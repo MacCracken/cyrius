@@ -75,6 +75,7 @@
 # AXIS 8 (6.8.4): bootstrap/bootstrap.sh, where the seed cannot start, names the source the installed compiler builds this
 # checkout's from. That is the same mapping by the machine's name, so it is compared with the answers of axis 2.
 # mutant: boot_cross_fork bootstrap/bootstrap.sh - "_own=src/main_aarch64_native.cyr" => "_own=src/main_aarch64.cyr" -> "axis8: Linux aarch64"
+# mutant: boot_mac_unsigned bootstrap/bootstrap.sh - "_sign=\" && codesign -s - -f cycc.new\"" => "_sign=\"\"" -> "axis8: Darwin arm64"
 # mutant: boot_mac_mixed bootstrap/bootstrap.sh - "\"Darwin arm64\") " => "\"Darwin aarch64\")" -> "axis8: Darwin arm64"
 # mutant: unsigned_step cbt/commands/soak_smoke.cyr cmd_soak "_self_host_step(cc5_t, soak_src, cc4_t)" => "_pulsar_raw_compile(cc5_t, soak_src, cc4_t)" -> "axis7: cbt/commands/soak_smoke.cyr cmd_soak runs a compiler outside"
 set -u
@@ -431,8 +432,9 @@ for h in Linux:aarch64:linux-aarch64 Linux:riscv64:linux-riscv64 Darwin:arm64:ma
   s=${h%%:*}; m=${h#*:}; lab=${m#*:}; m=${m%%:*}
   printf '#!/bin/sh\ncase "${1:-}" in -m) echo %s ;; *) echo %s ;; esac\n' "$m" "$s" > "$B/stub/uname"; chmod +x "$B/stub/uname"
   ans=$(awk -v l="$lab" '$1==l{print $2}' "$D/answers")
+  sign=""; [ "$lab" != macos-arm64 ] || sign=" && codesign -s - -f cycc.new"   # Apple Silicon kills an unsigned program
   rc=0; env -i PATH="$B/stub:/usr/bin:/bin" HOME="$B/a home" sh "$B/bootstrap/bootstrap.sh" > "$B/out" 2>&1 || rc=$?
-  if [ "$rc" = 1 ] && [ -n "$ans" ] && grep -qxF "  The compiler it installs builds this checkout's: \"$B/a home/.cyrius/bin/cycc\" < $ans > cycc.new" "$B/out"; then
+  if [ "$rc" = 1 ] && [ -n "$ans" ] && grep -qxF "  The compiler it installs builds this checkout's: \"$B/a home/.cyrius/bin/cycc\" < $ans > cycc.new$sign" "$B/out"; then
     note "$(printf '%-14s -> %s' "$s $m" "$ans")"
   else
     echo "FAIL axis8: $s $m: exit $rc, no command with '$ans': $(tail -1 "$B/out")"

@@ -163,13 +163,18 @@ fn _pulsar_host_is_x86_linux(): i64 {
 # The command that builds this checkout's compiler on a host that cannot start the tracked build/cycc: the INSTALLED
 # compiler over this host's own source. The refusals said `cat <source> | ./build/cycc`, which is the program that does
 # not start there. In quotes, for a home with a space in it and for cmd.exe, which reads a bare `/` in a program's path
-# as an option. CHANGELOG [6.8.4]
+# as an option. Apple Silicon kills an unsigned program, so its line signs what it wrote. CHANGELOG [6.8.4]
 fn _own_cc_command(): i64 {
     var cc = make_path(_home, "bin/cycc");
     var to = " > cycc.new\n";
     #ifdef CYRIUS_TARGET_WIN
     cc = make_path(_home, "bin/cycc.exe");
     to = " > cycc.new.exe\n";
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    to = " > cycc.new && codesign -s - -f cycc.new\n";
+    #endif
     #endif
     _ew("    \"");
     _ew(cc);

@@ -48,14 +48,15 @@ if ! _seed_starts "$DIR/asm"; then
     _on="$(uname -s) $(uname -m)"
     echo "ERROR: bootstrap/asm, the seed, is an x86_64 Linux program, and this machine ($_on) cannot start it. Nothing was built" >&2
     echo "  Install a release instead: sh scripts/install.sh" >&2
+    _sign=""
     case "$_on" in
         "Linux riscv64") _own=src/main_riscv64.cyr ;;
         "Linux aarch64") _own=src/main_aarch64_native.cyr ;;
-        "Darwin arm64")  _own=src/main_aarch64_macho.cyr ;;
+        "Darwin arm64")  _own=src/main_aarch64_macho.cyr; _sign=" && codesign -s - -f cycc.new" ;;   # unsigned, it is killed
         "Darwin x86_64") _own=src/main_x86_macho.cyr ;;
         *) _own="" ;;
     esac
-    [ -z "$_own" ] || echo "  The compiler it installs builds this checkout's: \"${CYRIUS_HOME:-$HOME/.cyrius}/bin/cycc\" < $_own > cycc.new" >&2
+    [ -z "$_own" ] || echo "  The compiler it installs builds this checkout's: \"${CYRIUS_HOME:-$HOME/.cyrius}/bin/cycc\" < $_own > cycc.new$_sign" >&2
     exit 1
 fi
 mkdir -p "$ROOT/build"

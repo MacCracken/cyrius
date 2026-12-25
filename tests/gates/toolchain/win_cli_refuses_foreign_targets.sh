@@ -130,6 +130,7 @@
 # 6.8.4: W14 `cyrius.exe pulsar` and `self` in a cyrius checkout. The command they name is run by cmd.exe as printed; it was
 #      `cat src/main_win.cyr | ./build/cycc > cycc.new`, three things that Windows has not.
 #      W15: a build/cycc.exe beside the tracked file is this host's compiler, and `self` starts it as before.
+# mutant: mac_unsigned cbt/pulsar.cyr _own_cc_command "    to = \" > cycc.new && codesign -s - -f cycc.new\\n\";\n" => "" -> "S8 "
 # mutant: win_own_refused cbt/pulsar.cyr _cc_is_foreign "    if (file_exists(\"./build/cycc.exe\") == 1) { return 0; }\n" => "" -> "W15 "
 # mutant: win_unquoted cbt/pulsar.cyr _own_cc_command "    _ew(\"    \\\"\");\n    _ew(cc);\n    _ew(\"\\\" < \");" => "    _ew(\"    \");\n    _ew(cc);\n    _ew(\" < \");" -> "W14 pulsar"
 # mutant: rv_host_unsaid cbt/cli_args.cyr _cli_host_refuses_riscv64 "on x86_64 or riscv64 Linux)" => "on x86_64 Linux)" -> "A13 "
@@ -254,6 +255,9 @@ check "S6m each Mach-O CLI carries the macOS --win refusal (prefix, macOS text, 
     "$(has "$T/cyrius_macho_x86" "$WINPFX") $(has "$T/cyrius_macho_x86" "$MACWHY") $(has "$T/cyrius_macho_x86" "$A64WINTAIL") $(has "$T/cyrius_macho_x86" "$A64WHY") $(has "$T/cyrius_macho_arm" "$WINPFX") $(has "$T/cyrius_macho_arm" "$MACWHY") $(has "$T/cyrius_macho_arm" "$A64WINTAIL") $(has "$T/cyrius_macho_arm" "$A64WHY")"
 check "S7 only the riscv64 Linux CLI carries the riscv64 refusal" "yes no no no no no" \
     "$(has "$T/rv/cyrius" "$RVWHY") $(has "$T/lin/cyrius" "$RVWHY") $(has "$T/a64/cyrius" "$RVWHY") $(has "$T/cyrius.exe" "$RVWHY") $(has "$T/cyrius_macho_x86" "$RVWHY") $(has "$T/cyrius_macho_arm" "$RVWHY")"
+# 6.8.4: the command `pulsar`, `self` and `soak` name (W14): the arm64 macOS one signs what it wrote
+check "S8 only the arm64 Mach-O CLI names a command that signs the compiler it writes" "yes no no no no no" \
+    "$(for c in cyrius_macho_arm cyrius_macho_x86 cyrius.exe lin/cyrius a64/cyrius rv/cyrius; do has "$T/$c" "> cycc.new && codesign -s - -f cycc.new"; done | tr '\n' ' ' | sed 's/ $//')"
 
 printf 'fn main(): i64 { return 7; }\nvar r = main();\nsyscall(60, r);\n' > "$T/proj/hello.cyr"
 

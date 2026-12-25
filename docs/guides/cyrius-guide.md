@@ -7844,9 +7844,9 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > names the fork this host's compiler IS built from. Since 6.8.4 it also names the command that builds
 > it, the installed compiler over that fork (it was `./build/cycc`, which does not start there), and
 > `self` and `soak` refuse the same way in a cyrius checkout whose `build/cycc` is the tracked x86-64
-> one: `"/home/you/.cyrius/bin/cycc" < src/main_riscv64.cyr > cycc.new`. With that file, executable, in
-> the place of `build/cycc` (on Windows beside it, as `build/cycc.exe`), both check this machine's
-> compiler. Pinned by
+> one: `"/home/you/.cyrius/bin/cycc" < src/main_riscv64.cyr > cycc.new` (the line for Apple Silicon signs
+> the file too, for an unsigned program is killed there). With that file, executable, in the place of
+> `build/cycc` (on Windows beside it, as `build/cycc.exe`), both check this machine's compiler. Pinned by
 > `tests/gates/toolchain/pulsar_is_x86_linux_host_verb.sh`.
 >
 > ⚠ **The CLI's self-builds ignore the compile-mode switches** (6.7.11). `pulsar` (every stage,
