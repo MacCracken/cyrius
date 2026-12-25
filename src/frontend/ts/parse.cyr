@@ -592,6 +592,7 @@ fn TS_PARSE_INIT(ts_base): i64 {
     _ts_unsup = 0;
     _ts_unsup_line = 0;
     _ts_bad_end = 0 - 1;
+    _ts_ctor_params = 0;
     return 0;
 }
 
@@ -2021,8 +2022,48 @@ fn TS_PARSE_DECORATOR_LIST(ts_base): i64 {
     return 0;
 }
 
+# `private x`, `readonly x` ... : a constructor's parameter that declares a field of its class and sets it.
+# TypeScript allows one in a constructor that has a body, and nowhere else.
+var _ts_ctor_params = 0;       # set by the class member parser for the constructor's own list
+
+# 1 when the modifiers from token `from` to here make the parameter behind them such a property. One that
+# TypeScript does not allow is recorded by name: its field, or its modifier, would be lost without a word.
+# `ctor`: the list is a constructor's.
+fn TS_PARSE_PARAM_PROP(ts_base, from, ctor): i64 {
+    var i = TS_PARSE_IDX(ts_base);
+    if (i == from) { return 0; }
+    while (i > from) {
+        i = i - 1;
+        var m = TS_PEEKT(ts_base, i);
+        if (m == TS_TOK_KW_STATIC || m == TS_TOK_KW_ASYNC || m == TS_TOK_KW_ABSTRACT || m == TS_TOK_KW_DECLARE) {
+            TS_PARSE_UNSUPPORTED(ts_base, "`static`, `async`, `abstract` or `declare` on a parameter");
+        }
+    }
+    if (ctor == 0) { TS_PARSE_UNSUPPORTED(ts_base, "a parameter property outside a constructor"); }
+    var t = TS_PARSE_PEEK(ts_base);
+    if (t == TS_TOK_LBRACE || t == TS_TOK_LBRACKET || t == TS_TOK_ELLIPSIS) {
+        TS_PARSE_UNSUPPORTED(ts_base, "a parameter property that is a pattern or a rest parameter");
+    }
+    if (t == TS_TOK_KW_CONSTRUCTOR) { TS_PARSE_UNSUPPORTED(ts_base, "a parameter property named `constructor`"); }
+    return 1;
+}
+
+# 1 when the parameter list at `off` holds a parameter property.
+fn TS_HAS_PARAM_PROP(ts_base, off): i64 {
+    var r = 0;
+    var c = TS_AST_CHILDREN_GET(ts_base, off);
+    while (c != 0 - 1) {
+        if (TS_AST_HAS(ts_base, c, TS_ASTF_PARAMPROP) == 1) { r = 1; }
+        off = off + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, off);
+    }
+    return r;
+}
+
 fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
     var base = TS_CST_TOP();
+    var ctor = _ts_ctor_params;
+    _ts_ctor_params = 0;                # a list inside a default value is not the constructor's
     if (TS_PARSE_PEEK(ts_base) != TS_TOK_RPAREN) {
         var done = 0;
         while (done == 0) {
@@ -2033,15 +2074,10 @@ fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
             if (TS_PARSE_PEEK(ts_base) == TS_TOK_AT) {
                 if (TS_PARSE_DECORATOR_LIST(ts_base) < 0) { return 0 - 1; }
             }
-            # Class constructor parameter properties allow modifier
-            # keywords here (`public x: T`, `readonly y: U`). Eat
-            # them for syntax acceptance — they're harmless in other
-            # contexts since modifier keywords aren't valid param
-            # names.
+            # A modifier here (`public x: T`, `readonly y: U`) makes a parameter property.
             var p_from = TS_PARSE_IDX(ts_base);
             TS_PARSE_SKIP_MODIFIERS(ts_base);
-            var p_prop = 0;
-            if (TS_PARSE_IDX(ts_base) > p_from) { p_prop = 1; }
+            var p_prop = TS_PARSE_PARAM_PROP(ts_base, p_from, ctor);
             var t = TS_PARSE_PEEK(ts_base);
             var is_rest = 0;
             if (t == TS_TOK_ELLIPSIS) {
@@ -2092,6 +2128,7 @@ fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
             # A first `this: T` names the receiver's type; it is no parameter, and its comma goes with it.
             var p_this = 1;
             if (pname_t != TS_TOK_KW_THIS || is_rest == 1 || TS_CST_TOP() != base) { p_this = 0; TS_CST_PUSH(p); }
+            if (p_this == 1 && ctor == 1) { TS_PARSE_UNSUPPORTED(ts_base, "a `this` parameter in a constructor"); }
             var p_more = TS_PARSE_MATCH(ts_base, TS_TOK_COMMA);
             if (p_this == 1) { TS_PARSE_ERASE(ts_base, p_from); }
             if (p_more == 0) {
@@ -3840,16 +3877,25 @@ fn TS_PARSE_CLASS_MEMBER_IN(ts_base): i64 {
     if (TS_PS_TAKE_ASYNC(ts_base) == 1) { flags = flags | 0x1000000000000; }
     if (TS_PARSE_MATCH(ts_base, TS_TOK_STAR) == 1) { flags = flags | TS_ASTF_GEN; }
     var t = TS_PARSE_PEEK(ts_base);
-    # Constructor: `constructor(params) { body }`; an overload signature has no body
-    if (t == TS_TOK_KW_CONSTRUCTOR && (flags & TS_ASTF_STATIC) == 0
-      && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_LPAREN) {
+    # Constructor: `constructor(params) { body }`, its name in quotes or not; an overload signature has no body
+    var is_ctor = TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_CTOR);
+    if (t == TS_TOK_KW_CONSTRUCTOR) { is_ctor = 1; }
+    if (is_ctor == 1 && (flags & TS_ASTF_STATIC) == 0 && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_LPAREN) {
+        var c_line = TS_PEEKLINE(ts_base, TS_PARSE_IDX(ts_base));
         TS_PARSE_CONSUME(ts_base);
         TS_PARSE_CONSUME(ts_base);
+        _ts_ctor_params = 1;
         var cp = TS_PARSE_ARROW_PARAMS(ts_base);
         if (cp < 0) { return 0 - 1; }
         var cb = TS_PARSE_OPT_BODY(ts_base);
         if (cb < 0) { return 0 - 1; }
-        if (cb == 0) { flags = flags | TS_ASTF_ERASED; }
+        if (cb == 0) {
+            flags = flags | TS_ASTF_ERASED;
+            if (TS_HAS_PARAM_PROP(ts_base, cp) == 1 && _ts_unsup == 0) {
+                _ts_unsup = "a parameter property of a constructor with no body";
+                _ts_unsup_line = c_line;
+            }
+        }
         var cn = TS_AST_PUSH(ts_base, TS_AST_DECL_CONSTRUCTOR, 0);
         if (cn < 0) { return 0 - 1; }
         TS_AST_SET_FLAG(ts_base, cn, flags);

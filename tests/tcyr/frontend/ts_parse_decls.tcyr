@@ -763,6 +763,14 @@ fn _ts_parse_member_flags(src) {
     var m = TS_AST_CHILDREN_GET(ts_base, TS_AST_PAYLOAD(ts_base, s, 1));
     return (TS_AST_SPAN(ts_base, m) >> 48) << 48;
 }
+# 1 when a parameter of the constructor `src`'s class begins with is a property, 0 when none is, -1 for no constructor.
+fn _ts_parse_param_props(src) {
+    var s = _ts_parse_p25_parse_first_stmt(src);
+    if (s < 0) { return 0 - 2; }
+    var m = TS_AST_CHILDREN_GET(ts_base, TS_AST_PAYLOAD(ts_base, s, 1));
+    if (TS_AST_KIND(ts_base, m) != TS_AST_DECL_CONSTRUCTOR) { return 0 - 1; }
+    return TS_HAS_PARAM_PROP(ts_base, TS_AST_PAYLOAD(ts_base, m, 1));
+}
 fn ts_parse_test_records() {
     test_group("a member's modifiers are recorded");
     var async_bit = 0x1000000000000;
@@ -778,6 +786,13 @@ fn ts_parse_test_records() {
     assert_eq(_ts_parse_member_flags("class C { abstract m(): 1; }"), TS_ASTF_ERASED, "abstract");
     assert_eq(_ts_parse_member_flags("class C { declare m: 1; }"), TS_ASTF_ERASED, "declare");
     assert_eq(_ts_parse_member_flags("class C { m(): 1; m() {} }"), TS_ASTF_ERASED, "an overload signature");
+
+    test_group("a parameter property");
+    assert_eq(_ts_parse_param_props("class C { constructor(a, private b) {} }"), 1, "private");
+    assert_eq(_ts_parse_param_props("class C { 'constructor'(readonly a) {} }"), 1, "readonly, the constructor's name in quotes");
+    assert_eq(_ts_parse_param_props("class C { constructor(readonly, override?) {} }"), 0, "modifiers that are names");
+    assert_eq(_ts_parse_param_props("class C { constructor(a = (private b) => 1) {} }"), 0, "in an arrow, not the constructor's");
+    assert_eq(_ts_parse_param_props("class C { static 'constructor'(a) {} }"), 0 - 1, "a static method is no constructor");
 
     test_group("the tokens of a type are marked");
     assert_eq(_ts_parse_written("let a: B<C[]> = d;"), 5, "an annotation");

@@ -14137,6 +14137,41 @@ var Mode;
 - A `const enum` is the same object, written first in its block: its members may be used above it, as in
   TypeScript, which writes the values into the uses. Its values are constants of its own or of a `const enum` above it.
 
+### Parameter Properties
+
+A constructor's parameter with `public`, `private`, `protected`, `readonly` or `override` declares a field and sets it
+(since 6.8.4):
+
+```typescript
+// Input TypeScript
+class Account extends Base {
+    total = 0;
+    constructor(id: number, private owner: string, readonly rate = 2) { super(id); this.open(); }
+}
+```
+
+```javascript
+// Emitted JavaScript
+class Account extends Base {
+  owner;
+  rate;
+  total = 0;
+  constructor(id, owner, rate = 2) {
+    super(id);
+    this.owner = owner;
+    this.rate = rate;
+    this.open();
+  }
+}
+```
+
+- The fields are JavaScript's own, as TypeScript writes them for ES2022 and later: `total = 0` runs before the
+  constructor's body. So a field's value cannot read a parameter property (`total = this.rate`): TypeScript refuses
+  that for ES2022, and the emitter refuses it. An arrow function that reads it later is written. A method that a
+  field's value calls finds the property still `undefined`.
+- In a class that extends another, the properties are set behind `super(...)`. The call has to be a statement of the
+  constructor's own body, not one inside an `if`, a `try` or another expression.
+
 ### What Is Refused
 
 Every token that is not a type's is written, or the file is refused: exit 1, nothing on stdout,
@@ -14151,7 +14186,14 @@ and one line that names the construct and where it stands. These have no JavaScr
 | `if (a) enum E { A }` | `an enum that stands in no block is not supported` |
 | `const enum E { A = f() }` | ``a `const enum` member whose value is not a constant here is not supported`` |
 | `case 1: const enum E { A }` | ``a `const enum` in a `case` is not supported`` |
-| `constructor(private x)` | `a parameter property is not supported` |
+| `if (a) { super(x); }` beside a `private x` | ``a parameter property where `super(...)` is not a statement of the constructor's own is not supported`` |
+| `a = this.x;` beside a `private x` | `a field's value that reads a parameter property of its class is not supported` |
+| `f(private x) {}` | `a parameter property outside a constructor is not supported` |
+| `constructor(private x);` with no body | `a parameter property of a constructor with no body is not supported` |
+| `constructor(private { a })`, `private ...a` | `a parameter property that is a pattern or a rest parameter is not supported` |
+| `constructor(private constructor)` | ``a parameter property named `constructor` is not supported`` |
+| `constructor(static x)` | `` `static`, `async`, `abstract` or `declare` on a parameter is not supported`` |
+| `constructor(this: T)` | ``a `this` parameter in a constructor is not supported`` |
 | `namespace N { export const a = 1; }` | `a namespace that holds values is not supported` |
 | `declare const enum E { A }` | ``a `declare const enum` is not supported`` |
 | `@dec class C {}` | `a decorator is not supported` |

@@ -465,9 +465,14 @@ fn _ej_sub(ts_base, src, s): i64 {
 }
 
 # A block's or a class's `{`, its items one a line, and its `}`.
-fn _ej_body(ts_base, src, off): i64 {
+fn _ej_body(ts_base, src, off): i64 { return _ej_body_of(ts_base, src, off, 0, 0); }
+
+# The same, with what the parameter properties among `props` add in front of the items: their fields, or with
+# `set` = 1 the statements that set them. `props` = 0: nothing.
+fn _ej_body_of(ts_base, src, off, props, set): i64 {
     _tw(ts_base, TS_TOK_LBRACE, "{");
     _js_ind = _js_ind + 1;
+    if (props > 0) { _ej_param_props(ts_base, src, props, set); }
     var outer = _js_scope;
     _js_scope = off;
     _ej_list_nl(ts_base, src, off);
@@ -809,6 +814,11 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_EXPR_IDENT) { return _ej_ref(ts_base, src, p0); }
 
     # ---- expressions ----
+    if (k == TS_AST_EXPR_MEMBER || k == TS_AST_EXPR_OPTIONAL_MEMBER || k == TS_AST_EXPR_INDEX) {
+        if (_reads_unset(ts_base, src, p0, p1) == 1) {
+            return _ej_unsupported(ts_base, "a field's value that reads a parameter property of its class");
+        }
+    }
     if (k == TS_AST_EXPR_MEMBER) {
         _TS_JS(ts_base, src, p0);
         if (_js_last == TS_TOK_INT) { _ej(32); }      # `1.` is a number: `1 .toString()`, `1!.toString()`
@@ -822,7 +832,11 @@ fn _TS_JS(ts_base, src, idx): i64 {
         return _ej_name(ts_base, src, p1);
     }
     if (k == TS_AST_EXPR_INDEX) { _TS_JS(ts_base, src, p0); return _ej_key(ts_base, src, p1); }
-    if (k == TS_AST_EXPR_CALL) { _TS_JS(ts_base, src, p0); return _ej_params(ts_base, src, p1); }
+    if (k == TS_AST_EXPR_CALL) {
+        if (_js_super >= 0 && TS_AST_KIND(ts_base, p0) == TS_AST_EXPR_SUPER) { return _ej_no_super(ts_base); }
+        _TS_JS(ts_base, src, p0);
+        return _ej_params(ts_base, src, p1);
+    }
     if (k == TS_AST_EXPR_OPTIONAL_CALL) {
         _TS_JS(ts_base, src, p0);
         _tw(ts_base, TS_TOK_Q_DOT, "?.");
@@ -862,10 +876,13 @@ fn _TS_JS(ts_base, src, idx): i64 {
     }
     if (k == TS_AST_EXPR_ARROW) {
         if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _tw(ts_base, TS_TOK_KW_ASYNC, "async "); }
+        var unset = _js_unset;
+        _js_unset = 0;                  # it runs later
         if (_tk_peek(ts_base) == TS_TOK_LPAREN) { _ej_params(ts_base, src, p0); }
         else { _ej(40); _TS_JS(ts_base, src, TS_AST_CHILDREN_GET(ts_base, p0)); _ej(41); }   # x => …
         _tw(ts_base, TS_TOK_ARROW, " => ");
         _TS_JS(ts_base, src, p1);
+        _js_unset = unset;
         return 0;
     }
     if (k == TS_AST_EXPR_ARRAY || k == TS_AST_PATTERN_ARRAY) {
@@ -919,8 +936,6 @@ fn _TS_JS(ts_base, src, idx): i64 {
 
     # ---- declarations ----
     if (k == TS_AST_DECL_PARAM) {
-        # `private x` in a constructor declares a field and sets it: its modifier is type-only, its effect is not.
-        if ((span & TS_ASTF_PARAMPROP) != 0) { return _ej_unsupported(ts_base, "a parameter property"); }
         if (p3 == 1) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); }
         # A pattern's node carries no span. The payload cannot tell: `x => x` may open the file, and a
         # name at offset 0 is a span as small as a node index. CHANGELOG [6.8.4]
@@ -937,24 +952,27 @@ fn _TS_JS(ts_base, src, idx): i64 {
         if ((span & TS_ASTF_GEN) != 0) { _tw(ts_base, TS_TOK_STAR, "*"); }
         _ej(32);
         if (p0 > 0) { _ej_name(ts_base, src, p0); }
-        _ej_params(ts_base, src, p1);
-        _ej(32); _TS_JS(ts_base, src, p3);
-        return 0;
+        return _ej_fn(ts_base, src, p1, p3, 0);
     }
     if (k == TS_AST_DECL_METHOD) {
         _ej_member_mods(ts_base, idx);
-        _ej_key(ts_base, src, p0); _ej_params(ts_base, src, p1); _ej(32); _TS_JS(ts_base, src, p3);
-        return 0;
+        _ej_key(ts_base, src, p0);
+        return _ej_fn(ts_base, src, p1, p3, 0);
     }
     if (k == TS_AST_DECL_CONSTRUCTOR) {
-        _tw(ts_base, TS_TOK_KW_CONSTRUCTOR, "constructor");
-        _ej_params(ts_base, src, p1); _ej(32); _TS_JS(ts_base, src, p3);
-        return 0;
+        if (_tk_peek(ts_base) == TS_TOK_STRING) {
+            _ej_string(ts_base, src, load64(ts_base + TS_TOK_VALUES_OFF + _tk_next(ts_base) * 8));
+        } else { _tw(ts_base, TS_TOK_KW_CONSTRUCTOR, "constructor"); }
+        return _ej_fn(ts_base, src, p1, p3, _js_props);
     }
     if (k == TS_AST_DECL_PROPERTY) {
         _ej_member_mods(ts_base, idx);
         _ej_key(ts_base, src, p0);
+        var around = _js_unset;
+        _js_unset = 0;
+        if ((span & TS_ASTF_STATIC) == 0) { _js_unset = _js_props; }
         _ej_init(ts_base, src, p2);
+        _js_unset = around;
         _ej_semi(ts_base);
         return 0;
     }
@@ -970,7 +988,14 @@ fn _TS_JS(ts_base, src, idx): i64 {
         _tw(ts_base, TS_TOK_COLON, ": ");
         return _ej_sub(ts_base, src, p1);
     }
-    if (k == TS_AST_STMT_EXPR) { _TS_JS(ts_base, src, p0); _ej_semi(ts_base); return 0; }
+    if (k == TS_AST_STMT_EXPR) {
+        var sets = 0;
+        if (idx == _js_super) { sets = 1; _js_super = 0 - 1; }
+        _TS_JS(ts_base, src, p0);
+        _ej_semi(ts_base);
+        if (sets == 1) { _ej_param_props(ts_base, src, _js_props, 1); }
+        return 0;
+    }
     if (k == TS_AST_STMT_IF) {
         _tw(ts_base, TS_TOK_KW_IF, "if ");
         _ej_cond(ts_base, src, p0);
@@ -1148,6 +1173,123 @@ fn _ej_cond(ts_base, src, e): i64 {
 }
 
 # ---- classes ----
+# `constructor(private x)` declares the field `x` and sets it. `x;` is written first in the class, and
+# `this.x = x;` first in the constructor: in a derived class behind its `super(...)`, for there is no `this`
+# before. TypeScript writes the same for ES2022 and later, where a field's value is computed before the
+# constructor's body runs. CHANGELOG [6.8.4]
+var _js_props = 0;             # the constructor's parameters in the class being written, when one is a property
+var _js_derived = 0;           # ... and 1 when that class extends another
+var _js_super = 0 - 1;         # the statement `super(...)` the properties are set behind, until it is written; or -1
+var _js_unset = 0;             # _js_props, while a field's value is written: it cannot read them yet
+
+# `e` without the parentheses and the types around it.
+fn _bare(ts_base, e): i64 {
+    var k = TS_AST_KIND(ts_base, e);
+    while (k == TS_AST_EXPR_PAREN || k == TS_AST_EXPR_NON_NULL || k == TS_AST_EXPR_TYPE_ASSERT) {
+        e = TS_AST_PAYLOAD(ts_base, e, 0);
+        k = TS_AST_KIND(ts_base, e);
+    }
+    return e;
+}
+
+# For each parameter property of the list at `off`, on a line of its own: its field `x;`, or with `set` = 1
+# the statement `this.x = x;`.
+fn _ej_param_props(ts_base, src, off, set): i64 {
+    var c = TS_AST_CHILDREN_GET(ts_base, off);
+    while (c != 0 - 1) {
+        if (TS_AST_HAS(ts_base, c, TS_ASTF_PARAMPROP) == 1) {
+            var nm = TS_AST_PAYLOAD(ts_base, c, 0);
+            _ej_nl();
+            if (set == 1) { _ejs("this."); _ej_span(src, nm); _ejs(" = "); }
+            _ej_span(src, nm); _ej(59);
+        }
+        off = off + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, off);
+    }
+    return 0;
+}
+
+# The parameters of the constructor among `members`, when one of them is a property; 0 for none.
+fn _props_of(ts_base, members): i64 {
+    var r = 0;
+    var c = TS_AST_CHILDREN_GET(ts_base, members);
+    while (c != 0 - 1) {
+        if (TS_AST_KIND(ts_base, c) == TS_AST_DECL_CONSTRUCTOR && TS_AST_HAS(ts_base, c, TS_ASTF_ERASED) == 0) {
+            if (TS_HAS_PARAM_PROP(ts_base, TS_AST_PAYLOAD(ts_base, c, 1)) == 1) { r = TS_AST_PAYLOAD(ts_base, c, 1); }
+        }
+        members = members + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, members);
+    }
+    return r;
+}
+
+# A `super(...)` inside another statement or expression may run or not, or run later: nothing can be set behind it.
+fn _ej_no_super(ts_base): i64 {
+    return _ej_unsupported(ts_base, "a parameter property where `super(...)` is not a statement of the constructor's own");
+}
+
+# The first statement of the list at `at` that is a call `super(...)`, or -1.
+fn _super_call_of(ts_base, at): i64 {
+    var r = 0 - 1;
+    var c = TS_AST_CHILDREN_GET(ts_base, at);
+    while (c != 0 - 1 && r < 0) {
+        if (TS_AST_KIND(ts_base, c) == TS_AST_STMT_EXPR) {
+            var e = _bare(ts_base, TS_AST_PAYLOAD(ts_base, c, 0));
+            if (TS_AST_KIND(ts_base, e) == TS_AST_EXPR_CALL) {
+                if (TS_AST_KIND(ts_base, TS_AST_PAYLOAD(ts_base, e, 0)) == TS_AST_EXPR_SUPER) { r = c; }
+            }
+        }
+        at = at + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return r;
+}
+
+# The body of a constructor that has parameter properties, with the statements that set them.
+fn _ej_ctor_body(ts_base, src, list, props): i64 {
+    if (_js_derived == 0) { return _ej_body_of(ts_base, src, list, props, 1); }
+    _js_super = _super_call_of(ts_base, list);
+    if (_js_super < 0) { return _ej_no_super(ts_base); }
+    return _ej_body(ts_base, src, list);
+}
+
+# A function from its `(` on. `props`: the parameters, when it is a constructor and one of them is a property.
+fn _ej_fn(ts_base, src, params, body, props): i64 {
+    var unset = _js_unset;
+    var sup = _js_super;
+    _js_unset = 0;
+    _js_super = 0 - 1;
+    _ej_params(ts_base, src, params);
+    _ej(32);
+    if (props > 0) { _ej_ctor_body(ts_base, src, TS_AST_PAYLOAD(ts_base, body, 0), props); }
+    else { _TS_JS(ts_base, src, body); }
+    _js_unset = unset;
+    _js_super = sup;
+    return 0;
+}
+
+# 1 when `obj.key` reads, in a field's value, a parameter property of the class, which is set only after that.
+# TypeScript refuses such a read, or, for a target older than ES2022, computes the field behind the property.
+fn _reads_unset(ts_base, src, obj, key): i64 {
+    if (_js_unset == 0) { return 0; }
+    if (TS_AST_KIND(ts_base, _bare(ts_base, obj)) != TS_AST_EXPR_THIS) { return 0; }
+    if (_is_node_ref(key) == 1) {
+        if (TS_AST_KIND(ts_base, key) != TS_AST_EXPR_STRING) { return 0; }
+        key = TS_AST_SPAN(ts_base, key);
+    }
+    var r = 0;
+    var at = _js_unset;
+    var c = TS_AST_CHILDREN_GET(ts_base, at);
+    while (c != 0 - 1) {
+        if (TS_AST_HAS(ts_base, c, TS_ASTF_PARAMPROP) == 1) {
+            if (_span_eq(src, TS_AST_PAYLOAD(ts_base, c, 0), key) == 1) { r = 1; }
+        }
+        at = at + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return r;
+}
+
 fn _ej_class(ts_base, src, name, members, base): i64 {
     _tw(ts_base, TS_TOK_KW_CLASS, "class");
     if (name > 0) { _ej(32); _ej_name(ts_base, src, name); }
@@ -1156,7 +1298,15 @@ fn _ej_class(ts_base, src, name, members, base): i64 {
         _TS_JS(ts_base, src, base);
     }
     _ej(32);
-    return _ej_body(ts_base, src, members);
+    var props = _js_props;
+    var derived = _js_derived;
+    _js_props = _props_of(ts_base, members);
+    _js_derived = 0;
+    if (base > 0) { _js_derived = 1; }
+    _ej_body_of(ts_base, src, members, _js_props, 0);
+    _js_props = props;
+    _js_derived = derived;
+    return 0;
 }
 
 # ---- enums ----
@@ -1968,6 +2118,9 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     _js_scope = off;
     _js_top = off;
     _js_enum = 0;
+    _js_props = 0;
+    _js_super = 0 - 1;
+    _js_unset = 0;
     if (off > 0) {
         var at = off;
         var save = 0;

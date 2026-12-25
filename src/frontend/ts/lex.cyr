@@ -82,9 +82,10 @@ var TS_TOKF_NL            = 0x100000000;   # a line break stands between this to
 var TS_TOKF_UNIQUE        = 0x200000000;   # the word `unique`
 var TS_TOKF_PRIM          = 0x400000000;   # the name of a primitive type: `number`, `any`, ...
 var TS_TOKF_IS            = 0x800000000;   # the word `is`
-var TS_TOKF_ERASED        = 0x1000000000;  # type-only: the parser consumed it and the JavaScript has none of it
-var TS_TOKF_OWN           = 0x2000000000;  # the first token of a type-only statement or class member
-var TS_TOKF_KIND1         = 0x4000000000;  # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
+var TS_TOKF_CTOR          = 0x1000000000;  # the string "constructor"
+var TS_TOKF_ERASED        = 0x2000000000;  # type-only: the parser consumed it and the JavaScript has none of it
+var TS_TOKF_OWN           = 0x4000000000;  # the first token of a type-only statement or class member
+var TS_TOKF_KIND1         = 0x8000000000;  # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
 
 # ================================================================
 # Token type enum — TypeScript
@@ -706,6 +707,10 @@ fn TS_EMIT_STRING(ts_base, src, src_len, start, quote): i64 {
             var content_len = p - content_start;
             var val = (content_start * 16777216) + content_len;
             TS_ADDTOK(ts_base, TS_TOK_STRING, val);
+            if (content_len == 11) {
+                var lw = ts_base + TS_TOK_LINES_OFF + (TS_GTCNT(ts_base) - 1) * 8;
+                store64(lw, load64(lw) | _ts_memeq(src + content_start, "constructor", 11) * TS_TOKF_CTOR);
+            }
             return p + 1;
         }
         elif (c == 10) {                # raw newline — TS forbids in single-line strings

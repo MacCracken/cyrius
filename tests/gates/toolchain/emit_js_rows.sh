@@ -23,7 +23,8 @@
 #      `=>`, a second `as`, the file's first byte), and what was met beside them (a line break ends a type,
 #      a pattern in `catch`, `for (x in o)`, `c ? (a) : x => x`); and where a type ends or a statement does
 #      (type arguments, `as`, a modifier on a line of its own, a type-only statement as a loop's body); and
-#      what an enum is: which member has a reverse entry, whose value counts on, which block it belongs to
+#      what an enum is: which member has a reverse entry, whose value counts on, which block it belongs to; and
+#      what `constructor(private x)` is: a field that stands first, set first in the body or behind `super(...)`
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written
 # Every expected text is this gate's, never the compiler's.
@@ -108,7 +109,7 @@
 # mutant: shorthand_loses_its_key src/backend/js/emit.cyr _TS_JS "{ _ej_span(src, p0); _ejs(\": \"); }" => "{ }" -> "N enum-computed"
 # mutant: enum_declared_twice src/backend/js/emit.cyr _ej_enum "if (_enum_find(ts_base, src, _js_scope, en, 0) == idx) {" => "if (idx > 0) {" -> "N enum-merged"
 # mutant: inner_enum_is_a_var src/backend/js/emit.cyr _ej_enum "if (_js_scope == _js_top) {" => "if (idx > 0) {" -> "N enum-blocks"
-# mutant: block_unseen src/backend/js/emit.cyr _ej_body "    _js_scope = off;\n" => "" -> "N enum-blocks"
+# mutant: block_unseen src/backend/js/emit.cyr _ej_body_of "    _js_scope = off;\n" => "" -> "N enum-blocks"
 # mutant: cases_are_blocks src/backend/js/emit.cyr _enum_find "if (TS_AST_KIND(ts_base, c) == TS_AST_STMT_SWITCH_CASE) {" => "if (c < 0) {" -> "N enum-cases"
 # mutant: const_enum_stays src/backend/js/emit.cyr _ej_list_nl "if (off == _js_scope) { hoist = 1; }" => "" -> "N const-enum-inner"
 # mutant: directive_comes_second src/backend/js/emit.cyr _is_directive "{ return 1; }" => "{ return 0; }" -> "N const-enum-first"
@@ -123,6 +124,28 @@
 # mutant: slot_not_kept src/backend/js/emit.cyr _ej_enum_member "if (_enum_keeps(src, nm) == 0) {" => "if (en == 0) {" -> "B enum-proto"
 # mutant: function_in_a_value src/backend/js/emit.cyr _TS_JS "if (_enum_refuses(k, p0) == 1) {" => "if (k < 0) {" -> "B enum-function"
 # mutant: enum_as_a_body src/backend/js/emit.cyr _ej_sub "if (_enum_of(ts_base, s) > 0) {" => "if (s < 0) {" -> "B enum-no-block"
+# mutant: property_undeclared src/backend/js/emit.cyr _ej_class "_ej_body_of(ts_base, src, members, _js_props, 0);" => "_ej_body(ts_base, src, members);" -> "F class C { constructor(private x: number) {} }"
+# mutant: property_not_set src/backend/js/emit.cyr _ej_ctor_body "return _ej_body_of(ts_base, src, list, props, 1);" => "return _ej_body(ts_base, src, list);" -> "F class C { constructor(private x: number) {} }"
+# mutant: set_before_super src/backend/js/emit.cyr _ej_ctor_body "if (_js_derived == 0) {" => "if (props > 0) {" -> "N param-props-derived"
+# mutant: set_at_no_super src/backend/js/emit.cyr _ej_ctor_body "    if (_js_super < 0) { return _ej_no_super(ts_base); }\n" => "" -> "B super-nowhere"
+# mutant: first_super_unseen src/backend/js/emit.cyr _TS_JS "if (_js_super >= 0 && TS_AST_KIND(ts_base, p0) == TS_AST_EXPR_SUPER) { return _ej_no_super(ts_base); }" => "" -> "B super-twice"
+# mutant: inner_super_is_outer src/backend/js/emit.cyr _ej_fn "    _js_unset = 0;\n    _js_super = 0 - 1;\n" => "    _js_unset = 0;\n" -> "N param-props-nested"
+# mutant: inner_class_takes_over src/backend/js/emit.cyr _ej_class "    _js_props = props;\n" => "" -> "N param-props-nested"
+# mutant: inner_class_is_the_base src/backend/js/emit.cyr _ej_class "    _js_derived = derived;\n" => "" -> "A param_props"
+# mutant: super_in_brackets_unseen src/backend/js/emit.cyr _super_call_of "var e = _bare(ts_base, TS_AST_PAYLOAD(ts_base, c, 0));" => "var e = TS_AST_PAYLOAD(ts_base, c, 0);" -> "N param-props-super-brackets"
+# mutant: every_parameter_a_property src/backend/js/emit.cyr _ej_param_props "if (TS_AST_HAS(ts_base, c, TS_ASTF_PARAMPROP) == 1) {" => "if (c >= 0) {" -> "N param-props-beside"
+# mutant: read_before_set src/backend/js/emit.cyr _TS_JS "if (_reads_unset(ts_base, src, p0, p1) == 1) {" => "if (p0 < 0) {" -> "B field-reads-it"
+# mutant: arrow_reads_at_once src/backend/js/emit.cyr _TS_JS "        _js_unset = 0;                  # it runs later\n" => "" -> "N param-props-read-later"
+# mutant: method_reads_at_once src/backend/js/emit.cyr _ej_fn "    _js_unset = 0;\n    _js_super" => "    _js_super" -> "N param-props-read-later"
+# mutant: static_reads_a_field src/backend/js/emit.cyr _TS_JS "if ((span & TS_ASTF_STATIC) == 0) { _js_unset = _js_props; }" => "_js_unset = _js_props;" -> "N param-props-read-later"
+# mutant: property_anywhere src/frontend/ts/parse.cyr TS_PARSE_PARAM_PROP "if (ctor == 0) { TS_PARSE_UNSUPPORTED(ts_base, \"a parameter property outside a constructor\"); }" => "" -> "B param-prop-method"
+# mutant: default_is_the_constructor_s src/frontend/ts/parse.cyr TS_PARSE_ARROW_PARAMS "    _ts_ctor_params = 0; " => "    " -> "B param-prop-default"
+# mutant: overload_property_lost src/frontend/ts/parse.cyr TS_PARSE_CLASS_MEMBER_IN "if (TS_HAS_PARAM_PROP(ts_base, cp) == 1 && _ts_unsup == 0) {" => "if (cp < 0) {" -> "B param-prop-overload"
+# mutant: pattern_property src/frontend/ts/parse.cyr TS_PARSE_PARAM_PROP "if (t == TS_TOK_LBRACE || t == TS_TOK_LBRACKET || t == TS_TOK_ELLIPSIS) {" => "if (t < 0) {" -> "B param-prop-pattern"
+# mutant: field_named_constructor src/frontend/ts/parse.cyr TS_PARSE_PARAM_PROP "    if (t == TS_TOK_KW_CONSTRUCTOR) { TS_PARSE_UNSUPPORTED(ts_base, \"a parameter property named `constructor`\"); }\n" => "" -> "B param-prop-constructor"
+# mutant: any_modifier_declares src/frontend/ts/parse.cyr TS_PARSE_PARAM_PROP "if (m == TS_TOK_KW_STATIC || m == TS_TOK_KW_ASYNC || m == TS_TOK_KW_ABSTRACT || m == TS_TOK_KW_DECLARE) {" => "if (m < 0) {" -> "B param-declare"
+# mutant: this_in_a_constructor src/frontend/ts/parse.cyr TS_PARSE_ARROW_PARAMS "            if (p_this == 1 && ctor == 1) { TS_PARSE_UNSUPPORTED(ts_base, \"a `this` parameter in a constructor\"); }\n" => "" -> "B param-this"
+# mutant: quotes_hide_the_constructor src/frontend/ts/lex.cyr TS_EMIT_STRING "if (content_len == 11) {" => "if (content_len < 0) {" -> "N constructor-in-quotes"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -145,7 +168,7 @@ for f in tests/fixtures/ts_emit/*.ts; do
     if [ "$rc" = 0 ] && [ ! -s "$T/a.err" ] && cmp -s "tests/fixtures/ts_emit/$b.js" "$T/a.js"; then ok
     else bad "A $b: rc $rc, $(head -1 "$T/a.err")"; diff "tests/fixtures/ts_emit/$b.js" "$T/a.js" | head -6 | sed 's/^/      /'; fi
 done
-[ "$n" -ge 5 ] || bad "A: $n fixtures (floor 5)"
+[ "$n" -ge 6 ] || bad "A: $n fixtures (floor 6)"
 
 # ── B — refused: `label | source | the line on stderr between "error: --emit-js: " and "; nothing written"` ──
 _named() {   # _named LABEL 'source' 'line N: ...'
@@ -193,6 +216,28 @@ const-enum-variable|const a = 1;\nconst enum E { A = a }|line 2: a `const enum` 
 const-enum-computed|const enum E { A = f() }|line 1: a `const enum` member whose value is not a constant here is not supported
 const-enum-case|switch (a) {\n  case 1: const enum E { A }\n}|line 2: a `const enum` in a `case` is not supported
 declare-const-enum|declare const enum E { A }|line 1: a `declare const enum` is not supported
+param-prop-method|class C {\n  m(private x) {}\n}|line 2: a parameter property outside a constructor is not supported
+param-prop-static|class C { static constructor(private x) {} }|line 1: a parameter property outside a constructor is not supported
+param-prop-object|o = { constructor(private x) {} };|line 1: a parameter property outside a constructor is not supported
+param-prop-function|function f(a, readonly x) {}|line 1: a parameter property outside a constructor is not supported
+param-prop-arrow|f = (public x) => 1;|line 1: a parameter property outside a constructor is not supported
+param-prop-default|class C {\n  constructor(private f =\n    (private x) => 1) {}\n}|line 3: a parameter property outside a constructor is not supported
+param-prop-overload|class C {\n  constructor(private x);\n  constructor(x) {}\n}|line 2: a parameter property of a constructor with no body is not supported
+param-prop-pattern|class C { constructor(private { a }) {} }|line 1: a parameter property that is a pattern or a rest parameter is not supported
+param-prop-list|class C { constructor(private [a]) {} }|line 1: a parameter property that is a pattern or a rest parameter is not supported
+param-prop-rest|class C { constructor(private ...a) {} }|line 1: a parameter property that is a pattern or a rest parameter is not supported
+param-prop-constructor|class C { constructor(public constructor) {} }|line 1: a parameter property named `constructor` is not supported
+param-static|class C { constructor(static x) {} }|line 1: `static`, `async`, `abstract` or `declare` on a parameter is not supported
+param-declare|class C { constructor(private declare x) {} }|line 1: `static`, `async`, `abstract` or `declare` on a parameter is not supported
+param-this|class C { constructor(this: C, a) {} }|line 1: a `this` parameter in a constructor is not supported
+super-nowhere|class D extends B { constructor(private x) { f(); } }|line 1: a parameter property where `super(...)` is not a statement of the constructor's own is not supported
+super-in-if|class D extends B { constructor(private x) { if (x) { super(1); } else { super(2); } } }|line 1: a parameter property where `super(...)` is not a statement of the constructor's own is not supported
+super-in-try|class D extends B { constructor(private x) { try { super(x); } finally { } } }|line 1: a parameter property where `super(...)` is not a statement of the constructor's own is not supported
+super-in-a-value|class D extends B { constructor(private x) { const a = super(x); } }|line 1: a parameter property where `super(...)` is not a statement of the constructor's own is not supported
+super-twice|class D extends B {\n  constructor(private x) {\n    if (x) { super(1); return; }\n    super(2);\n  }\n}|line 3: a parameter property where `super(...)` is not a statement of the constructor's own is not supported
+field-reads-it|class C {\n  a = 1;\n  b = f(this.x);\n  constructor(private x) {}\n}|line 3: a field's value that reads a parameter property of its class is not supported
+field-reads-by-name|class C { a = this!["x"]; constructor(private x) {} }|line 1: a field's value that reads a parameter property of its class is not supported
+field-reads-maybe|class C { a = [(this as any)?.x]; constructor(private x) {} }|line 1: a field's value that reads a parameter property of its class is not supported
 private-method|class C {\n  static async #m() {}\n}|line 2: a private name is not supported
 private-member|class C { m() { return this.#p; } }|line 1: a private name is not supported
 private-in|class C { static m(o) { return #p in o; } }|line 1: a private name is not supported
@@ -220,7 +265,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 58 ] || bad "B: $nb rows (floor 58)"
+[ "$nb" -ge 80 ] || bad "B: $nb rows (floor 80)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -286,6 +331,8 @@ _place D ctx interface  'interface @ { a: 1 }\nexport interface @ { a: 1 }' ''
 _place D ctx type-param 'function f<@>(a: 1) {\n}'      'function f(a) {\n}'
 _place D ctx index-key  'interface I { [@: string]: 1 }\ntype T = { [@: string]: 1 };' ''
 _place D ctx inferred   'type T<U> = U extends Array<infer @> ? 1 : 2;' ''
+grep -vx constructor "$T/ctx" > "$T/ctxp"                                   # no field has that name
+_place D ctxp param-property 'class C { constructor(private readonly @: any) { } }' 'class C {\n  @;\n  constructor(@) {\n    this.@ = @;\n  }\n}'
 grep -vx -e asserts -e infer -e keyof -e readonly "$T/ctx" > "$T/ctxt"      # these four begin a type of their own
 _place D ctxt type-ref  'let a: @, b: @.X<@>;'          'let a, b;'
 _place D ctxt asserted  'a = @ as @;\n@! satisfies @;'  'a = @;\n@;'
@@ -323,7 +370,7 @@ _filed 'class C { static n = 1; }'                    'class C {\n  static n = 1
 _filed 'class C { get v() { return 1; } }'            'class C {\n  get v() {\n    return 1;\n  }\n}'
 _filed 'class C { set v(x) { this.y = x; } }'         'class C {\n  set v(x) {\n    this.y = x;\n  }\n}'
 _filed 'const o = { get v() { return 1; } };'         'const o = { get v() {\n  return 1;\n} };'
-_refuse 'class C { constructor(private x: number) {} }' 'line 1: a parameter property is not supported'
+_filed 'class C { constructor(private x: number) {} }' 'class C {\n  x;\n  constructor(x) {\n    this.x = x;\n  }\n}'
 _filed 'for await (const x of y) { f(x); }'           'for await (const x of y) {\n  f(x);\n}'
 _filed 'enum E { A, B = 5 }'                          'var E;\n(function (E) {\n  E[E["A"] = 0] = "A";\n  E[E["B"] = 5] = "B";\n})(E || (E = {}));'
 _refuse 'namespace N { export const a = 1; }'         'line 1: a namespace that holds values is not supported'
@@ -454,6 +501,15 @@ function-types|let a: (a) => 1, b: ({ a, b: [c] }: T) => 1, c: (...a) => 1, d: (
 as-compared|f(a as number < 3, b as any as unknown <= 4);\nif (a as string < b) f();|f(a < 3, b <= 4);\nif (a < b) f();\n
 as-line-compared|let a: Foo\n<T>(x) => x;\nc = a as Foo\n< b;|let a;\n(x) => x;\nc = a < b;\n
 bases|class A extends b.C<T> {}\nclass B extends f(C) implements I, J<K> {}\nclass D extends (E as any) {}\nx = class extends null {}|class A extends b.C {\n}\nclass B extends f(C) {\n}\nclass D extends (E) {\n}\nx = class extends null {\n};\n
+param-props|class C {\n  a = 1;\n  static b = 2;\n  constructor(private x: number, y, public readonly z?: string, protected w = x, override v?) { f(x); }\n}|class C {\n  x;\n  z;\n  w;\n  v;\n  a = 1;\n  static b = 2;\n  constructor(x, y, z, w = x, v) {\n    this.x = x;\n    this.z = z;\n    this.w = w;\n    this.v = v;\n    f(x);\n  }\n}\n
+param-props-beside|class C { constructor({ a, b: [c] }: T, private x, [d] = [], ...e) {} }|class C {\n  x;\n  constructor({ a, b: [c] }, x, [d] = [], ...e) {\n    this.x = x;\n  }\n}\n
+param-props-derived|class D extends B {\n  a = this.b;\n  constructor(private x) {\n    f(x)\n    super(x)\n    g(this.x)\n  }\n}|class D extends B {\n  x;\n  a = this.b;\n  constructor(x) {\n    f(x);\n    super(x);\n    this.x = x;\n    g(this.x);\n  }\n}\n
+param-props-super-brackets|class D extends B { constructor(private x) { ;(super(x)); } }|class D extends B {\n  x;\n  constructor(x) {\n    (super(x));\n    this.x = x;\n  }\n}\n
+param-props-nested|class D extends B {\n  constructor(private x) {\n    class E extends F { constructor(private y) { super(y); } }\n    f(class extends F { constructor() { super(); } });\n    super(class { constructor(private z) {} });\n    f();\n  }\n  c = 1;\n}|class D extends B {\n  x;\n  constructor(x) {\n    class E extends F {\n      y;\n      constructor(y) {\n        super(y);\n        this.y = y;\n      }\n    }\n    f(class extends F {\n      constructor() {\n        super();\n      }\n    });\n    super(class {\n      z;\n      constructor(z) {\n        this.z = z;\n      }\n    });\n    this.x = x;\n    f();\n  }\n  c = 1;\n}\n
+param-props-read-later|class C {\n  a = () => this.x;\n  b = { m() { return this.x; }, n: function () { return this.x; } };\n  c = class { d = this.x; constructor(private y) {} };\n  static e = this.x;\n  f = this.g() + o.x;\n  constructor(private x) {}\n}|class C {\n  x;\n  a = () => this.x;\n  b = { m() {\n    return this.x;\n  }, n: function () {\n    return this.x;\n  } };\n  c = class {\n    y;\n    d = this.x;\n    constructor(y) {\n      this.y = y;\n    }\n  };\n  static e = this.x;\n  f = this.g() + o.x;\n  constructor(x) {\n    this.x = x;\n  }\n}\n
+param-props-overloads|class C { constructor(a: 1); constructor(private a) {} }\nclass D { constructor(a) {} }|class C {\n  a;\n  constructor(a) {\n    this.a = a;\n  }\n}\nclass D {\n  constructor(a) {\n  }\n}\n
+param-props-ambient|declare class C { constructor(private a); }\nf();|f();\n
+constructor-in-quotes|class C { 'constructor'(private a) {} }\nclass D { "constructor"(a); "constructor"(a) {} static "constructor"() {} }|class C {\n  a;\n  'constructor'(a) {\n    this.a = a;\n  }\n}\nclass D {\n  "constructor"(a) {\n  }\n  static "constructor"() {\n  }\n}\n
 enum-numbers|enum E { A, B, C = 5, D, "e f" = -2, G, H = 1_0, I, J = 1.5, K = A \0174 E.C, L = -(B + ~K), M = E["e f"], N = NaN }|var E;\n(function (E) {\n  E[E["A"] = 0] = "A";\n  E[E["B"] = 1] = "B";\n  E[E["C"] = 5] = "C";\n  E[E["D"] = 6] = "D";\n  E[E["e f"] = -2] = "e f";\n  E[E["G"] = -1] = "G";\n  E[E["H"] = 1_0] = "H";\n  E[E["I"] = E["H"] + 1] = "I";\n  E[E["J"] = 1.5] = "J";\n  E[E["K"] = E.A \0174 E.C] = "K";\n  E[E["L"] = -(E.B + ~E.K)] = "L";\n  E[E["M"] = E["e f"]] = "M";\n  E[E["N"] = NaN] = "N";\n})(E \0174\0174 (E = {}));\n
 enum-strings|enum E { A = "a", B = 'b', C = `c`, D = `${A}${1}`, F = 1 + A, G = (B), H = 3, I }|var E;\n(function (E) {\n  E["A"] = "a";\n  E["B"] = 'b';\n  E["C"] = `c`;\n  E["D"] = `${E.A}${1}`;\n  E["F"] = 1 + E.A;\n  E["G"] = (E.B);\n  E[E["H"] = 3] = "H";\n  E[E["I"] = 4] = "I";\n})(E \0174\0174 (E = {}));\n
 enum-names|enum E { default, 'a b' = 2, ["c"], [`d`] = "x", }|var E;\n(function (E) {\n  E[E["default"] = 0] = "default";\n  E[E['a b'] = 2] = 'a b';\n  E[E["c"] = 3] = "c";\n  E[`d`] = "x";\n})(E \0174\0174 (E = {}));\n
@@ -469,7 +525,7 @@ enum-lines|f()\nenum E { A }\n(1)\nenum F\n{ B = E.A };|f();\nvar E;\n(function 
 const-enum-first|"use strict"\nf(K.A)\nexport const enum K { A = 1 }\ng()\nconst enum L { B = K.A, C }\nenum E { D = L.B }|"use strict";\nexport var K;\n(function (K) {\n  K[K["A"] = 1] = "A";\n})(K \0174\0174 (K = {}));\nvar L;\n(function (L) {\n  L[L["B"] = K.A] = "B";\n  L[L["C"] = L["B"] + 1] = "C";\n})(L \0174\0174 (L = {}));\nf(K.A);\ng();\nvar E;\n(function (E) {\n  E[E["D"] = L.B] = "D";\n})(E \0174\0174 (E = {}));\n
 const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A }\n  if (a) { g(K.B); const enum K { B } }\n  const enum K { C = 2 }\n}|function f() {\n  "use strict";\n  let K;\n  (function (K) {\n    K[K["A"] = 0] = "A";\n  })(K \0174\0174 (K = {}));\n  (function (K) {\n    K[K["C"] = 2] = "C";\n  })(K \0174\0174 (K = {}));\n  g(K.A);\n  if (a) {\n    let K;\n    (function (K) {\n      K[K["B"] = 0] = "B";\n    })(K \0174\0174 (K = {}));\n    g(K.B);\n  }\n}\n
 ROWS
-[ "$nn" -ge 113 ] || bad "N: $nn rows (floor 113)"
+[ "$nn" -ge 122 ] || bad "N: $nn rows (floor 122)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
@@ -515,5 +571,5 @@ _refused function 'function delete() { }'
 _refused caught   'try { } catch (delete) { }'
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G ($fail failed, $pass passed)"; exit 1; fi
-echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 23 places, $nc contextual words in 26; $nf filed rows; $nn single shapes, $nt of the members of a type"
+echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 23 places, $nc contextual words in 27; $nf filed rows; $nn single shapes, $nt of the members of a type"
 exit 0
