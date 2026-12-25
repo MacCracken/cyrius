@@ -14168,17 +14168,20 @@ dlopen'd libraries.
 
 ### Kernel PIE (v6.1.7)
 
-The `kernel; --pie` form produces an ET_DYN kernel with RIP-relative `.text`
+On x86_64 the `kernel; --pie` form produces an ET_DYN kernel with RIP-relative `.text`
 and base-relative `e_entry` (`0xA8`), allowing a KASLR boot loader (AGNOS
 gnoboot) to slide the kernel to a random address. The kernel-PIE ELF wrapper
 is structurally validated (ET_DYN header, zero absolute `movabs`, RIP-relative
 code); non-PIE kernels remain **byte-identical to v6.1.6**. Live boot at a slid
 base awaits an AGNOS `--pie` harness (AGNOS is not yet pulling on it).
+An aarch64 or riscv64 kernel image stays ET_EXEC under `--pie`. riscv64's is the
+same file with and without it, for no address in its code is absolute
+([A riscv64 kernel image](#a-riscv64-kernel-image-684)).
 
 ### Limitations & Non-Support
 
 - PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8, riscv64 6.8.1)
-- Kernel-PIE is structurally complete but awaits AGNOS boot harness integration
+- Kernel PIE (x86_64) is structurally complete but awaits AGNOS boot harness integration
 - Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target: a
   `shared;` object's code is already position-independent (the same RIP-relative codegen)
 - Non-PIE output is always available and carries no performance cost
