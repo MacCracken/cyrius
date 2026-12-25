@@ -8,6 +8,7 @@
 #   async_timeout   (Linux, macOS) a signal during the wait read as "timed out", and the body was killed. On Linux so
 #                   did a stop and continue, and the limit was cut to 32 bits: 2^32 + 5 ms was 5 ms
 #   one event       (Linux) wakes every task that waits on the fd, and the second one's accept or read held the thread
+#   no pidfd        (Linux) with none to watch, a program held the thread, also past the caller's limit
 #   the port        (Windows) a socket that could not join the runtime's port posts nothing there: its task never ended
 #
 # HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
@@ -274,16 +275,26 @@ fn _fr_serve(rt, epfd): i64 { store64(rt, epfd); return 0; }
 #endif
 
 #ifdef CYRIUS_TARGET_LINUX
-# `/bin/sh -c "exit 3"` on `rt`, for `ms` at most (0: no limit).
-fn _fr_exit3(rt, ms): i64 {
+# `/bin/sh -c cmd` on `rt`, for `ms` at most (0: no limit).
+fn _fr_sh(rt, cmd, ms): i64 {
     var av: i64[4];
     av[0] = "/bin/sh";
     av[1] = "-c";
-    av[2] = "exit 3";
+    av[2] = cmd;
     av[3] = 0;
     var ev: i64[1];
     ev[0] = 0;
     return async_run_process(rt, "/bin/sh", &av, &ev, ms);
+}
+fn _fr_exit3(rt, ms): i64 { return _fr_sh(rt, "exit 3", ms); }
+
+# A program of 4 s with a limit of 200 ms: 1 when the time passed (-2) and the program is ended and reaped. 2: another
+# answer. 3: it was not reaped.
+fn _fr_late(rt): i64 {
+    if (_fr_sh(rt, "exec sleep 4", 200) != 0 - 2) { return 2; }
+    var st: i64[1];
+    if (sys_waitpid(0 - 1, &st, 1) != 0 - 10) { return 3; }
+    return 1;
 }
 
 # With no fd left for the program's pidfd: its exit code. 9: an fd could still be opened.
@@ -291,6 +302,14 @@ fn _fr_exit3_no_fd(): i64 {
     var rt = async_new();
     if (_fr_no_fd_left() != 1) { return 9; }
     return _fr_exit3(rt, 0);
+}
+# The one fd left is the limit's timer: the program gets no pidfd.
+fn _fr_late_no_pidfd(): i64 {
+    var rt = async_new();
+    var spare = sys_dup(1);
+    if (_fr_no_fd_left() != 1) { return 9; }
+    sys_close(spare);
+    return _fr_late(rt);
 }
 
 fn test_refused(): i64 {
@@ -315,6 +334,8 @@ fn test_refused(): i64 {
     assert_eq(_fr_ran, 1, "... having run once");
     async_run(rt);
     assert_eq(_fr_child(&_fr_exit3_no_fd), 3, "no fd left for the program's pidfd: still its exit code, 3");
+    assert_eq(_fr_child(&_fr_late_no_pidfd), 1,
+      "no pidfd, a program that outlasts its limit: -2, and it is ended (2: the wait ran past the limit)");
     return 0;
 }
 
@@ -459,10 +480,12 @@ fn _fr_two_sends(): i64 {
 const _FR_NR_READ = 0;
 const _FR_NR_ACCEPT = 43;
 const _FR_NR_POLL = 7;
+const _FR_NR_EPOLL_CTL = 233;
 #else
 const _FR_NR_READ = 63;
 const _FR_NR_ACCEPT = 202;
 const _FR_NR_POLL = 73;                                     # ppoll
+const _FR_NR_EPOLL_CTL = 21;
 #endif
 
 # An async_recv (`recv` 1) or an async_accept on an fd that is ready, when the call `nr` fails with `e`. 1: the task
@@ -515,6 +538,18 @@ fn _fr_no_look(): i64 {
     return task_join(rt, got);
 }
 
+# The limit's timer is watched, and the program's pidfd, which takes the next free fd, is not: -ENOSPC, as when the
+# user's epoll watches are used up.
+fn _fr_late_unwatched(): i64 {
+    var rt = async_new();
+    var timer = sys_dup(1);
+    var pidfd = sys_dup(1);
+    sys_close(timer);
+    sys_close(pidfd);
+    if (_fr_fails(_FR_NR_EPOLL_CTL, pidfd, 28) != 0) { return 7; }
+    return _fr_late(rt);
+}
+
 fn test_two(): i64 {
     test_group("two tasks wait on one fd: the event is one task's, and the other waits on");
     assert_eq(_fr_child(&_fr_two_accepts), 1, "two async_accepts, one client, then another (-1: the thread was held)");
@@ -531,13 +566,15 @@ fn test_calls_that_fail(): i64 {
     var e = _fr_child(&_fr_accept_eagain);
     if (e == 7) {
         # Only -ENOSYS from seccomp() comes here. Every real Linux host has seccomp and runs the rows.
-        assert_skip("an accept, a read or a poll that fails: seccomp() is -ENOSYS here (qemu-user)");
+        assert_skip("an accept, a read, a poll or an epoll_ctl that fails: seccomp() is -ENOSYS here (qemu-user)");
         return 0;
     }
     assert_eq(e, 1, "an accept that is -EAGAIN after all: the task waits on");
     assert_eq(_fr_child(&_fr_recv_eagain), 1, "a read that is -EAGAIN after all: the task waits on");
     assert_eq(_fr_child(&_fr_accept_no_look), 1, "poll(2) refused: the accept is made (-1: it waits for ever)");
     assert_eq(_fr_child(&_fr_look_eintr), 1, "a look that a signal cut short: the task looks again (2: it read)");
+    assert_eq(_fr_child(&_fr_late_unwatched), 1,
+      "a pidfd the reactor refuses, a program that outlasts its limit: -2, and it is ended (2: the wait ran past it)");
     return 0;
 }
 #endif

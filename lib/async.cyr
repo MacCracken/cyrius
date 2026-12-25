@@ -1367,16 +1367,32 @@ fn _async_reap_code(pid): i64 {
     var sb[8];
     var w = sys_waitpid(pid, &sb, 0);
     while (w == 0 - 4) { w = sys_waitpid(pid, &sb, 0); }
+    return _async_wait_code(w, pid, load32(&sb));
+}
+
+# What waitpid's answer `w` and its status word say of `pid`: the exit code, or -1.
+fn _async_wait_code(w, pid, status): i64 {
     if (w != pid) { return 0 - 1; }
-    var status = load32(&sb);
     if (WIFEXITED(status) == 1) { return WEXITSTATUS(status); }
     return 0 - 1;
 }
 
+# Park the current task for `ms` milliseconds, on no fd: `_async_expire` wakes it. 0.
+fn _async_park_ms(rt, ms): i64 {
+    var cur = load64(rt + 40);
+    store64(cur + 64, _async_deadline_ns(ms));
+    store64(cur + 16, TASK_WAITING);
+    return 0;
+}
+
 # Async subprocess task: on first run fork+exec the child and park on its pidfd
 # (readable when the child exits); on wake reap it and return the exit code as the
-# task result. ctx = { step, path, argv, envp, pid, pidfd, rt }; step 0 = not forked,
+# task result. ctx = { step, path, argv, envp, pid, pidfd (-1: none), rt }; step 0 = not forked,
 # 1 = forked and parked, 2 = retired and handed to a kill task (`_async_process_end`).
+# With no pidfd (a kernel before 5.3, no fd left, a sandbox), or one the reactor refuses (the user's epoll watches
+# are used up), nothing would wake the task: it looks for the child's end every 10 ms, and the other tasks and the
+# caller's limit run on. ⛔ The answer was -1 without a pidfd, after a wait that held the thread, and 0 with one
+# nobody watched, the child left unreaped. CHANGELOG [6.8.3]
 fn _async_process_task(ctx): i64 {
     if (load64(ctx) == 0) {
         var pid = sys_fork();
@@ -1386,18 +1402,18 @@ fn _async_process_task(ctx): i64 {
             sys_exit(127);                                       # exec failed
         }
         store64(ctx + 32, pid);
-        # With no pidfd (kernel < 5.3, no fd left), or a reactor that cannot watch it, nothing would wake the
-        # task: the child is waited for here, blocking, and the answer is its exit code, as on macOS. ⛔ That
-        # was -1 without a pidfd, and 0 with one nobody watched, the child left unreaped. CHANGELOG [6.8.3]
-        var pfd = sys_pidfd_open(pid, 0);
-        if (pfd < 0) { return _async_reap_code(pid); }
-        if (async_wait_fd(load64(ctx + 48), pfd) < 0) {
-            syscall(SYS_CLOSE, pfd);
-            return _async_reap_code(pid);
-        }
-        store64(ctx + 40, pfd);
         store64(ctx, 1);
-        return 0;
+        var pfd = sys_pidfd_open(pid, 0);
+        if (pfd >= 0) {
+            if (async_wait_fd(load64(ctx + 48), pfd) == 0) { store64(ctx + 40, pfd); return 0; }
+            syscall(SYS_CLOSE, pfd);
+        }
+    }
+    if (load64(ctx + 40) < 0) {
+        var sb[8];
+        var w = sys_waitpid(load64(ctx + 32), &sb, 1);           # WNOHANG
+        if (w == 0) { return _async_park_ms(load64(ctx + 48), 10); }
+        return _async_wait_code(w, load64(ctx + 32), load32(&sb));
     }
     # wake: the child has exited — reap it (returns at once) and close the pidfd.
     var code = _async_reap_code(load64(ctx + 32));
@@ -1418,7 +1434,7 @@ fn async_spawn_process(rt, path, argv, envp): i64 {
     store64(ctx + 16, argv);
     store64(ctx + 24, envp);
     store64(ctx + 32, 0);        # pid
-    store64(ctx + 40, 0);        # pidfd
+    store64(ctx + 40, 0 - 1);    # pidfd: none
     store64(ctx + 48, rt);
     return async_spawn(rt, &_async_process_task, ctx);
 }
