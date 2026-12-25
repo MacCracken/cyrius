@@ -323,6 +323,14 @@ _sh_cookie = 40000;
 assert_eq(_sh_talk(), 1, "K3 one of 40,000, asked for in three records and echoed in three");
 _sh_row(_SH_CL, 1, 1);
 assert_eq(_sh_talk(), 1, "K4 the same, the first of the three cut again");
+# The extensions of a ClientHello may be 65,535 bytes: 126 of this client's own, 6 around the cookie, 65,403 of it.
+_sh_row(_SH_SV, 0, _R_WHOLE);
+_sh_cookie = 65403;
+assert_eq(_sh_talk(), 1, "K5 the longest that fits the second ClientHello, 65,403 bytes");
+_sh_cookie = 65404;
+assert_eq(_sh_talk(), TLS_ERR_BUFFER_FULL, "K6 one byte more is refused");
+assert_eq(_sh_alert(), TLS_AD_INTERNAL_ERROR, "K6 with internal_error");
+assert_eq(tls_native_get_last_error(_sh_ctx), TLS_ERR_BUFFER_FULL, "K6 and the client has failed");
 _sh_cookie = 0 - 1;
 
 # ================================================================
