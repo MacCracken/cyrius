@@ -117,6 +117,8 @@
 #       src/frontend/parse/fn/const_eval.cyr): a local const (W1), an array's size (W2), an `#assert` (W3), a stack array's (W4);
 #       W5 the control, one that ends nowhere its context does. The branch's `}` ended the fn. W6 W7 an array's list: a `;` in
 #       the braces of an `if` value ends no list (`_gai_skip`, src/frontend/parse/decl/static_init.cyr)
+#   X   6.8.4: a head refused mid-way ends where it is written to: an if value's (X1: *unexpected else*, and nothing below was
+#       read), a `for`'s condition and step (X2: the block after it ended the fn); X5 a `for` header with a `(` left open ends at its body's `{` (it ran to the end of the file), X6 or at a `;`
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
 #   O   6.8.4: a statement with no `=` and an open `(` ends (`_stmt_rest_skip`, src/frontend/parse/assign.cyr): it ran to the
 #       end of the file, every fn below it with it; O3 the control
@@ -236,6 +238,12 @@
 # mutant: stack_size_left_open src/frontend/parse/stmt.cyr _stmt_stack_var "if (TOKTYP(S, _ce_extent(S, nt)) == 29) { STI(S, _ce_extent(S, nt)); }" => "" -> "W4 "
 # mutant: list_ends_in_a_branch src/frontend/parse/decl/static_init.cyr _gai_skip "if (t == 13) { b = b + 1; }" => "" -> "W6 "
 # mutant: list_past_its_semi src/frontend/parse/decl/static_init.cyr _gai_skip "if (_lx_br <= 0) {" => "if (d >= 0) {" -> "W7 "
+# mutant: if_value_head_left src/frontend/parse/ctrl.cyr _ie_arm "if (_hdr_skip_ok(S, he) == 1) { ERR_EXPECT(S, 11); STI(S, he - 1); }" => "" -> "X1 "
+# mutant: for_condition_left src/frontend/parse/ctrl.cyr PARSE_FOR "if (fs2 > GTI(S)) { ERR_EXPECT(S, 5); STI(S, fs2); }" => "" -> "X2 "
+# mutant: for_step_latched src/frontend/parse/ctrl.cyr PARSE_FOR "if (p0 == 0 && bb == 1) { _panic = 0; }" => "" -> "X2 "
+# mutant: for_paren_runs_on src/frontend/parse/ctrl.cyr PARSE_FOR "(tok == 13 || tok == 14 || tok == 5)" => "(tok == 14 || tok == 5)" -> "X5 "
+# mutant: for_semi_runs_on src/frontend/parse/ctrl.cyr PARSE_FOR "(tok == 13 || tok == 14 || tok == 5)" => "(tok == 13 || tok == 14)" -> "X6 "
+# mutant: for_stops_at_a_value src/frontend/parse/ctrl.cyr PARSE_FOR " && TOKTYP(S, he) != 13) { skg = 0; }" => ") { skg = 0; }" -> "X7 "
 # mutant: bracket_steps_semi src/frontend/parse/decl/array.cyr PARSE_ARRAY "_expect_step(S, 29);" => "if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); } STI(S, GTI(S) + 1);" -> "L1 "
 # mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "if (_expect_step(S, 1) == 0) {" => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }\n    STI(S, GTI(S) + 1);\n    if (nt < 0) {" -> "L2 "
 # mutant: rest_in_a_paren src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p <= 0) {" -> "O2 "
@@ -1784,6 +1792,65 @@ row W7 "control: a list and a branch in it with no \`}\`" 'fn f(): i64 {
 error:<source>:2:39: expected '}', got ';'
 error:<source>:3:12: $UY
 error:<source>:5:22: $UZ"
+row X1 "an if value's head with more in it, or less" 'fn f(): i64 {
+    var q = 2;
+    var k = if (q 5) { 1 } else { 2 };
+    q = yy;
+    k = 1 + if (q) { 1 } elif (q 5) { 3 } else { 2 };
+    q = yy;
+    return if (q +) { 1 } else { 2 };
+}
+'"$UGF" "error:<source>:3:19: expected ')', got number 5
+error:<source>:4:9: $UY
+error:<source>:5:34: expected ')', got number 5
+error:<source>:6:9: $UY
+error:<source>:7:19: unexpected ')'
+error:<source>:9:22: $UZ"
+row X2 "a for's condition, and its step" 'fn f(): i64 {
+    var q = 2;
+    for (q = 1; q < 2 5; q = q + 1) { q = yy; }
+    { q = yy; }
+    for (q = 1; q < 2; q = q +) { q = yy; }
+    { q = yy; }
+    return q;
+}
+'"$UGF" "error:<source>:3:23: expected ';', got number 5
+error:<source>:3:43: $UY
+error:<source>:4:11: $UY
+error:<source>:5:31: unexpected ')'
+error:<source>:5:39: $UY
+error:<source>:6:11: $UY
+error:<source>:9:22: $UZ"
+row X5 "a for's header with a \`(\` left open" 'fn f(q: i64): i64 {
+    for (q = 1; q < 2; q = f(q) { q = yy; }
+    { q = yy; }
+    for (var i = 0; i < 3; i = i + 1 { q = yy; }
+    return q;
+}
+fn g(): i64 { return zz; }
+syscall(60, f(1) + g());
+' "error:<source>:2:33: expected ')', got '{'
+error:<source>:2:39: $UY
+error:<source>:3:11: $UY
+error:<source>:4:38: expected ')', got '{'
+error:<source>:4:44: $UY
+error:<source>:7:22: $UZ"
+row X6 "... and no brace" 'fn f(q: i64): i64 {
+    for (q = 1; q < 2; q = q + 1 q = 3;
+    q = yy;
+    return q;
+}
+fn g(): i64 { return zz; }
+syscall(60, f(1) + g());
+' "error:<source>:2:34: expected ')', got identifier 'q'
+error:<source>:3:9: $UY
+error:<source>:6:22: $UZ"
+accept X7 "control: an if value in a condition and a step" 'fn f(q: i64): i64 {
+    for (q = 1; q < if (q) { 5 } else { 2 }; q = (q + 1) * if (q > 100) { 3 } else { 1 }) { q = q + 0; }
+    return q;
+}
+syscall(60, f(1));
+' 5
 row L1 "an array with no \`]\`, then a statement" 'fn f(): i64 {
     var q = 2;
     var b[3 ;
@@ -1840,8 +1907,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 199 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 797 ] || bad "floor: $((pass + fail)) row-legs ran (floor 797) - rows or legs were lost"
+# The corpus floor: 204 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 817 ] || bad "floor: $((pass + fail)) row-legs ran (floor 817) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

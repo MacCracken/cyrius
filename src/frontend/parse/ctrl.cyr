@@ -405,9 +405,15 @@ fn _ie_arm(S, st): i64 {
     var kw = GTI(S);
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 10) { _unp_unlatch(S); ERR_EXPECT(S, 10); }
+    var he = _hdr_end(S, GTI(S));
     STI(S, GTI(S) + 1);
     var patch = ECOND(S);
-    if (PEEKT(S) != 11) { _unp_unlatch(S); }   # 6.8.4: `if (h[0] 5) { .. }` too
+    if (PEEKT(S) != 11) {
+        _unp_unlatch(S);   # 6.8.4: `if (h[0] 5) { .. }` too
+        # 6.8.4: a head left mid-way is stepped to its end, as a statement's (`_blk_open`): `if (n 5) { 1 } else { 2 }`
+        # stood on its `)`, the branch was no branch, and *unexpected else* ended the reading of the file. CHANGELOG [6.8.4]
+        if (_hdr_skip_ok(S, he) == 1) { ERR_EXPECT(S, 11); STI(S, he - 1); }
+    }
     _hdr_rparen(S);
     _ie_branch(S, st);
     var skip = EJMP0(S);
@@ -1158,7 +1164,9 @@ fn _for_step_assign(S, noff): i64 {
 # '='" and "expected '=', got '+'"), or the step was replayed from the token after the missing `;` (`for (var i = 0;
 # i < 3 i = i + 1)` added "expected '=', got identifier 'i'"). -1 when the header from its `(` (the cursor) to `he`
 # holds its two `;` at its own depth; else the error count before it is parsed. CHANGELOG [6.7.17]
+var _for_s2 = 0;   # 6.8.4: the header's second `;`, 0 when it has not two
 fn _for_semis(S, he): i64 {
+    _for_s2 = 0;
     if (he < 0) { return 0 - 1; }
     var d = 0;
     var n = 0;
@@ -1172,7 +1180,7 @@ fn _for_semis(S, he): i64 {
         elif (t == 5) { if (d == 1) { n = n + 1; if (n == 1) { s1 = i; } else { s2 = i; } } }
         i = i + 1;
     }
-    if (n == 2) { return _for_empty(S, s1, s2, he); }
+    if (n == 2) { _for_s2 = s2; return _for_empty(S, s1, s2, he); }
     if (n > 2) { return 0 - 1; }
     return _err_n;
 }
@@ -1949,6 +1957,7 @@ fn PARSE_FOR(S): i64 {
     }
     var he = _hdr_end(S, GTI(S));
     var fsm = _for_semis(S, he);   # 6.7.17: a header missing a `;`
+    var fs2 = _for_s2;
     if (PEEKT(S) != 10) { ERR_EXPECT(S, 10); }
     STI(S, GTI(S) + 1);
     _PARSE_STMT_NESTED(S);   # 6.6.16: the init is inside the `for` (parse/stmt.cyr)
@@ -1970,6 +1979,7 @@ fn PARSE_FOR(S): i64 {
     var _ire_for = IR_ENABLED(S);
     if (_ire_for >= 1) { ir_emit(S, IR_NOP, 0, ltop, 0); }
     var cpat = ECOND(S);
+    if (fs2 > GTI(S)) { ERR_EXPECT(S, 5); STI(S, fs2); }   # 6.8.4: the step begins past the `;`, not at what is left of the condition
     _expect_step(S, 5);
     if (fsm >= 0) { STI(S, he - 1); }
     var sst = GTI(S);
@@ -1982,15 +1992,22 @@ fn PARSE_FOR(S): i64 {
                 if (dep == 0) { skg = 0; }
                 else { dep = dep - 1; STI(S, GTI(S) + 1); }
             }
+            elif (tok == 12) { skg = 0; }
+            elif ((tok == 13 || tok == 14 || tok == 5) && TOKTYP(S, he) != 13) { skg = 0; }
             else { STI(S, GTI(S) + 1); } }
     }
-    STI(S, GTI(S) + 1);
+    # 6.8.4: a header with a `(` left open ends at the first `{`, the body's (or a `;`): the step ran on to the end of the file for its
+    # `)`, *unexpected end of input*, and nothing below was read. CHANGELOG [6.8.4]
+    if (PEEKT(S) == 11) { STI(S, GTI(S) + 1); }
+    elif (PEEKT(S) == 13) { ERR_EXPECT(S, 11); he = GTI(S); }
+    else { he = 0 - 1; _had_error = 1; _panic = 1; }   # the step's replay says it, where its value ends
     var bb = _blk_open(S, p0, he);
     _loop_body_b(S, 0, bb);   # 6.6.7: counts the loop (the for's scope is already open)
     _blk_close(S, bb);
     _cont_close(S, cfwb);   # continue lands here, the step expression
     # Emit step: replay as assignment or compound assignment
     _for_step_at(S, sst, fsm);
+    if (p0 == 0 && bb == 1) { _panic = 0; }   # 6.8.4: the `for` ends at its `}`: a refused step is the header's, and what follows is read
     EJMP(S, ltop);
     ECOND_LAND(S, cpat);
     var bpat = L64(S + 0x18F840);
