@@ -232,7 +232,12 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 
 ### Metrics
 
-@@METRICS@@ 
+- **cycc is 2,899,712 B**, as at 6.8.2, and so are `cycc-native-aarch64` (3,538,256 B) and the aarch64, riscv64 and cx cross compilers; `cycc_win` is 3,489,280 B (3,489,792). The one file
+  of the compiler's image that changed is the allocator (48 B of code), and a self-compile runs the same count of instructions, 5,675 M: 336 ms in the recorded run on a quiet anshan (325 at 6.8.2), and head to
+  head on one core, the least of 15 runs, 320 ms against 316.
+- **`release-gate.sh` is GREEN on `7c6da1dd9`**: the fixpoint, the seed derivation, check.sh 771 of 771 shell gates and the driver's 128 rows with 0 SKIPs, the stub sweep, and all 3,005 declared gate
+  mutants killed, each by its named row. ecb, ach, cass, pi and rv compile the compiler to the same bytes on real hardware and pass the 1,011 files of the corpus; what a machine
+  cannot run it skips by name. The commits after it change documents and the version only.
 
 ## [6.8.2] — 2026-12-24
 
