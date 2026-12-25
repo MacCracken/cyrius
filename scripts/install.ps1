@@ -138,6 +138,16 @@ if ($tarVer -and ($Ver -ne $tarVer)) {
 }
 $VerDir = Join-Path $CyriusHome "versions\$Ver"
 
+# 6.8.4: what is no whole toolchain is refused before anything is made. The directories below came first: a stage with no
+# lib\ left versions\<v> behind, and one with an empty bin\ over an earlier version was "installed", with `current` naming
+# it and the earlier cycc.exe answering. scripts/cass-install-gate.ps1 runs both on real Windows. CHANGELOG [6.8.4]
+if (-not (Test-Path -LiteralPath "$Stage\bin\cycc.exe" -PathType Leaf)) {
+    throw "no bin\cycc.exe in $Stage - refusing to install a toolchain with no compiler"
+}
+if (-not (Get-ChildItem -LiteralPath "$Stage\lib" -Force -ErrorAction SilentlyContinue)) {
+    throw "no lib\ in $Stage, or an empty one - refusing to install a toolchain with no stdlib"
+}
+
 foreach ($d in @("$VerDir\bin", "$VerDir\lib", "$CyriusHome\bin", "$CyriusHome\lib")) {
     New-Item -ItemType Directory -Force -Path $d | Out-Null
 }

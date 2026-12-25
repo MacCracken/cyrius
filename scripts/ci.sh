@@ -41,8 +41,6 @@ echo "=== Cyrius CI Setup ==="
 echo "  version: $VERSION"
 echo "  target:  $CYRIUS_HOME"
 
-mkdir -p "$CYRIUS_HOME/bin"
-
 echo "  fetching $TARBALL..."
 curl -sfL "$URL" -o "$TD/$TARBALL" || {
     echo "error: failed to download $URL"
@@ -153,9 +151,17 @@ STAGE="cyrius-${VERSION}-x86_64-linux"
 tar xzf "$TD/$TARBALL" -C "$TD"
 rm -f "$TD/$TARBALL"
 EX="$TD/$STAGE"
+# Nothing is made in $CYRIUS_HOME before the archive is known to have a compiler, a CLI and a stdlib. An empty bin/ or lib/
+# passed for one: over an earlier version `current` named the new one while the old compiler answered. CHANGELOG [6.8.4]
 for _need in bin lib; do
-    [ -d "$EX/$_need" ] || {
-        echo "error: $TARBALL has no $STAGE/$_need/ — not a Cyrius release tarball; refusing to install it" >&2
+    [ -n "$(ls -A "$EX/$_need" 2>/dev/null)" ] || {
+        echo "error: $TARBALL has no $STAGE/$_need/, or an empty one — not a Cyrius release tarball; refusing to install it" >&2
+        exit 1
+    }
+done
+for _need in cycc cyrius; do
+    [ -f "$EX/bin/$_need" ] || {
+        echo "error: $TARBALL has no $STAGE/bin/$_need — not a release that this script can install" >&2
         exit 1
     }
 done
@@ -234,6 +240,7 @@ else
         echo "error: could not point $CYRIUS_HOME/lib at $VD/lib — $CYRIUS_HOME/bin left as it was" >&2
         exit 1
     }
+    mkdir -p "$CYRIUS_HOME/bin"
     for bin in "$VD"/bin/*; do
         [ -f "$bin" ] && ln -sf "$bin" "$CYRIUS_HOME/bin/$(basename "$bin")"
     done
