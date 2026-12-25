@@ -572,6 +572,12 @@ fn TS_SCAN_DEC(src, src_len, start): i64 {
     return p;
 }
 
+# 1 when a number literal begins at `p`: a digit, or a `.` and a digit (`.5`).
+fn TS_BEGINS_NUMBER(src, src_len, p): i64 {
+    if (load8(src + p) == 46) { return TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 1)); }
+    return TS_ISDIGIT(load8(src + p));
+}
+
 fn TS_SCAN_HEX(src, src_len, start): i64 {
     var p = start;
     while (p < src_len) {
@@ -636,12 +642,11 @@ fn TS_EMIT_INT(ts_base, src, src_len, start): i64 {
     if (c0 != 48 || (p + 1 >= src_len) || (load8(src + p + 1) != 120 && load8(src + p + 1) != 88
         && load8(src + p + 1) != 111 && load8(src + p + 1) != 79
         && load8(src + p + 1) != 98 && load8(src + p + 1) != 66)) {
-        # Fractional part: `.\d+`
+        # Fractional part: `.` and any digits. The `.` right after a number is always the number's:
+        # `1.` and `1.e3` are whole literals, `1..toString()` a member of `1.`.
         if (end < src_len && load8(src + end) == 46) {
-            if (end + 1 < src_len && TS_ISDIGIT(load8(src + end + 1)) == 1) {
-                is_float = 1;
-                end = TS_SCAN_DEC(src, src_len, end + 1);
-            }
+            is_float = 1;
+            end = TS_SCAN_DEC(src, src_len, end + 1);
         }
         # Exponent part: `e[+-]?\d+` or `E[+-]?\d+`
         if (end < src_len) {
@@ -1286,7 +1291,8 @@ fn TS_LEX_OP_QUESTION(ts_base, src, src_len, p): i64 {
         TS_ADDTOK(ts_base, TS_TOK_QQ, 0);
         return p + 2;
     }
-    if (c1 == 46) {
+    # `a?.5:b` is a conditional: before a digit the `.` is the number's
+    if (c1 == 46 && TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 2)) == 0) {
         TS_ADDTOK(ts_base, TS_TOK_Q_DOT, 0);
         return p + 2;
     }
@@ -1295,8 +1301,7 @@ fn TS_LEX_OP_QUESTION(ts_base, src, src_len, p): i64 {
 }
 
 # . -> ...
-# (Numeric .5 / 1.5 / 1e3 are P1.x float literals; . is the only
-#  base case here. ... is rest/spread.)
+# (`.5` is a number, read before this; `...` is rest / spread.)
 fn TS_LEX_OP_DOT(ts_base, src, src_len, p): i64 {
     var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
     if (c1 == 46) {
@@ -1807,8 +1812,8 @@ fn TS_LEX(ts_base, src, src_len): i64 {
                 p = id_end;
             }
 
-            # ─── Integer literal ──────────────────────────────────────
-            elif (TS_ISDIGIT(c) == 1) {
+            # ─── Number literal ───────────────────────────────────────
+            elif (TS_BEGINS_NUMBER(src, src_len, p) == 1) {
                 var int_end = TS_EMIT_INT(ts_base, src, src_len, p);
                 if (int_end < 0) { return 0 - 1; }
                 p = int_end;
