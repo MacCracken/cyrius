@@ -13,8 +13,10 @@
 # are); S each of them again, but for the park beside a woken fd, while a handled signal comes in every 20 ms. H
 # two servers of lib/sandhi.cyr and a client that says nothing, whose 408 this process times by its own good clock
 # (6.8.4): sandhi_server_run_async, where the request's budget is a park beside the listener's shorter one, so the
-# rule is lib/async.cyr's; and sandhi_server_run_opts, whose wait is sandhi's. Linux alone has seccomp; qemu-user has
-# none. That a libssl upload is not cut there: L12 of crypto/tls_libssl_idle_timeout.tcyr. CHANGELOG [6.8.3]
+# rule is lib/async.cyr's; and sandhi_server_run_opts, whose wait is sandhi's. A server never ends by itself: its
+# child is stopped once the second client has been answered, not after 20 s. No child outlives this process, and the
+# last row of H holds that. Linux alone has seccomp; qemu-user has none. That a libssl upload is not cut there: L12 of
+# crypto/tls_libssl_idle_timeout.tcyr. CHANGELOG [6.8.3]
 include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -186,10 +188,22 @@ fn _rc_child(what, signals): i64 {
     return 1;
 }
 
+# In a forked child, first of all: it ends when `me`, the process that forked it, does. A test that is killed half-way
+# stops nothing itself, and a server would listen on for good.
+fn _rc_end_with(me): i64 {
+    sys_prctl(1, 9, 0, 0, 0);                               # PR_SET_PDEATHSIG, SIGKILL
+    if (sys_getppid() != me) { sys_exit(99); }              # `me` had ended before that call
+    return 0;
+}
+
 # The child's answer; 98 when it was still at it after 20 s (it is stopped then), -1 when a signal ended it.
 fn _rc_run(what, signals = 0): i64 {
+    var me = sys_getpid();
     var pid = sys_fork();
-    if (pid == 0) { sys_exit(_rc_child(what, signals)); }
+    if (pid == 0) {
+        _rc_end_with(me);
+        sys_exit(_rc_child(what, signals));
+    }
     if (pid < 0) { return 99; }
     var st[8];
     store64(&st, 0);
@@ -246,8 +260,10 @@ fn _rc_server(how, silent, asked): i64 {
     store64(&sl, 16);
     sys_getsockname(held, &sa, &sl);
     var port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    var me = sys_getpid();
     var pid = sys_fork();
     if (pid == 0) {
+        _rc_end_with(me);
         if (_rc_refuse_clock() != 0 || clock_now_ms() != 0) { sys_exit(99); }
         var flag: i64[1];
         flag[0] = 0;
@@ -274,6 +290,35 @@ fn _rc_server(how, silent, asked): i64 {
     return 0;
 }
 
+# A process that forks such a child and is killed: 1 when the child ended with it, 0 when it was still there 5 s later.
+# The child holds the write end of a pipe, so its end is the pipe's.
+fn _rc_orphan_ends(): i64 {
+    var fds[8];
+    sys_pipe(&fds);
+    var pid = sys_fork();
+    if (pid == 0) {
+        var me = sys_getpid();
+        if (sys_fork() == 0) {
+            _rc_end_with(me);
+            sys_write(load32(&fds + 4), "x", 1);
+        }
+        sleep_ms(20000);
+        sys_exit(0);
+    }
+    sys_close(load32(&fds + 4));
+    var b[8];
+    var there = sys_read(load32(&fds), &b, 1);              # 1: the child has made its call
+    if (pid > 0) {
+        sys_kill(pid, 9);
+        var ws[8];
+        sys_waitpid(pid, &ws, 0);
+    }
+    var ended = 0;
+    if (there == 1 && fd_wait_ready(load32(&fds), 0, 5000) == 1 && sys_read(load32(&fds), &b, 1) == 0) { ended = 1; }
+    sys_close(load32(&fds));
+    return ended;
+}
+
 fn _rc_rows(): i64 {
     test_group("6.8.3 — with no clock to read, a bounded wait still ends (98: it never did)");
     var code = _rc_run(0);
@@ -297,6 +342,7 @@ fn _rc_rows(): i64 {
     _rc_server(0, "H run_async answers a silent client 408 at its budget", "H ... and goes on serving");
     _rc_server(1, "H and so does run_async with a stop flag", "H ... and goes on serving with one");
     _rc_server(2, "H run_opts answers a silent client 408 at its budget", "H ... and goes on to the next client");
+    assert_eq(_rc_orphan_ends(), 1, "H a child ends with the process that started it");
     code = _rc_run(4);
     if (code == 96) {
         assert_skip("L no libssl here (x86_64 Linux with libssl.so.3 and the dlopen helper)");
