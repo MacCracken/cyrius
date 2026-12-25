@@ -1835,7 +1835,8 @@ fn test_accept12_direct(): i64 {
 # and second ClientHello) and the client's HelloRetryRequest / ServerHello checks. A deterministic
 # mutation pass over valid messages — 1 to 4 random bytes overwritten, or the message truncated —
 # on every host: every call must come back with TLS_OK, a length, or a TLS_ERR_* code, never a
-# fault. (fuzz/tls_client_hello.fcyr, compiled only, rarely reaches the extension block.)
+# fault. (fuzz/tls_client_hello.fcyr does the same to the ClientHello parsers, in far more cases, on
+# the hosts that run the fuzz corpus.)
 var _gf_rng = 88172645463325252;
 fn _gf_next(): i64 {
     var x = _gf_rng;
