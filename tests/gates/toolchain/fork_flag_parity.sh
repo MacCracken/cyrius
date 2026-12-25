@@ -1292,7 +1292,8 @@ while IFS='|' read -r l c d; do
     if [ "$rc" = 0 ] && [ "$(etype "$T/ri")" = 0200 ] && [ "$(entry "$T/ri")" = 0000000080200000 ]; then cp "$T/ri" "$T/rk"
     else bad "kernel $l CYRIUS_KERNEL=1: rc $rc, entry $(entry "$T/ri"), $(wc -c < "$T/ri" | tr -d ' ') bytes: $(head -1 "$T/ri.err") (want a kernel image at 0x80200000)"; continue; fi
     n=$(od -An -j96 -N8 -tu8 "$T/rk" | tr -d ' ')
-    tail -c +4097 "$T/rk" | head -c "$n" > "$T/rseg"
+    tail -c +4097 "$T/rk" > "$T/rt"
+    head -c "$n" "$T/rt" > "$T/rseg"
     { echo 'kernel;'; cat "$T/k.cyr"; } > "$T/kl.cyr"
     src=$T/kl.cyr; rvk CYRIUS_KERNEL=0
     { [ "$rc" = 0 ] && cmp -s "$T/ri" "$T/rk"; } || bad "kernel $l a \`kernel;\` source: rc $rc, not the image CYRIUS_KERNEL=1 gives: $(head -1 "$T/ri.err")"
