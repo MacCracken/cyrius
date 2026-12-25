@@ -112,6 +112,7 @@
 # mutant: local_unbound src/frontend/parse/decl/struct_lit.cyr _STRUCT_LIT_LOCAL "    _ann_refd_bind_l(S, named);" => "" -> "DU4 "
 # mutant: global_unbound src/frontend/parse/decl/struct_lit.cyr PARSE_STRUCT_INIT "    _ann_refd_bind_g(S, vcnt);" => "" -> "DU5 "
 # mutant: field_of_it_unread src/frontend/parse/decl/gvar.cyr _lit_ann_word "if (e == 41 || e == 28 || _cex_binop(e) == 1) { return 0; }" => "" -> "DU8 "
+# mutant: read_keeps_silent src/frontend/parse/decl/gvar.cyr _lit_ann_word "    _unp_syn = 1;" => "" -> "DP6b "
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -928,6 +929,17 @@ trait Tr { fn d(self): i64 { var y: *Foo = Foo { 1, 2, 3 }; return y.b; } }
 syscall(60, 2);
 ' "error:<source>:6:35: $(dmsg x Foo)
 error:<source>:7:44: $(dmsg y Foo)"
+exact1 "DP6b ... that reads a field of a T: a type that is no struct whatever T is" "$DD"'fn g<T>(k: T): i64 { var x: *T = Foo { 1, 2, 3 }; return k.a; }
+fn h<T>(k: T): i64 { var x: Vec<T> = Foo { 1, 2, 3 }; return k.a; }
+fn i<T>(k: T): i64 { var x: slice<T> = Foo { 1, 2, 3 }; return k.a; }
+fn j<T>(k: T): i64 { var x: [T] = (Foo { 1, 2, 3 }); return k.a; }
+fn l<T>(k: T): i64 { var x: *fn(T): i64 = Foo { k.a, 2, 3 }; return k.a; }
+syscall(60, 2);
+' "error:<source>:6:34: $(dmsg x Foo)
+error:<source>:7:38: $(dmsg x Foo)
+error:<source>:8:40: $(dmsg x Foo)
+error:<source>:9:36: $(dmsg x Foo)
+error:<source>:10:43: $(dmsg x Foo)"
 exact1 "DP7 a generic at two types, an #inline fn at two calls: once" "$DD"'fn g<T>(t: T): i64 { var x: *T = Foo { 1, 2, 3 }; return x.b; }
 #inline
 fn h(z: i64): i64 { var y: i64 = Foo { 1, 2, 3 }; return y.b + z; }
@@ -1098,6 +1110,6 @@ error:<source>:7:28: $(dmsg x Foo)" ]; then
 done
 
 echo "struct_literal_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
-[ $((pass + fail)) -ge 277 ] || { echo "FAIL: only $((pass + fail)) rows ran, the floor is 277"; exit 1; }
+[ $((pass + fail)) -ge 278 ] || { echo "FAIL: only $((pass + fail)) rows ran, the floor is 278"; exit 1; }
 [ "$fail" -eq 0 ] || exit 1
 exit 0

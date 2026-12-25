@@ -983,7 +983,9 @@ fn _lit_ann_word(S): i64 {
         if (e == 41 || e == 28 || _cex_binop(e) == 1) { return 0; }
     }
     STI(S, l);   # at the literal's name, in a wrap and before a `<..>` too
+    _unp_syn = 1;   # whatever T is: said by the read of a generic nothing calls (`*T`, `Vec<T>`: no struct)
     _lit_ann_err(S, TOKVAL(S, a - 2));
+    _unp_syn_off();
     STI(S, h);
     return _ann_refd_mark(S, TOKVAL(S, a - 2));
 }
