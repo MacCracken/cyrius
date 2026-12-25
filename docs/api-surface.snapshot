@@ -4020,6 +4020,8 @@ sankoch::zstd_decompress/4
 sankoch::zstd_decompress_capped/5
 sankoch::zstd_decompress_with_ratio_cap/5
 sankoch::zstd_frame_content_size/2
+security::landlock_abi/0
+security::landlock_fs_rights/1
 sha1::sha1/3
 shadow::shadow_getspnam/4
 shadow::shadow_getspnam_r/4

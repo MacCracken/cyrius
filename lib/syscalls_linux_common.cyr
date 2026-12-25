@@ -437,15 +437,23 @@ fn sys_getgid(): i64 { return syscall(SYS_GETGID); }
 fn sys_geteuid(): i64 { return syscall(SYS_GETEUID); }
 # Get the calling process's effective group ID.
 fn sys_getegid(): i64 { return syscall(SYS_GETEGID); }
-# Set the calling process's real user ID. Requires CAP_SETUID.
+# The calls that change who the process is.
+# ⛔ On Linux each of the five changes the calling THREAD alone (libc's functions change every thread of the process): a
+# thread that is already running keeps its ids, root's included. Drop privilege before the first thread starts. On macOS
+# the first three change the whole process.
+# The order of a drop: sys_setgroups, sys_setresgid, sys_setresuid (once the user id is no longer root's the other two
+# are refused). Read each answer: a drop that failed leaves the program running with what it had.
+# Held by tests/tcyr/crossos/privilege_wrappers.tcyr. CHANGELOG [6.8.3]
+#
+# Set the user id: with CAP_SETUID the real, the effective and the saved one; without it the effective one alone, to
+# the real or the saved id, and any other is -1.
 fn sys_setuid(uid): i64 { return syscall(SYS_SETUID, uid); }
-# Set the calling process's real group ID. Requires CAP_SETGID.
+# Set the group id, by sys_setuid's rules (CAP_SETGID).
 fn sys_setgid(gid): i64 { return syscall(SYS_SETGID, gid); }
-# Set the calling process's supplementary groups from `size` 32-bit ids (an i64 list: lib/grp.cyr's grp_setgroups).
+# Set the supplementary groups from `size` 32-bit ids (an i64 list: lib/grp.cyr's grp_setgroups). Needs CAP_SETGID.
 fn sys_setgroups(size, list): i64 { return syscall(SYS_SETGROUPS, size, list); }
-# Drop real / effective / saved UID atomically. Firecracker
-# jailer pattern: pre-execve, per-VM UID drop. Pairs with
-# sys_setresgid (gid first per Linux order-of-ops). Async-signal-safe.
+# Set the real, the effective and the saved user id in one call (-1 leaves that one as it is). With all three another
+# id than 0, root's capabilities are gone with them and no call brings them back. Async-signal-safe.
 fn sys_setresuid(ruid, euid, suid): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 0 - 78;
@@ -454,8 +462,7 @@ fn sys_setresuid(ruid, euid, suid): i64 {
     return syscall(SYS_SETRESUID, ruid, euid, suid);
     #endif
 }
-# Drop real / effective / saved GID atomically. Pairs with
-# sys_setresuid. Async-signal-safe.
+# Set the real, the effective and the saved group id in one call, before sys_setresuid. Async-signal-safe.
 fn sys_setresgid(rgid, egid, sgid): i64 {
     #ifdef CYRIUS_TARGET_MACOS
     return 0 - 78;

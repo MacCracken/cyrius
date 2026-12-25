@@ -1,0 +1,429 @@
+# landlock_ruleset.tcyr — CROSS-HOST, 6.8.3: a Landlock ruleset built from lib/security.cyr's constants takes away the
+# rights they name, and landlock_abi / landlock_fs_rights say what the running kernel has.
+#
+# ⛔ WHY. Nothing ran the three calls, and lib/security.cyr held the rights of Linux 5.13 alone: a program that handled
+# "every right" left truncate, device ioctls and the network open. Its header left out the step without which the last
+# call is refused, and a sandbox that was never entered looks like one that was.
+#
+# THE ROWS
+#   C  every target: the constants, by the numbers of linux/landlock.h, and landlock_fs_rights by ABI
+#   D  every system with no Landlock: landlock_abi is 0 and each call declines (-78 on macOS, -38 on Windows and cx)
+#   K  Linux: the kernel itself, asked one bit at a time, takes exactly the rights the constants give its ABI
+#   S  Linux: the steps of lib/security.cyr's header, in a child. It handles every right and allows reads beneath one
+#      directory: there it reads and does nothing else; beside it, nothing
+#   H  Linux: a right that is not handled stays open
+#   N  Linux, ABI 4: a port rule gives back the one right it names, on its port
+#   P  Linux, ABI 6: a process scoped for signals reaches itself and no process outside
+# A kernel without Landlock (one before 5.13, one built or started without it, qemu-user) is named as not run. An ABI
+# past 12 may know more rights than these: K asks there only that each of these is taken.
+# Mutants: tests/data/mutants/privilege.txt. CHANGELOG [6.8.3]
+include "lib/security.cyr"
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+fn _ll_constant_rows(): i64 {
+    test_group("6.8.3 — C: the constants are the kernel's");
+    assert_eq(LANDLOCK_ACCESS_FS_EXECUTE, 1, "C EXECUTE is bit 0");
+    assert_eq(LANDLOCK_ACCESS_FS_WRITE_FILE, 1 << 1, "C WRITE_FILE is bit 1");
+    assert_eq(LANDLOCK_ACCESS_FS_READ_FILE, 1 << 2, "C READ_FILE is bit 2");
+    assert_eq(LANDLOCK_ACCESS_FS_READ_DIR, 1 << 3, "C READ_DIR is bit 3");
+    assert_eq(LANDLOCK_ACCESS_FS_REMOVE_DIR, 1 << 4, "C REMOVE_DIR is bit 4");
+    assert_eq(LANDLOCK_ACCESS_FS_REMOVE_FILE, 1 << 5, "C REMOVE_FILE is bit 5");
+    assert_eq(LANDLOCK_ACCESS_FS_MAKE_CHAR, 1 << 6, "C MAKE_CHAR is bit 6");
+    assert_eq(LANDLOCK_ACCESS_FS_MAKE_DIR, 1 << 7, "C MAKE_DIR is bit 7");
+    assert_eq(LANDLOCK_ACCESS_FS_MAKE_REG, 1 << 8, "C MAKE_REG is bit 8");
+    assert_eq(LANDLOCK_ACCESS_FS_MAKE_SOCK, 1 << 9, "C MAKE_SOCK is bit 9");
+    assert_eq(LANDLOCK_ACCESS_FS_MAKE_FIFO, 1 << 10, "C MAKE_FIFO is bit 10");
+    assert_eq(LANDLOCK_ACCESS_FS_MAKE_BLOCK, 1 << 11, "C MAKE_BLOCK is bit 11");
+    assert_eq(LANDLOCK_ACCESS_FS_MAKE_SYM, 1 << 12, "C MAKE_SYM is bit 12");
+    assert_eq(LANDLOCK_ACCESS_FS_REFER, 1 << 13, "C REFER is bit 13");
+    assert_eq(LANDLOCK_ACCESS_FS_TRUNCATE, 1 << 14, "C TRUNCATE is bit 14");
+    assert_eq(LANDLOCK_ACCESS_FS_IOCTL_DEV, 1 << 15, "C IOCTL_DEV is bit 15");
+    assert_eq(LANDLOCK_ACCESS_FS_RESOLVE_UNIX, 1 << 16, "C RESOLVE_UNIX is bit 16");
+    assert_eq(LANDLOCK_ACCESS_NET_BIND_TCP, 1, "C BIND_TCP is bit 0");
+    assert_eq(LANDLOCK_ACCESS_NET_CONNECT_TCP, 2, "C CONNECT_TCP is bit 1");
+    assert_eq(LANDLOCK_ACCESS_NET_BIND_UDP, 4, "C BIND_UDP is bit 2");
+    assert_eq(LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP, 8, "C CONNECT_SEND_UDP is bit 3");
+    assert_eq(LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET, 1, "C the scope ABSTRACT_UNIX_SOCKET is bit 0");
+    assert_eq(LANDLOCK_SCOPE_SIGNAL, 2, "C the scope SIGNAL is bit 1");
+    assert_eq(LANDLOCK_PERMISSION_NAMESPACE_USE, 1, "C the permission NAMESPACE_USE is bit 0");
+    assert_eq(LANDLOCK_PERMISSION_CAPABILITY_USE, 2, "C the permission CAPABILITY_USE is bit 1");
+    assert_eq(LANDLOCK_RULE_PATH_BENEATH, 1, "C the rule PATH_BENEATH is 1");
+    assert_eq(LANDLOCK_RULE_NET_PORT, 2, "C the rule NET_PORT is 2");
+    assert_eq(LANDLOCK_RULE_NAMESPACE, 3, "C the rule NAMESPACE is 3");
+    assert_eq(LANDLOCK_RULE_CAPABILITY, 4, "C the rule CAPABILITY is 4");
+    assert_eq(LANDLOCK_CREATE_RULESET_VERSION, 1, "C the question VERSION is 1");
+    assert_eq(LANDLOCK_CREATE_RULESET_ERRATA, 2, "C the question ERRATA is 2");
+    assert_eq(LANDLOCK_ADD_RULE_QUIET, 1, "C add_rule's QUIET is 1");
+    assert_eq(LANDLOCK_RESTRICT_SELF_LOG_SAME_EXEC_OFF, 1, "C LOG_SAME_EXEC_OFF is 1");
+    assert_eq(LANDLOCK_RESTRICT_SELF_LOG_NEW_EXEC_ON, 2, "C LOG_NEW_EXEC_ON is 2");
+    assert_eq(LANDLOCK_RESTRICT_SELF_LOG_SUBDOMAINS_OFF, 4, "C LOG_SUBDOMAINS_OFF is 4");
+    assert_eq(LANDLOCK_RESTRICT_SELF_TSYNC, 8, "C TSYNC is 8");
+    assert_eq(LANDLOCK_RESTRICT_SELF_NO_NEW_PRIVS, 16, "C NO_NEW_PRIVS is 16");
+
+    assert_eq(landlock_fs_rights(0 - 38), 0, "C landlock_fs_rights of an errno is no right");
+    assert_eq(landlock_fs_rights(0), 0, "C landlock_fs_rights(0) is no right");
+    assert_eq(landlock_fs_rights(1), 0x1FFF, "C ABI 1: bits 0 to 12");
+    assert_eq(landlock_fs_rights(2), 0x3FFF, "C ABI 2 adds REFER");
+    assert_eq(landlock_fs_rights(3), 0x7FFF, "C ABI 3 adds TRUNCATE");
+    assert_eq(landlock_fs_rights(4), 0x7FFF, "C ABI 4 adds no file right");
+    assert_eq(landlock_fs_rights(5), 0xFFFF, "C ABI 5 adds IOCTL_DEV");
+    assert_eq(landlock_fs_rights(8), 0xFFFF, "C ABI 8 has no more");
+    assert_eq(landlock_fs_rights(9), 0x1FFFF, "C ABI 9 adds RESOLVE_UNIX");
+    assert_eq(landlock_fs_rights(12), 0x1FFFF, "C ABI 12 has no more");
+    assert_eq(landlock_fs_rights(1000), 0x1FFFF, "C a later ABI has these too");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_LINUX
+fn _ll_decline_rows(): i64 {
+    test_group("6.8.3 — D: a system without Landlock says so");
+    assert_eq(landlock_abi(), 0, "D landlock_abi is 0");
+    #ifndef CYRIUS_TARGET_AGNOS
+    var want = 0 - 38;
+    #ifdef CYRIUS_TARGET_MACOS
+    want = 0 - 78;
+    #endif
+    var attr: i64[1];
+    attr[0] = 1;
+    assert_eq(sys_landlock_create_ruleset(&attr, 8, 0), want, "D sys_landlock_create_ruleset declines");
+    assert_eq(sys_landlock_add_rule(3, LANDLOCK_RULE_PATH_BENEATH, &attr, 0), want, "D sys_landlock_add_rule declines");
+    assert_eq(sys_landlock_restrict_self(3, 0), want, "D sys_landlock_restrict_self declines");
+    #endif
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+# ── K: one bit at a time ──
+
+# The bits the kernel takes, one at a time, in the u64 at `off` of a ruleset attribute.
+fn _ll_taken(off): i64 {
+    var attr: i64[3];
+    var taken = 0;
+    for (var b = 0; b < 63; b += 1) {
+        memset(&attr, 0, 24);
+        store64(&attr + off, 1 << b);
+        var rs = sys_landlock_create_ruleset(&attr, 24, 0);
+        if (rs >= 0) {
+            taken = taken | (1 << b);
+            sys_close(rs);
+        }
+    }
+    return taken;
+}
+
+# The rights `mask` against what the kernel takes at `off`. Past ABI 12 it may take more.
+fn _ll_taken_row(abi, off, mask, name): i64 {
+    var taken = _ll_taken(off);
+    if (abi > 12) { taken = taken & mask; }
+    assert_eq(taken, mask, name);
+    return 0;
+}
+
+fn _ll_kernel_rows(abi): i64 {
+    test_group("6.8.3 — K: the kernel takes the rights of its ABI, and no other");
+    _ll_taken_row(abi, 0, landlock_fs_rights(abi), "K the file rights it takes are landlock_fs_rights(landlock_abi())");
+    var attr: i64[1];
+    attr[0] = landlock_fs_rights(abi);
+    var rs = sys_landlock_create_ruleset(&attr, 8, 0);
+    assert_gte(rs, 0, "K ...and it takes them all at once");
+    sys_close(rs);
+    if (abi >= 4) {
+        var net = LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
+        if (abi >= 10) { net = net | LANDLOCK_ACCESS_NET_BIND_UDP | LANDLOCK_ACCESS_NET_CONNECT_SEND_UDP; }
+        _ll_taken_row(abi, 8, net, "K the port rights it takes: TCP's two from ABI 4, UDP's two from ABI 10");
+    } else {
+        assert_skip("K the port rights: this kernel's ABI is under 4");
+    }
+    if (abi >= 6) {
+        _ll_taken_row(abi, 16, LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET | LANDLOCK_SCOPE_SIGNAL, "K the scopes it takes");
+    } else {
+        assert_skip("K the scopes: this kernel's ABI is under 6");
+    }
+    return 0;
+}
+
+# ── a child that restricts itself, and its answers ──
+
+var _ll_a: i64[16];             # the last child's answers
+var _ll_in = 0;                 # the directory the S child may read, and a file of 5 bytes in it
+var _ll_in_file = 0;
+var _ll_in_new = 0;             # a name in it that nothing has
+var _ll_out = 0;                # the one beside it
+var _ll_out_file = 0;
+
+# `dir` and `name` as one path.
+fn _ll_join(dir, name): i64 {
+    var n = strlen(dir);
+    var m = strlen(name);
+    var p = alloc(n + m + 1);
+    memcpy(p, dir, n);
+    memcpy(p + n, name, m + 1);
+    return p;
+}
+
+fn _ll_make(): i64 {
+    _ll_in = test_scratch("cyr_ll_in");
+    _ll_out = test_scratch("cyr_ll_out");
+    _ll_in_file = _ll_join(_ll_in, "/f");
+    _ll_in_new = _ll_join(_ll_in, "/new");
+    _ll_out_file = _ll_join(_ll_out, "/f");
+    if (sys_mkdir(_ll_in, 448) != 0 || sys_mkdir(_ll_out, 448) != 0) { return 0 - 1; }
+    var paths: i64[2];
+    paths[0] = _ll_in_file;
+    paths[1] = _ll_out_file;
+    for (var i = 0; i < 2; i += 1) {
+        var fd = sys_open(paths[i], O_WRONLY | O_CREAT, 384);
+        if (fd < 0) { return 0 - 1; }
+        if (sys_write(fd, "hello", 5) != 5) { return 0 - 1; }
+        sys_close(fd);
+    }
+    return 0;
+}
+
+fn _ll_remove(): i64 {
+    sys_unlink(_ll_in_file);
+    sys_unlink(_ll_in_new);
+    sys_rmdir(_ll_in_new);
+    sys_unlink(_ll_out_file);
+    sys_rmdir(_ll_in);
+    sys_rmdir(_ll_out);
+    return 0;
+}
+
+# The size of the open file `fd`.
+fn _ll_size(fd): i64 { return sys_lseek(fd, 0, 2); }
+
+# Step 4. 0, or the first refusal.
+fn _ll_enter(rs): i64 {
+    var r = sys_prctl(38, 1, 0, 0, 0);                  # PR_SET_NO_NEW_PRIVS
+    if (r != 0) { return r; }
+    return sys_landlock_restrict_self(rs, 0);
+}
+
+# A path rule: `rights` beneath `path`. add_rule's answer.
+fn _ll_allow(rs, path, rights): i64 {
+    var fd = sys_open(path, 0x280000, 0);               # O_PATH | O_CLOEXEC
+    if (fd < 0) { return fd; }
+    var rule[12];
+    store64(&rule, rights);
+    store32(&rule + 8, fd);
+    var r = sys_landlock_add_rule(rs, LANDLOCK_RULE_PATH_BENEATH, &rule, 0);
+    sys_close(fd);
+    return r;
+}
+
+# S: every right handled, reads allowed beneath _ll_in.
+fn _ll_steps_child(a): i64 {
+    var abi = landlock_abi();
+    var open_before = sys_open(_ll_out_file, O_RDONLY, 0);
+    var attr: i64[1];
+    attr[0] = landlock_fs_rights(abi);
+    var rs = sys_landlock_create_ruleset(&attr, 8, 0);
+    store64(a, rs);
+    store64(a + 8, _ll_allow(rs, _ll_in, LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR));
+    store64(a + 16, 1);                                 # 1: not asked
+    if (sys_geteuid() != 0 && sys_prctl(39, 0, 0, 0, 0) == 0) {     # PR_GET_NO_NEW_PRIVS
+        store64(a + 16, sys_landlock_restrict_self(rs, 0));
+    }
+    store64(a + 24, _ll_enter(rs));
+    var b[8];
+    var fd = sys_open(_ll_in_file, O_RDONLY, 0);
+    store64(a + 32, sys_read(fd, &b, 8));
+    store64(a + 40, sys_open(_ll_in_file, O_WRONLY, 0));
+    store64(a + 48, sys_truncate(_ll_in_file, 1));
+    store64(a + 56, sys_mkdir(_ll_in_new, 448));
+    store64(a + 64, sys_unlink(_ll_in_file));
+    store64(a + 72, sys_open(_ll_out_file, O_RDONLY, 0));
+    store64(a + 80, sys_open(_ll_out, O_RDONLY, 0));
+    store64(a + 88, sys_read(open_before, &b, 8));
+    return 0;
+}
+
+# H: writing alone handled, and nothing allowed.
+fn _ll_one_right_child(a): i64 {
+    var attr: i64[1];
+    attr[0] = LANDLOCK_ACCESS_FS_WRITE_FILE;
+    var rs = sys_landlock_create_ruleset(&attr, 8, 0);
+    store64(a, _ll_enter(rs));
+    var b[8];
+    var fd = sys_open(_ll_out_file, O_RDONLY, 0);
+    store64(a + 8, sys_read(fd, &b, 8));
+    store64(a + 16, sys_open(_ll_out_file, O_WRONLY, 0));
+    store64(a + 24, sys_truncate(_ll_out_file, 3));
+    return 0;
+}
+
+# N: both TCP rights handled, `right` allowed on `port`. Then a bind to port 0 and a connect to port 1.
+fn _ll_net_child(a, right, port): i64 {
+    var attr: i64[2];
+    attr[0] = 0;
+    attr[1] = LANDLOCK_ACCESS_NET_BIND_TCP | LANDLOCK_ACCESS_NET_CONNECT_TCP;
+    var rs = sys_landlock_create_ruleset(&attr, 16, 0);
+    var rule: i64[2];
+    rule[0] = right;
+    rule[1] = port;
+    store64(a, sys_landlock_add_rule(rs, LANDLOCK_RULE_NET_PORT, &rule, 0));
+    var s = sys_socket(2, 1, 0);                        # AF_INET, SOCK_STREAM
+    var t = sys_socket(2, 1, 0);
+    store64(a + 8, _ll_enter(rs));
+    var sa: i64[2];
+    sa[0] = 0x0100007F00000002;                         # AF_INET, port 0, 127.0.0.1
+    sa[1] = 0;
+    store64(a + 16, sys_bind(s, &sa, 16));
+    sa[0] = 0x0100007F01000002;                         # ... port 1
+    store64(a + 24, sys_connect(t, &sa, 16));
+    return 0;
+}
+
+# P: scoped for signals.
+fn _ll_signal_child(a): i64 {
+    var parent = sys_getppid();
+    store64(a, sys_kill(parent, 0));
+    var attr: i64[3];
+    attr[0] = 0;
+    attr[1] = 0;
+    attr[2] = LANDLOCK_SCOPE_SIGNAL;
+    var rs = sys_landlock_create_ruleset(&attr, 24, 0);
+    store64(a + 8, _ll_enter(rs));
+    store64(a + 16, sys_kill(parent, 0));
+    store64(a + 24, sys_kill(sys_getpid(), 0));
+    return 0;
+}
+
+# Run child `what` and read its answers into _ll_a. True when it wrote them all.
+fn _ll_run(what): bool {
+    for (var i = 0; i < 16; i += 1) { _ll_a[i] = 0x5A5A; }
+    var fds[8];
+    if (sys_pipe(&fds) != 0) { return false; }
+    var pid = sys_fork();
+    if (pid == 0) {
+        var a: i64[16];
+        for (var i = 0; i < 16; i += 1) { a[i] = 0x5A5A; }
+        if (what == 0) { _ll_steps_child(&a); }
+        if (what == 1) { _ll_one_right_child(&a); }
+        if (what == 2) { _ll_net_child(&a, LANDLOCK_ACCESS_NET_BIND_TCP, 0); }
+        if (what == 3) { _ll_net_child(&a, LANDLOCK_ACCESS_NET_CONNECT_TCP, 1); }
+        if (what == 4) { _ll_signal_child(&a); }
+        sys_write(load32(&fds + 4), &a, 128);
+        sys_exit(0);
+    }
+    sys_close(load32(&fds + 4));
+    var got = sys_read(load32(&fds), &_ll_a, 128);
+    sys_close(load32(&fds));
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    return got == 128;
+}
+
+fn _ll_steps_rows(abi): i64 {
+    test_group("6.8.3 — S: the four steps, reads allowed beneath one directory");
+    assert(_ll_run(0), "S the child wrote its answers");
+    assert_gte(_ll_a[0], 0, "S a ruleset that handles every right of the ABI");
+    assert_eq(_ll_a[1], 0, "S a rule: reads beneath one directory");
+    if (_ll_a[2] == 1) {
+        assert_skip("S the refusal without PR_SET_NO_NEW_PRIVS: this process is root, or has it set already");
+    } else {
+        assert_eq(_ll_a[2], 0 - 1, "S restrict_self without PR_SET_NO_NEW_PRIVS is -1");
+    }
+    assert_eq(_ll_a[3], 0, "S ...and with it 0");
+    assert_eq(_ll_a[4], 5, "S a file of that directory is read");
+    assert_eq(_ll_a[5], 0 - 13, "S ...not opened to write");
+    if (abi >= 3) {
+        assert_eq(_ll_a[6], 0 - 13, "S ...not truncated by its path");
+    } else {
+        assert_skip("S truncate: this kernel's ABI is under 3");
+    }
+    assert_eq(_ll_a[7], 0 - 13, "S ...no directory is made there");
+    assert_eq(_ll_a[8], 0 - 13, "S ...and it is not removed");
+    assert_eq(_ll_a[9], 0 - 13, "S a file of the directory beside it is not read");
+    assert_eq(_ll_a[10], 0 - 13, "S ...nor that directory listed");
+    assert_eq(_ll_a[11], 5, "S a file that was open before is still read");
+    var fd = sys_open(_ll_in_file, O_RDONLY, 0);
+    if (abi >= 3) { assert_eq(_ll_size(fd), 5, "S the file has its 5 bytes"); }
+    sys_close(fd);
+    return 0;
+}
+
+fn _ll_one_right_rows(): i64 {
+    test_group("6.8.3 — H: a right that is not handled stays open");
+    assert(_ll_run(1), "H the child wrote its answers");
+    assert_eq(_ll_a[0], 0, "H a ruleset that handles writing alone");
+    assert_eq(_ll_a[2], 0 - 13, "H no file is opened to write");
+    assert_eq(_ll_a[1], 5, "H ...and any is read");
+    assert_eq(_ll_a[3], 0, "H ...and truncated by its path");
+    return 0;
+}
+
+fn _ll_net_rows(abi): i64 {
+    test_group("6.8.3 — N: a port rule gives back its one right on its port");
+    if (abi < 4) {
+        assert_skip("N this kernel's ABI is under 4");
+        return 0;
+    }
+    assert(_ll_run(2), "N the child that may bind wrote its answers");
+    if (_ll_a[0] == 0 - 97) {
+        assert_skip("N this kernel has no TCP");
+        return 0;
+    }
+    assert_eq(_ll_a[0], 0, "N a rule: bind to port 0");
+    assert_eq(_ll_a[1], 0, "N ...entered");
+    assert_neq(_ll_a[2], 0 - 13, "N the bind is not refused");
+    assert_eq(_ll_a[3], 0 - 13, "N ...and the connect is -13");
+    assert(_ll_run(3), "N the child that may connect wrote its answers");
+    assert_eq(_ll_a[0] + _ll_a[1], 0, "N a rule: connect to port 1, entered");
+    assert_eq(_ll_a[2], 0 - 13, "N the bind is -13");
+    assert_neq(_ll_a[3], 0 - 13, "N ...and the connect is not refused by the sandbox");
+    return 0;
+}
+
+fn _ll_scope_rows(abi): i64 {
+    test_group("6.8.3 — P: a process scoped for signals");
+    if (abi < 6) {
+        assert_skip("P this kernel's ABI is under 6");
+        return 0;
+    }
+    assert(_ll_run(4), "P the child wrote its answers");
+    assert_eq(_ll_a[0], 0, "P it may signal its parent before");
+    assert_eq(_ll_a[1], 0, "P a ruleset with the scope SIGNAL");
+    assert_eq(_ll_a[2], 0 - 1, "P ...not its parent after");
+    assert_eq(_ll_a[3], 0, "P ...and itself still");
+    return 0;
+}
+
+fn _ll_linux_rows(): i64 {
+    var abi = landlock_abi();
+    if (abi == 0) {
+        var why = sys_landlock_create_ruleset(0, 0, LANDLOCK_CREATE_RULESET_VERSION);
+        assert(why < 0, "landlock_abi is 0 only where the kernel refuses the question");
+        assert_skip("K, S, H, N, P: this kernel has no Landlock (one without it, one started without it, qemu-user)");
+        return 0;
+    }
+    _ll_kernel_rows(abi);
+    if (_ll_make() == 0) {
+        _ll_steps_rows(abi);
+        _ll_one_right_rows();
+    } else {
+        assert(false, "S the two scratch directories were made");
+    }
+    _ll_remove();
+    _ll_net_rows(abi);
+    _ll_scope_rows(abi);
+    return 0;
+}
+#endif
+
+_ll_constant_rows();
+#ifdef CYRIUS_TARGET_LINUX
+_ll_linux_rows();
+#else
+_ll_decline_rows();
+#endif
+
+var r = assert_summary();

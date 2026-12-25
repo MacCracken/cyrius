@@ -47,12 +47,16 @@ if (rc == 0 - 1) {
 }
 
 # 6.7.22 (test-suite pass E): a record's fields, over a cache this test fills, so no row needs to
-# read /etc/shadow. The buffer is the module's own size: the read after the invalidate fills it.
+# read /etc/shadow. The block goes into the module's slot (lib/io.cyr's _io_keep_file): the read after the
+# invalidate fills it.
 test_group("lib/shadow.cyr — a record's fields");
 var sh_text = "# kim is a comment here\nkit:!:::::::\nkim:$6$salt$hash:19800:0:99999:7:::\n";
-_shadow_buf = alloc(SHADOW_BUF_MAX);
-_shadow_buf_len = strlen(sh_text);
-memcpy(_shadow_buf, sh_text, _shadow_buf_len);
+var sh_block = _io_keep(131072);
+var sh_len = strlen(sh_text);
+memcpy(sh_block, sh_text, sh_len);
+store64(&_shadow_slot, sh_block);
+store64(&_shadow_slot + 8, 131072);
+store64(&_shadow_slot + 16, sh_len);
 assert_eq(shadow_getspnam("kim", &sprec, &strbuf, 512), 1, "shadow_getspnam finds kim");
 assert_eq(streq(shadow_name(&sprec), "kim"), 1, "shadow_name: the whole name");
 assert_eq(streq(shadow_hash(&sprec), "$6$salt$hash"), 1, "shadow_hash: the whole field");
@@ -60,7 +64,11 @@ assert_eq(shadow_last_change(&sprec), 19800, "shadow_last_change: the days");
 assert_eq(shadow_getspnam("kit", &sprec, &strbuf, 512), 1, "shadow_getspnam finds kit");
 assert_eq(shadow_last_change(&sprec), 0 - 1, "shadow_last_change: an empty field is -1");
 assert_eq(shadow_invalidate_cache(), 0, "shadow_invalidate_cache answers 0");
-assert_eq(_shadow_buf_len, 0, "shadow_invalidate_cache empties the cache");
+assert_eq(_io_kept_len(&_shadow_slot), 0, "shadow_invalidate_cache empties the cache");
+# 6.8.3: it set the length to 0 and left the hashes there.
+var sh_left = 0;
+for (var i = 0; i < sh_len; i += 1) { if (load8(sh_block + i) != 0) { sh_left += 1; } }
+assert_eq(sh_left, 0, "shadow_invalidate_cache leaves no byte of the text, so no hash");
 assert(shadow_getspnam("kim", &sprec, &strbuf, 512) != 1, "... so the next lookup no longer finds kim");
 
 test_group("lib/pam.cyr — unix_chkpwd availability");

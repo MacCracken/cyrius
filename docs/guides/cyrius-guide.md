@@ -7971,7 +7971,7 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > Since 6.7.21 the capture is a pipe on Linux and macOS (`--aarch64` under qemu and `--win` under
 > wine included; the Windows CLI keeps cmd.exe's file redirect): it was a file in the temp
 > directory, and a test writing into a full temp (a quota, a size limit) lost the rest of its
-> output — `print` / `println` ignore a failed write — exited 0 and was graded on what was left.
+> output — `print` / `println` ignored a failed write then — exited 0 and was graded on what was left.
 > A run whose output could not be captured, held or echoed whole (a write to the runner's stdout
 > that fails, say) FAILS, by name: `FAIL: t.tcyr (its output could not be echoed whole: …)`.
 >

@@ -10,11 +10,10 @@
 #     fails at parse time if any wrapper is missing).
 #   - Runtime exercise the SAFE ones (sys_fchmod on a tmp file,
 #     sys_prctl with PR_GET_DUMPABLE side-effect-free probe).
-#   - DO NOT runtime-invoke sys_setresuid / sys_setresgid (would
-#     drop privs irreversibly), sys_seccomp (would install a
-#     filter that locks the test process), or sys_execveat
-#     (would replace the process image). Compile-time reference
-#     via &fn confirms definedness.
+#   - NOT run here: sys_setresuid / sys_setresgid, sys_seccomp and
+#     sys_execveat, each of which changes the process that calls it.
+#     Forked children run them in crossos/privilege_wrappers.tcyr
+#     (6.8.3): what the kernel is handed, and the ids it then has.
 #
 # 6.6.10: these are Linux/Darwin wrappers — the PE and agnos peers defined none of the six, so
 # the file did not COMPILE for either (the corpus cross-compile ratchet,
@@ -124,8 +123,8 @@ fn main(): i64 {
     #endif
 
     test_group("compile-time callability of remaining wrappers");
-    # Linker / fixup catches missing fns. We don't INVOKE these —
-    # they would drop privs / install a filter / replace process.
+    # Linker / fixup catches missing fns. crossos/privilege_wrappers.tcyr
+    # runs these, each in a child of its own.
     var fp_setresuid = &sys_setresuid;
     var fp_setresgid = &sys_setresgid;
     var fp_seccomp = &sys_seccomp;

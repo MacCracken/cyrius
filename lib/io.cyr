@@ -19,6 +19,7 @@ include "lib/string.cyr"
 # `_env_load` keeps the environment block in a private anonymous mapping (mmap_anon /
 # cyr_munmap), off the heap alloc_reset() rewinds. CHANGELOG [6.7.19]
 include "lib/mmap.cyr"
+include "lib/atomic.cyr"      # _io_keep_file's lock, and a kept text's length
 # agnos has no /proc/self/environ, so `getenv` below delegates to args_agnos.cyr's
 # `_agnos_getenv` (it reads the r15-parked init stack). That was a bare forward reference —
 # fine when a program happened to include lib/args.cyr, `warning: undefined function
@@ -804,10 +805,15 @@ fn file_read_all(path, buf, maxlen): i64 {
 # file_write_all(p, buf, 4096) returned 1024 and left a 1024-byte file. Anything promising
 # "all" loops HERE; the fd-level file_write / file_write_r keep the raw one-shot semantics
 # and say so. CHANGELOG [6.6.6] Each request is at most 1 GiB (_io_rw_chunk). CHANGELOG [6.7.19]
+# A negative `len` is -EINVAL: it was the answer itself, so -1 read as "not permitted". CHANGELOG [6.8.3]
+# ⛔ 6.8.3 — a write a handled signal interrupts (-EINTR) has written nothing and is made again: the rest of the text
+# was lost to a signal that came while a pipe was full. CHANGELOG [6.8.3]
 fn _io_write_full(fd, buf, len): i64 {
+    if (len < 0) { return 0 - 22; }
     var off = 0;
     while (off < len) {
         var w = file_write(fd, buf + off, _io_rw_chunk(len - off));
+        if (w == 0 - 4) { continue; }    # -EINTR: a signal came first; write it again
         if (w < 0) { return w; }         # negative errno from the kernel
         if (w == 0) { return -5; }       # no forward progress → -EIO
         off += w;
@@ -1733,6 +1739,7 @@ fn file_append_locked(path, buf, len): i64 {
 # either (flock#59 is -1 off ext2), so only ONE process may append to it at a time: of four, each close
 # replaces what the others wrote, and every call answers `len`. CHANGELOG [6.8.1]
 fn _io_append_seek(path, buf, len): i64 {
+    if (len < 0) { return 0 - 22; }        # _io_write_full's answer: it was `len` itself here. CHANGELOG [6.8.3]
     var old[4096];
     var k = 0;
     var rd = file_open(path, O_RDONLY, 0);
@@ -1781,15 +1788,22 @@ fn file_exists(path): i64 {
     return 1;
 }
 
-# Write string to stdout
+# Write the `len` bytes at `msg` to stdout, all of them. Returns 0 when every byte went out, else a negative errno:
+# -28 on a full disk, -32 on a pipe nobody reads (SIGPIPE ends the program first unless it ignores it), -9 on a closed
+# stdout, -11 (macOS -35) when a non-blocking one takes no more. Some of the bytes may have gone out before it. A
+# signal the program handles is no failure: the write goes on after it.
+# ⛔ 6.8.3 — it made one write and answered 0 whatever came back, so output that was lost, or cut short, read as
+# written. CHANGELOG [6.8.3]
 fn print(msg, len): i64 {
-    file_write(STDOUT, msg, len);
+    var n = _io_write_full(STDOUT, msg, len);
+    if (n < 0) { return n; }
     return 0;
 }
 
-# Write string to stderr
+# Write the `len` bytes at `msg` to stderr: `print`'s contract.
 fn eprint(msg, len): i64 {
-    file_write(STDERR, msg, len);
+    var n = _io_write_full(STDERR, msg, len);
+    if (n < 0) { return n; }
     return 0;
 }
 
@@ -1972,10 +1986,139 @@ fn _io_keep_resets(): i64 {
     #endif
 }
 
+# ── The files a module keeps: /etc/passwd, /etc/group and /etc/shadow (lib/pwd.cyr, grp.cyr, shadow.cyr) ──
+# Each module has one `slot`, four i64 that start at 0:
+#   +0   the block the text is in, from `_io_keep` (0: none yet)
+#   +8   the block's size
+#   +16  the text's length (0: not read yet, or dropped)
+#   +24  `_io_keep_resets` when the block was last known good
+# The text is the WHOLE file or nothing. Each module read at most 128 KiB with file_read_all, which answers the first
+# 128 KiB of a longer file as if they were all of it: the group a user was listed in past the cut was gone, and a line
+# cut inside a name was another user's. And the bytes a slot no longer holds as text are 0: /etc/shadow's are password
+# hashes. CHANGELOG [6.8.3]
+
+# The length of the text in `slot`, 0 when it has none (a reset that took the block back took the text too). It writes
+# nothing and takes no lock. A thread that sees a length sees the block and all of the text: `_io_keep_read` stores the
+# length last.
+fn _io_kept_len(slot): i64 {
+    if (load64(slot + 24) != _io_keep_resets()) { return 0; }
+    return atomic_load_acquire(slot + 16);
+}
+
+# One thread at a time reads a file into a slot, or drops one: 1 while it does. Two first lookups at the same time each
+# took a block, and one cleared and unmapped the block the other was reading into. The wait lasts as long as one read of
+# a file. It is a lock like alloc()'s: no signal handler may take it, nor the child of a fork made while another thread
+# held it. CHANGELOG [6.8.3]
+var _io_keep_lock = 0;
+
+fn _io_keep_enter(): i64 {
+    while (atomic_cas(&_io_keep_lock, 0, 1) == 0) { sys_sched_yield(); }
+    return 0;
+}
+
+fn _io_keep_leave(): i64 { return atomic_store_release(&_io_keep_lock, 0); }
+
+# Where a reset took the block back (cx, agnos) the memory is the program's again: the slot forgets it. The count is
+# stored last: `_io_kept_len` reads the length only once it matches. The caller holds the lock.
+fn _io_keep_forget(slot): i64 {
+    var resets = _io_keep_resets();
+    if (load64(slot + 24) == resets) { return 0; }
+    store64(slot, 0);
+    store64(slot + 8, 0);
+    store64(slot + 16, 0);
+    store64(slot + 24, resets);
+    return 0;
+}
+
+# Drop the text: its bytes are 0 and the next `_io_keep_file` reads the file again. The block stays the slot's.
+# ⚠ Not while another thread looks something up in this slot: the text it is reading becomes 0.
+fn _io_keep_drop(slot): i64 {
+    _io_keep_enter();
+    _io_keep_forget(slot);
+    var n = load64(slot + 16);
+    if (n > 0) { memset(load64(slot), 0, n); }
+    store64(slot + 16, 0);
+    _io_keep_leave();
+    return 0;
+}
+
+# Give `slot` a block of `cap` bytes, holding what its full old one held. The old one is cleared before it is given
+# back: cx and agnos keep it on the heap. 0, or -12 with the slot as it was.
+fn _io_keep_grow(slot, cap): i64 {
+    var nb = _io_keep(cap);
+    if (nb == 0) { return 0 - 12; }
+    var old = load64(slot);
+    if (old != 0) {
+        var n = load64(slot + 8);
+        memcpy(nb, old, n);
+        memset(old, 0, n);
+        _env_unmap(old, n);
+    }
+    store64(slot, nb);
+    store64(slot + 8, cap);
+    return 0;
+}
+
+# The whole file at `path`, read into `slot` unless its text is there already. Returns the text's length (0: an empty
+# file), or a negative errno with the slot holding no text: -27 for a file over `max` bytes, -12 without memory, or the
+# open's / read's own. The block starts at 128 KiB (`max` + 1 when that is less) and grows to the size the open file
+# reports, so 16 MiB are never asked of a cx heap for a file of 2 KiB. It never passes `max` + 1 bytes: that one byte
+# more is what tells a file of `max` bytes from a longer one. Threads may call it at the same time: one reads the file,
+# and the others wait and find the text. CHANGELOG [6.8.3]
+fn _io_keep_file(path, slot, max): i64 {
+    _io_keep_enter();
+    var n = _io_keep_read(path, slot, max);
+    _io_keep_leave();
+    return n;
+}
+
+# `_io_keep_file`'s work, with the lock held. A failed read's bytes are cleared; its length was never stored.
+fn _io_keep_read(path, slot, max): i64 {
+    _io_keep_forget(slot);
+    var n = load64(slot + 16);
+    if (n > 0) { return n; }
+    if (load64(slot) == 0) {
+        var cap = 131072;
+        if (cap > max) { cap = max + 1; }
+        n = _io_keep_grow(slot, cap);
+        if (n < 0) { return n; }
+    }
+    var fd = file_open(path, 0, 0);
+    if (fd < 0) { return fd; }
+    var left = _io_size_left(fd);
+    if (left < 0) { return _io_rw_fail(fd, left); }
+    var total = 0;
+    loop {
+        if (total > max) { n = 0 - 27; break; }                          # -EFBIG
+        if (total == load64(slot + 8)) {
+            n = _io_keep_grow(slot, _io_grow_cap(total, left, max + 1));
+            if (n < 0) { break; }
+        }
+        n = file_read(fd, load64(slot) + total, _io_rw_chunk(load64(slot + 8) - total));
+        if (n <= 0) { break; }
+        total += n;
+    }
+    file_close(fd);
+    if (n < 0) { memset(load64(slot), 0, total); return n; }
+    atomic_store_release(slot + 16, total);                              # last: who sees it may read the text
+    return total;
+}
+
+# 1 when the `n` bytes at `p`, one field of such a file, are the C string `s`. It stops at the first byte that
+# differs and at `s`'s end, so it reads no byte past either: a NUL inside the field ends nothing. CHANGELOG [6.8.3]
+fn _io_span_is(p, n, s): i64 {
+    for (var i = 0; i < n; i += 1) {
+        var c = load8(s + i);
+        if (c == 0 || c != load8(p + i)) { return 0; }
+    }
+    if (load8(s + n) != 0) { return 0; }
+    return 1;
+}
+
 # `n` bytes for the environment block.
 fn _env_map(n): i64 { return _io_keep(n); }
 
-# Give back a block `_env_map(n)` answered (the growth path's outgrown buffer, a failed load's).
+# Give back a block `_io_keep(n)` answered (the growth path's outgrown buffer, a failed load's).
 # On cx it is heap, which the bump allocator never frees one block of. CHANGELOG [6.7.19]
 fn _env_unmap(p, n): i64 {
     #ifndef CYRIUS_TARGET_CX

@@ -253,11 +253,11 @@ File I/O wrappers around Linux syscalls.
 | `file_read` | `file_read(fd, buf, len) → n` | Read bytes: ONE request, as asked — on macOS a `len` over INT_MAX is -22, on Windows one of 4 GiB or more is cut mod 2^32 (the `*_all` helpers split it) |
 | `file_write` | `file_write(fd, buf, len) → n` | Write bytes: one request, as `file_read` |
 | `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file. Each request is at most 1 GiB, so any `max` works on every target (6.7.19: over INT_MAX it was -22 on macOS, and a `max` of 2^32 read as an empty file on Windows); the same for `file_read_all_r` and `file_read_whole*` |
-| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked`. A failure is a negative errno (`Err` from `_r`), a failed close included (6.8.1: `file_write_all`, `_r` and the append dropped that one) |
+| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked`. A failure is a negative errno (`Err` from `_r`), a failed close included (6.8.1: `file_write_all`, `_r` and the append dropped that one), and a negative `len` is -22 (6.8.3: it was answered as itself, so -1 read as "not permitted"). `file_write_all` and `_r` have emptied the file by then; the others leave it as it was. A write that a signal the program handles interrupts is made again (6.8.3: it was a failure, -4) |
 | `file_exists` | `file_exists(path) → 0/1` | Check if file exists: a read-only open, closed again. A directory is 1 on every target — on Windows, whose read-only open of a directory is -13 (only `O_DIRECTORY` opens one), a -13 is asked once more with `O_DIRECTORY` (6.7.21's a13; it answered 0 there, natively and for a cx guest on a Windows host). A name the program may not open reads as absent (0) |
 | `getenv` | `getenv(name) → cstr/0` | Look up an environment variable |
-| `print` | `print(msg, len)` | Write to stdout |
-| `eprint` | `eprint(msg, len)` | Write to stderr |
+| `print` | `print(msg, len) → 0/-errno` | Write all `len` bytes to stdout: 0 when every byte went out, else the errno (-28 on a full disk, -9 on a closed stdout, -22 for a negative `len`), with part of the text perhaps written. A signal the program handles does not end it (6.8.3: one write, and 0 whatever came back) |
+| `eprint` | `eprint(msg, len) → 0/-errno` | `print`, to stderr |
 
 **Portable syscall bridges — the `x*` family.** These exist because the raw
 `sys_*` wrappers do **not** share one signature across targets: agnos's are
@@ -1030,7 +1030,9 @@ Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sy
 
 Links by directory fd, the working directory, and chmod with flags (6.7.22): `sys_symlinkat(target, dirfd, linkpath) → 0/-errno` and `sys_readlinkat(dirfd, path, buf, bufsize) → bytes/-errno` (no NUL; a longer text is cut at `bufsize`) resolve their name under `dirfd`, which `sys_symlink` / `sys_readlink` cannot. `sys_getcwd(buf, size) → length with the NUL/-errno` answers -34 (ERANGE) when the path does not fit. `sys_fchmodat2(dirfd, path, mode, flags) → 0/-errno` is Linux 6.6's chmod that reads `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`; an older kernel answers -38. macOS has all but `sys_fchmodat2` (-78); Windows and cx decline the four with -38, as agnos does the three by-fd ones.
 
-Monotonic clock (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target — `CLOCK_MONOTONIC` on Linux and cx, Darwin's `CLOCK_MONOTONIC_RAW` (arm64) or mach time (x86) on macOS, `QueryPerformanceCounter` on Windows, `uptime_us` (#95) with `uptime_ms` (#40) behind it on agnos. Only a difference of two reads means anything. It is `chrono`'s `clock_now_ns`, in the leaf every program already includes: a library that needs one deadline need not carry `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx; Windows since 6.8.1) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS and Windows ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22). On cx the CPU-time clocks (2, 3) are cxvm's own CPU time, the interpreter's included, where its host has one (Linux, arm64 macOS) and -22 elsewhere.
+Monotonic clock (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target — `CLOCK_MONOTONIC` on Linux and cx, Darwin's `CLOCK_MONOTONIC_RAW` (arm64) or mach time (x86) on macOS, `QueryPerformanceCounter` on Windows, `uptime_us` (#95) with `uptime_ms` (#40) behind it on agnos. Only a difference of two reads means anything. **0 means this host's clock cannot be read** (6.8.3): on Linux a seccomp filter that refuses `clock_gettime`; until then the answer was whatever the stack held. No deadline passes on a clock that stands still, so a loop of your own that waits for one ends on 0 too. It is `chrono`'s `clock_now_ns`, in the leaf every program already includes: a library that needs one deadline need not carry `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx; Windows since 6.8.1) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS and Windows ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22). On cx the CPU-time clocks (2, 3) are cxvm's own CPU time, the interpreter's included, where its host has one (Linux, arm64 macOS) and -22 elsewhere.
+
+Dropping privilege (Linux; the setres pair dates from 5.11, the other three from 0.9; their contract is held since 6.8.3): `sys_setgroups(size, list)` (32-bit ids; an i64 list goes through `grp.cyr`'s `grp_setgroups`), then `sys_setresgid(rgid, egid, sgid)`, then `sys_setresuid(ruid, euid, suid)`, in that order, each 0 or -errno. ⚠ On Linux each changes the calling **thread** alone, where libc's functions change every thread: drop before the first thread starts. `sys_setuid(uid)` and `sys_setgid(gid)` set all three ids from root, and one's own effective id otherwise. macOS has these two and `sys_setgroups`, for the whole process, and declines the other two with -78; Windows declines all five with -38.
 
 Helper functions: `sigset_new`, `sigset_add`, `sigset_has`, `epoll_event_new`, `epoll_event_set` (6.7.14), `timerspec_new`, `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED`, `WTERMSIG`, `is_err`, `err_code`.
 
@@ -1153,6 +1155,21 @@ Pure-cyrius parsers for `/etc/passwd`, `/etc/group`, `/etc/shadow` that bypass g
 Legacy returns: `1` = found, `0` = not found, `-1` = `/etc/passwd`
 unreadable, `-2` = strbuf too small.
 
+`/etc/passwd`, `/etc/group` and `/etc/shadow` are read whole on a module's first lookup and kept until its
+`*_invalidate_cache`. A file over 16 MiB is "unreadable" (`-1` from every lookup), never the first part of it
+(6.8.3: only the first 128 KiB was read, and an account or a membership past them did not exist).
+
+Any number of threads may look something up at the same time, the program's first lookups included: one thread reads the
+file and the others wait for it (6.8.3: a first lookup made by two threads at once could answer wrongly). Do not call a
+module's `*_invalidate_cache` while another thread looks something up in it: the text that thread is reading becomes 0.
+
+A lookup copies the record it found into the caller's buffers and no other: on `0` and `-1` they are as they were, and
+`-2` is about the record asked for (6.8.3: `shadow_getspnam` for an unknown user left the last user's hash in `strbuf`,
+and a longer record before the one asked for was `-2`).
+
+A uid or gid is 0 .. 4294967295, or down to -2147483648 in the signed form (macOS's `nobody` is -2). A line with any
+other id is malformed and skipped (6.8.3: 18446744073709551616 was uid 0).
+
 `enum PwdError { PwdNotFound; PwdLoadFailed; PwdBufTooSmall; PwdOther; }`.
 `_r` variants map `1`→`Ok(0)`, `0`→`Err(PwdNotFound)`,
 `-1`→`Err(PwdLoadFailed)`, `-2`→`Err(PwdBufTooSmall)`.
@@ -1192,10 +1209,11 @@ agnos, cx).
 |----------|-----------|-------------|
 | `shadow_getspnam` | `(name, sprec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by username (legacy) |
 | `shadow_getspnam_r` | `(name, sprec, strbuf, strbufsz) → Result<0, ShadowError>` | Result variant (v5.8.31) |
-| `shadow_invalidate_cache` | `() → 0` | Force re-read on next call |
+| `shadow_invalidate_cache` | `() → 0` | Set every hash the module holds to 0 and read the file again on the next call. Call it once no more hashes are needed (6.8.3: the hashes stayed in memory) |
 | `shadow_name` / `shadow_hash` / `shadow_last_change` | `(sprec) → value` | Accessors |
 
-24 B `sprec` (name, hash, last_change). The hash is the full crypt(3)
+24 B `sprec` (name, hash, last_change). `last_change` is a day from 0 to 2147483647, or -1 for an empty field and for
+one that is no such number (6.8.3: `-1` was day 0, which means "must change the password"). The hash is the full crypt(3)
 encoding (`$6$salt$hash` / `$5$salt$hash` / `*` / `!`).
 `enum ShadowError { ShadowNotFound; ShadowLoadFailed; ShadowBufTooSmall; ShadowOther; }`.
 `ShadowLoadFailed` typically signals "no read access to /etc/shadow"
@@ -1258,18 +1276,37 @@ Plus the `GrndFlag` enum:
 | `GRND_RANDOM` | `0x0002` | Use `/dev/random` pool (vs the default `/dev/urandom` semantics) |
 | `GRND_INSECURE` | `0x0004` | Allow uninitialized pool — only for non-cryptographic uses (Linux 5.6+) |
 
-### security.cyr (v5.7.35)
+### security.cyr (v5.7.35; whole since 6.8.3)
 
-Landlock policy constants. Stdlib exposes constants only — the
-`landlock_ruleset_attr` struct drifts upstream (handled_access_net
-added 6.7, scoped added 6.10), so consumers declare their own
-struct shape and call `sys_landlock_create_ruleset` /
-`sys_landlock_add_rule` / `sys_landlock_restrict_self` directly
-from `lib/syscalls.cyr`.
+Landlock, Linux's sandbox a process puts itself in (5.13 and later, no root needed). The module holds the constants of
+`linux/landlock.h` as of Linux 7.4 and two fns; the three calls are `lib/syscalls.cyr`'s. The structs' layouts are in the
+module's header.
 
-`LandlockAccessFs` (13 flags from the 5.13 surface):
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `landlock_abi` | `landlock_abi() → i64` | 6.8.3 — the running kernel's Landlock ABI, 1 and up; 0 when it has none (an older Linux, one built or started without it, every other system) |
+| `landlock_fs_rights` | `landlock_fs_rights(abi) → mask` | 6.8.3 — every file right a kernel of that ABI knows: what a program that wants no file but those its rules allow puts in `handled_access_fs`. A kernel refuses a right it does not know (-22). 0 for an `abi` under 1 |
 
-| Flag | Bit | Use |
+The steps, in this order (each answers 0, or a negative errno, and each answer is worth reading):
+
+```cyrius
+var abi = landlock_abi();                                  # 0: nothing below restricts anything
+var attr: i64[1];
+attr[0] = landlock_fs_rights(abi);                         # HANDLED: taken away unless a rule gives it back
+var rs = sys_landlock_create_ruleset(&attr, 8, 0);
+var rule[12];                                              # u64 allowed_access, then an s32 descriptor
+store64(&rule, LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR);
+store32(&rule + 8, sys_open("/usr", 0x280000, 0));         # O_PATH | O_CLOEXEC
+sys_landlock_add_rule(rs, LANDLOCK_RULE_PATH_BENEATH, &rule, 0);
+sys_prctl(38, 1, 0, 0, 0);                                 # PR_SET_NO_NEW_PRIVS: without it the next call is -1
+sys_landlock_restrict_self(rs, 0);
+```
+
+⚠ A right that is not handled stays open to the program, and so does a file it opened before. The restriction covers the
+calling thread and what it starts from then on, not the threads that are already running (`LANDLOCK_RESTRICT_SELF_TSYNC`,
+ABI 8, covers those too).
+
+| `LandlockAccessFs` | Bit | Use |
 |------|-----|-----|
 | `LANDLOCK_ACCESS_FS_EXECUTE` | `1<<0` | Execute file |
 | `LANDLOCK_ACCESS_FS_WRITE_FILE` | `1<<1` | Open for write |
@@ -1278,9 +1315,18 @@ from `lib/syscalls.cyr`.
 | `LANDLOCK_ACCESS_FS_REMOVE_DIR` | `1<<4` | rmdir |
 | `LANDLOCK_ACCESS_FS_REMOVE_FILE` | `1<<5` | unlink |
 | `LANDLOCK_ACCESS_FS_MAKE_*` | `1<<6` … `1<<12` | mknod char/dir/reg/sock/fifo/block/sym |
+| `LANDLOCK_ACCESS_FS_REFER` | `1<<13` | Link or rename into another directory (ABI 2). Denied by any ruleset that handles a file right, handled or not |
+| `LANDLOCK_ACCESS_FS_TRUNCATE` | `1<<14` | truncate, ftruncate, `O_TRUNC` (ABI 3) |
+| `LANDLOCK_ACCESS_FS_IOCTL_DEV` | `1<<15` | ioctl on a device (ABI 5) |
+| `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` | `1<<16` | Connect to a UNIX socket by its path (ABI 9) |
 
-`LandlockRuleType.PATH_BENEATH = 1` for path-tree rules (the
-sole rule type in 5.13).
+| Other constants (6.8.3) | Values | Use |
+|------|-----|-----|
+| `LANDLOCK_ACCESS_NET_BIND_TCP`, `_CONNECT_TCP`, `_BIND_UDP`, `_CONNECT_SEND_UDP` | 1, 2, 4, 8 | `handled_access_net`, and a port rule's rights (TCP ABI 4, UDP ABI 10) |
+| `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, `LANDLOCK_SCOPE_SIGNAL` | 1, 2 | `scoped`: no such socket, no signal, outside the sandbox (ABI 6) |
+| `LANDLOCK_PERMISSION_NAMESPACE_USE`, `_CAPABILITY_USE` | 1, 2 | `handled_permissions` (ABI 12) |
+| `LANDLOCK_RULE_PATH_BENEATH`, `_NET_PORT`, `_NAMESPACE`, `_CAPABILITY` | 1, 2, 3, 4 | `sys_landlock_add_rule`'s rule types |
+| `LANDLOCK_CREATE_RULESET_VERSION`, `_ERRATA`; `LANDLOCK_ADD_RULE_QUIET`; `LANDLOCK_RESTRICT_SELF_LOG_SAME_EXEC_OFF`, `_LOG_NEW_EXEC_ON`, `_LOG_SUBDOMAINS_OFF`, `_TSYNC`, `_NO_NEW_PRIVS` | 1, 2; 1; 1, 2, 4, 8, 16 | the three calls' flags |
 
 ---
 
@@ -1954,7 +2000,7 @@ aarch64 and riscv64, `1 → 4` / `0x2000004` on Darwin, and PE routes it).
 |----------|-----------|-------------|
 | `flags_new` | `flags_new() → handle` | Allocate fresh flags context |
 | `flags_add_bool` | `flags_add_bool(h, short_ch, long_name, default_val, help) → idx` | Register bool flag, returns index |
-| `flags_add_int` | `flags_add_int(h, short_ch, long_name, default_val, help) → idx` | Register int flag, returns index |
+| `flags_add_int` | `flags_add_int(h, short_ch, long_name, default_val, help) → idx` | Register int flag, returns index. It takes a decimal number from -9223372036854775808 to 9223372036854775807; anything else is `FLAG_ERR_BAD_INT` (6.8.3: a longer number wrapped, and 18446744073709551617 was 1) |
 | `flags_add_str` | `flags_add_str(h, short_ch, long_name, default_val, help) → idx` | Register string flag, returns index |
 | `flags_parse` | `flags_parse(h, argc, argv) → 0/-1` | Parse argv[1..], returns 0 on success or -1 on error |
 | `flags_get_bool` | `flags_get_bool(h, idx) → 0/1` | Read bool flag value |

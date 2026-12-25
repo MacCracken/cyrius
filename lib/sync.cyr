@@ -182,15 +182,21 @@ fn mutex_timedlock(m, deadline_ns): i64 {
 # and we simply retry — the value-recheck inside the kernel is what makes this lost-wakeup-free.
 # FUTEX_WAIT's timeout is RELATIVE, so it is recomputed from the deadline on every pass; on Linux
 # clock_now_ns is CLOCK_MONOTONIC, the clock FUTEX_WAIT measures. The deadline is compared, never
-# subtracted first, so a deadline far in the past (INT64_MIN) cannot wrap into a long wait.
+# subtracted first, so a deadline far in the past (INT64_MIN) cannot wrap into a long wait. A clock
+# that cannot be read answers 0 (6.8.3) and no deadline passes on it: there the end of the kernel's own
+# timed wait is the deadline, and a wait that ended before it (a signal, a wake that lost the race) goes on
+# for half its time, so that signals which keep coming cannot hold it for ever.
 fn _mutex_wait(m, timed, deadline): i64 {
     var ts[16];
     var tp = 0;                 # 0 = no timeout
     var parked = 0;
+    var ran_out = 0;            # 1: the last FUTEX_WAIT ran its whole time
+    var now = 0;                # this pass's clock (timed 1); 0 where it cannot be read
     while (atomic_cas(m, 0, 2) == 0) {
         var expired = 0;
         if (timed == 1) {
-            var now = clock_now_ns();
+            now = clock_now_ns();
+            if (now == 0 && ran_out == 1) { expired = 1; }
             if (deadline <= now) {
                 if (parked == 0) { return 0; }    # took no wake: a plain trylock's answer
                 expired = 1;
@@ -202,7 +208,9 @@ fn _mutex_wait(m, timed, deadline): i64 {
             }
         }
         if (expired == 0) {
-            syscall(SYS_FUTEX, m, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 2, tp, 0, 0);
+            var fr = syscall(SYS_FUTEX, m, FUTEX_WAIT | FUTEX_PRIVATE_FLAG, 2, tp, 0, 0);
+            if (fr == 0 - 110) { ran_out = 1; }   # -ETIMEDOUT
+            elif (timed == 1 && now == 0 && fr != 0 - 11) { deadline = deadline / 2; }   # -EAGAIN did not wait
             parked = 1;
         }
         # If the cell is held-without-waiters, upgrade it to 2 before parking again —

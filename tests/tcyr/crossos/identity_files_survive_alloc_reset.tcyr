@@ -27,7 +27,7 @@ include "lib/pwd.cyr"
 include "lib/grp.cyr"
 include "lib/shadow.cyr"
 
-const IFS_PLANT = 1048576;            # over any buffer there: each module's is 131,072 bytes
+const IFS_PLANT = 1048576;            # over any buffer there: each module's starts at 131,072 bytes
 const IFS_STR = 4096;
 
 # Static: a reset gives every alloc() pointer away.
@@ -114,8 +114,7 @@ fn _ifs_group_rows(): i64 {
 
 fn _ifs_scope_rows(): i64 {
     test_group("PS: lib/pwd.cyr, a scope for each step, no alloc_reset()");
-    _pwd_buf = 0;                     # as in a program whose first lookup is the one in the scope
-    _pwd_buf_len = 0;
+    memset(&_pwd_slot, 0, 24);        # as in a program whose first lookup is the one in the scope
     var al = arena_allocator(4194304);
     alloc_push(al);
     var first = _ifs_root(&_ifs_r1, &_ifs_s1);
@@ -141,13 +140,13 @@ fn _ifs_shadow_rows(): i64 {
     alloc_reset();
     shadow_getspnam("kim", &_ifs_r1, &_ifs_s1, IFS_STR);           # makes the buffer, readable file or not
     #ifdef CYRIUS_TARGET_WIN
-    assert_eq(_shadow_buf, 0, "H Windows has no database, so no buffer");
+    assert_eq(load64(&_shadow_slot), 0, "H Windows has no database, so no buffer");
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    assert_neq(_shadow_buf, 0, "H the module has its buffer (the premise)");
-    if (_shadow_buf == 0) { return 0; }
-    memcpy(_shadow_buf, own, strlen(own));
-    _shadow_buf_len = strlen(own);
+    assert_neq(load64(&_shadow_slot), 0, "H the module has its buffer (the premise)");
+    if (load64(&_shadow_slot) == 0) { return 0; }
+    memcpy(load64(&_shadow_slot), own, strlen(own));
+    store64(&_shadow_slot + 16, strlen(own));
     #endif
     var first = shadow_getspnam("kim", &_ifs_r1, &_ifs_s1, IFS_STR);
     assert_eq(first, _ifs_found(), "H kim is found (the premise; Windows has no database)");
@@ -174,10 +173,8 @@ fn _ifs_shadow_rows(): i64 {
 
 fn _ifs_refused_rows(): i64 {
     test_group("A: a refused buffer");
-    _pwd_buf = 0;
-    _pwd_buf_len = 0;
-    _grp_buf = 0;
-    _grp_buf_len = 0;
+    memset(&_pwd_slot, 0, 24);        # no block, no text; the count of resets stays
+    memset(&_grp_slot, 0, 24);
     var max = ALLOC_MAX;
     ALLOC_MAX = 0;
     var u = _ifs_root(&_ifs_r1, &_ifs_s1);

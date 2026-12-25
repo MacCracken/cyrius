@@ -1,0 +1,509 @@
+# privilege_wrappers.tcyr — CROSS-HOST, 6.8.3: the wrappers that drop privilege and mount are run for what they do.
+#
+# ⛔ WHY. No test ran them. Their numbers were held to the kernel's tables (syscall_peer_kernel_agreement.sh), the
+# order of their arguments and their effect by nothing, and a call that hands the kernel another argument is a
+# privilege that was never dropped.
+#
+# THE ROWS
+#   D  a target without these calls: each declines (-78 on macOS for the calls Darwin lacks; -38 on Windows and cx)
+#   A  Linux, macOS, unprivileged: each call tells the caller's own id (0) from another (-1, or -22 in a user
+#      namespace that has no such id: a rootless container's); umount2 reads its flags before its path, and both
+#      before it asks for the right to unmount
+#   W  Linux: what the kernel is handed. A child's seccomp filter knows each wrapper's call by the kernel's own number,
+#      reads its arguments and answers it an errno of its own, so a wrong number, a wrong order or a dropped argument is
+#      another answer. No call is carried out and no privilege is needed. The neighbours that nothing ran either
+#      (execveat, linkat, renameat, epoll, timerfd, inotify, pause) are asked the same way. sys_sync and sys_reboot are
+#      left out on purpose: a mistake here would sync, or restart, the machine that runs the tests
+#   R  Linux, as root (a container, or the namespace tests/gates/platform/privilege_drop_takes_effect.sh starts this
+#      file in): the ids the kernel then has, from /proc/self/status, and no way back
+#   N  Linux, where a user namespace gives the right to mount: a tmpfs mounted over a directory hides the file in it,
+#      with the flags and the options asked for, and umount2 brings the file back
+# What a system cannot run is named as not run: qemu-user has no seccomp, Ubuntu gives an unprivileged namespace no
+# capability. Mutants: tests/data/mutants/privilege.txt. CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+alloc_init();
+
+# ── D ──
+
+#ifndef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_AGNOS
+fn _pw_decline_rows(): i64 {
+    test_group("6.8.3 — D: a call this target does not have declines");
+    var want = 0 - 38;
+    #ifdef CYRIUS_TARGET_MACOS
+    want = 0 - 78;
+    #endif
+    assert_eq(sys_setresuid(1000, 1000, 1000), want, "D sys_setresuid declines");
+    assert_eq(sys_setresgid(1000, 1000, 1000), want, "D sys_setresgid declines");
+    assert_eq(sys_mount("none", "/", "tmpfs", 0, 0), want, "D sys_mount declines");
+    assert_eq(sys_umount2("/", 0), want, "D sys_umount2 declines");
+    #ifndef CYRIUS_TARGET_MACOS
+    var g: i64[1];
+    g[0] = 1000;
+    assert_eq(sys_setuid(1000), want, "D sys_setuid declines");
+    assert_eq(sys_setgid(1000), want, "D sys_setgid declines");
+    assert_eq(sys_setgroups(1, &g), want, "D sys_setgroups declines");
+    #endif
+    return 0;
+}
+#endif
+#endif
+
+# ── A ──
+
+#ifdef CYRIUS_TARGET_LINUX
+# 1 when /proc/self/status has the line `want`, else 0; -1 when there is no such file.
+fn _pw_status_has(want): i64 {
+    var fd = sys_open("/proc/self/status", O_RDONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var buf[8192];
+    var n = sys_read(fd, &buf, 8191);
+    sys_close(fd);
+    if (n <= 0) { return 0 - 1; }
+    store8(&buf + n, 0);
+    if (strstr(&buf, want) >= 0) { return 1; }
+    return 0;
+}
+#endif
+
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_CX
+# 1 when `r` refuses an id: -1, or -22 where this process's user namespace does not have that id. A wrapper that says
+# -22 for another reason is another row's: W holds what each hands the kernel.
+fn _pw_refused(r): i64 {
+    if (r == 0 - 1 || r == 0 - 22) { return 1; }
+    return 0;
+}
+
+# 1 when this process has a user and a group id that it may set. A user namespace without a map has none: both read
+# 65534 there, and setting that is -22. Asked by the bare call, so that a broken wrapper does not read as such a place.
+fn _pw_has_ids(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    if (syscall(SYS_SETUID, sys_getuid()) == 0 - 22) { return 0; }
+    if (syscall(SYS_SETGID, sys_getgid()) == 0 - 22) { return 0; }
+    #endif
+    return 1;
+}
+
+fn _pw_id_rows(): i64 {
+    if (_pw_has_ids() == 0) {
+        assert_skip("A one's own id: a user namespace that has none for this process");
+        return 0;
+    }
+    var uid = sys_getuid();
+    var gid = sys_getgid();
+    var g: i64[1];
+    g[0] = gid;
+    assert_eq(sys_setuid(uid), 0, "A sys_setuid of one's own id");
+    assert_eq(_pw_refused(sys_setuid(uid + 1)), 1, "A sys_setuid of the next one is -1");
+    assert_eq(sys_setgid(gid), 0, "A sys_setgid of one's own id");
+    assert_eq(_pw_refused(sys_setgid(gid + 1)), 1, "A sys_setgid of the next one is -1");
+    assert_eq(sys_setgroups(1, &g), 0 - 1, "A sys_setgroups is -1, whatever the list");
+    assert_eq(sys_getuid(), uid, "A the user is who it was");
+    assert_eq(sys_getgid(), gid, "A ...and the group");
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(sys_setresuid(uid, uid, uid), 0, "A sys_setresuid of one's own id");
+    assert_eq(_pw_refused(sys_setresuid(uid + 1, uid, uid)), 1, "A sys_setresuid with another real id is -1");
+    assert_eq(_pw_refused(sys_setresuid(uid, uid + 1, uid)), 1, "A sys_setresuid with another effective id is -1");
+    assert_eq(_pw_refused(sys_setresuid(uid, uid, uid + 1)), 1, "A sys_setresuid with another saved id is -1");
+    assert_eq(sys_setresgid(gid, gid, gid), 0, "A sys_setresgid of one's own id");
+    assert_eq(_pw_refused(sys_setresgid(gid + 1, gid, gid)), 1, "A sys_setresgid with another real id is -1");
+    assert_eq(_pw_refused(sys_setresgid(gid, gid + 1, gid)), 1, "A sys_setresgid with another effective id is -1");
+    assert_eq(_pw_refused(sys_setresgid(gid, gid, gid + 1)), 1, "A sys_setresgid with another saved id is -1");
+    #endif
+    return 0;
+}
+
+fn _pw_own_id_rows(): i64 {
+    test_group("6.8.3 — A: unprivileged, one's own id and no other");
+    if (sys_geteuid() == 0) {
+        assert_skip("A: this process is root, and may set any id");
+        return 0;
+    }
+    _pw_id_rows();
+    #ifdef CYRIUS_TARGET_LINUX
+    if (_pw_status_has("\nSeccomp:\t0\n") != 1) {
+        assert_skip("A sys_mount, sys_umount2: a seccomp filter (a container's) may answer for the kernel here");
+        return 0;
+    }
+    assert_eq(sys_umount2("/", 256), 0 - 22, "A sys_umount2 with a flag no kernel has is -22");
+    assert_eq(sys_umount2("/cyr_no_such_mount_6_8_3", 0), 0 - 2, "A sys_umount2 of a missing path is -2");
+    assert_eq(sys_umount2("/", 0), 0 - 1, "A sys_umount2 of / is -1");
+    assert_eq(sys_mount("none", "/cyr_no_such_mount_6_8_3", "tmpfs", 0, 0), 0 - 2, "A sys_mount onto no path is -2");
+    assert_eq(sys_mount("none", "/", "tmpfs", 0, 0), 0 - 1, "A sys_mount onto / is -1");
+    #endif
+    return 0;
+}
+#endif
+#endif
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+# Wait for the child `pid`: its exit code, or -1 when it did not exit by itself.
+fn _pw_wait(pid): i64 {
+    var st[8];
+    store64(&st, 0);
+    if (sys_waitpid(pid, &st, 0) != pid) { return 0 - 1; }
+    if (WIFEXITED(load32(&st)) == 0) { return 0 - 1; }
+    return WEXITSTATUS(load32(&st));
+}
+
+# ── W ──
+
+const PW_MAX = 32;
+const PW_ERRNO = 1000;              # wrapper i's own answer is -(PW_ERRNO + i)
+const PW_WRONG = 3999;              # its call, with another argument
+
+var _pw_n = 0;
+var _pw_fn: i64[32];                # the wrapper,
+var _pw_nr: i64[32];                # its call's number in the kernel's own table,
+var _pw_calln: i64[32];             # how many arguments it is called with: 11, 12, ...
+var _pw_argn: i64[32];              # how many the kernel is to be handed,
+var _pw_args: i64[256];             # and those, eight for each wrapper
+var _pw_label: i64[32];
+
+# Wrapper `fp`, called with `n` arguments that go to the kernel in their order, as call `nr`.
+fn _pw_add(fp, nr, n, label): i64 {
+    var i = _pw_n;
+    _pw_fn[i] = fp;
+    _pw_nr[i] = nr;
+    _pw_calln[i] = n;
+    _pw_argn[i] = n;
+    for (var k = 0; k < n; k += 1) { _pw_args[i * 8 + k] = 11 + k; }
+    _pw_label[i] = label;
+    _pw_n = i + 1;
+    return 0;
+}
+
+# One more argument the last wrapper hands the kernel: `v`, which its caller does not pass.
+fn _pw_adds(v): i64 {
+    var i = _pw_n - 1;
+    _pw_args[i * 8 + _pw_argn[i]] = v;
+    _pw_argn[i] = _pw_argn[i] + 1;
+    return 0;
+}
+
+# A call's number: x86_64's own table, or the one aarch64 and riscv64 share.
+fn _pw_sys(x86, generic): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    return x86;
+    #else
+    return generic;
+    #endif
+}
+
+fn _pw_table(): i64 {
+    _pw_add(&sys_setuid, _pw_sys(105, 146), 1, "W sys_setuid: its own call, the id");
+    _pw_add(&sys_setgid, _pw_sys(106, 144), 1, "W sys_setgid: its own call, the id");
+    _pw_add(&sys_setgroups, _pw_sys(116, 159), 2, "W sys_setgroups: the count, then the list");
+    _pw_add(&sys_setresuid, _pw_sys(117, 147), 3, "W sys_setresuid: the real, effective and saved id in their order");
+    _pw_add(&sys_setresgid, _pw_sys(119, 149), 3, "W sys_setresgid: the real, effective and saved id in their order");
+    _pw_add(&sys_mount, _pw_sys(165, 40), 5, "W sys_mount: its five arguments in their order");
+    _pw_add(&sys_umount2, _pw_sys(166, 39), 2, "W sys_umount2: the path and the flags");
+    _pw_add(&sys_landlock_create_ruleset, 444, 3, "W sys_landlock_create_ruleset: the struct, its size, the flags");
+    _pw_add(&sys_landlock_add_rule, 445, 4, "W sys_landlock_add_rule: the ruleset, the type, the struct, the flags");
+    _pw_add(&sys_landlock_restrict_self, 446, 2, "W sys_landlock_restrict_self: the ruleset and the flags");
+    _pw_add(&sys_execveat, _pw_sys(322, 281), 5, "W sys_execveat: its five arguments in their order");
+    _pw_add(&sys_linkat, _pw_sys(265, 37), 5, "W sys_linkat: its five arguments in their order");
+    #ifdef CYRIUS_ARCH_RISCV64
+    _pw_add(&sys_renameat, 276, 4, "W sys_renameat: its four arguments in their order");
+    _pw_adds(0);                                        # renameat2, with no flags
+    #else
+    _pw_add(&sys_renameat, _pw_sys(264, 38), 4, "W sys_renameat: its four arguments in their order");
+    #endif
+    _pw_add(&sys_epoll_create, _pw_sys(291, 20), 0, "W sys_epoll_create: epoll_create1 with EPOLL_CLOEXEC");
+    _pw_adds(524288);
+    _pw_add(&sys_epoll_ctl, _pw_sys(233, 21), 4, "W sys_epoll_ctl: its four arguments in their order");
+    _pw_add(&sys_timerfd_create, _pw_sys(283, 85), 2, "W sys_timerfd_create: the clock and the flags");
+    _pw_add(&sys_timerfd_settime, _pw_sys(286, 86), 4, "W sys_timerfd_settime: its four arguments in their order");
+    _pw_add(&sys_inotify_init, _pw_sys(294, 26), 0, "W sys_inotify_init: inotify_init1 with no flags");
+    _pw_adds(0);
+    _pw_add(&sys_inotify_add_watch, _pw_sys(254, 27), 3, "W sys_inotify_add_watch: its three arguments in order");
+    _pw_add(&sys_inotify_rm_watch, _pw_sys(255, 28), 2, "W sys_inotify_rm_watch: the descriptor and the watch");
+    _pw_add(&sys_pause, _pw_sys(34, 73), 0, "W sys_pause: pause, or ppoll on nothing for ever");
+    #ifndef CYRIUS_ARCH_X86
+    for (var k = 0; k < 4; k += 1) { _pw_adds(0); }
+    #endif
+    return 0;
+}
+
+fn _pw_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return i + 1;
+}
+
+# Answer each wrapper's call here, and let every other through. sys_seccomp's answer.
+fn _pw_filter(): i64 {
+    var prog: i64[512];
+    var p = &prog;
+    var i = _pw_ins(p, 0, 0x20, 0, 0, 0);                                   # ld [0]: the call's number
+    for (var w = 0; w < _pw_n; w += 1) {
+        var n = _pw_argn[w];
+        i = _pw_ins(p, i, 0x15, 0, 4 * n + 2, _pw_nr[w]);                   # another call: the next wrapper
+        for (var k = 0; k < n; k += 1) {
+            var left = 4 * (n - 1 - k) + 1;                                 # from this argument's end to PW_WRONG's
+            i = _pw_ins(p, i, 0x20, 0, 0, 16 + 8 * k);                      # its low half
+            i = _pw_ins(p, i, 0x15, 0, left + 2, _pw_args[w * 8 + k]);
+            i = _pw_ins(p, i, 0x20, 0, 0, 20 + 8 * k);                      # its high half
+            i = _pw_ins(p, i, 0x15, 0, left, 0);
+        }
+        i = _pw_ins(p, i, 0x06, 0, 0, 0x00050000 + PW_ERRNO + w);           # ret ERRNO
+        i = _pw_ins(p, i, 0x06, 0, 0, 0x00050000 + PW_WRONG);
+    }
+    i = _pw_ins(p, i, 0x06, 0, 0, 0x7FFF0000);                              # ret ALLOW
+    var fprog: i64[2];
+    fprog[0] = i;
+    fprog[1] = p;
+    var r = sys_prctl(38, 1, 0, 0, 0);                                      # PR_SET_NO_NEW_PRIVS
+    if (r < 0) { return r; }
+    return sys_seccomp(1, 0, &fprog);                                       # SECCOMP_SET_MODE_FILTER
+}
+
+fn _pw_call(w): i64 {
+    var f = _pw_fn[w];
+    var n = _pw_calln[w];
+    if (n == 0) { return fncall0(f); }
+    if (n == 1) { return fncall1(f, 11); }
+    if (n == 2) { return fncall2(f, 11, 12); }
+    if (n == 3) { return fncall3(f, 11, 12, 13); }
+    if (n == 4) { return fncall4(f, 11, 12, 13, 14); }
+    return fncall5(f, 11, 12, 13, 14, 15);
+}
+
+var _pw_a: i64[32];                 # a child's answers
+
+# What a child writes to its pipe: 1 W, 2 and 3 R, 4 N.
+fn _pw_child(what, a): i64 {
+    if (what == 1) {
+        store64(a + 31 * 8, _pw_filter());
+        if (load64(a + 31 * 8) == 0) {
+            for (var w = 0; w < _pw_n; w += 1) { store64(a + w * 8, _pw_call(w)); }
+        }
+    }
+    if (what == 2) { _pw_drop_all(a); }
+    if (what == 3) { _pw_drop_two(a); }
+    if (what == 4) { _pw_mount(a); }
+    return 0;
+}
+
+# Run a child and read its answers into _pw_a. False when it did not write them.
+fn _pw_run(what): bool {
+    for (var i = 0; i < PW_MAX; i += 1) { _pw_a[i] = 0; }
+    var fds[8];
+    if (sys_pipe(&fds) != 0) { return false; }
+    var pid = sys_fork();
+    if (pid == 0) {
+        var a: i64[32];
+        for (var i = 0; i < PW_MAX; i += 1) { a[i] = 0x5A5A; }
+        _pw_child(what, &a);
+        sys_write(load32(&fds + 4), &a, 256);
+        sys_exit(0);
+    }
+    sys_close(load32(&fds + 4));
+    var got = sys_read(load32(&fds), &_pw_a, 256);
+    sys_close(load32(&fds));
+    return _pw_wait(pid) == 0 && got == 256;
+}
+
+fn _pw_handed_rows(): i64 {
+    test_group("6.8.3 — W: what the kernel is handed");
+    _pw_table();
+    assert(_pw_run(1), "W the child wrote its answers");
+    if (_pw_a[31] == 0 - 38) {
+        assert_skip("W: this system has no seccomp (qemu-user)");
+        return 0;
+    }
+    assert_eq(_pw_a[31], 0, "W the filter is in");
+    for (var w = 0; w < _pw_n; w += 1) { assert_eq(_pw_a[w], 0 - PW_ERRNO - w, _pw_label[w]); }
+    return 0;
+}
+
+# ── R ──
+
+# The jailer's drop: groups, then the three group ids, then the three user ids, all different.
+fn _pw_drop_all(a): i64 {
+    var g[8];
+    store32(&g, 1000);
+    store32(&g + 4, 27);
+    store64(a, sys_setgroups(2, &g));
+    store64(a + 8, sys_setresgid(11, 12, 13));
+    store64(a + 16, sys_setresuid(21, 22, 23));
+    store64(a + 24, _pw_status_has("\nUid:\t21\t22\t23\t22\n"));
+    store64(a + 32, _pw_status_has("\nGid:\t11\t12\t13\t12\n"));
+    store64(a + 40, _pw_status_has("\nGroups:\t27 1000 \n"));
+    store64(a + 48, sys_setuid(0));
+    store64(a + 56, sys_setresuid(0, 0, 0));
+    store64(a + 64, sys_setgid(0));
+    store64(a + 72, sys_setgroups(0, 0));
+    return 0;
+}
+
+# The short one: from root, setgid and setuid change all three ids.
+fn _pw_drop_two(a): i64 {
+    store64(a, sys_setgid(31));
+    store64(a + 8, sys_setuid(32));
+    store64(a + 16, _pw_status_has("\nUid:\t32\t32\t32\t32\n"));
+    store64(a + 24, _pw_status_has("\nGid:\t31\t31\t31\t31\n"));
+    store64(a + 32, sys_setuid(0));
+    return 0;
+}
+
+fn _pw_root_rows(): i64 {
+    test_group("6.8.3 — R: from root, the ids the kernel then has");
+    if (sys_geteuid() != 0) {
+        assert_skip("R: this process is not root");
+        return 0;
+    }
+    # Asked by the bare call: a wrapper that does not reach the kernel must not read as "no right".
+    if (syscall(SYS_SETGROUPS, 0, 0) != 0 || _pw_status_has("\nUid:\t0\t0\t0\t0\n") != 1) {
+        assert_skip("R: this root has no right to set its ids (a container), or there is no /proc");
+        return 0;
+    }
+    assert(_pw_run(2), "R the child that drops everything wrote its answers");
+    assert_eq(_pw_a[0], 0, "R sys_setgroups of {1000, 27}");
+    assert_eq(_pw_a[1], 0, "R sys_setresgid(11, 12, 13)");
+    assert_eq(_pw_a[2], 0, "R sys_setresuid(21, 22, 23)");
+    assert_eq(_pw_a[3], 1, "R the kernel has Uid 21 22 23, real, effective and saved");
+    assert_eq(_pw_a[4], 1, "R ...and Gid 11 12 13");
+    assert_eq(_pw_a[5], 1, "R ...and Groups 27 1000, no other");
+    assert_eq(_pw_a[6], 0 - 1, "R sys_setuid(0) is -1 then");
+    assert_eq(_pw_a[7], 0 - 1, "R ...and sys_setresuid(0, 0, 0)");
+    assert_eq(_pw_a[8], 0 - 1, "R ...and sys_setgid(0)");
+    assert_eq(_pw_a[9], 0 - 1, "R ...and sys_setgroups");
+    assert(_pw_run(3), "R the child that drops two ids wrote its answers");
+    assert_eq(_pw_a[0] + _pw_a[1], 0, "R sys_setgid(31), then sys_setuid(32)");
+    assert_eq(_pw_a[2], 1, "R the kernel has Uid 32, three times");
+    assert_eq(_pw_a[3], 1, "R ...and Gid 31, three times");
+    assert_eq(_pw_a[4], 0 - 1, "R sys_setuid(0) is -1 then");
+    return 0;
+}
+
+# ── N ──
+
+var _pw_dir = 0;                    # a scratch directory
+var _pw_marker = 0;                 # a file in it
+var _pw_new = 0;                    # a name in it that nothing has
+
+# `dir` and `name` as one path.
+fn _pw_join(dir, name): i64 {
+    var n = strlen(dir);
+    var m = strlen(name);
+    var p = alloc(n + m + 1);
+    memcpy(p, dir, n);
+    memcpy(p + n, name, m + 1);
+    return p;
+}
+
+# Write the C string `s` to the /proc file `path`: 0, or -1.
+fn _pw_put(path, s): i64 {
+    var fd = sys_open(path, O_WRONLY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var n = sys_write(fd, s, strlen(s));
+    sys_close(fd);
+    if (n != strlen(s)) { return 0 - 1; }
+    return 0;
+}
+
+# "0 <id> 1\n" to the map `path`: this process is 0 in its new namespace.
+fn _pw_map(path, id): i64 {
+    var b[40];
+    memcpy(&b, "0 ", 2);
+    var n = fmt_int_buf(id, &b + 2);
+    memcpy(&b + 2 + n, " 1\n", 4);
+    return _pw_put(path, &b);
+}
+
+# A user and a mount namespace of this process's own: 0, or -1. The second is asked for by itself: the kernel gives it
+# only to a process that may mount in the first, and sys_mount is not what is asked.
+fn _pw_namespace(): i64 {
+    var uid = sys_geteuid();
+    var gid = sys_getegid();
+    if (sys_unshare(0x10000000) != 0) { return 0 - 1; }                     # CLONE_NEWUSER
+    if (_pw_put("/proc/self/setgroups", "deny") != 0) { return 0 - 1; }
+    if (_pw_map("/proc/self/uid_map", uid) != 0) { return 0 - 1; }
+    if (_pw_map("/proc/self/gid_map", gid) != 0) { return 0 - 1; }
+    if (sys_unshare(0x20000) != 0) { return 0 - 1; }                        # CLONE_NEWNS
+    return 0;
+}
+
+fn _pw_mount(a): i64 {
+    store64(a, _pw_namespace());
+    if (load64(a) != 0) { return 0; }
+    store64(a + 8, sys_mount("none", _pw_dir, "tmpfs", 1, "size=1m"));      # MS_RDONLY
+    store64(a + 16, sys_open(_pw_marker, O_RDONLY, 0));
+    var b[STATFS_BUFSZ];
+    memset(&b, 0, STATFS_BUFSZ);
+    sys_statfs(_pw_dir, &b);
+    store64(a + 24, load64(&b + STATFS_BLOCKS) * statfs_frsize(&b));
+    store64(a + 32, sys_open(_pw_new, O_WRONLY | O_CREAT, 384));
+    store64(a + 40, sys_umount2(_pw_dir, 4));                               # MNT_EXPIRE: marked, not unmounted
+    store64(a + 48, sys_open(_pw_marker, O_RDONLY, 0));
+    store64(a + 56, sys_umount2(_pw_dir, 8));                               # UMOUNT_NOFOLLOW
+    var fd = sys_open(_pw_marker, O_RDONLY, 0);
+    var c[8];
+    store64(a + 64, sys_read(fd, &c, 8));
+    store64(a + 72, sys_umount2(_pw_dir, 0));
+    return 0;
+}
+
+fn _pw_mount_rows(): i64 {
+    test_group("6.8.3 — N: a tmpfs hides a file, and umount2 brings it back");
+    _pw_dir = test_scratch("cyr_pw_mnt");
+    _pw_marker = _pw_join(_pw_dir, "/marker");
+    _pw_new = _pw_join(_pw_dir, "/new");
+    assert_eq(sys_mkdir(_pw_dir, 448), 0, "N a scratch directory");
+    var fd = sys_open(_pw_marker, O_WRONLY | O_CREAT, 384);
+    assert_eq(sys_write(fd, "here", 4), 4, "N ...with a file of 4 bytes in it");
+    sys_close(fd);
+    assert(_pw_run(4), "N the child wrote its answers");
+    if (_pw_a[0] != 0) {
+        assert_skip("N: no user namespace here that gives the right to mount");
+    } else {
+        assert_eq(_pw_a[1], 0, "N sys_mount of a tmpfs, read-only, size=1m");
+        assert_eq(_pw_a[2], 0 - 2, "N the file is hidden");
+        assert_eq(_pw_a[3], 1048576, "N the mount has the size its options ask for");
+        assert_eq(_pw_a[4], 0 - 30, "N ...and is read-only, as its flags ask");
+        assert_eq(_pw_a[5], 0 - 11, "N sys_umount2 with MNT_EXPIRE only marks it the first time, -11");
+        assert_eq(_pw_a[6], 0 - 2, "N ...so the file is still hidden");
+        assert_eq(_pw_a[7], 0, "N sys_umount2");
+        assert_eq(_pw_a[8], 4, "N the file is back, and read");
+        assert_eq(_pw_a[9], 0 - 22, "N sys_umount2 of a directory that is no mount is -22");
+    }
+    sys_unlink(_pw_marker);
+    sys_unlink(_pw_new);
+    sys_rmdir(_pw_dir);
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+_pw_own_id_rows();
+_pw_handed_rows();
+_pw_root_rows();
+_pw_mount_rows();
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+_pw_decline_rows();
+_pw_own_id_rows();
+#endif
+#ifdef CYRIUS_TARGET_WIN
+_pw_decline_rows();
+#endif
+#ifdef CYRIUS_TARGET_CX
+_pw_decline_rows();
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+assert_skip("agnos has one user, no such calls, and a mount of its own");
+#endif
+
+var r = assert_summary();

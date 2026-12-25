@@ -1,0 +1,319 @@
+# Fuzz: the account files — lib/pwd.cyr, lib/grp.cyr and lib/shadow.cyr over a text of /etc/passwd, /etc/group or
+# /etc/shadow that is random records, mutated (6.8.3). fuzz/fz_driver.cyr names a failing case (FZ_CASE=<k> reruns it).
+#
+# A case puts its text in the module's slot, ending at a page no access is allowed to (fz_edge), so a read of one byte
+# past it ends the case with signal 11, and asks the module for a name (one of the file's own, a piece of one, none), an
+# id, or a user's groups. A second reader, written apart from the modules (_rf_*), says what the answer must be:
+#   1   the record is the first well-formed line whose name (or id) is the one asked for, each of its fields is the
+#       caller's own copy, and it ends inside strbuf
+#   0   no line is; -2: that record does not fit strbuf (never: another one does not)
+#   on 0 the caller's two buffers are as they were, and no answer writes past the size it was given
+#   a dropped text is all 0
+# The digest is of the answers, so `cyrius fuzz --poison=ab` compares them.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
+include "lib/pwd.cyr"
+include "lib/grp.cyr"
+include "lib/shadow.cyr"
+include "fuzz/fz_driver.cyr"
+
+const ID_CAP = 1024;                  # the longest text
+const ID_SB = 128;                    # the most a lookup is given for the strings
+
+var _id_buf[1024];
+var _id_rec[80];                      # the record, 0xEE before the lookup
+var _id_sb[160];                      # the strings: `size` bytes are the lookup's, the rest must stay 0xEE
+var _id_gids: i64[8];
+var _id_t = 0;                        # the case's text and its end
+var _id_end = 0;
+var _id_fs = 0;                       # what _rf_field found
+var _id_fe = 0;
+var _id_v = 0;                        # what _rf_number read
+
+# The records a text is made of, twelve to a file, and the names a case asks for.
+var _id_pw = "root:x:0:0:root:/root:/bin/sh\nalice:x:1000:1000:Alice,,,:/home/alice:/bin/zsh\n" +
+    "al:x:1001:1000::/home/al:\nnobody:*:-2:-2:Unprivileged User:/var/empty:/usr/bin/false\n" +
+    "big:x:4294967295:0:g:/:/s\nwrap:x:18446744073709551616:0:g:/:/s\nlow:x:-2147483649:1:g:/:/s\n" +
+    "# a comment:x:0:0:::\n\n::7:7:::\nalice:x:7:7:again:/:/s\n+::::::\n";
+var _id_gr = "root:x:0:\nwheel:*:0:root,alice\nsudo:x:27:al,alice,ali\nusers:x:100:alicia,al\nnogroup:*:-1:\n" +
+    "big:x:4294967296:alice\nwrap:x:18446744073709551616:alice,al\nk:x:7:,,alice,\n# a comment:x:0:alice\n\n" +
+    "::7:al\nlow:x:-2147483649:alice,al\n";
+var _id_sh = "root:$6$salt$hash:19800:0:99999:7:::\nalice:$y$j9T$a$b:19801:0:99999:7:::\nal:!:0::::::\n" +
+    "ali:*::::::\nk:$1$k:2147483648::::::\nwrap:!:18446744073709551617::::::\nneg:!:-1::::::\n" +
+    "# a comment:x:1::::::\n\n::1\nalice:second:3::::::\n+::::::::\n";
+var _id_names = "root\nalice\nal\nali\nk\nwrap\n\nno-such-name\n";
+var _id_ids: i64[8] = { 0, 1000, 1001, 7, 0 - 2, 4294967295, 27, 4294967296 };
+
+# ── the second reader ──
+# The `k`-th field of the line [p, e), cut at every ':'. 1 with its span in _id_fs / _id_fe, 0 when there are fewer.
+fn _rf_field(p, e, k) {
+    var s = p;
+    while (p <= e) {
+        if (p == e || load8(p) == 58) {
+            if (k == 0) { _id_fs = s; _id_fe = p; return 1; }
+            k = k - 1;
+            s = p + 1;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+# The field [_id_fs, _id_fe) as a number from -`low` to `high`: 1 with it in _id_v. By its digits without the leading
+# zeros: more than ten are out of range.
+fn _rf_number(low, high) {
+    var s = _id_fs;
+    var neg = 0;
+    if (s < _id_fe && load8(s) == 45) { neg = 1; s = s + 1; }
+    if (s == _id_fe) { return 0; }
+    for (var q = s; q < _id_fe; q += 1) { if (load8(q) < 48 || load8(q) > 57) { return 0; } }
+    while (s < _id_fe && load8(s) == 48) { s = s + 1; }
+    if (_id_fe - s > 10) { return 0; }
+    var v = 0;
+    while (s < _id_fe) { v = v * 10 + load8(s) - 48; s = s + 1; }
+    if (neg == 1) { v = 0 - v; }
+    if (v < 0 - low || v > high) { return 0; }
+    _id_v = v;
+    return 1;
+}
+
+# 1 when [s, e) is the C string `name`.
+fn _rf_is(s, e, name) {
+    if (e - s != strlen(name)) { return 0; }
+    return memeq(s, name, e - s);
+}
+
+fn _rf_line_end(p) {
+    while (p < _id_end && load8(p) != 10) { p = p + 1; }
+    return p;
+}
+
+# 1 when the line [p, e) is a well-formed record of file `w` (0 passwd, 1 group, 2 shadow).
+fn _rf_record(w, p, e) {
+    if (p == e || load8(p) == 35) { return 0; }
+    if (w == 2) { return _rf_field(p, e, 2); }
+    var last = 6;
+    if (w == 1) { last = 3; }
+    if (_rf_field(p, e, last) == 0 || _rf_field(p, e, last + 1) == 1) { return 0; }
+    _rf_field(p, e, 2);
+    if (_rf_number(2147483648, 4294967295) == 0) { return 0; }
+    if (w == 1) { return 1; }
+    _rf_field(p, e, 3);
+    return _rf_number(2147483648, 4294967295);
+}
+
+# The first well-formed line whose name is `name`, or (`name` 0) whose id is `id`; 0 when none is.
+fn _rf_find(w, name, id) {
+    var p = _id_t;
+    while (p < _id_end) {
+        var e = _rf_line_end(p);
+        if (_rf_record(w, p, e) == 1) {
+            if (name != 0) {
+                _rf_field(p, e, 0);
+                if (_rf_is(_id_fs, _id_fe, name) == 1) { return p; }
+            } else {
+                _rf_field(p, e, 2);
+                _rf_number(2147483648, 4294967295);
+                if (_id_v == id) { return p; }
+            }
+        }
+        p = e + 1;
+    }
+    return 0;
+}
+
+# Line `i` of the C string `t`: its span in _id_fs / _id_fe.
+fn _id_line(t, i) {
+    _id_fs = t;
+    while (i > 0) { if (load8(_id_fs) == 10) { i = i - 1; } _id_fs = _id_fs + 1; }
+    _id_fe = _id_fs;
+    while (load8(_id_fe) != 10) { _id_fe = _id_fe + 1; }
+    return 0;
+}
+
+# ── what a case checks ──
+fn _id_bad(what) {
+    print("identity_files: ", 16);
+    print(what, strlen(what));
+    print("\n", 1);
+    sys_exit(1);
+    return 0;
+}
+
+# The bytes from `p` to `e` that are not `v`.
+fn _id_other(p, e, v) {
+    var c = 0;
+    while (p < e) { if (load8(p) != v) { c = c + 1; } p = p + 1; }
+    return c;
+}
+
+# The caller's string at `s` is the `k`-th field of the line [p, e) and ends inside the first `size` bytes of _id_sb.
+fn _id_string(s, p, e, k, size) {
+    _rf_field(p, e, k);
+    var n = _id_fe - _id_fs;
+    if (s < &_id_sb || s + n + 1 > &_id_sb + size) { _id_bad("a string is not inside strbuf"); }
+    if (memeq(s, _id_fs, n) != 1 || load8(s + n) != 0) { _id_bad("a string is not the record's field"); }
+    fz_mix_bytes(s, n);
+    return 0;
+}
+
+# The lookup of `name` (or, 0, of `id`) in file `w` with `size` bytes for the strings, against the second reader.
+fn _id_lookup(w, name, id, size) {
+    memset(&_id_rec, 0xEE, 80);
+    memset(&_id_sb, 0xEE, 160);
+    var r = 0;
+    if (w == 2) { r = shadow_getspnam(name, &_id_rec, &_id_sb, size); }
+    elif (w == 0 && name != 0) { r = pwd_getpwnam(name, &_id_rec, &_id_sb, size); }
+    elif (w == 0) { r = pwd_getpwuid(id, &_id_rec, &_id_sb, size); }
+    elif (name != 0) { r = grp_getgrnam(name, &_id_rec, &_id_sb, size); }
+    else { r = grp_getgrgid(id, &_id_rec, &_id_sb, size); }
+    fz_mix(r);
+    if (_id_other(&_id_sb + size, &_id_sb + 160, 0xEE) != 0) { _id_bad("a byte past strbuf's size was written"); }
+    var p = _rf_find(w, name, id);
+    if (p == 0) {
+        if (r != 0) { _id_bad("a record was found where there is none"); }
+        if (_id_other(&_id_rec, &_id_rec + 80, 0xEE) != 0 || _id_other(&_id_sb, &_id_sb + 160, 0xEE) != 0) {
+            _id_bad("nothing was found, and the caller's buffers were written");
+        }
+        return 0;
+    }
+    var e = _rf_line_end(p);
+    # the fields that are strings, a bit each: passwd's 0 1 4 5 6, group's and shadow's 0 1
+    var strings = 3;
+    if (w == 0) { strings = 115; }
+    var need = 0;
+    for (var k = 0; k < 7; k += 1) {
+        if (((strings >> k) & 1) == 1) { _rf_field(p, e, k); need = need + _id_fe - _id_fs + 1; }
+    }
+    if (need > size) {
+        if (r != 0 - 2) { _id_bad("a record that does not fit is not -2"); }
+        return 0;
+    }
+    if (r != 1) { _id_bad("the record was not found"); }
+    var at = 0;                       # where the record keeps its first string
+    if (w == 0) { at = 16; }
+    if (w == 1) { at = 8; }
+    for (var j = 0; j < 7; j += 1) {
+        if (((strings >> j) & 1) == 1) { _id_string(load64(&_id_rec + at), p, e, j, size); at = at + 8; }
+    }
+    _rf_field(p, e, 2);
+    if (w == 2) {
+        if (_rf_number(0, 2147483647) == 0 || load8(_id_fs) == 45) { _id_v = 0 - 1; }
+        if (shadow_last_change(&_id_rec) != _id_v) { _id_bad("the day is not the record's"); }
+    } else {
+        _rf_number(2147483648, 4294967295);
+        if (load64(&_id_rec) != _id_v) { _id_bad("the id is not the record's"); }
+    }
+    fz_mix(_id_v);
+    return 0;
+}
+
+# The groups of `user` with the primary group 1000, `max` slots, against the second reader.
+fn _id_groups(user, max) {
+    memset(&_id_gids, 0xEE, 64);
+    var r = grp_getgrouplist(user, 1000, &_id_gids, max);
+    fz_mix(r);
+    if (_id_other(&_id_gids + max * 8, &_id_gids + 64, 0xEE) != 0) { _id_bad("a slot past the list was written"); }
+    var want = 1;
+    var p = _id_t;
+    while (p < _id_end) {
+        var e = _rf_line_end(p);
+        if (p < e && load8(p) != 35 && _rf_field(p, e, 3) == 1) {
+            var s = _id_fs;           # the members run to the line's end
+            var listed = 0;
+            for (var q = s; q <= e; q += 1) {
+                if (q == e || load8(q) == 44) { if (_rf_is(s, q, user) == 1) { listed = 1; } s = q + 1; }
+            }
+            _rf_field(p, e, 2);
+            if (listed == 1 && _rf_number(2147483648, 4294967295) == 1 && _id_v != 1000) {
+                if (want < max && r > 0 && _id_gids[want] != _id_v) { _id_bad("a group is not the one listed"); }
+                want = want + 1;
+            }
+        }
+        p = e + 1;
+    }
+    if (want > max) { want = 0 - 2; }
+    if (r != want) { _id_bad("the count of groups is not the file's"); }
+    return 0;
+}
+
+fn _id_slot(w) {
+    if (w == 0) { return &_pwd_slot; }
+    if (w == 1) { return &_grp_slot; }
+    return &_shadow_slot;
+}
+
+# Up to nine lines of file `w`'s records, then (three cases in four) mutated. Its length, at least 1.
+fn _id_make(w) {
+    var n = 0;
+    var lines = 1 + fz_below(9);
+    while (lines > 0) {
+        var t = _id_pw;
+        if (w == 1) { t = _id_gr; }
+        if (w == 2) { t = _id_sh; }
+        _id_line(t, fz_below(12));
+        memcpy(&_id_buf + n, _id_fs, _id_fe - _id_fs);
+        n = n + _id_fe - _id_fs;
+        if (lines > 1 || fz_one_in(2) == 1) { store8(&_id_buf + n, 10); n = n + 1; }
+        lines = lines - 1;
+    }
+    if (fz_one_in(4) == 0) { n = fz_mutate(&_id_buf, n, ID_CAP); }
+    if (n == 0) { store8(&_id_buf, 10); n = 1; }
+    return n;
+}
+
+# The name a case asks for: one of the list, or up to 40 bytes from a random place of the text to the next ':', ',' or
+# line's end.
+fn _id_name(a) {
+    var n = 0;
+    var p = _id_t + fz_below(_id_end - _id_t);
+    if (fz_one_in(2) == 1) {
+        _id_line(_id_names, fz_below(8));
+        p = _id_fs;
+        n = _id_fe - _id_fs;
+    } else {
+        if (fz_one_in(2) == 1) { while (p > _id_t && load8(p - 1) != 10) { p = p - 1; } }
+        while (n < 40 && p + n < _id_end) {
+            var c = load8(p + n);
+            if (c == 58 || c == 44 || c == 10) { break; }
+            n = n + 1;
+        }
+    }
+    var s = alloc_via(a, n + 1);
+    memcpy(s, p, n);
+    store8(s + n, 0);
+    return s;
+}
+
+fn _id_case(k) {
+    var a = fz_arena();
+    var w = k % 3;
+    var n = _id_make(w);
+    _id_t = fz_edge(a, &_id_buf, n);
+    _id_end = _id_t + n;
+    var slot = _id_slot(w);
+    store64(slot, _id_t);
+    store64(slot + 8, n);
+    store64(slot + 16, n);
+    store64(slot + 24, _io_keep_resets());
+    for (var i = 0; i < 4; i += 1) {
+        var size = fz_below(ID_SB + 1);
+        if (fz_one_in(2) == 1) { size = ID_SB; }
+        _id_lookup(w, _id_name(a), 0, size);
+        if (w < 2) { _id_lookup(w, 0, _id_ids[fz_below(8)], size); }
+        if (w == 1) { _id_groups(_id_name(a), 1 + fz_below(7)); }
+    }
+    _io_keep_drop(slot);
+    if (_id_other(_id_t, _id_end, 0) != 0) { _id_bad("a dropped text is not all 0"); }
+    memset(slot, 0, 24);              # the text is the driver's, not the module's block
+    return 0;
+}
+
+alloc_init();
+var _ec = fz_run("identity_files", 30000, &_id_case);
+sys_exit(_ec);

@@ -1,9 +1,10 @@
 # identity.txt — 6.8.1: the text lib/pwd.cyr, lib/grp.cyr and lib/shadow.cyr keep is in a mapping of its own, never
 # in alloc() memory, which alloc_reset() gives to the program. Format and runner: lib_sample.txt,
-# programs/dev/mutate.cyr.
-passwd_text_on_the_heap lib/pwd.cyr _pwd_load "_io_keep(PWD_BUF_MAX)" => "alloc(PWD_BUF_MAX)" -> crossos/identity_files_survive_alloc_reset.tcyr "P with root's own uid"
-group_text_on_the_heap lib/grp.cyr _grp_load "_io_keep(GRP_BUF_MAX)" => "alloc(GRP_BUF_MAX)" -> crossos/identity_files_survive_alloc_reset.tcyr "G with the group's own name"
-shadow_text_on_the_heap lib/shadow.cyr _shadow_load "_io_keep(SHADOW_BUF_MAX)" => "alloc(SHADOW_BUF_MAX)" -> crossos/identity_files_survive_alloc_reset.tcyr "H with kim's own hash"
+# programs/dev/mutate.cyr. Since 6.8.3 the three take their block in one place, so the first three mutants are one
+# change, and each asks for its own module's row.
+passwd_text_on_the_heap lib/io.cyr _io_keep_grow "_io_keep(cap)" => "alloc(cap)" -> crossos/identity_files_survive_alloc_reset.tcyr "P with root's own uid"
+group_text_on_the_heap lib/io.cyr _io_keep_grow "_io_keep(cap)" => "alloc(cap)" -> crossos/identity_files_survive_alloc_reset.tcyr "G with the group's own name"
+shadow_text_on_the_heap lib/io.cyr _io_keep_grow "_io_keep(cap)" => "alloc(cap)" -> crossos/identity_files_survive_alloc_reset.tcyr "H with kim's own hash"
 kept_block_on_the_heap lib/io.cyr _io_keep "return mmap_anon(n);" => "return alloc(n);" -> crossos/identity_files_survive_alloc_reset.tcyr "P no byte of the program's megabyte changed"
 # 6.8.2: grp_setgroups hands the kernel 32-bit ids, refuses what is none, and gives its packed list back.
 group_list_not_packed lib/grp.cyr grp_setgroups "sys_setgroups(n, list)" => "sys_setgroups(n, gids)" -> crossos/grp_setgroups_packs.tcyr "H ...its second is 27 (0 when the i64 list itself is handed over)"
@@ -11,3 +12,28 @@ group_id_not_checked lib/grp.cyr grp_setgroups "if (g < 0 || g > 4294967295) { r
 group_count_not_checked lib/grp.cyr grp_setgroups "if (n < 0 || n > 65536) { return 0 - 22; }" => "" -> crossos/grp_setgroups_packs.tcyr "R a count of -1 is -22"
 group_list_not_given_back lib/grp.cyr grp_setgroups "cyr_munmap(list, n * 4);" => "" -> crossos/grp_setgroups_packs.tcyr "F 32 lists of 65,536 ids leave the process no larger"
 group_list_past_alloc_max lib/grp.cyr grp_setgroups "if (n * 4 > ALLOC_MAX) { return 0 - 12; }" => "" -> crossos/grp_setgroups_packs.tcyr "A a refused allocation is -12"
+# 6.8.3: the three files are read whole or not at all, and text that is dropped is 0. (That an OUTGROWN block is cleared
+# before it is given back shows where blocks are heap, on cx and agnos: no mutant here.)
+kept_ceiling_not_tested lib/io.cyr _io_keep_read "if (total > max) { n = 0 - 27; break; }" => "" -> crossos/identity_files_whole.tcyr "K a file one byte past the ceiling is -27"
+kept_block_stops_at_the_ceiling lib/io.cyr _io_keep_read "_io_grow_cap(total, left, max + 1)" => "_io_grow_cap(total, left, max)" -> crossos/identity_files_whole.tcyr "K a file one byte past the ceiling is -27"
+kept_text_not_carried_over lib/io.cyr _io_keep_grow "memcpy(nb, old, n);" => "" -> crossos/identity_files_whole.tcyr "K 131,072 bytes are read whole"
+kept_text_not_cleared lib/io.cyr _io_keep_drop "if (n > 0) { memset(load64(slot), 0, n); }" => "" -> crossos/identity_files_whole.tcyr "D shadow_invalidate_cache leaves no byte of a hash"
+kept_failed_read_not_dropped lib/io.cyr _io_keep_read "if (n < 0) { memset(load64(slot), 0, total); return n; }" => "if (n < 0) { return n; }" -> crossos/identity_files_whole.tcyr "K ...and no byte of it left in the block"
+kept_length_of_a_failed_read lib/io.cyr _io_keep_read "if (n < 0) { memset(load64(slot), 0, total); return n; }" => "store64(slot + 16, total); if (n < 0) { memset(load64(slot), 0, total); return n; }" -> crossos/identity_files_whole.tcyr "K ...with no text"
+shadow_length_only_dropped lib/shadow.cyr shadow_invalidate_cache "return _io_keep_drop(&_shadow_slot);" => "store64(&_shadow_slot + 16, 0); return 0;" -> platform/shadow_pam.tcyr "shadow_invalidate_cache leaves no byte of the text, so no hash"
+# 6.8.3: a lookup copies the record it found and no other.
+shadow_copied_before_compared lib/shadow.cyr _shadow_parse_line "if (_io_span_is(f_name_start, f_name_end - f_name_start, name) == 0) { return 0; }" => "var other = _io_span_is(f_name_start, f_name_end - f_name_start, name) == 0; if (other) { memcpy(strbuf, line_start, 1); return 0; }" -> crossos/identity_files_whole.tcyr "R ...and no byte of another user's record is in the caller's buffers"
+shadow_record_not_compared lib/shadow.cyr _shadow_parse_line "if (_io_span_is(f_name_start, f_name_end - f_name_start, name) == 0) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R shadow_getspnam: no such user is 0"
+passwd_record_not_compared lib/pwd.cyr _pwd_parse_line "if (fncall4(matcher, f0_s, f0_e - f0_s, uid, ctx) != 1) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R pwd_getpwnam: no such user is 0"
+group_record_not_compared lib/grp.cyr _grp_parse_header "if (fncall4(matcher, f0_s, f0_e - f0_s, gid, ctx) != 1) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R grp_getgrnam: no such group is 0"
+name_end_not_compared lib/io.cyr _io_span_is "if (load8(s + n) != 0) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "R nor is a name and a letter"
+# 6.8.3: a number past the range of an id is no id, and one past a day's no day.
+uid_range_not_checked lib/pwd.cyr _pwd_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the user of uid 2^64"
+gid_range_not_checked lib/grp.cyr _grp_id_field "if (v > 4294967295) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I ...root, not the group of gid 2^64"
+uid_low_end_not_checked lib/pwd.cyr _pwd_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
+gid_low_end_not_checked lib/grp.cyr _grp_id_field "if (v > 2147483648) { return 0; }" => "" -> crossos/identity_files_whole.tcyr "I one less is no id"
+day_range_not_checked lib/shadow.cyr _shadow_day_field "if (v > 2147483647) { return 0 - 1; }" => "" -> crossos/identity_files_whole.tcyr "I 2^32 is unset, not day 0"
+# 6.8.3: a compare stops at the first byte that differs (the mutant looks at the byte the field's length away as well).
+member_compare_runs_on lib/io.cyr _io_span_is "if (c == 0 || c != load8(p + i)) { return 0; }" => "if (c != load8(p + i) && load8(s + n) >= 0) { return 0; }" -> crossos/identity_files_whole.tcyr "M four lookups of a name that ends at a closed page read no byte past it"
+# 6.8.3: one thread at a time reads a file into a slot.
+kept_lock_not_taken lib/io.cyr _io_keep_enter "while (atomic_cas(&_io_keep_lock, 0, 1) == 0) { sys_sched_yield(); }" => "" -> crossos/identity_files_whole.tcyr "T four threads make 1,000 first lookups together: each thread finds root each time"

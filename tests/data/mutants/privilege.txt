@@ -1,0 +1,27 @@
+# privilege.txt — 6.8.3: what drops privilege, restricts and mounts, and a clock that a sandbox refuses.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+# A clock that cannot be read says so, and a bounded wait ends on it.
+clock_drops_the_answer lib/syscalls.cyr sys_clock_monotonic_ns "if (sys_clock_gettime(CLOCK_MONOTONIC, &ts) != 0) { return 0; }" => "sys_clock_gettime(CLOCK_MONOTONIC, &ts);" -> stdlib/clock_monotonic.tcyr "sys_clock_monotonic_ns is 0 when clock_gettime is refused"
+mutex_waits_on_a_dead_clock lib/sync.cyr _mutex_wait "if (now == 0 && ran_out == 1) { expired = 1; }" => "" -> stdlib/clock_monotonic.tcyr "mutex_timedlock gives a held lock up after its time (98: it never ended)"
+mutex_wait_starts_over lib/sync.cyr _mutex_wait "{ deadline = deadline / 2; }" => "{ }" -> stdlib/clock_monotonic.tcyr "mutex_timedlock ends while signals keep coming (98: it never ended)"
+mutex_ends_at_a_signal lib/sync.cyr _mutex_wait "{ deadline = deadline / 2; }" => "{ ran_out = 1; }" -> stdlib/clock_monotonic.tcyr "...and mutex_timedlock went on for half its time"
+mutex_gives_up_at_once lib/sync.cyr _mutex_wait "if (now == 0 && ran_out == 1) { expired = 1; }" => "if (now == 0) { return 0; }" -> stdlib/clock_monotonic.tcyr "...and mutex_timedlock waited its 100 ms first"
+net_waits_on_a_dead_clock lib/net.cyr _net_wait_ms "if (now == 0) {" => "if (now == 1) {" -> stdlib/clock_monotonic.tcyr "_net_wait_ms ends after its time on a silent pipe (98: it never ended)"
+net_wait_starts_over lib/net.cyr _net_wait_ms "left = left / 2;" => "" -> stdlib/clock_monotonic.tcyr "_net_wait_ms ends while signals keep coming (98: it never ended)"
+net_wait_ends_at_a_signal lib/net.cyr _net_wait_ms "left = left / 2;" => "left = 0;" -> stdlib/clock_monotonic.tcyr "...and _net_wait_ms went on for half its time"
+net_gives_up_at_once lib/net.cyr _net_wait_ms "if (lim > 0) { dl = clock_now_ns() + lim * 1000000; }" => "if (lim > 0) { dl = clock_now_ns(); if (dl == 0) { return 0; } dl += lim * 1000000; }" -> stdlib/clock_monotonic.tcyr "...and _net_wait_ms waited its 100 ms first"
+# lib/security.cyr: the constants of Landlock, and the rights each ABI has.
+landlock_truncate_is_another_bit lib/security.cyr - "LANDLOCK_ACCESS_FS_TRUNCATE = 16384;" => "LANDLOCK_ACCESS_FS_TRUNCATE = 131072;" -> crossos/landlock_ruleset.tcyr "C TRUNCATE is bit 14"
+landlock_port_rule_is_a_path_rule lib/security.cyr - "LANDLOCK_RULE_NET_PORT = 2;" => "LANDLOCK_RULE_NET_PORT = 1;" -> crossos/landlock_ruleset.tcyr "C the rule NET_PORT is 2"
+landlock_right_before_its_abi lib/security.cyr landlock_fs_rights "if (abi >= 9)" => "if (abi >= 5)" -> crossos/landlock_ruleset.tcyr "C ABI 8 has no more"
+landlock_truncate_left_open lib/security.cyr landlock_fs_rights "if (abi >= 3) { rights = rights | LANDLOCK_ACCESS_FS_TRUNCATE; }" => "" -> crossos/landlock_ruleset.tcyr "C ABI 3 adds TRUNCATE"
+# lib/syscalls_linux_common.cyr: a wrapper that hands the kernel another call or another argument. Three more, seen by
+# the ids the kernel then has, are in the header of tests/gates/platform/privilege_drop_takes_effect.sh.
+setresuid_swaps_two_ids lib/syscalls_linux_common.cyr sys_setresuid "SYS_SETRESUID, ruid, euid, suid" => "SYS_SETRESUID, euid, ruid, suid" -> crossos/privilege_wrappers.tcyr "W sys_setresuid: the real, effective and saved id in their order"
+setgid_sets_the_user lib/syscalls_linux_common.cyr sys_setgid "syscall(SYS_SETGID, gid)" => "syscall(SYS_SETUID, gid)" -> crossos/privilege_wrappers.tcyr "W sys_setgid: its own call, the id"
+setuid_drops_its_answer lib/syscalls_linux_common.cyr sys_setuid "return syscall(SYS_SETUID, uid);" => "syscall(SYS_SETUID, uid); return 0;" -> crossos/privilege_wrappers.tcyr "A sys_setuid of the next one is -1"
+setgroups_swaps_count_and_list lib/syscalls_linux_common.cyr sys_setgroups "SYS_SETGROUPS, size, list" => "SYS_SETGROUPS, list, size" -> crossos/privilege_wrappers.tcyr "W sys_setgroups: the count, then the list"
+mount_drops_its_flags lib/syscalls_linux_common.cyr sys_mount "fstype, flags, data);" => "fstype, 0, data);" -> crossos/privilege_wrappers.tcyr "W sys_mount: its five arguments in their order"
+umount2_drops_its_flags lib/syscalls_linux_common.cyr sys_umount2 "SYS_UMOUNT2, target, flags" => "SYS_UMOUNT2, target, 0" -> crossos/privilege_wrappers.tcyr "A sys_umount2 with a flag no kernel has is -22"
+landlock_rule_swaps_struct_and_flags lib/syscalls_linux_common.cyr sys_landlock_add_rule "SYS_LANDLOCK_ADD_RULE, ruleset_fd, rule_type, rule_attr, flags" => "SYS_LANDLOCK_ADD_RULE, ruleset_fd, rule_type, flags, rule_attr" -> crossos/privilege_wrappers.tcyr "W sys_landlock_add_rule: the ruleset, the type, the struct, the flags"
+landlock_enters_nothing lib/syscalls_linux_common.cyr sys_landlock_restrict_self "SYS_LANDLOCK_RESTRICT_SELF, ruleset_fd, flags" => "SYS_LANDLOCK_RESTRICT_SELF, 0 - 1, flags" -> crossos/privilege_wrappers.tcyr "W sys_landlock_restrict_self: the ruleset and the flags"
