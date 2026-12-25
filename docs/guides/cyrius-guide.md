@@ -14348,7 +14348,7 @@ and one line that names the construct and where it stands. These have no JavaScr
 | `#p`, in a class or after a `.` | `a private name is not supported` |
 | `static { … }` | `a static block is not supported` |
 | `` tag`text` `` | `a tagged template is not supported` |
-| `f<T> / b` | `a division after type arguments is not supported` |
+| `f<T> / b / c` | `a division after type arguments is not supported` |
 | `<p>&foo;</p>`, `&#x110000;` | ``the character reference `&foo;` is not supported`` |
 
 ```sh
@@ -14370,7 +14370,8 @@ here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
 - type arguments on a JSX tag (`<List<T> />`)
 - a constraint on an inferred type (`A extends (infer U extends string)[] ? U : never`)
 
-A few of them end in the lexer, which names the line and a number (`line 1: ts lex error, code 11`).
+A few of them, and `f<T> / b` alone, end in the lexer, which names the line and a number (`line 1: ts lex error, code
+11`).
 
 Also refused by the token, for no JavaScript engine would load them: a reserved word as a variable's name
 (`function f(delete)`, and in a class `static`, `let` and the others strict code reserves), a value given to what holds
@@ -14585,8 +14586,8 @@ A file has at most 262,143 tokens (`line N: ts lex error, code 2`), and 87,381 n
 nodes, 131,072 places in lists and 8,192 items in the lists open at one time (`line N: a file with more syntax than the
 front end's tables hold is not supported`). Before 6.8.4 the tokens past the first cap were left out, and a file whose
 statement ended there was written without the rest, exit 0. What is nested has a bound too: about 8,000 elements of JSX
-or 4,000 templates in one another (`line N: ts lex error, code 21`), and otherwise what 7 MB of stack hold, some 8,000
-brackets (`line N: syntax nested this deep is not supported`); it was a crash. Pinned by
+in one another (`line N: ts lex error, code 21`), and otherwise what 7 MB of stack hold, on x86_64 some 8,000 brackets
+or 2,500 templates (`line N: syntax nested this deep is not supported`); it was a crash. Pinned by
 `tests/gates/toolchain/emit_js_size_caps.sh`.
 
 ### Platform & Build Support
