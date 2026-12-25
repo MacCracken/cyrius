@@ -46,6 +46,11 @@ _seed_starts() {   # _seed_starts <the seed>
 }
 if ! _seed_starts "$DIR/asm"; then
     _on="$(uname -s) $(uname -m)"
+    if [ "$_on" = "Linux x86_64" ]; then   # the machine can; "Permission denied" was thrown away
+        _why=$( ( "$DIR/asm" < /dev/null > /dev/null ) 2>&1 | tail -1 ) || true
+        echo "ERROR: bootstrap/asm, the seed, does not start here: ${_why:-it started and wrote no program}; is this directory on a file system mounted noexec?" >&2
+        exit 1
+    fi
     echo "ERROR: bootstrap/asm, the seed, is an x86_64 Linux program, and this machine ($_on) cannot start it. Nothing was built" >&2
     echo "  Install a release instead: sh scripts/install.sh" >&2
     _sign=""

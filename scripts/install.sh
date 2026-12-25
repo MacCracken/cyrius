@@ -460,8 +460,16 @@ _seed_starts() {   # _seed_starts <the seed>
     chmod +x "$1" 2>/dev/null || true
     [ "$("$1" < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ]
 }
+# Why it does not start, in the shell's words. On x86_64 Linux "this machine cannot start x86_64 Linux programs" is not the
+# reason, and said so it hid the one there was: a checkout, or the clone in TMPDIR, on a file system mounted noexec.
+_seed_why() {   # _seed_why <the seed>
+    _sw=$( ( "$1" < /dev/null > /dev/null ) 2>&1 | tail -1 ) || true
+    printf '%s' "${_sw:-it started and wrote no program}"
+}
 # Before a directory is made: it had rebuilt what it could, said that cybs "did not assemble", and left an empty slot.
 if [ "$REFRESH_ONLY" -eq 1 ] && ! _seed_starts bootstrap/asm; then
+    [ "${ARCH}-${OS_SUFFIX}" != x86_64-linux ] \
+        || err "--refresh-only: bootstrap/asm, the seed, does not start here: $(_seed_why bootstrap/asm); is this directory on a file system mounted noexec?"
     err "--refresh-only builds this checkout with bootstrap/asm and build/cycc, which are x86_64 Linux programs, and this machine (${ARCH}-${OS_SUFFIX}) cannot start them. Install a release instead: sh scripts/install.sh"
 fi
 
@@ -1125,6 +1133,8 @@ if [ "$installed" -eq 0 ]; then
     cd cyrius
     # Asked of the clone's own seed, before anything in the clone runs (see _seed_starts). Through 6.8.3 this went on to
     # "Exec format error" from bootstrap.sh. CHANGELOG [6.8.4]
+    [ "$ARCH" != x86_64 ] || _seed_starts bootstrap/asm \
+        || err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and the source install stops: bootstrap/asm, the seed, does not start in the clone: $(_seed_why bootstrap/asm); is $(dirname "$_INSTALL_STAGE") on a file system mounted noexec? Another place for the clone: TMPDIR=<directory> sh install.sh"
     _seed_starts bootstrap/asm \
         || err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and this machine cannot build it: a source install begins with bootstrap/asm and build/cycc, which are x86_64 Linux programs. Try again, or ask for a release that has an archive for ${ARCH}-${OS_SUFFIX}: CYRIUS_VERSION=<version> sh install.sh"
 

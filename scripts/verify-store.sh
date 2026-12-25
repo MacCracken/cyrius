@@ -93,9 +93,14 @@ _seed_starts() {   # _seed_starts <the seed>
     [ "$("$1" < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ]
 }
 _tag_cybs() {
+    _cybs_why="the tag's seed did not assemble the tag's bootstrap/cybs.cyr"
     git cat-file -e "refs/tags/$1:bootstrap/cybs.cyr" 2>/dev/null && git cat-file -e "refs/tags/$1:bootstrap/asm" 2>/dev/null || return 2
     git show "refs/tags/$1:bootstrap/asm" > "$WK/seed" || return 1
-    _seed_starts "$WK/seed" || { [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] && return 1; return 2; }
+    _seed_starts "$WK/seed" || {
+        [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || return 2
+        _cybs_why="the tag's seed does not start here: $( ( "$WK/seed" < /dev/null > /dev/null ) 2>&1 | tail -1 ); is TMPDIR on a file system mounted noexec?"
+        return 1
+    }
     git show "refs/tags/$1:bootstrap/cybs.cyr" | "$WK/seed" > "$2" 2>/dev/null && [ -s "$2" ] || return 1
     chmod +x "$2"
 }
@@ -174,7 +179,7 @@ _judge_bins() {
             cybs_judged=1
             if ! cmp -s "$WK/cybs" "$slot/bin/cybs"; then n_bin_bad=$((n_bin_bad+1)); [ "$MODE" = report ] && printf '    DIFFERS   bin/cybs (rebuilt from the tag: its bootstrap/asm assembling its bootstrap/cybs.cyr)\n'; fi
         elif [ "$crc" -eq 1 ]; then
-            cybs_judged=1; n_bin_bad=$((n_bin_bad+1)); printf '    FAIL      bin/cybs: the tag'"'"'s seed did not assemble the tag'"'"'s bootstrap/cybs.cyr\n'
+            cybs_judged=1; n_bin_bad=$((n_bin_bad+1)); printf '    FAIL      bin/cybs: %s\n' "$_cybs_why"
         fi
     fi
 }
@@ -308,7 +313,7 @@ restore_slot() {   # $1 = version
         elif [ "$crc" -eq 2 ]; then
             _miss "skip bin/cybs (cannot rebuild it here: not at the tag, or this host cannot run the x86-64 Linux seed)"
         else
-            _miss "FAIL: could not re-assemble cybs from the tag"
+            _miss "FAIL: could not re-assemble cybs from the tag: $_cybs_why"
         fi
     fi
     # the shell twin (6.7.3, the cyriusly cmdtools CWD-script bug): written when it differs, or when it is missing from a slot

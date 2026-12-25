@@ -25,7 +25,8 @@
 #           is then clean (anti-vacuous: a correct slot verifies OK)
 #   axis 4u 6.8.4: whether this machine can rebuild cybs is asked by starting the tag's seed, not of `uname`: with a
 #           `uname` that says aarch64 (a machine with an x86_64 emulator) the foreign cybs is still BAD; a seed that does
-#           not start leaves cybs named as not verified there, and is a FAIL on x86_64 Linux
+#           not start leaves cybs named as not verified there, and is a FAIL on x86_64 Linux, with what the shell said of
+#           it: with TMPDIR on a file system mounted noexec every slot had "did not assemble" for a reason
 #
 # 6.6.20 (RS-03). `_rebuild_stale`'s dependency roots were per-bin — "lib" for programs/<bin>,
 # "lib cbt" for `cyrius` — while programs/cyrius-lsp.cyr includes cbt/srcscan.cyr (6.6.10),
@@ -95,7 +96,8 @@
 # mutant: rv_no_source_install scripts/install.sh - "        _build_tool \"cycc_riscv64\" \"src/main_riscv64.cyr\"\n" => "        :\n" -> "axis 15: scripts/install.sh's source install"
 # mutant: rv_no_restore scripts/verify-store.sh restore_slot "            cycc_riscv64) srcf=src/main_riscv64.cyr ;;\n" => "" -> "axis 15: scripts/verify-store.sh --restore"
 # mutant: cybs_asks_uname scripts/verify-store.sh _tag_cybs "    _seed_starts \"$WK/seed\" || {" => "    chmod +x \"$WK/seed\"; [ \"$(uname -m)\" = x86_64 ] || {" -> "axis 4u"
-# mutant: dead_seed_passes scripts/verify-store.sh _tag_cybs "[ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ] && return 1; return 2;" => "return 2;" -> "axis 4u"
+# mutant: dead_seed_passes scripts/verify-store.sh _tag_cybs "[ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ] || return 2\n" => "return 2\n" -> "axis 4u"
+# mutant: dead_seed_unexplained scripts/verify-store.sh _tag_cybs "        _cybs_why=\"the tag's seed does not start here" => "        : \"the tag's seed does not start here" -> "axis 4u"
 # mutant: slot_before_the_bins scripts/install.sh - "    _R_BINS=$(_parse_release_array bins)\n" => "    _R_BINS=$(_parse_release_array bins)\n    mkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n" -> "axis 2"
 #
 # Mutation ledger (MEASURED in a scratch ROOT at 6.6.20 — re-run, don't trust):
@@ -218,7 +220,7 @@ R4="$W/repo4"; git clone -q "$R" "$R4"; printf '\376\377' | dd of="$R4/bootstrap
 ( cd "$R4" && PATH="$W/ustub:$PATH" CYRIUS_HOME="$H4" sh scripts/verify-store.sh > "$W/a4v.out" 2>&1 ) || true
 ( cd "$R4" && CYRIUS_HOME="$H4" sh scripts/verify-store.sh > "$W/a4w.out" 2>&1 ) || true
 if [ "$rc" -ne 0 ] && grep -q 'DIFFERS   bin/cybs' "$W/a4u.out" && ! grep -q 'bin/cybs' "$W/a4v.out" && grep -q 'NOT verified.* cybs' "$W/a4v.out" \
-   && grep -q 'FAIL      bin/cybs' "$W/a4w.out"; then
+   && grep -qi "FAIL      bin/cybs: the tag's seed does not start here: .*format.*; is TMPDIR on a file system mounted noexec?\$" "$W/a4w.out"; then
     ok "verify-store: the seed is started to find out whether cybs can be rebuilt, whatever uname says; one that does not start is named, and a FAIL on x86_64 Linux"
 else bad "axis 4u (rc=$rc): $(tail -2 "$W/a4u.out" | tr '\n' '|') / $(tail -2 "$W/a4v.out" | tr '\n' '|') / $(grep cybs "$W/a4w.out" | tr '\n' '|')"; fi
 rm -f "$S4/bin/cyrfmt"                                              # no source at the tag: axis 18's shape, not this one's

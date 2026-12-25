@@ -164,6 +164,11 @@ case "${1:-help}" in
             [ "$("$1" < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ]
         }
         if ! _seed_starts bootstrap/asm; then
+            if [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ]; then   # the machine can; "Permission denied" was thrown away
+                _why=$( ( bootstrap/asm < /dev/null > /dev/null ) 2>&1 | tail -1 ) || true
+                echo "error: bootstrap/asm, the seed, does not start here: ${_why:-it started and wrote no program}; is this directory on a file system mounted noexec?" >&2
+                exit 1
+            fi
             echo "error: cyriusly setup builds this checkout with bootstrap/asm and build/cycc, which are x86_64 Linux programs, and this machine cannot start them" >&2
             echo "  install a release instead: cyriusly install <version>" >&2
             exit 1

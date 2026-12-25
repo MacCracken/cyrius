@@ -23,6 +23,8 @@
 #                                clone, nothing written; the same with a cyrsign there, not "a stripped signature"
 #        the seed cannot start   refused in one line that names what to do; the clone's bootstrap.sh does not run; no
 #                                directory is made. riscv64 and aarch64
+#        ... on x86_64 Linux     the machine is not the reason (a checkout or TMPDIR mounted noexec is one), and what the
+#                                shell said of the seed is in the line
 #        git is not there        (the board has none) one line: the tag and git, and on riscv64 and aarch64, which can seldom
 #                                build a clone, that a release with an archive is to be asked for; nothing written
 #        the seed starts         the machine's name does not matter: --refresh-only fills the slot, and the clone's
@@ -41,6 +43,8 @@
 # mutant: first_release_unsaid scripts/install.sh - "! _version_ge \"$VERSION\" 6.8.4; then" => "false; then" -> "axis 5: riscv64, 6.8.3"
 # mutant: asked_of_uname scripts/install.sh _seed_starts "    [ -f \"$1\" ] || return 0\n" => "    [ \"$ARCH\" = x86_64 ]; return\n" -> "axis 5: riscv64, the seed starts, --refresh-only"
 # mutant: refresh_not_asked scripts/install.sh - "&& ! _seed_starts bootstrap/asm; then" => "&& false; then" -> "axis 5: riscv64, the seed cannot start, --refresh-only"
+# mutant: refresh_reason_unsaid scripts/install.sh - "    [ \"${ARCH}-${OS_SUFFIX}\" != x86_64-linux ] \\\n        || err \"--refresh-only:" => "    true \\\n        || err \"--refresh-only:" -> "axis 5: x86_64, the seed does not start, --refresh-only"
+# mutant: clone_reason_unsaid scripts/install.sh - "    [ \"$ARCH\" != x86_64 ] || _seed_starts bootstrap/asm" => "    true || _seed_starts bootstrap/asm" -> "axis 5: x86_64, the seed does not start, no archive"
 # mutant: no_git_no_help scripts/install.sh - "    [ \"$ARCH\" = x86_64 ] || _no_clone=" => "    true || _no_clone=" -> "axis 5: riscv64, no archive and no git"
 # mutant: clone_not_asked scripts/install.sh - "    _seed_starts bootstrap/asm \\\n" => "    true \\\n" -> "axis 5: riscv64, the seed cannot start, no archive"
 # mutant: slot_before_download scripts/install.sh - "TARBALL=\"cyrius-${VERSION}-${ARCH}-${OS_SUFFIX}.tar.gz\"\n" => "TARBALL=\"cyrius-${VERSION}-${ARCH}-${OS_SUFFIX}.tar.gz\"\nmkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n" -> "axis 5: riscv64, 6.8.3"
@@ -226,6 +230,15 @@ for m in riscv64 aarch64 x86_64; do
     else bad "axis 5: $m, no archive and no git: $(_what)"; fi
 done
 mv "$W/git.clones" "$W/stub/git"
+cp "$W/seed.foreign" "$W/src/bootstrap/asm"
+inst "$W/cwd" x86_64 CYRIUS_VERSION=9.9.9 sh "$ROOT/scripts/install.sh"
+if [ $RC = 1 ] && said "bootstrap/asm, the seed, does not start in the clone: " && grep -qiE "bootstrap/asm: .*format.*; is $W/tmp on a file system mounted noexec\\? Another place for the clone: TMPDIR=<directory> sh install.sh\$" "$W/said" \
+   && [ -s "$W/git.log" ] && [ ! -e "$W/boot.log" ] && [ ! -e "$W/home" ]; then ok "axis 5: x86_64, the seed does not start, no archive: one line with the reason and TMPDIR's directory; the clone's bootstrap.sh does not run, nothing written"
+else bad "axis 5: x86_64, the seed does not start, no archive: $(_what)"; fi
+inst "$W/src" x86_64 sh scripts/install.sh --refresh-only
+if [ $RC = 1 ] && said "bootstrap/asm, the seed, does not start here: " && grep -qiE 'bootstrap/asm: .*format.*; is this directory on a file system mounted noexec\?$' "$W/said" && [ ! -e "$W/home" ]; then
+    ok "axis 5: x86_64, the seed does not start, --refresh-only: one line with the reason, nothing written"
+else bad "axis 5: x86_64, the seed does not start, --refresh-only: $(_what)"; fi
 for m in riscv64 aarch64; do
     cp "$W/seed.foreign" "$W/src/bootstrap/asm"
     inst "$W/cwd" $m CYRIUS_VERSION=9.9.9 sh "$ROOT/scripts/install.sh"

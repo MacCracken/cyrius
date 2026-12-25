@@ -43,7 +43,14 @@
 #      aarch64 (a machine with an emulator) both setups fill the slot: the name of the machine is not asked.
 #      The question, `_seed_starts`, has one text in the shell scripts that ask it. Which source bootstrap.sh names
 #      for each machine: self_host_src_per_target.sh axis 8.
-# mutant: setup_not_asked programs/cyriusly.cyr _cmd_setup "if (_exec_shell(_CY_SEED_SH) == 3) {" => "if (_exec_shell(_CY_SEED_SH) == 99) {" -> "D1 compiled"
+#      On x86_64 Linux the machine is not the reason (a checkout mounted noexec is one): D1n and D3n want one line with what
+#      the shell said, "Permission denied" there and "Exec format error" for this seed. It was thrown away, and all three
+#      said that this x86_64 Linux machine cannot start x86_64 Linux programs.
+# mutant: setup_not_asked programs/cyriusly.cyr _cmd_setup "if (seed_rc == 3) {" => "if (seed_rc == 99) {" -> "D1 compiled"
+# mutant: setup_reason_unsaid programs/cyriusly.cyr - "[ \\\"$(uname -s)-$(uname -m)\\\" = Linux-x86_64 ] || exit 3;" => "exit 3;" -> "D1n compiled"
+# mutant: setup_goes_on programs/cyriusly.cyr _cmd_setup "    if (seed_rc == 4) { return 1; }\n" => "" -> "D1n compiled"
+# mutant: twin_reason_unsaid scripts/cyriusly - "            if [ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ]; then   # the machine can" => "            if false; then   # the machine can" -> "D1n twin"
+# mutant: boot_reason_unsaid bootstrap/bootstrap.sh - "if [ \"$_on\" = \"Linux x86_64\" ]; then" => "if false; then" -> "D3n"
 # mutant: setup_asks_uname programs/cyriusly.cyr - "s=$(bootstrap/asm < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \\\\n'); [ \\\"$s\\\" = 7f454c46 ]" => "[ $(uname -m) = x86_64 ]" -> "D2 compiled"
 # mutant: twin_not_asked scripts/cyriusly - "        if ! _seed_starts bootstrap/asm; then\n" => "        if false; then\n" -> "D1 twin"
 # mutant: twin_asks_uname scripts/cyriusly - "        if ! _seed_starts bootstrap/asm; then\n" => "        if [ \"$(uname -m)\" != x86_64 ]; then\n" -> "D2 twin"
@@ -152,6 +159,8 @@ mini() {
     echo 'syscall(60, 7);' > "$1/programs/tiny.cyr"; echo 'fn x(): i64 { return 0; }' > "$1/lib/x.cyr"
     printf '[release]\nbins = ["cycc", "tiny"]\ncross_bins = []\nscripts = []\n' > "$1/cyrius.cyml"
 }
+# reason <log>: the one line there is, with what the shell said of the seed
+reason() { [ "$(wc -l < "$1" | tr -d ' ')" = 1 ] && grep -qiE "^error: bootstrap/asm, the seed, does not start here: .*bootstrap/asm: .*(format|exec|permission).*; is this directory on a file system mounted noexec\\?\$" "$1" && echo said || head -1 "$1"; }
 WHY="cyriusly setup builds this checkout with bootstrap/asm and build/cycc, which are x86_64 Linux programs, and this machine cannot start them"
 for t in compiled twin; do
     if [ $t = compiled ]; then set -- "$T/cyriusly"; else set -- sh "$ROOT/scripts/cyriusly"; fi
@@ -162,6 +171,10 @@ for t in compiled twin; do
             check "D1 $t setup: rc 1, one error line, the install named, nothing else said" "1 1 1 2" \
                 "$RC $(grep -cxF "error: $WHY" "$W/log") $(grep -cxF '  install a release instead: cyriusly install <version>' "$W/log") $(wc -l < "$W/log" | tr -d ' ')"
             check "D1 $t setup: build/ holds what it held, no slot" "cycc no-home" "$(ls -A "$W/co/build" | tr '\n' ' ')$([ -e "$W/ch" ] && echo home || echo no-home)"
+            RC=0
+            (cd "$W/co" && env -i FAKE_M=x86_64 PATH="$T/stub:/usr/bin:/bin" HOME="$W/h" CYRIUS_HOME="$W/ch" TMPDIR="$T/tmp" "$@" setup < /dev/null) > "$W/log" 2>&1 || RC=$?
+            check "D1n $t setup, on x86_64 Linux: rc 1, one line with the reason, nothing built, no slot" "1 said cycc no-home" \
+                "$RC $(reason "$W/log") $(ls -A "$W/co/build" | tr '\n' ' ')$([ -e "$W/ch" ] && echo home || echo no-home)"
         else
             check "D2 $t setup: the seed starts, uname says aarch64: the slot is filled" "0 yes yes" \
                 "$RC $([ -x "$W/ch/versions/9.9.9/bin/tiny" ] && echo yes || echo no) $([ -s "$W/ch/versions/9.9.9/lib/x.cyr" ] && echo yes || echo no)"
@@ -170,8 +183,11 @@ for t in compiled twin; do
 done
 W="$T/boot"; mini "$W/co" "$T/seed.foreign"; mv "$W/co/build" "$W/nobuild"; RC=0
 (cd "$W/co" && env -i FAKE_M=x86_64 PATH="$T/stub:/usr/bin:/bin" HOME="$W/h" sh bootstrap/bootstrap.sh < /dev/null) > "$W/log" 2>&1 || RC=$?
-check "D3 bootstrap.sh: rc 1, one error line that names the machine, the install named, no build/" "1 1 1 2 none" \
-    "$RC $(grep -cxF "ERROR: bootstrap/asm, the seed, is an x86_64 Linux program, and this machine ($(uname -s) x86_64) cannot start it. Nothing was built" "$W/log") $(grep -cxF '  Install a release instead: sh scripts/install.sh' "$W/log") $(wc -l < "$W/log" | tr -d ' ') $([ -e "$W/co/build" ] && echo build/ || echo none)"
+check "D3n bootstrap.sh, on x86_64 Linux: rc 1, one line with the reason, no build/" "1 said none" "$RC $(reason "$W/log") $([ -e "$W/co/build" ] && echo build/ || echo none)"
+RC=0
+(cd "$W/co" && env -i FAKE_M=aarch64 PATH="$T/stub:/usr/bin:/bin" HOME="$W/h" sh bootstrap/bootstrap.sh < /dev/null) > "$W/log" 2>&1 || RC=$?
+check "D3 bootstrap.sh, elsewhere: rc 1, one error line that names the machine, the install and its compiler named, no build/" "1 1 1 3 none" \
+    "$RC $(grep -cxF "ERROR: bootstrap/asm, the seed, is an x86_64 Linux program, and this machine ($(uname -s) aarch64) cannot start it. Nothing was built" "$W/log") $(grep -cxF '  Install a release instead: sh scripts/install.sh' "$W/log") $(wc -l < "$W/log" | tr -d ' ') $([ -e "$W/co/build" ] && echo build/ || echo none)"
 # D4: every shell script that asks the question asks it in the same words (indentation aside)
 ASK=$(grep -rlE '^ *_seed_starts\(\) \{' bootstrap scripts | LC_ALL=C sort | tr '\n' ' ')
 for f in $ASK; do sed -n '/^ *_seed_starts() {/,/^ *}$/p' "$f" | sed 's/^ *//' | cksum; done | sort -u > "$T/asks"
