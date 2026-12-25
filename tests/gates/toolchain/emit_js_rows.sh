@@ -224,10 +224,12 @@
 # mutant: arrow_constructed src/frontend/ts/parse.cyr TS_PARSE_NEW "TS_PARSE_OPERAND(ts_base, TS_PARSE_NEW(ts_base), ctor_at)" => "TS_PARSE_NEW(ts_base)" -> "B arrow-constructed"
 # mutant: arrow_extended src/frontend/ts/parse.cyr TS_PARSE_DECL_CLASS "TS_PARSE_OPERAND(ts_base, TS_PARSE_CALL_MEMBER(ts_base), base_at)" => "TS_PARSE_CALL_MEMBER(ts_base)" -> "B arrow-extended"
 set -u
+CC=${CYCC:-}
+case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 G=emit_js_rows
-CC=${CYCC:-"$R/build/cycc"}
+CC=${CC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL $G: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT INT TERM
