@@ -1,0 +1,80 @@
+# io_count_past_32_bits.tcyr — a count of more than 32 bits is not cut to its low ones (6.8.3)
+#
+# ReadFile and WriteFile take a 32-bit count, and Windows' sys_read and sys_write handed them the low half: a read of
+# 2^32 bytes was a read of 0, which says the file has ended, and one of 2^32 + 4 read four bytes. file_read and
+# file_read_r go through sys_read. macOS refuses a count over 2^31 - 1 itself (-22). Beside them Windows' sys_mmap,
+# which took a file and answered zeros. The rows on a negative count are Windows' own: elsewhere the kernel answers.
+# CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/args.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+args_init();
+
+var _ic_buf: i64[4];
+# Where the reads go: _ic_buf, or on Windows 1 GiB of memory, for ReadFile looks at the whole buffer it is told of
+# before it reads.
+var _ic_at = 0;
+
+# A read of `count` bytes from the start of the ten-byte file: 10, or macOS's -22 for one its kernel refuses.
+fn _ic_read(fd, count, label): i64 {
+    var want = 10;
+    #ifdef CYRIUS_TARGET_MACOS
+    if (count > 0x7FFFFFFF) { want = 0 - 22; }
+    #endif
+    sys_lseek(fd, 0, 0);
+    memset(_ic_at, 0, 32);
+    assert_eq(file_read(fd, _ic_at, count), want, label);
+    if (want == 10) { assert_eq(memeq(_ic_at, "0123456789", 11), 1, "... and they are the file's"); }
+    return 0;
+}
+
+fn main() {
+    var name = test_scratch("io_count_past_32_bits");
+    assert_eq(file_write_all(name, "0123456789", 10), 10, "the premise: a file of ten bytes");
+    var fd = sys_open(name, O_RDONLY, 0);
+    assert(fd >= 0, "... opened");
+    _ic_at = &_ic_buf;
+    #ifdef CYRIUS_TARGET_WIN
+    _ic_at = sys_mmap(0, 0x40000000, 3, 34, 0 - 1, 0);
+    assert(_ic_at > 0, "... and 1 GiB of memory");
+    #endif
+    test_group("a read into more room than 32 bits count");
+    #ifndef CYRIUS_TARGET_CX
+    _ic_read(fd, 0x100000000, "2^32 is not the file's end");
+    _ic_read(fd, 0x100000004, "2^32 + 4 is not four bytes");
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("2^32: cxvm refuses a range past the guest's memory");
+    #endif
+    _ic_read(fd, 32, "a count that fits is read as before");
+    #ifdef CYRIUS_TARGET_WIN
+    test_group("Windows: a negative count, and a file to map");
+    sys_lseek(fd, 0, 0);
+    memset(&_ic_buf, 0, 32);
+    assert_eq(sys_read(fd, &_ic_buf, 4 - 0x100000000), 0 - 22, "a read of 4 - 2^32 bytes");
+    assert_eq(_ic_buf[0], 0, "... reads nothing (it read four)");
+    var out = sys_open(name, O_WRONLY, 0);
+    assert_eq(sys_write(out, "abcd", 4 - 0x100000000), 0 - 22, "a write of 4 - 2^32 bytes");
+    sys_close(out);
+    sys_lseek(fd, 0, 0);
+    file_read(fd, &_ic_buf, 10);
+    assert_eq(memeq(&_ic_buf, "0123456789", 10), 1, "... writes nothing (it wrote four)");
+    assert_eq(sys_mmap(0, 4096, 1, 2, fd, 0), 0 - 38, "sys_mmap of a file is -38 (it was zeros)");
+    var p = sys_mmap(0, 4096, 3, 34, 0 - 1, 0);
+    assert(p > 0, "... and memory alone is served");
+    sys_munmap(p, 4096);
+    sys_munmap(_ic_at, 0x40000000);
+    #endif
+    sys_close(fd);
+    xunlink(name);
+    return assert_summary();
+}
+
+var r = main();
+sys_exit(r);

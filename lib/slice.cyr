@@ -305,16 +305,11 @@ fn slice_unchecked_get_16(s_addr, idx): i64 {
 # Read up to s.len bytes from fd into s.data. Returns the
 # byte count read (or negative errno). Convenience wrapper
 # around sys_read for slice-typed buffers. A negative length is
-# -22 (EINVAL) with nothing read. Windows takes the low 32 bits of
-# a count: it read 4 bytes for a length of 4 - 2^32, and answered 0,
-# the file's end, for one of 2^32. A slice of 4 GiB or more reads at
-# most 1 GiB a call there. CHANGELOG [6.8.3]
+# -22 (EINVAL) with nothing read. A slice of 4 GiB or more reads at
+# most 1 GiB a call on Windows (its sys_read). CHANGELOG [6.8.3]
 fn sys_read_slice(fd, s): i64 {
     var n = load64(s + 8);
     if (n < 0) { return 0 - 22; }
-    #ifdef CYRIUS_TARGET_WIN
-    if (n > 0xFFFFFFFF) { n = 0x40000000; }     # ReadFile's count is 32 bits
-    #endif
     return sys_read(fd, load64(s), n);
 }
 

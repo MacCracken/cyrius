@@ -1570,7 +1570,7 @@ _chk_gate "$ROOT/tests/gates/platform/sakshi_invariant_tsc_capped_leaf.sh"
 _chk_gate "$ROOT/tests/gates/platform/pe_jsonl_read_over_4gib.sh"
 # 6.8.3: mmap_file_ro / mmap_file_rw give the file's bytes on Windows (they gave zeros, for a bad fd too) and
 # cyr_mmap refuses a file there: mmap_files.tcyr's PE build, run under wine (named SKIP without wine). So is
-# slice_helpers_all.tcyr's: a slice of 4 GiB read 0 bytes there, the file's end.
+# slice_helpers_all.tcyr's and io_count_past_32_bits.tcyr's: a read of 4 GiB was one of 0 bytes there, the file's end.
 _chk_gate "$ROOT/tests/gates/platform/pe_mmap_reads_file.sh"
 
 # v6.5.63: `#inline` must actually inline, must WARN when it cannot, and must not change results.

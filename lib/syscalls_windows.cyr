@@ -206,6 +206,16 @@ enum OFlags {
 # address: a crash here and a number on Linux. target_peer_return_types_agree.sh holds every
 # lib/ peer to it. CHANGELOG [6.7.19]
 
+# The count ReadFile and WriteFile are asked for. They take 32 bits, and the reroute hands them the low half, so a
+# count of 2^32 was 0 (a read: the file's end; a write: nothing written, no error) and 2^32 + 4 was 4. More than they
+# take is 1 GiB of it, a short read or write; a negative count is -22, as lib/'s own readers and writers say it.
+# CHANGELOG [6.8.3]
+fn _win_io_count(count): i64 {
+    if ((count >> 32) == 0) { return count; }
+    if (count < 0) { return 0 - 22; }
+    return 0x40000000;
+}
+
 # Write `count` bytes from `buf` to descriptor `fd`. Rerouted to
 # kernel32!WriteFile via the PE IAT at emit time (v5.4.7 reroute).
 # For fd 1/2 the PE backend inserts a GetStdHandle(-11/-12) call
@@ -215,7 +225,9 @@ enum OFlags {
 # pipe, -28 a full disk, -13 no write access; -1 for a code with no
 # POSIX peer). Until 6.7.14 a failed write answered 0. CHANGELOG [6.7.14]
 fn sys_write(fd, buf, count): i64 {
-    return syscall(SYS_WRITE, fd, buf, count);
+    var n = _win_io_count(count);
+    if (n < 0) { return n; }
+    return syscall(SYS_WRITE, fd, buf, n);
 }
 
 # Read up to `count` bytes from `fd` into `buf`. Rerouted to
@@ -226,7 +238,9 @@ fn sys_write(fd, buf, count): i64 {
 # access, ...; -1 for a code with no POSIX peer). Until 6.7.14 a failed
 # read answered 0, end of file. CHANGELOG [6.7.14]
 fn sys_read(fd, buf, count): i64 {
-    return syscall(SYS_READ, fd, buf, count);
+    var n = _win_io_count(count);
+    if (n < 0) { return n; }
+    return syscall(SYS_READ, fd, buf, n);
 }
 
 # Open a file and return a descriptor. Rerouted to
@@ -629,8 +643,11 @@ var AT_REMOVEDIR = 512;          # 0x200
 
 # VirtualAlloc-backed allocation. The PE reroute intercepts
 # syscall(SYS_MMAP, ...) and emits a VirtualAlloc call with
-# MEM_COMMIT | MEM_RESERVE + PAGE_READWRITE.
+# MEM_COMMIT | MEM_RESERVE + PAGE_READWRITE. It takes no file, so a call without MAP_ANONYMOUS (32) is
+# -38 (-ENOSYS): the fd was dropped, and the answer was fresh zeros that read as the file's bytes.
+# lib/mmap.cyr's mmap_file_ro and mmap_file_rw read a file into memory here. CHANGELOG [6.8.3]
 fn sys_mmap(addr, length, prot, flags, fd, offset): i64 {
+    if ((flags & 32) == 0) { return 0 - 38; }
     return syscall(SYS_MMAP, addr, length, prot, flags, fd, offset);
 }
 
