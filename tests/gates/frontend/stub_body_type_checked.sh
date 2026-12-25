@@ -23,7 +23,8 @@
 #            order; a malformed statement's whole parts; the fn and its types named as the source spells them
 #   B*       6.8.4 (the user's D7, 2026-12-25): the branch of an if value holds one expression whatever T is, so a `;`, more
 #            past it, an assignment, a statement or nothing is refused where the generic is written, not at its first call
-#            (B1 the filed program; B2 - B4 twins, by shape and by place; B5 - B8 what hid one; B9 the branches that stay)
+#            (B1 the filed program; B2 - B4 twins, by shape and by place; B5 - B8 what hid one; B9 the branches that stay;
+#            B10 twins of one in an arm's value or a `case` label, whose braces were read as the arm's body)
 #   V*       ANTI-VACUOUS: what an instance may satisfy is not refused — every construct on a T, a local whose shape
 #            follows T, an overloaded callee, a pointer-form vector call, a comparison that looks like a type list, a
 #            `: stack` pair, a rule about T itself
@@ -123,6 +124,13 @@
 # mutant: M-B9 src/frontend/parse/ctrl.cyr _ie_arm "    if (PEEKT(S) != 11) { _unp_unlatch(S); }" => "" -> "B5 "
 # mutant: M-B10 src/frontend/parse/ctrl.cyr _ie_branch "if (PEEKT(S) != 13) { _unp_unlatch(S); ERR_EXPECT" => "if (PEEKT(S) != 13) { ERR_EXPECT" -> "B5 "
 # mutant: M-B11 src/frontend/parse/ctrl.cyr _ie_arm "if (PEEKT(S) != 10) { _unp_unlatch(S); ERR_EXPECT" => "if (PEEKT(S) != 10) { ERR_EXPECT" -> "B5 "
+# mutant: M-B12 src/frontend/parse/fn/stub_copy.cyr _gk_arm " || TOKTYP(S, e - 1) != 20 || TOKTYP(S, e - 2) != 4" => "" -> "B9 "
+# mutant: M-B13 src/frontend/parse/fn/stub_copy.cyr _gk_colon "if (t == 13) { d = d + 1; }" => "if (t == 13) { return 0 - 1; }" -> "B10 "
+# mutant: M-B14 src/frontend/parse/fn/stub_copy.cyr _gk_colon "if (d == 0 && p == 0) { return i; }" => "return i;" -> "B9 "
+# mutant: M-B15 src/frontend/parse/fn/stub_copy.cyr _gk_arm "if (t == 5 && bd == 0) { _gk_bad = 1; return 0; }" => "if (t == 5) { _gk_bad = 1; return 0; }" -> "B10 "
+# mutant: M-B16 src/frontend/parse/fn/stub_copy.cyr _gk_arm "{ _gk_bad = 0; _gk_put(b, 2, _gk_name1(S), i); }" => "{ _gk_bad = 1; return 0; }" -> "B10 "
+# mutant: M-B17 src/frontend/parse/fn/stub_copy.cyr _gk_arm "_gk_put(b, 2, _gk_name1(S), i);" => "_gk_num(b, 0, i);" -> "B10 "
+# mutant: M-B18 src/frontend/parse/fn/stub_copy.cyr _gk_colon "if (c < 0) { c = i; }" => "" -> "B10 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -207,7 +215,7 @@ fn Mx_m(self: Mx, a: i64): i64 { return a; }
 fn two(a: i64, b: i64): i64 { return a + b; }
 fn tp(p: P3): i64 { return p.x; }
 fn pr(): (i64, i64) { return (1, 2); }
-fn dfl(a: i64, b: i64 = 3): i64 { return a + b; }
+const fn dfl(a: i64, b: i64 = 3): i64 { return a + b; }
 fn mk(): P3 { return GL; }
 "
 TL=$(printf '%s' "$TH" | wc -l); TL=$((TL + 1))
@@ -281,7 +289,6 @@ fn nz<U>(x: U, n: i64 = 1): i64 { return n; }
 fn sh(s: Sh): i64 { return 1; }
 fn rr2<A, B>(a: A, k: B) { return K(1); }
 fn pk2<A, B>(a: A, k: B): A { return a; }
-fn fncall2(f, a, b): i64 { return callptr(f, a, b); }
 fn vec_len(v): i64 { return 0; }
 fn vec_get(v, i): i64 { return 0; }
 var GA: i64[4] = { 1, 2, 3, 4 };
@@ -803,7 +810,15 @@ ${E}5:58: $BS
 ${E}6:62: $BS
 ${E}7:58: $BS
 ${E}8:40: $BX needs a value"
+# a `match` arm's and a `case` label's own `if` value: its braces are not the body's
+tt B10 'switch (x.a) { case if (1 == 1) { dfl(1, b: 2) } else { 2 }: n = GL; default: n = 1; }
+match n { if (n) { x.a } else { 2 } => { n = GL; } _ => { n = GL; } }
+match n { if (n) { x.b ; } else { 2 } => { n = GL; } x.a x.b => { n = GL; } _ => { n = GL; } }
+switch (n) { case (1: n = GL; case 2: n = x.a; default: n = GL; }
+var e: Sh = Ci(1);
+match e { if (n) { x.a ; } else { 2 } => { n = GL; } Ci(k) => { n = GL; } _ => { n = 1; } }'
 ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
+const fn kf(m: i64, n: i64): i64 { return n; }
 struct Bx<U> { v: U; n; }
 impl TT { fn m(self, k: i64): i64 { return k; } fn gm<U>(self, k: U): i64 { return 5; } }
 fn idv<U>(x: U): U { return x; }
@@ -813,10 +828,14 @@ fn f<T>(x: T, h: *T, b: Bx<T>, n: i64): i64 {
     var g = if (n) { x.a < x.b && n > (x.b) } else { !x.a }; var i = if (n) { x } else { *h }; var j = if (n) { x.gm<Bx<i64>>(b) } else { x.ar[x.a] };
     const K = if (sizeof(T) == 8) { offsetof(T, a) } else { sizeof(T) + 1 }; switch (n) { case if (sizeof(T) == 8) { 1 } else { 2 }: n = 1; }
     for (var k = if (n) { x.a } else { 2 }; k < if (n) { x.b } else { 2 }; k = if (n) { k + 1 } else { 9 }) { n = k; }
+    match n { if (n) { x.a } else { 2 } => { n = 1; } 1 + if (x.a) { 1 } elif (n) { x.b } else { 3 } => { n = 2; } (if (n) { x.a } else { 2 }) => { n = 3; } x.m(if (n) { x.a } else { 3 }) => { n = 4; } _ => { n = 5; } }
     return x.a + (if (n) { |k| k + x.b } else { 2 });
 }
+fn u<T>(x: T, n: i64): i64 { switch (n) { case kf(1, n: 2): n = x.a; default: n = 1; } return 3; }
+trait Dn { fn dn(self, n: i64): i64 { match n { if (n) { self.a } else { 2 } => { return 1; } _ => { return 2; } } return 3; } }
 fn w<T>(x: T, n: i64): i64 {
     var a = if (n) { x.gm<i64>(1) } else { 2 }; for (var k = if (n) { x.a } else { 2 }; k < 3; k = k + 1) { a = a + 1; }
+    match n { if (x.a) { 7 } else { x.b } => { a = 0; } if (n) { x.a } else { 2 } => { a = a + 0; } _ => { a = 0; } }
     return a + if (x.a == 1) { x.b } else { 9 } + if (x.a == 2) { 9 } else { x.m(x.b) };
 }
 fn main(): i64 { var t: TT; t.a = 1; t.b = 20; return w(t, 1); }
@@ -1017,6 +1036,8 @@ for leg in $LEGS; do
     else echo "  ok: L $leg: the image and the notes are the same"; fi
 done
 
+# The corpus floor (CLAUDE.md: every gate carries one): a row or a leg lost reads RED.
+if [ "$rows" -lt 640 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 640)"; fail=$((fail + 1)); fi
 if [ "$fail" != 0 ]; then
     echo "FAIL: stub-body-type-checked — $fail of $rows row-legs failed"
     exit 1
