@@ -921,6 +921,7 @@ fn PARSE_STRUCT_INIT(S, noff, sid): i64 {
     SLVAR(S, vcnt);
     _GVAR_VIS(S, vcnt, _ps_decl_ti);   # v6.6.4: PARSE_PROG-path struct-literal global (see PARSE_ARRAY)
     SVDEAD(S, vcnt, 0);   # 6.7.16: the name visible from here (`_glit_hold`)
+    _ann_refd_bind_g(S, vcnt);   # 6.8.4: a refused annotation's stand-down is this global's
     _expect_step(S, 5);
     return 0;
 }
@@ -1007,6 +1008,7 @@ fn _STRUCT_LIT_LOCAL(S, noff, sid): i64 {
     SLDEP(S, named, GSDEP(S));
     SLAGG(S, named, nslots);
     SLTYPE(S, named, 0 - sid);
+    _ann_refd_bind_l(S, named);                  # 6.8.4: a refused annotation's stand-down is this slot's
     _expect_step(S, 5);                          # consume ';'
     return 0;
 }

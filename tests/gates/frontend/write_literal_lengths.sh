@@ -39,6 +39,7 @@
 # mutant: aw_write_over cbt/deps/lock.cyr _deps_lock_row "\"  \", 2)" => "\"  \", 3)" -> "1 declared write length(s) disagree"
 # mutant: err_msg_over src/frontend/parse/ctrl.cyr _ie_no_else "every path\", 68)" => "every path\", 69)" -> "1 declared write length(s) disagree"
 # mutant: warn_over src/frontend/parse/fn/inline.cyr _inl_warn "6 parameters\", 48)" => "6 parameters\", 52)" -> "1 declared write length(s) disagree"
+# mutant: ce_shape_under src/frontend/parse/fn/const_eval.cyr _ce_xarm "needs a value\", 37)" => "needs a value\", 36)" -> "1 declared write length(s) disagree"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 
@@ -73,6 +74,8 @@ PATS = [
     re.compile(r'(?<![A-Za-z0-9_])_aw_write\(\s*[0-9A-Za-z_]+\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
     re.compile(r'ERR_MSG\(\s*S\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
     re.compile(r'WARN\(\s*S\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
+    # 6.8.4: the const evaluator's two (src/frontend/parse/fn/const_eval.cyr)
+    re.compile(r'(?<![A-Za-z0-9_])_ce_(?:bad|shape)\(\s*S\s*,\s*"((?:[^"\\\n]|\\.)*)"\s*,\s*(\d+)\s*\)'),
 ]
 
 files = sorted(set(sum([glob.glob(p, recursive=True)

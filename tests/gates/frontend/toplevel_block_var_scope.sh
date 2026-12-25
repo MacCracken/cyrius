@@ -14,8 +14,9 @@
 # mechanism at all — SCOPE_POP cleared only the frame-local table. The user's decision
 # (2026-09-19) is the fn rule for both, with a LOUD error naming the variable.
 #
-# THE RULE. A top-level block (`if`/`elif`/`else`/`while`/`for`/`switch` body outside every
-# fn) scopes its `var`s. Inside the block the name resolves normally and may shadow an outer
+# THE RULE. A top-level block (`if`/`elif`/`else`/`while`/`for` body, a braced `case`, outside every
+# fn; a `switch`'s own braces are none) scopes its `var`s and declares a name once (6.8.4:
+# one_declaration_per_scope.sh). Inside the block the name resolves normally and may shadow an outer
 # global; at the `}` it is gone, and a later read, write or `&addr` is an error that names the
 # variable and says where to declare it instead. Assigning to an OUTER global from inside a
 # block is unchanged — only DECLARATIONS are scoped.

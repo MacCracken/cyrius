@@ -47,6 +47,16 @@ fn _gk_name3(S): i64 {   # `i64`
     SNPOS(S, _gk_in + 4);
     return _gk_in;
 }
+var _gk_us = 0;
+fn _gk_name1(S): i64 {   # `_`
+    if (_gk_us != 0) { return _gk_us; }
+    NPOS_GUARD(S, 8);
+    _gk_us = GNPOS(S);
+    store8(S + 0xEC00000 + _gk_us, 95);
+    store8(S + 0xEC00000 + _gk_us + 1, 0);
+    SNPOS(S, _gk_us + 2);
+    return _gk_us;
+}
 fn _gk_mk(S): i64 {
     _gk_wn = _gk_name2(S, 87);
     _gk_w = _gk_mk1(S, _gk_wn, 3);

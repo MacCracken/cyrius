@@ -800,8 +800,9 @@ fn _dt_zone_check(S, n, k): i64 {
 # the right-hand side that is no call (`_dt_rhs_refuse`). CHANGELOG [6.8.1]
 fn _dt_arity_check(S, fi, n): i64 {
     var p0 = _panic;
+    var sd = _unp_said;
     _dt_arity_judge(S, fi, n);
-    if (p0 == 0) { if (_panic == 1) { _pair_sync_ti = GTI(S); } }
+    if (p0 == 0) { if (_panic == 1) { _pair_sync_ti = GTI(S); _pair_sync_sd = sd; } }
     return 0;
 }
 fn _dt_arity_judge(S, fi, n): i64 {

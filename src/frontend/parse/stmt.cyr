@@ -1050,7 +1050,10 @@ fn _stmt_stack_var(S): i64 {
     STI(S, GTI(S) + 1);                         # consume IDENT
     _expect_step(S, 28);                        # '['; 6.8.4: each leaves the statement's `;` where it is
     var stk_size = PEEKV(S);
-    _expect_step(S, 1);                         # NUM
+    var nt = GTI(S);
+    if (_expect_step(S, 1) == 0) {              # NUM; 6.8.4: an `if` value there is stepped with its braces
+        if (TOKTYP(S, _ce_extent(S, nt)) == 29) { STI(S, _ce_extent(S, nt)); }
+    }
     _expect_step(S, 29);                        # ']'
     _expect_step(S, 5);                         # ';'
     if (stk_size <= 0) {

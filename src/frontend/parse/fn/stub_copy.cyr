@@ -1418,8 +1418,17 @@ fn _gk_sync(S, st): i64 {
     var bl = 0;
     if (t == 13 || t == 15 || t == 16 || t == 55 || t == 57 || t == 75 || t == 106 || t == 123 || t == 32 || t == 48) { bl = 1; }
     if (_TOK_IS_LOOP(S, st) == 1) { bl = 1; }
+    # 6.8.4: the braces of an `if` value in a head are not the body's: what stood after them was read as statements of its
+    # own (*expected '=', got '<'*). A `for` header whose `(` closes before a `{` is stepped whole; in a head with no `(`
+    # (`for i in 0..if (c) { a } else { b } {`) the value ends at its last branch (`iv`). CHANGELOG [6.8.4]
+    if (t == 55 && TOKTYP(S, st + 1) == 10) {
+        var he = _call_close(S, st + 1);
+        if (_gk_t(S, he + 1) == 13) { i = he + 1; }
+    }
+    var iv = 0;
     while (i < _gk_e) {
         t = TOKTYP(S, i);
+        if (t == 15 && d == 0 && i > st) { iv = 1; }
         if (t == 13) { d = d + 1; p = 0; }
         if (d == 0 && bl == 1) {
             if (t == 10) { p = p + 1; }
@@ -1432,7 +1441,10 @@ fn _gk_sync(S, st): i64 {
         i = i + 1;
         if (d == 0) {
             if (t == 5 && p == 0) { _gk_i = i; return 0; }
-            if (t == 14 && bl == 1) { if (_gk_t(S, i) != 23) { if (_gk_t(S, i) != 50) { _gk_i = i; return 0; } } }
+            if (t == 14 && bl == 1) { if (_gk_t(S, i) != 23) { if (_gk_t(S, i) != 50) {
+                        if (iv == 0) { _gk_i = i; return 0; }
+                        iv = 0;
+                    } } }
         }
     }
     _gk_i = _gk_e;
@@ -1538,6 +1550,7 @@ fn _gk_asg(S, b, cl): i64 {
     var d = _gk_buf();
     var r = _gk_buf();
     var p0 = _gk_len(_gk_pre);
+    var b0 = _gk_len(b);   # 6.8.4: a `for` header's init stands after its `for (`
     if (_gk_t(S, i) == 2) { if (_gk_t(S, i + 1) == 31) { return _gk_masg(S, b, cl); } }
     var k = _gk_opd(S, d);
     var t = _gk_t(S, _gk_i);
@@ -1599,7 +1612,7 @@ fn _gk_asg(S, b, cl): i64 {
         if (k == 0) { _gk_cat(b, d); if (_gk_bt(d, 0) == 169 && TOKTYP(S, i) != 169) { _gk_bad = 1; } }   # `x.a && 1;`
     }
     if (_gk_t(S, _gk_i) != cl) {
-        if (k == 0 && _gk_bad == 0) { _gk_cat(_gk_pre, b); _gk_put(_gk_pre, 5, 0, _gk_i); }   # what is whole before the token it breaks at
+        if (k == 0 && _gk_bad == 0) { _gk_app(_gk_pre, b, b0, _gk_len(b)); _gk_put(_gk_pre, 5, 0, _gk_i); }   # what is whole before the token it breaks at
         _gk_bad = 1;
     }
     if (k == 0 || _gk_bad == 1) { return 1; }
@@ -1804,6 +1817,7 @@ fn _gk_var(S, b): i64 {
     var x = e;   # past an array's count
     if (_gk_t(S, x) == 28) {
         while (_gk_t(S, x) != 29 && _gk_t(S, x) != 12) { x = x + 1; }
+        _gk_cplace(S, e + 1, x);
         x = x + 1;
     }
     var d = _gk_buf();
@@ -1919,26 +1933,36 @@ fn _gk_const(S, b): i64 {
     }
     var k = _gk_ck(S, x + 1, e);
     _gk_toks(S, b, i, x + 1);
-    if (k == 1) { _gk_cnames(S, x + 1, e); _gk_num(b, 1, x); }
+    if (k == 1 && _ce_extent(S, x + 1) == e) { _gk_cnames(S, x + 1, e); _gk_num(b, 1, x); }
     else { _gk_toks(S, b, x + 1, e); }
     _gk_i = e;
     _gk_semi(S, b);
     if (k != 0) { return _gk_add(TOKVAL(S, i + 1), 2, 0 - 2); }
     return _gk_add(TOKVAL(S, i + 1), 0, 0);
 }
-# What the const expression [a, e) has of T: 2 a value of it (a variable is no constant, whatever T is), 1 its size or a
-# const that follows it, 0 nothing.
+# What the const expression [a, e) has of T: 1 its size or a const that follows it, 2 a value of it alone (a variable is no
+# constant, whatever T is), 0 nothing. 6.8.4: a size beside a value is a size: refused first and quietly in the copy, it hid
+# what stood after it, and in `const K = if (c) { offsetof(T, a) } else { zz };` below a `var a = x.b;` the `zz`. CHANGELOG
+# [6.8.4]
 fn _gk_ck(S, a, e): i64 {
     var r = 0;
     while (a < e) {
         if (TOKTYP(S, a) == 2) {
             if (_gk_istp(S, TOKVAL(S, a)) == 1) { r = 1; }
             var v = _gk_find(S, TOKVAL(S, a));
-            if (v >= 0) { if (vec_get(_gk_env, v + 1) != 0) { if (vec_get(_gk_env, v + 2) != 0 - 2) { return 2; } r = 1; } }
+            if (v >= 0) { if (vec_get(_gk_env, v + 1) != 0) {
+                    if (vec_get(_gk_env, v + 2) == 0 - 2) { r = 1; } elif (r == 0) { r = 2; }
+                } }
         }
         a = a + 1;
     }
     return r;
+}
+# ... in a place that keeps its tokens, a `case` label or an array's size: the names of one that has a size of T are read
+# apart, in front of the statement, for the same reason. CHANGELOG [6.8.4]
+fn _gk_cplace(S, a, e): i64 {
+    if (_gk_ck(S, a, e) != 1 || _ce_extent(S, a) != e) { return 0; }
+    return _gk_cnames(S, a, e);
 }
 # The const expression [a, e) as it stands (a T's own field offset a 0) behind a `0 &&`, which reads its names and
 # computes nothing, in front of the statement.
@@ -1970,7 +1994,7 @@ fn _gk_asrt(S, b): i64 {
     STI(S, sv);
     _asrt_impl = im;
     if (_gk_i > _gk_e || x > _gk_i) { _gk_bad = 1; return 0; }
-    if (_gk_ck(S, i, x) != 1) { return _gk_toks(S, b, i, _gk_i); }
+    if (_gk_ck(S, i, x) != 1 || _ce_extent(S, i + 1) != x) { return _gk_toks(S, b, i, _gk_i); }
     _gk_cnames(S, i + 1, x);
     _gk_tok(S, b, i);
     _gk_num(b, 1, x - 1);
@@ -2039,6 +2063,28 @@ fn _gk_nop(S, b, at): i64 {
     return _gk_num(b, 0, at);
 }
 
+# The `:` of the `case` label from token i: past the braces of an `if` value and the parentheses of a call, whose argument may
+# be named (`case kf(1, n: 2):`); the first one when a `(` is left open, -1 = none. The label ended at the first `:` or gave
+# the `switch` up at a `{`: an error in it was not said, and `case kf(1, n: 2): n = x.a;` was refused as no constant.
+# CHANGELOG [6.8.4]
+fn _gk_colon(S, i): i64 {
+    var c = 0 - 1;
+    var p = 0;
+    var d = 0;
+    while (d >= 0) {
+        var t = _gk_t(S, i);
+        if (t == 12) { return c; }
+        if (t == 49) {
+            if (d == 0 && p == 0) { return i; }
+            if (c < 0) { c = i; }
+        }
+        p = p + _nest_step(t);
+        if (t == 13) { d = d + 1; }
+        if (t == 14) { d = d - 1; }
+        i = i + 1;
+    }
+    return c;
+}
 fn _gk_sw(S, b): i64 {
     var i = _gk_i;
     var mk = vec_len(_gk_env);
@@ -2051,10 +2097,9 @@ fn _gk_sw(S, b): i64 {
     _gk_i = _gk_i + 1;
     while (_gk_t(S, _gk_i) == 58 || _gk_t(S, _gk_i) == 59) {
         i = _gk_i;
-        while (_gk_t(S, _gk_i) != 49) {
-            if (_gk_t(S, _gk_i) == 12 || _gk_t(S, _gk_i) == 13) { _gk_bad = 1; return 0; }
-            _gk_i = _gk_i + 1;
-        }
+        _gk_i = _gk_colon(S, i);
+        if (_gk_i < 0) { _gk_i = i; _gk_bad = 1; return 0; }
+        if (_gk_t(S, i) == 58) { _gk_cplace(S, i + 1, _gk_i); }
         _gk_i = _gk_i + 1;
         _gk_toks(S, b, i, _gk_i);
         _gk_stmts(S, b);
@@ -2104,12 +2149,19 @@ fn _gk_match(S, b): i64 {
     _gk_i = _gk_i + 1;
     return 0;
 }
-# One arm: as it stands, but a pattern of T is a 0.
+# One arm: as it stands, but a pattern of T is a 0. Its body's `{` is the one after the `=>` (6.8.4): an `if` value's branch
+# was read as the body, and `match n { if (n) { x.a } else { 2 } => { .. } .. }` was refused, *an if expression branch
+# needs a value*, in a generic nothing calls. CHANGELOG [6.8.4]
 fn _gk_arm(S, b): i64 {
     var i = _gk_i;
     var e = i;
-    while (_gk_t(S, e) != 13) {
-        if (_gk_t(S, e) == 12 || _gk_t(S, e) == 5) { _gk_bad = 1; return 0; }
+    var bd = 0;
+    while (_gk_t(S, e) != 13 || TOKTYP(S, e - 1) != 20 || TOKTYP(S, e - 2) != 4) {
+        var t = _gk_t(S, e);
+        if (t == 13) { bd = bd + 1; }
+        if (t == 14) { bd = bd - 1; }
+        if (t == 12 || bd < 0) { _gk_bad = 1; return 0; }
+        if (t == 5 && bd == 0) { _gk_bad = 1; return 0; }
         e = e + 1;
     }
     var nt = 0;   # the variable it binds, `x` of `V(x)`
@@ -2118,9 +2170,10 @@ fn _gk_arm(S, b): i64 {
     if (nt == 0) { if (_gk_uses(S, i, e) == 1) {
             var d = _gk_buf();
             var r = _gk_expr(S, d);
-            if (_gk_bad == 1 || _gk_t(S, _gk_i) != 4) { _gk_bad = 1; return 0; }
-            if (r == 2) { _gk_num(b, 0, i); } else { _gk_cat(b, d); }
-            i = _gk_i;
+            if (_gk_bad == 1 || _gk_i != e - 2) { _gk_bad = 0; _gk_put(b, 2, _gk_name1(S), i); }   # malformed, said by the read: `_`
+            elif (r == 2) { _gk_num(b, 0, i); }
+            else { _gk_cat(b, d); }
+            i = e - 2;
         } }
     _gk_toks(S, b, i, e);
     if (nt != 0) { _gk_add(TOKVAL(S, nt), 0, 0); }

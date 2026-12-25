@@ -226,6 +226,16 @@
 # mutant: M-SWHO1 src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }\n" => "" -> "SWHO1 an operator"
 # mutant: M-SWHO2 src/frontend/parse/fn/call_agg.cyr _op_rhs "if (_err_n + _tsc_n == er) { _ssc_arg(S, fi, 1, rb); }" => "_ssc_arg(S, fi, 1, rb);" -> "SWHO11 "
 #
+# SWW (6.8.4): a struct over 8 B into a parameter of another type of one word (its block, after SWHKO1).
+# mutant: M-SWW1 src/frontend/parse/expr/stamp.cyr _bx_wkind "    if (_tpn_kw(S, tnoff) == 60) { return 5; }\n" => "" -> "SWW C"
+# mutant: M-SWW2 src/frontend/parse/expr/stamp.cyr _bx_wkind "c >= 0 - 19" => "c >= 0 - 18" -> "SWW cstring"
+# mutant: M-SWW3 src/frontend/parse/expr/stamp.cyr _bx_wkind "c <= 0 - 16" => "c <= 0 - 19" -> "SWW Result"
+# mutant: M-SWW4 src/frontend/parse/expr/stamp.cyr _bx_tkind "    if (_tn_iw(c) > 0) { return 2; }\n    return 5;" => "    if (_tn_iw(c) > 0) { return 2; }\n    return 0;" -> "SWW Vec"
+# mutant: M-SWW5 src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if (_ptc >= 2) { if (_ptc <= 5) { pt_bool = _bx_ptype(S, tnoff); } }" => "" -> "SWW cstring"
+# mutant: M-SWW6 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (pk < 2 || pk > 4) { return 0; }" -> "SWW C"
+# mutant: M-SWW7 src/frontend/parse/fn/inline.cyr _ila_atom "pk == 0 || pk == 2 || pk == 5" => "pk == 0 || pk == 2" -> "SWWI1 "
+# mutant: M-SWW8 src/frontend/parse/fn/inline.cyr _ila_zero "if (pk != 0) { if (pk != 5) { return 0; } }" => "if (pk != 0) { return 0; }" -> "SWWI2 "
+#
 # SWP (6.8.0): a struct call result over 8 B from a fn returning a pointer (its block, after SW20).
 # mutant: M-SWP1 src/frontend/parse/deref_store.cyr _ssc_rscal "    if (TOKTYP(S, c + 1) == 8) { _ssc_rp = 1; }" => "    if (TOKTYP(S, c + 1) == 8) { return 0; }" -> "SWP1 return mkp(); from a fn returning"
 # mutant: M-SWP2 src/frontend/parse/deref_store.cyr _ssc_rpv "    return _dsr_isv;" => "    return 0;" -> "SWPK1 kept"
@@ -3091,7 +3101,6 @@ struct S8 { v: i64; }
 '"$SWH"'fn two<U>(x: U): i64 { return x.b; }
 fn wd<U>(x: U, n): i64 { return n; }
 fn pt<U>(x: U, p: *P3): i64 { return p.b; }
-fn cs<U>(x: U, s: cstring): i64 { return s; }
 fn st<U>(x: U, q: P3, n: i64): i64 { return q.c * 10 + n; }
 '
 swhk() {  # $1 label  $2 the body of m  $3 its value
@@ -3106,7 +3115,6 @@ swhk "SWHK4 a Str, a *P3 and a handle: the address" 'var s: Str = str_from("abc"
 swhk "SWHK5 an array's name, a u128, a field of the struct" "var t: i64[3]; t[0] = 7; var u: u128 = 9; return g(1, t) * 10 + g(1, u) + g(1, GL.b);" 81
 swhk "SWHK6 an untyped parameter: the word" "return wd(1, GL) * 10 + wd(GL, mk());" 11
 swhk "SWHK7 a *P3 and a P3 parameter beside a scalar one" "return pt(1, GL) + st(GL, GL, 4);" 36
-swhk "SWHK8 a cstring parameter: the word" "return cs(1, GL) + 40;" 41
 # ... above the definition: a struct and a type parameter named as an integer type is, a redefined fn (its last counts)
 accept "SWHKF1 a struct named u8, declared below the fn" 'fn m(): i64 { return h(GL, 1) + k(4, GL); }
 fn h(x: u8, n: i64): i64 { return x.b * 10 + n; }
@@ -3136,6 +3144,119 @@ fn S8_add(a: S8, n: i64): i64 { return a.v + n; }
 fn m(): i64 { var s = S8 { 9 }; var p: *P3 = &GL; return (GL + s) + (s + s) + load64((GL + p) + 8) + (GL + GL.c) + (GL + 4); }
 syscall(60, m());
 ' 36 'syscall(60, 36);'
+
+echo "=== 6.8.4 (D4): a struct over 8 B into a parameter of another type of one word ==="
+# SWW (6.8.4, issues/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 2; the user's D4, 2026-12-25: "refuse it") -
+# A PARAMETER DECLARED AN ENUM, `cstring`, `Vec`, `Result`, `Option` OR `Tagged` IS ONE WORD, AS AN INTEGER IS. An argument
+# was the one place that let the struct through: `h(s)` with `x: C` compiled and x was s's first word, where `var x: C =
+# s;`, `x = s;` and a field of type C refuse it. SWW0 the filed program verbatim; SWW <type> ten calls each, one error a
+# call: above the definition and below, a call's result, a generic, a method, `callptr(&h, ..)`, an operator, a named
+# argument, `#inline`, at top level. A call through a `dyn`: indirect_call_args_checked.sh D15. RED on 6.8.3 (they
+# compiled). SWWK, SWWI: what stands beside them keeps its value and, `#inline`, its code.
+# On every compiler (`sww_rows` in cross_rows); the values on the hosts are crossos/struct_and_word_arguments.tcyr.
+SWWH='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+struct P3 { a: i64; b: i64; c: i64; }
+enum C { A; B; }
+enum Op: stack { Yes(v); No(v); }
+enum Bx { V(x); W; }
+struct Q { z: i64; }
+var GL = P3 { 1, 2, 3 };
+fn mk(): P3 { var q = P3 { 1, 2, 3 }; return q; }
+'
+sww() {  # $1 the type  [$2 " [leg]"]
+    w=
+    for e in "10:25 GL h" "19:7 GL h" "20:7 mk h" "21:10 GL g" "22:9 GL Q.k" "23:17 GL h" "24:11 GL P3_add" "25:16 GL n" "26:7 GL i" "29:11 GL h"; do
+        set -- "$1" "${2:-}" $e
+        case $4 in mk) v="'mk' returns the struct 'P3'" ;; *) v=$SWGL ;; esac
+        w="$w${w:+|}$3: a struct value cannot be passed to an integer parameter - $v, passed to parameter 'x' of '$5'"
+    done
+    refuse_at "SWW $1$2" "$w" "${SWWH}fn ab(): i64 { return h(GL); }
+fn h(x: $1): i64 { return 5; }
+fn g<U>(u: U, x: $1): i64 { return 5; }
+impl Q { fn k(self, x: $1): i64 { return 5; } }
+fn P3_add(p: P3, x: $1): i64 { return 5; }
+fn n(x: $1, y: i64): i64 { return 5; }
+#inline
+fn i(x: $1): i64 { return 5; }
+fn m(): i64 { var q = Q { 1 }; var r = 0;
+r = h(GL);
+r = h(mk());
+r = g(1, GL);
+r = q.k(GL);
+r = callptr(&h, GL);
+r = (GL + GL);
+r = n(y: 1, x: GL);
+r = i(GL);
+return r; }
+enum Late { LA; LB; }
+var r = h(GL);
+syscall(60, r);
+"
+}
+sww_rows() {  # $1 "" or " [leg]"
+refuse_at "SWW0$1 the filed program verbatim" "4:48: a struct value cannot be passed to an integer parameter - 's' is the struct 'P3', passed to parameter 'x' of 'h'" 'struct P3 { a: i64; b: i64; c: i64; }                                                   # 2: exits 9
+enum C { A; B; }
+fn h(x: C): i64 { return x; }
+fn m(): i64 { var s = P3 { 9, 2, 3 }; return h(s); }
+syscall(60, m());
+'
+for t in C Late Op Bx cstring Vec "Vec<i64>" "Vec<P3>" Result Option Tagged; do sww "$t" "$1"; done
+swh "SWWC$1 a cstring beside a type parameter" "6:65" "$SWGL" s cs "$SWH"'fn cs<U>(x: U, s: cstring): i64 { return 5; } syscall(60, cs(1, GL));
+'
+}
+sww_rows ""
+accept "SWWK1 the word of 8 bytes, a field, a pointer, a handle, a Str" "$SWWH"'include "lib/str.cyr"
+struct S8 { v: i64; }
+fn h(x: C): i64 { return x; }
+fn c(x: cstring): i64 { return x; }
+fn e(x: Vec<i64>): i64 { return x; }
+fn t(x: Tagged): i64 { return x; }
+fn m(): i64 { alloc_init(); var s = S8 { 9 }; var p: *P3 = &GL; var l: P3 = alloc(24); l.b = 7; var st: Str = str_from("abc");
+return h(s) + c(s) + e(s) + t(s) + h(B) + h(GL.b) + load64(h(p) + 8) + load64(c(l) + 8) + load64(e(p) + 16) + load64(h(st) + 8) + ab2(); }
+fn ab2(): i64 { return later(GL.c); }
+fn later(x: C): i64 { x = x + 1; return x; }
+fn un(x): i64 { return x; }
+syscall(60, m() + un(GL));
+' 59 'syscall(60, 59);'
+accept "SWWK2 an enum: union and a program's own struct of such a name, below the fn" 'struct P3 { a: i64; b: i64; c: i64; }
+fn m(): i64 { var p = P3 { 1, 2, 3 }; var u: E = W(p); var r = Result { 4, 5, 6 }; var v = Vec { 7, 8, 9 }; return un(u) + re(r) * 10 + ve(v); }
+fn un(x: E): i64 { match (x) { N(k) => { return k; } W(p) => { return p.b; } } return 0; }
+fn re(x: Result): i64 { return x.b; }
+fn ve(x: Vec): i64 { return x.c; }
+enum E: union { N(i64); W(P3); }
+struct Result { a: i64; b: i64; c: i64; }
+struct Vec { a: i64; b: i64; c: i64; }
+syscall(60, m());
+' 61 'syscall(60, 61);'
+accept "SWWK3 a type parameter named as an enum is" 'struct P3 { a: i64; b: i64; c: i64; }
+enum C { A; B; }
+var GL = P3 { 1, 2, 3 };
+fn h<C>(x: C): i64 { return x.b; }
+fn m(): i64 { return h(GL) + h<P3>(GL) * 10; }
+syscall(60, m());
+' 22 'syscall(60, 22);'
+# SWWI - an #inline fn's parameter of an enum is the untyped one's code: read in place where a local is, no code for a 0
+swwi() {  # $1 label  $2 the source, @ where the type goes  $3 its value
+    accept "$1" "$(printf '%s' "$2" | sed 's/@/: C/g')
+" "$3" "syscall(60, $3);"
+    cp "$D/a1.cyr" "$D/i1.cyr"; printf '%s\n' "$2" | sed 's/@//g' > "$D/i2.cyr"
+    "$CC" < "$D/i1.cyr" > "$D/i1.bin" 2>/dev/null || :
+    "$CC" < "$D/i2.cyr" > "$D/i2.bin" 2>/dev/null || :
+    naccept=$((naccept+1))
+    if [ -s "$D/i1.bin" ] && cmp -s "$D/i1.bin" "$D/i2.bin"; then printf '  ok(same code): %s\n' "$1"; pass=$((pass+1))
+    else printf '  FAIL: %-34s its code is not the untyped parameter'"'"'s\n' "$1"; fail=$((fail+1)); fi
+}
+swwi "SWWI1 a local read twice" 'enum C { A; B; }
+#inline
+fn tw(x@): i64 { return x + x; }
+fn m(a: i64): i64 { var l = a + 1; return tw(l) + tw(l); }
+syscall(60, m(3));' 16
+swwi "SWWI2 a 0 in a vector's lane" 'enum C { A; B; }
+#inline
+fn mk2(x@, y@): f64v2 { var v: f64v2; store64(&v + 0, x); store64(&v + 8, y); return v; }
+fn m(a: i64): i64 { var w: f64v2 = mk2(a, 0); return load64(&w) + load64(&w + 8); }
+syscall(60, m(3));' 3
 
 echo "=== 6.8.0 (D1): a struct field after parentheses, (h).e, is refused wherever h.e is ==="
 # The filed repro (issues/archived/2026-12-19-a-struct-field-after-parentheses-keeps-its-first-word.md), decided by the user (D1,
@@ -3962,6 +4083,7 @@ fn g<T: Show>(b: Box<T>): i64 { var r = idt(b.v); return r.show(); }
 
 cross_rows() {  # $1 the leg's name
     swh_rows " [$1]"
+    sww_rows " [$1]"
     refuse_at "CPX [$1] CP0" "4:42: $NSF" "$CPA"
     refuse_at "CPX [$1] CP1" "5:36: $UM" "$CPB"
     refuse_at "CPX [$1] UC0" "3:54: $SN 'x'$SA" "$UCA"
@@ -4042,9 +4164,10 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
+# 6.8.4: 2782 rows with SWW, the floor 2700.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 2094 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2094"; exit 1
+if [ $((nrefuse + naccept)) -lt 2700 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2700"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

@@ -249,7 +249,7 @@ fn _tpl_has(S, lt, noff): i64 {
 # ⛔ 6.8.0 (agent default a14) — AND A BUILTIN TYPE OF ITS NAME (`fn g<i32>`, `<u8>`, `<f64>`, `<cstring>`, `<Result>`, a
 # vector; `_tpn_bi`): its signature read `i32` as the builtin, its body as the parameter, so a struct bound to it
 # crashed with no message, and an inlined body's `sizeof(i32)` read the caller's binding but for a clear. CHANGELOG [6.8.0]
-var _tpn_ty = 0;   # a name map: every struct, union and enum the source declares, filled at the first generic
+var _tpn_ty = 0;   # a name map: every struct, union and enum the source declares -> its keyword, filled at the first use
 fn _tpn_fold(S): i64 {
     _tpn_ty = 0;
     var n = GTCNT(S);
@@ -292,13 +292,19 @@ fn _tpn_bi(S, noff): i64 {
     if (_tn_scalar(L64(S + 0xEC00000 + noff)) != 0) { return 1; }
     return 0;
 }
+# The keyword that declares a type named `noff` anywhere in the source: 40 a struct (or an `enum E: union`, which is
+# one), 101 a union, 60 an enum; 0 = none does. CHANGELOG [6.8.4]
+fn _tpn_kw(S, noff): i64 {
+    if (_tpn_ty == 0) { _tpn_types(S); }
+    return _nm_get(S, _tpn_ty, noff);
+}
 fn _tpn_types(S): i64 {
     _tpn_ty = _nm_new(256);
     var n = GTCNT(S) - 1;
     var i = 0;
     while (i < n) {
         var t = TOKTYP(S, i);
-        if (t == 40 || t == 101 || t == 60) { if (TOKTYP(S, i + 1) == 2) { _nm_put(S, _tpn_ty, TOKVAL(S, i + 1), 1); } }
+        if (t == 40 || t == 101 || t == 60) { if (TOKTYP(S, i + 1) == 2) { _nm_put(S, _tpn_ty, TOKVAL(S, i + 1), _eu_kw(S, i)); } }
         i = i + 1;
     }
     return 0;

@@ -1888,7 +1888,7 @@ fn _unp_run(S): i64 {
     return 0;
 }
 # ⛔ 6.8.2 — A PROGRAM WITH A `{` LEFT OPEN IS REFUSED, whatever read it. A generic nothing calls is read for its syntax alone,
-# and that reading stands down where a value is T's: once its walk ended at its own `}`, `var v = if (x.a == 1) { x.b ;` in one
+# and that reading stands down where a value is T's: once its walk ended at its own `}`, `var p = P { h[0] ;` (`h: *T`) in one
 # would have compiled. Said here when nothing else was: at the first `_br_left`, else at the file's end. CHANGELOG [6.8.2]
 fn _br_unsaid(S): i64 {
     if (_lx_br <= 0 || _had_error != 0) { return 0; }
@@ -3385,7 +3385,16 @@ fn PARSE_FN_DEF(S): i64 {
     # See src/common/util.cyr for the whole post-mortem. CHANGELOG [6.6.5]
     var _fp0 = _panic;   # 6.7.16: a refused signature's latch ends at the body's `}` (`_tl_decl_end`)
     var _fti = GTI(S);
+    # ⛔ 6.8.4 — A FN WRITTEN INSIDE A TOP-LEVEL LOOP HAS NO LOOP OF ITS OWN (6.6.7's rule, as a closure has none, `_fnst_save`):
+    # its `break;` was linked into the loop's chain across the fn's end, and the compiler crashed patching it, or the call
+    # jumped out of the fn; its `continue;` jumped to the loop around the fn. CHANGELOG [6.8.4]
+    var _ld_sv = _loop_depth;
+    var _bd_sv = _brk_depth;
+    _loop_depth = 0;
+    _brk_depth = 0;
     var _rf = _PARSE_FN_DEF_IMPL(S);
+    _loop_depth = _ld_sv;
+    _brk_depth = _bd_sv;
     _tl_decl_end(S, _fp0, _fti);
     _lc_n = _lc_sv_n;
     _lc_floor = _lc_sv_f;
@@ -5246,6 +5255,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                         pt_bool = _bx_ptype(S, tnoff);
                         _pnw_note(S, tnoff);   # 6.7.16 (D72): a narrow integer is narrowed in the fn
                     }
+                    if (_ptc >= 2) { if (_ptc <= 5) { pt_bool = _bx_ptype(S, tnoff); } }   # 6.8.4 (D4): one word, no struct
                     if (_ptc == 1) { str_mask = _pmw(str_mask, pc, 2); }   # 6.6.17 (a10): _pmw, see there
                     elif (_ptc == 2) { cstring_mask = _pmw(cstring_mask, pc, 4); }
                     elif (_ptc == 3) { result_mask = _pmw(result_mask, pc, 8); }

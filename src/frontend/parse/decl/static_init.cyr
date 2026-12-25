@@ -123,7 +123,8 @@ fn _gai_open(S, k, t): i64 {
 }
 # Step over one element: to its `,` or `}` outside parentheses. A `;` or EOF stops it (the caller
 # reports the missing `}`). An empty element is `expected number`, as it always was — unless
-# `quiet` (the evaluation, after the walk has reported).
+# `quiet` (the evaluation, after the walk has reported). 6.8.4: a `;` in the braces of an `if` value is the branch's (the
+# evaluation says so): it ended the list, *expected '}', got ';'*, and the list's `}` was one too many. CHANGELOG [6.8.4]
 fn _gai_skip(S, quiet): i64 {
     var t = PEEKT(S);
     if (t == 31 || t == 14) {
@@ -131,7 +132,13 @@ fn _gai_skip(S, quiet): i64 {
         return 0;
     }
     var d = 0;
-    while (t != 5 && t != 12) {
+    var b = 0;   # the braces open, 0 in a program that lacks a `}`: its `;` ends the list
+    while (t != 12) {
+        if (t == 5 && b == 0) { return 0; }
+        if (_lx_br <= 0) {
+            if (t == 13) { b = b + 1; }
+            if (t == 14) { b = b - 1; }
+        }
         if (d == 0) { if (t == 31 || t == 14 || _gai_open(S, GTI(S), t) == 1) { return 0; } }
         if (t == 10 || t == 13) { d = d + 1; }   # 6.7.4: an if-expression element's braces
         if (t == 11 || t == 14) { d = d - 1; }
@@ -176,9 +183,12 @@ fn _gai_decl(S, ann_ti, n, sz): i64 {
 }
 # 6.7.22 — a fn-local array's `= ..`, cursor on the `=`: refused by name, once, and stepped to its `;`. It was
 # "expected ';', got '='", then the list read as a block whose `}` ended the fn ("return outside a fn body").
-# CHANGELOG [6.7.22]
+# CHANGELOG [6.7.22] 6.8.4: whatever T is, so the read of a generic nothing calls says it (`_unp_syn`): the list was stepped
+# there with the wrong branch of an `if` value in it, and compiled. CHANGELOG [6.8.4]
 fn _gai_local(S): i64 {
+    _unp_syn = 1;
     _gai_err(S, GTI(S), "an array initializer is allowed only at module scope: a fn-local array takes no list; assign its elements");
+    _unp_syn_off();
     STI(S, GTI(S) + 1);
     if (PEEKT(S) == 13) { return _gai_walk(S, 0 - 1, 0); }
     while (PEEKT(S) != 5 && PEEKT(S) != 14 && PEEKT(S) != 12) { STI(S, GTI(S) + 1); }

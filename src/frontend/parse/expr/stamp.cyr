@@ -686,21 +686,33 @@ fn _is_f64_name(S, noff): i64 {
 # Pass 2: is the parameter whose type name is `tnoff` a bool (not a `*bool`)? 1 a bool; 6.7.6: 2 an
 # integer i8..i64 / u8..u64 (the slot's bit 59, SLINTD — a number for the `_int` overload route); 3
 # an `f32` (D2: an f64 argument rounds, _bx_pcmpe_arg); 6.7.11: 4 an `f64` (an integer constant
-# argument warns, _bx_pcmpe_arg).
+# argument warns, _bx_pcmpe_arg). 6.8.4 (D4, the user's decision, 2026-12-25): 5 another type of one word - an enum,
+# `cstring`, `Vec`, `Result`, `Option`, `Tagged`: only `_ssc_arg` asks for it, a struct over 8 bytes is refused there as
+# at an integer. It is no number, so it is not 2: `SLINTD` would send it to the `_int` overloads. CHANGELOG [6.8.4]
 fn _bx_ptype(S, tnoff): i64 {
     if (_ptrp_now(S) != 0) { return 0; }
     return _bx_tkind(S, tnoff);
+}
+# 5 = the name is an enum's (declared above or below), `Result`, `Option`, `Tagged` or `cstring`; 0 = a struct, a type
+# parameter, a vector. (`Str` is lib/str.cyr's struct: 0.) Asked for every parameter of a type that is no scalar, so by
+# maps, never by a walk over the file's declarations as `_tn_resolve` does. CHANGELOG [6.8.4]
+fn _bx_wkind(S, tnoff): i64 {
+    if (FINDSTRUCT(S, tnoff) > 0) { return 0; }
+    if (_tpn_kw(S, tnoff) == 60) { return 5; }
+    var c = _crt_name(S, tnoff);   # -16 .. -19: Result, Option, Tagged, cstring
+    if (c <= 0 - 16) { if (c >= 0 - 19) { return 5; } }
+    return 0;
 }
 # ... the kind of the type name itself, for both passes.
 fn _bx_tkind(S, tnoff): i64 {
     if (_is_f32_name(S, tnoff) == 1) { return 3; }
     if (_is_f64_name(S, tnoff) == 1) { return 4; }
     var c = _tn_scalar(L64(S + 0xEC00000 + tnoff));
-    if (c == 0) { return 0; }
+    if (c == 0) { return _bx_wkind(S, tnoff); }
     if (FINDSTRUCT(S, tnoff) > 0) { return 0; }
     if (_tn_bool(c) == 1) { return 1; }
     if (_tn_iw(c) > 0) { return 2; }
-    return 0;
+    return 5;   # `Vec`
 }
 # A type parameter's argument kind `b` (`_bx_ptype` of the name `T`) under the binding `c`: f64 (-9) is 4 and f32
 # (-10) is 3, as `x: f64` / `x: f32` are; any other binding keeps `b`. CHANGELOG [6.7.21]

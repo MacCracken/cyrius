@@ -1111,5 +1111,19 @@ fn _PARSE_FACTOR_IMPL(S): i64 {
         return _pf_closure(S, typ);
     }
     ERR(S);
+    if (typ == 75 || typ == 57) { _pf_blk_past(S); }
+    return 0;
+}
+# 6.8.4 — A `match` OR A `switch` WRITTEN AS A VALUE is refused (*unexpected match*) and stepped whole: the resync stopped at the
+# keyword and read it as a statement, `var v = match (n) { 1 => { 2 } .. };` was *unexpected number 2* for each arm and
+# *unexpected ';'*. Not one that begins a line of its own: that is the next statement, and a value is missing before it.
+# CHANGELOG [6.8.4]
+fn _pf_blk_past(S): i64 {
+    var k = GTI(S);
+    if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 0; }
+    var h = _hdr_brace(S, k + 1);
+    if (h < 0) { return 0; }
+    h = _tok_skip_block(S, h, GTCNT(S));
+    if (h < GTCNT(S)) { STI(S, h + 1); }
     return 0;
 }

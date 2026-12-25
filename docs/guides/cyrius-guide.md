@@ -1169,7 +1169,8 @@ for x in v { ... }              # x = vec_get(v, 0), vec_get(v, 1), ...
 # Both must have something to leave IN THE SAME FUNCTION (v6.6.7): a `break` with no
 #   enclosing loop/switch/match, or a `continue` with no enclosing loop, is a compile
 #   error ("break outside a loop or switch" / "continue outside a loop") — including one
-#   inside a closure body whose only loop is the ENCLOSING fn's. Before v6.6.7 both
+#   inside a closure body whose only loop is the ENCLOSING fn's, or in a fn defined
+#   inside a top-level loop (6.8.4: that crashed the compiler). Before v6.6.7 both
 #   compiled clean: `break` became a wild jump and `continue` jumped to the loop top of
 #   whichever fn last had a loop.
 loop {
@@ -1224,12 +1225,14 @@ invented *expected '}', got end of file* followed — as it did after a header l
 `defer`, `@unsafe` or `asm` with no `{` (`defer y = 4;`, `asm ) ..`) is refused once the same way and its one
 statement is skipped (6.7.20; through 6.7.19 the rest of the fn was read as its body).
 A `match` arm is braced as well: `2 => q = 5;`, and an arm with no `=>`, is refused once and the next arm is read (6.8.4;
-through 6.8.3 the arms below were read as its statements, and the rest of the fn as arms). A head with no body at all,
-`{ if (c) }`, leaves the `}` to the block it closes (6.8.4).
+through 6.8.3 the arms below were read as its statements, and the rest of the fn as arms). An arm whose `=>` is written
+another way, `_ -> { .. }`, `2: { .. }` or `default: { .. }`, is refused there and its block is read. A head with no body at
+all, `{ if (c) }`, leaves the `}` to the block it closes (6.8.4). A `match` whose `}` is missing, or its last arm's, ends where
+a statement stands, *expected '}', got var*, and the statements after it are read (6.8.4; each was read as an arm).
 
 A statement refused inside itself ends at its own `;`: the statement after it is parsed and reports its own error (6.8.4;
 through 6.8.3 `var y = ;` hid the error of a `q = zz;` below it, and the `}` of a `{ .. }` block below it ended the fn: *return
-outside a fn body*).
+outside a fn body*). A refused const, array size or `#assert` is stepped whole, an `if` value's braces with it (6.8.4).
 
 ### `loop` and `do … while` (6.7.5)
 
@@ -1906,6 +1909,22 @@ is the one error `expected ')', got ';'` (6.7.15; 6.7.14 reported the initialize
 A literal whose name is nothing — no struct, variable or fn (`var x = Q { 1 };`, a missing include) — is the one
 error `undefined variable 'Q' (missing include or enum?)` at its name, the literal stepped and `x.a` adding none;
 through 6.7.15 the `{` added "expected ';', got '{'", and in a fn up to three more (6.7.16).
+
+The declaration's type is the literal's struct, or is left out. A type that is no struct is refused (6.8.4, the user's
+decision D5, 2026-12-25) — an integer, a float, an enum, `cstring`, `Vec`, `Result`, `Option`, `Tagged`, a pointer
+(`*Foo` too), a vector or a slice — in a fn, in the declaration section and after the first statement. `var x: i64 =
+Foo { 1, 2, 3 };` is
+
+```text
+error:<source>:2:28: a struct literal cannot initialize 'x' - its declared type is not a struct: declare it as 'Foo'
+```
+
+For a pointer, declare the struct and take its address: `var f = Foo { 1, 2, 3 }; var p: *Foo = &f;`. A `bool` has its
+own sentence, and another struct is *struct literal type does not match the declared type of this variable*. A literal
+that goes on, `Foo { .. }.b`, is *expected ';', got '.'*: a literal is the whole initializer. In a generic, `var x: T =
+Foo { .. }` is right where `T` is `Foo` and refused where it is another struct; at a `T` that is no struct it still
+compiles where the body reads no field of a `T` value (else the generic has no such instance), and x is a `Foo`. ⚠
+Through 6.8.3 the declared type was ignored: x was a `Foo`, and `x.b` was 2.
 
 A tuple (`(i64, f64)`, 6.7.7) is an anonymous struct of 8-byte slots named `0`, `1`, …: what this
 section says about a struct value holds for it. See [Tuples](#tuples).
@@ -2722,12 +2741,12 @@ through 6.7.24 each kept the field's first word, silently. `(h).w`, `(h).e.t`, a
 destination keep their meaning.
 So is a struct value or a struct CALL over 8 bytes in the word slots no other rule reads (6.7.17; D111,
 an agent default for the user's review, the struct twin of D24 / D101): an argument to a parameter declared an
-integer or a float (`take(q)`, `take(mkp())` — *a struct value cannot be passed to an integer parameter - 'q' is the
-struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct 'Q'*), a builtin's argument
-(`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
-as i64 - …*) — and a struct CALL, method or operator result returned from a fn declared a pointer (6.8.0: `return
-mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be returned as \*Q - 'mkp' returns the
-struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
+integer, a float or (6.8.4, below) another type of one word (`take(q)`, `take(mkp())` — *a struct value cannot be
+passed to an integer parameter - 'q' is the struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the
+struct 'Q'*), a builtin's argument (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar
+(*a struct value cannot be returned as i64 - …*) — and a struct CALL, method or operator result returned from a fn
+declared a pointer (6.8.0: `return mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be
+returned as \*Q - 'mkp' returns the struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
 pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s), a generic call's or generic method's result
 alike (6.8.0: `return idv(GQ);`, `return o.gv(GQ);`, and in every slot here and D106's the struct a field of one or a
 `*` of a `: *U` one gives, `y = gbox(GQ).v;`, `take(*o.gm(p))`; through 6.7.24 each used the first word, and `var l: Q =
@@ -2762,6 +2781,11 @@ the fn's definition as below it, through a `dyn` (`d.ar(q)`, *… of 'dyn Sh.ar'
 an operator whose fn takes an integer or a float on the right (`q + q` with `fn P3_add(a: P3, n: i64)`, refused as
 `P3_add(q, q)` is). Through 6.8.1 the first two passed the first word, silently, and the operator the operand's ADDRESS,
 another number on each run.
+A parameter declared an enum, `cstring`, `Vec`, `Result`, `Option` or `Tagged` is one word too, and refuses the struct in
+the same words (6.8.4; the user's decision D4, 2026-12-25): with `fn h(x: Color): i64`, `h(q)` is *a struct value cannot
+be passed to an integer parameter - 'q' is the struct 'Q', passed to parameter 'x' of 'h'*, as `var x: Color = q;` and
+`x = q;` are refused. Pass a field (`h(q.a)`), or declare the parameter `x: Q`, or `x: *Q` and pass `&q`. Through 6.8.3
+x was q's first word, silently. A struct of 8 bytes or less still passes its word, a pointer, a handle and a `Str` theirs.
 A global declaration is judged the same (6.7.14; the user's decision D28,
 2026-10-16): `var X: *P2 = mkp();` at top level — in the declaration zone or after the first statement,
 every path above — is refused with the same words, once and with no warning. Through 6.7.13 it compiled
@@ -10431,6 +10455,16 @@ expression** in braces — no statements, no `;` — and **`else` is required** 
 value). Only the taken branch runs. At the **start of a statement** `if` is still the if statement,
 and a closure's `{ block }` body is statements as before.
 
+A branch that holds anything but its one expression is refused in a generic too, where the generic is written, called or
+not (6.8.4, the user's D7 of 2026-12-25): a `;`, more after the expression, an assignment, a statement, or nothing.
+
+```
+fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; return v; }
+# error: an if expression branch holds one expression, without ';' - an if statement runs statements
+```
+
+Through 6.8.3 this compiled until something called `m` with a struct.
+
 **Every branch is the same kind** — an integer (pointers and bools included), an `f64`, an `f32`, or
 one struct type of 8 bytes or less, whose type the result keeps (so `var z: S = if ..`, struct
 arguments and operator overloads see it). Mixing kinds is refused by name (`if expression branches
@@ -10972,7 +11006,8 @@ impl overrides — is still read once for its syntax (6.7.17; every fn body is p
 it is refused at its token in a plain fn's words (`return 1 +;` is *unexpected ';'*), so is a statement its shape
 alone refuses — `(s).a = 1;`, `(n) = 7;`, `(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a
 defer body, a destructure with no call (`var a, b = 5;`), a typed or defaulted closure parameter (`|a: i64|`,
-`|a = 1|`), an if expression with no else, `a[i][j]`, `a[i].x`, `&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
+`|a = 1|`), an if expression with no else or with a branch that is not one expression (6.8.4), `a[i][j]`, `a[i].x`,
+`&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
 and a subscript of a local the body declares (or a closure's parameter) that is no typed array, `*T` or slice — each
 refused under `--syntax-only` too (6.8.0; through 6.7.24 they compiled there; a parameter's subscript is judged in each
 instance, its type being `T`'s) — and so is a name undefined in

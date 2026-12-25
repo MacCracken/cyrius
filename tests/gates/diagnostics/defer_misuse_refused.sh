@@ -16,6 +16,7 @@
 #   `continue` with no loop       jumped to the stale loop top of the LAST fn that had a loop
 #                                 (SIGSEGV)
 #   break/continue in a closure   targeted the ENCLOSING fn's loop from inside the closure
+#   ... in a fn inside a top-level loop (6.8.4): the compiler crashed, or the call jumped out of the fn
 # and a `defer` in a coroutine never ran at all: its flag was SET in the heap frame and TESTED
 # on the stack frame, because the coroutine mode was cleared before the epilogue.
 # 6.6.15: a `defer` or `secret var` in a `#naked` fn is refused too. A naked fn has no epilogue
@@ -36,6 +37,9 @@
 # mutant: naked_secret src/frontend/parse/stmt.cyr _stmt_secret_var "if (_cur_fn_naked == 1) {" => "if (_cur_fn_naked == 9) {" -> "secret var in a #naked fn COMPILED"
 # mutant: switch_keeps_target src/frontend/parse/switch.cyr _brk_chain_end "_brk_depth = _brk_depth - 1;" => "" -> "break after a completed switch, no loop COMPILED"
 # mutant: closure_sees_loop src/frontend/parse/state.cyr _fnst_save "    _loop_depth = 0;\n" => "" -> "continue inside a closure targeting the enclosing loop COMPILED"
+# mutant: fn_sees_loop src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _loop_depth = 0;\n" => "" -> "continue in a fn inside a top-level loop COMPILED"
+# mutant: fn_sees_target src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = 0;\n" => "" -> "break in a fn inside a top-level loop was refused without naming the reason"
+# mutant: fn_keeps_target src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = _bd_sv;\n" => "" -> "a fn inside a top-level loop with its own loop"
 # mutant: closure_is_coroutine src/frontend/parse/state.cyr _fnst_put_coro "_cur_fn_coro = 0;" => "" -> "a closure inside a coroutine body keeps the coroutine's locals"
 # mutant: coroutine_defer_lost src/frontend/parse/fn/def.cyr - "    _defer_emit_walk(S);\n" => "    var mu_c = _cur_fn_coro; _cur_fn_coro = 0; _defer_emit_walk(S); _cur_fn_coro = mu_c;\n" -> "coroutine defer registered after the first await runs once, at completion exited 0"
 # mutant: await_in_body src/frontend/parse/state.cyr _coro_suspend_jmp "if (_in_defer == 1) {" => "if (_in_defer == 9) {" -> "await (a suspend) inside a coroutine's defer body COMPILED"
@@ -161,6 +165,15 @@ var z = f();
 syscall(60, z);
 EOF
 refuse "break inside a closure targeting the enclosing loop" "break outside a loop or switch"
+# 6.8.4 (the lang review's first filing): a fn defined inside a top-level loop, `switch` arm or `match` arm.
+printf 'var q = 1;\nq = 2;\nwhile (q < 10) {\n    fn foo(a) {\n        break;\n    }\n    q = q + 1;\n    foo(1);\n}\nsyscall(60, q);\n' > "$T/r.cyr"
+refuse "break in a fn inside a top-level loop" "<source>:6:5: break outside a loop or switch"
+printf 'var q = 1;\nq = 2;\nwhile (q < 10) {\n    fn foo(a) {\n        continue;\n    }\n    q = q + 1;\n    foo(1);\n}\nsyscall(60, q);\n' > "$T/r.cyr"
+refuse "continue in a fn inside a top-level loop" "<source>:6:5: continue outside a loop"
+printf 'var q = 2;\nq = 2;\nfor i in 0..3 { match (q) { 2 => { fn foo(a) { if (a == 1) { break; } return 3; } q = foo(1); } _ => { q = 8; } } }\nsyscall(60, q);\n' > "$T/r.cyr"
+refuse "break in a fn inside a match arm in a loop" "break outside a loop or switch"
+printf 'var q = 1;\nq = 0;\nwhile (q < 99) {\n    fn foo(a) {\n        while (a < 9) { a = a + 1; if (a == 3) { continue; } if (a > 4) { break; } }\n        return a;\n    }\n    q = q + foo(1);\n    if (q < 12) { continue; }\n    break;\n}\nsyscall(60, q);\n' > "$T/r.cyr"
+runs "a fn inside a top-level loop with its own loop, then the outer loop's break and continue" 15
 printf 'fn f(x): i64 { var r = 0; switch (x) { case 1: r = 7; break; default: r = 9; } return r; }\nvar z = f(1);\nsyscall(60, z);\n' > "$T/r.cyr"
 runs "control: break leaves a switch with no loop around it" 7
 printf 'fn f(): i64 { var s = 0; for (var i = 0; i < 5; i = i + 1) { if (i == 2) { continue; } if (i == 4) { break; } s = s + i; } return s; }\nvar z = f();\nsyscall(60, z);\n' > "$T/r.cyr"

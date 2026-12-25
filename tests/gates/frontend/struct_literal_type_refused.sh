@@ -29,6 +29,14 @@
 #       tests/tcyr/crossos/struct_literal_wrapped_initializer.tcyr on every target).
 #       (issues/archived/2026-10-11-struct-literal-outside-var-initializer-misdiagnosed.md)
 #
+#   DT  (6.8.4, the user's D5, 2026-12-25) A declared type that is no struct agrees with no struct literal: `var x: i64 =
+#       Foo { 1, 2, 3 };` compiled, and x was a Foo (`x.b` read 2), whatever the type and wherever the declaration stood.
+#       ONE error at the literal: "a struct literal cannot initialize 'x' - its declared type is not a struct: declare it
+#       as 'Foo'". Every type in a fn, in the declaration zone and after the first statement (DT), every place a
+#       declaration can stand and every form of the literal (DP), what follows the refusal (DU), and what stays: no type, the
+#       struct's own, a type parameter's, a type refused already or unknown to --syntax-only (DK).
+#       (issues/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 3)
+#
 # Refusal rows are checked on the MESSAGE (and that no binary was written), so a row cannot pass
 # on an unrelated syntax error. Acceptance rows are checked against the exit code AND a CONTROL
 # that builds the same value field by field.
@@ -88,6 +96,23 @@
 # (6.7.16, the tuple wording; measured)
 #   `_tup_elems` without its `_slit_tup` (the 6.7.15 -> RED TU1-TU5 TU8 (the struct literal's wording); TU6 TU7 green
 #     wording)
+#
+# mutant: word_unasked src/frontend/parse/decl/gvar.cyr _lit_ann_check "{ return _lit_ann_word(S); }" => "{ return 0; }" -> "DT i64 fn"
+# mutant: vector_let_through src/frontend/parse/decl/gvar.cyr _lit_ann_check "if (pscale >= 0 || pscale <= 0 - 2048) {" => "if (pscale <= 0 - 2048) { return 0; } if (pscale >= 0) {" -> "DT f64v2 fn"
+# mutant: untyped_refused src/frontend/parse/decl/gvar.cyr _lit_ann_word "if (eq == 0 || TOKTYP(S, a + 2) != 49) { return 0; }" => "if (TOKTYP(S, a + 2) != 49) { ERR(S); return 0; }" -> "DK1 "
+# mutant: said_after_the_type src/frontend/parse/decl/gvar.cyr _lit_ann_word "if (_ann_said(S, a, eq + 1) == 1) { return 0; }" => "" -> "DK9 "
+# mutant: uses_reported src/frontend/parse/decl/gvar.cyr _lit_ann_word "return _ann_refd_mark(S, TOKVAL(S, a - 2));" => "return 0;" -> "DU1 "
+# mutant: slice_word_unknown src/frontend/parse/decl/gvar.cyr _lit_ann_open "if (sl == 1) { return 0; }" => "" -> "DT slice<u8> fn"
+# mutant: parameter_judged src/frontend/parse/decl/gvar.cyr _lit_ann_open "if (_tn_resolve(S, nm) == 0) { return 1; }" => "if (_tn_resolve(S, nm) == 0) { return _syntax_only; }" -> "DK6 "
+# mutant: unknown_judged src/frontend/parse/decl/gvar.cyr _lit_ann_open "if (_tn_resolve(S, nm) == 0) { return 1; }" => "if (_tn_resolve(S, nm) == 0) { return 1 - _syntax_only; }" -> "DK8 "
+# mutant: own_name_unread src/frontend/parse/decl/gvar.cyr _lit_ann_open "return STREQ(S, nm, lit);" => "return 0;" -> "DK3 "
+# mutant: own_name_wrapped src/frontend/parse/decl/gvar.cyr _lit_ann_word "while (TOKTYP(S, l) == 10) { l = l + 1; }" => "" -> "DK3b "
+# mutant: said_at_the_cursor src/frontend/parse/decl/gvar.cyr _lit_ann_word "    STI(S, l);" => "" -> "DT *F8 fn"
+# mutant: said_per_instance src/frontend/parse/decl/gvar.cyr _lit_ann_err "_err_once(S, noff * 8 + 7)" => "_err_once(S, _err_n * 8 + 7)" -> "DP7 "
+# mutant: local_unbound src/frontend/parse/decl/struct_lit.cyr _STRUCT_LIT_LOCAL "    _ann_refd_bind_l(S, named);" => "" -> "DU4 "
+# mutant: global_unbound src/frontend/parse/decl/struct_lit.cyr PARSE_STRUCT_INIT "    _ann_refd_bind_g(S, vcnt);" => "" -> "DU5 "
+# mutant: field_of_it_unread src/frontend/parse/decl/gvar.cyr _lit_ann_word "if (e == 41 || e == 28 || _cex_binop(e) == 1) { return 0; }" => "" -> "DU8 "
+# mutant: read_keeps_silent src/frontend/parse/decl/gvar.cyr _lit_ann_word "    _unp_syn = 1;" => "" -> "DP6b "
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -837,6 +862,220 @@ else
     printf '  FAIL: %-40s %s\n' "SH9 in sync: the next statement reports" "$(grep '^error' "$D/r.err" | tr '\n' '|')"; fail=$((fail+1))
 fi
 
+# DT (6.8.4, the user's D5) — a declared type that is no struct takes no struct literal.
+DD='struct Foo { a: i64; b: i64; c: i64; }
+struct F8 { a: i64; }
+struct Box<T> { v: T; n: i64; }
+enum C { A; B; }
+enum OS: stack { P(i64); N(i64); }
+'
+dmsg() { echo "a struct literal cannot initialize '$1' - its declared type is not a struct: declare it as '$2'"; }
+# dt TYPE LITERAL NAME [nozone]: x declared TYPE with LITERAL, a struct spelled NAME, in a fn, in the zone and after the
+# first statement: the one error, at the literal.
+dt() {
+    n=$(printf '%s' "$1" | wc -m)
+    exact1 "DT $1 fn" "$DD"'fn m(): i64 { var x: '"$1 = $2"'; return 2; }
+enum LE { Z; }
+syscall(60, m());
+' "error:<source>:6:$((25 + n)): $(dmsg x "$3")"
+    if [ "${4:-}" != nozone ]; then
+        exact1 "DT $1 zone" "$DD"'var x: '"$1 = $2"';
+enum LE { Z; }
+syscall(60, 2);
+' "error:<source>:6:$((11 + n)): $(dmsg x "$3")"
+    fi
+    exact1 "DT $1 late" "$DD"'enum LE { Z; }
+var q = 0; q = 1; var x: '"$1 = $2"';
+syscall(60, q);
+' "error:<source>:7:$((29 + n)): $(dmsg x "$3")"
+}
+FL='Foo { 1, 2, 3 }'
+for t in i8 i16 i32 i64 u8 u16 u32 u64 u128 f64 f32 C LE OS cstring Vec 'Vec<Foo>' Result 'Result<i64>' Option Tagged \
+    '*Foo' '**Foo' '*i64' '*fn(i64): i64' f64v2 f64v4 f32v4 f32v8 i64v2 i32v4 i16v8 u8v16; do
+    dt "$t" "$FL" Foo
+done
+for t in '[u8]' '[Foo]' 'slice<u8>' slice; do dt "$t" "$FL" Foo nozone; done   # no slice is declared in the zone
+dt i64 'F8 { 7 }' F8                     # one word: still a struct
+dt i64 'Foo { a: 1, b: 2, c: 3 }' Foo    # the named form
+dt '*F8' 'Box<F8> { 1, 2 }' 'Box<F8>'    # a generic's instance, as it is written
+dt f64 'Box<i64> { 1, 2 }' 'Box<i64>'
+
+exact1 "DP1 the filed program" 'struct Foo { a: i64; b: i64; c: i64; }
+fn m(): i64 { var x: i64 = Foo { 1, 2, 3 }; return x.b; }
+syscall(60, m());
+' "error:<source>:2:28: $(dmsg x Foo)"
+exact1 "DP2 a wrap" "$DD"'fn m(): i64 { var x: i64 = ((Foo { 1, 2, 3 })); return x.b; }
+var y: i64 = (F8 { 7 });
+syscall(60, m());
+' "error:<source>:6:30: $(dmsg x Foo)
+error:<source>:7:15: $(dmsg y F8)"
+exact1 "DP3 secret var, a for header" "$DD"'fn m(): i64 { secret var x: i64 = Foo { 1, 2, 3 }; for (var y: u8 = Foo { 1, 2, 3 }; y.b < 3; y.b += 1) { } return 2; }
+syscall(60, m());
+' "error:<source>:6:35: $(dmsg x Foo)
+error:<source>:6:69: $(dmsg y Foo)"
+exact1 "DP4 a top-level block, a public global" "$DD"'public var x: i64 = Foo { 1, 2, 3 };
+var q = 1; q = 2;
+if (q == 2) { var y: C = Foo { 1, 2, 3 }; q = y.b; }
+syscall(60, q);
+' "error:<source>:6:21: $(dmsg x Foo)
+error:<source>:8:26: $(dmsg y Foo)"
+exact1 "DP5 a closure, a method" "$DD"'impl F8 { fn k(self): i64 { var x: i64 = Foo { 1, 2, 3 }; return x.b; } }
+fn m(): i64 { var c = |z| { var y: i64 = Foo { 1, 2, 3 }; return y.b; }; return callptr(c, 1); }
+syscall(60, m());
+' "error:<source>:6:42: $(dmsg x Foo)
+error:<source>:7:42: $(dmsg y Foo)"
+exact1 "DP6 a generic nothing calls, a trait default" "$DD"'fn g<T>(t: T): i64 { var x: i64 = Foo { 1, 2, 3 }; return x.b; }
+trait Tr { fn d(self): i64 { var y: *Foo = Foo { 1, 2, 3 }; return y.b; } }
+syscall(60, 2);
+' "error:<source>:6:35: $(dmsg x Foo)
+error:<source>:7:44: $(dmsg y Foo)"
+exact1 "DP6b ... that reads a field of a T: a type that is no struct whatever T is" "$DD"'fn g<T>(k: T): i64 { var x: *T = Foo { 1, 2, 3 }; return k.a; }
+fn h<T>(k: T): i64 { var x: Vec<T> = Foo { 1, 2, 3 }; return k.a; }
+fn i<T>(k: T): i64 { var x: slice<T> = Foo { 1, 2, 3 }; return k.a; }
+fn j<T>(k: T): i64 { var x: [T] = (Foo { 1, 2, 3 }); return k.a; }
+fn l<T>(k: T): i64 { var x: *fn(T): i64 = Foo { k.a, 2, 3 }; return k.a; }
+syscall(60, 2);
+' "error:<source>:6:34: $(dmsg x Foo)
+error:<source>:7:38: $(dmsg x Foo)
+error:<source>:8:40: $(dmsg x Foo)
+error:<source>:9:36: $(dmsg x Foo)
+error:<source>:10:43: $(dmsg x Foo)"
+exact1 "DP7 a generic at two types, an #inline fn at two calls: once" "$DD"'fn g<T>(t: T): i64 { var x: *T = Foo { 1, 2, 3 }; return x.b; }
+#inline
+fn h(z: i64): i64 { var y: i64 = Foo { 1, 2, 3 }; return y.b + z; }
+fn m(): i64 { var f = Foo { 4, 5, 6 }; var k = F8 { 4 }; return g(f) + g(k) + h(1) + h(2); }
+syscall(60, m());
+' "error:<source>:6:34: $(dmsg x Foo)
+error:<source>:8:34: $(dmsg y Foo)"
+exact1 "DP7b a literal of the generic's own type: once, as it is written" "$DD"'fn g<T>(t: T): i64 { var x: i64 = Box<T> { t, 9 }; return x.n; }
+fn m(): i64 { var f = Foo { 4, 5, 6 }; return g(f) + g(3); }
+syscall(60, m());
+' "error:<source>:6:35: $(dmsg x 'Box<T>')"
+exact1 "DP8 the literal above its struct" 'var x: i64 = Late { 1, 2, 3 };
+var y: f64v2 = (Late { 1, 2, 3 });
+var z: C = Late { 1, 2, 3 };
+struct Late { a: i64; b: i64; c: i64; }
+enum C { A; B; }
+syscall(60, x.b);
+' "error:<source>:1:14: $(dmsg x Late)
+error:<source>:2:17: $(dmsg y Late)
+error:<source>:3:12: $(dmsg z Late)"
+exact1 "DP9 --syntax-only" "$DD"'fn m(): i64 { var x: i64 = Foo { 1, 2, 3 }; var y: *Other = Foo { 1, 2, 3 }; return 2; }
+' "error:<source>:6:28: $(dmsg x Foo)
+error:<source>:6:61: $(dmsg y Foo)" --syntax-only
+
+exact1 "DU1 a global's uses add nothing" "$DD"'var x: i64 = Foo { 1, 2, 3 };
+fn m(): i64 { x.b = 3; var y = x; y.b = 4; return x.b + x[0]; }
+fn k(): i64 { return x.zz(); }
+syscall(60, m() + k());
+' "error:<source>:6:14: $(dmsg x Foo)"
+exact1 "DU2 nor do a local's" "$DD"'fn m(): i64 { var x: *i64 = Foo { 1, 2, 3 }; x.b = 3; var y = x; x[1] = 4; return y.b + x[0]; }
+syscall(60, m());
+' "error:<source>:6:29: $(dmsg x Foo)"
+exact1 "DU3 nor do those below the first statement" "$DD"'var q = 0; q = 1; var x: *i64 = Foo { 1, 2, 3 };
+x.b = 3; x[1] = 4;
+syscall(60, x[0]);
+' "error:<source>:6:33: $(dmsg x Foo)"
+MNS="no struct type in scope for 'x'; a '.field' access needs its struct declaration (missing include?)"
+exact1 "DU4 another variable of that name says its own (fn)" "$DD"'fn m(): i64 { var x: i64 = Foo { 1, 2, 3 }; if (x.a == 1) { var x = 7; return x.a; } return 2; }
+syscall(60, m());
+' "error:<source>:6:28: $(dmsg x Foo)
+error:<source>:6:82: $MNS"
+exact1 "DU5 ... and below the first statement" "$DD"'var q = 0; q = 1; var x: i64 = Foo { 1, 2, 3 };
+q = x.b;
+var x = 7;
+q = x.a;
+syscall(60, q);
+' "error:<source>:6:32: $(dmsg x Foo)
+error:<source>:9:8: $MNS"
+exact1 "DU6 an error in the literal is said too" "$DD"'fn m(): i64 { var x: i64 = Foo { nosuch, 2, 3 }; return x.b; }
+syscall(60, m());
+' "error:<source>:6:28: $(dmsg x Foo)
+error:<source>:6:34: undefined variable 'nosuch' (missing include or enum?)"
+exact1 "DU7 no '=': that is the one error" "$DD"'fn m(): i64 { var y: i64 = 3; var x: i64 Foo { 1, 2, 3 }; return y; }
+syscall(60, m());
+' "error:<source>:6:42: expected '=', got identifier 'Foo'"
+
+exact1 "DU8 a field taken from it, an element, a sum: what goes on is the error" "$DD"'fn m(): i64 { var x: i64 = Foo { 1, 2, 3 }.b; var y: f64 = Box<i64> { 1, 2 }[0]; var z: i64 = Foo { 1, 2, 3 } + 1; return x; }
+syscall(60, m());
+' "error:<source>:6:43: expected ';', got '.'
+error:<source>:6:77: expected ';', got '['
+error:<source>:6:111: expected ';', got '+'"
+exact1 "DU9 ... in the zone, and below the first statement" "$DD"'var x: i64 = Foo { 1, 2, 3 }.b;
+var q = 0; q = 1; var y: i64 = Foo { 1, 2, 3 }.b;
+syscall(60, q);
+' "error:<source>:6:29: expected ';', got '.'
+error:<source>:7:47: expected ';', got '.'"
+
+accept "DK1 no type" "$DD"'var x = Foo { 1, 2, 3 };
+fn m(): i64 { var y = (Foo { 4, 5, 6 }); return y.b; }
+var q = 0; q = 1; var z = F8 { 7 };
+syscall(60, x.b * 10 + m() + z.a);
+' 32 'syscall(60, 32);
+'
+accept "DK2 the struct itself, a generic's own word" "$DD"'var x: Foo = Foo { 1, 2, 3 };
+fn m(): i64 { var y: Box = Box<i64> { 4, 5 }; var z: Box<F8> = Box<F8> { 6, 7 }; return y.n + z.n; }
+syscall(60, x.b * 10 + m());
+' 32 'syscall(60, 32);
+'
+accept "DK3 a struct Result, Vec, f32v4 of the program's own, above it" 'var x: Result = Result { 1, 2, 3 };
+var y: Vec = Vec { 1, 4, 3 };
+var z: f32v4 = f32v4 { 1, 8, 3 };
+struct Result { a: i64; b: i64; c: i64; }
+struct Vec { a: i64; b: i64; c: i64; }
+struct f32v4 { a: i64; b: i64; c: i64; }
+syscall(60, x.b + y.b + z.b);
+' 14 'syscall(60, 14);
+'
+accept "DK3b ... in a wrap" 'var x: Option = ((Option { 1, 2, 3 }));
+struct Option { a: i64; b: i64; c: i64; }
+syscall(60, x.b);
+' 2 'syscall(60, 2);
+'
+accept "DK4 ... and below it: Result, cstring, slice, bool" 'struct Result { a: i64; b: i64; c: i64; }
+struct cstring { a: i64; b: i64; }
+struct slice { a: i64; b: i64; }
+struct bool { a: i64; }
+var x: Result = Result { 1, 2, 3 };
+fn m(): i64 { var y: cstring = cstring { 1, 4 }; var z: slice = slice { 1, 8 }; var w: bool = bool { 16 }; return y.b + z.b + w.a; }
+syscall(60, x.b + m());
+' 30 'syscall(60, 30);
+'
+accept "DK5 a type parameter at the struct, over an enum of its name" "$DD"'enum T { TA; TB; }
+fn g<T>(t: T): i64 { var x: T = Foo { 1, 2, 3 }; return x.b + t.b; }
+fn m(): i64 { var f = Foo { 4, 5, 6 }; return g(f); }
+syscall(60, m());
+' 7 'syscall(60, 7);
+'
+accept "DK6 ... at a word, and in a generic nothing calls" "$DD"'enum T { TA; TB; }
+fn g<T>(t: T): i64 { var x: T = Foo { 1, 2, 3 }; return x.b; }
+fn k<T>(t: T): i64 { var x: T = Foo { 1, 2, 3 }; return 4; }
+syscall(60, k(5));
+' 4 'syscall(60, 4);
+'
+exact1 "DK7 a type parameter at another struct: as before" "$DD"'fn g<T>(t: T): i64 { var x: T = Foo { 1, 2, 3 }; return x.b; }
+fn m(): i64 { var f = F8 { 4 }; return g(f); }
+syscall(60, m());
+' "error:<source>:6:33: $ML"
+printf '%s' "$DD"'var g: Other = Foo { 1, 2, 3 };
+fn m(): i64 { var x: Other = Foo { 1, 2, 3 }; return x.b; }
+' > "$D/k.cyr"
+naccept=$((naccept+1))
+if "$CC" --syntax-only < "$D/k.cyr" > /dev/null 2>"$D/k.err" && ! grep -q '^error' "$D/k.err"; then
+    printf '  ok(accepted): %s\n' "DK8 --syntax-only: a type of another file"; pass=$((pass+1))
+else
+    printf '  FAIL: %-40s %s\n' "DK8 --syntax-only: a type of another file" "$(grep -m1 '^error' "$D/k.err")"; fail=$((fail+1))
+fi
+exact1 "DK9 a refused type is the one error" "$DD"'fn m(): i64 { var x: Nope = Foo { 1, 2, 3 }; var y: *Nope = Foo { 1, 2, 3 }; var z: i64<u8> = Foo { 1, 2, 3 }; return x.b; }
+syscall(60, m());
+' "error:<source>:6:22: unknown type 'Nope' for variable 'x'
+error:<source>:6:54: unknown type 'Nope' as the target of pointer 'y'
+error:<source>:6:85: 'i64' takes no type arguments"
+exact1 "DK10 bool and another struct keep their words" "$DD"'fn m(): i64 { var x: bool = Foo { 1, 2, 3 }; var y: F8 = Foo { 1, 2, 3 }; return 2; }
+syscall(60, m());
+' "error:<source>:6:29: a struct literal cannot initialize a bool (a bool takes true / false, a comparison, !x, && / || or another bool)
+error:<source>:6:58: $ML"
+
 # X — the tree's aarch64 and cx compilers (frontend shared): the filed repro is the one error there too.
 X1SRC='struct P { a; }
 var G: P = P { 1 };
@@ -854,11 +1093,23 @@ for d in $(drivers sample=yes); do
         else
             printf '  FAIL: X %-38s rc %s: %s\n' "$xl" "$xr" "$(grep -E '^(error|warning)' "$D/x.err" | tr '\n' '|')"; fail=$((fail+1))
         fi
+        printf '%s' "$DD"'var y: f64v2 = Foo { 1, 2, 3 };
+fn m(): i64 { var x: i64 = Foo { 1, 2, 3 }; return x.b; }
+syscall(60, m());
+' > "$D/x.cyr"   # 6.8.4, DT
+        xr=0; cat "$D/x.cyr" | "$D/$d" > "$D/x.bin" 2>"$D/x.err" || xr=$?
+        if [ "$xr" != 0 ] && [ "$(grep -E '^(error|warning)' "$D/x.err")" = "error:<source>:6:16: $(dmsg y Foo)
+error:<source>:7:28: $(dmsg x Foo)" ]; then
+            printf '  ok(one error each): XD %-24s\n' "$xl"; pass=$((pass+1))
+        else
+            printf '  FAIL: XD %-37s rc %s: %s\n' "$xl" "$xr" "$(grep -E '^(error|warning)' "$D/x.err" | tr '\n' '|')"; fail=$((fail+1))
+        fi
     else
         printf '  FAIL: X %-38s %s\n' "$xl" "$DRV_WHY"; fail=$((fail+1))
     fi
 done
 
 echo "struct_literal_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
+[ $((pass + fail)) -ge 278 ] || { echo "FAIL: only $((pass + fail)) rows ran, the floor is 278"; exit 1; }
 [ "$fail" -eq 0 ] || exit 1
 exit 0

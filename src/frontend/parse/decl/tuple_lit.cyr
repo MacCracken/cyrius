@@ -317,9 +317,11 @@ fn _tup_r9(S, lp, noff, ann): i64 {
         _had_error = 1;
         return 0;
     }
+    if (_lit_ann_open(S, ann, 0 - 1) == 0) { _unp_syn = 1; }   # 6.8.4: whatever T is, as a struct literal's (`_lit_ann_word`)
     _tup_err(S, lp, "a tuple literal cannot initialize ", noff, " - its declared type is not a tuple");
+    _unp_syn_off();
     _tp_refd_at = lp;   # 6.7.16: and a `*T` declaration's "assigning non-pointer to typed pointer" is not said about it
-    return 0;
+    return _ann_refd_mark(S, noff);   # 6.8.4: nor "no struct type in scope" at an `x.1`, as after a struct literal's
 }
 # 1 = the annotation whose first token is `ann` was refused and names no type: a name no type answers that was
 # reported (`_tn_seen_at`) or that a refused declaration declared (`_dl_refd_at`), or a token that is no type at all
@@ -683,8 +685,7 @@ fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
     _ce_ctx_close(S, gs_ti, gs_pw, 29, 29, 29);
     var sz = sz_raw * ar_ew;
     if (sz < 8) { sz = 8; }
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-    STI(S, GTI(S) + 1);
+    _expect_step(S, 29);
     var vc0 = GVCNT(S);
     var rn = _mod_dname_at(S, noff, sti);   # 6.7.23 (D10)
     S64(_varn_base + vc0 * 8, rn);
