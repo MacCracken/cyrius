@@ -11126,6 +11126,9 @@ async_spawn_future(rt, fetch(url));   # schedule a Future as a task
 async_run(rt);                        # drives spawned Futures to completion
 ```
 
+`async_new()` is 0 when no runtime can be made: no memory, or no fd left for its
+epoll set (6.8.3). Test it before you schedule anything on it.
+
 **Lowering.** An `async fn f(args)` compiles to a constructor that allocates a
 heap Future and returns its pointer; the body is emitted as a hidden `f$impl`.
 The Future reuses the same heap construction as a closure env. Requires
@@ -12436,7 +12439,8 @@ its words as elements none of which holds a `"`.
 
 **Threading & Synchronization**
 - `thread_create(fp, arg)` → thread handle (CreateThread)
-- `thread_join(handle)` → exit code
+- `thread_join(handle)` → 0 once the thread has ended; -1 for a null handle, and for one that cannot be
+  waited on (closed already): the thread may still run, and the handle is left open (6.8.3)
 - `thread_create_detached(fp, arg)` → fire-and-forget; no handle to join or leak (v6.5.8)
 - `thread_is_done(handle)` → 1 once the worker has exited. ⚠ Valid only **before**
   `thread_join` — join consumes the handle, and on Windows `CloseHandle()`s it

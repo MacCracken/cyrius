@@ -146,12 +146,15 @@ fn _async_win_retire(rt, t): i64 {
     return 0;
 }
 
-# Create a new async runtime backed by allocator `a`. rt+0 holds a fresh IOCP handle.
+# Create a new async runtime backed by allocator `a`. rt+0 holds a fresh IOCP handle. Returns 0 if the
+# allocation is refused, or no port can be made (until 6.8.3 the runtime then had none). CHANGELOG [6.8.3]
 fn async_new_in(a): i64 {
     _async_win_startup();
     var rt = alloc_via(a, RT_SIZE);
     if (rt == 0) { return 0; }
-    store64(rt, syscall(0xF01F, 0 - 1, 0, 0, 0));   # CreateIoCompletionPort(INVALID, NULL, 0, 0)
+    var port = syscall(0xF01F, 0 - 1, 0, 0, 0);     # CreateIoCompletionPort(INVALID, NULL, 0, 0)
+    if (port == 0) { free_via(a, rt); return 0; }
+    store64(rt, port);
     store64(rt + 8, 0);
     store64(rt + 16, 0);
     store64(rt + 24, 0);
@@ -655,7 +658,8 @@ fn async_join_all(rt, handles, n, results): i64 {
     return n;
 }
 
-# Await the first handle to complete; returns its index, or -1 if idle with none done.
+# Run the loop until one of the handles is done; returns the index of the first in the array that is, or -1
+# if idle with none done. Others may be done too; none is cancelled (lib/async.cyr).
 # Mirror of async.cyr async_select (null-guard + post-idle re-scan). v6.4.37/.42.
 fn async_select(rt, handles, n): i64 {
     while (1 == 1) {
@@ -832,7 +836,9 @@ fn _async_connect_task(ctx): i64 {
         var s = syscall(0xF022, 2, 1, 0, 0, 0, 1);           # WSASocketW (overlapped)
         if (s == 0 - 1) { return 0 - 1; }
         store64(ctx + 48, s);
-        syscall(0xF01F, s, load64(rt), 0, 0);                # associate socket with the IOCP
+        # Associate the socket with the IOCP. One that did not join it posts no completion there, so the task
+        # would wait for ever: the connect fails instead. CHANGELOG [6.8.3]
+        if (syscall(0xF01F, s, load64(rt), 0, 0) == 0) { syscall(0xF023, s); return 0 - 1; }
         var la[16]; store16(&la, 2); store16(&la + 2, 0); store32(&la + 4, 0); store64(&la + 8, 0);
         # bind 0.0.0.0:0 — ConnectEx requires a bound socket, so a failed bind is a failed connect
         # (it was discarded, and the ConnectEx below then failed WSAEINVAL instead). CHANGELOG [6.6.17]
@@ -893,7 +899,8 @@ fn _async_accept_task(ctx): i64 {
         var acc = syscall(0xF022, 2, 1, 0, 0, 0, 1);         # WSASocketW (overlapped accept socket)
         if (acc == 0 - 1) { return 0 - 1; }
         store64(ctx + 48, acc);
-        syscall(0xF01F, acc, load64(rt), 0, 0);              # associate the accept socket with the IOCP
+        # associate the accept socket with the IOCP; refused, the accept fails (as the connect task). [6.8.3]
+        if (syscall(0xF01F, acc, load64(rt), 0, 0) == 0) { syscall(0xF023, acc); return 0 - 1; }
         # fetch AcceptEx — WSAID_ACCEPTEX {b5367df1-cbac-11cf-95ca-00805f48a192} via WSAIoctl.
         var guid[16]; store64(&guid, 0x11CFCBACB5367DF1); store64(&guid + 8, 0x92A1485F8000CA95);
         var axp[8]; store64(&axp, 0);
@@ -1414,13 +1421,17 @@ fn async_spawn_process(rt, path, argv, envp): i64 {
 # Spawn `path` and wait, with an optional deadline (ms <= 0 = no deadline). Returns the child
 # exit code, or -2 if the deadline fired first — in which case async_with_timeout's retire has
 # already ended the child's job (its whole tree, 6.6.10) + reaped + closed it (no orphan, no
-# handle leak). Does NOT
-# close the runtime. Mirror of async.cyr async_run_process. v6.4.44 (R2).
+# handle leak). -1 when there is no memory for the program's task or for its deadline: it was not
+# started. ⛔ With none for the deadline it was -2, and the task stayed: a later step started the
+# program. CHANGELOG [6.8.3]
+# Does NOT close the runtime. Mirror of async.cyr async_run_process. v6.4.44 (R2).
 fn async_run_process(rt, path, argv, envp, ms): i64 {
     var h = async_spawn_process(rt, path, argv, envp);
     if (h == 0) { return 0 - 1; }
     if (ms <= 0) { return task_join(rt, h); }
-    if (async_with_timeout(rt, h, ms) == 1) { return load64(h + 40); }
+    var w = async_with_timeout(rt, h, ms);
+    if (w == 1) { return load64(h + 40); }
+    if (w < 0) { store64(h + 16, TASK_DONE); return 0 - 1; }   # it has not run: it owns nothing
     return 0 - 2;
 }
 

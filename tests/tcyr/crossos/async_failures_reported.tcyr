@@ -1,0 +1,655 @@
+# async_failures_reported.tcyr: what the async runtime could not do is said, not answered 0 (6.8.3).
+#
+# WHY. The runtime's own calls to the kernel failed and nobody looked at the answer:
+#   async_new       with no fd left the runtime held the error where its epoll set (kqueue) belongs, and ran on
+#   async_connect   (Linux) an address the kernel refuses at once gave a socket, "connected"
+#   a refused wait  (Linux) when epoll would not watch an fd, the task that asked was done, with the result 0: "end of
+#                   file" for a file's recv, stdin for an accept, exit 0 for a failed program, "too late" for a deadline
+#   async_timeout   (Linux, macOS) a signal during the wait read as "timed out", and the body was killed. On Linux so
+#                   did a stop and continue, and the limit was cut to 32 bits: 2^32 + 5 ms was 5 ms
+#   one event       (Linux) wakes every task that waits on the fd, and the second one's accept or read held the thread
+#   no pidfd        (Linux) with none to watch, a program held the thread, also past the caller's limit
+#   the port        (Windows) a socket that could not join the runtime's port posts nothing there: its task never ended
+#
+# HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
+# answer: such a defect is a failed row, not a test that hangs.
+# A woken task looks before it calls, and a look that fails is not "nothing there": poll(2) is refused under a limit of
+# 0 fds and in a sandbox without it, and the task that waited again was woken again at once, for ever.
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/io.cyr"
+include "lib/tagged.cyr"
+include "lib/net.cyr"
+include "lib/fnptr.cyr"
+include "lib/chrono.cyr"
+include "lib/async.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
+
+#ifdef CYRIUS_TARGET_LINUX
+#define FR_POSIX
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+#define FR_POSIX
+#endif
+
+#ifdef FR_POSIX
+# What `fp` answers (0 .. 255) in a child of its own; -1 when it is still running after 20 s, -2 when it did not end
+# by itself.
+fn _fr_child(fp): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit_group(fncall0(fp)); }
+    if (pid < 0) { return 0 - 3; }
+    var st: i64[1];
+    st[0] = 0;
+    var tries = 0;
+    var w = sys_waitpid(pid, &st, 1);                       # WNOHANG
+    while (w != pid && tries < 2000) {
+        sleep_ms(10);
+        tries += 1;
+        w = sys_waitpid(pid, &st, 1);
+    }
+    if (w != pid) {
+        sys_kill(pid, 9);
+        sys_waitpid(pid, &st, 0);
+        return 0 - 1;
+    }
+    if (WIFEXITED(st[0]) != 1) { return 0 - 2; }
+    return WEXITSTATUS(st[0]);
+}
+
+# The lowest free fd: one that was left open moves it up.
+fn _fr_low_fd(): i64 {
+    var fd = sys_dup(1);
+    if (fd >= 0) { sys_close(fd); }
+    return fd;
+}
+
+#ifdef CYRIUS_TARGET_LINUX
+# RLIMIT_NOFILE of this process: `n`.
+fn _fr_fd_limit(n): i64 {
+    var lim: i64[2];
+    lim[0] = n;
+    lim[1] = n;
+    #ifdef CYRIUS_ARCH_X86
+    syscall(302, 0, 7, &lim, 0);                            # prlimit64(this process, RLIMIT_NOFILE, ..)
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    syscall(261, 0, 7, &lim, 0);
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    syscall(1261, 0, 7, &lim, 0);
+    #endif
+    return 0;
+}
+#endif
+
+# Leave this process no fd to open. 1 when that is so.
+fn _fr_no_fd_left(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    # Room for a program this process starts: what fills it here is closed at its exec.
+    _fr_fd_limit(_fr_low_fd() + 16);
+    while (sys_fcntl(1, 1030, 0) >= 0) { continue; }        # F_DUPFD_CLOEXEC
+    #else
+    for (var i = 0; i < 100000; i += 1) {                   # macOS: 256 is the usual limit
+        if (sys_dup(1) < 0) { break; }
+    }
+    #endif
+    if (sys_dup(1) < 0) { return 1; }
+    return 0;
+}
+
+# An allocator that remembers its last block and what was given back.
+var _fr_got = 0;
+var _fr_back = 0;
+fn _fr_al_alloc(state, size): i64 { _fr_got = alloc(size); return _fr_got; }
+fn _fr_al_realloc(state, p, old, sz): i64 { return 0; }
+fn _fr_al_free(state, p): i64 { _fr_back = p; return 0; }
+fn _fr_al_reset(state): i64 { return 0; }
+
+# 1: refused, the block given back, and a runtime again once an fd is free. 2: a runtime with no reactor.
+# 3: the block was kept. 4: nothing afterwards. 9: an fd could still be opened.
+fn _fr_new_no_fd(): i64 {
+    var al = allocator_new(&_fr_al_alloc, &_fr_al_realloc, &_fr_al_free, &_fr_al_reset, 0);
+    var spare = sys_dup(1);
+    if (_fr_no_fd_left() != 1) { return 9; }
+    if (async_new() != 0) { return 2; }
+    if (async_new_in(al) != 0) { return 2; }
+    if (_fr_got == 0 || _fr_back != _fr_got) { return 3; }
+    sys_close(spare);
+    if (async_new_in(al) == 0) { return 4; }
+    return 1;
+}
+
+fn test_new(): i64 {
+    test_group("async_new with no fd left");
+    assert_eq(_fr_child(&_fr_new_no_fd), 1,
+      "no runtime: 0, and its block given back (2: one without a reactor, 3: the block kept)");
+    return 0;
+}
+#endif
+
+#ifdef FR_POSIX
+var _fr_me = 0;                                             # the process that waits: never a namespace's pid 1
+
+# Send `sig` to the process that waits, while it is still this body's parent: with it gone the parent is another
+# process of this user, which must get no signal.
+fn _fr_signal(sig): i64 {
+    var pp = sys_getppid();
+    if (pp <= 1 || pp != _fr_me) { sys_exit_group(1); }
+    return sys_kill(pp, sig);
+}
+
+# Bodies for async_timeout. Each answers 77.
+fn _fr_stops_parent(arg): i64 {
+    sleep_ms(100);
+    _fr_signal(SIGSTOP);
+    sleep_ms(100);
+    _fr_signal(SIGCONT);
+    sleep_ms(200);
+    return 77;
+}
+# `n` signals, 50 ms apart: a wait that starts afresh after each is over only after the last.
+fn _fr_signals_parent(n): i64 {
+    for (var i = 0; i < n; i += 1) {
+        sleep_ms(50);
+        _fr_signal(14);                                     # SIGALRM, on Linux and Darwin
+    }
+    sleep_ms(200);
+    return 77;
+}
+fn _fr_naps(ms): i64 { sleep_ms(ms); return 77; }
+
+# Each in a child: async_timeout's answer, 1 for its -1.
+fn _fr_limit(fp, arg, ms): i64 {
+    _fr_me = sys_getpid();
+    if (_si_catch(14) != 0) { return 9; }
+    var r = async_timeout(fp, arg, ms);
+    if (r == 0 - 1) { return 1; }
+    return r;
+}
+fn _fr_tm_stop(): i64 { return _fr_limit(&_fr_stops_parent, 0, 60000); }
+fn _fr_tm_signal(): i64 { return _fr_limit(&_fr_signals_parent, 1, 60000); }
+fn _fr_tm_signals(): i64 { return _fr_limit(&_fr_signals_parent, 60, 300); }
+fn _fr_tm_wide(): i64 { return _fr_limit(&_fr_naps, 200, 4294967301); }
+fn _fr_tm_none(): i64 { return _fr_limit(&_fr_naps, 200, 0 - 1); }
+fn _fr_tm_look(): i64 { return _fr_limit(&_fr_naps, 3000, 0); }
+
+fn test_timeout(): i64 {
+    test_group("async_timeout: only its limit ends the wait for the body");
+    var low = _fr_low_fd();
+    assert_eq(_fr_child(&_fr_tm_signal), 77, "a signal during the wait: the body's 77 (1: it was timed out)");
+    assert_eq(_fr_child(&_fr_tm_stop), 77, "a stop and continue of the process: 77 (1: it was timed out)");
+    assert_eq(_fr_child(&_fr_tm_signals), 1,
+      "a signal every 50 ms, a limit of 300: timed out (77: each began it anew)");
+    assert_eq(_fr_child(&_fr_tm_wide), 77, "a limit of 2^32 + 5 ms: 77 (1: it was cut to 5 ms)");
+    assert_eq(_fr_child(&_fr_tm_none), 77, "a limit below 0 is none: 77");
+    assert_eq(_fr_child(&_fr_tm_look), 1, "a limit of 0 is one look: timed out");
+    assert_eq(async_timeout(&_fr_naps, 1, 60000), 77, "a body that ends in time: 77");
+    assert_eq(_fr_low_fd(), low, "... and no fd is left open");
+    return 0;
+}
+#endif
+
+# The rows of a wait the reactor refuses: on Linux epoll takes no file and no closed fd; cxvm watches nothing.
+#ifdef CYRIUS_TARGET_LINUX
+#define FR_REFUSED
+#endif
+#ifdef CYRIUS_TARGET_CX
+#define FR_REFUSED
+#endif
+
+#ifdef FR_REFUSED
+var _fr_ran = 0;
+fn _fr_seven(arg): i64 { _fr_ran += 1; return 7; }
+
+fn test_files(): i64 {
+    test_group("a wait on a file or a closed fd: the read or the write is made at once");
+    var rt = async_new();
+    var path = test_scratch("_async_failures_reported");
+    var f = file_open(path, O_RDWR | O_CREAT | O_TRUNC, 0x1A4);
+    assert(f >= 0, "a scratch file (precondition)");
+    if (f < 0) { return 0; }
+    var b[16];
+    store64(&b, 0);
+    assert_eq(task_join(rt, async_send(rt, f, "hello", 5)), 5, "async_send to a regular file: what it wrote");
+    sys_lseek(f, 0, 0);
+    assert_eq(task_join(rt, async_recv(rt, f, &b, 16)), 5, "async_recv from a regular file: its bytes");
+    assert_eq(memeq(&b, "hello", 5), 1, "... the ones that were sent");
+    assert_eq(task_join(rt, async_recv(rt, f, &b, 16)), 0, "... and at its end 0");
+    file_close(f);
+    xunlink(path);
+    assert_eq(task_join(rt, async_recv(rt, f, &b, 16)), 0 - 9, "async_recv from a closed fd: -EBADF");
+    assert_eq(task_join(rt, async_send(rt, f, "hello", 5)), 0 - 9, "async_send to a closed fd: -EBADF");
+    assert_eq(task_join(rt, async_accept(rt, f)), 0 - 1, "async_accept on a closed fd: -1, not the fd 0");
+    var h = async_spawn(rt, &_fr_seven, 0);
+    var limit = async_with_timeout(rt, h, 5000);
+    #ifdef CYRIUS_TARGET_CX
+    assert_eq(limit, 0 - 1, "cx: no deadline can be armed, -1");
+    #else
+    assert_eq(limit, 1, "a deadline on the same runtime: in time");
+    #endif
+    assert_eq(task_join(rt, h), 7, "... and the handle has its result");
+    async_run(rt);
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+#define FR_SOCKETS
+#endif
+#ifdef CYRIUS_TARGET_WIN
+#define FR_SOCKETS
+#endif
+
+#ifdef FR_SOCKETS
+# A listener on a loopback port the kernel picks (the port in _fr_port), or -1.
+var _fr_port = 0;
+fn _fr_listen(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    var st, sv = sock_listen(lfd, 8);
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (is_err_result(bt) == 1 || is_err_result(st) == 1 || sys_getsockname(lfd, &sa, &sl) != 0) {
+        sys_close(lfd);
+        return 0 - 1;
+    }
+    _fr_port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    return lfd;
+}
+
+# The reactor refuses every park from here: its epoll fd is put aside, and -1 is in its place. The fd, for
+# _fr_serve, which puts it back.
+fn _fr_refuse(rt): i64 {
+    var epfd = load64(rt);
+    store64(rt, 0 - 1);
+    return epfd;
+}
+fn _fr_serve(rt, epfd): i64 { store64(rt, epfd); return 0; }
+#endif
+
+#ifdef CYRIUS_TARGET_LINUX
+# `/bin/sh -c cmd` on `rt`, for `ms` at most (0: no limit).
+fn _fr_sh(rt, cmd, ms): i64 {
+    var av: i64[4];
+    av[0] = "/bin/sh";
+    av[1] = "-c";
+    av[2] = cmd;
+    av[3] = 0;
+    var ev: i64[1];
+    ev[0] = 0;
+    return async_run_process(rt, "/bin/sh", &av, &ev, ms);
+}
+fn _fr_exit3(rt, ms): i64 { return _fr_sh(rt, "exit 3", ms); }
+
+# A program of 4 s with a limit of 200 ms: 1 when the time passed (-2) and the program is ended and reaped. 2: another
+# answer. 3: it was not reaped.
+fn _fr_late(rt): i64 {
+    if (_fr_sh(rt, "exec sleep 4", 200) != 0 - 2) { return 2; }
+    var st: i64[1];
+    if (sys_waitpid(0 - 1, &st, 1) != 0 - 10) { return 3; }
+    return 1;
+}
+
+# With no fd left for the program's pidfd: its exit code. 9: an fd could still be opened.
+fn _fr_exit3_no_fd(): i64 {
+    var rt = async_new();
+    if (_fr_no_fd_left() != 1) { return 9; }
+    return _fr_exit3(rt, 0);
+}
+# The one fd left is the limit's timer: the program gets no pidfd.
+fn _fr_late_no_pidfd(): i64 {
+    var rt = async_new();
+    var spare = sys_dup(1);
+    if (_fr_no_fd_left() != 1) { return 9; }
+    sys_close(spare);
+    return _fr_late(rt);
+}
+
+fn test_refused(): i64 {
+    test_group("a reactor that refuses every wait: each verb says so");
+    var rt = async_new();
+    var low = _fr_low_fd();
+    var epfd = _fr_refuse(rt);
+    assert_eq(_fr_exit3(rt, 0), 3, "a program that exits 3: 3");
+    var st: i64[1];
+    assert_eq(sys_waitpid(0 - 1, &st, 1), 0 - 10, "... and it was reaped");
+    _fr_ran = 0;
+    assert_eq(task_join(rt, async_interval(rt, &_fr_seven, 0, 10, 0)), 0 - 1, "an interval: -1");
+    assert_eq(_fr_ran, 0, "... after no call");
+    var h = async_spawn(rt, &_fr_seven, 0);
+    assert_eq(async_with_timeout(rt, h, 5000), 0 - 1, "a deadline: -1, it could not be armed");
+    assert_eq(_fr_ran, 0, "... and its task has not run");
+    assert_eq(load64(load64(rt + 8) + 16), TASK_DONE, "... and it left no task of its own to run");
+    assert_eq(_fr_exit3(rt, 5000), 0 - 1, "a program with a deadline: -1, not started");
+    assert_eq(_fr_low_fd(), low, "no timer and no pidfd is left open");
+    _fr_serve(rt, epfd);
+    assert_eq(task_join(rt, h), 7, "the reactor back, the same task is joined: its result");
+    assert_eq(_fr_ran, 1, "... having run once");
+    # The run with no limit first: with a timer open, a pidfd left open lies above the lowest free fd and is not seen.
+    assert_eq(_fr_exit3(rt, 0), 3, "a program with no limit: 3");
+    assert_eq(_fr_low_fd(), low, "... its pidfd is closed");
+    assert_eq(_fr_exit3(rt, 60000), 3, "a program that ends within its limit: 3");
+    assert_eq(_fr_low_fd(), low, "... its timer is closed");
+    assert_eq(load64(rt + 40), 0, "... and no task is left as the running one");
+    async_run(rt);
+    assert_eq(_fr_child(&_fr_exit3_no_fd), 3, "no fd left for the program's pidfd: still its exit code, 3");
+    assert_eq(_fr_child(&_fr_late_no_pidfd), 1,
+      "no pidfd, a program that outlasts its limit: -2, and it is ended (2: the wait ran past the limit)");
+    return 0;
+}
+
+fn test_connect(): i64 {
+    test_group("async_connect: a socket only when it is connected");
+    var rt = async_new();
+    var low = _fr_low_fd();
+    assert_eq(task_join(rt, async_connect(rt, 0xFFFFFFFF, 80)), 0 - 1, "255.255.255.255, which the kernel refuses: -1");
+    assert_eq(task_join(rt, async_connect(rt, 0x010000E0, 80)), 0 - 1, "224.0.0.1, which has no TCP: -1");
+    assert_eq(_fr_low_fd(), low, "... their sockets are closed");
+
+    var l = _fr_listen();
+    assert(l >= 0, "a loopback listener (precondition)");
+    if (l < 0) { return 0; }
+    var c = task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port));
+    assert(c >= 0, "a loopback listener: a socket");
+    if (c < 0) { sys_close(l); return 0; }                  # nobody to accept
+    var at, a = sock_accept(l);
+    assert_eq(sys_write(c, "x", 1), 1, "... that is connected");
+    sys_close(a);
+    sys_close(c);
+    var epfd = _fr_refuse(rt);
+    low = _fr_low_fd();
+    assert_eq(task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port)), 0 - 1,
+      "a reactor that cannot watch it: -1");
+    assert_eq(_fr_low_fd(), low, "... its socket is closed");
+    _fr_serve(rt, epfd);
+    sys_close(l);
+    assert_eq(task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port)), 0 - 1,
+      "the listener gone, a refusing peer: -1");
+
+    # The step after the wait, given an fd that has no SO_ERROR.
+    var ctx: i64[5];
+    ctx[0] = 1;
+    ctx[3] = sys_dup(1);
+    ctx[4] = rt;
+    assert_eq(_async_connect_task(&ctx), 0 - 1, "an SO_ERROR that cannot be read is no connection: -1");
+    async_run(rt);
+    return 0;
+}
+
+# One BPF instruction: struct sock_filter { u16 code; u8 jt; u8 jf; u32 k; }.
+fn _fr_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# From here the call `nr` (the kernel's own number) fails with `e` and does nothing: every one, or, with `fd` >= 0, the
+# ones whose third argument is `fd`. 0, or -errno: qemu-user has no seccomp.
+fn _fr_fails(nr, fd, e): i64 {
+    var other = 1;
+    if (fd < 0) { other = 0; }
+    var prog: i64[6];
+    _fr_ins(&prog, 0, 0x20, 0, 0, 0);                       # ld [0]      nr
+    _fr_ins(&prog, 1, 0x15, 0, 3, nr);                      # jne -> allow
+    _fr_ins(&prog, 2, 0x20, 0, 0, 32);                      # ld [32]     args[2], its low half
+    _fr_ins(&prog, 3, 0x15, 0, other, fd & 0xFFFFFFFF);     # jne -> allow, when it counts
+    _fr_ins(&prog, 4, 0x06, 0, 0, 0x00050000 | e);          # ERRNO | e
+    _fr_ins(&prog, 5, 0x06, 0, 0, 0x7FFF0000);              # ALLOW
+    var fprog: i64[2];
+    fprog[0] = 6;
+    fprog[1] = &prog;
+    var r = sys_prctl(38, 1, 0, 0, 0);                      # PR_SET_NO_NEW_PRIVS
+    if (r < 0) { return r; }
+    return sys_seccomp(1, 0, &fprog);                       # SECCOMP_SET_MODE_FILTER
+}
+
+# A client of the listener on _fr_port: its fd, or -1.
+fn _fr_client(): i64 {
+    var ct, c = tcp_socket();
+    var kt, kv = sock_connect(c, INADDR_LOOPBACK(), _fr_port);
+    if (is_err_result(ct) == 1 || is_err_result(kt) == 1) { return 0 - 1; }
+    return c;
+}
+
+# Of two tasks that wait on one fd, whose first event is there: 1 when one of them is done with it (its result at
+# least `least`) while the other waits, and is done in its turn when the second event has come. 2: neither was done.
+# 3, 6: the first's, the second's result. 4: the second did not wait. 5: it was not woken.
+var _fr_pair: i64[2];
+fn _fr_first_of_two(rt, least): i64 {
+    var i = async_select(rt, &_fr_pair, 2);
+    if (i < 0) { return 2; }
+    if (task_join(rt, _fr_pair[i]) < least) { return 3; }
+    if (load64(_fr_pair[1 - i] + 16) == TASK_DONE) { return 4; }
+    return 1 + 256 * i;
+}
+fn _fr_second_of_two(rt, first, least): i64 {
+    var h = _fr_pair[1 - first / 256];
+    if (async_with_timeout(rt, h, 5000) != 1) { return 5; }
+    if (task_join(rt, h) < least) { return 6; }
+    return 1;
+}
+
+fn _fr_two_accepts(): i64 {
+    var l = _fr_listen();
+    var rt = async_new();
+    _fr_pair[0] = async_accept(rt, l);
+    _fr_pair[1] = async_accept(rt, l);
+    if (_fr_client() < 0) { return 9; }
+    var first = _fr_first_of_two(rt, 0);
+    if (first % 256 != 1) { return first; }
+    if (_fr_client() < 0) { return 9; }
+    return _fr_second_of_two(rt, first, 0);
+}
+
+fn _fr_two_recvs(): i64 {
+    var sv[8];
+    if (sys_socketpair(1, 1, 0, &sv) != 0) { return 9; }    # AF_UNIX, SOCK_STREAM
+    var b[16];
+    var rt = async_new();
+    _fr_pair[0] = async_recv(rt, load32(&sv), &b, 8);
+    _fr_pair[1] = async_recv(rt, load32(&sv), &b, 8);
+    sys_write(load32(&sv + 4), "x", 1);
+    var first = _fr_first_of_two(rt, 1);
+    if (first % 256 != 1) { return first; }
+    sys_write(load32(&sv + 4), "y", 1);
+    return _fr_second_of_two(rt, first, 1);
+}
+
+# The peer reads nothing until the first send has filled the socket, which is non-blocking.
+fn _fr_two_sends(): i64 {
+    var sv[8];
+    if (sys_socketpair(1, 1, 0, &sv) != 0) { return 9; }
+    var big = 4194304;
+    var b = alloc(big);
+    if (b == 0 || fd_set_nonblocking(load32(&sv)) < 0) { return 9; }
+    var rt = async_new();
+    _fr_pair[0] = async_send(rt, load32(&sv), b, big);
+    _fr_pair[1] = async_send(rt, load32(&sv), b, big);
+    var first = _fr_first_of_two(rt, 1);
+    if (first % 256 != 1) { return first; }
+    var left = task_join(rt, _fr_pair[first / 256]);
+    while (left > 0) { left -= sys_read(load32(&sv + 4), b, big); }
+    return _fr_second_of_two(rt, first, 1);
+}
+
+# The kernel's own numbers: aarch64 and riscv64 share theirs.
+#ifdef CYRIUS_ARCH_X86
+const _FR_NR_READ = 0;
+const _FR_NR_ACCEPT = 43;
+const _FR_NR_POLL = 7;
+const _FR_NR_EPOLL_CTL = 233;
+#else
+const _FR_NR_READ = 63;
+const _FR_NR_ACCEPT = 202;
+const _FR_NR_POLL = 73;                                     # ppoll
+const _FR_NR_EPOLL_CTL = 21;
+#endif
+
+# An async_recv (`recv` 1) or an async_accept on an fd that is ready, when the call `nr` fails with `e`. 1: the task
+# waits on. 2: it is done. 7: no seccomp here.
+fn _fr_waits_on(recv, nr, e): i64 {
+    var l = _fr_listen();
+    var c = _fr_client();
+    if (c < 0) { return 9; }
+    var b[16];
+    var rt = async_new();
+    var h = 0;
+    if (recv == 1) {
+        var at, a = sock_accept(l);
+        sys_write(c, "x", 1);
+        h = async_recv(rt, a, &b, 8);
+    } else {
+        h = async_accept(rt, l);
+    }
+    if (_fr_fails(nr, 0 - 1, e) != 0) { return 7; }
+    return 1 + async_with_timeout(rt, h, 200);
+}
+# -EAGAIN: another process was faster.
+fn _fr_accept_eagain(): i64 { return _fr_waits_on(0, _FR_NR_ACCEPT, 11); }
+fn _fr_recv_eagain(): i64 { return _fr_waits_on(1, _FR_NR_READ, 11); }
+# -EINTR is what a look answers when a signal comes and nothing is there: the read would hold the thread.
+fn _fr_look_eintr(): i64 { return _fr_waits_on(1, _FR_NR_POLL, 4); }
+
+# A sandbox without poll(2), a client that is there: 1 when it is accepted.
+fn _fr_accept_no_look(): i64 {
+    var l = _fr_listen();
+    if (_fr_client() < 0) { return 9; }
+    var rt = async_new();
+    var h = async_accept(rt, l);
+    if (_fr_fails(_FR_NR_POLL, 0 - 1, 1) != 0) { return 7; }
+    return task_join(rt, h) >= 0;
+}
+
+# The same sandbox, and async_timeout: 7 for a body that ends in time, and 1, timed out, for one that does not.
+fn _fr_sleeps_on_a_timer(ms): i64 { async_sleep_ms(ms); return 77; }    # sleep_ms is poll(2)
+fn _fr_tm_no_poll(): i64 {
+    if (_fr_fails(_FR_NR_POLL, 0 - 1, 1) != 0) { return 9; }
+    return _fr_limit(&_fr_seven, 0, 60000);
+}
+fn _fr_tm_no_poll_late(): i64 {
+    if (_fr_fails(_FR_NR_POLL, 0 - 1, 1) != 0) { return 9; }
+    return _fr_limit(&_fr_sleeps_on_a_timer, 3000, 200);
+}
+
+# No fd may be looked at: poll(2) is -EINVAL under a limit of 0. What async_recv answers for the 5 bytes async_send sent
+# it. 2: the send's answer was another. 8: poll works all the same.
+fn _fr_no_look(): i64 {
+    var sv[8];
+    if (sys_socketpair(1, 1, 0, &sv) != 0) { return 9; }
+    var b[16];
+    var rt = async_new();
+    var got = async_recv(rt, load32(&sv), &b, 8);
+    var put = async_send(rt, load32(&sv + 4), "hello", 5);
+    _fr_fd_limit(0);
+    if (fd_wait_ready(load32(&sv), 0, 0) >= 0) { return 8; }
+    if (task_join(rt, put) != 5) { return 2; }
+    return task_join(rt, got);
+}
+
+# The limit's timer is watched, and the program's pidfd, which takes the next free fd, is not: -ENOSPC, as when the
+# user's epoll watches are used up.
+fn _fr_late_unwatched(): i64 {
+    var rt = async_new();
+    var timer = sys_dup(1);
+    var pidfd = sys_dup(1);
+    sys_close(timer);
+    sys_close(pidfd);
+    if (_fr_fails(_FR_NR_EPOLL_CTL, pidfd, 28) != 0) { return 7; }
+    return _fr_late(rt);
+}
+
+fn test_two(): i64 {
+    test_group("two tasks wait on one fd: the event is one task's, and the other waits on");
+    assert_eq(_fr_child(&_fr_two_accepts), 1, "two async_accepts, one client, then another (-1: the thread was held)");
+    assert_eq(_fr_child(&_fr_two_recvs), 1, "two async_recvs, one byte, then another (-1: the thread was held)");
+    assert_eq(_fr_child(&_fr_two_sends), 1,
+      "two async_sends, room for one, then for the other (3, 4: its send was -EAGAIN)");
+    return 0;
+}
+
+fn test_calls_that_fail(): i64 {
+    test_group("a call the kernel refuses to a woken task, or to one that would wait");
+    assert_eq(_fr_child(&_fr_no_look), 5,
+      "no fd may be looked at (RLIMIT_NOFILE 0): the send and the recv are made, 5 bytes (-1: they wait for ever)");
+    var e = _fr_child(&_fr_accept_eagain);
+    if (e == 7) {
+        # Only -ENOSYS from seccomp() comes here. Every real Linux host has seccomp and runs the rows.
+        assert_skip("an accept, a read, a poll or an epoll_ctl that fails: seccomp() is -ENOSYS here (qemu-user)");
+        return 0;
+    }
+    assert_eq(e, 1, "an accept that is -EAGAIN after all: the task waits on");
+    assert_eq(_fr_child(&_fr_recv_eagain), 1, "a read that is -EAGAIN after all: the task waits on");
+    assert_eq(_fr_child(&_fr_accept_no_look), 1, "poll(2) refused: the accept is made (-1: it waits for ever)");
+    assert_eq(_fr_child(&_fr_look_eintr), 1, "a look that a signal cut short: the task looks again (2: it read)");
+    assert_eq(_fr_child(&_fr_tm_no_poll), 7, "poll(2) refused: async_timeout gives its body's 7 (1: it was timed out)");
+    assert_eq(_fr_child(&_fr_tm_no_poll_late), 1, "... and ends a body of 3 s at its limit of 200 ms (77: it did not)");
+    assert_eq(_fr_child(&_fr_late_unwatched), 1,
+      "a pidfd the reactor refuses, a program that outlasts its limit: -2, and it is ended (2: the wait ran past it)");
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# The one step that runs task `h` has ended it with -1, and closed its socket (ctx + 48).
+fn _fr_ended(rt, h): i64 {
+    _async_step(rt);
+    assert_eq(load64(h + 16), TASK_DONE, "... the task is done (1: it waits, and nothing would wake it)");
+    assert_eq(load64(h + 40), 0 - 1, "... with -1");
+    assert_eq(fd_wait_ready(load64(load64(h + 8) + 48), 0, 0), 0 - 10038, "... and its socket is closed");
+    return 0;
+}
+
+fn test_port(): i64 {
+    test_group("Windows: a socket that cannot join the runtime's port");
+    var rt = async_new();
+    var l = _fr_listen();
+    assert(l >= 0, "a loopback listener (precondition)");
+    if (l < 0) { return 0; }
+    var c = task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port));
+    assert(c >= 0, "async_connect with the port as it is: a socket");
+    sock_close(c);
+    var port = _fr_refuse(rt);
+    test_group("async_connect, the port refused");
+    _fr_ended(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port));
+    test_group("async_accept, the port refused");
+    _fr_ended(rt, async_accept(rt, l));
+    sock_close(l);
+    sys_close(port);                                        # not async_run: it would wait for a task that never ends
+    return 0;
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    #ifdef FR_POSIX
+    test_new();
+    test_timeout();
+    #endif
+    #ifdef FR_REFUSED
+    test_files();
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    test_refused();
+    test_connect();
+    test_two();
+    test_calls_that_fail();
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    test_port();
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("agnos: it has no reactor, its verbs do their I/O when the task runs");
+    #endif
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);

@@ -120,7 +120,7 @@ need lib/math.cyr 1 'var tmp\[_F64P_DEC_CAP \+ 32\];' "the decimal shift scratch
 need lib/process.cyr 1 'var ks\[_PROC_KILL_STATE\];' "the blocking kill's state"
 need lib/thread_win.cyr 1 '^var _chan_wp_keep: i64\[_chan_wp_cap\];' "the idle wait-port pool"
 need lib/process_win.cyr 1 '^var _win_job_tab\[_WIN_JOB_SLOTS \* 2\];' "the job table: two words a slot"
-need lib/async_macos.cyr 2 'var (ch|ev)\[_KEV_SIZE\];' "one-kevent buffers"
+need lib/async_macos.cyr 1 'var ch\[_KEV_SIZE\];' "the one-kevent buffer"
 need lib/async_macos.cyr 1 'var evb\[_KEV_BATCH \* _KEV_SIZE\];' "the poll's event batch"
 need lib/async_macos.cyr 1 'sys_kevent\(load64\(rt\), 0, 0, &evb, _KEV_BATCH, tsp\);' "the poll asks for the batch it sized"
 need lib/tls_native_hs13.cyr 1 'var ptbuf\[_TLS_RECORD_MAX_PLAINTEXT \+ 1\];' "the TLS 1.3 seal's plaintext + inner type"

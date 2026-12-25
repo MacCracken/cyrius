@@ -1,0 +1,340 @@
+# async_shared_verbs.tcyr: the async verbs every target shares and that had no rows of their own (6.8.3).
+#
+# WHY. lib/async.cyr's rwlock, Futures and cancellation token are one body for every target; async_join_all,
+# async_select and async_read have one per reactor (epoll, kqueue, IOCP, agnos). No .tcyr named
+# async_rwlock_new, async_try_read_lock, async_read_unlock, async_try_write_lock, async_write_unlock,
+# async_join_all, async_spawn_future, future_force, future_pending, async_read or cancel_token_check, and
+# async_select was entered only by async_dns_answer_matched.tcyr, on tasks of its own. Some have rows in
+# check.sh's gates, mostly on x86_64 Linux; async_read had none. A change to most of these left the
+# corpus green. These rows hold what their comments promise.
+#
+# THE FUTURES ARE BUILT BY HAND, as the compiler lays them out ([fp, argc | mark, arguments .., done, value]): the
+# `async fn` that builds them needs CYRIUS_ASYNC=1, which the corpus does not set.
+# async_read's two shapes: Linux takes the wait off the fd for one read; the other targets' is a plain read, so the
+# row on an empty pipe sets O_NONBLOCK itself on macOS and is not run where an empty pipe would block. CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+include "lib/async.cyr"
+
+# ── the rwlock ──
+fn rwlock_rows(): i64 {
+    test_group("rwlock: readers share, a writer is alone, nobody waits");
+    var lk = async_rwlock_new();
+    assert_neq(lk, 0, "async_rwlock_new answers a lock");
+    assert_eq(async_try_read_lock(lk), 1, "a first reader gets it");
+    assert_eq(async_try_read_lock(lk), 1, "a second reader too");
+    assert_eq(async_try_write_lock(lk), 0, "a writer is refused while two readers hold it");
+    async_read_unlock(lk);
+    assert_eq(async_try_write_lock(lk), 0, "... and while one still does");
+    async_read_unlock(lk);
+    assert_eq(async_try_write_lock(lk), 1, "the last reader gone, the writer gets it");
+    assert_eq(async_try_read_lock(lk), 0, "a reader is refused while a writer holds it");
+    assert_eq(async_try_write_lock(lk), 0, "a second writer too");
+    async_write_unlock(lk);
+    assert_eq(async_try_read_lock(lk), 1, "the writer gone, a reader gets it");
+    async_read_unlock(lk);
+    async_read_unlock(lk);                   # one more than was taken
+    assert_eq(async_try_write_lock(lk), 1, "a read unlock too many does not count below 0: a writer gets it");
+    async_write_unlock(lk);
+    async_write_unlock(lk);
+    assert_eq(async_try_read_lock(lk), 1, "nor does a write unlock too many: a reader gets it");
+    assert_eq(async_try_write_lock(lk), 0, "... and is counted");
+    async_read_unlock(lk);
+
+    assert_eq(async_try_read_lock(0), 0, "no lock (0): no read lock");
+    assert_eq(async_try_write_lock(0), 0, "no lock (0): no write lock");
+    assert_eq(async_read_unlock(0), 0, "no lock (0): a read unlock does nothing");
+    assert_eq(async_write_unlock(0), 0, "no lock (0): a write unlock does nothing");
+    return 0;
+}
+
+# ── the cancellation token ──
+fn token_rows(): i64 {
+    test_group("cancellation token");
+    var a = cancel_token_new();
+    var b = cancel_token_new();
+    assert_eq(cancel_token_check(a), 0, "a new token is live");
+    assert_eq(cancel_token_signal(a), 0, "signalling it answers 0");
+    assert_eq(cancel_token_check(a), 1, "it is cancelled");
+    assert_eq(cancel_token_signal(a), 0, "signalling it again answers 0");
+    assert_eq(cancel_token_check(a), 1, "... and it stays cancelled");
+    assert_eq(cancel_token_check(b), 0, "another token is not");
+    assert_eq(cancel_token_check(0), 0, "no token (0) is never cancelled");
+    assert_eq(cancel_token_signal(0), 0 - 1, "... and cannot be: -1");
+    return 0;
+}
+
+# ── join_all and select ──
+var ran = 0;
+fn times_ten(a): i64 { ran = ran + 1; return a * 10; }
+
+fn join_rows(): i64 {
+    test_group("async_join_all: every result in its place");
+    var rt = async_new();
+    var h: i64[4];
+    var res: i64[5];
+    h[0] = async_spawn(rt, &times_ten, 1);
+    h[1] = 0;                                # a spawn that was refused
+    h[2] = async_spawn(rt, &times_ten, 3);
+    h[3] = async_spawn(rt, &times_ten, 4);
+    for (var i = 0; i < 5; i += 1) { res[i] = 0 - 7; }
+    ran = 0;
+    assert_eq(async_join_all(rt, &h, 0, &res), 0, "n = 0 answers 0");
+    assert_eq(ran, 0, "... runs nothing");
+    assert_eq(res[0], 0 - 7, "... and stores nothing");
+    assert_eq(async_join_all(rt, &h, 4, &res), 4, "n = 4 answers 4");
+    assert_eq(ran, 3, "the three tasks ran, once each");
+    assert_eq(res[0], 10, "the first's result");
+    assert_eq(res[1], 0, "a 0 handle's result is 0");
+    assert_eq(res[2], 30, "the third's result");
+    assert_eq(res[3], 40, "the fourth's result");
+    assert_eq(res[4], 0 - 7, "nothing is stored past n");
+    assert_eq(async_join_all(rt, &h, 4, &res), 4, "joined again, done tasks answer");
+    assert_eq(ran, 3, "... and do not run again");
+    assert_eq(res[2], 30, "... with the result they had");
+    async_run(rt);
+    return 0;
+}
+
+fn select_rows(): i64 {
+    test_group("async_select: the first task that is done");
+    var rt = async_new();
+    var h: i64[3];
+    ran = 0;
+    assert_eq(async_select(rt, &h, 0), 0 - 1, "n = 0: none is done, -1");
+    var done = async_spawn(rt, &times_ten, 5);
+    assert_eq(task_join(rt, done), 50, "one task is joined");
+    var pending = async_spawn(rt, &times_ten, 6);
+    h[0] = 0;
+    h[1] = pending;
+    h[2] = done;
+    assert_eq(async_select(rt, &h, 3), 2, "of a 0 handle, a pending and a done task: the done one's index");
+    assert_eq(ran, 1, "... and the pending one has not run");
+    assert_eq(async_select(rt, &h, 2), 1, "of a 0 handle and a pending task: the task runs, and it is its index");
+    assert_eq(ran, 2, "... it ran once");
+    assert_eq(task_join(rt, pending), 60, "... and has its result");
+    assert_eq(async_select(rt, &h, 1), 0 - 1, "of a 0 handle alone: -1, it does not wait");
+    ran = 0;
+    for (var i = 0; i < 3; i += 1) { h[i] = async_spawn(rt, &times_ten, i + 1); }
+    assert_eq(async_select(rt, &h, 3), 0, "of three ready tasks: the first one's index");
+    assert_eq(ran, 3, "... and the loop ran all three, once each");
+    assert_eq(task_join(rt, h[2]), 30, "... none is cancelled: the third has its result");
+    assert_eq(ran, 3, "... and is not run again for it");
+    async_run(rt);
+    return 0;
+}
+
+# ── Futures ──
+# Each body answers its arguments as decimal digits, first to last: a lost, moved or repeated one shows.
+var calls = 0;
+fn f0(): i64 { calls = calls + 1; return 9; }
+fn f1(a): i64 { calls = calls + 1; return a; }
+fn f2(a, b): i64 { return f1(a) * 10 + b; }
+fn f3(a, b, c): i64 { return f2(a, b) * 10 + c; }
+fn f4(a, b, c, d): i64 { return f3(a, b, c) * 10 + d; }
+fn f5(a, b, c, d, e): i64 { return f4(a, b, c, d) * 10 + e; }
+fn f6(a, b, c, d, e, f): i64 { return f5(a, b, c, d, e) * 10 + f; }
+fn f7(a, b, c, d, e, f, g): i64 { return f6(a, b, c, d, e, f) * 10 + g; }
+fn f8(a, b, c, d, e, f, g, h): i64 { return f7(a, b, c, d, e, f, g) * 10 + h; }
+
+fn body_of(n): i64 {
+    if (n == 0) { return &f0; }
+    if (n == 1) { return &f1; }
+    if (n == 2) { return &f2; }
+    if (n == 3) { return &f3; }
+    if (n == 4) { return &f4; }
+    if (n == 5) { return &f5; }
+    if (n == 6) { return &f6; }
+    if (n == 7) { return &f7; }
+    return &f8;
+}
+
+# A Future over f<n>(1, 2, .. n), marked `mark` (0 or FUT_MEMO), with room for done and value and a word after them.
+fn fut_of(n, mark): i64 {
+    var f = alloc((2 + n + 3) * 8);
+    store64(f, body_of(n));
+    store64(f + 8, n | mark);
+    for (var i = 0; i < n; i += 1) { store64(f + 16 + i * 8, i + 1); }
+    store64(f + 16 + n * 8, 0);
+    store64(f + 24 + n * 8, 0);
+    store64(f + 32 + n * 8, 0 - 7);
+    return f;
+}
+
+fn want_of(n): i64 {
+    if (n == 0) { return 9; }
+    return 12345678 / _pow10(8 - n);
+}
+fn _pow10(k): i64 {
+    var p = 1;
+    while (k > 0) { p = p * 10; k = k - 1; }
+    return p;
+}
+
+fn future_rows(): i64 {
+    test_group("future_force: every argument in its place, 0 to 8 of them");
+    var bad = 0;
+    var again = 0;
+    calls = 0;
+    for (var n = 0; n < 9; n += 1) {
+        var f = fut_of(n, 0);
+        if (future_force(f) != want_of(n)) { bad = bad + 1; }
+        if (future_force(f) != want_of(n)) { again = again + 1; }
+    }
+    assert_eq(bad, 0, "a Future without FUT_MEMO: its body gets its arguments, whatever their number");
+    assert_eq(again, 0, "... and answers the same when it is forced again");
+    assert_eq(calls, 18, "... for its body runs each time");
+
+    bad = 0;
+    again = 0;
+    var past = 0;
+    calls = 0;
+    for (var m = 0; m < 9; m += 1) {
+        var g = fut_of(m, FUT_MEMO);
+        if (future_force(g) != want_of(m)) { bad = bad + 1; }
+        if (future_force(g) != want_of(m)) { again = again + 1; }
+        if (load64(g + 16 + m * 8) != 1 || load64(g + 24 + m * 8) != want_of(m)) { past = past + 1; }
+        if (load64(g + 32 + m * 8) != 0 - 7) { past = past + 1; }
+    }
+    assert_eq(bad, 0, "a Future with FUT_MEMO: its body gets its arguments, whatever their number");
+    assert_eq(again, 0, "... and it answers the same when it is forced again");
+    assert_eq(calls, 9, "... from the value it kept: its body runs once");
+    assert_eq(past, 0, "... kept after its arguments, and nowhere else");
+    assert_eq(future_force(0), 0, "no Future (0) answers 0");
+
+    test_group("a spawned Future's value is its task's");
+    var rt = async_new();
+    calls = 0;
+    var s = fut_of(3, FUT_MEMO);
+    var t = async_spawn_future(rt, s);
+    assert_neq(t, 0, "async_spawn_future answers a task");
+    assert_eq(calls, 0, "... that has not run yet");
+    assert_eq(task_join(rt, t), 123, "task_join answers the body's value");
+    assert_eq(future_force(s), 123, "forced after that, the Future answers it too");
+    assert_eq(calls, 1, "... and the body ran once");
+    async_run(rt);
+    return 0;
+}
+
+# A coroutine by hand: [fp, 1 | FUT_CORO, itself, state]. Its body takes the Future, goes one step at each force and
+# marks the end with state -1. It finishes at the third.
+var steps = 0;
+fn coro_body(self): i64 {
+    steps = steps + 1;
+    if (load64(self + 24) < 2) {
+        store64(self + 24, load64(self + 24) + 1);
+        return 0;
+    }
+    store64(self + 24, 0 - 1);
+    return 77;
+}
+fn coro(): i64 {
+    var c = alloc(32);
+    store64(c, &coro_body);
+    store64(c + 8, 1 | FUT_CORO);
+    store64(c + 16, c);
+    store64(c + 24, 0);
+    return c;
+}
+
+fn pending_rows(): i64 {
+    test_group("future_pending: 1 for a coroutine that has not finished");
+    var f = fut_of(2, 0);
+    var g = fut_of(2, FUT_MEMO);
+    assert_eq(future_pending(0), 0, "no Future (0) is not pending");
+    assert_eq(future_pending(f) + future_pending(g), 0, "a plain Future never is, not even before it is forced");
+    var c = coro();
+    assert_eq(future_pending(c), 1, "a coroutine is, before its first force");
+    steps = 0;
+    future_force(c);
+    assert_eq(future_pending(c), 1, "... and after a force that did not finish it");
+    future_force(c);
+    assert_eq(future_force(c), 77, "the force that finishes it answers its value");
+    assert_eq(steps, 3, "... which was the third");
+    assert_eq(future_pending(c), 0, "... and it is not pending any more");
+
+    var rt = async_new();
+    steps = 0;
+    var t = async_spawn_future(rt, coro());
+    assert_eq(task_join(rt, t), 77, "spawned, it is forced until it has finished, and its task has the value");
+    assert_eq(steps, 3, "... three times");
+    async_run(rt);
+    return 0;
+}
+
+# ── async_read ──
+# A pipe in p[0] (read) and p[1] (write): 1, or 0 where this target has none.
+fn pipe_of(p): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return (syscall(0xF004, p, p + 8, 0, 0) & 0xFFFFFFFF) != 0;      # CreatePipe
+    #else
+    var fds[8];
+    if (sys_pipe(&fds) != 0) { return 0; }
+    store64(p, load32(&fds));
+    store64(p + 8, load32(&fds + 4));
+    return 1;
+    #endif
+}
+
+fn read_rows(): i64 {
+    test_group("async_read on a pipe");
+    var p: i64[2];
+    if (pipe_of(&p) == 0) {
+        assert_skip("async_read: this target has no pipe");
+        return 0;
+    }
+    var buf[16];
+    memset(&buf, 46, 16);
+    var empty = 0;                   # 1: an empty pipe is read without a wait
+    #ifdef CYRIUS_TARGET_LINUX
+    empty = 1;
+    var was = sys_fcntl(p[0], 3, 0);                                 # F_GETFL
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    empty = 1;
+    assert_gte(fd_set_nonblocking(p[0]), 0, "the read end is set not to block");
+    #endif
+    if (empty == 1) {
+        #ifndef CYRIUS_TARGET_WIN
+        #ifndef CYRIUS_TARGET_AGNOS
+        assert_eq(async_read(p[0], &buf, 16), 0 - EAGAIN, "an empty pipe answers -EAGAIN, it does not wait");
+        #endif
+        #endif
+    } else {
+        assert_skip("an empty pipe: async_read is a plain read on this target, and waits");
+    }
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(sys_fcntl(p[0], 3, 0), was, "... and the fd's flags are what they were");
+    #endif
+    assert_eq(load8(&buf), 46, "nothing was stored");
+    assert_eq(sys_write(p[1], "hello", 5), 5, "five bytes are written to it");
+    assert_eq(async_read(p[0], &buf, 3), 3, "a read of 3 answers 3");
+    assert_eq(memeq(&buf, "hel....", 7), 1, "... with the first three, and no more is stored");
+    assert_eq(async_read(p[0], &buf, 16), 2, "the next answers the 2 that are left");
+    assert_eq(memeq(&buf, "lol....", 7), 1, "... and they are the last two");
+    sys_close(p[1]);
+    assert_eq(async_read(p[0], &buf, 16), 0, "with the write end closed: 0, the end");
+    sys_close(p[0]);
+    #ifdef CYRIUS_TARGET_LINUX
+    assert_eq(async_read(p[0], &buf, 16), 0 - 9, "a closed fd answers -EBADF");
+    #endif
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    rwlock_rows();
+    token_rows();
+    join_rows();
+    select_rows();
+    future_rows();
+    pending_rows();
+    read_rows();
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);

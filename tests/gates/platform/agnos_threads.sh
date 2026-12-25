@@ -21,7 +21,8 @@
 #   3  the same binaries on a kernel without: green, no thread made
 #   4  what only agnos has: the machine's slot table running out, the detached exit that unmaps its own
 #      stack, the overrun words, a thread_create nobody primed (a raw thread's slots), a forked child
-#      that got its dead grandparent's pid back, and one forked while the lists' lock was held
+#      that got its dead grandparent's pid back, and one forked while the lists' lock was held; a
+#      thread-local slot outside 0 .. 127 (6.8.3)
 #   5  the stand-in kernel itself: what it must not call broken, what it must, and its own table
 #
 # EVERY WAIT IS FOR THE THING ITSELF, never for a while. 5 of 24 runs on two contended CPUs were red before
@@ -44,6 +45,7 @@
 # mutant: stands_on_the_gone tests/fixtures/agnos_threads_kernel.cyr _k_stack_in "load64(t + T_GONE) == 0 && " => "" -> "a mapping handed out again after its thread unmapped it"
 # mutant: blind_to_a_live_stack tests/fixtures/agnos_threads_kernel.cyr _k_stack_in "{ hit = 1; }" => "{ hit = 0; }" -> "a munmap under a thread that stands there is still a broken contract"
 # mutant: ended_threads_kept tests/fixtures/agnos_threads_kernel.cyr _k_ended "if (w != load64(t)) {" => "if (w == 1) {" -> "threads that have ended take no room"
+# mutant: slot_not_looked_at lib/thread_local.cyr thread_local_get "    if (slot < 0 || slot >= _TLOCAL_MAX_SLOTS) { _tlocal_bad_slot(); }\n    #ifdef CYRIUS_TARGET_MACOS" => "    #ifdef CYRIUS_TARGET_MACOS" -> "thread_local_get(128) on the first thread"
 # mutant: futex_no_wake lib/sync.cyr mutex_unlock "        sys_futex(m, FUTEX_WAKE, 1, 0);" => "        sys_sched_yield();" -> "threads"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -278,6 +280,18 @@ SRC
 agnos raw "$T/raw.cyr"
 run raw 48
 ends raw 0 "a raw thread with no FS base gets slots of its own from thread_local_init"
+# 6.8.3: a slot outside 0 .. 127, thread_local_alloc's -1 among them, ends the program from the first thread (its
+# slots are the static array until a second one starts) and from a worker (at its FS base).
+for c in "first thread_local_set(0-1,0)" "first thread_local_get(128)" "worker thread_local_set(128,0)" "worker thread_local_get(0-1)"; do
+    who=${c%% *}; call=${c#* }
+    { cat "$T/prelude"; echo "fn past(a): i64 { $call; return 0; }"
+      if [ "$who" = first ]; then echo 'past(0);'; else echo 'thread_join(thread_create(&past, 0));'; fi
+      echo 'sys_exit(11);'; } > "$T/past.cyr"
+    agnos past "$T/past.cyr"
+    run past 48
+    ends past 70 "a slot outside the range: $call on the $who thread ends the program with 70 (11: it was let through)"
+    check "and says so" 1 "$(grep -c 'refused: a slot outside 0 .. 127' "$T/past.out" || true)"
+done
 # A pid is a slot of agnos's table and is given out again: after a double fork the grandchild has the pid of
 # the process that started the threads (measured on 1.58.2: 7 and 7). The child writes that pid by hand here.
 { cat "$T/prelude"; cat <<'SRC'; } > "$T/again.cyr"

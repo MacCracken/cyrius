@@ -232,6 +232,25 @@ if [ "$arms_pass" != "$arms_want" ]; then
 fi
 echo "  arms: $arms_pass per-target arms answer their documented value on cxvm"
 
+# 6.8.3: a thread-local slot outside 0 .. 127 ends the program with 70, on cx too. Let through, the -1 that
+# thread_local_alloc answers when its slots are gone is the variable before the array (exit 11 here).
+for call in "thread_local_set(0 - 1, 0)" "thread_local_get(0 - 1)" "thread_local_set(128, 0)" "thread_local_get(128)"; do
+    printf 'include "lib/thread_local.cyr"\n%s;\nsys_exit(11);\n' "$call" > "$T/slot.cyr"
+    if ! "$T/cycc_cx" < "$T/slot.cyr" > "$T/slot.cyx" 2> "$T/slot.err"; then
+        echo "FAIL: the slot probe does not compile for cx"
+        head -6 "$T/slot.err" || true
+        exit 1
+    fi
+    rc=0
+    "$T/cxvm" < "$T/slot.cyx" > "$T/slot.out" 2>&1 || rc=$?
+    if [ "$rc" -ne 70 ] || ! grep -q 'refused: a slot outside 0 .. 127' "$T/slot.out"; then
+        echo "FAIL: $call on cxvm: exit $rc, want 70 and its line on stderr (11: it was let through)"
+        head -3 "$T/slot.out" || true
+        exit 1
+    fi
+done
+echo "  slots: a thread-local slot outside 0 .. 127 is refused on cxvm, get and set"
+
 # The counter-probe. Every cx value above is 0 or -38, which is also what a
 # BROKEN fn could return by luck. Running the same wrappers on the HOST, where
 # real arms exist, must give different answers — otherwise row 5 proves nothing.

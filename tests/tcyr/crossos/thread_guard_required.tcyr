@@ -1,0 +1,243 @@
+# thread_guard_required.tcyr: a thread never runs without the guard page under its stack, and on Windows thread_join
+# answers -1, not 0, for a handle it could not wait on (6.8.3).
+#
+# WHY. mmap_stack (lib/thread.cyr) maps the stack and one page more, then takes all rights from that lowest page: an
+# overrun faults there. Its mprotect's answer was dropped. When it failed, the thread ran above a page like any other,
+# and an overrun wrote into whatever is mapped below. That happens at vm.max_map_count: the split needs one mapping
+# more than the mmap did. x86 macOS's _thr_spawn (lib/thread_macos.cyr) had the same line. Both now give the whole
+# region back and refuse the thread.
+# On Windows thread_join dropped WaitForSingleObject's answer: a join of a handle that cannot be waited on closed it
+# and answered 0, "the thread is done", and the caller then freed what the thread still used.
+#
+# HOW MPROTECT IS MADE TO FAIL
+#   Linux      a forked child installs a seccomp filter that answers mprotect with -ENOMEM and allows the rest.
+#              The child first shows that the filter took (99: it did not). 97: no seccomp here (qemu-user),
+#              98: no /proc/self/maps to count by: named, not run.
+#   x86 macOS  there is no filter. The test makes _THR_GUARD, the guard's length, -4096: the mapping is a page
+#              shorter than the stack, and mprotect refuses a range that ends below its start.
+# "Nothing stays": on Linux the bytes and the lines of /proc/self/maps are what they were. On macOS the next
+# mapping of that size lands where the last one did. Elsewhere the guard is not this library's: libSystem makes
+# arm64 macOS's stacks, CreateThread Windows', and agnos has no mprotect (it tests two words at a stack's end).
+# CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/syscalls.cyr"
+include "lib/mmap.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+
+var _gr_ran = 0;
+fn _gr_body(arg): i64 { atomic_store(&_gr_ran, arg); return 0; }
+
+#ifdef CYRIUS_TARGET_LINUX
+# One BPF instruction: struct sock_filter { u16 code; u8 jt; u8 jf; u32 k; }.
+fn _gr_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# mprotect's number as the kernel has it (the filter runs after ESYSXLAT).
+fn _gr_nr_mprotect(): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    return 10;
+    #else
+    return 226;                                             # aarch64 and riscv64: the generic table
+    #endif
+}
+
+# mprotect answers -ENOMEM without running, everything else is allowed. Returns 0 or -errno.
+fn _gr_install(): i64 {
+    var prog: i64[6];
+    _gr_ins(&prog, 0, 0x20, 0, 0, 4);                       # ld [4]      arch
+    _gr_ins(&prog, 1, 0x15, 0, 3, AUDIT_ARCH_NATIVE);       # jne -> allow
+    _gr_ins(&prog, 2, 0x20, 0, 0, 0);                       # ld [0]      nr
+    _gr_ins(&prog, 3, 0x15, 0, 1, _gr_nr_mprotect());
+    _gr_ins(&prog, 4, 0x06, 0, 0, 0x0005000C);              # ERRNO | ENOMEM
+    _gr_ins(&prog, 5, 0x06, 0, 0, 0x7FFF0000);              # ALLOW
+    var fprog: i64[2];
+    fprog[0] = 6;
+    fprog[1] = &prog;
+    var r = sys_prctl(38, 1, 0, 0, 0);                      # PR_SET_NO_NEW_PRIVS
+    if (r < 0) { return r; }
+    return sys_seccomp(1, 0, &fprog);                       # SECCOMP_SET_MODE_FILTER
+}
+
+# What this process has mapped: the bytes, and (in _gr_lines) the lines of /proc/self/maps. -1: it cannot be read.
+var _gr_lines = 0;
+var _gr_maps[8192];                                         # 64 KB
+fn _gr_mapped(): i64 {
+    var fd = sys_open("/proc/self/maps", 0, 0);
+    if (fd < 0) { return 0 - 1; }
+    var n = 0;
+    var k = sys_read(fd, &_gr_maps, 65535);
+    while (k > 0) {
+        n = n + k;
+        k = sys_read(fd, &_gr_maps + n, 65535 - n);
+    }
+    sys_close(fd);
+    var total = 0;
+    var lines = 0;
+    var i = 0;
+    while (i < n) {
+        var lo = 0;
+        var v = 0;
+        var c = load8(&_gr_maps + i);
+        while (c != 32 && i < n) {                          # "<lo>-<hi> "
+            if (c == 45) { lo = v; v = 0; }
+            elif (c >= 97) { v = v * 16 + c - 87; }
+            else { v = v * 16 + c - 48; }
+            i = i + 1;
+            c = load8(&_gr_maps + i);
+        }
+        total = total + v - lo;
+        lines = lines + 1;
+        while (i < n && load8(&_gr_maps + i) != 10) { i = i + 1; }
+        i = i + 1;
+    }
+    _gr_lines = lines;
+    if (lines == 0) { return 0 - 1; }
+    return total;
+}
+
+# The child. 0: refused, and nothing stays mapped. 10: a thread (or a stack) without its guard. 11: a mapping
+# stayed. 12: mmap_stack's answer is not the kernel's error. 97: no seccomp. 98: /proc/self/maps cannot be read.
+# 99: the filter does not do its part.
+fn _gr_child(which): i64 {
+    var page = mmap_anon(4096);
+    if (page == 0) { return 99; }
+    var ir = _gr_install();
+    if (ir == 0 - 38) { return 97; }
+    if (ir != 0) { return 99; }
+    if (cyr_mprotect(page, 4096, PROT_NONE) != 0 - 12) { return 99; }
+    var bytes = _gr_mapped();
+    var lines = _gr_lines;
+    if (bytes < 0) { return 98; }
+    if (which == 0) {
+        var t = thread_create(&_gr_body, 7);
+        if (t != 0) { thread_join(t); return 10; }
+    }
+    if (which == 1) {
+        if (thread_create_detached(&_gr_body, 7) != 0) { return 10; }
+    }
+    if (which == 2) {
+        var s = mmap_stack(65536);
+        if (s >= 0) { return 10; }
+        if (s != 0 - 12) { return 12; }
+    }
+    if (_gr_mapped() != bytes || _gr_lines != lines) { return 11; }
+    return 0;
+}
+
+fn _gr_run(which): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit_group(_gr_child(which)); }
+    if (pid < 0) { return 0 - 2; }
+    var st: i64[1];
+    st[0] = 0;
+    sys_waitpid(pid, &st, 0);
+    if (WIFEXITED(st[0]) != 1) { return 0 - 1; }
+    return WEXITSTATUS(st[0]);
+}
+#endif
+
+#ifdef CYRIUS_TARGET_MACOS
+#ifdef CYRIUS_ARCH_X86
+# Where the next mapping of a thread's size lands.
+fn _gr_next(): i64 {
+    var n = _THR_STACK + _THR_GUARD;
+    var p = mmap_anon(n);
+    if (p != 0) { cyr_munmap(p, n); }
+    return p;
+}
+
+# A thread whose guard cannot be set: 0 refused and nothing stays, 10 it ran, 11 its mapping stayed.
+fn _gr_mac(detached): i64 {
+    _THR_GUARD = 0 - 4096;
+    var before = _gr_next();
+    var got = 0;
+    if (detached == 1) { got = thread_create_detached(&_gr_body, 7); }
+    else {
+        got = thread_create(&_gr_body, 7);
+        if (got != 0) { thread_join(got); }
+    }
+    var after = _gr_next();
+    _THR_GUARD = 4096;
+    if (got != 0) { return 10; }
+    if (after != before) { return 11; }
+    return 0;
+}
+#endif
+#endif
+
+fn main(): i64 {
+    alloc_init();
+
+    test_group("a thread whose guard page cannot be set is refused, and nothing stays mapped");
+    var made = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    made = 1;
+    var e0 = _gr_run(0);
+    if (e0 == 97) {
+        # Only -ENOSYS from seccomp() comes here. Every real Linux host has seccomp and runs the rows.
+        assert_skip("mprotect refused: seccomp() is -ENOSYS here (qemu-user), it needs a real kernel");
+    } elif (e0 == 98) {
+        assert_skip("mprotect refused: /proc/self/maps cannot be read here, and the rows count what is mapped");
+    } else {
+        assert_neq(e0, 99, "the filter makes mprotect answer -ENOMEM (precondition)");
+        assert_eq(e0, 0,
+          "thread_create refuses, and nothing stays mapped (10: it ran unguarded, 11: a mapping stayed)");
+        assert_eq(_gr_run(1), 0, "thread_create_detached refuses, and nothing stays mapped (10, 11: as above)");
+        assert_eq(_gr_run(2), 0,
+          "mmap_stack answers mprotect's -ENOMEM, and nothing stays mapped (12: another answer)");
+    }
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_X86
+    made = 1;
+    assert_eq(_gr_mac(0), 0,
+      "thread_create refuses, and nothing stays mapped (10: it ran unguarded, 11: a mapping stayed)");
+    assert_eq(_gr_mac(1), 0, "thread_create_detached refuses, and nothing stays mapped (10, 11: as above)");
+    var u = thread_create(&_gr_body, 43);
+    assert_neq(u, 0, "and the next thread, with its guard, starts");
+    thread_join(u);
+    assert_eq(atomic_load(&_gr_ran), 43, "... and runs");
+    #endif
+    #endif
+    if (made == 0) { assert_skip("mprotect refused: this target's threads get no guard page from the library"); }
+
+    # After the refusal rows: on x86 macOS a joined thread's stack is unmapped by the thread itself, a moment
+    # after its join, and _gr_next would see it go.
+    #ifndef CYRIUS_TARGET_CX
+    test_group("a thread with its guard page runs, and its join answers 0");
+    var t = thread_create(&_gr_body, 41);
+    assert_neq(t, 0, "thread_create starts it");
+    assert_eq(thread_join(t), 0, "thread_join waits for it");
+    assert_eq(atomic_load(&_gr_ran), 41, "it ran");
+    #endif
+
+    #ifdef CYRIUS_TARGET_WIN
+    test_group("Windows: thread_join answers -1 for a handle it cannot wait on, and leaves it open");
+    var h = thread_create(&_gr_body, 42);
+    assert_neq(h, 0, "thread_create answers a handle");
+    assert_eq(thread_join(h), 0, "its join answers 0");
+    assert_eq(atomic_load(&_gr_ran), 42, "... after the thread ran");
+    assert_eq(thread_join(h), 0 - 1, "a second join, of a handle that is closed now, answers -1");
+    # A handle to this very thread that may be asked about but not waited on (no SYNCHRONIZE right).
+    var k32 = syscall(0xF013, "kernel32.dll");
+    var open_thread = syscall(0xF014, k32, "OpenThread");
+    assert_neq(open_thread, 0, "kernel32 has OpenThread (precondition)");
+    var q = callptr(open_thread, 0x0800, 0, gettid());      # THREAD_QUERY_LIMITED_INFORMATION
+    assert_neq(q, 0, "it opens this thread (precondition)");
+    assert_eq(thread_join(q), 0 - 1, "a join of a handle without the right to wait answers -1");
+    assert_eq(sys_close(q), 0, "... and left it open: closing it now works");
+    #endif
+
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);
