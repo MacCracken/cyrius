@@ -91,6 +91,7 @@
 # mutant: point_needs_a_digit src/frontend/ts/lex.cyr TS_BEGINS_NUMBER "if (load8(src + p) == 46) { return TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 1)); }" => "" -> "N number-point"
 # mutant: point_left_behind src/frontend/ts/lex.cyr TS_EMIT_INT "if (end < src_len && load8(src + end) == 46) {" => "if (end < src_len && load8(src + end) == 46 && TS_ISDIGIT(load8(src + end + 1)) == 1) {" -> "N number-point"
 # mutant: conditional_chains src/frontend/ts/lex.cyr TS_LEX_OP_QUESTION "if (c1 == 46 && TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 2)) == 0) {" => "if (c1 == 46) {" -> "N number-conditional"
+# mutant: any_tag_closes src/backend/js/emit.cyr _ej_jsx "            _js_bad = _js_ti;\n" => "" -> "B jsx-close"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -152,6 +153,7 @@ rest-of-line|for await (const x in y) { }|line 1: no JavaScript for 'await' here
 type-then-value|let a: Foo bar;|line 1: expected ';' before 'bar'
 type-then-type|declare const s: Foo bar;|line 1: expected ';' before 'bar'
 shorthand-default|({ a = 1 } = o);|line 1: cannot parse '=' here
+jsx-close|a = <b>x</b>;\nc = <b><i/>x</c>;|line 2: no JavaScript for 'c' here
 cut-short|f(|line 2: cannot parse the end of the file here
 no-operand|let a = ;|line 1: cannot parse ';' here
 async-line|o = { async\nm() {} };|line 2: cannot parse 'm' here
@@ -160,7 +162,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 30 ] || bad "B: $nb rows (floor 30)"
+[ "$nb" -ge 31 ] || bad "B: $nb rows (floor 31)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"

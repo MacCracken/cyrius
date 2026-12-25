@@ -567,6 +567,10 @@ fn _ej_jsx(ts_base, src, idx): i64 {
         var body = TS_AST_PAYLOAD(ts_base, idx, 2);
         _ej_jsx_children(ts_base, src, body);
         _tk(ts_base, TS_TOK_JSX_CLOSE_START);
+        # `<b>x</c>` closes nothing
+        if (_js_bad < 0 && _span_eq(src, name_span, load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8)) == 0) {
+            _js_bad = _js_ti;
+        }
         _tk(ts_base, TS_TOK_JSX_TAG_NAME);
         _tk(ts_base, TS_TOK_JSX_CLOSE_END);
     } else { _tk(ts_base, TS_TOK_JSX_SELF_CLOSE); }
