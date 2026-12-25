@@ -1558,7 +1558,7 @@ fn TS_JSX_BRACES(src, src_len, p): i64 {
 }
 
 # The element or the fragment whose `<` is at `p`. `<T>(x: T) => x` in front of a `"</b>"` is no element: where a `(`
-# follows the tag, only an end tag of its own name ends it.
+# follows the tag, past blanks or a line break too, only an end tag of its own name ends it.
 fn TS_JSX_END(src, src_len, p): i64 {
     var name = p + 1;
     var len = 0;
@@ -1584,7 +1584,7 @@ fn TS_JSX_END(src, src_len, p): i64 {
             else { return 0 - 1; }
             if (p < 0) { return 0 - 1; }
         }
-        if (TS_PEEK_CHAR(src, src_len, p, 0) != 40) { len = 0; }
+        if (TS_PEEK_CHAR(src, src_len, TS_JSX_BLANKS(src, src_len, p), 0) != 40) { len = 0; }
     }
     while (p >= 0 && p < src_len) {
         var c = load8(src + p);

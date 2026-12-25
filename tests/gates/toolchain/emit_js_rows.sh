@@ -244,6 +244,7 @@
 # mutant: default_runs_on src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (more == 0 && after != TS_TOK_KW_FROM) {" => "if (more < 0) {" -> "B import-default-no-comma"
 # mutant: default_comma_alone src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (more == 1 && after != TS_TOK_STAR && after != TS_TOK_LBRACE) {" => "if (more < 0) {" -> "B import-default-comma"
 # mutant: reserved_told_later src/frontend/ts/parse.cyr TS_PARSE_EXPORT "            store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX, _ts_spec_reserved);\n" => "" -> "B export-reserved"
+# mutant: only_a_tight_bracket src/frontend/ts/lex.cyr TS_JSX_END "TS_JSX_BLANKS(src, src_len, p), 0) != 40)" => "p, 0) != 40)" -> "J generic-spaced"
 set -u
 CC=${CYCC:-}
 case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
@@ -794,9 +795,11 @@ tag-values|<><A/><Ab1/><_a/><$/></>|h(null, null, h(A, null), h(Ab1, null), h(_a
 tag-strings|<><a/><a-b/><A-b/><a:b/><A:b/><a:b-c/></>|h(null, null, h("a", null), h("a-b", null), h("A-b", null), h("a:b", null), h("A:b", null), h("a:b-c", null))
 tag-later|@class C { a = () => <this.x/>; b = <this.z.x/>; constructor(private x) {} }|class C {\n  x;\n  a = () => h(this.x, null);\n  b = h(this.z.x, null);\n  constructor(x) {\n    this.x = x;\n  }\n}
 tag-enum|@enum E { A = 1, B = f(<A/>, <A.b/>, <c.A/>, <C/>) }|var E;\n(function (E) {\n  E[E["A"] = 1] = "A";\n  E[E["B"] = f(h(E.A, null), h(E.A.b, null), h(c.A, null), h(C, null))] = "B";\n})(E \0174\0174 (E = {}));
+generic-spaced|@f = <T> (x: T) => x;\ng = <T>\n  (x: T) => x;\nh = <T> /* a */ (x: T) => x;\ns = "</b>";|f = (x) => x;\ng = (x) => x;\nh = (x) => x;\ns = "</b>";
+brackets-after-tag|<b> (1)<i>\n (2)</i></b>|h("b", null, " (1)", h("i", null, "(2)"))
 ROWS
 unset CYRIUS_JSX_PRAGMA
-[ "$nj" -ge 50 ] || bad "J: $nj rows (floor 50)"
+[ "$nj" -ge 52 ] || bad "J: $nj rows (floor 52)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
