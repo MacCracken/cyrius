@@ -10,8 +10,9 @@
 #
 # ROWS, each in a child that refuses itself the call, stopped after 20 s: A the async reactor's parks, async_resolve
 # and async_timeout; T the native TLS client; L the libssl client (x86_64, where libssl.so.3 and the dlopen helper
-# are); S each of them again while a handled signal comes in every 20 ms. Linux alone has seccomp; qemu-user has
-# none. That a libssl upload is not cut there: L12 of crypto/tls_libssl_idle_timeout.tcyr. CHANGELOG [6.8.3]
+# are); S each of them again, but for the park beside a woken fd, while a handled signal comes in every 20 ms. Linux
+# alone has seccomp; qemu-user has none. That a libssl upload is not cut there: L12 of
+# crypto/tls_libssl_idle_timeout.tcyr. CHANGELOG [6.8.3]
 include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -150,7 +151,8 @@ fn _rc_child(what, signals): i64 {
         var hl = async_spawn(rt, &_rc_park, &l);            # the last one spawned runs first
         g[2] = hl;
         async_run(rt);
-        # Fewer when signals halve them. 30 of 100 ms: the long one never ended beside them.
+        # Fewer when signals halve them. For 7, 30 parks mean that the long one never ended beside them; for 8, 30 is
+        # right: no time has passed.
         if (task_join(rt, hl) == 11 && (g[3] == want || (signals == 1 && g[3] < want))) { return 0; }
         return 1;
     }
