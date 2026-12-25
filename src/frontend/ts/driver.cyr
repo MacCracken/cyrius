@@ -137,13 +137,11 @@ if (_ts_emit_js_mode == 1) {
     }
     var _ej_lex_n = TS_LEX(_ts_base, S + _SRCB, bl);
     if (_ej_lex_n < 0) {
-        syscall(SYS_WRITE, 2, "ts lex error before emit\n", 25);
-        syscall(SYS_EXIT, 1);
+        syscall(SYS_EXIT, TS_JS_REFUSE_LEX(_ts_base));
     }
     var _ej_parse_n = TS_PARSE(_ts_base);
     if (_ej_parse_n < 0) {
-        syscall(SYS_WRITE, 2, "ts parse error before emit\n", 27);
-        syscall(SYS_EXIT, 1);
+        syscall(SYS_EXIT, TS_JS_REFUSE_PARSE(_ts_base, S + _SRCB));
     }
     var _ej_rc = TS_JS_EMIT(_ts_base, S + _SRCB);
     syscall(SYS_EXIT, _ej_rc);

@@ -533,10 +533,11 @@ fn ts_parse_test_ts_parse_p51() {
     test_group("labeled statements");
     
     s = _ts_parse_p51_parse_first_stmt("outer: for (let i = 0; i < 10; i = i + 1) { break outer; }");
-    assert_eq(TS_AST_KIND(ts_base, s), TS_AST_STMT_FOR, "outer: for(...) { break outer; }");
+    assert_eq(TS_AST_KIND(ts_base, s), TS_AST_STMT_LABELED, "outer: for(...) { break outer; }");
+    assert_eq(TS_AST_KIND(ts_base, TS_AST_PAYLOAD(ts_base, s, 1)), TS_AST_STMT_FOR, "the labeled statement is the for");
     
     s = _ts_parse_p51_parse_first_stmt("label: while (true) { continue label; }");
-    assert_eq(TS_AST_KIND(ts_base, s), TS_AST_STMT_WHILE, "label: while { continue label; }");
+    assert_eq(TS_AST_KIND(ts_base, s), TS_AST_STMT_LABELED, "label: while { continue label; }");
     
     # ─── computed-key destructure ────────────────────────────────────
     test_group("computed-key destructure");

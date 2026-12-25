@@ -79,6 +79,9 @@ var TS_LS_PREV_END_LINE   = 72;        # the line the previous token ended on
 
 # A ts_tok_lines entry is `line | flags`: the line in the low 32 bits, and above it
 var TS_TOKF_NL            = 0x100000000;   # a line break stands between this token and the one before it
+var TS_TOKF_UNIQUE        = 0x200000000;   # the word `unique`
+var TS_TOKF_ERASED        = 0x400000000;   # type-only: the parser consumed it and the JavaScript has none of it
+var TS_TOKF_KIND1         = 0x800000000;   # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
 
 # ================================================================
 # Token type enum — TypeScript
@@ -533,6 +536,12 @@ fn TS_EMIT_IDENT_FINISH(ts_base, src, start, end): i64 {
     var tok = TS_KW_LOOKUP(src, start, name_len);
     var val = (start * 16777216) + name_len;
     TS_ADDTOK(ts_base, tok, val);
+    if (tok == TS_TOK_IDENT && name_len == 6) {
+        if (_ts_memeq(src + start, "unique", 6) == 1) {
+            var lw = ts_base + TS_TOK_LINES_OFF + (TS_GTCNT(ts_base) - 1) * 8;
+            store64(lw, load64(lw) | TS_TOKF_UNIQUE);
+        }
+    }
     return end;
 }
 
@@ -636,6 +645,14 @@ fn TS_EMIT_INT(ts_base, src, src_len, start): i64 {
                 }
             }
         }
+    }
+    # `10n` is one BigInt literal (never on a fraction or an exponent). A name or a digit right
+    # after a number is an error (`1abc`, `1.5n`): it lexed as two tokens, and they became two statements.
+    if (is_float == 0 && end < src_len) {
+        if (load8(src + end) == 110) { end = end + 1; }
+    }
+    if (end < src_len) {
+        if (TS_ISIDPART(load8(src + end)) == 1) { TS_SETERR(ts_base, 20); return 0 - 1; }
     }
     var lit_len = end - start;
     var val = (start * 16777216) + lit_len;

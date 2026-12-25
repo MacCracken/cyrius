@@ -227,7 +227,7 @@ fn ts_parse_test_ts_parse_p25() {
     assert_eq(TS_AST_KIND(ts_base, s), TS_AST_DECL_CLASS, "extends + implements");
     var ext_t = TS_AST_PAYLOAD(ts_base, s, 2);
     assert(ext_t > 0, "extends type stored");
-    assert_eq(TS_AST_KIND(ts_base, ext_t), TS_AST_TYPE_REF, "extends -> TYPE_REF");
+    assert_eq(TS_AST_KIND(ts_base, ext_t), TS_AST_EXPR_IDENT, "extends -> an expression");
     var impl_off = TS_AST_PAYLOAD(ts_base, s, 3);
     assert(impl_off > 0, "implements offset stored");
     
@@ -670,7 +670,7 @@ fn ts_parse_test_keyword_names() {
     assert_eq(_ts_parse_kw_kind("type type = { [type: string]: namespace.type };"), TS_AST_DECL_TYPE_ALIAS, "an alias, an index key");
     assert_eq(_ts_parse_kw_kind("type T<U> = U extends Array<infer type> ? 1 : 2;"), TS_AST_DECL_TYPE_ALIAS, "an inferred type");
     assert_eq(_ts_parse_kw_kind("declare function from(a: number): void;"), TS_AST_DECL_FUNCTION, "an ambient function");
-    assert_eq(_ts_parse_kw_kind("namespace from.type { type T = 1 }"), TS_AST_DECL_INTERFACE, "a namespace path");
+    assert_eq(_ts_parse_kw_kind("namespace from.type { type T = 1 }"), TS_AST_DECL_NAMESPACE, "a namespace path");
 
     test_group("the same word is a variable elsewhere");
     assert_eq(_ts_parse_kw_kind("type = 1;"), TS_AST_STMT_EXPR, "type = 1");
@@ -744,6 +744,65 @@ fn ts_parse_test_type_members() {
     return 0;
 }
 
+# ── what the parser records for --emit-js ─────────────────
+# The tokens of `src` that are no type's, the end of the file aside: what the emitter has to write.
+fn _ts_parse_written(src) {
+    if (_ts_parse_p25_parse_first_stmt(src) < 0) { return 0 - TS_PARSE_GETERR(ts_base); }
+    var i = 0;
+    var n = 0;
+    while (TS_PEEKT(ts_base, i) != TS_TOK_EOF) {
+        if (TS_TOK_HAS(ts_base, i, TS_TOKF_ERASED) == 0) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+# The flags of the first member of the class that `src` is, `async`'s bit included.
+fn _ts_parse_member_flags(src) {
+    var s = _ts_parse_p25_parse_first_stmt(src);
+    if (s < 0) { return 0 - TS_PARSE_GETERR(ts_base); }
+    var m = TS_AST_CHILDREN_GET(ts_base, TS_AST_PAYLOAD(ts_base, s, 1));
+    return (TS_AST_SPAN(ts_base, m) >> 48) << 48;
+}
+fn ts_parse_test_records() {
+    test_group("a member's modifiers are recorded");
+    var async_bit = 0x1000000000000;
+    assert_eq(_ts_parse_member_flags("class C { m() {} }"), 0, "none");
+    assert_eq(_ts_parse_member_flags("class C { static m() {} }"), TS_ASTF_STATIC, "static");
+    assert_eq(_ts_parse_member_flags("class C { static async *m() {} }"), TS_ASTF_STATIC | async_bit | TS_ASTF_GEN,
+      "static async *");
+    assert_eq(_ts_parse_member_flags("class C { private get m() {} }"), TS_ASTF_GET, "get");
+    assert_eq(_ts_parse_member_flags("class C { set m(v) {} }"), TS_ASTF_SET, "set");
+    assert_eq(_ts_parse_member_flags("class C { get() {} }"), 0, "get, the name");
+    assert_eq(_ts_parse_member_flags("class C { async\nm() {} }"), 0, "async on a line of its own, a field");
+    assert_eq(_ts_parse_member_flags("class C { static\nm() {} }"), TS_ASTF_STATIC, "static on a line of its own");
+    assert_eq(_ts_parse_member_flags("class C { abstract m(): 1; }"), TS_ASTF_ERASED, "abstract");
+    assert_eq(_ts_parse_member_flags("class C { declare m: 1; }"), TS_ASTF_ERASED, "declare");
+    assert_eq(_ts_parse_member_flags("class C { m(): 1; m() {} }"), TS_ASTF_ERASED, "an overload signature");
+
+    test_group("the tokens of a type are marked");
+    assert_eq(_ts_parse_written("let a: B<C[]> = d;"), 5, "an annotation");
+    assert_eq(_ts_parse_written("let a: unique symbol;"), 3, "unique symbol");
+    assert_eq(_ts_parse_written("a = b as C satisfies D;"), 4, "as, satisfies");
+    assert_eq(_ts_parse_written("class A<T> extends B<T> implements C, D { private e?: F; }"), 8, "a class");
+    assert_eq(_ts_parse_written("declare function f(a: 1): 2;"), 0, "an ambient function");
+    assert_eq(_ts_parse_written("namespace N { type T = 1 }"), 0, "a namespace of types");
+    assert_eq(_ts_parse_written("import { type A, b } from \"m\";"), 7, "a type-only specifier and its comma");
+
+    test_group("type arguments, or comparisons");
+    assert_eq(_ts_parse_written("f<A<B<C>>>(d);"), 5, "closed by one token");
+    assert_eq(_ts_parse_written("f<<T>(a: T) => T>(d);"), 5, "opened by one token");
+    assert_eq(_ts_parse_written("f<-1 | 0>(d);"), 5, "a negative number");
+    assert_eq(_ts_parse_written("new M<K, V>;"), 3, "with no call");
+    assert_eq(_ts_parse_written("f<T>\nd;"), 3, "before a line break");
+    assert_eq(_ts_parse_written("f(a < b, c > d);"), 11, "two comparisons in a call");
+    assert_eq(_ts_parse_written("a = b < c > d;"), 8, "two in a row");
+    # The attempt splits the `>>` and goes back: the token is whole again.
+    assert_eq(_ts_parse_written("a = b < c<d>> e;"), 10, "a comparison and a shift");
+    assert_eq(TS_PEEKT(ts_base, 7), TS_TOK_GT_GT, "the shift is one token");
+    assert_eq(TS_PEEKLINE(ts_base, 7), 1, "its line is what it was");
+    return 0;
+}
+
 ts_parse_test_ts_parse_p25();
 ts_parse_test_ts_parse_p26();
 ts_parse_test_ts_parse_p44();
@@ -751,6 +810,7 @@ ts_parse_test_ts_parse_p45();
 ts_parse_test_ts_parse_p47();
 ts_parse_test_keyword_names();
 ts_parse_test_type_members();
+ts_parse_test_records();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

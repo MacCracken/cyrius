@@ -182,7 +182,7 @@ _macho() {   # _macho LABEL FILE CPUTYPE-LE-HEX
     [ -s "$_f" ] || { bad "axis 3 $1: not built"; return 0; }
     hdr=$(od -An -tx1 -N8 "$_f" | tr -d ' \n')
     if [ "$hdr" != "cffaedfe$3" ]; then bad "axis 3 $1: header $hdr (want cffaedfe$3)"; return 0; fi
-    if grep -q 'ts parse error: code=' "$_f" && grep -q 'ts lex error before emit' "$_f"; then ok
+    if grep -q 'ts parse error: code=' "$_f" && grep -q ': ts lex error, code ' "$_f"; then ok
     else bad "axis 3 $1: the TS modes' diagnostics are not in the binary — the modes are not linked in"; fi
 }
 for d in $(drivers here=none); do

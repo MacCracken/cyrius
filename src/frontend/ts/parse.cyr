@@ -139,6 +139,7 @@ var TS_AST_STMT_SWITCH          = 114;      # payload[0] = expr, [1] = case list
 var TS_AST_STMT_SWITCH_CASE     = 115;      # payload[0] = expr (null = default), [1] = stmt list
 var TS_AST_STMT_LABELED         = 116;      # payload[0] = label name, [1] = stmt
 var TS_AST_STMT_VAR_DECL        = 117;      # payload[0] = kind (var/let/const), [1] = bindings list
+var TS_AST_STMT_EMPTY           = 118;      # a lone `;`: the body of `while (f());`
 
 # Declarations (200-299)
 var TS_AST_DECL_FUNCTION        = 200;      # payload: name, type-params, params, return-type, body
@@ -151,6 +152,9 @@ var TS_AST_DECL_PROPERTY        = 206;      # class field; payload: name, type, 
 var TS_AST_DECL_METHOD          = 207;      # payload: kind (method/get/set), name, params, return-type, body, modifiers
 var TS_AST_DECL_CONSTRUCTOR     = 208;
 var TS_AST_DECL_TYPE_PARAM      = 209;      # generic type param; payload: name, constraint, default
+var TS_AST_DECL_ENUM            = 210;      # payload[0] = name span, [1] = members list
+var TS_AST_ENUM_MEMBER          = 211;      # payload[0] = name span, [1] = initializer (0 = none)
+var TS_AST_DECL_NAMESPACE       = 212;      # payload[0] = name span, [1] = it holds a value: refused by the emitter
 
 # Type expressions (300-399)
 var TS_AST_TYPE_PRIMITIVE       = 300;      # payload[0] = primitive kind (string/number/etc.)
@@ -269,6 +273,27 @@ fn TS_AST_CONSUME_ASYNC(ts_base, idx): i64 {
     if (flag == 0) { return 0; }
     store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_PENDING_ASYNC, 0);
     TS_AST_SET_ASYNC(ts_base, idx);
+    return 0;
+}
+
+# The span's bits 49 and up carry what else changes the JavaScript, as bit 48 carries `async`. Only nodes
+# whose span the emitter never prints as source text take one (no literal, no template chunk).
+var TS_ASTF_STATIC    = 0x2000000000000;    # bit 49: `static` member
+var TS_ASTF_GEN       = 0x4000000000000;    # bit 50: generator (`*`), and `yield*`
+var TS_ASTF_GET       = 0x8000000000000;    # bit 51: `get` accessor
+var TS_ASTF_SET       = 0x10000000000000;   # bit 52: `set` accessor
+var TS_ASTF_ERASED    = 0x20000000000000;   # bit 53: a declaration with no JavaScript (declare, abstract, an overload)
+var TS_ASTF_PARAMPROP = 0x40000000000000;   # bit 54: a constructor parameter that declares a field
+var TS_ASTF_NESTED    = 0x80000000000000;   # bit 55: an enum inside a function or a block
+
+fn TS_AST_SET_FLAG(ts_base, idx, flag): i64 {
+    var span_addr = ts_base + TS_AST_NODES_OFF + idx * TS_AST_NODE_SIZE + 8;
+    store64(span_addr, load64(span_addr) | flag);
+    return 0;
+}
+
+fn TS_AST_HAS(ts_base, idx, flag): i64 {
+    if ((TS_AST_SPAN(ts_base, idx) & flag) != 0) { return 1; }
     return 0;
 }
 
@@ -482,6 +507,52 @@ fn TS_PARSE_NL(ts_base, n): i64 {
     return TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base) + n, TS_TOKF_NL);
 }
 
+# Tokens [from, current) are type-only: the JavaScript has none of them. Every token that is NOT marked
+# here has to be written by the emitter (src/backend/js/emit.cyr _tk), which refuses the file otherwise.
+fn TS_PARSE_ERASE(ts_base, from): i64 {
+    var end = TS_PARSE_IDX(ts_base);
+    var i = from;
+    while (i < end) {
+        var at = ts_base + TS_TOK_LINES_OFF + i * 8;
+        store64(at, load64(at) | TS_TOKF_ERASED);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Consume the current token as type-only.
+fn TS_PARSE_CONSUME_ERASED(ts_base): i64 {
+    TS_PARSE_CONSUME(ts_base);
+    return TS_PARSE_ERASE(ts_base, TS_PARSE_IDX(ts_base) - 1);
+}
+
+# The first construct the parser accepts and the emitter has no JavaScript for: its name and its line.
+# --parse-ts ignores it; --emit-js refuses the file by it.
+var _ts_unsup = 0;
+var _ts_unsup_line = 0;
+var _ts_bad_end = 0 - 1;       # a token on the line of a type-only declaration that did not end, or -1
+
+# After a declaration with no JavaScript: it ended (`;`, `}`, a line break, the end of the block or the
+# file), or what follows it on the line is a piece of it the parser left behind. Written out, that piece
+# became a statement of its own (`declare const s: unique symbol;` -> `symbol;`).
+fn TS_PARSE_ERASED_END(ts_base): i64 {
+    var i = TS_PARSE_IDX(ts_base);
+    var last = TS_PEEKT(ts_base, i - 1);
+    var t = TS_PEEKT(ts_base, i);
+    if (last == TS_TOK_SEMI || last == TS_TOK_RBRACE) { return 0; }
+    if (t == TS_TOK_SEMI || t == TS_TOK_RBRACE || t == TS_TOK_EOF || TS_PARSE_NL(ts_base, 0) == 1) { return 0; }
+    if (_ts_bad_end < 0) { _ts_bad_end = i; }
+    return 0;
+}
+
+fn TS_PARSE_UNSUPPORTED(ts_base, what): i64 {
+    if (_ts_unsup == 0) {
+        _ts_unsup = what;
+        _ts_unsup_line = TS_PEEKLINE(ts_base, TS_PARSE_IDX(ts_base));
+    }
+    return 0;
+}
+
 fn TS_PARSE_GETERR(ts_base): i64 {
     return load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE);
 }
@@ -504,6 +575,10 @@ fn TS_PARSE_INIT(ts_base): i64 {
     _ts_cst_top = 0;
     _ts_cst_overflow = 0;
     _ts_for_in = 0 - 1;
+    _ts_unsup = 0;
+    _ts_unsup_line = 0;
+    _ts_bad_end = 0 - 1;
+    _ts_block_depth = 0;
     return 0;
 }
 
@@ -723,31 +798,25 @@ fn TS_PARSE_OBJECT_LITERAL(ts_base): i64 {
             # v6.1.15: per-method async, bound to THIS object method's own
             # node (not the ambient pending slot) so a nested arrow in the
             # method body can't steal it. Reset each iteration.
-            var mo_async = 0;
-            # Eat optional `async` / `get` / `set` modifier on object methods.
-            # Only consume when followed by a name + ( or < (method shape).
+            var mo_flags = 0;
+            # `async` / `get` / `set` is a modifier when a property name (or, after `async`, a `*`)
+            # follows it; before `:` `,` `(` `<` `}` it is the property's own name.
             var pre_t = TS_PARSE_PEEK(ts_base);
             if (pre_t == TS_TOK_KW_ASYNC || pre_t == TS_TOK_KW_GET || pre_t == TS_TOK_KW_SET) {
                 var ahead1 = TS_PARSE_PEEK_AHEAD(ts_base, 1);
-                var ahead2 = TS_PARSE_PEEK_AHEAD(ts_base, 2);
-                if (TS_IS_NAME_TOK(ahead1) == 1 || ahead1 == TS_TOK_STRING || ahead1 == TS_TOK_INT) {
-                    if (ahead2 == TS_TOK_LPAREN || ahead2 == TS_TOK_LT) {
-                        if (pre_t == TS_TOK_KW_ASYNC) { mo_async = 1; }
-                        TS_PARSE_CONSUME(ts_base);
-                    }
+                var pre_mod = TS_IS_PROP_NAME_TOK(ahead1);
+                if (pre_t == TS_TOK_KW_ASYNC) {
+                    if (ahead1 == TS_TOK_STAR) { pre_mod = 1; }
+                    if (TS_PARSE_NL(ts_base, 1) == 1) { pre_mod = 0; }
                 }
-                # `async *name()` — generator method after async modifier
-                if (ahead1 == TS_TOK_STAR) {
-                    TS_PARSE_CONSUME(ts_base);
-                    TS_PARSE_CONSUME(ts_base);   # *
-                }
-            }
-            # Bare `*name()` — generator without async
-            if (TS_PARSE_PEEK(ts_base) == TS_TOK_STAR) {
-                if (TS_IS_NAME_TOK(TS_PARSE_PEEK_AHEAD(ts_base, 1)) == 1) {
+                if (pre_mod == 1) {
+                    if (pre_t == TS_TOK_KW_ASYNC) { mo_flags = 0x1000000000000; }
+                    elif (pre_t == TS_TOK_KW_GET) { mo_flags = TS_ASTF_GET; }
+                    else { mo_flags = TS_ASTF_SET; }
                     TS_PARSE_CONSUME(ts_base);
                 }
             }
+            if (TS_PARSE_MATCH(ts_base, TS_TOK_STAR) == 1) { mo_flags = mo_flags | TS_ASTF_GEN; }
             var t = TS_PARSE_PEEK(ts_base);
             if (t == TS_TOK_ELLIPSIS) {
                 TS_PARSE_CONSUME(ts_base);
@@ -757,41 +826,15 @@ fn TS_PARSE_OBJECT_LITERAL(ts_base): i64 {
                 if (sp < 0) { return 0 - 1; }
                 TS_AST_SET_PAYLOAD(ts_base, sp, 0, inner);
                 TS_CST_PUSH(sp);
-            } elif (t == TS_TOK_LBRACKET) {
-                # Computed property name: { [expr]: value }
-                TS_PARSE_CONSUME(ts_base);
-                var ckey = TS_PARSE_ASSIGN(ts_base);
-                if (ckey < 0) { return 0 - 1; }
-                if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACKET) < 0) { return 0 - 1; }
-                if (TS_PARSE_EXPECT(ts_base, TS_TOK_COLON) < 0) { return 0 - 1; }
-                var cval = TS_PARSE_ASSIGN(ts_base);
-                if (cval < 0) { return 0 - 1; }
-                var cpa = TS_AST_PUSH(ts_base, TS_AST_PROPERTY_ASSIGN, 0);
-                if (cpa < 0) { return 0 - 1; }
-                TS_AST_SET_PAYLOAD(ts_base, cpa, 0, ckey);
-                TS_AST_SET_PAYLOAD(ts_base, cpa, 1, cval);
-                TS_CST_PUSH(cpa);
             } else {
-                # Property: key [: value]
-                var key_span = TS_PARSE_TOK_VAL(ts_base);
-                # Accept IDENT, STRING, INT, FLOAT and any keyword-range
-                # token (>= 100) as property names — JS lets ANY identifier
-                # name (incl. reserved + contextual kws) be a property.
-                # Computed [expr]: deferred for v5.7.x.
-                var _kok = 0;
-                if (t == TS_TOK_IDENT) { _kok = 1; }
-                elif (t == TS_TOK_STRING) { _kok = 1; }
-                elif (t == TS_TOK_INT) { _kok = 1; }
-                elif (t == TS_TOK_FLOAT) { _kok = 1; }
-                elif (t >= 100) { _kok = 1; }
-                if (_kok == 0) {
-                    store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 4);
-                    store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_TOK_IDX,
-                      load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX));
+                # Property: key [: value]. The key is a name (any word), a string, a number or [expr].
+                var key_span = TS_PARSE_PROP_NAME(ts_base);
+                if (key_span < 0) { return 0 - 1; }
+                var pkk = TS_PARSE_PEEK(ts_base);
+                if (mo_flags != 0 && pkk != TS_TOK_LPAREN && pkk != TS_TOK_LT) {
+                    TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN);
                     return 0 - 1;
                 }
-                TS_PARSE_CONSUME(ts_base);
-                var pkk = TS_PARSE_PEEK(ts_base);
                 if (pkk == TS_TOK_COLON) {
                     TS_PARSE_CONSUME(ts_base);
                     var v = TS_PARSE_ASSIGN(ts_base);
@@ -809,24 +852,21 @@ fn TS_PARSE_OBJECT_LITERAL(ts_base): i64 {
                     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
                     var mp_o = TS_PARSE_ARROW_PARAMS(ts_base);
                     if (mp_o < 0) { return 0 - 1; }
-                    var mr_o = 0;
-                    if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-                        TS_PARSE_CONSUME(ts_base);
-                        mr_o = TS_PARSE_TYPE(ts_base);
-                        if (mr_o < 0) { return 0 - 1; }
-                    }
+                    var mr_o = TS_PARSE_TYPE_ANNOT(ts_base);
+                    if (mr_o < 0) { return 0 - 1; }
                     var mb_o = TS_PARSE_BLOCK(ts_base);
                     if (mb_o < 0) { return 0 - 1; }
                     var mn_o = TS_AST_PUSH(ts_base, TS_AST_DECL_METHOD, key_span);
                     if (mn_o < 0) { return 0 - 1; }
-                    if (mo_async == 1) { TS_AST_SET_ASYNC(ts_base, mn_o); }
+                    TS_AST_SET_FLAG(ts_base, mn_o, mo_flags);
                     TS_AST_SET_PAYLOAD(ts_base, mn_o, 0, key_span);
                     TS_AST_SET_PAYLOAD(ts_base, mn_o, 1, mp_o);
                     TS_AST_SET_PAYLOAD(ts_base, mn_o, 2, mr_o);
                     TS_AST_SET_PAYLOAD(ts_base, mn_o, 3, mb_o);
                     TS_CST_PUSH(mn_o);
                 } else {
-                    # Shorthand: { x } sugar for { x: x }
+                    # Shorthand: { x } sugar for { x: x } — a name, not a string, a number or [expr]
+                    if (TS_IS_NAME_TOK(t) == 0) { TS_PARSE_EXPECT(ts_base, TS_TOK_COLON); return 0 - 1; }
                     var sh = TS_AST_PUSH(ts_base, TS_AST_SHORTHAND_PROP, key_span);
                     if (sh < 0) { return 0 - 1; }
                     TS_AST_SET_PAYLOAD(ts_base, sh, 0, key_span);
@@ -1115,6 +1155,24 @@ fn TS_PARSE_IDENT_EXPR(ts_base): i64 {
     return n;
 }
 
+# `import.meta` / `new.target`: a member of the keyword. The caller has seen the keyword and the `.`.
+fn TS_PARSE_META_PROPERTY(ts_base): i64 {
+    var kw_v = TS_PARSE_TOK_VAL(ts_base);
+    TS_PARSE_CONSUME(ts_base);   # import / new
+    TS_PARSE_CONSUME(ts_base);   # .
+    var name_v = TS_PARSE_TOK_VAL(ts_base);
+    if (TS_IS_NAME_TOK(TS_PARSE_PEEK(ts_base)) == 0) { return TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT); }
+    TS_PARSE_CONSUME(ts_base);   # meta / target
+    var kw = TS_AST_PUSH(ts_base, TS_AST_EXPR_IDENT, kw_v);
+    if (kw < 0) { return 0 - 1; }
+    TS_AST_SET_PAYLOAD(ts_base, kw, 0, kw_v);
+    var m = TS_AST_PUSH(ts_base, TS_AST_EXPR_MEMBER, 0);
+    if (m < 0) { return 0 - 1; }
+    TS_AST_SET_PAYLOAD(ts_base, m, 0, kw);
+    TS_AST_SET_PAYLOAD(ts_base, m, 1, name_v);
+    return m;
+}
+
 # Primary: literal, identifier, paren, array, object, template, regex,
 # this/super, true/false/null/undefined.
 # (Arrow functions deferred — need lookahead to disambiguate from
@@ -1196,6 +1254,7 @@ fn TS_PARSE_PRIMARY(ts_base): i64 {
     # Any other `async` is an identifier: `async(x)` calls a function of that name, `async.map` is its
     # member. A line break after it leaves it an identifier too.
     if (t == TS_TOK_KW_ASYNC) {
+        # A line break after `async` leaves it an identifier.
         var ahead = TS_PARSE_PEEK_AHEAD(ts_base, 1);
         if (TS_PARSE_NL(ts_base, 1) == 1) { ahead = TS_TOK_EOF; }
         if (ahead == TS_TOK_KW_FUNCTION) {
@@ -1243,8 +1302,9 @@ fn TS_PARSE_PRIMARY(ts_base): i64 {
         if (imp_ahead == TS_TOK_LPAREN) {
             var imp_n = TS_AST_PUSH(ts_base, TS_AST_EXPR_CALL, 0);
             if (imp_n < 0) { return 0 - 1; }
-            var imp_callee = TS_AST_PUSH(ts_base, TS_AST_EXPR_IDENT, 0);
+            var imp_callee = TS_AST_PUSH(ts_base, TS_AST_EXPR_IDENT, v);
             if (imp_callee < 0) { return 0 - 1; }
+            TS_AST_SET_PAYLOAD(ts_base, imp_callee, 0, v);
             TS_PARSE_CONSUME(ts_base);   # import
             TS_PARSE_CONSUME(ts_base);   # (
             var imp_args = TS_PARSE_ARGS(ts_base);
@@ -1254,25 +1314,13 @@ fn TS_PARSE_PRIMARY(ts_base): i64 {
             return imp_n;
         }
         if (imp_ahead == TS_TOK_DOT) {
-            # import.meta — synthesize an IDENT node and consume.
-            TS_PARSE_CONSUME(ts_base);   # import
-            TS_PARSE_CONSUME(ts_base);   # .
-            var im_t = TS_PARSE_PEEK(ts_base);
-            if (TS_IS_NAME_TOK(im_t) == 0) {
-                store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 6);
-                return 0 - 1;
-            }
-            TS_PARSE_CONSUME(ts_base);   # meta (or any name)
-            return TS_AST_PUSH(ts_base, TS_AST_EXPR_IDENT, 0);
+            return TS_PARSE_META_PROPERTY(ts_base);   # import.meta
         }
     }
     # `new.target` meta-property — rare.
     if (t == TS_TOK_KW_NEW) {
         if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_DOT) {
-            TS_PARSE_CONSUME(ts_base);   # new
-            TS_PARSE_CONSUME(ts_base);   # .
-            TS_PARSE_CONSUME(ts_base);   # target (any IDENT)
-            return TS_AST_PUSH(ts_base, TS_AST_EXPR_IDENT, 0);
+            return TS_PARSE_META_PROPERTY(ts_base);
         }
     }
     # Generic arrow expression: `<T extends U>(args) => body`
@@ -1325,7 +1373,7 @@ fn TS_PARSE_PRIMARY(ts_base): i64 {
 # new Target(args) — supports `new new Foo()` chain via recursion.
 # Per spec, `new X` (no args) is also valid.
 fn TS_PARSE_NEW(ts_base): i64 {
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_NEW) {
+    if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_NEW && TS_PARSE_PEEK_AHEAD(ts_base, 1) != TS_TOK_DOT) {
         TS_PARSE_CONSUME(ts_base);
         var ctor = TS_PARSE_NEW(ts_base);
         if (ctor < 0) { return 0 - 1; }
@@ -1345,59 +1393,88 @@ fn TS_PARSE_NEW(ts_base): i64 {
     return TS_PARSE_PRIMARY(ts_base);
 }
 
-# Member / index / call chain (left-associative). After parsing the
-# leftmost primary/new, repeatedly extend with .foo, ?.foo, [idx],
-# Lookahead disambiguation: at a `<` in expression context, decide
-# whether it's the start of a type-arg list (`f<T>(args)`) vs. a
-# binary less-than. We scan forward through the would-be type-args,
-# tracking nesting; if we find a matching `>` (incl. via the `>>`-
-# split tokens) and the token after is LPAREN, this is a generic call.
-fn TS_LOOKAHEAD_IS_TYPE_ARG_CALL(ts_base): i64 {
-    var start = load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX);
-    var i = start + 1;     # past LT
-    var depth = 1;         # outer < depth
-    var paren_d = 0;       # ( ) nesting
-    var brace_d = 0;       # { } nesting
-    var brack_d = 0;       # [ ] nesting
-    var max_scan = start + 512;
-    while (depth > 0) {
-        if (i >= max_scan) { return 0; }
-        var t = TS_PEEKT(ts_base, i);
-        if (t == TS_TOK_EOF) { return 0; }
-        # At outer depth (no nested parens/braces/brackets), some tokens
-        # would only make sense as binary operators — reject.
-        var outer = 0;
-        if (paren_d == 0 && brace_d == 0 && brack_d == 0) { outer = 1; }
-        if (outer == 1) {
-            if (t == TS_TOK_SEMI) { return 0; }
-            if (t == TS_TOK_EQ) { return 0; }
-            if (t == TS_TOK_PLUS) { return 0; }
-            if (t == TS_TOK_MINUS) { return 0; }
-            if (t == TS_TOK_STAR) { return 0; }
-            if (t == TS_TOK_SLASH) { return 0; }
-            if (t == TS_TOK_PERCENT) { return 0; }
-            if (t == TS_TOK_AMP_AMP) { return 0; }
-            if (t == TS_TOK_PIPE_PIPE) { return 0; }
+# `<T, U<V>>` in an expression, consumed as type-only. 0, or -1 when it is no list of types closed by one `>`.
+fn TS_PARSE_TYPE_ARGS(ts_base): i64 {
+    var from = TS_PARSE_IDX(ts_base);
+    var n = 0;
+    # In `f<<T>(a: T) => any>(g)` one token holds the list's `<` and the first type's.
+    if (TS_PARSE_PEEK(ts_base) == TS_TOK_LT_LT) { TS_TOK_SPLIT(ts_base, from, TS_TOK_LT); }
+    else { TS_PARSE_CONSUME(ts_base); }
+    while (TS_PARSE_PEEK(ts_base) != TS_TOK_GT) {
+        if (n > 0) {
+            if (TS_PARSE_EXPECT(ts_base, TS_TOK_COMMA) < 0) { return 0 - 1; }
         }
-        if (t == TS_TOK_LPAREN) { paren_d = paren_d + 1; }
-        elif (t == TS_TOK_RPAREN) { paren_d = paren_d - 1; }
-        elif (t == TS_TOK_LBRACE) { brace_d = brace_d + 1; }
-        elif (t == TS_TOK_RBRACE) { brace_d = brace_d - 1; }
-        elif (t == TS_TOK_LBRACKET) { brack_d = brack_d + 1; }
-        elif (t == TS_TOK_RBRACKET) { brack_d = brack_d - 1; }
-        elif (t == TS_TOK_LT && outer == 1) { depth = depth + 1; }
-        elif (t == TS_TOK_GT && outer == 1) { depth = depth - 1; }
-        elif (t == TS_TOK_GT_GT && outer == 1) { depth = depth - 2; }
-        elif (t == TS_TOK_GT_GT_GT && outer == 1) { depth = depth - 3; }
-        i = i + 1;
-        if (paren_d < 0 || brace_d < 0 || brack_d < 0) { return 0; }
-        if (depth < 0) { return 0; }
+        if (TS_PARSE_TYPE(ts_base) < 0) { return 0 - 1; }
+        n = n + 1;
     }
-    if (TS_PEEKT(ts_base, i) == TS_TOK_LPAREN) { return 1; }
+    TS_PARSE_CONSUME(ts_base);   # >
+    return TS_PARSE_ERASE(ts_base, from);
+}
+
+# 1 for a word no expression begins with.
+fn TS_IS_STMT_KW(t): i64 {
+    if (t == TS_TOK_KW_VAR || t == TS_TOK_KW_CONST || t == TS_TOK_KW_RETURN || t == TS_TOK_KW_IF) { return 1; }
+    if (t == TS_TOK_KW_ELSE || t == TS_TOK_KW_FOR || t == TS_TOK_KW_WHILE || t == TS_TOK_KW_DO) { return 1; }
+    if (t == TS_TOK_KW_BREAK || t == TS_TOK_KW_CONTINUE || t == TS_TOK_KW_SWITCH || t == TS_TOK_KW_CASE) { return 1; }
+    if (t == TS_TOK_KW_DEFAULT || t == TS_TOK_KW_THROW || t == TS_TOK_KW_TRY || t == TS_TOK_KW_CATCH) { return 1; }
+    if (t == TS_TOK_KW_FINALLY || t == TS_TOK_KW_EXTENDS || t == TS_TOK_KW_EXPORT || t == TS_TOK_KW_ENUM) { return 1; }
+    if (t == TS_TOK_KW_DEBUGGER || t == TS_TOK_KW_WITH) { return 1; }
     return 0;
 }
 
-# (args), ?.( args ), ?.[ idx ].
+# 1 for a token an expression can begin with. (A binary operator was asked for before.)
+fn TS_BEGINS_EXPR(t): i64 {
+    if (t >= TS_TOK_IDENT && t <= TS_TOK_TEMPLATE_HEAD) { return 1; }     # a name, a literal
+    if (t == TS_TOK_REGEX || t == TS_TOK_LPAREN || t == TS_TOK_LBRACKET || t == TS_TOK_LBRACE) { return 1; }
+    if (t == TS_TOK_BANG || t == TS_TOK_TILDE || t == TS_TOK_PLUS_PLUS || t == TS_TOK_MINUS_MINUS) { return 1; }
+    if (t == TS_TOK_AT || t == TS_TOK_HASH || t == TS_TOK_JSX_OPEN_START || t == TS_TOK_JSX_FRAGMENT_OPEN) { return 1; }
+    if (t >= 100 && t < 300) { return 1 - TS_IS_STMT_KW(t); }
+    return 0;
+}
+
+# Whether the list just read is a list of type arguments, by the token after it: TypeScript's own rule
+# (canFollowTypeArgumentsInExpression). `a < b > c` is two comparisons, `f<T>;` and `new C<T>;` are not.
+fn TS_AFTER_TYPE_ARGS(ts_base): i64 {
+    var t = TS_PARSE_PEEK(ts_base);
+    if (t == TS_TOK_LPAREN || t == TS_TOK_TEMPLATE_NOSUB || t == TS_TOK_TEMPLATE_HEAD) { return 1; }
+    if (t == TS_TOK_LT || t == TS_TOK_GT || t == TS_TOK_PLUS || t == TS_TOK_MINUS) { return 0; }
+    if (TS_PARSE_NL(ts_base, 0) == 1 || TS_BINARY_PREC(t) > 0) { return 1; }
+    if (t == TS_TOK_KW_AS || t == TS_TOK_KW_SATISFIES) { return 1; }
+    return 1 - TS_BEGINS_EXPR(t);
+}
+
+# At a `<` after an expression: 1 when it opens type arguments, and they are consumed; else 0, the parser is
+# back at the `<` and nothing of the attempt is left. The tokens decide by being read as types: a scan for the
+# closing `>` took `f<-1>(x)` and `t<T>`x`` for two comparisons each.
+fn TS_TRY_TYPE_ARGS(ts_base): i64 {
+    var st = ts_base + TS_PARSE_STATE_OFF;
+    var at = TS_PARSE_IDX(ts_base);
+    var nodes = load64(st + TS_PS_NODE_COUNT);
+    var used = load64(st + TS_PS_CHILDREN_USED);
+    var pend = load64(st + TS_PS_PENDING_ASYNC);
+    var top = _ts_cst_top;
+    var unsup = _ts_unsup;
+    var unsup_line = _ts_unsup_line;
+    if (TS_PARSE_TYPE_ARGS(ts_base) == 0) {
+        if (TS_AFTER_TYPE_ARGS(ts_base) == 1) { return 1; }
+    }
+    # Every token the attempt touched stands in [at, current].
+    var i = TS_PARSE_IDX(ts_base);
+    while (i >= at) { TS_TOK_RESTORE(ts_base, i); i = i - 1; }
+    store64(st + TS_PS_TOK_IDX, at);
+    store64(st + TS_PS_NODE_COUNT, nodes);
+    store64(st + TS_PS_CHILDREN_USED, used);
+    store64(st + TS_PS_PENDING_ASYNC, pend);
+    store64(st + TS_PS_ERR_CODE, 0);
+    store64(st + TS_PS_ERR_TOK_IDX, 0);
+    _ts_cst_top = top;
+    _ts_unsup = unsup;
+    _ts_unsup_line = unsup_line;
+    return 0;
+}
+
+# Member / index / call chain (left-associative). After parsing the leftmost primary/new, repeatedly extend
+# with .foo, ?.foo, [idx], (args), ?.( args ), ?.[ idx ], `<T>`.
 fn TS_PARSE_CALL_MEMBER(ts_base): i64 {
     var expr = TS_PARSE_NEW(ts_base);
     if (expr < 0) { return 0 - 1; }
@@ -1410,6 +1487,7 @@ fn TS_PARSE_CALL_MEMBER(ts_base): i64 {
             # Member name accepts ident + most keywords (TS allows
             # `obj.return`, etc. as property access).
             var name_v = TS_PARSE_TOK_VAL(ts_base);
+            if (TS_IS_NAME_TOK(name_t) == 0) { TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT); return 0 - 1; }
             TS_PARSE_CONSUME(ts_base);
             var dn = TS_AST_PUSH(ts_base, TS_AST_EXPR_MEMBER, 0);
             if (dn < 0) { return 0 - 1; }
@@ -1419,6 +1497,10 @@ fn TS_PARSE_CALL_MEMBER(ts_base): i64 {
         } elif (t == TS_TOK_Q_DOT) {
             TS_PARSE_CONSUME(ts_base);
             var nt = TS_PARSE_PEEK(ts_base);
+            if (nt == TS_TOK_LT || nt == TS_TOK_LT_LT) {
+                if (TS_PARSE_TYPE_ARGS(ts_base) < 0) { return 0 - 1; }     # a?.<T>()
+                nt = TS_PARSE_PEEK(ts_base);
+            }
             if (nt == TS_TOK_LPAREN) {
                 # Optional call: a?.()
                 TS_PARSE_CONSUME(ts_base);
@@ -1444,6 +1526,7 @@ fn TS_PARSE_CALL_MEMBER(ts_base): i64 {
             } else {
                 # Optional member: a?.b
                 var name_v2 = TS_PARSE_TOK_VAL(ts_base);
+                if (TS_IS_NAME_TOK(nt) == 0) { TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT); return 0 - 1; }
                 TS_PARSE_CONSUME(ts_base);
                 var om = TS_AST_PUSH(ts_base, TS_AST_EXPR_OPTIONAL_MEMBER, 0);
                 if (om < 0) { return 0 - 1; }
@@ -1470,76 +1553,22 @@ fn TS_PARSE_CALL_MEMBER(ts_base): i64 {
             TS_AST_SET_PAYLOAD(ts_base, c, 0, expr);
             TS_AST_SET_PAYLOAD(ts_base, c, 1, args2);
             expr = c;
-        } elif (t == TS_TOK_LT) {
-            # Possible generic call: `f<T>(args)`. Disambiguate via
-            # lookahead. If not a type-arg call, leave `<` for the
-            # binary parser to handle as comparison.
-            if (TS_LOOKAHEAD_IS_TYPE_ARG_CALL(ts_base) == 1) {
-                TS_PARSE_CONSUME(ts_base);   # <
-                # Skip type-args until matching > (split-aware). Each
-                # iteration handles ONE > worth — EXPECT_TYPE_GT
-                # rewrites GT_GT/GT_GT_GT in place to leave the
-                # remainder for the next iteration.
-                var depth = 1;
-                while (depth > 0) {
-                    var lt = TS_PARSE_PEEK(ts_base);
-                    if (lt == TS_TOK_LT) {
-                        depth = depth + 1;
-                        TS_PARSE_CONSUME(ts_base);
-                    } elif (lt == TS_TOK_GT || lt == TS_TOK_GT_GT
-                      || lt == TS_TOK_GT_GT_GT || lt == TS_TOK_GT_EQ
-                      || lt == TS_TOK_GT_GT_EQ || lt == TS_TOK_GT_GT_GT_EQ) {
-                        depth = depth - 1;
-                        if (TS_PARSE_EXPECT_TYPE_GT(ts_base) < 0) { return 0 - 1; }
-                    } else {
-                        TS_PARSE_CONSUME(ts_base);
-                    }
-                }
-                if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
-                var gargs = TS_PARSE_ARGS(ts_base);
-                if (gargs < 0) { return 0 - 1; }
-                var gc = TS_AST_PUSH(ts_base, TS_AST_EXPR_CALL, 0);
-                if (gc < 0) { return 0 - 1; }
-                TS_AST_SET_PAYLOAD(ts_base, gc, 0, expr);
-                TS_AST_SET_PAYLOAD(ts_base, gc, 1, gargs);
-                expr = gc;
-            } else {
-                go = 0;
-            }
-        } elif (t == TS_TOK_BANG) {
+        } elif (t == TS_TOK_LT || t == TS_TOK_LT_LT) {
+            # `f<T>(args)`, `new C<T>`, `f<T>;`: type arguments vanish. Any other `<` is a comparison's.
+            if (TS_TRY_TYPE_ARGS(ts_base) == 0) { go = 0; }
+        } elif (t == TS_TOK_TEMPLATE_NOSUB || t == TS_TOK_TEMPLATE_HEAD) {
+            # A template after an expression is its tag's argument, past a line break too.
+            TS_PARSE_UNSUPPORTED(ts_base, "a tagged template");
+            if (TS_PARSE_TEMPLATE(ts_base) < 0) { return 0 - 1; }
+        } elif (t == TS_TOK_BANG && TS_PARSE_NL(ts_base, 0) == 0) {
             # TS postfix non-null assertion (`x!`). Belongs in the
             # call/member chain because subsequent `.foo` / `[idx]` /
             # `(args)` can follow: `arr[0]!.foo!.bar()` is legal TS.
-            TS_PARSE_CONSUME(ts_base);
+            TS_PARSE_CONSUME_ERASED(ts_base);
             var nn = TS_AST_PUSH(ts_base, TS_AST_EXPR_NON_NULL, 0);
             if (nn < 0) { return 0 - 1; }
             TS_AST_SET_PAYLOAD(ts_base, nn, 0, expr);
             expr = nn;
-        } elif (t == TS_TOK_KW_AS && TS_PARSE_NL(ts_base, 0) == 0) {
-            # TS type assertion: `x as T`. Includes `x as const`. Past a line break the word is a name.
-            TS_PARSE_CONSUME(ts_base);
-            var as_t = 0;
-            if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_CONST) {
-                TS_PARSE_CONSUME(ts_base);
-            } else {
-                as_t = TS_PARSE_TYPE(ts_base);
-                if (as_t < 0) { return 0 - 1; }
-            }
-            var ta = TS_AST_PUSH(ts_base, TS_AST_EXPR_TYPE_ASSERT, 0);
-            if (ta < 0) { return 0 - 1; }
-            TS_AST_SET_PAYLOAD(ts_base, ta, 0, expr);
-            TS_AST_SET_PAYLOAD(ts_base, ta, 1, as_t);
-            expr = ta;
-        } elif (t == TS_TOK_KW_SATISFIES && TS_PARSE_NL(ts_base, 0) == 0) {
-            # TS satisfies expression: `x satisfies T`.
-            TS_PARSE_CONSUME(ts_base);
-            var sat_t = TS_PARSE_TYPE(ts_base);
-            if (sat_t < 0) { return 0 - 1; }
-            var sa = TS_AST_PUSH(ts_base, TS_AST_EXPR_TYPE_ASSERT, 0);
-            if (sa < 0) { return 0 - 1; }
-            TS_AST_SET_PAYLOAD(ts_base, sa, 0, expr);
-            TS_AST_SET_PAYLOAD(ts_base, sa, 1, sat_t);
-            expr = sa;
         } else {
             go = 0;
         }
@@ -1554,6 +1583,8 @@ fn TS_PARSE_POSTFIX(ts_base): i64 {
     var expr = TS_PARSE_CALL_MEMBER(ts_base);
     if (expr < 0) { return 0 - 1; }
     var t = TS_PARSE_PEEK(ts_base);
+    # A line break before `++` / `--` ends the statement: the operator is the next one's prefix.
+    if (TS_PARSE_NL(ts_base, 0) == 1) { return expr; }
     if (t == TS_TOK_PLUS_PLUS || t == TS_TOK_MINUS_MINUS) {
         TS_PARSE_CONSUME(ts_base);
         var n = TS_AST_PUSH(ts_base, TS_AST_EXPR_POSTFIX, 0);
@@ -1584,25 +1615,29 @@ fn TS_PARSE_UNARY(ts_base): i64 {
     # closes an expression (`;`, `,`, `)`, `]`, `}`), yield without operand.
     if (t == TS_TOK_KW_YIELD) {
         TS_PARSE_CONSUME(ts_base);
-        if (TS_PARSE_PEEK(ts_base) == TS_TOK_STAR) {
-            TS_PARSE_CONSUME(ts_base);
-        }
+        var y_star = 0;
+        if (TS_PARSE_NL(ts_base, 0) == 0) { y_star = TS_PARSE_MATCH(ts_base, TS_TOK_STAR); }
         var nx = TS_PARSE_PEEK(ts_base);
         var bare = 0;
         if (nx == TS_TOK_SEMI || nx == TS_TOK_COMMA || nx == TS_TOK_RPAREN
-          || nx == TS_TOK_RBRACKET || nx == TS_TOK_RBRACE
-          || nx == TS_TOK_EOF) {
+          || nx == TS_TOK_RBRACKET || nx == TS_TOK_RBRACE || nx == TS_TOK_COLON
+          || nx == TS_TOK_TEMPLATE_MID || nx == TS_TOK_TEMPLATE_TAIL
+          || nx == TS_TOK_JSX_EXPR_CLOSE || nx == TS_TOK_EOF) {
             bare = 1;
         }
+        if (y_star == 0 && TS_PARSE_NL(ts_base, 0) == 1) { bare = 1; }
         if (bare == 1) {
             var ny = TS_AST_PUSH(ts_base, TS_AST_EXPR_UNARY, 0);
             if (ny < 0) { return 0 - 1; }
+            TS_AST_SET_PAYLOAD(ts_base, ny, 0, t);
+            TS_AST_SET_PAYLOAD(ts_base, ny, 1, 0 - 1);   # no operand
             return ny;
         }
         var yo = TS_PARSE_ASSIGN(ts_base);
         if (yo < 0) { return 0 - 1; }
         var yn = TS_AST_PUSH(ts_base, TS_AST_EXPR_UNARY, 0);
         if (yn < 0) { return 0 - 1; }
+        if (y_star == 1) { TS_AST_SET_FLAG(ts_base, yn, TS_ASTF_GEN); }
         TS_AST_SET_PAYLOAD(ts_base, yn, 0, t);
         TS_AST_SET_PAYLOAD(ts_base, yn, 1, yo);
         return yn;
@@ -1620,6 +1655,33 @@ fn TS_PARSE_UNARY(ts_base): i64 {
     return TS_PARSE_POSTFIX(ts_base);
 }
 
+# 1 at an `as` or a `satisfies` that is an operator. Past a line break the word is a name.
+fn TS_AT_ASSERTION(ts_base): i64 {
+    var t = TS_PARSE_PEEK(ts_base);
+    if (t != TS_TOK_KW_AS && t != TS_TOK_KW_SATISFIES) { return 0; }
+    return 1 - TS_PARSE_NL(ts_base, 0);
+}
+
+# `x as T`, `x satisfies T`: the operator and the type are type-only. The caller has seen the word.
+fn TS_PARSE_ASSERTION(ts_base, expr): i64 {
+    var from = TS_PARSE_IDX(ts_base);
+    var kw = TS_PARSE_PEEK(ts_base);
+    TS_PARSE_CONSUME(ts_base);
+    var ty = 0;
+    if (kw == TS_TOK_KW_AS && TS_PARSE_PEEK(ts_base) == TS_TOK_KW_CONST) {
+        TS_PARSE_CONSUME(ts_base);     # `x as const`
+    } else {
+        ty = TS_PARSE_TYPE(ts_base);
+        if (ty < 0) { return 0 - 1; }
+    }
+    TS_PARSE_ERASE(ts_base, from);
+    var n = TS_AST_PUSH(ts_base, TS_AST_EXPR_TYPE_ASSERT, 0);
+    if (n < 0) { return 0 - 1; }
+    TS_AST_SET_PAYLOAD(ts_base, n, 0, expr);
+    TS_AST_SET_PAYLOAD(ts_base, n, 1, ty);
+    return n;
+}
+
 # Binary precedence climbing. min_prec gates which binary ops we
 # consume at this level. Left-assoc default; ** is right-assoc and
 # uses min_prec=14 to recurse at the same level.
@@ -1631,8 +1693,15 @@ fn TS_PARSE_BINARY(ts_base, min_prec): i64 {
         var op = TS_PARSE_PEEK(ts_base);
         var prec = TS_BINARY_PREC(op);
         if (op == TS_TOK_KW_IN && TS_PARSE_IDX(ts_base) == _ts_for_in) { prec = 0; }
+        # `as` and `satisfies` bind as `<` does. Past the type a `(`, a `[` or a template begins the next
+        # statement: read as a call's, `b as any` + line break + `(w)` came out as `b(w)`.
+        var asserts = TS_AT_ASSERTION(ts_base);
+        if (asserts == 1) { prec = 10; }
         if (prec < min_prec || prec == 0) {
             go = 0;
+        } elif (asserts == 1) {
+            lhs = TS_PARSE_ASSERTION(ts_base, lhs);
+            if (lhs < 0) { return 0 - 1; }
         } else {
             TS_PARSE_CONSUME(ts_base);
             var next_min = prec + 1;
@@ -1897,6 +1966,17 @@ fn TS_PARSE_ARROW_SINGLE_IDENT(ts_base): i64 {
     return arrow;
 }
 
+# Optional `: T`, consumed as type-only. The type's node, 0 when there is none, -1 on an error.
+fn TS_PARSE_TYPE_ANNOT(ts_base): i64 {
+    if (TS_PARSE_PEEK(ts_base) != TS_TOK_COLON) { return 0; }
+    var from = TS_PARSE_IDX(ts_base);
+    TS_PARSE_CONSUME(ts_base);
+    var t = TS_PARSE_TYPE(ts_base);
+    if (t < 0) { return 0 - 1; }
+    TS_PARSE_ERASE(ts_base, from);
+    return t;
+}
+
 # Parse arrow params: `(x, y: T, z = init, ...rest)`. Caller has
 # already consumed the LPAREN. Type annotations and defaults are
 # parsed loosely — captured in the param node's payloads but not
@@ -1910,6 +1990,7 @@ fn TS_PARSE_ARROW_SINGLE_IDENT(ts_base): i64 {
 # already covers the entire shape via NEW → PRIMARY.
 fn TS_PARSE_DECORATOR_LIST(ts_base): i64 {
     while (TS_PARSE_PEEK(ts_base) == TS_TOK_AT) {
+        TS_PARSE_UNSUPPORTED(ts_base, "a decorator");
         TS_PARSE_CONSUME(ts_base);   # `@`
         var e = TS_PARSE_CALL_MEMBER(ts_base);
         if (e < 0) { return 0 - 1; }
@@ -1934,7 +2015,10 @@ fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
             # them for syntax acceptance — they're harmless in other
             # contexts since modifier keywords aren't valid param
             # names.
+            var p_from = TS_PARSE_IDX(ts_base);
             TS_PARSE_SKIP_MODIFIERS(ts_base);
+            var p_prop = 0;
+            if (TS_PARSE_IDX(ts_base) > p_from) { p_prop = 1; }
             var t = TS_PARSE_PEEK(ts_base);
             var is_rest = 0;
             if (t == TS_TOK_ELLIPSIS) {
@@ -1966,17 +2050,15 @@ fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
                 TS_AST_SET_PAYLOAD(ts_base, p, 0, name_v);
                 TS_AST_SET_PAYLOAD(ts_base, p, 3, is_rest);
             }
+            if (p_prop == 1) { TS_AST_SET_FLAG(ts_base, p, TS_ASTF_PARAMPROP); }
             # Optional `?:`
             if (TS_PARSE_PEEK(ts_base) == TS_TOK_QUESTION) {
-                TS_PARSE_CONSUME(ts_base);
+                TS_PARSE_CONSUME_ERASED(ts_base);
             }
             # Optional `: T` — record full type AST in payload[1].
-            if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-                TS_PARSE_CONSUME(ts_base);
-                var pt_node = TS_PARSE_TYPE(ts_base);
-                if (pt_node < 0) { return 0 - 1; }
-                TS_AST_SET_PAYLOAD(ts_base, p, 1, pt_node);
-            }
+            var pt_node = TS_PARSE_TYPE_ANNOT(ts_base);
+            if (pt_node < 0) { return 0 - 1; }
+            TS_AST_SET_PAYLOAD(ts_base, p, 1, pt_node);
             # Optional `= default`
             if (TS_PARSE_PEEK(ts_base) == TS_TOK_EQ) {
                 TS_PARSE_CONSUME(ts_base);
@@ -1984,9 +2066,12 @@ fn TS_PARSE_ARROW_PARAMS(ts_base): i64 {
                 if (defv < 0) { return 0 - 1; }
                 TS_AST_SET_PAYLOAD(ts_base, p, 2, defv);
             }
-            # A first `this: T` names the receiver's type; it is no parameter.
-            if (pname_t != TS_TOK_KW_THIS || is_rest == 1 || TS_CST_TOP() != base) { TS_CST_PUSH(p); }
-            if (TS_PARSE_MATCH(ts_base, TS_TOK_COMMA) == 0) {
+            # A first `this: T` names the receiver's type; it is no parameter, and its comma goes with it.
+            var p_this = 1;
+            if (pname_t != TS_TOK_KW_THIS || is_rest == 1 || TS_CST_TOP() != base) { p_this = 0; TS_CST_PUSH(p); }
+            var p_more = TS_PARSE_MATCH(ts_base, TS_TOK_COMMA);
+            if (p_this == 1) { TS_PARSE_ERASE(ts_base, p_from); }
+            if (p_more == 0) {
                 done = 1;
             } else {
                 var _trail = TS_PARSE_PEEK(ts_base);
@@ -2046,6 +2131,25 @@ fn TS_TYPE_LOOKAHEAD_IS_FN(ts_base): i64 {
     return 0;
 }
 
+# Take the first `<` or `>` off token `i`: what is left of it is a `rest`. The token keeps the kind it had in
+# its line word, for TS_TRY_TYPE_ARGS to give back. Returns 0.
+fn TS_TOK_SPLIT(ts_base, i, rest): i64 {
+    var lw = ts_base + TS_TOK_LINES_OFF + i * 8;
+    var ty = ts_base + TS_TOK_TYPES_OFF + i * 8;
+    if (load64(lw) / TS_TOKF_KIND1 == 0) { store64(lw, load64(lw) + load64(ty) * TS_TOKF_KIND1); }
+    store64(ty, rest);
+    return 0;
+}
+
+# Token `i` as the lexer wrote it: whole, and not type-only.
+fn TS_TOK_RESTORE(ts_base, i): i64 {
+    var lw = ts_base + TS_TOK_LINES_OFF + i * 8;
+    var kind = load64(lw) / TS_TOKF_KIND1;
+    if (kind != 0) { store64(ts_base + TS_TOK_TYPES_OFF + i * 8, kind); }
+    store64(lw, load64(lw) % TS_TOKF_ERASED);
+    return 0;
+}
+
 # In type-argument context, the lexer cannot tell apart `>>` (right
 # shift) from two adjacent `>` characters closing nested generics like
 # `Promise<Array<T>>`. This helper unifies the close: it accepts GT
@@ -2059,27 +2163,11 @@ fn TS_PARSE_EXPECT_TYPE_GT(ts_base): i64 {
         TS_PARSE_CONSUME(ts_base);
         return 0;
     }
-    var off = ts_base + TS_TOK_TYPES_OFF + idx * 8;
-    if (t == TS_TOK_GT_GT) {
-        store64(off, TS_TOK_GT);
-        return 0;
-    }
-    if (t == TS_TOK_GT_GT_GT) {
-        store64(off, TS_TOK_GT_GT);
-        return 0;
-    }
-    if (t == TS_TOK_GT_EQ) {
-        store64(off, TS_TOK_EQ);
-        return 0;
-    }
-    if (t == TS_TOK_GT_GT_EQ) {
-        store64(off, TS_TOK_GT_EQ);
-        return 0;
-    }
-    if (t == TS_TOK_GT_GT_GT_EQ) {
-        store64(off, TS_TOK_GT_GT_EQ);
-        return 0;
-    }
+    if (t == TS_TOK_GT_GT)       { return TS_TOK_SPLIT(ts_base, idx, TS_TOK_GT); }
+    if (t == TS_TOK_GT_GT_GT)    { return TS_TOK_SPLIT(ts_base, idx, TS_TOK_GT_GT); }
+    if (t == TS_TOK_GT_EQ)       { return TS_TOK_SPLIT(ts_base, idx, TS_TOK_EQ); }
+    if (t == TS_TOK_GT_GT_EQ)    { return TS_TOK_SPLIT(ts_base, idx, TS_TOK_GT_EQ); }
+    if (t == TS_TOK_GT_GT_GT_EQ) { return TS_TOK_SPLIT(ts_base, idx, TS_TOK_GT_GT_EQ); }
     store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 3);
     store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_TOK_IDX, idx);
     return 0 - 1;
@@ -2293,6 +2381,19 @@ fn TS_PARSE_TYPE_FN(ts_base): i64 {
 fn TS_PARSE_TYPE_PRIMARY(ts_base): i64 {
     var t = TS_PARSE_PEEK(ts_base);
     var v = TS_PARSE_TOK_VAL(ts_base);
+    if (t == TS_TOK_MINUS) {
+        # A negative number as a type: `-1`
+        TS_PARSE_CONSUME(ts_base);
+        t = TS_PARSE_PEEK(ts_base);
+        v = TS_PARSE_TOK_VAL(ts_base);
+        if (t != TS_TOK_INT && t != TS_TOK_FLOAT) { return TS_PARSE_EXPECT(ts_base, TS_TOK_INT); }
+    }
+    if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_UNIQUE) == 1) {
+        # `unique symbol`; before anything else `unique` is a type's name
+        if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 1) == 0) {
+            TS_PARSE_CONSUME(ts_base);
+        }
+    }
     if (t == TS_TOK_KW_VOID) {
         TS_PARSE_CONSUME(ts_base);
         var nv = TS_AST_PUSH(ts_base, TS_AST_TYPE_PRIMITIVE, v);
@@ -2696,12 +2797,8 @@ fn TS_PARSE_ARROW_PAREN(ts_base): i64 {
     # the parsed type, or 0 when absent. (TS_PARSE always allocates
     # ROOT at index 0, so a real type node always has index >= 1
     # in production parses.)
-    var ret_type_node = 0;
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-        TS_PARSE_CONSUME(ts_base);
-        ret_type_node = TS_PARSE_TYPE(ts_base);
-        if (ret_type_node < 0) { return 0 - 1; }
-    }
+    var ret_type_node = TS_PARSE_TYPE_ANNOT(ts_base);
+    if (ret_type_node < 0) { return 0 - 1; }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_ARROW) < 0) { return 0 - 1; }
     var body = TS_PARSE_ARROW_BODY(ts_base);
     if (body < 0) { return 0 - 1; }
@@ -2719,8 +2816,10 @@ fn TS_PARSE_ARROW_PAREN(ts_base): i64 {
 # ================================================================
 
 # Block: `{ stmt; stmt; }`. Caller has NOT yet consumed the LBRACE.
+var _ts_block_depth = 0;     # `{` statement blocks open around the current token
 fn TS_PARSE_BLOCK(ts_base): i64 {
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
+    _ts_block_depth = _ts_block_depth + 1;
     var span = 0;
     var node = TS_AST_PUSH(ts_base, TS_AST_STMT_BLOCK, span);
     if (node < 0) { return 0 - 1; }
@@ -2736,6 +2835,7 @@ fn TS_PARSE_BLOCK(ts_base): i64 {
         }
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
+    _ts_block_depth = _ts_block_depth - 1;
     var off = TS_CST_FLUSH(ts_base, base);
     if (off < 0) { return 0 - 1; }
     TS_AST_SET_PAYLOAD(ts_base, node, 0, off);
@@ -2771,40 +2871,25 @@ fn TS_PARSE_BINDING_PATTERN(ts_base): i64 {
                     if (rest < 0) { return 0 - 1; }
                     TS_AST_SET_PAYLOAD(ts_base, rest, 0, rname);
                     TS_CST_PUSH(rest);
-                } elif (pt == TS_TOK_LBRACKET) {
-                    # Computed property name: { [expr]: target }. The
-                    # binding target after the COLON is required (no
-                    # shorthand here — the computed key has no name to
-                    # bind by default).
-                    TS_PARSE_CONSUME(ts_base);
-                    var ck = TS_PARSE_EXPR(ts_base);
+                } elif (TS_IS_NAME_TOK(pt) == 0 && TS_IS_PROP_NAME_TOK(pt) == 1) {
+                    # `{ [expr]: target }`, `{ "literal": target }`, `{ 1: target }`: the key names
+                    # nothing by itself, so the target after the COLON is required.
+                    var ck = TS_PARSE_PROP_NAME(ts_base);
                     if (ck < 0) { return 0 - 1; }
-                    if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACKET) < 0) { return 0 - 1; }
                     if (TS_PARSE_EXPECT(ts_base, TS_TOK_COLON) < 0) { return 0 - 1; }
                     var ck_pat = TS_PARSE_BINDING_PATTERN(ts_base);
                     if (ck_pat < 0) { return 0 - 1; }
+                    var ckn = TS_AST_PUSH(ts_base, TS_AST_PATTERN_IDENT, 0);
+                    if (ckn < 0) { return 0 - 1; }
+                    TS_AST_SET_PAYLOAD(ts_base, ckn, 0, ck);
+                    TS_AST_SET_PAYLOAD(ts_base, ckn, 1, ck_pat);
                     if (TS_PARSE_PEEK(ts_base) == TS_TOK_EQ) {
                         TS_PARSE_CONSUME(ts_base);
                         var ck_def = TS_PARSE_ASSIGN(ts_base);
                         if (ck_def < 0) { return 0 - 1; }
-                        TS_AST_SET_PAYLOAD(ts_base, ck_pat, 2, ck_def);
+                        TS_AST_SET_PAYLOAD(ts_base, ckn, 2, ck_def);
                     }
-                    TS_CST_PUSH(ck_pat);
-                } elif (pt == TS_TOK_STRING || pt == TS_TOK_INT) {
-                    # String/numeric-keyed property in destructure:
-                    # `{ "literal": x }` / `{ 1: x }`. Binding target
-                    # required after the COLON.
-                    TS_PARSE_CONSUME(ts_base);
-                    if (TS_PARSE_EXPECT(ts_base, TS_TOK_COLON) < 0) { return 0 - 1; }
-                    var sk_pat = TS_PARSE_BINDING_PATTERN(ts_base);
-                    if (sk_pat < 0) { return 0 - 1; }
-                    if (TS_PARSE_PEEK(ts_base) == TS_TOK_EQ) {
-                        TS_PARSE_CONSUME(ts_base);
-                        var sk_def = TS_PARSE_ASSIGN(ts_base);
-                        if (sk_def < 0) { return 0 - 1; }
-                        TS_AST_SET_PAYLOAD(ts_base, sk_pat, 2, sk_def);
-                    }
-                    TS_CST_PUSH(sk_pat);
+                    TS_CST_PUSH(ckn);
                 } else {
                     var name_v = TS_PARSE_TOK_VAL(ts_base);
                     var nt = TS_PARSE_PEEK(ts_base);
@@ -2933,15 +3018,12 @@ fn TS_PARSE_VAR_BINDING(ts_base): i64 {
     # "must have a type annotation" (TS1264). Class properties + class
     # member parse paths handle `!` already; this closes the var/let/
     # const declarator gap.
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_BANG) {
-        TS_PARSE_CONSUME(ts_base);
+    if (TS_PARSE_PEEK(ts_base) == TS_TOK_BANG && TS_PARSE_NL(ts_base, 0) == 0) {
+        TS_PARSE_CONSUME_ERASED(ts_base);
     }
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-        TS_PARSE_CONSUME(ts_base);
-        var vb_t = TS_PARSE_TYPE(ts_base);
-        if (vb_t < 0) { return 0 - 1; }
-        TS_AST_SET_PAYLOAD(ts_base, n, 1, vb_t);
-    }
+    var vb_t = TS_PARSE_TYPE_ANNOT(ts_base);
+    if (vb_t < 0) { return 0 - 1; }
+    TS_AST_SET_PAYLOAD(ts_base, n, 1, vb_t);
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_EQ) {
         TS_PARSE_CONSUME(ts_base);
         var init = TS_PARSE_ASSIGN(ts_base);
@@ -3045,9 +3127,7 @@ fn TS_LOOKAHEAD_FOR_IN(ts_base): i64 {
 fn TS_PARSE_FOR(ts_base): i64 {
     TS_PARSE_CONSUME(ts_base);                  # for
     # Optional `await` modifier: `for await (...)` (async iteration).
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_AWAIT) {
-        TS_PARSE_CONSUME(ts_base);
-    }
+    var f_await = TS_PARSE_MATCH(ts_base, TS_TOK_KW_AWAIT);
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
 
     var outer_in = _ts_for_in;       # a fn inside the first clause may hold a loop of its own
@@ -3092,6 +3172,7 @@ fn TS_PARSE_FOR(ts_base): i64 {
         if (body < 0) { return 0 - 1; }
         var n = TS_AST_PUSH(ts_base, TS_AST_STMT_FOR_OF, 0);
         if (n < 0) { return 0 - 1; }
+        if (f_await == 1) { TS_AST_SET_ASYNC(ts_base, n); }
         TS_AST_SET_PAYLOAD(ts_base, n, 0, init);
         TS_AST_SET_PAYLOAD(ts_base, n, 1, iter);
         TS_AST_SET_PAYLOAD(ts_base, n, 2, body);
@@ -3175,7 +3256,7 @@ fn TS_PARSE_RETURN(ts_base): i64 {
     var n = TS_AST_PUSH(ts_base, TS_AST_STMT_RETURN, 0);
     if (n < 0) { return 0 - 1; }
     var t = TS_PARSE_PEEK(ts_base);
-    if (t != TS_TOK_SEMI && t != TS_TOK_RBRACE && t != TS_TOK_EOF) {
+    if (t != TS_TOK_SEMI && t != TS_TOK_RBRACE && t != TS_TOK_EOF && TS_PARSE_NL(ts_base, 0) == 0) {
         var e = TS_PARSE_EXPR(ts_base);
         if (e < 0) { return 0 - 1; }
         TS_AST_SET_PAYLOAD(ts_base, n, 0, e);
@@ -3188,6 +3269,7 @@ fn TS_PARSE_RETURN(ts_base): i64 {
 
 fn TS_PARSE_THROW(ts_base): i64 {
     TS_PARSE_CONSUME(ts_base);
+    if (TS_PARSE_NL(ts_base, 0) == 1) { return TS_PARSE_EXPECT(ts_base, 0 - 1); }   # JavaScript's own rule
     var e = TS_PARSE_EXPR(ts_base);
     if (e < 0) { return 0 - 1; }
     var n = TS_AST_PUSH(ts_base, TS_AST_STMT_THROW, 0);
@@ -3242,12 +3324,9 @@ fn TS_PARSE_TRY(ts_base): i64 {
             else { pname = TS_PARSE_BINDING_NAME(ts_base); }
             if (pname < 0) { return 0 - 1; }
             TS_AST_SET_PAYLOAD(ts_base, catch_clause, 0, pname);
-            if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-                TS_PARSE_CONSUME(ts_base);
-                var ct_t = TS_PARSE_TYPE(ts_base);
-                if (ct_t < 0) { return 0 - 1; }
-                TS_AST_SET_PAYLOAD(ts_base, catch_clause, 2, ct_t);
-            }
+            var ct_t = TS_PARSE_TYPE_ANNOT(ts_base);
+            if (ct_t < 0) { return 0 - 1; }
+            TS_AST_SET_PAYLOAD(ts_base, catch_clause, 2, ct_t);
             if (TS_PARSE_EXPECT(ts_base, TS_TOK_RPAREN) < 0) { return 0 - 1; }
         }
         var cbody = TS_PARSE_BLOCK(ts_base);
@@ -3343,6 +3422,7 @@ fn TS_PARSE_SWITCH(ts_base): i64 {
 # parsed (0 if no `<` follows). On error returns -1.
 fn TS_PARSE_TYPE_PARAMS(ts_base): i64 {
     if (TS_PARSE_PEEK(ts_base) != TS_TOK_LT) { return 0; }
+    var from = TS_PARSE_IDX(ts_base);
     TS_PARSE_CONSUME(ts_base);
     var n = 0;
     var done = 0;
@@ -3404,6 +3484,7 @@ fn TS_PARSE_TYPE_PARAMS(ts_base): i64 {
         }
     }
     if (TS_PARSE_EXPECT_TYPE_GT(ts_base) < 0) { return 0 - 1; }
+    TS_PARSE_ERASE(ts_base, from);
     return n;
 }
 
@@ -3435,6 +3516,17 @@ fn TS_PARSE_HERITAGE_LIST(ts_base): i64 {
     return off;
 }
 
+# A function's or a method's body, or the end of a signature that has none: `;`, a line break, the `}` of
+# the class, the end of the file. The block's node, 0 for a signature, -1 on an error.
+fn TS_PARSE_OPT_BODY(ts_base): i64 {
+    var t = TS_PARSE_PEEK(ts_base);
+    if (t != TS_TOK_LBRACE) {
+        if (TS_PARSE_MATCH(ts_base, TS_TOK_SEMI) == 1) { return 0; }
+        if (t == TS_TOK_RBRACE || t == TS_TOK_EOF || TS_PARSE_NL(ts_base, 0) == 1) { return 0; }
+    }
+    return TS_PARSE_BLOCK(ts_base);
+}
+
 # `function [name] [<T>] (params) [: ret] { body }`.
 # Caller has just consumed the `function` keyword (or, for async fn,
 # `async` then `function`). For function expression caller passes
@@ -3445,9 +3537,7 @@ fn TS_PARSE_DECL_FUNCTION(ts_base, name_required): i64 {
     # fn's own node below. See TS_PS_TAKE_ASYNC.
     var fn_async = TS_PS_TAKE_ASYNC(ts_base);
     # Generator marker: `function*` / `function* name(...)`
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_STAR) {
-        TS_PARSE_CONSUME(ts_base);
-    }
+    var fn_gen = TS_PARSE_MATCH(ts_base, TS_TOK_STAR);
     var name_v = 0;
     var pk = TS_PARSE_PEEK(ts_base);
     if (TS_IS_BINDING_NAME_TOK(pk) == 1) {
@@ -3464,23 +3554,16 @@ fn TS_PARSE_DECL_FUNCTION(ts_base, name_required): i64 {
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
     var params_off = TS_PARSE_ARROW_PARAMS(ts_base);
     if (params_off < 0) { return 0 - 1; }
-    var ret_t = 0;
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-        TS_PARSE_CONSUME(ts_base);
-        ret_t = TS_PARSE_TYPE(ts_base);
-        if (ret_t < 0) { return 0 - 1; }
-    }
-    # Body is optional — function overload signatures end with `;`,
-    # ambient `declare function f(): T;` likewise has no body.
-    var body = 0;
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_SEMI) {
-        TS_PARSE_CONSUME(ts_base);
-    } else {
-        body = TS_PARSE_BLOCK(ts_base);
-        if (body < 0) { return 0 - 1; }
-    }
+    var ret_t = TS_PARSE_TYPE_ANNOT(ts_base);
+    if (ret_t < 0) { return 0 - 1; }
+    # Body is optional — a function overload signature ends at `;` or a line break,
+    # and declares a type: it has no JavaScript.
+    var body = TS_PARSE_OPT_BODY(ts_base);
+    if (body < 0) { return 0 - 1; }
     var n = TS_AST_PUSH(ts_base, TS_AST_DECL_FUNCTION, name_v);
     if (n < 0) { return 0 - 1; }
+    if (body == 0) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_ERASED); }
+    if (fn_gen == 1) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_GEN); }
     if (fn_async == 1) { TS_AST_SET_ASYNC(ts_base, n); }
     TS_AST_SET_PAYLOAD(ts_base, n, 0, name_v);
     TS_AST_SET_PAYLOAD(ts_base, n, 1, params_off);
@@ -3652,10 +3735,12 @@ fn TS_PARSE_DECL_INTERFACE(ts_base): i64 {
     return n;
 }
 
-# Skip class/interface modifier prefixes: public/private/protected/
-# static/readonly/abstract/async/declare/override. Returns 0.
-# (We consume them for syntax acceptance; the typechecker re-parses.)
+# Consume class-member modifiers: public/private/protected/static/readonly/abstract/async/declare/override.
+# Returns the TS_ASTF_* bits of the ones that change the JavaScript: `static` stays in the output;
+# `abstract` and `declare` leave a member with none (TS_ASTF_ERASED). Every other one is type-only,
+# and `async` goes to the pending slot.
 fn TS_PARSE_SKIP_MODIFIERS(ts_base): i64 {
+    var flags = 0;
     var done = 0;
     while (done == 0) {
         var t = TS_PARSE_PEEK(ts_base);
@@ -3688,21 +3773,36 @@ fn TS_PARSE_SKIP_MODIFIERS(ts_base): i64 {
             if (next == TS_TOK_ELLIPSIS)  { next_ok = 1; }
             if (next == TS_TOK_STRING)    { next_ok = 1; }
             if (next == TS_TOK_INT)       { next_ok = 1; }
+            # Past a line break only `static` is still a modifier; any other word is a member's own name.
+            if (t != TS_TOK_KW_STATIC && TS_PARSE_NL(ts_base, 1) == 1) { next_ok = 0; }
             if (next_ok == 0) {
                 done = 1;
-            } else {
+            } elif (t == TS_TOK_KW_ASYNC) {
                 TS_PARSE_CONSUME(ts_base);
-                if (t == TS_TOK_KW_ASYNC) {
-                    store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_PENDING_ASYNC, 1);
-                }
+                store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_PENDING_ASYNC, 1);
+            } elif (t == TS_TOK_KW_STATIC) {
+                TS_PARSE_CONSUME(ts_base);
+                flags = flags | TS_ASTF_STATIC;
+            } else {
+                TS_PARSE_CONSUME_ERASED(ts_base);
+                if (t == TS_TOK_KW_ABSTRACT || t == TS_TOK_KW_DECLARE) { flags = flags | TS_ASTF_ERASED; }
             }
         }
     }
-    return 0;
+    return flags;
 }
 
-# Single class member.
+# Single class member. A member with no JavaScript (abstract, `declare`d, a signature with no body) keeps
+# its node, flagged TS_ASTF_ERASED, and its tokens are type-only.
 fn TS_PARSE_CLASS_MEMBER(ts_base): i64 {
+    var from = TS_PARSE_IDX(ts_base);
+    var m = TS_PARSE_CLASS_MEMBER_IN(ts_base);
+    if (m < 0) { return 0 - 1; }
+    if (TS_AST_HAS(ts_base, m, TS_ASTF_ERASED) == 1) { TS_PARSE_ERASE(ts_base, from); TS_PARSE_ERASED_END(ts_base); }
+    return m;
+}
+
+fn TS_PARSE_CLASS_MEMBER_IN(ts_base): i64 {
     # v5.7.26: per-member decorators inside a class body —
     # `class X { @foo method() {} @bar prop: T = 1; }`. Consume
     # before the modifier sweep; `@` precedes any
@@ -3710,86 +3810,46 @@ fn TS_PARSE_CLASS_MEMBER(ts_base): i64 {
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_AT) {
         if (TS_PARSE_DECORATOR_LIST(ts_base) < 0) { return 0 - 1; }
     }
-    TS_PARSE_SKIP_MODIFIERS(ts_base);
+    var flags = TS_PARSE_SKIP_MODIFIERS(ts_base);
     # v6.1.15: SKIP_MODIFIERS set the pending-async if it ate an `async`
     # modifier; take it NOW (before params/body) so a nested arrow in the
     # method body can't steal it. Applied to this member's own node below.
-    var mem_async = TS_PS_TAKE_ASYNC(ts_base);
-    # Generator method marker: `*name()` (with optional async modifier
-    # already eaten by SKIP_MODIFIERS).
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_STAR) {
-        TS_PARSE_CONSUME(ts_base);
-    }
+    if (TS_PS_TAKE_ASYNC(ts_base) == 1) { flags = flags | 0x1000000000000; }
+    if (TS_PARSE_MATCH(ts_base, TS_TOK_STAR) == 1) { flags = flags | TS_ASTF_GEN; }
     var t = TS_PARSE_PEEK(ts_base);
-    # Constructor: `constructor(params) { body }`
-    if (t == TS_TOK_KW_CONSTRUCTOR) {
+    # Constructor: `constructor(params) { body }`; an overload signature has no body
+    if (t == TS_TOK_KW_CONSTRUCTOR && (flags & TS_ASTF_STATIC) == 0
+      && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_LPAREN) {
         TS_PARSE_CONSUME(ts_base);
-        if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
+        TS_PARSE_CONSUME(ts_base);
         var cp = TS_PARSE_ARROW_PARAMS(ts_base);
         if (cp < 0) { return 0 - 1; }
-        var cb = TS_PARSE_BLOCK(ts_base);
+        var cb = TS_PARSE_OPT_BODY(ts_base);
         if (cb < 0) { return 0 - 1; }
+        if (cb == 0) { flags = flags | TS_ASTF_ERASED; }
         var cn = TS_AST_PUSH(ts_base, TS_AST_DECL_CONSTRUCTOR, 0);
         if (cn < 0) { return 0 - 1; }
+        TS_AST_SET_FLAG(ts_base, cn, flags);
         TS_AST_SET_PAYLOAD(ts_base, cn, 1, cp);
         TS_AST_SET_PAYLOAD(ts_base, cn, 3, cb);
         return cn;
     }
-    # Get/set accessor: `get|set name(...) { }`. Both KW_GET/KW_SET
-    # are contextual — followed by an IDENT-eligible name token.
+    # `get` / `set` before a property name is an accessor; else it is the member's own name.
     if (t == TS_TOK_KW_GET || t == TS_TOK_KW_SET) {
-        var ahead = TS_PARSE_PEEK_AHEAD(ts_base, 1);
-        var ahead_ok = 0;
-        if (ahead == TS_TOK_IDENT) { ahead_ok = 1; }
-        elif (ahead == TS_TOK_STRING) { ahead_ok = 1; }
-        elif (ahead == TS_TOK_INT) { ahead_ok = 1; }
-        if (ahead_ok == 1) {
-            TS_PARSE_CONSUME(ts_base);                 # get / set
-            var aname = TS_PARSE_TOK_VAL(ts_base);
-            TS_PARSE_CONSUME(ts_base);                 # name
-            if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
-            var ap = TS_PARSE_ARROW_PARAMS(ts_base);
-            if (ap < 0) { return 0 - 1; }
-            var ar = 0;
-            if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-                TS_PARSE_CONSUME(ts_base);
-                ar = TS_PARSE_TYPE(ts_base);
-                if (ar < 0) { return 0 - 1; }
-            }
-            var ab = TS_PARSE_BLOCK(ts_base);
-            if (ab < 0) { return 0 - 1; }
-            var an = TS_AST_PUSH(ts_base, TS_AST_DECL_METHOD, aname);
-            if (an < 0) { return 0 - 1; }
-            if (mem_async == 1) { TS_AST_SET_ASYNC(ts_base, an); }
-            TS_AST_SET_PAYLOAD(ts_base, an, 0, aname);
-            TS_AST_SET_PAYLOAD(ts_base, an, 1, ap);
-            TS_AST_SET_PAYLOAD(ts_base, an, 2, ar);
-            TS_AST_SET_PAYLOAD(ts_base, an, 3, ab);
-            return an;
+        if (TS_IS_PROP_NAME_TOK(TS_PARSE_PEEK_AHEAD(ts_base, 1)) == 1) {
+            TS_PARSE_CONSUME(ts_base);
+            if (t == TS_TOK_KW_GET) { flags = flags | TS_ASTF_GET; }
+            else { flags = flags | TS_ASTF_SET; }
         }
     }
-    # Otherwise: name-based property or method
-    var name_v = TS_PARSE_TOK_VAL(ts_base);
-    var pt = TS_PARSE_PEEK(ts_base);
-    if (pt == TS_TOK_LBRACKET) {
-        # Computed property name: [expr]
-        TS_PARSE_CONSUME(ts_base);
-        var ckey = TS_PARSE_EXPR(ts_base);
-        if (ckey < 0) { return 0 - 1; }
-        if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACKET) < 0) { return 0 - 1; }
-    } elif (TS_IS_NAME_TOK(pt) == 0 && pt != TS_TOK_STRING && pt != TS_TOK_INT) {
-        store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 6);
-        store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_TOK_IDX,
-          load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX));
-        return 0 - 1;
-    } else {
-        TS_PARSE_CONSUME(ts_base);
-    }
+    if (t == TS_TOK_LBRACE && flags == TS_ASTF_STATIC) { TS_PARSE_UNSUPPORTED(ts_base, "a static block"); }
+    var name_v = TS_PARSE_PROP_NAME(ts_base);
+    if (name_v < 0) { return 0 - 1; }
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_QUESTION) {
-        TS_PARSE_CONSUME(ts_base);
+        TS_PARSE_CONSUME_ERASED(ts_base);
     }
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_BANG) {
-        TS_PARSE_CONSUME(ts_base);   # definite-assignment marker
+        TS_PARSE_CONSUME_ERASED(ts_base);   # definite-assignment marker
     }
     var nxt = TS_PARSE_PEEK(ts_base);
     # Method
@@ -3799,37 +3859,28 @@ fn TS_PARSE_CLASS_MEMBER(ts_base): i64 {
         if (TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN) < 0) { return 0 - 1; }
         var mp = TS_PARSE_ARROW_PARAMS(ts_base);
         if (mp < 0) { return 0 - 1; }
-        var mr = 0;
-        if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-            TS_PARSE_CONSUME(ts_base);
-            mr = TS_PARSE_TYPE(ts_base);
-            if (mr < 0) { return 0 - 1; }
-        }
-        # Abstract methods (and ambient declarations) have no body —
-        # they end with `;` (or via ASI). Otherwise expect a block.
-        var mb = 0;
-        if (TS_PARSE_PEEK(ts_base) == TS_TOK_SEMI) {
-            TS_PARSE_CONSUME(ts_base);
-        } else {
-            mb = TS_PARSE_BLOCK(ts_base);
-            if (mb < 0) { return 0 - 1; }
-        }
+        var mr = TS_PARSE_TYPE_ANNOT(ts_base);
+        if (mr < 0) { return 0 - 1; }
+        # An abstract method, an overload signature and an ambient one have no body.
+        var mb = TS_PARSE_OPT_BODY(ts_base);
+        if (mb < 0) { return 0 - 1; }
+        if (mb == 0) { flags = flags | TS_ASTF_ERASED; }
         var mn = TS_AST_PUSH(ts_base, TS_AST_DECL_METHOD, name_v);
         if (mn < 0) { return 0 - 1; }
-        if (mem_async == 1) { TS_AST_SET_ASYNC(ts_base, mn); }
+        TS_AST_SET_FLAG(ts_base, mn, flags);
         TS_AST_SET_PAYLOAD(ts_base, mn, 0, name_v);
         TS_AST_SET_PAYLOAD(ts_base, mn, 1, mp);
         TS_AST_SET_PAYLOAD(ts_base, mn, 2, mr);
         TS_AST_SET_PAYLOAD(ts_base, mn, 3, mb);
         return mn;
     }
-    # Property: optional `: type`, optional `= init`, then `;`
-    var prop_ty = 0;
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {
-        TS_PARSE_CONSUME(ts_base);
-        prop_ty = TS_PARSE_TYPE(ts_base);
-        if (prop_ty < 0) { return 0 - 1; }
+    # `async`, `*`, `get` and `set` begin a method
+    if ((flags & (0x1000000000000 | TS_ASTF_GEN | TS_ASTF_GET | TS_ASTF_SET)) != 0) {
+        return TS_PARSE_EXPECT(ts_base, TS_TOK_LPAREN);
     }
+    # Property: optional `: type`, optional `= init`, then `;`
+    var prop_ty = TS_PARSE_TYPE_ANNOT(ts_base);
+    if (prop_ty < 0) { return 0 - 1; }
     var prop_init = 0;
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_EQ) {
         TS_PARSE_CONSUME(ts_base);
@@ -3839,6 +3890,7 @@ fn TS_PARSE_CLASS_MEMBER(ts_base): i64 {
     TS_PARSE_OPT_SEMI(ts_base);
     var pn = TS_AST_PUSH(ts_base, TS_AST_DECL_PROPERTY, name_v);
     if (pn < 0) { return 0 - 1; }
+    TS_AST_SET_FLAG(ts_base, pn, flags);
     TS_AST_SET_PAYLOAD(ts_base, pn, 0, name_v);
     TS_AST_SET_PAYLOAD(ts_base, pn, 1, prop_ty);
     TS_AST_SET_PAYLOAD(ts_base, pn, 2, prop_init);
@@ -3858,20 +3910,26 @@ fn TS_PARSE_DECL_CLASS(ts_base): i64 {
     var extends_t = 0;
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_EXTENDS) {
         TS_PARSE_CONSUME(ts_base);
-        extends_t = TS_PARSE_TYPE_REF(ts_base);
+        # What a class extends is an EXPRESSION (`B`, `ns.B`, `mixin(B)`), with optional type arguments.
+        extends_t = TS_PARSE_CALL_MEMBER(ts_base);
         if (extends_t < 0) { return 0 - 1; }
+        if (TS_PARSE_PEEK(ts_base) == TS_TOK_LT) {
+            if (TS_PARSE_TYPE_ARGS(ts_base) < 0) { return 0 - 1; }
+        }
     }
     var impl_off = 0;
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_IMPLEMENTS) {
+        var impl_from = TS_PARSE_IDX(ts_base);
         TS_PARSE_CONSUME(ts_base);
         impl_off = TS_PARSE_HERITAGE_LIST(ts_base);
         if (impl_off < 0) { return 0 - 1; }
+        TS_PARSE_ERASE(ts_base, impl_from);
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
     var members_base = TS_CST_TOP();
     while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_SEMI) {
-            TS_PARSE_CONSUME(ts_base);
+            TS_PARSE_CONSUME_ERASED(ts_base);     # a lone `;` between members means nothing
         } else {
             var m = TS_PARSE_CLASS_MEMBER(ts_base);
             if (m < 0) { return 0 - 1; }
@@ -3979,6 +4037,7 @@ fn TS_PARSE_IMPORT_NAMED_LIST(ts_base): i64 {
     _ts_spec_reserved = 0 - 1;
     while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
         # Optional per-spec `type` modifier: `{ type T }` names a type, so the list has no such name.
+        var sp_from = TS_PARSE_IDX(ts_base);
         var sp_type = 0;
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_TYPE) {
             if (TS_SPEC_TYPE_IS_MODIFIER(ts_base) == 1) { sp_type = 1; TS_PARSE_CONSUME(ts_base); }
@@ -4016,6 +4075,7 @@ fn TS_PARSE_IMPORT_NAMED_LIST(ts_base): i64 {
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_COMMA) {
             TS_PARSE_CONSUME(ts_base);
         }
+        if (sp_type == 1) { TS_PARSE_ERASE(ts_base, sp_from); }
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
     return TS_CST_FLUSH(ts_base, base);
@@ -4090,6 +4150,7 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
             TS_PARSE_CONSUME(ts_base);
             # Append into the same children list
             while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
+                var sp_from = TS_PARSE_IDX(ts_base);
                 var sp_type = 0;
                 if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_TYPE) {
                     if (TS_SPEC_TYPE_IS_MODIFIER(ts_base) == 1) { sp_type = 1; TS_PARSE_CONSUME(ts_base); }
@@ -4121,15 +4182,14 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
                 if (spec < 0) { return 0 - 1; }
                 TS_AST_SET_PAYLOAD(ts_base, spec, 0, imp_name);
                 TS_AST_SET_PAYLOAD(ts_base, spec, 1, local_name);
-                # A type-only specifier is not in the list: the JavaScript imports no such name.
-                if (sp_type == 0) {
-                    TS_AST_CHILDREN_SET(ts_base, specs_off + si, spec);
-                    si = si + 1;
-                    have_specs = 1;
-                }
+                TS_AST_CHILDREN_SET(ts_base, specs_off + si, spec);
+                si = si + 1;
+                have_specs = 1;
                 if (TS_PARSE_PEEK(ts_base) == TS_TOK_COMMA) {
                     TS_PARSE_CONSUME(ts_base);
                 }
+                # The JavaScript imports no type, and exports none this file imports (_type_name_of).
+                if (sp_type == 1) { TS_AST_SET_FLAG(ts_base, spec, TS_ASTF_ERASED); TS_PARSE_ERASE(ts_base, sp_from); }
             }
             if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
         }
@@ -4148,11 +4208,13 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
         # `assert` is an IDENT — accept conservatively when followed by `{`
         if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_LBRACE) { ia_match = 1; }
     }
+    var ia_tok = 0;
     if (ia_match == 1) {
+        ia_tok = TS_PARSE_IDX(ts_base);
         TS_PARSE_CONSUME(ts_base);   # with / assert
         if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
         # Skip key:value entries until }
-        while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
+        while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE && TS_PARSE_PEEK(ts_base) != TS_TOK_EOF) {
             TS_PARSE_CONSUME(ts_base);
         }
         if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
@@ -4169,6 +4231,7 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
         TS_AST_SET_PAYLOAD(ts_base, n, 1, specs_off);
     }
     TS_AST_SET_PAYLOAD(ts_base, n, 2, type_only);
+    TS_AST_SET_PAYLOAD(ts_base, n, 3, ia_tok);
     return n;
 }
 
@@ -4202,9 +4265,12 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
         } elif (nx == TS_TOK_KW_CLASS) {
             TS_PARSE_CONSUME(ts_base);
             what = TS_PARSE_DECL_CLASS(ts_base);
+        } elif (nx == TS_TOK_KW_INTERFACE && TS_IS_BINDING_NAME_TOK(TS_PARSE_PEEK_AHEAD(ts_base, 1)) == 1) {
+            TS_PARSE_CONSUME(ts_base);
+            what = TS_PARSE_DECL_INTERFACE(ts_base);
         } elif (nx == TS_TOK_KW_ABSTRACT) {
-            if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_CLASS) {
-                TS_PARSE_CONSUME(ts_base);
+            if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_CLASS && TS_PARSE_NL(ts_base, 1) == 0) {
+                TS_PARSE_CONSUME_ERASED(ts_base);
                 TS_PARSE_CONSUME(ts_base);
                 what = TS_PARSE_DECL_CLASS(ts_base);
             } else {
@@ -4293,7 +4359,11 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
     # `export <decl>` — wrap any of the decl forms.
     var decl = 0;
     var dt = TS_PARSE_PEEK(ts_base);
-    if (dt == TS_TOK_KW_VAR || dt == TS_TOK_KW_LET || dt == TS_TOK_KW_CONST) {
+    if (dt == TS_TOK_KW_CONST && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_ENUM) {
+        TS_PARSE_CONSUME_ERASED(ts_base);
+        TS_PARSE_CONSUME(ts_base);
+        decl = TS_PARSE_DECL_ENUM(ts_base);
+    } elif (dt == TS_TOK_KW_VAR || dt == TS_TOK_KW_LET || dt == TS_TOK_KW_CONST) {
         decl = TS_PARSE_VAR_DECL(ts_base);
     } elif (dt == TS_TOK_KW_FUNCTION) {
         TS_PARSE_CONSUME(ts_base);
@@ -4313,7 +4383,7 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
         decl = TS_PARSE_DECL_CLASS(ts_base);
     } elif (dt == TS_TOK_KW_ABSTRACT) {
         if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_CLASS) {
-            TS_PARSE_CONSUME(ts_base);
+            TS_PARSE_CONSUME_ERASED(ts_base);
             TS_PARSE_CONSUME(ts_base);
             decl = TS_PARSE_DECL_CLASS(ts_base);
         } else {
@@ -4349,48 +4419,68 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
     return en;
 }
 
-
 # ================================================================
 # Ambient + namespace + enum declarations (P2.7 SY acceptance)
 # ================================================================
 
-# `enum Foo { A, B = 2, C = "literal" }` — covers regular + const-init
-# members; computed-member-init is rare-enough to defer.
+# `enum Foo { A, B = 2, C = "literal" }`. The emitter writes the object TypeScript builds, and refuses
+# a member whose value is no constant.
 fn TS_PARSE_DECL_ENUM(ts_base): i64 {
     var name_v = TS_PARSE_TOK_VAL(ts_base);
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT) < 0) { return 0 - 1; }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
+    var base = TS_CST_TOP();
     while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
-        # member name (IDENT or string literal)
+        # member name: any word, or a string
         var t = TS_PARSE_PEEK(ts_base);
-        if (t == TS_TOK_STRING) {
-            TS_PARSE_CONSUME(ts_base);
-        } else {
-            if (TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT) < 0) { return 0 - 1; }
-        }
-        # Optional `= initExpr`
+        if (TS_IS_NAME_TOK(t) == 0 && t != TS_TOK_STRING) { TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT); return 0 - 1; }
+        var m_v = TS_PARSE_TOK_VAL(ts_base);
+        TS_PARSE_CONSUME(ts_base);
+        var init = 0;
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_EQ) {
             TS_PARSE_CONSUME(ts_base);
-            var init = TS_PARSE_ASSIGN(ts_base);
+            init = TS_PARSE_ASSIGN(ts_base);
             if (init < 0) { return 0 - 1; }
         }
+        var m = TS_AST_PUSH(ts_base, TS_AST_ENUM_MEMBER, m_v);
+        if (m < 0) { return 0 - 1; }
+        TS_AST_SET_PAYLOAD(ts_base, m, 0, m_v);
+        TS_AST_SET_PAYLOAD(ts_base, m, 1, init);
+        TS_CST_PUSH(m);
         # Separator: , — trailing tolerated
-        if (TS_PARSE_PEEK(ts_base) == TS_TOK_COMMA) {
-            TS_PARSE_CONSUME(ts_base);
+        if (TS_PARSE_MATCH(ts_base, TS_TOK_COMMA) == 0) {
+            if (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) { TS_PARSE_EXPECT(ts_base, TS_TOK_COMMA); return 0 - 1; }
         }
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
-    var n = TS_AST_PUSH(ts_base, TS_AST_DECL_TYPE_ALIAS, name_v);  # piggy-back
+    var off = TS_CST_FLUSH(ts_base, base);
+    if (off < 0) { return 0 - 1; }
+    var n = TS_AST_PUSH(ts_base, TS_AST_DECL_ENUM, name_v);
     if (n < 0) { return 0 - 1; }
     TS_AST_SET_PAYLOAD(ts_base, n, 0, name_v);
+    TS_AST_SET_PAYLOAD(ts_base, n, 1, off);
+    if (_ts_block_depth > 0) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_NESTED); }
     return n;
 }
 
+# 1 when statement `s` makes the namespace it stands in an object: any but a type, an import or an export of
+# types, and a namespace of types. An ambient `declare const` makes one too.
+fn TS_NS_HAS_VALUE(ts_base, s): i64 {
+    var k = TS_AST_KIND(ts_base, s);
+    if (k == TS_AST_EXPORT && TS_AST_PAYLOAD(ts_base, s, 3) == 0) {
+        s = TS_AST_PAYLOAD(ts_base, s, 0);
+        k = TS_AST_KIND(ts_base, s);
+    }
+    if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) { return 0; }
+    if (k == TS_AST_DECL_NAMESPACE) { return TS_AST_PAYLOAD(ts_base, s, 1); }
+    if (k == TS_AST_IMPORT || k == TS_AST_EXPORT) { return 1 - TS_STMT_IS_ERASED(ts_base, s); }
+    return 1;
+}
+
 # `namespace Foo { stmts }` and `namespace A.B.C { stmts }`. Caller
-# has consumed `namespace` (or contextual `module`). We build a
-# DECL_INTERFACE-shaped node since the typechecker re-walks anyway —
-# this is a parse-acceptance shim.
+# has consumed `namespace` (or contextual `module`).
 fn TS_PARSE_DECL_NAMESPACE(ts_base): i64 {
+    var ns_line = TS_PEEKLINE(ts_base, TS_PARSE_IDX(ts_base));
     var name_v = TS_PARSE_TOK_VAL(ts_base);
     # Accept IDENT or STRING (for `namespace "module-name"`)
     var nt = TS_PARSE_PEEK(ts_base);
@@ -4407,24 +4497,32 @@ fn TS_PARSE_DECL_NAMESPACE(ts_base): i64 {
     # Body: `{ stmts }` OR bare `;` (ambient module re-export shim)
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_SEMI) {
         TS_PARSE_CONSUME(ts_base);
-        var nn0 = TS_AST_PUSH(ts_base, TS_AST_DECL_INTERFACE, name_v);
+        var nn0 = TS_AST_PUSH(ts_base, TS_AST_DECL_NAMESPACE, name_v);
         if (nn0 < 0) { return 0 - 1; }
+        TS_AST_SET_FLAG(ts_base, nn0, TS_ASTF_ERASED);
         TS_AST_SET_PAYLOAD(ts_base, nn0, 0, name_v);
         return nn0;
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
+    var has_value = 0;
     while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_SEMI) {
             TS_PARSE_CONSUME(ts_base);
         } else {
             var s = TS_PARSE_STMT(ts_base);
             if (s < 0) { return 0 - 1; }
+            if (TS_NS_HAS_VALUE(ts_base, s) == 1) { has_value = 1; }
         }
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
-    var nn = TS_AST_PUSH(ts_base, TS_AST_DECL_INTERFACE, name_v);
+    var nn = TS_AST_PUSH(ts_base, TS_AST_DECL_NAMESPACE, name_v);
     if (nn < 0) { return 0 - 1; }
+    # A namespace of types alone has no JavaScript. One with values is an object whose exports are
+    # rewritten through the whole body: refused by name.
+    if (has_value == 0) { TS_AST_SET_FLAG(ts_base, nn, TS_ASTF_ERASED); }
+    elif (_ts_unsup == 0) { _ts_unsup = "a namespace that holds values"; _ts_unsup_line = ns_line; }
     TS_AST_SET_PAYLOAD(ts_base, nn, 0, name_v);
+    TS_AST_SET_PAYLOAD(ts_base, nn, 1, has_value);
     return nn;
 }
 
@@ -4443,8 +4541,32 @@ fn TS_BEGINS_AMBIENT(t): i64 {
 # `declare` and recurses into whatever follows. Body-bearing decls
 # (function/class/method) under `declare` may have NO body — handled
 # by the existing abstract-method body-less path.
+#
+# Nothing it declares has JavaScript: the node is flagged TS_ASTF_ERASED, and what would be refused inside
+# it (a decorator, a namespace of values) is not. A `declare const enum` is the exception: TypeScript
+# writes its values into the uses, which this front end does not.
 fn TS_PARSE_DECL_DECLARE(ts_base): i64 {
+    var un = _ts_unsup;
+    var un_line = _ts_unsup_line;
+    var line = TS_PEEKLINE(ts_base, TS_PARSE_IDX(ts_base));
+    var c_enum = 0;
+    if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_CONST && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_ENUM) { c_enum = 1; }
+    var n = TS_PARSE_DECL_DECLARE_IN(ts_base);
+    if (n < 0) { return 0 - 1; }
+    TS_AST_SET_FLAG(ts_base, n, TS_ASTF_ERASED);
+    _ts_unsup = un;
+    _ts_unsup_line = un_line;
+    if (c_enum == 1 && _ts_unsup == 0) { _ts_unsup = "a `declare const enum`"; _ts_unsup_line = line; }
+    return n;
+}
+
+fn TS_PARSE_DECL_DECLARE_IN(ts_base): i64 {
     var t = TS_PARSE_PEEK(ts_base);
+    if (t == TS_TOK_KW_CONST && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_ENUM) {
+        TS_PARSE_CONSUME(ts_base);
+        TS_PARSE_CONSUME(ts_base);
+        return TS_PARSE_DECL_ENUM(ts_base);
+    }
     if (t == TS_TOK_KW_VAR || t == TS_TOK_KW_LET || t == TS_TOK_KW_CONST) {
         return TS_PARSE_VAR_DECL(ts_base);
     }
@@ -4478,7 +4600,7 @@ fn TS_PARSE_DECL_DECLARE(ts_base): i64 {
     }
     if (t == TS_TOK_KW_ABSTRACT) {
         if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_CLASS) {
-            TS_PARSE_CONSUME(ts_base);
+            TS_PARSE_CONSUME_ERASED(ts_base);
             TS_PARSE_CONSUME(ts_base);
             return TS_PARSE_DECL_CLASS(ts_base);
         }
@@ -4498,15 +4620,6 @@ fn TS_PARSE_DECL_DECLARE(ts_base): i64 {
     if (t == TS_TOK_KW_NAMESPACE) {
         TS_PARSE_CONSUME(ts_base);
         return TS_PARSE_DECL_NAMESPACE(ts_base);
-    }
-    if (t == TS_TOK_KW_CONST) {
-        # `declare const enum ...`
-        if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_ENUM) {
-            TS_PARSE_CONSUME(ts_base);
-            TS_PARSE_CONSUME(ts_base);
-            return TS_PARSE_DECL_ENUM(ts_base);
-        }
-        return TS_PARSE_VAR_DECL(ts_base);
     }
     # `declare module "x" { ... }` and `declare global { ... }` —
     # both `module` and `global` are IDENTs in our lexer (no KW
@@ -4556,8 +4669,33 @@ fn TS_PARSE_EXPR_STMT(ts_base): i64 {
     return n;
 }
 
-# Statement dispatcher.
+# 1 when a statement has no JavaScript at all: a type, an ambient declaration, a signature, a type-only
+# import or export, a namespace of types.
+fn TS_STMT_IS_ERASED(ts_base, n): i64 {
+    if (TS_AST_HAS(ts_base, n, TS_ASTF_ERASED) == 1) { return 1; }
+    var k = TS_AST_KIND(ts_base, n);
+    if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) { return 1; }
+    if (k == TS_AST_IMPORT) { return TS_AST_PAYLOAD(ts_base, n, 2); }
+    if (k == TS_AST_EXPORT_DEFAULT) { return TS_STMT_IS_ERASED(ts_base, TS_AST_PAYLOAD(ts_base, n, 0)); }
+    if (k == TS_AST_EXPORT) {
+        if (TS_AST_PAYLOAD(ts_base, n, 2) == 1) { return 1; }
+        if (TS_AST_PAYLOAD(ts_base, n, 3) == 0) { return TS_STMT_IS_ERASED(ts_base, TS_AST_PAYLOAD(ts_base, n, 0)); }
+    }
+    return 0;
+}
+
+# One statement. The tokens of one with no JavaScript are type-only, from its first (`export`, `async`,
+# `declare`) to its last.
 fn TS_PARSE_STMT(ts_base): i64 {
+    var from = TS_PARSE_IDX(ts_base);
+    var n = TS_PARSE_STMT_IN(ts_base);
+    if (n < 0) { return 0 - 1; }
+    if (TS_STMT_IS_ERASED(ts_base, n) == 1) { TS_PARSE_ERASE(ts_base, from); TS_PARSE_ERASED_END(ts_base); }
+    return n;
+}
+
+# Statement dispatcher.
+fn TS_PARSE_STMT_IN(ts_base): i64 {
     # v5.7.26: decorators precede class declarations
     # (`@foo class X {}`, `@dec1 @dec2.fac() abstract class Y {}`).
     # Consume the decorator chain up front; subsequent dispatch
@@ -4569,7 +4707,15 @@ fn TS_PARSE_STMT(ts_base): i64 {
     if (t == TS_TOK_LBRACE)        { return TS_PARSE_BLOCK(ts_base); }
     if (t == TS_TOK_KW_VAR)        { return TS_PARSE_VAR_DECL(ts_base); }
     if (t == TS_TOK_KW_LET)        { return TS_PARSE_VAR_DECL(ts_base); }
-    if (t == TS_TOK_KW_CONST)      { return TS_PARSE_VAR_DECL(ts_base); }
+    if (t == TS_TOK_KW_CONST) {
+        if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_ENUM) {
+            # A `const enum` is written as the plain enum: its members are the same values.
+            TS_PARSE_CONSUME_ERASED(ts_base);
+            TS_PARSE_CONSUME(ts_base);
+            return TS_PARSE_DECL_ENUM(ts_base);
+        }
+        return TS_PARSE_VAR_DECL(ts_base);
+    }
     if (t == TS_TOK_KW_IF)         { return TS_PARSE_IF(ts_base); }
     if (t == TS_TOK_KW_FOR)        { return TS_PARSE_FOR(ts_base); }
     if (t == TS_TOK_KW_WHILE)      { return TS_PARSE_WHILE(ts_base); }
@@ -4596,7 +4742,7 @@ fn TS_PARSE_STMT(ts_base): i64 {
         # Only accept `abstract class` here; bare `abstract` falls
         # through to expression statement.
         if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_CLASS && TS_PARSE_NL(ts_base, 1) == 0) {
-            TS_PARSE_CONSUME(ts_base);   # abstract
+            TS_PARSE_CONSUME_ERASED(ts_base);   # abstract
             TS_PARSE_CONSUME(ts_base);   # class
             return TS_PARSE_DECL_CLASS(ts_base);
         }
@@ -4624,9 +4770,9 @@ fn TS_PARSE_STMT(ts_base): i64 {
         }
     }
     if (t == TS_TOK_KW_IMPORT) {
-        # `import("...")` is a dynamic-import expression — let it
-        # fall through to expression statement.
-        if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_LPAREN) {
+        # `import("...")` and `import.meta` are expressions.
+        var im1 = TS_PARSE_PEEK_AHEAD(ts_base, 1);
+        if (im1 == TS_TOK_LPAREN || im1 == TS_TOK_DOT) {
             return TS_PARSE_EXPR_STMT(ts_base);
         }
         TS_PARSE_CONSUME(ts_base);
@@ -4635,14 +4781,6 @@ fn TS_PARSE_STMT(ts_base): i64 {
     if (t == TS_TOK_KW_ENUM) {
         TS_PARSE_CONSUME(ts_base);
         return TS_PARSE_DECL_ENUM(ts_base);
-    }
-    if (t == TS_TOK_KW_CONST) {
-        if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_ENUM) {
-            TS_PARSE_CONSUME(ts_base);
-            TS_PARSE_CONSUME(ts_base);
-            return TS_PARSE_DECL_ENUM(ts_base);
-        }
-        return TS_PARSE_VAR_DECL(ts_base);
     }
     # `namespace` and `declare` begin a declaration when what they introduce stands on the same line;
     # else each is a variable's name.
@@ -4670,9 +4808,9 @@ fn TS_PARSE_STMT(ts_base): i64 {
         return TS_PARSE_EXPORT(ts_base);
     }
     if (t == TS_TOK_SEMI) {
-        # Empty statement
+        # Empty statement: a node of its own, for it may be a whole body (`while (f());`)
         TS_PARSE_CONSUME(ts_base);
-        return TS_PARSE_STMT(ts_base);
+        return TS_AST_PUSH(ts_base, TS_AST_STMT_EMPTY, 0);
     }
     # Labeled statement: `label: stmt`. The colon at statement position
     # is unambiguous here — the only stmt that starts `IDENT :` IS a
@@ -4681,9 +4819,16 @@ fn TS_PARSE_STMT(ts_base): i64 {
     # accept an optional IDENT after the keyword.
     if (TS_IS_NAME_TOK(t) == 1) {
         if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_COLON) {
+            var lb_v = TS_PARSE_TOK_VAL(ts_base);
             TS_PARSE_CONSUME(ts_base);   # label name
             TS_PARSE_CONSUME(ts_base);   # `:`
-            return TS_PARSE_STMT(ts_base);
+            var lb_s = TS_PARSE_STMT(ts_base);
+            if (lb_s < 0) { return 0 - 1; }
+            var lb_n = TS_AST_PUSH(ts_base, TS_AST_STMT_LABELED, 0);
+            if (lb_n < 0) { return 0 - 1; }
+            TS_AST_SET_PAYLOAD(ts_base, lb_n, 0, lb_v);
+            TS_AST_SET_PAYLOAD(ts_base, lb_n, 1, lb_s);
+            return lb_n;
         }
     }
     return TS_PARSE_EXPR_STMT(ts_base);

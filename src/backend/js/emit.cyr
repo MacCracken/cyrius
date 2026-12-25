@@ -44,12 +44,98 @@ var _js_omit_semi = 0;
 var _jsx_pragma: u8[256];
 var _jsx_pragma_len = 0;
 var _jsx_prelude = 1;
-# Type-only names (interfaces + type aliases) to prune from `export {}`: one packed name-span
-# per top-level declaration, in a table alloc()'d to the count. A fixed 512-slot table stood
+# The names of types to prune from the exports (_type_names_of): one packed name-span
+# per name, in a table alloc()'d to the count. A fixed 512-slot table stood
 # here and the 513th name was never recorded, so `export { T512 }` reached the JS and the
 # module failed to load ("Export 'T512' is not defined"). CHANGELOG [6.7.20]
 var _type_spans = 0;
 var _type_count = 0;
+
+# ---- the source cursor ----
+# Every token of the source is either type-only (the parser marked it: ts/lex.cyr TS_TOKF_ERASED) or it is
+# TAKEN here by the code that writes it, in order. What the parser accepts and nothing takes is therefore an
+# error by itself: the next take finds the wrong token, the file is refused by that token's name and line, and
+# nothing is written. It used to vanish: `static`, `*`, a label or a base class was parsed, not recorded, not
+# written, exit 0.
+var _js_ti = 0;                # the next source token to take
+var _js_nl = 0;                # a line break stands between the last token taken and _js_ti
+var _js_bad = 0 - 1;           # the token the output cannot account for, or -1
+var _js_bad_semi = 0;          # ... because a statement ends there with no `;` and no line break
+var _js_bad_parse = 0;         # ... because the parser stopped there
+var _js_unsup = 0;             # a construct with no JavaScript here: its name, and its line below
+var _js_unsup_line = 0;
+
+# Step over type-only tokens.
+fn _tk_skip(ts_base): i64 {
+    while (TS_TOK_HAS(ts_base, _js_ti, TS_TOKF_ERASED) == 1) {
+        if (TS_TOK_HAS(ts_base, _js_ti, TS_TOKF_NL) == 1) { _js_nl = 1; }
+        _js_ti = _js_ti + 1;
+    }
+    if (TS_TOK_HAS(ts_base, _js_ti, TS_TOKF_NL) == 1) { _js_nl = 1; }
+    return 0;
+}
+
+# The kind of the next token to take.
+fn _tk_peek(ts_base): i64 { _tk_skip(ts_base); return TS_PEEKT(ts_base, _js_ti); }
+
+# Take the next token, which is a `kind`.
+fn _tk(ts_base, kind): i64 {
+    if (_js_bad >= 0) { return 0; }
+    if (_tk_peek(ts_base) != kind) { _js_bad = _js_ti; return 0; }
+    _js_ti = _js_ti + 1;
+    _js_nl = 0;
+    return 1;
+}
+
+# Take the next token, a `kind`, and write its text `s`. The two are one call: a token that is taken and not
+# written leaves as silently as one that nobody takes. What is taken alone (_tk) has no text of its own: the
+# marks of JSX, the braces and commas of a list that goes with its names, a lone `;`.
+fn _tw(ts_base, kind, s): i64 {
+    _tk(ts_base, kind);
+    _ejs(s);
+    return 0;
+}
+
+# Take the next token when it is a `kind`: 1 taken, 0 not there.
+fn _tk_if(ts_base, kind): i64 {
+    if (_js_bad >= 0 || _tk_peek(ts_base) != kind) { return 0; }
+    return _tk(ts_base, kind);
+}
+
+# Take the name / literal / template chunk whose span is `span`.
+fn _tk_span(ts_base, span): i64 {
+    if (_js_bad >= 0) { return 0; }
+    _tk_skip(ts_base);
+    # A span of 0 is a name the front end lost: nothing to write, so nothing to accept.
+    if (span == 0 || load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8) != span) { _js_bad = _js_ti; return 0; }
+    _js_ti = _js_ti + 1;
+    _js_nl = 0;
+    return 1;
+}
+
+# The end of a statement: its `;`, or a place where JavaScript supplies one (a line break, `}`, the end).
+fn _tk_semi(ts_base): i64 {
+    if (_js_bad >= 0) { return 0; }
+    var t = _tk_peek(ts_base);
+    if (t == TS_TOK_SEMI) { return _tk(ts_base, TS_TOK_SEMI); }
+    if (_js_nl == 1 || t == TS_TOK_RBRACE || t == TS_TOK_EOF) { return 0; }
+    _js_bad = _js_ti;
+    _js_bad_semi = 1;
+    return 0;
+}
+
+# The end of a statement, and the `;` it is written with.
+fn _ej_semi(ts_base): i64 { _tk_semi(ts_base); _ej(59); return 0; }
+
+# A construct this emitter has no JavaScript for: the file is refused by `what`.
+fn _ej_unsupported(ts_base, what): i64 {
+    if (_js_unsup == 0) {
+        _tk_skip(ts_base);
+        _js_unsup = what;
+        _js_unsup_line = TS_PEEKLINE(ts_base, _js_ti);
+    }
+    return 0;
+}
 
 fn _ej(b): i64 {
     if (_js_len >= _js_cap) { _js_full = 1; return 0; }
@@ -96,11 +182,11 @@ fn _ej_nl(): i64 {
 
 # v6.1.12: emit a for-loop-header binding (init / for-of / for-in target). If it
 # is a var-decl it must drop its statement `;` (the header supplies separators).
-# A plain expression target (`for (x of …)`) is emitted unchanged.
+# A plain expression target (`for (x of …)`) is emitted unchanged: a declaration in a
+# fn of its own keeps its `;`.
 fn _ej_for_head(ts_base, src, p): i64 {
-    _js_omit_semi = 1;
+    if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = 1; }
     _TS_JS(ts_base, src, p);
-    _js_omit_semi = 0;
     return 0;
 }
 
@@ -183,6 +269,13 @@ fn _is_type_name(src, span): i64 {
 # (typeof/void/delete/await/yield/in/instanceof) include a trailing space;
 # the caller handles spacing for symbol operators.
 fn _ej_op(op): i64 {
+    # `- -x` and `+ ++x` are two operators; `--x` and `+++x` are not.
+    var sign = 0;
+    if (op == TS_TOK_PLUS || op == TS_TOK_PLUS_PLUS) { sign = 43; }
+    if (op == TS_TOK_MINUS || op == TS_TOK_MINUS_MINUS) { sign = 45; }
+    if (sign != 0 && _js_len > 0) {
+        if (load8(_js_buf + _js_len - 1) == sign) { _ej(32); }
+    }
     if (op == TS_TOK_PLUS)        { _ejs("+"); return 0; }
     if (op == TS_TOK_MINUS)       { _ejs("-"); return 0; }
     if (op == TS_TOK_STAR)        { _ejs("*"); return 0; }
@@ -236,12 +329,18 @@ fn _ej_op(op): i64 {
     return 0;
 }
 
-# Emit "var" / "let" / "const" from the kind token.
-fn _ej_varkind(tok): i64 {
-    if (tok == TS_TOK_KW_LET)   { _ejs("let"); return 0; }
-    if (tok == TS_TOK_KW_CONST) { _ejs("const"); return 0; }
-    _ejs("var");
+# Take an operator and write it.
+fn _tw_op(ts_base, op): i64 {
+    _tk(ts_base, op);
+    _ej_op(op);
     return 0;
+}
+
+# Take "var" / "let" / "const" and write it.
+fn _ej_varkind(ts_base, tok): i64 {
+    if (tok == TS_TOK_KW_LET)   { return _tw(ts_base, tok, "let "); }
+    if (tok == TS_TOK_KW_CONST) { return _tw(ts_base, tok, "const "); }
+    return _tw(ts_base, tok, "var ");
 }
 
 # Emit the configured JSX pragma.
@@ -268,18 +367,23 @@ fn _ej_list(ts_base, src, off, sep): i64 {
     var nc = TS_AST_NODE_COUNT(ts_base);
     var at = off;
     var first = 1;
+    var hole = 0;
     var guard = 0;
     var c = TS_AST_CHILDREN_GET(ts_base, at);
     while (c != 0 - 1) {
         if (c < 0 || c >= nc) { _js_walk_err = 1; return 0; }
         if (guard >= 131072) { _js_walk_err = 1; return 0; }
-        if (first == 0) { _ejs(sep); }
+        if (first == 0) { _tw(ts_base, TS_TOK_COMMA, sep); }
         first = 0;
         _TS_JS(ts_base, src, c);
+        hole = 0;
+        if (TS_AST_KIND(ts_base, c) == TS_AST_NONE) { hole = 1; }
         at = at + 1;
         guard = guard + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
     }
+    # A trailing comma means nothing, except after a hole (`[a, , ]` skips two).
+    if (_tk_if(ts_base, TS_TOK_COMMA) == 1 && hole == 1) { _ej(44); }
     return 0;
 }
 
@@ -296,8 +400,11 @@ fn _ej_list_nl(ts_base, src, off): i64 {
     while (c != 0 - 1) {
         if (c < 0 || c >= nc) { _js_walk_err = 1; return 0; }
         if (guard >= 131072) { _js_walk_err = 1; return 0; }
+        var save = _js_len;
         _ej_nl();
-        _TS_JS(ts_base, src, c);
+        var at0 = _js_len;
+        _ej_item(ts_base, src, c);
+        if (_js_len == at0) { _js_len = save; }     # an item with no JavaScript leaves no line
         at = at + 1;
         guard = guard + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
@@ -305,11 +412,83 @@ fn _ej_list_nl(ts_base, src, off): i64 {
     return 0;
 }
 
+# One statement or class member of a list. A lone `;` in a list means nothing (as a loop's body it does:
+# _TS_JS writes it there).
+fn _ej_item(ts_base, src, c): i64 {
+    if (TS_AST_KIND(ts_base, c) == TS_AST_STMT_EMPTY) { return _tk(ts_base, TS_TOK_SEMI); }
+    _TS_JS(ts_base, src, c);
+    return 0;
+}
+
+# The one statement an `if`, a loop or a label governs. A type-only one leaves its place empty: with nothing
+# there, the next statement would be governed instead.
+fn _ej_sub(ts_base, src, s): i64 {
+    if (TS_STMT_IS_ERASED(ts_base, s) == 1) { _ej(59); return 0; }
+    _TS_JS(ts_base, src, s);
+    return 0;
+}
+
+# A block's or a class's `{`, its items one a line, and its `}`.
+fn _ej_body(ts_base, src, off): i64 {
+    _tw(ts_base, TS_TOK_LBRACE, "{");
+    _js_ind = _js_ind + 1;
+    _ej_list_nl(ts_base, src, off);
+    _js_ind = _js_ind - 1;
+    while (_tk_if(ts_base, TS_TOK_SEMI) == 1) { }
+    _ej_nl();
+    _tw(ts_base, TS_TOK_RBRACE, "}");
+    return 0;
+}
+
 # Emit a parameter list `(a, b, c)` from a params children-offset.
 fn _ej_params(ts_base, src, off): i64 {
-    _ej(40);                       # (
+    _tw(ts_base, TS_TOK_LPAREN, "(");
     _ej_list(ts_base, src, off, ", ");
-    _ej(41);                       # )
+    _tw(ts_base, TS_TOK_RPAREN, ")");
+    return 0;
+}
+
+# Take a name and write it.
+fn _ej_name(ts_base, src, span): i64 {
+    _tk_span(ts_base, span);
+    _ej_span(src, span);
+    return 0;
+}
+
+# Take a string and write it with its quotes.
+fn _ej_string(ts_base, src, span): i64 {
+    _tk_span(ts_base, span);
+    _ej_strlit(src, span);
+    return 0;
+}
+
+# A property's key: `[expr]` (a node index), a string (re-quoted), a name or a number.
+fn _ej_key(ts_base, src, key): i64 {
+    if (_is_node_ref(key) == 1) {
+        _tw(ts_base, TS_TOK_LBRACKET, "[");
+        _TS_JS(ts_base, src, key);
+        _tw(ts_base, TS_TOK_RBRACKET, "]");
+        return 0;
+    }
+    if (_tk_peek(ts_base) == TS_TOK_STRING) { return _ej_string(ts_base, src, key); }
+    return _ej_name(ts_base, src, key);
+}
+
+# ` = expr`, when `node` is one.
+fn _ej_init(ts_base, src, node): i64 {
+    if (node > 0 && _is_node_ref(node) == 1) {
+        _tw(ts_base, TS_TOK_EQ, " = "); _TS_JS(ts_base, src, node);
+    }
+    return 0;
+}
+
+# The modifiers of a member, in the only order JavaScript has them.
+fn _ej_member_mods(ts_base, idx): i64 {
+    if (TS_AST_HAS(ts_base, idx, TS_ASTF_STATIC) == 1) { _tw(ts_base, TS_TOK_KW_STATIC, "static "); }
+    if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _tw(ts_base, TS_TOK_KW_ASYNC, "async "); }
+    if (TS_AST_HAS(ts_base, idx, TS_ASTF_GET) == 1) { _tw(ts_base, TS_TOK_KW_GET, "get "); }
+    if (TS_AST_HAS(ts_base, idx, TS_ASTF_SET) == 1) { _tw(ts_base, TS_TOK_KW_SET, "set "); }
+    if (TS_AST_HAS(ts_base, idx, TS_ASTF_GEN) == 1) { _tw(ts_base, TS_TOK_STAR, "*"); }
     return 0;
 }
 
@@ -360,14 +539,18 @@ fn _ej_jsx(ts_base, src, idx): i64 {
     _ej(40);                       # (
     if (k == TS_AST_JSX_FRAGMENT) {
         # Fragment -> pragma(null, null, ...children)
+        _tk(ts_base, TS_TOK_JSX_FRAGMENT_OPEN);
         _ejs("null, null");
         var fbody = TS_AST_PAYLOAD(ts_base, idx, 0);
         _ej_jsx_children(ts_base, src, fbody);
+        _tk(ts_base, TS_TOK_JSX_FRAGMENT_CLOSE);
         _ej(41);
         return 0;
     }
     # Tag: uppercase name -> component identifier; else quoted HTML tag.
     var name_span = TS_AST_PAYLOAD(ts_base, idx, 0);
+    _tk(ts_base, TS_TOK_JSX_OPEN_START);
+    _tk_span(ts_base, name_span);
     if (_is_upper_span(src, name_span) == 1) {
         _ej_span(src, name_span);
     } else {
@@ -380,9 +563,13 @@ fn _ej_jsx(ts_base, src, idx): i64 {
     # Children (only when not self-closing; payload[3] == 1 = self-close).
     var selfclose = TS_AST_PAYLOAD(ts_base, idx, 3);
     if (selfclose != 1) {
+        _tk(ts_base, TS_TOK_JSX_OPEN_END);
         var body = TS_AST_PAYLOAD(ts_base, idx, 2);
         _ej_jsx_children(ts_base, src, body);
-    }
+        _tk(ts_base, TS_TOK_JSX_CLOSE_START);
+        _tk(ts_base, TS_TOK_JSX_TAG_NAME);
+        _tk(ts_base, TS_TOK_JSX_CLOSE_END);
+    } else { _tk(ts_base, TS_TOK_JSX_SELF_CLOSE); }
     _ej(41);                       # )
     return 0;
 }
@@ -408,15 +595,23 @@ fn _ej_jsx_props(ts_base, src, off): i64 {
         if (ak == TS_AST_JSX_SPREAD_ATTR) {
             _ejs("...");
             var sx = TS_AST_PAYLOAD(ts_base, c, 0);
+            _tk(ts_base, TS_TOK_JSX_EXPR_OPEN);
+            _tk(ts_base, TS_TOK_ELLIPSIS);
             if (sx > 0) { _TS_JS(ts_base, src, sx); }
+            _tk(ts_base, TS_TOK_JSX_EXPR_CLOSE);
         } else {
             var aname = TS_AST_PAYLOAD(ts_base, c, 0);
             var vkind = TS_AST_PAYLOAD(ts_base, c, 1);
             var vval = TS_AST_PAYLOAD(ts_base, c, 2);
+            _tk_span(ts_base, aname);
             _ej_attrkey(src, aname);
             _ejs(": ");
-            if (vkind == 1) { _ej_strlit(src, vval); }
-            elif (vkind == 2) { if (vval > 0) { _TS_JS(ts_base, src, vval); } else { _ejs("true"); } }
+            if (vkind == 1) { _ej_string(ts_base, src, vval); }
+            elif (vkind == 2) {
+                _tk(ts_base, TS_TOK_JSX_EXPR_OPEN);
+                if (vval > 0) { _TS_JS(ts_base, src, vval); } else { _ejs("true"); }
+                _tk(ts_base, TS_TOK_JSX_EXPR_CLOSE);
+            }
             else { _ejs("true"); }
         }
         at = at + 1;
@@ -440,6 +635,7 @@ fn _ej_jsx_children(ts_base, src, off): i64 {
         var ck = TS_AST_KIND(ts_base, c);
         if (ck == TS_AST_JSX_TEXT) {
             var tspan = TS_AST_SPAN(ts_base, c);
+            _tk_span(ts_base, tspan);
             # peek: only emit separator if the text is non-empty
             var save = _js_len;
             _ejs(", ");
@@ -447,7 +643,9 @@ fn _ej_jsx_children(ts_base, src, off): i64 {
             if (emitted == 0) { _js_len = save; }
         } elif (ck == TS_AST_JSX_EXPR_CONTAINER) {
             var ex = TS_AST_PAYLOAD(ts_base, c, 0);
+            _tk(ts_base, TS_TOK_JSX_EXPR_OPEN);
             if (ex > 0) { _ejs(", "); _TS_JS(ts_base, src, ex); }
+            _tk(ts_base, TS_TOK_JSX_EXPR_CLOSE);
         } else {
             _ejs(", ");
             _ej_jsx(ts_base, src, c);
@@ -473,7 +671,7 @@ fn _ej_template(ts_base, src, idx): i64 {
     while (q != 0 - 1) {
         if (q < 0 || q >= nc || guard >= 131072) { _js_walk_err = 1; return 0; }
         # quasi text
-        _ej_span(src, TS_AST_SPAN(ts_base, q));
+        _ej_name(ts_base, src, TS_AST_SPAN(ts_base, q));
         # interleave the matching expr (one fewer expr than quasis)
         if (eoff > 0) {
             var e = TS_AST_CHILDREN_GET(ts_base, ei);
@@ -494,7 +692,8 @@ fn _ej_template(ts_base, src, idx): i64 {
 
 # Emit one named-export / import specifier list, pruning type-only names.
 # Returns the count actually emitted.
-fn _ej_export_specs(ts_base, src, off): i64 {
+# `local`: the names are this file's own (no `from`), so a type among them can be told.
+fn _ej_export_specs(ts_base, src, off, local): i64 {
     if (off <= 0) { return 0; }
     var nc = TS_AST_NODE_COUNT(ts_base);
     var at = off;
@@ -505,11 +704,16 @@ fn _ej_export_specs(ts_base, src, off): i64 {
         if (c < 0 || c >= nc || guard >= 131072) { _js_walk_err = 1; return 0; }
         var iname = TS_AST_PAYLOAD(ts_base, c, 0);
         var alias = TS_AST_PAYLOAD(ts_base, c, 1);
-        if (_is_type_name(src, iname) == 0) {
-            if (n > 0) { _ejs(", "); }
-            _ej_span(src, iname);
-            if (alias > 0) { _ejs(" as "); _ej_span(src, alias); }
-            n = n + 1;
+        # A type-only specifier (`type T`) is not in the list and its tokens are type-only. A name that
+        # is a type in this file and nothing else is taken and dropped here.
+        var save = _js_len;
+        if (n > 0) { _ejs(", "); }
+        _ej_name(ts_base, src, iname);
+        if (alias > 0) { _tw(ts_base, TS_TOK_KW_AS, " as "); _ej_name(ts_base, src, alias); }
+        _tk_if(ts_base, TS_TOK_COMMA);
+        n = n + 1;
+        if (local == 1) {
+            if (_is_only_type(ts_base, src, iname) == 1) { _js_len = save; n = n - 1; }
         }
         at = at + 1;
         guard = guard + 1;
@@ -537,296 +741,549 @@ fn _TS_JS(ts_base, src, idx): i64 {
     var p2 = TS_AST_PAYLOAD(ts_base, idx, 2);
     var p3 = TS_AST_PAYLOAD(ts_base, idx, 3);
 
-    # ---- type-only declarations: emit nothing ----
+    # ---- declarations with no JavaScript: types, `declare`, abstract members, signatures. The parser
+    # marked their tokens type-only. ----
     if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) { return 0; }
+    if (k >= TS_AST_STMT_BLOCK && k < TS_AST_TYPE_PRIMITIVE && (span & TS_ASTF_ERASED) != 0) { return 0; }
 
     # ---- literals ----
-    if (k == TS_AST_EXPR_INT || k == TS_AST_EXPR_FLOAT || k == TS_AST_EXPR_REGEX) { _ej_span(src, span); return 0; }
-    if (k == TS_AST_EXPR_STRING) { _ej_strlit(src, span); return 0; }
+    if (k == TS_AST_EXPR_INT || k == TS_AST_EXPR_FLOAT || k == TS_AST_EXPR_REGEX) {
+        return _ej_name(ts_base, src, span);
+    }
+    if (k == TS_AST_EXPR_STRING) { return _ej_string(ts_base, src, span); }
     if (k == TS_AST_EXPR_TEMPLATE) { _ej_template(ts_base, src, idx); return 0; }
-    if (k == TS_AST_EXPR_TRUE)  { _ejs("true"); return 0; }
-    if (k == TS_AST_EXPR_FALSE) { _ejs("false"); return 0; }
-    if (k == TS_AST_EXPR_NULL)  { _ejs("null"); return 0; }
-    if (k == TS_AST_EXPR_UNDEFINED) { _ejs("undefined"); return 0; }
-    if (k == TS_AST_EXPR_THIS)  { _ejs("this"); return 0; }
-    if (k == TS_AST_EXPR_SUPER) { _ejs("super"); return 0; }
-    if (k == TS_AST_EXPR_IDENT) { _ej_span(src, p0); return 0; }
+    if (k == TS_AST_EXPR_TRUE)  { _tw(ts_base, TS_TOK_KW_TRUE, "true"); return 0; }
+    if (k == TS_AST_EXPR_FALSE) { _tw(ts_base, TS_TOK_KW_FALSE, "false"); return 0; }
+    if (k == TS_AST_EXPR_NULL)  { _tw(ts_base, TS_TOK_KW_NULL, "null"); return 0; }
+    if (k == TS_AST_EXPR_UNDEFINED) { _tw(ts_base, TS_TOK_KW_UNDEFINED, "undefined"); return 0; }
+    if (k == TS_AST_EXPR_THIS)  { _tw(ts_base, TS_TOK_KW_THIS, "this"); return 0; }
+    if (k == TS_AST_EXPR_SUPER) { _tw(ts_base, TS_TOK_KW_SUPER, "super"); return 0; }
+    if (k == TS_AST_EXPR_IDENT) { return _ej_name(ts_base, src, p0); }
 
     # ---- expressions ----
-    if (k == TS_AST_EXPR_MEMBER) { _TS_JS(ts_base, src, p0); _ej(46); _ej_span(src, p1); return 0; }
+    if (k == TS_AST_EXPR_MEMBER) {
+        _TS_JS(ts_base, src, p0);
+        if (TS_AST_KIND(ts_base, p0) == TS_AST_EXPR_INT) { _ej(32); }      # `1.` is a number: `1 .toString()`
+        _tw(ts_base, TS_TOK_DOT, ".");
+        return _ej_name(ts_base, src, p1);
+    }
     if (k == TS_AST_EXPR_OPTIONAL_MEMBER) {
         _TS_JS(ts_base, src, p0);
-        if (p2 == 1) { _ejs("?.["); _TS_JS(ts_base, src, p1); _ej(93); }
-        else { _ejs("?."); _ej_span(src, p1); }
-        return 0;
+        _tw(ts_base, TS_TOK_Q_DOT, "?.");
+        if (p2 == 1) { return _ej_key(ts_base, src, p1); }      # ?.[expr]
+        return _ej_name(ts_base, src, p1);
     }
-    if (k == TS_AST_EXPR_INDEX) { _TS_JS(ts_base, src, p0); _ej(91); _TS_JS(ts_base, src, p1); _ej(93); return 0; }
-    if (k == TS_AST_EXPR_CALL) { _TS_JS(ts_base, src, p0); _ej(40); _ej_list(ts_base, src, p1, ", "); _ej(41); return 0; }
-    if (k == TS_AST_EXPR_OPTIONAL_CALL) { _TS_JS(ts_base, src, p0); _ejs("?.("); _ej_list(ts_base, src, p1, ", "); _ej(41); return 0; }
+    if (k == TS_AST_EXPR_INDEX) { _TS_JS(ts_base, src, p0); return _ej_key(ts_base, src, p1); }
+    if (k == TS_AST_EXPR_CALL) { _TS_JS(ts_base, src, p0); return _ej_params(ts_base, src, p1); }
+    if (k == TS_AST_EXPR_OPTIONAL_CALL) {
+        _TS_JS(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_Q_DOT, "?.");
+        return _ej_params(ts_base, src, p1);
+    }
     if (k == TS_AST_EXPR_NEW) {
-        _ejs("new "); _TS_JS(ts_base, src, p0);
-        _ej(40); _ej_list(ts_base, src, p1, ", "); _ej(41);
+        _tw(ts_base, TS_TOK_KW_NEW, "new ");
+        _TS_JS(ts_base, src, p0);
+        # No `()` where the source has none: in `new ns.C(1)` and `new Map<K, V>()` the arguments
+        # belong to a node outside this one, and an invented `()` called the wrong thing.
+        if (p1 > 0) { _ej_params(ts_base, src, p1); }
         return 0;
     }
-    if (k == TS_AST_EXPR_UNARY) { _ej_op(p0); _TS_JS(ts_base, src, p1); return 0; }
-    if (k == TS_AST_EXPR_BINARY) { _TS_JS(ts_base, src, p1); _ej(32); _ej_op(p0); _ej(32); _TS_JS(ts_base, src, p2); return 0; }
-    if (k == TS_AST_EXPR_TERNARY) { _TS_JS(ts_base, src, p0); _ejs(" ? "); _TS_JS(ts_base, src, p1); _ejs(" : "); _TS_JS(ts_base, src, p2); return 0; }
-    if (k == TS_AST_EXPR_ASSIGN) { _TS_JS(ts_base, src, p1); _ej(32); _ej_op(p0); _ej(32); _TS_JS(ts_base, src, p2); return 0; }
+    if (k == TS_AST_EXPR_UNARY) {
+        if (p0 == TS_TOK_KW_YIELD) {
+            _tw(ts_base, p0, "yield");
+            if ((span & TS_ASTF_GEN) != 0) { _tw(ts_base, TS_TOK_STAR, "*"); }
+            if (p1 > 0) { _ej(32); _TS_JS(ts_base, src, p1); }
+            return 0;
+        }
+        _tw_op(ts_base, p0); _TS_JS(ts_base, src, p1);
+        return 0;
+    }
+    if (k == TS_AST_EXPR_BINARY || k == TS_AST_EXPR_ASSIGN) {
+        _TS_JS(ts_base, src, p1);
+        _ej(32); _tw_op(ts_base, p0); _ej(32);
+        _TS_JS(ts_base, src, p2);
+        return 0;
+    }
+    if (k == TS_AST_EXPR_TERNARY) {
+        _TS_JS(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_QUESTION, " ? ");
+        _TS_JS(ts_base, src, p1);
+        _tw(ts_base, TS_TOK_COLON, " : ");
+        _TS_JS(ts_base, src, p2);
+        return 0;
+    }
     if (k == TS_AST_EXPR_ARROW) {
-        if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _ejs("async "); }
-        _ej_params(ts_base, src, p0);
-        _ejs(" => ");
-        var abody = p1;
-        var abk = TS_AST_KIND(ts_base, abody);
-        if (abk == TS_AST_EXPR_OBJECT) { _ej(40); _TS_JS(ts_base, src, abody); _ej(41); }
-        else { _TS_JS(ts_base, src, abody); }
+        if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _tw(ts_base, TS_TOK_KW_ASYNC, "async "); }
+        if (_tk_peek(ts_base) == TS_TOK_LPAREN) { _ej_params(ts_base, src, p0); }
+        else { _ej(40); _TS_JS(ts_base, src, TS_AST_CHILDREN_GET(ts_base, p0)); _ej(41); }   # x => …
+        _tw(ts_base, TS_TOK_ARROW, " => ");
+        _TS_JS(ts_base, src, p1);
         return 0;
     }
-    if (k == TS_AST_EXPR_ARRAY) { _ej(91); _ej_list(ts_base, src, p0, ", "); _ej(93); return 0; }
-    if (k == TS_AST_EXPR_OBJECT) {
-        var oc = TS_AST_CHILDREN_GET(ts_base, p0);
-        if (p0 <= 0 || oc == 0 - 1) { _ejs("{}"); return 0; }
-        _ejs("{ "); _ej_list(ts_base, src, p0, ", "); _ejs(" }");
+    if (k == TS_AST_EXPR_ARRAY || k == TS_AST_PATTERN_ARRAY) {
+        _tw(ts_base, TS_TOK_LBRACKET, "[");
+        _ej_list(ts_base, src, p0, ", ");
+        _tw(ts_base, TS_TOK_RBRACKET, "]");
+        if (k == TS_AST_PATTERN_ARRAY) { _ej_init(ts_base, src, p2); }
         return 0;
     }
-    if (k == TS_AST_EXPR_SPREAD) { _ejs("..."); _TS_JS(ts_base, src, p0); return 0; }
-    if (k == TS_AST_EXPR_TYPE_ASSERT) { _TS_JS(ts_base, src, p0); return 0; }   # strip `as T`
-    if (k == TS_AST_EXPR_NON_NULL) { _TS_JS(ts_base, src, p0); return 0; }       # strip `!`
-    if (k == TS_AST_EXPR_POSTFIX) { _TS_JS(ts_base, src, p1); _ej_op(p0); return 0; }
-    if (k == TS_AST_EXPR_PAREN) { _ej(40); _TS_JS(ts_base, src, p0); _ej(41); return 0; }
+    if (k == TS_AST_EXPR_OBJECT || k == TS_AST_PATTERN_OBJECT) {
+        if (k == TS_AST_EXPR_OBJECT && TS_AST_CHILDREN_GET(ts_base, p0) == 0 - 1) {
+            _tw(ts_base, TS_TOK_LBRACE, "{");
+            return _tw(ts_base, TS_TOK_RBRACE, "}");
+        }
+        _tw(ts_base, TS_TOK_LBRACE, "{ ");
+        _ej_list(ts_base, src, p0, ", ");
+        _tw(ts_base, TS_TOK_RBRACE, " }");
+        if (k == TS_AST_PATTERN_OBJECT) { _ej_init(ts_base, src, p2); }
+        return 0;
+    }
+    if (k == TS_AST_EXPR_SPREAD) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); _TS_JS(ts_base, src, p0); return 0; }
+    if (k == TS_AST_EXPR_TYPE_ASSERT || k == TS_AST_EXPR_NON_NULL) { _TS_JS(ts_base, src, p0); return 0; }
+    if (k == TS_AST_EXPR_POSTFIX) { _TS_JS(ts_base, src, p1); return _tw_op(ts_base, p0); }
+    if (k == TS_AST_EXPR_PAREN) {
+        _tw(ts_base, TS_TOK_LPAREN, "(");
+        _TS_JS(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_RPAREN, ")");
+        return 0;
+    }
 
     # ---- property / object members ----
     if (k == TS_AST_PROPERTY_ASSIGN) {
-        if (_is_node_ref(p0) == 1) { _ej(91); _TS_JS(ts_base, src, p0); _ej(93); }   # computed [expr]
-        else {
-            var st = _span_start(p0);
-            var q = 0;
-            if (st > 0) { q = load8(src + st - 1); }
-            if (q == 34 || q == 39) { _ej_strlit(src, p0); }   # string key — re-quote
-            else { _ej_span(src, p0); }
-        }
-        _ejs(": "); _TS_JS(ts_base, src, p1);
+        _ej_key(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_COLON, ": ");
+        _TS_JS(ts_base, src, p1);
         return 0;
     }
-    if (k == TS_AST_SHORTHAND_PROP) { _ej_span(src, p0); return 0; }
+    if (k == TS_AST_SHORTHAND_PROP) { return _ej_name(ts_base, src, p0); }
 
     # ---- patterns ----
     if (k == TS_AST_PATTERN_IDENT) {
-        _ej_span(src, p0);
-        if (_is_node_ref(p1) == 1) { _ejs(": "); _TS_JS(ts_base, src, p1); }   # rename {a: b}
-        if (p2 > 0 && _is_node_ref(p2) == 1) { _ejs(" = "); _TS_JS(ts_base, src, p2); }
-        return 0;
+        _ej_key(ts_base, src, p0);
+        if (_is_node_ref(p1) == 1) { _tw(ts_base, TS_TOK_COLON, ": "); _TS_JS(ts_base, src, p1); }   # rename {a: b}
+        return _ej_init(ts_base, src, p2);
     }
-    if (k == TS_AST_PATTERN_OBJECT) { _ejs("{ "); _ej_list(ts_base, src, p0, ", "); _ejs(" }"); return 0; }
-    if (k == TS_AST_PATTERN_ARRAY) { _ej(91); _ej_list(ts_base, src, p0, ", "); _ej(93); return 0; }
-    if (k == TS_AST_PATTERN_REST) { _ejs("..."); _ej_span(src, p0); return 0; }
+    if (k == TS_AST_PATTERN_REST) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); return _ej_name(ts_base, src, p0); }
     if (k == TS_AST_NONE) { return 0; }   # array hole
 
     # ---- declarations ----
     if (k == TS_AST_DECL_PARAM) {
-        if (p3 == 1) { _ejs("..."); }
+        # `private x` in a constructor declares a field and sets it: its modifier is type-only, its effect is not.
+        if ((span & TS_ASTF_PARAMPROP) != 0) { return _ej_unsupported(ts_base, "a parameter property"); }
+        if (p3 == 1) { _tw(ts_base, TS_TOK_ELLIPSIS, "..."); }
         # A pattern's node carries no span. The payload cannot tell: `x => x` may open the file, and a
         # name at offset 0 is a span as small as a node index. CHANGELOG [6.8.4]
-        if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }
-        if (p2 > 0 && _is_node_ref(p2) == 1) { _ejs(" = "); _TS_JS(ts_base, src, p2); }
-        return 0;
+        if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }
+        return _ej_init(ts_base, src, p2);
     }
     if (k == TS_AST_DECL_VAR_BINDING) {
-        if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }
-        if (p2 > 0 && _is_node_ref(p2) == 1) { _ejs(" = "); _TS_JS(ts_base, src, p2); }
-        return 0;
+        if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }
+        return _ej_init(ts_base, src, p2);
     }
     if (k == TS_AST_DECL_FUNCTION) {
-        if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _ejs("async "); }
-        _ejs("function "); _ej_span(src, p0);
+        if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _tw(ts_base, TS_TOK_KW_ASYNC, "async "); }
+        _tw(ts_base, TS_TOK_KW_FUNCTION, "function");
+        if ((span & TS_ASTF_GEN) != 0) { _tw(ts_base, TS_TOK_STAR, "*"); }
+        _ej(32);
+        if (p0 > 0) { _ej_name(ts_base, src, p0); }
         _ej_params(ts_base, src, p1);
         _ej(32); _TS_JS(ts_base, src, p3);
         return 0;
     }
     if (k == TS_AST_DECL_METHOD) {
-        if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _ejs("async "); }
-        _ej_span(src, p0); _ej_params(ts_base, src, p1); _ej(32); _TS_JS(ts_base, src, p3);
+        _ej_member_mods(ts_base, idx);
+        _ej_key(ts_base, src, p0); _ej_params(ts_base, src, p1); _ej(32); _TS_JS(ts_base, src, p3);
         return 0;
     }
     if (k == TS_AST_DECL_CONSTRUCTOR) {
-        _ejs("constructor"); _ej_params(ts_base, src, p1); _ej(32); _TS_JS(ts_base, src, p3);
+        _tw(ts_base, TS_TOK_KW_CONSTRUCTOR, "constructor");
+        _ej_params(ts_base, src, p1); _ej(32); _TS_JS(ts_base, src, p3);
         return 0;
     }
     if (k == TS_AST_DECL_PROPERTY) {
-        _ej_span(src, p0);
-        if (p2 > 0 && _is_node_ref(p2) == 1) { _ejs(" = "); _TS_JS(ts_base, src, p2); }
-        _ej(59);
+        _ej_member_mods(ts_base, idx);
+        _ej_key(ts_base, src, p0);
+        _ej_init(ts_base, src, p2);
+        _ej_semi(ts_base);
         return 0;
     }
-    if (k == TS_AST_DECL_CLASS) {
-        _ejs("class "); _ej_span(src, p0);
-        if (p2 > 0 && _is_node_ref(p2) == 1) { _ejs(" extends "); _TS_JS(ts_base, src, p2); }
-        _ejs(" {"); _js_ind = _js_ind + 1; _ej_list_nl(ts_base, src, p1); _js_ind = _js_ind - 1; _ej_nl(); _ejs("}");
-        return 0;
-    }
+    if (k == TS_AST_DECL_CLASS) { return _ej_class(ts_base, src, p0, p1, p2); }
+    if (k == TS_AST_DECL_ENUM) { return _ej_unsupported(ts_base, "an enum"); }
+    if (k == TS_AST_DECL_NAMESPACE) { return _ej_unsupported(ts_base, "a namespace that holds values"); }
 
     # ---- statements ----
-    if (k == TS_AST_STMT_BLOCK) { _ejs("{"); _js_ind = _js_ind + 1; _ej_list_nl(ts_base, src, p0); _js_ind = _js_ind - 1; _ej_nl(); _ejs("}"); return 0; }
-    if (k == TS_AST_STMT_EXPR) { _TS_JS(ts_base, src, p0); _ej(59); return 0; }
+    if (k == TS_AST_STMT_BLOCK) { return _ej_body(ts_base, src, p0); }
+    if (k == TS_AST_STMT_EMPTY) { _tw(ts_base, TS_TOK_SEMI, ";"); return 0; }
+    if (k == TS_AST_STMT_LABELED) {
+        _ej_name(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_COLON, ": ");
+        return _ej_sub(ts_base, src, p1);
+    }
+    if (k == TS_AST_STMT_EXPR) { _TS_JS(ts_base, src, p0); _ej_semi(ts_base); return 0; }
     if (k == TS_AST_STMT_IF) {
-        _ejs("if ("); _TS_JS(ts_base, src, p0); _ejs(") "); _TS_JS(ts_base, src, p1);
-        if (_is_node_ref(p2) == 1) { _ejs(" else "); _TS_JS(ts_base, src, p2); }
+        _tw(ts_base, TS_TOK_KW_IF, "if ");
+        _ej_cond(ts_base, src, p0);
+        _ej(32); _ej_sub(ts_base, src, p1);
+        if (_is_node_ref(p2) == 1) { _tw(ts_base, TS_TOK_KW_ELSE, " else "); _ej_sub(ts_base, src, p2); }
         return 0;
     }
     if (k == TS_AST_STMT_FOR) {
-        _ejs("for (");
+        _tw(ts_base, TS_TOK_KW_FOR, "for "); _tw(ts_base, TS_TOK_LPAREN, "(");
         if (_is_node_ref(p0) == 1) { _ej_for_head(ts_base, src, p0); }
-        _ejs("; ");
+        _tw(ts_base, TS_TOK_SEMI, "; ");
         if (_is_node_ref(p1) == 1) { _TS_JS(ts_base, src, p1); }
-        _ejs("; ");
+        _tw(ts_base, TS_TOK_SEMI, "; ");
         if (_is_node_ref(p2) == 1) { _TS_JS(ts_base, src, p2); }
-        _ejs(") "); _TS_JS(ts_base, src, p3);
+        _tw(ts_base, TS_TOK_RPAREN, ") ");
+        return _ej_sub(ts_base, src, p3);
+    }
+    if (k == TS_AST_STMT_FOR_OF || k == TS_AST_STMT_FOR_IN) {
+        _tw(ts_base, TS_TOK_KW_FOR, "for ");
+        if (TS_AST_IS_ASYNC(ts_base, idx) == 1) { _tw(ts_base, TS_TOK_KW_AWAIT, "await "); }
+        _tw(ts_base, TS_TOK_LPAREN, "(");
+        _ej_for_head(ts_base, src, p0);
+        if (k == TS_AST_STMT_FOR_OF) { _tw(ts_base, TS_TOK_KW_OF, " of "); }
+        else { _tw(ts_base, TS_TOK_KW_IN, " in "); }
+        _TS_JS(ts_base, src, p1);
+        _tw(ts_base, TS_TOK_RPAREN, ") ");
+        return _ej_sub(ts_base, src, p2);
+    }
+    if (k == TS_AST_STMT_WHILE) {
+        _tw(ts_base, TS_TOK_KW_WHILE, "while ");
+        _ej_cond(ts_base, src, p0);
+        _ej(32);
+        return _ej_sub(ts_base, src, p1);
+    }
+    if (k == TS_AST_STMT_DO_WHILE) {
+        _tw(ts_base, TS_TOK_KW_DO, "do "); _ej_sub(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_KW_WHILE, " while ");
+        _ej_cond(ts_base, src, p1);
+        _tk_if(ts_base, TS_TOK_SEMI); _ej(59);     # JavaScript supplies this one on the same line too
         return 0;
     }
-    if (k == TS_AST_STMT_FOR_OF) { _ejs("for ("); _ej_for_head(ts_base, src, p0); _ejs(" of "); _TS_JS(ts_base, src, p1); _ejs(") "); _TS_JS(ts_base, src, p2); return 0; }
-    if (k == TS_AST_STMT_FOR_IN) { _ejs("for ("); _ej_for_head(ts_base, src, p0); _ejs(" in "); _TS_JS(ts_base, src, p1); _ejs(") "); _TS_JS(ts_base, src, p2); return 0; }
-    if (k == TS_AST_STMT_WHILE) { _ejs("while ("); _TS_JS(ts_base, src, p0); _ejs(") "); _TS_JS(ts_base, src, p1); return 0; }
-    if (k == TS_AST_STMT_DO_WHILE) { _ejs("do "); _TS_JS(ts_base, src, p0); _ejs(" while ("); _TS_JS(ts_base, src, p1); _ejs(");"); return 0; }
     if (k == TS_AST_STMT_RETURN) {
-        _ejs("return");
+        _tw(ts_base, TS_TOK_KW_RETURN, "return");
         if (_is_node_ref(p0) == 1) { _ej(32); _TS_JS(ts_base, src, p0); }
-        _ej(59);
+        _ej_semi(ts_base);
         return 0;
     }
-    if (k == TS_AST_STMT_THROW) { _ejs("throw "); _TS_JS(ts_base, src, p0); _ej(59); return 0; }
-    if (k == TS_AST_STMT_BREAK) {
-        _ejs("break");
-        if (p0 > 0) { _ej(32); _ej_span(src, p0); }
-        _ej(59);
+    if (k == TS_AST_STMT_THROW) {
+        _tw(ts_base, TS_TOK_KW_THROW, "throw "); _TS_JS(ts_base, src, p0);
+        _ej_semi(ts_base);
         return 0;
     }
-    if (k == TS_AST_STMT_CONTINUE) { _ejs("continue;"); return 0; }
+    if (k == TS_AST_STMT_BREAK || k == TS_AST_STMT_CONTINUE) {
+        if (k == TS_AST_STMT_BREAK) { _tw(ts_base, TS_TOK_KW_BREAK, "break"); }
+        else { _tw(ts_base, TS_TOK_KW_CONTINUE, "continue"); }
+        if (p0 > 0) { _ej(32); _ej_name(ts_base, src, p0); }
+        _ej_semi(ts_base);
+        return 0;
+    }
     if (k == TS_AST_STMT_TRY) {
-        _ejs("try "); _TS_JS(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_KW_TRY, "try "); _TS_JS(ts_base, src, p0);
         if (_is_node_ref(p1) == 1) { _TS_JS(ts_base, src, p1); }
-        if (_is_node_ref(p2) == 1) { _ejs(" finally "); _TS_JS(ts_base, src, p2); }
+        if (_is_node_ref(p2) == 1) { _tw(ts_base, TS_TOK_KW_FINALLY, " finally "); _TS_JS(ts_base, src, p2); }
         return 0;
     }
     if (k == TS_AST_STMT_CATCH_CLAUSE) {
-        _ejs(" catch");
-        if (_is_node_ref(p0) == 1) { _ej(40); _TS_JS(ts_base, src, p0); _ej(41); }
-        elif (p0 > 0) { _ej(40); _ej_span(src, p0); _ej(41); }
+        _tw(ts_base, TS_TOK_KW_CATCH, " catch");
+        if (p0 > 0) {
+            _tw(ts_base, TS_TOK_LPAREN, "(");
+            if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }
+            _tw(ts_base, TS_TOK_RPAREN, ")");
+        }
         _ej(32); _TS_JS(ts_base, src, p1);
         return 0;
     }
-    if (k == TS_AST_STMT_SWITCH) { _ejs("switch ("); _TS_JS(ts_base, src, p0); _ejs(") {"); _js_ind = _js_ind + 1; _ej_list_nl(ts_base, src, p1); _js_ind = _js_ind - 1; _ej_nl(); _ejs("}"); return 0; }
+    if (k == TS_AST_STMT_SWITCH) {
+        _tw(ts_base, TS_TOK_KW_SWITCH, "switch ");
+        _ej_cond(ts_base, src, p0);
+        _ej(32);
+        return _ej_body(ts_base, src, p1);
+    }
     if (k == TS_AST_STMT_SWITCH_CASE) {
-        if (_is_node_ref(p0) == 1) { _ejs("case "); _TS_JS(ts_base, src, p0); _ejs(":"); }
-        else { _ejs("default:"); }
+        if (_is_node_ref(p0) == 1) { _tw(ts_base, TS_TOK_KW_CASE, "case "); _TS_JS(ts_base, src, p0); }
+        else { _tw(ts_base, TS_TOK_KW_DEFAULT, "default"); }
+        _tw(ts_base, TS_TOK_COLON, ":");
         # Case body statements indent one level under the case label.
         _js_ind = _js_ind + 1; _ej_list_nl(ts_base, src, p1); _js_ind = _js_ind - 1;
         return 0;
     }
     if (k == TS_AST_STMT_VAR_DECL) {
-        _ej_varkind(p0); _ej(32); _ej_list(ts_base, src, p1, ", ");
-        if (_js_omit_semi == 0) { _ej(59); }   # v6.1.12: suppressed in loop headers
+        var in_head = _js_omit_semi;     # v6.1.12: a loop header's binding has no `;` of its own
+        _js_omit_semi = 0;
+        _ej_varkind(ts_base, p0); _ej_list(ts_base, src, p1, ", ");
+        if (in_head == 0) { _ej_semi(ts_base); }
         return 0;
     }
 
     # ---- modules ----
     if (k == TS_AST_IMPORT) {
         if (p2 == 1) { return 0; }   # `import type` — drop
-        _ejs("import ");
-        if (p1 > 0) {
-            # render specifiers then `from "src"`
-            _ej_import_specs(ts_base, src, p1);
-            _ejs(" from ");
-        }
-        _ej_strlit(src, p0); _ej(59);
+        _tw(ts_base, TS_TOK_KW_IMPORT, "import ");
+        # `import {} from "m"`, or a list of types alone, is `import "m"`: the module still runs
+        if (_ej_import_specs(ts_base, src, p1) == 1) { _tw(ts_base, TS_TOK_KW_FROM, " from "); }
+        else { _tk_if(ts_base, TS_TOK_KW_FROM); }
+        _ej_string(ts_base, src, p0);
+        if (p3 > 0) { _ej_import_attrs(ts_base, src, p3); }
+        _ej_semi(ts_base);
         return 0;
     }
     if (k == TS_AST_EXPORT) {
-        if (p2 == 1) { return 0; }   # `export type { ... }` — drop
+        if (TS_STMT_IS_ERASED(ts_base, idx) == 1) { return 0; }   # a type, `export type { ... }`, `export declare`
         if (p3 == 0) {
-            var dk = TS_AST_KIND(ts_base, p0);
-            if (dk == TS_AST_DECL_INTERFACE || dk == TS_AST_DECL_TYPE_ALIAS) { return 0; }
-            _ejs("export "); _TS_JS(ts_base, src, p0);
+            _tw(ts_base, TS_TOK_KW_EXPORT, "export "); _TS_JS(ts_base, src, p0);
             return 0;
         }
-        # named export / re-export — prune type-only names
-        var save = _js_len;
-        _ejs("export { ");
-        var n = _ej_export_specs(ts_base, src, p0);
-        if (n == 0) { _js_len = save; return 0; }   # all pruned → drop
-        _ejs(" }");
-        if (p3 == 2) { _ejs(" from "); _ej_strlit(src, p1); }
-        _ej(59);
+        # named export / re-export — prune type-only names. A local list of types alone goes whole;
+        # `export {}` stays (it makes the file a module), and so does a re-export (`from` runs the other one).
+        var start = _js_len;
+        _tw(ts_base, TS_TOK_KW_EXPORT, "export ");
+        var list = _js_len;
+        _tw(ts_base, TS_TOK_LBRACE, "{ ");
+        var own = 1;
+        if (p3 == 2) { own = 0; }
+        var n = _ej_export_specs(ts_base, src, p0, own);
+        _tw(ts_base, TS_TOK_RBRACE, " }");
+        if (n == 0) {
+            _js_len = list; _ejs("{}");
+            if (own == 1 && TS_AST_CHILDREN_GET(ts_base, p0) != 0 - 1) {
+                _tk_semi(ts_base);
+                _js_len = start;
+                return 0;
+            }
+        }
+        if (p3 == 2) { _tw(ts_base, TS_TOK_KW_FROM, " from "); _ej_string(ts_base, src, p1); }
+        _ej_semi(ts_base);
         return 0;
     }
-    if (k == TS_AST_EXPORT_DEFAULT) { _ejs("export default "); _TS_JS(ts_base, src, p0); return 0; }
+    if (k == TS_AST_EXPORT_DEFAULT) {
+        if (TS_STMT_IS_ERASED(ts_base, idx) == 1) { return 0; }
+        var before = _js_len;
+        _tw(ts_base, TS_TOK_KW_EXPORT, "export "); _tw(ts_base, TS_TOK_KW_DEFAULT, "default ");
+        _TS_JS(ts_base, src, p0);
+        # A function or a class ends itself; an expression needs its `;`, or the next line joins it.
+        var dk = TS_AST_KIND(ts_base, p0);
+        if (dk != TS_AST_DECL_FUNCTION && dk != TS_AST_DECL_CLASS) { _ej_semi(ts_base); }
+        else { _tk_if(ts_base, TS_TOK_SEMI); }
+        # `interface P {}` + `export default P`: the name of a type is no value to export
+        if (dk == TS_AST_EXPR_IDENT) {
+            if (_is_only_type(ts_base, src, TS_AST_PAYLOAD(ts_base, p0, 0)) == 1) { _js_len = before; }
+        }
+        return 0;
+    }
     if (k == TS_AST_EXPORT_ALL) {
-        _ejs("export * ");
-        if (p1 > 0) { _ejs("as "); _ej_span(src, p1); _ej(32); }
-        _ejs("from "); _ej_strlit(src, p0); _ej(59);
+        _tw(ts_base, TS_TOK_KW_EXPORT, "export "); _tw(ts_base, TS_TOK_STAR, "* ");
+        if (p1 > 0) { _tw(ts_base, TS_TOK_KW_AS, "as "); _ej_name(ts_base, src, p1); _ej(32); }
+        _tw(ts_base, TS_TOK_KW_FROM, "from "); _ej_string(ts_base, src, p0);
+        _ej_semi(ts_base);
         return 0;
     }
 
     # ---- JSX ----
     if (k == TS_AST_JSX_ELEMENT || k == TS_AST_JSX_FRAGMENT) { _ej_jsx(ts_base, src, idx); return 0; }
 
+    # A kind with no arm here writes nothing, and its tokens stay untaken: the next take refuses the file.
     return 0;
 }
 
-# Emit import specifiers `Def, { a, b as c }, * as ns`.
+# `(expr)`, the head of an `if`, a loop or a `switch`.
+fn _ej_cond(ts_base, src, e): i64 {
+    _tw(ts_base, TS_TOK_LPAREN, "(");
+    _TS_JS(ts_base, src, e);
+    _tw(ts_base, TS_TOK_RPAREN, ")");
+    return 0;
+}
+
+# ---- classes ----
+fn _ej_class(ts_base, src, name, members, base): i64 {
+    _tw(ts_base, TS_TOK_KW_CLASS, "class");
+    if (name > 0) { _ej(32); _ej_name(ts_base, src, name); }
+    if (base > 0) {
+        _tw(ts_base, TS_TOK_KW_EXTENDS, " extends ");
+        _TS_JS(ts_base, src, base);
+    }
+    _ej(32);
+    return _ej_body(ts_base, src, members);
+}
+
+# ---- modules ----
+
+# ` with { type: "json" }`, from the source tokens at `at`: words, strings, `:` and `,`.
+fn _ej_import_attrs(ts_base, src, at): i64 {
+    _ej(32); _ej_name(ts_base, src, load64(ts_base + TS_TOK_VALUES_OFF + at * 8));
+    _tw(ts_base, TS_TOK_LBRACE, " {");
+    while (_js_bad < 0 && _tk_peek(ts_base) != TS_TOK_RBRACE) {
+        var t = TS_PEEKT(ts_base, _js_ti);
+        var v = load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8);
+        if (t == TS_TOK_COLON) { _tw(ts_base, t, ":"); }
+        elif (t == TS_TOK_COMMA) { _tw(ts_base, t, ","); }
+        elif (t == TS_TOK_STRING) { _ej(32); _ej_string(ts_base, src, v); }
+        elif (TS_IS_NAME_TOK(t) == 1) { _ej(32); _ej_name(ts_base, src, v); }
+        else { _js_bad = _js_ti; }
+    }
+    _tw(ts_base, TS_TOK_RBRACE, " }");
+    return 0;
+}
+
+# Emit import specifiers `Def, { a, b as c }, * as ns`. Returns 1 when any name is imported.
 fn _ej_import_specs(ts_base, src, off): i64 {
-    if (off <= 0) { return 0; }
     var nc = TS_AST_NODE_COUNT(ts_base);
     var at = off;
     var named_open = 0;
     var any = 0;
     var guard = 0;
-    var c = TS_AST_CHILDREN_GET(ts_base, at);
+    var c = 0 - 1;
+    if (off > 0) { c = TS_AST_CHILDREN_GET(ts_base, at); }
     while (c != 0 - 1) {
         if (c < 0 || c >= nc || guard >= 131072) { _js_walk_err = 1; return 0; }
         var sk = TS_AST_KIND(ts_base, c);
-        if (sk == TS_AST_IMPORT_DEFAULT) {
-            if (any == 1) { _ejs(", "); }
-            _ej_span(src, TS_AST_PAYLOAD(ts_base, c, 0)); any = 1;
+        if (TS_AST_HAS(ts_base, c, TS_ASTF_ERASED) == 1) {
+            sk = 0;                 # `type T`: its tokens are type-only
+        } elif (sk == TS_AST_IMPORT_DEFAULT) {
+            _ej_name(ts_base, src, TS_AST_PAYLOAD(ts_base, c, 0)); any = 1;
         } elif (sk == TS_AST_IMPORT_NAMESPACE) {
-            if (any == 1) { _ejs(", "); }
-            _ejs("* as "); _ej_span(src, TS_AST_PAYLOAD(ts_base, c, 0)); any = 1;
+            if (any == 1) { _tw(ts_base, TS_TOK_COMMA, ", "); }
+            _tw(ts_base, TS_TOK_STAR, "* "); _tw(ts_base, TS_TOK_KW_AS, "as ");
+            _ej_name(ts_base, src, TS_AST_PAYLOAD(ts_base, c, 0)); any = 1;
         } elif (sk == TS_AST_IMPORT_NAMED) {
             if (named_open == 0) {
-                if (any == 1) { _ejs(", "); }
-                _ejs("{ "); named_open = 1;
+                if (any == 1) { _tw(ts_base, TS_TOK_COMMA, ", "); }
+                _tw(ts_base, TS_TOK_LBRACE, "{ "); named_open = 1;
             } else { _ejs(", "); }
-            _ej_span(src, TS_AST_PAYLOAD(ts_base, c, 0));
+            _ej_name(ts_base, src, TS_AST_PAYLOAD(ts_base, c, 0));
             var al = TS_AST_PAYLOAD(ts_base, c, 1);
-            if (al > 0) { _ejs(" as "); _ej_span(src, al); }
+            if (al > 0) { _tw(ts_base, TS_TOK_KW_AS, " as "); _ej_name(ts_base, src, al); }
+            _tk_if(ts_base, TS_TOK_COMMA);
             any = 1;
         }
         at = at + 1;
         guard = guard + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
     }
-    if (named_open == 1) { _ejs(" }"); }
-    return 0;
+    if (named_open == 1) { _tw(ts_base, TS_TOK_RBRACE, " }"); }
+    else {
+        # `import d, {} from "m"`, or a list that held types alone
+        _tk_if(ts_base, TS_TOK_COMMA);
+        if (_tk_if(ts_base, TS_TOK_LBRACE) == 1) { _tk(ts_base, TS_TOK_RBRACE); }
+    }
+    return any;
 }
 
 # ================================================================
 # Setup + entry
 # ================================================================
 
-# The name-span a top-level statement declares as a type (an interface or a type alias,
-# exported or not), or -1.
-fn _type_name_of(ts_base, c): i64 {
-    var k = TS_AST_KIND(ts_base, c);
-    if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) {
-        return TS_AST_PAYLOAD(ts_base, c, 0);
+# 1 when binding pattern `p` (a node, or a name's span) binds the name `span`.
+fn _pat_binds(ts_base, src, p, span): i64 {
+    if (_is_node_ref(p) == 0) { return _span_eq(src, p, span); }
+    var k = TS_AST_KIND(ts_base, p);
+    if (k == TS_AST_PATTERN_IDENT) {
+        if (_is_node_ref(TS_AST_PAYLOAD(ts_base, p, 1)) == 1) {
+            return _pat_binds(ts_base, src, TS_AST_PAYLOAD(ts_base, p, 1), span);
+        }
+        return _span_eq(src, TS_AST_PAYLOAD(ts_base, p, 0), span);
     }
-    if (k == TS_AST_EXPORT && TS_AST_PAYLOAD(ts_base, c, 3) == 0) {
-        var d = TS_AST_PAYLOAD(ts_base, c, 0);
-        var dk = TS_AST_KIND(ts_base, d);
-        if (dk == TS_AST_DECL_INTERFACE || dk == TS_AST_DECL_TYPE_ALIAS) {
-            return TS_AST_PAYLOAD(ts_base, d, 0);
+    if (k == TS_AST_PATTERN_REST) { return _span_eq(src, TS_AST_PAYLOAD(ts_base, p, 0), span); }
+    if (k == TS_AST_PATTERN_OBJECT || k == TS_AST_PATTERN_ARRAY) {
+        var at = TS_AST_PAYLOAD(ts_base, p, 0);
+        var c = TS_AST_CHILDREN_GET(ts_base, at);
+        while (c != 0 - 1) {
+            if (_pat_binds(ts_base, src, c, span) == 1) { return 1; }
+            at = at + 1;
+            c = TS_AST_CHILDREN_GET(ts_base, at);
         }
     }
-    return 0 - 1;
+    return 0;
+}
+
+# What a top-level statement declares: itself, or the declaration it exports.
+fn _declared_by(ts_base, c): i64 {
+    var k = TS_AST_KIND(ts_base, c);
+    if (k == TS_AST_EXPORT_DEFAULT) { return TS_AST_PAYLOAD(ts_base, c, 0); }
+    if (k == TS_AST_EXPORT) {
+        if (TS_AST_PAYLOAD(ts_base, c, 3) == 0) { return TS_AST_PAYLOAD(ts_base, c, 0); }
+    }
+    return c;
+}
+
+# 1 when a binding of `d` (a `var` / `let` / `const`, or an import) binds the name `span` as a value.
+fn _list_binds(ts_base, src, d, span): i64 {
+    var at = TS_AST_PAYLOAD(ts_base, d, 1);
+    if (at <= 0) { return 0; }
+    var b = TS_AST_CHILDREN_GET(ts_base, at);
+    while (b != 0 - 1) {
+        var nm = TS_AST_PAYLOAD(ts_base, b, 0);
+        if (TS_AST_KIND(ts_base, b) == TS_AST_IMPORT_NAMED) { nm = _spec_local(ts_base, b); }
+        if (TS_AST_HAS(ts_base, b, TS_ASTF_ERASED) == 0) {
+            if (_pat_binds(ts_base, src, nm, span) == 1) { return 1; }
+        }
+        at = at + 1;
+        b = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return 0;
+}
+
+# The local name of an import specifier: `q` of `a as q`, `a` of `a`.
+fn _spec_local(ts_base, spec): i64 {
+    if (TS_AST_KIND(ts_base, spec) == TS_AST_IMPORT_NAMED) {
+        if (TS_AST_PAYLOAD(ts_base, spec, 1) > 0) { return TS_AST_PAYLOAD(ts_base, spec, 1); }
+    }
+    return TS_AST_PAYLOAD(ts_base, spec, 0);
+}
+
+# 1 when a top-level statement declares the name `span` as a VALUE.
+fn _is_value_name(ts_base, src, span): i64 {
+    var at = TS_AST_PAYLOAD(ts_base, load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ROOT_NODE), 0);
+    var c = TS_AST_CHILDREN_GET(ts_base, at);
+    while (c != 0 - 1) {
+        var d = _declared_by(ts_base, c);
+        var k = TS_AST_KIND(ts_base, d);
+        if (TS_STMT_IS_ERASED(ts_base, d) == 1) { k = 0; }
+        if (k == TS_AST_DECL_FUNCTION || k == TS_AST_DECL_CLASS || k == TS_AST_DECL_ENUM) {
+            if (_span_eq(src, TS_AST_PAYLOAD(ts_base, d, 0), span) == 1) { return 1; }
+        }
+        if (k == TS_AST_STMT_VAR_DECL || k == TS_AST_IMPORT) {
+            if (_list_binds(ts_base, src, d, span) == 1) { return 1; }
+        }
+        at = at + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return 0;
+}
+
+# 1 when the name `span` is a type in this file and no value: `const T = 1; type T = 2;` declares both.
+fn _is_only_type(ts_base, src, span): i64 {
+    if (_is_type_name(src, span) == 0) { return 0; }
+    return 1 - _is_value_name(ts_base, src, span);
+}
+
+# Store one type name in `tab`, when it is not 0, as its entry `n`. Returns the new count.
+fn _type_name_add(tab, n, span): i64 {
+    if (tab != 0) { store64(tab + n * 8, span); }
+    return n + 1;
+}
+
+# The type names a top-level statement adds: an interface, a type alias, a namespace of types (exported or
+# not), and what `import type { T }` or `import { type T }` binds. Returns the new count.
+fn _type_names_of(ts_base, c, tab, n): i64 {
+    var d = _declared_by(ts_base, c);
+    var k = TS_AST_KIND(ts_base, d);
+    if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS || k == TS_AST_DECL_NAMESPACE) {
+        return _type_name_add(tab, n, TS_AST_PAYLOAD(ts_base, d, 0));
+    }
+    if (k != TS_AST_IMPORT) { return n; }
+    var at = TS_AST_PAYLOAD(ts_base, d, 1);
+    if (at <= 0) { return n; }
+    var spec = TS_AST_CHILDREN_GET(ts_base, at);
+    while (spec != 0 - 1) {
+        if (TS_AST_PAYLOAD(ts_base, d, 2) == 1 || TS_AST_HAS(ts_base, spec, TS_ASTF_ERASED) == 1) {
+            n = _type_name_add(tab, n, _spec_local(ts_base, spec));
+        }
+        at = at + 1;
+        spec = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return n;
 }
 
 # Walk the top-level list from `off`: count the type names, and store each in `tab` when
@@ -838,20 +1295,15 @@ fn _type_names_walk(ts_base, off, tab): i64 {
     var c = TS_AST_CHILDREN_GET(ts_base, at);
     while (c != 0 - 1) {
         if (c < 0 || c >= nc) { return n; }
-        var named = _type_name_of(ts_base, c);
-        if (named >= 0) {
-            if (tab != 0) { store64(tab + n * 8, named); }
-            n = n + 1;
-        }
+        n = _type_names_of(ts_base, c, tab, n);
         at = at + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
     }
     return n;
 }
 
-# Collect interface + type-alias names (incl. exported ones) so named
-# exports can drop type-only specifiers — every one: a counting walk sizes
-# the table. Non-zero when the table cannot be allocated.
+# Collect the names of types (_type_names_of) so the exports can drop
+# them — every one: a counting walk sizes the table. Non-zero when the table cannot be allocated.
 fn _collect_type_names(ts_base, src, root): i64 {
     _type_count = 0;
     var off = TS_AST_PAYLOAD(ts_base, root, 0);
@@ -917,6 +1369,96 @@ fn _ej_refuse_full(): i64 {
     return 1;
 }
 
+# The text of source token `i` on stderr, in quotes.
+fn _ew_token(ts_base, src, i): i64 {
+    var v = load64(ts_base + TS_TOK_VALUES_OFF + i * 8);
+    var t = TS_PEEKT(ts_base, i);
+    if (t == TS_TOK_EOF) { _ew("the end of the file", 19); return 0; }
+    if (t >= TS_TOK_TEMPLATE_NOSUB && t <= TS_TOK_TEMPLATE_TAIL) { _ew("a template", 10); return 0; }
+    _ew("'", 1);
+    if (v != 0) {
+        var ln = _span_len(v);
+        if (ln > 60) { ln = 60; }
+        syscall(SYS_WRITE, 2, src + _span_start(v), ln);
+    } else {
+        var at = _js_len;
+        if (t == TS_TOK_LPAREN) { _ej(40); }
+        elif (t == TS_TOK_RPAREN) { _ej(41); }
+        elif (t == TS_TOK_LBRACE) { _ej(123); }
+        elif (t == TS_TOK_RBRACE) { _ej(125); }
+        elif (t == TS_TOK_LBRACKET) { _ej(91); }
+        elif (t == TS_TOK_RBRACKET) { _ej(93); }
+        elif (t == TS_TOK_SEMI) { _ej(59); }
+        elif (t == TS_TOK_COMMA) { _ej(44); }
+        elif (t == TS_TOK_DOT) { _ej(46); }
+        elif (t == TS_TOK_COLON) { _ej(58); }
+        elif (t == TS_TOK_QUESTION) { _ej(63); }
+        elif (t == TS_TOK_AT) { _ej(64); }
+        elif (t == TS_TOK_HASH) { _ej(35); }
+        elif (t == TS_TOK_ARROW) { _ejs("=>"); }
+        elif (t == TS_TOK_ELLIPSIS) { _ejs("..."); }
+        elif (t == TS_TOK_Q_DOT) { _ejs("?."); }
+        elif (t == TS_TOK_JSX_OPEN_START) { _ejs("<"); }
+        elif (t == TS_TOK_JSX_OPEN_END || t == TS_TOK_JSX_CLOSE_END) { _ejs(">"); }
+        elif (t == TS_TOK_JSX_CLOSE_START) { _ejs("</"); }
+        elif (t == TS_TOK_JSX_SELF_CLOSE) { _ejs("/>"); }
+        elif (t == TS_TOK_JSX_EXPR_OPEN) { _ejs("{"); }
+        elif (t == TS_TOK_JSX_EXPR_CLOSE) { _ejs("}"); }
+        elif (t == TS_TOK_JSX_FRAGMENT_OPEN) { _ejs("<>"); }
+        elif (t == TS_TOK_JSX_FRAGMENT_CLOSE) { _ejs("</>"); }
+        else { _ej(32); at = _js_len; _ej_op(t); }
+        syscall(SYS_WRITE, 2, _js_buf + at, _js_len - at);
+    }
+    _ew("'", 1);
+    return 0;
+}
+
+# Refuse the file by the name and the line of what has no JavaScript here; nothing is written.
+fn _ej_refuse(ts_base, src): i64 {
+    _ew("error: --emit-js: line ", 23);
+    if (_js_unsup != 0) {
+        var n = 0;
+        while (load8(_js_unsup + n) != 0) { n = n + 1; }
+        PRNUM(_js_unsup_line);
+        _ew(": ", 2);
+        syscall(SYS_WRITE, 2, _js_unsup, n);
+        _ew(" is not supported; nothing written\n", 35);
+        return 1;
+    }
+    PRNUM(TS_PEEKLINE(ts_base, _js_bad));
+    if (_js_bad_semi == 1) { _ew(": expected ';' before ", 22); }
+    elif (_js_bad_parse == 1) { _ew(": cannot parse ", 15); }
+    else { _ew(": no JavaScript for ", 20); }
+    _ew_token(ts_base, src, _js_bad);
+    if (_js_bad_semi == 0) { _ew(" here", 5); }
+    _ew("; nothing written\n", 18);
+    return 1;
+}
+
+# Refuse a file the parser stopped in, by the construct it knows and does not take, or by the token.
+fn TS_JS_REFUSE_PARSE(ts_base, src): i64 {
+    _js_buf = _output_base;
+    _js_cap = _output_cap;
+    _js_len = 0;
+    _js_bad = TS_PARSE_IDX(ts_base);
+    _js_bad_semi = 0;
+    _js_bad_parse = 1;
+    if (TS_PEEKT(ts_base, _js_bad) == TS_TOK_HASH) { TS_PARSE_UNSUPPORTED(ts_base, "a private name"); }
+    _js_unsup = _ts_unsup;
+    _js_unsup_line = _ts_unsup_line;
+    return _ej_refuse(ts_base, src);
+}
+
+# Refuse a file the lexer stopped in: its line and the lexer's code.
+fn TS_JS_REFUSE_LEX(ts_base): i64 {
+    _ew("error: --emit-js: line ", 23);
+    PRNUM(TS_GLINE(ts_base));
+    _ew(": ts lex error, code ", 21);
+    PRNUM(TS_GETERR(ts_base));
+    _ew("; nothing written\n", 18);
+    return 1;
+}
+
 # Entry: parse-result -> JS on stdout. Non-zero on a walk-integrity failure or on
 # output past the buffer.
 fn TS_JS_EMIT(ts_base, src): i64 {
@@ -925,6 +1467,14 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     _js_len = 0;
     _js_full = 0;
     _js_walk_err = 0;
+    _js_ti = 0;
+    _js_nl = 0;
+    _js_bad = _ts_bad_end;
+    _js_bad_semi = 0;
+    if (_js_bad >= 0) { _js_bad_semi = 1; }
+    # What the parser met and has no JavaScript (a decorator, a namespace of values).
+    _js_unsup = _ts_unsup;
+    _js_unsup_line = _ts_unsup_line;
 
     # Pragma: CYRIUS_JSX_PRAGMA overrides the default `h` (and suppresses the
     # prelude, since a custom pragma means the consumer brings its runtime).
@@ -981,7 +1531,7 @@ fn TS_JS_EMIT(ts_base, src): i64 {
             if (c < 0 || c >= nc) { _js_walk_err = 1; c = 0 - 1; }
             else {
                 save = _js_len;
-                _TS_JS(ts_base, src, c);
+                _ej_item(ts_base, src, c);
                 # Skip a blank line for stripped (type-only) statements.
                 if (_js_len > save) { _ej(10); }
                 at = at + 1;
@@ -990,12 +1540,15 @@ fn TS_JS_EMIT(ts_base, src): i64 {
         }
     }
 
+    _tk(ts_base, TS_TOK_EOF);
+
     if (_js_full == 1) { return _ej_refuse_full(); }
-    _ej_flush();
     if (_js_walk_err == 1) {
         syscall(SYS_WRITE, 2, "AST walk error: overlapping/corrupt children list\n", 50);
         return 1;
     }
+    if (_js_unsup != 0 || _js_bad >= 0) { return _ej_refuse(ts_base, src); }
+    _ej_flush();
     return 0;
 }
 

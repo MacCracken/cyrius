@@ -14075,7 +14075,7 @@ cyrius check --target=js app.tsx        # the same front end's verdict, no file 
 
 ### Type Stripping
 
-The emitter walks the parsed AST and removes all TypeScript syntax:
+The JavaScript is the source's own tokens in their order, less the ones that belong to types:
 
 ```typescript
 // Input TypeScript
@@ -14100,9 +14100,38 @@ function process(c, f) {
 }
 ```
 
-Strips: interfaces, type aliases, parameter/return/binding type annotations, `as T`
-type casts, `x!` non-null assertions, generic type arguments (`<T, U>`), and optional
-`?` markers.
+Strips: interfaces, type aliases, parameter/return/binding type annotations, `as T` and
+`satisfies T`, `x!` non-null assertions, type parameters and type arguments (`f<T>(x)`,
+`new Map<K, V>`, `f<T>`), optional `?` markers, `implements`, the member modifiers `public`,
+`private`, `protected`, `readonly` and `override`, overload signatures, abstract members, a
+namespace that holds types alone, and everything `declare`d.
+
+### What Is Refused
+
+Every token that is not a type's is written, or the file is refused: exit 1, nothing on stdout,
+and one line that names the construct and where it stands. These have no JavaScript here:
+
+| Construct | Refused as |
+|---|---|
+| `enum E { A }`, `const enum E { A }` | `an enum is not supported` |
+| `constructor(private x)` | `a parameter property is not supported` |
+| `namespace N { export const a = 1; }` | `a namespace that holds values is not supported` |
+| `declare const enum E { A }` | ``a `declare const enum` is not supported`` |
+| `@dec class C {}` | `a decorator is not supported` |
+| `#p`, in a class or after a `.` | `a private name is not supported` |
+| `static { … }` | `a static block is not supported` |
+| `` tag`text` `` | `a tagged template is not supported` |
+
+```sh
+$ printf '%s\n' 'let a;' '@dec class C {}' | cycc --emit-js
+error: --emit-js: line 2: a decorator is not supported; nothing written
+```
+
+Anything else the front end does not read is refused by the token it stops at: `cannot parse ','
+here`, `expected ';' before 'x'`. Before 6.8.4 the emitter left out what it had no text for and
+exited 0: `static foo() {}` came out as `foo() {}`, a getter as a method, `class D extends B` with
+no base, an enum as nothing. Pinned by `tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG
+[6.8.4].
 
 ### JSX Lowering
 
@@ -14196,6 +14225,11 @@ A specifier marked `type` is dropped alone: `import { type Config, setup }` give
 `{ type as q }` and `{ type as as }` name a value called `type`. Before 6.8.4 the `type` was
 dropped and the name kept.
 
+A name the file knows only as a type — an interface, an alias, a namespace of types, or a name
+imported with `type` — is dropped from `export { … }` and from `export default` too. An import that
+is not marked `type` is kept, used or not, as under TypeScript's `verbatimModuleSyntax`: write
+`import type { Config }` for a type, or the module asks the other one for a name it does not have.
+
 ### Names Spelled Like Keywords
 
 A keyword is a legal property name, and TypeScript's contextual keywords (`from`, `type`, `get`,
@@ -14259,8 +14293,9 @@ unchanged`;
 
 The emitter keeps a walk-verification gate from v6.1.10: it exits non-zero
 if any node is reached twice (indicating a corrupted AST) or a list entry
-is out of range. The output is tested to round-trip through `node --check`
-(syntax validation) and a re-parse via `--parse-ts` (semantic consistency).
+is out of range. Since 6.8.4 it also takes the source's tokens one by one as it writes them,
+and refuses the file at the first one that is neither a type's nor written (see *What Is
+Refused*). What it does not check is JSX, which is lowered and not copied.
 
 ### Size Limits
 

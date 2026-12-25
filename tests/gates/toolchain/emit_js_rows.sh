@@ -1,21 +1,28 @@
 #!/bin/sh
 # tests/gates/toolchain/emit_js_rows.sh — 6.8.4
 #
-# `cycc --emit-js` writes a name spelled like a keyword, wherever TypeScript allows one.
+# `cycc --emit-js` writes every token of the source that is not a type's, or refuses the file by the line and
+# the name of what it does not write.
 #
 # ⛔ WHAT IT DID BEFORE. A keyword token lost its text in the lexer, so a name spelled like one was written
 # as nothing: `p.finally(1)` -> `p.(1)`, exit 0, nothing on stderr. Many places refused such a name instead
 # (`import { delete as d }`, `async(1)`, `interface from {}`), and a `/` after one began a regular expression.
-# docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md
+# And the parser consumed `static`, `get`, `*`, `extends`, a label, an enum ... without recording them, so the
+# emitter left them out: `class C { static foo() {} }` -> `class C { foo() {} }`, exit 0 as well.
+# docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md and
+# ...-yeo-cy-test-emit-js-drops-constructs-silently.md
 #
 #   A  every tests/fixtures/ts_emit/*.ts with a .js beside it: rc 0, no stderr, the .js byte for byte
+#   B  what is refused: rc 1, nothing on stdout, and one line, the whole of it, on stderr
 #   C  every word TS_KW_LOOKUP knows, in every place JavaScript takes any name (one file a place)
 #   D  every contextual word (the list is this gate's own), in every place JavaScript takes an identifier,
 #      and in the places of a type's name, which leave nothing in the output
-#   F  the filed rows, word for word, one by one and as the one file the filing pipes
+#   F  the rows of both filings, word for word: what each comes out as, or the line that refuses it. The ones
+#      that are written are run once more as one file
 #   N  single shapes, each with its whole output: what decides whether such a word is a name (a line break,
 #      `=>`, a second `as`, the file's first byte), and what was met beside them (a line break ends a type,
-#      a pattern in `catch`, `for (x in o)`, `c ? (a) : x => x`)
+#      a pattern in `catch`, `for (x in o)`, `c ? (a) : x => x`); and where a type ends or a statement does
+#      (type arguments, `as`, a modifier on a line of its own, a type-only statement as a loop's body)
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written
 # Every expected text is this gate's, never the compiler's.
@@ -26,12 +33,12 @@
 # mutant: loop_of_divides src/frontend/ts/lex.cyr TS_ENDS_VALUE "if (TS_OF_IS_LOOP(ts_base, i) == 1) { return 0; }" => "" -> "N for-of-regex"
 # mutant: line_break_unseen src/frontend/ts/lex.cyr TS_ADDTOK "{ lw = lw | TS_TOKF_NL; }" => "{ }" -> "N break-line"
 # mutant: async_call_is_arrow src/frontend/ts/parse.cyr TS_PARSE_PRIMARY "if (TS_LOOKAHEAD_IS_ARROW_AT(ts_base, TS_PARSE_IDX(ts_base) + 1) == 1) {" => "if (ahead == TS_TOK_LPAREN) {" -> "N async-call"
-# mutant: this_is_a_parameter src/frontend/ts/parse.cyr TS_PARSE_ARROW_PARAMS "if (pname_t != TS_TOK_KW_THIS || is_rest == 1 || TS_CST_TOP() != base) { TS_CST_PUSH(p); }" => "TS_CST_PUSH(p);" -> "N this-parameter"
+# mutant: this_is_a_parameter src/frontend/ts/parse.cyr TS_PARSE_ARROW_PARAMS "if (pname_t != TS_TOK_KW_THIS || is_rest == 1 || TS_CST_TOP() != base) { p_this = 0; TS_CST_PUSH(p); }" => "p_this = 0; TS_CST_PUSH(p);" -> "N this-parameter"
 # mutant: type_always_modifier src/frontend/ts/parse.cyr TS_SPEC_TYPE_IS_MODIFIER "if (a1 != TS_TOK_KW_AS) { return 1; }" => "return 1;" -> "N import-type-as"
-# mutant: as_past_a_line src/frontend/ts/parse.cyr TS_PARSE_CALL_MEMBER "(t == TS_TOK_KW_AS && TS_PARSE_NL(ts_base, 0) == 0)" => "(t == TS_TOK_KW_AS)" -> "N as-line"
+# mutant: as_past_a_line src/frontend/ts/parse.cyr TS_AT_ASSERTION "return 1 - TS_PARSE_NL(ts_base, 0);" => "return 1;" -> "N as-line"
 # mutant: abstract_names_a_type src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "if (t == TS_TOK_KW_ABSTRACT && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_NEW) {" => "if (t == 0) {" -> "N abstract-new"
-# mutant: type_specifier_kept src/frontend/ts/parse.cyr TS_PARSE_IMPORT "                if (sp_type == 0) {" => "                if (sp_type < 2) {" -> "N import-type-T"
-# mutant: name_at_offset_0 src/backend/js/emit.cyr _TS_JS "if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }" => "if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }" -> "N first-byte"
+# mutant: type_specifier_kept src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (sp_type == 1) { TS_AST_SET_FLAG(ts_base, spec, TS_ASTF_ERASED); TS_PARSE_ERASE(ts_base, sp_from); }" => "" -> "N import-type-T"
+# mutant: name_at_offset_0 src/backend/js/emit.cyr _TS_JS "if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }" => "if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }" -> "N first-byte"
 # mutant: readonly_never_a_name src/frontend/ts/parse.cyr TS_PARSE_SKIP_READONLY "    if (TS_IS_NAME_TOK(a) == 1 || a == TS_TOK_STRING || a == TS_TOK_INT || a == TS_TOK_LBRACKET) {" => "    if (a >= 0) {" -> "N type-members"
 # mutant: predicate_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 0) == 0) {" => "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT) {" -> "N call-after-type"
 # mutant: index_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE_POSTFIX "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET && TS_PARSE_NL(ts_base, 0) == 0) {" => "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET) {" -> "N array-after-type"
@@ -42,6 +49,41 @@
 # mutant: colon_is_a_type src/frontend/ts/parse.cyr TS_LOOKAHEAD_IS_ARROW_AT "var owner = TS_PAREN_COLON_OWNER(ts_base, start);" => "var owner = 0;" -> "N conditional-arrow"
 # mutant: arrow_past_a_line src/frontend/ts/parse.cyr TS_STMT_ENDS_BEFORE "    if (TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) { return 0; }\n" => "    if (i >= 0) { return 0; }\n" -> "N conditional-line"
 # mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {" => "if (local_name < 0) {" -> "R import"
+# mutant: take_accepts_all src/backend/js/emit.cyr _tk "if (_tk_peek(ts_base) != kind) { _js_bad = _js_ti; return 0; }" => "_tk_peek(ts_base);" -> "B rest-of-line"
+# mutant: taken_unwritten src/backend/js/emit.cyr _ej_member_mods "\"static \"" => "\"\"" -> "C field"
+# mutant: static_unrecorded src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "flags = flags | TS_ASTF_STATIC;" => "" -> "C static-fn"
+# mutant: getter_unrecorded src/frontend/ts/parse.cyr TS_PARSE_CLASS_MEMBER_IN "flags = flags | TS_ASTF_GET;" => "" -> "C getter"
+# mutant: generator_unrecorded src/frontend/ts/parse.cyr TS_PARSE_DECL_FUNCTION "if (fn_gen == 1) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_GEN); }" => "" -> "N yields"
+# mutant: label_erased src/frontend/ts/parse.cyr TS_PARSE_STMT_IN "TS_AST_SET_PAYLOAD(ts_base, lb_n, 0, lb_v);" => "" -> "D label"
+# mutant: semi_invented src/backend/js/emit.cyr _tk_semi "    _js_bad = _js_ti;\n    _js_bad_semi = 1;\n" => "" -> "B two-statements"
+# mutant: type_left_behind src/frontend/ts/parse.cyr TS_PARSE_ERASED_END "if (_ts_bad_end < 0) { _ts_bad_end = i; }" => "" -> "B type-then-type"
+# mutant: decorator_unnamed src/frontend/ts/parse.cyr TS_PARSE_DECORATOR_LIST "TS_PARSE_UNSUPPORTED(ts_base, \"a decorator\");" => "" -> "B decorator"
+# mutant: private_unnamed src/backend/js/emit.cyr TS_JS_REFUSE_PARSE "{ TS_PARSE_UNSUPPORTED(ts_base, \"a private name\"); }" => "{ }" -> "B private-member"
+# mutant: static_block_unnamed src/frontend/ts/parse.cyr TS_PARSE_CLASS_MEMBER_IN "{ TS_PARSE_UNSUPPORTED(ts_base, \"a static block\"); }" => "{ }" -> "F class C { static { init(); } }"
+# mutant: tag_unnamed src/frontend/ts/parse.cyr TS_PARSE_CALL_MEMBER "TS_PARSE_UNSUPPORTED(ts_base, \"a tagged template\");" => "" -> "B tagged-line"
+# mutant: ambient_is_no_value src/frontend/ts/parse.cyr TS_PARSE_DECL_NAMESPACE "if (TS_NS_HAS_VALUE(ts_base, s) == 1) { has_value = 1; }" => "if (TS_STMT_IS_ERASED(ts_base, s) == 0) { has_value = 1; }" -> "B ambient-in-namespace"
+# mutant: bigint_is_two_tokens src/frontend/ts/lex.cyr TS_EMIT_INT "if (load8(src + end) == 110) { end = end + 1; }" => "" -> "F const n = 1_000n;"
+# mutant: glued_name_splits src/frontend/ts/lex.cyr TS_EMIT_INT "{ TS_SETERR(ts_base, 20); return 0 - 1; }" => "{ }" -> "B glued-name"
+# mutant: no_negative_type src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "if (t == TS_TOK_MINUS) {" => "if (t < 0) {" -> "N type-args"
+# mutant: no_unique_symbol src/frontend/ts/lex.cyr TS_EMIT_IDENT_FINISH "store64(lw, load64(lw) | TS_TOKF_UNIQUE);" => "" -> "N as-of-unique"
+# mutant: args_before_a_value src/frontend/ts/parse.cyr TS_AFTER_TYPE_ARGS "return 1 - TS_BEGINS_EXPR(t);" => "return 1;" -> "N comparisons"
+# mutant: attempt_left_behind src/frontend/ts/parse.cyr TS_TRY_TYPE_ARGS "while (i >= at) { TS_TOK_RESTORE(ts_base, i); i = i - 1; }" => "" -> "N comparison-gives-back"
+# mutant: split_not_undone src/frontend/ts/parse.cyr TS_TOK_RESTORE "if (kind != 0) { store64(ts_base + TS_TOK_TYPES_OFF + i * 8, kind); }" => "" -> "N comparison-gives-back"
+# mutant: new_invents_a_call src/backend/js/emit.cyr _TS_JS "if (p1 > 0) { _ej_params(ts_base, src, p1); }" => "if (p1 > 0) { _ej_params(ts_base, src, p1); } else { _ejs(\"()\"); }" -> "N type-args-new"
+# mutant: assertion_is_a_name src/frontend/ts/parse.cyr TS_PARSE_BINARY "if (asserts == 1) { prec = 10; }" => "if (asserts == 1) { prec = 0; }" -> "N as-after-operators"
+# mutant: modifier_past_a_line src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "if (t != TS_TOK_KW_STATIC && TS_PARSE_NL(ts_base, 1) == 1) { next_ok = 0; }" => "" -> "N modifier-line"
+# mutant: async_method_past_a_line src/frontend/ts/parse.cyr TS_PARSE_OBJECT_LITERAL "if (TS_PARSE_NL(ts_base, 1) == 1) { pre_mod = 0; }" => "" -> "B async-line"
+# mutant: class_semicolon_kept src/frontend/ts/parse.cyr TS_PARSE_DECL_CLASS "TS_PARSE_CONSUME_ERASED(ts_base);" => "TS_PARSE_CONSUME(ts_base);" -> "N class-semicolons"
+# mutant: number_joins_the_dot src/backend/js/emit.cyr _TS_JS "if (TS_AST_KIND(ts_base, p0) == TS_AST_EXPR_INT) { _ej(32); }" => "" -> "N number-member"
+# mutant: signs_join src/backend/js/emit.cyr _ej_op "if (load8(_js_buf + _js_len - 1) == sign) { _ej(32); }" => "" -> "N signs"
+# mutant: namespace_kept src/backend/js/emit.cyr _type_names_of " || k == TS_AST_DECL_NAMESPACE" => "" -> "N types-namespace"
+# mutant: imported_type_kept src/backend/js/emit.cyr _type_names_of "if (k != TS_AST_IMPORT) { return n; }" => "return n;" -> "N types-exported"
+# mutant: type_by_default_kept src/backend/js/emit.cyr _TS_JS "{ _js_len = before; }" => "{ }" -> "N type-by-default"
+# mutant: value_is_a_type src/backend/js/emit.cyr _is_only_type "return 1 - _is_value_name(ts_base, src, span);" => "return 1;" -> "N type-and-value"
+# mutant: type_only_body_dropped src/backend/js/emit.cyr _ej_sub "{ _ej(59); return 0; }" => "{ return 0; }" -> "N type-only-body"
+# mutant: loop_head_leaks src/backend/js/emit.cyr _ej_for_head "if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = 1; }" => "_js_omit_semi = 1;" -> "N loop-head-closure"
+# mutant: postfix_past_a_line src/frontend/ts/parse.cyr TS_PARSE_POSTFIX "if (TS_PARSE_NL(ts_base, 0) == 1) { return expr; }" => "" -> "N postfix-line"
+# mutant: return_past_a_line src/frontend/ts/parse.cyr TS_PARSE_RETURN " && TS_PARSE_NL(ts_base, 0) == 0" => "" -> "N return-line"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -64,7 +106,53 @@ for f in tests/fixtures/ts_emit/*.ts; do
     if [ "$rc" = 0 ] && [ ! -s "$T/a.err" ] && cmp -s "tests/fixtures/ts_emit/$b.js" "$T/a.js"; then ok
     else bad "A $b: rc $rc, $(head -1 "$T/a.err")"; diff "tests/fixtures/ts_emit/$b.js" "$T/a.js" | head -6 | sed 's/^/      /'; fi
 done
-[ "$n" -ge 1 ] || bad "A: $n fixtures (floor 1)"
+[ "$n" -ge 4 ] || bad "A: $n fixtures (floor 4)"
+
+# ── B — refused: `label | source | the line on stderr between "error: --emit-js: " and "; nothing written"` ──
+_named() {   # _named LABEL 'source' 'line N: ...'
+    printf '%b\n' "$2" > "$T/b.ts"
+    rc=0; "$CC" --emit-js "$T/b.ts" > "$T/b.js" 2> "$T/b.err" || rc=$?
+    want="error: --emit-js: $3; nothing written"
+    if [ "$rc" = 1 ] && [ ! -s "$T/b.js" ] && [ "$(cat "$T/b.err")" = "$want" ]; then ok
+    else bad "$1: rc $rc, $(wc -c < "$T/b.js") bytes out, stderr '$(head -1 "$T/b.err")' (want rc 1, none, '$want')"; fi
+}
+nb=0
+while IFS='|' read -r l s w; do
+    [ -n "$l" ] || continue
+    nb=$((nb + 1))
+    _named "B $l" "$s" "$w"
+done <<'ROWS'
+decorator|let a;\n@dec class C {}|line 2: a decorator is not supported
+member-decorator|class C {\n  @dec m() {}\n}|line 2: a decorator is not supported
+parameter-decorator|class C { m(@dec x) {} }|line 1: a decorator is not supported
+namespace|\nnamespace N { export const a = 1; }|line 2: a namespace that holds values is not supported
+nested-namespace|namespace A.B { export function f() {} }|line 1: a namespace that holds values is not supported
+inner-namespace|namespace A { namespace B { let x; } }|line 1: a namespace that holds values is not supported
+ambient-in-namespace|namespace N { export declare const a: 1; }|line 1: a namespace that holds values is not supported
+module|module N { export const a = 1; }|line 1: expected ';' before 'N'
+declare-const-enum|declare const enum E { A }|line 1: a `declare const enum` is not supported
+private-method|class C {\n  static async #m() {}\n}|line 2: a private name is not supported
+private-member|class C { m() { return this.#p; } }|line 1: a private name is not supported
+private-in|class C { static m(o) { return #p in o; } }|line 1: a private name is not supported
+accessor|class C { accessor x = 1; }|line 1: expected ';' before 'x'
+two-statements|f() g()|line 1: expected ';' before 'g'
+using|{\n  using a = f();\n}|line 2: expected ';' before 'a'
+tagged|const x = tag`a`;|line 1: a tagged template is not supported
+tagged-line|const q = sql\n`x`;|line 2: a tagged template is not supported
+tagged-types|styled.div<Props>`x`;|line 1: a tagged template is not supported
+tagged-argument|f(tag`a${1}b`);|line 1: a tagged template is not supported
+rest-of-line|for await (const x in y) { }|line 1: no JavaScript for 'await' here
+type-then-value|let a: Foo bar;|line 1: expected ';' before 'bar'
+type-then-type|declare const s: Foo bar;|line 1: expected ';' before 'bar'
+shorthand-default|({ a = 1 } = o);|line 1: cannot parse '=' here
+cut-short|f(|line 2: cannot parse the end of the file here
+no-operand|let a = ;|line 1: cannot parse ';' here
+async-line|o = { async\nm() {} };|line 2: cannot parse 'm' here
+glued-name|a = 1abc;|line 1: ts lex error, code 20
+glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
+unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
+ROWS
+[ "$nb" -ge 29 ] || bad "B: $nb rows (floor 29)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -89,6 +177,14 @@ _place C words key        'o = { @: 1 };'               'o = { @: 1 };'
 _place C words method-key 'o = { @(a) { } };'           'o = { @(a) {\n} };'
 _place C words async-key  'o = { async @(a) { } };'     'o = { async @(a) {\n} };'
 _place C words method     'class C { @(a) { } }'        'class C {\n  @(a) {\n  }\n}'
+_place C words getter-key 'o = { get @() { } };'        'o = { get @() {\n} };'
+_place C words setter-key 'o = { set @(a) { } };'       'o = { set @(a) {\n} };'
+_place C words gen-key    'o = { async *@() { } };'     'o = { async *@() {\n} };'
+_place C words field      'class C { static @ = 1; }'   'class C {\n  static @ = 1;\n}'
+_place C words typed      'class C { @: any; }'         'class C {\n  @;\n}'
+_place C words getter     'class C { get @() { } }'     'class C {\n  get @() {\n  }\n}'
+_place C words static-fn  'class C { static @(k) { } }' 'class C {\n  static @(k) {\n  }\n}'
+_place C words declared   'class C { declare static @: any; abstract get @(): any; }' 'class C {\n}'
 _place C words renamed    'var { @: q } = o;'           'var { @: q } = o;'
 _place C words import     'import { @ as q } from "m";' 'import { @ as q } from "m";'
 _place C words export     'export { q as @ };'          'export { q as @ };'
@@ -111,6 +207,9 @@ _place D ctx loop       'for (const @ of p) f(@);'      'for (const @ of p) f(@)
 _place D ctx imported   'import @ from "m";\nimport { a as @ } from "m";\nimport * as @ from "m";' \
                         'import @ from "m";\nimport { a as @ } from "m";\nimport * as @ from "m";'
 _place D ctx exported   'export { @, a as @ };'         'export { @, a as @ };'
+_place D ctx default    'export default @;'             'export default @;'
+_place D ctx label      '@: for (;;) { break @; }'      '@: for (; ; ) {\n  break @;\n}'
+_place D ctx base       'class A extends @<T> { }'      'class A extends @ {\n}'
 _place D ctx alias      'type @ = number;\ntype @<T> = T;\nexport type @ = 1;' ''
 _place D ctx interface  'interface @ { a: 1 }\nexport interface @ { a: 1 }' ''
 _place D ctx type-param 'function f<@>(a: 1) {\n}'      'function f(a) {\n}'
@@ -118,6 +217,7 @@ _place D ctx index-key  'interface I { [@: string]: 1 }\ntype T = { [@: string]:
 _place D ctx inferred   'type T<U> = U extends Array<infer @> ? 1 : 2;' ''
 grep -vx -e asserts -e infer -e keyof -e readonly "$T/ctx" > "$T/ctxt"      # these four begin a type of their own
 _place D ctxt type-ref  'let a: @, b: @.X<@>;'          'let a, b;'
+_place D ctxt asserted  'a = @ as @;\n@! satisfies @;'  'a = @;\n@;'
 
 # ── F — the filed rows ──────────────────────────────────────────────────────────────────────
 _same() {   # _same LABEL FILE.ts FILE.want: what it writes is the wanted text, rc 0, no stderr
@@ -145,6 +245,33 @@ _filed 'class C { delete(k) { return k; } }' 'class C {\n  delete(k) {\n    retu
 _filed 'const type = 1; f(type);'            'const type = 1;\nf(type);'
 _filed 'p.then(1);'                          'p.then(1);'
 _same "F the filed command, whole" "$T/all.ts" "$T/all.want"
+: > "$T/all.ts"; : > "$T/all.want"
+_refuse() { nf=$((nf + 1)); _named "F $1" "$1" "$2"; }
+_filed 'class C { static foo(x) { return x; } }'      'class C {\n  static foo(x) {\n    return x;\n  }\n}'
+_filed 'class C { static n = 1; }'                    'class C {\n  static n = 1;\n}'
+_filed 'class C { get v() { return 1; } }'            'class C {\n  get v() {\n    return 1;\n  }\n}'
+_filed 'class C { set v(x) { this.y = x; } }'         'class C {\n  set v(x) {\n    this.y = x;\n  }\n}'
+_filed 'const o = { get v() { return 1; } };'         'const o = { get v() {\n  return 1;\n} };'
+_refuse 'class C { constructor(private x: number) {} }' 'line 1: a parameter property is not supported'
+_filed 'for await (const x of y) { f(x); }'           'for await (const x of y) {\n  f(x);\n}'
+_refuse 'enum E { A, B = 5 }'                         'line 1: an enum is not supported'
+_refuse 'namespace N { export const a = 1; }'         'line 1: a namespace that holds values is not supported'
+_refuse '@dec class C {}'                             'line 1: a decorator is not supported'
+_filed 'const n = 1_000n;'                            'const n = 1_000n;'
+_filed 'class D extends B { m() { super.m(); } }'     'class D extends B {\n  m() {\n    super.m();\n  }\n}'
+_filed 'function* g() { yield 1; }'                   'function* g() {\n  yield 1;\n}'
+_filed 'class C { *gen() { yield 1; } }'              'class C {\n  *gen() {\n    yield 1;\n  }\n}'
+_filed 'class C { [k]() { return 1; } }'              'class C {\n  [k]() {\n    return 1;\n  }\n}'
+_filed 'class C { "a b"() { return 1; } }'            'class C {\n  "a b"() {\n    return 1;\n  }\n}'
+_filed 'abstract class A { abstract m(): void; n() {} }' 'class A {\n  n() {\n  }\n}'
+_refuse 'const enum E { A }'                          'line 1: an enum is not supported'
+_filed 'label: for (;;) { break label; }'             'label: for (; ; ) {\n  break label;\n}'
+printf '%s\n' 'declare const g: number;' >> "$T/all.ts"; printf '%s\n' 'declare const g: number;' > "$T/f.ts"
+: > "$T/f.want"; nf=$((nf + 1)); _same 'F declare const g: number;' "$T/f.ts" "$T/f.want"
+_refuse 'class C { #p = 1; }'                         'line 1: a private name is not supported'
+_refuse 'class C { static { init(); } }'              'line 1: a static block is not supported'
+_same "F the second filing's written rows, as one file" "$T/all.ts" "$T/all.want"
+[ "$nf" -eq 34 ] || bad "F: $nf filed rows (34 were filed)"
 
 # ── N — `label | source | expected` ─────────────────────────────────────────────────────────
 nn=0
@@ -204,8 +331,42 @@ export-type-T|export { type T, a };|export { a };\n
 export-type-as|export { type as q, type as as, type };|export { type as q, type as as, type };\n
 export-type-reserved|export { type default as T, a } from "m";|export { a } from "m";\n
 type-members|interface I { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4; new(): I }\ntype T = { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4 };|
+type-args|const [s, set] = useState<-1 \0174 0 \0174 1>(0);|const [s, set] = useState(0);\n
+type-args-nested|f<A<B<C>>>(x);\nf<A<B<C>>, D>(x);\nf<<T>(a: T) => any>(b);\no?.<T>(1);|f(x);\nf(x);\nf(b);\no?.(1);\n
+type-args-alone|const g = f<string>, m = new Map<K, V>;\nf<T>\nx = 1;\na = f<T> as any;|const g = f, m = new Map;\nf;\nx = 1;\na = f;\n
+type-args-new|new Map<K, V>();\nnew ns.C<T>(1);\nnew ns.C(1);\nnew C;|new Map();\nnew ns.C(1);\nnew ns.C(1);\nnew C;\n
+comparisons|a = b < c;\nf(a < b, c > d);\na = b < c > d;\na = b < c >= d;\na = b < (c - 1) > d;\na = b < c >> d;\nif (a < b && c > (d)) f();|a = b < c;\nf(a < b, c > d);\na = b < c > d;\na = b < c >= d;\na = b < (c - 1) > d;\na = b < c >> d;\nif (a < b && c > (d)) f();\n
+comparison-gives-back|a = b < { x: c<d>>e };|a = b < { x: c < d >> e };\n
+as-then-paren|const el = b as any\n(w as any).x = el;\na satisfies T\n[b] = c|const el = b;\n(w).x = el;\na;\n[b] = c;\n
+as-after-operators|a = b++ as T;\na = b + c as T + d;\na = -b as T as U;|a = b++;\na = b + c + d;\na = -b;\n
+as-of-unique|a = b as unique symbol;\nlet c: unique symbol, d: unique, e: typeof f;|a = b;\nlet c, d, e;\n
+modifier-line|class C {\n  async\n  a() {}\n  readonly\n  b = 1\n  declare\n  c\n  private\n  static\n  d = 1\n}|class C {\n  async;\n  a() {\n  }\n  readonly;\n  b = 1;\n  declare;\n  c;\n  private;\n  static d = 1;\n}\n
+class-semicolons|class C { ; a = 1;; m() {}; ; n() {} ; }|class C {\n  a = 1;\n  m() {\n  }\n  n() {\n  }\n}\n
+number-member|a = 1 .toString();\nb = 1.5.toFixed();|a = 1 .toString();\nb = 1.5.toFixed();\n
+types-namespace|namespace N { export type T = 1 }\nnamespace M {}\nnamespace O { namespace P { interface Q {} } ; }\nconst a = 1;\nexport { N, a, M, O };|const a = 1;\nexport { a };\n
+types-exported|import type { A, B as C } from "m";\nimport { type D, e } from "m";\nimport type F from "m";\nimport type * as G from "m";\nexport { A, C, D, e, F, G };|import { e } from "m";\nexport { e };\n
+types-imported-alone|import { type A } from "m";\nimport d, { type B } from "m";\nimport {} from "m";\nexport {};\nexport { A };\nexport { type C } from "m";|import "m";\nimport d from "m";\nimport "m";\nexport {};\nexport {} from "m";\n
+type-by-default|interface P {}\nexport default P;\nf();|f();\n
+interface-by-default|export default interface P { a: 1 }\nf();|f();\n
+type-and-value|const T = 1;\ntype T = 2;\nexport { T };\nexport default T;|const T = 1;\nexport { T };\nexport default T;\n
+type-and-pattern|const { a: [T], ...U } = o;\ntype T = 2;\ntype U = 3;\nexport { T, U };|const { a: [T], ...U } = o;\nexport { T, U };\n
+type-only-body|if (a) type T = 1;\nelse interface I {}\nfor (;;) type T = 1;\nwhile (a) type T = 1;\nl: type T = 1;\nf();|if (a) ; else ;\nfor (; ; ) ;\nwhile (a) ;\nl: ;\nf();\n
+empty-body|while (f());\nfor (;;);\nif (a); else;\n;;g();|while (f()) ;\nfor (; ; ) ;\nif (a) ; else ;\ng();\n
+loop-head-closure|for (a = () => { var x = 1; f(x) };;) {}|for (a = () => {\n  var x = 1;\n  f(x);\n}; ; ) {\n}\n
+abstract-default|export default abstract\nclass A {}|export default abstract;\nclass A {\n}\n
+abstract-class|export default abstract class A { abstract a: 1; abstract get b(): 2; c = 3 }|export default class A {\n  c = 3;\n}\n
+overloads|function f(a: 1): 2\nfunction f(a: 3): 4;\nfunction f(a) {}\nclass C { constructor(a: 1); constructor(a) {} m(): 1; m() {} }|function f(a) {\n}\nclass C {\n  constructor(a) {\n  }\n  m() {\n  }\n}\n
+return-line|function f() {\n  return\n  a\n}|function f() {\n  return;\n  a;\n}\n
+postfix-line|a\n++b\nc\n--d|a;\n++b;\nc;\n--d;\n
+signs|a = - -b;\na = + +b;\na = - --b;\na = b - -c;|a = - -b;\na = + +b;\na = - --b;\na = b - -c;\n
+yields|function* g() {\n  yield\n  a\n  b = [yield, yield* c];\n}|function* g() {\n  yield;\n  a;\n  b = [yield, yield* c];\n}\n
+meta|a = import.meta.url;\nb = import("m");\nfunction f() { return new.target }|a = import.meta.url;\nb = import("m");\nfunction f() {\n  return new.target;\n}\n
+attributes|import a from "m" with { type: "json" };\nimport "m" with { "a": "b", };|import a from "m" with { type: "json" };\nimport "m" with { "a": "b", };\n
+continue-label|a: for (;;) { continue a }|a: for (; ; ) {\n  continue a;\n}\n
+pattern-keys|const { "a": b, [c]: d = 1, 2: e } = o, [, f, , ] = p;|const { "a": b, [c]: d = 1, 2: e } = o, [, f, ,] = p;\n
+bases|class A extends b.C<T> {}\nclass B extends f(C) implements I, J<K> {}\nclass D extends (E as any) {}\nx = class extends null {}|class A extends b.C {\n}\nclass B extends f(C) {\n}\nclass D extends (E) {\n}\nx = class extends null {\n};\n
 ROWS
-[ "$nn" -ge 50 ] || bad "N: $nn rows (floor 50)"
+[ "$nn" -ge 84 ] || bad "N: $nn rows (floor 84)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
@@ -251,5 +412,5 @@ _refused function 'function delete() { }'
 _refused caught   'try { } catch (delete) { }'
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G ($fail failed, $pass passed)"; exit 1; fi
-echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nw keywords in 14 places, $nc contextual words in 20; $nf filed rows; $nn single shapes, $nt of the members of a type"
+echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 22 places, $nc contextual words in 24; $nf filed rows; $nn single shapes, $nt of the members of a type"
 exit 0
