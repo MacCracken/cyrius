@@ -11,10 +11,8 @@
 # x86 now that _TARGET_* live in runtime.cyr). _entry_base below stays per-
 # backend — aarch64's entry VAs differ from x86's. See CHANGELOG [6.1.4].
 
-# Entry virtual address for the active (format, kmode) combination. Mach-O
-# ARM64 overrides kmode; the 16-byte kernel preamble stays a FIXUP-local
-# modifier (added to dbase there, not part of the entry base). Byte-identical
-# to the pre-v6.0.89 inline ladder.
+# The address of the code's first instruction, code offset 0, for the active (format, kmode) combination. Mach-O
+# ARM64 overrides kmode.
 # v6.3.3 #5: single source of truth for the kernel ELF load/link base (aarch64).
 # Default 0x40000000 (the canonical AArch64 kernel base); a `[sections] base = "0x.."`
 # manifest key (or CYRIUS_KERNEL_BASE env) overrides via state cell 0x18FCE8. Mirrors
@@ -54,8 +52,11 @@ fn _entry_base(S): i64 {
         if (_pie_mode == 1) { return 0xB0; }   # base-0 PIE entry, 176
         return 0x4000B0;                        # 0x400000 + 176
     }
+    # ⛔ A kernel image: EMITELF_KERNEL writes the 16 bytes that set sp in front of the code. They were counted for the
+    # data and not for the code, so `&f` was 16 bytes below f, and a call through it ran the end of the fn before.
+    # CHANGELOG [6.8.4]
+    if (L64(S + 0x18FCA0) == 1) { return _kernel_load_base(S) + 0x78 + 16; }
     if (_pie_mode == 1) { return 0x78; }
-    if (L64(S + 0x18FCA0) == 1) { return _kernel_load_base(S) + 0x78; }   # kernel
     return 0x400078;
 }
 
@@ -147,18 +148,13 @@ fn FIXUP(S): i64 {
     cp = (cp + 7) & (0 - 8);
     SCP(S, cp);
     var acp = cp;
-    var kmode = L64(S + 0x18FCA0);
     # v6.0.89: entry VA via _entry_base / _emit_fmt (was a raw-flag ladder
-    # duplicated against EMITELF's dispatch). Mach-O ARM64 overrides kmode;
-    # the 16-byte kernel preamble stays a FIXUP-local modifier on dbase.
-    # Byte-identical to the prior ladder.
+    # duplicated against EMITELF's dispatch). Mach-O ARM64 overrides kmode.
     var entry = _entry_base(S);
-    var preamble = 0;
-    if (kmode == 1) { preamble = 16; }
     # v6.3.12 (W^X): pad the code area so the data base lands on a fresh 2 MB page.
-    # Userland only (preamble == 0 here), matching EMITELF_USER's _wx_data_vaddr.
+    # Userland only, matching EMITELF_USER's _wx_data_vaddr.
     if (_wx_active(S) == 1) { acp = _wx_data_vaddr(S, entry, cp) - entry; }
-    var dbase = entry + preamble + acp;
+    var dbase = entry + acp;
     _wx_dbase_frozen = dbase;   # v6.6.3: EMITELF_USER must use THIS, not a post-DCE re-derive
     # The globals at natural alignment, their offsets in _vgoff_base (the var-address patch below
     # reads them via GVOFF; runtime.cyr _gv_layout): the ones the image holds bytes of, then the strings
@@ -170,7 +166,7 @@ fn FIXUP(S): i64 {
     # _check_mem_cap); arm64 Mach-O's strings sit in __TEXT, between the code and __DATA.
     # 6.7.21: with CYRIUS_DCE=1 the cap waits for the dead globals to drop (_a64_data).
     var dce_enabled = _env_var_is_1("CYRIUS_DCE");
-    if (dce_enabled == 0) { _a64_mem_cap(S, preamble, acp); }
+    if (dce_enabled == 0) { _a64_mem_cap(S, acp); }
     # v5.11.59: the undefined-fn verdict runs after the DCE pass below, so a fixup whose host fn
     # is unreachable is not reported (runtime.cyr _dce_undef_check, shared with x86). The aarch64
     # DCE pass mirrors x86's seed + propagate passes with aarch64 BL/B (4-byte fixed-width)
@@ -296,7 +292,7 @@ fn FIXUP(S): i64 {
     var dce_bytes = _dce_word_sweep(S, &live, fnc, asw, dce_enabled, 0xD65F03C0, 0xD503201F);
     # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
     # (runtime.cyr, shared with the x86 FIXUP's _fx_data). Before the note: a refused image prints none.
-    totvar = _a64_data(S, asw, fnc, dce_enabled, entry, acp, preamble, totvar);
+    totvar = _a64_data(S, asw, fnc, dce_enabled, entry, acp, totvar);
     # The note — 6.6.18: aarch64 NOP-fills only (no wp_compact repair model), and says so; one call
     # site for aarch64 ELF, native aarch64 and arm64 Mach-O (runtime.cyr, shared with the x86 FIXUP).
     _dce_dead_note(S, _dce_compact_why(S), dce_bytes, dce_enabled, dce_verbose, &live, fnc);
@@ -337,8 +333,8 @@ fn _a64_var_patch(S, coff, idx, dbase, m_data): i64 {
 }
 # The memory cap on the image (util.cyr _check_mem_cap): the code, the data area to its last zero global, and on arm64
 # Mach-O the strings, which sit in __TEXT between the code and __DATA (6.7.20).
-fn _a64_mem_cap(S, preamble, acp): i64 {
-    var mext = preamble + acp + _gv_zend;
+fn _a64_mem_cap(S, acp): i64 {
+    var mext = acp + _gv_zend;
     if (_TARGET_MACHO == 2) { mext = mext + GSPOS(S); }
     _check_mem_cap(S, mext, 0);
     return 0;
@@ -351,7 +347,7 @@ fn _a64_mem_cap(S, preamble, acp): i64 {
 # __TEXT, so compacting them can move __got and __DATA down a page (_macho_arm_got_va): the __got references are
 # patched again too. The cap runs here with the flag (FIXUP deferred it). Unset, the drop table only feeds the
 # advisory's hint. Returns the data size FIXUP stores. CHANGELOG [6.7.21]
-fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, preamble, totvar): i64 {
+fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, totvar): i64 {
     var t = 0;
     if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc); }
     _dce_data_stash(S, t, dce_enabled);
@@ -363,9 +359,9 @@ fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, preamble, totvar): i64 {
         if (_TARGET_MACHO == 2) { totvar = _gv_layout(S, 0, 0, 0); }
         else { totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0); }
     }
-    _a64_mem_cap(S, preamble, acp);
+    _a64_mem_cap(S, acp);
     if (t == 0 && sc == 0) { return totvar; }
-    var dbase = entry + preamble + acp;
+    var dbase = entry + acp;
     var m_got = _macho_arm_got_va(acp, GSPOS(S));
     var m_data = m_got + 16384;
     var vcnt = GVCNT(S);

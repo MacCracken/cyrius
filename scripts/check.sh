@@ -2801,6 +2801,11 @@ _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
 # merged by shifts) — booted under qemu-system-aarch64 (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
+# 6.8.4 — `&f` in an aarch64 kernel image was 16 bytes below f (the instructions that set sp stand in front of the code),
+# and a call through it ran the end of the fn before: the map and an image that is booted, plain and with --pie (exit 77
+# without qemu-system-aarch64).
+_chk_gate "$ROOT/tests/gates/platform/aarch64_kernel_fn_address.sh"
+
 # 6.8.4 — the same program (tests/fixtures/mem_chunks_kernel.cyr) in a riscv64 kernel image under qemu-system-riscv64:
 # the bytes are right at every offset (exit 77 without it). QEMU's riscv64 faults on no unaligned word; aarch64's does.
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_riscv64.sh"
