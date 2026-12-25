@@ -633,9 +633,10 @@ const _OUT_WRITE = 1;
 
 # Write the `n` bytes at `p` to `fd`, all of them. Returns 0 when every byte is out, else a negative errno: -28 on a
 # full disk, -32 on a pipe nobody reads (SIGPIPE ends the program first unless it ignores it), -9 on a closed fd,
-# -11 (macOS -35) when a non-blocking one takes no more, -5 for a call that wrote nothing and gave no reason. Some of
-# the bytes may have gone out before it. No bytes are no call and 0; a negative `n` is -22. The contract of
-# lib/io.cyr's print. Internal, not `private`: lib/fmt.cyr and lib/str.cyr call it.
+# -11 (macOS -35) when a non-blocking one takes no more, -5 for a call that wrote nothing and gave no reason. The
+# agnos kernel gives no reason: a write that fails is -1 there. Some of the bytes may have gone out before it. No
+# bytes are no call and 0; a negative `n` is -22. The contract of lib/io.cyr's print. Internal, not `private`:
+# lib/fmt.cyr and lib/str.cyr call it.
 #
 # ⛔ WHY. A write may take fewer bytes than it is given (a file at its limit, a signal the program handles). The
 # print helpers of this file, lib/fmt.cyr and lib/str.cyr made one call and answered 0 whatever came back, so

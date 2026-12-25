@@ -31,7 +31,8 @@ Memory and string operations on null-terminated C strings.
 every `fmt_*` below that prints write all of their text, however many calls that takes, and answer 0; `fmt_printf` answers
 the length. A failure is a negative errno: -28 on a full disk, -9 on a closed fd, -32 on a pipe nobody reads (SIGPIPE ends
 the program first unless it ignores it: `signal_ignore(SIGPIPE)`), -11 (macOS -35) when a non-blocking fd takes no more.
-Part of the text may be out by then. Through 6.8.2 each made one write and answered 0 whatever came back.
+The agnos kernel gives no reason: a write that fails is -1 there. Part of the text may be out by then. Through 6.8.2 each
+made one write and answered 0 whatever came back.
 
 ### alloc.cyr
 
