@@ -808,7 +808,7 @@ fn _pair_vwrap_q(S, st, q): i64 {
 # own error and all. 1. CHANGELOG [6.7.11]
 var _pair_sync_ti = 0 - 1;
 fn _pair_refuse_in_sync(S): i64 {
-    if (_panic == 0) { _pair_sync_ti = GTI(S); }
+    _refuse_in_sync(S);
     ERR_MSG(S, "a `: stack` enum returns two values — bind both: `var tag, val = f();`", 72);
     return 1;
 }
@@ -820,12 +820,20 @@ fn _refuse_in_sync(S): i64 {
     if (_panic == 0) { _pair_sync_ti = GTI(S); _pair_sync_sd = _unp_said; }
     return 0;
 }
-# 6.8.4 — ONE THE READ OF A NEVER-PARSED BODY KEEPS SILENT (`_unp_run`: `h[0]` of an `h: *T` is each instance's to judge)
-# latches all the same, and an `if` value's `{ h[0] ; }` compiled: the `;` was lost with it. The latch is cleared for that
-# report (`_ie_shape`, parse/ctrl.cyr) when the read has said nothing since the refusal. CHANGELOG [6.8.4]
+# ⛔ 6.8.4 — ONE THE READ OF A NEVER-PARSED BODY KEEPS SILENT (`_unp_run`: `h[0]` of an `h: *T` is each instance's to judge)
+# latches all the same, and hid a syntax error after it in the statement: `var v = h[0] 5;` and an `if` value's `{ h[0] ; }`
+# compiled until the generic was called. The parser is in step after it, so the latch is cleared for the next report
+# (ERR, ERR_EXPECT, `_ie_shape`), when the read has said nothing since the refusal and no `;` lies between. CHANGELOG [6.8.4]
 var _pair_sync_sd = 0;   # `_unp_said` as the refusal was made
 fn _unp_unlatch(S): i64 {
-    if (_unp_on == 1) { if (_pair_sync_sd == _unp_said) { _panic = 0; } }
+    if (_unp_on == 0 || _panic == 0) { return 0; }
+    if (_pair_sync_sd != _unp_said) { return 0; }
+    var k = _pair_sync_ti;
+    while (k < GTI(S)) {
+        if (TOKTYP(S, k) == 5) { return 0; }
+        k = k + 1;
+    }
+    _panic = 0;
     return 0;
 }
 # 1 = the statement or declaration from token `before` to the cursor holds such a refusal and ended at its own `;` / `}`,

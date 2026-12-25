@@ -4295,6 +4295,7 @@ fn WARN_AT(S, ti, msg, len): i64 {
 }
 
 fn ERR(S): i64 {
+    _unp_unlatch(S);
     if (_err_once(S, 1) == 0) { return 0; }   # 6.7.14: the panic latch, or a repeat (`_err_dup`)
     _unp_say();   # 6.7.17: a syntax error, said by a never-parsed body's read too
     var typ = PEEKT(S);
@@ -4407,6 +4408,7 @@ fn _err_unname(S): i64 {
     return 0;
 }
 fn ERR_EXPECT(S, expected_type): i64 {
+    _unp_unlatch(S);
     var gv = PEEKV(S);   # the number the message names
     if (expected_type == 2) { _err_unname(S); }
     # 6.7.16: `load64<i64>(p)` (_ngt_callee_lt, parse/builtin.cyr)

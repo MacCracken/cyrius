@@ -1215,7 +1215,7 @@ row U59 "a branch in a generic nothing calls, its value the type parameter's" "$
 row U60 "a block with no \`}\` there" "$UF"'fn f<T>(x: T): i64 { var v = x.a; if (v == 1) { return 1; }
 '"$UE" "error:<source>:3:16: expected '}', got end of file"
 row U61 "a literal there, its element of a parameter's \`*T\`" "$UF"'fn f<T>(x: T, h: *T): i64 { var v = P { h[0] ; return x.a; }
-'"$UE" "error:<source>:2:46: expected '}', got ';'"
+'"$UE" "error:<source>:2:46: unexpected ';'"
 row U62 "a literal returned there, which its reading says nothing of" "$UF"'fn f<T>(x: T): P { return P { x.a, 2 ; }
 '"$UE" "error:<source>:2:38: expected '}', got ';'"
 rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'

@@ -404,12 +404,11 @@ fn PARSE_IF_EXPR(S): i64 {
 fn _ie_arm(S, st): i64 {
     var kw = GTI(S);
     STI(S, GTI(S) + 1);
-    if (PEEKT(S) != 10) { _unp_unlatch(S); ERR_EXPECT(S, 10); }
+    if (PEEKT(S) != 10) { ERR_EXPECT(S, 10); }
     var he = _hdr_end(S, GTI(S));
     STI(S, GTI(S) + 1);
     var patch = ECOND(S);
     if (PEEKT(S) != 11) {
-        _unp_unlatch(S);   # 6.8.4: `if (h[0] 5) { .. }` too
         # 6.8.4: a head left mid-way is stepped to its end, as a statement's (`_blk_open`): `if (n 5) { 1 } else { 2 }`
         # stood on its `)`, the branch was no branch, and *unexpected else* ended the reading of the file. CHANGELOG [6.8.4]
         if (_hdr_skip_ok(S, he) == 1) { ERR_EXPECT(S, 11); STI(S, he - 1); }
@@ -497,7 +496,7 @@ fn _ie_shape(S): i64 {
 }
 # `{ expr }` — the one expression, classified before anything moves the result flags.
 fn _ie_branch(S, st): i64 {
-    if (PEEKT(S) != 13) { _unp_unlatch(S); ERR_EXPECT(S, 13); return 0; }
+    if (PEEKT(S) != 13) { ERR_EXPECT(S, 13); return 0; }
     STI(S, GTI(S) + 1);
     var bti = GTI(S);
     if (PEEKT(S) == 14) {
