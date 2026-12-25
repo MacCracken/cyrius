@@ -30,6 +30,7 @@
 # mutant: bare_refusal lib/process_agnos.cyr _agp_refuse "    _agnos_spawn_refuse();\n" => "" -> "each refused call makes ONE refusal #43"
 # mutant: argc_unbounded lib/process_agnos.cyr _agp_argv_vec "    if (argc > SPAWN_ARGC_MAX) { return 0 - 1; }\n" => "" -> "17 entries: -1, refused before any spawn"
 # mutant: str_as_cstr lib/process_agnos.cyr _agp_put_elem "if (is_str == 1)" => "if (is_str == 3)" -> "exec_vec_str: 7, and the blob"
+# mutant: any_env_entry lib/syscalls_x86_64_agnos.cyr _agnos_blob_has_eq "return 0;" => "return 1;" -> "an env entry without '=': -1"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: agnos_process_spawn: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

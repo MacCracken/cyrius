@@ -1,7 +1,7 @@
 # hashmap_fast_grow_refused.tcyr — 6.6.7. A REFUSED GROW LEAVES THE MAP INTACT AND fhm_set
 # SAYS SO (-1), instead of memset-ing a new table through address 0.
 #
-# ⛔ THE DEFECT (audit, 6.6.7 bite 8 — same class as file_read_whole / fl_alloc): `_fhm_grow`
+# ⛔ THE DEFECT (audit, 6.6.7 bite 8 — same class as file_read_whole / fl_alloc): the grow (`_fhm_rehash` now)
 # allocated three arrays unchecked and immediately `memset(new_meta, 0, new_cap)`, then
 # installed them over the live table; `fhm_new` stored through its four allocations unchecked.
 # A refused allocation was a SIGSEGV, never a return code.

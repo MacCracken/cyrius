@@ -8,7 +8,7 @@
 # Locks the regression floor for the `_a` variants added across
 # `lib/vec.cyr` (vec_new_a, vec_push_a), `lib/str.cyr` (str_from_a,
 # str_new_a, str_cat_a, str_clone_a, str_from_int_a), `lib/hashmap.cyr`
-# (map_new_a, map_new_str_a, map_set_a, _map_grow_a). All take an
+# (map_new_a, map_new_str_a, map_set_a). All take an
 # Allocator as the first argument; existing `vec_new()` /
 # `vec_push(v, x)` / `str_cat(a, b)` / `map_new()` / `map_set(m, k, v)`
 # stay callable as wrappers that pass `default_alloc()` (a lazy-init

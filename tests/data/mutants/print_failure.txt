@@ -17,7 +17,7 @@ line_takes_a_short_write lib/string.cyr _print_line "if (s <= n)" => "if (s < 0)
 long_line_drops_its_newline lib/string.cyr _print_long_line "    return _out_all(1, \"\\n\", 1);\n" => "    _out_all(1, \"\\n\", 1);\n    return 0;\n" -> crossos/print_failure_reported.tcyr "L println of 300 bytes, its last byte refused"
 long_line_goes_on lib/string.cyr _print_long_line "    if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "R println of 300 bytes, its text refused: no newline goes out alone"
 long_line_negative_is_zero lib/string.cyr _print_long_line "return 0 - 22;" => "return 0;" -> crossos/print_failure_reported.tcyr "N str_println of a length of -5 is -22 (and an empty line)"
-int_drops_the_answer lib/fmt.cyr fmt_int "return _out_rest(1, p, len, w);" => "return 0;" -> crossos/print_failure_reported.tcyr "D fmt_int onto a full disk is -28"
+int_drops_the_answer lib/fmt.cyr fmt_int "return _print_dec(n, 0);" => "_print_dec(n, 0); return 0;" -> crossos/print_failure_reported.tcyr "D fmt_int onto a full disk is -28"
 int_fd_drops_the_answer lib/fmt.cyr fmt_int_fd "return _out_rest(fd, p, len, w);" => "return 0;" -> crossos/print_failure_reported.tcyr "D efmt_int onto a full disk is -28"
 int_fd_rest_to_stdout lib/fmt.cyr fmt_int_fd "_out_rest(fd, p, len, w)" => "_out_rest(1, p, len, w)" -> crossos/print_failure_reported.tcyr "L efmt_int, its last byte refused"
 pad_goes_on lib/fmt.cyr fmt_pad "        if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "L fmt_pad: the second write refused"

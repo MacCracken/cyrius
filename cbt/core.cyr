@@ -909,7 +909,7 @@ fn _envp_self_build(): i64 {
 # `dup2(fd, fd)` is a no-op: the old `sys_dup2(fd, N); sys_close(fd);` then closed the redirect it
 # had just made — `cyrius build x.cyr out 0<&-` opened the source AT 0, cycc read an empty stdin
 # and the build said OK for an empty program; `--target=js … 1>&-` wrote its JS to a closed fd.
-# lib/process.cyr's `_proc_redirect` twin. Compiled on every target: a PE fork site is dead
+# lib/io.cyr's `_io_redirect` twin. Compiled on every target: a PE fork site is dead
 # behind its `#ifdef CYRIUS_TARGET_WIN` return but still compiled (sys_dup2 is a stub there).
 # CHANGELOG [6.7.16]
 fn _cbt_redirect(fd, target): i64 {

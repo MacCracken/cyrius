@@ -11,7 +11,7 @@
 # variants for str (str_sub_a, str_trim_a, str_split_a, _sb_grow_a,
 # str_builder_new_a, str_builder_add_a, str_builder_add_cstr_a,
 # str_builder_add_int_a, str_builder_build_a) and hashmap
-# (_map_u64_grow_a, map_u64_new_a, map_u64_set_a). Unblocks the
+# (map_u64_new_a, map_u64_set_a). Unblocks the
 # sandhi v1.1.0 dup-elimination work parked at sandhi-side (per
 # sandhi v1.1.0 CHANGELOG: `_sandhi_client_host_header_a` /
 # `_sandhi_wd_session_url_a` / `sandhi_json_build_a` use the

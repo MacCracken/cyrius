@@ -1,0 +1,54 @@
+# peer_bodies.txt — 6.8.4: bodies that several platform files of the standard library share, each once: a defect in one
+# is a defect on every target that calls it. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+# lib/syscalls_linux_common.cyr: the signal-set, epoll-event and timer helpers of the x86_64, aarch64, riscv64 and macOS
+# syscall peers. The seventh fn, _lc_dup2_by_dup3, is in no x86_64 program: its mutant is in the header of
+# tests/gates/platform/riscv64_peer_calls.sh, as the event's size is.
+sigset_new_is_not_empty lib/syscalls_linux_common.cyr _lc_sigset_new "store64(set, 0);" => "store64(set, 1);" -> crossos/signal_timer_helpers.tcyr "sigset_new is the empty set"
+sigset_add_is_one_off lib/syscalls_linux_common.cyr _lc_sigset_add "(1 << (signum - 1))" => "(1 << signum)" -> crossos/signal_timer_helpers.tcyr "sigset_add sets bit signal - 1, and keeps the others"
+sigset_add_forgets lib/syscalls_linux_common.cyr _lc_sigset_add "mask = mask | (1" => "mask = (1" -> crossos/signal_timer_helpers.tcyr "sigset_add sets bit signal - 1, and keeps the others"
+sigset_has_is_one_off lib/syscalls_linux_common.cyr _lc_sigset_has "(1 << (signum - 1))" => "(1 << signum)" -> crossos/signal_timer_helpers.tcyr "sigset_has a signal that was added"
+event_loses_its_data lib/syscalls_linux_common.cyr _lc_epoll_event_new "epoll_event_set(ev, events, data)" => "epoll_event_set(ev, events, 0)" -> crossos/epoll_event_readers.tcyr "epoll_event_data reads all 64 data bits back"
+timerspec_first_is_the_interval lib/syscalls_linux_common.cyr _lc_timerspec_new "store64(ts + 16, initial_sec);" => "store64(ts + 16, interval_sec);" -> crossos/signal_timer_helpers.tcyr "timerspec_new: the interval's seconds, then the first"
+drain_counts_nothing lib/syscalls_linux_common.cyr _lc_timerfd_drain "if (n == 8) { return load64(&buf); }" => "" -> crossos/signal_timer_helpers.tcyr "timerfd_drain answers how often it fired"
+drain_answers_the_errno lib/syscalls_linux_common.cyr _lc_timerfd_drain "return 0;" => "return n;" -> crossos/signal_timer_helpers.tcyr "timerfd_drain of no descriptor is 0"
+# lib/args.cyr: argc() and argv(n) over the argument blob, of its Linux arm and of lib/args_win.cyr.
+argc_counts_the_bytes lib/args.cyr _args_blob_argc "if (load8(base + i) == 0) { count = count + 1; }" => "count = count + 1;" -> crossos/argv_past_last_argument.tcyr "B2 `p\\0`: argc() is 1"
+argc_counts_the_tail lib/args.cyr _args_blob_argc "return count;" => "if (blen > 0 && load8(base + blen - 1) != 0) { count = count + 1; }\n    return count;" -> crossos/argv_past_last_argument.tcyr "B4 `p\\0a` (no final NUL): argc() is 1"
+argv_answers_the_tail lib/args.cyr _args_blob_argv "        i = i + 1;\n    }\n    return 0;" => "        i = i + 1;\n    }\n    if (count == n) { return base + start; }\n    return 0;" -> crossos/argv_past_last_argument.tcyr "B2 argv(1) is 0 (it was the byte past the blob)"
+argv_takes_a_negative lib/args.cyr _args_blob_argv "    if (n < 0) { return 0; }\n" => "    if (n < 0) { return base; }\n" -> crossos/argv_past_last_argument.tcyr "P1 argv(-1) is 0"
+argv_starts_at_the_nul lib/args.cyr _args_blob_argv "start = i + 1;" => "start = i;" -> crossos/argv_past_last_argument.tcyr "B3 argv(1) is the empty last argument"
+# lib/async.cyr: the task list and its loop, of all four async files (async_select's scan and async_join_all's loop have
+# theirs in threads.txt).
+spawn_drops_the_others lib/async.cyr _async_task_new "store64(t + 24, load64(rt + 8));" => "store64(t + 24, 0);" -> crossos/async_shared_verbs.tcyr "the three tasks ran, once each"
+spawn_runs_it_at_once lib/async.cyr _async_task_new "store64(t + 40, 0);" => "store64(t + 40, fncall1(fp, arg));" -> crossos/async_shared_verbs.tcyr "... that has not run yet"
+join_loses_the_result lib/async.cyr _async_join "return load64(handle + 40);" => "return 0;" -> crossos/async_shared_verbs.tcyr "one task is joined"
+join_of_no_task lib/async.cyr _async_join "if (handle == 0) { return 0; }" => "if (handle == 0) { return 0 - 1; }" -> crossos/async_shared_verbs.tcyr "a 0 handle's result is 0"
+pump_runs_past_its_handle lib/async.cyr _async_pump "if (until_a != 0 && load64(until_a + 16) == TASK_DONE) { return 0; }" => "" -> crossos/async_shared_verbs.tcyr "... after one step: the loop does not run on until the coroutine has finished"
+pump_forgets_the_deadline lib/async.cyr _async_pump "if (until_b != 0 && load64(until_b + 16) == TASK_DONE) { return 0; }" => "" -> crossos/async_shared_verbs.tcyr "busy for 2 s, a limit of 50 ms: the deadline is first"
+select_misses_the_last lib/async.cyr _async_pick "return _async_first_done(handles, n);" => "return 0 - 1;" -> crossos/async_shared_verbs.tcyr "of a 0 handle and a pending task: the task runs, and it is its index"
+one_shot_loses_its_length lib/async.cyr _async_io_spawn "store64(ctx + 24, len);" => "store64(ctx + 24, len - 1);" -> crossos/async_failures_reported.tcyr "async_send to a regular file: what it wrote"
+# lib/async.cyr: what the epoll, kqueue and IOCP reactors share.
+a_run_leaves_its_task_current lib/async.cyr _async_run_ready "            store64(rt + 40, prev);\n" => "" -> crossos/async_wait_fd_deadline.tcyr "D11 after the run, outside a task: a park answers -1"
+a_kept_coroutine_unsaid lib/async.cyr _async_run_ready "{ did[1] = 1; }" => "{ did[1] = 0; }" -> crossos/async_shared_verbs.tcyr "busy for 2 s, a limit of 50 ms: the deadline is first"
+the_latest_deadline_waited_for lib/async.cyr _async_poll_ms "d < soon" => "d > soon" -> crossos/async_wait_fd_deadline.tcyr "D2 ... before its 2 s deadline"
+a_far_deadline_wraps lib/async.cyr _async_deadline_ns "    if (ms >= 4611686018427) { return 0 - 1; }\n" => "" -> crossos/async_wait_fd_deadline.tcyr "D18 2^64 ns: still parked after 100 ms"
+no_park_timed_out lib/async.cyr _async_park_ended "return load64(cur + 72);" => "return 0;" -> crossos/async_wait_fd_deadline.tcyr "D4 async_timed_out answers 1"
+one_waiter_an_fd lib/async.cyr _async_wait_mask "m |= load64(t + 56);" => "m = load64(t + 56);" -> crossos/async_wait_fd_deadline.tcyr "D17 ... at once, not at its 2 s deadline"
+relay_writes_what_was_not_read lib/async.cyr _async_relay_step "_async_relay_write_all(rfd, wfd, buf, n)" => "_async_relay_write_all(rfd, wfd, buf, len)" -> crossos/async_relay_once_socket.tcyr "file -> socket: 6 bytes relayed"
+relay_short_write_is_all lib/async.cyr _async_relay_write_all "off = off + w;" => "off = n;" -> crossos/async_relay_once_writes_every_byte.tcyr "R2 the reader received 1 MiB"
+relay_stop_loses_its_count lib/async.cyr _async_relay_write_all "if (off > 0) { return off; }" => "" -> crossos/async_relay_once_writes_every_byte.tcyr "R1 the first count is the file's position"
+a_child_nobody_saw lib/async.cyr _async_wait_code "if (w != pid) { return 0 - 1; }" => "" -> crossos/async_process_unobserved.tcyr "a child the kernel reaped is -1 (not observed), never the 0 left on the stack"
+# lib/thread_chan.cyr: the channel, of Linux, agnos, cx and macOS (Windows has its block and its ring).
+chan_ring_never_wraps lib/thread_chan.cyr _chan_put "(tail + 1) % cap" => "tail + 1" -> crossos/chan_try_send.tcyr "10 send/recv cycles through a cap-2 ring stay correct"
+chan_gives_the_first_twice lib/thread_chan.cyr _chan_take "    store64(ch + 16, (head + 1) % cap);\n" => "" -> crossos/chan_try_send.tcyr "FIFO 2nd"
+chan_reused_block_closed lib/thread_chan.cyr _chan_new_rt "    store64(ch + 48, 0);\n" => "" -> crossos/chan_free.tcyr "C2 it is open"
+chan_size_wraps lib/thread_chan.cyr _chan_new_rt "if (cap < 0 || cap > _CHAN_CAP_MAX) { return 0; }" => "if (cap < 0) { return 0; }" -> crossos/chan_free.tcyr "C3 chan_new(2^61), whose ring is 2^64 bytes, is refused"
+chan_close_wakes_one lib/thread_chan.cyr _chan_close_rt "_chan_wake(wb, 2147483647)" => "_chan_wake(wb, 1)" -> crossos/chan_blocking_threads.tcyr "row B: chan_close did not wake every blocked receiver"
+chan_close_wakes_no_sender lib/thread_chan.cyr _chan_close_rt "if (ws == 1) { _chan_wake(wb + 8, 2147483647); }" => "" -> crossos/chan_blocking_threads.tcyr "row C2: chan_close did not wake the waiting sender"
+chan_send_wakes_nobody lib/thread_chan.cyr _chan_send_rt "if (w == 1) { _chan_wake(wb, 1); }" => "" -> crossos/chan_blocking_threads.tcyr "row A: the consumer never finished (a lost wake-up?)"
+chan_recv_wakes_nobody lib/thread_chan.cyr _chan_recv_rt "if (w == 1) { _chan_wake(wb + 8, 1); }" => "" -> crossos/chan_blocking_threads.tcyr "row A: the consumer never finished (a lost wake-up?)"
+chan_send_into_a_closed_one lib/thread_chan.cyr _chan_send_rt "        if (load64(ch + 48) != 0) { mutex_unlock(mtx); return 0 - 1; }\n" => "" -> crossos/chan_blocking_threads.tcyr "chan_send on the closed channel answers -1"
+chan_full_said_closed lib/thread_chan.cyr _chan_try_send_rt "return 0 - 2;" => "return 0 - 1;" -> crossos/chan_try_send.tcyr "second try_send returns -2 (FULL), does not block"
+chan_try_recv_of_nothing lib/thread_chan.cyr _chan_try_recv_rt "    if (load64(ch + 32) == 0) { mutex_unlock(mtx); return 0; }\n" => "" -> crossos/chan_try_send.tcyr "channel is now empty (try_recv returns 0)"
+# lib/sync.cyr: mutex_new, of all five backends.
+mutex_from_no_memory lib/sync.cyr _mutex_new_cell "    if (m == 0) { return 0; }\n" => "" -> tests/gates/memory/stdlib_alloc_refusal_sentinels.sh "probe exited 139"

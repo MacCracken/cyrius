@@ -11,11 +11,11 @@ kill_tree_no_child lib/process.cyr proc_kill_tree "    if (_proc_is_pid(pid) == 
 # ⛔ NOT declared: one list shared by two threads' kills. One thread then parses /proc text the other is
 # overwriting, and a pid pieced together from both can be a stranger's. The T rows were red against
 # 6.8.0's lib (18 of 36 processes left, each module) in a pid namespace of its own, which is where to repeat it.
-kill_list_on_the_heap lib/process.cyr _proc_map "return mmap_anon(n);" => "return alloc(n);" -> crossos/process_tree_survives_alloc_reset.tcyr "H proc_kill_tree took 0 heap bytes"
+kill_list_on_the_heap lib/process.cyr _proc_tree_new "_mmap_anon_upto(_PROC_TREE_SIZE, ALLOC_MAX)" => "alloc(_PROC_TREE_SIZE)" -> crossos/process_tree_survives_alloc_reset.tcyr "H proc_kill_tree took 0 heap bytes"
 kill_list_kept_mapped lib/process.cyr _proc_tree_free "cyr_munmap(tb, _PROC_TREE_SIZE);" => "" -> crossos/process_tree_survives_alloc_reset.tcyr "U the list is no longer mapped (a write from it is EFAULT)"
 kill_pid_past_32_bits lib/process.cyr _proc_is_pid "return p > 1 && p <= 0x7FFFFFFF;" => "return p > 1;" -> crossos/process_tree_survives_alloc_reset.tcyr "B and nobody is killed for it"
-window_list_on_the_heap lib/process.cyr _proc_subreap_begin "_proc_sr_pre = _proc_map(_PROC_TREE_CAP * 8);" => "_proc_sr_pre = alloc(_PROC_TREE_CAP * 8);" -> crossos/process_tree_survives_alloc_reset.tcyr "W a reset inside the window: only the orphan it adopted is ended"
-regression_list_on_the_heap lib/regression.cyr _regression_map "return mmap_anon(n);" => "return alloc(n);" -> crossos/process_tree_survives_alloc_reset.tcyr "R3 no word of the program's megabyte changed"
+window_list_on_the_heap lib/process.cyr _proc_subreap_begin "_proc_sr_pre = _mmap_anon_upto(_PROC_TREE_CAP * 8, ALLOC_MAX);" => "_proc_sr_pre = alloc(_PROC_TREE_CAP * 8);" -> crossos/process_tree_survives_alloc_reset.tcyr "W a reset inside the window: only the orphan it adopted is ended"
+regression_list_on_the_heap lib/regression.cyr _regression_tree_take "_mmap_anon_upto(_REGRESSION_TREE_SIZE, ALLOC_MAX)" => "alloc(_REGRESSION_TREE_SIZE)" -> crossos/process_tree_survives_alloc_reset.tcyr "R3 no word of the program's megabyte changed"
 regression_pid_past_32_bits lib/regression.cyr _regression_is_pid "    if (p > 0x7FFFFFFF) { return 0; }\n" => "" -> crossos/process_tree_survives_alloc_reset.tcyr "B lib/regression.cyr: and nobody is killed for it"
 
 # 6.8.1: what a command starts after its TERM is ended with it, and an entry that ended is off the list

@@ -1032,7 +1032,7 @@ fn _lsp_reap(pid, what, out): i64 {
 # ⛔ 6.7.16 — the children ran `sys_dup2(fd, N); sys_close(fd)`. In a server started with a std fd
 # closed, the child's next open lands AT that fd: dup2(N, N) is a no-op and the close then closed the
 # redirect just made, so the `cyrius check` / cycc child ran with that fd closed (its stdout, with
-# the server's fd 1 closed). lib/process.cyr's `_proc_redirect` since 6.7.15, here.
+# the server's fd 1 closed). lib/io.cyr's `_io_redirect` since 6.7.15, here.
 # issues/archived/2026-10-18-cbt-and-programs-child-redirects-close-their-own-std-fd.md, CHANGELOG [6.7.16]
 fn _lsp_redirect(fd, target): i64 {
     sys_dup2(fd, target);

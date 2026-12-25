@@ -1,0 +1,114 @@
+# shared_module_helpers.tcyr — 6.8.4: small private helpers that several modules of the standard library had a copy of
+# each, and have once now: what each answers at the ends of its range, where the modules' own tests do not go.
+#   H  how a child ended (lib/io.cyr's _io_store_status: lib/process.cyr, lib/regression.cyr)
+#   D  a number in decimal (lib/io.cyr's _io_put_dec: both of them, and the temp name of file_write_atomic)
+#   M  a block outside the heap, under the heap's bound (lib/mmap.cyr's _mmap_anon_upto: the argument blob, a kill's
+#      list, a thread's slots, a library's handle, the environment, a group list)
+#   S  the length of a C string for a module without lib/string.cyr (lib/syscalls.cyr's _sys_cstr_len: lib/args.cyr,
+#      lib/sys.cyr)
+# The mutants are in tests/data/mutants/module_bodies.txt. CHANGELOG [6.8.4]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/assert.cyr"
+
+# A wait status as this target's kernel gives it: exit code `c`, and death by signal `s`.
+fn _st_exit(c): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return c;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return c;
+    #endif
+    return c << 8;
+}
+fn _st_signal(s): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return 0x100 | s;
+    #endif
+    return s;
+}
+
+var _slots: i64[2];
+fn _ended(reaped, st, code, sig, name): i64 {
+    store64(&_slots, 77);
+    store64(&_slots + 8, 77);
+    _io_store_status(&_slots, reaped, st);
+    assert_eq(load64(&_slots), code, name);
+    return assert_eq(load64(&_slots + 8), sig, name);
+}
+
+fn _h_rows(): i64 {
+    test_group("H: how a child ended");
+    _ended(1, _st_exit(0), 0, 0, "H exit 0");
+    _ended(1, _st_exit(137), 137, 0, "H exit 137 is no signal");
+    #ifndef CYRIUS_TARGET_WIN
+    _ended(1, _st_signal(9), 137, 1, "H signal 9 is 137, and a signal");
+    #endif
+    _ended(0, _st_exit(3), 0 - 2, 0, "H the deadline is -2, whatever the status word holds");
+    _ended(0 - 1, _st_exit(3), 0 - 1, 0, "H a child nobody reaped is -1, and its word is not read");
+    _ended(0 - 10, _st_exit(3), 0 - 1, 0, "H ...for each negative answer of the wait");
+    return 0;
+}
+
+# `v` in decimal is `want`, with the byte after it untouched and its address the answer.
+fn _dec(v, want, name): i64 {
+    var b[32];
+    memset(&b, 90, 32);
+    var n = strlen(want);
+    var e = _io_put_dec(&b, v);
+    assert_eq(e - &b, n, name);
+    assert_eq(memeq(&b, want, n), 1, name);
+    return assert_eq(load8(&b + n), 90, name);
+}
+
+fn _d_rows(): i64 {
+    test_group("D: a number in decimal");
+    _dec(0, "0", "D 0 is one digit");
+    _dec(7, "7", "D 7");
+    _dec(4294967296, "4294967296", "D 2^32");
+    _dec(9223372036854775807, "9223372036854775807", "D the largest i64");
+    _dec(0 - 5, "", "D a negative number is no digit");
+    return 0;
+}
+
+fn _m_rows(): i64 {
+    test_group("M: a block outside the heap, under its bound");
+    assert_eq(_mmap_anon_upto(4097, 4096), 0, "M one byte over the bound is refused");
+    assert_eq(_mmap_anon_upto(0 - 1, 4096), 0, "M a negative length too");
+    var p = _mmap_anon_upto(4096, 4096);
+    #ifdef CYRIUS_TARGET_CX
+    return assert_eq(p, 0, "M cx maps nothing");
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return assert_eq(p, 0, "M agnos maps nothing");
+    #endif
+    assert_eq(p != 0, 1, "M a length at the bound is mapped");
+    if (p == 0) { return 0; }
+    assert_eq(load64(p) | load64(p + 4088), 0, "M ...zeroed");
+    store64(p, 7);
+    alloc_reset();
+    assert_eq(load64(p), 7, "M ...and alloc_reset() leaves it alone");
+    return cyr_munmap(p, 4096);
+}
+
+fn _s_rows(): i64 {
+    test_group("S: the length of a C string");
+    var b[16];
+    memset(&b, 90, 16);
+    store8(&b, 0);
+    assert_eq(_sys_cstr_len(&b), 0, "S the empty string is 0");
+    memcpy(&b, "vm.page", 8);
+    assert_eq(_sys_cstr_len(&b), 7, "S its bytes up to the NUL");
+    return assert_eq(_sys_cstr_len(&b + 3), 4, "S ...from any byte of it");
+}
+
+alloc_init();
+_h_rows();
+_d_rows();
+_m_rows();
+_s_rows();
+var r = assert_summary();
+sys_exit(r);

@@ -22,7 +22,7 @@
 #            is RED when the same fn later decodes that buffer (`load32(&BUF)`). A discarded wait
 #            that never decodes (a reap for cleanup only) is allowed.
 #   unused   `var R = _regression_wait_deadline(...)` where R is never tested afterwards in the
-#            fn (an `if` / `while` condition, a `return`, or `_regression_store_status(..., R, ...)`)
+#            fn (an `if` / `while` condition, a `return`, or `_io_store_status(..., R, ...)`)
 #            is RED — assigning the result only to drop it is the same defect.
 #   self     a clean fixture passes and one mutant per rule fails BEFORE the tree is scanned, so a
 #            scanner that went blind cannot read GREEN.
@@ -72,7 +72,7 @@ scan() {
         # a tested result
         for (k = 1; k <= nr; k++) {
             if (!RTEST[k] && hasword(line, RNAME[k]) && line !~ /=[ \t]*_regression_wait_deadline\(/) {
-                if (line ~ /(^|[^A-Za-z0-9_])(if|while)[ \t]*\(/ || line ~ /return[ \t]/ || line ~ /_regression_store_status\(/) RTEST[k] = 1
+                if (line ~ /(^|[^A-Za-z0-9_])(if|while)[ \t]*\(/ || line ~ /return[ \t]/ || line ~ /_io_store_status\(/) RTEST[k] = 1
             }
         }
         if (match(line, /_regression_wait_deadline\(/)) {
@@ -109,7 +109,7 @@ fn a(pid): i64 {
 fn b(pid, out): i64 {
     var st[4];
     var r = _regression_wait_deadline(pid, &st, 100);
-    _regression_store_status(out, r, load32(&st));
+    _io_store_status(out, r, load32(&st));
     return 0;
 }
 fn c(pid): i64 {

@@ -2,13 +2,15 @@
 #
 # v6.0.69 §3: args_win.cyr splits the command line with the real shell32!
 # CommandLineToArgvW (Windows-only) and converts each returned wide arg to
-# UTF-8 via the shared, target-agnostic _args_w2u8 (lib/args.cyr). The
+# UTF-8 via the shared, target-agnostic _args_w2u8 (lib/args.cyr; its loop is
+# lib/utf16.cyr's since 6.8.4, for lib/fs_win.cyr's names too). The
 # conversion is pure (no syscall), so we exercise it here on Linux with
 # hand-built UTF-16 — including the non-ASCII / surrogate paths the old
 # ASCII-only tokenizer corrupted. Run-verified before it reaches cass.
 # See CHANGELOG [6.0.69].
 
 include "lib/alloc.cyr"
+include "lib/string.cyr"
 include "lib/args.cyr"
 include "lib/assert.cyr"
 
@@ -111,5 +113,26 @@ ret = _args_w2u8(wbuf, out, 4096);
 test_group("empty");
 assert_eq(ret, 1, "len = 1 (just NUL)");
 assert_eq(load8(out + 0), 0, "b0 = NUL");
+
+# Case 7: a high surrogate with no low one after it: its 3-byte form, and the unit after it is whole.
+o = 0;
+o = _wput(wbuf, o, 0xD83D);
+o = _wput(wbuf, o, 0x0061);
+store8(wbuf + o, 0); store8(wbuf + o + 1, 0);
+ret = _args_w2u8(wbuf, out, 4096);
+test_group("lone surrogate");
+assert_eq(ret, 5, "a lone surrogate: len = 5 (3 bytes, a, NUL)");
+assert_eq(load8(out + 0) << 16 | load8(out + 1) << 8 | load8(out + 2), 0xEDA0BD, "a lone surrogate: ED A0 BD");
+assert_eq(load8(out + 3), 0x61, "the unit after a lone surrogate");
+
+# Case 8: the bound: a code point is written only while 6 bytes are left, and the byte past the NUL is untouched.
+_mk_wide(wbuf, "abcdefgh");
+memset(out, 90, 16);
+ret = _args_w2u8(wbuf, out, 8);
+test_group("bound");
+assert_eq(ret, 4, "8 bytes hold three letters and the NUL");
+assert(_streq_at(out, "abc") == 1, "the letters that fit are the first");
+assert_eq(load8(out + 4), 90, "the byte past the NUL is untouched");
+assert_eq(_utf16_to_utf8(wbuf, out, 4096), 8, "_utf16_to_utf8 does not count the NUL");
 
 var r = assert_summary();

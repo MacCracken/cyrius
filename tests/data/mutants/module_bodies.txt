@@ -1,0 +1,23 @@
+# module_bodies.txt — 6.8.4: private helpers that several modules of the standard library share, each once: a defect in
+# one is a defect in every module that calls it. (Those the platform files of one module share are in peer_bodies.txt, and
+# those of the readers of /etc/passwd, group and shadow in identity.txt.) Format and runner: lib_sample.txt,
+# programs/dev/mutate.cyr.
+# lib/io.cyr: what lib/process.cyr and lib/regression.cyr do alike for a child they start.
+unreaped_status_decoded lib/io.cyr _io_store_status "if (reaped == 1) {" => "if (reaped != 0) {" -> crossos/shared_module_helpers.tcyr "H a child nobody reaped is -1, and its word is not read"
+deadline_not_told lib/io.cyr _io_store_status "if (reaped == 0) { code = 0 - 2; }" => "" -> crossos/exec_capture_status.tcyr "a capturing child ended at the deadline reports -2"
+signal_not_told lib/io.cyr _io_store_status "sig = 1; }" => "}" -> crossos/exec_capture_status.tcyr "…flagged as a signal death"
+redirect_closes_its_target lib/io.cyr _io_redirect "if (fd != target) { sys_close(fd); }" => "sys_close(fd);" -> crossos/process_capture_closed_std_fds.tcyr "run_capture echo, fds 0 + 1 closed: 3 bytes (0 before 6.7.15)"
+decimal_zero_is_nothing lib/io.cyr _io_put_dec "if (v == 0) { store8(&t, 48); n = 1; }" => "" -> crossos/shared_module_helpers.tcyr "D 0 is one digit"
+decimal_first_digit_last lib/io.cyr _io_put_dec "load8(&t + n - 1 - i)" => "load8(&t + i)" -> crossos/shared_module_helpers.tcyr "D 2^32"
+# lib/mmap.cyr: the block a module keeps past alloc_reset() (each caller's own mutant is in its module's list).
+bound_not_looked_at lib/mmap.cyr _mmap_anon_upto "if (length > max) { return 0; }" => "" -> crossos/shared_module_helpers.tcyr "M one byte over the bound is refused"
+argument_blob_on_the_heap lib/args.cyr _args_from_stack "_mmap_anon_upto(total, ALLOC_MAX)" => "alloc(total)" -> crossos/args_survive_alloc_reset.tcyr "A1 argc() is unchanged"
+thread_slots_on_the_heap lib/thread_local.cyr thread_local_init "_mmap_anon_upto(TLOCAL_BLOCK_SIZE, ALLOC_MAX)" => "alloc(TLOCAL_BLOCK_SIZE)" -> crossos/thread_local_survives_alloc_reset.tcyr "R2 the slot still reads 1234"
+# lib/syscalls.cyr: the length of a C string, for lib/args.cyr and lib/sys.cyr.
+length_counts_the_nul lib/syscalls.cyr _sys_cstr_len "return n;" => "return n + 1;" -> crossos/shared_module_helpers.tcyr "S the empty string is 0"
+length_stops_early lib/syscalls.cyr _sys_cstr_len "load8(s + n)" => "load8(s + n + 1)" -> crossos/shared_module_helpers.tcyr "S its bytes up to the NUL"
+# lib/utf16.cyr: a Windows string as UTF-8, for lib/args.cyr and lib/fs_win.cyr.
+pair_is_two_characters lib/utf16.cyr _utf16_to_utf8 "if (cu2 <= 0xDFFF) {" => "if (cu2 < 0) {" -> platform/args_win_utf8.tcyr "len = 5 (4 bytes + NUL)"
+any_unit_ends_a_pair lib/utf16.cyr _utf16_to_utf8 "if (cu2 >= 0xDC00) {" => "if (cu2 >= 0) {" -> platform/args_win_utf8.tcyr "a lone surrogate: ED A0 BD"
+narrowed_past_the_bound lib/utf16.cyr _utf16_to_utf8 "if (o + 5 < cap) {" => "if (o + 5 < cap + 1) {" -> platform/args_win_utf8.tcyr "8 bytes hold three letters and the NUL"
+argument_without_its_nul lib/args.cyr _args_w2u8 "return _utf16_to_utf8(w, dst, cap) + 1;" => "return _utf16_to_utf8(w, dst, cap);" -> platform/args_win_utf8.tcyr "len = 5 (prog + NUL)"

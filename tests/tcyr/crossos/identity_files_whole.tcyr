@@ -234,6 +234,9 @@ fn _iw_record_rows(): i64 {
     assert_eq(found, 1, "R a longer record before the one asked for is no -2");
     if (found == 1) { assert_streq(shadow_hash(&_iw_rec), "$6$k", "R ...the hash is the user's own"); }
     assert_eq(_iw_sp("a-user-with-a-long-name", 16), 0 - 2, "R ...and that record itself is -2 in 16 bytes");
+    assert_eq(_iw_sp("kim", 9), 1, "R a record of 9 bytes with its NULs fits in 9");
+    assert_streq(shadow_name(&_iw_rec), "kim", "R ...its name is whole beside the hash");
+    assert_eq(_iw_sp("kim", 8), 0 - 2, "R ...and is -2 in 8");
     assert_eq(_iw_sp("ki", 256), 0, "R the first letters of a name are no user");
     assert_eq(_iw_sp("kimm", 256), 0, "R nor is a name and a letter");
 
@@ -265,14 +268,10 @@ fn _iw_record_rows(): i64 {
     return 0;
 }
 
-# The one field `s` through lib/pwd.cyr's reader and through lib/grp.cyr's: the id, 77 when both refuse it, 78 when
-# they do not agree.
+# The one field `s` through the reader lib/pwd.cyr and lib/grp.cyr share: the id, or 77 when it is refused.
 fn _iw_id(s): i64 {
     var a = 77;
-    var b = 77;
-    var ra = _pwd_id_field(s, s + strlen(s), &a);
-    var rb = _grp_id_field(s, s + strlen(s), &b);
-    if (ra != rb || a != b) { return 78; }
+    if (_io_id_field(s, s + strlen(s), &a) == 0 && a != 77) { return 78; }    # a refused field writes nothing
     return a;
 }
 

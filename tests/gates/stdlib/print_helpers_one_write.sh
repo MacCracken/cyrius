@@ -9,7 +9,7 @@
 # AXES
 #   A  static, over lib/: the writes in each helper's body, a raw `syscall(_OUT_WRITE, ` or an `_out_all(`, which is one
 #      write as long as nothing cuts it short (6.8.3; through 6.8.2 each was a `syscall(1, `, its answer dropped) — the
-#      wrappers (println, println_int, print_num, println_str, str_println) have none of their own, _print_dec,
+#      wrappers (println, println_int, print_num, println_str, str_println, fmt_int) have none of their own, _print_dec,
 #      _print_line, fmt_hex0x and fmt_pad have one, _print_long_line three (the text and the newline of a line over 255
 #      bytes, and the newline alone of a negative length), fmt_float five (a field with no padding past 18 decimals, a
 #      padded one folded into the buffer, and the head, zeros and exponent of a field over 256 bytes). It is the axis
@@ -46,7 +46,7 @@ nwr() {
     awk -v f="$2" '
         $0 ~ "^fn " f "\\(" { on = 1; seen = 1 }
         on { l = $0; sub(/#.*$/, "", l); n += gsub(/syscall\((_OUT_WRITE|1), |_out_all\(/, "", l) }
-        on && /^}/ { on = 0 }
+        on && (/^}/ || /^fn .*}$/) { on = 0 }       # its last line, or a fn of one line
         END { if (seen) print n + 0; else print "absent" }' "$1"
 }
 row() {  # $1 file, $2 fn, $3 expected
@@ -61,6 +61,8 @@ row lib/string.cyr _print_line 1
 row lib/string.cyr _print_long_line 3
 row lib/str.cyr str_println 0
 row lib/str.cyr println_str 0
+row lib/fmt.cyr fmt_int 0
+row lib/fmt.cyr fmt_int_fd 1
 row lib/fmt.cyr fmt_hex0x 1
 row lib/fmt.cyr fmt_pad 1
 row lib/fmt.cyr fmt_float 5

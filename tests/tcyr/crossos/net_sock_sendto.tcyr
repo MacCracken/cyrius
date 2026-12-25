@@ -97,7 +97,7 @@ fn _ss_sock6(): i64 {
     var up = _net_wsa_init();
     if (up < 0) { return up; }
     var s = syscall(0xF022, AF_INET6, SOCK_DGRAM, 0, 0, 0, 0x81);    # WSASocketW
-    if (s == 0 - 1) { return _net_wsa_err(); }                       # INVALID_SOCKET
+    if (s == 0 - 1) { return _sw_wsa_err(); }                        # INVALID_SOCKET
     return s;
     #endif
     #ifndef CYRIUS_TARGET_WIN

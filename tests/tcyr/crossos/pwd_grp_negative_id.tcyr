@@ -9,7 +9,7 @@
 # and were never checked against the field, so `-2` was uid / gid 0 and nobody — ahead of root in
 # Darwin's file — answered uid 0 and gid 0: measured on ecb and ach, `nobody` / `nobody` where Linux
 # prints `root` / `root`. The parsers now take one optional '-' and require the digits to reach the
-# field's end (`_pwd_id_field` / `_grp_id_field`).
+# field's end (`_io_id_field`, lib/io.cyr).
 #
 # Every target runs the parser rows and the whole-file rows on a SYNTHETIC Darwin-shaped file put in
 # the reader's cache; the host rows (the filed repro) read the real files — Linux and macOS. Windows

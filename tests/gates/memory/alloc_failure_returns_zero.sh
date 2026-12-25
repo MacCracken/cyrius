@@ -28,7 +28,7 @@
 #      mapping (`<= 0`) before adopting it.
 #   4. `fhm_new` (lib/hashmap_fast.cyr) and `flags_new` (lib/flags.cyr) return 0 over an
 #      exhausted heap (Linux, `ulimit -v`; anti-vacuous: the probe proves alloc is refusing).
-#   5. EVERY allocation check in fhm_new (4), flags_new (3), _fhm_grow (3) and the FLAG_LIST
+#   5. EVERY allocation check in fhm_new (4), flags_new (3), _fhm_rehash (3) and the FLAG_LIST
 #      first push (2), ONE AT A TIME: per-call fault injection refuses only the k-th alloc, for
 #      each k over the site's whole count. Axes 2/4 refuse by size, which is monotonic, so the
 #      first check to fire masks the rest — with fhm_new's keys OR vals check removed they still
@@ -45,7 +45,7 @@
 #   * flags_new's three checks removed                    -> axis 4 FAIL (rc 139)
 #   * ANY ONE of the 12 checks below removed ALONE         -> axis 5 FAIL (axis 4 and the tcyrs
 #     stay green for most of them — that masking is why axis 5 exists):
-#       fhm_new m / meta, _fhm_grow new_meta / new_keys / new_vals,
+#       fhm_new m / meta, _fhm_rehash new_meta / new_keys / new_vals,
 #       flags_new h / entries, _flags_list_push nblk / arr  -> rc 139
 #       fhm_new keys / vals, flags_new positional           -> rc 1 (returned an object)
 set -u
@@ -294,7 +294,7 @@ fn main(): i64 {
         } else { if (h == 0) { return _bad("flags_new", k, "failed with every allocation served (count is no longer 3)"); } }
         k = k + 1;
     }
-    # _fhm_grow (behind fhm_set): new_meta, new_keys, new_vals. 14 keys fill a 16-slot table to
+    # _fhm_rehash (behind fhm_set): new_meta, new_keys, new_vals. 14 keys fill a 16-slot table to
     # the 87.5% trigger, so the 15th set grows.
     _fi_at = 0;
     var keys = alloc(15 * 8);
@@ -304,28 +304,28 @@ fn main(): i64 {
     while (k <= 4) {
         _fi_at = 0;
         var gm = fhm_new();
-        if (gm == 0) { return _bad("_fhm_grow", k, "setup: fhm_new failed"); }
+        if (gm == 0) { return _bad("_fhm_rehash", k, "setup: fhm_new failed"); }
         i = 0;
         while (i < 14) { fhm_set(gm, load64(keys + i * 8), i + 100); i = i + 1; }
-        if (fhm_cap(gm) != 16) { return _bad("_fhm_grow", k, "setup: 14 keys did not stay in a 16-slot table"); }
+        if (fhm_cap(gm) != 16) { return _bad("_fhm_rehash", k, "setup: 14 keys did not stay in a 16-slot table"); }
         var meta0 = load64(gm);
         _fi_arm(k);
         var r = fhm_set(gm, load64(keys + 14 * 8), 114);
         if (k <= 3) {
-            if (r != 0 - 1) { return _bad("_fhm_grow", k, "fhm_set did not return -1 for a refused grow"); }
-            if (_fi_at != 0) { return _bad("_fhm_grow", k, "never reached the k-th allocation"); }
-            if (load64(gm) != meta0) { return _bad("_fhm_grow", k, "the live table was replaced"); }
-            if (fhm_cap(gm) != 16) { return _bad("_fhm_grow", k, "the capacity changed"); }
-            if (fhm_count(gm) != 14) { return _bad("_fhm_grow", k, "the count changed"); }
+            if (r != 0 - 1) { return _bad("_fhm_rehash", k, "fhm_set did not return -1 for a refused grow"); }
+            if (_fi_at != 0) { return _bad("_fhm_rehash", k, "never reached the k-th allocation"); }
+            if (load64(gm) != meta0) { return _bad("_fhm_rehash", k, "the live table was replaced"); }
+            if (fhm_cap(gm) != 16) { return _bad("_fhm_rehash", k, "the capacity changed"); }
+            if (fhm_count(gm) != 14) { return _bad("_fhm_rehash", k, "the count changed"); }
             i = 0;
             while (i < 14) {
-                if (fhm_get(gm, load64(keys + i * 8)) != i + 100) { return _bad("_fhm_grow", k, "a held key no longer maps to its value"); }
+                if (fhm_get(gm, load64(keys + i * 8)) != i + 100) { return _bad("_fhm_rehash", k, "a held key no longer maps to its value"); }
                 i = i + 1;
             }
         } else {
             _fi_at = 0;
-            if (r != 0) { return _bad("_fhm_grow", k, "the grow failed with every allocation served (count is no longer 3)"); }
-            if (fhm_cap(gm) != 32) { return _bad("_fhm_grow", k, "the table did not grow to 32"); }
+            if (r != 0) { return _bad("_fhm_rehash", k, "the grow failed with every allocation served (count is no longer 3)"); }
+            if (fhm_cap(gm) != 32) { return _bad("_fhm_rehash", k, "the table did not grow to 32"); }
         }
         k = k + 1;
     }
@@ -371,4 +371,4 @@ fi
 [ "$FAIL" = 0 ] || exit 1
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: alloc_failure_returns_zero — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: alloc_failure_returns_zero (freelist.cyr includes alone on 5 targets; refused arena refills return 0 and the allocator recovers; PE alloc_init aborts loudly; fhm_new/flags_new return 0 over an exhausted heap; every allocation check in fhm_new / flags_new / _fhm_grow / _flags_list_push holds when ITS call alone is refused)"
+echo "PASS: alloc_failure_returns_zero (freelist.cyr includes alone on 5 targets; refused arena refills return 0 and the allocator recovers; PE alloc_init aborts loudly; fhm_new/flags_new return 0 over an exhausted heap; every allocation check in fhm_new / flags_new / _fhm_rehash / _flags_list_push holds when ITS call alone is refused)"

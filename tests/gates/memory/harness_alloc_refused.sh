@@ -50,7 +50,7 @@
 #                                           0 anyway (the cxvm no-bounds-check backlog item)
 #   * `_regression_fork`'s `tb == 0` (6.8.1) -> row 3: "a child ran although the walk buffers were
 #                                           refused", row 3b size and held: got 0 + a child ran
-#   * `_regression_map`'s ALLOC_MAX check (6.8.1) -> the same three
+#   * `_regression_tree_take`'s ALLOC_MAX bound (6.8.1; `_mmap_anon_upto`'s since 6.8.4) -> the same three
 #   * the envp merge's `merged == 0`    -> row 3: rc 139
 #   * `_regression_termed == 0` return  -> row 3: rc 139
 #   * the src_buf check                 -> row 3: "pipe_to_bin_capture ... returns -1 (got 0)"
@@ -227,7 +227,7 @@ CYR
 
     # row 3b — the walk block's refusals, each in a fresh process (the spare persists once served, so
     # every case is its own program). ALLOC_MAX is a per-call SIZE cap (lib/alloc.cyr), which
-    # `_regression_map` applies to its mapping. Each case: the verb returns -1, no child ran, then
+    # `_regression_tree_take` applies to its mapping. Each case: the verb returns -1, no child ran, then
     # with the cap restored the same process maps the block and the verb runs.
     tree_case() {  # $1 label, $2 seed statements, $3 ALLOC_MAX while refused
         c="$W/t_$1"; mkdir -p "$c.d"

@@ -111,7 +111,7 @@ fn _sl_abs(rel): i64 {
         var wn = syscall(0xF04E, h, w, 32768, 0);    # FILE_NAME_NORMALIZED | VOLUME_NAME_DOS
         file_close(h);
         if (wn > 0) {
-            if (wn < 32768) { n = _fs_narrow(w, cwd, 98304); }
+            if (wn < 32768) { n = _utf16_to_utf8(w, cwd, 98304); }
         }
     }
     if (n > 4) {

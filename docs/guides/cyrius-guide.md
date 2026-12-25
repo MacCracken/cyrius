@@ -1368,9 +1368,10 @@ expected — bytes are identical to the bare operator. On a struct, `+% -% *%` c
 `+ - *` do (`var r: H = h +% h;` is `H_add`; 6.8.0, a17 — through 6.7.24 a struct over 8 bytes was
 refused there as an integer). Saturating and
 checked variants compile to calls into `lib/overflow.cyr` helpers
-(`_sat_add_i64`, `_chk_add_i64`, etc.). Checked-panic uses `syscall(60, 57)`;
-exit code 57 is reserved to distinguish overflow panics from POSIX signal
-exits and assert-summary returns.
+(`_sat_add_i64`, `_chk_add_i64`, etc.). A checked overflow ends the process
+with exit code 57 (`_fatal_exit`, lib/fatal.cyr: the right exit call on every
+target, agnos included); 57 is reserved to distinguish overflow panics from
+POSIX signal exits and assert-summary returns.
 
 ### Compound assignment: every lvalue (6.7.5)
 
@@ -9731,9 +9732,10 @@ method and a closure, for `(g(x))?` and `callptr(&g, x)?` alike).
 Cyrius **does not and will not** have unwinding exceptions. There
 is no `try` / `catch` / `throw` / `finally`, and none is planned.
 `Result<T, E>` + postfix `?` is the only sanctioned propagate-or-
-handle mechanism; checked-arithmetic overflow (`+?` / `-?` / `*?`)
-is the only "panic"-shaped path and it `syscall(60, 57)`s out
-unconditionally — no unwinder, no handlers, no stack walk.
+handle mechanism. A "panic"-shaped path — a checked-arithmetic overflow
+(`+?` / `-?` / `*?`, exit code 57), `result_unwrap` of an `Err` (exit
+code 1) — ends the process unconditionally: no unwinder, no handlers,
+no stack walk.
 
 The reasoning, so this question doesn't recur:
 
