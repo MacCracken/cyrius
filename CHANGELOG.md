@@ -4,6 +4,236 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [6.8.3] — 2026-12-24
+
+**The standard library says when something failed** (the user, 2026-12-23: "yeah I am fine with splitting out stdlib hardening into its own release").
+This is S1, the first repair round of the stdlib review: 13 units, and one more that they led to, over the network, the threads, the system files, the
+memory helpers, the text functions and the clock. Until now many of these calls answered as if all had gone well: half of an HTTP response came with
+status 200, a thread ran without its guard page, a user in a long group file was not in the group, and `print` answered 0 with its text lost. Each now
+gives the whole answer or a failure a program can test. Parsers of outside text have fuzz harnesses. Nothing in the language or the compiler's source
+changes.
+
+Decisions, the user's of 2026-12-24 (one round, at the open):
+- **D1** `ws_recv` and `ws_server_recv` return whole messages. A message sent in parts arrives once.
+- **D2** `http_get` with a response over its 64 KiB buffer is a failure, never the first 64 KiB with status 200.
+- **D3** time arithmetic that does not fit saturates, as `+|` and `*|` do. What was right stays bit for bit.
+- **D4** `str_to_int` and `str_to_hex` keep every answer they give today; `str_to_int_ok` and `str_to_hex_ok` beside them are the checked forms.
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- **Network:** `ws_frame_fin` and `ws_server_frame_fin` are new (a1) · a frame with a reserved bit, a reserved opcode or the wrong masking, a control
+  frame that is cut or over 125 bytes, and a part out of its place end the connection's read (TEXT that is not UTF-8, and a length written longer than
+  it needs, are still taken), and a server that does not prove the handshake leaves the client CLOSED (a2) · a control byte or a blank in a path or
+  host is refused before anything is sent (a3) · a response cut short and a `Content-Length` that is no number are `HttpNetErr`, one too large is
+  `HttpOther` · a TLS transcript on another hash than the key schedule's is refused · libssl without `SSL_CTX_set_verify` or `SSL_CTX_free` is not
+  available.
+- **TLS:** a hello split over records may be as long as the longest one that adds up (131,396 bytes for a ClientHello) · an alert between its parts is
+  `TLS_ERR_PROTOCOL`, a close_notify `TLS_ERR_ALERT`, with no alert sent back (the TLS 1.2 client answers `TLS_ERR_ALERT` to any, as before) · a
+  ClientHello whose ALPN list does not add up is refused by a server with no list too.
+- **Threads:** a thread-local slot outside 0 to 127 ends the program by name with exit 70, on every target (a4) · Windows' `thread_join` leaves a
+  handle it could not wait on open. An async runtime that cannot be made is 0; on cx one without a reactor still runs tasks that do not wait.
+- **System:** a library with an import nobody defines still opens, and `dynlib_unresolved` and `dynlib_unresolved_name` say so (a5) · `landlock_abi`
+  and `landlock_fs_rights` are new (a6) · 0 from a clock read means that this host's clock cannot be read, and a bounded wait of `lib/`'s own modules,
+  not of three folds, ends all the same (a7) · a file of accounts over 16 MiB is not readable, never read in part (a8) · a negative length is -22 from
+  every writer of a whole buffer.
+- **Memory and text:** `map_keys` and `map_values` answer 0 when memory is refused · `sys_read_slice` with a negative length is -22 · Windows'
+  `cyr_mmap` refuses a file with -38, and agnos's `cyr_mprotect` answers -38 · `[\b]` in a pattern is the backspace, as in PCRE2 · a sum of times past
+  the range is the longest `Duration` · a negative length is -22 from `str_print`, and no bytes are no write
+
+**⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.3 says how to migrate each.
+
+*A call answers something else:*
+- `ws_recv`, `ws_server_recv`: one message, once (D1). `http_get`, `http_get_r`, `http_get_a`: a whole response or a failure (D2).
+- `print`, `println` and the other print helpers named under *Fixed: memory, text and time*: 0 or a negative errno. They answered 0 whatever happened,
+  so `return println(..)` now exits non-zero when the output was lost. `fmt_printf` still answers the length, or now the errno. ganita's `mat_print`
+  still answers 0.
+- `cyr_mmap` and `sys_mmap` on Windows without `MAP_ANONYMOUS`, and `cyr_mprotect` on agnos: -38. The first two gave memory of zeros instead of the
+  file; the third answered 0 and protected nothing.
+- `tls_write` with a negative length: `TLS_ERR_INVALID_PARAM`. On the native backend it was the length itself.
+- A TLS server waits for the rest of a ClientHello that says it is longer than its record, where it refused it at once: set a deadline with
+  `tls_set_deadline`, or a silent peer holds the connection.
+- An account lookup that finds nothing leaves your buffers alone. An id outside its range makes its line malformed. `shadow_last_change` is -1 for a
+  field that is no day; "x" and "-1" were day 0, which means "change the password now". -2 is about the record asked for, no longer about a longer one
+  before it. `PWD_BUF_MAX`, `GRP_BUF_MAX` and `SHADOW_BUF_MAX` are 16 MiB.
+- An int flag that does not fit an i64 fails the parse.
+
+*Is refused now:*
+- A thread whose guard page cannot be set, a damaged or foreign ELF library, a WebSocket server that does not prove the handshake, a client that sends
+  unmasked frames.
+- A write into a loaded library's code or read-only data. A cyrius `shared;` object is one segment that asks for all three rights, and keeps them. A
+  thread-local slot outside 0 to 127.
+- By the native TLS stack: a ClientHello whose cipher, ALPN or version list does not add up, bytes behind a TLS 1.3 ServerHello, HelloRetryRequest or
+  Finished in its record, a TLS 1.3 `CertificateRequest` that does not add up, a handshake record with nothing in it.
+
+### Security
+
+- **CYRIUS-2026-0063: a server could make a native TLS client spend seconds of CPU before any certificate was looked at** (`lib/tls_native_hs13.cyr`,
+  6.0.81 to 6.8.2, P3). Attacker: whoever answers the connection, the server or a host on the path. Boundary: the network. 64 KiB of handshake
+  messages with nothing in them, a byte to a record, cost the client 40 G instructions, 3.2 s on a desktop: each record made it look at all of them
+  again. That is 393 KB on the wire to a client pinned to TLS 1.2 (6.0.83 and later) and 1.5 MB to a TLS 1.3 client. The 393 KB cost 8 ms now. A
+  deadline ended such a connection before too.
+
+### Added
+
+- **`dynlib_unresolved(h)` and `dynlib_unresolved_name(h)`**: how many imports of a loaded library nobody defines, and the first one's name. Such a
+  library opened and crashed at the call.
+- **`str_to_int_ok(s, out)` and `str_to_hex_ok(s, out)`** (D4): 1 only when the whole text is a number that fits, else 0 with `out` untouched.
+  `str_to_int` reads "1a2" as 12.
+- **`landlock_abi()` and `landlock_fs_rights(abi)`**: this kernel's Landlock ABI, and every file right a kernel of that ABI knows, to be handled (a6).
+  The port rights (`LANDLOCK_ACCESS_NET_*`, from ABI 4) are not in it: a ruleset that does not handle them leaves the network open.
+- **`ws_frame_fin(ws)` and `ws_server_frame_fin(ws)`**: 1 when the frame just read was its message's last, for a program that reads frames.
+
+### Fixed: the network
+
+- **`http_get` answers a whole response or a failure** (D2). One case cannot be told: a response with no `Content-Length` ends where the server
+  closes, so one that was cut there is still status 200. Before, status 200 came with whatever had arrived: a connection cut in the middle, a body
+  shorter than its `Content-Length`, the first 64 KiB of a larger one. It now reads `Content-Length`, and so returns at the response's end: with a
+  server that keeps the connection open, each call failed after the idle timeout. A signal no longer moves a deadline: under a repeating timer signal
+  a call bounded at 300 ms took 6.3 s. A server that ends its header lines with a bare LF is a failure (it was status 200 with an empty body), and
+  bytes behind `Content-Length` are not in the body.
+- **The WebSocket client opens only when the server proves the handshake.** Any answer with `101` in the right place was enough. It needs the status
+  line, `Upgrade`, `Connection` and the right `Sec-WebSocket-Accept` now. A path or host with a control byte, which could add headers to the request,
+  sends nothing. An answer that names a subprotocol or an extension is refused too, for `ws_connect` asks for none.
+- **Both WebSocket sides return whole messages and keep RFC 6455's frame rules** (D1). "hel" and "lo" came as two messages to a server, and as "hel"
+  and nothing to a client. A reserved bit, a reserved opcode or the wrong masking ends the read; a compressed message came back as its compressed
+  bytes. TEXT is still not checked for UTF-8. `ws_server_handshake` reads the `Connection` header it asked for, and takes `Upgrade` in any case. On cx
+  a message in parts ends the connection: it has no memory to gather them in. One in a single frame arrives as before.
+- **The TLS core answers a refused length or key with an error.** A negative length to the key schedule and a cipher that refused came back as
+  `TLS_OK`. An allocation refused in the middle was `TLS_ERR_OOM`, but the secrets made before it stayed readable; none is now. A transcript on
+  another hash than the schedule's wrote 16 bytes past its block. With libssl a length was cut to 32 bits: a read of 2^32 bytes ended the connection,
+  and an ALPN list of that length was cleared under a success. The bytes on the wire are those of 6.8.2. With libssl a `tls_read` of 0 bytes or less
+  is `TLS_ERR_INVALID_PARAM` and the connection goes on, as on the native backend; it ended the connection. With a libssl that has no
+  `SSL_CTX_set_verify` a connect checked no certificate and answered a connection; `tls_available()` is 0 there now. Every OpenSSL 3 has it.
+- **A TLS hello split over records is read whole**: a ClientHello, a ServerHello or a HelloRetryRequest. `openssl s_client -tls1_3 -max_send_frag
+  512`, whose hello has a post-quantum key share, was refused.
+- **A TLS 1.3 message split over records after the handshake is read as one message.** The first part was dropped and the rest read as if a message
+  began there: a session ticket cut in the wrong place made the client change its keys, and the connection died. A server that asks for a client
+  certificate takes the client's last flight in any records; a client that sent it in one got no answer.
+- **The native TLS parsers refuse messages they took**: a ClientHello with half a cipher suite, or whose ALPN list or `supported_versions` does not
+  add up, bytes behind a TLS 1.3 ServerHello, HelloRetryRequest or Finished in its record, a `CertificateRequest` whose lengths do not add up, and
+  handshake records with nothing in them. No harness found a crash or a read past a message.
+- **A read that fails in the middle of `/etc/hosts` or `/etc/resolv.conf` is not the file's end**: half a line no longer answers.
+- **Protobuf refuses what does not fit**: a varint over 64 bits, a negative length, a negative position. `shake128` and `shake256` refuse a negative
+  length, and with `sha1` leave nothing of the message on the stack.
+
+### Fixed: threads
+
+- **A thread never runs without its guard page**, except on agnos, which has no page protection and so no guard page. Near the kernel's limit of
+  mappings `mprotect` was refused, its answer was dropped, and an overrun wrote into the memory below. `thread_create` answers 0 there, as for any
+  refused thread, and leaves nothing mapped.
+- **`thread_local_get` and `thread_local_set` name a slot that is none.** `thread_local_alloc` answers -1 when all 112 are taken; used unchecked, that
+  read and wrote the word before the thread's block. The program ends with one line and exit 70.
+- **Windows: `thread_join` answers -1 for a handle it could not wait on.** It answered 0 and closed the handle.
+- **The async runtime says what failed** instead of answering 0. `async_new` is 0 when the process has no file descriptor left; it was a runtime that
+  could not wait. On Linux `async_connect` is -1 for an address the kernel refuses at once, where it gave a socket that was not connected;
+  `async_accept` on a closed fd is -1, where it gave 0, which is an fd; `async_recv` and `async_send` read and write a regular file, and answered 0.
+- **Several tasks may wait on one blocking socket** (Linux): the second one held the whole thread. A signal the program catches no longer ends
+  `async_timeout`.
+- **`async_with_timeout` is -1 when its deadline cannot be armed** (Linux, Windows): nothing was run, and the task can be joined or tried again. On
+  Linux that counted as "too late" and the task was ended; on Windows the wait had no limit.
+- **`async_spawn_process` and `async_run_process` give the program's exit code also where Linux has no pidfd for it**, and keep the limit. They
+  answered -1 or 0, after a wait that ran past the limit. On Windows `async_run_process` is -1 when there is no memory for its limit: it was -2, and
+  the program was started later.
+
+### Fixed: the system
+
+- **`/etc/passwd`, `/etc/group` and `/etc/shadow` are read whole.** Only the first 128 KiB was read: an account past it did not exist, a member listed
+  past it was not in the group, and a line cut inside a name put another user in the group. A lookup that finds nothing leaves the buffers alone:
+  `shadow_getspnam` left the last user's hash in them. `shadow_invalidate_cache` clears the hashes; it only dropped their length. An id of 2^64 was
+  uid 0. Threads may make the first lookup at the same time; with four threads 981 of 1,500 programs got a wrong answer.
+- **The two ELF loaders check the file they map.** One damaged field in a library, or a file cut short, ended the program in `dynlib_open` or in the
+  `fdlopen` bridge. `dynlib_open` answers 0 and the bridge a negative code, with nothing left mapped. A refused `mmap` or `mprotect` counts; it gave a
+  handle to a library whose code was a page of zeros. Old and new loader agree on every one of 1,399 libraries of this machine. `dynlib_sym` answers 0
+  for a symbol whose address is not in the library; it gave the address.
+- **A loaded library's code is not writable, unless its file asks for that.** 379 pages of the system's `libc.so.6` were both writable and executable
+  after `dynlib_open`; none is now. A cyrius `shared;` object is one segment that asks to be read, written to and run, and keeps all three. A segment
+  that is not writable and in which `dynlib_init` has yet to store an address stays writable too.
+- **Intel macOS declines ELF libraries**, as every other target without a loader does. `dynlib_open` gave a handle there.
+- **`dynlib_close` gives back a library that uses a thread-local variable of its own.**
+- **An int flag that does not fit an i64 is an error**: `--num=18446744073709551617` was 1.
+- **`lib/security.cyr` has every constant of Landlock** as Linux 7.4 has it. A program that handled every right the module named left truncating
+  files, device ioctls and the network open. `landlock_abi()` says which ABI this kernel has, and `landlock_fs_rights(abi)` which file rights to
+  handle (a6); the port rights are handled apart.
+- **The wrappers that drop privilege, mount and restrict are run for their effect**, in a namespace or a child process: no test file had called eight
+  of them on Linux (`sys_setuid`, `sys_setgid`, `sys_setresuid`, `sys_mount`, `sys_umount2`, the three of Landlock), and nothing was wrong with them.
+  Their comments say now that on Linux `sys_setuid` and its neighbours change the calling thread alone.
+- **A clock that cannot be read is 0** (a7), where a seccomp filter refuses `clock_gettime`. The answer was whatever the stack held. The bounded waits
+  of `lib/`'s own modules end there by the kernel's own timer when nothing comes; those of three folds do not (*Filed*).
+
+### Fixed: memory, text and time
+
+- **`alloc()` refuses a size no memory can hold, however high `ALLOC_MAX` is set.** With `ALLOC_MAX` at `INT64_MAX`, a size near 2^63 wrapped the sum
+  and "fitted": the answer was an address with nothing behind it. The compiler, which holds this allocator, is the same size and as fast.
+- **The print helpers write all of their text and say when they could not**: `print`, `eprint`, `println`, the `fmt_*` and `str_print` family,
+  `map_print`, `option_print`, `result_print`, `display`, `flags_print_help` and `regression_print`. `fmt_printf` prints a text of any length; it cut
+  it at 511 bytes. A signal the program handles no longer cuts a write short, there and in `file_write_all`, `file_write_atomic`,
+  `file_replace_atomic` and `file_append_locked`: of 200,000 bytes into a full pipe 65,536 arrived. `fmt_sprintf` into a buffer of 0 bytes writes
+  nothing; its NUL went one byte past it.
+- **Windows: `mmap_file_ro` and `mmap_file_rw` hold the file**
+  ([issue](docs/development/issues/archived/2026-12-23-mmap-file-answers-zeros-on-windows.md)). They answered a page of zeros. It is a copy, taken at
+  the call.
+- **`int_as_display` and `str_as_display` work after `alloc_reset()`.** The next `display()` jumped into the program's own data.
+- **`map_keys` and `map_values` answer 0 when memory is refused.** They wrote through address 0, or ended the program.
+- **A slice of negative length copies, equals and reads nothing.** On Windows a slice of 4 GiB read as the end of the file, and one of 4 GiB and 4
+  bytes read 4.
+- **Windows: a read or a write of more than 32 bits is not cut to its low ones.** A read of 2^32 bytes answered 0, the end of the file. `sys_mmap`
+  refuses a file, as `cyr_mmap` does. Such a call moves at most 1 GiB now, a short read or write as on any system: go on from what it answers. A
+  negative count is -22.
+- **Time that does not fit stops at the end of its range** (D3), and what fits is exact. `dur_days(200000000000000)` was negative, and 150,000 days
+  and 150,000 more were 86,496. `dt_diff` is exact for any two instants. 100,000 sums in range give the bits they gave.
+- **`clock_epoch_secs`, `clock_epoch_ns` and `dt_now` answer 0 when the clock cannot be read** (a7). They answered whatever the stack held. Test for
+  the 0 before you check a date: `now < not_after` still takes an expired one when `now` is 0.
+- **`lib/regression.cyr` gives a program its whole source, or answers a failure.** An absent source file was an empty stdin, and one over 1 MiB was
+  cut: a source that cannot be opened is -1 now and nothing runs. A program that takes no input for the whole `CYRIUS_CHECK_TIMEOUT` is ended, and the
+  answer is -2. A directory that could not be entered meant that the program ran in the caller's; it is -1.
+- **`lib/regex.cyr` compiles a repeat of nothing** (`(?:)?`, `(?:){2}`), and `[\b]` is the backspace character its own text promised; it was the
+  letter b. A negative length matches nothing.
+
+### Changed
+
+- **What the checks cost, in user instructions a call on x86_64:** `println` of a line up to 255 bytes 5 more, of a longer one 122; `str_print`,
+  `fmt_bool` and `fmt_hex` about 51; `dt_add` 61, now 501, and `dur_to_ns` 44, now 229, for the exact sum; `sha1` 515 and `shake256` 369 for clearing
+  the stack. `print` and `eprint` cost about 90 more; `dur_add` 227, now 438, `dt_diff` 192, now 449, `dur_to_ms` 50, now 235, and
+  `dt_from_epoch_secs` 43, now 100.
+- `lib/chrono.cyr` includes `lib/overflow.cyr`: a project that lists chrono, or a module that includes it (hashmap, net, sync, thread, async and
+  more), vendors one small file more. `lib/security.cyr` includes `lib/syscalls.cyr`, which brings its peers and `lib/alloc.cyr`: 18 files for a
+  project that had none of them, and their names in the program.
+- `dynlib_open` takes 20 to 42 % more instructions, for the test of every symbol, name and relocated word (libcrypto 9.2 M, now 11.4 M).
+- `thread_local_get` and `thread_local_set` take 6 instructions more on x86_64, 10 on aarch64 and 17 on riscv64, for the test of the slot.
+- **patra 1.17.7**, on pin 6.8.2, byte-identical to its tag: `patra_init` is `PATRA_ERR_IO` when the program's other libraries have left it fewer than
+  13 of the 112 thread-local slots, and the thread's own slots stay as they were. It crashed, or kept its state in a word that was not its own.
+- `lib/ws.cyr` includes `lib/sha1.cyr` and `lib/freelist.cyr`, so their names (`sha1`, `fl_*`, `fork_safe`, `FL_ARENA_SIZE`) are in a program that
+  includes it. Such a program is about 30 to 40 KB larger on x86_64, about 4 KB with `CYRIUS_DCE=1`.
+- `sandhi_server_run_async` returns with `SANDHI_SERVER_FAIL_ALLOC` when the process has no file descriptor left at the moment it makes its next
+  runtime. It went on, one connection at a time. Start it again after that answer; the repair in sandhi is placed at 6.8.4.
+
+### Tests and gates
+
+- **Fuzz harnesses for text and bytes from outside:** eleven more: regex, Unicode text, JSON strings, decimal floats, RFC 3339 and `strptime` dates,
+  protobuf, the resolver's files, the account files, ELF libraries, and the TLS 1.2 and 1.3 messages; the ClientHello's is new. Each runs plain and
+  with poisoned memory, and puts its input (of an ELF library the headers) against a page that cannot be read, on Linux and macOS, so one byte too
+  many is a fault.
+- **`heap_kept_in_globals.sh`**: a `lib/` module, but for the folds, that keeps heap memory in a global, which `alloc_reset()` takes away, needs a
+  reviewed reason. `stdlib_inventory --kept` lists the places.
+- **1,011 test files (979 before) and 742 library mutants (324)**, every one killed by its named row. The tests enter 98.0 % of the core library's
+  public fns, 89.7 % before; `sys_sync` and `sys_reboot` stay out on purpose.
+- **`privilege_drop_takes_effect.sh`** runs the wrappers for user ids, group ids, groups and mounts in a namespace and looks at the effect.
+  `landlock_ruleset.tcyr` does so for Landlock, in a child process. **`pe_mmap_reads_file.sh`** and **`pe_async_deadline_not_armed.sh`** run Windows'
+  arms under wine.
+- **A test's forked child signals the test only while that is still its parent.** Six places signalled whoever had adopted the child: a test that a
+  mutant had killed left a child that ended the check driver's supervisor. `kill_pid_guarded.sh` refuses that shape now. `programs/dev/mutate.cyr`
+  finds a `public fn`.
+
+### Filed
+
+- [Three folds wait for ever where the clock cannot be
+  read](docs/development/issues/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md) (sandhi, sigil, yantra), placed at 6.8.4 with
+  a tested patch for the first two. On 6.8.2 it was luck of the build whether such a wait ended: sandhi's did not, sigil's did. Since the clock
+  answers 0 there, none does.
+
+### Metrics
+
+@@METRICS@@ 
+
 ## [6.8.2] — 2026-12-24
 
 **riscv64 is whole, and the x86_64 Linux release ships its compiler** (the user, 2026-12-23: "lets start 6.8.2"). Floats, vectors, `u128`

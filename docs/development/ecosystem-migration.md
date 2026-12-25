@@ -32,6 +32,117 @@ does or builds; never a per-repo worklist.*
 
 ## 6.8.x — the RISC-V minor
 
+### 6.8.3
+
+The standard library alone changed: no source that compiled is refused by the compiler, but for what *Stops compiling* names. Look first at what
+your program does with the answer of `print`, `http_get`, `ws_recv` and `thread_local_alloc`. D1 – D4 are the user's decisions, the a-numbers
+agent defaults (CHANGELOG [6.8.3]'s head).
+
+**Answers something else:**
+- **WebSocket messages come whole (D1).** `ws_recv` and `ws_server_recv` return a message once, however many frames it came in, up to 16 MiB
+  (`WS_RECV_MAX_PAYLOAD`) and 1 MiB (`WS_MAX_PAYLOAD`) for all its parts together. A program that joined the pieces itself must stop, or read
+  frames: `ws_recv_frame` and `ws_server_recv_frame`, then `ws_frame_fin(ws)` or `ws_server_frame_fin(ws)`, 1 when the frame was its message's
+  last. A PING or PONG may stand between the parts and answers 1 too: ask only after a TEXT, BINARY or CONTINUATION frame. A server read that
+  times out inside a message loses the parts read so far. Read `opcode_out` only when a payload came back: `ws_recv_frame` leaves it as it was
+  for a frame it refuses. On cx a message in parts ends the connection.
+- **`http_get`, `http_get_r`, `http_get_a` (D2).** Status 200 and `Ok` mean the whole response. A connection closed or reset before the headers'
+  end or before `Content-Length` was met, no byte at all, and a `Content-Length` that is no number, or two that differ, are status `HTTP_ERROR`
+  (-1) and `Err(HttpNetErr)`; more than 65,536 bytes in all is `HTTP_ERROR` and `Err(HttpOther)`. A program that took the first 64 KiB on purpose
+  moves to sandhi, which takes 256 KiB, or what `sandhi_http_options_max_response_bytes` says, and refuses a longer response as well. A server
+  that closed without a byte was status 0 and `Err(HttpNon2xx)`. With no `Content-Length` the close still ends the body, and nothing can tell a
+  server that died from one that was done. A server that ends its lines with a bare LF has no headers' end for this client: it was status 200
+  with an empty body and is a failure now. Bytes behind `Content-Length` are not in the body.
+- **Every print helper** (`print`, `println`, `fmt_int`, `str_println`, `map_print`, `display` and the rest) answers 0 or a negative errno: -28
+  on a full disk, -9 on a closed fd, -32 on a pipe nobody reads, -1 on agnos. `fmt_printf` answers the length, or the errno. A `main` that ends
+  `return println(..)`, or hands the answer to `sys_exit`, exits non-zero when its output was lost: write `println(..); return 0;` where that is
+  not wanted. SIGPIPE still ends a program that writes to a pipe nobody reads; `signal_ignore(SIGPIPE)` shows it the -32.
+- **`/etc/passwd`, `/etc/group`, `/etc/shadow`** are read whole, up to 16 MiB; above that every lookup is -1. `PWD_BUF_MAX`, `GRP_BUF_MAX` and
+  `SHADOW_BUF_MAX` are 16 MiB now: a program that allocates one of them asks for that much. -2 is about the record you asked for, no longer about
+  a longer one before it. A lookup that finds nothing leaves your buffers as they were. `shadow_last_change` is -1 for a field that is no day;
+  "x" and "-1" were day 0 until 6.8.3. Call none of the three `*_invalidate_cache` while another thread looks something up in that module. A line
+  whose uid or gid is not 0 to 4294967295, or down to -2147483648 in the signed form, is malformed and skipped: 18446744073709551616 was uid 0.
+- **Lengths below 0.** `tls_write`: `TLS_ERR_INVALID_PARAM` (-10), and the connection goes on. `file_write_all`, `file_write_atomic`,
+  `file_replace_atomic`, `file_append_locked`: -22; it was the length itself. `sys_read_slice`: -22 on every host. `slice_copy_bytes`: 0.
+  `slice_eq_bytes`: 0, for a slice and itself too. `shake128`, `shake256`, `pb_write_bytes`: -1. With libssl `tls_write_early_data`,
+  `tls_read_early_data` and `tls_set_alpn`: -1, and `tls_read` of 0 bytes or less: -10, and the connection goes on (it ended). `print`, `eprint`,
+  `str_print`, `str_println`: -22. `file_write_all_r`: `Err(IoOther)`; -2 was `Err(IoNotFound)`. `regex_match_a`: 0. `fmt_sprintf` with a size of
+  0 or less writes nothing; it wrote its NUL at `buf[0]`.
+- **The protobuf readers** (`pb_read_varint`, `pb_read_tag`, `pb_read_bytes`, `pb_skip`) are -1 for a varint over 64 bits, whose top bits were
+  dropped, and for a position below 0, so the -1 of one read handed to the next stays -1.
+- **TLS key schedule**, for a program that drives it itself: `tls_native_keysched_set_psk`, `tls_native_psk_binder`,
+  `tls_native_keysched_derive_handshake`, `_derive_master` and `tls_native_aead_encrypt` answered `TLS_OK` for what they had not done. Look at
+  the result. Size a ctx with `TLS_CTX_LEN` (672 now), never with a number.
+- **A libssl write past 1 GiB** goes out in several calls. With a non-blocking socket it can answer fewer bytes than you gave: go on from there.
+  `TLS_ERR_WOULD_BLOCK` means the same call again, with the same `buf` and `len`.
+- **Windows:** `mmap_file_ro` and `mmap_file_rw` hold a copy of the file, taken at the call; a later write to the file is not in it, and a big
+  file costs its size in memory. `cyr_mmap` and `sys_mmap` without `MAP_ANONYMOUS` are -38: test for `< 0`. `thread_join` is -1 for a handle it
+  cannot wait on, and the handle is still yours: the thread may run, so free nothing it uses.
+- **Time arithmetic saturates (D3).** `dur_minutes` to `dur_weeks`, `dur_to_ms`, `dur_to_ns`, `dt_add`, `dt_sub` and `dt_from_epoch_secs` stop at
+  the end of an i64. A program that looked for a negative result to find an overflow compares with `0x7FFFFFFFFFFFFFFF`, or `1 << 63` at the
+  other end (the library has no name for either; for a Duration compare `dur_secs(d)`). Both mean "at or past the end". `dur_add`, `dur_sub`,
+  `dt_diff` and `dur_between` are exact where they were cut.
+- **`[\b]` in a regex is U+0008 (backspace).** A pattern that meant the letter writes `[b]`. `\b` outside brackets is the word boundary, as
+  before.
+- **`regression_pipe_to_bin`, `_capture`** are -1 for a source that cannot be read, and nothing runs; both are -2 for a program that takes no
+  input for the whole of `CYRIUS_CHECK_TIMEOUT` (it got a cut source). **`regression_exec_in_dir3`, `_env`** are -1 for a directory that cannot
+  be entered; a caller that passed 0 to stay where it is passes `"."`.
+- **A clock that cannot be read is 0 (a7)** from `clock_epoch_secs`, `clock_epoch_ns`, `dt_now`, `sys_clock_monotonic_ns`, `clock_now_ns` and
+  `clock_now_ms`. Test for 0 before you make a date of it. A loop of your own that waits for a deadline by such a read alone never sees it pass:
+  end it on 0 too.
+- **Landlock:** handle what `landlock_fs_rights(landlock_abi())` answers. A kernel refuses a ruleset with a right it does not know, and a right
+  you do not handle stays open.
+- **agnos:** `cyr_mprotect` is -38. It was 0 and protected nothing.
+- **`dynlib_unresolved(h)`** is worth a call after `dynlib_open`: a library with an import nobody defines opens as before.
+
+**Is refused, or ends the program:**
+- **A thread-local slot outside 0 to 127 (a4)** ends the program: `thread_local: refused: a slot outside 0 .. 127`, exit 70. Test what
+  `thread_local_alloc` answers; -1 is no slot. On Linux slots 128 to 511 worked by accident.
+- **`patra_init` is `PATRA_ERR_IO`** when fewer than 13 of the 112 slots that `thread_local_alloc` hands out are left for it. It answered 0, and
+  crashed later or kept its state in a word that was not its own. Call it before your own code takes the slots.
+- **`thread_create` answers 0** where the guard page cannot be set, a little before a process reaches `vm.max_map_count`. Test for 0, as for any
+  thread that was refused.
+- **`async_new()` and `async_new_in(a)` are 0** when the process has no file descriptor left (Linux, macOS) or no completion port can be made
+  (Windows). Test for 0 before `async_spawn`.
+- **`sandhi_server_run_async`** returns with `SANDHI_SERVER_FAIL_ALLOC` when the process has no file descriptor left at the moment it makes its
+  next runtime. Start it again after that answer.
+- **The async verbs on Linux:** `async_connect` is -1 for an address the kernel refuses at once, `async_accept` -1 on a closed fd, `async_recv`
+  and `async_send` -EBADF there. `async_with_timeout` is -1 when its timer cannot be watched, on Windows too when it cannot be armed, and the
+  handle can be joined or tried again. Set a listener that several processes share non-blocking yourself (`fd_set_nonblocking(fd)`), and a socket
+  you `async_send` on too: on a blocking one a peer that does not read holds the whole runtime. `async_recv` and `async_send` on a regular file
+  read and write it; they answered 0. `async_spawn_process` and `async_run_process` give the program's exit code also where no pidfd can be made
+  or watched; it was -1 or 0.
+- **WebSocket peers that break RFC 6455.** A mock server that answers a bare `101` must send `Upgrade`, `Connection` and the right
+  `Sec-WebSocket-Accept`. A hand-written client that sends unmasked frames is refused, and so is a request whose `Connection` has no `upgrade`. A
+  blank in a path must be percent-encoded. A mock server names no extension and no subprotocol, for the client asks for none, and does not mask
+  its frames. After an answer that is no 101 `ws_state` is `WS_CLOSED`; it stayed `WS_CONNECTING`.
+- **A loaded library's code and read-only data are not writable.** A program that patches a library's code calls `cyr_mprotect` on the page
+  first. A cyrius `shared;` object is one segment that asks for all three rights, and keeps them.
+- **A damaged ELF library** is 0 from `dynlib_open`, `Err(DynlibBadElf)` from `dynlib_open_r`. A damaged `~/.cyrius/dlopen-helper` is
+  `FDL_ERR_ELF_PARSE` (-4) from `fdlopen_init_full`. `dynlib_open` is 0 too where the kernel refuses a mapping or its protection (SELinux's
+  execmem rule, systemd's `MemoryDenyWriteExecute`); it gave a handle to a library whose code was zeros. On Intel macOS `dynlib_open` is 0 for
+  every path.
+- **A TLS hello that announces more than its record holds is waited for**, where it was refused at once. A server without a deadline waits as
+  long as the peer keeps the connection open: set one with `tls_set_deadline`.
+- **Native TLS** refuses what it took: a ClientHello with a cipher list of odd length, or with an ALPN list or `supported_versions` that does not
+  add up, a byte behind a TLS 1.3 ServerHello, HelloRetryRequest or Finished in its record, a TLS 1.3 `CertificateRequest` whose lengths do not
+  add up or that names an extension twice, and a handshake record with nothing in it. A client `Certificate` that says it is longer than its
+  record is waited for: set a deadline.
+- **An int flag that does not fit an i64** fails the parse with `FLAG_ERR_BAD_INT`.
+- **libssl without `SSL_CTX_set_verify` or `SSL_CTX_free`:** `tls_available()` is 0. Every OpenSSL 3 has both.
+
+**Stops compiling:**
+- A program that has a function of its own with one of the new names, and other parameters or types: `str_to_int_ok`, `str_to_hex_ok`
+  (`lib/str.cyr`), `landlock_abi`, `landlock_fs_rights` (`lib/security.cyr`), `dynlib_unresolved`, `dynlib_unresolved_name` (`lib/dynlib.cyr`),
+  `ws_frame_fin`, `ws_server_frame_fin`. Rename yours. `lib/security.cyr` includes `lib/syscalls.cyr` now, and so `lib/alloc.cyr`: their names
+  come in with it.
+- A program that includes `lib/ws.cyr` and has a function of its own named `sha1`, `fork_safe` or `fl_*` with another number of parameters, or
+  with another type on a parameter or on the answer. With the same ones it warns and yours is called by the library: rename it. A program that
+  includes `lib/yantra.cyr` includes `lib/ws.cyr` too. The variable `FL_ARENA_SIZE` comes in too.
+- A program that reached into private names of `lib/pwd.cyr`, `lib/grp.cyr` or `lib/shadow.cyr` (`_pwd_buf`, `_shadow_buf_len`,
+  `_pwd_parse_line`'s old parameters), or of `lib/ws_server.cyr` (`_wss_sha1`).
+- A program that includes `lib/security.cyr` and defines a Landlock constant with another value than the kernel's gets the `duplicate symbol`
+  warning. The same value builds as before.
+
 ### 6.8.2
 
 Declarations of one name in one scope are the thing to look at first: a second one in a destructure is an error now, and so are a few shapes

@@ -310,8 +310,7 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
 - **A hello in any records.** A ClientHello (the first and the second, TLS 1.3 and 1.2), a ServerHello and a
   HelloRetryRequest may be cut into several records (RFC 8446 §5.1, RFC 5246 §6.2.1); both servers and both clients read
   them whole. Until 6.8.3 only the TLS 1.2 client did: `openssl s_client -tls1_3 -max_send_frag 512`, whose ClientHello
-  comes in three, got `TLS_ERR_BAD_HANDSHAKE`, and so did the native client from the native server when a cookie made its
-  second ClientHello longer than a record. Between the parts nothing else may come: application data or a
+  comes in three, got `TLS_ERR_BAD_HANDSHAKE`; a second ClientHello in several records was `TLS_ERR_HANDSHAKE_FAILED`. (The native client writes one when a server's cookie makes it longer than a record. The native server sends no cookie.) Between the parts nothing else may come: application data or a
   ChangeCipherSpec is `TLS_ERR_PROTOCOL` with unexpected_message, an alert `TLS_ERR_PROTOCOL` (`TLS_ERR_ALERT` for a
   close_notify) with no alert back, an empty record `TLS_ERR_BAD_RECORD`. (The TLS 1.2 client answers an alert there
   with `TLS_ERR_ALERT` and application data with `TLS_ERR_BAD_RECORD`, as before.)

@@ -33,9 +33,8 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
 1. **6.8.2** — ✅ riscv64 whole and shipped as a cross compiler, `#inline` on the compiler's hot accessors
    ([the rung proposal](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) § B0 is done with it), and
    from S1's scoping the one security repair and the group list. Record: CHANGELOG [6.8.2].
-2. **6.8.3 — the stdlib review's S1**, a release of its own (the user, 2026-12-23: "yeah I am fine with splitting out stdlib
-   hardening into its own release"): 13 units ([stdlib-review.md](stdlib-review.md) § *S1, as scoped*), opened with one round of
-   the four questions they carry. The scoping of 6.8.2 counted 43 units with S1 in it, against 28 in all of 6.8.1.
+2. **6.8.3** — ✅ the stdlib review's S1, hardening, a release of its own (the user, 2026-12-23: "yeah I am fine with splitting out stdlib
+   hardening into its own release"): [stdlib-review.md](stdlib-review.md) § *S1*. Record: CHANGELOG [6.8.3].
 3. **rv64 finished as a platform**: shipped natively (a tarball, the installer, a CI arm; 6.8.1's a3), and
    [a bare-metal riscv64 target](proposals/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
    doen't need to support agnos on rv64 in 6.8").
@@ -107,7 +106,8 @@ the register picker the rv64 emitters are written against, so the port starts af
   board. Beside it aarch64's NEON value forms, six folds for riscv64, the round's four language answers and what they met.
   Record: CHANGELOG [6.8.2]. Not in it: dead-code compaction for riscv64 (the user, 2026-12-23: "can go later in 6.8.3+"). It
   comes with aarch64's, § *The line after 6.8.1*, item 4, and `CYRIUS_DCE=1` fills with no-ops there until then.
-- **6.8.3** — the stdlib review's S1 (below), and nothing of the port.
+- **6.8.3** — ✅ the stdlib review's S1 (below), and nothing of the port. The next fold wave carries [three folds' waits on a clock that
+  cannot be read](issues/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md) (6.8.4).
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 
@@ -130,7 +130,7 @@ modules one by one for hardening or their API.
 | S3 optimization | P0's bench rows re-run pinned on anshan as the new baseline (no comparison with archaemenid's figures), rows for the modules 6.7.x did not bench, the hot paths S0 finds | outputs identical; interleaved A/B, min of five, load stated; no row slower beyond its spread |
 | S4 docs | `docs/stdlib-reference.md` covers every public module, vidya's stdlib entries | `doc --check` green; the coverage count derived, not quoted |
 
-S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)); S1 is 6.8.3; the phases after it ride the following RISC-V releases in order, sized at each
+S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)), S1 ✅ in 6.8.3; the phases after it ride the following RISC-V releases in order, sized at each
 release's open against what the port's lanes touch (a family the port is editing that release waits for the next).
 
 ## Placed arcs — open by design (moved out of the bug queue)
