@@ -11482,7 +11482,9 @@ or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) th
 `q = q + 2` step by the pointee as they do in any fn.
 
 **A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
-the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. A slice declared
+the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (Not in a
+closure that captured it: there the bare name of a struct over 8 bytes, an inline `Str` or a slice is the address of the
+closure's copy. `&s` and `s.x` mean the same in both.) A slice declared
 with a pointer (`var s: [u8] = &buf;`) and a word assigned by the name (a `*i64` to a struct, `s = 0;` or `u = s;` on a
 slice) write that word too, and that word alone: the length of a slice stays as it was. (The declaration puts its value in
 the length as well, as in any fn.) So write a slice with `slice_set(&u, slice_ptr(&s), slice_len(&s))`, and empty one with
