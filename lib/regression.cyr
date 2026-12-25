@@ -196,20 +196,18 @@ var REGRESSION_ANSI_RED   = "\x1b[31m";
 var REGRESSION_ANSI_GREEN = "\x1b[32m";
 var REGRESSION_ANSI_RESET = "\x1b[0m";
 
-# Print with no trailing newline.
+# Print with no trailing newline: 0, or a negative errno when it did not go out (_out_all, lib/string.cyr;
+# CHANGELOG [6.8.3]).
 fn regression_print(s): i64 {
-    var n = strlen(s);
-    syscall(SYS_WRITE, 1, s, n);
-    return 0;
+    return _out_all(1, s, strlen(s));
 }
 
-# Section header: "── name ──\n".
+# Section header: "── name ──\n". 0, or a negative errno when it did not go out.
 fn regression_section(name): i64 {
-    regression_print("── ");
-    regression_print(name);
-    regression_print(" ──");
-    regression_print("\n");
-    return 0;
+    var e = regression_print("── ");
+    if (e == 0) { e = regression_print(name); }
+    if (e == 0) { e = regression_print(" ──\n"); }
+    return e;
 }
 
 # Record + print a PASS/FAIL line for `name` based on `exit_code`

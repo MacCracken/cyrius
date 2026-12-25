@@ -25,3 +25,5 @@ R9 lib/regression.cyr _regression_poll_fd "return _net_wait_ms(fd, events == 4, 
 R10 lib/regression.cyr _regression_pipe_write_loop "if (w == 0 - 4) { continue; }" => "" -> crossos/regression_source_whole.tcyr "I ... and the whole source again"
 R11 lib/regression.cyr regression_pipe_read_all "if (n == 0 - 4) { continue; }" => "" -> crossos/regression_source_whole.tcyr "I regression_pipe_read_all waits on for the bytes, with a bound and without"
 R12 lib/regression.cyr regression_pipe_to_bin_capture "if (late == 1) {" => "if (late == 2) {" -> crossos/regression_source_whole.tcyr "L it is ended at the bound, and the answer is -2"
+print_says_0 lib/regression.cyr regression_print "return _out_all(1, s, strlen(s));" => "_out_all(1, s, strlen(s));\n    return 0;" -> platform/regression_reports.tcyr "O regression_print answers -9"
+section_says_0 lib/regression.cyr regression_section "    return e;" => "    return 0;" -> platform/regression_reports.tcyr "O regression_section answers -9"

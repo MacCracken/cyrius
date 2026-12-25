@@ -102,6 +102,16 @@ fn _rr_printed(): i64 {
 #ifndef CYRIUS_TARGET_AGNOS
 #ifndef CYRIUS_TARGET_CX
 fn _rr_posix(): i64 {
+    test_group("O with stdout closed");
+    var out = sys_dup(1);
+    sys_close(1);
+    var said = regression_print("lost");
+    var section = regression_section("lost");
+    sys_dup2(out, 1);
+    sys_close(out);
+    assert_eq(said, 0 - 9, "O regression_print answers -9");
+    assert_eq(section, 0 - 9, "O regression_section answers -9");
+
     test_group("B regression_pipe_to_bin");
     var sb = str_builder_new();
     str_builder_add_cstr(sb, _regression_tmp_base());

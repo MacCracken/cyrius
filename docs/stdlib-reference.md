@@ -1198,7 +1198,7 @@ other id is malformed and skipped (6.8.3: 18446744073709551616 was uid 0).
 | `grp_getgrgid` | `(gid, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by gid (legacy) |
 | `grp_getgrnam` | `(name, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by name (legacy) |
 | `grp_getgrouplist` | `(user, primary_gid, gid_buf, max) → count / -1 / -2` | All gids for user, in i64 slots (legacy) |
-| `grp_setgroups` | `(gids, n) → 0 / -1 / -12 / -22 / -38` | Set the process's groups to an i64 list, `grp_getgrouplist`'s (6.8.2) |
+| `grp_setgroups` | `(gids, n) → 0 / -1 / -12 / -22 / -38` | Set the calling thread's groups (macOS: the process's) to an i64 list, `grp_getgrouplist`'s (6.8.2). On Linux call it before the first thread starts |
 | `grp_getgrgid_r` / `grp_getgrnam_r` | `(...) → Result<0, GrpError>` | Result variants (v5.8.31) |
 | `grp_getgrouplist_r` | `(user, primary_gid, gid_buf, max) → Result<count, GrpError>` | Result variant (v5.8.31) |
 | `grp_invalidate_cache` | `() → 0` | Force re-read on next call |
@@ -2672,8 +2672,8 @@ Testing-stdlib primitives: display formatting, buffer scanning, process executio
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `regression_print` | `regression_print(s)` | Write to stdout (no newline) |
-| `regression_section` | `regression_section(name)` | Print section header "── name ──\n" |
+| `regression_print` | `regression_print(s)` | Write to stdout (no newline). 0, or a negative errno when it did not go out (6.8.3) |
+| `regression_section` | `regression_section(name)` | Print section header "── name ──\n". 0, or a negative errno when it did not go out (6.8.3) |
 | `regression_check` | `regression_check(name, exit_code) → exit_code` | Print PASS/FAIL line (0=PASS); returns exit_code |
 | `regression_buf_eq` | `regression_buf_eq(p, s, n) → 0/1` | Byte-level prefix compare |
 | `regression_count_substr` | `regression_count_substr(buf, n, needle) → count` | Count non-overlapping occurrences of cstring in buffer |

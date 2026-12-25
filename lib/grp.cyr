@@ -323,7 +323,8 @@ fn grp_getgrouplist(user, primary_gid, gid_buf, max): i64 {
     return count;
 }
 
-# Set the process's supplementary groups to the `n` ids of `gids`, an i64 array as grp_getgrouplist
+# Set the calling thread's supplementary groups (macOS: the process's; on Linux drop before the first
+# thread starts, lib/syscalls_linux_common.cyr) to the `n` ids of `gids`, an i64 array as grp_getgrouplist
 # fills it. The kernel reads 32-bit ids, so that array handed to sys_setgroups as it is sets OTHER groups:
 # {1000, 27} became {0, 1000}, and a program that meant to drop group 0 kept it. `gids` is not changed,
 # and n = 0 asks for an empty list. The caller needs CAP_SETGID (root on macOS).
