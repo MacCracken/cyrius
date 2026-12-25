@@ -43,8 +43,9 @@
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-cd "$ROOT" || { echo "FAIL: dce_pe_macho_layout_declines_compaction: cannot cd to $ROOT"; exit 1; }
 CYCC="${CYCC:-$ROOT/build/cycc}"
+case "$CYCC" in /*) ;; *) CYCC="$PWD/$CYCC" ;; esac
+cd "$ROOT" || { echo "FAIL: dce_pe_macho_layout_declines_compaction: cannot cd to $ROOT"; exit 1; }
 fail() { echo "FAIL: dce_pe_macho_layout_declines_compaction: $1"; exit 1; }
 [ -x "$CYCC" ] || fail "no compiler at $CYCC"
 
@@ -243,18 +244,30 @@ grep -q '^note: 1 unreachable fns (0 bytes NOPed' "$WORK/a7.err" \
     || fail "axis 7: the probe no longer yields a dead fn with 0 NOP-safe bytes — it proves nothing: $(cat "$WORK/a7.err")"
 if grep -q 'compaction declined' "$WORK/a7.err"; then fail "axis 7: a PE build that padded 0 bytes reported a decline: $(cat "$WORK/a7.err")"; fi
 
-# axis 8: every aarch64 target NOP-fills only, and says so. One FIXUP call site covers aarch64 ELF,
-# native aarch64 and arm64 Mach-O, so the cross-compiler is built from THIS tree (never a stale
-# build/cycc_aarch64). Target word and reason are asserted — NOT a NOP byte count, which moves
-# whenever aarch64 codegen changes size.
+# axis 8: since 6.8.4 aarch64 ELF, arm64 Mach-O and riscv64 ELF compact (through 6.8.3 they NOP-filled and said so),
+# --pie and CYRIUS_WX=0 too: they say it, report no decline, and the fns that stay have moved. One FIXUP call site
+# covers aarch64 ELF, native aarch64 and arm64 Mach-O. The cross compilers are built from THIS tree (never a stale
+# build/cycc_aarch64). What the compacted programs do is tests/gates/codegen/dce_word_compaction.sh's.
 xrc=0
 "$CYCC" < src/main_aarch64.cyr > "$WORK/cc_x" 2> "$WORK/cc_x.err" || xrc=$?
 [ "$xrc" = 0 ] && [ -s "$WORK/cc_x" ] || fail "axis 8: cannot cross-build cycc_aarch64 from src/main_aarch64.cyr (rc $xrc): $(tail -1 "$WORK/cc_x.err")"
 chmod +x "$WORK/cc_x"
-pbuild "$WORK/cc_x" "$WORK/p3.cyr" "$WORK/a8elf.err" CYRIUS_DCE=1
-declined "axis 8 (aarch64 ELF)" "$WORK/a8elf.err" "aarch64 ELF" "no compaction repair model"
-pbuild "$WORK/cc_x" "$WORK/p3.cyr" "$WORK/a8mo.err" CYRIUS_DCE=1 CYRIUS_MACHO_ARM=1
-declined "axis 8 (arm64 Mach-O)" "$WORK/a8mo.err" "arm64 Mach-O" "no compaction repair model"
+"$CYCC" < src/main_riscv64.cyr > "$WORK/cc_r" 2> "$WORK/cc_x.err" || xrc=$?
+[ "$xrc" = 0 ] && [ -s "$WORK/cc_r" ] || fail "axis 8: cannot cross-build cycc_riscv64 from src/main_riscv64.cyr (rc $xrc): $(tail -1 "$WORK/cc_x.err")"
+chmod +x "$WORK/cc_r"
+compacts() {  # compacts <row> <compiler> <env-assignment>
+    pbuild "$2" "$WORK/p3.cyr" "$WORK/a8.err" "$3" CYRIUS_SYMS="$WORK/a8_0.syms"
+    pbuild "$2" "$WORK/p3.cyr" "$WORK/a8.err" "$3" CYRIUS_DCE=1 CYRIUS_SYMS="$WORK/a8_1.syms"
+    grep -q '^note: [0-9]* bytes of dead code eliminated$' "$WORK/a8.err" || fail "axis 8 ($1): the probe does not compact: $(cat "$WORK/a8.err")"
+    if grep -q 'compaction declined' "$WORK/a8.err"; then fail "axis 8 ($1): compacted and ALSO reported a decline: $(cat "$WORK/a8.err")"; fi
+    m0=$(sed -n 's/ main$//p' "$WORK/a8_0.syms"); m1=$(sed -n 's/ main$//p' "$WORK/a8_1.syms")
+    [ -n "$m0" ] && [ -n "$m1" ] && [ $((0x$m1)) -lt $((0x$m0)) ] || fail "axis 8 ($1): main is at '$m0' without the flag and at '$m1' with it: no code left the image"
+}
+compacts "aarch64 ELF" "$WORK/cc_x" CYRIUS_WX=1
+compacts "aarch64 ELF, --pie" "$WORK/cc_x" CYRIUS_PIE=1
+compacts "aarch64 ELF, CYRIUS_WX=0" "$WORK/cc_x" CYRIUS_WX=0
+compacts "arm64 Mach-O" "$WORK/cc_x" CYRIUS_MACHO_ARM=1
+compacts "riscv64 ELF" "$WORK/cc_r" CYRIUS_WX=1
 
 # axis 9: with CYRIUS_DCE UNSET, the hint stops promising elimination on a target that cannot
 # eliminate. It read "set CYRIUS_DCE=1 to eliminate" everywhere (dce_eliminates.sh:5 records the
@@ -273,15 +286,16 @@ pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9mo.err" CYRIUS_MACHO=1
 hinted "axis 9 (x86 Mach-O)" "$WORK/a9mo.err" "x86_64 Mach-O"
 pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9pie.err" CYRIUS_PIE=1
 hinted "axis 9 (--pie)" "$WORK/a9pie.err" "x86_64 ELF (--pie)"
-pbuild "$WORK/cc_x" "$WORK/p3.cyr" "$WORK/a9a64.err" CYRIUS_DCE_UNSET=1
-hinted "axis 9 (aarch64 ELF)" "$WORK/a9a64.err" "aarch64 ELF"
 # past the old 4,096-run registry: =1 compacts there since 6.7.14, so unset keeps the promise
 pbuild "$CYCC" "$WORK/g4097.cyr" "$WORK/a9cap.err" CYRIUS_DCE_UNSET=1
 grep -q '^note: 4097 unreachable fns ([0-9]* bytes .*set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)$' "$WORK/a9cap.err" \
     || fail "axis 9 (4097 dead fns, unset): the hint does not promise the elimination =1 performs: $(cat "$WORK/a9cap.err")"
-# anti-vacuous: the one target that DOES eliminate keeps the promise, word for word
-pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9elf.err" CYRIUS_DCE_UNSET=1
-grep -q '^note: [0-9]* unreachable fns ([0-9]* bytes .*set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)$' "$WORK/a9elf.err" \
-    || fail "axis 9 (static x86 ELF): the eliminating target lost its 'set CYRIUS_DCE=1 to eliminate' hint: $(cat "$WORK/a9elf.err")"
+# anti-vacuous: the targets that DO eliminate keep the promise, word for word
+for r in "static x86 ELF|$CYCC|CYRIUS_WX=1" "aarch64 ELF|$WORK/cc_x|CYRIUS_WX=1" "arm64 Mach-O|$WORK/cc_x|CYRIUS_MACHO_ARM=1" "riscv64 ELF|$WORK/cc_r|CYRIUS_WX=1"; do
+    c=${r#*|}
+    pbuild "${c%|*}" "$WORK/p3.cyr" "$WORK/a9elf.err" "${c#*|}"
+    grep -q '^note: [0-9]* unreachable fns ([0-9]* bytes .*set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)$' "$WORK/a9elf.err" \
+        || fail "axis 9 (${r%%|*}): the eliminating target lost its 'set CYRIUS_DCE=1 to eliminate' hint: $(cat "$WORK/a9elf.err")"
+done
 
-echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; Mach-O code in place, $MA -> $MB B; ELF $EA -> $EB B; declines named on PE, x86 Mach-O, --pie, shared;, aarch64 ELF, arm64 Mach-O; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"
+echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; Mach-O code in place, $MA -> $MB B; ELF $EA -> $EB B; declines named on PE, x86 Mach-O, --pie, shared;; aarch64 ELF, arm64 Mach-O and riscv64 ELF compact; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"

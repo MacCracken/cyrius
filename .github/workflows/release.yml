@@ -250,7 +250,8 @@ jobs:
             case "$bin" in
               cybs) continue ;;
               cycc) cp build/cycc_aarch64 "$STAGE/bin/cycc" ;;
-              cyrius) cat cbt/cyrius.cyr | ./build/cycc_aarch64 > "$STAGE/bin/cyrius" ;;
+              # without the stdlib fns it never reaches, as install.sh's `_tool_cc` builds it. CHANGELOG [6.8.4]
+              cyrius) cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./build/cycc_aarch64 > "$STAGE/bin/cyrius" ;;
               *)
                 [ -f "programs/$bin.cyr" ] || { echo "ERROR: cyrius.cyml [release] bins lists $bin, and programs/$bin.cyr does not exist"; exit 1; }
                 cat "programs/$bin.cyr" | ./build/cycc_aarch64 > "$STAGE/bin/$bin"

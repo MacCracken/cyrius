@@ -60,6 +60,7 @@ fn EB(S, b): i64 {
     if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
     store8(_codebuf_base + cp, b & 0xFF);
     store64(S + 0x18C108, cp + 1);
+    _dcw_raw_add(cp);   # an `asm` block's byte: what moves code leaves it as it is (common/dce_words.cyr)
     return 0;
 }
 # An instruction. One off the 4-byte grid is a fault of the compiler, named here and not by the program's SIGILL.

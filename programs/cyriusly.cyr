@@ -1430,10 +1430,10 @@ fn _cmd_setup(): i64 {
     # install.sh --refresh-only builds each cross bin with its own
     # recipe (cycc_win needs CYRIUS_TARGET_WIN=1, cycc-native-aarch64
     # is built by cycc_aarch64). CHANGELOG [6.7.12]
-    # 6.7.20: the x86_64 Linux CLI is built DCE-compacted (`_d` = 1 there, empty — off — on every
-    # other host), as install.sh's `_tool_cc` builds it. CHANGELOG [6.7.20]
+    # 6.7.20: a Linux CLI is built DCE-compacted (`_d` = 1 there, empty, which is off, elsewhere), as
+    # install.sh's `_tool_cc` builds it; x86_64 alone until 6.8.4. CHANGELOG [6.8.4]
     syscall(1, 1, "  building release tools...\n", 28);
-    var build_cmd = "unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE; BINS=$(awk '/^\\[release\\]/{r=1;next} r&&/^\\[/{exit} r&&$1==\"bins\"{sub(/^[^=]+= \\[/,\"\");sub(/\\].*$/,\"\");gsub(/[\",]/,\" \");print;exit}' cyrius.cyml); built=0; _d=; if [ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ]; then _d=1; fi; for t in $BINS; do [ \"$t\" = cycc ] && continue; [ -x \"build/$t\" ] && continue; if [ \"$t\" = cyrius ] && [ -f cbt/cyrius.cyr ]; then cat cbt/cyrius.cyr | CYRIUS_DCE=$_d ./build/cycc > build/$t && chmod +x build/$t && built=$((built+1)); elif [ -f programs/$t.cyr ]; then cat programs/$t.cyr | ./build/cycc > build/$t && chmod +x build/$t && built=$((built+1)); fi; done; echo \"  built $built tool(s)\"";
+    var build_cmd = "unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE; BINS=$(awk '/^\\[release\\]/{r=1;next} r&&/^\\[/{exit} r&&$1==\"bins\"{sub(/^[^=]+= \\[/,\"\");sub(/\\].*$/,\"\");gsub(/[\",]/,\" \");print;exit}' cyrius.cyml); built=0; _d=; if [ \"$(uname -s)\" = Linux ]; then _d=1; fi; for t in $BINS; do [ \"$t\" = cycc ] && continue; [ -x \"build/$t\" ] && continue; if [ \"$t\" = cyrius ] && [ -f cbt/cyrius.cyr ]; then cat cbt/cyrius.cyr | CYRIUS_DCE=$_d ./build/cycc > build/$t && chmod +x build/$t && built=$((built+1)); elif [ -f programs/$t.cyr ]; then cat programs/$t.cyr | ./build/cycc > build/$t && chmod +x build/$t && built=$((built+1)); fi; done; echo \"  built $built tool(s)\"";
     _exec_shell(build_cmd);
     # Delegate the snapshot install to install.sh --refresh-only.
     syscall(1, 1, "  refreshing install snapshot...\n", 33);

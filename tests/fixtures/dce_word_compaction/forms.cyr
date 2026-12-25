@@ -1,0 +1,126 @@
+# dce_word_compaction.sh's harness for one word backend: src/main_<arch>.cyr up to its heap, this, then forms_<arch>.cyr.
+# It calls what the compaction calls (src/backend/common/dce_words.cyr) one form at a time, at the edges of its fields,
+# and hands the pass a code buffer of two fns. A row that is wrong is printed; the last line has the counts.
+# CHANGELOG [6.8.4]
+var NOP = 0;        # set by the file behind this one
+var bad = 0;
+var rows = 0;
+fn out(s): i64 {
+    var n = 0;
+    while (load8(s + n) != 0) { n = n + 1; }
+    _write_out_all(s, n);
+    return 0;
+}
+fn hex(v): i64 {
+    var b[16];
+    for (var i = 0; i < 8; i = i + 1) {
+        var d = (v >> (28 - 4 * i)) & 15;
+        store8(&b + i, 48 + d);
+        if (d > 9) { store8(&b + i, 55 + d); }
+    }
+    _write_out_all(&b, 8);
+    out(" ");
+    return 0;
+}
+fn row(good, name): i64 {
+    rows = rows + 1;
+    if (good == 1) { return 1; }
+    bad = bad + 1;
+    out("  wrong: ");
+    out(name);
+    out("\n");
+    return 0;
+}
+# (w1, w2) made to go `rel` bytes is (e1, e2) and is read as that; `w2` is the next instruction where the form is one word.
+fn form(name, w1, w2, rel, e1, e2): i64 {
+    var at = 2097152;
+    var a = _codebuf_base + at;
+    store32(a, w1);
+    store32(a + 4, w2);
+    _backend_rel_set(at, rel);
+    var g = 0;
+    if (load32(a) == e1 && load32(a + 4) == e2) { g = 1; }
+    if (row(g, name) == 0) { out("    "); hex(load32(a)); hex(load32(a + 4)); out("for "); hex(e1); hex(e2); out("\n"); }
+    if (row(_backend_rel_at(at, at + 8) == at + rel, name) == 0) { out("    is read as another distance\n"); }
+    return 0;
+}
+# (w1, w2) goes nowhere (-1), or somewhere no emitter here goes (-2).
+fn reads(name, w1, w2, want): i64 {
+    store32(_codebuf_base + 64, w1);
+    store32(_codebuf_base + 68, w2);
+    return row(_backend_rel_at(64, 128) == want, name);
+}
+
+# Two fns, a live one [0, 16) and a dead one [16, 32), and 16 bytes of code outside every fn. `site` jumps to `tgt`.
+# Where the pass is done with it, the word that stood at `site` goes to `want`: -1 a trap, -9 the compile is refused.
+var live[8];
+var swept[8];
+fn pass(name, site, tgt, want): i64 {
+    var k = 0;
+    while (k < 48) { store32(_codebuf_base + k, NOP); k = k + 4; }
+    SCP(S, site);
+    EJMP(S, tgt);
+    SCP(S, 48);
+    SFCNT(S, 0);
+    S64(_fnt_offsets, 0);
+    SFNE(S, 0, 16);
+    S64(_fnt_offsets + 8, 16);
+    SFNE(S, 1, 32);
+    store8(&live, 1);
+    store8(&swept, 2);
+    _dcw_end = 48;
+    _dcw_gone = 0;
+    _dce_host_build(S, 2);
+    var n = _dce_word_compact(S, &live, &swept, 2, NOP);
+    var got = 0 - 9;
+    if (_had_error == 0) {
+        if (site >= 32) { site = site - 16; }
+        got = _backend_rel_at(site, GCP(S));
+        if (n != 16 || GCP(S) != 32) { got = 0 - 7; }
+    }
+    _had_error = 0;
+    return row(got == want, name);
+}
+# The raw bytes of an `asm` block: [lo, hi) is what the list holds last, `n` how many entries it has.
+fn raw(name, n, lo, hi): i64 {
+    if (_dcw_raw_n != n) { return row(0, name); }
+    return row(L64(_dcw_raw + (n - 1) * 8) == ((lo << 32) | hi), name);
+}
+fn bytes(at, n): i64 {
+    SCP(S, at);
+    while (n > 0) { EB(S, 0); n = n - 1; }
+    return 0;
+}
+fn shared_rows(): i64 {
+    pass("a live fn's jump over the dead one", 0, 36, 20);
+    pass("a jump back over it", 40, 4, 4);
+    pass("a jump to its end", 0, 32, 16);
+    pass("a live fn's jump into the dead one", 0, 20, 0 - 9);
+    pass("a jump into the dead one from outside every fn", 40, 24, 0 - 9);
+    pass("a jump past the end of the code", 0, 64, 0 - 9);
+    bytes(100, 3);
+    raw("three raw bytes are one entry", 1, 100, 103);
+    row(_dcw_raw_at(96) == 0 && _dcw_raw_at(100) == 1 && _dcw_raw_at(104) == 0, "the word that holds them, and no other");
+    bytes(110, 1);
+    row(_dcw_raw_at(108) == 1 && _dcw_raw_at(104) == 0, "one raw byte in the middle of a word");
+    bytes(200, 8);
+    raw("a second block is an entry of its own", 3, 200, 208);
+    bytes(204, 2);
+    raw("raw bytes taken back, some of them written again", 3, 200, 206);
+    bytes(108, 4);
+    raw("a block behind the code that was taken back", 2, 108, 112);
+    var k = 0;
+    while (k < 300) { bytes(1000 + k * 8, 4); k = k + 1; }
+    raw("the list grows", 302, 3392, 3396);
+    row(_dcw_raw_at(1000) == 1 && _dcw_raw_at(1004) == 0 && _dcw_raw_at(2200) == 1, "and holds what it held");
+    return 0;
+}
+fn done(): i64 {
+    PRSTR("rows ");
+    PRNUM(rows);
+    PRSTR(" wrong ");
+    PRNUM(bad);
+    PRSTR("\n");
+    if (bad != 0) { return 1; }
+    return 0;
+}

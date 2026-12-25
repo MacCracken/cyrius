@@ -666,7 +666,7 @@ jobs:
           set -e
           chmod +x a64/cycc_native_a64
           cp a64/cycc_native_a64 build/cycc_native_a64
-          cat cbt/cyrius.cyr | a64/cycc_native_a64 > build/cyrius_a64 && chmod +x build/cyrius_a64
+          cat cbt/cyrius.cyr | CYRIUS_DCE=1 a64/cycc_native_a64 > build/cyrius_a64 && chmod +x build/cyrius_a64   # as release.yml ships it
           export CYRIUS_HOME="$HOME/_fg_a64"
           sh scripts/funcgate-stage.sh build/cycc_native_a64 build/cyrius_a64 "$CYRIUS_HOME"
           sh scripts/funcgate-posix.sh "$CYRIUS_HOME/bin/cyrius" "$HOME/_fg_a64_work" "$CYRIUS_HOME"

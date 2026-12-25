@@ -188,8 +188,9 @@ fn ESCPOPS(S, n, lit): i64 {
 # A site is `auipc t1, hi; jalr t0, lo(t1)`, written blank here and patched by ESYSX_STUBS, then the trap; t0 is the
 # standard's second link register, so ra stays the function's own. The stub returns to the trap (0(t0)), or past it
 # (4(t0)) when it has the answer already.
-# ⛔ The pair has no fixup-table entry: a pass that moves code must repair it, and a driver that never calls ESYSX_STUBS
-# would ship sites that call themselves, so FIXUP asks `_rvs_stubs_drained`.
+# ⛔ The pair has no fixup-table entry: a pass that moves code finds it by reading the words (6.8.4: common/dce_words.cyr
+# `_dce_word_compact`). And a driver that never calls ESYSX_STUBS would ship sites that call themselves, so FIXUP asks
+# `_rvs_stubs_drained`.
 var _rvs_sl = 0;     # alloc()'d list of the sites' code offsets, 8 bytes each
 var _rvs_ns = 0;
 var _rvs_scap = 0;

@@ -119,7 +119,7 @@ fn _rv_patch_la(coff, rel): i64 {
 # (--allow-undef) is a trap where it is called, two words no core executes, and address 0 where it is named.
 fn _rv_patch_fn(coff, ft, idx): i64 {
     var a = _codebuf_base + coff;
-    var target = L64(_fnt_offsets + idx * 8);
+    var target = _dce_fn_at(idx);
     if (target < 0) {
         store32(a, 0);
         store32(a + 4, 0);
@@ -144,6 +144,38 @@ fn _backend_jump_at(coff, end): i64 {
     if ((j & 0x707F) != 0x67 || ((j >> 15) & 31) != ((w >> 7) & 31)) { return 0 - 1; }
     return coff + _rv_sext(w & 0xFFFFF000, 32) + _rv_sext(j >> 20, 12);
 }
+# What the compaction asks (dce_words.cyr). A pair counts at its first word. The one address no fixup fills in is an
+# `auipc; addi` of a kernel image's entry (EKERNEL_START). CHANGELOG [6.8.4]
+fn _backend_rel_at(at, end): i64 {
+    var w = load32(_codebuf_base + at);
+    if ((w & 0x7F) == 0x63) {
+        var hi = (((w >> 31) & 1) << 12) | (((w >> 7) & 1) << 11);
+        return at + _rv_sext(hi | (((w >> 25) & 0x3F) << 5) | (((w >> 8) & 0xF) << 1), 13);
+    }
+    var t = _backend_jump_at(at, end);
+    if (t != 0 - 1 || (w & 0x7F) != 0x17) { return t; }
+    var j = load32(_codebuf_base + at + 4);
+    if ((j & 0x707F) != 0x13 || ((j >> 15) & 31) != ((w >> 7) & 31)) { return 0 - 2; }
+    return at + _rv_sext(w & 0xFFFFF000, 32) + _rv_sext(j >> 20, 12);
+}
+fn _backend_rel_set(at, rel): i64 {
+    var a = _codebuf_base + at;
+    var w = load32(a);
+    if ((w & 0x7F) == 0x63) { return store32(a, _rv_b((w >> 12) & 7, (w >> 15) & 31, (w >> 20) & 31, rel)); }
+    if ((w & 0x7F) == 0x6F) { return store32(a, _rv_j((w >> 7) & 31, rel)); }
+    return _rv_patch_la(at, rel);   # a pair: its second word is a jalr or an addi, of one form
+}
+fn _backend_rel_trap(at): i64 {
+    if ((load32(_codebuf_base + at) & 0x7F) == 0x17) { store32(_codebuf_base + at + 4, 0); }
+    store32(_codebuf_base + at, 0);
+    return 0;
+}
+fn _backend_fn_addr(S, coff, idx): i64 { return _rv_patch_fn(coff, 3, idx); }
+# A kernel image's entry has three addresses that are no fixup's (`_rv_k_patch`).
+fn _backend_code_moved(S): i64 {
+    if (L64(S + 0x18FCA0) == 1) { _rv_k_la = _rv_k_la - _wp_shift(S, _rv_k_la); }
+    return 0;
+}
 # The low `n` bits of v as a signed number, and the distance a jal's word holds (`_rv_j` writes it).
 fn _rv_sext(v, n): i64 { return (v << (64 - n)) >>> (64 - n); }
 fn _rv_j_rel(w): i64 {
@@ -159,9 +191,9 @@ fn _rv_layout(S, data): i64 {
     _check_mem_cap(S, data + _gv_zend, 0);
     return totvar;
 }
-# The references to fns, patched: distances inside the code, which does not move after this. A failed compile's table
-# may hold an entry of no type (a caller that failed a lookup records -1); every other is patched then too, for the
-# dead-code pass reads the calls out of the code and reports what the program's own errors did not.
+# The references to fns, patched: distances inside the code. The dead-code pass reads them there, and writes them again
+# when it takes code out (dce_words.cyr). A failed compile's table may hold an entry of no type (a caller that failed a
+# lookup records -1); every other is patched then too, so that pass reports what the program's own errors did not.
 fn _rv_patch_fns(S, fcnt): i64 {
     var fi = 0;
     while (fi < fcnt) {
@@ -179,7 +211,7 @@ fn _rv_patch_fns(S, fcnt): i64 {
     return 0;
 }
 # The references to globals and strings, patched once the layout is final. `swept` 1: not in the bodies the dead-code
-# pass filled, whose globals may have no place.
+# pass filled, whose globals may have no place; one in a body it took out has no offset any more.
 fn _rv_patch_data(S, fcnt, data, swept): i64 {
     var fi = 0;
     while (fi < fcnt) {
@@ -188,7 +220,7 @@ fn _rv_patch_data(S, fcnt, data, swept): i64 {
         var ft = raw >> 56;
         var idx = raw & 0x00FFFFFFFFFFFFFF;
         fi = fi + 1;
-        if (ft > 1) { continue; }
+        if (ft > 1 || coff < 0) { continue; }
         if (swept == 1) { if (_dce_in_swept(coff) == 1) { continue; } }
         if (ft == 0) { _rv_patch_la(coff, data + GVOFF(S, idx) - coff); }
         else { _rv_patch_la(coff, data + _gv_isz + idx - coff); }
@@ -196,11 +228,13 @@ fn _rv_patch_data(S, fcnt, data, swept): i64 {
     return 0;
 }
 
-# The code is final when FIXUP starts, so its own references are patched first and the dead-code pass reads them. What
-# the data is depends on that pass: with CYRIUS_DCE=1 the globals and the strings only filled bodies name are dropped
-# (runtime.cyr _dce_data_drops, _dce_str_compact). So the data's addresses are patched last, once, with the memory cap
+# The code's own references are patched first and the dead-code pass reads them. What the data is, and where, depends on
+# that pass: with CYRIUS_DCE=1 the globals and the strings only dead bodies name are dropped (runtime.cyr
+# _dce_data_drops, _dce_str_compact), and the bodies themselves go, so the code ends earlier (dce_words.cyr
+# _dce_word_compact). So the data is placed after it and its addresses are patched last, once, with the memory cap
 # counting what is kept; an auipc pair would not reach over globals that are about to go. Without the flag the drops
-# are only the advisory's hint. aarch64/fixup.cyr's FIXUP keeps the why of each step both take. CHANGELOG [6.8.1]
+# are only the advisory's hint. aarch64/fixup.cyr's FIXUP keeps the why of each step both take.
+# CHANGELOG [6.8.1] [6.8.4]
 fn FIXUP(S): i64 {
     # `shared;` / `object;`, refused by name (runtime.cyr).
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
@@ -209,6 +243,7 @@ fn FIXUP(S): i64 {
     _rv_nan_drained();      # ... and the ones a NaN is made by (float.cyr)
     # The code's end on 8 bytes, where the data's alignment is counted from without W^X; EMITELF reads it back. The word
     # added is written: what stood there was code taken back, and the dead-code pass reads up to the end.
+    _dcw_end = GCP(S);
     if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop
     var cp = (GCP(S) + 7) & (0 - 8);
     SCP(S, cp);
@@ -247,10 +282,15 @@ fn FIXUP(S): i64 {
     if (dce_enabled == 1) {
         _gv_drop = drops;
         if (_had_error == 0) { _dce_str_compact(S); }
+        if (_dce_word_compact(S, &live, sw, fnc, 0x00000013) > 0) {
+            dbase = _rv_dbase(S, GCP(S));
+            _wx_dbase_frozen = dbase;
+            data = dbase - entry;
+        }
         totvar = _rv_layout(S, data);
     }
     if (_had_error == 0) { _rv_patch_data(S, fcnt_pre, data, dce_enabled); _rv_k_patch(S, data); }
-    _dce_dead_note(S, _dce_compact_why(S), dce_bytes, dce_enabled, _env_var_is_1("CYRIUS_DCE_VERBOSE"), &live, fnc);
+    _dce_word_note(S, &live, fnc, dce_bytes, dce_enabled);
     S64(S + 0x18FCD0, totvar);
     return 0;
 }

@@ -80,15 +80,15 @@ _wp_dead_xfer a64 a64m a64n cx rv64
 _wp_fnr_shift a64 a64m a64n cx rv64
 _wp_inside a64 a64m a64n cx rv64
 _wp_pad_to a64 a64m a64n cx rv64
-_wp_removed_at a64 a64m a64n cx rv64
-_wp_shift a64 a64m a64n cx rv64
-_wp_sort_prefix a64 a64m a64n cx rv64
+_wp_removed_at cx
+_wp_shift cx
+_wp_sort_prefix cx
 _wp_ud2 a64 a64m a64n cx rv64
 _wpjs_add a64 a64m a64n cx rv64
 _wpjs_add_raw a64 a64m a64n cx rv64
 _wpjs_grow a64 a64m a64n cx rv64
-_wpnr_add a64 a64m a64n cx rv64
-_wpnr_grow a64 a64m a64n cx rv64
+_wpnr_add cx
+_wpnr_grow cx
 _x86_efi_main_call x86m
 _x86_pe_pie_refused x86m
 ir_apply_lase a64 a64m a64n cx rv64

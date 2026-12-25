@@ -1962,6 +1962,13 @@ _chk_gate "$ROOT/tests/gates/platform/clock_epoch_secs_coarse.sh"
 # `--win`; Mach-O shares the path via main_x86_macho.cyr and was ALSO broken, unreported.
 _chk_gate "$ROOT/tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh"
 
+# 6.8.4 — CYRIUS_DCE=1 takes dead bodies out of aarch64 and riscv64 ELF and arm64 Mach-O images too, by reading each word
+# that stays and writing the ones that go somewhere for where both ends are now. A word read wrong is a jump into the
+# middle of another fn, so each kind of site has a row: every form against llvm-mc's words, a program with one place of
+# each kind, data in an asm block that looks like a branch, a dead fn that stays, a compiler that writes a distance wrong
+# (it must refuse its own image), the compacted aarch64 compiler and 175 corpus files (exit 77 without qemu-user).
+_chk_gate "$ROOT/tests/gates/codegen/dce_word_compaction.sh"
+
 # ⛔ v6.6.1 — `cyrius install`/`cyriusly install` copied binaries IN PLACE, so reinstalling the
 # version you are running overwrote the running image and died with ETXTBSY. v6.5.3 fixed exactly
 # this in ONE of THREE copy paths; the tarball path (what `cyriusly install` uses) survived and
@@ -2810,6 +2817,11 @@ _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
 # merged by shifts) — booted under qemu-system-aarch64 (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
+# 6.8.4 — `&f` in an aarch64 kernel image was 16 bytes below f (the instructions that set sp stand in front of the code),
+# and a call through it ran the end of the fn before: the map and an image that is booted, plain and with --pie (exit 77
+# without qemu-system-aarch64).
+_chk_gate "$ROOT/tests/gates/platform/aarch64_kernel_fn_address.sh"
+
 # 6.8.4 — the same program (tests/fixtures/mem_chunks_kernel.cyr) in a riscv64 kernel image under qemu-system-riscv64:
 # the bytes are right at every offset (exit 77 without it). QEMU's riscv64 faults on no unaligned word; aarch64's does.
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_riscv64.sh"
@@ -3283,9 +3295,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/declarations_read_by_every_tool.sh"
 # all nine executables it runs come from its private run dir, planted build/ stubs and a
 # ~/.cyrius/bin copy are ignored, and a tool that does not compile is a FAIL naming it.
 _chk_gate "$ROOT/tests/gates/toolchain/check_driver_builds_its_tools.sh"
-# 6.7.20 (cbt-ship-cli-dce) — the x86_64 Linux CLI ships DCE-compacted from every builder (install.sh
-# `_tool_cc`, release.yml, both cyriusly setups, the check driver; pulsar is cbt_self_builds_scrub_env
-# P3), and every verb runs in the compacted bytes as in the plain ones.
+# 6.7.20 (cbt-ship-cli-dce) — the Linux CLIs and arm64 macOS's (x86_64 Linux alone until 6.8.4) ship DCE-compacted from
+# every builder (install.sh `_tool_cc`, release.yml, the scripts/build-*-tarball.sh, both cyriusly setups, the check
+# driver; pulsar is cbt_self_builds_scrub_env P3), and every verb runs in the compacted bytes as in the plain ones.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_ships_dce.sh"
 
 # 6.6.16 (G1) — every gate runs from `/`: the --run-gate supervisor chdirs there before it

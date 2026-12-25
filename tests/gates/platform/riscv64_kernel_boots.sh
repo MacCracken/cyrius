@@ -13,7 +13,8 @@
 #   H3  CYRIUS_KERNEL_BASE moves p_paddr and e_entry, and no byte of the image
 #   E1  the ELF: a string, a global's value, a static array's element, an initializer that calls, .bss 0, the device
 #       tree's magic, the hart
-#   E2  the image alone writes the same                      E3  with CYRIUS_DCE=1 too, and that is another image
+#   E2  the image alone writes the same                      E3  with CYRIUS_DCE=1 too, without its dead fns:
+#       they stand in front of the entry, so all it starts with has moved
 #   I1  the firmware's two values are there when lib/sbi.cyr is included below the first statement
 #   L1  a first program leaves junk after the image, in tp and in a0 / a1, turns the FPU off and jumps to the image at
 #       0x84200000, an address it was not linked for: it has the two values, tp 0, .bss 0 and a float result
@@ -49,6 +50,7 @@
 # mutant: hart_dropped src/backend/riscv64/fixup.cyr FIXUP "        _rv_k_park(S, _rv_k_regs, \"_sbi_a0\", 7);\n" => "" -> "E1"
 # mutant: flat_behind_a_gap src/backend/riscv64/fixup.cyr EMITELF_KERNEL "    if (_rv_k_flat == 1) { at = 0; }\n" => "" -> "E2"
 # mutant: swept_data_not_laid_out src/backend/riscv64/fixup.cyr FIXUP "        totvar = _rv_layout(S, data);\n    }\n" => "    }\n" -> "E3"
+# mutant: entry_addresses_left src/backend/riscv64/fixup.cyr _backend_code_moved "_rv_k_la = _rv_k_la - _wp_shift(S, _rv_k_la);" => "" -> "E3"
 # mutant: registers_named_too_early src/backend/riscv64/emit.cyr EKERNEL_START "    _rv_k_regs = GCP(S);\n" => "    if (_find_gvar_by_name(S, \"_sbi_a0\", 7) >= 0) { _rv_k_regs = GCP(S); }\n" -> "I1"
 # mutant: bss_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x0002B023);   # sd zero, 0(t0)\n" => "    EW(S, 0x00000013);   # nop\n" -> "L1"
 # mutant: tp_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "L1"
@@ -425,7 +427,6 @@ sed "s#FILESIZE#$(wc -c < payload.bin | tr -d ' ')#" first.cyr > first.k
 image first.k first.elf
 image hello.cyr low.bin CYRIUS_KERNEL_BASE=0x200000 CYRIUS_KERNEL_FLAT=1
 image hello.cyr at200000.elf CYRIUS_KERNEL_BASE=0x200000
-image hello.cyr dce.elf CYRIUS_DCE=1
 
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: wanted [$2], got [$3]"; fi; }
 u() { od -An -v -t"$4$3" -j "$2" -N "$3" "$1" | tr -d ' \n'; }     # <file> <offset> <bytes> <x|u>
@@ -478,8 +479,12 @@ for f in fault unserved exit exitvar ends panic mute; do
 done
 
 boot hello.bin; is "E2 the image alone boots" "$HELLO 0 end [0]" "$OUT"
-swept=no; cmp -s dce.elf hello.elf || swept=yes
-boot dce.elf; is "E3 with CYRIUS_DCE=1, another image" "$HELLO 0 end [0] yes" "$OUT $swept"
+# Built here: a compiler that leaves a store of the entry without an address writes no such image, and E1 names that.
+image hello.cyr dce.elf CYRIUS_DCE=1
+GONE=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' cc.err)
+code() { u "$1" $(($(u "$1" 40 8 u) + 96)) 8 u; }     # the size of .text, its first section
+went=$(($(code hello.elf) - $(code dce.elf) - ${GONE:-0})); [ "${GONE:-0}" -gt 0 ] && [ "$went" -ge -4 ] && [ "$went" -le 4 ] && went=yes
+boot dce.elf; is "E3 with CYRIUS_DCE=1, its code shorter by the $GONE bytes the note names" "$HELLO 0 end [0] yes" "$OUT $went"
 boot low.elf; is "I1 lib/sbi.cyr below the first statement" "low 3 edfe0dd0 0 end [0]" "$OUT"
 AT84="-device loader,file=$T/payload.bin,addr=0x84200000,force-raw=on"
 boot first.elf $AT84

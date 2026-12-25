@@ -7863,12 +7863,12 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > self-build script. Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh` and
 > `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
 >
-> ⚠ **The x86_64 Linux CLI ships DCE-compacted** (6.7.20). `scripts/install.sh` (a source install
-> and `--refresh-only`), the release tarball, `cyrius pulsar` and `cyriusly setup` build
-> `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the ~320 stdlib fns the CLI never reaches
-> (~53 KB, -8.9 % at 6.7.20). Compaction exists for x86_64 ELF only, so the macOS, Windows and
-> aarch64 CLIs build as before; every other tool is unchanged. Pinned by
-> `tests/gates/toolchain/cli_ships_dce.sh`.
+> ⚠ **The `cyrius` CLI ships DCE-compacted on Linux and on Apple Silicon** (x86_64 Linux since 6.7.20; aarch64 Linux,
+> riscv64 Linux and arm64 macOS since 6.8.4). The release archives, `scripts/install.sh` (a source install and
+> `--refresh-only`), `cyrius pulsar` and `cyriusly setup` build `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the
+> about 380 stdlib fns that the CLI never reaches: 64 KB of code on x86_64, 80 KB on aarch64, 136 KB on riscv64. The CLIs
+> for Windows and Intel macOS are built without the flag, which would write `nop`s over those fns there and drop none.
+> Every other tool is built without it. Pinned by `tests/gates/toolchain/cli_ships_dce.sh`.
 
 > ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).
 > Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the
@@ -9172,7 +9172,7 @@ far it came.
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
-NOP-filled them); a `--pie` kernel still declines (its data is reached through rip-relative
+NOP-filled them); an x86 `--pie` kernel still declines (its data is reached through rip-relative
 displacements) and NOP-fills. The image's `.data`, `.rodata` and `.bss` follow the code, so they move
 down with it, and every data address in the code moves with them; the move is a multiple of 16, so an
 array keeps its 16-byte alignment. A dead fn the compiler keeps because it cannot size one of its
@@ -9213,8 +9213,15 @@ not private, the fns its `.dynsym` lists — are roots: a host reaches them by n
 object's calls (6.7.21; until then the note counted every export unreachable, and `CYRIUS_DCE=1`
 NOP-filled them: a host's call into one returned garbage).
 
-On riscv64 (6.8.1) `CYRIUS_DCE=1` fills a dead body with `nop`s, as on aarch64, and does not remove it; the
-note says so.
+On aarch64 and riscv64 `CYRIUS_DCE=1` removes the dead bodies too, since 6.8.4: from an executable, with `--pie` and
+`CYRIUS_WX=0` as well, from a `kernel;` image, and from an arm64 Mach-O. Until then it filled them with `nop`s and the
+file kept its size. The data moves up behind the code that stays. A dead fn that is kept, for a live one lies inside it,
+has a word of zeros where it called a fn that went, which no core executes. An aarch64 executable's data begins
+on a multiple of 64 KiB in the file, so that file gets smaller in steps of 64 KiB, or not at all: read the change from
+`.text`. PE, x86_64 Mach-O, `shared;` and x86_64 `--pie` output still fill, and the note says why.
+
+⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
+so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` can take out.
 
 **A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
@@ -14034,7 +14041,6 @@ and riscv64 is one since 6.8.2. These are the exceptions:
 | `object;` | refused, as on aarch64: `unexpected object` |
 | `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan`, and no `include "lib/math.cyr"` | refused, naming the include, as on aarch64 |
 | one of those five, with the include | the last bit can differ from x86_64's, which computes them on its x87 unit; riscv64 gives aarch64's bits. Both are within 1 ulp. `_f64_exp_polyfill` and its four kin give the same bits on every target ([Math Builtins](#math-builtins)) |
-| code nothing calls, under `CYRIUS_DCE=1` | the code is filled with `nop`s and stays in the file, as on aarch64; the globals and strings only it names go |
 | `lib/dynlib.cyr`, `lib/fdlopen.cyr`, the libssl backend of `lib/tls.cyr` | decline at run time, as on aarch64: they are for x86_64 Linux. The native TLS of `lib/tls.cyr` works |
 
 In code of your own, an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above). A raw system-call

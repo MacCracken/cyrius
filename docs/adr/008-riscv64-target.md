@@ -84,7 +84,7 @@ without asking, which the user can turn.
 |---|---|---|
 | An `async fn` that awaits in its own body | refused by name, as on aarch64 and cx | v6.8.x, with aarch64's |
 | `shared;` and `object;` | refused | no release named |
-| Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s; the note says so | v6.8.x after 6.8.2, with aarch64's (user, 2026-12-23) |
+| Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s through 6.8.3 | shipped in 6.8.4, with aarch64's ([guide](../guides/cyrius-guide.md#dead-code)) |
 | Jump tables, the register allocator, compressed instructions | not used; programs run without | no release named |
 
 The placements are [roadmap.md](../development/roadmap.md)'s. 6.8.1 had the integer half alone: it refused floats, vectors,

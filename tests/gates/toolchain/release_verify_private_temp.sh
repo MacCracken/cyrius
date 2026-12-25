@@ -74,10 +74,11 @@ grep -q "CYRIUS_RELEASE_PUBKEY=\"$REALKEY\"" scripts/ci.sh || { echo "FAIL: the 
 # the gate must plant the installer's own literal paths, and a `/tmp/<name>` literal is exactly
 # what tests/gates/toolchain/gates_never_write_tree.sh axis 5 forbids in a gate — rightly, since
 # two concurrent check.sh runs would collide. Both concerns are met by naming it here and making
-# every planted path UNIQUE PER RUN: the fake version carries this process's pid, so the tarball
-# names below cannot be shared with another run, and no other fixed name is planted at all.
+# every planted path UNIQUE PER RUN: the fake version carries the name mktemp made for this run, so the
+# tarball names below cannot be shared with another run, and no other fixed name is planted at all.
+# 6.8.4: it carried the pid alone, and in a pid namespace of its own every run has the same one.
 SHARED_TMP="${CYR_SHARED_TMP:-/tmp}"
-VER="9.9.9-probe$$"
+VER="9.9.9-probe$(basename "$D" | tr -cd 'A-Za-z0-9')"
 TARBALL="cyrius-${VER}-x86_64-linux.tar.gz"
 
 # ── the fake release: a tarball with one identifiable payload file ──

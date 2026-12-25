@@ -12,8 +12,9 @@
 # write happens host-side with aarch64 VAs — no ARM hardware needed for this check.
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-cd "$ROOT" || { echo "FAIL: dx01_syms_parity: cannot cd to $ROOT"; exit 1; }
 CYCC="${CYCC:-$ROOT/build/cycc}"
+case "$CYCC" in /*) ;; *) CYCC="$PWD/$CYCC" ;; esac
+cd "$ROOT" || { echo "FAIL: dx01_syms_parity: cannot cd to $ROOT"; exit 1; }
 TMP=$(mktemp -d) && [ -d "$TMP" ] || { echo "FAIL: dx01_syms_parity: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
@@ -107,5 +108,31 @@ for WX in 1 0; do
     done
 done
 
-echo "PASS: CYRIUS_SYMS symbol dump emits on x86 + aarch64 + riscv64 (DX-01 parity, v6.3.23); under CYRIUS_DCE=1 it maps the compacted image (W^X and CYRIUS_WX=0)"
+# ── 6.8.4: so does aarch64's and riscv64's, whose dead bodies go too ──
+# The same program: dead_a is not listed, and each fn that is listed is lower than in the plain map by the bytes that
+# went and has the words there that it has in the plain image, but for its calls (one, main's of live_fn).
+u8at() { od -An -v -tu8 -j"$2" -N8 "$1" | tr -d ' '; }
+body() {   # body <image> <address> <words>: the words, from the segment the code is in
+    od -An -v -tx4 -w4 -j$((0x$2 - $(u8at "$1" 80) + $(u8at "$1" 72))) -N$(($3 * 4)) "$1" | tr -d ' '
+}
+for A in a64 rv64; do
+    for M in CYRIUS_WX=1 CYRIUS_WX=0 CYRIUS_PIE=1; do
+        env $M CYRIUS_SYMS="$TMP/wp.syms" "$TMP/cc_$A" < "$TMP/sy.cyr" > "$TMP/wp.bin" 2> /dev/null
+        env $M CYRIUS_DCE=1 CYRIUS_SYMS="$TMP/wd.syms" "$TMP/cc_$A" < "$TMP/sy.cyr" > "$TMP/wd.bin" 2> "$TMP/wd.err"
+        ELIM=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$TMP/wd.err")
+        [ "${ELIM:-0}" -gt 0 ] || { echo "FAIL: $A ($M): sy.cyr does not compact under CYRIUS_DCE=1 — the row proves nothing"; exit 1; }
+        grep -q ' dead_a$' "$TMP/wp.syms" || { echo "FAIL: $A ($M): the plain map lost dead_a"; exit 1; }
+        [ "$(wc -l < "$TMP/wd.syms")" -eq 2 ] || { echo "FAIL: $A ($M): the map of the compacted image is not live_fn and main: $(tr '\n' ' ' < "$TMP/wd.syms")"; exit 1; }
+        for fnn in live_fn main; do
+            p=$(va_of "$TMP/wp.syms" $fnn); d=$(va_of "$TMP/wd.syms" $fnn)
+            [ -n "$p" ] && [ -n "$d" ] && [ $((0x$p - 0x$d)) = "$ELIM" ] \
+                || { echo "FAIL: $A ($M): CYRIUS_DCE=1 puts $fnn at ${d:-nothing}, want the plain ${p:-?} - $ELIM"; exit 1; }
+            body "$TMP/wp.bin" "$p" 12 > "$TMP/wp.w"; body "$TMP/wd.bin" "$d" 12 > "$TMP/wd.w"
+            n=$(paste "$TMP/wp.w" "$TMP/wd.w" | awk '$1 != $2' | wc -l)
+            [ "$(wc -l < "$TMP/wp.w")" -eq 12 ] && [ "$n" -le 1 ] || { echo "FAIL: $A ($M): $fnn is not at $d in the compacted image: $n of its first 12 words differ"; exit 1; }
+        done
+    done
+done
+
+echo "PASS: CYRIUS_SYMS symbol dump emits on x86 + aarch64 + riscv64 (DX-01 parity, v6.3.23); under CYRIUS_DCE=1 it maps the compacted image on each (W^X, CYRIUS_WX=0, and --pie on aarch64 and riscv64)"
 exit 0
