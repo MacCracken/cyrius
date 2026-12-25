@@ -3023,8 +3023,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/api_surface_variadic_arity.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cyrdoc_doc_block.sh"
 # 6.7.12 (D20) — ONE emit target per run: two of --aarch64 / --win / --agnos / --target=<v> are refused
 # by name before anything resolves or compiles (`--win --aarch64` built the aarch64 ELF at rc 0,
-# `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); the consistent pair
-# `--aarch64 --target=aarch64-bare-metal-elf` builds as the --target alone; each single unchanged. 6.8.4: the line that
+# `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); a pair that names one target builds as the
+# --target alone: `--aarch64 --target=aarch64-bare-metal-elf` here, and since 6.8.4 `--riscv64` with either riscv64
+# bare-metal target (cli_riscv64_target.sh K3); each single unchanged. 6.8.4: the line that
 # says where a kernel image is entered is the file's own, whatever set the load base.
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 # 6.8.2 — the target that is named is the one a verb compiles for and runs, or the verb refuses it by name: `--target=cx`

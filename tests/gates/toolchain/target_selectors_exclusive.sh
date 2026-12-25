@@ -1,9 +1,9 @@
 #!/bin/sh
 # target_selectors_exclusive.sh — 6.7.12 (the tools lane). ONE emit target per run: two of
-# `--aarch64`, `--win`, `--agnos` and `--target=<v>` are refused by name (rc 1, nothing resolved,
-# compiled or written); `--aarch64 --target=aarch64-bare-metal-elf`, the one consistent pair, builds
-# the aarch64 bare-metal image exactly as the --target alone does (the user's decision D20,
-# 2026-10-15).
+# `--aarch64`, `--riscv64`, `--win`, `--agnos` and `--target=<v>` are refused by name (rc 1, nothing
+# resolved, compiled or written); a pair that names one target builds it exactly as the --target alone
+# does: `--aarch64 --target=aarch64-bare-metal-elf` (the user's decision D20, 2026-10-15), and since
+# 6.8.4 `--riscv64` with either riscv64 bare-metal target (cli_riscv64_target.sh K3).
 #
 # WHY (issues/archived/2026-10-12-combined-target-flags-silently-resolved.md): the four selectors were
 # independent switches, each read by whatever consumer cared about it, and every pair exited 0
@@ -188,4 +188,4 @@ else echo "  SKIP (named): Q — qemu-aarch64 is not installed (the --aarch64 ou
 
 [ "$FAIL" = 0 ] || { echo "FAIL: $G — $FAIL row(s) failed"; exit 1; }
 [ "$SKIPS" = 0 ] || { echo "SKIP: $G — $SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; }
-echo "PASS: $G (two target selectors refused by name, the js arm without reading stdin; each single and the consistent pair build as before)"
+echo "PASS: $G (two target selectors refused by name, the js arm without reading stdin; each single and aarch64's consistent pair build as before)"
