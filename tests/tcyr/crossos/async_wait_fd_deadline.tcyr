@@ -293,11 +293,14 @@ fn _dl_pair_fixed(): i64 {
 
 # Send into the non-blocking socket `fd` (1 MiB, then 4 KiB a call) until it would block, then again
 # after 50 ms until a 4 KiB send would block at once (acknowledgements can free room after the first
-# would-block). 1 when it stayed full, 0 when 64 MiB went in without that.
+# would-block), and once more after 250 ms. 1 when it stayed full, 0 when 64 MiB went in without that.
+# The 250 ms: an acknowledgement can be delayed past the 50. On ecb the socket had room again after them in
+# 3 of 600 runs, and D12's three parks were woken as writable. CHANGELOG [6.8.4]
 fn _dl_fill(fd): i64 {
     var pat = alloc(1048576);
     memset(pat, 120, 1048576);
     var total = 0;
+    var quiet = 0;                                  # the rounds in a row that nothing went in
     while (total < 67108864) {
         var chunk = 1048576;
         var sent = 0;
@@ -311,8 +314,14 @@ fn _dl_fill(fd): i64 {
                 if (total >= 67108864) { return 0; }
             }
         }
-        if (sent == 0) { return 1; }                # nothing went in after the pause: full
-        sleep_ms(50);
+        if (sent == 0) {
+            quiet = quiet + 1;
+            if (quiet == 2) { return 1; }           # nothing went in after either pause: full
+            sleep_ms(250);
+        } else {
+            quiet = 0;
+            sleep_ms(50);
+        }
     }
     return 0;
 }
