@@ -140,7 +140,7 @@
 #           statement still says one error. Measured: e88d88b2a -> RED 10, every row on the x86_64 and PE legs. Since 6.8.4
 #           a statement that stopped at its own `;` is over whatever it said, when what follows begins as most statements
 #           do (`_ended_at_semi`); after it a `(m).o(1);` still needs each refusal's own mark, so the rows have both.
-# mutant: M-IS1 src/frontend/parse/decl/receive.cyr _dt_arity_check "    if (p0 == 0) { if (_panic == 1) { _pair_sync_ti = GTI(S); } }" => "" -> "is_count (x86_64): the lines"
+# mutant: M-IS1 src/frontend/parse/decl/receive.cyr _dt_arity_check "    if (p0 == 0) { if (_panic == 1) { _pair_sync_ti = GTI(S); _pair_sync_sd = sd; } }" => "" -> "is_count (x86_64): the lines"
 # mutant: M-IS2 src/frontend/parse/decl/receive.cyr _dt_rhs_refuse "    _refuse_in_sync(S);" => "" -> "is_nocall (x86_64): the lines"
 # mutant: M-IS3 src/frontend/parse/expr/postfix.cyr _call_fld_err "    _refuse_in_sync(S);" => "" -> "is_field (x86_64): the lines"
 # mutant: M-IS4 src/frontend/parse/expr/postfix.cyr _mret_fld_err "    _refuse_in_sync(S);" => "" -> "is_field (x86_64): the lines"
