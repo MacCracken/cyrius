@@ -2763,12 +2763,9 @@ fn TS_PARSE_TYPE(ts_base): i64 {
     }
     var lhs = TS_PARSE_TYPE_UNION(ts_base);
     if (lhs < 0) { return 0 - 1; }
-    # Type predicate: `<lhs> is T` where lhs was an IDENT-looking type-ref
-    # and the next token is an IDENT named `is`. We accept any IDENT here
-    # (the typechecker enforces the `is` requirement) — on the same line: past a line
-    # break it is the next statement or member (`a: 1` / `f(): 2`), and it was swallowed
-    # as part of the type.
-    if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 0) == 0) {
+    # Type predicate: `<lhs> is T`, on one line: past a line break `is` begins the next statement or
+    # member. Any other word is no part of the type: `type T = A f(1);` lost its call. CHANGELOG [6.8.4]
+    if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_IS) == 1 && TS_PARSE_NL(ts_base, 0) == 0) {
         # Only consume if a type-position token follows — guards against
         # consuming the next statement.
         var ahead = TS_PARSE_PEEK_AHEAD(ts_base, 1);

@@ -81,9 +81,10 @@ var TS_LS_PREV_END_LINE   = 72;        # the line the previous token ended on
 var TS_TOKF_NL            = 0x100000000;   # a line break stands between this token and the one before it
 var TS_TOKF_UNIQUE        = 0x200000000;   # the word `unique`
 var TS_TOKF_PRIM          = 0x400000000;   # the name of a primitive type: `number`, `any`, ...
-var TS_TOKF_ERASED        = 0x800000000;   # type-only: the parser consumed it and the JavaScript has none of it
-var TS_TOKF_OWN           = 0x1000000000;  # the first token of a type-only statement or class member
-var TS_TOKF_KIND1         = 0x2000000000;  # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
+var TS_TOKF_IS            = 0x800000000;   # the word `is`
+var TS_TOKF_ERASED        = 0x1000000000;  # type-only: the parser consumed it and the JavaScript has none of it
+var TS_TOKF_OWN           = 0x2000000000;  # the first token of a type-only statement or class member
+var TS_TOKF_KIND1         = 0x4000000000;  # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
 
 # ================================================================
 # Token type enum — TypeScript
@@ -532,6 +533,7 @@ fn TS_SCAN_IDENT(src, src_len, start): i64 {
 # The TS_TOKF_* flag of the `n` bytes at `s`, an identifier that names something in a type; else 0.
 fn _ts_type_word(s, n): i64 {
     var prim = 0;
+    if (n == 2) { return _ts_memeq(s, "is", 2) * TS_TOKF_IS; }
     if (n == 3) { prim = _ts_memeq(s, "any", 3); }
     if (n == 5) { prim = _ts_memeq(s, "never", 5); }
     if (n == 7) { prim = _ts_memeq(s, "unknown", 7) + _ts_memeq(s, "boolean", 7); }

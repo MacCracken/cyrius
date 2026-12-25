@@ -41,7 +41,8 @@
 # mutant: type_specifier_kept src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (sp_type == 1) { TS_AST_SET_FLAG(ts_base, spec, TS_ASTF_ERASED); TS_PARSE_ERASE(ts_base, sp_from); }" => "" -> "N import-type-T"
 # mutant: name_at_offset_0 src/backend/js/emit.cyr _TS_JS "if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }" => "if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_name(ts_base, src, p0); }" -> "N first-byte"
 # mutant: readonly_never_a_name src/frontend/ts/parse.cyr TS_PARSE_SKIP_READONLY "    if (TS_IS_NAME_TOK(a) == 1 || a == TS_TOK_STRING || a == TS_TOK_INT || a == TS_TOK_LBRACKET) {" => "    if (a >= 0) {" -> "N type-members"
-# mutant: predicate_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 0) == 0) {" => "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT) {" -> "N call-after-type"
+# mutant: predicate_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_IS) == 1 && TS_PARSE_NL(ts_base, 0) == 0) {" => "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_IS) == 1) {" -> "N predicate-line"
+# mutant: any_word_predicates src/frontend/ts/parse.cyr TS_PARSE_TYPE "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_IS) == 1 && TS_PARSE_NL(ts_base, 0) == 0) {" => "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 0) == 0) {" -> "B type-then-call"
 # mutant: index_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE_POSTFIX "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET && TS_PARSE_NL(ts_base, 0) == 0) {" => "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET) {" -> "N array-after-type"
 # mutant: no_accessor_signature src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBER "if (accessor == 1) { TS_PARSE_CONSUME(ts_base); }" => "accessor = 0;" -> "T accessors"
 # mutant: comma_ends_the_body src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBERS "if (TS_PARSE_MATCH(ts_base, TS_TOK_COMMA) == 0) { TS_PARSE_MATCH(ts_base, TS_TOK_SEMI); }" => "TS_PARSE_MATCH(ts_base, TS_TOK_SEMI);" -> "T commas"
@@ -206,6 +207,8 @@ divided-type-args|a = f<T>/b/c;|line 1: a division after type arguments is not s
 tagged-argument|f(tag`a${1}b`);|line 1: a tagged template is not supported
 rest-of-line|for await (const x in y) { }|line 1: no JavaScript for 'await' here
 type-then-value|let a: Foo bar;|line 1: expected ';' before 'bar'
+type-then-call|type T = A f(1);|line 1: expected ';' before 'f'
+type-then-a-call|let a: 1 f(1);|line 1: expected ';' before 'f'
 type-then-type|declare const s: Foo bar;|line 1: expected ';' before 'bar'
 shorthand-default|({ a = 1 } = o);|line 1: cannot parse '=' here
 jsx-close|a = <b>x</b>;\nc = <b><i/>x</c>;|line 2: no JavaScript for 'c' here
@@ -217,7 +220,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 56 ] || bad "B: $nb rows (floor 56)"
+[ "$nb" -ge 58 ] || bad "B: $nb rows (floor 58)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -372,6 +375,8 @@ async-line|async\nfrom = 1\nasync\nfunction f() {\n}|async;\nfrom = 1;\nasync;\n
 abstract-line|abstract\nclass A {\n}|abstract;\nclass A {\n}\n
 as-line|a\nas = 1\nb\nsatisfies = 1|a;\nas = 1;\nb;\nsatisfies = 1;\n
 call-after-type|let a: number\nf(1)|let a;\nf(1);\n
+predicate-line|let a: B\nis(1)\nlet c: B\nis\n(2)|let a;\nis(1);\nlet c;\nis(2);\n
+predicates|function f(a: any): a is B<C> {}\nf = (a): a is [B] => a;\nfunction g(a): asserts a is { b: 1 } {}\nclass C { m(): this is D {} }|function f(a) {\n}\nf = (a) => a;\nfunction g(a) {\n}\nclass C {\n  m() {\n  }\n}\n
 array-after-type|let a: B\n[1].map(f)|let a;\n[1].map(f);\n
 catch-pattern|try {\n} catch ({ type, m: [a = 1] }: any) {\n}\ntry {\n} catch ([b, ...c]) {\n}|try {\n} catch({ type, m: [a = 1] }) {\n}\ntry {\n} catch([b, ...c]) {\n}\n
 for-in-name|for (x in o) f(x);\nfor (o.in in o) f(o);\nfor (o["a" in o] in "b" in o) f(o);|for (x in o) f(x);\nfor (o.in in o) f(o);\nfor (o["a"  in  o] in "b"  in  o) f(o);\n
@@ -464,7 +469,7 @@ enum-lines|f()\nenum E { A }\n(1)\nenum F\n{ B = E.A };|f();\nvar E;\n(function 
 const-enum-first|"use strict"\nf(K.A)\nexport const enum K { A = 1 }\ng()\nconst enum L { B = K.A, C }\nenum E { D = L.B }|"use strict";\nexport var K;\n(function (K) {\n  K[K["A"] = 1] = "A";\n})(K \0174\0174 (K = {}));\nvar L;\n(function (L) {\n  L[L["B"] = K.A] = "B";\n  L[L["C"] = L["B"] + 1] = "C";\n})(L \0174\0174 (L = {}));\nf(K.A);\ng();\nvar E;\n(function (E) {\n  E[E["D"] = L.B] = "D";\n})(E \0174\0174 (E = {}));\n
 const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A }\n  if (a) { g(K.B); const enum K { B } }\n  const enum K { C = 2 }\n}|function f() {\n  "use strict";\n  let K;\n  (function (K) {\n    K[K["A"] = 0] = "A";\n  })(K \0174\0174 (K = {}));\n  (function (K) {\n    K[K["C"] = 2] = "C";\n  })(K \0174\0174 (K = {}));\n  g(K.A);\n  if (a) {\n    let K;\n    (function (K) {\n      K[K["B"] = 0] = "B";\n    })(K \0174\0174 (K = {}));\n    g(K.B);\n  }\n}\n
 ROWS
-[ "$nn" -ge 111 ] || bad "N: $nn rows (floor 111)"
+[ "$nn" -ge 113 ] || bad "N: $nn rows (floor 113)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
