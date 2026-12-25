@@ -33,7 +33,7 @@
 # mutant: unrefused cbt/cli_args.cyr _cli_apply_target "    if (_cli_target_refused(verb) != 0) { return 1; }\n" => "" -> "R2"
 # mutant: agnos_on_linux cbt/cli_args.cyr _tgt_row "--agnos|-|" => "--agnos|os|" -> "A run --agnos"
 # mutant: verb_forgotten cbt/cli_args.cyr _cli_verb_use " || streq(verb, \"smoke\") == 1" => "" -> "A smoke --target=cx"
-# mutant: row_added cbt/cli_args.cyr _tgt_row "    return 0;\n" => "    if (i == 8) { return \"--target=new|-|new|<source> <output>\"; }\n    return 0;\n" -> "A --target=new"
+# mutant: row_added cbt/cli_args.cyr _tgt_row "    return 0;\n" => "    if (i == 10) { return \"--target=new|-|new|<source> <output>\"; }\n    return 0;\n" -> "A --target=new"
 # mutant: no_list cbt/cli_args.cyr _cli_fail_target "    _tgt_list();\n" => "" -> "N1"
 # mutant: no_hint cbt/cli_args.cyr _cli_fail_target "{ _tgt_hint(tok); }" => "{ }" -> "N2"
 # mutant: capacity_of_host cbt/commands/capacity.cyr cmd_capacity "        var strip = _cc_child_inject(inj);\n" => "        var strip = 0;\n" -> "C1"
@@ -134,7 +134,7 @@ nrow=$(sed -n '/^fn _tgt_row(/,/^}/p' "$ROOT/cbt/cli_args.cyr" | grep -c 'return
 sed -n '/^fn _cli_verb_compiles(/,/^}/s/.*streq(verb, "\([a-z-]*\)").*/\1/p' "$ROOT/cbt/cli_args.cyr" > "$T/verbs"
 echo deps >> "$T/verbs"
 is "A the table is read whole" "$nrow" "$(wc -l < "$T/rows" | tr -d ' ')"
-[ "$nrow" -ge 8 ] && [ "$(wc -l < "$T/verbs")" -ge 15 ] || bad "A: read $nrow targets and $(wc -l < "$T/verbs") verbs"
+[ "$nrow" -ge 10 ] && [ "$(wc -l < "$T/verbs")" -ge 15 ] || bad "A: read $nrow targets and $(wc -l < "$T/verbs") verbs"
 # does this system start a PE (a binfmt_misc entry for wine)? Asked of one: /proc may not show the entry
 CYRIUS_TARGET_WIN=1 "$CC" < "$P/a.cyr" > "$T/a.exe" 2> /dev/null && chmod +x "$T/a.exe" || true
 rc=0; timeout 120 "$T/a.exe" > /dev/null 2>&1 < /dev/null || rc=$?
@@ -149,6 +149,7 @@ tgt() {
         --win) W=24; [ "$PE" = yes ] || MISS="error: could not start " ;;
         --target=cx) W=21 ;;
         --agnos|--target=js|--target=x86_64-bare-metal-elf|--target=aarch64-bare-metal-elf) W="" ;;
+        --target=riscv64-bare-metal-elf|--target=riscv64-bare-metal-bin) W="" ;;
         *) bad "A $1: this gate does not know the target: say what each verb does with it"; return 1 ;;
     esac
 }
@@ -281,11 +282,12 @@ for v in build run test check bench fuzz smoke capacity; do
 done
 is "N1 every name there is is listed, on each verb" 24 "$n"
 n=0
-for p in aarch64:--aarch64 arm64:--aarch64 riscv64:--riscv64 win:--win Windows:--win agnos:--agnos CX:--target=cx JS:--target=js x86_64-bare-metal:--target=x86_64-bare-metal-elf; do
+for p in aarch64:--aarch64 arm64:--aarch64 riscv64:--riscv64 win:--win Windows:--win agnos:--agnos CX:--target=cx JS:--target=js x86_64-bare-metal:--target=x86_64-bare-metal-elf \
+    riscv64-bare-metal:--target=riscv64-bare-metal-elf riscv64-bare-metal-flat:--target=riscv64-bare-metal-bin; do
     cy run "--target=${p%%:*}" a.cyr
     if [ "$RC $(errs "  for that target pass ${p##*:}") $(errs "$ALL")" = "1 1 1" ]; then n=$((n + 1)); else bad "N2 --target=${p%%:*}: rc $RC"; said; fi
 done
-is "N2 another word for a target is told the option" 9 "$n"
+is "N2 another word for a target is told the option" 11 "$n"
 cy test --target
 is "N3 --target with no name" "1 1 1" "$RC $(errs "error: cyrius test: option needs a value '--target'") $(errs "$ALL")"
 cy run --cx a.cyr
@@ -314,7 +316,8 @@ is "X5 audit --internal is about this host" "1 1" "$RC $(errs "error: audit --in
 
 echo "C: the tables and the front end of the named target:"
 stats() { grep -E 'code_size|identifiers' "$1" | tr -s ' ' | tr '\n' ' '; }
-for p in "|cycc|" "--target=cx|cycc_cx|" "--aarch64|cycc_aarch64|" "--win|cycc|CYRIUS_TARGET_WIN=1" "--agnos|cycc|CYRIUS_TARGET_AGNOS=1" "--target=x86_64-bare-metal-elf|cycc|CYRIUS_KERNEL=1 CYRIUS_ELF64_KERNEL=1"; do
+for p in "|cycc|" "--target=cx|cycc_cx|" "--aarch64|cycc_aarch64|" "--win|cycc|CYRIUS_TARGET_WIN=1" "--agnos|cycc|CYRIUS_TARGET_AGNOS=1" "--target=x86_64-bare-metal-elf|cycc|CYRIUS_KERNEL=1 CYRIUS_ELF64_KERNEL=1" \
+    "--target=riscv64-bare-metal-elf|cycc_riscv64|CYRIUS_KERNEL=1"; do
     sel=${p%%|*}; rest=${p#*|}; envs=${rest#*|}
     # shellcheck disable=SC2086
     env CYRIUS_STATS=1 $envs "$T/bin/${rest%%|*}" < "$P/a.cyr" > /dev/null 2> "$T/s.err" || true

@@ -83,6 +83,10 @@
 #       the suite's .tcyr compiles never received them), both setups and the compiled helpers unset
 #       them; cbt's `_envp_self_build` drops them (tests/gates/toolchain/cbt_self_builds_scrub_env.sh).
 #       E4g: each alone changes cycc(src) (anti-vacuous) and leaves scripts/build-cycc-verify.sh green.
+#       (6.8.4) E4h: DERIVED, every gate that boots a kernel image it builds (tests/gates, and the *-gate.sh of scripts/)
+#       unsets the five modes and the five target selectors before its first build. A kernel image refuses the bounds
+#       and the coverage mode, so three of the eight were red under one for the shell's sake; check.sh drops the modes,
+#       and no selector, so a gate run by hand has what the shell has
 #   M4  the mode with `kernel;`, CYRIUS_KERNEL=1 (a bare-metal --target), `shared;`, `object;`,
 #       CYRIUS_TARGET_EFI=1 -> refused by name (and nothing more: the refusal is fatal at once, so the
 #       injected checker is never compiled for a target it cannot serve); each control (the same
@@ -211,6 +215,11 @@
 #   MD3  check.sh's CYRIUS_DCE dropped                                           -> RED E4 check.sh
 #   MD4  _cmd_setup's tool-loop line without CYRIUS_DCE                          -> RED E4e (that line)
 #   MD5  programs/dev/xb.cyr's CYRIUS_PIE drop removed                           -> RED E4f xb.cyr
+# 6.8.4 E4h (the E4h block run alone on a scratch copy holding the one mutation):
+#   MB1  mem_chunks_bare_metal_aarch64.sh's two unset lines removed               -> RED E4h (that gate, all ten)
+#   MB2  dce_kernel_compaction_boots.sh's CYRIUS_BOUNDS dropped                   -> RED E4h (that var)
+#   MB3  riscv64_kernel_boots.sh's selectors unset below its drv_cc               -> RED E4h ("after")
+#   MB4  (the gate) the `-kernel` pattern blinded                                 -> RED E4h floor
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -457,6 +466,27 @@ while read -r s b; do
     if [ -n "$e4bad" ]; then bad "E4f $s (first src/main*.cyr line $b)${e4bad} — an inherited one reaches its compiles"
     else ok "E4f $s drops CYRIUS_BOUNDS, CYRIUS_POISON, CYRIUS_COVERAGE, CYRIUS_DCE and CYRIUS_PIE before line $b"; fi
 done < "$T/e4f"
+# E4h (6.8.4) — the gates that boot a kernel image they build: the code runs a qemu-system-* with `-kernel "<file>"` and
+# names a kernel image (`kernel;`, CYRIUS_KERNEL=1, a bare-metal --target). A comment or a printf'd fixture is no code.
+e4hn=0
+for s in $(find tests/gates -name '*.sh' | LC_ALL=C sort) scripts/*-gate.sh; do
+    grep -vE '^[[:space:]]*(#|printf )' "$s" > "$T/e4h.code" || true
+    grep -qE 'qemu-[s]ystem-' "$T/e4h.code" && grep -qE -- '-kernel "' "$T/e4h.code" || continue   # [s]: not this line
+    grep -vE '^[[:space:]]*#' "$s" | grep -cE 'kernel;|CYRIUS_KERNEL=1|-bare-metal-' > /dev/null || continue
+    e4hn=$((e4hn + 1))
+    b=$(grep -nE '"\$(CC|CYRIUS)" (<|build)|(^|[^_a-z])drv_(cc|leg|legs|emit|image) ' "$s" | grep -vE '^[0-9]+:[[:space:]]*#' | head -1 | cut -d: -f1 || true)
+    e4bad=""
+    [ -n "$b" ] || e4bad="; its first build line is not found"
+    for v in CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE \
+             CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_TARGET_AGNOS CYRIUS_MACHO CYRIUS_MACHO_ARM; do
+        u=$(_e4_unset "$s" "$v")
+        if [ -z "$u" ]; then e4bad="$e4bad; does not unset $v"
+        elif [ -n "$b" ] && [ "$u" -gt "$b" ]; then e4bad="$e4bad; unsets $v at line $u, after"; fi
+    done
+    if [ -n "$e4bad" ]; then bad "E4h $s (first build line ${b:-?})${e4bad} — the shell's reaches the kernel it boots"
+    else ok "E4h $s unsets the five modes and the five target selectors before its first build (line $b)"; fi
+done
+if [ "$e4hn" -lt 8 ]; then bad "E4h found $e4hn gate(s) that boot a kernel image they build (floor 8) — the scan is blind"; fi
 # E4b — the scrub at run time, on the cheapest self-build script: the inherited pair leaves its
 # fixpoint green. A red run is judged against a clean one (red alone too: this row cannot judge).
 e4rc=0

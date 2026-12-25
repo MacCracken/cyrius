@@ -1,0 +1,6 @@
+# sbi.txt — 6.8.4: lib/sbi.cyr where there is no firmware (every program but a riscv64 kernel image): it says so and asks
+# nobody. The check that keeps a riscv64 Linux program from asking Linux is a mutant of
+# tests/gates/platform/riscv64_core.sh, which runs one. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+sbi_marker_is_hart_0 lib/sbi.cyr - "var _sbi_a0: i64[1] = {0 - 2};" => "var _sbi_a0: i64[1] = {0};" -> crossos/sbi_answers_without_firmware.tcyr "no hart: no firmware started this program"
+sbi_write_hides_the_error lib/sbi.cyr sbi_write "        if (e != 0) { return e; }\n" => "" -> crossos/sbi_answers_without_firmware.tcyr "sbi_write: the first byte's error"
+sbi_write_below_0 lib/sbi.cyr sbi_write "while (i < n) {" => "while (i != n) {" -> crossos/sbi_answers_without_firmware.tcyr "sbi_write: a length below 0 is no bytes"

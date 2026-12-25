@@ -22,14 +22,15 @@
 #   SXR_UNLINK_AT    unlink(path)                  -> unlinkat(AT_FDCWD, path, 0)
 #   SXR_SYMLINK_AT   symlink(target, linkpath)     -> symlinkat(target, AT_FDCWD, linkpath)
 #   SXR_READLINK_AT  readlink(path, buf, size)     -> readlinkat(AT_FDCWD, path, buf, size)
-#   SXR_RENAME_AT    rename(old, new)              -> renameat(AT_FDCWD, old, AT_FDCWD, new)       aarch64 only
-#   SXR_RENAME_AT2   rename(old, new)              -> renameat2(AT_FDCWD, old, AT_FDCWD, new, 0)   riscv64 only
-#   SXR_RENAMEAT2    renameat(ofd, old, nfd, new)  -> renameat2(ofd, old, nfd, new, 0)             riscv64 only
+#   SXR_RENAME_AT    rename(old, new)              -> renameat(AT_FDCWD, old, AT_FDCWD, new)       aarch64, rv64 kernel
+#   SXR_RENAME_AT2   rename(old, new)              -> renameat2(AT_FDCWD, old, AT_FDCWD, new, 0)   riscv64 Linux only
+#   SXR_RENAMEAT2    renameat(ofd, old, nfd, new)  -> renameat2(ofd, old, nfd, new, 0)             riscv64 Linux only
 #   SXR_PIPE2        pipe(fds)                     -> pipe2(fds, 0)
 #   SXR_DUP3         dup2(old, new)                -> dup3(old, new, 0)
 #   SXR_PPOLL        poll(fds, nfds, ms)           -> ppoll(fds, nfds, &timespec or NULL, NULL, 0)
 #   SXR_EPOLL_PWAIT  epoll_wait(ep, ev, max, ms)   -> epoll_pwait(ep, ev, max, ms, NULL, 0)
-# riscv64 never had renameat (38), only renameat2 (276): a row one backend does not take is not emitted there.
+# riscv64 Linux never had renameat (38), only renameat2 (276): a row one backend does not take is not emitted there. A
+# riscv64 kernel image asks no Linux and has aarch64's number, 38, for both calls: 264 is a plain renumber there.
 #
 # ⛔ ORDER, for aarch64: a row whose SOURCE is an earlier row's PRODUCT takes that row's result and renumbers it again
 # (flock below poll would turn every ppoll 73 into flock). tests/gates/platform/esysxlat_row_order.sh fails on any such
@@ -108,9 +109,10 @@ fn SYSX_ROWS(S): i64 {
     SYSX_ROW(S, 6, 79, SXR_LSTAT_AT);         # lstat -> newfstatat
     # ORDER: rename above fsync, which leaves 82. Unrouted, 82 ran fsync and every `cyrius build` on aarch64 left its
     # output under the temporary name.
-    SYSX_ROW(S, 82, 38, SXR_RENAME_AT);       # rename -> renameat    (aarch64)
-    SYSX_ROW(S, 82, 276, SXR_RENAME_AT2);     # rename -> renameat2   (riscv64)
-    SYSX_ROW(S, 264, 276, SXR_RENAMEAT2);     # renameat -> renameat2 (riscv64, whose peer spells SYS_RENAMEAT 264)
+    # A riscv64 kernel image takes aarch64's row for rename, and 264 as a renumber to 38.
+    SYSX_ROW(S, 82, 38, SXR_RENAME_AT);       # rename -> renameat    (aarch64, riscv64 kernel image)
+    SYSX_ROW(S, 82, 276, SXR_RENAME_AT2);     # rename -> renameat2   (riscv64 Linux)
+    SYSX_ROW(S, 264, 276, SXR_RENAMEAT2);     # renameat -> renameat2 (riscv64 Linux, whose SYS_RENAMEAT is 264)
     # ORDER: symlink above utimensat, which leaves 88.
     SYSX_ROW(S, 88, 36, SXR_SYMLINK_AT);      # symlink -> symlinkat
     # The aarch64 peer spells these three by their x86 numbers: natively they are 79, 88 and 48, sources above (getcwd,

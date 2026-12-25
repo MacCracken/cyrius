@@ -4020,6 +4020,15 @@ sankoch::zstd_decompress/4
 sankoch::zstd_decompress_capped/5
 sankoch::zstd_decompress_with_ratio_cap/5
 sankoch::zstd_frame_content_size/2
+sbi::sbi_boot_dtb/0
+sbi::sbi_boot_hart/0
+sbi::sbi_call/5
+sbi::sbi_has/1
+sbi::sbi_putc/1
+sbi::sbi_puts/1
+sbi::sbi_reboot/0
+sbi::sbi_shutdown/0
+sbi::sbi_write/2
 security::landlock_abi/0
 security::landlock_fs_rights/1
 sha1::sha1/3

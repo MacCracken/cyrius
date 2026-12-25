@@ -11,8 +11,20 @@
 # number in a VARIABLE calls one stub all such sites share (ESYSX_STUBS). Both load the arguments into a0-a5 and the
 # number into a7; t0, t1 and t2 are written, ra never is, so a `#naked` fn needs nothing special. CHANGELOG [6.8.1]
 #
+# IN A KERNEL IMAGE there is no Linux to ask, and an `ecall` calls the firmware, which would take the number as an
+# extension's of its own: 8, Linux's getxattr, powers the machine off. So no call here is an `ecall` there. It takes a
+# trap, as x86_64's and aarch64's kernel images do: the registers are loaded as for Linux, and the instruction is the
+# 4-byte `ebreak` (scause 3). The program's own trap handler may serve it: it reads a7 and a0-a5, writes the answer to
+# a0 and moves sepc on by 4. Without a handler the image stops (EKERNEL_START, emit.cyr). What differs from Linux:
+#   the number  is the one aarch64's kernel image leaves in x8 for the call by its name, so one handler serves both:
+#               renameat (38) for x86_64's rename and for SYS_RENAMEAT, where riscv64 Linux has renameat2 alone. A raw
+#               264, which is SYS_RENAMEAT here, stays 264 on aarch64
+#   no row      the number is handed on as it is, as on aarch64: whether it is a call is the handler's to say
+#   an exit     (60, 1093, 1094, and no other number) stops the core, and is no trap
+# The firmware's own calls are lib/sbi.cyr's. The user's D2. CHANGELOG [6.8.4]
+#
 # The driver includes this after the backend's emit.cyr and calls ESYSX_STUBS between EEXIT and FIXUP; FIXUP calls
-# `_rvs_stubs_drained`. What it needs of the backend is EW, and EPUSHR's 16-byte slots.
+# `_rvs_stubs_drained`. What it needs of the backend is EW, `_rv_halt`, and EPUSHR's 16-byte slots.
 
 include "src/backend/common/syscall_rows.cyr"
 include "src/common/syscall_xlat_riscv64.cyr"
@@ -23,7 +35,21 @@ fn _rvs_addi(S, rd, rs, imm): i64 { return EW(S, ((imm & 0xFFF) << 20) | (rs << 
 fn _rvs_li(S, rd, v): i64 { return _rvs_addi(S, rd, 0, v); }   # v in [-2048, 2047]
 fn _rvs_mv(S, rd, rs): i64 { return _rvs_addi(S, rd, rs, 0); }
 fn _rvs_ld_sp(S, rd, off): i64 { return EW(S, (off << 20) | (RVS_SP << 15) | 0x3003 | (rd << 7)); }
-fn _rvs_ecall(S): i64 { return EW(S, 0x73); }
+# 1 in a kernel image.
+fn _rvs_kernel(S): i64 {
+    if (L64(S + 0x18FCA0) == 1) { return 1; }
+    return 0;
+}
+# The call itself, once the registers hold it.
+fn _rvs_trap(S): i64 {
+    if (_rvs_kernel(S) == 1) { return EW(S, 0x00100073); }   # ebreak
+    return EW(S, 0x73);                                      # ecall
+}
+# A conditional branch to `d` bytes from itself: beq 0, bne 1.
+fn _rvs_b(f3, rs1, rs2, d): i64 {
+    var hi = (((d >> 12) & 1) << 31) | (((d >> 5) & 0x3F) << 25);
+    return hi | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | (((d >> 1) & 0xF) << 8) | (((d >> 11) & 1) << 7) | 0x63;
+}
 
 # ── the rows ──────────────────────────────────────────────────────────────────────────────────────────────────────
 # One walk of the table does two things: with `_rvs_q` >= 0 it looks that number up (its row's native number into
@@ -32,7 +58,10 @@ var _rvs_q = 0 - 1;
 var _rvs_dst = 0 - 1;
 var _rvs_shape = 0;
 fn SYSX_ROW(S, src, dst, shape): i64 {
-    if (shape == SXR_RENAME_AT) { return 0; }   # riscv64 never had renameat (38): the next row is its rename
+    if (_rvs_kernel(S) == 1) {                  # aarch64's numbers: renameat for both
+        if (shape == SXR_RENAME_AT2) { return 0; }
+        if (shape == SXR_RENAMEAT2) { dst = 38; shape = SXR_RENUM; }
+    } elif (shape == SXR_RENAME_AT) { return 0; }   # riscv64 never had renameat (38): the next row is its rename
     if (src >= 1000) { return 0; }              # the private band: here 1000 + N needs no row
     if (_rvs_q < 0) { return _rvs_arm(S, src, dst, shape); }
     if (src == _rvs_q && _rvs_dst < 0) { _rvs_dst = dst; _rvs_shape = shape; }
@@ -76,9 +105,10 @@ fn _rvs_body(S, shape): i64 {
         return _rvs_li(S, RVS_A2, rm);
     }
     if (shape == SXR_SYMLINK_AT) { _rvs_mv(S, RVS_A2, RVS_A1); return _rvs_li(S, RVS_A1, 0 - 100); }
-    if (shape == SXR_RENAME_AT2) {
+    if (shape == SXR_RENAME_AT || shape == SXR_RENAME_AT2) {
         _rvs_mv(S, RVS_A0 + 3, RVS_A1); _rvs_mv(S, RVS_A1, RVS_A0);
         _rvs_li(S, RVS_A0, 0 - 100); _rvs_li(S, RVS_A2, 0 - 100);
+        if (shape == SXR_RENAME_AT) { return 0; }
         return _rvs_li(S, RVS_A0 + 4, 0);
     }
     if (shape == SXR_RENAMEAT2) { return _rvs_li(S, RVS_A0 + 4, 0); }
@@ -123,6 +153,10 @@ fn ESCPOPS(S, n, lit): i64 {
     if (lit >= 0) {
         nr = _rvs_route(S, lit);
         _rvs_report(S, lit, nr);
+        if (nr < 0 && _rvs_kernel(S) == 1) {        # handed on: as it is, or 1000 + N past one addi's reach by the stub
+            nr = lit;
+            if (lit >= 1000) { lit = 0 - 1; }
+        }
         if (nr < 0) {
             _rvs_addi(S, RVS_SP, RVS_SP, n * 16);
             return _rvs_li(S, RVS_A0, 0 - 38);      # -ENOSYS
@@ -134,24 +168,25 @@ fn ESCPOPS(S, n, lit): i64 {
         _rvs_ld_sp(S, RVS_A7, (n - 1) * 16);
         _rvs_addi(S, RVS_SP, RVS_SP, n * 16);
         _rvs_stub_site(S);
-        return _rvs_ecall(S);
+        return _rvs_trap(S);
     }
     if (_rvs_shape == SXR_PPOLL) {                  # its timespec takes the number's own slot
         if (n > 1) { _rvs_addi(S, RVS_SP, RVS_SP, (n - 1) * 16); }
         _rvs_body(S, SXR_PPOLL);
         _rvs_li(S, RVS_A7, nr);
-        _rvs_ecall(S);
+        _rvs_trap(S);
         return _rvs_addi(S, RVS_SP, RVS_SP, 16);
     }
     _rvs_addi(S, RVS_SP, RVS_SP, n * 16);
     _rvs_body(S, _rvs_shape);
     _rvs_li(S, RVS_A7, nr);
-    return _rvs_ecall(S);
+    if (_rvs_kernel(S) == 1 && (lit == 60 || lit == 1093 || lit == 1094)) { return _rv_halt(S); }
+    return _rvs_trap(S);
 }
 
 # ── the shared stub ───────────────────────────────────────────────────────────────────────────────────────────────
-# A site is `auipc t1, hi; jalr t0, lo(t1)`, written blank here and patched by ESYSX_STUBS, then the ecall; t0 is the
-# standard's second link register, so ra stays the function's own. The stub returns to the ecall (0(t0)), or past it
+# A site is `auipc t1, hi; jalr t0, lo(t1)`, written blank here and patched by ESYSX_STUBS, then the trap; t0 is the
+# standard's second link register, so ra stays the function's own. The stub returns to the trap (0(t0)), or past it
 # (4(t0)) when it has the answer already.
 # ⛔ The pair has no fixup-table entry: a pass that moves code must repair it, and a driver that never calls ESYSX_STUBS
 # would ship sites that call themselves, so FIXUP asks `_rvs_stubs_drained`.
@@ -183,7 +218,7 @@ fn _rvs_arm(S, src, dst, shape): i64 {
         _rvs_addi(S, RVS_SP, RVS_SP, 0 - 16);
         _rvs_body(S, shape);
         _rvs_li(S, RVS_A7, dst);
-        _rvs_ecall(S);
+        _rvs_trap(S);
         _rvs_addi(S, RVS_SP, RVS_SP, 16);
         EW(S, 0x00428067);                          # jr 4(t0)
     } else {
@@ -191,22 +226,46 @@ fn _rvs_arm(S, src, dst, shape): i64 {
         _rvs_li(S, RVS_A7, dst);
         EW(S, 0x00028067);                          # jr t0
     }
-    var d = GCP(S) - at;                            # under 4096, a branch's reach, by the shapes above
-    store32(_codebuf_base + at, (((d >> 5) & 0x3F) << 25) | (RVS_T1 << 20) | (RVS_A7 << 15) | 0x1000 |
-        (((d >> 1) & 0xF) << 8) | (((d >> 11) & 1) << 7) | 0x63);
+    # Under 4096, a branch's reach, by the shapes above.
+    store32(_codebuf_base + at, _rvs_b(1, RVS_A7, RVS_T1, GCP(S) - at));
     return 0;
 }
-# Called by the driver between EEXIT and FIXUP: outside every function, so nothing falls into the stub.
-fn ESYSX_STUBS(S): i64 {
-    if (_rvs_ns == 0) { return 0; }
+# The stub's first words, which say what is no row: 1000 + N is N. Returns where a site's jump goes.
+fn _rvs_stub_head(S): i64 {
+    if (_rvs_kernel(S) == 1) { return _rvs_kernel_head(S); }
     var stub = GCP(S);
     _rvs_li(S, RVS_T1, 1000);
     EW(S, 0x0068C663);                              # blt a7, t1, +12
     _rvs_addi(S, RVS_A7, RVS_A7, 0 - 1000);
     EW(S, 0x00028067);                              # jr t0
+    return stub;
+}
+# A kernel image's, behind the loop an exit goes to.
+fn _rvs_kernel_head(S): i64 {
+    var halt = GCP(S);
+    _rv_halt(S);
+    var stub = GCP(S);
+    _rvs_li(S, RVS_T1, 60);
+    EW(S, _rvs_b(0, RVS_A7, RVS_T1, halt - GCP(S)));
+    _rvs_li(S, RVS_T1, 1000);
+    EW(S, 0x0068CC63);                              # blt a7, t1, +24
+    _rvs_addi(S, RVS_A7, RVS_A7, 0 - 1000);
+    _rvs_addi(S, RVS_T1, RVS_A7, 0 - 93);           # 1093 and 1094
+    EW(S, 0x00233313);                              # sltiu t1, t1, 2
+    EW(S, _rvs_b(1, RVS_T1, 0, halt - GCP(S)));
+    EW(S, 0x00028067);                              # jr t0
+    return stub;
+}
+# Called by the driver between EEXIT and FIXUP: outside every function, so nothing falls into the stub.
+fn ESYSX_STUBS(S): i64 {
+    if (_rvs_ns == 0) { return 0; }
+    var stub = _rvs_stub_head(S);
     SYSX_ROWS(S);
-    _rvs_li(S, RVS_A0, 0 - 38);                     # no row: -ENOSYS
-    EW(S, 0x00428067);                              # jr 4(t0)
+    if (_rvs_kernel(S) == 1) { EW(S, 0x00028067); }   # no row: jr t0, the number as it is
+    else {
+        _rvs_li(S, RVS_A0, 0 - 38);                 # no row: -ENOSYS
+        EW(S, 0x00428067);                          # jr 4(t0)
+    }
     var i = 0;
     while (i < _rvs_ns) {
         var at = _codebuf_base + load64(_rvs_sl + i * 8);
@@ -242,7 +301,11 @@ fn _rvs_stubs_drained(): i64 {
 # ── what a wrong number is told ───────────────────────────────────────────────────────────────────────────────────
 # The warning for a literal `n` that runs nothing, `nr` its native number (-1: none), once per site. The rule above is
 # the same in every `#ifdef` region, so unlike aarch64's this one asks no region. CHANGELOG [6.8.1]
+# A kernel image hands every number on, so there only x86_64's name for one that no row takes is worth a word: the
+# handler sees x86_64's number among the others'. A number of the program's own is its own affair. CHANGELOG [6.8.4]
 fn _rvs_report(S, n, nr): i64 {
+    var km = _rvs_kernel(S);
+    if (km == 1) { if (n >= 1000 || _SYSX_RV_X86(n) == 0) { return 0; } }
     if (n >= 1000) {
         if (n - 1000 > _SYSX_RV_LAST() && nr >= 0) { return 0; }   # a call newer than the table: the kernel's to judge
         if (n - 1000 <= _SYSX_RV_LAST()) { if (_SYSX_RV_NAME(n - 1000) != 0) { return 0; } }
@@ -266,7 +329,11 @@ fn _rvs_report(S, n, nr): i64 {
     } else {
         _ew(" is x86_64's `", 14);
         PRSTR(xn);
-        _ew("`, which is not translated for riscv64: the call answers -ENOSYS.", 65);
+        if (km == 1) {
+            _ew("`, which is not translated for riscv64: the trap has ", 53);
+            PRNUM(n);
+            _ew(" as it is.", 10);
+        } else { _ew("`, which is not translated for riscv64: the call answers -ENOSYS.", 65); }
         _rvs_report_use(n, xn);
     }
     var here = _SYSX_RV_NAME(n);

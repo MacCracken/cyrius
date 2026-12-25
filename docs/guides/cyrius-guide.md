@@ -6663,7 +6663,7 @@ many modules you declare.
 ### Kernel-mode module restriction — `#host_only` (v6.5.24)
 
 A stdlib module that depends on a host OS marks itself with `#host_only` in column 0. A
-bare-metal build — `--target=<arch>-bare-metal-elf` (which sets `CYRIUS_KERNEL=1`) or a
+bare-metal build — a bare-metal `--target` (which sets `CYRIUS_KERNEL=1`) or a
 source `kernel;` declaration — that **includes** such a module now fails with a message
 naming it, instead of compiling silently and faulting at runtime inside the kernel:
 
@@ -9037,9 +9037,9 @@ barrier is the full-system one, `sy`. `param_load` takes `x0` to `x30` by its wh
 other operand is refused, naming it (6.7.16: `param_load(x31, 0)` loaded `x3`, and
 `param_load(x0abc, 0)` loaded `x0`).
 
-On riscv64 (6.8.1) they are `nop`, `ret`, `ecall`, `ebreak`, `wfi`, `fence.i`, `fence.tso`, `fence`
-and `param_load(reg, idx)`. `fence` takes what has to be done before it and what may only be done
-after it, each some of the letters `iorw` in that order: `fence rw, w`. Alone it is the full one,
+On riscv64 (6.8.1) they are `nop`, `ret`, `ecall`, `ebreak`, `wfi`, `sret` (6.8.4: back from a trap, as aarch64's
+`eret`), `fence.i`, `fence.tso`, `fence` and `param_load(reg, idx)`. `fence` takes what has to be done before it and
+what may only be done after it, each some of the letters `iorw` in that order: `fence rw, w`. Alone it is the full one,
 `fence iorw, iorw`. `param_load` takes an integer register by its ABI name (`a0` to `a7`, `t0` to
 `t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register. A block's raw bytes may be a
 compressed instruction's two, and may end on one: the program runs on past it.
@@ -9080,6 +9080,90 @@ error:lib/dd.cyr:1:1: `shared;` must sit in the build's entry file - it switches
     shared;
     ^
 ```
+
+A bare-metal `--target` makes a kernel image of any source, with a `kernel;` line or without one:
+`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's two below. `[sections] base` in
+cyrius.cyml is where the image is loaded. The build says where it is entered, as the file it wrote says it:
+
+```text
+compile src/kernel.cyr -> build/kernel [x86_64] OK (664 bytes)
+  kernel: entry 0x1000a8, load base 0x100000 (x86_64 ELF64 multiboot2)
+```
+
+Through 6.8.3 that line was worked out from cyrius.cyml alone, so it was wrong when the base came from the shell's
+`CYRIUS_KERNEL_BASE`, when the compiler did not take the base (`"0X200000"`), and with `--pie`.
+
+### A riscv64 kernel image (6.8.4)
+
+```sh
+cyrius build --target=riscv64-bare-metal-elf src/kernel.cyr build/kernel.elf    # for a loader that reads an ELF
+cyrius build --target=riscv64-bare-metal-bin src/kernel.cyr build/kernel.bin    # the image alone: U-Boot's `booti`
+qemu-system-riscv64 -M virt -nographic -kernel build/kernel.elf                 # QEMU takes either one
+```
+
+`cycc_riscv64` writes a kernel image for a `kernel;` source, and for any source under `CYRIUS_KERNEL=1`, which both targets
+set. It runs in supervisor mode on a machine whose firmware is under it (OpenSBI, on QEMU's `virt` machine and on the
+boards).
+
+**What starts it.** The image begins with the 64-byte boot header that U-Boot's `booti` and Linux's own images have, and
+the header's first word jumps over the rest. The ELF has that image as its one segment; `riscv64-bare-metal-bin`
+(`CYRIUS_KERNEL_FLAT=1` for the compiler itself) writes the image alone, for a loader that reads no ELF. An x86_64 or
+aarch64 kernel image has no such form: that knob leaves it the ELF it is. No address in the riscv64 image's code is
+absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base
+(`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF tells its loader. It is `0x80200000` when nothing sets
+it: there QEMU's firmware starts a program. A base that is no multiple of 4096 above 0 is refused:
+
+```text
+error: CYRIUS_KERNEL_BASE=0x80200100 (`[sections] base`) is no load address for a riscv64 kernel image: write a multiple of 4096 above 0, as 0x80200000
+```
+
+**What the program finds.** Paging and interrupts are off (`satp`, `sstatus.SIE` and `sie` are 0). `sp` is the top of a
+64 KiB stack behind the globals, with nothing that catches an overflow. Every zero global is 0, the float registers work,
+and `tp` is 0. The trap vector is a loop that stops the core, so a trap before the program sets `stvec` ends the run. The
+globals' initializers run first and then the top level, as on aarch64; `fn main` is not called in a kernel image, on any
+target. The end of the top level stops the core: it waits with its interrupts off, for good.
+
+**`syscall(..)` takes a trap**, as in an x86_64 or aarch64 kernel image: there is no Linux to answer it. It never calls the
+firmware. The registers are the ones a Linux call has: the arguments in `a0` to `a5` and the number in `a7`. The instruction
+is the 4-byte `ebreak`, so `scause` is 3. A trap handler of the program's own can serve it: it reads those registers,
+writes the answer to `a0`, moves `sepc` on by 4 and returns with `sret`. Without a handler the core stops at the first call.
+The number is translated as for Linux, so `syscall(1, ..)` and `syscall(SYS_WRITE, ..)` both arrive as 64. By name, each
+call has the number an aarch64 image has in `x8` (`rename` and `SYS_RENAMEAT` are 38 there and here; a raw 264, riscv64's
+own spelling of `SYS_RENAMEAT`, is 38 here and 264 there). A number nothing translates arrives as it is written; one of
+x86_64's, as a literal, is warned of:
+
+```text
+warning:<source>:4:1: syscall 231 is x86_64's `exit_group`, which is not translated for riscv64: the trap has 231 as it is. Use SYS_EXIT_GROUP from lib/syscalls.cyr. (riscv64's own 231, `munlockall`, is written 1231.)
+```
+
+**An exit stops the core**, without a trap: `syscall(60, ..)`, 1093 and 1094, the numbers that end a riscv64 Linux program,
+by a literal or in a variable. So does `sys_exit`. `panic`, and each abort of the stdlib that has a message, writes it
+first, and that write is a system call: with no handler the core stops there, and the message is not seen.
+
+**The firmware's own calls are `lib/sbi.cyr`'s**: a console, power off and restart, for a program that has no driver yet.
+
+```
+kernel;
+include "lib/sbi.cyr"
+
+sbi_puts("hello from the image\n");
+if (sbi_boot_dtb() == 0) { sbi_puts("no device tree\n"); }
+sbi_shutdown();
+```
+
+Text goes through the firmware's debug console extension, or through the old console call where the firmware lacks it.
+A firmware may have neither. Then `sbi_puts` answers an error and the screen stays empty although the image runs.
+`sbi_boot_hart()` and `sbi_boot_dtb()` are what the firmware passed at the start: the number of the core, and the address
+of the device tree. `sbi_call(ext, fid, x0, x1, x2)` makes any other call. Outside a riscv64 kernel image, in a riscv64
+Linux program too, these calls ask nobody and answer -2 (`sbi_has` and `sbi_boot_dtb` 0).
+
+Some firmware cannot power its machine off. There `sbi_shutdown()` stops the core and does not come back, and the machine
+stays on.
+
+`programs/boot_sbi.cyr` is a whole program for QEMU and for a board. It takes a trap in a handler of its own and returns
+from it with `sret`, says which core it runs on and which of the two calls carries its text, and powers the machine off.
+
+### Dead code
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
@@ -9143,7 +9227,7 @@ every address of them is patched again. With the flag unset nothing is dropped, 
 (`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`); with it set the
 advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory, a PE's
 `SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
-`CYRIUS_WX=0` too), PE and Mach-O, and on riscv64 ELF (6.8.1: `--pie` and `CYRIUS_WX=0` too); `object;` and
+`CYRIUS_WX=0` too), PE and Mach-O, and on riscv64 ELF (6.8.1: `--pie`, `CYRIUS_WX=0` and, since 6.8.4, `kernel;` too); `object;` and
 cx have no dead-code pass. Until 6.7.21 every global
 was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
 
@@ -11431,7 +11515,7 @@ var host = hostname();     # warning: in a kernel build the initializer of 'host
 ```
 
 It is a warning, not an error, and it is only issued where it is true: not by a host build,
-not by an aarch64 kernel build (it runs the initializers before the program), and not by an
+not by an aarch64 or riscv64 kernel build (they run the initializers before the program), and not by an
 EFI application that defines `efi_main` (`CYRIUS_TARGET_EFI=1`: they run before `efi_main` is
 called). The fix is a constant, an assignment in the program, or a function that returns the
 value (a string literal inside a fn is an address baked into its code).
@@ -12217,8 +12301,9 @@ userspace target), `--aarch64` (ARM64 cross-compile), `--riscv64` (riscv64 Linux
 triple) each select a different emit target, and since 6.7.12 two of them are refused by name
 before anything resolves or compiles — `error: --win and --aarch64 select two emit targets; pass
 one`, rc 1, no output — on every verb that takes the target block (`build`, `run`, `test`, …). The
-one consistent pair, `--aarch64 --target=aarch64-bare-metal-elf`, is accepted and builds exactly
-what the `--target` alone does (decision D20). Through 6.7.11 a combination silently kept one:
+consistent pairs are accepted and build exactly what the `--target` alone does:
+`--aarch64 --target=aarch64-bare-metal-elf` (decision D20), and `--riscv64` with either riscv64
+bare-metal target (6.8.4). Through 6.7.11 a combination silently kept one:
 `--win --aarch64` built the aarch64 ELF, `--win --agnos` a PE matching neither, and
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
@@ -12255,7 +12340,7 @@ meant (`--target=aarch64`, `--target=win`, `--target=CX`, `--cx`):
 ```text
 error: cyrius build: unknown --target 'aarch64'
   for that target pass --aarch64
-  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf and --target=aarch64-bare-metal-elf
+  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf, --target=aarch64-bare-metal-elf, --target=riscv64-bare-metal-elf and --target=riscv64-bare-metal-bin
 ```
 
 The compiler takes ONE output format from its own environment by the same rule. `CYRIUS_TARGET_WIN=1`
@@ -12318,14 +12403,16 @@ its per-target compiles; a knob exported in the shell now stops a direct run, a 
 ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
 environment, knobs included) with the line — unset it.
 
-`cycc_riscv64` (6.8.1) writes a riscv64 ELF executable alone and refuses the same knobs before the compile,
-rc 1, no output, naming the first one set, `CYRIUS_MACHO_ARM=1` before the others and `CYRIUS_KERNEL=1` last:
+`cycc_riscv64` (6.8.1) writes riscv64 ELF, and refuses the same knobs before the compile, rc 1, no output, naming the
+first one set, `CYRIUS_MACHO_ARM=1` before the others:
 
 ```text
 error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.
 error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.
-error: CYRIUS_KERNEL=1 is not supported for riscv64 ELF output: this backend writes no kernel image
 ```
+
+`CYRIUS_KERNEL=1` gives a kernel image since 6.8.4 ([A riscv64 kernel image](#a-riscv64-kernel-image-684)); through 6.8.3
+it was refused by name.
 
 PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
 `CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
@@ -12343,7 +12430,7 @@ the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TA
 `cycc.exe`'s ELF mode (`CYRIUS_TARGET_WIN=0`), still build.
 
 The cx compiler (`cycc_cx`) writes cx bytecode alone — a `.cyx`, which `cxvm` runs — so since 6.7.21
-(a44) it answers every output knob another compiler reads. The two that shape a kernel image only
+(a44) it answers every output knob another compiler reads. The three that shape a kernel image only
 leave the `.cyx` alone (below); the seven that name a format or mode it cannot write are refused,
 before the compile, rc 1, no output, one line naming the first set in `cycc`'s order:
 `CYRIUS_MACHO_ARM=1` (`cycc`'s line), the x86-only formats (`CYRIUS_TARGET_EFI=1` over
@@ -12359,7 +12446,7 @@ error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm p
 ```
 
 Through 6.7.20 it read none of them and wrote its plain `.cyx`, rc 0, without a word. Any `=0` names
-nothing; `CYRIUS_ELF64_KERNEL` and `CYRIUS_KERNEL_BASE` shape a kernel image only, which cx refuses,
+nothing; `CYRIUS_ELF64_KERNEL`, `CYRIUS_KERNEL_BASE` and `CYRIUS_KERNEL_FLAT` shape a kernel image only, which cx refuses,
 so alone they leave the `.cyx` as `cycc` leaves its image; `--version` still answers
 (`--syntax-only` does not escape the refusal, as on `cycc`). Every build of `cycc_cx` answers alike
 — on Linux, as a PE (`CYRIUS_TARGET_WIN=1 cycc < src/main_cx.cyr`), on a Mac, for agnos: the knobs
@@ -12375,7 +12462,8 @@ module cx cannot compile (`tls`, `sigil` and `sandhi`, `ws_server` and `yantra`,
 have) builds for cx with `--no-deps`, and its source includes what it uses.
 Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
 `tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
-fixed format, or a kernel-image knob where kernel images are refused or ELF64 always.
+fixed format, a kernel-image knob where kernel images are refused or ELF64 always, or `CYRIUS_KERNEL_FLAT`, which takes
+the ELF off a riscv64 kernel image: an x86_64 or aarch64 one has no such form and stays an ELF.
 
 ### Conditional Compilation
 
@@ -13316,11 +13404,11 @@ cyrius build --agnos src/main.cyr build/myapp
 CYRIUS_TARGET_AGNOS=1 cycc < ...
 ```
 
-The Windows and macOS CLIs **refuse** `--agnos` and both bare-metal targets
-(`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`) by name, rc 1, before
-anything compiles: their compilers emit PE or Mach-O only. The aarch64 Linux CLI refuses
-`--agnos` and `--target=x86_64-bare-metal-elf` the same way (6.7.12): its compiler emits aarch64
-only (since 6.7.21's a43 it refuses `CYRIUS_TARGET_AGNOS=1` itself: *Cross-Building for Windows*)
+The Windows and macOS CLIs **refuse** `--agnos` and every bare-metal target
+(`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's `-elf` and
+`-bin`) by name, rc 1, before anything compiles: their compilers emit PE or Mach-O only. The
+aarch64 Linux CLI refuses `--agnos`, `--target=x86_64-bare-metal-elf` (6.7.12) and the two
+riscv64 ones (6.8.4) the same way: its compiler emits aarch64 only (since 6.7.21's a43 it refuses `CYRIUS_TARGET_AGNOS=1` itself: *Cross-Building for Windows*)
 — through 6.7.11 it wrote a plain aarch64 binary (or an aarch64 image under an x86_64 kernel line)
 at rc 0 — while `--target=aarch64-bare-metal-elf` stays allowed
 there. Build agnos and x86_64 kernel images on an x86_64 Linux host. On the aarch64 Linux CLI
@@ -13329,14 +13417,16 @@ honours `CYRIUS_KERNEL` (6.7.13): `--aarch64` is a no-op there, and the bare-met
 aarch64 kernel image. Through 6.7.12 both looked for `cycc_aarch64` — the x86_64-hosted cross
 compiler, which no aarch64 host can run — and failed with `compiler not found`.
 
-The riscv64 Linux CLI refuses `--agnos`, `--win`, `--aarch64` and both bare-metal targets the same way (6.8.2):
-its compiler emits riscv64 only, and `--riscv64` is a no-op there. `--riscv64` runs `cycc_riscv64`, a program for
-x86_64 Linux, so the Windows, macOS and aarch64 Linux CLIs refuse it.
+The riscv64 Linux CLI refuses `--agnos`, `--win`, `--aarch64` and the x86_64 and aarch64 bare-metal targets the same
+way (6.8.2): its compiler emits riscv64 only, and `--riscv64` is a no-op there. It builds both riscv64 kernel images
+(6.8.4). `--riscv64` runs `cycc_riscv64`, a program for x86_64 Linux, so the Windows, macOS and aarch64 Linux CLIs
+refuse it, and those two images with it.
 
 ```
 error: --agnos is not available from the Windows CLI: cycc.exe emits PE only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the macOS CLI: cycc emits Mach-O only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build agnos / x86_64 bare-metal images on x86_64 Linux)
+error: --target=riscv64-bare-metal-elf is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 bare-metal images on x86_64 or riscv64 Linux)
 error: --aarch64 is not available from the riscv64 Linux CLI: its cycc emits riscv64 only (build aarch64 programs on x86_64 or aarch64 Linux)
 error: --riscv64 is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 programs on x86_64 or riscv64 Linux)
 ```
@@ -13934,7 +14024,7 @@ and riscv64 is one since 6.8.2. These are the exceptions:
 | A program with | on riscv64 |
 |---|---|
 | an `async fn` that awaits in its own body | refused by name, as on aarch64 and cx. An `async fn` that does not, and an `await` outside one, work |
-| `kernel;` or `shared;` | refused: `` error: `kernel;` is not supported for riscv64 ELF output `` |
+| `shared;` | refused: `` error: `shared;` is not supported for riscv64 ELF output `` |
 | `object;` | refused, as on aarch64: `unexpected object` |
 | `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan`, and no `include "lib/math.cyr"` | refused, naming the include, as on aarch64 |
 | one of those five, with the include | the last bit can differ from x86_64's, which computes them on its x87 unit; riscv64 gives aarch64's bits. Both are within 1 ulp. `_f64_exp_polyfill` and its four kin give the same bits on every target ([Math Builtins](#math-builtins)) |
@@ -13956,10 +14046,10 @@ cat cbt/cyrius.cyr | build/cycc_riscv64 > cyrius && chmod +x cyrius             
 ```
 
 With the last two in one directory on the machine, `cyrius build` there makes riscv64 programs with no option. It refuses
-`--aarch64`, `--win`, `--agnos` and the bare-metal targets by name.
+`--aarch64`, `--win`, `--agnos` and the x86_64 and aarch64 bare-metal targets by name; riscv64's own two build there.
 
 In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
-or a `dyn`.
+or a `dyn`. Through 6.8.3 it refused `kernel;` too.
 
 ## Position-Independent Executables (PIE) (v6.1.6)
 
@@ -14334,8 +14424,9 @@ See `programs/` for example programs (beside the toolchain's own tools and targe
 - **Algorithms**: fizzbuzz, primes, sieve, collatz, ackermann, gcd, brainfuck, life, xor
 - **Data structures**: struct_list (linked list), alloctest (heap), strtype (fat strings)
 - **Systems**: bitfield (PTE/GDT/IDT), asmtest (18 mnemonics), points (nested structs + typed ptrs)
-- **Kernel**: kernel_hello (VGA), isr_stub (interrupt patterns), boot_serial (the `kernel;`
-  program `scripts/qemu-boot-gate.sh` really boots under QEMU)
+- **Kernel**: kernel_hello (VGA), isr_stub (interrupt patterns), boot_serial and
+  boot_sbi (the x86_64 and the riscv64 `kernel;` program `scripts/qemu-boot-gate.sh` really boots
+  under QEMU)
 
 The AGNOS kernel itself is **not** in this repo — it lives in the separate `agnos` repo and
 is built with this toolchain.

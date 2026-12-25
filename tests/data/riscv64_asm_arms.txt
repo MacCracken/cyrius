@@ -67,6 +67,15 @@ lib/math.cyr:f64_fma e2000553 fmv.x.d a0, ft0
 lib/math.cyr:f64_fma fea43023 sd a0, -32(s0)
 lib/sakshi.cyr:_sk_now_ticks c0102573 rdtime a0
 lib/sakshi.cyr:_sk_now_ticks fea43c23 sd a0, -8(s0)
+lib/sbi.cyr:_sbi_ecall 00050893 mv a7, a0
+lib/sbi.cyr:_sbi_ecall 00058813 mv a6, a1
+lib/sbi.cyr:_sbi_ecall 00060513 mv a0, a2
+lib/sbi.cyr:_sbi_ecall 00068593 mv a1, a3
+lib/sbi.cyr:_sbi_ecall 00070613 mv a2, a4
+lib/sbi.cyr:_sbi_ecall 00000073 ecall
+lib/sbi.cyr:_sbi_ecall 00078463 beqz a5, 1f
+lib/sbi.cyr:_sbi_ecall 00b7b023 sd a1, 0(a5)
+lib/sbi.cyr:_sbi_ecall 00008067 1: ret
 lib/sigil.cyr:_sigil_tp_base 00020513 mv a0, tp
 lib/sigil.cyr:_sigil_tp_base fea43c23 sd a0, -8(s0)
 lib/thread.cyr:_thread_spawn ff843503 param_load(a0, 0)

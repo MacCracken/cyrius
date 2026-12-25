@@ -2801,6 +2801,16 @@ _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
 # merged by shifts) — booted under qemu-system-aarch64 (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
+# 6.8.4 — the same program (tests/fixtures/mem_chunks_kernel.cyr) in a riscv64 kernel image under qemu-system-riscv64:
+# the bytes are right at every offset (exit 77 without it). QEMU's riscv64 faults on no unaligned word; aarch64's does.
+_chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_riscv64.sh"
+
+# 6.8.4 — a riscv64 kernel image boots under QEMU's own firmware, as an ELF and as the image alone, and from a loader that
+# leaves junk in the registers and behind the image: the entry (stack, .bss, tp, FPU, trap vector), the firmware's
+# console and reset, a trap taken and returned with `sret`, a syscall as a trap that a handler answers, and what stops
+# the core (an exit, the end, a trap with no handler) (exit 77 without qemu-system-riscv64).
+_chk_gate "$ROOT/tests/gates/platform/riscv64_kernel_boots.sh"
+
 # 6.6.13 (M3) — inside a closure, copying a captured struct copies its bytes
 # (tests/tcyr/crossos/closure_capture_struct_copy.tcyr runs the copies on every host). This pins
 # the compile-time half: a captured struct or vector of ANOTHER type is refused by name in the field
@@ -3027,8 +3037,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/api_surface_variadic_arity.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cyrdoc_doc_block.sh"
 # 6.7.12 (D20) — ONE emit target per run: two of --aarch64 / --win / --agnos / --target=<v> are refused
 # by name before anything resolves or compiles (`--win --aarch64` built the aarch64 ELF at rc 0,
-# `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); the consistent pair
-# `--aarch64 --target=aarch64-bare-metal-elf` builds as the --target alone; each single unchanged.
+# `--aarch64 --target=js` an aarch64 ELF named .js after reading stdin); a pair that names one target builds as the
+# --target alone: `--aarch64 --target=aarch64-bare-metal-elf` here, and since 6.8.4 `--riscv64` with either riscv64
+# bare-metal target (cli_riscv64_target.sh K3); each single unchanged. 6.8.4: the line that
+# says where a kernel image is entered is the file's own, whatever set the load base.
 _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 # 6.8.2 — the target that is named is the one a verb compiles for and runs, or the verb refuses it by name: `--target=cx`
 # and `--target=js` were read by `build` alone, so `cyrius run --target=cx a.cyr` ran an x86_64 program and
@@ -3036,7 +3048,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/target_selectors_exclusive.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cli_target_is_used_or_refused.sh"
 # 6.8.2 — `cyrius --riscv64` on x86_64 Linux: build, run, test and the other verbs write and run riscv64 programs, a dep's
 # `target = "riscv64"` is read (an x86_64 dep was taken for every architecture but aarch64), and a missing compiler or
-# qemu is named: `cyrius run --aarch64` without qemu exited 127 and printed nothing.
+# qemu is named: `cyrius run --aarch64` without qemu exited 127 and printed nothing. 6.8.4: --target=riscv64-bare-metal-elf
+# and -bin, a kernel image as an ELF and alone.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_riscv64_target.sh"
 # 6.8.2 — a cx guest has a command line and a stdin of its own (`cxvm p.cyx a b`, `cyrius run p.cyx a b`): cxvm read the
 # program from its stdin and nothing else, so a guest had neither and the CLI refused a .cyx's arguments.

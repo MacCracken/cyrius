@@ -17,11 +17,17 @@
 #   image    file(1) names the output, a static executable and with --pie a position-independent one; `li tp, 0` stands
 #            right before the landing's first instruction in both, and once: Linux starts a riscv64 program with the tp
 #            of the process that called execve, and qemu with 0, so no run under it shows this (6.8.2;
-#            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board)
+#            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board). (6.8.4) A kernel image has one `li tp, 0`
+#            too, in an entry of its own that turns the interrupts off (a loader may leave one enabled; no boot under
+#            QEMU shows it), reads no argc, and holds no `ecall`: the firmware would take it. Neither its
+#            system calls (by a literal, by a variable, an exit) nor its end write one. Its entry stores a0 and a1 in the
+#            globals `_sbi_a0` and `_sbi_a1`, declared above the program's first statement or below it, and stores
+#            nothing in a program without them. `asm { sret; }` is one word there, what a trap handler returns with
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
 #            constants; frames up to 70,000 bytes, nought to twenty parameters; branches, loops, a deep tail call; jumps,
 #            calls and conditions over more than 1 MiB) print what the same source prints on x86_64: as built, with --pie, and with
-#            CYRIUS_WX=0
+#            CYRIUS_WX=0. (6.8.4) lib/sbi.cyr's call to the firmware is not made in a Linux program, where the same
+#            instruction with the number 93 is an exit
 #
 # `--write` writes words.txt anew from the emitters and llvm-mc: read the diff, the assembly is what is judged.
 #
@@ -56,6 +62,14 @@
 # mutant: tail_call_links src/backend/riscv64/fixup.cyr _rv_patch_fn "_rv_pair(a, 0, target - coff)" => "_rv_pair(a, 1, target - coff)" -> "run: flow"
 # mutant: undefined_not_said src/backend/riscv64/fixup.cyr FIXUP "    _dce_undef_check(S, &live, fcnt_pre, fnc);\n" => "" -> "refused: a call of an undefined fn"
 # mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"
+# mutant: kernel_thread_pointer_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: a kernel image:"
+# mutant: kernel_interrupts_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x10401073);   # csrw sie, zero\n" => "" -> "image: a kernel image:"
+# mutant: kernel_end_calls_the_firmware src/backend/riscv64/emit.cyr EEXIT "    if (L64(S + 0x18FCA0) == 1) { return _rv_halt(S); }" => "" -> "image: a kernel image:"
+# mutant: kernel_registers_not_stored src/backend/riscv64/fixup.cyr FIXUP "        _rv_k_park(S, _rv_k_regs, \"_sbi_a0\", 7);\n" => "" -> "image: a0 and a1 in a kernel image's globals (above)"
+# mutant: kernel_registers_named_too_early src/backend/riscv64/emit.cyr EKERNEL_START "    _rv_k_regs = GCP(S);\n" => "    if (_find_gvar_by_name(S, \"_sbi_a0\", 7) >= 0) { _rv_k_regs = GCP(S); }\n" -> "image: a0 and a1 in a kernel image's globals (below)"
+# mutant: sret_is_mret src/backend/riscv64/emit.cyr _asm_rv_word "return 0x10200073;" => "return 0x30200073;" -> "image: asm { sret; }"
+# mutant: kernel_entry_reads_the_stack src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    if (L64(S + 0x18FCA0) != 0) { return 0; }" => "" -> "image: a kernel image:"
+# mutant: linux_asked_for_the_firmware lib/sbi.cyr _sbi_ask "    if (_sbi_a0[0] == 0 - 2) { return 0 - 2; }\n" => "" -> "run: sbi_call(93, ..)"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no qemu-riscv64, no file(1), no llvm-mc), named.
@@ -196,14 +210,46 @@ make_() {   # make_ <program> <mode>: $T/<program>.<mode>
 }
 make_ exit plain || true
 make_ exit pie || true
-# The landing starts by reading argc, `ld t0, 0(sp)`. An executable is the only image there is here (riscv64 refuses
-# `kernel;`, `shared;` and `object;` by name); one a host loads into its own process would have to keep the host's tp.
+# The landing starts by reading argc, `ld t0, 0(sp)`. (`shared;` and `object;` are refused by name: an image a host loads
+# into its own process would have to keep the host's tp.)
 for m in plain pie; do
     od -An -v -tx4 -w4 "$T/exit.$m" | tr -d ' ' | awk '$1 == "00000213" { n++ } $1 == "00013283" && !at { at = NR; b = p } { p = $1 }
         END { print (at ? b : "no landing"), n + 0 }' > "$T/tp"
     [ "$(cat "$T/tp")" = "00000213 1" ] && ok "image: the thread pointer starts 0 ($m)" \
         || bad "image: the thread pointer ($m): before the landing's first instruction, and how many 'li tp, 0' in all: $(cat "$T/tp"), want 00000213 1"
 done
+printf 'kernel;\nvar n = 0;\nfn f(a): i64 { return syscall(a, 1, 2); }\nsyscall(1, 1, 2, 3);\nsyscall(7, 1, 2, 3);\nn = f(8);\nsyscall(60, n);\n' > "$T/kern.cyr"
+make_ kern plain || true
+od -An -v -tx4 -w4 "$T/kern.plain" | tr -d ' ' | awk '{ n[$1]++ } END { print n["00000213"] + 0, n["00013283"] + 0, n["00000073"] + 0, n["00100073"] + 0, n["10401073"] + 0 }' > "$T/kw"
+[ "$(cat "$T/kw")" = "1 0 0 4 5" ] && ok "image: a kernel image: tp starts 0, no argc is read, four ebreaks and no ecall, the interrupts off" \
+    || bad "image: a kernel image: how many 'li tp, 0', 'ld t0, 0(sp)', ecall, ebreak and 'csrw sie, zero': $(cat "$T/kw"), want 1 0 0 4 5 (ebreak: two literal numbers, a variable one, and the stub's own for poll; csrw: the entry's and the four loops', its own, the stub's, the exit's and the end's)"
+# The entry's two stores stand behind the loop that clears .bss (its last word is `j -12`). Each is followed to its
+# global: what the file has there is that global's own value, 11 or 22.
+D='var _sbi_a0: i64[1] = {11};\nvar _sbi_a1: i64[1] = {22};\n'
+printf "kernel;\n${D}var n = 3;\nn = n + 1;\n" > "$T/above.cyr"
+printf "kernel;\nvar n = 3;\nn = n + 1;\n$D" > "$T/below.cyr"
+printf 'kernel;\nvar n = 3;\nn = n + 1;\n' > "$T/without.cyr"
+for p in above below without; do
+    make_ $p plain || continue
+    od -An -v -tx4 -w4 "$T/$p.plain" | tr -d ' ' | awk '
+        function hex(h,   i, v) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
+        function store(k,   s, lo) {   # the auipc t0 and the sd at words k and k + 1
+            if (w[k] == "00000013" && w[k + 1] == "00000013") return "nothing"
+            s = hex(w[k + 1]); lo = int(s / 33554432) * 32 + int(s / 128) % 32; if (lo > 2047) lo -= 4096
+            if (w[k] !~ /297$/ || s % 128 != 35 || int(s / 4096) % 256 != 43) return w[k] " " w[k + 1]   # sd .., ..(t0)
+            return "a" (int(s / 1048576) % 32 - 10) " at " hex(w[k + (hex(substr(w[k], 1, 5)) * 4096 + lo) / 4])
+        }
+        { w[NR] = $1 } $1 == "ff5ff06f" { at = NR + 1 }
+        END { print at ? store(at) ", " store(at + 2) : "no entry" }' > "$T/pk"
+    if [ $p = without ]; then want='nothing, nothing'; else want='a0 at 11, a1 at 22'; fi
+    [ "$(cat "$T/pk")" = "$want" ] && ok "image: a0 and a1 in a kernel image's globals ($p): $want" \
+        || bad "image: a0 and a1 in a kernel image's globals ($p): $(cat "$T/pk"), want $want"
+done
+printf 'kernel;\n#naked\nfn h(): i64 { asm { sret; } }\nvar a = &h;\n' > "$T/sret.cyr"
+if make_ sret plain; then
+    n=$(od -An -v -tx4 -w4 "$T/sret.plain" | grep -c '10200073' || true)
+    [ "$n" = 1 ] && ok "image: asm { sret; } is 10200073, once" || bad "image: asm { sret; } is 10200073 $n times, want once"
+fi
 if command -v file > /dev/null 2>&1; then
     d=$(file -b "$T/exit.plain")
     case $d in "ELF 64-bit LSB executable, "*RISC-V*"double-float ABI"*"statically linked"*) ok "image: $d" ;; *) bad "image: file(1) says '$d'" ;; esac
@@ -218,6 +264,11 @@ if command -v qemu-riscv64 > /dev/null 2>&1; then
     if make_ hello plain; then
         rc=0; timeout 60 qemu-riscv64 "$T/hello.plain" > "$T/o" 2>&1 || rc=$?
         [ "$rc $(cat "$T/o")" = "0 hello, riscv64" ] && ok "run: a raw write prints" || bad "run: a raw write: exit $rc, '$(head -c 80 "$T/o")'"
+    fi
+    printf 'include "lib/sbi.cyr"\nsyscall(60, 40 - sbi_call(93, 0, 7, 0, 0));\n' > "$T/sbi.cyr"
+    if make_ sbi plain; then
+        rc=0; timeout 60 qemu-riscv64 "$T/sbi.plain" > "$T/o" 2>&1 || rc=$?
+        [ "$rc" = 42 ] && ok "run: sbi_call(93, ..) answers -2" || bad "run: sbi_call(93, ..): exit $rc, want 42 (7: Linux took it for an exit)"
     fi
     head -c 400000 /dev/zero > "$T/zeros"   # how deep flow's tail call goes: far past the 8 MiB of a stack
     while read -r p want bytes; do

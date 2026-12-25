@@ -8,6 +8,10 @@
 # words to a list: a0-a5, a7, sp, the two words at sp, ra. It then answers 291 in a0 and 1445 in a1-a5 and a7, so an
 # argument the site did not set shows. After each call there is one more record with a7 = -1: the answer, and sp. The
 # program ends by writing the list to its stdout.
+#
+# A first line `K` asks for a kernel image's code (syscalls.cyr § IN A KERNEL IMAGE), run in the same Linux program: the
+# `ebreak` is the call of `capture` there, and the loop an exit ends in one of `halted`, whose record has a7 = -2 and
+# which goes on after the call. An `ecall` is refused: none may be written in one. CHANGELOG [6.8.4]
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -17,19 +21,31 @@ include "lib/io.cyr"
 # ── the backend the file under test is written against ──
 var _codebuf_base = 0;
 var _cp = 0;
-var _trap = 1;       # 1: an ecall is written as the call of `capture`
+var _trap = 1;       # 1: the trap is written as the call of `capture`
+var _tw = 0x73;      # .. which is an ecall, and an ebreak in a kernel image
+var _km = 0;
 var _cap_at = 0;
+var _halt_at = 0;
 fn GCP(S): i64 { return _cp; }
+fn L64(p): i64 { return _km; }   # the one cell the file reads: the image's mode
 fn EW(S, w): i64 {
-    if (w == 0x73 && _trap == 1) {
-        var d = _cap_at - _cp;                       # jal t3, capture: backwards, in 1 MB
-        if (d <= 0 - 1048576) { PRSTR("riscv64_syscall_sites: too many calls for one image\n"); _die(2); }
-        w = (((d >> 20) & 1) << 31) | (((d >> 1) & 0x3FF) << 21) | (((d >> 11) & 1) << 20) |
-        (((d >> 12) & 0xFF) << 12) | (28 << 7) | 0x6F;
+    if (_trap == 1) {
+        if (w == _tw) { w = _jal_t3(_cap_at - _cp); }
+        elif (w == 0x73) { PRSTR("riscv64_syscall_sites: an ecall was written in a kernel image\n"); _die(3); }
     }
     store32(_codebuf_base + _cp, w);
     _cp = _cp + 4;
     return 0;
+}
+fn _jal_t3(d): i64 {                                 # backwards, in 1 MB
+    if (d <= 0 - 1048576) { PRSTR("riscv64_syscall_sites: too many calls for one image\n"); _die(2); }
+    return (((d >> 20) & 1) << 31) | (((d >> 1) & 0x3FF) << 21) | (((d >> 11) & 1) << 20) |
+    (((d >> 12) & 0xFF) << 12) | (28 << 7) | 0x6F;
+}
+fn _rv_halt(S): i64 {                                # three words, as the backend's
+    EW(S, _jal_t3(_halt_at - _cp));
+    EW(S, 0x00000013);
+    return EW(S, 0x00000013);
 }
 fn _ew(s, n): i64 { return syscall(SYS_WRITE, 2, s, n); }
 fn PRSTR(s): i64 { return _ew(s, strlen(s)); }
@@ -62,9 +78,10 @@ fn li(rd, v): i64 {      # under 2^43
     return EW(0, ((v & 0xFFF) << 20) | (rd << 15) | (rd << 7) | 0x1B);
 }
 
-fn capture(): i64 {
+fn capture(halted): i64 {
     var i = 0;
     while (i < 6) { sd(10 + i, 9, i * 8); i = i + 1; }
+    if (halted == 1) { li(17, 0 - 2); }
     sd(17, 9, 48);
     sd(2, 9, 56);
     EW(0, 0x00013E83);   # ld t4, 0(sp)
@@ -77,7 +94,10 @@ fn capture(): i64 {
     i = 1;
     while (i < 6) { li(10 + i, 1445); i = i + 1; }
     li(17, 1445);
-    return EW(0, 0x000E0067);   # jr t3
+    if (halted == 0) { return EW(0, 0x000E0067); }   # jr t3
+    EW(0, 0x00028463);           # beqz t0, 8        a literal's loop is in line, and past it is the next call
+    EW(0, 0x00428067);           # jr 4(t0)          the stub's is not: past the site's own trap
+    return EW(0, 0x008E0067);    # jr 8(t3)
 }
 
 fn _num(p): i64 {        # the decimal at *p, which moves past it and one space
@@ -99,6 +119,7 @@ fn main(): i64 {
     var got = syscall(SYS_READ, 0, text, 262143);
     while (got > 0) { len = len + got; got = syscall(SYS_READ, 0, text + len, 262143 - len); }
     store8(text + len, 0);
+    if (load8(text) == 'K') { _km = 1; _tw = 0x00100073; }
     var img = alloc(2097152);
     memset(img, 0, 2097152);
     _codebuf_base = img + 120;
@@ -109,7 +130,8 @@ fn main(): i64 {
     while (a < 18) { li(a, 1445); a = a + 1; }
     EW(0, 0);            # j over the capture routine, written below
     _cap_at = _cp;
-    capture();
+    capture(0);
+    if (_km == 1) { _halt_at = _cp; capture(1); }
     var d = _cp - (_cap_at - 4);
     store32(_codebuf_base + _cap_at - 4, ((d >> 1) << 21) | 0x6F);
 
@@ -129,9 +151,10 @@ fn main(): i64 {
                 sd(10, 2, 0);
                 n = n + 1;
             }
+            if (_km == 1) { li(5, 0); }          # t0: no stub's return address
             if (kind == 76) { ESCPOPS(0, n, first); } else { ESCPOPS(0, n, 0 - 1); }
             li(17, 0 - 1);
-            EW(0, 0x73);
+            EW(0, _tw);
         }
         while (load8(load64(&pp)) != 10) { store64(&pp, load64(&pp) + 1); }
         store64(&pp, load64(&pp) + 1);

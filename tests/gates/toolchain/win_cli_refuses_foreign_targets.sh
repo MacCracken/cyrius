@@ -98,6 +98,10 @@
 #      exits 7, R8 `--riscv64` is a no-op, R9 `run --riscv64` execs the program itself; R10 / R11 deps, plain and
 #      `--riscv64`: the riscv64 dep only. `--riscv64` is refused by name on the hosts whose release has no compiler for it:
 #      A13 the aarch64 Linux CLI, W13 the Windows one; both Mach-O ones in tests/tcyr/crossos/cli_host_riscv64_refusal.tcyr.
+#   6.8.4: --target=riscv64-bare-metal-elf and -bin. The x86_64 Linux CLI builds both (L5) and so does the riscv64 Linux one,
+#      with its own cycc (R12: the same bytes; R13 with `--riscv64` the same). Whoever has no riscv64 compiler refuses both
+#      by name and writes nothing: A14 the aarch64 Linux CLI, W16 the Windows one, and both Mach-O ones in the .tcyr named
+#      above (S9 their text). The line sends the user to x86_64 or riscv64 Linux, for an aarch64 one builds neither.
 #
 # MUTATION PROOF (scratch copies of the tree with cbt/ mutated, run through THIS gate; GREEN on the
 # real tree):
@@ -122,6 +126,10 @@
 #           M17 `_dep_target_matches` reading `_arch` again (6.7.13's arch axis)      RED: A11
 #           M18 `_dep_arch_is_a64` answering 1 on every host                          RED: L4
 #   6.8.2 (`_dep_arch_is_a64` is `_build_arch` now), re-run by programs/dev/mutate.cyr:
+# mutant: rv_metal_let_through cbt/cli_args.cyr _cli_foreign_target "    if (_cli_is_rv_metal(tgt) == 1) { return _cli_host_refuses_rv_metal(tgt); }\n" => "" -> "A14 "
+# mutant: rv_metal_bin_forgotten cbt/cli_args.cyr _cli_is_rv_metal "return streq(tgt, \"riscv64-bare-metal-bin\");" => "return 0;" -> "L5 "
+# mutant: rv_metal_of_any_linux cbt/cli_args.cyr _cli_host_refuses_rv_metal "on x86_64 or riscv64 Linux)" => "on Linux)" -> "S9 "
+# mutant: rv_metal_refused_at_home cbt/cli_args.cyr _cli_host_has_no_riscv64 "    return _cli_host_emits_only();\n" => "    return _cli_host_emits_no_x86();\n" -> "R12 "
 # mutant: rv_text cbt/cli_args.cyr _cli_host_emits_only_riscv64 "    return \"the riscv64 Linux CLI: its cycc emits riscv64 only\";" => "    return 0;" -> "R1 "
 # mutant: rv_a64_let_through cbt/cli_args.cyr _cli_apply_target "    if (_cli_host_refuses_aarch64() != 0) { return 1; }\n" => "" -> "R5 "
 # mutant: rv_a64_first cbt/cli_args.cyr _cli_foreign_target "    if (_cli_has(\"--agnos\") == 1) {" => "    if (_cli_host_refuses_aarch64() != 0) { return 1; }\n    if (_cli_has(\"--agnos\") == 1) {" -> "R6 "
@@ -201,7 +209,7 @@ deps_run() {
 # Every compiler and CLI below is built from THIS tree (never build/cyrius, the store or PATH), with
 # no inherited compile-mode switch.
 unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_TARGET_WIN CYRIUS_TARGET_AGNOS \
-    CYRIUS_KERNEL CYRIUS_ELF64_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM 2> /dev/null || true
+    CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_KERNEL_FLAT CYRIUS_ELF64_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM 2> /dev/null || true
 mkdir -p "$T/lin" "$T/proj"
 build() {   # build OUT ENV... < SRC — fails the gate by name if the result is empty
     _o=$1; shift
@@ -221,6 +229,7 @@ CC_USE="$T/cc_x"; build "$T/a64/cyrius" X=1 < cbt/cyrius.cyr; chmod +x "$T/a64/c
 A64WHY="the aarch64 Linux CLI: its cycc emits aarch64 only"
 A64TAIL="(build agnos / x86_64 bare-metal images on x86_64 Linux)"
 A64WINTAIL="(build PE images on x86_64 Linux or Windows)"
+RVMTAIL="(build riscv64 bare-metal images on x86_64 or riscv64 Linux)"
 mkdir -p "$T/rv"
 CC_USE="$CC"; build "$T/cc_rv" X=1 < src/main_riscv64.cyr; chmod +x "$T/cc_rv"
 CC_USE="$T/cc_rv"; build "$T/rv/cyrius" X=1 < cbt/cyrius.cyr; chmod +x "$T/rv/cyrius"
@@ -259,12 +268,23 @@ check "S7 only the riscv64 Linux CLI carries the riscv64 refusal" "yes no no no 
 check "S8 only the arm64 Mach-O CLI names a command that signs the compiler it writes" "yes no no no no no" \
     "$(for c in cyrius_macho_arm cyrius_macho_x86 cyrius.exe lin/cyrius a64/cyrius rv/cyrius; do has "$T/$c" "> cycc.new && codesign -s - -f cycc.new"; done | tr '\n' ' ' | sed 's/ $//')"
 
+check "S9 the PE, both Mach-O and the aarch64 Linux CLIs send a riscv64 kernel image to x86_64 or riscv64 Linux" "yes yes yes yes" \
+    "$(has "$T/cyrius.exe" "$RVMTAIL") $(has "$T/cyrius_macho_x86" "$RVMTAIL") $(has "$T/cyrius_macho_arm" "$RVMTAIL") $(has "$T/a64/cyrius" "$RVMTAIL")"
+
 printf 'fn main(): i64 { return 7; }\nvar r = main();\nsyscall(60, r);\n' > "$T/proj/hello.cyr"
+# metal FILE -> what a riscv64 kernel image is: `elf` + e_machine, or `flat` for the boot header's "RISCV" at 0x30; none
+metal() {
+    if [ ! -s "$1" ]; then echo none
+    elif [ "$(magic "$1")" = 7f454c46 ]; then echo "elf $(od -An -tx1 -j18 -N2 "$1" | tr -d ' \n')"
+    elif [ "$(od -An -tx1 -j48 -N8 "$1" | tr -d ' \n')" = 5249534356000000 ]; then echo flat
+    else echo other; fi
+}
 
 echo "== L: the Linux CLI keeps the selectors =="
 # The wrapper finds the cycc (and cycc_aarch64) beside it (v6.5.42).
 cp "$CC" "$T/lin/cycc"
 cp "$T/cc_x" "$T/lin/cycc_aarch64"
+cp "$T/cc_rv" "$T/lin/cycc_riscv64"
 mkdir -p "$T/lhome"
 lrun() {   # lrun OUT ARGS... -> rc; stdout+stderr in $T/l.out
     _rc=0
@@ -281,6 +301,12 @@ rc=$(lrun --target=aarch64-bare-metal-elf hello.cyr l_bma.out)
 # e_machine (bytes 18-19): 0xb7 = EM_AARCH64
 check "L3 --target=aarch64-bare-metal-elf: rc, an aarch64 ELF" "0 7f454c46 b700" \
     "$rc $(magic "$T/proj/l_bma.out") $(od -An -tx1 -j18 -N2 "$T/proj/l_bma.out" 2> /dev/null | tr -d ' \n')"
+for f in elf bin; do
+    rc=$(lrun --target=riscv64-bare-metal-$f hello.cyr l_rv.$f)
+    want="elf f300"; [ $f = elf ] || want=flat
+    check "L5 --target=riscv64-bare-metal-$f: rc, the image, the kernel line" "0 $want 1" \
+        "$rc $(metal "$T/proj/l_rv.$f") $(grep -cE '^  kernel: (entry 0x80200000, load base 0x80200000 \(riscv64 ELF64\)|a flat riscv64 image )' "$T/l.out")"
+done
 # 6.7.14 — the control for A11 / A12: x86_64 Linux resolves the x86_64 dep, --aarch64 the aarch64 one
 mkdeps "$T/ldeps"
 check "L4 deps, the filed two-dep manifest: plain -> dx.cyr only, --aarch64 -> da.cyr only" "0 dx.cyr | 0 da.cyr" \
@@ -310,6 +336,12 @@ else
     rc=$(arun build --dry-run --target=aarch64-bare-metal-elf hello.cyr bma.out)
     check "A4 --target=aarch64-bare-metal-elf passes the early block (its dry-run line, no refusal)" "0 1 0" \
         "$rc $(grep -c '^dry-run: compile hello.cyr -> bma.out' "$T/a.out") $(grep -c 'is not available' "$T/a.out")"
+    # 6.8.4 — the aarch64 Linux release has no compiler for either riscv64 kernel image
+    for f in elf bin; do
+        rc=$(arun build --target=riscv64-bare-metal-$f hello.cyr rvm.out)
+        check "A14 build --target=riscv64-bare-metal-$f: rc 1, the named error, no output, nothing compiled" "1 1 none 0" \
+            "$rc $(grep -cxF "error: --target=riscv64-bare-metal-$f is not available from $A64WHY $RVMTAIL" "$T/a.out" || :) $(magic "$T/aproj/rvm.out") $(grep -c '^compile' "$T/a.out")"
+    done
     rc=$(arun build --win hello.cyr w.exe)
     check "A6 build --win: rc 1, the named error, no output, nothing compiled" "1 1 none 0" \
         "$rc $(grep -cxF "error: --win is not available from $A64WHY $A64WINTAIL" "$T/a.out" || :) $(magic "$T/aproj/w.exe") $(grep -c '^compile' "$T/a.out")"
@@ -392,6 +424,16 @@ else
         > "$T/r.out" 2>&1 || :
     check "R9 run --riscv64 execs the program directly (no qemu-riscv64 exec)" "0 1" \
         "$(grep -ac 'execve("/usr/bin/qemu-riscv64' "$T/r.out" || :) $(grep -ac 'execve("[^"]*/cyrius-[0-9]*/run"' "$T/r.out" || :)"
+    # 6.8.4 — both riscv64 kernel images are this host's own compiler's: what the cross compiler writes for the same source
+    for f in elf bin; do
+        rc=$(rrun build --target=riscv64-bare-metal-$f hello.cyr rvm.$f)
+        want="elf f300"; [ $f = elf ] || want=flat
+        same=differs; [ -s "$T/rproj/rvm.$f" ] && cmp -s "$T/rproj/rvm.$f" "$T/proj/l_rv.$f" && same=same
+        check "R12 build --target=riscv64-bare-metal-$f: rc 0, the image, L5's bytes" "0 $want same" "$rc $(metal "$T/rproj/rvm.$f") $same"
+        rc=$(rrun build --riscv64 --target=riscv64-bare-metal-$f hello.cyr rvp.$f)
+        same=differs; [ -s "$T/rproj/rvp.$f" ] && cmp -s "$T/rproj/rvp.$f" "$T/rproj/rvm.$f" && same=same
+        check "R13 with --riscv64, which names the same target: the same bytes" "0 same" "$rc $same"
+    done
     mkdeps "$T/rdeps"
     mkdir -p "$T/rdeps/dr/dist"
     printf 'fn dr_f(): i64 { return 3; }\n' > "$T/rdeps/dr/dist/dr.cyr"
@@ -436,6 +478,11 @@ else
     rc=$(wrun build --target=aarch64-bare-metal-elf hello.cyr bma.out)
     check "W3 build --target=aarch64-bare-metal-elf: rc 1, the named error, no output" "1 1 none" \
         "$rc $(refused --target=aarch64-bare-metal-elf) $(magic "$T/w/proj/bma.out")"
+    for f in elf bin; do
+        rc=$(wrun build --target=riscv64-bare-metal-$f hello.cyr rvm.out)
+        check "W16 build --target=riscv64-bare-metal-$f: rc 1, the named error, no output" "1 1 none" \
+            "$rc $(grep -cxF "error: --target=riscv64-bare-metal-$f is not available from $WINWHY $RVMTAIL" "$T/w.err" || :) $(magic "$T/w/proj/rvm.out")"
+    done
     printf 'old\n' > "$T/w/proj/keep.out"
     rc=$(wrun build --agnos hello.cyr keep.out)
     kept=changed

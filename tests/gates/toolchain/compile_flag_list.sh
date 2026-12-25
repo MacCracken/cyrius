@@ -169,7 +169,7 @@ else
     grep -q '_cc_flag_inject(' "$T/inject.cyr" || fail "axis 4: _cc_child_inject does not start from _cc_flag_inject"
     grep -oE 'vec_push\(inj, "[A-Z0-9_]+=' "$T/inject.cyr" | sed 's/.*"//; s/=$//' > "$T/pushed" || true
     [ -s "$T/pushed" ] || fail "axis 4: _cc_child_inject pushes no target selector — the scan is blind"
-    grep -vxE 'CYRIUS_(TARGET_[A-Z]+|MACHO|MACHO_ARM|KERNEL|KERNEL_BASE|ELF64_KERNEL)' "$T/pushed" > "$T/nontgt" \
+    grep -vxE 'CYRIUS_(TARGET_[A-Z]+|MACHO|MACHO_ARM|KERNEL|KERNEL_BASE|KERNEL_FLAT|ELF64_KERNEL)' "$T/pushed" > "$T/nontgt" \
         && fail "axis 4: _cc_child_inject pushes a non-target entry of its own (the POSIX arm only): $(tr '\n' ' ' < "$T/nontgt")— put it in _cc_flag_inject"
 fi
 for lit in CYRIUS_DCE=1 CYRIUS_STRICT_PIN=1 CYRIUS_POISON=1 CYRIUS_PIE=1 CYRIUS_BOUNDS=1 CYRIUS_BOUNDS=0 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=; do
@@ -198,6 +198,7 @@ mk_env_probe() {   # $1 = the _cc_win_env_apply source to use, $2 = output .cyr
         echo 'var _agnos_target = 0;'
         echo 'var _win_target = 0;'
         echo 'var _baremetal_target = 0;'
+        echo 'var _baremetal_flat = 0;'
         echo 'var _section_base_env_ptr = 0;'
         echo 'var _fail_on = 0;'
         echo 'var _covx_dump = 0;'
@@ -232,6 +233,7 @@ fn row(m, tg): i64 {
     _agnos_target = tg;
     _win_target = tg;
     _baremetal_target = tg;
+    _baremetal_flat = tg;
     var pv = vec_new();
     _cc_child_inject(pv);
     var i = 0;
@@ -289,7 +291,7 @@ env_want() {
             [ $(( (m / 12) & 1 )) = 1 ] && f="${f}CYRIUS_POISON=1;"
             [ $(( (m / 24) & 1 )) = 1 ] && f="${f}CYRIUS_PIE=1;"
             t=""
-            [ $tg = 1 ] && t="CYRIUS_TARGET_AGNOS=1;CYRIUS_TARGET_WIN=1;CYRIUS_KERNEL=1;CYRIUS_ELF64_KERNEL=1;CYRIUS_KERNEL_BASE=0x100000;"
+            [ $tg = 1 ] && t="CYRIUS_TARGET_AGNOS=1;CYRIUS_TARGET_WIN=1;CYRIUS_KERNEL=1;CYRIUS_ELF64_KERNEL=1;CYRIUS_KERNEL_FLAT=1;CYRIUS_KERNEL_BASE=0x100000;"
             printf '%s%s|%s\n' "$f" "$t" "$f"
             m=$((m + 1))
         done
@@ -299,7 +301,7 @@ env_want() {
     # 6.7.10: the coverage entries, alone and after every other flag (the targets after them on POSIX)
     echo "CYRIUS_COVERAGE=1;CYRIUS_COVERAGE_FILE=/t/cov_1;|CYRIUS_COVERAGE=1;CYRIUS_COVERAGE_FILE=/t/cov_1;"
     cv="CYRIUS_BOUNDS=0;CYRIUS_DCE=1;CYRIUS_STRICT_PIN=1;CYRIUS_POISON=1;CYRIUS_PIE=1;CYRIUS_COVERAGE=1;CYRIUS_COVERAGE_FILE=/t/cov_1;"
-    echo "${cv}CYRIUS_TARGET_AGNOS=1;CYRIUS_TARGET_WIN=1;CYRIUS_KERNEL=1;CYRIUS_ELF64_KERNEL=1;CYRIUS_KERNEL_BASE=0x100000;|${cv}"
+    echo "${cv}CYRIUS_TARGET_AGNOS=1;CYRIUS_TARGET_WIN=1;CYRIUS_KERNEL=1;CYRIUS_ELF64_KERNEL=1;CYRIUS_KERNEL_FLAT=1;CYRIUS_KERNEL_BASE=0x100000;|${cv}"
 }
 x=$FAIL
 env_want > "$T/ewant"

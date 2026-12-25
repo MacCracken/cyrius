@@ -1,0 +1,32 @@
+# sbi_answers_without_firmware.tcyr — 6.8.4. OUTSIDE A riscv64 KERNEL IMAGE lib/sbi.cyr SAYS "NOT SUPPORTED" AND ASKS
+# NOBODY.
+#
+# lib/sbi.cyr calls the firmware under a riscv64 kernel image. This program runs under an operating system on every
+# host, so there is no firmware: each call answers -2, the SBI's own "not supported", and the program goes on.
+# riscv64 Linux is where that takes a test. The instruction is a Linux call's too, and Linux would read the number as
+# one of its own: 93 is exit, 64 is write, 8 is getxattr, 1 is io_destroy. A call that reached Linux would end this
+# program, or print. CHANGELOG [6.8.4]
+include "lib/sbi.cyr"
+include "lib/assert.cyr"
+
+assert_eq(sbi_boot_hart(), 0 - 2, "no hart: no firmware started this program");
+assert_eq(sbi_boot_dtb(), 0, "no device tree");
+
+assert_eq(sbi_call(0x10, 0, 0, 0, 0), 0 - 2, "sbi_call: the base extension");
+assert_eq(sbi_call(93, 0, 7, 0, 0), 0 - 2, "sbi_call: 93, riscv64 Linux's exit, ends nothing");
+assert_eq(sbi_call(64, 0, 1, "written\n", 8), 0 - 2, "sbi_call: 64, riscv64 Linux's write, writes nothing");
+assert_eq(sbi_has(0x10), 0, "sbi_has: the base extension");
+assert_eq(sbi_has(0x4442434E), 0, "sbi_has: the debug console");
+
+assert_eq(sbi_putc(65), 0 - 2, "sbi_putc");
+assert_eq(sbi_putc(66), 0 - 2, "sbi_putc: the second time, when it knows which call to make");
+assert_eq(sbi_write("abc", 3), 0 - 2, "sbi_write: the first byte's error");
+assert_eq(sbi_write("abc", 0), 0, "sbi_write: no bytes, no error");
+assert_eq(sbi_write("abc", 0 - 1), 0, "sbi_write: a length below 0 is no bytes");
+assert_eq(sbi_puts("abc"), 0 - 2, "sbi_puts");
+assert_eq(sbi_puts(""), 0, "sbi_puts: an empty string");
+
+assert_eq(sbi_shutdown(), 0 - 2, "sbi_shutdown comes back");
+assert_eq(sbi_reboot(), 0 - 2, "sbi_reboot comes back");
+
+var r = assert_summary();
