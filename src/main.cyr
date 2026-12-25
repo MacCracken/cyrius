@@ -364,6 +364,9 @@
 #                                        bit16 (65536) / bit17 (131072) an UNDECLARED fn
 #                                                   provably returns 2 / 3 values (6.7.11,
 #                                                   _prescan_ret_arity)
+#                                        bit23 (8388608) #naked, noted by pass 1 for a
+#                                                   generic's instances (6.8.4,
+#                                                   _prescan_eff_take)
 #   0x1EC000 gvar_initval  [65536]       8192 × 8B — per-gvar static-init
 #                                        literal value (v5.11.64). Written
 #                                        by PARSE_GVAR_REG when RHS matches

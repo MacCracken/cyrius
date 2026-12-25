@@ -7175,6 +7175,30 @@ defined anywhere below — an unrelated fn warned `#must_use result of 'f' is di
 deprecated: <the var's message>`, took `#inline` silently, or failed the build as `#naked` — and one
 before an `impl` marked the impl's FIRST method alone.
 
+### `#naked` — a body with no frame
+
+`#naked` before a fn or a method takes away its prologue, its frame and its epilogue. The body is `asm` that returns by
+itself, with `ret` or, in an interrupt handler, `iretq` (aarch64 `eret`, riscv64 `sret`):
+
+```
+#naked
+fn first(x): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }            # x86_64: mov rax, rdi; ret
+#naked
+fn same<T>(x: T): i64 { asm { 0x48; 0x89; 0xF8; 0xC3; } }       # every instance: same<i8>(1), same<i32>(2)
+```
+
+The arguments are in the registers the call put them in, 6 at most, and stay there: a struct over 8 bytes is its
+address, a vector its vector registers (riscv64: float registers; Windows: its address), and a struct result over 16
+bytes has its hidden pointer where the target's calls pass it. Refused by name in such a body: `return`, `defer`,
+`secret var`, a `dyn` type, a named call that reorders its arguments, and under the bounds-checked mode a checked
+subscript. ⚠ A `var` or a parameter read by its name is not refused, and there is no frame for it: it is a slot of the
+caller's. cx takes no `#naked`: the fn is an ordinary one there.
+
+On a generic it holds for every instance, whether the call is above the fn or below it (6.8.4). Through 6.8.3 only the
+template's own body was `#naked`: an instance had a frame, and the `ret` in its `asm` left with it open (SIGSEGV on
+x86_64, a wrong value on aarch64 and riscv64). A `#naked` fn that returned a struct through the hidden pointer, or took
+a vector parameter, also stored it in a slot of its caller before the body ran.
+
 ### `#inline` — a call replaced by the fn's body
 
 `#inline` before a fn asks for its body to be copied to each call inside a fn, so a small helper costs what its

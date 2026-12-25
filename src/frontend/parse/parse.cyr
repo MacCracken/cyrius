@@ -42,11 +42,15 @@ var _pre_dep_msg = 0;
 # CHANGELOG [6.7.14]
 var _pre_io_pending = 0;
 var _pre_alloc_pending = 0;
+# 6.8.4 — pass 1's own `#naked`, the same rule: `_prescan_eff_take` puts it on the fn (fn flag 8388608), and each
+# instance of a generic takes it from there (`_inst_parse`), one made above the definition too. CHANGELOG [6.8.4]
+var _pre_naked_pending = 0;
 # 6.7.20 (D9) — the brace depth each pass-1 pair was armed at inside a top-level statement (`_pss_attr`; 0 at module
 # scope), so the block or declaration that ends it drops it as pass 2 does (`_pre_drop_from`). CHANGELOG [6.7.20]
 var _pre_dp_now = 0;
 var _pre_io_dp = 0;
 var _pre_alloc_dp = 0;
+var _pre_naked_dp = 0;
 var _pre_dep_dp = 0;
 # 6.7.20 (D9) — where each pass-2 pending attribute was written, by slot (`_attr_slot`): 1 + its token, 0 for none,
 # and the `_pp_depth` it was armed at (0 counted as 1: the declaration zone and module scope are one). The

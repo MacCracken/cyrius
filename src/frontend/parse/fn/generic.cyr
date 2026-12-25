@@ -2742,6 +2742,9 @@ fn _inst_parse(S, base_fi, mangled, conc0, conc1, defstart): i64 {
     _inst_conc0 = conc0;
     _inst_conc1 = conc1;
     var attrs = _attr_park();         # 6.6.17: a pending attribute is the next definition's
+    # 6.8.4 — BUT THE TEMPLATE'S OWN `#naked` IS THE INSTANCE'S: it got a frame, and the `ret` in its `asm` left with
+    # the frame open (rc 139 on x86_64, a wrong value on aarch64 and riscv64). CHANGELOG [6.8.4]
+    if ((GFLG(S, base_fi) & 8388608) != 0) { _naked_pending = 1; }
     var sv_msp = _gen_msp;            # 6.7.15: a method call's spelling names its own refusals, not the body's
     _gen_msp = 0;
     var sv_rd = _rd_inst_enter();     # 6.7.16: the instance's levels count from 0 (`_rd_enter`)

@@ -97,11 +97,13 @@ fn _tl_arm(t): i64 {
     return 0;
 }
 
-# Pass 1's arm: only `#io` / `#alloc`, into the pass-1 pair (`_prescan_eff_take`), never the
-# pass-2 flags above — a flag carried across the pass boundary is the `_pub_pending` defect.
+# Pass 1's arm: only `#io` / `#alloc` / `#naked`, into pass 1's own flags (`_prescan_eff_take`), never the
+# pass-2 flags above — a flag carried across the pass boundary is the `_pub_pending` defect. `#naked` is not armed on
+# cx, as in `_tl_arm`.
 fn _tl_arm1(t): i64 {
     if (t == 126) { _pre_io_pending = 1; _pre_io_dp = _pre_dp_now; }
     if (t == 127) { _pre_alloc_pending = 1; _pre_alloc_dp = _pre_dp_now; }
+    if (t == 133) { if (_TARGET_CX == 0) { _pre_naked_pending = 1; _pre_naked_dp = _pre_dp_now; } }
     return 0;
 }
 
@@ -392,6 +394,7 @@ fn _attr_end(S): i64 {
 fn _pre_drop_from(d): i64 {
     if (_pre_io_dp >= d) { _pre_io_pending = 0; }
     if (_pre_alloc_dp >= d) { _pre_alloc_pending = 0; }
+    if (_pre_naked_dp >= d) { _pre_naked_pending = 0; }
     if (_pre_dep_dp >= d) { _pre_dep_pending = 0; _pre_dep_msg = 0; }
     return 0;
 }
@@ -401,7 +404,7 @@ fn _pre_drop_from(d): i64 {
 # D9). The cursor is not moved otherwise.
 fn _pss_attr(S, t, dep): i64 {
     if (t == 174) { _pre_dp_now = dep; _tl_deprecated(S, 0); _pre_dp_now = 0; return 1; }
-    if (t == 126 || t == 127) { _pre_dp_now = dep; _tl_arm1(t); _pre_dp_now = 0; return 0; }
+    if (t == 126 || t == 127 || t == 133) { _pre_dp_now = dep; _tl_arm1(t); _pre_dp_now = 0; return 0; }
     if (t == 3 || t == 168 || t == 14) { _pre_drop_from(dep); return 0; }
     if (_attr_decl_kind(t) == 1) { _pre_drop_from(dep); }
     return 0;
