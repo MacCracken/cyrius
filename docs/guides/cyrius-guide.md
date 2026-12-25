@@ -9102,8 +9102,9 @@ boards).
 
 **What starts it.** The image begins with the 64-byte boot header that U-Boot's `booti` and Linux's own images have, and
 the header's first word jumps over the rest. The ELF has that image as its one segment; `riscv64-bare-metal-bin`
-(`CYRIUS_KERNEL_FLAT=1` for the compiler itself) writes the image alone, for a loader that reads no ELF. No address in
-the code is absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base
+(`CYRIUS_KERNEL_FLAT=1` for the compiler itself) writes the image alone, for a loader that reads no ELF. An x86_64 or
+aarch64 kernel image has no such form: that knob leaves it the ELF it is. No address in the riscv64 image's code is
+absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base
 (`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF tells its loader. It is `0x80200000` when nothing sets
 it: there QEMU's firmware starts a program. A base that is no multiple of 4096 above 0 is refused:
 
@@ -12405,7 +12406,7 @@ the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TA
 `cycc.exe`'s ELF mode (`CYRIUS_TARGET_WIN=0`), still build.
 
 The cx compiler (`cycc_cx`) writes cx bytecode alone — a `.cyx`, which `cxvm` runs — so since 6.7.21
-(a44) it answers every output knob another compiler reads. The two that shape a kernel image only
+(a44) it answers every output knob another compiler reads. The three that shape a kernel image only
 leave the `.cyx` alone (below); the seven that name a format or mode it cannot write are refused,
 before the compile, rc 1, no output, one line naming the first set in `cycc`'s order:
 `CYRIUS_MACHO_ARM=1` (`cycc`'s line), the x86-only formats (`CYRIUS_TARGET_EFI=1` over
@@ -12421,7 +12422,7 @@ error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm p
 ```
 
 Through 6.7.20 it read none of them and wrote its plain `.cyx`, rc 0, without a word. Any `=0` names
-nothing; `CYRIUS_ELF64_KERNEL` and `CYRIUS_KERNEL_BASE` shape a kernel image only, which cx refuses,
+nothing; `CYRIUS_ELF64_KERNEL`, `CYRIUS_KERNEL_BASE` and `CYRIUS_KERNEL_FLAT` shape a kernel image only, which cx refuses,
 so alone they leave the `.cyx` as `cycc` leaves its image; `--version` still answers
 (`--syntax-only` does not escape the refusal, as on `cycc`). Every build of `cycc_cx` answers alike
 — on Linux, as a PE (`CYRIUS_TARGET_WIN=1 cycc < src/main_cx.cyr`), on a Mac, for agnos: the knobs
@@ -12437,7 +12438,8 @@ module cx cannot compile (`tls`, `sigil` and `sandhi`, `ws_server` and `yantra`,
 have) builds for cx with `--no-deps`, and its source includes what it uses.
 Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
 `tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
-fixed format, or a kernel-image knob where kernel images are refused or ELF64 always.
+fixed format, a kernel-image knob where kernel images are refused or ELF64 always, or `CYRIUS_KERNEL_FLAT`, which takes
+the ELF off a riscv64 kernel image: an x86_64 or aarch64 one has no such form and stays an ELF.
 
 ### Conditional Compilation
 
