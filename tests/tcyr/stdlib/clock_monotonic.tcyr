@@ -6,9 +6,10 @@
 # and handed out whatever its 16 bytes of stack held: under a seccomp filter that refuses the call it read
 # 1111000001111 after a fn that had filled its frame with 1111. It is 0 now, "this host's clock cannot be
 # read". No deadline passes on a clock that stands still, so a bounded wait of lib/ ends there when the
-# kernel's own timed wait has run out: a mutex's (lib/sync.cyr) and a socket's (lib/net.cyr). On Linux a child
-# refuses the call to itself; qemu-user has no seccomp, and the other targets no such filter, so the rows are
-# named as not run there. Mutants: tests/data/mutants/privilege.txt.
+# kernel's own timed wait has run out: a mutex's (lib/sync.cyr) and a socket's (lib/net.cyr). A signal ends that
+# timed wait early, and one that started over with its whole time never ended while signals kept coming: each
+# goes on for half its time. On Linux a child refuses the call to itself; qemu-user has no seccomp, and the
+# other targets no such filter, so the rows are named as not run there. Mutants: tests/data/mutants/privilege.txt.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -17,6 +18,7 @@ include "lib/assert.cyr"
 #ifdef CYRIUS_TARGET_LINUX
 include "lib/sync.cyr"
 include "lib/net.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
 #endif
 
 #ifdef CYRIUS_TARGET_LINUX
@@ -61,12 +63,25 @@ fn _cm_dirty(): i64 {
 #   0  a bit for each clock read that is not 0
 #   1  a 100 ms wait for a lock its own thread holds: 0 when it was given up
 #   2  a 100 ms wait for a byte in an empty pipe: 0 when its time ran out
+#   3, 4  the same two while a handled signal comes in every 20 ms
 # 97: no seccomp here. 99: the filter did not take.
 fn _cm_child(what): i64 {
     var fds[8];
     if (sys_pipe(&fds) != 0) { return 99; }
     var m = mutex_new();
     mutex_lock(m);
+    if (what > 2) {
+        if (_si_catch(14) != 0) { return 99; }              # SIGALRM
+        var me = sys_getpid();
+        if (sys_fork() == 0) {
+            while (sys_getppid() == me) {                   # until that child is gone
+                sys_kill(me, 14);
+                sleep_ms(20);
+            }
+            sys_exit(0);
+        }
+        what = what - 2;
+    }
     var r = _cm_refuse_clock();
     if (r == 0 - 38) { return 97; }
     var ts[16];
@@ -117,6 +132,8 @@ fn _cm_refused_rows(): i64 {
     assert_eq(code & 4, 0, "...and clock_now_ms");
     assert_eq(_cm_run(1), 0, "mutex_timedlock gives a held lock up after its time (98: it never ended)");
     assert_eq(_cm_run(2), 0, "_net_wait_ms ends after its time on a silent pipe (98: it never ended)");
+    assert_eq(_cm_run(3), 0, "mutex_timedlock ends while signals keep coming (98: it never ended)");
+    assert_eq(_cm_run(4), 0, "_net_wait_ms ends while signals keep coming (98: it never ended)");
     #else
     assert_skip("a refused clock: Linux alone has seccomp to refuse it with");
     #endif

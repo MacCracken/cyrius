@@ -3,7 +3,9 @@
 # A clock that cannot be read says so, and a bounded wait ends on it.
 clock_drops_the_answer lib/syscalls.cyr sys_clock_monotonic_ns "if (sys_clock_gettime(CLOCK_MONOTONIC, &ts) != 0) { return 0; }" => "sys_clock_gettime(CLOCK_MONOTONIC, &ts);" -> stdlib/clock_monotonic.tcyr "sys_clock_monotonic_ns is 0 when clock_gettime is refused"
 mutex_waits_on_a_dead_clock lib/sync.cyr _mutex_wait "if (now == 0 && ran_out == 1) { expired = 1; }" => "" -> stdlib/clock_monotonic.tcyr "mutex_timedlock gives a held lock up after its time (98: it never ended)"
-net_waits_on_a_dead_clock lib/net.cyr _net_wait_ms "if (now == 0 && r == 0) { return 0; }" => "" -> stdlib/clock_monotonic.tcyr "_net_wait_ms ends after its time on a silent pipe (98: it never ended)"
+mutex_wait_starts_over lib/sync.cyr _mutex_wait "{ deadline = deadline / 2; }" => "{ }" -> stdlib/clock_monotonic.tcyr "mutex_timedlock ends while signals keep coming (98: it never ended)"
+net_waits_on_a_dead_clock lib/net.cyr _net_wait_ms "if (now == 0) {" => "if (now == 1) {" -> stdlib/clock_monotonic.tcyr "_net_wait_ms ends after its time on a silent pipe (98: it never ended)"
+net_wait_starts_over lib/net.cyr _net_wait_ms "left = left / 2;" => "" -> stdlib/clock_monotonic.tcyr "_net_wait_ms ends while signals keep coming (98: it never ended)"
 # lib/security.cyr: the constants of Landlock, and the rights each ABI has.
 landlock_truncate_is_another_bit lib/security.cyr - "LANDLOCK_ACCESS_FS_TRUNCATE = 16384;" => "LANDLOCK_ACCESS_FS_TRUNCATE = 131072;" -> crossos/landlock_ruleset.tcyr "C TRUNCATE is bit 14"
 landlock_port_rule_is_a_path_rule lib/security.cyr - "LANDLOCK_RULE_NET_PORT = 2;" => "LANDLOCK_RULE_NET_PORT = 1;" -> crossos/landlock_ruleset.tcyr "C the rule NET_PORT is 2"
