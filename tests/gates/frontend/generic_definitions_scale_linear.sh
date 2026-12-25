@@ -20,6 +20,11 @@
 #     the filed shape, CYRIUS_MONOMORPH=0         395 -> 1,502 ms (3.8x)   36 -> 62 ms
 #     the non-generic control                     34 -> 60 ms
 #
+# 6.8.4 - `types`: two parameters of a type parameter each, above as many enums and structs as a third of the fns. Every
+# parameter's type is asked whether it is an enum (`_bx_wkind`, parse/expr/stamp.cyr), from a map of the declared names; asked
+# of `_tn_resolve`, which walks the declarations, 3000 fns above 1000 enums and 1000 structs took ten times the instructions.
+# mutant: enums_walked src/frontend/parse/expr/stamp.cyr _bx_wkind "    if (_tpn_kw(S, tnoff) == 60) { return 5; }" => "    if (_tn_resolve(S, tnoff) == _tn_code(4, 2)) { return 5; }" -> "[types]"
+#
 # ⚠ THE ACCEPTANCE IS A RATIO, NOT A WALL-CLOCK BOUND (the globals_scale_linear.sh rule): each shape is compiled at N
 # and 2N, and 2N must cost under 3x N — linear is ~2x, quadratic ~4x. The two sizes are timed INTERLEAVED, five rounds
 # of N-then-2N, best of each: a check.sh run beside other loads once caught one size alone in a burst (the `called` row
@@ -43,6 +48,8 @@ gen() {  # gen <shape> <n> > file — every program exits 7
       param|mono0) awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<T>(x: T): i64 { return 5; }\n", i; print "syscall(60, 7);"}' ;;
       ptr)   awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<T>(x: *T): i64 { return 5; }\n", i; print "syscall(60, 7);"}' ;;
       two)   awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<A, B>(x: A, y: B): i64 { return 5; }\n", i; print "syscall(60, 7);"}' ;;
+      types) awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<A, B>(x: A, y: B): i64 { return 5; }\n", i
+                 for(i=0;i<n/3;i++) printf "enum E%d { Q%d; }\nstruct S%d { a: i64; }\n", i, i, i; print "syscall(60, 7);"}' ;;
       chain) awk -v n="$2" 'BEGIN{print "fn o0<T>(x: T): i64 { return 5; }"
                  for(i=1;i<n;i++) printf "fn o%d<T>(x: T): i64 { return o%d(x); }\n", i, i-1; print "syscall(60, 7);"}' ;;
       called) awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<T>(x: T): i64 { return sizeof(T); }\nfn c%d(): i64 { var h: f64 = 1.5; return o%d(h); }\n", i, i, i
@@ -68,7 +75,7 @@ pair() {  # "T1 T2" for shape $1: the best of 5 interleaved rounds (N, then 2N);
 }
 
 NFAIL=0
-for shape in param ptr two chain called mono0; do
+for shape in param ptr two types chain called mono0; do
     gen "$shape" "$N" > "$D/$shape.1.cyr"
     gen "$shape" $((N * 2)) > "$D/$shape.2.cyr"
     P=$(pair "$shape")
@@ -97,5 +104,5 @@ if [ "$NFAIL" -gt 0 ]; then
     echo "FAIL: $G: $NFAIL rows"
     exit 1
 fi
-echo "PASS $G (generic fn definitions — T, *T, two parameters, a forwarding chain, called at f64, CYRIUS_MONOMORPH=0 — compile in time linear in their count)"
+echo "PASS $G (generic fn definitions — T, *T, two parameters, above many enums and structs, a forwarding chain, called at f64, CYRIUS_MONOMORPH=0 — compile in time linear in their count)"
 exit 0

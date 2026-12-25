@@ -446,7 +446,7 @@ fn _ila_atom(S, b, e, pk): i64 {
     if (e != b + 1) { return 0; }
     var t = TOKTYP(S, b);
     var any = 0;
-    if (pk == 0 || pk == 2) { any = 1; }
+    if (pk == 0 || pk == 2 || pk == 5) { any = 1; }
     if (t == 1 || t == 30) { return any; }
     if (t == 61) { if (pk == 4) { return 1; } return any; }
     if (t == 169 || t == 170) { if (pk == 1) { return 1; } return any; }
@@ -663,7 +663,7 @@ fn _ila_again(S, b): i64 {
     store64(_ila_p(_ila_on, k, 3), load64(_ila_p(_ila_on, k, 3)) + 1);
     return 1;
 }
-# 1 = `li` is an untyped parameter read in place and its argument a written 0: counted, not read.
+# 1 = `li` is a parameter read in place, untyped or of an enum (kind 5), and its argument a written 0: counted, not read.
 fn _ila_zero(S, li): i64 {
     if (_ila_held(li) == 0) { return 0; }
     var r = _ila_on;
@@ -673,7 +673,9 @@ fn _ila_zero(S, li): i64 {
     if (TOKTYP(S, b) != 1) { return 0; }
     if (TOKVAL(S, b) != 0) { return 0; }
     var fi = load64(r);
-    if (_pbool_get(fi, k) != 0 || _inl_pw(GFINL(S, fi), k, 2) != 0) { return 0; }
+    var pk = _pbool_get(fi, k);
+    if (pk != 0) { if (pk != 5) { return 0; } }
+    if (_inl_pw(GFINL(S, fi), k, 2) != 0) { return 0; }
     store64(_ila_p(r, k, 3), load64(_ila_p(r, k, 3)) + 1);
     return 1;
 }

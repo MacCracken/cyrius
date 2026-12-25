@@ -5246,6 +5246,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
                         pt_bool = _bx_ptype(S, tnoff);
                         _pnw_note(S, tnoff);   # 6.7.16 (D72): a narrow integer is narrowed in the fn
                     }
+                    if (_ptc >= 2) { if (_ptc <= 5) { pt_bool = _bx_ptype(S, tnoff); } }   # 6.8.4 (D4): one word, no struct
                     if (_ptc == 1) { str_mask = _pmw(str_mask, pc, 2); }   # 6.6.17 (a10): _pmw, see there
                     elif (_ptc == 2) { cstring_mask = _pmw(cstring_mask, pc, 4); }
                     elif (_ptc == 3) { result_mask = _pmw(result_mask, pc, 8); }

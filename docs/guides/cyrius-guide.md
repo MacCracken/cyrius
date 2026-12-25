@@ -2690,12 +2690,12 @@ through 6.7.24 each kept the field's first word, silently. `(h).w`, `(h).e.t`, a
 destination keep their meaning.
 So is a struct value or a struct CALL over 8 bytes in the word slots no other rule reads (6.7.17; D111,
 an agent default for the user's review, the struct twin of D24 / D101): an argument to a parameter declared an
-integer or a float (`take(q)`, `take(mkp())` — *a struct value cannot be passed to an integer parameter - 'q' is the
-struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the struct 'Q'*), a builtin's argument
-(`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar (*a struct value cannot be returned
-as i64 - …*) — and a struct CALL, method or operator result returned from a fn declared a pointer (6.8.0: `return
-mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be returned as \*Q - 'mkp' returns the
-struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
+integer, a float or (6.8.4, below) another type of one word (`take(q)`, `take(mkp())` — *a struct value cannot be
+passed to an integer parameter - 'q' is the struct 'Q', passed to parameter 'x' of 'take'*; a call *'mkp' returns the
+struct 'Q'*), a builtin's argument (`syscall(60, q)`, *… passed to 'syscall'*), a `return` from a fn declared a scalar
+(*a struct value cannot be returned as i64 - …*) — and a struct CALL, method or operator result returned from a fn
+declared a pointer (6.8.0: `return mkp();` from a fn returning `*Q`, `*Pt`, `*u8` or `**Q`, *a struct value cannot be
+returned as \*Q - 'mkp' returns the struct 'Q'*: the result is a temporary, so no pointer to it outlives the return; through 6.7.24 the first word was the
 pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s), a generic call's or generic method's result
 alike (6.8.0: `return idv(GQ);`, `return o.gv(GQ);`, and in every slot here and D106's the struct a field of one or a
 `*` of a `: *U` one gives, `y = gbox(GQ).v;`, `take(*o.gm(p))`; through 6.7.24 each used the first word, and `var l: Q =
@@ -2730,6 +2730,11 @@ the fn's definition as below it, through a `dyn` (`d.ar(q)`, *… of 'dyn Sh.ar'
 an operator whose fn takes an integer or a float on the right (`q + q` with `fn P3_add(a: P3, n: i64)`, refused as
 `P3_add(q, q)` is). Through 6.8.1 the first two passed the first word, silently, and the operator the operand's ADDRESS,
 another number on each run.
+A parameter declared an enum, `cstring`, `Vec`, `Result`, `Option` or `Tagged` is one word too, and refuses the struct in
+the same words (6.8.4; the user's decision D4, 2026-12-25): with `fn h(x: Color): i64`, `h(q)` is *a struct value cannot
+be passed to an integer parameter - 'q' is the struct 'Q', passed to parameter 'x' of 'h'*, as `var x: Color = q;` and
+`x = q;` are refused. Pass a field (`h(q.a)`), or declare the parameter `x: Q`, or `x: *Q` and pass `&q`. Through 6.8.3
+x was q's first word, silently. A struct of 8 bytes or less still passes its word, a pointer, a handle and a `Str` theirs.
 A global declaration is judged the same (6.7.14; the user's decision D28,
 2026-10-16): `var X: *P2 = mkp();` at top level — in the declaration zone or after the first statement,
 every path above — is refused with the same words, once and with no warning. Through 6.7.13 it compiled

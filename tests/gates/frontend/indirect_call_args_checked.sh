@@ -44,6 +44,7 @@
 #       (`o.ar(g)`) is refused; the refusal names the trait's parameter, and so does a bool's
 #       D10 - D14: every other rule about a parameter's declared type, which the prototype's readers could not see (a `0` into
 #       a `*P` and a 32-byte vector refused, a vector into a `*f64v2` a crash, an array's name and a struct into a `*i64` too)
+#       D15, D16 (6.8.4): a struct over 8 bytes into an enum, a `cstring`, a `Vec`, a `Result`, an `Option`, a `Tagged`, as D1's
 #
 # Every row runs on the x86_64, aarch64, cx and PE compilers; a program that runs does so on the first three (qemu, cxvm).
 #
@@ -302,6 +303,11 @@ refused D6 "at top level" "$(into 9:14 "'g' is the struct 'P'" n ar)" "${DT}var 
 refused D7 "a dyn parameter, the trait and the call above the struct" "$(into 2:56 "'g' is the struct 'Q'" n ar)" "trait Sh { fn ar(self, n: i64): i64; }\nfn f(d: dyn Sh): i64 { return 1 + d.ar(0 + g.b) + d.ar(g); }\nstruct Q { a: i64; b: i64; }\nvar g = Q { 1, 2 };\n"
 refused D8 "a bool parameter given 5 names the trait's parameter" "error:<source>:9:13: cannot pass a value that is not a bool to bool parameter 'b' of 'dyn Sh.bo'" "${DM}return d.bo(5); }\n"
 runs D9 "kept: a field, 8 bytes, a pointer and a struct parameter, an untyped one's word" "${DM}var p: *P = &g;\nreturn d.ar(g.b) + d.ar(o) + d.pt(p) + d.st(g) + d.un(g) + d.df(1) - 4 + d.tw(1, 2); }\n"
+# 6.8.4 (D4, the user's decision, 2026-12-25; issues/2026-12-24-six-shapes-wait-for-a-language-answer.md, row 2): the other types of one word
+DO='struct P { a: i64; b: i64; c: i64; }\nstruct S { s: i64; }\nenum C { A; B; }\ntrait So { fn en(self, x: C): i64; fn la(self, x: L): i64; fn cs(self, x: cstring): i64; fn ve(self, x: Vec<i64>): i64; fn re(self, x: Result): i64; fn op(self, x: Option): i64; fn ta(self, x: Tagged): i64; }\nimpl So for S { fn en(self, x: C): i64 { return x; } fn la(self, x: L): i64 { return x; } fn cs(self, x: cstring): i64 { return x; } fn ve(self, x: Vec<i64>): i64 { return x; } fn re(self, x: Result): i64 { return x; } fn op(self, x: Option): i64 { return x; } fn ta(self, x: Tagged): i64 { return x; } }\nenum L { LA; LB; }\nvar g = P { 1, 2, 3 };\nvar o = S { 3 };\n'
+ow() { printf '%s' "error:<source>:$1:10: a struct value cannot be passed to an integer parameter - 'g' is the struct 'P', passed to parameter 'x' of 'dyn So.$2'"; }
+refused D15 "an enum, a cstring, a Vec, a Result, an Option and a Tagged parameter" "$(ow 10 en)\n$(ow 11 la)\n$(ow 12 cs)\n$(ow 13 ve)\n$(ow 14 re)\n$(ow 15 op)\n$(ow 16 ta)" "${DO}fn main(): i64 { var d: dyn So = &o; var r = 0;\nr = d.en(g);\nr = d.la(g);\nr = d.cs(g);\nr = d.ve(g);\nr = d.re(g);\nr = d.op(g);\nr = d.ta(g);\nreturn r; }\n"
+runs D16 "kept: 8 bytes, a field, a pointer into them" "${DO}fn main(): i64 { var d: dyn So = &o; var p: *P = &g;\nreturn d.en(o) + d.la(g.b) + d.cs(o) + d.ve(o) - load64(d.re(p) + 16) + d.op(3) - load64(d.ta(p) + 8); }\n"
 DV='struct P { a: i64; b: i64; c: i64; }\nstruct S { s: i64; }\ntrait Sv { fn n(self, k: i64): i64; fn u(self, k): i64; fn pi(self, x: *i64): i64; fn pp(self, x: **P): i64; fn pt(self, x: *P): i64; fn pv(self, x: *f64v2): i64; fn v8(self, x: f32v8): i64; fn st(self, x: P): i64; }\nimpl Sv for S { fn n(self, k: i64): i64 { return k; } fn u(self, k): i64 { return k; } fn pi(self, x: *i64): i64 { return *x; } fn pp(self, x: **P): i64 { return 1; } fn pt(self, x: *P): i64 { if (x == 0) { return 1; } return x.b; } fn pv(self, x: *f64v2): i64 { return load64(x); } fn v8(self, x: f32v8): i64 { return load64(&x + 24); } fn st(self, x: P): i64 { return x.c; } }\nvar g = P { 1, 2, 3 };\nvar o = S { 3 };\nfn mkv(): f64v2 { var v: f64v2; store64(&v, 1); return v; }\n'
 DW="${DV}fn main(): i64 { var d: dyn Sv = &o; var ar: i64[2]; ar[0] = 7; var pg: *P = &g; var v: f64v2; var r = 0;\n"
 NP="to a parameter that is not a pointer to its struct type in a call to"
@@ -312,8 +318,8 @@ refused D13 "an array's name into a pointer" "error:<source>:9:10: cannot pass a
 refused D14 "an integer into a struct names the parameter" "error:<source>:9:10: cannot pass an integer to struct parameter 'x' of 'dyn Sv.st' - it takes the struct 'P'" "${DW}r = d.st(5);\nreturn r; }\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-# FLOOR: the rows the 6.8.0 integration counted on the merged tree (332; 244 at the lane): a lost block is RED.
-FLOOR=$((332 - SKIPS))
+# FLOOR: the rows counted at 6.8.4 (396; 332 at 6.8.0): a lost block is RED.
+FLOOR=$((396 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 if [ "$SKIPS" -gt 0 ]; then echo "SKIP: $G — $SKIPS run(s) of the aarch64 leg could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: through a known callee an argument is taken or refused as the direct call takes or refuses it"
