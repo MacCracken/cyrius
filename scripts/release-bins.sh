@@ -1,39 +1,40 @@
 #!/bin/sh
 # Build every cyrius.cyml `[release] bins` entry for one tarball target into a release staging bin/.
-# Usage: sh scripts/release-bins.sh <macos-arm64|macos-x86_64|windows> <stage-bin-dir> <compiler>
+# Usage: sh scripts/release-bins.sh <macos-arm64|macos-x86_64|windows|linux-riscv64> <stage-bin-dir> <compiler>
 #   (run from the repo root, as release-scripts.sh is: the compiles resolve `include` against it)
 #   <compiler> is the Linux-hosted compiler that emits the target: macos-arm64 the aarch64 cross
 #   compiler (run here with CYRIUS_MACHO_ARM=1), macos-x86_64 build/cycc (run with CYRIUS_MACHO=1),
-#   windows cycc_win (src/main_win.cyr; it emits PE itself, and each output is named <bin>.exe).
+#   windows cycc_win (src/main_win.cyr; it emits PE itself, and each output is named <bin>.exe),
+#   linux-riscv64 the riscv64 cross compiler (src/main_riscv64.cyr built by build/cycc).
 #
 # The list is read from the manifest, never kept here. The macOS and Windows builders built a HAND
 # list (cyrfmt cyrlint cyrdoc cyrius-init cyrsign cxvm cyaudit cyrius_api_surface), so a macOS or
 # Windows binary install had no cyrius-lsp, ark, cyrld, ts_test_runner or cyrsign-efi, and bin/cyriusly
 # was the shell script; the aarch64 Linux job reads the manifest since 6.7.14 (the user's 6.7.14 D59:
 # ship every [release] bin, built for aarch64), and the macOS and Windows jobs since 6.7.16 (kept by
-# 6.7.17's D84). Every entry is built for
-# the target and arch-checked (the Mach-O magic and cputype, the PE signature and machine); a listed
-# entry with no programs/<bin>.cyr, a compile that fails, an empty output or a wrong architecture
-# FAILS, naming it. Every source is checked before anything compiles. CHANGELOG [6.7.16]
+# 6.7.17's D84). Every entry is built for the target and arch-checked (the Mach-O magic and cputype,
+# the PE signature and machine, the ELF magic and machine); a listed entry with no
+# programs/<bin>.cyr, a compile that fails, an empty output or a wrong architecture FAILS, naming
+# it. Every source is checked before anything compiles. CHANGELOG [6.7.16]
 #
 # The entries NOT built here, each for a reason (tests/gates/toolchain/cli_args_never_dropped.sh
 # axis 15 holds every builder to the manifest's list less exactly these):
-#   cybs        the x86_64 assembly the 29 KB seed assembles (bootstrap/cybs.cyr): no Mach-O or PE
-#               form, as on aarch64 Linux.
+#   cybs        the x86_64 assembly the 29 KB seed assembles (bootstrap/cybs.cyr): no Mach-O, PE or
+#               riscv64 form, as on aarch64 Linux.
 #   cycc        the builder's own line: the target's own driver (src/main_aarch64_macho.cyr,
-#               src/main_x86_macho.cyr, src/main_win.cyr), not a programs/ source.
+#               src/main_x86_macho.cyr, src/main_win.cyr, src/main_riscv64.cyr), not a programs/ source.
 #   cyrius      the builder's own line: cbt/cyrius.cyr, not a programs/ source.
 #   cyrius-lsp  windows only: cycc_win refuses it ("refusing to emit binary with 1 reachable
 #               undefined function(s)": sys_readlink has no PE wrapper), and it forks a compiler
 #               child through pipes, which decline on PE.
 set -e
-TARGET="${1:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows> <stage-bin-dir> <compiler>}"
-DEST="${2:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows> <stage-bin-dir> <compiler>}"
-CC="${3:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows> <stage-bin-dir> <compiler>}"
+TARGET="${1:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows|linux-riscv64> <stage-bin-dir> <compiler>}"
+DEST="${2:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows|linux-riscv64> <stage-bin-dir> <compiler>}"
+CC="${3:?usage: release-bins.sh <macos-arm64|macos-x86_64|windows|linux-riscv64> <stage-bin-dir> <compiler>}"
 case "$TARGET" in
-    macos-arm64|macos-x86_64) EXT="" ;;
+    macos-arm64|macos-x86_64|linux-riscv64) EXT="" ;;
     windows) EXT=".exe" ;;
-    *) echo "ERROR: release-bins.sh: unknown target '$TARGET' (macos-arm64, macos-x86_64 or windows)" >&2; exit 1 ;;
+    *) echo "ERROR: release-bins.sh: unknown target '$TARGET' (macos-arm64, macos-x86_64, windows or linux-riscv64)" >&2; exit 1 ;;
 esac
 [ -x "$CC" ] || { echo "ERROR: release-bins.sh: compiler $CC is not an executable" >&2; exit 1; }
 # The same override release-scripts.sh, release-lib.sh and install.sh's _parse_release_array honour.
@@ -69,6 +70,7 @@ _arch_ok() {
     case "$TARGET" in
         macos-arm64)  [ "$(_hex "$1" 0 4)" = cffaedfe ] && [ "$(_hex "$1" 4 4)" = 0c000001 ] ;;
         macos-x86_64) [ "$(_hex "$1" 0 4)" = cffaedfe ] && [ "$(_hex "$1" 4 4)" = 07000001 ] ;;
+        linux-riscv64) [ "$(_hex "$1" 0 4)" = 7f454c46 ] && [ "$(_hex "$1" 18 2)" = f300 ] ;;
         windows)
             [ "$(_hex "$1" 0 2)" = 4d5a ] || return 1
             # e_lfanew (little-endian u32 at 0x3c) -> "PE\0\0", then the machine (0x8664 = x86-64).
@@ -86,7 +88,7 @@ for bin in $BINS; do
     case "$TARGET" in
         macos-arm64)  CYRIUS_MACHO_ARM=1 "$CC" < "programs/$bin.cyr" > "$out" 2> "$_ERR" || rc=$? ;;
         macos-x86_64) CYRIUS_MACHO=1 "$CC" < "programs/$bin.cyr" > "$out" 2> "$_ERR" || rc=$? ;;
-        windows)      "$CC" < "programs/$bin.cyr" > "$out" 2> "$_ERR" || rc=$? ;;
+        windows|linux-riscv64) "$CC" < "programs/$bin.cyr" > "$out" 2> "$_ERR" || rc=$? ;;
     esac
     if [ "$rc" != 0 ]; then
         echo "ERROR: release-bins.sh: programs/$bin.cyr does not build for $TARGET (rc $rc):" >&2

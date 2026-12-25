@@ -8,8 +8,8 @@
 # (2026-10-15): ship every entry. CHANGELOG [6.7.12]
 #
 # Every POSIX tarball builder calls it: release.yml's x86_64 and aarch64 Linux steps (since 6.7.14:
-# the x86_64 step carried its own copy of this parse, the aarch64 step shipped no entry) and both
-# macOS builders. The parse is install.sh's (_parse_release_array): the CLI shims live in
+# the x86_64 step carried its own copy of this parse, the aarch64 step shipped no entry), both
+# macOS builders and the riscv64 Linux one. The parse is install.sh's (_parse_release_array): the CLI shims live in
 # scripts/shims/, the user-facing scripts flat in scripts/ — shims/ first. Every entry is checked
 # before anything is copied, and a listed entry found in neither place, or a list that parses to
 # nothing, FAILS: a skipped entry is a tarball that silently ships less than the manifest says.

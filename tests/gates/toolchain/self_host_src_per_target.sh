@@ -196,8 +196,7 @@ fi
 
 # ── axis 4 — each answer equals the fork that platform's SHIPPING recipe names ───────
 # Derived a different way from the mapping under test: the tarball builders and the
-# native-ARM chain each name the source their `cycc` is built from. riscv64 Linux has no
-# tarball (6.8.2): the compiler its board runs is built by the rv leg's `r1` line.
+# native-ARM chain each name the source their `cycc` is built from.
 expect_from() {   # <file> <anchor-regex> -> every distinct src/main*.cyr on the anchored lines
   # ⚠ ALL matching lines, not `head -1`: the first line matching `build/cycc-native-aarch64`
   # in cbt/pulsar.cyr is the COMMENT above the build, which names no fork — measured on
@@ -225,7 +224,7 @@ check_row() {     # <label> <expected-source-file> <expected-one-fork>
 }
 check_row linux-x86     scripts/install.sh                     "$(expect_from scripts/install.sh 'src/main.*\$_sh1')"
 check_row linux-aarch64 cbt/pulsar.cyr                         "$(expect_from cbt/pulsar.cyr 'build/cycc-native-aarch64')"
-check_row linux-riscv64 scripts/cross-os-selfhost.sh           "$(expect_from scripts/cross-os-selfhost.sh '_co_r0 > r1')"
+check_row linux-riscv64 scripts/build-linux-riscv64-tarball.sh "$(expect_from scripts/build-linux-riscv64-tarball.sh 'bin/cycc"')"
 check_row macos-arm64   scripts/build-macos-arm64-tarball.sh   "$(expect_from scripts/build-macos-arm64-tarball.sh 'bin/cycc"')"
 check_row macos-x86     scripts/build-macos-x86-tarball.sh     "$(expect_from scripts/build-macos-x86-tarball.sh 'bin/cycc"')"
 check_row windows       scripts/build-windows-tarball.sh       "$(expect_from scripts/build-windows-tarball.sh 'bin/cycc\.exe"')"
