@@ -692,12 +692,65 @@ fn ts_parse_test_keyword_names() {
     return 0;
 }
 
+# ── members of interfaces and object types ────────────────
+# The members the first statement's interface body holds, or the parser's error code below zero.
+fn _ts_parse_member_count(src) {
+    var s = _ts_parse_p25_parse_first_stmt(src);
+    if (s < 0) { return 0 - TS_PARSE_GETERR(ts_base); }
+    var at = TS_AST_PAYLOAD(ts_base, s, 1);
+    var n = 0;
+    while (TS_AST_CHILDREN_GET(ts_base, at + n) != 0 - 1) { n = n + 1; }
+    return n;
+}
+fn _ts_parse_member_kind(src) {
+    var s = _ts_parse_p25_parse_first_stmt(src);
+    if (s < 0) { return 0 - TS_PARSE_GETERR(ts_base); }
+    return TS_AST_KIND(ts_base, TS_AST_CHILDREN_GET(ts_base, TS_AST_PAYLOAD(ts_base, s, 1)));
+}
+fn ts_parse_test_type_members() {
+    test_group("members of an interface");
+    assert_eq(_ts_parse_member_count("interface I { a: 1, b: 2; c: 3\n d: 4\n e(): 5\n [k: string]: 6 }"), 6,
+      "separated by a comma, a semicolon, a line break");
+    assert_eq(_ts_parse_member_count("interface I { a: { b: 1; c: 2 }; d: { e: 3 } }"), 2, "nested object types");
+    assert_eq(_ts_parse_member_count("interface I { a; b?; c }"), 3, "no type");
+    assert_eq(_ts_parse_member_kind("interface I { readonly: 1 }"), TS_AST_DECL_PROPERTY, "readonly, the name");
+    assert_eq(_ts_parse_member_kind("interface I { new: 1 }"), TS_AST_DECL_PROPERTY, "new, the name");
+    assert_eq(_ts_parse_member_kind("interface I { get: 1 }"), TS_AST_DECL_PROPERTY, "get, the name");
+    assert_eq(_ts_parse_member_kind("interface I { get type(): 1 }"), TS_AST_DECL_METHOD, "a getter");
+    assert_eq(_ts_parse_member_kind("interface I { set [k](v: 1) }"), TS_AST_DECL_METHOD, "a setter, computed name");
+    assert_eq(_ts_parse_member_kind("interface I { [Symbol.iterator](): 1 }"), TS_AST_DECL_METHOD, "a computed name");
+    assert_eq(_ts_parse_member_kind("interface I { [k: string]: 1 }"), TS_AST_TYPE_INDEX_SIG, "an index signature");
+    assert_eq(_ts_parse_member_kind("interface I { new <T>(a: T): T }"), TS_AST_DECL_CONSTRUCTOR, "a generic constructor");
+    assert_eq(_ts_parse_member_kind("interface I { <T>(a: T): T }"), TS_AST_TYPE_FN, "a generic call signature");
+    assert_eq(_ts_parse_member_count("interface I { a b }"), 0 - 3, "two names on a line are no members");
+    assert_eq(_ts_parse_member_count("interface I { [K in T]: 1 }"), 0 - 3, "a mapped member is an object type's");
+
+    test_group("members of an object type");
+    assert_eq(_ts_parse_kw_kind("type T = { (a: 1): 2; new (a: 1): 2; get x(): 1; [k]?: 3; 1.5: 4, m }"),
+      TS_AST_DECL_TYPE_ALIAS, "every shape an interface has");
+    assert_eq(_ts_parse_kw_kind("type T = { -readonly [K in U as V]-?: K };"), TS_AST_DECL_TYPE_ALIAS, "a mapped member");
+    assert_eq(_ts_parse_kw_kind("type T = { [K in U] };"), TS_AST_DECL_TYPE_ALIAS, "a mapped member with no type");
+
+    test_group("parameters of a function type");
+    assert_eq(_ts_parse_kw_kind("type F = (a, { b }: 1, [c]?: 2, ...d: 3) => 4;"), TS_AST_DECL_TYPE_ALIAS, "untyped, patterns, rest");
+    assert_eq(_ts_parse_kw_kind("type F = new <T>(a: T) => T;"), TS_AST_DECL_TYPE_ALIAS, "a generic constructor type");
+    assert_eq(_ts_parse_kw_kind("type F = abstract new () => 1;"), TS_AST_DECL_TYPE_ALIAS, "an abstract one");
+
+    test_group("a line break ends a type");
+    _ts_parse_kw_kind("let a: number\nf(1)");
+    assert_eq(_ts_parse_p25_top_count(), 2, "a call on the next line is a statement");
+    _ts_parse_kw_kind("let a: number\n[1].map(f)");
+    assert_eq(_ts_parse_p25_top_count(), 2, "an array on the next line is a statement");
+    return 0;
+}
+
 ts_parse_test_ts_parse_p25();
 ts_parse_test_ts_parse_p26();
 ts_parse_test_ts_parse_p44();
 ts_parse_test_ts_parse_p45();
 ts_parse_test_ts_parse_p47();
 ts_parse_test_keyword_names();
+ts_parse_test_type_members();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

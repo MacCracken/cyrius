@@ -13,7 +13,9 @@
 #   D  every contextual word (the list is this gate's own), in every place JavaScript takes an identifier,
 #      and in the places of a type's name, which leave nothing in the output
 #   F  the filed rows, word for word, one by one and as the one file the filing pipes
-#   N  what decides whether such a word is a name: a line break, `=>`, a second `as`, the file's first byte
+#   N  what decides whether such a word is a name: a line break, `=>`, a second `as`, the file's first byte;
+#      and that a line break ends a type (the statement after `let a: T` was lost with it)
+#   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written
 # Every expected text is this gate's, never the compiler's.
 #
@@ -31,6 +33,10 @@
 # mutant: type_specifier_kept src/frontend/ts/parse.cyr TS_PARSE_IMPORT "                if (sp_type == 0) {" => "                if (sp_type < 2) {" -> "N import-type-T"
 # mutant: name_at_offset_0 src/backend/js/emit.cyr _TS_JS "if (_span_len(span) == 0) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }" => "if (_is_node_ref(p0) == 1) { _TS_JS(ts_base, src, p0); } else { _ej_span(src, p0); }" -> "N first-byte"
 # mutant: readonly_never_a_name src/frontend/ts/parse.cyr TS_PARSE_SKIP_READONLY "    if (TS_IS_NAME_TOK(a) == 1 || a == TS_TOK_STRING || a == TS_TOK_INT || a == TS_TOK_LBRACKET) {" => "    if (a >= 0) {" -> "N type-members"
+# mutant: predicate_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 0) == 0) {" => "if (TS_PARSE_PEEK(ts_base) == TS_TOK_IDENT) {" -> "N call-after-type"
+# mutant: index_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE_POSTFIX "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET && TS_PARSE_NL(ts_base, 0) == 0) {" => "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET) {" -> "N array-after-type"
+# mutant: no_accessor_signature src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBER "if (accessor == 1) { TS_PARSE_CONSUME(ts_base); }" => "accessor = 0;" -> "T accessors"
+# mutant: comma_ends_the_body src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBERS "if (TS_PARSE_MATCH(ts_base, TS_TOK_COMMA) == 0) { TS_PARSE_MATCH(ts_base, TS_TOK_SEMI); }" => "TS_PARSE_MATCH(ts_base, TS_TOK_SEMI);" -> "T commas"
 # mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {" => "if (local_name < 0) {" -> "R import"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -162,6 +168,8 @@ async-constraint|f = async <T extends { m(): void }>(a: T) => a;|f = async (a) =
 async-line|async\nfrom = 1\nasync\nfunction f() {\n}|async;\nfrom = 1;\nasync;\nfunction f() {\n}\n
 abstract-line|abstract\nclass A {\n}|abstract;\nclass A {\n}\n
 as-line|a\nas = 1\nb\nsatisfies = 1|a;\nas = 1;\nb;\nsatisfies = 1;\n
+call-after-type|let a: number\nf(1)|let a;\nf(1);\n
+array-after-type|let a: B\n[1].map(f)|let a;\n[1].map(f);\n
 abstract-new|type F = abstract new (a: 1) => void;\nlet b: abstract;|let b;\n
 undefined-arrow|f = undefined => 1;|f = (undefined) => 1;\n
 first-byte|x => x;|(x) => x;\n
@@ -183,7 +191,36 @@ export-type-as|export { type as q, type as as, type };|export { type as q, type 
 export-type-reserved|export { type default as T, a } from "m";|export { a } from "m";\n
 type-members|interface I { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4; new(): I }\ntype T = { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4 };|
 ROWS
-[ "$nn" -ge 38 ] || bad "N: $nn rows (floor 38)"
+[ "$nn" -ge 40 ] || bad "N: $nn rows (floor 40)"
+
+# ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
+#    object type; each has to leave `f(1);` alone.
+nt=0
+printf 'f(1);\n' > "$T/t.want"
+while IFS='|' read -r l s; do
+    [ -n "$l" ] || continue
+    nt=$((nt + 1))
+    case $s in
+    @*) printf '%b' "interface M { ${s#@} }\nf(1)" > "$T/t.ts";  _same "T $l, an interface" "$T/t.ts" "$T/t.want"
+        printf '%b' "type M = { ${s#@} };\nf(1)" > "$T/t.ts"; _same "T $l, an object type" "$T/t.ts" "$T/t.want" ;;
+    *)  printf '%b' "$s" > "$T/t.ts"; _same "T $l" "$T/t.ts" "$T/t.want" ;;
+    esac
+done <<'ROWS'
+accessors|@get x(): 1; set x(v: 2); get type(): 3; get "a"(): 4; get [k](): 5; set [k](v: 6)
+call|@(a: 1): 2; <T>(a: T): T
+construct|@new (a: 1): 2; new <T>(a: T): T
+untyped|@x; y?; z
+untyped-line|@x\n y\n m(a)
+commas|@x: 1, y: 2, m(a: 1): 3,
+line-breaks|@x: 1\n y: 2\n z(): 3\n w?: 4\n [k: string]: 5
+computed|@[Symbol.iterator](): 1; [k]: 2; [k]?: 3; readonly [k]: 4
+literal-names|@1: 2; 1.5: 3; "a b": 4; "c d"?(): 5; readonly "e": 6
+nested|@a: { b: { c: 1 } }; d: [1, 2]; f: (a, b?) => new () => 1
+mapped|type M = { -readonly [K in keyof T as `x${K}`]+?: T[K] };\ntype N = { [K in T] };\nf(1);
+function-type|type F = (a, { b }: 1, [c]: 2, ...d: 3) => (this: 4, e?: 5,) => 6;\nf(1);
+constructor-type|type F = new <T>(a: T) => T;\ntype G = abstract new () => 1;\nf(1);
+ROWS
+[ "$nt" -ge 13 ] || bad "T: $nt rows (floor 13)"
 
 # ── R — a reserved word binds no name ───────────────────────────────────────────────────────
 _refused() {
@@ -200,5 +237,5 @@ _refused function 'function delete() { }'
 _refused caught   'try { } catch (delete) { }'
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G ($fail failed, $pass passed)"; exit 1; fi
-echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nw keywords in 14 places, $nc contextual words in 20; $nf filed rows; $nn rows of what is a name"
+echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nw keywords in 14 places, $nc contextual words in 20; $nf filed rows; $nn rows of what is a name, $nt of types"
 exit 0
