@@ -39,12 +39,12 @@
 # mutant: argument4_from_stack src/backend/x86/emit.cyr ELOAD_F64V4_TO_XMM "if (_ECORO_SLOT(S, named_idx) == 1) {" => "if (0 == 1) {" -> "L x86_64 passed f64v4"
 # mutant: argument4_high_half src/backend/x86/emit.cyr ELOAD_F64V4_TO_XMM "simd_ord + 1, named_idx, 16);" => "simd_ord + 1, named_idx, 0);" -> "L x86_64 passed f64v4"
 # mutant: vector_at_named_slot src/backend/x86/emit.cyr _ECORO_XMM "_ECORO_AGG_OFF(S, li)" => "_ECORO_OFF(S, li)" -> "L x86_64 local f64v2"
-# mutant: store2_unrefused src/backend/x86/emit.cyr EFLSTORE_F64V2_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 far2"
-# mutant: store4_unrefused src/backend/x86/emit.cyr EFLSTORE_F64V4_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 far4"
-# mutant: load2_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V2_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 lost2"
-# mutant: load4_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V4_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 lost4"
-# mutant: refused_in_callee src/backend/x86/emit.cyr _ECORO_REFUSE "en = _inl_cen; STI(S, _inl_cti);" => "" -> "R x86_64 lost2"
-# mutant: refused_each_time src/backend/x86/emit.cyr _ECORO_REFUSE "if (_err_n == en) { ERR_MSG(S, what, wlen); }" => "ERR_MSG(S, what, wlen);" -> "R x86_64 both2"
+# mutant: store2_unrefused src/backend/x86/emit.cyr EFLSTORE_F64V2_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R x86_64 far2"
+# mutant: store4_unrefused src/backend/x86/emit.cyr EFLSTORE_F64V4_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R x86_64 far4"
+# mutant: load2_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V2_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R x86_64 lost2"
+# mutant: load4_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V4_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R x86_64 lost4"
+# mutant: refused_in_callee src/backend/common/runtime.cyr _ECORO_REFUSE "en = _inl_cen; STI(S, _inl_cti);" => "" -> "R x86_64 lost2"
+# mutant: refused_each_time src/backend/common/runtime.cyr _ECORO_REFUSE "if (_err_n == en) { ERR_MSG(S, what, wlen); }" => "ERR_MSG(S, what, wlen);" -> "R x86_64 both2"
 set -u
 G=coroutine_vector_operands
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

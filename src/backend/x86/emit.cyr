@@ -5125,55 +5125,14 @@ fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
 # ELOAD_LOCAL_ADDR — load address of local at rbp-relative
 # `adisp` (negative) into rax. x86: `lea rax, [rbp+disp32]`
 # (7 bytes; disp32 patched in-place via direct buffer write).
-# v6.5.69 — refuse, LOUDLY, every local form a coroutine frame does not yet handle.
-# ⛔ A coroutine's locals live in the heap object, not the stack frame, and these emitters
-# either take a raw displacement (so they cannot tell which frame a slot belongs to) or
-# move more than 8 bytes per slot. Emitting the stack form for them inside a coroutine body
-# produces code that reads a frame destroyed at the last suspend — a silent wrong answer.
-# Refusing is the whole point: this repo's standing rule is that a capability gap must be a
-# diagnostic, never a quiet miscompile (v6.5.63 `#inline`, v6.5.67 `: stack` enums).
-# 6.8.4 — in a replayed body it is said at the call the user wrote, and once a statement. It was said at the callee's own
-# line (`f64v2_make`'s is in lib/simd.cyr), and again at the call when that stored the value returned. CHANGELOG [6.8.4]
-fn _ECORO_REFUSE(S, what, wlen): i64 {
-    if (_cur_fn_coro != 1) { return 0; }
-    var ti = GTI(S);
-    var en = _flt_en;
-    if (GIDEP(S) > 0) { en = _inl_cen; STI(S, _inl_cti); }
-    if (_err_n == en) { ERR_MSG(S, what, wlen); }
-    _had_error = 1;
-    STI(S, ti);
-    return 0;
-}
-
 fn ELOAD_LOCAL_ADDR(S, adisp): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
-    # v6.5.70 — `&local` inside a coroutine. This emitter is handed a DISPLACEMENT rather than
-    # a slot index, so it cannot tell a heap-frame local from a stack one; v6.5.69 refused the
-    # form outright rather than emit a stack address for a frame that dies at every suspend.
-    # The displacement is `-((idx + 1) * 8)` shifted by the regalloc save and the ret stash,
-    # so the slot index inverts exactly once BOTH shifts are subtracted back out. Recovered
-    # rather than refused — a local you cannot take the address of is not a local, and
-    # `var buf: i64[N]` is the common shape.
-    # ⛔ 6.6.5 — v6.5.70 wrote this recovery behind `_cur_fn_regalloc == 0 && _cur_fn_ret_stash
-    # == 0` on the belief that "the picker is disabled over a coroutine body". IT IS NOT: an
-    # `async fn` body reserves the five callee-saved slots like any other fn, so
-    # `_cur_fn_regalloc` is 5 and this branch NEVER FIRED in three years of coroutine bodies —
-    # and the un-shifted `(0 - adisp)/8 - 1` it guarded would have produced the wrong slot if
-    # it had. It went unnoticed because `&local` then addressed a stack frame that usually
-    # still held the right bytes. It stopped being harmless the moment EFLADDR/EFLADDR_X1
-    # learned the heap frame in this same release: the field store went to `r11+off` and the
-    # `&name` read to `rbp-disp`, so the two halves of one variable split and `&q` read 0.
-    # Subtract the shifts instead of refusing to run when they are non-zero. CHANGELOG [6.6.5]
-    if (_cur_fn_coro == 1) {
-        var _ai = (0 - adisp - _cur_fn_regalloc * 8 - _cur_fn_ret_stash) / 8 - 1;
-        if (_ai >= _coro_lo) {
-            _ECORO_BASE_R11(S);
-            E3(S, 0x838D49);                 # lea rax, [r11 + off]
-            var la = _codebuf_base + GCP(S);
-            S64(la, (L64(la) >> 32 << 32) | (_ECORO_AGG_OFF(S, _ai) & 0xFFFFFFFF));
-            SCP(S, GCP(S) + 4);
-            return 0;
-        }
+    var fo = _ECORO_DISP_OFF(S, adisp);   # `&local` in a coroutine: this emitter is handed a displacement, not a slot
+    if (fo >= 0) {
+        _ECORO_BASE_R11(S);
+        E3(S, 0x838D49);                 # lea rax, [r11 + off]
+        EDISP32(S, fo);
+        return 0;
     }
     E3(S, 0x858D48);
     var aaddr = _codebuf_base + GCP(S);
@@ -6286,7 +6245,7 @@ fn _lb_held(S, li): i64 {
 # returns split rax (lo) + rdx (hi).
 fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
     if (_lb_held(S, idx) == 1) { return 0; }   # 6.7.23: built in xmm0
-    _ECORO_REFUSE(S, "a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 91);
+    _ECORO_NO_VEC(S);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     # v6.5.66 — a direct read of a param slot keeps its inline copy alive.
     _prov_read(idx);
@@ -6329,7 +6288,7 @@ fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
 # int-class pair (14 bytes). Mirror of EFLLOAD_F64V2_PAIR.
 # 8-byte encoding: 66 0F 11 85 [disp32] (opcode 0x11 = MOVUPD m128, xmm).
 fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
-    _ECORO_REFUSE(S, "a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 91);
+    _ECORO_NO_VEC(S);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     # v6.5.65 — any write to a slot invalidates the inline-param provenance recorded for it.
     _prov_kill(idx);
@@ -6361,7 +6320,7 @@ fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
 # 16-byte encoding: two `66 0F 10 85 [disp32]` = 8 bytes each.
 fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
     if (_lb_held(S, idx) == 1) { return 0; }   # 6.7.23: built in xmm0 and xmm1
-    _ECORO_REFUSE(S, "a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 91);
+    _ECORO_NO_VEC(S);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     # v6.5.66 — a direct read of a param slot keeps its inline copy alive.
     _prov_read(idx);
@@ -6387,7 +6346,7 @@ fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
 # Mirror of EFLLOAD_F64V4_PAIR. 16-byte encoding: two
 # `66 0F 11 85 [disp32]` (opcode 0x11 = MOVUPD m128, xmm).
 fn EFLSTORE_F64V4_PAIR(S, idx): i64 {
-    _ECORO_REFUSE(S, "a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 91);
+    _ECORO_NO_VEC(S);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     # v6.5.65 — any write to a slot invalidates the inline-param provenance recorded for it.
     _prov_kill(idx);
@@ -6423,7 +6382,7 @@ fn EFLSTORE_F64V4_PAIR(S, idx): i64 {
 # — INT-class structs can't use XMM, hence this separate helper.
 # 14-byte encoding total (7 bytes per mov).
 fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
-    _ECORO_REFUSE(S, "a struct local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 93);
+    _ECORO_NO_PAIR(S);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     _prov_read(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
@@ -6451,7 +6410,7 @@ fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
 #   mov [rbp + disp_hi], rdx   ; 48 89 95 disp32
 # 14-byte encoding (7 bytes per mov).
 fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 {
-    _ECORO_REFUSE(S, "a struct local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 93);
+    _ECORO_NO_PAIR(S);
     _IR_REC0(S, IR_RAW_EMIT);   # unrecorded bytes count as the node before them under CYRIUS_IR=3 (see EFLADDR_X1). CHANGELOG [6.7.14]
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_regalloc > 0) { disp_lo = disp_lo - _cur_fn_regalloc * 8; }
@@ -6484,13 +6443,6 @@ fn _ECORO_BASE_R11(S): i64 {
     S64(ba, (L64(ba) >> 32 << 32) | (bdisp & 0xFFFFFFFF));
     SCP(S, GCP(S) + 4);
     return 0;
-}
-fn _ECORO_OFF(S, idx): i64 { return _CORO_LOCAL_OFF + (idx - _coro_lo) * 8; }
-# Is local `idx` a coroutine-frame slot rather than a stack slot?
-fn _ECORO_SLOT(S, idx): i64 {
-    if (_cur_fn_coro == 0) { return 0; }
-    if (idx < _coro_lo) { return 0; }
-    return 1;
 }
 # 6.7.17 (D27) — A NARROW (i8 .. u32) LOCAL OR PARAMETER OF A SUSPENDING `async fn` lives in the coroutine frame
 # like any other: EFLLOAD_W / EFLSTORE_W's width ladder on `[r11 + disp32]` (the slot's low bytes, as `[rbp+disp]`
@@ -6604,32 +6556,8 @@ fn EVADDR_X1(S, idx): i64 {
 # returned 102 where 11 is right, silently. `EFLLOAD`/`EFLSTORE`/`ELOAD_LOCAL_ADDR` had all
 # been taught the heap frame (v6.5.69/.70); these two were missed.
 #
-# ⚠ A MULTI-WORD AGGREGATE NEEDS ITS *LOW* WORD, NOT ITS NAMED SLOT. The two frames run in
-# OPPOSITE directions: on the stack a higher slot index is a LOWER address, so an aggregate
-# named at its deepest slot has word k at `&base + k*8` (slot named-k); in the coroutine
-# object `_ECORO_OFF` ASCENDS with the index, so basing at the named slot puts word k on slot
-# named+k — a DIFFERENT LOCAL. Verified by disassembly of a 2-field struct in a suspending
-# fn: `q.y` resolved onto the `var s1 = await ...` slot. `_ECORO_AGG_OFF` bases at the
-# aggregate's LOWEST-INDEX slot instead, so the `n` words of the block are exactly the `n`
-# heap slots the block owns. The word ORDER inside the block is reversed relative to the
-# stack, which is invisible: every consumer either addresses the block through this one base
-# (field load/store, method self, by-value push, zero-fill, `&name`, a closure's capture copy —
-# 6.7.9, `_cl_emit_cap_word`) or walks BOTH sides by slot index (`_try_aggregate_copy_assign`,
-# `_try_struct_copy_init`), and a permutation applied identically to source and destination
-# copies the same word to the same word. A walk of ONE side by slot index reverses the block.
-# ⛔ The first cut of this (6.6.5 review round 1) REFUSED span > 1 instead. That was a
-# capability regression, not a diagnostic: `var q: P2; q.x=1; q.y=22; await ...; return q.y;`
-# and even a struct used ONLY before the first suspend compiled on 6.6.4 and returned the
-# right answer; the refusal broke both. A diagnostic is only the right answer for a gap that
-# cannot be closed — this one could. CHANGELOG [6.6.5]
+# A multi-word aggregate starts at its LOWEST slot there, not at its named one: `_ECORO_AGG_OFF` (common/runtime.cyr).
 # Returns 1 when it emitted the coroutine form; 0 leaves the stack form to the caller.
-fn _ECORO_AGG_OFF(S, idx): i64 {
-    var b = idx;
-    var sp = GLSPAN(S, idx);
-    if (sp > 1) { b = idx - sp + 1; }
-    var r = _ECORO_OFF(S, b);
-    return r;
-}
 fn _ECORO_LEA(S, lli, want_rcx): i64 {
     if (_ECORO_SLOT(S, lli) == 0) { return 0; }
     _ECORO_BASE_R11(S);
