@@ -82,9 +82,9 @@ include "lib/chrono.cyr"
 
 var MUTEX_SIZE = 8;
 
-# Make the MUTEX_SIZE bytes at `m` an unlocked mutex: 0 on every backend below. For a mutex inside
-# another block (a channel's, lib/thread.cyr), whose storage may hold an earlier owner's bytes. It
-# lives here so that this file stays the one owner of what a cell is. CHANGELOG [6.7.22]
+# Make the MUTEX_SIZE bytes at `m` an unlocked mutex: 0 on every backend below. For _mutex_new_cell, and for a mutex
+# inside another block (a channel's, lib/thread_chan.cyr), whose storage may hold an earlier owner's bytes. It lives
+# here so that this file stays the one owner of what a cell is. CHANGELOG [6.7.22]
 fn _mutex_cell_init(m): i64 {
     store64(m, 0);
     return 0;

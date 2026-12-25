@@ -41,7 +41,7 @@
 # selects the backend (Linux futex / Windows WaitOnAddress (6.7.21; an SRWLOCK before) /
 # macOS __ulock lock / agnos futex#119 / cx one-thread cell) and include-once dedup collapses the
 # both-included case to one definition.
-# The channel code below (and in thread_win/thread_agnos) uses these symbols;
+# The channel (lib/thread_chan.cyr) uses these symbols, on every target but Windows;
 # sync.cyr includes its own definers (6.6.9); so does this file — the syscall peer, alloc and
 # mmap.cyr were a Requires line for the caller, and a bare include was a hard error.
 # CHANGELOG [6.6.9]
@@ -719,8 +719,8 @@ fn _chan_wake(word, n): i64 {
 # Create a channel with capacity `cap`. 0 when its block is refused, or for a negative `cap`.
 # One block from lib/freelist.cyr, never alloc(): the 56-byte header, the 8-byte mutex cell, the ring's
 # `cap` slots and the wait block. chan_free gives it back, and neither alloc_reset() nor an alloc_pop()
-# takes it from the threads parked on it. The block may hold an earlier owner's bytes, so every word
-# but the ring's slots is written here. ALLOC_MAX still bounds it. CHANGELOG [6.7.22]
+# takes it from the threads parked on it. The block may hold an earlier owner's bytes, so _chan_new_rt
+# writes every word but the ring's slots. ALLOC_MAX still bounds it. CHANGELOG [6.7.22]
 # cx keeps alloc() for it: its freelist has no memory to give, and chan_free there keeps the block.
 fn chan_new(cap): i64 { return _chan_new_rt(cap); }
 

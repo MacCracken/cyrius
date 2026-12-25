@@ -137,7 +137,7 @@ fn gettid(): i64 { return syscall(61451); }
 # its top before routing here. The channel below never calls mutex_*: its lock is its own inline
 # SRWLOCK (0xF008 / 0xF009 / 0xF00A). CHANGELOG [6.7.21]
 
-# Channel — the same 56-byte header as lib/thread.cyr:
+# Channel — the block and the ring are lib/thread_chan.cyr's, behind the same 56-byte header:
 #   { buf@0, cap@8, head@16, tail@24, count@32, lock@40 (an inline SRWLOCK), closed@48 }
 # A BLOCKING channel since 6.6.16, because threads here are real CreateThread threads:
 # chan_recv blocks until a value arrives and returns 0 once the channel is closed and empty;
@@ -308,7 +308,7 @@ fn _chan_wait(ch, wb, qoff, wn, port): i64 {
 # 0 when its block is refused, or for a negative `cap`. One block from lib/freelist.cyr, never
 # alloc(): the header with its inline lock, the ring and the queues. chan_free gives it back, and
 # neither alloc_reset() nor an alloc_pop() takes it from the threads waiting on it. The block may hold
-# an earlier owner's bytes, so every word but the ring's slots is written here. ALLOC_MAX still
+# an earlier owner's bytes, so _chan_new_rt writes every word but the ring's slots. ALLOC_MAX still
 # bounds it. CHANGELOG [6.7.22]
 fn chan_new(cap): i64 { return _chan_new_rt(cap); }
 # Send val. Blocks while the ring is full. Returns 0, or -1 once the channel is closed:
