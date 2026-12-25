@@ -15,7 +15,7 @@
 #             the output is written for
 #   hosted    every other compiler that runs on this box (x86_64's, aarch64's, Windows' and cx's), compiled for riscv64,
 #             writes for two real sources what its x86_64 build writes, and says what that says
-#   compacted    the compiler built with CYRIUS_DCE=1 writes itself with CYRIUS_DCE=1, and r0 without it (on RVA22)
+#   compacted the compiler built with CYRIUS_DCE=1 writes itself with CYRIUS_DCE=1, and r0 without it (on RVA22)
 #   fault     a compiler that faults on riscv64 prints the errors it held and dies of the signal
 #
 # QEMU 11 raises SIGBUS for a misaligned load on a CPU without Zicclsm. Linux promises every program such loads, slow on

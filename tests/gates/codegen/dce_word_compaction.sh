@@ -5,13 +5,14 @@
 # WHY. x86_64's elimination repairs the jumps its emitters recorded. aarch64 and riscv64 record none, so through 6.8.3 a
 # dead body was filled with nops there and the image kept its size. Now the pass reads each word that stays, asks where
 # it goes and writes it again (src/backend/common/dce_words.cyr). A word it reads wrong, or does not see, is a program
-# that jumps into the middle of another fn, so there is a row for each kind of place that holds a distance or an address.
+# that jumps into the middle of another fn, so each kind of place that holds a distance or an address has a row.
 #
 # Rows, on aarch64 and on riscv64 (@ stands for the two):
-#   forms     tests/fixtures/dce_word_compaction/forms*.cyr: each form of a jump, call and branch written for a new distance
-#             is the word llvm-mc makes, at the edges of its field, and is read as it was written; what makes an address
-#             in another form is not taken for one that goes nowhere; the pass refuses a word of live code that goes into
-#             a dead body or out of the code; an asm block's raw bytes are listed, and code taken back takes its own along
+#   forms     tests/fixtures/dce_word_compaction/forms*.cyr: each form of a jump, call and branch written for a new
+#             distance is the word llvm-mc makes, at the edges of its field, and is read as it was written; what makes
+#             an address in another form is not taken for one that goes nowhere; the pass refuses a word of live code
+#             that goes into a dead body or out of the code; an asm block's raw bytes are listed, and code taken back
+#             takes its own along
 #   sites     tests/fixtures/dce_word_compaction/sites.cyr, one place of each kind, writes with CYRIUS_DCE=1 what it
 #             writes on x86_64, with W^X, --pie and CYRIUS_WX=0; the code is shorter by the bytes the note names; and
 #             without the flag it is the program it was, dead bodies and all
@@ -23,11 +24,12 @@
 #   check     the pass reads its own work: a compiler that writes a branch wrong, which no table knows, writes no image,
 #             and neither does one that leaves the fns' starts where they were
 #   declines  where the list of raw bytes cannot grow nothing moves: the dead bodies are nops, and the note says why
-#   macho     an arm64 Mach-O, with dead fns enough for its data to move by a page: the same shorter code; each call goes to a fn's start or a shared stub, each load of an
-#             import to __got (no Mac here: the image is read, not run)
+#   macho     an arm64 Mach-O, with dead fns enough for its data to move by a page: the same shorter code; each call
+#             goes to a fn's start or a shared stub, each load of an import to __got (no Mac here: the image is read,
+#             not run)
 #   itself    the aarch64 compiler, compacted, compiles itself to the bytes the one on this box writes (riscv64's is
 #             tests/gates/platform/riscv64_dead_code.sh's row of that name)
-#   corpus    the files of tests/fixtures/riscv64_dead_code/corpus.txt pass compacted on aarch64 (riscv64: that gate too)
+#   corpus    the files of tests/fixtures/riscv64_dead_code/corpus.txt pass compacted on aarch64 (riscv64's: that gate)
 # A kernel image boots compacted in tests/gates/platform/aarch64_kernel_fn_address.sh and riscv64_kernel_boots.sh; the
 # symbol map is dx01_syms_parity.sh's.
 #
