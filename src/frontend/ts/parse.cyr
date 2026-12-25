@@ -1383,12 +1383,34 @@ fn TS_PARSE_PRIMARY(ts_base): i64 {
     return 0 - 1;
 }
 
+# 1 for an arrow function and for a `yield`, which are no operand of anything: what follows on the next line begins a
+# statement of its own. Read on as a call's, `() => a as T` + line break + `(b)` came out as `() => a(b)`. One in
+# parentheses is an EXPR_PAREN, and goes on as any other. CHANGELOG [6.8.4]
+fn TS_IS_NO_OPERAND(ts_base, e): i64 {
+    var k = TS_AST_KIND(ts_base, e);
+    if (k == TS_AST_EXPR_ARROW) { return 1; }
+    if (k == TS_AST_EXPR_UNARY && TS_AST_PAYLOAD(ts_base, e, 0) == TS_TOK_KW_YIELD) { return 1; }
+    return 0;
+}
+
+# `e` where only an operand can stand, or -1: refused by its first token, `at`.
+fn TS_PARSE_OPERAND(ts_base, e, at): i64 {
+    if (e < 0) { return e; }
+    if (TS_IS_NO_OPERAND(ts_base, e) == 0) { return e; }
+    var st = ts_base + TS_PARSE_STATE_OFF;
+    store64(st + TS_PS_ERR_CODE, 6);
+    store64(st + TS_PS_ERR_TOK_IDX, at);
+    store64(st + TS_PS_TOK_IDX, at);
+    return 0 - 1;
+}
+
 # new Target(args) — supports `new new Foo()` chain via recursion.
 # Per spec, `new X` (no args) is also valid.
 fn TS_PARSE_NEW(ts_base): i64 {
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_NEW && TS_PARSE_PEEK_AHEAD(ts_base, 1) != TS_TOK_DOT) {
         TS_PARSE_CONSUME(ts_base);
-        var ctor = TS_PARSE_NEW(ts_base);
+        var ctor_at = TS_PARSE_IDX(ts_base);
+        var ctor = TS_PARSE_OPERAND(ts_base, TS_PARSE_NEW(ts_base), ctor_at);
         if (ctor < 0) { return 0 - 1; }
         var n = TS_AST_PUSH(ts_base, TS_AST_EXPR_NEW, 0);
         if (n < 0) { return 0 - 1; }
@@ -1496,6 +1518,7 @@ fn TS_TRY_TYPE_ARGS(ts_base): i64 {
 fn TS_PARSE_CALL_MEMBER(ts_base): i64 {
     var expr = TS_PARSE_NEW(ts_base);
     if (expr < 0) { return 0 - 1; }
+    if (TS_IS_NO_OPERAND(ts_base, expr) == 1) { return expr; }
     var go = 1;
     while (go == 1) {
         var t = TS_PARSE_PEEK(ts_base);
@@ -1603,6 +1626,7 @@ fn TS_PARSE_POSTFIX(ts_base): i64 {
     var t = TS_PARSE_PEEK(ts_base);
     # A line break before `++` / `--` ends the statement: the operator is the next one's prefix.
     if (TS_PARSE_NL(ts_base, 0) == 1) { return expr; }
+    if (TS_IS_NO_OPERAND(ts_base, expr) == 1) { return expr; }
     if (t == TS_TOK_PLUS_PLUS || t == TS_TOK_MINUS_MINUS) {
         TS_PARSE_CONSUME(ts_base);
         var n = TS_AST_PUSH(ts_base, TS_AST_EXPR_POSTFIX, 0);
@@ -1662,7 +1686,8 @@ fn TS_PARSE_UNARY(ts_base): i64 {
     }
     if (is_unary == 1) {
         TS_PARSE_CONSUME(ts_base);
-        var operand = TS_PARSE_UNARY(ts_base);
+        var at = TS_PARSE_IDX(ts_base);
+        var operand = TS_PARSE_OPERAND(ts_base, TS_PARSE_UNARY(ts_base), at);
         if (operand < 0) { return 0 - 1; }
         var n = TS_AST_PUSH(ts_base, TS_AST_EXPR_UNARY, 0);
         if (n < 0) { return 0 - 1; }
@@ -1706,6 +1731,7 @@ fn TS_PARSE_ASSERTION(ts_base, expr): i64 {
 fn TS_PARSE_BINARY(ts_base, min_prec): i64 {
     var lhs = TS_PARSE_UNARY(ts_base);
     if (lhs < 0) { return 0 - 1; }
+    if (TS_IS_NO_OPERAND(ts_base, lhs) == 1) { return lhs; }
     var go = 1;
     while (go == 1) {
         var op = TS_PARSE_PEEK(ts_base);
@@ -1724,7 +1750,8 @@ fn TS_PARSE_BINARY(ts_base, min_prec): i64 {
             TS_PARSE_CONSUME(ts_base);
             var next_min = prec + 1;
             if (op == TS_TOK_STAR_STAR) { next_min = prec; }   # right-assoc
-            var rhs = TS_PARSE_BINARY(ts_base, next_min);
+            var at = TS_PARSE_IDX(ts_base);
+            var rhs = TS_PARSE_OPERAND(ts_base, TS_PARSE_BINARY(ts_base, next_min), at);
             if (rhs < 0) { return 0 - 1; }
             var n = TS_AST_PUSH(ts_base, TS_AST_EXPR_BINARY, 0);
             if (n < 0) { return 0 - 1; }
@@ -1741,6 +1768,7 @@ fn TS_PARSE_BINARY(ts_base, min_prec): i64 {
 fn TS_PARSE_TERNARY(ts_base): i64 {
     var cond = TS_PARSE_BINARY(ts_base, 4);
     if (cond < 0) { return 0 - 1; }
+    if (TS_IS_NO_OPERAND(ts_base, cond) == 1) { return cond; }
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_QUESTION) {
         TS_PARSE_CONSUME(ts_base);
         var then_e = TS_PARSE_ASSIGN(ts_base);
@@ -1762,6 +1790,7 @@ fn TS_PARSE_TERNARY(ts_base): i64 {
 fn TS_PARSE_ASSIGN(ts_base): i64 {
     var lhs = TS_PARSE_TERNARY(ts_base);
     if (lhs < 0) { return 0 - 1; }
+    if (TS_IS_NO_OPERAND(ts_base, lhs) == 1) { return lhs; }
     var op = TS_PARSE_PEEK(ts_base);
     if (TS_IS_ASSIGN_OP(op) == 1) {
         TS_PARSE_CONSUME(ts_base);
@@ -3979,7 +4008,8 @@ fn TS_PARSE_DECL_CLASS(ts_base): i64 {
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_EXTENDS) {
         TS_PARSE_CONSUME(ts_base);
         # What a class extends is an EXPRESSION (`B`, `ns.B`, `mixin(B)`), with optional type arguments.
-        extends_t = TS_PARSE_CALL_MEMBER(ts_base);
+        var base_at = TS_PARSE_IDX(ts_base);
+        extends_t = TS_PARSE_OPERAND(ts_base, TS_PARSE_CALL_MEMBER(ts_base), base_at);
         if (extends_t < 0) { return 0 - 1; }
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_LT) {
             if (TS_PARSE_TYPE_ARGS(ts_base) < 0) { return 0 - 1; }

@@ -214,6 +214,15 @@
 # mutant: assertion_lets_go src/backend/js/emit.cyr _ej_left "if (prec < TS_BINARY_PREC(op) || op == TS_TOK_STAR_STAR) { groups = 1; }" => "" -> "N as-holds"
 # mutant: assertion_always_holds src/backend/js/emit.cyr _ej_left "if (prec < TS_BINARY_PREC(op) || op == TS_TOK_STAR_STAR) {" => "if (prec > 0) {" -> "N as-holds-nothing"
 # mutant: prefix_before_a_power src/backend/js/emit.cyr _ej_left "{ groups = groups | _is_prefixed(ts_base, held); }" => "{ }" -> "B prefix-power"
+# mutant: arrow_is_called src/frontend/ts/parse.cyr TS_PARSE_CALL_MEMBER "    if (TS_IS_NO_OPERAND(ts_base, expr) == 1) { return expr; }\n" => "" -> "N arrow-line"
+# mutant: arrow_counts src/frontend/ts/parse.cyr TS_PARSE_POSTFIX "    if (TS_IS_NO_OPERAND(ts_base, expr) == 1) { return expr; }\n" => "" -> "B arrow-counted"
+# mutant: arrow_operates src/frontend/ts/parse.cyr TS_PARSE_BINARY "    if (TS_IS_NO_OPERAND(ts_base, lhs) == 1) { return lhs; }\n" => "" -> "N arrow-line-sign"
+# mutant: arrow_decides src/frontend/ts/parse.cyr TS_PARSE_TERNARY "    if (TS_IS_NO_OPERAND(ts_base, cond) == 1) { return cond; }\n" => "" -> "B arrow-chosen"
+# mutant: yield_operates src/frontend/ts/parse.cyr TS_IS_NO_OPERAND "{ return 1; }\n    return 0;" => "{ }\n    return 0;" -> "N yield-line"
+# mutant: arrow_on_the_right src/frontend/ts/parse.cyr TS_PARSE_BINARY "TS_PARSE_OPERAND(ts_base, TS_PARSE_BINARY(ts_base, next_min), at)" => "TS_PARSE_BINARY(ts_base, next_min)" -> "B arrow-operand"
+# mutant: arrow_prefixed src/frontend/ts/parse.cyr TS_PARSE_UNARY "TS_PARSE_OPERAND(ts_base, TS_PARSE_UNARY(ts_base), at)" => "TS_PARSE_UNARY(ts_base)" -> "B arrow-prefixed"
+# mutant: arrow_constructed src/frontend/ts/parse.cyr TS_PARSE_NEW "TS_PARSE_OPERAND(ts_base, TS_PARSE_NEW(ts_base), ctor_at)" => "TS_PARSE_NEW(ts_base)" -> "B arrow-constructed"
+# mutant: arrow_extended src/frontend/ts/parse.cyr TS_PARSE_DECL_CLASS "TS_PARSE_OPERAND(ts_base, TS_PARSE_CALL_MEMBER(ts_base), base_at)" => "TS_PARSE_CALL_MEMBER(ts_base)" -> "B arrow-extended"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -364,8 +373,18 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 prefix-power|a = 1;\na = -b ** 2;|line 2: cannot parse '**' here
+arrow-called|const f = () => {} (x);|line 1: expected ';' before '('
+arrow-asserted|const f = () => {} as any;|line 1: expected ';' before 'as'
+arrow-counted|f = () => {} ++a;|line 1: expected ';' before '++'
+arrow-chosen|f = () => {} ? 1 : 2;|line 1: cannot parse '?' here
+arrow-joined|f(() => {}\n(x));|line 2: cannot parse '(' here
+arrow-operand|a\n  \0174\0174 () => {};|line 2: cannot parse '(' here
+arrow-prefixed|!x => x;|line 1: cannot parse 'x' here
+arrow-constructed|new () => {};|line 1: cannot parse '(' here
+arrow-extended|class A extends x => x {}|line 1: cannot parse 'x' here
+yield-operand|function* g() {\n  a + yield b;\n}|line 2: cannot parse 'yield' here
 ROWS
-[ "$nb" -ge 112 ] || bad "B: $nb rows (floor 112)"
+[ "$nb" -ge 122 ] || bad "B: $nb rows (floor 122)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -649,8 +668,14 @@ const-enum-first|"use strict"\nf(K.A)\nexport const enum K { A = 1 }\ng()\nconst
 const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A }\n  if (a) { g(K.B); const enum K { B } }\n  const enum K { C = 2 }\n}|function f() {\n  "use strict";\n  let K;\n  (function (K) {\n    K[K["A"] = 0] = "A";\n  })(K \0174\0174 (K = {}));\n  (function (K) {\n    K[K["C"] = 2] = "C";\n  })(K \0174\0174 (K = {}));\n  g(K.A);\n  if (a) {\n    let K;\n    (function (K) {\n      K[K["B"] = 0] = "B";\n    })(K \0174\0174 (K = {}));\n    g(K.B);\n  }\n}\n
 as-holds|a = 1 + 2 as number * 2;\na = b < c as any + d;\na = b ** c as any ** d;\na = b << c as any + d;\na = b + c satisfies number * 2;\na = b + c as T as U % d as V ** e;\na = -b as number ** 2;\na = await b as number ** 2;\na = f(b == c + d as T * e);\nenum E { A = 1 + 2 as number * 3 }\n|a = (1 + 2) * 2;\na = (b < c) + d;\na = (b ** c) ** d;\na = (b << c) + d;\na = (b + c) * 2;\na = ((b + c) % d) ** e;\na = (-b) ** 2;\na = (await b) ** 2;\na = f(b == (c + d) * e);\nvar E;\n(function (E) {\n  E[E["A"] = (1 + 2) * 3] = "A";\n})(E \0174\0174 (E = {}));\n
 as-holds-nothing|a = b - c as T - d;\na = b as T * c;\na = b! as T ** c;\na = ++b as T ** 2 ** c;\na = b * c as T + d;\na = b == c as number < d;\n|a = b - c - d;\na = b * c;\na = b ** c;\na = ++b ** 2 ** c;\na = b * c + d;\na = b == c < d;\n
+arrow-line|const g = () => ({}) as any\n(console.log("second"))\nconst f = () => {}\n(x)\nconst h = async () => { return 1 }\n[1, 2].forEach(h)\nf = c ? b : x => {}\n`x`\nf = <T,>(a: T) => b satisfies T\n(x)\n|const g = () => ({});\n(console.log("second"));\nconst f = () => {\n};\n(x);\nconst h = async () => {\n  return 1;\n};\n[1, 2].forEach(h);\nf = c ? b : (x) => {\n};\n`x`;\nf = (a) => b;\n(x);\n
+arrow-line-member|class A {\n  f = () => a as any\n  [b] = 1\n  g = () => {}\n  *h() {}\n  i = x => {}\n  in = 2\n}\n|class A {\n  f = () => a;\n  [b] = 1;\n  g = () => {\n  };\n  *h() {\n  }\n  i = (x) => {\n  };\n  in = 2;\n}\n
+arrow-line-default|export default () => {}\n(x)|export default () => {\n};\n(x);\n
+arrow-line-sign|f = () => {}\n+1\nf = () => {}\n--a|f = () => {\n};\n+1;\nf = () => {\n};\n--a;\n
+arrow-in-brackets|(() => {})\n(x);\na = (x => x) \0174\0174 (() => {});\nf(() => {}, x => x);|(() => {\n})(x);\na = ((x) => x) \0174\0174 (() => {\n});\nf(() => {\n}, (x) => x);\n
+yield-line|function* g() {\n  yield\n  +1\n  a = yield () => {}\n  (b)\n  c = 1 + (yield) + (yield a) + 1\n}|function* g() {\n  yield;\n  +1;\n  a = yield () => {\n  };\n  (b);\n  c = 1 + (yield) + (yield a) + 1;\n}\n
 ROWS
-[ "$nn" -ge 128 ] || bad "N: $nn rows (floor 128)"
+[ "$nn" -ge 134 ] || bad "N: $nn rows (floor 134)"
 
 # ── J — JSX: `label | what stands in f(..) | what it is written as`; a source that begins with @ is a whole file ──
 nj=0

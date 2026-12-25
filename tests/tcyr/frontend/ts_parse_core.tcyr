@@ -963,10 +963,34 @@ fn ts_parse_test_ts_parse_p24() {
     return 0;
 }
 
+# The expression `src` begins with is an arrow function, and token `at` is the first behind it.
+fn _ts_parse_ends_at(src, at) {
+    assert_eq(TS_AST_KIND(ts_base, _ts_parse_p23_parse_expr(src)), TS_AST_EXPR_ARROW, src);
+    assert_eq(TS_PARSE_IDX(ts_base), at, "and ends there");
+    return 0;
+}
+
+fn ts_parse_test_whole_expressions() {
+    test_group("an arrow function is no operand");
+    _ts_parse_ends_at("() => {} (x)", 5);
+    _ts_parse_ends_at("() => {} .x", 5);
+    _ts_parse_ends_at("() => {} ++", 5);
+    _ts_parse_ends_at("() => {} + x", 5);
+    _ts_parse_ends_at("() => {} as T", 5);
+    _ts_parse_ends_at("() => {} ? a : b", 5);
+    _ts_parse_ends_at("() => {} = x", 5);
+    assert_eq(TS_AST_KIND(ts_base, _ts_parse_p23_parse_expr("(() => {})(x)")), TS_AST_EXPR_CALL, "one in parentheses is");
+    assert_eq(_ts_parse_p23_parse_expr("a || x => x"), 0 - 1, "nor on the right");
+    assert_eq(TS_PARSE_IDX(ts_base), 2, "refused where it begins");
+    assert_eq(_ts_parse_p23_parse_expr("a + yield b"), 0 - 1, "nor is a yield");
+    return 0;
+}
+
 ts_parse_test_ts_parse_p21();
 ts_parse_test_ts_parse_p22();
 ts_parse_test_ts_parse_p23();
 ts_parse_test_ts_parse_p24();
+ts_parse_test_whole_expressions();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);
