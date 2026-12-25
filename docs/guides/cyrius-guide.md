@@ -1861,7 +1861,8 @@ meaning: above the program's own `struct Result`, `*Result` points at the built-
 between `var g = Foo { .. };` and `struct Foo { x: f64; .. }`, is a word for the declarations of `e` below it and an f64 for
 the code, as through 6.8.3: `var e = 5;` may follow it, `var e: f64 = 2.0;` may not. With the type of `g` written, or the
 copy below the struct, it is an f64 for both, and it is the other way round. Two uses still need the struct above them: a
-by-value struct field (`struct H { f: Foo; }`) and `sizeof(Foo)` in an array's size. ⚠ Through 6.8.3 such a type was `type
+by-value struct field (`struct H { f: Foo; }`) and `sizeof(Foo)` in the size of an array whose element does not name `Foo`
+(`i64[sizeof(Foo)]`; `Foo[sizeof(Foo)]` compiles). ⚠ Through 6.8.3 such a type was `type
 'Foo' is declared after its use; declare it above the first use`, an array's in its own words. Through 6.8.1 such a literal
 made a global of one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed
 element was stored over the globals beside it, and `g.b` was *no struct type in scope for 'g'*.

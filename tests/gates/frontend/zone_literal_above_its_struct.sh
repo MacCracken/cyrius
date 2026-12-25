@@ -231,6 +231,7 @@ EU='enum E: union { V(i64); W(); }'
 MT='fn t(x: E): i64 { match (x) { V(a) => { return a; } W => { return 9; } } return 1; }\n'
 both A21 "an inline enum: its constructor" 39 - 'var GE: E = V(3);\nvar GF: E = W();\n' "$EU" "${MT}syscall(60, t(GE) * 10 + t(GF));\n"
 both A22 "an inline enum: a copy, a pointer, an array" 51 - 'var GE: E = V(3);\nvar GF: E = GE;\nvar GP: *E = &GE;\nvar GA: E[2];\n' "$EU" "${MT}GF = V(5);\nvar b = load64(&GP);\nGP = GP + 1;\nsyscall(60, t(GE) * 10 + t(GF) + load64(&GP) - b);\n"
+both A23 "an array of it whose size names it too" 47 - "${W}var Y = w();\nvar GA: Foo[sizeof(Foo)];\nvar Z = w() + 3;\n" "$F3" "${FL}fl(576);\nsyscall(60, Y * 10 + Z);\n"
 
 echo "O. the start-up order"
 SG='var CT = 0;\nfn nx(): i64 { CT = CT + 1; return CT; }\nfn sg(): i64 { store64(&GP, 70); return 1; }\n'
