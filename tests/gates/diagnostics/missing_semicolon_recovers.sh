@@ -113,6 +113,9 @@
 #       arm with an error; H18 the control, arms with values in a program with a `{` left open elsewhere
 #   J   6.8.4: a head with no body before its block's `}` leaves that brace (`_blk_body`, src/frontend/parse/ctrl.cyr): the
 #       file ran out of them ("expected '}', got end of file")
+#   W   6.8.4: a refused const expression is stepped whole, an `if` value's braces with it (`_ce_past`,
+#       src/frontend/parse/fn/const_eval.cyr): a local const (W1), an array's size (W2), an `#assert` (W3), a stack array's (W4);
+#       W5 the control, one that ends nowhere its context does. The branch's `}` ended the fn
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
 #   O   6.8.4: a statement with no `=` and an open `(` ends (`_stmt_rest_skip`, src/frontend/parse/assign.cyr): it ran to the
 #       end of the file, every fn below it with it; O3 the control
@@ -227,8 +230,11 @@
 # mutant: arm_arrow_unsought src/frontend/parse/switch.cyr _arm_open "STI(S, _arm_arrow(S, GTI(S)));" => "" -> "H4 "
 # mutant: body_takes_the_brace src/frontend/parse/ctrl.cyr _blk_body "if (PEEKT(S) == 14) { return 0; }" => "" -> "J1 "
 # mutant: do_said_twice src/frontend/parse/ctrl.cyr PARSE_DO "elif (GTI(S) != bt) {" => "else {" -> "J3 "
+# mutant: const_left_open src/frontend/parse/fn/const_eval.cyr _ce_eval_here "if (_ce_err == 1) { _ce_ti = _ce_past(S, GTI(S)); }" => "" -> "W1 "
+# mutant: const_past_its_end src/frontend/parse/fn/const_eval.cyr _ce_past "if (t == 5 || t == 29 || t == 31 || t == 14 || t == 49) { return x; }" => "return x;" -> "W5 "
+# mutant: stack_size_left_open src/frontend/parse/stmt.cyr _stmt_stack_var "if (TOKTYP(S, _ce_extent(S, nt)) == 29) { STI(S, _ce_extent(S, nt)); }" => "" -> "W4 "
 # mutant: bracket_steps_semi src/frontend/parse/decl/array.cyr PARSE_ARRAY "_expect_step(S, 29);" => "if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); } STI(S, GTI(S) + 1);" -> "L1 "
-# mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "_expect_step(S, 1); " => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); } STI(S, GTI(S) + 1);" -> "L2 "
+# mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "if (_expect_step(S, 1) == 0) {" => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }\n    STI(S, GTI(S) + 1);\n    if (nt < 0) {" -> "L2 "
 # mutant: rest_in_a_paren src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p <= 0) {" -> "O2 "
 # mutant: rest_past_a_keyword src/frontend/parse/assign.cyr _stmt_rest_skip "if (t == 15 || t == 32) { kw = 0; }" => "kw = 0;" -> "O1 "
 # mutant: rest_stops_in_a_pair src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p >= 0) {" -> "O3 "
@@ -1695,6 +1701,67 @@ error:<source>:6:22: $UZ"
 row J4 "... the last statement of a fn" 'fn f(): i64 { var q = 2; if (q) }
 '"$UGF" "error:<source>:1:33: expected '{', got '}'
 error:<source>:2:22: $UZ"
+row W1 "a const with an if value, refused in a branch and in the condition" 'fn f(): i64 {
+    var q = 2;
+    const K = if (1 == 1) { q } else { 2 };
+    q = yy;
+    const M = 1 + if (q == 1) { 1 } elif (1) { 3 } else { 2 };
+    q = yy;
+    const N = if (1 == 1) { 1 ; } else { 2 };
+    return yy;
+}
+'"$UGF" "error:<source>:3:29: 'q' is a variable - a const context takes only constants
+error:<source>:4:9: $UY
+error:<source>:5:23: 'q' is a variable - a const context takes only constants
+error:<source>:6:9: $UY
+error:<source>:7:31: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:8:12: $UY
+error:<source>:10:22: $UZ"
+row W2 "an array's size" 'fn f(): i64 {
+    var q = 2;
+    var a: i64[if (1 == 1) { q } else { 2 }];
+    q = yy;
+    var b[8 * if (1 == 1) { } else { 2 }];
+    return yy;
+}
+'"$UGF" "error:<source>:3:30: 'q' is a variable - a const context takes only constants
+error:<source>:4:9: $UY
+error:<source>:5:29: an if expression branch needs a value
+error:<source>:6:12: $UY
+error:<source>:8:22: $UZ"
+row W3 "an #assert" 'fn f(): i64 {
+    var q = 2;
+    #assert if (1 == 1) { return 1; } else { 2 }, "m";
+    q = yy;
+    #assert if (1 == 1) { 1 ; } else { 2 };
+    return yy;
+}
+'"$UGF" "error:<source>:3:27: an if expression branch takes one expression, not a statement - an if statement runs statements
+error:<source>:4:9: $UY
+error:<source>:5:29: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:6:12: $UY
+error:<source>:8:22: $UZ"
+row W4 "a stack array's: a number alone" 'fn f(): i64 {
+    var q = 2;
+    stack var a[if (1 == 1) { 8 } else { 2 }];
+    return yy;
+}
+'"$UGF" "error:<source>:3:17: expected number, got if
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row W5 "control: one that runs into the next statement, and an array's in an open \`(\`" 'fn f(): i64 {
+    var q = 2;
+    const K = q +
+    if (q) { q = yy; }
+    var a: i64[(q ];
+    if (q) { q = yy; }
+    return q;
+}
+'"$UGF" "error:<source>:3:15: 'q' is a variable - a const context takes only constants
+error:<source>:4:18: $UY
+error:<source>:5:17: 'q' is a variable - a const context takes only constants
+error:<source>:6:18: $UY
+error:<source>:9:22: $UZ"
 row L1 "an array with no \`]\`, then a statement" 'fn f(): i64 {
     var q = 2;
     var b[3 ;
@@ -1751,8 +1818,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 192 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 769 ] || bad "floor: $((pass + fail)) row-legs ran (floor 769) - rows or legs were lost"
+# The corpus floor: 197 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 789 ] || bad "floor: $((pass + fail)) row-legs ran (floor 789) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

@@ -1217,7 +1217,7 @@ a statement stands, *expected '}', got var*, and the statements after it are rea
 
 A statement refused inside itself ends at its own `;`: the statement after it is parsed and reports its own error (6.8.4;
 through 6.8.3 `var y = ;` hid the error of a `q = zz;` below it, and the `}` of a `{ .. }` block below it ended the fn: *return
-outside a fn body*).
+outside a fn body*). A refused const, array size or `#assert` is stepped whole, an `if` value's braces with it (6.8.4).
 
 ### `loop` and `do … while` (6.7.5)
 
