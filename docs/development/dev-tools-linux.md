@@ -231,9 +231,10 @@ qemu-riscv64 ./r0 < src/main_riscv64.cyr > r1 && [ -s r1 ] && cmp r0 r1
 
 **The release archive** (6.8.4). `sh scripts/build-linux-riscv64-tarball.sh <directory>` writes
 `cyrius-<version>-riscv64-linux.tar.gz` and its `.sha256` from the tree, as the release does. It runs no riscv64 program, so
-it needs no emulator. On the machine, `CYRIUS_INSTALL_TARBALL=<the archive> sh install.sh` installs it. Give that run a `HOME`
-of its own: the installer adds a `PATH` line to the shell's start-up files. `tests/gates/toolchain/riscv64_tarball_installs.sh`
-does it under qemu.
+it needs no emulator. On the machine, `CYRIUS_VERSION=<version> CYRIUS_INSTALL_TARBALL=<the archive> sh install.sh` installs
+it. Without `CYRIUS_VERSION` the installer asks GitHub for the newest release and refuses an archive of another version. Give
+that run a `HOME` of its own: the installer adds a `PATH` line to the shell's start-up files.
+`tests/gates/toolchain/riscv64_tarball_installs.sh` does it under qemu.
 
 **A kernel image** (6.8.4). `qemu-system-riscv64` starts the ELF and the flat file alike. Six lines of the program follow the
 firmware's, and QEMU ends by itself:
