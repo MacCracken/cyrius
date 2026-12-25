@@ -27,7 +27,7 @@
 #                                bootstrap.sh runs. That one fails here, and leaves no slot either
 #   6  an archive with no bin/, an empty one, no lib/, an empty one, another machine's, another version's: refused by name,
 #      no slot, `cyriusly list` does not show the version, and a slot that was there keeps its programs. The whole archive
-#      installs
+#      installs. A CYRIUS_INSTALL_TARBALL that names no file is refused, and nothing is fetched in its place
 #   7  release.yml: one job runs the builder and uploads what it wrote, and `release` waits for it and downloads it
 #
 # Without qemu-riscv64, or where the system has neither the namespace nor an entry, axes 3 and 4 say so and the gate exits 77.
@@ -46,6 +46,7 @@
 # mutant: lib_not_asked scripts/install.sh - "    [ -n \"$(ls -A \"$EXTRACTED/lib\" 2>/dev/null)\" ] \\\n" => "    true \\\n" -> "axis 6: no lib/"
 # mutant: empty_is_enough scripts/install.sh - "[ -n \"$(ls -A \"$EXTRACTED/lib\" 2>/dev/null)\" ]" => "[ -d \"$EXTRACTED/lib\" ]" -> "axis 6: an empty lib/"
 # mutant: any_archive_will_do scripts/install.sh - "    [ -d \"$EXTRACTED\" ] \\\n" => "    true \\\n" -> "axis 6: another machine's"
+# mutant: no_such_file_fetches scripts/install.sh - "    [ -f \"$CYRIUS_INSTALL_TARBALL\" ] || err " => "    [ -f \"$CYRIUS_INSTALL_TARBALL\" ] || echo " -> "axis 6: no such file"
 # mutant: release_does_not_wait .github/workflows/release.yml - "build-aarch64, build-riscv64, build-macos" => "build-aarch64, build-macos" -> "axis 7"
 # mutant: release_does_not_fetch .github/workflows/release.yml - "          name: release-riscv64\n          path: dist/\n\n      - uses: actions/download" => "          name: release-aarch64\n          path: dist/\n\n      - uses: actions/download" -> "axis 7"
 set -u
@@ -262,6 +263,10 @@ arch $OWN; ( cd "$W/a" && tar czf "$W/a.tar.gz" * )
 inst "$W/cwd" riscv64 CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/a.tar.gz" sh "$ROOT/scripts/install.sh"
 if [ $RC = 0 ] && lists && [ "$("$W/home/bin/cycc")" = new ] && [ -s "$W/home/lib/x.cyr" ]; then ok "axis 6: the whole one installs, and cyriusly list shows 9.9.9"
 else bad "axis 6: the whole one: $(_what)"; fi
+inst "$W/cwd" riscv64 CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/no-such.tar.gz" sh "$ROOT/scripts/install.sh"
+if [ $RC = 1 ] && said "CYRIUS_INSTALL_TARBALL names no file: $W/no-such.tar.gz" && [ ! -s "$W/curl.log" ] && [ ! -e "$W/git.log" ] && [ ! -e "$W/home" ]; then
+    ok "axis 6: no such file: refused by its path, nothing fetched"
+else bad "axis 6: no such file: $(_what), fetched: $(head -1 "$W/curl.log")"; fi
 
 # ── axis 7 ──
 WF="$ROOT/.github/workflows/release.yml"

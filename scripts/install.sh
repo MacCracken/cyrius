@@ -923,7 +923,9 @@ installed=0
 # instead of fetching from the release page — used to test the real
 # install flow against a locally-built tarball (and for offline installs).
 _got_tarball=0
-if [ -n "${CYRIUS_INSTALL_TARBALL:-}" ] && [ -f "$CYRIUS_INSTALL_TARBALL" ]; then
+if [ -n "${CYRIUS_INSTALL_TARBALL:-}" ]; then
+    # A path with no file was passed over without a word, and the install went to the network. CHANGELOG [6.8.4]
+    [ -f "$CYRIUS_INSTALL_TARBALL" ] || err "CYRIUS_INSTALL_TARBALL names no file: $CYRIUS_INSTALL_TARBALL"
     info "installing from local tarball: $CYRIUS_INSTALL_TARBALL"
     # the release-integrity hardening item (v6.2.30): if a .sha256 sidecar sits next to the explicit local
     # tarball, verify it fail-closed; absent a sidecar this trusted offline
