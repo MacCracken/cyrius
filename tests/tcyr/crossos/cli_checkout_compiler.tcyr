@@ -1,0 +1,142 @@
+# cli_checkout_compiler.tcyr — CROSS-HOST: a cyrius checkout on this machine, and whose program its build/cycc is
+# (cbt/pulsar.cyr `_cc_is_foreign`). `find_tools` takes ./build/cycc there before the installed compiler, and the
+# tracked one is an x86_64 Linux program. On every other host `cyrius self` and `soak` refuse it by name; a build/cycc
+# that is the host's own, or no program at all, is started as before. The checkout is a scratch directory that this
+# process changes into, so nothing is ever written to a real build/. Windows has no chdir: its rows are W14 and W15 of
+# tests/gates/toolchain/win_cli_refuses_foreign_targets.sh, under wine.
+# Compiled as the CLI compiles it: cbt/cyrius.cyr's whole cbt/ include list, in its order (cbt_readers_recursive.sh
+# axis 2). The CLI is built for neither AGNOS nor cx. CHANGELOG [6.8.4]
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/fs.cyr"
+include "lib/process.cyr"
+include "lib/audit_walk.cyr"
+include "src/version_str.cyr"
+include "cbt/core.cyr"
+include "cbt/cli_args.cyr"
+include "cbt/manifest.cyr"
+include "cbt/sigclean.cyr"
+include "cbt/build.cyr"
+include "cbt/commands/build_run.cyr"
+include "cbt/commands/tests.cyr"
+include "cbt/commands/fuzz.cyr"
+include "cbt/commands/benches.cyr"
+include "cbt/commands/check.cyr"
+include "cbt/commands/self.cyr"
+include "cbt/commands/lib_sync.cyr"
+include "cbt/commands/clean.cyr"
+include "cbt/commands/fmt_hooks.cyr"
+include "cbt/commands/lint.cyr"
+include "cbt/commands/api_doc_vet.cyr"
+include "cbt/commands/audit.cyr"
+include "cbt/commands/capacity.cyr"
+include "cbt/commands/soak_smoke.cyr"
+include "cbt/commands/distlib/profile.cyr"
+include "cbt/commands/distlib/unit.cyr"
+include "cbt/commands/distlib/targets.cyr"
+include "cbt/commands/distlib/verify.cyr"
+include "cbt/commands/distlib/snapshot.cyr"
+include "cbt/commands/distlib/embed.cyr"
+include "cbt/commands/distlib/all.cyr"
+include "cbt/commands/distlib/modular.cyr"
+include "cbt/commands/distlib/distlib.cyr"
+include "cbt/commands/publish.cyr"
+include "cbt/project.cyr"
+include "cbt/quality.cyr"
+include "cbt/deps/vendor.cyr"
+include "cbt/deps/pin.cyr"
+include "cbt/deps/stdlib.cyr"
+include "cbt/deps/leaves.cyr"
+include "cbt/deps/names.cyr"
+include "cbt/deps/submodule.cyr"
+include "cbt/deps/keys.cyr"
+include "cbt/deps/local.cyr"
+include "cbt/deps/named.cyr"
+include "cbt/deps/dry_run.cyr"
+include "cbt/deps/resolve.cyr"
+include "cbt/deps/package.cyr"
+include "cbt/deps/update.cyr"
+include "cbt/deps/sha256.cyr"
+include "cbt/deps/git_cache.cyr"
+include "cbt/deps/lock.cyr"
+include "cbt/pulsar.cyr"
+
+alloc_init();
+
+assert_eq(_cc_is_foreign(0), 0, "no compiler at all");
+assert_eq(_cc_is_foreign("/no/such/bin/cycc"), 0, "a compiler that is not the checkout's");
+#ifndef CYRIUS_TARGET_WIN
+# build/cycc := an ELF image for `machine`, header only.
+fn _cc_elf(machine): i64 {
+    var h: u8[64];
+    memset(&h, 0, 64);
+    store32(&h, 0x464C457F);
+    store8(&h + 4, 2);
+    store8(&h + 5, 1);
+    store8(&h + 6, 1);
+    store16(&h + 16, 2);
+    store16(&h + 18, machine);
+    return file_write_all("build/cycc", &h, 64);
+}
+
+var dir = test_scratch("cyr_cco");
+xmkdir(dir, 0x1ED);
+var there = sys_chdir(dir);
+assert_eq(there, 0, "the scratch checkout is the current directory");
+if (there == 0) {
+    var foreign = 1;    # an x86_64 Linux program on this host
+    #ifdef CYRIUS_TARGET_LINUX
+    #ifdef CYRIUS_ARCH_X86
+    foreign = 0;
+    #endif
+    #endif
+    file_write_all("cyrius.cyml", "[package]\nname = \"cyrius\"\n", 26);
+    xmkdir("build", 0x1ED);
+
+    test_group("the tracked build/cycc, an x86_64 Linux program");
+    assert_eq(_cc_elf(62), 64, "the fixture is written");
+    find_tools();
+    assert(streq(_cc, "./build/cycc") == 1, "a cyrius checkout takes ./build/cycc");
+    assert_eq(_cc_is_foreign(_cc), foreign, "it is no program of this host's, unless this is x86_64 Linux");
+    assert_eq(_self_cc_refused("self-host", _cc), foreign, "`self` refuses it there and nowhere else");
+
+    test_group("any other build/cycc is started");
+    _cc_elf(243);
+    assert_eq(_cc_is_foreign(_cc), 0, "a riscv64 ELF");
+    _cc_elf(183);
+    assert_eq(_cc_is_foreign(_cc), 0, "an aarch64 ELF");
+    file_write_all("build/cycc", "\x7fELF\x02\x01", 6);
+    assert_eq(_cc_is_foreign(_cc), 0, "one cut inside its header");
+    file_write_all("build/cycc", "#!/bin/sh\necho not an image\n", 28);
+    assert_eq(_cc_is_foreign(_cc), 0, "a script");
+    sys_unlink("build/cycc");
+    assert_eq(_cc_is_foreign(_cc), 0, "none");
+
+    sys_unlink("cyrius.cyml");
+    sys_rmdir("build");
+    sys_chdir("..");
+    sys_rmdir(dir);
+}
+#endif
+#ifdef CYRIUS_TARGET_WIN
+println("  skip: windows — no chdir, so no scratch checkout; its rows did not run");
+#endif
+#endif
+#endif
+#ifdef CYRIUS_TARGET_CX
+println("  skip: cx — the CLI is not built for cx; no row run");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+println("  skip: agnos — the CLI is not built for agnos; no row run");
+#endif
+var r = assert_summary();
+syscall(SYS_EXIT, r);
