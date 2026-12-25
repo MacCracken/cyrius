@@ -48,6 +48,7 @@
 # 6.8.4 (a22) — a callee written `&f` is f's own call (6.7.17's D26): `return callptr(&h2, a);` kept a and lost the 2.
 #   M8 `_ret_mv_fwd` answering 0 at once                    -> RED F1 F2 F3 F4 F6 F7 F8 FD (BUILT)
 #   M9 `_ret_mv_fwd` without the wrap step (k = 0)          -> RED F4 F7 (BUILT)
+# mutant: declared_and_told_to_return_both src/frontend/parse/fn/ret.cyr _mret_ret_err "    if (_fn_async_impl(S, _cur_fn_ix) == 1) { return 0; }\n" => "" -> "DO "
 # mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "" -> "F9 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -115,6 +116,10 @@ row DB 'async fn g(a): (i64, i64) { if (a > 0) { ret2(a, 1); } return (a, 2); }'
 refused DB "\`async fn g\` $M2" "declared, with \`return (a, b)\` and \`ret2\` in its body: reported once, at the declaration"
 row DT 'async fn g(a): (i64, i64) { var t: (i64, i64) = (a, 1); return t; }'
 refused DT "\`async fn g\` $M2" "declared, with a tuple \`return t;\`: reported once, at the declaration (T5 silent)"
+row DO 'async fn g(a): (i64, i64) { if (a > 0) { return a; } if (a < 0) { return; } ret2(a, 1); }
+async fn k(a): (i64, i64, i64) { return (a, 1); }
+async fn m(a): (i64, i64, i64) { ret2(a, 1); }'
+refused DO "\`async fn g\` $M2" "declared, with a \`return\` of another count: each reported once, at its declaration (6.8.4)" 3
 
 # --- the undeclared body: `return (a, b[, c]);` and ret2, plain and coroutine ---
 row U2 'async fn g(a) { return (a, a + 1); }'
@@ -259,6 +264,6 @@ fn main(): i64 {
 syscall(60, main());
 EOF
 runs F5 42 "control: a one-value forward (2), \`callptr(fp)\` (7), \`callptr(&one, ..)\` (6), a closure's own forward (7), a sync fn's (9)"
-[ "$rows" -ge 31 ] || bad "only $rows rows ran (floor 31)"
+[ "$rows" -ge 32 ] || bad "only $rows rows ran (floor 32)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails check(s) red"; exit 1; fi
 echo "PASS: $G ($rows rows) — an \`async fn\` returning several values is refused by name: declared \`: (T1, T2[, T3])\` at its declaration, \`return (a, b[, c]);\` and \`ret2\` in an undeclared body, plain and coroutine; one-value async fns, a closure's and an #inline replay's multi-value return, a sync fn's and T5's tuple refusal unchanged"

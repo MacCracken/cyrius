@@ -533,8 +533,10 @@ fn _gen_inst_of(S, fi, b): i64 {
     if (load8(p + i) == 36) { return 1; }
     return 0;
 }
-# "'f' returns 2 values - return (a, b)" at token `st`, the cursor kept.
+# "'f' returns 2 values - return (a, b)" at token `st`, the cursor kept. Silent in an `async fn`, whose declaration was
+# refused for returning them ("a Future carries one i64"): `return a;` there was told to return both. CHANGELOG [6.8.4]
 fn _mret_ret_err(S, st): i64 {
+    if (_fn_async_impl(S, _cur_fn_ix) == 1) { return 0; }
     var tail = " returns 2 values - return (a, b)";
     if (GFRN(S, _cur_fn_ix) == 3) { tail = " returns 3 values - return (a, b, c)"; }
     var sv = GTI(S);
