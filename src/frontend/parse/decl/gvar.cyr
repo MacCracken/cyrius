@@ -654,6 +654,7 @@ fn _gv_float_copy(S, gvi, sti, typed): i64 {
     if (typed != 0) { return 0; }
     if (gvi != GVCNT(S)) { return 0; }
     if (TOKTYP(S, sti + 2) != 4) { return 0; }
+    if (_zw_nt == 1) { return 0; }   # 6.8.4: its source has no type where it stands: the sweep's (`_gzf_copy`)
     var ti = sti + 3;
     if (TOKTYP(S, ti) != 2) { return 0; }
     var vi = _findvar_core(S, TOKVAL(S, ti));
@@ -812,10 +813,12 @@ fn _lit_head_p(S): i64 {
 # registered, compared and refused as it is with the struct first. What names a waiting global waits too: a second
 # declaration of it, `var h: In = g.n;`. A name that is a type where it stands keeps that meaning and waits for nothing:
 # above the program's own `struct Result`, `*Result` is the built-in one. CHANGELOG [6.8.2], [6.8.4]
-var _zw_v = 0;    # a vec of 6 words: the `var` token, its first slot, its start-up entry, its `pub`, its `#deprecated`
-#                   and the message
-var _zw_nm = 0;   # a name map: the names of the globals that wait
+var _zw_v = 0;    # a vec of 7 words: the `var` token, its first slot, its start-up entry, its `pub`, its `#deprecated`
+#                   and the message, and `_zw_untyped`
+var _zw_nm = 0;   # a name map: the names of the globals that wait. By the name it is registered under, the last one's
+#                   `var` token + 2; by the name the source writes, 1 when no global has that one
 var _zw_on = 0;   # 1 = they are being read
+var _zw_nt = 0;   # `_zw_untyped` of the one that is
 # The first name of the literal head at token `ti` that is no struct yet and is declared below the cursor (`Foo {`,
 # `Box<Pt> {`, in any wrap), or -1.
 fn _sll_wait(S, ti): i64 {
@@ -899,9 +902,10 @@ fn _zw_hold(S): i64 {
     vec_push(_zw_v, _pub_pending);
     vec_push(_zw_v, _pre_dep_pending);
     vec_push(_zw_v, _pre_dep_msg);
+    vec_push(_zw_v, _zw_untyped(S, sti));
     _pub_pending = 0;
     var k = sti + 1;
-    while (k > 0) { _zw_slot(S, k); k = _zw_next(S, k); }
+    while (k > 0) { _zw_slot(S, k, sti); k = _zw_next(S, k); }
     var v = _CF_TRY(S, _zw_rhs(S, sti), 5);   # a constant: an enum member of the name below it is compared with it
     if (_cf_ok == 1) { S64(_vgsi_base + vi * 8, v); _gv_lit_set(vi, 1); }
     STI(S, sti + 1);
@@ -916,15 +920,32 @@ fn _zw_next(S, k): i64 {
     if (TOKTYP(S, k + 1) != 2) { return 0; }
     return k + 1;
 }
-# A slot for the name at token `k`, a word until it is read.
-fn _zw_slot(S, k): i64 {
+# ⛔ 6.8.4 — AN UNTYPED COPY OF A FLOAT FIELD IS A WORD FOR THE DECLARATIONS BELOW IT WHILE ITS SOURCE HAS NO TYPE.
+# `var e = g.a;` below `var g = Fl { 2.5, 7 };` and above `struct Fl { a: f64; .. }` gets its float type at the end of
+# pass 1, after every declaration (`_gzf_copy`), so `var e = 5;` below it redeclares a word. Read with the struct known it
+# was an f64 at once, and that program, which 6.8.3 compiled, was "redeclared with a different type". Below the struct, or
+# of a global whose type is written, the copy is an f64 where it stands. 1 = the declaration at the cursor, token `sti`,
+# is `= g ..` with g a literal, its type not written, that names a struct declared below the cursor. CHANGELOG [6.8.4]
+fn _zw_untyped(S, sti): i64 {
+    if (TOKTYP(S, sti + 2) != 4) { return 0; }
+    if (TOKTYP(S, sti + 3) != 2) { return 0; }
+    var vi = _findvar_core(S, TOKVAL(S, sti + 3));
+    if (vi < 0) { return 0; }
+    var g = _nm_get(S, _zw_nm, L64(_varn_base + vi * 8)) - 2;
+    if (g < 0) { return 0; }
+    if (TOKTYP(S, g + 2) == 49) { return 0; }
+    if (_sll_wait(S, _zw_rhs(S, g)) < 0) { return 0; }
+    return 1;
+}
+# A slot for the name at token `k` of the declaration at token `sti`, a word until it is read.
+fn _zw_slot(S, k, sti): i64 {
     var vi = GVCNT(S);
     var rn = _mod_dname_at(S, TOKVAL(S, k), k);
     S64(_varn_base + vi * 8, rn);
     S64(_vars_base + vi * 8, 8);
     SVCNT(S, vi + 1);
-    _nm_put(S, _zw_nm, TOKVAL(S, k), 1);
-    _nm_put(S, _zw_nm, rn, 1);
+    if (_nm_get(S, _zw_nm, TOKVAL(S, k)) == 0) { _nm_put(S, _zw_nm, TOKVAL(S, k), 1); }
+    _nm_put(S, _zw_nm, rn, sti + 2);
     return 0;
 }
 # The end of pass 1: each declaration that waits is read, in source order.
@@ -941,7 +962,7 @@ fn _zw_read(S): i64 {
     var i = 0;
     while (i < vec_len(_zw_v)) {
         _zw_read1(S, i);
-        i = i + 6;
+        i = i + 7;
     }
     _panic = p0;
     _zw_on = 0;
@@ -962,6 +983,7 @@ fn _zw_read1(S, i): i64 {
     _pub_pending = vec_get(_zw_v, i + 3);
     _pre_dep_pending = vec_get(_zw_v, i + 4);
     _pre_dep_msg = vec_get(_zw_v, i + 5);
+    _zw_nt = vec_get(_zw_v, i + 6);
     STI(S, sti);
     if (_zw_refd(S, sti) == 0) { PARSE_GVAR_REG(S); }
     _zw_bi_hide(S, 0 - 1);

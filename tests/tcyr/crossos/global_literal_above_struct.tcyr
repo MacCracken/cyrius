@@ -62,6 +62,14 @@ var a_vec: Vec<Three> = 0;
 var a_two: *Three = 0;
 var a_two: *Three = &twice;
 
+# ── an untyped copy of a float field, declared again: a word above the struct, a float below it ──
+var flt = Flt { 2.5, 7 };
+var f_num = flt.a;
+var f_num = 5;
+var f_last = flt.b;
+var f_last = flt.a;
+
+struct Flt { a: f64; b: i64; }
 struct One { a: i64; }
 struct Three { a: i64; b: i64; c: i64; }
 struct Ten { a; b; c; d; e; f; g; h; i; j; }
@@ -75,6 +83,8 @@ struct Link { v: i64; next: *Link; }
 enum Shape: union { Side(i64); Empty(); }
 
 var copy: Three = three;
+var f_low = flt.a;
+var f_low: f64 = 3.5;
 
 fn sum3(t: Three): i64 { return t.a * 100 + t.b * 10 + t.c; }
 fn sum10(t: Ten): i64 { return t.a + t.e * 10 + t.j * 100; }
@@ -158,11 +168,18 @@ fn t_typed(): i64 {
     assert_eq(a_two.c, 6, "a pointer declared twice: the last");
     return 0;
 }
+fn t_float(): i64 {
+    assert_eq(f_num, 5, "a float field's copy, then a number");
+    assert_eq(f64_to(f_last * 2.0), 5, "a word field's copy, then the float's");
+    assert_eq(f64_to(f_low * 2.0), 7, "a copy below the struct, then a typed one");
+    return 0;
+}
 
 test_group("a literal above its struct");
 t_values();
 t_beside();
 t_uses();
+t_float();
 test_group("a type above its struct");
 t_typed();
 var r = assert_summary();

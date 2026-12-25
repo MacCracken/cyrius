@@ -26,6 +26,8 @@
 #   M  what reads a waiting global waits: a copy of its field, a list of names, a chain of them
 #   B  a name that is a built-in type where it stands is that type, whatever the program declares below
 #   D  two declarations of one name: the last literal wins, another type is refused once, at the later one
+#   T  an untyped copy of a float field, declared again: what compiled through 6.8.3 does. Above the struct the copy is a
+#      word for the declarations below it, below the struct a float: the statuses are written here, not the struct-first ones
 #   E  a bad literal, annotation or struct says what it says with the struct first, and nothing more
 #   K  what stays: a literal in a fn, a const, a size, a by-value field, a struct after the first statement
 #   F  the struct in a file included below, a private file, a file with a mod
@@ -58,6 +60,11 @@
 # mutant: public_lost src/frontend/parse/decl/gvar.cyr _zw_read1 "_pub_pending = vec_get(_zw_v, i + 3);" => "" -> "F4 "
 # mutant: public_leaks src/frontend/parse/decl/gvar.cyr _zw_hold "_pub_pending = 0;" => "" -> "F5 "
 # mutant: deprecated_lost src/frontend/parse/decl/gvar.cyr _zw_read1 "_pre_dep_pending = vec_get(_zw_v, i + 4);" => "" -> "E12 "
+# mutant: float_at_once src/frontend/parse/decl/gvar.cyr _gv_float_copy "if (_zw_nt == 1) { return 0; }" => "" -> "T1 "
+# mutant: word_below_the_struct src/frontend/parse/decl/gvar.cyr _zw_untyped "if (_sll_wait(S, _zw_rhs(S, g)) < 0) { return 0; }" => "" -> "T7 "
+# mutant: word_of_a_typed_one src/frontend/parse/decl/gvar.cyr _zw_untyped "if (TOKTYP(S, g + 2) == 49) { return 0; }" => "" -> "T10 "
+# mutant: another_modules_source src/frontend/parse/decl/gvar.cyr _zw_slot "if (_nm_get(S, _zw_nm, TOKVAL(S, k)) == 0) { _nm_put(S, _zw_nm, TOKVAL(S, k), 1); }" => "_nm_put(S, _zw_nm, TOKVAL(S, k), sti + 2);" -> "T14 "
+# mutant: word_for_the_next src/frontend/parse/decl/gvar.cyr _zw_read1 "_zw_nt = vec_get(_zw_v, i + 6);" => "if (vec_get(_zw_v, i + 6) == 1) { _zw_nt = 1; }" -> "T9 "
 # mutant: blob_for_none src/frontend/parse/decl/static_init.cyr _gai_cx_blobs "if ((_gv_sup(graw) & 1) == 0 && _gv_ent_none(gi) == 0) {" => "if ((_gv_sup(graw) & 1) == 0) {" -> "I3 "
 set -u
 G=zone_literal_above_its_struct
@@ -275,6 +282,28 @@ both D17 "constants of two names, each compared in its order" 73 "warning:<sourc
 both D18 "an enum constant of its name below it, and its value" 5 "warning:<source>:2:17: $NP" 'var GP: *Foo = 5;\nenum E { GP = 5; }\n' "$F3" 'syscall(60, GP);\n'
 both D19 "a computed one, then a constant: the constant from program start" 67 "warning:<source>:3:19: $NP^warning:<source>:5:17: $NP" "${W}var GP: *Foo = w();\nvar H = load64(&GP);\nvar GP: *Foo = 6;\n" "$F3" 'syscall(60, H * 10 + load64(&GP) + 1);\n'
 both D9 "a small struct, then two large ones: once" no "$Q:3:8: $RD" 'var GL = A2 { 1, 2 };\nvar GL = B6 { 1, 2, 3, 4, 5, 6 };\nvar GL = B6 { 1, 2, 3, 4, 5, 6 };\n' "$B6" 'syscall(60, 0);\n'
+
+echo "T. an untyped copy of a float field, declared again"
+ANN=0   # the literal's type written, the copy is a float above the struct too: T10, T11
+FS='struct Foo { a: f64; b: i64; }\n'
+FG='var GL = Foo { 2.5, 7 };\n'
+RE="global 'e' redeclared with a different type or size (a global has one definition; rename one)"
+late T1 "its f64 field, then a number" 5 - "${FG}var e = GL.a;\nvar e = 5;\n${FS}syscall(60, e);\n"
+late T2 "its f32 field, then a number" 5 - 'var GL = Foo { 2.5, 7 };\nvar e = GL.a;\nvar e = 5;\nstruct Foo { a: f32; b: i64; }\nsyscall(60, e);\n'
+late T3 "a copy of the copy, then a number" 5 - "${FG}var h = GL.a;\nvar e = h;\nvar e = 5;\n${FS}syscall(60, e);\n"
+late T4 "a copy twice: the last, an f64" 7 - "${FG}var GM = Foo { 3.5, 7 };\nvar e = GL.a;\nvar e = GM.a;\n${FS}syscall(60, f64_to(e * 2.0));\n"
+late T5 "the struct between the two" 5 - "${FG}var e = GL.a;\n${FS}var e = 5;\nsyscall(60, e);\n"
+late T6 "the type written at the second: refused" no "$Q:3:12: $RE" "${FG}var e = GL.a;\nvar e: f64 = 2.0;\n${FS}syscall(60, f64_to(e));\n"
+late T7 "the copy below the struct, the type written at the second" 2 - "${FG}${FS}var e = GL.a;\nvar e: f64 = 2.0;\nsyscall(60, f64_to(e));\n"
+late T8 "the copy below the struct, then a number: refused" no "$Q:4:7: $RE" "${FG}${FS}var e = GL.a;\nvar e = 5;\nsyscall(60, e);\n"
+late T9 "a source of a struct above it, that waits for GL" 5 - "struct Kn { x: f64; y: i64; }\n${FG}var j = GL.a;\nvar k = Kn { GL.a, 3 };\nvar e = k.x;\nvar e: f64 = 5.0;\n${FS}syscall(60, f64_to(e));\n"
+both T10 "the source's type written: an f64 where it stands" 2 - 'var GL: Foo = Foo { 2.5, 7 };\nvar e = GL.a;\nvar e: f64 = 2.0;\n' 'struct Foo { a: f64; b: i64; }' 'syscall(60, f64_to(e));\n'
+both T11 "the source's type written, then a number: refused" no "$Q:4:7: $RE" 'var GL: Foo = Foo { 2.5, 7 };\nvar e = GL.a;\nvar e = 5;\n' 'struct Foo { a: f64; b: i64; }' 'syscall(60, e);\n'
+both T12 "a number, then the copy: an f64" 5 - 'var GL = Foo { 2.5, 7 };\nvar e = 5;\nvar e = GL.a;\n' 'struct Foo { a: f64; b: i64; }' 'syscall(60, f64_to(e * 2.0));\n'
+late T13 "a generic above, its argument below; in parentheses" 5 - "struct Bx<T> { v: T; w: f64; }\nvar GL = (Bx<Foo> { 2.5, 7, 1.5 });\nvar e = GL.w;\nvar e = 5;\n${FS}syscall(60, e);\n"
+printf '%b' 'mod us;\nstruct Kn { x: f64; y: i64; }\nvar j = Foo { 1.5, 2 };\nvar GL = Kn { j.a, 3 };\n' > mt.cyr
+late T14 "a module's own GL, of a struct above it, between" 5 - "${FG}include \"mt.cyr\"\nvar e = GL.a;\nvar e = 5;\n${FS}syscall(60, e);\n"
+ANN=1
 
 echo "E. what is wrong is said as with the struct first"
 both E1 "too few elements" no "$Q:2:21: missing struct field in initializer" 'var GL = Foo { 1, 2 };\n' "$F3" 'syscall(60, GL.b);\n'

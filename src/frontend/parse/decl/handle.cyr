@@ -2230,8 +2230,8 @@ fn _gzf_init(S, b, e): i64 {
 }
 # The zone's `_decl_float_copy`, from the tokens: the float kind of the untyped initialiser [b, e) when it is, inside
 # any parentheses, a name, a field or an element declared f64 / f32, an f64 const's name, or a `*p`. A name and a field
-# chain were typed at registration (`_gv_float_copy`) unless wrapped, declared below, or rooted in a global this sweep
-# types. CHANGELOG [6.7.23]
+# chain were typed at registration (`_gv_float_copy`) unless wrapped, declared below, above the struct of the literal they
+# copy (`_zw_untyped`), or rooted in a global this sweep types. CHANGELOG [6.7.23], [6.8.4]
 fn _gzf_copy(S, b, e): i64 {
     b = _ie_unparen(S, b, e);
     e = _ie_pe;

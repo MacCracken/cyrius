@@ -1857,7 +1857,10 @@ and the initializers run in the order they are written. So for any type that hol
 `Pt` or both, `Vec<Foo>`, `*fn(Foo): i64`, and an inline enum with its constructor (`var e: E = V(3);` above
 `enum E: union { V(i64); W(); }`; the user's decision D8, 2026-12-25). A name that is a type where it stands keeps that
 meaning: above the program's own `struct Result`, `*Result` points at the built-in one (`p + 1` steps 8), and
-`var g: f64v2 = 5;` above a `struct f64v2` is a vector global, refused. Two uses still need the struct above them: a
+`var g: f64v2 = 5;` above a `struct f64v2` is a vector global, refused. An untyped copy of a float field, `var e = g.x;`
+between `var g = Foo { .. };` and `struct Foo { x: f64; .. }`, is a word for the declarations of `e` below it and an f64 for
+the code, as through 6.8.3: `var e = 5;` may follow it, `var e: f64 = 2.0;` may not. With the type of `g` written, or the
+copy below the struct, it is an f64 for both, and it is the other way round. Two uses still need the struct above them: a
 by-value struct field (`struct H { f: Foo; }`) and `sizeof(Foo)` in an array's size. ⚠ Through 6.8.3 such a type was `type
 'Foo' is declared after its use; declare it above the first use`, an array's in its own words. Through 6.8.1 such a literal
 made a global of one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed
