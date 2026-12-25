@@ -19,9 +19,9 @@ This file is **rules, process and procedures only** — no state, no history. Ev
 
 - [`docs/development/state.md`](docs/development/state.md) — volatile state: version, sizes, gate results, corpus
   counts, in-flight work, the next security-ledger id, the user's open decisions, the verification hosts' last result.
-- [`docs/development/roadmap.md`](docs/development/roadmap.md) — the active minor (remaining features, break candidates,
-  folded-stdlib follow-ups, the backlog's placements); [`roadmap_6.md`](docs/development/roadmap_6.md) — work placed
-  after it; [`roadmap-future.md`](docs/development/roadmap-future.md) — the watching list.
+- [`docs/development/roadmap.md`](docs/development/roadmap.md) — the active minor (the order of its work, its plans,
+  folded-stdlib follow-ups, the backlog's placements); [`roadmap_6.md`](docs/development/roadmap_6.md) — the arcs placed
+  around and after it; [`roadmap-future.md`](docs/development/roadmap-future.md) — the watching list.
 - [`CHANGELOG.md`](CHANGELOG.md) — the source of truth for what shipped, with the user's decisions;
   [`completed-phases.md`](docs/development/completed-phases.md) — one line per release.
 - [`cycle-discipline.md`](docs/development/cycle-discipline.md) — the runnable closeout checklist + per-closeout ledger.
@@ -62,9 +62,9 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
   ([*Micro-Work and Agent Deferment*](https://github.com/MacCracken/agnosticos/blob/main/docs/articles/micro-work-and-agent-deferment.md)).
 - **Cross-OS self-host is non-negotiable, on REAL hardware.** "Self-hosting" means cycc reproduces itself byte-identical
   on every target it claims: after ANY compiler-backend or stdlib change, verify on **ecb** (macOS arm64), **ach**
-  (Intel Mac), **cass** (Windows PE) and **pi** (aarch64) — one `ssh` away each. **A green CI checkmark is NOT
-  verification**: the macOS self-host rotted for ~9 minors behind a CI job that only ran hello-world. The compiler
-  self-hosting on the target IS the test.
+  (Intel Mac), **cass** (Windows PE), **pi** (aarch64) and **rv** (riscv64) — one `ssh` away each. **A green CI
+  checkmark is NOT verification**: the macOS self-host rotted for ~9 minors behind a CI job that only ran hello-world.
+  The compiler self-hosting on the target IS the test.
 - **Version lives in `VERSION` + `--version`, never in binary names.** `cybs` (bootstrap) and `cycc` (top compiler) are
   the names forever: no version digit in any binary name (compiler, bootstrap, linker, formatter, anything).
 - **Sovereignty**: no Python / bash / C as a shipped deliverable; every bootstrap rung enlarges the trusted base —
@@ -109,10 +109,11 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
   (`kill -0 $PID` loops), never `pgrep -f` / `pkill -f` a pattern (it matches the waiting shell itself).
 - CI shell-loop gates (SKIP / XFAIL) must be tested under `bash -eo pipefail` — `var=$(failing_cmd)` trips `set -e`.
 - The cross-OS leg runs the whole `tests/tcyr` corpus on every host in `cross-os-selfhost.sh`'s `CO_FULL_HOSTS` (all
-  four; `CYRIUS_CROSS_OS_FULL=0` forces the `tests/tcyr/crossos/` subset); reproduce aarch64 failures locally with
-  `qemu-aarch64`. `cross-os-selfhost.sh` is safe to run concurrently; the release gate runs the four legs beside
+  five; `CYRIUS_CROSS_OS_FULL=0` forces the `tests/tcyr/crossos/` subset); reproduce aarch64 failures locally with
+  `qemu-aarch64`. `cross-os-selfhost.sh` is safe to run concurrently; the release gate runs the five legs beside
   check.sh (`CYRIUS_GATE_SERIAL=1` for the old walk).
-- check.sh runs in parallel (`CYRIUS_CHECK_JOBS`; `# check: serial` marks a timing gate that runs alone).
+- check.sh runs in parallel (`CYRIUS_CHECK_JOBS`; `# check: serial` marks a gate that runs alone: it measures time, or
+  runs a worker pool of its own).
 - **cass (Windows)**: Defender ML quarantines the unsigned `cycc.exe` (0-byte output / "cannot execute" that LOOKS like
   a compiler bug) — run under the excluded `C:\cyrius-tests`, check `Get-MpThreat`. `cmd /c "prog & echo %errorlevel%"`
   falsely reports 0 (use `cmd /v /c … !errorlevel!` or a `.bat`). `prog < in > out 2>nul &` corrupts the redirect — use
@@ -123,7 +124,7 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
 - Hardware-only bugs (GPU / COM, no debugger): exit-code probes over SSH.
 - Logic-preserving refactors are proven by byte-identical self-host + a differential corpus (refresh stale includes
   first). An all-identical differential on a real fix means a corpus blind spot — add the shape.
-- Clean up test artifacts: local probes AND binaries copied to ecb / ach / cass / pi.
+- Clean up test artifacts: local probes AND binaries copied to ecb / ach / cass / pi / rv.
 
 ### Communication
 - **Decide with sensible defaults and act** — surface at most ONE genuine fork, rarely. When the user picks, GET MOVING.
@@ -173,11 +174,11 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
   is the bug report. fns take any number of arguments.
 - **`var x[N]` local = N BYTES** (rounded to 8; the buffer contract), not N slots — use `var a: i64[N]` for slots.
   Bare top-level arrays are N × 8.
-- **Reserved words are a CLASS** — `IS_KEYWORD_TOK` (`src/common/util.cyr`) has four sources: `TOKNAME_BUILTIN`'s
-  builtins, hand-listed builtins, hand-listed statement keywords, and intrinsics recognised by name (`sizeof`, `mulh64`,
-  `fncall0..8`). The parser names the one you hit. Read the tables and DERIVE the count — never quote one. `loop` and
-  `kernel` are contextual. The two hand-listed sources can drift from `TOKNAME`; a tool deriving the reserved set must
-  read all four (as `[embed]`'s list does).
+- **Reserved words are a CLASS** with four sources, the first three in `IS_KEYWORD_TOK` (`src/common/util.cyr`):
+  `TOKNAME_BUILTIN`'s builtins, hand-listed builtins, hand-listed statement keywords, and intrinsics recognised by name
+  (`sizeof`, `mulh64`, `fncall0..8`). The parser names the one you hit. Read the tables and DERIVE the count — never
+  quote one. `loop`, `kernel` and `offsetof` are contextual. The two hand-listed sources can drift from `TOKNAME`; a
+  tool deriving the reserved set must read all four (as `[embed]`'s list does).
 - **Tests**: `.tcyr` files end `var r = assert_summary();` (or an explicit exit) so success exits 0. Name tests
   topically, never temporally ("pass2", "v3").
 - **cyrfmt continuation indent is a formatter contract**: 2 spaces per open paren level (canonical); 4 is accepted by
@@ -195,7 +196,7 @@ This repo's `cyrius.cyml` sets `[build] test_standalone = true`: each test compi
   the comment above `SYS_FCHOWNAT` in `lib/syscalls_aarch64_linux.cyr`). ⚠ The aarch64-Linux arm stays LAST in its
   ESYSXLAT chain.
 - **A wrapper that compiles on five targets is not a wrapper that runs.** Every new syscall wrapper needs a companion
-  test in `tests/tcyr/crossos/` — the cross-host bucket; every cross-OS leg runs it (the whole corpus runs on all four
+  test in `tests/tcyr/crossos/` — the cross-host bucket; every cross-OS leg runs it (the whole corpus runs on all five
   hosts, and `CYRIUS_CROSS_OS_FULL=0` runs only this directory).
 
 ### Downstream repo setup (`lib/` is never a symlink)
@@ -208,7 +209,7 @@ shared stdlib at exit 0. Both shapes (directory and file) are refused (`_dep_des
 
 ```sh
 find /home/macro/Repos -maxdepth 3 -type l -lname "*cyrius/lib*" 2>/dev/null
-find ~/.cyrius -type l | xargs -I{} sh -c 'readlink -f "{}" | grep -q "Repos/cyrius" && echo "{} -> $(readlink -f \"{}\")"'
+find ~/.cyrius -type l | xargs -I{} sh -c 'readlink -f "{}" | grep -q "Repos/cyrius" && echo "{} -> $(readlink -f "{}")"'
 find ~/Repos -maxdepth 2 -type l -name lib  # directory-level lib symlinks (the bad pattern)
 ```
 
@@ -242,28 +243,31 @@ acceptable prevents the fix from covering it.
 
 ```
 bootstrap/       the 29 KB seed + cybs.cyr + asm.cyr
-src/             main.cyr + the per-target forks (main_aarch64{,_macho,_native}.cyr, main_win.cyr,
+src/             main.cyr + the per-target forks (main_aarch64{,_macho,_native}.cyr, main_riscv64.cyr, main_win.cyr,
                  main_x86_macho.cyr, main_cx.cyr) + version_str.cyr (generated)
-  frontend/      lex/ (lex, filemap, readfile, number, string, attr; pp/ — the preprocessor: pass, preprocess,
-                 directive, include, macro, derive, serialize, accessor), parse/ (parse, prog, stmt, ctrl, cov, …
+  frontend/      lex/ (lex, filemap, readfile, number, string, attr, derive_line; pp/ — the preprocessor: pass,
+                 preprocess, directive, include, macro, derive, serialize, matrix, tagged, debug, accessor),
+                 parse/ (parse, prog, stmt, ctrl, cov, …
                  and its split: decl/, expr/, fn/, types/); frontend/ts/ — the TypeScript front end
-  backend/       x86/ (emit, jump, fixup, decode, float = SSE/AVX + all SIMD), aarch64/ (emit, jump, fixup),
+  backend/       x86/ (emit, jump, fixup, decode, float = SSE/AVX + all SIMD; secure_start),
+                 aarch64/ (emit, jump, fixup), riscv64/ (emit, jump, fixup, float, vector, syscalls),
                  macho/ (emit, emit_arm64, emit_x86), pe/,
-                 cx/ (bytecode; runner programs/cxvm.cyr), js/ (TS → JS), common/ (tokens, env — every
-                 fork; runtime — every native fork, all but cx; never re-fork them)
-  common/        util, ir, heap_regions (the six native drivers' heap bases and caps), syscall_xlat
-                 (AUTO-GENERATED by programs/gen_syscall_xlat.cyr — never hand-edit)
+                 cx/ (bytecode; runner programs/cxvm.cyr), js/ (TS → JS), common/ (tokens, env, target,
+                 foreign_shims — every fork; runtime — every native fork, all but cx; syscall_rows, dce_words —
+                 aarch64 and riscv64; never re-fork them)
+  common/        util, ir, heap_regions (the seven native drivers' heap bases and caps), syscall_xlat,
+                 syscall_xlat_riscv64 (both AUTO-GENERATED by programs/gen_syscall_xlat.cyr — never hand-edit)
 lib/             the standard library, incl. the folded stdlibs (docs/ecosystem.md)
 programs/        tools, demos, port probes; checks/ (the check.sh driver); cyrius-init-templates/
 cbt/             the `cyrius` CLI
-tests/tcyr/<bucket>/   .tcyr in topical buckets; the release gate runs ALL of them on ecb/ach/cass/pi; ⭐ crossos/ is
+tests/tcyr/<bucket>/   .tcyr in topical buckets; the release gate runs ALL of them on ecb/ach/cass/pi/rv; ⭐ crossos/ is
                        the cross-host bucket (the subset CYRIUS_CROSS_OS_FULL=0 runs)
 tests/gates/<bucket>/  the shell gates (some registered in programs/checks/main.cyr, the rest driven from check.sh)
 tests/               fixtures/, data/, scyr/, smcyr/, win/
 benches/  fuzz/  docs/
 build/           generated; tracked: cycc (the current compiler — CI / install bootstrap from it), cc5 (the
                  prior-major compiler, a break-glass reference, not in the bootstrap chain),
-                 cycc-native-aarch64 (the one cross-bin that cannot be regenerated without ARM hardware —
+                 cycc-native-aarch64 (the one tracked cross-bin: ARM self-host needs it —
                  built by `cyrius pulsar`, kept in lockstep by release-gate step 1b)
 ```
 
@@ -280,17 +284,20 @@ The single consolidated pre-tag check, so no gate is run à la carte and skipped
    with `cyrius pulsar`).
 2. **Seed derive** — `seed → cybs → cycc` byte-identical. **The most important test**, mandatory for ANY `src/` change
    on EVERY release: the cycc fixpoint does NOT cover it. cybs (the hand-assembly bootstrap compiler the 29 KB seed
-   assembles) is far more limited than cycc and has failed SILENTLY on code cycc compiles; the seed itself has input
-   and label caps (gate row S of `cybs_call_arity_named.sh` guards `bootstrap/cybs.cyr`'s headroom). gen1 (cybs's
+   assembles) is far more limited than cycc and has failed SILENTLY on code cycc compiles; the seed itself has input,
+   label and code caps (gate row S of `cybs_call_arity_named.sh` guards `bootstrap/cybs.cyr`'s headroom). gen1 (cybs's
    output) differing in SIZE from `build/cycc` is normal — only `gen2 == build/cycc` matters.
 3. **check.sh** — every gate green.
-4. **Cross-OS self-host** — ecb · ach · cass · pi on REAL hardware (`SELFHOST_OK` + `LIBTEST_OK` on the whole
-   `tests/tcyr` corpus — every host in `scripts/cross-os-selfhost.sh`'s `CO_FULL_HOSTS`, all four since 6.7.14).
+   **3b. Stub sweep** — no gate passes on a compiler that does nothing (`scripts/stub-sweep.sh`). **3c. Gate mutants** —
+   every defect a gate declares on a `# mutant:` line still turns its named row red (`programs/dev/mutate.cyr`). Both
+   start after step 3 and are judged after step 4.
+4. **Cross-OS self-host** — ecb · ach · cass · pi · rv on REAL hardware (`SELFHOST_OK` + `LIBTEST_OK` on the whole
+   `tests/tcyr` corpus — every host in `scripts/cross-os-selfhost.sh`'s `CO_FULL_HOSTS`, all five since 6.8.2).
 5. **Bench** — self_compile + cycc size into the CHANGELOG (non-blocking).
 
 `version-bump.sh` also runs the seed-derive gate after its rebuild (`CYRIUS_SKIP_SEED_GATE=1` only for a known doc /
-lib-only bump). `release-gate.sh --quick` runs 1–3 (iteration, NOT release-ready). **NEVER tag with the gate RED —
-losing the seed costs days of repair.**
+lib-only bump). `release-gate.sh --quick` runs 1–3 without 1b, 3b and 3c (iteration, NOT release-ready).
+**NEVER tag with the gate RED — losing the seed costs days of repair.**
 
 ## Release & Slot Discipline
 
@@ -346,8 +353,8 @@ per-run ledger are in [`cycle-discipline.md`](docs/development/cycle-discipline.
 > asked — never a handoff file.
 
 **Mechanical — this IS `scripts/release-gate.sh`:** 1 self-host · 2 seed-derive · 3 check.sh (record the count) ·
-3b cross-OS self-host on ecb / ach / cass / pi (gate step 4) — a minor does NOT close with macOS / Windows self-host
-unverified.
+3b cross-OS self-host on ecb / ach / cass / pi / rv (gate step 4) — a minor does NOT close with macOS / Windows
+self-host unverified.
 
 **Judgment passes (where bugs hide):**
 4. **Heap map** — newly added regions documented, sized and at stable offsets; unused regions removed; regions that hit
@@ -373,7 +380,7 @@ unverified.
     `vidya/content/cyrius/language/` (new syntax / builtins / directives; changed behaviour; the overview entry's
     compiler size, binary name and version), `field_notes/compiler/` (one entry per surprise or gotcha of the minor),
     `field_notes/language/` (user-facing gotchas), `types.cyml` (version refs, heap map, fixup table, caps, IR opcode
-    count, backend modules), `dependencies.cyml` / `ecosystem.cyml` (fold versions). Every vidya file citing a `cc?`
+    count, backend modules), `dependencies.cyml` / `ecosystem.cyml` (fold versions). Every vidya file citing a `cycc`
     version must match `VERSION` — `version-bump.sh` does not touch vidya.
 12. **Backlog re-triage** — sweep `docs/development/issues/` + `proposals/` and re-pin the roadmap. Verify each item's
     status against LIVE code and the CHANGELOG, never the file's own claim. Archive the resolved; batch the rest by
@@ -400,8 +407,8 @@ next minor's first patch.
   `lib/<f>.cyr` into `~/.cyrius/...` and never run a same-version `version-bump.sh` to "refresh a snapshot" — both are
   the corrupting write.
 - Every refresh stamps `versions/<v>/SOURCE_COMMIT`. `sh scripts/verify-store.sh` compares every tagged slot (lib,
-  tracked bins, `scripts/cyriusly`, stamp) to its tag; `--restore <v>` rewrites a slot from its tag (⚠ `cycc_win` is the
-  PE32+ compiler, `CYRIUS_TARGET_WIN=1`). Run the report at every closeout.
+  tracked bins, `cybs`, `scripts/cyriusly`, stamp) to its tag; `--restore <v>` rewrites those and the cross-bins from
+  the tag (⚠ `cycc_win` is the PE32+ compiler, `CYRIUS_TARGET_WIN=1`). Run the report at every closeout.
 
 ## DO NOT
 
@@ -410,8 +417,7 @@ next minor's first patch.
 - Add language features without updating vidya, or skip self-host verification after a compiler change.
 - Modify `parse.cyr`'s arch-specific functions — they live in the emit files.
 - Remove `build/cycc-native-aarch64` — ARM self-host needs it (`cyrius pulsar` regenerates it).
-- Write into `~/.cyrius/deps` — it is resolver-owned; hand-staged content makes `cyrius deps` skip git and drop the
-  commit pin.
+- Write into `~/.cyrius/deps` — it is resolver-owned; `cyrius deps` refuses hand-staged content as a tampered cache.
 
 ## Security Audit Process
 
