@@ -35,13 +35,13 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
    from S1's scoping the one security repair and the group list. Record: CHANGELOG [6.8.2].
 2. **6.8.3** — ✅ the stdlib review's S1, hardening, a release of its own (the user, 2026-12-23: "yeah I am fine with splitting out stdlib
    hardening into its own release"): [stdlib-review.md](stdlib-review.md) § *S1*. Record: CHANGELOG [6.8.3].
-3. **rv64 finished as a platform**: shipped natively (a tarball, the installer, a CI arm; 6.8.1's a3), and
+3. **6.8.4** — ✅ **rv64 finished as a platform**: shipped natively (a tarball, the installer, a CI arm; 6.8.1's a3), and
    [a bare-metal riscv64 target](proposals/archived/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
    doen't need to support agnos on rv64 in 6.8").
-4. **One pass over the fixed-width backends, aarch64 and riscv64 together** (after S1; "later in 6.8.3+", the user, 2026-12-23): the compaction repair model
-   ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (✅ 6.8.4,
-   for aarch64 and riscv64; cx refuses an `async fn` that suspends in its body). Then PE and x86 Mach-O compaction.
-   The stdlib review's S2 beside it.
+4. **One pass over the fixed-width backends, aarch64 and riscv64 together** (✅ 6.8.4, with S2's parts that change no behaviour. After S1; "later in 6.8.3+", the user, 2026-12-23): the compaction repair model
+   ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (for
+   aarch64 and riscv64; cx refuses an `async fn` that suspends in its body). Left: PE and x86 Mach-O compaction, and what of
+   the stdlib review's S2 changes behaviour ([stdlib-review.md](stdlib-review.md) § *S2*). Record: CHANGELOG [6.8.4].
 5. **Dead-code elimination as the default build**, once every target compacts: a decision of the user's
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
 6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
@@ -114,9 +114,12 @@ the register picker the rv64 emitters are written against, so the port starts af
   build --riscv64`, `cycc_riscv64` in the x86_64 Linux release, every `.tcyr` of the corpus compiled for riscv64 and run on the
   board. Beside it aarch64's NEON value forms, six folds for riscv64, the round's four language answers and what they met.
   Record: CHANGELOG [6.8.2]. Not in it: dead-code compaction for riscv64 (the user, 2026-12-23: "can go later in 6.8.3+"). It
-  comes with aarch64's, § *The line after 6.8.1*, item 4, and `CYRIUS_DCE=1` fills with no-ops there until then.
+  came with aarch64's in 6.8.4.
 - **6.8.3** — ✅ the stdlib review's S1 (below), and nothing of the port. The next fold wave carries [three folds' waits on a clock that
   cannot be read](issues/2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md) (6.8.4).
+- **6.8.4** — ✅ rv64 finished: a release archive that a riscv64 machine installs, a bare-metal target with a flat image, dead code taken out and
+  coroutines on aarch64 and riscv64. Beside it four folds, the round's six language shapes, `--emit-js`, and S2's parts that change no behaviour.
+  Record: CHANGELOG [6.8.4]. Not run: a kernel image on a board (6.8.4's a17, one manual run of the user's).
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 

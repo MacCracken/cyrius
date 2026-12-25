@@ -26,6 +26,30 @@ ties the front end's shape to one codebase.
   (`_parse_ts_dir_gate`), plus the lex and walk rows. No in-tree corpus covers the language as a whole, and the JS emit is
   checked on a handful of shapes.
 
+## What 6.8.4 left of it (measured 2026-12-25)
+
+6.8.4 closed three filings on `--emit-js` (keyword names, lost constructs, the spaces of JSX text): every token of the
+source is written, or the file is refused by name. `emit_js_rows.sh` (493 rows) and `emit_js_runs_under_node.sh` hold it. Of 570 real
+files 429 come out right, none wrong, and 113 are refused, 89 of them for a private name. The guide's *What Is Refused* is the list.
+
+**Refused, though it is valid TypeScript:**
+
+- by name: a namespace that holds values, decorators, private names (`#p`), static blocks, tagged templates, a division after type
+  arguments (`f<T> / b / c`), `declare const enum`, an enum value that is imported or read inside a block, a `const enum` in a
+  `case`, a character reference that TypeScript leaves as text (`&foo;`);
+- by the token: the comma operator, `for (let i = 0, n = 2; ..)`, holes in an array literal, `({ a = 1 } = o)`, `debugger`,
+  `using`, `<T>x`, an index signature in a class, `accessor`, `import x = ..`, `export import`, `export =`, `export as namespace`,
+  `import type T = require(..)`, `export type *`, `import defer`, strings as names in import and export lists, a constraint on an
+  inferred type (`infer U extends string`), a regular expression that begins a statement behind `)` or `}`;
+- by a number of the lexer (`ts lex error, code N`): a name with a letter outside ASCII or a `\u` escape, type arguments on a JSX
+  tag (`<List<T> />`), `f<T> / b` alone.
+
+**Written, and not what TypeScript writes by default:** an import used only as a type and not marked `type` stays, as under
+`verbatimModuleSyntax`. **Taken, though it is no TypeScript:** `>` in a JSX text, `a.b="1"` as an attribute's name, `a={}`.
+
+One question is filed by itself: [a JSX fragment with the emitter's own
+`h`](2026-12-25-emit-js-fragment-becomes-an-element-named-null.md).
+
 ## What "true language support" means here (the arc's scope, sized at its open)
 
 1. **An in-tree TypeScript conformance corpus, organized by the LANGUAGE**, not by one project: the lexical grammar

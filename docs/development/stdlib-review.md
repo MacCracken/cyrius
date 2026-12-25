@@ -108,6 +108,13 @@ The port's lanes of 6.8.1 edit the ladders of `alloc`, `freelist`, `poison`, `at
 `tls_native_hs13`. By the arc's own rule, a family the port edits in a release waits for the next one: encodings,
 collections, math and the first system unit can open first, and network once the lane with the TLS issues has landed.
 
+### S2 — the parts that change no behaviour: ✅ shipped in 6.8.4 (2026-12-25)
+
+The user's D1 of 6.8.4 took from S2 what changes no behaviour: one body for the helpers that several modules had a copy of (the threads family, the
+per-platform system files, helpers copied between modules) and the private fns that nothing calls. 46 private fns are gone, two files are new
+(`thread_chan`, `utf16`), 62 library mutants more. Left of S2, each a decision of the user's: one error convention per family where they differ, the
+five `alloc` files, and the removal of a public name (66 public fns that nothing in the checkout calls are listed in `~/.cache/c6/684_public_unused.md`).
+
 ### S1 — ✅ shipped in 6.8.3 (2026-12-24)
 
 S1 was a release of its own (the user, 2026-12-23), scoped on 6.8.1's code: the table's last column names the findings that no longer held then. **Every numbered finding below that a unit names is closed. A fault is repaired, with a row that was red before. A missing test or harness is there now; where it found nothing (system 7, threads 3, memory 4, testing 3, math 1 and 3, strings 2 and 3) its rows were green from the start. The text of a finding is S0's, as it was found.** The record is CHANGELOG [6.8.3].
