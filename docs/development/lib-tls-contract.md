@@ -334,7 +334,8 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
 - **Memory.** A HelloRetryRequest adds about 2.8 KB to a client's handshake and 0.4 KB to a
   server's (measured at 6.6.15 against an Ed25519 server); the capacities under "Memory" hold. A hello in one record
   costs nothing more; one cut into several is joined in a buffer of 2 KiB, or of twice what has come when that is more
-  (6.8.3: in all, at most four times the hello's length). One the arena has no room for is `TLS_ERR_OOM`.
+  (6.8.3: in all, at most four times what the peer has sent, and 2 KiB at least; bytes behind the hello in its last
+  record count). One the arena has no room for is `TLS_ERR_OOM`.
 
 ⚠ **Until 6.6.15** only the 1.2 CLIENT (earlier in 6.6.15) did a NIST curve. The 1.3 client offered
 x25519 alone and failed every HelloRetryRequest (`s_server -tls1_3 -groups P-256`: an alert,

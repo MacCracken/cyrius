@@ -158,8 +158,6 @@ fn _sh_deliver(side): i64 {
     var p = _sh_wrote[side];
     var end = p + _sh_wroten[side];
     var hs = 0;
-    var tail[64];
-    memset(&tail, 0, 64);
     _sh_netn[side] = 0;
     if (side == _r_side) { _r_mark = _SH_ROOM; }     # not there yet
     while (p < end) {
@@ -188,7 +186,7 @@ fn _sh_deliver(side): i64 {
         while (n - at > 16384) { _sh_emit(side, ct, m + at, 16384); at = at + 16384; }
         _sh_emit(side, ct, m + at, n - at);
         if (_r_behind > 0) {
-            memcpy(_sh_net[side] + _sh_netn[side], &tail, _r_behind);
+            memset(_sh_net[side] + _sh_netn[side], 0, _r_behind);
             _sh_netn[side] = _sh_netn[side] + _r_behind;
             _tn_be16_w(_sh_net[side] + _sh_netn[side] - _r_behind - (n - at) - 2, n - at + _r_behind);
         }
@@ -610,18 +608,35 @@ assert_eq(_m_server(131396, 4, _R_WHOLE), TLS_ERR_IO, "M1 a ClientHello announce
 assert_eq(_m_bytes - _m_none, 2048, "M1 the server has taken 2 KiB for it");
 assert_eq(_m_server(131396, 131399, _R_BYTES), TLS_ERR_IO, "M2 all of it but one byte, a byte to a record");
 assert_lte(_m_bytes - _m_none, 4 * 131400, "M2 the server has taken no more than four times what was sent");
-reset_via(_sh_alloc);
-_sh_row(_SH_CL, 0, _R_WHOLE);
-_sh_run(_SH_CL);
-_sh_deliver(_SH_CL);
-_m_calls = 0;
-_sh_run(_SH_SV);
-var _m_whole = _m_calls;
-_r_cut = 5;
-_sh_deliver(_SH_CL);
-_m_calls = 0;
-_sh_run(_SH_SV);
-assert_eq(_m_calls, _m_whole + 1, "M3 a ClientHello in two records costs one allocation more than one in one");
+# The client's own ClientHello, with `behind` bytes behind it in its last record: how many bytes more the server asks
+# for when it comes in two records than when it comes in one. _m_calls: how many allocations more.
+fn _m_split(behind): i64 {
+    reset_via(_sh_alloc);
+    _sh_row(_SH_CL, 0, _R_WHOLE);
+    _r_behind = behind;
+    _sh_run(_SH_CL);
+    _sh_deliver(_SH_CL);
+    _m_calls = 0;
+    _m_bytes = 0;
+    _sh_run(_SH_SV);
+    var calls = _m_calls;
+    var bytes = _m_bytes;
+    _r_cut = 5;
+    _sh_deliver(_SH_CL);
+    _m_calls = 0;
+    _m_bytes = 0;
+    _sh_run(_SH_SV);
+    _m_calls = _m_calls - calls;
+    return _m_bytes - bytes;
+}
+var _m_more = _m_split(0);
+var _m_hello = _sh_wroten[_SH_CL] - 5;
+assert_eq(_m_calls, 1, "M3 a ClientHello in two records costs one allocation more than one in one");
+assert_lt(_m_hello, 512, "M5 it is shorter than 512 bytes");
+assert_eq(_m_more, 2048, "M5 and costs 2 KiB more");
+_m_more = _m_split(16000);
+assert_gt(_m_more, 4 * _m_hello, "M6 with 16,000 bytes behind it in its last record they count too");
+assert_lte(_m_more, 4 * (_m_hello + 16000), "M6 it costs no more than four times what was sent");
 _sh_alloc = _m_new(131072);
 assert_eq(_m_server(131396, 131400, 5), TLS_ERR_OOM, "M4 an arena of 128 KiB has no room for the longest one");
 _sh_alloc = 0;
