@@ -14,7 +14,8 @@
 # but steadily is not cut, nor one into a queue that moves while the kernel takes no byte (TCP_NOTSENT_LOWAT); L8 the
 # deadline still ends that write; L9 a wait after a long SSL call ends at the deadline; L10 (last: it cannot be undone)
 # under a seccomp filter that refuses ioctl, which hides the queue, one more call still finds the room; L11 (before L10)
-# a signal every 20 ms, caught without SA_RESTART, neither cuts L7's write nor keeps a silent peer's handshake waiting.
+# a signal every 20 ms, caught without SA_RESTART, neither cuts L7's write nor keeps a silent peer's handshake waiting;
+# L12 (before L10; 6.8.3) nor is L7's write cut where the clock cannot be read.
 # libssl is a Linux x86_64 fdlopen bridge: a named SKIP elsewhere, or without libssl.so.3 / the helper.
 # MUTATIONS measured RED: _tls_ssl_bound ignoring the idle timeout (L1 - L5), _tls_ssl_bounded reading the
 # deadline alone (L1, L4, L5), the re-arm in _tls_ssl_io dropped (L3); _tls_ssl_queue_moved answering 0 (L7) or 1
@@ -403,6 +404,46 @@ fn _st_signal_rows(): i64 {
     return 0;
 }
 
+# From now on the kernel answers this process's call number `nr` -EPERM. 0, or -errno.
+fn _st_refuse(nr): i64 {
+    var prog[40];                                        # struct sock_filter { u16 code; u8 jt, jf; u32 k; }[4]
+    store64(&prog, 0x20);                                # A = seccomp_data.nr
+    store64(&prog + 8, 0x01000015 | (nr << 32));         # A == nr ? the next : one on
+    store64(&prog + 16, 0x06 | (0x00050001 << 32));      # SECCOMP_RET_ERRNO | EPERM
+    store64(&prog + 24, 0x06 | (0x7FFF0000 << 32));      # SECCOMP_RET_ALLOW
+    var fp[16];
+    store64(&fp, 4);
+    store64(&fp + 8, &prog);
+    sys_prctl(38, 1, 0, 0, 0);                           # PR_SET_NO_NEW_PRIVS
+    return sys_prctl(22, 2, &fp, 0, 0);                  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+}
+
+# L12, in a child whose clock is refused: 0 when L7's first write went through, 1 when it was cut, else its own fault.
+fn _st_no_clock_child(): i64 {
+    var n = 524288;
+    var big = alloc(n);
+    memset(big, 0x41, n);
+    var c = _st_sip_client(16, 60, n);
+    if (c == 0) { return 2; }
+    tls_set_idle_timeout(c, 250);
+    if (_st_refuse(228) != 0 || clock_now_ns() != 0) { return 3; }      # clock_gettime
+    if (tls_write(c, big, n) != n) { return 1; }
+    tls_close(c);
+    sock_close(_st_sfd);
+    if (_st_sip_code() != 0) { return 4; }
+    return 0;
+}
+
+fn _st_no_clock_row(): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_st_no_clock_child()); }
+    var st[8];
+    store64(&st, 0);
+    sys_waitpid(pid, &st, 0);
+    assert_eq(load32(&st) & 0xFFFF, 0, "L12 L7's write where the clock cannot be read (6.8.3): all of it (256: cut)");
+    return 0;
+}
+
 fn _st_no_ioctl_row(): i64 {
     var c = _st_sip_client(16, 60, 40 * 16384);
     if (c == 0) { return 0; }
@@ -410,17 +451,7 @@ fn _st_no_ioctl_row(): i64 {
     #ifdef CYRIUS_ARCH_RISCV64
     nr = SYS_IOCTL - 1000;                               # riscv64's names are 1000 + it (6.8.1)
     #endif
-    var prog[40];                                        # struct sock_filter { u16 code; u8 jt, jf; u32 k; }[4]
-    store64(&prog, 0x20);                                # A = seccomp_data.nr
-    store64(&prog + 8, 0x01000015 | (nr << 32));         # A == ioctl ? the next : one on
-    store64(&prog + 16, 0x06 | (0x00050001 << 32));      # SECCOMP_RET_ERRNO | EPERM
-    store64(&prog + 24, 0x06 | (0x7FFF0000 << 32));      # SECCOMP_RET_ALLOW
-    var fp[16];
-    store64(&fp, 4);
-    store64(&fp + 8, &prog);
-    sys_prctl(38, 1, 0, 0, 0);                           # PR_SET_NO_NEW_PRIVS
-    # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
-    assert_eq(sys_prctl(22, 2, &fp, 0, 0), 0, "L10 a seccomp filter that refuses ioctl");
+    assert_eq(_st_refuse(nr), 0, "L10 a seccomp filter that refuses ioctl");
     assert_eq(_tls_ssl_sent_mark(_st_sfd), 0 - 1, "L10   the queue cannot be read");
     var big = alloc(16384);
     memset(big, 0x41, 16384);
@@ -494,6 +525,7 @@ if (tls_available() == 1) {
     _st_steady_deadline_row();
     _st_long_call_row();
     _st_signal_rows();
+    _st_no_clock_row();
     _st_no_ioctl_row();
 }
 #endif

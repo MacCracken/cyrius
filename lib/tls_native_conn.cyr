@@ -814,8 +814,10 @@ fn _tn_wait(fd, want_write, dl): i64 {
         if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
         var r = fd_wait_ready(fd, want_write, ms);
         if (r == 1) { return 1; }
+        if (r == 0 && clock_now_ns() == 0) { return 0; }     # no clock to read (6.8.3): the wait ran its whole time
         if (r < 0) {
             if (r != 0 - 4) { return r; }
+            if (clock_now_ns() == 0) { dl = dl / 2; }        # ...and signals that keep coming must not hold it for ever
         }
     }
     return 0;

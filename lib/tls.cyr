@@ -2007,11 +2007,20 @@ fn _tls_ssl_io(ctx, op, buf, n): i64 {
                             if (ms < 0) { ms = 0; }
                             if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
                             w = fd_wait_ready(sock, ww, ms);
+                            # No clock (6.8.3): signals that keep coming must not hold it for ever.
+                            if (w == 0 - 4 && clock_now_ns() == 0) { lim = lim / 2; }
                         }
                         if (w < 0) { res = TLS_ERR_IO; more = 0; }
+                        var now = clock_now_ns();
+                        if (w == 0 && now == 0) {
+                            # No clock to read (6.8.3): no bound passes on it, so a wait that ran its whole time is
+                            # the end of its bound. An idle period is judged below as ever: is the queue moving?
+                            now = lim;
+                            if (idle == 0) { res = TLS_ERR_TIMEOUT; more = 0; }
+                        }
                         if (w == 1 && idle != 0) { fresh = 1; }     # bytes to move: idle starts again
                         # The idle period ended (the deadline is judged above).
-                        if (w == 0 && idle != 0 && clock_now_ns() >= lim) {
+                        if (w == 0 && idle != 0 && now >= lim) {
                             if (ww == 0) { res = TLS_ERR_TIMEOUT; more = 0; }
                             elif (_tls_ssl_queue_moved(mark, _tls_ssl_sent_mark(sock), idle) == 1) { fresh = 1; }
                             else { last = 1; }
