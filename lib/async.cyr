@@ -773,6 +773,16 @@ fn async_connect(rt, addr, port): i64 {
     return async_spawn(rt, &_async_connect_task, ctx);
 }
 
+# A woken task's look at its `fd`, to read or to write: 1 when it makes its call, 0 when it waits again, for another
+# task has taken what came. ⛔ A look that fails says nothing about the fd, and what woke the task is still there: it
+# would be woken again at once, for ever. So the call is made, and reports for itself. poll(2) is -EINVAL under an
+# RLIMIT_NOFILE of 0, and -EPERM or -ENOSYS in a sandbox without it. -EINTR alone is "nothing there": poll answers
+# that only when it found nothing before the signal. CHANGELOG [6.8.3]
+fn _async_woken(fd, want_write): i64 {
+    var r = fd_wait_ready(fd, want_write, 0);
+    return r != 0 && r != 0 - 4;
+}
+
 # Reactor accept task (Linux, v6.4.44 R3): park on the LISTEN fd's read-readiness (EPOLLIN),
 # then accept the pending connection. ctx = { step, rt, listen_fd }. The Linux/epoll parity
 # for async_win.cyr's AcceptEx server — the readiness model instead of a posted overlap.
@@ -783,7 +793,7 @@ fn async_connect(rt, addr, port): i64 {
 fn _async_accept_task(ctx): i64 {
     var lfd = load64(ctx + 16);
     var afd = 0 - 11;                                       # EAGAIN: nothing to accept
-    if (load64(ctx) == 1 && _async_ready_now(lfd, 1) == 1) {
+    if (load64(ctx) == 1 && _async_woken(lfd, 0) == 1) {
         afd = syscall(43, lfd, 0, 0);                       # accept(lfd, NULL, NULL); aarch64 202 via ESYSXLAT
     }
     if (afd == 0 - 11) {
@@ -818,7 +828,7 @@ fn async_accept(rt, listen_fd): i64 {
 # ctx = { step, fd, buf, len, rt }.
 fn _async_recv_task(ctx): i64 {
     var fd = load64(ctx + 8);
-    if (load64(ctx) == 1 && _async_ready_now(fd, 1) == 1) {
+    if (load64(ctx) == 1 && _async_woken(fd, 0) == 1) {
         var n = _async_recv_now(ctx);
         if (n != 0 - 11) { return n; }                      # EAGAIN: nothing to read after all
     }
@@ -863,7 +873,7 @@ fn _async_io_spawn(rt, fp, fd, buf, len): i64 {
 fn _async_send_task(ctx): i64 {
     var fd = load64(ctx + 8);
     var room = 0;
-    if (load64(ctx) == 1) { room = _async_ready_now(fd, 4); }
+    if (load64(ctx) == 1) { room = _async_woken(fd, 1); }
     if (room == 0) {
         store64(ctx, 1);
         if (async_wait_writable(load64(ctx + 32), fd) == 0) { return 0; }   # EPOLLOUT

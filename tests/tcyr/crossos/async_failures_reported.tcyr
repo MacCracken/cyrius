@@ -12,6 +12,8 @@
 #
 # HOW. A row that waited for ever before the change runs in a forked child, ended after 20 s, whose exit code is the
 # answer: such a defect is a failed row, not a test that hangs.
+# A woken task looks before it calls, and a look that fails is not "nothing there": poll(2) is refused under a limit of
+# 0 fds and in a sandbox without it, and the task that waited again was woken again at once, for ever.
 # CHANGELOG [6.8.3]
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -65,12 +67,12 @@ fn _fr_low_fd(): i64 {
     return fd;
 }
 
-# Leave this process no fd to open. 1 when that is so.
-fn _fr_no_fd_left(): i64 {
-    #ifdef CYRIUS_TARGET_LINUX
+#ifdef CYRIUS_TARGET_LINUX
+# RLIMIT_NOFILE of this process: `n`.
+fn _fr_fd_limit(n): i64 {
     var lim: i64[2];
-    lim[0] = _fr_low_fd() + 16;                             # room for a program this process starts: what fills
-    lim[1] = lim[0];                                        # it is closed at its exec
+    lim[0] = n;
+    lim[1] = n;
     #ifdef CYRIUS_ARCH_X86
     syscall(302, 0, 7, &lim, 0);                            # prlimit64(this process, RLIMIT_NOFILE, ..)
     #endif
@@ -80,6 +82,15 @@ fn _fr_no_fd_left(): i64 {
     #ifdef CYRIUS_ARCH_RISCV64
     syscall(1261, 0, 7, &lim, 0);
     #endif
+    return 0;
+}
+#endif
+
+# Leave this process no fd to open. 1 when that is so.
+fn _fr_no_fd_left(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    # Room for a program this process starts: what fills it here is closed at its exec.
+    _fr_fd_limit(_fr_low_fd() + 16);
     while (sys_fcntl(1, 1030, 0) >= 0) { continue; }        # F_DUPFD_CLOEXEC
     #else
     for (var i = 0; i < 100000; i += 1) {                   # macOS: 256 is the usual limit
@@ -354,16 +365,20 @@ fn _fr_ins(p, i, code, jt, jf, k): i64 {
     return 0;
 }
 
-# From here the call `nr` (the kernel's own number) answers -EAGAIN and does nothing. 0, or -errno: qemu-user has no
-# seccomp.
-fn _fr_eagain(nr): i64 {
-    var prog: i64[4];
+# From here the call `nr` (the kernel's own number) fails with `e` and does nothing: every one, or, with `fd` >= 0, the
+# ones whose third argument is `fd`. 0, or -errno: qemu-user has no seccomp.
+fn _fr_fails(nr, fd, e): i64 {
+    var other = 1;
+    if (fd < 0) { other = 0; }
+    var prog: i64[6];
     _fr_ins(&prog, 0, 0x20, 0, 0, 0);                       # ld [0]      nr
-    _fr_ins(&prog, 1, 0x15, 0, 1, nr);                      # jne -> allow
-    _fr_ins(&prog, 2, 0x06, 0, 0, 0x0005000B);              # ERRNO | EAGAIN
-    _fr_ins(&prog, 3, 0x06, 0, 0, 0x7FFF0000);              # ALLOW
+    _fr_ins(&prog, 1, 0x15, 0, 3, nr);                      # jne -> allow
+    _fr_ins(&prog, 2, 0x20, 0, 0, 32);                      # ld [32]     args[2], its low half
+    _fr_ins(&prog, 3, 0x15, 0, other, fd & 0xFFFFFFFF);     # jne -> allow, when it counts
+    _fr_ins(&prog, 4, 0x06, 0, 0, 0x00050000 | e);          # ERRNO | e
+    _fr_ins(&prog, 5, 0x06, 0, 0, 0x7FFF0000);              # ALLOW
     var fprog: i64[2];
-    fprog[0] = 4;
+    fprog[0] = 6;
     fprog[1] = &prog;
     var r = sys_prctl(38, 1, 0, 0, 0);                      # PR_SET_NO_NEW_PRIVS
     if (r < 0) { return r; }
@@ -439,36 +454,66 @@ fn _fr_two_sends(): i64 {
     return _fr_second_of_two(rt, first, 1);
 }
 
-# An fd that is ready, and a call on it that answers -EAGAIN: another process was faster. 1: the task waits on. 2: it is
-# done. 7: no seccomp here.
-fn _fr_eagain_waits(recv): i64 {
+# The kernel's own numbers: aarch64 and riscv64 share theirs.
+#ifdef CYRIUS_ARCH_X86
+const _FR_NR_READ = 0;
+const _FR_NR_ACCEPT = 43;
+const _FR_NR_POLL = 7;
+#else
+const _FR_NR_READ = 63;
+const _FR_NR_ACCEPT = 202;
+const _FR_NR_POLL = 73;                                     # ppoll
+#endif
+
+# An async_recv (`recv` 1) or an async_accept on an fd that is ready, when the call `nr` fails with `e`. 1: the task
+# waits on. 2: it is done. 7: no seccomp here.
+fn _fr_waits_on(recv, nr, e): i64 {
     var l = _fr_listen();
     var c = _fr_client();
     if (c < 0) { return 9; }
     var b[16];
     var rt = async_new();
     var h = 0;
-    var nr = 0;
     if (recv == 1) {
         var at, a = sock_accept(l);
         sys_write(c, "x", 1);
         h = async_recv(rt, a, &b, 8);
-        nr = 63;                                            # read, as aarch64 and riscv64 have it
-        #ifdef CYRIUS_ARCH_X86
-        nr = 0;
-        #endif
     } else {
         h = async_accept(rt, l);
-        nr = 202;                                           # accept
-        #ifdef CYRIUS_ARCH_X86
-        nr = 43;
-        #endif
     }
-    if (_fr_eagain(nr) != 0) { return 7; }
+    if (_fr_fails(nr, 0 - 1, e) != 0) { return 7; }
     return 1 + async_with_timeout(rt, h, 200);
 }
-fn _fr_accept_eagain(): i64 { return _fr_eagain_waits(0); }
-fn _fr_recv_eagain(): i64 { return _fr_eagain_waits(1); }
+# -EAGAIN: another process was faster.
+fn _fr_accept_eagain(): i64 { return _fr_waits_on(0, _FR_NR_ACCEPT, 11); }
+fn _fr_recv_eagain(): i64 { return _fr_waits_on(1, _FR_NR_READ, 11); }
+# -EINTR is what a look answers when a signal comes and nothing is there: the read would hold the thread.
+fn _fr_look_eintr(): i64 { return _fr_waits_on(1, _FR_NR_POLL, 4); }
+
+# A sandbox without poll(2), a client that is there: 1 when it is accepted.
+fn _fr_accept_no_look(): i64 {
+    var l = _fr_listen();
+    if (_fr_client() < 0) { return 9; }
+    var rt = async_new();
+    var h = async_accept(rt, l);
+    if (_fr_fails(_FR_NR_POLL, 0 - 1, 1) != 0) { return 7; }
+    return task_join(rt, h) >= 0;
+}
+
+# No fd may be looked at: poll(2) is -EINVAL under a limit of 0. What async_recv answers for the 5 bytes async_send sent
+# it. 2: the send's answer was another. 8: poll works all the same.
+fn _fr_no_look(): i64 {
+    var sv[8];
+    if (sys_socketpair(1, 1, 0, &sv) != 0) { return 9; }
+    var b[16];
+    var rt = async_new();
+    var got = async_recv(rt, load32(&sv), &b, 8);
+    var put = async_send(rt, load32(&sv + 4), "hello", 5);
+    _fr_fd_limit(0);
+    if (fd_wait_ready(load32(&sv), 0, 0) >= 0) { return 8; }
+    if (task_join(rt, put) != 5) { return 2; }
+    return task_join(rt, got);
+}
 
 fn test_two(): i64 {
     test_group("two tasks wait on one fd: the event is one task's, and the other waits on");
@@ -476,14 +521,23 @@ fn test_two(): i64 {
     assert_eq(_fr_child(&_fr_two_recvs), 1, "two async_recvs, one byte, then another (-1: the thread was held)");
     assert_eq(_fr_child(&_fr_two_sends), 1,
       "two async_sends, room for one, then for the other (3, 4: its send was -EAGAIN)");
+    return 0;
+}
+
+fn test_calls_that_fail(): i64 {
+    test_group("a call the kernel refuses to a woken task, or to one that would wait");
+    assert_eq(_fr_child(&_fr_no_look), 5,
+      "no fd may be looked at (RLIMIT_NOFILE 0): the send and the recv are made, 5 bytes (-1: they wait for ever)");
     var e = _fr_child(&_fr_accept_eagain);
     if (e == 7) {
         # Only -ENOSYS from seccomp() comes here. Every real Linux host has seccomp and runs the rows.
-        assert_skip("an accept or a read that is -EAGAIN: seccomp() is -ENOSYS here (qemu-user)");
+        assert_skip("an accept, a read or a poll that fails: seccomp() is -ENOSYS here (qemu-user)");
         return 0;
     }
     assert_eq(e, 1, "an accept that is -EAGAIN after all: the task waits on");
     assert_eq(_fr_child(&_fr_recv_eagain), 1, "a read that is -EAGAIN after all: the task waits on");
+    assert_eq(_fr_child(&_fr_accept_no_look), 1, "poll(2) refused: the accept is made (-1: it waits for ever)");
+    assert_eq(_fr_child(&_fr_look_eintr), 1, "a look that a signal cut short: the task looks again (2: it read)");
     return 0;
 }
 #endif
@@ -531,6 +585,7 @@ fn main(): i64 {
     test_refused();
     test_connect();
     test_two();
+    test_calls_that_fail();
     #endif
     #ifdef CYRIUS_TARGET_WIN
     test_port();
