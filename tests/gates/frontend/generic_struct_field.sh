@@ -132,6 +132,13 @@
 #   MNF3 `_gtype_sid` keeping the base for a generic's base -> RED 20: NF1 ("a fn returning the struct `G1` .. got `g` (a
 #                                                           `G1$Box`)"), NF3, NF5, NF6 on every leg
 #
+#   HD (6.8.4, met by the check of the release documents) a `Box<Pt>` field the pre-scan does not see - a struct, union or
+#      inline enum whose `{` is missing (HD1 as it was met - HD10), a stray `{` in its body (HD11 - HD14) - is refused with
+#      its own error and exit 1. It minted `Box<Pt>` between the struct's own fields, the struct held itself, and the
+#      compiler died of STRUCTSZ (139) after the error, on 6.8.3 too. HD15, HD16: the declarations below are still read.
+# mutant: M-HD1 src/frontend/parse/fn/generic.cyr _instantiate_generic_struct "if (_sfg_in == 1) { return 0; }" => "" -> "HD1 "
+# mutant: M-HD2 src/frontend/parse/types/struct_def.cyr _sfield_named "                    _sfg_in = 0;\n" => "" -> "HD16 "
+#
 #   PL (6.7.16, the user's D103, 2026-10-20; issues/2026-10-20-double-pointer-struct-field-to-struct-declared-below-
 #      refused.md) a `**B` / `**Box<B>` field (any depth) to a struct declared BELOW its struct compiles, as the one-star
 #      `*B` field (6.6.17, 6.7.15's D8 (a)): it was refused at the field — "type 'B' is declared after its use" (the
@@ -190,6 +197,31 @@ printf '%s\nstruct W<T> { a: T; b: Box<W<T>>; }\nfn f(): i64 { var w: W<i32>; re
 refused_once s3 "field 'b' makes a struct contain itself: 'W'" "S3: b: Box<W<T>>, and W<i32> used (the instance stays quiet)"
 printf '%s\nunion U { a; b: Box<U>; }\nsyscall(60, 1);\n' "$BX" > "$T/s4.cyr"
 refused_once s4 "field 'b' makes a struct contain itself: 'U'" "S4: a union"
+
+# HD (6.8.4): <id> <declaration, line 3> <its error lines, `L:C: ..`, a `|` between two>
+hd() {
+    printf 'struct Pt { x: i64; y: i64; }\nstruct Box<T> { v: T; n: i64; }\n%s\nsyscall(60, 4);\n' "$2" > "$T/hd.cyr"
+    build hd
+    got=$(grep '^error' "$T/hd.err" | sed 's/^error:<source>://' | tr '\n' '|')
+    if [ "$rc" -eq 1 ] && [ "$got" = "$3|" ]; then ok "$1 $2"
+    else bad "$1 $2: rc $rc (want 1), '$got' (want '$3|')"; fi
+}
+hd HD1 'struct HP = p: Box<Pt>; k: i32; }' "3:11: expected '{', got '='"
+hd HD2 'struct HP ( p: Box<Pt>; k: i32; }' "3:11: expected '{', got '('"
+hd HD3 'struct HP = { p: Box<Pt>; k: i32; }' "3:11: expected '{', got '='"
+hd HD4 'struct HP; k; p: Box<Pt>[2]; }' "3:10: expected '{', got ';'"
+hd HD5 'struct HP p: Box<Pt>; q: Box<Pt>; }' "3:11: expected '{', got identifier 'p'"
+hd HD6 'struct HP: union = p: Box<Box<Pt>>; k: i32; }' "3:10: expected '{', got ':'"
+hd HD7 'struct HP<T> = p: Box<T>; q: Box<Pt>; }' "3:14: expected '{', got '='"
+hd HD8 'union HP = p: Box<Pt>; k: i32; }' "3:10: expected '{', got '='"
+hd HD9 'enum HP: union = V(Box<Pt>); W(i64); }' "3:16: expected '{', got '='"
+hd HD10 'struct HP } struct HQ { p: Box<Pt>; }' "3:11: expected '{', got '}'"
+hd HD11 'struct HP { a; { p: Box<Pt>; } }' "3:16: expected identifier, got '{'"
+hd HD12 'union HP { a; { p: Box<Pt>; } }' "3:15: expected identifier, got '{'"
+hd HD13 'enum HP: union { V(i64); { W(Box<Pt>); } }' "3:26: expected identifier, got '{'"
+hd HD14 'struct HP { struct HQ { p: Box<Pt>; } }' "3:13: expected identifier, got reserved keyword 'struct' (cannot be used as an identifier; rename the variable/field/fn)"
+hd HD15 'struct HP = p: Box<Pt>; } struct HQ = q: Box<i32>; r: Box<Pt>; }' "3:11: expected '{', got '='|3:37: expected '{', got '='"
+hd HD16 'struct HP = p: Box<i32>; } struct HQ { q: Box<Pt>; } fn f(h: HQ): i64 { return h.q.v.x + h.q.v.zz; }' "3:11: expected '{', got '='|3:98: unknown field 'zz' on struct 'Pt'"
 
 cat > "$T/d1.cyr" <<'EOF'
 include "lib/syscalls.cyr"

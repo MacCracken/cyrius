@@ -39,6 +39,7 @@
 # mutant: closure_sees_loop src/frontend/parse/state.cyr _fnst_save "    _loop_depth = 0;\n" => "" -> "continue inside a closure targeting the enclosing loop COMPILED"
 # mutant: fn_sees_loop src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _loop_depth = 0;\n" => "" -> "continue in a fn inside a top-level loop COMPILED"
 # mutant: fn_sees_target src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = 0;\n" => "" -> "break in a fn inside a top-level loop was refused without naming the reason"
+# mutant: fn_sees_arm src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = 0;\n" => "" -> "break in a fn inside a top-level switch COMPILED"
 # mutant: fn_keeps_target src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = _bd_sv;\n" => "" -> "a fn inside a top-level loop with its own loop"
 # mutant: closure_is_coroutine src/frontend/parse/state.cyr _fnst_put_coro "_cur_fn_coro = 0;" => "" -> "a closure inside a coroutine body keeps the coroutine's locals"
 # mutant: coroutine_defer_lost src/frontend/parse/fn/def.cyr - "    _defer_emit_walk(S);\n" => "    var mu_c = _cur_fn_coro; _cur_fn_coro = 0; _defer_emit_walk(S); _cur_fn_coro = mu_c;\n" -> "coroutine defer registered after the first await runs once, at completion exited 0"
@@ -172,6 +173,11 @@ printf 'var q = 1;\nq = 2;\nwhile (q < 10) {\n    fn foo(a) {\n        continue;
 refuse "continue in a fn inside a top-level loop" "<source>:6:5: continue outside a loop"
 printf 'var q = 2;\nq = 2;\nfor i in 0..3 { match (q) { 2 => { fn foo(a) { if (a == 1) { break; } return 3; } q = foo(1); } _ => { q = 8; } } }\nsyscall(60, q);\n' > "$T/r.cyr"
 refuse "break in a fn inside a match arm in a loop" "break outside a loop or switch"
+# ... of a `switch` and a `match` with no loop around them: each compiled, and the `break` jumped out of the fn
+printf 'var q = 1;\nswitch (q) { case 1: { fn f(): i64 { break; return 5; } q = 7; } default: q = 9; }\nsyscall(60, f() + q);\n' > "$T/r.cyr"
+refuse "break in a fn inside a top-level switch" "<source>:2:45: break outside a loop or switch"
+printf 'var q = 1;\nmatch q { 1 => { fn f(): i64 { break; return 5; } q = 7; } _ => { q = 9; } }\nsyscall(60, f() + q);\n' > "$T/r.cyr"
+refuse "break in a fn inside a top-level match" "<source>:2:39: break outside a loop or switch"
 printf 'var q = 1;\nq = 0;\nwhile (q < 99) {\n    fn foo(a) {\n        while (a < 9) { a = a + 1; if (a == 3) { continue; } if (a > 4) { break; } }\n        return a;\n    }\n    q = q + foo(1);\n    if (q < 12) { continue; }\n    break;\n}\nsyscall(60, q);\n' > "$T/r.cyr"
 runs "a fn inside a top-level loop with its own loop, then the outer loop's break and continue" 15
 printf 'fn f(x): i64 { var r = 0; switch (x) { case 1: r = 7; break; default: r = 9; } return r; }\nvar z = f(1);\nsyscall(60, z);\n' > "$T/r.cyr"

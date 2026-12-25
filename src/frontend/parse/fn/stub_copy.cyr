@@ -22,6 +22,7 @@ var _gk_tp1 = 0 - 1;
 var _gk_pre = 0;     # what goes in front of the statement being written
 var _gk_bad = 0;     # 1: the statement being read is malformed (the syntax read reports it): only `_gk_pre` stays
 var _gk_nolit = 0;   # 1: a `{` after a name opens the statement's block, not a literal (`for v in n {`, `match n {`)
+var _gk_pat = 0;     # 1: inside a `match` arm's pattern, where a literal is refused whatever T is
 var _gk_cl = 0;      # 1: inside a closure's body (its `return` is the closure's)
 var _gk_rd = 0;      # 1: the fn's declared return type names T; 2: in one of a tuple's elements; 3: it is a carrier
 var _gk_rt = 0;      # ... its first token
@@ -252,7 +253,12 @@ fn _gk_hoist(S, d, s, e): i64 {
     if (_gk_bt(d, s) == 10) { if (_gk_htup(S, d, s, e) == 1) { return 0; } }
     var at = _gk_at(d, s);
     var x = _gk_at(d, e - 1) + 1;   # its end: `(x).z` is refused at the token after it
-    if (_gk_iscall(S, d, s, e) == 0) {
+    # 6.8.4: a literal of an arm's pattern is no initializer there: `$ = Bx<T> { .. };`, refused as it is there
+    if (_gk_pat == 1 && _slit_at(S, at) == 1) {
+        _gk_put(_gk_pre, 2, _gk_nm(S, 0), at);
+        _gk_put(_gk_pre, 4, 0, at);
+    }
+    elif (_gk_iscall(S, d, s, e) == 0) {
         _gk_nh = _gk_nh + 1;
         _gk_put(_gk_pre, 3, 0, at);
         _gk_put(_gk_pre, 2, _gk_nm(S, _gk_nh), at);
@@ -292,11 +298,12 @@ fn _gk_htup(S, d, s, e): i64 {
     return 1;
 }
 fn _gk_bt(d, k): i64 { return load64(load64(d) + k * 24); }
-# Token i of `d`, or the `(` after the type arguments it opens (`pick<P3, i64>(a, b)`): their `,` parts no values.
+# Token i of `d`, or the `(` or `{` after the type arguments it opens (`pick<P3, i64>(a, b)`): their `,` parts no values.
+# 6.8.4: it looked for a `(` alone, and past the end of `(Bx<T> { x, 1 })`'s tokens (139). CHANGELOG [6.8.4]
 fn _gk_tl(S, d, i): i64 {
     if (_gk_bt(d, i) != 19) { return i; }
     if (_gk_targs(S, _gk_at(d, i) + 1) < 0) { return i; }
-    while (_gk_bt(d, i) != 10) { i = i + 1; }
+    while (_gk_bt(d, i) != 10 && _gk_bt(d, i) != 13) { i = i + 1; }
     return i;
 }
 # 1 = tokens [s, e) of `d` are one value in parentheses.
@@ -711,7 +718,18 @@ fn _gk_slen(S, noff): i64 {
 # `Name { .. }` / `Name<..> { .. }`: the name token i, its `{` token j. With an element of T it stands, `$` for that one
 # (it is the whole of the field it is at, `_gk_elt`), when it can be read no other way (`_gk_whole`); else it is a
 # declared value of the type, its elements checked alone.
+# ⛔ 6.8.4 — IN A `match` ARM'S PATTERN IT STANDS AS IT IS WRITTEN: the parser refuses it there and reads none of it. Copied
+# as a value it was declared in front of the match (`_gk_hoist`), which is legal, and `match y { Bx<T> { x, 1 } => .. }`
+# compiled in a generic nothing calls. CHANGELOG [6.8.4]
 fn _gk_lit(S, b, i, j): i64 {
+    if (_gk_pat == 1) {
+        _gk_i = _slit_close(S, j) + 1;
+        if (_gk_i > _gk_e) { _gk_i = _gk_e; _gk_bad = 1; return 0; }
+        _gk_ca = i;
+        _gk_uk = 0;
+        _gk_toks(S, b, i, _gk_i);
+        return _gk_dep(S, i, j) * 3;
+    }
     var d = _gk_buf();
     var v = vec_new();
     _gk_i = j;
@@ -737,6 +755,12 @@ fn _gk_lit(S, b, i, j): i64 {
     _gk_toks(S, b, i, j);
     _gk_wlist(S, b, d, v, 13, j);
     return r;
+}
+# 1 = the value in `d` begins with a literal, in any parentheses.
+fn _gk_litv(S, d): i64 {
+    var i = 0;
+    while (_gk_bt(d, i) == 10) { i = i + 1; }
+    return _slit_at(S, _gk_at(d, i));
 }
 # 1 = the elements `v` of a literal of struct si are its fields' one for one: labelled, no more than its fields (an
 # element may be a nested struct's first leaf, the next ones its others: a literal so read has more), or of a struct with
@@ -934,6 +958,7 @@ fn _gk_steps(S, b, n0, k): i64 {
             else {
                 k = 0;   # no struct is subscripted
                 _gk_put(b, 28, 0, i);
+                if (y == 1 && _gk_pat == 1) { _gk_hlist(S, d, v); }   # 6.8.4: `GA[Bx<T> { .. }] =>`
                 if (y == 1) { _gk_num(b, 0, i); } else { _gk_cat(b, d); }
                 _gk_put(b, 29, 0, _gk_i - 1);
             }
@@ -2118,7 +2143,9 @@ fn _gk_match(S, b): i64 {
     var d = _gk_buf();
     _gk_i = i + 1;
     _gk_nolit = 1;
-    var k = _gk_expr(S, d);
+    var k = _gk_exprc(S, d);
+    if (k == 3) { if (_gk_litv(S, d) == 1) { k = 0; } }   # 6.8.4: `match (Bx<T> { .. }) {` stands, and is refused
+    k = _gk_c2(S, d, 0, k);
     _gk_nolit = 0;
     if (_gk_t(S, _gk_i) != 13) { _gk_bad = 1; }
     if (_gk_bad == 1) { return 0; }
@@ -2169,7 +2196,9 @@ fn _gk_arm(S, b): i64 {
     var mk = vec_len(_gk_env);
     if (nt == 0) { if (_gk_uses(S, i, e) == 1) {
             var d = _gk_buf();
+            _gk_pat = 1;
             var r = _gk_expr(S, d);
+            _gk_pat = 0;
             if (_gk_bad == 1 || _gk_i != e - 2) { _gk_bad = 0; _gk_put(b, 2, _gk_name1(S), i); }   # malformed, said by the read: `_`
             elif (r == 2) { _gk_num(b, 0, i); }
             else { _gk_cat(b, d); }

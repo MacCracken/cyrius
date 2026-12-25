@@ -24,7 +24,9 @@
 #   B*       6.8.4 (the user's D7, 2026-12-25): the branch of an if value holds one expression whatever T is, so a `;`, more
 #            past it, an assignment, a statement or nothing is refused where the generic is written, not at its first call
 #            (B1 the filed program; B2 - B4 twins, by shape and by place; B5 - B8 what hid one; B9 the branches that stay;
-#            B10 twins of one in an arm's value or a `case` label, whose braces were read as the arm's body)
+#            B10 twins of one in an arm's value or a `case` label, whose braces were read as the arm's body;
+#            B19 a generic struct's literal in parentheses, which crashed the check; B20 twins of a literal in an arm's
+#            pattern, refused there whatever T is; B21 a literal in such an arm's closure or body, which is none)
 #   V*       ANTI-VACUOUS: what an instance may satisfy is not refused — every construct on a T, a local whose shape
 #            follows T, an overloaded callee, a pointer-form vector call, a comparison that looks like a type list, a
 #            `: stack` pair, a rule about T itself
@@ -141,6 +143,13 @@
 # mutant: M-B26 src/frontend/parse/decl/tuple_lit.cyr _tup_r9 "if (_lit_ann_open(S, ann, 0 - 1) == 0) { _unp_syn = 1; }" => "_unp_syn = 1;" -> "B15 "
 # mutant: M-B27 src/frontend/parse/fn/stub_copy.cyr _gk_asg "_gk_app(_gk_pre, b, b0, _gk_len(b));" => "_gk_cat(_gk_pre, b);" -> "B16 "
 # mutant: M-B28 src/frontend/parse/decl/gvar.cyr _decl_eq_err "or initial value\", 69);\n        return 0;\n" => "or initial value\", 69);\n" -> "V2 "
+# mutant: M-B29 src/frontend/parse/fn/stub_copy.cyr _gk_tl " && _gk_bt(d, i) != 13" => "" -> "B19 "
+# mutant: M-B30 src/frontend/parse/fn/stub_copy.cyr _gk_match "if (_gk_litv(S, d) == 1) { k = 0; }" => "" -> "B19 "
+# mutant: M-B31 src/frontend/parse/fn/stub_copy.cyr _gk_arm "            _gk_pat = 1;\n" => "" -> "B20 "
+# mutant: M-B32 src/frontend/parse/fn/stub_copy.cyr _gk_hoist "    if (_gk_pat == 1 && _slit_at(S, at) == 1) {" => "    if (0 == 1) {" -> "B20 "
+# mutant: M-B33 src/frontend/parse/fn/stub_copy.cyr _gk_lit "    if (_gk_pat == 1) {" => "    if (0 == 1) {" -> "B20 "
+# mutant: M-B34 src/frontend/parse/fn/stub_copy.cyr _gk_steps "if (y == 1 && _gk_pat == 1) { _gk_hlist(S, d, v); }" => "" -> "B20 "
+# mutant: M-B35 src/frontend/parse/fn/stub_copy.cyr _gk_arm "            _gk_pat = 0;\n" => "" -> "B21 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -897,6 +906,34 @@ ${E}8:14: expected ')', got '{'
 ${E}9:18: expected '{', got identifier 'n'
 ${E}10:19: expected ';', got number 5
 ${E}13:23: expected ';', got number 5"
+# a literal in parentheses: the check looked for the `(` of a call after its type arguments, past the end of its copy (139)
+tt B19 'match (Bx<@T> { x, 1 }) { 1 => { n = 1; } _ => { n = 2; } }
+match ((Bx<@T> { v: x, n: 1 })) { 1 => { n = x.a; } _ => { n = 2; } }
+var c, d = ((Bx<@T> { x, 1 }), 1);
+var e: bool = 5;'
+# a struct literal in an arm's pattern is refused where it stands and nothing in it is read, whatever T is: the check
+# declared it in front of the match, so each of these compiled; the parsed copy keeps the refusals beside it
+tt B20 'match n { Bx<@T> { x, 1 } => { n = 1; } Bx<@T> { v: x, n: zz } => { n = 1; } Bx<@T> { } => { n = 1; } _ => { n = GL; } }
+match x.a { (Bx<@T> { x, 1 }) => { n = 1; } Bx<@T> { Bx<@T> { x, 1 }, 1 }.n => { n = 2; } _ => { n = 3; } }
+match n { 1 + Bx<@T> { x, 1 } + P3 { x.a, 2, 3 } => { n = 1; } idv(Bx<@T> { two(1), x.b }) => { n = 1; } _ => { n = 2; } }
+match n { GA[Bx<@T> { x, 1 }] => { n = 1; } if (n) { 3 + Bx<@T> { x, 1 } } else { x.a } => { n = 1; } _ => { n = 2; } }
+match n { Bx<@T> { x, 1 } if (n) => { n = 1; } x.a && Bx<@T> { x, 1 } => { n = 1; } _ => { n = 2; } }
+match n { Ci(Bx<@T> { x, 1 }) => { n = 1; } Sh.Ci(Bx<@T> { x, 1 }) => { n = 1; } K(P2 { x.a, 1 }) => { n = 1; } _ => { n = 2; } }
+match n { 1 => { match n { Bx<@T> { x, 1 } => { n = GL; } _ => { n = 1; } } } _ => { n = 2; } }'
+# ... CALL: 6 when nothing calls it, else the call that gives 6
+B21='include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+struct Bx<U> { v: U; n; }
+fn f<T>(x: T, n: i64): i64 {
+    match n { callptr(|k| { var p: T = Bx<i64> { 1, 2 }; return k + p.n; }, x.n) => { n = 1; } _ => { n = 2; } }
+    match n { x.n => { var q: T = Bx<i64> { 4, 1 }; n = q.v; } _ => { var r: T = Bx<i64> { 6, 1 }; n = r.v; } }
+    return n;
+}
+fn main(): i64 { var t: Bx<i64> = Bx<i64> { 9, 4 }; return CALL; }
+syscall(60, main());
+'
+ok B21 "a literal in a closure of an arm's pattern, and in an arm's body" "$(printf '%s' "$B21" | sed 's/CALL/6/')" 6
+ok B21c "... called" "$(printf '%s' "$B21" | sed 's/CALL/f(t, 0)/')" 6
 ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
 const fn kf(m: i64, n: i64): i64 { return n; }
 struct Bx<U> { v: U; n; }
