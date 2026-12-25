@@ -37,6 +37,7 @@
 # mutant: index_past_a_line src/frontend/ts/parse.cyr TS_PARSE_TYPE_POSTFIX "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET && TS_PARSE_NL(ts_base, 0) == 0) {" => "while (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET) {" -> "N array-after-type"
 # mutant: no_accessor_signature src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBER "if (accessor == 1) { TS_PARSE_CONSUME(ts_base); }" => "accessor = 0;" -> "T accessors"
 # mutant: comma_ends_the_body src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBERS "if (TS_PARSE_MATCH(ts_base, TS_TOK_COMMA) == 0) { TS_PARSE_MATCH(ts_base, TS_TOK_SEMI); }" => "TS_PARSE_MATCH(ts_base, TS_TOK_SEMI);" -> "T commas"
+# mutant: catch_name_only src/frontend/ts/parse.cyr TS_PARSE_TRY "if (pt == TS_TOK_LBRACE || pt == TS_TOK_LBRACKET) {" => "if (pt == 0) {" -> "N catch-pattern"
 # mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {" => "if (local_name < 0) {" -> "R import"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -170,6 +171,7 @@ abstract-line|abstract\nclass A {\n}|abstract;\nclass A {\n}\n
 as-line|a\nas = 1\nb\nsatisfies = 1|a;\nas = 1;\nb;\nsatisfies = 1;\n
 call-after-type|let a: number\nf(1)|let a;\nf(1);\n
 array-after-type|let a: B\n[1].map(f)|let a;\n[1].map(f);\n
+catch-pattern|try {\n} catch ({ type, m: [a = 1] }: any) {\n}\ntry {\n} catch ([b, ...c]) {\n}|try {\n} catch({ type, m: [a = 1] }) {\n}\ntry {\n} catch([b, ...c]) {\n}\n
 abstract-new|type F = abstract new (a: 1) => void;\nlet b: abstract;|let b;\n
 undefined-arrow|f = undefined => 1;|f = (undefined) => 1;\n
 first-byte|x => x;|(x) => x;\n
@@ -191,7 +193,7 @@ export-type-as|export { type as q, type as as, type };|export { type as q, type 
 export-type-reserved|export { type default as T, a } from "m";|export { a } from "m";\n
 type-members|interface I { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4; new(): I }\ntype T = { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4 };|
 ROWS
-[ "$nn" -ge 40 ] || bad "N: $nn rows (floor 40)"
+[ "$nn" -ge 41 ] || bad "N: $nn rows (floor 41)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.

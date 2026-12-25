@@ -3116,10 +3116,14 @@ fn TS_PARSE_TRY(ts_base): i64 {
         TS_PARSE_CONSUME(ts_base);
         catch_clause = TS_AST_PUSH(ts_base, TS_AST_STMT_CATCH_CLAUSE, 0);
         if (catch_clause < 0) { return 0 - 1; }
-        # Optional `(name)` or `(name: T)`
+        # Optional `(name)`, `({ a, b })`, `([a, b])`, each with an optional type. The payload is the
+        # name's span or the pattern's node.
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_LPAREN) {
             TS_PARSE_CONSUME(ts_base);
-            var pname = TS_PARSE_BINDING_NAME(ts_base);
+            var pname = 0;
+            var pt = TS_PARSE_PEEK(ts_base);
+            if (pt == TS_TOK_LBRACE || pt == TS_TOK_LBRACKET) { pname = TS_PARSE_BINDING_PATTERN(ts_base); }
+            else { pname = TS_PARSE_BINDING_NAME(ts_base); }
             if (pname < 0) { return 0 - 1; }
             TS_AST_SET_PAYLOAD(ts_base, catch_clause, 0, pname);
             if (TS_PARSE_PEEK(ts_base) == TS_TOK_COLON) {

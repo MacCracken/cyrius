@@ -709,7 +709,8 @@ fn _TS_JS(ts_base, src, idx): i64 {
     }
     if (k == TS_AST_STMT_CATCH_CLAUSE) {
         _ejs(" catch");
-        if (p0 > 0) { _ej(40); _ej_span(src, p0); _ej(41); }
+        if (_is_node_ref(p0) == 1) { _ej(40); _TS_JS(ts_base, src, p0); _ej(41); }
+        elif (p0 > 0) { _ej(40); _ej_span(src, p0); _ej(41); }
         _ej(32); _TS_JS(ts_base, src, p1);
         return 0;
     }
