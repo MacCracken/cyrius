@@ -330,13 +330,14 @@ for k in empty cut missing; do
         ok "axis 11: --restore over a slot with a damaged bin/cycc ($k) beside riscv64 programs is refused and changes nothing"
     else bad "axis 11: --restore over a slot with a damaged bin/cycc ($k), rc=$RC: $(tail -1 "$W/a11r.out"); $(cmp -s "$W/before" "$W/after" && echo "nothing changed" || echo "the slot CHANGED")"; fi
 done
-H="$W/h12"; slot "$H" x86_64; image aarch64 cycc "$S/bin/cycc"; rm -f "$S/bin/cycc_cx"
+# The x86_64 program beside it is bin/asm: the mini repo has no sources, so cyrfmt and cycc_cx cannot be rebuilt.
+H="$W/h12"; slot "$H" x86_64; image aarch64 cycc "$S/bin/cycc"; mv "$S/bin/cyrfmt" "$S/bin/asm"; rm -f "$S/bin/cycc_cx"
 vs "$H" "$W/a12.out"; rc=$RC; vs "$H" "$W/a12r.out" --restore 9.9.11
 if [ "$rc" = 1 ] && grep -q 'DIFFERS   bin/cycc' "$W/a12.out" && [ "$RC" = 0 ] && cmp -s "$S/bin/cycc" "$R/build/cycc"; then
     ok "axis 12: an aarch64 bin/cycc in an x86_64 slot is BAD, and --restore puts the tag's back"
 else bad "axis 12: report rc $rc, --restore rc $RC: $(tail -2 "$W/a12r.out" | tr '\n' '|')"; fi
 
-H="$W/h12b"; slot "$H" x86_64; rm -f "$S/bin/cycc" "$S/bin/cycc_cx"
+H="$W/h12b"; slot "$H" x86_64; rm -f "$S/bin/cycc" "$S/bin/cyrfmt" "$S/bin/cycc_cx"
 vs "$H" "$W/a12b.out"; rc=$RC; vs "$H" "$W/a12br.out" --restore 9.9.11
 if [ "$rc" = 1 ] && grep -q 'MISSING   bin/cycc (tracked at the tag)' "$W/a12b.out" && [ "$RC" = 0 ] && cmp -s "$S/bin/cycc" "$R/build/cycc" && [ -x "$S/bin/cycc" ]; then
     ok "axis 12b: an x86_64 slot with no bin/cycc is BAD, and --restore puts the tag's there"

@@ -71,6 +71,21 @@
 # the same, so the next report was OK.
 #   axis 16 the tag's src/main_cx.cyr does not compile: --restore exits 1 and names cycc_cx, the slot's SOURCE_COMMIT is as
 #           it was, and the report after it is BAD
+#   axis 17 a slot that --refresh-only filled, each program of it but bin/cycc replaced by other bytes: --restore puts back
+#           what --refresh-only wrote (the CLI with CYRIUS_DCE=1, cybs, a tool, a cross-bin) and stamps the slot. It had
+#           stamped it with the tools as they were, and the report says that the stamp is all that vouches for them
+#   axis 18 a program that cannot be rebuilt is named, and the slot not stamped, rc 1: a tool whose source is not at the tag,
+#           and cybs where the tag's seed does not start
+#   axis 19 a file that cannot be written (bin/, lib/, scripts/ of mode 555, a SOURCE_COMMIT of mode 444) is named, never said
+#           to be restored, and the slot is not stamped, rc 1. It said `rebuilt bin/cycc_cx` over a cp that had failed, and
+#           the report was OK
+# mutant: tool_not_rebuilt scripts/verify-store.sh restore_slot "            *)            srcf=\"programs/$b.cyr\" ;;\n" => "            *)            continue ;;\n" -> "axis 17"
+# mutant: cli_built_plain scripts/verify-store.sh restore_slot "then benv=\"CYRIUS_DCE=1\"; fi" => "then :; fi" -> "axis 17"
+# mutant: no_source_unsaid scripts/verify-store.sh restore_slot "[ -f \"$T/$srcf\" ] || { _miss" => "[ -f \"$T/$srcf\" ] || { echo" -> "axis 18: a tool"
+# mutant: cybs_skip_stamps scripts/verify-store.sh restore_slot "_miss \"skip bin/cybs" => "echo \"skip bin/cybs" -> "axis 18: cybs"
+# mutant: written_or_not scripts/verify-store.sh _slot_put "mv -f \"$_sn\" \"$_sp\" && cmp -s \"$1\" \"$_sp\"; then" => "mv -f \"$_sn\" \"$_sp\"; true; then" -> "axis 19: bin/"
+# mutant: unwritten_uncounted scripts/verify-store.sh _miss "bad=$((bad+1))" => ":" -> "axis 19: bin/"
+# mutant: stamp_unchecked scripts/verify-store.sh restore_slot "if cp \"$WK/stamp\" \"$slot/SOURCE_COMMIT\"; then" => "if cp \"$WK/stamp\" \"$slot/SOURCE_COMMIT\"; true; then" -> "axis 19: SOURCE_COMMIT"
 # mutant: stamped_anyway scripts/verify-store.sh restore_slot "    if [ \"$bad\" -eq 0 ]; then\n" => "    if true; then\n" -> "axis 16"
 # mutant: rv_no_refresh_rule scripts/install.sh - "            cycc_riscv64) _rebuild_stale \"cycc_riscv64\" \"src/main_riscv64.cyr\" ;;" => "           " -> "axis 15: scripts/install.sh --refresh-only"
 # mutant: rv_no_source_install scripts/install.sh - "        _build_tool \"cycc_riscv64\" \"src/main_riscv64.cyr\"\n" => "        :\n" -> "axis 15: scripts/install.sh's source install"
@@ -202,6 +217,7 @@ if [ "$rc" -ne 0 ] && grep -q 'DIFFERS   bin/cybs' "$W/a4u.out" && ! grep -q 'bi
    && grep -q 'FAIL      bin/cybs' "$W/a4w.out"; then
     ok "verify-store: the seed is started to find out whether cybs can be rebuilt, whatever uname says; one that does not start is named, and a FAIL on x86_64 Linux"
 else bad "axis 4u (rc=$rc): $(tail -2 "$W/a4u.out" | tr '\n' '|') / $(tail -2 "$W/a4v.out" | tr '\n' '|') / $(grep cybs "$W/a4w.out" | tr '\n' '|')"; fi
+rm -f "$S4/bin/cyrfmt"                                              # no source at the tag: axis 18's shape, not this one's
 rc=0; ( cd "$R" && CYRIUS_HOME="$H4" sh scripts/verify-store.sh --restore 9.9.9 > "$W/a4r.out" 2>&1 ) || rc=$?
 rc2=0; ( cd "$R" && CYRIUS_HOME="$H4" sh scripts/verify-store.sh > "$W/a4b.out" 2>&1 ) || rc2=$?
 if [ "$rc" -eq 0 ] && cmp -s "$S4/bin/cybs" "$W/cybs.expected" && cmp -s "$S4/bin/asm" "$ROOT/bootstrap/asm" \
@@ -402,5 +418,70 @@ if [ "$rc" -eq 1 ] && grep -q 'FAIL: could not rebuild cycc_cx' "$W/a16.out" && 
     ok "a --restore that cannot rebuild a cross-bin does not stamp the slot as the tag's, and the report after it is BAD"
 else bad "axis 16 (rc=$rc, report rc=$rc2): $(grep -E 'FAIL|stamped' "$W/a16.out" | tr '\n' '|') $(tail -1 "$W/a16r.out")"; fi
 
+# ── axes 17 to 19 (6.8.4): what --restore stamps is the tag's, every program of it ──
+Q="$W/repoQ"; HQ="$W/homeQ"; SQ="$HQ/versions/9.9.9"
+mkdir -p "$Q/lib" "$Q/build" "$Q/scripts" "$Q/src" "$Q/bootstrap" "$Q/cbt" "$Q/programs"
+cp "$ROOT/scripts/install.sh" "$ROOT/scripts/verify-store.sh" "$ROOT/scripts/cyriusly" "$Q/scripts/"
+cp "$ROOT/bootstrap/asm" "$ROOT/bootstrap/asm.cyr" "$ROOT/bootstrap/cybs.cyr" "$Q/bootstrap/"
+cp "$CC" "$Q/build/cycc"; chmod +x "$Q/build/cycc"
+printf '9.9.9\n' > "$Q/VERSION"; printf '/build/*\n!/build/cycc\n' > "$Q/.gitignore"
+printf 'fn probe_lib(): i64 { return 1; }\n' > "$Q/lib/probe.cyr"
+printf 'syscall(60, 7);\n' > "$Q/programs/tool.cyr"; printf 'syscall(60, 8);\n' > "$Q/src/main_cx.cyr"
+printf 'fn dead(a): i64 { return a * 3; }\nfn used(): i64 { return 9; }\nsyscall(60, used());\n' > "$Q/cbt/cyrius.cyr"
+printf '[release]\nbins = ["cycc", "cybs", "cyrius", "tool"]\ncross_bins = ["cycc_cx"]\nscripts = []\n' > "$Q/cyrius.cyml"
+( cd "$Q" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm 9.9.9 && git tag 9.9.9 )
+rc=$(_refresh "$Q" "$HQ" a17); rm -rf "$W/slotQ"; cp -R "$SQ" "$W/slotQ"
+( cd "$Q" && ./build/cycc < cbt/cyrius.cyr > "$W/cli.plain" 2> /dev/null )
+[ "$rc" -eq 0 ] && [ -s "$W/cli.plain" ] && ! cmp -s "$W/cli.plain" "$W/slotQ/bin/cyrius" \
+    || bad "axis 17: the slot to compare with (rc=$rc), or its CLI is the plain build, so the row below cannot see CYRIUS_DCE: $(tail -1 "$W/a17.err")"
+# slotq: the slot as --refresh-only filled it, with another commit in its stamp
+slotq() { chmod -R u+w "$SQ" 2> /dev/null; rm -rf "$SQ"; cp -R "$W/slotQ" "$SQ"; printf 'deadbeef dirty\ntree-matches-tag: no\n' > "$SQ/SOURCE_COMMIT"; }
+# restq <tree> <log> [NAME=value]: --restore, and the report after it, from <tree>; RC and RC2
+restq() {
+    _rt=$1; _rl=$2; shift 2; RC=0; RC2=0
+    ( cd "$_rt" && env "$@" CYRIUS_HOME="$HQ" sh scripts/verify-store.sh --restore 9.9.9 ) > "$_rl" 2>&1 || RC=$?
+    ( cd "$_rt" && env "$@" CYRIUS_HOME="$HQ" sh scripts/verify-store.sh ) > "$_rl.report" 2>&1 || RC2=$?
+}
+# unstamped <log>: the restore failed and says so, the stamp is as it was, and the report after it is BAD
+unstamped() { [ "$RC" -eq 1 ] && [ "$RC2" -eq 1 ] && grep -q 'NOT stamped' "$1" && ! grep -q '^  stamped' "$1" && [ "$(head -1 "$SQ/SOURCE_COMMIT")" = "deadbeef dirty" ]; }
+_said() { echo "rc=$RC, report rc=$RC2: $(grep -E 'FAIL|skip|restored|rebuilt|stamped' "$1" | tr '\n' '|')"; }
+
+slotq; for b in cybs cyrius tool cycc_cx; do echo bogus > "$SQ/bin/$b"; done
+restq "$Q" "$W/a17r.out"; wrong=""
+for b in cycc cybs cyrius tool cycc_cx; do cmp -s "$W/slotQ/bin/$b" "$SQ/bin/$b" && [ -x "$SQ/bin/$b" ] || wrong="$wrong $b"; done
+if [ "$RC" -eq 0 ] && [ -z "$wrong" ] && [ "$(head -1 "$SQ/SOURCE_COMMIT")" = "$(git -C "$Q" rev-list -n1 9.9.9)" ] && [ "$RC2" -eq 0 ]; then
+    ok "verify-store --restore: the CLI, a tool, cybs and a cross-bin are the ones --refresh-only installs, and the slot is stamped"
+else bad "axis 17: not what --refresh-only installs:${wrong:- none}; $(_said "$W/a17r.out")"; fi
+
+Q2="$W/repoQ2"; git clone -q "$Q" "$Q2"
+( cd "$Q2" && git rm -q programs/tool.cyr && git -c user.email=t@t -c user.name=t commit -qm "no source for tool" && git tag -f 9.9.9 > /dev/null )
+slotq; echo bogus > "$SQ/bin/tool"; restq "$Q2" "$W/a18.out"
+if unstamped "$W/a18.out" && grep -q 'skip bin/tool (.*no programs/tool\.cyr at the tag)' "$W/a18.out"; then ok "a tool with no source at the tag is named, and the slot not stamped"
+else bad "axis 18: a tool with no source at the tag: $(_said "$W/a18.out")"; fi
+Q3="$W/repoQ3"; git clone -q "$Q" "$Q3"; printf '\376\377' | dd of="$Q3/bootstrap/asm" bs=1 seek=18 conv=notrunc 2> /dev/null
+( cd "$Q3" && git -c user.email=t@t -c user.name=t commit -qam "a seed for no machine" && git tag -f 9.9.9 > /dev/null )
+slotq; echo bogus > "$SQ/bin/cybs"; restq "$Q3" "$W/a18c.out" PATH="$W/ustub:$PATH"
+if unstamped "$W/a18c.out" && grep -q 'skip bin/cybs' "$W/a18c.out"; then ok "a cybs that cannot be rebuilt here is named, and the slot not stamped"
+else bad "axis 18: cybs where the seed does not start: $(_said "$W/a18c.out")"; fi
+
+if [ "$(id -u)" = 0 ]; then
+    echo "  SKIP: axis 19: uid 0 writes into a directory of mode 555"; skipped=1
+else
+    # unwritable <what> <mode> <path in the slot> <what the restore must say>...
+    unwritable() {
+        _uw=$1; chmod "$2" "$SQ/$3"; shift 3; restq "$Q" "$W/a19.out"; chmod -R u+w "$SQ"; _un=""
+        for _ut in "$@"; do grep -qF "  FAIL: could not $_ut" "$W/a19.out" || _un="$_un [$_ut]"; done
+        if unstamped "$W/a19.out" && [ -z "$_un" ] && ! grep -qE '^  (restored|rebuilt|removed) ' "$W/a19.out"; then ok "$_uw that cannot be written: named, nothing said to be restored, the slot not stamped"
+        else bad "axis 19: $_uw: not said:${_un:- none}; $(_said "$W/a19.out")"; fi
+    }
+    slotq; for b in cybs tool cycc cycc_cx; do echo bogus > "$SQ/bin/$b"; done
+    unwritable "bin/" 555 bin "write bin/cybs" "write bin/tool" "write bin/cycc" "write bin/cycc_cx"
+    slotq; echo '# drift' >> "$SQ/lib/probe.cyr"; echo '# stray' > "$SQ/lib/stray.cyr"
+    unwritable "lib/" 555 lib "write lib/probe.cyr" "remove lib/stray.cyr"
+    slotq; echo '# drift' >> "$SQ/scripts/cyriusly"; unwritable "scripts/" 555 scripts "write scripts/cyriusly"
+    slotq; unwritable "SOURCE_COMMIT" 444 SOURCE_COMMIT "write SOURCE_COMMIT"
+fi
+
 echo "$G: $pass passed, $fail failed"
-[ "$fail" -eq 0 ]
+[ "$fail" -eq 0 ] || exit 1
+[ "${skipped:-0}" -eq 0 ] || { echo "SKIP: $G: axis 19 could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; }

@@ -36,10 +36,12 @@
 #   sh scripts/verify-store.sh                 # report; exit 1 on any mismatch
 #   sh scripts/verify-store.sh --restore 6.6.2 # rewrite lib/ + tracked bins (+ the twin) of that slot
 #                                               #   from the tag, re-assemble its cybs, and
-#                                               #   rebuild its cross-bins from the tag's
-#                                               #   sources with the tag's cycc
+#                                               #   rebuild every other [release] program in it
+#                                               #   from the tag's sources with the tag's cycc
 # CYRIUS_HOME overrides the store (default $HOME/.cyrius). --restore never touches a slot
 # whose tag does not exist, or whose programs are another machine's, and prints every file it changes.
+# It stamps the slot as the tag's when all of that worked. A file it could not write, and a program it could not rebuild
+# here, are named; then the slot keeps its SOURCE_COMMIT, and the exit code is 1. CHANGELOG [6.8.4]
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -65,7 +67,6 @@ trap 'rm -rf "$WK"' EXIT
 
 # tracked bins per tag: whatever build/* the tag tracks, minus nothing (all are executables)
 _tag_tracked_bins() { git ls-tree --name-only "refs/tags/$1" build/ 2>/dev/null | sed 's|^build/||'; }
-_cross_bins() { awk '/^\[release\]/{f=1;next} /^\[/{f=0} f && /^cross_bins/ {gsub(/.*=|\[|\]|"|,/," "); print}' cyrius.cyml; }
 # One [release] list of the TAG, `bins` or `cross_bins` (its own cyrius.cyml; the tree's when the tag has none).
 _tag_release() {   # _tag_release <key> <version>
     { git show "refs/tags/$2:cyrius.cyml" 2>/dev/null || cat cyrius.cyml; } \
@@ -231,6 +232,24 @@ verify_slot() {   # $1 = version
     return 0
 }
 
+# What a restore could not do: named, and the slot is neither stamped nor OK.
+_miss() { echo "  $1" >&2; bad=$((bad+1)); }
+# Put the file $1 into the slot as $2, mode $3, through a temporary beside it and a rename; $4 is said when it is there and
+# only then. `restored` was said after a write that had failed, and the slot stamped. CHANGELOG [6.8.4]
+_slot_put() {
+    _sp="$slot/$2"; _sn="${_sp%/*}/.${_sp##*/}.new"
+    if mkdir -p "${_sp%/*}" && cp "$1" "$_sn" && chmod "$3" "$_sn" && mv -f "$_sn" "$_sp" && cmp -s "$1" "$_sp"; then
+        echo "  $4"; changed=$((changed+1)); return 0
+    fi
+    rm -f "$_sn" 2>/dev/null
+    _miss "FAIL: could not write $2"
+}
+# The file $1 of the tag, as $2 of the slot when it is not that already; $3 and $4 as above.
+_slot_from_tag() {
+    git show "refs/tags/$v:$1" > "$WK/file" || { _miss "FAIL: could not read $1 at the tag"; return; }
+    cmp -s "$WK/file" "$slot/$2" || _slot_put "$WK/file" "$2" "$3" "$4"
+}
+
 restore_slot() {   # $1 = version
     v=$1; slot="$STORE/versions/$v"
     git rev-parse -q --verify "refs/tags/$v" >/dev/null 2>&1 || { echo "error: no tag $v — refusing to restore" >&2; exit 2; }
@@ -245,92 +264,85 @@ restore_slot() {   # $1 = version
     echo "restoring $slot from tag $v"
     changed=0
     for rel in $(git ls-tree -r --name-only "refs/tags/$v" lib/ 2>/dev/null | grep '\.cyr$'); do
-        f="$slot/$rel"; mkdir -p "$(dirname "$f")"
-        if [ ! -f "$f" ] || ! git show "refs/tags/$v:$rel" | cmp -s - "$f"; then
-            git show "refs/tags/$v:$rel" > "$f.new" && mv -f "$f.new" "$f"; echo "  restored $rel"; changed=$((changed+1))
-        fi
+        _slot_from_tag "$rel" "$rel" 644 "restored $rel"
     done
     for f in $(find "$slot/lib" -type f -name '*.cyr' 2>/dev/null); do
         rel="lib/${f#$slot/lib/}"
-        git cat-file -e "refs/tags/$v:$rel" 2>/dev/null || { rm -f "$f"; echo "  removed  $rel (not at the tag)"; changed=$((changed+1)); }
+        git cat-file -e "refs/tags/$v:$rel" 2>/dev/null && continue
+        if rm -f "$f"; then echo "  removed  $rel (not at the tag)"; changed=$((changed+1))
+        else _miss "FAIL: could not remove $rel (not at the tag)"; fi
     done
     for b in $(_tag_tracked_bins "$v"); do
         [ -f "$slot/bin/$b" ] || _always_shipped "$b" || continue
-        if ! git show "refs/tags/$v:build/$b" | cmp -s - "$slot/bin/$b"; then
-            mkdir -p "$slot/bin"
-            git show "refs/tags/$v:build/$b" > "$slot/bin/.$b.new" && chmod +x "$slot/bin/.$b.new" && mv -f "$slot/bin/.$b.new" "$slot/bin/$b"
-            echo "  restored bin/$b"; changed=$((changed+1))
-        fi
+        _slot_from_tag "build/$b" "bin/$b" 755 "restored bin/$b"
     done
     # the seed (bin/asm) — tracked at the tag as bootstrap/asm
-    if [ -f "$slot/bin/asm" ] && git cat-file -e "refs/tags/$v:bootstrap/asm" 2>/dev/null \
-       && ! git show "refs/tags/$v:bootstrap/asm" | cmp -s - "$slot/bin/asm"; then
-        git show "refs/tags/$v:bootstrap/asm" > "$slot/bin/.asm.new" && chmod +x "$slot/bin/.asm.new" && mv -f "$slot/bin/.asm.new" "$slot/bin/asm"
-        echo "  restored bin/asm (the tag's bootstrap/asm)"; changed=$((changed+1))
+    if [ -f "$slot/bin/asm" ] && git cat-file -e "refs/tags/$v:bootstrap/asm" 2>/dev/null; then
+        _slot_from_tag bootstrap/asm bin/asm 755 "restored bin/asm (the tag's bootstrap/asm)"
     fi
     # cybs: re-assembled from the tag (6.6.20 — see _tag_cybs); a host that cannot run the
     # seed says so rather than leaving the slot's cybs in place unremarked
     if [ -f "$slot/bin/cybs" ]; then
         _tag_cybs "$v" "$WK/cybs"; crc=$?
         if [ "$crc" -eq 0 ]; then
-            if ! cmp -s "$WK/cybs" "$slot/bin/cybs"; then
-                cp "$WK/cybs" "$slot/bin/.cybs.new" && chmod +x "$slot/bin/.cybs.new" && mv -f "$slot/bin/.cybs.new" "$slot/bin/cybs"
-                echo "  rebuilt  bin/cybs from the tag's bootstrap/cybs.cyr with the tag's seed"; changed=$((changed+1))
-            fi
+            cmp -s "$WK/cybs" "$slot/bin/cybs" \
+                || _slot_put "$WK/cybs" bin/cybs 755 "rebuilt  bin/cybs from the tag's bootstrap/cybs.cyr with the tag's seed"
         elif [ "$crc" -eq 2 ]; then
-            echo "  skip bin/cybs (cannot rebuild it here: not at the tag, or this host cannot run the x86-64 Linux seed)"
+            _miss "skip bin/cybs (cannot rebuild it here: not at the tag, or this host cannot run the x86-64 Linux seed)"
         else
-            echo "  FAIL: could not re-assemble cybs from the tag" >&2; bad=$((bad+1))
+            _miss "FAIL: could not re-assemble cybs from the tag"
         fi
     fi
     # the shell twin (6.7.3, the cyriusly cmdtools CWD-script bug): written when it differs, or when it is missing from a slot
     # at or above the release that started shipping it
     if git cat-file -e "refs/tags/$v:scripts/cyriusly" 2>/dev/null && { [ -f "$slot/scripts/cyriusly" ] || _twin_shipped "$v"; }; then
-        if [ ! -f "$slot/scripts/cyriusly" ] || ! git show "refs/tags/$v:scripts/cyriusly" | cmp -s - "$slot/scripts/cyriusly"; then
-            mkdir -p "$slot/scripts" && git show "refs/tags/$v:scripts/cyriusly" > "$slot/scripts/.cyriusly.new" \
-                && chmod 755 "$slot/scripts/.cyriusly.new" && mv -f "$slot/scripts/.cyriusly.new" "$slot/scripts/cyriusly" \
-                && { echo "  restored scripts/cyriusly (the shell twin)"; changed=$((changed+1)); } \
-                || { rm -f "$slot/scripts/.cyriusly.new"; echo "  FAIL: could not restore scripts/cyriusly from the tag" >&2; bad=$((bad+1)); }
-        fi
+        _slot_from_tag scripts/cyriusly scripts/cyriusly 755 "restored scripts/cyriusly (the shell twin)"
     fi
-    # cross-bins: rebuild from the tag's sources with the tag's OWN cycc, in a temp tree under
-    # the run's CHECKED work dir (v6.6.6: never an unchecked mktemp — an empty T made every
+    # Every other program of the slot that the tag's [release] lists: rebuilt from the tag's sources with the tag's OWN cycc,
+    # in a temp tree under the run's CHECKED work dir (v6.6.6: never an unchecked mktemp — an empty T made every
     # "$T/x" below "/x"). CHANGELOG [6.6.6]
+    # 6.8.4: the `bins` too. The stamp is all that vouches for them, and it was written over a bin/cyrfmt that nothing had
+    # looked at. CHANGELOG [6.8.4]
     T="$WK/restore"; mkdir -p "$T" || { echo "error: cannot create $T" >&2; exit 1; }
-    git archive "refs/tags/$v" src lib | tar -x -C "$T"
-    git show "refs/tags/$v:build/cycc" > "$T/cycc" && chmod +x "$T/cycc"
-    # ⚠ Recipes mirror scripts/install.sh's cross-bin build EXACTLY — cycc_win is the PE32+
+    set --
+    for d in src lib cbt programs; do git cat-file -e "refs/tags/$v:$d" 2>/dev/null && set -- "$@" "$d"; done
+    [ $# -eq 0 ] || git archive "refs/tags/$v" "$@" | tar -x -C "$T"
+    git show "refs/tags/$v:build/cycc" > "$T/cycc" 2>/dev/null && chmod +x "$T/cycc"
+    # ⚠ Recipes mirror scripts/install.sh's builds EXACTLY — cycc_win is the PE32+
     # compiler that runs ON Windows (CYRIUS_TARGET_WIN=1), not an x86 cross compiler; the
-    # first cut of this script rebuilt it as an ELF and had to be re-run. cycc-native-aarch64
-    # is TRACKED at every tag and is restored by the tracked-bin loop above.
-    for cb in $(_cross_bins); do
-        [ -f "$slot/bin/$cb" ] || continue
-        cenv=""
-        case "$cb" in
+    # first cut of this script rebuilt it as an ELF and had to be re-run. The CLI is built with CYRIUS_DCE=1 where the tag's
+    # install.sh does that (6.7.20 and later). A cross-bin with a source of another name needs its line here.
+    for b in $(_tag_release bins "$v") $(_tag_release cross_bins "$v"); do
+        [ -f "$slot/bin/$b" ] || continue
+        [ "$b" != cybs ] || continue                                                # rebuilt above
+        git cat-file -e "refs/tags/$v:build/$b" 2>/dev/null && continue             # tracked at the tag: restored above
+        benv=""
+        case "$b" in
+            cyrius)
+                srcf=cbt/cyrius.cyr
+                if git show "refs/tags/$v:scripts/install.sh" 2>/dev/null | grep -qF 'CYRIUS_DCE=1 ./build/cycc'; then benv="CYRIUS_DCE=1"; fi ;;
             cycc_aarch64) srcf=src/main_aarch64.cyr ;;
-            cycc_win)     srcf=src/main_win.cyr; cenv="CYRIUS_TARGET_WIN=1" ;;
+            cycc_win)     srcf=src/main_win.cyr; benv="CYRIUS_TARGET_WIN=1" ;;
             cycc_cx)      srcf=src/main_cx.cyr ;;
             cycc_riscv64) srcf=src/main_riscv64.cyr ;;
-            cycc-native-aarch64) continue ;;   # tracked at the tag — handled above
-            *) echo "  skip bin/$cb (no source mapping — add it here, mirroring scripts/install.sh)"; continue ;;
+            *)            srcf="programs/$b.cyr" ;;
         esac
-        [ -f "$T/$srcf" ] || { echo "  skip bin/$cb ($srcf not at the tag)"; continue; }
-        if ( cd "$T" && env $cenv ./cycc < "$srcf" > "$T/$cb" 2>/dev/null ) && [ -s "$T/$cb" ]; then
-            if ! cmp -s "$T/$cb" "$slot/bin/$cb"; then
-                cp "$T/$cb" "$slot/bin/.$cb.new" && chmod +x "$slot/bin/.$cb.new" && mv -f "$slot/bin/.$cb.new" "$slot/bin/$cb"
-                echo "  rebuilt  bin/$cb from the tag's $srcf with the tag's cycc${cenv:+ ($cenv)}"; changed=$((changed+1))
-            fi
+        [ -f "$T/$srcf" ] || { _miss "skip bin/$b (cannot rebuild it: no $srcf at the tag)"; continue; }
+        if ( cd "$T" && env $benv ./cycc < "$srcf" > "$T/program" 2>/dev/null ) && [ -s "$T/program" ]; then
+            cmp -s "$T/program" "$slot/bin/$b" \
+                || _slot_put "$T/program" "bin/$b" 755 "rebuilt  bin/$b from the tag's $srcf with the tag's cycc${benv:+ ($benv)}"
         else
-            echo "  FAIL: could not rebuild $cb from the tag" >&2; bad=$((bad+1))
+            _miss "FAIL: could not rebuild $b from the tag"
         fi
     done
-    # The stamp is all that vouches for a cross-bin, so a restore that could not rebuild one writes none: it said `inputs ==
-    # tag` over the old file, and the next report called the slot OK. CHANGELOG [6.8.4]
+    # The stamp is all that vouches for what is not tracked, so a restore that left anything as it was writes none: it said
+    # `inputs == tag` over the old file, and the next report called the slot OK. CHANGELOG [6.8.4]
     if [ "$bad" -eq 0 ]; then
-        printf '%s\ntree-matches-tag: yes\n' "$(git rev-list -n1 "refs/tags/$v")" > "$slot/SOURCE_COMMIT"
-        echo "  stamped SOURCE_COMMIT = tag commit"
+        printf '%s\ntree-matches-tag: yes\n' "$(git rev-list -n1 "refs/tags/$v")" > "$WK/stamp"
+        if cp "$WK/stamp" "$slot/SOURCE_COMMIT"; then echo "  stamped SOURCE_COMMIT = tag commit"
+        else _miss "FAIL: could not write SOURCE_COMMIT: the slot is NOT stamped"; fi
     else
-        echo "  NOT stamped: what failed above is not the tag's; SOURCE_COMMIT is as it was" >&2
+        echo "  NOT stamped: what is named above is not the tag's, or nothing here can say that it is; SOURCE_COMMIT is as it was" >&2
     fi
     echo "restore $v: $changed file(s) changed"
 }
