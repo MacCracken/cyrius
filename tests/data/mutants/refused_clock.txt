@@ -1,5 +1,5 @@
 # refused_clock.txt — 6.8.3: the bounded waits of lib/tls_native_conn.cyr and lib/async.cyr end where the clock cannot be read (0), and
-# while signals keep coming there; and 6.8.4: a longer park beside a shorter one ends at its own time. lib/sync.cyr's and lib/net.cyr's: privilege.txt. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+# while signals keep coming there; and 6.8.4: a longer park beside a shorter one ends at its own time, and so do the waits of sandhi's servers. lib/sync.cyr's and lib/net.cyr's: privilege.txt. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
 native_wait_on_a_dead_clock lib/tls_native_conn.cyr _tn_wait "if (r == 0 && clock_now_ns() == 0) { return 0; }" => "" -> crossos/waits_on_a_refused_clock.tcyr "T a native handshake with a silent peer, idle timeout: TLS_ERR_TIMEOUT"
 native_wait_starts_over lib/tls_native_conn.cyr _tn_wait "{ dl = dl / 2; }" => "{ }" -> crossos/waits_on_a_refused_clock.tcyr "S a native handshake, idle timeout, while signals keep coming"
 park_on_a_dead_clock lib/async.cyr _async_expire "if (now == 0) { gone = ran_ms * 1000000; }" => "" -> crossos/waits_on_a_refused_clock.tcyr "A two parks with deadlines both end, timed out"
@@ -10,3 +10,5 @@ fd_wait_taken_off lib/async.cyr _async_step "if (nr == 0 && ms > 0) { ran_ms = m
 resolve_on_a_dead_clock lib/async.cyr _async_resolve_task "if (clock_now_ns() == 0 && async_timed_out(load64(ctx + _AR_RT)) == 1) { return _async_resolve_send(ctx); }" => "" -> crossos/waits_on_a_refused_clock.tcyr "A async_resolve with a silent nameserver is -1"
 timeout_on_a_dead_clock lib/async.cyr _async_timeout_wait "if (until > 0 && clock_now_ns() == 0) {" => "if (until < 0) {" -> crossos/waits_on_a_refused_clock.tcyr "A async_timeout ends a body that sleeps, -1"
 timeout_starts_over lib/async.cyr _async_timeout_wait "until = until / 2;" => "" -> crossos/waits_on_a_refused_clock.tcyr "S async_timeout while signals keep coming"
+run_async_wait_never_over lib/sandhi.cyr _sandhi_async_read "if (out == 1 || ms <= 0) {" => "if (ms <= 0) {" -> crossos/waits_on_a_refused_clock.tcyr "H run_async answers a silent client 408 at its budget"
+run_opts_on_a_dead_clock lib/sandhi.cyr _sandhi_server_wait_request_i "if (clock_now_ms() == 0) {" => "if (false) {" -> crossos/waits_on_a_refused_clock.tcyr "H run_opts answers a silent client 408 at its budget"
