@@ -2,7 +2,7 @@
 # attribute_lands_on_its_item.sh — 6.6.17 (rows A-C) and 6.7.20's D9 (section D). A fn attribute (`#must_use`,
 # `#pure`, `#io`, `#alloc`, `#inline`, `#regalloc`, `#naked`, `#deprecated`) belongs to the definition it precedes —
 # including an `impl` method — and does what it does on a top-level fn; one that no fn takes is reported at its own
-# token and dropped (section D).
+# token and dropped (section D). 6.8.4: `#naked` leaves no byte before the body (E).
 #
 # ⛔ THE DEFECTS (measured on the 6.6.17-open compiler):
 #   A. an attribute armed before a top-level STATEMENT that first instantiates a generic
@@ -14,6 +14,13 @@
 #      check (a method could not carry the attributes, so neither was reachable before B).
 # `#deprecated`'s rows (an impl method, the generic-instance case) are in
 # deprecated_every_call_path.sh fixtures `impl_attr` and `geninst`.
+#
+# E. ⛔ 6.8.4 — A `#naked` FN STORES NOTHING IN ITS CALLER'S FRAME. It has no prologue, but two stores were emitted
+# ahead of its body: the hidden pointer of a struct it returns and a vector parameter's register(s). With no frame of
+# its own they went into a slot of its caller. Every image this tree writes, by offset: no byte before the body. What
+# the caller then holds: tests/tcyr/crossos/naked_fn_caller_frame.tcyr.
+# mutant: naked_stores_retptr src/frontend/parse/fn/def.cyr _PARSE_FN_DEF_IMPL "if (_cur_fn_ret_stash > 0 && _cur_fn_naked == 0) {" => "if (_cur_fn_ret_stash > 0) {" -> "E bytes before a #naked body [main]"
+# mutant: naked_stores_vector src/frontend/parse/fn/def.cyr _fn_vparm_home "if (_cur_fn_naked == 1) { return 0; }" => "" -> "E bytes before a #naked body [main_aarch64]"
 #
 # Each row asserts the EXACT set of warning lines, so a missing, a doubled and a misplaced warning
 # are all red, plus the run's exit code where the program runs. Exit 77 = could not run.
@@ -816,7 +823,49 @@ if [ "$crc" -ne 0 ] && cmp -s "$T/m.got" "$T/fx/refused.want"; then pass=$((pass
 else echo "  FAIL: D9 refused declarations: rc $crc:"; diff "$T/m.got" "$T/fx/refused.want" | head -4 | sed 's/^/      /'; fail=$((fail + 1))
 fi
 
+# ── E. 6.8.4: a `#naked` fn has no byte before its body, in every image this tree writes ──
+# Each body opens with a mark, and every mark must lie as far from its fn's address (CYRIUS_SYMS) as nkraw's does. The
+# struct returned and the vector parameters are the two stores that went into the caller's frame.
+cat > "$T/fx/nk_mark.cyr" <<'EOF'
+struct P3 { a: i64; b: i64; c: i64; }
+#naked
+fn nkraw(x): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x30; 0x21; 0x21; } }
+#naked
+fn nkpl(): P3 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x32; 0x21; 0x21; } }
+#naked
+fn nkv2(n, v: f64v2): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x33; 0x21; 0x21; } }
+#naked
+fn nkv4(v: f64v4): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x34; 0x21; 0x21; } }
+struct Bx { v: i64; }
+impl Bx {
+    #naked
+    fn nkm(self, x): i64 { asm { 0x4E; 0x4B; 0x4D; 0x52; 0x4B; 0x35; 0x21; 0x21; } }
+}
+fn makes(x): i64 {
+    var b: Bx = Bx { 1 };
+    var p: P3 = nkpl();
+    return nkraw(x) + p.a + b.nkm(x);
+}
+syscall(60, makes(1));
+EOF
+for f in $(drivers target!=cyx); do
+    erc=0; drv_emit "$f" "$T" || erc=$?
+    if [ "$erc" = 77 ]; then echo "  SKIP (named): E offsets [$f]: $DRV_WHY"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); continue; fi
+    rm -f "$T/nk.syms"
+    crc=0; CYRIUS_SYMS="$T/nk.syms" "$T/$f.emit" < "$T/fx/nk_mark.cyr" > "$T/nk.bin" 2> "$T/nk.err" || crc=$?
+    { grep ' \(Bx_\)\{0,1\}nk' "$T/nk.syms" 2> /dev/null || true; } | sort > "$T/nk.at"
+    { LC_ALL=C grep -abo 'NKMRK[0-5]!!' "$T/nk.bin" || true; } | sort -n > "$T/nk.marks"
+    while read -r nka nkfn && IFS=: read -r nko _ <&3; do
+        echo "$nkfn $((nko - 0x$nka))"
+    done < "$T/nk.at" 3< "$T/nk.marks" > "$T/nk.off"
+    nk0=$(sed -n 's/^nkraw //p' "$T/nk.off")
+    nkbad=$(awk -v z="$nk0" '$2 != z { printf " %s(%+d)", $1, $2 - z }' "$T/nk.off")
+    nkn=$(wc -l < "$T/nk.off")
+    if [ "$crc" = 0 ] && [ "$nkn" = 5 ] && [ "$(wc -l < "$T/nk.marks")" = 5 ] && [ -z "$nkbad" ]; then pass=$((pass + 1))
+    else echo "  FAIL: E bytes before a #naked body [$f]: compile rc $crc, $nkn of 5 bodies found, off by:$nkbad"; fail=$((fail + 1)); fi
+done
+
 if [ "$fail" -ne 0 ]; then echo "FAIL attribute_lands_on_its_item: $fail failed, $pass passed"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: attribute_lands_on_its_item — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS attribute_lands_on_its_item: $pass rows — a pending attribute skips a generic instance; impl methods take every directive; #must_use and #pure checks reach the dot call; an attribute no fn takes — before an impl too (D11) — is reported at its token and dropped (D9) on [$COMPILERS]$DRV_NOTYET_SAID"
+echo "PASS attribute_lands_on_its_item: $pass rows — a pending attribute skips a generic instance; impl methods take every directive; #must_use and #pure checks reach the dot call; an attribute no fn takes — before an impl too (D11) — is reported at its token and dropped (D9); a #naked fn has no byte before its body, on [$COMPILERS]$DRV_NOTYET_SAID"
 exit 0
