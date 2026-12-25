@@ -1421,13 +1421,17 @@ fn async_spawn_process(rt, path, argv, envp): i64 {
 # Spawn `path` and wait, with an optional deadline (ms <= 0 = no deadline). Returns the child
 # exit code, or -2 if the deadline fired first — in which case async_with_timeout's retire has
 # already ended the child's job (its whole tree, 6.6.10) + reaped + closed it (no orphan, no
-# handle leak). Does NOT
-# close the runtime. Mirror of async.cyr async_run_process. v6.4.44 (R2).
+# handle leak). -1 when there is no memory for the program's task or for its deadline: it was not
+# started. ⛔ With none for the deadline it was -2, and the task stayed: a later step started the
+# program. CHANGELOG [6.8.3]
+# Does NOT close the runtime. Mirror of async.cyr async_run_process. v6.4.44 (R2).
 fn async_run_process(rt, path, argv, envp, ms): i64 {
     var h = async_spawn_process(rt, path, argv, envp);
     if (h == 0) { return 0 - 1; }
     if (ms <= 0) { return task_join(rt, h); }
-    if (async_with_timeout(rt, h, ms) == 1) { return load64(h + 40); }
+    var w = async_with_timeout(rt, h, ms);
+    if (w == 1) { return load64(h + 40); }
+    if (w < 0) { store64(h + 16, TASK_DONE); return 0 - 1; }   # it has not run: it owns nothing
     return 0 - 2;
 }
 
