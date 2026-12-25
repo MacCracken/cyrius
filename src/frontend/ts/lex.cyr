@@ -1035,9 +1035,11 @@ fn TS_OF_IS_LOOP(ts_base, i): i64 {
 # after operators, after most keywords (return, throw, typeof, etc.),
 # after open-paren/bracket/brace, after comma/semicolon, etc.
 fn TS_IS_PRIMARY_CONTEXT(ts_base): i64 {
-    var tc = TS_GTCNT(ts_base);
-    if (tc <= 0) { return 0; }
-    var i = tc - 1;
+    return TS_ENDS_VALUE(ts_base, TS_GTCNT(ts_base) - 1);
+}
+
+# The same question of the token at index `i`: 1 when a value ends there. 0 below index 0.
+fn TS_ENDS_VALUE(ts_base, i): i64 {
     # Walk back through BANG tokens. TS's postfix non-null assertion
     # (`x!`) is lexed as IDENT, BANG; the BANG is transparent to
     # context — it inherits the primary/expr classification from the

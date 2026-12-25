@@ -13,19 +13,19 @@
 #   D  every contextual word (the list is this gate's own), in every place JavaScript takes an identifier,
 #      and in the places of a type's name, which leave nothing in the output
 #   F  the filed rows, word for word, one by one and as the one file the filing pipes
-#   N  what decides whether such a word is a name: a line break, `=>`, a second `as`, the file's first byte;
-#      and that a line break ends a type (the statement after `let a: T` was lost with it)
+#   N  single shapes, each with its whole output: what decides whether such a word is a name (a line break,
+#      `=>`, a second `as`, the file's first byte), and what was met beside them (a line break ends a type,
+#      a pattern in `catch`, `for (x in o)`, `c ? (a) : x => x`)
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written
 # Every expected text is this gate's, never the compiler's.
 #
 # mutant: kw_span_cleared src/frontend/ts/lex.cyr TS_EMIT_IDENT_FINISH "    TS_ADDTOK(ts_base, tok, val);" => "    if (tok != TS_TOK_IDENT) { val = 0; }\n    TS_ADDTOK(ts_base, tok, val);" -> "C member"
-# mutant: kw_member_divides src/frontend/ts/lex.cyr TS_IS_PRIMARY_CONTEXT "if (prv == TS_TOK_DOT || prv == TS_TOK_Q_DOT) { return 1; }" => "" -> "C divided"
+# mutant: kw_member_divides src/frontend/ts/lex.cyr TS_ENDS_VALUE "if (prv == TS_TOK_DOT || prv == TS_TOK_Q_DOT) { return 1; }" => "" -> "C divided"
 # mutant: word_not_contextual src/frontend/ts/lex.cyr TS_IS_CONTEXTUAL_KW "    if (t == TS_TOK_KW_KEYOF)       { return 1; }\n" => "" -> "D function"
-# mutant: loop_of_divides src/frontend/ts/lex.cyr TS_IS_PRIMARY_CONTEXT "if (TS_OF_IS_LOOP(ts_base, i) == 1) { return 0; }" => "" -> "N for-of-regex"
+# mutant: loop_of_divides src/frontend/ts/lex.cyr TS_ENDS_VALUE "if (TS_OF_IS_LOOP(ts_base, i) == 1) { return 0; }" => "" -> "N for-of-regex"
 # mutant: line_break_unseen src/frontend/ts/lex.cyr TS_ADDTOK "{ lw = lw | TS_TOKF_NL; }" => "{ }" -> "N break-line"
 # mutant: async_call_is_arrow src/frontend/ts/parse.cyr TS_PARSE_PRIMARY "if (TS_LOOKAHEAD_IS_ARROW_AT(ts_base, TS_PARSE_IDX(ts_base) + 1) == 1) {" => "if (ahead == TS_TOK_LPAREN) {" -> "N async-call"
-# mutant: async_stolen src/frontend/ts/parse.cyr TS_PARSE_PRIMARY "                var atp = TS_PARSE_TYPE_PARAMS(ts_base);\n                if (atp < 0) { return 0 - 1; }\n                store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_PENDING_ASYNC, 1);\n" => "                store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_PENDING_ASYNC, 1);\n                var atp = TS_PARSE_TYPE_PARAMS(ts_base);\n                if (atp < 0) { return 0 - 1; }\n" -> "N async-constraint"
 # mutant: this_is_a_parameter src/frontend/ts/parse.cyr TS_PARSE_ARROW_PARAMS "if (pname_t != TS_TOK_KW_THIS || is_rest == 1 || TS_CST_TOP() != base) { TS_CST_PUSH(p); }" => "TS_CST_PUSH(p);" -> "N this-parameter"
 # mutant: type_always_modifier src/frontend/ts/parse.cyr TS_SPEC_TYPE_IS_MODIFIER "if (a1 != TS_TOK_KW_AS) { return 1; }" => "return 1;" -> "N import-type-as"
 # mutant: as_past_a_line src/frontend/ts/parse.cyr TS_PARSE_CALL_MEMBER "(t == TS_TOK_KW_AS && TS_PARSE_NL(ts_base, 0) == 0)" => "(t == TS_TOK_KW_AS)" -> "N as-line"
@@ -39,6 +39,8 @@
 # mutant: comma_ends_the_body src/frontend/ts/parse.cyr TS_PARSE_TYPE_MEMBERS "if (TS_PARSE_MATCH(ts_base, TS_TOK_COMMA) == 0) { TS_PARSE_MATCH(ts_base, TS_TOK_SEMI); }" => "TS_PARSE_MATCH(ts_base, TS_TOK_SEMI);" -> "T commas"
 # mutant: catch_name_only src/frontend/ts/parse.cyr TS_PARSE_TRY "if (pt == TS_TOK_LBRACE || pt == TS_TOK_LBRACKET) {" => "if (pt == 0) {" -> "N catch-pattern"
 # mutant: loop_in_operates src/frontend/ts/parse.cyr TS_PARSE_BINARY "if (op == TS_TOK_KW_IN && TS_PARSE_IDX(ts_base) == _ts_for_in) { prec = 0; }" => "" -> "N for-in-name"
+# mutant: colon_is_a_type src/frontend/ts/parse.cyr TS_LOOKAHEAD_IS_ARROW_AT "var owner = TS_PAREN_COLON_OWNER(ts_base, start);" => "var owner = 0;" -> "N conditional-arrow"
+# mutant: arrow_past_a_line src/frontend/ts/parse.cyr TS_STMT_ENDS_BEFORE "    if (TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) { return 0; }\n" => "    if (i >= 0) { return 0; }\n" -> "N conditional-line"
 # mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {" => "if (local_name < 0) {" -> "R import"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -157,6 +159,7 @@ continue-line|for (;;) {\n  if (a) continue\n  type = 1\n}|for (; ; ) {\n  if (a
 break-label|for (;;) break type;|for (; ; ) break type;\n
 type-line|type\nfrom = 1|type;\nfrom = 1;\n
 namespace-line|namespace\nfrom = 1|namespace;\nfrom = 1;\n
+namespace-operand|namespace as any;\nnamespace of.type {\n  type T = 1\n}|namespace;\n
 declare-line|declare\nfrom = 1|declare;\nfrom = 1;\n
 declare-operand|declare instanceof C;|declare  instanceof  C;\n
 for-of-regex|for (const m of /a,b/g[k](s)) f(m);|for (const m of /a,b/g[k](s)) f(m);\n
@@ -177,6 +180,10 @@ for-in-name|for (x in o) f(x);\nfor (o.in in o) f(o);\nfor (o["a" in o] in "b" i
 for-in-of|for (of in o) f(of);\nfor (p.of in o) f(p);\nfor (x of "a" in o ? p : q) f(x);\nfor (p.default of /a/.x) f(p);|for (of in o) f(of);\nfor (p.of in o) f(p);\nfor (x of "a"  in  o ? p : q) f(x);\nfor (p.default of /a/.x) f(p);\n
 for-in-nested|for (o[(() => {\n  for (x in p) f(x);\n})()] in o) f(o);|for (o[(() => {\n  for (x in p) f(x);\n})()] in o) f(o);\n
 for-in-operand|for (x = ("a" in o); "b" in o; "c" in o) for (y in o) f(x in y);|for (x = ("a"  in  o); "b"  in  o; "c"  in  o) for (y in o) f(x  in  y);\n
+conditional-arrow|f = c ? (a) : x => x;\nf = c ? (a): T => a : x;\nf = c ? (a): T => a ? 1 : 2 : x => x;\nf = c ? async(1) : x => x;|f = c ? (a) : (x) => x;\nf = c ? (a) => a : x;\nf = c ? (a) => a ? 1 : 2 : (x) => x;\nf = c ? async(1) : (x) => x;\n
+conditional-line|a = c ? (b) : d\nconst f = x => x\nlet n: number = 1|a = c ? (b) : d;\nconst f = (x) => x;\nlet n = 1;\n
+case-arrow|switch (v) {\n  case (1):\n    f = x => x\n  case 2:\n}|switch (v) {\n  case (1):\n    f = (x) => x;\n  case 2:\n}\n
+typed-arrow|o = { k: (a): T => a, m: c ? 1 : 2 };\nlet g: F = (a): T => a;\nh = { x: 1 }.case ? 1 : (a): T => a;|o = { k: (a) => a, m: c ? 1 : 2 };\nlet g = (a) => a;\nh = { x: 1 }.case ? 1 : (a) => a;\n
 abstract-new|type F = abstract new (a: 1) => void;\nlet b: abstract;|let b;\n
 undefined-arrow|f = undefined => 1;|f = (undefined) => 1;\n
 first-byte|x => x;|(x) => x;\n
@@ -198,7 +205,7 @@ export-type-as|export { type as q, type as as, type };|export { type as q, type 
 export-type-reserved|export { type default as T, a } from "m";|export { a } from "m";\n
 type-members|interface I { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4; new(): I }\ntype T = { readonly: 1; readonly readonly: 2; readonly [k: string]: 3; new: 4 };|
 ROWS
-[ "$nn" -ge 45 ] || bad "N: $nn rows (floor 45)"
+[ "$nn" -ge 50 ] || bad "N: $nn rows (floor 50)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
@@ -244,5 +251,5 @@ _refused function 'function delete() { }'
 _refused caught   'try { } catch (delete) { }'
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G ($fail failed, $pass passed)"; exit 1; fi
-echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nw keywords in 14 places, $nc contextual words in 20; $nf filed rows; $nn rows of what is a name, $nt of types"
+echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nw keywords in 14 places, $nc contextual words in 20; $nf filed rows; $nn single shapes, $nt of the members of a type"
 exit 0

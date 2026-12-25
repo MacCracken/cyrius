@@ -1715,6 +1715,78 @@ fn TS_LOOKAHEAD_IS_ARROW(ts_base): i64 {
     return TS_LOOKAHEAD_IS_ARROW_AT(ts_base, TS_PARSE_IDX(ts_base));
 }
 
+# 1 when a statement ends at the line break before token `i`: a value ends there and a word that is no
+# operator follows. (A `(` or a `[` goes on with the statement: JavaScript's own rule.)
+fn TS_STMT_ENDS_BEFORE(ts_base, i): i64 {
+    if (TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) { return 0; }
+    var t = TS_PEEKT(ts_base, i);
+    if (TS_IS_NAME_TOK(t) == 0 || t >= 300 || t == TS_TOK_KW_IN || t == TS_TOK_KW_INSTANCEOF) { return 0; }
+    return TS_ENDS_VALUE(ts_base, i - 1);
+}
+
+# 1 for a token that opens a bracket, -1 for one that closes one, 0 for the rest. `${` and `}` of a template
+# and the braces of JSX are brackets.
+fn TS_BRACKET_STEP(t): i64 {
+    if (t == TS_TOK_LPAREN || t == TS_TOK_LBRACKET || t == TS_TOK_LBRACE) { return 1; }
+    if (t == TS_TOK_TEMPLATE_HEAD || t == TS_TOK_JSX_EXPR_OPEN) { return 1; }
+    if (t == TS_TOK_RPAREN || t == TS_TOK_RBRACKET || t == TS_TOK_RBRACE) { return 0 - 1; }
+    if (t == TS_TOK_TEMPLATE_TAIL || t == TS_TOK_JSX_EXPR_CLOSE) { return 0 - 1; }
+    return 0;
+}
+
+# Whose `:` can follow the parentheses that open at token `start`: 1 the one of `c ? (a) : b`, 2 the one of
+# `case (a):`, 0 no other than a return type's. Read backwards to the start of the expression.
+fn TS_PAREN_COLON_OWNER(ts_base, start): i64 {
+    var i = start - 1;
+    var depth = 0;
+    var colons = 0;
+    while (i >= 0 && i > start - 4096) {
+        if (depth == 0 && TS_STMT_ENDS_BEFORE(ts_base, i + 1) == 1) { return 0; }
+        var t = TS_PEEKT(ts_base, i);
+        depth = depth - TS_BRACKET_STEP(t);
+        if (depth < 0) { return 0; }
+        if (depth == 0) {
+            if (t == TS_TOK_SEMI || t == TS_TOK_COMMA || t == TS_TOK_TEMPLATE_MID) { return 0; }
+            if (t == TS_TOK_COLON) { colons = colons + 1; }
+            if (t == TS_TOK_QUESTION) {
+                if (colons == 0) { return 1; }
+                colons = colons - 1;
+            }
+            if (t == TS_TOK_KW_CASE && colons == 0) {
+                if (i == 0) { return 2; }
+                var before = TS_PEEKT(ts_base, i - 1);
+                if (before != TS_TOK_DOT && before != TS_TOK_Q_DOT) { return 2; }
+            }
+        }
+        i = i - 1;
+    }
+    return 0;
+}
+
+# 1 when the expression from token `i` on ends at a `:` that no `?` of its own answers.
+fn TS_LOOKAHEAD_ENDS_AT_COLON(ts_base, i): i64 {
+    var stop = i + 4096;
+    var depth = 0;
+    var open = 0;
+    while (i < stop) {
+        var t = TS_PEEKT(ts_base, i);
+        if (t == TS_TOK_EOF) { return 0; }
+        if (depth == 0 && TS_STMT_ENDS_BEFORE(ts_base, i) == 1) { return 0; }
+        depth = depth + TS_BRACKET_STEP(t);
+        if (depth < 0) { return 0; }
+        if (depth == 0) {
+            if (t == TS_TOK_SEMI || t == TS_TOK_COMMA || t == TS_TOK_TEMPLATE_MID) { return 0; }
+            if (t == TS_TOK_QUESTION) { open = open + 1; }
+            if (t == TS_TOK_COLON) {
+                if (open == 0) { return 1; }
+                open = open - 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 # The same question of the LPAREN at token index `start`.
 fn TS_LOOKAHEAD_IS_ARROW_AT(ts_base, start): i64 {
     var i = start + 1;                       # past the LPAREN
@@ -1736,12 +1808,16 @@ fn TS_LOOKAHEAD_IS_ARROW_AT(ts_base, start): i64 {
     var after = TS_PEEKT(ts_base, i);
     if (after == TS_TOK_ARROW) { return 1; }
     if (after == TS_TOK_COLON) {
-        # Return-type annotation: scan for =>
+        # Return-type annotation: scan for =>. The `:` may be the one of `c ? (a) : x => x` or of
+        # `case (a):` instead: in a `?` it is a return type's only when another `:` follows the arrow.
+        var owner = TS_PAREN_COLON_OWNER(ts_base, start);
+        if (owner == 2) { return 0; }
         var j = i + 1;
         var depth2 = 0;
         while (j < max_scan) {
             var jt = TS_PEEKT(ts_base, j);
             if (jt == TS_TOK_EOF)     { return 0; }
+            if (depth2 == 0 && TS_STMT_ENDS_BEFORE(ts_base, j) == 1) { return 0; }
             if (jt == TS_TOK_LPAREN || jt == TS_TOK_LBRACKET
               || jt == TS_TOK_LT || jt == TS_TOK_LBRACE) {
                 depth2 = depth2 + 1;
@@ -1750,7 +1826,11 @@ fn TS_LOOKAHEAD_IS_ARROW_AT(ts_base, start): i64 {
                 depth2 = depth2 - 1;
                 if (depth2 < 0) { return 0; }
             } elif (depth2 == 0) {
-                if (jt == TS_TOK_ARROW)        { return 1; }
+                if (jt == TS_TOK_ARROW) {
+                    if (owner == 0) { return 1; }
+                    if (TS_LOOKAHEAD_ENDS_AT_COLON(ts_base, j + 1) == 1) { return 1; }
+                    return 0;
+                }
                 if (jt == TS_TOK_SEMI)         { return 0; }
                 if (jt == TS_TOK_COMMA)        { return 0; }
                 # JSX tokens that close out an expression context — if
@@ -4568,8 +4648,13 @@ fn TS_PARSE_STMT(ts_base): i64 {
     # else each is a variable's name.
     if (t == TS_TOK_KW_NAMESPACE) {
         var nsa = TS_PARSE_PEEK_AHEAD(ts_base, 1);
+        # `namespace as T` is an expression; a namespace named `as` has a `{` or a `.` after its name.
+        if (TS_IS_CONTEXTUAL_KW(nsa) == 1) {
+            var nsb = TS_PARSE_PEEK_AHEAD(ts_base, 2);
+            if (nsb == TS_TOK_LBRACE || nsb == TS_TOK_DOT) { nsa = TS_TOK_IDENT; }
+        }
         if (TS_PARSE_NL(ts_base, 1) == 1) { nsa = TS_TOK_EOF; }
-        if (TS_IS_BINDING_NAME_TOK(nsa) == 1 || nsa == TS_TOK_STRING) {
+        if (nsa == TS_TOK_IDENT || nsa == TS_TOK_STRING) {
             TS_PARSE_CONSUME(ts_base);
             return TS_PARSE_DECL_NAMESPACE(ts_base);
         }
