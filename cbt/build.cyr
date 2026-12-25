@@ -404,24 +404,6 @@ fn _sections_base_env(): i64 {
     var out = alloc(vl + 20);
     memcpy(out, "CYRIUS_KERNEL_BASE=", 19);
     memcpy(out + 19, v, vl + 1);
-    # Parse the numeric base from the "0x.." value (for the D6 report).
-    _section_base_val = 0;
-    if (load8(v) == 48 && (load8(v + 1) == 120 || load8(v + 1) == 88)) {
-        var hp = 2;
-        var acc = 0;
-        var hc = load8(v + hp);
-        while (hc != 0) {
-            var dd = 0 - 1;
-            if (hc >= 48 && hc <= 57) { dd = hc - 48; }
-            elif (hc >= 97 && hc <= 102) { dd = hc - 97 + 10; }
-            elif (hc >= 65 && hc <= 70) { dd = hc - 65 + 10; }
-            if (dd < 0) { break; }
-            acc = acc * 16 + dd;
-            hp = hp + 1;
-            hc = load8(v + hp);
-        }
-        _section_base_val = acc;
-    }
     return out;
 }
 

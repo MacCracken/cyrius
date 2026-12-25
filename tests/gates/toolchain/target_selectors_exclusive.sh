@@ -34,6 +34,12 @@
 #   Q       (qemu-aarch64) the --aarch64 single runs and exits 7; a named SKIP without qemu
 #   6.8.2: P11 `--riscv64` with another; P12 all five, counted by name; S8 `--riscv64` a riscv64 ELF (0xf3).
 #   Its other pairs, and what its output does, are cli_riscv64_target.sh's.
+#   K (6.8.4)  the kernel line of a bare-metal build says what the file's own header says: K1 the manifest's base, K2 a base
+#           the compiler does not take, K3 a base from the shell, K4 --pie, K5 aarch64's; K6 an `object;` and a `shared;`
+#           source, which write no kernel, have no line. Through 6.8.3 the CLI worked the line out itself: K2 - K6 were wrong.
+# mutant: line_of_the_manifest cbt/commands/build_run.cyr _kernel_line "    var entry = load64(h + 24);\n" => "    var entry = 0x1000A8;\n" -> "K1"
+# mutant: base_is_the_entry cbt/commands/build_run.cyr _kernel_line "load64(h + 88)" => "load64(h + 24)" -> "K1"
+# mutant: any_file_is_a_kernel cbt/commands/build_run.cyr _kernel_line "    if (entry == 0) { return 0; }\n" => "" -> "K6"
 #
 # MUTATION LEDGER (6.7.12) — each a scratch copy of the tree (git archive + the mutant) through
 # this gate:
@@ -54,6 +60,7 @@ command -v timeout > /dev/null 2>&1 || { echo "FAIL: $G — needs timeout(1)"; e
 command -v mkfifo > /dev/null 2>&1 || { echo "FAIL: $G — needs mkfifo(1)"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'exec 3>&- 2> /dev/null; rm -rf "$W"' EXIT
+unset CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_KERNEL_FLAT 2> /dev/null || true
 FAIL=0
 SKIPS=0
 fail() { echo "  FAIL: $*"; FAIL=$((FAIL + 1)); }
@@ -132,6 +139,35 @@ if single S6 s_ka --target=aarch64-bare-metal-elf && [ "$(hexat "$W/p/s_ka" 18 2
 if single S7 s_ww --win --win && cmp -s "$W/p/s_ww" "$W/p/s_win"; then ns=$((ns + 1)); else fail "S7: --win --win differs from --win"; fi
 if single S8 s_rv --riscv64 && [ "$(hexat "$W/p/s_rv" 0 4)" = 7f454c46 ] && [ "$(hexat "$W/p/s_rv" 18 2)" = f300 ]; then ns=$((ns + 1)); else fail "S8: --riscv64 is not a riscv64 ELF"; fi
 [ "$ns" = 8 ] && echo "  ok S1-S8: each single selector builds its own target (aarch64 / MZ / x86_64 / CYX / both kernels with their lines / riscv64); --win --win == --win"
+
+# ── K: the kernel line is the file's (6.8.4) ──
+nk=0
+u64() { printf '0x%x' "0x$(od -An -tx8 -j "$2" -N 8 "$1" 2> /dev/null | tr -d ' \n')"; }
+# kline <row> <arch> <entry> <load base> <base in the manifest, or -> [--pie] [NAME=value]
+kline() {
+    row=$1; a=$2; e=$3; b=$4; base=$5; shift 5
+    rm -f "$W/p/k" "$W/p/cyrius.cyml"
+    [ "$base" = - ] || printf '[package]\nname = "k"\nversion = "0.1.0"\n\n[sections]\nbase = "%s"\n' "$base" > "$W/p/cyrius.cyml"
+    p=""; [ "${1:-}" != --pie ] || { p=--pie; shift; }
+    tag="$a ELF64"; [ "$a" != x86_64 ] || tag="$tag multiboot2"
+    RC=0; ( cd "$W/p" && env HOME="$W/h" CYRIUS_HOME="$W/ch" "$@" "$W/bin/cyrius" build $p --target=$a-bare-metal-elf hello.cyr k ) > "$W/out" 2>&1 < /dev/null || RC=$?
+    if [ "$RC" = 0 ] && grep -qxF "  kernel: entry $e, load base $b ($tag)" "$W/out" && [ "$(u64 "$W/p/k" 24) $(u64 "$W/p/k" 88)" = "$e $b" ]; then nk=$((nk + 1))
+    else fail "$row: $a, base '$base' $p $*: rc $RC, the file has entry $(u64 "$W/p/k" 24) and base $(u64 "$W/p/k" 88), want $e and $b"; show; fi
+    rm -f "$W/p/cyrius.cyml"
+}
+kline K1 x86_64 0x2000a8 0x200000 0x200000
+kline K2 x86_64 0x1000a8 0x100000 0X200000
+kline K2 x86_64 0x1000a8 0x100000 0x200000zz
+kline K3 x86_64 0x3000a8 0x300000 - CYRIUS_KERNEL_BASE=0x300000
+kline K4 x86_64 0xa8 0x0 - --pie
+kline K5 aarch64 0x200078 0x200000 0x200000
+kline K5 aarch64 0x300078 0x300000 - CYRIUS_KERNEL_BASE=0x300000
+for m in object shared; do
+    printf '%s;\nfn f(): i64 { return 1; }\n' "$m" > "$W/p/$m.cyr"
+    cy build --target=x86_64-bare-metal-elf $m.cyr k
+    if [ "$RC" = 0 ] && ! grep -q 'kernel:' "$W/out"; then nk=$((nk + 1)); else fail "K6: a '$m;' source: rc $RC, or a kernel line for a file that is no kernel"; show; fi
+done
+[ "$nk" = 9 ] && echo "  ok K1-K6: the kernel line has the entry and the load base of the file, whatever set them; an object; or shared; source has none"
 
 # ── C: the consistent pair (D20) ──
 rm -f "$W/p/s_kc"
