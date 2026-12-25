@@ -387,6 +387,14 @@ assert_eq(_ks_between(TLS_CT_ALERT, &_ks_al, 2), TLS_ERR_PROTOCOL, "between: a f
 store8(&_ks_al, TLS_ALERT_WARNING); store8(&_ks_al + 1, TLS_AD_CLOSE_NOTIFY);
 assert_eq(_ks_between(TLS_CT_ALERT, &_ks_al, 2), 0, "between: a close_notify ends the stream");
 assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 0, "between: and it stays ended");
+# A record there that does not open breaks no rule: what is wrong with it is the answer.
+assert_eq(_ku_pair(), 0, "between: a pair for a record that does not open");
+_ks_n = _ks_ticket(_ku_msg, 40);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg, 20);
+var _ks_at = _ku_rlen + TLS_RECORD_HEADER_LEN;
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg + 20, _ks_n - 20);
+store8(_ku_rbuf + _ks_at, load8(_ku_rbuf + _ks_at) ^ 1);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_DECRYPT, "between: a tampered record is TLS_ERR_DECRYPT");
 # A handshake record with nothing in it ends the connection (RFC 8446 §5.4), between messages and inside one.
 assert_eq(_ks_between(TLS_CT_HANDSHAKE, "", 0), TLS_ERR_BAD_RECORD, "empty: inside a split message it is refused");
 assert_eq(_ku_pair(), 0, "empty: the in-memory handshake completes");
