@@ -103,6 +103,10 @@
 #   Q   6.8.4: a statement refused inside itself ends at its own `;` (`_ended_at_semi`, src/frontend/parse/pair_check.cyr): the
 #       resync ran on through the next statement, whose error was lost (Q2 Q3 Q5), or into a block, whose `}` ended the fn
 #       (Q1 Q4); Q6 Q7 the controls, a `;` typed for a `,` or an operand; Q8 a `;` before a `match`'s `{` (`_blk_skip_body`)
+#   H   6.8.4: a `match` arm with no `{` (H1 H2 H5), no `=>` (H3 H4) or no body (H6) is refused once and the next arm is read
+#       (`_arm_open`, src/frontend/parse/switch.cyr): the arms below were its statements, the rest of the fn its arms
+#   J   6.8.4: a head with no body before its block's `}` leaves that brace (`_blk_body`, src/frontend/parse/ctrl.cyr): the
+#       file ran out of them ("expected '}', got end of file")
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
 #   O   6.8.4: a statement with no `=` and an open `(` ends (`_stmt_rest_skip`, src/frontend/parse/assign.cyr): it ran to the
 #       end of the file, every fn below it with it; O3 the control
@@ -197,6 +201,11 @@
 # mutant: semi_of_an_argument src/frontend/parse/pair_check.cyr _ended_at_semi "if (_closes_after(S, e + 1) == 1) { return 0; }" => "" -> "Q6 "
 # mutant: semi_of_an_operand src/frontend/parse/pair_check.cyr _ended_at_semi "if (_stmt_begins(TOKTYP(S, e + 1)) == 0) { return 0; }" => "" -> "Q7 "
 # mutant: header_braces_left src/frontend/parse/ctrl.cyr _blk_skip_body "if (TOKTYP(S, GTI(S) + 1) != 13) { STI(S, GTI(S) + 1); return 0; }" => "STI(S, GTI(S) + 1); return 0;" -> "Q8 "
+# mutant: arm_steps_a_token src/frontend/parse/switch.cyr _arm_open "return _blk_open(S, p0, he);" => "if (he < 0) { ERR_EXPECT(S, 13); }\n    STI(S, GTI(S) + 1);\n    return 1;" -> "H1 "
+# mutant: arm_latch_kept src/frontend/parse/switch.cyr _arm_open "if (PEEKT(S) == 13) { he = GTI(S); }" => "" -> "H3 "
+# mutant: arm_arrow_unsought src/frontend/parse/switch.cyr _arm_open "STI(S, _arm_arrow(S, GTI(S)));" => "" -> "H4 "
+# mutant: body_takes_the_brace src/frontend/parse/ctrl.cyr _blk_body "if (PEEKT(S) == 14) { return 0; }" => "" -> "J1 "
+# mutant: do_said_twice src/frontend/parse/ctrl.cyr PARSE_DO "elif (GTI(S) != bt) {" => "else {" -> "J3 "
 # mutant: bracket_steps_semi src/frontend/parse/decl/array.cyr PARSE_ARRAY "_expect_step(S, 29);" => "if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); } STI(S, GTI(S) + 1);" -> "L1 "
 # mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "_expect_step(S, 1); " => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); } STI(S, GTI(S) + 1);" -> "L2 "
 # mutant: rest_in_a_paren src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p <= 0) {" -> "O2 "
@@ -1344,7 +1353,7 @@ fn f(): i64 {
 error:<source>:5:12: $UY
 error:<source>:7:22: $UZ"
 
-# ---- Q L O: 6.8.4, each with two more statements' own errors (`yy`, `zz`) below the one it is about
+# ---- Q H J L O: 6.8.4, each with two more statements' own errors (`yy`, `zz`) below the one it is about
 UGF='fn g(): i64 { return zz; }
 syscall(60, f() + g());
 '
@@ -1427,6 +1436,95 @@ row Q8 "a \`;\` in a header before the \`{\`" 'fn f(): i64 {
 '"$UGF" "error:<source>:3:13: expected ')', got ';'
 error:<source>:4:12: $UY
 error:<source>:6:22: $UZ"
+row H1 "an arm with no brace, the next arm and what follows" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => q = 5; _ => { q = yy; } }
+    return yy;
+}
+'"$UGF" "error:<source>:3:22: expected '{', got identifier 'q'
+error:<source>:3:40: $UY
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row H2 "the default with none" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => { q = 5; } _ => return yy; }
+    return q;
+}
+'"$UGF" "error:<source>:3:38: expected '{', got return
+error:<source>:3:45: $UY
+error:<source>:6:22: $UZ"
+row H3 "no \`=>\`, and half of one" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 { q = 1 +; } 3 = { q = yy; } _ { q = yy; } }
+    return q;
+}
+'"$UGF" "error:<source>:3:19: expected '=', got '{'
+error:<source>:3:28: unexpected ';'
+error:<source>:3:36: expected '>', got '{'
+error:<source>:3:42: $UY
+error:<source>:3:50: expected '=', got '{'
+error:<source>:3:56: $UY
+error:<source>:6:22: $UZ"
+row H4 "a token before the \`=>\`" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 3 => { q = yy; } _ => { q = yy; } }
+    return q;
+}
+'"$UGF" "error:<source>:3:19: expected '=', got number 3
+error:<source>:3:30: $UY
+error:<source>:3:47: $UY
+error:<source>:6:22: $UZ"
+row H5 "a payload's arm with no brace" 'enum E: union { V(i64); W(i64); }
+fn f(): i64 {
+    var q = 2;
+    var e: E = V(3);
+    match e { V(x) => q = x; W(y) => { q = y + yy; } }
+    return q;
+}
+'"$UGF" "error:<source>:5:23: expected '{', got identifier 'q'
+error:<source>:5:48: $UY
+error:<source>:8:22: $UZ"
+row H6 "an arm with no body at all" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => }
+    return yy;
+}
+'"$UGF" "error:<source>:3:22: expected '{', got '}'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row J1 "an if with no body before the \`}\`" 'fn f(): i64 {
+    var q = 2;
+    { if (q) }
+    return yy;
+}
+'"$UGF" "error:<source>:3:14: expected '{', got '}'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row J2 "... an else, a while, the two for loops" 'fn f(): i64 {
+    var q = 2;
+    { if (q) { } else }
+    { while (q) }
+    { for (var i = 0; i < 2; i = i + 1) }
+    { for i in 0..2 }
+    return yy;
+}
+'"$UGF" "error:<source>:3:23: expected '{', got '}'
+error:<source>:4:17: expected '{', got '}'
+error:<source>:5:41: expected '{', got '}'
+error:<source>:6:21: expected '{', got '}'
+error:<source>:7:12: $UY
+error:<source>:9:22: $UZ"
+row J3 "... a do: once" 'fn f(): i64 {
+    var q = 2;
+    { do }
+    return yy;
+}
+'"$UGF" "error:<source>:3:10: expected '{', got '}'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row J4 "... the last statement of a fn" 'fn f(): i64 { var q = 2; if (q) }
+'"$UGF" "error:<source>:1:33: expected '{', got '}'
+error:<source>:2:22: $UZ"
 row L1 "an array with no \`]\`, then a statement" 'fn f(): i64 {
     var q = 2;
     var b[3 ;
@@ -1483,8 +1581,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 168 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 673 ] || bad "floor: $((pass + fail)) row-legs ran (floor 673) - rows or legs were lost"
+# The corpus floor: 178 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 713 ] || bad "floor: $((pass + fail)) row-legs ran (floor 713) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

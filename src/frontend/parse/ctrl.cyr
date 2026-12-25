@@ -226,8 +226,11 @@ fn _hdr_skip_ok(S, he): i64 {
     return 1;
 }
 # The body after `_blk_open`: the braced block (`bb` 1), else one statement. `_blk_close` steps the block's `}`.
+# 6.8.4: a `}` there is no statement, and not the body's: `{ if (q) }` stepped it, and the block around it ran on to the
+# end of the file ("expected '}', got end of file"). CHANGELOG [6.8.4]
 fn _blk_body(S, bb): i64 {
     if (bb == 1) { PARSE_PROG(S); return 0; }
+    if (PEEKT(S) == 14) { return 0; }
     _PARSE_STMT_NESTED(S);
     return 0;
 }
@@ -958,6 +961,7 @@ fn PARSE_DO(S): i64 {
     var cfw = L64(S + 0x18F898);
     var top = _loop_open(S);
     var cb = _cont_open(S);
+    var bt = GTI(S);
     var bb = _blk_open(S, 1, 0 - 1);   # 6.7.16: `do y = 1; while (c);` keeps its braces
     _loop_body_b(S, 1, bb);
     _blk_close(S, bb);
@@ -972,7 +976,7 @@ fn PARSE_DO(S): i64 {
         if (PEEKT(S) != 11) { ERR_EXPECT(S, 11); }
         STI(S, GTI(S) + 1);
         _expect_step(S, 5);
-    } else { ERR_EXPECT(S, 16); }
+    } elif (GTI(S) != bt) { ERR_EXPECT(S, 16); }   # 6.8.4: `do }` was refused at its `}`
     EJMP(S, top);
     if (patch >= 0) { ECOND_LAND(S, patch); }
     _loop_close(S, ltop, brk, cfw, lv);
