@@ -76,9 +76,10 @@
 # bind it first: ...`, at the call, parentheses transparent; the 9-16 B and over-16 B classes keep their own texts; a
 # `: P1` callee and a one-value callee still run.
 #   N17 `_ret_mv_fwd` without its small-struct arm       -> RED RT1 RT2 RT3 RT4 RT7 RT8 (BUILT), every leg
-#   N17a PARSE_RETURN refusing beside the value's error  -> RED RT11 (two lines), every leg (6.8.4)
-#   N17b `_ret_mv_fwd` without its `_in_defer` test       -> RED RT12 (two lines), every leg (6.8.4)
-#   N17c `_ret2_late` without its `_in_defer` test        -> RED RT13 (two lines), every leg (6.8.4)
+# 6.8.4: the argument's own error comes alone (RT11), and so does a defer block's, which may return nothing (RT12, RT13).
+# mutant: refused_beside_the_value src/frontend/parse/fn/ret.cyr PARSE_RETURN "    if (_err_n == en) {" => "    if (1 == 1) {" -> "RT11 "
+# mutant: refused_in_a_defer src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "    if (_in_defer == 1) { return 0; }\n" => "" -> "RT12 "
+# mutant: ret2_refused_in_a_defer src/frontend/parse/fn/ret.cyr _ret2_late "if (_in_defer == 1) { return 0; }" => "" -> "RT13 "
 #
 # 6.7.13 — AXIS DP: `*p = mk(..);` THROUGH A `p: *S` copies what `G = mk(..);` copies (D4), so a multi-value call is
 # refused into it as into `G` (D26 A, the user's decision, 2026-10-15;
@@ -634,7 +635,7 @@ fn f(): i64 { var p: P = mp(3); return p.a * 10 + p.b; }
 syscall(60, f());'
 runs SC2 34 "control: a closure's own ret2 inside a struct fn"
 
-[ "$rows" -ge 90 ] || bad "only $rows rows ran (floor 90)"   # 6.7.17: + ST1-ST14, STK1 (D99)
+[ "$rows" -ge 93 ] || bad "only $rows rows ran (floor 93)"   # 6.7.17: + ST1-ST14, STK1 (D99)
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails check(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run (named above); the rest passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G ($rows rows) — a multi-value call into a named struct (argument, method argument, declaration, field, assignment; every size, both top-level zones, wrapped, named, generic, a for step) is refused by name on x86_64 / aarch64 / cx / PE; the crossing, \`*P\`, \`*Str\` and scalar controls run on all four; 6.7.17: a \`Str\` slot refuses it too (D99); 6.7.13: \`ret2\` in a struct fn (every class), \`return mk(..)\` from an 8 B struct fn and \`*p = mk(..)\` through a \`*S\` refused"
