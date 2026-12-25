@@ -46,6 +46,9 @@ fn test_duration_units() {
     assert_eq(dur_num_days(dur_weeks(1)), 7, "1w = 7 d");
     assert_eq(dur_num_millis(dur_seconds(5)), 5000, "5s = 5000 ms");
     assert_eq(dur_num_nanos(dur_millis(2)), 2000000, "2ms = 2e6 ns");
+    var back = dur_nanos(0 - 1500000001);
+    assert_eq(dur_secs(back), 0 - 1, "-1500000001 ns: -1 s");
+    assert_eq(dur_nsecs(back), 0 - 500000001, "...and -500000001 ns: both parts carry the sign");
     assert_eq(dur_num_seconds(dur_add(dur_minutes(1), dur_seconds(30))), 90, "1m + 30s = 90 s");
     assert_eq(dur_num_seconds(dur_sub(dur_hours(1), dur_minutes(1))), 3540, "1h - 1m = 3540 s");
 }
