@@ -113,24 +113,7 @@ fn async_new(): i64 {
 
 # Spawn a task on the runtime (identical to the Linux path — pure memory ops). Returns the task
 # handle, or 0 if the allocation is refused.
-fn async_spawn(rt, fp, arg): i64 {
-    var t = alloc_via(load64(rt + 32), TASK_SIZE);
-    if (t == 0) { return 0; }
-    store64(t, fp);
-    store64(t + 8, arg);
-    store64(t + 16, TASK_READY);
-    store64(t + 24, load64(rt + 8));
-    store64(t + 32, 0 - 1);          # wait_ident: not parked
-    store64(t + 40, 0);              # result: captured on done (F2)
-    store64(t + 48, 0 - 1);          # owned_timer: none
-    store64(t + 56, 0);              # wait_ev: not parked on any filter
-    store64(t + 64, 0 - 1);          # deadline: none (6.7.21)
-    store64(t + 72, 0);              # timed_out (6.7.21)
-    store64(rt + 8, t);
-    store64(rt + 16, load64(rt + 16) + 1);
-    store64(rt + 24, load64(rt + 24) + 1);
-    return t;
-}
+fn async_spawn(rt, fp, arg): i64 { return _async_task_new(rt, fp, arg); }
 
 # Issue ONE kevent change (register, modify or delete) and return kevent's result: 0, or < 0.
 # A changelist-only call (nevents 0) never blocks, and an error in the change is RETURNED rather
@@ -366,15 +349,6 @@ fn _async_kev_poll(rt, ms): i64 {
     return used;
 }
 
-# Drive the reactor until either watched handle is DONE, or — both 0 — until idle.
-fn _async_pump(rt, until_a, until_b): i64 {
-    while (1 == 1) {
-        if (until_a != 0) { if (load64(until_a + 16) == TASK_DONE) { return 0; } }
-        if (until_b != 0) { if (load64(until_b + 16) == TASK_DONE) { return 0; } }
-        if (_async_step(rt) == 0) { return 0; }
-    }
-}
-
 # Run all spawned tasks to completion, then close the runtime's kqueue: single-use, like the epoll
 # backend (6.6.11 — it was left open, one fd leaked per runtime, and this comment said so instead).
 # CHANGELOG [6.6.11]
@@ -386,45 +360,15 @@ fn async_run(rt): i64 {
 
 # Await a spawned task's result (JoinHandle, F2) without closing the runtime. Returns the task
 # fn's captured return value; 0 on a null handle. Mirror of async.cyr task_join.
-fn task_join(rt, handle): i64 {
-    if (handle == 0) { return 0; }
-    if (load64(handle + 16) != TASK_DONE) { _async_pump(rt, handle, 0); }
-    return load64(handle + 40);
-}
+fn task_join(rt, handle): i64 { return _async_join(rt, handle); }
 
 # Await every handle in handles[0..n), collecting results (mirror async.cyr). v6.4.37 (P3).
-fn async_join_all(rt, handles, n, results): i64 {
-    var i = 0;
-    while (i < n) {
-        store64(results + i * 8, task_join(rt, load64(handles + i * 8)));
-        i = i + 1;
-    }
-    return n;
-}
+fn async_join_all(rt, handles, n, results): i64 { return _async_join_each(rt, handles, n, results); }
 
 # Run the loop until one of the handles is done; returns the index of the first in the array that is, or -1
 # if idle with none done. Others may be done too; none is cancelled (lib/async.cyr).
 # v6.4.37 (P3).
-fn async_select(rt, handles, n): i64 {
-    while (1 == 1) {
-        var i = 0;
-        while (i < n) {
-            var hnd = load64(handles + i * 8);          # mirror async.cyr: null-guard
-            if (hnd != 0) { if (load64(hnd + 16) == TASK_DONE) { return i; } }
-            i = i + 1;
-        }
-        if (_async_step(rt) == 0) {
-            # mirror async.cyr: the idling step may itself have completed a handle
-            i = 0;
-            while (i < n) {
-                var hd = load64(handles + i * 8);
-                if (hd != 0) { if (load64(hd + 16) == TASK_DONE) { return i; } }
-                i = i + 1;
-            }
-            return 0 - 1;
-        }
-    }
-}
+fn async_select(rt, handles, n): i64 { return _async_pick(rt, handles, n); }
 
 # Retire a task that may still be parked (the loser of a timeout race): mark it DONE so the
 # reactor never re-runs it, and take its registrations out of the kqueue. A read/write filter is
@@ -749,16 +693,7 @@ fn _asm_rw_chunk(n): i64 {
 }
 # Async single-shot recv: spawn a task that reads into buf; task_join yields the byte count.
 # Returns the task handle, or 0 if an allocation is refused. v6.4.39.
-fn async_recv(rt, fd, buf, len): i64 {
-    var ctx = alloc_via(load64(rt + 32), 40);       # rt's allocator (mirror async.cyr)
-    if (ctx == 0) { return 0; }
-    store64(ctx, 0);
-    store64(ctx + 8, fd);
-    store64(ctx + 16, buf);
-    store64(ctx + 24, len);
-    store64(ctx + 32, rt);
-    return async_spawn(rt, &_async_recv_task, ctx);
-}
+fn async_recv(rt, fd, buf, len): i64 { return _async_io_spawn(rt, &_async_recv_task, fd, buf, len); }
 # send task: one write inline in the task (no park). v6.4.39. Through the SO_NOSIGPIPE leaf, so a
 # reset peer answers -EPIPE instead of killing the process with SIGPIPE. CHANGELOG [6.6.16]
 fn _async_send_task(ctx): i64 {
@@ -766,16 +701,7 @@ fn _async_send_task(ctx): i64 {
 }
 # Async single-shot send: spawn a task that writes from buf; task_join yields the byte count.
 # Returns the task handle, or 0 if an allocation is refused. v6.4.39.
-fn async_send(rt, fd, buf, len): i64 {
-    var ctx = alloc_via(load64(rt + 32), 40);       # rt's allocator (mirror async.cyr)
-    if (ctx == 0) { return 0; }
-    store64(ctx, 0);
-    store64(ctx + 8, fd);
-    store64(ctx + 16, buf);
-    store64(ctx + 24, len);
-    store64(ctx + 32, rt);
-    return async_spawn(rt, &_async_send_task, ctx);
-}
+fn async_send(rt, fd, buf, len): i64 { return _async_io_spawn(rt, &_async_send_task, fd, buf, len); }
 
 # Async DNS resolve: not provided on macOS — returns 0 (no handle). Present so consumers stay
 # target-agnostic. v6.4.40.
@@ -1018,3 +944,9 @@ fn async_timeout(fp, arg, ms): i64 {
     if (got == 8) { return load64(&rbuf); }
     return 0 - 1;
 }
+
+# On its own (the stdlib census compiles every module so) this file has no lib/async.cyr around it, whose shared task
+# list it calls. CHANGELOG [6.8.4]
+#ifndef CYRIUS_ASYNC_FUTURES
+include "lib/async.cyr"
+#endif

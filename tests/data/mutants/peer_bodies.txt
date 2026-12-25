@@ -17,3 +17,13 @@ argc_counts_the_tail lib/args.cyr _args_blob_argc "return count;" => "if (blen >
 argv_answers_the_tail lib/args.cyr _args_blob_argv "        i = i + 1;\n    }\n    return 0;" => "        i = i + 1;\n    }\n    if (count == n) { return base + start; }\n    return 0;" -> crossos/argv_past_last_argument.tcyr "B2 argv(1) is 0 (it was the byte past the blob)"
 argv_takes_a_negative lib/args.cyr _args_blob_argv "    if (n < 0) { return 0; }\n" => "    if (n < 0) { return base; }\n" -> crossos/argv_past_last_argument.tcyr "P1 argv(-1) is 0"
 argv_starts_at_the_nul lib/args.cyr _args_blob_argv "start = i + 1;" => "start = i;" -> crossos/argv_past_last_argument.tcyr "B3 argv(1) is the empty last argument"
+# lib/async.cyr: the task list and its loop, of all four async files (async_select's scan and async_join_all's loop have
+# theirs in threads.txt).
+spawn_drops_the_others lib/async.cyr _async_task_new "store64(t + 24, load64(rt + 8));" => "store64(t + 24, 0);" -> crossos/async_shared_verbs.tcyr "the three tasks ran, once each"
+spawn_runs_it_at_once lib/async.cyr _async_task_new "store64(t + 40, 0);" => "store64(t + 40, fncall1(fp, arg));" -> crossos/async_shared_verbs.tcyr "... that has not run yet"
+join_loses_the_result lib/async.cyr _async_join "return load64(handle + 40);" => "return 0;" -> crossos/async_shared_verbs.tcyr "one task is joined"
+join_of_no_task lib/async.cyr _async_join "if (handle == 0) { return 0; }" => "if (handle == 0) { return 0 - 1; }" -> crossos/async_shared_verbs.tcyr "a 0 handle's result is 0"
+pump_runs_past_its_handle lib/async.cyr _async_pump "if (until_a != 0 && load64(until_a + 16) == TASK_DONE) { return 0; }" => "" -> crossos/async_shared_verbs.tcyr "... after one step: the loop does not run on until the coroutine has finished"
+pump_forgets_the_deadline lib/async.cyr _async_pump "if (until_b != 0 && load64(until_b + 16) == TASK_DONE) { return 0; }" => "" -> crossos/async_shared_verbs.tcyr "busy for 2 s, a limit of 50 ms: the deadline is first"
+select_misses_the_last lib/async.cyr _async_pick "return _async_first_done(handles, n);" => "return 0 - 1;" -> crossos/async_shared_verbs.tcyr "of a 0 handle and a pending task: the task runs, and it is its index"
+one_shot_loses_its_length lib/async.cyr _async_io_spawn "store64(ctx + 24, len);" => "store64(ctx + 24, len - 1);" -> crossos/async_failures_reported.tcyr "async_send to a regular file: what it wrote"

@@ -59,11 +59,12 @@ include "lib/chrono.cyr"
 #endif
 #endif
 
-# 6.6.11: the per-target peers' `_async_step` asks `_async_coro_pending` (defined below, in the
-# shared Futures section) whether a task that returned still READY is a suspended coroutine.
-# That helper exists only when the peer is reached THROUGH this file; a whole-lib build that
-# concatenates the peers on their own (tests/gates/codegen/dce_pe_macho_layout_declines_
-# compaction.sh) has no Futures to force, and compiles the check out.
+# 6.6.11: a peer's `_async_step` asks `_async_coro_pending` (defined below, in the shared Futures
+# section) whether a task that returned still READY is a suspended coroutine. That helper exists
+# only when the peer is reached THROUGH this file; one compiled on its own has no Futures to force
+# there, and compiles the check out.
+# 6.8.4: the peers call the shared task list below too, so one compiled on its own (this name not
+# defined) includes this file at its end. CHANGELOG [6.8.4]
 #define CYRIUS_ASYNC_FUTURES
 
 #ifdef CYRIUS_TARGET_AGNOS
@@ -183,24 +184,7 @@ fn async_new(): i64 {
 # Spawn a task on the runtime. fp is a function pointer, arg is its argument.
 # The task struct comes from the runtime's allocator (set by async_new_in),
 # so an arena-backed runtime keeps spawned tasks out of the global bump.
-fn async_spawn(rt, fp, arg): i64 {
-    var t = alloc_via(load64(rt + 32), TASK_SIZE);
-    if (t == 0) { return 0; }
-    store64(t, fp);
-    store64(t + 8, arg);
-    store64(t + 16, TASK_READY);
-    store64(t + 24, load64(rt + 8));
-    store64(t + 32, 0 - 1);          # wait_fd: not fd-waiting (F1)
-    store64(t + 40, 0);              # result: task fn's return, captured on done (F2)
-    store64(t + 48, 0 - 1);          # owned_fd: no task-owned fd to reclaim on retire (v6.4.42)
-    store64(t + 56, 0);              # wait_ev: not parked on any event mask (v6.5.26)
-    store64(t + 64, 0 - 1);          # deadline: none (6.7.21)
-    store64(t + 72, 0);              # timed_out: no park has ended at a deadline (6.7.21)
-    store64(rt + 8, t);
-    store64(rt + 16, load64(rt + 16) + 1);
-    store64(rt + 24, load64(rt + 24) + 1);
-    return t;
-}
+fn async_spawn(rt, fp, arg): i64 { return _async_task_new(rt, fp, arg); }
 
 # One reactor step (extracted from the F1/F2 pump at v6.4.37 so task_join /
 # async_with_timeout / async_join_all / async_select share one loop body). Runs every
@@ -423,17 +407,6 @@ fn _async_poll(rt, timeout): i64 {
     return nr;
 }
 
-# Drive the reactor until either watched handle (until_a / until_b) is DONE — task_join
-# watches one, async_with_timeout races a task against a deadline sentinel — or, when
-# both are 0, until the runtime is idle (async_run). Does NOT close the epfd.
-fn _async_pump(rt, until_a, until_b): i64 {
-    loop {
-        if (until_a != 0 && load64(until_a + 16) == TASK_DONE) { return 0; }
-        if (until_b != 0 && load64(until_b + 16) == TASK_DONE) { return 0; }
-        if (_async_step(rt) == 0) { return 0; }
-    }
-}
-
 # Run every spawned task to completion, then close the runtime's epfd (single-use).
 # Byte-for-byte the F1 run-to-completion behavior for consumers that ignore results
 # (sandhi/daimon accept loops).
@@ -450,51 +423,18 @@ fn async_run(rt): i64 {
 # NOT close the epfd, so you can join several handles and/or async_run afterward.
 # Pairs with async_spawn_future: joining a Future handle yields the async fn's value
 # (multi-arg via future_force). Returns 0 on a null handle.
-fn task_join(rt, handle): i64 {
-    if (handle == 0) { return 0; }
-    if (load64(handle + 16) != TASK_DONE) { _async_pump(rt, handle, 0); }
-    return load64(handle + 40);
-}
+fn task_join(rt, handle): i64 { return _async_join(rt, handle); }
 
 # Await every task handle in handles[0..n) (i64[n]), collecting each result into
 # results[0..n). The tasks run concurrently on the reactor — join_all drives the loop
 # until all of them finish. Returns n. v6.4.37 (P3 — tokio's join!/join_all).
-fn async_join_all(rt, handles, n, results): i64 {
-    var i = 0;
-    while (i < n) {
-        store64(results + i * 8, task_join(rt, load64(handles + i * 8)));
-        i += 1;
-    }
-    return n;
-}
-
-# The index of the first DONE task in handles[0..n), or -1. A 0 handle (an OOM-failed spawn) is
-# skipped.
-fn _async_first_done(handles, n): i64 {
-    for (var i = 0; i < n; i += 1) {
-        var h = load64(handles + i * 8);
-        if (h != 0 && load64(h + 16) == TASK_DONE) { return i; }
-    }
-    return 0 - 1;
-}
+fn async_join_all(rt, handles, n, results): i64 { return _async_join_each(rt, handles, n, results); }
 
 # Run the loop until one of the tasks in handles[0..n) is done; returns the index of the first in the
 # array that is (0..n-1), or -1 if the runtime went idle with none done. One step runs every task that is
 # ready, so others may have run, or be done, too; none is cancelled (the caller may task_join them).
 # v6.4.37 (P3 — tokio's select!).
-fn async_select(rt, handles, n): i64 {
-    loop {
-        var d = _async_first_done(handles, n);
-        if (d >= 0) { return d; }
-        if (_async_step(rt) == 0) {
-            # The step that idled the runtime may itself have completed a watched handle
-            # (a task that runs to DONE and drives active→0 in the SAME sweep is not
-            # counted as active). Re-scan once before reporting "none done" — otherwise a
-            # select over the last/only live task returns -1 instead of its index.
-            return _async_first_done(handles, n);
-        }
-    }
-}
+fn async_select(rt, handles, n): i64 { return _async_pick(rt, handles, n); }
 
 # Union of the event masks every PARKED task is waiting on for `fd`. The registry IS the
 # task list — no separate waiter table, no allocation — which is why an fd can now hold
@@ -882,20 +822,6 @@ fn _async_recv_now(ctx): i64 {
 # chunk (streaming with backpressure awaits the mid-body-suspend follow-on). v6.4.39.
 fn async_recv(rt, fd, buf, len): i64 {
     return _async_io_spawn(rt, &_async_recv_task, fd, buf, len);
-}
-
-# Spawn the one-shot recv / send task `fp` with ctx = { step 0, fd, buf, len, rt }, the ctx from
-# rt's allocator (arena-reclaimable). 0 when that allocation is refused: no task (async_spawn's own
-# OOM answer, CHANGELOG [6.6.10]). The one body async_recv and async_send each open-coded.
-fn _async_io_spawn(rt, fp, fd, buf, len): i64 {
-    var ctx = alloc_via(load64(rt + 32), 40);
-    if (ctx == 0) { return 0; }
-    store64(ctx, 0);
-    store64(ctx + 8, fd);
-    store64(ctx + 16, buf);
-    store64(ctx + 24, len);
-    store64(ctx + 32, rt);
-    return async_spawn(rt, fp, ctx);
 }
 
 # Reactor socket send task: park on the fd's write-readiness, then write once from buf; at once on an
@@ -1721,6 +1647,110 @@ fn async_timeout(fp, arg, ms): i64 {
 
 #endif
 #endif
+#endif
+
+# ================================================================
+# The task list and its loop (6.8.4) — SHARED by the epoll body above and the three peers.
+# ================================================================
+# Each target has its own reactor (`_async_step`) and its own TASK_SIZE; how a task is made, how the loop is driven
+# and how a handle is waited for are the same everywhere. Until 6.8.4 every file had its own copy of these bodies. The
+# public fns stay in the four files, one line each, where a reader and docs/api-surface.snapshot look for them.
+# CHANGELOG [6.8.4]
+
+# async_spawn: a READY task running `fp(arg)`, first in the runtime's list; 0 when the allocator refuses. The words
+# every target has, then those of the three that park a task (the task struct at the head of each file). agnos's task
+# ends at 48 bytes.
+fn _async_task_new(rt, fp, arg): i64 {
+    var t = alloc_via(load64(rt + 32), TASK_SIZE);
+    if (t == 0) { return 0; }
+    store64(t, fp);
+    store64(t + 8, arg);
+    store64(t + 16, TASK_READY);
+    store64(t + 24, load64(rt + 8));
+    store64(t + 32, 0 - 1);          # what it waits on, an fd or an ident: nothing (F1)
+    store64(t + 40, 0);              # result: task fn's return, captured on done (F2)
+    #ifndef CYRIUS_TARGET_AGNOS
+    store64(t + 48, 0 - 1);          # the fd (macOS: the timer) it owns and a retire closes: none (v6.4.42)
+    store64(t + 56, 0);              # wait_ev: not parked on any event (v6.5.26)
+    store64(t + 64, 0 - 1);          # deadline: none (6.7.21)
+    store64(t + 72, 0);              # timed_out: no park has ended at a deadline (6.7.21)
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    store64(t + 80, 0);              # poll record: not parked (6.7.21)
+    #endif
+    store64(rt + 8, t);
+    store64(rt + 16, load64(rt + 16) + 1);
+    store64(rt + 24, load64(rt + 24) + 1);
+    return t;
+}
+
+# Drive the reactor until either watched handle (until_a / until_b) is DONE — task_join
+# watches one, async_with_timeout races a task against a deadline sentinel — or, when
+# both are 0, until the runtime is idle (async_run). Does NOT close the runtime.
+fn _async_pump(rt, until_a, until_b): i64 {
+    loop {
+        if (until_a != 0 && load64(until_a + 16) == TASK_DONE) { return 0; }
+        if (until_b != 0 && load64(until_b + 16) == TASK_DONE) { return 0; }
+        if (_async_step(rt) == 0) { return 0; }
+    }
+}
+
+# task_join: the result word of `handle`'s task, once it is DONE; 0 for a null handle.
+fn _async_join(rt, handle): i64 {
+    if (handle == 0) { return 0; }
+    if (load64(handle + 16) != TASK_DONE) { _async_pump(rt, handle, 0); }
+    return load64(handle + 40);
+}
+
+# async_join_all: each of handles[0..n) in turn, its result into the same place of results.
+fn _async_join_each(rt, handles, n, results): i64 {
+    var i = 0;
+    while (i < n) {
+        store64(results + i * 8, task_join(rt, load64(handles + i * 8)));
+        i += 1;
+    }
+    return n;
+}
+
+# The index of the first DONE task in handles[0..n), or -1. A 0 handle (an OOM-failed spawn) is
+# skipped.
+fn _async_first_done(handles, n): i64 {
+    for (var i = 0; i < n; i += 1) {
+        var h = load64(handles + i * 8);
+        if (h != 0 && load64(h + 16) == TASK_DONE) { return i; }
+    }
+    return 0 - 1;
+}
+
+# async_select: step the runtime until one of handles[0..n) is DONE.
+fn _async_pick(rt, handles, n): i64 {
+    loop {
+        var d = _async_first_done(handles, n);
+        if (d >= 0) { return d; }
+        if (_async_step(rt) == 0) {
+            # The step that idled the runtime may itself have completed a watched handle
+            # (a task that runs to DONE and drives active→0 in the SAME sweep is not
+            # counted as active). Re-scan once before reporting "none done" — otherwise a
+            # select over the last/only live task returns -1 instead of its index.
+            return _async_first_done(handles, n);
+        }
+    }
+}
+
+#ifndef CYRIUS_TARGET_WIN
+# Spawn the one-shot recv / send task `fp` with ctx = { step 0, fd, buf, len, rt }, the ctx from
+# rt's allocator (arena-reclaimable). 0 when that allocation is refused: no task (async_spawn's own
+# OOM answer, CHANGELOG [6.6.10]). Windows has its own (`_asw_io_spawn`): its ctx begins with an OVERLAPPED.
+fn _async_io_spawn(rt, fp, fd, buf, len): i64 {
+    var ctx = alloc_via(load64(rt + 32), 40);
+    if (ctx == 0) { return 0; }
+    store64(ctx, 0);
+    store64(ctx + 8, fd);
+    store64(ctx + 16, buf);
+    store64(ctx + 24, len);
+    store64(ctx + 32, rt);
+    return async_spawn(rt, fp, ctx);
+}
 #endif
 
 # ================================================================

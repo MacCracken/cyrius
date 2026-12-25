@@ -1,7 +1,7 @@
 # async_shared_verbs.tcyr: the async verbs every target shares and that had no rows of their own (6.8.3).
 #
-# WHY. lib/async.cyr's rwlock, Futures and cancellation token are one body for every target; async_join_all,
-# async_select and async_read have one per reactor (epoll, kqueue, IOCP, agnos). No .tcyr named
+# WHY. lib/async.cyr's rwlock, Futures and cancellation token are one body for every target; async_join_all and
+# async_select had one per reactor (epoll, kqueue, IOCP, agnos) until 6.8.4, and async_read has. No .tcyr named
 # async_rwlock_new, async_try_read_lock, async_read_unlock, async_try_write_lock, async_write_unlock,
 # async_join_all, async_spawn_future, future_force, future_pending, async_read or cancel_token_check, and
 # async_select was entered only by async_dns_answer_matched.tcyr, on tasks of its own. Some have rows in
@@ -12,6 +12,7 @@
 # `async fn` that builds them needs CYRIUS_ASYNC=1, which the corpus does not set.
 # async_read's two shapes: Linux takes the wait off the fd for one read; the other targets' is a plain read, so the
 # row on an empty pipe sets O_NONBLOCK itself on macOS and is not run where an empty pipe would block. CHANGELOG [6.8.3]
+# 6.8.4: async_join_all, async_select, task_join and the loop under them are one body too, and the loop has rows.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -266,6 +267,53 @@ fn pending_rows(): i64 {
     return 0;
 }
 
+# ── the loop that task_join and async_with_timeout drive (6.8.4: one body for the four async files) ──
+# A coroutine as above that is READY at every step until 2 s have passed: only the loop's own test of its deadline
+# can end the wait for it sooner.
+var until_ms = 0;
+fn busy_body(self): i64 {
+    if (clock_now_ms() < until_ms) { return 0; }
+    store64(self + 24, 0 - 1);
+    return 77;
+}
+
+fn pump_rows(): i64 {
+    test_group("the loop stops at the handle it is asked for, or at the deadline");
+    var rt = async_new();
+    steps = 0;
+    ran = 0;
+    var c = async_spawn_future(rt, coro());                  # three steps long
+    var h = async_spawn(rt, &times_ten, 7);
+    assert_eq(task_join(rt, h), 70, "a task beside a coroutine of three steps is joined");
+    assert_eq(steps, 1, "... after one step: the loop does not run on until the coroutine has finished");
+    assert_eq(task_join(rt, c), 77, "... which it does when it is joined");
+    assert_eq(steps, 3, "... in its three steps");
+    async_run(rt);
+
+    var parks = 0;
+    #ifdef CYRIUS_TARGET_LINUX
+    parks = 1;
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    parks = 1;
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    parks = 1;
+    #endif
+    if (parks == 0) {
+        assert_skip("a deadline beside a busy coroutine: this target's async_with_timeout has none");
+        return 0;
+    }
+    rt = async_new();
+    var b = coro();
+    store64(b, &busy_body);
+    until_ms = clock_now_ms() + 2000;
+    var t = async_spawn_future(rt, b);
+    assert_eq(async_with_timeout(rt, t, 50), 0, "busy for 2 s, a limit of 50 ms: the deadline is first");
+    async_run(rt);
+    return 0;
+}
+
 # ── async_read ──
 # A pipe in p[0] (read) and p[1] (write): 1, or 0 where this target has none.
 fn pipe_of(p): i64 {
@@ -333,6 +381,7 @@ fn main(): i64 {
     select_rows();
     future_rows();
     pending_rows();
+    pump_rows();
     read_rows();
     return assert_summary();
 }

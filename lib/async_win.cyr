@@ -171,25 +171,7 @@ fn async_new(): i64 {
 }
 
 # Spawn a task on the runtime (pure memory — identical to the Linux path).
-fn async_spawn(rt, fp, arg): i64 {
-    var t = alloc_via(load64(rt + 32), TASK_SIZE);
-    if (t == 0) { return 0; }
-    store64(t, fp);
-    store64(t + 8, arg);
-    store64(t + 16, TASK_READY);
-    store64(t + 24, load64(rt + 8));
-    store64(t + 32, 0 - 1);
-    store64(t + 40, 0);
-    store64(t + 48, 0 - 1);
-    store64(t + 56, 0);              # wait_ev (6.7.21)
-    store64(t + 64, 0 - 1);          # deadline: none (6.7.21)
-    store64(t + 72, 0);              # timed_out (6.7.21)
-    store64(t + 80, 0);              # poll record: not parked (6.7.21)
-    store64(rt + 8, t);
-    store64(rt + 16, load64(rt + 16) + 1);
-    store64(rt + 24, load64(rt + 24) + 1);
-    return t;
-}
+fn async_spawn(rt, fp, arg): i64 { return _async_task_new(rt, fp, arg); }
 
 # One reactor step. Run every TASK_READY task; if none ran and tasks are parked, drain
 # ONE IOCP completion and wake the owning task (without blocking when a coroutine was kept
@@ -623,15 +605,6 @@ fn _asw_polls_close(rt): i64 {
     return 0;
 }
 
-# Drive the reactor until either watched handle is DONE, or — both 0 — until idle.
-fn _async_pump(rt, until_a, until_b): i64 {
-    while (1 == 1) {
-        if (until_a != 0) { if (load64(until_a + 16) == TASK_DONE) { return 0; } }
-        if (until_b != 0) { if (load64(until_b + 16) == TASK_DONE) { return 0; } }
-        if (_async_step(rt) == 0) { return 0; }
-    }
-}
-
 # Run all spawned tasks to completion, then close the runtime's IOCP handle (single-use) — and the
 # AFD helper, once the polls in flight have answered (6.7.21).
 fn async_run(rt): i64 {
@@ -642,44 +615,15 @@ fn async_run(rt): i64 {
 }
 
 # Await a spawned task's result (JoinHandle). Mirror of async.cyr task_join.
-fn task_join(rt, handle): i64 {
-    if (handle == 0) { return 0; }
-    if (load64(handle + 16) != TASK_DONE) { _async_pump(rt, handle, 0); }
-    return load64(handle + 40);
-}
+fn task_join(rt, handle): i64 { return _async_join(rt, handle); }
 
 # Await every handle in handles[0..n), collecting results. v6.4.37 (P3).
-fn async_join_all(rt, handles, n, results): i64 {
-    var i = 0;
-    while (i < n) {
-        store64(results + i * 8, task_join(rt, load64(handles + i * 8)));
-        i = i + 1;
-    }
-    return n;
-}
+fn async_join_all(rt, handles, n, results): i64 { return _async_join_each(rt, handles, n, results); }
 
 # Run the loop until one of the handles is done; returns the index of the first in the array that is, or -1
 # if idle with none done. Others may be done too; none is cancelled (lib/async.cyr).
 # Mirror of async.cyr async_select (null-guard + post-idle re-scan). v6.4.37/.42.
-fn async_select(rt, handles, n): i64 {
-    while (1 == 1) {
-        var i = 0;
-        while (i < n) {
-            var hnd = load64(handles + i * 8);
-            if (hnd != 0) { if (load64(hnd + 16) == TASK_DONE) { return i; } }
-            i = i + 1;
-        }
-        if (_async_step(rt) == 0) {
-            i = 0;
-            while (i < n) {
-                var hd = load64(handles + i * 8);
-                if (hd != 0) { if (load64(hd + 16) == TASK_DONE) { return i; } }
-                i = i + 1;
-            }
-            return 0 - 1;
-        }
-    }
-}
+fn async_select(rt, handles, n): i64 { return _async_pick(rt, handles, n); }
 
 # Park the running task until socket `fd` is READABLE (data, a pending connection, the peer's
 # close) — the epoll backend's contract, on AFD poll (the readiness parks above). 0 when parked;
@@ -978,19 +922,23 @@ fn _async_recv_task(ctx): i64 {
     return load64(ctx + 8);                              # bytes transferred
 }
 
-# Async single-shot recv on the reactor: overlapped WSARecv up to `len` bytes into `buf`
-# on the connected `fd`. Returns a task handle whose result (via task_join) is the byte
-# count. v6.4.43.
-fn async_recv(rt, fd, buf, len): i64 {
+# Spawn the one-shot recv / send task `fp`: its 104-byte ctx (the layout at the file head) from rt's allocator. 0 when
+# that is refused: no task (async_spawn's own OOM answer). CHANGELOG [6.6.20] [6.8.4]
+fn _asw_io_spawn(rt, fp, fd, buf, len): i64 {
     var ctx = alloc_via(load64(rt + 32), 104);
-    if (ctx == 0) { return 0; }      # out of memory: no task (async_spawn's own OOM answer). CHANGELOG [6.6.20]
+    if (ctx == 0) { return 0; }
     store64(ctx + 40, 0);
     store64(ctx + 48, fd);
     store64(ctx + 56, buf);
     store64(ctx + 64, len);
     store64(ctx + 72, rt);
-    return async_spawn(rt, &_async_recv_task, ctx);
+    return async_spawn(rt, fp, ctx);
 }
+
+# Async single-shot recv on the reactor: overlapped WSARecv up to `len` bytes into `buf`
+# on the connected `fd`. Returns a task handle whose result (via task_join) is the byte
+# count. v6.4.43.
+fn async_recv(rt, fd, buf, len): i64 { return _asw_io_spawn(rt, &_async_recv_task, fd, buf, len); }
 
 # Reactor send task: issue an overlapped WSASend, park; on completion return bytes sent.
 fn _async_send_task(ctx): i64 {
@@ -1025,16 +973,7 @@ fn _async_send_task(ctx): i64 {
 
 # Async single-shot send on the reactor: overlapped WSASend up to `len` bytes from `buf`.
 # Returns a task handle whose result (via task_join) is the byte count. v6.4.43.
-fn async_send(rt, fd, buf, len): i64 {
-    var ctx = alloc_via(load64(rt + 32), 104);
-    if (ctx == 0) { return 0; }      # out of memory: no task (async_spawn's own OOM answer). CHANGELOG [6.6.20]
-    store64(ctx + 40, 0);
-    store64(ctx + 48, fd);
-    store64(ctx + 56, buf);
-    store64(ctx + 64, len);
-    store64(ctx + 72, rt);
-    return async_spawn(rt, &_async_send_task, ctx);
-}
+fn async_send(rt, fd, buf, len): i64 { return _asw_io_spawn(rt, &_async_send_task, fd, buf, len); }
 
 # Reactor resolve task: blocking getaddrinfo (system resolver) → the first A record's
 # IPv4 (network-order bytes as an int, ready for async_connect). Run-to-completion
@@ -1473,3 +1412,9 @@ fn async_await_readable(fd): i64 {
 fn async_timeout(fp, arg, ms): i64 {
     return 0 - 1;
 }
+
+# On its own (the stdlib census compiles every module so) this file has no lib/async.cyr around it, whose shared task
+# list it calls. CHANGELOG [6.8.4]
+#ifndef CYRIUS_ASYNC_FUTURES
+include "lib/async.cyr"
+#endif
