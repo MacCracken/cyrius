@@ -96,7 +96,7 @@ fn main(): i64 { alloc_init(); var f = co(); return await f; }
 syscall(60, main());
 EOF
 run CYRIUS_ASYNC=1 "$ROOT" "$T/co.cyr"
-if [ "$rc" -ne 1 ] || ! grep -q 'mid-body suspend is x86-only' "$T/e"; then _bad "coroutine, CYRIUS_ASYNC=1: rc $rc — expected 1 with the cx coroutine refusal"; grep '^error' "$T/e" | head -2 | sed 's/^/      /'; else pass=$((pass + 1)); fi
+if [ "$rc" -ne 1 ] || ! grep -q 'mid-body suspend is not supported here (the cx backend' "$T/e"; then _bad "coroutine, CYRIUS_ASYNC=1: rc $rc — expected 1 with the cx coroutine refusal"; grep '^error' "$T/e" | head -2 | sed 's/^/      /'; else pass=$((pass + 1)); fi
 
 # ── parse/cov.cyr (main_cx.cyr until 6.7.11): CYRIUS_POISON (a predefine, so the program can see it)
 cat > "$T/po.cyr" <<'EOF'

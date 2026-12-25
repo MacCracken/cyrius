@@ -17,13 +17,15 @@ fn _rv_vreg(i): i64 {
 }
 # `n` words from slot `idx` into the registers of word i and up, and back.
 fn _rv_vget(S, i, idx, n): i64 {
+    var b = _rv_abase(S, idx);
     var k = 0;
-    while (k < n) { _rv_fload(S, 3, _rv_vreg(i + k), 8, _rv_slot(idx) + 8 * k); k = k + 1; }
+    while (k < n) { _rv_fload(S, 3, _rv_vreg(i + k), b, _rv_so + 8 * k); k = k + 1; }
     return 0;
 }
 fn _rv_vput(S, i, idx, n): i64 {
+    var b = _rv_abase(S, idx);
     var k = 0;
-    while (k < n) { _rv_fstore(S, 3, _rv_vreg(i + k), 8, _rv_slot(idx) + 8 * k); k = k + 1; }
+    while (k < n) { _rv_fstore(S, 3, _rv_vreg(i + k), b, _rv_so + 8 * k); k = k + 1; }
     return 0;
 }
 fn EFLLOAD_F64V2_PAIR(S, idx): i64 { return _rv_vlocal(S, idx, 2); }
@@ -32,10 +34,11 @@ fn EFLLOAD_F64V4_PAIR(S, idx): i64 { return _rv_vlocal(S, idx, 4); }
 fn _rv_vlocal(S, idx, n): i64 {
     _prov_read(idx);
     if (_lb_held(S, idx) == 1) { return 0; }
+    _ECORO_NO_VEC(S);
     return _rv_vget(S, 0, idx, n);
 }
-fn EFLSTORE_F64V2_PAIR(S, idx): i64 { _prov_kill(idx); return _rv_vput(S, 0, idx, 2); }
-fn EFLSTORE_F64V4_PAIR(S, idx): i64 { _prov_kill(idx); return _rv_vput(S, 0, idx, 4); }
+fn EFLSTORE_F64V2_PAIR(S, idx): i64 { _ECORO_NO_VEC(S); _prov_kill(idx); return _rv_vput(S, 0, idx, 2); }
+fn EFLSTORE_F64V4_PAIR(S, idx): i64 { _ECORO_NO_VEC(S); _prov_kill(idx); return _rv_vput(S, 0, idx, 4); }
 fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
     _prov_read(named_idx);
     return _rv_vget(S, 2 * simd_ord, named_idx, 2);
@@ -57,7 +60,11 @@ fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 { return _rv_vput(S, 2 * simd_o
 # fa0 and fa2: nothing waits there over an operation.
 fn _rv_vopen(S, vbase, np): i64 {
     var i = 0;
-    while (i < np) { _rv_ld(S, 11 + i, 8, _rv_slot(vbase + i)); i = i + 1; }
+    while (i < np) {
+        var b = _rv_sbase(S, vbase + i);
+        _rv_ld(S, 11 + i, b, _rv_so);
+        i = i + 1;
+    }
     return _rv_mv(S, 15, 10);
 }
 # The loop's top: right behind the branch over it, which _rv_vclose writes.
@@ -147,16 +154,16 @@ fn _rv_vdirect(S, op, dst_li, a_li, b_li, k, by): i64 {
     _prov_read(b_li);
     _prov_kill(dst_li);
     var da = _rv_slot(a_li);
-    var ra = _rv_vbase(S, da, 11);
+    var ra = _rv_vbase(S, a_li, 11);
     if (ra != 8) { da = 0; }
     var db = _rv_slot(b_li);
     var rb = 0;
     if (b_li != a_li) {
-        rb = _rv_vbase(S, db, 12);
+        rb = _rv_vbase(S, b_li, 12);
         if (rb != 8) { db = 0; }
     }
     var dr = _rv_slot(dst_li);
-    var rr = _rv_vbase(S, dr, 13);
+    var rr = _rv_vbase(S, dst_li, 13);
     if (rr != 8) { dr = 0; }
     var w = _rv_vsize(k);
     var g = by / w;
@@ -174,11 +181,12 @@ fn _rv_vdirect(S, op, dst_li, a_li, b_li, k, by): i64 {
     }
     return 0;
 }
-# The register the vector at `disp` from s0 is reached by: s0, or past an instruction's offset `rd`, which gets its
-# address once.
-fn _rv_vbase(S, disp, rd): i64 {
-    if (_rv_imm12(disp) == 1) { return 8; }
-    _rv_add(S, rd, 8, disp);
+# The register vector local `li` is reached by: s0, or past an instruction's offset, and in a coroutine, `rd`, which
+# gets its address once.
+fn _rv_vbase(S, li, rd): i64 {
+    var b = _rv_abase(S, li);
+    if (b == 8 && _rv_imm12(_rv_so) == 1) { return 8; }
+    _rv_add(S, rd, b, _rv_so);
     return rd;
 }
 # fa3 .. = ft0 .. <fop> ft4 .., `g` lanes, or <fop> ft0 .. again when `rb` is 0: one vector is both operands. t2 .. are
@@ -334,7 +342,7 @@ fn EMIT_F64V_UNARY(S, op, vbase): i64 { return _rv_vunary(S, op, vbase); }
 fn EMIT_F64V4_UNARY(S, op, vbase): i64 { return _rv_vunary(S, op, vbase); }
 
 # The factor is no address but an f64 itself, in the third slot. It stays in ft0.
-fn _rv_vfactor(S, vbase): i64 { return _rv_fload(S, 3, 0, 8, _rv_slot(vbase + 2)); }
+fn _rv_vfactor(S, vbase): i64 { var b = _rv_sbase(S, vbase + 2); return _rv_fload(S, 3, 0, b, _rv_so); }
 fn _rv_vscale(S, vbase): i64 {
     _rv_vopen(S, vbase, 2);
     _rv_vfactor(S, vbase);
@@ -454,7 +462,8 @@ fn EMIT_IVEC_SHIFT(S, op, w, vbase, k): i64 {
     if (op == 1) { f3 = 1; }                                  # sll
     _rv_vopen(S, vbase, 2);
     if (k < 0) {
-        _rv_ld(S, 13, 8, _rv_slot(vbase + 2));
+        var b = _rv_sbase(S, vbase + 2);
+        _rv_ld(S, 13, b, _rv_so);
         EW(S, _rv_i(0x13, 7, 13, 13, 8 * w - 1));             # andi a3, a3, 8w - 1
     }
     var top = _rv_vtop(S);

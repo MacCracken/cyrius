@@ -25,7 +25,7 @@
 # variable". S / E rows were refused before the fix ("undefined variable 's'"); K rows are CONTROLS
 # that held before and after. The filed repro (verbatim, exit 8) and the async row A1 (a closure
 # built in a coroutine before and after its await reads the captured slice's fields: 122) run as
-# their own files (A1 on the host: a mid-body `await` is x86-only so far).
+# their own files (A1 not on cx, which refuses a mid-body `await`).
 #
 # LEGS: host x86_64; cx via the tree's own main_cx + cxvm; aarch64 under qemu-aarch64 —
 # EMULATION, not hardware. The fix is in the shared frontend, so every fork takes it.
@@ -283,8 +283,8 @@ run_leg() {
     if build "$2" "$WORK/repro2.cyr" "$WORK/rp2.bin"; then run_bin "$1" repro2 "$3" "$WORK/rp2.bin" 45
     else bad "$1 repro2: compile failed: $(grep error "$WORK/rp2.bin.err" | head -1 | head -c 300)"; fi
     run_tc "$1" "$2" "$3"
-    # A1 on the host only: a mid-body `await` is x86-only so far (aarch64 and cx refuse it by name).
-    [ "$1" = host ] || return 0
+    # A1 on every leg but cx, which refuses a mid-body `await` by name (aarch64 did until 6.8.4).
+    [ "$1" != cx ] || return 0
     NROWS=$((NROWS + 1))
     if CYRIUS_ASYNC=1 build "$2" "$WORK/a1.cyr" "$WORK/a1.bin"; then run_bin "$1" A1 "$3" "$WORK/a1.bin" 122
     else bad "$1 row A1: compile failed: $(grep error "$WORK/a1.bin.err" | head -1 | head -c 300)"; fi

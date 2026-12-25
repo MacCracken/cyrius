@@ -13,7 +13,7 @@
 #       (refused as the struct it declares); R0d-R0f `l.dup()` 11, `l + l` 12, the literal 11 (regression rows).
 #   T   tests/tcyr/crossos/own_initialiser_reads_outer.tcyr: the values of every shape; T1 / T3 / TD the same under
 #       CYRIUS_IR=1, CYRIUS_IR=3 and CYRIUS_DCE=1 on x86_64. RED before (seven errors).
-#   A   a coroutine's frame (x86_64 and PE; aarch64 and cx refuse a mid-body await): the call's arguments suspend after
+#   A   a coroutine's frame (every leg but cx, which refuses a mid-body await): the call's arguments suspend after
 #       the outer l is read, 13 (12 before).
 #   X   no outer binding: `undefined variable 'l'` at the use, one error, no binary: X1-X11 the struct and enum forms in
 #       a fn and X12 a loop's (each compiled before, or was refused as a mistyped argument); X13-X15 the copy, the
@@ -235,7 +235,7 @@ fn main(): i64 {
 syscall(60, main());
 EOR
 export CYRIUS_ASYNC=1
-LEGS="x86_64 pe" runs A 13 "var l: P3 = mk2(l, await tick(1)); in an async fn"
+LEGS=$(legs | tr ' ' '\n' | grep -v '^cx$') runs A 13 "var l: P3 = mk2(l, await tick(1)); in an async fn"
 unset CYRIUS_ASYNC
 
 echo "=== X: no outer binding ==="

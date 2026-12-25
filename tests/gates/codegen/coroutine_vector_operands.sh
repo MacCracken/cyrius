@@ -11,6 +11,7 @@
 #     (EMIT_VEC_DIRECT, EMIT_VEC_DIRECT2). It added two dead slots into a third: `r` kept its old value, silently.
 #   - a vector local passed to a fn goes in xmm registers (ELOAD_F64V2_TO_XMM, ELOAD_F64V4_TO_XMM). The callee was
 #     handed what the dead stack held, silently. (Windows passes it by address, which was right.)
+# aarch64 and riscv64 have a coroutine frame since 6.8.4, and each has the same readers in emitters of its own.
 #
 # ROWS
 #   F  the four programs of the report, verbatim, and what they print (`F v1` on Windows too)
@@ -18,18 +19,18 @@
 #      coroutine and in a plain fn; both write the same bytes, the coroutine's before a suspend, after it, and on
 #      global arrays. The stack is filled with a bad address before each force, so a stale slot never looks right.
 #      The control must have written something (a row that writes nothing is red).
-#   R  what a coroutine still refuses by name on every x86_64 target but Windows: a call's vector result, and a vector
+#   R  what a coroutine still refuses by name on every target but Windows: a call's vector result, and a vector
 #      passed to a fn short enough to be replayed at its call. Four shapes, at 16 and at 32 bytes: the result of a
 #      replayed fn, of a fn that stays a call and of a replayed one nothing takes, and the argument. One emitter alone
 #      refuses the second (the store) and the third (the load). `both2` takes two vectors and gives one. The refusal is
 #      the one error of the program, at the call in it: it stood in lib/simd.cyr, and a second time at the call.
 #      Windows compiles all nine and they exit 42 there.
-# LEGS  x86_64; CYRIUS_IR=3; CYRIUS_DCE=1 (the compactor walks every instruction by its length); PE (wine). R is a
-#       compile, so it is asked for x86_64 macOS and agnos too.
+# LEGS  x86_64; CYRIUS_IR=3; CYRIUS_DCE=1 (the compactor walks every instruction by its length); PE (wine); aarch64 and
+#       riscv64 (qemu). R is a compile, so it is asked for macOS (both processors) and agnos too.
 # The kernels' own values are the crossos files' (simd_flat_verbs_exact_n.tcyr and its neighbours): `async` needs
-# CYRIUS_ASYNC=1, which a .tcyr cannot set, so these rows are here. aarch64, riscv64 and cx refuse such an async fn.
+# CYRIUS_ASYNC=1, which a .tcyr cannot set, so these rows are here. cx refuses such an async fn.
 #
-# Exit 77 = a leg or a row could not run, named: no wine, or a processor without AVX2 / FMA.
+# Exit 77 = a leg or a row could not run, named: no wine, no qemu, or a processor without AVX2 / FMA.
 #
 # mutant: pointer_from_stack src/backend/x86/float.cyr _EMIT_LOAD_RDX_FROM_LOCAL "if (_ECORO_SLOT(S, idx) == 1) {" => "if (0 == 1) {" -> "L x86_64 f64v_add sub mul div"
 # mutant: direct_from_stack src/backend/x86/float.cyr EMIT_VEC_DIRECT "if (_ECORO_SLOT(S, dst_li) == 1) {" => "if (0 == 1) {" -> "L x86_64 local f64v2"
@@ -45,6 +46,25 @@
 # mutant: load4_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V4_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R x86_64 lost4"
 # mutant: refused_in_callee src/backend/common/runtime.cyr _ECORO_REFUSE "en = _inl_cen; STI(S, _inl_cti);" => "" -> "R x86_64 lost2"
 # mutant: refused_each_time src/backend/common/runtime.cyr _ECORO_REFUSE "if (_err_n == en) { ERR_MSG(S, what, wlen); }" => "ERR_MSG(S, what, wlen);" -> "R x86_64 both2"
+# mutant: a64_verb_from_stack src/backend/aarch64/emit.cyr EFLLOAD "if (_ECORO_SLOT(S, idx) == 1) {" => "if (0 == 1) {" -> "F aarch64 v1"
+# mutant: a64_direct_from_stack src/backend/aarch64/emit.cyr _vq_li "if (_ECORO_SLOT(S, li) == 0) {" => "if (0 == 0) {" -> "L aarch64 local f64v2"
+# mutant: a64_direct_high_half src/backend/aarch64/emit.cyr _vq_li "    if (n == 2) { EW(S, 0x3D800520 | (ld << 22) | (x + 1)); }" => "" -> "L aarch64 local f64v4"
+# mutant: a64_vector_at_named_slot src/backend/aarch64/emit.cyr _vq_li "_ECORO_AGG_OFF(S, li)" => "_ECORO_OFF(S, li)" -> "L aarch64 local f64v2"
+# mutant: a64_argument_from_stack src/backend/aarch64/emit.cyr ELOAD_F64V2_TO_XMM "if (_ECORO_SLOT(S, named_idx) == 1) {" => "if (0 == 1) {" -> "L aarch64 passed f64v2"
+# mutant: a64_argument4_from_stack src/backend/aarch64/emit.cyr ELOAD_F64V4_TO_XMM "if (_ECORO_SLOT(S, named_idx) == 1) {" => "if (0 == 1) {" -> "L aarch64 passed f64v4"
+# mutant: a64_store2_unrefused src/backend/aarch64/emit.cyr EFLSTORE_F64V2_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R aarch64 far2"
+# mutant: a64_store4_unrefused src/backend/aarch64/emit.cyr EFLSTORE_F64V4_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R aarch64 far4"
+# mutant: a64_load2_unrefused src/backend/aarch64/emit.cyr EFLLOAD_F64V2_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R aarch64 lost2"
+# mutant: a64_load4_unrefused src/backend/aarch64/emit.cyr EFLLOAD_F64V4_PAIR "    _ECORO_NO_VEC(S);\n" => "" -> "R aarch64 lost4"
+# mutant: rv64_pointers_from_stack src/backend/riscv64/vector.cyr _rv_vopen "var b = _rv_sbase(S, vbase + i);" => "var b = 8; _rv_so = _rv_slot(vbase + i);" -> "F riscv64 v1"
+# mutant: rv64_factor_from_stack src/backend/riscv64/vector.cyr _rv_vfactor "var b = _rv_sbase(S, vbase + 2);" => "var b = 8; _rv_so = _rv_slot(vbase + 2);" -> "F riscv64 v2"
+# mutant: rv64_count_from_stack src/backend/riscv64/vector.cyr EMIT_IVEC_SHIFT "var b = _rv_sbase(S, vbase + 2);" => "var b = 8; _rv_so = _rv_slot(vbase + 2);" -> "L riscv64 iv_shr shl"
+# mutant: rv64_direct_from_stack src/backend/riscv64/vector.cyr _rv_vbase "var b = _rv_abase(S, li);" => "var b = 8; _rv_so = _rv_slot(li);" -> "L riscv64 local f64v2"
+# mutant: rv64_argument_from_stack src/backend/riscv64/vector.cyr _rv_vget "var b = _rv_abase(S, idx);" => "var b = 8; _rv_so = _rv_slot(idx);" -> "L riscv64 passed f64v2"
+# mutant: rv64_vector_at_named_slot src/backend/riscv64/emit.cyr _rv_abase "if (b == 6) { _rv_so = _ECORO_AGG_OFF(S, idx); }" => "" -> "L riscv64 local f64v2"
+# mutant: rv64_load_unrefused src/backend/riscv64/vector.cyr _rv_vlocal "    _ECORO_NO_VEC(S);\n" => "" -> "R riscv64 lost2"
+# mutant: rv64_store2_unrefused src/backend/riscv64/vector.cyr EFLSTORE_F64V2_PAIR "_ECORO_NO_VEC(S); " => "" -> "R riscv64 far2"
+# mutant: rv64_store4_unrefused src/backend/riscv64/vector.cyr EFLSTORE_F64V4_PAIR "_ECORO_NO_VEC(S); " => "" -> "R riscv64 far4"
 set -u
 G=coroutine_vector_operands
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -257,6 +277,14 @@ var PA = 0; var PB = 0; var PC = 0; var PD = 0;
 var g_red = 0;
 fn np(): i64 { return 0; }
 async fn five(): i64 { return 5; }
+# The 32-byte verbs run on every aarch64 and riscv64 processor; on x86_64 they ask for AVX2, and the fused one for FMA.
+#ifdef CYRIUS_ARCH_X86
+fn wide(): i64 { return simd_has_avx2(); }
+fn fused(): i64 { return simd_has_fma(); }
+#else
+fn wide(): i64 { return 1; }
+fn fused(): i64 { return 1; }
+#endif
 fn say(a, b): i64 { syscall(SYS_WRITE, 1, a, strlen(a)); syscall(SYS_WRITE, 1, b, strlen(b)); syscall(SYS_WRITE, 1, "\n", 1); return 0; }
 fn put(d, s, by): i64 { var i = 0; while (i < by) { store64(d + i, load64(s + i)); i = i + 8; } return 0; }
 fn wipe(p, by): i64 { var i = 0; while (i < by) { store64(p + i, 0); i = i + 8; } return 0; }
@@ -340,8 +368,8 @@ EOF
         need = substr(data, 2)
         kind = index("FSI", substr(data, 1, 1))
         t = sprintf("fill(%d); say(\"+ \", \"%s\"); x = drive(co%d(PD, PA, PB, PC, %d, %d)); put(&KEEP, PD, 512); put(&KEEP + 512, &GD, 512); fill(%d); y = pl%d(PD, PA, PB, PC, %d, %d); judge(\"%s\", x, y);", kind, name, nr, n, kk, kind, nr, n, kk, name)
-        if (need == "2") t = "if (simd_has_avx2() == 1) { " t " } else { say(\"? \", \"" name "\"); }"
-        if (need == "3") t = "if (simd_has_avx2() == 1 && simd_has_fma() == 1) { " t " } else { say(\"? \", \"" name "\"); }"
+        if (need == "2") t = "if (wide() == 1) { " t " } else { say(\"? \", \"" name "\"); }"
+        if (need == "3") t = "if (wide() == 1 && fused() == 1) { " t " } else { say(\"? \", \"" name "\"); }"
         calls = calls "    " t "\n"
         name = ""
     }
@@ -353,17 +381,18 @@ EOF
 NROW=$(grep -c '^[^ ]' "$T/rows")
 
 # ── the legs ─────────────────────────────────────────────────────────────────────────────
-# compile <src> <out> [ENV=V]: rc 0 and a program, else the first error in $WHY
+# compile <src> <out> [ENV=V]: rc 0 and a program, else the first error in $WHY. $XC compiles it.
+XC=$CC
 compile() {
     crc=0
-    env CYRIUS_ASYNC=1 ${3:+"$3"} "$CC" < "$T/$1.cyr" > "$T/$2" 2> "$T/$2.err" || crc=$?
+    env CYRIUS_ASYNC=1 ${3:+"$3"} "$XC" < "$T/$1.cyr" > "$T/$2" 2> "$T/$2.err" || crc=$?
     if [ "$crc" -ne 0 ] || [ ! -s "$T/$2" ]; then WHY="does not compile (rc $crc): $(grep -m1 '^error' "$T/$2.err" || true)"; return 1; fi
     chmod +x "$T/$2"
 }
 # refused <leg> <name> [ENV=V]: the compile fails, with one error, the refusal, at a line of the program
 refused() {
     xrc=0
-    env CYRIUS_ASYNC=1 ${3:+"$3"} "$CC" < "$T/$2.cyr" > "$T/$2.bin" 2> "$T/$2.err" || xrc=$?
+    env CYRIUS_ASYNC=1 ${3:+"$3"} "$XC" < "$T/$2.cyr" > "$T/$2.bin" 2> "$T/$2.err" || xrc=$?
     said=$(grep '^error' "$T/$2.err" || true)
     case "$said" in
         *"
@@ -429,8 +458,29 @@ if command -v wine > /dev/null 2>&1; then
     for p in $RPROGS; do filed PE "$p" 42 '' "$T/winrun" CYRIUS_TARGET_WIN=1; done
     rows PE "$T/winrun" CYRIUS_TARGET_WIN=1
 else SKIPS="$SKIPS [the PE leg: wine is not installed]"; fi
+# word_leg <arch> <driver's source> <its macOS form's ENV=V, or ''>: the same rows for a backend whose code is words
+word_leg() {
+    if ! "$CC" < "$ROOT/$2" > "$T/cc_$1" 2> "$T/cc_$1.err" || [ ! -s "$T/cc_$1" ]; then bad "the $1 leg: $2 does not build"; return; fi
+    chmod +x "$T/cc_$1"
+    XC="$T/cc_$1"
+    for p in $RPROGS; do
+        refused "$1" "$p"
+        [ -z "$3" ] || refused "$1 macOS" "$p" "$3"
+    done
+    if command -v "qemu-$1" > /dev/null 2>&1; then
+        ROW=F
+        filed "$1" v1 42 '' "qemu-$1"
+        filed "$1" t4 0 '70 5 15 5' "qemu-$1"
+        filed "$1" v2 0 '5 15' "qemu-$1"
+        filed "$1" v3 0 '5 11' "qemu-$1"
+        rows "$1" "qemu-$1"
+    else SKIPS="$SKIPS [the $1 rows F and L: qemu-$1 is not installed]"; fi
+    XC=$CC
+}
+word_leg aarch64 src/main_aarch64.cyr CYRIUS_MACHO_ARM=1
+word_leg riscv64 src/main_riscv64.cyr ''
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 if [ -n "$SKIPS" ]; then echo "SKIP: $G — not run:$SKIPS; the $GATE_ROWS rows that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — $GATE_ROWS rows: a vector verb in a coroutine reads its operands from the heap frame ($NROW shapes on x86_64, CYRIUS_IR=3, CYRIUS_DCE=1 and PE)"
+echo "PASS: $G — $GATE_ROWS rows: a vector verb in a coroutine reads its operands from the heap frame ($NROW shapes on x86_64, CYRIUS_IR=3, CYRIUS_DCE=1, PE, aarch64 and riscv64)"
 exit 0

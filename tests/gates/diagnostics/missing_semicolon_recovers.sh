@@ -1201,8 +1201,8 @@ fn h(n) { var k = |x| { if (x == 0) { return Err(1); } return 5; }; return 5; }
 '"$UG" "error:<source>:3:35: expected '}', got ';'
 warning:<source>:4:56: a closure in \`h\` returns a \`: stack\` pair on another path but a SINGLE value here — the tag is dropped, so the caller reads this value as its TAG. Return a variant of the same enum on this path: \`Err(x)\` for a Result, \`None()\` for an Option.
 error:<source>:5:22: $UZ"
-if [ -n "$A64" ]; then   # x86_64 alone suspends one, so its false refusal is aarch64's
-    L0=$LEGS; LEGS=a64; CYRIUS_ASYNC=1; export CYRIUS_ASYNC
+if [ -n "$CXCC" ]; then   # every other backend suspends one, so a false refusal of f is cx's to show
+    L0=$LEGS; LEGS=cx; CYRIUS_ASYNC=1; export CYRIUS_ASYNC
     row U47 "an async fn, one that awaits below" 'include "lib/alloc.cyr"
 include "lib/async.cyr"
 '"$UF"'async fn f(): i64 { '"$UB"'
@@ -1210,7 +1210,7 @@ async fn h(): i64 { return 1; }
 async fn g(): i64 { var v = await h(); return v + zz; }
 syscall(60, 0);
 ' "error:<source>:4:41: expected '}', got ';'
-error:<source>:6:21: \`async fn\` mid-body suspend is x86-only so far (aarch64 has no coroutine frame yet)
+error:<source>:6:21: \`async fn\` mid-body suspend is not supported here (the cx backend has no coroutine frame yet)
 error:<source>:6:51: $UZ"
     LEGS=$L0; unset CYRIUS_ASYNC
 fi

@@ -28,10 +28,10 @@
 # mutant: define_stores_on src/frontend/lex/pp/macro.cyr PP_DEFINE "(max 16)\"); return 0; }" => "(max 16)\"); }" -> "pp define: #define past the cap was stored"
 # mutant: predefine_stores_on src/frontend/lex/pp/macro.cyr PP_PREDEFINE "return 0; }" => "}" -> "pp predefine: the cap in PP_PREDEFINE"
 #
-# The aarch64 and cx await rows cannot reach the cap: both targets refuse a mid-body
-# `await` BY NAME ("x86-only so far") before the suspend table fills. Each row asserts
-# that refusal OR the cap — never a bare rc 1, which any unrelated error would satisfy.
-# (This header used to call the cx row a vacuous pass; 6.6.11 made both rows real.)
+# The cx await row cannot reach the cap: cx refuses a mid-body `await` BY NAME before the
+# suspend table fills, and the row asks for that refusal. x86_64, aarch64 and riscv64 (the last two
+# since 6.8.4, when they got a coroutine frame) ask for the cap. Never a bare rc 1, which any unrelated
+# error would satisfy.
 #
 # Exit 77 (SKIP, 6.6.11) only when the gate cannot run at all (no compiler, no temp dir).
 set -u
@@ -54,6 +54,7 @@ comp() {
 # Cross compilers built FROM SOURCE with $CC, so a source revert flips the rows red
 # rather than being masked by a stale build/cycc_* binary.
 "$CC" < src/main_aarch64.cyr > "$D/cc_aa" 2>/dev/null && chmod +x "$D/cc_aa" || bad "aarch64 cross-compiler build failed"
+"$CC" < src/main_riscv64.cyr > "$D/cc_rv" 2>/dev/null && chmod +x "$D/cc_rv" || bad "riscv64 cross-compiler build failed"
 "$CC" < src/main_cx.cyr > "$D/cc_cx" 2>/dev/null && chmod +x "$D/cc_cx" || bad "cx cross-compiler build failed"
 
 # ── await: 600 suspend points in one coroutine (cap 63) ─────────────────────────────
@@ -73,16 +74,16 @@ comp() {
 comp "$CC" "$D/aw.cyr"
 [ "$rc" = 1 ] || bad "await x86: rc $rc, want 1 (139 = the _coro_rcp overflow)"
 grep -q 'too many `await` suspend points' "$D/err" || bad "await x86: cap message missing"
-AWAIT_STOP='too many `await` suspend points\|mid-body suspend is x86-only'
-if [ -x "$D/cc_aa" ]; then
-    comp "$D/cc_aa" "$D/aw.cyr"
-    [ "$rc" = 1 ] || bad "await aarch64: rc $rc, want 1"
-    grep -q "$AWAIT_STOP" "$D/err" || bad "await aarch64: neither the cap nor the named x86-only refusal"
-fi
+for w in aa rv; do
+    [ -x "$D/cc_$w" ] || continue
+    comp "$D/cc_$w" "$D/aw.cyr"
+    [ "$rc" = 1 ] || bad "await cc_$w: rc $rc, want 1 (139 = the _coro_rcp overflow)"
+    grep -q 'too many `await` suspend points' "$D/err" || bad "await cc_$w: cap message missing"
+done
 if [ -x "$D/cc_cx" ]; then
     comp "$D/cc_cx" "$D/aw.cyr"
     [ "$rc" = 1 ] || bad "await cx: rc $rc, want 1"
-    grep -q "$AWAIT_STOP" "$D/err" || bad "await cx: neither the cap nor the named x86-only refusal"
+    grep -q 'mid-body suspend is not supported here (the cx backend' "$D/err" || bad "await cx: the refusal does not name cx"
 fi
 
 # ── continue: no cap since 6.6.20 (RPF-05) ─────────────────────────────────────────────

@@ -1221,7 +1221,7 @@ _chk_gate "$ROOT/tests/gates/frontend/stub_body_type_checked.sh"
 # 6.7.11: inside a closure, `s.len` / `s.ptr` of a captured slice was "undefined variable 's'"
 # while `slice_len(&s)` read the copy. The fields read the captured copy (the user's decision (a),
 # 2026-10-13); a store into it is refused by name; host, cx and aarch64-qemu legs, and an async
-# coroutine row on the host. 6.7.12 (D29): an untyped `var q = p;` of a struct value is a typed copy
+# coroutine row on every leg but cx. 6.7.12 (D29): an untyped `var q = p;` of a struct value is a typed copy
 # (`q.y` in a fn and in a closure; a `*T`, an untyped impl self and an untyped global stay words);
 # + a PE (wine) leg and crossos/untyped_struct_name_copy.tcyr on every leg.
 _chk_gate "$ROOT/tests/gates/frontend/closure_captured_slice_fields.sh"
@@ -1700,12 +1700,14 @@ _chk_gate "$ROOT/tests/gates/codegen/wholeprogram_nop_compaction.sh"
 # the arithmetic still lands on the right number under restart-from-top, so a value assertion
 # passes on a compiler with no transform at all. Axis 2/3 are the anti-vacuous pair — an
 # `async fn` with no mid-body await must compile to BIT-IDENTICAL bytes, which is why the
-# transform is selected by the body rather than by the keyword.
+# transform is selected by the body rather than by the keyword. 6.8.4: aarch64 and riscv64 have a
+# coroutine frame of their own, and every axis but 3 runs on both (qemu).
 _chk_gate "$ROOT/tests/gates/frontend/coroutine_midbody_suspend.sh"
 # 6.8.4 — a vector verb in such a fn reads its operands from the coroutine's heap frame. The vector emitters read the
 # dead stack: every pointer+count verb crashed, an operation on three vector locals left its result unwritten, and a
 # vector passed to a fn arrived as garbage. 32 shapes, each against a plain fn with the same body, on x86_64,
-# CYRIUS_IR=3, CYRIUS_DCE=1 and PE (wine); and the vector shapes a coroutine still refuses by name, which PE compiles.
+# CYRIUS_IR=3, CYRIUS_DCE=1, PE (wine), aarch64 and riscv64 (qemu); and the vector shapes a coroutine still refuses by
+# name, which PE compiles.
 # Its mutants are its `# mutant:` lines.
 _chk_gate "$ROOT/tests/gates/codegen/coroutine_vector_operands.sh"
 # 6.7.11 (returns) — an `async fn` returning several values (declared `: (T1, T2[, T3])`, or
@@ -2556,7 +2558,8 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_type_arg_unknown_refused.sh"
 # 6.6.8 (bite 1b) — inside a coroutine `async fn`: fncallN / callptr / a closure call through the
 # HEAP-frame slot (ECALLIND called the stack slot: SIGSEGV), and a completed coroutine answers a
 # later force with its value instead of resuming its last suspend. Mutation-proven in the header.
-# 6.6.12 (B05, T8b): axis M — no dead jmp +0 after a coroutine's resume dispatch.
+# 6.6.12 (B05, T8b): axis M — no dead jmp +0 after a coroutine's resume dispatch. 6.8.4: every row but M on
+# aarch64 and riscv64 too, and three new ones: an await in a float expression, a far parameter, a frame past 4 KiB.
 _chk_gate "$ROOT/tests/gates/frontend/coroutine_fnptr_and_completion.sh"
 
 # 6.6.8 (bite 2) — every syscall a macOS build reaches is ROUTED on both Macs: each literal site

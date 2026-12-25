@@ -3674,14 +3674,16 @@ fn _rd_inst_exit(d): i64 {
 # OWN CreateFileW reroute. See docs/development/issues/archived/
 # 2026-09-16-mabda-cycc-nested-call-stack-misalignment.md. CHANGELOG [6.6.5]
 #
-# WHAT `_xdepth` COUNTS. Pending 8-byte pushes relative to the body-aligned rsp, i.e.
-# rsp == body_base - 8*_xdepth. Even depth ⇒ 16-aligned ⇒ a call is ABI-correct; odd depth
-# ⇒ the call site must pad. Only the x86 emitter moves it: aarch64 pushes 16-byte pairs
-# (`str x0,[sp,#-16]!`) so SP is aligned by construction, and cx has no machine stack.
-# Those forks leave it 0, which makes `_xd_check` below trivially true there.
+# WHAT `_xdepth` COUNTS. An expression's pending pushes, relative to the body-aligned sp. On x86
+# they are 8 bytes, i.e. rsp == body_base - 8*_xdepth: even depth ⇒ 16-aligned ⇒ a call is
+# ABI-correct; odd depth ⇒ the call site must pad. aarch64 and riscv64 push 16 bytes for each, so sp
+# is aligned by construction; they count since 6.8.4 for its other reader, the coroutine's suspend,
+# which saves the pending words in the heap frame (`_await_coro_suspend`, parse/expr/stamp.cyr). cx
+# has no machine stack and no coroutine: it leaves the count 0, and `_xd_check` below is trivially
+# true there.
 #
 # WHY A COUNTER AND NOT A REGISTER PROBE, and why it is only ADVISORY. The counter is a
-# compile-time model of a run-time quantity, so a codegen path that moves rsp behind its
+# compile-time model of a run-time quantity, so a codegen path that moves sp behind its
 # back (the PE syscall reroutes pop their args raw, and are mutually-exclusive branches
 # over the SAME pushed args — no linear counter can follow that) desyncs it. Those places
 # RESTORE it explicitly rather than pretend. `_xd_check` reports a desync and re-syncs; it
@@ -3707,8 +3709,8 @@ var _tcp_base = 0;
 # Report an expression-stack desync at a parser chokepoint and re-sync. `d0` is the depth
 # the construct was entered with; anything else on the way out means some emitter pushed or
 # popped without accounting for it. Capped output — a broken path would otherwise print per
-# token. Compiling cycc itself, the 314-file tcyr corpus, lib/, programs/ and cbt/ reports
-# zero of these on both the ELF and the PE target.
+# token. Compiling cycc itself, the tcyr corpus, lib/, programs/ and cbt/ reports zero of these on
+# every native target.
 fn _xd_check(S, d0, tag): i64 {
     if (_xdepth != d0) {
         if (_xd_bad < 200) {

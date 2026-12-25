@@ -21,13 +21,29 @@
 #
 # ⚠ `async`/`await` are gated behind CYRIUS_ASYNC=1, which is why this is a SHELL gate and
 # not a `.tcyr`: the tcyr runner cannot set an env var, so the cross-OS leg cannot carry it.
-# The transform itself is target-independent and its x86 guard is axis 4.
+# The transform itself is target-independent; where a local is found is each backend's own work. So
+# every axis but 3 runs on aarch64 and riscv64 too (qemu), which have a coroutine frame since 6.8.4,
+# and axis 4's refusals are asked of their compilers. cx has none and refuses such a fn by name
+# (coroutine_fnptr_and_completion.sh row cx G).
+#
+# mutant: a64_load_from_stack src/backend/aarch64/emit.cyr EFLLOAD "if (_ECORO_SLOT(S, idx) == 1) {" => "if (0 == 1) {" -> "aarch64"
+# mutant: a64_address_from_stack src/backend/aarch64/emit.cyr EFLADDR_X1 "if (_ECORO_SLOT(S, lli) == 1) {" => "if (0 == 1) {" -> "axis4: aarch64: exit 4"
+# mutant: a64_retptr_from_stack src/backend/aarch64/emit.cyr EFLADDR_X8 "if (_ECORO_SLOT(S, lli) == 1) {" => "if (0 == 1) {" -> "axis11: aarch64"
+# mutant: a64_ampersand_from_stack src/backend/aarch64/emit.cyr ELOAD_LOCAL_ADDR "if (fo >= 0) {" => "if (0 == 1) {" -> "axis9: aarch64: exit 91"
+# mutant: a64_signed_read_unsigned src/backend/aarch64/emit.cyr EFLLOAD_W "_a64_wsz(0 - width), 2)" => "_a64_wsz(0 - width), 1)" -> "axis12 aarch64"
+# mutant: a64_narrow_store_whole src/backend/aarch64/emit.cyr EFLSTORE_W "_a64_coro_mv(S, 0, idx, _a64_wsz(width), 0)" => "_a64_coro_mv(S, 0, idx + 1, _a64_wsz(width), 0)" -> "axis12 aarch64"
+# mutant: rv64_slot_from_stack src/backend/riscv64/emit.cyr _rv_sbase "if (_ECORO_SLOT(S, idx) == 0) {" => "if (0 == 0) {" -> "riscv64"
+# mutant: rv64_ampersand_from_stack src/backend/riscv64/emit.cyr ELOAD_LOCAL_ADDR "if (fo < 0) {" => "if (0 == 0) {" -> "axis9: riscv64: exit 91"
+# mutant: rv64_struct_at_named_slot src/backend/riscv64/emit.cyr _rv_abase "if (b == 6) { _rv_so = _ECORO_AGG_OFF(S, idx); }" => "" -> "riscv64"
+# mutant: aggregate_at_named_slot src/backend/common/runtime.cyr _ECORO_AGG_OFF "if (sp > 1) { b = idx - sp + 1; }" => "" -> "axis7"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: coroutine_midbody_suspend: cannot cd to $R"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: coroutine_midbody_suspend: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 WP="$T/wine"   # axis 12's PE leg: a private prefix — its wineserver stopped and its server dir removed on exit
 . "$R/tests/gates/gate.inc"
+ROOT=$R
+. "$R/tests/gates/drivers.inc"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL coroutine_midbody_suspend: no compiler at $CC"; exit 1; }
@@ -37,6 +53,28 @@ CC=${CYCC:-"$R/build/cycc"}
 "$CC" < "$R/src/main.cyr" > "$T/stage1" 2>"$T/e1" || {
   echo "FAIL coroutine_midbody_suspend: stage1 build failed"; sed -n 1,3p "$T/e1"; exit 1; }
 chmod +x "$T/stage1"
+
+# The compilers of the two word machines, from the same source. `word_legs <axis> <probe> <want>`: the axis's program,
+# which has just given <want> on x86_64, gives it there too.
+WORDS=''; WSKIP=''; WCC=''
+for d in $(drivers here=direct 'backend!=x86' 'backend!=cx'); do
+  a=$(drv "$d" backend)
+  "$T/stage1" < "$R/src/$d.cyr" > "$T/cc_$a" 2>"$T/e1" && [ -s "$T/cc_$a" ] || {
+    echo "FAIL coroutine_midbody_suspend: src/$d.cyr did not build"; sed -n 1,3p "$T/e1"; exit 1; }
+  chmod +x "$T/cc_$a"
+  WCC="$WCC cc_$a"
+  if command -v "$(drv "$d" runs)" > /dev/null 2>&1; then WORDS="$WORDS $a"
+  else echo "  SKIP coroutine_midbody_suspend: the $a legs ($(drv "$d" runs) not installed)"; WSKIP="$WSKIP $a"; fi
+done
+word_legs() {
+  for a in $WORDS; do
+    CYRIUS_ASYNC=1 "$T/cc_$a" < "$T/$2.cyr" > "$T/$2.$a" 2>"$T/$2.err" && [ -s "$T/$2.$a" ] || {
+      echo "FAIL coroutine_midbody_suspend $1: $a: $2 did not compile"; grep -m2 '^error' "$T/$2.err"; exit 1; }
+    chmod +x "$T/$2.$a"; wgot=0; (ulimit -c 0; timeout 60 "qemu-$a" "$T/$2.$a") > /dev/null 2>&1 || wgot=$?
+    [ "$wgot" -eq "$3" ] || {
+      echo "FAIL coroutine_midbody_suspend $1: $a: exit $wgot, want $3 as on x86_64 (what each number means: the axis's message in this file)"; exit 1; }
+  done
+}
 
 PRE='include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -89,6 +127,7 @@ if [ $got -ne 0 ]; then
   echo "  124     = it hung: a resume landed nowhere."
   exit 1
 fi
+word_legs axis1 a1 0
 
 # ── axis 2 — ANTI-VACUOUS: an `async fn` with NO mid-body await is UNCHANGED ─────────────
 # ⛔ THIS ROW IS WHY THE TRANSFORM IS SELECTED BY THE BODY AND NOT BY THE KEYWORD. Applying
@@ -110,6 +149,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/a2.cyr" > "$T/a2" 2>"$T/a2.err" || {
   echo "FAIL coroutine_midbody_suspend axis2: the no-await async fn did not compile"; grep -m2 '^error' "$T/a2.err"; exit 1; }
 chmod +x "$T/a2"; g2=0; "$T/a2" || g2=$?
 [ "$g2" -eq 42 ] || { echo "FAIL coroutine_midbody_suspend axis2: deferred-then-forced async gave $g2, expected 42."; echo "  The transform fired on a body with no suspend point and mistook its parameter for a frame."; exit 1; }
+word_legs axis2 a2 42
 
 # ── axis 3 — the shipped async fixtures must be bit-for-bit unaffected ───────────────────
 # Broader than axis 2: these are the programs that exercised the v6.3.11 semantics before
@@ -130,11 +170,13 @@ done
 # hard errors. This project's standing rule (v6.5.63 `#inline`, v6.5.67 `: stack` enums) is
 # that a capability gap says so.
 refuse() {   # refuse <label> <needle>
-  CYRIUS_ASYNC=1 "$T/stage1" < "$T/r.cyr" > /dev/null 2>"$T/r.err" && {
-    echo "FAIL coroutine_midbody_suspend axis4: $1 COMPILED — it must be refused, not miscompiled."; exit 1; }
-  grep -q "$2" "$T/r.err" || {
-    echo "FAIL coroutine_midbody_suspend axis4: $1 was refused without naming the reason."
-    sed -n 1,2p "$T/r.err" | sed 's/^/    /'; exit 1; }
+  for rcc in $WCC stage1; do   # x86_64 last: a caller reads its message in r.err
+    CYRIUS_ASYNC=1 "$T/$rcc" < "$T/r.cyr" > /dev/null 2>"$T/r.err" && {
+      echo "FAIL coroutine_midbody_suspend axis4: $1 COMPILED ($rcc) — it must be refused, not miscompiled."; exit 1; }
+    grep -q "$2" "$T/r.err" || {
+      echo "FAIL coroutine_midbody_suspend axis4: $1 was refused ($rcc) without naming the reason."
+      sed -n 1,2p "$T/r.err" | sed 's/^/    /'; exit 1; }
+  done
 }
 cat > "$T/r.cyr" <<EOF
 ${PRE}include "lib/simd.cyr"
@@ -191,6 +233,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/r.cyr" > "$T/rp" 2>"$T/rp.err" || {
 [ -s "$T/rp" ] || { echo "FAIL coroutine_midbody_suspend axis4: pointer-to-vector probe is empty"; exit 1; }
 chmod +x "$T/rp"; grp=0; "$T/rp" > /dev/null 2>&1 || grp=$?
 [ "$grp" -eq 0 ] || { echo "FAIL coroutine_midbody_suspend axis4: the pointer-to-vector async fns exit $grp (1 = coroutine, 2 = plain, want 95 each)"; exit 1; }
+word_legs axis4 r 0
 
 # 6.6.16 (C7) — a STRUCT over 8 B passed BY VALUE to an `async fn`, in a coroutine AND in a plain
 # async fn. Such a parameter is copied in the callee's prologue (`_sptr_params_localize`), and an
@@ -260,6 +303,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/r.cyr" > "$T/rs" 2>"$T/rs.err" || {
 [ -s "$T/rs" ] || { echo "FAIL coroutine_midbody_suspend axis4: the struct-parameter anti-vacuous probe is empty"; exit 1; }
 chmod +x "$T/rs"; grs=0; "$T/rs" > /dev/null 2>&1 || grs=$?
 [ "$grs" -eq 0 ] || { echo "FAIL coroutine_midbody_suspend axis4: the *P3 / <= 8 B / Str async parameters exit $grs (1-3 = *P3, 4-6 = B1, 7 = Str)"; exit 1; }
+word_legs axis4 r 0
 
 # ── axis 4b — a BY-VALUE STRUCT RETURN from an `async fn` (6.6.6) ────────────────────────
 # A Future carries ONE i64 (`future_force` returns what the body left in rax), so the two
@@ -299,6 +343,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/r8.cyr" > "$T/r8" 2>"$T/r8.err" || {
 chmod +x "$T/r8"; g8=0; "$T/r8" > /dev/null 2>&1 || g8=$?
 [ "$g8" -eq "$as_want" ] || {
   echo "FAIL coroutine_midbody_suspend axis4b: the 8-byte struct return exits $g8, want $as_want"; exit 1; }
+word_legs axis4b r8 "$as_want"
 
 # ── axis 4c — a VALUE-FORM VECTOR RETURN from an `async fn` (6.6.6, bite 16 review) ──────
 # The same "a Future carries ONE i64" limit as 4b, one type class over — and it survived 4b
@@ -335,6 +380,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/rv.cyr" > "$T/rv" 2>"$T/rv.err" || {
 chmod +x "$T/rv"; gv=0; "$T/rv" > /dev/null 2>&1 || gv=$?
 [ "$gv" -eq "$vs_a" ] || {
   echo "FAIL coroutine_midbody_suspend axis4c: the sync vector return exits $gv, want $vs_a"; exit 1; }
+word_legs axis4c rv "$vs_a"
 
 # ── axis 5 — MULTI-PARAMETER coroutines (v6.5.70; refused outright at v6.5.69) ───────────
 # The constructor pre-binds arguments into coroutine-frame slots. This is the SAME machinery
@@ -369,6 +415,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/a5.cyr" > "$T/a5" 2>"$T/a5.err" || {
   echo "FAIL coroutine_midbody_suspend axis5: the 3-parameter coroutine did not compile"; grep -m2 '^error' "$T/a5.err"; exit 1; }
 chmod +x "$T/a5"; g5=0; timeout 30 "$T/a5" || g5=$?
 [ "$g5" -eq 0 ] || { echo "FAIL coroutine_midbody_suspend axis5: 3-param coroutine exit $g5 (201 = a+b+c wrong, 101+ = body top re-ran)"; exit 1; }
+word_legs axis5 a5 0
 
 # ── axis 6 — a suspend INSIDE A LOOP, which is the filed consumer shape ──────────────────
 # stiva's `exec -it` relay is a loop that awaits mid-body; a transform that only handled
@@ -406,6 +453,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/a6.cyr" > "$T/a6" 2>"$T/a6.err" || {
   echo "FAIL coroutine_midbody_suspend axis6: the in-loop suspend did not compile"; grep -m2 '^error' "$T/a6.err"; exit 1; }
 chmod +x "$T/a6"; g6=0; timeout 30 "$T/a6" || g6=$?
 [ "$g6" -eq 0 ] || { echo "FAIL coroutine_midbody_suspend axis6: suspend inside a loop gave $g6 (201 = accumulator wrong across iterations)"; exit 1; }
+word_legs axis6 a6 0
 
 # ── axis 7 — &local across a suspend (v6.5.70; refused at v6.5.69) ───────────────────────
 cat > "$T/a7.cyr" <<EOF
@@ -435,6 +483,7 @@ CYRIUS_ASYNC=1 "$T/stage1" < "$T/a7.cyr" > "$T/a7" 2>"$T/a7.err" || {
   echo "FAIL coroutine_midbody_suspend axis7: &local in a coroutine did not compile"; grep -m2 '^error' "$T/a7.err"; exit 1; }
 chmod +x "$T/a7"; g7=0; timeout 30 "$T/a7" || g7=$?
 [ "$g7" -eq 0 ] || { echo "FAIL coroutine_midbody_suspend axis7: a local array did not survive two suspends (exit $g7)"; exit 1; }
+word_legs axis7 a7 0
 
 # ── axis 8 — ARITY LADDER: the v6.5.69 silent miscompile ─────────────────────────────────
 # `async fn` at 7+ parameters returned code-address-shaped garbage, exit 0, no diagnostic,
@@ -468,6 +517,7 @@ chmod +x "$T/a8"; g8=0; timeout 30 "$T/a8" || g8=$?
   echo "FAIL coroutine_midbody_suspend axis8: exit $g8 — 71/81 = the async form is wrong at that"
   echo "  arity while 60/70/80 (the 6-param async and the PLAIN fns) would have been correct."
   exit 1; }
+word_legs axis8 a8 0
 
 # ── axis 9 — THE ADDRESS OF A STRUCT LOCAL IN A COROUTINE (6.6.5) ────────────────────────
 # ⛔ `EFLADDR` / `EFLADDR_X1` emitted `lea rN, [rbp - disp]` unconditionally, so every
@@ -608,6 +658,7 @@ chmod +x "$T/a9"; g9=0; timeout 30 "$T/a9" || g9=$?
   echo "  LITERAL; 98/99 = a 4-word literal (and its stores running past the block into the next"
   echo "  local, which the \`guard\` word catches). Controls are the non-async fns."
   exit 1; }
+word_legs axis9 a9 0
 
 # ── axis 10 — THE REACTOR RESUMES A COROUTINE WHOSE AWAIT DID NOT PARK (6.6.11) ──────────
 # ⛔ Every backend's `_async_step` marked a task that returned still-READY as DONE. A coroutine
@@ -680,6 +731,7 @@ chmod +x "$T/a10"; g10=0; timeout 30 "$T/a10" > /dev/null 2>&1 || g10=$?
   echo "  4 = async_with_timeout did not report the deadline; 124 = a task parked on an fd (or the"
   echo "  deadline sentinel) starved behind a coroutine that never parks."
   exit 1; }
+word_legs axis10 a10 0
 
 # ── axis 11 — A CLOSURE'S CAPTURE OF A MULTI-WORD LOCAL IN A COROUTINE (6.7.9) ─────────────
 # ⛔ The closure's env copy walked its SOURCE by slot index (word k from slot base - k, the stack
@@ -767,6 +819,7 @@ chmod +x "$T/a11"; g11=0; timeout 30 "$T/a11" || g11=$?
   echo "  10 a slice, 11 scalars around a struct, 12 a nested closure). Words reversed = the env copy walked"
   echo "  the coroutine frame by slot index (_cl_emit_cap_word)."
   exit 1; }
+word_legs axis11 a11 0
 
 
 # ── axis 12 — A NARROW PARAMETER OR LOCAL OF A COROUTINE (6.7.17, the user's decision D27) ──────
@@ -789,8 +842,8 @@ chmod +x "$T/a11"; g11=0; timeout 30 "$T/a11" || g11=$?
 # a word (N28: `*i64` `+= 1`, `*u64` `= q + 2`, `*f64`, `**i64` through `&p`). Each async row is
 # compared with its literal value AND a plain-fn control with the same body (D72's answer); `trash()`
 # runs between forces. Legs: x86_64, CYRIUS_IR=3 (its LASE / DCE / DSE see the narrow coroutine
-# nodes), PE (wine, a private prefix). aarch64 and cx refuse a suspending `async fn` (axis 4's x86
-# guard); x86 Mach-O shares this emitter and ran on ach by hand (6.7.17).
+# nodes), PE (wine, a private prefix), aarch64 and riscv64 (qemu, 6.8.4: each has a ladder of its own).
+# cx refuses a suspending `async fn`; x86 Mach-O shares this emitter and ran on ach by hand (6.7.17).
 # MUTATION LEDGER (2026-10-22, a copy of src/ mutated, stage1 rebuilt from it; every leg alike):
 #   the pre-fix src (e65604d5d)                      -> R prints `98304 511 255 -32768`; the rows
 #     probe refused ("a sub-word local in an `async fn` is not supported yet"), N28's a28 alone too
@@ -940,14 +993,15 @@ var e = main();
 syscall(60, e);
 EOF
 A12_WANT='-32768 255 255 -32768 '
+A12_CC="$T/stage1"
 a12_skip=0
 a12_red=0
-# a12_leg <label> <runner or ""> [ENV=V]: the repro prints A12_WANT, the rows probe exits 0.
+# a12_leg <label> <runner or ""> [ENV=V] ($A12_CC compiles): the repro prints A12_WANT, the rows probe exits 0.
 a12_leg() {
   for p in a12r a12; do
     rc=0
-    if [ -n "${3:-}" ]; then env CYRIUS_ASYNC=1 "$3" "$T/stage1" < "$T/$p.cyr" > "$T/$p.bin" 2> "$T/$p.err" || rc=$?
-    else CYRIUS_ASYNC=1 "$T/stage1" < "$T/$p.cyr" > "$T/$p.bin" 2> "$T/$p.err" || rc=$?; fi
+    if [ -n "${3:-}" ]; then env CYRIUS_ASYNC=1 "$3" "$A12_CC" < "$T/$p.cyr" > "$T/$p.bin" 2> "$T/$p.err" || rc=$?
+    else CYRIUS_ASYNC=1 "$A12_CC" < "$T/$p.cyr" > "$T/$p.bin" 2> "$T/$p.err" || rc=$?; fi
     if [ "$rc" -ne 0 ] || [ ! -s "$T/$p.bin" ]; then
       echo "  FAIL axis12 $1 $p: did not build (rc $rc): $(grep '^error' "$T/$p.err" | head -1)"; a12_red=$((a12_red + 1)); continue; fi
     chmod +x "$T/$p.bin"
@@ -971,6 +1025,7 @@ if command -v wine > /dev/null 2>&1; then
     "$T" "$WP" "$T/whome" "$T/whome" > "$T/winrun"; chmod +x "$T/winrun"
   a12_leg "PE (wine)" "$T/winrun" CYRIUS_TARGET_WIN=1
 else echo "  SKIP coroutine_midbody_suspend axis12: the PE leg (wine not installed)"; a12_skip=1; fi
+for a in $WORDS; do A12_CC="$T/cc_$a"; a12_leg "$a (qemu)" "qemu-$a"; done
 [ "$a12_red" -eq 0 ] || {
   echo "FAIL coroutine_midbody_suspend axis12: $a12_red leg(s) red — a coroutine's narrow parameter or local"
   echo "  does not hold its type's value (N<row>: 1-6 a parameter of each width, 7-12 each width's += 1 wrap,"
@@ -979,6 +1034,7 @@ else echo "  SKIP coroutine_midbody_suspend axis12: the PE leg (wine not install
   echo "  local whose pointee is a word: *i64 / *u64 / *f64 / **i64)."
   exit 1; }
 
-if [ "$a12_skip" -eq 1 ]; then echo "SKIP coroutine_midbody_suspend: every axis that ran passed, but axis 12's PE leg could not run (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / IR=3 / PE) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical"
+[ "$a12_skip" -eq 0 ] || WSKIP="$WSKIP PE"
+[ -z "$WSKIP" ] || { echo "SKIP coroutine_midbody_suspend: every leg that ran passed, not run:$WSKIP (exit 77: a SKIP, not a PASS)"; exit 77; }
+echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / IR=3 / PE / aarch64 / riscv64) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical · all of it on aarch64 and riscv64 too"
 exit 0

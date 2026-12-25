@@ -64,7 +64,7 @@ var _BACKEND_VEC_IN_PLACE = 1;   # 6.8.2: EMIT_VEC_DIRECT / 2, EVLANE_LD, EPROV_
 var _BACKEND_VEC_BUILD = 1;      # 6.8.0: v0 (and v1), EVLANES below
 var _BACKEND_JUMP_TABLE = 0;
 var _BACKEND_REGALLOC = 0;       # the float class (v16-v31, EFREG_*) alone
-var _BACKEND_CORO = 0;
+var _BACKEND_CORO = 1;           # x9 reaches its frame (_a64_coro below)
 var _BACKEND_SC_ARITY = 0;
 fn _backend_exit_nr(n): i64 {    # its own exit and exit_group; x86_64's 231 is munlockall here
     if (n == 93 || n == 94) { return 1; }
@@ -137,10 +137,12 @@ fn EMOVI(S, v): i64 {
 
 # === Stack operations ===
 # aarch64 has no push/pop — use STP/LDP with SP
+# 6.8.4: every push and pop of an expression's value counts in `_xdepth` (common/util.cyr), one whatever its 16 bytes:
+# an `await` in the middle of an expression saves what is pending in the coroutine's frame. CHANGELOG [6.8.4]
 # push x0: STR x0, [sp, #-16]! (pre-decrement)
-fn EPUSHR(S): i64 { EW(S, 0xF81F0FE0); _last_push_cp = GCP(S); return 0; }   # str x0, [sp, #-16]!
+fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; EW(S, 0xF81F0FE0); _last_push_cp = GCP(S); return 0; }
 # pop x1 (into scratch): LDR x1, [sp], #16 (post-increment)
-fn EPOPC(S): i64 { EW(S, 0xF84107E1); return 0; }     # ldr x1, [sp], #16
+fn EPOPC(S): i64 { _xdepth = _xdepth - 1; EW(S, 0xF84107E1); return 0; }     # ldr x1, [sp], #16
 # 6.6.7 — the defer walker's save area: the whole return convention, not x0 alone — a call in a
 # defer body clobbered the rest. x0:x1 is the AAPCS64 16-byte struct pair (P2), x2 the value-form
 # Ok/Err payload and multi-return second value, x3 the arity-3 slot, q0:q1 the vector returns.
@@ -168,6 +170,7 @@ fn EDEFER_RESTORE(S): i64 {
 }
 # pop x0: LDR x0, [sp], #16 (post-indexed)
 fn EPOPR(S): i64 {
+    _xdepth = _xdepth - 1;
     if (GCP(S) == _last_push_cp) {
         # v5.6.9: adjacent push+pop = no-op. Rewind past the 4-byte push.
         SCP(S, GCP(S) - 4);
@@ -2398,6 +2401,8 @@ fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
 # arch-specific encoding is mandatory not optional.
 fn ELOAD_LOCAL_ADDR(S, adisp): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
+    var fo = _ECORO_DISP_OFF(S, adisp);
+    if (fo >= 0) { return _a64_coro_addr(S, 0, fo); }
     var disp_abs = 0 - adisp;
     if (disp_abs <= 4095) {
         # SUB X0, X29, #imm12: 0xD10003A0 | (imm12 << 10)
@@ -2620,6 +2625,11 @@ fn ECLNORM(S, idx): i64 {
 }
 
 fn ECALLIND(S, idx): i64 {
+    if (_ECORO_SLOT(S, idx) == 1) {
+        _a64_coro_mv(S, 6, idx, 3, 1);
+        EW(S, 0xD63F00C0);                   # blr x6
+        return 0;
+    }
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -2661,6 +2671,7 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 # native compiler, 8 B) becomes one 4-byte `mov`. x0 itself is unchanged either way, and the pops
 # after it (into x(N-1) .. x0) read the stack below as before. CHANGELOG [6.7.20]
 fn EPOPARG(S, n): i64 {
+    _xdepth = _xdepth - 1;
     if (GCP(S) == _last_push_cp) {
         SCP(S, GCP(S) - 4);
         _last_push_cp = 0 - 1;
@@ -2736,6 +2747,7 @@ fn ECALLPOPS(S, n): i64 {
     }
     # Step 3: drop the 6 reg-arg slots: add sp, sp, #96 (16-aligned throughout).
     EW(S, 0x910003FF | (96 << 10));
+    _xdepth = _xdepth - 6;
     return 0;
 }
 
@@ -2752,6 +2764,7 @@ fn ECALLPOPS(S, n): i64 {
 fn ECALLCLEAN(S, n): i64 {
     if (n > 6) {
         var extra = (n - 6) * 16;
+        _xdepth = _xdepth - (n - 6);
         if (extra < 4096) {
             EW(S, 0x910003FF | (extra << 10));                    # add sp, sp, #extra
         } elif (extra <= 0xFFFFFF) {
@@ -2776,6 +2789,7 @@ fn ECALLCLEAN(S, n): i64 {
 #   add x8, x29, #abs_disp     ; or sub if negative
 fn EFLADDR_X8(S, lli): i64 {
     _prov_read(lli);
+    if (_ECORO_SLOT(S, lli) == 1) { return _a64_coro_addr(S, 8, _ECORO_AGG_OFF(S, lli)); }
     var disp = 0 - ((lli + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     var abs = 0 - disp;
@@ -2912,6 +2926,7 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
 #   Same as LDUR but opc = 10 (128-bit store). Base: 0x3C8003A0.
 fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
     if (_lb_held(S, idx) == 1) { return 0; }   # 6.8.0: built in v0 (v1)
+    _ECORO_NO_VEC(S);
     _prov_read(idx);   # first: a load left out leaves no word for the harvest to see (`_a64_names`)
     if (_vr_has(S, idx, 1) == 1) { return 0; }   # 6.8.2: just stored from there
     var disp_lo = 0 - ((idx + 1) * 8);
@@ -2938,6 +2953,7 @@ fn EFLLOAD_F64V2_PAIR(S, idx): i64 {
 # stack-local (named slot at disp_lo = lo half, filler at
 # disp_lo+8 = hi half). Same layout as v5.10.32's x86 XMM0.
 fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
+    _ECORO_NO_VEC(S);
     _prov_kill(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
@@ -2968,6 +2984,7 @@ fn EFLSTORE_F64V2_PAIR(S, idx): i64 {
 # ESTRUCT_BYVAL_COPY instead).
 fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
     if (_lb_held(S, idx) == 1) { return 0; }   # 6.8.0: built in v0 (v1)
+    _ECORO_NO_VEC(S);
     _prov_read(idx);   # first, as above
     if (_vr_has(S, idx, 2) == 1) { return 0; }   # 6.8.2: just stored from there
     var disp_lo = 0 - ((idx + 1) * 8);
@@ -3006,6 +3023,7 @@ fn EFLLOAD_F64V4_PAIR(S, idx): i64 {
 #   STR Q0, [x9, #0]  = 0x3D800120
 #   STR Q1, [x9, #16] = 0x3D800521
 fn EFLSTORE_F64V4_PAIR(S, idx): i64 {
+    _ECORO_NO_VEC(S);
     _prov_kill(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) {
@@ -3046,6 +3064,7 @@ fn EFLSTORE_F64V4_PAIR(S, idx): i64 {
 # ⛔ 6.7.7 — the high word goes to x2 as well (`mov x2, x1`): the multi-value slot that `var a, b =
 # f();` drains and `rethi()` reads, where AAPCS64's pair is x0:x1 (both are rdx on x86). CHANGELOG [6.7.7]
 fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
+    _ECORO_NO_PAIR(S);
     _prov_read(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
@@ -3071,6 +3090,7 @@ fn EFLLOAD_STRUCT_INT_PAIR(S, idx): i64 {
 # Receives X0+X1 into the caller's 2-slot stack-local after the
 # callee returns.
 fn EFLSTORE_STRUCT_INT_PAIR(S, idx): i64 {
+    _ECORO_NO_PAIR(S);
     _prov_kill(idx);
     var disp_lo = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
@@ -3139,6 +3159,7 @@ fn ESTOREPARM_F64V4(S, simd_ord, named_idx): i64 {
 # 0x3CC003A0 + N; deep-frame fallback ldr q<N> base 0x3DC00120 + N.
 fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
     _prov_read(named_idx);
+    if (_ECORO_SLOT(S, named_idx) == 1) { return _vq_li(S, 1, simd_ord & 0x1F, 1, named_idx); }
     var disp_lo = 0 - ((named_idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
     if (disp_lo >= 0 - 256) {
@@ -3153,6 +3174,7 @@ fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
 
 fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 {
     _prov_read(named_idx);
+    if (_ECORO_SLOT(S, named_idx) == 1) { return _vq_li(S, 1, simd_ord & 0x1F, 2, named_idx); }
     var disp_lo = 0 - ((named_idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
     var disp_hi = disp_lo + 16;
@@ -3169,11 +3191,47 @@ fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 {
     return 0;
 }
 
+# ================================================================
+# A coroutine's locals (6.8.4): in the heap object whose address is in its stack slot `_coro_base`
+# ================================================================
+# backend/common/runtime.cyr's THE COROUTINE FRAME says which slots are there, and where. x9 is what a far stack slot is
+# reached through too, so nothing waits in it where a slot is read or written.
+#
+# x<rb> = the object's address plus `off` rounded down to 4 KiB; the rest is answered, for the instruction after it.
+fn _a64_coro(S, rb, off): i64 {
+    var d = 0 - (_coro_base + 1) * 8 - _cur_fn_ret_stash;
+    EW(S, 0xF84003A0 | ((d & 0x1FF) << 12) | rb);                                     # ldur xRB, [x29, #d]
+    if (off > 4095) { EW(S, 0x91400000 | ((off >> 12) << 10) | (rb << 5) | rb); }     # add xRB, xRB, #hi, lsl #12
+    return off & 4095;
+}
+# The local at `idx` moved to or from x<rt>, 1 << `sz` bytes of it: `op` 0 stores, 1 loads, and 2 loads a signed value
+# (of eight bytes there is no such load). An offset is a multiple of 8, so every size takes it as its immediate.
+fn _a64_coro_mv(S, rt, idx, sz, op): i64 {
+    if (sz == 3 && op == 2) { op = 1; }
+    var lo = _a64_coro(S, 9, _ECORO_OFF(S, idx));
+    EW(S, 0x39000120 | (sz << 30) | (op << 22) | ((lo >> sz) << 10) | rt);
+    return 0;
+}
+# x<rd> = the address of what is at `off` in the object.
+fn _a64_coro_addr(S, rd, off): i64 {
+    var lo = _a64_coro(S, 9, off);
+    EW(S, 0x91000120 | (lo << 10) | rd);                                              # add xRD, x9, #lo
+    return 0;
+}
+# A width of 1, 2 or 4 bytes as a size field, and 8 for any other.
+fn _a64_wsz(w): i64 {
+    if (w == 1) { return 0; }
+    if (w == 2) { return 1; }
+    if (w == 4) { return 2; }
+    return 3;
+}
+
 # Local variable load: ldur x0, [x29, #-offset]
 # v5.9.26: account for `_cur_fn_ret_stash` so locals in
 # struct-returning fns don't overlap the X8 retptr stash slot.
 fn EFLLOAD(S, idx): i64 {
     _prov_read(idx);
+    if (_ECORO_SLOT(S, idx) == 1) { return _a64_coro_mv(S, 0, idx, 3, 1); }
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -3190,6 +3248,7 @@ fn EFLLOAD(S, idx): i64 {
 # v5.9.26: account for `_cur_fn_ret_stash` (see EFLLOAD note).
 fn EFLSTORE(S, idx): i64 {
     _prov_kill(idx);
+    if (_ECORO_SLOT(S, idx) == 1) { return _a64_coro_mv(S, 0, idx, 3, 0); }
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -3233,6 +3292,7 @@ fn EFLSTORE(S, idx): i64 {
 # locals.
 fn EFLADDR(S, lli): i64 {
     _prov_read(lli);
+    if (_ECORO_SLOT(S, lli) == 1) { return _a64_coro_addr(S, 0, _ECORO_AGG_OFF(S, lli)); }
     var disp = (lli + 1) * 8;     # positive magnitude — locals below x29
     if (_cur_fn_ret_stash > 0) { disp = disp + _cur_fn_ret_stash; }
     if (disp <= 4095) {
@@ -3251,6 +3311,7 @@ fn EFLADDR(S, lli): i64 {
 
 fn EFLADDR_X1(S, lli): i64 {
     _prov_read(lli);
+    if (_ECORO_SLOT(S, lli) == 1) { return _a64_coro_addr(S, 1, _ECORO_AGG_OFF(S, lli)); }
     var disp = (lli + 1) * 8;
     if (_cur_fn_ret_stash > 0) { disp = disp + _cur_fn_ret_stash; }
     if (disp <= 4095) {
@@ -3266,6 +3327,10 @@ fn EFLADDR_X1(S, lli): i64 {
 # Width-aware local load: ldurb/ldurh/ldur w0/ldur x0 from [x29, #-offset]
 fn EFLLOAD_W(S, idx, width): i64 {
     _prov_read(idx);
+    if (_ECORO_SLOT(S, idx) == 1) {
+        if (width < 0) { return _a64_coro_mv(S, 0, idx, _a64_wsz(0 - width), 2); }
+        return _a64_coro_mv(S, 0, idx, _a64_wsz(width), 1);
+    }
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -3300,6 +3365,7 @@ fn EFLLOAD_W(S, idx, width): i64 {
 # Width-aware local store: sturb/sturh/stur w0/stur x0 to [x29, #-offset]
 fn EFLSTORE_W(S, idx, width): i64 {
     _prov_kill(idx);
+    if (_ECORO_SLOT(S, idx) == 1) { return _a64_coro_mv(S, 0, idx, _a64_wsz(width), 0); }
     var disp = 0 - ((idx + 1) * 8);
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
@@ -3610,7 +3676,13 @@ fn ASM_PARAM_LOAD(S, noff): i64 {
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 11) { ERR(S); }      # )
     STI(S, GTI(S) + 1);
-    var below = (_asm_param_slot(S, idx) + 1 + _cur_fn_regalloc) * 8 + _cur_fn_ret_stash;
+    var slot = _asm_param_slot(S, idx);
+    if (_ECORO_SLOT(S, slot) == 1) {   # 6.8.4: in a coroutine's heap frame, reached through the register itself too
+        var lo = _a64_coro(S, reg, _ECORO_OFF(S, slot));
+        EW(S, 0xF9400000 | ((lo / 8) << 10) | (reg << 5) | reg);  # ldr reg, [reg, #lo]
+        return 0;
+    }
+    var below = (slot + 1 + _cur_fn_regalloc) * 8 + _cur_fn_ret_stash;
     if (below <= 256) {
         EW(S, 0xF8400000 | (((0 - below) & 0x1FF) << 12) | (29 << 5) | reg);
         return 0;
@@ -3753,6 +3825,7 @@ fn EFARG(S, k): i64 {
 var _fx_d = 0;
 var _fx_s = 0;
 fn _fx_opnds(S, tk, k): i64 {
+    _xdepth = _xdepth - 1;   # the left operand's push, popped or taken back
     var c = GCP(S);
     var t = _fx_scan(S, tk >> 4, c);
     _fx_d = 0;
@@ -5253,6 +5326,7 @@ fn _a64fr_xuse(w, t): i64 {
 # v0 (v0:v1 where `n` is 2) has just been stored in vector local `li`.
 var _vr_w = 0;   # the end of the last such store, for `_a64_dead_stores` (never lowered: a stale one costs a look)
 fn _vr_set(S, li, n): i64 {
+    if (_cur_fn_coro == 1) { _vr_cp = 0 - 1; return 0; }   # 6.8.4: in its heap frame, which no reader here knows
     _vr_cp = GCP(S);
     _vr_w = _vr_cp;
     _vr_li = li;
@@ -5320,6 +5394,15 @@ fn _vq_mv(S, ld, x, n, disp): i64 {
     if (n == 2) { EW(S, 0x3D800520 | (ld << 22) | (x + 1)); }                             # .. q<x+1>, [x9, #16]
     return 0;
 }
+# The same for vector local `li`, in the stack frame or a coroutine's. That one's is a multiple of 8 from the object,
+# not always of 16, so it is reached by its address. CHANGELOG [6.8.4]
+fn _vq_li(S, ld, x, n, li): i64 {
+    if (_ECORO_SLOT(S, li) == 0) { return _vq_mv(S, ld, x, n, _F64V_DISP(li)); }
+    _a64_coro_addr(S, 9, _ECORO_AGG_OFF(S, li));
+    EW(S, 0x3D800120 | (ld << 22) | x);                                                   # ldr / str q<x>, [x9]
+    if (n == 2) { EW(S, 0x3D800520 | (ld << 22) | (x + 1)); }                             # .. q<x+1>, [x9, #16]
+    return 0;
+}
 # v<d> = v<a> OP v<b>, four f32 lanes or (`dbl` 1) two f64 ones; op 0 add, 1 sub, 2 mul, 3 div.
 fn _vq_op(S, op, dbl, d, a, b): i64 {
     var w = 0x4E20D400;                  # fadd
@@ -5340,14 +5423,14 @@ fn _vq_direct(S, op, dst_li, a_li, b_li, dbl, n): i64 {
     var b = n;
     if (_vr_has(S, a_li, n) == 0) {
         if (_vr_has(S, b_li, n) == 1) { a = n; b = 0; }
-        _vq_mv(S, 1, a, n, _F64V_DISP(a_li));
+        _vq_li(S, 1, a, n, a_li);
     }
     if (b_li == a_li) { b = a; }
-    elif (b != 0) { _vq_mv(S, 1, b, n, _F64V_DISP(b_li)); }
+    elif (b != 0) { _vq_li(S, 1, b, n, b_li); }
     _vq_op(S, op, dbl, 0, a, b);
     if (n == 2) { _vq_op(S, op, dbl, 1, a + 1, b + 1); }
     _prov_kill(dst_li);
-    _vq_mv(S, 0, 0, n, _F64V_DISP(dst_li));
+    _vq_li(S, 0, 0, n, dst_li);
     return _vr_set(S, dst_li, n);
 }
 fn EMIT_VEC_DIRECT(S, op, dst_li, a_li, b_li, dbl): i64 { return _vq_direct(S, op, dst_li, a_li, b_li, dbl, 1); }
@@ -5386,10 +5469,10 @@ fn EVEC_ARG(S, src, dst, w): i64 {
     _prov_read(src);
     if (_vr_has(S, src, w / 2) == 0) {
         x = 2;
-        _vq_mv(S, 1, x, w / 2, _F64V_DISP(src));
+        _vq_li(S, 1, x, w / 2, src);
     }
     _prov_kill(dst);
-    _vq_mv(S, 0, x, w / 2, _F64V_DISP(dst));
+    _vq_li(S, 0, x, w / 2, dst);
     return 1;
 }
 fn EPROV_HARVEST(S, win_s, lo): i64 {
