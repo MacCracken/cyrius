@@ -2622,6 +2622,25 @@ DXGI GPU enumeration on Windows (PE/x86_64); dispatches COM vtable methods via c
 | `dxgi_vram_bytes` | `dxgi_vram_bytes() → bytes` | Dedicated VRAM of primary GPU (index 0) via CreateDXGIFactory1 → EnumAdapters1 → GetDesc1 |
 | `dxgi_adapter_vram_bytes` | `dxgi_adapter_vram_bytes(index) → bytes` | Dedicated VRAM of adapter at index via DXGI COM dispatch |
 
+### sbi.cyr (6.8.4)
+
+The firmware calls of a riscv64 kernel image (`kernel;`): a console, power off and restart, before the program has a
+driver. They are the RISC-V Supervisor Binary Interface's, which OpenSBI answers on QEMU's `virt` machine and on boards.
+Includes nothing. Outside a riscv64 kernel image there is no firmware to ask: `sbi_has` is 0, `sbi_boot_dtb` is 0 and
+every other fn is -2, on riscv64 Linux as on every other target (`sbi_write` and `sbi_puts` of no bytes are 0).
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `sbi_putc` | `sbi_putc(c) → 0/error` | The low byte of `c` to the firmware's console: by the debug console extension, or by the old console call where the firmware lacks it or refuses the byte. A firmware may have neither: an error, and nothing printed |
+| `sbi_write` | `sbi_write(p, n) → 0/error` | The `n` bytes at `p`; stops at the first that does not go out |
+| `sbi_puts` | `sbi_puts(s) → 0/error` | The NUL-terminated string `s` |
+| `sbi_shutdown` | `sbi_shutdown() → error` | The machine off, by the system reset extension or, where that is missing, the old shutdown call. Comes back only when it fails |
+| `sbi_reboot` | `sbi_reboot() → error` | A cold reboot, by the system reset extension. Comes back only when it fails |
+| `sbi_boot_hart` | `sbi_boot_hart() → hart` | The number of the core the image runs on, as the firmware passed it; not always 0 |
+| `sbi_boot_dtb` | `sbi_boot_dtb() → addr/0` | The device tree the firmware passed (big-endian, 0xD00DFEED first) |
+| `sbi_has` | `sbi_has(ext) → 0/1` | 1 when the firmware has extension `ext` |
+| `sbi_call` | `sbi_call(ext, fid, x0, x1, x2) → 0/error` | Any call by its numbers, with three arguments. The error is the answer (-2: not supported); the value a call gives beside it is not returned |
+
 
 ## Testing & Internal Tooling
 
@@ -2749,7 +2768,7 @@ documented separately** — their public surface is the parent module's (above):
 
 ---
 
-> **Coverage note** (re-derived at 6.8.1): **67 of the 115 `lib/*.cyr` modules** have their
+> **Coverage note** (re-derived at 6.8.4): **68 of the 116 `lib/*.cyr` modules** have their
 > own section here, plus the five public `lib/unicode/` modules (whose six data / decoder
 > sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
 > `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**

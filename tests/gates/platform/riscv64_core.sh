@@ -26,7 +26,8 @@
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
 #            constants; frames up to 70,000 bytes, nought to twenty parameters; branches, loops, a deep tail call; jumps,
 #            calls and conditions over more than 1 MiB) print what the same source prints on x86_64: as built, with --pie, and with
-#            CYRIUS_WX=0
+#            CYRIUS_WX=0. (6.8.4) lib/sbi.cyr's call to the firmware is not made in a Linux program, where the same
+#            instruction with the number 93 is an exit
 #
 # `--write` writes words.txt anew from the emitters and llvm-mc: read the diff, the assembly is what is judged.
 #
@@ -68,6 +69,7 @@
 # mutant: kernel_registers_named_too_early src/backend/riscv64/emit.cyr EKERNEL_START "    _rv_k_regs = GCP(S);\n" => "    if (_find_gvar_by_name(S, \"_sbi_a0\", 7) >= 0) { _rv_k_regs = GCP(S); }\n" -> "image: a0 and a1 in a kernel image's globals (below)"
 # mutant: sret_is_mret src/backend/riscv64/emit.cyr _asm_rv_word "return 0x10200073;" => "return 0x30200073;" -> "image: asm { sret; }"
 # mutant: kernel_entry_reads_the_stack src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    if (L64(S + 0x18FCA0) != 0) { return 0; }" => "" -> "image: a kernel image:"
+# mutant: linux_asked_for_the_firmware lib/sbi.cyr _sbi_ask "    if (_sbi_a0[0] == 0 - 2) { return 0 - 2; }\n" => "" -> "run: sbi_call(93, ..)"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no qemu-riscv64, no file(1), no llvm-mc), named.
@@ -262,6 +264,11 @@ if command -v qemu-riscv64 > /dev/null 2>&1; then
     if make_ hello plain; then
         rc=0; timeout 60 qemu-riscv64 "$T/hello.plain" > "$T/o" 2>&1 || rc=$?
         [ "$rc $(cat "$T/o")" = "0 hello, riscv64" ] && ok "run: a raw write prints" || bad "run: a raw write: exit $rc, '$(head -c 80 "$T/o")'"
+    fi
+    printf 'include "lib/sbi.cyr"\nsyscall(60, 40 - sbi_call(93, 0, 7, 0, 0));\n' > "$T/sbi.cyr"
+    if make_ sbi plain; then
+        rc=0; timeout 60 qemu-riscv64 "$T/sbi.plain" > "$T/o" 2>&1 || rc=$?
+        [ "$rc" = 42 ] && ok "run: sbi_call(93, ..) answers -2" || bad "run: sbi_call(93, ..): exit $rc, want 42 (7: Linux took it for an exit)"
     fi
     head -c 400000 /dev/zero > "$T/zeros"   # how deep flow's tail call goes: far past the 8 MiB of a stack
     while read -r p want bytes; do

@@ -9113,6 +9113,23 @@ warning:<source>:4:1: syscall 231 is x86_64's `exit_group`, which is not transla
 **An exit stops the core**, without a trap: `syscall(60, ..)`, 1093 and 1094, the numbers that end a riscv64 Linux program,
 by a literal or in a variable. So `sys_exit`, `panic` and the stdlib's aborts do.
 
+**The firmware's own calls are `lib/sbi.cyr`'s**: a console, power off and restart, for a program that has no driver yet.
+
+```
+kernel;
+include "lib/sbi.cyr"
+
+sbi_puts("hello from the image\n");
+if (sbi_boot_dtb() == 0) { sbi_puts("no device tree\n"); }
+sbi_shutdown();
+```
+
+Text goes through the firmware's debug console extension, or through the old console call where the firmware lacks it.
+A firmware may have neither. Then `sbi_puts` answers an error and the screen stays empty although the image runs.
+`sbi_boot_hart()` and `sbi_boot_dtb()` are what the firmware passed at the start: the number of the core, and the address
+of the device tree. `sbi_call(ext, fid, x0, x1, x2)` makes any other call. Outside a riscv64 kernel image, in a riscv64
+Linux program too, these calls ask nobody and answer -2 (`sbi_has` and `sbi_boot_dtb` 0).
+
 ### Dead code
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
