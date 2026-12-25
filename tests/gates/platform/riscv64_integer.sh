@@ -27,7 +27,7 @@
 # mutant: compare_fused_over_a_label src/backend/riscv64/jump.cyr EPATCH "_setcc_end = 0 - 1;" => "" -> "run: control"
 # mutant: closure_bit_kept src/backend/riscv64/emit.cyr ECLENV "    EW(S, 0x00155513);   # srli a0, a0, 1\n" => "" -> "run: calls"
 # mutant: third_value_lost_to_defer src/backend/riscv64/emit.cyr EDEFER_RESTORE "EW(S, 0x01013603);   # ld a2, 16(sp)" => "" -> "run: calls"
-# mutant: indirect_call_one_slot_off src/backend/riscv64/emit.cyr ECALLIND "_rv_slot(idx)" => "_rv_slot(idx + 1)" -> "run: calls"
+# mutant: indirect_call_one_slot_off src/backend/riscv64/emit.cyr ECALLIND "_rv_ld(S, 6, b, _rv_so)" => "_rv_ld(S, 6, b, _rv_so - 8)" -> "run: calls"
 # CHANGELOG [6.8.1]
 #
 # Exit 77 = could not run (no qemu-riscv64), named.
