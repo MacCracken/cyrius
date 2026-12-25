@@ -1,7 +1,7 @@
 # Fuzz: text from outside through lib/unicode: the UTF-8 decoder and the validity check (utf8.cyr), the four
 # normal forms (normalize.cyr), str_lower_unicode and str_upper_unicode (casefold.cyr).
 #
-# A case is a text of up to some 200 characters: words of several scripts, Hangul as letters and as syllables,
+# A case is a text of up to some 500 characters: words of several scripts, Hangul as letters and as syllables,
 # characters that decompose far (U+FDFA is 18 code points), now and then a run of 20 to 100 combining marks, which
 # is past the 32 code points str_normalize keeps on its stack. One case in three then has bytes damaged.
 #
