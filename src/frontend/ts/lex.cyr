@@ -84,9 +84,10 @@ var TS_TOKF_PRIM          = 0x400000000;   # the name of a primitive type: `numb
 var TS_TOKF_IS            = 0x800000000;   # the word `is`
 var TS_TOKF_CTOR          = 0x1000000000;  # the string "constructor"
 var TS_TOKF_OUT           = 0x2000000000;  # the word `out`
-var TS_TOKF_ERASED        = 0x4000000000;  # type-only: the parser consumed it and the JavaScript has none of it
-var TS_TOKF_OWN           = 0x8000000000;  # the first token of a type-only statement or class member
-var TS_TOKF_KIND1         = 0x10000000000; # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
+var TS_TOKF_SYMBOL        = 0x4000000000;  # the word `symbol`, a TS_TOKF_PRIM too
+var TS_TOKF_ERASED        = 0x8000000000;  # type-only: the parser consumed it and the JavaScript has none of it
+var TS_TOKF_OWN           = 0x10000000000;  # the first token of a type-only statement or class member
+var TS_TOKF_KIND1         = 0x20000000000; # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
 
 # ================================================================
 # Token type enum — TypeScript
@@ -566,7 +567,8 @@ fn _ts_type_word(s, n): i64 {
     if (n == 6) {
         if (_ts_memeq(s, "unique", 6) == 1) { return TS_TOKF_UNIQUE; }
         prim = _ts_memeq(s, "number", 6) + _ts_memeq(s, "string", 6) + _ts_memeq(s, "bigint", 6);
-        prim = prim + _ts_memeq(s, "symbol", 6) + _ts_memeq(s, "object", 6);
+        prim = prim + _ts_memeq(s, "object", 6);
+        if (_ts_memeq(s, "symbol", 6) == 1) { return TS_TOKF_PRIM | TS_TOKF_SYMBOL; }
     }
     return prim * TS_TOKF_PRIM;
 }

@@ -2498,10 +2498,11 @@ fn TS_PARSE_TYPE_PRIMARY(ts_base): i64 {
         if (t != TS_TOK_INT && t != TS_TOK_FLOAT) { return TS_PARSE_EXPECT(ts_base, TS_TOK_INT); }
     }
     if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_UNIQUE) == 1) {
-        # `unique symbol`; before anything else `unique` is a type's name
-        if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_IDENT && TS_PARSE_NL(ts_base, 1) == 0) {
-            TS_PARSE_CONSUME(ts_base);
-        }
+        # `unique symbol`, over a line break too, as `keyof` + line break + `T` is one type. Any other name on the next
+        # line begins a statement, and before anything else `unique` is a type's name.
+        var goes_on = 1 - TS_PARSE_NL(ts_base, 1);
+        if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base) + 1, TS_TOKF_SYMBOL) == 1) { goes_on = 1; }
+        if (goes_on == 1 && TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_IDENT) { TS_PARSE_CONSUME(ts_base); }
     }
     if (t == TS_TOK_KW_VOID) {
         TS_PARSE_CONSUME(ts_base);

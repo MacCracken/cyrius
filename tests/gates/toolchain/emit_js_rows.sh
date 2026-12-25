@@ -248,6 +248,8 @@
 # mutant: variance_in_refused src/frontend/ts/parse.cyr TS_PARSE_TYPE_PARAMS "                TS_PARSE_MATCH(ts_base, TS_TOK_KW_IN);\n" => "" -> "T variance"
 # mutant: variance_out_refused src/frontend/ts/parse.cyr TS_PARSE_TYPE_PARAMS "if (TS_IS_BINDING_NAME_TOK(TS_PARSE_PEEK_AHEAD(ts_base, 1)) == 1) {" => "if (n < 0) {" -> "N variance-class"
 # mutant: any_word_varies src/frontend/ts/parse.cyr TS_PARSE_TYPE_PARAMS "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_OUT) == 1) {" => "if (n >= 0) {" -> "B type-parameter-run-on"
+# mutant: unique_ends_with_its_line src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "        if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base) + 1, TS_TOKF_SYMBOL) == 1) { goes_on = 1; }\n" => "" -> "N as-of-unique"
+# mutant: unique_takes_any_name src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "var goes_on = 1 - TS_PARSE_NL(ts_base, 1);" => "var goes_on = 1;" -> "N as-of-unique"
 set -u
 CC=${CYCC:-}
 case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
@@ -659,7 +661,7 @@ comparisons|a = b < c;\nf(a < b, c > d);\na = b < c > d;\na = b < c >= d;\na = b
 comparison-gives-back|a = b < { x: c<d>>e };|a = b < { x: c < d >> e };\n
 as-then-paren|const el = b as any\n(w as any).x = el;\na satisfies T\n[b] = c|const el = b;\n(w).x = el;\na;\n[b] = c;\n
 as-after-operators|a = b++ as T;\na = b + c as T + d;\na = -b as T as U;|a = b++;\na = b + c + d;\na = -b;\n
-as-of-unique|a = b as unique symbol;\nlet c: unique symbol, d: unique, e: typeof f;|a = b;\nlet c, d, e;\n
+as-of-unique|a = b as unique symbol;\nlet c: unique symbol, d: unique, e: typeof f;\nlet g: unique\nsymbol\nlet h: unique\nf()|a = b;\nlet c, d, e;\nlet g;\nlet h;\nf();\n
 modifier-line|class C {\n  async\n  a() {}\n  readonly\n  b = 1\n  declare\n  c\n  private\n  static\n  d = 1\n}|class C {\n  async;\n  a() {\n  }\n  readonly;\n  b = 1;\n  declare;\n  c;\n  private;\n  static d = 1;\n}\n
 static-twice|class C {\n  static static\n  a\n  static static() {}\n  static 1.5 = 2\n}|class C {\n  static static;\n  a;\n  static static() {\n  }\n  static 1.5 = 2;\n}\n
 class-semicolons|class C { ; a = 1;; m() {}; ; n() {} ; }|class C {\n  a = 1;\n  m() {\n  }\n  n() {\n  }\n}\n
