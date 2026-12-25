@@ -277,8 +277,9 @@ fn FIXUP(S): i64 {
     }
     if (fx_dbg == 1) { syscall(SYS_WRITE, 2, "[phase] aarch64 reloc-loop done\n", 32); }
     # v5.11.59: the reachability pass, as the x86 FIXUP's (x86/fixup.cyr _fx_dce): a call outside every fn is a root, a
-    # live fn makes live what it calls, and a dead body is NOP-filled with CYRIUS_DCE=1. The walk and the sweep are
-    # backend/common/dce_words.cyr's, shared with riscv64 since 6.8.1. CHANGELOG [5.11.59]
+    # live fn makes live what it calls, and with CYRIUS_DCE=1 a dead body is taken out (6.8.4; filled with nops before,
+    # and still where nothing can move). The walk, the sweep and the compaction are backend/common/dce_words.cyr's,
+    # shared with riscv64. CHANGELOG [5.11.59] [6.8.4]
     # v6.0.4: fn count is GFNC (0x18DA00), NOT GFCNT (fixup count,
     # 0x18FCA8). This pass walks the fn_start table (0x9CA000) and
     # builds an 8192-slot hash; feeding the larger fixup count made
@@ -318,7 +319,7 @@ fn FIXUP(S): i64 {
     # The sweep; RET is 0xD65F03C0, NOP 0xD503201F.
     var asw = _bm_new(fnc);   # 6.7.21: the bodies it fills, or would fill unset (_a64_data)
     var dce_bytes = _dce_word_sweep(S, &live, fnc, asw, dce_enabled, 0xD65F03C0, 0xD503201F);
-    # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
+    # 6.7.21: the globals only the dead bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
     # (runtime.cyr, shared with the x86 FIXUP's _fx_data). Before the note: a refused image prints none.
     # 6.8.4: with CYRIUS_DCE=1 the bodies themselves go, and the data moves up behind the code that stays.
     totvar = _a64_data(S, &live, asw, fnc, dce_enabled, entry, acp, totvar);

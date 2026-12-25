@@ -2025,8 +2025,8 @@ fn _esx_stub_site(S, n): i64 {
     EW(S, 0x94000000);      # bl . — placeholder, patched by ESYSX_STUBS
     return 0;
 }
-# Called by every aarch64 driver between EEXIT and FIXUP: outside every fn's range, so the DCE
-# NOP-fill never touches a stub and nothing falls into one, and patched before the DCE byte-scan.
+# Called by every aarch64 driver between EEXIT and FIXUP: outside every fn's range, so the dead-code pass never takes a
+# stub out and nothing falls into one, and patched before that pass reads the words.
 fn ESYSX_STUBS(S): i64 {
     var c = 0;
     while (c < 8) {

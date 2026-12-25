@@ -330,8 +330,8 @@ if (lv >= 0) { EVLOAD(S, lv); }
 # gvar inits + parse-prog and exited with rax=junk — main was
 # never invoked. Surfaced from agnosys 1.1.12 verbatim repro.
 # Walks fn table for "main\0" name match; emits ECALLTO if found.
-# aarch64 backend doesn't DCE (no main_aarch64-side DCE logic) so
-# no separate exemption needed.
+# The call written here stands outside every fn, so the dead-code pass
+# takes main as a root (common/dce_words.cyr _dce_word_seed).
 var _epi_km_pre = L64(S + 0x18FCA0);
 if (_epi_km_pre == 0) {
     # The first fn named exactly "main" (src/common/util.cyr), as main.cyr and main_win.cyr

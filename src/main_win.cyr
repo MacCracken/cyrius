@@ -545,8 +545,8 @@ _x86_efi_main_call(S);
 # `fn main() { ... }` and no explicit `syscall(60, main())` wire ran the
 # gvar inits + parse-prog and exited with rax=junk; main never ran). Must
 # run AFTER the GLVAR-load above — that load clobbers main's rax return.
-# Pairs with the `dce_is_main` exemption in the DCE block above (without it
-# DCE would stub main to `xor eax,eax; ret`). See CHANGELOG [5.9.37]/[6.0.54].
+# The call written here stands outside every fn, so the dead-code pass takes
+# main as a root (x86/fixup.cyr _fx_dce_seed). See CHANGELOG [5.9.37]/[6.0.54].
 var _epi_km_pre = L64(S + 0x18FCA0);
 if (_epi_km_pre == 0) {
     var _main_found = _find_fn_by_name(S, "main", 4);
