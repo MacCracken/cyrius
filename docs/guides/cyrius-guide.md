@@ -676,6 +676,19 @@ var r = add(20, 22);   # r = 42
   `u8`) and did not wrap. A suspending `async fn`'s (a coroutine's) is narrowed too (6.7.17, the user's decision
   D27, 2026-10-22): `async fn st1(y: u8)` given `0x1FF` reads 255 after its `await`, and an `i16` `y += 1` of
   32767 is -32768. ⚠ Through 6.7.16 a coroutine's narrow parameter held the caller's whole word (511, 32768).
+- **A parameter list names each parameter once** (6.8.4, the user's decision D6, 2026-12-25): a fn's, a method's (`self`
+  counts), a closure's, a trait member's. The second one is an error at its name; `_` is a name like any other, so
+  `fn f(_, _)` is refused and `fn f(_a, _b)` is not. An inner list may use the name again: a closure's parameter hides
+  its fn's. Through 6.8.3 each compiled and the last one was read:
+
+  ```text
+  error:<source>:1:9: parameter 'y' is declared twice in 'f'
+      fn f(y, y): i64 { return y; }
+              ^
+  ```
+
+  A closure's and a trait member's end at `is declared twice`. Two type parameters of one name (`fn f<T, T>(y: T)`)
+  still compile.
 - Forward calls work (functions can call functions defined later). The call reads the callee's whole
   signature wherever the structs it names are declared (6.7.15): a struct parameter (by value or `*S`)
   or a struct return (`: S`, `: *S`, `: Box<S>`) whose struct is declared BELOW the fn — directly, or
@@ -4385,9 +4398,9 @@ fn demo(): i64 {
 - **A member's signature is parsed (6.7.8)** where the trait declares it, with a `fn` definition's
   grammar and messages, whether or not an impl uses it: the parameters (`name`, `name: Type`, `...`),
   their types, the return type, then `;` or the body. Junk (`fn sh(self, n + foo bar): i64;`), a type
-  name that names nothing, or a stray token before the `;` is an error — in a required member and in
-  a default every impl overrides alike (a default an impl inherits is parsed as that impl's method; the body of one
-  no impl inherits is read for its syntax, 6.7.17 — see *Generic Functions*).
+  name that names nothing, a parameter named twice (6.8.4), or a stray token before the `;` is an error — in a
+  required member and in a default every impl overrides alike (a default an impl inherits is parsed as that impl's
+  method; the body of one no impl inherits is read for its syntax, 6.7.17 — see *Generic Functions*).
   ⚠ Before 6.7.8 only the parameter count was read; the rest compiled unread. The impl's own check
   compares its parameter count and its return type (above). A member's return is held to a fn's return set: `fn a(self):
   Vec<i64>;` (or a bare `: Vec`) is *type 'Vec' cannot be a fn return type* and `fn n(self): u128;` is *`u128` is
@@ -9991,7 +10004,8 @@ type on one is refused at its `:`, once per parameter — `|m: i64| m + 1` is ``
 parameters are untyped — drop `: T` ``, as `|a, b = 1|` is `a closure's parameters take no
 defaults`. Through 6.7.13 a type there was `expected unknown, got ':'`, then the type parsed as
 the body (`undefined variable 'i64'`), and a nested literal beside an enclosing `m` was
-refused for a capture of it as well (6.7.14).
+refused for a capture of it as well (6.7.14). Two parameters of one name (`|y, y|`, `|_, _|`) are
+`parameter 'y' is declared twice` (6.8.4; see *Functions*).
 
 A closure literal is also a legal top-level initializer, including the `{ block }`
 form. Call it with `fncallN` or `callptr`, inside a function or at top level: since

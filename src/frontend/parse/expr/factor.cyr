@@ -638,7 +638,8 @@ fn _pf_closure(S, typ): i64 {
         while (cpgo == 1) {
             if (PEEKT(S) != 2) { ERR_EXPECT(S, 2); }
             var cpnoff = PEEKV(S);
-            _RSV_INTRINSIC_DECL(S, cpnoff, GTI(S), 0);   # 6.6.20: a closure param `|sizeof|`
+            # 6.6.20: a closure param `|sizeof|`; 6.8.4: `|y, y|`
+            if (_RSV_INTRINSIC_DECL(S, cpnoff, GTI(S), 0) == 0) { _pl_dup(S, cpnoff, 0 - 1, 0 - 1); }
             STI(S, GTI(S) + 1);
             _cl_param_tail(S);   # 6.7.7 (B6): D18, a default; 6.7.14: a type (parse/fn.cyr)
             var cpli = _cl_param_slot(S, cpnoff);   # 6.7.16: an untyped slot, whatever an earlier fn left

@@ -1247,6 +1247,11 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_block_var_scope.sh"
 # Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.
 _chk_gate "$ROOT/tests/gates/frontend/one_declaration_per_scope.sh"
 
+# 6.8.4 (the user's D6): a parameter list names each parameter once - a fn's, a method's, a closure's, a trait member's.
+# `fn f(y, y)` compiled and the last one was read. Said once per name, for a generic's instances and an inherited
+# default too. Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.
+_chk_gate "$ROOT/tests/gates/frontend/parameter_named_once.sh"
+
 # 6.6.6 bite 19f: a function-like `#define` must not change the source every other pass
 # produced. PP_IFDEF_PASS does not copy its filtered output back to input_buf, and
 # PP_MACRO_PASS reads input_buf and writes preprocess_out — so merely HAVING one function-like
