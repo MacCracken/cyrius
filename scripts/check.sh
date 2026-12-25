@@ -2102,7 +2102,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/release_tarballs_ship_release_scripts.sh"
 # (it shipped cycc, cyrsign, cyrius-init and the cyriusly script: no `cyrius` CLI on an ARM install).
 _chk_gate "$ROOT/tests/gates/toolchain/aarch64_tarball_ships_release_bins.sh"
 
-# 6.8.4 — the riscv64 Linux archive, from its one builder: it holds every [release] bin for riscv64, and they run (qemu).
+# 6.8.4 — the riscv64 Linux archive, from its one builder: it holds every [release] bin for riscv64, install.sh installs it
+# into a toolchain that works (under qemu), and an install that cannot be done says why and leaves no slot: no archive, a
+# machine that cannot start the seed, an archive with no bin/ or no lib/.
 _chk_gate "$ROOT/tests/gates/toolchain/riscv64_tarball_installs.sh"
 
 # 6.7.14 — scripts/cyrius-watch.sh builds through `cyrius build` (the user's D60): the bare

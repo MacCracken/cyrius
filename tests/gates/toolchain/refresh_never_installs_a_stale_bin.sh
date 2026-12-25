@@ -15,7 +15,8 @@
 #   axis 1  a tagged mini repo at tree == tag holding a STALE build/cybs: the slot's bin/cybs is
 #           the seed-assembled bootstrap/cybs.cyr (and so is build/cybs), not the stale bytes
 #   axis 2  a bin listed in `bins` with no source: the refresh REFUSES, names the bin and its
-#           missing source, and installs nothing (the planted build/<bin> never reaches the slot)
+#           missing source, and installs nothing (the planted build/<bin> never reaches the slot,
+#           and no slot is made)
 #   axis 3  a cybs that fails the closure (it does not compile bootstrap/asm.cyr to the seed):
 #           refused, build/cybs removed, the slot's bin/cybs untouched
 #   axis 4  verify-store: a slot whose cybs is not the tag's, and whose bin/asm is not the
@@ -58,12 +59,14 @@
 #           the bytes, and `install.sh --refresh-only`, install.sh's source install (a stub git) and
 #           `verify-store.sh --restore` over a slot of wrong binaries each install those bytes.
 #           cycc-native-aarch64 is the one entry no line builds: tracked, it is installed as committed
-#   axis 16 install.sh on a riscv64 machine (a stub uname), plain and --refresh-only: rc 1, one line
-#           that says what to do, nothing fetched and nothing written
+#
+# 6.8.4: a refused refresh said "nothing was installed" and left an empty versions/<v>, which `cyriusly list` shows as an
+# installed version. Axis 2 requires that no home is made. What a machine that cannot build is told:
+# riscv64_tarball_installs.sh axis 5.
 # mutant: rv_no_refresh_rule scripts/install.sh - "            cycc_riscv64) _rebuild_stale \"cycc_riscv64\" \"src/main_riscv64.cyr\" ;;" => "           " -> "axis 15: scripts/install.sh --refresh-only"
 # mutant: rv_no_source_install scripts/install.sh - "        _build_tool \"cycc_riscv64\" \"src/main_riscv64.cyr\"\n" => "        :\n" -> "axis 15: scripts/install.sh's source install"
 # mutant: rv_no_restore scripts/verify-store.sh restore_slot "            cycc_riscv64) srcf=src/main_riscv64.cyr ;;\n" => "" -> "axis 15: scripts/verify-store.sh --restore"
-# mutant: rv_host_unnamed scripts/install.sh - "    riscv64) err " => "    riscv65) err " -> "axis 16"
+# mutant: slot_before_the_bins scripts/install.sh - "    _R_BINS=$(_parse_release_array bins)\n" => "    _R_BINS=$(_parse_release_array bins)\n    mkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n" -> "axis 2"
 #
 # Mutation ledger (MEASURED in a scratch ROOT at 6.6.20 — re-run, don't trust):
 #   install.sh + verify-store.sh as they were at 6.6.19              → axes 1 2 3 4 4r red
@@ -148,9 +151,9 @@ R2="$W/repo2"; git clone -q "$R" "$R2"
 printf '#!/bin/sh\necho stale-cyrfmt\n' > "$R2/build/cyrfmt"; chmod +x "$R2/build/cyrfmt"
 rc=$(_refresh "$R2" "$W/home2" a2)
 if [ "$rc" -ne 0 ] && grep -q "cyrfmt" "$W/a2.err" && grep -q "programs/cyrfmt.cyr" "$W/a2.err" \
-   && [ ! -e "$W/home2/versions/9.9.9/bin/cyrfmt" ]; then
-    ok "a bin with no source (cyrfmt, no programs/cyrfmt.cyr): refused by name (rc=$rc), the planted build/cyrfmt not installed"
-else bad "axis 2 (rc=$rc): $(head -2 "$W/a2.err" | tr '\n' ' ') / installed: $(ls "$W/home2/versions/9.9.9/bin" 2>/dev/null | tr '\n' ' ')"; fi
+   && [ ! -e "$W/home2" ]; then
+    ok "a bin with no source (cyrfmt, no programs/cyrfmt.cyr): refused by name (rc=$rc), the planted build/cyrfmt not installed, no slot made"
+else bad "axis 2 (rc=$rc): $(head -2 "$W/a2.err" | tr '\n' ' ') / slots: $(ls "$W/home2/versions" 2>/dev/null | tr '\n' ' '), installed: $(ls "$W/home2/versions/9.9.9/bin" 2>/dev/null | tr '\n' ' ')"; fi
 
 # ── axis 3: a cybs that fails the closure → refused, build/cybs removed, slot untouched ─────
 R3="$W/repo3"; git clone -q "$R" "$R3"
@@ -366,20 +369,6 @@ for b in $XBINS; do printf 'not %s\n' "$b" > "$SN/$b"; done
 rc=0
 ( cd "$N" && CYRIUS_HOME="$HN" sh scripts/verify-store.sh --restore 9.9.9 ) > "$W/a15v.out" 2>&1 || rc=$?
 _holds "scripts/verify-store.sh --restore" "$SN" "$W/a15v.out"
-
-# ── axis 16 (6.8.2): a riscv64 machine is told what there is, before anything is fetched ───────
-printf '#!/bin/sh\n[ "${1:-}" = -m ] && { echo riscv64; exit 0; }\nexec "%s" "$@"\n' "$(command -v uname)" > "$W/stub/uname"
-chmod +x "$W/stub/uname"
-for arg in "" --refresh-only; do
-    : > "$W/curl.log"; rc=0; rm -rf "$W/homeRV"
-    # shellcheck disable=SC2086  # $arg is no argument or one
-    ( cd "$N" && env -i HOME="$W/userhome" CYRIUS_HOME="$W/homeRV" PATH="$W/stub:/usr/bin:/bin" TMPDIR="$W/tmp15" \
-        CYRIUS_VERSION=9.9.9 sh scripts/install.sh $arg ) > "$W/a16.out" 2>&1 || rc=$?
-    if [ "$rc" -eq 1 ] && grep -qF 'there is no cyrius release for a riscv64 machine yet' "$W/a16.out" \
-       && grep -qF '`cyrius build --riscv64`' "$W/a16.out" && [ ! -s "$W/curl.log" ] && [ ! -e "$W/homeRV" ]; then
-        ok "install.sh${arg:+ $arg} on a riscv64 machine: refused in one line that names \`cyrius build --riscv64\`, nothing fetched or written"
-    else bad "axis 16: install.sh${arg:+ $arg} on a riscv64 machine (rc=$rc, $(wc -l < "$W/curl.log") fetches, home $([ -e "$W/homeRV" ] && echo made || echo absent)): $(tail -1 "$W/a16.out")"; fi
-done
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -234,8 +234,9 @@ _install() {  # _install <tarball> <home-suffix> -> output in $D/i/<suffix>.out,
 # (bite 26 review: this used to grep B for `no bin/`, which install.sh emits only AFTER an
 # unpack whose tree has no bin/ — the gate's fixture tarball HAS one, so on no run could that
 # string appear and the assertion asserted nothing.) The unpack stage speaks for itself:
-# tar/gzip's own diagnostics on a corrupt archive, or install.sh's post-extract verdicts.
-_unpacked() { grep -qE '^(tar|gzip):|no bin/|binaries installed|standard library installed' "$1"; }
+# tar/gzip's own diagnostics on a corrupt archive, or install.sh's post-extract verdicts (on a host that is no arm64 Mac:
+# the archive is another machine's, and what it holds).
+_unpacked() { grep -qE '^(tar|gzip):|: it holds cyrius-|no bin/|binaries installed|standard library installed' "$1"; }
 rcA=$(_install "$D/i/dist/cyrius-$V-aarch64-macos.tar.gz" A)
 grep -q 'checksum verified (local sidecar)' "$D/i/A.out" \
   || { fail "axis 3(a): install.sh did not verify an intact tarball against its sidecar:"; sed 's/^/      /' "$D/i/A.out" | tail -3; a3=1; }
