@@ -6,6 +6,17 @@ type: state
 
 # Documentation Health — cyrius
 
+> **2026-12-25 (in 6.8.4, before its release) — riscv64 as a platform.** What said that no release runs on a riscv64 machine,
+> or that the compiler writes no kernel image, says now what 6.8.4 has: the guide's *Targeting riscv64 Linux* (the install on
+> such a machine) and *A riscv64 kernel image* (no board has run one); ADR-008 (the status, decisions 4, 5, 9 and 11 – 14, the
+> table of what is missing, the tests); the riscv64 row, the bare-metal row and `rv`'s line in `platform-status.md`;
+> `architecture/cyrius.md` (three places); README's *Architectures*; `dev-tools-linux.md` (the archive, a kernel image, what
+> anshan has). The bare-metal riscv64 proposal is archived with its answers. Run for it, at `0550ad6d5`: `install.sh` through
+> the piped command on the board, with files of the tree in the place of the network; the new project's build, run and test
+> there; each kernel image the guide shows, under QEMU. The board's corpus count (ADR-008, `platform-status.md`) is lane
+> plat's run of 2026-12-25, 1,004 of 1,011, and the native compiler's size is 6.8.3's; README's sizes and counts were not
+> touched. The rest of these files was not re-read.
+
 > **2026-12-24 (in 6.8.2, before its release) — riscv64 ships.** Every place that said "not before 6.8.2", or named the
 > cross targets without riscv64, now says what 6.8.2 has: the guide's *Targeting riscv64 Linux* (rewritten: `cyrius build
 > --riscv64`, `run` and `test` under qemu, `target = "riscv64"`, what the program needs, what is refused, that no release runs
@@ -406,8 +417,8 @@ type: state
 | 🟠 **Read-through outstanding** | 0 | None (`stdlib-reference.md` re-counted 2026-10-12; its tables stay curated, not exhaustive — see its row). |
 | 🔵 **Evergreen / not re-verified at 6.6.20** | 5 | ADR-001/-002/-004/-005/-006. |
 | 🗄 **Historical, kept in place** | 0 | The five moved to `docs/development/archive/` on 2026-10-08 (the per-release migration notes consolidated into `ecosystem-migration.md`). |
-| 📄 **Point-in-time, not refreshed** | 5 | The 3 active audits (Tier 5) and the 2 open proposals (Tier 6). |
-| 📦 **Archive — frozen by design** | 520 | `docs/development/archive/` (**8**) + `docs/development/issues/archived/` (**473**) + `docs/development/proposals/archived/` (**34**) + `docs/audit/archived/` (**5**). |
+| 📄 **Point-in-time, not refreshed** | 7 | The 4 active audits (Tier 5) and the 3 open proposals (Tier 6), re-derived 2026-12-25. The security ledger beside the audits is kept current. |
+| 📦 **Archive — frozen by design** | 520 at 6.6.20 | `docs/development/archive/` (**14**, re-derived 2026-12-25; 8 at 6.6.20) + `docs/development/issues/archived/` (**473** at 6.6.20) + `docs/development/proposals/archived/` (**46**, re-derived 2026-12-25; 34 at 6.6.20) + `docs/audit/archived/` (**5**). |
 | ❓ **Open strategic question** | 0 | None. |
 
 Counted from the per-tier tables below at 6.6.20 (44 table rows + 5 point-in-time files; `VERSION` and `api-surface.snapshot` are rows but not markdown). *(Until 6.6.20 this table was the 2026-06-04 sweep's — ~39 fresh, an archive of 41 issues and 3 proposals — under a heading that called it current.)*
@@ -441,12 +452,12 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 
 | File | Last touched | Status | Action |
 |---|---|---|---|
-| `README.md` | 2026-12-24 | ✅ Fresh (figures re-derived 6.8.3; *Caps + heap* dated 6.7.21) | The compiler, cross, LSP and toolchain sizes from 6.8.3's tree as the installer stages it (cycc 2,899,712 B, 19,484,968 B for the core toolchain with five cross-compilers), 979 `.tcyr` / 626 crossos / 21 fuzz / 27 bench, 763 gates in 9 buckets, 6,978 API fns, 114 heap regions; riscv64 in the first paragraph, the architectures, the test and compiler rows and the tree. The reserved-word table is 6.7.22's integration's; the feature list runs through 6.7.23. *Caps + heap*: cx's code buffer is 4 MiB since 6.7.12, not 512 KB; the rest of that paragraph was not re-read. |
+| `README.md` | 2026-12-25 | ✅ Fresh (figures re-derived 6.8.3; *Caps + heap* dated 6.7.21) | The compiler, cross, LSP and toolchain sizes from 6.8.3's tree as the installer stages it (cycc 2,899,712 B, 19,484,968 B for the core toolchain with five cross-compilers), 979 `.tcyr` / 626 crossos / 21 fuzz / 27 bench, 763 gates in 9 buckets, 6,978 API fns, 114 heap regions; riscv64 in the first paragraph, the architectures, the test and compiler rows and the tree. The reserved-word table is 6.7.22's integration's; the feature list runs through 6.7.23. *Caps + heap*: cx's code buffer is 4 MiB since 6.7.12, not 512 KB; the rest of that paragraph was not re-read. 2026-12-25: *Architectures* has riscv64 as a native target and the bare-metal images. |
 | `CHANGELOG.md` | 2026-12-15 | ✅ Fresh | **Source of truth per CLAUDE.md.** Through **6.7.21** (its entry ~14,500 lines: 34 lane sections as the lanes drafted them). |
 | `CLAUDE.md` | 2026-12-24 | ✅ Fresh (facts checked claim by claim against 6.8.3; the rules are the user's and were not audited, six lines of them changed on the user's word) | With the user's leave: rv as the fifth host, the riscv64 files, the module lists of `lex/`, `pp/`, `x86/` and `common/`, gate steps 3b and 3c, `offsetof` contextual, what `verify-store.sh --restore` rewrites and what `cyrius deps` does with a hand-staged cache. |
 | `VERSION` | 2026-12-15 | ✅ Fresh | `6.7.21`. Single source of truth; bumped only by `scripts/version-bump.sh`. |
 | `BENCHMARKS.md` (root) | 2026-12-15 | ✅ Fresh | Auto-generated by `scripts/bench-history.sh` at every release gate (6.7.21: self_compile 442 ms). |
-| `docs/guides/cyrius-guide.md` | 2026-12-24 | ✅ Fresh (re-verified 6.7.9) | 136 headings, every anchor resolves; 6.7.x contradictions in older sections corrected (multi-value returns, argument limits, `dyn`, defaults / named arguments, the bounds mode); the typed-errors table names `lib/bayan.cyr`. `guide_examples_compile`, `manifest_key_inventory`, `bounds_mode_checked`, `dyn_checked`, `global_redeclaration_one_definition` green. Still carries pre-6.7 "before vX" notes — which toolchains count as supported is the user's call. No table of contents. 2026-12-23: *Targeting riscv64 Linux* added and every list of targets checked for riscv64; the rest was not re-read. 2026-12-24: *Targeting riscv64 Linux* rewritten for the release that ships it, its example run on riscv64, aarch64, x86_64 and cx, and every list of targets checked for riscv64 again. Every host runs the whole corpus, where it said that `tests/tcyr/crossos/` alone runs off this machine. |
+| `docs/guides/cyrius-guide.md` | 2026-12-25 | ✅ Fresh (re-verified 6.7.9) | 136 headings, every anchor resolves; 6.7.x contradictions in older sections corrected (multi-value returns, argument limits, `dyn`, defaults / named arguments, the bounds mode); the typed-errors table names `lib/bayan.cyr`. `guide_examples_compile`, `manifest_key_inventory`, `bounds_mode_checked`, `dyn_checked`, `global_redeclaration_one_definition` green. Still carries pre-6.7 "before vX" notes — which toolchains count as supported is the user's call. No table of contents. 2026-12-23: *Targeting riscv64 Linux* added and every list of targets checked for riscv64; the rest was not re-read. 2026-12-24: *Targeting riscv64 Linux* rewritten for the release that ships it, its example run on riscv64, aarch64, x86_64 and cx, and every list of targets checked for riscv64 again. Every host runs the whole corpus, where it said that `tests/tcyr/crossos/` alone runs off this machine. 2026-12-25: the install on a riscv64 machine, and riscv64 kernel images; both run. |
 | `docs/guides/tutorial.md` | 2026-12-24 | ✅ Fresh (re-verified 6.7.9) | Every step run as written (`cyrius init`, build, run, test); the bootstrap comment says what `bootstrap.sh` builds. 2026-12-24: `--riscv64` and `--win` beside `--aarch64`; riscv64 in the SIMD sentence. |
 | `docs/guides/faq.md` | 2026-12-24 | ✅ Fresh (re-verified 6.7.9) | Every example compiled and run with 6.7.9; answers predating 6.7.x corrected; it quotes no volatile size or timing figure. A top-level `return` is listed as a syntax error again: 6.7.11 refuses it (`return outside a fn body`, the user's decision 2026-10-13); 6.7.9 compiled it, so the 6.7.9 sweep had removed the line. 2026-12-24: riscv64 in the SIGILL answer, among the targets, and beside aarch64 on `f64_exp` and its kin. |
 | `docs/stdlib-modules.md` | 2026-12-24 | ✅ Fresh (re-derived 6.8.1) | 115 `lib/*.cyr` + the `lib/unicode/` modules, each listed once; refresh when a module is added or removed. 2026-12-24: riscv64 in the SIMD row. |
@@ -455,7 +466,7 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 | `docs/ecosystem.md` | 2026-12-18 | ✅ Fresh (verified 6.7.22) | The 13 fold rows (12 folds; bayan ships two files since 6.7.22) name what each fold is tagged at (`fold_table_matches_vendored` gates the versions); the 6.7.20 – 6.7.21 fold record corrected 2026-12-15. |
 | `docs/guides/editor-integration.md` | 2026-12-23 | ✅ Fresh (server section re-verified 6.7.16) | Matches what `programs/cyrius-lsp.cyr` implements: every cyrius extension, each diagnostic at its column on the URI of the file it names, and (6.7.16) each project file checked through its unit — how the unit is chosen, `[lsp] skip`; covers Neovim. The `cyrius-plugins` marketplace claims were not checked (another repo). 2026-12-23: riscv64 in the note-mode row. |
 | `docs/size-comparisons.md` | 2026-12-24 | ✅ Fresh (self-host figures re-measured 6.8.3) | The self-host section (compiler, five cross-compilers, toolchain, `bin/`, growth) re-measured on 6.8.2's tree as the installer stages it; the Linux exit42 rows re-measured at 6.7.23 (4,520 / 704; aarch64 65,960 / 752 B), the PE row too (1,536); the other toolchains' rows are 6.7.9's. 2026-12-24: riscv64 among the machines the fixpoint is checked on and among the SIMD emitters. The x86_64 exit42 rows and the PE one are the same at 6.8.2 (4,520 / 704 / 1,536). |
-| `docs/platform-status.md` | 2026-12-24 | 🟡 Figures fresh (6.7.23), rows re-read at 6.7.9 | The two compiler sizes re-measured at 6.7.23 and the 6.7.23 gate's four-host result cited; the rows' other claims were last re-read against the tree at 6.7.9 (later releases edited rows in place). 2026-12-23: the riscv64 row and the fifth host `rv` written from runs at `55605fd30`. 2026-12-24: the riscv64 row rewritten (shipped as a cross target), riscv64 among cxvm's hosts and the SIMD backends, from runs at `ed80eee38`. |
+| `docs/platform-status.md` | 2026-12-25 | 🟡 Figures fresh (6.7.23), rows re-read at 6.7.9 | The two compiler sizes re-measured at 6.7.23 and the 6.7.23 gate's four-host result cited; the rows' other claims were last re-read against the tree at 6.7.9 (later releases edited rows in place). 2026-12-23: the riscv64 row and the fifth host `rv` written from runs at `55605fd30`. 2026-12-24: the riscv64 row rewritten (shipped as a cross target), riscv64 among cxvm's hosts and the SIMD backends, from runs at `ed80eee38`. 2026-12-25: the riscv64 row, the bare-metal row's riscv64 part and `rv`'s line, for 6.8.4. |
 | `docs/api-surface.snapshot` | 2026-12-15 | ✅ Generated | 6,730 lines. Regenerated by `cyrius_api_surface`; gated in `check.sh`. |
 
 ---
@@ -464,7 +475,7 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 
 | File | Last touched | Status | Action |
 |---|---|---|---|
-| `cyrius.md` | 2026-12-24 | ✅ Fresh (re-verified 6.7.9) | The source layout matches `src/` (forks, `frontend/`, `backend/`, `common/`); the bootstrap text says what cybs builds (gen1, then gen2 == `build/cycc`). 2026-12-23: the riscv64 row, driver and backend; the TypeScript front end is in every compiler but `cycc_cx`. 2026-12-24: riscv64 is ✅ in both scopes, and `rv` is among the cx row's hosts. |
+| `cyrius.md` | 2026-12-25 | ✅ Fresh (re-verified 6.7.9) | The source layout matches `src/` (forks, `frontend/`, `backend/`, `common/`); the bootstrap text says what cybs builds (gen1, then gen2 == `build/cycc`). 2026-12-23: the riscv64 row, driver and backend; the TypeScript front end is in every compiler but `cycc_cx`. 2026-12-24: riscv64 is ✅ in both scopes, and `rv` is among the cx row's hosts. 2026-12-25: a release runs on a riscv64 machine. |
 | `package-format.md` | 2026-10-12 | ✅ Fresh (re-verified 6.7.9) | Against `cbt/` (the `cyrius.cyml` keys, distlib, the lock); `package` described as what it does (it compiles; no `.ark` writer exists). |
 
 ---
@@ -483,7 +494,7 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 | `completed-phases.md` | 2026-10-08 | ✅ Fresh | v6.7.x section (6.7.0–6.7.6); the v6.5.x close corrected to .73; v6.6.x / v6.7.x rows in the per-minor table. |
 | `cycle-discipline.md` | 2026-12-24 | ✅ Fresh | The closeout checklist + ledger. 2026-12-24: step 4 names five hosts, as `scripts/release-gate.sh` runs them. |
 | `ecosystem-migration.md` | 2026-10-08 | ✅ Fresh — new | The consolidated consumer migration guide (pin-move procedure + per-release changes 6.6.0 → 6.7.6); replaces the three per-release notes. |
-| `dev-tools-linux.md` | 2026-12-24 | ✅ Fresh (6.7.16) | Tools and commands checked to exist and run; the CI runner list and the cass staging path corrected (6.7.9). 6.7.16: every package the gates need, measured over the gate-run files (gcc, clang, parted, mtools, edk2-ovmf, cpio, diffutils, git, tar, gzip added; Arch's `xxd` is `tinyxxd` or `vim`), `RG_SKIP_ALLOW` empty, no consumer checkout needed. 2026-12-19: `qemu-system-aarch64`, `rustup` and an installed cyrius older than 6.6.4 added, each needed by a gate (found setting up a second machine). 2026-12-23: *riscv64* — qemu-riscv64, `llvm-mc`, the board and its leg; its commands were run, the leg was not. 2026-12-24: *riscv64* starts from the shipped compiler and `cyrius run --riscv64`; the corpus counts measured again. |
+| `dev-tools-linux.md` | 2026-12-25 | ✅ Fresh (6.7.16) | Tools and commands checked to exist and run; the CI runner list and the cass staging path corrected (6.7.9). 6.7.16: every package the gates need, measured over the gate-run files (gcc, clang, parted, mtools, edk2-ovmf, cpio, diffutils, git, tar, gzip added; Arch's `xxd` is `tinyxxd` or `vim`), `RG_SKIP_ALLOW` empty, no consumer checkout needed. 2026-12-19: `qemu-system-aarch64`, `rustup` and an installed cyrius older than 6.6.4 added, each needed by a gate (found setting up a second machine). 2026-12-23: *riscv64* — qemu-riscv64, `llvm-mc`, the board and its leg; its commands were run, the leg was not. 2026-12-24: *riscv64* starts from the shipped compiler and `cyrius run --riscv64`; the corpus counts measured again. 2026-12-25: the riscv64 archive and a riscv64 kernel image, their commands run; every tool of the check loop is on anshan. |
 | `benchmark-regimes.md` | 2026-10-12 | ✅ Fresh (re-verified 6.7.9) | Matches the bench scripts; one figure's arithmetic corrected. Extend it when a measurement regime changes (a gate requires the file). |
 | `lib-tls-contract.md` | 2026-12-24 | ✅ Fresh (re-verified 6.7.9) | Against `lib/tls*.cyr` and the 6.7.x CHANGELOG TLS entries. 2026-12-24: `sendto`'s number on riscv64. |
 | `threat-model.md` | 2026-12-24 | ✅ Facts re-checked 6.7.9 | Stale facts corrected only — not a security review. Its framing (compiled source as untrusted input, `cyrius audit` before every commit) differs from CLAUDE.md's security rule; reported to the user, neither file changed. 2026-12-23: riscv64 in the set-id and PIE rows. 2026-12-24: riscv64 hardware in the supply-chain row. |
@@ -505,7 +516,7 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 | `005-two-step-bootstrap.md` | 2026-06-28 | 🔵 Evergreen | Bootstrap chain principle. |
 | `006-registry-sovereignty.md` | 2026-05-05 | 🔵 Evergreen | Sovereignty pattern. |
 | `007-traits.md` | 2026-10-11 | Not re-verified here | The static traits of 6.7.0 and `dyn`. The row was missing until 2026-12-23. |
-| `008-riscv64-target.md` | 2026-12-24 | ✅ Fresh (6.8.2) | Says of each decision whether it is the user's or an agent default. Its table is what riscv64 does not have after 6.8.2; refresh it when a row ships. |
+| `008-riscv64-target.md` | 2026-12-25 | ✅ Fresh (6.8.4) | Says of each decision whether it is the user's or an agent default. Its table is what riscv64 does not have after 6.8.4's native release and bare-metal target; refresh it when a row ships. |
 
 ---
 
@@ -513,11 +524,13 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 
 Periodic audit reports; per-audit timestamped (don't refresh in place — supersede with a new audit doc, or append a finding with its CVE id).
 
-**3 active** + **5 archived** (`docs/audit/archived/`). *(This section read "0 active" from 2026-06-09 until 6.6.20, while three active audits accumulated.)*
+**4 active**, the security ledger, and **5 archived** (`docs/audit/archived/`), re-derived 2026-12-25. *(This section read "0 active" from 2026-06-09 until 6.6.20, while three active audits accumulated.)*
 
 | File | Status |
 |---|---|
-| `2026-09-03-security-audit.md` | The last full audit (cycc 6.5.45, no ledger id: all withdrawn as bugs); every CVE spent since is appended to it — through **CYRIUS-2026-0028** (6.6.18). The next free id is **CYRIUS-2026-0029**. |
+| `2026-10-08-security-ledger.md` | Not an audit: the list of every ledger id, and the one place in `docs/audit/` that names the next free one. Kept current: the commit that spends an id moves it. |
+| `2026-10-22-security-audit.md` | The last full audit (6.7.17, repaired in 6.7.18): `CYRIUS-2026-0038` – `0050`. Ids found after it, from `0051` on, are appended to it or stand in the ledger. |
+| `2026-09-03-security-audit.md` | Full audit at cycc 6.5.45 (no ledger id: all withdrawn as bugs); the ids spent from then to the next audit are appended to it, through **CYRIUS-2026-0037** (fixed in 6.7.17). |
 | `2026-07-27-security-audit.md` | Full audit at cycc 6.4.82 (CYRIUS-2026-0005 … CYRIUS-2026-0006; the file_write_atomic temp item (withdrawn) / the codesign shell-concatenation item (withdrawn) withdrawn). |
 | `2026-06-10-deep-dive-review.md` | Deep-dive review at cycc 6.1.31 (… the silent broken-input bug). |
 | `archived/` (5) | 2026-04-13 security audit, 2026-05-01 pre-5.8.0, 2026-04-26 stdlib fn collisions, 2026-04-27 cx direct-emit inventory, 2026-05-11 zero-call stdlib — all with completion banners. |
@@ -531,7 +544,7 @@ Open issues are tracked artifacts (filed by consumers or internal observation). 
 **Re-derived 2026-10-06 (v6.6.20).** *(This section had listed the June 2026 open set — seven files, every one long since archived — until then.)*
 
 - **Open issues: 0** — `issues/` holds only `README.md`, `archived/` (**473** files) and `repros/` (binary + source repro storage, not tracked filings).
-- **Open proposals: 2** — `2026-07-05-const-eval-comptime.md` (P3 `const fn` → roadmap_6.md § v6.7.x C1; its header re-stamped at 6.6.20) and `2026-09-20-coverage-should-accept-run-programs-as-a-corpus.md` (P5: A shipped 6.6.17, B execution coverage → v6.7.x with C2). **34** archived.
+- **Open proposals: 3** (re-derived 2026-12-25) — `2026-12-23-efficiency-from-the-seed-to-the-libraries.md`, `2026-12-23-one-value-record-and-one-type-reader-for-expressions.md` and `2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md`, each placed in roadmap.md § *The line after 6.8.1*. **46** archived, 6.8.4's bare-metal riscv64 target the newest.
 - *(2026-10-08: superseded — the backlog IS `issues/` now, one file per item; the roadmap carries placements and links.)* Out-of-scope finds lived in roadmap.md's *Potential backlog* (re-triaged at 6.6.20), not as issue files.
 
 Per the `feedback_close_to_archive_issues` memory pin: re-opens are a `git mv` back, not a re-file.
@@ -551,9 +564,9 @@ Per the `feedback_close_to_archive_issues` memory pin: re-opens are a `git mv` b
 
 | Path | Count | Status |
 |---|---|---|
-| `docs/development/archive/` | 8 | 📦 Frozen — historical (cyml-format, two handoffs — v5.3.13 and **v6.6.4, archived 2026-10-06** — the v5.3.0 emitter, 2026-04 benchmarks / aarch64 stdlib, lsp-claude consolidation, the 2026-10-02 6.6.x-tail sequencing memo) |
+| `docs/development/archive/` | 14 (2026-12-25) | 📦 Frozen — historical (cyml-format, module-manifest-design, migration-strategy, process-notes, the v5.3.0 emitter, the v5.6.x and 2026-04 benchmarks, 2026-04 aarch64 stdlib, lsp-claude consolidation, the 2026-10-02 6.6.x-tail sequencing memo, the ecosystem-migration notes of 6.6.2, 6.6.13 and 6.6.18, the v6.7.x roadmap) |
 | `docs/development/issues/archived/` | 473 | 📦 Frozen — resolved issues |
-| `docs/development/proposals/archived/` | 34 | 📦 Frozen — shipped or closed proposals |
+| `docs/development/proposals/archived/` | 46 (2026-12-25) | 📦 Frozen — shipped or closed proposals |
 
 Leave alone unless they need re-classification (e.g., something archived prematurely surfaces again).
 

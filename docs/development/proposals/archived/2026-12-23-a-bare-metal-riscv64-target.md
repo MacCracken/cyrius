@@ -1,8 +1,42 @@
-# A bare-metal riscv64 target: `--target=riscv64-bare-metal-elf`
+# A bare-metal riscv64 target: `--target=riscv64-bare-metal-elf` — SHIPPED
+
+> ✅ **SHIPPED in v6.8.4** (6.8.4's D1, D2 and D9, the user, 2026-12-25; its agent defaults a15 – a17). CHANGELOG [6.8.4]; how to use it:
+> [the guide](../../../guides/cyrius-guide.md#a-riscv64-kernel-image-684); the decisions: [ADR-008](../../../adr/008-riscv64-target.md),
+> 12 – 14. **Nobody has run an image on the board**: the gates boot it under QEMU.
+>
+> **What shipped, by deliverable**
+>
+> 1. The triple, and a second one, `--target=riscv64-bare-metal-bin`, for the flat image. `--riscv64` with either names the
+>    same target. The Windows, macOS and aarch64 Linux CLIs refuse both by name; the riscv64 Linux CLI builds both.
+> 2. Kernel mode and the image writer. The layout is not aarch64's: QEMU starts an ELF at its lowest loaded address, so the
+>    one segment is the flat image and the ELF headers lie outside it. The entry sets the trap vector, the float unit and
+>    `tp` too, not the stack alone, and clears `.bss`.
+> 3. The flat image with the 64-byte boot header. QEMU boots it, and U-Boot in QEMU started it with `booti`.
+> 4. `lib/sbi.cyr`: a console, power off, restart, the core and the device tree, and `sbi_call` for the rest. The debug
+>    console extension comes first and the old console call after it.
+> 5. `lib/string.cyr` runs in an image (`mem_chunks_bare_metal_riscv64.sh`). No module has an arm of its own for a kernel
+>    image on any target, and the small-board allocator gate is about Linux processes: it has no twin here.
+> 6. Traps taken and returned from (`riscv64_kernel_boots.sh`, and `programs/boot_sbi.cyr` in `scripts/qemu-boot-gate.sh`).
+>
+> **The questions, answered**
+>
+> 1. *The board proof:* (a), one manual run (a17), typed at U-Boot's own prompt with `programs/boot_sbi.cyr`, so the board's
+>    boot file is not changed. It is not a gate, and it has not been done.
+> 2. *The load base:* neither two builds nor a choice. The image has no absolute address, so one flat file is for QEMU and
+>    for the board (a15). `[sections] base` is only what the ELF tells its loader.
+> 3. *Mnemonics:* `sret` alone (D9); `wfi` and `ecall` were there since 6.8.1. The control registers stay raw bytes behind
+>    named helper fns.
+>
+> One question the text below does not ask was the user's too: a `syscall(..)` in an image takes a trap, as on x86_64 and
+> aarch64 (D2). It never calls the firmware.
+>
+> **What did not hold below:** the kernel on the board does not use the old console call (`CONFIG_RISCV_SBI_V01` is off), so it
+> was no evidence for it; the board's firmware file has that call and the debug console extension both. `qemu-system-riscv64`
+> is installed on anshan since 2026-12-24.
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
-**Status:** 🟡 **PROPOSED — scoped, not started.**
-**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 3: inside v6.8.x, after 6.8.2 makes rv64
+**Status:** ✅ **SHIPPED in v6.8.4** (see the banner). Was: 🟡 **PROPOSED — scoped, not started.**
+**Placement:** 6.8.4. Was: [roadmap.md](../../roadmap.md) § *The line after 6.8.1*, item 3: inside v6.8.x, after 6.8.2 makes rv64
 whole (the user, 2026-12-23: "yes; we have hw but doen't need to support agnos on rv64 in 6.8"). 6.8.1's agent default
 a9 left the kernel image mode out. Never 7.x.
 **Out of scope, by the user's word:** agnos on rv64. Also out: more than one hart, paging helpers, interrupt

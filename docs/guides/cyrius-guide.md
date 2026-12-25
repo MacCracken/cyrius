@@ -9064,9 +9064,9 @@ UNDEFINED at EL0.)
 ## Kernel Mode
 
 ```
-kernel;                          # Emit bare-metal ELF (multiboot1)
+kernel;                          # Emit a bare-metal ELF (multiboot1 on x86_64)
 # Rest of the file is kernel code
-# Entry point: 32-bit boot shim → 64-bit Cyrius code
+# Entry point on x86_64: 32-bit boot shim → 64-bit Cyrius code
 # Boot: qemu-system-x86_64 -kernel build/kernel -serial stdio
 ```
 
@@ -9162,6 +9162,11 @@ stays on.
 
 `programs/boot_sbi.cyr` is a whole program for QEMU and for a board. It takes a trap in a handler of its own and returns
 from it with `sret`, says which core it runs on and which of the two calls carries its text, and powers the machine off.
+
+⚠ **Nobody has run such an image on a board (6.8.4).** The gates boot that program on QEMU, the ELF and the flat file both.
+U-Boot itself, in QEMU too, started the flat file with `booti <its address> - <the device tree's address>`; without the tree
+it refuses. To try a board, begin with that program: it prints each line when that step is done, so the last line says how
+far it came.
 
 ### Dead code
 
@@ -13969,7 +13974,8 @@ is a *secondary* reference and where it disagrees with the kernel, the doc is th
 ## Targeting riscv64 Linux
 
 `cyrius build --riscv64` compiles a program for 64-bit RISC-V Linux on x86_64 Linux (6.8.2). The x86_64 Linux release has
-the compiler for it, `cycc_riscv64`.
+the compiler for it, `cycc_riscv64`. A riscv64 machine has a release of its own (6.8.4, below), and a program for a machine
+without Linux is [a riscv64 kernel image](#a-riscv64-kernel-image-684).
 
 ```sh
 cyrius build --riscv64 src/main.cyr build/myapp     # copy build/myapp to the riscv64 machine and run it there
@@ -14035,21 +14041,27 @@ In code of your own, an architecture ladder needs a riscv64 arm (*End an archite
 number is x86_64's, or 1000 more than riscv64's own (rule 8 of the rules above). And a division by zero does not stop the
 program: `a / 0` is 0, as on aarch64.
 
-**On a riscv64 machine.** There is no release for one yet: `install.sh` says so there. The compiler does run on it, and
-rebuilds itself there byte for byte. One source file, `src/main_riscv64.cyr`, is both compilers. From the root of a
-cyrius checkout on x86_64:
+**On a riscv64 machine** (6.8.4) the release installs as on any other Linux, and `cyrius` works with no option:
 
 ```sh
-cat src/main_riscv64.cyr | build/cycc > build/cycc_riscv64 && chmod +x build/cycc_riscv64   # runs here, writes riscv64
-cat src/main_riscv64.cyr | build/cycc_riscv64 > cycc && chmod +x cycc                       # runs on riscv64
-cat cbt/cyrius.cyr | build/cycc_riscv64 > cyrius && chmod +x cyrius                         # the CLI for that machine
+curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | sh
+export PATH="$HOME/.cyrius/bin:$PATH"      # or start a new shell
+cyrius init hello && cd hello
+cyrius build src/main.cyr build/hello      # a riscv64 program
+./build/hello
 ```
 
-With the last two in one directory on the machine, `cyrius build` there makes riscv64 programs with no option. It refuses
-`--aarch64`, `--win`, `--agnos` and the x86_64 and aarch64 bare-metal targets by name; riscv64's own two build there.
+The archive, `cyrius-<version>-riscv64-linux.tar.gz`, has every program the aarch64 one has. The installer needs `curl` and one
+of `sha256sum`, `shasum` and `gsha256sum`; a git dependency of a project needs `git`. The first release for riscv64 is 6.8.4,
+and `install.sh` refuses an older one by name.
+
+`--riscv64` changes nothing there. `--target=cx` and riscv64's own two bare-metal targets build there too; `--aarch64`, `--win`,
+`--agnos` and the x86_64 and aarch64 bare-metal targets are refused by name, for the compiler writes riscv64 alone. In a
+cyrius checkout of its own version the installed compiler rebuilds itself byte for byte. The command, and what a checkout
+cannot do on that machine, are under [Building](#building).
 
 In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
-or a `dyn`. Through 6.8.3 it refused `kernel;` too.
+or a `dyn`. Through 6.8.3 no release ran on a riscv64 machine, and the compiler refused `kernel;`.
 
 ## Position-Independent Executables (PIE) (v6.1.6)
 
@@ -14156,17 +14168,20 @@ dlopen'd libraries.
 
 ### Kernel PIE (v6.1.7)
 
-The `kernel; --pie` form produces an ET_DYN kernel with RIP-relative `.text`
+On x86_64 the `kernel; --pie` form produces an ET_DYN kernel with RIP-relative `.text`
 and base-relative `e_entry` (`0xA8`), allowing a KASLR boot loader (AGNOS
 gnoboot) to slide the kernel to a random address. The kernel-PIE ELF wrapper
 is structurally validated (ET_DYN header, zero absolute `movabs`, RIP-relative
 code); non-PIE kernels remain **byte-identical to v6.1.6**. Live boot at a slid
 base awaits an AGNOS `--pie` harness (AGNOS is not yet pulling on it).
+An aarch64 or riscv64 kernel image stays ET_EXEC under `--pie`. riscv64's is the
+same file with and without it, for no address in its code is absolute
+([A riscv64 kernel image](#a-riscv64-kernel-image-684)).
 
 ### Limitations & Non-Support
 
 - PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8, riscv64 6.8.1)
-- Kernel-PIE is structurally complete but awaits AGNOS boot harness integration
+- Kernel PIE (x86_64) is structurally complete but awaits AGNOS boot harness integration
 - Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target: a
   `shared;` object's code is already position-independent (the same RIP-relative codegen)
 - Non-PIE output is always available and carries no performance cost

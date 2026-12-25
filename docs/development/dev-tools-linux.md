@@ -180,7 +180,8 @@ The cyrius compiler itself is **bootstrapped**, not packaged: `sh bootstrap/boot
 ## riscv64
 
 The x86_64 Linux release has `cycc_riscv64` since 6.8.2, and a program is `cyrius build --riscv64 prog.cyr prog`, or
-`cyrius run --riscv64 prog.cyr` ([the guide](../guides/cyrius-guide.md#targeting-riscv64-linux); what works is in
+`cyrius run --riscv64 prog.cyr`. A riscv64 machine has a release of its own since 6.8.4
+([the guide](../guides/cyrius-guide.md#targeting-riscv64-linux); what works is in
 [platform-status.md](../platform-status.md), the decisions in [ADR-008](../adr/008-riscv64-target.md)). For work on the
 compiler itself, build it from the tree, at the repo root:
 
@@ -228,6 +229,27 @@ cat src/main_riscv64.cyr | build/cycc_riscv64 > r0 && chmod +x r0
 qemu-riscv64 ./r0 < src/main_riscv64.cyr > r1 && [ -s r1 ] && cmp r0 r1
 ```
 
+**The release archive** (6.8.4). `sh scripts/build-linux-riscv64-tarball.sh <directory>` writes
+`cyrius-<version>-riscv64-linux.tar.gz` and its `.sha256` from the tree, as the release does. It runs no riscv64 program, so
+it needs no emulator. On the machine, `CYRIUS_VERSION=<version> CYRIUS_INSTALL_TARBALL=<the archive> sh install.sh` installs
+it. Without `CYRIUS_VERSION` the installer asks GitHub for the newest release and refuses an archive of another version. Give
+that run a `HOME` of its own: the installer adds a `PATH` line to the shell's start-up files.
+`tests/gates/toolchain/riscv64_tarball_installs.sh` does it under qemu.
+
+**A kernel image** (6.8.4). `qemu-system-riscv64` starts the ELF and the flat file alike. Six lines of the program follow the
+firmware's, and QEMU ends by itself:
+
+```sh
+cyrius build --target=riscv64-bare-metal-elf programs/boot_sbi.cyr boot_sbi.elf
+cyrius build --target=riscv64-bare-metal-bin programs/boot_sbi.cyr boot_sbi.bin
+qemu-system-riscv64 -M virt -nographic -kernel boot_sbi.elf
+qemu-system-riscv64 -M virt -nographic -kernel boot_sbi.bin
+```
+
+A boot there does not show that an image makes no unaligned load: QEMU's riscv64 takes one without a trap. With `-smp 4` the
+firmware starts the image on one core, another from run to run. Nobody has run an image on the board: its kernel has no
+`kexec`, so only U-Boot can start one, typed at the serial console.
+
 **An instruction's word.** `llvm-mc` gives the word a line of assembly has; name the extensions, or `mul` is refused:
 
 ```sh
@@ -247,7 +269,8 @@ sh scripts/cross-os-selfhost.sh rv crossos
 ```
 
 is its leg of the release gate (6.8.1). The compiler built here rebuilds itself on the board, twice, and the three files
-must be the same bytes; then cxvm, the native CLI (`cyrius self` too) and the compiler's flags are checked. It runs the
+must be the same bytes; then cxvm, the native CLI (`cyrius self` too) and the compiler's flags are checked. Since 6.8.4 the
+release archive is built here, installed there and worked with (`INSTALL_FAIL: rv` when that fails). It runs the
 whole corpus, as every host in the script's `CO_FULL_HOSTS` does (6.8.2): half an hour on the idle board (measured
 2026-12-23).
 
@@ -262,6 +285,10 @@ done
 python3 -c "import yaml" 2>/dev/null && echo "✅ pyyaml" || echo "❌ pyyaml"
 [ -f /usr/share/edk2-ovmf/x64/OVMF_CODE.4m.fd ] && echo "✅ OVMF (Arch path)" || echo "❌ OVMF at /usr/share/edk2-ovmf/x64/"
 ```
+
+On anshan, the primary development machine, every line is a ✅ (2026-12-25: qemu 11.2.0, wine 11.23, llvm 23.1.7). What it does
+not have: `qemu-user-binfmt`, which `scripts/qemu-corpus.sh` does without, and a program for a serial line, which a kernel
+image on the board needs (`picocom`).
 
 A `❌` on `qemu-aarch64`, `qemu-riscv64` or `wine` means platform self-host bugs can only be
 reproduced by SSHing to `pi`/`rv`/`cass` — install them before any cross-target
