@@ -9,22 +9,25 @@
 # (`import { delete as d }`, `async(1)`, `interface from {}`), and a `/` after one began a regular expression.
 # And the parser consumed `static`, `get`, `*`, `extends`, a label, an enum ... without recording them, so the
 # emitter left them out: `class C { static foo() {} }` -> `class C { foo() {} }`, exit 0 as well.
-# docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md and
-# ...-yeo-cy-test-emit-js-drops-constructs-silently.md
+# docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md,
+# ...-yeo-cy-test-emit-js-drops-constructs-silently.md and ...-yeo-cy-test-emit-js-drops-spaces-in-jsx-text.md
 #
 #   A  every tests/fixtures/ts_emit/*.ts with a .js beside it: rc 0, no stderr, the .js byte for byte
 #   B  what is refused: rc 1, nothing on stdout, and one line, the whole of it, on stderr
 #   C  every word TS_KW_LOOKUP knows, in every place JavaScript takes any name (one file a place)
 #   D  every contextual word (the list is this gate's own), in every place JavaScript takes an identifier,
 #      and in the places of a type's name, which leave nothing in the output
-#   F  the rows of both filings, word for word: what each comes out as, or the line that refuses it. The ones
-#      that are written are run once more as one file
+#   F  the rows of the three filings, word for word: what each comes out as, or the line that refuses it. The
+#      ones that are written are run once more as one file
 #   N  single shapes, each with its whole output: what decides whether such a word is a name (a line break,
 #      `=>`, a second `as`, the file's first byte), and what was met beside them (a line break ends a type,
 #      a pattern in `catch`, `for (x in o)`, `c ? (a) : x => x`); and where a type ends or a statement does
 #      (type arguments, `as`, a modifier on a line of its own, a type-only statement as a loop's body); and
 #      what an enum is: which member has a reverse entry, whose value counts on, which block it belongs to; and
 #      what `constructor(private x)` is: a field that stands first, set first in the body or behind `super(...)`
+#   J  JSX, which is lowered and not copied: the blanks of a text (a line's edge loses them where the text breaks
+#      there, and nowhere else: `Hi {name}` was written `"Hi", name`), character references, and an attribute's
+#      string, which has no escapes
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written; and every word JavaScript
 #      reserves (the list is this gate's own), one by one, in each place a variable is named
@@ -162,6 +165,22 @@
 # mutant: any_modifier_declares src/frontend/ts/parse.cyr TS_PARSE_PARAM_PROP "if (m == TS_TOK_KW_STATIC || m == TS_TOK_KW_ASYNC || m == TS_TOK_KW_ABSTRACT || m == TS_TOK_KW_DECLARE) {" => "if (m < 0) {" -> "B param-declare"
 # mutant: this_in_a_constructor src/frontend/ts/parse.cyr TS_PARSE_ARROW_PARAMS "            if (p_this == 1 && ctor == 1) { TS_PARSE_UNSUPPORTED(ts_base, \"a `this` parameter in a constructor\"); }\n" => "" -> "B param-this"
 # mutant: quotes_hide_the_constructor src/frontend/ts/lex.cyr TS_EMIT_STRING "if (content_len == 11) {" => "if (content_len < 0) {" -> "N constructor-in-quotes"
+# mutant: edges_trimmed src/backend/js/emit.cyr _ej_jsx_text "    var from = i;  " => "    var from = 0 - 1;  " -> "F f(<p>{n} left</p>);"
+# mutant: end_trimmed src/backend/js/emit.cyr _ej_jsx_text "if (i == end) { to = end; }" => "if (i == end) { }" -> "F f(<p>Hi {n}</p>);"
+# mutant: blank_first_line_kept src/backend/js/emit.cyr _ej_jsx_text "if (from >= 0 && to > 0) {" => "if (from >= 0) {" -> "F the text of four lines"
+# mutant: lines_joined_bare src/backend/js/emit.cyr _ej_jsx_text " else { _ej(32); }" => "" -> "F the text of four lines"
+# mutant: line_end_is_a_blank src/backend/js/emit.cyr _jsx_blank "{ return 0 - 1; }" => "{ return 1; }" -> "J blank-lines"
+# mutant: only_ascii_blanks src/backend/js/emit.cyr _jsx_blank "if (w == 0xC285 || w == 0xC2A0) { return 2; }" => "" -> "J wide-blanks"
+# mutant: separator_is_a_blank src/backend/js/emit.cyr _jsx_blank "if (w == 0xE280A8 || w == 0xE280A9) { return 0 - 3; }" => "" -> "J wide-breaks"
+# mutant: references_kept src/backend/js/emit.cyr _ej_jsx_chars "if (c == 38) {" => "if (c < 0) {" -> "F f(<p>a &amp; b &copy; &#65;</p>);"
+# mutant: name_left_out src/backend/js/emit.cyr _jsx_names " Pi Rho 931" => " Rho 931" -> "J names"
+# mutant: unknown_name_kept src/backend/js/emit.cyr _ej_char_ref "{ _ej_no_char(ts_base, src, i, p + 1 - i); }" => "{ return 0; }" -> "B reference-name"
+# mutant: reference_past_the_last src/backend/js/emit.cyr _jsx_number "if (n > 1114111) { return 0 - 1; }" => "" -> "B reference-number"
+# mutant: reference_on_the_last_line src/backend/js/emit.cyr _ej_no_char "{ line = line - 1; }" => "{ }" -> "B reference-line"
+# mutant: half_a_pair_raw src/backend/js/emit.cyr _ej_char "if (ch >= 0xD800 && ch <= 0xDFFF) { esc = 1; }" => "" -> "J numbers"
+# mutant: attribute_verbatim src/backend/js/emit.cyr _ej_jsx_props "{ _ej_jsx_string(ts_base, src, vval); }" => "{ _ej_string(ts_base, src, vval); }" -> "J attribute-quotes"
+# mutant: backslash_escapes src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "if (load8(src + p) == 10) { TS_INCLINE(ts_base); }" => "if (load8(src + p) == 10) { TS_INCLINE(ts_base); }\n if (load8(src + p) == 92) { p = p + 1; }" -> "J attribute-backslash"
+# mutant: attribute_lines_uncounted src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "if (load8(src + p) == 10) { TS_INCLINE(ts_base); }" => "" -> "B attribute-lines"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -292,12 +311,18 @@ jsx-close|a = <b>x</b>;\nc = <b><i/>x</c>;|line 2: no JavaScript for 'c' here
 cut-short|f(|line 2: cannot parse the end of the file here
 no-operand|let a = ;|line 1: cannot parse ';' here
 async-line|o = { async\nm() {} };|line 2: cannot parse 'm' here
+reference-name|a = <p>AT&T; b</p>;|line 1: the character reference `&T;` is not supported
+reference-line|a = <p>\n  a\n  &foo; b\n  c\n</p>;|line 3: the character reference `&foo;` is not supported
+reference-attribute|a = <p t="\n&Amp;\n"/>;|line 2: the character reference `&Amp;` is not supported
+reference-number|a = <p>&#1114112;</p>;|line 1: the character reference `&#1114112;` is not supported
+reference-digits|a = <p>&#6a;</p>;|line 1: the character reference `&#6a;` is not supported
+attribute-lines|a = <p t="x\n\n"/>;\nf() g();|line 4: expected ';' before 'g'
 glued-name|a = 1abc;|line 1: ts lex error, code 20
 glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 96 ] || bad "B: $nb rows (floor 96)"
+[ "$nb" -ge 102 ] || bad "B: $nb rows (floor 102)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -424,7 +449,26 @@ printf '%s\n' 'declare const g: number;' >> "$T/all.ts"; printf '%s\n' 'declare 
 _refuse 'class C { #p = 1; }'                         'line 1: a private name is not supported'
 _refuse 'class C { static { init(); } }'              'line 1: a static block is not supported'
 _same "F the second filing's written rows, as one file" "$T/all.ts" "$T/all.want"
-[ "$nf" -eq 34 ] || bad "F: $nf filed rows (34 were filed)"
+# the third filing: its command as it stands (it reads the last line of the output), and its rows with no `h` of
+# the emitter's own in front
+: > "$T/all.ts"; : > "$T/all.want"
+CYRIUS_JSX_PRAGMA=h; export CYRIUS_JSX_PRAGMA
+_filed 'f(<p>Hi {n}</p>);'         'f(h("p", null, "Hi ", n));'
+_filed 'f(<p>{n} left</p>);'       'f(h("p", null, n, " left"));'
+_filed 'f(<p>{n} of {m}</p>);'     'f(h("p", null, n, " of ", m));'
+_filed 'f(<p>{a} {b}</p>);'        'f(h("p", null, a, " ", b));'
+_filed 'f(<p>x <b>y</b></p>);'     'f(h("p", null, "x ", h("b", null, "y")));'
+_filed 'f(<p><a>x</a> y</p>);'     'f(h("p", null, h("a", null, "x"), " y"));'
+printf '<p>\n  one\n  two\n</p>\n' > "$T/f.ts"; printf 'h("p", null, "one two");\n' > "$T/f.want"; nf=$((nf + 1))
+_same "F the text of four lines" "$T/f.ts" "$T/f.want"
+_filed 'f(<p>a &amp; b &copy; &#65;</p>);' 'f(h("p", null, "a & b © A"));'
+_filed 'f(<p title="a &amp; b"/>);' 'f(h("p", { title: "a & b" }));'
+_same "F the third filing's rows, as one file" "$T/all.ts" "$T/all.want"
+unset CYRIUS_JSX_PRAGMA
+rc=0; printf '%s\n' 'f(<p>Hi {n}</p>);' | "$CC" --emit-js > "$T/s.js" 2> "$T/s.err" || rc=$?
+if [ "$rc" = 0 ] && [ "$(tail -1 "$T/s.js")" = 'f(h("p", null, "Hi ", n));' ]; then ok
+else bad "F the third filing's command: rc $rc, its last line '$(tail -1 "$T/s.js")'"; fi
+[ "$nf" -eq 43 ] || bad "F: $nf filed rows (43 were filed)"
 
 # ── N — `label | source | expected` ─────────────────────────────────────────────────────────
 nn=0
@@ -563,6 +607,43 @@ const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A 
 ROWS
 [ "$nn" -ge 126 ] || bad "N: $nn rows (floor 126)"
 
+# ── J — JSX: `label | what stands in f(..) | what it is written as` ─────────────────────────
+nj=0
+CYRIUS_JSX_PRAGMA=h; export CYRIUS_JSX_PRAGMA
+while IFS='|' read -r l s w; do
+    [ -n "$l" ] || continue
+    nj=$((nj + 1))
+    printf '%b' "f($s);\n" > "$T/j.ts"; printf '%b' "f($w);\n" > "$T/j.want"
+    _same "J $l" "$T/j.ts" "$T/j.want"
+done <<'ROWS'
+blank-kept|<p>   </p>|h("p", null, "   ")
+blank-lines|<p> \n \n </p>|h("p", null)
+blank-line-between|<p>a \n\n b</p>|h("p", null, "a b")
+edges|<p> a \n b </p>|h("p", null, " a b ")
+line-after-tag|<p>{a} \n b {c} \n</p>|h("p", null, a, "b ", c)
+return-and-line|<p>a\r\n  b\rc</p>|h("p", null, "a b c")
+tabs|<p>\ta\tb\t\n</p>|h("p", null, "\\ta\\tb")
+wide-blanks|<p>\0302\0240a\0302\0240\n\0343\0200\0200b\0342\0200\0213\n\0357\0273\0277</p>|h("p", null, "\0302\0240a b")
+wide-breaks|<p>a \0342\0200\0250 b \0342\0200\0251</p>|h("p", null, "a b")
+no-blank|<p>\n\0342\0200\0246é日\n</p>|h("p", null, "…é日")
+quotes|<p>"a" it's \\n `b`</p>|h("p", null, "\\"a\\" it's \\\\n `b`")
+fragment|<>a <i/> b {c} </>|h(null, null, "a ", h("i", null), " b ", c, " ")
+nothing-between|<p>a{b}{c}<i/>{ }d</p>|h("p", null, "a", b, c, h("i", null), "d")
+edge-references|<p>\n&nbsp;a&#32;\n&#x20;b&nbsp;\n</p>|h("p", null, "\\u00a0a   b\\u00a0")
+numbers|<p>&#65;&#x42;&#x1F600;&#x1f600;&#10;&#9;&#13;&#0;1&#xD83D;&#8232;</p>|h("p", null, "AB😀😀\\n\\t\\r\\u00001\\ud83d\\u2028")
+marks|<p>&quot;&apos;&#92;&lt;b&gt;&amp;amp;&#123;</p>|h("p", null, "\\"'\\\\<b>&amp;{")
+no-reference|<p>a & b &; &#; &#x; &a b; &a$; &&amp;</p>|h("p", null, "a & b &; &#; &#x; &a b; &a$; &&")
+names|<p>&iexcl;&reg;&iquest;&Agrave;&Iuml;&ETH;&szlig;&agrave;&iuml;&eth;&yuml;&oelig;&scaron;&Yuml;&fnof;&circ;&tilde;&Alpha;&Rho;&Omega;&alpha;&omega;&upsih;&piv;</p>|h("p", null, "¡®¿ÀÏÐßàïðÿœšŸƒˆ˜ΑΡΩαωϒϖ")
+names-of-signs|<p>&mdash;&sbquo;&bdquo;&bull;&hellip;&permil;&Prime;&rsaquo;&oline;&frasl;&euro;&image;&weierp;&real;&trade;&alefsym;&harr;&crarr;&hArr;</p>|h("p", null, "—‚„•…‰″›‾⁄€ℑ℘ℜ™ℵ↔↵⇔")
+names-of-operators|<p>&forall;&exist;&empty;&notin;&ni;&prod;&minus;&lowast;&radic;&infin;&ang;&int;&there4;&sim;&cong;&asymp;&equiv;&ge;&nsub;&supe;&oplus;&otimes;&perp;&sdot;&rfloor;&rang;&loz;&spades;&clubs;&diams;</p>|h("p", null, "∀∃∅∉∋∏−∗√∞∠∫∴∼≅≈≡≥⊄⊇⊕⊗⊥⋅⌋\0342\0214\0252◊♠♣♦")
+names-unseen|<p>&macr;&shy;&emsp;&thinsp;&zwnj;&rlm;</p>|h("p", null, "¯\\u00ad\\u2003\\u2009\\u200c\\u200f")
+attribute-quotes|<p a="&quot;'" b='&apos;"' c="" d='&#39;'/>|h("p", { a: "\\"'", b: '\\'"', c: "", d: '\\'' })
+attribute-backslash|<p a="\\" b='\\n'/>|h("p", { a: "\\\\", b: '\\\\n' })
+attribute-lines|<p a=" x\n  y\tz "/>|h("p", { a: " x\\n  y\\tz " })
+ROWS
+unset CYRIUS_JSX_PRAGMA
+[ "$nj" -ge 24 ] || bad "J: $nj rows (floor 24)"
+
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
 nt=0
@@ -632,5 +713,5 @@ _no_name property  'class C { constructor(private @) { } }'
 [ "$nr" -eq 13 ] || bad "R: $nr places (13)"
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G ($fail failed, $pass passed)"; exit 1; fi
-echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 23 places, $nc contextual words in 27; $nf filed rows; $nn single shapes, reserved words in $nr places, $nt of the members of a type"
+echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 23 places, $nc contextual words in 27; $nf filed rows; $nn single shapes, $nj of JSX, reserved words in $nr places, $nt of the members of a type"
 exit 0

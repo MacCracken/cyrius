@@ -576,33 +576,221 @@ fn _ej_attrkey(src, span): i64 {
     return 0;
 }
 
-# Emit a JSX text child as a JS string (trimmed; returns 1 if non-empty).
-# Whitespace-only text between elements is dropped (returns 0).
-fn _ej_jsx_text(src, span): i64 {
-    var st = _span_start(span);
-    var ln = _span_len(span);
-    var a = 0;
-    while (a < ln) {
-        var c = load8(src + st + a);
-        if (c == 32 || c == 9 || c == 10 || c == 13) { a = a + 1; } else { break; }
-    }
-    var b = ln;
-    while (b > a) {
-        var c2 = load8(src + st + b - 1);
-        if (c2 == 32 || c2 == 9 || c2 == 10 || c2 == 13) { b = b - 1; } else { break; }
-    }
-    if (b <= a) { return 0; }
-    _ej(34);                       # "
-    var i = a;
-    while (i < b) {
-        var c3 = load8(src + st + i);
-        if (c3 == 34 || c3 == 92) { _ej(92); _ej(c3); }   # escape " and \
-        elif (c3 == 10 || c3 == 9 || c3 == 13) { _ej(32); }
-        else { _ej(c3); }
+# ---- the characters of JSX: a text between tags, and an attribute's string ----
+
+# What stands at byte `i` of a JSX text: n > 0 a blank of n bytes, n < 0 a line break of -n bytes, 0 neither.
+# The sets are TypeScript's: a no-break space at a line's edge goes with the others. CHANGELOG [6.8.4]
+fn _jsx_blank(src, i, end): i64 {
+    var c = load8(src + i);
+    if (c == 10 || c == 13) { return 0 - 1; }
+    if (c == 32 || c == 9 || c == 11 || c == 12) { return 1; }
+    if (c < 194 || i + 1 >= end) { return 0; }
+    var w = c * 256 + load8(src + i + 1);
+    if (w == 0xC285 || w == 0xC2A0) { return 2; }                          # U+0085, U+00A0
+    if (c < 225 || i + 2 >= end) { return 0; }
+    w = w * 256 + load8(src + i + 2);
+    if (w == 0xE280A8 || w == 0xE280A9) { return 0 - 3; }                  # U+2028, U+2029
+    if (w >= 0xE28080 && w <= 0xE2808B) { return 3; }                      # U+2000 .. U+200B
+    if (w == 0xE19A80 || w == 0xE280AF || w == 0xE2819F) { return 3; }     # U+1680, U+202F, U+205F
+    if (w == 0xE38080 || w == 0xEFBBBF) { return 3; }                      # U+3000, U+FEFF
+    return 0;
+}
+
+# The names of HTML 4's characters (and `apos`), which are the ones TypeScript's JSX knows. A number is the
+# character of the name behind it, and each name after that is the next character. "" ends the table.
+fn _jsx_names(i): i64 {
+    if (i == 0) { return "34 quot 38 amp apos 60 lt 62 gt 160 nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr"; }
+    if (i == 1) { return "176 deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest"; }
+    if (i == 2) { return "192 Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml"; }
+    if (i == 3) { return "208 ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig"; }
+    if (i == 4) { return "224 agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml"; }
+    if (i == 5) { return "240 eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"; }
+    if (i == 6) { return "338 OElig oelig 352 Scaron scaron 376 Yuml 402 fnof 710 circ 732 tilde"; }
+    if (i == 7) { return "913 Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota Kappa Lambda Mu Nu Xi Omicron Pi Rho 931 Sigma Tau Upsilon Phi Chi Psi Omega"; }
+    if (i == 8) { return "945 alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega"; }
+    if (i == 9) { return "977 thetasym upsih 982 piv 8194 ensp emsp 8201 thinsp 8204 zwnj zwj lrm rlm 8211 ndash mdash 8216 lsquo rsquo sbquo 8220 ldquo rdquo bdquo"; }
+    if (i == 10) { return "8224 dagger Dagger bull 8230 hellip 8240 permil 8242 prime Prime 8249 lsaquo rsaquo 8254 oline 8260 frasl 8364 euro"; }
+    if (i == 11) { return "8465 image 8472 weierp 8476 real 8482 trade 8501 alefsym 8592 larr uarr rarr darr harr 8629 crarr 8656 lArr uArr rArr dArr hArr"; }
+    if (i == 12) { return "8704 forall 8706 part exist 8709 empty 8711 nabla isin notin 8715 ni 8719 prod 8721 sum minus 8727 lowast 8730 radic 8733 prop infin"; }
+    if (i == 13) { return "8736 ang 8743 and or cap cup int 8756 there4 8764 sim 8773 cong 8776 asymp 8800 ne equiv 8804 le ge 8834 sub sup nsub 8838 sube supe"; }
+    if (i == 14) { return "8853 oplus 8855 otimes 8869 perp 8901 sdot 8968 lceil rceil lfloor rfloor 9001 lang rang 9674 loz 9824 spades 9827 clubs 9829 hearts diams"; }
+    return "";
+}
+
+# The number in `base` that the bytes i .. end of `s` are, or -1: no digit, another byte, or past U+10FFFF.
+fn _jsx_number(s, i, end, base): i64 {
+    var n = 0 - 1;
+    while (i < end) {
+        var d = load8(s + i);
+        if (TS_ISDIGIT(d) == 1) { d = d - 48; }
+        elif (base == 16 && TS_ISHEXDIGIT(d) == 1) { d = (d | 32) - 87; }
+        else { return 0 - 1; }
+        if (n < 0) { n = 0; }
+        n = n * base + d;
+        if (n > 1114111) { return 0 - 1; }
         i = i + 1;
     }
-    _ej(34);
-    return 1;
+    return n;
+}
+
+# The character the name of `n` bytes at `name` stands for, or -1.
+fn _jsx_named(name, n): i64 {
+    var t = 0;
+    var s = _jsx_names(0);
+    while (load8(s) != 0) {
+        var i = 0;
+        var ch = 0;
+        while (load8(s + i) != 0) {
+            var from = i;
+            while (load8(s + i) > 32) { i = i + 1; }
+            var word = _jsx_number(s, from, i, 10);
+            if (word >= 0) { ch = word - 1; }
+            else {
+                ch = ch + 1;
+                if (i - from == n) { if (_ts_memeq(s + from, name, n) == 1) { return ch; } }
+            }
+            if (load8(s + i) == 32) { i = i + 1; }
+        }
+        t = t + 1;
+        s = _jsx_names(t);
+    }
+    return 0 - 1;
+}
+
+# Write the character `ch` inside a string that `quote` delimits. What cannot be seen, and half of a pair, is
+# written as an escape.
+fn _ej_char(ch, quote): i64 {
+    if (ch == quote || ch == 92) { _ej(92); _ej(ch); return 0; }
+    if (ch == 10) { _ejs("\\n"); return 0; }
+    if (ch == 13) { _ejs("\\r"); return 0; }
+    if (ch == 9) { _ejs("\\t"); return 0; }
+    var esc = 0;
+    if (ch < 32 || ch == 173) { esc = 1; }
+    if (ch >= 127 && ch <= 160) { esc = 1; }
+    if (ch >= 0x2000 && ch <= 0x200F) { esc = 1; }
+    if (ch >= 0x2028 && ch <= 0x202F) { esc = 1; }
+    if (ch >= 0xD800 && ch <= 0xDFFF) { esc = 1; }
+    if (esc == 1) {
+        _ejs("\\u");
+        var sh = 12;
+        while (sh >= 0) { _ej(load8("0123456789abcdef" + ((ch >> sh) & 15))); sh = sh - 4; }
+        return 0;
+    }
+    if (ch < 128) { _ej(ch); return 0; }
+    if (ch < 2048) { _ej(192 | (ch >> 6)); }
+    else {
+        if (ch < 65536) { _ej(224 | (ch >> 12)); }
+        else { _ej(240 | (ch >> 18)); _ej(128 | ((ch >> 12) & 63)); }
+        _ej(128 | ((ch >> 6) & 63));
+    }
+    _ej(128 | (ch & 63));
+    return 0;
+}
+
+# The character reference at byte `i` (a `&`) of the JSX token taken last has no character here: the file is
+# refused by its text (`n` bytes) and its line. A token knows the line it ends on.
+fn _ej_no_char(ts_base, src, i, n): i64 {
+    if (_js_unsup != 0 || _js_bad >= 0) { return 0; }
+    var tok = load64(ts_base + TS_TOK_VALUES_OFF + (_js_ti - 1) * 8);
+    var line = TS_PEEKLINE(ts_base, _js_ti - 1);
+    var at = i;
+    while (at < _span_start(tok) + _span_len(tok)) {
+        if (load8(src + at) == 10) { line = line - 1; }
+        at = at + 1;
+    }
+    if (n > 60) { n = 60; }
+    _js_unsup = "a character reference";
+    _js_unsup_line = line;
+    var what = alloc(n + 32);
+    if (what == 0) { return 0; }
+    var k = 0;
+    while (k < 25) { store8(what + k, load8("the character reference `" + k)); k = k + 1; }
+    k = 0;
+    while (k < n) { store8(what + 25 + k, load8(src + i + k)); k = k + 1; }
+    store8(what + 25 + n, 96);
+    store8(what + 26 + n, 0);
+    _js_unsup = what;
+    return 0;
+}
+
+# Write the character reference at byte `i`, a `&`, and return its length: `&amp;`, `&#38;` or `&#x26;`. 0 when
+# none stands there: a `&` alone is itself.
+fn _ej_char_ref(ts_base, src, i, end, quote): i64 {
+    var from = i + 1;
+    var base = 0;
+    if (from < end) { if (load8(src + from) == 35) { from = from + 1; base = 10; } }
+    if (base == 10 && from < end) { if (load8(src + from) == 120) { from = from + 1; base = 16; } }
+    var p = from;
+    while (p < end && TS_ISIDPART(load8(src + p)) == 1 && load8(src + p) != 36) { p = p + 1; }
+    if (p >= end || p == from) { return 0; }
+    if (load8(src + p) != 59) { return 0; }
+    var ch = 0 - 1;
+    if (base == 0) { ch = _jsx_named(src + from, p - from); }
+    else {
+        ch = _jsx_number(src, from, p, base);
+    }
+    if (ch < 0) { _ej_no_char(ts_base, src, i, p + 1 - i); }
+    else { _ej_char(ch, quote); }
+    return p + 1 - i;
+}
+
+# Write the bytes i .. end of JSX inside a string that `quote` delimits. JSX has character references and no
+# escapes: a backslash is itself.
+fn _ej_jsx_chars(ts_base, src, i, end, quote): i64 {
+    while (i < end) {
+        var c = load8(src + i);
+        var n = 0;
+        if (c == 38) { n = _ej_char_ref(ts_base, src, i, end, quote); }
+        if (n == 0) {
+            if (c < 128) { _ej_char(c, quote); } else { _ej(c); }
+            n = 1;
+        }
+        i = i + n;
+    }
+    return 0;
+}
+
+# Take an attribute's string and write it with its own quotes. It may hold a line break, as JSX lets it.
+fn _ej_jsx_string(ts_base, src, span): i64 {
+    _tk_span(ts_base, span);
+    var from = _span_start(span);
+    var quote = load8(src + from - 1);
+    _ej(quote);
+    _ej_jsx_chars(ts_base, src, from, from + _span_len(span), quote);
+    _ej(quote);
+    return 0;
+}
+
+# Write a JSX text as one more argument, by JSX's rule: the blanks at a line's edge go only where the text
+# breaks there, a line of blanks alone goes, and one space joins the lines that stay. So `Hello {name}` keeps
+# its space, and a text that is blanks and a line break writes nothing. CHANGELOG [6.8.4]
+fn _ej_jsx_text(ts_base, src, span): i64 {
+    var i = _span_start(span);
+    var end = i + _span_len(span);
+    var from = i;                  # where the line's text begins (the first line: with its blanks), or -1
+    var to = 0;                    # the end of the last character seen that is no blank
+    var lines = 0;
+    while (i <= end) {
+        var w = 0 - 1;
+        if (i == end) { to = end; } else { w = _jsx_blank(src, i, end); }
+        if (w < 0) {
+            if (from >= 0 && to > 0) {
+                if (lines == 0) { _ejs(", \""); } else { _ej(32); }
+                _ej_jsx_chars(ts_base, src, from, to, 34);
+                lines = lines + 1;
+            }
+            from = 0 - 1;
+            w = 0 - w;
+        }
+        elif (w == 0) {
+            w = 1;
+            to = i + 1;
+            if (from < 0) { from = i; }
+        }
+        i = i + w;
+    }
+    if (lines > 0) { _ej(34); }
+    return 0;
 }
 
 # Lower a JSX element/fragment to `pragma(tag, props, ...children)`.
@@ -684,7 +872,7 @@ fn _ej_jsx_props(ts_base, src, off): i64 {
             _tk_span(ts_base, aname);
             _ej_attrkey(src, aname);
             _ejs(": ");
-            if (vkind == 1) { _ej_string(ts_base, src, vval); }
+            if (vkind == 1) { _ej_jsx_string(ts_base, src, vval); }
             elif (vkind == 2) {
                 _tk(ts_base, TS_TOK_JSX_EXPR_OPEN);
                 if (vval > 0) { _TS_JS(ts_base, src, vval); } else { _ejs("true"); }
@@ -714,11 +902,7 @@ fn _ej_jsx_children(ts_base, src, off): i64 {
         if (ck == TS_AST_JSX_TEXT) {
             var tspan = TS_AST_SPAN(ts_base, c);
             _tk_span(ts_base, tspan);
-            # peek: only emit separator if the text is non-empty
-            var save = _js_len;
-            _ejs(", ");
-            var emitted = _ej_jsx_text(src, tspan);
-            if (emitted == 0) { _js_len = save; }
+            _ej_jsx_text(ts_base, src, tspan);
         } elif (ck == TS_AST_JSX_EXPR_CONTAINER) {
             var ex = TS_AST_PAYLOAD(ts_base, c, 0);
             _tk(ts_base, TS_TOK_JSX_EXPR_OPEN);

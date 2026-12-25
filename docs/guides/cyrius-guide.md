@@ -14245,8 +14245,21 @@ Tag lowering: uppercase names become component identifiers (`<MyComp />`
 → `MyComp(...)`); lowercase names become quoted HTML strings (`<div />` →
 `"div"`). Attributes become object keys — valid JS identifiers bare, others
 quoted (`className` bare, `data-id` quoted). `{expr}` values inlined, spreads
-(`{...obj}`) passed through. `{expr}` children inlined; whitespace-only JSX
-text dropped. Self-closing handled.
+(`{...obj}`) passed through. `{expr}` children inlined. Self-closing handled.
+
+Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
+
+| Source | Child |
+|---|---|
+| `<p>Hi {name}</p>`, `<p>{a} {b}</p>` | `"Hi "`, `" "`: on one line every blank is text |
+| a line break in the text | the blanks around it go, one space joins the lines, and a line of blanks alone goes |
+| `&amp;`, `&copy;`, `&#65;`, `&#x1F600;` | the character: the names of HTML 4 and `&apos;`, and any number |
+| `&foo;` | the file is refused: ``the character reference `&foo;` is not supported`` |
+
+An attribute's string has the same character references. It has no escapes (`title="a\n"` holds a
+backslash) and may hold a line break. A `&` that begins no reference is itself. Before 6.8.4 both ends of
+every text were trimmed (`Hi {name}` read "HiAnn"), the lines of a text kept their indentation, and a
+reference was written as its source, at exit 0. See CHANGELOG [6.8.4].
 
 ### Standalone Hyperscript Runtime
 

@@ -1599,26 +1599,16 @@ fn TS_LEX_JSX_TAG(ts_base, src, src_len, p): i64 {
             p = p + 1;
             if (p >= src_len) { TS_SETERR(ts_base, 14); return 0 - 1; }
             var av = load8(src + p);
-            if (av == 34) {
+            if (av == 34 || av == 39) {
+                # JSX has no escapes: the next such quote ends the string, a backslash before it or not.
                 var avs = p + 1;
-                p = p + 1;
-                while (p < src_len && load8(src + p) != 34) {
-                    if (load8(src + p) == 92 && p + 1 < src_len) { p = p + 1; }
+                p = avs;
+                while (p < src_len && load8(src + p) != av) {
+                    if (load8(src + p) == 10) { TS_INCLINE(ts_base); }
                     p = p + 1;
                 }
                 if (p >= src_len) { TS_SETERR(ts_base, 14); return 0 - 1; }
                 TS_ADDTOK(ts_base, TS_TOK_JSX_ATTR_VALUE_STRING, TS_PACK_SPAN(avs, p - avs));
-                return p + 1;
-            }
-            if (av == 39) {
-                var avs2 = p + 1;
-                p = p + 1;
-                while (p < src_len && load8(src + p) != 39) {
-                    if (load8(src + p) == 92 && p + 1 < src_len) { p = p + 1; }
-                    p = p + 1;
-                }
-                if (p >= src_len) { TS_SETERR(ts_base, 14); return 0 - 1; }
-                TS_ADDTOK(ts_base, TS_TOK_JSX_ATTR_VALUE_STRING, TS_PACK_SPAN(avs2, p - avs2));
                 return p + 1;
             }
             if (av == 123) {
