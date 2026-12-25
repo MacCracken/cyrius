@@ -43,7 +43,7 @@
 # mutant: pair_store_unrefused src/backend/x86/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (stage1)"
 # mutant: a64_pair_store_unrefused src/backend/aarch64/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (cc_aarch64)"
 # mutant: rv64_pair_store_unrefused src/backend/riscv64/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (cc_riscv64)"
-# mutant: slice_pointer_over_length src/frontend/parse/decl/gvar.cyr _w16_local_init "_fl_word0_to(S, lc);" => "EFLSTORE(S, lc);" -> "axis13"
+# mutant: slice_pointer_never_set src/frontend/parse/decl/gvar.cyr _w16_local_init "_fl_word0_to(S, lc);" => "EFLSTORE(S, lc);" -> "axis13"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: coroutine_midbody_suspend: cannot cd to $R"; exit 1; }
@@ -1060,9 +1060,9 @@ for a in $WORDS; do A12_CC="$T/cc_$a"; a12_leg "$a (qemu)" "qemu-$a"; done
 # that word is in the aggregate's named slot; in a coroutine's heap frame, which ascends, the named slot holds the LAST
 # word, and the name read and wrote that one, silently, on every target: `100 - s` with `s = K3 { 5, 6, 7 }` gave 93.
 # Rows (the program prints `<row>:<got>/<want>` for a red one): 1 a struct as an operand, 2 an array as a word argument,
-# 3 a u128 as one, 4 a slice initialised from a pointer (its pointer was written over its length, and never set), 5 a
-# call's struct result as an operand, 6 a `*i64` assigned to a struct value, 7 an operator's struct result. Each against a
-# plain fn with the same body; on x86_64 under CYRIUS_IR=3 and for PE too.
+# 3 a u128 as one, 4 a slice initialised from a pointer (its pointer word was never set), 5 a call's struct result as an
+# operand, 6 a `*i64` assigned to a struct value, 7 an operator's struct result. Each against a plain fn with the same
+# body; on x86_64 under CYRIUS_IR=3 and for PE too.
 cat > "$T/a13.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/string.cyr"
