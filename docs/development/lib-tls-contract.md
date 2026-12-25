@@ -307,6 +307,24 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   key is ECDSA or Ed25519); none of those is handshake_failure. Until 6.6.15 an ECDHE_RSA offer was
   answered with an ECDHE_ECDSA suite the client never offered ("wrong cipher returned") and
   ECDHE-ECDSA-AES128-GCM-SHA256 alone failed with no alert.
+- **A hello in any records.** A ClientHello (the first and the second, TLS 1.3 and 1.2), a ServerHello and a
+  HelloRetryRequest may be cut into several records (RFC 8446 §5.1, RFC 5246 §6.2.1); both servers and both clients read
+  them whole. Until 6.8.3 only the TLS 1.2 client did: `openssl s_client -tls1_3 -max_send_frag 512`, whose ClientHello
+  comes in three, got `TLS_ERR_BAD_HANDSHAKE`, and so did the native client from the native server when a cookie made its
+  second ClientHello longer than a record. Between the parts nothing else may come: application data or a
+  ChangeCipherSpec is `TLS_ERR_PROTOCOL` with unexpected_message, an alert `TLS_ERR_PROTOCOL` (`TLS_ERR_ALERT` for a
+  close_notify) with no alert back, an empty record `TLS_ERR_BAD_RECORD`. (The TLS 1.2 client answers an alert there
+  with `TLS_ERR_ALERT` and application data with `TLS_ERR_BAD_RECORD`, as before.)
+  A hello that announces more than its record holds is now waited for, so a peer that stops there is `TLS_ERR_IO`, or
+  `TLS_ERR_TIMEOUT` with a deadline — set one. One that announces more than any hello can be long — 131,396 bytes for a
+  ClientHello, 65,607 for a ServerHello or HelloRetryRequest — is refused at its header with decode_error:
+  `TLS_ERR_BAD_HANDSHAKE`, for the second ClientHello `TLS_ERR_HANDSHAKE_FAILED`. `tls_native_accept_12` refuses it there
+  too, but sends no alert. The TLS 1.2 client has no such bound: it waits until its server's flight is longer than 65,536
+  bytes, and then answers `TLS_ERR_BAD_HANDSHAKE` with no alert.
+  A cookie so long that the second ClientHello cannot hold it (its extensions are at most 65,535 bytes) ends the
+  handshake with `TLS_ERR_BUFFER_FULL` and internal_error. A host name that makes any ClientHello's extensions longer
+  than that is `TLS_ERR_BUFFER_FULL` from `tls_native_client_build_hello` and `tls_native_12_build_client_hello`,
+  however large the buffer (6.8.3; both wrote the low 16 bits of the length).
 - **Ephemeral secrets.** On every side the ephemeral private key is zeroised as soon as the shared
   secret exists (and a 1.3 client's first share's key when a HelloRetryRequest replaces it), the
   shared secret / premaster as soon as the handshake (1.3) or master (1.2) secret is derived — so
@@ -314,7 +332,10 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   (`tls_native_connect`, `tls_native_accept`, `tls_native_accept_12`) wipes both again on its way
   out, success or failure.
 - **Memory.** A HelloRetryRequest adds about 2.8 KB to a client's handshake and 0.4 KB to a
-  server's (measured at 6.6.15 against an Ed25519 server); the capacities under "Memory" hold.
+  server's (measured at 6.6.15 against an Ed25519 server); the capacities under "Memory" hold. A hello in one record
+  costs nothing more; one cut into several is joined in a buffer of 2 KiB, or of twice what has come when that is more
+  (6.8.3: in all, at most four times what the peer has sent, and 2 KiB at least; bytes behind the hello in its last
+  record count). One the arena has no room for is `TLS_ERR_OOM`.
 
 ⚠ **Until 6.6.15** only the 1.2 CLIENT (earlier in 6.6.15) did a NIST curve. The 1.3 client offered
 x25519 alone and failed every HelloRetryRequest (`s_server -tls1_3 -groups P-256`: an alert,
@@ -467,7 +488,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_IO` | -12 | The socket failed (a dead or reset connection), or it closed with no close_notify (truncation). | both (libssl: `SSL_ERROR_SYSCALL`, and an unexpected EOF) |
 | `TLS_ERR_TIMEOUT` | -22 | The deadline set with `tls_set_deadline` passed, or no byte moved for the idle timeout set with `tls_set_idle_timeout` (6.7.22; see "Deadline"). Native also: the socket's own timeout expired — `SO_RCVTIMEO` / `SO_SNDTIMEO` (`sock_set_recv_timeout` / `_send_timeout`) on a blocking socket, the syscall peer's per-socket deadline on agnos — in a handshake, a read or a write (6.7.21's a10; it was `TLS_ERR_IO`, so an armed socket timeout could not be told from a dead connection). On Windows the expiry is `WSAETIMEDOUT`, which Winsock also gives a dropped connection: it counts as the timeout only on a socket whose timeout for that direction is armed, and is `TLS_ERR_IO` on one with none. libssl too (6.7.21's a22): OpenSSL reports that expiry as a would-block (`WANT_READ` / `WANT_WRITE` — the blocking `recv` / `send` answered `EAGAIN`, which its socket BIO retries), and with no deadline or idle timeout set the backend asks the socket (`_tls_ssl_sock_timed_out`): a BLOCKING socket whose timeout for the direction libssl waited in is armed (`WANT_READ`: `SO_RCVTIMEO`, `WANT_WRITE`: `SO_SNDTIMEO`) and errno `EAGAIN` straight after the call is the timeout, kept on the ctx like every terminal code. Until 6.7.21 it was `TLS_ERR_HANDSHAKE_FAILED` from a `*_complete` and `TLS_ERR_WOULD_BLOCK` from a read or write (measured, x86_64 Linux, OpenSSL 3: `tls_connect_complete` 0 after 202 ms under `SO_RCVTIMEO` 200 ms, recorded `TLS_ERR_HANDSHAKE_FAILED`; `tls_read` / `tls_write` `TLS_ERR_WOULD_BLOCK` on a blocking socket, the connection left open for a retry). Pinned by `tests/tcyr/crypto/tls_libssl_socket_timeout_reports_timeout.tcyr`. | both |
 | `TLS_ERR_ALERT` | -17 | The peer sent an alert: every alert that is not warning-level (a fatal close_notify included) and every description other than close_notify and user_canceled. A warning-level user_canceled is dropped and the read goes on (RFC 8446 §6.1). Native, from a write too (6.7.22): one the socket refuses first reads the records the peer had already sent, without waiting, and an alert among them is the answer, there and from every later read; it was `TLS_ERR_IO` (a stack whose reset discards the receive queue loses the alert, and an agnos kernel before 1.57.18 cannot be asked). A write of the HANDSHAKE too, on either side (6.7.22): the peer's next queued record is read as the handshake's next read would open it — plaintext until the ServerHello, then under the peer's handshake keys (after the server's Finished its application keys too), in TLS 1.2 plaintext until the peer's ChangeCipherSpec and under its keys after it — and an alert of any level is the answer. Once the peer writes under keys a plaintext alert behind a failed write is not believed, and one that does not open is not an alert: `TLS_ERR_IO`, as with nothing queued, on a custom transport, on an agnos kernel before 1.57.18, and on Windows after a reset. `tests/tcyr/crossos/tls_native_handshake_write_alert.tcyr`. | both (libssl: a received alert, reason 1000 + description) |
-| `TLS_ERR_PROTOCOL` | -19 | Native: a ChangeCipherSpec after the handshake (see "ChangeCipherSpec"); 32 records with no application data in one read; a KeyUpdate that does not end its record (RFC 8446 §5.1), or a 33rd KeyUpdate with no application data since the last (6.7.18); in TLS 1.3 application data, or an alert other than close_notify, between the records of one handshake message (RFC 8446 §5.1; 6.8.3); a read or write on a ctx that was never connected or is closed, and a write on a failed one. libssl: any libssl failure not above — a bad record MAC and a protocol violation included — and a write after the peer shut down. | both |
+| `TLS_ERR_PROTOCOL` | -19 | Native: a ChangeCipherSpec after the handshake (see "ChangeCipherSpec"); 32 records with no application data in one read; a KeyUpdate that does not end its record (RFC 8446 §5.1), or a 33rd KeyUpdate with no application data since the last (6.7.18); in TLS 1.3 application data, or an alert other than close_notify, between the records of one handshake message (RFC 8446 §5.1; 6.8.3), and in either version between those of a ClientHello ("A hello in any records"); a read or write on a ctx that was never connected or is closed, and a write on a failed one. libssl: any libssl failure not above — a bad record MAC and a protocol violation included — and a write after the peer shut down. | both |
 | `TLS_ERR_DECRYPT` | -15 | A record failed authentication (bad_record_mac: tampered or misdirected). libssl reports it as `TLS_ERR_PROTOCOL`. | native |
 | `TLS_ERR_BAD_RECORD` | -3 | A malformed record: a header declaring more than the 16,640-byte ciphertext ceiling (record_overflow), a frame too short to open, an alert that is not exactly 2 bytes, a handshake record with nothing in it (RFC 8446 §5.4, RFC 5246 §6.2.1; until 6.8.3 one was passed over in the TLS 1.3 server's flight and, in TLS 1.2 as in 1.3, after the handshake). | native |
 | `TLS_ERR_BAD_HANDSHAKE` | -4 | A post-handshake KeyUpdate whose body is not exactly one byte, 0 or 1 (RFC 8446 §4.6.3; 6.7.18 — it took any body and rotated the keys). | native |
@@ -508,7 +529,8 @@ backend accepts exactly what the RFCs allow, and nothing else:
 - TLS 1.3: at most ONE per connection, after the first ClientHello and before the peer's Finished
   (middlebox compatibility, RFC 8446 §5); it is dropped. A HelloRetryRequest opens no second
   window: the peer's one CCS comes after the HelloRetryRequest / before the second ClientHello,
-  or after the ServerHello / before its encrypted flight (RFC 8446 §D.4), never both (6.6.15).
+  or after the ServerHello / before its encrypted flight (RFC 8446 §D.4), never both (6.6.15). It never
+  comes between two records of one hello (RFC 8446 §5.1; 6.8.3).
 - TLS 1.2: exactly one, directly before the peer's Finished (RFC 5246 §7.1).
 - The record must be the single byte 1.
 

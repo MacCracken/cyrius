@@ -534,16 +534,13 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
     memcpy(chrec + TLS_RECORD_HEADER_LEN, ch, chn);
     var chw = _tn_io_write_all(ctx, sock_fd, chrec, chn + TLS_RECORD_HEADER_LEN);
     if (chw < 0) { return _tn_hs_write_fail(ctx, sock_fd, chw, _TN_WR_CLEAR); }
-    # Read the ServerHello (plaintext handshake record; one middlebox CCS may come first).
+    # Read the ServerHello (in the clear; one middlebox CCS may come first).
     var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
     var inbuf = _tn_alloc(ctx, cap);
     if (inbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    var rl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
-    if (rl < 0) { return _tn_read_fail(ctx, rl); }
-    var hx_rec = _tn_hs_expect_ct(ctx, load8(inbuf) & 0xFF, TLS_CT_HANDSHAKE);
-    if (hx_rec != TLS_OK) { return hx_rec; }
-    var shm = inbuf + TLS_RECORD_HEADER_LEN;
-    var shl = rl - TLS_RECORD_HEADER_LEN;
+    var shm = 0;
+    var shl = _tn_read_hello(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY, TLS_HS_SERVER_HELLO, &shm);
+    if (shl < 0) { return shl; }
     if (_tn_sh_is_hrr(shm, shl) == 1) {
         # A HelloRetryRequest (RFC 8446 §4.1.4): the second ClientHello, its cookie echoed — which
         # can make it longer than one record, hence the fragmenting writer.
@@ -563,11 +560,8 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
         var c2w = _tn_io_write_all(ctx, sock_fd, c2rec, c2rn);
         if (c2w < 0) { return _tn_hs_write_fail(ctx, sock_fd, c2w, _TN_WR_CLEAR); }
         # The ServerHello (the server's one CCS may come first, after its HelloRetryRequest).
-        rl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
-        if (rl < 0) { return _tn_read_fail(ctx, rl); }
-        var hx_rec2 = _tn_hs_expect_ct(ctx, load8(inbuf) & 0xFF, TLS_CT_HANDSHAKE);
-        if (hx_rec2 != TLS_OK) { return hx_rec2; }
-        shl = rl - TLS_RECORD_HEADER_LEN;
+        shl = _tn_read_hello(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY, TLS_HS_SERVER_HELLO, &shm);
+        if (shl < 0) { return shl; }
     }
     var pr = tls_native_client_parse_server_hello(ctx, shm, shl);
     if (pr != TLS_OK) {
@@ -623,7 +617,8 @@ fn _tn_connect_hs(ctx, sock_fd): i64 {
 #                       byte 1 — or a TLS 1.2 Finished with no CCS before it (_tn_read_rec; an
 #                       unexpected_message alert is sent first, best effort) (6.6.13); after a 1.3
 #                       handshake, anything but its rest or a close_notify inside a handshake message
-#                       split over records (_tn_hs_split_broken, 6.8.3); in a 1.3 handshake, a byte
+#                       split over records (_tn_hs_split_broken, 6.8.3), or inside a hello split over
+#                       records (_tn_hello_join, 6.8.3); in a 1.3 handshake, a byte
 #                       behind a TLS 1.3 ServerHello, a HelloRetryRequest or a Finished in its record (6.8.3)
 #   TLS_ERR_DECRYPT     an AEAD tag mismatch (bad_record_mac: a tampered or misdirected record)
 #   TLS_ERR_ALERT       the peer sent an alert: every alert that is not warning-level
@@ -1368,7 +1363,7 @@ fn _tn_sock_write_all(fd, buf, len): i64 { return _tn_io_write_all(0, fd, buf, l
 # peer send ONE, for middlebox compatibility, after the first ClientHello and before its Finished,
 # and it is dropped; TLS 1.2 (RFC 5246 §7.1) has exactly one per direction, directly before the
 # Finished. Any other CCS — and a CCS that is not exactly the byte 1 — ends the connection with
-# TLS_ERR_PROTOCOL after an unexpected_message alert. The 15 record read sites:
+# TLS_ERR_PROTOCOL after an unexpected_message alert. The record read sites:
 #   1.3 client  ServerHello or HelloRetryRequest, the ServerHello after
 #               a HelloRetryRequest, server flight (tls_native_connect
 #               x3, tls_native_client_recv_flight)                      _TN_CCS_MAY
@@ -1379,6 +1374,7 @@ fn _tn_sock_write_all(fd, buf, len): i64 { return _tn_io_write_all(0, fd, buf, l
 #   1.2 client  server Finished                                         _TN_CCS_MUST
 #   1.2 server  ClientHello (tls_native_accept_12), ClientKeyExchange   _TN_CCS_REFUSE
 #   1.2 server  client Finished (_tn_12_server_drive)                   _TN_CCS_MUST
+#   both        the rest of a hello cut into records (_tn_hello_join)   _TN_CCS_REFUSE
 #   both        tls_native_read, after the handshake                    _TN_CCS_REFUSE
 # The window closes at the read that carries the peer's Finished. A HelloRetryRequest opens no
 # second window: the peer's one CCS comes after the HelloRetryRequest / before the second
@@ -1423,6 +1419,94 @@ fn _tn_ccs_take(ctx, rec, rl): i64 {
     if ((st & 1) != 0) { return 0; }                 # one per connection
     store64(ctx + TLS_CTX_OFF_CCS_STATE, st | 1);
     return 1;
+}
+
+# ----------------------------------------------------------------
+# A hello, whole, however it was cut into records (6.8.3)
+# ----------------------------------------------------------------
+# The longest hello there is, its 4-byte header included: every list in it as long as its length field lets it be. A
+# ClientHello has a session id of 32 bytes, 65,534 of cipher suites, 255 compression methods and 65,535 of extensions;
+# a ServerHello or a HelloRetryRequest a session id and its extensions. A message that announces more never adds up.
+const _TN_CLIENT_HELLO_MAX = 131400;                 # 4 + 2 + 32 + 1 + 32 + 2 + 65534 + 1 + 255 + 2 + 65535
+const _TN_SERVER_HELLO_MAX = 65611;                  # 4 + 2 + 32 + 1 + 32 + 2 + 1 + 2 + 65535
+
+# Read the peer's hello, a message of type `want` (TLS_HS_CLIENT_HELLO, or TLS_HS_SERVER_HELLO, which a
+# HelloRetryRequest is too), from the records it was cut into (RFC 8446 §5.1, RFC 5246 §6.2.1): its address into *msgp
+# and the bytes there, which are the message, whole, and whatever stood behind it in its last record. `rec` (`cap`
+# bytes) is the record buffer, and `policy` says whether a CCS may come first. A negative TLS_ERR_* fails the ctx: the
+# read path's codes; TLS_ERR_BAD_RECORD for a record that is no handshake record, or an empty one; and what
+# _tn_hello_join says of the records behind the first. A hello in one record stays in `rec`, and costs what it did.
+# A message that is no hello, or announces more than there can be of one, is handed over as far as it was read: its
+# parser refuses it, and nothing is waited for.
+# ⛔ 6.8.3 — WHY. The first record was taken for the whole hello, so a ClientHello, ServerHello or HelloRetryRequest
+# over two was TLS_ERR_BAD_HANDSHAKE. The library's client writes its second ClientHello that way when an echoed cookie
+# makes it longer than a record, and its server refused it. CHANGELOG [6.8.3]
+fn _tn_read_hello(ctx, fd, rec, cap, policy, want, msgp): i64 {
+    var rl = _tn_read_rec(ctx, fd, rec, cap, policy);
+    if (rl < 0) { return _tn_read_fail(ctx, rl); }
+    var hx = _tn_hs_expect_ct(ctx, load8(rec) & 0xFF, TLS_CT_HANDSHAKE);
+    if (hx != TLS_OK) { return hx; }
+    var n = rl - TLS_RECORD_HEADER_LEN;
+    if (n == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
+    if (_tn_hello_wants_more(rec + TLS_RECORD_HEADER_LEN, n, want) == 1) {
+        return _tn_hello_join(ctx, fd, rec, cap, n, want, msgp);
+    }
+    store64(msgp, rec + TLS_RECORD_HEADER_LEN);
+    return n;
+}
+
+# 1 if the `n` bytes at `msg` (n >= 1) are the beginning of a hello of type `want` and more of it is to come, else 0.
+fn _tn_hello_wants_more(msg, n, want): i64 {
+    if ((load8(msg) & 0xFF) != want) { return 0; }
+    if (n < _TLS_HANDSHAKE_HEADER_LEN) { return 1; }
+    var total = _TLS_HANDSHAKE_HEADER_LEN + _tn_be24_r(msg + 1);
+    if (n >= total) { return 0; }
+    var max = _TN_SERVER_HELLO_MAX;
+    if (want == TLS_HS_CLIENT_HELLO) { max = _TN_CLIENT_HELLO_MAX; }
+    if (total > max) { return 0; }
+    return 1;
+}
+
+# _tn_read_hello, when the message goes on behind the `n` bytes of it in `rec`: its records' contents one behind
+# another, from the ctx's allocator. The peer is nobody yet, so what it announces costs nothing: the buffer has room for
+# twice what has come (2 KiB at least), and when that is used up its bytes move into one of twice what has come by then.
+# Only the message's next record may come (RFC 8446 §5.1: "there MUST NOT be any other records between them"): anything
+# else is TLS_ERR_PROTOCOL, with unexpected_message unless it is an alert, which is not answered. A close_notify ends
+# the connection wherever it comes (_tn_hs_split_broken has the same rule), here as an alert ends a handshake:
+# TLS_ERR_ALERT.
+fn _tn_hello_join(ctx, fd, rec, cap, n, want, msgp): i64 {
+    var body = rec + TLS_RECORD_HEADER_LEN;
+    var msg = 0;
+    var have = 0;
+    var room = 0;
+    while (1 == 1) {
+        if (have + n > room) {
+            room = 2 * (have + n);
+            if (room < 2048) { room = 2048; }
+            var b = _tn_alloc(ctx, room);
+            if (b == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
+            memcpy(b, msg, have);
+            msg = b;
+        }
+        memcpy(msg + have, body, n);
+        have = have + n;
+        if (_tn_hello_wants_more(msg, have, want) == 0) {
+            store64(msgp, msg);
+            return have;
+        }
+        var rl = _tn_read_rec(ctx, fd, rec, cap, _TN_CCS_REFUSE);
+        if (rl < 0) { return _tn_read_fail(ctx, rl); }
+        n = rl - TLS_RECORD_HEADER_LEN;
+        var ct = load8(rec) & 0xFF;
+        if (ct == TLS_CT_ALERT) {
+            var ad = _tn_alert_disposition(load8(body) & 0xFF, load8(body + 1) & 0xFF, n);
+            if (ad == _TN_ALERT_EOF) { return _tn_ctx_fail(ctx, TLS_ERR_ALERT); }
+            return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
+        }
+        if (ct != TLS_CT_HANDSHAKE) { return _tn_ccs_violation(ctx, fd); }
+        if (n == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
+    }
+    return TLS_ERR_INTERNAL;
 }
 
 # A CCS outside its window: tell the peer (unexpected_message, RFC 8446 §5) and fail the ctx.
@@ -1550,13 +1634,10 @@ fn _tn_accept_hs(ctx, sock_fd): i64 {
     var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
     var inbuf = _tn_alloc(ctx, cap);
     if (inbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    # ClientHello (plaintext handshake record).
-    var rl = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_REFUSE);
-    if (rl < 0) { return _tn_read_fail(ctx, rl); }
-    var hx_rec = _tn_hs_expect_ct(ctx, load8(inbuf) & 0xFF, TLS_CT_HANDSHAKE);
-    if (hx_rec != TLS_OK) { return hx_rec; }
-    var ch_msg = inbuf + TLS_RECORD_HEADER_LEN;
-    var ch_len = rl - TLS_RECORD_HEADER_LEN;
+    # ClientHello (in the clear).
+    var ch_msg = 0;
+    var ch_len = _tn_read_hello(ctx, sock_fd, inbuf, cap, _TN_CCS_REFUSE, TLS_HS_CLIENT_HELLO, &ch_msg);
+    if (ch_len < 0) { return ch_len; }
     # Version dispatch: route to the TLS 1.2 server when the ClientHello
     # is a 1.2 hello (its supported_versions, if any, does not list 0x0304;
     # _tn_ch_is_tls13), or when this ctx is pinned to max 1.2. A 1.3-only
@@ -1601,12 +1682,9 @@ fn _tn_accept_hs(ctx, sock_fd): i64 {
         if (hrw < 0) { return _tn_hs_write_fail(ctx, sock_fd, hrw, _TN_WR_CLEAR); }
         ccs_n = 0;                                     # it went after the HelloRetryRequest
         # The second ClientHello (plaintext; the client may send its one CCS first).
-        var rl2 = _tn_read_rec(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY);
-        if (rl2 < 0) { return _tn_read_fail(ctx, rl2); }
-        var hx_ch2 = _tn_hs_expect_ct(ctx, load8(inbuf) & 0xFF, TLS_CT_HANDSHAKE);
-        if (hx_ch2 != TLS_OK) { return hx_ch2; }
-        var ch2 = inbuf + TLS_RECORD_HEADER_LEN;
-        var ch2_len = rl2 - TLS_RECORD_HEADER_LEN;
+        var ch2 = 0;
+        var ch2_len = _tn_read_hello(ctx, sock_fd, inbuf, cap, _TN_CCS_MAY, TLS_HS_CLIENT_HELLO, &ch2);
+        if (ch2_len < 0) { return ch2_len; }
         var v2 = _tn_ch_is_tls13(ch2, ch2_len);
         if (v2 != 1) {                                 # it must still offer TLS 1.3
             var vd = TLS_AD_ILLEGAL_PARAMETER;

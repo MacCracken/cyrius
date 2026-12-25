@@ -47,7 +47,8 @@ fn tls_native_client_build_hello(ctx, out, out_max): i64 {
 # KS_GROUP (EPH_PUB), a cookie extension echoing `cookie` (`cookie_len` bytes of the
 # HelloRetryRequest's cookie extension data) when non-zero, and ALPN when offered. The first and
 # the second ClientHello both come from here, so the second differs from the first only in its
-# key_share and cookie (RFC 8446 §4.1.2). Returns the message length or TLS_ERR_BUFFER_FULL.
+# key_share and cookie (RFC 8446 §4.1.2). Returns the message length or TLS_ERR_BUFFER_FULL: `out` is too small, or the
+# extensions are more than the 65,535 bytes their length field can say (6.8.3; it said the low 16 bits of that).
 fn _tn_client_hello_write(ctx, out, out_max, cookie, cookie_len): i64 {
     var crand = load64(ctx + TLS_CTX_OFF_CLIENT_RANDOM);
     var ksg = load64(ctx + TLS_CTX_OFF_KS_GROUP);
@@ -69,6 +70,7 @@ fn _tn_client_hello_write(ctx, out, out_max, cookie, cookie_len): i64 {
     if (cookie != 0) { ck_ext = 4 + cookie_len; }
     # sv(7) + sg + sa(16, 5 schemes; CHANGELOG [6.0.83]) + key_share + cookie + SNI + ALPN
     var ext_block = 7 + sg_ext + 16 + ks_ext + ck_ext + sni_ext + alpn_ext;
+    if (ext_block > 0xFFFF) { return TLS_ERR_BUFFER_FULL; }
     var body_len = 2 + 32 + 1 + 2 + 6 + 2 + 2 + ext_block;
     var total = _TLS_HANDSHAKE_HEADER_LEN + body_len;
     if (total > out_max) { return TLS_ERR_BUFFER_FULL; }
@@ -152,6 +154,7 @@ fn _tn_sh_is_hrr(msg, len): i64 {
 #   HelloRetryRequest with neither a key_share nor a cookie — one that would not change the
 #   ClientHello (illegal_parameter);
 #   a byte behind it in its record (unexpected_message, TLS_ERR_PROTOCOL, 6.8.3);
+#   a cookie so long that no ClientHello can hold it (internal_error, TLS_ERR_BUFFER_FULL, 6.8.3);
 #   anything malformed (decode_error, TLS_ERR_BAD_HANDSHAKE).
 # Accepted: the cipher suite is recorded (the ServerHello must name the same), TLS_CTX_OFF_HRR
 # latches, the transcript becomes message_hash(ClientHello1) + HelloRetryRequest
@@ -280,7 +283,7 @@ fn tls_native_client_process_hrr(ctx, hrr, hrr_len, out, out_max): i64 {
         store64(ctx + TLS_CTX_OFF_KS_GROUP, sel);
     }
     var total = _tn_client_hello_write(ctx, out, out_max, cookie, cookie_len);
-    if (total < 0) { return _tn_ctx_fail(ctx, total); }
+    if (total < 0) { return _tn_hs_refuse(ctx, TLS_AD_INTERNAL_ERROR, total); }
     tls_native_transcript_update(ts, out, total);
     var chbuf = _tn_alloc(ctx, total);
     if (chbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
@@ -764,13 +767,17 @@ fn _tn_verify_sig_scheme(scheme, leaf, msg, msg_len, sig, sig_len): i64 {
 # (Finished/20 for the 1.3 encrypted flight; ServerHelloDone/14 for the 1.2
 # plaintext flight). 0 = more record bytes still needed. Drives both clients'
 # reassembly of a flight a real server fragments across TLS records.
-fn _tn_flight_complete(buf, len, end_type): i64 {
-    var pos = 0;
+# *posp is where the first message that was not whole yet begins, 0 before the first call: each call goes on from there.
+# Every message was looked at again for every record: 64 KiB of messages with nothing in them, a byte to a record, cost
+# a client 40 G instructions, before any certificate was looked at. They cost 75 M. CHANGELOG [6.8.3]
+fn _tn_flight_complete(buf, len, end_type, posp): i64 {
+    var pos = load64(posp);
     while (pos + _TLS_HANDSHAKE_HEADER_LEN <= len) {
         var ml = _tn_be24_r(buf + pos + 1);
         if (pos + _TLS_HANDSHAKE_HEADER_LEN + ml > len) { return 0; }
         var mt = load8(buf + pos) & 0xFF;
         pos = pos + _TLS_HANDSHAKE_HEADER_LEN + ml;
+        store64(posp, pos);
         if (mt == end_type) { return 1; }
     }
     return 0;
@@ -826,7 +833,8 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     if (plen == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
     var fd = load64(ctx + TLS_CTX_OFF_SOCK_FD);
     var rcap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
-    var rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED);
+    var looked = 0;
+    var rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED, &looked);
     var inbuf = 0;                                     # one record buffer for every further record
     while (rdone == 0) {
         if (plen >= pcap) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }   # flight too large
@@ -843,7 +851,7 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
         if (hx_ct2 != TLS_OK) { return hx_ct2; }
         if (more == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
         plen = plen + more;
-        rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED);
+        rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED, &looked);
     }
     var pos = 0;
     var mt = 0;
