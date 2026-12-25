@@ -417,8 +417,8 @@ type: state
 | 🟠 **Read-through outstanding** | 0 | None (`stdlib-reference.md` re-counted 2026-10-12; its tables stay curated, not exhaustive — see its row). |
 | 🔵 **Evergreen / not re-verified at 6.6.20** | 5 | ADR-001/-002/-004/-005/-006. |
 | 🗄 **Historical, kept in place** | 0 | The five moved to `docs/development/archive/` on 2026-10-08 (the per-release migration notes consolidated into `ecosystem-migration.md`). |
-| 📄 **Point-in-time, not refreshed** | 6 | The 3 active audits (Tier 5) and the 3 open proposals (Tier 6; re-derived 2026-12-25). |
-| 📦 **Archive — frozen by design** | 520 at 6.6.20 | `docs/development/archive/` (**8**) + `docs/development/issues/archived/` (**473** at 6.6.20) + `docs/development/proposals/archived/` (**46**, re-derived 2026-12-25; 34 at 6.6.20) + `docs/audit/archived/` (**5**). |
+| 📄 **Point-in-time, not refreshed** | 7 | The 4 active audits (Tier 5) and the 3 open proposals (Tier 6), re-derived 2026-12-25. The security ledger beside the audits is kept current. |
+| 📦 **Archive — frozen by design** | 520 at 6.6.20 | `docs/development/archive/` (**14**, re-derived 2026-12-25; 8 at 6.6.20) + `docs/development/issues/archived/` (**473** at 6.6.20) + `docs/development/proposals/archived/` (**46**, re-derived 2026-12-25; 34 at 6.6.20) + `docs/audit/archived/` (**5**). |
 | ❓ **Open strategic question** | 0 | None. |
 
 Counted from the per-tier tables below at 6.6.20 (44 table rows + 5 point-in-time files; `VERSION` and `api-surface.snapshot` are rows but not markdown). *(Until 6.6.20 this table was the 2026-06-04 sweep's — ~39 fresh, an archive of 41 issues and 3 proposals — under a heading that called it current.)*
@@ -524,11 +524,13 @@ Also closed: 1 issue filing (commandress papercut → archived) from the .60-.63
 
 Periodic audit reports; per-audit timestamped (don't refresh in place — supersede with a new audit doc, or append a finding with its CVE id).
 
-**3 active** + **5 archived** (`docs/audit/archived/`). *(This section read "0 active" from 2026-06-09 until 6.6.20, while three active audits accumulated.)*
+**4 active**, the security ledger, and **5 archived** (`docs/audit/archived/`), re-derived 2026-12-25. *(This section read "0 active" from 2026-06-09 until 6.6.20, while three active audits accumulated.)*
 
 | File | Status |
 |---|---|
-| `2026-09-03-security-audit.md` | The last full audit (cycc 6.5.45, no ledger id: all withdrawn as bugs); every CVE spent since is appended to it — through **CYRIUS-2026-0028** (6.6.18). The next free id is **CYRIUS-2026-0029**. |
+| `2026-10-08-security-ledger.md` | Not an audit: the list of every ledger id, and the one place in `docs/audit/` that names the next free one. Kept current: the commit that spends an id moves it. |
+| `2026-10-22-security-audit.md` | The last full audit (6.7.17, repaired in 6.7.18): `CYRIUS-2026-0038` – `0050`. Ids found after it, from `0051` on, are appended to it or stand in the ledger. |
+| `2026-09-03-security-audit.md` | Full audit at cycc 6.5.45 (no ledger id: all withdrawn as bugs); the ids spent from then to the next audit are appended to it, through **CYRIUS-2026-0037** (fixed in 6.7.17). |
 | `2026-07-27-security-audit.md` | Full audit at cycc 6.4.82 (CYRIUS-2026-0005 … CYRIUS-2026-0006; the file_write_atomic temp item (withdrawn) / the codesign shell-concatenation item (withdrawn) withdrawn). |
 | `2026-06-10-deep-dive-review.md` | Deep-dive review at cycc 6.1.31 (… the silent broken-input bug). |
 | `archived/` (5) | 2026-04-13 security audit, 2026-05-01 pre-5.8.0, 2026-04-26 stdlib fn collisions, 2026-04-27 cx direct-emit inventory, 2026-05-11 zero-call stdlib — all with completion banners. |
@@ -562,7 +564,7 @@ Per the `feedback_close_to_archive_issues` memory pin: re-opens are a `git mv` b
 
 | Path | Count | Status |
 |---|---|---|
-| `docs/development/archive/` | 8 | 📦 Frozen — historical (cyml-format, two handoffs — v5.3.13 and **v6.6.4, archived 2026-10-06** — the v5.3.0 emitter, 2026-04 benchmarks / aarch64 stdlib, lsp-claude consolidation, the 2026-10-02 6.6.x-tail sequencing memo) |
+| `docs/development/archive/` | 14 (2026-12-25) | 📦 Frozen — historical (cyml-format, module-manifest-design, migration-strategy, process-notes, the v5.3.0 emitter, the v5.6.x and 2026-04 benchmarks, 2026-04 aarch64 stdlib, lsp-claude consolidation, the 2026-10-02 6.6.x-tail sequencing memo, the ecosystem-migration notes of 6.6.2, 6.6.13 and 6.6.18, the v6.7.x roadmap) |
 | `docs/development/issues/archived/` | 473 | 📦 Frozen — resolved issues |
 | `docs/development/proposals/archived/` | 46 (2026-12-25) | 📦 Frozen — shipped or closed proposals |
 
