@@ -2377,7 +2377,8 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   an inline global, in parentheses or not; in a fn, in the declaration zone or after the first statement) takes
   s's ADDRESS, as passing s to a `p: *P3` parameter does (6.7.17; the user's decision D17, 2026-10-22: a
   declaration has no pointee to copy into yet). Through 6.7.16 p held s's first field as an address and the first
-  `p.x` faulted (and a top-level one warned *assigning non-pointer to typed pointer*). A value of another struct
+  `p.x` faulted (and a top-level one warned *assigning non-pointer to typed pointer*), and through 6.8.3 a captured
+  copy of 8 bytes or less was still taken as its word, so that `p.x` faulted. A value of another struct
   type is refused by name there, as `p = u` and `f(u)` are. So do a struct literal's `*P3` ELEMENT (`W { s, 1 }`,
   `W { n: 1, p: s }`, `(s)`, a nested leaf, a generic struct's `*T` at `T = P3`; in a fn and at top level) and
   `return s;` from a fn RETURNING `*P3` (an `#inline` fn's, a generic's at `T = P3`, a method's): s's address (6.8.0;

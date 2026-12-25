@@ -298,6 +298,13 @@ fn _CL_CAP_WORDS_RA(S, capi): i64 {
     EADDRA_IMM(S, _cl_cap_woff(capi) * 8);
     return 0;
 }
+# rax = the address of the captured copy `noff` names, where the reader of a struct value wants the struct itself (a
+# `*S` slot): `&noff`'s own emission and byte step. CHANGELOG [6.8.4]
+fn _cl_cap_amp(S, noff): i64 {
+    _CL_CAP_WORDS_RA(S, _cl_cap_find(_cl_snap_find(S, noff)));
+    SPSC(S, 1);
+    return 0;
+}
 # ⛔ 6.6.5 (review round 2) — A CAPTURED INLINE AGGREGATE DISPATCHES ITS OPERATOR OVERLOAD.
 # Once `var a = Num{1}` became a frame local (this bite), `|x| a + x` inside a closure stopped
 # going through the local rung below and reached the capture rung, which never called
