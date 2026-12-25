@@ -417,8 +417,8 @@ type: state
 | 🟠 **Read-through outstanding** | 0 | None (`stdlib-reference.md` re-counted 2026-10-12; its tables stay curated, not exhaustive — see its row). |
 | 🔵 **Evergreen / not re-verified at 6.6.20** | 5 | ADR-001/-002/-004/-005/-006. |
 | 🗄 **Historical, kept in place** | 0 | The five moved to `docs/development/archive/` on 2026-10-08 (the per-release migration notes consolidated into `ecosystem-migration.md`). |
-| 📄 **Point-in-time, not refreshed** | 5 | The 3 active audits (Tier 5) and the 2 open proposals (Tier 6). |
-| 📦 **Archive — frozen by design** | 520 | `docs/development/archive/` (**8**) + `docs/development/issues/archived/` (**473**) + `docs/development/proposals/archived/` (**34**) + `docs/audit/archived/` (**5**). |
+| 📄 **Point-in-time, not refreshed** | 6 | The 3 active audits (Tier 5) and the 3 open proposals (Tier 6; re-derived 2026-12-25). |
+| 📦 **Archive — frozen by design** | 520 at 6.6.20 | `docs/development/archive/` (**8**) + `docs/development/issues/archived/` (**473** at 6.6.20) + `docs/development/proposals/archived/` (**46**, re-derived 2026-12-25; 34 at 6.6.20) + `docs/audit/archived/` (**5**). |
 | ❓ **Open strategic question** | 0 | None. |
 
 Counted from the per-tier tables below at 6.6.20 (44 table rows + 5 point-in-time files; `VERSION` and `api-surface.snapshot` are rows but not markdown). *(Until 6.6.20 this table was the 2026-06-04 sweep's — ~39 fresh, an archive of 41 issues and 3 proposals — under a heading that called it current.)*
@@ -542,7 +542,7 @@ Open issues are tracked artifacts (filed by consumers or internal observation). 
 **Re-derived 2026-10-06 (v6.6.20).** *(This section had listed the June 2026 open set — seven files, every one long since archived — until then.)*
 
 - **Open issues: 0** — `issues/` holds only `README.md`, `archived/` (**473** files) and `repros/` (binary + source repro storage, not tracked filings).
-- **Open proposals: 2** — `2026-07-05-const-eval-comptime.md` (P3 `const fn` → roadmap_6.md § v6.7.x C1; its header re-stamped at 6.6.20) and `2026-09-20-coverage-should-accept-run-programs-as-a-corpus.md` (P5: A shipped 6.6.17, B execution coverage → v6.7.x with C2). **34** archived.
+- **Open proposals: 3** (re-derived 2026-12-25) — `2026-12-23-efficiency-from-the-seed-to-the-libraries.md`, `2026-12-23-one-value-record-and-one-type-reader-for-expressions.md` and `2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md`, each placed in roadmap.md § *The line after 6.8.1*. **46** archived, 6.8.4's bare-metal riscv64 target the newest.
 - *(2026-10-08: superseded — the backlog IS `issues/` now, one file per item; the roadmap carries placements and links.)* Out-of-scope finds lived in roadmap.md's *Potential backlog* (re-triaged at 6.6.20), not as issue files.
 
 Per the `feedback_close_to_archive_issues` memory pin: re-opens are a `git mv` back, not a re-file.
@@ -564,7 +564,7 @@ Per the `feedback_close_to_archive_issues` memory pin: re-opens are a `git mv` b
 |---|---|---|
 | `docs/development/archive/` | 8 | 📦 Frozen — historical (cyml-format, two handoffs — v5.3.13 and **v6.6.4, archived 2026-10-06** — the v5.3.0 emitter, 2026-04 benchmarks / aarch64 stdlib, lsp-claude consolidation, the 2026-10-02 6.6.x-tail sequencing memo) |
 | `docs/development/issues/archived/` | 473 | 📦 Frozen — resolved issues |
-| `docs/development/proposals/archived/` | 34 | 📦 Frozen — shipped or closed proposals |
+| `docs/development/proposals/archived/` | 46 (2026-12-25) | 📦 Frozen — shipped or closed proposals |
 
 Leave alone unless they need re-classification (e.g., something archived prematurely surfaces again).
 
