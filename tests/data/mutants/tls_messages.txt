@@ -2,7 +2,7 @@
 # (lib/tls_native_hs12.cyr, _hs13.cyr, _conn.cyr). The first six are what the harnesses fuzz/tls12_messages.fcyr and
 # fuzz/tls13_messages.fcyr are for: their killer is the gate that runs every harness, and their row the harness's own FAIL
 # line, a signal 11 at the closed page behind the message ("FAIL case") or a check on the answer ("FAIL a Certificate").
-# The others have a row of their own in a .tcyr.
+# hello_part_cut_short is fuzz/tls_client_hello.fcyr's in the same way. The others have a row of their own in a .tcyr.
 # Not declared: `if (pos + sl > blen)` in _tn_12_parse_cert_request, whose next two tests refuse the same messages.
 # ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
 # anchor in the same change: the driver reads a stale anchor as RED.
@@ -57,6 +57,7 @@ client_flight_empty_record lib/tls_native_hs12.cyr _tn_srv_next_msg "        if 
 client_flight_room lib/tls_native_conn.cyr _tn_accept_hs "hcap = 8192 + 2048 + 512;" => "hcap = 1024;" -> crypto/tls13_client_flight_records.tcyr "8 KiB of it, a record for each message: accepted, and the data reads"
 client_flight_room_as_stated lib/tls_native_conn.cyr _tn_accept_hs "hcap = 8192 + 2048 + 512;" => "hcap = 8192 + 2048 + 513;" -> crypto/tls13_client_flight_records.tcyr "one of 10,752 has no room"
 # A hello cut into records: read whole, or refused before the rest is waited for (_tn_read_hello).
+hello_part_cut_short lib/tls_native_conn.cyr _tn_hello_join "memcpy(msg + have, body, n);" => "memcpy(msg + have, body, n - 1);" -> tests/gates/memory/fuzz_corpus_plain_and_poison.sh "tls client hello fuzz: FAIL a hello in records"
 hello_appended_length lib/tls_native_conn.cyr _tn_hello_join "have = have + n;" => "have = have + n + 1;" -> crypto/tls_hello_split_records.tcyr "C13 a TLS 1.3 ClientHello, cut behind 1 byte"
 hello_grown_buffer_empty lib/tls_native_conn.cyr _tn_hello_join "            memcpy(b, msg, have);\n" => "" -> crypto/tls_hello_split_records.tcyr "K3 one of 40,000, asked for in three records and echoed in three"
 hello_buffer_grows_by_the_record lib/tls_native_conn.cyr _tn_hello_join "room = 2 * (have + n);" => "room = have + n;" -> crypto/tls_hello_split_records.tcyr "M2 all of it but one byte, a byte to a record"

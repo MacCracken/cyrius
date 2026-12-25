@@ -7,6 +7,10 @@
 # (fuzz/fz_tls.cyr: bytes, a length, or a vector with the lengths around it put right) and parses it where it ends at
 # a page no access is allowed to. fuzz/fz_tls.cyr's checks hold for every answer; a refusal records its alert. The probe
 # refuses a supported_versions whose lengths do not add up, and no ClientHello whose lengths all do.
+#   - IN RECORDS. One case in five hands such a message to the reader in front of the parsers (_tn_read_hello,
+#     lib/tls_native_conn.cyr) cut into records anywhere, one time in four with another record in front of it or between
+#     its parts. What it answers, the bytes it hands over and how far it read must be what a reader of the whole stream
+#     says (_ch_expect).
 # Until 6.8.2 this parsed 120 bodies of random bytes, nearly all refused at the first length. CHANGELOG [6.8.3]
 
 include "lib/syscalls.cyr"
@@ -23,8 +27,10 @@ include "lib/tls_native.cyr"
 include "fuzz/fz_driver.cyr"
 include "fuzz/fz_tls.cyr"
 
-const _CH_CASES = 24000;
+const _CH_CASES = 30000;
 const _CH_SEEDS = 4;
+const _CH_KINDS = 5;            # a kind for each seed, and the hello in records
+const _CH_CUTS = 4096;
 var _ch_p: i64[_CH_SEEDS];      # the seeds, each with its header
 var _ch_n: i64[_CH_SEEDS];
 
@@ -88,9 +94,149 @@ fn _ch_probe(kind, n, v): i64 {
 }
 
 fn _ch_case(k): i64 {
-    var s = k % _CH_SEEDS;
-    ft_count(s, _ch_parse(s), _CH_CASES, _CH_SEEDS);
+    var s = k % _CH_KINDS;
+    var took = 0;
+    if (s == _CH_SEEDS) { took = _ch_records(); }
+    else { took = _ch_parse(s); }
+    ft_count(s, took, _CH_CASES, _CH_KINDS);
     return 0;
+}
+
+# --- the hello in records ---
+
+var _ch_cut: i64[_CH_CUTS];     # where each record of it ends
+var _ch_cuts = 0;
+var _ch_odd = 0;                # the record another one stands in front of, or -1 ...
+var _ch_odd_says = 0;           # ... what the reader answers to that ...
+var _ch_end = 0;                # ... and the bytes of the stream it has read when it answers
+
+fn _ch_emit(ct, p, n): i64 {
+    tls_native_record_write_header(ft_in + ft_inn, ct, 0x0303, n);
+    if (n > 0) { memcpy(ft_in + ft_inn + 5, p, n); }
+    ft_inn = ft_inn + 5 + n;
+    return 0;
+}
+
+# A record that is no part of the hello, in front of its record `i`: data, a CCS, an alert, or a handshake record with
+# nothing in it.
+fn _ch_other(i): i64 {
+    var what = fz_below(5);
+    var al[2];
+    _tn_be16_w(&al, (TLS_ALERT_FATAL << 8) | TLS_AD_INTERNAL_ERROR);
+    _ch_odd_says = TLS_ERR_PROTOCOL;
+    if (what == 0) {
+        _ch_emit(TLS_CT_APPLICATION_DATA, "data", 4);
+        if (i == 0) { _ch_odd_says = TLS_ERR_BAD_RECORD; }
+    } elif (what == 1) {
+        _ch_emit(TLS_CT_CHANGE_CIPHER_SPEC, "\x01", 1);
+    } elif (what == 2) {
+        _ch_emit(TLS_CT_HANDSHAKE, 0, 0);
+        _ch_odd_says = TLS_ERR_BAD_RECORD;
+    } else {
+        if (what == 3) { _tn_be16_w(&al, (TLS_ALERT_WARNING << 8) | TLS_AD_CLOSE_NOTIFY); }
+        _ch_emit(TLS_CT_ALERT, &al, 2);
+        if (what == 3 || i == 0) { _ch_odd_says = TLS_ERR_ALERT; }
+    }
+    return 0;
+}
+
+# What the hello of type `want` in ft_w comes to: how many bytes of it the reader hands over, or its TLS_ERR_*. It stops
+# at the end of the first record that shows the message whole, no hello, or longer than there is one.
+fn _ch_expect(want): i64 {
+    var max = 65607;
+    if (want == TLS_HS_CLIENT_HELLO) { max = 131396; }
+    _ch_end = 0;
+    var i = 0;
+    var from = 0;
+    while (i < _ch_cuts) {
+        if (i == _ch_odd) {
+            _ch_end = _ch_end + 5 + _tn_be16_r(ft_in + _ch_end + 3);
+            return _ch_odd_says;
+        }
+        var to = _ch_cut[i];
+        _ch_end = _ch_end + 5 + to - from;
+        if ((load8(ft_w) & 0xFF) != want) { return to; }
+        if (to >= 4) {
+            var body = _tn_be24_r(ft_w + 1);
+            if (body > max || 4 + body <= to) { return to; }
+        }
+        from = to;
+        i = i + 1;
+    }
+    return TLS_ERR_IO;                                # it wanted more, and the stream ended
+}
+
+fn _ch_records(): i64 {
+    var a = fz_arena();
+    var s = fz_below(_CH_SEEDS);
+    var kind = FT_CH13;
+    if (s == 3) { kind = FT_CH12; }
+    var n = _ch_n[s];
+    memcpy(ft_w, _ch_p[s], n);
+    if (fz_one_in(2) == 1) { n = ft_mutate(kind, 1, ft_w, n, FT_CAP); }
+    if (n < 1) { return 1; }                          # a record holds something
+    if (n > 4 && fz_one_in(4) == 1) {
+        # a long one, up to the room there is: what is behind the message becomes part of it
+        var more = fz_below(FT_CAP - n);
+        memset(ft_w + n, 0x55, more / 2);
+        memset(ft_w + n + more / 2, 0xAA, more - more / 2);
+        n = n + more;
+        _tn_be24_w(ft_w + 1, n - 4 + fz_below(3) - 1);
+    }
+    # one time in four the client's reader, which takes a ServerHello
+    var want = TLS_HS_CLIENT_HELLO;
+    if (fz_one_in(4) == 1) {
+        want = TLS_HS_SERVER_HELLO;
+        if (fz_one_in(8) != 1) { store8(ft_w, want); }
+    }
+    # the records: one, up to eight cut anywhere (half of the first cuts inside the header), or one for each byte
+    var many = fz_below(9);
+    var bytes = 0;
+    if (many == 8 && n <= _CH_CUTS) { bytes = 1; }
+    _ch_cuts = 0;
+    var last = 0;
+    while (last < n) {
+        var to = n;
+        if (bytes == 1) { to = last + 1; }
+        elif (_ch_cuts < many) {
+            to = last + 1 + fz_below(n - last);
+            if (_ch_cuts == 0 && fz_one_in(2) == 1) { to = 1 + fz_below(5); }
+            if (to > n) { to = n; }
+        }
+        _ch_cut[_ch_cuts] = to;
+        _ch_cuts = _ch_cuts + 1;
+        last = to;
+    }
+    _ch_odd = 0 - 1;
+    if (fz_one_in(4) == 1) { _ch_odd = fz_below(_ch_cuts); }
+    ft_inn = 0;
+    ft_inp = 0;
+    var from = 0;
+    var i = 0;
+    while (i < _ch_cuts) {
+        if (i == _ch_odd) { _ch_other(i); }
+        _ch_emit(TLS_CT_HANDSHAKE, ft_w + from, _ch_cut[i] - from);
+        from = _ch_cut[i];
+        i = i + 1;
+    }
+    var says = _ch_expect(want);
+    var ctx = ft_client(a);
+    var cap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
+    var msg = 0;
+    var r = _tn_read_hello(ctx, 0, alloc_via(a, cap), cap, _TN_CCS_REFUSE, want, &msg);
+    fz_mix(r);
+    var what = "a hello in records";
+    if (r != says) { ft_fail(what, "another answer than the whole stream gives"); }
+    if (ft_inp != _ch_end) { ft_fail(what, "read to another place in the stream"); }
+    if (r < 0) {
+        if (load64(ctx + TLS_CTX_OFF_STATE) != TLS_STATE_ERROR) { ft_fail(what, "refused, the ctx has not failed"); }
+        if (load64(ctx + TLS_CTX_OFF_LAST_ERR) != r) { ft_fail(what, "refused, the ctx keeps another code"); }
+        return 0;
+    }
+    if (memeq(msg, ft_w, r) != 1) { ft_fail(what, "other bytes than its records held"); }
+    if (load64(ctx + TLS_CTX_OFF_STATE) == TLS_STATE_ERROR) { ft_fail(what, "taken, and the ctx has failed"); }
+    fz_mix_bytes(msg, r);
+    return 1;
 }
 
 # A case of seed `s`: 1 when its message was taken.
