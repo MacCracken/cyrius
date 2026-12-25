@@ -533,7 +533,7 @@ fn _tn_13_scheme_curve_ok(scheme, leaf): i64 {
 # legacy_session_id_echo that is not our empty one, a cipher other than the HelloRetryRequest's, a
 # non-null compression method, a key_share on another group, a refused key, a DOWNGRD random
 # (illegal_parameter); no supported_versions (protocol_version); malformed, a byte after the
-# extension block included (decode_error, 6.7.14); a byte behind the message in its record
+# extension block included (decode_error, 6.7.14); a byte behind a TLS 1.3 ServerHello in its record
 # (unexpected_message, TLS_ERR_PROTOCOL, 6.8.3); an extension we did not offer
 # (unsupported_extension), one a ServerHello may not carry or one carried twice
 # (illegal_parameter) — every extension is walked (_tn_client_ext_walk, 6.7.12; the repeat, 6.7.14).
@@ -557,11 +557,6 @@ fn tls_native_client_parse_server_hello(ctx, sh, sh_len): i64 {
     }
     if (_TLS_HANDSHAKE_HEADER_LEN + blen > sh_len) {
         return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE);
-    }
-    # The keys change behind it, so it ends its record (RFC 8446 §5.1). What stood behind it was dropped.
-    # CHANGELOG [6.8.3]
-    if (_TLS_HANDSHAKE_HEADER_LEN + blen != sh_len) {
-        return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL);
     }
     var body = sh + _TLS_HANDSHAKE_HEADER_LEN;
     if (2 + 32 + 1 > blen) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
@@ -614,6 +609,12 @@ fn tls_native_client_parse_server_hello(ctx, sh, sh_len): i64 {
     # exactly the one version, as in a HelloRetryRequest (`< 2` let more through). CHANGELOG [6.8.3]
     if (sv_dl != 2) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     if (_tn_be16_r(sv_dp) != 0x0304) { return _tn_hs_refuse(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_VERSION); }
+    # A TLS 1.3 ServerHello: the keys change behind it, so it ends its record (RFC 8446 §5.1). What stood behind it was
+    # dropped. Only here, where the version is known: a TLS 1.2 server may send its whole flight in one record, and is
+    # refused for what its ServerHello says (a DOWNGRD random, its cipher suite, its version). CHANGELOG [6.8.3]
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != sh_len) {
+        return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL);
+    }
     store64(ctx + TLS_CTX_OFF_VERSION, TLS_VERSION_1_3);
     var ks_dp = 0;
     var ks_dl = 0;

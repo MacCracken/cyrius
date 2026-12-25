@@ -6,6 +6,8 @@
 #   V1     a TLS 1.3 ServerHello whose supported_versions holds more than its one version
 #   B1-B4  bytes behind a TLS 1.3 ServerHello, HelloRetryRequest or server Finished in its record (RFC 8446 §5.1: the
 #          keys change there, so it ends its record): they were dropped
+#   B5-B6  the same behind a ServerHello that is not TLS 1.3's, where no key changes: it is refused as a downgrade
+#          (a DOWNGRD random) or for its version, as when it stands alone
 #   Q1-Q6  a TLS 1.3 CertificateRequest was passed over unread
 #   E1-E2  a handshake record with nothing in it, in the server's flight (RFC 8446 §5.4): it was passed over
 #   R1-R3  bytes behind a client's Certificate, CertificateVerify or Finished in the message handed over
@@ -37,6 +39,14 @@ fn _mf_insert(at, with, d): i64 {
     while (i >= at) { store8(_mf_m + i + d, load8(_mf_m + i)); i = i - 1; }
     memset(_mf_m + at, with, d);
     _mf_n = _mf_n + d;
+    _tn_be24_w(_mf_m + 1, _mf_n - 4);
+    return 0;
+}
+# `d` bytes taken out of it at offset `at`, and the handshake header's length put right.
+fn _mf_cut(at, d): i64 {
+    var i = at;
+    while (i + d < _mf_n) { store8(_mf_m + i, load8(_mf_m + i + d)); i = i + 1; }
+    _mf_n = _mf_n - d;
     _tn_be24_w(_mf_m + 1, _mf_n - 4);
     return 0;
 }
@@ -148,6 +158,24 @@ _tn_be16_w(_mf_m + _mf_n + 4, 0);
 _mf_n = _mf_n + 6;
 assert_eq(_mf_take(), TLS_ERR_PROTOCOL, "B2: a whole message behind the ServerHello, in the clear, is refused");
 assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B2: unexpected_message");
+# Only behind a TLS 1.3 ServerHello do the keys change. A TLS 1.2 server may send the rest of its flight in the same
+# record, and one that could have done TLS 1.3 marks its ServerHello with DOWNGRD in the random (§4.1.3).
+fn _mf_done_behind(): i64 {
+    tls_native_handshake_write_header(_mf_m + _mf_n, TLS_HS_SERVER_HELLO_DONE, 0);
+    _mf_n = _mf_n + 4;
+    return 0;
+}
+_mf_answer(0);
+memcpy(_mf_m + 30, "DOWNGRD\x01", 8);            # the random's last 8 bytes
+_mf_done_behind();
+assert_eq(_mf_take(), TLS_ERR_VERSION, "B5: a DOWNGRD random is refused as a downgrade, with a message behind it");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_ILLEGAL_PARAMETER, "B5: illegal_parameter");
+_mf_answer(0);
+_mf_cut(_mf_ext(_v_block, TLS_EXT_SUPPORTED_VERSIONS), 6);
+_mf_grow16(_v_block, 0 - 6);
+_mf_done_behind();
+assert_eq(_mf_take(), TLS_ERR_VERSION, "B6: a TLS 1.2 ServerHello is refused as one, with a message behind it");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_PROTOCOL_VERSION, "B6: protocol_version");
 _mf_answer(1);
 assert_eq(tls_native_server_sent_hrr(_mf_srv), 1, "B3: the server asks for another group");
 assert_gt(_mf_take_hrr(), 0, "B0: the HelloRetryRequest as the server built it is taken");

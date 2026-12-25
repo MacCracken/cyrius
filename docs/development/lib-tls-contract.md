@@ -224,7 +224,8 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   is decode_error too (6.8.3), as it was in a HelloRetryRequest.
   **A message the keys change behind ends its record** (RFC 8446 §5.1; 6.8.3): a byte behind the ServerHello, or behind
   the Finished in the server's flight, is unexpected_message (`TLS_ERR_PROTOCOL`), and so is one behind a
-  HelloRetryRequest. It was dropped.
+  HelloRetryRequest. It was dropped. A TLS 1.2 ServerHello may have the rest of its flight behind it, and
+  is refused for what it says: a DOWNGRD random (`TLS_ERR_VERSION`, illegal_parameter), its cipher suite or its version.
 - **TLS 1.3 server.** It takes the first of its groups the client sent a usable share for — a
   usable x25519 share is taken over asking for a group it prefers, which would cost a round trip —
   and otherwise sends ONE HelloRetryRequest for the first of its groups the client lists, reads the
