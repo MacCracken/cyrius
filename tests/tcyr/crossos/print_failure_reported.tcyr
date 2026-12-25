@@ -395,14 +395,21 @@ fn _pf_short_line(): i64 {
     var w = sys_write(wr, _pf_text, 4096);
     while (w > 0) { full += w; w = sys_write(wr, _pf_text, 4096); }
     sys_fcntl(wr, 4, O_WRONLY);                                  # F_SETFL: a write waits again
+    var rdy: i64[1];                                             # the child says that its handler is in place:
+    if (sys_pipe(&rdy) != 0) { return 0 - 2; }                   # a signal before that would end it
     var pid = sys_fork();
     if (pid < 0) { return 0 - 3; }
     if (pid == 0) {
         if (_pf_catch() != 0) { sys_exit(98); }
         sys_dup2(wr, 1);
+        sys_write(load32(&rdy + 4), "r", 1);
         sys_exit(_pf_code(println("a line"), 0));
     }
     sys_close(wr);
+    sys_close(load32(&rdy + 4));
+    var one[8];
+    sys_read(load32(&rdy), &one, 1);                             # 0 bytes when the child ended first
+    sys_close(load32(&rdy));
     var ts: i64[2];
     ts[0] = 0;
     ts[1] = 40000000;                                            # 40 ms
