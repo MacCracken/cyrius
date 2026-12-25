@@ -332,6 +332,12 @@ fn test_refused(): i64 {
     _fr_serve(rt, epfd);
     assert_eq(task_join(rt, h), 7, "the reactor back, the same task is joined: its result");
     assert_eq(_fr_ran, 1, "... having run once");
+    # The run with no limit first: with a timer open, a pidfd left open lies above the lowest free fd and is not seen.
+    assert_eq(_fr_exit3(rt, 0), 3, "a program with no limit: 3");
+    assert_eq(_fr_low_fd(), low, "... its pidfd is closed");
+    assert_eq(_fr_exit3(rt, 60000), 3, "a program that ends within its limit: 3");
+    assert_eq(_fr_low_fd(), low, "... its timer is closed");
+    assert_eq(load64(rt + 40), 0, "... and no task is left as the running one");
     async_run(rt);
     assert_eq(_fr_child(&_fr_exit3_no_fd), 3, "no fd left for the program's pidfd: still its exit code, 3");
     assert_eq(_fr_child(&_fr_late_no_pidfd), 1,
