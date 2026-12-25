@@ -115,7 +115,8 @@
 #       file ran out of them ("expected '}', got end of file")
 #   W   6.8.4: a refused const expression is stepped whole, an `if` value's braces with it (`_ce_past`,
 #       src/frontend/parse/fn/const_eval.cyr): a local const (W1), an array's size (W2), an `#assert` (W3), a stack array's (W4);
-#       W5 the control, one that ends nowhere its context does. The branch's `}` ended the fn
+#       W5 the control, one that ends nowhere its context does. The branch's `}` ended the fn. W6 W7 an array's list: a `;` in
+#       the braces of an `if` value ends no list (`_gai_skip`, src/frontend/parse/decl/static_init.cyr)
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
 #   O   6.8.4: a statement with no `=` and an open `(` ends (`_stmt_rest_skip`, src/frontend/parse/assign.cyr): it ran to the
 #       end of the file, every fn below it with it; O3 the control
@@ -233,6 +234,8 @@
 # mutant: const_left_open src/frontend/parse/fn/const_eval.cyr _ce_eval_here "if (_ce_err == 1) { _ce_ti = _ce_past(S, GTI(S)); }" => "" -> "W1 "
 # mutant: const_past_its_end src/frontend/parse/fn/const_eval.cyr _ce_past "if (t == 5 || t == 29 || t == 31 || t == 14 || t == 49) { return x; }" => "return x;" -> "W5 "
 # mutant: stack_size_left_open src/frontend/parse/stmt.cyr _stmt_stack_var "if (TOKTYP(S, _ce_extent(S, nt)) == 29) { STI(S, _ce_extent(S, nt)); }" => "" -> "W4 "
+# mutant: list_ends_in_a_branch src/frontend/parse/decl/static_init.cyr _gai_skip "if (t == 13) { b = b + 1; }" => "" -> "W6 "
+# mutant: list_past_its_semi src/frontend/parse/decl/static_init.cyr _gai_skip "if (_lx_br <= 0) {" => "if (d >= 0) {" -> "W7 "
 # mutant: bracket_steps_semi src/frontend/parse/decl/array.cyr PARSE_ARRAY "_expect_step(S, 29);" => "if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); } STI(S, GTI(S) + 1);" -> "L1 "
 # mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "if (_expect_step(S, 1) == 0) {" => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }\n    STI(S, GTI(S) + 1);\n    if (nt < 0) {" -> "L2 "
 # mutant: rest_in_a_paren src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p <= 0) {" -> "O2 "
@@ -1762,6 +1765,25 @@ error:<source>:4:18: $UY
 error:<source>:5:17: 'q' is a variable - a const context takes only constants
 error:<source>:6:18: $UY
 error:<source>:9:22: $UZ"
+row W6 "a \`;\` in an if value of an array's list, and of a fn-local one" 'var GA: i64[2] = { if (1 == 1) { 1 ; } else { 2 }, 1 };
+var GB: i64[2] = { yy, 1 };
+fn f(): i64 {
+    var a: i64[2] = { if (1 == 1) { 1 ; } else { 2 }, 1 };
+    return zz;
+}
+syscall(60, f());
+' "error:<source>:1:36: an if expression branch holds one expression, without ';' - an if statement runs statements
+error:<source>:2:20: unknown name 'yy' in a const context
+error:<source>:4:19: an array initializer is allowed only at module scope: a fn-local array takes no list; assign its elements
+error:<source>:5:12: $UZ"
+row W7 "control: a list and a branch in it with no \`}\`" 'fn f(): i64 {
+    var a: i64[2] = { if (1 == 1) { 1 ;
+    return yy;
+}
+'"$UGF" "error:<source>:2:19: an array initializer is allowed only at module scope: a fn-local array takes no list; assign its elements
+error:<source>:2:39: expected '}', got ';'
+error:<source>:3:12: $UY
+error:<source>:5:22: $UZ"
 row L1 "an array with no \`]\`, then a statement" 'fn f(): i64 {
     var q = 2;
     var b[3 ;
@@ -1818,8 +1840,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 197 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 789 ] || bad "floor: $((pass + fail)) row-legs ran (floor 789) - rows or legs were lost"
+# The corpus floor: 199 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 797 ] || bad "floor: $((pass + fail)) row-legs ran (floor 797) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
