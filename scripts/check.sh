@@ -1572,6 +1572,9 @@ _chk_gate "$ROOT/tests/gates/platform/pe_jsonl_read_over_4gib.sh"
 # cyr_mmap refuses a file there: mmap_files.tcyr's PE build, run under wine (named SKIP without wine). So is
 # slice_helpers_all.tcyr's and io_count_past_32_bits.tcyr's: a read of 4 GiB was one of 0 bytes there, the file's end.
 _chk_gate "$ROOT/tests/gates/platform/pe_mmap_reads_file.sh"
+# 6.8.3: Windows' async_with_timeout is -1, with nothing run, when its timer cannot be made, set or waited for (it had no
+# deadline then): each call refused in a copy of lib/, the probe's PE build under wine (named SKIP without wine).
+_chk_gate "$ROOT/tests/gates/platform/pe_async_deadline_not_armed.sh"
 
 # v6.5.63: `#inline` must actually inline, must WARN when it cannot, and must not change results.
 # The directive had NO handler anywhere in src/ until now — it lexed as a comment and did nothing,
