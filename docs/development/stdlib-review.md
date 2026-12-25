@@ -108,10 +108,12 @@ The port's lanes of 6.8.1 edit the ladders of `alloc`, `freelist`, `poison`, `at
 `tls_native_hs13`. By the arc's own rule, a family the port edits in a release waits for the next one: encodings,
 collections, math and the first system unit can open first, and network once the lane with the TLS issues has landed.
 
-### S1, as scoped (2026-12-23, on 6.8.1)
+### S1 — ✅ shipped in 6.8.3 (2026-12-24)
 
-S1 is a release of its own, 6.8.3 (the user, 2026-12-23). Every numbered finding below was checked again on 6.8.1's code: the table's
-last column names the ones that no longer hold. One lane may hold several units, in this order.
+S1 was a release of its own (the user, 2026-12-23), scoped on 6.8.1's code: the table's last column names the findings that no longer held then. **Every
+numbered finding below that a unit names is repaired, with a row that was red before; the text of a finding is S0's, as it was found.** The record is CHANGELOG [6.8.3].
+Not in S1, and still open for S2 and S3: memory 5 (the five `alloc` files), collections 3 (`vec_reserve_a`), math 2 (the soft paths; they have
+rows), the shapes the ladders section names. Collections 1 is a constraint, not a finding.
 
 | Unit | What it repairs | Findings |
 |---|---|---|
@@ -133,14 +135,13 @@ A fourteenth unit, thr T2, is in 6.8.2: `async_resolve` sends every query with o
 which a host off the path can forge. So is one repair of sys S1's: `grp_getgrouplist` fills 64-bit slots and `sys_setgroups` reads
 32-bit ids, so a program that hands one to the other keeps group 0.
 
-**Four questions for 6.8.3's decision round**, each a change in what a program computes:
-1. A WebSocket message sent in fragments: does `ws_server_recv` (and `ws_recv`) return the whole message, where each fragment comes back
-   as a message of its own today?
-2. `http_get` on a response over its 64 KiB buffer: a failure, or the first 64 KiB with status 200 as today?
-3. Time arithmetic that does not fit (`dur_days(200000000000000)`): saturate, as `+|` and `*|` do, or something else? It wraps to a
-   negative duration today.
-4. `str_to_int` reads `1a2` as 12 and wraps past an i64, and `str_to_hex` counts a bad digit as 0: change them, or keep them and add
-   checked forms beside them?
+**The four questions of 6.8.3's decision round, answered by the user on 2026-12-24:**
+1. A WebSocket message sent in fragments comes back whole from `ws_server_recv` and `ws_recv`.
+2. `http_get` on a response over its 64 KiB buffer is a failure.
+3. Time arithmetic that does not fit saturates, as `+|` and `*|` do.
+4. `str_to_int` and `str_to_hex` keep their answers; `str_to_int_ok` and `str_to_hex_ok` beside them are the checked forms.
+
+A fifteenth unit, net N5, was added at the integration: a TLS hello split over records is read whole. It found CYRIUS-2026-0063.
 
 "Reproduced" below means a probe on this commit showed it, on x86-64 Linux; "read" means the code says so and nothing was
 run. The network family's issues already placed at 6.8.1 (`docs/development/issues/2026-12-22-*tls*`) are not repeated.
