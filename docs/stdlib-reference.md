@@ -1846,9 +1846,10 @@ January 1. `dt_strptime` judges the day against the year the input names whereve
 Time arithmetic that does not fit an i64 **stops at its end** and what fits is exact (6.8.3): `dur_minutes` … `dur_weeks`,
 `dur_to_ms`, `dur_to_ns`, `dt_from_epoch_secs`, `dt_add` and `dt_sub` saturate as `+|` and `*|` do. `dur_add` and `dur_sub`
 add the seconds and the nanoseconds apart, so a sum is exact while its seconds fit an i64 (150,000 + 150,000 days is
-300,000 days) and is the longest Duration past that; `dt_diff` and `dur_between` are exact for any two instants. A
-result equal to `INT64_MAX` or `INT64_MIN` is a time that did not fit. Until 6.8.3 they all wrapped, to a date or a
-length of the wrong sign.
+300,000 days) and is the longest Duration past that; `dt_diff` and `dur_between` are exact for any two instants. A time
+that did not fit reads `INT64_MAX` or `INT64_MIN` (a Duration from `dur_add` or `dur_sub`: that many seconds and
+999,999,999 ns of the same sign). The last value that fits reads the same, so take it as "at or past the end". Until
+6.8.3 they all wrapped, to a date or a length of the wrong sign.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
