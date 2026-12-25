@@ -1,7 +1,8 @@
 # Six shapes one rule refuses and the shape beside it takes: each waits for a language answer — OPEN
 
 **Status:** 🟡 **OPEN** — each row reproduced 2026-12-24 on 6.8.1 and on 6.8.2's compiler, x86_64 Linux: the same on both.
-**Placement:** unplaced — the user's to place: the next release that opens with a language question round (proposed: 6.8.4) — never 7.x.
+**Placement:** 6.8.4 — the language lane (placed at the 6.8.4 open, 2026-12-25) — never 7.x.
+**Decision (user, 2026-12-25, at the 6.8.4 open):** D3 - D8 — rows 1, 2, 3, 4 and 5 are refused, as the shape beside each is; row 6 is accepted.
 **Discovered:** 2026-12-23 and 24, lane lang of 6.8.2 and its review, beside D2, D4 and the literal above its struct.
 **Severity:** Low — no program computes what its author did not write but for rows 2 and 3, where a struct is read as its first word or
 a declared `i64` is a struct.

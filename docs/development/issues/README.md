@@ -282,9 +282,12 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.4** (1)
+**6.8.4** (4)
 
+- [Six shapes one rule refuses and the shape beside it takes: each waits for a language answer](2026-12-24-six-shapes-wait-for-a-language-answer.md)
 - [Three folds wait for ever where the clock cannot be read](2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md)
+- [`--emit-js` drops or breaks constructs it has parsed (`static`, `get` / `set`, `function*`, `extends`, `enum`, …) and exits 0](2026-12-25-yeo-cy-test-emit-js-drops-constructs-silently.md)
+- [`--emit-js` drops every name spelled like a TypeScript keyword: `p.finally(1)` becomes `p.(1)`, exit 0](2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md)
 
 **Open by design — placed arcs, not bugs** (6)
 
@@ -295,12 +298,11 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (4)
+**Unplaced** (3)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
 - [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
 - [`cyrius package` compiles the entry without `[build] defines`, `strict` or `bounds`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
-- [Six shapes one rule refuses and the shape beside it takes: each waits for a language answer](2026-12-24-six-shapes-wait-for-a-language-answer.md)
 
 ## Recommended security floor
 
