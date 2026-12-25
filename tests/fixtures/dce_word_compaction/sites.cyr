@@ -20,8 +20,9 @@ fn dead1(x): i64 { var y = x * 5; g = g + y; return y - dead0(y); }
 # Called from below: the call holds the distance as it was compiled, and no table has it.
 fn early(x): i64 { return x + 1; }
 fn dead2(x): i64 { var y = x * 7; g = g - y; return y + dead1(y); }
-# Defined twice. The call in `through` was compiled against this one, whose first word becomes a jump to the last.
-fn twice(x): i64 { return x * 2; }
+# Defined twice. The call in `through` was compiled against this one, whose first word becomes a jump to the last. The
+# rest of this body stays and nothing runs it: its call of a fn that goes becomes a trap.
+fn twice(x): i64 { return dead2(x) * 2; }
 fn dead3(x): i64 { var y = x * 9; return y + twice(y); }
 fn through(x): i64 { var a = twice(x); return a + early(a); }
 fn dead4(x): i64 { var y = x * 11; return y - dead3(y); }

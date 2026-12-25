@@ -52,6 +52,7 @@
 # mutant: words_unread_again src/backend/common/dce_words.cyr _dcw_check "if (_backend_rel_at(at - _wp_shift(S, at), end) != want) { bad = bad + 1; }" => "" -> "check: "
 # mutant: table_not_asked src/backend/common/dce_words.cyr _dcw_check "if (_backend_rel_at(coff, end) != to) { bad = bad + 1; }" => "" -> "check: "
 # mutant: live_into_dead src/backend/common/dce_words.cyr _dcw_placed "if ((load8(live + (h >> 3)) & (1 << (h & 7))) != 0) { return 0; }" => "" -> "forms: "
+# mutant: first_body_refused src/backend/common/dce_words.cyr _dcw_placed "if (h < 0) { return _dce_in_loser(at); }" => "if (h < 0) { return 0; }" -> "sites: "
 # mutant: rewind_unseen src/backend/common/dce_words.cyr _dcw_raw_add "        if (s < cp) { S64(a, (s << 32) | (cp + 1)); return 0; }\n" => "" -> "forms: "
 # mutant: declined_unsaid src/backend/common/runtime.cyr _dce_compact_why "if (_dce_raw_ovf == 1) { return \"the list" => "if (_dce_raw_ovf == 9) { return \"the list" -> "declines: "
 # mutant: got_left src/backend/aarch64/fixup.cyr _a64_data "elif (ftype == 5) { _a64_got_patch(S, coff, idx, m_got); }" => "elif (ftype == 5) { }" -> "macho: "
