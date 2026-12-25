@@ -7,7 +7,7 @@
 # the registers are what the firmware left (tp an address of its own, stvec the image's start, the FPU perhaps off).
 #
 # THE PROBES. `qemu-system-riscv64 -M virt` with its own OpenSBI. Each program writes through lib/sbi.cyr and powers the
-# machine off, so QEMU exits 0. The programs of rows S2 to S5 and T2 must stop instead: QEMU still runs, seconds after
+# machine off, so QEMU exits 0. The programs of rows S2 to S6 and T2 must stop instead: QEMU still runs, seconds after
 # the last word the program may write, and nothing was written behind it.
 #   H1  the 64-byte header, field by field                   H2  the ELF's segment is that file, byte for byte
 #   H3  CYRIUS_KERNEL_BASE moves p_paddr and e_entry, and no byte of the image
@@ -30,6 +30,8 @@
 #       (the user's D2, 6.8.4)
 #   S2  without a handler the image stops at the call
 #   S3  syscall(60, ..) stops the core and traps nowhere     S4  the number in a variable   S5  the program's end
+#   S6  `panic` writes its message by system calls and then stops the core: a handler shows the message; with none the
+#       core stops at the first write, and nothing is seen
 #   U1  loads and stores at odd addresses and over a page are right, and trap nowhere. It has no mutant: QEMU traps no
 #       plain odd access, so no change of ours can turn it red there. It says what a program gets on such a core. No copy
 #       or compare of lib/string.cyr makes such an access on riscv64 (mem_chunks_bare_metal_aarch64.sh, whose machine
@@ -63,6 +65,7 @@
 # mutant: exit_goes_on src/backend/riscv64/syscalls.cyr ESCPOPS "lit == 60 || " => "" -> "S3"
 # mutant: stub_exit_goes_on src/backend/riscv64/syscalls.cyr _rvs_kernel_head "    EW(S, _rvs_b(0, RVS_A7, RVS_T1, halt - GCP(S)));\n" => "" -> "S4"
 # mutant: end_calls_the_firmware src/backend/riscv64/emit.cyr EEXIT "    if (L64(S + 0x18FCA0) == 1) { return _rv_halt(S); }" => "" -> "S5"
+# mutant: panic_goes_on lib/assert.cyr panic "    sys_exit(1);\n" => "" -> "S6"
 # CHANGELOG [6.8.4]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -213,7 +216,8 @@ sbi_puts("went on\n");
 sbi_shutdown();
 EOK
 # The handler. It writes the cause; with `serve` 1 it takes an ebreak for a system call, writes the number and the six
-# arguments, and answers 16 * the last argument + the count of the traps so far.
+# arguments, and answers 16 * the last argument + the count of the traps so far. With `serve` 2 it does what a call of
+# 64, write, asks for, and nothing else.
 cat > "$T/trap.inc" <<'EOK'
 #naked
 fn scause(): i64 { asm {
@@ -245,6 +249,11 @@ var serve = 0;
 fn on_trap(): i64 {
     var r = saved();
     hits = hits + 1;
+    if (serve == 2 && scause() == 3 && load64(r + 88) == 64) {
+        store64(r + 32, sbi_write(load64(r + 40), load64(r + 48)));
+        set_sepc(sepc() + 4);
+        return 0;
+    }
     hex(scause());
     if (scause() == 3 && serve == 1) {
         hex(load64(r + 88));
@@ -368,6 +377,19 @@ syscall(60, 3);
 sbi_puts("went on ");
 sbi_shutdown();
 EOK
+cat > "$T/panic.cyr" <<'EOK'
+kernel;
+include "hex.inc"
+include "trap.inc"
+include "lib/assert.cyr"
+serve = 2;
+set_stvec(&trap);
+sbi_puts("leaving ");
+panic("boom");
+sbi_puts("went on ");
+sbi_shutdown();
+EOK
+sed '/^set_stvec/d' "$T/panic.cyr" > "$T/mute.cyr"
 sed 's/^syscall(60, 3);/var n = 60; syscall(n, 3);/' "$T/exit.cyr" > "$T/exitvar.cyr"
 sed '/^syscall(60, 3);/,$d' "$T/exit.cyr" > "$T/ends.cyr"
 cat > "$T/odd.cyr" <<'EOK'
@@ -388,15 +410,15 @@ hex(hits);
 sbi_puts("end\n");
 sbi_shutdown();
 EOK
-# The programs include by a relative path, so they are compiled where they are, beside a copy of the module.
-mkdir "$T/lib" && cp lib/sbi.cyr "$T/lib/" && cd "$T" || { echo "FAIL: $G: cannot set up $T"; exit 1; }
+# The programs include by a relative path, so they are compiled where they are, beside a copy of the library.
+mkdir "$T/lib" && cp lib/*.cyr "$T/lib/" && cd "$T" || { echo "FAIL: $G: cannot set up $T"; exit 1; }
 # image <source> <out> [<variable>=<value>]..: a kernel image, or the end of the gate
 image() {
     _s=$1; _o=$2; shift 2
     env "$@" "$RV" < "$_s" > "$_o" 2> "$T/cc.err" && [ -s "$_o" ] \
         || { echo "FAIL: $G: $_s does not build${1:+ with $1}: $(grep -m1 error "$T/cc.err" || true)"; exit 1; }
 }
-for f in hello low payload wake console reboot trap fault served unserved exit exitvar ends odd; do image $f.cyr $f.elf; done
+for f in hello low payload wake console reboot trap fault served unserved exit exitvar ends panic mute odd; do image $f.cyr $f.elf; done
 for f in hello payload; do image $f.cyr $f.bin CYRIUS_KERNEL_FLAT=1; done
 sed "s#FILESIZE#$(wc -c < payload.bin | tr -d ' ')#" first.cyr > first.k
 image first.k first.elf
@@ -448,7 +470,7 @@ is "E1 the ELF boots" "$HELLO 0 end [0]" "$OUT"
 [ "$OUT" = "$HELLO 0 end [0]" ] || { sed 's/^/        /' qemu.out | head -3; echo "FAIL: $G: $GATE_FAILS row(s) red; the rows after E1 boot the same way and were not run"; exit 1; }
 
 # The programs that must stop, each on a machine of its own that runs beside the rows below; `stops` judges them.
-for f in fault unserved exit exitvar ends; do
+for f in fault unserved exit exitvar ends panic mute; do
     : > "$f.serial"
     timeout 120 $QEMU -no-reboot -serial "file:$T/$f.serial" -kernel "$f.elf" > "$f.out" 2>&1 &
     eval "P_$f=$!"; PIDS="$PIDS $!"
@@ -492,6 +514,8 @@ each() {
     $1 "S3 syscall(60, ..) stops the core, with no trap" exit leaving
     $1 "S4 and with the number in a variable" exitvar leaving
     $1 "S5 the program's end stops it, with no trap" ends leaving
+    $1 "S6 panic writes its message by system calls, and stops the core" panic "leaving panic: boom"
+    $1 "S6 with no handler the core stops at the first of them, and no message is seen" mute leaving
 }
 each stops
 sleep 2          # a program that went on writes its next word in this time

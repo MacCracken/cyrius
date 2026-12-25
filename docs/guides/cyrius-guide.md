@@ -9130,7 +9130,8 @@ warning:<source>:4:1: syscall 231 is x86_64's `exit_group`, which is not transla
 ```
 
 **An exit stops the core**, without a trap: `syscall(60, ..)`, 1093 and 1094, the numbers that end a riscv64 Linux program,
-by a literal or in a variable. So `sys_exit`, `panic` and the stdlib's aborts do.
+by a literal or in a variable. So does `sys_exit`. `panic`, and each abort of the stdlib that has a message, writes it
+first, and that write is a system call: with no handler the core stops there, and the message is not seen.
 
 **The firmware's own calls are `lib/sbi.cyr`'s**: a console, power off and restart, for a program that has no driver yet.
 
