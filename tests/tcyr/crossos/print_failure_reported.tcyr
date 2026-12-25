@@ -34,7 +34,7 @@ include "lib/process.cyr"
 include "lib/mmap.cyr"
 
 const PF_CASES = 28;
-const PF_LONG = 200000;               # more than a pipe holds: 65,536 bytes on Linux and macOS
+const PF_LONG = 200000;               # more than a pipe holds: 65,536 bytes on macOS, and what _pf_pipe sets on Linux
 
 var _pf_text = 0;                     # PF_LONG times 'x', and a NUL
 
@@ -328,11 +328,22 @@ fn _pf_say_long(k): i64 {
     return fmt_printf("%s", args);
 }
 
+# A pipe at `p` that PF_LONG bytes do not fit in: 0, else negative. Linux gives a pipe 16 pages, which is 65,536 bytes
+# where a page is 4 KiB and 1 MiB where it is 64 KiB (arm64 kernels built so); there no write of these rows was cut.
+fn _pf_pipe(p): i64 {
+    if (sys_pipe(p) != 0) { return 0 - 1; }
+    #ifdef CYRIUS_TARGET_LINUX
+    sys_fcntl(load32(p + 4), 1031, 65536);                       # F_SETPIPE_SZ
+    if (sys_fcntl(load32(p + 4), 1032, 0) >= PF_LONG) { return 0 - 1; }     # F_GETPIPE_SZ
+    #endif
+    return 0;
+}
+
 # The bytes of _pf_say_long(k) that arrive in a pipe this process reads, or -(its child's exit code). With `signals`,
 # that many come to the child, each while it waits on the full pipe.
 fn _pf_through_pipe(k, signals): i64 {
     var p: i64[1];
-    if (sys_pipe(&p) != 0) { return 0 - 2; }
+    if (_pf_pipe(&p) != 0) { return 0 - 2; }
     var good = 0;
     if (k == 3) { good = PF_LONG; }
     var pid = sys_fork();
@@ -370,7 +381,7 @@ fn _pf_through_pipe(k, signals): i64 {
 # _pf_say_long(k) into a pipe that takes no more and does not wait; the child's exit code.
 fn _pf_full_pipe(k): i64 {
     var p: i64[1];
-    if (sys_pipe(&p) != 0) { return 0 - 2; }
+    if (_pf_pipe(&p) != 0) { return 0 - 2; }
     fd_set_nonblocking(load32(&p + 4));
     var pid = sys_fork();
     if (pid == 0) {
