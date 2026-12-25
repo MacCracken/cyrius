@@ -14,7 +14,7 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 
 ## Where we are
 
-**Current head: v6.8.3** (2026-12-24) — the standard library says when something failed (the stdlib review's S1, hardening); D1 – D4; patra 1.17.7 refolded; ledger id 0063 spent · cycc **2,899,712 B** · `cycc-native-aarch64` **3,538,256 B** · **1,011** `.tcyr`, **651** in `crossos/`, all compile for riscv64 · **32** fuzz harnesses · **115** `lib/*.cyr` · **767** shell gates under `tests/gates/<bucket>/` · api-surface **6,986** · `release-gate.sh` GREEN on `7c6da1dd9`: check.sh 771 / 771 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
+**Current head: v6.8.3** (2026-12-24) — riscv64 finished as a platform (a release of its own, a bare-metal kernel image), coroutines and dead-code elimination on aarch64 and riscv64; D1 – D11; sigil 3.16.2, ganita 1.5.3, sandhi 1.14.13, yantra 1.3.5 refolded · cycc **2,981,520 B** · `cycc-native-aarch64` **3,608,312 B** · **1,017** `.tcyr`, **657** in `crossos/`, all compile for riscv64 · **32** fuzz harnesses · **118** `lib/*.cyr` · **778** shell gates under `tests/gates/<bucket>/` · api-surface **6,996** · `release-gate.sh` GREEN on `10fc8dc29`: check.sh 782 / 782 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp

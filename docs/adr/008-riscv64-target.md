@@ -115,7 +115,7 @@ Through 6.8.3 no release ran on a riscv64 machine, and `kernel;` was refused by 
 ## Consequences
 
 - The compiler's own source uses no float and no vector, so the self-host came a release before them. Compiled for riscv64
-  the compiler is 5,522,552 bytes in 6.8.2 (4,957,728 in 6.8.1), the same under qemu-riscv64 and on the board.
+  the compiler is 5,695,184 bytes in 6.8.4 (5,522,552 in 6.8.2, 4,957,728 in 6.8.1), the same under qemu-riscv64 and on the board.
 - Every `.tcyr` file compiles for riscv64 since 6.8.2. On the board 1,004 of 1,011 pass (in 6.8.4's tree, 2026-12-25; 972 of
   979 in 6.8.2), none fails, and 7 skip themselves by name: they test macOS or Windows, or need libssl. In 6.8.1 538 of
   966 compiled.

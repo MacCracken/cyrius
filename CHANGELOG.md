@@ -151,9 +151,9 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 - **The `N unreachable fns` note promises on these targets what the flag does.** Without it the note says `set CYRIUS_DCE=1 to eliminate`, where it
   said `to NOP-fill them; no compaction on ..` and named the format. With it a second line says how much went: `note: 99448 bytes of dead code
   eliminated`. In a build without the flag the note is all that this changes: `cyrlint` for each of the three is the same file, byte for byte.
-- **The `cyrius` CLI for aarch64 Linux, riscv64 Linux (D1) and arm64 macOS (a19) is built with the flag**, as x86_64 Linux's is since 6.7.20. The 383
-  fns that it never reaches (399 on macOS), nearly all of them the stdlib's, are not in it: 80 KB of code on aarch64 Linux, 136 KB on riscv64, 81 KB
-  on arm64 macOS. The files are 739,768 B (805,928 without the flag), 1,124,792 (1,260,584) and 754,232 (836,152). Every verb answers as before. The
+- **The `cyrius` CLI for aarch64 Linux, riscv64 Linux (D1) and arm64 macOS (a19) is built with the flag**, as x86_64 Linux's is since 6.7.20. The 394
+  fns that it never reaches (412 on macOS), nearly all of them the stdlib's, are not in it: 81 KB of code on aarch64 Linux, 138 KB on riscv64, 83 KB
+  on arm64 macOS. The files are 739,768 B (871,464 without the flag), 1,120,696 (1,260,584) and 737,848 (836,152). Every verb answers as before. The
   CLIs for Windows and Intel macOS, and every other tool, are built without it.
 
 ### Changed: the language
@@ -540,7 +540,17 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 
 ### Metrics
 
-@@METRICS@@
+- **cycc is 2,981,520 B** (`.text` 2,843,744), 81,808 B more than 6.8.3's 2,899,712; four fifths of it, 65,120 B, is the TypeScript front end, which
+  writes every token or refuses the file. `cycc-native-aarch64` is 3,608,312 B (3,538,256), 1.21 times cycc; `cycc_riscv64` 2,807,504 B on x86_64
+  (2,712,696) and 5,695,184 B as riscv64 builds itself (5,522,552); `cycc_win` 3,589,120 B (3,489,280). No heap region was added or moved.
+- **Speed:** a self-compile takes 332 ms in the recorded run on a quiet anshan (336 at 6.8.3). Head to head on one core, the least of 15 runs, 6.8.3's
+  source takes both compilers the same, 323 ms with 6.8.3's and 322 with this one, and this release's own source 331 ms: 5,833 M instructions, where
+  6.8.3's takes 5,675 M. The other rows of `bench-history.csv` are not compared with 6.8.3's: that run was on slower cores.
+- **`release-gate.sh` is GREEN on `10fc8dc29`**: the fixpoint, the seed derivation, check.sh's 782 of 782 shell gates and the driver's 128 rows with 0
+  SKIPs, the stub sweep, and all 3,727 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile the compiler to the
+  same bytes on real hardware and pass the 1,017 files of the corpus; what a machine cannot run it skips by name. rv installed the riscv64 archive and
+  worked with it. The commits after it change documents and the version only.
+- **Not run:** a riscv64 kernel image on a board (a17), and the corpus with `CYRIUS_DCE=1` on real hardware.
 
 ## [6.8.3] — 2026-12-24
 

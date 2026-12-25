@@ -4,7 +4,7 @@
  
 A self-hosting compiler toolchain that bootstraps from a 29 KB binary with zero external dependencies. No Rust, no LLVM, no Python, no libc. Writes the [AGNOS](https://github.com/MacCracken/agnos) kernel, its own package manager, its own build tool, and bootable UEFI applications.
 
-A ~2.90 MB compiler (`cycc`, x86_64 Linux) that reproduces itself byte-identically on x86_64, aarch64 and riscv64 Linux, macOS (arm64 and Intel Mach-O) and Windows (PE32+) — checked on real hardware at every release — and also emits UEFI applications, bare-metal kernels and cyrius-x bytecode (run by `cxvm`). Position-independent code (`--pie`), `.gnu.hash` dynamic linking, **W^X** userland ELF by default (separate `R E` / `RW ` `PT_LOAD` segments; `CYRIUS_WX=0` restores the single `RWE` segment), and a TS/TSX → JS emitter (`cycc --emit-js`). Packed SIMD — f32 / f64 / integer 128-bit and **256-bit AVX2** (elementwise, FMA, horizontal dot) with CPUID runtime dispatch — on every backend: x86 (SSE + AVX2), aarch64 NEON, Windows PE, and lane by lane on riscv64 and cx bytecode. Sovereign native TLS 1.3 — client + server, sigil-backed X.509 chain verification, no OpenSSL — is the **default** TLS backend (`-D CYRIUS_TLS_LIBSSL` opts back to the libssl bridge). `Result` / `Option` / `Either` are **value-form** — a payload variant returns `(tag, payload)` in a register pair, so construction allocates **zero bytes**. 115 stdlib modules with **0 git dependencies**: twelve sibling libraries are folded into `lib/` byte-identical from their tags (see *Standard Library* below). Sizes and counts are in *Metrics* below; the live figures are in [docs/development/state.md](docs/development/state.md).
+A ~2.98 MB compiler (`cycc`, x86_64 Linux) that reproduces itself byte-identically on x86_64, aarch64 and riscv64 Linux, macOS (arm64 and Intel Mach-O) and Windows (PE32+) — checked on real hardware at every release — and also emits UEFI applications, bare-metal kernels and cyrius-x bytecode (run by `cxvm`). Position-independent code (`--pie`), `.gnu.hash` dynamic linking, **W^X** userland ELF by default (separate `R E` / `RW ` `PT_LOAD` segments; `CYRIUS_WX=0` restores the single `RWE` segment), and a TS/TSX → JS emitter (`cycc --emit-js`). Packed SIMD — f32 / f64 / integer 128-bit and **256-bit AVX2** (elementwise, FMA, horizontal dot) with CPUID runtime dispatch — on every backend: x86 (SSE + AVX2), aarch64 NEON, Windows PE, and lane by lane on riscv64 and cx bytecode. Sovereign native TLS 1.3 — client + server, sigil-backed X.509 chain verification, no OpenSSL — is the **default** TLS backend (`-D CYRIUS_TLS_LIBSSL` opts back to the libssl bridge). `Result` / `Option` / `Either` are **value-form** — a payload variant returns `(tag, payload)` in a register pair, so construction allocates **zero bytes**. 115 stdlib modules with **0 git dependencies**: twelve sibling libraries are folded into `lib/` byte-identical from their tags (see *Standard Library* below). Sizes and counts are in *Metrics* below; the live figures are in [docs/development/state.md](docs/development/state.md).
 
 ## Install
 
@@ -126,19 +126,19 @@ The language reference is [docs/guides/cyrius-guide.md](docs/guides/cyrius-guide
 
 ### Metrics
 
-Measured at 6.8.3's close, 2026-12-24: the compilers and tools as the release's tree builds them, the counts from the tree. Every figure here moves; [docs/development/state.md](docs/development/state.md) carries the live ones.
+Measured at 6.8.4's close, 2026-12-25: the compilers and tools as the release's tree builds them, the counts from the tree. Every figure here moves; [docs/development/state.md](docs/development/state.md) carries the live ones.
 
 | Metric | Value |
 |--------|-------|
-| Compiler (`cycc`) | **2,899,712 B** (~2.90 MB; `.text` 2,765,616 B) x86_64 at 6.8.3 |
-| Cross compilers | `cycc_aarch64` 2,764,288 B, `cycc_win` 3,489,280 B (the PE32+ compiler), `cycc_cx` 2,491,544 B; `cycc-native-aarch64` 3,538,256 B (aarch64-native, built by `cyrius pulsar`, verified on pi), `cycc_riscv64` 2,712,696 B (in the release since 6.8.2) — at 6.8.3 |
+| Compiler (`cycc`) | **2,981,520 B** (~2.98 MB; `.text` 2,843,744 B) x86_64 at 6.8.4 |
+| Cross compilers | `cycc_aarch64` 2,854,824 B, `cycc_win` 3,589,120 B (the PE32+ compiler), `cycc_cx` 2,508,144 B; `cycc-native-aarch64` 3,608,312 B (aarch64-native, built by `cyrius pulsar`, verified on pi), `cycc_riscv64` 2,807,504 B (in the release since 6.8.2) — at 6.8.4 |
 | Seed binary (`asm`) | **29,024 B** (committed binary root of trust; re-derivable from `archive/seed/` via `bootstrap/verify.sh`) |
 | Bootstrap compiler (`cybs`) | **23,551 B** (assembled by the seed; compiles all of `src/main.cyr`) |
 | LSP server (`cyrius-lsp`) | **220,616 B** (definition / documentSymbol / references / semanticTokens / hover / diagnostics) |
 | Linker (`cyrld`) | **113,968 B** |
 | External dependencies | **0** at the compiler level, **0** git deps at the stdlib level (every sibling library is folded) |
-| Tests | **1,011** .tcyr (**651** in `tests/tcyr/crossos/`, the cross-host bucket; the release gate runs the whole corpus on real ecb / ach / cass / pi / rv) + **32** .fcyr fuzz + **27** .bcyr bench (`benches/`) + 1 .scyr soak + 1 .smcyr smoke — every reader is recursive; the corpus lives in topical subfolders |
-| Gates (`scripts/check.sh`) | **771** registered shell gates — **767** under `tests/gates/<bucket>/*.sh` (9 buckets: codegen, concurrency, diagnostics, frontend, ir-opt, memory, platform, stdlib, toolchain) plus 4 `scripts/` gates (the QEMU kernel boot, sign-efi and agnos cross-build `*-gate.sh` and `differential-smoke.sh`), registered in `scripts/check.sh` or by path in `programs/checks/*.cyr` — plus the check driver's built-in rows. The 6.8.3 release gate ran it GREEN: 771 of 771 and the driver's 128 rows, 0 failed, 0 SKIPs. ⚠ Re-derive before quoting: `sh scripts/check.sh --registry \| wc -l` and `find tests/gates -name '*.sh' \| wc -l` |
+| Tests | **1,017** .tcyr (**657** in `tests/tcyr/crossos/`, the cross-host bucket; the release gate runs the whole corpus on real ecb / ach / cass / pi / rv) + **32** .fcyr fuzz + **27** .bcyr bench (`benches/`) + 1 .scyr soak + 1 .smcyr smoke — every reader is recursive; the corpus lives in topical subfolders |
+| Gates (`scripts/check.sh`) | **782** registered shell gates — **778** under `tests/gates/<bucket>/*.sh` (9 buckets: codegen, concurrency, diagnostics, frontend, ir-opt, memory, platform, stdlib, toolchain) plus 4 `scripts/` gates (the QEMU kernel boot, sign-efi and agnos cross-build `*-gate.sh` and `differential-smoke.sh`), registered in `scripts/check.sh` or by path in `programs/checks/*.cyr` — plus the check driver's built-in rows. The 6.8.4 release gate ran it GREEN: 782 of 782 and the driver's 128 rows, 0 failed, 0 SKIPs. ⚠ Re-derive before quoting: `sh scripts/check.sh --registry \| wc -l` and `find tests/gates -name '*.sh' \| wc -l` |
 | Architectures | x86_64 + aarch64 (cross + native), riscv64 Linux (cross since 6.8.2, native since 6.8.4), Windows PE (cross + the native PE32+ compiler), macOS Mach-O (arm64 + x86), UEFI Application emit, bare-metal kernel images (x86_64, aarch64 and, since 6.8.4, riscv64), cyrius-x bytecode (SIMD lowered to per-lane loops). What each has: [platform status](docs/platform-status.md) |
 | Stdlib modules | **118** `lib/*.cyr` (plus the `lib/unicode/` tables; twelve folded sibling libraries among them — see *Standard Library* and [docs/stdlib-modules.md](docs/stdlib-modules.md)) |
 | Public API surface | **6,996** public fns (`docs/api-surface.snapshot`, regenerated by `cyrius_api_surface`) |
@@ -147,13 +147,13 @@ Measured at 6.8.3's close, 2026-12-24: the compilers and tools as the release's 
 
 ### Toolchain size comparison
 
-The core Cyrius toolchain totals **19,484,968 B (~19.5 MB)**, measured at 6.8.3 as the installer stages it, across the compiler, five cross-compilers (aarch64 / Windows PE / native-aarch64 / riscv64 / cx bytecode), linker, LSP, formatter, linter, doc tool, init scaffolder (which is also the port utility), and `cyrius` CLI dispatcher. The whole installed `bin/` directory is larger — **22,775,765 B** (~22.8 MB, symlinks dereferenced) — mostly the two `cyrsign*` Authenticode helpers (1,224,776 B and 1,220,440 B). Re-measure rather than re-stamp: `wc -c` over the slot's `bin/`.
+The core Cyrius toolchain totals **20,005,488 B (~20.0 MB)**, measured at 6.8.4 as the installer stages it, across the compiler, five cross-compilers (aarch64 / Windows PE / native-aarch64 / riscv64 / cx bytecode), linker, LSP, formatter, linter, doc tool, init scaffolder (which is also the port utility), and `cyrius` CLI dispatcher. The whole installed `bin/` directory is larger — **23,300,973 B** (~23.3 MB, symlinks dereferenced) — mostly the two `cyrsign*` Authenticode helpers (1,224,752 B and 1,220,416 B). Re-measure rather than re-stamp: `wc -c` over the slot's `bin/`.
 
 For order-of-magnitude context (approximate, per typical Linux distribution package sizes):
 
 | Toolchain | Approximate size | Notes |
 |-----------|------------------|-------|
-| **Cyrius** (core toolchain) | **~19.5 MB** | Compiler + linker + LSP + fmt + lint + doc + 5 cross-compilers + init + CLI |
+| **Cyrius** (core toolchain) | **~20.0 MB** | Compiler + linker + LSP + fmt + lint + doc + 5 cross-compilers + init + CLI |
 | TCC (Tiny C Compiler, self-hosting) | ~500 KB | C compiler binary only; no LSP / linker / fmt |
 | `gcc` | ~150-200 MB | Compiler + dependencies; libc not included |
 | `rustc` | ~150 MB (binary) | + ~850 MB stdlib metadata |
@@ -167,7 +167,7 @@ Per-binary sizes for the Cyrius single-pipeline compile path:
 |-------|--------|------|
 | 1. Root of trust (source) | `bootstrap/asm` | 29 KB |
 | 2. Bootstrap compiler | `cybs` | ~24 KB |
-| 3. Full compiler | `cycc` | ~2.90 MB |
+| 3. Full compiler | `cycc` | ~2.98 MB |
 | 4. Linker | `cyrld` | 110 KB |
 
 ### Language surface
@@ -303,7 +303,7 @@ src/
 ```
 bootstrap/asm (29,024 B committed binary -- root of trust)
   -> cybs (23,551 B bootstrap compiler, assembled from bootstrap/cybs.cyr)
-    -> cycc (modular compiler + IR, 2,899,712 B at 6.8.3)
+    -> cycc (modular compiler + IR, 2,981,520 B at 6.8.4)
       -> cycc_aarch64, cycc_win, cycc-native-aarch64, cycc_cx, cycc_riscv64 (cross-compilers)
 ```
 
