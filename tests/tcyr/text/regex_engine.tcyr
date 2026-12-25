@@ -4,8 +4,8 @@
 # + brace), alternation, groups (capturing + non-capturing), word
 # boundaries, and capture-group offset extraction.
 #
-# Out of scope (not yet implemented; covered by future patches):
-# backreferences, lookaround, Unicode property classes, multiline mode.
+# Not here, because the engine has none of them (lib/regex.cyr's header):
+# backreferences, lookaround, Unicode property classes, a multiline flag.
 
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
