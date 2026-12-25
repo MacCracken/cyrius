@@ -2397,7 +2397,8 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   an inline global, in parentheses or not; in a fn, in the declaration zone or after the first statement) takes
   s's ADDRESS, as passing s to a `p: *P3` parameter does (6.7.17; the user's decision D17, 2026-10-22: a
   declaration has no pointee to copy into yet). Through 6.7.16 p held s's first field as an address and the first
-  `p.x` faulted (and a top-level one warned *assigning non-pointer to typed pointer*). A value of another struct
+  `p.x` faulted (and a top-level one warned *assigning non-pointer to typed pointer*), and through 6.8.3 a captured
+  copy of 8 bytes or less was still taken as its word, so that `p.x` faulted. A value of another struct
   type is refused by name there, as `p = u` and `f(u)` are. So do a struct literal's `*P3` ELEMENT (`W { s, 1 }`,
   `W { n: 1, p: s }`, `(s)`, a nested leaf, a generic struct's `*T` at `T = P3`; in a fn and at top level) and
   `return s;` from a fn RETURNING `*P3` (an `#inline` fn's, a generic's at `T = P3`, a method's): s's address (6.8.0;
@@ -9786,6 +9787,8 @@ error: declare the fn `: Result` and return a variant on every path.
 `return g(x)?;` is such a single value too (6.7.17; through 6.7.16 it
 was read as forwarding g's pair and said nothing, in a fn, an impl
 method and a closure, for `(g(x))?` and `callptr(&g, x)?` alike).
+In an `async fn` such a `?` is an error (6.8.4): a Future carries one
+value (*Async / Await*, *Other limits*).
 
 ## No try / catch — design decision
 
@@ -11535,6 +11538,31 @@ memoised (`await f` again) or reactor-driven force read whatever the last call l
 undeclared fn whose every `return` is `(a, b)`, a method or a generic instance, parentheses
 around the call transparent — is the same loss and is refused the same way, at the call (6.7.13,
 the user's decision of 2026-10-15); `return callptr(fp, ..);` (its callee unknown) is not judged.
+A callee written `&f` is known, so `return callptr(&f, ..);` and `return fncallN(&f, ..);` are f's own
+call and are refused as it is (6.8.4; through 6.8.3 the Future kept the first value in silence).
+A **`: stack` enum's value** is two words as well, its tag and its payload, and is refused in the
+same words (6.8.4): `return Ok(x);`, `Err(x)`, `Some(x)` or a program's own variant with a payload,
+and `return h(..);` of a fn, a method or a generic instance that returns one, declared `: Result` or
+not. Through 6.8.3 the Future kept the tag, so `await` of a `return Err(7);` gave 1 and the 7 was gone
+with no message. A variant without a payload (`return None();`) is one word and is returned as before.
+Bind both halves and return what the caller needs, through a pointer when that is both:
+
+```
+struct Res { tag; val; }
+async fn fetch(a, b) {
+    var t, v = safe_div(a, b);
+    var r: Res = alloc(sizeof(Res));
+    r.tag = t;
+    r.val = v;
+    return r;                        # one word: the record's address
+}
+```
+
+`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`. A `?` on such a call is refused too, because its
+error path returns the call's two values: "`` `?` returns 2 values from `async fn g`, and a Future carries
+one i64 - bind both: `var tag, val = f();` ``". Through 6.8.3 `var v = safe_div(10, 0)?;` left the
+`async fn` with the tag, 1, which the caller took for the value. A `?` on a boxed value, whose error path
+returns the box's address, works there, and so does one in a closure, which is a fn of its own.
 
 ## Global Initializers
 

@@ -876,8 +876,9 @@ fn _spd_decl(S, ps, start, ann): i64 {
     return 0;
 }
 # rax = the address of the inline struct `noff` names, as the `&` factor emits it: a local's frame slot (escaped: no
-# tail call, `_fn_local_addr`), an address-passed parameter's slot content, an inline global's static address; a
-# captured copy is already its environment words' address (6.6.5).
+# tail call, `_fn_local_addr`), an address-passed parameter's slot content, an inline global's static address, a captured
+# copy's in the environment. ⛔ 6.8.4: that one was left to the name's own read, which is the copy's WORD at 8 bytes or
+# less: `var p: *S1 = s;` and `W1 { s }` (its field a `*S1`) in a closure held it, and `p.x` faulted. CHANGELOG [6.8.4]
 fn _spd_ra(S, noff): i64 {
     if (GINFN(S) == 1) {
         var li = FINDLOCAL(S, noff);
@@ -887,7 +888,7 @@ fn _spd_ra(S, noff): i64 {
             EFLADDR(S, li);
             return 0;
         }
-        if (_hl_capn(S, noff) == 1) { return 0; }
+        if (_hl_capn(S, noff) == 1) { return _cl_cap_amp(S, noff); }
     }
     EVADDR(S, _findvar_core(S, noff));
     return 0;
@@ -895,8 +896,8 @@ fn _spd_ra(S, noff): i64 {
 # ⛔ 6.8.0 (AGENT DEFAULT a33, the coordinator's, 2026-12-21) — AN INLINE S VALUE INTO A LITERAL'S `*S` ELEMENT TAKES ITS
 # ADDRESS, as D17 has `var h: *P3 = GL;` and `ida(GL)` take it: `W { GL, 1 }` (named, `(GL)`, a nested leaf, a generic
 # struct's `*T` at T = P3, in a fn and at top level) stored GL's FIRST WORD as the pointer, silently — a local's and a
-# by-value parameter's too (`W { l, 1 }` takes `&l` in its own frame, as the declaration does). A captured copy is its
-# environment's address already. Another struct's value is `_dsr_lit`'s (over 8 B refused; 8 B or less its word).
+# by-value parameter's too (`W { l, 1 }` takes `&l` in its own frame, as the declaration does), a captured copy's in
+# the environment. Another struct's value is `_dsr_lit`'s (over 8 B refused; 8 B or less its word).
 # CHANGELOG [6.8.0]
 # The element just parsed from `t0` into a `*S` field (`ps` its S, `_sfw_ps`): one name inside any parentheses that `&`
 # takes as an inline S (`_hl_amp_sid`) leaves its address in rax.
@@ -1485,7 +1486,6 @@ fn _psv_rvn(S, sid): i64 {
     if (t <= 0) { return 0; }
     if (t != sid) { return _psv_rvx(S, a, t); }
     if (_psv_rvd(S, a, sid) == 1) { return 1; }
-    if (_hl_capn(S, TOKVAL(S, a)) == 1) { PCMPE(S); return 1; }   # a captured copy: its environment's address
     _spd_ra(S, TOKVAL(S, a));
     STI(S, e);
     return 1;

@@ -8,7 +8,7 @@
 # cx "guest address out of range: 7", PE an access violation, exit 5). The a_* rows: a local (8 B and 16 B), wrapped, a
 # by-value parameter of each size, an inline global in a fn, a closure's captured copy, a generic's `*T` at T = P, a
 # write through p reaching s, and at top level (the declaration zone and after the first statement); the controls a
-# handle, a `*P`, `&s`.
+# handle, a `*P`, `&s`. 6.8.4: a captured copy of 8 B or less too (a_cap8*): p held the copy's word, and `p.v` faulted.
 #
 # D14 (the user's decision, 2026-10-22: "copy through the slot") — a struct VALUE stored into a `*Q` slot reached
 # through a dereference or a field is copied into the Q the slot points at, as `pq = r` into a `*Q` name is (6.7.10's
@@ -56,6 +56,13 @@ fn a_param8(): i64 { var s = P8 { 7 }; return a_param8_in(s); }
 fn a_global(): i64 { var p: *P = GS; return p.a; }
 fn a_global8(): i64 { var p: *P8 = GS8; return p.v; }
 fn a_cap(): i64 { var s = P { 7, 2 }; var f = || { var p: *P = s; return p.a; }; return fncall0(f); }
+fn a_cap8(): i64 { var s = P8 { 7 }; var f = || { var p: *P8 = s; return p.v; }; return fncall0(f); }
+fn a_cap8w(): i64 { var s = P8 { 7 }; var f = || { var p: *P8 = ((s)); p.v = p.v + 1; return s.v; }; return fncall0(f) * 10 + s.v; }
+fn a_cap8l(): i64 { var s = Q8 { 7 }; var f = || { var w = W8 { s }; return w.p8.v; }; return fncall0(f); }
+fn a_cap8n(): i64 { var s = P8 { 7 }; var f = || { var g = || { var p: *P8 = s; return p.v; }; return fncall0(g); }; return fncall0(f); }
+fn a_cap8p_in(s: P8): i64 { var f = || { var p: *P8 = s; return p.v; }; return fncall0(f); }
+fn a_cap8p(): i64 { var s = P8 { 7 }; return a_cap8p_in(s); }
+fn a_capl(): i64 { var r = Q { 3, 4 }; var f = || { var w = W { r, 1 }; return w.pq.a * 10 + w.pq.b; }; return fncall0(f); }
 fn a_gen<T>(x: T): i64 { var s: T = x; var p: *T = s; return p.a; }
 fn a_write(): i64 { var s = P { 1, 2 }; var p: *P = s; p.a = 7; return s.a; }
 fn a_same(): i64 { var s = P { 7, 2 }; var p: *P = s; if (p == &s) { return 1; } return 0; }
@@ -104,6 +111,12 @@ assert_eq(a_param8(), 7, "a: a by-value parameter of 8 B");
 assert_eq(a_global(), 7, "a: an inline global in a fn");
 assert_eq(a_global8(), 7, "a: ... at 8 B");
 assert_eq(a_cap(), 7, "a: a closure's captured copy");
+assert_eq(a_cap8(), 7, "a: ... at 8 B (6.8.4: p held the copy's word, and p.v faulted)");
+assert_eq(a_cap8w(), 87, "a: ... wrapped, a write through p reaching the copy alone");
+assert_eq(a_cap8l(), 7, "a: ... a literal's *Q8 element");
+assert_eq(a_cap8n(), 7, "a: ... in a closure in a closure");
+assert_eq(a_cap8p(), 7, "a: ... a captured by-value parameter");
+assert_eq(a_capl(), 34, "a: a literal's *Q element from a captured copy, 16 B");
 var gs = P { 7, 2 };
 assert_eq(a_gen(gs), 7, "a: a generic's *T at T = P");
 assert_eq(a_write(), 7, "a: a write through p reaches s");

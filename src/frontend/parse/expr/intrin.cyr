@@ -526,7 +526,6 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         var r2v = 0;
         var r2en = _err_n;
         var r2out = _ret2_ctx(S, r2ti);      # 6.7.13: no landing outside a fn
-        _refuse_async_mv_body(S, GTI(S), 2);   # 6.7.11: a Future carries one i64
         STI(S, GTI(S) + 1);
         _expect_step(S, 10);
         # 6.7.21 (D8): an f32 instance's `(T, ..)` element rounds an f64 value here as `return (a, b);`'s does — ret2
@@ -543,6 +542,7 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         EMOVRDXRAX(S);
         EPOPR(S);
         _expect_step(S, 11);
+        if (_err_n == r2en) { _refuse_async_mv_body(S, r2ti, 2); }   # 6.7.11: a Future carries one i64
         _ret2_late(S, r2ti, r2en);   # 6.7.16: refused outside a fn, in a 3-value, struct or vector fn — after its arguments
         # Don't consume ; here — PARSE_STMT handles it via expression statement path
         if (r2out == 0) { _mret_land(S); }   # rax:rdx, then the epilogue jump (6.7.7); none outside a fn (6.7.13)

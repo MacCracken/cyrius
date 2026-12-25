@@ -1528,7 +1528,7 @@ fn _refuse_async_struct_return(S, fnoff, fi): i64 {
     _ew("error:", 6);
     _err_head(S);
     _ew(": `async fn ", 12);
-    PRSTR(S + 0xEC00000 + fnoff);
+    _async_name(S, fnoff, 0);
     _ew("` returns a struct by value, and a Future carries one i64 — return a pointer to it\n", 85);
     _had_error = 1;
     return 0;
@@ -1550,7 +1550,7 @@ fn _refuse_async_vec_return(S, fnoff, fi): i64 {
     _ew("error:", 6);
     _err_head(S);
     _ew(": `async fn ", 12);
-    PRSTR(S + 0xEC00000 + fnoff);
+    _async_name(S, fnoff, 0);
     _ew("` returns a value-form vector, which an `async fn` does not capture yet — return a pointer to it\n", 99);
     _had_error = 1;
     return 0;
@@ -1573,9 +1573,11 @@ fn _refuse_async_multi_return(S, fnoff, fi): i64 {
 }
 # ... in the body: the multi-value spelling at token `ti` writes `n` values. The body of an async fn,
 # a coroutine's included, is its `$impl`; a closure in it is its own fn. An #inline replay parses its
-# callee's body here (its own definition was judged).
+# callee's body here (its own definition was judged). A `defer` block may return nothing at all, which the block's
+# own error says ("return inside a defer body"): silent there, as `_async_q_pair` and `_ret_mv_fwd`. CHANGELOG [6.8.4]
 fn _refuse_async_mv_body(S, ti, n): i64 {
     if (GIDEP(S) != 0) { return 0; }
+    if (_in_defer == 1) { return 0; }
     var fi = _cur_fn_ix;
     if (fi < 0) { return 0; }
     if (_fn_async_impl(S, fi) == 0) { return 0; }
@@ -1589,7 +1591,8 @@ fn _refuse_async_mv_body(S, ti, n): i64 {
     STI(S, sv);
     return 0;
 }
-# `return (a, b[, c]);` at token `st` (PARSE_RETURN, before its arms): the multi-value arm's literal.
+# `return (a, b[, c]);` at token `st`: the multi-value arm's literal. PARSE_RETURN asks after its arms, when they have
+# refused nothing, so an element's own error comes alone (`return (zz, 1);` was both). CHANGELOG [6.8.4]
 fn _async_mv_ret(S, st): i64 {
     if (TOKTYP(S, st) != 10) { return 0; }
     var c = _tup_commas(S, st);
@@ -1601,29 +1604,104 @@ fn _async_mv_ret(S, st): i64 {
 # (`_ret_whole_call`). The forward left the values in the return registers and the Future memoised the
 # first — the third spelling of the loss above (the repro exited 19 where 12 is right, on every target).
 # Refused with the same text at the forwarded call (D24 A, the user's decision, 2026-10-15); a callee
-# held in a variable (`callptr(fp, ..)`) is unknown and not judged. Token `st` = the value's first;
-# called once from PARSE_RETURN, before the arms (the tail-call arm takes `return h(..);`).
+# held in a variable (`callptr(fp, ..)`) is unknown and not judged, and one written `&f` is f
+# (`_ret_ic_fn`). Token `st` = the value's first; called once from PARSE_RETURN, before the arms (the
+# tail-call arm takes `return h(..);`). It answers the refused call's token, 0 for none, and leaves its fn in
+# `_rmf_fi`, which PARSE_RETURN reads at once (the value may hold a return of its own); `_ret_mv_late` refuses
+# after the arms, when they have refused nothing: `return h(zz);` was both errors. CHANGELOG [6.8.4]
 # In a fn returning a struct of 8 B or less (`_ret_small_cls`) the same forward returned the call's
 # FIRST value as the struct's word (the repro exited 3) — the fifth named-struct destination of "a
 # multi-value call is not a struct value" (6.7.11, D20 / D21), where the 9-16 B and over-16 B classes
 # already refuse it by their own texts: "a multi-value call 'mk' is not returned as struct 'P1' - bind
 # it first" (`_mv_struct_err` kind 4; D25 A, the user's decision, 2026-10-15). CHANGELOG [6.7.13]
+var _rmf_fi = 0 - 1;
 fn _ret_mv_fwd(S, st): i64 {
     if (GIDEP(S) != 0) { return 0; }
+    if (_in_defer == 1) { return 0; }
     if (_cur_fn_ix < 0) { return 0; }
     if (_syntax_only == 1) { return 0; }
     var asy = _fn_async_impl(S, _cur_fn_ix);
     if (asy == 0) { if (_ret_small_cls(S) == 0) { return 0; } }
     var k = _pw_lead(S, st);   # 6.7.16: up to a parenthesised chain head
     var fi = _ret_whole_call(S, st, k);
+    if (asy == 1) {
+        var ic = _ret_ic_fn(S, st, k);
+        if (ic >= 0) { fi = ic; }
+    }
+    _rmf_fi = fi;
+    if (asy == 1) { if (_ret_stk_pair(S, fi) == 1) { return st + k; } }
     if (_mv_callee(S, fi) == 0) { return 0; }
-    if (asy == 1) { return _refuse_async_mv_body(S, st + k, _mv_count(S, fi)); }
-    return _ret_mv_small(S, st + k, fi);
+    return st + k;
+}
+fn _ret_mv_late(S, ct, fi): i64 {
+    if (_fn_async_impl(S, _cur_fn_ix) == 0) { return _ret_mv_small(S, ct, fi); }
+    if (_ret_stk_pair(S, fi) == 1) { return _refuse_async_mv_body(S, ct, 2); }
+    return _refuse_async_mv_body(S, ct, _mv_count(S, fi));
+}
+# ⛔ 6.8.4 (a22) — A CALLEE WRITTEN `&f` IS KNOWN: `return callptr(&d, a, 0);` and `return fncall2(&d, a, 0);` are d's
+# own call (6.7.17's D26, the user's), and the `async fn` kept the first of its two values in silence, where
+# `callptr(&d, a, 0)?` and `var x = callptr(&d, a, 0);` are refused. The fn when the value at `st` is that call alone,
+# inside its `k` parentheses, then `;`; -1 for a callee held in a variable, and for a chain on the call's result, which
+# its last method judges (`callptr(&at).div(a)`, `_ret_whole_call`). CHANGELOG [6.8.4]
+fn _ret_ic_fn(S, st, k): i64 {
+    var o = _icall_open_at(S, st + k);
+    if (o < 0) { return 0 - 1; }
+    var e = _call_close(S, o) + 1;
+    if (_pair_unwrap_k(S, e, k, 0) < 0) { return 0 - 1; }
+    if (TOKTYP(S, e + k) != 5) { return 0 - 1; }
+    return _hl_ic_fi(S, st + k);
+}
+# ⛔ 6.8.4 (a22, an agent default that completes D25 and D24 above) — ... AND A `: stack` ENUM'S VALUE: `return Ok(x);`,
+# `Err`, `Some`, a program's own constructor with a payload, and `return h(..);` of a fn, a method or a generic instance
+# that returns one. It is two words, the tag and the payload, and the Future kept the tag: `await` of a `return Err(7);`
+# gave 1, and the 7 was gone with no message. 1 = the whole call's fn `fi` (-1: unknown, as through `callptr(fp, ..)`)
+# gives one, by the flag that every other pair check reads. A constructor without a payload is one word and has no flag.
+# An error of the value's own (`return Ok(zz);`), or of the return type's, comes alone. CHANGELOG [6.8.4]
+fn _ret_stk_pair(S, fi): i64 {
+    if (fi < 0) { return 0; }
+    _ensure_pair_flags(S);
+    if ((GFLG(S, fi) & 256) == 0) { return 0; }
+    return 1;
 }
 # ... the small-struct report at the call `ct` (a method's hint `x.mk(..)`; 6.7.16 a chain's `w.p.mk(..)`).
 fn _ret_mv_small(S, ct, fi): i64 {
     if (_mcall_open(S, ct, 0 - 1) >= 0) { return _mv_struct_err(S, ct, _cur_fn_ret_sid, TOKVAL(S, _mco_mt), fi, 4, 2); }
     return _mv_struct_err(S, ct, _cur_fn_ret_sid, TOKVAL(S, ct), fi, 4, 1);
+}
+# ⛔ 6.8.4 (a22) — ... AND `?`, whose error path returns the call's two words: `var v = d(10, 0)?;` in an `async fn`
+# left it with the tag, and `await` gave 1 where the error was 7. Refused at the `?` (token `q`, the cursor past it),
+# which has just met a pair; a boxed value's `?` returns one word, its address. Once a statement, and not beside an
+# error of its own (`_flt_en`, PARSE_STMT's count). CHANGELOG [6.8.4]
+fn _async_q_pair(S, q): i64 {
+    if (GIDEP(S) != 0) { return 0; }
+    if (_cur_fn_ix < 0) { return 0; }
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (_err_n != _flt_en) { return 0; }
+    if (_in_defer == 1) { return 0; }
+    if (_fn_async_impl(S, _cur_fn_ix) == 0) { return 0; }
+    if (_tn_once(S, q) == 0) { return 0; }
+    var sv = GTI(S);
+    STI(S, q);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": `?` returns 2 values from `async fn ");
+    _async_name(S, L64(_fnt_names + _cur_fn_ix * 8), 5);
+    PRSTR("`, and a Future carries one i64 - bind both: `var tag, val = f();`\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    _err_n = _err_n + 1;
+    STI(S, sv);
+    return 0;
+}
+# The name at pool offset `noff`, without the last `cut` bytes (5: the body's `$impl`), as the source spells it at the
+# cursor: `g` below a `mod mm;`, where the table holds `mm_g`.
+fn _async_name(S, noff, cut): i64 {
+    var nm = S + 0xEC00000 + _mod_site_name(S, noff);
+    var len = 0;
+    while (load8(nm + len) != 0) { len = len + 1; }
+    _ew(nm, len - cut);
+    return 0;
 }
 # "`async fn g` returns 2 values, and a Future carries one i64 - return a pointer to a struct holding
 # them", at the cursor; `cut` bytes of the name's tail dropped (the body's `$impl`).
@@ -1631,15 +1709,13 @@ fn _async_mv_say(S, noff, cut, n): i64 {
     _ew("error:", 6);
     _err_head(S);
     PRSTR(": `async fn ");
-    var nm = S + 0xEC00000 + noff;
-    var len = 0;
-    while (load8(nm + len) != 0) { len = len + 1; }
-    _ew(nm, len - cut);
+    _async_name(S, noff, cut);
     PRSTR("` returns ");
     PRNUM(n);
     PRSTR(" values, and a Future carries one i64 - return a pointer to a struct holding them\n");
     _err_excerpt(S);
     _had_error = 1;
+    _err_n = _err_n + 1;
     return 0;
 }
 

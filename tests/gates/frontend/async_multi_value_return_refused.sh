@@ -45,8 +45,11 @@
 # call transparent — refused with the same text, at the forwarded call (`_ret_mv_fwd`, PARSE_RETURN). Wherever the
 # literal is refused the forward is (a `: i64`-declared async fn included, as `return (1, 2);` there since 6.7.11).
 # A one-value forward, `callptr(fp, ..)` (its callee unknown), a closure's own forward and a sync fn's still run.
+# 6.8.4 (a22) — a callee written `&f` is f's own call (6.7.17's D26): `return callptr(&h2, a);` kept a and lost the 2.
 #   M8 `_ret_mv_fwd` answering 0 at once                    -> RED F1 F2 F3 F4 F6 F7 F8 FD (BUILT)
 #   M9 `_ret_mv_fwd` without the wrap step (k = 0)          -> RED F4 F7 (BUILT)
+# mutant: declared_and_told_to_return_both src/frontend/parse/fn/ret.cyr _mret_ret_err "    if (_fn_async_impl(S, _cur_fn_ix) == 1) { return 0; }\n" => "" -> "DO "
+# mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "" -> "F9 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -113,6 +116,10 @@ row DB 'async fn g(a): (i64, i64) { if (a > 0) { ret2(a, 1); } return (a, 2); }'
 refused DB "\`async fn g\` $M2" "declared, with \`return (a, b)\` and \`ret2\` in its body: reported once, at the declaration"
 row DT 'async fn g(a): (i64, i64) { var t: (i64, i64) = (a, 1); return t; }'
 refused DT "\`async fn g\` $M2" "declared, with a tuple \`return t;\`: reported once, at the declaration (T5 silent)"
+row DO 'async fn g(a): (i64, i64) { if (a > 0) { return a; } if (a < 0) { return; } ret2(a, 1); }
+async fn k(a): (i64, i64, i64) { return (a, 1); }
+async fn m(a): (i64, i64, i64) { ret2(a, 1); }'
+refused DO "\`async fn g\` $M2" "declared, with a \`return\` of another count: each reported once, at its declaration (6.8.4)" 3
 
 # --- the undeclared body: `return (a, b[, c]);` and ret2, plain and coroutine ---
 row U2 'async fn g(a) { return (a, a + 1); }'
@@ -223,6 +230,12 @@ async fn g(a) { return hg<i64>(a); }'
 refused F8 "\`async fn g\` $M2" "a generic instance"
 row FD 'async fn g(a): i64 { return h(); }'
 refused FD "\`async fn g\` $M2" "a \`: i64\` async fn, as its \`return (a, b);\` is (6.7.11)"
+row F9 'fn h2(a) { return (a, 2); }
+async fn g(a) { return callptr(&h2, a); }'
+refused F9 "7:24: \`async fn g\` $M2" "a callee written \`&f\`, through \`callptr\`"
+row F10 'fn h3(a): (i64, i64, i64) { return (a, 1, 2); }
+async fn g(a) { return (fncall1((&h3), a)); }'
+refused F10 "\`async fn g\` $M3" "a callee written \`&f\`, three values, through \`fncall1\`, wrapped"
 cat > "$T/F5.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/fnptr.cyr"
@@ -231,6 +244,7 @@ fn h(): (i64, i64) { return (7, 9); }
 fn one(a) { return a + 1; }
 async fn g(a) { return one(a); }
 async fn gp(a) { var fp = &h; return callptr(fp); }
+async fn gk(a) { return callptr(&one, a); }
 async fn gc(a) { var c = |x| { return h(); }; var p = fncall1(c, a); return p; }
 fn fw(a) { return h(); }
 fn main(): i64 {
@@ -244,11 +258,12 @@ fn main(): i64 {
     if (b != 7) { return 2; }
     if (c != 7) { return 3; }
     if (y != 9) { return 4; }
+    if (await gk(5) != 6) { return 5; }
     return 42;
 }
 syscall(60, main());
 EOF
-runs F5 42 "control: a one-value forward (2), \`callptr\` (7), a closure's own forward (7), a sync fn's (9)"
-[ "$rows" -ge 29 ] || bad "only $rows rows ran (floor 29)"
+runs F5 42 "control: a one-value forward (2), \`callptr(fp)\` (7), \`callptr(&one, ..)\` (6), a closure's own forward (7), a sync fn's (9)"
+[ "$rows" -ge 32 ] || bad "only $rows rows ran (floor 32)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails check(s) red"; exit 1; fi
 echo "PASS: $G ($rows rows) — an \`async fn\` returning several values is refused by name: declared \`: (T1, T2[, T3])\` at its declaration, \`return (a, b[, c]);\` and \`ret2\` in an undeclared body, plain and coroutine; one-value async fns, a closure's and an #inline replay's multi-value return, a sync fn's and T5's tuple refusal unchanged"

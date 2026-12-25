@@ -1307,7 +1307,7 @@ done
 TPV=tests/tcyr/crossos/struct_value_pointer_slot.tcyr
 [ -f "$TPV" ] || { echo "FAIL: $G: $TPV is missing"; exit 1; }
 NPV=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TPV")
-PVFLOOR=42   # 6.7.17: 17 a_* rows (D17) + 25 b_* rows (D14)
+PVFLOOR=48   # 6.7.17: 17 a_* rows (D17) + 25 b_* rows (D14); 6.8.4: 6 a_cap* rows
 if [ "$NPV" -lt "$PVFLOOR" ]; then echo "FAIL: $G: only $NPV rows in $TPV (floor $PVFLOOR) — rows were lost"; exit 1; fi
 echo "R18. $TPV ($NPV rows: an inline struct value meeting a *S slot)"
 for leg in $XLEGS $OTHER; do
