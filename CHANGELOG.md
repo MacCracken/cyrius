@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — 6.8.3 in flight
+## [6.8.3] — 2026-12-24
 
 **The standard library says when something failed** (the user, 2026-12-23: "yeah I am fine with splitting out stdlib hardening into its own release").
 This is S1, the first repair round of the stdlib review: 13 units, and one more that they led to, over the network, the threads, the system files, the

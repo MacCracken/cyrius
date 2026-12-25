@@ -14,7 +14,7 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 
 ## Where we are
 
-**Current head: v6.8.2** (2026-12-24) — the standard library says when something failed (the stdlib review's S1, hardening); D1 – D4; patra 1.17.7 refolded; ledger id 0063 spent · cycc **2,899,712 B** · `cycc-native-aarch64` **3,538,256 B** · **1,011** `.tcyr`, **651** in `crossos/`, all compile for riscv64 · **32** fuzz harnesses · **115** `lib/*.cyr` · **767** shell gates under `tests/gates/<bucket>/` · api-surface **6,986** · `release-gate.sh` GREEN on `7c6da1dd9`: check.sh 771 / 771 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
+**Current head: v6.8.3** (2026-12-24) — the standard library says when something failed (the stdlib review's S1, hardening); D1 – D4; patra 1.17.7 refolded; ledger id 0063 spent · cycc **2,899,712 B** · `cycc-native-aarch64` **3,538,256 B** · **1,011** `.tcyr`, **651** in `crossos/`, all compile for riscv64 · **32** fuzz harnesses · **115** `lib/*.cyr` · **767** shell gates under `tests/gates/<bucket>/` · api-surface **6,986** · `release-gate.sh` GREEN on `7c6da1dd9`: check.sh 771 / 771 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
