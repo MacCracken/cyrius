@@ -39,8 +39,8 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
    [a bare-metal riscv64 target](proposals/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
    doen't need to support agnos on rv64 in 6.8").
 4. **One pass over the fixed-width backends, aarch64 and riscv64 together** (after S1; "later in 6.8.3+", the user, 2026-12-23): the compaction repair model
-   ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (an `async
-   fn` that suspends in its body is x86-only: refused for aarch64, cx and riscv64). Then PE and x86 Mach-O compaction.
+   ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (✅ 6.8.4,
+   for aarch64 and riscv64; cx refuses an `async fn` that suspends in its body). Then PE and x86 Mach-O compaction.
    The stdlib review's S2 beside it.
 5. **Dead-code elimination as the default build**, once every target compacts: a decision of the user's
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
