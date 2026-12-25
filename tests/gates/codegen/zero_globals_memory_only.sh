@@ -85,6 +85,9 @@ pass=0
 skip=""
 _bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 _ok() { pass=$((pass + 1)); }
+# A mode or a target of the shell's is not what this gate builds. CHANGELOG [6.8.4]
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_POISON CYRIUS_DCE CYRIUS_PIE
+unset CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_TARGET_AGNOS CYRIUS_MACHO CYRIUS_MACHO_ARM
 
 "$CC" < src/main_aarch64.cyr > "$T/a64" 2> "$T/eb" && [ -s "$T/a64" ] \
   || { echo "FAIL: zero_globals_memory_only: cannot build src/main_aarch64.cyr: $(head -3 "$T/eb")"; exit 1; }

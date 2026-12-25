@@ -33,6 +33,10 @@ cd "$R" || { echo "FAIL: dce_kernel_compaction_boots: cannot cd to $R"; exit 1; 
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: dce_kernel_compaction_boots: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
+# A mode or a target of the shell's is not what this gate builds. CHANGELOG [6.8.4]
+unset CYRIUS_KERNEL_BASE CYRIUS_ELF64_KERNEL CYRIUS_WX
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_POISON CYRIUS_DCE CYRIUS_PIE
+unset CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_TARGET_AGNOS CYRIUS_MACHO CYRIUS_MACHO_ARM
 [ -x "$CC" ] || { echo "FAIL: dce_kernel_compaction_boots: no build/cycc"; exit 1; }
 FAILS=0
 fail() { echo "  FAIL: $1"; FAILS=$((FAILS + 1)); }
