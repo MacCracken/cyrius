@@ -189,13 +189,14 @@ _rg_union_verdict() {
 # Returns 1 with the reason in _RG_WHY. Its floor is the number of `# mutant:` lines counted here, so a
 # line the driver does not read is RED, not missing. A mutant NOT MEASURED (its gate exits 77 with nothing
 # changed) is RED too: a gate that could not run its check is not a pass. It never writes <$1>.
+# A gate is a script of tests/gates or of scripts/: qemu-boot-gate.sh declares its own since 6.8.4.
 # RG_MUTATE_JOBS sets the workers: a quarter of the CPUs, at most 4 (step 3b's sweep takes half).
 _rg_gate_mutants() {
     _RG_WHY=""
-    _rg_ml=$(cd "$1" && find tests/gates -name '*.sh' -exec grep -l '^# mutant:' {} + 2>/dev/null | LC_ALL=C sort || true)
-    _rg_mn=$(cd "$1" && find tests/gates -name '*.sh' -exec grep -h '^# mutant:' {} + 2>/dev/null | grep -c . || true)
+    _rg_ml=$(cd "$1" && find tests/gates scripts -name '*.sh' -exec grep -l '^# mutant:' {} + 2>/dev/null | LC_ALL=C sort || true)
+    _rg_mn=$(cd "$1" && find tests/gates scripts -name '*.sh' -exec grep -h '^# mutant:' {} + 2>/dev/null | grep -c . || true)
     if [ "${_rg_mn:-0}" = 0 ]; then
-        _RG_WHY="no gate under $1/tests/gates declares a mutant — the reader is blind"; echo "$_RG_WHY" > "$2"; return 1
+        _RG_WHY="no gate under $1/tests/gates or $1/scripts declares a mutant — the reader is blind"; echo "$_RG_WHY" > "$2"; return 1
     fi
     _rg_mj=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
     case "$_rg_mj" in ''|*[!0-9]*) _rg_mj=4 ;; esac
