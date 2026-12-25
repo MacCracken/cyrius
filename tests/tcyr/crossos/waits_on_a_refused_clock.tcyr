@@ -5,7 +5,8 @@
 # under tls_set_deadline or an idle timeout, a task parked with a deadline, a lookup nobody answers. The end of the
 # kernel's own timed wait is the deadline there, and a wait that a signal ended goes on for half its time: one that
 # started over never ended while signals kept coming. (Before 6.8.3 the clock answered what the stack held, and
-# whether such a wait ended was luck.) The mutex's wait and the socket's: tests/tcyr/stdlib/clock_monotonic.tcyr.
+# whether such a wait ended was luck.) Until 6.8.4 a park beside a shorter one that was made again and again still did
+# not end. CHANGELOG [6.8.4] The mutex's wait and the socket's: tests/tcyr/stdlib/clock_monotonic.tcyr.
 #
 # ROWS, each in a child that refuses itself the call, stopped after 20 s: A the async reactor's parks, async_resolve
 # and async_timeout; T the native TLS client; L the libssl client (x86_64, where libssl.so.3 and the dlopen helper
@@ -60,6 +61,15 @@ fn _rc_park(p): i64 {
         return 0;
     }
     return 10 + async_timed_out(load64(p));
+}
+
+# A task that parks for 100 ms on `p` = { rt, fd, other, parks } again and again until the task `other` is done, 30
+# times at most: a server that looks at its stop flag, beside a client that says nothing.
+fn _rc_park_again(p): i64 {
+    if (load64(p + 24) == 30 || load64(load64(p + 16) + 16) == TASK_DONE) { return 0; }
+    store64(p + 24, load64(p + 24) + 1);
+    async_wait_fd_ms(load64(p), load64(p + 8), 100);
+    return 0;
 }
 
 # async_timeout's body: far longer than its limit.
@@ -124,6 +134,26 @@ fn _rc_child(what, signals): i64 {
         if (task_join(rt, ha) == 11 && task_join(rt, hb) == 11) { return 0; }
         return 1;
     }
+    if (what == 7 || what == 8) {                           # 300 ms, beside 100 ms again and again
+        var fds7[8];
+        sys_pipe(&fds7);
+        var want = 3;                                       # three of 100 ms are 300 ms
+        if (what == 8) {                                    # each woken by its fd at once: no time has passed
+            sys_write(load32(&fds7 + 4), "x", 1);
+            want = 30;
+        }
+        var l: i64[4];
+        var g: i64[4];
+        g[0] = rt; g[1] = load32(&fds7); g[3] = 0;
+        async_spawn(rt, &_rc_park_again, &g);
+        l[0] = rt; l[1] = cfd; l[2] = 300; l[3] = 0;
+        var hl = async_spawn(rt, &_rc_park, &l);            # the last one spawned runs first
+        g[2] = hl;
+        async_run(rt);
+        # Fewer when signals halve them. 30 of 100 ms: the long one never ended beside them.
+        if (task_join(rt, hl) == 11 && (g[3] == want || (signals == 1 && g[3] < want))) { return 0; }
+        return 1;
+    }
     if (what == 1) {                                        # a nameserver that says nothing
         var ut, u = udp_socket();
         sock_bind(u, INADDR_LOOPBACK(), 0);
@@ -178,11 +208,14 @@ fn _rc_rows(): i64 {
         return 0;
     }
     assert_eq(code, 0, "A two parks with deadlines both end, timed out");
+    assert_eq(_rc_run(7), 0, "A a park beside a shorter one that is made again ends at its own time");
+    assert_eq(_rc_run(8), 0, "A ... and is not cut short beside one that its fd keeps waking");
     assert_eq(_rc_run(1), 0, "A async_resolve with a silent nameserver is -1");
     assert_eq(_rc_run(6), 0, "A async_timeout ends a body that sleeps, -1");
     assert_eq(_rc_run(2), 0, "T a native handshake with a silent peer, idle timeout: TLS_ERR_TIMEOUT");
     assert_eq(_rc_run(3), 0, "T ...and under a deadline");
     assert_eq(_rc_run(0, 1), 0, "S two parks while signals keep coming");
+    assert_eq(_rc_run(7, 1), 0, "S a park beside a shorter one while signals keep coming");
     assert_eq(_rc_run(1, 1), 0, "S async_resolve while signals keep coming");
     assert_eq(_rc_run(6, 1), 0, "S async_timeout while signals keep coming");
     assert_eq(_rc_run(2, 1), 0, "S a native handshake, idle timeout, while signals keep coming");
