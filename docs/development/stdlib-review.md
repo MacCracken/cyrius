@@ -124,7 +124,7 @@ last column names the ones that no longer hold. One lane may hold several units,
 | sys S1 | the identity files are read whole and leave no hash behind; the flag parser refuses an overflow | system 2, 3, 6 (1 was repaired in 6.8.1) |
 | sys S2 | the two ELF loaders check the file they map; loaded code is no longer writable | system 4, 5 (4's signed offset was repaired in 6.8.1) |
 | sys S3 | the privilege, mount and Landlock wrappers are run for their effect; a refused monotonic clock says so | system 7, 8 |
-| mem M1 | heap pointers kept in globals are visible; a file mapping holds the file on Windows; the unentered helpers tested | memory 2 – 5, collections 2, 4 (memory 1 was repaired in 6.8.1); [the Windows mapping](issues/2026-12-23-mmap-file-answers-zeros-on-windows.md) |
+| mem M1 | heap pointers kept in globals are visible; a file mapping holds the file on Windows; the unentered helpers tested | memory 2 – 5, collections 2, 4 (memory 1 was repaired in 6.8.1); [the Windows mapping](issues/archived/2026-12-23-mmap-file-answers-zeros-on-windows.md) |
 | mem M2 | text output that fails says so; the number readers get a checked form | strings 4, 5 |
 | mem M3 | a fuzz harness for each parser of outside text: regex, Unicode, JSON strings, floats | strings 1 – 3, math 1 (its own fault was repaired in 6.8.1) |
 | mem M4 | time that cannot be read or held says so; the test helpers refuse a missing source; the unentered vector fns tested | time 1 – 3, testing 2, 3, math 3 (testing 1 was repaired in 6.8.1) |

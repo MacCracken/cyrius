@@ -1,7 +1,11 @@
-# On Windows `mmap_file_ro` and `mmap_file_rw` answer a mapping of zeros instead of the file
+# On Windows `mmap_file_ro` and `mmap_file_rw` answer a mapping of zeros instead of the file — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-23 on 6.8.1, on Windows 11 (cass) and under wine.
-**Placement:** 6.8.3 — unit M1 of the stdlib review's S1 ([stdlib-review.md](../stdlib-review.md) § *S1, as scoped*) — never 7.x.
+> ✅ **RESOLVED in v6.8.3** (unit M1, commit `f10e2e741`; `sys_mmap` in `1bc57fb35`). The two read the file into memory of their own on Windows, and `cyr_mmap` and
+> `sys_mmap` answer -38 for a file. The program below exits 0 on all five hosts. Rows: `tests/tcyr/crossos/mmap_files.tcyr`, and its PE build under wine in
+> `tests/gates/platform/pe_mmap_reads_file.sh`.
+
+**Status:** ✅ **RESOLVED in v6.8.3** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-23 on 6.8.1, on Windows 11 (cass) and under wine.
+**Placement:** 6.8.3 — unit M1 of the stdlib review's S1 ([stdlib-review.md](../../stdlib-review.md) § *S1, as scoped*) — never 7.x.
 **Discovered:** 2026-12-23, by the scoping of S1.
 **Severity:** Medium. A silent wrong value: the call answers an address, and every byte read there is 0.
 **Affects:** Windows, every version with `lib/mmap.cyr`'s PE arm. Linux and macOS map the file; agnos and cx refuse.

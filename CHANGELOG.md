@@ -245,7 +245,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 
 ### Filed, three
 
-- [`mmap_file` answers zeros on Windows](docs/development/issues/2026-12-23-mmap-file-answers-zeros-on-windows.md), placed at 6.8.3, and [`cyrius package`
+- [`mmap_file` answers zeros on Windows](docs/development/issues/archived/2026-12-23-mmap-file-answers-zeros-on-windows.md), placed at 6.8.3, and [`cyrius package`
   compiles without the build keys](docs/development/issues/2026-12-23-cyrius-package-compiles-without-the-build-keys.md), ark's.
 - [Six shapes one rule refuses and the shape beside it takes](docs/development/issues/2026-12-24-six-shapes-wait-for-a-language-answer.md): a second `var` of a
   name in a top-level block, a struct into a parameter declared an enum, and four more. Each answer changes what compiles, so each is the

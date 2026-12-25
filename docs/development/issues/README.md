@@ -282,9 +282,9 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.3** (1)
+**6.8.4** (1)
 
-- [On Windows `mmap_file_ro` and `mmap_file_rw` answer a mapping of zeros instead of the file](2026-12-23-mmap-file-answers-zeros-on-windows.md)
+- [Three folds wait for ever where the clock cannot be read](2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md)
 
 **Open by design — placed arcs, not bugs** (6)
 

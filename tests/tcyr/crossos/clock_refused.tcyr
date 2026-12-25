@@ -105,6 +105,10 @@ fn main(): i64 {
     _cr_dirty();
     assert_eq(dt_now(), 0, "C dt_now is 0");
     _cr_dirty();
+    assert_eq(clock_now_ns(), 0, "C clock_now_ns is 0");
+    _cr_dirty();
+    assert_eq(clock_now_ms(), 0, "C clock_now_ms is 0");
+    _cr_dirty();
     assert_streq(iso8601_now(), "1970-01-01T00:00:00Z", "C iso8601_now is the date of second 0");
     #endif
     #ifndef CYRIUS_TARGET_LINUX
