@@ -183,9 +183,12 @@ fn _gai_decl(S, ann_ti, n, sz): i64 {
 }
 # 6.7.22 — a fn-local array's `= ..`, cursor on the `=`: refused by name, once, and stepped to its `;`. It was
 # "expected ';', got '='", then the list read as a block whose `}` ended the fn ("return outside a fn body").
-# CHANGELOG [6.7.22]
+# CHANGELOG [6.7.22] 6.8.4: whatever T is, so the read of a generic nothing calls says it (`_unp_syn`): the list was stepped
+# there with the wrong branch of an `if` value in it, and compiled. CHANGELOG [6.8.4]
 fn _gai_local(S): i64 {
+    _unp_syn = 1;
     _gai_err(S, GTI(S), "an array initializer is allowed only at module scope: a fn-local array takes no list; assign its elements");
+    _unp_syn_off();
     STI(S, GTI(S) + 1);
     if (PEEKT(S) == 13) { return _gai_walk(S, 0 - 1, 0); }
     while (PEEKT(S) != 5 && PEEKT(S) != 14 && PEEKT(S) != 12) { STI(S, GTI(S) + 1); }

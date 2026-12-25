@@ -136,6 +136,7 @@
 # mutant: M-B21 src/frontend/parse/fn/stub_copy.cyr _gk_var "_gk_cplace(S, e + 1, x);" => "" -> "B12 "
 # mutant: M-B22 src/frontend/parse/fn/stub_copy.cyr _gk_ck "elif (r == 0) { r = 2; }" => "else { return 2; }" -> "B11 "
 # mutant: M-B23 src/frontend/parse/fn/stub_copy.cyr _gk_const "if (k == 1 && _ce_extent(S, x + 1) == e) {" => "if (k == 1) {" -> "B11 "
+# mutant: M-B24 src/frontend/parse/decl/static_init.cyr _gai_local "    _unp_syn = 1;\n" => "" -> "B13 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -842,6 +843,12 @@ var c: bool = 5;
 const K = if (sizeof(@T) == 8) { zz } else { 2 };
 var d: i64[8 + offsetof(@T, b) + n];
 var e: bool = 5;'
+# a fn-local array takes no list, whatever is in it
+tt B13 'var a: i64[2] = { if (n) { x.a 5 } else { 2 }, 1 };
+var c[2] = { if (n) { x.a ; } else { x.b } };
+var d: i64[2] = x.a +;
+var e: @T[2] = { x.a = 3 };
+var f: i64[2] = { x.a };'
 ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
 const fn kf(m: i64, n: i64): i64 { return n; }
 struct Bx<U> { v: U; n; }
@@ -1064,7 +1071,7 @@ for leg in $LEGS; do
 done
 
 # The corpus floor (CLAUDE.md: every gate carries one): a row or a leg lost reads RED.
-if [ "$rows" -lt 650 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 650)"; fail=$((fail + 1)); fi
+if [ "$rows" -lt 655 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 655)"; fail=$((fail + 1)); fi
 if [ "$fail" != 0 ]; then
     echo "FAIL: stub-body-type-checked — $fail of $rows row-legs failed"
     exit 1
