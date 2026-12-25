@@ -531,7 +531,8 @@ Benchmarking. Includes: alloc, string, fmt, vec, fnptr, syscalls.
 The clock is **measured, not declared**: one `now_ns()` read costs ~15 ns on an M-series
 Mac and ~3,550 ns on a Raspberry Pi, and `bench_clock_overhead_ns()` finds out which at
 first use. `bench_clock_tick_ns()` is the separate question of how finely the counter
-steps. Every reported figure is net of the floor.
+steps. Every reported figure is net of the floor. `now_ns()` is 0 where the host's clock cannot be read
+(6.8.3).
 
 ⚠ **A minimum is only reported when the row's windows can support one (v6.6.5, decided
 per ROW since v6.6.9).** Every window whose size the caller chose — each `bench_run_batch*`,
@@ -857,20 +858,28 @@ Minimal HTTP/1.0 client.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `http_get` | `http_get(url) → resp_ptr` | GET request — back-compat shape; failure → resp with `status == HTTP_ERROR` (-1) |
-| `http_get_r` | `http_get_r(url) → Result<resp_ptr, HttpError>` | Result variant (v5.8.31). Bad URL or a request over 2048 bytes → `Err(HttpBadUrl)`; unresolvable host, net failure or a deadline that passed → `Err(HttpNetErr)`; 200-299 → `Ok(resp)`; non-2xx → `Err(HttpNon2xx)` |
+| `http_get` | `http_get(url) → resp_ptr` | GET request — back-compat shape; failure → resp with `status == HTTP_ERROR` (-1), a response cut short or over 64 KiB included (6.8.3) |
+| `http_get_r` | `http_get_r(url) → Result<resp_ptr, HttpError>` | Result variant (v5.8.31). Bad URL or a request over 2048 bytes → `Err(HttpBadUrl)`; unresolvable host, net failure, a deadline that passed or a response cut short (6.8.3) → `Err(HttpNetErr)`; a response over 64 KiB, or memory refused → `Err(HttpOther)`; 200-299 → `Ok(resp)`; non-2xx → `Err(HttpNon2xx)` |
 | `http_get_a` | `http_get_a(a, url) → resp_ptr` | Allocator variant (v5.8.36): the receive buffer and response come from `a` |
 | `http_status` / `http_body` / `http_body_len` | `(resp) → field` | Response accessors |
 
 `enum HttpError { HttpBadUrl; HttpNetErr; HttpNon2xx; HttpOther; }`.
 
+A call answers a whole response or a failure, never the part that had arrived (6.8.3). The read ends at the
+response's `Content-Length`, whether or not the server then closes; with none it ends when the server closes. A
+1xx, a 204 and a 304 have no body, whatever the header says. The failures are `HTTP_ERROR` / `Err(HttpNetErr)`: the
+connection closed or reset before the blank line or before `Content-Length` was met, and a `Content-Length` that is
+no decimal number, or two that differ. The status line, headers and body together are at most 65,536 bytes: a
+longer response is `HTTP_ERROR` / `Err(HttpOther)`; fetch those with sandhi. A response with no `Content-Length` says
+nothing of its size: a server that dies in the middle of one and closes cleanly cannot be told from one that is done.
+
 Deadlines (6.7.18, CYRIUS-2026-0049): `HTTP_IDLE_TIMEOUT_MS` (default 5000) bounds every wait — the
 connect, the request's send, each read for the next bytes — and `HTTP_TIMEOUT_MS` (default 30000)
 the whole call, the host's name lookup included (6.7.22; it started after the lookup). Running out of
 either is a failure (`HTTP_ERROR` / `Err(HttpNetErr)`), never a
-truncated response returned as complete; 0 turns that bound off. Both are module vars, read once
-per call: lower them before fetching untrusted URLs. A status line whose code is not three digits
-reads as status 0 (6.7.18).
+truncated response returned as complete; 0 turns that bound off. A signal the program catches
+extends neither (6.8.3). Both are module vars, read once per call: lower them before fetching
+untrusted URLs. A status line whose code is not three digits reads as status 0 (6.7.18).
 
 Note: `http_get` shipped with a long-standing latent bug
 (treated net.cyr Result heap pointers as raw int fds) that was
@@ -1786,7 +1795,7 @@ SHA-1 message digest (FIPS 180-4). WARNING: SHA-1 is NOT collision-resistant (pr
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated); -1 for a negative len (digest untouched); allocates nothing (6.7.19) |
+| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated); -1 for a negative len (digest untouched); allocates nothing (6.7.19) and leaves nothing of the message on the stack (6.8.3) |
 
 ### keccak.cyr (v5.4.15)
 
@@ -1794,8 +1803,10 @@ Keccak-f[1600] permutation and SHAKE-128 / SHAKE-256 extendable-output functions
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `shake128` | `shake128(msg, msglen, out, outlen) → 0` | XOF with rate 168 bytes; writes outlen bytes to out |
-| `shake256` | `shake256(msg, msglen, out, outlen) → 0` | XOF with rate 136 bytes; writes outlen bytes to out |
+| `shake128` | `shake128(msg, msglen, out, outlen) → 0/-1` | XOF with rate 168 bytes; writes outlen bytes to out; -1, and nothing written, for a negative length (6.8.3) |
+| `shake256` | `shake256(msg, msglen, out, outlen) → 0/-1` | The same with rate 136 bytes |
+
+Neither leaves anything of the message on the stack (6.8.3); a caller that hashes a secret clears its own copy and the output.
 
 ### ct.cyr (v5.9.18)
 
@@ -1841,7 +1852,7 @@ RFC 4180 CSV parser and writer. Requires alloc.cyr, string.cyr, vec.cyr, str.cyr
 
 ### chrono.cyr
 
-Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic, str (6.7.22, for `rfc3339_fmt`).
+Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic, str (6.7.22, for `rfc3339_fmt`), overflow (6.8.3).
 
 The calendar is the **proleptic Gregorian** one, for every year an i64 epoch reaches (6.7.21): a negative epoch is a
 date before 1970 (−1 is 1969-12-31T23:59:59Z), year 0 is 1 BC and a leap year, and every conversion is O(1) in the
@@ -1854,23 +1865,31 @@ have — 2023-02-29 (and 1900-02-29), 2023-04-31; a day 00 as before — and `dt
 year's last day; until 6.7.21 the day rolled into the next month (2023-02-30 read as 2023-03-02) and `%j` 000 read as
 January 1. `dt_strptime` judges the day against the year the input names wherever `%Y` sits, 1970 when it names none.
 
+Time arithmetic that does not fit an i64 **stops at its end** and what fits is exact (6.8.3): `dur_minutes` … `dur_weeks`,
+`dur_to_ms`, `dur_to_ns`, `dt_from_epoch_secs`, `dt_add` and `dt_sub` saturate as `+|` and `*|` do. `dur_add` and `dur_sub`
+add the seconds and the nanoseconds apart, so a sum is exact while its seconds fit an i64 (150,000 + 150,000 days is
+300,000 days) and is the longest Duration past that; `dt_diff` and `dur_between` are exact for any two instants. A time
+that did not fit reads `INT64_MAX` or `INT64_MIN` (a Duration from `dur_add` or `dur_sub`: that many seconds and
+999,999,999 ns of the same sign). The last value that fits reads the same, so take it as "at or past the end". Until
+6.8.3 they all wrapped, to a date or a length of the wrong sign.
+
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds (`syscalls.cyr`'s `sys_clock_monotonic_ns` since 6.7.22: include that leaf alone if this is all you need) |
 | `clock_now_ms` | `clock_now_ms() → i64` | Current monotonic time in milliseconds |
-| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds. On Linux it reads `CLOCK_REALTIME_COARSE` (6.7.22), the time as of the last tick: just after a second begins it can be one second below `clock_epoch_ns() / 1000000000` |
-| `clock_epoch_ns` | `clock_epoch_ns() → i64` | Current wall-clock epoch nanoseconds |
+| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds. On Linux it reads `CLOCK_REALTIME_COARSE` (6.7.22), the time as of the last tick: just after a second begins it can be one second below `clock_epoch_ns() / 1000000000`. 0 means this host's clock cannot be read (6.8.3; a refused read answered whatever the stack held, and on agnos 0 is an RTC that cannot be read) |
+| `clock_epoch_ns` | `clock_epoch_ns() → i64` | Current wall-clock epoch nanoseconds, or 0: this host's clock cannot be read (6.8.3) |
 | `sleep_ms` | `sleep_ms(ms)` | Sleep for ms milliseconds (portable across Linux/macOS/Windows/agnos). `ms < 0` sleeps 0; above INT_MAX it sleeps INT_MAX (~24.8 days), never its low 32 bits (6.6.20) |
 | `dur_new` | `dur_new(secs, nsecs) → ptr` | Create duration struct {secs, nsecs} |
 | `dur_secs` | `dur_secs(d) → i64` | Get seconds component |
 | `dur_nsecs` | `dur_nsecs(d) → i64` | Get nanoseconds component |
-| `dur_to_ms` | `dur_to_ms(d) → i64` | Convert duration to total milliseconds |
-| `dur_to_ns` | `dur_to_ns(d) → i64` | Convert duration to total nanoseconds |
+| `dur_to_ms` | `dur_to_ms(d) → i64` | Convert duration to total milliseconds; the i64 end where it does not fit (6.8.3) |
+| `dur_to_ns` | `dur_to_ns(d) → i64` | Convert duration to total nanoseconds; the i64 end where it does not fit, past 106,751 days (6.8.3) |
 | `dur_between` | `dur_between(start_ns, end_ns) → ptr` | Measure elapsed time as duration struct |
 | `is_leap_year` | `is_leap_year(y) → 0/1` | Check if year is leap (any year, 0 and negative ones included) |
 | `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |
 | `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated; 0 on a refused alloc). A year outside 0000–9999 is ISO 8601's expanded form, a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z` (6.7.21) |
-| `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string |
+| `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string; `1970-01-01T00:00:00Z` where the clock cannot be read (`clock_epoch_secs` answers 0) |
 | `iso8601_parse` | `iso8601_parse(s) → i64` | Parse an RFC 3339 date-time (`YYYY-MM-DDTHH:MM:SS`, then `Z` or `±HH:MM`; `rfc3339_parse`'s strict reading) to epoch seconds, or -1 when it does not parse. An offset is applied and a fraction dropped. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. Until 6.7.22 an offset was read as `Z`, and a wrong separator, a missing `Z` and trailing text were accepted. A leap second (`:60`), the expanded year form and a day the month does not have (6.7.21) are errors |
 | `iso8601_parse_ok` | `iso8601_parse_ok(s, out) → 1/0` | `iso8601_parse` with a success flag: stores the epoch at `out` and returns 1, or returns 0 with `out` unchanged (6.7.21) |
 | `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, as Rust's chrono serializes, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
@@ -1978,8 +1997,9 @@ Minimal proto3 wire-format encode / decode — the subset OTLP, gRPC and plain p
 no `.proto` codegen, messages are built and walked by hand. Encoding appends to a `str_builder`;
 decoding is pointer math over a caller's buffer, copying nothing (`pb_read_bytes` hands back a
 pointer into it). Every reader takes `(buf, pos, end, …)` and returns the position after the
-field, or -1 on truncation or a malformed varint. An f64 travels as its bit pattern (`double`);
-`float` narrows and widens internally. Includes: string, str.
+field, or -1 on truncation or a malformed varint, and a reader handed that -1 as its `pos` answers -1
+again (6.8.3), so the reads of one field can be chained and checked once. An f64 travels as its bit
+pattern (`double`); `float` narrows and widens internally. Includes: string, str.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1988,12 +2008,12 @@ field, or -1 on truncation or a malformed varint. An f64 travels as its bit patt
 | `pb_write_int` / `pb_write_bool` / `pb_write_sint` | `(sb, field_no, v) → 0` | Varint field (int32/64, uint, enum, bool); `sint` zigzags first |
 | `pb_write_fixed64` / `pb_write_double` | `(sb, field_no, v) → 0` | Wire-1 field, 8 little-endian bytes (`double`: an f64's bits) |
 | `pb_write_fixed32` / `pb_write_float` | `(sb, field_no, v) → 0` | Wire-5 field, 4 bytes (`float`: pass an f64; narrowed internally) |
-| `pb_write_bytes` | `pb_write_bytes(sb, field_no, ptr, len) → 0` | Length-delimited field |
+| `pb_write_bytes` | `pb_write_bytes(sb, field_no, ptr, len) → 0/-1` | Length-delimited field; -1, and nothing written, for a negative `len` (6.8.3) |
 | `pb_write_string` | `pb_write_string(sb, field_no, cstr) → 0` | Length-delimited field over a NUL-terminated string |
 | `pb_write_message` | `pb_write_message(sb, field_no, msg_sb) → 0` | Embed another builder's encoded message |
 | `pb_zigzag` / `pb_unzigzag` | `(n) → z` · `(z) → n` | The sint mapping |
 | `pb_read_tag` | `pb_read_tag(buf, pos, end, fld_out, wt_out) → pos/-1` | Field number and wire type |
-| `pb_read_varint` | `pb_read_varint(buf, pos, end, out) → pos/-1` | -1 on truncation or an encoding over 10 bytes |
+| `pb_read_varint` | `pb_read_varint(buf, pos, end, out) → pos/-1` | -1 on truncation or a value over 64 bits (a tenth byte over 1; until 6.8.3 only an eleventh byte), `out` left alone |
 | `pb_read_fixed` | `pb_read_fixed(buf, pos, end, nbytes, out) → pos/-1` | 4- or 8-byte little-endian value |
 | `pb_read_double` / `pb_read_float` | `(buf, pos, end, out) → pos/-1` | Into an f64 bit pattern (`float` widened) |
 | `pb_read_bytes` | `pb_read_bytes(buf, pos, end, ptr_out, len_out) → pos/-1` | Length-delimited field: a pointer INTO `buf` and its length |
@@ -2581,10 +2601,10 @@ Testing-stdlib primitives: display formatting, buffer scanning, process executio
 | `regression_buf_eq` | `regression_buf_eq(p, s, n) → 0/1` | Byte-level prefix compare |
 | `regression_count_substr` | `regression_count_substr(buf, n, needle) → count` | Count non-overlapping occurrences of cstring in buffer |
 | `regression_file_contains_substr` | `regression_file_contains_substr(path, substr) → 0/1` | Read file and check for substring |
-| `regression_pipe_to_bin_capture` | `regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp) → exit` | Pipe src to binary stdin; capture stdout to file; return exit code |
-| `regression_pipe_to_bin` | `regression_pipe_to_bin(bin_path, src_path, envp) → exit` | Thin wrapper: pipe to binary with /dev/null output |
-| `regression_pipe_read_all` | `regression_pipe_read_all(fd, buf, cap, timeout_ms) → bytes` | Drain `fd` into `buf` (at most `cap`); `timeout_ms > 0` gives up after that long with no new bytes, `<= 0` reads to the end. Windows waits by peeking the pipe (PeekNamedPipe + Sleep) — fd 0 / 1 / 2 peek their std handle; a console or a socket is no pipe and reads as with no timeout. Until 6.7.20 a Windows read with a timeout returned 0 at once, bytes waiting or not |
-| `regression_pipe_write_all` | `regression_pipe_write_all(fd, buf, n, timeout_ms) → bytes` | Write all `n` bytes; `timeout_ms > 0` gives up after that long with no room (writing PIPE_BUF chunks), `<= 0` writes everything. ⚠ Windows has no wait for room in a pipe: there a `timeout_ms > 0` write is REFUSED — nothing written, 0 returned, one stderr line — and `timeout_ms = 0` writes everything (the user's D8, 6.7.20; it returned 0 unwritten, silently) |
+| `regression_pipe_to_bin_capture` | `regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp) → exit` | Pipe src, whole and of any size, to binary stdin; capture stdout to file; return exit code. -1, with nothing run and no output file made, when the source cannot be read (6.8.3: it was an empty stdin and the binary's own exit code, and a source was cut at 1 MiB); an empty file is an empty stdin. -2 when `CYRIUS_CHECK_TIMEOUT` ended the binary, also one that took no input for that long: it is ended before its stdin is closed (6.8.3: it was closed on a part of the source, and the binary's 0 was the answer). A caught signal cuts nothing. On agnos the source is streamed, so a read that fails partway answers -1 after the child has run |
+| `regression_pipe_to_bin` | `regression_pipe_to_bin(bin_path, src_path, envp) → exit` | Thin wrapper: pipe to binary with /dev/null output; same returns |
+| `regression_pipe_read_all` | `regression_pipe_read_all(fd, buf, cap, timeout_ms) → bytes` | Drain `fd` into `buf` (at most `cap`); `timeout_ms > 0` gives up after that long with no new bytes, `<= 0` reads to the end; a caught signal ends neither (6.8.3). Windows waits by peeking the pipe (PeekNamedPipe + Sleep) — fd 0 / 1 / 2 peek their std handle; a console or a socket is no pipe and reads as with no timeout. Until 6.7.20 a Windows read with a timeout returned 0 at once, bytes waiting or not |
+| `regression_pipe_write_all` | `regression_pipe_write_all(fd, buf, n, timeout_ms) → bytes` | Write all `n` bytes; `timeout_ms > 0` gives up after that long with no room (writing PIPE_BUF chunks), `<= 0` writes everything; a caught signal ends neither (6.8.3). ⚠ Windows has no wait for room in a pipe: there a `timeout_ms > 0` write is REFUSED — nothing written, 0 returned, one stderr line — and `timeout_ms = 0` writes everything (the user's D8, 6.7.20; it returned 0 unwritten, silently) |
 | `regression_run_with_timeout` | `regression_run_with_timeout(bin_path, timeout_ms, envp) → exit` | Fork+exec with a wall-clock timeout (waited in 1 / 10 / 50 ms slices; the child's tree is ended at the deadline). Returns the exit code, 128+sig on a signal, -2 on timeout, -1 on a fork failure or a child that was never observed (waitpid failed — e.g. an inherited SIGCHLD = SIG_IGN). `timeout_ms <= 0` is an immediate kill (-2) (6.6.20) |
 | `regression_exec_capture` | `regression_exec_capture(bin_path, buf, buflen, envp) → bytes` | Run binary, capture stdout; returns bytes read. This verb and every `regression_exec_*_capture*` form (`_status`, `_with_arg_`, `_both`) capture through a file they create EXCLUSIVELY — `O_EXCL\|O_NOFOLLOW`, mode 0600, under `$TMPDIR` when it is absolute, else `/tmp`; a name that already exists (a planted link or file) is skipped, up to 64. With every name taken or the directory unusable, one stderr line names the refusal and the verb returns 0 (status -1), nothing run. The name is unlinked as soon as it is created and the capture is read back from the verb's own fd, so a process killed mid-capture leaves no file behind (6.7.16). POSIX; on Windows (no fork) nothing is created (6.7.15, CYRIUS-2026-0036) |
 | `regression_exec_run` | `regression_exec_run(bin_path, envp) → exit` | Run binary (no args), discard I/O; return exit code |
@@ -2598,7 +2618,7 @@ Testing-stdlib primitives: display formatting, buffer scanning, process executio
 | `regression_ssh_remote_exit` | `regression_ssh_remote_exit(target, command, envp) → exit` | SSH remote command, discard I/O. Returns the exit code, 128+sig on a signal, -2 on the deadline, -1 on any other failure, including a child that was never observed (6.6.20) |
 | `regression_ssh_remote_exec_capture` | `regression_ssh_remote_exec_capture(target, command, out_path, envp) → exit` | SSH remote command, capture stdout to file. Returns the exit status, -2 on the deadline, -1 on any other failure, including a child that was never observed (6.6.20) |
 | `regression_codesign_remote` | `regression_codesign_remote(target, remote_path, envp) → exit` | SSH remote: chmod +x && codesign -s - (macOS adhoc signing); returns as `regression_ssh_remote_exit` |
-| `regression_exec_in_dir3` | `regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp) → exit` | Run binary with up to 3 args in cwd; capture stdout; trailing 0 args skipped. Returns the exit status, -2 on the deadline, -1 on any other failure, including a child that was never observed (6.6.20) |
+| `regression_exec_in_dir3` | `regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp) → exit` | Run binary with up to 3 args in cwd; capture stdout; trailing 0 args skipped. Returns the exit status, -2 on the deadline, -1 on any other failure, including a child that was never observed (6.6.20) and a `work_dir` that cannot be entered (6.8.3: the binary ran in the caller's directory and its exit code came back). `"."` is the caller's own directory; 0 is none. A binary's own 126 stays 126 |
 | `regression_exec_in_dir3_env` | `regression_exec_in_dir3_env(work_dir, bin_path, arg1, arg2, arg3, env_extras_vec, out_path, envp) → exit` | Variant of regression_exec_in_dir3 with extra environment variables; same returns |
 
 

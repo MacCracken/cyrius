@@ -35,6 +35,9 @@
 # 6.8.1: a child past the 16th process record (agnos 1.58.0 has 48 slots). Re-runnable
 # (`cyrius run programs/dev/mutate.cyr tests/gates/platform/agnos_regression_spawn.sh`):
 # mutant: sixteen_records lib/regression_agnos.cyr regression_terminate_children "sys_proclist(&recs, _RGA_PROCS)" => "sys_proclist(&recs, 16)" -> "a child past the 16th record"
+# 6.8.3: a source that cannot be opened, or read, is -1 (it fed nothing more and the child's exit code was the answer).
+# mutant: source_not_opened lib/regression_agnos.cyr regression_pipe_to_bin_capture "if (src_fd < 0) { return 0 - 1; }" => "" -> "a source that cannot be opened: -1"
+# mutant: source_not_read lib/regression_agnos.cyr _rga_feed "        if (got < 0) { store64(j + 80, 1); }\n" => "" -> "a read of the source that fails: -1"
 # mutant: wait_by_count lib/regression_agnos.cyr regression_terminate_children "5000 * 1000" => "50000 * 1000" -> "waited for 5 s by the clock"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -194,24 +197,38 @@ check "a child that reads no more stdin until its stdout is drained: it complete
     "7 0 0" "$(mark pipe rgin 1)"
 check "  …ALL 2100 source bytes reach its stdin (fd 4), in <= 512 B pieces the pipe accepted" "2100" \
     "$(insum pipe rgin)"
-check "  …and each of its six stdout answers was written to the output file (fd 20)" "6" "$(wcount pipe rgin 20)"
+check "  …and each of its six stdout answers was written to the output file (fd 21)" "6" "$(wcount pipe rgin 21)"
 # 6.7.22: the create carries its mode — a3 = 0x301 | AO_MODE | 0644 << 32 (it was 769, the mode dropped).
-check "the output file is opened AO_WRONLY|AO_CREAT|AO_TRUNC at 0644, then the source read-only" \
-    "8:1803886281473 11:0" "$(awk '$1 == "sc" && $2 == 7 { printf "%s%s:%s", s, $4, $5; s = " " } END { print "" }' "$(L pipe rgin)")"
+check "the source is opened read-only, then the output file AO_WRONLY|AO_CREAT|AO_TRUNC at 0644" \
+    "11:0 8:1803886281473" "$(awk '$1 == "sc" && $2 == 7 { printf "%s%s:%s", s, $4, $5; s = " " } END { print "" }' "$(L pipe rgin)")"
 check "no file fd is ever redirected into the child (#62 targets are pipe ends only)" "0:3 257:6 258:8" \
     "$(args12 pipe rgin 62)"
 check "the source is read in chunks of at most 2048 (no whole-file buffer)" "2048" \
-    "$(awk '$1 == "sc" && $2 == 5 && $3 == 21 { if ($5 > m) m = $5 } END { print m + 0 }' "$(L pipe rgin)")"
+    "$(awk '$1 == "sc" && $2 == 5 && $3 == 20 { if ($5 > m) m = $5 } END { print m + 0 }' "$(L pipe rgin)")"
 trace pipe rghang
 check "a child that never ends: -2 and one deadline kill" "-2 1 0" "$(mark pipe rghang 1)"
 trace pipe rgwfail
-check "the output file cannot be written (write#1 on fd 20 answers -1): -1, never exit 7 over a truncated file" \
+check "the output file cannot be written (write#1 on fd 21 answers -1): -1, never exit 7 over a truncated file" \
     "-1 0 0" "$(mark pipe rgwfail 1)"
 check "  …one write attempted and no retry after it; the child is still drained to EOF and reaped" "1 | 2 | 2" \
-    "$(wcount pipe rgwfail 20) | $(awk '$1 == "sc" && $2 == 5 && $3 == 5 { c++ } END { print c + 0 }' "$(L pipe rgwfail)") | $(nsc pipe rgwfail 4)"
+    "$(wcount pipe rgwfail 21) | $(awk '$1 == "sc" && $2 == 5 && $3 == 5 { c++ } END { print c + 0 }' "$(L pipe rgwfail)") | $(nsc pipe rgwfail 4)"
 trace pipe rgwshort
 check "a SHORT write to the output file is continued, not dropped: 5 bytes as 2 + 2 + 1, exit 7" "2 2 1 | 7 0 0" \
     "$(awk '$1 == "fw" { printf "%s%s", s, $2; s = " " } END { print "" }' "$(L pipe rgwshort)") | $(mark pipe rgwshort 1)"
+# 6.8.3: a source that is not there, or whose read fails, was an empty stdin and the child's 7 the answer.
+trace pipe rgnosrc
+check "a source that cannot be opened: -1" "-1 0 0" "$(mark pipe rgnosrc 1)"
+check "  …no child is started and no output file opened (one open#7: the source)" "0 | 1" \
+    "$(nsc pipe rgnosrc 43) | $(nsc pipe rgnosrc 7)"
+trace pipe rgrdfail
+check "a read of the source that fails: -1, never the child's exit 7" "-1 0 0" "$(mark pipe rgrdfail 1)"
+check "  …its stdin is closed once, the child drained to EOF and reaped; both files closed" "1 | 2 | 2 | 1 1" \
+    "$(awk '$1 == "sc" && $2 == 6 && $3 == 4 { c++ } END { print c + 0 }' "$(L pipe rgrdfail)") | $(awk '$1 == "sc" && $2 == 5 && $3 == 5 { c++ } END { print c + 0 }' "$(L pipe rgrdfail)") | $(nsc pipe rgrdfail 4) | $(awk '$1 == "sc" && $2 == 6 && $3 == 20 { a++ } $1 == "sc" && $2 == 6 && $3 == 21 { b++ } END { print a + 0, b + 0 }' "$(L pipe rgrdfail)")"
+probe nosrc 'sv(0, 0);
+syscall(999, 1, regression_pipe_to_bin("/bin/cc", 0, &ev), 0, 0);'
+trace nosrc rg
+check "no source path at all: -1, nothing opened or started" "-1 0 0 | 0 0" \
+    "$(mark nosrc rg 1) | $(nsc nosrc rg 7) $(nsc nosrc rg 43)"
 probe pipe0 'sv(0, 0);
 syscall(999, 1, regression_pipe_to_bin("/bin/cc", "/src/in.cyr", &ev), 0, 0);'
 trace pipe0 rg

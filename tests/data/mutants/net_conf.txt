@@ -1,0 +1,12 @@
+# net_conf.txt — HOW lib/net.cyr READS A HOSTS OR RESOLV.CONF FILE, AS DECLARED MUTANTS (6.8.3). The syntax and what
+# the driver requires are in programs/dev/mutate.cyr's header; the gate that runs this list is
+# tests/gates/toolchain/lib_mutants_killed.sh.
+#
+# C1 takes a failed read for the end of the file and judges the half line in hand. C2 judges no last line without its
+# newline. C3 judges the first 1 KiB of a longer line. fuzz/net_conf.fcyr holds the same scan to a reference reader.
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change — the driver reads a stale anchor as RED.
+
+C1 lib/net.cyr _net_conf_scan_fam "if (n == 0 && ll > 0" => "if (ll > 0" -> crossos/net_resolver_helpers.tcyr "R1 a line cut by a failed read is no line"
+C2 lib/net.cyr _net_conf_scan_fam "if (n == 0 && ll > 0" => "if (n > 0" -> crossos/net_resolver_helpers.tcyr "R2 the same bytes at the end of the file are its last line"
+C3 lib/net.cyr _net_conf_scan_fam "over = 1;" => "over = 0;" -> crossos/net_resolver_helpers.tcyr "IPv4: a line over 1 KiB is skipped whole"

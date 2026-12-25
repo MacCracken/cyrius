@@ -1,0 +1,53 @@
+# dead_stack.cyr — test fixture: does a call leave anything of its input on the stack? (6.8.3)
+#
+# A function that returns leaves its frame, and the frames of what it called, as they were: a later call that reads
+# them, or a dump of the process, has what they hold. Looking there for the input's own bytes finds a copy and nothing
+# that was computed from it. So the call is made twice, with two inputs, from the same place and over a stack filled
+# with the same byte, and what it left is compared: a byte that differs came from the input.
+#
+#   dead_stack_differs(run, a, b, n)   run(the n bytes at a), then run(the n bytes at b): how many of the DEAD_STACK
+#                                      bytes below them differ
+#
+# `run` (a fn pointer) is given both inputs at one address, for the address is on the stack too. It must do the same
+# with both: the same lengths, the same output buffer. The call under test stands in it, one frame down: the few words
+# at the very top are the reading fn's own and are not compared.
+# A test that uses it shows, with a `run` that keeps a plain local copy, that the comparison sees one.
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+
+const DEAD_STACK = 8192;
+
+fn _ds_fill(): i64 {
+    var w[DEAD_STACK];
+    memset(&w, 0x5C, DEAD_STACK);
+    return 0;
+}
+
+# The array is not initialised: it is what the released frames hold.
+fn _ds_keep(to): i64 {
+    var w[DEAD_STACK];
+    memcpy(to, &w, DEAD_STACK);
+    return 0;
+}
+
+fn dead_stack_differs(run, a, b, n): i64 {
+    var input = alloc(n);
+    var ka = alloc(DEAD_STACK);
+    var kb = alloc(DEAD_STACK);
+    memcpy(input, a, n);
+    _ds_fill();
+    fncall1(run, input);
+    _ds_keep(ka);
+    memcpy(input, b, n);
+    _ds_fill();
+    fncall1(run, input);
+    _ds_keep(kb);
+    var differ = 0;
+    var i = 0;
+    while (i < DEAD_STACK) {
+        if (load8(ka + i) != load8(kb + i)) { differ = differ + 1; }
+        i = i + 1;
+    }
+    return differ;
+}

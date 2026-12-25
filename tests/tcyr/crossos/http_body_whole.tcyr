@@ -1,0 +1,375 @@
+# http_body_whole.tcyr — 6.8.3: what http_get / http_get_r / http_get_a answer is a whole response or a failure.
+#
+# WHY. Content-Length was never read. A server that closed, or reset the connection, before it had sent its whole
+# body, or before the blank line, gave status 200 and Ok with what had arrived; a response over the 64 KiB buffer gave
+# its first 64 KiB the same way; and one that sent its whole body and kept the connection open failed at
+# HTTP_IDLE_TIMEOUT_MS, because only the end of the connection ended the read. A program that saved the answer to a file
+# had no way to tell. CHANGELOG [6.8.3]
+#
+# THE ROWS. A thread of this process answers on loopback; each response is asked for by all three calls.
+#   W   whole: the read ends where Content-Length says (the server keeps the connection open, and is closed on), or at
+#       the end of the connection when there is none; 1xx, 204 and 304 have no body whatever the header says. A signal
+#       during the read (W12) ends nothing; Windows has none, so the row is not there
+#   S   cut short: HTTP_ERROR and Err(HttpNetErr)
+#   L   the header itself: any case, blanks around the value and before the colon; one that is no number, one that goes
+#       on in the next line, or two that differ, is a failure
+#   B   the 64 KiB buffer: a response of exactly 65,536 bytes fits; one byte more is HTTP_ERROR and Err(HttpOther)
+# agnos and cx have no listener here: skipped by name.
+#
+# MUTANTS: tests/data/mutants/http.txt.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/io.cyr"
+include "lib/net.cyr"
+include "lib/chrono.cyr"
+include "lib/http.cyr"
+include "lib/thread.cyr"
+include "lib/assert.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
+
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+# How the server ends the connection after it has sent the response.
+enum HbEnd {
+    HB_CLOSE = 0;          # it closes
+    HB_RESET = 1;          # it resets
+    HB_HOLD = 2;           # it says nothing more and waits for the client to close
+}
+
+var _hb_lfd = 0;           # the listener
+var _hb_url = 0;           # "http://127.0.0.1:<port>/x"
+var _hb_text = 0;          # the response's first part: status line, headers, what is written of the body
+var _hb_tail = 0;          # then this many bytes 'A'
+var _hb_big = 0;           # 'A' x 200,000
+var _hb_piece = 0;         # send the text in pieces of this many bytes, 10 ms apart (0: at once)
+var _hb_end = 0;           # an HbEnd
+var _hb_signal = 0;        # 1 in the forked server of the signal row
+var _hb_done = 0;
+
+fn _hb_say(m): i64 { syscall(SYS_WRITE, 1, m, strlen(m)); return 0; }
+
+# A call that never returns fails the file instead of hanging the suite.
+fn _hb_watchdog(arg): i64 {
+    var waited = 0;
+    while (_hb_done == 0 && waited < 120000) { sleep_ms(50); waited = waited + 50; }
+    if (_hb_done == 0) {
+        _hb_say("  FAIL: watchdog - an http_get call never returned\n");
+        sys_exit_group(1);
+    }
+    return 0;
+}
+
+# Close so that the client's next read is a reset, not the end of the response.
+fn _hb_reset(fd): i64 {
+    var lg[8];
+    #ifdef CYRIUS_TARGET_WIN
+    store16(&lg, 1);
+    store16(&lg + 2, 0);
+    return _net_os_setopt(fd, 0xFFFF, 0x80, &lg, 4);
+    #endif
+    store32(&lg, 1);
+    store32(&lg + 4, 0);
+    #ifdef CYRIUS_TARGET_MACOS
+    return _net_os_setopt(fd, 0xFFFF, 0x80, &lg, 8);
+    #else
+    return _net_os_setopt(fd, 1, 13, &lg, 8);
+    #endif
+}
+
+# Answer one connection as _hb_text .. _hb_end say.
+fn _hb_answer(): i64 {
+    var at, fd = sock_accept(_hb_lfd);
+    if (is_err_result(at) == 1) { return 0; }
+    sock_set_recv_timeout(fd, 20, 0);
+    var rq[2048];
+    var got = 0;
+    var go = 1;
+    while (go == 1 && got < 2048) {
+        var n = _net_os_recv(fd, &rq + got, 2048 - got);
+        if (n <= 0) { go = 0; }
+        else {
+            got = got + n;
+            if (got >= 4 && memeq(&rq + got - 4, "\r\n\r\n", 4) == 1) { go = 0; }
+        }
+    }
+    var tl = strlen(_hb_text);
+    var step = _hb_piece;
+    if (step == 0) { step = tl; }
+    var at2 = 0;
+    while (at2 < tl) {
+        var k = step;
+        if (k > tl - at2) { k = tl - at2; }
+        sock_send_all(fd, _hb_text + at2, k);
+        at2 = at2 + k;
+        if (_hb_piece != 0) { sleep_ms(10); }
+    }
+    #ifndef CYRIUS_TARGET_WIN
+    if (_hb_signal == 1) {
+        _si_nap(150);
+        sys_kill(sys_getppid(), 14);
+        _si_nap(150);
+        sock_send_all(fd, "world", 5);
+    }
+    #endif
+    if (_hb_tail > 0) { sock_send_all(fd, _hb_big, _hb_tail); }
+    if (_hb_end == HB_HOLD) { _net_os_recv(fd, &rq, 1); }
+    if (_hb_end == HB_RESET) { sleep_ms(30); _hb_reset(fd); }
+    sock_close(fd);
+    return 0;
+}
+
+fn _hb_server(arg): i64 {
+    _hb_answer();
+    _hb_answer();
+    _hb_answer();
+    return 0;
+}
+
+# What the three calls answered.
+var _hb_st: i64[3];        # http_get's and http_get_a's status; http_get_r's, or -1000 - its error
+var _hb_len: i64[3];
+var _hb_ok: i64[3];        # 1 when the body is the text's `body`, or `tail` bytes 'A' after it
+
+fn _hb_keep(k, r, body, tail): i64 {
+    _hb_st[k] = http_status(r);
+    _hb_len[k] = http_body_len(r);
+    var bl = strlen(body);
+    var ok = 0;
+    if (http_body_len(r) == bl + tail && http_body(r) != 0) {
+        if (memeq(http_body(r), body, bl) == 1 && memeq(http_body(r) + bl, _hb_big, tail) == 1) { ok = 1; }
+    }
+    if (http_body_len(r) == 0 && bl + tail == 0) { ok = 1; }
+    _hb_ok[k] = ok;
+    return 0;
+}
+
+# Ask for the response `text` + `tail` bytes, ended as `end` says, with each of the three calls. `body` is what
+# stands of the body in `text` (compared when a call answers one).
+fn _hb_ask(text, tail, end, body): i64 {
+    _hb_text = text;
+    _hb_tail = tail;
+    _hb_end = end;
+    var th = thread_create(&_hb_server, 0);
+    if (th == 0) { assert(false, "thread_create (the server)"); return 0; }
+    _hb_keep(0, http_get(_hb_url), body, tail);
+    var t, v = http_get_r(_hb_url);
+    if (is_err_result(t) == 1) { _hb_st[1] = 0 - 1000 - v; _hb_len[1] = 0; _hb_ok[1] = 1; }
+    else { _hb_keep(1, v, body, tail); }
+    _hb_keep(2, http_get_a(arena_allocator(131072), _hb_url), body, tail);
+    thread_join(th);
+    return 0;
+}
+
+# All three answer `status` with exactly the body `body` + `tail` bytes; http_get_r is Err(HttpNon2xx) when the
+# status is no 2xx.
+fn _hb_whole(text, body, tail, end, status, label): i64 {
+    _hb_ask(text, tail, end, body);
+    var want_r = status;
+    if (status < 200 || status >= 300) { want_r = 0 - 1000 - HttpNon2xx; }
+    var same = 0;
+    if (_hb_st[0] == status && _hb_st[1] == want_r && _hb_st[2] == status) { same = 1; }
+    if (_hb_ok[0] + _hb_ok[1] + _hb_ok[2] != 3) { same = 0; }
+    assert_eq(same, 1, label);
+    if (same == 0) {
+        _hb_show();
+        if (end == HB_HOLD) { HTTP_IDLE_TIMEOUT_MS = 200; }    # the rows after it need not wait 5 s each to say so too
+    }
+    return 0;
+}
+
+# All three fail: HTTP_ERROR with no body, and Err(`err`).
+fn _hb_fails(text, tail, end, err, label): i64 {
+    _hb_ask(text, tail, end, "");
+    var same = 0;
+    if (_hb_st[0] == HTTP_ERROR && _hb_st[1] == 0 - 1000 - err && _hb_st[2] == HTTP_ERROR) { same = 1; }
+    if (_hb_len[0] + _hb_len[1] + _hb_len[2] != 0) { same = 0; }
+    assert_eq(same, 1, label);
+    if (same == 0) { _hb_show(); }
+    return 0;
+}
+
+fn _hb_show(): i64 {
+    var k = 0;
+    print("    answered (status, length) by http_get, _r (-1000 - its error), _a:", 70);
+    while (k < 3) {
+        print(" ", 1);
+        fmt_int(_hb_st[k]);
+        print(",", 1);
+        fmt_int(_hb_len[k]);
+        k = k + 1;
+    }
+    print("\n", 1);
+    return 0;
+}
+
+fn _hb_listen(): i64 {
+    var lt, lfd = tcp_socket();
+    if (is_err_result(lt) == 1) { return 0 - 1; }
+    var bt, bv = sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    if (is_err_result(bt) == 1) { return 0 - 1; }
+    var st, sv = sock_listen(lfd, 8);
+    if (is_err_result(st) == 1) { return 0 - 1; }
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(lfd, &sa, &sl) != 0) { return 0 - 1; }
+    var u = alloc(64);
+    memset(u, 0, 64);
+    memcpy(u, "http://127.0.0.1:", 17);
+    var n = fmt_int_buf((load8(&sa + 2) << 8) | load8(&sa + 3), u + 17);
+    memcpy(u + 17 + n, "/x", 2);
+    _hb_url = u;
+    return lfd;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+# With both deadlines off the read itself waits, and a signal caught while it does ends it with EINTR. A forked child is
+# the server: half of the body, SIGALRM to this process, the other half.
+fn _hb_signal_row(): i64 {
+    test_group("W: a signal during the read is no end of the response");
+    assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
+    var kid = sys_fork();
+    if (kid == 0) {
+        _hb_text = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello";
+        _hb_signal = 1;
+        _hb_answer();
+        sys_exit(0);
+    }
+    assert(kid > 0, "fork");
+    if (kid < 0) { return 0; }
+    HTTP_IDLE_TIMEOUT_MS = 0;
+    HTTP_TIMEOUT_MS = 0;
+    var r = http_get(_hb_url);
+    HTTP_IDLE_TIMEOUT_MS = 5000;
+    HTTP_TIMEOUT_MS = 30000;
+    assert_eq(http_status(r), 200, "W12 a signal between the two halves of the body");
+    assert_eq(http_body_len(r), 10, "... which are both there");
+    _si_reap(kid);
+    return 0;
+}
+#endif
+
+fn _hb_rows(): i64 {
+    _hb_big = alloc(200000);
+    memset(_hb_big, 65, 200000);
+    _hb_lfd = _hb_listen();
+    assert(_hb_lfd >= 0, "a loopback listener");
+    if (_hb_lfd < 0) { return 0; }
+    #ifndef CYRIUS_TARGET_WIN
+    _hb_signal_row();
+    #endif
+    var wd = thread_create(&_hb_watchdog, 0);
+    assert(wd != 0, "thread_create (the watchdog)");
+
+    test_group("W: a whole response, and the read ends with it");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello",
+        "hello", 0, HB_CLOSE, 200, "W1 Content-Length met, then a close");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello",
+        "hello", 0, HB_HOLD, 200, "W2 Content-Length met and the connection kept open");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        "", 0, HB_HOLD, 200, "W3 a body of no bytes, and the connection kept open");
+    _hb_whole("HTTP/1.0 200 OK\r\nX: y\r\n\r\nhello",
+        "hello", 0, HB_CLOSE, 200, "W4 no Content-Length: the close ends the body");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhello",
+        "he", 0, HB_CLOSE, 200, "W5 more bytes than Content-Length: its length is the answer");
+    _hb_whole("HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n",
+        "", 0, HB_HOLD, 204, "W6 204 has no body, whatever Content-Length says");
+    _hb_whole("HTTP/1.1 304 Not Modified\r\nContent-Length: 1000\r\n\r\n", "", 0, HB_HOLD, 304, "W7 304 has no body");
+    _hb_whole("HTTP/1.1 103 Early Hints\r\nContent-Length: 9\r\n\r\n", "", 0, HB_HOLD, 103, "W8 1xx has no body");
+    _hb_whole("HTTP/1.1 304 Not Modified\r\nETag: a\r\n\r\n",
+        "", 0, HB_HOLD, 304, "W9 304 with no Content-Length does not wait for the close");
+    _hb_whole("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone",
+        "gone", 0, HB_HOLD, 404, "W10 another status, with its body");
+    _hb_piece = 3;
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1234567",
+        "1234567", 0, HB_HOLD, 200, "W11 in pieces of three bytes, the blank line split");
+    _hb_piece = 0;
+
+    test_group("S: a response cut short is a failure");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789",
+        0, HB_CLOSE, HttpNetErr, "S1 10 of 100 bytes, then a close");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789",
+        0, HB_RESET, HttpNetErr, "S2 10 of 100 bytes, then a reset");
+    HTTP_IDLE_TIMEOUT_MS = 200;
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789",
+        0, HB_HOLD, HttpNetErr, "S3 10 of 100 bytes, then silence");
+    HTTP_IDLE_TIMEOUT_MS = 5000;
+    _hb_fails("HTTP/1.0 200 OK\r\nX: y\r\n\r\n0123456789",
+        0, HB_RESET, HttpNetErr, "S4 no Content-Length, and a reset is no end");
+    _hb_fails("HTTP/1.1 200 OK\r\nX: 1\r\n", 0, HB_CLOSE, HttpNetErr, "S5 closed before the blank line");
+    _hb_fails("HTTP/1.1 200 OK\r\nX: 1\r\n\r",
+        0, HB_CLOSE, HttpNetErr, "S6 closed one byte before the end of the blank line");
+    _hb_fails("", 0, HB_CLOSE, HttpNetErr, "S7 closed without a byte");
+    _hb_fails("HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\ngone",
+        0, HB_CLOSE, HttpNetErr, "S8 a 404 cut short is the network's failure, not a status");
+
+    test_group("L: Content-Length, the header");
+    _hb_whole("HTTP/1.1 200 OK\r\ncontent-LENGTH:\t 5 \t\r\nX: y\r\n\r\nhello",
+        "hello", 0, HB_HOLD, 200, "L1 any case, blanks around the value");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length:005\r\n\r\nhello",
+        "hello", 0, HB_HOLD, 200, "L2 no blank, leading zeros");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello",
+        "hello", 0, HB_HOLD, 200, "L3 twice, and the same");
+    _hb_whole("HTTP/1.1 200 OK\r\nX-Content-Length: 2\r\nContent-Length-Hint: 3\r\nX: Content-Length: 4\r\n\r\nhello",
+        "hello", 0, HB_CLOSE, 200,
+        "L4 other headers that hold the name");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 4\r\n\r\nhello",
+        0, HB_CLOSE, HttpNetErr, "L5 twice, and they differ");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length:\r\n\r\nhello", 0, HB_CLOSE, HttpNetErr, "L6 no value");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 0x5\r\n\r\nhello",
+        0, HB_CLOSE, HttpNetErr, "L7 not a decimal number");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\nhello", 0, HB_CLOSE, HttpNetErr, "L8 a sign");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 5 5\r\n\r\nhello",
+        0, HB_CLOSE, HttpNetErr, "L9 two numbers in one value");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n 5\r\n\r\nhello",
+        0, HB_CLOSE, HttpNetErr, "L10 a value continued on the next line");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551621\r\n\r\nhello",
+        0, HB_CLOSE, HttpOther, "L11 2^64 + 5 is not 5");
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length : 5\r\n\r\nhello",
+        "hello", 0, HB_HOLD, 200, "L12 a blank before the colon");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\t5\r\n\r\nhello",
+        0, HB_CLOSE, HttpNetErr, "L13 a value continued after a tab");
+
+    test_group("B: the 64 KiB buffer");
+    # "HTTP/1.1 200 OK\r\nContent-Length: 65494\r\n\r\n" is 42 bytes, the one with none 19.
+    _hb_whole("HTTP/1.1 200 OK\r\nContent-Length: 65494\r\n\r\n",
+        "", 65494, HB_HOLD, 200, "B1 65,536 bytes in all, by Content-Length");
+    _hb_whole("HTTP/1.0 200 OK\r\n\r\n", "", 65517, HB_CLOSE, 200, "B2 65,536 bytes in all, by the close");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 65495\r\n\r\n",
+        65495, HB_CLOSE, HttpOther, "B3 one byte more, by Content-Length");
+    _hb_fails("HTTP/1.0 200 OK\r\n\r\n", 65518, HB_CLOSE, HttpOther, "B4 one byte more, by the close");
+    _hb_fails("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n",
+        100000, HB_CLOSE, HttpOther, "B5 a body of 100,000 bytes");
+    _hb_fails("HTTP/1.1 200 OK\r\nX: ", 100000, HB_CLOSE, HttpOther, "B6 headers over 64 KiB");
+
+    _hb_done = 1;
+    thread_join(wd);
+    sock_close(_hb_lfd);
+    HTTP_IDLE_TIMEOUT_MS = 5000;
+    return 0;
+}
+#endif
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("no loopback server beside the client on agnos");
+    #endif
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("cxvm serves no socket-address call");
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    #ifndef CYRIUS_TARGET_CX
+    _hb_rows();
+    #endif
+    #endif
+    return assert_summary();
+}
+var ec = main();
+syscall(60, ec);

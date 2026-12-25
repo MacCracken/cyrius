@@ -32,9 +32,8 @@
 #     `compile-capture-stderr`) live in `programs/checks/`
 #     because they wrap `_self_host_pipe`'s 2 MB source-cap +
 #     raw-status return convention; the lib's
-#     `regression_pipe_to_bin*` use a 1 MB cap and WEXITSTATUS,
-#     which are right for arbitrary binaries but not for cyrius
-#     source. Callers that need both: compose
+#     `regression_pipe_to_bin*` take a source of any size (6.8.3:
+#     1 MB before) and answer WEXITSTATUS. Callers that need both: compose
 #     `regression_pipe_to_bin_capture` + `regression_exec_run`
 #     manually.
 #
@@ -890,7 +889,8 @@ fn _regression_wait_deadline(pid, stbuf, timeout_ms): i64 {
 # Found by the review of bite 8c, which is why this landed a commit later than the wait.
 #
 # Both helpers take the deadline as an IDLE one: no progress for `timeout_ms` and they give
-# up, leaving the caller's bounded wait to kill the child. That is the right shape here —
+# up, leaving the caller's bounded wait to kill the child (regression_pipe_to_bin_capture ends
+# it at once, for its input is cut by then: 6.8.3). That is the right shape here —
 # a compiler still emitting bytes is working, and the total is bounded anyway because the
 # read side stops at `cap` and the write side at `n`. `timeout_ms <= 0` is the historical
 # unbounded pump. CHANGELOG [6.6.6]
@@ -902,22 +902,19 @@ fn _regression_wait_deadline(pid, stbuf, timeout_ms): i64 {
 # both pumps read that as "no progress": a timed read returned 0 with bytes in the pipe. POLLIN
 # waits in `_regression_peek_wait`; POLLOUT has no Windows peer (a timed write is refused before it
 # gets here — `regression_pipe_write_all`). CHANGELOG [6.7.20]
-# A timeout over INT_MAX waits INT_MAX ms (~24.8 days), the clamp fd_wait_ready and sleep_ms make:
-# poll(2) takes a C int, so on x86_64 Linux and macOS 2^32 + 300 waited 300 ms and 2^31 for ever
-# (a negative int is no limit; aarch64 Linux's ppoll route carried the whole value). CHANGELOG [6.7.20]
+# A timeout over INT_MAX is not cut to a C int: 2^32 + 300 waited 300 ms and 2^31 for ever. CHANGELOG [6.7.20]
+# ⛔ A caught signal ends no wait (6.8.3): poll(2) answers -EINTR after any handler, SA_RESTART or not, and both
+# pumps took that for the end, so a program was given a part of its source, or a part of an answer was read. The
+# wait is net.cyr's _net_wait_ms, which goes on for what is left of the time. CHANGELOG [6.8.3]
 fn _regression_poll_fd(fd, events, timeout_ms): i64 {
-    var ms = timeout_ms;
-    if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
     #ifdef CYRIUS_TARGET_WIN
+    var ms = timeout_ms;
+    if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }   # the peek's deadline stays inside an i64
     if (events == 1) { return _regression_peek_wait(fd, ms); }
     return 0 - 38;
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    var pfd[8];
-    store32(&pfd,     fd);
-    store16(&pfd + 4, events);
-    store16(&pfd + 6, 0);
-    return syscall(7, &pfd, 1, ms);
+    return _net_wait_ms(fd, events == 4, timeout_ms);
     #endif
 }
 
@@ -1007,7 +1004,7 @@ fn regression_pipe_write_all(fd, buf, n, timeout_ms): i64 {
     }
     #endif
     var held = _regression_sigpipe_hold();
-    var written = _regression_pipe_write_loop(fd, buf, n, timeout_ms);
+    var written = _regression_pipe_write_loop(fd, buf, n, timeout_ms, 0);
     _regression_sigpipe_release(held);
     return written;
 }
@@ -1061,17 +1058,23 @@ fn _regression_sigpipe_release(held): i64 {
 
 # The unbounded path's chunk is at most 1 GiB (lib/io.cyr _io_rw_chunk): all `n` in one write was
 # a request Darwin refuses over INT_MAX (-EINVAL, 0 written). CHANGELOG [6.7.19]
-fn _regression_pipe_write_loop(fd, buf, n, timeout_ms): i64 {
+# `late` (0: not asked) is set to 1 when it stops because the time passed with no room: a short count alone does not
+# tell a child that is busy from one that closed its stdin. CHANGELOG [6.8.3]
+fn _regression_pipe_write_loop(fd, buf, n, timeout_ms, late): i64 {
     var written = 0;
     var chunk_cap = _io_rw_chunk(n);
     if (timeout_ms > 0) { chunk_cap = 4096; }   # PIPE_BUF — what POLLOUT actually promises
     while (written < n) {
         if (timeout_ms > 0) {
-            if (_regression_poll_fd(fd, 4, timeout_ms) <= 0) { return written; }
+            if (_regression_poll_fd(fd, 4, timeout_ms) <= 0) {
+                if (late != 0) { store64(late, 1); }
+                return written;
+            }
         }
         var chunk = n - written;
         if (chunk > chunk_cap) { chunk = chunk_cap; }
         var w = sys_write(fd, buf + written, chunk);
+        if (w == 0 - 4) { continue; }              # -EINTR: nothing was written, and there is more
         if (w <= 0) { return written; }
         written = written + w;
     }
@@ -1090,6 +1093,7 @@ fn regression_pipe_read_all(fd, buf, cap, timeout_ms): i64 {
         }
         if (rgo == 1) {
             var n = sys_read(fd, buf + total, _io_rw_chunk(cap - total));
+            if (n == 0 - 4) { continue; }          # -EINTR: the bytes are still to come
             if (n <= 0) { rgo = 0; }
             else {
                 total = total + n;
@@ -1102,15 +1106,21 @@ fn regression_pipe_read_all(fd, buf, cap, timeout_ms): i64 {
 
 # Pipe `src_path`'s bytes to `bin_path`'s stdin. Captures stdout
 # to `out_path` (pass 0 for /dev/null) and discards stderr.
-# Returns WEXITSTATUS or 128+sig on signal; -1 on syscall
-# failure. Fork+exec with explicit envp (caller supplies; pass
-# `0`-terminated array for empty env).
+# Returns WEXITSTATUS or 128+sig on signal; -2 when the deadline
+# ended the program; -1 on syscall failure, and when the source
+# cannot be read. Fork+exec with explicit envp
+# (caller supplies; pass `0`-terminated array for empty env).
+# ⛔ 6.8.3 — THE WHOLE SOURCE, OR -1 AND NOTHING RUNS. It is read first, whole and at its own size, so
+# with a source that is not there no output file is made or emptied. A source that could not be read was
+# an empty stdin: the program ran on nothing, and its exit 0 was the answer. One over 1,048,576 bytes was
+# cut there, exit 0 again. An empty file is an empty stdin, as before. CHANGELOG [6.8.3]
+# A program that takes no input for the whole bound is ended while its stdin is still open, and the answer is -2. Its
+# stdin was closed there, so one that was only busy had a normal end of file on a part, and its 0 came back. A program
+# that closes its stdin itself, or ends without reading it, keeps its own exit code. CHANGELOG [6.8.3]
 fn regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp): i64 {
-    var src_cap = 1048576;
-    var src_buf = alloc(src_cap);
+    var src_n = 0;
+    var src_buf = file_read_whole(src_path, &src_n);                 # 0 for a refused buffer too
     if (src_buf == 0) { return 0 - 1; }                              # CHANGELOG [6.6.10]
-    var src_n = file_read_all(src_path, src_buf, src_cap);
-    if (src_n < 0) { src_n = 0; }
 
     var out_fd = 0 - 1;
     if (out_path == 0) {
@@ -1157,14 +1167,25 @@ fn regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp): i64 {
     }
     sys_close(rfd);
     sys_close(out_fd);
-    regression_pipe_write_all(wfd, src_buf, src_n, _regression_timeout_ms());
-    sys_close(wfd);
     var stbuf[4];
+    var late = 0;
+    var bound = _regression_timeout_ms();
+    var held = _regression_sigpipe_hold();
+    _regression_pipe_write_loop(wfd, src_buf, src_n, bound, &late);
+    _regression_sigpipe_release(held);
+    if (late == 1) {
+        atomic_fetch_add(&_regression_deadline_kills, 1);
+        _regression_last_deadline = bound;
+        _regression_kill_tree(pid, &stbuf);
+        sys_close(wfd);                          # after the kill: the child never sees an end of its input
+        return 0 - 2;
+    }
+    sys_close(wfd);
     # v6.6.6: -2 is the module's documented TIMEOUT code (see the calling conventions at
     # the top). Without this the deadline's SIGKILL is indistinguishable from a genuine
     # one — both read 137 — and "the test crashed" is a very different report from "the
     # test never finished".
-    var reaped = _regression_wait_deadline(pid, &stbuf, _regression_timeout_ms());
+    var reaped = _regression_wait_deadline(pid, &stbuf, bound);
     if (reaped == 0) { return 0 - 2; }
     if (reaped < 0) { return 0 - 1; }   # never observed: no status to decode
     var status = load32(&stbuf);
@@ -1713,6 +1734,17 @@ fn regression_ssh_remote_exec_capture(target, command, out_path, envp): i64 {
     return 0 - 1;
 }
 
+# What regression_codesign_remote has the remote shell run for the file at `remote_path`.
+fn _regression_codesign_cmd(remote_path): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "chmod +x ");
+    str_builder_add_cstr(sb, remote_path);
+    str_builder_add_cstr(sb, " && codesign -s - ");
+    str_builder_add_cstr(sb, remote_path);
+    str_builder_add_cstr(sb, " 2>/dev/null");
+    return str_data(str_builder_build(sb));
+}
+
 # `ssh target chmod +x remote_path && codesign -s - remote_path` —
 # adhoc-codesign a Mach-O binary on a remote macOS host (required
 # after `scp` since the kernel rejects unsigned new files on
@@ -1720,14 +1752,7 @@ fn regression_ssh_remote_exec_capture(target, command, out_path, envp): i64 {
 # bit). Returns the chained exit code; the `2>/dev/null`
 # swallows codesign's "not yet signed" pre-warning.  #skip-lint: codesign's own words, not a deferral
 fn regression_codesign_remote(target, remote_path, envp): i64 {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, "chmod +x ");
-    str_builder_add_cstr(sb, remote_path);
-    str_builder_add_cstr(sb, " && codesign -s - ");
-    str_builder_add_cstr(sb, remote_path);
-    str_builder_add_cstr(sb, " 2>/dev/null");
-    var cmd = str_data(str_builder_build(sb));
-    return regression_ssh_remote_exit(target, cmd, envp);
+    return regression_ssh_remote_exit(target, _regression_codesign_cmd(remote_path), envp);
 }
 
 # ── Process: exec-in-cwd with up to 3 args ─────────────────
@@ -1744,6 +1769,10 @@ fn regression_codesign_remote(target, remote_path, envp): i64 {
 # "exit 0" for /bin/false, and a deadline read as the post-kill status,
 # not -2. 6.6.7 fixed only exec_capture / exec_run / pipe_to_bin.
 # CHANGELOG [6.6.20]
+# ⛔ 6.8.3 — A DIRECTORY THE CHILD CANNOT ENTER IS -1 AND THE PROGRAM DOES NOT RUN. chdir's answer was
+# dropped: with a work_dir that was not there the program ran in the CALLER's directory, wrote its files
+# there and answered 0. The child says so through a pipe, since a program may exit 126 itself, and that
+# stays its answer. Pass "." for the caller's own directory; 0 is no directory. CHANGELOG [6.8.3]
 fn regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp): i64 {
     var out_fd = 0 - 1;
     if (out_path == 0) {
@@ -1758,18 +1787,25 @@ fn regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp)
         out_fd = sys_open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 420);
     }
     if (out_fd < 0) { return 0 - 1; }
+    var cdp[16];                             # the child writes here when it cannot enter work_dir
+    if (sys_pipe(&cdp) < 0) { sys_close(out_fd); return 0 - 1; }
+    var cd_r = load32(&cdp);
+    var cd_w = load32(&cdp + 4);
     var _rg_ppid = sys_getpid();
     var pid = _regression_fork();
-    if (pid < 0) { sys_close(out_fd); return 0 - 1; }
+    if (pid < 0) { sys_close(cd_r); sys_close(cd_w); sys_close(out_fd); return 0 - 1; }
     if (pid == 0) {
         _regression_child_guard(_rg_ppid);
+        sys_close(cd_r);                         # before the redirects: it may be 0, 1 or 2
         var ofd = _regression_lift_fd(out_fd);   # a closed fd 0 put it AT 0. CHANGELOG [6.7.15]
+        var cdfd = _regression_lift_fd(cd_w);
         var dn0 = sys_open("/dev/null", 0, 0);
         if (dn0 >= 0) { _regression_redirect(dn0, 0); }
         _regression_redirect(ofd, 1);
         var dn2 = sys_open("/dev/null", 1, 0);
         if (dn2 >= 0) { _regression_redirect(dn2, 2); }
-        sys_chdir(work_dir);
+        if (sys_chdir(work_dir) < 0) { sys_write(cdfd, "d", 1); sys_exit(126); }
+        sys_close(cdfd);
         var argv[48];   # N BYTES (CLAUDE.md buffer contract): cmd + 3 args + NUL = 40 B
         var ai = 0;
         store64(&argv + ai * 8, bin_path); ai = ai + 1;
@@ -1781,8 +1817,15 @@ fn regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp)
         sys_exit(127);
     }
     sys_close(out_fd);
+    sys_close(cd_w);
     var stbuf[4];
     var reaped = _regression_wait_deadline(pid, &stbuf, _regression_timeout_ms());
+    # The child has ended, so its byte is there or never will be: asked without a wait, for a child
+    # another thread started meanwhile may still hold the write end, and the read would sit on it.
+    var nodir = 0;
+    if (_regression_poll_fd(cd_r, 1, 0) > 0) { nodir = sys_read(cd_r, &cdp, 1); }
+    sys_close(cd_r);
+    if (nodir == 1) { return 0 - 1; }
     if (reaped == 0) { return 0 - 2; }
     if (reaped < 0) { return 0 - 1; }   # never observed: no status to decode
     var status = load32(&stbuf);

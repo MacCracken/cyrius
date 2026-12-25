@@ -8,10 +8,12 @@
 # whole exchange; running out of either is a failure, never a truncated response. CHANGELOG [6.7.18]
 # 6.7.22: the whole-call bound starts before the name lookup, which it used to leave out — on
 # Windows a name the resolver is slow to refuse held a 150 ms call for 1.3 s. CHANGELOG [6.7.22]
+# 6.8.3: a signal that comes again and again (an interval timer, a profiler) moves neither bound. Each one started the
+# whole wait over, so a silent server held the call for as long as the signals came. CHANGELOG [6.8.3]
 #
 # Loopback TCP in this process: a listener that never accepts (the silent server) and a thread that
 # accepts and sends one byte every 100 ms (the dribbler). A watchdog thread fails the file instead of
-# hanging the suite if a call never returns.
+# hanging the suite if a call never returns. On cx, which serves none of it, only the two defaults are asked for.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -24,6 +26,7 @@ include "lib/chrono.cyr"
 include "lib/http.cyr"
 include "lib/thread.cyr"
 include "lib/assert.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
 
 #ifndef CYRIUS_TARGET_AGNOS
 # The port (host order) socket `fd` is bound to, or -1.
@@ -89,10 +92,56 @@ fn _hd_dribbler(lfd): i64 {
     return 0;
 }
 
+#ifndef CYRIUS_TARGET_WIN
+# One http_get of the silent server `url` under the two bounds, while a forked child sends this process SIGALRM every
+# 50 ms, for 6 s at most. The call has to end while the signals still come: the child is alive to be killed (1009 from
+# _si_reap), and no clock is read, so a slow machine changes nothing.
+fn _hd_signalled(url, idle, whole, label): i64 {
+    var me = sys_getpid();
+    var kid = sys_fork();
+    if (kid == 0) {
+        var t = 0;
+        while (me > 1 && t < 120 && sys_getppid() == me) { _si_nap(50); sys_kill(me, 14); t = t + 1; }
+        sys_exit(0);
+    }
+    assert(kid > 0, "fork");
+    if (kid < 0) { return 0; }
+    HTTP_IDLE_TIMEOUT_MS = idle;
+    HTTP_TIMEOUT_MS = whole;
+    var st = http_status(http_get(url));
+    sys_kill(kid, 9);
+    HTTP_IDLE_TIMEOUT_MS = 5000;
+    HTTP_TIMEOUT_MS = 30000;
+    assert_eq(st, HTTP_ERROR, "http_get of a silent server: HTTP_ERROR");
+    assert_eq(_si_reap(kid), 1009, label);
+    return 0;
+}
+
+# Before any thread is there: a signal sent to the process has one thread to interrupt.
+fn _hd_signal_rows(): i64 {
+    test_group("6.8.3 — a signal that comes again and again moves neither bound");
+    assert_eq(_si_catch(14), 0, "SIGALRM caught without SA_RESTART");
+    var lfd = _hd_listen();
+    assert(lfd >= 0, "a silent listener (never accepts)");
+    var url = _hd_url(_hd_port(lfd));
+    _hd_signalled(url, 300, 0, "… the idle bound ended it while the signals still came");
+    _hd_signalled(url, 0, 300, "… the whole-call bound ended it while the signals still came");
+    sock_close(lfd);
+    return 0;
+}
+#endif
+
 fn _hd_group(): i64 {
     test_group("CYRIUS-2026-0049 — the deadlines' defaults");
     assert_eq(HTTP_IDLE_TIMEOUT_MS, 5000, "HTTP_IDLE_TIMEOUT_MS: 5000");
     assert_eq(HTTP_TIMEOUT_MS, 30000, "HTTP_TIMEOUT_MS: 30000");
+    #ifdef CYRIUS_TARGET_CX
+    assert_skip("cxvm serves no socket-address call and has no threads");
+    return 0;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    _hd_signal_rows();
+    #endif
     var wd = thread_create(&_hd_watchdog, 0);
     assert(wd != 0, "thread_create (the watchdog)");
 

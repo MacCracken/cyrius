@@ -1,0 +1,171 @@
+# chrono_out_of_range.tcyr — time arithmetic that does not fit an i64 stops at its end, and what fits is exact (6.8.3).
+#
+# lib/chrono.cyr's products and sums wrapped: dur_days(200000000000000) was -1166744073709551616 s,
+# dt_from_epoch_secs(10000000000) a date before 1970, dur_to_ns of 200,000 days negative, and 150,000 days plus
+# 150,000 days made 86,496 days, because dur_add went through nanoseconds, where an i64 holds 106,751 days. The user's
+# D3: saturate, as `+|` and `*|` do, and a sum that fits is exact.
+#
+#   U  the unit constructors: the ends, and the last value that fits.
+#   T  a Duration as one number (dur_to_ns, dur_to_ms).
+#   S  dur_add, dur_sub: exact as far as an i64 of seconds goes.
+#   D  a DateTime (nanoseconds, 1677 to 2262) moved by a Duration, and the time between two.
+#   K  answers that were right although a step on the way did not fit: they must not move.
+#   F  100,000 sums in range, the formulas of 6.8.2 against today's: bit for bit.
+# Arithmetic only, so every target runs all of it.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/chrono.cyr"
+include "lib/assert.cyr"
+
+const _OR_MAX = 0x7FFFFFFFFFFFFFFF;
+const _OR_MIN = 0 - 0x7FFFFFFFFFFFFFFF - 1;
+const _OR_G = 1000000000;
+
+# The two parts of the Duration at d.
+fn _or_pair(d, secs, nsecs, label): i64 {
+    assert_eq(dur_secs(d), secs, label);
+    assert_eq(dur_nsecs(d), nsecs, label);
+    return 0;
+}
+
+fn _or_units(): i64 {
+    test_group("U the unit constructors");
+    assert_eq(dur_secs(dur_days(200000000000000)), _OR_MAX, "U dur_days(2e14) stops at the last second");
+    assert_eq(dur_secs(dur_days(0 - 200000000000000)), _OR_MIN, "U dur_days(-2e14) stops at the first");
+    assert_eq(dur_secs(dur_minutes(_OR_MAX)), _OR_MAX, "U dur_minutes");
+    assert_eq(dur_secs(dur_hours(_OR_MAX)), _OR_MAX, "U dur_hours");
+    assert_eq(dur_secs(dur_weeks(_OR_MIN)), _OR_MIN, "U dur_weeks");
+    assert_eq(dur_secs(dur_minutes(_OR_MAX / 60)), 9223372036854775800, "U the last whole minute is exact");
+    assert_eq(dur_secs(dur_days(0 - 106751991167300)), 0 - 9223372036854720000, "U the first whole day is exact");
+    assert_eq(dt_from_epoch_secs(10000000000), _OR_MAX, "U dt_from_epoch_secs(1e10) is the last DateTime");
+    assert_eq(dt_from_epoch_secs(0 - 10000000000), _OR_MIN, "U dt_from_epoch_secs(-1e10) is the first");
+    assert_eq(dt_from_epoch_secs(9223372036), 9223372036000000000, "U the last whole second is exact");
+    assert_eq(dt_year(dt_from_epoch_secs(253402300799)), 2262, "U the end of the year 9999 reads as 2262");
+    assert_eq(dt_from_epoch_ns(1234567890123456789), 1234567890123456789, "U dt_from_epoch_ns is the number itself");
+    return 0;
+}
+
+fn _or_totals(): i64 {
+    test_group("T a Duration as one number");
+    assert_eq(dur_to_ns(dur_days(200000)), _OR_MAX, "T dur_to_ns of 200,000 days");
+    assert_eq(dur_to_ns(dur_days(0 - 200000)), _OR_MIN, "T dur_to_ns of -200,000 days");
+    assert_eq(dur_num_nanos(dur_days(106751)), 9223286400000000000, "T dur_num_nanos of 106,751 days is exact");
+    assert_eq(dur_to_ms(dur_new(_OR_MAX, 0)), _OR_MAX, "T dur_to_ms of the longest");
+    assert_eq(dur_num_millis(dur_new(_OR_MIN, 0)), _OR_MIN, "T dur_num_millis of the longest back");
+    assert_eq(dur_to_ns(dur_new(9223372036, 854775807)), _OR_MAX, "T the last nanosecond");
+    assert_eq(dur_to_ns(dur_new(9223372036, 854775808)), _OR_MAX, "T one past it stays there");
+    assert_eq(dur_to_ns(dur_new(0 - 9223372036, 0 - 854775808)), _OR_MIN, "T the first nanosecond");
+    assert_eq(dur_to_ns(dur_new(0 - 9223372036, 0 - 854775809)), _OR_MIN, "T one before it stays there");
+    assert_eq(dur_to_ns(dur_new(_OR_MAX, _OR_MAX)), _OR_MAX, "T both parts at the end");
+    return 0;
+}
+
+fn _or_sums(): i64 {
+    test_group("S sums and differences of Durations");
+    var half = dur_days(150000);
+    assert_eq(dur_num_days(dur_add(half, half)), 300000, "S 150,000 + 150,000 days is 300,000 days");
+    assert_eq(dur_num_days(dur_sub(dur_days(0 - 150000), half)), 0 - 300000, "S -150,000 - 150,000 days");
+    var ns = 999999999;
+    _or_pair(dur_add(dur_new(5, 600000000), dur_new(1, 700000000)), 7, 300000000, "S the nanoseconds carry");
+    _or_pair(dur_sub(dur_new(5, 100000000), dur_new(1, 700000000)), 3, 400000000, "S ... and borrow");
+    _or_pair(dur_sub(dur_new(1, 0), dur_new(1, 5)), 0, 0 - 5, "S both parts carry the sign: -5 ns");
+    _or_pair(dur_sub(dur_new(1, 0), dur_new(3, 5)), 0 - 2, 0 - 5, "S both parts carry the sign: -2 s -5 ns");
+    _or_pair(dur_add(dur_new(_OR_MAX, 5), dur_new(0, ns)), _OR_MAX, ns, "S past the end: the longest Duration");
+    _or_pair(dur_add(dur_new(_OR_MAX, 0), dur_new(_OR_MAX, 0)), _OR_MAX, ns, "S twice the end");
+    _or_pair(dur_sub(dur_new(_OR_MIN, 0), dur_new(1, 0)), _OR_MIN, 0 - ns, "S past the first: the longest back");
+    _or_pair(dur_sub(dur_new(0, 0), dur_new(_OR_MIN, 0)), _OR_MAX, ns, "S 0 less the longest back does not fit");
+    _or_pair(dur_sub(dur_new(0 - 1, 0), dur_new(_OR_MIN, 0)), _OR_MAX, 0, "S one second less does");
+    _or_pair(dur_add(dur_new(_OR_MAX, 0), dur_new(1, 0 - 2)), _OR_MAX, 999999998, "S 2 ns short of the end is exact");
+    _or_pair(dur_add(dur_new(_OR_MIN, 0), dur_new(0 - 1, 2)), _OR_MIN, 0 - 999999998, "S and at the other end");
+    _or_pair(dur_sub(dur_new(_OR_MIN, 0), dur_new(_OR_MIN, 0)), 0, 0, "S the end less itself");
+    _or_pair(dur_add(dur_new(0, _OR_MAX), dur_new(0, _OR_MAX)), 18446744073, 709551614, "S twice the last nanosecond");
+    return 0;
+}
+
+fn _or_dates(): i64 {
+    test_group("D DateTimes");
+    var y2262 = dt_from_epoch_secs(9223372036);
+    assert_eq(dt_add(y2262, dur_days(1)), _OR_MAX, "D dt_add past 2262 is the last DateTime");
+    assert_eq(dt_sub(0 - y2262, dur_days(1)), _OR_MIN, "D dt_sub past 1677 is the first");
+    assert_eq(dt_add(0, dur_new(_OR_MAX, _OR_MAX)), _OR_MAX, "D dt_add of the longest Duration");
+    assert_eq(dt_sub(0, dur_new(_OR_MIN, 0)), _OR_MAX, "D dt_sub of the longest one back");
+    _or_pair(dt_diff(_OR_MAX, _OR_MIN), 18446744073, 709551615, "D dt_diff of the two ends is exact (584 years)");
+    _or_pair(dt_diff(_OR_MIN, _OR_MAX), 0 - 18446744073, 0 - 709551615, "D dt_diff the other way");
+    _or_pair(dur_between(_OR_MIN, _OR_MAX), 18446744073, 709551615, "D dur_between of the two ends");
+    return 0;
+}
+
+fn _or_kept(): i64 {
+    test_group("K right before, although a step on the way did not fit");
+    var y1700 = dt_strptime("1700-01-01", "%Y-%m-%d");
+    assert_streq(dt_format(dt_add(y1700, dur_days(110000)), "%Y-%m-%d"), "2001-03-04", "K 1700 + 110,000 days");
+    var y2001 = dt_strptime("2001-03-04", "%Y-%m-%d");
+    assert_eq(dt_sub(y2001, dur_days(110000)), y1700, "K ... and back");
+    assert_eq(dur_to_ns(dur_new(9223372037, 0 - 200000000)), 9223372036800000000, "K dur_to_ns, parts of two signs");
+    assert_eq(dur_to_ns(dur_new(0 - 9223372037, 145224192)), _OR_MIN, "K dur_to_ns, the first ns in floor form");
+    assert_eq(dur_to_ms(dur_new(9223372036854776, 0 - 200000000)), 9223372036854775800, "K dur_to_ms, of two signs");
+    assert_eq(dur_to_ms(dur_new(1, 0 - 1)), 1000, "K dur_to_ms cuts the nanoseconds alone");
+    assert_eq(dur_num_days(dur_sub(dur_days(200000), dur_days(150000))), 50000, "K 200,000 - 150,000 days");
+    return 0;
+}
+
+# The sums as 6.8.2 wrote them.
+fn _or_old_ns(d): i64 { return load64(d) * 1000000000 + load64(d + 8); }
+
+var _or_rng = 6830;
+fn _or_draw(n): i64 {
+    _or_rng = _or_rng * 6364136223846793005 + 1442695040888963407;
+    return (_or_rng >> 1) % n;
+}
+
+# The pair (s, n) written at d, a Duration without an allocation.
+fn _or_at(d, s, n): i64 { store64(d, s); store64(d + 8, n); return d; }
+
+# 1 when the Duration at d has the parts dur_nanos(t) had.
+fn _or_same(d, t): i64 {
+    if (load64(d) != t / _OR_G) { return 0; }
+    if (load64(d + 8) != t % _OR_G) { return 0; }
+    return 1;
+}
+
+fn _or_differential(): i64 {
+    test_group("F 100,000 sums in range, 6.8.2's formulas against today's");
+    var a[16];
+    var b[16];
+    var bad = 0;
+    var signs = 0;
+    for (var i = 0; i < 100000; i += 1) {
+        # each part of either sign, a nanosecond part of up to 4 s: |a| + |b| + |dt| stays inside an i64 of ns
+        var span = 1 << (1 + i % 31);
+        _or_at(&a, _or_draw(2 * span) - span, _or_draw(8 * _OR_G) - 4 * _OR_G);
+        _or_at(&b, _or_draw(2 * span) - span, _or_draw(8 * _OR_G) - 4 * _OR_G);
+        var x = _or_old_ns(&a);
+        var y = _or_old_ns(&b);
+        if (x + y < 0) { signs += 1; }
+        if (dur_to_ns(&a) != x) { bad += 1; }
+        if (dur_to_ms(&a) != load64(&a) * 1000 + load64(&a + 8) / 1000000) { bad += 1; }
+        if (_or_same(dur_add(&a, &b), x + y) == 0) { bad += 1; }
+        if (_or_same(dur_sub(&a, &b), x - y) == 0) { bad += 1; }
+        if (dt_add(x, &b) != x + y) { bad += 1; }
+        if (dt_sub(x, &b) != x - y) { bad += 1; }
+        if (_or_same(dt_diff(x, y), x - y) == 0) { bad += 1; }
+        if (_or_same(dur_between(x, y), y - x) == 0) { bad += 1; }
+    }
+    assert_eq(bad, 0, "F every answer is bit for bit the one before");
+    assert(signs > 30000 && signs < 70000, "F the sums have both signs");
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    _or_units();
+    _or_totals();
+    _or_sums();
+    _or_dates();
+    _or_kept();
+    _or_differential();
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);

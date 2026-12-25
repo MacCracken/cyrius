@@ -1801,7 +1801,9 @@ fn _net_conf_scan_fam(path, want, out16, out_scope): i64 {
         var n = file_read(fd, &chunk, 1024);
         if (n <= 0) {
             go = 0;
-            if (ll > 0 && over == 0) { found = _net_conf_line_fam(&line, ll, want, out16, out_scope); }
+            # What the file ends with is a line, newline or not. What a FAILED read (n < 0) leaves in hand
+            # is part of one: "10.1.1.1 host" of "10.1.1.1 host-b" answered for `host`. CHANGELOG [6.8.3]
+            if (n == 0 && ll > 0 && over == 0) { found = _net_conf_line_fam(&line, ll, want, out16, out_scope); }
         } else {
             var i = 0;
             while (i < n && found == 0 - 1) {

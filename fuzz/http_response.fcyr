@@ -1,6 +1,7 @@
 # Fuzz: the HTTP/1 response parser — lib/http.cyr _http_parse_response / _http_parse_response_a
 # (both over _http_parse_into), which reads whatever the server an http_get reached sent back
 # (6.7.18; issues/archived/2026-10-22-network-parsers-unfuzzed-and-bounds-mode-blind-to-raw-loads.md).
+# 6.8.3: and the two fns that say how long the response is, _http_head_end and _http_content_length.
 #
 # A VALID response (status line, two headers, a blank line, a body) is the seed; each iteration
 # mutates a fresh copy from its own seed — a truncation (inside the status line, inside the
@@ -11,7 +12,9 @@
 # the parent names the seed of the iteration that killed it (a SIGSEGV, `slice bounds violation`
 # exit 134, a poison trap exit 86); set _fz_replay to replay it. A result that breaks the parser's
 # contract (a status outside 0..999, a body that is not the tail of the response, the two fns
-# disagreeing) fails too. The child prints one digest, so `--poison=ab` sees an over-read.
+# disagreeing, a blank line found somewhere else than the parser's or missed when the search goes on
+# from a read's edge, a length that is none of the values it promises) fails too. The child prints one
+# digest, so `--poison=ab` sees an over-read.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -103,7 +106,16 @@ fn _fz_one(seed): i64 {
     if (st != http_status(r2) || bl != http_body_len(r2) || bp != http_body(r2)) { _fz_bad = 14; return 0; }
     var off = 0;
     if (bp != 0) { off = bp - b; }
-    return st * 131 + bl * 7 + off;
+    var he = _http_head_end(b, 0, n);
+    var want = 0 - 1;                                   # where the parser found the body, if it did
+    if (bp != 0) { want = off; }
+    if (n >= 12 && he != want) { _fz_bad = 15; return 0; }
+    var at = _fz_rnd() % (n + 1);                       # a read ended here, with no blank line before it
+    if (he >= 0 && at < he && _http_head_end(b, at - 3, n) != he) { _fz_bad = 16; return 0; }
+    var cl = 0 - 1;
+    if (he >= 0) { cl = _http_content_length(b, he); }
+    if (cl < 0 - 2 || cl > 0x10000000000) { _fz_bad = 17; return 0; }
+    return st * 131 + bl * 7 + off + cl * 17;
 }
 
 fn _fz_setup(): i64 {

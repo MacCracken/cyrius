@@ -1,6 +1,6 @@
 # chrono_datetime.tcyr — v6.4.67: the chrono DateTime / Duration / strftime API
 # (docs/development/proposals/2026-07-18-chrono-datetime-duration-format.md).
-# Pure i64 + alloc + string math (no clocks), so it runs identically on every target;
+# i64, alloc and string math but for the clock rows, so it runs identically on every target;
 # in the crossos subdir for real-hardware coverage.
 
 include "lib/assert.cyr"
@@ -24,6 +24,20 @@ fn test_accessors() {
     assert_eq(dt_epoch_ns(dt), secs * 1000000000, "epoch_ns");
 }
 
+# dt_now is the wall clock and dt_from_epoch_ns the number it is given: neither had a row (6.8.3).
+fn test_now_and_from_ns() {
+    test_group("dt_now, dt_from_epoch_ns");
+    var lo = clock_epoch_ns();
+    var now = dt_now();
+    var hi = clock_epoch_ns();
+    assert(now >= lo, "dt_now is not before a clock_epoch_ns read first");
+    assert(now <= hi, "...nor after one read next");
+    assert(dt_year(now) >= 2023, "...and it is an epoch, not an uptime");
+    var dt = dt_from_epoch_ns(1775748600123456789);
+    assert_eq(dt_epoch_ns(dt), 1775748600123456789, "dt_from_epoch_ns keeps every nanosecond");
+    assert_streq(dt_format(dt, "%Y-%m-%dT%H:%M:%S"), "2026-04-09T15:30:00", "...and is that instant");
+}
+
 fn test_duration_units() {
     test_group("Duration unit constructors + num_* accessors");
     assert_eq(dur_num_minutes(dur_hours(1)), 60, "1h = 60 min");
@@ -32,6 +46,9 @@ fn test_duration_units() {
     assert_eq(dur_num_days(dur_weeks(1)), 7, "1w = 7 d");
     assert_eq(dur_num_millis(dur_seconds(5)), 5000, "5s = 5000 ms");
     assert_eq(dur_num_nanos(dur_millis(2)), 2000000, "2ms = 2e6 ns");
+    var back = dur_nanos(0 - 1500000001);
+    assert_eq(dur_secs(back), 0 - 1, "-1500000001 ns: -1 s");
+    assert_eq(dur_nsecs(back), 0 - 500000001, "...and -500000001 ns: both parts carry the sign");
     assert_eq(dur_num_seconds(dur_add(dur_minutes(1), dur_seconds(30))), 90, "1m + 30s = 90 s");
     assert_eq(dur_num_seconds(dur_sub(dur_hours(1), dur_minutes(1))), 3540, "1h - 1m = 3540 s");
 }
@@ -185,6 +202,7 @@ fn main() {
     alloc_init();
     test_epoch_secs_is_the_wall_clock();
     test_accessors();
+    test_now_and_from_ns();
     test_duration_units();
     test_arithmetic();
     test_format();
