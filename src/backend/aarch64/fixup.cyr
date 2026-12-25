@@ -260,9 +260,9 @@ fn FIXUP(S): i64 {
                 #     addresses (MOVZ-chain) point past `__text` at
                 #     runtime. (v5.9.39 Bug B fix; v5.9.38 shipped the
                 #     `lib/fnptr.cyr` macOS-branch companion as Fix A.)
-                var ftarget = L64(_fnt_offsets + idx * 8) + entry;
-                if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, ftarget); }
-                else { FIXUP_MOV(S, coff, ftarget); }
+                # A fn nothing defines (--allow-undef) has the address 0. Its offset is -1, and this arm wrote the
+                # entry's address minus 1, but 0 with CYRIUS_DCE=1: the rule stood here too. CHANGELOG [6.8.4]
+                _backend_fn_addr(S, coff, idx);
             }
             else { if (ftype == 1) {
                     _a64_str_patch(S, coff, idx, dbase, entry, acp);

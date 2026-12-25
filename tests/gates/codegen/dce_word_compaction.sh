@@ -18,6 +18,8 @@
 #   raw       data words in an asm block that read as a jump, a call, a branch or an address are what they were
 #   kept      a dead fn that stays, for a live one lies inside it, has a trap where it called a fn that went, and 0
 #             where it took its address
+#   undefined a fn that nothing defines (--allow-undef) has the address 0, with CYRIUS_DCE=1 and without, --pie and an
+#             arm64 Mach-O included
 #   check     the pass reads its own work: a compiler that writes a branch wrong, which no table knows, writes no image,
 #             and neither does one that leaves the fns' starts where they were
 #   declines  where the list of raw bytes cannot grow nothing moves: the dead bodies are nops, and the note says why
@@ -35,6 +37,8 @@
 # mutant: a64_test_field src/backend/aarch64/fixup.cyr _backend_rel_set "((d & 0x3FFF) << 5)" => "((d & 0x7FFFF) << 5)" -> "forms: aarch64"
 # mutant: a64_address_unsaid src/backend/aarch64/fixup.cyr _backend_rel_at "{ return 0 - 2; }" => "{ return 0 - 1; }" -> "forms: aarch64"
 # mutant: a64_gone_address src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off < 0) { return FIXUP_MOV(S, coff, 0); }" => "" -> "kept: aarch64"
+# mutant: a64_undefined_address src/backend/aarch64/fixup.cyr FIXUP "_backend_fn_addr(S, coff, idx);" => "FIXUP_MOV(S, coff, _entry_base(S) + L64(_fnt_offsets + idx * 8));" -> "undefined: aarch64 (CYRIUS_PIE=0) CYRIUS_DCE=0"
+# mutant: a64_undefined_pie src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off >= 0) { return FIXUP_ADRP_ADD(" => "if (off >= 0 - 1) { return FIXUP_ADRP_ADD(" -> "undefined: aarch64 (CYRIUS_PIE=1)"
 # mutant: a64_pie_address src/backend/aarch64/fixup.cyr _backend_fn_addr "_entry_base(S) + off); }\n    store32" => "_entry_base(S)); }\n    store32" -> "sites: aarch64 (CYRIUS_PIE=1)"
 # mutant: a64_data_left src/backend/aarch64/fixup.cyr _a64_data "        acp = _a64_acp(S, entry);\n" => "" -> "sites: aarch64 (CYRIUS_WX=0)"
 # mutant: a64_raw_unlisted src/backend/aarch64/emit.cyr EB "    _dcw_raw_add(cp);" => "" -> "raw: aarch64"
@@ -91,6 +95,22 @@ fn gone(x): i64 { var y = x * 7; return y + 3; }
 fn kept(x): i64 { var a = gone(x) + outer<i8>(x); var p = &gone; return a + fncall1(p, x); }
 fn live(x): i64 { return inner<i8>(x); }
 syscall(60, live(20));
+EOS
+cat > "$T/undefined.cyr" <<'EOS'
+fn dead1(x): i64 { var y = x * 3; return y + nosuch(y); }
+fn dead2(x): i64 { var y = x * 5; return y - dead1(y); }
+fn pr(v): i64 {
+    var b[24]; var i = 23; store8(&b + 23, 10);
+    if (v == 0) { i = i - 1; store8(&b + i, 48); }
+    while (v != 0) { i = i - 1; var d = v & 15; if (d > 9) { d = d + 39; } store8(&b + i, 48 + d); v = v >> 4; }
+    syscall(1, 1, &b + i, 24 - i);
+    return 0;
+}
+var k = 0;
+if (k == 1) { nosuch(3); }
+var p = &nosuch;
+pr(p);
+syscall(60, 5);
 EOS
 # Data in a naked fn, between dead fns: a mark, then words that look as if they went over one of them.
 raw() {   # raw <the words, as 0x........ each>
@@ -178,6 +198,24 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
     [ "$(wc -l < "$T/w0")" -ge 40 ] && [ "$(wc -l < "$T/w0")" = "$(wc -l < "$T/w1")" ] && [ "$got" = "$want" ] \
         && ok "kept: $a: a trap for the call of a fn that went, 0 for its address, and no other word" \
         || bad "kept: $a: $(wc -l < "$T/w0") and $(wc -l < "$T/w1") words, and those that differ are now '$got', want '$want'"
+
+    # ── undefined ──
+    r0=$GATE_FAILS
+    for m in CYRIUS_PIE=0 CYRIUS_PIE=1; do for d in 0 1; do
+        r="undefined: $a ($m) CYRIUS_DCE=$d"; rc=0
+        env $m CYRIUS_DCE=$d "$X" --allow-undef < "$T/undefined.cyr" > "$T/s$d" 2> "$T/e$d" || rc=$?
+        [ "$rc" = 0 ] && [ -s "$T/s$d" ] || { bad "$r does not compile, rc $rc: $(grep -m1 '^error' "$T/e$d")"; continue; }
+        [ "$d" = 0 ] || [ -n "$(gone "$T/e1")" ] || bad "$r: no code went, so the row proves nothing"
+        [ "$RUNS" = 1 ] || continue
+        chmod +x "$T/s$d"; rc=0; timeout 60 "$Q" "$T/s$d" > "$T/o" 2>&1 < /dev/null || rc=$?
+        [ "$rc" = 5 ] && [ "$(cat "$T/o")" = 0 ] || bad "$r exits $rc, want 5, and the address is '$(head -c 80 "$T/o")', want 0"
+    done; done
+    if [ "$a" = aarch64 ]; then for d in 0 1; do   # the Mach-O is read: `movz xN, #0; nop` for the pair that is the address
+        CYRIUS_MACHO_ARM=1 CYRIUS_DCE=$d "$X" --allow-undef < "$T/undefined.cyr" > "$T/s$d" 2> "$T/e$d" || true
+        n=$(od -An -v -tx4 -w4 "$T/s$d" | awk 'p ~ /^ d28000[01]/ && $1 == "d503201f" { n++ } { p = $0 } END { print n + 0 }')
+        [ "$n" = 1 ] || bad "undefined: arm64 Mach-O CYRIUS_DCE=$d: $n loads of the address 0, want 1: $(grep -m1 '^error' "$T/e$d")"
+    done; fi
+    [ "$GATE_FAILS" = "$r0" ] && ok "undefined: $a: the address of a fn that nothing defines is 0, with the flag and without"
 
     # ── check, declines ──
     for w in "src/backend/$a/fixup.cyr|$WRONG|writes a branch wrong" \
