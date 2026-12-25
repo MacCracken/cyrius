@@ -1745,6 +1745,10 @@ fn regression_codesign_remote(target, remote_path, envp): i64 {
 # "exit 0" for /bin/false, and a deadline read as the post-kill status,
 # not -2. 6.6.7 fixed only exec_capture / exec_run / pipe_to_bin.
 # CHANGELOG [6.6.20]
+# ⛔ 6.8.3 — A DIRECTORY THE CHILD CANNOT ENTER IS -1 AND THE PROGRAM DOES NOT RUN. chdir's answer was
+# dropped: with a work_dir that was not there the program ran in the CALLER's directory, wrote its files
+# there and answered 0. The child says so through a pipe, since a program may exit 126 itself, and that
+# stays its answer. Pass "." for the caller's own directory; 0 is no directory. CHANGELOG [6.8.3]
 fn regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp): i64 {
     var out_fd = 0 - 1;
     if (out_path == 0) {
@@ -1759,18 +1763,25 @@ fn regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp)
         out_fd = sys_open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 420);
     }
     if (out_fd < 0) { return 0 - 1; }
+    var cdp[16];                             # the child writes here when it cannot enter work_dir
+    if (sys_pipe(&cdp) < 0) { sys_close(out_fd); return 0 - 1; }
+    var cd_r = load32(&cdp);
+    var cd_w = load32(&cdp + 4);
     var _rg_ppid = sys_getpid();
     var pid = _regression_fork();
-    if (pid < 0) { sys_close(out_fd); return 0 - 1; }
+    if (pid < 0) { sys_close(cd_r); sys_close(cd_w); sys_close(out_fd); return 0 - 1; }
     if (pid == 0) {
         _regression_child_guard(_rg_ppid);
+        sys_close(cd_r);                         # before the redirects: it may be 0, 1 or 2
         var ofd = _regression_lift_fd(out_fd);   # a closed fd 0 put it AT 0. CHANGELOG [6.7.15]
+        var cdfd = _regression_lift_fd(cd_w);
         var dn0 = sys_open("/dev/null", 0, 0);
         if (dn0 >= 0) { _regression_redirect(dn0, 0); }
         _regression_redirect(ofd, 1);
         var dn2 = sys_open("/dev/null", 1, 0);
         if (dn2 >= 0) { _regression_redirect(dn2, 2); }
-        sys_chdir(work_dir);
+        if (sys_chdir(work_dir) < 0) { sys_write(cdfd, "d", 1); sys_exit(126); }
+        sys_close(cdfd);
         var argv[48];   # N BYTES (CLAUDE.md buffer contract): cmd + 3 args + NUL = 40 B
         var ai = 0;
         store64(&argv + ai * 8, bin_path); ai = ai + 1;
@@ -1782,8 +1793,15 @@ fn regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp)
         sys_exit(127);
     }
     sys_close(out_fd);
+    sys_close(cd_w);
     var stbuf[4];
     var reaped = _regression_wait_deadline(pid, &stbuf, _regression_timeout_ms());
+    # The child has ended, so its byte is there or never will be: asked without a wait, for a child
+    # another thread started meanwhile may still hold the write end, and the read would sit on it.
+    var nodir = 0;
+    if (_regression_poll_fd(cd_r, 1, 0) > 0) { nodir = sys_read(cd_r, &cdp, 1); }
+    sys_close(cd_r);
+    if (nodir == 1) { return 0 - 1; }
     if (reaped == 0) { return 0 - 2; }
     if (reaped < 0) { return 0 - 1; }   # never observed: no status to decode
     var status = load32(&stbuf);

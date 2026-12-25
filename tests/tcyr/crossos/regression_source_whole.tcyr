@@ -1,10 +1,12 @@
-# regression_source_whole.tcyr — lib/regression.cyr runs a program on the whole source it is given, or it answers -1
-# and the program has not run (6.8.3).
+# regression_source_whole.tcyr — lib/regression.cyr runs a program on the whole source it is given, in the directory it
+# is given, or it answers -1 and the program has not run (6.8.3).
 #
 # regression_pipe_to_bin_capture took a source it could not read for an empty one: the program ran on nothing and its
-# exit 0 was the answer. A source over 1,048,576 bytes was cut there, with exit 0 again.
+# exit 0 was the answer. A source over 1,048,576 bytes was cut there, with exit 0 again. regression_exec_in_dir3 dropped
+# chdir's answer, so with a directory that is not there the program ran in the CALLER's directory and answered 0.
 #
 #   S  the source: absent, a directory, 100 bytes over 1 MiB, empty.
+#   D  the directory: absent, a file, there; and a program whose own answer is 126.
 #   F  a caller with any of fds 0, 1 and 2 closed gets the same answers, and no verb leaves an fd open.
 # Files go into a private 0700 directory under $TMPDIR (absolute) or /tmp, removed at the end. Windows has no fork and a
 # cx guest no pipe and no exec, so nothing runs there and the verbs answer -1; agnos has rows of its own in
@@ -15,6 +17,7 @@ include "lib/string.cyr"
 include "lib/fmt.cyr"
 include "lib/io.cyr"
 include "lib/syscalls.cyr"
+include "lib/vec.cyr"
 include "lib/str.cyr"
 include "lib/tagged.cyr"
 include "lib/process.cyr"
@@ -80,15 +83,47 @@ fn _rs_source(): i64 {
     return 0;
 }
 
-# The lowest free fd past 2.
-fn _rs_free_fd(): i64 {
-    var fd = sys_fcntl(1, F_DUPFD, 3);
-    sys_close(fd);
-    return fd;
+# `sh -c "echo here > ran"` in `dir`: the verb's answer.
+fn _rs_touch(dir): i64 {
+    return regression_exec_in_dir3(dir, "/bin/sh", "-c", "echo here > ran", 0, 0, &_env);
 }
 
-# In a forked copy with the fds of `mask` closed (bit 0 / 1 / 2 = fd 0 / 1 / 2): its exit code is 7 when an absent source
-# answered -1.
+fn _rs_directory(): i64 {
+    test_group("D the directory");
+    var more = vec_new();
+    vec_push(more, "RSW=1");
+    # The program would write into the directory the caller stands in: the scratch one.
+    assert_eq(sys_chdir(_dir), 0, "D the premise: this test stands in its scratch directory");
+    assert_eq(_rs_touch(_rs("absent")), 0 - 1, "D an absent directory is -1 (it was the program's 0)");
+    assert_eq(file_exists(_rs("ran")), 0, "D ... and the program did not run in the caller's");
+    var rc = regression_exec_in_dir3_env(_rs("absent"), "/bin/sh", "-c", "echo here > ran", 0, more, 0, &_env);
+    assert_eq(rc, 0 - 1, "D the _env form: the same");
+    assert_eq(file_exists(_rs("ran")), 0, "D ... and nothing ran");
+    file_write_all(_rs("file"), "x", 1);
+    assert_eq(_rs_touch(_rs("file")), 0 - 1, "D a file is no directory: -1");
+    assert_eq(_rs_touch(0), 0 - 1, "D no directory path at all");
+    assert_eq(file_exists(_rs("ran")), 0, "D ... and nothing ran for either");
+    xunlink(_rs("file"));
+    assert_eq(xmkdir(_rs("sub"), 0x1C0), 0, "D the premise: a directory");
+    assert_eq(_rs_touch(_rs("sub")), 0, "D a directory that is there: the program's 0");
+    assert_eq(file_exists(_rs("sub/ran")), 1, "D ... which ran in it");
+    xunlink(_rs("sub/ran"));
+    xrmdir(_rs("sub"));
+    rc = regression_exec_in_dir3("/", "/bin/sh", "-c", "exit 126", 0, 0, &_env);
+    assert_eq(rc, 126, "D a program that answers 126 itself: 126, not -1");
+    assert_eq(regression_exec_in_dir3("/", _rs("absent"), 0, 0, 0, 0, &_env), 127, "D an absent program is 127");
+    return 0;
+}
+
+# How many of fds 0 to 63 are open.
+fn _rs_open_fds(): i64 {
+    var n = 0;
+    for (var fd = 0; fd < 64; fd += 1) { if (sys_fcntl(fd, 1, 0) >= 0) { n += 1; } }       # F_GETFD
+    return n;
+}
+
+# In a forked copy with the fds of `mask` closed (bit 0 / 1 / 2 = fd 0 / 1 / 2): bit 0 of its exit code is an absent
+# directory answered -1, bit 1 a program's 126 answered 126, bit 2 an absent source answered -1.
 fn _rs_closed(mask): i64 {
     var pid = sys_fork();
     if (pid < 0) { return 0 - 1; }
@@ -96,8 +131,11 @@ fn _rs_closed(mask): i64 {
         if ((mask & 1) != 0) { sys_close(0); }
         if ((mask & 2) != 0) { sys_close(1); }
         if ((mask & 4) != 0) { sys_close(2); }
-        if (regression_pipe_to_bin("/bin/cat", _rs("absent"), &_env) == 0 - 1) { sys_exit(7); }
-        sys_exit(0);
+        var bits = 0;
+        if (_rs_touch(_rs("absent")) == 0 - 1) { bits = 1; }
+        if (regression_exec_in_dir3("/", "/bin/sh", "-c", "exit 126", 0, 0, &_env) == 126) { bits = bits | 2; }
+        if (regression_pipe_to_bin("/bin/cat", _rs("absent"), &_env) == 0 - 1) { bits = bits | 4; }
+        sys_exit(bits);
     }
     var wt, wv = wait_pid(pid);
     return result_unwrap_or(wt, wv, 0 - 1);
@@ -108,9 +146,12 @@ fn _rs_fds(): i64 {
     var ok = 0;
     for (var m = 0; m < 8; m += 1) { if (_rs_closed(m) == 7) { ok += 1; } }
     assert_eq(ok, 8, "F the answers with each set of fds 0, 1 and 2 closed");
-    var before = _rs_free_fd();
+    var before = _rs_open_fds();
+    _rs_touch(_rs("absent"));
+    _rs_touch("/nonexistent");
+    regression_exec_in_dir3("/", "/bin/sh", "-c", "exit 0", 0, 0, &_env);
     regression_pipe_to_bin("/bin/cat", _rs("absent"), &_env);
-    assert_eq(_rs_free_fd(), before, "F no verb leaves an fd open");
+    assert_eq(_rs_open_fds(), before, "F no verb leaves an fd open");
     return 0;
 }
 
@@ -118,7 +159,10 @@ fn _rs_all(): i64 {
     assert_eq(_dir_ok, 0, "a private 0700 directory under the temp base");
     if (_dir_ok != 0) { return 0; }
     _rs_source();
+    _rs_directory();
     _rs_fds();
+    sys_chdir("/");
+    xunlink(_rs("ran"));
     assert_eq(xrmdir(_dir), 0, "the scratch directory is empty at the end, and removed");
     return 0;
 }
@@ -130,6 +174,7 @@ fn _rs_all(): i64 {
 fn _rs_all(): i64 {
     test_group("Windows: no fork, so nothing runs");
     assert_eq(regression_pipe_to_bin("t.exe", "absent", &_env), 0 - 1, "an absent source is -1");
+    assert_eq(regression_exec_in_dir3("absent", "t.exe", 0, 0, 0, 0, &_env), 0 - 1, "an absent directory is -1");
     return 0;
 }
 #endif
@@ -137,6 +182,7 @@ fn _rs_all(): i64 {
 fn _rs_all(): i64 {
     test_group("cx: no pipe and no exec, so nothing runs");
     assert_eq(regression_pipe_to_bin("/bin/cat", "absent", &_env), 0 - 1, "an absent source is -1");
+    assert_eq(regression_exec_in_dir3("absent", "/bin/cat", 0, 0, 0, 0, &_env), 0 - 1, "an absent directory is -1");
     return 0;
 }
 #endif
