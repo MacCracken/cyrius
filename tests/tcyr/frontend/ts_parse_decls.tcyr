@@ -788,6 +788,13 @@ fn ts_parse_test_records() {
     assert_eq(_ts_parse_written("namespace N { type T = 1 }"), 0, "a namespace of types");
     assert_eq(_ts_parse_written("import { type A, b } from \"m\";"), 7, "a type-only specifier and its comma");
 
+    test_group("a type-only statement begins at its own first token");
+    _ts_parse_written("f()\ntype T = 1\n;g()");
+    assert_eq(TS_TOK_HAS(ts_base, 3, TS_TOKF_OWN), 1, "at `type`");
+    assert_eq(TS_TOK_HAS(ts_base, 4, TS_TOKF_OWN), 0, "not at its name");
+    _ts_parse_written("let a: T;");
+    assert_eq(TS_TOK_HAS(ts_base, 2, TS_TOKF_OWN), 0, "nor at an annotation");
+
     test_group("type arguments, or comparisons");
     assert_eq(_ts_parse_written("f<A<B<C>>>(d);"), 5, "closed by one token");
     assert_eq(_ts_parse_written("f<<T>(a: T) => T>(d);"), 5, "opened by one token");

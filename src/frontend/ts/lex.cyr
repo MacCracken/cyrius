@@ -82,7 +82,8 @@ var TS_TOKF_NL            = 0x100000000;   # a line break stands between this to
 var TS_TOKF_UNIQUE        = 0x200000000;   # the word `unique`
 var TS_TOKF_PRIM          = 0x400000000;   # the name of a primitive type: `number`, `any`, ...
 var TS_TOKF_ERASED        = 0x800000000;   # type-only: the parser consumed it and the JavaScript has none of it
-var TS_TOKF_KIND1         = 0x1000000000;  # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
+var TS_TOKF_OWN           = 0x1000000000;  # the first token of a type-only statement or class member
+var TS_TOKF_KIND1         = 0x2000000000;  # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
 
 # ================================================================
 # Token type enum — TypeScript

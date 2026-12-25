@@ -49,13 +49,13 @@
 # mutant: colon_is_a_type src/frontend/ts/parse.cyr TS_LOOKAHEAD_IS_ARROW_AT "var owner = TS_PAREN_COLON_OWNER(ts_base, start);" => "var owner = 0;" -> "N conditional-arrow"
 # mutant: arrow_past_a_line src/frontend/ts/parse.cyr TS_STMT_ENDS_BEFORE "    if (TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) { return 0; }\n" => "    if (i >= 0) { return 0; }\n" -> "N conditional-line"
 # mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {" => "if (local_name < 0) {" -> "R import"
-# mutant: take_accepts_all src/backend/js/emit.cyr _tk "if (_tk_peek(ts_base) != kind) { _js_bad = _js_ti; return 0; }" => "_tk_peek(ts_base);" -> "B rest-of-line"
+# mutant: take_accepts_all src/backend/js/emit.cyr _tk "if (TS_PEEKT(ts_base, i) != kind) { _js_bad = i; return 0; }" => "" -> "B rest-of-line"
 # mutant: taken_unwritten src/backend/js/emit.cyr _ej_member_mods "\"static \"" => "\"\"" -> "C field"
 # mutant: static_unrecorded src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "flags = flags | TS_ASTF_STATIC;" => "" -> "C static-fn"
 # mutant: getter_unrecorded src/frontend/ts/parse.cyr TS_PARSE_CLASS_MEMBER_IN "flags = flags | TS_ASTF_GET;" => "" -> "C getter"
 # mutant: generator_unrecorded src/frontend/ts/parse.cyr TS_PARSE_DECL_FUNCTION "if (fn_gen == 1) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_GEN); }" => "" -> "N yields"
 # mutant: label_erased src/frontend/ts/parse.cyr TS_PARSE_STMT_IN "TS_AST_SET_PAYLOAD(ts_base, lb_n, 0, lb_v);" => "" -> "D label"
-# mutant: semi_invented src/backend/js/emit.cyr _tk_semi "    _js_bad = _js_ti;\n    _js_bad_semi = 1;\n" => "" -> "B two-statements"
+# mutant: semi_invented src/backend/js/emit.cyr _tk_semi "    _js_bad = end;\n    _js_bad_semi = 1;\n" => "" -> "B two-statements"
 # mutant: type_left_behind src/frontend/ts/parse.cyr TS_PARSE_ERASED_END "if (_ts_bad_end < 0) { _ts_bad_end = i; }" => "" -> "B type-then-type"
 # mutant: decorator_unnamed src/frontend/ts/parse.cyr TS_PARSE_DECORATOR_LIST "TS_PARSE_UNSUPPORTED(ts_base, \"a decorator\");" => "" -> "B decorator"
 # mutant: private_unnamed src/backend/js/emit.cyr TS_JS_REFUSE_PARSE "{ TS_PARSE_UNSUPPORTED(ts_base, \"a private name\"); }" => "{ }" -> "B private-member"
@@ -91,9 +91,11 @@
 # mutant: point_needs_a_digit src/frontend/ts/lex.cyr TS_BEGINS_NUMBER "if (load8(src + p) == 46) { return TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 1)); }" => "" -> "N number-point"
 # mutant: point_left_behind src/frontend/ts/lex.cyr TS_EMIT_INT "if (end < src_len && load8(src + end) == 46) {" => "if (end < src_len && load8(src + end) == 46 && TS_ISDIGIT(load8(src + end + 1)) == 1) {" -> "N number-point"
 # mutant: conditional_chains src/frontend/ts/lex.cyr TS_LEX_OP_QUESTION "if (c1 == 46 && TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 2)) == 0) {" => "if (c1 == 46) {" -> "N number-conditional"
-# mutant: any_tag_closes src/backend/js/emit.cyr _ej_jsx "            _js_bad = _js_ti;\n" => "" -> "B jsx-close"
+# mutant: any_tag_closes src/backend/js/emit.cyr _ej_jsx "{ _js_bad = _js_ti; }" => "{ }" -> "B jsx-close"
 # mutant: division_is_a_regex src/frontend/ts/parse.cyr TS_AFTER_TYPE_ARGS "if (t == TS_TOK_REGEX) {" => "if (t < 0) {" -> "B divided-type-args"
 # mutant: static_modifies_twice src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "(flags & TS_ASTF_STATIC) != 0) { next_ok = 0; }" => "(flags & TS_ASTF_STATIC) != 0) { }" -> "N static-twice"
+# mutant: semicolon_past_a_type src/frontend/ts/parse.cyr TS_PARSE_ERASE_OWN "store64(at, load64(at) | TS_TOKF_OWN);" => "" -> "N type-between"
+# mutant: string_becomes_directive src/backend/js/emit.cyr _ej_item "{ _ej(59); }" => "{ }" -> "N no-directive"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -145,6 +147,7 @@ private-method|class C {\n  static async #m() {}\n}|line 2: a private name is no
 private-member|class C { m() { return this.#p; } }|line 1: a private name is not supported
 private-in|class C { static m(o) { return #p in o; } }|line 1: a private name is not supported
 accessor|class C { accessor x = 1; }|line 1: expected ';' before 'x'
+type-on-the-line|f() type T = 1;|line 1: expected ';' before 'type'
 two-statements|f() g()|line 1: expected ';' before 'g'
 using|{\n  using a = f();\n}|line 2: expected ';' before 'a'
 tagged|const x = tag`a`;|line 1: a tagged template is not supported
@@ -165,7 +168,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 32 ] || bad "B: $nb rows (floor 32)"
+[ "$nb" -ge 33 ] || bad "B: $nb rows (floor 33)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -367,6 +370,11 @@ interface-by-default|export default interface P { a: 1 }\nf();|f();\n
 type-and-value|const T = 1;\ntype T = 2;\nexport { T };\nexport default T;|const T = 1;\nexport { T };\nexport default T;\n
 type-and-pattern|const { a: [T], ...U } = o;\ntype T = 2;\ntype U = 3;\nexport { T, U };|const { a: [T], ...U } = o;\nexport { T, U };\n
 type-only-body|if (a) type T = 1;\nelse interface I {}\nfor (;;) type T = 1;\nwhile (a) type T = 1;\nl: type T = 1;\nf();|if (a) ; else ;\nfor (; ; ) ;\nwhile (a) ;\nl: ;\nf();\n
+type-between|f()\ntype T = 1\n;[1].map(g)\nlet a = b as T\ninterface I {};\ndo {} while (a)\ntype U = 1;\n;(b)|f();\n[1].map(g);\nlet a = b;\ndo {\n} while (a);\n(b);\n
+type-between-members|class C {\n  a = 1\n  declare b: 1\n  ;["c"] = 2\n}|class C {\n  a = 1;\n  ["c"] = 2;\n}\n
+type-lines|let a = b as\n  T\n  ;\nlet c: T\n  ;|let a = b;\nlet c;\n
+default-semicolon|export default function f() {};\nexport default class {};\nexport default async function () {}\ntype T = 1\n;[1]|export default function f() {\n}\nexport default class {\n}\nexport default async function () {\n}\n[1];\n
+no-directive|;"use strict";\nf();|;\n"use strict";\nf();\n
 empty-body|while (f());\nfor (;;);\nif (a); else;\n;;g();|while (f()) ;\nfor (; ; ) ;\nif (a) ; else ;\ng();\n
 loop-head-closure|for (a = () => { var x = 1; f(x) };;) {}|for (a = () => {\n  var x = 1;\n  f(x);\n}; ; ) {\n}\n
 abstract-default|export default abstract\nclass A {}|export default abstract;\nclass A {\n}\n
@@ -383,10 +391,10 @@ pattern-keys|const { "a": b, [c]: d = 1, 2: e } = o, [, f, , ] = p;|const { "a":
 return-types|f = (a): P<Q<number>> => a;\nf = (a): P<Q<R<S>>> => a;\nf = (): (string \0174 null) => a;\nf = (): (true extends A ? B : C) => a;\nf = (): ((b: 1) => 2) => a;\nf = (): (b: 1) => 2 => a;\nf = c ? (a): P<Q<R>> => a : b >> d;|f = (a) => a;\nf = (a) => a;\nf = () => a;\nf = () => a;\nf = () => a;\nf = () => a;\nf = c ? (a) => a : b >> d;\n
 function-types|let a: (a) => 1, b: ({ a, b: [c] }: T) => 1, c: (...a) => 1, d: () => 1, e: (this: A) => 1, f: ([a]) => 1, g: (a?) => 1, h: (public: 1) => 2, i: (A \0174 B)[], j: (A);|let a, b, c, d, e, f, g, h, i, j;\n
 as-compared|f(a as number < 3, b as any as unknown <= 4);\nif (a as string < b) f();|f(a < 3, b <= 4);\nif (a < b) f();\n
-as-line-compared|let a: Foo\n<T>(x) => x;|let a;\n(x) => x;\n
+as-line-compared|let a: Foo\n<T>(x) => x;\nc = a as Foo\n< b;|let a;\n(x) => x;\nc = a < b;\n
 bases|class A extends b.C<T> {}\nclass B extends f(C) implements I, J<K> {}\nclass D extends (E as any) {}\nx = class extends null {}|class A extends b.C {\n}\nclass B extends f(C) {\n}\nclass D extends (E) {\n}\nx = class extends null {\n};\n
 ROWS
-[ "$nn" -ge 91 ] || bad "N: $nn rows (floor 91)"
+[ "$nn" -ge 96 ] || bad "N: $nn rows (floor 96)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.

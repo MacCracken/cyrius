@@ -520,6 +520,14 @@ fn TS_PARSE_ERASE(ts_base, from): i64 {
     return 0;
 }
 
+# The statement or class member of the tokens [from, current) has no JavaScript.
+fn TS_PARSE_ERASE_OWN(ts_base, from): i64 {
+    TS_PARSE_ERASE(ts_base, from);
+    var at = ts_base + TS_TOK_LINES_OFF + from * 8;
+    store64(at, load64(at) | TS_TOKF_OWN);
+    return TS_PARSE_ERASED_END(ts_base);
+}
+
 # Consume the current token as type-only.
 fn TS_PARSE_CONSUME_ERASED(ts_base): i64 {
     TS_PARSE_CONSUME(ts_base);
@@ -3814,7 +3822,7 @@ fn TS_PARSE_CLASS_MEMBER(ts_base): i64 {
     var from = TS_PARSE_IDX(ts_base);
     var m = TS_PARSE_CLASS_MEMBER_IN(ts_base);
     if (m < 0) { return 0 - 1; }
-    if (TS_AST_HAS(ts_base, m, TS_ASTF_ERASED) == 1) { TS_PARSE_ERASE(ts_base, from); TS_PARSE_ERASED_END(ts_base); }
+    if (TS_AST_HAS(ts_base, m, TS_ASTF_ERASED) == 1) { TS_PARSE_ERASE_OWN(ts_base, from); }
     return m;
 }
 
@@ -4291,13 +4299,12 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
                 what = TS_PARSE_DECL_CLASS(ts_base);
             } else {
                 what = TS_PARSE_ASSIGN(ts_base);
-                TS_PARSE_OPT_SEMI(ts_base);
             }
         } else {
             what = TS_PARSE_ASSIGN(ts_base);
-            TS_PARSE_OPT_SEMI(ts_base);
         }
         if (what < 0) { return 0 - 1; }
+        TS_PARSE_OPT_SEMI(ts_base);
         var dn = TS_AST_PUSH(ts_base, TS_AST_EXPORT_DEFAULT, 0);
         if (dn < 0) { return 0 - 1; }
         TS_AST_SET_PAYLOAD(ts_base, dn, 0, what);
@@ -4706,7 +4713,7 @@ fn TS_PARSE_STMT(ts_base): i64 {
     var from = TS_PARSE_IDX(ts_base);
     var n = TS_PARSE_STMT_IN(ts_base);
     if (n < 0) { return 0 - 1; }
-    if (TS_STMT_IS_ERASED(ts_base, n) == 1) { TS_PARSE_ERASE(ts_base, from); TS_PARSE_ERASED_END(ts_base); }
+    if (TS_STMT_IS_ERASED(ts_base, n) == 1) { TS_PARSE_ERASE_OWN(ts_base, from); }
     return n;
 }
 

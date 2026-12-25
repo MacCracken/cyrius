@@ -1302,6 +1302,33 @@ fn ts_lex_test_keyword_names() {
     return 0;
 }
 
+fn ts_lex_test_numbers() {
+    var n = 0;
+    test_group("a number is one token");
+    n = _ts_lex_p12_test_lex("10n 0xFFn 1_000n");
+    assert_eq(n, 4, "three big integers");
+    assert_eq(TS_PEEKT(ts_base, 0), TS_TOK_INT, "10n");
+    assert_eq(_ts_lex_kw_span(0), 3, "the n is in its text");
+    n = _ts_lex_p12_test_lex(".5 1. 1.e3 -.5e-3");
+    assert_eq(n, 6, "a point with no digit on one side");
+    assert_eq(TS_PEEKT(ts_base, 0), TS_TOK_FLOAT, ".5");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_FLOAT, "1.");
+    assert_eq(TS_PEEKT(ts_base, 2), TS_TOK_FLOAT, "1.e3");
+    n = _ts_lex_p12_test_lex("1..a");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_DOT, "a member of 1.");
+    n = _ts_lex_p12_test_lex("a?.5:b");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_QUESTION, "a conditional");
+    n = _ts_lex_p12_test_lex("a?.b");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_Q_DOT, "an optional member");
+
+    test_group("a name right after a number is an error");
+    assert_eq(_ts_lex_p12_test_lex("1abc"), 0 - 1, "1abc");
+    assert_eq(TS_GETERR(ts_base), 20, "its code");
+    assert_eq(_ts_lex_p12_test_lex("1.5n"), 0 - 1, "1.5n");
+    assert_eq(_ts_lex_p12_test_lex("1.a"), 0 - 1, "1.a");
+    return 0;
+}
+
 ts_lex_test_ts_lex_p12();
 ts_lex_test_ts_lex_p13();
 ts_lex_test_ts_lex_p14();
@@ -1309,6 +1336,7 @@ ts_lex_test_ts_lex_p15();
 ts_lex_test_ts_lex_p16();
 ts_lex_test_ts_lex_p43();
 ts_lex_test_keyword_names();
+ts_lex_test_numbers();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

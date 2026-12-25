@@ -57,8 +57,7 @@ var _type_count = 0;
 # error by itself: the next take finds the wrong token, the file is refused by that token's name and line, and
 # nothing is written. It used to vanish: `static`, `*`, a label or a base class was parsed, not recorded, not
 # written, exit 0.
-var _js_ti = 0;                # the next source token to take
-var _js_nl = 0;                # a line break stands between the last token taken and _js_ti
+var _js_ti = 0;                # the token after the last one taken
 var _js_last = 0;              # the kind of the last token taken
 var _js_bad = 0 - 1;           # the token the output cannot account for, or -1
 var _js_bad_semi = 0;          # ... because a statement ends there with no `;` and no line break
@@ -66,27 +65,29 @@ var _js_bad_parse = 0;         # ... because the parser stopped there
 var _js_unsup = 0;             # a construct with no JavaScript here: its name, and its line below
 var _js_unsup_line = 0;
 
-# Step over type-only tokens.
-fn _tk_skip(ts_base): i64 {
-    while (TS_TOK_HAS(ts_base, _js_ti, TS_TOKF_ERASED) == 1) {
-        if (TS_TOK_HAS(ts_base, _js_ti, TS_TOKF_NL) == 1) { _js_nl = 1; }
-        _js_ti = _js_ti + 1;
-    }
-    if (TS_TOK_HAS(ts_base, _js_ti, TS_TOKF_NL) == 1) { _js_nl = 1; }
-    return 0;
+# The index of the next token that is no type's. Asking moves nothing: only a take does.
+fn _tk_next(ts_base): i64 {
+    var i = _js_ti;
+    while (TS_TOK_HAS(ts_base, i, TS_TOKF_ERASED) == 1) { i = i + 1; }
+    return i;
 }
 
-# The kind of the next token to take.
-fn _tk_peek(ts_base): i64 { _tk_skip(ts_base); return TS_PEEKT(ts_base, _js_ti); }
+# Its kind.
+fn _tk_peek(ts_base): i64 { return TS_PEEKT(ts_base, _tk_next(ts_base)); }
+
+# Token `i` is taken.
+fn _tk_taken(ts_base, i): i64 {
+    _js_last = TS_PEEKT(ts_base, i);
+    _js_ti = i + 1;
+    return 1;
+}
 
 # Take the next token, which is a `kind`.
 fn _tk(ts_base, kind): i64 {
     if (_js_bad >= 0) { return 0; }
-    if (_tk_peek(ts_base) != kind) { _js_bad = _js_ti; return 0; }
-    _js_last = kind;
-    _js_ti = _js_ti + 1;
-    _js_nl = 0;
-    return 1;
+    var i = _tk_next(ts_base);
+    if (TS_PEEKT(ts_base, i) != kind) { _js_bad = i; return 0; }
+    return _tk_taken(ts_base, i);
 }
 
 # Take the next token, a `kind`, and write its text `s`. The two are one call: a token that is taken and not
@@ -107,22 +108,41 @@ fn _tk_if(ts_base, kind): i64 {
 # Take the name / literal / template chunk whose span is `span`.
 fn _tk_span(ts_base, span): i64 {
     if (_js_bad >= 0) { return 0; }
-    _tk_skip(ts_base);
+    var i = _tk_next(ts_base);
     # A span of 0 is a name the front end lost: nothing to write, so nothing to accept.
-    if (span == 0 || load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8) != span) { _js_bad = _js_ti; return 0; }
-    _js_last = TS_PEEKT(ts_base, _js_ti);
-    _js_ti = _js_ti + 1;
-    _js_nl = 0;
-    return 1;
+    if (span == 0 || load64(ts_base + TS_TOK_VALUES_OFF + i * 8) != span) { _js_bad = i; return 0; }
+    return _tk_taken(ts_base, i);
+}
+
+# The index of the token after the statement being written: past the type-only tokens at its end, but not into
+# a type-only statement or member behind it. A `;` past that one is not this one's (`f()` / `interface I {};`).
+fn _tk_after(ts_base): i64 {
+    var i = _js_ti;
+    while (TS_TOK_HAS(ts_base, i, TS_TOKF_ERASED) == 1 && TS_TOK_HAS(ts_base, i, TS_TOKF_OWN) == 0) { i = i + 1; }
+    return i;
+}
+
+# Take the statement's own `;`, when it has one: 1 taken, 0 not there.
+fn _tk_own_semi(ts_base): i64 {
+    if (_js_bad >= 0) { return 0; }
+    var i = _tk_after(ts_base);
+    if (TS_PEEKT(ts_base, i) != TS_TOK_SEMI) { return 0; }
+    return _tk_taken(ts_base, i);
 }
 
 # The end of a statement: its `;`, or a place where JavaScript supplies one (a line break, `}`, the end).
 fn _tk_semi(ts_base): i64 {
     if (_js_bad >= 0) { return 0; }
-    var t = _tk_peek(ts_base);
-    if (t == TS_TOK_SEMI) { return _tk(ts_base, TS_TOK_SEMI); }
-    if (_js_nl == 1 || t == TS_TOK_RBRACE || t == TS_TOK_EOF) { return 0; }
-    _js_bad = _js_ti;
+    if (_tk_own_semi(ts_base) == 1) { return 0; }
+    var end = _tk_after(ts_base);
+    var t = TS_PEEKT(ts_base, end);
+    if (t == TS_TOK_RBRACE || t == TS_TOK_EOF) { return 0; }
+    var i = _js_ti;
+    while (i <= end) {
+        if (TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 1) { return 0; }
+        i = i + 1;
+    }
+    _js_bad = end;
     _js_bad_semi = 1;
     return 0;
 }
@@ -133,9 +153,8 @@ fn _ej_semi(ts_base): i64 { _tk_semi(ts_base); _ej(59); return 0; }
 # A construct this emitter has no JavaScript for: the file is refused by `what`.
 fn _ej_unsupported(ts_base, what): i64 {
     if (_js_unsup == 0) {
-        _tk_skip(ts_base);
         _js_unsup = what;
-        _js_unsup_line = TS_PEEKLINE(ts_base, _js_ti);
+        _js_unsup_line = TS_PEEKLINE(ts_base, _tk_next(ts_base));
     }
     return 0;
 }
@@ -418,7 +437,12 @@ fn _ej_list_nl(ts_base, src, off): i64 {
 # One statement or class member of a list. A lone `;` in a list means nothing (as a loop's body it does:
 # _TS_JS writes it there).
 fn _ej_item(ts_base, src, c): i64 {
-    if (TS_AST_KIND(ts_base, c) == TS_AST_STMT_EMPTY) { return _tk(ts_base, TS_TOK_SEMI); }
+    if (TS_AST_KIND(ts_base, c) == TS_AST_STMT_EMPTY) {
+        _tk(ts_base, TS_TOK_SEMI);
+        # ... but before a string: `; "use strict"` is no directive, and without the `;` it would be one
+        if (_tk_peek(ts_base) == TS_TOK_STRING) { _ej(59); }
+        return 0;
+    }
     _TS_JS(ts_base, src, c);
     return 0;
 }
@@ -437,7 +461,6 @@ fn _ej_body(ts_base, src, off): i64 {
     _js_ind = _js_ind + 1;
     _ej_list_nl(ts_base, src, off);
     _js_ind = _js_ind - 1;
-    while (_tk_if(ts_base, TS_TOK_SEMI) == 1) { }
     _ej_nl();
     _tw(ts_base, TS_TOK_RBRACE, "}");
     return 0;
@@ -571,8 +594,9 @@ fn _ej_jsx(ts_base, src, idx): i64 {
         _ej_jsx_children(ts_base, src, body);
         _tk(ts_base, TS_TOK_JSX_CLOSE_START);
         # `<b>x</c>` closes nothing
-        if (_js_bad < 0 && _span_eq(src, name_span, load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8)) == 0) {
-            _js_bad = _js_ti;
+        if (_js_bad < 0) {
+            var shut = load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8);
+            if (_span_eq(src, name_span, shut) == 0) { _js_bad = _js_ti; }
         }
         _tk(ts_base, TS_TOK_JSX_TAG_NAME);
         _tk(ts_base, TS_TOK_JSX_CLOSE_END);
@@ -965,7 +989,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
         _tw(ts_base, TS_TOK_KW_DO, "do "); _ej_sub(ts_base, src, p0);
         _tw(ts_base, TS_TOK_KW_WHILE, " while ");
         _ej_cond(ts_base, src, p1);
-        _tk_if(ts_base, TS_TOK_SEMI); _ej(59);     # JavaScript supplies this one on the same line too
+        _tk_own_semi(ts_base); _ej(59);     # JavaScript supplies this one on the same line too
         return 0;
     }
     if (k == TS_AST_STMT_RETURN) {
@@ -1072,7 +1096,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
         # A function or a class ends itself; an expression needs its `;`, or the next line joins it.
         var dk = TS_AST_KIND(ts_base, p0);
         if (dk != TS_AST_DECL_FUNCTION && dk != TS_AST_DECL_CLASS) { _ej_semi(ts_base); }
-        else { _tk_if(ts_base, TS_TOK_SEMI); }
+        else { _tk_own_semi(ts_base); }
         # `interface P {}` + `export default P`: the name of a type is no value to export
         if (dk == TS_AST_EXPR_IDENT) {
             if (_is_only_type(ts_base, src, TS_AST_PAYLOAD(ts_base, p0, 0)) == 1) { _js_len = before; }
@@ -1121,13 +1145,13 @@ fn _ej_import_attrs(ts_base, src, at): i64 {
     _ej(32); _ej_name(ts_base, src, load64(ts_base + TS_TOK_VALUES_OFF + at * 8));
     _tw(ts_base, TS_TOK_LBRACE, " {");
     while (_js_bad < 0 && _tk_peek(ts_base) != TS_TOK_RBRACE) {
-        var t = TS_PEEKT(ts_base, _js_ti);
-        var v = load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8);
+        var t = _tk_peek(ts_base);
+        var v = load64(ts_base + TS_TOK_VALUES_OFF + _tk_next(ts_base) * 8);
         if (t == TS_TOK_COLON) { _tw(ts_base, t, ":"); }
         elif (t == TS_TOK_COMMA) { _tw(ts_base, t, ","); }
         elif (t == TS_TOK_STRING) { _ej(32); _ej_string(ts_base, src, v); }
         elif (TS_IS_NAME_TOK(t) == 1) { _ej(32); _ej_name(ts_base, src, v); }
-        else { _js_bad = _js_ti; }
+        else { _js_bad = _tk_next(ts_base); }
     }
     _tw(ts_base, TS_TOK_RBRACE, " }");
     return 0;
@@ -1475,7 +1499,6 @@ fn TS_JS_EMIT(ts_base, src): i64 {
     _js_full = 0;
     _js_walk_err = 0;
     _js_ti = 0;
-    _js_nl = 0;
     _js_bad = _ts_bad_end;
     _js_bad_semi = 0;
     if (_js_bad >= 0) { _js_bad_semi = 1; }
