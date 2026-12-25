@@ -16,19 +16,20 @@
 #
 # ROWS
 #   G1  x86_64 Linux: tests/tcyr/crossos/async_wait_fd_deadline.tcyr under timeout(1), `<N> passed,
-#       0 failed` with N at its floor (92) — D1 - D15 (the file's header names them; D12 the plain
+#       0 failed` with N at its floor (99) — D1 - D15, D17, D18 (the file's header names them; D12 the plain
 #       async_wait_writable / async_wait_rw parks and async_wait_rw_ms, on a full socket; D13 twelve
 #       sockets ready before their deadlines, looked at after them; D14 a regular file at its end; D15 an
-#       interval's ticks beside a park that expires, 6.8.2)
-#   G2  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same, floor 92
-#   G3  Windows under wine (a named SKIP without it): the same built for PE, floor 93 (D5 (a) skips
+#       interval's ticks beside a park that expires, 6.8.2; D17 two directions of one socket, D18 a park
+#       longer than the clock can count to, 6.8.4)
+#   G2  aarch64 Linux under qemu-aarch64 (a named SKIP without it): the same, floor 99
+#   G3  Windows under wine (a named SKIP without it): the same built for PE, floor 100 (D5 (a) skips
 #       by name there: a cancelled AFD poll drains through the port; D15 has two rows more)
 #   G4  cx (cycc_cx + cxvm from this tree): the file builds and runs its named SKIP (cxvm serves no
 #       epoll wait) — an assert_skip, graded '0 failed, 1+ skipped' — exit 0
 #   G5  agnos: a probe that parks with the three _ms forms and asks async_timed_out builds for agnos
 #       (CYRIUS_TARGET_AGNOS=1) — the surface links there (the arm answers 0: no reactor)
 # Every other host target runs the same .tcyr on its hardware (the cross-OS legs: ecb, ach, cass, pi).
-# The Macs run 96: D14 has a row more there, and D16 is theirs.
+# The Macs run 103: D14 has a row more there, and D16 is theirs.
 #
 # MUTANTS (6.7.21 async Y2, 2026-12-14, wine 11.23; each in a scratch copy of the tree):
 #   lib/async.cyr's step polls with -1 again and      RED G1 G2 — D1 - D6, D9 FAIL (each bounded by
@@ -117,7 +118,7 @@ mkdir -p "$T/g1"
 "$CC" < "$TC" > "$T/g1/t" 2> "$T/g1/build"; chmod +x "$T/g1/t"
 if [ -s "$T/g1/t" ]; then
     rc=0; ( cd "$T/g1" && timeout 120 ./t > out 2>&1 ) || rc=$?
-    _grade "G1 x86_64 Linux" "$T/g1" "$rc" 92
+    _grade "G1 x86_64 Linux" "$T/g1" "$rc" 99
 else bad "G1: $TC does not build: $(grep -m2 error "$T/g1/build" | tr '\n' ' ')"; fi
 
 # G2 — aarch64 Linux under qemu-aarch64.
@@ -131,7 +132,7 @@ else
         "$T/cycc_a64" < "$TC" > "$T/g2/t" 2> "$T/g2/build"; chmod +x "$T/g2/t"
         if [ -s "$T/g2/t" ]; then
             rc=0; ( cd "$T/g2" && timeout 120 qemu-aarch64 ./t > out 2>&1 ) || rc=$?
-            _grade "G2 aarch64 (qemu-aarch64)" "$T/g2" "$rc" 92
+            _grade "G2 aarch64 (qemu-aarch64)" "$T/g2" "$rc" 99
         else bad "G2: $TC does not build for aarch64: $(grep -m2 error "$T/g2/build" | tr '\n' ' ')"; fi
     fi
 fi
@@ -147,7 +148,7 @@ else
         rc=0
         ( cd "$T/g3" && WINEPREFIX="$WP" HOME="$T/whome" XDG_CACHE_HOME="$T/whome/.cache" WINEDEBUG=-all \
             timeout 240 wine ./t.exe > out 2>&1 ) || rc=$?
-        _grade "G3 Windows (wine)" "$T/g3" "$rc" 93
+        _grade "G3 Windows (wine)" "$T/g3" "$rc" 100
     fi
 fi
 

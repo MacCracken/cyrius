@@ -59,6 +59,9 @@
 #       them all. Cancelled from inside its call, with ticks still owed on Windows, it makes no more
 #   D16 (macOS) the step that ends a park returns although 2000 intervals of 1 ms refill the kqueue faster
 #       than it is read: an expiry that polls until the kqueue is empty never does
+#   D17 a writer parks on a socket with room, then a reader on the same one, both with 2 s: the writer is woken at once.
+#       epoll holds ONE mask an fd: a reader that registered its own direction alone took the writer's away. 6.8.4
+#   D18 a park of 2^64 ns, in ms, has no deadline: the product wraps to less than a millisecond. 6.8.4
 # agnos (no reactor: its reads block) and cx (cxvm serves no epoll wait) skip by name.
 include "lib/assert.cyr"
 include "lib/alloc.cyr"
@@ -759,6 +762,41 @@ fn test_d15(): i64 {
     return 0;
 }
 
+fn test_d17(): i64 {
+    test_group("D17 a reader that parks on a writer's socket leaves the writer its wake");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D17 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    var wr = _dl_ctx(rt, s, 2000, 1, 0 - 1, 1);    # nothing is sent to s
+    var ww = _dl_ctx(rt, s, 2000, 4, 0 - 1, 2);    # and it has room
+    var hr = _dl_spawn(rt, wr);                    # run newest first: ww parks first, then wr
+    var hw = _dl_spawn(rt, ww);
+    assert_eq(async_with_timeout(rt, hw, 5000), 1, "D17 the writer finished");
+    assert(_dl_ms(ww) < 1000, "D17 ... at once, not at its 2 s deadline");
+    assert_eq(async_with_timeout(rt, hr, 50), 0, "D17 ... and the reader is still parked");
+    async_run(rt);
+    _dl_close(c, s);
+    return 0;
+}
+
+fn test_d18(): i64 {
+    test_group("D18 a park longer than the clock can count to has no deadline");
+    var c = _dl_pair();
+    var s = _dl_peer;
+    assert(c >= 0, "D18 a loopback pair");
+    if (c < 0) { return 0; }
+    var rt = async_new();
+    var w = _dl_ctx(rt, s, 18446744073710, 1, 0 - 1, 1);    # in ns 2^64 + 448384
+    var h = _dl_spawn(rt, w);
+    assert_eq(async_with_timeout(rt, h, 100), 0, "D18 2^64 ns: still parked after 100 ms");
+    assert_eq(load64(w + 24), 1, "D18 ... having run once");
+    async_run(rt);
+    _dl_close(c, s);
+    return 0;
+}
+
 #ifdef CYRIUS_TARGET_MACOS
 fn _dl_nop(arg): i64 { return 0; }
 
@@ -820,6 +858,8 @@ test_d15();
 #ifdef CYRIUS_TARGET_MACOS
 test_d16();
 #endif
+test_d17();
+test_d18();
 #endif
 #endif
 var r = assert_summary();
