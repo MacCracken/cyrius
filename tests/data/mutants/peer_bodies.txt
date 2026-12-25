@@ -1,0 +1,13 @@
+# peer_bodies.txt — 6.8.4: bodies that several platform files of the standard library share, each once: a defect in one
+# is a defect on every target that calls it. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+# lib/syscalls_linux_common.cyr: the signal-set, epoll-event and timer helpers of the x86_64, aarch64, riscv64 and macOS
+# syscall peers. The seventh fn, _lc_dup2_by_dup3, is in no x86_64 program: its mutant is in the header of
+# tests/gates/platform/riscv64_peer_calls.sh, as the event's size is.
+sigset_new_is_not_empty lib/syscalls_linux_common.cyr _lc_sigset_new "store64(set, 0);" => "store64(set, 1);" -> crossos/signal_timer_helpers.tcyr "sigset_new is the empty set"
+sigset_add_is_one_off lib/syscalls_linux_common.cyr _lc_sigset_add "(1 << (signum - 1))" => "(1 << signum)" -> crossos/signal_timer_helpers.tcyr "sigset_add sets bit signal - 1, and keeps the others"
+sigset_add_forgets lib/syscalls_linux_common.cyr _lc_sigset_add "mask = mask | (1" => "mask = (1" -> crossos/signal_timer_helpers.tcyr "sigset_add sets bit signal - 1, and keeps the others"
+sigset_has_is_one_off lib/syscalls_linux_common.cyr _lc_sigset_has "(1 << (signum - 1))" => "(1 << signum)" -> crossos/signal_timer_helpers.tcyr "sigset_has a signal that was added"
+event_loses_its_data lib/syscalls_linux_common.cyr _lc_epoll_event_new "epoll_event_set(ev, events, data)" => "epoll_event_set(ev, events, 0)" -> crossos/epoll_event_readers.tcyr "epoll_event_data reads all 64 data bits back"
+timerspec_first_is_the_interval lib/syscalls_linux_common.cyr _lc_timerspec_new "store64(ts + 16, initial_sec);" => "store64(ts + 16, interval_sec);" -> crossos/signal_timer_helpers.tcyr "timerspec_new: the interval's seconds, then the first"
+drain_counts_nothing lib/syscalls_linux_common.cyr _lc_timerfd_drain "if (n == 8) { return load64(&buf); }" => "" -> crossos/signal_timer_helpers.tcyr "timerfd_drain answers how often it fired"
+drain_answers_the_errno lib/syscalls_linux_common.cyr _lc_timerfd_drain "return 0;" => "return n;" -> crossos/signal_timer_helpers.tcyr "timerfd_drain of no descriptor is 0"

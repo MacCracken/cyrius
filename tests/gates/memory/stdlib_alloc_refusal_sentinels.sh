@@ -21,7 +21,7 @@
 #   * boxed_new's check                         -> rc 139 (stored through the refused alloc)
 #   * sha1's `w` check (k=2)                    -> rc 139 (6.7.19: sha1 allocates nothing; its rows
 #     pin that — restoring a heap buffer there fails them "allocated MORE")
-#   * sigset_new's check (syscalls_x86_64_linux) -> rc 139
+#   * sigset_new's check (in _lc_sigset_new, lib/syscalls_linux_common.cyr, since 6.8.4) -> rc 139
 #   * chan_new's check (6.7.22: one lib/freelist.cyr block, refused through fl_fail_after; it was
 #     three alloc()s, the `buf` one's check removed -> rc 1)   -> rc 139; its block back on alloc()
 #     -> rc 1, "allocated MORE"
