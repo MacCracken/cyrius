@@ -4125,6 +4125,13 @@ fn TS_SPEC_TYPE_IS_MODIFIER(ts_base): i64 {
     return TS_IS_NAME_TOK(TS_PARSE_PEEK_AHEAD(ts_base, 3));
 }
 
+# Behind a specifier: its comma, or the `}` that ends the list. The emitter writes a comma between two of them, so
+# `{ a, b c }`, a slip in the source, came out as one import more. CHANGELOG [6.8.4]
+fn TS_PARSE_SPEC_END(ts_base): i64 {
+    if (TS_PARSE_PEEK(ts_base) == TS_TOK_RBRACE) { return 0; }
+    return TS_PARSE_EXPECT(ts_base, TS_TOK_COMMA);
+}
+
 # Parse an export's `{ a, b as c, type T }`. Caller has consumed the `{`.
 # Returns children-array offset (terminated by -1).
 # _ts_spec_reserved: the token index of a specifier whose LOCAL side is a reserved word, or -1.
@@ -4170,9 +4177,7 @@ fn TS_PARSE_IMPORT_NAMED_LIST(ts_base): i64 {
         TS_AST_SET_PAYLOAD(ts_base, spec, 0, imp_name);
         TS_AST_SET_PAYLOAD(ts_base, spec, 1, local_name);
         if (sp_type == 0) { TS_CST_PUSH(spec); }
-        if (TS_PARSE_PEEK(ts_base) == TS_TOK_COMMA) {
-            TS_PARSE_CONSUME(ts_base);
-        }
+        if (TS_PARSE_SPEC_END(ts_base) < 0) { return 0 - 1; }
         if (sp_type == 1) { TS_PARSE_ERASE(ts_base, sp_from); }
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
@@ -4221,9 +4226,10 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
             si = si + 1;
             have_specs = 1;
             # Optional ", { ... }" or ", * as ns"
-            if (TS_PARSE_PEEK(ts_base) == TS_TOK_COMMA) {
-                TS_PARSE_CONSUME(ts_base);
-            }
+            var more = TS_PARSE_MATCH(ts_base, TS_TOK_COMMA);
+            var after = TS_PARSE_PEEK(ts_base);
+            if (more == 1 && after != TS_TOK_STAR && after != TS_TOK_LBRACE) { return TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE); }
+            if (more == 0 && after != TS_TOK_KW_FROM) { return TS_PARSE_EXPECT(ts_base, TS_TOK_KW_FROM); }
         }
         var pk2 = TS_PARSE_PEEK(ts_base);
         # Namespace: * as ns
@@ -4255,7 +4261,10 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
                 }
                 var imp_name = TS_PARSE_TOK_VAL(ts_base);
                 var ti = TS_PARSE_PEEK(ts_base);
-                if (TS_IS_NAME_TOK(ti) == 0) {
+                # With no `as`, the imported word is the local name too, so it must bind one.
+                var binds = TS_IS_NAME_TOK(ti);
+                if (binds == 1 && TS_PARSE_PEEK_AHEAD(ts_base, 1) != TS_TOK_KW_AS) { binds = TS_IS_BINDING_NAME_TOK(ti); }
+                if (binds == 0) {
                     store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 9);
                     return 0 - 1;
                 }
@@ -4271,11 +4280,6 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
                     }
                     TS_PARSE_CONSUME(ts_base);
                 }
-                # With no `as`, the imported word is the local name too, so it must bind one.
-                if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {
-                    store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 9);
-                    return 0 - 1;
-                }
                 var spec = TS_AST_PUSH(ts_base, TS_AST_IMPORT_NAMED, imp_name);
                 if (spec < 0) { return 0 - 1; }
                 TS_AST_SET_PAYLOAD(ts_base, spec, 0, imp_name);
@@ -4283,9 +4287,7 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
                 TS_AST_CHILDREN_SET(ts_base, specs_off + si, spec);
                 si = si + 1;
                 have_specs = 1;
-                if (TS_PARSE_PEEK(ts_base) == TS_TOK_COMMA) {
-                    TS_PARSE_CONSUME(ts_base);
-                }
+                if (TS_PARSE_SPEC_END(ts_base) < 0) { return 0 - 1; }
                 # The JavaScript imports no type, and exports none this file imports (_type_name_of).
                 if (sp_type == 1) { TS_AST_SET_FLAG(ts_base, spec, TS_ASTF_ERASED); TS_PARSE_ERASE(ts_base, sp_from); }
             }
@@ -4448,6 +4450,7 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
         } elif (_ts_spec_reserved >= 0) {
             store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 7);
             store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_TOK_IDX, _ts_spec_reserved);
+            store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX, _ts_spec_reserved);
             return 0 - 1;
         }
         TS_PARSE_OPT_SEMI(ts_base);

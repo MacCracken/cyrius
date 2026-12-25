@@ -56,7 +56,7 @@
 # mutant: loop_in_operates src/frontend/ts/parse.cyr TS_PARSE_BINARY "if (op == TS_TOK_KW_IN && TS_PARSE_IDX(ts_base) == _ts_for_in) { prec = 0; }" => "" -> "N for-in-name"
 # mutant: colon_is_a_type src/frontend/ts/parse.cyr TS_LOOKAHEAD_IS_ARROW_AT "var owner = TS_PAREN_COLON_OWNER(ts_base, start);" => "var owner = 0;" -> "N conditional-arrow"
 # mutant: arrow_past_a_line src/frontend/ts/parse.cyr TS_STMT_ENDS_BEFORE "    if (TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) { return 0; }\n" => "    if (i >= 0) { return 0; }\n" -> "N conditional-line"
-# mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (local_name == 0 && TS_IS_BINDING_NAME_TOK(ti) == 0) {" => "if (local_name < 0) {" -> "R import"
+# mutant: reserved_binds src/frontend/ts/parse.cyr TS_PARSE_IMPORT "{ binds = TS_IS_BINDING_NAME_TOK(ti); }" => "{ }" -> "R import"
 # mutant: take_accepts_all src/backend/js/emit.cyr _tk "if (TS_PEEKT(ts_base, i) != kind) { _js_bad = i; return 0; }" => "" -> "B rest-of-line"
 # mutant: taken_unwritten src/backend/js/emit.cyr _ej_member_mods "\"static \"" => "\"\"" -> "C field"
 # mutant: static_unrecorded src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "flags = flags | TS_ASTF_STATIC;" => "" -> "C static-fn"
@@ -240,6 +240,10 @@
 # mutant: label_hides_a_function src/backend/js/emit.cyr _ej_loop_body "while (TS_AST_KIND(ts_base, b) == TS_AST_STMT_LABELED) {" => "while (b < 0) {" -> "B function-in-loop"
 # mutant: strict_word_is_read src/backend/js/emit.cyr _ej_ref "    if (_js_class > 0 && _is_strict_word(_tk_peek(ts_base)) == 1) { return _ej_no_parse(ts_base); }\n" => "" -> "B class-reads-strict"
 # mutant: second_error_wins src/backend/js/emit.cyr _ej_unsupported " && _js_bad < 0" => "" -> "B module"
+# mutant: specifiers_run_on src/frontend/ts/parse.cyr TS_PARSE_SPEC_END "return TS_PARSE_EXPECT(ts_base, TS_TOK_COMMA);" => "TS_PARSE_MATCH(ts_base, TS_TOK_COMMA);\n    return 0;" -> "B import-no-comma"
+# mutant: default_runs_on src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (more == 0 && after != TS_TOK_KW_FROM) {" => "if (more < 0) {" -> "B import-default-no-comma"
+# mutant: default_comma_alone src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (more == 1 && after != TS_TOK_STAR && after != TS_TOK_LBRACE) {" => "if (more < 0) {" -> "B import-default-comma"
+# mutant: reserved_told_later src/frontend/ts/parse.cyr TS_PARSE_EXPORT "            store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX, _ts_spec_reserved);\n" => "" -> "B export-reserved"
 set -u
 CC=${CYCC:-}
 case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
@@ -424,8 +428,15 @@ import-in-block|{\n  import a from "m";\n}|line 2: an `import` or an `export` in
 export-in-function|function f() { export const a = 1; }|line 1: an `import` or an `export` inside a block or another statement is not supported
 export-in-case|switch (a) {\n  default: export { a };\n}|line 2: an `import` or an `export` inside a block or another statement is not supported
 class-reads-strict|class C {\n  a = [{ private }];\n}|line 2: cannot parse 'private' here
+import-no-comma|import { a, b c } from "m";|line 1: cannot parse 'c' here
+import-type-no-comma|import {\n  type A\n  b } from "m";|line 3: cannot parse 'b' here
+export-no-comma|export { a, b c } from "m";|line 1: cannot parse 'c' here
+import-default-no-comma|import d { type A } from "m";|line 1: cannot parse '{' here
+import-default-comma|import d, from "m";|line 1: cannot parse 'from' here
+import-reserved|import { a, delete } from "m";|line 1: cannot parse 'delete' here
+export-reserved|export { a, delete };\nf();|line 1: cannot parse 'delete' here
 ROWS
-[ "$nb" -ge 144 ] || bad "B: $nb rows (floor 144)"
+[ "$nb" -ge 151 ] || bad "B: $nb rows (floor 151)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -717,8 +728,9 @@ arrow-line-sign|f = () => {}\n+1\nf = () => {}\n--a|f = () => {\n};\n+1;\nf = ()
 arrow-in-brackets|(() => {})\n(x);\na = (x => x) \0174\0174 (() => {});\nf(() => {}, x => x);|(() => {\n})(x);\na = ((x) => x) \0174\0174 (() => {\n});\nf(() => {\n}, (x) => x);\n
 yield-line|function* g() {\n  yield\n  +1\n  a = yield () => {}\n  (b)\n  c = 1 + (yield) + (yield a) + 1\n}|function* g() {\n  yield;\n  +1;\n  a = yield () => {\n  };\n  (b);\n  c = 1 + (yield) + (yield a) + 1;\n}\n
 placed|if (a) function f() {}\nl: function g() {}\nif (a) type T = 1;\n{ export type T = 1; import type { U } from "m"; }\nfor (let a;;) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C { static constructor() {} static get constructor() { return 1 } prototype = 1; prototype() {} declare constructor: any; ['constructor'] = 2; a = { get constructor() { return 1 } } }\n|if (a) function f() {\n}\nl: function g() {\n}\nif (a) ;\n{\n}\nfor (let a; ; ) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C {\n  static constructor() {\n  }\n  static get constructor() {\n    return 1;\n  }\n  prototype = 1;\n  prototype() {\n  }\n  ['constructor'] = 2;\n  a = { get constructor() {\n    return 1;\n  } };\n}\n
+specifiers|import d, { a\n, b as c, } from "m";\nimport e, * as f from "m";\nimport { default as g, delete as h, type T, } from "m";\nexport { a, c, };\nexport { delete, default as i } from "m";|import d, { a, b as c } from "m";\nimport e, * as f from "m";\nimport { default as g, delete as h } from "m";\nexport { a, c };\nexport { delete, default as i } from "m";\n
 ROWS
-[ "$nn" -ge 135 ] || bad "N: $nn rows (floor 135)"
+[ "$nn" -ge 136 ] || bad "N: $nn rows (floor 136)"
 
 # ── J — JSX: `label | what stands in f(..) | what it is written as`; a source that begins with @ is a whole file ──
 nj=0
