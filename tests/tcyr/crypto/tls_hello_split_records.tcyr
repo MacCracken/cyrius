@@ -521,6 +521,7 @@ _sh_door12 = 1;
 assert_eq(_sh_announced(_SH_CL, 0, 1, 131396, _R_WHOLE), TLS_ERR_IO,
   "L10 tls_native_accept_12: 131,396 are waited for");
 assert_eq(_sh_announced(_SH_CL, 0, 1, 131397, _R_WHOLE), TLS_ERR_BAD_HANDSHAKE, "L11 131,397 are refused");
+assert_eq(_sh_alert(), 0, "L11 with no alert, as before");
 _sh_door12 = 0;
 
 # The longest ClientHello there is, every list in it full: 65,532 bytes of suites nobody knows and one the server takes,
@@ -557,6 +558,26 @@ fn _sh_server_answers(cut): i64 {
 }
 assert_eq(_sh_server_answers(5), 1, "L12 the longest ClientHello there is, 131,400 bytes: the server answers it");
 assert_eq(_sh_server_answers(_R_BYTES), 1, "L13 a byte to a record too");
+
+# The TLS 1.2 client looks at its server's whole flight, not at the ServerHello in it: whatever that announces, it reads
+# on while the flight has room. `n` bytes of a ServerHello that announces 16,777,215.
+fn _sh_endless(n): i64 {
+    _sh_row(_SH_SV, 0, _R_WHOLE);
+    memset(_r_msg, 0, n);
+    store8(_r_msg, TLS_HS_SERVER_HELLO);
+    _tn_be24_w(_r_msg + 1, 0xFFFFFF);
+    _r_msgn = n;
+    _r_stop = 3;
+    var r = _sh_talk();
+    _sh_netn[_SH_SV] = 0;                            # the clients of the rows below find nothing to read
+    return r;
+}
+_sh_v12 = 1;
+assert_eq(_sh_endless(4), TLS_ERR_IO, "L14 the TLS 1.2 client: a ServerHello of 16,777,215 bytes is waited for");
+assert_eq(_sh_endless(65536), TLS_ERR_IO, "L15 also when 65,536 of them have come");
+assert_eq(_sh_endless(65537), TLS_ERR_BAD_HANDSHAKE, "L16 one more is refused");
+assert_eq(_sh_alert(), 0, "L16 with no alert, as before");
+_sh_v12 = 0;
 
 # ================================================================
 test_group("what a hello costs before it is whole");

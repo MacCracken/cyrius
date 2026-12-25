@@ -317,7 +317,10 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   with `TLS_ERR_ALERT` and application data with `TLS_ERR_BAD_RECORD`, as before.)
   A hello that announces more than its record holds is now waited for, so a peer that stops there is `TLS_ERR_IO`, or
   `TLS_ERR_TIMEOUT` with a deadline — set one. One that announces more than any hello can be long — 131,396 bytes for a
-  ClientHello, 65,607 for a ServerHello or HelloRetryRequest — is refused at its header with decode_error.
+  ClientHello, 65,607 for a ServerHello or HelloRetryRequest — is refused at its header with decode_error:
+  `TLS_ERR_BAD_HANDSHAKE`, for the second ClientHello `TLS_ERR_HANDSHAKE_FAILED`. `tls_native_accept_12` refuses it there
+  too, but sends no alert. The TLS 1.2 client has no such bound: it waits until its server's flight is longer than 65,536
+  bytes, and then answers `TLS_ERR_BAD_HANDSHAKE` with no alert.
   A cookie so long that the second ClientHello cannot hold it (its extensions are at most 65,535 bytes) ends the
   handshake with `TLS_ERR_BUFFER_FULL` and internal_error. A host name that makes any ClientHello's extensions longer
   than that is `TLS_ERR_BUFFER_FULL` from `tls_native_client_build_hello` and `tls_native_12_build_client_hello`,
