@@ -13,8 +13,9 @@ type: state
 > `architecture/cyrius.md` (three places); README's *Architectures*; `dev-tools-linux.md` (the archive, a kernel image, what
 > anshan has). The bare-metal riscv64 proposal is archived with its answers. Run for it, at `0550ad6d5`: `install.sh` through
 > the piped command on the board, with files of the tree in the place of the network; the new project's build, run and test
-> there; each kernel image the guide shows, under QEMU. No size or count was moved, and the rest of these files was not
-> re-read.
+> there; each kernel image the guide shows, under QEMU. The board's corpus count (ADR-008, `platform-status.md`) is lane
+> plat's run of 2026-12-25, 1,004 of 1,011, and the native compiler's size is 6.8.3's; README's sizes and counts were not
+> touched. The rest of these files was not re-read.
 
 > **2026-12-24 (in 6.8.2, before its release) — riscv64 ships.** Every place that said "not before 6.8.2", or named the
 > cross targets without riscv64, now says what 6.8.2 has: the guide's *Targeting riscv64 Linux* (rewritten: `cyrius build
