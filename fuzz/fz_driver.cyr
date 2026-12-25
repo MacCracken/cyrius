@@ -131,7 +131,7 @@ var _fz_edge_no = 0;     # 1: this host closes no page
 
 fn fz_edge(a, buf, n) {
     if (n < 0) { return 0; }
-    if (_fz_edge_no == 0 && n > _fz_edge_cap) {
+    if (_fz_edge_no == 0 && (n > _fz_edge_cap || _fz_edge_end == 0)) {     # no page yet, for an empty first input too
         # the closed part is 64 KiB: a whole number of pages on every host (16 KiB pages on Apple silicon)
         var cap = 65536;
         while (cap < n) { cap = cap * 2; }

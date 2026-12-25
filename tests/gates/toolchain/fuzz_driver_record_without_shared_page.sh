@@ -45,7 +45,7 @@
 #       failed) …`, exit 1; unchecked, the child ran on and case 6's exit was blamed on case 3
 #   G1  fz_edge (6.8.3): the case's input ends at a closed page. The probe reads its input's bytes, and in case 6 one
 #       more: native names case 6 (signal 11). Cases of 1 to 70,000 bytes, so the mapping grows, and each input is
-#       read back whole, with 0xA5 in front of it
+#       read back whole, with 0xA5 in front of it. Case 0 asks for an empty one before any other: an address, not 0
 #   G2  the same probe on cx, which closes no page: fz_edge is fz_exact there, and the run ends with its digest line
 #   A1  every fuzz/ harness that includes the driver (a recursive find, floor 4) compiles for agnos
 #       (CYRIUS_TARGET_AGNOS=1): its waitpid takes the pid alone and answers the status, and the
@@ -71,6 +71,7 @@
 #   M8 (6.7.19) _fz_all's record writes unchecked again (`_fz_note();` bare) -> RED 1: W1
 #      (`wclose: FAIL case 3 seed 1520896842 (exit 5)`: case 6's exit blamed on case 3)
 # mutant: edge_page_open fuzz/fz_driver.cyr fz_edge "cyr_mprotect(m + cap, 65536, 0) != 0" => "0 != 0" -> "G1 native"
+# mutant: edge_empty_first fuzz/fz_driver.cyr fz_edge " || _fz_edge_end == 0" => "" -> "G1 native"
 # mutant: edge_starts_the_page fuzz/fz_driver.cyr fz_edge "var e = _fz_edge_end - n;" => "var e = _fz_edge_end - _fz_edge_cap;" -> "G1 native"
 #
 # UNDER bash -eo pipefail (GitHub's `run:` shell) every failure path reaches its FAIL verdict: the
@@ -199,6 +200,7 @@ fn _c(k) {
     if (k == 3) { n = 70000; }
     if (_src == 0) { _src = alloc(70000); }
     for (var i = 0; i < n; i += 1) { store8(_src + i, (i * 7 + k) & 255); }
+    if (k == 0 && fz_edge(fz_arena(), _src, 0) == 0) { sys_exit(6); }     # an empty input before any other
     var e = fz_edge(fz_arena(), _src, n);
     if (e == 0) { sys_exit(9); }
     if (memeq(e, _src, n) != 1) { sys_exit(8); }
