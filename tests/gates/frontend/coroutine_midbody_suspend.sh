@@ -1046,7 +1046,7 @@ for a in $WORDS; do A12_CC="$T/cc_$a"; a12_leg "$a (qemu)" "qemu-$a"; done
 # Rows (the program prints `<row>:<got>/<want>` for a red one): 1 a struct as an operand, 2 an array as a word argument,
 # 3 a u128 as one, 4 a slice initialised from a pointer (its pointer was written over its length, and never set), 5 a
 # call's struct result as an operand, 6 a `*i64` assigned to a struct value, 7 an operator's struct result. Each against a
-# plain fn with the same body; on x86_64 under CYRIUS_IR=3 too.
+# plain fn with the same body; on x86_64 under CYRIUS_IR=3 and for PE too.
 cat > "$T/a13.cyr" <<'EOF'
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -1075,7 +1075,10 @@ fn p6(k): i64 { var c = k; var p: *i64 = &c; var s = K3 { 1, 2, 3 }; s = p; retu
 fn K3_add(a: *K3, b: *K3): K3 { var r = K3 { a.x + b.x, a.y, b.z }; return r; }
 async fn a7(k): i64 { var s = mk(k); var t = mk(1); var z = await np(); return 100 - (s + t); }
 fn p7(k): i64 { var s = mk(k); var t = mk(1); return 100 - (s + t); }
-fn show(n, C, want): i64 { future_force(C); var r = future_force(C); if (r != want) { fmt_int(n); print(":", 1); fmt_int(r); print("/", 1); fmt_int(want); print(" ", 1); return 1; } return 0; }
+fn show(n, C, want): i64 { future_force(C); var r = future_force(C); if (r == want) { return 0; }
+    fmt_int(n); syscall(SYS_WRITE, 1, ":", 1); fmt_int(r); syscall(SYS_WRITE, 1, "/", 1); fmt_int(want); syscall(SYS_WRITE, 1, " ", 1);
+    return 1;
+}
 fn main(): i64 {
     alloc_init();
     return show(1, a1(5), p1(5)) + show(2, a2(5), p2(5)) + show(3, a3(5), p3(5)) + show(4, a4(5), p4(5)) + show(5, a5(5), p5(5)) + show(6, a6(5), p6(5))
@@ -1091,6 +1094,13 @@ for ir in 0 3; do
   [ "$g13" -eq 0 ] || {
     echo "FAIL coroutine_midbody_suspend axis13: CYRIUS_IR=$ir: $g13 row(s) read an aggregate's last word for its first: $o13"; exit 1; }
 done
+if [ "$a12_skip" -eq 0 ]; then
+  CYRIUS_TARGET_WIN=1 CYRIUS_ASYNC=1 "$T/stage1" < "$T/a13.cyr" > "$T/a13" 2>"$T/a13.err" && [ -s "$T/a13" ] || {
+    echo "FAIL coroutine_midbody_suspend axis13: PE: the first-word probe did not compile"; grep -m2 '^error' "$T/a13.err"; exit 1; }
+  g13=0; o13=$(timeout 120 "$T/winrun" "$T/a13" 2>/dev/null) || g13=$?
+  [ "$g13" -eq 0 ] || {
+    echo "FAIL coroutine_midbody_suspend axis13: PE (wine): exit $g13, red rows: $o13"; exit 1; }
+fi
 word_legs axis13 a13 0
 
 [ "$a12_skip" -eq 0 ] || WSKIP="$WSKIP PE"
