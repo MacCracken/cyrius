@@ -248,7 +248,9 @@ fn _async_step(rt): i64 {
             var ms = _async_ms_left(_async_soonest(rt));
             var nr = _async_poll(rt, ms);
             if (nr == 0 - 4 && ms > 0 && clock_now_ns() == 0) { _async_halve(rt); }
-            _async_expire(rt, nr == 0 && ms > 0);
+            var ran_ms = 0;
+            if (nr == 0 && ms > 0) { ran_ms = ms; }
+            _async_expire(rt, ran_ms);
         }
         elif (kept == 1) { _async_poll(rt, 0); _async_expire(rt); }
     }
@@ -318,18 +320,29 @@ fn _async_ready_now(fd, events): i64 {
 # ready when another task had kept the thread past the deadlines, every one after the eighth was
 # reported timed out, and a task that trusts async_timed_out gave up on a socket that had data.
 # poll(2) is asked: it and epoll read the same readiness of every fd epoll takes. CHANGELOG [6.8.2]
-# `ran_out` is 1 when the reactor's wait for the soonest deadline ran its whole time. Where the clock cannot
-# be read (it answers 0, 6.8.3) no deadline passes on it, and that wait's end is the soonest one's. CHANGELOG [6.8.3]
-fn _async_expire(rt, ran_out = 0): i64 {
+# `ran_ms` is the length of the reactor's wait for the soonest deadline when it ran its whole time, else 0. Where
+# the clock cannot be read (it answers 0, 6.8.3) a deadline is the time a park has left, and that wait is taken off
+# every one of them. A wait that an fd ended says nothing of the time, and takes nothing off.
+# ⛔ Until 6.8.4 only the soonest one ended and the others stayed where they were: a park beside a shorter one that was
+# made again and again never ended, so a server that looked at its stop flag every 100 ms held a silent client for ever.
+# CHANGELOG [6.8.4]
+fn _async_expire(rt, ran_ms = 0): i64 {
     var now = 0 - 1;
+    var gone = 0;
     var n = 0;
     var t = load64(rt + 8);
     while (t != 0) {
         if (load64(t + 16) == TASK_WAITING) {
             var d = load64(t + 64);
             if (d >= 0) {
-                if (now < 0) { now = clock_now_ns(); }
-                if (now == 0 && ran_out == 1) { now = _async_soonest(rt); }
+                if (now < 0) {
+                    now = clock_now_ns();
+                    if (now == 0) { gone = ran_ms * 1000000; }
+                }
+                if (gone > 0) {
+                    d = d - gone;
+                    store64(t + 64, d);
+                }
                 if (now >= d) {
                     var fd = load64(t + 32);
                     store64(t + 72, 1 - _async_ready_now(fd, load64(t + 56)));

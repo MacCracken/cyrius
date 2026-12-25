@@ -69,7 +69,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=742   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.3; raise it as they grow
+FLOOR=745   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.4; raise it as they grow
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0
