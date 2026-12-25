@@ -2874,6 +2874,7 @@ fn _attr_slots_unpark(b): i64 {
 # field resolves to the concrete type via the field consult. No codegen (struct
 # registration only) → far simpler than the fn instance: just save/restore the cursor
 # + binding. Returns the 1-based instance sid, or 0 if `base_si` isn't a generic struct.
+var _sfg_in = 0;   # 1: asked for a struct's field, the struct's own fields half read (`_sfield_named`)
 fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
     var base_noff = L64(S + 0x1A6018 + base_si * 8);
     var mangled = _mint_generic_name(S, base_noff, conc0, conc1);
@@ -2883,6 +2884,7 @@ fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
     if (GSBND(S, base_si) != 0) { if (_bnd_check_struct(S, base_si, conc0, conc1) == 1) { return 0; } }
     var ds = GSDS(S, base_si);
     if (ds == 0) { return 0; }                       # not a generic struct
+    if (_sfg_in == 1) { return 0; }                  # 6.8.4: none is minted there
     ds = ds - 1;
     var stp = GSTP(S, base_si);
     var sv_ti = GTI(S);

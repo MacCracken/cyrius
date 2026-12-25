@@ -729,6 +729,10 @@ fn _sname_minted(S, si): i64 {
 }
 # A field typed by a struct name (`tnoff`, cursor after it): a generic one's `<..>` is its instance
 # (`_sdef_gen_prescan` minted it already, so this finds it); anything else is `_add_named_field`.
+# ⛔ 6.8.4 — ONE THE PRE-SCAN DID NOT SEE IS NOT MINTED HERE (`_sfg_in`): the field has the base's type. The pre-scan reads a
+# body from its `{` and at its own level, and the fields are read on past a head without one (`struct S = p: Box<Pt>; }`) or
+# a stray `{`, refused already. The instance's fields then landed inside this struct's, one of them this struct's own
+# `p: Box<Pt>`: it held itself, and STRUCTSZ never ended (139). CHANGELOG [6.8.4]
 fn _sfield_named(S, si, fnoff, tnoff, stp, own): i64 {
     if (PEEKT(S) == 19) { if (_MONOMORPH_OK == 1) {
             var fs = FINDSTRUCT(S, tnoff);
@@ -741,7 +745,9 @@ fn _sfield_named(S, si, fnoff, tnoff, stp, own): i64 {
                         ADDFIELD(S, si, fnoff);
                         return 0;
                     }
+                    _sfg_in = 1;
                     var g = _sfield_gen(S, fs, stp);
+                    _sfg_in = 0;
                     ADDFIELDTYPED(S, si, fnoff, g);
                     return 0;
                 } }
