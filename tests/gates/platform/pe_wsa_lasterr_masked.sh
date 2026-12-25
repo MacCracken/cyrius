@@ -12,8 +12,8 @@
 # sys_getpeername / sys_getsockname / sys_listen tested `r == 0` on the raw int, and
 # lib/async_win.cyr compared `syscall(0xF024) != 997` — so dirty upper bits would have turned a
 # WSAE* code into a huge non-errno, a successful listen into a failure, and WSA_IO_PENDING into a
-# synchronous failure that fails the async task. lib/net.cyr (_net_wsa_err / _net_wsa_rc) and
-# lib/tls_native_conn.cyr (_tn_win_sockerr) already masked. The defect is ABI-LATENT: the
+# synchronous failure that fails the async task. lib/net.cyr and lib/tls_native_conn.cyr, which had a
+# reader each until 6.8.4, already masked. The defect is ABI-LATENT: the
 # Windows build measured on cass zero-extends, so no runtime row can turn red — which is why this
 # gate is STATIC. The exact values are pinned on cass by tests/tcyr/crossos/fd_wait_ready.tcyr
 # (-10038 from fd_wait_ready and sys_listen on a bogus socket) and getpeername_xlat.tcyr.
@@ -33,9 +33,9 @@
 #           ConnectEx / AcceptEx BOOLs; ws2_32's sendto, an `int`, which no reroute takes) is masked
 #           in place (`callptr(...) & 0xFFFFFFFF`) or is `var X = callptr(...);` with X used only as
 #           `X & 0xFFFFFFFF`. A callptr returns rax as the callee left it, so only eax is defined.
-#   axis 4  each never-zero error helper (_sw_wsa_err, _net_wsa_err, _tn_win_sockerr and, 6.6.17,
-#           lib/async_win.cyr's _asw_wsa_err) masks and maps an error of 0 to -1, so a failure can
-#           never read as success.
+#   axis 4  the never-zero error reader (lib/syscalls_windows.cyr's _sw_wsa_err; lib/net.cyr,
+#           tls_native_conn.cyr and async_win.cyr had a copy each until 6.8.4) masks and maps an error
+#           of 0 to -1, so a failure can never read as success.
 #   axis 5  (6.6.17) lib/async_win.cyr: the kernel32 BOOLs — SetWaitableTimer (0xF02F),
 #           RegisterWaitForSingleObject (0xF02D), CreateProcessW (0xF005 / 61445) — follow the axis 2
 #           rules (their emitters ESETTIMER_PE / EREGWAIT_PE / ECREATEPROC_PE do not extend eax
@@ -58,8 +58,11 @@
 #           runs the changed path on Windows and pins the real codes.
 #   self    the scanner is run on a CLEAN fixture (must pass) and on one mutant per rule (each
 #           must fail) before it scans lib/, so a scanner that went blind cannot read GREEN.
-#   floors  >= 7 WSAGetLastError sites, >= 25 int-reroute sites, >= 3 callptr sites, >= 3 files,
+#   floors  >= 5 WSAGetLastError sites, >= 25 int-reroute sites, >= 3 callptr sites, >= 2 files,
 #           >= 6 async_win kernel32 BOOL sites, >= 8 in process_win.cyr + syscalls_windows.cyr.
+#
+# mutant: failure_reads_as_success lib/syscalls_windows.cyr _sw_wsa_err "    if (e == 0) { return 0 - 1; }\n" => "" -> "axis4 lib/syscalls_windows.cyr: _sw_wsa_err does not map an error of 0 to -1"
+# mutant: high_half_not_masked lib/syscalls_windows.cyr _sw_wsa_err "syscall(61476) & 0xFFFFFFFF" => "syscall(61476)" -> "axis4 lib/syscalls_windows.cyr: _sw_wsa_err does not read"
 #
 # MUTATION LEDGER — built and run 2026-10-04 (lane net, bite net-3; x86_64 Linux), each mutant
 # applied to a scratch copy of the tree and the gate run from that copy:
@@ -148,8 +151,8 @@ scan() {
     {
         line = strip($0)
         if (line ~ /^fn[ \t]/) { nv = 0; infn = line; sub(/^fn[ \t]+/, "", infn); sub(/\(.*/, "", infn) }
-        # axis 4: the never-zero helpers
-        if (infn == "_sw_wsa_err" || infn == "_net_wsa_err" || infn == "_tn_win_sockerr" || infn == "_asw_wsa_err") {
+        # axis 4: the never-zero reader
+        if (infn == "_sw_wsa_err") {
             if (line ~ /^fn[ \t]/) { H[infn, "m"] = 0; H[infn, "z"] = 0; HS[infn] = FILENAME }
             if (line ~ /syscall\([ \t]*(0[xX][fF]024|61476)[ \t]*\)[ \t]*&[ \t]*0[xX][fF][fF][fF][fF][fF][fF][fF][fF]/) H[infn, "m"] = 1
             if (line ~ /if[ \t]*\([ \t]*e[ \t]*==[ \t]*0[ \t]*\)[ \t]*\{[ \t]*return[ \t]+0[ \t]*-[ \t]*1[ \t]*;/) H[infn, "z"] = 1
@@ -388,11 +391,11 @@ else ok; fi
 set -- $(printf '%s\n' "$out" | grep '^COUNT' | tail -1)
 nw=${2:-0}; ni=${3:-0}; nc=${4:-0}; nh=${5:-0}; nb=${6:-0}; nbo=${7:-0}
 nfiles=$(grep -l -e '0xF024' -e '61476' $FILES 2>/dev/null | wc -l)
-[ "$nw" -ge 7 ]  && ok || bad "floor: $nw WSAGetLastError sites in lib/ (want >= 7) — the scan went blind or a site moved"
+[ "$nw" -ge 5 ]  && ok || bad "floor: $nw WSAGetLastError sites in lib/ (want >= 5) — the scan went blind or a site moved"
 [ "$ni" -ge 25 ] && ok || bad "floor: $ni int-reroute sites in lib/ (want >= 25)"
 [ "$nc" -ge 3 ]  && ok || bad "floor: $nc callptr sites in async_win.cyr + net.cyr (want >= 3: ConnectEx, AcceptEx, sendto)"
-[ "$nh" -eq 4 ]  && ok || bad "axis 4: $nh of the 4 never-zero helpers (_sw_wsa_err, _net_wsa_err, _tn_win_sockerr, _asw_wsa_err) found and correct"
-[ "$nfiles" -ge 3 ] && ok || bad "floor: $nfiles files carry WSAGetLastError (want >= 3)"
+[ "$nh" -eq 1 ]  && ok || bad "axis 4: the never-zero reader _sw_wsa_err was not found, or is not correct"
+[ "$nfiles" -ge 2 ] && ok || bad "floor: $nfiles files carry WSAGetLastError (want >= 2)"
 [ "$nb" -ge 6 ]  && ok || bad "floor: $nb async_win kernel32 BOOL sites (want >= 6: two SetWaitableTimer, three RegisterWait, CreateProcessW)"
 [ "$nbo" -ge 8 ] && ok || bad "floor: $nbo process_win + syscalls_windows kernel32 BOOL sites (want >= 8: CreateProcessW, GetExitCodeProcess x3, CreatePipe, TerminateProcess x2, ProcessPrng)"
 

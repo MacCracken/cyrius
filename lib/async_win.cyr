@@ -677,20 +677,13 @@ fn _asw_notsock(e): i64 {
     return 0;
 }
 
-# The calling thread's last Winsock error, negated; never 0.
-fn _asw_wsa_err(): i64 {
-    var e = syscall(0xF024) & 0xFFFFFFFF;            # WSAGetLastError
-    if (e == 0) { return 0 - 1; }
-    return 0 - e;
-}
-
 # Read up to `len` bytes from `fd`: recv on a socket, ReadFile on any other HANDLE.
 fn _asw_relay_read(fd, buf, len): i64 {
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }   # never a descriptor (6.7.16)
     var n = _asw_buf_len(len);                       # recv takes an int length (1 GiB: 6.7.19)
     var r = syscall(0xF048, fd, buf, n, 0);          # recv
     if (r >= 0) { return r; }
-    var e = _asw_wsa_err();
+    var e = _sw_wsa_err();
     if (_asw_notsock(e) == 1) { return sys_read(fd, buf, n); }   # ReadFile's DWORD: the capped n (6.7.19)
     return e;
 }
@@ -704,7 +697,7 @@ fn _asw_relay_write(fd, buf, len): i64 {
     if (_win_fd_aliases(fd) == 1) { return 0 - 9; }   # never a descriptor (6.7.16)
     var w = _win_send_nobufs(fd, buf, len);    # send; WSAENOBUFS asked again for half (6.8.0)
     if (w >= 0) { return w; }
-    var e = _asw_wsa_err();
+    var e = _sw_wsa_err();
     if (_asw_notsock(e) == 1) { return sys_write(fd, buf, _asw_buf_len(len)); }
     return e;
 }
@@ -1115,24 +1108,10 @@ fn async_interval(rt, fp, arg, ms, tok): i64 {
 # (signalled on exit) bridged to the IOCP, mirroring the Linux fork+exec+pidfd path.
 # argv/envp arrive execve-style (raw NULL-terminated char**); Win32 needs a single
 # UTF-16LE command line + double-NUL env block, so marshal them here. These `_asw_*`
-# helpers need only builtins, alloc and lib/syscalls_windows.cyr's shared `_win_argv_wline`, so
+# helpers need only builtins, alloc and lib/syscalls_windows.cyr's shared `_win_argv_wline` and `_w_append_cstr`, so
 # async_win.cyr needs no include of process_win.cyr (whose builders are Vec/Str-typed and drag
 # in the container libs).
 # ================================================================
-
-# Append UTF-8 cstr `src` into UTF-16LE `wbuf` at byte offset `o`: each well-formed UTF-8 sequence
-# as its character, any other byte as its Latin-1 unit (`_win_put_char`, lib/syscalls_windows.cyr),
-# so a cyrius child's getenv reads the value the parent set (6.7.19's a13; every byte was
-# zero-extended). A character never takes more units than bytes. Returns the new o.
-# CHANGELOG [6.7.19]
-fn _asw_wappend(wbuf, o, src): i64 {
-    var i = 0;
-    while (load8(src + i) != 0) {
-        o = _win_put_char(wbuf, o, src + i);
-        i = i + _win_u8_step(src + i);
-    }
-    return o;
-}
 
 # The writable UTF-16LE command line for a NULL-terminated argv (char**): each element ONE
 # argument to the child, quoted by `_win_argv_wline`'s rules (lib/syscalls_windows.cyr) — they
@@ -1161,7 +1140,7 @@ fn _asw_wenvblock(envp): i64 {
     if (wbuf == 0) { return 0 - 1; }                 # out of memory — NOT 0, which means "inherit"
     var o = 0; var j = 0;
     while (load64(envp + j * 8) != 0) {
-        o = _asw_wappend(wbuf, o, load64(envp + j * 8));
+        o = _w_append_cstr(wbuf, o, load64(envp + j * 8));
         store8(wbuf + o, 0); store8(wbuf + o + 1, 0); o = o + 2;   # entry NUL
         j = j + 1;
     }
