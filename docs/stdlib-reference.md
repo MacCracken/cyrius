@@ -969,9 +969,9 @@ An iteration of `*`, `+` or `{n,}` that matches nothing ends the repeat there an
 user's decision D8, 2026-12-19; PCRE2's rule). `(a??)*` over `"a"` matches 0-0, as its first iteration takes
 nothing, and `(a*)*` over `""` has group 1 at 0-0; they were 0-1 and unset. `(a*)*b` over `"aab"` leaves group 1 at
 2-2, the last iteration, which took nothing. Only a repeat with no upper bound over something that can match empty
-is concerned. A repeat of nothing at all is nothing: `(?:)*`, and since 6.8.3 `(?:)?`, `(?:){2}` and `(?:){0,3}`, which were
-refused as syntax errors. Such repeats may stand inside each other 250 deep, as deep as PCRE2 nests groups; a deeper pattern
-is refused. The matcher's buffers and its time for a byte grow with that depth.
+is concerned. Such repeats may stand inside each other 250 deep, as deep as PCRE2 nests groups; a deeper pattern
+is refused. The matcher's buffers and its time for a byte grow with that depth. A repeat of nothing at all is
+nothing: `(?:)*`, and since 6.8.3 `(?:)?`, `(?:){2}` and `(?:){0,3}`, which were refused as syntax errors.
 
 A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
 Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
