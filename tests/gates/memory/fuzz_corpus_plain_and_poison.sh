@@ -33,6 +33,28 @@
 # mutant: vec lib/vec.cyr vec_remove "ri < len - 1" => "ri < len - 2" -> "vec fuzz: FAIL case"
 # mutant: str_coerce lib/str.cyr str_cat_a "    if (newlen == 0) { return str_clone_a(alloc, x); }\n" => "" -> "str coerce fuzz: FAIL case"
 # mutant: freelist lib/freelist.cyr _fl_class "if (size <= 256) { return 4; }" => "if (size <= 257) { return 4; }" -> "freelist fuzz: FAIL case"
+# 6.8.3: the parsers of outside text (regex, UTF-8, JSON strings, floats)
+# mutant: regex_reads_on lib/regex.cyr _re_run "if (pos < len) {" => "if (pos <= len) {" -> "regex fuzz: FAIL case"
+# mutant: regex_group lib/regex.cyr _re_parse "_re_emit_save(st, 2 * g.cap + 1);" => "_re_emit_save(st, 2 * g.cap);" -> "regex fuzz: FAIL case"
+# mutant: regex_lit_t lib/regex.cyr _re_lit "    if (e == 116) { return 9; }\n" => "" -> "regex fuzz: FAIL case"
+# mutant: regex_lit_r lib/regex.cyr _re_lit "    if (e == 114) { return 13; }\n" => "" -> "regex fuzz: FAIL case"
+# mutant: regex_lit_a lib/regex.cyr _re_lit "    if (e == 97)  { return 7; }\n" => "" -> "regex fuzz: FAIL case"
+# mutant: regex_lit_f lib/regex.cyr _re_lit "    if (e == 102) { return 12; }\n" => "" -> "regex fuzz: FAIL case"
+# mutant: regex_lit_v lib/regex.cyr _re_lit "    if (e == 118) { return 11; }\n" => "" -> "regex fuzz: FAIL case"
+# mutant: regex_digit lib/regex.cyr _re_in_shorthand "if (c >= 48 && c <= 57) {" => "if (c >= 49 && c <= 57) {" -> "regex fuzz: FAIL case"
+# mutant: regex_word lib/regex.cyr _re_in_shorthand "        if (c >= 65 && c <= 90) { return 1; }\n" => "" -> "regex fuzz: FAIL case"
+# mutant: regex_space lib/regex.cyr _re_in_shorthand "if (c >= 9 && c <= 13) {" => "if (c == 10) {" -> "regex fuzz: FAIL case"
+# mutant: regex_join lib/regex.cyr _re_class_end "(last & 0xFFFFFFFF) + 1)" => "(last & 0xFFFFFFFF) + 2)" -> "regex fuzz: FAIL case"
+# mutant: regex_range lib/regex.cyr _re_in_ranges "elif (c > (r & 0xFFFFFFFF)) {" => "elif (c > (r & 0xFFFFFFFF) + 1) {" -> "regex fuzz: FAIL case"
+# mutant: regex_count lib/regex.cyr _re_quantify_braces " || hi > 1000)" => ")" -> "regex fuzz: FAIL case"
+# mutant: regex_splits lib/regex.cyr _re_quantify_braces "opt > _RE_MAX_SPLITS || " => "" -> "regex fuzz: FAIL case"
+# mutant: regex_wrap lib/regex.cyr _re_number "if (v < 100000) { v = v * 10 + d; }" => "v = v * 10 + d;" -> "regex fuzz: FAIL case"
+# mutant: unicode_step lib/unicode/_decode.cyr _uc_utf8_step "        if (left < 3) { return 0 - 2; }\n" => "" -> "unicode text fuzz: FAIL case"
+# mutant: json_pair lib/str.cyr _str_json_unesc_into "i + 6 <= n && " => "" -> "json unescape fuzz: FAIL case"
+# mutant: f64_point lib/math.cyr _f64_parse_n "if (i < n && load8(s + i) == 46) {" => "if (load8(s + i) == 46) {" -> "f64 parse fuzz: FAIL case"
+# mutant: f64_dropped lib/math.cyr _f64_parse_n "                if (d != 0) { trunc = 1; }\n" => "" -> "f64 parse fuzz: FAIL case"
+# mutant: f64_dropped_frac lib/math.cyr _f64_parse_n "                elif (d2 != 0) { trunc = 1; }\n" => "" -> "f64 parse fuzz: FAIL case"
+# mutant: f64_above lib/math.cyr _f64_parse_n "if (_f64p_approx(W + 1, dexp, neg) == lo) { r = lo; }" => "r = lo;" -> "f64 parse fuzz: FAIL case"
 set -u
 # 6.7.22: the plain leg is plain; the poison leg asks for --poison under `CYRIUS_POISON=1 sh scripts/check.sh` too
 unset CYRIUS_POISON

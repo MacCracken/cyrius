@@ -2560,9 +2560,9 @@ _chk_gate "$ROOT/tests/gates/platform/macos_declines_answer_darwin_enosys.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/tcyr_corpus_cross_compiles.sh"
 
 # 6.6.10 (bite 14) — a refused alloc() in the first-party stdlib returns the fn's sentinel: a lib/
-# copy whose alloc refuses exactly the k-th call drives ~45 fns in three probes (67 + 12 lib/ws.cyr +
-# 11 lib/ws_server.cyr rows, ~1 s) — each returns its sentinel, REACHES the k-th call, and succeeds
-# at count+1. Complements T's static census.
+# copy whose alloc refuses exactly the k-th call drives the fns that allocate, in probes of their own for lib/ws.cyr,
+# lib/ws_server.cyr and lib/http.cyr (~1 s) — each returns its sentinel, REACHES the k-th call, and succeeds
+# at count+1. The gate's last line counts the rows. Complements T's static census.
 # Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/memory/stdlib_alloc_refusal_sentinels.sh"
 

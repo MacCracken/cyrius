@@ -183,7 +183,7 @@ caught "net dns name" lib/net.cyr 'while (off < n) {' 'while (off < n + 64) {' n
 
 # ── the HTTP/1 response parser (lib/http.cyr) ──
 echo "the HTTP/1 response parser:"
-no_raw lib/http.cyr _http_parse_into _http_parse_response _http_parse_response_a
+no_raw lib/http.cyr _http_parse_into _http_parse_response _http_parse_response_a _http_head_end _http_content_length
 cat > "$T/http.cyr" <<'EOF'
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -308,7 +308,7 @@ EOF
 caught "ws handshake key" lib/ws_server.cyr 'if (klen != 24) { return 0; }' '# (removed)' wsh.cyr '0'
 
 # Floor: every family's rows ran.
-if [ "$ROWS" -lt 33 ] && [ "$FAILS" = 0 ]; then _fail "only $ROWS rows ran (floor 33) — the gate is reading nothing"; fi
+if [ "$ROWS" -lt 47 ] && [ "$FAILS" = 0 ]; then _fail "only $ROWS rows ran (floor 47) — the gate is reading nothing"; fi
 if [ "$FAILS" = 0 ]; then echo "PASS: $NAME ($ROWS rows: the parsers read through slices, and a bound they get wrong stops there)"; exit 0; fi
 echo "FAIL: $NAME ($FAILS)"
 exit 1

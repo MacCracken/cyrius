@@ -718,9 +718,9 @@ _run_probe() {
 _run_probe probe; n=$_n
 [ "$n" -ge 78 ] || fail "only $n rows ran in probe (floor 78; 75 until 6.7.21's sized str_join added three; 67 until 6.7.21 gave the four non-aborting builder verbs a refused and a served row each; 65 until 6.7.21 gave the two case maps an allocates-no-code-point-slot row each; 67 until 6.7.19 turned sha1's three rows into two allocates-nothing rows and moved regex's three lazy-init buffers off the heap, 63 until 6.7.19's str_cstr_from_buf added two) — the probe is not exercising the sites it names"
 _run_probe ws_probe; nw=$_n
-[ "$nw" -ge 15 ] || fail "only $nw rows ran in ws_probe (floor 15; 12 until 6.7.18 added the three pending-bytes rows)"
+[ "$nw" -ge 17 ] || fail "only $nw rows ran in ws_probe (floor 17; 12 until 6.7.18 added the three pending-bytes rows, 15 until 6.8.3 joined a message's parts)"
 _run_probe wss_probe; ns=$_n
-[ "$ns" -ge 9 ] || fail "only $ns rows ran in wss_probe (floor 9; 6.7.19's handshake allocates its handle only — its six refusal rows became two rows and an allocates-nothing row — and send_close nothing, its two rows one)"
+[ "$ns" -ge 11 ] || fail "only $ns rows ran in wss_probe (floor 11; 6.7.19's handshake allocates its handle only — its six refusal rows became two rows and an allocates-nothing row — and send_close nothing, its two rows one)"
 _run_probe http_probe; nh=$_n
 [ "$nh" -ge 6 ] || fail "only $nh rows ran in http_probe (floor 6)"
 echo "PASS: stdlib_alloc_refusal_sentinels ($n + $nw ws + $ns ws_server + $nh http rows: every refused alloc returned its sentinel, every count exact)"
