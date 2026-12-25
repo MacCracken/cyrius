@@ -192,8 +192,8 @@ fn put(d, s, by): i64 { var i = 0; while (i < by) { store64(d + i, load64(s + i)
 fn wipe(p, by): i64 { var i = 0; while (i < by) { store64(p + i, 0); i = i + 8; } return 0; }
 #inline
 fn addv(d, a, b, n): i64 { f64v_add(d, a, b, n); return 0; }
-# Long enough to stay calls: a fn with a vector parameter that is short is replayed at its call, and a replay in a
-# coroutine is refused by name on x86_64 ("a SIMD local in an `async fn` is not supported yet").
+# Long enough to stay calls: a fn with a vector parameter that is short is replayed at its call, and such a replay in a
+# coroutine is refused by name everywhere but on Windows ("a SIMD local in an `async fn` is not supported yet").
 fn take2(k, v: f64v2, j, w: f64v2): i64 {
     var i = 0; var t = 0;
     while (i < 2) { store64(&GD + i * 8, load64(&v + i * 8)); store64(&GD + 16 + i * 8, load64(&w + i * 8)); i = i + 1; }

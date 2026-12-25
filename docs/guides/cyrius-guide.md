@@ -11159,7 +11159,7 @@ at its declaration, naming the fn (6.6.10; it used to compile and exit 70 at its
 first force). A coroutine (below) takes any number.
 
 **Coroutines.** An `async fn` that `await`s in its own body is a **coroutine**
-(v6.5.69) — on x86_64 Linux, x86_64 macOS and Windows (PE) only; the aarch64, riscv64 and
+(v6.5.69) — on x86_64 only (Linux, macOS, Windows and agnos); the aarch64, riscv64 and
 cx backends refuse it at compile time, naming the backend. It is a stackless
 state machine: its locals live in a heap frame, each force resumes it at the
 `await` where it last stopped and runs to the next `await` (answering 0) or to
@@ -11254,9 +11254,9 @@ or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) th
 **Vectors.** A vector verb in a coroutine works on pointers (`f64v_add(d, a, b, n)`, and every other
 `f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals
 (`f64v_add(&r, &a, &b, 2)`), before an `await` and after it, and a vector local can be passed to a fn. ⚠ Through
-6.8.3 the pointer form crashed, `r` kept its old value, and on Linux and macOS the callee was passed whatever the
-stack held. On Linux and macOS a vector local that takes a call's result (`var v: f64v2 = f64v2_make(..)`), and one
-passed to a fn short enough to be compiled in place of its call, is still refused by name: "a SIMD local in an
+6.8.3 the pointer form crashed, `r` kept its old value, and everywhere but on Windows the callee was passed whatever
+the stack held. Everywhere but on Windows a vector local that takes a call's result (`var v: f64v2 = f64v2_make(..)`),
+and one passed to a fn short enough to be compiled in place of its call, is still refused by name: "a SIMD local in an
 `async fn` is not supported yet". Fill the local lane by lane (`store64(&v + 8, x)`), or keep the vector in an
 array and pass pointers.
 
