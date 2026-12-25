@@ -986,11 +986,34 @@ fn ts_parse_test_whole_expressions() {
     return 0;
 }
 
+# `(` and `)`, or `[` and `]`, `n` times around an `a`.
+fn _ts_parse_brackets(n, open, close) {
+    var src = alloc(n * 2 + 8);
+    memset(src, open, n);
+    store8(src + n, 97);
+    memset(src + n + 1, close, n);
+    store8(src + n * 2 + 1, 0);
+    return src;
+}
+
+fn ts_parse_test_nesting() {
+    test_group("nesting has a bound");
+    assert(_ts_parse_p23_parse_expr(_ts_parse_brackets(1000, 40, 41)) >= 0, "1,000 brackets are read");
+    assert_eq(_ts_parse_p23_parse_expr(_ts_parse_brackets(100000, 40, 41)), 0 - 1, "100,000 are refused");
+    assert_eq(TS_PARSE_GETERR(ts_base), 20, "by the bound");
+    assert(_ts_parse_p24_parse_type(_ts_parse_brackets(1000, 91, 93)) >= 0, "1,000 types are read");
+    assert_eq(_ts_parse_p24_parse_type(_ts_parse_brackets(100000, 91, 93)), 0 - 1, "100,000 are refused");
+    assert_eq(TS_PARSE_GETERR(ts_base), 20, "by the bound");
+    assert_eq(TS_AST_KIND(ts_base, _ts_parse_p23_parse_expr("a + b")), TS_AST_EXPR_BINARY, "the next source is read");
+    return 0;
+}
+
 ts_parse_test_ts_parse_p21();
 ts_parse_test_ts_parse_p22();
 ts_parse_test_ts_parse_p23();
 ts_parse_test_ts_parse_p24();
 ts_parse_test_whole_expressions();
+ts_parse_test_nesting();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

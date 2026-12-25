@@ -297,6 +297,18 @@ fn TS_GETERR(ts_base): i64 {
     return load64(ts_base + TS_LEX_STATE_OFF + TS_LS_ERR_CODE);
 }
 
+# 1 when the calls of the front end have used 7 of the 8 MB a stack has. The lexer's walk over JSX, the parser and the
+# emitter call themselves for what is nested, so a source decides how deep they go: 10,000 brackets, or 200,000 `<a>`,
+# ran out of stack. Asked wherever one of them comes back to itself. CHANGELOG [6.8.4]
+var _ts_stack_top = 0;         # the highest place asked from
+fn TS_IS_DEEP(): i64 {
+    var here = 0;
+    var at = &here;
+    if (at > _ts_stack_top) { _ts_stack_top = at; }
+    if (_ts_stack_top - at > 7340032) { return 1; }
+    return 0;
+}
+
 # Append a token to the parallel arrays. Returns 0 on success,
 # -1 on cap exceeded (sets err code 2).
 fn TS_ADDTOK(ts_base, typ, val): i64 {
@@ -751,8 +763,9 @@ fn TS_EMIT_STRING(ts_base, src, src_len, start, quote): i64 {
 #       until matching `}` pops back to parent template slot)
 #
 # Stack pointer lives in TS_LEX_STATE_OFF + TS_LS_TEMPLATE_DEPTH.
-# Stack region: TS_TEMPLATE_STACK_OFF, 8 KB / 8 B = 1024 max
-# template-nesting depth (more than realistic).
+# Stack region: TS_TEMPLATE_STACK_OFF, 64 KB / 8 B = 8,192 entries, shared
+# with the modes of JSX. A round of TS_LEX pushes two at most, and none
+# begins with fewer than two places left (error 21).
 
 fn TS_TEMPLATE_DEPTH(ts_base): i64 {
     return load64(ts_base + TS_LEX_STATE_OFF + TS_LS_TEMPLATE_DEPTH);
@@ -1485,6 +1498,7 @@ fn TS_JSX_WORD_ENDS_VALUE(src, p, n): i64 {
 
 # The code from `p` to the `}` that ends it.
 fn TS_JSX_CODE(src, src_len, p): i64 {
+    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }
     var value = 0;                 # 1 when a value ends here: a `/` divides then, and a `<` compares
     while (p >= 0 && p < src_len) {
         var c = load8(src + p);
@@ -1545,7 +1559,7 @@ fn TS_JSX_BLANKS(src, src_len, p): i64 {
 # a tag (`(f: <T>(x: T) => T) => ..`).
 fn TS_JSX_BRACES(src, src_len, p): i64 {
     var end = TS_JSX_CODE(src, src_len, p);
-    if (end >= 0) { return end; }
+    if (end >= 0 || _ts_jsx_deep == 1) { return end; }
     var depth = 1;
     while (p < src_len && depth > 0) {
         var c = load8(src + p);
@@ -1559,7 +1573,9 @@ fn TS_JSX_BRACES(src, src_len, p): i64 {
 
 # The element or the fragment whose `<` is at `p`. `<T>(x: T) => x` in front of a `"</b>"` is no element: where a `(`
 # follows the tag, past blanks or a line break too, only an end tag of its own name ends it.
+var _ts_jsx_deep = 0;          # 1 when the walk gave up: TS_LEX refuses the file
 fn TS_JSX_END(src, src_len, p): i64 {
+    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }
     var name = p + 1;
     var len = 0;
     if (TS_PEEK_CHAR(src, src_len, p, 1) == 62) { p = p + 2; }
@@ -1823,6 +1839,7 @@ fn TS_JSX_FIND_LAST(src, src_len): i64 {
 
 fn TS_LEX(ts_base, src, src_len): i64 {
     _ts_jsx_last = TS_JSX_FIND_LAST(src, src_len);
+    _ts_jsx_deep = 0;
     # Initialize lexer state
     TS_SPOS(ts_base, 0);
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_LINE, 1);
@@ -1860,6 +1877,8 @@ fn TS_LEX(ts_base, src, src_len): i64 {
 
     while (p < src_len) {
         store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, TS_GLINE(ts_base));
+        # The next entry past the mode stack would be the lexer's own position and line.
+        if (TS_TEMPLATE_DEPTH(ts_base) >= 8190 || _ts_jsx_deep == 1) { TS_SETERR(ts_base, 21); return 0 - 1; }
         # ─── Template body mode (P1.4) ─────────────────────────────
         # If the template stack has a 0/1 (template-body) slot at
         # top, the next chunk to lex is template content (between

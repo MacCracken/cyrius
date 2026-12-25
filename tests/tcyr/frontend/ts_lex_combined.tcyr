@@ -1329,6 +1329,36 @@ fn ts_lex_test_numbers() {
     return 0;
 }
 
+# TS_LEX over `n` times `open`, `t`, and `n` times `close`, on one line.
+fn _ts_lex_nested(n, open, close) {
+    var a = strlen(open);
+    var b = strlen(close);
+    var src = alloc(n * (a + b) + 8);
+    var i = 0;
+    while (i < n) {
+        memcpy(src + i * a, open, a);
+        memcpy(src + n * a + 1 + i * b, close, b);
+        i = i + 1;
+    }
+    store8(src + n * a, 116);
+    return TS_LEX(ts_base, src, n * (a + b) + 1);
+}
+
+fn ts_lex_test_nesting() {
+    test_group("nesting has a bound");
+    assert_eq(_ts_lex_nested(8000, "<a>", "</a>"), 8000 * 6 + 2, "8,000 elements are read");
+    assert_eq(_ts_lex_nested(9000, "<a>", "</a>"), 0 - 1, "9,000 pass the mode stack");
+    assert_eq(TS_GETERR(ts_base), 21, "its code");
+    assert_eq(TS_GLINE(ts_base), 1, "the line behind the stack is whole");
+    assert_eq(_ts_lex_nested(9000, "`${", "}`"), 0 - 1, "9,000 templates do, too");
+    assert_eq(TS_GETERR(ts_base), 21, "its code");
+    assert_eq(TS_GLINE(ts_base), 1, "and the line");
+    assert_eq(_ts_lex_nested(200000, "<a>", "</a>"), 0 - 1, "200,000 elements end the walk");
+    assert_eq(TS_GETERR(ts_base), 21, "its code");
+    assert_eq(_ts_lex_p12_test_lex("a"), 2, "the next source is read");
+    return 0;
+}
+
 ts_lex_test_ts_lex_p12();
 ts_lex_test_ts_lex_p13();
 ts_lex_test_ts_lex_p14();
@@ -1337,6 +1367,7 @@ ts_lex_test_ts_lex_p16();
 ts_lex_test_ts_lex_p43();
 ts_lex_test_keyword_names();
 ts_lex_test_numbers();
+ts_lex_test_nesting();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

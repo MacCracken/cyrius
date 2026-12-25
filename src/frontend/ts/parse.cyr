@@ -570,6 +570,13 @@ fn TS_PARSE_UNSUPPORTED(ts_base, what): i64 {
     return 0;
 }
 
+# 1 when the source is nested deeper than the stack goes (TS_IS_DEEP): the file is refused by that.
+fn TS_PARSE_DEEP(ts_base): i64 {
+    if (TS_IS_DEEP() == 0) { return 0; }
+    store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 20);
+    return 1;
+}
+
 fn TS_PARSE_GETERR(ts_base): i64 {
     return load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE);
 }
@@ -1118,6 +1125,7 @@ fn TS_PARSE_JSX_ATTRS(ts_base): i64 {
 # Parse one JSX element or fragment. Caller has not consumed the
 # JSX_OPEN_START / JSX_FRAGMENT_OPEN. Returns AST node idx.
 fn TS_PARSE_JSX_ELEMENT(ts_base): i64 {
+    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }
     var t = TS_PARSE_PEEK(ts_base);
     if (t == TS_TOK_JSX_FRAGMENT_OPEN) {
         TS_PARSE_CONSUME(ts_base);
@@ -1410,6 +1418,7 @@ fn TS_PARSE_OPERAND(ts_base, e, at): i64 {
 # new Target(args) — supports `new new Foo()` chain via recursion.
 # Per spec, `new X` (no args) is also valid.
 fn TS_PARSE_NEW(ts_base): i64 {
+    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }
     if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_NEW && TS_PARSE_PEEK_AHEAD(ts_base, 1) != TS_TOK_DOT) {
         TS_PARSE_CONSUME(ts_base);
         var ctor_at = TS_PARSE_IDX(ts_base);
@@ -1488,7 +1497,8 @@ fn TS_AFTER_TYPE_ARGS(ts_base): i64 {
 
 # At a `<` after an expression: 1 when it opens type arguments, and they are consumed; else 0, the parser is
 # back at the `<` and nothing of the attempt is left. The tokens decide by being read as types: a scan for the
-# closing `>` took `f<-1>(x)` and `t<T>`x`` for two comparisons each.
+# closing `>` took `f<-1>(x)` and `t<T>`x`` for two comparisons each. -1 when the list is nested too deep: read as
+# comparisons, each `<` in it would be tried again.
 fn TS_TRY_TYPE_ARGS(ts_base): i64 {
     var st = ts_base + TS_PARSE_STATE_OFF;
     var at = TS_PARSE_IDX(ts_base);
@@ -1501,6 +1511,7 @@ fn TS_TRY_TYPE_ARGS(ts_base): i64 {
     if (TS_PARSE_TYPE_ARGS(ts_base) == 0) {
         if (TS_AFTER_TYPE_ARGS(ts_base) == 1) { return 1; }
     }
+    if (TS_PARSE_GETERR(ts_base) == 20) { return 0 - 1; }
     # Every token the attempt touched stands in [at, current].
     var i = TS_PARSE_IDX(ts_base);
     while (i >= at) { TS_TOK_RESTORE(ts_base, i); i = i - 1; }
@@ -1599,7 +1610,8 @@ fn TS_PARSE_CALL_MEMBER(ts_base): i64 {
             expr = c;
         } elif (t == TS_TOK_LT || t == TS_TOK_LT_LT) {
             # `f<T>(args)`, `new C<T>`, `f<T>;`: type arguments vanish. Any other `<` is a comparison's.
-            if (TS_TRY_TYPE_ARGS(ts_base) == 0) { go = 0; }
+            go = TS_TRY_TYPE_ARGS(ts_base);
+            if (go < 0) { return 0 - 1; }
         } elif (t == TS_TOK_TEMPLATE_NOSUB || t == TS_TOK_TEMPLATE_HEAD) {
             # A template after an expression is its tag's argument, past a line break too.
             TS_PARSE_UNSUPPORTED(ts_base, "a tagged template");
@@ -1644,6 +1656,7 @@ fn TS_PARSE_POSTFIX(ts_base): i64 {
 # Unary prefix: !, ~, +, -, ++, --, typeof, void, delete, await.
 # Right-assoc (recurses into TS_PARSE_UNARY).
 fn TS_PARSE_UNARY(ts_base): i64 {
+    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }
     var t = TS_PARSE_PEEK(ts_base);
     var is_unary = 0;
     if (t == TS_TOK_BANG)        { is_unary = 1; }
@@ -2474,6 +2487,7 @@ fn TS_PARSE_TYPE_FN(ts_base): i64 {
 }
 
 fn TS_PARSE_TYPE_PRIMARY(ts_base): i64 {
+    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }
     var t = TS_PARSE_PEEK(ts_base);
     var v = TS_PARSE_TOK_VAL(ts_base);
     if (t == TS_TOK_MINUS) {
@@ -2942,6 +2956,7 @@ fn TS_PARSE_OPT_SEMI(ts_base): i64 {
 # Single binding pattern: ident, {a, b}, [x, y], or with ...rest.
 # Returns a PATTERN_* AST node index.
 fn TS_PARSE_BINDING_PATTERN(ts_base): i64 {
+    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }
     var t = TS_PARSE_PEEK(ts_base);
     if (t == TS_TOK_LBRACE) {
         TS_PARSE_CONSUME(ts_base);
@@ -4821,6 +4836,7 @@ fn TS_STMT_IS_ERASED(ts_base, n): i64 {
 # One statement. The tokens of one with no JavaScript are type-only, from its first (`export`, `async`,
 # `declare`) to its last.
 fn TS_PARSE_STMT(ts_base): i64 {
+    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }
     var from = TS_PARSE_IDX(ts_base);
     var n = TS_PARSE_STMT_IN(ts_base);
     if (n < 0) { return 0 - 1; }

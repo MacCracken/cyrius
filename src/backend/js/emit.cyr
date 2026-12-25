@@ -883,6 +883,7 @@ fn _ej_jsx_tag(ts_base, src, span): i64 {
 
 # Lower a JSX element/fragment to `pragma(tag, props, ...children)`.
 fn _ej_jsx(ts_base, src, idx): i64 {
+    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, "syntax nested this deep"); }
     var k = TS_AST_KIND(ts_base, idx);
     _ej_pragma();
     _ej(40);                       # (
@@ -1076,6 +1077,7 @@ fn _ej_export_specs(ts_base, src, off, local): i64 {
 # ================================================================
 fn _TS_JS(ts_base, src, idx): i64 {
     if (idx < 0) { return 0; }
+    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, "syntax nested this deep"); }
     # Revisit detection (tree invariant; reuses the idle parse stack,
     # which TS_JS_EMIT has allocated before the walk starts).
     if (idx < 8192) {
@@ -1166,9 +1168,13 @@ fn _TS_JS(ts_base, src, idx): i64 {
         return 0;
     }
     if (k == TS_AST_EXPR_BINARY || k == TS_AST_EXPR_ASSIGN) {
-        if (k == TS_AST_EXPR_BINARY) { _ej_left(ts_base, src, p0, p1); }
-        else {
-            _TS_JS(ts_base, src, p1);
+        var held = 0;
+        if (k == TS_AST_EXPR_BINARY) { held = _was_held(ts_base, p0, p1); }
+        if (held == 1) { _ej(40); }
+        _TS_JS(ts_base, src, p1);
+        if (held == 1) { _ej(41); }
+        if (held == 2) { return _ej_no_parse(ts_base); }
+        if (k == TS_AST_EXPR_ASSIGN) {
             var plain = 0;
             if (p0 == TS_TOK_EQ) { plain = 1; }
             if (_is_target(ts_base, p1, plain) == 0) { return _ej_no_parse(ts_base); }
@@ -1499,9 +1505,10 @@ fn _is_prefixed(ts_base, e): i64 {
     return 1;
 }
 
-# Write the left operand `e` of `op`. `a + b as T * c` is `(a + b) * c`: the assertion held the sum together, and with
-# the type gone nothing would. Only a left operand can need the parentheses. CHANGELOG [6.8.4]
-fn _ej_left(ts_base, src, op, e): i64 {
+# How the left operand `e` of `op` is written: 1 in parentheses, 0 as it stands, 2 not at all. `a + b as T * c` is
+# `(a + b) * c`: the assertion held the sum together, and with the type gone nothing would. Only a left operand can
+# need the parentheses. CHANGELOG [6.8.4]
+fn _was_held(ts_base, op, e): i64 {
     var held = e;
     while (TS_AST_KIND(ts_base, held) == TS_AST_EXPR_TYPE_ASSERT) { held = TS_AST_PAYLOAD(ts_base, held, 0); }
     var groups = 0;
@@ -1510,15 +1517,8 @@ fn _ej_left(ts_base, src, op, e): i64 {
         if (prec < TS_BINARY_PREC(op) || op == TS_TOK_STAR_STAR) { groups = 1; }       # `a ** b ** c` is `a ** (b ** c)`
     }
     if (op == TS_TOK_STAR_STAR) { groups = groups | _is_prefixed(ts_base, held); }
-    if (held == e) {
-        _TS_JS(ts_base, src, e);
-        if (groups == 1) { return _ej_no_parse(ts_base); }
-        return 0;
-    }
-    if (groups == 1) { _ej(40); }
-    _TS_JS(ts_base, src, e);
-    if (groups == 1) { _ej(41); }
-    return 0;
+    if (groups == 1 && held == e) { return 2; }
+    return groups;
 }
 
 # 1 when the declaration `kind` of the bindings at `at` leaves one without the value it has to have.
@@ -2436,6 +2436,10 @@ fn TS_JS_REFUSE_PARSE(ts_base, src): i64 {
     _js_unsup = _ts_unsup;
     _js_unsup_line = _ts_unsup_line;
     var full = TS_PARSE_GETERR(ts_base);
+    if (full == 20) {
+        _js_unsup = "syntax nested this deep";
+        _js_unsup_line = TS_PEEKLINE(ts_base, _js_bad);
+    }
     if (full == 1 || full == 2) {
         _js_unsup = "a file with more syntax than the front end's tables hold";
         _js_unsup_line = TS_PEEKLINE(ts_base, _js_bad);

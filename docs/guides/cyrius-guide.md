@@ -14454,7 +14454,10 @@ the 24 MiB source cap. See CHANGELOG [6.7.20].
 A file has at most 262,143 tokens (`line N: ts lex error, code 2`), and 87,381 names, literals, operators and other
 nodes, 131,072 places in lists and 8,192 items in the lists open at one time (`line N: a file with more syntax than the
 front end's tables hold is not supported`). Before 6.8.4 the tokens past the first cap were left out, and a file whose
-statement ended there was written without the rest, exit 0. Pinned by `tests/gates/toolchain/emit_js_size_caps.sh`.
+statement ended there was written without the rest, exit 0. What is nested has a bound too: about 8,000 elements of JSX
+or 4,000 templates in one another (`line N: ts lex error, code 21`), and otherwise what 7 MB of stack hold, some 8,000
+brackets (`line N: syntax nested this deep is not supported`); it was a crash. Pinned by
+`tests/gates/toolchain/emit_js_size_caps.sh`.
 
 ### Platform & Build Support
 
