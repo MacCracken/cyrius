@@ -685,8 +685,7 @@ fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
     _ce_ctx_close(S, gs_ti, gs_pw, 29, 29, 29);
     var sz = sz_raw * ar_ew;
     if (sz < 8) { sz = 8; }
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-    STI(S, GTI(S) + 1);
+    _expect_step(S, 29);
     var vc0 = GVCNT(S);
     var rn = _mod_dname_at(S, noff, sti);   # 6.7.23 (D10)
     S64(_varn_base + vc0 * 8, rn);

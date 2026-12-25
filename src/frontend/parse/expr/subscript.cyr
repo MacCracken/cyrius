@@ -79,8 +79,7 @@ fn _arr_sub_addr(S, noff): i64 {
     }
     STI(S, GTI(S) + 1);   # consume [
     _sub_index(S);        # rax = the index
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-    STI(S, GTI(S) + 1);   # consume ]
+    _expect_step(S, 29);   # consume ]
     if (aw == 0) { return 0; }
     if (bk == 1) { _bck_site(S, tb, bn, 0 - 1); }
     EPTR_SCALE(S, aw);    # rax = index * sizeof(T)
@@ -525,8 +524,7 @@ fn _psub_addr(S, ed, n): i64 {
     }
     STI(S, GTI(S) + 1);   # consume [
     _sub_index(S);
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-    STI(S, GTI(S) + 1);   # consume ]
+    _expect_step(S, 29);   # consume ]
     if (ed == 0) { return 0; }
     if (bk == 1) { _bck_site(S, tb, n, 0 - 1); }
     EPTR_SCALE(S, _ek_w(ed));
@@ -903,8 +901,7 @@ fn _slice_sub_read(S, li): i64 {
             SPSC(S, 0);
             SESTYPE(S, 0);
             _cfo = 0;
-            if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-            STI(S, GTI(S) + 1);  # consume ]
+            _expect_step(S, 29);  # consume ]
             _esl_mark(S, _slice_led(S, li));
             return 1;
         } }
@@ -923,8 +920,7 @@ fn _slice_rd_wide(S, li, sw): i64 {
     _sub_wide_err(S, L64(S + 0x5D9D000 + li * 8), sw);
     STI(S, GTI(S) + 1);  # consume [
     _sub_index(S);
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-    STI(S, GTI(S) + 1);  # consume ]
+    _expect_step(S, 29);  # consume ]
     SPSC(S, 0);
     SESTYPE(S, 0);
     _cfo = 0;
@@ -1008,8 +1004,7 @@ fn _slice_sub_addr(S, li, noff): i64 {
         ECALLFIX(S, fi);
         ECALLCLEAN(S, 3);     # rax = the element's address, checked
     }
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-    STI(S, GTI(S) + 1);       # consume ]
+    _expect_step(S, 29);       # consume ]
     if (_ek_fk(ed) != 0) { if (PEEKT(S) != 4) { if (_asg_pair_at(S) == 1) {
                 _sub_err(S, noff, ": a compound assignment on an f64, f32 or bool slice element is not supported",
                   " - the slice read is an untyped word; write s[i] = v", 0 - 1);

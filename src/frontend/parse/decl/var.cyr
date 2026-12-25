@@ -240,8 +240,7 @@ fn PARSE_VAR(S): i64 {
                 slice_elt_w = _tn_slice_w(S, GTI(S), noff);
                 STI(S, GTI(S) + 1);
             }
-            if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }
-            STI(S, GTI(S) + 1);  # consume ]
+            _expect_step(S, 29);  # consume ]
             SKIP_GENERICS(S);
             scalar_type = 16;
         } elif (PEEKT(S) == 105) {

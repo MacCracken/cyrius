@@ -94,8 +94,8 @@
 #       the resync's control
 #       U31 U32 U49 U50 a list with a declaration below it, and that one's own error
 #       U52 - U54, U56, U57 an if-expression's branch with no `}` ends the same way; U55 U58 the controls
-#       U59 - U61 an open `{` in a generic nothing calls is refused, though the reading of its body says nothing of it (U59
-#       since 6.8.4 in the branch's own words, as in a plain fn)
+#       U59 - U62 an open `{` in a generic nothing calls is refused, though the reading of its body says nothing of it (U59
+#       U61 since 6.8.4 in a plain fn's words)
 #   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
 #       loop; I4 I5 the controls; I7 I8 the same past a loop's header and after a line with no `;` (6.8.4: Q ends the others)
 #       C3 C4 (6.8.2): a const's open `(` ran on past every error below
@@ -122,6 +122,7 @@
 #       is stepped whole (`_pf_blk_past`, src/frontend/parse/expr/factor.cyr), X4 the control, one that is the next statement;
 #       X5 a `for` header with a `(` left open ends at its body's `{` (it ran to the end of the file), X6 or at a `;`
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
+#       L3 a subscript with no `]` too (src/frontend/parse/expr/subscript.cyr)
 #   O   6.8.4: a statement with no `=` and an open `(` ends (`_stmt_rest_skip`, src/frontend/parse/assign.cyr): it ran to the
 #       end of the file, every fn below it with it; O3 the control
 #
@@ -191,7 +192,7 @@
 # mutant: branch_skip_runs_on src/frontend/parse/ctrl.cyr _ie_skip_block "if (d == 0) { if (_ie_open(S, GTI(S), t) == 1) { return 0; } }" => "" -> "U52 "
 # mutant: branch_assign_below src/frontend/parse/ctrl.cyr _ie_has_assign "if (d == 0) { if (_ie_open(S, ti, t) == 1) { return 0; } }" => "" -> "U53 "
 # mutant: branch_steps_semi src/frontend/parse/ctrl.cyr _ie_skip_branch "if (PEEKT(S) == 14 || PEEKT(S) == 12) { STI(S, GTI(S) + 1); }" => "STI(S, GTI(S) + 1);" -> "U57 "
-# mutant: open_brace_unsaid src/frontend/parse/fn/def.cyr _unp_run "    _br_unsaid(S);\n" => "" -> "U61 "
+# mutant: open_brace_unsaid src/frontend/parse/fn/def.cyr _unp_run "    _br_unsaid(S);\n" => "" -> "U62 "
 # mutant: named_steps_semi src/frontend/parse/decl/struct_lit.cyr _STRUCT_INIT_BODY "if (_br_end(S, GTI(S), PEEKT(S)) == 1) { break; }" => "" -> "U29 "
 # mutant: close_runs_on src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_br_end(S, GTI(S), t) == 1) { break; }" => "" -> "U30 "
 # mutant: resync_to_brace src/frontend/parse/pair_check.cyr _resync_close "if (br != 0) { d = d - _br_left(S, i, br); }" => "" -> "U33 "
@@ -250,6 +251,7 @@
 # mutant: match_statement_stepped src/frontend/parse/expr/factor.cyr _pf_blk_past "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 0; }" => "" -> "X4 "
 # mutant: bracket_steps_semi src/frontend/parse/decl/array.cyr PARSE_ARRAY "_expect_step(S, 29);" => "if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); } STI(S, GTI(S) + 1);" -> "L1 "
 # mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "if (_expect_step(S, 1) == 0) {" => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }\n    STI(S, GTI(S) + 1);\n    if (nt < 0) {" -> "L2 "
+# mutant: subscript_steps_semi src/frontend/parse/expr/subscript.cyr - "    _sub_index(S);        # rax = the index\n    _expect_step(S, 29);" => "    _sub_index(S);\n    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }\n    STI(S, GTI(S) + 1);" -> "L3 "
 # mutant: rest_in_a_paren src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p <= 0) {" -> "O2 "
 # mutant: rest_past_a_keyword src/frontend/parse/assign.cyr _stmt_rest_skip "if (t == 15 || t == 32) { kw = 0; }" => "kw = 0;" -> "O1 "
 # mutant: rest_stops_in_a_pair src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p >= 0) {" -> "O3 "
@@ -1214,6 +1216,8 @@ row U60 "a block with no \`}\` there" "$UF"'fn f<T>(x: T): i64 { var v = x.a; if
 '"$UE" "error:<source>:3:16: expected '}', got end of file"
 row U61 "a literal there, its element of a parameter's \`*T\`" "$UF"'fn f<T>(x: T, h: *T): i64 { var v = P { h[0] ; return x.a; }
 '"$UE" "error:<source>:2:46: expected '}', got ';'"
+row U62 "a literal returned there, which its reading says nothing of" "$UF"'fn f<T>(x: T): P { return P { x.a, 2 ; }
+'"$UE" "error:<source>:2:38: expected '}', got ';'"
 rowa U38 "a generic's pointer parameter, a variable of its name below" "$UF""$UH"'fn f<T>(q: *T, w): i64 { var s: f64 = q + half(1.0); '"$UB"'
 fn h(): i64 { var q: i64 = 3; return q; }
 '"$UG" "warning:<source>:3:52: integer arithmetic with an f64 right operand
@@ -1906,6 +1910,24 @@ error:<source>:6:9: $UY
 error:<source>:7:16: expected '[', got ';'
 error:<source>:8:9: $UY
 error:<source>:11:22: $UZ"
+row L3 "a subscript with no \`]\`: read, stored, in a call" 'fn f(q: i64, h: *i64): i64 {
+    q = h[0 ;
+    q = yy;
+    h[0 = 5;
+    q = yy;
+    q = h[h[0 + 1];
+    { q = yy; }
+    return q;
+}
+fn g(): i64 { return zz; }
+syscall(60, f(1, 0) + g());
+' "error:<source>:2:13: expected ']', got ';'
+error:<source>:3:9: $UY
+error:<source>:4:9: expected ']', got '='
+error:<source>:5:9: $UY
+error:<source>:6:19: expected ']', got ';'
+error:<source>:7:11: $UY
+error:<source>:10:22: $UZ"
 row O1 "no \`=\` and an open \`(\`" 'fn f(): i64 {
     var q = 2;
     q is ((
@@ -1933,8 +1955,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 206 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 825 ] || bad "floor: $((pass + fail)) row-legs ran (floor 825) - rows or legs were lost"
+# The corpus floor: 208 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 833 ] || bad "floor: $((pass + fail)) row-legs ran (floor 833) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0
