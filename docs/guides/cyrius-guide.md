@@ -14106,6 +14106,37 @@ Strips: interfaces, type aliases, parameter/return/binding type annotations, `as
 `private`, `protected`, `readonly` and `override`, overload signatures, abstract members, a
 namespace that holds types alone, and everything `declare`d.
 
+### Enums
+
+An enum is written as the object TypeScript builds (since 6.8.4):
+
+```typescript
+// Input TypeScript
+const base = 8;
+enum Mode { Read = 1, Write, Both = Read | Write, Next = base, Name = "mode" }
+```
+
+```javascript
+// Emitted JavaScript
+const base = 8;
+var Mode;
+(function (Mode) {
+  Mode[Mode["Read"] = 1] = "Read";
+  Mode[Mode["Write"] = 2] = "Write";
+  Mode[Mode["Both"] = Mode.Read | Mode.Write] = "Both";
+  Mode[Mode["Next"] = base] = "Next";
+  Mode["Name"] = "mode";
+})(Mode || (Mode = {}));
+```
+
+- A member whose value is a number has a reverse entry (`Mode[1]` is `"Read"`), a string member has none. So the
+  emitter has to know which of the two a value is. It reads literals, operators, members, and the variables and
+  enums of the same file; a call or a property is a number, by TypeScript's own rule. A name that is imported, or
+  that may be a local one, is refused.
+- Enums of one name in one block are one enum. Inside a block the variable is a `let`.
+- A `const enum` is the same object, written first in its block: its members may be used above it, as in
+  TypeScript, which writes the values into the uses. Its values are constants of its own or of a `const enum` above it.
+
 ### What Is Refused
 
 Every token that is not a type's is written, or the file is refused: exit 1, nothing on stdout,
@@ -14113,7 +14144,13 @@ and one line that names the construct and where it stands. These have no JavaScr
 
 | Construct | Refused as |
 |---|---|
-| `enum E { A }`, `const enum E { A }` | `an enum is not supported` |
+| `enum E { A = imported }` | `an enum member whose value is not known to be a number or a string is not supported` |
+| `enum E { A = "a", B }` | `an enum member with no value after a string or a computed one is not supported` |
+| `enum E { A = f(() => 1) }` | ``a function, `this`, `await` or `yield` in an enum member's value is not supported`` |
+| `enum E { __proto__ }` | ``an enum member named `__proto__`, `NaN` or `Infinity` is not supported`` |
+| `if (a) enum E { A }` | `an enum that stands in no block is not supported` |
+| `const enum E { A = f() }` | ``a `const enum` member whose value is not a constant here is not supported`` |
+| `case 1: const enum E { A }` | ``a `const enum` in a `case` is not supported`` |
 | `constructor(private x)` | `a parameter property is not supported` |
 | `namespace N { export const a = 1; }` | `a namespace that holds values is not supported` |
 | `declare const enum E { A }` | ``a `declare const enum` is not supported`` |

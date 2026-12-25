@@ -420,10 +420,13 @@ fn _ej_list_nl(ts_base, src, off): i64 {
     var nc = TS_AST_NODE_COUNT(ts_base);
     var at = off;
     var guard = 0;
+    var hoist = 0;
+    if (off == _js_scope) { hoist = 1; }        # a block's own list, not that of a `case` in it
     var c = TS_AST_CHILDREN_GET(ts_base, at);
     while (c != 0 - 1) {
         if (c < 0 || c >= nc) { _js_walk_err = 1; return 0; }
         if (guard >= 131072) { _js_walk_err = 1; return 0; }
+        if (hoist == 1 && _is_directive(ts_base, c) == 0) { _ej_hoist(ts_base, src, off); hoist = 0; }
         var save = _js_len;
         _ej_nl();
         var at0 = _js_len;
@@ -453,6 +456,10 @@ fn _ej_item(ts_base, src, c): i64 {
 # there, the next statement would be governed instead.
 fn _ej_sub(ts_base, src, s): i64 {
     if (TS_STMT_IS_ERASED(ts_base, s) == 1) { _ej(59); return 0; }
+    # An enum is two statements in JavaScript.
+    if (_enum_of(ts_base, s) > 0) {
+        return _ej_unsupported(ts_base, "an enum that stands in no block");
+    }
     _TS_JS(ts_base, src, s);
     return 0;
 }
@@ -461,7 +468,10 @@ fn _ej_sub(ts_base, src, s): i64 {
 fn _ej_body(ts_base, src, off): i64 {
     _tw(ts_base, TS_TOK_LBRACE, "{");
     _js_ind = _js_ind + 1;
+    var outer = _js_scope;
+    _js_scope = off;
     _ej_list_nl(ts_base, src, off);
+    _js_scope = outer;
     _js_ind = _js_ind - 1;
     _ej_nl();
     _tw(ts_base, TS_TOK_RBRACE, "}");
@@ -778,6 +788,11 @@ fn _TS_JS(ts_base, src, idx): i64 {
     # marked their tokens type-only. ----
     if (k == TS_AST_DECL_INTERFACE || k == TS_AST_DECL_TYPE_ALIAS) { return 0; }
     if (k >= TS_AST_STMT_BLOCK && k < TS_AST_TYPE_PRIMITIVE && (span & TS_ASTF_ERASED) != 0) { return 0; }
+    if (_js_enum != 0) {
+        if (_enum_refuses(k, p0) == 1) {
+            return _ej_unsupported(ts_base, "a function, `this`, `await` or `yield` in an enum member's value");
+        }
+    }
 
     # ---- literals ----
     if (k == TS_AST_EXPR_INT || k == TS_AST_EXPR_FLOAT || k == TS_AST_EXPR_REGEX) {
@@ -791,7 +806,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_EXPR_UNDEFINED) { _tw(ts_base, TS_TOK_KW_UNDEFINED, "undefined"); return 0; }
     if (k == TS_AST_EXPR_THIS)  { _tw(ts_base, TS_TOK_KW_THIS, "this"); return 0; }
     if (k == TS_AST_EXPR_SUPER) { _tw(ts_base, TS_TOK_KW_SUPER, "super"); return 0; }
-    if (k == TS_AST_EXPR_IDENT) { return _ej_name(ts_base, src, p0); }
+    if (k == TS_AST_EXPR_IDENT) { return _ej_ref(ts_base, src, p0); }
 
     # ---- expressions ----
     if (k == TS_AST_EXPR_MEMBER) {
@@ -888,7 +903,10 @@ fn _TS_JS(ts_base, src, idx): i64 {
         _TS_JS(ts_base, src, p1);
         return 0;
     }
-    if (k == TS_AST_SHORTHAND_PROP) { return _ej_name(ts_base, src, p0); }
+    if (k == TS_AST_SHORTHAND_PROP) {
+        if (_enum_names(ts_base, src, p0) == 1) { _ej_span(src, p0); _ejs(": "); }
+        return _ej_ref(ts_base, src, p0);
+    }
 
     # ---- patterns ----
     if (k == TS_AST_PATTERN_IDENT) {
@@ -941,7 +959,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
         return 0;
     }
     if (k == TS_AST_DECL_CLASS) { return _ej_class(ts_base, src, p0, p1, p2); }
-    if (k == TS_AST_DECL_ENUM) { return _ej_unsupported(ts_base, "an enum"); }
+    if (k == TS_AST_DECL_ENUM) { return _ej_enum_here(ts_base, src, idx, 0); }
     if (k == TS_AST_DECL_NAMESPACE) { return _ej_unsupported(ts_base, "a namespace that holds values"); }
 
     # ---- statements ----
@@ -1065,6 +1083,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_EXPORT) {
         if (TS_STMT_IS_ERASED(ts_base, idx) == 1) { return 0; }   # a type, `export type { ... }`, `export declare`
         if (p3 == 0) {
+            if (TS_AST_KIND(ts_base, p0) == TS_AST_DECL_ENUM) { return _ej_enum_here(ts_base, src, p0, 1); }
             _tw(ts_base, TS_TOK_KW_EXPORT, "export "); _TS_JS(ts_base, src, p0);
             return 0;
         }
@@ -1138,6 +1157,396 @@ fn _ej_class(ts_base, src, name, members, base): i64 {
     }
     _ej(32);
     return _ej_body(ts_base, src, members);
+}
+
+# ---- enums ----
+# `enum E { A, B = 5 }` is the object TypeScript builds: `E.A` is 0, and `E[0]` is "A" for a member whose value
+# is a number. A string member has no such reverse entry, so what a value is has to be known (_enum_value_is). In
+# a value a member is named bare (`C = A | B`); JavaScript has no such name, so it is written `E.A` (_ej_ref).
+# A `const enum` is written as the same object, but first in its block (_ej_hoist): TypeScript writes its
+# values into the uses, so one above it is valid. CHANGELOG [6.8.4]
+var _js_enum = 0;              # the name of the enum whose member's value is typed or written, or 0
+var _js_enum_const = 0;        # ... and 1 when it is a `const enum`
+var _js_scope = 0;             # the statement list of the block being written, and the file's own
+var _js_top = 0;
+
+# The enum that statement `c` declares, or 0. A `declare enum` is none: it has no object.
+fn _enum_of(ts_base, c): i64 {
+    var d = _declared_by(ts_base, c);
+    if (TS_AST_KIND(ts_base, d) != TS_AST_DECL_ENUM || TS_AST_HAS(ts_base, d, TS_ASTF_ERASED) == 1) { return 0; }
+    return d;
+}
+
+# The member `span` of enum `d`, or 0.
+fn _enum_own_member(ts_base, src, d, span): i64 {
+    var at = TS_AST_PAYLOAD(ts_base, d, 1);
+    var m = TS_AST_CHILDREN_GET(ts_base, at);
+    while (m != 0 - 1) {
+        if (_span_eq(src, TS_AST_PAYLOAD(ts_base, m, 0), span) == 1) { return m; }
+        at = at + 1;
+        m = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return 0;
+}
+
+# In the enums named `en` of the statement list at `off`: the member `span`, or the first such enum when `span`
+# is 0; 0 for none. The enums of one name in a block are one enum, and the cases of a `switch` are one block.
+fn _enum_find(ts_base, src, off, en, span): i64 {
+    var at = off;
+    var c = TS_AST_CHILDREN_GET(ts_base, at);
+    var r = 0;
+    while (c != 0 - 1 && r == 0) {
+        if (TS_AST_KIND(ts_base, c) == TS_AST_STMT_SWITCH_CASE) {
+            r = _enum_find(ts_base, src, TS_AST_PAYLOAD(ts_base, c, 1), en, span);
+        } else {
+            var d = _enum_of(ts_base, c);
+            if (d > 0) {
+                if (_span_eq(src, TS_AST_PAYLOAD(ts_base, d, 0), en) == 1) {
+                    r = d;
+                    if (span > 0) { r = _enum_own_member(ts_base, src, d, span); }
+                }
+            }
+        }
+        at = at + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    return r;
+}
+
+# 1 when `span`, read in an enum member's value, names a member of that enum.
+fn _enum_names(ts_base, src, span): i64 {
+    if (_js_enum == 0) { return 0; }
+    if (_enum_find(ts_base, src, _js_scope, _js_enum, span) > 0) { return 1; }
+    return 0;
+}
+
+# Take the name `span` where it is read, and write it.
+fn _ej_ref(ts_base, src, span): i64 {
+    if (_enum_names(ts_base, src, span) == 1) { _ej_span(src, _js_enum); _ej(46); }
+    return _ej_name(ts_base, src, span);
+}
+
+# 1 for a node a member's value cannot hold here: a function, whose names may hide a member's, and `this`,
+# `super`, `await` and `yield`, which would be those of the function the enum is built in.
+fn _enum_refuses(k, op): i64 {
+    if (k == TS_AST_EXPR_ARROW || k == TS_AST_DECL_FUNCTION || k == TS_AST_DECL_METHOD) { return 1; }
+    if (k == TS_AST_DECL_CLASS || k == TS_AST_EXPR_THIS || k == TS_AST_EXPR_SUPER) { return 1; }
+    if (k != TS_AST_EXPR_UNARY) { return 0; }
+    if (op == TS_TOK_KW_AWAIT || op == TS_TOK_KW_YIELD) { return 1; }
+    return 0;
+}
+
+fn _span_is(src, span, s, n): i64 {
+    if (_span_len(span) != n) { return 0; }
+    return _ts_memeq(src + _span_start(span), s, n);
+}
+
+# What the value `e` of an enum member is, by TypeScript's rules:
+#   1  a number it computes: the next member may go without a value
+#   2  a string: no reverse entry
+#   3  another number (TypeScript refuses the enum when it is anything else)
+#   0  not known here: a name from another file, or no value of an enum at all
+fn _enum_value_is(ts_base, src, e): i64 {
+    var k = TS_AST_KIND(ts_base, e);
+    var p0 = TS_AST_PAYLOAD(ts_base, e, 0);
+    if (k == TS_AST_EXPR_PAREN) { return _enum_value_is(ts_base, src, p0); }
+    if (k == TS_AST_EXPR_STRING || k == TS_AST_EXPR_TEMPLATE) { return 2; }
+    if (k == TS_AST_EXPR_FLOAT) { return 1; }
+    if (k == TS_AST_EXPR_INT) {
+        var sp = TS_AST_SPAN(ts_base, e);
+        if (load8(src + _span_start(sp) + _span_len(sp) - 1) == 110) { return 0; }      # 1n
+        return 1;
+    }
+    if (k == TS_AST_EXPR_CALL || k == TS_AST_EXPR_OPTIONAL_CALL || k == TS_AST_EXPR_TERNARY) { return 3; }
+    if (k == TS_AST_EXPR_ASSIGN || k == TS_AST_EXPR_POSTFIX) { return 3; }
+    if (k == TS_AST_EXPR_TYPE_ASSERT || k == TS_AST_EXPR_NON_NULL) {
+        # an assertion is no constant, and `"a" as any` passes for a number
+        if (_enum_value_is(ts_base, src, p0) == 2) { return 0; }
+        return 3;
+    }
+    if (k == TS_AST_EXPR_UNARY) {
+        if (p0 == TS_TOK_PLUS_PLUS || p0 == TS_TOK_MINUS_MINUS) { return 3; }
+        if (_enum_refuses(k, p0) == 1) { return 3; }            # refused by its own name when it is written
+        if (p0 != TS_TOK_MINUS && p0 != TS_TOK_PLUS && p0 != TS_TOK_TILDE) { return 0; }
+        if (_enum_value_is(ts_base, src, TS_AST_PAYLOAD(ts_base, e, 1)) >= 2) { return 3; }
+        return 1;
+    }
+    if (k == TS_AST_EXPR_BINARY) {
+        var l = _enum_value_is(ts_base, src, TS_AST_PAYLOAD(ts_base, e, 1));
+        return _enum_binary_is(p0, l, _enum_value_is(ts_base, src, TS_AST_PAYLOAD(ts_base, e, 2)));
+    }
+    if (k == TS_AST_EXPR_IDENT) { return _enum_name_is(ts_base, src, p0); }
+    if (k == TS_AST_EXPR_MEMBER) { return _enum_property_is(ts_base, src, p0, TS_AST_PAYLOAD(ts_base, e, 1)); }
+    if (k == TS_AST_EXPR_INDEX) {
+        var key = TS_AST_PAYLOAD(ts_base, e, 1);
+        if (TS_AST_KIND(ts_base, key) != TS_AST_EXPR_STRING) { return 3; }
+        return _enum_property_is(ts_base, src, p0, TS_AST_SPAN(ts_base, key));
+    }
+    return 0;
+}
+
+# `l op r`. Arithmetic on a name not known here is a number all the same; `+` may join strings.
+fn _enum_binary_is(op, l, r): i64 {
+    if (op == TS_TOK_AMP_AMP || op == TS_TOK_PIPE_PIPE || op == TS_TOK_QQ) { return 3; }
+    if (op == TS_TOK_PLUS) {
+        if (l == 0 || r == 0) { return 0; }
+        if (l == 2 || r == 2) { return 2; }
+    } elif (op != TS_TOK_STAR_STAR) {
+        var prec = TS_BINARY_PREC(op);
+        if (prec < 6 || prec == 9 || prec == 10) { return 0; }       # a comparison is no number
+    }
+    if (l == 2 || r == 2) { return 0; }
+    if (l == 3 || r == 3) { return 3; }
+    return 1;
+}
+
+# A bare name: a member written above, else a variable of this file. Inside a block the name may be a local
+# one, and the variables a `const enum` names are not set yet where it is written.
+fn _enum_name_is(ts_base, src, span): i64 {
+    if (_js_enum != 0) {
+        var m = _enum_find(ts_base, src, _js_scope, _js_enum, span);
+        if (m > 0) { return TS_AST_PAYLOAD(ts_base, m, 2); }
+        if (_js_scope != _js_top || _js_enum_const == 1) { return 0; }
+    }
+    var d = _value_decl(ts_base, src, span);
+    if (d == 0) {
+        if (_span_is(src, span, "NaN", 3) == 1 || _span_is(src, span, "Infinity", 8) == 1) { return 1; }
+        return 0;
+    }
+    if (TS_AST_KIND(ts_base, d) != TS_AST_STMT_VAR_DECL) { return 0; }
+    if (TS_AST_PAYLOAD(ts_base, d, 0) != TS_TOK_KW_CONST) { return 3; }
+    return _enum_const_is(ts_base, src, d, span);
+}
+
+# What the variable `span` of the `const` statement `d` is. Its value counts as if it stood in the enum, unless
+# it has a type of its own or comes out of a pattern: then it is a number like any other.
+fn _enum_const_is(ts_base, src, d, span): i64 {
+    var at = TS_AST_PAYLOAD(ts_base, d, 1);
+    var b = TS_AST_CHILDREN_GET(ts_base, at);
+    while (b != 0 - 1) {
+        if (_pat_binds(ts_base, src, TS_AST_PAYLOAD(ts_base, b, 0), span) == 1) { break; }
+        at = at + 1;
+        b = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    if (TS_AST_KIND(ts_base, TS_AST_PAYLOAD(ts_base, b, 0)) != TS_AST_PATTERN_IDENT) { return 3; }
+    if (TS_AST_PAYLOAD(ts_base, b, 1) > 0) { return 3; }
+    # Asked once: `const b = a + a; const c = b + b; ..` would ask twice as often at every step, and
+    # `const a = a;` for ever. 0 is not asked yet.
+    var known = TS_AST_PAYLOAD(ts_base, b, 3);
+    if (known > 0) { return known - 1; }
+    TS_AST_SET_PAYLOAD(ts_base, b, 3, 1);
+    var en = _js_enum;
+    _js_enum = 0;
+    var is = _enum_value_is(ts_base, src, TS_AST_PAYLOAD(ts_base, b, 2));
+    _js_enum = en;
+    TS_AST_SET_PAYLOAD(ts_base, b, 3, is + 1);
+    return is;
+}
+
+# `r.key` or `r["key"]`: a member of an enum written above, else the property of something, which is no constant
+# and so a number. What another file exports may be an enum of strings.
+fn _enum_property_is(ts_base, src, r, key): i64 {
+    var k = TS_AST_KIND(ts_base, r);
+    if (k == TS_AST_EXPR_MEMBER || k == TS_AST_EXPR_INDEX) {
+        if (_enum_value_is(ts_base, src, r) == 0) { return 0; }
+        return 3;
+    }
+    if (k != TS_AST_EXPR_IDENT) { return 3; }
+    var name = TS_AST_PAYLOAD(ts_base, r, 0);
+    if (_enum_names(ts_base, src, name) == 1) { return 3; }
+    var m = 0;
+    if (_js_enum != 0) {
+        if (_span_eq(src, name, _js_enum) == 1) {
+            m = _enum_find(ts_base, src, _js_scope, _js_enum, key);
+            if (m > 0) { return TS_AST_PAYLOAD(ts_base, m, 2); }
+            return 0;
+        }
+        if (_js_scope != _js_top) { return 0; }
+    }
+    var d = _value_decl(ts_base, src, name);
+    if (d == 0) {
+        if (_span_is(src, name, "Math", 4) == 1 || _span_is(src, name, "Number", 6) == 1) { return 3; }
+        return 0;
+    }
+    k = TS_AST_KIND(ts_base, d);
+    if (k == TS_AST_IMPORT) { return 0; }
+    if (k != TS_AST_DECL_ENUM) { return 3; }
+    m = _enum_find(ts_base, src, _js_top, name, key);
+    if (m > 0) { return TS_AST_PAYLOAD(ts_base, m, 2); }
+    return 0;
+}
+
+# The integer `v` in decimal.
+fn _ej_int(v): i64 {
+    if (v < 0) { _ej(45); v = 0 - v; }
+    if (v > 9) { _ej_int(v / 10); }
+    return _ej(48 + v % 10);
+}
+
+# The value of `e`, a decimal integer of at most 15 digits or one after a `-`; _ENUM_NO_INT for anything else.
+var _ENUM_NO_INT = 0x1000000000000000;
+fn _enum_int(ts_base, src, e): i64 {
+    var neg = 0;
+    if (TS_AST_KIND(ts_base, e) == TS_AST_EXPR_UNARY && TS_AST_PAYLOAD(ts_base, e, 0) == TS_TOK_MINUS) {
+        neg = 1;
+        e = TS_AST_PAYLOAD(ts_base, e, 1);
+    }
+    var sp = TS_AST_SPAN(ts_base, e);
+    var n = _span_len(sp);
+    if (TS_AST_KIND(ts_base, e) != TS_AST_EXPR_INT || n > 15) { return _ENUM_NO_INT; }
+    var v = 0;
+    var i = 0;
+    while (i < n) {
+        var c = load8(src + _span_start(sp) + i);
+        if (c < 48 || c > 57) { return _ENUM_NO_INT; }
+        v = v * 10 + c - 48;
+        i = i + 1;
+    }
+    if (neg == 1) { return 0 - v; }
+    return v;
+}
+
+# A member's name as a string: its own quotes, else `"A"`.
+fn _ej_member_str(src, span): i64 {
+    var q = load8(src + _span_start(span) - 1);
+    if (q == 34 || q == 39 || q == 96) { return _ej_strlit(src, span); }
+    _ej(34); _ej_span(src, span); _ej(34);
+    return 0;
+}
+
+# `E["A"]`
+fn _ej_enum_slot(src, en, nm): i64 {
+    _ej_span(src, en); _ej(91); _ej_member_str(src, nm); _ej(93);
+    return 0;
+}
+
+# 0 for a name the object does not keep a value under: an object has no slot `__proto__` of its own, and the
+# reverse entry of a value that is NaN or infinite takes the place of the member of that name.
+fn _enum_keeps(src, nm): i64 {
+    if (_span_is(src, nm, "__proto__", 9) == 1 || _span_is(src, nm, "NaN", 3) == 1) { return 0; }
+    if (_span_is(src, nm, "Infinity", 8) == 1 || _span_is(src, nm, "-Infinity", 9) == 1) { return 0; }
+    return 1;
+}
+
+# Write member `m`, which stands behind `prev` (0 for the first). `v` is the value of `prev` when it is a
+# plain integer. Returns the value of `m`, the same way.
+fn _ej_enum_member(ts_base, src, m, prev, v): i64 {
+    var en = _js_enum;
+    var nm = TS_AST_PAYLOAD(ts_base, m, 0);
+    var init = TS_AST_PAYLOAD(ts_base, m, 1);
+    if (_enum_keeps(src, nm) == 0) {
+        return _ej_unsupported(ts_base, "an enum member named `__proto__`, `NaN` or `Infinity`");
+    }
+    var is = 1;
+    if (init > 0) {
+        is = _enum_value_is(ts_base, src, init);
+        if (_js_enum_const == 1) {
+            if (is == 0 || is == 3) {
+                return _ej_unsupported(ts_base, "a `const enum` member whose value is not a constant here");
+            }
+        }
+        if (is == 0) {
+            return _ej_unsupported(ts_base, "an enum member whose value is not known to be a number or a string");
+        }
+        v = _enum_int(ts_base, src, init);
+    } else {
+        if (prev > 0) { is = TS_AST_PAYLOAD(ts_base, prev, 2); }
+        if (is != 1) {
+            return _ej_unsupported(ts_base, "an enum member with no value after a string or a computed one");
+        }
+        if (v != _ENUM_NO_INT) { v = v + 1; }
+    }
+    TS_AST_SET_PAYLOAD(ts_base, m, 2, is);
+    _tk_span(ts_base, nm);
+    if (is != 2) { _ej_span(src, en); _ej(91); }
+    _ej_enum_slot(src, en, nm);
+    if (init > 0) { _tw(ts_base, TS_TOK_EQ, " = "); _TS_JS(ts_base, src, init); }
+    else {
+        _ejs(" = ");
+        if (v != _ENUM_NO_INT) { _ej_int(v); }
+        else { _ej_enum_slot(src, en, TS_AST_PAYLOAD(ts_base, prev, 0)); _ejs(" + 1"); }
+    }
+    if (is != 2) { _ejs("] = "); _ej_member_str(src, nm); }
+    _ej(59);
+    return v;
+}
+
+# The enum `idx`, with its `export` when `exported` is 1.
+fn _ej_enum(ts_base, src, idx, exported): i64 {
+    var en = TS_AST_PAYLOAD(ts_base, idx, 0);
+    if (exported == 1) { _tk(ts_base, TS_TOK_KW_EXPORT); }
+    _tk(ts_base, TS_TOK_KW_ENUM);
+    # A second `enum E` in a block adds to the first one's object and does not declare it again.
+    if (_enum_find(ts_base, src, _js_scope, en, 0) == idx) {
+        if (exported == 1) { _ejs("export "); }
+        if (_js_scope == _js_top) { _ejs("var "); } else { _ejs("let "); }
+        _ej_span(src, en); _ej(59);
+        _ej_nl();
+    }
+    _ejs("(function ("); _ej_name(ts_base, src, en); _ejs(") ");
+    _tw(ts_base, TS_TOK_LBRACE, "{");
+    _js_ind = _js_ind + 1;
+    _js_enum = en;
+    _js_enum_const = TS_AST_HAS(ts_base, idx, TS_ASTF_CONST);
+    var at = TS_AST_PAYLOAD(ts_base, idx, 1);
+    var m = TS_AST_CHILDREN_GET(ts_base, at);
+    var prev = 0;
+    var v = 0 - 1;
+    while (m != 0 - 1 && _js_unsup == 0) {
+        _ej_nl();
+        v = _ej_enum_member(ts_base, src, m, prev, v);
+        _tk_if(ts_base, TS_TOK_COMMA);
+        prev = m;
+        at = at + 1;
+        m = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    _js_enum = 0;
+    _js_ind = _js_ind - 1;
+    _ej_nl();
+    _tw(ts_base, TS_TOK_RBRACE, "}");
+    _ejs(")("); _ej_span(src, en); _ejs(" || ("); _ej_span(src, en); _ejs(" = {}));");
+    return 0;
+}
+
+# An enum where it stands. A `const enum` is written already, by _ej_hoist, and its tokens are marked.
+fn _ej_enum_here(ts_base, src, idx, exported): i64 {
+    if (TS_AST_HAS(ts_base, idx, TS_ASTF_CONST) == 1) {
+        if (TS_TOK_HAS(ts_base, TS_AST_PAYLOAD(ts_base, idx, 2), TS_TOKF_ERASED) == 1) { return 0; }
+        return _ej_unsupported(ts_base, "a `const enum` in a `case`");
+    }
+    return _ej_enum(ts_base, src, idx, exported);
+}
+
+# 1 for a statement that may be a directive (`"use strict"`): those stay first.
+fn _is_directive(ts_base, c): i64 {
+    if (TS_AST_KIND(ts_base, c) != TS_AST_STMT_EXPR) { return 0; }
+    if (TS_AST_KIND(ts_base, TS_AST_PAYLOAD(ts_base, c, 0)) == TS_AST_EXPR_STRING) { return 1; }
+    return 0;
+}
+
+# Write each `const enum` of the statement list at `off`, and mark its tokens: nothing is left of it where it
+# stands. The source cursor goes there and comes back.
+fn _ej_hoist(ts_base, src, off): i64 {
+    var back = _js_ti;
+    var at = off;
+    var c = TS_AST_CHILDREN_GET(ts_base, at);
+    while (c != 0 - 1) {
+        var d = _enum_of(ts_base, c);
+        if (d > 0 && TS_AST_HAS(ts_base, d, TS_ASTF_CONST) == 1) {
+            var exported = 0;
+            if (c != d) { exported = 1; }
+            var from = TS_AST_PAYLOAD(ts_base, d, 2) - 2 - exported;       # [export] const enum E
+            _js_ti = from;
+            if (off != _js_top) { _ej_nl(); }
+            _ej_enum(ts_base, src, d, exported);
+            if (off == _js_top) { _ej(10); }
+            TS_ERASE_STMT(ts_base, from, _js_ti);
+        }
+        at = at + 1;
+        c = TS_AST_CHILDREN_GET(ts_base, at);
+    }
+    _js_ti = back;
+    return 0;
 }
 
 # ---- modules ----
@@ -1265,8 +1674,8 @@ fn _spec_local(ts_base, spec): i64 {
     return TS_AST_PAYLOAD(ts_base, spec, 0);
 }
 
-# 1 when a top-level statement declares the name `span` as a VALUE.
-fn _is_value_name(ts_base, src, span): i64 {
+# The top-level declaration of the name `span` as a VALUE, or 0.
+fn _value_decl(ts_base, src, span): i64 {
     var at = TS_AST_PAYLOAD(ts_base, load64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ROOT_NODE), 0);
     var c = TS_AST_CHILDREN_GET(ts_base, at);
     while (c != 0 - 1) {
@@ -1274,10 +1683,10 @@ fn _is_value_name(ts_base, src, span): i64 {
         var k = TS_AST_KIND(ts_base, d);
         if (TS_STMT_IS_ERASED(ts_base, d) == 1) { k = 0; }
         if (k == TS_AST_DECL_FUNCTION || k == TS_AST_DECL_CLASS || k == TS_AST_DECL_ENUM) {
-            if (_span_eq(src, TS_AST_PAYLOAD(ts_base, d, 0), span) == 1) { return 1; }
+            if (_span_eq(src, TS_AST_PAYLOAD(ts_base, d, 0), span) == 1) { return d; }
         }
         if (k == TS_AST_STMT_VAR_DECL || k == TS_AST_IMPORT) {
-            if (_list_binds(ts_base, src, d, span) == 1) { return 1; }
+            if (_list_binds(ts_base, src, d, span) == 1) { return d; }
         }
         at = at + 1;
         c = TS_AST_CHILDREN_GET(ts_base, at);
@@ -1288,7 +1697,8 @@ fn _is_value_name(ts_base, src, span): i64 {
 # 1 when the name `span` is a type in this file and no value: `const T = 1; type T = 2;` declares both.
 fn _is_only_type(ts_base, src, span): i64 {
     if (_is_type_name(src, span) == 0) { return 0; }
-    return 1 - _is_value_name(ts_base, src, span);
+    if (_value_decl(ts_base, src, span) == 0) { return 1; }
+    return 0;
 }
 
 # Store one type name in `tab`, when it is not 0, as its entry `n`. Returns the new count.
@@ -1555,13 +1965,18 @@ fn TS_JS_EMIT(ts_base, src): i64 {
 
     # Emit each top-level statement on its own line.
     var off = TS_AST_PAYLOAD(ts_base, root, 0);
+    _js_scope = off;
+    _js_top = off;
+    _js_enum = 0;
     if (off > 0) {
         var at = off;
         var save = 0;
+        var hoist = 1;
         var c = TS_AST_CHILDREN_GET(ts_base, at);
         while (c != 0 - 1) {
             if (c < 0 || c >= nc) { _js_walk_err = 1; c = 0 - 1; }
             else {
+                if (hoist == 1 && _is_directive(ts_base, c) == 0) { _ej_hoist(ts_base, src, off); hoist = 0; }
                 save = _js_len;
                 _ej_item(ts_base, src, c);
                 # Skip a blank line for stripped (type-only) statements.

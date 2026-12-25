@@ -810,6 +810,38 @@ fn ts_parse_test_records() {
     return 0;
 }
 
+# Member `i` of the enum in `s`, or -1 when `s` is no enum or has no such member.
+fn _ts_parse_enum_member(s, i): i64 {
+    if (_ts_parse_kw_kind(s) != TS_AST_DECL_ENUM) { return 0 - 1; }
+    var d = TS_AST_CHILDREN_GET(ts_base, TS_AST_PAYLOAD(ts_base, 0, 0));
+    var at = TS_AST_PAYLOAD(ts_base, d, 1);
+    while (i > 0) {
+        if (TS_AST_CHILDREN_GET(ts_base, at) < 0) { return 0 - 1; }
+        at = at + 1;
+        i = i - 1;
+    }
+    return TS_AST_CHILDREN_GET(ts_base, at);
+}
+fn ts_parse_test_enums() {
+    test_group("the members of an enum");
+    var m = _ts_parse_enum_member("enum E { A, \"b c\" = 2, }", 1);
+    assert_eq(TS_AST_KIND(ts_base, m), TS_AST_ENUM_MEMBER, "the second member");
+    assert_eq(TS_AST_PAYLOAD(ts_base, m, 0), (13 << 24) + 3, "its name");
+    assert_eq(TS_AST_KIND(ts_base, TS_AST_PAYLOAD(ts_base, m, 1)), TS_AST_EXPR_INT, "its value");
+    assert_eq(_ts_parse_enum_member("enum E { A, B, }", 2), 0 - 1, "a comma at the end is no member");
+    m = _ts_parse_enum_member("enum E { [\"A\"] = 1 }", 0);
+    assert_eq(TS_AST_PAYLOAD(ts_base, m, 0), (11 << 24) + 1, "a name in brackets");
+    assert_eq(_ts_parse_written("enum E { [\"A\"] = 1 }"), 7, "whose brackets say nothing");
+    assert_eq(_ts_parse_enum_member("enum E { [A] = 1 }", 0), 0 - 1, "a computed name is refused");
+    assert_eq(_ts_parse_enum_member("enum E { A B }", 0), 0 - 1, "a missing comma is refused");
+    m = _ts_parse_enum_member("const enum E { A }", 0);
+    assert_eq(TS_AST_HAS(ts_base, m + 1, TS_ASTF_CONST), 1, "a const enum is one");
+    assert_eq(TS_AST_PAYLOAD(ts_base, m + 1, 2), 2, "the token of its name");
+    m = _ts_parse_enum_member("enum E { A }", 0);
+    assert_eq(TS_AST_HAS(ts_base, m + 1, TS_ASTF_CONST), 0, "an enum is none");
+    return 0;
+}
+
 ts_parse_test_ts_parse_p25();
 ts_parse_test_ts_parse_p26();
 ts_parse_test_ts_parse_p44();
@@ -818,6 +850,7 @@ ts_parse_test_ts_parse_p47();
 ts_parse_test_keyword_names();
 ts_parse_test_type_members();
 ts_parse_test_records();
+ts_parse_test_enums();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

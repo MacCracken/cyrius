@@ -146,14 +146,14 @@ var TS_AST_DECL_FUNCTION        = 200;      # payload: name, type-params, params
 var TS_AST_DECL_CLASS           = 201;      # payload: name, type-params, extends, implements, members
 var TS_AST_DECL_INTERFACE       = 202;
 var TS_AST_DECL_TYPE_ALIAS      = 203;      # payload: name, type-params, type
-var TS_AST_DECL_VAR_BINDING     = 204;      # payload[0] = pattern, [1] = type, [2] = init
+var TS_AST_DECL_VAR_BINDING     = 204;      # payload[0] = pattern, [1] = type, [2] = init; [3]: _enum_const_is
 var TS_AST_DECL_PARAM           = 205;      # payload: name, type, default, modifiers
 var TS_AST_DECL_PROPERTY        = 206;      # class field; payload: name, type, init, modifiers
 var TS_AST_DECL_METHOD          = 207;      # payload: kind (method/get/set), name, params, return-type, body, modifiers
 var TS_AST_DECL_CONSTRUCTOR     = 208;
 var TS_AST_DECL_TYPE_PARAM      = 209;      # generic type param; payload: name, constraint, default
-var TS_AST_DECL_ENUM            = 210;      # payload[0] = name span, [1] = members list
-var TS_AST_ENUM_MEMBER          = 211;      # payload[0] = name span, [1] = initializer (0 = none)
+var TS_AST_DECL_ENUM            = 210;      # payload[0] = name span, [1] = members list, [2] = the name's token
+var TS_AST_ENUM_MEMBER          = 211;      # payload[0] = name span, [1] = initializer or 0; [2]: _ej_enum_member
 var TS_AST_DECL_NAMESPACE       = 212;      # payload[0] = name span, [1] = it holds a value: refused by the emitter
 
 # Type expressions (300-399)
@@ -284,7 +284,7 @@ var TS_ASTF_GET       = 0x8000000000000;    # bit 51: `get` accessor
 var TS_ASTF_SET       = 0x10000000000000;   # bit 52: `set` accessor
 var TS_ASTF_ERASED    = 0x20000000000000;   # bit 53: a declaration with no JavaScript (declare, abstract, an overload)
 var TS_ASTF_PARAMPROP = 0x40000000000000;   # bit 54: a constructor parameter that declares a field
-var TS_ASTF_NESTED    = 0x80000000000000;   # bit 55: an enum inside a function or a block
+var TS_ASTF_CONST     = 0x80000000000000;   # bit 55: a `const enum`
 
 fn TS_AST_SET_FLAG(ts_base, idx, flag): i64 {
     var span_addr = ts_base + TS_AST_NODES_OFF + idx * TS_AST_NODE_SIZE + 8;
@@ -509,8 +509,9 @@ fn TS_PARSE_NL(ts_base, n): i64 {
 
 # Tokens [from, current) are type-only: the JavaScript has none of them. Every token that is NOT marked
 # here has to be written by the emitter (src/backend/js/emit.cyr _tk), which refuses the file otherwise.
-fn TS_PARSE_ERASE(ts_base, from): i64 {
-    var end = TS_PARSE_IDX(ts_base);
+fn TS_PARSE_ERASE(ts_base, from): i64 { return TS_ERASE_TOKENS(ts_base, from, TS_PARSE_IDX(ts_base)); }
+
+fn TS_ERASE_TOKENS(ts_base, from, end): i64 {
     var i = from;
     while (i < end) {
         var at = ts_base + TS_TOK_LINES_OFF + i * 8;
@@ -522,10 +523,15 @@ fn TS_PARSE_ERASE(ts_base, from): i64 {
 
 # The statement or class member of the tokens [from, current) has no JavaScript.
 fn TS_PARSE_ERASE_OWN(ts_base, from): i64 {
-    TS_PARSE_ERASE(ts_base, from);
+    TS_ERASE_STMT(ts_base, from, TS_PARSE_IDX(ts_base));
+    return TS_PARSE_ERASED_END(ts_base);
+}
+
+fn TS_ERASE_STMT(ts_base, from, end): i64 {
+    TS_ERASE_TOKENS(ts_base, from, end);
     var at = ts_base + TS_TOK_LINES_OFF + from * 8;
     store64(at, load64(at) | TS_TOKF_OWN);
-    return TS_PARSE_ERASED_END(ts_base);
+    return 0;
 }
 
 # Consume the current token as type-only.
@@ -586,7 +592,6 @@ fn TS_PARSE_INIT(ts_base): i64 {
     _ts_unsup = 0;
     _ts_unsup_line = 0;
     _ts_bad_end = 0 - 1;
-    _ts_block_depth = 0;
     return 0;
 }
 
@@ -2838,10 +2843,8 @@ fn TS_PARSE_ARROW_PAREN(ts_base): i64 {
 # ================================================================
 
 # Block: `{ stmt; stmt; }`. Caller has NOT yet consumed the LBRACE.
-var _ts_block_depth = 0;     # `{` statement blocks open around the current token
 fn TS_PARSE_BLOCK(ts_base): i64 {
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
-    _ts_block_depth = _ts_block_depth + 1;
     var span = 0;
     var node = TS_AST_PUSH(ts_base, TS_AST_STMT_BLOCK, span);
     if (node < 0) { return 0 - 1; }
@@ -2857,7 +2860,6 @@ fn TS_PARSE_BLOCK(ts_base): i64 {
         }
     }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
-    _ts_block_depth = _ts_block_depth - 1;
     var off = TS_CST_FLUSH(ts_base, base);
     if (off < 0) { return 0 - 1; }
     TS_AST_SET_PAYLOAD(ts_base, node, 0, off);
@@ -4446,18 +4448,40 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
 # Ambient + namespace + enum declarations (P2.7 SY acceptance)
 # ================================================================
 
-# `enum Foo { A, B = 2, C = "literal" }`. The emitter refuses it by name.
+# The name of an enum member: any word, a string, or a string in brackets (`["A"]`, whose brackets say
+# nothing). Returns its span, or -1.
+fn TS_PARSE_ENUM_MEMBER_NAME(ts_base): i64 {
+    var in_brackets = 0;
+    if (TS_PARSE_PEEK(ts_base) == TS_TOK_LBRACKET) { TS_PARSE_CONSUME_ERASED(ts_base); in_brackets = 1; }
+    var t = TS_PARSE_PEEK(ts_base);
+    var known = 0;
+    if (t == TS_TOK_STRING) { known = 1; }
+    if (t == TS_TOK_TEMPLATE_NOSUB) { known = in_brackets; }
+    if (TS_IS_NAME_TOK(t) == 1) { known = 1 - in_brackets; }
+    if (known == 0) {
+        var want = TS_TOK_IDENT;
+        if (in_brackets == 1) { want = TS_TOK_STRING; }
+        return TS_PARSE_EXPECT(ts_base, want);
+    }
+    var v = TS_PARSE_TOK_VAL(ts_base);
+    TS_PARSE_CONSUME(ts_base);
+    if (in_brackets == 1) {
+        if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACKET) < 0) { return 0 - 1; }
+        TS_PARSE_ERASE(ts_base, TS_PARSE_IDX(ts_base) - 1);
+    }
+    return v;
+}
+
+# `enum Foo { A, B = 2, C = "literal" }`, after its `enum`.
 fn TS_PARSE_DECL_ENUM(ts_base): i64 {
+    var name_i = TS_PARSE_IDX(ts_base);
     var name_v = TS_PARSE_BINDING_NAME(ts_base);
     if (name_v < 0) { return 0 - 1; }
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
     var base = TS_CST_TOP();
     while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
-        # member name: any word, or a string
-        var t = TS_PARSE_PEEK(ts_base);
-        if (TS_IS_NAME_TOK(t) == 0 && t != TS_TOK_STRING) { TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT); return 0 - 1; }
-        var m_v = TS_PARSE_TOK_VAL(ts_base);
-        TS_PARSE_CONSUME(ts_base);
+        var m_v = TS_PARSE_ENUM_MEMBER_NAME(ts_base);
+        if (m_v < 0) { return 0 - 1; }
         var init = 0;
         if (TS_PARSE_PEEK(ts_base) == TS_TOK_EQ) {
             TS_PARSE_CONSUME(ts_base);
@@ -4481,7 +4505,10 @@ fn TS_PARSE_DECL_ENUM(ts_base): i64 {
     if (n < 0) { return 0 - 1; }
     TS_AST_SET_PAYLOAD(ts_base, n, 0, name_v);
     TS_AST_SET_PAYLOAD(ts_base, n, 1, off);
-    if (_ts_block_depth > 0) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_NESTED); }
+    TS_AST_SET_PAYLOAD(ts_base, n, 2, name_i);
+    if (name_i > 1) {
+        if (TS_PEEKT(ts_base, name_i - 2) == TS_TOK_KW_CONST) { TS_AST_SET_FLAG(ts_base, n, TS_ASTF_CONST); }
+    }
     return n;
 }
 
@@ -4731,7 +4758,6 @@ fn TS_PARSE_STMT_IN(ts_base): i64 {
     if (t == TS_TOK_KW_LET)        { return TS_PARSE_VAR_DECL(ts_base); }
     if (t == TS_TOK_KW_CONST) {
         if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_KW_ENUM) {
-            # A `const enum` is written as the plain enum: its members are the same values.
             TS_PARSE_CONSUME_ERASED(ts_base);
             TS_PARSE_CONSUME(ts_base);
             return TS_PARSE_DECL_ENUM(ts_base);

@@ -22,7 +22,8 @@
 #   N  single shapes, each with its whole output: what decides whether such a word is a name (a line break,
 #      `=>`, a second `as`, the file's first byte), and what was met beside them (a line break ends a type,
 #      a pattern in `catch`, `for (x in o)`, `c ? (a) : x => x`); and where a type ends or a statement does
-#      (type arguments, `as`, a modifier on a line of its own, a type-only statement as a loop's body)
+#      (type arguments, `as`, a modifier on a line of its own, a type-only statement as a loop's body); and
+#      what an enum is: which member has a reverse entry, whose value counts on, which block it belongs to
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written
 # Every expected text is this gate's, never the compiler's.
@@ -79,7 +80,7 @@
 # mutant: namespace_kept src/backend/js/emit.cyr _type_names_of " || k == TS_AST_DECL_NAMESPACE" => "" -> "N types-namespace"
 # mutant: imported_type_kept src/backend/js/emit.cyr _type_names_of "if (k != TS_AST_IMPORT) { return n; }" => "return n;" -> "N types-exported"
 # mutant: type_by_default_kept src/backend/js/emit.cyr _TS_JS "{ _js_len = before; }" => "{ }" -> "N type-by-default"
-# mutant: value_is_a_type src/backend/js/emit.cyr _is_only_type "return 1 - _is_value_name(ts_base, src, span);" => "return 1;" -> "N type-and-value"
+# mutant: value_is_a_type src/backend/js/emit.cyr _is_only_type "if (_value_decl(ts_base, src, span) == 0) { return 1; }" => "return 1;" -> "N type-and-value"
 # mutant: type_only_body_dropped src/backend/js/emit.cyr _ej_sub "{ _ej(59); return 0; }" => "{ return 0; }" -> "N type-only-body"
 # mutant: loop_head_leaks src/backend/js/emit.cyr _ej_for_head "if (TS_AST_KIND(ts_base, p) == TS_AST_STMT_VAR_DECL) { _js_omit_semi = 1; }" => "_js_omit_semi = 1;" -> "N loop-head-closure"
 # mutant: postfix_past_a_line src/frontend/ts/parse.cyr TS_PARSE_POSTFIX "if (TS_PARSE_NL(ts_base, 0) == 1) { return expr; }" => "" -> "N postfix-line"
@@ -94,10 +95,33 @@
 # mutant: any_tag_closes src/backend/js/emit.cyr _ej_jsx "{ _js_bad = _js_ti; }" => "{ }" -> "B jsx-close"
 # mutant: division_is_a_regex src/frontend/ts/parse.cyr TS_AFTER_TYPE_ARGS "if (t == TS_TOK_REGEX) {" => "if (t < 0) {" -> "B divided-type-args"
 # mutant: static_modifies_twice src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "(flags & TS_ASTF_STATIC) != 0) { next_ok = 0; }" => "(flags & TS_ASTF_STATIC) != 0) { }" -> "N static-twice"
-# mutant: semicolon_past_a_type src/frontend/ts/parse.cyr TS_PARSE_ERASE_OWN "store64(at, load64(at) | TS_TOKF_OWN);" => "" -> "N type-between"
+# mutant: semicolon_past_a_type src/frontend/ts/parse.cyr TS_ERASE_STMT "store64(at, load64(at) | TS_TOKF_OWN);" => "" -> "N type-between"
 # mutant: string_becomes_directive src/backend/js/emit.cyr _ej_item "{ _ej(59); }" => "{ }" -> "N no-directive"
 # mutant: operator_with_no_text src/backend/js/emit.cyr _ej_op "    if (op == TS_TOK_CARET_EQ)    { _ejs(\"^=\"); return 0; }\n" => "" -> "N operators"
-# mutant: enum_named_by_a_word src/frontend/ts/parse.cyr TS_PARSE_DECL_ENUM "var name_v = TS_PARSE_BINDING_NAME(ts_base);" => "var name_v = TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT);" -> "B enum"
+# mutant: enum_named_by_a_word src/frontend/ts/parse.cyr TS_PARSE_DECL_ENUM "var name_v = TS_PARSE_BINDING_NAME(ts_base);" => "var name_v = TS_PARSE_EXPECT(ts_base, TS_TOK_IDENT);" -> "D enum"
+# mutant: string_member_reversed src/backend/js/emit.cyr _ej_enum_member "if (is != 2) { _ejs(\"] = \"); _ej_member_str(src, nm); }" => "_ejs(\"] = \"); _ej_member_str(src, nm);" -> "N enum-strings"
+# mutant: number_not_reversed src/backend/js/emit.cyr _enum_value_is "    if (k == TS_AST_EXPR_FLOAT) { return 1; }\n" => "    if (k == TS_AST_EXPR_FLOAT) { return 2; }\n" -> "N enum-numbers"
+# mutant: counts_past_a_string src/backend/js/emit.cyr _ej_enum_member "if (prev > 0) { is = TS_AST_PAYLOAD(ts_base, prev, 2); }" => "" -> "B enum-after-string"
+# mutant: count_starts_again src/backend/js/emit.cyr _ej_enum_member "        v = _enum_int(ts_base, src, init);\n" => "" -> "N enum-numbers"
+# mutant: member_stays_bare src/backend/js/emit.cyr _ej_ref "{ _ej_span(src, _js_enum); _ej(46); }" => "{ }" -> "N enum-numbers"
+# mutant: shorthand_loses_its_key src/backend/js/emit.cyr _TS_JS "{ _ej_span(src, p0); _ejs(\": \"); }" => "{ }" -> "N enum-computed"
+# mutant: enum_declared_twice src/backend/js/emit.cyr _ej_enum "if (_enum_find(ts_base, src, _js_scope, en, 0) == idx) {" => "if (idx > 0) {" -> "N enum-merged"
+# mutant: inner_enum_is_a_var src/backend/js/emit.cyr _ej_enum "if (_js_scope == _js_top) {" => "if (idx > 0) {" -> "N enum-blocks"
+# mutant: block_unseen src/backend/js/emit.cyr _ej_body "    _js_scope = off;\n" => "" -> "N enum-blocks"
+# mutant: cases_are_blocks src/backend/js/emit.cyr _enum_find "if (TS_AST_KIND(ts_base, c) == TS_AST_STMT_SWITCH_CASE) {" => "if (c < 0) {" -> "N enum-cases"
+# mutant: const_enum_stays src/backend/js/emit.cyr _ej_list_nl "if (off == _js_scope) { hoist = 1; }" => "" -> "N const-enum-inner"
+# mutant: directive_comes_second src/backend/js/emit.cyr _is_directive "{ return 1; }" => "{ return 0; }" -> "N const-enum-first"
+# mutant: const_enum_written_twice src/backend/js/emit.cyr _ej_enum_here "if (TS_TOK_HAS(ts_base, TS_AST_PAYLOAD(ts_base, idx, 2), TS_TOKF_ERASED) == 1) { return 0; }" => "" -> "F const enum E { A }"
+# mutant: variable_before_its_value src/backend/js/emit.cyr _enum_name_is " || _js_enum_const == 1" => "" -> "B const-enum-variable"
+# mutant: local_is_the_file_s src/backend/js/emit.cyr _enum_name_is "if (_js_scope != _js_top || _js_enum_const == 1) { return 0; }" => "if (_js_enum_const == 1) { return 0; }" -> "B enum-local"
+# mutant: import_is_a_number src/backend/js/emit.cyr _enum_property_is "    if (k == TS_AST_IMPORT) { return 0; }\n" => "" -> "B enum-imported-member"
+# mutant: typed_const_is_its_value src/backend/js/emit.cyr _enum_const_is "    if (TS_AST_PAYLOAD(ts_base, b, 1) > 0) { return 3; }\n" => "" -> "B enum-after-typed"
+# mutant: const_asked_for_ever src/backend/js/emit.cyr _enum_const_is "    TS_AST_SET_PAYLOAD(ts_base, b, 3, 1);\n" => "" -> "B enum-circular"
+# mutant: assertion_hides_a_string src/backend/js/emit.cyr _enum_value_is "if (_enum_value_is(ts_base, src, p0) == 2) { return 0; }" => "" -> "B enum-asserted"
+# mutant: comparison_is_a_number src/backend/js/emit.cyr _enum_binary_is "if (prec < 6 || prec == 9 || prec == 10) { return 0; }" => "" -> "B enum-compared"
+# mutant: slot_not_kept src/backend/js/emit.cyr _ej_enum_member "if (_enum_keeps(src, nm) == 0) {" => "if (en == 0) {" -> "B enum-proto"
+# mutant: function_in_a_value src/backend/js/emit.cyr _TS_JS "if (_enum_refuses(k, p0) == 1) {" => "if (k < 0) {" -> "B enum-function"
+# mutant: enum_as_a_body src/backend/js/emit.cyr _ej_sub "if (_enum_of(ts_base, s) > 0) {" => "if (s < 0) {" -> "B enum-no-block"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -120,7 +144,7 @@ for f in tests/fixtures/ts_emit/*.ts; do
     if [ "$rc" = 0 ] && [ ! -s "$T/a.err" ] && cmp -s "tests/fixtures/ts_emit/$b.js" "$T/a.js"; then ok
     else bad "A $b: rc $rc, $(head -1 "$T/a.err")"; diff "tests/fixtures/ts_emit/$b.js" "$T/a.js" | head -6 | sed 's/^/      /'; fi
 done
-[ "$n" -ge 4 ] || bad "A: $n fixtures (floor 4)"
+[ "$n" -ge 5 ] || bad "A: $n fixtures (floor 5)"
 
 # ── B — refused: `label | source | the line on stderr between "error: --emit-js: " and "; nothing written"` ──
 _named() {   # _named LABEL 'source' 'line N: ...'
@@ -144,7 +168,29 @@ nested-namespace|namespace A.B { export function f() {} }|line 1: a namespace th
 inner-namespace|namespace A { namespace B { let x; } }|line 1: a namespace that holds values is not supported
 ambient-in-namespace|namespace N { export declare const a: 1; }|line 1: a namespace that holds values is not supported
 module|module N { export const a = 1; }|line 1: expected ';' before 'N'
-enum|enum type { default, "a b" = 2, }|line 1: an enum is not supported
+enum-after-string|enum E { A = "a", B }|line 1: an enum member with no value after a string or a computed one is not supported
+enum-after-computed|enum E {\n  A = f(),\n  B\n}|line 3: an enum member with no value after a string or a computed one is not supported
+enum-after-typed|const a: number = 1;\nenum E { A = a, B }|line 2: an enum member with no value after a string or a computed one is not supported
+enum-imported|import { a } from "m";\nenum E { A = a }|line 2: an enum member whose value is not known to be a number or a string is not supported
+enum-imported-member|import * as a from "m";\nenum E { A = a.b.c }|line 2: an enum member whose value is not known to be a number or a string is not supported
+enum-local|const a = 1;\nfunction f(a) { enum E { A = a } }|line 2: an enum member whose value is not known to be a number or a string is not supported
+enum-later|enum E { A = B, B = 1 }|line 1: an enum member whose value is not known to be a number or a string is not supported
+enum-circular|const a = b, b = a;\nenum E { A = a }|line 2: an enum member whose value is not known to be a number or a string is not supported
+enum-compared|enum E { A = 1 < 2 }|line 1: an enum member whose value is not known to be a number or a string is not supported
+enum-bigint|enum E { A = 1n }|line 1: an enum member whose value is not known to be a number or a string is not supported
+enum-asserted|enum E { A = "a" as any }|line 1: an enum member whose value is not known to be a number or a string is not supported
+enum-function|enum E { A = 1, B = f((A) => A) }|line 1: a function, `this`, `await` or `yield` in an enum member's value is not supported
+enum-this|enum E { A = f(this) }|line 1: a function, `this`, `await` or `yield` in an enum member's value is not supported
+enum-await|enum E { A = 1 + await f() }|line 1: a function, `this`, `await` or `yield` in an enum member's value is not supported
+enum-proto|enum E { __proto__, B }|line 1: an enum member named `__proto__`, `NaN` or `Infinity` is not supported
+enum-infinity|enum E { "Infinity" = 1, B = 1 / 0 }|line 1: an enum member named `__proto__`, `NaN` or `Infinity` is not supported
+enum-no-block|if (a) enum E { A }|line 1: an enum that stands in no block is not supported
+enum-labelled|l: export enum E { A }|line 1: an enum that stands in no block is not supported
+enum-no-comma|enum E { A = 1 B }|line 1: cannot parse 'B' here
+enum-name-in-brackets|enum E { [A] = 1 }|line 1: cannot parse 'A' here
+const-enum-variable|const a = 1;\nconst enum E { A = a }|line 2: a `const enum` member whose value is not a constant here is not supported
+const-enum-computed|const enum E { A = f() }|line 1: a `const enum` member whose value is not a constant here is not supported
+const-enum-case|switch (a) {\n  case 1: const enum E { A }\n}|line 2: a `const enum` in a `case` is not supported
 declare-const-enum|declare const enum E { A }|line 1: a `declare const enum` is not supported
 private-method|class C {\n  static async #m() {}\n}|line 2: a private name is not supported
 private-member|class C { m() { return this.#p; } }|line 1: a private name is not supported
@@ -171,7 +217,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 34 ] || bad "B: $nb rows (floor 34)"
+[ "$nb" -ge 56 ] || bad "B: $nb rows (floor 56)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -204,6 +250,7 @@ _place C words typed      'class C { @: any; }'         'class C {\n  @;\n}'
 _place C words getter     'class C { get @() { } }'     'class C {\n  get @() {\n  }\n}'
 _place C words static-fn  'class C { static @(k) { } }' 'class C {\n  static @(k) {\n  }\n}'
 _place C words declared   'class C { declare static @: any; abstract get @(): any; }' 'class C {\n}'
+_place C words enum-member '{ enum E { @ = 1 } }'       '{\n  let E;\n  (function (E) {\n    E[E["@"] = 1] = "@";\n  })(E || (E = {}));\n}'
 _place C words renamed    'var { @: q } = o;'           'var { @: q } = o;'
 _place C words import     'import { @ as q } from "m";' 'import { @ as q } from "m";'
 _place C words export     'export { q as @ };'          'export { q as @ };'
@@ -228,6 +275,8 @@ _place D ctx imported   'import @ from "m";\nimport { a as @ } from "m";\nimport
 _place D ctx exported   'export { @, a as @ };'         'export { @, a as @ };'
 _place D ctx default    'export default @;'             'export default @;'
 _place D ctx label      '@: for (;;) { break @; }'      '@: for (; ; ) {\n  break @;\n}'
+_place D ctx enum       '{ enum @ { A } }'              '{\n  let @;\n  (function (@) {\n    @[@["A"] = 0] = "A";\n  })(@ || (@ = {}));\n}'
+_place D ctx enum-value '{ enum E { @ = 1, B = @ } }'   '{\n  let E;\n  (function (E) {\n    E[E["@"] = 1] = "@";\n    E[E["B"] = E.@] = "B";\n  })(E || (E = {}));\n}'
 _place D ctx base       'class A extends @<T> { }'      'class A extends @ {\n}'
 _place D ctx alias      'type @ = number;\ntype @<T> = T;\nexport type @ = 1;' ''
 _place D ctx interface  'interface @ { a: 1 }\nexport interface @ { a: 1 }' ''
@@ -273,7 +322,7 @@ _filed 'class C { set v(x) { this.y = x; } }'         'class C {\n  set v(x) {\n
 _filed 'const o = { get v() { return 1; } };'         'const o = { get v() {\n  return 1;\n} };'
 _refuse 'class C { constructor(private x: number) {} }' 'line 1: a parameter property is not supported'
 _filed 'for await (const x of y) { f(x); }'           'for await (const x of y) {\n  f(x);\n}'
-_refuse 'enum E { A, B = 5 }'                         'line 1: an enum is not supported'
+_filed 'enum E { A, B = 5 }'                          'var E;\n(function (E) {\n  E[E["A"] = 0] = "A";\n  E[E["B"] = 5] = "B";\n})(E || (E = {}));'
 _refuse 'namespace N { export const a = 1; }'         'line 1: a namespace that holds values is not supported'
 _refuse '@dec class C {}'                             'line 1: a decorator is not supported'
 _filed 'const n = 1_000n;'                            'const n = 1_000n;'
@@ -283,7 +332,10 @@ _filed 'class C { *gen() { yield 1; } }'              'class C {\n  *gen() {\n  
 _filed 'class C { [k]() { return 1; } }'              'class C {\n  [k]() {\n    return 1;\n  }\n}'
 _filed 'class C { "a b"() { return 1; } }'            'class C {\n  "a b"() {\n    return 1;\n  }\n}'
 _filed 'abstract class A { abstract m(): void; n() {} }' 'class A {\n  n() {\n  }\n}'
-_refuse 'const enum E { A }'                          'line 1: an enum is not supported'
+# alone: it is written first in its file, and the file above has an enum of this name already
+printf '%s\n' 'const enum E { A }' > "$T/f.ts"; nf=$((nf + 1))
+printf '%s\n' 'var E;' '(function (E) {' '  E[E["A"] = 0] = "A";' '})(E || (E = {}));' > "$T/f.want"
+_same 'F const enum E { A }' "$T/f.ts" "$T/f.want"
 _filed 'label: for (;;) { break label; }'             'label: for (; ; ) {\n  break label;\n}'
 printf '%s\n' 'declare const g: number;' >> "$T/all.ts"; printf '%s\n' 'declare const g: number;' > "$T/f.ts"
 : > "$T/f.want"; nf=$((nf + 1)); _same 'F declare const g: number;' "$T/f.ts" "$T/f.want"
@@ -397,8 +449,22 @@ function-types|let a: (a) => 1, b: ({ a, b: [c] }: T) => 1, c: (...a) => 1, d: (
 as-compared|f(a as number < 3, b as any as unknown <= 4);\nif (a as string < b) f();|f(a < 3, b <= 4);\nif (a < b) f();\n
 as-line-compared|let a: Foo\n<T>(x) => x;\nc = a as Foo\n< b;|let a;\n(x) => x;\nc = a < b;\n
 bases|class A extends b.C<T> {}\nclass B extends f(C) implements I, J<K> {}\nclass D extends (E as any) {}\nx = class extends null {}|class A extends b.C {\n}\nclass B extends f(C) {\n}\nclass D extends (E) {\n}\nx = class extends null {\n};\n
+enum-numbers|enum E { A, B, C = 5, D, "e f" = -2, G, H = 1_0, I, J = 1.5, K = A \0174 E.C, L = -(B + ~K), M = E["e f"], N = NaN }|var E;\n(function (E) {\n  E[E["A"] = 0] = "A";\n  E[E["B"] = 1] = "B";\n  E[E["C"] = 5] = "C";\n  E[E["D"] = 6] = "D";\n  E[E["e f"] = -2] = "e f";\n  E[E["G"] = -1] = "G";\n  E[E["H"] = 1_0] = "H";\n  E[E["I"] = E["H"] + 1] = "I";\n  E[E["J"] = 1.5] = "J";\n  E[E["K"] = E.A \0174 E.C] = "K";\n  E[E["L"] = -(E.B + ~E.K)] = "L";\n  E[E["M"] = E["e f"]] = "M";\n  E[E["N"] = NaN] = "N";\n})(E \0174\0174 (E = {}));\n
+enum-strings|enum E { A = "a", B = 'b', C = `c`, D = `${A}${1}`, F = 1 + A, G = (B), H = 3, I }|var E;\n(function (E) {\n  E["A"] = "a";\n  E["B"] = 'b';\n  E["C"] = `c`;\n  E["D"] = `${E.A}${1}`;\n  E["F"] = 1 + E.A;\n  E["G"] = (E.B);\n  E[E["H"] = 3] = "H";\n  E[E["I"] = 4] = "I";\n})(E \0174\0174 (E = {}));\n
+enum-names|enum E { default, 'a b' = 2, ["c"], [`d`] = "x", }|var E;\n(function (E) {\n  E[E["default"] = 0] = "default";\n  E[E['a b'] = 2] = 'a b';\n  E[E["c"] = 3] = "c";\n  E[`d`] = "x";\n})(E \0174\0174 (E = {}));\n
+enum-computed|enum E { A = 1, B = f(A, { A, C: A, D }), C = "ab".length, D = c ? A : 2, F = g() as any, G = c \0174\0174 1, H = [A][0], I = c++, J = +"1", K = A! }|var E;\n(function (E) {\n  E[E["A"] = 1] = "A";\n  E[E["B"] = f(E.A, { A: E.A, C: E.A, D: E.D })] = "B";\n  E[E["C"] = "ab".length] = "C";\n  E[E["D"] = c ? E.A : 2] = "D";\n  E[E["F"] = g()] = "F";\n  E[E["G"] = c \0174\0174 1] = "G";\n  E[E["H"] = [E.A][0]] = "H";\n  E[E["I"] = c++] = "I";\n  E[E["J"] = +"1"] = "J";\n  E[E["K"] = E.A] = "K";\n})(E \0174\0174 (E = {}));\n
+enum-of-the-file|const n = 4, m = n * 2, s = "s", { p } = o;\nlet l = 6, o;\nexport enum O { P = 1, Q = "q" }\nenum E { A = n, B, C = m, D, F = s, G = p, H = l, I = O.P, J, K = O["Q"], L = Math.PI, M = o.a.b }|const n = 4, m = n * 2, s = "s", { p } = o;\nlet l = 6, o;\nexport var O;\n(function (O) {\n  O[O["P"] = 1] = "P";\n  O["Q"] = "q";\n})(O \0174\0174 (O = {}));\nvar E;\n(function (E) {\n  E[E["A"] = n] = "A";\n  E[E["B"] = E["A"] + 1] = "B";\n  E[E["C"] = m] = "C";\n  E[E["D"] = E["C"] + 1] = "D";\n  E["F"] = s;\n  E[E["G"] = p] = "G";\n  E[E["H"] = l] = "H";\n  E[E["I"] = O.P] = "I";\n  E[E["J"] = E["I"] + 1] = "J";\n  E["K"] = O["Q"];\n  E[E["L"] = Math.PI] = "L";\n  E[E["M"] = o.a.b] = "M";\n})(E \0174\0174 (E = {}));\n
+enum-imported-number|import { a } from "m";\nenum E { A = a * 2, B }|import { a } from "m";\nvar E;\n(function (E) {\n  E[E["A"] = a * 2] = "A";\n  E[E["B"] = E["A"] + 1] = "B";\n})(E \0174\0174 (E = {}));\n
+enum-merged|export enum E { A = "a" }\nf();\nexport enum E { B = A, C = 1, D }|export var E;\n(function (E) {\n  E["A"] = "a";\n})(E \0174\0174 (E = {}));\nf();\n(function (E) {\n  E["B"] = E.A;\n  E[E["C"] = 1] = "C";\n  E[E["D"] = 2] = "D";\n})(E \0174\0174 (E = {}));\n
+enum-blocks|enum E { A }\nfunction f() {\n  enum E { B = 1 }\n  {\n    enum E { C }\n  }\n  enum E { D = B }\n}|var E;\n(function (E) {\n  E[E["A"] = 0] = "A";\n})(E \0174\0174 (E = {}));\nfunction f() {\n  let E;\n  (function (E) {\n    E[E["B"] = 1] = "B";\n  })(E \0174\0174 (E = {}));\n  {\n    let E;\n    (function (E) {\n      E[E["C"] = 0] = "C";\n    })(E \0174\0174 (E = {}));\n  }\n  (function (E) {\n    E[E["D"] = E.B] = "D";\n  })(E \0174\0174 (E = {}));\n}\n
+enum-cases|switch (a) {\n  case 1: enum E { A }\n  default: enum E { B = A }\n}|switch (a) {\n  case 1:\n    let E;\n    (function (E) {\n      E[E["A"] = 0] = "A";\n    })(E \0174\0174 (E = {}));\n  default:\n    (function (E) {\n      E[E["B"] = E.A] = "B";\n    })(E \0174\0174 (E = {}));\n}\n
+enum-exported|enum E {}\nnamespace E { export type T = 1 }\nexport { E };\nexport default E;|var E;\n(function (E) {\n})(E \0174\0174 (E = {}));\nexport { E };\nexport default E;\n
+enum-ambient|declare enum E { A = f() }\nexport declare enum F { B }\nf();|f();\n
+enum-lines|f()\nenum E { A }\n(1)\nenum F\n{ B = E.A };|f();\nvar E;\n(function (E) {\n  E[E["A"] = 0] = "A";\n})(E \0174\0174 (E = {}));\n(1);\nvar F;\n(function (F) {\n  F[F["B"] = E.A] = "B";\n})(F \0174\0174 (F = {}));\n
+const-enum-first|"use strict"\nf(K.A)\nexport const enum K { A = 1 }\ng()\nconst enum L { B = K.A, C }\nenum E { D = L.B }|"use strict";\nexport var K;\n(function (K) {\n  K[K["A"] = 1] = "A";\n})(K \0174\0174 (K = {}));\nvar L;\n(function (L) {\n  L[L["B"] = K.A] = "B";\n  L[L["C"] = L["B"] + 1] = "C";\n})(L \0174\0174 (L = {}));\nf(K.A);\ng();\nvar E;\n(function (E) {\n  E[E["D"] = L.B] = "D";\n})(E \0174\0174 (E = {}));\n
+const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A }\n  if (a) { g(K.B); const enum K { B } }\n  const enum K { C = 2 }\n}|function f() {\n  "use strict";\n  let K;\n  (function (K) {\n    K[K["A"] = 0] = "A";\n  })(K \0174\0174 (K = {}));\n  (function (K) {\n    K[K["C"] = 2] = "C";\n  })(K \0174\0174 (K = {}));\n  g(K.A);\n  if (a) {\n    let K;\n    (function (K) {\n      K[K["B"] = 0] = "B";\n    })(K \0174\0174 (K = {}));\n    g(K.B);\n  }\n}\n
 ROWS
-[ "$nn" -ge 97 ] || bad "N: $nn rows (floor 97)"
+[ "$nn" -ge 111 ] || bad "N: $nn rows (floor 111)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
@@ -444,5 +510,5 @@ _refused function 'function delete() { }'
 _refused caught   'try { } catch (delete) { }'
 
 if [ "$fail" -ne 0 ]; then echo "FAIL $G ($fail failed, $pass passed)"; exit 1; fi
-echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 22 places, $nc contextual words in 24; $nf filed rows; $nn single shapes, $nt of the members of a type"
+echo "PASS $G: $pass rows — $n fixture(s) byte for byte; $nb refusals by their line; $nw keywords in 23 places, $nc contextual words in 26; $nf filed rows; $nn single shapes, $nt of the members of a type"
 exit 0
