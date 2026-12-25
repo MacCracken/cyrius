@@ -282,12 +282,13 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.4** (4)
+**6.8.4** (5)
 
 - [Six shapes one rule refuses and the shape beside it takes: each waits for a language answer](2026-12-24-six-shapes-wait-for-a-language-answer.md)
 - [Three folds wait for ever where the clock cannot be read](2026-12-24-three-folds-wait-for-ever-where-the-clock-cannot-be-read.md)
 - [`--emit-js` drops or breaks constructs it has parsed (`static`, `get` / `set`, `function*`, `extends`, `enum`, …) and exits 0](2026-12-25-yeo-cy-test-emit-js-drops-constructs-silently.md)
 - [`--emit-js` drops every name spelled like a TypeScript keyword: `p.finally(1)` becomes `p.(1)`, exit 0](2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md)
+- [`--emit-js` drops the space between JSX text and what stands next to it: `Hi {name}` becomes `"Hi", name`, exit 0](2026-12-25-yeo-cy-test-emit-js-drops-spaces-in-jsx-text.md)
 
 **Open by design — placed arcs, not bugs** (6)
 
