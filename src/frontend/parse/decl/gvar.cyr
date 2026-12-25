@@ -1646,7 +1646,6 @@ fn PARSE_GVAR_REG(S): i64 {
     # Register
     var vcnt = GVCNT(S);
     S64(_varn_base + vcnt * 8, rn);
-    if (tr9 == 1) { _ann_refd_mark(S, _mod_wname(S, rn)); _ann_refd_bind_g(S, vcnt); }
     if (late >= 0) {   # 6.8.2: inline, its size and type when the struct is declared (`_sll_take`)
         S64(_vars_base + vcnt * 8, 8);
         SVPM(S, vcnt, 2);
@@ -1764,6 +1763,7 @@ fn PARSE_GVAR_REG(S): i64 {
         _gvc_unfolded(S, gvi, cf_has + is_struct);   # 6.7.15: the replay's compare chain
         _gv_defer(S, sti, gvi + 1);   # 6.6.6: gvi + 1 = the slot this entry declared
     }
+    if (tr9 == 1) { _ann_refd_mark(S, _mod_wname(S, rn)); _ann_refd_bind_g(S, gvi); }
     _skip_gvar_decl(S, sti);   # 6.6.6: through the `;` outside every `{ }` (see there)
     return 0;
 }
