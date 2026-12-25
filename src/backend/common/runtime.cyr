@@ -114,11 +114,15 @@ fn _mode_unsupported(S): i64 {
 # _wpsw_grow) and decline only when an alloc fails. The x86 FIXUP gates wp_compact on `why == 0`, so the note
 # cannot drift from the decision; wp_compact keeps its own guards (the CYRIUS_IR=3 seam uses
 # them) and FIXUP flags any refusal this does not classify. 0 = compaction will run.
-# Its first question is wp_compact's own: the repair model is the x86 encodings'. CHANGELOG [6.6.18]
+# The reasons but the last are the x86 encodings'. The word backends compact in every layout they have (dce_words.cyr,
+# which asks this too), so only an alloc that failed declines there. CHANGELOG [6.6.18] [6.8.4]
 # `kernel;` and CYRIUS_WX=0, which 6.6.20 declined, compact again: their data follows the code,
 # and wp_compact moves the patched data addresses with it (_wp_data_follows). CHANGELOG [6.7.11]
 fn _dce_compact_why(S): i64 {
-    if (_BACKEND_X86_CODE == 0) { return _backend_msg("", " has no compaction repair model yet"); }
+    if (_BACKEND_X86_CODE == 0) {
+        if (_dce_raw_ovf == 1) { return "the list of raw `asm` bytes could not grow (alloc failed)"; }
+        return _wp_registry_why();
+    }
     var fmt = _emit_fmt(S);
     if (fmt == 3) { return "its import table is reached through rip-relative disp32s this pass cannot repair"; }
     if (fmt == 1) { return "its stub table is reached through rip-relative disp32s this pass cannot repair"; }
@@ -179,6 +183,13 @@ fn _dce_hint_tail(S, why): i64 {
     PRSTR(": ");
     PRSTR(why);
     PRSTR("; CYRIUS_DCE_VERBOSE=1 to list)\n");
+    return 0;
+}
+# The second note of a build whose dead code was taken out, both FIXUPs'.
+fn _dce_out_note(n): i64 {
+    _ew("note: ", 6);
+    PRNUM(n);
+    _ew(" bytes of dead code eliminated\n", 31);
     return 0;
 }
 # Drift catch: called after a `why == 0` compaction. wp_compact zeroes the run count when it

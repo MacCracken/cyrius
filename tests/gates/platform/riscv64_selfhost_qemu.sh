@@ -15,7 +15,7 @@
 #             the output is written for
 #   hosted    every other compiler that runs on this box (x86_64's, aarch64's, Windows' and cx's), compiled for riscv64,
 #             writes for two real sources what its x86_64 build writes, and says what that says
-#   filled    the compiler built with CYRIUS_DCE=1 writes itself with CYRIUS_DCE=1, and r0 without it (on RVA22)
+#   compacted    the compiler built with CYRIUS_DCE=1 writes itself with CYRIUS_DCE=1, and r0 without it (on RVA22)
 #   fault     a compiler that faults on riscv64 prints the errors it held and dies of the signal
 #
 # QEMU 11 raises SIGBUS for a misaligned load on a CPU without Zicclsm. Linux promises every program such loads, slow on
@@ -26,7 +26,7 @@
 # mutant: zbb_instruction src/backend/riscv64/emit.cyr ECQO "EW(S, 0x00050613);" => "EW(S, 0x40057633);" -> "stages: r2, by r1 on RV64GC alone"
 # mutant: word_signed src/backend/riscv64/emit.cyr ELOAD32 "_rv_load(S, 6, 10, 10, 0)" => "_rv_load(S, 2, 10, 10, 0)" -> "hosted: main: "
 # mutant: constant_no_own_source_has src/backend/riscv64/emit.cyr _rv_li "if (lo != 0) { _rv_addi(S, rd, rd, lo); }" => "if (lo != 0 && sh != 24) { _rv_addi(S, rd, rd, lo); }" -> "hosted: main_aarch64: "
-# mutant: far_call_unread src/backend/riscv64/fixup.cyr _backend_jump_at "if ((w & 0x7F) != 0x17 || coff + 8 > end)" => "if (coff >= 0)" -> "filled: "
+# mutant: far_call_unread src/backend/riscv64/fixup.cyr _backend_jump_at "if ((w & 0x7F) != 0x17 || coff + 8 > end)" => "if (coff >= 0)" -> "compacted: "
 # mutant: fault_unheard src/common/util.cyr _eb_arm "    syscall(1134, 11, &act, 0, 8); # rt_sigaction\n" => "" -> "fault: "
 # CHANGELOG [6.8.1]
 #
@@ -53,12 +53,12 @@ why() { grep -am1 '^error' "$1" || head -c 120 "$1"; }
 built() {
     rc=0; "$1" < "$2" > "$3" 2> "$3.err" || rc=$?
     [ "$rc" = 0 ] && [ -s "$3" ] && chmod +x "$3" && return 0
-    echo "FAIL: $G: $2 does not build with $(basename "$1"), rc $rc: $(why "$3.err")"; exit 1
+    echo "FAIL: $G: ${4:-}$2 does not build with $(basename "$1"), rc $rc: $(why "$3.err")"; exit 1
 }
 built "$CC" $RVSRC "$T/rv"
 built "$T/rv" $RVSRC "$T/r0"
 export CYRIUS_DCE=1
-built "$T/rv" $RVSRC "$T/filled"
+built "$T/rv" $RVSRC "$T/compacted" "compacted: "
 unset CYRIUS_DCE
 h=$(od -An -v -tx1 -N20 "$T/r0" | tr -d ' \n')
 case $h in 7f454c460201*0200f300) ok "stages: r0 is a riscv64 executable, $(size "$T/r0") bytes" ;; *) bad "stages: r0 is no riscv64 executable: it starts $h" ;; esac
@@ -116,12 +116,12 @@ fault() {   # a copy that loads from address 8 where the nesting limit is refuse
 leg1() {
     OUT="$T/r1"; runs "stages: r1, by r0" "$T/r0" $RVSRC "$T/r0" || return 0
     OUT="$T/r2"; runs "stages: r2, by r1" "$T/r0" $RVSRC "$T/r1" || true
-    OUT="$T/f1"; runs "filled: writes itself" "$T/filled" $RVSRC -E CYRIUS_DCE=1 "$T/filled" || true
+    OUT="$T/f1"; runs "compacted: writes itself" "$T/compacted" $RVSRC -E CYRIUS_DCE=1 "$T/compacted" || true
 }
 leg2() {
     OUT="$T/r1b"; runs "stages: r1, by r0 on rva22s64" "$T/r0" $RVSRC -cpu rva22s64 "$T/r0" || return 0
     if [ -n "$GC" ]; then OUT="$T/r2b"; runs "stages: r2, by r1 on RV64GC alone" "$T/r0" $RVSRC -cpu "$GC" "$T/r1b" || true; fi
-    OUT="$T/f2"; runs "filled: writes r0 on rva22s64" "$T/r0" $RVSRC -cpu rva22s64 "$T/filled" || true
+    OUT="$T/f2"; runs "compacted: writes r0 on rva22s64" "$T/r0" $RVSRC -cpu rva22s64 "$T/compacted" || true
     fault
 }
 leg3() {
@@ -153,5 +153,5 @@ want=$((8 + 2 * NH)); [ -n "$GC" ] || want=$((want - 1))
 [ "$NH" -ge 4 ] || { echo "FAIL: $G: $NH compilers beside riscv64's run on this box, want 4 or more"; exit 1; }
 [ "$GATE_ROWS" = $want ] || { echo "FAIL: $G: $GATE_ROWS rows, want $want"; exit 1; }
 if [ -z "$GC" ]; then echo "SKIP: $G: this qemu-riscv64 has no CPU with RV64GC alone, so the compiler was not run on one; the other $GATE_ROWS rows are green (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G: $GATE_ROWS rows: the compiler reproduces itself on riscv64, filled too, writes every other target's bytes there, and prints what it holds when it faults"
+echo "PASS: $G: $GATE_ROWS rows: the compiler reproduces itself on riscv64, compacted too, writes every other target's bytes there, and prints what it holds when it faults"
 exit 0

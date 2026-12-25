@@ -1,0 +1,71 @@
+# One place of each kind that the compaction writes again (src/backend/common/dce_words.cyr), with dead fns between its
+# two ends. tests/gates/codegen/dce_word_compaction.sh runs it on aarch64 and riscv64, as it is and with CYRIUS_DCE=1;
+# what it writes has to be what x86_64's program writes. CHANGELOG [6.8.4]
+include "lib/fnptr.cyr"
+var g: i64 = 5;
+var tab: i64[4] = {11, 22, 33, 44};
+var only_dead: i64[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+var buf[16];
+# A number in decimal and a space.
+fn dead0(x): i64 { var y = x * 3; g = g + y; return y + only_dead[x & 7] + load8("only a dead fn reads this"); }
+fn num(v): i64 {
+    var i = 15;
+    store8(&buf + 15, 32);
+    if (v < 0) { v = 0 - v; }
+    while (v > 0 || i == 15) { i = i - 1; store8(&buf + i, 48 + v % 10); v = v / 10; }
+    syscall(1, 1, &buf + i, 16 - i);
+    return 0;
+}
+fn dead1(x): i64 { var y = x * 5; g = g + y; return y - dead0(y); }
+# Called from below: the call holds the distance as it was compiled, and no table has it.
+fn early(x): i64 { return x + 1; }
+fn dead2(x): i64 { var y = x * 7; g = g - y; return y + dead1(y); }
+# Defined twice. The call in `through` was compiled against this one, whose first word becomes a jump to the last.
+fn twice(x): i64 { return x * 2; }
+fn dead3(x): i64 { var y = x * 9; return y + twice(y); }
+fn through(x): i64 { var a = twice(x); return a + early(a); }
+fn dead4(x): i64 { var y = x * 11; return y - dead3(y); }
+fn twice(x): i64 { return x * 3; }
+# A call of a fn compiled later, and a tail call of one.
+fn ahead(x): i64 { var a = later(x); return a - 1; }
+fn hands_on(x): i64 { return later(x + 1); }
+fn dead5(x): i64 { var y = x * 13; g = g ^ y; return y + dead4(y); }
+fn later(x): i64 { return x * 10 + tab[x & 3]; }
+# `outer<i8>` is compiled inside `over`, in the arm of the `if`, and called nowhere: its body is replayed there and the
+# replay calls `inner<i8>`, which stands in `first`. So a dead body goes out of the middle of a live fn, and the
+# conditional branch, the jump out of the arm and the loop's jump back pass over it.
+fn inner<T>(x: T): i64 { var y: T = x; var z = y * 2; return z + 1; }
+fn outer<T>(x: T): i64 { return inner<T>(x) + 100; }
+fn first(x): i64 { return inner<i8>(x); }
+fn dead6(x): i64 { var y = x * 15; return y + first(y); }
+fn over(n): i64 {
+    var i = 0;
+    var s = 0;
+    while (i < n) {
+        if (i > 2) { s = s + outer<i8>(i); } else { s = s + i; }
+        i = i + 1;
+    }
+    return s;
+}
+# A system call whose number is known only when it runs: one shared piece of code behind the program translates it.
+fn call_by(n, s, len): i64 { return syscall(n, 1, s, len); }
+fn dead7(x): i64 { var y = x * 17; return y + over(y); }
+# A NaN, which riscv64 makes in shared code of its own.
+fn nan_of(a: f64, b: f64): i64 { var q: f64 = a / b; var r: f64 = q + 1.5; return load64(&r); }
+fn dead8(x): i64 { var y = x * 19; return y + ahead(y); }
+
+num(early(1) + first(2));
+num(through(4));
+num(ahead(6));
+num(hands_on(6));
+num(over(6));
+num(call_by(1, "stub ", 5));
+num((nan_of(0.0, 0.0) >> 51) & 4095);
+var p = &later;
+num(fncall1(p, 3));
+var c = |x| { return early(x) + g; };
+num(fncall1(c, 30));
+g = g + tab[2];
+num(g);
+syscall(1, 1, "end\n", 4);
+syscall(60, g);

@@ -1919,8 +1919,8 @@ fn _wp_pad_to(S, wp, ncp): i64 {
 }
 
 fn wp_compact(S): i64 {
-    # x86 family only: aarch64 has no position tables of this shape at all and counts branch
-    # offsets in instructions, not bytes, and cx is bytecode.
+    # x86 family only: aarch64 and riscv64 keep no position tables of this shape and have a pass of
+    # their own that reads the words (backend/common/dce_words.cyr), and cx is bytecode.
     if (_BACKEND_X86_CODE == 0) { return 0; }
     # kmode 2/3 (shared / object) use rip-relative disp32 to data, which nothing records —
     # the same exclusion the per-fn pass has carried since v5.6.27.

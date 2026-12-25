@@ -1,19 +1,21 @@
 #!/bin/sh
 # riscv64_dead_code.sh: 6.8.1
 #
-# WHAT RISCV64'S DEAD-CODE PASS CALLS DEAD IS WHAT AARCH64'S DOES, AND A PROGRAM IT FILLED STILL RUNS.
+# WHAT RISCV64'S DEAD-CODE PASS CALLS DEAD IS WHAT AARCH64'S DOES, AND A PROGRAM IT TOOK THAT OUT OF STILL RUNS.
 #
 # WHY. The pass reads the calls back out of the finished code. A call it cannot read makes a live fn dead: CYRIUS_DCE=1
-# then fills its body, and a call of an undefined fn from there is no longer refused. riscv64 writes a call in two
+# then takes its body out, and a call of an undefined fn from there is no longer refused. riscv64 writes a call in two
 # shapes, a `jal` where it reaches and `auipc; jalr` where it does not, so the small programs of the gates that ask
-# every target (tests/gates/codegen/dce_*.sh) show one of them only.
+# every target (tests/gates/codegen/dce_*.sh) show one of them only. What the taking out has to write again is
+# tests/gates/codegen/dce_word_compaction.sh's; through 6.8.3 the bodies were filled with nops and stayed.
 #
 # Rows:
 #   calls    fns reached by one call each, forwards and backwards, from inside a fn and from the top level, near and over
-#            more than 1 MiB: only the three nothing calls are dead, and the program filled with CYRIUS_DCE=1 exits as on
-#            x86_64
-#   fill     with CYRIUS_DCE=1 every word of a dead body is a nop, with --pie and CYRIUS_WX=0 too; without the flag none is.
-#            The note says that nothing is compacted here, and why
+#            more than 1 MiB: only the three nothing calls are dead, and with CYRIUS_DCE=1 the program exits as on x86_64
+#   gone     with CYRIUS_DCE=1 the code is shorter by the bytes the note names and the map has none of the three, with
+#            --pie and CYRIUS_WX=0 too; without the flag the note says that the flag eliminates them
+#   fill     where nothing can be moved (a copy of the compiler whose list of raw bytes cannot grow) every word of a dead
+#            body is a nop; without the flag none is
 #   undef    with --allow-undef a call of a fn that has no body is a trap: a program that comes to one stops there, and one
 #            that does not runs past it. The calls stand where the code of a folded float was taken back, and none of it
 #            is left: the image is that of the program without it
@@ -21,7 +23,7 @@
 #            strings only they name are dropped. lib/ has its own arm for each architecture, so the riscv64 compiler of this
 #            row is a copy that calls itself aarch64 to the program; four files write assembly of aarch64 alone
 #   run      the files of tests/fixtures/riscv64_dead_code/corpus.txt, from the compiler itself with CYRIUS_DCE=1, pass
-#   itself   the compiler for riscv64, compiled by itself with CYRIUS_DCE=1, writes what the one on this box writes
+#   itself   the compiler for riscv64, compiled with CYRIUS_DCE=1, writes what the one on this box writes
 #
 # mutant: jal_unread src/backend/riscv64/fixup.cyr _backend_jump_at "return coff + _rv_j_rel(w);" => "return 0 - 1;" -> "calls: "
 # mutant: pair_unread src/backend/riscv64/fixup.cyr _backend_jump_at "if ((w & 0x7F) != 0x17 || coff + 8 > end)" => "if (coff >= 0)" -> "calls: "
@@ -36,7 +38,7 @@
 # mutant: globals_kept src/backend/riscv64/fixup.cyr FIXUP "        _gv_drop = drops;\n" => "" -> "same: "
 # mutant: strings_kept src/backend/riscv64/fixup.cyr FIXUP "        if (_had_error == 0) { _dce_str_compact(S); }\n" => "" -> "same: "
 # mutant: listed_file_gone tests/gates/platform/riscv64_dead_code.sh - "crypto/tls_native_freestanding.tcyr\nLIST" => "crypto/tls_native_freestanding.tcyr\ncrypto/gone.tcyr\nLIST" -> "same: crypto/gone.tcyr"
-# CHANGELOG [6.8.1] [6.8.2]
+# CHANGELOG [6.8.1] [6.8.2] [6.8.4]
 #
 # Exit 77 = could not run (no qemu-riscv64), named.
 set -u
@@ -54,6 +56,11 @@ T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TM
 trap 'rm -rf "$T"' EXIT
 drv_cc main_riscv64 "$T" && drv_cc main_aarch64 "$T" || { echo "FAIL: $G: $DRV_WHY"; exit 1; }
 RV="$T/main_riscv64"
+mkdir "$T/f" && cp -R src "$T/f/src" && ln -s "$ROOT/lib" "$T/f/lib" || { echo "FAIL: $G: cannot copy src/"; exit 1; }
+sed 's/^var _dce_raw_ovf = 0;/var _dce_raw_ovf = 1;/' src/common/util.cyr > "$T/f/src/common/util.cyr"
+[ "$(diff src/common/util.cyr "$T/f/src/common/util.cyr" | grep -c '^>' || true)" = 1 ] || bad "fill: the copy is not made: its line in src/common/util.cyr was not found once"
+( cd "$T/f" && "$CC" < src/main_riscv64.cyr ) > "$T/fills" 2> "$T/e" || bad "fill: the copy does not build: $(grep -m1 '^error' "$T/e" || true)"
+chmod +x "$T/fills"
 QEMU=0; drv_runs main_riscv64 && QEMU=1
 u() { od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '; }   # u <file> <offset> <size>
 dead() { sed -n 's/^  dead: //p' "$1"; }
@@ -105,11 +112,19 @@ for m in CYRIUS_WX=1 CYRIUS_PIE=1 CYRIUS_WX=0; do
         || bad "calls: ($m) dead: $d, want dead_top dead_under far_apart"
     if [ "$QEMU" = 1 ]; then
         chmod +x "$T/calls"; rc=0; timeout 60 qemu-riscv64 "$T/calls" > "$T/o" 2>&1 || rc=$?
-        [ "$rc" = "$WANT" ] && ok "calls: ($m) filled, it exits $rc as on x86_64" || bad "calls: ($m) filled, it exits $rc, on x86_64 $WANT"
+        [ "$rc" = "$WANT" ] && ok "calls: ($m) without them, it exits $rc as on x86_64" || bad "calls: ($m) without them, it exits $rc, on x86_64 $WANT"
     fi
 
-    # ── fill ─────────────────────────────────────────────────────────────────────────────────
+    # ── gone ─────────────────────────────────────────────────────────────────────────────────
     rc=0; env $m "$RV" < "$T/calls.cyr" > "$T/plain" 2> "$T/pe" || rc=$?
+    b=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$T/e")
+    z=$(($(u "$T/plain" $(($(u "$T/plain" 40 8) + 96)) 8) - $(u "$T/calls" $(($(u "$T/calls" 40 8) + 96)) 8)))   # .text's
+    n=$(grep -c ' dead_top$\| dead_under$\| far_apart$' "$T/syms" || true)
+    [ "${b:-0}" -gt 1048576 ] && [ $((z - b)) -ge -4 ] && [ $((z - b)) -le 4 ] && [ "$n" = 0 ] && [ -s "$T/syms" ] \
+        && ok "gone: ($m) $b bytes of code, and the three from the map" || bad "gone: ($m) the code is $z bytes shorter, the note says ${b:-nothing}, and the map has $n of the three"
+
+    # ── fill ─────────────────────────────────────────────────────────────────────────────────
+    env $m CYRIUS_DCE=1 CYRIUS_SYMS="$T/syms" "$T/fills" < "$T/calls.cyr" > "$T/calls" 2> "$T/fe" || rc=$?
     # The two dead fns before the first top-level code, from the map: where they lie in the file, and how many words.
     lo=$(sed -n 's/ dead_top$//p' "$T/syms"); hi=$(sed -n 's/ dead_under$//p' "$T/syms")
     n=0; k=0; p=-1
@@ -122,10 +137,10 @@ for m in CYRIUS_WX=1 CYRIUS_PIE=1 CYRIUS_WX=0; do
     # A call that its jal reaches is a nop and the jal, so a few are nops anyway.
     [ "$rc" = 0 ] && [ "$p" -ge 0 ] && [ "$p" -le 4 ] && ok "fill: ($m) without the flag it is code" || bad "fill: without the flag ($m) rc $rc, $p of the $n words of dead_top are nops"
 done
-q="note: 3 unreachable fns ([0-9]* bytes"; w="riscv64 ELF: riscv64 has no compaction repair model yet"
-grep -q "^$q NOPed; compaction declined on $w)\$" "$T/e" && ok "fill: compaction is declined by name" || bad "fill: with the flag the note says: $(grep '^note' "$T/e" || true)"
-grep -q "^$q — set CYRIUS_DCE=1 to NOP-fill them; no compaction on $w; CYRIUS_DCE_VERBOSE=1 to list)\$" "$T/pe" \
-    && ok "fill: and the flag promises none" || bad "fill: without the flag the note says: $(grep '^note' "$T/pe" || true)"
+q="note: 3 unreachable fns ([0-9]* bytes"; w="riscv64 ELF: the list of raw \`asm\` bytes could not grow (alloc failed)"
+grep -q "^$q NOPed; compaction declined on $w)\$" "$T/fe" && ok "fill: it is declined by name" || bad "fill: where nothing can be moved the note says: $(grep '^note' "$T/fe" || true)"
+grep -q "^$q — set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)\$" "$T/pe" \
+    && ok "gone: and the note without the flag promises it" || bad "gone: without the flag the note says: $(grep '^note' "$T/pe" || true)"
 
 # ── undef ────────────────────────────────────────────────────────────────────────────────────
 # `0.1 + 2 + ..` before the first statement is worked out into the file, and its code, written for the warning alone, is
@@ -239,14 +254,15 @@ while IFS= read -r f; do
     [ "$rc" = 0 ] || bad "run: $f exits $rc: $(grep -am1 FAIL "$T/o" || true)"
 done < "$T/list"
 n=$(wc -l < "$T/list" | tr -d ' ')
-[ "$GATE_FAILS" = "$r0" ] && ok "run: the $n files pass with their dead bodies filled"
+[ "$GATE_FAILS" = "$r0" ] && ok "run: the $n files pass without their dead bodies"
 rc=0; "$RV" < src/main_riscv64.cyr > "$T/own" 2> "$T/e" || rc=$?
-CYRIUS_DCE=1 "$RV" < src/main_riscv64.cyr > "$T/filled" 2> "$T/e" || rc=$?
-chmod +x "$T/filled"
-timeout 300 qemu-riscv64 "$T/filled" < src/main_riscv64.cyr > "$T/again" 2> "$T/e" || rc=$?
-[ "$rc" = 0 ] && [ -s "$T/own" ] && cmp -s "$T/own" "$T/again" && ok "itself: the filled compiler writes the same $(wc -c < "$T/own" | tr -d ' ') bytes" \
+CYRIUS_DCE=1 "$RV" < src/main_riscv64.cyr > "$T/small" 2> "$T/e" || rc=$?
+chmod +x "$T/small"
+[ "$(wc -c < "$T/small")" -lt "$(wc -c < "$T/own")" ] || bad "itself: the compiler has $(wc -c < "$T/own" | tr -d ' ') bytes, and $(wc -c < "$T/small" | tr -d ' ') with CYRIUS_DCE=1"
+timeout 300 qemu-riscv64 "$T/small" < src/main_riscv64.cyr > "$T/again" 2> "$T/e" || rc=$?
+[ "$rc" = 0 ] && [ -s "$T/own" ] && cmp -s "$T/own" "$T/again" && ok "itself: the compacted compiler writes the same $(wc -c < "$T/own" | tr -d ' ') bytes" \
     || bad "itself: rc $rc, $(wc -c < "$T/again" | tr -d ' ') bytes, want the $(wc -c < "$T/own" | tr -d ' ') of the one on this box: $(grep -m1 '^error' "$T/e" || true)"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
-echo "PASS: $G: $GATE_ROWS rows: near and far calls are read both ways, a dead body is filled, $NSAME .tcyr files have aarch64's dead fns and data, and $n of them and the compiler run filled"
+echo "PASS: $G: $GATE_ROWS rows: near and far calls are read both ways, a dead body goes, $NSAME .tcyr files have aarch64's dead fns and data, and $n of them and the compiler run without theirs"
 exit 0

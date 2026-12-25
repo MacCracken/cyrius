@@ -1962,6 +1962,13 @@ _chk_gate "$ROOT/tests/gates/platform/clock_epoch_secs_coarse.sh"
 # `--win`; Mach-O shares the path via main_x86_macho.cyr and was ALSO broken, unreported.
 _chk_gate "$ROOT/tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh"
 
+# 6.8.4 — CYRIUS_DCE=1 takes dead bodies out of aarch64 and riscv64 ELF and arm64 Mach-O images too, by reading each word
+# that stays and writing the ones that go somewhere for where both ends are now. A word read wrong is a jump into the
+# middle of another fn, so each kind of site has a row: every form against llvm-mc's words, a program with one place of
+# each kind, data in an asm block that looks like a branch, a dead fn that stays, a compiler that writes a distance wrong
+# (it must refuse its own image), the compacted aarch64 compiler and 175 corpus files (exit 77 without qemu-user).
+_chk_gate "$ROOT/tests/gates/codegen/dce_word_compaction.sh"
+
 # ⛔ v6.6.1 — `cyrius install`/`cyriusly install` copied binaries IN PLACE, so reinstalling the
 # version you are running overwrote the running image and died with ETXTBSY. v6.5.3 fixed exactly
 # this in ONE of THREE copy paths; the tarball path (what `cyriusly install` uses) survived and

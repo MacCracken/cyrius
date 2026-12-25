@@ -34,10 +34,19 @@
 #   _backend_elf_mode(km)  1: this backend's ELF writer has `kernel;` (1), `shared;` (2), `object;` (3)
 #   _backend_ft_fn(ft)     1: a fixup of type `ft` is a call or an address of a fn
 #   _backend_ft_var(ft)    1: .. names a global
-#   _backend_jump_at(coff, end)  the code offset the direct jump or call at `coff` goes to, -1: there is none; no word
-#                          at or past `end` is read. Only dce_words.cyr asks, so x86 is not asked: it walks bytes
+# and the ones only dce_words.cyr asks, so x86 is not asked: it walks bytes. An offset is a code offset
+#   _backend_jump_at(coff, end)  where the direct jump or call at `coff` goes, -1: there is none; no word at or past
+#                          `end` is read
+#   _backend_rel_at(at, end)     where the word at `at`, or the pair that begins there, goes: a jump, a call, a
+#                          conditional branch, an address no fixup fills in. -1: nowhere. -2: somewhere, in a form no
+#                          emitter here writes and `_backend_rel_set` cannot
+#   _backend_rel_set(at, rel)    makes the word or pair at `at` go `rel` bytes from where it will stand
+#   _backend_rel_trap(at)        makes it stop the program: its target is no more, and nothing reaches it
+#   _backend_fn_addr(S, coff, idx)  makes the address load at `coff` fn `idx`'s (`_dce_fn_at`), 0 for one with no body
+#   _backend_code_moved(S)       the code moves: the offsets this backend keeps outside the tables follow it
+#                          (`_wp_shift`). An emitter that keeps one for after FIXUP adds it here
 #
-# tests/gates/platform/backend_questions_answered.sh. CHANGELOG [6.8.1]
+# tests/gates/platform/backend_questions_answered.sh. CHANGELOG [6.8.1] [6.8.4]
 
 # `pre`, this backend's name and `post` in one string of its own (a message built once and kept keeps one address:
 # ERR_MSG tells a repeat by it).

@@ -1,0 +1,27 @@
+# aarch64's words, as llvm-mc writes the assembly beside each. CHANGELOG [6.8.4]
+NOP = 0xD503201F;
+form("b #8", 0x14000400, NOP, 8, 0x14000002, NOP);
+form("b #-4", 0x14000400, NOP, 0 - 4, 0x17FFFFFF, NOP);
+form("b #-134217728", 0x14000400, NOP, 0 - 134217728, 0x16000000, NOP);
+form("bl #0x1234560", 0x94000000, NOP, 0x1234560, 0x9448D158, NOP);
+form("bl #-8", 0x95000000, NOP, 0 - 8, 0x97FFFFFE, NOP);
+form("b.ne #64", 0x54000401, NOP, 64, 0x54000201, NOP);
+form("b.lt #-1048576", 0x5400002B, NOP, 0 - 1048576, 0x5480000B, NOP);
+form("b.lt #1048572", 0x5480000B, NOP, 1048572, 0x547FFFEB, NOP);
+form("cbz x9, #136", 0xB4000009, NOP, 136, 0xB4000449, NOP);
+form("cbnz w3, #-64", 0x35FFFFE3, NOP, 0 - 64, 0x35FFFE03, NOP);
+form("tbz x0, #63, #8", 0xB6FFFFE0, NOP, 8, 0xB6F80040, NOP);
+form("tbnz w5, #3, #-32768", 0x371BFFE5, NOP, 0 - 32768, 0x371C0005, NOP);
+reads("adr x1, #16", 0x10000081, NOP, 0 - 2);
+reads("adrp x16, #0", 0x90000010, NOP, 0 - 2);
+reads("ldr x2, #64", 0x58000202, NOP, 0 - 2);
+reads("ldr s1, #64", 0x1C000201, NOP, 0 - 2);
+reads("ret", 0xD65F03C0, NOP, 0 - 1);
+reads("add x0, x0, #8", 0x91002000, NOP, 0 - 1);
+reads("br x16", 0xD61F0200, NOP, 0 - 1);
+reads("blr x9", 0xD63F0120, NOP, 0 - 1);
+reads("mov x0, #5", 0xD28000A0, NOP, 0 - 1);
+reads("nop", NOP, NOP, 0 - 1);
+reads("udf #0", 0, NOP, 0 - 1);
+shared_rows();
+syscall(60, done());

@@ -2,10 +2,11 @@
 # THE DEAD-CODE PASS OF A BACKEND WHOSE EVERY INSTRUCTION IS ONE 4-BYTE WORD
 # ================================================================
 # aarch64's and riscv64's FIXUP include it. What can be reached is found by reading the code: a call outside every fn is
-# a root, and a live fn makes live what it calls (and what it takes the address of: runtime.cyr's `_dce_t3_*`). The two
-# architectures differ in one question, `_backend_jump_at` (target.cyr), and in two words, their return and their nop;
-# aarch64's fixup.cyr had the pass to itself through 6.8.0. x86 walks bytes through its length decoder (x86/fixup.cyr).
-# `live` is FIXUP's bitmap, a bit a fn; `acp` bounds a target. CHANGELOG [6.8.1]
+# a root, and a live fn makes live what it calls (and what it takes the address of: runtime.cyr's `_dce_t3_*`). With
+# CYRIUS_DCE=1 the bodies nothing reaches are taken out, and the words that stay are written for where they are now. The
+# two architectures differ in what target.cyr asks of them, and in two words, their return and their nop. x86 walks
+# bytes through its length decoder (x86/fixup.cyr) and has a compaction of its own (common/ir.cyr wp_compact).
+# `live` is FIXUP's bitmap, a bit a fn; `acp` bounds a target. CHANGELOG [6.8.1] [6.8.4]
 
 # Marks the fn that starts at code offset `tgt` live; its index when it was not live before, else -1.
 fn _dce_word_mark(S, live, tgt, acp): i64 {
@@ -145,4 +146,285 @@ fn _dce_word_safe(lo, hi, ret): i64 {
     if (lo < 4 || hi <= lo) { return 0; }
     if (load32(_codebuf_base + lo - 4) != ret && load32(_codebuf_base + hi - 4) != ret) { return 0; }
     return 1 - _dce_holds_live(lo, hi);
+}
+
+# ================================================================
+# THE COMPACTION: CYRIUS_DCE=1 takes the swept bodies out of the code
+# ================================================================
+# x86's repairs what its emitters recorded: every jump, every switch table. Here nothing is recorded, for a word can
+# be read: each one that stays is asked where it goes (`_backend_rel_at`), and one whose two ends moved by different
+# amounts is written again (`_backend_rel_set`). That covers the calls and tail calls of the fixup table, a call of a
+# fn that was compiled before it, a redefined fn's redirect, the entry's jump over the fn bodies, the shared
+# system-call and NaN stubs, and a conditional branch over a generic instance inside a live fn. A distance only gets
+# shorter, so a field that held it holds it still. What the table alone knows is written from the table: a fn's
+# address here (`_backend_fn_addr`), a global's and a string's by FIXUP afterwards, for the data moves too. What a
+# backend keeps for itself it moves itself (`_backend_code_moved`).
+#
+# ⛔ THE RAW BYTES OF AN `asm { }` BLOCK ARE NEVER READ AS AN INSTRUCTION. A data word there can look like a branch
+# (0x14000400 is aarch64's `b` over 4 KiB), and written again it is another number. EB writes nothing but such bytes, so
+# it notes each one (`_dcw_raw_add`); a block's mnemonics go nowhere, so riscv64's, which are written by the byte too,
+# lose nothing by it. CHANGELOG [6.8.4]
+var _dcw_end = 0;       # the code's end as FIXUP found it: behind it is the pad to 8 bytes
+var _dcw_rec = 0;       # the words that go somewhere, by offset: offset << 32 | where it goes, both before the move
+var _dcw_n = 0;
+var _dcw_out = 0;       # the bytes taken out, 0: nothing moved
+var _dcw_gone = 0;      # after a move, a bit for each fn that was taken out
+var _dcw_raw = 0;       # the raw bytes: start << 32 | end, by start
+var _dcw_raw_n = 0;
+var _dcw_raw_cap = 0;
+
+# A raw byte at code offset `cp`. Code that was taken back took its raw bytes with it, so what lies at or behind `cp` is
+# dropped first. When the list cannot grow nothing is moved (`_dce_compact_why`).
+fn _dcw_raw_add(cp): i64 {
+    while (_dcw_raw_n > 0) {
+        var a = _dcw_raw + (_dcw_raw_n - 1) * 8;
+        var s = L64(a) >> 32;
+        if ((L64(a) & 0xFFFFFFFF) < cp) { break; }
+        if (s < cp) { S64(a, (s << 32) | (cp + 1)); return 0; }
+        _dcw_raw_n = _dcw_raw_n - 1;
+    }
+    if (_dcw_raw_n >= _dcw_raw_cap) {
+        var nc = _dcw_raw_cap * 2;
+        if (nc == 0) { nc = 64; }
+        var nb = alloc(nc * 8);
+        if (nb == 0) { _dce_raw_ovf = 1; return 0; }
+        var i = 0;
+        while (i < _dcw_raw_n) { S64(nb + i * 8, L64(_dcw_raw + i * 8)); i = i + 1; }
+        _dcw_raw = nb;
+        _dcw_raw_cap = nc;
+    }
+    S64(_dcw_raw + _dcw_raw_n * 8, (cp << 32) | (cp + 1));
+    _dcw_raw_n = _dcw_raw_n + 1;
+    return 0;
+}
+# 1 when the word at `at` has a raw byte in it.
+fn _dcw_raw_at(at): i64 {
+    var lo = 0;
+    var hi = _dcw_raw_n;
+    while (lo < hi) {
+        var mid = (lo + hi) >> 1;
+        if ((L64(_dcw_raw + mid * 8) >> 32) < at + 4) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if (lo == 0) { return 0; }
+    if ((L64(_dcw_raw + (lo - 1) * 8) & 0xFFFFFFFF) > at) { return 1; }
+    return 0;
+}
+
+# Where fn `idx` starts now; below 0 when it has no body, or has none any more.
+fn _dce_fn_at(idx): i64 {
+    if (_dcw_gone != 0) { if ((load8(_dcw_gone + (idx >> 3)) & (1 << (idx & 7))) != 0) { return 0 - 1; } }
+    return L64(_fnt_offsets + idx * 8);
+}
+
+# The pass: `sw` the bodies the sweep covered. Runs once the fn references are patched and what the dead bodies alone
+# name is dropped, and before the data is laid out. Returns the bytes it took out. 0: nothing moved. The bodies are
+# nops then, and `_dce_compact_why` says why when it was not for want of one.
+fn _dce_word_compact(S, live, sw, fnc, nop): i64 {
+    if (sw == 0 || _had_error == 1) { return 0; }
+    if (_dce_compact_why(S) != 0) { return 0; }
+    _wpnr_n = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        if ((load8(sw + (fi >> 3)) & (1 << (fi & 7))) != 0) {
+            var fo = L64(_fnt_offsets + fi * 8);
+            _wpnr_add(S, fo, GFNE(S, fi) - fo);
+        }
+        fi = fi + 1;
+    }
+    if (_wpnr_n == 0 || _wpnr_ovf == 1) { return 0; }
+    var tab = _bm_new((_dcw_end >> 2) + 1);
+    _dcw_rec = alloc(_dcw_end * 2 + 8);
+    if (tab == 0 || _dcw_rec == 0) { _wpnr_ovf = 1; return 0; }
+    _wp_sort_prefix(S);
+    _dcw_held(S, tab);
+    if (_dcw_read(S, live, tab) == 0) { return 0; }
+    _dcw_write(S);
+    _dcw_tables(S, sw, fnc);
+    _backend_code_moved(S);
+    _dcw_move(S, nop);
+    _dcw_gone = sw;
+    _dcw_addrs(S);
+    _dcw_check(S, nop);
+    _dcw_out = _wp_deleted;
+    _wpnr_n = 0;
+    _dce_sw_n = 0;   # the index of the swept bodies is in the old offsets
+    _emit_sym_dump(S, _entry_base(S), sw);   # again, without the fns that went
+    return _dcw_out;
+}
+# Marks, in a bit a word, the ones an entry of the fixup table fills in with an address: they are not read.
+fn _dcw_held(S, tab): i64 {
+    var n = GFCNT(S);
+    var i = 0;
+    while (i < n) {
+        var coff = L64(_fixup_base + i * 16);
+        var ft = L64(_fixup_base + i * 16 + 8) >> 56;
+        if (coff >= 0 && ft != 2 && ft != 4) { _bm_set(tab, coff >> 2); }
+        i = i + 1;
+    }
+    return 0;
+}
+# Reads every word that stays, into `_dcw_rec`. Nothing is written yet, so a word this pass cannot place ends the
+# compile with the code as it was. 0 then, else 1.
+fn _dcw_read(S, live, tab): i64 {
+    _dcw_n = 0;
+    var at = 0;
+    var ri = 0;
+    while (at < _dcw_end) {
+        if (ri < _wpnr_n) {
+            if (at == L64(_wpnr_base + ri * 24)) {
+                at = at + L64(_wpnr_base + ri * 24 + 8);
+                ri = ri + 1;
+                continue;
+            }
+        }
+        var tgt = 0 - 1;
+        if ((load8(tab + (at >> 5)) & (1 << ((at >> 2) & 7))) == 0) { tgt = _backend_rel_at(at, _dcw_end); }
+        if (tgt != 0 - 1) { if (_dcw_raw_at(at) == 1) { tgt = 0 - 1; } }
+        if (tgt != 0 - 1) {
+            if (_dcw_placed(S, live, at, tgt) == 0) { return _dcw_refuse(at, tgt); }
+            S64(_dcw_rec + _dcw_n * 8, (at << 32) | tgt);
+            _dcw_n = _dcw_n + 1;
+        }
+        at = at + 4;
+    }
+    return 1;
+}
+# 1 when the word at `at` may go to `tgt`: into the code, and into a body that goes only from code nothing reaches, a
+# dead body the sweep kept or a redefined fn's first one.
+fn _dcw_placed(S, live, at, tgt): i64 {
+    if (tgt < 0 || tgt > _dcw_end) { return 0; }
+    if (_wp_removed_at(S, tgt) == 0) { return 1; }
+    var h = _dce_inner_host(at);
+    if (h < 0) { return _dce_in_loser(at); }
+    if ((load8(live + (h >> 3)) & (1 << (h & 7))) != 0) { return 0; }
+    return 1;
+}
+fn _dcw_refuse(at, tgt): i64 {
+    _ew("error: internal: dead-code elimination: the word at code offset ", 64);
+    PRNUM(at);
+    if (tgt == 0 - 2) { _ew(" makes an address that no table holds; refusing to emit\n", 56); }
+    else {
+        _ew(" goes to ", 9);
+        PRNUM(tgt);
+        _ew(", which is no code that stays; refusing to emit\n", 48);
+    }
+    _had_error = 1;
+    return 0;
+}
+# Writes each word that was read for where its two ends will be. One into a body that goes becomes a trap.
+fn _dcw_write(S): i64 {
+    var i = 0;
+    while (i < _dcw_n) {
+        var at = L64(_dcw_rec + i * 8) >> 32;
+        var tgt = L64(_dcw_rec + i * 8) & 0xFFFFFFFF;
+        if (_wp_removed_at(S, tgt) == 1) { _backend_rel_trap(at); }
+        else {
+            var da = _wp_shift(S, at);
+            var dt = _wp_shift(S, tgt);
+            if (da != dt) { _backend_rel_set(at, (tgt - dt) - (at - da)); }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+# The offsets in the tables: a fixup's, -1 when its body goes, and each fn's two ends, 0 and 0 for one that goes: it is
+# still counted as a dead fn (`_dce_dead_count`), which a start below 0 is not. A dead fn inside another that the sweep
+# did not cover by itself goes with it, and is marked in `sw`.
+fn _dcw_tables(S, sw, fnc): i64 {
+    var n = GFCNT(S);
+    var i = 0;
+    while (i < n) {
+        var a = _fixup_base + i * 16;
+        var coff = L64(a);
+        if (coff >= 0) {
+            if (_wp_removed_at(S, coff) == 1) { S64(a, 0 - 1); }
+            else { S64(a, coff - _wp_shift(S, coff)); }
+        }
+        i = i + 1;
+    }
+    var fi = 0;
+    while (fi < fnc) {
+        var fo = L64(_fnt_offsets + fi * 8);
+        if (fo >= 0) {
+            var fe = GFNE(S, fi);
+            if (_wp_removed_at(S, fo) == 1) { _bm_set(sw, fi); fo = 0; fe = 0; }
+            S64(_fnt_offsets + fi * 8, fo - _wp_shift(S, fo));
+            SFNE(S, fi, fe - _wp_shift(S, fe));
+        }
+        fi = fi + 1;
+    }
+    return 0;
+}
+# Moves the words that stay down over the bodies that go, and pads the new end to 8 bytes as FIXUP did.
+fn _dcw_move(S, nop): i64 {
+    var wp = L64(_wpnr_base);
+    var ri = 0;
+    while (ri < _wpnr_n) {
+        var rp = L64(_wpnr_base + ri * 24) + L64(_wpnr_base + ri * 24 + 8);
+        ri = ri + 1;
+        var to = _dcw_end;
+        if (ri < _wpnr_n) { to = L64(_wpnr_base + ri * 24); }
+        while (rp < to) {
+            store32(_codebuf_base + wp, load32(_codebuf_base + rp));
+            wp = wp + 4;
+            rp = rp + 4;
+        }
+    }
+    if ((wp & 7) != 0) { store32(_codebuf_base + wp, nop); wp = wp + 4; }
+    SCP(S, wp);
+    return 0;
+}
+# The fn addresses, from the moved starts.
+fn _dcw_addrs(S): i64 {
+    var n = GFCNT(S);
+    var i = 0;
+    while (i < n) {
+        var coff = L64(_fixup_base + i * 16);
+        var raw = L64(_fixup_base + i * 16 + 8);
+        if (coff >= 0 && (raw >> 56) == 3) { _backend_fn_addr(S, coff, raw & 0x00FFFFFFFFFFFFFF); }
+        i = i + 1;
+    }
+    return 0;
+}
+# ⛔ THE CHECK, as x86's walk of its live bodies: one word that goes elsewhere is a program that looks right and fails
+# later. Each word that was read is read again at its new place and must go to where its target is now. And each call of
+# the fixup table must go to the start of the fn the table names, which the reading does not know.
+fn _dcw_check(S, nop): i64 {
+    var end = GCP(S);
+    var bad = 0;
+    var i = 0;
+    while (i < _dcw_n) {
+        var at = L64(_dcw_rec + i * 8) >> 32;
+        var tgt = L64(_dcw_rec + i * 8) & 0xFFFFFFFF;
+        var want = 0 - 1;
+        if (_wp_removed_at(S, tgt) == 0) { want = tgt - _wp_shift(S, tgt); }
+        if (_backend_rel_at(at - _wp_shift(S, at), end) != want) { bad = bad + 1; }
+        i = i + 1;
+    }
+    var n = GFCNT(S);
+    i = 0;
+    while (i < n) {
+        var coff = L64(_fixup_base + i * 16);
+        var raw = L64(_fixup_base + i * 16 + 8);
+        i = i + 1;
+        if (coff < 0) { continue; }
+        if ((raw >> 56) != 2 && (raw >> 56) != 4) { continue; }
+        var to = _dce_fn_at(raw & 0x00FFFFFFFFFFFFFF);
+        if (to < 0) { to = 0 - 1; }
+        if (load32(_codebuf_base + coff) == nop) { coff = coff + 4; }   # riscv64's near call is its second word
+        if (_backend_rel_at(coff, end) != to) { bad = bad + 1; }
+    }
+    if (bad == 0) { return 0; }
+    _ew("error: internal: dead-code elimination: ", 40);
+    PRNUM(bad);
+    _ew(" jump(s) and call(s) of the moved code do not go where they went; refusing to emit\n", 83);
+    _had_error = 1;
+    return 0;
+}
+# FIXUP's note, and x86's second one when code was taken out.
+fn _dce_word_note(S, live, fnc, nbytes, dce_enabled): i64 {
+    _dce_dead_note(S, _dce_compact_why(S), nbytes, dce_enabled, _env_var_is_1("CYRIUS_DCE_VERBOSE"), live, fnc);
+    if (_dcw_out > 0 && _had_error == 0) { _dce_out_note(_dcw_out); }
+    return 0;
 }

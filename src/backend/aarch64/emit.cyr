@@ -86,6 +86,7 @@ fn EB(S, b): i64 {
     if (_codebuf_cap != 0 && cp >= _codebuf_cap - 64) { _codebuf_grow(S); }
     store8(_codebuf_base + cp, b & 0xFF);
     store64(S + 0x18C108, cp + 1);
+    _dcw_raw_add(cp);   # an `asm` block's byte: what moves code leaves it as it is (common/dce_words.cyr)
     return 0;
 }
 
@@ -1996,8 +1997,8 @@ fn _esx_rg_same(stk, base, k, ns, ne): i64 {
 # depends on `_esx_argc` (_esx_short, EMACHO_NANOSLEEP_ARM). Clobbering x30 is safe in a framed fn
 # (EFNEPI reloads it) and at top level (never returns); a `#naked` fn has the return address LIVE
 # in x30, so it keeps the inline chain.
-# ⛔ These are RESOLVED `bl`s with no fixup-table entry: a future aarch64 code-moving pass (the
-# DCE whole-program compaction x86 has and aarch64 does not) must repair them. And a path that
+# ⛔ These are RESOLVED `bl`s with no fixup-table entry: a pass that moves code finds them by reading
+# the words (6.8.4: common/dce_words.cyr `_dce_word_compact`). And a path that
 # reaches FIXUP without ESYSX_STUBS would ship `bl .` (an infinite loop) — FIXUP asserts the list
 # is drained (_esx_stubs_drained). CHANGELOG [6.6.18]
 var _esx_sl = 0;     # alloc()'d list of {code offset, class} pairs, 16 B each

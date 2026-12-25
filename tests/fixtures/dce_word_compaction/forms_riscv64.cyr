@@ -1,0 +1,22 @@
+# riscv64's words, as llvm-mc writes the assembly beside each. CHANGELOG [6.8.4]
+NOP = 0x00000013;
+form("beq a0, a1, 8", 0x80B50063, NOP, 8, 0x00B50463, NOP);
+form("bge a1, a0, -4096", 0x00A5D063, NOP, 0 - 4096, 0x80A5D063, NOP);
+form("bltu t0, t1, 4092", 0x0062E063, NOP, 4092, 0x7E62EEE3, NOP);
+form("bnez t1, -12", 0x00031063, NOP, 0 - 12, 0xFE031AE3, NOP);
+form("jal ra, 2048", 0xFFFFF0EF, NOP, 2048, 0x001000EF, NOP);
+form("j -4", 0x0000006F, NOP, 0 - 4, 0xFFDFF06F, NOP);
+form("j -1048576", 0x0000006F, NOP, 0 - 1048576, 0x8000006F, NOP);
+form("jal t0, 1048572", 0x000002EF, NOP, 1048572, 0x7FDFF2EF, NOP);
+form("auipc t1, 0x12345; jalr t0, 0x678(t1)", 0x00000317, 0x000302E7, 0x12345678, 0x12345317, 0x678302E7);
+form("auipc ra, 0xFFFFE; jalr ra, 0x7FC(ra)", 0x00000097, 0x000080E7, 0 - 0x1804, 0xFFFFE097, 0x7FC080E7);
+form("auipc t0, 2; addi t0, t0, -256", 0x00000297, 0x00028293, 0x1F00, 0x00002297, 0xF0028293);
+reads("auipc t0; ld a0, 8(t0)", 0x00000297, 0x0082B503, 0 - 2);
+reads("auipc t0; addi t1, t1, 0", 0x00000297, 0x00030313, 0 - 2);
+reads("jalr t0, 0(t1) by itself", 0x000302E7, NOP, 0 - 1);
+reads("ret", 0x00008067, NOP, 0 - 1);
+reads("lui a0, 5", 0x00005537, NOP, 0 - 1);
+reads("nop", NOP, NOP, 0 - 1);
+reads("a word of zeros", 0, NOP, 0 - 1);
+shared_rows();
+syscall(60, done());

@@ -786,7 +786,7 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # PE-only guard would have left it live.
     # ⚠ Declining is not dropping the feature: the NOP-fill above still runs and still reports,
     # so these targets get exactly the v6.5.71 behaviour (correct binary, size unchanged, dead
-    # bodies zeroed and highly compressible) — the same place aarch64 and arm64 Mach-O sit.
+    # bodies zeroed and highly compressible).
     # ELF keeps the real elimination. Repairing the rip-relative shape is what would let these
     # targets shrink too; that is a codegen arc, NOT a reason to keep emitting a crashing binary.
     # 6.6.18: the decline predicate is `_dce_compact_why` (runtime.cyr) — the same value the
@@ -1029,9 +1029,7 @@ fn _fx_dce_compact(S, live, fnc, kmode, pre_ok, rmb, sym_base): i64 {
         syscall(SYS_WRITE, 2, " live function body/bodies; refusing to emit\n", 45);
         _had_error = 1;
     }
-    syscall(SYS_WRITE, 2, "note: ", 6);
-    PRNUM(moved);
-    syscall(SYS_WRITE, 2, " bytes of dead code eliminated\n", 31);
+    _dce_out_note(moved);
     # 6.7.14: the dump FIXUP wrote holds pre-compaction addresses — rewrite it from the moved
     # offsets, without the removed fns (a kept dead body stays, where it now is).
     _emit_sym_dump(S, sym_base, rmb);

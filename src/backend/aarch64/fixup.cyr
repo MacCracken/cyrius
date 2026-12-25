@@ -90,11 +90,11 @@ fn _a64_x86_format_refused(win, efi, macho, agnos, who): i64 {
 # _wx_active / _wx_data_vaddr: the shared W^X layout in src/backend/common/runtime.cyr (6.7.20).
 
 # v6.6.3 — see the x86 peer in src/backend/x86/fixup.cyr for the full account. Short form:
-# this vaddr is derived from CODE SIZE, FIXUP bakes absolute gvar/string addresses against
-# it, and the `CYRIUS_DCE=1` pass then COMPACTS the code afterwards — so a re-derive in
-# EMITELF_USER emits a PT_LOAD at a vaddr the code was never patched for, and the binary
-# faults storing globals before main. Frozen here for the same reason and fixed on both
-# backends together: the defect is in the shared shape, not in one target's emitter.
+# this vaddr is derived from CODE SIZE and FIXUP bakes absolute gvar/string addresses against
+# it, so a re-derive in EMITELF_USER from a size that changed since emits a PT_LOAD at a vaddr
+# the code was never patched for, and the binary faults storing globals before main. The
+# `CYRIUS_DCE=1` pass takes code out (since 6.8.4 here too), and FIXUP patches the addresses
+# again after it and freezes the new one (_a64_data).
 var _wx_dbase_frozen = 0;
 
 # The dead-code pass, shared with riscv64's FIXUP.
@@ -109,6 +109,35 @@ fn _backend_jump_at(coff, end): i64 {
     if (rel >= 0x2000000) { rel = rel - 0x4000000; }
     return coff + rel * 4;
 }
+# What the compaction asks (dce_words.cyr): b, bl, b.cond, cbz / cbnz, tbz / tbnz. An adr, an adrp without a fixup or a
+# load of a literal is none of this backend's. CHANGELOG [6.8.4]
+fn _backend_rel_at(at, end): i64 {
+    var w = load32(_codebuf_base + at);
+    if ((w & 0x1F000000) == 0x10000000 || (w & 0x3B000000) == 0x18000000) { return 0 - 2; }
+    if ((w & 0xFC000000) == 0x94000000) { return _backend_jump_at(at, end); }
+    return _a64fr_target(w, at);
+}
+fn _backend_rel_set(at, rel): i64 {
+    var a = _codebuf_base + at;
+    var w = load32(a);
+    var d = rel >> 2;
+    if ((w & 0x7C000000) == 0x14000000) { return store32(a, (w & 0xFC000000) | (d & 0x3FFFFFF)); }     # b, bl
+    if ((w & 0x7E000000) == 0x36000000) { return store32(a, (w & 0xFFF8001F) | ((d & 0x3FFF) << 5)); }  # tbz, tbnz
+    return store32(a, (w & 0xFF00001F) | ((d & 0x7FFFF) << 5));
+}
+fn _backend_rel_trap(at): i64 { return store32(_codebuf_base + at, 0); }   # udf #0
+# A fn's address in FIXUP's two forms. An adrp does not reach address 0 from an arm64 Mach-O, so a movz makes it.
+fn _backend_fn_addr(S, coff, idx): i64 {
+    var off = _dce_fn_at(idx);
+    if (_TARGET_MACHO != 2 && _pie_mode == 0) {
+        if (off < 0) { return FIXUP_MOV(S, coff, 0); }
+        return FIXUP_MOV(S, coff, _entry_base(S) + off);
+    }
+    if (off >= 0) { return FIXUP_ADRP_ADD(S, coff, _entry_base(S) + off); }
+    store32(_codebuf_base + coff, 0xD2800000 | (load32(_codebuf_base + coff) & 31));   # movz xN, #0
+    return store32(_codebuf_base + coff + 4, 0xD503201F);                              # nop
+}
+fn _backend_code_moved(S): i64 { return 0; }   # none is kept: ESYSX_STUBS's sites are patched before FIXUP
 
 # The 16 KB pages an arm64 Mach-O __TEXT's content (code + __cstring) spans, at least 1. FIXUP's __got and
 # __DATA addresses (pages 1 + n and 2 + n past TEXT_BASE) and EMITMACHO_ARM64's segment layout must agree,
@@ -145,15 +174,15 @@ fn FIXUP(S): i64 {
     # EMITELF_KERNEL / EMITMACHO_ARM64 and the dbase fixups all read one
     # consistent size via GCP; the <=4 extra .text pad bytes are zero and
     # never executed (entry + branches stay within the real code). See CHANGELOG [6.0.64].
+    _dcw_end = cp;
     cp = (cp + 7) & (0 - 8);
     SCP(S, cp);
-    var acp = cp;
     # v6.0.89: entry VA via _entry_base / _emit_fmt (was a raw-flag ladder
     # duplicated against EMITELF's dispatch). Mach-O ARM64 overrides kmode.
     var entry = _entry_base(S);
     # v6.3.12 (W^X): pad the code area so the data base lands on a fresh 2 MB page.
     # Userland only, matching EMITELF_USER's _wx_data_vaddr.
-    if (_wx_active(S) == 1) { acp = _wx_data_vaddr(S, entry, cp) - entry; }
+    var acp = _a64_acp(S, entry);
     var dbase = entry + acp;
     _wx_dbase_frozen = dbase;   # v6.6.3: EMITELF_USER must use THIS, not a post-DCE re-derive
     # The globals at natural alignment, their offsets in _vgoff_base (the var-address patch below
@@ -259,7 +288,6 @@ fn FIXUP(S): i64 {
     # corrupted reachability (iterating garbage fn slots). x86 always
     # used GFNC here. See CHANGELOG [6.0.4].
     var fnc = GFNC(S);
-    var dce_verbose = _env_var_is_1("CYRIUS_DCE_VERBOSE");
     # live[i] = 1 iff fn i is reachable from entry. v6.4.75: clear all 4096 bytes
     # (× 8 = 32768-fn cap, matching _fnt_grow's ceiling and the `t3idx < 32768`
     # root-seed bound). Array was already live[4096] since v6.0.4, but the clear
@@ -292,10 +320,10 @@ fn FIXUP(S): i64 {
     var dce_bytes = _dce_word_sweep(S, &live, fnc, asw, dce_enabled, 0xD65F03C0, 0xD503201F);
     # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
     # (runtime.cyr, shared with the x86 FIXUP's _fx_data). Before the note: a refused image prints none.
-    totvar = _a64_data(S, asw, fnc, dce_enabled, entry, acp, totvar);
-    # The note — 6.6.18: aarch64 NOP-fills only (no wp_compact repair model), and says so; one call
-    # site for aarch64 ELF, native aarch64 and arm64 Mach-O (runtime.cyr, shared with the x86 FIXUP).
-    _dce_dead_note(S, _dce_compact_why(S), dce_bytes, dce_enabled, dce_verbose, &live, fnc);
+    # 6.8.4: with CYRIUS_DCE=1 the bodies themselves go, and the data moves up behind the code that stays.
+    totvar = _a64_data(S, &live, asw, fnc, dce_enabled, entry, acp, totvar);
+    # The notes: one call site for aarch64 ELF, native aarch64 and arm64 Mach-O.
+    _dce_word_note(S, &live, fnc, dce_bytes, dce_enabled);
     S64(S + 0x18FCD0, totvar);
     return 0;
 }
@@ -331,6 +359,11 @@ fn _a64_var_patch(S, coff, idx, dbase, m_data): i64 {
     else { FIXUP_MOV(S, coff, vaddr); }
     return 0;
 }
+# The data's offset from the first instruction: the code's end, and with W^X the page of its own (`_wx_data_vaddr`).
+fn _a64_acp(S, entry): i64 {
+    if (_wx_active(S) == 1) { return _wx_data_vaddr(S, entry, GCP(S)) - entry; }
+    return GCP(S);
+}
 # The memory cap on the image (util.cyr _check_mem_cap): the code, the data area to its last zero global, and on arm64
 # Mach-O the strings, which sit in __TEXT between the code and __DATA (6.7.20).
 fn _a64_mem_cap(S, acp): i64 {
@@ -342,12 +375,13 @@ fn _a64_mem_cap(S, acp): i64 {
 # ⛔ 6.7.21 — CYRIUS_DCE=1 DROPS THE GLOBALS NO SURVIVING CODE NAMES (runtime.cyr _dce_data_drops; `sw` the sweep's
 # bitmap of the bodies it fills) AND THE STRING BYTES NO SURVIVING CODE READS (runtime.cyr _dce_str_compact), as the
 # x86 FIXUP's _fx_data does: the layout and the patch loop ran first, the globals are laid out again without the
-# dropped ones, after the compacted strings, and every string and global address outside the filled bodies is
-# patched again — the code does not move (dbase and the W^X freeze stand). On arm64 Mach-O the strings sit in
-# __TEXT, so compacting them can move __got and __DATA down a page (_macho_arm_got_va): the __got references are
-# patched again too. The cap runs here with the flag (FIXUP deferred it). Unset, the drop table only feeds the
-# advisory's hint. Returns the data size FIXUP stores. CHANGELOG [6.7.21]
-fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, totvar): i64 {
+# dropped ones, after the compacted strings, and every string and global address outside the dead bodies is
+# patched again. 6.8.4: the dead bodies go first (dce_words.cyr _dce_word_compact), so the data's base is taken again
+# from where the code ends now, and frozen again. On arm64 Mach-O the strings sit in __TEXT behind the code, so either
+# can move __got and __DATA down a page (_macho_arm_got_va): the __got references are patched again too. The cap runs
+# here with the flag (FIXUP left it). Unset, the drop table only feeds the advisory's hint. Returns the data size
+# FIXUP stores. CHANGELOG [6.7.21] [6.8.4]
+fn _a64_data(S, live, sw, fnc, dce_enabled, entry, acp, totvar): i64 {
     var t = 0;
     if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc); }
     _dce_data_stash(S, t, dce_enabled);
@@ -355,6 +389,11 @@ fn _a64_data(S, sw, fnc, dce_enabled, entry, acp, totvar): i64 {
     _gv_drop = t;
     var sc = 0;
     if (_had_error == 0) { sc = _dce_str_compact(S); }
+    if (_dce_word_compact(S, live, sw, fnc, 0xD503201F) > 0) {
+        sc = 1;
+        acp = _a64_acp(S, entry);
+        _wx_dbase_frozen = entry + acp;
+    }
     if (t != 0 || sc != 0) {
         if (_TARGET_MACHO == 2) { totvar = _gv_layout(S, 0, 0, 0); }
         else { totvar = _gv_layout(S, GSPOS(S), _gv_str_gap(), 0); }
