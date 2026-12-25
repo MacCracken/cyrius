@@ -1,0 +1,9 @@
+# refused_clock.txt — 6.8.3: the bounded waits of lib/tls_native_conn.cyr and lib/async.cyr end where the clock cannot be read (0), and
+# while signals keep coming there. lib/sync.cyr's and lib/net.cyr's: privilege.txt. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+native_wait_on_a_dead_clock lib/tls_native_conn.cyr _tn_wait "if (r == 0 && clock_now_ns() == 0) { return 0; }" => "" -> crossos/waits_on_a_refused_clock.tcyr "T a native handshake with a silent peer, idle timeout: TLS_ERR_TIMEOUT"
+native_wait_starts_over lib/tls_native_conn.cyr _tn_wait "{ dl = dl / 2; }" => "{ }" -> crossos/waits_on_a_refused_clock.tcyr "S a native handshake, idle timeout, while signals keep coming"
+park_on_a_dead_clock lib/async.cyr _async_expire "if (now == 0 && ran_out == 1) { now = _async_soonest(rt); }" => "" -> crossos/waits_on_a_refused_clock.tcyr "A two parks with deadlines both end, timed out"
+park_starts_over lib/async.cyr _async_step "{ _async_halve(rt); }" => "{ }" -> crossos/waits_on_a_refused_clock.tcyr "S two parks while signals keep coming"
+resolve_on_a_dead_clock lib/async.cyr _async_resolve_task "if (clock_now_ns() == 0 && async_timed_out(load64(ctx + _AR_RT)) == 1) { return _async_resolve_send(ctx); }" => "" -> crossos/waits_on_a_refused_clock.tcyr "A async_resolve with a silent nameserver is -1"
+timeout_on_a_dead_clock lib/async.cyr _async_timeout_wait "if (until > 0 && clock_now_ns() == 0) {" => "if (until < 0) {" -> crossos/waits_on_a_refused_clock.tcyr "A async_timeout ends a body that sleeps, -1"
+timeout_starts_over lib/async.cyr _async_timeout_wait "until = until / 2;" => "" -> crossos/waits_on_a_refused_clock.tcyr "S async_timeout while signals keep coming"

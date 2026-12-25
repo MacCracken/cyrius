@@ -1,0 +1,210 @@
+# waits_on_a_refused_clock.tcyr — CROSS-HOST, 6.8.3: a bounded wait of lib/ ends where the clock cannot be read.
+#
+# ⛔ WHY. sys_clock_monotonic_ns is 0 when the kernel refuses clock_gettime (a seccomp filter), and no deadline passes
+# on a clock that stands still. A wait that asked the clock alone never ended there: a TLS handshake with a silent peer
+# under tls_set_deadline or an idle timeout, a task parked with a deadline, a lookup nobody answers. The end of the
+# kernel's own timed wait is the deadline there, and a wait that a signal ended goes on for half its time: one that
+# started over never ended while signals kept coming. (Before 6.8.3 the clock answered what the stack held, and
+# whether such a wait ended was luck.) The mutex's wait and the socket's: tests/tcyr/stdlib/clock_monotonic.tcyr.
+#
+# ROWS, each in a child that refuses itself the call, stopped after 20 s: A the async reactor's parks, async_resolve
+# and async_timeout; T the native TLS client; L the libssl client (x86_64, where libssl.so.3 and the dlopen helper
+# are); S each of them again while a handled signal comes in every 20 ms. Linux alone has seccomp; qemu-user has
+# none. That a libssl upload is not cut there: L12 of crypto/tls_libssl_idle_timeout.tcyr. CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+#ifdef CYRIUS_TARGET_LINUX
+include "lib/chrono.cyr"
+include "lib/net.cyr"
+include "lib/async.cyr"
+include "lib/tls.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
+
+# clock_gettime as the KERNEL numbers it.
+#ifdef CYRIUS_ARCH_X86
+const RC_NR_CLOCK_GETTIME = 228;
+#else
+const RC_NR_CLOCK_GETTIME = 113;
+#endif
+
+fn _rc_ins(p, i, code, jt, jf, k): i64 {
+    store16(p + i * 8, code);
+    store8(p + i * 8 + 2, jt);
+    store8(p + i * 8 + 3, jf);
+    store32(p + i * 8 + 4, k);
+    return 0;
+}
+
+# This process's clock_gettime answers -1 from here on. 0, or why not.
+fn _rc_refuse_clock(): i64 {
+    var prog[32];
+    _rc_ins(&prog, 0, 0x20, 0, 0, 0);                       # ld [0]   the call's number
+    _rc_ins(&prog, 1, 0x15, 0, 1, RC_NR_CLOCK_GETTIME);
+    _rc_ins(&prog, 2, 0x06, 0, 0, 0x00050001);              # ERRNO | EPERM
+    _rc_ins(&prog, 3, 0x06, 0, 0, 0x7FFF0000);              # ALLOW
+    var fprog[16];
+    store64(&fprog, 4);
+    store64(&fprog + 8, &prog);
+    var r = sys_prctl(38, 1, 0, 0, 0);                      # PR_SET_NO_NEW_PRIVS
+    if (r < 0) { return r; }
+    return sys_seccomp(1, 0, &fprog);                       # SECCOMP_SET_MODE_FILTER
+}
+
+# A task that parks once on `p` = { rt, fd, ms, parked }: 10 when its fd woke it, 11 when its deadline did.
+fn _rc_park(p): i64 {
+    if (load64(p + 24) == 0) {
+        store64(p + 24, 1);
+        async_wait_fd_ms(load64(p), load64(p + 8), load64(p + 16));
+        return 0;
+    }
+    return 10 + async_timed_out(load64(p));
+}
+
+# async_timeout's body: far longer than its limit.
+fn _rc_sleeps(x): i64 {
+    sleep_ms(30000);
+    return 7;
+}
+
+fn _rc_noverify(hctx, handle): i64 {
+    tls_set_verify(handle, 0, 0);
+    return 0;
+}
+
+# What child `what` does, with a signal every 20 ms when `signals` is 1: 0 as asked, 1 not, 96 no libssl, 97 no
+# seccomp, 99 its own machinery failed.
+fn _rc_child(what, signals): i64 {
+    var lt, lfd = tcp_socket();
+    sock_bind(lfd, INADDR_LOOPBACK(), 0);
+    sock_listen(lfd, 4);
+    var sa[16];
+    var sl[8];
+    store64(&sl, 16);
+    if (sys_getsockname(lfd, &sa, &sl) != 0) { return 99; }
+    var port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+    var ct, cfd = tcp_socket();
+    var kt, kv = sock_connect(cfd, INADDR_LOOPBACK(), port);
+    if (is_err_result(kt) == 1) { return 99; }
+    var rt = async_new();
+    var c = 0;
+    if (what == 4 || what == 5) {
+        tls_set_backend(TLS_BACKEND_LIBSSL);
+        if (tls_available() != 1) { return 96; }
+        c = tls_connect_alloc(cfd, "localhost", &_rc_noverify, 0);
+        if (c == 0) { return 96; }
+    }
+    if (what == 2 || what == 3) { c = tls_native_new_client("localhost", 9); }
+
+    if (signals == 1) {
+        if (_si_catch(14) != 0) { return 99; }              # SIGALRM
+        var me = sys_getpid();
+        if (sys_fork() == 0) {
+            while (me > 1 && sys_getppid() == me) {         # until that child is gone
+                sys_kill(me, 14);
+                sleep_ms(20);
+            }
+            sys_exit(0);
+        }
+    }
+    var r = _rc_refuse_clock();
+    if (r == 0 - 38) { return 97; }
+    if (r != 0 || clock_now_ns() != 0) { return 99; }
+    if (what == 0) {                                        # two parks, the later deadline spawned first
+        var fds[8];
+        sys_pipe(&fds);
+        var a: i64[4];
+        var b: i64[4];
+        a[0] = rt; a[1] = cfd; a[2] = 300; a[3] = 0;
+        b[0] = rt; b[1] = load32(&fds); b[2] = 100; b[3] = 0;
+        var ha = async_spawn(rt, &_rc_park, &a);
+        var hb = async_spawn(rt, &_rc_park, &b);
+        async_run(rt);
+        if (task_join(rt, ha) == 11 && task_join(rt, hb) == 11) { return 0; }
+        return 1;
+    }
+    if (what == 1) {                                        # a nameserver that says nothing
+        var ut, u = udp_socket();
+        sock_bind(u, INADDR_LOOPBACK(), 0);
+        store64(&sl, 16);
+        sys_getsockname(u, &sa, &sl);
+        port = (load8(&sa + 2) << 8) | load8(&sa + 3);
+        if (task_join(rt, async_resolve(rt, INADDR_LOOPBACK(), port, "a.b")) == 0 - 1) { return 0; }
+        return 1;
+    }
+    if (what == 6) {
+        if (async_timeout(&_rc_sleeps, 0, 200) == 0 - 1) { return 0; }
+        return 1;
+    }
+    if (what == 2) { tls_native_set_idle_timeout(c, 200); }
+    if (what == 3) { tls_native_set_deadline(c, clock_now_ns() + 200000000); }
+    if (what == 2 || what == 3) {
+        if (tls_native_connect(c, cfd) == TLS_ERR_TIMEOUT) { return 0; }
+        return 1;
+    }
+    if (what == 4) { tls_set_idle_timeout(c, 200); }
+    if (what == 5) { tls_set_deadline(c, clock_now_ns() + 200000000); }
+    if (tls_connect_complete(c) != 0) { return 1; }
+    var b1[16];
+    if (tls_read(c, &b1, 16) == TLS_ERR_TIMEOUT) { return 0; }      # what the failed handshake recorded
+    return 1;
+}
+
+# The child's answer; 98 when it was still at it after 20 s (it is stopped then), -1 when a signal ended it.
+fn _rc_run(what, signals = 0): i64 {
+    var pid = sys_fork();
+    if (pid == 0) { sys_exit(_rc_child(what, signals)); }
+    if (pid < 0) { return 99; }
+    var st[8];
+    store64(&st, 0);
+    for (var i = 0; i < 2000; i += 1) {
+        if (sys_waitpid(pid, &st, 1) == pid) {              # WNOHANG
+            if (WIFEXITED(load32(&st)) == 0) { return 0 - 1; }
+            return WEXITSTATUS(load32(&st));
+        }
+        sleep_ms(10);
+    }
+    sys_kill(pid, 9);
+    sys_waitpid(pid, &st, 0);
+    return 98;
+}
+
+fn _rc_rows(): i64 {
+    test_group("6.8.3 — with no clock to read, a bounded wait still ends (98: it never did)");
+    var code = _rc_run(0);
+    if (code == 97) {
+        assert_skip("this system has no seccomp (qemu-user)");
+        return 0;
+    }
+    assert_eq(code, 0, "A two parks with deadlines both end, timed out");
+    assert_eq(_rc_run(1), 0, "A async_resolve with a silent nameserver is -1");
+    assert_eq(_rc_run(6), 0, "A async_timeout ends a body that sleeps, -1");
+    assert_eq(_rc_run(2), 0, "T a native handshake with a silent peer, idle timeout: TLS_ERR_TIMEOUT");
+    assert_eq(_rc_run(3), 0, "T ...and under a deadline");
+    assert_eq(_rc_run(0, 1), 0, "S two parks while signals keep coming");
+    assert_eq(_rc_run(1, 1), 0, "S async_resolve while signals keep coming");
+    assert_eq(_rc_run(6, 1), 0, "S async_timeout while signals keep coming");
+    assert_eq(_rc_run(2, 1), 0, "S a native handshake, idle timeout, while signals keep coming");
+    assert_eq(_rc_run(3, 1), 0, "S ...and under a deadline");
+    code = _rc_run(4);
+    if (code == 96) {
+        assert_skip("L no libssl here (x86_64 Linux with libssl.so.3 and the dlopen helper)");
+        return 0;
+    }
+    assert_eq(code, 0, "L a libssl handshake with a silent peer, idle timeout: TLS_ERR_TIMEOUT");
+    assert_eq(_rc_run(5), 0, "L ...and under a deadline");
+    assert_eq(_rc_run(4, 1), 0, "S a libssl handshake, idle timeout, while signals keep coming");
+    assert_eq(_rc_run(5, 1), 0, "S ...and under a deadline");
+    return 0;
+}
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_LINUX
+_rc_rows();
+#else
+assert_skip("Linux alone has seccomp to refuse the clock with");
+#endif
+
+var r = assert_summary();
