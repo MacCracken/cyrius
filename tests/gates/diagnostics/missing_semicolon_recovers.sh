@@ -106,6 +106,9 @@
 #       (Q1 Q4); Q6 Q7 the controls, a `;` typed for a `,` or an operand; Q8 a `;` before a `match`'s `{` (`_blk_skip_body`)
 #   H   6.8.4: a `match` arm with no `{` (H1 H2 H5), no `=>` (H3 H4) or no body (H6) is refused once and the next arm is read
 #       (`_arm_open`, src/frontend/parse/switch.cyr): the arms below were its statements, the rest of the fn its arms
+#       H7 - H11 an arm whose `=>` is misspelt has its `{` all the same (`_arm_brace`): `_ -> {`, `1: {`, `2 => => {`, a word of
+#       another language (`default: {`, `else {`, `case 1: {`), a guard (`_ if (q) -> {`); H12 a one-statement arm refused
+#       inside itself, a number's arm after it (`_ended_at_semi`)
 #   J   6.8.4: a head with no body before its block's `}` leaves that brace (`_blk_body`, src/frontend/parse/ctrl.cyr): the
 #       file ran out of them ("expected '}', got end of file")
 #   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
@@ -200,10 +203,16 @@
 # mutant: tuple_type_first src/frontend/parse/types/ptr.cyr _tup_open_init "    if (_tup_unclosed(S, eq + 1) < 0) { return 0; }\n" => "    if (eq > 0) { return 0; }\n" -> "N5 "
 # mutant: own_semi_runs_on src/frontend/parse/pair_check.cyr _stmt_resync "if (_ended_at_semi(S, before) == 1) { _panic = 0; return 0; }" => "" -> "Q1 "
 # mutant: semi_of_an_argument src/frontend/parse/pair_check.cyr _ended_at_semi "if (_closes_after(S, e + 1) == 1) { return 0; }" => "" -> "Q6 "
-# mutant: semi_of_an_operand src/frontend/parse/pair_check.cyr _ended_at_semi "if (_stmt_begins(TOKTYP(S, e + 1)) == 0) { return 0; }" => "" -> "Q7 "
+# mutant: semi_of_an_operand src/frontend/parse/pair_check.cyr _ended_at_semi "if (_stmt_begins(TOKTYP(S, e + 1)) == 0) { if (_arm_arrow(S, e + 1) == e + 1) { return 0; } }" => "" -> "Q7 "
 # mutant: header_braces_left src/frontend/parse/ctrl.cyr _blk_skip_body "if (TOKTYP(S, GTI(S) + 1) != 13) { STI(S, GTI(S) + 1); return 0; }" => "STI(S, GTI(S) + 1); return 0;" -> "Q8 "
-# mutant: arm_steps_a_token src/frontend/parse/switch.cyr _arm_open "return _blk_open(S, p0, he);" => "if (he < 0) { ERR_EXPECT(S, 13); }\n    STI(S, GTI(S) + 1);\n    return 1;" -> "H1 "
-# mutant: arm_latch_kept src/frontend/parse/switch.cyr _arm_open "if (PEEKT(S) == 13) { he = GTI(S); }" => "" -> "H3 "
+# mutant: arm_steps_a_token src/frontend/parse/switch.cyr _arm_open "return _blk_open(S, p0, b);" => "if (b < 0) { ERR_EXPECT(S, 13); }\n    STI(S, GTI(S) + 1);\n    return 1;" -> "H1 "
+# mutant: arm_latch_kept src/frontend/parse/switch.cyr _arm_brace "elif (TOKTYP(S, k) == 13) { return k; }" => "" -> "H3 "
+# mutant: arm_brace_unsought src/frontend/parse/switch.cyr _arm_brace "if (t == 13 || _sync_kw_at(S, k, t) == 1) { return k; }" => "if (_sync_kw_at(S, k, t) == 1) { return k; }" -> "H7 "
+# mutant: arm_keyword_unsought src/frontend/parse/switch.cyr _arm_brace "if (t == 13 || _sync_kw_at(S, k, t) == 1) { return k; }" => "if (t == 13) { return k; }" -> "H8 "
+# mutant: arm_brace_past_a_semi src/frontend/parse/switch.cyr _arm_brace "if (t == 5 || t == 12 || t == 14) { return 0 - 1; }" => "" -> "H8 "
+# mutant: arm_of_a_word src/frontend/parse/switch.cyr _arm_stmt_tok "if (t == 23 || t == 50 || t == 58 || t == 59 || t == 76) { return 0; }" => "" -> "H10 "
+# mutant: arm_of_a_guard src/frontend/parse/switch.cyr _arm_brace "if (TOKTYP(S, k) == 15) {" => "if (k < 0) {" -> "H11 "
+# mutant: arm_after_a_number src/frontend/parse/pair_check.cyr _ended_at_semi "if (_arm_arrow(S, e + 1) == e + 1) { return 0; }" => "return 0;" -> "H12 "
 # mutant: arm_arrow_unsought src/frontend/parse/switch.cyr _arm_open "STI(S, _arm_arrow(S, GTI(S)));" => "" -> "H4 "
 # mutant: body_takes_the_brace src/frontend/parse/ctrl.cyr _blk_body "if (PEEKT(S) == 14) { return 0; }" => "" -> "J1 "
 # mutant: do_said_twice src/frontend/parse/ctrl.cyr PARSE_DO "elif (GTI(S) != bt) {" => "else {" -> "J3 "
@@ -1470,12 +1479,14 @@ error:<source>:3:56: $UY
 error:<source>:6:22: $UZ"
 row H4 "a token before the \`=>\`" 'fn f(): i64 {
     var q = 2;
-    match (q) { 2 3 => { q = yy; } _ => { q = yy; } }
+    match (q) { 2 3 => { q = yy; } 4 5 => q = yy; _ => { q = yy; } }
     return q;
 }
 '"$UGF" "error:<source>:3:19: expected '=', got number 3
 error:<source>:3:30: $UY
+error:<source>:3:38: expected '=', got number 5
 error:<source>:3:47: $UY
+error:<source>:3:62: $UY
 error:<source>:6:22: $UZ"
 row H5 "a payload's arm with no brace" 'enum E: union { V(i64); W(i64); }
 fn f(): i64 {
@@ -1495,6 +1506,65 @@ row H6 "an arm with no body at all" 'fn f(): i64 {
 '"$UGF" "error:<source>:3:22: expected '{', got '}'
 error:<source>:4:12: $UY
 error:<source>:6:22: $UZ"
+UGY='    var y = q;
+    return y;
+}
+'"$UGF"
+row H7 "\`->\` for the \`=>\`: the arm has its braces" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 1 => { q = 5; } _ -> { q = yy; } }
+'"$UGY" "error:<source>:3:35: expected '=', got '-'
+error:<source>:3:44: $UY
+error:<source>:7:22: $UZ"
+row H8 "\`:\` for it, before a \`{\` and before a statement" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 1: { q = yy; } 2: q = 3; 3 => { q = yy; } _ : { q = yy; } }
+    match (q) { 1: if (q) { q = 3; } else { q = yy; } 2: q = 3; }
+'"$UGY" "error:<source>:3:18: expected '=', got ':'
+error:<source>:3:26: $UY
+error:<source>:3:33: expected '=', got ':'
+error:<source>:3:53: $UY
+error:<source>:3:61: expected '=', got ':'
+error:<source>:3:69: $UY
+error:<source>:4:18: expected '=', got ':'
+error:<source>:4:49: $UY
+error:<source>:4:56: expected '=', got ':'
+error:<source>:8:22: $UZ"
+row H9 "\`=> =>\`, \`>=\`, a \`,\`" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => => { q = yy; } 3 , { q = yy; } _ >= { q = yy; } }
+'"$UGY" "error:<source>:3:22: expected '{', got '='
+error:<source>:3:31: $UY
+error:<source>:3:39: expected '=', got ','
+error:<source>:3:47: $UY
+error:<source>:3:55: expected '=', got '>='
+error:<source>:3:64: $UY
+error:<source>:7:22: $UZ"
+row H10 "\`case 1: {\`, \`else {\`, \`default: {\`" 'fn f(): i64 {
+    var q = 2;
+    match (q) { case 1: { q = yy; } else { q = yy; } default: { q = yy; } }
+'"$UGY" "error:<source>:3:17: unexpected case
+error:<source>:3:31: $UY
+error:<source>:3:37: unexpected else
+error:<source>:3:48: $UY
+error:<source>:3:54: unexpected default
+error:<source>:3:69: $UY
+error:<source>:7:22: $UZ"
+row H11 "a guard: \`_ if (q) -> {\`, \`_ if (q) {\`" 'fn f(): i64 {
+    var q = 2;
+    match (q) { _ if (q) -> { q = yy; } _ if (q) { q = yy; } }
+'"$UGY" "error:<source>:3:19: expected '=', got if
+error:<source>:3:35: $UY
+error:<source>:3:43: expected '=', got if
+error:<source>:3:56: $UY
+error:<source>:7:22: $UZ"
+row H12 "a one-statement arm refused inside itself, then \`3 =>\`" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => q = ; 3 => { q = yy; } }
+'"$UGY" "error:<source>:3:22: expected '{', got identifier 'q'
+error:<source>:3:26: unexpected ';'
+error:<source>:3:39: $UY
+error:<source>:7:22: $UZ"
 row J1 "an if with no body before the \`}\`" 'fn f(): i64 {
     var q = 2;
     { if (q) }
@@ -1584,8 +1654,8 @@ row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
 error:<source>:4:9: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 178 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 713 ] || bad "floor: $((pass + fail)) row-legs ran (floor 713) - rows or legs were lost"
+# The corpus floor: 185 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 741 ] || bad "floor: $((pass + fail)) row-legs ran (floor 741) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

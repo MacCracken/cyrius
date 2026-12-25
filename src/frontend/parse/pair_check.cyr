@@ -857,7 +857,7 @@ fn _ended_at_semi(S, before): i64 {
     var e = GTI(S) - 1;
     if (e <= before) { return 0; }
     if (TOKTYP(S, e) != 5) { return 0; }
-    if (_stmt_begins(TOKTYP(S, e + 1)) == 0) { return 0; }
+    if (_stmt_begins(TOKTYP(S, e + 1)) == 0) { if (_arm_arrow(S, e + 1) == e + 1) { return 0; } }   # a `2 =>`: the next arm
     if (_closes_after(S, e + 1) == 1) { return 0; }
     return 1;
 }

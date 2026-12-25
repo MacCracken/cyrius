@@ -1210,8 +1210,9 @@ invented *expected '}', got end of file* followed — as it did after a header l
 `defer`, `@unsafe` or `asm` with no `{` (`defer y = 4;`, `asm ) ..`) is refused once the same way and its one
 statement is skipped (6.7.20; through 6.7.19 the rest of the fn was read as its body).
 A `match` arm is braced as well: `2 => q = 5;`, and an arm with no `=>`, is refused once and the next arm is read (6.8.4;
-through 6.8.3 the arms below were read as its statements, and the rest of the fn as arms). A head with no body at all,
-`{ if (c) }`, leaves the `}` to the block it closes (6.8.4).
+through 6.8.3 the arms below were read as its statements, and the rest of the fn as arms). An arm whose `=>` is written
+another way, `_ -> { .. }`, `2: { .. }` or `default: { .. }`, is refused there and its block is read. A head with no body at
+all, `{ if (c) }`, leaves the `}` to the block it closes (6.8.4).
 
 A statement refused inside itself ends at its own `;`: the statement after it is parsed and reports its own error (6.8.4;
 through 6.8.3 `var y = ;` hid the error of a `q = zz;` below it, and the `}` of a `{ .. }` block below it ended the fn: *return
