@@ -320,6 +320,7 @@ fn test_connect(): i64 {
     if (l < 0) { return 0; }
     var c = task_join(rt, async_connect(rt, INADDR_LOOPBACK(), _fr_port));
     assert(c >= 0, "a loopback listener: a socket");
+    if (c < 0) { sys_close(l); return 0; }                  # nobody to accept
     var at, a = sock_accept(l);
     assert_eq(sys_write(c, "x", 1), 1, "... that is connected");
     sys_close(a);
