@@ -437,7 +437,9 @@ CertificateRequest is sent — while native is never looser than asked and reque
 - **Memory.** Measured at 6.6.14 (P-256 server, one-certificate client): an mTLS handshake fits
   88,784 B of a server's arena in TLS 1.3 and 108,480 B in TLS 1.2 — both inside the 131,072 B
   below. A client's three TLS 1.2 messages before its CCS are bounded at 16 KiB on the server, and
-  its three of TLS 1.3 at 10,752 bytes (a Certificate of 8 KiB has room; 512 bytes when none was asked for).
+  its three of TLS 1.3 at 10,751 bytes: they are opened into a buffer of 10,752 (512 when no certificate was asked
+  for), which must also hold a record's content-type byte and its padding. A Certificate of 8 KiB has room. A flight
+  that does not fit is `TLS_ERR_BUFFER_FULL`, or `TLS_ERR_BAD_HANDSHAKE` where a message's own length says so.
 
 ### I/O
 

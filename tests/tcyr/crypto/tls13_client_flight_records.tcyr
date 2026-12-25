@@ -1,7 +1,8 @@
 # tls13_client_flight_records.tcyr — 6.8.3: tls_native_accept takes the client's last TLS 1.3 flight — [Certificate,
 # CertificateVerify,] Finished — one whole message at a time, however the client cut it into records (RFC 8446 §5.1:
 # messages may share a record, or be split over several). It read one record for each message and dropped what stood
-# behind the message: a client that sends the flight in one record was never answered.
+# behind the message: a client that sends the flight in one record was never answered. How long the flight may be is
+# pinned too.
 #
 # One thread, no socket: the server's read hook plays the client. When the server wants more than the ClientHello, the
 # hook reads what the server wrote, makes the client's flight with the library's own client, and hands it over in the
@@ -23,7 +24,7 @@ var _cf_inn = 0;
 var _cf_inp = 0;
 var _cf_out = alloc(65536);     # from it
 var _cf_outn = 0;
-var _cf_msgs = alloc(8192);     # the client's flight, its messages one behind another
+var _cf_msgs = alloc(16384);    # the client's flight, its messages one behind another
 var _cf_n = 0;
 var _cf_end1 = 0;               # where its first message ends, and its second
 var _cf_end2 = 0;
@@ -34,6 +35,7 @@ var _cf_step = 0;
 var _cf_cut = 0;
 var _cf_behind = 0;
 var _cf_empty = 0;
+var _cf_cert_len = 0;           # the length of its Certificate message; 0: the library's client makes the flight
 var _cf_cl = 0;
 var _cf_why = 0;                # what went wrong in the hook
 
@@ -52,6 +54,65 @@ fn _cf_record(from, n): i64 {
     _cf_inn = _cf_inn + r;
     return 0;
 }
+# The flight with a Certificate message of _cf_cert_len bytes, made by hand, because the library's client presents its
+# leaf alone: the leaf's entry, then one of zeros, which is no certificate and is passed over. Its length, or -1.
+fn _cf_by_hand(): i64 {
+    var m = _cf_msgs;
+    var ts = load64(_cf_cl + TLS_CTX_OFF_TRANSCRIPT);
+    var ks = load64(_cf_cl + TLS_CTX_OFF_KEYSCHED);
+    var sf = load64(_cf_cl + TLS_CTX_OFF_SRV_FIN_BUF);
+    tls_native_transcript_update(ts, sf, load64(_cf_cl + TLS_CTX_OFF_SRV_FIN_LEN));
+    if (tls_native_keysched_derive_master(ks, ts) != TLS_OK) { return 0 - 1; }
+    var n = _cf_cert_len;
+    var leaf = _tn_build_certificate(_cf_cl, m, 16384);
+    memset(m + leaf, 0, n - leaf);
+    _tn_be24_w(m + leaf, n - leaf - 5);           # behind it the entry's extensions, none: 2 bytes of 0
+    _tn_be24_w(m + 1, n - 4);
+    _tn_be24_w(m + 5, n - 8);
+    tls_native_transcript_update(ts, m, n);
+    _cf_end1 = n;
+    var cv = _tn_build_cert_verify(_cf_cl, m + n, 1024, "TLS 1.3, client CertificateVerify", 33);
+    if (cv < 0) { return 0 - 1; }
+    tls_native_transcript_update(ts, m + n, cv);
+    n = n + cv;
+    _cf_end2 = n;
+    var alg = load64(ts);
+    var hl = _tn_hash_len(alg);
+    var sec[48];
+    var fk[48];
+    var th[48];
+    if (tls_native_keysched_get_secret(ks, TLS_KS_CLIENT_HANDSHAKE, &sec) < 0) { return 0 - 1; }
+    if (tls_native_hkdf_expand_label(&sec, hl, "finished", 8, 0, 0, alg, &fk, hl) != TLS_OK) { return 0 - 1; }
+    tls_native_transcript_digest(ts, &th);
+    tls_native_handshake_write_header(m + n, TLS_HS_FINISHED, hl);
+    if (alg == TLS_HASH_SHA384) { hmac_sha384(&fk, hl, &th, hl, m + n + 4); }
+    else { hmac_sha256(&fk, hl, &th, hl, m + n + 4); }
+    store64(_cf_cl + TLS_CTX_OFF_STATE, TLS_STATE_CONNECTED);
+    return n + 4 + hl;
+}
+# The flight the library's client makes, its records opened again: the messages. Its length, or -1.
+fn _cf_by_library(): i64 {
+    var recs[4096];
+    var rn = tls_native_client_finish(_cf_cl, &recs, 4096);
+    if (rn < 0) { return 0 - 1; }
+    store64(&_cf_seq, 0);
+    var at = 0;
+    var k = 0;
+    var n = 0;
+    while (at < rn) {
+        var l = 5 + _tn_be16_r(&recs + at + 3);
+        var ct = 0;
+        var m = tls_native_record_open(load64(_cf_cl + TLS_CTX_OFF_CIPHER), load64(_cf_cl + TLS_CTX_OFF_CLI_HS_KEY),
+          load64(_cf_cl + TLS_CTX_OFF_CLI_HS_IV), &_cf_seq, &recs + at, l, _cf_msgs + n, 4096, &ct);
+        if (m < 0) { return 0 - 1; }
+        n = n + m;
+        if (k == 0) { _cf_end1 = n; }
+        if (k == 1) { _cf_end2 = n; }
+        at = at + l;
+        k = k + 1;
+    }
+    return n;
+}
 fn _cf_client(): i64 {
     if (_cf_outn == 0) { return 0; }
     var p = _cf_out;
@@ -60,26 +121,9 @@ fn _cf_client(): i64 {
     p = p + 5 + shn;
     if (tls_native_client_recv_flight(_cf_cl, p, 5 + _tn_be16_r(p + 3)) != TLS_OK) { _cf_why = 2; return 0; }
     _cf_outn = 0;
-    var recs[4096];
-    var rn = tls_native_client_finish(_cf_cl, &recs, 4096);
-    if (rn < 0) { _cf_why = 3; return 0; }
-    # its records opened again: the messages
-    store64(&_cf_seq, 0);
-    var at = 0;
-    var k = 0;
-    _cf_n = 0;
-    while (at < rn) {
-        var l = 5 + _tn_be16_r(&recs + at + 3);
-        var ct = 0;
-        var m = tls_native_record_open(load64(_cf_cl + TLS_CTX_OFF_CIPHER), load64(_cf_cl + TLS_CTX_OFF_CLI_HS_KEY),
-          load64(_cf_cl + TLS_CTX_OFF_CLI_HS_IV), &_cf_seq, &recs + at, l, _cf_msgs + _cf_n, 4096, &ct);
-        if (m < 0) { _cf_why = 4; return 0; }
-        _cf_n = _cf_n + m;
-        if (k == 0) { _cf_end1 = _cf_n; }
-        if (k == 1) { _cf_end2 = _cf_n; }
-        at = at + l;
-        k = k + 1;
-    }
+    if (_cf_cert_len > 0) { _cf_n = _cf_by_hand(); }
+    else { _cf_n = _cf_by_library(); }
+    if (_cf_n < 0) { _cf_why = 3; return 0; }
     memset(_cf_msgs + _cf_n, 0, 64);
     store64(&_cf_seq, 0);
     if (_cf_empty == 1) { _cf_record(0, 0); }
@@ -189,9 +233,40 @@ assert_eq(_cf_alert(), (TLS_ALERT_FATAL << 8) | TLS_AD_UNEXPECTED_MESSAGE, "  th
 assert_eq(_cf_ident(), 0, "  and is not known");
 
 # ================================================================
-test_group("a client with none, and a server that asks nobody");
+test_group("a long Certificate");
 # ================================================================
 _cf_behind = 0;
+_cf_cert_len = 8192;
+_cf_step = 0;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "8 KiB of it, a record for each message: accepted, and the data reads");
+assert_eq(_cf_ident(), 385, "  the client is known");
+_cf_step = 0 - 1;
+assert_eq(_cf_accept(_CF_MUST, 1), 5, "8 KiB of it, the whole flight in one record: accepted, and the data reads");
+
+# The buffer of 10,752 bytes also holds the content-type byte of the record that is opened, so the messages may be
+# 10,751. An accept whose three messages are `n` bytes together: the length of an ECDSA signature varies, so it is made
+# again until they are (every other time, about).
+fn _cf_accept_of(n): i64 {
+    _cf_cert_len = n - (8 + 71) - (4 + 48);
+    var i = 0;
+    while (i < 64) {
+        var r = _cf_accept(_CF_MUST, 1);
+        if (_cf_n == n) { return r; }
+        i = i + 1;
+    }
+    return 0 - 98;
+}
+_cf_step = 0;
+assert_eq(_cf_accept_of(10751), 5, "a flight of 10,751 bytes, a record for each message: accepted");
+assert_eq(_cf_accept_of(10752), TLS_ERR_BUFFER_FULL, "one of 10,752 has no room");
+_cf_step = 0 - 1;
+assert_eq(_cf_accept_of(10751), 5, "a flight of 10,751 bytes in one record: accepted");
+assert_eq(_cf_accept_of(10752), TLS_ERR_BUFFER_FULL, "one of 10,752 in one record has no room");
+_cf_cert_len = 0;
+
+# ================================================================
+test_group("a client with none, and a server that asks nobody");
+# ================================================================
 _cf_step = 0 - 1;
 assert_eq(_cf_accept(TLS_VERIFY_PEER, 0), 5, "an empty Certificate and the Finished in one record: accepted");
 assert_eq(_cf_ident(), 0, "  no client is known");

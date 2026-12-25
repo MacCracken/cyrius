@@ -1664,7 +1664,9 @@ fn _tn_accept_hs(ctx, sock_fd): i64 {
     # dropped: a client that sends the flight in one record was never answered. CHANGELOG [6.8.3]
     var mtls = 0;
     if (load64(ctx + TLS_CTX_OFF_VERIFY) != TLS_VERIFY_NONE) { mtls = 1; }
-    var hcap = 512;                                    # a Finished; + a client chain of 8 KiB and its CertificateVerify
+    # Room for a Finished, + a client chain of 8 KiB and its CertificateVerify. A record is opened into what is left of
+    # it, content-type byte and padding included, so the messages may be one byte less together.
+    var hcap = 512;
     if (mtls == 1) { hcap = 8192 + 2048 + 512; }
     var hb = _tn_alloc(ctx, hcap);
     if (hb == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
