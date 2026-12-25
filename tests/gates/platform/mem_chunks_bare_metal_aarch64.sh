@@ -15,8 +15,9 @@
 # _mem_bwd_mis — bytes to an 8-aligned dst, then each chunk merged by shifts from the two aligned
 # source words it straddles, then bytes — so no access is wider than its own alignment.
 #
-# THE PROBE. A `kernel;` image (CYRIUS_KERNEL=1, the aarch64 cross compiler built from this tree's
-# src/main_aarch64.cyr) booted by qemu-system-aarch64 -M virt. It writes a PL011 marker, a digit,
+# THE PROBE. tests/fixtures/mem_chunks_kernel.cyr, a `kernel;` image (CYRIUS_KERNEL=1, the aarch64
+# cross compiler built from this tree's src/main_aarch64.cyr) booted by qemu-system-aarch64 -M virt;
+# mem_chunks_bare_metal_riscv64.sh boots the same program on riscv64. It writes a PL011 marker, a digit,
 # after each group of cases, then powers off through PSCI SYSTEM_OFF (QEMU exits). Co-aligned, at
 # dst offsets 1..7 mod 8 (every combination of the three steps):
 #   S  memset, n 21: the bytes, and nothing on either side
@@ -74,6 +75,13 @@
 # (Q4 = Q3"Q01234567"): memchr reading words from s itself (unaligned) -> Q4"H0" (offset 1 faults); its
 # mask of the bytes below s dropped -> Q4"H0xxxxxxxZ01234567"; strchr reading from s itself -> Q4"H01234567Z0";
 # strchr's mask dropped -> Q4"H01234567Z0xxxxxxx"; 6.7.20's byte loops are green.
+#
+# Five of them, run by programs/dev/mutate.cyr. The first four stop the stream at the unaligned word:
+# mutant: fill_two_byte_step_dropped lib/string.cyr memset "            if (((dst + i) & 2) != 0) {\n                store16(dst + i, w);\n                i = i + 2;\n            }\n" => "" -> "the image wrote 'S' (QEMU"
+# mutant: copy_loads_unaligned lib/string.cyr memcpy "            if ((gap & 7) != 0) { return _mem_fwd_mis(dst, src, n); }\n" => "" -> "B1234567s01234567M' (QEMU"
+# mutant: length_read_from_s lib/string.cyr strlen "var a = s & (0 - 8);" => "var a = s;" -> "R1234567N0' (QEMU"
+# mutant: compare_loads_unaligned lib/string.cyr memeq "if (((a ^ b) & 7) == 0) {" => "if (1 == 1) {" -> "N01234567E0' (QEMU"
+# mutant: scan_sees_the_bytes_below lib/string.cyr memchr " | ((1 << ((s & 7) << 3)) - 1);" => ";" -> "Q01234567H0xxxxxxxZ"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: mem_chunks_bare_metal_aarch64: cannot cd to $R"; exit 1; }
@@ -82,350 +90,11 @@ trap 'rm -rf "$T"' EXIT
 CC=${CYCC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: mem_chunks_bare_metal_aarch64: no build/cycc"; exit 1; }
 
-cat > "$T/k.cyr" <<'EOF'
-kernel;
-include "lib/string.cyr"
-var kbuf[160];
-fn uart(c): i64 { store8(0x09000000, c); return 0; }
-# PSCI SYSTEM_OFF: movz x0, #8; movk x0, #0x8400, lsl #16; hvc #0 (QEMU exits).
-fn power_off(): i64 {
-    asm { 0x00; 0x01; 0x80; 0xD2; 0x00; 0x80; 0xB0; 0xF2; 0x02; 0x00; 0x00; 0xD4; }
-    return 0;
-}
-# 1 when b[lo, hi) holds v, byte by byte.
-fn all_eq(b, lo, hi, v): i64 {
-    var k = lo;
-    while (k < hi) {
-        if (load8(b + k) != v) { return 0; }
-        k = k + 1;
-    }
-    return 1;
-}
-# b[0, 512) = 0, b[512, 768) = 1, 2, 3, ... (byte loops only).
-fn reset(b): i64 {
-    var k = 0;
-    while (k < 512) { store8(b + k, 0); k = k + 1; }
-    while (k < 768) { store8(b + k, k - 511); k = k + 1; }
-    return 0;
-}
-# 1 when b[d, d + n) holds what b[s, s + n) held after reset.
-fn moved(b, d, s, n): i64 {
-    var k = 0;
-    while (k < n) {
-        if (load8(b + d + k) != ((s + k - 511) & 255)) { return 0; }
-        k = k + 1;
-    }
-    return 1;
-}
-# 1 when b[lo, hi) holds reset()'s pattern (b[k] = k - 511 above 512).
-fn pat_eq(b, lo, hi): i64 {
-    var k = lo;
-    while (k < hi) {
-        if (load8(b + k) != ((k - 511) & 255)) { return 0; }
-        k = k + 1;
-    }
-    return 1;
-}
-# b[lo, hi) = reset()'s pattern again (lo >= 512; byte stores only).
-fn refill(b, lo, hi): i64 {
-    var k = lo;
-    while (k < hi) { store8(b + k, k - 511); k = k + 1; }
-    return 0;
-}
-# b[0, 128) = 0 (byte stores only).
-fn zero_lo(b): i64 {
-    var k = 0;
-    while (k < 128) { store8(b + k, 0); k = k + 1; }
-    return 0;
-}
-# memset at dst offset off, every n 0..64: 1 when each leaves the bytes and nothing else.
-fn set_all(b, off): i64 {
-    var ok = 1;
-    var n = 0;
-    while (n <= 64) {
-        zero_lo(b);
-        memset(b + off, 90, n);
-        ok = ok & all_eq(b, off, off + n, 90) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
-        n = n + 1;
-    }
-    return ok;
-}
-# memcpy, then memmove, from b + 520.. (reset()'s pattern, which these copies never write) into
-# b + off (disjoint), dst - src = d mod 8, at every dst offset 0..7 and every n 8..64.
-fn copy_all(b, d): i64 {
-    reset(b);
-    var ok = 1;
-    var off = 0;
-    while (off <= 7) {
-        var s = 520 + ((off - d) & 7);
-        var n = 8;
-        while (n <= 64) {
-            zero_lo(b);
-            memcpy(b + off, b + s, n);
-            ok = ok & moved(b, off, s, n) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
-            zero_lo(b);
-            memmove(b + off, b + s, n);
-            ok = ok & moved(b, off, s, n) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
-            n = n + 1;
-        }
-        off = off + 1;
-    }
-    return ok;
-}
-# memmove inside the pattern, dst = src + dist (|dist| mod 8 = d, overlapping), at every dst offset
-# 0..7 and every n 8..64: the bytes, and b[520, 640) outside dst as it was.
-fn move_all(b, d, dist): i64 {
-    var ok = 1;
-    var off = 0;
-    while (off <= 7) {
-        var t = 560 + off;
-        var n = 8;
-        while (n <= 64) {
-            refill(b, 520, 648);
-            memmove(b + t, b + t - dist, n);
-            ok = ok & moved(b, t, t - dist, n) & pat_eq(b, 520, t) & pat_eq(b, t + n, 640);
-            n = n + 1;
-        }
-        off = off + 1;
-    }
-    return ok;
-}
-# strlen at s = b + 8 + off, every n 0..64: NULs below s (in its word), the string, a NUL, 0x01 after.
-fn len_all(b, off): i64 {
-    var ok = 1;
-    var n = 0;
-    while (n <= 64) {
-        zero_lo(b);
-        var k = 0;
-        while (k < n) { store8(b + 8 + off + k, 97 + k); k = k + 1; }
-        store8(b + 9 + off + n, 1);
-        if (strlen(b + 8 + off) != n) { ok = 0; }
-        n = n + 1;
-    }
-    return ok;
-}
-# memeq at a = b + 8 + off and a2 = b + 136 + ((off + d) & 7) (a2 - a = d mod 8), every n 0..40: equal
-# (the bytes around the two ranges differ: 0x00 / 0xFF, and a2's byte just past n flipped) -> 1, and a2's
-# byte flipped at every position below n -> 0.
-fn eq_all(b, d): i64 {
-    var ok = 1;
-    var off = 0;
-    while (off <= 7) {
-        var x = b + 8 + off;
-        var y = b + 136 + ((off + d) & 7);
-        var k = 0;
-        while (k < 128) { store8(b + k, 0); store8(b + 128 + k, 255); k = k + 1; }
-        k = 0;
-        while (k < 48) { store8(x + k, 1 + k * 5); store8(y + k, 1 + k * 5); k = k + 1; }
-        var n = 0;
-        while (n <= 40) {
-            store8(y + n, load8(y + n) ^ 128);
-            if (memeq(x, y, n) != 1) { ok = 0; }
-            var p = 0;
-            while (p < n) {
-                store8(y + p, load8(y + p) ^ 1);
-                if (memeq(x, y, n) != 0) { ok = 0; }
-                store8(y + p, load8(y + p) ^ 1);
-                p = p + 1;
-            }
-            store8(y + n, load8(y + n) ^ 128);
-            n = n + 1;
-        }
-        off = off + 1;
-    }
-    return ok;
-}
-# streq at x = b + 8 + off and y = b + 136 + ((off + d) & 7) (y - x = d mod 8), every length n 0..40: equal
-# (0x00 below x, 0xFF below y, the bytes after the two NULs different) -> 1; y's byte flipped, y ending
-# early, at every position below n, and y one byte longer -> 0.
-fn seq_all(b, d): i64 {
-    var ok = 1;
-    var off = 0;
-    while (off <= 7) {
-        var x = b + 8 + off;
-        var y = b + 136 + ((off + d) & 7);
-        var n = 0;
-        while (n <= 40) {
-            var k = 0;
-            while (k < 128) { store8(b + k, 0); store8(b + 128 + k, 255); k = k + 1; }
-            k = 0;
-            while (k < n) { store8(x + k, 1 + k * 5); store8(y + k, 1 + k * 5); k = k + 1; }
-            store8(x + n, 0);
-            store8(x + n + 1, 1);
-            store8(y + n, 0);
-            if (streq(x, y) != 1) { ok = 0; }
-            var p = 0;
-            while (p < n) {
-                store8(y + p, load8(y + p) ^ 128);
-                if (streq(x, y) != 0) { ok = 0; }
-                store8(y + p, load8(y + p) ^ 128);
-                var c = load8(y + p);
-                store8(y + p, 0);
-                if (streq(x, y) != 0) { ok = 0; }
-                store8(y + p, c);
-                p = p + 1;
-            }
-            store8(y + n, 65);
-            store8(y + n + 1, 0);
-            if (streq(x, y) != 0) { ok = 0; }
-            n = n + 1;
-        }
-        off = off + 1;
-    }
-    return ok;
-}
-# memchr at s = b + 8 + off, every n 0..64: 35 in the 8 bytes below s and from s + n up -> -1; 35 at
-# every position below n -> that position.
-fn chr_all(b, off): i64 {
-    var ok = 1;
-    var s = b + 8 + off;
-    var n = 0;
-    while (n <= 64) {
-        var k = 0;
-        while (k < 128) { store8(b + k, 35); k = k + 1; }
-        k = 0;
-        while (k < n) { store8(s + k, 97 + (k & 15)); k = k + 1; }
-        if (memchr(s, 35, n) != 0 - 1) { ok = 0; }
-        var p = 0;
-        while (p < n) {
-            store8(s + p, 35);
-            if (memchr(s, 35, n) != p) { ok = 0; }
-            store8(s + p, 97 + (p & 15));
-            p = p + 1;
-        }
-        n = n + 1;
-    }
-    return ok;
-}
-# strchr at s = b + 8 + off, every length n 0..64: 35 in the 8 bytes below s and after the NUL -> -1; 35
-# at every position below n -> that position.
-fn schr_all(b, off): i64 {
-    var ok = 1;
-    var s = b + 8 + off;
-    var n = 0;
-    while (n <= 64) {
-        var k = 0;
-        while (k < 128) { store8(b + k, 35); k = k + 1; }
-        k = 0;
-        while (k < n) { store8(s + k, 97 + (k & 15)); k = k + 1; }
-        store8(s + n, 0);
-        if (strchr(s, 35) != 0 - 1) { ok = 0; }
-        var p = 0;
-        while (p < n) {
-            store8(s + p, 35);
-            if (strchr(s, 35) != p) { ok = 0; }
-            store8(s + p, 97 + (p & 15));
-            p = p + 1;
-        }
-        n = n + 1;
-    }
-    return ok;
-}
-fn mark(ok, off): i64 {
-    if (ok == 1) { uart(48 + off); } else { uart(120); }
-    return 0;
-}
-fn kmain(): i64 {
-    var b = (&kbuf + 63) & (0 - 64);
-    var off = 1;
-    uart(83);
-    while (off <= 7) {
-        reset(b);
-        memset(b + off, 165, 21);
-        mark(all_eq(b, off, off + 21, 165) & all_eq(b, 0, off, 0) & all_eq(b, off + 21, 64, 0), off);
-        off = off + 1;
-    }
-    uart(67);
-    off = 1;
-    while (off <= 7) {
-        reset(b);
-        memcpy(b + off, b + 512 + off, 40);
-        mark(moved(b, off, 512 + off, 40) & all_eq(b, 0, off, 0) & all_eq(b, off + 40, 64, 0), off);
-        off = off + 1;
-    }
-    uart(70);
-    off = 1;
-    while (off <= 7) {
-        reset(b);
-        memmove(b + 520 + off, b + 528 + off, 40);
-        mark(moved(b, 520 + off, 528 + off, 40), off);
-        off = off + 1;
-    }
-    uart(66);
-    off = 1;
-    while (off <= 7) {
-        reset(b);
-        memmove(b + 536 + off, b + 520 + off, 40);
-        mark(moved(b, 536 + off, 520 + off, 40), off);
-        off = off + 1;
-    }
-    uart(115);
-    off = 0;
-    while (off <= 7) {
-        mark(set_all(b, off), off);
-        off = off + 1;
-    }
-    uart(77);
-    var d = 1;
-    while (d <= 7) {
-        mark(copy_all(b, d), d);
-        d = d + 1;
-    }
-    uart(76);
-    d = 1;
-    while (d <= 7) {
-        mark(move_all(b, d, 0 - d) & move_all(b, d, 0 - 8 - d), d);
-        d = d + 1;
-    }
-    uart(82);
-    d = 1;
-    while (d <= 7) {
-        mark(move_all(b, d, d) & move_all(b, d, 8 + d), d);
-        d = d + 1;
-    }
-    uart(78);
-    off = 0;
-    while (off <= 7) {
-        mark(len_all(b, off), off);
-        off = off + 1;
-    }
-    uart(69);
-    d = 0;
-    while (d <= 7) {
-        mark(eq_all(b, d), d);
-        d = d + 1;
-    }
-    uart(81);
-    d = 0;
-    while (d <= 7) {
-        mark(seq_all(b, d), d);
-        d = d + 1;
-    }
-    uart(72);
-    off = 0;
-    while (off <= 7) {
-        mark(chr_all(b, off), off);
-        off = off + 1;
-    }
-    uart(90);
-    off = 0;
-    while (off <= 7) {
-        mark(schr_all(b, off), off);
-        off = off + 1;
-    }
-    uart(10);
-    power_off();
-    while (1 == 1) { }
-    return 0;
-}
-kmain();
-EOF
-
 # The image builds (needs no QEMU).
 "$CC" < src/main_aarch64.cyr > "$T/cycc_a64" 2> "$T/a64.err" && [ -s "$T/cycc_a64" ] \
     || { echo "FAIL: mem_chunks_bare_metal_aarch64: cannot build src/main_aarch64.cyr: $(head -3 "$T/a64.err")"; exit 1; }
 chmod +x "$T/cycc_a64"
-CYRIUS_KERNEL=1 "$T/cycc_a64" < "$T/k.cyr" > "$T/k.elf" 2> "$T/k.err" && [ -s "$T/k.elf" ] \
+CYRIUS_KERNEL=1 "$T/cycc_a64" < tests/fixtures/mem_chunks_kernel.cyr > "$T/k.elf" 2> "$T/k.err" && [ -s "$T/k.elf" ] \
     || { echo "FAIL: mem_chunks_bare_metal_aarch64: the aarch64 kernel image did not build: $(grep -m2 -i 'error' "$T/k.err")"; exit 1; }
 
 QEMU=$(command -v qemu-system-aarch64 || true)
@@ -437,7 +106,7 @@ if [ -z "$QEMU" ]; then
     exit 77
 fi
 QR=0
-timeout 60 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
+timeout 30 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
     -serial "file:$T/serial" -kernel "$T/k.elf" > "$T/qemu.out" 2>&1 || QR=$?
 OUT=$(tr -d '\r\n' < "$T/serial" 2>/dev/null || true)
 WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567H01234567Z01234567

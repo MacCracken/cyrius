@@ -1,0 +1,350 @@
+# mem_chunks_kernel.cyr — lib/string.cyr's fills, copies, compares and scans in a kernel image, at every offset: what
+# tests/gates/platform/mem_chunks_bare_metal_aarch64.sh and mem_chunks_bare_metal_riscv64.sh boot on QEMU's `virt`
+# machine. It writes a letter for each group and a digit for each offset that is right, `x` for one that is not; the
+# aarch64 gate's header has the list. Compiled from the repository's root, with CYRIUS_KERNEL=1. CHANGELOG [6.8.4]
+kernel;
+include "lib/string.cyr"
+var kbuf[160];
+#ifdef CYRIUS_ARCH_RISCV64
+include "lib/sbi.cyr"
+fn uart(c): i64 { return sbi_putc(c); }
+fn power_off(): i64 { return sbi_shutdown(); }
+#endif
+#ifdef CYRIUS_ARCH_AARCH64
+fn uart(c): i64 { store8(0x09000000, c); return 0; }
+# PSCI SYSTEM_OFF: movz x0, #8; movk x0, #0x8400, lsl #16; hvc #0 (QEMU exits).
+fn power_off(): i64 {
+    asm { 0x00; 0x01; 0x80; 0xD2; 0x00; 0x80; 0xB0; 0xF2; 0x02; 0x00; 0x00; 0xD4; }
+    return 0;
+}
+#endif
+# 1 when b[lo, hi) holds v, byte by byte.
+fn all_eq(b, lo, hi, v): i64 {
+    var k = lo;
+    while (k < hi) {
+        if (load8(b + k) != v) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+# The pattern: the byte at b[k]. All 256 differ, and each eight in a row hold some with bit 7 set, so a copy that
+# shifts a word with its sign, or loads a byte with it, shows.
+fn pat(k): i64 { return (k * 37 + 11) & 255; }
+# b[0, 512) = 0, b[512, 768) = the pattern (byte loops only).
+fn reset(b): i64 {
+    var k = 0;
+    while (k < 512) { store8(b + k, 0); k = k + 1; }
+    while (k < 768) { store8(b + k, pat(k)); k = k + 1; }
+    return 0;
+}
+# 1 when b[d, d + n) holds what b[s, s + n) held after reset.
+fn moved(b, d, s, n): i64 {
+    var k = 0;
+    while (k < n) {
+        if (load8(b + d + k) != pat(s + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+# 1 when b[lo, hi) holds reset()'s pattern (b[k] = pat(k) above 512).
+fn pat_eq(b, lo, hi): i64 {
+    var k = lo;
+    while (k < hi) {
+        if (load8(b + k) != pat(k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+# b[lo, hi) = reset()'s pattern again (lo >= 512; byte stores only).
+fn refill(b, lo, hi): i64 {
+    var k = lo;
+    while (k < hi) { store8(b + k, pat(k)); k = k + 1; }
+    return 0;
+}
+# b[0, 128) = 0 (byte stores only).
+fn zero_lo(b): i64 {
+    var k = 0;
+    while (k < 128) { store8(b + k, 0); k = k + 1; }
+    return 0;
+}
+# memset at dst offset off, every n 0..64: 1 when each leaves the bytes and nothing else.
+fn set_all(b, off): i64 {
+    var ok = 1;
+    var n = 0;
+    while (n <= 64) {
+        zero_lo(b);
+        memset(b + off, 90, n);
+        ok = ok & all_eq(b, off, off + n, 90) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
+        n = n + 1;
+    }
+    return ok;
+}
+# memcpy, then memmove, from b + 520.. (reset()'s pattern, which these copies never write) into
+# b + off (disjoint), dst - src = d mod 8, at every dst offset 0..7 and every n 8..64.
+fn copy_all(b, d): i64 {
+    reset(b);
+    var ok = 1;
+    var off = 0;
+    while (off <= 7) {
+        var s = 520 + ((off - d) & 7);
+        var n = 8;
+        while (n <= 64) {
+            zero_lo(b);
+            memcpy(b + off, b + s, n);
+            ok = ok & moved(b, off, s, n) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
+            zero_lo(b);
+            memmove(b + off, b + s, n);
+            ok = ok & moved(b, off, s, n) & all_eq(b, 0, off, 0) & all_eq(b, off + n, 128, 0);
+            n = n + 1;
+        }
+        off = off + 1;
+    }
+    return ok;
+}
+# memmove inside the pattern, dst = src + dist (|dist| mod 8 = d, overlapping), at every dst offset
+# 0..7 and every n 8..64: the bytes, and b[520, 640) outside dst as it was.
+fn move_all(b, d, dist): i64 {
+    var ok = 1;
+    var off = 0;
+    while (off <= 7) {
+        var t = 560 + off;
+        var n = 8;
+        while (n <= 64) {
+            refill(b, 520, 648);
+            memmove(b + t, b + t - dist, n);
+            ok = ok & moved(b, t, t - dist, n) & pat_eq(b, 520, t) & pat_eq(b, t + n, 640);
+            n = n + 1;
+        }
+        off = off + 1;
+    }
+    return ok;
+}
+# strlen at s = b + 8 + off, every n 0..64: NULs below s (in its word), the string, a NUL, 0x01 after.
+fn len_all(b, off): i64 {
+    var ok = 1;
+    var n = 0;
+    while (n <= 64) {
+        zero_lo(b);
+        var k = 0;
+        while (k < n) { store8(b + 8 + off + k, 97 + k); k = k + 1; }
+        store8(b + 9 + off + n, 1);
+        if (strlen(b + 8 + off) != n) { ok = 0; }
+        n = n + 1;
+    }
+    return ok;
+}
+# memeq at a = b + 8 + off and a2 = b + 136 + ((off + d) & 7) (a2 - a = d mod 8), every n 0..40: equal
+# (the bytes around the two ranges differ: 0x00 / 0xFF, and a2's byte just past n flipped) -> 1, and a2's
+# byte flipped at every position below n -> 0.
+fn eq_all(b, d): i64 {
+    var ok = 1;
+    var off = 0;
+    while (off <= 7) {
+        var x = b + 8 + off;
+        var y = b + 136 + ((off + d) & 7);
+        var k = 0;
+        while (k < 128) { store8(b + k, 0); store8(b + 128 + k, 255); k = k + 1; }
+        k = 0;
+        while (k < 48) { store8(x + k, 1 + k * 5); store8(y + k, 1 + k * 5); k = k + 1; }
+        var n = 0;
+        while (n <= 40) {
+            store8(y + n, load8(y + n) ^ 128);
+            if (memeq(x, y, n) != 1) { ok = 0; }
+            var p = 0;
+            while (p < n) {
+                store8(y + p, load8(y + p) ^ 1);
+                if (memeq(x, y, n) != 0) { ok = 0; }
+                store8(y + p, load8(y + p) ^ 1);
+                p = p + 1;
+            }
+            store8(y + n, load8(y + n) ^ 128);
+            n = n + 1;
+        }
+        off = off + 1;
+    }
+    return ok;
+}
+# streq at x = b + 8 + off and y = b + 136 + ((off + d) & 7) (y - x = d mod 8), every length n 0..40: equal
+# (0x00 below x, 0xFF below y, the bytes after the two NULs different) -> 1; y's byte flipped, y ending
+# early, at every position below n, and y one byte longer -> 0.
+fn seq_all(b, d): i64 {
+    var ok = 1;
+    var off = 0;
+    while (off <= 7) {
+        var x = b + 8 + off;
+        var y = b + 136 + ((off + d) & 7);
+        var n = 0;
+        while (n <= 40) {
+            var k = 0;
+            while (k < 128) { store8(b + k, 0); store8(b + 128 + k, 255); k = k + 1; }
+            k = 0;
+            while (k < n) { store8(x + k, 1 + k * 5); store8(y + k, 1 + k * 5); k = k + 1; }
+            store8(x + n, 0);
+            store8(x + n + 1, 1);
+            store8(y + n, 0);
+            if (streq(x, y) != 1) { ok = 0; }
+            var p = 0;
+            while (p < n) {
+                store8(y + p, load8(y + p) ^ 128);
+                if (streq(x, y) != 0) { ok = 0; }
+                store8(y + p, load8(y + p) ^ 128);
+                var c = load8(y + p);
+                store8(y + p, 0);
+                if (streq(x, y) != 0) { ok = 0; }
+                store8(y + p, c);
+                p = p + 1;
+            }
+            store8(y + n, 65);
+            store8(y + n + 1, 0);
+            if (streq(x, y) != 0) { ok = 0; }
+            n = n + 1;
+        }
+        off = off + 1;
+    }
+    return ok;
+}
+# memchr at s = b + 8 + off, every n 0..64: 35 in the 8 bytes below s and from s + n up -> -1; 35 at
+# every position below n -> that position.
+fn chr_all(b, off): i64 {
+    var ok = 1;
+    var s = b + 8 + off;
+    var n = 0;
+    while (n <= 64) {
+        var k = 0;
+        while (k < 128) { store8(b + k, 35); k = k + 1; }
+        k = 0;
+        while (k < n) { store8(s + k, 97 + (k & 15)); k = k + 1; }
+        if (memchr(s, 35, n) != 0 - 1) { ok = 0; }
+        var p = 0;
+        while (p < n) {
+            store8(s + p, 35);
+            if (memchr(s, 35, n) != p) { ok = 0; }
+            store8(s + p, 97 + (p & 15));
+            p = p + 1;
+        }
+        n = n + 1;
+    }
+    return ok;
+}
+# strchr at s = b + 8 + off, every length n 0..64: 35 in the 8 bytes below s and after the NUL -> -1; 35
+# at every position below n -> that position.
+fn schr_all(b, off): i64 {
+    var ok = 1;
+    var s = b + 8 + off;
+    var n = 0;
+    while (n <= 64) {
+        var k = 0;
+        while (k < 128) { store8(b + k, 35); k = k + 1; }
+        k = 0;
+        while (k < n) { store8(s + k, 97 + (k & 15)); k = k + 1; }
+        store8(s + n, 0);
+        if (strchr(s, 35) != 0 - 1) { ok = 0; }
+        var p = 0;
+        while (p < n) {
+            store8(s + p, 35);
+            if (strchr(s, 35) != p) { ok = 0; }
+            store8(s + p, 97 + (p & 15));
+            p = p + 1;
+        }
+        n = n + 1;
+    }
+    return ok;
+}
+fn mark(ok, off): i64 {
+    if (ok == 1) { uart(48 + off); } else { uart(120); }
+    return 0;
+}
+fn kmain(): i64 {
+    var b = (&kbuf + 63) & (0 - 64);
+    var off = 1;
+    uart(83);
+    while (off <= 7) {
+        reset(b);
+        memset(b + off, 165, 21);
+        mark(all_eq(b, off, off + 21, 165) & all_eq(b, 0, off, 0) & all_eq(b, off + 21, 64, 0), off);
+        off = off + 1;
+    }
+    uart(67);
+    off = 1;
+    while (off <= 7) {
+        reset(b);
+        memcpy(b + off, b + 512 + off, 40);
+        mark(moved(b, off, 512 + off, 40) & all_eq(b, 0, off, 0) & all_eq(b, off + 40, 64, 0), off);
+        off = off + 1;
+    }
+    uart(70);
+    off = 1;
+    while (off <= 7) {
+        reset(b);
+        memmove(b + 520 + off, b + 528 + off, 40);
+        mark(moved(b, 520 + off, 528 + off, 40), off);
+        off = off + 1;
+    }
+    uart(66);
+    off = 1;
+    while (off <= 7) {
+        reset(b);
+        memmove(b + 536 + off, b + 520 + off, 40);
+        mark(moved(b, 536 + off, 520 + off, 40), off);
+        off = off + 1;
+    }
+    uart(115);
+    off = 0;
+    while (off <= 7) {
+        mark(set_all(b, off), off);
+        off = off + 1;
+    }
+    uart(77);
+    var d = 1;
+    while (d <= 7) {
+        mark(copy_all(b, d), d);
+        d = d + 1;
+    }
+    uart(76);
+    d = 1;
+    while (d <= 7) {
+        mark(move_all(b, d, 0 - d) & move_all(b, d, 0 - 8 - d), d);
+        d = d + 1;
+    }
+    uart(82);
+    d = 1;
+    while (d <= 7) {
+        mark(move_all(b, d, d) & move_all(b, d, 8 + d), d);
+        d = d + 1;
+    }
+    uart(78);
+    off = 0;
+    while (off <= 7) {
+        mark(len_all(b, off), off);
+        off = off + 1;
+    }
+    uart(69);
+    d = 0;
+    while (d <= 7) {
+        mark(eq_all(b, d), d);
+        d = d + 1;
+    }
+    uart(81);
+    d = 0;
+    while (d <= 7) {
+        mark(seq_all(b, d), d);
+        d = d + 1;
+    }
+    uart(72);
+    off = 0;
+    while (off <= 7) {
+        mark(chr_all(b, off), off);
+        off = off + 1;
+    }
+    uart(90);
+    off = 0;
+    while (off <= 7) {
+        mark(schr_all(b, off), off);
+        off = off + 1;
+    }
+    uart(10);
+    power_off();
+    while (1 == 1) { }
+    return 0;
+}
+kmain();

@@ -2788,6 +2788,10 @@ _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
 # merged by shifts) — booted under qemu-system-aarch64 (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
+# 6.8.4 — the same program (tests/fixtures/mem_chunks_kernel.cyr) in a riscv64 kernel image under qemu-system-riscv64:
+# the bytes are right at every offset (exit 77 without it). QEMU's riscv64 faults on no unaligned word; aarch64's does.
+_chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_riscv64.sh"
+
 # 6.8.4 — a riscv64 kernel image boots under QEMU's own firmware, as an ELF and as the image alone, and from a loader that
 # leaves junk in the registers and behind the image: the entry (stack, .bss, tp, FPU, trap vector), the firmware's
 # console and reset, a trap taken and returned with `sret`, a syscall as a trap that a handler answers, and what stops
