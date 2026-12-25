@@ -24,7 +24,8 @@
 #   B*       6.8.4 (the user's D7, 2026-12-25): the branch of an if value holds one expression whatever T is, so a `;`, more
 #            past it, an assignment, a statement or nothing is refused where the generic is written, not at its first call
 #            (B1 the filed program; B2 - B4 twins, by shape and by place; B5 - B8 what hid one; B9 the branches that stay;
-#            B10 twins of one in an arm's value or a `case` label, whose braces were read as the arm's body)
+#            B10 twins of one in an arm's value or a `case` label, whose braces were read as the arm's body;
+#            B19 a generic struct's literal in parentheses, which crashed the check)
 #   V*       ANTI-VACUOUS: what an instance may satisfy is not refused — every construct on a T, a local whose shape
 #            follows T, an overloaded callee, a pointer-form vector call, a comparison that looks like a type list, a
 #            `: stack` pair, a rule about T itself
@@ -141,6 +142,8 @@
 # mutant: M-B26 src/frontend/parse/decl/tuple_lit.cyr _tup_r9 "if (_lit_ann_open(S, ann, 0 - 1) == 0) { _unp_syn = 1; }" => "_unp_syn = 1;" -> "B15 "
 # mutant: M-B27 src/frontend/parse/fn/stub_copy.cyr _gk_asg "_gk_app(_gk_pre, b, b0, _gk_len(b));" => "_gk_cat(_gk_pre, b);" -> "B16 "
 # mutant: M-B28 src/frontend/parse/decl/gvar.cyr _decl_eq_err "or initial value\", 69);\n        return 0;\n" => "or initial value\", 69);\n" -> "V2 "
+# mutant: M-B29 src/frontend/parse/fn/stub_copy.cyr _gk_tl " && _gk_bt(d, i) != 13" => "" -> "B19 "
+# mutant: M-B30 src/frontend/parse/fn/stub_copy.cyr _gk_match "if (_gk_litv(S, d) == 1) { k = 0; }" => "" -> "B19 "
 # mutant: M-GK29 src/frontend/parse/builtin.cyr _enum_qual_bad "    if (_unp_names == 0) { return 0; }" => "    return 0;" -> "TT3 "
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -897,6 +900,11 @@ ${E}8:14: expected ')', got '{'
 ${E}9:18: expected '{', got identifier 'n'
 ${E}10:19: expected ';', got number 5
 ${E}13:23: expected ';', got number 5"
+# a literal in parentheses: the check looked for the `(` of a call after its type arguments, past the end of its copy (139)
+tt B19 'match (Bx<@T> { x, 1 }) { 1 => { n = 1; } _ => { n = 2; } }
+match ((Bx<@T> { v: x, n: 1 })) { 1 => { n = x.a; } _ => { n = 2; } }
+var c, d = ((Bx<@T> { x, 1 }), 1);
+var e: bool = 5;'
 ok B9 "the branches an instance may satisfy, called and not" 'struct TT { a; b; o; ar: i64[4]; }
 const fn kf(m: i64, n: i64): i64 { return n; }
 struct Bx<U> { v: U; n; }

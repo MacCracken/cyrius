@@ -292,11 +292,12 @@ fn _gk_htup(S, d, s, e): i64 {
     return 1;
 }
 fn _gk_bt(d, k): i64 { return load64(load64(d) + k * 24); }
-# Token i of `d`, or the `(` after the type arguments it opens (`pick<P3, i64>(a, b)`): their `,` parts no values.
+# Token i of `d`, or the `(` or `{` after the type arguments it opens (`pick<P3, i64>(a, b)`): their `,` parts no values.
+# 6.8.4: it looked for a `(` alone, and past the end of `(Bx<T> { x, 1 })`'s tokens (139). CHANGELOG [6.8.4]
 fn _gk_tl(S, d, i): i64 {
     if (_gk_bt(d, i) != 19) { return i; }
     if (_gk_targs(S, _gk_at(d, i) + 1) < 0) { return i; }
-    while (_gk_bt(d, i) != 10) { i = i + 1; }
+    while (_gk_bt(d, i) != 10 && _gk_bt(d, i) != 13) { i = i + 1; }
     return i;
 }
 # 1 = tokens [s, e) of `d` are one value in parentheses.
@@ -737,6 +738,12 @@ fn _gk_lit(S, b, i, j): i64 {
     _gk_toks(S, b, i, j);
     _gk_wlist(S, b, d, v, 13, j);
     return r;
+}
+# 1 = the value in `d` begins with a literal, in any parentheses.
+fn _gk_litv(S, d): i64 {
+    var i = 0;
+    while (_gk_bt(d, i) == 10) { i = i + 1; }
+    return _slit_at(S, _gk_at(d, i));
 }
 # 1 = the elements `v` of a literal of struct si are its fields' one for one: labelled, no more than its fields (an
 # element may be a nested struct's first leaf, the next ones its others: a literal so read has more), or of a struct with
@@ -2118,7 +2125,9 @@ fn _gk_match(S, b): i64 {
     var d = _gk_buf();
     _gk_i = i + 1;
     _gk_nolit = 1;
-    var k = _gk_expr(S, d);
+    var k = _gk_exprc(S, d);
+    if (k == 3) { if (_gk_litv(S, d) == 1) { k = 0; } }   # 6.8.4: `match (Bx<T> { .. }) {` stands, and is refused
+    k = _gk_c2(S, d, 0, k);
     _gk_nolit = 0;
     if (_gk_t(S, _gk_i) != 13) { _gk_bad = 1; }
     if (_gk_bad == 1) { return 0; }
