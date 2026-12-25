@@ -79,6 +79,11 @@
 #      binary missing from build/ fails the package step, naming it, with no tarball. Each compile
 #      stood left of an `&&`, where `bash -e` goes on, and most copies behind `[ -f ] &&`: an archive
 #      could ship with an empty compiler, or without one.
+#   13 (6.8.4) the archive's CLI is started before versions/<v> is made: for one that is an ELF for no
+#      machine ci.sh exits 1 and makes nothing, no home either; it names the machine and install.sh,
+#      and on x86_64 Linux, where neither helps, the reason. It ended in `cyrius: ok`, exit 0, on an
+#      aarch64 machine. The CLI is started in the home (TMPDIR may be noexec) and outside the
+#      caller's project: in one whose pin is not installed ci.sh installs, and says the version.
 #
 # MUTATION LEDGER (6.7.7, measured: this gate run from a scratch root carrying a mutated copy)
 #   a. the 6.7.6 ci.sh verbatim                 -> axis 2 RED in both shells (exit 1, "cycc not
@@ -130,6 +135,11 @@
 #   w. only the build step's cycc_cx line dropped -> axis 9 RED: release.yml never builds it
 # The tree -> PASS.
 # (6.8.2: re-run by programs/dev/mutate.cyr)
+# mutant: not_started scripts/ci.sh - "if [ -z \"$_cli\" ]; then" => "if false; then" -> "axis 13: Linux aarch64"
+# mutant: reason_unsaid scripts/ci.sh - "    if [ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ]; then" => "    if false; then" -> "axis 13: Linux x86_64"
+# mutant: home_stays scripts/ci.sh - "    [ \"$_made_home\" = 0 ] || rmdir" => "    true || rmdir" -> "axis 13: Linux aarch64"
+# mutant: started_in_the_project scripts/ci.sh - "_cli=$(cd \"$PD\" && ./cyrius version 2>/dev/null)" => "_cli=$(\"$PD/cyrius\" version 2>/dev/null)" -> "axis 13: in a project"
+# mutant: started_in_tmpdir scripts/ci.sh - "PD=$(mktemp -d \"$CYRIUS_HOME/.start.XXXXXX\")" => "PD=$(mktemp -d \"$TD/start.XXXXXX\")" -> "axis 13: the CLI is started"
 # mutant: a_directory_is_enough scripts/ci.sh - "    [ -n \"$(ls -A \"$EX/$_need\" 2>/dev/null)\" ] || {" => "    [ -d \"$EX/$_need\" ] || {" -> "axis 4: an empty lib/"
 # mutant: no_compiler_installs scripts/ci.sh - "    [ -f \"$EX/bin/$_need\" ] || {" => "    true || {" -> "axis 4: a bin/ with no cycc"
 # mutant: slot_before_the_look scripts/ci.sh - "EX=\"$TD/$STAGE\"\n" => "EX=\"$TD/$STAGE\"\nmkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n" -> "axis 4: an empty bin/"
@@ -638,6 +648,41 @@ if [ "$X64" -eq 1 ]; then
     [ "$fail" -eq 0 ] && echo "  ok axis 12: with any one of the $n12 binaries missing from build/ the package step fails naming it, and writes no tarball"
 else
     echo "  SKIP: axis 12: the x86_64-linux compiler cannot run on $(uname -s)-$(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
+fi
+
+# ── axis 13: the archive's programs start here, or ci.sh says why not and makes nothing ──
+RELDIR="$W/fabrel"
+pack() { ( cd "$W/fab" && tar czf "$W/fabrel/$TB" "$STAGE" ) && ( cd "$W/fabrel" && sha256sum "$TB" > "$TB.sha256" ) || { echo "FAIL: $NAME — cannot build the axis-13 tarball"; exit 1; }; }
+printf '#!/bin/sh\n[ "${1:-}" = -m ] && { cat "%s"; exit 0; }\n[ "${1:-}" = -s ] && { echo Linux; exit 0; }\nexec "%s" "$@"\n' "$W/machine" "$(command -v uname)" > "$W/stub/uname"
+chmod +x "$W/stub/uname"
+whole
+# the CLI with the number of no machine in its ELF header
+printf '\177ELF\002\001\001\000\000\000\000\000\000\000\000\000\002\000\376\377' > "$W/fab/$STAGE/bin/cyrius"; head -c 4096 /dev/zero >> "$W/fab/$STAGE/bin/cyrius"
+pack
+for m in aarch64 x86_64; do
+    echo $m > "$W/machine"
+    if [ $m = aarch64 ]; then want="error: this machine (Linux aarch64) cannot start the programs of $TB, which are x86_64 Linux ones; install with scripts/install.sh, which takes this machine's archive"
+    else want="error: the programs of $TB do not start in $W/h13/.cyrius: "; fi
+    run_ci "$W/h13" sh
+    if [ "$RC" = 1 ] && grep -qF "$want" "$W/out" && { [ $m = aarch64 ] || grep -q '; is it on a file system mounted noexec?$' "$W/out"; } \
+       && [ "$(grep -c '^error: ' "$W/out")" = 1 ] && ! grep -q ' ok$' "$W/out" && [ ! -e "$W/h13/.cyrius" ]; then
+        echo "  ok axis 13: Linux $m, and the CLI does not start: refused by name, nothing made"
+    else bad "axis 13: Linux $m, and the CLI does not start: exit $RC, $( [ -e "$W/h13/.cyrius" ] && echo "the home holds: $(ls -A "$W/h13/.cyrius" | tr '\n' ' ')" || echo 'no home made')"; fi
+done
+whole; printf '#!/bin/sh\necho "started in $(pwd -P)"\n' > "$W/fab/$STAGE/bin/cyrius"; pack
+run_ci "$W/h13" sh; HP=$(cd "$W/h13/.cyrius" 2> /dev/null && pwd -P)
+if [ "$RC" = 0 ] && grep -qF "  cyrius: started in $HP/.start." "$W/out" && [ "$(ls -A "$HP" | LC_ALL=C sort | tr '\n' ' ')" = "bin current lib versions " ]; then
+    echo "  ok axis 13: the CLI is started in the home, and what it was started from is gone"
+else bad "axis 13: the CLI is started somewhere else, or something is left: exit $RC, $(grep '^  cyrius: ' "$W/out"), the home holds: $(ls -A "$HP" | tr '\n' ' ')"; fi
+rm -f "$W/stub/uname"
+if [ "$X64" -eq 1 ]; then
+    RELDIR="$CO/dist"; fresh_home "$W/h13"
+    printf '[package]\nname = "pinned"\nversion = "0.1.0"\ncyrius = "0.0.7"\n' > "$W/h13/cwd/cyrius.cyml"
+    run_ci_in "$W/h13" sh
+    if [ "$RC" = 0 ] && grep -qx "  cyrius: cyrius $V" "$W/out"; then echo "  ok axis 13: in a project whose pin is not installed ci.sh installs $V and says so"
+    else bad "axis 13: in a project whose pin is not installed: exit $RC, $(grep '^  cyrius: ' "$W/out")"; fi
+else
+    echo "  SKIP: axis 13, in a project: the x86_64-linux CLI cannot run on $(uname -s)-$(uname -m)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
 [ "$fail" -eq 0 ] || { echo "FAIL: $NAME"; exit 1; }

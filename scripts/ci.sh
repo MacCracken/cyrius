@@ -2,7 +2,8 @@
 # ci.sh — install Cyrius from latest release for CI pipelines
 # Usage: sh scripts/ci.sh [version]
 # Pulls the x86_64-linux release tarball, verifies it, installs it as ~/.cyrius/versions/<v> and
-# links its bin/ and lib/ as ~/.cyrius/bin and ~/.cyrius/lib.
+# links its bin/ and lib/ as ~/.cyrius/bin and ~/.cyrius/lib. A machine that cannot start x86_64
+# Linux programs is refused: scripts/install.sh takes each machine's own archive.
 
 set -e
 
@@ -165,6 +166,30 @@ for _need in cycc cyrius; do
         exit 1
     }
 done
+# 6.8.4: the CLI of the archive must start here, asked before versions/<v> is made. On an aarch64 machine every step
+# passed, `cyrius: ok` stood for a program that could not start, and the exit code was 0. It is started, and `uname` not
+# asked: a machine with an x86_64 emulator can use it. In $CYRIUS_HOME, where it is going to run (TMPDIR may be mounted
+# noexec), and from a directory of its own: in a project `cyrius version` goes by the project's pin. CHANGELOG [6.8.4]
+_made_home=0
+[ -d "$CYRIUS_HOME" ] || _made_home=1
+mkdir -p "$CYRIUS_HOME"
+PD=$(mktemp -d "$CYRIUS_HOME/.start.XXXXXX") && [ -d "$PD" ] || { echo "error: cannot write to $CYRIUS_HOME" >&2; exit 1; }
+trap 'rm -rf "$TD" "$PD"' EXIT
+trap 'rm -rf "$TD" "$PD"; exit 1' INT TERM HUP
+cp "$EX/bin/cyrius" "$PD/cyrius" && chmod 755 "$PD/cyrius"
+_cli=$(cd "$PD" && ./cyrius version 2>/dev/null) || _cli=""
+if [ -z "$_cli" ]; then
+    _why=$(cd "$PD" && ( ./cyrius version > /dev/null ) 2>&1 | tail -1) || true
+    rm -rf "$PD"
+    [ "$_made_home" = 0 ] || rmdir "$CYRIUS_HOME" 2>/dev/null || true
+    if [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ]; then
+        echo "error: the programs of $TARBALL do not start in $CYRIUS_HOME: ${_why:-cyrius version printed nothing}; is it on a file system mounted noexec?" >&2
+    else
+        echo "error: this machine ($(uname -s) $(uname -m)) cannot start the programs of $TARBALL, which are x86_64 Linux ones; install with scripts/install.sh, which takes this machine's archive" >&2
+    fi
+    exit 1
+fi
+rm -rf "$PD"
 VD="$CYRIUS_HOME/versions/$VERSION"
 mkdir -p "$VD/bin"
 # _put <src> <dst-dir> — temp + rename, never `cp` over a binary in place: a running one fails
@@ -256,7 +281,7 @@ else
 fi
 
 if [ -x "$CYRIUS_HOME/bin/cyrius" ]; then
-    echo "  cyrius: $("$CYRIUS_HOME/bin/cyrius" version 2>/dev/null || echo 'ok')"
+    echo "  cyrius: $_cli"
 else
     echo "  error: cyrius not found"
     exit 1
