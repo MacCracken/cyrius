@@ -123,12 +123,20 @@ fn test_new(): i64 {
 #ifdef FR_POSIX
 var _fr_me = 0;                                             # the process that waits: never a namespace's pid 1
 
+# Send `sig` to the process that waits, while it is still this body's parent: with it gone the parent is another
+# process of this user, which must get no signal.
+fn _fr_signal(sig): i64 {
+    var pp = sys_getppid();
+    if (pp <= 1 || pp != _fr_me) { sys_exit_group(1); }
+    return sys_kill(pp, sig);
+}
+
 # Bodies for async_timeout. Each answers 77.
 fn _fr_stops_parent(arg): i64 {
     sleep_ms(100);
-    sys_kill(_fr_me, SIGSTOP);
+    _fr_signal(SIGSTOP);
     sleep_ms(100);
-    sys_kill(_fr_me, SIGCONT);
+    _fr_signal(SIGCONT);
     sleep_ms(200);
     return 77;
 }
@@ -136,7 +144,7 @@ fn _fr_stops_parent(arg): i64 {
 fn _fr_signals_parent(n): i64 {
     for (var i = 0; i < n; i += 1) {
         sleep_ms(50);
-        sys_kill(_fr_me, 14);                               # SIGALRM, on Linux and Darwin
+        _fr_signal(14);                                     # SIGALRM, on Linux and Darwin
     }
     sleep_ms(200);
     return 77;
