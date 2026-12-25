@@ -44,7 +44,8 @@
 #      their exemption ended with their fix (issues/2026-10-11-tls-public-bound-vars-drive-const-
 #      storage.md: every read in lib/tls_native*.cyr and lib/tls.cyr reads `_X`). 6.7.14: the 15th,
 #      TLS_SHA256_CTX_LEN, a literal var until then, with its `_TLS_SHA256_CTX_LEN` twin (issues/2026-10-15-
-#      tls-sha256-ctx-len-literal-var-drives-transcript-clone.md)
+#      tls-sha256-ctx-len-literal-var-drives-transcript-clone.md). 6.8.4: a public var initialised from a const of
+#      ANOTHER name is RED: `var CHAN_SIZE = _CHAN_MTX;` was no twin to the derivation, so a read of it passed
 #   7  (6.7.9) no literal left beside a named bound: no literal-sized agnos env blob, no literal
 #      ctx offset at or past the kill state in the async kill tasks
 #
@@ -96,6 +97,8 @@
 #   freelist.cyr `var _FL_BIG_PAGES = 72;`                                                      -> axis 2
 # MUTATION LEDGER (6.8.1, the process-tree lists, in the tree, RED naming its site):
 #   regression.cyr `var _REGRESSION_TREE_CAP = 4096;`                                            -> axis 2
+# mutant: twin_read_in_lib lib/thread_chan.cyr _chan_new_rt "ch + _CHAN_SIZE" => "ch + CHAN_SIZE" -> "CHAN_SIZE: read inside lib/"
+# mutant: twin_named_otherwise lib/thread.cyr - "var CHAN_SIZE = _CHAN_SIZE;" => "var CHAN_SIZE = _CHAN_HDR;" -> "CHAN_SIZE mirrors _CHAN_HDR"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -246,20 +249,26 @@ echo "axis 6 — a public bound's var is never read in cyrius's own lib/ (the co
 # PRF seed's memcpy length over the const-sized seed — a raised var smashed the stack); every read is
 # the const now, and TLS_RECORD_MAX_PLAINTEXT is the protocol constant (the user's decision D17,
 # 2026-10-15). CHANGELOG [6.7.12]
-# "file twin" for every `var X = _X;` in cyrius's own lib/
-TWINS=$(grep -oE '^var [A-Za-z0-9_]+ *= *_[A-Za-z0-9_]+;' $OWN | sed -E 's/^([^:]+):var ([A-Za-z0-9_]+) *= *_([A-Za-z0-9_]+);/\1 \2 \3/' | awk '$2 == $3 { print $1 ":" $2 }' | sort -u)
+# "file var const" for every `var X = _Y;` in cyrius's own lib/ (with or without a type); a twin is one with X = Y
+MIRRORS=$(grep -oE '^var [A-Za-z0-9_]+(: *[A-Za-z0-9_]+)? *= *_[A-Za-z0-9_]+;' $OWN | sed -E 's/^([^:]+):var ([A-Za-z0-9_]+)(: *[A-Za-z0-9_]+)? *= *_([A-Za-z0-9_]+);/\1 \2 \4/' || true)
+TWINS=$(printf '%s\n' "$MIRRORS" | awk '$2 == $3 { print $1 ":" $2 }' | sort -u)
+# 6.8.4: X = Y is what the derivation goes by, so a mirror of a const of another name is not held to the rule below
+ODD=$(printf '%s\n' "$MIRRORS" | awk '$2 != $3 { print $1 " " $2 " _" $3 }' | while read -r f v c; do
+    if grep -qE "^const $c *(: *[A-Za-z0-9_]+)? *= *" $OWN; then echo "$f: $v mirrors $c;"; fi; done | tr '\n' ' ')
+if [ -z "$ODD" ]; then _ok "every public var that mirrors a const has the const's name"
+else _fail "$ODD name the const _<the var's name>: a read of the var in lib/ is not seen otherwise"; fi
 NTW=0; NCHK=0
 for row in $TWINS; do
     f=${row%%:*}; v=${row#*:}
     NTW=$((NTW + 1))
     # every line naming the var, comments stripped, that is not its own `var X = _X;` declaration
-    READS=$(grep -nwE "$v" $OWN | sed -E 's/^([^:]+:[0-9]+:)([^#]*).*/\1\2/' | grep -wE "$v" | grep -vE "^[^:]+:[0-9]+:var $v *= *_$v;" || true)
+    READS=$(grep -nwE "$v" $OWN | sed -E 's/^([^:]+:[0-9]+:)([^#]*).*/\1\2/' | grep -wE "$v" | grep -vE "^[^:]+:[0-9]+:var $v(: *[A-Za-z0-9_]+)? *= *_$v;" || true)
     NCHK=$((NCHK + 1))
     if [ -z "$READS" ]; then _ok "$v: read nowhere in lib/ but its declaration"; continue; fi
     _fail "$v: read inside lib/ — a write to the public var then drives storage the const sized; read _$v: $(echo "$READS" | tr '\n' ' ')"
 done
-if [ "$NTW" -ge 15 ] && [ "$NCHK" -eq "$NTW" ]; then _ok "$NTW twins derived, all $NCHK held to the rule (floor 15)"
-else _fail "only $NTW twins derived / $NCHK held to the rule (floor 15, every twin held) — the derivation is reading nothing"; fi
+if [ "$NTW" -ge 17 ] && [ "$NCHK" -eq "$NTW" ]; then _ok "$NTW twins derived, all $NCHK held to the rule (floor 17)"
+else _fail "only $NTW twins derived / $NCHK held to the rule (floor 17, every twin held) — the derivation is reading nothing"; fi
 
 echo "axis 7 — no literal left beside a named bound:"
 LITENV=$(grep -nE 'var e\[[0-9]+\];|_blob_ptrs\([^,]+, 0, [0-9]+, envp|_put_elem\(b, off, [0-9]+, ' lib/process_agnos.cyr lib/regression_agnos.cyr lib/async_agnos.cyr || true)

@@ -56,7 +56,7 @@ include "lib/freelist.cyr"
 # futex call there, so a wait that only another thread could end spins, as it always has, and
 # tests/gates/toolchain/stdlib_modules_self_sufficient.sh axis 7 pins that (CHAN_BLOCKING = 0).
 # CHANGELOG [6.6.16]
-const _CHAN_MTX = 56;              # the mutex cell, after the header (Windows: unused, its lock is in the header)
+const _CHAN_SIZE = 56;             # the header; the mutex cell follows it (not on Windows: its lock is in the header)
 const _CHAN_HDR = 64;              # the header and the mutex cell: the ring starts here
 const _CHAN_WAITBLK = 32;
 const _CHAN_CAP_MAX = 0xFFFFFFFFFFFFFF;   # past it the block's size would wrap
@@ -110,7 +110,7 @@ fn _chan_new_rt(cap): i64 {
     syscall(61448, ch + 40);    # InitializeSRWLock(&lock)
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    var mtx = ch + _CHAN_MTX;
+    var mtx = ch + _CHAN_SIZE;
     _mutex_cell_init(mtx);
     store64(ch + 40, mtx);
     #endif

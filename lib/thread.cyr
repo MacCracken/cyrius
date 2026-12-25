@@ -686,8 +686,9 @@ fn gettid(): i64 {
 # The channel. Its block, its ring and its blocking calls are lib/thread_chan.cyr's, where the layout and the protocol
 # are told; here are the park and the wake over futex, and the public fns of Linux, agnos and cx. CHANGELOG [6.8.4]
 
-# The header's size. Read-only mirror of _CHAN_MTX: lib/ reads the const; a write changes nothing (D16).
-var CHAN_SIZE = _CHAN_MTX;
+# The header's size. Read-only mirror of `_CHAN_SIZE` (lib/thread_chan.cyr): lib/ reads the const; a write changes
+# nothing (6.7.12's D16). CHANGELOG [6.8.4]
+var CHAN_SIZE = _CHAN_SIZE;
 
 # Park on `word` while it still holds `seq`; returns at once if it does not.
 fn _chan_park(word, seq): i64 {
