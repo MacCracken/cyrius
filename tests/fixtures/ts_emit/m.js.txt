@@ -1,0 +1,4 @@
+const M_from = "M_from", M_type = "M_type", M_delete = "M_delete";
+export { M_from as from, M_type as type, M_delete as delete };
+export const a = "M_a";
+export default "M_default";

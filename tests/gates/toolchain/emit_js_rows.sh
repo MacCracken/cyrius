@@ -12,7 +12,8 @@
 # docs/development/issues/archived/2026-12-25-yeo-cy-test-emit-js-drops-keyword-names.md,
 # ...-yeo-cy-test-emit-js-drops-constructs-silently.md and ...-yeo-cy-test-emit-js-drops-spaces-in-jsx-text.md
 #
-#   A  every tests/fixtures/ts_emit/*.ts with a .js beside it: rc 0, no stderr, the .js byte for byte
+#   A  every .ts and .tsx of tests/fixtures/ts_emit with a .js beside it: rc 0, no stderr, the .js byte for byte
+#      (what that .js does when it runs is emit_js_runs_under_node.sh's)
 #   B  what is refused: rc 1, nothing on stdout, and one line, the whole of it, on stderr
 #   C  every word TS_KW_LOOKUP knows, in every place JavaScript takes any name (one file a place)
 #   D  every contextual word (the list is this gate's own), in every place JavaScript takes an identifier,
@@ -222,15 +223,15 @@ bad() { echo "  FAIL: $1"; fail=$((fail + 1)); }
 
 # ── A — the fixtures, byte for byte ─────────────────────────────────────────────────────────
 n=0
-for f in tests/fixtures/ts_emit/*.ts; do
-    b=$(basename "$f" .ts)
+for f in tests/fixtures/ts_emit/*.ts tests/fixtures/ts_emit/*.tsx; do
+    b=$(basename "$f"); b=${b%.*}
     [ -f "tests/fixtures/ts_emit/$b.js" ] || { bad "A $b: no expected .js beside it"; continue; }
     n=$((n + 1))
     rc=0; "$CC" --emit-js "$f" > "$T/a.js" 2> "$T/a.err" || rc=$?
     if [ "$rc" = 0 ] && [ ! -s "$T/a.err" ] && cmp -s "tests/fixtures/ts_emit/$b.js" "$T/a.js"; then ok
     else bad "A $b: rc $rc, $(head -1 "$T/a.err")"; diff "tests/fixtures/ts_emit/$b.js" "$T/a.js" | head -6 | sed 's/^/      /'; fi
 done
-[ "$n" -ge 6 ] || bad "A: $n fixtures (floor 6)"
+[ "$n" -ge 8 ] || bad "A: $n fixtures (floor 8)"
 
 # ── B — refused: `label | source | the line on stderr between "error: --emit-js: " and "; nothing written"` ──
 _named() {   # _named LABEL 'source' 'line N: ...'
