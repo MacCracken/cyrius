@@ -139,4 +139,72 @@ var orig = str_from("clone me");
 var cl = str_clone(orig);
 assert_eq(str_eq(orig, cl), 1, "clone eq");
 
+# 6.8.3 — the fns no test entered.
+fn _se_is(s: Str, want: cstring, what): i64 {
+    return assert(str_eq(s, str_from(want)) == 1, what);
+}
+
+fn _se_methods(): i64 {
+    test_group("the methods of a Str");
+    var s: Str = str_from("  one,two  ");
+    assert_eq(s.len(), 11, "s.len()");
+    assert_eq(s.data(), str_data(s), "s.data()");
+    var t: Str = s.trim();
+    _se_is(t, "one,two", "s.trim()");
+    assert_eq(t.eq(str_from("one,two")), 1, "s.eq() of the same text");
+    assert_eq(t.eq(str_from("one,tw0")), 0, "s.eq() of another");
+    _se_is(t.cat(str_from("!")), "one,two!", "s.cat()");
+    _se_is(t.sub(4, 3), "two", "s.sub()");
+    var c: Str = t.clone();
+    _se_is(c, "one,two", "s.clone() has the text");
+    assert(str_data(c) != str_data(t), "s.clone() has bytes of its own");
+    assert_eq(t.contains(str_from("e,t")), 1, "s.contains() of a part");
+    assert_eq(t.contains(str_from("e;t")), 0, "s.contains() of none");
+    assert_eq(t.starts_with(str_from("one")), 1, "s.starts_with() yes");
+    assert_eq(t.starts_with(str_from("two")), 0, "s.starts_with() no");
+    assert_eq(t.ends_with(str_from("two")), 1, "s.ends_with() yes");
+    assert_eq(t.ends_with(str_from("one")), 0, "s.ends_with() no");
+    assert_eq(t.index_of(44), 3, "s.index_of() of a byte");
+    assert_eq(t.index_of(59), 0 - 1, "s.index_of() of a byte it has not");
+    var parts = t.split(44);
+    assert_eq(vec_len(parts), 2, "s.split() counts");
+    _se_is(vec_get(parts, 1), "two", "s.split() of the second");
+    var n: Str = str_from("-42");
+    assert_eq(n.to_int(), 0 - 42, "s.to_int()");
+    _se_is(Str_from_int(0 - 42), "-42", "Str_from_int");
+    return 0;
+}
+_se_methods();
+
+fn _se_rest(): i64 {
+    test_group("str_split_cstr");
+    var p = str_split_cstr(str_from("a:b::c"), ":");
+    assert_eq(vec_len(p), 4, "split_cstr counts an empty part");
+    _se_is(vec_get(p, 0), "a", "split_cstr: the first");
+    _se_is(vec_get(p, 2), "", "split_cstr: the empty one");
+    _se_is(vec_get(p, 3), "c", "split_cstr: the last");
+    assert_eq(vec_len(str_split_cstr(str_from("a:b"), ":;")), 2, "split_cstr takes the first byte of its separator");
+    assert_eq(vec_len(str_split_cstr(str_from("abc"), ":")), 1, "split_cstr of a text without it");
+    test_group("str_substr keeps both ends inside the text, str_sub checks nothing");
+    var t = str_from("0123456789");
+    _se_is(str_substr(t, 2, 5), "234", "substr by its ends");
+    _se_is(str_substr(t, 0 - 3, 2), "01", "substr: a start below 0 is 0");
+    _se_is(str_substr(t, 8, 99), "89", "substr: an end past the text is its end");
+    _se_is(str_substr(t, 7, 7), "", "substr: no bytes");
+    _se_is(str_substr(t, 9, 3), "", "substr: an end before the start");
+    assert_eq(str_len(str_sub(t, 8, 99)), 99, "sub: a length past the text is taken as it is");
+    test_group("str_new_a, str_from_buf, str_cstr_from_buf, str_builder_add_str");
+    _se_is(str_new_a(default_alloc(), "abcdef", 3), "abc", "str_new_a");
+    var b = str_from_buf("abcdef", 4);
+    _se_is(b, "abcd", "str_from_buf copies the length asked for");
+    assert_eq(load8(str_data(b) + 4), 0, "str_from_buf ends it with a NUL");
+    assert_streq(str_cstr_from_buf("abcdef", 2), "ab", "str_cstr_from_buf");
+    var sb = str_builder_new();
+    assert_eq(str_builder_add_str(sb, str_from("one")), 0, "str_builder_add_str answers 0");
+    str_builder_add_str(sb, str_from("two"));
+    _se_is(str_builder_build(sb), "onetwo", "str_builder_add_str appends");
+    return 0;
+}
+_se_rest();
+
 var r = assert_summary();

@@ -9,11 +9,12 @@
 # `>`), or one before the start (`idx < 0` dropped), or one byte past the end of a field
 # (`i > len - w` made `i > len - w + 1`) ran the whole corpus green (the 6.7.20 inventory's survivors
 # M2, M3, M5). The declared list, and the row that kills each mutant, is
-# tests/data/mutants/lib_sample.txt. CHANGELOG [6.7.21]
+# tests/data/mutants/lib_sample.txt. CHANGELOG [6.7.21] [6.8.3]
 #
 # Every edge, per helper: the read at index len and at index -1 traps; the read at len - 1 and at 0
 # returns the element's bytes (the control). slice_get_be: a field one byte past the end, i = -1, w = 0
-# and w = 9 trap; the field ending at the last byte returns its value.
+# and w = 9 trap; the field ending at the last byte returns its value. 6.8.3: a slice of length -5 has no element, so
+# its index 0 traps in both (slice_set stores the length it is given).
 #
 # THE MECHANISM (exec_capture_status.tcyr's, bounds_mode_violation.tcyr's): the test spawns ITSELF.
 # With no argument it is the PARENT; with one it is a CHILD that commits the one read its mode names.
@@ -144,7 +145,7 @@ fn inrange(): i64 {
 }
 
 # The death rows: [mode, what]. The child reads with `n` / `i` / `w` from its mode.
-var NDEATH = 16;
+var NDEATH = 18;
 fn death_mode(k): i64 {
     if (k == 0) { return "u8_len"; }
     if (k == 1) { return "u8_neg"; }
@@ -161,7 +162,9 @@ fn death_mode(k): i64 {
     if (k == 12) { return "be_past"; }
     if (k == 13) { return "be_neg"; }
     if (k == 14) { return "be_w0"; }
-    return "be_w9";
+    if (k == 15) { return "be_w9"; }
+    if (k == 16) { return "u8_neglen"; }
+    return "be_neglen";
 }
 fn death_what(k): i64 {
     if (k == 0) { return "[u8] s[len] exits 134 (_slice_idx_get_1: idx >= len)"; }
@@ -179,7 +182,9 @@ fn death_what(k): i64 {
     if (k == 12) { return "slice_get_be one byte past the end (i = len - w + 1) exits 134"; }
     if (k == 13) { return "slice_get_be at i = -1 exits 134"; }
     if (k == 14) { return "slice_get_be with w = 0 exits 134"; }
-    return "slice_get_be with w = 9 exits 134";
+    if (k == 15) { return "slice_get_be with w = 9 exits 134"; }
+    if (k == 16) { return "[u8] s[0] of a slice of length -5 exits 134"; }
+    return "slice_get_be at 0 of a slice of length -5 exits 134";
 }
 
 # Not under cx / qemu-user: each death row is named, not run (6.7.16's D28).
@@ -230,6 +235,8 @@ fn child(mode): i64 {
     if (streq(mode, "be_neg") == 1) { rd_be(10, neg, two); }
     if (streq(mode, "be_w0") == 1) { rd_be(10, 0, 0); }
     if (streq(mode, "be_w9") == 1) { rd_be(16, 0, 9); }
+    if (streq(mode, "u8_neglen") == 1) { rd_u8(neg * five, 0); }
+    if (streq(mode, "be_neglen") == 1) { rd_be(neg * five, 0, one); }
     return 11;   # no trap happened
 }
 fn spawn_run(mode, buf, st): i64 {

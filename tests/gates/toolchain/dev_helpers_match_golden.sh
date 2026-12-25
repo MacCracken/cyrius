@@ -76,7 +76,8 @@
 #   stdlib_inventory   (6.8.1, replaced no script: the goldens are its own output, each figure of the small tree
 #                      counted by hand) the printed blocks, --write (the prose kept, a second run changes
 #                      nothing), --cov before the floors file, --gaps, and the refusals: a module in no family, in
-#                      two, unknown, a fold, a block no key or no end closes
+#                      two, unknown, a fold, a block no key or no end closes. (6.8.3) --kept over a second small
+#                      tree: every k_ variable of it is named, once for each place, and no n_ variable is
 #   no Python          `find scripts -name '*.py'` is empty, and no file under scripts/ has a
 #                      python #! line (the issue's acceptance: scripts/ holds no Python); and no
 #                      string in programs/{dev,folds,release} names a script they replaced (a
@@ -239,6 +240,32 @@
 # mutant: env_block_header programs/folds/ci_steps.cyr _ci_opens_block "return _ci_block_header(_ci_scalar(val), out);" => "return 0;" -> "run_ci env block: 'values'"
 # mutant: env_block_newline programs/folds/ci_steps.cyr _ci_block_text " || chomp == 1" => " || chomp >= 0" -> "run_ci env block: 'values'"
 # mutant: written_still_named programs/folds/ci_context.cyr _ci_all_set "if (_ci_get(cx.set, name) != 0) { continue; }" => "" -> "sibci files: 'what a skipped step did write'"
+# mutant: kept_returned_local_unseen programs/dev/stdlib_inventory.cyr _sk_follow "                _sk_put(o.heap, m.to, m.n);\n                more = 1;\n" => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_one_fn_deep programs/dev/stdlib_inventory.cyr _sk_follow "                _sk_nfns = _sk_nfns + 1;\n                more = 1;\n" => "                _sk_nfns = _sk_nfns + 1;\n" -> "stdlib_inventory/kept differs"
+# mutant: kept_follows_io_keep programs/dev/stdlib_inventory.cyr _sk_follow " _io_keep mmap_anon " => " mmap_anon " -> "stdlib_inventory/kept differs"
+# mutant: kept_local_is_global programs/dev/stdlib_inventory.cyr _sk_follow "if (_sk_in(o.own, m.to, m.n) == 1) {" => "if (_sk_in(o.own, m.to, m.n) == 1 && _src_ids_has(_sk_vars, m.to, m.n) == 0) {" -> "stdlib_inventory/kept differs"
+# mutant: kept_element_taints programs/dev/stdlib_inventory.cyr _sk_follow "m.part == 1 || " => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_no_params programs/dev/stdlib_inventory.cyr _sk_bodies "            if (want == 1) { _sk_put(o.own, b + p, q - p); }\n" => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_store_unseen programs/dev/stdlib_inventory.cyr _sk_stmt "    _sk_stores(path, line, body, b, from, e);\n" => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_store_through programs/dev/stdlib_inventory.cyr _sk_store "if (a >= e || load8(b + a) != 38) { return 0; }" => "if (a >= e) { return 0; }\n    if (load8(b + a) != 38) { a = a - 1; }" -> "stdlib_inventory/kept differs"
+# mutant: kept_cas_expected programs/dev/stdlib_inventory.cyr _sk_store "{ skip = 1; }" => "{ skip = 0; }" -> "stdlib_inventory/kept differs"
+# mutant: kept_element_unseen programs/dev/stdlib_inventory.cyr _sk_stmt "(load8(b + p) == 91 || load8(b + p) == 46)" => "load8(b + p) == 46" -> "stdlib_inventory/kept differs"
+# mutant: kept_field_unseen programs/dev/stdlib_inventory.cyr _sk_stmt "(load8(b + p) == 91 || load8(b + p) == 46)" => "load8(b + p) == 91" -> "stdlib_inventory/kept differs"
+# mutant: kept_type_ends_it programs/dev/stdlib_inventory.cyr _sk_stmt "    if (p >= e) { return 0; }\n    var part = 0;" => "    if (p >= e || body.name == 0) { return 0; }\n    var part = 0;" -> "stdlib_inventory/kept differs"
+# mutant: kept_truth programs/dev/stdlib_inventory.cyr _sk_addrs "        if (c == 60 || c == 62 || c == 33 || c == 61) { return 0; }" => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_size programs/dev/stdlib_inventory.cyr _sk_addrs "if (c == 45) { sign = 0 - 1; }" => "if (c == 45) { sign = 1; }" -> "stdlib_inventory/kept differs"
+# mutant: kept_word_read programs/dev/stdlib_inventory.cyr _sk_addrs "elif (nx != 91 && nx != 46) {" => "else {" -> "stdlib_inventory/kept differs"
+# mutant: kept_address programs/dev/stdlib_inventory.cyr _sk_addrs "if (c == 38 && unary == 1) {" => "if (c == 38 && unary == 2) {" -> "stdlib_inventory/kept differs"
+# mutant: kept_argument programs/dev/stdlib_inventory.cyr _sk_addrs "(nx == 40 || nx == 91 || nx == 46)" => "(nx == 91 || nx == 46)" -> "stdlib_inventory/kept differs"
+# mutant: kept_scaled_unseen programs/dev/stdlib_inventory.cyr _sk_addrs "{ sum = sum - last; factor = 1; }" => "{ return 0; }" -> "stdlib_inventory/kept differs"
+# mutant: kept_product programs/dev/stdlib_inventory.cyr _sk_addrs "{ sum = sum - last; factor = 1; }" => "{ }" -> "stdlib_inventory/kept differs"
+# mutant: kept_right_factor programs/dev/stdlib_inventory.cyr _sk_addrs "if (factor == 0) { last = sign * hit; }" => "last = sign * hit;" -> "stdlib_inventory/kept differs"
+# mutant: kept_operand_before programs/dev/stdlib_inventory.cyr _sk_addrs "        last = 0;\n        sign = 1;\n" => "        sign = 1;\n" -> "stdlib_inventory/kept differs"
+# mutant: kept_group_unread programs/dev/stdlib_inventory.cyr _sk_addrs "hit = _sk_addrs(body, p + 1, q - 1);" => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_wrapping_operator programs/dev/stdlib_inventory.cyr _sk_addrs "            if (c == 37 || c == 124 || c == 63) { p = p + 1; }\n" => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_reads_folds programs/dev/stdlib_inventory.cyr _si_kept "        if (m.fold == 1) { continue; }\n" => "" -> "stdlib_inventory/kept differs"
+# mutant: kept_line_of_the_end programs/dev/stdlib_inventory.cyr _sk_module "_sk_stmt(m.path, bs, b, from, p, line);" => "_sk_stmt(m.path, bs, b, from, p, here);" -> "stdlib_inventory/kept differs"
+# mutant: kept_root_dropped programs/dev/stdlib_inventory.cyr _si_kept " realloc_via arena_alloc" => " arena_alloc" -> "stdlib_inventory/kept differs"
 #   xb's mtime read back at `&st + 88` / `&st + 96`                                -> RED stat fields
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -365,11 +392,12 @@ _axis_end "keepboth: seven conflict files, plain and --sep, match the replaced s
 # tree.txt is a small checkout, one `== path` block a file: under its own names a reader of tests/ would take
 # its .cyr / .tcyr files for the repo's.
 _axis_begin
-# _si_tree <dir>: the fixture checkout, fresh
+# _si_tree <dir> [<tree>]: the fixture checkout, fresh
 _si_tree() {
     rm -rf "$1"
-    sed -n 's/^== //p' "$F/stdlib_inventory/tree.txt" | while read -r f; do mkdir -p "$1/$(dirname "$f")"; done
-    awk -v r="$1" '/^== /{ if (f != "") close(f); f = r "/" $2; printf "" > f; next } { print > f }' "$F/stdlib_inventory/tree.txt"
+    t="$F/stdlib_inventory/${2:-tree}.txt"
+    sed -n 's/^== //p' "$t" | while read -r f; do mkdir -p "$1/$(dirname "$f")"; done
+    awk -v r="$1" '/^== /{ if (f != "") close(f); f = r "/" $2; printf "" > f; next } { print > f }' "$t"
 }
 # _si_run <golden> <option>...: a run over $R, its document after it in the report when <golden> is a --write case
 _si_run() {
@@ -405,7 +433,9 @@ _si_bad fold 's/^| rest | /&`foldy`, /'
 _si_bad no_block '/inventory: rest/,/\/inventory/d'
 _si_bad bad_key 's/inventory: ladders/inventory: steps/'
 _si_bad unclosed '/inventory: ladders/,$s/^<!-- .inventory -->$//'
-_axis_end "stdlib_inventory: the figures of a small checkout, --write (twice the same), --cov, --gaps, and seven refusals that write nothing"
+_si_tree "$R" kept
+_si_run kept --kept
+_axis_end "stdlib_inventory: the figures of a small checkout, --write (twice the same), --cov, --gaps, seven refusals that write nothing, and --kept"
 
 # ── probe ────────────────────────────────────────────────────────────────────────────────
 PR="$T/probe_repo"

@@ -1,0 +1,96 @@
+# alloc_chunk_refused.tcyr — 6.8.3
+#
+# A mapping the kernel refuses is alloc()'s 0, and nothing else happens. The tests of a refused allocation set
+# ALLOC_MAX = 0, or hand a fn an allocator that fails: alloc() then answers before it asks for memory. No test made
+# the heap's own mapping be refused, so the way back out of it (the lock given back, nothing counted, the current
+# chunk kept) ran in none.
+#
+# HOW IT IS REFUSED. ALLOC_MAX is raised, and one block of 2^62 bytes is asked for: more than any host's address space,
+# so the answer comes at once and touches no memory. Never by taking blocks until one fails: Windows commits each,
+# and a Linux box is killed for it.
+#
+# THE ROWS
+#   C   the block is 0; alloc_used() has not moved; the next small block follows the last one
+#   K   the last small block keeps its bytes when its realloc_via to 2^62 is refused, and the answer is 0
+#   L   the same with the allocator's lock in use, as in a program with threads: the lock is free afterwards, a
+#       second refusal answers too, and so does a small block
+#   G   Linux: a refused request says nothing of the board, so the chunk grain is what it was
+# cx: a guest that runs out of memory ends by name (exit 1), it does not answer 0; so nothing runs there. The large
+# blocks of lib/freelist.cyr are freelist_map_failure.tcyr's. CHANGELOG [6.8.3]
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/syscalls.cyr"
+
+const ACR_HUGE = 1 << 62;
+
+#ifndef CYRIUS_TARGET_CX
+fn _acr_refused_rows(): i64 {
+    test_group("C: a refused chunk");
+    var step = 0 - alloc(24);
+    var last = alloc(24);
+    step = step + last;                             # 24, or what a poisoned build puts around a block
+    store64(last, 0x5A5A);
+    var used = alloc_used();
+    assert_eq(alloc(ACR_HUGE), 0, "C a block of 2^62 bytes is 0");
+    assert_eq(alloc_used(), used, "C alloc_used() has not moved");
+    assert_eq(alloc(24) - last, step, "C the next small block follows the last one");
+    assert_eq(load64(last), 0x5A5A, "C and that one keeps its bytes");
+    return 0;
+}
+
+fn _acr_realloc_rows(): i64 {
+    test_group("K: a refused realloc_via");
+    var a = default_alloc();
+    var p = alloc_via(a, 24);
+    store64(p, 11);
+    store64(p + 16, 33);
+    var used = alloc_used();
+    assert_eq(realloc_via(a, p, 24, ACR_HUGE), 0, "K realloc_via to 2^62 bytes is 0");
+    assert_eq(load64(p) * 100 + load64(p + 16), 1133, "K the block keeps its bytes");
+    assert_eq(alloc_used(), used, "K and nothing was taken");
+    return 0;
+}
+
+fn _acr_lock_rows(): i64 {
+    test_group("L: with the lock in use");
+    var was = _threads_active;
+    _threads_active = 1;
+    var used = alloc_used();
+    var first = alloc(ACR_HUGE);
+    var held = _alloc_lock;
+    _alloc_lock = 0;                                # a lock left held would hang the next call: report it instead
+    var second = alloc(ACR_HUGE);
+    _alloc_lock = 0;
+    var small = alloc(24);
+    _threads_active = was;
+    assert_eq(first, 0, "L a block of 2^62 bytes is 0");
+    assert_eq(held, 0, "L and the lock is free");
+    assert_eq(second, 0, "L a second one is 0 too");
+    assert_neq(small, 0, "L and a small block is served");
+    assert_eq(alloc_used() - used, 24, "L which is all that was counted");
+    return 0;
+}
+#endif
+
+alloc_init();
+#ifdef CYRIUS_TARGET_CX
+assert_skip("C K L: a cx guest that runs out of memory ends by name, it does not answer 0");
+#endif
+#ifndef CYRIUS_TARGET_CX
+var max = ALLOC_MAX;
+#ifdef CYRIUS_TARGET_LINUX
+var grain = _linux_chunk_grain();
+#endif
+ALLOC_MAX = ACR_HUGE;
+_acr_refused_rows();
+_acr_realloc_rows();
+_acr_lock_rows();
+ALLOC_MAX = max;
+#ifdef CYRIUS_TARGET_LINUX
+test_group("G: the chunk grain");
+assert_eq(_linux_chunk_grain(), grain, "G it is what it was before the refusals");
+#endif
+#endif
+var r = assert_summary();
+sys_exit(r);

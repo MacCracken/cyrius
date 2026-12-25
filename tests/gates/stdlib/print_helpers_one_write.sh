@@ -7,11 +7,12 @@
 # and another process writing to the same output can land between two of them.
 #
 # AXES
-#   A  static, over lib/: the direct `syscall(1, ` calls in each helper's body — the wrappers (println,
-#      println_int, print_num, println_str, str_println) have none of their own, _print_dec,
-#      fmt_hex0x and fmt_pad have one, _print_line three (the two of a line over 255 bytes, the one of
-#      a shorter line), fmt_float five (a field with no padding past 18 decimals, a padded one folded
-#      into the buffer, and the head, zeros and exponent of a field over 256 bytes). It is the axis
+#   A  static, over lib/: the writes in each helper's body, a raw `syscall(_OUT_WRITE, ` or an `_out_all(`, which is one
+#      write as long as nothing cuts it short (6.8.3; through 6.8.2 each was a `syscall(1, `, its answer dropped) — the
+#      wrappers (println, println_int, print_num, println_str, str_println) have none of their own, _print_dec,
+#      _print_line, fmt_hex0x and fmt_pad have one, _print_long_line three (the text and the newline of a line over 255
+#      bytes, and the newline alone of a negative length), fmt_float five (a field with no padding past 18 decimals, a
+#      padded one folded into the buffer, and the head, zeros and exponent of a field over 256 bytes). It is the axis
 #      that speaks for Windows and cx, whose runs cannot count writes.
 #   B  tests/tcyr/crossos/print_one_write.tcyr here (a datagram per write: count and bytes), and on
 #      cxvm (bytes; no runner executes a crossos file there). The four hosts run it in the cross-OS leg.
@@ -21,11 +22,14 @@
 #        M3 fmt_float never folds its padding               M4 fmt_float's fold is one zero short
 #      Measured 2026-12-18 (x86_64 Linux): every mutant RED; 6.7.21's lib/ is RED on A and B.
 #
+# What a helper answers when a write fails or is cut short: tests/tcyr/crossos/print_failure_reported.tcyr.
+#
 # Nothing is written inside the tree. Exit 77 = could not run (the SKIP protocol). CHANGELOG [6.7.22]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # the mutants are built from a scratch dir
 G=print_helpers_one_write
 [ -x "$CC" ] || { echo "SKIP: $G — $CC missing"; exit 77; }
 if [ "$(uname -s)" != Linux ]; then echo "SKIP: $G — Linux only (the hosts run the .tcyr itself)"; exit 77; fi
@@ -41,7 +45,7 @@ bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }
 nwr() {
     awk -v f="$2" '
         $0 ~ "^fn " f "\\(" { on = 1; seen = 1 }
-        on { l = $0; sub(/#.*$/, "", l); n += gsub(/syscall\(1, /, "", l) }
+        on { l = $0; sub(/#.*$/, "", l); n += gsub(/syscall\((_OUT_WRITE|1), |_out_all\(/, "", l) }
         on && /^}/ { on = 0 }
         END { if (seen) print n + 0; else print "absent" }' "$1"
 }
@@ -53,7 +57,8 @@ row lib/string.cyr println 0
 row lib/string.cyr println_int 0
 row lib/string.cyr print_num 0
 row lib/string.cyr _print_dec 1
-row lib/string.cyr _print_line 3
+row lib/string.cyr _print_line 1
+row lib/string.cyr _print_long_line 3
 row lib/str.cyr str_println 0
 row lib/str.cyr println_str 0
 row lib/fmt.cyr fmt_hex0x 1
@@ -95,10 +100,10 @@ mutant() {
     if [ "${3:-0}" != 0 ] && [ "${3:-x}" != x ]; then ok "$1 is RED ($3 failed)"
     else bad "$1 passed ($*): the row does not hold what it claims"; fi
 }
-mutant "M1 _print_line always two writes" string.cyr 's/if (n < 0 || n > 255) {/if (n < 256 || n > 255) {/'
+mutant "M1 _print_line always two writes" string.cyr 's/if ((n >> 8) != 0) {/if (n >= 0) {/'
 mutant "M2 fmt_pad a space at a time" fmt.cyr 's/if (k > 64) { k = 64; }/if (k > 1) { k = 1; }/'
 mutant "M3 fmt_float never folds" fmt.cyr 's/if (rest <= 256 - len) {/if (rest <= 0 - len) {/'
-mutant "M4 fmt_float's fold a zero short" fmt.cyr 's/syscall(1, 1, &buf, len + rest);/syscall(1, 1, \&buf, len + rest - 1);/'
+mutant "M4 fmt_float's fold a zero short" fmt.cyr 's/_out_all(1, &buf, len + rest);/_out_all(1, \&buf, len + rest - 1);/'
 
 if [ "$fails" = 0 ]; then echo "PASS: $G"; exit 0; fi
 echo "FAIL: $G — $fails row(s)"; exit 1

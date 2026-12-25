@@ -62,4 +62,40 @@ var o3 = trait_obj_new(evt, d3);
 assert_eq(trait_eq(o1, o2), 1, "eq same");
 assert_eq(trait_eq(o1, o3), 0, "eq diff");
 
+# 6.8.3: trait_call0, display, to_string, default_vtable and from_vtable were called by no test.
+var got_self = 0;             # the data word the last method was called with
+var got_slot = 0;             # and which method it was
+fn slot_a(self): i64 { got_self = self; got_slot = 1; return 101; }
+fn slot_b(self): i64 { got_self = self; got_slot = 2; return 202; }
+fn slot_c(self): i64 { got_self = self; got_slot = 3; return 303; }
+
+test_group("trait_call0: the slot's method, with the object's data");
+var tvt = alloc(24);
+store64(tvt, &slot_a);
+store64(tvt + 8, &slot_b);
+store64(tvt + 16, &slot_c);
+var to = trait_obj_new(tvt, 77);
+assert_eq(trait_call0(to, 0), 101, "slot 0's answer");
+assert_eq(got_slot * 1000 + got_self, 1077, "called with the data");
+assert_eq(trait_call0(to, 2), 303, "slot 2's answer");
+assert_eq(got_slot * 1000 + got_self, 3077, "called with the data");
+
+test_group("display / to_string: the two slots of a Display vtable");
+var dobj = trait_obj_new(display_vtable(&slot_a, &slot_b), 55);
+assert_eq(display(dobj), 101, "display calls the print fn");
+assert_eq(got_slot * 1000 + got_self, 1055, "with the data");
+assert_eq(to_string(dobj), 202, "to_string calls the other");
+assert_eq(got_slot * 1000 + got_self, 2055, "with the data");
+var least = to_string(int_as_display(1 << 63));
+assert_eq(str_eq_cstr(least, "-9223372036854775808"), 1, "to_string of the least int");
+var hello = str_from("hello");
+assert_eq(to_string(str_as_display(hello)), hello, "to_string of a Str is that Str");
+
+test_group("default_vtable / from_vtable: one slot each");
+var defo = trait_obj_new(default_vtable(&slot_c), 5);
+assert_eq(trait_call0(defo, DEFAULT_FN), 303, "the default constructor");
+var fromo = trait_obj_new(from_vtable(&slot_b), 6);
+assert_eq(trait_call0(fromo, FROM_FN), 202, "the conversion");
+assert_eq(got_slot * 1000 + got_self, 2006, "with its source");
+
 var r = assert_summary();

@@ -27,6 +27,7 @@ fn main(): i64 {
     var huge = 1 << 62;
     var top = 0x7FFFFFFFFFFFFFF0;
     assert_eq(fl_alloc(top), 0, "fl_alloc(2^63 - 16): refused, the header's 16 bytes do not wrap it");
+    assert_eq(fl_alloc(0x7FFFFFFFFFFFFFFF), 0, "fl_alloc(2^63 - 1): refused, though the header carries it past 2^63");
     assert_eq(fl_alloc(huge), 0, "fl_alloc(1<<62): refused mapping returns 0");
     assert_eq(fl_calloc(huge), 0, "fl_calloc(1<<62): refused mapping returns 0");
     # One byte past the 4096 class is the large path — the route sigil's fl_alloc(4097)
@@ -38,6 +39,7 @@ fn main(): i64 {
     fl_free(p);
     assert_eq(fl_alloc(0), 0, "fl_alloc(0) is refused, as alloc(0) is");
     assert_eq(fl_alloc(0 - 8), 0, "a negative size is refused, not handed a 16-byte block");
+    assert_eq(fl_alloc(0 - 1), 0, "fl_alloc(-1) is refused");
     assert_eq(fl_calloc(0), 0, "fl_calloc(0) is refused");
     # The allocator still works after the refusals (no state was consumed or corrupted).
     var q = fl_alloc(24);

@@ -1,0 +1,4 @@
+# mmap.txt — 6.8.3: agnos protects no page, so cyr_mprotect says -38 there and never 0. The mutants of lib/mmap.cyr's
+# Windows arms are in tests/gates/platform/pe_mmap_reads_file.sh, which runs them under wine. Format and runner:
+# lib_sample.txt, programs/dev/mutate.cyr.
+agnos_protects_nothing lib/mmap.cyr cyr_mprotect "    #ifdef CYRIUS_TARGET_AGNOS\n    return 0 - 38;" => "    #ifdef CYRIUS_TARGET_AGNOS\n    return 0;" -> tests/gates/platform/agnos_peer_fake_kernel.sh "S2 agnos_unrouted_stubs_answer_enosys.tcyr on agnos"

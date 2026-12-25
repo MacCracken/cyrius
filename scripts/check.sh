@@ -1568,6 +1568,10 @@ _chk_gate "$ROOT/tests/gates/platform/sakshi_invariant_tsc_capped_leaf.sh"
 # ReadFile's DWORD count wrapped 2^32 + 16 to 16. fold_io_rw_over_int_max.tcyr's J2, too slow for cass's
 # per-test budget, built with FOLD_IO_RUN_J2 and run under wine (named SKIP without wine).
 _chk_gate "$ROOT/tests/gates/platform/pe_jsonl_read_over_4gib.sh"
+# 6.8.3: mmap_file_ro / mmap_file_rw give the file's bytes on Windows (they gave zeros, for a bad fd too) and
+# cyr_mmap refuses a file there: mmap_files.tcyr's PE build, run under wine (named SKIP without wine). So is
+# slice_helpers_all.tcyr's: a slice of 4 GiB read 0 bytes there, the file's end.
+_chk_gate "$ROOT/tests/gates/platform/pe_mmap_reads_file.sh"
 
 # v6.5.63: `#inline` must actually inline, must WARN when it cannot, and must not change results.
 # The directive had NO handler anywhere in src/ until now — it lexed as a comment and did nothing,
@@ -2603,6 +2607,11 @@ _chk_gate "$ROOT/tests/gates/memory/alloc_first_chunk_small_board.sh"
 # 6.6.8 (bite 6) — every allocation check lib/io.cyr gained holds when ITS call alone is
 # refused (per-call fault injection): file_write_atomic / file_replace_atomic / getenv.
 _chk_gate "$ROOT/tests/gates/memory/io_alloc_refused_per_call.sh"
+
+# 6.8.3 — no lib/ module keeps heap memory in a top-level variable without a reviewed reason: alloc_reset() gives that
+# memory to the program (display(int_as_display(n)) called an address the program had stored). The places are
+# stdlib_inventory.cyr --kept's; a new one, and a reviewed row that matches none, are red.
+_chk_gate "$ROOT/tests/gates/memory/heap_kept_in_globals.sh"
 
 # 6.7.19 — a whole-file read takes the file's size of heap, not 2-4x it: the filed repro's
 # 2^24, 2^24 + 1 and max rows at <= 1.01x, max + 1 still -EFBIG, a pipe on stdin read to end

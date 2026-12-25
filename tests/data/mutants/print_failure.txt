@@ -1,0 +1,32 @@
+# print_failure.txt — 6.8.3: the print helpers of lib/string.cyr, lib/fmt.cyr and lib/str.cyr write all of their text and
+# answer the errno when it did not go out; fmt_printf's text has no limit and fmt_sprintf's no byte outside its buffer.
+# Not here, for no Linux run shows them: the 1 GiB a call asks for at most (crossos/print_failure_reported.tcyr's G on
+# macOS) and _OUT_WRITE's number on Apple silicon (its C there). Format and runner: lib_sample.txt,
+# programs/dev/mutate.cyr.
+all_ends_at_a_short_write lib/string.cyr _out_all "if (w > 0) { p += w; n -= w; }" => "if (w > 0) { return 0; }" -> crossos/print_failure_reported.tcyr "S str_print of 200,000 bytes: all of it arrives"
+all_drops_the_errno lib/string.cyr _out_all "elif (w != 0 - 4) { return w; }" => "elif (w != 0 - 4) { return 0; }" -> crossos/print_failure_reported.tcyr "D str_print onto a full disk is -28"
+all_ends_at_a_signal lib/string.cyr _out_all "elif (w != 0 - 4) { return w; }" => "else { return w; }" -> crossos/print_failure_reported.tcyr "S str_print of 200,000 bytes: all of it arrives"
+all_takes_a_negative_length lib/string.cyr _out_all "if (n < 0) { return 0 - 22; }" => "" -> crossos/print_failure_reported.tcyr "N str_print of a length of -5 is -22"
+rest_drops_the_rest lib/string.cyr _out_rest "if (w > 0) { return _out_all(fd, p + w, n - w); }" => "if (w > 0) { return 0; }" -> crossos/print_failure_reported.tcyr "L println, its last byte refused"
+rest_starts_over lib/string.cyr _out_rest "_out_all(fd, p + w, n - w)" => "_out_all(fd, p, n - w)" -> crossos/print_failure_reported.tcyr "T the rest of a short write: the text"
+rest_ends_at_a_signal lib/string.cyr _out_rest "if (w == 0 - 4) { return _out_all(fd, p, n); }" => "" -> crossos/print_failure_reported.tcyr "S println of a line that waits for a full pipe: it arrives"
+rest_drops_the_errno lib/string.cyr _out_rest "    return w;\n" => "    return 0;\n" -> crossos/print_failure_reported.tcyr "D println onto a full disk is -28"
+dec_drops_the_answer lib/string.cyr _print_dec "return _out_rest(1, p, len, w);" => "return 0;" -> crossos/print_failure_reported.tcyr "D print_num onto a full disk is -28"
+line_drops_the_answer lib/string.cyr _print_line "{ return _out_rest(1, &line, n + 1, s); }" => "{ return 0; }" -> crossos/print_failure_reported.tcyr "D str_println onto a full disk is -28"
+line_takes_a_short_write lib/string.cyr _print_line "if (s <= n)" => "if (s < 0)" -> crossos/print_failure_reported.tcyr "L str_println, its last byte refused"
+long_line_drops_its_newline lib/string.cyr _print_long_line "    return _out_all(1, \"\\n\", 1);\n" => "    _out_all(1, \"\\n\", 1);\n    return 0;\n" -> crossos/print_failure_reported.tcyr "L println of 300 bytes, its last byte refused"
+long_line_goes_on lib/string.cyr _print_long_line "    if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "R println of 300 bytes, its text refused: no newline goes out alone"
+long_line_negative_is_zero lib/string.cyr _print_long_line "return 0 - 22;" => "return 0;" -> crossos/print_failure_reported.tcyr "N str_println of a length of -5 is -22 (and an empty line)"
+int_drops_the_answer lib/fmt.cyr fmt_int "return _out_rest(1, p, len, w);" => "return 0;" -> crossos/print_failure_reported.tcyr "D fmt_int onto a full disk is -28"
+int_fd_drops_the_answer lib/fmt.cyr fmt_int_fd "return _out_rest(fd, p, len, w);" => "return 0;" -> crossos/print_failure_reported.tcyr "D efmt_int onto a full disk is -28"
+int_fd_rest_to_stdout lib/fmt.cyr fmt_int_fd "_out_rest(fd, p, len, w)" => "_out_rest(1, p, len, w)" -> crossos/print_failure_reported.tcyr "L efmt_int, its last byte refused"
+pad_goes_on lib/fmt.cyr fmt_pad "        if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "L fmt_pad: the second write refused"
+float_drops_the_answer lib/fmt.cyr fmt_float "    if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "L fmt_float with no exponent: the zeros refused"
+float_goes_on lib/fmt.cyr fmt_float " && e == 0" => "" -> crossos/print_failure_reported.tcyr "R fmt_float, its first zeros refused: not its last ones, and no exponent"
+printf_goes_on lib/fmt.cyr _fmt_pieces "                if (e != 0) { return e; }\n" => "" -> crossos/print_failure_reported.tcyr "R fmt_printf, its first buffer refused: not its last one either"
+printf_drops_the_answer lib/fmt.cyr _fmt_pieces "        if (last != 0) { return last; }\n" => "" -> crossos/print_failure_reported.tcyr "D fmt_printf onto a full disk is -28"
+printf_counts_the_last_buffer lib/fmt.cyr _fmt_pieces "                sent = sent + bi;\n" => "" -> crossos/print_failure_reported.tcyr "T fmt_printf of 2,000 bytes: the answer"
+printf_is_cut lib/fmt.cyr _fmt_pieces "if (fd < 0) { break; }" => "break;" -> crossos/print_failure_reported.tcyr "T fmt_printf of 2,000 bytes: the length"
+sprintf_empty_buffer lib/fmt.cyr fmt_sprintf "    if (bufsz <= 0) { return 0; }\n" => "" -> text/fmt.tcyr "sprintf: and no byte is written"
+sprintf_nul_past_the_end lib/fmt.cyr fmt_sprintf "bufsz - 1, format" => "bufsz, format" -> text/fmt.tcyr "sprintf: cut inside %d"
+sprintf_literal_past_the_end lib/fmt.cyr _fmt_pieces "if (c != 37 && bi < cap)" => "if (c != 37)" -> text/fmt.tcyr "sprintf: cut inside the text"

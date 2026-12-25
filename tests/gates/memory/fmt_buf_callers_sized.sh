@@ -31,7 +31,8 @@
 #   1  the detector, self-tested on a fixture with every shape above (exact verdict set)
 #   2  anti-vacuous floor: resolved sites >= 60 (79 at 6.6.20, benches/ + fuzz/ included)
 #   3  the census: no SHORT and no UNRESOLVED site in scope
-#   4  MUTATION ROW: lib/fmt.cyr with fmt_sprintf's scratch put back to `[16]` is flagged
+#   4  MUTATION ROW: lib/fmt.cyr with fmt_sprintf's scratch (`tmp` of _fmt_pieces, which it and fmt_printf share since
+#      6.8.3; %d and %x each had one) put back to `[16]` is flagged for both numbers
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -130,13 +131,13 @@ fi
 
 # ── axis 4: mutation row ────────────────────────────────────────────────────────────────
 mkdir -p "$W/mut/lib"
-sed 's/var xtmp\[24\];/var xtmp[16];/' lib/fmt.cyr > "$W/mut/lib/fmt.cyr"
+sed 's/var tmp\[24\];/var tmp[16];/' lib/fmt.cyr > "$W/mut/lib/fmt.cyr"
 if cmp -s lib/fmt.cyr "$W/mut/lib/fmt.cyr"; then
-    _fail "mutation: could not find fmt_sprintf's \`var xtmp[24];\` to revert (has the scratch moved?)"
-elif (cd "$W/mut" && awk -f "$W/scan.awk" lib/fmt.cyr) | grep -q '^SHORT lib/fmt.cyr:[0-9]* &xtmp 16/17$'; then
-    _ok "mutation: fmt_sprintf's %x scratch back at [16] is flagged SHORT"
+    _fail "mutation: could not find _fmt_pieces's \`var tmp[24];\` to revert (has the scratch moved?)"
+elif [ "$(cd "$W/mut" && awk -f "$W/scan.awk" lib/fmt.cyr | grep -cE '^SHORT lib/fmt.cyr:[0-9]* &tmp 16/(17|21)$')" = 2 ]; then
+    _ok "mutation: fmt_sprintf's %d and %x scratch back at [16] is flagged SHORT twice"
 else
-    _fail "mutation: fmt_sprintf's %x scratch back at [16] was NOT flagged"
+    _fail "mutation: fmt_sprintf's %d and %x scratch back at [16] was NOT flagged twice"
 fi
 
 if [ "$FAILS" -eq 0 ]; then echo "PASS: $NAME"; exit 0; fi

@@ -24,8 +24,15 @@ Memory and string operations on null-terminated C strings.
 | `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
 | `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer. Aligned words from the one holding `s` (6.7.21), each holding a byte below `s + n`: no page past the range is read, but bytes beside it in those words are; c outside 0..255 is -1 without a scan |
 | `strchr` | `strchr(s, c) → idx/-1` | Find byte in string; -1 for c 0 (the NUL is never a match) and c outside 0..255. Aligned words, the NUL and c tested together (6.7.21) |
-| `print_num` | `print_num(n)` | Print decimal integer to stdout |
-| `println` | `println(s)` | Print string + newline to stdout |
+| `print_num` | `print_num(n) → 0/-errno` | Print decimal integer to stdout |
+| `println` | `println(s) → 0/-errno` | Print string + newline to stdout |
+
+**A print helper says when its text did not go out (6.8.3).** `print_num`, `println`, `str_print`, `str_println` and
+every `fmt_*` below that prints write all of their text, however many calls that takes, and answer 0; `fmt_printf` answers
+the length. A failure is a negative errno: -28 on a full disk, -9 on a closed fd, -32 on a pipe nobody reads (SIGPIPE ends
+the program first unless it ignores it: `signal_ignore(SIGPIPE)`), -11 (macOS -35) when a non-blocking fd takes no more.
+The agnos kernel gives no reason: a write that fails is -1 there. Part of the text may be out by then. Through 6.8.2 each
+made one write and answered 0 whatever came back.
 
 ### alloc.cyr
 
@@ -132,11 +139,12 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 | `str_new` | `str_new(data, len) → Str` | Create from buffer + length |
 | `str_len` | `str_len(s) → len` | Get length (also available as `s.len` on `: Str` typed locals — v5.8.17) |
 | `str_data` | `str_data(s) → ptr` | Get raw data pointer (also available as `s.data` on `: Str` typed locals — v5.8.17) |
-| `str_print` | `str_print(s)` | Print to stdout |
-| `str_println` | `str_println(s)` | Print + newline |
+| `str_print` | `str_print(s) → 0/-errno` | Print to stdout (`println`'s answers, above; -22 for a negative length) |
+| `str_println` | `str_println(s) → 0/-errno` | Print + newline |
 | `str_eq` | `str_eq(a, b) → 0/1` | Compare two Str |
 | `str_cat` | `str_cat(a, b) → Str` | Concatenate (allocates new) |
-| `str_sub` | `str_sub(s, start, len) → Str` | Substring (shares data) |
+| `str_sub` | `str_sub(s, start, len) → Str` | Substring (shares data). Checks nothing: a start or a length outside `s` names memory outside it |
+| `str_substr` | `str_substr(s, start, end) → Str` | Substring by its ends (shares data), both kept inside `s` |
 | `str_clone` | `str_clone(s) → Str` | Deep copy |
 | `str_from_buf` | `str_from_buf(ptr, len) → Str` | A fresh Str holding a copy of the `len` bytes at `ptr` (NUL-terminated); 0 if alloc fails |
 | `str_cstr_from_buf` | `str_cstr_from_buf(ptr, len) → cstr` | A fresh NUL-terminated C string holding a copy of the `len` bytes at `ptr`; 0 if alloc fails (6.7.19) |
@@ -145,7 +153,10 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 | `str_ends_with` | `str_ends_with(s, suffix) → 0/1` | Suffix check |
 | `str_index_of` | `str_index_of(s, byte) → idx/-1` | Find byte |
 | `str_from_int` | `str_from_int(n) → Str` | Integer to string |
-| `str_to_int` | `str_to_int(s) → n` | Parse string to integer |
+| `str_to_int` | `str_to_int(s) → n` | The decimal digits of `s` as an integer, a first `-` negating it. Never fails: any other byte is skipped (`1a2` is 12) and a number past 64 bits wraps |
+| `str_to_int_ok` | `str_to_int_ok(s, out) → 0/1` | 1 with the i64 in `*out` when all of `s` is a decimal integer that fits (an optional `-`, then digits; no blank, no `+`), else 0 with `*out` unchanged (6.8.3) |
+| `str_to_hex` | `str_to_hex(s) → n` | The hex digits of `s`, either case. Never fails: any other byte counts as the digit 0 and only the last 16 digits are kept |
+| `str_to_hex_ok` | `str_to_hex_ok(s, out) → 0/1` | 1 with the value in `*out` when all of `s` is 1 to 16 hex digits (no `0x`), else 0 with `*out` unchanged (6.8.3) |
 | `str_trim` | `str_trim(s) → Str` | Strip whitespace |
 | `str_split` | `str_split(s, sep) → vec` | Split by byte separator |
 | `str_join` | `str_join(parts, sep) → Str` | Join vec of Str: the result sized first, its bytes + NUL and header the only allocations; 0 if either is refused (6.7.21) |
@@ -179,7 +190,7 @@ after the first statement uses the helper API.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place |
+| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place. A negative `len` is stored as given: such a slice has no element, and every index into it ends the program (exit 134) |
 | `slice_of` | `slice_of(&s, ptr, len) → 0` | Builder alias for `slice_set` |
 | `slice_ptr` | `slice_ptr(&s) → ptr` | Read .ptr field |
 | `slice_len` | `slice_len(&s) → len` | Read .len field |
@@ -195,9 +206,9 @@ after the first statement uses the helper API.
 | `_slice_idx_get_W(&s, i)` | width 1/2/4/8/16 | Bounds-checked sized load (used by `s[i]` lowering) |
 | `_slice_idx_addr(&s, i, w)` | width 1/2/4/8 | Bounds-checked element address (used by `s[i] = v`, `s[i] OP= v` and a signed `s[i]`, 6.7.8) |
 | `slice_unchecked_get_W(&s, i)` | width 1/2/4/8/16 | Same as above, no bounds check |
-| `sys_read_slice` | `sys_read_slice(fd, &s) → n` | `sys_read` taking a slice (v5.8.18) |
-| `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with min-length cap (v5.8.18) |
-| `slice_eq_bytes` | `slice_eq_bytes(&a, &b) → 0/1` | Content equality, length-mismatch is unequal (v5.8.18) |
+| `sys_read_slice` | `sys_read_slice(fd, &s) → n/-errno` | `sys_read` taking a slice (v5.8.18); -22 for a negative length (6.8.3). On Windows a slice of 4 GiB or more reads at most 1 GiB a call (6.8.3; it answered 0, or read too little) |
+| `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with min-length cap (v5.8.18); 0 and nothing copied for a negative length (6.8.3) |
+| `slice_eq_bytes` | `slice_eq_bytes(&a, &b) → 0/1` | Content equality, length-mismatch is unequal (v5.8.18), and so is a negative length (6.8.3) |
 
 ### vec.cyr
 
@@ -316,7 +327,8 @@ int-returning fns (`file_open`, `file_close`, `file_read`,
 
 ### fmt.cyr
 
-Formatting and printing utilities. Includes: string, vec.
+Formatting and printing utilities. Includes: string, vec. The ones that print answer 0 when all of their text went out,
+else a negative errno, as [`println`](#stringcyr) does (6.8.3).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -332,8 +344,8 @@ Formatting and printing utilities. Includes: string, vec.
 | `fmt_hex_buf` | `fmt_hex_buf(n, buf) → len` | Hex to buffer |
 | `fmt_float` | `fmt_float(val, decimals)` | Print an f64 to stdout, `fmt_float_buf`'s text |
 | `fmt_float_buf` | `fmt_float_buf(val, buf, decimals) → len` | An f64 to buffer with `decimals` digits after the point: its exact value rounded half to even (since 6.7.23). Touches at most max(43, decimals + 24) bytes |
-| `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded |
-| `fmt_printf` | `fmt_printf(fmt, args) → len` | Format + print to stdout |
+| `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded. A `bufsz` of 0 or less is 0, with nothing written (6.8.3: a NUL went to `buf[0]`) |
+| `fmt_printf` | `fmt_printf(fmt, args) → len/-errno` | Format + print to stdout, a text of any length (6.8.3: it was cut at 511 bytes) |
 
 `fmt_float` and `fmt_float_buf` write the digits of C's `%.*f` and Rust's `{:.N}`: 0.15 at 1 decimal is `0.1` (the
 f64 is just below 0.15), 0.45 is `0.5`, 0.125 at 2 is `0.12`. Through 6.7.22 the last digit could be off by one
@@ -492,7 +504,7 @@ Hash table with string keys and i64 values. FNV-1a hash, seeded per process and 
 | `map_get_key` | `map_get_key(m, key) → key/0` | The key the map stores for `key` — the pointer the latest `map_set` of an equal key stored, which need not be `key` — or 0 when absent (Rust's `get_key_value`): look up with any equal key, store again under the answer. cstr and Str maps; a u64 map answers 0 (6.7.21) |
 | `map_delete` | `map_delete(m, key) → 0/1` | Remove key (leaves a counted tombstone; never moves an entry, so a `map_entries`/`map_cap` walk may delete as it goes) |
 | `map_count` | `map_count(m) → n` | Number of entries |
-| `map_keys` | `map_keys(m) → vec` | All keys as vec |
+| `map_keys` / `map_values` | `map_keys(m) → vec/0` | All keys / all values as a vec, both in one order; 0 when the vec, or its growth, is refused (6.8.3) |
 | `map_iter` / `map_iter_ctx` | `map_iter(m, fp)` / `map_iter_ctx(m, fp, ctx) → 0` | Call `fp(key, value)` / `fp(ctx, key, value)` once for each live entry (a deleted one is skipped). cstr and Str maps; `map_iter_ctx` walks a u64 map over nothing (6.7.21). The slot layout `map_entries` points at is not a contract: walk with `map_iter_ctx`, read a stored key with `map_get_key` |
 | `map_print` | `map_print(m)` | Print {key: val, ...} |
 
@@ -635,7 +647,10 @@ compiler checking. It is not the language's `trait` / `impl Trait for Type` (6.7
 dispatch statically ([ADR-007](adr/007-traits.md) §7), nor the language's checked trait objects,
 `dyn` (6.7.8 — the guide's [*Trait objects: `dyn`*](guides/cyrius-guide.md#trait-objects-dyn-678)),
 whose vtable the compiler builds and verifies; this file stays as the unchecked pattern, its
-`{ vtable, data }` order the reverse of a dyn's. Includes: alloc, fmt, fnptr, str.
+`{ vtable, data }` order the reverse of a dyn's. Includes: alloc, fmt, fnptr, str. An object, and a
+vtable `display_vtable` / `default_vtable` / `eq_vtable` / `from_vtable` made, is `alloc()` memory, so
+`alloc_reset()` takes it back; `int_as_display` and `str_as_display` work after one (their vtables are
+static since 6.8.3: the next `display()` called a garbage address before).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -644,8 +659,8 @@ whose vtable the compiler builds and verifies; this file stays as the unchecked 
 | `trait_call1` | `trait_call1(obj, slot, arg) → ret` | Call method (1 extra arg) |
 | `display` | `display(obj)` | Print via Display trait |
 | `to_string` | `to_string(obj) → Str` | String via Display trait |
-| `int_as_display` | `int_as_display(n) → obj` | Wrap int as Display |
-| `str_as_display` | `str_as_display(s) → obj` | Wrap Str as Display |
+| `int_as_display` | `int_as_display(n) → obj/0` | Wrap int as Display (16 bytes of the heap; 0 when refused) |
+| `str_as_display` | `str_as_display(s) → obj/0` | Wrap Str as Display (16 bytes of the heap; 0 when refused) |
 
 ### json.cyr
 
@@ -2515,11 +2530,11 @@ Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `cyr_mmap` | `cyr_mmap(addr, length, prot, flags, fd, offset) → addr/-1` | Map region; prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4; flags: MAP_PRIVATE=2, MAP_SHARED=1, MAP_ANONYMOUS=32, MAP_FIXED=16 |
+| `cyr_mmap` | `cyr_mmap(addr, length, prot, flags, fd, offset) → addr/-errno` | Map region; prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4; flags: MAP_PRIVATE=2, MAP_SHARED=1, MAP_ANONYMOUS=32, MAP_FIXED=16. Windows maps memory alone: without MAP_ANONYMOUS it is -38 (6.8.3; a mapping of zeros before). cx and agnos: -1 |
 | `cyr_munmap` | `cyr_munmap(addr, length) → 0` | Unmap region |
-| `cyr_mprotect` | `cyr_mprotect(addr, length, prot) → 0/-errno` | Change page protection. Windows declines with -38 (6.7.9 — it no longer draws an "unrouted syscall" warning in every PE build); agnos returns 0 and changes nothing |
-| `mmap_file_ro` | `mmap_file_ro(fd, length) → addr/0` | Map file read-only (MAP_PRIVATE) |
-| `mmap_file_rw` | `mmap_file_rw(fd, length) → addr/0` | Map file read-write (MAP_PRIVATE copy) |
+| `cyr_mprotect` | `cyr_mprotect(addr, length, prot) → 0/-errno` | Change page protection. Windows declines with -38 (6.7.9 — it no longer draws an "unrouted syscall" warning in every PE build); agnos too (6.8.3; it answered 0 and changed nothing) |
+| `mmap_file_ro` | `mmap_file_ro(fd, length) → addr/0` | Map a file from its start for reading (MAP_PRIVATE); 0 for a bad fd, a pipe, a length of 0 or less. On Windows the file is read whole into memory at the call, the fd's position is put back, and what is past the file's end is zeros (6.8.3; every byte was 0 before). cx and agnos: 0 |
+| `mmap_file_rw` | `mmap_file_rw(fd, length) → addr/0` | The same for reading and writing: a write stays in the mapping, never in the file |
 | `mmap_anon` | `mmap_anon(length) → addr/0` | Anonymous mapping (page-aligned malloc) |
 
 ### fdlopen.cyr

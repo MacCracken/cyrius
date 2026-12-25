@@ -1,0 +1,219 @@
+== cyrius.cyml
+[package]
+name = "cyrius"
+version = "0.1.0"
+== src/main.cyr
+fn main(): i64 { return 0; }
+== docs/ecosystem.md
+# Folds
+
+| File | Repo |
+|---|---|
+| `lib/foldy.cyr` | foldy |
+== lib/alpha.cyr
+# Every k_ variable is given heap memory, once for each place of it; no n_ variable is.
+var k_init = alloc(8);
+var k_direct = 0;
+var k_local = 0;
+var k_later = 0;
+var k_copy = 0;
+var k_returned = 0;
+var k_through = 0;
+var k_guarded = 0;
+var k_masked = 0;
+var k_lines = 0;
+var k_arm = 0;
+var k_via = 0;
+var k_arena = 0;
+var k_grown = 0;
+var k_elem: i64[4];
+var k_pair: Pair;
+var k_stored: i64[2];
+var k_published = 0;
+var k_released = 0;
+var k_swapped = 0;
+var k_method = 0;
+var k_scoped = 0;
+struct Pair { a; b; }
+
+fn alpha_direct(): i64 { k_direct = alloc(8); return 0; }
+
+fn alpha_locals(n): i64 {
+    var p = alloc(n);
+    if (p == 0) { return 0; }
+    k_local = p;
+    var q = 0;
+    q = alloc(n * 2);
+    k_later = q;
+    var r = q + 8;
+    k_copy = r;
+    return 0;
+}
+
+fn alpha_calls(): i64 {
+    k_returned = alpha_new(3);
+    k_through = zeta_deep();
+    if (k_guarded == 0) { k_guarded = alpha_new(8); }
+    k_masked = (alloc(24 + 15) + 15) & (0 - 16);
+    k_lines =
+        alpha_new(
+            8);
+    #ifdef CYRIUS_TARGET_CX
+    k_arm = alloc(8);
+    #endif
+    return 0;
+}
+
+fn alpha_roots(a): i64 {
+    k_via = alloc_via(a, 8);
+    k_arena = arena_alloc(a, 8);
+    k_grown = realloc_via(a, 0, 0, 8);
+    k_scoped = _alloc_scoped(8);
+    return 0;
+}
+
+fn alpha_places(i, p): i64 {
+    k_elem[i + 1] = alloc(8);
+    k_pair.b = alloc(8);
+    store64(&k_stored + (i + 1) * 8, alloc(8));
+    var fresh = alpha_new(8);
+    atomic_store(&k_published, fresh);
+    atomic_store_release(&k_released, fresh);
+    if (atomic_cas(&k_swapped, 0, fresh) == 1) { return 1; }
+    return 0;
+}
+
+impl Pair {
+    fn keep(self): i64 { k_method = alloc(8); return 0; }
+}
+
+# A name of its own for each way to answer heap memory: through a local, and in one line.
+fn alpha_new(n): i64 {
+    var b = alloc(n);
+    if (b == 0) { return 0; }
+    return b;
+}
+
+# An address with a scaled offset is an address, and so is what a fn makes of one.
+var k_scaled = 0;
+var k_shifted = 0;
+var k_wrapped = 0;
+var k_back = 0;
+var k_slot = 0;
+var k_padded = 0;
+fn alpha_scaled(n): i64 {
+    var p = alloc(64);
+    k_scaled = p + n * 8;
+    k_shifted = p + (n << 3);
+    k_wrapped = n +% p;
+    var q = p + 64;
+    k_back = q - (q - p);
+    k_slot = alpha_slot(n);
+    k_padded = p + p % 16 * 8;
+    return 0;
+}
+fn alpha_slot(n): i64 {
+    var b = alloc(64);
+    return n * 8 + b;
+}
+== lib/beta.cyr
+var n_truth = 0;
+var n_size = 0;
+var n_word = 0;
+var n_field = 0;
+var n_elem = 0;
+var n_address = 0;
+var n_arg = 0;
+var n_shadowed = 0;
+var n_param = 0;
+var n_kept = 0;
+var n_mapped = 0;
+var n_block = 0;
+var n_text = 0;
+var n_compared = 0;
+var n_scaled = 0;
+var n_other = 0;
+
+fn beta_none(n_param): i64 {
+    var p = alloc(8);
+    var q = p + 8;
+    n_truth = alloc(8) == 0;
+    n_size = q - p;
+    n_word = load64(p);
+    n_field = p.a;
+    n_elem = p[1];
+    n_address = &p;
+    n_arg = beta_count(alloc(8));
+    n_param = alloc(8);
+    var n_shadowed = alloc(8);
+    n_shadowed = alloc(16);
+    # n_text = alloc(8);
+    n_text = "n_text = alloc(8);";
+    if (n_compared == alloc(8)) { return 1; }
+    n_scaled = p >> 12;
+    store64(p, alloc(8));
+    store64(n_block, alloc(8));
+    store64(load64(&n_word), alloc(8));
+    var here: i64[2];
+    store64(&here, alloc(8));
+    n_other = here;
+    n_kept = _io_keep(8);
+    n_mapped = mmap_anon(8);
+    n_block = fl_alloc(8);
+    return 0;
+}
+
+fn beta_count(p): i64 { return load64(p + 8); }
+
+# Memory no reset touches, but on a target that has none.
+fn _io_keep(n): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return alloc(n);
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    return mmap_anon(n);
+    #endif
+}
+fn mmap_anon(n): i64 { return alloc(n); }
+
+# The variable is another module's.
+fn beta_far(): i64 { k_direct = alloc(8); return 0; }
+
+# What `*`, `/` or `%` makes of an address, or of the difference of two, is a number.
+var n_product = 0;
+var n_factor = 0;
+var n_quotient = 0;
+var n_rest = 0;
+var n_count = 0;
+var n_less = 0;
+var n_clamped = 0;
+fn beta_numbers(n): i64 {
+    var p = alloc(64);
+    var q = p + 64;
+    n_product = p * 3;
+    n_factor = 3 * p;
+    n_quotient = p / 8;
+    n_rest = p % 16;
+    n_count = (q - p) / 8;
+    n_less = n - (p - q);
+    n_clamped = q -| p;
+    return 0;
+}
+== lib/foldy.cyr
+var fold_kept = alloc(8);
+fn foldy(): i64 { fold_kept = alloc(8); return alloc(8); }
+== lib/zeta.cyr
+fn zeta_deep(): i64 { return zeta_deeper(); }
+fn zeta_deeper(): i64 { return zeta_deeper_yet(); }
+fn zeta_deeper_yet(): i64 { return zeta_last_but_one(); }
+fn zeta_last_but_one(): i64 { return zeta_last(); }
+fn zeta_last(): i64 { return alpha_new(1); }
+== lib/unicode/table.cyr
+var k_table = 0;
+fn table_init(): i64 {
+    var t = alloc(96);
+    if (t == 0) { return 0; }
+    store64(t, 31); store64(t + 8, 28);
+    k_table = t;
+    return 0;
+}

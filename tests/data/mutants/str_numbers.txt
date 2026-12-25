@@ -1,0 +1,16 @@
+# str_numbers.txt — 6.8.3: lib/str.cyr's str_to_int_ok and str_to_hex_ok take a text that is a number whole and in range,
+# and no other; str_to_int and str_to_hex keep their answers. Not here, for nothing changes without it: str_to_int_ok's
+# `d < 0`, whose byte the add's own test refuses too. Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+int_sign_alone lib/str.cyr str_to_int_ok "    if (i >= n) { return 0; }\n" => "" -> crossos/str_number_readers_checked.tcyr "D \"-\" is none"
+int_skips_a_byte lib/str.cyr str_to_int_ok "if (d < 0 || d > 9) { return 0; }" => "if (d < 0 || d > 9) { i = i + 1; continue; }" -> crossos/str_number_readers_checked.tcyr "D \"1a2\" is none"
+int_digit_above lib/str.cyr str_to_int_ok "d > 9" => "d > 10" -> crossos/str_number_readers_checked.tcyr "D \"1:\" is none"
+int_wraps_at_the_multiply lib/str.cyr str_to_int_ok "if (m < -922337203685477580) { return 0; }" => "" -> crossos/str_number_readers_checked.tcyr "D \"18446744073709551617\" is none"
+int_wraps_at_the_add lib/str.cyr str_to_int_ok "if (m < lo + d) { return 0; }" => "" -> crossos/str_number_readers_checked.tcyr "D \"-9223372036854775809\" is none"
+int_two_to_63 lib/str.cyr str_to_int_ok "if (m == lo) { return 0; }" => "" -> crossos/str_number_readers_checked.tcyr "D \"9223372036854775808\" is none"
+int_one_short lib/str.cyr str_to_int_ok "if (m < lo + d)" => "if (m <= lo + d)" -> crossos/str_number_readers_checked.tcyr "D \"-9223372036854775808\" is a number"
+hex_seventeen lib/str.cyr str_to_hex_ok "n > 16" => "n > 17" -> crossos/str_number_readers_checked.tcyr "H \"10000000000000000\" is none"
+hex_empty lib/str.cyr str_to_hex_ok "n < 1 || " => "" -> crossos/str_number_readers_checked.tcyr "H \"\" is none"
+hex_counts_a_byte_as_zero lib/str.cyr str_to_hex_ok "if (d < 0) { return 0; }" => "if (d < 0) { d = 0; }" -> crossos/str_number_readers_checked.tcyr "H \"1g\" is none"
+hex_lower_case_alone lib/str.cyr str_to_hex_ok "elif (c >= 65 && c <= 70) { d = c - 55; }" => "" -> crossos/str_number_readers_checked.tcyr "H \"AF\" is a number"
+int_kept_skips lib/str.cyr str_to_int "        ti = ti + 1;\n" => "        else { break; }\n        ti = ti + 1;\n" -> crossos/str_number_readers_checked.tcyr "K str_to_int of a blank and -5 is 5"
+hex_kept_counts_zero lib/str.cyr str_to_hex "        hi = hi + 1;\n    }\n" => "        return 0;\n    }\n" -> crossos/str_number_readers_checked.tcyr "K str_to_hex of 1g is 0x10"

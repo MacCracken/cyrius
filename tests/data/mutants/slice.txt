@@ -1,0 +1,10 @@
+# slice.txt — 6.8.3: lib/slice.cyr's helpers on a slice of negative length, and the getters no test entered. The
+# bounds checks' mutants (M2 - M5, M11, M12) are in lib_sample.txt; those of sys_read_slice's Windows arm are in
+# tests/gates/platform/pe_mmap_reads_file.sh, which runs it under wine. Format and runner: lib_sample.txt,
+# programs/dev/mutate.cyr.
+copy_negative_length lib/slice.cyr slice_copy_bytes "    if (n < 0) { return 0; }\n" => "" -> crossos/slice_helpers_all.tcyr "N slice_copy_bytes of -5 and -5 answers 0 (-5 before)"
+equal_negative_length lib/slice.cyr slice_eq_bytes "    if (an < 0) { return 0; }\n" => "" -> crossos/slice_helpers_all.tcyr "N slice_eq_bytes of -5 and -5 answers 0 (1 before)"
+read_negative_length lib/slice.cyr sys_read_slice "    if (n < 0) { return 0 - 22; }\n" => "" -> crossos/slice_helpers_all.tcyr "R a length of -1 is -22"
+unchecked_2_by_bytes lib/slice.cyr slice_unchecked_get_2 "idx * 2" => "idx" -> crossos/slice_helpers_all.tcyr "U _2 the fourth"
+unchecked_4_narrow lib/slice.cyr slice_unchecked_get_4 "load32(" => "load16(" -> crossos/slice_helpers_all.tcyr "U _4 the first four, zero-extended"
+unchecked_16_is_the_first lib/slice.cyr slice_unchecked_get_16 "idx * 16" => "idx * 8" -> crossos/slice_helpers_all.tcyr "U _16 and the second's"
