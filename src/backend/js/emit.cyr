@@ -255,14 +255,6 @@ fn _is_ident_span(src, span): i64 {
     return 1;
 }
 
-# True if a span's first char is uppercase (JSX component vs HTML tag).
-fn _is_upper_span(src, span): i64 {
-    var st = _span_start(span);
-    var c = load8(src + st);
-    if (c >= 65 && c <= 90) { return 1; }
-    return 0;
-}
-
 # Compare two spans' source text for equality.
 fn _span_eq(src, a, b): i64 {
     var la = _span_len(a);
@@ -793,6 +785,48 @@ fn _ej_jsx_text(ts_base, src, span): i64 {
     return 0;
 }
 
+# The length of the name `span` up to its first byte `b`, or all of it.
+fn _span_to(src, span, b): i64 {
+    var n = 0;
+    while (n < _span_len(span) && load8(src + _span_start(span) + n) != b) { n = n + 1; }
+    return n;
+}
+
+# Take a JSX tag and write what TypeScript reads it as. A name that begins with a-z or holds a `-` is an
+# element's: a string, and so is `a:b`. Every other name is a value (`A`, `_a`, `this`), and so is `a.b`, whatever
+# it begins with. CHANGELOG [6.8.4]
+fn _ej_jsx_tag(ts_base, src, span): i64 {
+    var st = _span_start(span);
+    var ln = _span_len(span);
+    var head = _span_to(src, span, 46);                    # the name in front of the first `.`
+    var colon = _span_to(src, span, 58);
+    var marks = 0;
+    if (colon < ln || _span_to(src, span, 45) < ln) { marks = 1; }
+    var word = TS_KW_LOOKUP(src, st, head);
+    if (head == ln) {
+        # `a:b:c` is none
+        if (colon < ln) { if (_span_to(src, TS_PACK_SPAN(st + colon + 1, ln - colon - 1), 58) < ln - colon - 1) { return _ej_no_parse(ts_base); } }
+        var c = load8(src + st);
+        if (c >= 97 && c <= 122 && word != TS_TOK_KW_THIS) { marks = 1; }
+        if (marks == 1) { _ej(34); _ej_name(ts_base, src, span); _ej(34); return 0; }
+    }
+    # `a-b.c` and `a.b-c` are no names, and a reserved word is no variable
+    var no = marks;
+    if (word != TS_TOK_KW_THIS) { no = no | TS_IS_RESERVED_KW(word); }
+    if (_js_class > 0) { no = no | TS_IS_STRICT_KW(word); }
+    if (no != 0) { return _ej_no_parse(ts_base); }
+    if (word == TS_TOK_KW_THIS) {
+        if (_js_enum != 0) { return _ej_unsupported(ts_base, "a function, `this`, `await` or `yield` in an enum member's value"); }
+        if (head < ln) {
+            var key = TS_PACK_SPAN(st + head + 1, ln - head - 1);
+            key = TS_PACK_SPAN(st + head + 1, _span_to(src, key, 46));
+            if (_is_unset(ts_base, src, key) == 1) { return _ej_unsupported(ts_base, "a field's value that reads a parameter property of its class"); }
+        }
+    }
+    if (_enum_names(ts_base, src, TS_PACK_SPAN(st, head)) == 1) { _ej_span(src, _js_enum); _ej(46); }
+    return _ej_name(ts_base, src, span);
+}
+
 # Lower a JSX element/fragment to `pragma(tag, props, ...children)`.
 fn _ej_jsx(ts_base, src, idx): i64 {
     var k = TS_AST_KIND(ts_base, idx);
@@ -808,15 +842,9 @@ fn _ej_jsx(ts_base, src, idx): i64 {
         _ej(41);
         return 0;
     }
-    # Tag: uppercase name -> component identifier; else quoted HTML tag.
     var name_span = TS_AST_PAYLOAD(ts_base, idx, 0);
     _tk(ts_base, TS_TOK_JSX_OPEN_START);
-    _tk_span(ts_base, name_span);
-    if (_is_upper_span(src, name_span) == 1) {
-        _ej_span(src, name_span);
-    } else {
-        _ej(34); _ej_span(src, name_span); _ej(34);
-    }
+    _ej_jsx_tag(ts_base, src, name_span);
     _ejs(", ");
     # Props from attrs.
     var attrs = TS_AST_PAYLOAD(ts_base, idx, 1);
@@ -1531,6 +1559,12 @@ fn _reads_unset(ts_base, src, obj, key): i64 {
         if (TS_AST_KIND(ts_base, key) != TS_AST_EXPR_STRING) { return 0; }
         key = TS_AST_SPAN(ts_base, key);
     }
+    return _is_unset(ts_base, src, key);
+}
+
+# 1 when, in a field's value, the name `key` is that of a parameter property of the class.
+fn _is_unset(ts_base, src, key): i64 {
+    if (_js_unset == 0) { return 0; }
     var r = 0;
     var at = _js_unset;
     var c = TS_AST_CHILDREN_GET(ts_base, at);

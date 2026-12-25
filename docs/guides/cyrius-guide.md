@@ -14241,9 +14241,10 @@ function NoteRow({ id, body }) {
 }
 ```
 
-Tag lowering: uppercase names become component identifiers (`<MyComp />`
-→ `MyComp(...)`); lowercase names become quoted HTML strings (`<div />` →
-`"div"`). Attributes become object keys — valid JS identifiers bare, others
+Tag lowering follows TypeScript: a name that begins with a–z or holds a `-` is an element's, a string
+(`<div />` → `"div"`, `<my-tag />` → `"my-tag"`), and so is `<svg:a />`; any other name is a value
+(`<MyComp />` → `h(MyComp, null)`), and so are a member and `this`, whatever they begin with
+(`<menu.Item />` → `h(menu.Item, null)`; a string before 6.8.4). Attributes become object keys — valid JS identifiers bare, others
 quoted (`className` bare, `data-id` quoted). `{expr}` values inlined, spreads
 (`{...obj}`) passed through. `{expr}` children inlined. Self-closing handled.
 

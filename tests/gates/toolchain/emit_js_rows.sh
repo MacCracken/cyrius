@@ -26,8 +26,8 @@
 #      what an enum is: which member has a reverse entry, whose value counts on, which block it belongs to; and
 #      what `constructor(private x)` is: a field that stands first, set first in the body or behind `super(...)`
 #   J  JSX, which is lowered and not copied: the blanks of a text (a line's edge loses them where the text breaks
-#      there, and nowhere else: `Hi {name}` was written `"Hi", name`), character references, and an attribute's
-#      string, which has no escapes
+#      there, and nowhere else: `Hi {name}` was written `"Hi", name`), character references, an attribute's
+#      string, which has no escapes, and which tag is a value (`a.b`, `_a`, `this`) and which a string (`a:b`, `A-b`)
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written; and every word JavaScript
 #      reserves (the list is this gate's own), one by one, in each place a variable is named
@@ -181,6 +181,16 @@
 # mutant: attribute_verbatim src/backend/js/emit.cyr _ej_jsx_props "{ _ej_jsx_string(ts_base, src, vval); }" => "{ _ej_string(ts_base, src, vval); }" -> "J attribute-quotes"
 # mutant: backslash_escapes src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "if (load8(src + p) == 10) { TS_INCLINE(ts_base); }" => "if (load8(src + p) == 10) { TS_INCLINE(ts_base); }\n if (load8(src + p) == 92) { p = p + 1; }" -> "J attribute-backslash"
 # mutant: attribute_lines_uncounted src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "if (load8(src + p) == 10) { TS_INCLINE(ts_base); }" => "" -> "B attribute-lines"
+# mutant: member_tag_is_a_string src/backend/js/emit.cyr _ej_jsx_tag "    if (head == ln) {" => "    if (ln > 0) {" -> "J tag-member"
+# mutant: this_tag_is_a_string src/backend/js/emit.cyr _ej_jsx_tag " && word != TS_TOK_KW_THIS) { marks = 1; }" => ") { marks = 1; }" -> "J tag-this"
+# mutant: unusual_tag_is_a_string src/backend/js/emit.cyr _ej_jsx_tag "if (c >= 97 && c <= 122" => "if (c != 65 && c <= 122" -> "J tag-values"
+# mutant: dashed_tag_is_a_value src/backend/js/emit.cyr _ej_jsx_tag " || _span_to(src, span, 45) < ln" => "" -> "J tag-strings"
+# mutant: tag_of_three_names src/backend/js/emit.cyr _ej_jsx_tag "{ return _ej_no_parse(ts_base); } }" => "{ } }" -> "B tag-two-colons"
+# mutant: tag_reserved src/backend/js/emit.cyr _ej_jsx_tag "{ no = no | TS_IS_RESERVED_KW(word); }" => "{ }" -> "B tag-reserved"
+# mutant: tag_not_strict src/backend/js/emit.cyr _ej_jsx_tag "{ no = no | TS_IS_STRICT_KW(word); }" => "{ }" -> "B tag-strict"
+# mutant: tag_reads_before_set src/backend/js/emit.cyr _ej_jsx_tag "if (_is_unset(ts_base, src, key) == 1) {" => "if (key == 0) {" -> "B tag-reads-it"
+# mutant: tag_this_in_an_enum src/backend/js/emit.cyr _ej_jsx_tag "if (_js_enum != 0) {" => "if (st < 0) {" -> "B tag-enum-this"
+# mutant: tag_member_bare src/backend/js/emit.cyr _ej_jsx_tag "{ _ej_span(src, _js_enum); _ej(46); }" => "{ }" -> "J tag-enum"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -311,6 +321,14 @@ jsx-close|a = <b>x</b>;\nc = <b><i/>x</c>;|line 2: no JavaScript for 'c' here
 cut-short|f(|line 2: cannot parse the end of the file here
 no-operand|let a = ;|line 1: cannot parse ';' here
 async-line|o = { async\nm() {} };|line 2: cannot parse 'm' here
+tag-dashed|a = <a-b.c/>;|line 1: cannot parse 'a-b.c' here
+tag-dashed-member|a = <a.b-c/>;|line 1: cannot parse 'a.b-c' here
+tag-both|a = <a:b.c/>;|line 1: cannot parse 'a:b.c' here
+tag-two-colons|a = <a:b:c/>;|line 1: cannot parse 'a:b:c' here
+tag-reserved|a = <class.x/>;|line 1: cannot parse 'class.x' here
+tag-strict|class C { m() { return <static.x/>; } }|line 1: cannot parse 'static.x' here
+tag-reads-it|class C {\n  a = <this.x.y/>;\n  constructor(private x) {}\n}|line 2: a field's value that reads a parameter property of its class is not supported
+tag-enum-this|enum E { A = f(<this/>) }|line 1: a function, `this`, `await` or `yield` in an enum member's value is not supported
 reference-name|a = <p>AT&T; b</p>;|line 1: the character reference `&T;` is not supported
 reference-line|a = <p>\n  a\n  &foo; b\n  c\n</p>;|line 3: the character reference `&foo;` is not supported
 reference-attribute|a = <p t="\n&Amp;\n"/>;|line 2: the character reference `&Amp;` is not supported
@@ -322,7 +340,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 102 ] || bad "B: $nb rows (floor 102)"
+[ "$nb" -ge 110 ] || bad "B: $nb rows (floor 110)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -607,13 +625,16 @@ const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A 
 ROWS
 [ "$nn" -ge 126 ] || bad "N: $nn rows (floor 126)"
 
-# ── J — JSX: `label | what stands in f(..) | what it is written as` ─────────────────────────
+# ── J — JSX: `label | what stands in f(..) | what it is written as`; a source that begins with @ is a whole file ──
 nj=0
 CYRIUS_JSX_PRAGMA=h; export CYRIUS_JSX_PRAGMA
 while IFS='|' read -r l s w; do
     [ -n "$l" ] || continue
     nj=$((nj + 1))
-    printf '%b' "f($s);\n" > "$T/j.ts"; printf '%b' "f($w);\n" > "$T/j.want"
+    case $s in
+    @*) printf '%b' "${s#@}\n" > "$T/j.ts"; printf '%b' "$w\n" > "$T/j.want" ;;
+    *)  printf '%b' "f($s);\n" > "$T/j.ts"; printf '%b' "f($w);\n" > "$T/j.want" ;;
+    esac
     _same "J $l" "$T/j.ts" "$T/j.want"
 done <<'ROWS'
 blank-kept|<p>   </p>|h("p", null, "   ")
@@ -640,9 +661,16 @@ names-unseen|<p>&macr;&shy;&emsp;&thinsp;&zwnj;&rlm;</p>|h("p", null, "¯\\u00ad
 attribute-quotes|<p a="&quot;'" b='&apos;"' c="" d='&#39;'/>|h("p", { a: "\\"'", b: '\\'"', c: "", d: '\\'' })
 attribute-backslash|<p a="\\" b='\\n'/>|h("p", { a: "\\\\", b: '\\\\n' })
 attribute-lines|<p a=" x\n  y\tz "/>|h("p", { a: " x\\n  y\\tz " })
+tag-member|<a.b x={1}>t<c.d.e/></a.b>|h(a.b, { x: 1 }, "t", h(c.d.e, null))
+tag-member-word|<a.class.this/>|h(a.class.this, null)
+tag-this|<this.x><this/></this.x>|h(this.x, null, h(this, null))
+tag-values|<><A/><Ab1/><_a/><$/></>|h(null, null, h(A, null), h(Ab1, null), h(_a, null), h($, null))
+tag-strings|<><a/><a-b/><A-b/><a:b/><A:b/><a:b-c/></>|h(null, null, h("a", null), h("a-b", null), h("A-b", null), h("a:b", null), h("A:b", null), h("a:b-c", null))
+tag-later|@class C { a = () => <this.x/>; b = <this.z.x/>; constructor(private x) {} }|class C {\n  x;\n  a = () => h(this.x, null);\n  b = h(this.z.x, null);\n  constructor(x) {\n    this.x = x;\n  }\n}
+tag-enum|@enum E { A = 1, B = f(<A/>, <A.b/>, <c.A/>, <C/>) }|var E;\n(function (E) {\n  E[E["A"] = 1] = "A";\n  E[E["B"] = f(h(E.A, null), h(E.A.b, null), h(c.A, null), h(C, null))] = "B";\n})(E \0174\0174 (E = {}));
 ROWS
 unset CYRIUS_JSX_PRAGMA
-[ "$nj" -ge 24 ] || bad "J: $nj rows (floor 24)"
+[ "$nj" -ge 31 ] || bad "J: $nj rows (floor 31)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
