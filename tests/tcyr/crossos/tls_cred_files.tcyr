@@ -80,6 +80,13 @@ fn test_arena(cpath, kpath): i64 {
     var a = arena_allocator(262144);
     var c = tls_native_new_client("localhost", 9);
     tls_native_set_alloc(c, a);
+    # One fresh ctx a round, made before the measurement: a ctx whose arena was reset still points at its old key, and
+    # its next load wipes those bytes after they were given back.
+    var ctxs: i64[10];
+    for (var i = 0; i < 10; i += 1) {
+        ctxs[i] = tls_native_new_client("localhost", 9);
+        tls_native_set_alloc(ctxs[i], a);
+    }
     var u0 = alloc_used();
     assert_eq(tls_ctx_use_certificate_file(c, cpath, 2), 1, "cert loads from the arena");
     assert_eq(tls_ctx_use_private_key_file(c, kpath, 2), 1, "key loads from the arena");
@@ -90,8 +97,8 @@ fn test_arena(cpath, kpath): i64 {
     var k = 0;
     while (k < 10) {
         reset_via(a);
-        if (tls_ctx_use_certificate_file(c, cpath, 2) == 1) {
-            if (tls_ctx_use_private_key_file(c, kpath, 2) == 1) {
+        if (tls_ctx_use_certificate_file(ctxs[k], cpath, 2) == 1) {
+            if (tls_ctx_use_private_key_file(ctxs[k], kpath, 2) == 1) {
                 if (arena_used(allocator_state(a)) == used1) { same = same + 1; }
             }
         }
