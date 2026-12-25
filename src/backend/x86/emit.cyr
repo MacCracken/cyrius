@@ -5132,8 +5132,16 @@ fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
 # produces code that reads a frame destroyed at the last suspend — a silent wrong answer.
 # Refusing is the whole point: this repo's standing rule is that a capability gap must be a
 # diagnostic, never a quiet miscompile (v6.5.63 `#inline`, v6.5.67 `: stack` enums).
+# 6.8.4 — in a replayed body it is said at the call the user wrote, and once a statement. It was said at the callee's own
+# line (`f64v2_make`'s is in lib/simd.cyr), and again at the call when that stored the value returned. CHANGELOG [6.8.4]
 fn _ECORO_REFUSE(S, what, wlen): i64 {
-    if (_cur_fn_coro == 1) { ERR_MSG(S, what, wlen); }
+    if (_cur_fn_coro != 1) { return 0; }
+    var ti = GTI(S);
+    var en = _flt_en;
+    if (GIDEP(S) > 0) { en = _inl_cen; STI(S, _inl_cti); }
+    if (_err_n == en) { ERR_MSG(S, what, wlen); }
+    _had_error = 1;
+    STI(S, ti);
     return 0;
 }
 

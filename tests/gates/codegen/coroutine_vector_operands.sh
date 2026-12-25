@@ -21,7 +21,9 @@
 #   R  what a coroutine still refuses by name on every x86_64 target but Windows: a call's vector result, and a vector
 #      passed to a fn short enough to be replayed at its call. Four shapes, at 16 and at 32 bytes: the result of a
 #      replayed fn, of a fn that stays a call and of a replayed one nothing takes, and the argument. One emitter alone
-#      refuses the second (the store) and the third (the load). Windows compiles all eight and they exit 42 there.
+#      refuses the second (the store) and the third (the load). `both2` takes two vectors and gives one. The refusal is
+#      the one error of the program, at the call in it: it stood in lib/simd.cyr, and a second time at the call.
+#      Windows compiles all nine and they exit 42 there.
 # LEGS  x86_64; CYRIUS_IR=3; CYRIUS_DCE=1 (the compactor walks every instruction by its length); PE (wine). R is a
 #       compile, so it is asked for x86_64 macOS and agnos too.
 # The kernels' own values are the crossos files' (simd_flat_verbs_exact_n.tcyr and its neighbours): `async` needs
@@ -41,6 +43,8 @@
 # mutant: store4_unrefused src/backend/x86/emit.cyr EFLSTORE_F64V4_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 far4"
 # mutant: load2_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V2_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 lost2"
 # mutant: load4_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V4_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 lost4"
+# mutant: refused_in_callee src/backend/x86/emit.cyr _ECORO_REFUSE "en = _inl_cen; STI(S, _inl_cti);" => "" -> "R x86_64 lost2"
+# mutant: refused_each_time src/backend/x86/emit.cyr _ECORO_REFUSE "if (_err_n == en) { ERR_MSG(S, what, wlen); }" => "ERR_MSG(S, what, wlen);" -> "R x86_64 both2"
 set -u
 G=coroutine_vector_operands
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -134,7 +138,7 @@ EOF
 
 # ── the programs of R ────────────────────────────────────────────────────────────────────
 NOVEC='a SIMD local in an `async fn` is not supported yet'
-RPROGS='made2 far2 lost2 short2 made4 far4 lost4 short4'
+RPROGS='made2 far2 lost2 short2 both2 made4 far4 lost4 short4'
 # rprog <name>: stdin, between the head and a main that forces f(2) twice
 rprog() {
     { printf '%s\n' "$HEAD2"; cat; cat <<'EOF'; } > "$T/$1.cyr"
@@ -160,6 +164,12 @@ EOF
 rprog short2 <<EOF
 fn lane1(v: f64v2): i64 { return load64(&v + 8); }
 async fn f(a): i64 { var v: f64v2; store64(&v, f64_from(7)); store64(&v + 8, f64_from(a + 40)); var z = await np(); return f64_to(lane1(v)); }
+EOF
+rprog both2 <<EOF
+async fn f(a): i64 {
+    var x: f64v2; store64(&x, f64_from(30)); store64(&x + 8, f64_from(a)); var y: f64v2; store64(&y, f64_from(5)); store64(&y + 8, f64_from(5));
+    var z = await np(); var v: f64v2 = f64v2_add(x, y); $SUM2
+}
 EOF
 rprog made4 <<EOF
 async fn f(a): i64 { var z = await np(); var v: f64v4 = f64v4_make(f64_from(10), f64_from(20), f64_from(10), f64_from(a)); $SUM4 }
@@ -350,12 +360,19 @@ compile() {
     if [ "$crc" -ne 0 ] || [ ! -s "$T/$2" ]; then WHY="does not compile (rc $crc): $(grep -m1 '^error' "$T/$2.err" || true)"; return 1; fi
     chmod +x "$T/$2"
 }
-# refused <leg> <name> [ENV=V]: the compile fails and says so by name
+# refused <leg> <name> [ENV=V]: the compile fails, with one error, the refusal, at a line of the program
 refused() {
     xrc=0
     env CYRIUS_ASYNC=1 ${3:+"$3"} "$CC" < "$T/$2.cyr" > "$T/$2.bin" 2> "$T/$2.err" || xrc=$?
-    if [ "$xrc" -ne 0 ] && grep -q "^error.*$NOVEC" "$T/$2.err"; then ok "R $1 $2: refused by name"
-    else bad "R $1 $2: compile rc $xrc, said '$(grep -m1 '^error' "$T/$2.err" || true)' (want a refusal: '$NOVEC')"; fi
+    said=$(grep '^error' "$T/$2.err" || true)
+    case "$said" in
+        *"
+"*) one=0 ;;
+        "error:<source>:"*"$NOVEC"*) one=1 ;;
+        *) one=0 ;;
+    esac
+    if [ "$xrc" -ne 0 ] && [ "$one" -eq 1 ]; then ok "R $1 $2: refused by name"
+    else bad "R $1 $2: compile rc $xrc, said '$(printf '%s' "$said" | cut -c1-110 | tr '\n' ' ')' (want one error, at a line of the program: '$NOVEC')"; fi
 }
 ROW=F
 # filed <leg> <name> <want exit> <want stdout, blanks for newlines> <runner> [ENV=V]. A FAIL line shows the start of what
