@@ -14075,7 +14075,9 @@ cyrius check --target=js app.tsx        # the same front end's verdict, no file 
 
 ### Type Stripping
 
-The JavaScript is the source's own tokens in their order, less the ones that belong to types:
+The JavaScript is the source's own tokens in their order, less the ones that belong to types. Three things
+have no JavaScript of their own and are written as TypeScript writes them: enums, parameter properties and
+JSX, each in its section below. What is neither written nor a type refuses the file (*What Is Refused*):
 
 ```typescript
 // Input TypeScript
@@ -14104,7 +14106,13 @@ Strips: interfaces, type aliases, parameter/return/binding type annotations, `as
 `satisfies T`, `x!` non-null assertions, type parameters and type arguments (`f<T>(x)`,
 `new Map<K, V>`, `f<T>`), optional `?` markers, `implements`, the member modifiers `public`,
 `private`, `protected`, `readonly` and `override`, overload signatures, abstract members, a
-namespace that holds types alone, and everything `declare`d.
+namespace that holds types alone, TypeScript's `this` parameter, `import type`, `export type`, and
+everything `declare`d.
+
+Written as they stand: every statement and expression of JavaScript but those listed under *What Is
+Refused*, among them generators, `async` and `for await`, labels, getters, setters, `static` and computed
+members, `extends` of any expression, class fields, big integers, `import()`, `import.meta`, `new.target`,
+optional chaining, the assignments `??=`, `||=`, `&&=`, and import attributes.
 
 ### Enums
 
@@ -14203,6 +14211,7 @@ and one line that names the construct and where it stands. These have no JavaScr
 | `static { … }` | `a static block is not supported` |
 | `` tag`text` `` | `a tagged template is not supported` |
 | `f<T> / b` | `a division after type arguments is not supported` |
+| `<p>&foo;</p>`, `&#x110000;` | ``the character reference `&foo;` is not supported`` |
 
 ```sh
 $ printf '%s\n' 'let a;' '@dec class C {}' | cycc --emit-js
@@ -14210,9 +14219,22 @@ error: --emit-js: line 2: a decorator is not supported; nothing written
 ```
 
 Anything else the front end does not read is refused by the token it stops at: `cannot parse ','
-here`, `expected ';' before 'x'`. So is what no JavaScript engine would load: a reserved word as a variable's
-name (`function f(delete)`), a value given to what holds none (`f() = 1`), a rest parameter that
-is not the last.
+here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
+
+- the comma operator (`a = 1, b = 2;`, also in `for (…; …; i++, j--)`), two variables in a `for`'s first
+  clause, an empty place in an array literal (`[1, , 2]`), a default in an assignment's object pattern
+  (`({ a = 1 } = o)`), `debugger`, `using`
+- the assertion `<T>x` (write `x as T`), an index signature in a class, `accessor`
+- `import x = …`, `export =`, `export as namespace`, `export type * from`, `import defer`, and strings as names in
+  import and export lists
+- a name with a letter outside a–z, A–Z, `_`, `$` and the digits, and a regular expression that begins a
+  statement behind a `)` or a `}`
+- type arguments on a JSX tag (`<List<T> />`)
+
+A few of them end in the lexer, which names the line and a number (`line 1: ts lex error, code 11`).
+
+What no JavaScript engine would load is refused in the same way: a reserved word as a variable's name
+(`function f(delete)`), a value given to what holds none (`f() = 1`), a rest parameter that is not the last.
 
 Before 6.8.4 the emitter left out what it had no text for and exited 0: `static foo() {}` came out
 as `foo() {}`, a getter as a method, `class D extends B` with no base, an enum as nothing. Pinned by
@@ -14244,9 +14266,12 @@ function NoteRow({ id, body }) {
 Tag lowering follows TypeScript: a name that begins with a–z or holds a `-` is an element's, a string
 (`<div />` → `"div"`, `<my-tag />` → `"my-tag"`), and so is `<svg:a />`; any other name is a value
 (`<MyComp />` → `h(MyComp, null)`), and so are a member and `this`, whatever they begin with
-(`<menu.Item />` → `h(menu.Item, null)`; a string before 6.8.4). Attributes become object keys — valid JS identifiers bare, others
-quoted (`className` bare, `data-id` quoted). `{expr}` values inlined, spreads
-(`{...obj}`) passed through. `{expr}` children inlined. Self-closing handled.
+(`<menu.Item />` → `h(menu.Item, null)`; a string before 6.8.4).
+
+Attributes become object keys — valid JS identifiers bare, others quoted (`className` bare, `data-id`
+quoted). `{expr}` values inlined, spreads
+(`{...obj}`) passed through; an attribute's value may be an element (`icon=<b />`). `{expr}` children
+inlined, `{...list}` spread. Self-closing handled.
 
 Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
 
@@ -14396,7 +14421,9 @@ The emitter keeps a walk-verification gate from v6.1.10: it exits non-zero
 if any node is reached twice (indicating a corrupted AST) or a list entry
 is out of range. Since 6.8.4 it also takes the source's tokens one by one as it writes them,
 and refuses the file at the first one that is neither a type's nor written (see *What Is
-Refused*). What it does not check is JSX, which is lowered and not copied.
+Refused*). That check does not see what is written in another form than the source has: the text of
+enums, parameter properties and JSX. It is held by fixtures, whose JavaScript is compared byte for byte
+(`tests/gates/toolchain/emit_js_rows.sh`) and run (`emit_js_runs_under_node.sh`, which needs node).
 
 ### Size Limits
 
