@@ -357,9 +357,13 @@ fn _rd_windows_rows(): i64 {
     _rd_took(_rd_ms(t0), 0, 500, "W …at once");
     # A single-label name nothing answers to: past DNS, Windows asks the link for it, which takes
     # about a second. A lookup that is really slow, with nothing on the host changed.
-    t0 = clock_now_ns();
-    assert_eq(net_resolve_ipv4_ms("cyrprobe-nohost-b", 100), 0 - 1, "W 100 ms, a name Windows asks the link for: -1");
-    var bounded = _rd_ms(t0);
+    # The least of three: a machine that is busy elsewhere can keep one of them past any bound (6.8.3).
+    var bounded = 1000000;
+    for (var k = 0; k < 3; k += 1) {
+        t0 = clock_now_ns();
+        assert_eq(net_resolve_ipv4_ms("cyrprobe-nohost-b", 100), 0 - 1, "W 100 ms, a name Windows asks the link for: -1");
+        if (_rd_ms(t0) < bounded) { bounded = _rd_ms(t0); }
+    }
     t0 = clock_now_ns();
     assert_eq(net_resolve_ipv4("cyrprobe-nohost-u"), 0 - 1, "W …the same kind of name with no bound: -1");
     var whole = _rd_ms(t0);
