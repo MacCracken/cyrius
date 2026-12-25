@@ -1279,19 +1279,22 @@ case "$HOST" in
       && (cd _capp && _trc=0; env -i PATH=/usr/bin:/bin HOME="$D/_home" PADV="$P" CYRIUS_HOME="$D/_cap h" CYRIUS_RESOLVED=1 CYRIUS_TEST_TIMEOUT=1 "$D/_cap h/bin/cyrius" test _slp.tcyr > "$D/_tmo.log" 2>&1 || _trc=$?; [ $_trc -ne 0 ]) \
       && grep -q "timed out after 1s" _tmo.log' \
       || { echo "CAP_FAIL: rv — cyrius capacity over a spaced home printed no meter (~/$RD/_cap.log), or a CYRIUS_TEST_TIMEOUT=1 behind 40 KB was ignored (~/$RD/_tmo.log)"; exit 1; }
-    # The flags: --syntax-only, --pie and CYRIUS_PIE=1 (an ET_DYN that runs), W^X off, and every knob that names another
-    # image format refused before the compile (rc 1, no output, one line naming it).
+    # The flags: --syntax-only, --pie and CYRIUS_PIE=1 (an ET_DYN that runs), W^X off, every knob that names another
+    # image format refused before the compile (rc 1, no output, one line naming it), and CYRIUS_KERNEL=1, which this
+    # compiler takes since 6.8.4: a riscv64 ELF entered at 0x80200000, the bytes that `kernel;` gives. CHANGELOG [6.8.4]
     ssh $SSHO rv "cd ~/$RD && "'printf "fn f(): i64 { return not_declared_anywhere; }\nvar r = f();\n" > _so.cyr \
       && ./r1 --syntax-only < _so.cyr > /dev/null 2> _so.err && ! ./r1 < _so.cyr > /dev/null 2>> _so.err \
       && printf "fn main(): i64 { return 42; }\n" > _pm.cyr \
       && ./r1 --pie < _pm.cyr > _pie1 && CYRIUS_PIE=1 ./r1 < _pm.cyr > _pie2 && CYRIUS_WX=0 ./r1 < _pm.cyr > _wx0 \
       && [ "$(od -An -j16 -N2 -tx1 _pie1 | tr -d " \n")" = 0300 ] && cmp -s _pie1 _pie2 \
       && chmod +x _pie1 _wx0 && (_p=0; ./_pie1 || _p=$?; [ $_p -eq 42 ]) && (_p=0; ./_wx0 || _p=$?; [ $_p -eq 42 ]) \
-      && for k in CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_TARGET_AGNOS CYRIUS_KERNEL; do \
+      && for k in CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_TARGET_AGNOS; do \
            _f=0; env $k=1 ./r1 < _pm.cyr > _fk.out 2> _fk.err || _f=$?; \
            [ $_f -eq 1 ] && [ ! -s _fk.out ] && [ "$(grep -c "" _fk.err)" = 1 ] && grep -q "^error: $k=1 " _fk.err || exit 1; \
-         done' \
-      || { echo "FLAG_FAIL: rv — the native compiler mishandled --syntax-only / --pie / CYRIUS_PIE / CYRIUS_WX=0, or did not refuse another format's knob by name (~/$RD/_so.err, _pie1, _pie2, _wx0, _fk.err)"; exit 1; }
+         done \
+      && { echo "kernel;"; cat _pm.cyr; } > _k.cyr && CYRIUS_KERNEL=1 ./r1 < _pm.cyr > _k1 2> _k.err && ./r1 < _k.cyr > _k2 2>> _k.err \
+      && cmp -s _k1 _k2 && [ "$(od -An -j16 -N16 -tx1 _k1 | tr -d " \n")" = 0200f300010000000000208000000000 ]' \
+      || { echo "FLAG_FAIL: rv — the native compiler mishandled --syntax-only / --pie / CYRIUS_PIE / CYRIUS_WX=0 / CYRIUS_KERNEL, or did not refuse another format's knob by name (~/$RD/_so.err, _pie1, _pie2, _wx0, _fk.err, _k1, _k2, _k.err)"; exit 1; }
     ssh $SSHO rv "cd ~/$RD && "'printf "let x: number = 1;\n" > _ts.ts && printf "let x: number = ;\n" > _tsb.ts && printf "let x = 1;\n" > _ts.want \
       && ./r1 --parse-ts < _ts.ts > /dev/null 2> _ts.err \
       && (_t=0; ./r1 --parse-ts < _tsb.ts > /dev/null 2>> _ts.err || _t=$?; [ $_t -eq 1 ]) \
