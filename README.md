@@ -252,7 +252,7 @@ yukti 2.5.3 (hardware) · sankoch 2.10.5 (compression) · sandhi 1.14.12
 (HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.4 (regex) · mabda 4.5.6
 (GPU / compute) · bayan 1.11.9 (data formats + big-int) and its second
 file, bayan-pdf 1.11.9 (PDF) · ganita 1.5.3 (linear algebra + advanced
-math) · yantra 1.3.4 (UI / E2E testing).
+math) · yantra 1.3.5 (UI / E2E testing).
 Each is opt-in with an explicit `include "lib/<name>.cyr"`;
 [docs/ecosystem.md](docs/ecosystem.md) records the tag each was folded from
 (`fold_table_matches_vendored` checks both against the headers).
