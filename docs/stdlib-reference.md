@@ -941,7 +941,10 @@ one ends the program, so one that needs the whole library asks first:
 
 ```
 var h = dynlib_open("libfoo.so.1");
-if (h != 0 && dynlib_unresolved(h) > 0) { println(dynlib_unresolved_name(h)); }
+if (h != 0 && dynlib_unresolved(h) > 0) {
+    var name: cstring = dynlib_unresolved_name(h);      # `: cstring`, or println prints its address as a number
+    println(name);
+}
 ```
 
 `enum DynlibError { DynlibNotFound; DynlibBadElf; DynlibSymMissing; DynlibOther; }`.
