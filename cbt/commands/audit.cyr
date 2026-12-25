@@ -17,6 +17,7 @@
 # Each per-host sequence lives in scripts/cross-os-selfhost.sh and runs via
 # _co_run_sh (real environment so ssh/scp have HOME + agent). The install-path
 # pillars (ecb, ach, cass) stay inline here — they are not part of the release gate.
+# rv's is part of its leg, so the gate runs it too: CI has no riscv64 machine to install on. CHANGELOG [6.8.4]
 #
 # ⛔ 6.6.20 (CLN-05) — EVERY HOST'S LEG IS RELEASE-GATE STEP 4, VERBATIM. Only ach was given the
 # `crossos` selector, so the platform libtest (tests/tcyr/crossos/ on the native compiler) ran on
@@ -83,7 +84,9 @@ fn _cross_os_selfhost(): i64 {
     # `$_D` a per-pid remote dir, both removed at the end. Fixed names (/tmp/_co_*, ~/_coih*) let
     # two audits, or an audit beside a cross-os-selfhost.sh run, overwrite each other's tarballs
     # and sandboxed installs. CHANGELOG [6.6.6]
-    var ecb_install = "set -e; _T=$(mktemp -d) && [ -d $_T ] || exit 1; _D=_coins_$$; sh scripts/build-macos-arm64-tarball.sh $_T/dist >/dev/null 2>&1; V=$(tr -d '[:space:]' < VERSION); printf 'fn main() { return 42; }' > $_T/t.cyr; ssh -o ConnectTimeout=15 -o BatchMode=yes ecb 'rm -rf ~/'$_D' && mkdir ~/'$_D; scp -q scripts/install.sh $_T/t.cyr $_T/dist/cyrius-$V-aarch64-macos.tar.gz $_T/dist/cyrius-$V-aarch64-macos.tar.gz.sha256 ecb:~/$_D/; _rc=0; ssh ecb 'CYRIUS_VERSION='$V' D=$HOME/'$_D'; [ -f $D/cyrius-'$V'-aarch64-macos.tar.gz.sha256 ] && CYRIUS_HOME=$D/ih CYRIUS_INSTALL_TARBALL=$D/cyrius-'$V'-aarch64-macos.tar.gz sh $D/install.sh >/dev/null 2>&1 && CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/t.cyr $D/t.out >/dev/null 2>&1 && (r=0; $D/t.out || r=$?; [ $r -eq 42 ])' || _rc=$?; rm -rf $_T; ssh ecb 'rm -rf ~/'$_D >/dev/null 2>&1 || true; exit $_rc";
+    # 6.8.4: the installer runs with a HOME of its own too ($D/h, here and in the ach arm). It adds a PATH line to the shell
+    # profiles it finds in $HOME, and those were the ones of the person whose Mac this is. CHANGELOG [6.8.4]
+    var ecb_install = "set -e; _T=$(mktemp -d) && [ -d $_T ] || exit 1; _D=_coins_$$; sh scripts/build-macos-arm64-tarball.sh $_T/dist >/dev/null 2>&1; V=$(tr -d '[:space:]' < VERSION); printf 'fn main() { return 42; }' > $_T/t.cyr; ssh -o ConnectTimeout=15 -o BatchMode=yes ecb 'rm -rf ~/'$_D' && mkdir ~/'$_D; scp -q scripts/install.sh $_T/t.cyr $_T/dist/cyrius-$V-aarch64-macos.tar.gz $_T/dist/cyrius-$V-aarch64-macos.tar.gz.sha256 ecb:~/$_D/; _rc=0; ssh ecb 'CYRIUS_VERSION='$V' D=$HOME/'$_D'; [ -f $D/cyrius-'$V'-aarch64-macos.tar.gz.sha256 ] && mkdir $D/h && HOME=$D/h CYRIUS_HOME=$D/ih CYRIUS_INSTALL_TARBALL=$D/cyrius-'$V'-aarch64-macos.tar.gz sh $D/install.sh >/dev/null 2>&1 && CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/t.cyr $D/t.out >/dev/null 2>&1 && (r=0; $D/t.out || r=$?; [ $r -eq 42 ])' || _rc=$?; rm -rf $_T; ssh ecb 'rm -rf ~/'$_D >/dev/null 2>&1 || true; exit $_rc";
     var ecb_inst_rc = _co_run_sh(ecb_install);
     if (ecb_inst_rc == 0) {
         println("  PASS: ecb (macOS arm64) REAL install -> cyrius build -> exit 42");
@@ -112,7 +115,7 @@ fn _cross_os_selfhost(): i64 {
     # ecb arm above. This one had gone the longest without an integrity check of any kind:
     # the Intel-Mac install pillar has verified a hash on NO release since it was added.
     # CHANGELOG [6.6.6].
-    var ach_install = "set -e; _T=$(mktemp -d) && [ -d $_T ] || exit 1; _D=_coinsx_$$; sh scripts/build-macos-x86-tarball.sh $_T/distx >/dev/null 2>&1; V=$(tr -d '[:space:]' < VERSION); printf 'fn main() { return 42; }' > $_T/tx.cyr; ssh -o ConnectTimeout=15 -o BatchMode=yes ach 'rm -rf ~/'$_D' && mkdir ~/'$_D; scp -q scripts/install.sh $_T/tx.cyr $_T/distx/cyrius-$V-x86_64-macos.tar.gz $_T/distx/cyrius-$V-x86_64-macos.tar.gz.sha256 ach:~/$_D/; _rc=0; ssh ach 'CYRIUS_VERSION='$V' D=$HOME/'$_D'; [ -f $D/cyrius-'$V'-x86_64-macos.tar.gz.sha256 ] && CYRIUS_HOME=$D/ih CYRIUS_INSTALL_TARBALL=$D/cyrius-'$V'-x86_64-macos.tar.gz sh $D/install.sh >/dev/null 2>&1 && CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/tx.cyr $D/tx.out >/dev/null 2>&1 && (r=0; $D/tx.out || r=$?; [ $r -eq 42 ])' || _rc=$?; rm -rf $_T; ssh ach 'rm -rf ~/'$_D >/dev/null 2>&1 || true; exit $_rc";
+    var ach_install = "set -e; _T=$(mktemp -d) && [ -d $_T ] || exit 1; _D=_coinsx_$$; sh scripts/build-macos-x86-tarball.sh $_T/distx >/dev/null 2>&1; V=$(tr -d '[:space:]' < VERSION); printf 'fn main() { return 42; }' > $_T/tx.cyr; ssh -o ConnectTimeout=15 -o BatchMode=yes ach 'rm -rf ~/'$_D' && mkdir ~/'$_D; scp -q scripts/install.sh $_T/tx.cyr $_T/distx/cyrius-$V-x86_64-macos.tar.gz $_T/distx/cyrius-$V-x86_64-macos.tar.gz.sha256 ach:~/$_D/; _rc=0; ssh ach 'CYRIUS_VERSION='$V' D=$HOME/'$_D'; [ -f $D/cyrius-'$V'-x86_64-macos.tar.gz.sha256 ] && mkdir $D/h && HOME=$D/h CYRIUS_HOME=$D/ih CYRIUS_INSTALL_TARBALL=$D/cyrius-'$V'-x86_64-macos.tar.gz sh $D/install.sh >/dev/null 2>&1 && CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/tx.cyr $D/tx.out >/dev/null 2>&1 && (r=0; $D/tx.out || r=$?; [ $r -eq 42 ])' || _rc=$?; rm -rf $_T; ssh ach 'rm -rf ~/'$_D >/dev/null 2>&1 || true; exit $_rc";
     var ach_inst_rc = _co_run_sh(ach_install);
     if (ach_inst_rc == 0) {
         println("  PASS: ach (macOS x86_64/Intel) REAL install -> cyrius build -> exit 42");
@@ -128,7 +131,7 @@ fn _cross_os_selfhost(): i64 {
     fails = fails + _co_selfhost_leg("pi", "pi (Linux aarch64)");
 
     # rv (Linux riscv64, an Orange Pi RV2) — the fifth host, 6.8.1: one compiler source for both hosts, so the
-    # x86_64-built r0 and the board's r1 and r2 are the same bytes.
+    # x86_64-built r0 and the board's r1 and r2 are the same bytes. The leg installs the release archive as well (6.8.4).
     fails = fails + _co_selfhost_leg("rv", "rv (Linux riscv64)");
 
     # cass (Windows x86_64, PE32+) — added v6.0.45, replacing the v6.0.34

@@ -516,6 +516,8 @@ step "4/5" "cross-OS self-host + cross-host platform tcyr: ecb (macOS-arm64) + a
 # ONE mandated pre-tag gate, x86-macho could rot green behind a CI check exactly
 # like macOS-arm64 did for ~9 minors (the found-by-ports incident). The ach recipe
 # has the exit-42 rot-guard + the crossos subdir fires its platform libtest.
+# 6.8.4: the rv leg also installs the riscv64 release archive on the board and works with it (INSTALL_FAIL: rv), because no
+# machine of GitHub's can. The Macs' and Windows' install checks run in CI and in `cyrius audit`. CHANGELOG [6.8.4]
 for H in ecb ach cass pi rv; do
     echo "  --- $H ---"
     if [ "$_RG_PAR" = "1" ]; then

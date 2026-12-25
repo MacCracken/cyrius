@@ -436,8 +436,7 @@ _signed_floor_enforce() {
 case "$ARCH" in
     x86_64|amd64) ARCH="x86_64" ;;
     aarch64|arm64) ARCH="aarch64" ;;
-    # 6.8.2: cyrius writes riscv64 programs, and no release holds a compiler that runs on riscv64. CHANGELOG [6.8.2]
-    riscv64) err "there is no cyrius release for a riscv64 machine yet: install cyrius on x86_64 Linux and build riscv64 programs there, with \`cyrius build --riscv64\`" ;;
+    riscv64) ARCH="riscv64" ;;
     *) err "unsupported architecture: $ARCH" ;;
 esac
 
@@ -450,6 +449,29 @@ case "$OS" in
     mingw*|msys*|cygwin*|windows*) OS_SUFFIX="windows" ;;
     *) err "unsupported OS: $OS (Cyrius targets Linux, macOS, and Windows)" ;;
 esac
+
+# Can this machine build from source? Both ways to do that, --refresh-only and the clone further down, begin with programs
+# for x86_64 Linux: the seed bootstrap/asm and the tracked build/cycc. So the seed is STARTED, and `uname` is not asked: a
+# machine with an x86_64 emulator can build. On empty input the seed writes an ELF header, and that is looked for, not an
+# exit code: busybox's sh reads a program it cannot start as a script. Where there is no seed the answer is yes, and the
+# step that needs it names it. CHANGELOG [6.8.4]
+_seed_starts() {   # _seed_starts <the seed>
+    [ -f "$1" ] || return 0
+    chmod +x "$1" 2>/dev/null || true
+    [ "$("$1" < /dev/null 2>/dev/null | od -An -tx1 -N4 | tr -d ' \n')" = 7f454c46 ]
+}
+# Why it does not start, in the shell's words. On x86_64 Linux "this machine cannot start x86_64 Linux programs" is not the
+# reason, and said so it hid the one there was: a checkout, or the clone in TMPDIR, on a file system mounted noexec.
+_seed_why() {   # _seed_why <the seed>
+    _sw=$( ( "$1" < /dev/null > /dev/null ) 2>&1 | tail -1 ) || true
+    printf '%s' "${_sw:-it started and wrote no program}"
+}
+# Before a directory is made: it had rebuilt what it could, said that cybs "did not assemble", and left an empty slot.
+if [ "$REFRESH_ONLY" -eq 1 ] && ! _seed_starts bootstrap/asm; then
+    [ "${ARCH}-${OS_SUFFIX}" != x86_64-linux ] \
+        || err "--refresh-only: bootstrap/asm, the seed, does not start here: $(_seed_why bootstrap/asm); is this directory on a file system mounted noexec?"
+    err "--refresh-only builds this checkout with bootstrap/asm and build/cycc, which are x86_64 Linux programs, and this machine (${ARCH}-${OS_SUFFIX}) cannot start them. Install a release instead: sh scripts/install.sh"
+fi
 
 # 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. The x86_64 Linux CLI is
 # built with CYRIUS_DCE=1: compaction drops the ~320 stdlib fns it never reaches (~53 KB, -8.9 % at
@@ -481,8 +503,6 @@ if [ "$REFRESH_ONLY" -eq 1 ]; then
     printf "\n${BOLD}Refreshing install snapshot for %s${RESET}\n" "$VERSION"
     _released_slot_guard    # v6.6.4: exits 1 before anything is written (see the contract above)
     _twin_required scripts/cyriusly "$(_parse_release_array bins)"   # 6.7.3: likewise (the cyriusly cmdtools CWD-script bug)
-    mkdir -p "$CYRIUS_HOME/versions/$VERSION/bin"
-    mkdir -p "$CYRIUS_HOME/versions/$VERSION/lib"
 
     _R_BINS=$(_parse_release_array bins)
     _R_CROSS=$(_parse_release_array cross_bins)
@@ -702,6 +722,10 @@ if [ "$REFRESH_ONLY" -eq 1 ]; then
         esac
     done
 
+    # The slot is made here, when every bin is built: a refresh refused above ("nothing was installed") had left an empty
+    # versions/<v>, which `cyriusly list` shows as an installed version. CHANGELOG [6.8.4]
+    mkdir -p "$CYRIUS_HOME/versions/$VERSION/bin"
+    mkdir -p "$CYRIUS_HOME/versions/$VERSION/lib"
     _refreshed=0
     # v6.5.3 — install via temp + ATOMIC RENAME, never `cp` over the file in place,
     # and never let one failure kill the loop.
@@ -881,11 +905,6 @@ info "arch:     ${ARCH}"
 info "home:     ${CYRIUS_HOME}"
 echo ""
 
-# ── Create directory structure ──
-
-mkdir -p "$CYRIUS_HOME"
-mkdir -p "$CYRIUS_HOME/versions/$VERSION/bin"
-
 # ── Download tarball or bootstrap from source ──
 
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${VERSION}"
@@ -912,7 +931,9 @@ installed=0
 # instead of fetching from the release page — used to test the real
 # install flow against a locally-built tarball (and for offline installs).
 _got_tarball=0
-if [ -n "${CYRIUS_INSTALL_TARBALL:-}" ] && [ -f "$CYRIUS_INSTALL_TARBALL" ]; then
+if [ -n "${CYRIUS_INSTALL_TARBALL:-}" ]; then
+    # A path with no file was passed over without a word, and the install went to the network. CHANGELOG [6.8.4]
+    [ -f "$CYRIUS_INSTALL_TARBALL" ] || err "CYRIUS_INSTALL_TARBALL names no file: $CYRIUS_INSTALL_TARBALL"
     info "installing from local tarball: $CYRIUS_INSTALL_TARBALL"
     # the release-integrity hardening item (v6.2.30): if a .sha256 sidecar sits next to the explicit local
     # tarball, verify it fail-closed; absent a sidecar this trusted offline
@@ -995,61 +1016,63 @@ else
 fi
 
 if [ "$_got_tarball" -eq 1 ]; then
-    # Untar into version directory
     tar xzf "$TMPDIR/$TARBALL" -C "$TMPDIR"
     EXTRACTED="$TMPDIR/cyrius-${VERSION}-${ARCH}-${OS_SUFFIX}"
 
-    if [ -d "$EXTRACTED/bin" ]; then
-        # v6.6.1 — per-file atomic install. `cp -r` here overwrote the RUNNING cyriusly
-        # when reinstalling the active version (ETXTBSY). Directories (bin/lib) still
-        # copy recursively; regular files go through the rename path.
-        for _eb in "$EXTRACTED/bin"/*; do
-            [ -e "$_eb" ] || continue
-            if [ -d "$_eb" ]; then
-                cp -r "$_eb" "$CYRIUS_HOME/versions/$VERSION/bin/"
-            else
-                _install_file "$_eb" "$CYRIUS_HOME/versions/$VERSION/bin" 755
+    # The slot versions/<v> is made only when the archive has a bin/ and a lib/. It was made before the download: an
+    # install that stopped left it empty, or with programs and no stdlib, and `cyriusly list` showed <v> as installed.
+    # Over an <v> that was installed, it had already replaced the programs. CHANGELOG [6.8.4]
+    [ -d "$EXTRACTED" ] \
+        || err "${CYRIUS_INSTALL_TARBALL:-$TARBALL} is the archive of another version or another machine: it holds $(tar tzf "$TMPDIR/$TARBALL" | sed 's|^\./||; s|/.*||' | sort -u | tr '\n' ' ')and this install wants cyrius-${VERSION}-${ARCH}-${OS_SUFFIX} (CYRIUS_VERSION names the version)"
+    [ -n "$(ls -A "$EXTRACTED/bin" 2>/dev/null)" ] \
+        || err "release tarball for ${ARCH}-${OS_SUFFIX} has no bin/ — refusing to install a toolchain with no compiler. This is a release-packaging bug; please report it."
+    [ -n "$(ls -A "$EXTRACTED/lib" 2>/dev/null)" ] \
+        || err "release tarball for ${ARCH}-${OS_SUFFIX} has no lib/ — refusing to install a toolchain with no stdlib. This is a release-packaging bug; please report it."
+    mkdir -p "$CYRIUS_HOME/versions/$VERSION/bin"
+
+    # v6.6.1 — per-file atomic install. `cp -r` here overwrote the RUNNING cyriusly
+    # when reinstalling the active version (ETXTBSY). Directories (bin/lib) still
+    # copy recursively; regular files go through the rename path.
+    for _eb in "$EXTRACTED/bin"/*; do
+        [ -e "$_eb" ] || continue
+        if [ -d "$_eb" ]; then
+            cp -r "$_eb" "$CYRIUS_HOME/versions/$VERSION/bin/"
+        else
+            _install_file "$_eb" "$CYRIUS_HOME/versions/$VERSION/bin" 755
+        fi
+    done
+    # macOS ships unsigned cross-built Mach-O binaries; an unsigned
+    # binary is AMFI-SIGKILL'd on first exec. Ad-hoc codesign each at
+    # install time (shell scripts harmlessly fail and are skipped).
+    if [ "$OS_SUFFIX" = "macos" ] && command -v codesign > /dev/null 2>&1; then
+        for _b in "$CYRIUS_HOME/versions/$VERSION/bin"/*; do
+            [ -f "$_b" ] || continue
+            if head -c4 "$_b" | od -An -tx1 | tr -d ' \n' | grep -qiE "cffaedfe|cefaedfe|feedface|feedfacf"; then
+                codesign -s - -f "$_b" 2>/dev/null || warn "codesign failed for $(basename "$_b")"
             fi
         done
-        # macOS ships unsigned cross-built Mach-O binaries; an unsigned
-        # binary is AMFI-SIGKILL'd on first exec. Ad-hoc codesign each at
-        # install time (shell scripts harmlessly fail and are skipped).
-        if [ "$OS_SUFFIX" = "macos" ] && command -v codesign > /dev/null 2>&1; then
-            for _b in "$CYRIUS_HOME/versions/$VERSION/bin"/*; do
-                [ -f "$_b" ] || continue
-                if head -c4 "$_b" | od -An -tx1 | tr -d ' \n' | grep -qiE "cffaedfe|cefaedfe|feedface|feedfacf"; then
-                    codesign -s - -f "$_b" 2>/dev/null || warn "codesign failed for $(basename "$_b")"
-                fi
-            done
-            info "codesigned macOS binaries (ad-hoc)"
-        fi
-        info "binaries installed"
-    else
-        err "release tarball for ${ARCH}-${OS_SUFFIX} has no bin/ — refusing to install a toolchain with no compiler. This is a release-packaging bug; please report it."
+        info "codesigned macOS binaries (ad-hoc)"
     fi
+    info "binaries installed"
 
-    if [ -d "$EXTRACTED/lib" ]; then
-        # v6.0.62: copy the stdlib CONTENTS into a pre-created dir
-        # (mkdir + cp -R src/.) rather than the whole-dir form
-        # (cp -r src dest/). The whole-dir form returned 0 yet left
-        # versions/<v>/lib MISSING on the GitHub macos-15-arm64 runner
-        # (yantra CI, 6.0.59+): install printed "standard library installed"
-        # and succeeded, but `cyrius lib sync` then failed with "snapshot lib
-        # not found". Not reproducible on ecb — a runner-image cp quirk — but
-        # the contents-into-premade-dir pattern is exactly what the downstream
-        # backfill workaround proved works there, and it matches the bin copy
-        # above. Assert non-empty + fail loud so a packaging regression can
-        # never again masquerade as success (the macOS-rot lesson). See
-        # 2026-06-04-macos-install-lib-snapshot-missing-breaks-lib-sync.md.
-        rm -rf "$CYRIUS_HOME/versions/$VERSION/lib"
-        mkdir -p "$CYRIUS_HOME/versions/$VERSION/lib"
-        cp -R "$EXTRACTED/lib/." "$CYRIUS_HOME/versions/$VERSION/lib/"
-        [ -n "$(ls -A "$CYRIUS_HOME/versions/$VERSION/lib" 2>/dev/null)" ] \
-            || err "stdlib snapshot empty after copy from $EXTRACTED/lib — release-packaging/cp bug"
-        info "standard library installed"
-    else
-        err "release tarball for ${ARCH}-${OS_SUFFIX} has no lib/ — refusing to install a toolchain with no stdlib. This is a release-packaging bug; please report it."
-    fi
+    # v6.0.62: copy the stdlib CONTENTS into a pre-created dir
+    # (mkdir + cp -R src/.) rather than the whole-dir form
+    # (cp -r src dest/). The whole-dir form returned 0 yet left
+    # versions/<v>/lib MISSING on the GitHub macos-15-arm64 runner
+    # (yantra CI, 6.0.59+): install printed "standard library installed"
+    # and succeeded, but `cyrius lib sync` then failed with "snapshot lib
+    # not found". Not reproducible on ecb — a runner-image cp quirk — but
+    # the contents-into-premade-dir pattern is exactly what the downstream
+    # backfill workaround proved works there, and it matches the bin copy
+    # above. Assert non-empty + fail loud so a packaging regression can
+    # never again masquerade as success (the macOS-rot lesson). See
+    # 2026-06-04-macos-install-lib-snapshot-missing-breaks-lib-sync.md.
+    rm -rf "$CYRIUS_HOME/versions/$VERSION/lib"
+    mkdir -p "$CYRIUS_HOME/versions/$VERSION/lib"
+    cp -R "$EXTRACTED/lib/." "$CYRIUS_HOME/versions/$VERSION/lib/"
+    [ -n "$(ls -A "$CYRIUS_HOME/versions/$VERSION/lib" 2>/dev/null)" ] \
+        || err "stdlib snapshot empty after copy from $EXTRACTED/lib — release-packaging/cp bug"
+    info "standard library installed"
 
     # v6.0.60: cyrius-init scaffolding templates → versions/<v>/programs/ so the
     # cyrius-init binary finds them via its F_GETPATH-resolved root.
@@ -1070,20 +1093,22 @@ if [ "$_got_tarball" -eq 1 ]; then
 fi
 
 if [ "$installed" -eq 0 ] && [ "$OS_SUFFIX" != "linux" ]; then
-    # The source-bootstrap seed (bootstrap/asm) is a Linux ELF, so the
-    # from-source path only works on Linux. On macOS/Windows we rely on
-    # the published per-OS tarball; if it's missing, fail clearly rather
-    # than running a Linux binary that can't execute here.
-    err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} (and source-bootstrap is Linux-only). Check the release assets for this tag, or build on a Linux host."
+    # What a source install builds are Linux programs, so macOS and Windows have the published archive alone.
+    err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and a source install runs on x86_64 Linux only. Check the release assets for this tag."
+fi
+if [ "$installed" -eq 0 ] && [ "$ARCH" = riscv64 ] && ! _version_ge "$VERSION" 6.8.4; then
+    # Before the signature rule below, which would call an archive that never was a stripped one.
+    err "there is no Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX}: the first release that has one is 6.8.4. Ask for that one or a later one: CYRIUS_VERSION=6.8.4 sh install.sh"
 fi
 
 if [ "$installed" -eq 0 ]; then
     # No tarball — bootstrap from source.
     # ⛔ 6.6.20 (SEC-07): the SAME rule as a stripped signature, BEFORE anything is cloned. Every
-    # signed-era release publishes its x86_64- and aarch64-linux tarballs (release.yml's publish
-    # job needs both builds), so with a trusted verifier present a tarball that cannot be fetched
-    # for a release at or above 6.2.31 was stripped — and this branch cloned the tag and ran its
-    # bootstrap/bootstrap.sh with no signature or floor check at all. Measured: cyrsign in
+    # signed-era release publishes its x86_64- and aarch64-linux tarballs, and since 6.8.4 its
+    # riscv64-linux one (release.yml's publish job needs the three builds), so with a trusted
+    # verifier present a tarball that cannot be fetched for a release at or above 6.2.31 was
+    # stripped — and this branch cloned the tag and ran its bootstrap/bootstrap.sh with no
+    # signature or floor check at all. Measured: cyrsign in
     # $CYRIUS_HOME/bin, signed-since 6.6.19, CYRIUS_VERSION=6.6.19, every download 404 -> "no
     # prebuilt release found", `git clone --branch 6.6.19`, the clone's bootstrap.sh RAN, the
     # verifier never called. The TOFU floor guards the no-verifier case, as on the tarball path.
@@ -1098,9 +1123,20 @@ if [ "$installed" -eq 0 ]; then
     # clone silently fell back to `git clone --depth 1` (the default branch /
     # untrusted HEAD), so a missing/renamed/force-pushed tag installed `main`
     # instead of the requested release. A tag-clone failure is now fatal.
+    # 6.8.4: where no x86_64 Linux program starts, neither the tag nor git helps, and the line named nothing that does. The
+    # clone's seed cannot be asked before there is a clone, so every other machine is told what to do if it cannot.
+    # CHANGELOG [6.8.4]
+    _no_clone=""
+    [ "$ARCH" = x86_64 ] || _no_clone=" A source install also needs a machine that starts x86_64 Linux programs. Where this one cannot, try again later, or ask for a release that has an archive for ${ARCH}-${OS_SUFFIX}: CYRIUS_VERSION=<version> sh install.sh"
     git clone --depth 1 --branch "$VERSION" "https://github.com/${REPO}.git" cyrius 2>/dev/null \
-        || err "could not clone tag ${VERSION} from ${REPO} (refusing to fall back to the default branch — untrusted HEAD). Verify the tag exists."
+        || err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and could not clone tag ${VERSION} from ${REPO} (refusing to fall back to the default branch — untrusted HEAD). Verify the tag exists, and that git is installed.${_no_clone}"
     cd cyrius
+    # Asked of the clone's own seed, before anything in the clone runs (see _seed_starts). Through 6.8.3 this went on to
+    # "Exec format error" from bootstrap.sh. CHANGELOG [6.8.4]
+    [ "$ARCH" != x86_64 ] || _seed_starts bootstrap/asm \
+        || err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and the source install stops: bootstrap/asm, the seed, does not start in the clone: $(_seed_why bootstrap/asm); is $(dirname "$_INSTALL_STAGE") on a file system mounted noexec? Another place for the clone: TMPDIR=<directory> sh install.sh"
+    _seed_starts bootstrap/asm \
+        || err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and this machine cannot build it: a source install begins with bootstrap/asm and build/cycc, which are x86_64 Linux programs. Try again, or ask for a release that has an archive for ${ARCH}-${OS_SUFFIX}: CYRIUS_VERSION=<version> sh install.sh"
 
     sh bootstrap/bootstrap.sh
     chmod +x build/cycc
@@ -1193,7 +1229,8 @@ if [ "$installed" -eq 0 ]; then
         fi
     fi
 
-    # Copy binaries
+    # Copy binaries. The slot is made here, when there is something to put in it.
+    mkdir -p "$CYRIUS_HOME/versions/$VERSION/bin"
     for bin in $_BINS $_CROSS_BINS; do
         if [ -x "./build/$bin" ]; then
             _install_file "./build/$bin" "$CYRIUS_HOME/versions/$VERSION/bin" 755

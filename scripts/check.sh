@@ -2097,15 +2097,21 @@ _chk_gate "$ROOT/tests/gates/toolchain/tarball_inputs_exist.sh"
 # scripts/release-scripts.sh, which fails on a listed entry it cannot find (the user's D4).
 _chk_gate "$ROOT/tests/gates/toolchain/macos_tarball_ships_release_scripts.sh"
 
-# 6.7.14 — all four POSIX tarball builders (release.yml's x86_64 and aarch64 Linux steps, both
-# macOS builders) stage [release] scripts through that one helper: the aarch64 step shipped none
-# (no `cyrius repl` on a binary install), and the x86_64 step carried its own parse. Static.
+# 6.7.14 — every POSIX tarball builder (release.yml's x86_64 and aarch64 Linux steps, both macOS
+# builders, and since 6.8.4 the riscv64 Linux one) stages [release] scripts through that one helper:
+# the aarch64 step shipped none (no `cyrius repl` on a binary install), and the x86_64 step carried
+# its own parse. Static.
 _chk_gate "$ROOT/tests/gates/toolchain/release_tarballs_ship_release_scripts.sh"
 
 # 6.7.14 — the aarch64-linux tarball ships every [release] bin, built for aarch64 (the user's D59):
 # release.yml's aarch64 step, run in a scratch checkout, ships each bin but cybs as an AArch64 ELF
 # (it shipped cycc, cyrsign, cyrius-init and the cyriusly script: no `cyrius` CLI on an ARM install).
 _chk_gate "$ROOT/tests/gates/toolchain/aarch64_tarball_ships_release_bins.sh"
+
+# 6.8.4 — the riscv64 Linux archive, from its one builder: it holds every [release] bin for riscv64, install.sh installs it
+# into a toolchain that works (under qemu), and an install that cannot be done says why and leaves no slot: no archive, a
+# machine that cannot start the seed, an archive with no bin/ or no lib/.
+_chk_gate "$ROOT/tests/gates/toolchain/riscv64_tarball_installs.sh"
 
 # 6.7.14 — scripts/cyrius-watch.sh builds through `cyrius build` (the user's D60): the bare
 # `cat | cycc` it ran failed an entry-relative include, hid the diagnostic, emptied the output on
@@ -2133,6 +2139,7 @@ _chk_gate "$ROOT/tests/gates/concurrency/thread_stack_no_huge_page.sh"
 # "6.6.2" stdlib was 6.6.3's byte for byte and "6.6.3"'s cross-compilers were built two
 # commits before the tag. The guard refuses when tag exists ∧ tree drifted ∧ destination
 # live; `scripts/verify-store.sh` audits every tagged slot against its tag (+ `--restore`).
+# 6.8.4: a slot of another machine's programs (an ELF that is not x86_64, a Mach-O) is not judged by them, and not restored.
 # ⚠ Runs entirely in a mktemp mini-repo against a mktemp store — never the live ~/.cyrius.
 _chk_gate "$ROOT/tests/gates/toolchain/released_slot_written_from_tag.sh"
 
@@ -2999,6 +3006,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/cyriusly_version_operand_refused.sh"
 # cross_bins (its `cc5_` loop never matched; install.sh owns them), and installs the default build
 # whatever compile-mode switch the shell holds (an inherited CYRIUS_BOUNDS=1 installed a bounds
 # cyrfmt). A git-archive copy, throwaway HOME / CYRIUS_HOME.
+# 6.8.4: on a machine that cannot start the seed, both setups and bootstrap.sh refuse in one line and build nothing.
 _chk_gate "$ROOT/tests/gates/toolchain/cyriusly_setup_bootstrap_and_env.sh"
 # 6.7.12 — `cyrius package` refuses a missing [build] entry by name (rc 1, `error: no such file:
 # <entry>`, no build/ created): it skipped the compile, printed `package ready: build/<out>` and

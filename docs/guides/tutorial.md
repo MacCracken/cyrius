@@ -6,7 +6,7 @@
 curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | sh
 ```
 
-Or build from source:
+Or build from source, on x86_64 Linux (the seed is a program for it):
 
 ```sh
 git clone https://github.com/MacCracken/cyrius.git

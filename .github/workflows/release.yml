@@ -288,6 +288,26 @@ jobs:
           name: release-aarch64
           path: dist/
 
+  # ── Build riscv64 ──
+  # One script builds the archive, here, in CI's riscv64 job and on the release gate's rv leg, so what they install is
+  # what ships. No emulator: every program in it is written by the cross compiler. CHANGELOG [6.8.4]
+  build-riscv64:
+    name: Build riscv64
+    needs: [ci]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned 2026-10-07, latest stable)
+
+      - name: Build riscv64 tarball
+        run: |
+          chmod +x build/cycc
+          sh scripts/build-linux-riscv64-tarball.sh dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (pinned 2026-10-07, latest stable)
+        with:
+          name: release-riscv64
+          path: dist/
+
   # ── Build macOS x86_64 (Mach-O) ──
   build-macos:
     name: Build macOS x86_64
@@ -378,7 +398,7 @@ jobs:
   # ── Create GitHub Release ──
   release:
     name: Create GitHub Release
-    needs: [build-x86, build-aarch64, build-macos, build-macos-arm64, build-windows]
+    needs: [build-x86, build-aarch64, build-riscv64, build-macos, build-macos-arm64, build-windows]
     runs-on: ubuntu-26.04
     # ⛔ The ONE job that holds the signing key (CYRIUS_RELEASE_SK) runs in the `release`
     # environment, so a tag push alone cannot reach the key: the maintainer's required-reviewer
@@ -400,6 +420,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (pinned 2026-10-07, latest stable)
         with:
           name: release-aarch64
+          path: dist/
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (pinned 2026-10-07, latest stable)
+        with:
+          name: release-riscv64
           path: dist/
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2 (pinned 2026-10-07, latest stable)

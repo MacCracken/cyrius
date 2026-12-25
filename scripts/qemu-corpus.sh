@@ -17,13 +17,11 @@
 # src/main_<arch>.cyr of this tree, and the files are graded by the program that grades them on the board,
 # scripts/cross-os-libtest-runner.sh: the exit code, the assertion summary, a skip by name, a limit of time.
 #
-# A TEST THAT STARTS A PROGRAM. qemu-user runs one process. When the test starts another riscv64 program, or itself, the
-# kernel gets the exec and refuses it (ENOEXEC) unless a binfmt_misc entry names qemu for it. Such an entry is the
-# host's and needs root. Since Linux 6.7 a user namespace can have binfmt_misc entries of its own, so each job gets one,
-# with no root and no change to the host. A second namespace inside gives the tests this user's own uid: as uid 0 the
-# rows that expect EACCES change. Where the system refuses that (Ubuntu does), the host's own entry serves, when there is
-# one that keeps argv[0] (package qemu-user-binfmt): the jobs then run as plain processes. With neither the script ends
-# with 77. It never runs without an entry, which would report every such test as a defect of the target.
+# A TEST THAT STARTS A PROGRAM. qemu-user runs one process: the kernel refuses the exec of another riscv64 program
+# (ENOEXEC) unless a binfmt_misc entry names qemu for it. scripts/qemu-ns.sh gives each job a namespace with an entry of
+# its own, with no root, or takes the host's entry where the system refuses that. With neither the script ends with 77. It
+# never runs without an entry, which would report every such test as a defect of the target. Each job runs as this user's
+# own uid: as uid 0 the rows that expect EACCES change.
 #
 # A TEST THAT MEASURES TIME. An emulated program beside others, on a slow machine, can miss a time that it meets on any
 # hardware. So a file marked `# corpus: serial`, which the corpus gates run alone after their pool, runs alone after the
@@ -63,11 +61,7 @@ _usage() {
 _cannot() { echo "SKIP: qemu-corpus: $1"; exit 77; }
 
 ARCH=${1:-}
-case $ARCH in
-    riscv64) EM='\xf3' ;;
-    aarch64) EM='\xb7' ;;
-    *) _usage ;;
-esac
+case $ARCH in riscv64 | aarch64) ;; *) _usage ;; esac
 shift
 WHAT=""
 for a in "$@"; do
@@ -133,36 +127,8 @@ N=$(grep -c . "$D/sel")
 [ "$N" -gt 0 ] || _usage "nothing to run in ${WHAT:-tests/tcyr}"
 
 # ── can this box do it ──
-QEMU=$(command -v "qemu-$ARCH" || command -v "qemu-$ARCH-static") || _cannot "qemu-$ARCH is not installed (package qemu-user)"
-command -v unshare > /dev/null 2>&1 || _cannot "unshare is not installed (package util-linux)"
-# The entry, as the kernel reads it: the \x escapes are text. An ELF file of 64 bits for this machine, of either type a
-# program has (2, or 3 for a position-independent one). P: the program's argv[0] is what the caller of exec gave, not
-# the path it was started by.
-printf '%s' ":qemu-$ARCH:M::\\x7fELF\\x02\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00$EM\\x00:\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\x00\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xff\\xfe\\xff\\xff\\xff:$QEMU:P" > "$D/entry"
-
-# _in_job <job dir> <command...>: run it in the job's namespaces, from the job's copy of the tree (at /mnt there: the
-# job's /tmp hides the directory itself when the scratch is under /tmp). It does not return. With NS empty there is no
-# namespace, and the command runs in the copy as it is.
-NS="unshare --user --map-root-user --mount --pid --fork --kill-child --mount-proc"
-_in_job() {
-    _ij_dir=$1; shift
-    # shellcheck disable=SC2086 # NS is words, or nothing
-    exec $NS sh -c '
-        if [ "$5" = "" ]; then cd "$2" || exit 77; shift 5; exec "$@"; fi
-        mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc && cat "$1" > /proc/sys/fs/binfmt_misc/register \
-            && mount --bind "$2" /mnt && mount --bind "$2/tmp" /tmp && cd /mnt || exit 77
-        u=$3; g=$4; shift 5
-        exec unshare --user --map-user="$u" --map-group="$g" "$@"' sh "$D/entry" "$_ij_dir" "$(id -u)" "$(id -g)" "$NS" "$@"
-}
-mkdir -p "$D/probe/tmp"
-if ! ( _in_job "$D/probe" true ) > "$D/probe.out" 2>&1; then
-    he=/proc/sys/fs/binfmt_misc/qemu-$ARCH
-    grep -qx enabled "$he" 2> /dev/null && grep -q '^flags: [A-Z]*P' "$he" \
-        || _cannot "this system refuses a user namespace with a binfmt_misc entry of its own (Linux 6.7 has them): $(head -1 "$D/probe.out"); and it has no entry $he that keeps argv[0] (package qemu-user-binfmt)"
-    NS=""
-    QEMU=$(sed -n 's/^interpreter //p' "$he")
-    echo "  this system refuses the jobs a namespace: they run as plain processes, on the host's own entry $he"
-fi
+. "$ROOT/scripts/qemu-ns.sh"
+qemu_ns_setup "$ARCH" "$D" || _cannot "$QEMU_NS_WHY"
 
 # ── the rows of the list for this architecture and this qemu: <how>|<file>|<why> ──
 # A version that cannot be read is taken for a new one: nothing more is excused.
@@ -189,7 +155,7 @@ _job() {
     mkdir -p "$D/$1/tmp" && chmod 1777 "$D/$1/tmp" && cp -r src lib tests cbt programs VERSION "$D/$1/" \
         && cp "$D/cc" "$D/$1/_cc" && cp scripts/cross-os-libtest-runner.sh "$D/$1/_run.sh" && cp "$2" "$D/$1/_list" \
         || { echo "FAIL: qemu-corpus: cannot copy the tree to $D/$1"; exit 1; }
-    LT_LIST=_list _in_job "$D/$1" sh _run.sh ./_cc 0 "" . "$ARCH" > "$D/$1/out" 2>&1 &
+    LT_LIST=_list qemu_ns_exec "$D/$1" sh _run.sh ./_cc 0 "" . "$ARCH" > "$D/$1/out" 2>&1 &
     PIDS="$PIDS $!"
 }
 # _report <name>: what the job said. P, F and S grow; its failures go to <D>/failed, `<file> <what the runner adds>`.

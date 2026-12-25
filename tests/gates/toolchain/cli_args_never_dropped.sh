@@ -41,7 +41,7 @@
 #   * axis 13 does the same for cyriusly and ark, from their own dispatch fns;
 #   * axis 14's expected argument count is `seq`'s, and axis 15 reads the tool list
 #     out of cbt/ and (15b, 6.7.16) the [release] bins list out of cyrius.cyml, and
-#     reads what ships out of the tarballs the three builders actually produce.
+#     reads what ships out of the tarballs the four builder scripts actually produce.
 #
 # HERMETIC. Everything is built from this tree with $CYCC (default ./build/cycc) into a throwaway
 # CYRIUS_HOME, AND HOME is a throwaway whose .cyrius is that same directory. Until 6.6.16
@@ -836,7 +836,7 @@ echo "axis 15 — Windows: every sibling tool resolves through the .exe-aware _t
 BYPASS=$(grep -n 'make_path(_tools_dir' $(find cbt -name '*.cyr' | LC_ALL=C sort) | grep -v ':[0-9]*:[[:space:]]*#' || true)
 check "tool lookups in cbt/ that bypass _tool_path (the .exe arm)" 0 "$(printf '%s' "$BYPASS" | grep -c . || true)"
 [ -n "$BYPASS" ] && printf '%s\n' "$BYPASS" | sed 's/^/    /'
-echo "axis 15b — every cyrius.cyml [release] bins entry ships in the macOS and Windows tarballs, built for the target:"
+echo "axis 15b — every cyrius.cyml [release] bins entry ships in the macOS, Windows and riscv64 Linux tarballs, built for the target:"
 # ── 6.7.16 — THE TARBALLS SHIP THE MANIFEST. Every cyrius.cyml [release] bins entry is shipped by
 # each of build-macos-arm64-tarball.sh, build-macos-x86-tarball.sh and build-windows-tarball.sh, or
 # exempted HERE with a reason (REL_EXEMPT_*). Those builders built a HAND list (cyrfmt cyrlint cyrdoc
@@ -846,10 +846,10 @@ echo "axis 15b — every cyrius.cyml [release] bins entry ships in the macOS and
 # ship every [release] bin, built for aarch64; the macOS / Windows jobs on the manifest kept by 6.7.17's D84). They now build the list through
 # scripts/release-bins.sh. The census before this one read the builders' TEXT (a `for tool in` line,
 # a `/bin/<t>` name), which cannot see a helper that skips an entry or a later line that overwrites
-# one; so the three builders are RUN here (in parallel) and their tarballs unpacked. An entry counts
+# one; so the builder scripts (four since 6.8.4's riscv64 Linux) are RUN here (in parallel) and their tarballs unpacked. An entry counts
 # as shipped when bin/<entry> (bin/<entry>.exe on Windows) is there, executable, and an image for that
 # target, read from its bytes here (Mach-O: magic cffaedfe + cputype; PE: MZ, "PE\0\0" at e_lfanew,
-# machine 0x8664) — not by asking the helper. The manifest is parsed with sed/grep, not the helper's
+# machine 0x8664; riscv64: a 64-bit ELF, e_machine 0xf3) — not by asking the helper. The manifest is parsed with sed/grep, not the helper's
 # awk. An exemption naming no manifest entry, or an exempted entry the tarball ships after all, is
 # stale and FAILS. The delegated tools (_tool_path, above) are held to the same unpacked bin/ (v6.6.5's
 # round-3 review: cyaudit and cyrius_api_surface were missing from all three, so `cyrius vet`, `deny`
@@ -864,6 +864,9 @@ TOOL_EXEMPT_windows_cycc_aarch64='Windows: the tarball ships no aarch64 cross-co
 TOOL_EXEMPT_macos_arm64_cycc_riscv64='arm64 macOS: its CLI refuses --riscv64'
 TOOL_EXEMPT_macos_x86_64_cycc_riscv64='Intel macOS: its CLI refuses --riscv64'
 TOOL_EXEMPT_windows_cycc_riscv64='Windows: its CLI refuses --riscv64'
+# 6.8.4: the riscv64 archive has what aarch64's has (a1): cycc writes riscv64 itself, and cycc_cx is the one other compiler
+TOOL_EXEMPT_linux_riscv64_cycc_aarch64='riscv64 Linux: its CLI refuses --aarch64'
+TOOL_EXEMPT_linux_riscv64_cycc_riscv64='riscv64 Linux: its cycc writes riscv64'
 RBINS=$(sed -n '/^\[release\]/,/^\[/p' cyrius.cyml | grep -E '^bins[[:space:]]*=' | grep -oE '"[^"]+"' | tr -d '"' | tr '\n' ' ' || true)
 check "the manifest's [release] bins read here (>= 15 entries)" yes "$([ "$(echo $RBINS | wc -w)" -ge 15 ] && echo yes || echo no)"
 for ex in $(set | sed -n 's/^REL_EXEMPT_\([A-Za-z0-9_]*\)=.*/\1/p'); do
@@ -879,6 +882,7 @@ _img_ok() {
     case "$1" in
         macos-arm64)  [ "$(_hx "$2" 0 8)" = cffaedfe0c000001 ] ;;
         macos-x86_64) [ "$(_hx "$2" 0 8)" = cffaedfe07000001 ] ;;
+        linux-riscv64) [ "$(_hx "$2" 0 5)$(_hx "$2" 18 2)" = 7f454c4602f300 ] ;;
         windows)
             [ "$(_hx "$2" 0 2)" = 4d5a ] || return 1
             _lf=$(od -An -tu4 -j60 -N4 "$2" | tr -d ' \n')
@@ -898,17 +902,18 @@ else
     cp -r scripts src lib cbt programs VERSION LICENSE cyrius.cyml "$TBR/"
     cp "$CC" "$TBR/build/cycc" && chmod +x "$TBR/build/cycc"
     TBP=""
-    for k in macos-arm64 macos-x86 windows; do
+    for k in macos-arm64 macos-x86 windows linux-riscv64; do
         mkdir -p "$T/tb_$k"
         ( sh "$TBR/scripts/build-$k-tarball.sh" "$T/tb_$k/dist" > "$T/tb_$k/out" 2>&1; echo $? > "$T/tb_$k/rc" ) &
         TBP="$TBP $!"
     done
     for p in $TBP; do wait "$p" || true; done
-    for k in macos-arm64 macos-x86 windows; do
+    for k in macos-arm64 macos-x86 windows linux-riscv64; do
         case "$k" in
             macos-arm64) tg=macos-arm64;  st="cyrius-$V-aarch64-macos";  ext="" ;;
             macos-x86)   tg=macos-x86_64; st="cyrius-$V-x86_64-macos";   ext="" ;;
             windows)     tg=windows;      st="cyrius-$V-x86_64-windows"; ext=".exe" ;;
+            linux-riscv64) tg=linux-riscv64; st="cyrius-$V-riscv64-linux"; ext="" ;;
         esac
         sc="build-$k-tarball.sh"
         trc=$(cat "$T/tb_$k/rc" 2>/dev/null || echo none)

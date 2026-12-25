@@ -7841,7 +7841,12 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > compilers from it, so every stage execs an x86-64 Linux ELF. On ecb / ach / pi it used to
 > die on that exec with `error: cycc compile failed` — a message about the compiler for a
 > problem that is about the verb; it now refuses by name, before printing any progress, and
-> names the fork this host's compiler IS built from. Pinned by
+> names the fork this host's compiler IS built from. Since 6.8.4 it also names the command that builds
+> it, the installed compiler over that fork (it was `./build/cycc`, which does not start there), and
+> `self` and `soak` refuse the same way in a cyrius checkout whose `build/cycc` is the tracked x86-64
+> one: `"/home/you/.cyrius/bin/cycc" < src/main_riscv64.cyr > cycc.new` (the line for Apple Silicon signs
+> the file too, for an unsigned program is killed there). With that file, executable, in the place of
+> `build/cycc` (on Windows beside it, as `build/cycc.exe`), both check this machine's compiler. Pinned by
 > `tests/gates/toolchain/pulsar_is_x86_linux_host_verb.sh`.
 >
 > ⚠ **The CLI's self-builds ignore the compile-mode switches** (6.7.11). `pulsar` (every stage,
@@ -12148,6 +12153,16 @@ sh tests/gates/memory/heapmap.sh              # Heap map overlap detection
 qemu-system-x86_64 -kernel build/kernel -serial stdio -display none
 ```
 
+The seed, and everything that is built from it, is an x86_64 Linux program. On a machine that cannot start one,
+`bootstrap/bootstrap.sh`, `cyriusly setup` and `scripts/install.sh --refresh-only` refuse in one line, build nothing and
+name what works there: install a release (6.8.4; they ended in `Exec format error`, bootstrap.sh with an empty
+`build/cybs` left). They start the seed to find out, so a machine with an x86_64 emulator builds as an x86_64 one does. The
+installed compiler builds the checkout's own compiler for that machine:
+
+```sh
+~/.cyrius/bin/cycc < src/main_riscv64.cyr > cycc.new      # riscv64 Linux; which source is whose: see `self` and `soak` above
+```
+
 ### Executable size and W^X
 
 A Linux executable is W^X by default (v6.3.12): the code is one `R E` `PT_LOAD` and the data
@@ -13323,7 +13338,7 @@ error: --agnos is not available from the Windows CLI: cycc.exe emits PE only (bu
 error: --agnos is not available from the macOS CLI: cycc emits Mach-O only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build agnos / x86_64 bare-metal images on x86_64 Linux)
 error: --aarch64 is not available from the riscv64 Linux CLI: its cycc emits riscv64 only (build aarch64 programs on x86_64 or aarch64 Linux)
-error: --riscv64 is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 programs on x86_64 Linux)
+error: --riscv64 is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 programs on x86_64 or riscv64 Linux)
 ```
 
 ⚠ Before 6.7.11 they accepted the flag, built the host format, printed `OK` and exited 0

@@ -160,21 +160,70 @@ fn _pulsar_host_is_x86_linux(): i64 {
     return 0;
 }
 
+# The command that builds this checkout's compiler on a host that cannot start the tracked build/cycc: the INSTALLED
+# compiler over this host's own source. The refusals said `cat <source> | ./build/cycc`, which is the program that does
+# not start there. In quotes, for a home with a space in it and for cmd.exe, which reads a bare `/` in a program's path
+# as an option. Apple Silicon kills an unsigned program, so its line signs what it wrote. CHANGELOG [6.8.4]
+fn _own_cc_command(): i64 {
+    var cc = make_path(_home, "bin/cycc");
+    var to = " > cycc.new\n";
+    #ifdef CYRIUS_TARGET_WIN
+    cc = make_path(_home, "bin/cycc.exe");
+    to = " > cycc.new.exe\n";
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    to = " > cycc.new && codesign -s - -f cycc.new\n";
+    #endif
+    #endif
+    _ew("    \"");
+    _ew(cc);
+    _ew("\" < ");
+    _ew(_self_host_src());
+    _ew(to);
+    if (file_exists(cc) == 0) { _ew("  no compiler is installed there yet: install a release first\n"); }
+    return 0;
+}
+
+# 1 when `cc` is a checkout's tracked ./build/cycc on a host that is not x86_64 Linux: `find_tools` takes that file before
+# the installed compiler, and it is an x86_64 Linux program (an ELF image whose machine is 62). 0 for a build/cycc that is
+# the host's own. On Windows cmd.exe starts build/cycc.exe for that name, so one that is there is the host's own.
+# CHANGELOG [6.8.4]
+fn _cc_is_foreign(cc): i64 {
+    if (cc == 0 || _pulsar_host_is_x86_linux() == 1) { return 0; }
+    if (streq(cc, "./build/cycc") == 0) { return 0; }
+    #ifdef CYRIUS_TARGET_WIN
+    if (file_exists("./build/cycc.exe") == 1) { return 0; }
+    #endif
+    var h[24];
+    if (file_read_all(cc, &h, 20) != 20) { return 0; }
+    if (load32(&h) != 0x464C457F || load16(&h + 18) != 62) { return 0; }
+    return 1;
+}
+
+# What to do about it, under the error that names it.
+fn _own_cc_hint(): i64 {
+    var how = "  build that one with the installed compiler and put it, executable, in place of build/cycc:\n";
+    #ifdef CYRIUS_TARGET_WIN
+    how = "  build that one with the installed compiler and put it beside it, as build/cycc.exe:\n";
+    #endif
+    _ew(how);
+    return _own_cc_command();
+}
+
 fn _pulsar_refuse_host(): i64 {
     _err("pulsar is an x86-64 Linux-host verb and this is not an x86-64 Linux host");
     var m1 = "  it rebuilds the TRACKED x86-64 Linux build/cycc from src/main.cyr and then the\n";
     var m2 = "  x86-hosted cross compilers from it, so every stage execs an x86-64 Linux ELF.\n";
     var m3 = "  the compiler here is built from ";
-    var m4 = " — rebuild it directly instead:\n    cat ";
-    var m5 = " | ./build/cycc > cycc.new\n";
+    var m4 = " — the installed one builds it:\n";
     var fk = _self_host_src();
     sys_write(STDERR_FD, m1, strlen(m1));
     sys_write(STDERR_FD, m2, strlen(m2));
     sys_write(STDERR_FD, m3, strlen(m3));
     sys_write(STDERR_FD, fk, strlen(fk));
     sys_write(STDERR_FD, m4, strlen(m4));
-    sys_write(STDERR_FD, fk, strlen(fk));
-    sys_write(STDERR_FD, m5, strlen(m5));
+    _own_cc_command();
     return 1;
 }
 

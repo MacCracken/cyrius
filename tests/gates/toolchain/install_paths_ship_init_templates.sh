@@ -35,8 +35,8 @@
 #   7  (6.8.2) no archive has the dlopen helper (it is C), and a source install has left its clone by the time it is
 #      looked for: both said nothing, and lib/fdlopen.cyr and the libssl backend of lib/tls.cyr then failed. On x86_64
 #      Linux each prints one line: what is missing, what needs it, the command that builds it, which lib/fdlopen.cyr
-#      names too, and which works in this tree. None where a helper is there already, or for arm64 macOS and aarch64 Linux
-#      (a stub uname), which have none
+#      names too, and which works in this tree. None where a helper is there already, or for arm64 macOS, aarch64 Linux
+#      and riscv64 Linux (a stub uname), which have none
 # "Equal" is `diff -r` against programs/cyrius-init-templates, whose file count is floored so an
 # empty tree cannot read green.
 #
@@ -166,6 +166,16 @@ cp -R "$S1" "$W/t1/a64/cyrius-9.9.9-aarch64-linux"
 ( cd "$W/t1/a64" && tar czf "$W/t1/a64.tar.gz" cyrius-9.9.9-aarch64-linux ) || { echo "FAIL: $NAME — cannot build the aarch64 Linux tarball"; exit 1; }
 XPATH="$W/unamebin2" inst "$W/t1/cwd" "$W/h9" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/a64.tar.gz" sh "$ROOT/scripts/install.sh"
 helper "aarch64 Linux" 0
+# and riscv64 Linux (6.8.4): the slot has the templates, the list its programs, and no line on the helper
+mkdir -p "$W/unamebin3" "$W/t1/rv"
+printf '#!/bin/sh\ncase "${1:-}" in -m) echo riscv64 ;; *) echo Linux ;; esac\n' > "$W/unamebin3/uname"; chmod +x "$W/unamebin3/uname"
+cp -R "$S1" "$W/t1/rv/cyrius-9.9.9-riscv64-linux"
+rm -f "$W/t1/rv/cyrius-9.9.9-riscv64-linux/bin/cycc_riscv64"; cp "$S1/bin/cycc" "$W/t1/rv/cyrius-9.9.9-riscv64-linux/bin/cycc_cx"
+( cd "$W/t1/rv" && tar czf "$W/t1/rv.tar.gz" cyrius-9.9.9-riscv64-linux ) || { echo "FAIL: $NAME — cannot build the riscv64 Linux tarball"; exit 1; }
+XPATH="$W/unamebin3" inst "$W/t1/cwd" "$W/h11" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/rv.tar.gz" sh "$ROOT/scripts/install.sh"
+shipped "axis 1 (riscv64 Linux)" "$W/h11" && echo "  ok axis 1 (riscv64 Linux): the templates are in versions/<v>/programs"
+listed "riscv64 Linux" "$W/h11" riscv64
+helper "riscv64 Linux" 0
 if command -v script > /dev/null 2>&1 && command -v bash > /dev/null 2>&1 && [ "$OSS" = linux ]; then
     inst "$W/t1/cwd" "$W/h6" CYRIUS_VERSION=9.9.9 CYRIUS_INSTALL_TARBALL="$W/t1/tb.tar.gz" TERM=xterm \
         script -qec "bash '$ROOT/scripts/install.sh'" /dev/null

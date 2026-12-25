@@ -3,8 +3,9 @@
 #
 # WHY. qemu-user runs one process: a test that starts another riscv64 program, or itself, has its exec refused by the
 # kernel, and 21 of the files riscv64 compiled at 6.8.1 failed here for that alone. The script gives each job a user
-# namespace with a binfmt_misc entry of its own. What else qemu cannot do is a list in the script, and a list that hides
-# failures is worth nothing: a name on it whose file does not fail must turn the run red.
+# namespace with a binfmt_misc entry of its own (scripts/qemu-ns.sh, whose mutants are here too). What else qemu cannot do
+# is a list in the script, and a list that hides failures is worth nothing: a name on it whose file does not fail must turn
+# the run red.
 #
 # HOW. A small checkout in this gate's scratch: this tree's src/, lib/, the script and the runner, and a corpus of its own,
 # whose files are named as the script's list names them where a row needs a listed name. $CYCC (default build/cycc) builds
@@ -31,18 +32,18 @@
 #
 # 77, by name, without qemu-riscv64 or where the system refuses the namespace.
 # CHANGELOG [6.8.2]
-# mutant: entry_not_registered scripts/qemu-corpus.sh _in_job "cat \"$1\" > /proc/sys/fs/binfmt_misc/register" => "true" -> "row A3"
-# mutant: argv0_is_the_path scripts/qemu-corpus.sh - ":$QEMU:P\"" => ":$QEMU:\"" -> "row A3"
+# mutant: entry_not_registered scripts/qemu-ns.sh qemu_ns_exec "cat \"$1\" > /proc/sys/fs/binfmt_misc/register" => "true" -> "row A3"
+# mutant: argv0_is_the_path scripts/qemu-ns.sh - ":$QEMU:P\"" => ":$QEMU:\"" -> "row A3"
 # mutant: list_means_ignore scripts/qemu-corpus.sh - "&& ! grep -q \"^$f \" \"$D/first\"; then" => "&& false; then" -> "row A5"
 # mutant: list_hides_no_build scripts/qemu-corpus.sh - "if [ -n \"$why\" ] && \"$D/cc\" < \"tests/tcyr/$f\" > /dev/null 2>&1; then" => "if [ -n \"$why\" ]; then" -> "row D1"
-# mutant: no_pid_namespace scripts/qemu-corpus.sh - " --pid --fork --kill-child --mount-proc" => "" -> "row B3"
+# mutant: no_pid_namespace scripts/qemu-ns.sh - " --pid --fork --kill-child --mount-proc" => "" -> "row B3"
 # mutant: timing_is_known scripts/qemu-corpus.sh - "if [ -s \"$D/failed\" ]; then note=" => "if false; then note=" -> "row C2"
 # mutant: any_file_excused scripts/qemu-corpus.sh - "elif grep -qE \"$_TIMED\" \"tests/tcyr/$f\"; then" => "elif true; then" -> "row C3"
 # mutant: serial_in_the_pool scripts/qemu-corpus.sh - "xargs grep -l '^# corpus: serial' /dev/null < \"$D/sel\" > \"$D/serial\"" => ": > \"$D/serial\"" -> "row C4"
 # mutant: reason_not_shown scripts/qemu-corpus.sh - "grep 'FAIL' \"$D/again$AGAIN/_ltout\" 2> /dev/null; }" => "true; }" -> "row A7"
-# mutant: runs_without_the_entry scripts/qemu-corpus.sh - "    || _cannot \"this system refuses" => "    || echo \"this system refuses" -> "row E1"
-# mutant: host_entry_not_used scripts/qemu-corpus.sh - "    NS=\"\"\n" => "    _cannot no\n" -> "row E4"
-# mutant: host_entry_loses_argv0 scripts/qemu-corpus.sh - " && grep -q '^flags: [A-Z]*P' \"$he\"" => "" -> "row E5"
+# mutant: runs_without_the_entry scripts/qemu-corpus.sh - "|| _cannot \"$QEMU_NS_WHY\"" => "|| echo \"$QEMU_NS_WHY\"" -> "row E1"
+# mutant: host_entry_not_used scripts/qemu-ns.sh - "    QEMU_NS=\"\"\n" => "    return 1\n" -> "row E4"
+# mutant: host_entry_loses_argv0 scripts/qemu-ns.sh - " && grep -q '^flags: [A-Z]*P' \"$_qn_he\"" => "" -> "row E5"
 # mutant: older_row_always_holds scripts/qemu-corpus.sh - "if (num(v) >= num(substr(h, RSTART + 8))) next; " => "" -> "row G4"
 # mutant: older_row_never_holds scripts/qemu-corpus.sh - "if (num(v) >= num(substr(h, RSTART + 8))) next; " => "next; " -> "row G1"
 # mutant: may_fail_must_fail scripts/qemu-corpus.sh - "    [ -n \"$why\" ] || why=$(_listed 'may fail' \"$f\")\n" => "" -> "row G3"
@@ -65,7 +66,7 @@ R="$T/tree"
 C="$R/tests/tcyr/crossos"
 mkdir -p "$R/scripts" "$R/cbt" "$R/programs" "$C"
 cp -r "$ROOT/src" "$ROOT/lib" "$ROOT/VERSION" "$R/"
-cp "$ROOT/scripts/qemu-corpus.sh" "$ROOT/scripts/cross-os-libtest-runner.sh" "$R/scripts/"
+cp "$ROOT/scripts/qemu-corpus.sh" "$ROOT/scripts/qemu-ns.sh" "$ROOT/scripts/cross-os-libtest-runner.sh" "$R/scripts/"
 echo 1000 > "$R/tests/tcyr/CORPUS_FLOOR"
 
 INC='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/args.cyr"\ninclude "lib/io.cyr"\ninclude "lib/assert.cyr"\n'

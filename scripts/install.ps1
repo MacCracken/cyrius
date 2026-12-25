@@ -47,6 +47,11 @@ $CyriusHome = if ($env:CYRIUS_HOME) { $env:CYRIUS_HOME } else { Join-Path $env:U
 # -AllowUnsigned (or CYRIUS_ALLOW_UNSIGNED=1) is the explicit override. CHANGELOG [6.6.20]
 $FirstSignedRelease = "6.2.31"
 $tarVer = $null
+# 6.8.4: the unpacked archive goes when this script ends, by a refusal too (install.sh has removed its own since 6.6.20):
+# every install left the whole tree in %TEMP%. CHANGELOG [6.8.4]
+$tmp = $null
+function Remove-Unpacked { if ($tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }
+trap { Remove-Unpacked; break }
 
 # Resolve the staging dir (an extracted "cyrius-<v>-x86_64-windows" tree).
 if (-not $Stage) {
@@ -138,6 +143,16 @@ if ($tarVer -and ($Ver -ne $tarVer)) {
 }
 $VerDir = Join-Path $CyriusHome "versions\$Ver"
 
+# 6.8.4: what is no whole toolchain is refused before anything is made. The directories below came first: a stage with no
+# lib\ left versions\<v> behind, and one with an empty bin\ over an earlier version was "installed", with `current` naming
+# it and the earlier cycc.exe answering. scripts/cass-install-gate.ps1 runs both on real Windows. CHANGELOG [6.8.4]
+if (-not (Test-Path -LiteralPath "$Stage\bin\cycc.exe" -PathType Leaf)) {
+    throw "no bin\cycc.exe in $Stage - refusing to install a toolchain with no compiler"
+}
+if (-not (Get-ChildItem -LiteralPath "$Stage\lib" -Force -ErrorAction SilentlyContinue)) {
+    throw "no lib\ in $Stage, or an empty one - refusing to install a toolchain with no stdlib"
+}
+
 foreach ($d in @("$VerDir\bin", "$VerDir\lib", "$CyriusHome\bin", "$CyriusHome\lib")) {
     New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
@@ -204,6 +219,7 @@ if (-not $NoPath) {
     }
 }
 
+Remove-Unpacked
 Write-Host "Cyrius $Ver installed to $CyriusHome"
 Write-Host "  cycc.exe   : $CyriusHome\bin\cycc.exe"
 Write-Host "  cyrius.exe : $CyriusHome\bin\cyrius.exe"

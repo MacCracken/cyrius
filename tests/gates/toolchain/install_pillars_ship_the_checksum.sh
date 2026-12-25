@@ -26,9 +26,12 @@
 #      cannot be mistaken for the artifact). Floor: at least 2 such scp sites. The detector
 #      is self-tested on both shapes.
 #   2. STATIC: every pillar that runs install.sh with `CYRIUS_INSTALL_TARBALL=` first tests
-#      that the sidecar is THERE — the two in `cbt/**/*.cyr` (same-line, inside the remote
-#      command string) and the two `run: |` blocks in `.github/workflows/ci.yml` (the test a
-#      line of its own above it). Floor: 4 sites, scan self-tested on 4 shapes.
+#      that the sidecar is THERE — in `cbt/**/*.cyr` (same-line, inside the remote command
+#      string), in `.github/workflows/*.yml` (`run: |` blocks, the test a line of its own above
+#      it) and, since 6.8.4, in `scripts/*.sh`. Floor: 7 sites, scan self-tested on 6 shapes.
+#      And (6.8.4) every pillar gives install.sh a HOME of its own, on the line or in the 10 lines above: the installer
+#      adds a PATH line to the shell profiles it finds in $HOME. The pillars set CYRIUS_HOME alone, and ach, a
+#      Mac with no ~/.cyrius, has that line in its user's profiles.
 #   3. BEHAVIOURAL, and the axis that makes axis 1 more than a string check: the REAL
 #      `scripts/install.sh`, in a throwaway HOME + CYRIUS_HOME, over a locally built
 #      tarball. (a) correct sidecar -> it says the checksum verified; (b) ONE BYTE appended
@@ -40,9 +43,9 @@
 #      gate appends. "Before it unpacks anything" is DIFFERENTIAL — (a) and (c) both reach
 #      the unpack and must show it, (b) must not — so the claim rests on a marker the gate
 #      has just watched two other runs produce, not on one grep that could be unreachable.
-#   4. STATIC, anti-drift on the other end: both macOS tarball builders must still WRITE the
+#   4. STATIC, anti-drift on the other end: every scripts/build-*-tarball.sh must still WRITE the
 #      sidecar and copy it into OUT_DIR — an scp naming a file the builder stopped producing
-#      would fail on the Mac, far from the cause.
+#      would fail on the far machine, far from the cause. Floor: 4 builders.
 #   5. (6.6.20, CLN-01) install.sh removes its staging dir on EVERY exit: the axis-3 runs
 #      stage in the gate's own TMPDIR, which must be empty after their three non-zero exits,
 #      and a TERM delivered mid-download (a fake `curl` signals its parent) leaves nothing.
@@ -85,16 +88,15 @@
 #      `no checksum sidecar for <tarball>`                     path filter drops paths, not words
 # Real tree -> PASS.
 #
-# ⚠ NOT COVERED, and said plainly rather than implied — this enumeration is what a future
-# reader will trust, so it is the COMPLETE list. `grep -rn CYRIUS_INSTALL_TARBALL` finds five
-# live pillars. Four are covered here: `cbt/commands/audit.cyr` ×2 (axes 1 + 2) and
-# `.github/workflows/ci.yml` ×2 (axis 2 — they take their tarball from the artifact store,
-# not an scp, so axis 1 does not apply to them). The fifth,
-# `scripts/cross-os-selfhost.sh`'s `ecb-install` arm, and `scripts/cass-install-gate.sh`
-# beside it, have the SAME shape and are NOT fixed by this bite — they belong to a parallel
-# lane (bite 25a) that was not in this checkout, so nothing here was narrowed to compensate.
-# If that lane's `install_gates_ship_the_checksum.sh` lands, its `scripts/*.sh` sweep and this
-# gate's sweep are complementary halves of one claim; neither covers the other.
+# mutant: ecb_install_sidecar_unasked scripts/cross-os-selfhost.sh - "[ -f \\$D/cyrius-$V-aarch64-macos.tar.gz.sha256 ] && " => "" -> "axis 2: the install pillar at scripts/cross-os-selfhost.sh"
+# mutant: rv_sidecar_unasked scripts/cross-os-selfhost.sh - "[ -f \"$TB.sha256\" ] || no \"the archive came without its .sha256\"\n" => "" -> "axis 2: the install pillar at scripts/cross-os-selfhost.sh"
+# mutant: rv_installs_nothing scripts/cross-os-selfhost.sh - "CYRIUS_VERSION=$V CYRIUS_INSTALL_TARBALL=\"$D/$TB\" sh install.sh > inst.out 2>&1 || no \"install.sh failed\" inst.out\n" => "" -> "axis 2: found 6 install-pillar line(s)"
+# mutant: ci_rv_sidecar_unasked .github/workflows/ci.yml - "PATH=\"/tmp/rv_uname:$PATH\"\n          test -f \"$TARBALL.sha256\"" => "PATH=\"/tmp/rv_uname:$PATH\"\n          test -f \"$TARBALL\"" -> "axis 2: the install pillar at .github/workflows/ci.yml"
+# mutant: ach_installs_into_the_users_home cbt/commands/audit.cyr - "x86_64-macos.tar.gz.sha256 ] && mkdir $D/h && HOME=$D/h " => "x86_64-macos.tar.gz.sha256 ] && " -> "axis 2: the install pillar at cbt/commands/audit.cyr"
+# mutant: ci_installs_into_the_users_home .github/workflows/ci.yml - "HOME=\"$CYRIUS_HOME.user\" CYRIUS_VERSION=\"$V\" CYRIUS_INSTALL_TARBALL=\"$TARBALL\" sh scripts/install.sh\n          sh scripts/funcgate-posix.sh \"$CYRIUS_HOME/bin/cyrius\" \"$HOME/_cifg_x86\"" => "CYRIUS_VERSION=\"$V\" CYRIUS_INSTALL_TARBALL=\"$TARBALL\" sh scripts/install.sh\n          sh scripts/funcgate-posix.sh \"$CYRIUS_HOME/bin/cyrius\" \"$HOME/_cifg_x86\"" -> "axis 2: the install pillar at .github/workflows/ci.yml"
+#
+# NOT COVERED: scripts/cass-install-gate.sh, which runs install.ps1. That one refuses an archive without a checksum by itself;
+# tests/gates/toolchain/install_gates_ship_the_checksum.sh holds it, and every scp of scripts/ and cbt/.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: install_pillars_ship_the_checksum: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
@@ -117,6 +119,7 @@ cat > "$D/scp.awk" <<'AWK'
         for (k = 1; k <= length(s); k++) { c = substr(s, k, 1); if (c == ";" || c == "\"") { e = k; break } }
         seg = substr(s, 1, e - 1)
         s = substr(s, e + 1)
+        gsub(/\.tar\.gz\.sha256\.sig/, "", seg)      # a signature is neither
         if (seg ~ /\.tar\.gz/) {
             t = seg; nsc = gsub(/\.tar\.gz\.sha256/, "", t)
             u = seg; nall = gsub(/\.tar\.gz/, "", u)
@@ -129,10 +132,12 @@ _scp_sites() { awk -v FILE="$2" -f "$D/scp.awk" "$1"; }
 mkdir -p "$D/fx"
 printf '    var x = "…; scp -q scripts/install.sh $_T/dist/cyrius-$V-aarch64-macos.tar.gz ecb:~/; ssh …";\n' > "$D/fx/bad.cyr"
 printf '    var x = "…; scp -q scripts/install.sh $_T/dist/cyrius-$V-aarch64-macos.tar.gz $_T/dist/cyrius-$V-aarch64-macos.tar.gz.sha256 ecb:~/; ssh …";\n' > "$D/fx/good.cyr"
+printf '    var x = "…; scp -q $_T/dist/cyrius-$V-aarch64-macos.tar.gz $_T/dist/cyrius-$V-aarch64-macos.tar.gz.sha256.sig ecb:~/; ssh …";\n' > "$D/fx/sig.cyr"
 printf '    # scp -q $_T/dist/cyrius-$V-aarch64-macos.tar.gz ecb:~/ in a comment is not a site\n' > "$D/fx/cmt.cyr"
 a1=0
 [ "$(_scp_sites "$D/fx/bad.cyr" x)" = 'x|1|0' ]  || { fail "axis 1 self-test: an scp with no sidecar is not seen as 1 tarball / 0 sidecars: '$(_scp_sites "$D/fx/bad.cyr" x)'"; a1=1; }
 [ "$(_scp_sites "$D/fx/good.cyr" x)" = 'x|1|1' ] || { fail "axis 1 self-test: an scp WITH a sidecar is miscounted: '$(_scp_sites "$D/fx/good.cyr" x)'"; a1=1; }
+[ "$(_scp_sites "$D/fx/sig.cyr" x)" = 'x|1|0' ]  || { fail "axis 1 self-test: the signature of a sidecar was taken for the sidecar: '$(_scp_sites "$D/fx/sig.cyr" x)'"; a1=1; }
 [ -z "$(_scp_sites "$D/fx/cmt.cyr" x)" ]         || { fail "axis 1 self-test: a commented-out scp was counted"; a1=1; }
 : > "$D/sites"
 for f in $(find cbt -name '*.cyr' | LC_ALL=C sort); do _scp_sites "$f" "$f" >> "$D/sites"; done
@@ -142,41 +147,39 @@ while IFS='|' read -r f ntar nsc; do
     [ -n "$f" ] || continue
     [ "$nsc" -ge "$ntar" ] || { fail "axis 1: $f ships $ntar release tarball(s) with only $nsc .sha256 sidecar(s) — install.sh verifies a local tarball ONLY when a sidecar sits beside it, so this pillar installs unverified"; a1=1; }
 done < "$D/sites"
-[ "$a1" = 0 ] && echo "  ok: axis 1: $nsite scp-a-release-tarball site(s) in cbt/, every one also shipping its .sha256 (detector self-tested on 3 shapes)"
+[ "$a1" = 0 ] && echo "  ok: axis 1: $nsite scp-a-release-tarball site(s) in cbt/, every one also shipping its .sha256 (detector self-tested on 4 shapes)"
 
 # ── axis 2: the far side REQUIRES the sidecar before it installs ─────────────
-# FOUR pillars, two shapes, one rule (bite 26 review widened this from cbt/ alone — the two
-# CI ones were absent from the sweep AND from the "not covered" note, which is what a future
-# reader would have trusted). In cbt/**/*.cyr a pillar is ONE remote command string, so the test
-# sits on the same line. In .github/workflows/ci.yml it is a `run: |` block — the hosted
-# macOS arm64 funcgate and the self-hosted Intel-Mac (ach) funcgate, each installing a tarball downloaded
-# from the artifact store onto another machine — so the test is a line of its own above it,
-# required within the preceding 10 lines. Both were fail-open: the sidecar reaches the runner
-# only because upload-artifact takes the whole OUT_DIR and build-macos-*-tarball.sh puts it
-# there, and NOTHING required it.
+# Two shapes, one rule. In cbt/**/*.cyr, and in scripts/ where the remote command is one string, the test sits on the same line.
+# In a workflow's `run: |` block (the hosted macOS arm64 funcgate and the self-hosted Intel-Mac one install an archive from the
+# artifact store) it is a line of its own above it, required within the preceding 10 lines: the sidecar reaches the runner
+# only because upload-artifact takes the whole OUT_DIR, and nothing else requires it. scripts/ was not read until 6.8.4, and
+# the ecb-install arm of cross-os-selfhost.sh asked for no sidecar. install.sh itself is no pillar. CHANGELOG [6.8.4]
 a2=0
-_pillar_scan() {   # <file> -> "<file>:<line>:<0|1 guarded>" per live pillar
+_pillar_scan() {   # <file> -> "<file>:<line>:<0|1 guarded>:<0|1 a HOME of its own>" per live pillar
     awk -v F="$1" '
         /CYRIUS_INSTALL_TARBALL=/ {
             c = $0; sub(/^[ \t]*#/, "#", c)
             if (c ~ /^#/) { prev[NR] = $0; next }              # a commented-out pillar is not a site
             g = ($0 ~ /\.tar\.gz\.sha256[ \t]*\]/) ? 1 : 0     # same-line test (the cbt shape)
-            if (g == 0) {                                      # …or a test in the 10 lines above (the YAML shape)
-                s = (NR > 10) ? NR - 10 : 1
-                for (i = s; i < NR; i++) if (prev[i] ~ /\.sha256/ && prev[i] ~ /(test -[fs]|\[ -[fs])/) g = 1
+            h = ($0 ~ /(^|[^A-Za-z0-9_])HOME=/) ? 1 : 0
+            for (i = (NR > 10) ? NR - 10 : 1; i < NR; i++) {   # …or in the 10 lines above (the YAML shape)
+                if (prev[i] ~ /(test|\[) -[fs] "?[^ "]*\.sha256"?([ \t]|$)/) g = 1
+                if (prev[i] ~ /(^|[^A-Za-z0-9_])HOME=/) h = 1
             }
-            printf "%s:%d:%d\n", F, NR, g
+            printf "%s:%d:%d:%d\n", F, NR, g, h
         }
         # A whole-line comment is NOT a guard, and the window test above requires a real file
         # TEST beside the name. The first cut matched any .sha256 in the preceding lines, so
         # deleting the test -f from a pillar left the explanatory COMMENT above it standing
         # and the gate still read green (measured; that is ledger row h).
+        # And the file tested must be the .sha256 itself: a test of the archive, whose message names the sidecar, is none (6.8.4).
         { c = $0; sub(/^[ \t]*/, "", c); prev[NR] = (substr(c, 1, 1) == "#") ? "" : $0 }
     ' "$1"
 }
 : > "$D/pillars"
-for f in $(find cbt -name '*.cyr' | LC_ALL=C sort) .github/workflows/ci.yml; do
-    [ -f "$f" ] || { fail "axis 2: $f is missing — an install pillar's file is gone"; a2=1; continue; }
+for f in $(find cbt -name '*.cyr' | LC_ALL=C sort) .github/workflows/*.yml scripts/*.sh; do
+    [ "$f" != scripts/install.sh ] || continue
     _pillar_scan "$f" >> "$D/pillars"
 done
 # self-test, so the scan cannot pass by seeing nothing or by calling everything guarded
@@ -185,22 +188,26 @@ printf 'test -f "$T.sha256" || exit 1\nCYRIUS_INSTALL_TARBALL=$T sh install.sh\n
 printf "ssh h '[ -f \$HOME/c.tar.gz.sha256 ] && CYRIUS_INSTALL_TARBALL=\$HOME/c.tar.gz sh install.sh'\n" > "$D/fx/p_inline.cyr"
 # a COMMENT naming the sidecar is not a guard — this is how ledger row h passed the first cut
 printf '# REQUIRE the .sha256 sidecar before installing\nCYRIUS_INSTALL_TARBALL=$T sh install.sh\n' > "$D/fx/p_cmt.yml"
-[ "$(_pillar_scan "$D/fx/p_bad.yml")" = "$D/fx/p_bad.yml:1:0" ]    || { fail "axis 2 self-test: an unguarded pillar is not seen as unguarded: '$(_pillar_scan "$D/fx/p_bad.yml")'"; a2=1; }
-[ "$(_pillar_scan "$D/fx/p_ok.yml")" = "$D/fx/p_ok.yml:2:1" ]      || { fail "axis 2 self-test: a pillar guarded a few lines above is not seen as guarded: '$(_pillar_scan "$D/fx/p_ok.yml")'"; a2=1; }
-[ "$(_pillar_scan "$D/fx/p_inline.cyr")" = "$D/fx/p_inline.cyr:1:1" ] || { fail "axis 2 self-test: a pillar guarded on its own line is not seen as guarded: '$(_pillar_scan "$D/fx/p_inline.cyr")'"; a2=1; }
-[ "$(_pillar_scan "$D/fx/p_cmt.yml")" = "$D/fx/p_cmt.yml:2:0" ]    || { fail "axis 2 self-test: a COMMENT naming the sidecar was accepted as the guard: '$(_pillar_scan "$D/fx/p_cmt.yml")'"; a2=1; }
+[ "$(_pillar_scan "$D/fx/p_bad.yml")" = "$D/fx/p_bad.yml:1:0:0" ]    || { fail "axis 2 self-test: an unguarded pillar is not seen as unguarded: '$(_pillar_scan "$D/fx/p_bad.yml")'"; a2=1; }
+[ "$(_pillar_scan "$D/fx/p_ok.yml")" = "$D/fx/p_ok.yml:2:1:0" ]      || { fail "axis 2 self-test: a pillar guarded a few lines above is not seen as guarded: '$(_pillar_scan "$D/fx/p_ok.yml")'"; a2=1; }
+[ "$(_pillar_scan "$D/fx/p_inline.cyr")" = "$D/fx/p_inline.cyr:1:1:0" ] || { fail "axis 2 self-test: a pillar guarded on its own line is not seen as guarded: '$(_pillar_scan "$D/fx/p_inline.cyr")'"; a2=1; }
+[ "$(_pillar_scan "$D/fx/p_cmt.yml")" = "$D/fx/p_cmt.yml:2:0:0" ]    || { fail "axis 2 self-test: a COMMENT naming the sidecar was accepted as the guard: '$(_pillar_scan "$D/fx/p_cmt.yml")'"; a2=1; }
+printf 'export HOME=$PWD/h CYRIUS_HOME=$PWD/ih\n[ -f "$T.sha256" ] || exit 1\nCYRIUS_INSTALL_TARBALL=$T sh install.sh\n' > "$D/fx/p_home.yml"
+[ "$(_pillar_scan "$D/fx/p_home.yml")" = "$D/fx/p_home.yml:3:1:1" ] || { fail "axis 2 self-test: a HOME set above the pillar is not seen: '$(_pillar_scan "$D/fx/p_home.yml")'"; a2=1; }
+printf 'CYRIUS_HOME=$PWD/ih CYRIUS_INSTALL_TARBALL=$T sh install.sh\n' > "$D/fx/p_cyhome.yml"
+[ "$(_pillar_scan "$D/fx/p_cyhome.yml")" = "$D/fx/p_cyhome.yml:1:0:0" ] || { fail "axis 2 self-test: CYRIUS_HOME was taken for HOME: '$(_pillar_scan "$D/fx/p_cyhome.yml")'"; a2=1; }
 ninst=$(grep -c . "$D/pillars"); ninst=${ninst:-0}
-[ "$ninst" -ge 4 ] || { fail "axis 2: found $ninst install-pillar line(s) (floor 4 — ecb + ach in cbt/, the hosted macOS arm64 runner + ach in ci.yml) — the scan read nothing, or a pillar was deleted"; a2=1; }
+[ "$ninst" -ge 7 ] || { fail "axis 2: found $ninst install-pillar line(s) (floor 7 — ecb + ach in cbt/, the hosted macOS arm64 runner, ach and riscv64 under qemu in ci.yml, ecb-install and rv in scripts/cross-os-selfhost.sh) — the scan read nothing, or a pillar was deleted"; a2=1; }
 nguard=0
-while IFS=: read -r f ln g; do
+while IFS=: read -r f ln g h; do
     [ -n "$f" ] || continue
+    [ "$h" = 1 ] || { fail "axis 2: the install pillar at $f:$ln gives install.sh no HOME of its own — it adds a PATH line to the shell profiles of whoever runs it"; a2=1; }
     if [ "$g" = 1 ]; then nguard=$((nguard + 1)); else
         fail "axis 2: the install pillar at $f:$ln runs install.sh without first testing that the .sha256 is there — install.sh verifies a local tarball ONLY when a sidecar sits beside it, so a dropped or unshipped sidecar installs unverified with everything still green:"
         echo "      $(sed -n "${ln}p" "$f" | cut -c1-120)…"; a2=1
     fi
 done < "$D/pillars"
-[ "$nguard" -ge 4 ] || { fail "axis 2: only $nguard install pillar(s) test for the sidecar (floor 4)"; a2=1; }
-[ "$a2" = 0 ] && echo "  ok: axis 2: all $ninst install pillar(s) — 2 in cbt/, 2 in ci.yml — refuse to start unless the .sha256 is there (scan self-tested on 4 shapes)"
+[ "$a2" = 0 ] && echo "  ok: axis 2: all $nguard install pillars ($(cut -d: -f1 "$D/pillars" | uniq -c | awk '{ printf "%s%s in %s", s, $1, $2; s = ", " }')) refuse to start unless the .sha256 is there, and give the installer a HOME of its own (scan self-tested on 6 shapes)"
 
 # ── axis 3: what the sidecar actually buys, measured against the REAL install.sh ──
 # A throwaway HOME and CYRIUS_HOME: nothing here touches the live store.
@@ -234,8 +241,9 @@ _install() {  # _install <tarball> <home-suffix> -> output in $D/i/<suffix>.out,
 # (bite 26 review: this used to grep B for `no bin/`, which install.sh emits only AFTER an
 # unpack whose tree has no bin/ — the gate's fixture tarball HAS one, so on no run could that
 # string appear and the assertion asserted nothing.) The unpack stage speaks for itself:
-# tar/gzip's own diagnostics on a corrupt archive, or install.sh's post-extract verdicts.
-_unpacked() { grep -qE '^(tar|gzip):|no bin/|binaries installed|standard library installed' "$1"; }
+# tar/gzip's own diagnostics on a corrupt archive, or install.sh's post-extract verdicts (on a host that is no arm64 Mac:
+# the archive is another machine's, and what it holds).
+_unpacked() { grep -qE '^(tar|gzip):|: it holds cyrius-|no bin/|binaries installed|standard library installed' "$1"; }
 rcA=$(_install "$D/i/dist/cyrius-$V-aarch64-macos.tar.gz" A)
 grep -q 'checksum verified (local sidecar)' "$D/i/A.out" \
   || { fail "axis 3(a): install.sh did not verify an intact tarball against its sidecar:"; sed 's/^/      /' "$D/i/A.out" | tail -3; a3=1; }
@@ -292,14 +300,17 @@ leftS=$(ls -A "$D/i/tmpsig" 2>/dev/null)
 
 # ── axis 4: the builders still produce the sidecar the scp names ─────────────
 a4=0
-for b in scripts/build-macos-arm64-tarball.sh scripts/build-macos-x86-tarball.sh; do
-    [ -f "$b" ] || { fail "axis 4: $b is missing — a pillar scp names a tarball nothing builds"; a4=1; continue; }
+nb=0
+for b in scripts/build-*-tarball.sh; do
+    [ -f "$b" ] || continue
+    nb=$((nb + 1))
     grep -q 'sha256sum "\$STAGE.tar.gz" > "\$STAGE.tar.gz.sha256"' "$b" \
       || { fail "axis 4: $b no longer WRITES the .sha256 sidecar — the pillar scp would name a file that does not exist"; a4=1; }
     grep -qE '(cp|mv) "\$WORK/\$STAGE\.tar\.gz" "\$WORK/\$STAGE\.tar\.gz\.sha256" "\$OUT_DIR/"' "$b" \
       || { fail "axis 4: $b no longer copies the sidecar into OUT_DIR — it exists only in the work dir the scp cannot reach"; a4=1; }
 done
-[ "$a4" = 0 ] && echo "  ok: axis 4: both macOS tarball builders write the .sha256 and land it in OUT_DIR beside the tarball"
+[ "$nb" -ge 4 ] || { fail "axis 4: found $nb scripts/build-*-tarball.sh (floor 4: both macOS ones, Windows, riscv64 Linux) — a pillar scp names a tarball nothing builds"; a4=1; }
+[ "$a4" = 0 ] && echo "  ok: axis 4: all $nb tarball builders write the .sha256 and land it in OUT_DIR beside the tarball"
 
 if [ "$FAIL" != 0 ]; then echo "FAIL: install_pillars_ship_the_checksum"; exit 1; fi
-echo "PASS install_pillars_ship_the_checksum (both macOS scp pillars ship the .sha256; all FOUR install pillars — 2 in cbt/, 2 in ci.yml — require it before they install; install.sh verifies it, refuses a 1-byte tamper before it unpacks anything, and without it checks nothing)"
+echo "PASS install_pillars_ship_the_checksum (both macOS scp pillars in cbt/ ship the .sha256; all $nguard install pillars require it before they install; install.sh verifies it, refuses a 1-byte tamper before it unpacks anything, and without it checks nothing)"
