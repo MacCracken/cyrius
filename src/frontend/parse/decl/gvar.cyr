@@ -977,6 +977,11 @@ fn _lit_ann_word(S): i64 {
     var l = eq + 1;
     while (TOKTYP(S, l) == 10) { l = l + 1; }
     if (_lit_ann_open(S, a, TOKVAL(S, l)) == 1) { return 0; }
+    var e = _slit_brace(S, l);
+    if (e >= 0) {   # `Foo { .. }.b`, `Foo { .. } + 1`: what goes on is the mistake, and Foo is not the type meant
+        e = TOKTYP(S, _slit_close(S, e) + 1);
+        if (e == 41 || e == 28 || _cex_binop(e) == 1) { return 0; }
+    }
     STI(S, l);   # at the literal's name, in a wrap and before a `<..>` too
     _lit_ann_err(S, TOKVAL(S, a - 2));
     STI(S, h);

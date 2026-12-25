@@ -1886,10 +1886,11 @@ Foo { 1, 2, 3 };` is
 error:<source>:2:28: a struct literal cannot initialize 'x' - its declared type is not a struct: declare it as 'Foo'
 ```
 
-For a pointer, declare the struct and take its address: `var f = Foo { 1, 2, 3 }; var p: *Foo = &f;`. A `bool` has its own
-sentence, and another struct is *struct literal type does not match the declared type of this variable*. In a generic,
-`var x: T = Foo { .. }` is right where `T` is `Foo` and refused where it is another struct; at a `T` that is no struct it
-still compiles, and x is a `Foo`. ⚠ Through 6.8.3 the declared type was ignored: x was a `Foo`, and `x.b` was 2.
+For a pointer, declare the struct and take its address: `var f = Foo { 1, 2, 3 }; var p: *Foo = &f;`. A `bool` has its
+own sentence, and another struct is *struct literal type does not match the declared type of this variable*. A literal
+that goes on, `Foo { .. }.b`, is *expected ';', got '.'*: a literal is the whole initializer. In a generic, `var x: T =
+Foo { .. }` is right where `T` is `Foo` and refused where it is another struct; at a `T` that is no struct it still
+compiles, and x is a `Foo`. ⚠ Through 6.8.3 the declared type was ignored: x was a `Foo`, and `x.b` was 2.
 
 A tuple (`(i64, f64)`, 6.7.7) is an anonymous struct of 8-byte slots named `0`, `1`, …: what this
 section says about a struct value holds for it. See [Tuples](#tuples).

@@ -111,6 +111,7 @@
 # mutant: said_per_instance src/frontend/parse/decl/gvar.cyr _lit_ann_err "_err_once(S, noff * 8 + 7)" => "_err_once(S, _err_n * 8 + 7)" -> "DP7 "
 # mutant: local_unbound src/frontend/parse/decl/struct_lit.cyr _STRUCT_LIT_LOCAL "    _ann_refd_bind_l(S, named);" => "" -> "DU4 "
 # mutant: global_unbound src/frontend/parse/decl/struct_lit.cyr PARSE_STRUCT_INIT "    _ann_refd_bind_g(S, vcnt);" => "" -> "DU5 "
+# mutant: field_of_it_unread src/frontend/parse/decl/gvar.cyr _lit_ann_word "if (e == 41 || e == 28 || _cex_binop(e) == 1) { return 0; }" => "" -> "DU8 "
 #
 # Exit 77 = could not run (the SKIP protocol): no compiler, or no scratch directory.
 set -eu
@@ -983,6 +984,17 @@ exact1 "DU7 no '=': that is the one error" "$DD"'fn m(): i64 { var y: i64 = 3; v
 syscall(60, m());
 ' "error:<source>:6:42: expected '=', got identifier 'Foo'"
 
+exact1 "DU8 a field taken from it, an element, a sum: what goes on is the error" "$DD"'fn m(): i64 { var x: i64 = Foo { 1, 2, 3 }.b; var y: f64 = Box<i64> { 1, 2 }[0]; var z: i64 = Foo { 1, 2, 3 } + 1; return x; }
+syscall(60, m());
+' "error:<source>:6:43: expected ';', got '.'
+error:<source>:6:77: expected ';', got '['
+error:<source>:6:111: expected ';', got '+'"
+exact1 "DU9 ... in the zone, and below the first statement" "$DD"'var x: i64 = Foo { 1, 2, 3 }.b;
+var q = 0; q = 1; var y: i64 = Foo { 1, 2, 3 }.b;
+syscall(60, q);
+' "error:<source>:6:29: expected ';', got '.'
+error:<source>:7:47: expected ';', got '.'"
+
 accept "DK1 no type" "$DD"'var x = Foo { 1, 2, 3 };
 fn m(): i64 { var y = (Foo { 4, 5, 6 }); return y.b; }
 var q = 0; q = 1; var z = F8 { 7 };
@@ -1086,6 +1098,6 @@ error:<source>:7:28: $(dmsg x Foo)" ]; then
 done
 
 echo "struct_literal_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
-[ $((pass + fail)) -ge 260 ] || { echo "FAIL: only $((pass + fail)) rows ran, the floor is 260"; exit 1; }
+[ $((pass + fail)) -ge 277 ] || { echo "FAIL: only $((pass + fail)) rows ran, the floor is 277"; exit 1; }
 [ "$fail" -eq 0 ] || exit 1
 exit 0
