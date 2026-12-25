@@ -1633,8 +1633,9 @@ case "$HOST" in
     # A packaging-rot guard that skips the integrity check is not running the real install.
     # CHANGELOG [6.6.6]
     scp -q $SSHO scripts/install.sh scripts/funcgate-posix.sh "$CO_TMP"/_co_t.cyr "$CO_TMP/_co_dist/cyrius-$V-aarch64-macos.tar.gz" "$CO_TMP/_co_dist/cyrius-$V-aarch64-macos.tar.gz.sha256" "ecb:~/$RD/"
-    # 6.8.4: the sidecar must be there, as in the pillars of cbt/commands/audit.cyr; and a failure says what failed.
-    ssh $SSHO ecb "[ -f \$HOME/$RD/cyrius-$V-aarch64-macos.tar.gz.sha256 ] && CYRIUS_VERSION=$V CYRIUS_HOME=\$HOME/$RD/ih CYRIUS_INSTALL_TARBALL=\$HOME/$RD/cyrius-$V-aarch64-macos.tar.gz sh \$HOME/$RD/install.sh > \$HOME/$RD/_inst.out 2>&1 && CYRIUS_HOME=\$HOME/$RD/ih \$HOME/$RD/ih/bin/cyrius build \$HOME/$RD/_co_t.cyr \$HOME/$RD/t.out > \$HOME/$RD/_build.out 2>&1 && (r=0; \$HOME/$RD/t.out || r=\$?; [ \$r -eq 42 ])" \
+    # 6.8.4: the sidecar must be there, as in the pillars of cbt/commands/audit.cyr; a failure says what failed; and the
+    # installer gets a HOME of its own (h/), for it adds a PATH line to the shell profiles it finds in $HOME: the real ones.
+    ssh $SSHO ecb "D=\$HOME/$RD; [ -f \$D/cyrius-$V-aarch64-macos.tar.gz.sha256 ] && mkdir \$D/h && HOME=\$D/h CYRIUS_VERSION=$V CYRIUS_HOME=\$D/ih CYRIUS_INSTALL_TARBALL=\$D/cyrius-$V-aarch64-macos.tar.gz sh \$D/install.sh > \$D/_inst.out 2>&1 && CYRIUS_HOME=\$D/ih \$D/ih/bin/cyrius build \$D/_co_t.cyr \$D/t.out > \$D/_build.out 2>&1 && (r=0; \$D/t.out || r=\$?; [ \$r -eq 42 ])" \
       || { echo "INSTALL_FAIL: ecb — the archive came without its .sha256, install.sh failed (~/$RD/_inst.out), or the installed cyrius did not build a program that exits 42 (~/$RD/_build.out). NOT SELFHOST_OK."; exit 1; }
     # v6.0.63 FUNCTIONAL gate — the REAL consumer flow (init -> lib sync -> deps
     # -> build a vec-grown fib that allocates -> run/assert -> hash). Self-host +
