@@ -51,6 +51,7 @@ set -u
 NAME=aarch64_tarball_ships_release_bins
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
+case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 WF="$ROOT/.github/workflows/release.yml"
 
 for t in tar gzip sha256sum bash awk cmp od file; do

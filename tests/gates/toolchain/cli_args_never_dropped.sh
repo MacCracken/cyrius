@@ -153,6 +153,8 @@
 #       cyriusly, ts_test_runner, cyrsign-efi named; cyrsign-efi as a delegated tool too)
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}
+case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 cd "$ROOT" || exit 2
 . "$ROOT/tests/gates/gate.inc"
 fails=0
@@ -169,7 +171,6 @@ ne_check() {   # $1 name, $2 got — pass when got != 0
     else echo "  FAIL: $1 — expected a non-zero exit, got 0"; fails=$((fails + 1)); fi
 }
 
-CC=${CYCC:-"$ROOT/build/cycc"}
 if [ ! -x "$CC" ]; then
     echo "FAIL: cli-args-never-dropped — no compiler at $CC"
     exit 1

@@ -117,9 +117,10 @@
 set -eu
 unset CYRIUS_POISON   # 6.7.22: this measures the normal build under `CYRIUS_POISON=1 sh scripts/check.sh` too
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}
+case "$CC" in /*) ;; *) CC="$PWD/$CC" ;; esac
 cd "$ROOT"
 G=refresh_never_installs_a_stale_bin
-CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
 command -v git >/dev/null 2>&1 || { echo "SKIP: $G: git not found"; exit 77; }
 [ "$(uname -s)/$(uname -m)" = Linux/x86_64 ] || { echo "SKIP: $G: the seed (bootstrap/asm) is an x86-64 Linux ELF"; exit 77; }
