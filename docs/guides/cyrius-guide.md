@@ -11251,6 +11251,15 @@ enum's `*E`, and every pointer to a pointer (`**T`, `***T`) — in a coroutine (
 or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) those compile too, and `p += 1` /
 `q = q + 2` step by the pointee as they do in any fn.
 
+**Vectors.** A vector verb in a coroutine works on pointers (`f64v_add(d, a, b, n)`, and every other
+`f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals
+(`f64v_add(&r, &a, &b, 2)`), before an `await` and after it, and a vector local can be passed to a fn. ⚠ Through
+6.8.3 the pointer form crashed, `r` kept its old value, and on Linux and macOS the callee was passed whatever the
+stack held. On Linux and macOS a vector local that takes a call's result (`var v: f64v2 = f64v2_make(..)`), and one
+passed to a fn short enough to be compiled in place of its call, is still refused by name: "a SIMD local in an
+`async fn` is not supported yet". Fill the local lane by lane (`store64(&v + 8, x)`), or keep the vector in an
+array and pass pointers.
+
 **Other limits.** `async` generic fns are not yet supported, nor is a value-form vector
 PARAMETER (`async fn f(v: f64v2)`) — an `async fn` captures each argument as one
 8-byte value, so since v6.6.6 that is a compile error naming the parameter; pass

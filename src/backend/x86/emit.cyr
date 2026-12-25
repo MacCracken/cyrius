@@ -6119,12 +6119,26 @@ fn ESTOREPARM_SIMD_WIN64(S, pidx, named_idx, nbytes): i64 {
     return 0;
 }
 
+# `66 41 0F opc modrm disp32`: movupd between xmm`x` and the 16 bytes at `k` of vector local `li` of a coroutine, r11
+# holding the frame's base (`_ECORO_BASE_R11`); opc 10 a load, 11 a store. The heap frame ascends, so the vector starts
+# at its lowest slot (`_ECORO_AGG_OFF`), as `&v` does there. CHANGELOG [6.8.4]
+fn _ECORO_XMM(S, opc, x, li, k): i64 {
+    E3(S, 0x0F4166); EB(S, opc); EB(S, 0x83 + (x << 3));
+    EDISP32(S, _ECORO_AGG_OFF(S, li) + k);
+    return 0;
+}
+
 # v5.10.38 — emit caller-side SIMD-arg LOAD (mirror of ESTOREPARM_F64V2).
 # Used by PARSE_FNCALL when a callee param is f64v2: load 16 bytes
 # from the caller's local (at named_idx) into XMM<simd_ord>.
 # Encoding: 66 0F 10 (0x85 + (simd_ord << 3)) disp32.
 fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
     _prov_read(named_idx);
+    # 6.8.4: a coroutine's vector is in its heap frame; the rbp form passed the callee what the dead stack held.
+    if (_ECORO_SLOT(S, named_idx) == 1) {
+        _ECORO_BASE_R11(S);
+        return _ECORO_XMM(S, 0x10, simd_ord, named_idx, 0);
+    }
     var disp_lo = 0 - ((named_idx + 1) * 8);
     if (_cur_fn_regalloc > 0) { disp_lo = disp_lo - _cur_fn_regalloc * 8; }
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
@@ -6139,6 +6153,11 @@ fn ELOAD_F64V2_TO_XMM(S, simd_ord, named_idx): i64 {
 # v5.10.38 — emit caller-side SIMD-arg LOAD for f64v4.
 fn ELOAD_F64V4_TO_XMM(S, simd_ord, named_idx): i64 {
     _prov_read(named_idx);
+    if (_ECORO_SLOT(S, named_idx) == 1) {   # 6.8.4: as ELOAD_F64V2_TO_XMM
+        _ECORO_BASE_R11(S);
+        _ECORO_XMM(S, 0x10, simd_ord, named_idx, 0);
+        return _ECORO_XMM(S, 0x10, simd_ord + 1, named_idx, 16);
+    }
     var disp_lo = 0 - ((named_idx + 1) * 8);
     if (_cur_fn_regalloc > 0) { disp_lo = disp_lo - _cur_fn_regalloc * 8; }
     if (_cur_fn_ret_stash > 0) { disp_lo = disp_lo - _cur_fn_ret_stash; }
