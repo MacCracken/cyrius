@@ -36,7 +36,7 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
 2. **6.8.3** — ✅ the stdlib review's S1, hardening, a release of its own (the user, 2026-12-23: "yeah I am fine with splitting out stdlib
    hardening into its own release"): [stdlib-review.md](stdlib-review.md) § *S1*. Record: CHANGELOG [6.8.3].
 3. **rv64 finished as a platform**: shipped natively (a tarball, the installer, a CI arm; 6.8.1's a3), and
-   [a bare-metal riscv64 target](proposals/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
+   [a bare-metal riscv64 target](proposals/archived/2026-12-23-a-bare-metal-riscv64-target.md) (the user: "yes; we have hw but
    doen't need to support agnos on rv64 in 6.8").
 4. **One pass over the fixed-width backends, aarch64 and riscv64 together** (after S1; "later in 6.8.3+", the user, 2026-12-23): the compaction repair model
    ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (an `async
