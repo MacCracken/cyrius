@@ -11457,6 +11457,8 @@ memoised (`await f` again) or reactor-driven force read whatever the last call l
 undeclared fn whose every `return` is `(a, b)`, a method or a generic instance, parentheses
 around the call transparent — is the same loss and is refused the same way, at the call (6.7.13,
 the user's decision of 2026-10-15); `return callptr(fp, ..);` (its callee unknown) is not judged.
+A callee written `&f` is known, so `return callptr(&f, ..);` and `return fncallN(&f, ..);` are f's own
+call and are refused as it is (6.8.4; through 6.8.3 the Future kept the first value in silence).
 A **`: stack` enum's value** is two words as well, its tag and its payload, and is refused in the
 same words (6.8.4): `return Ok(x);`, `Err(x)`, `Some(x)` or a program's own variant with a payload,
 and `return h(..);` of a fn, a method or a generic instance that returns one, declared `: Result` or

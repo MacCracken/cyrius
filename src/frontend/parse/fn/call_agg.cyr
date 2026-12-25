@@ -1601,8 +1601,9 @@ fn _async_mv_ret(S, st): i64 {
 # (`_ret_whole_call`). The forward left the values in the return registers and the Future memoised the
 # first — the third spelling of the loss above (the repro exited 19 where 12 is right, on every target).
 # Refused with the same text at the forwarded call (D24 A, the user's decision, 2026-10-15); a callee
-# held in a variable (`callptr(fp, ..)`) is unknown and not judged. Token `st` = the value's first;
-# called once from PARSE_RETURN, before the arms (the tail-call arm takes `return h(..);`).
+# held in a variable (`callptr(fp, ..)`) is unknown and not judged, and one written `&f` is f
+# (`_ret_ic_fn`). Token `st` = the value's first; called once from PARSE_RETURN, before the arms (the
+# tail-call arm takes `return h(..);`).
 # In a fn returning a struct of 8 B or less (`_ret_small_cls`) the same forward returned the call's
 # FIRST value as the struct's word (the repro exited 3) — the fifth named-struct destination of "a
 # multi-value call is not a struct value" (6.7.11, D20 / D21), where the 9-16 B and over-16 B classes
@@ -1616,17 +1617,34 @@ fn _ret_mv_fwd(S, st): i64 {
     if (asy == 0) { if (_ret_small_cls(S) == 0) { return 0; } }
     var k = _pw_lead(S, st);   # 6.7.16: up to a parenthesised chain head
     var fi = _ret_whole_call(S, st, k);
+    if (asy == 1) {
+        var ic = _ret_ic_fn(S, st, k);
+        if (ic >= 0) { fi = ic; }
+    }
     if (asy == 1) { if (_ret_stk_pair(S, fi) == 1) { return st + k; } }
     if (_mv_callee(S, fi) == 0) { return 0; }
     if (asy == 1) { return _refuse_async_mv_body(S, st + k, _mv_count(S, fi)); }
     _ret_mv_small(S, st + k, fi);
     return 0;
 }
+# ⛔ 6.8.4 (a22) — A CALLEE WRITTEN `&f` IS KNOWN: `return callptr(&d, a, 0);` and `return fncall2(&d, a, 0);` are d's own
+# call (6.7.17's D26, the user's), and the `async fn` kept the first of its two values in silence, where `callptr(&d, a,
+# 0)?` and `var x = callptr(&d, a, 0);` are refused. The fn when the value at `st` is that call alone, inside its `k`
+# parentheses, then `;`; -1 for a callee held in a variable, and for a chain on the call's result, which its last method
+# judges (`callptr(&at).div(a)`, `_ret_whole_call`). CHANGELOG [6.8.4]
+fn _ret_ic_fn(S, st, k): i64 {
+    var o = _icall_open_at(S, st + k);
+    if (o < 0) { return 0 - 1; }
+    var e = _call_close(S, o) + 1;
+    if (_pair_unwrap_k(S, e, k, 0) < 0) { return 0 - 1; }
+    if (TOKTYP(S, e + k) != 5) { return 0 - 1; }
+    return _hl_ic_fi(S, st + k);
+}
 # ⛔ 6.8.4 (a22, an agent default that completes D25 and D24 above) — ... AND A `: stack` ENUM'S VALUE: `return
 # Ok(x);`, `Err`, `Some`, a program's own constructor with a payload, and `return h(..);` of a fn, a method or a generic
 # instance that returns one. It is two words, the tag and the payload, and the Future kept the tag: `await` of a `return
 # Err(7);` gave 1, and the 7 was gone with no message. 1 = the whole call's fn `fi` (-1: unknown, as through
-# `callptr(..)`) gives one, by the flag that every other pair check reads. A constructor without a payload is one word
+# `callptr(fp, ..)`) gives one, by the flag that every other pair check reads. A constructor without a payload is one word
 # and has no flag. `_ret_mv_fwd` answers the call's token, and PARSE_RETURN refuses it there once the arms have parsed
 # the value: an error of the value's own (`return Ok(zz);`), or of the return type's, comes alone. CHANGELOG [6.8.4]
 fn _ret_stk_pair(S, fi): i64 {

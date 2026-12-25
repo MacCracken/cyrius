@@ -18,14 +18,17 @@
 #   V  the reported program, its two returns with their columns
 #   C  the constructors: Ok, Err, Some, Left, a program's own, in parentheses
 #   F  a forwarded call: undeclared, `: Result`, `: Option`, `: Tagged`, defined below, a method, a chain's method, a trait's
-#      default, a generic (inferred, explicit, a pair at this binding alone), a library helper
+#      default, a generic (inferred, explicit, a pair at this binding alone), a library helper, a callee written `&f`
 #   B  a coroutine (not on cx, which has none), a loop, a switch, a match arm, a fn with a `defer`, a declared return type
 #   Q  `?` on a call that gives such a value: in an expression, as a statement, in a condition, after an await
 #   O  one mistake is one error: the value's own error, the return type's, a caller that keeps the Future
 #   K  what still compiles, with its value: a constructor without a payload, a pointer to a record, a value stored
-#      through a parameter, both halves bound and one returned, a callee held in a variable, a closure's own return
+#      through a parameter, both halves bound and one returned, a callee held in a variable, a closure's own return, a
+#      callee written `&f` that gives one word
 #
 # mutant: enum_not_asked src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "if (_ret_stk_pair(S, fi) == 1) { return st + k; }" => "" -> "V1 "
+# mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "" -> "F5 "
+# mutant: callee_of_part_of_the_value src/frontend/parse/fn/call_agg.cyr _ret_ic_fn "    if (TOKTYP(S, e + k) != 5) { return 0 - 1; }\n" => "" -> "K6 "
 # mutant: flags_not_ready src/frontend/parse/fn/call_agg.cyr _ret_stk_pair "    _ensure_pair_flags(S);\n" => "" -> "F2 "
 # mutant: refused_before_the_value src/frontend/parse/fn/ret.cyr PARSE_RETURN "if (_err_n == en) { _refuse_async_mv_body(S, stk, 2); }" => "_refuse_async_mv_body(S, stk, 2);" -> "O1 "
 # mutant: constructor_is_a_pair src/frontend/parse/pair_scan.cyr _tok_async_fn "    if (TOKTYP(S, i - 1) != 134) { return 0; }\n    return 1;" => "    return 0;" -> "O3 "
@@ -203,6 +206,20 @@ async fn g4(a) { var p = Pt { a }; return p.gm<i64>(a); }   #R
 async fn g5(a) { var p = Pt { a }; return gf(p, 2); }   #R
 async fn one(a) { var q = Qt { a }; return gf(q, 2); }
 EOP
+refused F5 "a callee written &f: through callptr and fncallN, in parentheses, a generic, and a chain on its result" <<'EOP'
+struct Pt { x; }
+impl Pt { fn div(self, b) { return d(self.x, b); } }
+var gp: Pt = Pt { 10 };
+fn at(): *Pt { return &gp; }
+fn gn<T>(a: T): Result { return Ok(a); }
+async fn g1(a) { return callptr(&d, a, 0); }   #R
+async fn g2(a) { return fncall2(&d, a, 0); }   #R
+async fn g3(a) { return (callptr(&d, a, 0)); }   #R
+async fn g4(a) { return ((fncall2((&d), a, 0))); }   #R
+async fn g5(a) { return callptr(&gn, a); }   #R
+async fn g6(a) { return callptr(&at).div(a); }   #R
+async fn g7(a) { return fncall0(&at).div(a); }   #R
+EOP
 
 echo "B. where the return stands"
 refused B1 "a coroutine, before its await and after it" cx <<'EOP'
@@ -349,6 +366,24 @@ fn g4(a) { var v = (await kb(a))?; return v; }
 fn main(): i64 {
     alloc_init();
     return (await g1(8) == 5) + (await g2(8) == 4) * 2 + (await g3(6) == 6) * 4 + (load64(await g3(0) + 8) == 8) * 8 + (g4(3) == 3) * 16;
+}
+EOP
+runs K6 "a callee written &f that gives one word: a fn's, a constructor's without a payload, a method on its result, a test of the tag, one bound first" 63 <<'EOP'
+struct Pt { x; }
+impl Pt { fn twice(self) { return self.x * 2; } }
+var gp: Pt = Pt { 10 };
+fn at(): *Pt { return &gp; }
+fn one(a) { return a + 1; }
+fn nul(a): Option { return None(); }
+async fn g1(a) { return callptr(&one, a); }
+async fn g2(a) { return (fncall1(&one, a)); }
+async fn g3(a) { return callptr(&nul, a); }
+async fn g4(a) { return callptr(&d, a, 0) == 1; }
+async fn g5(a) { return fncall0(&at).twice(); }
+async fn g6(a) { var v = callptr(&one, a); return v; }
+fn main(): i64 {
+    alloc_init();
+    return (await g1(4) == 5) + (await g2(6) == 7) * 2 + (await g3(0) == None) * 4 + (await g4(3) == 1) * 8 + (await g5(0) == 20) * 16 + (await g6(1) == 2) * 32;
 }
 EOP
 runs K4 "a coroutine that binds both and returns one, and one that forwards a Future" 42 cx <<'EOP'
