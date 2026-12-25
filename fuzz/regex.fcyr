@@ -661,7 +661,7 @@ fn fr_big_count(): i64 {
     return fr_puts("{936,1000}?");
 }
 
-# A case's four characters: two that make words, then two of any kind.
+# A case's four characters: two that make words, then two of any kind. fr_case then changes some.
 var fr_bytes: i64[14] = { 97, 98, 99, 49, 95, 32, 10, 45, 46, 93, 94, 0, 8, 0xC3 };
 var fr_points: i64[14] = { 97, 98, 49, 95, 32, 10, 45, 0xE9, 0x100, 0x4E2D, 0xFFFD, 0x1F600, 0x10FFFF, 8 };
 
@@ -687,6 +687,15 @@ fn fr_case(k): i64 {
         i = i + 1;
     }
     if (fr_uni == 1 && fz_one_in(2) == 1) { fr_abc[0] = fr_points[7 + fz_below(5)]; }
+    # Now and then any ASCII character, and the one or two characters after another of the four: the ends of a
+    # class and of a shorthand.
+    if (fz_one_in(4) == 1) { fr_abc[2] = fz_below(128); }
+    if (fz_one_in(4) == 1) {
+        i = fz_below(3);
+        if (fr_abc[i] > 0x10FFFD) { fr_abc[i] = 0x10FFFD; }
+        fr_abc[3] = fr_abc[i] + 1;
+        if (fz_one_in(2) == 1) { fr_abc[(i + 1) % 3] = fr_abc[i] + 2; }
+    }
     var root = fr_gen_alt(3);
     if (fz_one_in(4) == 1) {
         fr_whole = 0;
