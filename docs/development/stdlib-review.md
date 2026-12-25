@@ -112,6 +112,7 @@ collections, math and the first system unit can open first, and network once the
 
 S1 was a release of its own (the user, 2026-12-23), scoped on 6.8.1's code: the table's last column names the findings that no longer held then. **Every
 numbered finding below that a unit names is repaired, with a row that was red before; the text of a finding is S0's, as it was found.** The record is CHANGELOG [6.8.3].
+The tables below are S0's (6.8.1); they are written again at S2's open. `heap_kept_in_globals.sh` and `stdlib_inventory --kept` are new with S1.
 Not in S1, and still open for S2 and S3: memory 5 (the five `alloc` files), collections 3 (`vec_reserve_a`), math 2 (the soft paths; they have
 rows), the shapes the ladders section names. Collections 1 is a constraint, not a finding.
 

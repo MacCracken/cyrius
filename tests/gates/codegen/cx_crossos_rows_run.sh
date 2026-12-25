@@ -1053,7 +1053,7 @@ tgt_pair R38 tests/tcyr/crossos/regex_one_pass.tcyr 145 79
 
 # ── R39 / R40 — lib/regex.cyr's _a calls and code-point mode (6.7.22) on cx ──
 echo "R39 — regex_shared_program.tcyr (one program searched by two workers, only read; 6.7.22):"
-tgt_pair R39 tests/tcyr/crossos/regex_shared_program.tcyr 33 33
+tgt_pair R39 tests/tcyr/crossos/regex_shared_program.tcyr 36 36
 echo "R40 — regex_codepoints.tcyr (REGEX_UNICODE matches code points; 6.7.22):"
 tgt_pair R40 tests/tcyr/text/regex_codepoints.tcyr 50 50
 

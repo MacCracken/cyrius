@@ -43,7 +43,10 @@
 #       (tls_key_pair.txt), what a TLS write's idle timeout counts (tls_idle_write.txt), how native TLS reads a
 #       certificate's DER (tls_san.txt) and the message it comes in (tls_certificate_message.txt), and since 6.8.2 the
 #       async resolver's id and the replies it takes (async_dns.txt) and a park's deadline when its fd is ready
-#       (async_park.txt)) and the `# mutant:` line
+#       (async_park.txt), and since 6.8.3, the hardening of the stdlib, a list for each part: the network (ws, http, net_conf,
+#       encodings, tls_core, tls_messages), threads and async (threads, async, refused_clock), the system (identity,
+#       flags_int_range, privilege, regression, dynlib's new lines), memory, text and time (alloc_size, alloc_refused, mmap,
+#       slice, trait, collections, io_print, print_failure, str_numbers, chrono)) and the `# mutant:` line
 #       of net_parsers_read_through_slices.sh, every one killed, at least FLOOR of them read
 #
 # MUTATION: the lines below, each a defect in the driver that this gate's S rows must name
@@ -66,7 +69,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=324   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.2; raise it as they grow
+FLOOR=740   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.3; raise it as they grow
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0
@@ -273,7 +276,9 @@ fi
 # ── L: the real lists ─────────────────────────────────────────────────────────────────────────────
 rc=0
 LISTS=$( cd "$ROOT" && find tests/data/mutants -name '*.txt' | LC_ALL=C sort )
-( cd "$ROOT" && TMPDIR="$D/tmp" CYCC="$CC" "$D/mutate" --tree "$ROOT" --jobs "${LIB_MUTANTS_JOBS:-3}" --floor "$FLOOR" \
+# A third of the processors, 3 to 8 at once: 740 lines at 3 take the gate past its 900 s; many of them wait, not work.
+J=$(( $(nproc 2> /dev/null || echo 9) / 3 )); [ "$J" -ge 3 ] || J=3; [ "$J" -le 8 ] || J=8
+( cd "$ROOT" && TMPDIR="$D/tmp" CYCC="$CC" "$D/mutate" --tree "$ROOT" --jobs "${LIB_MUTANTS_JOBS:-$J}" --floor "$FLOOR" \
     $LISTS tests/gates/memory/net_parsers_read_through_slices.sh ) > "$D/out" 2>&1 || rc=$?
 grep '^  ' "$D/out"
 if [ "$rc" = 0 ]; then ok "L every declared mutant is killed by its named row ($(tail -1 "$D/out"); floor $FLOOR)"

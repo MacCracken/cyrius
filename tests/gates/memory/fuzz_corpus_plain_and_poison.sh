@@ -60,7 +60,7 @@ set -u
 unset CYRIUS_POISON
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 NAME=fuzz_corpus_plain_and_poison
-FLOOR=21   # 6.7.18: + the folds' parser harnesses (sigil_x509, bayan_json, sandhi_hpack / _headers / _dns); 6.7.19: + string_memmove; 6.7.22: the count; 6.7.23: + chrono_tz
+FLOOR=32   # 6.7.18: + the folds' parser harnesses (sigil_x509, bayan_json, sandhi_hpack / _headers / _dns); 6.7.19: + string_memmove; 6.7.22: the count; 6.7.23: + chrono_tz; 6.8.3: + 11, the parsers of outside text and bytes S1 names
 HSECS=${FUZZ_HARNESS_SECS:-120}
 RSECS=${FUZZ_RUN_SECS:-900}
 CC=${CYCC:-"$ROOT/build/cycc"}

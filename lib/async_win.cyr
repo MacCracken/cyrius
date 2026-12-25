@@ -1102,7 +1102,10 @@ fn _async_timeout_arm(ctx): i64 {
     if ((syscall(0xF02F, timer, &due, 0, 0, 0, 0) & 0xFFFFFFFF) == 0) { syscall(3, timer); return 0 - 1; }
     var wh[8]; store64(&wh, 0);
     # RegisterWaitForSingleObject(&wh, timer, cb, ctx, INFINITE, WT_EXECUTEONLYONCE=8)
-    if ((syscall(0xF02D, &wh, timer, &_async_win_timer_cb, ctx, 0 - 1, 8) & 0xFFFFFFFF) == 0) { syscall(3, timer); return 0 - 1; }
+    if ((syscall(0xF02D, &wh, timer, &_async_win_timer_cb, ctx, 0 - 1, 8) & 0xFFFFFFFF) == 0) {
+        syscall(3, timer);
+        return 0 - 1;
+    }
     store64(ctx + 72, load64(&wh));  # stash the wait registration for UnregisterWaitEx
     _async_win_park(rt);
     return 0;
