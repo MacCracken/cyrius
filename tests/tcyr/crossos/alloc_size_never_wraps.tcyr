@@ -1,0 +1,65 @@
+# alloc_size_never_wraps.tcyr — a size no memory can hold is refused, however high ALLOC_MAX is set (6.8.3)
+#
+# ALLOC_MAX is a public variable, and a program that wants no limit of its own sets it to INT64_MAX. alloc() then added
+# the size to the bump pointer (and 7 to it before that) in 64 bits: the sum wrapped below the chunk's end, so 2^63 - 8
+# "fitted", and the answer was an address with no memory behind it, the heap's next block in front of its first. A size
+# above 2^62 is refused before any sum is made. CHANGELOG [6.8.3]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+var _an_bump = bump_allocator();         # made first: a block allocated after `p` would leave `p` below the top
+
+fn _an_refused(size, label): i64 {
+    var used = alloc_used();
+    assert_eq(alloc(size), 0, label);
+    assert_eq(alloc_used(), used, "... and nothing is counted");
+    return 0;
+}
+
+fn _an_grows(size, label): i64 {
+    var p = alloc(64);
+    store64(p, 77);
+    var q = realloc_via(_an_bump, p, 64, size);
+    assert_eq(q, 0, label);
+    assert_eq(load64(p), 77, "... and the block is as it was");
+    return 0;
+}
+
+fn main() {
+    var before = alloc(64);
+    store64(before, 1234);
+    var max = ALLOC_MAX;
+    ALLOC_MAX = 0x7FFFFFFFFFFFFFFF;
+
+    test_group("alloc with ALLOC_MAX at INT64_MAX");
+    _an_refused(0x7FFFFFFFFFFFFFFF, "2^63 - 1");
+    _an_refused(0x7FFFFFFFFFFFFFF9, "2^63 - 7: rounded up it is below 0");
+    _an_refused(0x7FFFFFFFFFFFFFF8, "2^63 - 8: the largest that rounds to itself");
+    _an_refused(0x7FFFFFFFFFF00000, "2^63 - 1 MiB");
+    _an_refused(0x7FFF000000000000, "2^63 - 2^48: the heap's address is what wraps it");
+    _an_refused(0x4000000000000001, "2^62 + 1");
+    _an_refused(0, "0");
+    _an_refused(0 - 1, "-1");
+    _an_refused(0 - 0x7FFFFFFFFFFFFFFF - 1, "-2^63");
+
+    test_group("realloc_via of the heap's top block");
+    _an_grows(0x7FFFFFFFFFFFFFFF, "to 2^63 - 1");
+    _an_grows(0x7FFFFFFFFFFFFFF8, "to 2^63 - 8");
+
+    test_group("the heap after it");
+    ALLOC_MAX = max;
+    var after = alloc(64);
+    assert(after > before, "the next block is a new one, above the first");
+    store64(after, 5678);
+    assert_eq(load64(after), 5678, "with memory behind it");
+    assert_eq(load64(before), 1234, "and the first is untouched");
+    assert(alloc(4096) != 0, "a size that fits is served");
+    return assert_summary();
+}
+
+var r = main();
+sys_exit(r);

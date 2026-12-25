@@ -1,0 +1,4 @@
+# alloc_size.txt — 6.8.3: a size above 2^62 is refused before a sum with it can wrap, whatever ALLOC_MAX is set to
+# (Linux's arm, and the growth every arm shares). Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+alloc_size_not_bounded lib/alloc.cyr alloc "if (((size - 1) >> 62) != 0) { return 0; }" => "if (size <= 0) { return 0; }" -> crossos/alloc_size_never_wraps.tcyr "2^63 - 1"
+alloc_grown_past_the_bound lib/alloc.cyr _bump_grow_in_place "if (new_size > (1 << 62)) { return 0; }" => "" -> crossos/alloc_size_never_wraps.tcyr "to 2^63 - 1"
