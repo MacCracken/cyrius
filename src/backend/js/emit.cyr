@@ -1112,8 +1112,9 @@ fn _TS_JS(ts_base, src, idx): i64 {
         return 0;
     }
     if (k == TS_AST_EXPR_BINARY || k == TS_AST_EXPR_ASSIGN) {
-        _TS_JS(ts_base, src, p1);
-        if (k == TS_AST_EXPR_ASSIGN) {
+        if (k == TS_AST_EXPR_BINARY) { _ej_left(ts_base, src, p0, p1); }
+        else {
+            _TS_JS(ts_base, src, p1);
             var plain = 0;
             if (p0 == TS_TOK_EQ) { plain = 1; }
             if (_is_target(ts_base, p1, plain) == 0) { return _ej_no_parse(ts_base); }
@@ -1427,6 +1428,36 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_JSX_ELEMENT || k == TS_AST_JSX_FRAGMENT) { _ej_jsx(ts_base, src, idx); return 0; }
 
     # A kind with no arm here writes nothing, and its tokens stay untaken: the next take refuses the file.
+    return 0;
+}
+
+# 1 for a prefix operator's expression that JavaScript does not take in front of `**`: `-a ** b`, not `++a ** b`.
+fn _is_prefixed(ts_base, e): i64 {
+    if (TS_AST_KIND(ts_base, e) != TS_AST_EXPR_UNARY) { return 0; }
+    var op = TS_AST_PAYLOAD(ts_base, e, 0);
+    if (op == TS_TOK_PLUS_PLUS || op == TS_TOK_MINUS_MINUS) { return 0; }
+    return 1;
+}
+
+# Write the left operand `e` of `op`. `a + b as T * c` is `(a + b) * c`: the assertion held the sum together, and with
+# the type gone nothing would. Only a left operand can need the parentheses. CHANGELOG [6.8.4]
+fn _ej_left(ts_base, src, op, e): i64 {
+    var held = e;
+    while (TS_AST_KIND(ts_base, held) == TS_AST_EXPR_TYPE_ASSERT) { held = TS_AST_PAYLOAD(ts_base, held, 0); }
+    var groups = 0;
+    if (TS_AST_KIND(ts_base, held) == TS_AST_EXPR_BINARY) {
+        var prec = TS_BINARY_PREC(TS_AST_PAYLOAD(ts_base, held, 0));
+        if (prec < TS_BINARY_PREC(op) || op == TS_TOK_STAR_STAR) { groups = 1; }       # `a ** b ** c` is `a ** (b ** c)`
+    }
+    if (op == TS_TOK_STAR_STAR) { groups = groups | _is_prefixed(ts_base, held); }
+    if (held == e) {
+        _TS_JS(ts_base, src, e);
+        if (groups == 1) { return _ej_no_parse(ts_base); }
+        return 0;
+    }
+    if (groups == 1) { _ej(40); }
+    _TS_JS(ts_base, src, e);
+    if (groups == 1) { _ej(41); }
     return 0;
 }
 

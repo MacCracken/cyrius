@@ -14109,6 +14109,9 @@ Strips: interfaces, type aliases, parameter/return/binding type annotations, `as
 namespace that holds types alone, TypeScript's `this` parameter, `import type`, `export type`, and
 everything `declare`d.
 
+Where an assertion held its operand together, parentheses do: `a + b as number * c` means `(a + b) * c`, and is
+written so.
+
 Written as they stand: every statement and expression of JavaScript but those listed under *What Is
 Refused*, among them generators, `async` and `for await`, labels, getters, setters, `static` and computed
 members, `extends` of any expression, class fields, big integers, `import()`, `import.meta`, `new.target`,

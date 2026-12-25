@@ -211,6 +211,9 @@
 # mutant: any_tag_ends_it src/frontend/ts/lex.cyr TS_JSX_END "{ len = 0; }" => "{ len = 0; }\n len = 0;" -> "J generic-before-markup"
 # mutant: constraint_is_a_tag src/frontend/ts/lex.cyr TS_LEX_JSX "    if (TS_JSX_IS_GENERIC(src, src_len, start) == 1) { return start; }\n" => "" -> "J constrained-before-markup"
 # mutant: last_tag_unseen src/frontend/ts/lex.cyr TS_JSX_FIND_LAST "if (load8(src + p) == 62 && load8(src + p - 1) == 47) { return p; }" => "" -> "J tag-member-word"
+# mutant: assertion_lets_go src/backend/js/emit.cyr _ej_left "if (prec < TS_BINARY_PREC(op) || op == TS_TOK_STAR_STAR) { groups = 1; }" => "" -> "N as-holds"
+# mutant: assertion_always_holds src/backend/js/emit.cyr _ej_left "if (prec < TS_BINARY_PREC(op) || op == TS_TOK_STAR_STAR) {" => "if (prec > 0) {" -> "N as-holds-nothing"
+# mutant: prefix_before_a_power src/backend/js/emit.cyr _ej_left "{ groups = groups | _is_prefixed(ts_base, held); }" => "{ }" -> "B prefix-power"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -360,8 +363,9 @@ glued-name|a = 1abc;|line 1: ts lex error, code 20
 glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
+prefix-power|a = 1;\na = -b ** 2;|line 2: cannot parse '**' here
 ROWS
-[ "$nb" -ge 111 ] || bad "B: $nb rows (floor 111)"
+[ "$nb" -ge 112 ] || bad "B: $nb rows (floor 112)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -643,8 +647,10 @@ enum-ambient|declare enum E { A = f() }\nexport declare enum F { B }\nf();|f();\
 enum-lines|f()\nenum E { A }\n(1)\nenum F\n{ B = E.A };|f();\nvar E;\n(function (E) {\n  E[E["A"] = 0] = "A";\n})(E \0174\0174 (E = {}));\n(1);\nvar F;\n(function (F) {\n  F[F["B"] = E.A] = "B";\n})(F \0174\0174 (F = {}));\n
 const-enum-first|"use strict"\nf(K.A)\nexport const enum K { A = 1 }\ng()\nconst enum L { B = K.A, C }\nenum E { D = L.B }|"use strict";\nexport var K;\n(function (K) {\n  K[K["A"] = 1] = "A";\n})(K \0174\0174 (K = {}));\nvar L;\n(function (L) {\n  L[L["B"] = K.A] = "B";\n  L[L["C"] = L["B"] + 1] = "C";\n})(L \0174\0174 (L = {}));\nf(K.A);\ng();\nvar E;\n(function (E) {\n  E[E["D"] = L.B] = "D";\n})(E \0174\0174 (E = {}));\n
 const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A }\n  if (a) { g(K.B); const enum K { B } }\n  const enum K { C = 2 }\n}|function f() {\n  "use strict";\n  let K;\n  (function (K) {\n    K[K["A"] = 0] = "A";\n  })(K \0174\0174 (K = {}));\n  (function (K) {\n    K[K["C"] = 2] = "C";\n  })(K \0174\0174 (K = {}));\n  g(K.A);\n  if (a) {\n    let K;\n    (function (K) {\n      K[K["B"] = 0] = "B";\n    })(K \0174\0174 (K = {}));\n    g(K.B);\n  }\n}\n
+as-holds|a = 1 + 2 as number * 2;\na = b < c as any + d;\na = b ** c as any ** d;\na = b << c as any + d;\na = b + c satisfies number * 2;\na = b + c as T as U % d as V ** e;\na = -b as number ** 2;\na = await b as number ** 2;\na = f(b == c + d as T * e);\nenum E { A = 1 + 2 as number * 3 }\n|a = (1 + 2) * 2;\na = (b < c) + d;\na = (b ** c) ** d;\na = (b << c) + d;\na = (b + c) * 2;\na = ((b + c) % d) ** e;\na = (-b) ** 2;\na = (await b) ** 2;\na = f(b == (c + d) * e);\nvar E;\n(function (E) {\n  E[E["A"] = (1 + 2) * 3] = "A";\n})(E \0174\0174 (E = {}));\n
+as-holds-nothing|a = b - c as T - d;\na = b as T * c;\na = b! as T ** c;\na = ++b as T ** 2 ** c;\na = b * c as T + d;\na = b == c as number < d;\n|a = b - c - d;\na = b * c;\na = b ** c;\na = ++b ** 2 ** c;\na = b * c + d;\na = b == c < d;\n
 ROWS
-[ "$nn" -ge 126 ] || bad "N: $nn rows (floor 126)"
+[ "$nn" -ge 128 ] || bad "N: $nn rows (floor 128)"
 
 # ── J — JSX: `label | what stands in f(..) | what it is written as`; a source that begins with @ is a whole file ──
 nj=0
