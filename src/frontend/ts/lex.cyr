@@ -1118,6 +1118,7 @@ fn TS_ENDS_VALUE(ts_base, i): i64 {
             if (typ == TS_TOK_MINUS_MINUS)      { return 1; }
             if (typ == TS_TOK_TEMPLATE_NOSUB)   { return 1; }
             if (typ == TS_TOK_TEMPLATE_TAIL)    { return 1; }
+            if (typ == TS_TOK_REGEX)            { return 1; }
             if (typ == TS_TOK_KW_THIS)          { return 1; }
             if (typ == TS_TOK_KW_SUPER)         { return 1; }
             if (typ == TS_TOK_KW_TRUE)          { return 1; }
@@ -1409,99 +1410,197 @@ fn TS_LEX_JSX_SCAN_NAME(src, src_len, start): i64 {
     return p;
 }
 
-# Walk past `{...}` body. `start` points to char AFTER the `{`. Returns
-# position OF the matching `}`, or src_len if unbalanced. Recurses into
-# nested JSX (and nested `{...}`), and respects string/template literal
-# boundaries.
-# Byte-walk a JSX element/fragment WITHOUT emitting tokens. Used from
-# BALANCE_BRACES to skip past nested JSX inside `{...}` expression
-# bodies — JSX text can contain `'` and `"` that would otherwise
-# fool the brace-body's string-delim handling. Caller has confirmed
-# load8(src+start) == `<` and the next char is `/`, `>`, or ID-start.
-# Returns position past the balanced JSX, or `start` on bail.
-fn TS_LEX_JSX_BYTE_SKIP(src, src_len, start): i64 {
-    if (start + 1 >= src_len) { return start; }
-    var n = load8(src + start + 1);
-    var ok = 0;
-    if (n == 47) { ok = 1; }
-    elif (n == 62) { ok = 1; }
-    elif (TS_ISIDSTART(n) == 1) { ok = 1; }
-    if (ok == 0) { return start; }
-    var p = start;
-    var depth = 0;
-    var done = 0;
-    while (done == 0) {
-        if (p >= src_len) { return start; }
+# ---- is this `<` JSX? ----
+# TS_LEX asks before it emits a token, for it cannot take tokens back: `<T>(x) => x` has no end tag, `<b>x</b>`
+# has one. These walk the bytes only. Each returns the byte after what it walked, or -1 when that does not end.
+# What stands in `{ }` is read as code: a brace, a quote or a tag in a string, a template, a comment, a regular
+# expression or a text of its own is not code's. They were counted, and `{"}"}` was refused. CHANGELOG [6.8.4]
+
+# The string that begins at `p`, on one line (`lines` = 0) or over several.
+fn TS_JSX_STRING(src, src_len, p, lines): i64 {
+    var q = load8(src + p);
+    p = p + 1;
+    while (p < src_len) {
         var c = load8(src + p);
-        if (c == 60) {
-            if (p + 1 >= src_len) { return start; }
-            var c1 = load8(src + p + 1);
-            if (c1 == 47) {
-                # close tag — walk to `>`
-                while (p < src_len && load8(src + p) != 62) { p = p + 1; }
-                if (p >= src_len) { return start; }
-                p = p + 1;
-                depth = depth - 1;
-                if (depth == 0) { done = 1; }
-            } elif (c1 == 62) {
-                depth = depth + 1;
-                p = p + 2;
-            } elif (TS_ISIDSTART(c1) == 1) {
-                p = p + 1;
-                var inner_done = 0;
-                while (inner_done == 0) {
-                    if (p >= src_len) { return start; }
-                    var ic = load8(src + p);
-                    if (ic == 62) {
-                        depth = depth + 1;
-                        p = p + 1;
-                        inner_done = 1;
-                    } elif (ic == 47) {
-                        if (p + 1 < src_len && load8(src + p + 1) == 62) {
-                            p = p + 2;
-                            inner_done = 1;
-                            if (depth == 0) { done = 1; }
-                        } else { p = p + 1; }
-                    } elif (ic == 34) {
-                        p = p + 1;
-                        while (p < src_len && load8(src + p) != 34) { p = p + 1; }
-                        if (p < src_len) { p = p + 1; }
-                    } elif (ic == 39) {
-                        p = p + 1;
-                        while (p < src_len && load8(src + p) != 39) { p = p + 1; }
-                        if (p < src_len) { p = p + 1; }
-                    } elif (ic == 123) {
-                        var bd_a = 1;
-                        p = p + 1;
-                        while (p < src_len && bd_a > 0) {
-                            var ac = load8(src + p);
-                            if (ac == 123) { bd_a = bd_a + 1; }
-                            elif (ac == 125) { bd_a = bd_a - 1; }
-                            p = p + 1;
-                        }
-                    } else { p = p + 1; }
-                }
-            } else { return start; }
-        } elif (c == 123) {
-            # JSX expr child — byte-balance
-            var bd2 = 1;
-            p = p + 1;
-            while (p < src_len && bd2 > 0) {
-                var bc2 = load8(src + p);
-                if (bc2 == 123) { bd2 = bd2 + 1; }
-                elif (bc2 == 125) { bd2 = bd2 - 1; }
-                p = p + 1;
-            }
-        } elif (c == 125) {
-            # Stray `}` at JSX-text depth — we are NOT inside JSX
-            # (the `<TAG>` was a TS generic param like
-            # `Foo<HTMLParagraphElement>`; its `}` belongs to the
-            # surrounding TS expression, not JSX content). Bail so
-            # the caller falls through to plain char-walk.
-            return start;
-        } else { p = p + 1; }
+        if (c == q) { return p + 1; }
+        if (lines == 0) {
+            if (c == 10) { return 0 - 1; }
+            if (c == 92) { p = p + 1; }
+        }
+        p = p + 1;
+    }
+    return 0 - 1;
+}
+
+# The regular expression that begins at `p`; its flags are a name behind it.
+fn TS_JSX_REGEX(src, src_len, p): i64 {
+    var class = 0;
+    p = p + 1;
+    while (p < src_len) {
+        var c = load8(src + p);
+        if (c == 10) { return 0 - 1; }
+        if (c == 47 && class == 0) { return p + 1; }
+        if (c == 91) { class = 1; }
+        if (c == 93) { class = 0; }
+        if (c == 92) { p = p + 1; }
+        p = p + 1;
+    }
+    return 0 - 1;
+}
+
+# The template that begins at `p`.
+fn TS_JSX_TEMPLATE(src, src_len, p): i64 {
+    p = p + 1;
+    while (p >= 0 && p < src_len) {
+        var c = load8(src + p);
+        if (c == 96) { return p + 1; }
+        if (c == 36 && TS_PEEK_CHAR(src, src_len, p, 1) == 123) { p = TS_JSX_BRACES(src, src_len, p + 2); }
+        elif (c == 92) { p = p + 2; }
+        else { p = p + 1; }
+    }
+    return 0 - 1;
+}
+
+# The comment that begins at `p`, or `p` when a `/` alone does.
+fn TS_JSX_COMMENT(src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 == 47) {
+        while (p < src_len && load8(src + p) != 10) { p = p + 1; }
+    } elif (c1 == 42) {
+        p = p + 2;
+        while (p < src_len && (load8(src + p) != 42 || TS_PEEK_CHAR(src, src_len, p, 1) != 47)) { p = p + 1; }
+        p = p + 2;
     }
     return p;
+}
+
+# 1 when the word at `p`, of `n` bytes, ends a value: a name, a number, `this`; not `return`.
+fn TS_JSX_WORD_ENDS_VALUE(src, p, n): i64 {
+    if (load8(src + p - 1) == 46) { return 1; }                      # `o.return`
+    var w = TS_KW_LOOKUP(src, p, n);
+    if (w == TS_TOK_KW_THIS || w == TS_TOK_KW_SUPER || w == TS_TOK_KW_NULL) { return 1; }
+    if (w == TS_TOK_KW_TRUE || w == TS_TOK_KW_FALSE) { return 1; }
+    return 1 - TS_IS_RESERVED_KW(w);
+}
+
+# The code from `p` to the `}` that ends it.
+fn TS_JSX_CODE(src, src_len, p): i64 {
+    var value = 0;                 # 1 when a value ends here: a `/` divides then, and a `<` compares
+    while (p >= 0 && p < src_len) {
+        var c = load8(src + p);
+        var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+        var at = p;
+        if (c == 125) { return p + 1; }
+        if (c == 47) { p = TS_JSX_COMMENT(src, src_len, p); }
+        if (p == at) {
+            var was = value;
+            value = 0;
+            if (c == 123) { p = TS_JSX_BRACES(src, src_len, p + 1); value = 1; }
+            elif (c == 34 || c == 39) { p = TS_JSX_STRING(src, src_len, p, 0); value = 1; }
+            elif (c == 96) { p = TS_JSX_TEMPLATE(src, src_len, p); value = 1; }
+            elif (c == 47 && was == 0) { p = TS_JSX_REGEX(src, src_len, p); value = 1; }
+            elif (c == 60 && was == 0 && TS_JSX_IS_GENERIC(src, src_len, p) == 0) { p = TS_JSX_END(src, src_len, p); value = 1; }
+            elif (TS_ISIDPART(c) == 1) {
+                p = TS_SCAN_IDENT(src, src_len, p);
+                value = TS_JSX_WORD_ENDS_VALUE(src, at, p - at);
+            }
+            else {
+                p = p + 1;
+                if (c == 41 || c == 93) { value = 1; }
+                if (c <= 32 || c == 33) { value = was; }             # a blank; `x!`
+                if (c1 == c) { if (c == 43 || c == 45) { p = p + 1; value = 1; } }
+            }
+        }
+    }
+    return 0 - 1;
+}
+
+# 1 when the `<` at `p` begins type parameters where JSX could stand, by TypeScript's rule for a .tsx file (`<T,`
+# and `<T extends U`), or is an operator.
+fn TS_JSX_IS_GENERIC(src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 == 62) { return 0; }
+    if (TS_ISIDSTART(c1) == 0) { return 1; }
+    p = TS_JSX_BLANKS(src, src_len, TS_LEX_JSX_SCAN_NAME(src, src_len, p + 1));
+    if (TS_PEEK_CHAR(src, src_len, p, 0) == 44) { return 1; }
+    if (p + 8 >= src_len) { return 0; }
+    if (_ts_memeq(src + p, "extends", 7) == 0 || TS_ISIDPART(load8(src + p + 7)) == 1) { return 0; }
+    var c = TS_PEEK_CHAR(src, src_len, TS_JSX_BLANKS(src, src_len, p + 7), 0);
+    if (c == 61 || c == 62 || c == 47) { return 0; }                 # an attribute of that name
+    return 1;
+}
+
+# Past blanks and comments.
+fn TS_JSX_BLANKS(src, src_len, p): i64 {
+    var from = 0 - 1;
+    while (p < src_len && p != from) {
+        from = p;
+        if (load8(src + p) <= 32) { p = p + 1; }
+        elif (load8(src + p) == 47) { p = TS_JSX_COMMENT(src, src_len, p); }
+    }
+    return p;
+}
+
+# The `{ }` whose code begins at `p`. Where that cannot be read, its braces are counted: a type in it may look like
+# a tag (`(f: <T>(x: T) => T) => ..`).
+fn TS_JSX_BRACES(src, src_len, p): i64 {
+    var end = TS_JSX_CODE(src, src_len, p);
+    if (end >= 0) { return end; }
+    var depth = 1;
+    while (p < src_len && depth > 0) {
+        var c = load8(src + p);
+        if (c == 123) { depth = depth + 1; }
+        if (c == 125) { depth = depth - 1; }
+        p = p + 1;
+    }
+    if (depth > 0) { return 0 - 1; }
+    return p;
+}
+
+# The element or the fragment whose `<` is at `p`.
+fn TS_JSX_END(src, src_len, p): i64 {
+    if (TS_PEEK_CHAR(src, src_len, p, 1) == 62) { p = p + 2; }
+    else {
+        p = TS_LEX_JSX_SCAN_NAME(src, src_len, p + 1);
+        var in_tag = 1;
+        while (in_tag == 1) {
+            p = TS_JSX_BLANKS(src, src_len, p);
+            if (p >= src_len) { return 0 - 1; }
+            var t = load8(src + p);
+            if (t == 62) { in_tag = 0; p = p + 1; }
+            elif (t == 47) {
+                if (TS_PEEK_CHAR(src, src_len, p, 1) != 62) { return 0 - 1; }
+                return p + 2;
+            }
+            elif (t == 34 || t == 39) { p = TS_JSX_STRING(src, src_len, p, 1); }
+            elif (t == 123) { p = TS_JSX_BRACES(src, src_len, p + 1); }
+            elif (t == 60) { p = TS_JSX_CHILD(src, src_len, p); }
+            elif (t == 61) { p = p + 1; }
+            elif (TS_ISIDSTART(t) == 1) { p = TS_LEX_JSX_SCAN_NAME(src, src_len, p); }
+            else { return 0 - 1; }
+            if (p < 0) { return 0 - 1; }
+        }
+    }
+    while (p >= 0 && p < src_len) {
+        var c = load8(src + p);
+        if (c == 125) { return 0 - 1; }      # no text holds one: this `<` began type arguments
+        if (c == 60 && TS_PEEK_CHAR(src, src_len, p, 1) == 47) {
+            while (p < src_len && load8(src + p) != 62) { p = p + 1; }
+            if (p >= src_len) { return 0 - 1; }
+            return p + 1;
+        }
+        if (c == 60) { p = TS_JSX_CHILD(src, src_len, p); }
+        elif (c == 123) { p = TS_JSX_BRACES(src, src_len, p + 1); }
+        else { p = p + 1; }
+    }
+    return 0 - 1;
+}
+
+# The `<` at `p` where only an element can stand.
+fn TS_JSX_CHILD(src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 != 62) { if (TS_ISIDSTART(c1) == 0) { return 0 - 1; } }
+    return TS_JSX_END(src, src_len, p);
 }
 
 # Skip whitespace + line/block comments inside a JSX tag.
@@ -1510,35 +1609,13 @@ fn TS_LEX_JSX_BYTE_SKIP(src, src_len, start): i64 {
 #     // eslint-disable-next-line foo
 #     autoFocus />
 fn TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, start): i64 {
+    var end = TS_JSX_BLANKS(src, src_len, start);
     var p = start;
-    while (p < src_len) {
-        var c = load8(src + p);
-        if (c == 32 || c == 9 || c == 13) { p = p + 1; }
-        elif (c == 10) { TS_INCLINE(ts_base); p = p + 1; }
-        elif (c == 47 && p + 1 < src_len) {
-            var n2 = load8(src + p + 1);
-            if (n2 == 47) {
-                # `//` line comment — skip to LF or EOF
-                p = p + 2;
-                while (p < src_len && load8(src + p) != 10) { p = p + 1; }
-            } elif (n2 == 42) {
-                # `/* ... */` block comment
-                p = p + 2;
-                var done_c = 0;
-                while (done_c == 0 && p < src_len) {
-                    if (load8(src + p) == 42 && p + 1 < src_len && load8(src + p + 1) == 47) {
-                        p = p + 2;
-                        done_c = 1;
-                    } else {
-                        if (load8(src + p) == 10) { TS_INCLINE(ts_base); }
-                        p = p + 1;
-                    }
-                }
-            } else { return p; }
-        }
-        else { return p; }
+    while (p < end && p < src_len) {
+        if (load8(src + p) == 10) { TS_INCLINE(ts_base); }
+        p = p + 1;
     }
-    return p;
+    return end;
 }
 
 # ================================================================
@@ -1714,31 +1791,29 @@ fn TS_LEX_JSX_TEXT(ts_base, src, src_len, p): i64 {
 # expressions) is driven by the main TS_LEX loop dispatching to
 # TS_LEX_JSX_TAG / TS_LEX_JSX_TEXT based on stack top.
 #
-# Performs the generic-arrow disambig + a pre-flight BYTE_SKIP balance
-# check before any emission (mode-driven dispatch cannot easily roll
-# back leaked tokens across multiple mode pushes).
+# TS_JSX_CHILD walks the bytes first: a `<` that begins no JSX is an operator's, and tokens cannot be taken back.
+# `start` when it is none.
 fn TS_LEX_JSX(ts_base, src, src_len, start): i64 {
-    if (start + 1 >= src_len) { return start; }
-    var n = load8(src + start + 1);
-    var ok = 0;
-    if (n == 47) { ok = 1; }
-    elif (n == 62) { ok = 1; }
-    elif (TS_ISIDSTART(n) == 1) { ok = 1; }
-    if (ok == 0) { return start; }
-
-    # Pre-flight balance check via BYTE_SKIP. Catches both generic
-    # arrows (`<T>(args)` — never has matching `</T>` close) and
-    # malformed JSX, while accepting real JSX with text starting with
-    # `(` (which the old post-`>` `(` heuristic incorrectly bailed
-    # on, e.g., `<span>(optional)</span>`).
-    var endpos = TS_LEX_JSX_BYTE_SKIP(src, src_len, start);
-    if (endpos == start) { return start; }
-
-    # Pre-flight passed — emit entry + push mode.
+    if (start > _ts_jsx_last) { return start; }
+    if (TS_JSX_CHILD(src, src_len, start) < 0) { return start; }
     return TS_LEX_JSX_OPEN(ts_base, src, src_len, start);
 }
 
+# The offset of the source's last `</` or `/>`, or -1. No element begins behind it: a file with no JSX is not walked
+# to its end once more for each `<T>(..) =>` in it.
+var _ts_jsx_last = 0 - 1;
+fn TS_JSX_FIND_LAST(src, src_len): i64 {
+    var p = src_len - 1;
+    while (p > 0) {
+        if (load8(src + p) == 47 && load8(src + p - 1) == 60) { return p; }
+        if (load8(src + p) == 62 && load8(src + p - 1) == 47) { return p; }
+        p = p - 1;
+    }
+    return 0 - 1;
+}
+
 fn TS_LEX(ts_base, src, src_len): i64 {
+    _ts_jsx_last = TS_JSX_FIND_LAST(src, src_len);
     # Initialize lexer state
     TS_SPOS(ts_base, 0);
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_LINE, 1);

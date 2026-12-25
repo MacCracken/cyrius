@@ -1238,7 +1238,7 @@ fn ts_lex_test_ts_lex_p43() {
     _ts_lex_p43_assert_tok(15, TS_TOK_EOF,            "EOF");
     
     # ─── generic-arrow disambig ────────────────────────────────────
-    # `<T>(x) => x` is NOT JSX. v5.7.6 BYTE_SKIP correctly rejects it
+    # `<T>(x) => x` is NOT JSX. TS_JSX_CHILD finds no end tag
     # at lex time — main loop tokenizes as ordinary expression bytes.
     # v5.7.5 walker bailed and emitted 0 tokens; v5.7.6 emits the
     # regular tokens (LT, T, GT, LPAREN, x, RPAREN, ARROW, x).

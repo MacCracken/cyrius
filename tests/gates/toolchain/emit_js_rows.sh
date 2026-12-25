@@ -27,7 +27,7 @@
 #      what `constructor(private x)` is: a field that stands first, set first in the body or behind `super(...)`
 #   J  JSX, which is lowered and not copied: the blanks of a text (a line's edge loses them where the text breaks
 #      there, and nowhere else: `Hi {name}` was written `"Hi", name`), character references, an attribute's
-#      string, which has no escapes, what else an attribute may be, and which tag is a value (`a.b`, `_a`, `this`) and which a string (`a:b`, `A-b`)
+#      string, which has no escapes, what else an attribute may be, where the code in `{ }` ends, and which tag is a value (`a.b`, `_a`, `this`) and which a string (`a:b`, `A-b`)
 #   T  members of a type that were refused: they leave nothing, and what follows them is written
 #   R  a reserved word where a name has to be bound: refused, nothing written; and every word JavaScript
 #      reserves (the list is this gate's own), one by one, in each place a variable is named
@@ -195,6 +195,19 @@
 # mutant: equals_stands_tight src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "p = TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, an_e);" => "p = an_e;" -> "J attribute-spaced"
 # mutant: no_element_as_a_value src/frontend/ts/lex.cyr TS_LEX_JSX_TAG "if (av == 60) {" => "if (av < 0) {" -> "J attribute-element"
 # mutant: child_spread_refused src/frontend/ts/parse.cyr TS_PARSE_JSX_CHILD "TS_PARSE_MATCH(ts_base, TS_TOK_ELLIPSIS)" => "0" -> "J child-spread"
+# mutant: brace_in_a_string src/frontend/ts/lex.cyr TS_JSX_CODE "elif (c == 34 || c == 39) {" => "elif (c < 0) {" -> "J braces-in-strings"
+# mutant: brace_in_a_template src/frontend/ts/lex.cyr TS_JSX_CODE "elif (c == 96) {" => "elif (c < 0) {" -> "J braces-in-templates"
+# mutant: brace_in_a_comment src/frontend/ts/lex.cyr TS_JSX_CODE "if (c == 47) { p = TS_JSX_COMMENT(src, src_len, p); }" => "" -> "J braces-in-comments"
+# mutant: slash_in_a_class src/frontend/ts/lex.cyr TS_JSX_REGEX "if (c == 47 && class == 0) {" => "if (c == 47) {" -> "J braces-in-regex"
+# mutant: every_slash_a_regex src/frontend/ts/lex.cyr TS_JSX_CODE "elif (c == 47 && was == 0) {" => "elif (c == 47) {" -> "J division"
+# mutant: member_is_a_keyword src/frontend/ts/lex.cyr TS_JSX_WORD_ENDS_VALUE "if (load8(src + p - 1) == 46) { return 1; }" => "" -> "J regex-or-division"
+# mutant: tag_in_code_unseen src/frontend/ts/lex.cyr TS_JSX_CODE "elif (c == 60 && was == 0" => "elif (c < 0" -> "J braces-in-text"
+# mutant: parameters_are_a_tag src/frontend/ts/lex.cyr TS_JSX_IS_GENERIC "== 44) { return 1; }" => "== 44) { }" -> "J generics-in-braces"
+# mutant: constraint_is_an_attribute src/frontend/ts/lex.cyr TS_JSX_IS_GENERIC "    if (c == 61 || c == 62 || c == 47) { return 0; }                 # an attribute of that name\n    return 1;" => "    return 0;" -> "J constraint-in-braces"
+# mutant: attribute_is_a_constraint src/frontend/ts/lex.cyr TS_JSX_IS_GENERIC "    if (c == 61 || c == 62 || c == 47) { return 0; }  " => "      " -> "J attribute-extends"
+# mutant: braces_never_counted src/frontend/ts/lex.cyr TS_JSX_BRACES "    var depth = 1;" => "    return 0 - 1;\n    var depth = 1;" -> "J type-in-braces"
+# mutant: attribute_string_unseen src/frontend/ts/lex.cyr TS_JSX_END "elif (t == 34 || t == 39) { p = TS_JSX_STRING(src, src_len, p, 1); }" => "elif (t == 34 || t == 39) { p = p + 1; }" -> "J braces-in-attributes"
+# mutant: last_tag_unseen src/frontend/ts/lex.cyr TS_JSX_FIND_LAST "if (load8(src + p) == 62 && load8(src + p - 1) == 47) { return p; }" => "" -> "J tag-member-word"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -666,6 +679,19 @@ names-unseen|<p>&macr;&shy;&emsp;&thinsp;&zwnj;&rlm;</p>|h("p", null, "¯\\u00ad
 attribute-quotes|<p a="&quot;'" b='&apos;"' c="" d='&#39;'/>|h("p", { a: "\\"'", b: '\\'"', c: "", d: '\\'' })
 attribute-backslash|<p a="\\" b='\\n'/>|h("p", { a: "\\\\", b: '\\\\n' })
 attribute-lines|<p a=" x\n  y\tz "/>|h("p", { a: " x\\n  y\\tz " })
+braces-in-strings|<b>{"}"}{'{'} it's</b>|h("b", null, "}", '{', " it's")
+braces-in-templates|<b>{`}`}{`${a ? `}` : "{"}\\``}</b>|h("b", null, `}`, `${a ? `}` : "{"}\\``)
+braces-in-comments|<b>{/* } ' */ a}{b // it's }\n}</b>|h("b", null, a, b)
+braces-in-regex|<b>{s.replace(/[/}']/g, "")} it's</b>|h("b", null, s.replace(/[/}']/g, ""), " it's")
+regex-or-division|<b>{a / b}{a++ / 2}{x! / 3}{(a) / 5}{/}/ / 6}{o.return / 4 + "}"}</b>|h("b", null, a / b, a++ / 2, x / 3, (a) / 5, /}/ / 6, o.return / 4 + "}")
+division|<b>{a / 4 + "}"}</b>|h("b", null, a / 4 + "}")
+braces-in-text|<b>{f(<i>it's</i>, "}")}</b>|h("b", null, f(h("i", null, "it's"), "}"))
+braces-in-attributes|<b a={"}"} c='>}' // it's >\n d={/* > */ 1}/>|h("b", { a: "}", c: '>}', d: 1 })
+less-than-in-braces|<b>{a <b}{a < b \0174\0174 "}"}</b>|h("b", null, a < b, a < b \0174\0174 "}")
+generics-in-braces|<b>{f(<T,>(x: T) => "}", <T,U>(x) => x)}</b>|h("b", null, f((x) => "}", (x) => x))
+constraint-in-braces|<b>{f(<T extends "}">(x: T) => x, <T extends {}>(x) => x)}</b>|h("b", null, f((x) => x, (x) => x))
+attribute-extends|<b>{f(<i extends>'</i>, <i extends="}"/>, "}")}</b>|h("b", null, f(h("i", { extends: true }, "'"), h("i", { extends: "}" }), "}"))
+type-in-braces|<b>{(f: <T>(x: T) => T) => { f(1); }}</b>|h("b", null, (f) => {\n  f(1);\n})
 attribute-spread|<i a {...p} b {...q} c={1}/>|h("i", { a: true, ...p, b: true, ...q, c: 1 })
 attribute-spaced|<i a =\n "x" b= {1} c ='y'\n d\n/>|h("i", { a: "x", b: 1, c: 'y', d: true })
 attribute-element|<i a=<b/> c=<b d="1">x{2}</b> e=<> y </>>z</i>|h("i", { a: h("b", null), c: h("b", { d: "1" }, "x", 2), e: h(null, null, " y ") }, "z")
@@ -679,7 +705,7 @@ tag-later|@class C { a = () => <this.x/>; b = <this.z.x/>; constructor(private x
 tag-enum|@enum E { A = 1, B = f(<A/>, <A.b/>, <c.A/>, <C/>) }|var E;\n(function (E) {\n  E[E["A"] = 1] = "A";\n  E[E["B"] = f(h(E.A, null), h(E.A.b, null), h(c.A, null), h(C, null))] = "B";\n})(E \0174\0174 (E = {}));
 ROWS
 unset CYRIUS_JSX_PRAGMA
-[ "$nj" -ge 35 ] || bad "J: $nj rows (floor 35)"
+[ "$nj" -ge 48 ] || bad "J: $nj rows (floor 48)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.

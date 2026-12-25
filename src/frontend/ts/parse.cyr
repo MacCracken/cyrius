@@ -204,7 +204,7 @@ var TS_AST_JSX_FRAGMENT         = 701;      # payload[0] = body children-off
 var TS_AST_JSX_OPENING          = 702;      # reserved (P4.3b emits flat ELEMENT; keep slot)
 var TS_AST_JSX_CLOSING          = 703;      # reserved
 var TS_AST_JSX_ATTRIBUTE        = 704;      # payload[0] = name span, [1] = value-kind (0=none, 1=string, 2=`{expr}`, 3=an element), [2] = value-span-or-expr-idx
-var TS_AST_JSX_SPREAD_ATTR      = 705;      # payload[0] = expr idx (or 0 in P4.3b, body byte-balanced)
+var TS_AST_JSX_SPREAD_ATTR      = 705;      # payload[0] = expr idx
 var TS_AST_JSX_EXPR_CONTAINER   = 706;      # payload[0] = expr idx (0: `{}`), [1] = 1 for `{...expr}`
 var TS_AST_JSX_TEXT             = 707;      # payload[0] = text span
 var TS_AST_JSX_NAME             = 708;      # reserved
@@ -988,13 +988,6 @@ fn TS_PARSE_TEMPLATE(ts_base): i64 {
 # TS_LEX_JSX (lex.cyr). Produces JSX_ELEMENT / JSX_FRAGMENT /
 # JSX_ATTRIBUTE / JSX_SPREAD_ATTR / JSX_EXPR_CONTAINER / JSX_TEXT
 # AST nodes wired into the v5.7.2 children-array sentinel pattern.
-#
-# In P4.3b expr containers are empty (lex byte-balances `{...}` body
-# without emitting inner tokens, so the parser sees JSX_EXPR_OPEN
-# immediately followed by JSX_EXPR_CLOSE). Tokenizing the expression
-# body is the P4.3c integration — needs the template-stack mode-marker
-# extension so TS_LEX's main loop can resume normal expression
-# tokenization between JSX_EXPR_OPEN and JSX_EXPR_CLOSE.
 #
 # Invoked from TS_PARSE_PRIMARY when the current token is
 # JSX_OPEN_START or JSX_FRAGMENT_OPEN. Returns AST node idx, or -1.
