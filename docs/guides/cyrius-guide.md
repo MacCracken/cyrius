@@ -9121,9 +9121,10 @@ target. The end of the top level stops the core: it waits with its interrupts of
 firmware. The registers are the ones a Linux call has: the arguments in `a0` to `a5` and the number in `a7`. The instruction
 is the 4-byte `ebreak`, so `scause` is 3. A trap handler of the program's own can serve it: it reads those registers,
 writes the answer to `a0`, moves `sepc` on by 4 and returns with `sret`. Without a handler the core stops at the first call.
-The number is translated as for Linux, so `syscall(1, ..)` and `syscall(SYS_WRITE, ..)` both arrive as 64, and it is the
-number an aarch64 image has in `x8` for the same source (`rename` and `SYS_RENAMEAT` are 38 there and here). A number
-nothing translates arrives as it is written; one of x86_64's, as a literal, is warned of:
+The number is translated as for Linux, so `syscall(1, ..)` and `syscall(SYS_WRITE, ..)` both arrive as 64. By name, each
+call has the number an aarch64 image has in `x8` (`rename` and `SYS_RENAMEAT` are 38 there and here; a raw 264, riscv64's
+own spelling of `SYS_RENAMEAT`, is 38 here and 264 there). A number nothing translates arrives as it is written; one of
+x86_64's, as a literal, is warned of:
 
 ```text
 warning:<source>:4:1: syscall 231 is x86_64's `exit_group`, which is not translated for riscv64: the trap has 231 as it is. Use SYS_EXIT_GROUP from lib/syscalls.cyr. (riscv64's own 231, `munlockall`, is written 1231.)

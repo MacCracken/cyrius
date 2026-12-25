@@ -20,10 +20,10 @@
 #   6. what is reported: each unrouted literal once, by x86_64's name, with what to write; no routed one
 #   7. a driver that never writes the stub is stopped by name
 #   8. (6.8.4, the user's D2) in a kernel image no call is an `ecall`, which the firmware would take: each is an
-#      `ebreak` with the registers of a Linux call and the number aarch64's kernel image leaves in x8 (aarch64's rows, so
-#      renameat, 38, for rename and SYS_RENAMEAT); a number no row takes is handed on as it is; 60, 1093 and 1094, and no
-#      other, stop the core without a trap. Literal and variable alike. What is reported: x86_64's number for a call that
-#      is not translated, and nothing else
+#      `ebreak` with the registers of a Linux call and the number aarch64's kernel image leaves in x8 for the call by its
+#      name (aarch64's rows, so renameat, 38, for rename and SYS_RENAMEAT, which is 264 here; aarch64 hands a raw 264 on);
+#      a number no row takes is handed on as it is; 60, 1093 and 1094, and no other, stop the core without a trap. Literal
+#      and variable alike. What is reported: x86_64's number for a call that is not translated, and nothing else
 # 1-5 and 8 need qemu-riscv64, and are skipped BY NAME without it.
 #
 # MUTATIONS (programs/dev/mutate.cyr runs these):
@@ -41,6 +41,7 @@
 # mutant: kernel_231_exits src/backend/riscv64/syscalls.cyr ESCPOPS "(lit == 60 || lit == 1093" => "(lit == 60 || lit == 231 || lit == 1093" -> "stopped the core: a trap with 231 was due"
 # mutant: kernel_stub_exit_traps src/backend/riscv64/syscalls.cyr _rvs_kernel_head "    EW(S, _rvs_b(0, RVS_A7, RVS_T1, halt - GCP(S)));" => "    EW(S, 0x00000013);" -> "[variable] trapped"
 # mutant: kernel_rename_is_renameat2 src/backend/riscv64/syscalls.cyr SYSX_ROW "{ dst = 38; shape = SXR_RENUM; }" => "{ dst = 276; }" -> "syscall(264, 101, 102, 103, 104, 105, 106) [literal] ran 276"
+# mutant: kernel_264_is_38_on_aarch64_too src/backend/common/syscall_rows.cyr SYSX_ROWS "SYSX_ROW(S, 264, 276, SXR_RENAMEAT2);" => "SYSX_ROW(S, 264, 38, SXR_RENUM);" -> "axis 8: aarch64 translates a raw 264 too"
 # mutant: kernel_unrouted_answers src/backend/riscv64/syscalls.cyr ESCPOPS "if (nr < 0 && _rvs_kernel(S) == 1) {" => "if (nr < 0 && _rvs_kernel(S) == 2) {" -> "made no trap"
 # mutant: kernel_reports_its_own src/backend/riscv64/syscalls.cyr _rvs_report "if (n >= 1000 || _SYSX_RV_X86(n) == 0) { return 0; }" => "if (n >= 1000) { return 0; }" -> "axis 8:"
 # mutant: undrained_stub_ships src/backend/riscv64/syscalls.cyr _rvs_stubs_drained "    if (_rvs_ns == 0) { return 0; }" => "    if (_rvs_ns >= 0) { return 0; }" -> "a driver that never writes the stub"
@@ -94,6 +95,9 @@ RESHAPED = {
 if KERNEL:      # renameat2 is riscv64 Linux's need. SYS_RENAMEAT is 264 in riscv64's peer and 38, no row, in aarch64's
     RESHAPED['rename'] = (2, 'renameat', lambda a: [CWD, a[0], CWD, a[1]])
     RESHAPED['renameat'] = (4, 'renameat', lambda a: a)
+    if 264 in routed:
+        print('FAIL: riscv64_syscall_routes: axis 8: aarch64 translates a raw 264 too: the guide and syscalls.cyr say it is handed on there', file=sys.stderr)
+        sys.exit(1)
     routed[264] = 'renameat'
 EXIT = 'an exit'
 exits = (60, 1093, 1094) if KERNEL else ()

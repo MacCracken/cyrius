@@ -16,8 +16,9 @@
 # trap, as x86_64's and aarch64's kernel images do: the registers are loaded as for Linux, and the instruction is the
 # 4-byte `ebreak` (scause 3). The program's own trap handler may serve it: it reads a7 and a0-a5, writes the answer to
 # a0 and moves sepc on by 4. Without a handler the image stops (EKERNEL_START, emit.cyr). What differs from Linux:
-#   the number  is the one aarch64's kernel image leaves in x8 for the same source, so one handler serves both:
-#               renameat (38) for x86_64's rename and for SYS_RENAMEAT, where riscv64 Linux has renameat2 alone
+#   the number  is the one aarch64's kernel image leaves in x8 for the same call by its name, so one handler serves both:
+#               renameat (38) for x86_64's rename and for SYS_RENAMEAT, where riscv64 Linux has renameat2 alone. A raw
+#               264, which is SYS_RENAMEAT here, stays 264 on aarch64
 #   no row      the number is handed on as it is, as on aarch64: whether it is a call is the handler's to say
 #   an exit     (60, 1093, 1094, and no other number) stops the core, and is no trap
 # The firmware's own calls are lib/sbi.cyr's. The user's D2. CHANGELOG [6.8.4]
