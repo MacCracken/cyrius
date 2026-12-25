@@ -2297,7 +2297,7 @@ libssl backend logs nothing.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_12_build_client_hello` | `tls_native_12_build_client_hello(ctx, out, out_max) → len/err` | Build ClientHello with extensions + ciphersuites; supported_groups the ctx's groups (default x25519, secp256r1, secp384r1 — 6.6.15) |
+| `tls_native_12_build_client_hello` | `tls_native_12_build_client_hello(ctx, out, out_max) → len/err` | Build ClientHello with extensions + ciphersuites; supported_groups the ctx's groups (default x25519, secp256r1, secp384r1 — 6.6.15). `TLS_ERR_BUFFER_FULL` when `out` is too small, or a host name makes the extensions longer than 65,535 bytes (6.8.3) |
 | `tls_native_12_verify_data` | `tls_native_12_verify_data(cipher, master48, label, label_len, handshake_hash, hh_len, out12) → 12/err` | Compute 12-byte verify_data for Finished message |
 | `tls_native_12_build_finished` | `tls_native_12_build_finished(ctx, label, out, out_max) → len/err` | Build Finished message with master secret + transcript hash |
 | `tls_native_12_verify_finished` | `tls_native_12_verify_finished(ctx, msg, msg_len, label) → TLS_OK/err` | Verify peer Finished message constant-time |
@@ -2315,7 +2315,7 @@ libssl backend logs nothing.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_client_build_hello` | `tls_native_client_build_hello(ctx, out, out_max) → len/err` | Build the 1.3 ClientHello: supported_groups the ctx's groups, ONE key_share on the first (x25519 by default), ECDSA / RSA-PSS / Ed25519 sig algs (6.6.15) |
+| `tls_native_client_build_hello` | `tls_native_client_build_hello(ctx, out, out_max) → len/err` | Build the 1.3 ClientHello: supported_groups the ctx's groups, ONE key_share on the first (x25519 by default), ECDSA / RSA-PSS / Ed25519 sig algs (6.6.15). `TLS_ERR_BUFFER_FULL` as `tls_native_12_build_client_hello` (6.8.3) |
 | `tls_native_client_process_hrr` | `tls_native_client_process_hrr(ctx, hrr, hrr_len, out, out_max) → len/err` | Take a HelloRetryRequest (once; RFC 8446 §4.1.4 checks, alert recorded on refusal) and build the second ClientHello — new share, cookie echoed, message_hash transcript (6.6.15) |
 | `tls_native_client_parse_server_hello` | `tls_native_client_parse_server_hello(ctx, sh, sh_len) → TLS_OK/err` | Parse the ServerHello (on our share's group; after a HelloRetryRequest its cipher), ECDHE, derive handshake secrets; zeroises the ephemeral key and shared secret (6.6.15); the extension block fills the message and carries each type once (decode_error / illegal_parameter, 6.7.14; EncryptedExtensions the same) |
 | `tls_native_client_open_handshake` | `tls_native_client_open_handshake(ctx, record, record_len, out, out_max, out_ct) → len/err` | Decrypt server handshake flight with handshake key |
