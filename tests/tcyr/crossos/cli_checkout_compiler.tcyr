@@ -75,7 +75,13 @@ alloc_init();
 assert_eq(_cc_is_foreign(0), 0, "no compiler at all");
 assert_eq(_cc_is_foreign("/no/such/bin/cycc"), 0, "a compiler that is not the checkout's");
 #ifndef CYRIUS_TARGET_WIN
-# build/cycc := an ELF image for `machine`, header only.
+var dir = test_scratch("cyr_cco");
+var up = _cat2("../", dir);                  # the same directory, named from inside it: never a bare build/cycc
+var mf = _cat2(up, "/cyrius.cyml");
+var bd = _cat2(up, "/build");
+var bc = _cat2(up, "/build/cycc");
+
+# The checkout's build/cycc := an ELF image for `machine`, header only.
 fn _cc_elf(machine): i64 {
     var h: u8[64];
     memset(&h, 0, 64);
@@ -85,10 +91,9 @@ fn _cc_elf(machine): i64 {
     store8(&h + 6, 1);
     store16(&h + 16, 2);
     store16(&h + 18, machine);
-    return file_write_all("build/cycc", &h, 64);
+    return file_write_all(bc, &h, 64);
 }
 
-var dir = test_scratch("cyr_cco");
 xmkdir(dir, 0x1ED);
 var there = sys_chdir(dir);
 assert_eq(there, 0, "the scratch checkout is the current directory");
@@ -99,8 +104,8 @@ if (there == 0) {
     foreign = 0;
     #endif
     #endif
-    file_write_all("cyrius.cyml", "[package]\nname = \"cyrius\"\n", 26);
-    xmkdir("build", 0x1ED);
+    file_write_all(mf, "[package]\nname = \"cyrius\"\n", 26);
+    xmkdir(bd, 0x1ED);
 
     test_group("the tracked build/cycc, an x86_64 Linux program");
     assert_eq(_cc_elf(62), 64, "the fixture is written");
@@ -114,15 +119,15 @@ if (there == 0) {
     assert_eq(_cc_is_foreign(_cc), 0, "a riscv64 ELF");
     _cc_elf(183);
     assert_eq(_cc_is_foreign(_cc), 0, "an aarch64 ELF");
-    file_write_all("build/cycc", "\x7fELF\x02\x01", 6);
+    file_write_all(bc, "\x7fELF\x02\x01", 6);
     assert_eq(_cc_is_foreign(_cc), 0, "one cut inside its header");
-    file_write_all("build/cycc", "#!/bin/sh\necho not an image\n", 28);
+    file_write_all(bc, "#!/bin/sh\necho not an image\n", 28);
     assert_eq(_cc_is_foreign(_cc), 0, "a script");
-    sys_unlink("build/cycc");
+    sys_unlink(bc);
     assert_eq(_cc_is_foreign(_cc), 0, "none");
 
-    sys_unlink("cyrius.cyml");
-    sys_rmdir("build");
+    sys_unlink(mf);
+    sys_rmdir(bd);
     sys_chdir("..");
     sys_rmdir(dir);
 }
