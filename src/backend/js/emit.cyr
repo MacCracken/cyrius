@@ -59,6 +59,7 @@ var _type_count = 0;
 # written, exit 0.
 var _js_ti = 0;                # the next source token to take
 var _js_nl = 0;                # a line break stands between the last token taken and _js_ti
+var _js_last = 0;              # the kind of the last token taken
 var _js_bad = 0 - 1;           # the token the output cannot account for, or -1
 var _js_bad_semi = 0;          # ... because a statement ends there with no `;` and no line break
 var _js_bad_parse = 0;         # ... because the parser stopped there
@@ -82,6 +83,7 @@ fn _tk_peek(ts_base): i64 { _tk_skip(ts_base); return TS_PEEKT(ts_base, _js_ti);
 fn _tk(ts_base, kind): i64 {
     if (_js_bad >= 0) { return 0; }
     if (_tk_peek(ts_base) != kind) { _js_bad = _js_ti; return 0; }
+    _js_last = kind;
     _js_ti = _js_ti + 1;
     _js_nl = 0;
     return 1;
@@ -108,6 +110,7 @@ fn _tk_span(ts_base, span): i64 {
     _tk_skip(ts_base);
     # A span of 0 is a name the front end lost: nothing to write, so nothing to accept.
     if (span == 0 || load64(ts_base + TS_TOK_VALUES_OFF + _js_ti * 8) != span) { _js_bad = _js_ti; return 0; }
+    _js_last = TS_PEEKT(ts_base, _js_ti);
     _js_ti = _js_ti + 1;
     _js_nl = 0;
     return 1;
@@ -767,7 +770,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
     # ---- expressions ----
     if (k == TS_AST_EXPR_MEMBER) {
         _TS_JS(ts_base, src, p0);
-        if (TS_AST_KIND(ts_base, p0) == TS_AST_EXPR_INT) { _ej(32); }      # `1.` is a number: `1 .toString()`
+        if (_js_last == TS_TOK_INT) { _ej(32); }      # `1.` is a number: `1 .toString()`, `1!.toString()`
         _tw(ts_base, TS_TOK_DOT, ".");
         return _ej_name(ts_base, src, p1);
     }

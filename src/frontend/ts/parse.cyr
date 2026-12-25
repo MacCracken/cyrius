@@ -1438,6 +1438,11 @@ fn TS_AFTER_TYPE_ARGS(ts_base): i64 {
     var t = TS_PARSE_PEEK(ts_base);
     if (t == TS_TOK_LPAREN || t == TS_TOK_TEMPLATE_NOSUB || t == TS_TOK_TEMPLATE_HEAD) { return 1; }
     if (t == TS_TOK_LT || t == TS_TOK_GT || t == TS_TOK_PLUS || t == TS_TOK_MINUS) { return 0; }
+    if (t == TS_TOK_REGEX) {
+        # The lexer reads a `/` after a `>` as a regular expression's; here it divides, and the text is lost.
+        TS_PARSE_UNSUPPORTED(ts_base, "a division after type arguments");
+        return 1;
+    }
     if (TS_PARSE_NL(ts_base, 0) == 1 || TS_BINARY_PREC(t) > 0) { return 1; }
     if (t == TS_TOK_KW_AS || t == TS_TOK_KW_SATISFIES) { return 1; }
     return 1 - TS_BEGINS_EXPR(t);
@@ -3781,7 +3786,9 @@ fn TS_PARSE_SKIP_MODIFIERS(ts_base): i64 {
             if (next == TS_TOK_STAR)      { next_ok = 1; }
             if (next == TS_TOK_ELLIPSIS)  { next_ok = 1; }
             if (next == TS_TOK_STRING)    { next_ok = 1; }
-            if (next == TS_TOK_INT)       { next_ok = 1; }
+            if (next == TS_TOK_INT || next == TS_TOK_FLOAT) { next_ok = 1; }
+            # A second `static` is the member's name.
+            if (t == TS_TOK_KW_STATIC && (flags & TS_ASTF_STATIC) != 0) { next_ok = 0; }
             # Past a line break only `static` is still a modifier; any other word is a member's own name.
             if (t != TS_TOK_KW_STATIC && TS_PARSE_NL(ts_base, 1) == 1) { next_ok = 0; }
             if (next_ok == 0) {

@@ -74,7 +74,7 @@
 # mutant: modifier_past_a_line src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "if (t != TS_TOK_KW_STATIC && TS_PARSE_NL(ts_base, 1) == 1) { next_ok = 0; }" => "" -> "N modifier-line"
 # mutant: async_method_past_a_line src/frontend/ts/parse.cyr TS_PARSE_OBJECT_LITERAL "if (TS_PARSE_NL(ts_base, 1) == 1) { pre_mod = 0; }" => "" -> "B async-line"
 # mutant: class_semicolon_kept src/frontend/ts/parse.cyr TS_PARSE_DECL_CLASS "TS_PARSE_CONSUME_ERASED(ts_base);" => "TS_PARSE_CONSUME(ts_base);" -> "N class-semicolons"
-# mutant: number_joins_the_dot src/backend/js/emit.cyr _TS_JS "if (TS_AST_KIND(ts_base, p0) == TS_AST_EXPR_INT) { _ej(32); }" => "" -> "N number-member"
+# mutant: number_joins_the_dot src/backend/js/emit.cyr _TS_JS "if (_js_last == TS_TOK_INT) { _ej(32); }" => "" -> "N number-member"
 # mutant: signs_join src/backend/js/emit.cyr _ej_op "if (load8(_js_buf + _js_len - 1) == sign) { _ej(32); }" => "" -> "N signs"
 # mutant: namespace_kept src/backend/js/emit.cyr _type_names_of " || k == TS_AST_DECL_NAMESPACE" => "" -> "N types-namespace"
 # mutant: imported_type_kept src/backend/js/emit.cyr _type_names_of "if (k != TS_AST_IMPORT) { return n; }" => "return n;" -> "N types-exported"
@@ -92,6 +92,8 @@
 # mutant: point_left_behind src/frontend/ts/lex.cyr TS_EMIT_INT "if (end < src_len && load8(src + end) == 46) {" => "if (end < src_len && load8(src + end) == 46 && TS_ISDIGIT(load8(src + end + 1)) == 1) {" -> "N number-point"
 # mutant: conditional_chains src/frontend/ts/lex.cyr TS_LEX_OP_QUESTION "if (c1 == 46 && TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 2)) == 0) {" => "if (c1 == 46) {" -> "N number-conditional"
 # mutant: any_tag_closes src/backend/js/emit.cyr _ej_jsx "            _js_bad = _js_ti;\n" => "" -> "B jsx-close"
+# mutant: division_is_a_regex src/frontend/ts/parse.cyr TS_AFTER_TYPE_ARGS "if (t == TS_TOK_REGEX) {" => "if (t < 0) {" -> "B divided-type-args"
+# mutant: static_modifies_twice src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "(flags & TS_ASTF_STATIC) != 0) { next_ok = 0; }" => "(flags & TS_ASTF_STATIC) != 0) { }" -> "N static-twice"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -148,6 +150,7 @@ using|{\n  using a = f();\n}|line 2: expected ';' before 'a'
 tagged|const x = tag`a`;|line 1: a tagged template is not supported
 tagged-line|const q = sql\n`x`;|line 2: a tagged template is not supported
 tagged-types|styled.div<Props>`x`;|line 1: a tagged template is not supported
+divided-type-args|a = f<T>/b/c;|line 1: a division after type arguments is not supported
 tagged-argument|f(tag`a${1}b`);|line 1: a tagged template is not supported
 rest-of-line|for await (const x in y) { }|line 1: no JavaScript for 'await' here
 type-then-value|let a: Foo bar;|line 1: expected ';' before 'bar'
@@ -162,7 +165,7 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 31 ] || bad "B: $nb rows (floor 31)"
+[ "$nb" -ge 32 ] || bad "B: $nb rows (floor 32)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -351,8 +354,9 @@ as-then-paren|const el = b as any\n(w as any).x = el;\na satisfies T\n[b] = c|co
 as-after-operators|a = b++ as T;\na = b + c as T + d;\na = -b as T as U;|a = b++;\na = b + c + d;\na = -b;\n
 as-of-unique|a = b as unique symbol;\nlet c: unique symbol, d: unique, e: typeof f;|a = b;\nlet c, d, e;\n
 modifier-line|class C {\n  async\n  a() {}\n  readonly\n  b = 1\n  declare\n  c\n  private\n  static\n  d = 1\n}|class C {\n  async;\n  a() {\n  }\n  readonly;\n  b = 1;\n  declare;\n  c;\n  private;\n  static d = 1;\n}\n
+static-twice|class C {\n  static static\n  a\n  static static() {}\n  static 1.5 = 2\n}|class C {\n  static static;\n  a;\n  static static() {\n  }\n  static 1.5 = 2;\n}\n
 class-semicolons|class C { ; a = 1;; m() {}; ; n() {} ; }|class C {\n  a = 1;\n  m() {\n  }\n  n() {\n  }\n}\n
-number-member|a = 1 .toString();\nb = 1.5.toFixed();|a = 1 .toString();\nb = 1.5.toFixed();\n
+number-member|a = 1 .toString();\nb = 1.5.toFixed();\nc = 1!.toString();\nd = a[1].b;|a = 1 .toString();\nb = 1.5.toFixed();\nc = 1 .toString();\nd = a[1].b;\n
 number-point|a = [.5, -.5e-3, 1., 1.e3, 0.];\nb = 1..toFixed();\nc = a[0] ? .5 : 1.;\nd = b.c / .5 / 2;|a = [.5, -.5e-3, 1., 1.e3, 0.];\nb = 1..toFixed();\nc = a[0] ? .5 : 1.;\nd = b.c / .5 / 2;\n
 number-conditional|a = b?.5:c?.d;|a = b ? .5 : c?.d;\n
 types-namespace|namespace N { export type T = 1 }\nnamespace M {}\nnamespace O { namespace P { interface Q {} } ; }\nconst a = 1;\nexport { N, a, M, O };|const a = 1;\nexport { a };\n
@@ -382,7 +386,7 @@ as-compared|f(a as number < 3, b as any as unknown <= 4);\nif (a as string < b) 
 as-line-compared|let a: Foo\n<T>(x) => x;|let a;\n(x) => x;\n
 bases|class A extends b.C<T> {}\nclass B extends f(C) implements I, J<K> {}\nclass D extends (E as any) {}\nx = class extends null {}|class A extends b.C {\n}\nclass B extends f(C) {\n}\nclass D extends (E) {\n}\nx = class extends null {\n};\n
 ROWS
-[ "$nn" -ge 90 ] || bad "N: $nn rows (floor 90)"
+[ "$nn" -ge 91 ] || bad "N: $nn rows (floor 91)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
