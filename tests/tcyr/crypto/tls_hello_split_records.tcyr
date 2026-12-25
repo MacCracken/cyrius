@@ -1,0 +1,570 @@
+# tls_hello_split_records.tcyr — 6.8.3: a ClientHello, a ServerHello or a HelloRetryRequest that its sender cut into
+# several records is read whole (RFC 8446 §5.1, RFC 5246 §6.2.1 allow the cut). The servers and the TLS 1.3 client took
+# one record for the whole message, so each of these handshakes ended in TLS_ERR_BAD_HANDSHAKE — also the library's
+# client against the library's server, when a cookie made the second ClientHello longer than a record.
+#
+# One thread, no socket: the library's own client and server play against each other in turns. Each turn runs one side
+# from its start on everything the other has written so far, until it wants more; its keys come from the same bytes
+# every time, so it writes the same bytes again and then more. Between the two the row cuts one hello into the records
+# it asks for. CHANGELOG [6.8.3]
+
+include "lib/assert.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/tls_native.cyr"
+
+# A P-256 self-signed certificate and its key (tls_native_key_update.tcyr's): the server's.
+var _sh_cert = hex_decode("3082017d30820123a0030201020214561cee528775ffec8d05834b308f1ad80d7e7dbe300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236303630313138343930365a170d3336303532393138343930365a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d030107034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275a3533051301d0603551d0e04160414e6e9022c5ba23153aa7b2a0004574c417dfbf42e301f0603551d23041830168014e6e9022c5ba23153aa7b2a0004574c417dfbf42e300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203480030450220274b9132990767c26d383d8712024a2c8cdb63e38af642893d1a59ab44a29758022100a57e61df420d2425c712ad284d0ad53ef9c8cdbfd07ba65c952eaead0dc13729", 770);
+var _sh_key = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420b19108bb3950b49995a9c770e12613b12d96dc2409a464fdc43c63a41b1d4668a144034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275", 276);
+
+const _SH_ROOM = 1048576;
+enum ShSide { _SH_CL = 0; _SH_SV = 1; }
+enum ShCut { _R_WHOLE = 0; _R_BYTES = 0 - 1; _R_LAST = 0 - 2; }
+enum ShBetween { _R_NONE = 0; _R_DATA = 1; _R_CCS = 2; _R_FATAL = 3; _R_CLOSE = 4; _R_CANCELED = 5; _R_EMPTY = 6; }
+
+# What each side wrote, and the same as the other reads it: with the row's cuts.
+var _sh_wrote: i64[2];
+var _sh_wroten: i64[2];
+var _sh_net: i64[2];
+var _sh_netn: i64[2];
+_sh_wrote[0] = alloc(_SH_ROOM);
+_sh_wrote[1] = alloc(_SH_ROOM);
+_sh_net[0] = alloc(_SH_ROOM);
+_sh_net[1] = alloc(_SH_ROOM);
+
+# The side that runs: what it has read, whether it wanted more than there is, and its entropy.
+var _sh_me = 0;
+var _sh_at = 0;
+var _sh_dry = 0;
+var _sh_seed = 0;
+var _sh_ctx = 0;
+
+# The handshake: the client's version, 1 for a server that takes P-256 alone (a HelloRetryRequest), the cookie it puts
+# into that (its length; -1: no cookie extension), 1 for a server entered through tls_native_accept_12.
+var _sh_v12 = 0;
+var _sh_retry = 0;
+var _sh_cookie = 0 - 1;
+var _sh_door12 = 0;
+
+# The row: of the handshake records `_r_side` sends in the clear, number `_r_nth` (the first is 0) is cut behind
+# `_r_cut` bytes — or into records of one byte (_R_BYTES), before its last byte (_R_LAST), or not at all (_R_WHOLE).
+# A record `_r_front` stands in front of it, one `_r_between` behind its first part, and `_r_behind` bytes of 0 behind
+# its last byte in the same record. `_r_stop` 1: the first part is the last thing the peer says; 2: what follows it
+# comes when the deadline has passed; 3: the hello itself is the last thing.
+var _r_side = 0;
+var _r_nth = 0;
+var _r_cut = 0;
+var _r_front = 0;
+var _r_between = 0;
+var _r_behind = 0;
+var _r_stop = 0;
+var _r_mark = 0;                 # where the first part ends in what the other side reads
+var _r_msg = alloc(140000);      # a hello of the row's own, sent for the record (_r_msgn bytes; 0: none)
+var _r_msgn = 0;
+
+fn _sh_row(side, nth, cut): i64 {
+    _r_side = side;
+    _r_nth = nth;
+    _r_cut = cut;
+    _r_front = _R_NONE;
+    _r_between = _R_NONE;
+    _r_behind = 0;
+    _r_stop = 0;
+    _r_msgn = 0;
+    return 0;
+}
+
+fn _sh_now(): i64 { return 1893456000; }
+fn _sh_rand(b, n, flags): i64 {
+    var i = 0;
+    while (i < n) {
+        _sh_seed = (_sh_seed * 1103515245 + 12345) & 0x7FFFFFFF;
+        store8(b + i, (_sh_seed >> 16) & 0xFF);
+        i = i + 1;
+    }
+    return n;
+}
+fn _sh_read(h, b, n): i64 {
+    var peer = 1 - _sh_me;
+    if (_r_stop == 2 && peer == _r_side && _sh_at >= _r_mark) {
+        while (clock_now_ns() < load64(_sh_ctx + TLS_CTX_OFF_DEADLINE)) { }
+    }
+    var left = _sh_netn[peer] - _sh_at;
+    if (n > left) { n = left; }
+    if (n > 0) { memcpy(b, _sh_net[peer] + _sh_at, n); _sh_at = _sh_at + n; }
+    if (n == 0) { _sh_dry = 1; }
+    return n;
+}
+fn _sh_put(side, p, n): i64 {
+    memcpy(_sh_wrote[side] + _sh_wroten[side], p, n);
+    _sh_wroten[side] = _sh_wroten[side] + n;
+    return n;
+}
+# The server's HelloRetryRequest with a cookie in it: the library's server sends none. Its transcript is made again over
+# the message the client gets, or no Finished behind it would verify.
+fn _sh_write(h, b, n): i64 {
+    if (_sh_me == _SH_CL || _sh_cookie < 0 || _tn_sh_is_hrr(b + 5, n - 5) != 1) { return _sh_put(_sh_me, b, n); }
+    var m = alloc(n + _sh_cookie + 6);
+    var l = n - 5;
+    memcpy(m, b + 5, l);
+    _tn_be16_w(m + l, TLS_EXT_COOKIE);
+    _tn_be16_w(m + l + 2, _sh_cookie + 2);
+    _tn_be16_w(m + l + 4, _sh_cookie);
+    memset(m + l + 6, 0x63, _sh_cookie);
+    _tn_be16_w(m + 42, _tn_be16_r(m + 42) + _sh_cookie + 6);
+    l = l + _sh_cookie + 6;
+    _tn_be24_w(m + 1, l - 4);
+    var ch = _sh_wrote[_SH_CL] + 5;                  # the first ClientHello, as the client wrote it
+    var ts = _tn_transcript_after_hrr(_sh_ctx, tls_native_cipher_hash_algo(load64(_sh_ctx + TLS_CTX_OFF_CIPHER)),
+      ch, 4 + _tn_be24_r(ch + 1));
+    tls_native_transcript_update(ts, m, l);
+    store64(_sh_ctx + TLS_CTX_OFF_TRANSCRIPT, ts);
+    if (l <= 16640) {                                # in one record while a record may be that long
+        var r = alloc(l + 5);
+        tls_native_record_write_header(r, TLS_CT_HANDSHAKE, 0x0303, l);
+        memcpy(r + 5, m, l);
+        _sh_put(_SH_SV, r, l + 5);
+        return n;
+    }
+    var w = _tn_hs_plain_records(m, l, _sh_wrote[_SH_SV] + _sh_wroten[_SH_SV], l + 64);
+    _sh_wroten[_SH_SV] = _sh_wroten[_SH_SV] + w;
+    return n;
+}
+
+# --- the cuts ---
+
+fn _sh_emit(side, ct, p, n): i64 {
+    var o = _sh_net[side] + _sh_netn[side];
+    tls_native_record_write_header(o, ct, 0x0303, n);
+    if (n > 0) { memcpy(o + 5, p, n); }
+    _sh_netn[side] = _sh_netn[side] + 5 + n;
+    return 0;
+}
+fn _sh_other(side, what): i64 {
+    if (what == _R_DATA) { _sh_emit(side, TLS_CT_APPLICATION_DATA, "between", 7); }
+    if (what == _R_CCS) { _sh_emit(side, TLS_CT_CHANGE_CIPHER_SPEC, "\x01", 1); }
+    if (what == _R_EMPTY) { _sh_emit(side, TLS_CT_HANDSHAKE, 0, 0); }
+    var al[2];
+    store8(&al, TLS_ALERT_WARNING);
+    store8(&al + 1, TLS_AD_CLOSE_NOTIFY);
+    if (what == _R_CANCELED) { store8(&al + 1, TLS_AD_USER_CANCELED); }
+    if (what == _R_FATAL) { store8(&al, TLS_ALERT_FATAL); store8(&al + 1, TLS_AD_HANDSHAKE_FAILURE); }
+    if (what >= _R_FATAL && what <= _R_CANCELED) { _sh_emit(side, TLS_CT_ALERT, &al, 2); }
+    return 0;
+}
+# What `side` wrote, record by record, into what the other side reads.
+fn _sh_deliver(side): i64 {
+    var p = _sh_wrote[side];
+    var end = p + _sh_wroten[side];
+    var hs = 0;
+    var tail[64];
+    memset(&tail, 0, 64);
+    _sh_netn[side] = 0;
+    if (side == _r_side) { _r_mark = _SH_ROOM; }     # not there yet
+    while (p < end) {
+        var ct = load8(p) & 0xFF;
+        var m = p + 5;
+        var n = _tn_be16_r(p + 3);
+        p = m + n;
+        var mine = 0;
+        if (ct == TLS_CT_HANDSHAKE) {
+            if (side == _r_side && hs == _r_nth) { mine = 1; }
+            hs = hs + 1;
+        }
+        if (mine == 0) { _sh_emit(side, ct, m, n); continue; }
+        if (_r_msgn > 0) { m = _r_msg; n = _r_msgn; }
+        _sh_other(side, _r_front);
+        var at = 0;
+        if (_r_cut == _R_BYTES) {
+            while (at + 1 < n) { _sh_emit(side, ct, m + at, 1); at = at + 1; }
+        }
+        if (_r_cut == _R_LAST) { _sh_emit(side, ct, m, n - 1); at = n - 1; }
+        if (_r_cut > 0) { _sh_emit(side, ct, m, _r_cut); at = _r_cut; }
+        _r_mark = _sh_netn[side];
+        _sh_other(side, _r_between);
+        if (_r_stop == 1) { return 0; }
+        # a record holds 16,384 bytes: a longer rest goes on in the next
+        while (n - at > 16384) { _sh_emit(side, ct, m + at, 16384); at = at + 16384; }
+        _sh_emit(side, ct, m + at, n - at);
+        if (_r_behind > 0) {
+            memcpy(_sh_net[side] + _sh_netn[side], &tail, _r_behind);
+            _sh_netn[side] = _sh_netn[side] + _r_behind;
+            _tn_be16_w(_sh_net[side] + _sh_netn[side] - _r_behind - (n - at) - 2, n - at + _r_behind);
+        }
+        if (_r_stop == 3) { return 0; }
+    }
+    return 0;
+}
+
+# --- the turns ---
+
+var _sh_alloc = 0;               # the Allocator of the side under test, 0: the heap
+fn _sh_run(side): i64 {
+    _sh_me = side;
+    _sh_at = 0;
+    _sh_dry = 0;
+    _sh_seed = 1000 + side;
+    _sh_wroten[side] = 0;
+    var a = 0;
+    if (side != _r_side) { a = _sh_alloc; }
+    var groups: i64[2];
+    groups[0] = TLS_GROUP_X25519;
+    groups[1] = TLS_GROUP_SECP256R1;
+    var r = 0;
+    if (side == _SH_CL) {
+        _sh_ctx = tls_native_new_client_in(a, "localhost", 9);
+        tls_native_set_verify(_sh_ctx, TLS_VERIFY_NONE);   # the server's chain is not under test
+        tls_native_set_groups(_sh_ctx, &groups, 2);
+        if (_sh_v12 == 1) { tls_native_set_version_range(_sh_ctx, TLS_VERSION_1_2, TLS_VERSION_1_2); }
+    } else {
+        _sh_ctx = tls_native_new_server_in(a, _sh_cert, 385, _sh_key, 138);
+        tls_native_server_load_creds(_sh_ctx);
+        if (_sh_retry == 1) { tls_native_set_groups(_sh_ctx, &groups + 8, 1); }
+    }
+    if (_r_stop == 2 && side != _r_side) { tls_native_set_deadline(_sh_ctx, clock_now_ns() + 50000000); }
+    if (side == _SH_CL) { return tls_native_connect(_sh_ctx, 0); }
+    if (_sh_door12 == 1) { return tls_native_accept_12(_sh_ctx, 0); }
+    return tls_native_accept(_sh_ctx, 0);
+}
+
+# The handshake: 1 when both sides finished it, else the answer of the side that reads the row's hello, or -100 - n when
+# the other one ended first with TLS_ERR_* -n.
+fn _sh_talk(): i64 {
+    _sh_netn[0] = 0;
+    _sh_netn[1] = 0;
+    _r_mark = _SH_ROOM;
+    var done = 0;
+    var turn = 0;
+    while (turn < 12) {
+        var side = turn & 1;
+        var r = _sh_run(side);
+        if (r == TLS_OK) {
+            done = done | (1 << side);
+            if (done == 3) { return 1; }
+        } elif (_sh_dry == 0 || (_r_stop != 0 && side != _r_side && _sh_at >= _r_mark)) {
+            if (side == _r_side) { return 0 - 100 + r; }
+            return r;
+        }
+        _sh_deliver(side);
+        turn = turn + 1;
+    }
+    return 0 - 99;                                    # neither ends
+}
+# The description of the alert the side under test wrote last, in the clear; 0 when it wrote none.
+fn _sh_alert(): i64 {
+    var side = 1 - _r_side;
+    var n = _sh_wroten[side];
+    if (n < 7) { return 0; }
+    var p = _sh_wrote[side] + n - 7;
+    if ((load8(p) & 0xFF) != TLS_CT_ALERT || _tn_be16_r(p + 3) != 2) { return 0; }
+    return load8(p + 6) & 0xFF;
+}
+
+# "<a><b>" for a row's name.
+fn _sh_name(a, b): i64 {
+    var n = strlen(a);
+    var m = strlen(b);
+    var s = alloc(n + m + 1);
+    memcpy(s, a, n);
+    memcpy(s + n, b, m);
+    store8(s + n + m, 0);
+    return s;
+}
+# Six cuts of one hello, each a handshake that finishes.
+fn _sh_cuts(what, side, nth): i64 {
+    _sh_row(side, nth, _R_WHOLE);
+    assert_eq(_sh_talk(), 1, _sh_name(what, ", in one record"));
+    _sh_row(side, nth, 1);
+    assert_eq(_sh_talk(), 1, _sh_name(what, ", cut behind 1 byte"));
+    _sh_row(side, nth, 3);
+    assert_eq(_sh_talk(), 1, _sh_name(what, ", cut behind 3 bytes"));
+    _sh_row(side, nth, 4);
+    assert_eq(_sh_talk(), 1, _sh_name(what, ", cut behind 4 bytes"));
+    _sh_row(side, nth, 5);
+    assert_eq(_sh_talk(), 1, _sh_name(what, ", cut behind 5 bytes"));
+    _sh_row(side, nth, _R_LAST);
+    assert_eq(_sh_talk(), 1, _sh_name(what, ", cut before its last byte"));
+    _sh_row(side, nth, _R_BYTES);
+    assert_eq(_sh_talk(), 1, _sh_name(what, ", a byte to a record"));
+    return 0;
+}
+
+assert_eq(tls_native_set_transport(&_sh_read, &_sh_write, &_sh_now), TLS_OK, "the in-memory transport installs");
+assert_eq(tls_native_set_entropy(&_sh_rand), TLS_OK, "the repeatable entropy installs");
+
+# ================================================================
+test_group("a hello cut into records: the handshake finishes");
+# ================================================================
+_sh_cuts("C13 a TLS 1.3 ClientHello", _SH_CL, 0);
+_sh_cuts("S13 a TLS 1.3 ServerHello", _SH_SV, 0);
+_sh_v12 = 1;
+_sh_cuts("C12 a TLS 1.2 ClientHello", _SH_CL, 0);
+_sh_door12 = 1;
+_sh_cuts("D12 the same through tls_native_accept_12", _SH_CL, 0);
+_sh_door12 = 0;
+_sh_cuts("S12 a TLS 1.2 server's flight", _SH_SV, 0);
+_sh_v12 = 0;
+_sh_retry = 1;
+_sh_cuts("R13 a HelloRetryRequest", _SH_SV, 0);
+_sh_cuts("C2 the second ClientHello", _SH_CL, 1);
+_sh_cuts("S2 the ServerHello behind a HelloRetryRequest", _SH_SV, 1);
+
+# ================================================================
+test_group("a second ClientHello longer than a record: the echoed cookie");
+# ================================================================
+_sh_row(_SH_CL, 1, _R_WHOLE);
+_sh_cookie = 5;
+assert_eq(_sh_talk(), 1, "K1 a cookie of 5 bytes: the handshake finishes");
+_sh_cookie = 16400;
+assert_eq(_sh_talk(), 1, "K2 one of 16,400, asked for in one record and echoed in two");
+assert_gt(_sh_wroten[_SH_CL], 16640 + 2 * 5, "K2 the client's hellos do not fit a record");
+_sh_cookie = 40000;
+assert_eq(_sh_talk(), 1, "K3 one of 40,000, asked for in three records and echoed in three");
+_sh_row(_SH_CL, 1, 1);
+assert_eq(_sh_talk(), 1, "K4 the same, the first of the three cut again");
+_sh_cookie = 0 - 1;
+
+# ================================================================
+test_group("only the hello's next record may stand between its parts");
+# ================================================================
+# One hello cut behind 5 bytes, with `what` between the parts: 1 when the answer is `code` and the last alert `desc`.
+fn _sh_broken(side, nth, what, code, desc): i64 {
+    _sh_row(side, nth, 5);
+    _r_between = what;
+    if (_sh_talk() != code) { return 0; }
+    return _sh_alert() == desc;
+}
+fn _sh_strict(what, side, nth): i64 {
+    assert_eq(_sh_broken(side, nth, _R_DATA, TLS_ERR_PROTOCOL, TLS_AD_UNEXPECTED_MESSAGE), 1,
+      _sh_name(what, ": application data is refused with unexpected_message"));
+    assert_eq(_sh_broken(side, nth, _R_CCS, TLS_ERR_PROTOCOL, TLS_AD_UNEXPECTED_MESSAGE), 1,
+      _sh_name(what, ": a ChangeCipherSpec is refused with unexpected_message"));
+    assert_eq(_sh_broken(side, nth, _R_FATAL, TLS_ERR_PROTOCOL, 0), 1, _sh_name(what, ": a fatal alert is refused"));
+    assert_eq(_sh_broken(side, nth, _R_CANCELED, TLS_ERR_PROTOCOL, 0), 1, _sh_name(what, ": so is user_canceled"));
+    assert_eq(_sh_broken(side, nth, _R_CLOSE, TLS_ERR_ALERT, 0), 1,
+      _sh_name(what, ": a close_notify is the peer's alert"));
+    return 0;
+}
+# What holds for every hello, TLS 1.2's flight included.
+fn _sh_ends(what, side, nth): i64 {
+    assert_eq(_sh_broken(side, nth, _R_EMPTY, TLS_ERR_BAD_RECORD, 0), 1,
+      _sh_name(what, ": an empty record is refused"));
+    _sh_row(side, nth, 5);
+    _r_stop = 1;
+    assert_eq(_sh_talk(), TLS_ERR_IO, _sh_name(what, ": the peer goes away"));
+    _r_stop = 2;
+    assert_eq(_sh_talk(), TLS_ERR_TIMEOUT, _sh_name(what, ": the deadline passes"));
+    return 0;
+}
+_sh_retry = 0;
+_sh_strict("C13 a TLS 1.3 ClientHello", _SH_CL, 0);
+_sh_ends("C13 a TLS 1.3 ClientHello", _SH_CL, 0);
+_sh_strict("S13 a TLS 1.3 ServerHello", _SH_SV, 0);
+_sh_ends("S13 a TLS 1.3 ServerHello", _SH_SV, 0);
+_sh_retry = 1;
+_sh_strict("R13 a HelloRetryRequest", _SH_SV, 0);
+_sh_ends("R13 a HelloRetryRequest", _SH_SV, 0);
+_sh_strict("C2 the second ClientHello", _SH_CL, 1);
+_sh_ends("C2 the second ClientHello", _SH_CL, 1);
+_sh_retry = 0;
+_sh_v12 = 1;
+_sh_strict("C12 a TLS 1.2 ClientHello", _SH_CL, 0);
+_sh_door12 = 1;
+_sh_strict("D12 the same through tls_native_accept_12", _SH_CL, 0);
+_sh_ends("D12 the same through tls_native_accept_12", _SH_CL, 0);
+_sh_door12 = 0;
+# The TLS 1.2 client joined its server's records before, and answers as it did.
+assert_eq(_sh_broken(_SH_SV, 0, _R_DATA, TLS_ERR_BAD_RECORD, 0), 1, "S12 a TLS 1.2 server's flight: application data");
+assert_eq(_sh_broken(_SH_SV, 0, _R_CCS, TLS_ERR_PROTOCOL, TLS_AD_UNEXPECTED_MESSAGE), 1,
+  "S12 a TLS 1.2 server's flight: a ChangeCipherSpec");
+assert_eq(_sh_broken(_SH_SV, 0, _R_FATAL, TLS_ERR_ALERT, 0), 1, "S12 a TLS 1.2 server's flight: a fatal alert");
+assert_eq(_sh_broken(_SH_SV, 0, _R_CLOSE, TLS_ERR_ALERT, 0), 1, "S12 a TLS 1.2 server's flight: a close_notify");
+_sh_ends("S12 a TLS 1.2 server's flight", _SH_SV, 0);
+_sh_v12 = 0;
+
+# ================================================================
+test_group("in front of the hello, and behind it");
+# ================================================================
+# The hello cut behind 5 bytes (`cut` 1) or whole, a record in front of it.
+fn _sh_front(side, nth, what, cut): i64 {
+    _sh_row(side, nth, 5 * cut);
+    _r_front = what;
+    return _sh_talk();
+}
+assert_eq(_sh_front(_SH_CL, 0, _R_CCS, 1), TLS_ERR_PROTOCOL, "F1 a ChangeCipherSpec before the first ClientHello");
+assert_eq(_sh_front(_SH_SV, 0, _R_CCS, 1), 1, "F2 one before a ServerHello in two records: the handshake finishes");
+assert_eq(_sh_front(_SH_CL, 0, _R_EMPTY, 0), TLS_ERR_BAD_RECORD, "F3 an empty record before a ClientHello");
+assert_eq(_sh_front(_SH_SV, 0, _R_EMPTY, 0), TLS_ERR_BAD_RECORD, "F4 one before a ServerHello");
+_sh_retry = 1;
+assert_eq(_sh_front(_SH_SV, 0, _R_CCS, 1), 1, "F5 a ChangeCipherSpec before a HelloRetryRequest in two");
+assert_eq(_sh_front(_SH_CL, 1, _R_CCS, 1), 1, "F6 one before a second ClientHello in two");
+_sh_retry = 0;
+
+# A hello with 4 bytes behind it in its last record, cut behind `cut` bytes.
+fn _sh_followed(side, nth, cut): i64 {
+    _sh_row(side, nth, cut);
+    _r_behind = 4;
+    return _sh_talk();
+}
+assert_eq(_sh_followed(_SH_CL, 0, _R_WHOLE), 1,
+  "B1 bytes behind a ClientHello in its one record are passed over, as they were");
+assert_eq(_sh_followed(_SH_CL, 0, 5), 1, "B2 so they are in the last of two");
+_sh_v12 = 1;
+assert_eq(_sh_followed(_SH_CL, 0, _R_WHOLE), 1, "B2 the same behind a TLS 1.2 ClientHello, in one record");
+assert_eq(_sh_followed(_SH_CL, 0, 5), 1, "B2 and in two");
+_sh_v12 = 0;
+assert_eq(_sh_followed(_SH_SV, 0, _R_WHOLE), TLS_ERR_PROTOCOL,
+  "B3 behind a ServerHello in its one record they are refused");
+assert_eq(_sh_followed(_SH_SV, 0, 5), TLS_ERR_PROTOCOL, "B4 and in the last of two");
+assert_eq(_sh_alert(), TLS_AD_UNEXPECTED_MESSAGE, "B4 with unexpected_message");
+_sh_retry = 1;
+assert_eq(_sh_followed(_SH_SV, 0, 5), TLS_ERR_PROTOCOL,
+  "B5 behind a HelloRetryRequest in the last of two they are refused");
+assert_eq(_sh_alert(), TLS_AD_UNEXPECTED_MESSAGE, "B5 with unexpected_message");
+_sh_retry = 0;
+
+# What a TLS 1.2 server answers a TLS 1.3 client: its whole flight behind the ServerHello, whose random says that it
+# could do better (RFC 8446 §4.1.3). The client says "downgrade" however the flight was cut.
+_sh_v12 = 1;
+_sh_row(_SH_SV, 0, _R_WHOLE);
+_sh_talk();
+_r_msgn = _tn_be16_r(_sh_wrote[_SH_SV] + 3);
+memcpy(_r_msg, _sh_wrote[_SH_SV] + 5, _r_msgn);
+memcpy(_r_msg + 6 + 24, "DOWNGRD\x01", 8);
+var _sh_flight = _r_msgn;
+_sh_v12 = 0;
+fn _sh_downgrade(cut): i64 {
+    _sh_row(_SH_SV, 0, cut);
+    _r_msgn = _sh_flight;
+    return _sh_talk();
+}
+assert_eq(_sh_downgrade(_R_WHOLE), TLS_ERR_VERSION, "G1 a TLS 1.2 flight with the DOWNGRD marker, in one record");
+assert_eq(_sh_downgrade(5), TLS_ERR_VERSION, "G2 in two, the cut inside the ServerHello");
+assert_eq(_sh_alert(), TLS_AD_ILLEGAL_PARAMETER, "G2 with illegal_parameter");
+assert_eq(_sh_downgrade(_R_BYTES), TLS_ERR_VERSION, "G3 a byte to a record");
+
+# ================================================================
+test_group("how long a hello may be");
+# ================================================================
+# A message of type `type` that announces `n` bytes and sends none of them, cut behind `cut` bytes.
+fn _sh_announced(side, nth, type, n, cut): i64 {
+    _sh_row(side, nth, cut);
+    store8(_r_msg, type);
+    _tn_be24_w(_r_msg + 1, n);
+    _r_msgn = 4;
+    _r_stop = 3;
+    return _sh_talk();
+}
+assert_eq(_sh_announced(_SH_CL, 0, 1, 131396, _R_WHOLE), TLS_ERR_IO, "L1 a ClientHello of 131,396 bytes is waited for");
+assert_eq(_sh_announced(_SH_CL, 0, 1, 131397, _R_WHOLE), TLS_ERR_BAD_HANDSHAKE,
+  "L2 one of 131,397 is refused at its header");
+assert_eq(_sh_alert(), TLS_AD_DECODE_ERROR, "L2 with decode_error");
+assert_eq(_sh_announced(_SH_CL, 0, 1, 131397, _R_BYTES), TLS_ERR_BAD_HANDSHAKE,
+  "L3 also when its header comes a byte to a record");
+assert_eq(_sh_announced(_SH_CL, 0, 2, 300, _R_WHOLE), TLS_ERR_BAD_HANDSHAKE,
+  "L4 a message that is no ClientHello is not waited for");
+assert_eq(_sh_announced(_SH_SV, 0, 2, 65607, _R_WHOLE), TLS_ERR_IO, "L5 a ServerHello of 65,607 bytes is waited for");
+assert_eq(_sh_announced(_SH_SV, 0, 2, 65608, _R_WHOLE), TLS_ERR_BAD_HANDSHAKE,
+  "L6 one of 65,608 is refused at its header");
+assert_eq(_sh_alert(), TLS_AD_DECODE_ERROR, "L6 with decode_error");
+assert_eq(_sh_announced(_SH_SV, 0, 1, 300, _R_WHOLE), TLS_ERR_BAD_HANDSHAKE,
+  "L7 a message that is no ServerHello is not waited for");
+_sh_retry = 1;
+assert_eq(_sh_announced(_SH_CL, 1, 1, 131396, _R_WHOLE), TLS_ERR_IO,
+  "L8 the second ClientHello: 131,396 are waited for");
+assert_eq(_sh_announced(_SH_CL, 1, 1, 131397, _R_WHOLE), TLS_ERR_HANDSHAKE_FAILED,
+  "L9 131,397 are refused as any that does not parse");
+assert_eq(_sh_alert(), TLS_AD_DECODE_ERROR, "L9 with decode_error");
+_sh_retry = 0;
+_sh_door12 = 1;
+assert_eq(_sh_announced(_SH_CL, 0, 1, 131396, _R_WHOLE), TLS_ERR_IO,
+  "L10 tls_native_accept_12: 131,396 are waited for");
+assert_eq(_sh_announced(_SH_CL, 0, 1, 131397, _R_WHOLE), TLS_ERR_BAD_HANDSHAKE, "L11 131,397 are refused");
+_sh_door12 = 0;
+
+# The longest ClientHello there is, every list in it full: 65,532 bytes of suites nobody knows and one the server takes,
+# 255 compression methods, an extension that fills the block. A TLS 1.2 one: 1.3 takes one compression method.
+fn _sh_longest(): i64 {
+    var m = _r_msg;
+    memset(m, 0, 131400);
+    store8(m, 1);
+    _tn_be24_w(m + 1, 131396);
+    _tn_be16_w(m + 4, 0x0303);
+    var p = m + 4 + 2 + 32;
+    store8(p, 32);
+    p = p + 1 + 32;
+    _tn_be16_w(p, 65534);
+    memset(p + 2, 0x5A, 65532);
+    _tn_be16_w(p + 2 + 65532, 0xC02C);
+    p = p + 2 + 65534;
+    store8(p, 255);
+    p = p + 1 + 255;
+    _tn_be16_w(p, 65535);
+    _tn_be16_w(p + 2, 0x5A5A);
+    _tn_be16_w(p + 4, 65531);
+    return p + 2 + 65535 - m;
+}
+# The server's answer to it cut behind `cut` bytes: 1 when that is its flight, and it waits for the client's.
+fn _sh_server_answers(cut): i64 {
+    _sh_row(_SH_CL, 0, cut);
+    _r_msgn = _sh_longest();
+    if (_r_msgn != 131400) { return 0 - 1; }
+    _sh_run(_SH_CL);
+    _sh_deliver(_SH_CL);
+    if (_sh_run(_SH_SV) != TLS_ERR_IO || _sh_dry != 1) { return 0; }
+    return (load8(_sh_wrote[_SH_SV]) & 0xFF) == TLS_CT_HANDSHAKE && load8(_sh_wrote[_SH_SV] + 5) == TLS_HS_SERVER_HELLO;
+}
+assert_eq(_sh_server_answers(5), 1, "L12 the longest ClientHello there is, 131,400 bytes: the server answers it");
+assert_eq(_sh_server_answers(_R_BYTES), 1, "L13 a byte to a record too");
+
+# ================================================================
+test_group("what a hello costs before it is whole");
+# ================================================================
+# The side that reads the hello draws from an arena, and what it asks for is counted.
+var _m_calls = 0;
+var _m_bytes = 0;
+fn _m_alloc(arena, n): i64 {
+    _m_calls = _m_calls + 1;
+    _m_bytes = _m_bytes + n;
+    return arena_alloc(arena, n);
+}
+fn _m_new(cap): i64 { return allocator_new(&_m_alloc, 0, 0, &arena_reset, arena_new(cap)); }
+# The server's answer to a ClientHello that announces `n` bytes and has sent `sent` of them, its header included.
+fn _m_server(n, sent, cut): i64 {
+    _sh_row(_SH_CL, 0, cut);
+    _sh_longest();
+    _tn_be24_w(_r_msg + 1, n);
+    _r_msgn = sent;
+    _sh_run(_SH_CL);
+    _sh_deliver(_SH_CL);
+    _m_calls = 0;
+    _m_bytes = 0;
+    return _sh_run(_SH_SV);
+}
+_sh_alloc = _m_new(4194304);
+_m_server(131397, 4, _R_WHOLE);
+var _m_none = _m_bytes;
+assert_eq(_m_server(131396, 4, _R_WHOLE), TLS_ERR_IO, "M1 a ClientHello announces 131,396 bytes and sends its header");
+assert_eq(_m_bytes - _m_none, 2048, "M1 the server has taken 2 KiB for it");
+assert_eq(_m_server(131396, 131399, _R_BYTES), TLS_ERR_IO, "M2 all of it but one byte, a byte to a record");
+assert_lte(_m_bytes - _m_none, 4 * 131400, "M2 the server has taken no more than four times what was sent");
+reset_via(_sh_alloc);
+_sh_row(_SH_CL, 0, _R_WHOLE);
+_sh_run(_SH_CL);
+_sh_deliver(_SH_CL);
+_m_calls = 0;
+_sh_run(_SH_SV);
+var _m_whole = _m_calls;
+_r_cut = 5;
+_sh_deliver(_SH_CL);
+_m_calls = 0;
+_sh_run(_SH_SV);
+assert_eq(_m_calls, _m_whole + 1, "M3 a ClientHello in two records costs one allocation more than one in one");
+_sh_alloc = _m_new(131072);
+assert_eq(_m_server(131396, 131400, 5), TLS_ERR_OOM, "M4 an arena of 128 KiB has no room for the longest one");
+_sh_alloc = 0;
+
+tls_native_set_transport(0, 0, 0);
+tls_native_set_entropy(0);
+var rc = assert_summary();

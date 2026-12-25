@@ -60,6 +60,8 @@
 #      1.3 row that completes also checks the server's middlebox-compatibility CCS (RFC 8446 §D.4)
 #      through s_client -msg: exactly one, right after its first handshake message, and none for
 #      s_client -no_middlebox (an empty session id).
+#      (6.8.3) Three rows with -max_send_frag 512 and an ALPN list that makes the ClientHello longer than that:
+#      it comes in two records or more (checked in -msg), and 6.8.2 answered it with TLS_ERR_BAD_HANDSHAKE.
 # SKIP (exit 77, named): openssl(1) missing. ANTI-VACUITY: the rows run are counted and floored.
 #
 # MUTATION LEDGER (6.6.14, each measured RED here; the pre-fix 6.6.13 lib fails 22 of the 27 rows —
@@ -580,6 +582,10 @@ grow() {
                     case "$_rt" in "16 14 "*) : ;; *) _fail "$8 — the CCS is not the server's 2nd record: $_rt" ;; esac
                 fi
             fi
+            case "${9:-}" in *-max_send_frag*)
+                _st=$(awk '/^>>> .*RecordHeader/ { getline; print $1 }' "$T/sc.out" | tr '\n' ' ')
+                case "$_st" in "16 16 "*) : ;; *) _fail "$8 — s_client's ClientHello was not cut: records $_st" ;; esac ;;
+            esac
             ;;
         fail)
             case "$_s" in *"accept=0 err=-2 "*) : ;; *) _fail "$8 — expected TLS_ERR_HANDSHAKE_FAILED: $_s"; return 0 ;; esac
@@ -624,8 +630,15 @@ grow 12 P-256          srved - fail 0 - "TLS 1.2: ECDHE-ECDSA-AES128-GCM-SHA256 
     "-cipher ECDHE-ECDSA-AES128-GCM-SHA256"
 grow 12 P-256          srved - ok 23 - "TLS 1.2: ECDHE-RSA listed before ECDHE-ECDSA-CHACHA20: the server takes the suite it can do" \
     "-cipher ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305"
+# A ClientHello over several records (6.8.3). OpenSSL 4.1's default TLS 1.3 one has 1,481 bytes, for its post-quantum key
+# share; the list makes it long enough in every version, and with other groups, and in TLS 1.2.
+_alpn=$(awk 'BEGIN { for (i = 100; i < 190; i++) printf "%sproto%d", (i > 100 ? "," : ""), i }')
+grow 13 X25519         srved - ok 29 0 "TLS 1.3: a ClientHello in records of 512 bytes" "-max_send_frag 512 -alpn $_alpn"
+grow 13 X448:P-256     srved - ok 23 1 "TLS 1.3: both ClientHellos around a HelloRetryRequest in records of 512 bytes" \
+    "-max_send_frag 512 -alpn $_alpn"
+grow 12 X25519         srved - ok 29 - "TLS 1.2: a ClientHello in records of 512 bytes" "-max_send_frag 512 -alpn $_alpn"
 
-FLOOR=$((39 + 9 + 20 - NOEMS_SKIP))
+FLOOR=$((39 + 9 + 23 - NOEMS_SKIP))
 if [ "$NROWS" -lt "$FLOOR" ]; then
     echo "  FAIL: $G: only $NROWS rows ran (floor $FLOOR)"; FAILS=$((FAILS + 1)); fi
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS failure(s) in $NROWS rows"; exit 1; fi
