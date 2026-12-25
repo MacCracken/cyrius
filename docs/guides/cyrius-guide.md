@@ -7841,7 +7841,12 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > compilers from it, so every stage execs an x86-64 Linux ELF. On ecb / ach / pi it used to
 > die on that exec with `error: cycc compile failed` — a message about the compiler for a
 > problem that is about the verb; it now refuses by name, before printing any progress, and
-> names the fork this host's compiler IS built from. Pinned by
+> names the fork this host's compiler IS built from. Since 6.8.4 it also names the command that builds
+> it, the installed compiler over that fork (it was `./build/cycc`, which does not start there), and
+> `self` and `soak` refuse the same way in a cyrius checkout whose `build/cycc` is the tracked x86-64
+> one: `"/home/you/.cyrius/bin/cycc" < src/main_riscv64.cyr > cycc.new`. With that file, executable, in
+> the place of `build/cycc` (on Windows beside it, as `build/cycc.exe`), both check this machine's
+> compiler. Pinned by
 > `tests/gates/toolchain/pulsar_is_x86_linux_host_verb.sh`.
 >
 > ⚠ **The CLI's self-builds ignore the compile-mode switches** (6.7.11). `pulsar` (every stage,

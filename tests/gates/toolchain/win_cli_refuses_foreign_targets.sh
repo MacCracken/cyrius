@@ -127,6 +127,11 @@
 # mutant: rv_a64_first cbt/cli_args.cyr _cli_foreign_target "    if (_cli_has(\"--agnos\") == 1) {" => "    if (_cli_host_refuses_aarch64() != 0) { return 1; }\n    if (_cli_has(\"--agnos\") == 1) {" -> "R6 "
 # mutant: rv_host_is_x86 cbt/core.cyr _host_arch "    return ARCH_RISCV64;" => "    return ARCH_X86;" -> "R7 "
 # mutant: rv_native_cc cbt/core.cyr find_tools "    if (_cc != 0) { _cc_rv = _cc; }" => "" -> "R8 "
+# 6.8.4: W14 `cyrius.exe pulsar` and `self` in a cyrius checkout. The command they name is run by cmd.exe as printed; it was
+#      `cat src/main_win.cyr | ./build/cycc > cycc.new`, three things that Windows has not.
+#      W15: a build/cycc.exe beside the tracked file is this host's compiler, and `self` starts it as before.
+# mutant: win_own_refused cbt/pulsar.cyr _cc_is_foreign "    if (file_exists(\"./build/cycc.exe\") == 1) { return 0; }\n" => "" -> "W15 "
+# mutant: win_unquoted cbt/pulsar.cyr _own_cc_command "    _ew(\"    \\\"\");\n    _ew(cc);\n    _ew(\"\\\" < \");" => "    _ew(\"    \");\n    _ew(cc);\n    _ew(\" < \");" -> "W14 pulsar"
 # mutant: rv_not_refused cbt/cli_args.cyr _cli_foreign_target "        if (_cli_host_refuses_riscv64() == 1) { return 1; }\n" => "" -> "A13 "
 set -u
 G=win_cli_refuses_foreign_targets
@@ -459,6 +464,28 @@ else
     rc=$(wrun build --riscv64 hello.cyr rv.out)
     check "W13 build --riscv64: rc 1, the named error, no output" "1 1 none" \
         "$rc $(grep -cxF "error: --riscv64 is not available from $WINWHY $RVTAIL" "$T/w.err" || :) $(magic "$T/w/proj/rv.out")"
+    # 6.8.4 — a cyrius checkout, whose tracked build/cycc is an x86_64 Linux program: `pulsar` and `self` refuse and name the
+    # command that builds src/main_win.cyr with the installed compiler, in a home with a space in its path; cmd.exe is
+    # given that line as it was printed.
+    CO="$T/w/co"; mkdir -p "$CO/build" "$CO/src" "$T/w/a home/bin"
+    cp "$T/w/bin/cycc.exe" "$T/w/a home/bin/"; cp "$T/cc_win" "$CO/build/cycc"; cp "$T/proj/hello.cyr" "$CO/src/main_win.cyr"
+    printf '[package]\nname = "cyrius"\nversion = "0.0.0"\n' > "$CO/cyrius.cyml"
+    wine "$T/w/bin/cycc.exe" < "$CO/src/main_win.cyr" > "$T/w/want.exe" 2> /dev/null || true
+    for v in pulsar self; do
+        rc=0; (cd "$CO" && CYRIUS_HOME="$(winepath -w "$T/w/a home" 2> /dev/null)" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/bin/cyrius.exe" $v) > "$T/w.out" 2> "$T/w.err" || rc=$?
+        grep ' > cycc\.new\.exe' "$T/w.err" > "$CO/line.bat" || :
+        (cd "$CO" && timeout 300 wine cmd /c line.bat) > /dev/null 2>&1 || :
+        same=differs; [ -s "$T/w/want.exe" ] && cmp -s "$CO/cycc.new.exe" "$T/w/want.exe" && same=same
+        n=0; grep -E 'x86-64 Linux-host verb|self-host: \./build/cycc is an x86_64 Linux program' "$T/w.err" > /dev/null && n=1
+        check "W14 $v in a checkout: rc 1, named, and cmd.exe runs the command it names" "1 1 1 same" "$rc $n $(wc -l < "$CO/line.bat" | tr -d ' ') $same"
+        rm -f "$CO/line.bat"; mv -f "$CO/cycc.new.exe" "$T/w/own.exe" 2> /dev/null || :
+    done
+    # ... and with a compiler of its own as build/cycc.exe, which is what cmd.exe starts for ./build/cycc, `self` starts it
+    # (over a program that is no compiler, so its second step writes nothing)
+    cp "$T/w/bin/cycc.exe" "$CO/build/cycc.exe"; rc=0
+    (cd "$CO" && CYRIUS_HOME="$(winepath -w "$T/w/a home" 2> /dev/null)" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/bin/cyrius.exe" self) > "$T/w.out" 2> "$T/w.err" || rc=$?
+    check "W15 self beside a build/cycc.exe: not refused, the second step runs" "0 1" \
+        "$(grep -c 'is an x86_64 Linux program' "$T/w.err") $(grep -c 'self-host step 2 (the compiler step 1 built' "$T/w.err")"
     _wine_down "$WP"
 fi
 

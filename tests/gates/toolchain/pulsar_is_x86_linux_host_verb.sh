@@ -54,6 +54,19 @@
 # mutant: no_host cbt/pulsar.cyr _pulsar_host_is_x86_linux "== 1) { return 1; }" => "== 1) { return 0; }" -> "axis3 (positive control): the x86-64 Linux CLI refused its own verb"
 # 6.8.2: the riscv64 CLI is axis 2's second host; it started the rebuild, `_self_host_src()` answering src/main.cyr there.
 # mutant: rv_takes_x86 cbt/build.cyr _self_host_src "return \"src/main_riscv64.cyr\";" => "return \"src/main.cyr\";" -> "axis2: the refusal does not NAME the fork this host's compiler is built from (riscv64"
+# 6.8.4: THE COMMAND THE REFUSAL NAMES WORKS. It was `cat <source> | ./build/cycc > cycc.new`, and build/cycc is the program
+# that does not start there. Axis 5: in a home with a space in its path the refusal prints one command line, it names the
+# installed compiler and no ./build/cycc, and a shell that is given the line writes what the installed compiler writes for
+# that source. With no compiler installed it says to install one. `cyrius self` and `cyrius soak` in a checkout take the
+# tracked build/cycc too: they said "could not start ./build/cycc (error 8)", soak once an iteration. They name it once,
+# with the same command. The x86-64 Linux CLI starts it, as before, and so does another host's CLI once build/cycc is its own.
+# mutant: names_build_cc cbt/pulsar.cyr _own_cc_command "    var cc = make_path(_home, \"bin/cycc\");" => "    var cc = \"./build/cycc\";" -> "axis5: aarch64 pulsar"
+# mutant: unquoted_home cbt/pulsar.cyr _own_cc_command "    _ew(\"    \\\"\");\n    _ew(cc);\n    _ew(\"\\\" < \");" => "    _ew(\"    \");\n    _ew(cc);\n    _ew(\" < \");" -> "axis5: aarch64 pulsar"
+# mutant: none_there_unsaid cbt/pulsar.cyr _own_cc_command "if (file_exists(cc) == 0) {" => "if (file_exists(cc) == 9) {" -> "axis5: riscv64 pulsar, nothing installed"
+# mutant: self_starts_it cbt/commands/self.cyr cmd_self "    if (_self_cc_refused(\"self-host\", _cc) == 1) { return 1; }\n" => "" -> "axis5: riscv64 self"
+# mutant: soak_starts_it cbt/commands/soak_smoke.cyr cmd_soak "    if (_self_cc_refused(\"soak\", soak_cc) == 1) { _skip_deps = saved_skip_deps; return 1; }\n" => "" -> "axis5: riscv64 soak"
+# mutant: x86_refused_too cbt/pulsar.cyr _cc_is_foreign " || _pulsar_host_is_x86_linux() == 1" => "" -> "axis5 (positive control): the x86-64 Linux CLI"
+# mutant: own_cc_refused cbt/pulsar.cyr _cc_is_foreign " || load16(&h + 18) != 62" => "" -> "axis5 (positive control): riscv64 self"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -195,11 +208,57 @@ grep -q 'rebuilding from source' "$D/a3.out" || {
   echo "FAIL axis3 (positive control): the x86-64 Linux CLI never started the rebuild"
   sed 's/^/    /' "$D/a3.out"; fail=1; }
 
+# ── axis 5 — the command it names works, and `self` / `soak` name it too ─────────────
+printf '[package]\nname = "cyrius"\nversion = "0.0.0"\n' > "$W/cyrius.cyml"
+H="$D/a home"; mkdir -p "$H/.cyrius/bin" "$D/none"
+# hint <arch> <verb> <the error line> <home>: the CLI of <arch> in the checkout; its output in $D/a5
+hint() {
+  a=$1; v=$2; h=$4; rc=0
+  ( cd "$W" || exit 1; ulimit -c 0; env -i PATH=/usr/bin:/bin HOME="$h" TMPDIR="$D" CYRIUS_RESOLVED=1 "qemu-$a" "$D/cli_$a" $v > "$D/a5" 2>&1 ) || rc=$?
+  cmds=$(grep -c ' > cycc\.new$' "$D/a5" || true); line=$(grep ' > cycc\.new$' "$D/a5" | sed 's/^ *//' || true)
+  [ "$rc" = 1 ] && [ "$cmds" = 1 ] && [ "$(grep -cxF "$3" "$D/a5" || true)" = 1 ] && ! printf '%s\n' "$line" | grep -q 'build/cycc'
+}
+X86CC="./build/cycc is an x86_64 Linux program, not this machine's compiler"
+for h in $EMU; do
+  a=${h%%:*}; n=${h##*:}
+  cp "$D/cc_$a" "$H/.cyrius/bin/cycc"; "$D/cc_$a" < "$W/src/$n" > "$D/want" 2>/dev/null
+  for v in pulsar self "soak 3"; do
+    case $v in
+      pulsar) e="error: pulsar is an x86-64 Linux-host verb and this is not an x86-64 Linux host" ;;
+      self) e="error: self-host: $X86CC" ;;
+      *) e="error: soak: $X86CC" ;;
+    esac
+    rm -f "$W/cycc.new"
+    if hint "$a" "$v" "$e" "$H" && ( cd "$W" && env -i PATH=/usr/bin:/bin sh -c "$line" ) 2>/dev/null && [ -s "$D/want" ] && cmp -s "$W/cycc.new" "$D/want" \
+       && ! grep -q 'could not start\|no compiler is installed' "$D/a5"; then
+      echo "  ok axis5: $a $v: the command it names writes this host's compiler"
+    else
+      echo "FAIL axis5: $a $v: rc $rc, $cmds command line(s) [$line], $([ -s "$W/cycc.new" ] && echo "other bytes" || echo "nothing") written"
+      sed 's/^/    /' "$D/a5" | head -12; fail=1
+    fi
+    rm -f "$W/cycc.new"
+  done
+  if hint "$a" pulsar "error: pulsar is an x86-64 Linux-host verb and this is not an x86-64 Linux host" "$D/none" \
+     && grep -qxF '  no compiler is installed there yet: install a release first' "$D/a5"; then echo "  ok axis5: $a pulsar, nothing installed: it says so"
+  else echo "FAIL axis5: $a pulsar, nothing installed: $(tail -1 "$D/a5")"; fail=1; fi
+  # its own compiler as build/cycc: self starts it (here a program for that host, which writes nothing)
+  mv "$W/build/cycc" "$D/x86cc"; cp "$D/want" "$W/build/cycc"; chmod +x "$W/build/cycc"
+  hint "$a" self none "$H" || true
+  if grep -q "is an x86_64 Linux program" "$D/a5" || ! grep -q "self-host step 1 (./build/cycc" "$D/a5"; then
+    echo "FAIL axis5 (positive control): $a self does not start a build/cycc that is its own: $(tail -1 "$D/a5")"; fail=1
+  fi
+  mv -f "$D/x86cc" "$W/build/cycc"
+done
+( cd "$W" || exit 1; env -i PATH=/usr/bin:/bin HOME="$H" TMPDIR="$D" CYRIUS_RESOLVED=1 "$D/cli_x86" self > "$D/a5" 2>&1 ) || true
+if grep -q "is an x86_64 Linux program" "$D/a5" || ! grep -q "cycc==cycc\|cycc!=cycc\|self-host step" "$D/a5"; then
+  echo "FAIL axis5 (positive control): the x86-64 Linux CLI refuses the build/cycc it can start: $(tail -1 "$D/a5")"; fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo "FAIL pulsar_is_x86_linux_host_verb"
   exit 1
 fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: pulsar_is_x86_linux_host_verb — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS pulsar_is_x86_linux_host_verb: check is first and derives from _self_host_src(); $nstage x86 build stages; the $(echo $EMUS | sed 's/ / and /g') CLIs refuse by name with no progress line; x86-64 Linux CLI still starts (qemu, not hardware)"
+echo "PASS pulsar_is_x86_linux_host_verb: check is first and derives from _self_host_src(); $nstage x86 build stages; the $(echo $EMUS | sed 's/ / and /g') CLIs refuse by name with no progress line, and the command they name works; x86-64 Linux CLI still starts (qemu, not hardware)"
 exit 0

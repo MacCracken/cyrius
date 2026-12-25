@@ -4,6 +4,7 @@
 
 fn cmd_self(): i64 {
     _status("=== Self-Hosting Check ===");
+    if (_self_cc_refused("self-host", _cc) == 1) { return 1; }
     # v6.6.6 — PE arm. The fork that the POSIX arm used to run a /bin/sh script through is
     # a -38 stub on Windows (-1 through 6.7.19; lib/syscalls_windows.cyr) whose wait
     # decoded an uninitialised status slot — so on Windows `cyrius self` reported a verdict
@@ -73,6 +74,16 @@ fn cmd_self(): i64 {
         return 0;
     }
     println("  FAIL: cycc!=cycc");
+    return 1;
+}
+
+# 1 after saying that `cc` is no compiler of this host's (`_cc_is_foreign`, cbt/pulsar.cyr), else 0. `self` said "could
+# not start ./build/cycc (error 8)" there, `soak` said it once an iteration, and on a machine with an x86_64 emulator
+# they compared the outputs of two different compilers. CHANGELOG [6.8.4]
+fn _self_cc_refused(verb, cc): i64 {
+    if (_cc_is_foreign(cc) == 0) { return 0; }
+    _err(_cat2(verb, ": ./build/cycc is an x86_64 Linux program, not this machine's compiler"));
+    _own_cc_hint();
     return 1;
 }
 
