@@ -14239,6 +14239,7 @@ here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
 - a name with a letter outside a–z, A–Z, `_`, `$` and the digits, and a regular expression that begins a
   statement behind a `)` or a `}`
 - type arguments on a JSX tag (`<List<T> />`)
+- a constraint on an inferred type (`A extends (infer U extends string)[] ? U : never`)
 
 A few of them end in the lexer, which names the line and a number (`line 1: ts lex error, code 11`).
 

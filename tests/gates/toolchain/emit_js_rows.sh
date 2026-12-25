@@ -245,6 +245,9 @@
 # mutant: default_comma_alone src/frontend/ts/parse.cyr TS_PARSE_IMPORT "if (more == 1 && after != TS_TOK_STAR && after != TS_TOK_LBRACE) {" => "if (more < 0) {" -> "B import-default-comma"
 # mutant: reserved_told_later src/frontend/ts/parse.cyr TS_PARSE_EXPORT "            store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX, _ts_spec_reserved);\n" => "" -> "B export-reserved"
 # mutant: only_a_tight_bracket src/frontend/ts/lex.cyr TS_JSX_END "TS_JSX_BLANKS(src, src_len, p), 0) != 40)" => "p, 0) != 40)" -> "J generic-spaced"
+# mutant: variance_in_refused src/frontend/ts/parse.cyr TS_PARSE_TYPE_PARAMS "                TS_PARSE_MATCH(ts_base, TS_TOK_KW_IN);\n" => "" -> "T variance"
+# mutant: variance_out_refused src/frontend/ts/parse.cyr TS_PARSE_TYPE_PARAMS "if (TS_IS_BINDING_NAME_TOK(TS_PARSE_PEEK_AHEAD(ts_base, 1)) == 1) {" => "if (n < 0) {" -> "N variance-class"
+# mutant: any_word_varies src/frontend/ts/parse.cyr TS_PARSE_TYPE_PARAMS "if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_OUT) == 1) {" => "if (n >= 0) {" -> "B type-parameter-run-on"
 set -u
 CC=${CYCC:-}
 case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
@@ -436,8 +439,10 @@ import-default-no-comma|import d { type A } from "m";|line 1: cannot parse '{' h
 import-default-comma|import d, from "m";|line 1: cannot parse 'from' here
 import-reserved|import { a, delete } from "m";|line 1: cannot parse 'delete' here
 export-reserved|export { a, delete };\nf();|line 1: cannot parse 'delete' here
+type-parameter-run-on|type A<foo T> = T;|line 1: cannot parse 'T' here
+variance-order|type A<out in T> = T;|line 1: cannot parse 'in' here
 ROWS
-[ "$nb" -ge 151 ] || bad "B: $nb rows (floor 151)"
+[ "$nb" -ge 153 ] || bad "B: $nb rows (floor 153)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
@@ -730,8 +735,9 @@ arrow-in-brackets|(() => {})\n(x);\na = (x => x) \0174\0174 (() => {});\nf(() =>
 yield-line|function* g() {\n  yield\n  +1\n  a = yield () => {}\n  (b)\n  c = 1 + (yield) + (yield a) + 1\n}|function* g() {\n  yield;\n  +1;\n  a = yield () => {\n  };\n  (b);\n  c = 1 + (yield) + (yield a) + 1;\n}\n
 placed|if (a) function f() {}\nl: function g() {}\nif (a) type T = 1;\n{ export type T = 1; import type { U } from "m"; }\nfor (let a;;) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C { static constructor() {} static get constructor() { return 1 } prototype = 1; prototype() {} declare constructor: any; ['constructor'] = 2; a = { get constructor() { return 1 } } }\n|if (a) function f() {\n}\nl: function g() {\n}\nif (a) ;\n{\n}\nfor (let a; ; ) ;\nfor (const { x = 1 } of a) ;\nvar let = 1;\nf = (let) => 1;\nclass C {\n  static constructor() {\n  }\n  static get constructor() {\n    return 1;\n  }\n  prototype = 1;\n  prototype() {\n  }\n  ['constructor'] = 2;\n  a = { get constructor() {\n    return 1;\n  } };\n}\n
 specifiers|import d, { a\n, b as c, } from "m";\nimport e, * as f from "m";\nimport { default as g, delete as h, type T, } from "m";\nexport { a, c, };\nexport { delete, default as i } from "m";|import d, { a, b as c } from "m";\nimport e, * as f from "m";\nimport { default as g, delete as h } from "m";\nexport { a, c };\nexport { delete, default as i } from "m";\n
+variance-class|class A<in T, out U extends V = W> {}\nf = <out T>(a: T) => a;\nf = <out,>(a: out) => a;|class A {\n}\nf = (a) => a;\nf = (a) => a;\n
 ROWS
-[ "$nn" -ge 136 ] || bad "N: $nn rows (floor 136)"
+[ "$nn" -ge 137 ] || bad "N: $nn rows (floor 137)"
 
 # ── J — JSX: `label | what stands in f(..) | what it is written as`; a source that begins with @ is a whole file ──
 nj=0
@@ -827,8 +833,9 @@ nested|@a: { b: { c: 1 } }; d: [1, 2]; f: (a, b?) => new () => 1
 mapped|type M = { -readonly [K in keyof T as `x${K}`]+?: T[K] };\ntype N = { [K in T] };\nf(1);
 function-type|type F = (a, { b }: 1, [c]: 2, ...d: 3) => (this: 4, e?: 5,) => 6;\nf(1);
 constructor-type|type F = new <T>(a: T) => T;\ntype G = abstract new () => 1;\nf(1);
+variance|type A<in T> = T;\ninterface B<out T, in out U extends T = 1> { a: T }\ntype C<out> = out;\ntype D<out out, const in out T> = out;\nf(1);
 ROWS
-[ "$nt" -ge 13 ] || bad "T: $nt rows (floor 13)"
+[ "$nt" -ge 14 ] || bad "T: $nt rows (floor 14)"
 
 # ── R — a reserved word binds no name ───────────────────────────────────────────────────────
 _refused() {

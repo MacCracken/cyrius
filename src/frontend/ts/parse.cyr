@@ -3569,6 +3569,11 @@ fn TS_PARSE_TYPE_PARAMS(ts_base): i64 {
                 if (TS_PARSE_PEEK(ts_base) == TS_TOK_KW_CONST) {
                     TS_PARSE_CONSUME(ts_base);
                 }
+                # The variance words, `in` in front of `out` (TS 4.7). `out` with no name behind it is the name.
+                TS_PARSE_MATCH(ts_base, TS_TOK_KW_IN);
+                if (TS_TOK_HAS(ts_base, TS_PARSE_IDX(ts_base), TS_TOKF_OUT) == 1) {
+                    if (TS_IS_BINDING_NAME_TOK(TS_PARSE_PEEK_AHEAD(ts_base, 1)) == 1) { TS_PARSE_CONSUME(ts_base); }
+                }
                 # Param name
                 if (TS_PARSE_BINDING_NAME(ts_base) < 0) { return 0 - 1; }
                 # Optional `extends ConstraintType`
