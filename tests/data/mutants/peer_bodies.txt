@@ -34,6 +34,7 @@ the_latest_deadline_waited_for lib/async.cyr _async_poll_ms "d < soon" => "d > s
 a_far_deadline_wraps lib/async.cyr _async_deadline_ns "    if (ms >= 4611686018427) { return 0 - 1; }\n" => "" -> crossos/async_wait_fd_deadline.tcyr "D18 2^64 ns: still parked after 100 ms"
 no_park_timed_out lib/async.cyr _async_park_ended "return load64(cur + 72);" => "return 0;" -> crossos/async_wait_fd_deadline.tcyr "D4 async_timed_out answers 1"
 one_waiter_an_fd lib/async.cyr _async_wait_mask "m |= load64(t + 56);" => "m = load64(t + 56);" -> crossos/async_wait_fd_deadline.tcyr "D17 ... at once, not at its 2 s deadline"
+relay_writes_what_was_not_read lib/async.cyr _async_relay_step "_async_relay_write_all(rfd, wfd, buf, n)" => "_async_relay_write_all(rfd, wfd, buf, len)" -> crossos/async_relay_once_socket.tcyr "file -> socket: 6 bytes relayed"
 relay_short_write_is_all lib/async.cyr _async_relay_write_all "off = off + w;" => "off = n;" -> crossos/async_relay_once_writes_every_byte.tcyr "R2 the reader received 1 MiB"
 relay_stop_loses_its_count lib/async.cyr _async_relay_write_all "if (off > 0) { return off; }" => "" -> crossos/async_relay_once_writes_every_byte.tcyr "R1 the first count is the file's position"
 a_child_nobody_saw lib/async.cyr _async_wait_code "if (w != pid) { return 0 - 1; }" => "" -> crossos/async_process_unobserved.tcyr "a child the kernel reaped is -1 (not observed), never the 0 left on the stack"

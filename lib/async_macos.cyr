@@ -723,13 +723,7 @@ fn async_timed_out(rt): i64 { return _async_park_ended(rt); }
 # the write side's negative errno (after a partial write the errno only). 6.7.21's D3: 6.7.20's a16
 # waited at every would-block, so a file relayed into a socket whose peer never reads never
 # returned. CHANGELOG [6.7.21]
-# The read asks for at most 1 GiB (lib/io.cyr's _io_rw_chunk): one over INT_MAX is -EINVAL on Darwin.
-# CHANGELOG [6.7.19]
-fn async_relay_once(rt, rfd, wfd, buf, len): i64 {
-    var n = sys_read(rfd, buf, _io_rw_chunk(len));
-    if (n <= 0) { return n; }
-    return _async_relay_write_all(rfd, wfd, buf, n);
-}
+fn async_relay_once(rt, rfd, wfd, buf, len): i64 { return _async_relay_step(rfd, wfd, buf, len); }
 
 # After a write to `wfd` that moved nothing (`w` <= 0), `k` bytes of the read unwritten: 0 to
 # write again, 1 when the relay stops (a would-block, `rfd` moved back by `k`), or the negative
