@@ -473,15 +473,14 @@ if [ "$REFRESH_ONLY" -eq 1 ] && ! _seed_starts bootstrap/asm; then
     err "--refresh-only builds this checkout with bootstrap/asm and build/cycc, which are x86_64 Linux programs, and this machine (${ARCH}-${OS_SUFFIX}) cannot start them. Install a release instead: sh scripts/install.sh"
 fi
 
-# 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. The x86_64 Linux CLI is
-# built with CYRIUS_DCE=1: compaction drops the ~320 stdlib fns it never reaches (~53 KB, -8.9 % at
-# 6.7.20). Only there — every other target's compiler declines compaction (it would
-# NOP-fill them, the same size), so those CLIs and every other bin build as before. Both builders
-# below (`_rebuild_stale` for --refresh-only, `_build_tool` for a source install) go through it;
-# release.yml, `cyrius pulsar`, cyriusly's setup and the check driver build the CLI the same way.
-# Gate: tests/gates/toolchain/cli_ships_dce.sh. CHANGELOG [6.7.20]
+# 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. A Linux CLI is built with CYRIUS_DCE=1,
+# which takes out the stdlib fns it never reaches: x86_64 since 6.7.20, aarch64 and riscv64 since 6.8.4. Every other bin
+# is built without it, and so is the CLI for Windows and Intel macOS, where the flag writes `nop`s over them instead. Both
+# builders below (`_rebuild_stale` for --refresh-only, `_build_tool` for a source install) go through it; release.yml, the
+# scripts/build-*-tarball.sh, `cyrius pulsar`, cyriusly's setup and the check driver build the CLI the same way.
+# Gate: tests/gates/toolchain/cli_ships_dce.sh. CHANGELOG [6.7.20], [6.8.4]
 _tool_cc() {
-    if [ "$1" = cyrius ] && [ "$ARCH" = x86_64 ] && [ "$OS_SUFFIX" = linux ]; then
+    if [ "$1" = cyrius ] && [ "$OS_SUFFIX" = linux ]; then
         CYRIUS_DCE=1 ./build/cycc
     else
         ./build/cycc

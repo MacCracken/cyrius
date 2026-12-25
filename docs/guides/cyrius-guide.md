@@ -7863,12 +7863,12 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > self-build script. Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh` and
 > `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
 >
-> ⚠ **The x86_64 Linux CLI ships DCE-compacted** (6.7.20). `scripts/install.sh` (a source install
-> and `--refresh-only`), the release tarball, `cyrius pulsar` and `cyriusly setup` build
-> `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the ~320 stdlib fns the CLI never reaches
-> (~53 KB, -8.9 % at 6.7.20). The CLIs of the other systems build as before; every other tool is
-> unchanged. Pinned by
-> `tests/gates/toolchain/cli_ships_dce.sh`.
+> ⚠ **The `cyrius` CLI ships DCE-compacted on Linux and on Apple Silicon** (x86_64 Linux since 6.7.20; aarch64 Linux,
+> riscv64 Linux and arm64 macOS since 6.8.4). The release archives, `scripts/install.sh` (a source install and
+> `--refresh-only`), `cyrius pulsar` and `cyriusly setup` build `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the
+> about 380 stdlib fns that the CLI never reaches: 64 KB of code on x86_64, 80 KB on aarch64, 136 KB on riscv64. The CLIs
+> for Windows and Intel macOS are built without the flag, which would write `nop`s over those fns there and drop none.
+> Every other tool is built without it. Pinned by `tests/gates/toolchain/cli_ships_dce.sh`.
 
 > ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).
 > Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the

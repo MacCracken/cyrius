@@ -856,7 +856,8 @@ case "$HOST" in
     # it would build at rc 0. 6.7.12: this probe ran `deps` with a fake `sha256sum` first on PATH,
     # but the CLI hashes cyrius.lock in process since 6.7.12 (no hasher child) — the stale probe
     # failed every run; the pin drift check reaches the macOS compilers in the same release (D5).
-    ssh $SSHO ecb "cd ~/$RD && "'cat cbt/cyrius.cyr | CYRIUS_MACHO_ARM=1 ./r1r > cyrius_native && chmod +x cyrius_native && codesign -s - -f cyrius_native \
+    # The CLI is built with CYRIUS_DCE=1 here and on pi and rv, as it ships there. CHANGELOG [6.8.4]
+    ssh $SSHO ecb "cd ~/$RD && "'cat cbt/cyrius.cyr | CYRIUS_DCE=1 CYRIUS_MACHO_ARM=1 ./r1r > cyrius_native && chmod +x cyrius_native && codesign -s - -f cyrius_native \
       && D=$PWD && mkdir -p _envb _envh _envp && cp cyrius_native _envb/cyrius && cp r1r _envb/cycc && cp r1r _envb/cycc_aarch64 \
       && printf "[package]\nname = \"envp\"\nversion = \"0.1.0\"\ncyrius = \"0.0.1\"\n" > _envp/cyrius.cyml && printf "var x = 42;\n" > _envp/m.cyr \
       && (cd _envp && _erc=0; env -i PATH=/usr/bin:/bin HOME="$HOME" CYRIUS_HOME="$D/_envh" CYRIUS_RESOLVED=1 CYRIUS_STRICT_PIN=1 "$D/_envb/cyrius" build m.cyr o > "$D/_env.log" 2>&1 || _erc=$?; [ $_erc -ne 0 ]) \
@@ -1139,7 +1140,7 @@ case "$HOST" in
       && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \
       && cat _co_cx.cyr | ./cycc_cx > _nat.cyx \
       && (_nrc=0; ./cxvm < _nat.cyx > /dev/null || _nrc=$?; [ $_nrc -eq 42 ]) \
-      && cat cbt/cyrius.cyr | ./n1 > cyrius_native 2> _cli.err && chmod +x cyrius_native \
+      && cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./n1 > cyrius_native 2> _cli.err && chmod +x cyrius_native \
       && ! grep -q "raw syscall" _cli.err \
       && printf "fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n" > _hello.cyr \
       && mkdir -p build && cp n1 build/cycc && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native run _hello.cyr > _run.out 2>&1'
@@ -1262,7 +1263,7 @@ case "$HOST" in
       && cat src/main_cx.cyr | ./r1 > cycc_cx && chmod +x cycc_cx \
       && cat _co_cx.cyr | ./cycc_cx > _nat.cyx && cmp _nat.cyx _co_cx.cyx \
       && (_nrc=0; ./cxvm < _nat.cyx > /dev/null || _nrc=$?; [ $_nrc -eq 42 ]) \
-      && cat cbt/cyrius.cyr | ./r1 > cyrius_native 2> _cli.err && chmod +x cyrius_native \
+      && cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./r1 > cyrius_native 2> _cli.err && chmod +x cyrius_native \
       && ! grep -q "raw syscall" _cli.err \
       && printf "fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n" > _hello.cyr \
       && mkdir -p build && cp r1 build/cycc && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native run _hello.cyr > _run.out 2>&1 \

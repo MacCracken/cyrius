@@ -26,11 +26,12 @@ mkdir -p "$WORK/$STAGE/bin" "$WORK/$STAGE/lib"
 sh scripts/release-scripts.sh "$WORK/$STAGE/bin"
 
 # The compiler that runs here and writes riscv64, then the three that are no programs/ source: the compiler, the CLI
-# and the cx compiler. release-bins.sh builds every other [release] bins entry but cybs (x86_64 assembly).
+# and the cx compiler. The CLI without the stdlib fns it never reaches, as install.sh's `_tool_cc` builds it.
+# release-bins.sh builds every other [release] bins entry but cybs (x86_64 assembly).
 ./build/cycc < src/main_riscv64.cyr > "$WORK/cc_x"
 chmod +x "$WORK/cc_x"
 "$WORK/cc_x" < src/main_riscv64.cyr > "$WORK/$STAGE/bin/cycc"
-"$WORK/cc_x" < cbt/cyrius.cyr > "$WORK/$STAGE/bin/cyrius"
+CYRIUS_DCE=1 "$WORK/cc_x" < cbt/cyrius.cyr > "$WORK/$STAGE/bin/cyrius"
 "$WORK/cc_x" < src/main_cx.cyr > "$WORK/$STAGE/bin/cycc_cx"
 sh scripts/release-bins.sh linux-riscv64 "$WORK/$STAGE/bin" "$WORK/cc_x"
 chmod +x "$WORK/$STAGE/bin"/*

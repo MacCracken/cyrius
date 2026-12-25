@@ -52,8 +52,9 @@ cat src/main_aarch64.cyr  | "$WORK/cc_l" > "$WORK/cc_x"  && chmod +x "$WORK/cc_x
 # the same native arm64 binary (no separate x86 cycc on Apple Silicon).
 cat src/main_aarch64_macho.cyr | CYRIUS_MACHO_ARM=1 "$WORK/cc_x" > "$WORK/$STAGE/bin/cycc"
 cp "$WORK/$STAGE/bin/cycc" "$WORK/$STAGE/bin/cycc_aarch64"
-# The wrapper, cross-emitted to arm64 Mach-O.
-cat cbt/cyrius.cyr | CYRIUS_MACHO_ARM=1 "$WORK/cc_x" > "$WORK/$STAGE/bin/cyrius"
+# The wrapper, cross-emitted to arm64 Mach-O without the stdlib fns it never reaches, as the Linux CLIs are built
+# (install.sh's `_tool_cc`). CHANGELOG [6.8.4]
+cat cbt/cyrius.cyr | CYRIUS_DCE=1 CYRIUS_MACHO_ARM=1 "$WORK/cc_x" > "$WORK/$STAGE/bin/cyrius"
 # Every other cyrius.cyml [release] bins entry, read from the manifest and arch-checked by
 # scripts/release-bins.sh: this builder built a hand list (cyrfmt cyrlint cyrdoc cyrius-init cyrsign
 # cxvm cyaudit cyrius_api_surface), so a macOS binary install had no cyrius-lsp, ark, cyrld,

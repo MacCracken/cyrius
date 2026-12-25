@@ -16,7 +16,7 @@
 # job's "Build native aarch64 compiler" step builds it (the tree's cycc -> the cross compiler ->
 # src/main_aarch64.cyr), and is what the step copies to bin/cycc. The runner RUNS that aarch64 ELF
 # for each compile through qemu-user's binfmt registration; this host may have none, so the step's
-# compile pipes (`| ./build/cycc_aarch64 >`) are pointed at the x86-hosted cross compiler built from
+# compile pipes (`| ./build/cycc_aarch64 >`, the CLI's with CYRIUS_DCE=1 before it) are pointed at the x86-hosted cross compiler built from
 # the same src/main_aarch64.cyr, which writes the same bytes (measured 6.7.14 on cbt/cyrius.cyr:
 # qemu + native == cross). The rewrite is counted, so a step whose compiles moved elsewhere fails.
 #
@@ -84,9 +84,9 @@ NL=$(grep -c . "$W/step.sh" || true)
 { [ "$NL" -ge 10 ] && grep -qF 'tar czf "${STAGE}.tar.gz" "$STAGE"' "$W/step.sh" && grep -qF 'STAGE="cyrius-${VER}-aarch64-linux"' "$W/step.sh"; } \
     || { echo "FAIL: $NAME — could not read the 'Package aarch64 tarball' step out of release.yml ($NL lines); update this gate's reader"; exit 1; }
 # Its compiles run the cross compiler (see the header); count them before and after.
-NPIPE=$(grep -c '| \./build/cycc_aarch64 >' "$W/step.sh" || true)
-sed 's#| \./build/cycc_aarch64 >#| ./build/cycc_aarch64_cross >#g' "$W/step.sh" > "$W/package.sh"
-NLEFT=$(grep -c '| \./build/cycc_aarch64 >' "$W/package.sh" || true)
+NPIPE=$(grep -cE '\| (CYRIUS_DCE=1 )?\./build/cycc_aarch64 >' "$W/step.sh" || true)
+sed -E 's#\| (CYRIUS_DCE=1 )?\./build/cycc_aarch64 >#| \1./build/cycc_aarch64_cross >#g' "$W/step.sh" > "$W/package.sh"
+NLEFT=$(grep -c '\./build/cycc_aarch64 >' "$W/package.sh" || true)
 { [ "$NPIPE" -ge 1 ] && [ "$NLEFT" = 0 ]; } \
     || { echo "FAIL: $NAME — the step's compile pipes: $NPIPE \`| ./build/cycc_aarch64 >\` found (want >= 1), $NLEFT left after the rewrite; update this gate's reader"; exit 1; }
 
