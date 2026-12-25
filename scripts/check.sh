@@ -1705,7 +1705,8 @@ _chk_gate "$ROOT/tests/gates/frontend/coroutine_midbody_suspend.sh"
 # 6.8.4 — a vector verb in such a fn reads its operands from the coroutine's heap frame. The vector emitters read the
 # dead stack: every pointer+count verb crashed, an operation on three vector locals left its result unwritten, and a
 # vector passed to a fn arrived as garbage. 32 shapes, each against a plain fn with the same body, on x86_64,
-# CYRIUS_IR=3, CYRIUS_DCE=1 and PE (wine). Eight `# mutant:` lines.
+# CYRIUS_IR=3, CYRIUS_DCE=1 and PE (wine); and the vector shapes a coroutine still refuses by name, which PE compiles.
+# Its mutants are its `# mutant:` lines.
 _chk_gate "$ROOT/tests/gates/codegen/coroutine_vector_operands.sh"
 # 6.7.11 (returns) — an `async fn` returning several values (declared `: (T1, T2[, T3])`, or
 # `return (a, b)` / `ret2` in its body) is refused by name: a Future carries one i64, and the second

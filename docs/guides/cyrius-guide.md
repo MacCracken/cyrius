@@ -11255,8 +11255,8 @@ or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) th
 `f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals
 (`f64v_add(&r, &a, &b, 2)`), before an `await` and after it, and a vector local can be passed to a fn. ⚠ Through
 6.8.3 the pointer form crashed, `r` kept its old value, and everywhere but on Windows the callee was passed whatever
-the stack held. Everywhere but on Windows a vector local that takes a call's result (`var v: f64v2 = f64v2_make(..)`),
-and one passed to a fn short enough to be compiled in place of its call, is still refused by name: "a SIMD local in an
+the stack held. Everywhere but on Windows a call's vector result (`var v: f64v2 = f64v2_make(..)`), and a vector
+passed to a fn short enough to be compiled in place of its call, are still refused by name: "a SIMD local in an
 `async fn` is not supported yet". Fill the local lane by lane (`store64(&v + 8, x)`), or keep the vector in an
 array and pass pointers.
 

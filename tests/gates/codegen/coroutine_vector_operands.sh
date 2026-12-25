@@ -18,7 +18,12 @@
 #      coroutine and in a plain fn; both write the same bytes, the coroutine's before a suspend, after it, and on
 #      global arrays. The stack is filled with a bad address before each force, so a stale slot never looks right.
 #      The control must have written something (a row that writes nothing is red).
-# LEGS  x86_64; CYRIUS_IR=3; CYRIUS_DCE=1 (the compactor walks every instruction by its length); PE (wine).
+#   R  what a coroutine still refuses by name on every x86_64 target but Windows: a call's vector result, and a vector
+#      passed to a fn short enough to be replayed at its call. Four shapes, at 16 and at 32 bytes: the result of a
+#      replayed fn, of a fn that stays a call and of a replayed one nothing takes, and the argument. One emitter alone
+#      refuses the second (the store) and the third (the load). Windows compiles all eight and they exit 42 there.
+# LEGS  x86_64; CYRIUS_IR=3; CYRIUS_DCE=1 (the compactor walks every instruction by its length); PE (wine). R is a
+#       compile, so it is asked for x86_64 macOS and agnos too.
 # The kernels' own values are the crossos files' (simd_flat_verbs_exact_n.tcyr and its neighbours): `async` needs
 # CYRIUS_ASYNC=1, which a .tcyr cannot set, so these rows are here. aarch64, riscv64 and cx refuse such an async fn.
 #
@@ -32,6 +37,10 @@
 # mutant: argument4_from_stack src/backend/x86/emit.cyr ELOAD_F64V4_TO_XMM "if (_ECORO_SLOT(S, named_idx) == 1) {" => "if (0 == 1) {" -> "L x86_64 passed f64v4"
 # mutant: argument4_high_half src/backend/x86/emit.cyr ELOAD_F64V4_TO_XMM "simd_ord + 1, named_idx, 16);" => "simd_ord + 1, named_idx, 0);" -> "L x86_64 passed f64v4"
 # mutant: vector_at_named_slot src/backend/x86/emit.cyr _ECORO_XMM "_ECORO_AGG_OFF(S, li)" => "_ECORO_OFF(S, li)" -> "L x86_64 local f64v2"
+# mutant: store2_unrefused src/backend/x86/emit.cyr EFLSTORE_F64V2_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 far2"
+# mutant: store4_unrefused src/backend/x86/emit.cyr EFLSTORE_F64V4_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 far4"
+# mutant: load2_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V2_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 lost2"
+# mutant: load4_unrefused src/backend/x86/emit.cyr EFLLOAD_F64V4_PAIR "_ECORO_REFUSE(S, \"a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)\", 91);" => "" -> "R x86_64 lost4"
 set -u
 G=coroutine_vector_operands
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -121,6 +130,57 @@ fn go(): i64 { store64(&IA + 32, 5); store64(&IB + 32, 6); show(drive(f1(&ID, &I
 fn main(): i64 { alloc_init(); return go(); }
 var e = main();
 syscall(60, e);
+EOF
+
+# ── the programs of R ────────────────────────────────────────────────────────────────────
+NOVEC='a SIMD local in an `async fn` is not supported yet'
+RPROGS='made2 far2 lost2 short2 made4 far4 lost4 short4'
+# rprog <name>: stdin, between the head and a main that forces f(2) twice
+rprog() {
+    { printf '%s\n' "$HEAD2"; cat; cat <<'EOF'; } > "$T/$1.cyr"
+fn main(): i64 { alloc_init(); var C = f(2); future_force(C); return future_force(C); }
+var e = main();
+syscall(60, e);
+EOF
+}
+SUM2='return f64_to(f64_add(load64(&v), load64(&v + 8)));'
+SUM4='return f64_to(f64_add(f64_add(load64(&v), load64(&v + 8)), f64_add(load64(&v + 16), load64(&v + 24))));'
+# Long enough to stay a call.
+LONG='var i = 0; var t = 0; while (i < 40) { if (i % 3 == 0) { t = t + i; } else { t = t - 1; } i = i + 1; }'
+rprog made2 <<EOF
+async fn f(a): i64 { var z = await np(); var v: f64v2 = f64v2_make(f64_from(40), f64_from(a)); $SUM2 }
+EOF
+rprog far2 <<EOF
+fn far(a): f64v2 { var v: f64v2; $LONG store64(&v, f64_from(40)); store64(&v + 8, f64_from(a + t * 0)); return v; }
+async fn f(a): i64 { var z = await np(); var v: f64v2 = far(a); $SUM2 }
+EOF
+rprog lost2 <<EOF
+async fn f(a): i64 { var z = await np(); f64v2_make(f64_from(40), f64_from(a)); return a + 40; }
+EOF
+rprog short2 <<EOF
+fn lane1(v: f64v2): i64 { return load64(&v + 8); }
+async fn f(a): i64 { var v: f64v2; store64(&v, f64_from(7)); store64(&v + 8, f64_from(a + 40)); var z = await np(); return f64_to(lane1(v)); }
+EOF
+rprog made4 <<EOF
+async fn f(a): i64 { var z = await np(); var v: f64v4 = f64v4_make(f64_from(10), f64_from(20), f64_from(10), f64_from(a)); $SUM4 }
+EOF
+rprog far4 <<EOF
+fn far(a): f64v4 {
+    var v: f64v4; $LONG
+    store64(&v, f64_from(10)); store64(&v + 8, f64_from(20)); store64(&v + 16, f64_from(10)); store64(&v + 24, f64_from(a + t * 0));
+    return v;
+}
+async fn f(a): i64 { var z = await np(); var v: f64v4 = far(a); $SUM4 }
+EOF
+rprog lost4 <<EOF
+async fn f(a): i64 { var z = await np(); f64v4_make(f64_from(40), f64_from(a), f64_from(a), f64_from(a)); return a + 40; }
+EOF
+rprog short4 <<EOF
+fn lane3(v: f64v4): i64 { return load64(&v + 24); }
+async fn f(a): i64 {
+    var v: f64v4; store64(&v, f64_from(7)); store64(&v + 8, f64_from(8)); store64(&v + 16, f64_from(9)); store64(&v + 24, f64_from(a + 40));
+    var z = await np(); return f64_to(lane3(v));
+}
 EOF
 
 # ── the rows of L: `name | data | n | k | body` ──────────────────────────────────────────
@@ -290,13 +350,21 @@ compile() {
     if [ "$crc" -ne 0 ] || [ ! -s "$T/$2" ]; then WHY="does not compile (rc $crc): $(grep -m1 '^error' "$T/$2.err" || true)"; return 1; fi
     chmod +x "$T/$2"
 }
+# refused <leg> <name> [ENV=V]: the compile fails and says so by name
+refused() {
+    xrc=0
+    env CYRIUS_ASYNC=1 ${3:+"$3"} "$CC" < "$T/$2.cyr" > "$T/$2.bin" 2> "$T/$2.err" || xrc=$?
+    if [ "$xrc" -ne 0 ] && grep -q "^error.*$NOVEC" "$T/$2.err"; then ok "R $1 $2: refused by name"
+    else bad "R $1 $2: compile rc $xrc, said '$(grep -m1 '^error' "$T/$2.err" || true)' (want a refusal: '$NOVEC')"; fi
+}
+ROW=F
 # filed <leg> <name> <want exit> <want stdout, blanks for newlines> <runner> [ENV=V]
 filed() {
-    if ! compile "$2" "$2.bin" "${6:-}"; then bad "F $1 $2: $WHY"; return; fi
+    if ! compile "$2" "$2.bin" "${6:-}"; then bad "$ROW $1 $2: $WHY"; return; fi
     frc=0; out=$( (timeout 60 $5 "$T/$2.bin") 2>/dev/null) || frc=$?
     out=$(printf '%s' "$out" | tr -d '\r' | tr '\n' ' ')
-    if [ "$frc" -eq "$3" ] && [ "$out" = "$4" ]; then ok "F $1 $2: exit $frc${out:+, printed $out}"
-    else bad "F $1 $2: exit $frc, printed '$out' (want exit $3, '$4')"; fi
+    if [ "$frc" -eq "$3" ] && [ "$out" = "$4" ]; then ok "$ROW $1 $2: exit $frc${out:+, printed $out}"
+    else bad "$ROW $1 $2: exit $frc, printed '$out' (want exit $3, '$4')"; fi
 }
 # rows <leg> <runner> [ENV=V]: one line a row; the row the program died in is the last one it named
 rows() {
@@ -324,6 +392,12 @@ filed x86_64 v1 42 '' ''
 filed x86_64 t4 0 '70 5 15 5' ''
 filed x86_64 v2 0 '5 15' ''
 filed x86_64 v3 0 '5 11' ''
+echo "R — what is still refused:"
+for p in $RPROGS; do
+    refused x86_64 "$p"
+    refused macOS "$p" CYRIUS_TARGET_MACHO=1
+    refused agnos "$p" CYRIUS_TARGET_AGNOS=1
+done
 echo "L — a coroutine against a plain fn:"
 rows x86_64 ''
 rows CYRIUS_IR=3 '' CYRIUS_IR=3
@@ -333,6 +407,8 @@ if command -v wine > /dev/null 2>&1; then
     printf '#!/bin/sh\ncp "$1" "$1.exe" || exit 1\ncd "%s" && WINEPREFIX="%s" HOME="%s" XDG_CACHE_HOME="%s/.cache" WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d;mscoree=d;mshtml=d" exec wine "$1.exe"\n' \
         "$T" "$WP" "$T/whome" "$T/whome" > "$T/winrun"; chmod +x "$T/winrun"
     filed PE v1 42 '' "$T/winrun" CYRIUS_TARGET_WIN=1
+    ROW=R
+    for p in $RPROGS; do filed PE "$p" 42 '' "$T/winrun" CYRIUS_TARGET_WIN=1; done
     rows PE "$T/winrun" CYRIUS_TARGET_WIN=1
 else SKIPS="$SKIPS [the PE leg: wine is not installed]"; fi
 
