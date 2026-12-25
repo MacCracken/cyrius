@@ -41,10 +41,10 @@ fn clock_now_ms(): i64 {
 # Get current epoch seconds (wall clock), or 0: this host's clock cannot be read (a refused
 # clock_gettime on Linux and cx; on agnos the RTC, mid-update or absent). 0 is "unknown", never the
 # year 1970: check it before a date is made of it. Until 6.8.3 a refused clock answered whatever the
-# stack held. ⚠ Never hand that 0 to a certificate check as the time: to sigil's _x509_in_window it
-# means "do not check the dates". Native TLS reads the same sources itself (_tn_now_unix) and fails a
-# verifying handshake TLS_ERR_CLOCK on a 0. v6.2.3: agnos has a real wall clock, time_unix(#46,
-# RTC-derived): whole Unix seconds. CHANGELOG [6.7.22] [6.8.3]
+# stack held. Handed to a certificate check as the time, that 0 is no time: sigil refuses it (since
+# 3.16.0; before, 0 skipped the dates), and only X509_TIME_UNCHECKED skips them. Native TLS reads the
+# same sources itself (_tn_now_unix) and fails a verifying handshake TLS_ERR_CLOCK on a 0. v6.2.3:
+# agnos has a real wall clock, time_unix(#46, RTC-derived): whole Unix seconds. CHANGELOG [6.7.22] [6.8.3]
 #
 # Linux reads CLOCK_REALTIME_COARSE: the wall time the kernel cached at its last tick (1 - 10 ms ago),
 # so the call never reads the clocksource, which costs about a microsecond on an HPET host. A whole
