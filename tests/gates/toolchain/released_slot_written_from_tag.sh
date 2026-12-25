@@ -42,10 +42,11 @@
 #   axis 10   bin/cycc is an ELF for another processor, or a Mach-O: the report is OK, names each program as not
 #             verified and says what bin/cycc is; --restore is refused with `cyriusly install <v>`, no byte changed
 #   axis 10b  its lib/ and its shell twin are judged as in any slot
-#   axis 11   an empty bin/cycc and one cut inside the ELF header are damaged files: BAD, as before. --restore is refused
-#             over such a slot, and over one with no bin/cycc, by the riscv64 programs beside it, no byte changed: it had
-#             made the slot an x86_64 one, which the next report called OK
+#   axis 11   an empty bin/cycc, one cut inside the ELF header and a missing one are BAD, whatever machine the slot is for.
+#             --restore is refused over such a slot by the riscv64 programs beside it, no byte changed: it had made the slot
+#             an x86_64 one, which the next report called OK
 #   axis 12   an x86_64 slot (an x86_64 program beside it) whose bin/cycc is the aarch64 one: BAD, and --restore repairs it
+#   axis 12b  an x86_64 slot with no bin/cycc is BAD, and --restore puts the tag's there; it was OK, and stayed without one
 #   axis 13   three BAD slots are rc 1; the count was the exit code, and 3 is "nothing was judged"
 # mutant: count_is_the_code scripts/verify-store.sh - "verify-store: NOTHING was judged — this clone has no tags for any slot (git fetch --tags); a green here is vacuous\" >&2\n    exit 3\nfi\n[ \"$bad\" -eq 0 ] || exit 1; exit 0" => "\" >&2\n    exit 3\nfi\nexit \"$bad\"" -> "axis 13"
 # mutant: foreign_judged scripts/verify-store.sh _foreign_programs "    echo \"$_fp\"\n" => "" -> "axis 10 riscv64"
@@ -55,6 +56,8 @@
 # mutant: cut_is_foreign scripts/verify-store.sh _image "        ????) echo" => "        *) echo" -> "axis 11"
 # mutant: beside_not_asked scripts/verify-store.sh restore_slot "    [ -n \"$foreign\" ] || { foreign=$(_foreign_beside \"$slot\");" => "    [ -n \"$foreign\" ] || {" -> "axis 11: --restore over a slot with a damaged bin/cycc (empty)"
 # mutant: one_file_decides scripts/verify-store.sh _foreign_programs "[ \"$(_image \"$_ff\")\" = \"an x86_64 ELF\" ] && return" => ":" -> "axis 12"
+# mutant: no_compiler_passes scripts/verify-store.sh _judge_bins "if _always_shipped \"$b\"; then" => "if false; then" -> "axis 12b"
+# mutant: no_compiler_stays scripts/verify-store.sh restore_slot "|| _always_shipped \"$b\" || continue" => "|| continue" -> "axis 12b"
 # mutant: lsp_unguarded cbt/cyrius.cyr - "if (_released_slot_guard_current() != 0) { return 1; }" => "" -> "axis 5 (rc="
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -319,11 +322,9 @@ else bad "axis 10b (rc=$RC): $(tail -3 "$W/a10b.out" | tr '\n' '|')"; fi
 for k in empty cut missing; do
     H="$W/h11$k"; slot "$H" riscv64
     case $k in empty) : > "$S/bin/cycc" ;; cut) printf '\177ELF\002\001\001\000' > "$S/bin/cycc" ;; missing) rm -f "$S/bin/cycc" ;; esac
-    if [ $k != missing ]; then
-        vs "$H" "$W/a11.out"
-        if [ "$RC" = 1 ] && grep -q 'DIFFERS   bin/cycc' "$W/a11.out" && grep -q 'BAD ' "$W/a11.out"; then ok "axis 11: a damaged bin/cycc ($k) is BAD"
-        else bad "axis 11: a damaged bin/cycc ($k), rc=$RC: $(tail -2 "$W/a11.out" | tr '\n' '|')"; fi
-    fi
+    vs "$H" "$W/a11.out"
+    if [ "$RC" = 1 ] && grep -q '\(DIFFERS\|MISSING\)   bin/cycc' "$W/a11.out" && grep -q 'BAD ' "$W/a11.out"; then ok "axis 11: a damaged bin/cycc ($k) is BAD"
+    else bad "axis 11: a damaged bin/cycc ($k), rc=$RC: $(tail -2 "$W/a11.out" | tr '\n' '|')"; fi
     sums "$H" > "$W/before"; vs "$H" "$W/a11r.out" --restore 9.9.11; sums "$H" > "$W/after"
     if [ "$RC" = 2 ] && grep -q '(bin/cy[a-z_]* is a riscv64 ELF, and bin/cycc is no program).*nothing was changed' "$W/a11r.out" && cmp -s "$W/before" "$W/after"; then
         ok "axis 11: --restore over a slot with a damaged bin/cycc ($k) beside riscv64 programs is refused and changes nothing"
@@ -334,6 +335,12 @@ vs "$H" "$W/a12.out"; rc=$RC; vs "$H" "$W/a12r.out" --restore 9.9.11
 if [ "$rc" = 1 ] && grep -q 'DIFFERS   bin/cycc' "$W/a12.out" && [ "$RC" = 0 ] && cmp -s "$S/bin/cycc" "$R/build/cycc"; then
     ok "axis 12: an aarch64 bin/cycc in an x86_64 slot is BAD, and --restore puts the tag's back"
 else bad "axis 12: report rc $rc, --restore rc $RC: $(tail -2 "$W/a12r.out" | tr '\n' '|')"; fi
+
+H="$W/h12b"; slot "$H" x86_64; rm -f "$S/bin/cycc" "$S/bin/cycc_cx"
+vs "$H" "$W/a12b.out"; rc=$RC; vs "$H" "$W/a12br.out" --restore 9.9.11
+if [ "$rc" = 1 ] && grep -q 'MISSING   bin/cycc (tracked at the tag)' "$W/a12b.out" && [ "$RC" = 0 ] && cmp -s "$S/bin/cycc" "$R/build/cycc" && [ -x "$S/bin/cycc" ]; then
+    ok "axis 12b: an x86_64 slot with no bin/cycc is BAD, and --restore puts the tag's there"
+else bad "axis 12b: report rc $rc, --restore rc $RC: $(tail -2 "$W/a12b.out" | tr '\n' '|') / $(tail -2 "$W/a12br.out" | tr '\n' '|')"; fi
 
 # ── axis 13 (6.8.4): the exit code is a verdict, not a count ──
 ( cd "$R" && git tag 9.9.12 && git tag 9.9.13 )

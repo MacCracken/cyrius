@@ -14,7 +14,8 @@
 # For each versions/<v> whose tag exists in this repo:
 #   lib/    every file compared byte-for-byte against `git show <v>:lib/<rel>`, both ways
 #   bin/    the TRACKED binaries (build/cycc, build/cycc-native-aarch64 when tracked at <v>,
-#           and bin/asm = the tag's bootstrap/asm) compared against the tag; bin/cybs REBUILT
+#           and bin/asm = the tag's bootstrap/asm) compared against the tag, and a slot with no
+#           bin/cycc is BAD (6.8.4); bin/cybs REBUILT
 #           from the tag (its seed assembling its bootstrap/cybs.cyr — deterministic, ms) and
 #           compared; every other installed bin is judged by SOURCE_COMMIT and NAMED as such
 #   scripts/cyriusly   the shell twin (6.7.3, the cyriusly cmdtools CWD-script bug — what the compiled cyriusly's `cmdtools`
@@ -65,11 +66,14 @@ trap 'rm -rf "$WK"' EXIT
 # tracked bins per tag: whatever build/* the tag tracks, minus nothing (all are executables)
 _tag_tracked_bins() { git ls-tree --name-only "refs/tags/$1" build/ 2>/dev/null | sed 's|^build/||'; }
 _cross_bins() { awk '/^\[release\]/{f=1;next} /^\[/{f=0} f && /^cross_bins/ {gsub(/.*=|\[|\]|"|,/," "); print}' cyrius.cyml; }
-# The [release] bins + cross_bins the TAG shipped (its own cyrius.cyml; the tree's when the tag has none).
-_tag_release_bins() {
-    { git show "refs/tags/$1:cyrius.cyml" 2>/dev/null || cat cyrius.cyml; } \
-      | awk '/^\[release\]/{f=1;next} /^\[/{f=0} f && ($1=="bins" || $1=="cross_bins") {gsub(/.*=|\[|\]|"|,/," "); print}'
+# One [release] list of the TAG, `bins` or `cross_bins` (its own cyrius.cyml; the tree's when the tag has none).
+_tag_release() {   # _tag_release <key> <version>
+    { git show "refs/tags/$2:cyrius.cyml" 2>/dev/null || cat cyrius.cyml; } \
+      | awk -v k="$1" '/^\[release\]/{f=1;next} /^\[/{f=0} f && $1==k {gsub(/.*=|\[|\]|"|,/," "); print}'
 }
+# Is the tracked program $1 one that every install of tag $v has? `bins` are (bin/cycc); of the `cross_bins`,
+# cycc-native-aarch64 is in no archive, and build/ has files that never ship.
+_always_shipped() { case " $(_tag_release bins "$v" | tr '\n' ' ') " in *" $1 "*) return 0 ;; esac; return 1; }
 # 6.6.20: cybs is NOT tracked, but it is DETERMINISTIC from the tag — the tag's seed
 # (bootstrap/asm) assembling the tag's bootstrap/cybs.cyr, bootstrap.sh's recipe — so it is
 # rebuilt and compared instead of trusted. Until 6.6.20 `--refresh-only` copied whatever
@@ -137,7 +141,11 @@ _foreign_beside() {
 _judge_bins() {
     # tracked bins
     for b in $(_tag_tracked_bins "$v"); do
-        [ -f "$slot/bin/$b" ] || continue
+        if [ ! -f "$slot/bin/$b" ]; then
+            # A slot with no compiler was OK, and --restore left it without one. CHANGELOG [6.8.4]
+            if _always_shipped "$b"; then n_missing=$((n_missing+1)); [ "$MODE" = report ] && printf '    MISSING   bin/%s (tracked at the tag)\n' "$b"; fi
+            continue
+        fi
         if ! git show "refs/tags/$v:build/$b" | cmp -s - "$slot/bin/$b"; then n_bin_bad=$((n_bin_bad+1)); [ "$MODE" = report ] && printf '    DIFFERS   bin/%s (tracked at the tag)\n' "$b"; fi
     done
     # the seed, installed as bin/asm — tracked at the tag as bootstrap/asm
@@ -205,7 +213,7 @@ verify_slot() {   # $1 = version
     # checked nor mentioned and an OK read as if they had been. CHANGELOG [6.6.20]
     cross_note=""; why="untracked, judged by the stamp only"
     [ -z "$foreign" ] || why="no x86_64 Linux programs: bin/cycc is $foreign"
-    for cb in $(_tag_release_bins "$v"); do
+    for cb in $(_tag_release bins "$v") $(_tag_release cross_bins "$v"); do
         [ -f "$slot/bin/$cb" ] || continue
         [ -z "$foreign" ] && git cat-file -e "refs/tags/$v:build/$cb" 2>/dev/null && continue   # tracked at the tag: verified above
         [ "$cb" = cybs ] && [ "$cybs_judged" = 1 ] && continue              # rebuilt + compared above
@@ -247,8 +255,9 @@ restore_slot() {   # $1 = version
         git cat-file -e "refs/tags/$v:$rel" 2>/dev/null || { rm -f "$f"; echo "  removed  $rel (not at the tag)"; changed=$((changed+1)); }
     done
     for b in $(_tag_tracked_bins "$v"); do
-        [ -f "$slot/bin/$b" ] || continue
+        [ -f "$slot/bin/$b" ] || _always_shipped "$b" || continue
         if ! git show "refs/tags/$v:build/$b" | cmp -s - "$slot/bin/$b"; then
+            mkdir -p "$slot/bin"
             git show "refs/tags/$v:build/$b" > "$slot/bin/.$b.new" && chmod +x "$slot/bin/.$b.new" && mv -f "$slot/bin/.$b.new" "$slot/bin/$b"
             echo "  restored bin/$b"; changed=$((changed+1))
         fi
