@@ -2788,6 +2788,12 @@ _chk_gate "$ROOT/tests/gates/platform/kmode_enum_initializer_baked.sh"
 # merged by shifts) — booted under qemu-system-aarch64 (exit 77 without it).
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
+# 6.8.4 — a riscv64 kernel image boots under QEMU's own firmware, as an ELF and as the image alone, and from a loader that
+# leaves junk in the registers and behind the image: the entry (stack, .bss, tp, FPU, trap vector), the firmware's
+# console and reset, a trap taken and returned with `sret`, a syscall as a trap that a handler answers, and what stops
+# the core (an exit, the end, a trap with no handler) (exit 77 without qemu-system-riscv64).
+_chk_gate "$ROOT/tests/gates/platform/riscv64_kernel_boots.sh"
+
 # 6.6.13 (M3) — inside a closure, copying a captured struct copies its bytes
 # (tests/tcyr/crossos/closure_capture_struct_copy.tcyr runs the copies on every host). This pins
 # the compile-time half: a captured struct or vector of ANOTHER type is refused by name in the field
