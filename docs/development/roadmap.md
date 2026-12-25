@@ -46,6 +46,15 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
 6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
 
+**Placed in the release after 6.8.4** (the user, 2026-12-25: "yes, put all three speed changes in the next release and the Making
+--poison never reuse an address would catch the same bugs more cheaply"), the first bites of S3 with a repair of the test mode:
+[a slice element compiled in place](issues/2026-12-25-a-slice-element-is-a-function-call.md) ·
+[niyama's search for its literals](issues/2026-12-25-niyama-looks-for-its-literals-a-byte-at-a-time.md) (a niyama patch, refolded) ·
+[decimal text read eight digits at a time](issues/2026-12-25-decimal-text-is-read-a-digit-at-a-time.md) ·
+[`--poison` never gives an address a second owner](issues/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md) (a sankoch
+patch comes first). Input for the releases after it, filed by secureyeoman's probe the same day: [`cyrius deps` and a thin profile
+beside its fold](issues/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md), and three in sandhi's own queue.
+
 **After it** (the same minor or the next: the user's boundary)
 
 7. [The stage-1 rung](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) (the compiler

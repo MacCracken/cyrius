@@ -49,3 +49,51 @@ its trailing (or leading) edge abuts a `PROT_NONE` page. Per-target constraints 
    refusal and must REPORT "unguarded" rather than claim coverage it does not have.
 
 Then update the `--poison` banner (`cbt/cyrius.cyr:1188`) to name the guard mode and its per-target coverage.
+
+## Design notes (2026-12-25, from the review that led to the second-owner issue)
+
+The placement stays as it is. Build nothing of this until
+[the second-owner issue](2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md) has shipped and something still
+escapes: that one takes the stale pointers, which are the larger part. What is left for guard pages is a read or a write
+that jumps a whole redzone into a live neighbour.
+
+### A design
+
+1. **One large reservation**, mapped with no access and without a promise of memory. Blocks are opened inside it.
+2. **A block ends against a closed page.** An overlong read or write faults at its own instruction. Where the request is
+   not a multiple of 8, the few bytes between its end and the page stay fill, checked at the free as today.
+3. **A second choice guards the front**: the block starts behind a closed page. One block cannot have both ends exact.
+4. **The free closes the block again** by mapping no-access memory over it. Its memory goes back to the kernel, and the
+   range joins its closed neighbours. `mprotect` would keep the memory: over 10,000 heap resets it held 641 MB against
+   2 MB (the second-owner issue's trial).
+5. **The records stand outside the blocks**: size, state and fill in a table of their own, so that no overwrite reaches
+   them and a freed block's record can still be read.
+6. **Ask for the page size.** 4 KB on x86_64, 16 KB on Apple arm64; aarch64 Linux may have 64 KB.
+7. **The kernel limits the number of mappings.** Each live block cuts one in two. A stock Linux allows 65,530 of them
+   (known, not measured), so about 32,000 live blocks; this box allows 1,048,576 and took 200,000 blocks.
+8. **What does not fit falls back to redzones, and is counted.** The run ends with a line that says how many blocks went
+   unguarded. A run that guarded nothing must not read as covered.
+
+### Targets
+
+- **Windows may need no `VirtualProtect`**, which the issue asks for. `VirtualAlloc` can reserve without access and commit
+  later, and `VirtualFree` can take a commit back; both are imported already. Their routes are in the way:
+  `EMMAP_PE` (`src/backend/x86/emit.cyr:3735`) drops the protection and the flags and always reserves and commits with
+  read and write, and `EMUNMAP_PE` (`:3781`) always releases the whole reservation. Both would have to pass them on.
+  Read in the code, not tried.
+- **agnos**: `cyr_mprotect` answers -38, so every block is unguarded and the run says so.
+- **cx**: no mapping at all. `cyrius fuzz --poison --target=cx` is refused by name today, and stays so.
+- macOS, Windows, aarch64 and riscv64 are not measured.
+
+### Cost on Linux
+
+x86_64, the 6.8.4 integration branch (`a8a28a3d1`), the least of 11 runs, on a busy box:
+
+| one allocation and its free, 100 bytes | ns |
+|---|---|
+| plain `fl_alloc` / `fl_free` | 7 |
+| the same under `CYRIUS_POISON` | 178 |
+| a guarded block: a page opened with `mprotect`, one store, closed again with a mapping | 1,911 |
+
+The last row is the two system calls alone, with no record kept. So the mode stays a choice beside `--poison`, never its
+default.
