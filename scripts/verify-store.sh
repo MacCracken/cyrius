@@ -20,21 +20,23 @@
 #           compared; every other installed bin is judged by SOURCE_COMMIT and NAMED as such
 #   scripts/cyriusly   the shell twin (6.7.3, the cyriusly cmdtools CWD-script bug — what the compiled cyriusly's `cmdtools`
 #           runs) compared against the tag's; MISSING from a slot at or above 6.7.3 is BAD
+#   [release] scripts, the cyrius-init templates and dlopen-helper.c (6.8.4)   each one that the slot
+#           has, compared against the tag's
 #   SOURCE_COMMIT   (written by install.sh since 6.6.4) must be the tag's commit and clean
 # Untagged slots (an in-flight bump) are reported, not judged.
 #
 # ANOTHER MACHINE'S SLOT (6.8.4). The tag tracks x86_64 Linux programs, and an install on another machine unpacked that
 # machine's archive. When bin/cycc is an ELF for another processor, or a Mach-O, the programs are named and not judged;
-# lib/, the shell twin and the stamp are judged as in any slot; and --restore refuses. Through 6.8.3 the report called
-# such a slot BAD, and --restore wrote the x86_64 cycc and cross-bins over its programs and said OK. Everything else in
-# bin/cycc (a damaged file, a text file, none) is judged, and so is a slot that has an x86_64 Linux program beside a
+# lib/, the shell twin, the other plain files and the stamp are judged as in any slot; and --restore refuses. Through 6.8.3
+# the report called such a slot BAD, and --restore wrote the x86_64 cycc and cross-bins over its programs and said OK.
+# Everything else in bin/cycc (a damaged file, a text file, none) is judged, and so is a slot that has an x86_64 Linux program beside a
 # foreign bin/cycc: it is an x86_64 slot with a wrong file in it. Where bin/cycc is damaged or gone, --restore looks at the
 # programs beside it, and refuses when they are another machine's. CHANGELOG [6.8.4]
 #
 # Exit: 0 every judged slot is the tag's, or the slot was restored · 1 a slot is BAD, or a restore failed · 2 usage, or a
 # refusal · 3 nothing was judged. It was the NUMBER of BAD slots, so two of them read as a refusal and three as 3 (6.8.4).
 #   sh scripts/verify-store.sh                 # report; exit 1 on any mismatch
-#   sh scripts/verify-store.sh --restore 6.6.2 # rewrite lib/ + tracked bins (+ the twin) of that slot
+#   sh scripts/verify-store.sh --restore 6.6.2 # rewrite lib/, tracked bins and plain files of that slot
 #                                               #   from the tag, re-assemble its cybs, and
 #                                               #   rebuild every other [release] program in it
 #                                               #   from the tag's sources with the tag's cycc
@@ -67,7 +69,7 @@ trap 'rm -rf "$WK"' EXIT
 
 # tracked bins per tag: whatever build/* the tag tracks, minus nothing (all are executables)
 _tag_tracked_bins() { git ls-tree --name-only "refs/tags/$1" build/ 2>/dev/null | sed 's|^build/||'; }
-# One [release] list of the TAG, `bins` or `cross_bins` (its own cyrius.cyml; the tree's when the tag has none).
+# One [release] list of the TAG, `bins`, `cross_bins` or `scripts` (its own cyrius.cyml; the tree's when the tag has none).
 _tag_release() {   # _tag_release <key> <version>
     { git show "refs/tags/$2:cyrius.cyml" 2>/dev/null || cat cyrius.cyml; } \
       | awk -v k="$1" '/^\[release\]/{f=1;next} /^\[/{f=0} f && $1==k {gsub(/.*=|\[|\]|"|,/," "); print}'
@@ -101,6 +103,18 @@ _tag_cybs() {
 # release on; a slot below it never had one and is not judged for it. 0 when $1 >= the floor.
 _TWIN_SINCE=6.7.3
 _twin_shipped() { [ "$(printf '%s\n%s\n' "$1" "$_TWIN_SINCE" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$_TWIN_SINCE" ]; }
+
+# The plain files that every installer copies from the tag beside lib/ and the shell twin: "<path in the slot>:<at the tag>".
+# Nothing named them, and the stamp was all that vouched for them, as for the untracked programs. CHANGELOG [6.8.4]
+_tag_copies() {   # _tag_copies <version>
+    for _cs in $(_tag_release scripts "$1"); do
+        for _cd in scripts/shims scripts; do   # the order of scripts/install.sh
+            git cat-file -e "refs/tags/$1:$_cd/$_cs" 2>/dev/null && { echo "bin/$_cs:$_cd/$_cs"; break; }
+        done
+    done
+    git ls-tree -r --name-only "refs/tags/$1" programs/cyrius-init-templates/ 2>/dev/null | sed 's|.*|&:&|'
+    git cat-file -e "refs/tags/$1:programs/dlopen-helper.c" 2>/dev/null && echo "bin/dlopen-helper.c:programs/dlopen-helper.c"
+}
 
 # What program image the file $1 is: "an x86_64 ELF", "a riscv64 ELF", "a Mach-O" ..., nothing when it is none.
 _image() {
@@ -192,6 +206,10 @@ verify_slot() {   # $1 = version
             n_missing=$((n_missing+1)); [ "$MODE" = report ] && printf '    MISSING   scripts/cyriusly (every writer ships the shell twin since %s)\n' "$_TWIN_SINCE"
         fi
     fi
+    for cp_ in $(_tag_copies "$v"); do
+        [ -f "$slot/${cp_%%:*}" ] || continue
+        if ! git show "refs/tags/$v:${cp_#*:}" | cmp -s - "$slot/${cp_%%:*}"; then n_bin_bad=$((n_bin_bad+1)); [ "$MODE" = report ] && printf '    DIFFERS   %s (tracked at the tag as %s)\n' "${cp_%%:*}" "${cp_#*:}"; fi
+    done
     # provenance stamp. The slot is the release when its inputs equal the tag's — the stamp's
     # `tree-matches-tag: yes` says exactly that even when the writing COMMIT is not the tag's
     # (version-bump writes at the pre-bump HEAD; the tag lands later; a post-tag reconcile
@@ -298,6 +316,11 @@ restore_slot() {   # $1 = version
     if git cat-file -e "refs/tags/$v:scripts/cyriusly" 2>/dev/null && { [ -f "$slot/scripts/cyriusly" ] || _twin_shipped "$v"; }; then
         _slot_from_tag scripts/cyriusly scripts/cyriusly 755 "restored scripts/cyriusly (the shell twin)"
     fi
+    for cp_ in $(_tag_copies "$v"); do
+        [ -f "$slot/${cp_%%:*}" ] || continue
+        case "$cp_" in bin/*.c:* | programs/*) cm=644 ;; *) cm=755 ;; esac
+        _slot_from_tag "${cp_#*:}" "${cp_%%:*}" "$cm" "restored ${cp_%%:*}"
+    done
     # Every other program of the slot that the tag's [release] lists: rebuilt from the tag's sources with the tag's OWN cycc,
     # in a temp tree under the run's CHECKED work dir (v6.6.6: never an unchecked mktemp — an empty T made every
     # "$T/x" below "/x"). CHANGELOG [6.6.6]

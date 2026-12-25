@@ -79,6 +79,10 @@
 #   axis 19 a file that cannot be written (bin/, lib/, scripts/ of mode 555, a SOURCE_COMMIT of mode 444) is named, never said
 #           to be restored, and the slot is not stamped, rc 1. It said `rebuilt bin/cycc_cx` over a cp that had failed, and
 #           the report was OK
+#   axis 20 a [release] script, a cyrius-init template and dlopen-helper.c of the slot that are not the tag's: BAD, each named,
+#           and --restore puts them back. They were in no report, and stamped as they were
+# mutant: copies_not_judged scripts/verify-store.sh verify_slot "        if ! git show \"refs/tags/$v:${cp_#*:}\" |" => "        if false && git show \"refs/tags/$v:${cp_#*:}\" |" -> "axis 20"
+# mutant: copies_not_restored scripts/verify-store.sh restore_slot "        _slot_from_tag \"${cp_#*:}\"" => "        : \"${cp_#*:}\"" -> "axis 20"
 # mutant: tool_not_rebuilt scripts/verify-store.sh restore_slot "            *)            srcf=\"programs/$b.cyr\" ;;\n" => "            *)            continue ;;\n" -> "axis 17"
 # mutant: cli_built_plain scripts/verify-store.sh restore_slot "then benv=\"CYRIUS_DCE=1\"; fi" => "then :; fi" -> "axis 17"
 # mutant: no_source_unsaid scripts/verify-store.sh restore_slot "[ -f \"$T/$srcf\" ] || { _miss" => "[ -f \"$T/$srcf\" ] || { echo" -> "axis 18: a tool"
@@ -428,9 +432,13 @@ printf '9.9.9\n' > "$Q/VERSION"; printf '/build/*\n!/build/cycc\n' > "$Q/.gitign
 printf 'fn probe_lib(): i64 { return 1; }\n' > "$Q/lib/probe.cyr"
 printf 'syscall(60, 7);\n' > "$Q/programs/tool.cyr"; printf 'syscall(60, 8);\n' > "$Q/src/main_cx.cyr"
 printf 'fn dead(a): i64 { return a * 3; }\nfn used(): i64 { return 9; }\nsyscall(60, used());\n' > "$Q/cbt/cyrius.cyr"
-printf '[release]\nbins = ["cycc", "cybs", "cyrius", "tool"]\ncross_bins = ["cycc_cx"]\nscripts = []\n' > "$Q/cyrius.cyml"
+mkdir -p "$Q/scripts/shims" "$Q/programs/cyrius-init-templates"
+echo 'echo say' > "$Q/scripts/shims/say.sh"; echo 'echo not this one' > "$Q/scripts/say.sh"
+echo '# a template' > "$Q/programs/cyrius-init-templates/readme"; echo 'int main(void) { return 0; }' > "$Q/programs/dlopen-helper.c"
+printf '[release]\nbins = ["cycc", "cybs", "cyrius", "tool"]\ncross_bins = ["cycc_cx"]\nscripts = ["say.sh"]\n' > "$Q/cyrius.cyml"
 ( cd "$Q" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm 9.9.9 && git tag 9.9.9 )
-rc=$(_refresh "$Q" "$HQ" a17); rm -rf "$W/slotQ"; cp -R "$SQ" "$W/slotQ"
+rc=$(_refresh "$Q" "$HQ" a17); cp "$Q/programs/dlopen-helper.c" "$SQ/bin/"   # --refresh-only copies it where there is a C compiler
+rm -rf "$W/slotQ"; cp -R "$SQ" "$W/slotQ"
 ( cd "$Q" && ./build/cycc < cbt/cyrius.cyr > "$W/cli.plain" 2> /dev/null )
 [ "$rc" -eq 0 ] && [ -s "$W/cli.plain" ] && ! cmp -s "$W/cli.plain" "$W/slotQ/bin/cyrius" \
     || bad "axis 17: the slot to compare with (rc=$rc), or its CLI is the plain build, so the row below cannot see CYRIUS_DCE: $(tail -1 "$W/a17.err")"
@@ -481,6 +489,14 @@ else
     slotq; echo '# drift' >> "$SQ/scripts/cyriusly"; unwritable "scripts/" 555 scripts "write scripts/cyriusly"
     slotq; unwritable "SOURCE_COMMIT" 444 SOURCE_COMMIT "write SOURCE_COMMIT"
 fi
+
+slotq; set -- bin/say.sh programs/cyrius-init-templates/readme bin/dlopen-helper.c
+for f in "$@"; do echo bogus > "$SQ/$f"; done
+rc=0; ( cd "$Q" && CYRIUS_HOME="$HQ" sh scripts/verify-store.sh ) > "$W/a20.out" 2>&1 || rc=$?
+restq "$Q" "$W/a20r.out"; wrong=""
+for f in "$@"; do grep -q "DIFFERS   $f (tracked at the tag as" "$W/a20.out" && cmp -s "$W/slotQ/$f" "$SQ/$f" || wrong="$wrong $f"; done
+if [ "$rc" -eq 1 ] && [ "$RC" -eq 0 ] && [ "$RC2" -eq 0 ] && [ -z "$wrong" ] && [ -x "$SQ/bin/say.sh" ]; then ok "a script, a template and dlopen-helper.c that are not the tag's: BAD, each named, and --restore puts them back"
+else bad "axis 20 (report rc=$rc): not named, or not the tag's after --restore:${wrong:- none}; $(_said "$W/a20r.out")"; fi
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1
