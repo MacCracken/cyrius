@@ -559,10 +559,11 @@ fn _dt_dup(S, noff): i64 {
     if (_dt_scope_has(S, _dtn3) == 1) { return _dtk3; }
     return 0;
 }
-# 1 = this scope has a const of the name, or, in a fn, a variable. At top level a second declaration of a name starts a
-# new variable, in a block too, as a second `var` does there; over a top-level const it is refused, as a `var` is.
+# 1 = this scope has a const of the name, or, in a fn and in a top-level block (6.8.4), a variable. Outside both a second
+# declaration of a name starts a new variable, as a second `var` does there; over a top-level const it is refused.
 fn _dt_scope_has(S, noff): i64 {
     if (_lc_dup_ix(S, noff) >= 0) { return 1; }
+    if (_blk_has(S, noff) == 1) { return 1; }
     if (GINFN(S) != 1) { return _cst_top_has(S, noff); }
     var li = FINDLOCAL(S, noff);
     if (li < 0) { return 0; }

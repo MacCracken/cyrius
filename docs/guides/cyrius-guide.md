@@ -4883,8 +4883,9 @@ q, r = divmod(20, 3);           # q = 6, r = 2 — re-assigns existing variables
 #   var r = 0; var q, r = divmod(10, 3);      → error: duplicate variable   (write `var q = 0; q, r = divmod(10, 3);`)
 #   var t, a = f(); var t, b = g();           → error: duplicate variable   (`var t2, b = g();`, or `{ var t, b = g(); .. }`)
 #   var _, _ = divmod(10, 3);                 → error: duplicate variable
-# At top level outside every fn a second declaration of a name starts a new variable, or is the one global's (*Declaring a
-# global twice*), as a second `var` does; one list naming a variable twice is refused there too.
+# A block written outside every fn is such a scope too (6.8.4, § *A top-level block scopes its `var`s*). At top level, outside
+# every fn and block, a second declaration of a name starts a new variable, or is the one global's (*Declaring a global
+# twice*), as a second `var` does; one list naming a variable twice is refused there too.
 
 # ⚠ Parens are REQUIRED on the return and FORBIDDEN on the bind:
 #   return a, b;        → error: expected ';', got ','
@@ -5291,6 +5292,11 @@ switch (cmd) {
     default: { result = 0; }
 }
 ```
+
+The braces of a **case body** open a scope; the `switch`'s own do not. What an unbraced case declares belongs to what stands
+around the `switch`: the cases below it and the code after the `switch` see the name (its value is there only when that case
+ran), and two unbraced cases that declare one name declare it twice — `duplicate variable` in a fn and in a top-level block
+(6.8.4). Give each case its braces. A `match` arm always has its own.
 
 ## Derive Accessors
 
@@ -11523,9 +11529,10 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
   the later, constant definition — never 0.
 
 After the first top-level statement a `var` is a statement, and redeclaring a name
-there starts a **new** variable for the code after it (a fresh buffer of the new
-size, for an array); code before it — including fns defined earlier — keeps the
-earlier one. A top-level const's name is not free for it (§ *Constants*).
+there, outside every block, starts a **new** variable for the code after it (a fresh
+buffer of the new size, for an array); code before it — including fns defined earlier —
+keeps the earlier one. A top-level const's name is not free for it (§ *Constants*). In a
+block the second declaration is refused (6.8.4, the section below).
 
 ⚠ Before 6.6.6 the redeclaration was given a second storage slot, and the first
 declaration's value landed in the slot nothing read: `var a = 5; var b = a; var a = 5;`
@@ -11534,8 +11541,9 @@ set `b` to **0**, silently, and with `var a = 7` it was still 0 under the warnin
 ### A top-level block scopes its `var`s (6.6.6)
 
 A `var` declared inside a **top-level block** — the body of an `if` / `elif` / `else` /
-`while` / `for` / `switch` written outside every function — belongs to that block and is
-gone at its `}`, exactly like a `var` in a function body:
+`while` / `loop` / `do` / `for`, a `match` arm, a braced `case` body or a plain `{ }` written
+outside every function — belongs to that block and is gone at its `}`, exactly like a `var` in
+a function body:
 
 ```
 var limit = 1;
@@ -11577,6 +11585,27 @@ undefined name was reported at the token after it — here the `)` at 5:14, in `
 
 The note accompanies **every** form of the reference — a plain read, an assignment,
 `&t`, an index `t[0]`, and a struct-field read or write (`t.a`, `t.a = 1`).
+
+**Such a block declares a name once** (6.8.4, the user's decision of 2026-12-25), as a function body does. A second `var` of a
+name the block has already is *duplicate variable*, reported at the name; so is a name of a destructure, and a `var` in a
+`for` body over its header's. Assign to the first one (`y = 3;`), or rename the second:
+
+```
+var q = 1;
+q = 2;
+if (q == 2) {
+    var y = 7;
+    # var y = 3;          # error: duplicate variable
+    { var y = 3; q = y; } # a block inside may use the name again
+    q = q + y;            # 10
+}
+```
+
+A **`switch`** and an **`@unsafe { }`** open no scope, in a function or outside one: what an unbraced `case` or an `@unsafe`
+block declares belongs to the block around it. So two unbraced `case` bodies that declare one name, in a `switch` inside such
+a block, are refused; a `case` body in braces has its own scope. Outside every block nothing changed: there a second `var`
+starts a new variable, in a `switch` or an `@unsafe { }` too. Through 6.8.3 each of these compiled, and every later read was
+the second variable's.
 
 ⚠ **This is a deliberate language change, made by the maintainer on 2026-09-19.** Before
 6.6.6 a top-level block's `var` registered a *global*: the name stayed visible after the

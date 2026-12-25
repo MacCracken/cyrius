@@ -4,8 +4,21 @@
 
 # A `var` statement. 6.7.20: at module scope (after the first top-level statement, a3) it is a declaration, and a
 # `#deprecated` before it is its own (`_gdep_take`): dropped at its end, never the next fn's. CHANGELOG [6.7.20]
+#
+# ⛔ 6.8.4 (D3, the user, 2026-12-25) — a name the top-level block it stands in has already is `duplicate variable`, as in
+# a fn. Asked before the statement, which enters the name, and said after it, at the name: the statement's own error
+# comes first. CHANGELOG [6.8.4]
 fn _var_stmt(S): i64 {
+    var k = GTI(S) + 1;
+    var dup = 0;
+    if (TOKTYP(S, k) == 2) { dup = _blk_has(S, TOKVAL(S, k)); }
     PARSE_VAR(S);
+    if (dup == 1) {
+        var e = GTI(S);
+        STI(S, k);
+        ERRDUPVAR(S);
+        STI(S, e);
+    }
     if (GINFN(S) == 0) { if (_pp_depth <= 1) { _dep_decl_end(); } }
     return 0;
 }

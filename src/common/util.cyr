@@ -2433,6 +2433,14 @@ fn _gvs_in(S, name, d): i64 {
     if (_findvar_core(S, name) >= lo) { return 1; }
     return 0;
 }
+# ⛔ 6.8.4 (D3, the user, 2026-12-25) — A TOP-LEVEL BLOCK DECLARES A NAME ONCE, as a fn's body does: `if (q == 2) { var
+# y = 7; var y = 3; q = y; }` outside every fn compiled, and the later `y` was a second variable. 1 = `noff` is a
+# variable of the very block the cursor stands in, not of one inside it or around it. A `switch` and an `@unsafe { }`
+# open no scope: what they declare is the block's around them, and at plain top level no block's. CHANGELOG [6.8.4]
+fn _blk_has(S, noff): i64 {
+    if (GINFN(S) == 1) { return 0; }
+    return _gvs_in(S, noff, GSDEP(S));
+}
 fn _gvs_pop(S, dep): i64 {
     if (_gvs_top == 0) { return 0; }
     dep = dep + _gvs_lo;
