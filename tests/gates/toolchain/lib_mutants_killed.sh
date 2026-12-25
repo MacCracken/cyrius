@@ -14,8 +14,8 @@
 # WHAT IS PINNED
 #   S   the driver over a fixture tree, first — a blind driver would read every list as GREEN:
 #       S1  kills: a .tcyr, a gate named by a list, a gate by its own `# mutant:` header, a one-line
-#           fn, a fn defined twice, a shell function, a `-` (whole file), `\n` and `\"` in an
-#           anchor                                                                         -> exit 0
+#           `public` fn, a fn defined twice, a shell function, a `-` (whole file), `\n` and `\"`
+#           in an anchor                                                                   -> exit 0
 #       S2  an anchor that occurs 0 times, 2 times; no such fn; no such file                -> RED each
 #       S3  a mutant that leaves its killer green                                          -> RED
 #       S4  a killer red with nothing changed; one green whose named row is already red     -> RED
@@ -54,6 +54,7 @@
 # mutant: anyrow programs/dev/mutate.cyr _mu_judge "if (_mu_row_red(out, m.row, tcyr) == 0) {" => "if (hc_n(out) == 0) {" -> "S5 a killer red on another row"
 # mutant: norestore programs/dev/mutate.cyr _mu_one "if (sys_rename(saved, toolp) != 0) { back = 0 - 1; }" => "" -> "S10 the mutant after a src/ one"
 # mutant: old_cli programs/dev/mutate.cyr _mu_worker "_mu_tools(k, env);" => "" -> "S13 a gate that drives a CLI the tree has not built"
+# mutant: public_fn programs/dev/mutate.cyr _mu_defines "    if (hc_pre(l, \"public \") == 1) { l = hc_sub(l, 7, hc_n(l)); }\n" => "" -> "S1 seven kills"
 # mutant: headcopy programs/dev/mutate.cyr _mu_copy "while (i < vec_len(over)) {" => "while (i < 0) {" -> "S11 the working tree"
 # Under scripts/stub-sweep.sh's stubs the driver does not build: RED.
 # CHANGELOG [6.7.22]
@@ -91,7 +92,7 @@ fn twin(x): i64 {
     x = x + 1;
     return x;
 }
-fn one(): i64 { return 1; }
+public fn one(): i64 { return 1; }
 #ifdef M_OTHER
 fn armed(): i64 {
     return 70;
