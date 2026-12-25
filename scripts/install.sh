@@ -1115,8 +1115,13 @@ if [ "$installed" -eq 0 ]; then
     # clone silently fell back to `git clone --depth 1` (the default branch /
     # untrusted HEAD), so a missing/renamed/force-pushed tag installed `main`
     # instead of the requested release. A tag-clone failure is now fatal.
+    # 6.8.4: where no x86_64 Linux program starts, neither the tag nor git helps, and the line named nothing that does. The
+    # clone's seed cannot be asked before there is a clone, so every other machine is told what to do if it cannot.
+    # CHANGELOG [6.8.4]
+    _no_clone=""
+    [ "$ARCH" = x86_64 ] || _no_clone=" A source install also needs a machine that starts x86_64 Linux programs. Where this one cannot, try again later, or ask for a release that has an archive for ${ARCH}-${OS_SUFFIX}: CYRIUS_VERSION=<version> sh install.sh"
     git clone --depth 1 --branch "$VERSION" "https://github.com/${REPO}.git" cyrius 2>/dev/null \
-        || err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and could not clone tag ${VERSION} from ${REPO} (refusing to fall back to the default branch — untrusted HEAD). Verify the tag exists, and that git is installed."
+        || err "no prebuilt Cyrius ${VERSION} for ${ARCH}-${OS_SUFFIX} could be fetched, and could not clone tag ${VERSION} from ${REPO} (refusing to fall back to the default branch — untrusted HEAD). Verify the tag exists, and that git is installed.${_no_clone}"
     cd cyrius
     # Asked of the clone's own seed, before anything in the clone runs (see _seed_starts). Through 6.8.3 this went on to
     # "Exec format error" from bootstrap.sh. CHANGELOG [6.8.4]

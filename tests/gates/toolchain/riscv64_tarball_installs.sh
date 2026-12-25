@@ -23,6 +23,8 @@
 #                                clone, nothing written; the same with a cyrsign there, not "a stripped signature"
 #        the seed cannot start   refused in one line that names what to do; the clone's bootstrap.sh does not run; no
 #                                directory is made. riscv64 and aarch64
+#        git is not there        (the board has none) one line: the tag and git, and on riscv64 and aarch64, which can seldom
+#                                build a clone, that a release with an archive is to be asked for; nothing written
 #        the seed starts         the machine's name does not matter: --refresh-only fills the slot, and the clone's
 #                                bootstrap.sh runs. That one fails here, and leaves no slot either
 #   6  an archive with no bin/, an empty one, no lib/, an empty one, another machine's, another version's: refused by name,
@@ -39,6 +41,7 @@
 # mutant: first_release_unsaid scripts/install.sh - "! _version_ge \"$VERSION\" 6.8.4; then" => "false; then" -> "axis 5: riscv64, 6.8.3"
 # mutant: asked_of_uname scripts/install.sh _seed_starts "    [ -f \"$1\" ] || return 0\n" => "    [ \"$ARCH\" = x86_64 ]; return\n" -> "axis 5: riscv64, the seed starts, --refresh-only"
 # mutant: refresh_not_asked scripts/install.sh - "&& ! _seed_starts bootstrap/asm; then" => "&& false; then" -> "axis 5: riscv64, the seed cannot start, --refresh-only"
+# mutant: no_git_no_help scripts/install.sh - "    [ \"$ARCH\" = x86_64 ] || _no_clone=" => "    true || _no_clone=" -> "axis 5: riscv64, no archive and no git"
 # mutant: clone_not_asked scripts/install.sh - "    _seed_starts bootstrap/asm \\\n" => "    true \\\n" -> "axis 5: riscv64, the seed cannot start, no archive"
 # mutant: slot_before_download scripts/install.sh - "TARBALL=\"cyrius-${VERSION}-${ARCH}-${OS_SUFFIX}.tar.gz\"\n" => "TARBALL=\"cyrius-${VERSION}-${ARCH}-${OS_SUFFIX}.tar.gz\"\nmkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n" -> "axis 5: riscv64, 6.8.3"
 # mutant: slot_before_unpack scripts/install.sh - "    tar xzf \"$TMPDIR/$TARBALL\" -C \"$TMPDIR\"\n" => "    mkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n    tar xzf \"$TMPDIR/$TARBALL\" -C \"$TMPDIR\"\n" -> "axis 6: no bin/"
@@ -214,6 +217,15 @@ for sign in "" " with a cyrsign there"; do
     else bad "axis 5: riscv64, 6.8.3$sign: $(_what)"; fi
 done
 KEEP=0
+mv "$W/stub/git" "$W/git.clones"; printf '#!/bin/sh\nexit 127\n' > "$W/stub/git"; chmod +x "$W/stub/git"
+for m in riscv64 aarch64 x86_64; do
+    inst "$W/cwd" $m CYRIUS_VERSION=9.9.9 sh "$ROOT/scripts/install.sh"
+    h=0; said "ask for a release that has an archive for $m-linux: CYRIUS_VERSION=<version> sh install.sh" && h=1
+    if [ $RC = 1 ] && said "could not clone tag 9.9.9" && said "Verify the tag exists, and that git is installed." && [ $h = "$([ $m = x86_64 ] && echo 0 || echo 1)" ] && [ ! -e "$W/home" ]; then
+        ok "axis 5: $m, no archive and no git: one line that says what works, nothing written"
+    else bad "axis 5: $m, no archive and no git: $(_what)"; fi
+done
+mv "$W/git.clones" "$W/stub/git"
 for m in riscv64 aarch64; do
     cp "$W/seed.foreign" "$W/src/bootstrap/asm"
     inst "$W/cwd" $m CYRIUS_VERSION=9.9.9 sh "$ROOT/scripts/install.sh"
