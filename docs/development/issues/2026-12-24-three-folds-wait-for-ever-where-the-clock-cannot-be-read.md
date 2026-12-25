@@ -21,7 +21,11 @@ read", and the loop never ends. The bounded waits of `lib/` proper take the end 
 | sigil | `_agnosys_run_capture_st` (its drain loop) | never ends |
 | yantra | the `_cdp` reply, `_yantra_wait_until`, `_web_wait_ready` | read, not run |
 
-Beside it: sigil's `key_version_new` stores a refused clock's 0 as `valid_from` (read, not run).
+Beside it, for the same two releases (read, not run):
+- sigil's `key_version_new` stores a refused clock's 0 as `valid_from`.
+- sandhi's `sandhi_server_run_async` makes a new runtime after every epoch and stops with `SANDHI_SERVER_FAIL_ALLOC` when that is 0. Since 6.8.3 `async_new_in`
+  answers 0 when the process has no fd left; it answered a runtime that could not wait, and the server went on, one connection at a time. With every fd taken at that
+  moment the server now stops. Wait a little and ask again there, and stop only when the arena is what refused.
 
 ## Reproduction
 
