@@ -17,6 +17,8 @@
 #   W  Linux and macOS: 200,000 bytes into a pipe that is read slowly arrive whole, and into one that takes no more are
 #      its errno
 #   S  Linux: the same while signals the program handles come in, each of which ends a write early
+#   R  Linux: a pipe with room for a short write and for no long one: after a write that is refused comes no other,
+#      though it would have gone out
 #   N  no text is 0 and a length below 0 is -22, the same on every target
 #   F  every target: fmt_int_fd on an fd that is not open: -9
 #   G  Linux and macOS: more than one write may ask for (macOS refuses 2 GiB in one call)
@@ -339,6 +341,16 @@ fn _pf_pipe(p): i64 {
     return 0;
 }
 
+# The bytes that are left in the pipe end `rd`, up to its last writer's close; it closes `rd`.
+fn _pf_drain(rd): i64 {
+    var buf[4096];
+    var got = 0;
+    var n = sys_read(rd, &buf, 4096);
+    while (n > 0) { got += n; n = sys_read(rd, &buf, 4096); }
+    sys_close(rd);
+    return got;
+}
+
 # The bytes of _pf_say_long(k) that arrive in a pipe this process reads, or -(its child's exit code). With `signals`,
 # that many come to the child, each while it waits on the full pipe.
 fn _pf_through_pipe(k, signals): i64 {
@@ -357,8 +369,7 @@ fn _pf_through_pipe(k, signals): i64 {
     }
     sys_close(load32(&p + 4));
     var buf[4096];
-    var got = 0;
-    var n = sys_read(load32(&p), &buf, 4096);
+    var first = sys_read(load32(&p), &buf, 4096);
     #ifdef CYRIUS_TARGET_LINUX
     var ts: i64[2];
     ts[0] = 0;
@@ -368,11 +379,7 @@ fn _pf_through_pipe(k, signals): i64 {
         sys_kill(pid, 10);
     }
     #endif
-    while (n > 0) {
-        got += n;
-        n = sys_read(load32(&p), &buf, 4096);
-    }
-    sys_close(load32(&p));
+    var got = first + _pf_drain(load32(&p));
     var code = _pf_wait(pid);
     if (code != 0) { return 0 - code; }
     return got;
@@ -428,17 +435,27 @@ fn _pf_short_line(): i64 {
         sys_nanosleep(&ts, 0);
         sys_kill(pid, 10);
     }
-    var buf[4096];
-    var got = 0;
-    var n = sys_read(load32(&p), &buf, 4096);
-    while (n > 0) {
-        got += n;
-        n = sys_read(load32(&p), &buf, 4096);
-    }
-    sys_close(load32(&p));
+    var got = _pf_drain(load32(&p));
     var code = _pf_wait(pid);
     if (code != 0) { return 0 - code; }
     return got - full;
+}
+
+# Case `c` into a pipe that does not wait and has `room` bytes left in its last page. A write that does not fit there is
+# -11 with none of it in, and a shorter one after it still goes in. The bytes of the text that went in when the answer
+# is that -11, else 1000 + the child's exit code.
+fn _pf_tight_pipe(c, room): i64 {
+    var p: i64[1];
+    if (_pf_pipe(&p) != 0) { return 0 - 2; }
+    var wr = load32(&p + 4);
+    fd_set_nonblocking(wr);
+    var fill = sys_fcntl(wr, 1032, 0) - room;                    # F_GETPIPE_SZ
+    if (sys_write(wr, _pf_text, fill) != fill) { return 0 - 3; }
+    var code = _pf_onto(c, wr, 0);
+    sys_close(wr);
+    var got = _pf_drain(load32(&p));
+    if (code != 11) { return 1000 + code; }
+    return got - fill;
 }
 #endif
 
@@ -477,6 +494,11 @@ fn _pf_long_rows(): i64 {
         assert_eq(_pf_through_pipe(j, 5), _pf_long_n(j), lbl);
     }
     assert_eq(_pf_short_line(), 7, "S println of a line that waits for a full pipe: it arrives");
+    test_group("R: nothing is written after a write that was refused");
+    assert_eq(_pf_tight_pipe(16, 100), 0, "R println of 300 bytes, its text refused: no newline goes out alone");
+    assert_eq(_pf_tight_pipe(14, 500), 0, "R fmt_printf, its first buffer refused: not its last one either");
+    assert_eq(_pf_tight_pipe(12, 50), 20, "R fmt_float, its first zeros refused: not its last ones, and no exponent");
+    assert_eq(_pf_tight_pipe(9, 40), 0, "R fmt_pad, its first write refused: not its last one either");
     #endif
     return 0;
 }
@@ -536,6 +558,7 @@ fn _pf_cut_at(c, k): i64 {
     var pid = sys_fork();
     if (pid == 0) {
         if (_pf_limit(k) != 0) { sys_exit(98); }
+        if (_pf_fd(c) != 1) { sys_close(1); }                    # a rest that went to stdout is -9, not this -27
         sys_dup2(fd, _pf_fd(c));
         sys_exit(_pf_code(_pf_say(c), 0));
     }
