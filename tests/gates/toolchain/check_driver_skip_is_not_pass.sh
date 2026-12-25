@@ -380,11 +380,13 @@ B="$D/b10"
 mkdir -p "$B/build" "$B/scripts" "$B/programs" "$D/pq" "$D/home10"
 cp "$ROOT/cyrius.cyml" "$ROOT/VERSION" "$B/"; cp -r "$ROOT/lib" "$B/lib"
 cp "$ROOT/scripts/qemu-boot-gate.sh" "$B/scripts/"; cp "$ROOT"/programs/boot_*.cyr "$B/programs/"
-for _t in dirname mktemp rm sed grep tail head tr cat cmp sleep timeout python3; do
+_tools="dirname mktemp rm sed grep tail head tr cat cmp sleep timeout python3"
+for _t in $_tools; do
     ln -s "$(command -v $_t)" "$D/pq/$_t" || _fail "axis 10: no $_t on PATH"
 done
 cp "$CC" "$B/build/cycc"
 ( cd "$ROOT" && "$CC" < cbt/cyrius.cyr > "$B/build/cyrius" 2> "$D/b10.err" ) || _fail "axis 10: cbt/cyrius.cyr does not build: $(grep -m1 '^error' "$D/b10.err")"
+# driver-names: the two cross compilers whose bare-metal targets the boot gate builds
 for _a in aarch64 riscv64; do
     ( cd "$ROOT" && "$CC" < "src/main_$_a.cyr" > "$B/build/cycc_$_a" 2> "$D/b10.err" ) || _fail "axis 10: src/main_$_a.cyr does not build: $(grep -m1 '^error' "$D/b10.err")"
 done
@@ -405,6 +407,7 @@ printf '#!/bin/sh\necho "qemu-system-riscv64: Unable to find the RISC-V BIOS \\"
 chmod +x "$D/pq/qemu-system-riscv64"
 boot10 "with a qemu-system-riscv64 that has no firmware" 77 "riscv64's kernel was NOT booted: no firmware for qemu-system-riscv64"
 rm "$D/pq/qemu-system-riscv64"
+# driver-names: the two cross compilers whose bare-metal targets the boot gate builds
 for _a in aarch64 riscv64; do
     mv "$B/build/cycc_$_a" "$D/cc10"
     boot10 "with no cycc_$_a" 77 "SKIP $_a shape-check"

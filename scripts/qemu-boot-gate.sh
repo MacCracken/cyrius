@@ -45,6 +45,7 @@ SRC="$REPO/programs/boot_serial.cyr"
 RV_SRC="$REPO/programs/boot_sbi.cyr"
 
 unset CYRIUS_KERNEL CYRIUS_KERNEL_BASE CYRIUS_KERNEL_FLAT CYRIUS_ELF64_KERNEL
+unset CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_PIE    # a mode of the shell's is not what this gate builds
 cd "$REPO" || exit 1
 [ -x "$CYRIUS" ] || { echo "FAIL: $CYRIUS not built"; exit 1; }
 for f in "$SRC" "$RV_SRC"; do [ -f "$f" ] || { echo "FAIL: $f missing"; exit 1; }; done
