@@ -36,6 +36,11 @@
 # mutant: rv64_ampersand_from_stack src/backend/riscv64/emit.cyr ELOAD_LOCAL_ADDR "if (fo < 0) {" => "if (0 == 0) {" -> "axis9: riscv64: exit 91"
 # mutant: rv64_struct_at_named_slot src/backend/riscv64/emit.cyr _rv_abase "if (b == 6) { _rv_so = _ECORO_AGG_OFF(S, idx); }" => "" -> "riscv64"
 # mutant: aggregate_at_named_slot src/backend/common/runtime.cyr _ECORO_AGG_OFF "if (sp > 1) { b = idx - sp + 1; }" => "" -> "axis7"
+# mutant: name_reads_last_word src/frontend/parse/decl/gvar.cyr _fl_word0 "if (GLSPAN(S, li) > 1) {" => "if (0 == 1) {" -> "axis13"
+# mutant: name_writes_last_word src/frontend/parse/decl/gvar.cyr _fl_word0_to "if (GLSPAN(S, li) > 1) {" => "if (0 == 1) {" -> "axis13"
+# mutant: call_result_last_word src/frontend/parse/fn/call.cyr _fnc_agg "_fl_word0(S, t);" => "EFLLOAD(S, t);" -> "axis13"
+# mutant: operator_result_last_word src/frontend/parse/fn/call_agg.cyr _sc_post "_fl_word0(S, t);" => "EFLLOAD(S, t);" -> "axis13"
+# mutant: slice_pointer_over_length src/frontend/parse/decl/gvar.cyr _w16_local_init "_fl_word0_to(S, lc);" => "EFLSTORE(S, lc);" -> "axis13"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: coroutine_midbody_suspend: cannot cd to $R"; exit 1; }
@@ -1034,7 +1039,61 @@ for a in $WORDS; do A12_CC="$T/cc_$a"; a12_leg "$a (qemu)" "qemu-$a"; done
   echo "  local whose pointee is a word: *i64 / *u64 / *f64 / **i64)."
   exit 1; }
 
+# ── axis 13 — THE FIRST WORD OF AN AGGREGATE, BY ITS NAME (6.8.4) ───────────────────────────────
+# ⛔ A struct where an integer is wanted is its first field, an array its first element, a u128 its low half. On the stack
+# that word is in the aggregate's named slot; in a coroutine's heap frame, which ascends, the named slot holds the LAST
+# word, and the name read and wrote that one, silently, on every target: `100 - s` with `s = K3 { 5, 6, 7 }` gave 93.
+# Rows (the program prints `<row>:<got>/<want>` for a red one): 1 a struct as an operand, 2 an array as a word argument,
+# 3 a u128 as one, 4 a slice initialised from a pointer (its pointer was written over its length, and never set), 5 a
+# call's struct result as an operand, 6 a `*i64` assigned to a struct value, 7 an operator's struct result. Each against a
+# plain fn with the same body; on x86_64 under CYRIUS_IR=3 too.
+cat > "$T/a13.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/syscalls.cyr"
+include "lib/slice.cyr"
+include "lib/async.cyr"
+struct K3 { x; y; z; }
+var GB[8];
+fn np(): i64 { return 0; }
+fn word(w): i64 { return w; }
+fn mk(a): K3 { var r = K3 { a, a + 1, a + 2 }; return r; }
+async fn a1(k): i64 { var s = K3 { k, k + 1, k + 2 }; var z = await np(); return 100 - s; }
+fn p1(k): i64 { var s = K3 { k, k + 1, k + 2 }; return 100 - s; }
+async fn a2(k): i64 { var s: i64[3]; s[0] = k; s[1] = 7; s[2] = 9; var z = await np(); return word(s) + 1; }
+fn p2(k): i64 { var s: i64[3]; s[0] = k; s[1] = 7; s[2] = 9; return word(s) + 1; }
+async fn a3(k): i64 { var w: u128 = k; store64(&w + 8, 77); var z = await np(); return word(w); }
+fn p3(k): i64 { var w: u128 = k; store64(&w + 8, 77); return word(w); }
+async fn a4(k): i64 { var s: [u8] = &GB; var z = await np(); return (slice_ptr(&s) == &GB) * 10 + (slice_len(&s) == 0) + k; }
+fn p4(k): i64 { var s: [u8] = &GB; return (slice_ptr(&s) == &GB) * 10 + (slice_len(&s) == 0) + k; }
+async fn a5(k): i64 { var z = await np(); return 1 + mk(k); }
+fn p5(k): i64 { return 1 + mk(k); }
+async fn a6(k): i64 { var c = k; var p: *i64 = &c; var s = K3 { 1, 2, 3 }; var z = await np(); s = p; return (s.x == p) * 100 + s.y * 10 + s.z; }
+fn p6(k): i64 { var c = k; var p: *i64 = &c; var s = K3 { 1, 2, 3 }; s = p; return (s.x == p) * 100 + s.y * 10 + s.z; }
+fn K3_add(a: *K3, b: *K3): K3 { var r = K3 { a.x + b.x, a.y, b.z }; return r; }
+async fn a7(k): i64 { var s = mk(k); var t = mk(1); var z = await np(); return 100 - (s + t); }
+fn p7(k): i64 { var s = mk(k); var t = mk(1); return 100 - (s + t); }
+fn show(n, C, want): i64 { future_force(C); var r = future_force(C); if (r != want) { fmt_int(n); print(":", 1); fmt_int(r); print("/", 1); fmt_int(want); print(" ", 1); return 1; } return 0; }
+fn main(): i64 {
+    alloc_init();
+    return show(1, a1(5), p1(5)) + show(2, a2(5), p2(5)) + show(3, a3(5), p3(5)) + show(4, a4(5), p4(5)) + show(5, a5(5), p5(5)) + show(6, a6(5), p6(5))
+        + show(7, a7(5), p7(5));
+}
+var e = main();
+syscall(60, e);
+EOF
+for ir in 0 3; do
+  CYRIUS_IR=$ir CYRIUS_ASYNC=1 "$T/stage1" < "$T/a13.cyr" > "$T/a13" 2>"$T/a13.err" && [ -s "$T/a13" ] || {
+    echo "FAIL coroutine_midbody_suspend axis13: CYRIUS_IR=$ir: the first-word probe did not compile"; grep -m2 '^error' "$T/a13.err"; exit 1; }
+  chmod +x "$T/a13"; g13=0; o13=$(timeout 30 "$T/a13" 2>&1) || g13=$?
+  [ "$g13" -eq 0 ] || {
+    echo "FAIL coroutine_midbody_suspend axis13: CYRIUS_IR=$ir: $g13 row(s) read an aggregate's last word for its first: $o13"; exit 1; }
+done
+word_legs axis13 a13 0
+
 [ "$a12_skip" -eq 0 ] || WSKIP="$WSKIP PE"
 [ -z "$WSKIP" ] || { echo "SKIP coroutine_midbody_suspend: every leg that ran passed, not run:$WSKIP (exit 77: a SKIP, not a PASS)"; exit 77; }
-echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / IR=3 / PE / aarch64 / riscv64) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical · all of it on aarch64 and riscv64 too"
+echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / IR=3 / PE / aarch64 / riscv64) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical · an aggregate's first word by its name · all of it on aarch64 and riscv64 too"
 exit 0

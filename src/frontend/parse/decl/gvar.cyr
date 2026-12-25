@@ -370,7 +370,30 @@ fn _w16_local_init(S, lc, ann): i64 {
     EADDIMM_X1(S, 8);          # rcx = &slice + 8 (the high half)
     EPOPR(S);
     ESTOC(S);
-    EFLSTORE(S, lc);           # the canonical slot (.ptr) — address-taken by slice_set / slice_ptr
+    _fl_word0_to(S, lc);       # the canonical slot (.ptr) — address-taken by slice_set / slice_ptr
+    return 0;
+}
+# Local `li`'s first word, read by its name: a struct where an integer is wanted (its first field), an array (its first
+# element), a u128's low half, a call's struct result. ⛔ In a coroutine's heap frame the slots ascend and an aggregate
+# starts at its lowest one (`_ECORO_AGG_OFF`), so its named slot holds its LAST word: `n - s` with `s = K3 { 5, 6, 7 }`
+# in a suspending `async fn` subtracted 7. There it is read at its address, as a field is. CHANGELOG [6.8.4]
+fn _fl_word0(S, li): i64 {
+    if (_cur_fn_coro == 1) { if (GLSPAN(S, li) > 1) {
+            EFLADDR_X1(S, li);
+            ELODC(S);
+            return 0;
+        } }
+    EFLLOAD(S, li);
+    return 0;
+}
+# ... and rax stored there: a slice's pointer, a `*i64` assigned to a struct value.
+fn _fl_word0_to(S, li): i64 {
+    if (_cur_fn_coro == 1) { if (GLSPAN(S, li) > 1) {
+            EFLADDR_X1(S, li);
+            ESTOC(S);
+            return 0;
+        } }
+    EFLSTORE(S, li);
     return 0;
 }
 # The same for a 16-byte GLOBAL after the first top-level statement (PARSE_VAR): a u128 whole, a

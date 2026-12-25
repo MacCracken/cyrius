@@ -139,7 +139,7 @@ fn _pf_ident(S): i64 {
                         if (AGG_NSLOTS(S, lt) > 1) { SESVAR(S, 0 - 2 - li); }
                         _esv_name = 0 - 2 - li;   # 6.6.20: see `_op_operand_sv`
                     } } }
-            EFLLOAD(S, li);
+            _fl_word0(S, li);
             if (lt == 0) { _sl_load_marks(S, li); }   # 6.6.10 the float flag, 6.6.16 the *iN mark
             return 0;
         }

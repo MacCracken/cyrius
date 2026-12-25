@@ -377,7 +377,7 @@ fn _sc_post(S, fi, noff, beg, t): i64 {
     if (cls == 0) { return _sc_post_small(S, fi, noff, beg); }
     if (t >= 0) {
         if (cls == 1) { EFLSTORE_STRUCT_INT_PAIR(S, t); }
-        else { EFLLOAD(S, t); SESTYPE(S, 0); }
+        else { _fl_word0(S, t); SESTYPE(S, 0); }
     } else {
         # A 9-16 B result nobody asked to store: rax:rdx as ever. 6.7.3: recorded with
         # `_sc_tmp` -4 ("in rax:rdx, no temp") for the argument type checks (`_sarg_byval_small`,

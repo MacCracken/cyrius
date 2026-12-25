@@ -11342,6 +11342,12 @@ enum's `*E`, and every pointer to a pointer (`**T`, `***T`) — in a coroutine (
 or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) those compile too, and `p += 1` /
 `q = q + 2` step by the pointee as they do in any fn.
 
+**A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
+the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. A slice declared
+with a pointer (`var s: [u8] = &buf;`) and a `*i64` assigned to a struct local write that word too. ⚠ Through 6.8.3 a
+coroutine read and wrote the LAST word there, with no message: `100 - s` with `var s = K3 { 5, 6, 7 };` gave 93, and the
+slice's pointer went over its length. A field, an element and `&s` were right.
+
 **Vectors.** A vector verb in a coroutine works on pointers (`f64v_add(d, a, b, n)`, and every other
 `f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals
 (`f64v_add(&r, &a, &b, 2)`), before an `await` and after it, and a vector local can be passed to a fn. ⚠ Through
