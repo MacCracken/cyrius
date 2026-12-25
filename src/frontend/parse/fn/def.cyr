@@ -3386,7 +3386,16 @@ fn PARSE_FN_DEF(S): i64 {
     # See src/common/util.cyr for the whole post-mortem. CHANGELOG [6.6.5]
     var _fp0 = _panic;   # 6.7.16: a refused signature's latch ends at the body's `}` (`_tl_decl_end`)
     var _fti = GTI(S);
+    # ⛔ 6.8.4 — A FN WRITTEN INSIDE A TOP-LEVEL LOOP HAS NO LOOP OF ITS OWN (6.6.7's rule, as a closure has none, `_fnst_save`):
+    # its `break;` was linked into the loop's chain across the fn's end, and the compiler crashed patching it, or the call
+    # jumped out of the fn; its `continue;` jumped to the loop around the fn. CHANGELOG [6.8.4]
+    var _ld_sv = _loop_depth;
+    var _bd_sv = _brk_depth;
+    _loop_depth = 0;
+    _brk_depth = 0;
     var _rf = _PARSE_FN_DEF_IMPL(S);
+    _loop_depth = _ld_sv;
+    _brk_depth = _bd_sv;
     _tl_decl_end(S, _fp0, _fti);
     _lc_n = _lc_sv_n;
     _lc_floor = _lc_sv_f;
