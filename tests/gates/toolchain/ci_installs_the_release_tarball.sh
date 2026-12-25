@@ -41,7 +41,8 @@
 #      `current` and the compiler as they were). An empty bin/ went through: `cycc:  ok`, exit 0,
 #      current = <v>, and the earlier compiler still answered. scripts/install.ps1 did the same;
 #      it is read here (its two refusals stand before the first directory it makes), and
-#      scripts/cass-install-gate.ps1 runs four such stages on real Windows.
+#      scripts/cass-install-gate.ps1 runs four such stages on real Windows, and looks at what is
+#      left in %TEMP% (every install left the unpacked archive there).
 #   5  over a home install.sh made — $CYRIUS_HOME/bin and lib DIRECTORY links into versions/<old>
 #      (`_switch_active`) — under `sh` and `bash -eo pipefail`: exit 0; versions/<old> keeps exactly
 #      its entries, each a regular file byte-identical to before (never a link into the new slot);
@@ -134,6 +135,7 @@
 # mutant: slot_before_the_look scripts/ci.sh - "EX=\"$TD/$STAGE\"\n" => "EX=\"$TD/$STAGE\"\nmkdir -p \"$CYRIUS_HOME/versions/$VERSION/bin\"\n" -> "axis 4: an empty bin/"
 # mutant: home_before_the_look scripts/ci.sh - "EX=\"$TD/$STAGE\"\n" => "EX=\"$TD/$STAGE\"\nmkdir -p \"$CYRIUS_HOME/bin\"\n" -> "axis 4: an empty bin/"
 # mutant: ps1_looks_too_late scripts/install.ps1 - "$VerDir = Join-Path $CyriusHome \"versions\\$Ver\"\n" => "$VerDir = Join-Path $CyriusHome \"versions\\$Ver\"\nNew-Item -ItemType Directory -Force -Path \"$VerDir\\bin\" | Out-Null\n" -> "axis 4: install.ps1"
+# mutant: ps1_leaves_the_tree scripts/install.ps1 - "trap { Remove-Unpacked; break }\n" => "" -> "axis 4: install.ps1 leaves"
 # mutant: ps1_empty_lib_passes scripts/install.ps1 - "if (-not (Get-ChildItem -LiteralPath \"$Stage\\lib\" -Force -ErrorAction SilentlyContinue)) {" => "if (-not (Test-Path \"$Stage\\lib\")) {" -> "axis 4: install.ps1"
 # mutant: rv_not_packed .github/workflows/release.yml - "          cp \"build/cycc_riscv64\" \"$STAGE/bin/\"\n" => "" -> "axis 9: cross-bin cycc_riscv64 is MISSING"
 # mutant: rv_not_built .github/workflows/release.yml - "          cat src/main_riscv64.cyr | ./build/cycc > ./build/cycc_riscv64\n" => "" -> "axis 9: release.yml never builds ./build/cycc_riscv64"
@@ -438,6 +440,10 @@ if [ -n "$P1" ] && [ -n "$P2" ] && [ -n "$PM" ] && [ "$P1" -lt "$PM" ] && [ "$P2
 else
     bad "axis 4: install.ps1: the look for bin\\cycc.exe is on line ${P1:-none}, for lib\\ on ${P2:-none}, the first directory is made on ${PM:-none}; or a look does not throw, or scripts/cass-install-gate.ps1 lacks one of the four stages"
 fi
+if grep -qx 'trap { Remove-Unpacked; break }' "$PS" && awk '/^Remove-Unpacked$/ { r = NR } /^Write-Host "Cyrius \$Ver installed/ { w = NR } END { exit !(r && w && r < w) }' "$PS" \
+   && [ "$(grep -c '^Assert-NothingLeft "' "$ROOT/scripts/cass-install-gate.ps1")" = 2 ]; then
+    echo "  ok axis 4: install.ps1 removes the unpacked archive, after an install and after a refusal, and the cass gate looks for it after both"
+else bad "axis 4: install.ps1 leaves the unpacked archive in %TEMP%, or scripts/cass-install-gate.ps1 does not look for it"; fi
 
 # ── axis 5: over a home install.sh made, ci.sh re-points the links and leaves the old slot alone ──
 # install.sh's `_switch_active` makes $CYRIUS_HOME/bin and lib DIRECTORY links into the active
