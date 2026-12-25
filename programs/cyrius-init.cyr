@@ -345,7 +345,7 @@ fn _detect_version(templates_dir, argv0): i64 {
 #ifndef CYRIUS_TARGET_WIN
 # In the probe's CHILD: point `target` at `fd` and drop `fd` — unless `fd` already IS `target`.
 # Started with fds 0 and 1 closed, the pipe's write end IS 1, and the old unguarded close closed
-# the redirect it had just made: the probe read nothing. lib/process.cyr's `_proc_redirect`
+# the redirect it had just made: the probe read nothing. lib/io.cyr's `_io_redirect`
 # twin. CHANGELOG [6.7.16]
 fn _init_redirect(fd, target): i64 {
     sys_dup2(fd, target);

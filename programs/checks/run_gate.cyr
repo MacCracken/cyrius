@@ -65,7 +65,7 @@ fn _rg_err(s): i64 {
 
 fn _rg_out_num(fd, v): i64 {
     var b[32];
-    var e = _regression_put_dec(&b, v);
+    var e = _io_put_dec(&b, v);
     sys_write(fd, &b, e - &b);
     return 0;
 }
