@@ -889,7 +889,8 @@ fn _regression_wait_deadline(pid, stbuf, timeout_ms): i64 {
 # Found by the review of bite 8c, which is why this landed a commit later than the wait.
 #
 # Both helpers take the deadline as an IDLE one: no progress for `timeout_ms` and they give
-# up, leaving the caller's bounded wait to kill the child. That is the right shape here —
+# up, leaving the caller's bounded wait to kill the child (regression_pipe_to_bin_capture ends
+# it at once, for its input is cut by then: 6.8.3). That is the right shape here —
 # a compiler still emitting bytes is working, and the total is bounded anyway because the
 # read side stops at `cap` and the write side at `n`. `timeout_ms <= 0` is the historical
 # unbounded pump. CHANGELOG [6.6.6]
@@ -1003,7 +1004,7 @@ fn regression_pipe_write_all(fd, buf, n, timeout_ms): i64 {
     }
     #endif
     var held = _regression_sigpipe_hold();
-    var written = _regression_pipe_write_loop(fd, buf, n, timeout_ms);
+    var written = _regression_pipe_write_loop(fd, buf, n, timeout_ms, 0);
     _regression_sigpipe_release(held);
     return written;
 }
@@ -1057,13 +1058,18 @@ fn _regression_sigpipe_release(held): i64 {
 
 # The unbounded path's chunk is at most 1 GiB (lib/io.cyr _io_rw_chunk): all `n` in one write was
 # a request Darwin refuses over INT_MAX (-EINVAL, 0 written). CHANGELOG [6.7.19]
-fn _regression_pipe_write_loop(fd, buf, n, timeout_ms): i64 {
+# `late` (0: not asked) is set to 1 when it stops because the time passed with no room: a short count alone does not
+# tell a child that is busy from one that closed its stdin. CHANGELOG [6.8.3]
+fn _regression_pipe_write_loop(fd, buf, n, timeout_ms, late): i64 {
     var written = 0;
     var chunk_cap = _io_rw_chunk(n);
     if (timeout_ms > 0) { chunk_cap = 4096; }   # PIPE_BUF — what POLLOUT actually promises
     while (written < n) {
         if (timeout_ms > 0) {
-            if (_regression_poll_fd(fd, 4, timeout_ms) <= 0) { return written; }
+            if (_regression_poll_fd(fd, 4, timeout_ms) <= 0) {
+                if (late != 0) { store64(late, 1); }
+                return written;
+            }
         }
         var chunk = n - written;
         if (chunk > chunk_cap) { chunk = chunk_cap; }
@@ -1100,13 +1106,17 @@ fn regression_pipe_read_all(fd, buf, cap, timeout_ms): i64 {
 
 # Pipe `src_path`'s bytes to `bin_path`'s stdin. Captures stdout
 # to `out_path` (pass 0 for /dev/null) and discards stderr.
-# Returns WEXITSTATUS or 128+sig on signal; -1 on syscall
-# failure, and when the source cannot be read. Fork+exec with explicit envp
+# Returns WEXITSTATUS or 128+sig on signal; -2 when the deadline
+# ended the program; -1 on syscall failure, and when the source
+# cannot be read. Fork+exec with explicit envp
 # (caller supplies; pass `0`-terminated array for empty env).
 # ⛔ 6.8.3 — THE WHOLE SOURCE, OR -1 AND NOTHING RUNS. It is read first, whole and at its own size, so
 # with a source that is not there no output file is made or emptied. A source that could not be read was
 # an empty stdin: the program ran on nothing, and its exit 0 was the answer. One over 1,048,576 bytes was
 # cut there, exit 0 again. An empty file is an empty stdin, as before. CHANGELOG [6.8.3]
+# A program that takes no input for the whole bound is ended while its stdin is still open, and the answer is -2. Its
+# stdin was closed there, so one that was only busy had a normal end of file on a part, and its 0 came back. A program
+# that closes its stdin itself, or ends without reading it, keeps its own exit code. CHANGELOG [6.8.3]
 fn regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp): i64 {
     var src_n = 0;
     var src_buf = file_read_whole(src_path, &src_n);                 # 0 for a refused buffer too
@@ -1157,14 +1167,25 @@ fn regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp): i64 {
     }
     sys_close(rfd);
     sys_close(out_fd);
-    regression_pipe_write_all(wfd, src_buf, src_n, _regression_timeout_ms());
-    sys_close(wfd);
     var stbuf[4];
+    var late = 0;
+    var bound = _regression_timeout_ms();
+    var held = _regression_sigpipe_hold();
+    _regression_pipe_write_loop(wfd, src_buf, src_n, bound, &late);
+    _regression_sigpipe_release(held);
+    if (late == 1) {
+        atomic_fetch_add(&_regression_deadline_kills, 1);
+        _regression_last_deadline = bound;
+        _regression_kill_tree(pid, &stbuf);
+        sys_close(wfd);                          # after the kill: the child never sees an end of its input
+        return 0 - 2;
+    }
+    sys_close(wfd);
     # v6.6.6: -2 is the module's documented TIMEOUT code (see the calling conventions at
     # the top). Without this the deadline's SIGKILL is indistinguishable from a genuine
     # one — both read 137 — and "the test crashed" is a very different report from "the
     # test never finished".
-    var reaped = _regression_wait_deadline(pid, &stbuf, _regression_timeout_ms());
+    var reaped = _regression_wait_deadline(pid, &stbuf, bound);
     if (reaped == 0) { return 0 - 2; }
     if (reaped < 0) { return 0 - 1; }   # never observed: no status to decode
     var status = load32(&stbuf);

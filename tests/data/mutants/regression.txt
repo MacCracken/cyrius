@@ -8,7 +8,8 @@
 # overwrites it, and R6 keeps the pipe open.
 # R7 and R8 are two of the verbs regression_reports.tcyr was the first to enter: a check that prints the other word, and a
 # deadline nobody can ask about.
-# R9 - R11 give the two pumps one raw poll and the end at a caught signal back, each at its own place.
+# R9 - R11 give the two pumps one raw poll and the end at a caught signal back, each at its own place. R12
+# closes the stdin of a program that is only busy, as if its source were done.
 # ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
 # anchor in the same change — the driver reads a stale anchor as RED.
 
@@ -23,3 +24,4 @@ R8 lib/regression.cyr _regression_wait_deadline "    _regression_last_deadline =
 R9 lib/regression.cyr _regression_poll_fd "return _net_wait_ms(fd, events == 4, timeout_ms);" => "return fd_wait_ready(fd, events == 4, timeout_ms);" -> crossos/regression_source_whole.tcyr "I ... and had its whole source (it was cut at the first signal)"
 R10 lib/regression.cyr _regression_pipe_write_loop "if (w == 0 - 4) { continue; }" => "" -> crossos/regression_source_whole.tcyr "I ... and the whole source again"
 R11 lib/regression.cyr regression_pipe_read_all "if (n == 0 - 4) { continue; }" => "" -> crossos/regression_source_whole.tcyr "I regression_pipe_read_all waits on for the bytes, with a bound and without"
+R12 lib/regression.cyr regression_pipe_to_bin_capture "if (late == 1) {" => "if (late == 2) {" -> crossos/regression_source_whole.tcyr "L it is ended at the bound, and the answer is -2"

@@ -9,9 +9,11 @@
 #   D  the directory: absent, a file, there; and a program whose own answer is 126.
 #   F  a caller with any of fds 0, 1 and 2 closed gets the same answers, and no verb leaves an fd open.
 #   I  a caught signal lands again and again while the source is written, or while an answer is read.
-# The pump that writes the source took a caught signal for the end: the program had a normal end of file on part of its
-# source, and its 0 was the answer. For I the test starts ITSELF, with RSW_ROLE in the environment: CYRIUS_CHECK_TIMEOUT
-# is read from there.
+#   L  a program that takes no input for the whole of CYRIUS_CHECK_TIMEOUT.
+# The pump that writes the source took a caught signal for the end, and at the end of its bound it closed the stdin of a
+# program that was only busy. Both gave the program a normal end of file on part of its source, and its 0 was the
+# answer. For I and L the test starts ITSELF, with RSW_ROLE in the environment: CYRIUS_CHECK_TIMEOUT is read from there.
+# No row reads a clock: `late` copies its input when the other end is closed, however long that takes.
 # Files go into a private 0700 directory under $TMPDIR (absolute) or /tmp, removed at the end. Windows has no fork and a
 # cx guest no pipe and no exec, so nothing runs there and the verbs answer -1; agnos has rows of its own in
 # tests/gates/platform/agnos_regression_spawn.sh.
@@ -183,6 +185,19 @@ fn _rs_copy(): i64 {
     return 9;
 }
 
+# Wait until the other end of stdin is closed: 1, or 0 after some 20 s.
+fn _rs_hangup(): i64 {
+    var pfd[8];
+    for (var i = 0; i < 2000; i += 1) {
+        store32(&pfd, 0);
+        store16(&pfd + 4, 0x10);                                        # POLLHUP
+        store16(&pfd + 6, 0);
+        if (syscall(SYS_POLL, &pfd, 1, 0) > 0 && (load16(&pfd + 6) & 0x10) != 0) { return 1; }
+        sleep_ms(10);
+    }
+    return 0;
+}
+
 # A child that sends SIGALRM to this process every 20 ms, for 60 s at most: its pid. _rs_quiet ends it.
 fn _rs_alarms(): i64 {
     var me = sys_getpid();
@@ -214,11 +229,21 @@ fn _rs_drained(ms): i64 {
 
 # What this file does when it is started with RSW_ROLE; the exit code.
 #   slow     copies its input, 300 ms from its start.
+#   late     copies its input once the other end is closed: a program that is busy until its caller gives up.
 #   signals  runs `slow` on the source while SIGALRM comes: the verb's answer.
 #   drains   reads two pipes while SIGALRM comes: bit 0 all 3 bytes arrived under a bound of 60 s, bit 1 under none.
+#   bound    runs `late` on the source: bit 0 the answer is -2, bit 1 one program was ended at a bound, bit 2 of 1 s.
 fn _rs_role(role): i64 {
     if (streq(role, "slow") == 1) { sleep_ms(300); return _rs_copy(); }
+    if (streq(role, "late") == 1) { if (_rs_hangup() == 0) { return 8; } return _rs_copy(); }
     var bits = 0;
+    if (streq(role, "bound") == 1) {
+        var rc = regression_pipe_to_bin_capture(argv(0), _rs("src"), _rs("out"), _rs_env("RSW_ROLE=late", 0, 0));
+        if (rc == 0 - 2) { bits = 1; }
+        if (regression_deadline_kills() == 1) { bits = bits | 2; }
+        if (regression_last_deadline_ms() == 1000) { bits = bits | 4; }
+        return bits;
+    }
     if (_si_catch(14) != 0) { return 97; }
     var kid = _rs_alarms();
     if (kid < 0) { return 96; }
@@ -256,6 +281,9 @@ fn _rs_interrupted(): i64 {
     assert_eq(_rs_as("signals", "CYRIUS_CHECK_TIMEOUT=0"), 0, "I the same with no bound");
     assert_eq(_rs_holds(out, big, n), 1, "I ... and the whole source again");
     assert_eq(_rs_as("drains", 0), 3, "I regression_pipe_read_all waits on for the bytes, with a bound and without");
+    test_group("L a program that takes no input");
+    assert_eq(_rs_as("bound", "CYRIUS_CHECK_TIMEOUT=1"), 7, "L it is ended at the bound, and the answer is -2");
+    assert_eq(_rs_holds(out, big, 0), 1, "L ... and it saw no end of its input (it copied a part, and answered 0)");
     xunlink(_rs("src"));
     xunlink(out);
     return 0;
