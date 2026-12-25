@@ -42,7 +42,9 @@
 #   axis 10   bin/cycc is an ELF for another processor, or a Mach-O: the report is OK, names each program as not
 #             verified and says what bin/cycc is; --restore is refused with `cyriusly install <v>`, no byte changed
 #   axis 10b  its lib/ and its shell twin are judged as in any slot
-#   axis 11   an empty bin/cycc and one cut inside the ELF header are damaged files: BAD, as before
+#   axis 11   an empty bin/cycc and one cut inside the ELF header are damaged files: BAD, as before. --restore is refused
+#             over such a slot, and over one with no bin/cycc, by the riscv64 programs beside it, no byte changed: it had
+#             made the slot an x86_64 one, which the next report called OK
 #   axis 12   an x86_64 slot (an x86_64 program beside it) whose bin/cycc is the aarch64 one: BAD, and --restore repairs it
 #   axis 13   three BAD slots are rc 1; the count was the exit code, and 3 is "nothing was judged"
 # mutant: count_is_the_code scripts/verify-store.sh - "verify-store: NOTHING was judged — this clone has no tags for any slot (git fetch --tags); a green here is vacuous\" >&2\n    exit 3\nfi\n[ \"$bad\" -eq 0 ] || exit 1; exit 0" => "\" >&2\n    exit 3\nfi\nexit \"$bad\"" -> "axis 13"
@@ -51,6 +53,7 @@
 # mutant: macho_judged scripts/verify-store.sh _image "        cffaedfe*) echo \"a Mach-O\"; return ;;\n" => "" -> "axis 10 macho"
 # mutant: foreign_lib_passed scripts/verify-store.sh verify_slot "    # lib: every file at the tag must" => "    [ -z \"$foreign\" ] || { echo \"  $v OK\"; return 0; }\n    # lib: every file at the tag must" -> "axis 10b"
 # mutant: cut_is_foreign scripts/verify-store.sh _image "        ????) echo" => "        *) echo" -> "axis 11"
+# mutant: beside_not_asked scripts/verify-store.sh restore_slot "    [ -n \"$foreign\" ] || { foreign=$(_foreign_beside \"$slot\");" => "    [ -n \"$foreign\" ] || {" -> "axis 11: --restore over a slot with a damaged bin/cycc (empty)"
 # mutant: one_file_decides scripts/verify-store.sh _foreign_programs "[ \"$(_image \"$_ff\")\" = \"an x86_64 ELF\" ] && return" => ":" -> "axis 12"
 # mutant: lsp_unguarded cbt/cyrius.cyr - "if (_released_slot_guard_current() != 0) { return 1; }" => "" -> "axis 5 (rc="
 set -eu
@@ -313,11 +316,18 @@ vs "$W/h10riscv64" "$W/a10b.out"
 if [ "$RC" = 1 ] && grep -q 'DIFFERS   lib/probe.cyr' "$W/a10b.out" && grep -q 'DIFFERS   scripts/cyriusly' "$W/a10b.out" && grep -q 'BAD .*NOT verified (no x86_64 Linux programs' "$W/a10b.out"; then
     ok "axis 10b: the lib/ and the shell twin of another machine's slot are judged"
 else bad "axis 10b (rc=$RC): $(tail -3 "$W/a10b.out" | tr '\n' '|')"; fi
-for k in empty cut; do
-    H="$W/h11$k"; slot "$H" riscv64; : > "$S/bin/cycc"; [ $k = empty ] || printf '\177ELF\002\001\001\000' > "$S/bin/cycc"
-    vs "$H" "$W/a11.out"
-    if [ "$RC" = 1 ] && grep -q 'DIFFERS   bin/cycc' "$W/a11.out" && grep -q 'BAD ' "$W/a11.out"; then ok "axis 11: a damaged bin/cycc ($k) is BAD"
-    else bad "axis 11: a damaged bin/cycc ($k), rc=$RC: $(tail -2 "$W/a11.out" | tr '\n' '|')"; fi
+for k in empty cut missing; do
+    H="$W/h11$k"; slot "$H" riscv64
+    case $k in empty) : > "$S/bin/cycc" ;; cut) printf '\177ELF\002\001\001\000' > "$S/bin/cycc" ;; missing) rm -f "$S/bin/cycc" ;; esac
+    if [ $k != missing ]; then
+        vs "$H" "$W/a11.out"
+        if [ "$RC" = 1 ] && grep -q 'DIFFERS   bin/cycc' "$W/a11.out" && grep -q 'BAD ' "$W/a11.out"; then ok "axis 11: a damaged bin/cycc ($k) is BAD"
+        else bad "axis 11: a damaged bin/cycc ($k), rc=$RC: $(tail -2 "$W/a11.out" | tr '\n' '|')"; fi
+    fi
+    sums "$H" > "$W/before"; vs "$H" "$W/a11r.out" --restore 9.9.11; sums "$H" > "$W/after"
+    if [ "$RC" = 2 ] && grep -q '(bin/cy[a-z_]* is a riscv64 ELF, and bin/cycc is no program).*nothing was changed' "$W/a11r.out" && cmp -s "$W/before" "$W/after"; then
+        ok "axis 11: --restore over a slot with a damaged bin/cycc ($k) beside riscv64 programs is refused and changes nothing"
+    else bad "axis 11: --restore over a slot with a damaged bin/cycc ($k), rc=$RC: $(tail -1 "$W/a11r.out"); $(cmp -s "$W/before" "$W/after" && echo "nothing changed" || echo "the slot CHANGED")"; fi
 done
 H="$W/h12"; slot "$H" x86_64; image aarch64 cycc "$S/bin/cycc"; rm -f "$S/bin/cycc_cx"
 vs "$H" "$W/a12.out"; rc=$RC; vs "$H" "$W/a12r.out" --restore 9.9.11

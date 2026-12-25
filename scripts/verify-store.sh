@@ -27,7 +27,8 @@
 # lib/, the shell twin and the stamp are judged as in any slot; and --restore refuses. Through 6.8.3 the report called
 # such a slot BAD, and --restore wrote the x86_64 cycc and cross-bins over its programs and said OK. Everything else in
 # bin/cycc (a damaged file, a text file, none) is judged, and so is a slot that has an x86_64 Linux program beside a
-# foreign bin/cycc: it is an x86_64 slot with a wrong file in it. CHANGELOG [6.8.4]
+# foreign bin/cycc: it is an x86_64 slot with a wrong file in it. Where bin/cycc is damaged or gone, --restore looks at the
+# programs beside it, and refuses when they are another machine's. CHANGELOG [6.8.4]
 #
 # Exit: 0 every judged slot is the tag's, or the slot was restored · 1 a slot is BAD, or a restore failed · 2 usage, or a
 # refusal · 3 nothing was judged. It was the NUMBER of BAD slots, so two of them read as a refusal and three as 3 (6.8.4).
@@ -118,6 +119,18 @@ _foreign_programs() {
     case "$_fp" in ""|"an x86_64 ELF") return ;; esac
     for _ff in "$1"/bin/*; do [ "$(_image "$_ff")" = "an x86_64 ELF" ] && return; done
     echo "$_fp"
+}
+
+# The same for a slot whose bin/cycc is no program image, which says nothing of the machine: the first program beside it
+# that is another machine's, as "bin/<name> is a riscv64 ELF". Nothing when an x86_64 Linux program is there, or none is.
+_foreign_beside() {
+    [ -z "$(_image "$1/bin/cycc")" ] || return 0
+    _fb=""
+    for _ff in "$1"/bin/*; do
+        _fi=$(_image "$_ff")
+        case "$_fi" in "") ;; "an x86_64 ELF") return 0 ;; *) [ -n "$_fb" ] || _fb="bin/${_ff##*/} is $_fi" ;; esac
+    done
+    echo "$_fb"
 }
 
 # The tracked programs, the seed and cybs of slot $slot against tag $v: counts in n_bin_bad, sets cybs_judged.
@@ -214,9 +227,11 @@ restore_slot() {   # $1 = version
     v=$1; slot="$STORE/versions/$v"
     git rev-parse -q --verify "refs/tags/$v" >/dev/null 2>&1 || { echo "error: no tag $v — refusing to restore" >&2; exit 2; }
     [ -d "$slot" ] || { echo "error: no slot $slot" >&2; exit 2; }
-    foreign=$(_foreign_programs "$slot")
+    foreign=$(_foreign_programs "$slot"); fwhy="bin/cycc is $foreign"
+    # The report calls a slot with a damaged bin/cycc BAD, and this would have made it an x86_64 one, OK from then on.
+    [ -n "$foreign" ] || { foreign=$(_foreign_beside "$slot"); fwhy="$foreign, and bin/cycc is no program"; }
     if [ -n "$foreign" ]; then
-        echo "error: the programs of $slot are no x86_64 Linux ones (bin/cycc is $foreign), and --restore writes only those: refusing to restore, nothing was changed. On the machine they are for: cyriusly install $v" >&2
+        echo "error: the programs of $slot are no x86_64 Linux ones ($fwhy), and --restore writes only those: refusing to restore, nothing was changed. On the machine they are for: cyriusly install $v" >&2
         exit 2
     fi
     echo "restoring $slot from tag $v"
