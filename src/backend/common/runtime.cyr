@@ -1588,7 +1588,7 @@ fn _ECORO_REFUSE(S, what, wlen): i64 {
 }
 fn _ECORO_NO_VEC(S): i64 {
     return _ECORO_REFUSE(S,
-      "a SIMD local in an `async fn` is not supported yet (its locals live in the coroutine frame)", 91);
+      "a vector from a call, or one passed to a fn compiled in place, in an `async fn` is not supported yet (its locals live in the coroutine frame)", 141);
 }
 fn _ECORO_NO_PAIR(S): i64 {
     return _ECORO_REFUSE(S,

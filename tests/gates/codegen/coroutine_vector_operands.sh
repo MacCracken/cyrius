@@ -157,7 +157,7 @@ syscall(60, e);
 EOF
 
 # ── the programs of R ────────────────────────────────────────────────────────────────────
-NOVEC='a SIMD local in an `async fn` is not supported yet'
+NOVEC='a vector from a call, or one passed to a fn compiled in place, in an `async fn` is not supported yet'
 RPROGS='made2 far2 lost2 short2 both2 made4 far4 lost4 short4'
 # rprog <name>: stdin, between the head and a main that forces f(2) twice
 rprog() {
@@ -291,7 +291,7 @@ fn wipe(p, by): i64 { var i = 0; while (i < by) { store64(p + i, 0); i = i + 8; 
 #inline
 fn addv(d, a, b, n): i64 { f64v_add(d, a, b, n); return 0; }
 # Long enough to stay calls: a fn with a vector parameter that is short is replayed at its call, and such a replay in a
-# coroutine is refused by name everywhere but on Windows ("a SIMD local in an `async fn` is not supported yet").
+# coroutine is refused by name everywhere but on Windows (NOVEC, above).
 fn take2(k, v: f64v2, j, w: f64v2): i64 {
     var i = 0; var t = 0;
     while (i < 2) { store64(&GD + i * 8, load64(&v + i * 8)); store64(&GD + 16 + i * 8, load64(&w + i * 8)); i = i + 1; }

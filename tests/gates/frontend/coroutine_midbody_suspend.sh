@@ -193,7 +193,7 @@ async fn simd(C): i64 { var v: f64v2 = f64v2_make(1, 2); var s = await nopark();
 fn main(): i64 { alloc_init(); syscall(60, 0); return 0; }
 var e = main();
 EOF
-refuse "a SIMD local in a coroutine" "SIMD local"
+refuse "a call's vector result in a coroutine" "a vector from a call, or one passed to a fn compiled in place, in an .async fn. is not supported yet"
 # 6.8.4 — a struct of 9 to 16 bytes that a call gives back comes in two registers, and the fn that stores the pair writes
 # the stack frame, which is gone after a suspend: without the refusal the program below computes a wrong value, silently.
 cat > "$T/r.cyr" <<EOF
