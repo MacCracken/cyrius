@@ -11,3 +11,9 @@ event_loses_its_data lib/syscalls_linux_common.cyr _lc_epoll_event_new "epoll_ev
 timerspec_first_is_the_interval lib/syscalls_linux_common.cyr _lc_timerspec_new "store64(ts + 16, initial_sec);" => "store64(ts + 16, interval_sec);" -> crossos/signal_timer_helpers.tcyr "timerspec_new: the interval's seconds, then the first"
 drain_counts_nothing lib/syscalls_linux_common.cyr _lc_timerfd_drain "if (n == 8) { return load64(&buf); }" => "" -> crossos/signal_timer_helpers.tcyr "timerfd_drain answers how often it fired"
 drain_answers_the_errno lib/syscalls_linux_common.cyr _lc_timerfd_drain "return 0;" => "return n;" -> crossos/signal_timer_helpers.tcyr "timerfd_drain of no descriptor is 0"
+# lib/args.cyr: argc() and argv(n) over the argument blob, of its Linux arm and of lib/args_win.cyr.
+argc_counts_the_bytes lib/args.cyr _args_blob_argc "if (load8(base + i) == 0) { count = count + 1; }" => "count = count + 1;" -> crossos/argv_past_last_argument.tcyr "B2 `p\\0`: argc() is 1"
+argc_counts_the_tail lib/args.cyr _args_blob_argc "return count;" => "if (blen > 0 && load8(base + blen - 1) != 0) { count = count + 1; }\n    return count;" -> crossos/argv_past_last_argument.tcyr "B4 `p\\0a` (no final NUL): argc() is 1"
+argv_answers_the_tail lib/args.cyr _args_blob_argv "        i = i + 1;\n    }\n    return 0;" => "        i = i + 1;\n    }\n    if (count == n) { return base + start; }\n    return 0;" -> crossos/argv_past_last_argument.tcyr "B2 argv(1) is 0 (it was the byte past the blob)"
+argv_takes_a_negative lib/args.cyr _args_blob_argv "    if (n < 0) { return 0; }\n" => "    if (n < 0) { return base; }\n" -> crossos/argv_past_last_argument.tcyr "P1 argv(-1) is 0"
+argv_starts_at_the_nul lib/args.cyr _args_blob_argv "start = i + 1;" => "start = i;" -> crossos/argv_past_last_argument.tcyr "B3 argv(1) is the empty last argument"
