@@ -20,8 +20,9 @@
 #            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board). (6.8.4) A kernel image has one `li tp, 0`
 #            too, in an entry of its own that turns the interrupts off (a loader may leave one enabled; no boot under
 #            QEMU shows it), reads no argc, and holds no `ecall`: the firmware would take it. Neither its
-#            system calls (by a literal, by a variable, an exit) nor its end write one. `asm { sret; }` is one word there,
-#            what a trap handler returns with
+#            system calls (by a literal, by a variable, an exit) nor its end write one. Its entry stores a0 and a1 in the
+#            globals `_sbi_a0` and `_sbi_a1`, declared above the program's first statement or below it, and stores
+#            nothing in a program without them. `asm { sret; }` is one word there, what a trap handler returns with
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
 #            constants; frames up to 70,000 bytes, nought to twenty parameters; branches, loops, a deep tail call; jumps,
 #            calls and conditions over more than 1 MiB) print what the same source prints on x86_64: as built, with --pie, and with
@@ -63,6 +64,8 @@
 # mutant: kernel_thread_pointer_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: a kernel image:"
 # mutant: kernel_interrupts_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x10401073);   # csrw sie, zero\n" => "" -> "image: a kernel image:"
 # mutant: kernel_end_calls_the_firmware src/backend/riscv64/emit.cyr EEXIT "    if (L64(S + 0x18FCA0) == 1) { return _rv_halt(S); }" => "" -> "image: a kernel image:"
+# mutant: kernel_registers_not_stored src/backend/riscv64/fixup.cyr FIXUP "        _rv_k_park(S, _rv_k_regs, \"_sbi_a0\", 7);\n" => "" -> "image: a0 and a1 in a kernel image's globals (above)"
+# mutant: kernel_registers_named_too_early src/backend/riscv64/emit.cyr EKERNEL_START "    _rv_k_regs = GCP(S);\n" => "    if (_find_gvar_by_name(S, \"_sbi_a0\", 7) >= 0) { _rv_k_regs = GCP(S); }\n" -> "image: a0 and a1 in a kernel image's globals (below)"
 # mutant: sret_is_mret src/backend/riscv64/emit.cyr _asm_rv_word "return 0x10200073;" => "return 0x30200073;" -> "image: asm { sret; }"
 # mutant: kernel_entry_reads_the_stack src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    if (L64(S + 0x18FCA0) != 0) { return 0; }" => "" -> "image: a kernel image:"
 # CHANGELOG [6.8.1]
@@ -218,6 +221,28 @@ make_ kern plain || true
 od -An -v -tx4 -w4 "$T/kern.plain" | tr -d ' ' | awk '{ n[$1]++ } END { print n["00000213"] + 0, n["00013283"] + 0, n["00000073"] + 0, n["00100073"] + 0, n["10401073"] + 0 }' > "$T/kw"
 [ "$(cat "$T/kw")" = "1 0 0 4 5" ] && ok "image: a kernel image: tp starts 0, no argc is read, four ebreaks and no ecall, the interrupts off" \
     || bad "image: a kernel image: how many 'li tp, 0', 'ld t0, 0(sp)', ecall, ebreak and 'csrw sie, zero': $(cat "$T/kw"), want 1 0 0 4 5 (ebreak: two literal numbers, a variable one, and the stub's own for poll; csrw: the entry's and the four loops', its own, the stub's, the exit's and the end's)"
+# The entry's two stores stand behind the loop that clears .bss (its last word is `j -12`). Each is followed to its
+# global: what the file has there is that global's own value, 11 or 22.
+D='var _sbi_a0: i64[1] = {11};\nvar _sbi_a1: i64[1] = {22};\n'
+printf "kernel;\n${D}var n = 3;\nn = n + 1;\n" > "$T/above.cyr"
+printf "kernel;\nvar n = 3;\nn = n + 1;\n$D" > "$T/below.cyr"
+printf 'kernel;\nvar n = 3;\nn = n + 1;\n' > "$T/without.cyr"
+for p in above below without; do
+    make_ $p plain || continue
+    od -An -v -tx4 -w4 "$T/$p.plain" | tr -d ' ' | awk '
+        function hex(h,   i, v) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
+        function store(k,   s, lo) {   # the auipc t0 and the sd at words k and k + 1
+            if (w[k] == "00000013" && w[k + 1] == "00000013") return "nothing"
+            s = hex(w[k + 1]); lo = int(s / 33554432) * 32 + int(s / 128) % 32; if (lo > 2047) lo -= 4096
+            if (w[k] !~ /297$/ || s % 128 != 35 || int(s / 4096) % 256 != 43) return w[k] " " w[k + 1]   # sd .., ..(t0)
+            return "a" (int(s / 1048576) % 32 - 10) " at " hex(w[k + (hex(substr(w[k], 1, 5)) * 4096 + lo) / 4])
+        }
+        { w[NR] = $1 } $1 == "ff5ff06f" { at = NR + 1 }
+        END { print at ? store(at) ", " store(at + 2) : "no entry" }' > "$T/pk"
+    if [ $p = without ]; then want='nothing, nothing'; else want='a0 at 11, a1 at 22'; fi
+    [ "$(cat "$T/pk")" = "$want" ] && ok "image: a0 and a1 in a kernel image's globals ($p): $want" \
+        || bad "image: a0 and a1 in a kernel image's globals ($p): $(cat "$T/pk"), want $want"
+done
 printf 'kernel;\n#naked\nfn h(): i64 { asm { sret; } }\nvar a = &h;\n' > "$T/sret.cyr"
 if make_ sret plain; then
     n=$(od -An -v -tx4 -w4 "$T/sret.plain" | grep -c '10200073' || true)

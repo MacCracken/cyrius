@@ -732,13 +732,16 @@ fn _rv_halt(S): i64 {
 #   tp      0, no thread block: OpenSBI leaves an address of its own there, and lib/thread_local.cyr would use it
 #   sp      the top of the image's own stack
 #   .bss    zero: a loader of the image alone reserves the room and clears nothing
-# Then a0 and a1 go into `_sbi_a0` and `_sbi_a1`, when the program declares them (lib/sbi.cyr does). It is the landing's
-# first code because those two are in .bss.
+# Then a0 and a1 go into `_sbi_a0` and `_sbi_a1`, when the program declares them (lib/sbi.cyr does): behind the
+# clearing, for a global may be in .bss, and in front of everything that could read them. A declaration below the
+# program's first statement has not been read yet when this is written, so the two stores are left without an address
+# here, and FIXUP gives each its global (`_rv_k_park`).
 #
 # ⛔ `_rv_k_la` is the code offset of the first of three address pairs that belong to no global. They have no entry in
 # the fixup table: FIXUP fills them in from this offset once the data is laid out (`_rv_k_patch`). So a pass that moves
 # code must move this offset too, or the entry's own words are written over. CHANGELOG [6.8.4]
 var _rv_k_la = 0;
+var _rv_k_regs = 0;   # the code offset of the two stores; read as FIXUP begins, before a pass could move code
 fn EKERNEL_START(S): i64 {
     if (L64(S + 0x18FCA0) != 1) { return 0; }
     EW(S, 0x0100006F);   # j 16                          over the loop
@@ -759,16 +762,12 @@ fn EKERNEL_START(S): i64 {
     EW(S, 0x0002B023);   # sd zero, 0(t0)
     EW(S, 0x00828293);   # addi t0, t0, 8
     EW(S, 0xFF5FF06F);   # j -12
-    _rv_k_park(S, "_sbi_a0", 7, 10);
-    return _rv_k_park(S, "_sbi_a1", 7, 11);
-}
-# The register `rs` into global `name`, when the program declares it. In t0, the address.
-fn _rv_k_park(S, name, n, rs): i64 {
-    var vi = _find_gvar_by_name(S, name, n);
-    if (vi < 0) { return 0; }
-    RECFIX(S, vi);
-    EW(S, _rv_u(0x17, 5, 0));
-    return _rv_store(S, 3, rs, 5, 0);
+    _rv_k_regs = GCP(S);
+    EW(S, 0x00000297);   # auipc t0, 0
+    EW(S, 0x00A2B023);   # sd a0, 0(t0)
+    EW(S, 0x00000297);   # auipc t0, 0
+    EW(S, 0x00B2B023);   # sd a1, 0(t0)
+    return 0;
 }
 
 # The entry sp ([sp] = argc, argv, NULL, envp) into the stdlib's anchor `_args_sp0`, as a Linux executable's first

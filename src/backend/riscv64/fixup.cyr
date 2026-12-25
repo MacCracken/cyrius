@@ -212,6 +212,10 @@ fn FIXUP(S): i64 {
     if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop
     var cp = (GCP(S) + 7) & (0 - 8);
     SCP(S, cp);
+    if (L64(S + 0x18FCA0) == 1) {
+        _rv_k_park(S, _rv_k_regs, "_sbi_a0", 7);
+        _rv_k_park(S, _rv_k_regs + 8, "_sbi_a1", 7);
+    }
     var entry = _entry_base(S);
     var dbase = _rv_dbase(S, cp);
     _wx_dbase_frozen = dbase;   # EMITELF writes the segment at the address patched here, never a re-derived one
@@ -321,6 +325,20 @@ fn _rv_k_patch(S, data): i64 {
     _rv_patch_la(_rv_k_la, _rv_k_top(data) - _rv_k_la);
     _rv_patch_la(_rv_k_la + 8, _rv_k_file(data) - _rv_k_la - 8);
     return _rv_patch_la(_rv_k_la + 16, _rv_k_bss_end(data) - _rv_k_la - 16);
+}
+# The entry's store at code offset `coff` gets the global `name`, now that every declaration has been read. A program
+# that has no such global gets two nops there. CHANGELOG [6.8.4]
+fn _rv_k_park(S, coff, name, n): i64 {
+    var vi = _find_gvar_by_name(S, name, n);
+    if (vi < 0) {
+        store32(_codebuf_base + coff, 0x00000013);
+        store32(_codebuf_base + coff + 4, 0x00000013);
+        return 0;
+    }
+    var cp = GCP(S);
+    SCP(S, coff);
+    RECFIX(S, vi);
+    return SCP(S, cp);
 }
 # Firmware and U-Boot jump to the first byte loaded, and QEMU too: it reads an ELF's lowest load address and not its
 # e_entry. So the image starts with an instruction, and what an ELF needs in front stays out of its segment. The
