@@ -69,7 +69,7 @@
 #   MV2 `_vec_ann_list` without its nested-`Vec` arm -> V2 nest, V3 nest
 #   MV3 `_param_type_step` without its check -> V1, V2 / V3 par and ppar, V4b, V7 (the forks' parameter)
 #   MV4 `_pty_name` without its check -> V2 / V3 pppar and cb
-#   MV5 `_vec_elem_ok` answering 1 -> V1, every V2, V4c, V4f, V4g, V4h, V6, V7
+#   MV5 `_vec_elem_ok` answering 1 -> V1, every V2, V4c, V4f, V4h, V6, V7
 #   MV6 `_vec_tok_err` silent -> V1, every V3, V4a, V4b, V4e, V4i (review), V7
 #   MV7 `_gen_ann_sid` without its check -> V1, V2 / V3 loc, gz, gp, nest, szof and gen, V4a, V4c-V4h, V6, V7
 #   MV8 `_vec_ann_vn` answering -1 (the message drops the name) -> V1, V2 / V3 loc, gz, gp, nest and gen, V4a,
@@ -285,8 +285,8 @@ refused1 v4e "expected a Vec element type for 'v', got u128" "V4e: u128 (the fie
 printf 'fn f(): i64 {\n    var v: Vec<i8x> = 0;\n    return 3;\n}\nsyscall(60, f());\n' > "$T/v4f.cyr"
 refused1 v4f "unknown type 'i8x' as the Vec element of 'v'" "V4f: a scalar-name prefix"
 if grep -qF "'i8x' is not 'i8' - a type name must match whole" "$T/v4f.err"; then ok "V4f: and its prefix note"; else bad "V4f: no prefix note"; fi
-printf 'var G: Vec<Later> = 0;\nstruct Later { a; }\nsyscall(60, 0);\n' > "$T/v4g.cyr"
-refused1 v4g "type 'Later' is declared after its use; declare it above the first use" "V4g: a declaration-zone global's element declared below (as \`var G: Later\`)"
+printf 'var G: Vec<Later> = 0;\nstruct Later { a; }\nsyscall(60, load64(&G) + 5);\n' > "$T/v4g.cyr"
+exits v4g 5 "V4g: a declaration-zone global's element declared below (as \`var G: Later\`; 6.8.4, D8)"
 printf 'fn f(): i64 {\n    var a: Vec<nope1> = 0;\n    var b: Vec<nope2> = 0;\n    return 3;\n}\nsyscall(60, f());\n' > "$T/v4h.cyr"
 build v4h
 n=$(grep -c "^error" "$T/v4h.err")

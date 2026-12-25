@@ -695,7 +695,7 @@ fn PARSE_GVAR_ARR(S, noff, sti, ew, sgn, eb): i64 {
     var vc = _gv_fold(S, vc0, sti);   # 6.6.6: a redeclaration reuses the global's slot
     _gav_set(S, vc, _gai_ann(S, sti));   # 6.7.17 (D103): an array of vectors
     _ann_refd_bind_g(S, vc);   # 6.8.2: a refused element type's stand-down is this global's
-    SLVAR(S, vc);
+    _gv_slvar_at(S, vc, sti);
     # v6.6.4: stamp visibility here too. PARSE_GVAR_REG returns into this fn BEFORE its
     # own `_GVAR_VIS` (whose comment claims to be "the one point EVERY global var
     # reaches"), so a top-level array in a `private` file was never private — readable

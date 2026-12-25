@@ -1,13 +1,14 @@
 #!/bin/sh
 # Gate: one scope declares a name once, and a name is the innermost declaration's, whatever declares it: a `var`, a
 # destructure, a `stack` array, a const, a closure's parameter (the user's D2 of 6.8.2, 2026-12-23;
-# docs/development/issues/archived/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md).
+# docs/development/issues/archived/2026-12-23-a-destructure-may-declare-a-name-its-scope-already-has.md). A block written
+# outside every fn is such a scope too (6.8.4's D3, 2026-12-25).
 #
 # THE DEFECTS. `var y = 7; var a, y = pr();`, `var z, z = pr();` and `const y = 7; stack var y[3];` compiled with no message,
 # the later one read. At top level a `var` after the first statement took a const's name, and a destructure or an array
 # an enum constant's. A closure's own names were compared with the consts of the fn around it as if in one scope: its
 # parameter read the const, its own `var` was refused, its own const outlived it. No `var` in a top-level block hid a
-# const of a block around it.
+# const of a block around it. Through 6.8.3 a second `var` in a top-level block was a new variable, as at plain top level.
 #
 # ROWS (each program's exit status and every error and warning line it gets)
 #   F  the filed programs
@@ -18,9 +19,12 @@
 #      an #inline fn, a lambda in the right-hand side
 #   N  what follows the refusal keeps its own error, and the refusal gives way to the right-hand side's
 #   Z  the declaration zone, the statements after it, a top-level block
+#   B  a top-level block declares a name once, by a `var` or a destructure: the filed programs, each kind of block, each
+#      kind of declaration, a `switch` and an `@unsafe { }` in one (they open no scope), what the refusal leaves alone
 #   T  a top-level name is a const or a global; an array or a destructure over an enum constant
 #   S  a const and the names of the scopes in and around its own: blocks, closures, top level
-#   O  still allowed: an inner block, a loop variable, a second top-level `var`, the re-assignment
+#   O  still allowed: an inner block, a loop variable, a second top-level `var`, the re-assignment; for a top-level block
+#      too, and a `switch` and an `@unsafe { }` outside every block
 # Each runs on every target this box can run and is compiled for the two Macs. The values on real hardware:
 # tests/tcyr/crossos/names_of_nested_scopes.tcyr.
 #
@@ -33,7 +37,7 @@
 # mutant: any_depth src/frontend/parse/decl/receive.cyr _dt_scope_has "if (GLDEP(S, li) != GSDEP(S)) { return 0; }" => "" -> "O1 "
 # mutant: const_unasked src/frontend/parse/decl/receive.cyr _dt_scope_has "if (_lc_dup_ix(S, noff) >= 0) { return 1; }" => "" -> "D6 "
 # mutant: no_value_said_twice src/frontend/parse/decl/receive.cyr _dt_dup "if (PEEKT(S) != 4) { return 0; }" => "" -> "Z8 "
-# mutant: not_in_sync src/frontend/parse/decl/receive.cyr _dt_dup_say "if (p0 == 0) { _pair_sync_ti = sv; }" => "_pair_sync_ti = 0 - 1;" -> "N1 "
+# mutant: not_in_sync src/frontend/parse/decl/receive.cyr _dt_dup_say "if (p0 == 0) { _pair_sync_ti = sv; }" => "_pair_sync_ti = 0 - 1;" -> "N7 "
 # mutant: stack_unasked src/frontend/parse/stmt.cyr _stmt_stack_var "_lc_var_dup(S, stk_noff);" => "" -> "F3 "
 # mutant: zone_unasked src/frontend/parse/decl/gvar.cyr PARSE_GVAR_REG "_dt_dup_say(S, _dt_dup(S, noff));" => "" -> "Z1 "
 # mutant: zone_latch_kept src/frontend/parse/fn/def.cyr _tl_var1 "if (_ended_in_sync(S, ti) == 1) { _panic = 0; }" => "" -> "Z7 "
@@ -55,6 +59,13 @@
 # mutant: block_const_over_var src/frontend/parse/fn/const_eval.cyr _lc_dup_check "elif (_gvs_in(S, name, GSDEP(S)) == 1) { dup = 1; }" => "" -> "S4 "
 # mutant: context_reads_the_block src/frontend/parse/fn/const_eval.cyr _var_here "return _gvs_in(S, noff, 1);" => "return 0;" -> "S18 "
 # mutant: context_reads_the_capture src/frontend/parse/fn/const_eval.cyr _var_here "if (_cl_snap_find(S, noff) >= 0) { return 1; }" => "" -> "S19 "
+# mutant: block_unasked src/common/util.cyr _blk_has "return _gvs_in(S, noff, GSDEP(S));" => "return 0;" -> "B1 "
+# mutant: block_around_it_too src/common/util.cyr _blk_has "_gvs_in(S, noff, GSDEP(S))" => "_gvs_in(S, noff, 1)" -> "O7 "
+# mutant: closure_asks_the_block src/common/util.cyr _blk_has "if (GINFN(S) == 1) { return 0; }" => "" -> "O11 "
+# mutant: block_destructure_unasked src/frontend/parse/decl/receive.cyr _dt_scope_has "if (_blk_has(S, noff) == 1) { return 1; }" => "" -> "B2 "
+# mutant: block_var_unasked src/frontend/parse/decl/var.cyr _var_stmt "dup = _blk_has(S, TOKVAL(S, k));" => "" -> "B1 "
+# mutant: block_said_first src/frontend/parse/decl/var.cyr _var_stmt "    PARSE_VAR(S);\n    if (dup == 1) {" => "    if (dup == 1) { STI(S, k); ERRDUPVAR(S); STI(S, k - 1); }\n    PARSE_VAR(S);\n    if (dup == 2) {" -> "B21 "
+# mutant: block_cursor_left src/frontend/parse/decl/var.cyr _var_stmt "        STI(S, e);\n" => "" -> "B22 "
 # mutant: closure_ends_the_block src/frontend/parse/fn/const_eval.cyr _lc_enter "_gvs_lo = _gvs_lo + GSDEP(S) + 1;" => "" -> "S17 "
 set -u
 G=one_declaration_per_scope
@@ -185,6 +196,7 @@ row N3 "a for header's step, body and the statement after it" no "2:50 dup|2:71 
 row N4 "a block in a closure of the right-hand side" no "3:47 dup|3:125 zz" "${AL}fn ap(g): (i64, i64) { return (callptr(g, 1), 2); }\nfn f(): i64 { var n = 0; var aa = 1; var bbb, aa = ap(|x| { var c = 1; if (x > 0) { return c; } return 2; }); n = 2; return zz; }\n$R"
 row N5 "no right-hand side: that is the error" no "error:<source>:1:34: expected '=', got ';'" "fn f(): i64 { var a = 1; var b, a; return a; }\n$R"
 row N6 "no call on the right: that is the error" no "error:<source>:1:37: multi-value destructure needs a call on the right-hand side" "fn f(): i64 { var a = 1; var b, a = 5; return a; }\n$R"
+row N7 "... in a statement that begins with a (" no "4:47 dup|5:7 zz" "${P}struct M { q; }\nimpl M { fn o(self, x: i64): i64 { return x; } }\nfn f(): i64 { var m = M { 1 }; var a = 1; var a, c = pr();\n(m).o(zz); return c; }\n$R"
 
 echo "Z. top level: the declaration zone, after the first statement, a block"
 row Z1 "one list in the zone" no "2:8 dup" "${P}var z, z = pr();\nsyscall(60, z);\n"
@@ -196,6 +208,31 @@ row Z6 "pub" no "2:12 dup" "${P}pub var z, z = pr();\nsyscall(60, z);\n"
 row Z7 "two in the zone, and the next declaration's error" no "2:8 dup|3:8 dup|4:9 zz" "${P}var z, z = pr();\nvar w, w = pr();\nvar k = zz;\nsyscall(60, z);\n"
 row Z8 "no right-hand side: that is the error" no "error:<source>:1:9: expected '=', got ';'" "var z, z;\nsyscall(60, z);\n"
 row Z9 "after the first statement, the next one's error" no "3:8 dup|4:5 zz" "${P}${Q}var z, z = pr();\nq = zz;\nsyscall(60, z);\n"
+
+echo "B. a top-level block"
+row B1 "the filed program" no "1:48 dup" 'var q = 1; q = 2; if (q == 2) { var y = 7; var y = 3; q = y; } syscall(60, q);\n'
+row B2 "a destructure's second name over a var" no "3:33 dup" "${P}${Q}if (q == 2) { var y = 7; var a, y = pr(); q = y; }\nsyscall(60, q);\n"
+row B3 "... its first, its third" no "4:30 dup|5:36 dup" "${P}${P3}${Q}if (q == 2) { var y = 7; var y, a = pr(); q = y; }\nif (q == 2) { var y = 7; var a, b, y = p3(); q = y; }\nsyscall(60, q);\n"
+row B4 "a var over a destructure's name" no "3:36 dup" "${P}${Q}if (q == 2) { var a, y = pr(); var y = 7; q = y; }\nsyscall(60, q);\n"
+row B5 "a for body over its header's variable" no "2:48 dup" "${Q}for (var y = 0; y < 2; y = y + 1) { q = 3; var y = 5; q = y; }\nsyscall(60, q);\n"
+row B6 "an elif, an else" no "2:48 dup|2:79 dup" "${Q}if (q == 1) { } elif (q == 2) { var y = 7; var y = 3; } else { var y = 7; var y = 3; }\nsyscall(60, q);\n"
+row B7 "a while, a loop, a do" no "2:33 dup|3:23 dup|4:21 dup" "${Q}while (q == 2) { var y = 7; var y = 3; q = y; }\nloop { var y = 7; var y = 3; q = y; break; }\ndo { var y = 7; var y = 3; q = y; } while (q == 2);\nsyscall(60, q);\n"
+row B8 "a for-in body, a block of its own, a match arm" no "2:32 dup|3:18 dup|4:35 dup" "${Q}for i in 0..2 { var y = 7; var y = 3; q = y; }\n{ var y = 7; var y = 3; q = y; }\nmatch (q) { 2 => { var y = 7; var y = 3; q = y; } _ => { q = 0; } }\nsyscall(60, q);\n"
+row B9 "an arm's payload" no "4:32 dup" "enum E: union { V(i64); W(i64); }\n${Q}var e: E = V(3);\nmatch e { V(y) => { q = 1; var y = 5; q = y; } W(b) => { q = b; } }\nsyscall(60, q);\n"
+row B10 "each kind of declaration" no "3:34 dup|4:39 dup|5:37 dup|6:38 dup|7:36 dup|8:34 dup|9:47 dup" "struct S { a; b; }\n${Q}if (q == 2) { var y: i64[2]; var y: i64[4]; }\nif (q == 2) { var y = S { 1, 2 }; var y = S { 3, 4 }; }\nif (q == 2) { var y: i64 = (1); var y = (1, 2); }\nif (q == 2) { var y = |a| a + 1; var y = 2; }\nif (q == 2) { var y: [u8] = 0; var y: [u8] = 0; }\nif (q == 2) { var y: u8 = 7; var y: f64 = 3.0; }\nif (q == 2) { var y: u128 = 1; var k = 2; var y = &k; }\nsyscall(60, q);\n"
+row B11 "a second and a third time" no "2:30 dup|2:41 dup" "${Q}if (q == 2) { var y = 7; var y = 3; var y = 4; q = y; }\nsyscall(60, q);\n"
+row B12 "a block in a block, over its own alone" no "2:43 dup" "${Q}if (q == 2) { var y = 7; { var y = 2; var y = 3; q = y; } }\nsyscall(60, q);\n"
+row B13 "... and the one around it, after it" no "2:45 dup" "${Q}if (q == 2) { var y = 7; { var y = 2; } var y = 3; q = y; }\nsyscall(60, q);\n"
+row B14 "two unbraced cases of a switch in it" no "2:73 dup" "${Q}if (q == 2) { switch (q) { case 1: var y = 7; q = y; break; case 2: var y = 3; q = y; break; } }\nsyscall(60, q);\n"
+row B15 "a case and the block after the switch" no "2:60 dup" "${Q}if (q == 2) { switch (q) { case 2: var y = 7; q = y; } var y = 3; q = y; }\nsyscall(60, q);\n"
+row B16 "a braced case of a switch outside every block" no "2:39 dup" "${Q}switch (q) { case 2: { var y = 7; var y = 3; q = y; } }\nsyscall(60, q);\n"
+row B17 "an @unsafe block in it" no "2:40 dup" "${Q}if (q == 2) { var y = 7; @unsafe { var y = 3; q = y; } }\nsyscall(60, q);\n"
+printf 'mod us;\nvar q = 1; q = 2;\nif (q == 2) { var y = 7; var y = 3; q = y; }\n' > mb.cyr
+row B18 "a block of a file below a mod" no "mb.cyr:3:30 dup" 'include "mb.cyr"\nsyscall(60, 0);\n'
+row B19 "the next statement's own error" no "2:30 dup|2:41 zz|3:5 zt" "${Q}if (q == 2) { var y = 7; var y = 3; q = zz; }\nq = zt;\nsyscall(60, q);\n"
+row B20 "the statement's error in sync, and the name" no "2:30 dup|2:34 zz" "${Q}if (q == 2) { var y = 7; var y = zz; q = y; }\nsyscall(60, q);\n"
+row B21 "no value: that is the error" no "error:<source>:2:34: unexpected ';'" "${Q}if (q == 2) { var y = 7; var y = ; q = y; }\nsyscall(60, q);\n"
+row B22 "an initializer over two lines, and a closure" no "4:5 dup|6:5 dup" "${Q}if (q == 2) {\nvar y = 7;\nvar y = 1 +\n    2;\nvar y = |a| { var b = a; return b; };\n}\nsyscall(60, q);\n"
 
 echo "T. a const or a global; an enum constant"
 row T1 "a destructure's second name over a const, in the zone" no "3:8 top" "${P}${C}var a, y = pr();\nsyscall(60, y);\n"
@@ -246,11 +283,19 @@ row O3 "a loop variable's name, in the body" 6 - "${P}fn f(): i64 { var s = 0; f
 row O4 "the re-assignment" 21 - "${P}fn f(): i64 { var y = 7; var a = 0; a, y = pr(); return y * 10 + a; }\n$R"
 row O5 "a second top-level var" 2 - "${P}var y = 7;\nvar a, y = pr();\nsyscall(60, y);\n"
 row O6 "... after the first statement" 2 - "${P}${Q}var y = 7;\nvar a, y = pr();\nsyscall(60, y);\n"
-row O7 "... in a block, as a second var there" 23 - "${P}${Q}var r = 0;\nif (q == 2) { var y = 7; var a, y = pr(); r = y; }\nif (q == 2) { var y = 7; var y = 3; r = r * 10 + y; }\nsyscall(60, r);\n"
+row O7 "... in a block inside a top-level one" 237 - "${P}${Q}var r = 0;\nif (q == 2) { var y = 7; { var a, y = pr(); r = y; } { var y = 3; r = r * 10 + y; } r = r * 10 + y; }\nsyscall(60, r);\n"
 row O8 "an #inline fn's names and its caller's" 98 - "${P}#inline\nfn h(x): i64 { var a, y = pr(); return x + y; }\nfn f(): i64 { var y = 7; var a = 1; var r = h(2); r = r + h(3); return r * 10 + y + a; }\n$R"
 row O9 "a generic's names and its caller's" 48 - "${P}fn h<T>(x: T): i64 { var a, y = pr(); return y; }\nfn f(): i64 { var y = 7; var a = 1; var r = h(2); r = r + h(3); return r * 10 + y + a; }\n$R"
+row O10 "a top-level block after another, and after one in it" 147 - "${Q}var r = 0;\nif (q == 2) { var y = 1; r = y; }\nif (q == 2) { { var y = 4; r = r * 10 + y; } var y = 7; r = r * 10 + y; }\nsyscall(60, r);\n"
+row O11 "a closure in a top-level block has its own names, in a block too" 136 - "${AL}${Q}if (q == 2) { var y = 1; var g = |x| { var y = 5; if (x > 0) { var y = 7; x = x + y; } return x + y; }; q = callptr(g, 1) * 10 + callptr(g, 0) + y; }\nsyscall(60, q);\n"
+row O12 "an #inline fn's and a generic's names, called from one" 15 - "#inline\nfn h(x): i64 { var y = x + 1; return y; }\nfn g<T>(x: T): i64 { var y = x + 2; return y; }\n${Q}if (q == 2) { var y = 1; q = h(1) + h(2) + g(1) + g(4) + y; }\nsyscall(60, q);\n"
+row O13 "for loops in a row, and a loop variable's name in a for-in body" 26 - "${Q}q = 0;\nif (q == 0) { for (var y = 0; y < 2; y = y + 1) { q = q + 1; } for (var y = 0; y < 2; y = y + 1) { q = q + 1; } for y in 0..3 { var y = 5; q = q + y; } var y = 7; q = q + y; }\nsyscall(60, q);\n"
+row O14 "braced cases of a switch in a top-level block" 3 - "${Q}if (q == 2) { switch (q) { case 1: { var y = 7; q = y; break; } case 2: { var y = 3; q = y; break; } } }\nsyscall(60, q);\n"
+row O15 "two unbraced cases of a switch outside every block" 3 - "${Q}switch (q) { case 1: var y = 7; q = y; break; case 2: var y = 3; q = y; break; }\nsyscall(60, q);\n"
+row O16 "an @unsafe block outside every block" 34 - "${Q}@unsafe { var y = 7; var y = 3; q = y; }\nvar y = 4;\nsyscall(60, q * 10 + y);\n"
+row O17 "a global's and an enum constant's name in a top-level block" 38 - "enum E { k = 7; }\nvar y = 5;\n${Q}if (q == 2) { var y = 3; var k = 8; q = y * 10 + k; }\nsyscall(60, q + (y - 5) * 100 + (k - 7) * 100);\n"
 
-if [ "$GATE_ROWS" -lt 600 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 600)"; fi
+if [ "$GATE_ROWS" -lt 790 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 790)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: a scope declares a name once, and a name is its innermost declaration's$DRV_NOTYET_SAID"

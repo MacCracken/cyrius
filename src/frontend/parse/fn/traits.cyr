@@ -877,9 +877,9 @@ fn _tl_trait2(S): i64 {
 # name [<..>], a tuple `( Type, .. )`, `u128`, or `*fn( Type, .. ) [: Type]`. A grammar error is
 # reported even under `--syntax-only` (lint asks exactly that) and never holds the panic latch, so
 # every member of a file reports; an unknown name is `_tn_refuse`'s (silent under `--syntax-only`).
-# One report per member. A default that some impl INHERITS is skipped: PARSE_FN_DEF parses that one
-# whole for the impl (`_tr_defaults`), so its signature is checked there, and reported once.
-# CHANGELOG [6.7.8]
+# One report per member, but for a name its list declares twice (6.8.4): each is said, and the walk goes on. A
+# default that some impl INHERITS is skipped: PARSE_FN_DEF parses that one whole for the impl (`_tr_defaults`), so
+# its signature is checked there, and reported once. CHANGELOG [6.7.8]
 var _trs_bad = 0;   # the member being walked has reported (or stopped)
 # Member `fn` token `p` of trait `tx`: its `(` is token `op`, its `;` / body `{` token `q`.
 fn _tr_sig_check(S, tx, p, op, q): i64 {
@@ -987,14 +987,35 @@ fn _tr_dflt_inh(S, tx, m): i64 {
     }
     return 0;
 }
+# 6.8.4 (D6, the user, 2026-12-25): the parameter name at token `i`, refused when one before it in the member's list
+# has it (`_pl_dup`'s rule; a member's list takes no slots, so its names are kept in `_trs_pv`). CHANGELOG [6.8.4]
+var _trs_pv = 0;
+fn _trs_pname(S, i): i64 {
+    var noff = TOKVAL(S, i);
+    var k = vec_len(_trs_pv) - 1;
+    while (k >= 0) {
+        if (STREQ(S, vec_get(_trs_pv, k), noff) == 1) {
+            var sv = GTI(S);
+            STI(S, i);
+            _pl_dup_say(S, noff, 0 - 1);
+            STI(S, sv);
+            k = 0;
+        }
+        k = k - 1;
+    }
+    vec_push(_trs_pv, noff);
+    return noff;
+}
 # The parameter list from token `i` (just past its `(`): the token after its `)`.
 fn _trs_params(S, i, q): i64 {
+    if (_trs_pv == 0) { _trs_pv = vec_new(); }
+    vec_truncate(_trs_pv, 0);
     if (TOKTYP(S, i) == 11) { return i + 1; }
     while (_trs_bad == 0) {
         if (TOKTYP(S, i) == 112) { i = i + 1; }   # `...`: the last
         else {
             if (TOKTYP(S, i) != 2) { return _trs_err(S, i, 2); }
-            var pn = TOKVAL(S, i);
+            var pn = _trs_pname(S, i);
             i = i + 1;
             if (TOKTYP(S, i) == 49) { i = _trs_type(S, i + 1, q, " for parameter ", pn); }
             if (_trs_bad == 1) { return i; }

@@ -676,6 +676,20 @@ var r = add(20, 22);   # r = 42
   `u8`) and did not wrap. A suspending `async fn`'s (a coroutine's) is narrowed too (6.7.17, the user's decision
   D27, 2026-10-22): `async fn st1(y: u8)` given `0x1FF` reads 255 after its `await`, and an `i16` `y += 1` of
   32767 is -32768. ⚠ Through 6.7.16 a coroutine's narrow parameter held the caller's whole word (511, 32768).
+- **A parameter list names each parameter once** (6.8.4, the user's decision D6, 2026-12-25): a fn's, a method's (`self`
+  counts), a closure's, a trait member's. The second one is an error at its name; `_` is a name like any other, so
+  `fn f(_, _)` is refused and `fn f(_a, _b)` is not. An inner list may use the name again: a closure's parameter hides
+  its fn's. Through 6.8.3 each compiled and the last one was read:
+
+  ```text
+  error:<source>:1:9: parameter 'y' is declared twice in 'f'
+      fn f(y, y): i64 { return y; }
+              ^
+  ```
+
+  A closure's and a trait member's end at `is declared twice` (a default that an impl inherits is said as that impl's
+  method: `in 'S.m'`). Two type parameters of one name (`fn f<T, T>(y: T)`)
+  still compile.
 - Forward calls work (functions can call functions defined later). The call reads the callee's whole
   signature wherever the structs it names are declared (6.7.15): a struct parameter (by value or `*S`)
   or a struct return (`: S`, `: *S`, `: Box<S>`) whose struct is declared BELOW the fn — directly, or
@@ -1209,6 +1223,13 @@ written (6.7.16; through 6.7.15 the parser took the `y` for the `{`, the enclosi
 invented *expected '}', got end of file* followed — as it did after a header left mid-way, `if (y b) { .. }`). A
 `defer`, `@unsafe` or `asm` with no `{` (`defer y = 4;`, `asm ) ..`) is refused once the same way and its one
 statement is skipped (6.7.20; through 6.7.19 the rest of the fn was read as its body).
+A `match` arm is braced as well: `2 => q = 5;`, and an arm with no `=>`, is refused once and the next arm is read (6.8.4;
+through 6.8.3 the arms below were read as its statements, and the rest of the fn as arms). A head with no body at all,
+`{ if (c) }`, leaves the `}` to the block it closes (6.8.4).
+
+A statement refused inside itself ends at its own `;`: the statement after it is parsed and reports its own error (6.8.4;
+through 6.8.3 `var y = ;` hid the error of a `q = zz;` below it, and the `}` of a `{ .. }` block below it ended the fn: *return
+outside a fn body*).
 
 ### `loop` and `do … while` (6.7.5)
 
@@ -1821,14 +1842,31 @@ fields — use positional*), but a `Str` field is one handle slot, not a nested 
 `V { a, 1 }` does, with the same `Str` field checks (6.7.17, the user's decision D21, 2026-10-22; through 6.7.16 it
 was refused as a nested field).
 
-**A literal may stand above its struct (6.8.2).** In the declaration section `var g = Foo { 1, 2, 3 };` may come before
-`struct Foo { a: i64; b: i64; c: i64; }` — in the same file, or in one included further down — as a literal in a fn may.
-`g` is that struct for everything that reads it. So for a struct the literal's type arguments name: `var b = Box<Pt> { 5, 6,
-2 };` may stand above `Box`, `Pt` or both. A type named anywhere else in the declaration section is still declared above
-its use: `var g: Foo = Foo { 1, 2, 3 };` and `var p: *Foo = 0;` above the struct are `type 'Foo' is declared after its use;
-declare it above the first use`, and so is an array of it (`var a: Foo[2];`), in its own words. ⚠ Through 6.8.1 such a
-global was one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed element
-was stored over the globals beside it, and `g.b` was *no struct type in scope for 'g'*.
+**A global may stand above the struct it names (its literal since 6.8.2, its type since 6.8.4).** In the declaration
+section a global may come before the struct, in the same file or in one included further down, as a literal in a fn may:
+
+```cyrius
+var g = Foo { 1, 2, 3 };
+var h: Foo = g;
+var p: *Foo = &g;
+var a: Foo[2];
+struct Foo { a: i64; b: i64; c: i64; }
+```
+
+Each is what it is below the struct, for everything that reads it: its size, the step of `p + 1`, its fields and its errors;
+and the initializers run in the order they are written. So for any type that holds the name: `**Foo`, `Box<Pt>` above `Box`,
+`Pt` or both, `Vec<Foo>`, `*fn(Foo): i64`, and an inline enum with its constructor (`var e: E = V(3);` above
+`enum E: union { V(i64); W(); }`; the user's decision D8, 2026-12-25). A name that is a type where it stands keeps that
+meaning: above the program's own `struct Result`, `*Result` points at the built-in one (`p + 1` steps 8), and
+`var g: f64v2 = 5;` above a `struct f64v2` is a vector global, refused. An untyped copy of a float field, `var e = g.x;`
+between `var g = Foo { .. };` and `struct Foo { x: f64; .. }`, is a word for the declarations of `e` below it and an f64 for
+the code, as through 6.8.3: `var e = 5;` may follow it, `var e: f64 = 2.0;` may not. With the type of `g` written, or the
+copy below the struct, it is an f64 for both, and it is the other way round. Two uses still need the struct above them: a
+by-value struct field (`struct H { f: Foo; }`) and `sizeof(Foo)` in the size of an array whose element does not name `Foo`
+(`i64[sizeof(Foo)]`; `Foo[sizeof(Foo)]` compiles). ⚠ Through 6.8.3 such a type was `type
+'Foo' is declared after its use; declare it above the first use`, an array's in its own words. Through 6.8.1 such a literal
+made a global of one 8-byte word: a literal of constants crashed the compiler from three words on, one with a computed
+element was stored over the globals beside it, and `g.b` was *no struct type in scope for 'g'*.
 
 The elements are separated by commas; a trailing comma is allowed (`Point { 10, 20, }`). A missing
 comma is one error at the second element, in either form and every position (6.7.15, the user's
@@ -4365,9 +4403,9 @@ fn demo(): i64 {
 - **A member's signature is parsed (6.7.8)** where the trait declares it, with a `fn` definition's
   grammar and messages, whether or not an impl uses it: the parameters (`name`, `name: Type`, `...`),
   their types, the return type, then `;` or the body. Junk (`fn sh(self, n + foo bar): i64;`), a type
-  name that names nothing, or a stray token before the `;` is an error — in a required member and in
-  a default every impl overrides alike (a default an impl inherits is parsed as that impl's method; the body of one
-  no impl inherits is read for its syntax, 6.7.17 — see *Generic Functions*).
+  name that names nothing, a parameter named twice (6.8.4), or a stray token before the `;` is an error — in a
+  required member and in a default every impl overrides alike (a default an impl inherits is parsed as that impl's
+  method; the body of one no impl inherits is read for its syntax, 6.7.17 — see *Generic Functions*).
   ⚠ Before 6.7.8 only the parameter count was read; the rest compiled unread. The impl's own check
   compares its parameter count and its return type (above). A member's return is held to a fn's return set: `fn a(self):
   Vec<i64>;` (or a bare `: Vec`) is *type 'Vec' cannot be a fn return type* and `fn n(self): u128;` is *`u128` is
@@ -4883,8 +4921,9 @@ q, r = divmod(20, 3);           # q = 6, r = 2 — re-assigns existing variables
 #   var r = 0; var q, r = divmod(10, 3);      → error: duplicate variable   (write `var q = 0; q, r = divmod(10, 3);`)
 #   var t, a = f(); var t, b = g();           → error: duplicate variable   (`var t2, b = g();`, or `{ var t, b = g(); .. }`)
 #   var _, _ = divmod(10, 3);                 → error: duplicate variable
-# At top level outside every fn a second declaration of a name starts a new variable, or is the one global's (*Declaring a
-# global twice*), as a second `var` does; one list naming a variable twice is refused there too.
+# A block written outside every fn is such a scope too (6.8.4, § *A top-level block scopes its `var`s*). At top level, outside
+# every fn and block, a second declaration of a name starts a new variable, or is the one global's (*Declaring a global
+# twice*), as a second `var` does; one list naming a variable twice is refused there too.
 
 # ⚠ Parens are REQUIRED on the return and FORBIDDEN on the bind:
 #   return a, b;        → error: expected ';', got ','
@@ -5291,6 +5330,11 @@ switch (cmd) {
     default: { result = 0; }
 }
 ```
+
+The braces of a **case body** open a scope; the `switch`'s own do not. What an unbraced case declares belongs to what stands
+around the `switch`: the cases below it and the code after the `switch` see the name (its value is there only when that case
+ran), and two unbraced cases that declare one name declare it twice — `duplicate variable` in a fn and in a top-level block
+(6.8.4). Give each case its braces. A `match` arm always has its own.
 
 ## Derive Accessors
 
@@ -10066,7 +10110,8 @@ type on one is refused at its `:`, once per parameter — `|m: i64| m + 1` is ``
 parameters are untyped — drop `: T` ``, as `|a, b = 1|` is `a closure's parameters take no
 defaults`. Through 6.7.13 a type there was `expected unknown, got ':'`, then the type parsed as
 the body (`undefined variable 'i64'`), and a nested literal beside an enclosing `m` was
-refused for a capture of it as well (6.7.14).
+refused for a capture of it as well (6.7.14). Two parameters of one name (`|y, y|`, `|_, _|`) are
+`parameter 'y' is declared twice` (6.8.4; see *Functions*).
 
 A closure literal is also a legal top-level initializer, including the `{ block }`
 form. Call it with `fncallN` or `callptr`, inside a function or at top level: since
@@ -11633,9 +11678,10 @@ var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting val
   the later, constant definition — never 0.
 
 After the first top-level statement a `var` is a statement, and redeclaring a name
-there starts a **new** variable for the code after it (a fresh buffer of the new
-size, for an array); code before it — including fns defined earlier — keeps the
-earlier one. A top-level const's name is not free for it (§ *Constants*).
+there, outside every block, starts a **new** variable for the code after it (a fresh
+buffer of the new size, for an array); code before it — including fns defined earlier —
+keeps the earlier one. A top-level const's name is not free for it (§ *Constants*). In a
+block the second declaration is refused (6.8.4, the section below).
 
 ⚠ Before 6.6.6 the redeclaration was given a second storage slot, and the first
 declaration's value landed in the slot nothing read: `var a = 5; var b = a; var a = 5;`
@@ -11644,8 +11690,9 @@ set `b` to **0**, silently, and with `var a = 7` it was still 0 under the warnin
 ### A top-level block scopes its `var`s (6.6.6)
 
 A `var` declared inside a **top-level block** — the body of an `if` / `elif` / `else` /
-`while` / `for` / `switch` written outside every function — belongs to that block and is
-gone at its `}`, exactly like a `var` in a function body:
+`while` / `loop` / `do` / `for`, a `match` arm, a braced `case` body or a plain `{ }` written
+outside every function — belongs to that block and is gone at its `}`, exactly like a `var` in
+a function body:
 
 ```
 var limit = 1;
@@ -11687,6 +11734,27 @@ undefined name was reported at the token after it — here the `)` at 5:14, in `
 
 The note accompanies **every** form of the reference — a plain read, an assignment,
 `&t`, an index `t[0]`, and a struct-field read or write (`t.a`, `t.a = 1`).
+
+**Such a block declares a name once** (6.8.4, the user's decision of 2026-12-25), as a function body does. A second `var` of a
+name the block has already is *duplicate variable*, reported at the name; so is a name of a destructure, and a `var` in a
+`for` body over its header's. Assign to the first one (`y = 3;`), or rename the second:
+
+```
+var q = 1;
+q = 2;
+if (q == 2) {
+    var y = 7;
+    # var y = 3;          # error: duplicate variable
+    { var y = 3; q = y; } # a block inside may use the name again
+    q = q + y;            # 10
+}
+```
+
+A **`switch`** and an **`@unsafe { }`** open no scope, in a function or outside one: what an unbraced `case` or an `@unsafe`
+block declares belongs to the block around it. So two unbraced `case` bodies that declare one name, in a `switch` inside such
+a block, are refused; a `case` body in braces has its own scope. Outside every block nothing changed: there a second `var`
+starts a new variable, in a `switch` or an `@unsafe { }` too. Through 6.8.3 each of these compiled, and every later read was
+the second variable's.
 
 ⚠ **This is a deliberate language change, made by the maintainer on 2026-09-19.** Before
 6.6.6 a top-level block's `var` registered a *global*: the name stayed visible after the

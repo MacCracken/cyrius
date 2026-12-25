@@ -107,7 +107,7 @@
 # mutant: M-ARR src/frontend/parse/decl/array.cyr _arr_name_ebytes "if (_declared_later(S, noff, 40, 101) == 0) { _arr_refd_mark(S, ti); }" => "" -> "sb_loc_arr: its one line"
 # mutant: M-ARB src/frontend/parse/decl/array.cyr PARSE_ARRAY "_ann_refd_bind_l(S, sa_named);" => "" -> "sb_inner: its one line"
 # mutant: M-CAP src/frontend/parse/expr/subscript.cyr _sub_refd "if (k == 2) { ix = 0 - 1000000 - ix; }" => "" -> "sb_capture: its one line"
-# mutant: M-LST src/frontend/parse/decl/static_init.cyr _gai_decl "if (k <= 0) { n = 0 - 1; }" => "if (k == 0) { n = 0 - 1; }" -> "sb_later: its one line"
+# mutant: M-LST src/frontend/parse/decl/static_init.cyr _gai_decl "if (k <= 0) { n = 0 - 1; }" => "if (k == 0) { n = 0 - 1; }" -> "sb_dz_arr: its one line"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || { echo "FAIL: type_name_refused: cannot cd to $ROOT"; exit 1; }
@@ -198,7 +198,8 @@ refused as_prefix     '#assert sizeof(i8zz) == 1, "x";\nsyscall(60, 0);\n' "unkn
 refused field_unknown 'struct S { a: Nonexist; }\nsyscall(60, 0);\n' "unknown type 'Nonexist' for struct field 'a'"
 refused field_prefix  'struct S { a: i8x; }\nsyscall(60, 0);\n' "unknown type 'i8x' for struct field 'a'"
 refused arr_unknown   "${FN}    var a: Nonexist[3];\n    return 0;\n}\nsyscall(60, f());\n" "unknown array element type 'Nonexist'"
-refused dz_late_struct 'var g: Late = 0;\nstruct Late { a; b; }\nsyscall(60, 0);\n' "type 'Late' is declared after its use"
+runs dz_late_struct    'var g: *Late = 0;\nstruct Late { a; b; }\ng = g + 1;\nsyscall(60, g);\n' 16   # 6.8.4 (D8): a zone global may name it
+refused dz_late_size   'var g: i64[sizeof(Late)];\nstruct Late { a; b; }\nsyscall(60, 0);\n' "type 'Late' is declared after its use"
 refused loc_vec_hint  "${FN}    var a: Vecx = 0;\n    return a;\n}\nsyscall(60, f());\n" "note: 'Vecx' is not 'Vec' - a type name must match whole"
 # 6.7.14 (the user's decision D15 (a), 2026-10-16): a `var` annotation that is no type at all — a number, an operator,
 # a string — is refused by name at its token, once, in a fn, in the declaration zone and after the first statement,
@@ -680,7 +681,7 @@ alone sb_dz_num    'var a: 5[2];\na[1] = 5;\nsyscall(60, a[1]);\n' "1:8: expecte
 alone sb_pp_arr    'var q = 1;\nq = 2;\nvar a: Zork[2] = { 1, 2, 3, 4 };\na[1] = 5;\nsyscall(60, a[1]);\n' "3:8: unknown array element type 'Zork'"
 alone sb_capture   'fn f(): i64 { var a: Zork[2]; var h = |x| x + a[1]; return callptr(h, 3); }\nsyscall(60, f());\n' "1:22: unknown array element type 'Zork'"
 alone sb_gen       'fn f<T>(x: T): i64 { var a: Zork[2]; a[1] = 5; return a[1]; }\nsyscall(60, f(1) + f<i32>(2));\n' "1:29: unknown array element type 'Zork'"
-alone sb_later     'var a: Foo[2] = { 1, 2, 3, 4 };\nstruct Foo { x; y; }\nsyscall(60, 0);\n' "1:8: array element type 'Foo' is declared after the array; declare it above the array"
+alone sb_later     'var a: Foo[2] = { 1, 2, 3, 4 };\nstruct Foo { x; y; }\nsyscall(60, 0);\n' "1:8: an initializer list for an array of 'Foo' is not supported; store the elements explicitly (a list fills integer, bool, enum, pointer, u128, f64 and f32 elements)"
 alone sb_next      'var a: Zork[2];\nsyscall(60, a[1] + nope);\n' "1:8: unknown array element type 'Zork'|error:<source>:2:20: undefined variable 'nope' (missing include or enum?)"
 alone sb_inner     'fn f(): i64 { var a: Zork[2]; if (1 == 1) { var a[2]; a[0] = 1; } return a[1]; }\nsyscall(60, f());\n' "1:22: unknown array element type 'Zork'|error:<source>:1:56: $NB"
 alone sb_other_fn  'fn f(): i64 { var a: Zork[2]; return a[1]; }\nfn g(): i64 { var a[2]; return a[1]; }\nsyscall(60, f());\n' "1:22: unknown array element type 'Zork'|error:<source>:2:33: $NB"

@@ -96,10 +96,20 @@
 #       U52 - U54, U56, U57 an if-expression's branch with no `}` ends the same way; U55 U58 the controls
 #       U59 U60 an open `{` in a generic nothing calls is refused, though the reading of its body says nothing of it
 #   I   6.8.2: the resync stops at an `impl`, a `trait` and a `union`: it ran on to the `for` of `impl T for R {` and read a
-#       loop; I4 I5 the controls
+#       loop; I4 I5 the controls; I7 I8 the same past a loop's header and after a line with no `;` (6.8.4: Q ends the others)
 #       C3 C4 (6.8.2): a const's open `(` ran on past every error below
 #   N   6.8.2: an open `(` leaves the statement's `;` and an if's `{`: in another `(` (N1, N2)
 #       N3 - N6 a tuple's (N4: the compiler never ended); N7 U51 a `,` below is no tuple's
+#   Q   6.8.4: a statement refused inside itself ends at its own `;` (`_ended_at_semi`, src/frontend/parse/pair_check.cyr): the
+#       resync ran on through the next statement, whose error was lost (Q2 Q3 Q5), or into a block, whose `}` ended the fn
+#       (Q1 Q4); Q6 Q7 the controls, a `;` typed for a `,` or an operand; Q8 a `;` before a `match`'s `{` (`_blk_skip_body`)
+#   H   6.8.4: a `match` arm with no `{` (H1 H2 H5), no `=>` (H3 H4) or no body (H6) is refused once and the next arm is read
+#       (`_arm_open`, src/frontend/parse/switch.cyr): the arms below were its statements, the rest of the fn its arms
+#   J   6.8.4: a head with no body before its block's `}` leaves that brace (`_blk_body`, src/frontend/parse/ctrl.cyr): the
+#       file ran out of them ("expected '}', got end of file")
+#   L   6.8.4: an array declaration with no `]`, size or brackets keeps the next statement's error
+#   O   6.8.4: a statement with no `=` and an open `(` ends (`_stmt_rest_skip`, src/frontend/parse/assign.cyr): it ran to the
+#       end of the file, every fn below it with it; O3 the control
 #
 # On the parent (f6f0aaf44) RED: S2 V1-V6 (the keyword or `}` stepped: `zz` lost, "return outside a fn body", "fn 'g'
 # is defined inside fn 'f'"); K green. On bc51aa5c6 (before `_resync_close`) RED: B1 B2 (the stray `{`'s `}` closed the
@@ -179,14 +189,28 @@
 # mutant: comma_below src/frontend/parse/expr/wide.cyr _tup_lit_stray "if (u >= 0) { if (_tup_uc == 0) { return 0; } }" => "" -> "U51 "
 # mutant: tuple_brace_open src/frontend/parse/expr/wide.cyr _tup_unclosed "if (br != 0) { b = b - _br_left(S, k, br); }" => "" -> "U51 "
 # mutant: list_replayed src/frontend/parse/decl/static_init.cyr _gai_eval "if (_gai_open(S, ti, t) == 1) { return 1; }" => "if (_gai_open(S, ti, t) == 1) { return 0; }" -> "U31 "
-# mutant: resync_at_for src/common/util.cyr _sync_kw_at "if (t == 77 || t == 167 || t == 101) {" => "if (t == 77) {" -> "I2 "
+# mutant: resync_at_for src/common/util.cyr _sync_kw_at "if (t == 77 || t == 167 || t == 101) {" => "if (t == 77) {" -> "I8 "
 # mutant: resync_at_any_union src/common/util.cyr _sync_kw_at "if (GTLINE(S, k) > GTLINE(S, k - 1)) { return 1; }" => "return 1;" -> "I5 "
-# mutant: resync_after_semi src/common/util.cyr _sync_kw_at "if (TOKTYP(S, k - 1) == 5) { return 1; }" => "" -> "I6 "
+# mutant: resync_after_semi src/common/util.cyr _sync_kw_at "if (TOKTYP(S, k - 1) == 5) { return 1; }" => "" -> "I7 "
 # mutant: const_paren_deep src/frontend/parse/fn/const_eval.cyr _cst_skip_decl "if (t == 13) { d = d + 1; }" => "if (t == 13 || t == 10) { d = d + 1; }" -> "C3 "
 # mutant: paren_takes_semi src/frontend/parse/expr/wide.cyr _paren_step "if (PEEKT(S) != 11) {" => "if (PEEKT(S) == 0 - 1) {" -> "N1 "
 # mutant: paren_takes_brace src/frontend/parse/expr/wide.cyr _paren_step " || PEEKT(S) == 13" => "" -> "N2 "
 # mutant: tuple_runs_on src/frontend/parse/expr/wide.cyr _tup_lit_stray "if (u >= 0) {\n        STI(S, u);" => "if (u < 0 - 1) {\n        STI(S, u);" -> "N3 "
 # mutant: tuple_type_first src/frontend/parse/types/ptr.cyr _tup_open_init "    if (_tup_unclosed(S, eq + 1) < 0) { return 0; }\n" => "    if (eq > 0) { return 0; }\n" -> "N5 "
+# mutant: own_semi_runs_on src/frontend/parse/pair_check.cyr _stmt_resync "if (_ended_at_semi(S, before) == 1) { _panic = 0; return 0; }" => "" -> "Q1 "
+# mutant: semi_of_an_argument src/frontend/parse/pair_check.cyr _ended_at_semi "if (_closes_after(S, e + 1) == 1) { return 0; }" => "" -> "Q6 "
+# mutant: semi_of_an_operand src/frontend/parse/pair_check.cyr _ended_at_semi "if (_stmt_begins(TOKTYP(S, e + 1)) == 0) { return 0; }" => "" -> "Q7 "
+# mutant: header_braces_left src/frontend/parse/ctrl.cyr _blk_skip_body "if (TOKTYP(S, GTI(S) + 1) != 13) { STI(S, GTI(S) + 1); return 0; }" => "STI(S, GTI(S) + 1); return 0;" -> "Q8 "
+# mutant: arm_steps_a_token src/frontend/parse/switch.cyr _arm_open "return _blk_open(S, p0, he);" => "if (he < 0) { ERR_EXPECT(S, 13); }\n    STI(S, GTI(S) + 1);\n    return 1;" -> "H1 "
+# mutant: arm_latch_kept src/frontend/parse/switch.cyr _arm_open "if (PEEKT(S) == 13) { he = GTI(S); }" => "" -> "H3 "
+# mutant: arm_arrow_unsought src/frontend/parse/switch.cyr _arm_open "STI(S, _arm_arrow(S, GTI(S)));" => "" -> "H4 "
+# mutant: body_takes_the_brace src/frontend/parse/ctrl.cyr _blk_body "if (PEEKT(S) == 14) { return 0; }" => "" -> "J1 "
+# mutant: do_said_twice src/frontend/parse/ctrl.cyr PARSE_DO "elif (GTI(S) != bt) {" => "else {" -> "J3 "
+# mutant: bracket_steps_semi src/frontend/parse/decl/array.cyr PARSE_ARRAY "_expect_step(S, 29);" => "if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); } STI(S, GTI(S) + 1);" -> "L1 "
+# mutant: stack_size_steps_semi src/frontend/parse/stmt.cyr _stmt_stack_var "_expect_step(S, 1); " => "if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); } STI(S, GTI(S) + 1);" -> "L2 "
+# mutant: rest_in_a_paren src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p <= 0) {" -> "O2 "
+# mutant: rest_past_a_keyword src/frontend/parse/assign.cyr _stmt_rest_skip "if (t == 15 || t == 32) { kw = 0; }" => "kw = 0;" -> "O1 "
+# mutant: rest_stops_in_a_pair src/frontend/parse/assign.cyr _stmt_rest_skip "if (p <= 0 || _closes_after(S, GTI(S) + 1) == 0) {" => "if (p >= 0) {" -> "O3 "
 # mutant: tuple_no_keyword src/frontend/parse/expr/wide.cyr _tup_unclosed "_br_end(S, k, t) == 1" => "t == 5" -> "N6 "
 #
 # Legs: x86_64, aarch64 and cx (their compilers built from this tree's src) and PE (CYRIUS_TARGET_WIN=1) — the
@@ -1243,6 +1267,17 @@ trait T { fn n(self): i64; }
 '"$UG" "error:<source>:5:13: unexpected ';'
 error:<source>:5:15: an \`impl\` declaration must come before the first top-level statement (line 4)
 error:<source>:6:22: $UZ"
+row I7 "an impl after a \`do\` loop's open \`(\`, on its line" 'struct R { a; }
+trait T { fn n(self): i64; }
+'"$UL"'do { k = 0; } while (k > 0 ; impl T for R { fn n(self): i64 { return 1; } }
+'"$UG" "error:<source>:5:28: expected ')', got ';'
+error:<source>:5:30: an \`impl\` declaration must come before the first top-level statement (line 4)
+error:<source>:6:22: $UZ"
+row I8 "a trait after a statement with no \`;\`" "$UL"'var p = 1 2
+trait T { fn n(self): i64; }
+'"$UG" "error:<source>:3:11: expected ';', got number 2
+error:<source>:4:1: a \`trait\` declaration must come before the first top-level statement (line 2)
+error:<source>:5:22: $UZ"
 row I4 "control: an error in a \`: union\` enum's list, and one in an impl's header" 'enum E: union { A(i64; B; }
 struct R { a; }
 impl R 5 { fn n(self): i64 { return 1; } }
@@ -1318,8 +1353,236 @@ fn f(): i64 {
 error:<source>:5:12: $UY
 error:<source>:7:22: $UZ"
 
-# The corpus floor: 153 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
-[ $((pass + fail)) -ge 613 ] || bad "floor: $((pass + fail)) row-legs ran (floor 613) - rows or legs were lost"
+# ---- Q H J L O: 6.8.4, each with two more statements' own errors (`yy`, `zz`) below the one it is about
+UGF='fn g(): i64 { return zz; }
+syscall(60, f() + g());
+'
+row Q1 "no value, then a block" 'fn f(): i64 {
+    var q = 2;
+    var y = ; { q = yy; }
+    return q;
+}
+'"$UGF" "error:<source>:3:13: unexpected ';'
+error:<source>:3:21: $UY
+error:<source>:6:22: $UZ"
+row Q2 "no value, then a statement" 'fn f(): i64 {
+    var q = 2;
+    q = ;
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:3:9: unexpected ';'
+error:<source>:4:9: $UY
+error:<source>:7:22: $UZ"
+row Q3 "a call with no \`)\`, then a statement" 'fn f(): i64 {
+    var q = 2;
+    q = h(q ;
+    q = yy;
+    return q;
+}
+fn h(a): i64 { return a; }
+'"$UGF" "error:<source>:3:13: expected ')', got ';'
+error:<source>:4:9: $UY
+error:<source>:8:22: $UZ"
+row Q4 "a const, a builtin store and a deref store" 'fn f(): i64 {
+    var q = 2;
+    const c = ; { q = yy; }
+    store64(&q, ; { q = yy; }
+    var p = &q;
+    *p = ; { q = yy; }
+    return q;
+}
+'"$UGF" "error:<source>:3:15: not a compile-time expression: a const context takes literals, consts, enum constants, sizeof, const fn calls and arithmetic
+error:<source>:3:23: $UY
+error:<source>:4:17: unexpected ';'
+error:<source>:4:25: $UY
+error:<source>:6:10: unexpected ';'
+error:<source>:6:18: $UY
+error:<source>:9:22: $UZ"
+row Q5 "a literal with no \`}\`, then a statement" 'struct P { a; b; }
+fn f(): i64 {
+    var q = 2;
+    var p = P { 1, 2;
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:4:21: expected '}', got ';'
+error:<source>:5:9: $UY
+error:<source>:8:22: $UZ"
+row Q6 "control: a \`;\` for a \`,\` among arguments is one error" 'fn h(a, b): i64 { return a + b; }
+fn f(): i64 {
+    var q = 2;
+    h(q; q);
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:4:8: expected ')', got ';'
+error:<source>:5:9: $UY
+error:<source>:8:22: $UZ"
+row Q7 "control: a \`;\` for an operand is one error" 'fn f(): i64 {
+    var q = 2;
+    q = ; + 2;
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:3:9: unexpected ';'
+error:<source>:4:9: $UY
+error:<source>:7:22: $UZ"
+row Q8 "a \`;\` in a header before the \`{\`" 'fn f(): i64 {
+    var q = 2;
+    match (q; { 1 => { q = 3; } }
+    return yy;
+}
+'"$UGF" "error:<source>:3:13: expected ')', got ';'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row H1 "an arm with no brace, the next arm and what follows" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => q = 5; _ => { q = yy; } }
+    return yy;
+}
+'"$UGF" "error:<source>:3:22: expected '{', got identifier 'q'
+error:<source>:3:40: $UY
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row H2 "the default with none" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => { q = 5; } _ => return yy; }
+    return q;
+}
+'"$UGF" "error:<source>:3:38: expected '{', got return
+error:<source>:3:45: $UY
+error:<source>:6:22: $UZ"
+row H3 "no \`=>\`, and half of one" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 { q = 1 +; } 3 = { q = yy; } _ { q = yy; } }
+    return q;
+}
+'"$UGF" "error:<source>:3:19: expected '=', got '{'
+error:<source>:3:28: unexpected ';'
+error:<source>:3:36: expected '>', got '{'
+error:<source>:3:42: $UY
+error:<source>:3:50: expected '=', got '{'
+error:<source>:3:56: $UY
+error:<source>:6:22: $UZ"
+row H4 "a token before the \`=>\`" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 3 => { q = yy; } _ => { q = yy; } }
+    return q;
+}
+'"$UGF" "error:<source>:3:19: expected '=', got number 3
+error:<source>:3:30: $UY
+error:<source>:3:47: $UY
+error:<source>:6:22: $UZ"
+row H5 "a payload's arm with no brace" 'enum E: union { V(i64); W(i64); }
+fn f(): i64 {
+    var q = 2;
+    var e: E = V(3);
+    match e { V(x) => q = x; W(y) => { q = y + yy; } }
+    return q;
+}
+'"$UGF" "error:<source>:5:23: expected '{', got identifier 'q'
+error:<source>:5:48: $UY
+error:<source>:8:22: $UZ"
+row H6 "an arm with no body at all" 'fn f(): i64 {
+    var q = 2;
+    match (q) { 2 => }
+    return yy;
+}
+'"$UGF" "error:<source>:3:22: expected '{', got '}'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row J1 "an if with no body before the \`}\`" 'fn f(): i64 {
+    var q = 2;
+    { if (q) }
+    return yy;
+}
+'"$UGF" "error:<source>:3:14: expected '{', got '}'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row J2 "... an else, a while, the two for loops" 'fn f(): i64 {
+    var q = 2;
+    { if (q) { } else }
+    { while (q) }
+    { for (var i = 0; i < 2; i = i + 1) }
+    { for i in 0..2 }
+    return yy;
+}
+'"$UGF" "error:<source>:3:23: expected '{', got '}'
+error:<source>:4:17: expected '{', got '}'
+error:<source>:5:41: expected '{', got '}'
+error:<source>:6:21: expected '{', got '}'
+error:<source>:7:12: $UY
+error:<source>:9:22: $UZ"
+row J3 "... a do: once" 'fn f(): i64 {
+    var q = 2;
+    { do }
+    return yy;
+}
+'"$UGF" "error:<source>:3:10: expected '{', got '}'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row J4 "... the last statement of a fn" 'fn f(): i64 { var q = 2; if (q) }
+'"$UGF" "error:<source>:1:33: expected '{', got '}'
+error:<source>:2:22: $UZ"
+row L1 "an array with no \`]\`, then a statement" 'fn f(): i64 {
+    var q = 2;
+    var b[3 ;
+    q = yy;
+    var c: i64[3 ; { q = yy; }
+    return q;
+}
+'"$UGF" "error:<source>:3:13: expected ']', got ';'
+error:<source>:4:9: $UY
+error:<source>:5:18: expected ']', got ';'
+error:<source>:5:26: $UY
+error:<source>:8:22: $UZ"
+row L2 "a stack array with no \`]\`, no size, no brackets" 'fn f(): i64 {
+    var q = 2;
+    stack var b[8 ;
+    q = yy;
+    stack var c[ ;
+    q = yy;
+    stack var d;
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:3:19: expected ']', got ';'
+error:<source>:4:9: $UY
+error:<source>:5:18: expected number, got ';'
+error:<source>:6:9: $UY
+error:<source>:7:16: expected '[', got ';'
+error:<source>:8:9: $UY
+error:<source>:11:22: $UZ"
+row O1 "no \`=\` and an open \`(\`" 'fn f(): i64 {
+    var q = 2;
+    q is ((
+    return yy;
+}
+'"$UGF" "error:<source>:3:7: expected '=', got identifier 'is'
+error:<source>:4:12: $UY
+error:<source>:6:22: $UZ"
+row O2 "... then a statement with no keyword" 'fn f(): i64 {
+    var q = 2;
+    q is (q ;
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:3:7: expected '=', got identifier 'is'
+error:<source>:4:9: $UY
+error:<source>:7:22: $UZ"
+row O3 "control: a \`;\` in parentheses closed after it" 'fn f(): i64 {
+    var q = 2;
+    q is (q; q) + 3;
+    q = yy;
+    return q;
+}
+'"$UGF" "error:<source>:3:7: expected '=', got identifier 'is'
+error:<source>:4:9: $UY
+error:<source>:7:22: $UZ"
+
+# The corpus floor: 178 rows on four legs and one on aarch64 (CLAUDE.md: every gate carries one). A row or a leg lost reads RED.
+[ $((pass + fail)) -ge 713 ] || bad "floor: $((pass + fail)) row-legs ran (floor 713) - rows or legs were lost"
 echo "$G: $pass passed, $fail failed (legs: $LEGS)"
 [ "$fail" -eq 0 ] || exit 1
 exit 0

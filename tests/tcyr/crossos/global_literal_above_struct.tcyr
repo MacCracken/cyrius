@@ -1,9 +1,10 @@
-# global_literal_above_struct.tcyr — a struct literal in the declaration zone above the struct it names is the global it
-# is below it: the struct's size, its fields, and the globals beside it untouched.
+# global_literal_above_struct.tcyr — a declaration in the declaration zone above the struct its literal or its type names
+# is the global it is below it: the struct's size, its fields, and the globals beside it untouched.
 #
 # Through 6.8.1 such a global was an 8-byte word: a literal of constants crashed the compiler from three words on, a
-# computed one was stored over the globals beside it, and `g.field` was "no struct type in scope". The refusals and the
-# struct-first comparison: tests/gates/frontend/zone_literal_above_its_struct.sh. CHANGELOG [6.8.2]
+# computed one was stored over the globals beside it, and `g.field` was "no struct type in scope". Through 6.8.3 the
+# annotation was refused ("type 'Three' is declared after its use"). The refusals and the struct-first comparison:
+# tests/gates/frontend/zone_literal_above_its_struct.sh. CHANGELOG [6.8.2], [6.8.4]
 
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
@@ -41,6 +42,34 @@ var twice = Three { 4, 5, 6 };
 
 fn back(): Three { return three; }
 
+# ── the type written, 6.8.4 ──
+var a_lit: Three = Three { 7, 8, 9 };
+var a_copy: Three = three;
+var a_part: Pair = outer.m;
+var a_ptr: *Three = &three;
+var a_step: *Three = 0;
+var a_box: Box<Three> = Box<Three> { w(1), 2, 3, 4 };
+var a_hdl: Three = 0;
+var z4 = 0;
+var a_arr: Three[3];
+var z5 = 0;
+var a_nar: Tiny[5];
+var z6 = 0;
+var a_en: Shape = Side(6);
+var a_none: Shape = Empty();
+var a_fn: *fn(Three): i64 = 0;
+var a_vec: Vec<Three> = 0;
+var a_two: *Three = 0;
+var a_two: *Three = &twice;
+
+# ── an untyped copy of a float field, declared again: a word above the struct, a float below it ──
+var flt = Flt { 2.5, 7 };
+var f_num = flt.a;
+var f_num = 5;
+var f_last = flt.b;
+var f_last = flt.a;
+
+struct Flt { a: f64; b: i64; }
 struct One { a: i64; }
 struct Three { a: i64; b: i64; c: i64; }
 struct Ten { a; b; c; d; e; f; g; h; i; j; }
@@ -51,8 +80,11 @@ struct Outer { a: i64; m: Pair; z: i64; }
 struct Arr { w: i32[3]; n: i64; }
 struct Box<T> { v: T; n: i64; }
 struct Link { v: i64; next: *Link; }
+enum Shape: union { Side(i64); Empty(); }
 
 var copy: Three = three;
+var f_low = flt.a;
+var f_low: f64 = 3.5;
 
 fn sum3(t: Three): i64 { return t.a * 100 + t.b * 10 + t.c; }
 fn sum10(t: Ten): i64 { return t.a + t.e * 10 + t.j * 100; }
@@ -101,9 +133,53 @@ fn t_uses(): i64 {
     assert_eq(sum3(copy), 456, "stored whole");
     return 0;
 }
+fn fill(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        store8(p + i, 255);
+        i = i + 1;
+    }
+    return 0;
+}
+fn side(s: Shape): i64 {
+    match (s) {
+        Side(n) => { return n; }
+        Empty => { return 1; }
+    }
+    return 0;
+}
+fn t_typed(): i64 {
+    assert_eq(sum3(a_lit), 789, "a typed literal");
+    a_copy.b = 5;
+    assert_eq(sum3(a_copy) * 10 + three.b, 1532, "a typed copy is its own");
+    a_part.q = 9;
+    assert_eq(a_part.p * 100 + a_part.q * 10 + outer.m.q, 293, "a copy of a struct field");
+    assert_eq(a_ptr.c, 3, "a pointer to a global");
+    a_step = a_step + 1;
+    assert_eq(load64(&a_step), 24, "a pointer's step");
+    assert_eq(a_box.v.a * 10 + a_box.n, 24, "a generic, computed at startup");
+    a_hdl = &twice;
+    assert_eq(a_hdl.b, 5, "a handle");
+    fill(&a_arr, 72);
+    fill(&a_nar, 10);
+    assert_eq(z4 + z5 + z6, 0, "the zero words beside two arrays");
+    assert_eq(side(a_en) * 10 + side(a_none), 61, "an inline enum's constructors");
+    assert_eq(load64(&a_fn) + a_vec, 0, "a fn type and a list");
+    assert_eq(a_two.c, 6, "a pointer declared twice: the last");
+    return 0;
+}
+fn t_float(): i64 {
+    assert_eq(f_num, 5, "a float field's copy, then a number");
+    assert_eq(f64_to(f_last * 2.0), 5, "a word field's copy, then the float's");
+    assert_eq(f64_to(f_low * 2.0), 7, "a copy below the struct, then a typed one");
+    return 0;
+}
 
 test_group("a literal above its struct");
 t_values();
 t_beside();
 t_uses();
+t_float();
+test_group("a type above its struct");
+t_typed();
 var r = assert_summary();

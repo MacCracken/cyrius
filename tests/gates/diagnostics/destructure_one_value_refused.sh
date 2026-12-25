@@ -137,7 +137,9 @@
 #           statement after it keeps its own error (`var a, b = one(1);` then `n = two(3);` reported the first alone:
 #           the resync skipped a whole statement past the `;`). Every destructure refusal and the three "cannot take a
 #           field of the result of" ones (`_refuse_in_sync`); is_fname: the same for a read's "unknown field"; is_ctl: one
-#           statement still says one error. Measured: e88d88b2a -> RED 10, every row on the x86_64 and PE legs.
+#           statement still says one error. Measured: e88d88b2a -> RED 10, every row on the x86_64 and PE legs. Since 6.8.4
+#           a statement that stopped at its own `;` is over whatever it said, when what follows begins as most statements
+#           do (`_ended_at_semi`); after it a `(m).o(1);` still needs each refusal's own mark, so the rows have both.
 # mutant: M-IS1 src/frontend/parse/decl/receive.cyr _dt_arity_check "    if (p0 == 0) { if (_panic == 1) { _pair_sync_ti = GTI(S); } }" => "" -> "is_count (x86_64): the lines"
 # mutant: M-IS2 src/frontend/parse/decl/receive.cyr _dt_rhs_refuse "    _refuse_in_sync(S);" => "" -> "is_nocall (x86_64): the lines"
 # mutant: M-IS3 src/frontend/parse/expr/postfix.cyr _call_fld_err "    _refuse_in_sync(S);" => "" -> "is_field (x86_64): the lines"
@@ -652,12 +654,12 @@ lines7() {
 }
 S13='struct P3 { x; y; z; }\nstruct M { q; }\nfn M_o(self: M): i64 { return 1; }\nfn M_t(self: M): (i64, i64) { return (1, 2); }\nvar GP: P3 = P3 { 1, 2, 3 };\nfn mk(): P3 { return GP; }\nfn one(): i64 { return 1; }\nfn two(a: i64, b: i64): i64 { return a + b; }\nfn pr(): (i64, i64) { return (1, 2); }\nfn d(x, m: M): i64 { var n = 0; var c = 0;\n'   # 10 lines
 E13='return n; }\nsyscall(60, 0);\n'
-lines7 is_count "${S13}var a, b = two(1, 2);\nn = two(1);\nn, c = two(1, 2);\nn = two(1);\nvar e, f, g = pr();\nn = two(1);\nvar h, i = mk();\nn = two(1);\nn, c = mk();\nn = two(1);\n$E13" "11|12|13|14|15|16|17|18|19|20"
-lines7 is_nocall "${S13}var a, b = 5;\nn = two(1);\nn, c = 5;\nn = two(1);\nvar e, f = pr() + 1;\nn = two(1);\nvar g, h = m.o().zz();\nn = two(1);\n$E13" "11|12|13|14|15|16|17|18"
-lines7 is_field "${S13}n = m.o().zz;\nn = two(1);\nn = one().zz;\nn = two(1);\nn = pr().x;\nn = two(1);\nn = m.t().x;\nn = two(1);\nn = callptr(x, 3).k;\nn = two(1);\n$E13" "11|12|13|14|15|16|17|18|19|20"
+lines7 is_count "${S13}var a, b = two(1, 2);\n(m).o(1);\nn, c = two(1, 2);\nn = two(1);\nvar e, f, g = pr();\nn = two(1);\nvar h, i = mk();\nn = two(1);\nn, c = mk();\nn = two(1);\n$E13" "11|12|13|14|15|16|17|18|19|20"
+lines7 is_nocall "${S13}var a, b = 5;\n(m).o(1);\nn, c = 5;\nn = two(1);\nvar e, f = pr() + 1;\nn = two(1);\nvar g, h = m.o().zz();\nn = two(1);\n$E13" "11|12|13|14|15|16|17|18"
+lines7 is_field "${S13}n = m.o().zz;\nn = two(1);\nn = one().zz;\n(m).o(1);\nn = pr().x;\n(m).o(1);\nn = m.t().x;\nn = two(1);\nn = callptr(x, 3).k;\n(m).o(1);\n$E13" "11|12|13|14|15|16|17|18|19|20"
 lines7 is_ctl "${S13}n = two(one().k, pr().x);\nn = two(1);\nvar a, b = two(1, one().k);\nn = c;\n$E13" "11|12|13"
-S14='struct P3 { x; y; z; }\nstruct N { i: P3; nx: *N; k; }\nfn two(a: i64, b: i64): i64 { return a + b; }\nfn d(p: *N, g: N): i64 { var n = 0;\n'   # 4 lines
-lines7 is_fname "${S14}n = g.zz;\nn = two(1);\nn = g.i.zz;\nn = two(1);\ng.zz = 1;\nn = two(1);\np.nx.zz = 1;\nn = two(1);\ntwo(1, p.zz);\nn = two(1);\nif (p.zz == 1) { n = two(1); }\nn = two(1);\n$E13" "5|6|7|8|9|10|11|12|13|14|15|15|16"
+S14='struct P3 { x; y; z; }\nstruct N { i: P3; nx: *N; k; }\nfn N_o(self: N): i64 { return 1; } fn two(a: i64, b: i64): i64 { return a + b; }\nfn d(p: *N, g: N): i64 { var n = 0;\n'   # 4 lines
+lines7 is_fname "${S14}n = g.zz;\n(g).o(1);\nn = g.i.zz;\n(g).o(1);\ng.zz = 1;\nn = two(1);\np.nx.zz = 1;\nn = two(1);\ntwo(1, p.zz);\nn = two(1);\nif (p.zz == 1) { n = two(1); }\nn = two(1);\n$E13" "5|6|7|8|9|10|11|12|13|14|15|15|16"
 
 if [ "$rows" -lt 233 ]; then echo "FAIL: destructure_one_value_refused: only $rows rows ran (floor 233)"; exit 1; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: destructure_one_value_refused: $fails check(s) failed"; exit 1; fi

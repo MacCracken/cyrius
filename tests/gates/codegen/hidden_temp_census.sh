@@ -307,7 +307,10 @@ fi
 # globals — the counter band and the fn map — from `_cov_pass1` at the end of pass 1, mode on only:
 # top level, never inside a fn. Named nothing and SVDEAD (axis 1 exempts it by its `_cvi`), and
 # program-wide by design: one counter per fn for the whole process.
-VN_SPEC="PARSE_VAR:4 PARSE_GVAR_REG:1 _gv_reg8:1 PARSE_STRUCT_INIT:1 PARSE_GVAR_ARR:1 PARSE_ENUM_DEF:1 PARSE_ARRAY:1 _HTEMP:1 _HTNAMED:1 _gci_reg:1 _cst_record:1 _cst_reslot:1 _tup_greg:1 _dyn_vt_reg:1 _cov_greg:1"
+#
+# 6.8.4 (D8): `_zw_slot` (parse/decl/gvar.cyr) keeps the slot of a declaration-zone global that names a struct declared
+# below it, from pass 1's scan (`_tl_var1`) - top level only. PARSE_GVAR_REG writes the same slot when it is read.
+VN_SPEC="PARSE_VAR:4 PARSE_GVAR_REG:1 _gv_reg8:1 PARSE_STRUCT_INIT:1 PARSE_GVAR_ARR:1 PARSE_ENUM_DEF:1 PARSE_ARRAY:1 _HTEMP:1 _HTNAMED:1 _gci_reg:1 _cst_record:1 _cst_reslot:1 _tup_greg:1 _dyn_vt_reg:1 _cov_greg:1 _zw_slot:1"
 vn_attr=$(for f in $(find src/frontend src/common src/backend -name '*.cyr'); do
     awk '/^fn /{fn=$2; sub(/\(.*/,"",fn)} /S64\(_varn_base/{print fn}' "$f"
 done | sort | uniq -c | awk '{print $2":"$1}')

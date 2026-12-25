@@ -563,6 +563,37 @@ fn _cl_param_slot(S, noff): i64 {
     SSLICE_W(S, li, 0);
     return li;
 }
+# ⛔ 6.8.4 (D6, the user, 2026-12-25) — A PARAMETER LIST NAMES EACH PARAMETER ONCE. `fn f(y, y)`, a method's `(self,
+# self)` and `|y, y|` compiled and the last one was read. `noff`, the name at the cursor, is refused when an earlier
+# parameter has taken a slot of that name: the frame holds nothing else yet. `_` is a name like any other. `fi` is the
+# fn and `nti` its name's token, -1 a closure; a generic's instance reads its base's list, which is judged at the base,
+# under the fn's own name. CHANGELOG [6.8.4]
+fn _pl_dup(S, noff, fi, nti): i64 {
+    if (GFLC(S) == 0) { return 0; }   # the first
+    if (fi >= 0 && _inst_name != 0) { return 0; }
+    if (FINDLOCAL(S, noff) < 0) { return 0; }
+    return _pl_dup_say(S, noff, _pl_dup_fn(S, fi, nti));
+}
+# The fn's name as its source writes it (an `async fn f`'s body is the table's `f$impl`), -1 a closure's.
+fn _pl_dup_fn(S, fi, nti): i64 {
+    if (fi < 0) { return 0 - 1; }
+    if (_fn_async_impl(S, fi) == 1) { return TOKVAL(S, nti); }
+    return _fn_src_name(S, fi, L64(_fnt_names + fi * 8));
+}
+# The refusal at the cursor: once per token (each impl that inherits a trait's default reads the same list), the latch
+# put back, so the type after the name and the body keep their own errors; said in a never-called body's closure too.
+fn _pl_dup_say(S, noff, fnm): i64 {
+    if (_panic == 1) { return 0; }
+    if (_tn_once(S, GTI(S)) == 0) { return 0; }
+    if (fnm >= 0) { ERR_IDENT(S, "parameter ", noff, " is declared twice in ", fnm); }
+    else {
+        _unp_syn = 1;
+        ERR_IDENT(S, "parameter ", noff, " is declared twice", 0 - 1);
+        _unp_syn_off();
+    }
+    _panic = 0;
+    return 0;
+}
 # From token `q`, a refused parameter tail's end: the `,` or `|` at depth 0, the end of file, or an unmatched closer.
 # `ang` 1 (a type) counts `<` / `>` (`>>`, `>>>`) as brackets too, so `Map<K, V>` is one type; a default's value
 # (`ang` 0) does not, where `<` compares.

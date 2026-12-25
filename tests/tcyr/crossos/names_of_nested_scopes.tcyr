@@ -106,4 +106,22 @@ assert_eq(got, 17, "a block in a closure leaves it");
 if (q == 2) { var top = 3; got = top; }
 assert_eq(got * 10 + top, 37, "a top-level const, hidden in a block alone");
 
+# 6.8.4 (D3): such a block declares a name once, and a block inside it or beside it may name it again. CHANGELOG [6.8.4]
+test_group("a top-level block's own names");
+if (q == 2) { var y = 7; { var y = 3; got = y; } { var a, y = pr(2); got = got * 10 + a + y; } got = got * 10 + y; }
+assert_eq(got, 367, "a block inside one has its own, beside another inside it");
+if (q == 2) { { var y = 4; got = y; } var y = 5; got = got * 10 + y; }
+assert_eq(got, 45, "a var after a block that has the name");
+if (q == 2) { got = 0; for (var y = 0; y < 3; y = y + 1) { got = got + y; } for (var y = 5; y < 7; y = y + 1) { got = got * 10 + y; } var y = 9; got = got * 10 + y; }
+assert_eq(got, 3569, "for headers in a row, and the block's own after them");
+if (q == 2) { switch (q) { case 1: { var y = 7; got = y; } case 2: { var y = 6; got = y; } default: { var y = 5; got = y; } } }
+assert_eq(got, 6, "a switch's braced cases");
+if (q == 2) { var y = 1; var g = |x| { var y = 5; if (x > 0) { var y = 7; x = x + y; } return x + y; }; got = callptr(g, 1) * 10 + y; }
+assert_eq(got, 131, "a closure's, in a block of its own too");
+got = 0;
+while (got < 40) { var y = got + 1; { var y = got * 2; got = got + y; } got = got + y; }
+assert_eq(got, 85, "a loop's, each time round");
+switch (q) { case 2: var y = 7; got = y; var y = 3; got = got * 10 + y; }
+assert_eq(got, 73, "outside every block a second var is a new variable, in a switch too");
+
 var r = assert_summary();

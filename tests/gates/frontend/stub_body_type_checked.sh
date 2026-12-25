@@ -27,7 +27,9 @@
 #   L*       nothing of the check is left: the image and the notes do not depend on the stub's body
 # Measured: the commit before it (e88d88b2a's compiler) -> RED on every S / TW / D / C / G / M / E row on the x86_64, PE
 # and Mach-O legs (the a64 / cx compilers build from this tree) but TW14, TW27, TW31 (syntax), E1 (its instances
-# said it) and E5, controls as the V and L rows are; each mutant below reddens its row.
+# said it) and E5, controls as the V and L rows are; each mutant below reddens its row. E10 had one, `_gk_take(S, tc, 0)`
+# told the end of the check's own tokens: since 6.8.4 no recovery runs past the file's end (a match arm's did: E11), so
+# no program tells the two apart, and that bound is a second guard.
 #
 # mutant: M-GK1 src/frontend/parse/fn/stub_check.cyr _gk_run "            _gk_check(S, r);" => "            _gk_rs = vec_new();" -> "S1 "
 # mutant: M-GK2 src/frontend/parse/fn/stub_check.cyr _gk_both "if (_gk_rec_at(b, k) >= 0 ||" => "if (1 == 1 ||" -> "V1 "
@@ -71,7 +73,6 @@
 # mutant: M-GK35 src/frontend/parse/fn/stub_copy.cyr _gk_stmt1 "    if (t == 107) { return _gk_asrt(S, b); }" => "" -> "TT13 "
 # mutant: M-GK36 src/frontend/parse/fn/stub_copy.cyr _gk_asrt "    _gk_num(b, 1, x - 1);" => "    _gk_toks(S, b, i + 1, x);" -> "V10 "
 # mutant: M-GK37 src/frontend/parse/fn/stub_copy.cyr _gk_stmt0 "    if (af == 1) { _gk_after(S, d, st); }" => "" -> "TT15 "
-# mutant: M-GK38 src/frontend/parse/fn/stub_check.cyr _gk_run "            _gk_take(S, tc, 0);" => "            _gk_take(S, GTCNT(S), 0);" -> "E10 "
 # mutant: M-GK39 src/frontend/parse/fn/ret_agg.cyr _b3_skip_tok "if (TOKTYP(S, GTI(S) - 1) == 8) { return 0; }" => "" -> "V11 "
 # mutant: M-GK46 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "        if (k == 2) { any = 1; vec_push(v, s); }" => "        if (k == 2) { any = 1; vec_push(v, s); return 2; }" -> "TT21 "
 # mutant: M-GK47 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "if (ck == 2 && _gk_bt(d, cs) == 1) {" => "if (1 == 0) {" -> "V15 "
@@ -602,6 +603,7 @@ no E2 "beside syntax errors and another body, in source order" "${DH}fn g<T>(x: 
 fn h<T>(x: T): i64 { x.a = two(2); return zz; }
 $MN" "${E}7: $W
 ${E}8:13: unexpected ';'
+${E}9:13: unknown field 'nope' on struct 'P3'
 ${E}10:15: unexpected ';'
 ${E}12: $W
 ${E}12:43: undefined variable 'zz' (missing include or enum?)"
@@ -668,13 +670,17 @@ ok E5 "--syntax-only judges no type" "${DH}fn g<T>(x: T): i64 { x.a = GL.nope; G
 $MN" 3 --syntax-only
 
 no E10 "a body left open: the file's end, and nothing of the check's own tokens after it" "${DH}fn g<T>(x: T, n: i64): i64 {
+    match x.a { 1 => { n = 2; }
+    return x.a;
+}
+$MN" "${E}10:1: fn 'main' is defined inside fn 'g'; define it at top level
+${E}11:21: expected '}', got end of file
+${E}8:5: unexpected return"
+no E11 "a match arm with no brace: that alone (it ran on to the file's end, and into the check's own tokens)" "${DH}fn g<T>(x: T, n: i64): i64 {
     match x.a { 1 => n = 2; }
     return x.a;
 }
-$MN" "${E}7:22: expected '{', got identifier 'n'
-${E}8:5: unexpected return
-${E}10:1: unexpected fn
-${E}11:20: expected '=', got ';'"
+$MN" "${E}7:22: expected '{', got identifier 'n'"
 
 echo "=== V: what an instance may satisfy compiles ==="
 VH='include "lib/syscalls.cyr"

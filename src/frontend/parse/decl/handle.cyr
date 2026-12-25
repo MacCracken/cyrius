@@ -452,7 +452,7 @@ fn _gz_reg(S, gvi, lit, ssid, asid, ti): i64 {
 # (`= G1`, `G1 + G2`), and a handle is never a value, so the walk repeats until nothing changes (a slot
 # only goes 2 -> 1; the cursor is put back).
 fn _gz_sweep(S): i64 {
-    _sll_end(S);    # 6.8.2: a literal whose struct never came
+    _zw_read(S);    # 6.8.4: the declarations that name a struct declared below them
     _gu_sweep(S);   # 6.7.14 (D29): first — a judgment below can read one (`var G: S1 = X;`)
     var sv = GTI(S);
     var ch = 1;
@@ -2230,8 +2230,8 @@ fn _gzf_init(S, b, e): i64 {
 }
 # The zone's `_decl_float_copy`, from the tokens: the float kind of the untyped initialiser [b, e) when it is, inside
 # any parentheses, a name, a field or an element declared f64 / f32, an f64 const's name, or a `*p`. A name and a field
-# chain were typed at registration (`_gv_float_copy`) unless wrapped, declared below, or rooted in a global this sweep
-# types. CHANGELOG [6.7.23]
+# chain were typed at registration (`_gv_float_copy`) unless wrapped, declared below, above the struct of the literal they
+# copy (`_zw_untyped`), or rooted in a global this sweep types. CHANGELOG [6.7.23], [6.8.4]
 fn _gzf_copy(S, b, e): i64 {
     b = _ie_unparen(S, b, e);
     e = _ie_pe;

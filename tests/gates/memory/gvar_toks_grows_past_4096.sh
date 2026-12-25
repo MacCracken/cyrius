@@ -38,7 +38,8 @@
 #      in parse/decl/gvar.cyr, both inside _gv_defer; _gv_defer grows the table past its cap; the
 #      fixed 0x729000 base appears in code only as _gvt's initial value; _gv_ent_set and the
 #      supersede list grow too; _gv_supersede walks the per-name list and never reads
-#      gvar_cnt (its runtime twin is globals_scale_linear.sh's redecl row).
+#      gvar_cnt (its runtime twin is globals_scale_linear.sh's redecl row). 6.8.4: _zw_read1 sets gvar_cnt back to
+#      the place a waiting declaration has kept, and _zw_read to where it was: no bump, one each.
 #
 # MUTATION LEDGER (6.6.9, each on a scratch copy of src built with the tree's cycc):
 #   1. real tree -> GREEN
@@ -149,10 +150,11 @@ fi
 awk '
   /^fn [A-Za-z_0-9]+\(/ { fn = $2; sub(/\(.*/, "", fn) }
   /^[ \t]*#/ { next }
+  /S64\(S \+ 0x19A000, / && /, (ne|vec_get\(_zw_v, i \+ 2\))\);/ && (fn == "_zw_read" || fn == "_zw_read1") { back++; next }
   /S64\(S \+ 0x19A000, / { bumps++; if (fn != "_gv_defer") printf "BUMP_OUTSIDE %s %s:%d\n", fn, rel(FILENAME), FNR }
   /, sti\);/ && /S64\(/ { stores++; if (fn != "_gv_defer") printf "STORE_OUTSIDE %s %s:%d\n", fn, rel(FILENAME), FNR }
   /0x729000/ { fixed++; if (fn != "_gvt") printf "FIXED_OUTSIDE %s %s:%d\n", fn, rel(FILENAME), FNR }
-  END { printf "COUNTS %d %d %d\n", bumps, stores, fixed }
+  END { printf "COUNTS %d %d %d %d\n", bumps, stores, fixed, back }
   function rel(f) { sub(/^.*\/src\/frontend\//, "", f); return f }
 ' $SRC > "$WORK/a5.txt"
 while read -r kind fn ln; do
@@ -166,6 +168,7 @@ set -- $(grep '^COUNTS' "$WORK/a5.txt")
 [ "$2" = "1" ] || bad "axis 5: $2 gvar_cnt bumps in parse/decl/, want exactly 1 (in _gv_defer)"
 [ "$3" = "1" ] || bad "axis 5: $3 gvar_toks registration stores, want exactly 1 (in _gv_defer)"
 [ "$4" = "1" ] || bad "axis 5: the 0x729000 base appears $4 times in code, want exactly 1 (_gvt)"
+[ "$5" = "2" ] || bad "axis 5: gvar_cnt set back $5 times, want exactly 2 (_zw_read1 to a waiting declaration's place, _zw_read)"
 body() { awk -v f="$1" '$0 ~ "^fn " f "\\(" {on=1} on {print} on && /^}/ {exit}' $SRC; }
 body _gv_defer > "$WORK/defer.txt"
 grep -q 'if (gc >= _gvt_cap)' "$WORK/defer.txt" || bad "axis 5: _gv_defer no longer tests the count against _gvt_cap"

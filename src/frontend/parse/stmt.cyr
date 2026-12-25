@@ -1048,14 +1048,11 @@ fn _stmt_stack_var(S): i64 {
     _RSV_INTRINSIC_DECL(S, stk_noff, GTI(S), 0);   # 6.6.20: `stack var sizeof`
     _lc_var_dup(S, stk_noff);                      # 6.8.2 (D2): a const of this name in this scope, as for a `var`
     STI(S, GTI(S) + 1);                         # consume IDENT
-    if (PEEKT(S) != 28) { ERR_EXPECT(S, 28); }  # need '['
-    STI(S, GTI(S) + 1);                         # consume '['
-    if (PEEKT(S) != 1) { ERR_EXPECT(S, 1); }    # need NUM
+    _expect_step(S, 28);                        # '['; 6.8.4: each leaves the statement's `;` where it is
     var stk_size = PEEKV(S);
-    STI(S, GTI(S) + 1);                         # consume NUM
-    if (PEEKT(S) != 29) { ERR_EXPECT(S, 29); }  # need ']'
-    STI(S, GTI(S) + 1);                         # consume ']'
-    _expect_step(S, 5);                         # consume ';'
+    _expect_step(S, 1);                         # NUM
+    _expect_step(S, 29);                        # ']'
+    _expect_step(S, 5);                         # ';'
     if (stk_size <= 0) {
         ERR_MSG(S, "stack var size must be > 0", 26);
     }
