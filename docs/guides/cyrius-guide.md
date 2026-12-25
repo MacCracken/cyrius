@@ -9726,6 +9726,8 @@ error: declare the fn `: Result` and return a variant on every path.
 `return g(x)?;` is such a single value too (6.7.17; through 6.7.16 it
 was read as forwarding g's pair and said nothing, in a fn, an impl
 method and a closure, for `(g(x))?` and `callptr(&g, x)?` alike).
+In an `async fn` such a `?` is an error (6.8.4): a Future carries one
+value (*Async / Await*, *Other limits*).
 
 ## No try / catch — design decision
 
@@ -11473,7 +11475,11 @@ async fn fetch(a, b) {
 }
 ```
 
-`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`.
+`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`. A `?` on such a call is refused too, because its
+error path returns the call's two values: "`` `?` returns 2 values from `async fn g`, and a Future carries
+one i64 - bind both: `var tag, val = f();` ``". Through 6.8.3 `var v = safe_div(10, 0)?;` left the
+`async fn` with the tag, 1, which the caller took for the value. A `?` on a boxed value, whose error path
+returns the box's address, works there, and so does one in a closure, which is a fn of its own.
 
 ## Global Initializers
 

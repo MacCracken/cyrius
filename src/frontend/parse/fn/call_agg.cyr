@@ -1640,16 +1640,46 @@ fn _ret_mv_small(S, ct, fi): i64 {
     if (_mcall_open(S, ct, 0 - 1) >= 0) { return _mv_struct_err(S, ct, _cur_fn_ret_sid, TOKVAL(S, _mco_mt), fi, 4, 2); }
     return _mv_struct_err(S, ct, _cur_fn_ret_sid, TOKVAL(S, ct), fi, 4, 1);
 }
+# ⛔ 6.8.4 (a22) — ... AND `?`, whose error path returns the call's two words: `var v = d(10, 0)?;` in an `async fn`
+# left it with the tag, and `await` gave 1 where the error was 7. Refused at the `?` (token `q`, the cursor past it),
+# which has just met a pair; a boxed value's `?` returns one word, its address. Once a statement, and not beside an
+# error of its own (`_flt_en`, PARSE_STMT's count). CHANGELOG [6.8.4]
+fn _async_q_pair(S, q): i64 {
+    if (GIDEP(S) != 0) { return 0; }
+    if (_cur_fn_ix < 0) { return 0; }
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    if (_err_n != _flt_en) { return 0; }
+    if (_fn_async_impl(S, _cur_fn_ix) == 0) { return 0; }
+    if (_tn_once(S, q) == 0) { return 0; }
+    var sv = GTI(S);
+    STI(S, q);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": `?` returns 2 values from `async fn ");
+    _async_name(S, L64(_fnt_names + _cur_fn_ix * 8), 5);
+    PRSTR("`, and a Future carries one i64 - bind both: `var tag, val = f();`\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    _err_n = _err_n + 1;
+    STI(S, sv);
+    return 0;
+}
+# The name at pool offset `noff`, without the last `cut` bytes (5: the body's `$impl`).
+fn _async_name(S, noff, cut): i64 {
+    var nm = S + 0xEC00000 + noff;
+    var len = 0;
+    while (load8(nm + len) != 0) { len = len + 1; }
+    _ew(nm, len - cut);
+    return 0;
+}
 # "`async fn g` returns 2 values, and a Future carries one i64 - return a pointer to a struct holding
 # them", at the cursor; `cut` bytes of the name's tail dropped (the body's `$impl`).
 fn _async_mv_say(S, noff, cut, n): i64 {
     _ew("error:", 6);
     _err_head(S);
     PRSTR(": `async fn ");
-    var nm = S + 0xEC00000 + noff;
-    var len = 0;
-    while (load8(nm + len) != 0) { len = len + 1; }
-    _ew(nm, len - cut);
+    _async_name(S, noff, cut);
     PRSTR("` returns ");
     PRNUM(n);
     PRSTR(" values, and a Future carries one i64 - return a pointer to a struct holding them\n");

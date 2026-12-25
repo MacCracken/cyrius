@@ -229,6 +229,7 @@ fn _stmt_qmark(S, pair): i64 {
         # propagating out of the enclosing fn means RETURNING a pair, so restoring only
         # rax would hand the caller a correct tag with a stale payload.
         if (pair == 1) {
+            _async_q_pair(S, GTI(S) - 1);   # 6.8.4: not from an `async fn`
             var qstag = _HTEMP(S);
             var qsval = _HTEMP(S);
             _HTSTORE(S, qstag);           # tag (rax as returned)

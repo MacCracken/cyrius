@@ -56,6 +56,7 @@ fn _term_q(S, tb): i64 {
     # instance it asks for is the one the factor's call just made (FINDFN's dedup), flagged by its own
     # body. A method's instance first made here now follows its receiver's code. CHANGELOG [6.7.20]
     if (_callee_returns_pair_at(S, tb) == 1) {
+        _async_q_pair(S, GTI(S) - 1);   # 6.8.4: not from an `async fn`
         var qtag = _HTEMP(S);
         var qval = _HTEMP(S);
         _HTSTORE(S, qtag);                # tag  (rax as returned)

@@ -7,16 +7,20 @@
 # the 7 were gone, and nothing was said, on every target. `return (a, b);`, `ret2(a, b)` and a forwarded call of two
 # values were refused since 6.7.11 and 6.7.13; the enum's constructor, and a call that gives its value, were not asked.
 #
-# THE FIX. `_ret_mv_fwd` (src/frontend/parse/fn/call_agg.cyr) asks the call for the pair flag, which every other pair
-# check reads, and PARSE_RETURN refuses it in the same words once the value is parsed.
+# `var v = d(10, 0)?;` in such a body did the same: the error path of `?` returns the call's two words.
 #
-# ROWS (each on every target this box can run, and compiled for the two Macs). In a program below, `#R` marks a line that
-# must be refused, once, naming the `async fn` on that line; no other line may be, and no warning is printed.
+# THE FIX. `_ret_mv_fwd` (src/frontend/parse/fn/call_agg.cyr) asks the call for the pair flag, which every other pair
+# check reads, and PARSE_RETURN refuses it in the same words once the value is parsed. `_async_q_pair` refuses the `?`.
+#
+# ROWS (each on every target this box can run, and compiled for the two Macs). In a program below, `#R` marks a line whose
+# `return` must be refused and `#Q` one whose `?` must be, once, naming the `async fn` on that line; no other line may be,
+# and no warning is printed.
 #   V  the reported program, its two returns with their columns
 #   C  the constructors: Ok, Err, Some, Left, a program's own, in parentheses
 #   F  a forwarded call: undeclared, `: Result`, `: Option`, `: Tagged`, defined below, a method, a chain's method, a trait's
 #      default, a generic (inferred, explicit, a pair at this binding alone), a library helper
 #   B  a coroutine (not on cx, which has none), a loop, a switch, a match arm, a fn with a `defer`, a declared return type
+#   Q  `?` on a call that gives such a value: in an expression, as a statement, in a condition, after an await
 #   O  one mistake is one error: the value's own error, the return type's, a caller that keeps the Future
 #   K  what still compiles, with its value: a constructor without a payload, a pointer to a record, a value stored
 #      through a parameter, both halves bound and one returned, a callee held in a variable, a closure's own return
@@ -25,6 +29,11 @@
 # mutant: flags_not_ready src/frontend/parse/fn/call_agg.cyr _ret_stk_pair "    _ensure_pair_flags(S);\n" => "" -> "F2 "
 # mutant: refused_before_the_value src/frontend/parse/fn/ret.cyr PARSE_RETURN "if (_err_n == en) { _refuse_async_mv_body(S, stk, 2); }" => "_refuse_async_mv_body(S, stk, 2);" -> "O1 "
 # mutant: constructor_is_a_pair src/frontend/parse/pair_scan.cyr _tok_async_fn "    if (TOKTYP(S, i - 1) != 134) { return 0; }\n    return 1;" => "    return 0;" -> "O3 "
+# mutant: question_mark_not_asked src/frontend/parse/expr/term.cyr _term_q "        _async_q_pair(S, GTI(S) - 1);" => "" -> "Q1 "
+# mutant: question_mark_statement src/frontend/parse/stmt.cyr _stmt_qmark "            _async_q_pair(S, GTI(S) - 1);" => "" -> "Q2 "
+# mutant: question_mark_of_any_fn src/frontend/parse/fn/call_agg.cyr _async_q_pair "    if (_fn_async_impl(S, _cur_fn_ix) == 0) { return 0; }\n" => "" -> "K5 "
+# mutant: question_mark_beside_an_error src/frontend/parse/fn/call_agg.cyr _async_q_pair "    if (_err_n != _flt_en) { return 0; }\n" => "" -> "O4 "
+# mutant: question_mark_uncounted src/frontend/parse/fn/call_agg.cyr _async_q_pair "    _err_n = _err_n + 1;\n" => "" -> "O5 "
 set -u
 G=async_stack_enum_return_refused
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -49,6 +58,7 @@ for d in $(drv_distinct target); do
     drv_runs "$d" || { echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); }
 done
 M2="returns 2 values, and a Future carries one i64 - return a pointer to a struct holding them"
+MQ="and a Future carries one i64 - bind both: \`var tag, val = f();\`"
 
 # emit <driver>: p.cyr compiled into p.bin, its error and warning lines into got; rc is the compiler's
 emit() {
@@ -56,10 +66,12 @@ emit() {
     CYRIUS_ASYNC=1 timeout 60 "$T/cc/$1.emit" < p.cyr > p.bin 2> err || rc=$?
     grep -aE '^(error|warning):' err > got || true
 }
-# refused <id> <what> [the backend to leave out]: p.cyr from stdin; its `#R` lines are refused and nothing else is said
+# refused <id> <what> [the backend to leave out]: p.cyr from stdin; its `#R` and `#Q` lines are refused and
+# nothing else is said
 refused() {
     { printf '%b' "$H"; cat; printf '%b' "fn main(): i64 { alloc_init(); return 0; }\n$R"; } > p.cyr
-    awk -v m="$M2" '/#R$/ { n = $0; sub(/^.*async fn /, "", n); sub(/\(.*$/, "", n); print FNR ": `async fn " n "` " m }' p.cyr > want
+    awk -v m="$M2" -v q="$MQ" '/#[RQ]$/ { n = $0; sub(/^.*async fn /, "", n); sub(/\(.*$/, "", n)
+        if ($0 ~ /#R$/) { print FNR ": `async fn " n "` " m } else { print FNR ": `?` returns 2 values from `async fn " n "`, " q } }' p.cyr > want
     if [ ! -s want ]; then bad "$1: $2: no line of the program is marked"; return 0; fi
     for d in $LEGS; do
         [ "$(drv "$d" backend)" = "${3:--}" ] && continue
@@ -215,6 +227,34 @@ async fn g4(a): *P3 { return Ok(a); }   #R
 async fn g5(a): P1 { return Ok(a); }   #R
 EOP
 
+echo "Q. the error path of a ?"
+refused Q1 "in an expression: a fn, a method, a generic, an operand, a callee written &f, a return, a condition" <<'EOP'
+struct Pt { x; }
+impl Pt { fn div(self, b) { return d(self.x, b); } }
+fn gn<T>(a: T): Result { return Ok(a); }
+async fn g1(a) { var v = d(a, 2)?; return v; }   #Q
+async fn g2(a) { var p = Pt { a }; var v = 1; v = p.div(2)?; return v; }   #Q
+async fn g3(a) { return 1 + gn(a)?; }   #Q
+async fn g4(a) { return -d(a, 2)?; }   #Q
+async fn g5(a) { var v = callptr(&d, a, 2)?; return v; }   #Q
+async fn g6(a) { return (d(a, 2))?; }   #Q
+async fn g7(a) { if (d(a, 2)? == 4) { return 1; } return 0; }   #Q
+async fn g8(a) { while (d(a, 2)? > 4) { a = a - 1; } return a; }   #Q
+EOP
+refused Q2 "a statement: a fn, a method, a generic, a callee written &f" <<'EOP'
+struct Pt { x; }
+impl Pt { fn div(self, b) { return d(self.x, b); } }
+fn gn<T>(a: T): Result { return Ok(a); }
+async fn g1(a) { d(a, 2)?; return 1; }   #Q
+async fn g2(a) { var p = Pt { a }; p.div(2)?; return 1; }   #Q
+async fn g3(a) { gn<i64>(a)?; return 1; }   #Q
+async fn g4(a) { fncall2(&d, a, 2)?; return 1; }   #Q
+EOP
+refused Q3 "a coroutine, before its await and after it" cx <<'EOP'
+async fn g1(a) { var v = d(a, 2)?; var s = await np(); return v + s; }   #Q
+async fn g2(a) { var s = await np(); d(a, s)?; return a; }   #Q
+EOP
+
 echo "O. one mistake is one error"
 said O1 "the value's own error comes alone" "undefined variable 'zz'\nundefined variable 'yy'\n'Ok' expects 1 argument, got 2\n" <<'EOP'
 async fn g1(a) { return Ok(zz); }
@@ -233,6 +273,18 @@ EOP
 said O3 "a caller that keeps the Future says nothing of its own" "\`async fn g1\` $M2\n" <<'EOP'
 async fn g1(a) { if (a > 0) { return Ok(a); } return 0; }
 fn main(): i64 { alloc_init(); var f = g1(3); f = g1(4); return await f; }
+syscall(60, main());
+EOP
+
+said O4 "a \`?\` beside an error of its statement's own is silent" "undefined variable 'zz'\n" <<'EOP'
+async fn g1(a) { var v = d(zz, 2)?; return v; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+EOP
+said O5 "a \`?\` in a returned variant's payload, and two in one statement, are one error each" ":11:35: \`?\` returns 2 values from \`async fn g1\`, $MQ\n:12:33: \`?\` returns 2 values from \`async fn g2\`, $MQ\n" <<'EOP'
+async fn g1(a) { return Ok(d(a, 2)?); }
+async fn g2(a) { var v = d(a, 2)? + d(a, 3)?; return v; }
+fn main(): i64 { return 0; }
 syscall(60, main());
 EOP
 
@@ -285,13 +337,27 @@ fn main(): i64 {
     return (await g1(10) == 5) + (await g2(10) == 1) * 2 + (load64(await g3(4) + 16) == 9) * 4 + (await g4(10) == 1) * 8 + (await g5(4) == 9) * 16 + (t == 0 && v == 6) * 32;
 }
 EOP
+runs K5 "a \`?\` that returns no pair from the Future: a plain fn's, a closure's, a boxed value's" 31 <<'EOP'
+enum Bx { Q1(x); Q2(z); }
+fn bx(a) { if (a == 0) { return Q2(8); } return Q1(a); }
+fn plain(a): Result { var v = d(a, 2)?; d(v, 1)?; return Ok(v + 1); }
+async fn kb(a) { return bx(a); }
+async fn g1(a) { var t, v = plain(a); return v; }
+async fn g2(a) { var c = |x| { var q = d(x, 2)?; return Ok(q); }; var t, v = fncall1(c, a); return v; }
+async fn g3(a) { var v = bx(a)?; return v; }
+fn g4(a) { var v = (await kb(a))?; return v; }
+fn main(): i64 {
+    alloc_init();
+    return (await g1(8) == 5) + (await g2(8) == 4) * 2 + (await g3(6) == 6) * 4 + (load64(await g3(0) + 8) == 8) * 8 + (g4(3) == 3) * 16;
+}
+EOP
 runs K4 "a coroutine that binds both and returns one, and one that forwards a Future" 42 cx <<'EOP'
 async fn g1(a, b) { var s = await np(); var t, v = d(a, b + s); if (t != 0) { return 0 - v; } return v; }
 async fn g2(a) { return g1(a, 0); }
 fn main(): i64 { alloc_init(); var f = g1(98, 2); var x = await f; x = await f; var h = await g2(5); var y = await h; y = await h; return x + y; }
 EOP
 
-if [ "$GATE_ROWS" -lt 100 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 100)"; fi
+if [ "$GATE_ROWS" -lt 140 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 140)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — $GATE_ROWS rows: an \`async fn\` that returns a \`: stack\` enum's value, tag and payload, is refused at the return; one word is not"
+echo "PASS: $G — $GATE_ROWS rows: an \`async fn\` that returns a \`: stack\` enum's value, tag and payload, is refused at the return and at the \`?\`; one word is not"
