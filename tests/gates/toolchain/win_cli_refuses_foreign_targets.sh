@@ -132,6 +132,7 @@
 #      W15: a build/cycc.exe beside the tracked file is this host's compiler, and `self` starts it as before.
 # mutant: win_own_refused cbt/pulsar.cyr _cc_is_foreign "    if (file_exists(\"./build/cycc.exe\") == 1) { return 0; }\n" => "" -> "W15 "
 # mutant: win_unquoted cbt/pulsar.cyr _own_cc_command "    _ew(\"    \\\"\");\n    _ew(cc);\n    _ew(\"\\\" < \");" => "    _ew(\"    \");\n    _ew(cc);\n    _ew(\" < \");" -> "W14 pulsar"
+# mutant: rv_host_unsaid cbt/cli_args.cyr _cli_host_refuses_riscv64 "on x86_64 or riscv64 Linux)" => "on x86_64 Linux)" -> "A13 "
 # mutant: rv_not_refused cbt/cli_args.cyr _cli_foreign_target "        if (_cli_host_refuses_riscv64() == 1) { return 1; }\n" => "" -> "A13 "
 set -u
 G=win_cli_refuses_foreign_targets
@@ -223,7 +224,7 @@ mkdir -p "$T/rv"
 CC_USE="$CC"; build "$T/cc_rv" X=1 < src/main_riscv64.cyr; chmod +x "$T/cc_rv"
 CC_USE="$T/cc_rv"; build "$T/rv/cyrius" X=1 < cbt/cyrius.cyr; chmod +x "$T/rv/cyrius"
 RVWHY="the riscv64 Linux CLI: its cycc emits riscv64 only"
-RVTAIL="(build riscv64 programs on x86_64 Linux)"
+RVTAIL="(build riscv64 programs on x86_64 or riscv64 Linux)"
 
 echo "== S: each host's CLI carries its own refusal =="
 check "S1 the PE CLI names the Windows refusal" "yes yes no" \

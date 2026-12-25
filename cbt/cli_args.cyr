@@ -971,7 +971,7 @@ fn _cli_host_refuses_riscv64(): i64 {
     #endif
     if (why == 0) { return 0; }
     return _cli_refuse_target("error: --riscv64 is not available from ", why,
-      " (build riscv64 programs on x86_64 Linux)\n");
+      " (build riscv64 programs on x86_64 or riscv64 Linux)\n");
 }
 
 # The early block: before any selector is applied, so nothing compiles and nothing is written.
