@@ -1032,6 +1032,16 @@ fn _tn_hs_plain_records(msgs, n, out, out_max): i64 {
 # handshake record is TLS_ERR_ALERT), TLS_ERR_BAD_RECORD for an empty record, TLS_ERR_BAD_HANDSHAKE
 # for a flight past `hcap`.
 fn _tn_12_srv_next_msg(ctx, fd, rbuf, rcap, hb, hcap, hlenp, hposp): i64 {
+    return _tn_srv_next_msg(ctx, fd, rbuf, rcap, hb, hcap, hlenp, hposp, 0);
+}
+
+# _tn_12_srv_next_msg, and with `is13` 1 the same for the client's last TLS 1.3 flight, [Certificate,
+# CertificateVerify,] Finished: its records are opened under the client's handshake key, straight into `hb`
+# (TLS_ERR_BUFFER_FULL for one with more in it than `hb` has left), and the client's one CCS may come before any of
+# them. CHANGELOG [6.8.3]
+fn _tn_srv_next_msg(ctx, fd, rbuf, rcap, hb, hcap, hlenp, hposp, is13): i64 {
+    var policy = _TN_CCS_REFUSE;
+    if (is13 == 1) { policy = _TN_CCS_MAY; }
     var hl = load64(hlenp);
     var hp = load64(hposp);
     while (1 == 1) {
@@ -1043,14 +1053,23 @@ fn _tn_12_srv_next_msg(ctx, fd, rbuf, rcap, hb, hcap, hlenp, hposp): i64 {
             }
             if (hp + ml > hcap) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
         }
-        var rl = _tn_read_rec(ctx, fd, rbuf, rcap, _TN_CCS_REFUSE);
+        var rl = _tn_read_rec(ctx, fd, rbuf, rcap, policy);
         if (rl < 0) { return _tn_read_fail(ctx, rl); }
-        var hx = _tn_hs_expect_ct(ctx, load8(rbuf) & 0xFF, TLS_CT_HANDSHAKE);
-        if (hx != TLS_OK) { return hx; }
+        var ct = load8(rbuf) & 0xFF;
         var pl = rl - TLS_RECORD_HEADER_LEN;
+        if (is13 == 1) {
+            var pa = _tn_hs_plain_alert(ctx, rbuf, rl);
+            if (pa != TLS_OK) { return pa; }
+            pl = tls_native_server_open_handshake(ctx, rbuf, rl, hb + hl, hcap - hl, &ct);
+            if (pl < 0) { return _tn_ctx_fail(ctx, pl); }              # 6.6.14: an open error fails the ctx
+        }
+        var hx = _tn_hs_expect_ct(ctx, ct, TLS_CT_HANDSHAKE);
+        if (hx != TLS_OK) { return hx; }
         if (pl <= 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
-        if (hl + pl > hcap) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-        memcpy(hb + hl, rbuf + TLS_RECORD_HEADER_LEN, pl);
+        if (is13 == 0) {
+            if (hl + pl > hcap) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
+            memcpy(hb + hl, rbuf + TLS_RECORD_HEADER_LEN, pl);
+        }
         hl = hl + pl;
         store64(hlenp, hl);
     }
@@ -1365,6 +1384,9 @@ fn tls_native_12_open(ctx, record, record_len, out, out_max, out_ct): i64 {
 # read, so the server negotiated TLS 1.3 with a client whose supported_versions did not list it —
 # in a first ClientHello, and in the second one that answers a HelloRetryRequest, whose check
 # that it "must still offer TLS 1.3" therefore did not hold. CHANGELOG [6.6.15]
+# The list holds one or more 2-byte versions and fills its extension (RFC 8446 §4.2.1); anything else is malformed. The
+# version was read out of a list with half a version at its end or a byte behind it, and an empty one was TLS 1.2.
+# CHANGELOG [6.8.3]
 fn _tn_ch_is_tls13(ch_msg, ch_len): i64 {
     var ht = 0;
     var blen = 0;
@@ -1392,9 +1414,10 @@ fn _tn_ch_is_tls13(ch_msg, ch_len): i64 {
     var found = _tn_find_ext(body + pos, ext_total, TLS_EXT_SUPPORTED_VERSIONS, &dp, &dl);
     if (found == 0 - 1) { return 0 - 1; }
     if (found == 0) { return 0; }
-    if (dl < 1) { return 0 - 1; }
+    if (dl < 3) { return 0 - 1; }
     var n = load8(dp) & 0xFF;
-    if (1 + n > dl) { return 0 - 1; }
+    if (1 + n != dl) { return 0 - 1; }
+    if ((n & 1) != 0) { return 0 - 1; }
     var i = 0;
     while (i + 2 <= n) {
         if (_tn_be16_r(dp + 1 + i) == 0x0304) { return 1; }
@@ -1438,6 +1461,8 @@ fn _tn_12_parse_client_hello(ctx, body, blen): i64 {
     var cs_len = _tn_be16_r(body + pos);
     pos = pos + 2;
     if (pos + cs_len > blen) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # cipher_suites holds 2-byte values: half a one was left unread. CHANGELOG [6.8.3]
+    if ((cs_len & 1) != 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var chosen = 0;
     var j = 0;
     while (j + 2 <= cs_len) {
@@ -1493,10 +1518,15 @@ fn _tn_12_parse_client_hello(ctx, body, blen): i64 {
         var ep = 0;
         var el = 0;
         var got = _tn_find_ext(body + pos, ext_total, TLS_EXT_EXTENDED_MASTER_SECRET, &ep, &el);
+        # An extended_master_secret is empty (RFC 7627 §5.1): one with anything in it is decode_error, as the client
+        # answers one. It was taken. CHANGELOG [6.8.3]
+        if (got == 1 && el != 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
         if (got == 1) { store64(ctx + TLS_CTX_OFF_USE_EMS, 1); }
         # ALPN (RFC 7301): negotiate against the server's configured
-        # list; _tn_build_server_hello_12 emits the result. Lenient.
-        _tn_server_negotiate_alpn(ctx, body + pos, ext_total);
+        # list; _tn_build_server_hello_12 emits the result. A list that
+        # does not add up is decode_error. CHANGELOG [6.8.3]
+        var ar = _tn_server_negotiate_alpn(ctx, body + pos, ext_total);
+        if (ar != TLS_OK) { return ar; }
         var sgp = 0;
         var sgl = 0;
         if (_tn_find_ext(body + pos, ext_total, TLS_EXT_SUPPORTED_GROUPS, &sgp, &sgl) == 1) {
@@ -1864,7 +1894,7 @@ fn _tn_12_server_hs(ctx, sock_fd, ch_msg, ch_len): i64 {
     # The client's flight before its CCS — [Certificate,] ClientKeyExchange [, CertificateVerify]
     # (RFC 5246 §7.3) — read one whole message at a time, however the client split its records.
     # The Certificate and CertificateVerify come only when we asked (6.6.14, CYRIUS-2026-0019): the three
-    # messages are bounded at 16 KiB (the 1.3 server reads a client Certificate of at most 8 KiB),
+    # messages are bounded at 16 KiB (the 1.3 server's three at 10,751 bytes, _tn_accept_hs),
     # which keeps an mTLS 1.2 handshake inside the 128 KiB arena an mTLS 1.3 one fits; without
     # client auth the flight is the 37-byte ClientKeyExchange alone.
     var mtls = 0;
@@ -1993,35 +2023,18 @@ fn tls_native_server_install_handshake_keys(ctx): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     var ks = load64(ctx + TLS_CTX_OFF_KEYSCHED);
     if (ks == 0) { return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL); }
-    var cipher = load64(ctx + TLS_CTX_OFF_CIPHER);
-    var hash_algo = tls_native_cipher_hash_algo(cipher);
-    var key_len = tls_native_cipher_key_len(cipher);
-    var iv_len = tls_native_cipher_iv_len(cipher);
-    var hlen = _tn_hash_len(hash_algo);
     var ss = &ss_b;
     if (tls_native_keysched_get_secret(ks, TLS_KS_SERVER_HANDSHAKE, ss) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var sk = _tn_alloc(ctx, key_len);
-    var siv = _tn_alloc(ctx, iv_len);
-    if (sk == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (siv == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(ss, hlen, hash_algo, sk, key_len);
-    tls_native_derive_iv(ss, hlen, hash_algo, siv, iv_len);
-    store64(ctx + TLS_CTX_OFF_SRV_HS_KEY, sk);
-    store64(ctx + TLS_CTX_OFF_SRV_HS_IV, siv);
+    var ssr = _tn_traffic_keys(ctx, ss, TLS_CTX_OFF_SRV_HS_KEY, TLS_CTX_OFF_SRV_HS_IV);
+    if (ssr != TLS_OK) { return _tn_ctx_fail(ctx, ssr); }
     var cs = &cs_b;
     if (tls_native_keysched_get_secret(ks, TLS_KS_CLIENT_HANDSHAKE, cs) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var ck = _tn_alloc(ctx, key_len);
-    var civ = _tn_alloc(ctx, iv_len);
-    if (ck == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (civ == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(cs, hlen, hash_algo, ck, key_len);
-    tls_native_derive_iv(cs, hlen, hash_algo, civ, iv_len);
-    store64(ctx + TLS_CTX_OFF_CLI_HS_KEY, ck);
-    store64(ctx + TLS_CTX_OFF_CLI_HS_IV, civ);
+    var csr = _tn_traffic_keys(ctx, cs, TLS_CTX_OFF_CLI_HS_KEY, TLS_CTX_OFF_CLI_HS_IV);
+    if (csr != TLS_OK) { return _tn_ctx_fail(ctx, csr); }
     tls_native_seq_init(ctx + TLS_CTX_OFF_SRV_SEQ);
     tls_native_seq_init(ctx + TLS_CTX_OFF_CLI_SEQ);
     return TLS_OK;

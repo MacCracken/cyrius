@@ -157,9 +157,12 @@ RFC 9525 §6.3):
   carried an IP literal too.
 - **libssl requires the binding symbols** `SSL_get0_param`,
   `SSL_get_verify_mode`, `X509_VERIFY_PARAM_set1_host`,
-  `X509_VERIFY_PARAM_set_hostflags` and `X509_VERIFY_PARAM_set1_ip_asc` (every
-  libssl.so.3 has them). If one is missing, `tls_available()` is 0 and every
-  libssl connect returns 0: the backend fails closed. `SSL_set1_host` is
+  `X509_VERIFY_PARAM_set_hostflags` and `X509_VERIFY_PARAM_set1_ip_asc`, and since
+  6.8.3 `SSL_CTX_set_verify` and `SSL_CTX_free` (every libssl.so.3 has them all).
+  If one is missing, `tls_available()` is 0 and every
+  libssl connect returns 0: the backend fails closed. Until 6.8.3 a libssl without
+  `SSL_CTX_set_verify` connected with nothing verified: its `SSL_CTX` stayed at
+  `SSL_VERIFY_NONE`, which reads as a hook that opted out. `SSL_set1_host` is
   deliberately not used, because from OpenSSL 3.0 it re-parses the name as an
   IP address with OpenSSL's own parser, which would let the libssl version
   decide the classification.
@@ -215,6 +218,14 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   unsupported_extension, since the client asks for none. Until 6.8.1 the client read the list as
   far as it made sense and did not look at the extensions. A certificate after the leaf that does
   not parse is still left out.
+  **So does its CertificateRequest** (§4.3.2; 6.8.3): an empty request context and extensions that fill the message,
+  each whole; anything else is decode_error, and one named twice illegal_parameter. What the extensions say is still
+  not read. Until 6.8.3 the message was passed over unread. A supported_versions of more than 2 bytes in a ServerHello
+  is decode_error too (6.8.3), as it was in a HelloRetryRequest.
+  **A message the keys change behind ends its record** (RFC 8446 §5.1; 6.8.3): a byte behind the ServerHello, or behind
+  the Finished in the server's flight, is unexpected_message (`TLS_ERR_PROTOCOL`), and so is one behind a
+  HelloRetryRequest. It was dropped. A TLS 1.2 ServerHello may have the rest of its flight behind it, and
+  is refused for what it says: a DOWNGRD random (`TLS_ERR_VERSION`, illegal_parameter), its cipher suite or its version.
 - **TLS 1.3 server.** It takes the first of its groups the client sent a usable share for — a
   usable x25519 share is taken over asking for a group it prefers, which would cost a round trip —
   and otherwise sends ONE HelloRetryRequest for the first of its groups the client lists, reads the
@@ -226,7 +237,10 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   (x25519's is not validated as a point, so its length is the check), a point sigil refuses
   (illegal_parameter), a supported_groups list that is odd-length, empty or not its extension's
   length, a client_shares list that is not its extension's length, an empty key_exchange, a
-  legacy_session_id over 32 bytes or a byte after the ClientHello's extension block (decode_error;
+  legacy_session_id over 32 bytes, a cipher_suites list of odd length (6.8.3; its last byte was ignored), an
+  ALPN extension that does not add up (RFC 7301 §3.1: one or more names of 1 to 255 bytes fill the list and the list
+  fills the extension; 6.8.3: a protocol was picked out of what could be read), also on a server with no ALPN list, or
+  a byte after the ClientHello's extension block (decode_error;
   until 6.7.15 bytes after the block were ignored), no cipher suite in common and no shared group
   (handshake_failure). A second ClientHello that no longer offers TLS 1.3 is illegal_parameter.
   The extension block is walked once before any extension is looked up: an entry overrunning it or
@@ -237,16 +251,20 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   (RFC 8446 §4.1.2; the user's D83) are illegal_parameter — until 6.7.16 the server negotiated on
   the first copy and never read the compression byte. An extension in an entry of a client's
   Certificate is unsupported_extension (6.8.1; it was passed over): the server's CertificateRequest
-  asks for none.
+  asks for none. The client's last flight, [Certificate, CertificateVerify,] Finished, may come in any records: one for
+  all of it, or a message split over several (6.8.3; the server read one record for each message and dropped what stood
+  behind it, so such a client got no answer). A byte behind the Finished in its record is unexpected_message.
   **Which version a ClientHello asks for is its supported_versions' alone** (RFC 8446 §4.2.1): one
   listing 0x0304 is TLS 1.3; one without it, or without the extension, is TLS 1.2 — a key_share
   does not make it 1.3 (until 6.6.15 it did, so the server negotiated 1.3 with a client that had
   not offered it). A TLS 1.2 hello to a ctx pinned to TLS 1.3 is refused with protocol_version
   (RFC 8446 §4.2.1; `TLS_ERR_PROTOCOL`, as before, but until 6.6.15 with no alert), and a
-  malformed one with decode_error. **Middlebox compatibility** (RFC 8446 §D.4): when the client's legacy_session_id
-  is not empty, the server sends one dummy ChangeCipherSpec directly after its first handshake
-  message — the HelloRetryRequest, else the ServerHello — in the same write; with an empty one,
-  none (until 6.6.15 it never sent it; OpenSSL tolerates the absence).
+  malformed one with decode_error: a supported_versions with no version in it, half a one, or a byte behind its list
+  among them (6.8.3; an empty one was TLS 1.2, and out of the others the version was read).
+  **Middlebox compatibility** (RFC 8446 §D.4): when the client's legacy_session_id is not empty, the server
+  sends one dummy ChangeCipherSpec directly after its first handshake message — the HelloRetryRequest,
+  else the ServerHello — in the same write; with an empty one, none (until 6.6.15 it never sent it;
+  OpenSSL tolerates the absence).
 - **TLS 1.2 client.** It offers the ctx's groups — x25519 first by default, with or without a
   client certificate — and does ECDHE on whichever the server's ServerKeyExchange names, which must
   be one of them. A ServerKeyExchange signed with an ECDSA scheme is read as TLS 1.2 defines it —
@@ -260,6 +278,8 @@ RFC 8422 §5.10). `tls_native_get_group` reports the negotiated group (29 / 23 /
   message: bytes after it, or a block that overruns it, are decode_error (`TLS_ERR_BAD_HANDSHAKE`;
   6.7.15, the user's D40 — until then the parse was lenient, ignored the bytes and read an
   overrunning block as no extensions: no extended master secret, no ALPN, its own first group). A
+  cipher_suites list of odd length and an extended_master_secret that is not empty are decode_error (6.8.3; the odd
+  byte and the data were ignored), and so is an ALPN extension that does not add up (as in TLS 1.3, above). A
   ClientHello whose compression_methods or extension list does not parse is decode_error too, and
   `tls_native_accept_12` sends the alert: no compression_methods byte, an empty list (RFC 5246
   requires at least one method), a list longer than the message, an extension whose header or
@@ -417,14 +437,16 @@ CertificateRequest is sent — while native is never looser than asked and reque
 - **Memory.** Measured at 6.6.14 (P-256 server, one-certificate client): an mTLS handshake fits
   88,784 B of a server's arena in TLS 1.3 and 108,480 B in TLS 1.2 — both inside the 131,072 B
   below. A client's three TLS 1.2 messages before its CCS are bounded at 16 KiB on the server, and
-  a 1.3 client Certificate at 8 KiB.
+  its three of TLS 1.3 at 10,751 bytes: they are opened into a buffer of 10,752 (512 when no certificate was asked
+  for), which must also hold a record's content-type byte and its padding. A Certificate of 8 KiB has room. A flight
+  that does not fit is `TLS_ERR_BUFFER_FULL`, or `TLS_ERR_BAD_HANDSHAKE` where a message's own length says so.
 
 ### I/O
 
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
-| `tls_write(ctx, buf, len)` | (i64, i64, i64) → i64 | `len`, 0, or a negative `TLS_ERR_*` | Encrypts and sends `len` bytes. See "What a read or a write returns" below. Native fragments into records of at most 16,384 bytes and returns `len` once every record is out. |
-| `tls_read(ctx, buf, maxlen)` | (i64, i64, i64) → i64 | bytes, 0, or a negative `TLS_ERR_*` | Delivers up to `maxlen` (> 0) bytes of application data. See the table below. Native delivers at most one record's plaintext per call and HOLDS the rest of an over-long record for the next calls, so sub-record reads lose nothing; it drains post-handshake NewSessionTicket / KeyUpdate records itself (32 records with no application data in one call fail with `TLS_ERR_PROTOCOL`). |
+| `tls_write(ctx, buf, len)` | (i64, i64, i64) → i64 | `len`, 0, or a negative `TLS_ERR_*` | Encrypts and sends `len` bytes. See "What a read or a write returns" below. Native fragments into records of at most 16,384 bytes and returns `len` once every record is out; libssl is asked for at most 1 GiB at a time and `len` is returned once all of it is out (6.8.3: OpenSSL takes a C `int`, and got the low 32 bits of a longer one). |
+| `tls_read(ctx, buf, maxlen)` | (i64, i64, i64) → i64 | bytes, 0, or a negative `TLS_ERR_*` | Delivers up to `maxlen` (> 0) bytes of application data. See the table below. libssl is asked for at most 1 GiB (6.8.3). Native delivers at most one record's plaintext per call and HOLDS the rest of an over-long record for the next calls, so sub-record reads lose nothing; it drains post-handshake NewSessionTicket / KeyUpdate records itself (32 records with no application data in one call fail with `TLS_ERR_PROTOCOL`), a message split over records included (6.8.3). |
 | `tls_close(ctx)` | (i64) → i64 | 0 | No-op on a null ctx. libssl: `SSL_shutdown` if the symbol resolved (best-effort) and no read or write has failed (6.6.14), then frees the `SSL` and the `SSL_CTX`; safe on a pre- or post-handshake ctx. Native: sends close_notify if the connection is up (best-effort, under the deadline if one is set), then zeroises every secret the ctx holds — the traffic secrets, keys and IVs, the handshake keys, the key schedule, the TLS 1.2 master secret, the server's private-key copy, the ticket key and the ephemeral secrets — whatever its state (a failed ctx too, 6.7.18), and clears each slot, so a seal or an open after it (a `tls_write` / `tls_read` on the closed ctx) is refused with `TLS_ERR_PROTOCOL`, never run under a zeroed key. It frees NOTHING — the ctx and its shim live in the allocator they came from (see "Memory"). Neither backend waits for the peer's close_notify, and neither closes the socket: that is the caller's, after `tls_close`. |
 
 #### What a read or a write returns
@@ -435,7 +457,7 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 
 | Result | `tls_read` | `tls_write` |
 |---|---|---|
-| `> 0` | bytes delivered into `buf`, at most `maxlen` | bytes written: all of `len` on native; `SSL_write`'s count on libssl |
+| `> 0` | bytes delivered into `buf`, at most `maxlen` | bytes written: all of `len`. Fewer only on libssl with no deadline or idle timeout, when a `len` over 1 GiB would block (a non-blocking socket, or a signal on a blocking one) after one or more whole 1 GiB requests went out: go on from there (6.8.3; `SSL_write`'s count until then). A write that would block before that answers `TLS_ERR_WOULD_BLOCK`, although part of it may be out: make the same call again, with the same `buf` and `len` |
 | `0` | the peer's close_notify: the end of the stream. **Sticky**: every later read is 0 as well (native: without touching the socket, so a record appended after the close never reaches the caller) | only for `len == 0`. A failed write is never 0 |
 | `-1` | `ctx == 0` (the value of `TLS_ERR_NOT_IMPLEMENTED`) | `ctx == 0` |
 | `< 0` otherwise | a `TLS_ERR_*` code below | a `TLS_ERR_*` code below |
@@ -445,9 +467,9 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_IO` | -12 | The socket failed (a dead or reset connection), or it closed with no close_notify (truncation). | both (libssl: `SSL_ERROR_SYSCALL`, and an unexpected EOF) |
 | `TLS_ERR_TIMEOUT` | -22 | The deadline set with `tls_set_deadline` passed, or no byte moved for the idle timeout set with `tls_set_idle_timeout` (6.7.22; see "Deadline"). Native also: the socket's own timeout expired — `SO_RCVTIMEO` / `SO_SNDTIMEO` (`sock_set_recv_timeout` / `_send_timeout`) on a blocking socket, the syscall peer's per-socket deadline on agnos — in a handshake, a read or a write (6.7.21's a10; it was `TLS_ERR_IO`, so an armed socket timeout could not be told from a dead connection). On Windows the expiry is `WSAETIMEDOUT`, which Winsock also gives a dropped connection: it counts as the timeout only on a socket whose timeout for that direction is armed, and is `TLS_ERR_IO` on one with none. libssl too (6.7.21's a22): OpenSSL reports that expiry as a would-block (`WANT_READ` / `WANT_WRITE` — the blocking `recv` / `send` answered `EAGAIN`, which its socket BIO retries), and with no deadline or idle timeout set the backend asks the socket (`_tls_ssl_sock_timed_out`): a BLOCKING socket whose timeout for the direction libssl waited in is armed (`WANT_READ`: `SO_RCVTIMEO`, `WANT_WRITE`: `SO_SNDTIMEO`) and errno `EAGAIN` straight after the call is the timeout, kept on the ctx like every terminal code. Until 6.7.21 it was `TLS_ERR_HANDSHAKE_FAILED` from a `*_complete` and `TLS_ERR_WOULD_BLOCK` from a read or write (measured, x86_64 Linux, OpenSSL 3: `tls_connect_complete` 0 after 202 ms under `SO_RCVTIMEO` 200 ms, recorded `TLS_ERR_HANDSHAKE_FAILED`; `tls_read` / `tls_write` `TLS_ERR_WOULD_BLOCK` on a blocking socket, the connection left open for a retry). Pinned by `tests/tcyr/crypto/tls_libssl_socket_timeout_reports_timeout.tcyr`. | both |
 | `TLS_ERR_ALERT` | -17 | The peer sent an alert: every alert that is not warning-level (a fatal close_notify included) and every description other than close_notify and user_canceled. A warning-level user_canceled is dropped and the read goes on (RFC 8446 §6.1). Native, from a write too (6.7.22): one the socket refuses first reads the records the peer had already sent, without waiting, and an alert among them is the answer, there and from every later read; it was `TLS_ERR_IO` (a stack whose reset discards the receive queue loses the alert, and an agnos kernel before 1.57.18 cannot be asked). A write of the HANDSHAKE too, on either side (6.7.22): the peer's next queued record is read as the handshake's next read would open it — plaintext until the ServerHello, then under the peer's handshake keys (after the server's Finished its application keys too), in TLS 1.2 plaintext until the peer's ChangeCipherSpec and under its keys after it — and an alert of any level is the answer. Once the peer writes under keys a plaintext alert behind a failed write is not believed, and one that does not open is not an alert: `TLS_ERR_IO`, as with nothing queued, on a custom transport, on an agnos kernel before 1.57.18, and on Windows after a reset. `tests/tcyr/crossos/tls_native_handshake_write_alert.tcyr`. | both (libssl: a received alert, reason 1000 + description) |
-| `TLS_ERR_PROTOCOL` | -19 | Native: a ChangeCipherSpec after the handshake (see "ChangeCipherSpec"); 32 records with no application data in one read; a KeyUpdate that does not end its record (RFC 8446 §5.1), or a 33rd KeyUpdate with no application data since the last (6.7.18); a read or write on a ctx that was never connected or is closed, and a write on a failed one. libssl: any libssl failure not above — a bad record MAC and a protocol violation included — and a write after the peer shut down. | both |
+| `TLS_ERR_PROTOCOL` | -19 | Native: a ChangeCipherSpec after the handshake (see "ChangeCipherSpec"); 32 records with no application data in one read; a KeyUpdate that does not end its record (RFC 8446 §5.1), or a 33rd KeyUpdate with no application data since the last (6.7.18); in TLS 1.3 application data, or an alert other than close_notify, between the records of one handshake message (RFC 8446 §5.1; 6.8.3); a read or write on a ctx that was never connected or is closed, and a write on a failed one. libssl: any libssl failure not above — a bad record MAC and a protocol violation included — and a write after the peer shut down. | both |
 | `TLS_ERR_DECRYPT` | -15 | A record failed authentication (bad_record_mac: tampered or misdirected). libssl reports it as `TLS_ERR_PROTOCOL`. | native |
-| `TLS_ERR_BAD_RECORD` | -3 | A malformed record: a header declaring more than the 16,640-byte ciphertext ceiling (record_overflow), a frame too short to open, an alert that is not exactly 2 bytes. | native |
+| `TLS_ERR_BAD_RECORD` | -3 | A malformed record: a header declaring more than the 16,640-byte ciphertext ceiling (record_overflow), a frame too short to open, an alert that is not exactly 2 bytes, a handshake record with nothing in it (RFC 8446 §5.4, RFC 5246 §6.2.1; until 6.8.3 one was passed over in the TLS 1.3 server's flight and, in TLS 1.2 as in 1.3, after the handshake). | native |
 | `TLS_ERR_BAD_HANDSHAKE` | -4 | A post-handshake KeyUpdate whose body is not exactly one byte, 0 or 1 (RFC 8446 §4.6.3; 6.7.18 — it took any body and rotated the keys). | native |
 | `TLS_ERR_WRONG_THREAD` | -23 | The call came from a thread other than the main thread (6.6.14). It was refused without touching libssl and the connection is unchanged: make it on the main thread (see "Thread safety"). Not a connection failure. | libssl |
 | `TLS_ERR_CLOCK` | -24 | The handshake verifies its peer and the wall clock cannot be read (it answers 0 or less: agnos's dead RTC, a transport's `now_fn`, a failed `clock_gettime`), so no certificate date can be judged (6.7.22; until then the dates were skipped without a word). `*_complete` returns 0 and the ctx keeps the code; a server sends `internal_error`. `tls_native_set_time_unchecked(ctx, 1)` accepts certificates with their dates unchecked, by name; `TLS_VERIFY_NONE` reads no clock. | native |
@@ -455,19 +477,19 @@ above `_tn_read_fail` in `lib/tls_native_conn.cyr` (native) and `_tls_ssl_io_ret
 | `TLS_ERR_HANDSHAKE_FAILED` | -2 | The connection's handshake failed and libssl named no terminal error — a `*_complete` that would have blocked (a non-blocking socket, no deadline or idle timeout) among them (6.6.16, see "Failure"). Every later read returns it. | libssl (native: under "other") |
 | `TLS_ERR_OOM` | -11 | The ctx's record buffer could not be allocated (the first read or write, from an exhausted arena). From `tls_native_server_load_creds` / `tls_native_set_client_key`: a PEM key's decode had no memory (6.8.1: it read as `TLS_ERR_KEY_UNSUPPORTED`). | native |
 | `TLS_ERR_KEY_MISMATCH` | -25 | 6.8.1: the private key is not the key of the certificate. From `tls_native_server_load_creds`, and from whichever of `tls_native_set_client_cert` / `tls_native_set_client_key` completes the pair. `tls_accept*` returns 0 for it and the two `tls_ctx_use_*_file` verbs 0; sigil's log has the reason. Never from a read or a write. | native |
-| `TLS_ERR_INVALID_PARAM` | -10 | `tls_read` with `maxlen <= 0` (does not fail the ctx). | native |
+| `TLS_ERR_INVALID_PARAM` | -10 | `tls_read` with `maxlen <= 0`, or `tls_write` with `len < 0`. It does not fail the ctx. Until 6.8.3 a native `tls_write` answered a negative `len` with that same number, so -22 read as `TLS_ERR_TIMEOUT`; and on libssl a `tls_read` of 0 bytes, or either verb with a negative length, ended the connection for good (`TLS_ERR_IO` / `TLS_ERR_PROTOCOL`). | both |
 | `TLS_ERR_RECORD_OVERFLOW` | -20 | An authenticated record whose plaintext exceeds 2^14 bytes (RFC 8446 §5.4; `lib/tls_native_lowlevel.cyr`). | native |
 | other `TLS_ERR_*` | | Passed through from the record layer. Every `TLS_ERR_*` value is distinct (pinned by `tests/tcyr/crypto/tls_native_scaffold.tcyr`). | native |
 
 **After a negative result the connection is over.** Native: a failed read, and a write whose
 socket I/O failed, leave the ctx FAILED — every later `tls_read` returns the same code (a fatal
-alert stays `TLS_ERR_ALERT`), and `tls_write` returns `TLS_ERR_PROTOCOL`. Three negatives leave the
+alert stays `TLS_ERR_ALERT`), and a `tls_write` of 1 byte or more returns `TLS_ERR_PROTOCOL`. Three negatives leave the
 ctx's state as it was: `TLS_ERR_INVALID_PARAM`; the `TLS_ERR_PROTOCOL` a ctx that is not connected
 (never connected, closed, or already failed) answers with; and a write whose record could not be
 sealed, which returns the sealer's code. None of them makes the connection usable again. libssl
-(6.6.14): the same rule — the first negative other than `TLS_ERR_WOULD_BLOCK` is kept on the ctx
+(6.6.14): the same rule — the first negative other than `TLS_ERR_WOULD_BLOCK` and `TLS_ERR_INVALID_PARAM` is kept on the ctx
 (since 6.6.16 a failed `*_complete`'s failure too, see "Failure"),
-every later `tls_read` returns it, every later `tls_write` returns `TLS_ERR_PROTOCOL`, neither calls
+every later `tls_read` returns it, every later `tls_write` of 1 byte or more returns `TLS_ERR_PROTOCOL`, neither calls
 libssl again, and `tls_close` sends no close_notify (OpenSSL forbids `SSL_shutdown` after a fatal
 error). Until 6.6.14 a SECOND libssl read after a fatal alert returned 0 — OpenSSL reports
 `SSL_ERROR_ZERO_RETURN` once it has seen the peer's shutdown — so the re-read looked like a clean
@@ -605,7 +627,7 @@ an earlier `tls_dlsym` + `fncall*` call site. New consumers MUST use these in pr
 
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
-| `tls_set_alpn(handle, protos, protos_len)` | (i64, i64, i64) → i64 | 0 / non-0 | Sets ALPN protocols. **`protos` is OpenSSL wire format**: each protocol length-prefixed (`\x02h2\x07http/1.1` advertises `h2 + http/1.1`). `protos_len` is total bytes. **Return convention inverted from most OpenSSL fns: 0 = success, non-zero = failure** (matches `SSL_CTX_set_alpn_protos` man page). Returns -1 on null handle or unresolved symbol. Native: `protos_len` must be 1..255 (else `TLS_ERR_INVALID_PARAM`); the list is copied into the ctx's allocator. |
+| `tls_set_alpn(handle, protos, protos_len)` | (i64, i64, i64) → i64 | 0 / non-0 | Sets ALPN protocols. **`protos` is OpenSSL wire format**: each protocol length-prefixed (`\x02h2\x07http/1.1` advertises `h2 + http/1.1`). `protos_len` is total bytes. **Return convention inverted from most OpenSSL fns: 0 = success, non-zero = failure** (matches `SSL_CTX_set_alpn_protos` man page). Returns -1 on null handle, unresolved symbol or, on libssl, a negative `protos_len` or one past 32 bits (6.8.3: OpenSSL takes an unsigned int, so it read on past `protos` for -1, and 2^32 cleared the list with a 0). Native: `protos_len` must be 1..255 (else `TLS_ERR_INVALID_PARAM`); the list is copied into the ctx's allocator. |
 | `tls_set_verify(handle, mode, callback)` | (i64, i64, fnptr) → i64 | 0 / -1 | Overrides stdlib's default `SSL_VERIFY_PEER`. `mode` is an OpenSSL `SSL_VERIFY_*` flags bitmask. `callback == 0` disables the cb (mode-only override). 0 = success; -1 = null handle or unresolved symbol. Native has no verify callback: `callback` is not run (see "Client certificates (mTLS) on a server" for what that means either way). Native mode (6.6.14): `0` is `TLS_VERIFY_NONE` (no chain, no identity); any mode with `SSL_VERIFY_FAIL_IF_NO_PEER_CERT` (2) set is `TLS_VERIFY_FAIL_IF_NO_PEER_CERT` (with PEER or without — never looser than asked); any other non-zero mode is `TLS_VERIFY_PEER`. On a client FAIL and PEER verify alike. On a server it requests a client certificate (see "Accept"). |
 
 ### Peer introspection (v6.0.82)
@@ -671,8 +693,8 @@ libssl's session-cache state machine; this is acknowledged technical debt, not a
 | Verb | Signature | Returns | Contract |
 |------|-----------|---------|----------|
 | `tls_ctx_set_max_early_data(handle, max)` | (i64, i64) → i64 | 1 / 0 | Server-side: max early-data byte budget per session. `max == 0` disables 0-RTT (libssl default). RFC 8446 recommends 16384 as a starting point; consumer cache impl should bound against replay-attack risk. Returns 0 if libssl missing the symbol, or on the native backend (without calling libssl, 6.6.16). |
-| `tls_write_early_data(ctx, buf, len)` | (i64, i64, i64) → i64 | bytes-written or -1 | Client-side write of 0-RTT payload BEFORE handshake completes. Valid only when `ctx` has a session installed via `tls_set_session` AND the session's server advertised acceptable 0-RTT (probe with `tls_session_get_max_early_data` first). -1 on error / null ctx / unresolved symbol / the native backend. |
-| `tls_read_early_data(ctx, buf, maxlen)` | (i64, i64, i64) → i64 | bytes / -2 / -1 | Server-side read of 0-RTT payload. **Three return states**: positive = bytes read into buf; -2 = early data exhausted, caller transitions to `tls_read` for the post-handshake stream (libssl `SSL_READ_EARLY_DATA_FINISH`); -1 = error, unresolved symbol or the native backend. |
+| `tls_write_early_data(ctx, buf, len)` | (i64, i64, i64) → i64 | bytes-written or -1 | Client-side write of 0-RTT payload BEFORE handshake completes. Valid only when `ctx` has a session installed via `tls_set_session` AND the session's server advertised acceptable 0-RTT (probe with `tls_session_get_max_early_data` first). -1 on error / null ctx / a negative `len` / unresolved symbol / the native backend. |
+| `tls_read_early_data(ctx, buf, maxlen)` | (i64, i64, i64) → i64 | bytes / -2 / -1 | Server-side read of 0-RTT payload. **Three return states**: positive = bytes read into buf; -2 = early data exhausted, caller transitions to `tls_read` for the post-handshake stream (libssl `SSL_READ_EARLY_DATA_FINISH`); -1 = error, a negative `maxlen` (6.8.3: OpenSSL took it as no bound at all), unresolved symbol or the native backend. |
 | `tls_get_early_data_status(ctx)` | (i64) → i64 | NOT_SENT / REJECTED / ACCEPTED | Client-side post-handshake check. Call AFTER `tls_connect_complete`. Returns one of `TLS_EARLY_DATA_NOT_SENT` (0; no early data attempted, OR null ctx, OR unresolved symbol, OR the native backend — safe for consumers to treat as non-rejection), `TLS_EARLY_DATA_REJECTED` (1; server rejected — caller MUST resend over the normal stream via `tls_write`), `TLS_EARLY_DATA_ACCEPTED` (2; response is on the way via `tls_read`). |
 | `tls_session_get_max_early_data(session)` | (i64) → i64 | byte budget or 0 | Pre-attempt eligibility probe. Returns the max early-data budget the cached session's server advertised at issue time. 0 means the session does NOT advertise 0-RTT support (don't attempt). 0 on null session / unresolved symbol — same semantic as "session doesn't advertise 0-RTT". |
 
@@ -783,7 +805,7 @@ allocator use those.
   `TLS_ERR_HANDSHAKE_FAILED` (-2) when libssl named no terminal error — a non-blocking socket
   with nothing ready and no deadline or idle timeout set among them: use `tls_set_deadline` or
   `tls_set_idle_timeout`, not retries). After it,
-  as after a failed read: every `tls_read` returns that code, `tls_write` returns
+  as after a failed read: every `tls_read` returns that code, a `tls_write` of 1 byte or more returns
   `TLS_ERR_PROTOCOL`, a second `*_complete` returns 0, none of them calls libssl, and `tls_close`
   sends no close_notify. ⛔ Through 6.6.15 a libssl `*_complete` recorded nothing: `tls_read` then
   called `SSL_read`, and OpenSSL's implicit handshake RESUMED the failed handshake — measured
@@ -900,7 +922,7 @@ is a contract amendment — it amends this file in the same patch and says so in
 entry.
 
 Internal implementation details — the shim's layout (48 bytes on libssl: `SSL_CTX*`, `SSL*`,
-socket, deadline, the sticky error, the idle timeout; 40 bytes on native), the native ctx layout (`TLS_CTX_LEN`, 656 bytes at 6.7.22 — +616 is the backend tag),
+socket, deadline, the sticky error, the idle timeout; 40 bytes on native), the native ctx layout (`TLS_CTX_LEN`, 672 bytes at 6.8.3 — +616 is the backend tag),
 the `_fn_*` symbol cache, `_tls_libssl_handle`, the fdlopen bootstrap sequence — are NOT contract.
 Stdlib maintainers may restructure them freely so long as the public behaviour above is preserved.
 

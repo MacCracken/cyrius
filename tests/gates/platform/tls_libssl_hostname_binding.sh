@@ -18,6 +18,9 @@
 # ':'-bearing non-literal is refused under SSL_VERIFY_PEER (tls_connect_alloc returns 0, no
 # handshake) and binds nothing after a hook's tls_set_verify(h, 0, 0). The five symbols are
 # REQUIRED by _tls_init: one missing => tls_available() == 0, every libssl connect returns 0.
+# 6.8.3: SSL_CTX_set_verify is too. It was looked up softly: without it the SSL_CTX stayed at
+# SSL_VERIFY_NONE, the binder read that as the hook's opt-out, and the connect went on unverified.
+# And SSL_CTX_free, which every refused connect calls.
 #
 # LEGS (one probe, compiled twice):
 #   N  default build, native backend               — the reference answers
@@ -31,7 +34,7 @@
 #      binding REPLACES a pin of host's own kind and keeps a pin of the other kind (documented
 #      in lib-tls-contract.md "Server identity"; pass the name to verify as `host`).
 #   X  bogus-symbol legs: L rebuilt against a lib/ copy whose lib/tls.cyr asks dlsym for a
-#      nonexistent name in place of each binder symbol in turn — tls_available() must be 0 and
+#      nonexistent name in place of each required symbol in turn — tls_available() must be 0 and
 #      tls_connect_alloc must return 0 (fail closed). An unmutated copy must read available.
 # SKIP (exit 77, named): openssl(1) missing (whole gate); no dlopen-helper ($CYRIUS_HOME's,
 # else $HOME/.cyrius's — the probes run with a throwaway HOME holding a copy) or libssl.so.3
@@ -44,7 +47,7 @@
 #   MI1 the _tls_libssl_bind_host call deleted from tls_connect_alloc (the 6.6.12 shape)
 #       -> B/L www.example.com, 127.0.0.1, host 0 / "", CN-only, f*.example.com, [::1], ...
 #   MI2 the X509_VERIFY_PARAM_set_hostflags call dropped -> B/L CN-only and f*.example.com
-#   MI3 one required-symbol bail line removed from _tls_init -> its X leg (available, crash)
+#   MI3 one required-symbol bail line removed from _tls_symbols_ok -> its X leg (available, crash)
 #   MI4 SSL_set1_host-style binding (no shared classifier; the name routed by OpenSSL's own
 #       IP parse) -> the [::1] rows
 #   MI5 SNI set for every host again -> S 127.0.0.1 / ::1
@@ -435,7 +438,7 @@ serve dns -servername localhost -servername_fatal -cert2 "$T/dns.crt" -key2 "$T/
 srow localhost peer A "localhost's SNI is the host itself"
 stop
 
-# ── X: every binder symbol is REQUIRED ──
+# ── X: the binder's symbols, the verify mode's and SSL_CTX_free are REQUIRED ──
 if [ "$LIBSSL" = 1 ]; then
     echo "required symbols (a libssl-only build against a lib/ copy with one dlsym name broken)"
     # lib/ is LINKED entry by entry (8+ MB copied into a busy /tmp flaked under check.sh load);
@@ -455,7 +458,8 @@ if [ "$LIBSSL" = 1 ]; then
     else echo "  FAIL: [X] control: the unmutated lib/ copy reads exit $rc, want 11 — the X leg cannot measure"; FAILS=$((FAILS + 1)); fi
     NX=0
     for sym in SSL_get0_param SSL_get_verify_mode X509_VERIFY_PARAM_set1_host \
-               X509_VERIFY_PARAM_set_hostflags X509_VERIFY_PARAM_set1_ip_asc; do
+               X509_VERIFY_PARAM_set_hostflags X509_VERIFY_PARAM_set1_ip_asc \
+               SSL_CTX_set_verify SSL_CTX_free; do
         n=$(grep -c "\"$sym\"" "$ROOT/lib/tls.cyr")
         if [ "$n" != 1 ]; then
             echo "  FAIL: [X] lib/tls.cyr names \"$sym\" $n times (want 1) — the mutation would not be the dlsym call"
@@ -484,8 +488,8 @@ echo "rows: $NNAT native, $NLIB libssl"
 [ "$NNAT" -ge 33 ] || { echo "  FAIL: only $NNAT native rows ran (floor 33)"; FAILS=$((FAILS + 1)); }
 if [ "$LIBSSL" = 1 ]; then
     # 28 rows x 2 libssl legs (B, L) + 5 SNI rows x 2 builds + 4 pin rows x 2 builds
-    # + 5 required-symbol legs
-    [ "$NLIB" -ge 79 ] || { echo "  FAIL: only $NLIB libssl rows ran (floor 79)"; FAILS=$((FAILS + 1)); }
+    # + 7 required-symbol legs (6.8.3; 5 before it)
+    [ "$NLIB" -ge 81 ] || { echo "  FAIL: only $NLIB libssl rows ran (floor 81)"; FAILS=$((FAILS + 1)); }
 fi
 if [ "$FAILS" -ne 0 ]; then echo "FAIL: $G: $FAILS row(s)"; exit 1; fi
 if [ "$LIBSSL" != 1 ]; then echo "SKIP: $G: the libssl legs could not run ($WHY); native rows PASS"; exit 77; fi

@@ -376,6 +376,31 @@ fn _tls_init(): i64 {
     return 0;
 }
 
+# 1 when libssl has every symbol the bridge cannot do without, else 0 (tls_available() is then 0): what a connection
+# is made of, and what binds it to its peer.
+# SSL_CTX_set_verify since 6.8.3: it was looked up softly, and a libssl without it connected with nothing verified —
+# an SSL_CTX starts at SSL_VERIFY_NONE, which _tls_libssl_bind_host then read as the caller's own opt-out. OpenSSL has
+# always had it. CHANGELOG [6.8.3]
+fn _tls_symbols_ok(): i64 {
+    if (_fn_TLS_client_method == 0) { return 0; }
+    if (_fn_SSL_CTX_new == 0) { return 0; }
+    if (_fn_SSL_CTX_free == 0) { return 0; }      # called on every refusal of a connect or an accept (6.8.3)
+    if (_fn_SSL_CTX_set_verify == 0) { return 0; }
+    if (_fn_SSL_new == 0) { return 0; }
+    if (_fn_SSL_set_fd == 0) { return 0; }
+    if (_fn_SSL_connect == 0) { return 0; }
+    if (_fn_SSL_write == 0) { return 0; }
+    if (_fn_SSL_read == 0) { return 0; }
+    if (_fn_SSL_ctrl == 0) { return 0; }
+    # 6.6.13 (CYRIUS-2026-0015) — no host binding, no TLS: fail closed.
+    if (_fn_SSL_get0_param == 0) { return 0; }
+    if (_fn_SSL_get_verify_mode == 0) { return 0; }
+    if (_fn_X509_VERIFY_PARAM_set1_host == 0) { return 0; }
+    if (_fn_X509_VERIFY_PARAM_set_hostflags == 0) { return 0; }
+    if (_fn_X509_VERIFY_PARAM_set1_ip_asc == 0) { return 0; }
+    return 1;
+}
+
 # _tls_init's body: load libssl through fdlopen and resolve its symbols; sets _tls_ok = 1 on
 # success. Runs once, under _tls_init's claim. Returns 0.
 fn _tls_init_resolve(): i64 {
@@ -476,21 +501,7 @@ fn _tls_init_resolve(): i64 {
     # call that, so resolve it here too (idempotent) to avoid a silent leak.
     _fn_EVP_PKEY_free_v                  = fncall2(fn_dlsym, h, "EVP_PKEY_free");
 
-    # Minimum viable set — bail if any critical symbol missing
-    if (_fn_TLS_client_method == 0) { return 0; }
-    if (_fn_SSL_CTX_new == 0) { return 0; }
-    if (_fn_SSL_new == 0) { return 0; }
-    if (_fn_SSL_set_fd == 0) { return 0; }
-    if (_fn_SSL_connect == 0) { return 0; }
-    if (_fn_SSL_write == 0) { return 0; }
-    if (_fn_SSL_read == 0) { return 0; }
-    if (_fn_SSL_ctrl == 0) { return 0; }
-    # 6.6.13 (CYRIUS-2026-0015) — no host binding, no TLS: fail closed.
-    if (_fn_SSL_get0_param == 0) { return 0; }
-    if (_fn_SSL_get_verify_mode == 0) { return 0; }
-    if (_fn_X509_VERIFY_PARAM_set1_host == 0) { return 0; }
-    if (_fn_X509_VERIFY_PARAM_set_hostflags == 0) { return 0; }
-    if (_fn_X509_VERIFY_PARAM_set1_ip_asc == 0) { return 0; }
+    if (_tls_symbols_ok() == 0) { return 0; }
 
     # v6.5.39 — release fence before the readiness publish, same class as
     # lib/chrono.cyr's `_chrono_mdays`. `_tls_ok` gates every consumer (:594/:654/:806 and
@@ -699,6 +710,7 @@ fn tls_set_alpn(handle, protos, protos_len): i64 {
     #ifndef CYRIUS_TLS_LIBSSL
     if (_tls_handle_native(handle) == 1) { return tls_native_set_alpn(handle, protos, protos_len); }
     #endif
+    if (protos_len < 0 || protos_len > 0xFFFFFFFF) { return 0 - 1; }   # an unsigned int to OpenSSL (6.8.3)
     if (_fn_SSL_CTX_set_alpn_protos == 0) { return 0 - 1; }
     if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }
     return fncall3(_fn_SSL_CTX_set_alpn_protos, handle, protos, protos_len);
@@ -1188,10 +1200,8 @@ fn _tls_libssl_connect_alloc(sock, host, hook_fp, hook_ctx): i64 {
         fncall1(_fn_SSL_CTX_set_default_verify_paths, ssl_ctx);
     }
 
-    # Enable peer certificate verification
-    if (_fn_SSL_CTX_set_verify != 0) {
-        fncall3(_fn_SSL_CTX_set_verify, ssl_ctx, SSL_VERIFY_PEER, 0);
-    }
+    # Enable peer certificate verification (the symbol is required: _tls_symbols_ok)
+    fncall3(_fn_SSL_CTX_set_verify, ssl_ctx, SSL_VERIFY_PEER, 0);
 
     # v5.6.40 hook point — runs on the bare SSL_CTX with stdlib
     # defaults already applied. Consumer can override defaults
@@ -1601,9 +1611,19 @@ fn tls_accept_alloc_in(a, sock, creds, hook_fp, hook_ctx): i64 {
     return tls_accept_alloc(sock, creds, hook_fp, hook_ctx);
 }
 
-# Write through TLS session
+# The most one SSL_read or SSL_write is asked for, 1 GiB: both take a C int. CHANGELOG [6.8.3]
+const _TLS_LIBSSL_IO_MAX = 0x40000000;
+
+# Write through TLS session: `len` once every byte is out, 0 for `len` 0, or a negative TLS_ERR_*. A negative `len` is
+# TLS_ERR_INVALID_PARAM and the connection stays as it was. libssl past 1 GiB with no deadline or idle timeout: a write
+# that would block (a non-blocking socket, or a signal on a blocking one) after one or more whole 1 GiB requests went
+# out answers how much went: go on from there. One that would block before that is TLS_ERR_WOULD_BLOCK, although part of
+# it may be out: make the same call again, with the same `buf` and `len`.
+# ⛔ 6.8.3 — WHY. The native arm answered a negative `len` with that same number, so -22 read as TLS_ERR_TIMEOUT;
+# libssl took it as a failure of the connection, and the low 32 bits of a length past 2^31. CHANGELOG [6.8.3]
 fn tls_write(ctx, buf, len): i64 {
     if (ctx == 0) { return 0 - 1; }
+    if (len < 0) { return TLS_ERR_INVALID_PARAM; }
     #ifndef CYRIUS_TLS_LIBSSL
     if (_tls_shim_native(ctx) == 1) {
         # Native caps a record at TLS_RECORD_MAX_PLAINTEXT; libssl fragments
@@ -1625,19 +1645,30 @@ fn tls_write(ctx, buf, len): i64 {
     # A failed connection stays failed: the write is refused without touching SSL, as native
     # refuses a write on a failed ctx (6.6.14).
     if (load64(ctx + _TLS_SHIM_OFF_ERR) != 0) { return TLS_ERR_PROTOCOL; }
-    var ssl = load64(ctx + 8);
-    var sw = 0;
-    if (_tls_ssl_bounded(ctx) == 1) {
-        sw = _tls_ssl_io(ctx, _TLS_IO_WRITE, buf, len);
-    } else {
-        if (_fn_ERR_clear_error != 0) { fncall0(_fn_ERR_clear_error); }
-        sw = _tls_ssl_nodl_ret(ctx, _tls_ssl_call(_TLS_IO_WRITE, ssl, buf, len, 0));
+    var done = 0;
+    while (done < len) {
+        var ask = len - done;
+        if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }
+        var sw = _tls_libssl_io(ctx, _TLS_IO_WRITE, buf + done, ask);
+        if (sw == 0) { sw = TLS_ERR_PROTOCOL; }     # a write never succeeds with 0 bytes: shut down
+        if (sw == TLS_ERR_WOULD_BLOCK && done > 0) { return done; }
+        if (sw < 0) { return _tls_libssl_sticky(ctx, sw); }
+        done += sw;
     }
-    if (sw == 0) { sw = TLS_ERR_PROTOCOL; }     # a write never succeeds with 0 bytes: shut down
-    return _tls_libssl_sticky(ctx, sw);
+    return len;
 }
 
-# Read from TLS session
+# One SSL_read or SSL_write (`op`) of `n` bytes on the libssl shim `ctx`, `n` from 1 to _TLS_LIBSSL_IO_MAX, through the
+# bounded loop when a deadline or an idle timeout is set: bytes, 0, or a TLS_ERR_* (_tls_ssl_io_ret).
+fn _tls_libssl_io(ctx, op, buf, n): i64 {
+    if (_tls_ssl_bounded(ctx) == 1) { return _tls_ssl_io(ctx, op, buf, n); }
+    if (_fn_ERR_clear_error != 0) { fncall0(_fn_ERR_clear_error); }
+    return _tls_ssl_nodl_ret(ctx, _tls_ssl_call(op, load64(ctx + 8), buf, n, 0));
+}
+
+# Read from TLS session: at most `maxlen` bytes, 0 at the peer's close_notify, or a negative TLS_ERR_*. A `maxlen` of 0
+# or less is TLS_ERR_INVALID_PARAM on a live connection, which stays as it was. ⛔ 6.8.3 — WHY. libssl was handed
+# the low 32 bits of `maxlen`: asked for 0 bytes, or for 4 GiB, it failed the connection for good. CHANGELOG [6.8.3]
 fn tls_read(ctx, buf, maxlen): i64 {
     if (ctx == 0) { return 0 - 1; }
     #ifndef CYRIUS_TLS_LIBSSL
@@ -1648,16 +1679,16 @@ fn tls_read(ctx, buf, maxlen): i64 {
     # touching SSL (6.6.14) — see _tls_libssl_sticky.
     var se = load64(ctx + _TLS_SHIM_OFF_ERR);
     if (se != 0) { return se; }
-    if (_tls_ssl_bounded(ctx) == 1) { return _tls_libssl_sticky(ctx, _tls_ssl_io(ctx, _TLS_IO_READ, buf, maxlen)); }
-    var ssl = load64(ctx + 8);
-    if (_fn_ERR_clear_error != 0) { fncall0(_fn_ERR_clear_error); }
-    return _tls_libssl_sticky(ctx, _tls_ssl_nodl_ret(ctx, _tls_ssl_call(_TLS_IO_READ, ssl, buf, maxlen, 0)));
+    if (maxlen <= 0) { return TLS_ERR_INVALID_PARAM; }      # as tls_native_read
+    var ask = maxlen;
+    if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }
+    return _tls_libssl_sticky(ctx, _tls_libssl_io(ctx, _TLS_IO_READ, buf, ask));
 }
 
 # Record a libssl tls_read / tls_write result `r` on the shim and return it. A negative result
 # other than TLS_ERR_WOULD_BLOCK (a non-blocking socket with nothing ready: call again) ENDS the
-# connection: it is kept at +32, every later tls_read returns it and every later tls_write returns
-# TLS_ERR_PROTOCOL — the native backend's rule for a failed ctx — and neither calls SSL again;
+# connection: it is kept at +32, every later tls_read returns it and every later tls_write of 1 byte or
+# more returns TLS_ERR_PROTOCOL — the native backend's rule for a failed ctx — and neither calls SSL again;
 # tls_close then skips SSL_shutdown (OpenSSL: never after SSL_ERROR_SYSCALL / SSL_ERROR_SSL).
 # ⛔ 6.6.14 — WHY. After a fatal alert a SECOND SSL_read reported SSL_ERROR_ZERO_RETURN (OpenSSL
 # sets RECEIVED_SHUTDOWN and leaves warn_alert at 0 = close_notify), so the libssl backend read
@@ -2176,6 +2207,7 @@ fn tls_ctx_set_max_early_data(handle, max): i64 {
 # the symbol via tls_supports_early_data() before attempting).
 fn tls_write_early_data(ctx, buf, len): i64 {
     if (ctx == 0) { return 0 - 1; }
+    if (len < 0) { return 0 - 1; }                     # a size_t to OpenSSL (6.8.3)
     if (_tls_shim_native(ctx) == 1) { return 0 - 1; }  # a native ctx (6.6.16; per ctx since 6.6.17)
     if (_fn_SSL_write_early_data == 0) { return 0 - 1; }
     if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }
@@ -2196,6 +2228,7 @@ fn tls_write_early_data(ctx, buf, len): i64 {
 #   -1        — error or library missing the symbol
 fn tls_read_early_data(ctx, buf, maxlen): i64 {
     if (ctx == 0) { return 0 - 1; }
+    if (maxlen < 0) { return 0 - 1; }                  # a size_t to OpenSSL: no bound on `buf` at all (6.8.3)
     if (_tls_shim_native(ctx) == 1) { return 0 - 1; }  # a native ctx (6.6.16; per ctx since 6.6.17)
     if (_fn_SSL_read_early_data == 0) { return 0 - 1; }
     if (_tls_libssl_thread_ok() == 0) { return 0 - 1; }

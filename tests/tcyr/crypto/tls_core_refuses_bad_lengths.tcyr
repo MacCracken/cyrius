@@ -1,0 +1,503 @@
+# tls_core_refuses_bad_lengths.tcyr — 6.8.3: a TLS core function given a length it cannot use, or refused by the
+# primitive or the allocator under it, answers with an error and leaves nothing half made.
+#
+# ⛔ THE DEFECTS, each measured on 6.8.2:
+#   - tls_native_keysched_set_psk(ks, psk, -1) answered TLS_OK and kept the Early Secret of NO psk;
+#     tls_native_psk_binder(psk, -1, ..) TLS_OK with a binder made of stack bytes; and
+#     tls_native_keysched_derive_handshake(ks, dhe, -1, ts) TLS_OK with three secrets derived from a block nothing
+#     had written: hkdf_extract's -1 was dropped.
+#   - tls_native_aead_encrypt answered TLS_OK for a length the cipher refused, ciphertext and tag untouched, on all
+#     three suites; _tn_ticket_seal the same.
+#   - a schedule whose allocator refused a block kept the secrets made before it readable, and a failed install of the
+#     application keys left the traffic secret in the heap for good.
+#   - a transcript on the other hash wrote 48 bytes into a 32-byte secret.
+#   - tls_write with a negative length answered that length on native (-22 is TLS_ERR_TIMEOUT). On libssl it, and a
+#     tls_read of 0, negative or 2^32 bytes, ended the connection for good; the C int got the low 32 bits.
+#   - tls_set_alpn handed libssl the low 32 bits of a length: 2^32 cleared the list and answered 0, and -1 read past it.
+#   - a libssl with no SSL_CTX_set_verify was "available" and connected with nothing verified.
+#
+# HOW IT RUNS EVERYWHERE. No socket and no libssl: the libssl verbs run on a hand-made shim whose SSL_* pointers are
+# cyrius functions that record what they were asked for (tls_libssl_spki_int_return.tcyr's way). The live libssl rows
+# are tls_libssl_read_errors.tcyr's, the live symbol rows tests/gates/platform/tls_libssl_hostname_binding.sh's [X].
+# MUTANTS: tests/data/mutants/tls_core.txt.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fnptr.cyr"
+include "lib/io.cyr"
+include "lib/tls.cyr"
+
+alloc_init();
+
+# 1 when the `n` bytes at `p` are all `v`.
+fn _cl_all(p, n, v): i64 {
+    var i = 0;
+    while (i < n) {
+        if ((load8(p + i) & 0xFF) != v) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# ---- an Allocator that refuses its g_fail-th request and remembers what it granted ----
+const CL_MAX = 64;
+var g_ptr: i64[64];
+var g_len: i64[64];
+var g_n = 0;
+var g_req = 0;
+var g_fail = 0;
+fn _cl_alloc(state, size): i64 {
+    g_req = g_req + 1;
+    if (g_req == g_fail) { return 0; }
+    var p = alloc(size);
+    if (g_n < CL_MAX) { g_ptr[g_n] = p; g_len[g_n] = size; g_n = g_n + 1; }
+    return p;
+}
+fn _cl_realloc(state, old, os, ns): i64 { return 0; }
+fn _cl_free(state, p): i64 { return 0; }
+fn _cl_reset(state): i64 { return 0; }
+var A = allocator_new(&_cl_alloc, &_cl_realloc, &_cl_free, &_cl_reset, 0);
+fn _cl_arm(i): i64 {
+    g_req = 0;
+    g_fail = i;
+    g_n = 0;
+    return 0;
+}
+
+# How many of the blocks granted since the arming are `n` bytes long and hold anything but zeros.
+fn _cl_left(n): i64 {
+    var left = 0;
+    var i = 0;
+    while (i < g_n) {
+        if (g_len[i] == n) {
+            if (_cl_all(g_ptr[i], n, 0) == 0) { left = left + 1; }
+        }
+        i = i + 1;
+    }
+    return left;
+}
+
+# RFC 8448 §4: the resumption PSK, its Early Secret, the hash its binder is over and the binder.
+var K_PSK = hex_decode("4ecd0eb6ec3b4d87f5d6028f922ca4c5851a277fd41311c9e62d2c9492e1c4f3", 64);
+var K_EARLY = hex_decode("9b2188e9b2fc6d64d71dc329900e20bb41915000f678aa839cbb797cb7d8332c", 64);
+var K_BHASH = hex_decode("63224b2e4573f2d3454ca84b9d009a04f6be9e05711a8396473aefa01e924a14", 64);
+var K_BINDER = hex_decode("3add4fb2d8fdf822a0ca3cf7678ef5e88dae990141c5924d57bb6fa31b9e5f9d", 64);
+var K_DHE = hex_decode("8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d", 64);
+
+# The PSK rows on one hash: set_psk, then the binder.
+fn t_psk(algo, hlen): i64 {
+    var a[48];
+    var b[48];
+    var ks = tls_native_keysched_new(algo);
+    tls_native_keysched_get_secret(ks, TLS_KS_EARLY, &a);
+    assert_eq(tls_native_keysched_set_psk(ks, K_PSK, 0 - 1), TLS_ERR_INVALID_PARAM,
+      "set_psk, a negative length: TLS_ERR_INVALID_PARAM");
+    tls_native_keysched_get_secret(ks, TLS_KS_EARLY, &b);
+    assert_eq(memeq(&a, &b, hlen), 1, "  the Early Secret is as it was");
+    assert_eq(tls_native_keysched_set_psk(ks, K_PSK, 1 << 63), TLS_ERR_INVALID_PARAM,
+      "  and the smallest length there is");
+    assert_eq(tls_native_keysched_set_psk(ks, K_PSK, 32), TLS_OK, "a real PSK still goes in");
+    tls_native_keysched_get_secret(ks, TLS_KS_EARLY, &b);
+    assert_eq(memeq(&a, &b, hlen), 0, "  and the Early Secret is another");
+    if (algo == TLS_HASH_SHA256) { assert_eq(memeq(&b, K_EARLY, 32), 1, "  RFC 8448's"); }
+    memset(&a, 0xA5, 48);
+    assert_eq(tls_native_psk_binder(K_PSK, 0 - 1, algo, K_BHASH, hlen, &a), TLS_ERR_INVALID_PARAM,
+      "psk_binder, a negative length: TLS_ERR_INVALID_PARAM");
+    assert_eq(_cl_all(&a, 48, 0xA5), 1, "  no binder is written");
+    return 0;
+}
+
+test_group("the PSK: SHA-256");
+t_psk(TLS_HASH_SHA256, 32);
+var bn[32];
+assert_eq(tls_native_psk_binder(K_PSK, 32, TLS_HASH_SHA256, K_BHASH, 32, &bn), TLS_OK, "a real binder");
+assert_eq(memeq(&bn, K_BINDER, 32), 1, "  RFC 8448's");
+test_group("the PSK: SHA-384");
+t_psk(TLS_HASH_SHA384, 48);
+
+# ---- the two later phases ----
+# 1 when `ks` answers TLS_ERR_PROTOCOL for every secret from `lo` to `hi`: none can be read.
+fn _cl_none(ks, lo, hi): i64 {
+    var b[48];
+    var w = lo;
+    while (w <= hi) {
+        if (tls_native_keysched_get_secret(ks, w, &b) != TLS_ERR_PROTOCOL) { return 0; }
+        w = w + 1;
+    }
+    return 1;
+}
+
+fn _cl_transcript(algo): i64 {
+    var ts = tls_native_transcript_init(algo);
+    tls_native_transcript_update(ts, "abc", 3);
+    return ts;
+}
+
+# Whether the Handshake secrets (3) or the Master ones (5) are unreadable. HANDSHAKE = 1, C/S HANDSHAKE = 3, 4;
+# MASTER = 2, the rest 5 .. 8.
+fn _cl_phase_none(ks, master): i64 {
+    if (master == 1) {
+        if (_cl_none(ks, TLS_KS_MASTER, TLS_KS_MASTER) == 0) { return 0; }
+        return _cl_none(ks, TLS_KS_CLIENT_APPLICATION, TLS_KS_RESUMPTION_MASTER);
+    }
+    if (_cl_none(ks, TLS_KS_HANDSHAKE, TLS_KS_HANDSHAKE) == 0) { return 0; }
+    return _cl_none(ks, TLS_KS_CLIENT_HANDSHAKE, TLS_KS_SERVER_HANDSHAKE);
+}
+
+# `ks` through its next phase: Handshake, or Master.
+fn _cl_step(ks, ts, master): i64 {
+    if (master == 1) { return tls_native_keysched_derive_master(ks, ts); }
+    return tls_native_keysched_derive_handshake(ks, K_DHE, 32, ts);
+}
+
+# Refuse each request of a phase in turn: an error, no secret of the phase readable, none left in a block, and the
+# same call made again gives what an unrefused one gives.
+fn t_refused(algo, hlen, master): i64 {
+    var ts = _cl_transcript(algo);
+    var ok = tls_native_keysched_new(algo);
+    if (master == 1) { _cl_step(ok, ts, 0); }
+    _cl_step(ok, ts, master);
+    var want[48];
+    var got[48];
+    var last = TLS_KS_SERVER_HANDSHAKE;
+    if (master == 1) { last = TLS_KS_RESUMPTION_MASTER; }
+    tls_native_keysched_get_secret(ok, last, &want);
+    _cl_arm(0);
+    var ks = tls_native_keysched_new_in(A, algo);
+    if (master == 1) { _cl_step(ks, ts, 0); }
+    _cl_arm(0);
+    _cl_step(ks, ts, master);
+    var reqs = g_req;
+    var errs = 0;
+    var none = 0;
+    var clean = 0;
+    var again = 0;
+    var i = 1;
+    while (i <= reqs) {
+        _cl_arm(0);
+        ks = tls_native_keysched_new_in(A, algo);
+        if (master == 1) { _cl_step(ks, ts, 0); }
+        _cl_arm(i);
+        if (_cl_step(ks, ts, master) == TLS_ERR_OOM) { errs = errs + 1; }
+        none = none + _cl_phase_none(ks, master);
+        if (_cl_left(hlen) == 0) { clean = clean + 1; }
+        _cl_arm(0);
+        if (_cl_step(ks, ts, master) == TLS_OK) {
+            tls_native_keysched_get_secret(ks, last, &got);
+            again = again + memeq(&got, &want, hlen);
+        }
+        i = i + 1;
+    }
+    if (master == 1) { assert_eq(reqs, 8, "the Master phase makes 8 requests"); }
+    else { assert_eq(reqs, 5, "the Handshake phase makes 5 requests"); }
+    assert_eq(errs, reqs, "each refused in turn: TLS_ERR_OOM");
+    assert_eq(none, reqs, "  no secret of the phase can be read");
+    assert_eq(clean, reqs, "  none is left in a block");
+    assert_eq(again, reqs, "  and the phase can be entered again");
+    return 0;
+}
+
+# The two later phases on one hash: refused arguments, then every refused block.
+fn t_phases(algo, hlen, other): i64 {
+    var ts = _cl_transcript(algo);
+    var tx = _cl_transcript(other);
+    var ks = tls_native_keysched_new(algo);
+    assert_eq(tls_native_keysched_derive_handshake(ks, K_DHE, 0 - 1, ts), TLS_ERR_INVALID_PARAM,
+      "derive_handshake, a negative dhe_len: TLS_ERR_INVALID_PARAM");
+    assert_eq(tls_native_keysched_phase(ks), TLS_KSP_EARLY, "  the schedule is still in its Early phase");
+    assert_eq(_cl_phase_none(ks, 0), 1, "  with no handshake secret to read");
+    assert_eq(_cl_step(ks, tx, 0), TLS_ERR_INVALID_PARAM,
+      "derive_handshake, a transcript on the other hash: TLS_ERR_INVALID_PARAM");
+    assert_eq(_cl_step(ks, ts, 0), TLS_OK, "the right ones derive");
+    assert_eq(_cl_step(ks, tx, 1), TLS_ERR_INVALID_PARAM,
+      "derive_master, a transcript on the other hash: TLS_ERR_INVALID_PARAM");
+    assert_eq(_cl_phase_none(ks, 1), 1, "  with no application secret to read");
+    assert_eq(_cl_step(ks, ts, 1), TLS_OK, "the right one derives");
+    t_refused(algo, hlen, 0);
+    t_refused(algo, hlen, 1);
+    return 0;
+}
+
+test_group("the Handshake and Master phases: SHA-256");
+t_phases(TLS_HASH_SHA256, 32, TLS_HASH_SHA384);
+test_group("the Handshake and Master phases: SHA-384");
+t_phases(TLS_HASH_SHA384, 48, TLS_HASH_SHA256);
+
+# ---- the handshake keys ----
+# The install of the handshake keys on a server ctx: each of its blocks refused in turn.
+fn t_install_hs(cipher, algo): i64 {
+    var ts = _cl_transcript(algo);
+    var ks = tls_native_keysched_new(algo);
+    _cl_step(ks, ts, 0);
+    var errs = 0;
+    var i = 0;
+    while (i <= 4) {
+        _cl_arm(0);
+        var ctx = _tn_ctx_new_in(A, TLS_ROLE_SERVER);
+        store64(ctx + TLS_CTX_OFF_CIPHER, cipher);
+        store64(ctx + TLS_CTX_OFF_KEYSCHED, ks);
+        _cl_arm(i);
+        var rc = tls_native_server_install_handshake_keys(ctx);
+        if (i == 0) {
+            assert_eq(rc, TLS_OK, "nothing refused: the handshake keys are installed");
+            assert_eq(g_req, 4, "  in four requests, a key and an IV for each side");
+        } elif (rc == TLS_ERR_OOM && tls_native_get_last_error(ctx) == TLS_ERR_OOM) {
+            errs = errs + 1;
+        }
+        i = i + 1;
+    }
+    assert_eq(errs, 4, "the handshake keys, each block refused in turn: TLS_ERR_OOM, and the ctx has failed");
+    return 0;
+}
+
+test_group("tls_native_server_install_handshake_keys: AES-256-GCM, then ChaCha20-Poly1305");
+t_install_hs(TLS_AES_256_GCM_SHA384, TLS_HASH_SHA384);
+t_install_hs(TLS_CHACHA20_POLY1305_SHA256, TLS_HASH_SHA256);
+
+# ---- the application keys ----
+# The install of the application keys: each of its blocks refused in turn.
+fn t_install(cipher, algo, hlen): i64 {
+    var ts = _cl_transcript(algo);
+    var ks = tls_native_keysched_new(algo);
+    _cl_step(ks, ts, 0);
+    _cl_step(ks, ts, 1);
+    var reqs = 0;
+    var i = 0;
+    var errs = 0;
+    var clean = 0;
+    while (i <= reqs) {
+        _cl_arm(0);
+        var ctx = _tn_ctx_new_in(A, TLS_ROLE_CLIENT);
+        store64(ctx + TLS_CTX_OFF_CIPHER, cipher);
+        store64(ctx + TLS_CTX_OFF_KEYSCHED, ks);
+        _cl_arm(i);
+        var rc = tls_native_install_app_keys(ctx);
+        if (i == 0) {
+            reqs = g_req;
+            assert_eq(rc, TLS_OK, "nothing refused: installed");
+            var k = load64(ctx + TLS_CTX_OFF_SRV_APP_KEY);
+            assert_eq(_cl_all(k, tls_native_cipher_key_len(cipher), 0), 0, "  with a key derived");
+        } else {
+            if (rc == TLS_ERR_OOM) { errs = errs + 1; }
+            store64(ctx + TLS_CTX_OFF_KEYSCHED, 0);          # the schedule outlives this ctx
+            tls_native_close(ctx);
+            if (_cl_left(_TLS_MAX_DIGEST_LEN) == 0) { clean = clean + 1; }
+        }
+        i = i + 1;
+    }
+    assert_eq(reqs, 6, "six requests: a secret, a key and an IV for each side");
+    assert_eq(errs, reqs, "each refused in turn: TLS_ERR_OOM");
+    assert_eq(clean, reqs, "  and after the close no block holds a traffic secret");
+    return 0;
+}
+
+test_group("tls_native_install_app_keys: AES-256-GCM, then ChaCha20-Poly1305");
+t_install(TLS_AES_256_GCM_SHA384, TLS_HASH_SHA384, 48);
+t_install(TLS_CHACHA20_POLY1305_SHA256, TLS_HASH_SHA256, 32);
+
+# ---- the AEAD ----
+var x_key[32];
+var x_iv[16];
+var x_pt[64];
+var x_ct[64];
+var x_tag[16];
+var x_back[64];
+
+# Encrypt with these lengths over a patterned output: the answer when nothing was written, else 1.
+fn _cl_seal(cipher, aad_len, pt_len): i64 {
+    memset(&x_ct, 0xA5, 64);
+    memset(&x_tag, 0xA5, 16);
+    var rc = tls_native_aead_encrypt(cipher, &x_key, &x_iv, &x_pt, aad_len, &x_pt, pt_len, &x_ct, &x_tag);
+    if (_cl_all(&x_ct, 64, 0xA5) == 0) { return 1; }
+    if (_cl_all(&x_tag, 16, 0xA5) == 0) { return 1; }
+    return rc;
+}
+
+# The AEAD rows of one suite.
+fn t_aead(cipher, name): i64 {
+    println(name);
+    memset(&x_key, 7, 32);
+    memset(&x_iv, 9, 16);
+    memset(&x_pt, 11, 64);
+    assert_eq(_cl_seal(cipher, 13, 0 - 1), TLS_ERR_INVALID_PARAM,
+      "aead_encrypt, a negative plaintext length: TLS_ERR_INVALID_PARAM, nothing written");
+    assert_eq(_cl_seal(cipher, 0 - 1, 40), TLS_ERR_INVALID_PARAM,
+      "aead_encrypt, a negative aad length: TLS_ERR_INVALID_PARAM, nothing written");
+    assert_eq(_cl_seal(cipher, 13, 1 << 40), TLS_ERR_INTERNAL,
+      "aead_encrypt, more than the cipher takes: TLS_ERR_INTERNAL, nothing written");
+    assert_eq(tls_native_aead_encrypt(cipher, &x_key, &x_iv, &x_pt, 13, &x_pt, 40, &x_ct, &x_tag), TLS_OK,
+      "40 bytes are encrypted");
+    assert_eq(tls_native_aead_decrypt(cipher, &x_key, &x_iv, &x_pt, 13, &x_ct, 40, &x_tag, &x_back), TLS_OK,
+      "  their tag is good");
+    assert_eq(memeq(&x_back, &x_pt, 40), 1, "  and they come back");
+    return 0;
+}
+
+test_group("tls_native_aead_encrypt");
+t_aead(TLS_AES_128_GCM_SHA256, "  AES-128-GCM");
+t_aead(TLS_AES_256_GCM_SHA384, "  AES-256-GCM");
+t_aead(TLS_CHACHA20_POLY1305_SHA256, "  ChaCha20-Poly1305");
+assert_eq(_cl_seal(0x1399, 13, 40), TLS_ERR_CIPHER_NOT_SUPPORTED, "an unknown suite: TLS_ERR_CIPHER_NOT_SUPPORTED");
+
+test_group("_tn_ticket_seal");
+var tk[96];
+assert_eq(_tn_ticket_seal(&x_key, &x_pt, 0 - 1, &tk), 0 - 1, "a negative length: -1");
+assert_eq(_tn_ticket_seal(&x_key, &x_pt, 1 << 40, &tk), 0 - 1, "more than the cipher takes: -1");
+assert_eq(_tn_ticket_seal(&x_key, &x_pt, 48, &tk), 76, "a 48-byte secret: 28 bytes more");
+
+# ---- tls_write / tls_read, native ----
+test_group("tls_write and tls_read, native");
+var nc = tls_connect_alloc(0 - 1, "localhost", 0, 0);
+var nx = load64(nc);
+assert_eq(tls_write(nc, &x_pt, 0 - 22), TLS_ERR_INVALID_PARAM,
+  "tls_write of -22 bytes: TLS_ERR_INVALID_PARAM (it was -22, TLS_ERR_TIMEOUT)");
+assert_eq(tls_write(nc, &x_pt, 1 << 63), TLS_ERR_INVALID_PARAM, "  and the smallest length there is");
+assert_eq(tls_write(nc, &x_pt, 0), 0, "tls_write of 0 bytes: 0");
+store64(nx + TLS_CTX_OFF_STATE, TLS_STATE_CONNECTED);
+assert_eq(tls_write(nc, &x_pt, 0 - 1), TLS_ERR_INVALID_PARAM, "connected, tls_write of -1: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_read(nc, &x_back, 0 - 1), TLS_ERR_INVALID_PARAM, "connected, tls_read of -1: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_read(nc, &x_back, 0), TLS_ERR_INVALID_PARAM, "connected, tls_read of 0: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_native_get_last_error(nx), 0, "none of them failed the connection");
+
+test_group("the ctx word for a message split over records");
+_cl_arm(0);
+var wx = _tn_ctx_new_in(A, TLS_ROLE_CLIENT);
+assert_eq(load64(wx + TLS_CTX_OFF_HS_SPLIT), 0, "0 on a new ctx");
+assert_lte(TLS_CTX_OFF_HS_SPLIT + 8, TLS_CTX_LEN, "and inside it");
+
+# ---- the libssl verbs, over SSL_* functions of our own ----
+const CL_GIB = 0x40000000;
+var s_calls = 0;           # SSL_read / SSL_write / early-data / ALPN calls
+var s_total = 0;           # bytes asked for, over the calls
+var s_bad = 0;             # calls whose C int was not 1 .. 1 GiB, or whose buffer did not follow the last one's
+var s_next = 0;            # where the next write's buffer should start (0 = anywhere)
+var s_fail = 0;            # the call that fails (1-based), 0 = none
+var s_ret = 0xFFFFFFFF;    # what that call returns: the C int -1, as fncall hands it back
+var s_err = 0;             # and SSL_get_error's answer for it
+var s_n = 0;               # the last length
+var s_give = 0;            # bytes SSL_read delivers
+
+# What a C function taking an `int` sees of `n`.
+fn _cl_int(n): i64 {
+    var v = n & 0xFFFFFFFF;
+    if (v > 0x7FFFFFFF) { v = v - 0x100000000; }
+    return v;
+}
+fn _cl_seen(buf, n): i64 {
+    s_calls = s_calls + 1;
+    s_n = _cl_int(n);
+    if (s_n < 1 || s_n > CL_GIB) { s_bad = s_bad + 1; }
+    if (s_next != 0 && buf != s_next) { s_bad = s_bad + 1; }
+    return s_n;
+}
+fn _cl_SSL_write(ssl, buf, n): i64 {
+    var k = _cl_seen(buf, n);
+    if (s_calls == s_fail) { return s_ret; }
+    if (k <= 0) { return 0xFFFFFFFF; }
+    s_total = s_total + k;
+    s_next = buf + k;
+    return k;
+}
+fn _cl_SSL_read(ssl, buf, n): i64 {
+    var k = _cl_seen(buf, n);
+    if (s_calls == s_fail) { return 0xFFFFFFFF; }
+    if (k <= 0) { return 0; }
+    return s_give;
+}
+fn _cl_SSL_get_error(ssl, r): i64 { return s_err; }
+fn _cl_early(ssl, buf, n, out): i64 {
+    s_calls = s_calls + 1;
+    store64(out, n);
+    return 1;
+}
+fn _cl_alpn(handle, protos, n): i64 { s_calls = s_calls + 1; return 0; }
+
+var sh = alloc(_TLS_LIBSSL_SHIM_LEN);
+fn _cl_shim(fail, err): i64 {
+    memset(sh, 0, _TLS_LIBSSL_SHIM_LEN);
+    store64(sh + 8, 0x3000);                                 # a non-zero SSL*: nothing dereferences it
+    store64(sh + 16, 0 - 1);
+    s_calls = 0; s_total = 0; s_bad = 0; s_next = 0; s_fail = fail; s_err = err; s_n = 0; s_give = 5;
+    s_ret = 0xFFFFFFFF;
+    _fn_SSL_write = &_cl_SSL_write;
+    _fn_SSL_read = &_cl_SSL_read;
+    _fn_SSL_get_error = &_cl_SSL_get_error;
+    return 0;
+}
+fn _cl_sticky(): i64 { return load64(sh + _TLS_SHIM_OFF_ERR); }
+
+test_group("tls_write and tls_read, libssl");
+_cl_shim(0, 1);
+assert_eq(tls_write(sh, &x_pt, 0 - 22), TLS_ERR_INVALID_PARAM, "libssl, tls_write of -22 bytes: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_write(sh, &x_pt, 0), 0, "libssl, tls_write of 0 bytes: 0");
+assert_eq(tls_read(sh, &x_back, 0 - 1), TLS_ERR_INVALID_PARAM, "libssl, tls_read of -1: TLS_ERR_INVALID_PARAM");
+assert_eq(tls_read(sh, &x_back, 0), TLS_ERR_INVALID_PARAM, "libssl, tls_read of 0: TLS_ERR_INVALID_PARAM");
+assert_eq(s_calls, 0, "libssl was asked nothing");
+assert_eq(_cl_sticky(), 0, "and the connection is as it was");
+assert_eq(tls_write(sh, &x_pt, 40), 40, "a write goes on");
+assert_eq(s_calls * 1000 + s_n, 1040, "  in one call, of its length");
+_cl_shim(0, 1);
+assert_eq(tls_read(sh, &x_back, 0x100000000), 5, "libssl, tls_read of 2^32: the 5 bytes there are");
+assert_eq(s_n, CL_GIB, "  asked for 1 GiB");
+_cl_shim(0, 1);
+assert_eq(tls_read(sh, &x_back, 64), 5, "libssl, tls_read of 64: the 5 bytes there are");
+assert_eq(s_n, 64, "  asked for 64");
+_cl_shim(0, 1);
+assert_eq(tls_write(sh, &x_pt, 0x100000005), 0x100000005, "libssl, tls_write of 2^32 + 5: all of it");
+assert_eq(s_calls, 5, "  in five calls");
+assert_eq(s_bad, 0, "  each of 1 byte to 1 GiB, from where the last one ended");
+assert_eq(s_total, 0x100000005, "  that sum to it");
+_cl_shim(3, 3);                                              # SSL_ERROR_WANT_WRITE
+assert_eq(tls_write(sh, &x_pt, 0x100000005), 2 * CL_GIB,
+  "one that would block after 2 GiB went: how much went");
+assert_eq(_cl_sticky(), 0, "  and the connection goes on");
+_cl_shim(1, 3);
+assert_eq(tls_write(sh, &x_pt, 40), TLS_ERR_WOULD_BLOCK, "one that would block at once: TLS_ERR_WOULD_BLOCK");
+_cl_shim(3, 5);                                              # SSL_ERROR_SYSCALL
+assert_eq(tls_write(sh, &x_pt, 0x100000005), TLS_ERR_IO, "one whose socket fails after 2 GiB went: TLS_ERR_IO");
+assert_eq(_cl_sticky(), TLS_ERR_IO, "  and the connection is over");
+assert_eq(tls_read(sh, &x_back, 0), TLS_ERR_IO, "  a read of 0 bytes says so too");
+assert_eq(tls_write(sh, &x_pt, 1), TLS_ERR_PROTOCOL, "  a write of 1 byte is TLS_ERR_PROTOCOL");
+assert_eq(tls_write(sh, &x_pt, 0 - 1), TLS_ERR_INVALID_PARAM, "  and one of -1 still TLS_ERR_INVALID_PARAM");
+_cl_shim(1, 6);                                              # SSL_ERROR_ZERO_RETURN
+s_ret = 0;
+assert_eq(tls_write(sh, &x_pt, 40), TLS_ERR_PROTOCOL,
+  "one SSL_write answers with 0: TLS_ERR_PROTOCOL, not asked again");
+
+test_group("the other libssl verbs that take a length");
+_cl_shim(0, 1);
+_fn_SSL_write_early_data = &_cl_early;
+_fn_SSL_read_early_data = &_cl_early;
+_fn_SSL_CTX_set_alpn_protos = &_cl_alpn;
+var hd = alloc(TLS_CTX_LEN);                                 # stands in for an SSL_CTX: no native tag in it
+memset(hd, 0, TLS_CTX_LEN);
+assert_eq(tls_write_early_data(sh, &x_pt, 0 - 1), 0 - 1, "tls_write_early_data of -1: -1");
+assert_eq(tls_read_early_data(sh, &x_back, 0 - 1), 0 - 1, "tls_read_early_data of -1: -1");
+assert_eq(tls_set_alpn(hd, "\x02h2", 0 - 1), 0 - 1, "tls_set_alpn of -1: -1");
+assert_eq(tls_set_alpn(hd, "\x02h2", 0x100000003), 0 - 1, "tls_set_alpn of 2^32 + 3: -1");
+assert_eq(s_calls, 0, "libssl was asked nothing");
+assert_eq(tls_write_early_data(sh, &x_pt, 9), 9, "tls_write_early_data of 9: 9");
+assert_eq(tls_read_early_data(sh, &x_back, 9), 9, "tls_read_early_data of 9: 9");
+assert_eq(tls_set_alpn(hd, "\x02h2", 3), 0, "tls_set_alpn of 3: 0");
+
+# ---- the symbols libssl must have ----
+# _tls_symbols_ok with every pointer set but the one at `p`.
+fn _cl_without(p): i64 {
+    _fn_TLS_client_method = 1; _fn_SSL_CTX_new = 1; _fn_SSL_CTX_free = 1; _fn_SSL_CTX_set_verify = 1; _fn_SSL_new = 1;
+    _fn_SSL_set_fd = 1; _fn_SSL_connect = 1; _fn_SSL_write = 1; _fn_SSL_read = 1; _fn_SSL_ctrl = 1;
+    _fn_SSL_get0_param = 1; _fn_SSL_get_verify_mode = 1; _fn_X509_VERIFY_PARAM_set1_host = 1;
+    _fn_X509_VERIFY_PARAM_set_hostflags = 1; _fn_X509_VERIFY_PARAM_set1_ip_asc = 1;
+    if (p != 0) { store64(p, 0); }
+    return _tls_symbols_ok();
+}
+test_group("the symbols libssl must have");
+assert_eq(_cl_without(0), 1, "all of them: usable");
+assert_eq(_cl_without(&_fn_SSL_CTX_set_verify), 0, "no SSL_CTX_set_verify: not usable (it connected unverified)");
+assert_eq(_cl_without(&_fn_SSL_CTX_free), 0, "no SSL_CTX_free: not usable (a refused connect called address 0)");
+assert_eq(_cl_without(&_fn_SSL_get0_param), 0, "no SSL_get0_param: not usable");
+assert_eq(_cl_without(&_fn_SSL_get_verify_mode), 0, "no SSL_get_verify_mode: not usable");
+assert_eq(_cl_without(&_fn_X509_VERIFY_PARAM_set1_host), 0, "no X509_VERIFY_PARAM_set1_host: not usable");
+assert_eq(_cl_without(&_fn_X509_VERIFY_PARAM_set_hostflags), 0, "no X509_VERIFY_PARAM_set_hostflags: not usable");
+assert_eq(_cl_without(&_fn_X509_VERIFY_PARAM_set1_ip_asc), 0, "no X509_VERIFY_PARAM_set1_ip_asc: not usable");
+
+var r = assert_summary();

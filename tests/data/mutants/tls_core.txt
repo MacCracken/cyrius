@@ -1,0 +1,39 @@
+# tls_core.txt — 6.8.3: a TLS core function given a length it cannot use, or refused by the primitive or the allocator under
+# it, answers with an error and leaves nothing half made (lib/tls_native_keysched.cyr, _hs12, _hs13, _ctx and lib/tls.cyr).
+# The symbols libssl must have are also the [X] rows of tests/gates/platform/tls_libssl_hostname_binding.sh, against a real
+# libssl: no killer here, because it needs openssl(1) and the installed dlopen-helper, which the driver's scratch HOME has not.
+# Not declared, because nothing can reach them today: a failed hkdf_extract behind the length checks, a failed key or IV
+# derivation in _tn_traffic_keys.
+# ⚠ An anchor names the module's text as it stands at 6.8.3. A change to the fn that moves the text re-derives the
+# anchor in the same change: the driver reads a stale anchor as RED.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+psk_length lib/tls_native_keysched.cyr tls_native_keysched_set_psk "    if (psk_len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "set_psk, a negative length: TLS_ERR_INVALID_PARAM"
+binder_length lib/tls_native_hs13.cyr tls_native_psk_binder "    if (psk_len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "psk_binder, a negative length: TLS_ERR_INVALID_PARAM"
+dhe_length lib/tls_native_keysched.cyr tls_native_keysched_derive_handshake "    if (dhe_len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "derive_handshake, a negative dhe_len: TLS_ERR_INVALID_PARAM"
+handshake_other_hash lib/tls_native_keysched.cyr tls_native_keysched_derive_handshake "    if (load64(transcript) != hash_algo) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "derive_handshake, a transcript on the other hash: TLS_ERR_INVALID_PARAM"
+master_other_hash lib/tls_native_keysched.cyr tls_native_keysched_derive_master "    if (load64(transcript) != hash_algo) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "derive_master, a transcript on the other hash: TLS_ERR_INVALID_PARAM"
+handshake_published_early lib/tls_native_keysched.cyr tls_native_keysched_derive_handshake "    made[0] = hs;\n" => "    made[0] = hs;\n    store64(ks + 32, hs);\n" -> crypto/tls_core_refuses_bad_lengths.tcyr "  no secret of the phase can be read"
+master_published_early lib/tls_native_keysched.cyr tls_native_keysched_derive_master "    made[0] = ms;\n" => "    made[0] = ms;\n    store64(ks + 40, ms);\n" -> crypto/tls_core_refuses_bad_lengths.tcyr "  no secret of the phase can be read"
+unmade_left lib/tls_native_keysched.cyr _tn_ks_unmade "memset(p, 0, hash_len);" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  none is left in a block"
+server_handshake_key_unchecked lib/tls_native_hs12.cyr tls_native_server_install_handshake_keys "    if (ssr != TLS_OK) { return _tn_ctx_fail(ctx, ssr); }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "the handshake keys, each block refused in turn: TLS_ERR_OOM, and the ctx has failed"
+client_handshake_key_unchecked lib/tls_native_hs12.cyr tls_native_server_install_handshake_keys "    if (csr != TLS_OK) { return _tn_ctx_fail(ctx, csr); }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "the handshake keys, each block refused in turn: TLS_ERR_OOM, and the ctx has failed"
+server_secret_left lib/tls_native_hs13.cyr tls_native_install_app_keys "memset(ss, 0, _TLS_MAX_DIGEST_LEN);" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  and after the close no block holds a traffic secret"
+client_secret_left lib/tls_native_hs13.cyr tls_native_install_app_keys "memset(cs, 0, _TLS_MAX_DIGEST_LEN);" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  and after the close no block holds a traffic secret"
+aead_plaintext_length lib/tls_native_keysched.cyr tls_native_aead_encrypt "if (aad_len < 0 || pt_len < 0) {" => "if (aad_len < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "aead_encrypt, a negative plaintext length: TLS_ERR_INVALID_PARAM, nothing written"
+aead_aad_length lib/tls_native_keysched.cyr tls_native_aead_encrypt "if (aad_len < 0 || pt_len < 0) {" => "if (pt_len < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "aead_encrypt, a negative aad length: TLS_ERR_INVALID_PARAM, nothing written"
+aead_always_ok lib/tls_native_keysched.cyr tls_native_aead_encrypt "    if (rc != 0) { return TLS_ERR_INTERNAL; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "aead_encrypt, more than the cipher takes: TLS_ERR_INTERNAL, nothing written"
+ticket_always_sealed lib/tls_native_hs13.cyr _tn_ticket_seal "secret_in_len, ct, tag) != 0) { return 0 - 1; }" => "secret_in_len, ct, tag) != 0) { }" -> crypto/tls_core_refuses_bad_lengths.tcyr "a negative length: -1"
+write_length lib/tls.cyr tls_write "    if (len < 0) { return TLS_ERR_INVALID_PARAM; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "tls_write of -22 bytes: TLS_ERR_INVALID_PARAM (it was -22, TLS_ERR_TIMEOUT)"
+write_whole_length lib/tls.cyr tls_write "        if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl, tls_write of 2^32 + 5: all of it"
+write_blocked_part_lost lib/tls.cyr tls_write "        if (sw == TLS_ERR_WOULD_BLOCK && done > 0) { return done; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "one that would block after 2 GiB went: how much went"
+write_same_bytes_again lib/tls.cyr tls_write "buf + done, ask)" => "buf, ask)" -> crypto/tls_core_refuses_bad_lengths.tcyr "  each of 1 byte to 1 GiB, from where the last one ended"
+write_zero_asked_again lib/tls.cyr tls_write "        if (sw == 0) { sw = TLS_ERR_PROTOCOL; }     # a write never succeeds with 0 bytes: shut down\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "one SSL_write answers with 0: TLS_ERR_PROTOCOL, not asked again"
+read_length lib/tls.cyr tls_read "    if (maxlen <= 0) {" => "    if (maxlen < 0) {" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl, tls_read of 0: TLS_ERR_INVALID_PARAM"
+read_whole_length lib/tls.cyr tls_read "    if (ask > _TLS_LIBSSL_IO_MAX) { ask = _TLS_LIBSSL_IO_MAX; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "  asked for 1 GiB"
+early_write_length lib/tls.cyr tls_write_early_data "if (len < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl was asked nothing"
+early_read_length lib/tls.cyr tls_read_early_data "if (maxlen < 0) { return 0 - 1; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "libssl was asked nothing"
+alpn_length lib/tls.cyr tls_set_alpn "protos_len < 0 || protos_len > 0xFFFFFFFF" => "protos_len > 0xFFFFFFFF" -> crypto/tls_core_refuses_bad_lengths.tcyr "tls_set_alpn of -1: -1"
+alpn_low_32_bits lib/tls.cyr tls_set_alpn "protos_len < 0 || protos_len > 0xFFFFFFFF" => "protos_len < 0" -> crypto/tls_core_refuses_bad_lengths.tcyr "tls_set_alpn of 2^32 + 3: -1"
+verify_not_required lib/tls.cyr _tls_symbols_ok "    if (_fn_SSL_CTX_set_verify == 0) { return 0; }\n" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "no SSL_CTX_set_verify: not usable (it connected unverified)"
+free_not_required lib/tls.cyr _tls_symbols_ok "if (_fn_SSL_CTX_free == 0) { return 0; }" => "" -> crypto/tls_core_refuses_bad_lengths.tcyr "no SSL_CTX_free: not usable (a refused connect called address 0)"
+split_word_outside lib/tls_native_ctx.cyr - "var TLS_CTX_LEN          = 672;" => "var TLS_CTX_LEN          = 656;" -> crypto/tls_core_refuses_bad_lengths.tcyr "and inside it"

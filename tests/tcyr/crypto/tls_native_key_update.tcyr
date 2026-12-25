@@ -7,6 +7,7 @@
 # on the no-free heap the default server path uses. 6.7.18: a KeyUpdate's body is exactly one byte,
 # 0 or 1; it ends its record (§5.1); at most 32 come in a row with no application data between
 # them; and a rotation overwrites the secret, key and IV in place, allocating nothing.
+# 6.8.3: and a post-handshake message split over records is read as the one message it is.
 #
 # Hermetic: a client and a server handshake in memory (as tls_native_scaffold's .28 group does),
 # and the client reads the server's records through an in-memory transport
@@ -260,6 +261,184 @@ while (_kn_i < 32) {
 _ku_queue(TLS_CT_APPLICATION_DATA, "data", 4);
 assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 4, "run: application data reads after 32 KeyUpdates");
 assert_eq(_tn_handle_post_handshake(_ku_cl, _ku_msg, 5), TLS_OK, "run: the next KeyUpdate starts a new run");
+
+# ================================================================
+test_group("a message split over records is one message (RFC 8446 §5.1)");
+# ================================================================
+# Through 6.8.2 the first half was dropped and the record after it read as if it began a message: a rest that looks
+# like a KeyUpdate (`18 00 00 01 00`) rotated the receive keys, or was refused for what follows it. CHANGELOG [6.8.3]
+
+# A NewSessionTicket of `n` body bytes at `p`, header included, its body 0x5A; its length.
+fn _ks_ticket(p, n): i64 {
+    tls_native_handshake_write_header(p, TLS_HS_NEW_SESSION_TICKET, n);
+    memset(p + 4, 0x5A, n);
+    return 4 + n;
+}
+# The bytes of KeyUpdate(update_not_requested) at `p`.
+fn _ks_as_key_update(p): i64 { return _ku_msgs(p, 1, 0); }
+
+# A fresh pair; `n` bytes of _ku_msg sent as two handshake records, `at` bytes in the first, then "after" as
+# application data. 1 when the client reads exactly that, and its receive key is the one it had.
+fn _ks_split_ok(n, at): i64 {
+    if (_ku_pair() != 0) { return 0; }
+    var key[32];
+    memcpy(&key, _ku_rkey(), _ku_klen());
+    _ku_queue(TLS_CT_HANDSHAKE, _ku_msg, at);
+    _ku_queue(TLS_CT_HANDSHAKE, _ku_msg + at, n - at);
+    _ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+    if (tls_native_read(_ku_cl, &_ku_b, 64) != 5) { return 0; }
+    if (_tn_ct_eq(&_ku_b, "after", 5) != 1) { return 0; }
+    return _tn_ct_eq(_ku_rkey(), &key, _ku_klen());
+}
+
+# The first half, then one record of type `ct` (`len` bytes of `p`), then the rest and "after": the client's first read.
+fn _ks_between(ct, p, len): i64 {
+    if (_ku_pair() != 0) { return 0 - 1000; }
+    var n = _ks_ticket(_ku_msg, 40);
+    _ku_queue(TLS_CT_HANDSHAKE, _ku_msg, 20);
+    _ku_queue(ct, p, len);
+    _ku_queue(TLS_CT_HANDSHAKE, _ku_msg + 20, n - 20);
+    _ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+    return tls_native_read(_ku_cl, &_ku_b, 64);
+}
+
+var _ks_n = _ks_ticket(_ku_msg, 40);
+assert_eq(_ks_split_ok(_ks_n, 1), 1, "split: a ticket cut after 1 byte is passed over");
+assert_eq(_ks_split_ok(_ks_n, 3), 1, "split: a ticket cut after 3 bytes is passed over");
+assert_eq(_ks_split_ok(_ks_n, 4), 1, "split: a ticket cut after its header is passed over");
+assert_eq(_ks_split_ok(_ks_n, 5), 1, "split: a ticket cut after 5 bytes is passed over");
+assert_eq(_ks_split_ok(_ks_n, _ks_n - 1), 1, "split: a ticket cut before its last byte is passed over");
+# The rest is `18 00 00 01 00` and nothing more, then the same with 19 bytes behind it.
+_ks_n = _ks_ticket(_ku_msg, 5);
+_ks_as_key_update(_ku_msg + 4);
+assert_eq(_ks_split_ok(_ks_n, 4), 1, "split: a rest that is a KeyUpdate to the byte is the ticket's (cut at 4)");
+_ks_n = _ks_ticket(_ku_msg, 6);
+_ks_as_key_update(_ku_msg + 5);
+assert_eq(_ks_split_ok(_ks_n, 5), 1, "split: a rest that is a KeyUpdate to the byte is the ticket's (cut at 5)");
+_ks_n = _ks_ticket(_ku_msg, TLS_HS_KEY_UPDATE);        # the length's low byte is the 0x18
+store8(_ku_msg + 4, 0); store8(_ku_msg + 5, 0); store8(_ku_msg + 6, 1); store8(_ku_msg + 7, 0);
+assert_eq(_ks_split_ok(_ks_n, 3), 1, "split: a rest that begins like a KeyUpdate is the ticket's (cut at 3)");
+_ks_n = _ks_ticket(_ku_msg, 40);
+_ks_as_key_update(_ku_msg + 4);
+assert_eq(_ks_split_ok(_ks_n, 4), 1, "split: a rest that begins like a KeyUpdate is the ticket's (cut at 4)");
+_ks_n = _ks_ticket(_ku_msg, 40);
+_ks_as_key_update(_ku_msg + 5);
+assert_eq(_ks_split_ok(_ks_n, 5), 1, "split: a rest that begins like a KeyUpdate is the ticket's (cut at 5)");
+
+# Two tickets over three records: the first record ends inside the first ticket, the second inside the header of the
+# second one.
+var _ks_a = _ks_ticket(_ku_msg, 30);
+var _ks_b = _ks_ticket(_ku_msg + _ks_a, 24);
+_ks_as_key_update(_ku_msg + 10);
+store8(_ku_msg + _ks_a + 4, 0); store8(_ku_msg + _ks_a + 5, 0);
+store8(_ku_msg + _ks_a + 6, 1); store8(_ku_msg + _ks_a + 7, 0);
+assert_eq(_ku_pair(), 0, "three: the in-memory handshake completes");
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg, 10);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg + 10, _ks_a + 3 - 10);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg + _ks_a + 3, _ks_b - 3);
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 5, "three: two tickets over three records are passed over");
+
+# One ticket, a byte to a record.
+assert_eq(_ku_pair(), 0, "bytes: the in-memory handshake completes");
+_ks_n = _ks_ticket(_ku_msg, 20);
+var _ks_i = 0;
+while (_ks_i < _ks_n) { _ku_queue(TLS_CT_HANDSHAKE, _ku_msg + _ks_i, 1); _ks_i = _ks_i + 1; }
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 5, "bytes: a ticket sent a byte to a record is passed over");
+
+# A KeyUpdate may be split too: it is taken when its last byte ends a record, and refused when it does not.
+fn _ks_key_update(at, tail): i64 {
+    if (_ku_pair() != 0) { return 0 - 1000; }
+    _ks_as_key_update(_ku_msg);
+    _ks_ticket(_ku_msg + 5, 8);
+    _ku_queue(TLS_CT_HANDSHAKE, _ku_msg, at);
+    _ku_queue(TLS_CT_HANDSHAKE, _ku_msg + at, 5 - at + tail);
+    _tn_rotate_send_keys(_ku_srv);
+    _ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+    return tls_native_read(_ku_cl, &_ku_b, 64);
+}
+assert_eq(_ks_key_update(1, 0), 5, "split: a KeyUpdate cut after 1 byte rotates the receive key");
+assert_eq(_ks_key_update(4, 0), 5, "split: a KeyUpdate cut before its body rotates the receive key");
+assert_eq(_ks_key_update(4, 12), TLS_ERR_PROTOCOL, "split: a KeyUpdate whose rest does not end its record is refused");
+assert_eq(_ku_pair(), 0, "split: a pair for the message after the rest");
+_ks_n = _ks_ticket(_ku_msg, 40);
+_ks_as_key_update(_ku_msg + _ks_n);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg, 20);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg + 20, _ks_n + 5 - 20);
+_tn_rotate_send_keys(_ku_srv);
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 5, "split: a KeyUpdate behind a ticket's rest is taken");
+assert_eq(_ku_pair(), 0, "split: a pair for a KeyUpdate of two bytes");
+store8(_ku_msg, TLS_HS_KEY_UPDATE); store8(_ku_msg + 1, 0); store8(_ku_msg + 2, 0); store8(_ku_msg + 3, 2);
+assert_eq(_tn_handle_post_handshake(_ku_cl, _ku_msg, 4), TLS_ERR_BAD_HANDSHAKE,
+  "split: a KeyUpdate that announces two bytes is refused before they come");
+
+# Nothing may come between the parts of a message; a close_notify still ends the stream.
+var _ks_al[2];
+assert_eq(_ks_between(TLS_CT_HANDSHAKE, _ku_msg, 0 - 1), 5, "between: with nothing between the halves the data reads");
+assert_eq(_ks_between(TLS_CT_APPLICATION_DATA, "data", 4), TLS_ERR_PROTOCOL, "between: application data is refused");
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_PROTOCOL, "between: and the connection stays failed");
+assert_eq(_ks_between(TLS_CT_APPLICATION_DATA, "", 0), TLS_ERR_PROTOCOL, "between: an empty data record is refused");
+store8(&_ks_al, TLS_ALERT_WARNING); store8(&_ks_al + 1, TLS_AD_USER_CANCELED);
+assert_eq(_ks_between(TLS_CT_ALERT, &_ks_al, 2), TLS_ERR_PROTOCOL, "between: a user_canceled is refused");
+store8(&_ks_al, TLS_ALERT_FATAL); store8(&_ks_al + 1, TLS_AD_INTERNAL_ERROR);
+assert_eq(_ks_between(TLS_CT_ALERT, &_ks_al, 2), TLS_ERR_PROTOCOL, "between: a fatal alert is refused");
+store8(&_ks_al, TLS_ALERT_WARNING); store8(&_ks_al + 1, TLS_AD_CLOSE_NOTIFY);
+assert_eq(_ks_between(TLS_CT_ALERT, &_ks_al, 2), 0, "between: a close_notify ends the stream");
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 0, "between: and it stays ended");
+# A record there that does not open breaks no rule: what is wrong with it is the answer.
+assert_eq(_ku_pair(), 0, "between: a pair for a record that does not open");
+_ks_n = _ks_ticket(_ku_msg, 40);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg, 20);
+var _ks_at = _ku_rlen + TLS_RECORD_HEADER_LEN;
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg + 20, _ks_n - 20);
+store8(_ku_rbuf + _ks_at, load8(_ku_rbuf + _ks_at) ^ 1);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_DECRYPT, "between: a tampered record is TLS_ERR_DECRYPT");
+# A handshake record with nothing in it ends the connection (RFC 8446 §5.4), between messages and inside one.
+assert_eq(_ks_between(TLS_CT_HANDSHAKE, "", 0), TLS_ERR_BAD_RECORD, "empty: inside a split message it is refused");
+assert_eq(_ku_pair(), 0, "empty: the in-memory handshake completes");
+_ku_queue(TLS_CT_HANDSHAKE, "", 0);
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_BAD_RECORD, "empty: between messages it is refused");
+
+# TLS 1.2 lets a peer put application data between the fragments of a handshake message (RFC 5246 §6.2.1). The pair's
+# keys serve its record layer as well: both sides hold the same ones.
+fn _ks_pair12(): i64 {
+    var r = _ku_pair();
+    store64(_ku_srv + TLS_CTX_OFF_VERSION, TLS_VERSION_1_2);
+    store64(_ku_cl + TLS_CTX_OFF_VERSION, TLS_VERSION_1_2);
+    return r;
+}
+assert_eq(_ks_pair12(), 0, "between: a pair whose records are TLS 1.2's");
+_ks_n = _ks_ticket(_ku_msg, 40);
+store8(_ku_msg, TLS_HS_HELLO_REQUEST);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg, 20);
+_ku_queue(TLS_CT_APPLICATION_DATA, "data", 4);
+_ku_queue(TLS_CT_HANDSHAKE, _ku_msg + 20, _ks_n - 20);
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 4, "between: TLS 1.2 delivers it");
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), 5, "between: and passes over the rest of the message");
+# But no empty fragment of one (the same section): it ends the connection, as in TLS 1.3.
+assert_eq(_ks_pair12(), 0, "empty: a pair whose records are TLS 1.2's");
+_ku_queue(TLS_CT_HANDSHAKE, "", 0);
+_ku_queue(TLS_CT_APPLICATION_DATA, "after", 5);
+assert_eq(tls_native_read(_ku_cl, &_ku_b, 64), TLS_ERR_BAD_RECORD, "empty: TLS 1.2 refuses it too");
+
+# A write that failed looks for the peer's alert among the records it had sent (_tn_queued_app): one inside a split
+# message is no better there. The record is handed over; no fd holds more.
+var _ks_in = alloc(TLS_RECORD_HEADER_LEN + 2 * TLS_RECORD_MAX_CIPHERTEXT);
+fn _ks_queued_alert(part): i64 {
+    if (_ku_pair() != 0) { return 0 - 1000; }
+    if (part > 0) { _tn_handle_post_handshake(_ku_cl, _ku_msg, part); }
+    var n = _tn_seal_ct(_ku_srv, TLS_CT_ALERT, &_ks_al, 2, _ks_in, 64);
+    return _tn_queued_app(_ku_cl, 0 - 1, _ks_in, n, 0);
+}
+store8(&_ks_al, TLS_ALERT_FATAL); store8(&_ks_al + 1, TLS_AD_INTERNAL_ERROR);
+_ks_n = _ks_ticket(_ku_msg, 40);
+assert_eq(_ks_queued_alert(0), TLS_ERR_ALERT, "queued: the peer's alert is what the failed write reports");
+assert_eq(_ks_queued_alert(_ks_n), TLS_ERR_ALERT, "queued: and behind a whole ticket");
+assert_eq(_ks_queued_alert(20), TLS_ERR_IO, "queued: not one inside a split message");
 
 tls_native_set_transport(0, 0, 0);
 var rc = assert_summary();

@@ -151,6 +151,7 @@ fn _tn_sh_is_hrr(msg, len): i64 {
 #   a key_share naming a group we did not list, or the group we already sent a share for, or a
 #   HelloRetryRequest with neither a key_share nor a cookie — one that would not change the
 #   ClientHello (illegal_parameter);
+#   a byte behind it in its record (unexpected_message, TLS_ERR_PROTOCOL, 6.8.3);
 #   anything malformed (decode_error, TLS_ERR_BAD_HANDSHAKE).
 # Accepted: the cipher suite is recorded (the ServerHello must name the same), TLS_CTX_OFF_HRR
 # latches, the transcript becomes message_hash(ClientHello1) + HelloRetryRequest
@@ -175,6 +176,9 @@ fn tls_native_client_process_hrr(ctx, hrr, hrr_len, out, out_max): i64 {
     }
     if (_TLS_HANDSHAKE_HEADER_LEN + blen > hrr_len) {
         return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE);
+    }
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != hrr_len) {      # nothing follows it. CHANGELOG [6.8.3]
+        return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL);
     }
     if (_tn_sh_is_hrr(hrr, hrr_len) != 1) {
         return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_BAD_HANDSHAKE);
@@ -391,6 +395,7 @@ fn _tn_ext_seen_before(ep, upto, et): i64 {
 
 # The servers' walk of a ClientHello's extension block (`ep`, `total` bytes), run once before any
 # lookup by the 1.2 parse (_tn_12_parse_client_hello) and the 1.3 parse (_tn_parse_client_hello):
+# (6.8.3: the client walks a CertificateRequest's with it too, _tn_13_parse_cert_request)
 # 0 if the block does not frame (decode_error) — an entry's 4-byte header or its data outside the
 # block, or the last one not ending at `total`; else 2 if it names a type twice (illegal_parameter:
 # RFC 5246 §7.4.1.4 / RFC 8446 §4.2, no more than one extension of a type in a block — the client
@@ -528,7 +533,8 @@ fn _tn_13_scheme_curve_ok(scheme, leaf): i64 {
 # legacy_session_id_echo that is not our empty one, a cipher other than the HelloRetryRequest's, a
 # non-null compression method, a key_share on another group, a refused key, a DOWNGRD random
 # (illegal_parameter); no supported_versions (protocol_version); malformed, a byte after the
-# extension block included (decode_error, 6.7.14); an extension we did not offer
+# extension block included (decode_error, 6.7.14); a byte behind a TLS 1.3 ServerHello in its record
+# (unexpected_message, TLS_ERR_PROTOCOL, 6.8.3); an extension we did not offer
 # (unsupported_extension), one a ServerHello may not carry or one carried twice
 # (illegal_parameter) — every extension is walked (_tn_client_ext_walk, 6.7.12; the repeat, 6.7.14).
 # ⛔ 6.6.15 — WHY. The 1.3 client offered and took x25519 alone and failed every HelloRetryRequest
@@ -600,8 +606,15 @@ fn tls_native_client_parse_server_hello(ctx, sh, sh_len): i64 {
     if (_tn_find_ext(ext_ptr, ext_total, TLS_EXT_SUPPORTED_VERSIONS, &sv_dp, &sv_dl) != 1) {
         return _tn_hs_refuse(ctx, TLS_AD_PROTOCOL_VERSION, TLS_ERR_VERSION);
     }
-    if (sv_dl < 2) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # exactly the one version, as in a HelloRetryRequest (`< 2` let more through). CHANGELOG [6.8.3]
+    if (sv_dl != 2) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     if (_tn_be16_r(sv_dp) != 0x0304) { return _tn_hs_refuse(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_VERSION); }
+    # A TLS 1.3 ServerHello: the keys change behind it, so it ends its record (RFC 8446 §5.1). What stood behind it was
+    # dropped. Only here, where the version is known: a TLS 1.2 server may send its whole flight in one record, and is
+    # refused for what its ServerHello says (a DOWNGRD random, its cipher suite, its version). CHANGELOG [6.8.3]
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != sh_len) {
+        return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL);
+    }
     store64(ctx + TLS_CTX_OFF_VERSION, TLS_VERSION_1_3);
     var ks_dp = 0;
     var ks_dl = 0;
@@ -763,10 +776,27 @@ fn _tn_flight_complete(buf, len, end_type): i64 {
     return 0;
 }
 
+# Client: the body of the CertificateRequest in a TLS 1.3 server's flight (`body`, `n` bytes; RFC 8446 §4.3.2): the
+# request context, empty in a handshake (our Certificate answers with an empty one), then the extensions, which fill the
+# message, each whole and none twice. What they say is not read: the client offers its one certificate whatever they
+# list. Returns TLS_OK, or the refusal (_tn_hs_refuse: decode_error; illegal_parameter for an extension named twice).
+# The message was passed over unread. CHANGELOG [6.8.3]
+fn _tn_13_parse_cert_request(ctx, body, n): i64 {
+    if ((load8(body) & 0xFF) != 0) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # inside the flight, whatever `n` is: a Finished follows. Under 3 bytes never fit.
+    if (3 + _tn_be16_r(body + 1) != n) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    var xw = _tn_ch_ext_walk(ctx, body + 3, n - 3);
+    if (xw < 0) { return _tn_ctx_fail(ctx, xw); }
+    if (xw == 0) { return _tn_hs_refuse(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    if (xw == 2) { return _tn_hs_refuse(ctx, TLS_AD_ILLEGAL_PARAMETER, TLS_ERR_HANDSHAKE_FAILED); }
+    return TLS_OK;
+}
+
 # Client: read + process the server's (encrypted) handshake flight —
 # EncryptedExtensions, Certificate, CertificateVerify, Finished — which may
 # span multiple TLS records. Returns TLS_OK on a complete, verified flight,
-# or a negative TLS_ERR_*.
+# or a negative TLS_ERR_*. The Finished ends its record: a byte behind it is
+# unexpected_message, TLS_ERR_PROTOCOL (6.8.3).
 fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     if (load64(ctx + TLS_CTX_OFF_ROLE) != TLS_ROLE_CLIENT) {
@@ -791,6 +821,9 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     if (plen < 0) { return _tn_ctx_fail(ctx, plen); }   # 6.6.14: every negative result fails the ctx
     var hx_ct = _tn_hs_expect_ct(ctx, ct, TLS_CT_HANDSHAKE);
     if (hx_ct != TLS_OK) { return hx_ct; }
+    # A handshake record with nothing in it ends the connection (RFC 8446 §5.4). Every further one was passed over, so a
+    # server that sent nothing else held the client here for as long as it liked. CHANGELOG [6.8.3]
+    if (plen == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
     var fd = load64(ctx + TLS_CTX_OFF_SOCK_FD);
     var rcap = TLS_RECORD_MAX_CIPHERTEXT + TLS_RECORD_HEADER_LEN;
     var rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED);
@@ -808,6 +841,7 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
         if (more < 0) { return _tn_ctx_fail(ctx, more); }
         var hx_ct2 = _tn_hs_expect_ct(ctx, ct2, TLS_CT_HANDSHAKE);
         if (hx_ct2 != TLS_OK) { return hx_ct2; }
+        if (more == 0) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_RECORD); }
         plen = plen + more;
         rdone = _tn_flight_complete(plain, plen, TLS_HS_FINISHED);
     }
@@ -846,6 +880,8 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (mt == TLS_HS_CERTIFICATE_REQUEST) {
+        var qw = _tn_13_parse_cert_request(ctx, plain + pos + _TLS_HANDSHAKE_HEADER_LEN, ml);
+        if (qw != TLS_OK) { return qw; }
         var cr_total = _TLS_HANDSHAKE_HEADER_LEN + ml;
         tls_native_transcript_update(ts, plain + pos, cr_total);
         store64(ctx + TLS_CTX_OFF_CERT_REQUESTED, 1);
@@ -957,6 +993,9 @@ fn tls_native_client_recv_flight(ctx, record, record_len): i64 {
     }
     if (mt != TLS_HS_FINISHED) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
     var fin_total = _TLS_HANDSHAKE_HEADER_LEN + ml;
+    # The keys change behind it, so it ends its record (RFC 8446 §5.1). What stood behind it was dropped.
+    # CHANGELOG [6.8.3]
+    if (pos + fin_total != plen) { return _tn_hs_refuse(ctx, TLS_AD_UNEXPECTED_MESSAGE, TLS_ERR_PROTOCOL); }
     var finbuf = _tn_alloc(ctx, fin_total);
     if (finbuf == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     memcpy(finbuf, plain + pos, fin_total);
@@ -1109,6 +1148,29 @@ fn tls_native_client_finish(ctx, out, out_max): i64 {
 # slot; KeyUpdate's message exchange does too (the secret-rotation
 # primitive ships here).
 
+# One direction's traffic key and IV (RFC 8446 §7.3), derived from the traffic secret `sec` for the ctx's cipher into
+# blocks of its allocator, whose addresses go to the ctx slots `keyoff` and `ivoff`: both, or neither. Returns TLS_OK,
+# TLS_ERR_OOM, or TLS_ERR_INTERNAL when a derivation fails; the caller fails the ctx. (The four sites this replaced
+# dropped the derivation's result, so a key nobody had derived would have been installed.) CHANGELOG [6.8.3]
+fn _tn_traffic_keys(ctx, sec, keyoff, ivoff): i64 {
+    var cipher = load64(ctx + TLS_CTX_OFF_CIPHER);
+    var hash_algo = tls_native_cipher_hash_algo(cipher);
+    var hlen = _tn_hash_len(hash_algo);
+    var key_len = tls_native_cipher_key_len(cipher);
+    var iv_len = tls_native_cipher_iv_len(cipher);
+    var k = _tn_alloc(ctx, key_len);
+    var iv = _tn_alloc(ctx, iv_len);
+    if (k == 0 || iv == 0) { return TLS_ERR_OOM; }
+    if (tls_native_derive_key(sec, hlen, hash_algo, k, key_len) != TLS_OK) { return TLS_ERR_INTERNAL; }
+    if (tls_native_derive_iv(sec, hlen, hash_algo, iv, iv_len) != TLS_OK) {
+        memset(k, 0, key_len);
+        return TLS_ERR_INTERNAL;
+    }
+    store64(ctx + keyoff, k);
+    store64(ctx + ivoff, iv);
+    return TLS_OK;
+}
+
 # Derive + install the server & client application-traffic key/IV from
 # the (master-phase) key schedule and reset both app sequence numbers.
 # Call after derive_master.
@@ -1116,38 +1178,27 @@ fn tls_native_install_app_keys(ctx): i64 {
     if (ctx == 0) { return TLS_ERR_INVALID_PARAM; }
     var ks = load64(ctx + TLS_CTX_OFF_KEYSCHED);
     if (ks == 0) { return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL); }
-    var cipher = load64(ctx + TLS_CTX_OFF_CIPHER);
-    var hash_algo = tls_native_cipher_hash_algo(cipher);
-    var key_len = tls_native_cipher_key_len(cipher);
-    var iv_len = tls_native_cipher_iv_len(cipher);
-    var hlen = _tn_hash_len(hash_algo);
     var ss = _tn_alloc(ctx, _TLS_MAX_DIGEST_LEN);
     if (ss == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     if (tls_native_keysched_get_secret(ks, TLS_KS_SERVER_APPLICATION, ss) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var sk = _tn_alloc(ctx, key_len);
-    var siv = _tn_alloc(ctx, iv_len);
-    if (sk == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (siv == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(ss, hlen, hash_algo, sk, key_len);
-    tls_native_derive_iv(ss, hlen, hash_algo, siv, iv_len);
-    store64(ctx + TLS_CTX_OFF_SRV_APP_KEY, sk);
-    store64(ctx + TLS_CTX_OFF_SRV_APP_IV, siv);
+    var ssr = _tn_traffic_keys(ctx, ss, TLS_CTX_OFF_SRV_APP_KEY, TLS_CTX_OFF_SRV_APP_IV);
+    if (ssr != TLS_OK) {
+        memset(ss, 0, _TLS_MAX_DIGEST_LEN);              # in no slot, so tls_native_close cannot reach it (6.8.3)
+        return _tn_ctx_fail(ctx, ssr);
+    }
     store64(ctx + TLS_CTX_OFF_SRV_APP_SECRET, ss);   # the TLS post-handshake false-EOF bug: retain for KeyUpdate
     var cs = _tn_alloc(ctx, _TLS_MAX_DIGEST_LEN);
     if (cs == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
     if (tls_native_keysched_get_secret(ks, TLS_KS_CLIENT_APPLICATION, cs) < 0) {
         return _tn_ctx_fail(ctx, TLS_ERR_PROTOCOL);
     }
-    var ck = _tn_alloc(ctx, key_len);
-    var civ = _tn_alloc(ctx, iv_len);
-    if (ck == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    if (civ == 0) { return _tn_ctx_fail(ctx, TLS_ERR_OOM); }
-    tls_native_derive_key(cs, hlen, hash_algo, ck, key_len);
-    tls_native_derive_iv(cs, hlen, hash_algo, civ, iv_len);
-    store64(ctx + TLS_CTX_OFF_CLI_APP_KEY, ck);
-    store64(ctx + TLS_CTX_OFF_CLI_APP_IV, civ);
+    var csr = _tn_traffic_keys(ctx, cs, TLS_CTX_OFF_CLI_APP_KEY, TLS_CTX_OFF_CLI_APP_IV);
+    if (csr != TLS_OK) {
+        memset(cs, 0, _TLS_MAX_DIGEST_LEN);
+        return _tn_ctx_fail(ctx, csr);
+    }
     store64(ctx + TLS_CTX_OFF_CLI_APP_SECRET, cs);   # the TLS post-handshake false-EOF bug: retain for KeyUpdate
     tls_native_seq_init(ctx + TLS_CTX_OFF_SRV_APP_SEQ);
     tls_native_seq_init(ctx + TLS_CTX_OFF_CLI_APP_SEQ);
@@ -1348,6 +1399,11 @@ fn _tn_send_key_update(ctx, request_update): i64 {
 # rotated once per KeyUpdate however many one record packed, with any body, allocating each
 # time — the post-handshake KeyUpdate flood.) Returns TLS_OK or a negative error.
 # CHANGELOG [6.7.18]
+# A message may be split over records (§5.1). Where the last record stopped is kept in the ctx
+# (TLS_CTX_OFF_HS_SPLIT) and the next one goes on from there: the bytes of a ticket are passed over
+# as they come, and a split KeyUpdate is taken with its last byte. What may not come between the parts
+# is _tn_hs_split_broken's to say. (The first part was dropped and the next record read as if it began a
+# message, so a ticket's middle that looks like a KeyUpdate rotated the receive keys.) CHANGELOG [6.8.3]
 fn _tn_handle_post_handshake(ctx, msg, msg_len): i64 {
     return _tn_post_handshake(ctx, msg, msg_len, 1);
 }
@@ -1355,33 +1411,63 @@ fn _tn_handle_post_handshake(ctx, msg, msg_len): i64 {
 # _tn_handle_post_handshake, answering an update_requested KeyUpdate only when `answer` is 1: a caller whose
 # write side is gone (_tn_queued_alert) still rotates the receive keys, or could open nothing after it.
 fn _tn_post_handshake(ctx, msg, msg_len, answer): i64 {
+    # A handshake record with nothing in it is no part of a message, and ends the connection (RFC 8446 §5.4; TLS 1.2,
+    # whose records come here too, forbids sending one: RFC 5246 §6.2.1). It was passed over. CHANGELOG [6.8.3]
+    if (msg_len == 0) { return TLS_ERR_BAD_RECORD; }
+    var split = load64(ctx + TLS_CTX_OFF_HS_SPLIT);
+    var hdr = split & 0xFFFFFFFF;                      # the message's header bytes, the first in the low byte
+    var have = (split >> 32) & 0xFF;                   # how many of them were read
+    var left = split >> 40;                            # the bytes of its body still to come
     var pos = 0;
-    while (pos + _TLS_HANDSHAKE_HEADER_LEN <= msg_len) {
-        var htype = load8(msg + pos) & 0xFF;
-        var blen = _tn_be24_r(msg + pos + 1);
-        var body = msg + pos + _TLS_HANDSHAKE_HEADER_LEN;
-        var next = pos + _TLS_HANDSHAKE_HEADER_LEN + blen;
-        if (next > msg_len) { return TLS_OK; }
-        if (htype == TLS_HS_KEY_UPDATE) {
-            if (blen != 1) { return TLS_ERR_BAD_HANDSHAKE; }
-            var req = load8(body) & 0xFF;
+    while (pos < msg_len) {
+        if (have < _TLS_HANDSHAKE_HEADER_LEN) {
+            hdr = hdr | ((load8(msg + pos) & 0xFF) << (8 * have));
+            have = have + 1;
+            pos = pos + 1;
+            if (have < _TLS_HANDSHAKE_HEADER_LEN) { continue; }
+            left = (((hdr >> 8) & 0xFF) << 16) | (((hdr >> 16) & 0xFF) << 8) | (hdr >> 24);
+            if ((hdr & 0xFF) == TLS_HS_KEY_UPDATE && left != 1) { return TLS_ERR_BAD_HANDSHAKE; }
+        } elif ((hdr & 0xFF) == TLS_HS_KEY_UPDATE) {
+            var req = load8(msg + pos) & 0xFF;
             if (req > 1) { return TLS_ERR_BAD_HANDSHAKE; }
-            if (next != msg_len) { return TLS_ERR_PROTOCOL; }
+            if (pos + 1 != msg_len) { return TLS_ERR_PROTOCOL; }
             var kus = load64(ctx + TLS_CTX_OFF_KEY_UPDATES) + 1;
             if (kus > _TN_KEY_UPDATE_MAX) { return TLS_ERR_PROTOCOL; }
             store64(ctx + TLS_CTX_OFF_KEY_UPDATES, kus);
+            # between messages again, before the answer: a write that fails there reads what the peer has queued
+            store64(ctx + TLS_CTX_OFF_HS_SPLIT, 0);
             var rr = _tn_rotate_recv_keys(ctx);
             if (rr < 0) { return rr; }
             if (req == 1 && answer == 1) {
                 var sr = _tn_send_key_update(ctx, 0);
                 if (sr < 0) { return sr; }
             }
+            return TLS_OK;                             # it ended its record
+        } else {
+            # NewSessionTicket + any other type: consume and ignore (no session
+            # resumption yet; RFC 8446 §4.6.1 lets a client discard tickets).
+            var take = msg_len - pos;
+            if (take > left) { take = left; }
+            pos = pos + take;
+            left = left - take;
         }
-        # NewSessionTicket + any other type: consume and ignore (no session
-        # resumption yet; RFC 8446 §4.6.1 lets a client discard tickets).
-        pos = next;
+        if (left == 0) { hdr = 0; have = 0; }          # the message is whole: the next byte begins another
     }
+    store64(ctx + TLS_CTX_OFF_HS_SPLIT, hdr | (have << 32) | (left << 40));
     return TLS_OK;
+}
+
+# 1 when the record _tn_open_record just opened stands where only the rest of a split handshake message may
+# (RFC 8446 §5.1: "there MUST NOT be any other records between them"), else 0. `ict` is its inner content type, 0
+# for a record that did not open, and `n` what _tn_open_record answered. A close_notify is not such a record: it
+# ends the stream wherever it comes. Never 1 in TLS 1.2, whose peers may put application data between the
+# fragments of a handshake message (RFC 5246 §6.2.1). CHANGELOG [6.8.3]
+fn _tn_hs_split_broken(ctx, ict, n): i64 {
+    if (load64(ctx + TLS_CTX_OFF_HS_SPLIT) == 0) { return 0; }
+    if (load64(ctx + TLS_CTX_OFF_VERSION) == TLS_VERSION_1_2) { return 0; }
+    if (ict == 0 || ict == TLS_CT_HANDSHAKE) { return 0; }
+    if (ict == TLS_CT_ALERT && n == _TN_ALERT_EOF) { return 0; }
+    return 1;
 }
 
 # Derive the next-generation application-traffic secret for KeyUpdate
@@ -1840,20 +1926,29 @@ fn _tn_select_alpn(ctx, server_list, server_len, client_list, client_len): i64 {
 # `application_layer_protocol_negotiation` extension, intersect the two and
 # stash the selected protocol at TLS_CTX_OFF_ALPN_SEL (read back by the EE /
 # ServerHello builder, and by tls_native_get_alpn_selected). `ext_ptr`/
-# `ext_total` is the ClientHello's extension block. Lenient: no server config,
-# no client offer, or a malformed ALPN ext → no selection (TLS_OK), exactly as
-# the client-side ALPN path is lenient. The client offer's `[be16 list-len]`
-# prefix is stripped before intersection; the server offer's matching `[be16]`
-# (set_alpn's stored prefix) is stripped too.
+# `ext_total` is the ClientHello's extension block. No server config, no client
+# offer, or no protocol in common → no selection (TLS_OK). The client offer's
+# `[be16 list-len]` prefix is stripped before intersection; the server offer's
+# matching `[be16]` (set_alpn's stored prefix) is stripped too.
+# An offer that does not add up is decode_error (TLS_ERR_BAD_HANDSHAKE), whether or not the server has a list: one or
+# more names of 1 to 255 bytes fill the list, and the list fills its extension (RFC 7301 §3.1). A protocol was picked
+# out of what could be read of it, or none. CHANGELOG [6.8.3]
 fn _tn_server_negotiate_alpn(ctx, ext_ptr, ext_total): i64 {
-    var off = load64(ctx + TLS_CTX_OFF_ALPN_OFFER);
-    if (off == 0) { return TLS_OK; }                      # server didn't configure ALPN
     var cdp = 0;
     var cdl = 0;
     if (_tn_find_ext(ext_ptr, ext_total, TLS_EXT_ALPN, &cdp, &cdl) != 1) { return TLS_OK; }
-    if (cdl < 2) { return TLS_OK; }                       # no ProtocolNameList length
+    if (cdl < 4) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var clist_len = _tn_be16_r(cdp);
-    if (clist_len + 2 > cdl) { return TLS_OK; }           # malformed → no negotiation
+    if (2 + clist_len != cdl) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    var at = 2;
+    while (at < cdl) {
+        var nl = load8(cdp + at) & 0xFF;
+        if (nl == 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+        at = at + 1 + nl;
+    }
+    if (at != cdl) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }   # the last ends past it
+    var off = load64(ctx + TLS_CTX_OFF_ALPN_OFFER);
+    if (off == 0) { return TLS_OK; }                      # server didn't configure ALPN
     var sel = _tn_select_alpn(ctx, off + 2, _tn_be16_r(off), cdp + 2, clist_len);
     if (sel != 0) { store64(ctx + TLS_CTX_OFF_ALPN_SEL, sel); }
     return TLS_OK;
@@ -1911,6 +2006,8 @@ fn _tn_parse_client_hello(ctx, body, body_len, server_prefs, n_prefs): i64 {
     var cs_len = _tn_be16_r(body + pos);
     pos = pos + 2;
     if (pos + cs_len > body_len) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
+    # cipher_suites holds 2-byte values: half a one was left unread. CHANGELOG [6.8.3]
+    if ((cs_len & 1) != 0) { return _tn_hs_fail(ctx, TLS_AD_DECODE_ERROR, TLS_ERR_BAD_HANDSHAKE); }
     var cipher = tls_native_cipher_select(body + pos, cs_len / 2, server_prefs, n_prefs);
     if (cipher == 0) { return _tn_hs_fail(ctx, TLS_AD_HANDSHAKE_FAILURE, TLS_ERR_CIPHER_NOT_SUPPORTED); }
     if (again == 1) {
@@ -1949,7 +2046,8 @@ fn _tn_parse_client_hello(ctx, body, body_len, server_prefs, n_prefs): i64 {
     # ALPN (RFC 7301): negotiate now, before the key_share early-returns below —
     # this is the only point we hold the client's full extension block. Stores
     # the chosen protocol at TLS_CTX_OFF_ALPN_SEL for _tn_build_ee to emit.
-    _tn_server_negotiate_alpn(ctx, ext_ptr, ext_total);
+    var ar = _tn_server_negotiate_alpn(ctx, ext_ptr, ext_total);
+    if (ar != TLS_OK) { return ar; }
     var sg = 0;
     var sgl = 0;
     var fsg = _tn_find_ext(ext_ptr, ext_total, TLS_EXT_SUPPORTED_GROUPS, &sg, &sgl);
@@ -2969,7 +3067,8 @@ fn _tn_cert_msg_list_len(msg, msg_len, is13): i64 {
 # (TLS_ERR_CERT_INVALID). A non-empty one MUST verify — its chain to the ctx's trust roots, as a
 # TLS client identity (_tn_server_take_client_chain) — and its leaf is then kept for the
 # CertificateVerify and the peer getters. Advances the transcript and the state machine
-# (RECV_CERT).
+# (RECV_CERT). `msg` is that one message, as _tn_srv_next_msg cuts it out of the client's records: a byte behind it
+# is TLS_ERR_BAD_HANDSHAKE, here and in the next two (6.8.3).
 # ⛔ 6.6.14 (CYRIUS-2026-0019) — WHY. Until 6.6.13 this parsed the leaf and nothing else: the server checked
 # POSSESSION (the client's CertificateVerify against that leaf) and never a chain, so any
 # well-formed leaf — self-signed, expired, issued by anyone — was accepted as an identity by a
@@ -2983,7 +3082,7 @@ fn tls_native_server_recv_client_certificate(ctx, msg, msg_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (ht != TLS_HS_CERTIFICATE) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    if (_TLS_HANDSHAKE_HEADER_LEN + blen > msg_len) {
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != msg_len) {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     var body = msg + _TLS_HANDSHAKE_HEADER_LEN;
@@ -3017,7 +3116,7 @@ fn tls_native_server_recv_client_certverify(ctx, msg, msg_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (ht != TLS_HS_CERTIFICATE_VERIFY) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    if (_TLS_HANDSHAKE_HEADER_LEN + blen > msg_len) {
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != msg_len) {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     var leaf = load64(ctx + TLS_CTX_OFF_CLIENT_CERT);
@@ -3065,7 +3164,7 @@ fn tls_native_server_recv_client_finished(ctx, msg, msg_len): i64 {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     if (ht != TLS_HS_FINISHED) { return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE); }
-    if (_TLS_HANDSHAKE_HEADER_LEN + blen > msg_len) {
+    if (_TLS_HANDSHAKE_HEADER_LEN + blen != msg_len) {
         return _tn_ctx_fail(ctx, TLS_ERR_BAD_HANDSHAKE);
     }
     var ks = load64(ctx + TLS_CTX_OFF_KEYSCHED);
@@ -3143,13 +3242,15 @@ fn _tn_ctx_stek(ctx): i64 {
 }
 
 # Seal `secret_in` (the resumption PSK) into a ticket blob under the
-# STEK: out = IV(12) ‖ tag(16) ‖ ciphertext. Returns the blob length.
+# STEK: out = IV(12) ‖ tag(16) ‖ ciphertext. Returns the blob length, or -1
+# when there is no entropy or the cipher refuses the length (6.8.3: it answered
+# 28 + the length, with no ciphertext and no tag written).
 fn _tn_ticket_seal(stek, secret_in, secret_in_len, out): i64 {
     var iv = out;
     if (_tn_rand_bytes(iv, TLS_TICKET_IV_LEN) != TLS_TICKET_IV_LEN) { return 0 - 1; }
     var tag = out + TLS_TICKET_IV_LEN;
     var ct = out + TLS_TICKET_OVERHEAD;
-    aes_gcm_encrypt(stek, iv, 0, 0, secret_in, secret_in_len, ct, tag);
+    if (aes_gcm_encrypt(stek, iv, 0, 0, secret_in, secret_in_len, ct, tag) != 0) { return 0 - 1; }
     return TLS_TICKET_OVERHEAD + secret_in_len;
 }
 
@@ -3237,6 +3338,8 @@ fn tls_native_server_new_session_ticket(ctx, out, out_max): i64 {
 # by both ticket issuance verification and the resumed handshake.
 # The early secret, binder key and Finished key are `secret var`s, zeroised on every return (they
 # were three no-free global allocations per call, never wiped). CHANGELOG [6.7.18]
+# A negative psk_len is TLS_ERR_INVALID_PARAM with `out` not written: it answered TLS_OK with a binder made
+# of whatever the stack held. CHANGELOG [6.8.3]
 fn tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out): i64 {
     secret var early_b[_TLS_MAX_DIGEST_LEN];
     secret var binder_key_b[_TLS_MAX_DIGEST_LEN];
@@ -3244,11 +3347,12 @@ fn tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out):
     var zero_b[_TLS_MAX_DIGEST_LEN];
     var hlen = _tn_hash_len(hash_algo);
     if (th_len != hlen) { return TLS_ERR_INVALID_PARAM; }
+    if (psk_len < 0) { return TLS_ERR_INVALID_PARAM; }
     # early_secret = HKDF-Extract(salt=0^hlen, ikm=psk)
     var zero = &zero_b;
     memset(zero, 0, hlen);
     var early = &early_b;
-    _tn_hkdf_extract(zero, hlen, psk, psk_len, hash_algo, early);
+    if (_tn_hkdf_extract(zero, hlen, psk, psk_len, hash_algo, early) != 0) { return TLS_ERR_INTERNAL; }
     # binder_key = Derive-Secret(early, "res binder", "")
     var binder_key = &binder_key_b;
     var empty_th = _tn_empty_transcript(hash_algo);
@@ -3262,11 +3366,13 @@ fn tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out):
         return TLS_ERR_INTERNAL;
     }
     # binder = HMAC(finished_key, transcript_hash)
+    var hr = 0;
     if (hash_algo == TLS_HASH_SHA384) {
-        hmac_sha384(fk, hlen, transcript_hash, th_len, out);
+        hr = hmac_sha384(fk, hlen, transcript_hash, th_len, out);
     } else {
-        hmac_sha256(fk, hlen, transcript_hash, th_len, out);
+        hr = hmac_sha256(fk, hlen, transcript_hash, th_len, out);
     }
+    if (hr != 0) { return TLS_ERR_INTERNAL; }
     return TLS_OK;
 }
 

@@ -1,0 +1,572 @@
+# fuzz/fz_tls.cyr — what the TLS message harnesses share (tls_client_hello.fcyr, tls12_messages.fcyr,
+# tls13_messages.fcyr): the credentials, an entropy source, a transport and a clock that are the same on every run; a
+# reader of the messages' framing; mutations that break the framing or keep it; and the checks on an answer. Not a
+# harness itself: `cyrius fuzz` runs `*.fcyr` only. CHANGELOG [6.8.3]
+#
+# THE READER (`ft_frames`) says whether a message's lengths add up: every vector inside the one that holds it, each one
+# used up by what is in it, and the message filled. It is written from RFC 5246's and RFC 8446's grammars, not from the
+# library, so that the two can disagree. It reads the extensions the library reads, and says nothing of values. A
+# ClientHello's supported_versions is read by the version probe and by neither body parser, so it counts only for
+# `ft_frames_versions`.
+#
+# THE CHECKS (`ft_answer`), each a FAIL that names the message:
+#   - a message that is taken has lengths that add up. Its refusal may have any reason;
+#   - a refusal is a TLS_ERR_* from -2 on, and one that promises it leaves the ctx failed, with that code;
+#   - the alert recorded for the peer is one RFC 8446 defines, and there is none with a message that is taken.
+
+# --- the peer's side of the world ---
+
+# A P-256 self-signed CA certificate for localhost, valid 2026 to 2036, and its key.
+var FT_CERT_HEX = "3082017d30820123a0030201020214561cee528775ffec8d05834b308f1ad80d7e7dbe300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236303630313138343930365a170d3336303532393138343930365a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d030107034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275a3533051301d0603551d0e04160414e6e9022c5ba23153aa7b2a0004574c417dfbf42e301f0603551d23041830168014e6e9022c5ba23153aa7b2a0004574c417dfbf42e300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203480030450220274b9132990767c26d383d8712024a2c8cdb63e38af642893d1a59ab44a29758022100a57e61df420d2425c712ad284d0ad53ef9c8cdbfd07ba65c952eaead0dc13729";
+var FT_KEY_HEX = "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420b19108bb3950b49995a9c770e12613b12d96dc2409a464fdc43c63a41b1d4668a144034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275";
+var ft_cert = 0;
+var ft_certn = 0;
+var ft_key = 0;
+var ft_keyn = 0;
+
+var _ft_name = 0;       # the harness, for a FAIL line
+var ft_w = 0;           # the case's message, FT_CAP bytes
+const FT_CAP = 16384;
+
+# What the transport saw: the last record written, and the records a read still gets.
+var ft_out = 0;
+var ft_outn = 0;
+var ft_writes = 0;
+var ft_in = 0;
+var ft_inn = 0;
+var ft_inp = 0;
+
+fn _ft_entropy(b, n, flags): i64 {
+    var i = 0;
+    while (i < n) { store8(b + i, 7 * i + 1); i = i + 1; }
+    return n;
+}
+# A read past the queued records is the end of the stream, so a flight that is cut short ends.
+fn _ft_read(h, b, n): i64 {
+    var left = ft_inn - ft_inp;
+    if (n > left) { n = left; }
+    if (n > 0) { memcpy(b, ft_in + ft_inp, n); ft_inp = ft_inp + n; }
+    return n;
+}
+fn _ft_write(h, b, n): i64 {
+    if (n <= FT_CAP) { memcpy(ft_out, b, n); ft_outn = n; }
+    ft_writes = ft_writes + 1;
+    return n;
+}
+fn _ft_now(): i64 { return 1800000000; }
+
+# The harness `name`'s setup: its credentials, buffers and hooks.
+fn ft_setup(name): i64 {
+    alloc_init();
+    _ft_name = name;
+    ft_certn = strlen(FT_CERT_HEX) / 2;
+    ft_keyn = strlen(FT_KEY_HEX) / 2;
+    ft_cert = hex_decode(FT_CERT_HEX, ft_certn * 2);
+    ft_key = hex_decode(FT_KEY_HEX, ft_keyn * 2);
+    ft_w = alloc(FT_CAP);
+    ft_out = alloc(FT_CAP);
+    ft_in = alloc(3 * FT_CAP);
+    tls_native_set_entropy(&_ft_entropy);
+    tls_native_set_transport(&_ft_read, &_ft_write, &_ft_now);
+    return 0;
+}
+
+# A copy of `n` bytes in a block of exactly that size from `a` (0: the heap).
+fn ft_dup(a, p, n): i64 {
+    if (a != 0) { return fz_exact(a, p, n); }
+    var c = alloc(n);
+    memcpy(c, p, n);
+    return c;
+}
+
+# A client for localhost and a server with the fuzz certificate, both offering h2 and http/1.1, with everything they own
+# from `a` (0: the heap).
+fn ft_client(a): i64 {
+    var cl = tls_native_new_client_in(a, "localhost", 9);
+    tls_native_set_alpn(cl, "\x02h2\x08http/1.1", 12);
+    return cl;
+}
+
+# The server of the two (ft_client).
+fn ft_server(a): i64 {
+    var srv = tls_native_new_server_in(a, ft_cert, ft_certn, ft_key, ft_keyn);
+    if (tls_native_server_load_creds(srv) != TLS_OK) { ft_fail("setup", "the server's credentials do not load"); }
+    tls_native_set_alpn(srv, "\x02h2\x08http/1.1", 12);
+    return srv;
+}
+
+# A HelloRetryRequest into `p` (67 bytes): AES-256-GCM, supported_versions 1.3, secp256r1 for the key share, a cookie.
+fn ft_hrr(p): i64 {
+    tls_native_handshake_write_header(p, TLS_HS_SERVER_HELLO, 63);
+    _tn_be16_w(p + 4, 0x0303);
+    _tn_hrr_random(p + 6);
+    store8(p + 38, 0);
+    _tn_be16_w(p + 39, TLS_AES_256_GCM_SHA384);
+    store8(p + 41, 0);
+    _tn_be16_w(p + 42, 23);
+    _tn_be16_w(p + 44, TLS_EXT_SUPPORTED_VERSIONS); _tn_be16_w(p + 46, 2); _tn_be16_w(p + 48, 0x0304);
+    _tn_be16_w(p + 50, TLS_EXT_KEY_SHARE); _tn_be16_w(p + 52, 2); _tn_be16_w(p + 54, TLS_GROUP_SECP256R1);
+    _tn_be16_w(p + 56, TLS_EXT_COOKIE); _tn_be16_w(p + 58, 7); _tn_be16_w(p + 60, 5); memcpy(p + 62, "crumb", 5);
+    return 67;
+}
+
+# `<harness>: FAIL <message>: <what>` and the end of the run (the driver names the case behind it).
+fn ft_fail(msg, what): i64 {
+    _fz_say(_ft_name, ": FAIL ");
+    _fz_say(msg, ": ");
+    _fz_say(what, "\n");
+    sys_exit(1);
+    return 0;
+}
+
+# --- the framing reader ---
+
+enum FtMessage {
+    FT_CH12 = 1; FT_CH13 = 2; FT_SH12 = 3; FT_SH13 = 4; FT_HRR = 5; FT_EE = 6; FT_CR13 = 7; FT_CR12 = 8;
+    FT_CERT13 = 9; FT_CERT12 = 10; FT_SKE = 11; FT_SHD = 12; FT_CV = 13; FT_CKE = 14; FT_FIN = 15;
+    FT_FLIGHT12 = 16; FT_FLIGHT13 = 17;
+}
+
+const FT_VECS = 64;
+var ft_vo: i64[64];     # each vector's length field, by its offset in the message ...
+var ft_vw: i64[64];     # ... its width ...
+var ft_vl: i64[64];     # ... and what it says
+var ft_nv = 0;
+var ft_span = 0;        # where the last message of a flight ended
+var _ft_b = 0;
+var _ft_at = 0;
+var _ft_end = 0;
+var _ft_bad = 0;
+var _ft_versions = 0;   # 1: a ClientHello's supported_versions is still to be read
+
+fn _ft_need(c): i64 {
+    if (c == 0) { _ft_bad = 1; }
+    if (_ft_bad == 1) { _ft_at = _ft_end; }
+    return 0;
+}
+fn _ft_left(): i64 { return _ft_end - _ft_at; }
+fn _ft_skip(n): i64 {
+    if (n > _ft_left()) { return _ft_need(0); }
+    _ft_at = _ft_at + n;
+    return 0;
+}
+# A big-endian number of `k` bytes; 0, and the message bad, where they are not.
+fn _ft_u(k): i64 {
+    if (k > _ft_left()) { _ft_need(0); return 0; }
+    var v = 0;
+    while (k > 0) {
+        v = (v << 8) | (load8(_ft_b + _ft_at) & 0xFF);
+        _ft_at = _ft_at + 1;
+        k = k - 1;
+    }
+    return v;
+}
+# Into a vector whose length has `k` bytes: the end to come back to (_ft_leave).
+fn _ft_enter(k): i64 {
+    var o = _ft_at;
+    var back = _ft_end;
+    var l = _ft_u(k);
+    if (l > _ft_left()) { _ft_need(0); }
+    if (_ft_bad == 1) { return back; }
+    if (ft_nv < FT_VECS) { ft_vo[ft_nv] = o; ft_vw[ft_nv] = k; ft_vl[ft_nv] = l; ft_nv = ft_nv + 1; }
+    _ft_end = _ft_at + l;
+    return back;
+}
+# Out of it: what is in it must have used it up.
+fn _ft_leave(back): i64 {
+    if (_ft_at != _ft_end) { _ft_bad = 1; }
+    _ft_end = back;
+    return _ft_need(1);
+}
+# A vector of at least `lo` bytes that nothing here looks into.
+fn _ft_vec(k, lo): i64 {
+    var back = _ft_enter(k);
+    _ft_need(_ft_left() >= lo);
+    _ft_at = _ft_end;
+    return _ft_leave(back);
+}
+# A vector of 2-byte values, one or more, whose length has `k` bytes.
+fn _ft_pairs(k): i64 {
+    var back = _ft_enter(k);
+    _ft_need(_ft_left() >= 2 && (_ft_left() & 1) == 0);
+    _ft_at = _ft_end;
+    return _ft_leave(back);
+}
+
+# What is in an extension of type `t` in message `kind`, when the library reads it.
+fn _ft_extension(kind, t): i64 {
+    if (t == TLS_EXT_SUPPORTED_GROUPS && (kind == FT_CH12 || kind == FT_CH13)) { return _ft_pairs(2); }
+    if (t == TLS_EXT_ALPN && (kind == FT_CH12 || kind == FT_CH13)) {    # names, one or more
+        var names = _ft_enter(2);
+        _ft_need(_ft_left() >= 2);
+        while (_ft_left() > 0) { _ft_vec(1, 1); }
+        return _ft_leave(names);
+    }
+    if (t == TLS_EXT_SUPPORTED_VERSIONS && _ft_versions == 1 && (kind == FT_CH12 || kind == FT_CH13)) {
+        _ft_versions = 0;                             # the first one, as the probe
+        return _ft_pairs(1);
+    }
+    if (t == TLS_EXT_EXTENDED_MASTER_SECRET && (kind == FT_CH12 || kind == FT_SH12)) { return 0; }    # nothing
+    if (t == TLS_EXT_RENEGOTIATION_INFO && kind == FT_SH12) { return _ft_vec(1, 0); }
+    if (t == TLS_EXT_SUPPORTED_VERSIONS && (kind == FT_SH13 || kind == FT_HRR)) { return _ft_skip(2); }
+    if (t == TLS_EXT_COOKIE && kind == FT_HRR) { return _ft_vec(2, 1); }
+    if (t == TLS_EXT_KEY_SHARE && kind == FT_HRR) { return _ft_skip(2); }
+    if (t == TLS_EXT_KEY_SHARE && kind == FT_SH13) { _ft_skip(2); return _ft_vec(2, 1); }
+    if (t == TLS_EXT_KEY_SHARE && kind == FT_CH13) {
+        var ks = _ft_enter(2);
+        while (_ft_left() > 0) { _ft_skip(2); _ft_vec(2, 1); }
+        return _ft_leave(ks);
+    }
+    if (t == TLS_EXT_ALPN && (kind == FT_SH12 || kind == FT_EE)) {    # one name
+        var al = _ft_enter(2);
+        _ft_vec(1, 1);
+        return _ft_leave(al);
+    }
+    _ft_at = _ft_end;
+    return 0;
+}
+fn _ft_extensions(kind): i64 {
+    var block = _ft_enter(2);
+    while (_ft_left() > 0) {
+        var t = _ft_u(2);
+        var one = _ft_enter(2);
+        _ft_extension(kind, t);
+        _ft_leave(one);
+    }
+    return _ft_leave(block);
+}
+
+# A session id of 0 to 32 bytes.
+fn _ft_session_id(): i64 {
+    var back = _ft_enter(1);
+    _ft_need(_ft_left() <= 32);
+    _ft_at = _ft_end;
+    return _ft_leave(back);
+}
+fn _ft_certificates(kind): i64 {
+    var list = _ft_enter(3);
+    while (_ft_left() > 0) {
+        _ft_vec(3, 1);
+        if (kind == FT_CERT13) { _ft_extensions(kind); }
+    }
+    return _ft_leave(list);
+}
+
+# The body of message `kind`, up to the end of the window.
+fn _ft_body(kind): i64 {
+    if (kind == FT_CH12 || kind == FT_CH13) {
+        _ft_skip(34);
+        _ft_session_id();
+        _ft_pairs(2);
+        _ft_vec(1, 1);
+        if (kind == FT_CH13 || _ft_left() > 0) { _ft_extensions(kind); }
+    } elif (kind == FT_SH12 || kind == FT_SH13 || kind == FT_HRR) {
+        _ft_skip(34);
+        _ft_session_id();
+        _ft_skip(3);
+        if (kind != FT_SH12 || _ft_left() > 0) { _ft_extensions(kind); }
+    } elif (kind == FT_EE) {
+        _ft_extensions(kind);
+    } elif (kind == FT_CR13) {
+        _ft_vec(1, 0);
+        _ft_extensions(kind);
+    } elif (kind == FT_CR12) {
+        _ft_vec(1, 1);
+        _ft_pairs(2);
+        _ft_vec(2, 0);
+    } elif (kind == FT_CERT12) {
+        _ft_certificates(kind);
+    } elif (kind == FT_CERT13) {
+        _ft_vec(1, 0);
+        _ft_certificates(kind);
+    } elif (kind == FT_SKE) {
+        _ft_skip(3);
+        _ft_vec(1, 1);
+        _ft_skip(2);
+        _ft_vec(2, 0);
+    } elif (kind == FT_CV) {
+        _ft_skip(2);
+        _ft_vec(2, 0);
+    } elif (kind == FT_CKE) {
+        _ft_vec(1, 1);
+    } elif (kind == FT_FIN) {
+        _ft_at = _ft_end;
+    }
+    return 0;                                         # FT_SHD: nothing
+}
+fn _ft_type(kind): i64 {
+    if (kind == FT_CH12 || kind == FT_CH13) { return TLS_HS_CLIENT_HELLO; }
+    if (kind == FT_SH12 || kind == FT_SH13 || kind == FT_HRR) { return TLS_HS_SERVER_HELLO; }
+    if (kind == FT_EE) { return TLS_HS_ENCRYPTED_EXTENSIONS; }
+    if (kind == FT_CR12 || kind == FT_CR13) { return TLS_HS_CERTIFICATE_REQUEST; }
+    if (kind == FT_CERT12 || kind == FT_CERT13) { return TLS_HS_CERTIFICATE; }
+    if (kind == FT_SKE) { return TLS_HS_SERVER_KEY_EXCHANGE; }
+    if (kind == FT_SHD) { return TLS_HS_SERVER_HELLO_DONE; }
+    if (kind == FT_CV) { return TLS_HS_CERTIFICATE_VERIFY; }
+    if (kind == FT_CKE) { return TLS_HS_CLIENT_KEY_EXCHANGE; }
+    return TLS_HS_FINISHED;
+}
+# One whole message: its type, its length and its body.
+fn _ft_message(kind): i64 {
+    _ft_need(_ft_u(1) == _ft_type(kind));
+    var back = _ft_enter(3);
+    _ft_body(kind);
+    return _ft_leave(back);
+}
+fn _ft_is_next(type): i64 {
+    if (_ft_left() < 1) { return 0; }
+    return (load8(_ft_b + _ft_at) & 0xFF) == type;
+}
+
+# 1 when the `n` bytes at `b` begin with message `kind` and its lengths add up, else 0. `hdr` 1: with its 4-byte
+# header; 0: the body alone, which is all `n` bytes. A flight is its messages in order. More bytes may stand behind a
+# message or a flight: `ft_span` says where it ended. `ft_vo` / `ft_vw` / `ft_vl` then hold the `ft_nv` vectors the
+# reader went through.
+fn ft_frames(kind, b, n, hdr): i64 { return _ft_read_all(kind, b, n, hdr, 0); }
+
+# ft_frames, and a ClientHello's supported_versions adds up too: the first one, when there are several.
+fn ft_frames_versions(kind, b, n, hdr): i64 { return _ft_read_all(kind, b, n, hdr, 1); }
+
+fn _ft_read_all(kind, b, n, hdr, versions): i64 {
+    _ft_versions = versions;
+    _ft_b = b;
+    _ft_at = 0;
+    _ft_end = n;
+    _ft_bad = 0;
+    ft_nv = 0;
+    if (kind == FT_FLIGHT12) {
+        _ft_message(FT_SH12);
+        _ft_message(FT_CERT12);
+        _ft_message(FT_SKE);
+        if (_ft_is_next(TLS_HS_CERTIFICATE_REQUEST) == 1) { _ft_message(FT_CR12); }
+        _ft_message(FT_SHD);
+    } elif (kind == FT_FLIGHT13) {
+        _ft_message(FT_EE);
+        if (_ft_is_next(TLS_HS_CERTIFICATE_REQUEST) == 1) { _ft_message(FT_CR13); }
+        _ft_message(FT_CERT13);
+        _ft_message(FT_CV);
+        _ft_message(FT_FIN);
+    } elif (hdr == 1) {
+        _ft_message(kind);
+    } else {
+        _ft_body(kind);
+        _ft_need(_ft_left() == 0);
+    }
+    ft_span = _ft_at;
+    return 1 - _ft_bad;
+}
+
+# --- the mutations ---
+
+fn _ft_put(p, k, v): i64 {
+    while (k > 0) {
+        k = k - 1;
+        store8(p + k, v & 0xFF);
+        v = v >> 8;
+    }
+    return 0;
+}
+
+# 1-3 bytes set to a value a length field might hold, half of them among the first 64, or fz_mutate's own.
+fn _ft_mut_bytes(b, n, cap): i64 {
+    if (n < 1 || fz_one_in(2) == 1) { return fz_mutate(b, n, cap); }
+    var k = 1 + fz_below(3);
+    while (k > 0) {
+        var o = fz_below(n);
+        if (fz_one_in(2) == 1) { o = fz_below(64) % n; }
+        var v = fz_below(6);
+        var x = 0;
+        if (v == 1) { x = 0xFF; }
+        elif (v == 2) { x = fz_below(256); }
+        elif (v == 3) { x = load8(b + o) + 1; }
+        elif (v == 4) { x = load8(b + o) - 1; }
+        elif (v == 5) { x = 0x80; }
+        store8(b + o, x & 0xFF);
+        k = k - 1;
+    }
+    return n;
+}
+
+# The message at `b` grew by `d` bytes inside the vectors that begin at or before `lo` and end at or after `hi`: their
+# lengths put right, but for vector `skip` (-1: none).
+fn _ft_repair(b, lo, hi, d, skip): i64 {
+    var j = 0;
+    while (j < ft_nv) {
+        var s = ft_vo[j] + ft_vw[j];
+        if (j != skip && s <= lo && s + ft_vl[j] >= hi) { _ft_put(b + ft_vo[j], ft_vw[j], ft_vl[j] + d); }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# `d` bytes of `p` put at the end of vector `i` of the message ft_frames has just read (`n` bytes at `b`), every length
+# around them put right: the new length. For a harness's seeds.
+fn ft_append(b, n, i, p, d): i64 {
+    var s = ft_vo[i] + ft_vw[i];
+    var at = s + ft_vl[i];
+    _fz_move(b + at + d, b + at, n - at);
+    memcpy(b + at, p, d);
+    _ft_repair(b, s, at, d, 0 - 1);
+    return n + d;
+}
+
+# The data of the extension of type `t` in the message ft_frames has just read at `b`: its vector's number. The harness
+# ends where there is none.
+fn ft_ext_at(b, t): i64 {
+    var i = 1;
+    while (i < ft_nv) {
+        var o = ft_vo[i];
+        if (ft_vw[i] == 2 && o >= 2 && _tn_be16_r(b + o - 2) == t) { return i; }
+        i = i + 1;
+    }
+    ft_fail("setup", "a seed has no such extension");
+    return 0;
+}
+
+# One change to a vector of the message ft_frames has just read (`n` bytes at `b`, room for `cap`): its length alone, or
+# with those of the vectors around it; or bytes put into it, taken out of it, or it repeated (with the type in front of
+# an extension's length), every length around the change put right, one time in three all but one. The new length.
+fn _ft_mut_vector(b, n, cap): i64 {
+    if (ft_nv == 0) { return _ft_mut_bytes(b, n, cap); }
+    var i = fz_below(ft_nv);
+    var o = ft_vo[i];
+    var w = ft_vw[i];
+    var l = ft_vl[i];
+    var s = o + w;
+    var op = fz_below(5);
+    if (op == 0 && fz_one_in(2) == 1) {
+        # what it says and what those around it say, up to one of them, by the same number: no byte moves
+        var g = fz_below(17) - 8;
+        var up = i;
+        while (up >= 0) {
+            var su = ft_vo[up] + ft_vw[up];
+            if (su <= s && su + ft_vl[up] >= s + l) {
+                _ft_put(b + ft_vo[up], ft_vw[up], ft_vl[up] + g);
+                if (fz_one_in(2) == 1) { return n; }
+            }
+            up = up - 1;
+        }
+        return n;
+    }
+    if (op == 0) {
+        var v = l + 1 + fz_below(8);
+        var how = fz_below(5);
+        if (how == 1) { v = l - 1 - fz_below(8); }
+        elif (how == 2) { v = 0; }
+        elif (how == 3) { v = 0 - 1; }                # every bit
+        elif (how == 4) { v = n - s; }                # to the end of the message
+        _ft_put(b + o, w, v);
+        return n;
+    }
+    var at = s + fz_below(l + 1);
+    var d = 1 + fz_below(8);
+    # what changes is inside a vector that begins at or before `lo` and ends at or after `hi`
+    var lo = s;
+    var hi = s + l;
+    if (op == 1) {
+        if (d > s + l - at) { d = s + l - at; }
+        _fz_move(b + at, b + at + d, n - at - d);
+        d = 0 - d;
+    } elif (op == 2 && o >= 2) {
+        var from = o - 2 * fz_below(2);
+        d = s + l - from;
+        if (n + d > cap) { return n; }
+        _fz_move(b + from + d, b + from, n - from);
+        memcpy(b + from, b + from + d, d);
+        lo = from;
+    } else {
+        if (n + d > cap) { return n; }
+        _fz_move(b + at + d, b + at, n - at);
+        var q = 0;
+        while (q < d) { store8(b + at + q, fz_below(256) * fz_below(2)); q = q + 1; }
+    }
+    var skip = 0 - 1;
+    if (fz_one_in(3) == 1) { skip = fz_below(ft_nv); }
+    _ft_repair(b, lo, hi, d, skip);
+    return n + d;
+}
+
+# A case's change to message `kind`, `n` bytes at `b` with room for `cap`: none one time in eight, bytes set anywhere
+# three times in eight, one or two changes to its vectors otherwise. The new length.
+fn ft_mutate(kind, hdr, b, n, cap): i64 {
+    var how = fz_below(8);
+    if (how == 0) { return n; }
+    if (how < 4) { return _ft_mut_bytes(b, n, cap); }
+    var r = 1 + fz_below(2);
+    while (r > 0) {
+        ft_frames_versions(kind, b, n, hdr);
+        n = _ft_mut_vector(b, n, cap);
+        r = r - 1;
+    }
+    return n;
+}
+
+# --- the checks ---
+
+# 1 when RFC 8446 §6 (or 0, none) defines alert `d`.
+fn ft_alert_known(d): i64 {
+    if (d == 0 || d == 10 || d == 20 || d == 22 || d == 40) { return 1; }
+    if (d >= 42 && d <= 51) { return 1; }
+    if (d == 70 || d == 71 || d == 80 || d == 86 || d == 90) { return 1; }
+    if (d == 109 || d == 110 || d == 112 || d == 113 || d == 115 || d == 116 || d == 120) { return 1; }
+    return 0;
+}
+
+# Case `k`'s kind: its turn in `mix`, a digit each. A kind that costs little, or is hard to hit, has more turns.
+fn ft_turn(k, mix): i64 { return load8(mix + k % strlen(mix)) - 48; }
+
+const FT_FAILS = 1;     # the fn promises that a refusal fails the ctx
+const FT_ALERTS = 2;    # and that it records an alert
+
+# Cases run and cases whose message was taken, for the harness's own check that enough of them were: a corpus nearly all
+# refused at the first length tests one line.
+const FT_KINDS = 16;
+var ft_ran: i64[FT_KINDS];
+var ft_took: i64[FT_KINDS];
+
+# Case kind `i` ran and, `took` 1, its message was taken. In the run of `n` cases over `kinds` kinds every kind must
+# have been taken at least once in twenty times when the last case has run.
+fn ft_count(i, took, n, kinds): i64 {
+    ft_ran[i] = ft_ran[i] + 1;
+    ft_took[i] = ft_took[i] + took;
+    var all = 0;
+    var j = 0;
+    while (j < kinds) { all = all + ft_ran[j]; j = j + 1; }
+    if (all != n) { return 0; }
+    j = 0;
+    while (j < kinds) {
+        fz_mix(ft_took[j]);
+        if (ft_ran[j] == 0 || ft_took[j] * 20 < ft_ran[j]) {
+            ft_fail("the run", "a kind of message is hardly ever taken");
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+# The answer `r` to message `msg`, whose framing the reader called `framed`: the checks of this file's header, and the
+# answer into the digest. 1 when it was taken.
+fn ft_answer(msg, ctx, r, framed, promises): i64 {
+    var alert = load64(ctx + TLS_CTX_OFF_HS_ALERT);
+    fz_mix(r);
+    fz_mix(alert);
+    if (ft_alert_known(alert) == 0) { ft_fail(msg, "the alert recorded is none of RFC 8446's"); }
+    if (r >= 0) {
+        if (framed == 0) { ft_fail(msg, "taken, and its lengths do not add up"); }
+        if (alert != 0) { ft_fail(msg, "taken, with an alert for the peer"); }
+        return 1;
+    }
+    if (r < TLS_ERR_CLOCK || r == 0 - 1) { ft_fail(msg, "refused with no TLS_ERR_* of a message"); }
+    if ((promises & FT_FAILS) != 0) {
+        if (load64(ctx + TLS_CTX_OFF_STATE) != TLS_STATE_ERROR) { ft_fail(msg, "refused, and the ctx has not failed"); }
+        if (load64(ctx + TLS_CTX_OFF_LAST_ERR) != r) { ft_fail(msg, "refused, and the ctx keeps another code"); }
+    }
+    if ((promises & FT_ALERTS) != 0 && alert == 0) { ft_fail(msg, "refused, with no alert for the peer"); }
+    return 0;
+}
+
+# The pointer `p` a parser kept into its input names `len` bytes of the `n` at `e`.
+fn ft_inside(msg, p, len, e, n): i64 {
+    if (p < e || p + len > e + n) { ft_fail(msg, "keeps a pointer outside the message"); }
+    return 0;
+}

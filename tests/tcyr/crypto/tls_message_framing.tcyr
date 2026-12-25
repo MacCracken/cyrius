@@ -1,0 +1,392 @@
+# tls_message_framing.tcyr — 6.8.3: a TLS handshake message whose lengths do not add up is refused, with its alert,
+# by the native stack's parsers. fuzz/tls_client_hello.fcyr, tls12_messages.fcyr and tls13_messages.fcyr compare every
+# answer with a reader of the messages' framing; each row here is a message the two disagreed on: the parser took it.
+#   H1-H3  a ClientHello whose cipher_suites hold half a suite (both servers), or whose extended_master_secret has
+#          something in it
+#   P1-P7  a ClientHello's ALPN list that does not add up: the hello was taken, and in most of them h2 picked
+#   S1-S3  a supported_versions that does not add up: the version was read out of it, or taken for TLS 1.2
+#   V1     a TLS 1.3 ServerHello whose supported_versions holds more than its one version
+#   B1-B4  bytes behind a TLS 1.3 ServerHello, HelloRetryRequest or server Finished in its record (RFC 8446 §5.1: the
+#          keys change there, so it ends its record): they were dropped
+#   B5-B6  the same behind a ServerHello that is not TLS 1.3's, where no key changes: it is refused as a downgrade
+#          (a DOWNGRD random) or for its version, as when it stands alone
+#   Q1-Q6  a TLS 1.3 CertificateRequest was passed over unread
+#   E1-E2  a handshake record with nothing in it, in the server's flight (RFC 8446 §5.4): it was passed over
+#   R1-R3  bytes behind a client's Certificate, CertificateVerify or Finished in the message handed over
+# The messages are the library's own, changed by hand; no socket. CHANGELOG [6.8.3]
+
+include "lib/assert.cyr"
+include "lib/str.cyr"
+include "lib/chrono.cyr"
+include "lib/random.cyr"
+include "lib/tls_native.cyr"
+
+# A P-256 self-signed localhost certificate and its key (tls_native_key_update.tcyr's).
+var _mf_cert = hex_decode("3082017d30820123a0030201020214561cee528775ffec8d05834b308f1ad80d7e7dbe300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236303630313138343930365a170d3336303532393138343930365a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d030107034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275a3533051301d0603551d0e04160414e6e9022c5ba23153aa7b2a0004574c417dfbf42e301f0603551d23041830168014e6e9022c5ba23153aa7b2a0004574c417dfbf42e300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203480030450220274b9132990767c26d383d8712024a2c8cdb63e38af642893d1a59ab44a29758022100a57e61df420d2425c712ad284d0ad53ef9c8cdbfd07ba65c952eaead0dc13729", 770);
+var _mf_key = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420b19108bb3950b49995a9c770e12613b12d96dc2409a464fdc43c63a41b1d4668a144034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275", 276);
+
+var _mf_m = alloc(4096);        # the row's message
+var _mf_n = 0;
+
+fn _mf_server(): i64 {
+    var srv = tls_native_new_server(_mf_cert, 385, _mf_key, 138);
+    tls_native_server_load_creds(srv);
+    return srv;
+}
+fn _mf_alert(ctx): i64 { return load64(ctx + TLS_CTX_OFF_HS_ALERT); }
+
+# `d` bytes of `with` put into the message at offset `at`, and the handshake header's length put right.
+fn _mf_insert(at, with, d): i64 {
+    var i = _mf_n - 1;
+    while (i >= at) { store8(_mf_m + i + d, load8(_mf_m + i)); i = i - 1; }
+    memset(_mf_m + at, with, d);
+    _mf_n = _mf_n + d;
+    _tn_be24_w(_mf_m + 1, _mf_n - 4);
+    return 0;
+}
+# `d` bytes taken out of it at offset `at`, and the handshake header's length put right.
+fn _mf_cut(at, d): i64 {
+    var i = at;
+    while (i + d < _mf_n) { store8(_mf_m + i, load8(_mf_m + i + d)); i = i + 1; }
+    _mf_n = _mf_n - d;
+    _tn_be24_w(_mf_m + 1, _mf_n - 4);
+    return 0;
+}
+fn _mf_grow16(at, d): i64 { return _tn_be16_w(_mf_m + at, _tn_be16_r(_mf_m + at) + d); }
+
+# The offset of the extension of type `t` in the hello whose extension block's length is at `block`.
+fn _mf_ext(block, t): i64 {
+    var p = block + 2;
+    while (p < _mf_n) {
+        if (_tn_be16_r(_mf_m + p) == t) { return p; }
+        p = p + 4 + _tn_be16_r(_mf_m + p + 2);
+    }
+    return 0 - 1;
+}
+
+# ================================================================
+test_group("H: the two servers' ClientHello");
+# ================================================================
+# Its cipher_suites begin at 39: the header, version, random and an empty session id are 39 bytes.
+var _H_SUITES = 39;
+fn _mf_hello(v13): i64 {
+    var cl = tls_native_new_client("localhost", 9);
+    if (v13 == 1) { _mf_n = tls_native_client_build_hello(cl, _mf_m, 4096); }
+    else { _mf_n = tls_native_12_build_client_hello(cl, _mf_m, 4096); }
+    return _mf_n;
+}
+var _mf_prefs[4];
+_tn_be16_w(&_mf_prefs, TLS_AES_256_GCM_SHA384);
+_tn_be16_w(&_mf_prefs + 2, TLS_CHACHA20_POLY1305_SHA256);
+fn _mf_parse(srv, v13): i64 {
+    if (v13 == 1) { return _tn_parse_client_hello(srv, _mf_m + 4, _mf_n - 4, &_mf_prefs, 2); }
+    return _tn_12_parse_client_hello(srv, _mf_m + 4, _mf_n - 4);
+}
+
+var _h_srv = _mf_server();
+_mf_hello(1);
+assert_eq(_mf_parse(_h_srv, 1), 1, "H0: the TLS 1.3 hello as the client built it is taken");
+_mf_hello(1);
+_mf_insert(_H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES), 0x13, 1);
+_mf_grow16(_H_SUITES, 1);
+_h_srv = _mf_server();
+assert_eq(_mf_parse(_h_srv, 1), TLS_ERR_BAD_HANDSHAKE, "H1: TLS 1.3, half a cipher suite at the end is refused");
+assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H1: decode_error");
+_mf_hello(0);
+_h_srv = _mf_server();
+assert_gt(_mf_parse(_h_srv, 0), 0, "H0: the TLS 1.2 hello as the client built it is taken");
+assert_eq(load64(_h_srv + TLS_CTX_OFF_USE_EMS), 1, "H0: with its extended_master_secret");
+_mf_insert(_H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES), 0xC0, 1);
+_mf_grow16(_H_SUITES, 1);
+_h_srv = _mf_server();
+assert_eq(_mf_parse(_h_srv, 0), TLS_ERR_BAD_HANDSHAKE, "H2: TLS 1.2, half a cipher suite at the end is refused");
+assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H2: decode_error");
+_mf_hello(0);
+var _h_block = _H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES) + 2;      # behind the one compression method
+var _h_ems = _mf_ext(_h_block, TLS_EXT_EXTENDED_MASTER_SECRET);
+assert_gt(_h_ems, 0, "H3: the hello offers an extended_master_secret");
+_mf_insert(_h_ems + 4, 0, 1);
+_mf_grow16(_h_ems + 2, 1);
+_mf_grow16(_h_block, 1);
+_h_srv = _mf_server();
+assert_eq(_mf_parse(_h_srv, 0), TLS_ERR_BAD_HANDSHAKE, "H3: an extended_master_secret with a byte in it is refused");
+assert_eq(_mf_alert(_h_srv), TLS_AD_DECODE_ERROR, "H3: decode_error");
+assert_eq(load64(_h_srv + TLS_CTX_OFF_USE_EMS), 0, "H3: and not taken");
+
+# ================================================================
+test_group("P: the ClientHello's application_layer_protocol_negotiation");
+# ================================================================
+fn _mf_hello_block(): i64 { return _H_SUITES + 2 + _tn_be16_r(_mf_m + _H_SUITES) + 2; }
+# An extension of type `t` with the bytes `hex` for its data, behind the hello's others.
+fn _mf_add_ext(t, hex): i64 {
+    var d = strlen(hex) / 2;
+    _tn_be16_w(_mf_m + _mf_n, t);
+    _tn_be16_w(_mf_m + _mf_n + 2, d);
+    if (d > 0) { memcpy(_mf_m + _mf_n + 4, hex_decode(hex, 2 * d), d); }
+    _mf_n = _mf_n + 4 + d;
+    _mf_grow16(_mf_hello_block(), 4 + d);
+    _tn_be24_w(_mf_m + 1, _mf_n - 4);
+    return 0;
+}
+# What the server answers to a hello whose ALPN extension holds `hex`. `own` 1: it has a list itself, h2.
+var _p_srv = 0;
+fn _mf_alpn(v13, own, hex): i64 {
+    _mf_hello(v13);
+    _mf_add_ext(TLS_EXT_ALPN, hex);
+    _p_srv = _mf_server();
+    if (own == 1) { tls_native_set_alpn(_p_srv, "\x02h2", 3); }
+    return _mf_parse(_p_srv, v13);
+}
+# 1 when it is refused with decode_error, and no protocol was picked.
+fn _mf_alpn_refused(v13, own, hex): i64 {
+    if (_mf_alpn(v13, own, hex) != TLS_ERR_BAD_HANDSHAKE) { return 0; }
+    if (_mf_alert(_p_srv) != TLS_AD_DECODE_ERROR) { return 0; }
+    return load64(_p_srv + TLS_CTX_OFF_ALPN_SEL) == 0;
+}
+fn _mf_picked(): i64 {
+    var b[16];
+    if (tls_native_get_alpn_selected(_p_srv, &b, 16) != 2) { return 0; }
+    return _tn_ct_eq(&b, "h2", 2);
+}
+assert_eq(_mf_alpn(1, 1, "0006026832026878"), 1, "P0: TLS 1.3, a list of h2 and hx is taken");
+assert_eq(_mf_picked(), 1, "P0: and h2 is picked");
+assert_gt(_mf_alpn(0, 1, "0006026832026878"), 0, "P0: TLS 1.2, a list of h2 and hx is taken");
+assert_eq(_mf_picked(), 1, "P0: and h2 is picked");
+assert_eq(_mf_alpn_refused(1, 1, "00030268320168"), 1, "P1: a name behind the list is refused");
+assert_eq(_mf_alpn_refused(1, 1, "0005026832"), 1, "P2: a list longer than its extension is refused");
+assert_eq(_mf_alpn_refused(1, 1, "0006026832c86878"), 1, "P3: a name longer than what is left of the list is refused");
+assert_eq(_mf_alpn_refused(1, 1, "000402683200"), 1, "P4: a name of no bytes behind h2 is refused");
+assert_eq(_mf_alpn_refused(1, 1, "0000"), 1, "P5: a list with no name in it is refused");
+assert_eq(_mf_alpn_refused(1, 1, ""), 1, "P5: and an extension with no list");
+assert_eq(_mf_alpn_refused(0, 1, "000402683200"), 1, "P6: TLS 1.2 refuses one too");
+assert_eq(_mf_alpn_refused(1, 0, "000402683200"), 1, "P7: so does a server that has no list itself");
+
+# ================================================================
+test_group("S: the ClientHello's supported_versions, which picks the server's version");
+# ================================================================
+# The version probe's answer to a TLS 1.3 hello whose supported_versions holds `hex`: 1 for TLS 1.3, 0 for TLS 1.2, -1
+# for a malformed one.
+fn _mf_versions(hex): i64 {
+    _mf_hello(1);
+    var at = _mf_ext(_mf_hello_block(), TLS_EXT_SUPPORTED_VERSIONS);
+    var d = 4 + _tn_be16_r(_mf_m + at + 2);
+    _mf_cut(at, d);
+    _mf_grow16(_mf_hello_block(), 0 - d);
+    _mf_add_ext(TLS_EXT_SUPPORTED_VERSIONS, hex);
+    return _tn_ch_is_tls13(_mf_m, _mf_n);
+}
+assert_eq(_mf_versions("0403030304"), 1, "S0: TLS 1.2 and 1.3 is a TLS 1.3 hello");
+assert_eq(_mf_versions("020303"), 0, "S0: TLS 1.2 alone is not");
+assert_eq(_mf_versions("02030400"), 0 - 1, "S1: a byte behind the list is malformed");
+assert_eq(_mf_versions("03030403"), 0 - 1, "S2: half a version at the end is malformed");
+assert_eq(_mf_versions("00"), 0 - 1, "S3: a list with no version in it is malformed");
+
+# ================================================================
+test_group("V, B: the TLS 1.3 client's ServerHello and HelloRetryRequest");
+# ================================================================
+# A client and a server up to the server's first answer, which is then the message: a ServerHello, or with `retry` 1 a
+# HelloRetryRequest (the server takes secp256r1 alone, the client's share is x25519's).
+var _mf_cl = 0;
+var _mf_srv = 0;
+fn _mf_answer(retry): i64 {
+    _mf_srv = _mf_server();
+    tls_native_set_verify(_mf_srv, TLS_VERIFY_PEER);
+    if (retry == 1) {
+        var g: i64[1];
+        store64(&g, TLS_GROUP_SECP256R1);
+        tls_native_set_groups(_mf_srv, &g, 1);
+    }
+    _mf_cl = tls_native_new_client("localhost", 9);
+    var ch[1024];
+    var chn = tls_native_client_build_hello(_mf_cl, &ch, 1024);
+    _mf_n = tls_native_server_respond_hello(_mf_srv, &ch, chn, _mf_m, 4096);
+    return _mf_n;
+}
+fn _mf_take(): i64 { return tls_native_client_parse_server_hello(_mf_cl, _mf_m, _mf_n); }
+var _mf_out = alloc(4096);
+fn _mf_take_hrr(): i64 { return tls_native_client_process_hrr(_mf_cl, _mf_m, _mf_n, _mf_out, 4096); }
+
+_mf_answer(0);
+assert_eq(_mf_take(), TLS_OK, "B0: the ServerHello as the server built it is taken");
+_mf_answer(0);
+var _v_block = 42;                                # header, version, random, no session id, suite, compression
+var _v_at = _mf_ext(_v_block, TLS_EXT_SUPPORTED_VERSIONS);
+_mf_insert(_v_at + 6, 0, 1);
+_mf_grow16(_v_at + 2, 1);
+_mf_grow16(_v_block, 1);
+assert_eq(_mf_take(), TLS_ERR_BAD_HANDSHAKE, "V1: a supported_versions of three bytes is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_DECODE_ERROR, "V1: decode_error");
+_mf_answer(0);
+store8(_mf_m + _mf_n, 0);
+_mf_n = _mf_n + 1;
+assert_eq(_mf_take(), TLS_ERR_PROTOCOL, "B1: a byte behind the ServerHello is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B1: unexpected_message");
+assert_eq(tls_native_get_state(_mf_cl), TLS_STATE_ERROR, "B1: the ctx failed");
+_mf_answer(0);
+tls_native_handshake_write_header(_mf_m + _mf_n, TLS_HS_ENCRYPTED_EXTENSIONS, 2);
+_tn_be16_w(_mf_m + _mf_n + 4, 0);
+_mf_n = _mf_n + 6;
+assert_eq(_mf_take(), TLS_ERR_PROTOCOL, "B2: a whole message behind the ServerHello, in the clear, is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B2: unexpected_message");
+# Only behind a TLS 1.3 ServerHello do the keys change. A TLS 1.2 server may send the rest of its flight in the same
+# record, and one that could have done TLS 1.3 marks its ServerHello with DOWNGRD in the random (§4.1.3).
+fn _mf_done_behind(): i64 {
+    tls_native_handshake_write_header(_mf_m + _mf_n, TLS_HS_SERVER_HELLO_DONE, 0);
+    _mf_n = _mf_n + 4;
+    return 0;
+}
+_mf_answer(0);
+memcpy(_mf_m + 30, "DOWNGRD\x01", 8);            # the random's last 8 bytes
+_mf_done_behind();
+assert_eq(_mf_take(), TLS_ERR_VERSION, "B5: a DOWNGRD random is refused as a downgrade, with a message behind it");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_ILLEGAL_PARAMETER, "B5: illegal_parameter");
+_mf_answer(0);
+_mf_cut(_mf_ext(_v_block, TLS_EXT_SUPPORTED_VERSIONS), 6);
+_mf_grow16(_v_block, 0 - 6);
+_mf_done_behind();
+assert_eq(_mf_take(), TLS_ERR_VERSION, "B6: a TLS 1.2 ServerHello is refused as one, with a message behind it");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_PROTOCOL_VERSION, "B6: protocol_version");
+_mf_answer(1);
+assert_eq(tls_native_server_sent_hrr(_mf_srv), 1, "B3: the server asks for another group");
+assert_gt(_mf_take_hrr(), 0, "B0: the HelloRetryRequest as the server built it is taken");
+_mf_answer(1);
+store8(_mf_m + _mf_n, 0);
+_mf_n = _mf_n + 1;
+assert_eq(_mf_take_hrr(), TLS_ERR_PROTOCOL, "B3: a byte behind the HelloRetryRequest is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B3: unexpected_message");
+
+# ================================================================
+test_group("Q, B: the server's flight");
+# ================================================================
+# The server's flight with the body `hex` for its CertificateRequest ("" : none), signed for, and `behind` bytes of 0
+# behind its Finished; the client's answer.
+var _mf_sh = alloc(4096);       # its ServerHello
+var _mf_shn = 0;
+fn _mf_flight(hex, behind): i64 {
+    if (_mf_answer(0) < 0) { return 0 - 900; }
+    memcpy(_mf_sh, _mf_m, _mf_n);
+    _mf_shn = _mf_n;
+    if (_mf_take() != TLS_OK) { return 0 - 901; }
+    if (tls_native_server_derive_handshake(_mf_srv) != TLS_OK) { return 0 - 902; }
+    if (tls_native_server_install_handshake_keys(_mf_srv) != TLS_OK) { return 0 - 903; }
+    var ts = load64(_mf_srv + TLS_CTX_OFF_TRANSCRIPT);
+    var fl = _mf_m;
+    var n = _tn_build_ee(_mf_srv, fl, 4096);
+    var h = strlen(hex) / 2;
+    if (h > 0) {
+        tls_native_handshake_write_header(fl + n, TLS_HS_CERTIFICATE_REQUEST, h);
+        memcpy(fl + n + 4, hex_decode(hex, 2 * h), h);
+        n = n + 4 + h;
+    }
+    n = n + _tn_build_certificate(_mf_srv, fl + n, 4096 - n);
+    tls_native_transcript_update(ts, fl, n);
+    var cv = _tn_build_cert_verify(_mf_srv, fl + n, 4096 - n, "TLS 1.3, server CertificateVerify", 33);
+    tls_native_transcript_update(ts, fl + n, cv);
+    n = n + cv;
+    n = n + _tn_build_finished(_mf_srv, fl + n, 4096 - n);
+    memset(fl + n, 0, behind);
+    var rn = tls_native_server_seal_handshake(_mf_srv, fl, n + behind, _mf_out, 4096);
+    return tls_native_client_recv_flight(_mf_cl, _mf_out, rn);
+}
+# The flight in three records: `at` bytes of it, `empty` (1) one with nothing in it, and the rest. The client reads the
+# second and the third through the transport.
+var _mf_wire = alloc(8192);
+var _mf_wn = 0;
+var _mf_wp = 0;
+fn _mf_read(h, buf, n): i64 {
+    if (n > _mf_wn - _mf_wp) { n = _mf_wn - _mf_wp; }
+    if (n > 0) { memcpy(buf, _mf_wire + _mf_wp, n); _mf_wp = _mf_wp + n; }
+    return n;
+}
+fn _mf_write(h, buf, n): i64 { return n; }
+fn _mf_now(): i64 { return 1893456000; }
+fn _mf_split_flight(at, empty): i64 {
+    if (_mf_flight("", 0) != TLS_OK) { return 0 - 900; }
+    # the same flight again, for a client that has read none of it: the server's messages are in _mf_out, sealed
+    var srv = _mf_srv;
+    var pt = alloc(4096);
+    var ct = 0;
+    var seq[8];
+    store64(&seq, 0);
+    var key = load64(srv + TLS_CTX_OFF_SRV_HS_KEY);
+    var iv = load64(srv + TLS_CTX_OFF_SRV_HS_IV);
+    var cipher = load64(srv + TLS_CTX_OFF_CIPHER);
+    var n = tls_native_record_open(cipher, key, iv, &seq, _mf_out, 5 + _tn_be16_r(_mf_out + 3), pt, 4096, &ct);
+    if (n < 0) { return 0 - 901; }
+    store64(&seq, 0);
+    var first = alloc(4096);
+    var fn1 = tls_native_record_seal(cipher, key, iv, &seq, TLS_CT_HANDSHAKE, pt, at, first, 4096);
+    _mf_wn = 0;
+    _mf_wp = 0;
+    if (empty == 1) { _mf_wn = tls_native_record_seal(cipher, key, iv, &seq, TLS_CT_HANDSHAKE, pt, 0, _mf_wire, 4096); }
+    _mf_wn = _mf_wn + tls_native_record_seal(cipher, key, iv, &seq, TLS_CT_HANDSHAKE, pt + at, n - at, _mf_wire + _mf_wn, 4096);
+    # the client's side of it: its transcript is at the ServerHello again, and it has read no record
+    var ts = tls_native_transcript_init(load64(load64(_mf_cl + TLS_CTX_OFF_TRANSCRIPT)));
+    tls_native_transcript_update(ts, load64(_mf_cl + TLS_CTX_OFF_CH_BUF), load64(_mf_cl + TLS_CTX_OFF_CH_LEN));
+    tls_native_transcript_update(ts, _mf_sh, _mf_shn);
+    store64(_mf_cl + TLS_CTX_OFF_TRANSCRIPT, ts);
+    tls_native_seq_init(_mf_cl + TLS_CTX_OFF_SRV_SEQ);
+    return tls_native_client_recv_flight(_mf_cl, first, fn1);
+}
+fn _mf_asked(): i64 { return load64(_mf_cl + TLS_CTX_OFF_CERT_REQUESTED); }
+
+tls_native_set_transport(&_mf_read, &_mf_write, &_mf_now);
+assert_eq(_mf_split_flight(100, 0), TLS_OK, "E0: a flight in two records is taken");
+assert_eq(_mf_split_flight(100, 1), TLS_ERR_BAD_RECORD, "E1: with an empty one between them, it is refused");
+assert_eq(_mf_split_flight(0, 0), TLS_ERR_BAD_RECORD, "E2: with an empty one in front, it is refused");
+assert_eq(tls_native_get_state(_mf_cl), TLS_STATE_ERROR, "E2: the ctx failed");
+assert_eq(_mf_flight("", 0), TLS_OK, "Q0: a flight with no CertificateRequest is taken");
+assert_eq(_mf_asked(), 0, "Q0: and nothing is asked");
+assert_eq(_mf_flight("00000c000d00080006040305030807", 0), TLS_OK, "Q0: the library's own CertificateRequest is taken");
+assert_eq(_mf_asked(), 1, "Q0: and asks");
+assert_eq(_mf_flight("000008000d0004000204031234", 0), TLS_ERR_BAD_HANDSHAKE,
+  "Q1: two bytes behind the CertificateRequest's extensions are refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_DECODE_ERROR, "Q1: decode_error");
+assert_eq(_mf_asked(), 0, "Q1: and it asks nothing");
+assert_eq(_mf_flight("000009000d000400020403", 0), TLS_ERR_BAD_HANDSHAKE,
+  "Q2: extensions a byte longer than the message are refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_DECODE_ERROR, "Q2: decode_error");
+assert_eq(_mf_flight("000008000d000500020403", 0), TLS_ERR_BAD_HANDSHAKE,
+  "Q3: an extension longer than what is left is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_DECODE_ERROR, "Q3: decode_error");
+assert_eq(_mf_flight("000010000d000400020403000d000400020403", 0), TLS_ERR_HANDSHAKE_FAILED,
+  "Q4: signature_algorithms twice is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_ILLEGAL_PARAMETER, "Q4: illegal_parameter");
+assert_eq(_mf_flight("01aa0008000d000400020403", 0), TLS_ERR_BAD_HANDSHAKE,
+  "Q5: a request context in a handshake is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_DECODE_ERROR, "Q5: decode_error");
+assert_eq(_mf_flight("010008000d000400020403", 0), TLS_ERR_BAD_HANDSHAKE, "Q5: and one that is not there");
+assert_eq(_mf_flight("0000", 0), TLS_ERR_BAD_HANDSHAKE, "Q6: a CertificateRequest cut short is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_DECODE_ERROR, "Q6: decode_error");
+assert_eq(_mf_flight("", 4), TLS_ERR_PROTOCOL, "B4: a message behind the server's Finished, in its record, is refused");
+assert_eq(_mf_alert(_mf_cl), TLS_AD_UNEXPECTED_MESSAGE, "B4: unexpected_message");
+assert_eq(tls_native_get_state(_mf_cl), TLS_STATE_ERROR, "B4: the ctx failed");
+
+# ================================================================
+test_group("R: the client's messages, as tls_native_accept hands them over");
+# ================================================================
+# The server after its flight, and message `type` with `n` bytes of 0 for a body and `behind` bytes behind it.
+fn _mf_received(type, n, behind): i64 {
+    if (_mf_flight("", 0) != TLS_OK) { return 0 - 900; }
+    store64(_mf_srv + TLS_CTX_OFF_STATE, TLS_STATE_WAIT_CLIENT_FLIGHT2);
+    store64(_mf_srv + TLS_CTX_OFF_CLIENT_CERT, load64(_mf_srv + TLS_CTX_OFF_LEAF_CERT));
+    memset(_mf_m, 0, 256);
+    tls_native_handshake_write_header(_mf_m, type, n);
+    var len = 4 + n + behind;
+    if (type == TLS_HS_CERTIFICATE) { return tls_native_server_recv_client_certificate(_mf_srv, _mf_m, len); }
+    if (type == TLS_HS_FINISHED) { return tls_native_server_recv_client_finished(_mf_srv, _mf_m, len); }
+    _tn_be16_w(_mf_m + 4, TLS_SIG_ECDSA_SECP256R1_SHA256);
+    _tn_be16_w(_mf_m + 6, n - 4);
+    return tls_native_server_recv_client_certverify(_mf_srv, _mf_m, len);
+}
+assert_eq(_mf_received(TLS_HS_CERTIFICATE, 4, 0), TLS_OK, "R0: an empty Certificate is taken");
+assert_eq(_mf_received(TLS_HS_CERTIFICATE, 4, 1), TLS_ERR_BAD_HANDSHAKE, "R1: with a byte behind it, it is refused");
+assert_eq(_mf_received(TLS_HS_CERTIFICATE_VERIFY, 68, 0), TLS_ERR_AUTHN,
+  "R0: a CertificateVerify of zeros does not verify");
+assert_eq(_mf_received(TLS_HS_CERTIFICATE_VERIFY, 68, 1), TLS_ERR_BAD_HANDSHAKE,
+  "R2: with a byte behind it, it is not read");
+assert_eq(_mf_received(TLS_HS_FINISHED, 48, 0), TLS_ERR_AUTHN, "R0: a Finished of zeros does not verify");
+assert_eq(_mf_received(TLS_HS_FINISHED, 48, 1), TLS_ERR_BAD_HANDSHAKE, "R3: with a byte behind it, it is not read");
+
+tls_native_set_transport(0, 0, 0);
+var rc = assert_summary();

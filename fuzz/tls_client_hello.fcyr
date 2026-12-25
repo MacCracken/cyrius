@@ -1,45 +1,142 @@
-# VR-02 (v6.3.22): mutation-fuzz the NETWORK-FACING TLS ClientHello parser
-# (_tn_parse_client_hello, lib/tls_native_hs13.cyr) — a server parsing untrusted
-# bytes off the wire. Feeds adversarial/random ClientHello bodies (large length
-# fields, truncations, garbage) into a fresh server ctx each iteration; a parser
-# bug = SIGSEGV (harness exit 139); a graceful TLS_ERR_* return is a PASS.
-# Deterministic LCG so a crash reproduces. Assembled by scripts, cert/key reused
-# from tests/tcyr/crypto/tls12_handshake.tcyr.
-include "lib/tls_native.cyr"
+# Fuzz: the two ClientHello parsers of the native TLS server (_tn_parse_client_hello, lib/tls_native_hs13.cyr;
+# _tn_12_parse_client_hello, lib/tls_native_hs12.cyr) and the probe that picks one of them (_tn_ch_is_tls13): the first
+# bytes a server reads from a peer it knows nothing about.
+#
+# Each case takes a real ClientHello — the library's own TLS 1.3 and TLS 1.2 ones, a TLS 1.3 one as a browser sends
+# it (a session id, a key share on two groups), and the second one that answers a HelloRetryRequest — changes it
+# (fuzz/fz_tls.cyr: bytes, a length, or a vector with the lengths around it put right) and parses it where it ends at
+# a page no access is allowed to. fuzz/fz_tls.cyr's checks hold for every answer; a refusal records its alert. The probe
+# refuses a supported_versions whose lengths do not add up, and no ClientHello whose lengths all do.
+# Until 6.8.2 this parsed 120 bodies of random bytes, nearly all refused at the first length. CHANGELOG [6.8.3]
+
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/fnptr.cyr"
 include "lib/str.cyr"
 include "lib/chrono.cyr"
 include "lib/random.cyr"
-include "lib/assert.cyr"
+include "lib/tls_native.cyr"
+include "fuzz/fz_driver.cyr"
+include "fuzz/fz_tls.cyr"
 
-var _fz_seed = 305419896;
-fn _fz_rnd(): i64 {
-    _fz_seed = _fz_seed * 6364136223846793005 + 1442695040888963407;
-    var r = _fz_seed >> 33;
-    if (r < 0) { r = 0 - r; }
-    return r;
+const _CH_CASES = 24000;
+const _CH_SEEDS = 4;
+var _ch_p: i64[_CH_SEEDS];      # the seeds, each with its header
+var _ch_n: i64[_CH_SEEDS];
+
+# The server's suites, most preferred first, as tls_native_server_respond_hello hands them over.
+var _ch_prefs[4];
+
+fn _ch_seed(i, p, n): i64 {
+    if (n < 0) { ft_fail("setup", "a seed could not be built"); }
+    _ch_p[i] = p;
+    _ch_n[i] = n;
+    return 0;
 }
-var cert23 = hex_decode("3082017d30820123a0030201020214561cee528775ffec8d05834b308f1ad80d7e7dbe300a06082a8648ce3d04030230143112301006035504030c096c6f63616c686f7374301e170d3236303630313138343930365a170d3336303532393138343930365a30143112301006035504030c096c6f63616c686f73743059301306072a8648ce3d020106082a8648ce3d030107034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275a3533051301d0603551d0e04160414e6e9022c5ba23153aa7b2a0004574c417dfbf42e301f0603551d23041830168014e6e9022c5ba23153aa7b2a0004574c417dfbf42e300f0603551d130101ff040530030101ff300a06082a8648ce3d04030203480030450220274b9132990767c26d383d8712024a2c8cdb63e38af642893d1a59ab44a29758022100a57e61df420d2425c712ad284d0ad53ef9c8cdbfd07ba65c952eaead0dc13729", 770);
-var key23 = hex_decode("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420b19108bb3950b49995a9c770e12613b12d96dc2409a464fdc43c63a41b1d4668a144034200049167a2981f570fdbd8d94bf20fb4f5c89d77aa5b58cf4ed416bafa0256a2561a04f1e71d57537fc532fc87ca980eb8ba1f8f8704fc7f6a793ba6598b97bb3275", 276);
 
-var _prefs: i64[2];
-store64(&_prefs + 0, TLS_AES_128_GCM_SHA256);
-store64(&_prefs + 8, TLS_CHACHA20_POLY1305_SHA256);
-
-var _n = 0;
-while (_n < 120) {
-    var srv = tls_native_new_server(cert23, 385, key23, 138);
-    if (srv == 0) { _n = 120; }
-    else {
-        tls_native_server_load_creds(srv);
-        var blen = _fz_rnd() % 400;
-        var buf = alloc(blen + 8);
-        var bi = 0;
-        while (bi < blen) { store8(buf + bi, _fz_rnd() % 256); bi = bi + 1; }
-        if (blen >= 2) { store8(buf, 3); store8(buf + 1, 3); }   # looks like a CH
-        if (blen > 34) { if (_fz_rnd() % 2 == 0) { store8(buf + 34, _fz_rnd() % 256); } }
-        _tn_parse_client_hello(srv, buf, blen, &_prefs, 2);
-        _n = _n + 1;
+fn _ch_setup(): i64 {
+    ft_setup("tls client hello fuzz");
+    _tn_be16_w(&_ch_prefs, TLS_AES_256_GCM_SHA384);
+    _tn_be16_w(&_ch_prefs + 2, TLS_CHACHA20_POLY1305_SHA256);
+    var ch = alloc(1024);
+    _ch_seed(0, ch, tls_native_client_build_hello(ft_client(0), ch, 1024));
+    # a session id of 32 bytes, and a second key share: secp256r1's 65 bytes
+    var br = alloc(2048);
+    var n = _ch_n[0];
+    memcpy(br, ch, n);
+    var more[69];
+    memset(&more, 0x5A, 69);
+    ft_frames(FT_CH13, br, n, 1);
+    n = ft_append(br, n, 1, &more, 32);
+    _tn_be16_w(&more, TLS_GROUP_SECP256R1);
+    _tn_be16_w(&more + 2, 65);
+    ft_frames(FT_CH13, br, n, 1);
+    n = ft_append(br, n, ft_ext_at(br, TLS_EXT_KEY_SHARE) + 1, &more, 69);
+    _ch_seed(1, br, n);
+    # the second ClientHello: secp256r1's share and a cookie
+    var hrr[67];
+    var cl = ft_client(0);
+    tls_native_client_build_hello(cl, br + 1024, 1024);
+    var c2 = alloc(2048);
+    _ch_seed(2, c2, tls_native_client_process_hrr(cl, &hrr, ft_hrr(&hrr), c2, 2048));
+    var c12 = alloc(1024);
+    _ch_seed(3, c12, tls_native_12_build_client_hello(ft_client(0), c12, 1024));
+    var i = 0;
+    while (i < _CH_SEEDS) {
+        var kind = FT_CH13;
+        if (i == 3) { kind = FT_CH12; }
+        if (ft_frames(kind, _ch_p[i], _ch_n[i], 1) != 1) { ft_fail("setup", "the reader refuses a seed"); }
+        i = i + 1;
     }
+    return 0;
 }
-println("fuzz_tls_client_hello: 120 adversarial ClientHello parses survived (no crash)");
-syscall(60, 0);
+
+# The probe's answer `v` to the `n` bytes at ft_w. It is -1 for a supported_versions whose lengths do not add up, and
+# never for a ClientHello whose lengths all do. What else is wrong with one is the parser's to say.
+fn _ch_probe(kind, n, v): i64 {
+    fz_mix(v);
+    if (ft_frames_versions(kind, ft_w, n, 1) == 1) {
+        if (v < 0) { ft_fail("the version probe", "refuses a ClientHello whose lengths add up"); }
+    } elif (v >= 0 && ft_frames(kind, ft_w, n, 1) == 1) {
+        ft_fail("the version probe", "answers for a supported_versions whose lengths do not add up");
+    }
+    return 0;
+}
+
+fn _ch_case(k): i64 {
+    var s = k % _CH_SEEDS;
+    ft_count(s, _ch_parse(s), _CH_CASES, _CH_SEEDS);
+    return 0;
+}
+
+# A case of seed `s`: 1 when its message was taken.
+fn _ch_parse(s): i64 {
+    var a = fz_arena();
+    # one time in eight the other version's parser: a TLS 1.2 server reads a TLS 1.3 ClientHello too
+    var kind = FT_CH13;
+    if (s == 3) { kind = FT_CH12; }
+    if (fz_one_in(8) == 1) { kind = FT_CH12 + FT_CH13 - kind; }
+    var n = _ch_n[s];
+    memcpy(ft_w, _ch_p[s], n);
+    # the probe reads the whole message, a parser the body its driver found the length of
+    n = ft_mutate(kind, 1, ft_w, n, FT_CAP);
+    _ch_probe(kind, n, _tn_ch_is_tls13(fz_edge(a, ft_w, n), n));
+    n = _ch_n[s] - 4;
+    memcpy(ft_w, _ch_p[s] + 4, n);
+    n = ft_mutate(kind, 0, ft_w, n, FT_CAP);
+    var framed = ft_frames(kind, ft_w, n, 0);
+    var srv = ft_server(a);
+    var e = fz_edge(a, ft_w, n);
+    var r = 0;
+    if (kind == FT_CH12) {
+        r = _tn_12_parse_client_hello(srv, e, n);
+        if (ft_answer("a TLS 1.2 ClientHello", srv, r, framed, FT_ALERTS) == 0) { return 0; }
+        fz_mix(load64(srv + TLS_CTX_OFF_USE_EMS));
+    } else {
+        if (s == 2) {
+            store64(srv + TLS_CTX_OFF_HRR, 1);
+            store64(srv + TLS_CTX_OFF_GROUP, TLS_GROUP_SECP256R1);
+            store64(srv + TLS_CTX_OFF_CIPHER, TLS_AES_256_GCM_SHA384);
+        }
+        r = _tn_parse_client_hello(srv, e, n, &_ch_prefs, 2);
+        if (ft_answer("a TLS 1.3 ClientHello", srv, r, framed, FT_ALERTS) == 0) { return 0; }
+        if (r == 1) {
+            ft_inside("a TLS 1.3 ClientHello", load64(srv + TLS_CTX_OFF_PEER_PUB),
+              _tn_group_point_len(load64(srv + TLS_CTX_OFF_GROUP)), e, n);
+        }
+        if (r == 0 && s == 2) { ft_fail("a TLS 1.3 ClientHello", "a second HelloRetryRequest"); }
+    }
+    fz_mix(load64(srv + TLS_CTX_OFF_CIPHER));
+    fz_mix(load64(srv + TLS_CTX_OFF_GROUP));
+    fz_mix(load64(srv + TLS_CTX_OFF_SESSION_ID_LEN));
+    if (load64(srv + TLS_CTX_OFF_ALPN_SEL) != 0) { fz_mix_bytes(load64(srv + TLS_CTX_OFF_ALPN_SEL), 3); }
+    return 1;
+}
+
+_ch_setup();
+var _ec = fz_run("tls client hello fuzz", _CH_CASES, &_ch_case);
+syscall(60, _ec);
