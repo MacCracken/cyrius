@@ -76,6 +76,7 @@
 # bind it first: ...`, at the call, parentheses transparent; the 9-16 B and over-16 B classes keep their own texts; a
 # `: P1` callee and a one-value callee still run.
 #   N17 `_ret_mv_fwd` without its small-struct arm       -> RED RT1 RT2 RT3 RT4 RT7 RT8 (BUILT), every leg
+#   N17a PARSE_RETURN refusing beside the value's error  -> RED RT11 (two lines), every leg (6.8.4)
 #
 # 6.7.13 — AXIS DP: `*p = mk(..);` THROUGH A `p: *S` copies what `G = mk(..);` copies (D4), so a multi-value call is
 # refused into it as into `G` (D26 A, the user's decision, 2026-10-15;
@@ -546,6 +547,10 @@ fn g(): Q { return mk(3); }
 fn f(): i64 { var p: Q = g(); return p.a; }
 syscall(60, f());'
 refused RT10 "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it" "over 16 B: its own text, unchanged"
+row RT11 'fn g(): P1 { return mk(nosuch); }
+fn f(): i64 { var p: P1 = g(); return p.a; }
+syscall(60, f());'
+refused RT11 "undefined variable 'nosuch'" "the argument's own error, alone (6.8.4)"
 row RT5 'fn mk1(a): P1 { var p = P1 { a }; return p; }
 fn g(): P1 { return mk1(7); }
 fn f(): i64 { var p: P1 = g(); return p.a; }

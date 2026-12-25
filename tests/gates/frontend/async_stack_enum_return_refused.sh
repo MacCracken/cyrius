@@ -26,11 +26,12 @@
 #      through a parameter, both halves bound and one returned, a callee held in a variable, a closure's own return, a
 #      callee written `&f` that gives one word
 #
-# mutant: enum_not_asked src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "if (_ret_stk_pair(S, fi) == 1) { return st + k; }" => "" -> "V1 "
+# mutant: enum_not_asked src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "    if (asy == 1) { if (_ret_stk_pair(S, fi) == 1) { return st + k; } }\n" => "" -> "V1 "
 # mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "" -> "F5 "
 # mutant: callee_of_part_of_the_value src/frontend/parse/fn/call_agg.cyr _ret_ic_fn "    if (TOKTYP(S, e + k) != 5) { return 0 - 1; }\n" => "" -> "K6 "
 # mutant: flags_not_ready src/frontend/parse/fn/call_agg.cyr _ret_stk_pair "    _ensure_pair_flags(S);\n" => "" -> "F2 "
-# mutant: refused_before_the_value src/frontend/parse/fn/ret.cyr PARSE_RETURN "if (_err_n == en) { _refuse_async_mv_body(S, stk, 2); }" => "_refuse_async_mv_body(S, stk, 2);" -> "O1 "
+# mutant: refused_before_the_value src/frontend/parse/fn/ret.cyr PARSE_RETURN "    if (_err_n == en) {" => "    if (1 == 1) {" -> "O1 "
+# mutant: ret2_before_its_arguments src/frontend/parse/expr/intrin.cyr PARSE_SIMD_EXT "if (_err_n == r2en) { _refuse_async_mv_body(S, r2ti, 2); }" => "_refuse_async_mv_body(S, r2ti, 2);" -> "O6 "
 # mutant: constructor_is_a_pair src/frontend/parse/pair_scan.cyr _tok_async_fn "    if (TOKTYP(S, i - 1) != 134) { return 0; }\n    return 1;" => "    return 0;" -> "O3 "
 # mutant: question_mark_not_asked src/frontend/parse/expr/term.cyr _term_q "        _async_q_pair(S, GTI(S) - 1);" => "" -> "Q1 "
 # mutant: question_mark_statement src/frontend/parse/stmt.cyr _stmt_qmark "            _async_q_pair(S, GTI(S) - 1);" => "" -> "Q2 "
@@ -273,10 +274,14 @@ async fn g2(a) { var s = await np(); d(a, s)?; return a; }   #Q
 EOP
 
 echo "O. one mistake is one error"
-said O1 "the value's own error comes alone" "undefined variable 'zz'\nundefined variable 'yy'\n'Ok' expects 1 argument, got 2\n" <<'EOP'
+said O1 "the value's own error comes alone, of an \`(a, b)\` and its forward too" "undefined variable 'zz'\nundefined variable 'yy'\n'Ok' expects 1 argument, got 2\nundefined variable 'xx'\nundefined variable 'ww'\nundefined variable 'vv'\n" <<'EOP'
+fn mv(a) { return (a, 2); }
 async fn g1(a) { return Ok(zz); }
 async fn g2(a) { return d(a, yy); }
 async fn g3(a) { return Ok(a, 2); }
+async fn g4(a) { return mv(xx); }
+async fn g5(a) { return (ww, 1); }
+async fn g6(a) { return callptr(&mv, vv); }
 fn main(): i64 { return 0; }
 syscall(60, main());
 EOP
@@ -301,6 +306,12 @@ EOP
 said O5 "a \`?\` in a returned variant's payload, and two in one statement, are one error each" ":11:35: \`?\` returns 2 values from \`async fn g1\`, $MQ\n:12:33: \`?\` returns 2 values from \`async fn g2\`, $MQ\n" <<'EOP'
 async fn g1(a) { return Ok(d(a, 2)?); }
 async fn g2(a) { var v = d(a, 2)? + d(a, 3)?; return v; }
+fn main(): i64 { return 0; }
+syscall(60, main());
+EOP
+said O6 "a \`ret2\` beside its arguments' own error is silent" "undefined variable 'zz'\nundefined variable 'yy'\n" <<'EOP'
+async fn g1(a) { ret2(zz, 1); }
+async fn g2(a) { return ret2(a, yy); }
 fn main(): i64 { return 0; }
 syscall(60, main());
 EOP

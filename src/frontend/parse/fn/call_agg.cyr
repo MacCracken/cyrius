@@ -1589,7 +1589,8 @@ fn _refuse_async_mv_body(S, ti, n): i64 {
     STI(S, sv);
     return 0;
 }
-# `return (a, b[, c]);` at token `st` (PARSE_RETURN, before its arms): the multi-value arm's literal.
+# `return (a, b[, c]);` at token `st`: the multi-value arm's literal. PARSE_RETURN asks after its arms, when they have
+# refused nothing, so an element's own error comes alone (`return (zz, 1);` was both). CHANGELOG [6.8.4]
 fn _async_mv_ret(S, st): i64 {
     if (TOKTYP(S, st) != 10) { return 0; }
     var c = _tup_commas(S, st);
@@ -1603,12 +1604,15 @@ fn _async_mv_ret(S, st): i64 {
 # Refused with the same text at the forwarded call (D24 A, the user's decision, 2026-10-15); a callee
 # held in a variable (`callptr(fp, ..)`) is unknown and not judged, and one written `&f` is f
 # (`_ret_ic_fn`). Token `st` = the value's first; called once from PARSE_RETURN, before the arms (the
-# tail-call arm takes `return h(..);`).
+# tail-call arm takes `return h(..);`). It answers the refused call's token, 0 for none, and leaves its fn in
+# `_rmf_fi`, which PARSE_RETURN reads at once (the value may hold a return of its own); `_ret_mv_late` refuses
+# after the arms, when they have refused nothing: `return h(zz);` was both errors. CHANGELOG [6.8.4]
 # In a fn returning a struct of 8 B or less (`_ret_small_cls`) the same forward returned the call's
 # FIRST value as the struct's word (the repro exited 3) — the fifth named-struct destination of "a
 # multi-value call is not a struct value" (6.7.11, D20 / D21), where the 9-16 B and over-16 B classes
 # already refuse it by their own texts: "a multi-value call 'mk' is not returned as struct 'P1' - bind
 # it first" (`_mv_struct_err` kind 4; D25 A, the user's decision, 2026-10-15). CHANGELOG [6.7.13]
+var _rmf_fi = 0 - 1;
 fn _ret_mv_fwd(S, st): i64 {
     if (GIDEP(S) != 0) { return 0; }
     if (_cur_fn_ix < 0) { return 0; }
@@ -1621,11 +1625,15 @@ fn _ret_mv_fwd(S, st): i64 {
         var ic = _ret_ic_fn(S, st, k);
         if (ic >= 0) { fi = ic; }
     }
+    _rmf_fi = fi;
     if (asy == 1) { if (_ret_stk_pair(S, fi) == 1) { return st + k; } }
     if (_mv_callee(S, fi) == 0) { return 0; }
-    if (asy == 1) { return _refuse_async_mv_body(S, st + k, _mv_count(S, fi)); }
-    _ret_mv_small(S, st + k, fi);
-    return 0;
+    return st + k;
+}
+fn _ret_mv_late(S, ct, fi): i64 {
+    if (_fn_async_impl(S, _cur_fn_ix) == 0) { return _ret_mv_small(S, ct, fi); }
+    if (_ret_stk_pair(S, fi) == 1) { return _refuse_async_mv_body(S, ct, 2); }
+    return _refuse_async_mv_body(S, ct, _mv_count(S, fi));
 }
 # ⛔ 6.8.4 (a22) — A CALLEE WRITTEN `&f` IS KNOWN: `return callptr(&d, a, 0);` and `return fncall2(&d, a, 0);` are d's own
 # call (6.7.17's D26, the user's), and the `async fn` kept the first of its two values in silence, where `callptr(&d, a,
@@ -1645,8 +1653,7 @@ fn _ret_ic_fn(S, st, k): i64 {
 # instance that returns one. It is two words, the tag and the payload, and the Future kept the tag: `await` of a `return
 # Err(7);` gave 1, and the 7 was gone with no message. 1 = the whole call's fn `fi` (-1: unknown, as through
 # `callptr(fp, ..)`) gives one, by the flag that every other pair check reads. A constructor without a payload is one word
-# and has no flag. `_ret_mv_fwd` answers the call's token, and PARSE_RETURN refuses it there once the arms have parsed
-# the value: an error of the value's own (`return Ok(zz);`), or of the return type's, comes alone. CHANGELOG [6.8.4]
+# and has no flag. An error of the value's own (`return Ok(zz);`), or of the return type's, comes alone. CHANGELOG [6.8.4]
 fn _ret_stk_pair(S, fi): i64 {
     if (fi < 0) { return 0; }
     _ensure_pair_flags(S);
@@ -1703,6 +1710,7 @@ fn _async_mv_say(S, noff, cut, n): i64 {
     PRSTR(" values, and a Future carries one i64 - return a pointer to a struct holding them\n");
     _err_excerpt(S);
     _had_error = 1;
+    _err_n = _err_n + 1;
     return 0;
 }
 

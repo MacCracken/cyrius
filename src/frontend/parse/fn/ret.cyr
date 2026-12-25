@@ -644,8 +644,8 @@ fn _mret_fwd_ok(S, fi, want): i64 {
 fn PARSE_RETURN(S): i64 {
     if (_ret_toplevel(S) == 1) { return 0; }   # 6.7.11: outside a fn body, refused
     var st = GTI(S) + 1;
-    _async_mv_ret(S, st);   # 6.7.11: `return (a, b);` in an async fn
-    var stk = _ret_mv_fwd(S, st);   # 6.7.13: `return h(..);` of a multi-value call there, or in a <= 8 B struct fn
+    var mvt = _ret_mv_fwd(S, st);   # 6.7.13: `return h(..);` of a multi-value call in an async fn or a <= 8 B struct fn
+    var mvf = _rmf_fi;
     var bad = _mret_ret_check(S, st);
     var he = _had_error;
     var en = _err_n;   # 6.7.16: what the arms refuse, in this statement
@@ -658,7 +658,10 @@ fn PARSE_RETURN(S): i64 {
     if (_eu_mk != 0) { _eu_ret(S, st); }   # 6.7.23: `return W;`
     _PARSE_RETURN_ARMS(S);
     _pair_ret_late(S);   # 6.7.16: the pair / vector class's refusal, after the value's own parse
-    if (stk > 0) { if (_err_n == en) { _refuse_async_mv_body(S, stk, 2); } }   # 6.8.4: `return Ok(x);` in an async fn
+    if (_err_n == en) {   # 6.8.4: ... refused here, beside no error of the value's own
+        _async_mv_ret(S, st);   # 6.7.11: `return (a, b);` in an async fn
+        if (mvt > 0) { _ret_mv_late(S, mvt, mvf); }
+    }
     _prr_ti = pt;
     _prr_en = pn;
     _prr_k = pk;
