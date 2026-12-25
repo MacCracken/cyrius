@@ -917,6 +917,7 @@ fn _asm_rv_word(n): i64 {
     if (m == 0x706F6E) { return 0x00000013; }                      # nop
     if (m == 0x746572) { return 0x00008067; }                      # ret
     if (m == 0x696677) { return 0x10500073; }                      # wfi
+    if ((n & 0xFFFFFFFFFF) == 0x74657273) { return 0x10200073; }   # sret: back from a trap, a kernel image's own
     m = n & 0xFFFFFFFFFFFF;
     if (m == 0x6C6C616365) { return 0x00000073; }                  # ecall
     if (m == 0x65636E6566) { return 0x0FF0000F; }                  # fence iorw, iorw

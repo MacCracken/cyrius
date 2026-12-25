@@ -53,7 +53,7 @@
 #      a word the barrier has no option for is refused by name, rc 1, nothing written: `dmb foo` ('foo'),
 #      `dsb isht` ('isht'), `isb ish` ('ish' — isb has sy only). Until 6.7.15 `dmb ish` was `unknown aarch64
 #      asm mnemonic 'ish'`. On hardware, tests/tcyr/crossos/asm_barrier_options.tcyr executes every option
-#  10  (6.8.1) riscv64's: nop, ret, wfi, ecall, ebreak, fence.i, fence.tso, `fence` bare and with its two sets, and
+#  10  (6.8.1) riscv64's: nop, ret, wfi, ecall, ebreak, sret (6.8.4), fence.i, fence.tso, `fence` bare and with its two sets, and
 #      param_load by a register's ABI name, near and past a load's 2 KiB, each to llvm-mc's word; `fence` on three lines
 #      is three of them; a name that is none, a set that is none, one set alone, `fence.x` and a register that is none
 #      (`a8`, `a0x`, `t7`, `s12`, `x10`) are refused by name, rc 1, nothing written; `in` too. A block whose raw bytes end
@@ -77,6 +77,7 @@
 # (6.7.16) x86 ASM_PARAM_LOAD reading _asm_x86_reg again      -> 8 RED (param_load(raxx, 0), (r8d, 0) compile)
 #   aarch64 ASM_PARAM_LOAD reading _asm_aarch64_reg again      -> 8 RED (param_load(x0abc, 0), (x31, 0) compile)
 # mutant: rv64_fence_sets_swapped src/backend/riscv64/emit.cyr _asm_rv_fence "(pred << 24) | (succ << 20)" => "(pred << 20) | (succ << 24)" -> "10: riscv64 `asm { fence rw, w }`"
+# mutant: rv64_sret_first_letters src/backend/riscv64/emit.cyr _asm_rv_word "(n & 0xFFFFFFFFFF) == 0x74657273" => "(n & 0xFFFFFFFF) == 0x74657273" -> "10: `asm { sretx; }`"
 # mutant: rv64_param_load_far src/backend/riscv64/emit.cyr _asm_rv_param_load "from = rd;" => "" -> "10: riscv64 `asm { param_load(t3, 600) }`"
 # mutant: rv64_half_word_zeros src/frontend/parse/stmt.cyr _stmt_asm "if ((GCP(S) & 3) == 2) { EB(S, _BACKEND_HALF_NOP); EB(S, _BACKEND_HALF_NOP >> 8); }" => "" -> "10: riscv64 `asm { 0x05; 0x05; }`"
 # mutant: rv64_half_word_illegal src/backend/riscv64/emit.cyr - "var _BACKEND_HALF_NOP = 0x0001;" => "var _BACKEND_HALF_NOP = 0;" -> "10: riscv64 `asm { 0x05; 0x05; }`"
@@ -353,6 +354,7 @@ ret|67 80 00 00
 wfi|73 00 50 10
 ecall|73 00 00 00
 ebreak|73 00 10 00
+sret|73 00 20 10
 fence|0f 00 f0 0f
 fence.i|0f 10 00 00
 fence.tso|0f 00 30 83
@@ -408,7 +410,7 @@ R10
     g=$(sed -n "$((n10 + 1))p" "$D/r10.hex"); w='0f 00 f0 0f 0f 00 f0 0f 0f 10 00 00'
     [ "$g" = "$w" ] && echo "  ok   10: fence / fence / fence.i on three lines are three" || bad "10: fence / fence / fence.i on three lines assembled to [$g], want [$w]"
   fi
-  for m in 'nopx;' 'fencex;' 'ecallx;' 'eret;' 'mfence;' 'param_loadx(a0, 0);' 'in al, dx;'; do
+  for m in 'nopx;' 'fencex;' 'ecallx;' 'sretx;' 'mret;' 'eret;' 'mfence;' 'param_loadx(a0, 0);' 'in al, dx;'; do
     n=$(printf '%s' "$m" | sed 's/[ (;].*//')
     refused 10 "$D/cc_rv" "$m" "unknown riscv64 asm mnemonic '$n'"
   done

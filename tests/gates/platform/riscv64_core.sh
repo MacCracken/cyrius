@@ -19,7 +19,8 @@
 #            of the process that called execve, and qemu with 0, so no run under it shows this (6.8.2;
 #            tests/tcyr/crossos/thread_pointer_cold_main.tcyr does on the board). (6.8.4) A kernel image has one `li tp, 0`
 #            too, in an entry of its own, reads no argc, and holds no `ecall`: the firmware would take it. Neither its
-#            system calls (by a literal, by a variable, an exit) nor its end write one
+#            system calls (by a literal, by a variable, an exit) nor its end write one. `asm { sret; }` is one word there,
+#            what a trap handler returns with
 #   run      `syscall(60, 42)` exits 42 and a raw write prints; four programs (every width of a load and a store,
 #            constants; frames up to 70,000 bytes, nought to twenty parameters; branches, loops, a deep tail call; jumps,
 #            calls and conditions over more than 1 MiB) print what the same source prints on x86_64: as built, with --pie, and with
@@ -60,6 +61,7 @@
 # mutant: thread_pointer_left src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: the thread pointer"
 # mutant: kernel_thread_pointer_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "image: a kernel image:"
 # mutant: kernel_end_calls_the_firmware src/backend/riscv64/emit.cyr EEXIT "    if (L64(S + 0x18FCA0) == 1) { return _rv_halt(S); }" => "" -> "image: a kernel image:"
+# mutant: sret_is_mret src/backend/riscv64/emit.cyr _asm_rv_word "return 0x10200073;" => "return 0x30200073;" -> "image: asm { sret; }"
 # mutant: kernel_entry_reads_the_stack src/backend/riscv64/emit.cyr ESECURE_STD_FDS "    if (L64(S + 0x18FCA0) != 0) { return 0; }" => "" -> "image: a kernel image:"
 # CHANGELOG [6.8.1]
 #
@@ -214,6 +216,11 @@ make_ kern plain || true
 od -An -v -tx4 -w4 "$T/kern.plain" | tr -d ' ' | awk '{ n[$1]++ } END { print n["00000213"] + 0, n["00013283"] + 0, n["00000073"] + 0, n["00100073"] + 0 }' > "$T/kw"
 [ "$(cat "$T/kw")" = "1 0 0 4" ] && ok "image: a kernel image: tp starts 0, no argc is read, four ebreaks and no ecall" \
     || bad "image: a kernel image: how many 'li tp, 0', 'ld t0, 0(sp)', ecall and ebreak: $(cat "$T/kw"), want 1 0 0 4 (two literal numbers, a variable one, and the stub's own for poll)"
+printf 'kernel;\n#naked\nfn h(): i64 { asm { sret; } }\nvar a = &h;\n' > "$T/sret.cyr"
+if make_ sret plain; then
+    n=$(od -An -v -tx4 -w4 "$T/sret.plain" | grep -c '10200073' || true)
+    [ "$n" = 1 ] && ok "image: asm { sret; } is 10200073, once" || bad "image: asm { sret; } is 10200073 $n times, want once"
+fi
 if command -v file > /dev/null 2>&1; then
     d=$(file -b "$T/exit.plain")
     case $d in "ELF 64-bit LSB executable, "*RISC-V*"double-float ABI"*"statically linked"*) ok "image: $d" ;; *) bad "image: file(1) says '$d'" ;; esac
