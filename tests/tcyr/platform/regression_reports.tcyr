@@ -1,0 +1,174 @@
+# regression_reports.tcyr — what lib/regression.cyr's display verbs print, and the verbs beside them no test entered
+# (6.8.3): regression_print, regression_section, regression_check, regression_pipe_to_bin, regression_ssh_target,
+# regression_codesign_remote and regression_last_deadline_ms; and two of their kind from other modules, lib/bench.cyr's
+# bench_report_all and lib/assert.cyr's panic.
+#
+# The check driver's whole output goes through these, and a wrong one is not a red row but a wrong report. The test runs
+# ITSELF as the program that prints (argv(1) names what), captures it and compares the bytes; with RR_CHILD in its
+# environment it is a program that does not end. On Windows it is started through lib/process.cyr, the verbs of
+# lib/regression.cyr having no fork there. A cx guest starts no program and agnos's verbs have their own gate, so the
+# captured rows are named as not run on those two.
+# The ssh rows reach no host: `-V` prints ssh's version and `-oBogusOption=1` is refused before any network.
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/syscalls.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/args.cyr"
+include "lib/tagged.cyr"
+include "lib/process.cyr"
+include "lib/bench.cyr"
+include "lib/regression.cyr"
+
+alloc_init();
+args_init();
+
+fn _rr_nothing(): i64 { return 0; }
+
+# The program under test, by name; its exit code.
+fn _rr_child(what): i64 {
+    if (streq(what, "print") == 1) { return regression_print("two words") + 40; }
+    if (streq(what, "section") == 1) { return regression_section("the name") + 41; }
+    if (streq(what, "pass") == 1) { return regression_check("a row", 0) + 42; }
+    if (streq(what, "fail") == 1) { return regression_check("a row", 3) + 42; }
+    if (streq(what, "panic") == 1) { panic("the reason"); }
+    if (streq(what, "bench") == 1) {
+        var all = vec_new();
+        vec_push(all, bench_new("the first"));
+        vec_push(all, bench_new("the second"));
+        for (var i = 0; i < 2; i += 1) { bench_run_batch(vec_get(all, i), &_rr_nothing, 10, 3); }
+        bench_report_all(all);
+        return 43;
+    }
+    if (streq(what, "none") == 1) { return bench_report_all(0) + 44; }
+    if (streq(what, "target") == 1) { return regression_print(regression_ssh_target("RR_HOST", "the default")) + 46; }
+    return 99;
+}
+if (argc() > 1) { sys_exit(_rr_child(argv(1))); }
+if (getenv("RR_CHILD") != 0) {
+    sleep_ms(30000);                 # its parent ends it long before
+    sys_exit(31);
+}
+
+var _me = argv(0);
+var _env: i64[2];                    # no environment, but for the T rows
+var _buf = alloc(4096);
+var _st: i64[2];                     # how the last program ended
+
+# Run this test as `what`: the bytes it printed on stdout and stderr, at _buf, and its exit code at _st. It has the
+# environment `_env`, but on Windows, where it is this test's own.
+fn _rr_run(what): i64 {
+    memset(_buf, 0, 4096);
+    #ifdef CYRIUS_TARGET_WIN
+    var av = vec_new();
+    vec_push(av, _me);
+    vec_push(av, what);
+    return exec_capture_status(av, _buf, 4095, &_st);
+    #else
+    return regression_exec_with_arg_capture_both_status(_me, what, _buf, 4095, &_env, &_st);
+    #endif
+}
+
+# `what` prints exactly `want` and exits with `code`.
+fn _rr_prints(what, want, code, label): i64 {
+    var n = _rr_run(what);
+    assert_eq(n == strlen(want) && memeq(_buf, want, n) == 1, 1, label);
+    assert_eq(_st[0], code, "... and its answer");
+    return 0;
+}
+
+fn _rr_printed(): i64 {
+    test_group("P what the display verbs print");
+    _rr_prints("print", "two words", 40, "P regression_print: the text and no newline");
+    _rr_prints("section", "── the name ──\n", 41, "P regression_section: a line with the name");
+    _rr_prints("pass", "  \x1b[32mPASS\x1b[0m: a row\n", 42, "P regression_check of 0: a green PASS");
+    _rr_prints("fail", "  \x1b[31mFAIL\x1b[0m: a row\n", 45, "P regression_check of 3: a red FAIL");
+    _rr_prints("panic", "panic: the reason\n", 1, "P panic: its reason, and exit 1");
+    _rr_prints("none", "=== Benchmarks ===\n", 44, "P bench_report_all of no vec: the title alone");
+    var n = _rr_run("bench");
+    assert_eq(_st[0], 43, "P bench_report_all returns");
+    assert_eq(regression_buf_eq(_buf, "=== Benchmarks ===\n", 19), 1, "P bench_report_all: the title first");
+    assert_eq(regression_count_substr(_buf, n, "the first: "), 1, "P ... then the first bench, once");
+    assert_eq(regression_count_substr(_buf, n, "the second: "), 1, "P ... and the second, once");
+    assert(strstr(_buf, "the first: ") < strstr(_buf, "the second: "), "P ... in the vec's order");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+fn _rr_posix(): i64 {
+    test_group("B regression_pipe_to_bin");
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, _regression_tmp_base());
+    str_builder_add_cstr(sb, "/regr_reports.");
+    str_builder_add_int(sb, sys_getpid());
+    var src = str_data(str_builder_build(sb));
+    var fd = sys_open(src, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0x180);
+    assert(fd >= 0, "B the premise: a file of this test's own");
+    sys_write(fd, "echo lost\nexit 7\n", 17);
+    sys_close(fd);
+    assert_eq(regression_pipe_to_bin("/bin/sh", src, &_env), 7, "B sh reads its script from the source: exit 7");
+    xunlink(src);
+
+    test_group("T regression_ssh_target");
+    _rr_prints("target", "the default", 46, "T the variable is not set: the default");
+    _env[0] = "RR_HOST=the host";
+    _rr_prints("target", "the host", 46, "T it is set: its value");
+    _env[0] = "RR_HOST=";
+    _rr_prints("target", "", 46, "T it is set and empty: that");
+    _env[0] = 0;
+
+    test_group("L regression_last_deadline_ms");
+    var hang: i64[2];
+    hang[0] = "RR_CHILD=1";
+    hang[1] = 0;
+    assert_eq(regression_last_deadline_ms(), 0, "L 0 before any deadline");
+    var kills = regression_deadline_kills();
+    assert_eq(regression_run_with_timeout(_me, 60, &hang), 0 - 2, "L a program that does not end is ended");
+    assert_eq(regression_last_deadline_ms(), 60, "L ... and 60 ms was its bound");
+    regression_run_with_timeout(_me, 90, &hang);
+    assert_eq(regression_last_deadline_ms(), 90, "L the most recent bound");
+    assert_eq(regression_deadline_kills(), kills + 2, "L two were ended");
+
+    test_group("C regression_codesign_remote");
+    assert_streq(_regression_codesign_cmd("/x/prog"), "chmod +x /x/prog && codesign -s - /x/prog 2>/dev/null",
+      "C what the remote shell is given");
+    if (file_exists("/usr/bin/ssh") == 0 && file_exists("/bin/ssh") == 0) {
+        assert_eq(regression_codesign_remote("-V", "/x/prog", &_env), 127, "C no ssh here: 127");
+    } else {
+        assert_eq(regression_codesign_remote("-V", "/x/prog", &_env), 0, "C ssh -V: its exit 0");
+        assert_eq(regression_codesign_remote("-oBogusOption=1", "/x/prog", &_env), 255, "C ssh refuses an option: 255");
+    }
+    return 0;
+}
+#endif
+#endif
+#endif
+
+var _d = "the default";
+assert_eq(regression_ssh_target("CYRIUS_NO_SUCH_VARIABLE", _d), _d, "T a variable that is not set: the default");
+#ifdef CYRIUS_TARGET_CX
+assert_skip("P, B, T, L, C: a cx guest starts no program");
+#endif
+#ifdef CYRIUS_TARGET_AGNOS
+assert_skip("P, B, T, L, C: agnos's verbs are held by tests/gates/platform/agnos_regression_spawn.sh");
+#endif
+#ifdef CYRIUS_TARGET_WIN
+_rr_printed();
+assert_eq(regression_codesign_remote("-V", "x", &_env), 0 - 1, "C Windows has no fork: -1");
+assert_eq(regression_last_deadline_ms(), 0, "L ... and no deadline has fired");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_AGNOS
+#ifndef CYRIUS_TARGET_CX
+_rr_printed();
+_rr_posix();
+#endif
+#endif
+#endif
+var r = assert_summary();
+sys_exit(r);

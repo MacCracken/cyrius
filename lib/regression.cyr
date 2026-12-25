@@ -1714,6 +1714,17 @@ fn regression_ssh_remote_exec_capture(target, command, out_path, envp): i64 {
     return 0 - 1;
 }
 
+# What regression_codesign_remote has the remote shell run for the file at `remote_path`.
+fn _regression_codesign_cmd(remote_path): i64 {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "chmod +x ");
+    str_builder_add_cstr(sb, remote_path);
+    str_builder_add_cstr(sb, " && codesign -s - ");
+    str_builder_add_cstr(sb, remote_path);
+    str_builder_add_cstr(sb, " 2>/dev/null");
+    return str_data(str_builder_build(sb));
+}
+
 # `ssh target chmod +x remote_path && codesign -s - remote_path` —
 # adhoc-codesign a Mach-O binary on a remote macOS host (required
 # after `scp` since the kernel rejects unsigned new files on
@@ -1721,14 +1732,7 @@ fn regression_ssh_remote_exec_capture(target, command, out_path, envp): i64 {
 # bit). Returns the chained exit code; the `2>/dev/null`
 # swallows codesign's "not yet signed" pre-warning.  #skip-lint: codesign's own words, not a deferral
 fn regression_codesign_remote(target, remote_path, envp): i64 {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, "chmod +x ");
-    str_builder_add_cstr(sb, remote_path);
-    str_builder_add_cstr(sb, " && codesign -s - ");
-    str_builder_add_cstr(sb, remote_path);
-    str_builder_add_cstr(sb, " 2>/dev/null");
-    var cmd = str_data(str_builder_build(sb));
-    return regression_ssh_remote_exit(target, cmd, envp);
+    return regression_ssh_remote_exit(target, _regression_codesign_cmd(remote_path), envp);
 }
 
 # ── Process: exec-in-cwd with up to 3 args ─────────────────
