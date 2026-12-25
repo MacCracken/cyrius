@@ -1,0 +1,215 @@
+# simd_value_forms_all.tcyr — the 23 vector functions of lib/simd.cyr no test entered (6.8.3): forms by value whose
+# pointer twin had a row, or the other way round.
+#
+#   f64v2   div, fmadd, dot, sqrt by value; div_ptr, fmadd_ptr, scale_ptr
+#   f64v4   scale, abs by value
+#   f32v4   add_ptr, sub_ptr, fmadd_ptr
+#   f32v8   lane1_ptr, lane5_ptr
+#   i32v4   lane0, lane2 by value
+#   i16v8   sub, mul by value; sub_ptr, mul_ptr
+#   i8v16   sub_ptr
+#   i64v2   sub by value; sub_ptr
+#
+# Each is held to scalar arithmetic lane by lane over 64 draws, no two lanes of an operand alike, so a lane read twice,
+# two lanes swapped and two operands swapped all show. The floating operands are whole numbers under 1,000 (a scale and
+# a divisor too), so a fused multiply-add and one that rounds twice give the same bits; a quotient and a square root
+# round, once in both. Lanes of integers wrap.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/simd.cyr"
+include "lib/assert.cyr"
+
+var _sv_rng = 683;
+fn _sv_draw(): i64 {
+    _sv_rng = _sv_rng * 6364136223846793005 + 1442695040888963407;
+    return _sv_rng >> 33;
+}
+
+var _sv_a: i64[16];                  # the operands' lanes, as whole numbers
+var _sv_b: i64[16];
+var _sv_c: i64[16];
+
+# 16 whole numbers at p, of either sign, none 0 and no two alike: lane i's is from 60 * i + 1 to 60 * i + 60.
+fn _sv_fill(p): i64 {
+    for (var i = 0; i < 16; i += 1) {
+        var v = 1 + _sv_draw() % 60 + 60 * i;
+        if (_sv_draw() % 2 == 1) { v = 0 - v; }
+        store64(p + i * 8, v);
+    }
+    return 0;
+}
+
+# The lanes at p as f64s, and as f32s, at dst.
+fn _sv_f64s(dst, p, n): i64 {
+    for (var i = 0; i < n; i += 1) { store64(dst + i * 8, f64_from(load64(p + i * 8))); }
+    return 0;
+}
+fn _sv_f32s(dst, p, n): i64 {
+    for (var i = 0; i < n; i += 1) { store32(dst + i * 4, f32_from(f64_from(load64(p + i * 8)))); }
+    return 0;
+}
+
+# The bits of the whole number v as an f64, and as an f32.
+fn _sv_d(v): i64 { return f64_from(v); }
+fn _sv_s(v): i64 { return f32_from(f64_from(v)) & 0xFFFFFFFF; }
+
+var _sv_bad: i64[23];                # how many lanes each function got wrong
+fn _sv_is(f, got, want): i64 {
+    if (got != want) { _sv_bad[f] = _sv_bad[f] + 1; }
+    return 0;
+}
+
+fn _sv_f64v2(): i64 {
+    var x: f64v2;
+    var y: f64v2;
+    var z: f64v2;
+    var q: f64v2;
+    _sv_f64s(&x, &_sv_a, 2);
+    _sv_f64s(&y, &_sv_b, 2);
+    _sv_f64s(&z, &_sv_c, 2);
+    var sq: i64[2];
+    sq[0] = _sv_a[0] * _sv_a[0] + 1;                 # no square: the root rounds
+    sq[1] = _sv_a[1] * _sv_a[1];
+    _sv_f64s(&q, &sq, 2);
+    var s = _sv_c[0];
+    var dv: f64v2 = f64v2_div(x, y);
+    var dp: f64v2 = f64v2_div_ptr(&x, &y);
+    var mv: f64v2 = f64v2_fmadd(x, y, z);
+    var mp: f64v2 = f64v2_fmadd_ptr(&x, &y, &z);
+    var rt: f64v2 = f64v2_sqrt(q);
+    var sc: f64v2 = f64v2_scale_ptr(&x, _sv_d(s));
+    for (var i = 0; i < 2; i += 1) {
+        var a = _sv_a[i];
+        var b = _sv_b[i];
+        _sv_is(0, load64(&dv + i * 8), f64_div(_sv_d(a), _sv_d(b)));
+        _sv_is(1, load64(&dp + i * 8), f64_div(_sv_d(a), _sv_d(b)));
+        _sv_is(2, load64(&mv + i * 8), _sv_d(a * b + _sv_c[i]));
+        _sv_is(3, load64(&mp + i * 8), _sv_d(a * b + _sv_c[i]));
+        _sv_is(4, load64(&rt + i * 8), f64_sqrt(_sv_d(sq[i])));
+        _sv_is(5, load64(&sc + i * 8), _sv_d(a * s));
+    }
+    _sv_is(6, f64v2_dot(x, y), _sv_d(_sv_a[0] * _sv_b[0] + _sv_a[1] * _sv_b[1]));
+    return 0;
+}
+
+fn _sv_f64v4(): i64 {
+    var x: f64v4;
+    _sv_f64s(&x, &_sv_a, 4);
+    var s = _sv_b[0];
+    var sc: f64v4 = f64v4_scale(x, _sv_d(s));
+    var ab: f64v4 = f64v4_abs(x);
+    for (var i = 0; i < 4; i += 1) {
+        var a = _sv_a[i];
+        _sv_is(7, load64(&sc + i * 8), _sv_d(a * s));
+        if (a < 0) { a = 0 - a; }
+        _sv_is(8, load64(&ab + i * 8), _sv_d(a));
+    }
+    return 0;
+}
+
+fn _sv_f32(): i64 {
+    var x: f32v4;
+    var y: f32v4;
+    var z: f32v4;
+    _sv_f32s(&x, &_sv_a, 4);
+    _sv_f32s(&y, &_sv_b, 4);
+    _sv_f32s(&z, &_sv_c, 4);
+    var ad: f32v4 = f32v4_add_ptr(&x, &y);
+    var su: f32v4 = f32v4_sub_ptr(&x, &y);
+    var fm: f32v4 = f32v4_fmadd_ptr(&x, &y, &z);
+    for (var i = 0; i < 4; i += 1) {
+        var a = _sv_a[i];
+        var b = _sv_b[i];
+        _sv_is(9, load32(&ad + i * 4), _sv_s(a + b));
+        _sv_is(10, load32(&su + i * 4), _sv_s(a - b));
+        _sv_is(11, load32(&fm + i * 4), _sv_s(a * b + _sv_c[i]));
+    }
+    var w: f32v8;
+    _sv_f32s(&w, &_sv_a, 8);
+    _sv_is(12, f32v8_lane1_ptr(&w), _sv_s(_sv_a[1]));
+    _sv_is(13, f32v8_lane5_ptr(&w), _sv_s(_sv_a[5]));
+    return 0;
+}
+
+fn _sv_ints(): i64 {
+    var v: i32v4 = i32v4_make(_sv_a[0], _sv_a[1], _sv_a[2], _sv_a[3]);
+    _sv_is(14, i32v4_lane0(v), _sv_a[0] & 0xFFFFFFFF);
+    _sv_is(15, i32v4_lane2(v), _sv_a[2] & 0xFFFFFFFF);
+
+    var h: i16v8;
+    var k: i16v8;
+    for (var i = 0; i < 8; i += 1) { store16(&h + i * 2, _sv_a[i] * 61); store16(&k + i * 2, _sv_b[i] * 67); }
+    var hs: i16v8 = i16v8_sub(h, k);
+    var hm: i16v8 = i16v8_mul(h, k);
+    var ps: i16v8 = i16v8_sub_ptr(&h, &k);
+    var pm: i16v8 = i16v8_mul_ptr(&h, &k);
+    for (var i = 0; i < 8; i += 1) {
+        var a = _sv_a[i] * 61;
+        var b = _sv_b[i] * 67;
+        _sv_is(16, load16(&hs + i * 2), (a - b) & 0xFFFF);
+        _sv_is(17, load16(&hm + i * 2), (a * b) & 0xFFFF);
+        _sv_is(18, load16(&ps + i * 2), (a - b) & 0xFFFF);
+        _sv_is(19, load16(&pm + i * 2), (a * b) & 0xFFFF);
+    }
+
+    var g: i8v16;
+    var j: i8v16;
+    for (var i = 0; i < 16; i += 1) { store8(&g + i, _sv_a[i]); store8(&j + i, _sv_b[i]); }
+    var bs: i8v16 = i8v16_sub_ptr(&g, &j);
+    for (var i = 0; i < 16; i += 1) { _sv_is(20, load8(&bs + i), (_sv_a[i] - _sv_b[i]) & 0xFF); }
+
+    var a0 = (_sv_a[0] << 52) ^ _sv_a[1];            # the subtraction borrows across the lane's halves
+    var a1 = (_sv_a[2] << 40) ^ _sv_a[3];
+    var b0 = (_sv_b[0] << 51) ^ (_sv_b[1] << 30);
+    var b1 = (_sv_b[2] << 41) ^ (_sv_b[3] << 29);
+    var l: i64v2 = i64v2_make(a0, a1);
+    var m: i64v2 = i64v2_make(b0, b1);
+    var lv: i64v2 = i64v2_sub(l, m);
+    var lp: i64v2 = i64v2_sub_ptr(&l, &m);
+    _sv_is(21, load64(&lv), a0 - b0);
+    _sv_is(21, load64(&lv + 8), a1 - b1);
+    _sv_is(22, load64(&lp), a0 - b0);
+    _sv_is(22, load64(&lp + 8), a1 - b1);
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    for (var i = 0; i < 64; i += 1) {
+        _sv_fill(&_sv_a);
+        _sv_fill(&_sv_b);
+        _sv_fill(&_sv_c);
+        _sv_f64v2();
+        _sv_f64v4();
+        _sv_f32();
+        _sv_ints();
+    }
+    test_group("64 draws of each, lane by lane against the scalar");
+    assert_eq(_sv_bad[0], 0, "f64v2_div");
+    assert_eq(_sv_bad[1], 0, "f64v2_div_ptr");
+    assert_eq(_sv_bad[2], 0, "f64v2_fmadd");
+    assert_eq(_sv_bad[3], 0, "f64v2_fmadd_ptr");
+    assert_eq(_sv_bad[4], 0, "f64v2_sqrt");
+    assert_eq(_sv_bad[5], 0, "f64v2_scale_ptr");
+    assert_eq(_sv_bad[6], 0, "f64v2_dot");
+    assert_eq(_sv_bad[7], 0, "f64v4_scale");
+    assert_eq(_sv_bad[8], 0, "f64v4_abs");
+    assert_eq(_sv_bad[9], 0, "f32v4_add_ptr");
+    assert_eq(_sv_bad[10], 0, "f32v4_sub_ptr");
+    assert_eq(_sv_bad[11], 0, "f32v4_fmadd_ptr");
+    assert_eq(_sv_bad[12], 0, "f32v8_lane1_ptr");
+    assert_eq(_sv_bad[13], 0, "f32v8_lane5_ptr");
+    assert_eq(_sv_bad[14], 0, "i32v4_lane0");
+    assert_eq(_sv_bad[15], 0, "i32v4_lane2");
+    assert_eq(_sv_bad[16], 0, "i16v8_sub");
+    assert_eq(_sv_bad[17], 0, "i16v8_mul");
+    assert_eq(_sv_bad[18], 0, "i16v8_sub_ptr");
+    assert_eq(_sv_bad[19], 0, "i16v8_mul_ptr");
+    assert_eq(_sv_bad[20], 0, "i8v16_sub_ptr");
+    assert_eq(_sv_bad[21], 0, "i64v2_sub");
+    assert_eq(_sv_bad[22], 0, "i64v2_sub_ptr");
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);
