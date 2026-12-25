@@ -18,7 +18,8 @@
 #   V  the reported program, its two returns with their columns
 #   C  the constructors: Ok, Err, Some, Left, a program's own, in parentheses
 #   F  a forwarded call: undeclared, `: Result`, `: Option`, `: Tagged`, defined below, a method, a chain's method, a trait's
-#      default, a generic (inferred, explicit, a pair at this binding alone), a library helper, a callee written `&f`
+#      default, a dyn global's member, a generic (inferred, explicit, a pair at this binding alone), a library helper, a
+#      callee written `&f`
 #   B  a coroutine (not on cx, which has none), a loop, a switch, a match arm, a fn with a `defer`, a declared return type
 #   Q  `?` on a call that gives such a value: in an expression, as a statement, in a condition, after an await
 #   O  one mistake is one error: the value's own error, the return type's, a caller that keeps the Future
@@ -184,7 +185,7 @@ async fn g1(a) { return below(a); }   #R
 fn below(b) { return below2(b); }
 fn below2(b) { return V1(b); }
 EOP
-refused F3 "a method: of a local, a global, a field, a call's result, and a trait's default" <<'EOP'
+refused F3 "a method: of a local, a global, a field, a call's result, a trait's default, and through a dyn global" <<'EOP'
 struct Pt { x; }
 struct W { p: Pt; n; }
 trait Dv { fn half(self): Result { return Ok(1); } }
@@ -197,6 +198,9 @@ async fn g2(a) { return gp.div(a); }   #R
 async fn g3(a) { var w: W; w.p.x = a; return w.p.div(2); }   #R
 async fn g4(a) { return at().div(a); }   #R
 async fn g5(a) { return gp.half(); }   #R
+var ge: dyn Dv = &gp;
+async fn g6(a) { return ge.half(); }   #R
+async fn g7(a) { return (ge.half()); }   #R
 EOP
 refused F4 "a generic: inferred, explicit, a method, and one that is a pair at this binding alone" <<'EOP'
 struct Pt { x; }
@@ -338,6 +342,12 @@ async fn g5(a) { defer { ret2(a, 1); } return a; }
 fn main(): i64 { return 0; }
 syscall(60, main());
 EOP
+said O9 "an if value that gives one is refused at its branch, in the words it has in every fn" ":11:34: a \`: stack\` enum returns two values — bind both\n:12:35: a \`: stack\` enum returns two values — bind both\n" <<'EOP'
+async fn g1(a) { return if (a) { Ok(a) } else { Err(1) }; }
+async fn g2(a) { return (if (a) { d(a, 1) } else { 0 }); }
+fn main(): i64 { return 0; }
+syscall(60, main());
+EOP
 
 echo "N. the fn as its source spells it"
 said N1 "below a \`mod\`, in the return's refusal, the \`?\`'s, a declared tuple's, a struct's and a vector's" "\`async fn g1\` $M2\n\`?\` returns 2 values from \`async fn g2\`, $MQ\n\`async fn g3\` $M2\n\`async fn g4\` returns a struct by value\n\`async fn g5\` returns a value-form vector\n" <<'EOP'
@@ -445,7 +455,7 @@ async fn g2(a) { return g1(a, 0); }
 fn main(): i64 { alloc_init(); var f = g1(98, 2); var x = await f; x = await f; var h = await g2(5); var y = await h; y = await h; return x + y; }
 EOP
 
-if [ "$GATE_ROWS" -lt 140 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 140)"; fi
+if [ "$GATE_ROWS" -lt 200 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 200)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: an \`async fn\` that returns a \`: stack\` enum's value, tag and payload, is refused at the return and at the \`?\`; one word is not"
