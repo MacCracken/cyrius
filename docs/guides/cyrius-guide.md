@@ -14304,6 +14304,8 @@ A specifier marked `type` is dropped alone: `import { type Config, setup }` give
 `import { setup }`, and a list of nothing else gives `import "./config";`. `{ type }`,
 `{ type as q }` and `{ type as as }` name a value called `type`. Before 6.8.4 the `type` was
 dropped and the name kept.
+Import attributes (`with { type: "json" }`) stay, on an import and on a re-export (`export { a }
+from "m" with { … }`, since 6.8.4).
 
 A name the file knows only as a type — an interface, an alias, a namespace of types, or a name
 imported with `type` — is dropped from `export { … }` and from `export default` too. An import that

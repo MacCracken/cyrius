@@ -1100,8 +1100,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
         # `import {} from "m"`, or a list of types alone, is `import "m"`: the module still runs
         if (_ej_import_specs(ts_base, src, p1) == 1) { _tw(ts_base, TS_TOK_KW_FROM, " from "); }
         else { _tk_if(ts_base, TS_TOK_KW_FROM); }
-        _ej_string(ts_base, src, p0);
-        if (p3 > 0) { _ej_import_attrs(ts_base, src, p3); }
+        _ej_module(ts_base, src, p0);
         _ej_semi(ts_base);
         return 0;
     }
@@ -1130,7 +1129,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
                 return 0;
             }
         }
-        if (p3 == 2) { _tw(ts_base, TS_TOK_KW_FROM, " from "); _ej_string(ts_base, src, p1); }
+        if (p3 == 2) { _tw(ts_base, TS_TOK_KW_FROM, " from "); _ej_module(ts_base, src, p1); }
         _ej_semi(ts_base);
         return 0;
     }
@@ -1152,7 +1151,7 @@ fn _TS_JS(ts_base, src, idx): i64 {
     if (k == TS_AST_EXPORT_ALL) {
         _tw(ts_base, TS_TOK_KW_EXPORT, "export "); _tw(ts_base, TS_TOK_STAR, "* ");
         if (p1 > 0) { _tw(ts_base, TS_TOK_KW_AS, "as "); _ej_name(ts_base, src, p1); _ej(32); }
-        _tw(ts_base, TS_TOK_KW_FROM, "from "); _ej_string(ts_base, src, p0);
+        _tw(ts_base, TS_TOK_KW_FROM, "from "); _ej_module(ts_base, src, p0);
         _ej_semi(ts_base);
         return 0;
     }
@@ -1701,9 +1700,12 @@ fn _ej_hoist(ts_base, src, off): i64 {
 
 # ---- modules ----
 
-# ` with { type: "json" }`, from the source tokens at `at`: words, strings, `:` and `,`.
-fn _ej_import_attrs(ts_base, src, at): i64 {
-    _ej(32); _ej_name(ts_base, src, load64(ts_base + TS_TOK_VALUES_OFF + at * 8));
+# The module's name in an import or a re-export, and its attributes: ` with { type: "json" }`, copied from the
+# source tokens (words, strings, `:` and `,`).
+fn _ej_module(ts_base, src, name): i64 {
+    _ej_string(ts_base, src, name);
+    if (_js_bad >= 0 || TS_AT_ATTRIBUTES(ts_base, _tk_next(ts_base)) == 0) { return 0; }
+    _ej(32); _ej_name(ts_base, src, load64(ts_base + TS_TOK_VALUES_OFF + _tk_next(ts_base) * 8));
     _tw(ts_base, TS_TOK_LBRACE, " {");
     while (_js_bad < 0 && _tk_peek(ts_base) != TS_TOK_RBRACE) {
         var t = _tk_peek(ts_base);

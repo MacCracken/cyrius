@@ -420,6 +420,7 @@ fn TS_KW_LOOKUP(src, off, len): i64 {
         if (_ts_memeq(name, "enum", 4) == 1) { return TS_TOK_KW_ENUM; }
         if (_ts_memeq(name, "from", 4) == 1) { return TS_TOK_KW_FROM; }
         if (_ts_memeq(name, "else", 4) == 1) { return TS_TOK_KW_ELSE; }
+        if (_ts_memeq(name, "with", 4) == 1) { return TS_TOK_KW_WITH; }
     }
     if (len == 5) {
         if (_ts_memeq(name, "const", 5) == 1) { return TS_TOK_KW_CONST; }

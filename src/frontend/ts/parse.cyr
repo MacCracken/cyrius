@@ -4268,26 +4268,7 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
 
     var src_v = TS_PARSE_TOK_VAL(ts_base);
     if (TS_PARSE_EXPECT(ts_base, TS_TOK_STRING) < 0) { return 0 - 1; }
-    # Optional import attributes: `with { type: 'json' }` (modern) or
-    # `assert { type: 'json' }` (legacy). Skip the brace block.
-    var iat = TS_PARSE_PEEK(ts_base);
-    var ia_match = 0;
-    if (iat == TS_TOK_KW_WITH) { ia_match = 1; }
-    elif (iat == TS_TOK_IDENT) {
-        # `assert` is an IDENT — accept conservatively when followed by `{`
-        if (TS_PARSE_PEEK_AHEAD(ts_base, 1) == TS_TOK_LBRACE) { ia_match = 1; }
-    }
-    var ia_tok = 0;
-    if (ia_match == 1) {
-        ia_tok = TS_PARSE_IDX(ts_base);
-        TS_PARSE_CONSUME(ts_base);   # with / assert
-        if (TS_PARSE_EXPECT(ts_base, TS_TOK_LBRACE) < 0) { return 0 - 1; }
-        # Skip key:value entries until }
-        while (TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE && TS_PARSE_PEEK(ts_base) != TS_TOK_EOF) {
-            TS_PARSE_CONSUME(ts_base);
-        }
-        if (TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE) < 0) { return 0 - 1; }
-    }
+    if (TS_PARSE_ATTRIBUTES(ts_base) < 0) { return 0 - 1; }
     TS_PARSE_OPT_SEMI(ts_base);
 
     TS_AST_CHILDREN_SET(ts_base, specs_off + si, 0 - 1);
@@ -4300,8 +4281,32 @@ fn TS_PARSE_IMPORT(ts_base): i64 {
         TS_AST_SET_PAYLOAD(ts_base, n, 1, specs_off);
     }
     TS_AST_SET_PAYLOAD(ts_base, n, 2, type_only);
-    TS_AST_SET_PAYLOAD(ts_base, n, 3, ia_tok);
     return n;
+}
+
+# 1 when the attributes of an import or of a re-export begin at token `i`: `with {` or, on the line of the
+# module's name, the older `assert {`.
+fn TS_AT_ATTRIBUTES(ts_base, i): i64 {
+    if (TS_PEEKT(ts_base, i + 1) != TS_TOK_LBRACE) { return 0; }
+    if (TS_PEEKT(ts_base, i) == TS_TOK_KW_WITH) { return 1; }
+    if (TS_PEEKT(ts_base, i) != TS_TOK_IDENT) { return 0; }
+    return 1 - TS_TOK_HAS(ts_base, i, TS_TOKF_NL);
+}
+
+# Consume the attributes, when there are any: ` with { type: "json" }`. The emitter copies their tokens.
+fn TS_PARSE_ATTRIBUTES(ts_base): i64 {
+    if (TS_AT_ATTRIBUTES(ts_base, TS_PARSE_IDX(ts_base)) == 0) { return 0; }
+    TS_PARSE_CONSUME(ts_base);
+    TS_PARSE_CONSUME(ts_base);
+    var more = 1;
+    while (more == 1 && TS_PARSE_PEEK(ts_base) != TS_TOK_RBRACE) {
+        if (TS_IS_NAME_TOK(TS_PARSE_PEEK(ts_base)) == 1) { TS_PARSE_CONSUME(ts_base); }
+        elif (TS_PARSE_EXPECT(ts_base, TS_TOK_STRING) < 0) { return 0 - 1; }
+        if (TS_PARSE_EXPECT(ts_base, TS_TOK_COLON) < 0) { return 0 - 1; }
+        if (TS_PARSE_EXPECT(ts_base, TS_TOK_STRING) < 0) { return 0 - 1; }
+        more = TS_PARSE_MATCH(ts_base, TS_TOK_COMMA);
+    }
+    return TS_PARSE_EXPECT(ts_base, TS_TOK_RBRACE);
 }
 
 # `export ...`. Caller has consumed `export`.
@@ -4373,6 +4378,7 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
         if (TS_PARSE_EXPECT(ts_base, TS_TOK_KW_FROM) < 0) { return 0 - 1; }
         var src_v = TS_PARSE_TOK_VAL(ts_base);
         if (TS_PARSE_EXPECT(ts_base, TS_TOK_STRING) < 0) { return 0 - 1; }
+        if (TS_PARSE_ATTRIBUTES(ts_base) < 0) { return 0 - 1; }
         TS_PARSE_OPT_SEMI(ts_base);
         var an = TS_AST_PUSH(ts_base, TS_AST_EXPORT_ALL, src_v);
         if (an < 0) { return 0 - 1; }
@@ -4408,6 +4414,7 @@ fn TS_PARSE_EXPORT(ts_base): i64 {
             TS_PARSE_CONSUME(ts_base);
             src_v = TS_PARSE_TOK_VAL(ts_base);
             if (TS_PARSE_EXPECT(ts_base, TS_TOK_STRING) < 0) { return 0 - 1; }
+            if (TS_PARSE_ATTRIBUTES(ts_base) < 0) { return 0 - 1; }
             kind_v = 2;     # 2 = re-export
         } elif (_ts_spec_reserved >= 0) {
             store64(ts_base + TS_PARSE_STATE_OFF + TS_PS_ERR_CODE, 7);

@@ -124,6 +124,9 @@
 # mutant: slot_not_kept src/backend/js/emit.cyr _ej_enum_member "if (_enum_keeps(src, nm) == 0) {" => "if (en == 0) {" -> "B enum-proto"
 # mutant: function_in_a_value src/backend/js/emit.cyr _TS_JS "if (_enum_refuses(k, p0) == 1) {" => "if (k < 0) {" -> "B enum-function"
 # mutant: enum_as_a_body src/backend/js/emit.cyr _ej_sub "if (_enum_of(ts_base, s) > 0) {" => "if (s < 0) {" -> "B enum-no-block"
+# mutant: with_is_a_name src/frontend/ts/lex.cyr TS_KW_LOOKUP "        if (_ts_memeq(name, \"with\", 4) == 1) { return TS_TOK_KW_WITH; }\n" => "" -> "N attributes-line"
+# mutant: assert_past_a_line src/frontend/ts/parse.cyr TS_AT_ATTRIBUTES "return 1 - TS_TOK_HAS(ts_base, i, TS_TOKF_NL);" => "return 1;" -> "N attributes-line"
+# mutant: attributes_unwritten src/backend/js/emit.cyr _ej_module "if (_js_bad >= 0 || TS_AT_ATTRIBUTES(ts_base, _tk_next(ts_base)) == 0) { return 0; }" => "if (_js_bad < 0) { return 0; }" -> "N attributes-exported"
 # mutant: property_undeclared src/backend/js/emit.cyr _ej_class "_ej_body_of(ts_base, src, members, _js_props, 0);" => "_ej_body(ts_base, src, members);" -> "F class C { constructor(private x: number) {} }"
 # mutant: property_not_set src/backend/js/emit.cyr _ej_ctor_body "return _ej_body_of(ts_base, src, list, props, 1);" => "return _ej_body(ts_base, src, list);" -> "F class C { constructor(private x: number) {} }"
 # mutant: set_before_super src/backend/js/emit.cyr _ej_ctor_body "if (_js_derived == 0) {" => "if (props > 0) {" -> "N param-props-derived"
@@ -238,6 +241,8 @@ super-twice|class D extends B {\n  constructor(private x) {\n    if (x) { super(
 field-reads-it|class C {\n  a = 1;\n  b = f(this.x);\n  constructor(private x) {}\n}|line 3: a field's value that reads a parameter property of its class is not supported
 field-reads-by-name|class C { a = this!["x"]; constructor(private x) {} }|line 1: a field's value that reads a parameter property of its class is not supported
 field-reads-maybe|class C { a = [(this as any)?.x]; constructor(private x) {} }|line 1: a field's value that reads a parameter property of its class is not supported
+attribute-number|import a from "m"\n  with { type: 1 };|line 2: cannot parse '1' here
+with-statement|with (a) b;|line 1: cannot parse 'with' here
 private-method|class C {\n  static async #m() {}\n}|line 2: a private name is not supported
 private-member|class C { m() { return this.#p; } }|line 1: a private name is not supported
 private-in|class C { static m(o) { return #p in o; } }|line 1: a private name is not supported
@@ -265,12 +270,12 @@ glued-suffix|a = 1.5n;|line 1: ts lex error, code 20
 glued-member|a = 1.toFixed();|line 1: ts lex error, code 20
 unclosed-string|a = 1;\nb = "x|line 2: ts lex error, code 4
 ROWS
-[ "$nb" -ge 80 ] || bad "B: $nb rows (floor 80)"
+[ "$nb" -ge 82 ] || bad "B: $nb rows (floor 82)"
 
 # ── C, D — a list of words in one place ─────────────────────────────────────────────────────
 sed -n '/^fn TS_KW_LOOKUP(/,/^}/p' src/frontend/ts/lex.cyr | grep -o '_ts_memeq(name, "[a-z]*"' | cut -d'"' -f2 > "$T/words"
 nw=$(wc -l < "$T/words" | tr -d ' ')
-[ "$nw" -ge 63 ] || bad "C: $nw keywords read from TS_KW_LOOKUP (floor 63)"
+[ "$nw" -ge 64 ] || bad "C: $nw keywords read from TS_KW_LOOKUP (floor 64)"
 printf '%s\n' abstract as asserts async constructor declare from get infer keyof namespace of override readonly satisfies \
     set type > "$T/ctx"
 nc=$(wc -l < "$T/ctx" | tr -d ' ')
@@ -494,6 +499,8 @@ signs|a = - -b;\na = + +b;\na = - --b;\na = b - -c;|a = - -b;\na = + +b;\na = - 
 yields|function* g() {\n  yield\n  a\n  b = [yield, yield* c];\n}|function* g() {\n  yield;\n  a;\n  b = [yield, yield* c];\n}\n
 meta|a = import.meta.url;\nb = import("m");\nfunction f() { return new.target }|a = import.meta.url;\nb = import("m");\nfunction f() {\n  return new.target;\n}\n
 attributes|import a from "m" with { type: "json" };\nimport "m" with { "a": "b", };|import a from "m" with { type: "json" };\nimport "m" with { "a": "b", };\n
+attributes-exported|export { a } from "m" with { type: "json" };\nexport * from "m" with { type: "json" }\nexport * as b from "m" assert { type: "json" }\nexport type { c } from "m" with { type: "json" };|export { a } from "m" with { type: "json" };\nexport * from "m" with { type: "json" };\nexport * as b from "m" assert { type: "json" };\n
+attributes-line|import "m"\nwith { type: "json" }\nimport "m"\nf\n{ }|import "m" with { type: "json" };\nimport "m";\nf;\n{\n}\n
 continue-label|a: for (;;) { continue a }|a: for (; ; ) {\n  continue a;\n}\n
 pattern-keys|const { "a": b, [c]: d = 1, 2: e } = o, [, f, , ] = p;|const { "a": b, [c]: d = 1, 2: e } = o, [, f, ,] = p;\n
 return-types|f = (a): P<Q<number>> => a;\nf = (a): P<Q<R<S>>> => a;\nf = (): (string \0174 null) => a;\nf = (): (true extends A ? B : C) => a;\nf = (): ((b: 1) => 2) => a;\nf = (): (b: 1) => 2 => a;\nf = c ? (a): P<Q<R>> => a : b >> d;|f = (a) => a;\nf = (a) => a;\nf = () => a;\nf = () => a;\nf = () => a;\nf = () => a;\nf = c ? (a) => a : b >> d;\n
@@ -525,7 +532,7 @@ enum-lines|f()\nenum E { A }\n(1)\nenum F\n{ B = E.A };|f();\nvar E;\n(function 
 const-enum-first|"use strict"\nf(K.A)\nexport const enum K { A = 1 }\ng()\nconst enum L { B = K.A, C }\nenum E { D = L.B }|"use strict";\nexport var K;\n(function (K) {\n  K[K["A"] = 1] = "A";\n})(K \0174\0174 (K = {}));\nvar L;\n(function (L) {\n  L[L["B"] = K.A] = "B";\n  L[L["C"] = L["B"] + 1] = "C";\n})(L \0174\0174 (L = {}));\nf(K.A);\ng();\nvar E;\n(function (E) {\n  E[E["D"] = L.B] = "D";\n})(E \0174\0174 (E = {}));\n
 const-enum-inner|function f() {\n  "use strict";\n  g(K.A);\n  const enum K { A }\n  if (a) { g(K.B); const enum K { B } }\n  const enum K { C = 2 }\n}|function f() {\n  "use strict";\n  let K;\n  (function (K) {\n    K[K["A"] = 0] = "A";\n  })(K \0174\0174 (K = {}));\n  (function (K) {\n    K[K["C"] = 2] = "C";\n  })(K \0174\0174 (K = {}));\n  g(K.A);\n  if (a) {\n    let K;\n    (function (K) {\n      K[K["B"] = 0] = "B";\n    })(K \0174\0174 (K = {}));\n    g(K.B);\n  }\n}\n
 ROWS
-[ "$nn" -ge 122 ] || bad "N: $nn rows (floor 122)"
+[ "$nn" -ge 124 ] || bad "N: $nn rows (floor 124)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.
