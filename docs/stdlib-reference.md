@@ -1750,7 +1750,7 @@ Row-major dense matrix operations on f64 values (stored as i64 bit patterns). Re
 | `mat_mul` | `mat_mul(a, b) → i64` | Matrix multiply (a is m×k, b is k×n) |
 | `mat_transpose` | `mat_transpose(a) → i64` | Transpose matrix |
 | `mat_dot` | `mat_dot(a, b, n) → i64` | Dot product of two n-element arrays |
-| `mat_print` | `mat_print(m)` | Print matrix to stdout |
+| `mat_print` | `mat_print(m)` | Print matrix to stdout. 0 when all of it went out, -2 for a null matrix, else the first failed write's negative errno, with nothing written after it (6.8.4; before, 0 whatever became of the text) |
 
 ### linalg.cyr
 
