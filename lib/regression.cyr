@@ -901,22 +901,19 @@ fn _regression_wait_deadline(pid, stbuf, timeout_ms): i64 {
 # both pumps read that as "no progress": a timed read returned 0 with bytes in the pipe. POLLIN
 # waits in `_regression_peek_wait`; POLLOUT has no Windows peer (a timed write is refused before it
 # gets here — `regression_pipe_write_all`). CHANGELOG [6.7.20]
-# A timeout over INT_MAX waits INT_MAX ms (~24.8 days), the clamp fd_wait_ready and sleep_ms make:
-# poll(2) takes a C int, so on x86_64 Linux and macOS 2^32 + 300 waited 300 ms and 2^31 for ever
-# (a negative int is no limit; aarch64 Linux's ppoll route carried the whole value). CHANGELOG [6.7.20]
+# A timeout over INT_MAX is not cut to a C int: 2^32 + 300 waited 300 ms and 2^31 for ever. CHANGELOG [6.7.20]
+# ⛔ A caught signal ends no wait (6.8.3): poll(2) answers -EINTR after any handler, SA_RESTART or not, and both
+# pumps took that for the end, so a program was given a part of its source, or a part of an answer was read. The
+# wait is net.cyr's _net_wait_ms, which goes on for what is left of the time. CHANGELOG [6.8.3]
 fn _regression_poll_fd(fd, events, timeout_ms): i64 {
-    var ms = timeout_ms;
-    if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }
     #ifdef CYRIUS_TARGET_WIN
+    var ms = timeout_ms;
+    if (ms > 0x7FFFFFFF) { ms = 0x7FFFFFFF; }   # the peek's deadline stays inside an i64
     if (events == 1) { return _regression_peek_wait(fd, ms); }
     return 0 - 38;
     #endif
     #ifndef CYRIUS_TARGET_WIN
-    var pfd[8];
-    store32(&pfd,     fd);
-    store16(&pfd + 4, events);
-    store16(&pfd + 6, 0);
-    return syscall(7, &pfd, 1, ms);
+    return _net_wait_ms(fd, events == 4, timeout_ms);
     #endif
 }
 
@@ -1071,6 +1068,7 @@ fn _regression_pipe_write_loop(fd, buf, n, timeout_ms): i64 {
         var chunk = n - written;
         if (chunk > chunk_cap) { chunk = chunk_cap; }
         var w = sys_write(fd, buf + written, chunk);
+        if (w == 0 - 4) { continue; }              # -EINTR: nothing was written, and there is more
         if (w <= 0) { return written; }
         written = written + w;
     }
@@ -1089,6 +1087,7 @@ fn regression_pipe_read_all(fd, buf, cap, timeout_ms): i64 {
         }
         if (rgo == 1) {
             var n = sys_read(fd, buf + total, _io_rw_chunk(cap - total));
+            if (n == 0 - 4) { continue; }          # -EINTR: the bytes are still to come
             if (n <= 0) { rgo = 0; }
             else {
                 total = total + n;

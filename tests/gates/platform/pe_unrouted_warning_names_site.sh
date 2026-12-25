@@ -140,7 +140,7 @@ _rf5=$(grep '^warning' "$D/rf5.err" | sed 's/: syscall(<non-literal number>, ...
 # file the issue names, tests/tcyr/crossos/regression_capture_exclusive.tcyr; the sub.cyr rows
 # above are its anti-vacuous half. tests/tcyr/crossos/regression_pipe_timeout_drain.tcyr runs the
 # Windows behaviour (wine, cass).
-# Mutants (6.7.20): _regression_poll_fd's raw poll no longer under `#ifndef CYRIUS_TARGET_WIN`;
+# Mutants (6.7.20): _regression_poll_fd's raw poll (net.cyr's wait since 6.8.3) not under `#ifndef CYRIUS_TARGET_WIN`;
 # _regression_kill_tree's sleep back to `syscall(7, 0, 0, 10)`; the probe's socket back to
 # `syscall(41, 2, 1, 0)` — each turns this row red at its line.
 ( cd "$ROOT" && CYRIUS_TARGET_WIN=1 "$CC" < tests/tcyr/crossos/regression_capture_exclusive.tcyr > "$D/rg.exe" 2> "$D/rg.err" ) \

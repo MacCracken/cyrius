@@ -8,6 +8,10 @@
 #   S  the source: absent, a directory, 100 bytes over 1 MiB, empty.
 #   D  the directory: absent, a file, there; and a program whose own answer is 126.
 #   F  a caller with any of fds 0, 1 and 2 closed gets the same answers, and no verb leaves an fd open.
+#   I  a caught signal lands again and again while the source is written, or while an answer is read.
+# The pump that writes the source took a caught signal for the end: the program had a normal end of file on part of its
+# source, and its 0 was the answer. For I the test starts ITSELF, with RSW_ROLE in the environment: CYRIUS_CHECK_TIMEOUT
+# is read from there.
 # Files go into a private 0700 directory under $TMPDIR (absolute) or /tmp, removed at the end. Windows has no fork and a
 # cx guest no pipe and no exec, so nothing runs there and the verbs answer -1; agnos has rows of its own in
 # tests/gates/platform/agnos_regression_spawn.sh.
@@ -21,9 +25,12 @@ include "lib/vec.cyr"
 include "lib/str.cyr"
 include "lib/tagged.cyr"
 include "lib/process.cyr"
+include "lib/args.cyr"
 include "lib/regression.cyr"
+include "tests/fixtures/sig_interrupt.cyr"
 
 alloc_init();
+args_init();
 var _env: i64[1];                    # no environment
 
 #ifndef CYRIUS_TARGET_WIN
@@ -36,10 +43,20 @@ fn _rs_name(): i64 {
     str_builder_add_int(sb, sys_getpid());
     return str_data(str_builder_build(sb));
 }
-var _dir = _rs_name();
-var _dir_ok = xmkdir(_dir, 0x1C0);
+var _role = getenv("RSW_ROLE");
+var _dir = getenv("RSW_DIR");                    # a role works in the directory of the test that started it
+var _dir_ok = 0;
+if (_role == 0) { _dir = _rs_name(); _dir_ok = xmkdir(_dir, 0x1C0); }
 
 fn _rs(name): i64 { return _regression_join3(_dir, "/", name); }
+fn _rs_env(a, b, c): i64 {
+    var e = alloc(32);
+    store64(e, a);
+    store64(e + 8, b);
+    store64(e + 16, c);
+    store64(e + 24, 0);
+    return e;
+}
 
 # `n` bytes, each position's its own mix, so a cut, a gap and a repeat all show.
 fn _rs_bytes(n): i64 {
@@ -155,10 +172,100 @@ fn _rs_fds(): i64 {
     return 0;
 }
 
+# stdin copied to stdout, whole: 0, or 9 when either end fails.
+fn _rs_copy(): i64 {
+    var buf[4096];
+    while (1 == 1) {
+        var n = sys_read(0, &buf, 4096);
+        if (n == 0) { return 0; }
+        if (n < 0 || sys_write(1, &buf, n) != n) { return 9; }
+    }
+    return 9;
+}
+
+# A child that sends SIGALRM to this process every 20 ms, for 60 s at most: its pid. _rs_quiet ends it.
+fn _rs_alarms(): i64 {
+    var me = sys_getpid();
+    var kid = sys_fork();
+    if (kid == 0) {
+        for (var t = 0; t < 3000 && me > 1 && sys_getppid() == me; t += 1) { _si_nap(20); sys_kill(me, 14); }
+        sys_exit(0);
+    }
+    return kid;
+}
+fn _rs_quiet(kid): i64 {
+    if (kid > 1) { sys_kill(kid, 9); _si_reap(kid); }
+    return 0;
+}
+
+# What regression_pipe_read_all makes of 3 bytes written 300 ms from now, under the bound `ms`.
+fn _rs_drained(ms): i64 {
+    var fds[8];
+    if (sys_pipe(&fds) < 0) { return 0 - 1; }
+    var kid = sys_fork();
+    if (kid == 0) { _si_nap(300); sys_write(load32(&fds + 4), "abc", 3); sys_exit(0); }
+    sys_close(load32(&fds + 4));
+    var buf[16];
+    var n = regression_pipe_read_all(load32(&fds), &buf, 16, ms);
+    sys_close(load32(&fds));
+    _si_reap(kid);
+    return n;
+}
+
+# What this file does when it is started with RSW_ROLE; the exit code.
+#   slow     copies its input, 300 ms from its start.
+#   signals  runs `slow` on the source while SIGALRM comes: the verb's answer.
+#   drains   reads two pipes while SIGALRM comes: bit 0 all 3 bytes arrived under a bound of 60 s, bit 1 under none.
+fn _rs_role(role): i64 {
+    if (streq(role, "slow") == 1) { sleep_ms(300); return _rs_copy(); }
+    var bits = 0;
+    if (_si_catch(14) != 0) { return 97; }
+    var kid = _rs_alarms();
+    if (kid < 0) { return 96; }
+    if (streq(role, "signals") == 1) {
+        bits = regression_pipe_to_bin_capture(argv(0), _rs("src"), _rs("out"), _rs_env("RSW_ROLE=slow", 0, 0));
+    } else {
+        if (_rs_drained(60000) == 3) { bits = 1; }
+        if (_rs_drained(0) == 3) { bits = bits | 2; }
+    }
+    _rs_quiet(kid);
+    return bits;
+}
+if (_role != 0) { sys_exit(_rs_role(_role)); }
+
+# This test started as `role`, with `bound` in its environment (0: none): its exit code.
+fn _rs_as(role, bound): i64 {
+    var env = _rs_env(_regression_join3("RSW_ROLE=", role, ""), _regression_join3("RSW_DIR=", _dir, ""), bound);
+    var av: i64[2];
+    av[0] = argv(0);
+    av[1] = 0;
+    var pid = sys_fork();
+    if (pid == 0) { sys_execve(argv(0), &av, env); sys_exit(127); }
+    if (pid < 0) { return 0 - 1; }
+    return _si_reap(pid);
+}
+
+fn _rs_interrupted(): i64 {
+    var n = 3000000;
+    var big = _rs_bytes(n);
+    var out = _rs("out");
+    assert_eq(file_write_all(_rs("src"), big, n), n, "I the premise: a source of 3,000,000 bytes");
+    test_group("I a signal that comes again and again");
+    assert_eq(_rs_as("signals", 0), 0, "I a program run while signals come answers 0");
+    assert_eq(_rs_holds(out, big, n), 1, "I ... and had its whole source (it was cut at the first signal)");
+    assert_eq(_rs_as("signals", "CYRIUS_CHECK_TIMEOUT=0"), 0, "I the same with no bound");
+    assert_eq(_rs_holds(out, big, n), 1, "I ... and the whole source again");
+    assert_eq(_rs_as("drains", 0), 3, "I regression_pipe_read_all waits on for the bytes, with a bound and without");
+    xunlink(_rs("src"));
+    xunlink(out);
+    return 0;
+}
+
 fn _rs_all(): i64 {
     assert_eq(_dir_ok, 0, "a private 0700 directory under the temp base");
     if (_dir_ok != 0) { return 0; }
     _rs_source();
+    _rs_interrupted();
     _rs_directory();
     _rs_fds();
     sys_chdir("/");

@@ -32,9 +32,9 @@
 #      handle, and an fd with a low bit set is refused at once (6.7.16's `_win_fd_aliases`).
 #   H. a timeout over INT_MAX is not truncated: poll(2) takes a C int, so a drain asked to wait
 #      2^32 + 300 ms gave up after 300 ms (measured on x86_64 Linux: 0 bytes at 300 ms); it now
-#      waits for the byte a thread writes 800 ms later. Mutant: `_regression_poll_fd`'s clamp
-#      dropped -> H red on x86_64 Linux, ecb and ach (aarch64 Linux's ppoll route carried the
-#      whole value, and Windows' clock-bounded wait never truncated).
+#      waits for the byte a thread writes 800 ms later. Mutant: `_regression_poll_fd` back on one
+#      raw poll of `timeout_ms` -> H red on x86_64 Linux, ecb, ach and pi (measured at 6.8.3, since
+#      when the pumps ask the clock what is left). Windows' clock-bounded wait never truncated.
 # No row races the host's speed: an elapsed time is bounded BELOW by the timeout a row asked
 # for, and "not waited out" is < 5 s against a 20 s timeout.
 # MUTATIONS (6.7.20, wine): the PE arm of _regression_poll_fd dropped (the raw poll back) -> A, B,
