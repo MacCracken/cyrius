@@ -74,6 +74,20 @@ var TS_LS_TEMPLATE_DEPTH  = 32;        # P1.4
 var TS_LS_NAME_BUF_USED   = 40;        # P1.x interning
 var TS_LS_STR_POOL_USED   = 48;
 var TS_LS_ERR_CODE        = 56;        # 0=ok, non-zero=lex error code (P1.2 sets to 1 on bad byte)
+var TS_LS_TOK_LINE0       = 64;        # the line the token being lexed began on
+var TS_LS_PREV_END_LINE   = 72;        # the line the previous token ended on
+
+# A ts_tok_lines entry is `line | flags`: the line in the low 32 bits, and above it
+var TS_TOKF_NL            = 0x100000000;   # a line break stands between this token and the one before it
+var TS_TOKF_UNIQUE        = 0x200000000;   # the word `unique`
+var TS_TOKF_PRIM          = 0x400000000;   # the name of a primitive type: `number`, `any`, ...
+var TS_TOKF_IS            = 0x800000000;   # the word `is`
+var TS_TOKF_CTOR          = 0x1000000000;  # the string "constructor"
+var TS_TOKF_OUT           = 0x2000000000;  # the word `out`
+var TS_TOKF_SYMBOL        = 0x4000000000;  # the word `symbol`, a TS_TOKF_PRIM too
+var TS_TOKF_ERASED        = 0x8000000000;  # type-only: the parser consumed it and the JavaScript has none of it
+var TS_TOKF_OWN           = 0x10000000000;  # the first token of a type-only statement or class member
+var TS_TOKF_KIND1         = 0x20000000000; # times the kind the lexer gave it, once the parser split it (TS_TOK_SPLIT)
 
 # ================================================================
 # Token type enum — TypeScript
@@ -285,6 +299,18 @@ fn TS_GETERR(ts_base): i64 {
     return load64(ts_base + TS_LEX_STATE_OFF + TS_LS_ERR_CODE);
 }
 
+# 1 when the calls of the front end have used 7 of the 8 MB a stack has. The lexer's walk over JSX, the parser and the
+# emitter call themselves for what is nested, so a source decides how deep they go: 10,000 brackets, or 200,000 `<a>`,
+# ran out of stack. Asked wherever one of them comes back to itself. CHANGELOG [6.8.4]
+var _ts_stack_top = 0;         # the highest place asked from
+fn TS_IS_DEEP(): i64 {
+    var here = 0;
+    var at = &here;
+    if (at > _ts_stack_top) { _ts_stack_top = at; }
+    if (_ts_stack_top - at > 7340032) { return 1; }
+    return 0;
+}
+
 # Append a token to the parallel arrays. Returns 0 on success,
 # -1 on cap exceeded (sets err code 2).
 fn TS_ADDTOK(ts_base, typ, val): i64 {
@@ -295,7 +321,11 @@ fn TS_ADDTOK(ts_base, typ, val): i64 {
     }
     store64(ts_base + TS_TOK_TYPES_OFF  + tc * 8, typ);
     store64(ts_base + TS_TOK_VALUES_OFF + tc * 8, val);
-    store64(ts_base + TS_TOK_LINES_OFF  + tc * 8, TS_GLINE(ts_base));
+    var lw = TS_GLINE(ts_base);
+    var st = ts_base + TS_LEX_STATE_OFF;
+    if (load64(st + TS_LS_TOK_LINE0) > load64(st + TS_LS_PREV_END_LINE)) { lw = lw | TS_TOKF_NL; }
+    store64(st + TS_LS_PREV_END_LINE, TS_GLINE(ts_base));
+    store64(ts_base + TS_TOK_LINES_OFF  + tc * 8, lw);
     TS_STCNT(ts_base, tc + 1);
     return 0;
 }
@@ -306,7 +336,13 @@ fn TS_PEEKT(ts_base, idx): i64 {
 }
 
 fn TS_PEEKLINE(ts_base, idx): i64 {
-    return load64(ts_base + TS_TOK_LINES_OFF + idx * 8);
+    return load64(ts_base + TS_TOK_LINES_OFF + idx * 8) & 0xFFFFFFFF;
+}
+
+# 1 when token `idx` carries TS_TOKF_* `flag`.
+fn TS_TOK_HAS(ts_base, idx, flag): i64 {
+    if ((load64(ts_base + TS_TOK_LINES_OFF + idx * 8) & flag) != 0) { return 1; }
+    return 0;
 }
 
 # ================================================================
@@ -398,6 +434,7 @@ fn TS_KW_LOOKUP(src, off, len): i64 {
         if (_ts_memeq(name, "enum", 4) == 1) { return TS_TOK_KW_ENUM; }
         if (_ts_memeq(name, "from", 4) == 1) { return TS_TOK_KW_FROM; }
         if (_ts_memeq(name, "else", 4) == 1) { return TS_TOK_KW_ELSE; }
+        if (_ts_memeq(name, "with", 4) == 1) { return TS_TOK_KW_WITH; }
     }
     if (len == 5) {
         if (_ts_memeq(name, "const", 5) == 1) { return TS_TOK_KW_CONST; }
@@ -460,6 +497,48 @@ fn TS_KW_LOOKUP(src, off, len): i64 {
     return TS_TOK_IDENT;
 }
 
+# 1 for a keyword that is an ordinary identifier wherever its own construct does not read it: `from`, `type`,
+# `async` ... name a variable, a function, a class, a type. This is the ONE list of them — the lexer's `/`
+# rule, the expression and type parsers and TS_IS_BINDING_NAME_TOK all ask here.
+fn TS_IS_CONTEXTUAL_KW(t): i64 {
+    if (t == TS_TOK_KW_FROM)        { return 1; }
+    if (t == TS_TOK_KW_AS)          { return 1; }
+    if (t == TS_TOK_KW_OF)          { return 1; }
+    if (t == TS_TOK_KW_GET)         { return 1; }
+    if (t == TS_TOK_KW_SET)         { return 1; }
+    if (t == TS_TOK_KW_TYPE)        { return 1; }
+    if (t == TS_TOK_KW_ABSTRACT)    { return 1; }
+    if (t == TS_TOK_KW_ASSERTS)     { return 1; }
+    if (t == TS_TOK_KW_ASYNC)       { return 1; }
+    if (t == TS_TOK_KW_CONSTRUCTOR) { return 1; }
+    if (t == TS_TOK_KW_DECLARE)     { return 1; }
+    if (t == TS_TOK_KW_INFER)       { return 1; }
+    if (t == TS_TOK_KW_KEYOF)       { return 1; }
+    if (t == TS_TOK_KW_NAMESPACE)   { return 1; }
+    if (t == TS_TOK_KW_OVERRIDE)    { return 1; }
+    if (t == TS_TOK_KW_READONLY)    { return 1; }
+    if (t == TS_TOK_KW_SATISFIES)   { return 1; }
+    return 0;
+}
+
+# 1 for a word that strict code (every module) reserves and a script may still use as a variable's name.
+fn TS_IS_STRICT_KW(t): i64 {
+    if (t == TS_TOK_KW_PUBLIC)      { return 1; }
+    if (t == TS_TOK_KW_PRIVATE)     { return 1; }
+    if (t == TS_TOK_KW_PROTECTED)   { return 1; }
+    if (t == TS_TOK_KW_STATIC)      { return 1; }
+    if (t == TS_TOK_KW_IMPLEMENTS)  { return 1; }
+    return 0;
+}
+
+# 1 for a word JavaScript reserves everywhere: it names a property, and nothing else.
+fn TS_IS_RESERVED_KW(t): i64 {
+    if (t == TS_TOK_KW_ENUM || t == TS_TOK_KW_DEBUGGER || t == TS_TOK_KW_WITH) { return 1; }
+    if (t < TS_TOK_KW_VAR || t > TS_TOK_KW_EXPORT) { return 0; }
+    if (t == TS_TOK_KW_LET || t == TS_TOK_KW_OF || t == TS_TOK_KW_UNDEFINED) { return 0; }
+    return 1;
+}
+
 # ================================================================
 # Lex helpers — token-shape-specific
 # ================================================================
@@ -475,15 +554,38 @@ fn TS_SCAN_IDENT(src, src_len, start): i64 {
     return p;
 }
 
+# The TS_TOKF_* flag of the `n` bytes at `s`, an identifier that names something in a type; else 0.
+fn _ts_type_word(s, n): i64 {
+    var prim = 0;
+    if (n == 2) { return _ts_memeq(s, "is", 2) * TS_TOKF_IS; }
+    if (n == 3) {
+        if (_ts_memeq(s, "out", 3) == 1) { return TS_TOKF_OUT; }
+        prim = _ts_memeq(s, "any", 3);
+    }
+    if (n == 5) { prim = _ts_memeq(s, "never", 5); }
+    if (n == 7) { prim = _ts_memeq(s, "unknown", 7) + _ts_memeq(s, "boolean", 7); }
+    if (n == 6) {
+        if (_ts_memeq(s, "unique", 6) == 1) { return TS_TOKF_UNIQUE; }
+        prim = _ts_memeq(s, "number", 6) + _ts_memeq(s, "string", 6) + _ts_memeq(s, "bigint", 6);
+        prim = prim + _ts_memeq(s, "object", 6);
+        if (_ts_memeq(s, "symbol", 6) == 1) { return TS_TOKF_PRIM | TS_TOKF_SYMBOL; }
+    }
+    return prim * TS_TOKF_PRIM;
+}
+
 # Emit identifier or keyword token. Value packs (offset << 24) | length —
 # 24-bit offset supports up to 16 MB source files; 8-bit length caps
-# identifiers at 255 chars. Keywords carry no payload (val = 0).
+# identifiers at 255 chars. A keyword token keeps its span too: a keyword is a legal property name, and the
+# contextual ones are legal identifiers — the parser takes this value as the name in both places.
 fn TS_EMIT_IDENT_FINISH(ts_base, src, start, end): i64 {
     var name_len = end - start;
     var tok = TS_KW_LOOKUP(src, start, name_len);
     var val = (start * 16777216) + name_len;
-    if (tok != TS_TOK_IDENT) { val = 0; }
     TS_ADDTOK(ts_base, tok, val);
+    if (tok == TS_TOK_IDENT) {
+        var lw = ts_base + TS_TOK_LINES_OFF + (TS_GTCNT(ts_base) - 1) * 8;
+        store64(lw, load64(lw) | _ts_type_word(src + start, name_len));
+    }
     return end;
 }
 
@@ -499,6 +601,12 @@ fn TS_SCAN_DEC(src, src_len, start): i64 {
         else { return p; }
     }
     return p;
+}
+
+# 1 when a number literal begins at `p`: a digit, or a `.` and a digit (`.5`).
+fn TS_BEGINS_NUMBER(src, src_len, p): i64 {
+    if (load8(src + p) == 46) { return TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 1)); }
+    return TS_ISDIGIT(load8(src + p));
 }
 
 fn TS_SCAN_HEX(src, src_len, start): i64 {
@@ -565,12 +673,11 @@ fn TS_EMIT_INT(ts_base, src, src_len, start): i64 {
     if (c0 != 48 || (p + 1 >= src_len) || (load8(src + p + 1) != 120 && load8(src + p + 1) != 88
         && load8(src + p + 1) != 111 && load8(src + p + 1) != 79
         && load8(src + p + 1) != 98 && load8(src + p + 1) != 66)) {
-        # Fractional part: `.\d+`
+        # Fractional part: `.` and any digits. The `.` right after a number is always the number's:
+        # `1.` and `1.e3` are whole literals, `1..toString()` a member of `1.`.
         if (end < src_len && load8(src + end) == 46) {
-            if (end + 1 < src_len && TS_ISDIGIT(load8(src + end + 1)) == 1) {
-                is_float = 1;
-                end = TS_SCAN_DEC(src, src_len, end + 1);
-            }
+            is_float = 1;
+            end = TS_SCAN_DEC(src, src_len, end + 1);
         }
         # Exponent part: `e[+-]?\d+` or `E[+-]?\d+`
         if (end < src_len) {
@@ -587,6 +694,14 @@ fn TS_EMIT_INT(ts_base, src, src_len, start): i64 {
                 }
             }
         }
+    }
+    # `10n` is one BigInt literal (never on a fraction or an exponent). A name or a digit right
+    # after a number is an error (`1abc`, `1.5n`): it lexed as two tokens, and they became two statements.
+    if (is_float == 0 && end < src_len) {
+        if (load8(src + end) == 110) { end = end + 1; }
+    }
+    if (end < src_len) {
+        if (TS_ISIDPART(load8(src + end)) == 1) { TS_SETERR(ts_base, 20); return 0 - 1; }
     }
     var lit_len = end - start;
     var val = (start * 16777216) + lit_len;
@@ -619,6 +734,10 @@ fn TS_EMIT_STRING(ts_base, src, src_len, start, quote): i64 {
             var content_len = p - content_start;
             var val = (content_start * 16777216) + content_len;
             TS_ADDTOK(ts_base, TS_TOK_STRING, val);
+            if (content_len == 11) {
+                var lw = ts_base + TS_TOK_LINES_OFF + (TS_GTCNT(ts_base) - 1) * 8;
+                store64(lw, load64(lw) | _ts_memeq(src + content_start, "constructor", 11) * TS_TOKF_CTOR);
+            }
             return p + 1;
         }
         elif (c == 10) {                # raw newline — TS forbids in single-line strings
@@ -650,8 +769,9 @@ fn TS_EMIT_STRING(ts_base, src, src_len, start, quote): i64 {
 #       until matching `}` pops back to parent template slot)
 #
 # Stack pointer lives in TS_LEX_STATE_OFF + TS_LS_TEMPLATE_DEPTH.
-# Stack region: TS_TEMPLATE_STACK_OFF, 8 KB / 8 B = 1024 max
-# template-nesting depth (more than realistic).
+# Stack region: TS_TEMPLATE_STACK_OFF, 64 KB / 8 B = 8,192 entries, shared
+# with the modes of JSX. A round of TS_LEX pushes two at most, and none
+# begins with fewer than two places left (error 21).
 
 fn TS_TEMPLATE_DEPTH(ts_base): i64 {
     return load64(ts_base + TS_LEX_STATE_OFF + TS_LS_TEMPLATE_DEPTH);
@@ -959,6 +1079,19 @@ fn TS_LEX_BLOCK_COMMENT(ts_base, src, src_len, p): i64 {
     return p;
 }
 
+# 1 when the `of` at token index `i` is a loop's keyword: it stands after the end of what the loop assigns to,
+# a name, a member or a pattern. An `of` that IS a name stands after an operator, an opening bracket, `const`.
+fn TS_OF_IS_LOOP(ts_base, i): i64 {
+    if (i == 0) { return 0; }
+    var t = TS_PEEKT(ts_base, i - 1);
+    if (t == TS_TOK_IDENT || t == TS_TOK_RBRACKET || t == TS_TOK_RBRACE || t == TS_TOK_RPAREN) { return 1; }
+    if (TS_IS_CONTEXTUAL_KW(t) == 1) { return 1; }
+    if (t < 100 || i == 1) { return 0; }
+    var d = TS_PEEKT(ts_base, i - 2);
+    if (d == TS_TOK_DOT || d == TS_TOK_Q_DOT) { return 1; }      # `p.default of`
+    return 0;
+}
+
 # Returns 1 if the last emitted token leaves us in "primary context"
 # where a following / means division. Returns 0 if we are in
 # "expression context" where / starts a regex literal.
@@ -973,9 +1106,11 @@ fn TS_LEX_BLOCK_COMMENT(ts_base, src, src_len, p): i64 {
 # after operators, after most keywords (return, throw, typeof, etc.),
 # after open-paren/bracket/brace, after comma/semicolon, etc.
 fn TS_IS_PRIMARY_CONTEXT(ts_base): i64 {
-    var tc = TS_GTCNT(ts_base);
-    if (tc <= 0) { return 0; }
-    var i = tc - 1;
+    return TS_ENDS_VALUE(ts_base, TS_GTCNT(ts_base) - 1);
+}
+
+# The same question of the token at index `i`: 1 when a value ends there. 0 below index 0.
+fn TS_ENDS_VALUE(ts_base, i): i64 {
     # Walk back through BANG tokens. TS's postfix non-null assertion
     # (`x!`) is lexed as IDENT, BANG; the BANG is transparent to
     # context — it inherits the primary/expr classification from the
@@ -986,6 +1121,11 @@ fn TS_IS_PRIMARY_CONTEXT(ts_base): i64 {
         var typ = TS_PEEKT(ts_base, i);
         if (typ == TS_TOK_BANG) { i = i - 1; }
         else {
+            # A keyword after `.` or `?.` is a member name: `o.delete / 2` divides.
+            if (typ >= 100 && typ < 300 && i > 0) {
+                var prv = TS_PEEKT(ts_base, i - 1);
+                if (prv == TS_TOK_DOT || prv == TS_TOK_Q_DOT) { return 1; }
+            }
             if (typ == TS_TOK_IDENT)            { return 1; }
             if (typ == TS_TOK_INT)              { return 1; }
             if (typ == TS_TOK_FLOAT)            { return 1; }
@@ -997,25 +1137,20 @@ fn TS_IS_PRIMARY_CONTEXT(ts_base): i64 {
             if (typ == TS_TOK_MINUS_MINUS)      { return 1; }
             if (typ == TS_TOK_TEMPLATE_NOSUB)   { return 1; }
             if (typ == TS_TOK_TEMPLATE_TAIL)    { return 1; }
+            if (typ == TS_TOK_REGEX)            { return 1; }
             if (typ == TS_TOK_KW_THIS)          { return 1; }
             if (typ == TS_TOK_KW_SUPER)         { return 1; }
             if (typ == TS_TOK_KW_TRUE)          { return 1; }
             if (typ == TS_TOK_KW_FALSE)         { return 1; }
             if (typ == TS_TOK_KW_NULL)          { return 1; }
             if (typ == TS_TOK_KW_UNDEFINED)     { return 1; }
-            # Contextual keywords that can appear as property names
-            # (obj.from, obj.as, obj.of, obj.get, obj.set, obj.type).
-            # When used in property position, they act like idents
-            # for context purposes — next `/` is division, not regex.
-            # When used as actual keywords (e.g., `import x from "..."`),
-            # the next token is never `/` in valid TS, so this whitelist
-            # is safe.
-            if (typ == TS_TOK_KW_FROM)          { return 1; }
-            if (typ == TS_TOK_KW_AS)            { return 1; }
-            if (typ == TS_TOK_KW_OF)            { return 1; }
-            if (typ == TS_TOK_KW_GET)           { return 1; }
-            if (typ == TS_TOK_KW_SET)           { return 1; }
-            if (typ == TS_TOK_KW_TYPE)          { return 1; }
+            # `for (const m of /re/g ...)`; past a line break an `of` begins a statement: it is a name.
+            if (typ == TS_TOK_KW_OF && TS_TOK_HAS(ts_base, i, TS_TOKF_NL) == 0) {
+                if (TS_OF_IS_LOOP(ts_base, i) == 1) { return 0; }
+            }
+            # Any other contextual keyword before a `/` is an identifier's value (`from / 2`): where it
+            # is the keyword (`import x from "m"`), a `/` never follows in valid TS.
+            if (TS_IS_CONTEXTUAL_KW(typ) == 1 || TS_IS_STRICT_KW(typ) == 1) { return 1; }
             # JSX value-context tokens — a closed JSX expression IS a value
             if (typ == TS_TOK_JSX_CLOSE_END)    { return 1; }
             if (typ == TS_TOK_JSX_SELF_CLOSE)   { return 1; }
@@ -1193,7 +1328,8 @@ fn TS_LEX_OP_QUESTION(ts_base, src, src_len, p): i64 {
         TS_ADDTOK(ts_base, TS_TOK_QQ, 0);
         return p + 2;
     }
-    if (c1 == 46) {
+    # `a?.5:b` is a conditional: before a digit the `.` is the number's
+    if (c1 == 46 && TS_ISDIGIT(TS_PEEK_CHAR(src, src_len, p, 2)) == 0) {
         TS_ADDTOK(ts_base, TS_TOK_Q_DOT, 0);
         return p + 2;
     }
@@ -1202,8 +1338,7 @@ fn TS_LEX_OP_QUESTION(ts_base, src, src_len, p): i64 {
 }
 
 # . -> ...
-# (Numeric .5 / 1.5 / 1e3 are P1.x float literals; . is the only
-#  base case here. ... is rest/spread.)
+# (`.5` is a number, read before this; `...` is rest / spread.)
 fn TS_LEX_OP_DOT(ts_base, src, src_len, p): i64 {
     var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
     if (c1 == 46) {
@@ -1294,99 +1429,208 @@ fn TS_LEX_JSX_SCAN_NAME(src, src_len, start): i64 {
     return p;
 }
 
-# Walk past `{...}` body. `start` points to char AFTER the `{`. Returns
-# position OF the matching `}`, or src_len if unbalanced. Recurses into
-# nested JSX (and nested `{...}`), and respects string/template literal
-# boundaries.
-# Byte-walk a JSX element/fragment WITHOUT emitting tokens. Used from
-# BALANCE_BRACES to skip past nested JSX inside `{...}` expression
-# bodies — JSX text can contain `'` and `"` that would otherwise
-# fool the brace-body's string-delim handling. Caller has confirmed
-# load8(src+start) == `<` and the next char is `/`, `>`, or ID-start.
-# Returns position past the balanced JSX, or `start` on bail.
-fn TS_LEX_JSX_BYTE_SKIP(src, src_len, start): i64 {
-    if (start + 1 >= src_len) { return start; }
-    var n = load8(src + start + 1);
-    var ok = 0;
-    if (n == 47) { ok = 1; }
-    elif (n == 62) { ok = 1; }
-    elif (TS_ISIDSTART(n) == 1) { ok = 1; }
-    if (ok == 0) { return start; }
-    var p = start;
-    var depth = 0;
-    var done = 0;
-    while (done == 0) {
-        if (p >= src_len) { return start; }
+# ---- is this `<` JSX? ----
+# TS_LEX asks before it emits a token, for it cannot take tokens back: `<T>(x) => x` has no end tag, `<b>x</b>`
+# has one. These walk the bytes only. Each returns the byte after what it walked, or -1 when that does not end.
+# What stands in `{ }` is read as code: a brace, a quote or a tag in a string, a template, a comment, a regular
+# expression or a text of its own is not code's. They were counted, and `{"}"}` was refused. CHANGELOG [6.8.4]
+
+# The string that begins at `p`, on one line (`lines` = 0) or over several.
+fn TS_JSX_STRING(src, src_len, p, lines): i64 {
+    var q = load8(src + p);
+    p = p + 1;
+    while (p < src_len) {
         var c = load8(src + p);
-        if (c == 60) {
-            if (p + 1 >= src_len) { return start; }
-            var c1 = load8(src + p + 1);
-            if (c1 == 47) {
-                # close tag — walk to `>`
-                while (p < src_len && load8(src + p) != 62) { p = p + 1; }
-                if (p >= src_len) { return start; }
-                p = p + 1;
-                depth = depth - 1;
-                if (depth == 0) { done = 1; }
-            } elif (c1 == 62) {
-                depth = depth + 1;
-                p = p + 2;
-            } elif (TS_ISIDSTART(c1) == 1) {
-                p = p + 1;
-                var inner_done = 0;
-                while (inner_done == 0) {
-                    if (p >= src_len) { return start; }
-                    var ic = load8(src + p);
-                    if (ic == 62) {
-                        depth = depth + 1;
-                        p = p + 1;
-                        inner_done = 1;
-                    } elif (ic == 47) {
-                        if (p + 1 < src_len && load8(src + p + 1) == 62) {
-                            p = p + 2;
-                            inner_done = 1;
-                            if (depth == 0) { done = 1; }
-                        } else { p = p + 1; }
-                    } elif (ic == 34) {
-                        p = p + 1;
-                        while (p < src_len && load8(src + p) != 34) { p = p + 1; }
-                        if (p < src_len) { p = p + 1; }
-                    } elif (ic == 39) {
-                        p = p + 1;
-                        while (p < src_len && load8(src + p) != 39) { p = p + 1; }
-                        if (p < src_len) { p = p + 1; }
-                    } elif (ic == 123) {
-                        var bd_a = 1;
-                        p = p + 1;
-                        while (p < src_len && bd_a > 0) {
-                            var ac = load8(src + p);
-                            if (ac == 123) { bd_a = bd_a + 1; }
-                            elif (ac == 125) { bd_a = bd_a - 1; }
-                            p = p + 1;
-                        }
-                    } else { p = p + 1; }
-                }
-            } else { return start; }
-        } elif (c == 123) {
-            # JSX expr child — byte-balance
-            var bd2 = 1;
-            p = p + 1;
-            while (p < src_len && bd2 > 0) {
-                var bc2 = load8(src + p);
-                if (bc2 == 123) { bd2 = bd2 + 1; }
-                elif (bc2 == 125) { bd2 = bd2 - 1; }
-                p = p + 1;
-            }
-        } elif (c == 125) {
-            # Stray `}` at JSX-text depth — we are NOT inside JSX
-            # (the `<TAG>` was a TS generic param like
-            # `Foo<HTMLParagraphElement>`; its `}` belongs to the
-            # surrounding TS expression, not JSX content). Bail so
-            # the caller falls through to plain char-walk.
-            return start;
-        } else { p = p + 1; }
+        if (c == q) { return p + 1; }
+        if (lines == 0) {
+            if (c == 10) { return 0 - 1; }
+            if (c == 92) { p = p + 1; }
+        }
+        p = p + 1;
+    }
+    return 0 - 1;
+}
+
+# The regular expression that begins at `p`; its flags are a name behind it.
+fn TS_JSX_REGEX(src, src_len, p): i64 {
+    var class = 0;
+    p = p + 1;
+    while (p < src_len) {
+        var c = load8(src + p);
+        if (c == 10) { return 0 - 1; }
+        if (c == 47 && class == 0) { return p + 1; }
+        if (c == 91) { class = 1; }
+        if (c == 93) { class = 0; }
+        if (c == 92) { p = p + 1; }
+        p = p + 1;
+    }
+    return 0 - 1;
+}
+
+# The template that begins at `p`.
+fn TS_JSX_TEMPLATE(src, src_len, p): i64 {
+    p = p + 1;
+    while (p >= 0 && p < src_len) {
+        var c = load8(src + p);
+        if (c == 96) { return p + 1; }
+        if (c == 36 && TS_PEEK_CHAR(src, src_len, p, 1) == 123) { p = TS_JSX_BRACES(src, src_len, p + 2); }
+        elif (c == 92) { p = p + 2; }
+        else { p = p + 1; }
+    }
+    return 0 - 1;
+}
+
+# The comment that begins at `p`, or `p` when a `/` alone does.
+fn TS_JSX_COMMENT(src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 == 47) {
+        while (p < src_len && load8(src + p) != 10) { p = p + 1; }
+    } elif (c1 == 42) {
+        p = p + 2;
+        while (p < src_len && (load8(src + p) != 42 || TS_PEEK_CHAR(src, src_len, p, 1) != 47)) { p = p + 1; }
+        p = p + 2;
     }
     return p;
+}
+
+# 1 when the word at `p`, of `n` bytes, ends a value: a name, a number, `this`; not `return`.
+fn TS_JSX_WORD_ENDS_VALUE(src, p, n): i64 {
+    if (load8(src + p - 1) == 46) { return 1; }                      # `o.return`
+    var w = TS_KW_LOOKUP(src, p, n);
+    if (w == TS_TOK_KW_THIS || w == TS_TOK_KW_SUPER || w == TS_TOK_KW_NULL) { return 1; }
+    if (w == TS_TOK_KW_TRUE || w == TS_TOK_KW_FALSE) { return 1; }
+    return 1 - TS_IS_RESERVED_KW(w);
+}
+
+# The code from `p` to the `}` that ends it.
+fn TS_JSX_CODE(src, src_len, p): i64 {
+    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }
+    var value = 0;                 # 1 when a value ends here: a `/` divides then, and a `<` compares
+    while (p >= 0 && p < src_len) {
+        var c = load8(src + p);
+        var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+        var at = p;
+        if (c == 125) { return p + 1; }
+        if (c == 47) { p = TS_JSX_COMMENT(src, src_len, p); }
+        if (p == at) {
+            var was = value;
+            value = 0;
+            if (c == 123) { p = TS_JSX_BRACES(src, src_len, p + 1); value = 1; }
+            elif (c == 34 || c == 39) { p = TS_JSX_STRING(src, src_len, p, 0); value = 1; }
+            elif (c == 96) { p = TS_JSX_TEMPLATE(src, src_len, p); value = 1; }
+            elif (c == 47 && was == 0) { p = TS_JSX_REGEX(src, src_len, p); value = 1; }
+            elif (c == 60 && was == 0 && TS_JSX_IS_GENERIC(src, src_len, p) == 0) { p = TS_JSX_END(src, src_len, p); value = 1; }
+            elif (TS_ISIDPART(c) == 1) {
+                p = TS_SCAN_IDENT(src, src_len, p);
+                value = TS_JSX_WORD_ENDS_VALUE(src, at, p - at);
+            }
+            else {
+                p = p + 1;
+                if (c == 41 || c == 93) { value = 1; }
+                if (c <= 32 || c == 33) { value = was; }             # a blank; `x!`
+                if (c1 == c) { if (c == 43 || c == 45) { p = p + 1; value = 1; } }
+            }
+        }
+    }
+    return 0 - 1;
+}
+
+# 1 when the `<` at `p` begins type parameters where JSX could stand, by TypeScript's rule for a .tsx file (`<T,`
+# and `<T extends U`), or is an operator.
+fn TS_JSX_IS_GENERIC(src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 == 62) { return 0; }
+    if (TS_ISIDSTART(c1) == 0) { return 1; }
+    p = TS_JSX_BLANKS(src, src_len, TS_LEX_JSX_SCAN_NAME(src, src_len, p + 1));
+    if (TS_PEEK_CHAR(src, src_len, p, 0) == 44) { return 1; }
+    if (p + 8 >= src_len) { return 0; }
+    if (_ts_memeq(src + p, "extends", 7) == 0 || TS_ISIDPART(load8(src + p + 7)) == 1) { return 0; }
+    var c = TS_PEEK_CHAR(src, src_len, TS_JSX_BLANKS(src, src_len, p + 7), 0);
+    if (c == 61 || c == 62 || c == 47) { return 0; }                 # an attribute of that name
+    return 1;
+}
+
+# Past blanks and comments.
+fn TS_JSX_BLANKS(src, src_len, p): i64 {
+    var from = 0 - 1;
+    while (p < src_len && p != from) {
+        from = p;
+        if (load8(src + p) <= 32) { p = p + 1; }
+        elif (load8(src + p) == 47) { p = TS_JSX_COMMENT(src, src_len, p); }
+    }
+    return p;
+}
+
+# The `{ }` whose code begins at `p`. Where that cannot be read, its braces are counted: a type in it may look like
+# a tag (`(f: <T>(x: T) => T) => ..`).
+fn TS_JSX_BRACES(src, src_len, p): i64 {
+    var end = TS_JSX_CODE(src, src_len, p);
+    if (end >= 0 || _ts_jsx_deep == 1) { return end; }
+    var depth = 1;
+    while (p < src_len && depth > 0) {
+        var c = load8(src + p);
+        if (c == 123) { depth = depth + 1; }
+        if (c == 125) { depth = depth - 1; }
+        p = p + 1;
+    }
+    if (depth > 0) { return 0 - 1; }
+    return p;
+}
+
+# The element or the fragment whose `<` is at `p`. `<T>(x: T) => x` in front of a `"</b>"` is no element: where a `(`
+# follows the tag, past blanks or a line break too, only an end tag of its own name ends it.
+var _ts_jsx_deep = 0;          # 1 when the walk gave up: TS_LEX refuses the file
+fn TS_JSX_END(src, src_len, p): i64 {
+    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }
+    var name = p + 1;
+    var len = 0;
+    if (TS_PEEK_CHAR(src, src_len, p, 1) == 62) { p = p + 2; }
+    else {
+        p = TS_LEX_JSX_SCAN_NAME(src, src_len, name);
+        len = p - name;
+        var in_tag = 1;
+        while (in_tag == 1) {
+            p = TS_JSX_BLANKS(src, src_len, p);
+            if (p >= src_len) { return 0 - 1; }
+            var t = load8(src + p);
+            if (t == 62) { in_tag = 0; p = p + 1; }
+            elif (t == 47) {
+                if (TS_PEEK_CHAR(src, src_len, p, 1) != 62) { return 0 - 1; }
+                return p + 2;
+            }
+            elif (t == 34 || t == 39) { p = TS_JSX_STRING(src, src_len, p, 1); }
+            elif (t == 123) { p = TS_JSX_BRACES(src, src_len, p + 1); }
+            elif (t == 60) { p = TS_JSX_CHILD(src, src_len, p); }
+            elif (t == 61) { p = p + 1; }
+            elif (TS_ISIDSTART(t) == 1) { p = TS_LEX_JSX_SCAN_NAME(src, src_len, p); }
+            else { return 0 - 1; }
+            if (p < 0) { return 0 - 1; }
+        }
+        if (TS_PEEK_CHAR(src, src_len, TS_JSX_BLANKS(src, src_len, p), 0) != 40) { len = 0; }
+    }
+    while (p >= 0 && p < src_len) {
+        var c = load8(src + p);
+        if (c == 125) { return 0 - 1; }      # no text holds one: this `<` began type arguments
+        if (c == 60 && TS_PEEK_CHAR(src, src_len, p, 1) == 47) {
+            p = TS_JSX_BLANKS(src, src_len, p + 2);
+            if (p + len >= src_len) { return 0 - 1; }
+            if (_ts_memeq(src + p, src + name, len) == 0) { return 0 - 1; }
+            while (p < src_len && load8(src + p) != 62) { p = p + 1; }
+            if (p >= src_len) { return 0 - 1; }
+            return p + 1;
+        }
+        if (c == 60) { p = TS_JSX_CHILD(src, src_len, p); }
+        elif (c == 123) { p = TS_JSX_BRACES(src, src_len, p + 1); }
+        else { p = p + 1; }
+    }
+    return 0 - 1;
+}
+
+# The `<` at `p` where only an element can stand.
+fn TS_JSX_CHILD(src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 != 62) { if (TS_ISIDSTART(c1) == 0) { return 0 - 1; } }
+    return TS_JSX_END(src, src_len, p);
 }
 
 # Skip whitespace + line/block comments inside a JSX tag.
@@ -1395,35 +1639,13 @@ fn TS_LEX_JSX_BYTE_SKIP(src, src_len, start): i64 {
 #     // eslint-disable-next-line foo
 #     autoFocus />
 fn TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, start): i64 {
+    var end = TS_JSX_BLANKS(src, src_len, start);
     var p = start;
-    while (p < src_len) {
-        var c = load8(src + p);
-        if (c == 32 || c == 9 || c == 13) { p = p + 1; }
-        elif (c == 10) { TS_INCLINE(ts_base); p = p + 1; }
-        elif (c == 47 && p + 1 < src_len) {
-            var n2 = load8(src + p + 1);
-            if (n2 == 47) {
-                # `//` line comment — skip to LF or EOF
-                p = p + 2;
-                while (p < src_len && load8(src + p) != 10) { p = p + 1; }
-            } elif (n2 == 42) {
-                # `/* ... */` block comment
-                p = p + 2;
-                var done_c = 0;
-                while (done_c == 0 && p < src_len) {
-                    if (load8(src + p) == 42 && p + 1 < src_len && load8(src + p + 1) == 47) {
-                        p = p + 2;
-                        done_c = 1;
-                    } else {
-                        if (load8(src + p) == 10) { TS_INCLINE(ts_base); }
-                        p = p + 1;
-                    }
-                }
-            } else { return p; }
-        }
-        else { return p; }
+    while (p < end && p < src_len) {
+        if (load8(src + p) == 10) { TS_INCLINE(ts_base); }
+        p = p + 1;
     }
-    return p;
+    return end;
 }
 
 # ================================================================
@@ -1442,6 +1664,23 @@ fn TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, start): i64 {
 # Markers 4/5 are dispatched at TS_LEX's main-loop top (alongside
 # template body 0/1). Marker 8 is handled by the existing
 # `{`/`}` operators (JSX_EXPR_CLOSE on matching `}`).
+
+# The `<` at `p` begins an element or a fragment: emit what opens it, push its mode and return the byte after it.
+# `p` when it begins neither.
+fn TS_LEX_JSX_OPEN(ts_base, src, src_len, p): i64 {
+    var c1 = TS_PEEK_CHAR(src, src_len, p, 1);
+    if (c1 == 62) {
+        TS_ADDTOK(ts_base, TS_TOK_JSX_FRAGMENT_OPEN, 0);
+        TS_TEMPLATE_PUSH(ts_base, 5);
+        return p + 2;
+    }
+    if (TS_ISIDSTART(c1) == 0) { return p; }
+    TS_ADDTOK(ts_base, TS_TOK_JSX_OPEN_START, 0);
+    var end = TS_LEX_JSX_SCAN_NAME(src, src_len, p + 1);
+    TS_ADDTOK(ts_base, TS_TOK_JSX_TAG_NAME, TS_PACK_SPAN(p + 1, end - p - 1));
+    TS_TEMPLATE_PUSH(ts_base, 4);
+    return end;
+}
 
 # Mode 4 (JSX_TAG) — emits one attr / transition per call.
 # Caller has cursor positioned somewhere inside the open or close tag
@@ -1478,38 +1717,33 @@ fn TS_LEX_JSX_TAG(ts_base, src, src_len, p): i64 {
         var an_s = p;
         var an_e = TS_LEX_JSX_SCAN_NAME(src, src_len, p);
         TS_ADDTOK(ts_base, TS_TOK_JSX_ATTR_NAME, TS_PACK_SPAN(an_s, an_e - an_s));
-        p = an_e;
+        p = TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, an_e);
         if (p < src_len && load8(src + p) == 61) {
-            # `=value`
-            p = p + 1;
+            # `=value`, with blanks around the `=` or none
+            p = TS_LEX_JSX_SKIP_WS(ts_base, src, src_len, p + 1);
             if (p >= src_len) { TS_SETERR(ts_base, 14); return 0 - 1; }
             var av = load8(src + p);
-            if (av == 34) {
+            if (av == 34 || av == 39) {
+                # JSX has no escapes: the next such quote ends the string, a backslash before it or not.
                 var avs = p + 1;
-                p = p + 1;
-                while (p < src_len && load8(src + p) != 34) {
-                    if (load8(src + p) == 92 && p + 1 < src_len) { p = p + 1; }
+                p = avs;
+                while (p < src_len && load8(src + p) != av) {
+                    if (load8(src + p) == 10) { TS_INCLINE(ts_base); }
                     p = p + 1;
                 }
                 if (p >= src_len) { TS_SETERR(ts_base, 14); return 0 - 1; }
                 TS_ADDTOK(ts_base, TS_TOK_JSX_ATTR_VALUE_STRING, TS_PACK_SPAN(avs, p - avs));
                 return p + 1;
             }
-            if (av == 39) {
-                var avs2 = p + 1;
-                p = p + 1;
-                while (p < src_len && load8(src + p) != 39) {
-                    if (load8(src + p) == 92 && p + 1 < src_len) { p = p + 1; }
-                    p = p + 1;
-                }
-                if (p >= src_len) { TS_SETERR(ts_base, 14); return 0 - 1; }
-                TS_ADDTOK(ts_base, TS_TOK_JSX_ATTR_VALUE_STRING, TS_PACK_SPAN(avs2, p - avs2));
-                return p + 1;
-            }
             if (av == 123) {
-                TS_ADDTOK(ts_base, TS_TOK_JSX_EXPR_OPEN, 0);
+                # An attribute's own `{` has a span, so `a {...p}` is told from `a={p}`.
+                TS_ADDTOK(ts_base, TS_TOK_JSX_EXPR_OPEN, TS_PACK_SPAN(p, 1));
                 TS_TEMPLATE_PUSH(ts_base, 8);
                 return p + 1;
+            }
+            if (av == 60) {                  # `a=<b/>`
+                var el = TS_LEX_JSX_OPEN(ts_base, src, src_len, p);
+                if (el > p) { return el; }
             }
             TS_SETERR(ts_base, 14);
             return 0 - 1;
@@ -1564,22 +1798,8 @@ fn TS_LEX_JSX_TEXT(ts_base, src, src_len, p): i64 {
                 TS_TEMPLATE_POP(ts_base);
                 return p + 1;
             }
-            if (c1 == 62) {
-                # nested `<>` fragment
-                TS_ADDTOK(ts_base, TS_TOK_JSX_FRAGMENT_OPEN, 0);
-                TS_TEMPLATE_PUSH(ts_base, 5);
-                return p + 2;
-            }
-            if (TS_ISIDSTART(c1) == 1) {
-                # nested `<TAG` element
-                TS_ADDTOK(ts_base, TS_TOK_JSX_OPEN_START, 0);
-                p = p + 1;
-                var tn_s = p;
-                var tn_e = TS_LEX_JSX_SCAN_NAME(src, src_len, p);
-                TS_ADDTOK(ts_base, TS_TOK_JSX_TAG_NAME, TS_PACK_SPAN(tn_s, tn_e - tn_s));
-                TS_TEMPLATE_PUSH(ts_base, 4);
-                return tn_e;
-            }
+            var el = TS_LEX_JSX_OPEN(ts_base, src, src_len, p);
+            if (el > p) { return el; }
             TS_SETERR(ts_base, 18);
             return 0 - 1;
         }
@@ -1601,42 +1821,31 @@ fn TS_LEX_JSX_TEXT(ts_base, src, src_len, p): i64 {
 # expressions) is driven by the main TS_LEX loop dispatching to
 # TS_LEX_JSX_TAG / TS_LEX_JSX_TEXT based on stack top.
 #
-# Performs the generic-arrow disambig + a pre-flight BYTE_SKIP balance
-# check before any emission (mode-driven dispatch cannot easily roll
-# back leaked tokens across multiple mode pushes).
+# TS_JSX_END walks the bytes first: a `<` that begins no JSX is an operator's, and tokens cannot be taken back.
+# `start` when it is none.
 fn TS_LEX_JSX(ts_base, src, src_len, start): i64 {
-    if (start + 1 >= src_len) { return start; }
-    var n = load8(src + start + 1);
-    var ok = 0;
-    if (n == 47) { ok = 1; }
-    elif (n == 62) { ok = 1; }
-    elif (TS_ISIDSTART(n) == 1) { ok = 1; }
-    if (ok == 0) { return start; }
+    if (start > _ts_jsx_last) { return start; }
+    if (TS_JSX_IS_GENERIC(src, src_len, start) == 1) { return start; }
+    if (TS_JSX_END(src, src_len, start) < 0) { return start; }
+    return TS_LEX_JSX_OPEN(ts_base, src, src_len, start);
+}
 
-    # Pre-flight balance check via BYTE_SKIP. Catches both generic
-    # arrows (`<T>(args)` — never has matching `</T>` close) and
-    # malformed JSX, while accepting real JSX with text starting with
-    # `(` (which the old post-`>` `(` heuristic incorrectly bailed
-    # on, e.g., `<span>(optional)</span>`).
-    var endpos = TS_LEX_JSX_BYTE_SKIP(src, src_len, start);
-    if (endpos == start) { return start; }
-
-    # Pre-flight passed — emit entry + push mode.
-    if (n == 62) {
-        TS_ADDTOK(ts_base, TS_TOK_JSX_FRAGMENT_OPEN, 0);
-        TS_TEMPLATE_PUSH(ts_base, 5);
-        return start + 2;
+# The offset of the source's last `</` or `/>`, or -1. No element begins behind it: a file with no JSX is not walked
+# to its end once more for each `<T>(..) =>` in it.
+var _ts_jsx_last = 0 - 1;
+fn TS_JSX_FIND_LAST(src, src_len): i64 {
+    var p = src_len - 1;
+    while (p > 0) {
+        if (load8(src + p) == 47 && load8(src + p - 1) == 60) { return p; }
+        if (load8(src + p) == 62 && load8(src + p - 1) == 47) { return p; }
+        p = p - 1;
     }
-    if (n == 47) { return start; }
-    TS_ADDTOK(ts_base, TS_TOK_JSX_OPEN_START, 0);
-    var p = start + 1;
-    var tn_e = TS_LEX_JSX_SCAN_NAME(src, src_len, p);
-    TS_ADDTOK(ts_base, TS_TOK_JSX_TAG_NAME, TS_PACK_SPAN(p, tn_e - p));
-    TS_TEMPLATE_PUSH(ts_base, 4);
-    return tn_e;
+    return 0 - 1;
 }
 
 fn TS_LEX(ts_base, src, src_len): i64 {
+    _ts_jsx_last = TS_JSX_FIND_LAST(src, src_len);
+    _ts_jsx_deep = 0;
     # Initialize lexer state
     TS_SPOS(ts_base, 0);
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_LINE, 1);
@@ -1644,6 +1853,8 @@ fn TS_LEX(ts_base, src, src_len): i64 {
     TS_SETERR(ts_base, 0);
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_LAST_TOK_CLASS, 0);
     store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TEMPLATE_DEPTH, 0);
+    store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, 1);
+    store64(ts_base + TS_LEX_STATE_OFF + TS_LS_PREV_END_LINE, 1);
 
     var p = 0;
 
@@ -1671,6 +1882,9 @@ fn TS_LEX(ts_base, src, src_len): i64 {
     }
 
     while (p < src_len) {
+        store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, TS_GLINE(ts_base));
+        # The next entry past the mode stack would be the lexer's own position and line.
+        if (TS_TEMPLATE_DEPTH(ts_base) >= 8190 || _ts_jsx_deep == 1) { TS_SETERR(ts_base, 21); return 0 - 1; }
         # ─── Template body mode (P1.4) ─────────────────────────────
         # If the template stack has a 0/1 (template-body) slot at
         # top, the next chunk to lex is template content (between
@@ -1711,8 +1925,8 @@ fn TS_LEX(ts_base, src, src_len): i64 {
                 p = id_end;
             }
 
-            # ─── Integer literal ──────────────────────────────────────
-            elif (TS_ISDIGIT(c) == 1) {
+            # ─── Number literal ───────────────────────────────────────
+            elif (TS_BEGINS_NUMBER(src, src_len, p) == 1) {
                 var int_end = TS_EMIT_INT(ts_base, src, src_len, p);
                 if (int_end < 0) { return 0 - 1; }
                 p = int_end;
@@ -1841,7 +2055,10 @@ fn TS_LEX(ts_base, src, src_len): i64 {
     }
 
     # Emit EOF terminator
+    store64(ts_base + TS_LEX_STATE_OFF + TS_LS_TOK_LINE0, TS_GLINE(ts_base));
     TS_ADDTOK(ts_base, TS_TOK_EOF, 0);
+    # A token past the table's end was left out, and nobody asked: the file was cut there, exit 0. CHANGELOG [6.8.4]
+    if (TS_GETERR(ts_base) != 0) { return 0 - 1; }
     return TS_GTCNT(ts_base);
 }
 

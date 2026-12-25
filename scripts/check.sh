@@ -2267,6 +2267,15 @@ _chk_gate "$ROOT/tests/gates/codegen/aarch64_stack_shuttle_peepholes.sh"
 # written — exercised through a scratch compiler built from this tree with a 4 MiB cap.
 _chk_gate "$ROOT/tests/gates/toolchain/emit_js_size_caps.sh"
 
+# 6.8.4: `cycc --emit-js` writes every token that is not a type's, or refuses the file by its name and line. A name
+# spelled like a keyword came out as nothing (`p.finally(1)` as `p.(1)`), and so did `static`, `get`, a label, an enum;
+# a JSX text lost the blanks at its ends; all at exit 0. The rows of the three filings word for word, the keywords in
+# every place of a name, the refusals by their line, and the fixtures byte for byte. Its mutants are in its header.
+_chk_gate "$ROOT/tests/gates/toolchain/emit_js_rows.sh"
+
+# 6.8.4: the JavaScript of those fixtures runs under node and prints what the TypeScript means. Exit 77 without node.
+_chk_gate "$ROOT/tests/gates/toolchain/emit_js_runs_under_node.sh"
+
 # 6.6.6: the CHECK DRIVER's own children are bounded, and none outlives the runner. Every
 # fork site in programs/checks/ and lib/regression.cyr was fork + execve + BLOCKING waitpid
 # with no deadline and no death signal, so one spinning .tcyr hung check.sh itself (measured

@@ -105,7 +105,7 @@ if (_ts_parse_only_mode == 1) {
         # 0x100000, inside the token-TYPE table, so it printed 0 for every error.
         # CHANGELOG [6.7.17]
         var _tp_cur = load64(_ts_base + TS_PARSE_STATE_OFF + TS_PS_TOK_IDX);
-        var _tp_line = load64(_ts_base + TS_TOK_LINES_OFF + _tp_cur * 8);
+        var _tp_line = TS_PEEKLINE(_ts_base, _tp_cur);
         var _tp_type = load64(_ts_base + TS_TOK_TYPES_OFF + _tp_cur * 8);
         syscall(SYS_WRITE, 2, "ts parse error: code=", 21);
         _emit_decimal(_tp_err);
@@ -137,13 +137,11 @@ if (_ts_emit_js_mode == 1) {
     }
     var _ej_lex_n = TS_LEX(_ts_base, S + _SRCB, bl);
     if (_ej_lex_n < 0) {
-        syscall(SYS_WRITE, 2, "ts lex error before emit\n", 25);
-        syscall(SYS_EXIT, 1);
+        syscall(SYS_EXIT, TS_JS_REFUSE_LEX(_ts_base));
     }
     var _ej_parse_n = TS_PARSE(_ts_base);
     if (_ej_parse_n < 0) {
-        syscall(SYS_WRITE, 2, "ts parse error before emit\n", 27);
-        syscall(SYS_EXIT, 1);
+        syscall(SYS_EXIT, TS_JS_REFUSE_PARSE(_ts_base, S + _SRCB));
     }
     var _ej_rc = TS_JS_EMIT(_ts_base, S + _SRCB);
     syscall(SYS_EXIT, _ej_rc);

@@ -1,0 +1,7 @@
+1 1 2 5 t 3 4 [ 6, 7 ]
+3 1 [ 'x', 'y', 'type', 'own', 'later' ]
+base 4 4
+4 n [ 4 ] 9
+base 5 5
+base 6 6
+[ 'id', 'name', 'inner', 'own' ] 6 [ 'id' ] Quoted { of: 8 }

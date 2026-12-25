@@ -14189,7 +14189,9 @@ cyrius check --target=js app.tsx        # the same front end's verdict, no file 
 
 ### Type Stripping
 
-The emitter walks the parsed AST and removes all TypeScript syntax:
+The JavaScript is the source's own tokens in their order, less the ones that belong to types. Three things
+have no JavaScript of their own and are written as TypeScript writes them: enums, parameter properties and
+JSX, each in its section below. What is neither written nor a type refuses the file (*What Is Refused*):
 
 ```typescript
 // Input TypeScript
@@ -14214,9 +14216,156 @@ function process(c, f) {
 }
 ```
 
-Strips: interfaces, type aliases, parameter/return/binding type annotations, `as T`
-type casts, `x!` non-null assertions, generic type arguments (`<T, U>`), and optional
-`?` markers.
+Strips: interfaces, type aliases, parameter/return/binding type annotations, `as T` and
+`satisfies T`, `x!` non-null assertions, type parameters and type arguments (`f<T>(x)`,
+`new Map<K, V>`, `f<T>`), optional `?` markers, `implements`, the member modifiers `public`,
+`private`, `protected`, `readonly` and `override`, overload signatures, abstract members, a
+namespace that holds types alone, TypeScript's `this` parameter, `import type`, `export type`, and
+everything `declare`d.
+
+Where an assertion held its operand together, parentheses do: `a + b as number * c` means `(a + b) * c`, and is
+written so.
+
+Written as they stand: every statement and expression of JavaScript but those listed under *What Is
+Refused*, among them generators, `async` and `for await`, labels, getters, setters, `static` and computed
+members, `extends` of any expression, class fields, big integers, `import()`, `import.meta`, `new.target`,
+optional chaining, the assignments `??=`, `||=`, `&&=`, and import attributes.
+
+### Enums
+
+An enum is written as the object TypeScript builds (since 6.8.4):
+
+```typescript
+// Input TypeScript
+const base = 8;
+enum Mode { Read = 1, Write, Both = Read | Write, Next = base, Name = "mode" }
+```
+
+```javascript
+// Emitted JavaScript
+const base = 8;
+var Mode;
+(function (Mode) {
+  Mode[Mode["Read"] = 1] = "Read";
+  Mode[Mode["Write"] = 2] = "Write";
+  Mode[Mode["Both"] = Mode.Read | Mode.Write] = "Both";
+  Mode[Mode["Next"] = base] = "Next";
+  Mode["Name"] = "mode";
+})(Mode || (Mode = {}));
+```
+
+- A member whose value is a number has a reverse entry (`Mode[1]` is `"Read"`), a string member has none. So the
+  emitter has to know which of the two a value is. It reads literals, operators, members, and the variables and
+  enums of the same file; a call or a property is a number, by TypeScript's own rule. A name that is imported, or
+  that may be a local one, is refused.
+- Enums of one name in one block are one enum. Inside a block the variable is a `let`.
+- A `const enum` is the same object, written first in its block: its members may be used above it, as in
+  TypeScript, which writes the values into the uses. Its values are constants of its own or of a `const enum` above it.
+
+### Parameter Properties
+
+A constructor's parameter with `public`, `private`, `protected`, `readonly` or `override` declares a field and sets it
+(since 6.8.4):
+
+```typescript
+// Input TypeScript
+class Account extends Base {
+    total = 0;
+    constructor(id: number, private owner: string, readonly rate = 2) { super(id); this.open(); }
+}
+```
+
+```javascript
+// Emitted JavaScript
+class Account extends Base {
+  owner;
+  rate;
+  total = 0;
+  constructor(id, owner, rate = 2) {
+    super(id);
+    this.owner = owner;
+    this.rate = rate;
+    this.open();
+  }
+}
+```
+
+- The fields are JavaScript's own, as TypeScript writes them for ES2022 and later: `total = 0` runs before the
+  constructor's body. So a field's value cannot read a parameter property (`total = this.rate`): TypeScript refuses
+  that for ES2022, and the emitter refuses it. An arrow function that reads it later is written. A method that a
+  field's value calls finds the property still `undefined`.
+- In a class that extends another, the properties are set behind `super(...)`. The call has to be a statement of the
+  constructor's own body, not one inside an `if`, a `try` or another expression.
+
+### What Is Refused
+
+Every token that is not a type's is written, or the file is refused: exit 1, nothing on stdout,
+and one line that names the construct and where it stands. These have no JavaScript here:
+
+| Construct | Refused as |
+|---|---|
+| `enum E { A = imported }` | `an enum member whose value is not known to be a number or a string is not supported` |
+| `enum E { A = "a", B }` | `an enum member with no value after a string or a computed one is not supported` |
+| `enum E { A = f(() => 1) }` | ``a function, `this`, `await` or `yield` in an enum member's value is not supported`` |
+| `enum E { __proto__ }` | ``an enum member named `__proto__`, `NaN` or `Infinity` is not supported`` |
+| `if (a) enum E { A }` | `an enum that stands in no block is not supported` |
+| `const enum E { A = f() }` | ``a `const enum` member whose value is not a constant here is not supported`` |
+| `case 1: const enum E { A }` | ``a `const enum` in a `case` is not supported`` |
+| `if (a) { super(x); }` beside a `private x` | ``a parameter property where `super(...)` is not a statement of the constructor's own is not supported`` |
+| `a = this.x;` beside a `private x` | `a field's value that reads a parameter property of its class is not supported` |
+| `f(private x) {}` | `a parameter property outside a constructor is not supported` |
+| `constructor(private x);` with no body | `a parameter property of a constructor with no body is not supported` |
+| `constructor(private { a })`, `private ...a` | `a parameter property that is a pattern or a rest parameter is not supported` |
+| `constructor(private constructor)` | ``a parameter property named `constructor` is not supported`` |
+| `constructor(static x)` | `` `static`, `async`, `abstract` or `declare` on a parameter is not supported`` |
+| `constructor(this: T)` | ``a `this` parameter in a constructor is not supported`` |
+| `constructor() {}` twice in a class | `a second constructor is not supported` |
+| `const a;`, `let { b };`, also in `for (…; …; …)` | ``a `const` or a pattern with no value is not supported`` |
+| `for (const x = 1 of xs)` | ``a `for..of` or a `for..in` whose variable has a value is not supported`` |
+| `let let = 1` | ``a `let` or a `const` named `let` is not supported`` |
+| `constructor;`, `get constructor() {}` in a class | ``a field or an accessor named `constructor` is not supported`` |
+| `static prototype = 1` | ``a static member named `prototype` is not supported`` |
+| `if (a) let b;`, `while (a) class B {}`, `l: function* f() {}` | `a declaration that stands in no block is not supported` |
+| `if (a) import "m";`, `{ export { a }; }` | ``an `import` or an `export` inside a block or another statement is not supported`` |
+| `namespace N { export const a = 1; }` | `a namespace that holds values is not supported` |
+| `declare const enum E { A }` | ``a `declare const enum` is not supported`` |
+| `@dec class C {}` | `a decorator is not supported` |
+| `#p`, in a class or after a `.` | `a private name is not supported` |
+| `static { … }` | `a static block is not supported` |
+| `` tag`text` `` | `a tagged template is not supported` |
+| `f<T> / b` | `a division after type arguments is not supported` |
+| `<p>&foo;</p>`, `&#x110000;` | ``the character reference `&foo;` is not supported`` |
+
+```sh
+$ printf '%s\n' 'let a;' '@dec class C {}' | cycc --emit-js
+error: --emit-js: line 2: a decorator is not supported; nothing written
+```
+
+Anything else the front end does not read is refused by the token it stops at: `cannot parse ','
+here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
+
+- the comma operator (`a = 1, b = 2;`, also in `for (…; …; i++, j--)`), two variables in a `for`'s first
+  clause, an empty place in an array literal (`[1, , 2]`), a default in an assignment's object pattern
+  (`({ a = 1 } = o)`), `debugger`, `using`
+- the assertion `<T>x` (write `x as T`), an index signature in a class, `accessor`
+- `import x = …`, `export =`, `export as namespace`, `export type * from`, `import defer`, and strings as names in
+  import and export lists
+- a name with a letter outside a–z, A–Z, `_`, `$` and the digits, and a regular expression that begins a
+  statement behind a `)` or a `}`
+- type arguments on a JSX tag (`<List<T> />`)
+- a constraint on an inferred type (`A extends (infer U extends string)[] ? U : never`)
+
+A few of them end in the lexer, which names the line and a number (`line 1: ts lex error, code 11`).
+
+Also refused by the token, for no JavaScript engine would load them: a reserved word as a variable's name
+(`function f(delete)`, and in a class `static`, `let` and the others strict code reserves), a value given to what holds
+none (`f() = 1`, `f()++`), a rest parameter that is not the last, `-a ** b`, and an arrow function or a `yield` where an
+operand has to stand (`a || () => {}`, `() => {} as T`; put it in parentheses). The emitter does not look for every
+such error: `let a, a;` and `get a(b) {}` are written as they stand.
+
+Before 6.8.4 the emitter left out what it had no text for and exited 0: `static foo() {}` came out
+as `foo() {}`, a getter as a method, `class D extends B` with no base, an enum as nothing. Pinned by
+`tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
 
 ### JSX Lowering
 
@@ -14241,12 +14390,29 @@ function NoteRow({ id, body }) {
 }
 ```
 
-Tag lowering: uppercase names become component identifiers (`<MyComp />`
-→ `MyComp(...)`); lowercase names become quoted HTML strings (`<div />` →
-`"div"`). Attributes become object keys — valid JS identifiers bare, others
-quoted (`className` bare, `data-id` quoted). `{expr}` values inlined, spreads
-(`{...obj}`) passed through. `{expr}` children inlined; whitespace-only JSX
-text dropped. Self-closing handled.
+Tag lowering follows TypeScript: a name that begins with a–z or holds a `-` is an element's, a string
+(`<div />` → `"div"`, `<my-tag />` → `"my-tag"`), and so is `<svg:a />`; any other name is a value
+(`<MyComp />` → `h(MyComp, null)`), and so are a member and `this`, whatever they begin with
+(`<menu.Item />` → `h(menu.Item, null)`; a string before 6.8.4).
+
+Attributes become object keys — valid JS identifiers bare, others quoted (`className` bare, `data-id`
+quoted). `{expr}` values inlined, spreads
+(`{...obj}`) passed through; an attribute's value may be an element (`icon=<b />`). `{expr}` children
+inlined, `{...list}` spread. Self-closing handled.
+
+Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
+
+| Source | Child |
+|---|---|
+| `<p>Hi {name}</p>`, `<p>{a} {b}</p>` | `"Hi "`, `" "`: on one line every blank is text |
+| a line break in the text | the blanks around it go, one space joins the lines, and a line of blanks alone goes |
+| `&amp;`, `&copy;`, `&#65;`, `&#x1F600;` | the character: the names of HTML 4 and `&apos;`, and any number |
+| `&foo;` | the file is refused: ``the character reference `&foo;` is not supported`` |
+
+An attribute's string has the same character references. It has no escapes (`title="a\n"` holds a
+backslash) and may hold a line break. A `&` that begins no reference is itself. Before 6.8.4 both ends of
+every text were trimmed (`Hi {name}` read "HiAnn"), the lines of a text kept their indentation, and a
+reference was written as its source, at exit 0. See CHANGELOG [6.8.4].
 
 ### Standalone Hyperscript Runtime
 
@@ -14305,6 +14471,35 @@ import { setup } from "./util";
 since they have no runtime meaning. Every interface and type alias the module declares is
 pruned, however many there are — before 6.7.20 only the first 512 were recorded, so a 513th
 named in `export { … }` reached the JS and the module failed to load. See CHANGELOG [6.7.20].
+A specifier marked `type` is dropped alone: `import { type Config, setup }` gives
+`import { setup }`, and a list of nothing else gives `import "./config";`. `{ type }`,
+`{ type as q }` and `{ type as as }` name a value called `type`. Before 6.8.4 the `type` was
+dropped and the name kept.
+Import attributes (`with { type: "json" }`) stay, on an import and on a re-export (`export { a }
+from "m" with { … }`, since 6.8.4).
+
+A name the file knows only as a type — an interface, an alias, a namespace of types, or a name
+imported with `type` — is dropped from `export { … }` and from `export default` too. An import that
+is not marked `type` is kept, used or not, as under TypeScript's `verbatimModuleSyntax`: write
+`import type { Config }` for a type, or the module asks the other one for a name it does not have.
+
+### Names Spelled Like Keywords
+
+A keyword is a legal property name, and TypeScript's contextual keywords (`from`, `type`, `get`,
+`set`, `of`, `as`, `async`, `declare`, `namespace`, …) are ordinary identifiers. Both are written
+as they stand:
+
+```typescript
+promise.finally(done);
+const { from, type: kind, default: first } = Array.from(items)[0];
+import { delete as remove } from "./store.js";
+```
+
+Such a word may also name a function, a class, a parameter, a type or an interface. Where a line
+break follows it, it is the name and not the keyword (`type` + line break + `from = 1` is two
+statements), as in TypeScript. A reserved word binds nothing: `import { delete }` with no `as` is
+refused. Before 6.8.4 the emitter wrote nothing where the name was, at exit 0: `p.finally(1)` came
+out as `p.(1)`. Pinned by `tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
 
 ### String / Template Literals
 
@@ -14351,8 +14546,11 @@ unchanged`;
 
 The emitter keeps a walk-verification gate from v6.1.10: it exits non-zero
 if any node is reached twice (indicating a corrupted AST) or a list entry
-is out of range. The output is tested to round-trip through `node --check`
-(syntax validation) and a re-parse via `--parse-ts` (semantic consistency).
+is out of range. Since 6.8.4 it also takes the source's tokens one by one as it writes them,
+and refuses the file at the first one that is neither a type's nor written (see *What Is
+Refused*). That check does not see what is written in another form than the source has: the text of
+enums, parameter properties and JSX. It is held by fixtures, whose JavaScript is compared byte for byte
+(`tests/gates/toolchain/emit_js_rows.sh`) and run (`emit_js_runs_under_node.sh`, which needs node).
 
 ### Size Limits
 
@@ -14366,8 +14564,15 @@ The source `--emit-js` reads is at most 16,777,215 bytes: the emitter decodes ea
 --emit-js: the source is N bytes, over the 16777215 that 24-bit token spans address; nothing
 written`, exit 1. Before 6.7.20 a span past 16 MiB wrapped: text came from the wrong offset and a
 plain function read as `async`, at exit 0. `--lex-ts` and `--parse-ts` decode no span and keep
-the 24 MiB source cap. Pinned by `tests/gates/toolchain/emit_js_size_caps.sh`. See CHANGELOG
-[6.7.20].
+the 24 MiB source cap. See CHANGELOG [6.7.20].
+
+A file has at most 262,143 tokens (`line N: ts lex error, code 2`), and 87,381 names, literals, operators and other
+nodes, 131,072 places in lists and 8,192 items in the lists open at one time (`line N: a file with more syntax than the
+front end's tables hold is not supported`). Before 6.8.4 the tokens past the first cap were left out, and a file whose
+statement ended there was written without the rest, exit 0. What is nested has a bound too: about 8,000 elements of JSX
+or 4,000 templates in one another (`line N: ts lex error, code 21`), and otherwise what 7 MB of stack hold, some 8,000
+brackets (`line N: syntax nested this deep is not supported`); it was a crash. Pinned by
+`tests/gates/toolchain/emit_js_size_caps.sh`.
 
 ### Platform & Build Support
 

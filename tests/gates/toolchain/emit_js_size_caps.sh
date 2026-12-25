@@ -37,7 +37,31 @@
 #       span and keep the 24 MiB cap): 16,777,215 bytes ending in that tail -> whole, the fn plain
 #       and both names right (R5a); one byte more -> rc 1, nothing written, the message (R5b);
 #       the tail again past 16 MiB (the measured shape) -> refused the same way (R5c).
+#   R6  (6.8.4, met) the tables between the source and the output. A token past the 262,144th was dropped and
+#       nobody asked: a file whose statement ended right there lost what followed, exit 0. 262,143 tokens and
+#       the end are written whole (R6a), one more is refused (R6b). An import list is written as it is read, and
+#       one that passed the end of the child table went on into the parser's own state behind it: 5,000 names in
+#       front of that end are written (R6c), 8,000 across it are refused by name (R6d).
+#   R7  (6.8.4) nesting. The lexer's walk over JSX, the parser and the emitter call themselves for what is nested, and
+#       ran out of stack: SIGSEGV at 10,000 brackets or 200,000 `<a>`. The lexer's mode stack holds 8,192 entries and
+#       was not bounded: past it stand the lexer's line and position (9,000 `<a>` on one line: "line 5"). Now 2,000
+#       levels are written, and each family is refused by name and line where it does not fit.
 #
+# mutant: token_table_cuts src/frontend/ts/lex.cyr TS_LEX "    if (TS_GETERR(ts_base) != 0) { return 0 - 1; }\n" => "" -> "R6b"
+# mutant: child_table_runs_over src/frontend/ts/parse.cyr TS_AST_CHILDREN_SET "    if (at >= TS_AST_CHILDREN_CAP) { return 0 - 1; }\n" => "" -> "R6d"
+# mutant: full_table_unnamed src/backend/js/emit.cyr TS_JS_REFUSE_PARSE "if (full == 1 || full == 2) {" => "if (full < 0) {" -> "R6d"
+# mutant: mode_stack_runs_over src/frontend/ts/lex.cyr TS_LEX "if (TS_TEMPLATE_DEPTH(ts_base) >= 8190 || _ts_jsx_deep == 1) {" => "if (_ts_jsx_deep == 1) {" -> "R7 elements at 9000"
+# mutant: walk_has_no_end src/frontend/ts/lex.cyr TS_JSX_END "    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }\n" => "" -> "R7 elements at 200000"
+# mutant: braces_have_no_end src/frontend/ts/lex.cyr TS_JSX_CODE "    if (TS_IS_DEEP() == 1) { _ts_jsx_deep = 1; return 0 - 1; }\n" => "" -> "R7 braces-in-markup at 80000"
+# mutant: prefixes_have_no_end src/frontend/ts/parse.cyr TS_PARSE_UNARY "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 prefixes at 80000"
+# mutant: new_has_no_end src/frontend/ts/parse.cyr TS_PARSE_NEW "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 new at 80000"
+# mutant: types_have_no_end src/frontend/ts/parse.cyr TS_PARSE_TYPE_PRIMARY "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 types at 80000"
+# mutant: type_arguments_tried_again src/frontend/ts/parse.cyr TS_TRY_TYPE_ARGS "    if (TS_PARSE_GETERR(ts_base) == 20) { return 0 - 1; }\n" => "" -> "R7 type-arguments at 40000"
+# mutant: patterns_have_no_end src/frontend/ts/parse.cyr TS_PARSE_BINDING_PATTERN "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 patterns at 80000"
+# mutant: blocks_have_no_end src/frontend/ts/parse.cyr TS_PARSE_STMT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 blocks at 80000"
+# mutant: elements_have_no_end src/frontend/ts/parse.cyr TS_PARSE_JSX_ELEMENT "    if (TS_PARSE_DEEP(ts_base) == 1) { return 0 - 1; }\n" => "" -> "R7 elements in brackets"
+# mutant: chain_has_no_end src/backend/js/emit.cyr _TS_JS "    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, \"syntax nested this deep\"); }\n" => "" -> "R7 members at 80000"
+# mutant: calls_have_no_end src/backend/js/emit.cyr _ej_jsx "    if (TS_IS_DEEP() == 1) { return _ej_unsupported(ts_base, \"syntax nested this deep\"); }\n" => "" -> "R7 elements in a chain"
 # MUTATION LEDGER (6.7.20, each a scratch copy of src/ + this gate, build/cycc rebuilt from it):
 #   M1  `_ej` back to `if (_js_len >= 2097152) { return 0; }`            -> RED R1, R2a
 #   M2  TS_JS_EMIT's `if (_js_full == 1)` refusal deleted                -> RED R2b (rc 0, 4 MiB out)
@@ -49,10 +73,12 @@
 #   M8  the refusal one byte early (`bl > 16777214`)                     -> RED R5a
 #   Real tree -> GREEN.
 set -u
+CC=${CYCC:-}
+case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
 G=emit_js_size_caps
-CC=${CYCC:-"$R/build/cycc"}
+CC=${CC:-"$R/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL $G: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT INT TERM
@@ -229,6 +255,79 @@ for row in b c; do
     fi
 done
 rm -f "$T/r5.ts" "$T/r5.js"
+
+# ── R6 — a file that fills the token table, or the table of lists, is whole or refused ──────
+# `;class C {;;;..}`: a token each, and next to no node.
+for row in a:262138 b:262139; do
+    { printf ';class C {'; head -c "${row#*:}" /dev/zero | tr '\0' ';'; printf '}'; [ "${row%:*}" = a ] || printf '\nf();'; } > "$T/r6.ts"
+    _emit "$CC" "$T/r6.ts" r6
+    if [ "${row%:*}" = a ]; then rc=0; js='class C {
+}'; err=; else rc=1; js=; err='error: --emit-js: line 2: ts lex error, code 2; nothing written'; fi
+    if [ "$_rc" = "$rc" ] && [ "$(cat "$T/r6.js")" = "$js" ] && [ "$(cat "$T/r6.err")" = "$err" ]; then
+        _ok "R6${row%:*} — ${row#*:} lone \`;\` in a class: rc $rc${err:+, $err}"
+    else
+        _bad "R6${row%:*} — ${row#*:} lone \`;\` in a class: rc $_rc, JS '$(tr '\n' '|' < "$T/r6.js" | head -c 80)', stderr '$(head -c 160 "$T/r6.err")' (want rc $rc, '$js', '$err')"
+    fi
+done
+# Nine blocks of 7,000 empty ones take two places each of the 131,072 in the table; the names follow.
+for row in c:5000 d:8000; do
+    n=${row#*:}
+    awk -v n="$n" 'BEGIN {
+        for (b = 0; b < 9; b++) { print "{"; for (i = 0; i < 7000; i++) print "{}"; print "}" }
+        printf "import { a0"; for (i = 1; i < n; i++) printf ", a%d", i; print " } from \"m\";\nf();" }' > "$T/r6.ts"
+    _emit "$CC" "$T/r6.ts" r6
+    tail -n 2 "$T/r6.ts" > "$T/r6.want"
+    err='error: --emit-js: line 63020: a file with more syntax than the front end'"'"'s tables hold is not supported; nothing written'
+    if [ "${row%:*}" = c ] && [ "$_rc" = 0 ] && tail -n 2 "$T/r6.js" | cmp -s "$T/r6.want" -; then
+        _ok "R6c — an import of $n names in front of the table's end: rc 0, whole"
+    elif [ "${row%:*}" = d ] && [ "$_rc" = 1 ] && [ ! -s "$T/r6.js" ] && [ "$(cat "$T/r6.err")" = "$err" ]; then
+        _ok "R6d — an import of $n names across it: rc 1, nothing written, refused by name"
+    else
+        _bad "R6${row%:*} — an import of $n names: rc $_rc, $(wc -c < "$T/r6.js") bytes, stderr '$(head -c 200 "$T/r6.err")'"
+    fi
+done
+rm -f "$T"/r6.*
+
+# ── R7 — what is nested too deep is refused; no input ends the compiler by a signal ─────────
+_rep() { awk -v n="$1" -v t="$2" 'BEGIN { while (n-- > 0) printf "%s", t }'; }      # _rep N TEXT, on one line
+ulimit -c 0 2> /dev/null || :
+# label | in front | what opens a level | the innermost | what closes it | behind | how many levels | the refusal
+while IFS='|' read -r l a o m c z n w; do
+    [ -n "$l" ] || continue
+    for d in 2000 $n; do
+        { printf '\n%s' "$a"; _rep "$d" "$o"; printf '%s' "$m"; [ -z "$c" ] || _rep "$d" "$c"; printf '%s;\n' "$z"; } > "$T/r7.ts"
+        _rc=0; timeout 60 "$CC" --emit-js "$T/r7.ts" > "$T/r7.js" 2> "$T/r7.err" || _rc=$?
+        if [ "$d" = 2000 ]; then
+            if [ "$_rc" = 0 ] && [ -s "$T/r7.js" ] && [ ! -s "$T/r7.err" ]; then _ok "R7 $l at $d — rc 0, written"
+            else _bad "R7 $l at $d — rc $_rc, stderr '$(head -c 160 "$T/r7.err")' (want rc 0)"; fi
+        elif [ "$_rc" = 1 ] && [ ! -s "$T/r7.js" ] && [ "$(cat "$T/r7.err")" = "error: --emit-js: line 2: $w; nothing written" ]; then
+            _ok "R7 $l at $d — rc 1, $w"
+        else _bad "R7 $l at $d — rc $_rc, $(wc -c < "$T/r7.js") bytes, stderr '$(head -c 160 "$T/r7.err")' (want rc 1, none, 'line 2: $w')"; fi
+    done
+done <<'ROWS'
+elements|x = |<a>|t|</a>||9000 200000|ts lex error, code 21
+braces-in-markup|x = <a>{|{a:|1|}|}</a>|80000|ts lex error, code 21
+templates|x = |`${|1|}`||9000|ts lex error, code 21
+brackets|x = |(|a|)||80000|syntax nested this deep is not supported
+objects|x = |{a:|1|}||60000|syntax nested this deep is not supported
+prefixes|x = |!|a|||80000|syntax nested this deep is not supported
+new|x = |new |a|||80000|syntax nested this deep is not supported
+types|let x: |[|a|]||80000|syntax nested this deep is not supported
+type-arguments|f|<A||>|()|40000|syntax nested this deep is not supported
+patterns|let |[|a|]| = b|80000|syntax nested this deep is not supported
+blocks||{||}||80000|syntax nested this deep is not supported
+members|x = a|.b||||80000|syntax nested this deep is not supported
+ROWS
+# Two kinds of nesting that fit alone. How much of the stack they take together is the target's: written or
+# refused, and no signal.
+{ printf 'x = '; _rep 7900 '('; _rep 8180 '<a>'; _rep 8180 '</a>'; _rep 7900 ')'; printf ';\n'; } > "$T/r7a.ts"
+{ printf 'x = '; _rep 8000 '<a>'; _rep 8000 '</a>'; _rep 30000 '.b'; printf ';\n'; } > "$T/r7b.ts"
+for row in a:brackets 'b:a chain'; do
+    _rc=0; timeout 60 "$CC" --emit-js "$T/r7${row%%:*}.ts" > "$T/r7.js" 2> "$T/r7.err" || _rc=$?
+    if [ "$_rc" -le 1 ]; then _ok "R7 elements in ${row#*:} — rc $_rc"
+    else _bad "R7 elements in ${row#*:} — rc $_rc (want 0 or 1)"; fi
+done
+rm -f "$T"/r7*
 
 if [ "$fail" = 0 ]; then echo "PASS $G"; exit 0; fi
 echo "FAIL $G"

@@ -1238,7 +1238,7 @@ fn ts_lex_test_ts_lex_p43() {
     _ts_lex_p43_assert_tok(15, TS_TOK_EOF,            "EOF");
     
     # ─── generic-arrow disambig ────────────────────────────────────
-    # `<T>(x) => x` is NOT JSX. v5.7.6 BYTE_SKIP correctly rejects it
+    # `<T>(x) => x` is NOT JSX. TS_JSX_END finds no end tag
     # at lex time — main loop tokenizes as ordinary expression bytes.
     # v5.7.5 walker bailed and emitted 0 tokens; v5.7.6 emits the
     # regular tokens (LT, T, GT, LPAREN, x, RPAREN, ARROW, x).
@@ -1258,12 +1258,116 @@ fn ts_lex_test_ts_lex_p43() {
     return 0;
 }
 
+# ── keywords as names ─────────────────────────────────────
+# A keyword token keeps the span of its word (`offset << 24 | length`): it may be a name.
+fn _ts_lex_kw_span(idx) {
+    return load64(ts_base + TS_TOK_VALUES_OFF + idx * 8);
+}
+fn ts_lex_test_keyword_names() {
+    test_group("a keyword keeps its text");
+    var n = _ts_lex_p12_test_lex("p.finally(type);");
+    assert_eq(n, 8, "p . finally ( type ) ; EOF");
+    assert_eq(TS_PEEKT(ts_base, 2), TS_TOK_KW_FINALLY, "finally is still the keyword");
+    assert_eq(_ts_lex_kw_span(2), 2 * 16777216 + 7, "finally: offset 2, length 7");
+    assert_eq(_ts_lex_kw_span(4), 10 * 16777216 + 4, "type: offset 10, length 4");
+
+    test_group("a `/` after a keyword that is a name divides");
+    n = _ts_lex_p12_test_lex("p.delete / 2 / b");
+    assert_eq(TS_PEEKT(ts_base, 3), TS_TOK_SLASH, "after a member");
+    n = _ts_lex_p12_test_lex("p?.in / 2 / b");
+    assert_eq(TS_PEEKT(ts_base, 3), TS_TOK_SLASH, "after an optional member");
+    n = _ts_lex_p12_test_lex("keyof / 2 / b");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_SLASH, "after a contextual word");
+    n = _ts_lex_p12_test_lex("static / 2 / b");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_SLASH, "after a word only strict code reserves");
+    n = _ts_lex_p12_test_lex("of / 2 / b");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_SLASH, "after `of`, the name");
+    n = _ts_lex_p12_test_lex("(const x of /a/g)");
+    assert_eq(TS_PEEKT(ts_base, 4), TS_TOK_REGEX, "after a loop's `of` begins a regular expression");
+    n = _ts_lex_p12_test_lex("return /a/g");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_REGEX, "after `return` begins a regular expression");
+
+    test_group("a line break before a token");
+    n = _ts_lex_p12_test_lex("a b\nc /* x\n */ d\n");
+    assert_eq(TS_TOK_HAS(ts_base, 0, TS_TOKF_NL), 0, "none before the first");
+    assert_eq(TS_TOK_HAS(ts_base, 1, TS_TOKF_NL), 0, "none on the same line");
+    assert_eq(TS_TOK_HAS(ts_base, 2, TS_TOKF_NL), 1, "one before c");
+    assert_eq(TS_TOK_HAS(ts_base, 3, TS_TOKF_NL), 1, "one inside the comment before d");
+    assert_eq(TS_TOK_HAS(ts_base, 4, TS_TOKF_NL), 1, "one before the end");
+    assert_eq(TS_PEEKLINE(ts_base, 3), 3, "the line beside the flag is d's own");
+    n = _ts_lex_p12_test_lex("\na `x\ny` b");
+    assert_eq(TS_TOK_HAS(ts_base, 0, TS_TOKF_NL), 1, "a break may open the file");
+    assert_eq(TS_TOK_HAS(ts_base, 1, TS_TOKF_NL), 0, "a break inside a template is not before it");
+    assert_eq(TS_TOK_HAS(ts_base, 2, TS_TOKF_NL), 0, "nor before the token after it");
+    return 0;
+}
+
+fn ts_lex_test_numbers() {
+    var n = 0;
+    test_group("a number is one token");
+    n = _ts_lex_p12_test_lex("10n 0xFFn 1_000n");
+    assert_eq(n, 4, "three big integers");
+    assert_eq(TS_PEEKT(ts_base, 0), TS_TOK_INT, "10n");
+    assert_eq(_ts_lex_kw_span(0), 3, "the n is in its text");
+    n = _ts_lex_p12_test_lex(".5 1. 1.e3 -.5e-3");
+    assert_eq(n, 6, "a point with no digit on one side");
+    assert_eq(TS_PEEKT(ts_base, 0), TS_TOK_FLOAT, ".5");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_FLOAT, "1.");
+    assert_eq(TS_PEEKT(ts_base, 2), TS_TOK_FLOAT, "1.e3");
+    n = _ts_lex_p12_test_lex("1..a");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_DOT, "a member of 1.");
+    n = _ts_lex_p12_test_lex("a?.5:b");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_QUESTION, "a conditional");
+    n = _ts_lex_p12_test_lex("a?.b");
+    assert_eq(TS_PEEKT(ts_base, 1), TS_TOK_Q_DOT, "an optional member");
+
+    test_group("a name right after a number is an error");
+    assert_eq(_ts_lex_p12_test_lex("1abc"), 0 - 1, "1abc");
+    assert_eq(TS_GETERR(ts_base), 20, "its code");
+    assert_eq(_ts_lex_p12_test_lex("1.5n"), 0 - 1, "1.5n");
+    assert_eq(_ts_lex_p12_test_lex("1.a"), 0 - 1, "1.a");
+    return 0;
+}
+
+# TS_LEX over `n` times `open`, `t`, and `n` times `close`, on one line.
+fn _ts_lex_nested(n, open, close) {
+    var a = strlen(open);
+    var b = strlen(close);
+    var src = alloc(n * (a + b) + 8);
+    var i = 0;
+    while (i < n) {
+        memcpy(src + i * a, open, a);
+        memcpy(src + n * a + 1 + i * b, close, b);
+        i = i + 1;
+    }
+    store8(src + n * a, 116);
+    return TS_LEX(ts_base, src, n * (a + b) + 1);
+}
+
+fn ts_lex_test_nesting() {
+    test_group("nesting has a bound");
+    assert_eq(_ts_lex_nested(8000, "<a>", "</a>"), 8000 * 6 + 2, "8,000 elements are read");
+    assert_eq(_ts_lex_nested(9000, "<a>", "</a>"), 0 - 1, "9,000 pass the mode stack");
+    assert_eq(TS_GETERR(ts_base), 21, "its code");
+    assert_eq(TS_GLINE(ts_base), 1, "the line behind the stack is whole");
+    assert_eq(_ts_lex_nested(9000, "`${", "}`"), 0 - 1, "9,000 templates do, too");
+    assert_eq(TS_GETERR(ts_base), 21, "its code");
+    assert_eq(TS_GLINE(ts_base), 1, "and the line");
+    assert_eq(_ts_lex_nested(200000, "<a>", "</a>"), 0 - 1, "200,000 elements end the walk");
+    assert_eq(TS_GETERR(ts_base), 21, "its code");
+    assert_eq(_ts_lex_p12_test_lex("a"), 2, "the next source is read");
+    return 0;
+}
+
 ts_lex_test_ts_lex_p12();
 ts_lex_test_ts_lex_p13();
 ts_lex_test_ts_lex_p14();
 ts_lex_test_ts_lex_p15();
 ts_lex_test_ts_lex_p16();
 ts_lex_test_ts_lex_p43();
+ts_lex_test_keyword_names();
+ts_lex_test_numbers();
+ts_lex_test_nesting();
 
 var exit_code = assert_summary();
 syscall(60, exit_code);

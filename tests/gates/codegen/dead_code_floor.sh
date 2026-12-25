@@ -121,7 +121,7 @@ if [ "${1:-}" = "--write" ]; then
         echo "# One line per fn: NAME FORK..., a fork by its label in tests/gates/drivers.inc:"
         for d in $(drivers); do echo "#   $(drv "$d" label) = src/$d.cyr"; done
         echo "# Each is live in another fork that compiles the same file (IR passes only the x86 backend drives, PE- or"
-        echo "# Mach-O-only emitters, ...) — except TS_PEEKLINE, which tests/tcyr/frontend/ts_lex_combined.tcyr calls."
+        echo "# Mach-O-only emitters, ...)."
         awk '{ if ($1 != prev) { if (prev != "") print line; line = $1; prev = $1 } line = line " " $2 }
              END { if (prev != "") print line }' "$T/actual"
     } > "$FLOOR"
