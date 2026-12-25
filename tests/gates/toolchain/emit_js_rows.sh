@@ -96,6 +96,7 @@
 # mutant: static_modifies_twice src/frontend/ts/parse.cyr TS_PARSE_SKIP_MODIFIERS "(flags & TS_ASTF_STATIC) != 0) { next_ok = 0; }" => "(flags & TS_ASTF_STATIC) != 0) { }" -> "N static-twice"
 # mutant: semicolon_past_a_type src/frontend/ts/parse.cyr TS_PARSE_ERASE_OWN "store64(at, load64(at) | TS_TOKF_OWN);" => "" -> "N type-between"
 # mutant: string_becomes_directive src/backend/js/emit.cyr _ej_item "{ _ej(59); }" => "{ }" -> "N no-directive"
+# mutant: operator_with_no_text src/backend/js/emit.cyr _ej_op "    if (op == TS_TOK_CARET_EQ)    { _ejs(\"^=\"); return 0; }\n" => "" -> "N operators"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || exit 1
@@ -382,6 +383,7 @@ abstract-class|export default abstract class A { abstract a: 1; abstract get b()
 overloads|function f(a: 1): 2\nfunction f(a: 3): 4;\nfunction f(a) {}\nclass C { constructor(a: 1); constructor(a) {} m(): 1; m() {} }|function f(a) {\n}\nclass C {\n  constructor(a) {\n  }\n  m() {\n  }\n}\n
 return-line|function f() {\n  return\n  a\n}|function f() {\n  return;\n  a;\n}\n
 postfix-line|a\n++b\nc\n--d|a;\n++b;\nc;\n--d;\n
+operators|a = b ** c % d / e;\na **= b;\na %= b;\na /= b;\na >>>= b >>> c;\na <<= b << c;\na >>= b >> c;\na \0174= b \0174 c;\na &= b & c;\na ^= b ^ c;\na ??= b ?? c;\na \0174\0174= b \0174\0174 c;\na &&= b && !c;\na = ~b != c !== d == e === f;\na -= typeof b * void c;\na += b <= c;|a = b ** c % d / e;\na **= b;\na %= b;\na /= b;\na >>>= b >>> c;\na <<= b << c;\na >>= b >> c;\na \0174= b \0174 c;\na &= b & c;\na ^= b ^ c;\na ??= b ?? c;\na \0174\0174= b \0174\0174 c;\na &&= b && !c;\na = ~b != c !== d == e === f;\na -= typeof b * void c;\na += b <= c;\n
 signs|a = - -b;\na = + +b;\na = - --b;\na = b - -c;|a = - -b;\na = + +b;\na = - --b;\na = b - -c;\n
 yields|function* g() {\n  yield\n  a\n  b = [yield, yield* c];\n}|function* g() {\n  yield;\n  a;\n  b = [yield, yield* c];\n}\n
 meta|a = import.meta.url;\nb = import("m");\nfunction f() { return new.target }|a = import.meta.url;\nb = import("m");\nfunction f() {\n  return new.target;\n}\n
@@ -394,7 +396,7 @@ as-compared|f(a as number < 3, b as any as unknown <= 4);\nif (a as string < b) 
 as-line-compared|let a: Foo\n<T>(x) => x;\nc = a as Foo\n< b;|let a;\n(x) => x;\nc = a < b;\n
 bases|class A extends b.C<T> {}\nclass B extends f(C) implements I, J<K> {}\nclass D extends (E as any) {}\nx = class extends null {}|class A extends b.C {\n}\nclass B extends f(C) {\n}\nclass D extends (E) {\n}\nx = class extends null {\n};\n
 ROWS
-[ "$nn" -ge 96 ] || bad "N: $nn rows (floor 96)"
+[ "$nn" -ge 97 ] || bad "N: $nn rows (floor 97)"
 
 # ── T — types: `label | a body, or a whole file when it holds no @`. A body goes into an interface and into an
 #    object type; each has to leave `f(1);` alone.

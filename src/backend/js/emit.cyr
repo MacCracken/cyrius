@@ -351,10 +351,12 @@ fn _ej_op(op): i64 {
     return 0;
 }
 
-# Take an operator and write it.
+# Take an operator and write it. One that _ej_op has no text for is no operator taken: the file is refused.
 fn _tw_op(ts_base, op): i64 {
-    _tk(ts_base, op);
+    var at = _js_len;
+    if (_tk(ts_base, op) == 0) { return 0; }
     _ej_op(op);
+    if (_js_len == at && _js_full == 0) { _js_bad = _js_ti - 1; }
     return 0;
 }
 
