@@ -74,7 +74,7 @@ include "lib/str.cyr"
 include "lib/result.cyr"
 include "lib/chrono.cyr"
 include "lib/net.cyr"
-include "lib/mmap.cyr"      # the process-tree lists are private mappings: `_regression_map` (6.8.1)
+include "lib/mmap.cyr"      # the process-tree lists are private mappings: `_mmap_anon_upto` (6.8.1)
 include "lib/atomic.cyr"    # `_regression_tree_take` / `_give`, the deadline-kill count
 
 # ── Deadlines and the deadline-kill counters — SHARED by every target ──
@@ -383,20 +383,13 @@ fn _regression_is_pid(p): i64 {
     return 1;
 }
 
-# `n` zeroed bytes for a list of processes: a private anonymous mapping no alloc_reset() reaches, 0
-# when refused. The heap's single-allocation bound, ALLOC_MAX, still applies. CHANGELOG [6.8.1]
-fn _regression_map(n): i64 {
-    if (n > ALLOC_MAX) { return 0; }
-    return mmap_anon(n);
-}
-
 # A tree block of the caller's own until `_regression_tree_give`: the spare, or a fresh one while
 # another thread's kill holds it. 0 when refused, and off Linux: there is no /proc to walk.
 fn _regression_tree_take(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
     var tb = atomic_load(&_regression_tree_spare);
     if (tb != 0) { if (atomic_cas(&_regression_tree_spare, tb, 0) == 1) { return tb; } }
-    return _regression_map(_REGRESSION_TREE_SIZE);
+    return _mmap_anon_upto(_REGRESSION_TREE_SIZE, ALLOC_MAX);
     #endif
     #ifndef CYRIUS_TARGET_LINUX
     return 0;
@@ -737,7 +730,7 @@ var _regression_termed_n = 0;
 # no memory for it. The list is mapped once and kept (it was alloc()'d: CHANGELOG [6.8.1]); the caller
 # of a round of TERMs empties it (`_regression_termed_n` = 0).
 fn _regression_termed_add(p): i64 {
-    if (_regression_termed == 0) { _regression_termed = _regression_map(_REGRESSION_TREE_CAP * 8); }
+    if (_regression_termed == 0) { _regression_termed = _mmap_anon_upto(_REGRESSION_TREE_CAP * 8, ALLOC_MAX); }
     if (_regression_termed == 0) { return 0; }                       # CHANGELOG [6.6.10]
     if (_regression_termed_n >= _REGRESSION_TREE_CAP) { return 0; }
     var j = 0;

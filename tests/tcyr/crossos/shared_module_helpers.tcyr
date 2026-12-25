@@ -2,11 +2,14 @@
 # each, and have once now: what each answers at the ends of its range, where the modules' own tests do not go.
 #   H  how a child ended (lib/io.cyr's _io_store_status: lib/process.cyr, lib/regression.cyr)
 #   D  a number in decimal (lib/io.cyr's _io_put_dec: both of them, and the temp name of file_write_atomic)
+#   M  a block outside the heap, under the heap's bound (lib/mmap.cyr's _mmap_anon_upto: the argument blob, a kill's
+#      list, a thread's slots, a library's handle, the environment, a group list)
 # The mutants are in tests/data/mutants/module_bodies.txt. CHANGELOG [6.8.4]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/io.cyr"
+include "lib/mmap.cyr"
 include "lib/assert.cyr"
 
 # A wait status as this target's kernel gives it: exit code `c`, and death by signal `s`.
@@ -69,8 +72,29 @@ fn _d_rows(): i64 {
     return 0;
 }
 
+fn _m_rows(): i64 {
+    test_group("M: a block outside the heap, under its bound");
+    assert_eq(_mmap_anon_upto(4097, 4096), 0, "M one byte over the bound is refused");
+    assert_eq(_mmap_anon_upto(0 - 1, 4096), 0, "M a negative length too");
+    var p = _mmap_anon_upto(4096, 4096);
+    #ifdef CYRIUS_TARGET_CX
+    return assert_eq(p, 0, "M cx maps nothing");
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return assert_eq(p, 0, "M agnos maps nothing");
+    #endif
+    assert_eq(p != 0, 1, "M a length at the bound is mapped");
+    if (p == 0) { return 0; }
+    assert_eq(load64(p) | load64(p + 4088), 0, "M ...zeroed");
+    store64(p, 7);
+    alloc_reset();
+    assert_eq(load64(p), 7, "M ...and alloc_reset() leaves it alone");
+    return cyr_munmap(p, 4096);
+}
+
 alloc_init();
 _h_rows();
 _d_rows();
+_m_rows();
 var r = assert_summary();
 sys_exit(r);

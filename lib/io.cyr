@@ -1988,8 +1988,7 @@ fn _io_keep(n): i64 {
     #endif
     #ifndef CYRIUS_TARGET_CX
     #ifndef CYRIUS_TARGET_AGNOS
-    if (n > ALLOC_MAX) { return 0; }
-    return mmap_anon(n);
+    return _mmap_anon_upto(n, ALLOC_MAX);
     #endif
     #endif
 }

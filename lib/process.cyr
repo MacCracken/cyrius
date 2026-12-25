@@ -36,7 +36,7 @@ include "lib/str.cyr"
 # path_which reads PATH and stats each candidate through it (env_block, xstat). io.cyr includes
 # nothing of this module, so there is no cycle. CHANGELOG [6.7.16] [6.7.20]
 include "lib/io.cyr"
-# The process-tree lists are private mappings (mmap_anon): `_proc_map`. CHANGELOG [6.8.1]
+# The process-tree lists are private mappings: `_mmap_anon_upto`. CHANGELOG [6.8.1]
 include "lib/mmap.cyr"
 
 # v6.0.51: Win32 has no fork/exec — the Windows process surface lives in a
@@ -579,14 +579,6 @@ fn _proc_is_pid(p): i64 {
 }
 
 #ifdef CYRIUS_TARGET_LINUX
-# `n` zeroed bytes for a list of processes: a private anonymous mapping, 0 when refused. Never
-# alloc(): see _PROC_TREE_CAP above. The heap's single-allocation bound, ALLOC_MAX, still applies.
-# CHANGELOG [6.8.1]
-fn _proc_map(n): i64 {
-    if (n > ALLOC_MAX) { return 0; }
-    return mmap_anon(n);
-}
-
 fn _proc_put_str(p, s): i64 {
     var i = 0;
     while (load8(s + i) != 0) { store8(p + i, load8(s + i)); i += 1; }
@@ -657,7 +649,7 @@ fn _proc_tree_add(tb, pid, tid, n): i64 {
 # snapshotted and the kill ends the direct child alone. CHANGELOG [6.6.10] [6.8.1]
 fn _proc_tree_new(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
-    return _proc_map(_PROC_TREE_SIZE);
+    return _mmap_anon_upto(_PROC_TREE_SIZE, ALLOC_MAX);
     #endif
     #ifndef CYRIUS_TARGET_LINUX
     return 0;
@@ -984,8 +976,8 @@ var _proc_sr_open = 0;      # 1 between a SUCCESSFUL begin and its end — end d
 # the caller then runs without one, exactly as before 6.6.10.
 fn _proc_subreap_begin(): i64 {
     #ifdef CYRIUS_TARGET_LINUX
-    if (_proc_sr_tree == 0) { _proc_sr_tree = _proc_map(_PROC_TREE_SIZE); }
-    if (_proc_sr_pre == 0) { _proc_sr_pre = _proc_map(_PROC_TREE_CAP * 8); }
+    if (_proc_sr_tree == 0) { _proc_sr_tree = _mmap_anon_upto(_PROC_TREE_SIZE, ALLOC_MAX); }
+    if (_proc_sr_pre == 0) { _proc_sr_pre = _mmap_anon_upto(_PROC_TREE_CAP * 8, ALLOC_MAX); }
     if (_proc_sr_tree == 0 || _proc_sr_pre == 0) { return 0 - 1; }
     var cur[8];
     store64(&cur, 0);

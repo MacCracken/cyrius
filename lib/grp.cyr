@@ -308,8 +308,7 @@ fn grp_setgroups(gids, n): i64 {
     #ifndef CYRIUS_TARGET_CX
     if (n == 0) { return sys_setgroups(0, 0); }
     # a mapping of its own, given back below: an alloc() here would stay with the program
-    if (n * 4 > ALLOC_MAX) { return 0 - 12; }
-    var list = mmap_anon(n * 4);
+    var list = _mmap_anon_upto(n * 4, ALLOC_MAX);
     if (list == 0) { return 0 - 12; }
     for (var i = 0; i < n; i += 1) { store32(list + i * 4, load64(gids + i * 8)); }
     var rc = sys_setgroups(n, list);

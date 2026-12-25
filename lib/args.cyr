@@ -193,15 +193,10 @@ include "lib/mmap.cyr"
 var _args_base = 0;
 var _args_len = 0;
 
-# `n` bytes for the argument blob: a private anonymous mapping, which alloc_reset() never rewinds
+# The argument blob is a private anonymous mapping (_mmap_anon_upto, lib/mmap.cyr), which alloc_reset() never rewinds
 # (the blob was alloc()'d, so after a reset argc() counted the zeroed bytes as arguments and argv(n)
 # answered whatever the heap's next owner wrote there). Bounded by ALLOC_MAX as the heap blob was,
-# so lowering it still refuses a buffer (args_read_to_eof.tcyr's growth row). 0 when refused.
-# CHANGELOG [6.7.19]
-fn _args_map(n) {
-    if (n > ALLOC_MAX) { return 0; }
-    return mmap_anon(n);
-}
+# so lowering it still refuses a buffer (args_read_to_eof.tcyr's growth row). CHANGELOG [6.7.19]
 
 # Copy `n` bytes from `src` to `dst` (non-overlapping): qwords, then the byte tail. A private
 # loop rather than lib/string.cyr's memcpy, so `include "lib/args.cyr"` brings no string names.
@@ -225,14 +220,14 @@ fn _args_copy(dst, src, n) {
 # the fix: one read of a fixed buffer returned the first 2,097,152 bytes of a longer command line
 # with no error. CHANGELOG [6.7.12]; the mapping, CHANGELOG [6.7.19]
 fn _args_read_all(fd, cap) {
-    var buf = _args_map(cap);
+    var buf = _mmap_anon_upto(cap, ALLOC_MAX);
     if (buf == 0) { return 0 - 12; }
     var n = 0;
     var r = 1;
     var nb = 0;
     while (r > 0) {
         if (n == cap) {
-            nb = _args_map(cap * 2);
+            nb = _mmap_anon_upto(cap * 2, ALLOC_MAX);
             if (nb == 0) { cyr_munmap(buf, cap); return 0 - 12; }
             _args_copy(nb, buf, n);
             cyr_munmap(buf, cap);
@@ -274,7 +269,7 @@ fn _args_from_stack(sp0) {
         _args_len = 0;
         return 0;
     }
-    var buf = _args_map(total);
+    var buf = _mmap_anon_upto(total, ALLOC_MAX);
     if (buf == 0) { return 0 - 12; }
     var o = 0;
     var s = 0;

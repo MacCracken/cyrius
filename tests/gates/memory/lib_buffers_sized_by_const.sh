@@ -152,7 +152,7 @@ need lib/freelist.cyr 1 '^var _fl_heads: i64\[_FL_NCLASSES\];' "one head per siz
 need lib/freelist.cyr 1 'while \(i < _FL_NCLASSES\)' "the head reset walks the classes it sized"
 need lib/freelist.cyr 1 '^var _fl_big: i64\[_FL_BIG_PAGES \+ 1\];' "the large-block cache: one head per mapping length (6.7.22)"
 need lib/freelist.cyr 1 'var i = _FL_BIG_PAGES;' "its eviction walks the lengths it sized"
-need lib/dynlib.cyr 1 '_dynlib_map\(_DYNLIB_PATH \+ plen \+ 1\);' "a loaded library's handle holds its path and the NUL (6.8.1; the table of 16 is gone)"
+need lib/dynlib.cyr 1 '_mmap_anon_upto\(_DYNLIB_PATH \+ plen \+ 1, ALLOC_MAX\);' "a loaded library's handle holds its path and the NUL (6.8.1; the table of 16 is gone)"
 need lib/dynlib.cyr 1 'cyr_munmap\(handle, _DYNLIB_PATH \+ strlen\(handle \+ _DYNLIB_PATH\) \+ 1\);' "...and is unmapped at the size it was mapped"
 need lib/async.cyr 7 '^const _AK_[A-Z]+ = _PROC_KILL_STATE( \+ [0-9]+)?;' "the epoll kill task's ctx words, named from the kill state's size"
 need lib/async.cyr 1 'alloc_via\(a, _AK_SIZE\)' "the epoll kill ctx is allocated at the size it names"
