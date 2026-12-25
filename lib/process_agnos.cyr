@@ -60,13 +60,6 @@ var PROC_ETIMEDOUT = 110;
 
 # -- argv / env blobs --
 
-# Length of the NUL-terminated string at `p`.
-fn _agp_cstrlen(p): i64 {
-    var n = 0;
-    while (load8(p + n) != 0) { n = n + 1; }
-    return n;
-}
-
 # Append `n` bytes at `p` and one NUL to the blob `b` at offset `off` (capacity `cap`).
 # Returns the new offset, or -1 when it does not fit or `p` holds a NUL — the kernel reads
 # a NUL as an entry boundary, so an embedded one would silently become another argument.
@@ -88,17 +81,17 @@ fn _agp_put(b, off, cap, p, n): i64 {
 fn _agp_put_elem(b, off, cap, e, is_str): i64 {
     if (e == 0) { return 0 - 1; }
     if (is_str == 1) { return _agp_put(b, off, cap, str_data(e), str_len(e)); }
-    return _agp_put(b, off, cap, e, _agp_cstrlen(e));
+    return _agp_put(b, off, cap, e, strlen(e));
 }
 
 # Build the argv blob for `cmd arg1 arg2` (0 = absent, as the POSIX _exec3). Length or -1.
 fn _agp_argv3(b, cmd, arg1, arg2): i64 {
     if (cmd == 0) { return 0 - 1; }
-    var off = _agp_put(b, 0, _SPAWN_ARGV_MAX, cmd, _agp_cstrlen(cmd));
+    var off = _agp_put(b, 0, _SPAWN_ARGV_MAX, cmd, strlen(cmd));
     if (off < 2) { return 0 - 1; }                       # an empty path
-    if (arg1 != 0) { off = _agp_put(b, off, _SPAWN_ARGV_MAX, arg1, _agp_cstrlen(arg1)); }
+    if (arg1 != 0) { off = _agp_put(b, off, _SPAWN_ARGV_MAX, arg1, strlen(arg1)); }
     if (off < 0) { return 0 - 1; }
-    if (arg2 != 0) { off = _agp_put(b, off, _SPAWN_ARGV_MAX, arg2, _agp_cstrlen(arg2)); }
+    if (arg2 != 0) { off = _agp_put(b, off, _SPAWN_ARGV_MAX, arg2, strlen(arg2)); }
     return off;
 }
 

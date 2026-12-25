@@ -4,6 +4,8 @@
 #   D  a number in decimal (lib/io.cyr's _io_put_dec: both of them, and the temp name of file_write_atomic)
 #   M  a block outside the heap, under the heap's bound (lib/mmap.cyr's _mmap_anon_upto: the argument blob, a kill's
 #      list, a thread's slots, a library's handle, the environment, a group list)
+#   S  the length of a C string for a module without lib/string.cyr (lib/syscalls.cyr's _sys_cstr_len: lib/args.cyr,
+#      lib/sys.cyr)
 # The mutants are in tests/data/mutants/module_bodies.txt. CHANGELOG [6.8.4]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -92,9 +94,21 @@ fn _m_rows(): i64 {
     return cyr_munmap(p, 4096);
 }
 
+fn _s_rows(): i64 {
+    test_group("S: the length of a C string");
+    var b[16];
+    memset(&b, 90, 16);
+    store8(&b, 0);
+    assert_eq(_sys_cstr_len(&b), 0, "S the empty string is 0");
+    memcpy(&b, "vm.page", 8);
+    assert_eq(_sys_cstr_len(&b), 7, "S its bytes up to the NUL");
+    return assert_eq(_sys_cstr_len(&b + 3), 4, "S ...from any byte of it");
+}
+
 alloc_init();
 _h_rows();
 _d_rows();
 _m_rows();
+_s_rows();
 var r = assert_summary();
 sys_exit(r);

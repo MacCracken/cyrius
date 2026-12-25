@@ -243,13 +243,6 @@ fn _args_read_all(fd, cap) {
     return n;
 }
 
-# The length of the NUL-terminated string at `s` (a private loop, as `_args_copy` is).
-fn _args_slen(s) {
-    var n = 0;
-    while (load8(s + n) != 0) { n = n + 1; }
-    return n;
-}
-
 # Copy the arguments the kernel placed on the initial stack (`sp0`: argc, then argv[]) into one
 # mapped blob, each NUL-terminated — the bytes /proc/self/cmdline holds — and publish it. Returns
 # the byte count (each argument's length + 1, what the /proc read answers), or -12 (ENOMEM) when
@@ -261,7 +254,7 @@ fn _args_from_stack(sp0) {
     var total = 0;
     var i = 0;
     while (i < n) {
-        total = total + _args_slen(load64(sp0 + 8 + i * 8)) + 1;
+        total = total + _sys_cstr_len(load64(sp0 + 8 + i * 8)) + 1;
         i = i + 1;
     }
     if (total == 0) {
@@ -277,7 +270,7 @@ fn _args_from_stack(sp0) {
     i = 0;
     while (i < n) {
         s = load64(sp0 + 8 + i * 8);
-        l = _args_slen(s) + 1;
+        l = _sys_cstr_len(s) + 1;
         _args_copy(buf + o, s, l);
         o = o + l;
         i = i + 1;

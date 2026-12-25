@@ -13,3 +13,6 @@ decimal_first_digit_last lib/io.cyr _io_put_dec "load8(&t + n - 1 - i)" => "load
 bound_not_looked_at lib/mmap.cyr _mmap_anon_upto "if (length > max) { return 0; }" => "" -> crossos/shared_module_helpers.tcyr "M one byte over the bound is refused"
 argument_blob_on_the_heap lib/args.cyr _args_from_stack "_mmap_anon_upto(total, ALLOC_MAX)" => "alloc(total)" -> crossos/args_survive_alloc_reset.tcyr "A1 argc() is unchanged"
 thread_slots_on_the_heap lib/thread_local.cyr thread_local_init "_mmap_anon_upto(TLOCAL_BLOCK_SIZE, ALLOC_MAX)" => "alloc(TLOCAL_BLOCK_SIZE)" -> crossos/thread_local_survives_alloc_reset.tcyr "R2 the slot still reads 1234"
+# lib/syscalls.cyr: the length of a C string, for lib/args.cyr and lib/sys.cyr.
+length_counts_the_nul lib/syscalls.cyr _sys_cstr_len "return n;" => "return n + 1;" -> crossos/shared_module_helpers.tcyr "S the empty string is 0"
+length_stops_early lib/syscalls.cyr _sys_cstr_len "load8(s + n)" => "load8(s + n + 1)" -> crossos/shared_module_helpers.tcyr "S its bytes up to the NUL"
