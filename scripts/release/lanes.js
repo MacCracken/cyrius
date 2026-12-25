@@ -26,7 +26,9 @@ export const meta = {
 //   max_parallel: N? — at most N lanes at once (default: all),
 //             notes: { '<unit>': '<text>' }? (a resumed run: what that unit already committed or left
 //                                             uncommitted in the worktree, put in its agent's prompt; the key `review` goes to the reviewer:
-//                                             what an earlier review that stopped had found, commits not the lane's) }]
+//                                             what an earlier review that stopped had found, commits not the lane's;
+//                                             the key `fix` goes to the fix step),
+//             prior_review: {...}? (the lane's units and review are done: start at the fix step with this review result) }]
 // }
 // inputs:  <c6>/<tag>_briefs/<lane>_<unit>.md (programs/release/briefs.cyr), decisions.file, the
 //          issue files in each worktree. <tag> = ver without dots.
@@ -50,8 +52,9 @@ const TAG = VER.replace(/\./g, '')
 const SKIPS_TXT = SKIPS.length ? SKIPS.join(', ') : 'none'
 const NO_RULES = 'Never edit any CLAUDE.md or rules file (in any repo); report a stale rule line instead.'
 // 6.7.23: a corpus run under qemu-aarch64 sent kill(-1, SIGKILL) and ended every process of the user, all ten
-// lanes and their session with them. In a PID namespace of its own such a test reaches only itself.
-const NS = 'Run a test binary under an emulator (qemu-user, wine, cxvm), one built by a deliberately broken, forced or mutated compiler, and any whole-corpus loop in a PID namespace of its own: `unshare --user --map-current-user --pid --fork --mount-proc <command>`. A test that signals a wrong pid (kill(-1) is every process of this user) then reaches only itself.'
+// lanes and their session with them. In a PID namespace of its own such a test reaches only itself. 6.8.4: with
+// --kill-child, for a time limit that ends only unshare (Python's subprocess) left the test running: 13 cores for hours.
+const NS = 'Run a test binary under an emulator (qemu-user, wine, cxvm), one built by a deliberately broken, forced or mutated compiler, and any whole-corpus loop in a PID namespace of its own: `unshare --user --map-current-user --pid --fork --kill-child --mount-proc <command>` (--kill-child: a time limit that ends unshare ends the test too). A test that signals a wrong pid (kill(-1) is every process of this user) then reaches only itself.'
 const COMMIT = { type: 'object', properties: { sha: { type: 'string' }, issue: { type: 'string' }, summary: { type: 'string' } }, required: ['sha', 'issue', 'summary'] }
 const BLOCKED = { type: 'object', properties: { issue: { type: 'string' }, why: { type: 'string' } }, required: ['issue', 'why'] }
 const UNIT_RES = {
@@ -143,7 +146,8 @@ const FIX = (l, rv) => {
   const scr = `${C6}/s${TAG}/${l.name}/fix`
   return `You are the ONE fix step for lane ${l.name} of cyrius ${VER}, then you run the lane gate.
 Review result: (JSON) ${JSON.stringify(rv)}
-
+${l.notes && l.notes.fix ? `FROM THE COORDINATOR (verify each claim before relying on it): ${l.notes.fix}
+` : ''}
 ${rules(l, scr)}
 
 1. Apply every must_fix item: each its own commit with its row ("${VER} ${l.name}: review fix — <what>" + the "${COAUTHOR}" line). Read the sibling paths first so the fix is right the first time — there is no second review.
@@ -155,6 +159,7 @@ Report lane_status GREEN only when every gate you ran is green and seed-derive p
 }
 
 const runLane = async (l) => {
+  if (l.prior_review) { const fix = await agent(FIX(l, l.prior_review), { label: `fix:${l.name}`, phase: 'Fix + gate', schema: FIX_RES }); return { lane: l.name, units: [], review: l.prior_review, fix } }
   const units = []
   for (const u of l.units) {
     const r = await agent(IMPL(l, u), { label: `impl:${l.name}:${u}`, phase: 'Implement', schema: UNIT_RES })

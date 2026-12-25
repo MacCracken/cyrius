@@ -152,7 +152,8 @@ The script runs once per wave. For each lane, in parallel:
   coauthor: 'Co-Authored-By: <name> <email>',
   hosts: ['ecb macOS arm64', 'ach Intel macOS', 'cass Windows', 'pi aarch64 Linux'],   // ~/.ssh/config aliases
   lanes: [{ name, wt: '<abs worktree>', base: '<sha the lane was cut from>', units: ['G1', ...], heap: true?,
-            notes: { '<unit>': '<text>' }? }]   // a resumed run: what each listed unit already did
+            notes: { '<unit>': '<text>' }?,     // a resumed run: what each listed unit already did
+            prior_review: {...}? }]             // a resumed run: start at the fix step with this review
 }
 ```
 
