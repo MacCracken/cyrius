@@ -29,6 +29,8 @@
 # bin/cycc (a damaged file, a text file, none) is judged, and so is a slot that has an x86_64 Linux program beside a
 # foreign bin/cycc: it is an x86_64 slot with a wrong file in it. CHANGELOG [6.8.4]
 #
+# Exit: 0 every judged slot is the tag's, or the slot was restored · 1 a slot is BAD, or a restore failed · 2 usage, or a
+# refusal · 3 nothing was judged. It was the NUMBER of BAD slots, so two of them read as a refusal and three as 3 (6.8.4).
 #   sh scripts/verify-store.sh                 # report; exit 1 on any mismatch
 #   sh scripts/verify-store.sh --restore 6.6.2 # rewrite lib/ + tracked bins (+ the twin) of that slot
 #                                               #   from the tag, re-assemble its cybs, and
@@ -298,8 +300,14 @@ restore_slot() {   # $1 = version
             echo "  FAIL: could not rebuild $cb from the tag" >&2; bad=$((bad+1))
         fi
     done
-    printf '%s\ntree-matches-tag: yes\n' "$(git rev-list -n1 "refs/tags/$v")" > "$slot/SOURCE_COMMIT"
-    echo "  stamped SOURCE_COMMIT = tag commit"
+    # The stamp is all that vouches for a cross-bin, so a restore that could not rebuild one writes none: it said `inputs ==
+    # tag` over the old file, and the next report called the slot OK. CHANGELOG [6.8.4]
+    if [ "$bad" -eq 0 ]; then
+        printf '%s\ntree-matches-tag: yes\n' "$(git rev-list -n1 "refs/tags/$v")" > "$slot/SOURCE_COMMIT"
+        echo "  stamped SOURCE_COMMIT = tag commit"
+    else
+        echo "  NOT stamped: what failed above is not the tag's; SOURCE_COMMIT is as it was" >&2
+    fi
     echo "restore $v: $changed file(s) changed"
 }
 
@@ -307,7 +315,7 @@ if [ "$MODE" = restore ]; then
     restore_slot "$RESTORE_V"
     echo "--- verify after restore ---"
     verify_slot "$RESTORE_V"
-    exit "$bad"
+    [ "$bad" -eq 0 ] || exit 1; exit 0
 fi
 
 echo "verify-store: $STORE (tags from $ROOT)"
@@ -320,4 +328,4 @@ if [ "$slots" -gt 0 ] && [ "$judged" -eq 0 ]; then
     echo "verify-store: NOTHING was judged — this clone has no tags for any slot (git fetch --tags); a green here is vacuous" >&2
     exit 3
 fi
-exit "$bad"
+[ "$bad" -eq 0 ] || exit 1; exit 0

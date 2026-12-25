@@ -44,6 +44,8 @@
 #   axis 10b  its lib/ and its shell twin are judged as in any slot
 #   axis 11   an empty bin/cycc and one cut inside the ELF header are damaged files: BAD, as before
 #   axis 12   an x86_64 slot (an x86_64 program beside it) whose bin/cycc is the aarch64 one: BAD, and --restore repairs it
+#   axis 13   three BAD slots are rc 1; the count was the exit code, and 3 is "nothing was judged"
+# mutant: count_is_the_code scripts/verify-store.sh - "verify-store: NOTHING was judged — this clone has no tags for any slot (git fetch --tags); a green here is vacuous\" >&2\n    exit 3\nfi\n[ \"$bad\" -eq 0 ] || exit 1; exit 0" => "\" >&2\n    exit 3\nfi\nexit \"$bad\"" -> "axis 13"
 # mutant: foreign_judged scripts/verify-store.sh _foreign_programs "    echo \"$_fp\"\n" => "" -> "axis 10 riscv64"
 # mutant: foreign_restored scripts/verify-store.sh restore_slot "    if [ -n \"$foreign\" ]; then\n" => "    if false; then\n" -> "axis 10 riscv64"
 # mutant: macho_judged scripts/verify-store.sh _image "        cffaedfe*) echo \"a Mach-O\"; return ;;\n" => "" -> "axis 10 macho"
@@ -322,6 +324,14 @@ vs "$H" "$W/a12.out"; rc=$RC; vs "$H" "$W/a12r.out" --restore 9.9.11
 if [ "$rc" = 1 ] && grep -q 'DIFFERS   bin/cycc' "$W/a12.out" && [ "$RC" = 0 ] && cmp -s "$S/bin/cycc" "$R/build/cycc"; then
     ok "axis 12: an aarch64 bin/cycc in an x86_64 slot is BAD, and --restore puts the tag's back"
 else bad "axis 12: report rc $rc, --restore rc $RC: $(tail -2 "$W/a12r.out" | tr '\n' '|')"; fi
+
+# ── axis 13 (6.8.4): the exit code is a verdict, not a count ──
+( cd "$R" && git tag 9.9.12 && git tag 9.9.13 )
+H="$W/h13"
+for v in 9.9.11 9.9.12 9.9.13; do mkdir -p "$H/versions/$v/lib" "$H/versions/$v/scripts"; cp "$R/scripts/cyriusly" "$H/versions/$v/scripts/"; echo '# drift' > "$H/versions/$v/lib/probe.cyr"; done
+vs "$H" "$W/a13.out"
+if [ "$RC" = 1 ] && grep -q '3 tagged, 3 BAD' "$W/a13.out"; then ok "axis 13: three BAD slots: rc 1"
+else bad "axis 13: three BAD slots: rc $RC: $(tail -1 "$W/a13.out")"; fi
 
 echo "released_slot_written_from_tag: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

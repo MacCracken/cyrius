@@ -66,6 +66,12 @@
 # 6.8.4: a refused refresh said "nothing was installed" and left an empty versions/<v>, which `cyriusly list` shows as an
 # installed version. Axis 2 requires that no home is made. What a machine that cannot build is told:
 # riscv64_tarball_installs.sh axis 5.
+#
+# 6.8.4: a --restore that could not rebuild a cross-bin said FAIL, left the old file and stamped the slot as the tag's all
+# the same, so the next report was OK.
+#   axis 16 the tag's src/main_cx.cyr does not compile: --restore exits 1 and names cycc_cx, the slot's SOURCE_COMMIT is as
+#           it was, and the report after it is BAD
+# mutant: stamped_anyway scripts/verify-store.sh restore_slot "    if [ \"$bad\" -eq 0 ]; then\n" => "    if true; then\n" -> "axis 16"
 # mutant: rv_no_refresh_rule scripts/install.sh - "            cycc_riscv64) _rebuild_stale \"cycc_riscv64\" \"src/main_riscv64.cyr\" ;;" => "           " -> "axis 15: scripts/install.sh --refresh-only"
 # mutant: rv_no_source_install scripts/install.sh - "        _build_tool \"cycc_riscv64\" \"src/main_riscv64.cyr\"\n" => "        :\n" -> "axis 15: scripts/install.sh's source install"
 # mutant: rv_no_restore scripts/verify-store.sh restore_slot "            cycc_riscv64) srcf=src/main_riscv64.cyr ;;\n" => "" -> "axis 15: scripts/verify-store.sh --restore"
@@ -384,6 +390,17 @@ for b in $XBINS; do printf 'not %s\n' "$b" > "$SN/$b"; done
 rc=0
 ( cd "$N" && CYRIUS_HOME="$HN" sh scripts/verify-store.sh --restore 9.9.9 ) > "$W/a15v.out" 2>&1 || rc=$?
 _holds "scripts/verify-store.sh --restore" "$SN" "$W/a15v.out"
+
+# ── axis 16 (6.8.4): a restore that failed does not stamp the slot ──
+printf 'fn broken( {\n' > "$N/src/main_cx.cyr"
+( cd "$N" && git commit -qam "a cx compiler that does not compile" && git tag -f 9.9.9 > /dev/null )
+printf 'an old one\n' > "$SN/cycc_cx"; printf 'deadbeef dirty\ntree-matches-tag: no\n' > "$HN/versions/9.9.9/SOURCE_COMMIT"
+rc=0; ( cd "$N" && CYRIUS_HOME="$HN" sh scripts/verify-store.sh --restore 9.9.9 ) > "$W/a16.out" 2>&1 || rc=$?
+rc2=0; ( cd "$N" && CYRIUS_HOME="$HN" sh scripts/verify-store.sh ) > "$W/a16r.out" 2>&1 || rc2=$?
+if [ "$rc" -eq 1 ] && grep -q 'FAIL: could not rebuild cycc_cx' "$W/a16.out" && grep -q 'NOT stamped' "$W/a16.out" \
+   && [ "$(head -1 "$HN/versions/9.9.9/SOURCE_COMMIT")" = "deadbeef dirty" ] && [ "$rc2" -eq 1 ] && grep -q 'inputs DRIFTED' "$W/a16r.out"; then
+    ok "a --restore that cannot rebuild a cross-bin does not stamp the slot as the tag's, and the report after it is BAD"
+else bad "axis 16 (rc=$rc, report rc=$rc2): $(grep -E 'FAIL|stamped' "$W/a16.out" | tr '\n' '|') $(tail -1 "$W/a16r.out")"; fi
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
