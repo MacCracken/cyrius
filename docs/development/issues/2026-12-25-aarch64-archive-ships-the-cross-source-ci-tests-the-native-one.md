@@ -1,7 +1,8 @@
 # The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler; CI and the pi leg test `src/main_aarch64_native.cyr`'s as "the one that ships"
 
-**Status:** 🟡 **OPEN**: the repair decides which compiler an ARM user has, so it waits for the user's answer.
-**Placement:** unplaced — the user's to place; found by the 6.8.4 lane plat and filed at that release's close — never 7.x.
+**Status:** 🟡 **OPEN**, answered: the user took answer 1 (2026-12-25): the archive ships the compiler that is
+tested, `src/main_aarch64_native.cyr`'s.
+**Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, by the review of the 6.8.4 lane plat; the repro was run again in the lane's fix step
 **Severity:** Low
 **Affects:** every release with an aarch64 Linux archive; measured on 6.8.3 (tree `172935d80`)

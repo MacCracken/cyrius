@@ -1,7 +1,7 @@
 # `async_timeout` on macOS ends the body's process alone: what the body had started lives on
 
-**Status:** 🟡 **OPEN**: the repair changes which processes a program's timeout ends there, so it waits for the user's answer.
-**Placement:** unplaced — the user's to place; found by the 6.8.4 lane refac and filed at that release's close — never 7.x.
+**Status:** 🟡 **OPEN**, answered: the user took answer 1 (2026-12-25): as on Linux.
+**Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, by unit R2 of the 6.8.4 lane refac and its review; the repro was run again in the lane's fix step
 **Severity:** Medium: a process nobody waits for, left running past the limit that was to end it
 **Affects:** both Macs. The lane refac did not cause it: `lib/async_macos.cyr` did the same before its commits.

@@ -543,7 +543,7 @@ Open issues are tracked artifacts (filed by consumers or internal observation). 
 
 **Re-derived 2026-10-06 (v6.6.20).** *(This section had listed the June 2026 open set — seven files, every one long since archived — until then.)*
 
-- **Open issues: 19** (re-derived 2026-12-25; the queue by placement is in state.md and `issues/README.md`) — beside them `issues/` holds `README.md`, `archived/` (**1419** files) and `repros/` (binary + source repro storage, not tracked filings).
+- **Open issues: 24** (re-derived 2026-12-25; the queue by placement is in state.md and `issues/README.md`) — beside them `issues/` holds `README.md`, `archived/` (**1419** files) and `repros/` (binary + source repro storage, not tracked filings).
 - **Open proposals: 3** (re-derived 2026-12-25) — `2026-12-23-efficiency-from-the-seed-to-the-libraries.md`, `2026-12-23-one-value-record-and-one-type-reader-for-expressions.md` and `2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md`, each placed in roadmap.md § *The line after 6.8.1*. **46** archived, 6.8.4's bare-metal riscv64 target the newest.
 - *(2026-10-08: superseded — the backlog IS `issues/` now, one file per item; the roadmap carries placements and links.)* Out-of-scope finds lived in roadmap.md's *Potential backlog* (re-triaged at 6.6.20), not as issue files.
 

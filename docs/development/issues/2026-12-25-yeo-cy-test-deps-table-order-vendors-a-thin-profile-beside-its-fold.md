@@ -1,8 +1,8 @@
 # `cyrius deps` vendors a thin profile beside its fold when its `[deps.*]` table comes first — OPEN
 
 **Status:** 🟡 **OPEN** — filed 2026-12-25; reproduced that day on the released 6.7.24 and 6.8.3, and the cause read
-in the 6.8.3 source. No project we know of is hit.
-**Placement:** unpinned — 6.x-line backlog, never 7.x.
+in the 6.8.3 source. No project we know of is hit. Its prototype applies to 6.8.4 as it is.
+**Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25 while looking at kavach for yeo-cy-test (secureyeoman's Cyrius probe)
 **Severity:** Medium — the build fails, and there is a workaround
 **Affects:** `cyrius deps` / `cyrius build` 6.7.24 and 6.8.3 (tested on x86_64 Linux); other versions not tested

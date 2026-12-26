@@ -1,7 +1,7 @@
 # Calling an `async fn`, or making a closure that captures, writes through address 0 when the heap refuses
 
-**Status:** 🟡 **OPEN**: the repair changes what the program does there, so it waits for the user's answer.
-**Placement:** unplaced — the user's to place; found by the 6.8.4 lane coro and filed at that release's close — never 7.x.
+**Status:** 🟡 **OPEN**, answered: the user took answer 2 (2026-12-25): the program stops with a message.
+**Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, by unit C1 of the 6.8.4 lane coro and its review; the repros were run again in the lane's fix step
 **Severity:** Medium: a crash where the caller could test the result for 0
 **Affects:** every `async fn`, a coroutine or not, and every closure with a capture; 6.8.3 does the same

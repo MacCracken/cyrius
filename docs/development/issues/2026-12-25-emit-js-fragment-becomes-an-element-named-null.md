@@ -1,7 +1,7 @@
 # `cycc --emit-js`: with the emitter's own `h`, a JSX fragment becomes an element named `<null>`
 
-**Status:** 🟡 **OPEN**: the repair changes what a page computes that works today, so it waits for the user's answer.
-**Placement:** unplaced — the user's to place; found by the 6.8.4 lane ts and filed at that release's close — never 7.x.
+**Status:** 🟡 **OPEN**, answered: the user took answer 1 (2026-12-25): the DocumentFragment.
+**Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, by unit T5 of the 6.8.4 lane ts and by the lane's review; the repro was run again in the lane's fix step
 **Severity:** Medium: silent, valid input, a wrong DOM
 **Affects:** `--emit-js` on every host, whenever `CYRIUS_JSX_PRAGMA` is not set; the same on 6.8.3

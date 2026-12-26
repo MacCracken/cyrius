@@ -46,14 +46,36 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
 6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
 
-**Placed in the release after 6.8.4** (the user, 2026-12-25: "yes, put all three speed changes in the next release and the Making
---poison never reuse an address would catch the same bugs more cheaply"), the first bites of S3 with a repair of the test mode:
+**6.8.5** — scoped and decided on 2026-12-25, NOT opened yet (the user: "hold off actual work until account switch tomorrow morning"). Its decisions
+are the user's; the plan and one brief per unit are named in [state.md](state.md) § *Next up*.
+
+*Slices.* [A slice from a slice, from 0 and from an array](issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md): the
+first two are finished on the branch `l685-slice`, the array's length is to be built.
+
+*Speed, the first bites of S3, and the test mode* (the user, 2026-12-25: "yes, put all three speed changes in the next release and the Making
+--poison never reuse an address would catch the same bugs more cheaply"):
 [a slice element compiled in place](issues/2026-12-25-a-slice-element-is-a-function-call.md) ·
 [niyama's search for its literals](issues/2026-12-25-niyama-looks-for-its-literals-a-byte-at-a-time.md) (a niyama patch, refolded) ·
 [decimal text read eight digits at a time](issues/2026-12-25-decimal-text-is-read-a-digit-at-a-time.md) ·
 [`--poison` never gives an address a second owner](issues/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md) (a sankoch
-patch comes first). Input for the releases after it, filed by secureyeoman's probe the same day: [`cyrius deps` and a thin profile
-beside its fold](issues/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md), and three in sandhi's own queue.
+patch comes first).
+
+*Language repairs:* [a captured struct's bare name in a closure](issues/2026-12-25-a-captured-struct-by-its-bare-name-is-an-address.md), refused first ·
+[a `var` in a `#naked` fn](issues/2026-12-25-a-var-in-a-naked-fn-is-a-slot-of-its-callers-frame.md) ·
+[a generic judged at an integer](issues/2026-12-25-a-generic-is-judged-at-an-integer-no-call-uses.md) ·
+[a program's own `struct cstring`](issues/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md) ·
+[a Future or a closure without memory](issues/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md).
+
+*Library and tools:* [`async_timeout` on macOS](issues/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md) ·
+[`cyrius deps` and the order of its tables](issues/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md) ·
+[the aarch64 archive's compiler](issues/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md) ·
+[a JSX fragment](issues/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md) ·
+[a kernel's load base](issues/2026-12-25-a-malformed-kernel-load-base-is-ignored-on-x86-and-aarch64.md).
+
+*Folds:* niyama (its search), sankoch (the reset count, before `--poison`), sandhi (secureyeoman's three filings, in sandhi's own queue).
+
+**After 6.8.5:** dead code taken out for Windows and Intel macOS, then item 5's question, the default. The rest of S3 waits for a size from the user
+(neither was chosen for 6.8.5, 2026-12-25).
 
 **After it** (the same minor or the next: the user's boundary)
 
