@@ -408,15 +408,17 @@ fn _fl_word0_to(S, li): i64 {
     return 0;
 }
 # The same for a 16-byte GLOBAL after the first top-level statement (PARSE_VAR): a u128 whole, a slice's two words from a
-# slice or from 0 (6.8.5: `sw` its element width, 0 = no slice, `vt` the value's first token), else its first word (the high half is zero in the image,
+# slice or from 0 (6.8.5: `ew` its element width, `vt` the value's first token), else its first word (the high half is zero in the image,
 # until a loop declares it again). 6.7.6 (D2)
-fn _w16_global_init(S, vi, st, ann, sw, vt): i64 {
+fn _w16_global_init(S, vi, st, ann, ew, vt): i64 {
     if (st == 16) { if (TOKTYP(S, ann) == 105) {
             _w128_init_place(S, 2, vi);
             return 0;
         } }
-    _gv_slw_set(vi, sw);
-    if (_slv_store(S, vi, 1, vt) == 1) { return 0; }
+    if (st == 16) {
+        _gv_slw_set(vi, _slw(S, ew, ann));
+        if (_slv_store(S, vi, 1, vt) == 1) { return 0; }
+    }
     EVSTORE(S, vi);
     return 0;
 }

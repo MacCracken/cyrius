@@ -195,7 +195,7 @@ fn _gv_psid_set(vi, sid): i64 {
     if (vi < 1048576) { S64(_gv_psid + vi * 8, sid); }
     return 0;
 }
-# 6.8.5: a slice global's element width, sizeof(T) (`var gs: [T]` after the first top-level statement), 0 for any other. It
+# 6.8.5: a slice global's slice word (`_slw`; `var gs: [T]` after the first top-level statement), 0 for any other global. It
 # shares its 16 bytes and GVTYPE 0 with a u128 and a `var b[2]`; a store of a slice into it, or of it into a slice, has to
 # know it. Allocated at the first slice, like `_gv_psid`; `_gv_clear` zeroes an entry. CHANGELOG [6.8.5]
 var _gv_slw = 0;

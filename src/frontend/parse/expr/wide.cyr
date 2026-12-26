@@ -11,8 +11,8 @@ var _w128_ti = 0;
 # ⛔ 6.8.5 — THE SLICE STAMP: the value just parsed is a slice by its name (the user's decision, 2026-12-25: a slice stored
 # into a slice brings its length). Its read stays its first word, `.ptr`, so `var q = s;` and an argument are what they were;
 # the stamp says where both words are, for `_slv_put` alone. Valid as the u128's is, while nothing has been emitted or
-# consumed since. `k` 1 a local, 2 a global, 4 a closure's capture (its index); `w` its slice word (sizeof(T) below bit 32,
-# `_slw_tdep` at bit 40); `n` the name's token. `_cg_stamps_void` drops both stamps where a backend takes code back.
+# consumed since. `k` 1 a local, 2 a global, 4 a closure's capture (its index); `w` its slice word (`_slw`, parse/types/
+# slice_type.cyr); `n` the name's token. `_cg_stamps_void` drops both stamps where a backend takes code back.
 # CHANGELOG [6.8.5]
 var _slv_k = 0;
 var _slv_v = 0;
@@ -714,16 +714,18 @@ fn _slv_store(S, idx, g, st): i64 {
         if (gw == 0) { return 0; }
         return _slv_put(S, 2, idx, gw, st);
     }
-    if (_slice_lw(S, idx) == 0) { return 0; }
+    if (GLSLICE(S, idx) == 0) { return 0; }
     return _slv_put(S, 1, idx, GSLICE_W(S, idx), st);
 }
-# 1 = the stamped slice's elements have the width of slice word `w`'s; 0 = they have not, which is reported. In a generic's
+# 1 = the stamped slice's elements have the width of slice word `w`'s, or one of the two is not known; 0 = they have not,
+# which is reported. In a generic's
 # base (T = i64) a width that comes from T is judged when the base is used, as a mix of an integer and a float is
 # (`_gtw_hold`): `var r: [i8] = s;` with `s: [T]` is right in the instance at i8, the only one called. CHANGELOG [6.8.5]
 fn _slv_width_ok(S, w): i64 {
     var sw = _slv_w & 0xFFFFFFFF;
     var dw = w & 0xFFFFFFFF;
     if (sw == dw) { return 1; }
+    if ((((_slv_w | w) >> 41) & 1) == 1) { return 1; }   # one is not known: refused already, or another file's
     if ((((_slv_w | w) >> 40) & 1) == 1) {
         var fi = _gtw_base(S);
         if (fi >= 0) { if (_gtw_used(fi) == 0) {

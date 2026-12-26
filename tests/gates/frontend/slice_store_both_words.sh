@@ -16,7 +16,9 @@
 # did. Another element width is refused by name; one that comes from a generic's T, in the instance it is wrong in.
 #
 # ROWS. V: the issue's program. B: an index out of the copied range stops ("slice bounds violation", exit 134), where it
-# read. E: what is refused, once each, at the source's name, and that no binary is written; F: generics. C: in an `async fn` that awaits in its own body
+# read. E: what is refused, once each, at the source's name, and that no binary is written; F: generics; U: a width that is
+# not known is not judged, so a declaration that was refused stays one error, and --syntax-only takes another file's struct;
+# Z: slices of no element width. C: in an `async fn` that awaits in its own body
 # (CYRIUS_ASYNC=1, which a .tcyr cannot set), on x86_64, and on aarch64 and riscv64 under qemu, whose compilers are built
 # from this tree. A: aarch64's `p + (0)`. T: tests/tcyr/crossos/slice_store_both_words.tcyr plain, with CYRIUS_IR=3 and with
 # CYRIUS_BOUNDS=1, and on cx (on the five hosts it runs with the corpus).
@@ -27,10 +29,13 @@
 # mutant: only_wide_into_narrow src/frontend/parse/expr/wide.cyr _slv_width_ok "    if (sw == dw) { return 1; }" => "    if (sw <= dw) { return 1; }" -> "E8 "
 # mutant: top_level_target_unchecked src/frontend/parse/expr/wide.cyr _slv_store "return _slv_put(S, 2, idx, gw, st);" => "_slv_w = gw; return _slv_put(S, 2, idx, gw, st);" -> "E9 "
 # mutant: template_judged_at_once src/frontend/parse/expr/wide.cyr _slw_tdep "    if (fi < 0) { return 0; }" => "    return 0;" -> "F1 "
+# mutant: stand_in_width_judged src/frontend/parse/expr/wide.cyr _slv_width_ok "    if ((((_slv_w | w) >> 41) & 1) == 1) { return 1; }" => "" -> "U1 "
+# mutant: unknown_name_has_width_8 src/frontend/parse/types/slice_type.cyr _slw_unk "    if (c == 0) { return 1; }" => "" -> "U5 "
+# mutant: no_width_no_slice src/frontend/parse/types/slice_type.cyr _slw "    var k = 1 << 42;" => "    if (w <= 0) { return 0; }\n    var k = 1 << 42;" -> "Z1 "
 # mutant: used_template_not_judged src/frontend/parse/expr/pexpr.cyr _gtw_say "{ _slv_width_err(S, t, k >> 32, k & 0xFFFFFFFF); }" => "{ }" -> "F3 "
 # mutant: part_of_a_value_taken src/frontend/parse/expr/wide.cyr _slv_put "    if (n != 1) { if (n != 3 || TOKTYP(S, a + 1) != 41) { return 0; } }" => "" -> "A0 "
 # mutant: capture_unmarked src/frontend/parse/expr/factor.cyr - "                        _cl_slv_mark(S, cl_esl, cl_capi);   # 6.8.5\n" => "" -> "B5 "
-# mutant: top_level_width_unknown src/frontend/parse/decl/gvar.cyr _w16_global_init "    _gv_slw_set(vi, sw);\n" => "" -> "B6 "
+# mutant: top_level_width_unknown src/frontend/parse/decl/gvar.cyr _w16_global_init "        _gv_slw_set(vi, _slw(S, ew, ann));\n" => "" -> "B6 "
 # mutant: refused_per_instance src/frontend/parse/expr/wide.cyr _slv_width_err "    if (_tn_once(S, n) == 0) { return 0; }" => "" -> "E6 "
 # mutant: reported_at_the_end src/frontend/parse/expr/wide.cyr _slv_width_err "    STI(S, n);\n" => "" -> "E1 "
 set -u
@@ -41,7 +46,9 @@ G=slice_store_both_words
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed"; exit 1; }
 . "$ROOT/tests/gates/gate.inc"
-trap 'rm -rf "$T"' EXIT
+. "$ROOT/tests/gates/drivers.inc"
+export WINEPREFIX="$T/wp"   # drivers.inc asks it of every gate that calls drv_run; this one runs no PE
+trap '_wine_down "$T/wp"; rm -rf "$T"' EXIT
 ulimit -c 0 2> /dev/null || true
 unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH CYRIUS_PIE CYRIUS_POISON \
     CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX
@@ -209,6 +216,50 @@ fn main(): i64 { return 9; }
 syscall(60, main());'
 refused F8 "slice 'k' has 8-byte elements and goes into a slice of 1-byte ones" "two widths without T, in a generic that nothing calls"
 
+# --- U: a width that is not known. One error each, the declaration's.
+once() {
+    if built "$1"; then bad "$1 $3: BUILT"; return 0; fi
+    n=$(grep -c '^error' "$T/$1.err" || true)
+    if [ "$n" = 1 ] && grep -m1 '^error' "$T/$1.err" | grep -qF "$2"; then ok "$1 $3: one error"
+    else bad "$1 $3: $n error(s) (want 1): $(grep '^error' "$T/$1.err" | cut -c1-120 | tr '\n' '|')"; fi
+}
+src U1 'fn f(s: [i32]): i64 { var r: [i32] = s; var q: [i32] = 0; q = s; return r.len + q.len; }
+syscall(60, 0);'
+once U1 "a slice cannot be a parameter" "a refused slice parameter, stored twice"
+body U2 "$S var r: [Nope] = s; var q: [u8] = r; return q.len;"
+once U2 "unknown type 'Nope' as the element of slice 'r'" "an unknown element type, stored into and from"
+body U3 "$S var r: [[u8]] = 0; var q: [u8] = r; return q.len;"
+once U3 "a slice cannot be the element of a slice" "a slice of slices"
+src U4 'alloc_init();
+var gs: [Nope] = 0;
+fn f(): i64 { var r: [u8] = gs; return r.len; }
+syscall(60, f());'
+once U4 "unknown type 'Nope' as the element of slice 'gs'" "a top-level one"
+printf '%s\n' 'struct Pt { x: i64; y: i64; }' 'fn view(p, n): i64 { var s: [Hdr] = 0; s.ptr = p; s.len = n; var r: [Pt] = s; return r.len; }' > "$T/U5.cyr"
+src=0
+timeout 60 "$CC" --syntax-only < "$T/U5.cyr" > /dev/null 2> "$T/U5.err" || src=$?
+if [ "$src" -eq 0 ]; then ok "U5 --syntax-only, a struct of another file: taken"; else bad "U5 --syntax-only, a struct of another file: rc $src: $(grep -m1 '^error' "$T/U5.err")"; fi
+
+# --- Z: slices of no element width: the word \`slice\` alone, and a struct with no fields
+Z='fn is(s, n): i64 { return slice_ptr(s) == &gi && slice_len(s) == n; }'
+src Z1 "$Z
+struct E { }
+fn f(): i64 {
+    var s: slice = 0; slice_set(&s, &gi, 4); var r: slice = s; var u: slice = 0; u = s; s = 0;
+    var e: [E] = 0; slice_set(&e, &gi, 3); var d: [E] = e; var c: [E] = 0; c = e; e = 0;
+    return is(&r, 4) * 32 + is(&u, 4) * 16 + (slice_ptr(&s) + slice_len(&s) == 0) * 8 + is(&d, 3) * 4 + is(&c, 3) * 2 + (slice_len(&e) == 0);
+}
+fn main(): i64 { alloc_init(); return f(); }
+syscall(60, main());"
+runs Z1 63 "" "declared, assigned, cleared"
+src Z2 "$Z
+alloc_init();
+var gs: slice = 0; slice_set(&gs, &gi, 4);
+var gr: slice = gs;
+var gu: slice = 0; gu = gs; gs = 0;
+syscall(60, is(&gr, 4) * 4 + is(&gu, 4) * 2 + (slice_len(&gs) == 0));"
+runs Z2 7 "" "at top level"
+
 # --- C: a coroutine
 CORO='fn np(): i64 { return 0; }
 fn trash(n) { var pad[512]; store64(&pad, 123456789); if (n > 0) { trash(n - 1); } return load64(&pad); }
@@ -254,15 +305,19 @@ unset CYRIUS_IR
 body A1 "var p = &gi; var t: [i64] = 0; slice_set(&t, p, 3); var s: [i64] = 0; slice_set(&s, 8, 4); s = p + (0); var k = s.len; slice_set(&s, 8, 5); s = 0 + (t); k = k * 10 + s.len; slice_set(&s, 8, 6); s = k && 0; return k * 5 + s.len;"
 cp "$T/A1.cyr" "$T/A0.cyr"
 runs A0 231 "" "x86_64: s = p + (0), s = 0 + (t) and s = k && 0 keep the length"
-for a in aarch64 riscv64; do
-    if ! type "qemu-$a" > /dev/null 2>&1; then echo "  SKIP: $a: qemu-$a is not installed"; skips=$((skips + 1)); continue; fi
-    if ! timeout 120 "$CC" < "src/main_$a.cyr" > "$T/cc_$a" 2> "$T/cc_$a.err" || [ ! -s "$T/cc_$a" ]; then bad "the $a compiler did not build: $(grep -m1 '^error' "$T/cc_$a.err")"; continue; fi
-    chmod +x "$T/cc_$a"
-    if [ "$a" = aarch64 ]; then i=A1; j=C3; else i=A2; j=C4; fi
-    [ "$i" = A1 ] || cp "$T/A1.cyr" "$T/$i.cyr"
-    cp "$T/C1.cyr" "$T/$j.cyr"
-    runs "$i" 231 "" "$a: the same" "$T/cc_$a" "qemu-$a"
-    runs "$j" 0 "$CW" "$a: the coroutine" "$T/cc_$a" "qemu-$a"
+# leg <rc> <driver>: 0 go on; 1 a failure; 77 a program is missing
+leg() {
+    [ "$1" -ne 77 ] || { echo "  SKIP: $2: $DRV_WHY"; skips=$((skips + 1)); return 1; }
+    [ "$1" -eq 0 ] || { bad "$2: $DRV_WHY"; return 1; }
+}
+for d in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
+    lrc=0; drv_leg "$d" "$T" || lrc=$?
+    leg "$lrc" "$d" || continue
+    l=$(drv "$d" label)
+    cp "$T/A0.cyr" "$T/A-$l.cyr"
+    cp "$T/C1.cyr" "$T/C-$l.cyr"
+    runs "A-$l" 231 "" "the same" "$T/$d" "$(drv "$d" runs)"
+    runs "C-$l" 0 "$CW" "the coroutine" "$T/$d" "$(drv "$d" runs)"
 done
 
 # --- T: the corpus file in three modes
@@ -280,15 +335,15 @@ for m in plain CYRIUS_IR=3 CYRIUS_BOUNDS=1; do
     if [ "$trc" -eq 0 ] && [ "${n:-0}" -ge 81 ]; then ok "T ($m): $n rows"; else bad "T ($m): exit $trc, '$(tail -1 "$T/tc.txt")' (want 81 rows or more)"; fi
 done
 
-if "$CC" < src/main_cx.cyr > "$T/cc_cx" 2> /dev/null && [ -s "$T/cc_cx" ] && "$CC" < programs/cxvm.cyr > "$T/cxvm" 2> /dev/null && [ -s "$T/cxvm" ]; then
-    chmod +x "$T/cc_cx" "$T/cxvm"
+lrc=0; drv_leg main_cx "$T" || lrc=$?
+if leg "$lrc" main_cx; then
     trc=0
-    { "$T/cc_cx" < "$TC" > "$T/t.cyx" 2> /dev/null && timeout 120 "$T/cxvm" "$T/t.cyx" > "$T/tc.txt" 2>&1; } || trc=$?
+    { "$T/main_cx" < "$TC" > "$T/t.cyx" 2> /dev/null && drv_run main_cx "$T" "$T/t.cyx" > "$T/tc.txt" 2>&1; } || trc=$?
     n=$(sed -n 's/^\([0-9]*\) passed, 0 failed.*/\1/p' "$T/tc.txt")
     if [ "$trc" -eq 0 ] && [ "${n:-0}" -ge 81 ]; then ok "T (cx): $n rows"; else bad "T (cx): exit $trc, '$(tail -1 "$T/tc.txt")' (want 81 rows or more)"; fi
-else bad "T (cx): its compiler or its VM did not build"; fi
+fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G ($GATE_FAILS row(s) red)"; exit 1; fi
-[ "$GATE_ROWS" -ge 32 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran (floor 32)"; exit 1; }
+[ "$GATE_ROWS" -ge 39 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran (floor 39)"; exit 1; }
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G: $skips leg(s) could not run, every one that ran passed"; exit 77; fi
 echo "PASS: $G ($GATE_ROWS rows)"
