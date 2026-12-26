@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] — 6.8.4 in flight
+## [6.8.4] — 2026-12-25
 
 **riscv64 is finished as a platform, and aarch64 and riscv64 have what only x86_64 had.** A riscv64 Linux machine installs cyrius from a release of
 its own, and the compiler writes a riscv64 kernel image. On both processors an `async fn` may await in its own body, and `CYRIUS_DCE=1` takes out the

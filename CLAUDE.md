@@ -6,7 +6,7 @@
 
 - **Type**: Self-hosting compiler toolchain
 - **License**: GPL-3.0-only
-- **Version**: 6.8.3
+- **Version**: 6.8.4
 
 ## Goal
 
