@@ -32,6 +32,18 @@ does or builds; never a per-repo worklist.*
 
 ## 6.8.x — the RISC-V minor
 
+### 6.8.5
+
+**Code that computes something else, with no message** (the user's decision of 2026-12-25):
+- **`u = s;` between two slices gives `u` the length of `s`.** It kept its own. Look for a `u = s;` that relied on that: one that moves a view to
+  another start and keeps its count writes `u.ptr = s.ptr;`. A `u = s; u.len = s.len;` is right as it is.
+- **`var r: [T] = s;` gives `r` the length of `s`.** It was the pointer, so no index stopped. One past the end is a bounds violation now (exit 134).
+- **`s = 0;` empties a slice.** It cleared the pointer and left the length: `s[0]` read address 0, and is a bounds violation now. A loop that runs to
+  `s.len` after it runs no more.
+
+**Code that is refused:** a slice into a slice whose elements have another width (`var r: [u8] = s;` of an `[i64]`): *slice 's' has 8-byte elements and
+goes into a slice of 1-byte ones*. Write `slice_set(&r, slice_ptr(&s), slice_len(&s) * 8)`. Elements of one width take each other (`[i8]`, `[u8]`).
+
 ### 6.8.4
 
 Look first at your own `var`s in top-level blocks, at structs handed to a parameter of one word, at a struct literal under a declared type that is no

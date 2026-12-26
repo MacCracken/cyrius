@@ -2332,6 +2332,7 @@ fn SLSLICE(S, li, w): i64 {
     if (w > 0) { store64(S + 0x5DBD000 + li * 8, load64(S + 0x5DBD000 + li * 8) | (1 << 62)); }
     return 0;
 }
+#inline
 fn GLSLICE(S, li): i64 {
     if (li < 0) { return 0; }
     return (load64(S + 0x5DBD000 + li * 8) >> 62) & 1;

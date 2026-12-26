@@ -642,7 +642,9 @@ fn _asg_plain_in(S, idx, g, ti): i64 {
 # read as 0.0 or garbage), and an assignment to a whole TYPED array (`var a: T[N]`, local, global or
 # static) is REFUSED by name — `a = 8` (or `a = b`) stored into a[0], silently. A bare `var b[N]`
 # keeps its first-word store (not decided). Shared by the statement and the classic-for step.
+var _asg_vti = 0 - 1;   # 6.8.5: a plain assignment's first value token, for the store that follows; -1 = none
 fn _asg_plain_chk(S, idx, g, ti): i64 {
+    _asg_vti = ti;
     if (ti < 0) { return 0; }
     var nm = 0;
     var arr = 0;
@@ -670,6 +672,9 @@ fn _asg_plain_chk(S, idx, g, ti): i64 {
 # carried 255 -> 0 into the next one. Warns on a narrowing store, as the statement always did.
 fn _asg_store_slot(S, idx, g): i64 {
     if (_w128_store(S, idx, g) == 1) { if (g == 1) { SLVAR(S, idx); } return 0; }   # 6.7.6 (D2): all 16 bytes
+    var st = _asg_vti;   # 6.8.5: a slice, or 0, into a slice: both words
+    _asg_vti = 0 - 1;
+    if (_slv_store(S, idx, g, st) == 1) { if (g == 1) { SLVAR(S, idx); } return 0; }
     var ew = GEXW(S);
     if (g == 0) {
         var lt = GLTYPE(S, idx);

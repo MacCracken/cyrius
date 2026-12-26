@@ -8,6 +8,46 @@ var _w128_k = 0;
 var _w128_v = 0;
 var _w128_cp = 0;
 var _w128_ti = 0;
+# ⛔ 6.8.5 — THE SLICE STAMP: the value just parsed is a slice by its name (the user's decision, 2026-12-25: a slice stored
+# into a slice brings its length). Its read stays its first word, `.ptr`, so `var q = s;` and an argument are what they were;
+# the stamp says where both words are, for `_slv_put` alone. Valid as the u128's is, while nothing has been emitted or
+# consumed since. `k` 1 a local, 2 a global, 4 a closure's capture (its index); `w` = sizeof(T); `n` the name's token.
+# CHANGELOG [6.8.5]
+var _slv_k = 0;
+var _slv_v = 0;
+var _slv_w = 0;
+var _slv_n = 0;
+var _slv_cp = 0;
+var _slv_ti = 0;
+fn _SLV_MARK(S, k, v, w): i64 {
+    _slv_k = k;
+    _slv_v = v;
+    _slv_w = w;
+    _slv_cp = GCP(S);
+    _slv_ti = GTI(S);
+    _slv_n = _slv_ti - 1;
+    return 0;
+}
+fn _SLV_IS(S): i64 {
+    if (_slv_k == 0) { return 0; }
+    if (GCP(S) != _slv_cp) { return 0; }
+    if (GTI(S) != _slv_ti) { return 0; }
+    return 1;
+}
+# 1 = the value just parsed is the constant 0, under parentheses too (`_cfo` ends at a `)`): it clears both words of a
+# slice. CHANGELOG [6.8.5]
+var _slz_cp = 0;
+var _slz_ti = 0;
+fn _slz_is(S): i64 {
+    if (_cfo == 1) {
+        if (_cfv == 0) { return 1; }
+        return 0;
+    }
+    if (_slz_cp == 0) { return 0; }
+    if (GCP(S) != _slz_cp) { return 0; }
+    if (GTI(S) != _slz_ti) { return 0; }
+    return 1;
+}
 # ⛔ 6.7.8 (C2-5) — THE POINTER-KIND STAMP. `*p` reads and writes a narrow `*T`'s element at its
 # width, and the element kind rides the pointer-scale word (C2-3a) — but that word is "the last
 # factor's", not "this value's": nothing cleared it when an operator CONSUMED a pointer, so after
@@ -32,7 +72,8 @@ fn _PK_IS(S): i64 {
 }
 # A parenthesised factor carries its result flags across its `)`: the float-builtin kind (low
 # bits), the boolean stamp (16), (6.7.6) the u128 stamp (32), (6.7.8) the pointer-kind stamp (64) and (6.7.23) the
-# float literal's (128) and the if-expression's literal branches' (256).
+# float literal's (128), the if-expression's literal branches' (256) and (6.8.5) the slice stamp (512)
+# and the constant 0 (1024).
 fn _paren_pre(S): i64 {
     var k = _FBR_KIND(S);
     if (_BX_IS(S) == 1) { k = k + 16; }
@@ -40,6 +81,8 @@ fn _paren_pre(S): i64 {
     if (_PK_IS(S) == 1) { k = k + 64; }
     if (_flk_is(S) == 1) { k = k + 128; }   # 6.7.23: one float literal
     if (_iel_is(S) == 1) { k = k + 256; }
+    if (_SLV_IS(S) == 1) { k = k + 512; }
+    if (_slz_is(S) == 1) { k = k + 1024; }
     return k;
 }
 # The factor's `)`, stepped. Where another token stands there (reported) a recovery point or a `{` is left: `var p = ((1 +
@@ -56,6 +99,8 @@ fn _paren_post(S, k): i64 {
     if ((k & 64) != 0) { _pk_ti = GTI(S); }
     if ((k & 128) != 0) { _flk_ti = GTI(S); }
     if ((k & 256) != 0) { _iel_ti = GTI(S); }
+    if ((k & 512) != 0) { _slv_ti = GTI(S); }
+    if ((k & 1024) != 0) { _slz_cp = GCP(S); _slz_ti = GTI(S); }
     return 0;
 }
 
@@ -631,6 +676,67 @@ fn _w128_store(S, idx, g): i64 {
     if (g == 1) { pk = 2; if (GVW128(S, idx) == 0) { return 0; } }
     elif (GLW128(S, idx) == 0) { return 0; }
     _w128_init_place(S, pk, idx);
+    return 1;
+}
+
+# ⛔ 6.8.5 — A SLICE STORED INTO A SLICE BRINGS ITS LENGTH, AND 0 CLEARS BOTH WORDS (the user's decision, 2026-12-25). Slice
+# place `(pk, pv)`, elements of `w` bytes, = the value just parsed; 1 = stored, 0 = another value, whose store is the
+# caller's. `var r: [T] = s;` put s's pointer into the length too, so no index was ever out of range; `u = s;` copied the
+# pointer alone and `s = 0;` cleared it alone. Both widths have to agree: the length counts elements, so another width's
+# would allow reads past the end. `st` = the value's first token: the slice's name, or a constant 0 (`0`, a const, an enum's),
+# has to be ALL of the value, parentheses apart. The stamps cannot say that alone: `p + (0)` on aarch64 ends at the code
+# address its `(0)` did, and at the same token. The declaration's store (`_w16_local_init`, `_w16_global_init`) and the
+# assignment's (`_asg_store_slot`). CHANGELOG [6.8.5]
+fn _slv_put(S, pk, pv, w, st): i64 {
+    if (st < 0) { return 0; }
+    var a = st;
+    while (TOKTYP(S, a) == 10) { a = a + 1; }
+    var n = GTI(S) - (a - st) - a;   # the tokens between the parentheses
+    if (n != 1) { if (n != 3 || TOKTYP(S, a + 1) != 41) { return 0; } }   # one, or `E.V`
+    if (_SLV_IS(S) == 1) {
+        if (_slv_w != w) { return _slv_width_err(S, w); }
+        if (_slv_k == 4) { _CL_CAP_WORDS_RA(S, _slv_v); } else { _w128_addr(S, _slv_k, _slv_v, 0); }
+        _slv_k = 0;
+        _w128_addr(S, pk, pv, 1);
+        EW128_ACCM(S, 2);
+        return 1;
+    }
+    if (_slz_is(S) == 0) { return 0; }
+    _w128_addr(S, pk, pv, 1);
+    EW128_ACCI(S, 2);
+    return 1;
+}
+# The same for slot `idx` (g 1 a global): 1 when that is a slice and the store is done.
+fn _slv_store(S, idx, g, st): i64 {
+    if (g == 1) {
+        var gw = _gv_slw_get(idx);
+        if (gw == 0) { return 0; }
+        return _slv_put(S, 2, idx, gw, st);
+    }
+    var w = _slice_lw(S, idx);
+    if (w == 0) { return 0; }
+    return _slv_put(S, 1, idx, w, st);
+}
+# "slice 's' has 8-byte elements and goes into a slice of 1-byte ones", at the source's name. 1: the store is done with.
+fn _slv_width_err(S, w): i64 {
+    var sw = _slv_w;
+    var sv = GTI(S);
+    _slv_k = 0;
+    if (_panic == 1) { return 1; }
+    if (_tn_once(S, _slv_n) == 0) { return 1; }   # a generic base and its instances parse the same tokens
+    STI(S, _slv_n);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": slice '");
+    PRSTR(S + 0xEC00000 + TOKVAL(S, _slv_n));
+    PRSTR("' has ");
+    PRNUM(sw);
+    PRSTR("-byte elements and goes into a slice of ");
+    PRNUM(w);
+    PRSTR("-byte ones - a length counts elements, so give this one its own: slice_set(&dst, slice_ptr(&src), n)\n");
+    _err_excerpt(S);
+    _had_error = 1;
+    STI(S, sv);
     return 1;
 }
 

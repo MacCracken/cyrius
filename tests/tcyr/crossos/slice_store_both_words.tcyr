@@ -1,0 +1,224 @@
+# slice_store_both_words.tcyr — 6.8.5 — a slice stored into a slice brings its length, and 0 clears both words (the user's
+# decision, 2026-12-25).
+#
+# Through 6.8.4 `var r: [T] = s;` put s's pointer into the length as well, so no index was ever out of range; `u = s;`
+# copied the pointer alone, so u kept the length it had; `s = 0;` cleared the pointer alone, so `s[0]` read address 0. What
+# a slice is stored FROM and INTO is walked here: a local, a closure's capture, a top-level slice; the declaration, the
+# assignment and the for step. Any other value keeps what it did. The refusal of another element width and the bounds
+# violations: tests/gates/frontend/slice_store_both_words.sh. In a coroutine: that gate too (an `async fn` needs CYRIUS_ASYNC=1).
+#
+# CROSS-HOST: the two-word copy and the clear are each backend's (EW128_ACCM / EW128_ACCI).
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/slice.cyr"
+include "lib/assert.cyr"
+
+struct P3 { x; y; z; }
+enum K { NONE = 0; SOME = 1; }
+const CZ = 0;
+var g_i: i64[4];
+var g_z = 0;
+
+fn is(s, p, n): i64 { return slice_ptr(s) == p && slice_len(s) == n; }
+fn id(p): i64 { return p; }
+fn zero(p): i64 { return 0; }
+
+fn declared(): i64 {
+    var s: [i64] = 0; slice_set(&s, &g_i, 4);
+    var r: [i64] = s;
+    assert_eq(is(&r, &g_i, 4), 1, "var r: [i64] = s: both words");
+    assert_eq(r.len * 10 + r[3], 40 + g_i[3], "r.len and r[3]");
+    var q: slice<i64> = (s);
+    assert_eq(is(&q, &g_i, 4), 1, "var q: slice<i64> = (s)");
+    var qq: [i64] = ((s));
+    assert_eq(is(&qq, &g_i, 4), 1, "var qq: [i64] = ((s))");
+    r.len = 2;
+    assert_eq(s.len, 4, "a copy: s keeps its length");
+    { var s: [i64] = s; s.len = 1; assert_eq(s.ptr == &g_i, 1, "an inner s from the outer one"); }
+    assert_eq(s.len, 4, "the outer s after the inner one");
+    var z: [i64] = 0;
+    assert_eq(is(&z, 0, 0), 1, "= 0 is empty");
+    var y: [i64] = z;
+    assert_eq(is(&y, 0, 0), 1, "a copy of an empty slice is empty");
+    return 0;
+}
+fn assigned(): i64 {
+    var s: [i64] = 0; slice_set(&s, &g_i, 4);
+    var u: [i64] = 0; u = s;
+    assert_eq(is(&u, &g_i, 4), 1, "u = s into an empty slice");
+    var b: i64[2]; slice_set(&u, &b, 2); u = s;
+    assert_eq(is(&u, &g_i, 4), 1, "u = s over a slice that was set");
+    slice_set(&u, &b, 2); u = (s);
+    assert_eq(is(&u, &g_i, 4), 1, "u = (s)");
+    s = s;
+    assert_eq(is(&s, &g_i, 4), 1, "s = s");
+    slice_set(&u, &b, 2); s = u; u = 0;
+    assert_eq(is(&s, &b, 2), 1, "s = u, then u cleared");
+    assert_eq(is(&u, 0, 0), 1, "u = 0");
+    var a: [i64] = 0; var c: [i64] = 0; slice_set(&a, &g_i, 3); slice_set(&c, &b, 1);
+    var t: [i64] = a; a = c; c = t;
+    assert_eq(is(&a, &b, 1) * 10 + is(&c, &g_i, 3), 11, "a swap through a third slice");
+    return 0;
+}
+fn stepped(): i64 {
+    var s: [i64] = 0; slice_set(&s, &g_i, 4);
+    var w: [i64] = 0;
+    for (var i = 0; i < 2; w = s) { i = i + 1; }
+    assert_eq(is(&w, &g_i, 4), 1, "a for step w = s");
+    for (var i = 0; i < 2; w = 0) { i = i + 1; }
+    assert_eq(is(&w, 0, 0), 1, "a for step w = 0");
+    var n = 0;
+    for (var i = 1; i <= 3; i = i + 1) {
+        var e: [i64] = 0;
+        n = n * 10 + e.len;
+        slice_set(&e, &g_i, i);
+        var f: [i64] = e;
+        n = n * 10 + f.len;
+    }
+    assert_eq(n, 10203, "a slice declared again in a loop: empty, then its copy");
+    return 0;
+}
+# Every spelling of the constant 0 clears both words; nothing else does.
+fn cleared(): i64 {
+    var s: [i64] = 0;
+    slice_set(&s, &g_i, 4); s = 0;      assert_eq(is(&s, 0, 0), 1, "s = 0");
+    slice_set(&s, &g_i, 4); s = (0);    assert_eq(is(&s, 0, 0), 1, "s = (0)");
+    slice_set(&s, &g_i, 4); s = ((0));  assert_eq(is(&s, 0, 0), 1, "s = ((0))");
+    slice_set(&s, &g_i, 4); s = 0x0;    assert_eq(is(&s, 0, 0), 1, "s = 0x0");
+    slice_set(&s, &g_i, 4); s = CZ;     assert_eq(is(&s, 0, 0), 1, "s = a const of 0");
+    slice_set(&s, &g_i, 4); s = NONE;   assert_eq(is(&s, 0, 0), 1, "s = an enum's 0");
+    slice_set(&s, &g_i, 4); s = K.NONE; assert_eq(is(&s, 0, 0), 1, "s = K.NONE");
+    slice_set(&s, &g_i, 4); s = (K.NONE); assert_eq(is(&s, 0, 0), 1, "s = (K.NONE)");
+    return 0;
+}
+fn others(): i64 {
+    var p = &g_i; var z = 0; var q: *i64 = &g_i;
+    var t: [i64] = 0; slice_set(&t, p, 3);
+    var s: [i64] = 0;
+    slice_set(&s, 8, 4); s = p;         assert_eq(is(&s, p, 4), 1, "s = p: the pointer alone");
+    slice_set(&s, 8, 4); s = q;         assert_eq(is(&s, p, 4), 1, "s = q, a *i64");
+    slice_set(&s, 8, 4); s = id(p);     assert_eq(is(&s, p, 4), 1, "s = a call");
+    slice_set(&s, 8, 4); s = z;         assert_eq(is(&s, 0, 4), 1, "s = a variable that is 0");
+    slice_set(&s, 8, 4); s = g_z;       assert_eq(is(&s, 0, 4), 1, "s = a global that is 0");
+    slice_set(&s, 8, 4); s = zero(0);   assert_eq(is(&s, 0, 4), 1, "s = a call that answers 0");
+    slice_set(&s, 8, 4); s = K.SOME;    assert_eq(is(&s, 1, 4), 1, "s = K.SOME");
+    # Values that END in a 0 or in a slice's name: aarch64's `p + (0)` ends at the code address its `(0)` did.
+    slice_set(&s, 8, 4); s = p + 0;     assert_eq(is(&s, p, 4), 1, "s = p + 0");
+    slice_set(&s, 8, 4); s = p + (0);   assert_eq(is(&s, p, 4), 1, "s = p + (0)");
+    slice_set(&s, 8, 4); s = (p) + (0); assert_eq(is(&s, p, 4), 1, "s = (p) + (0)");
+    slice_set(&s, 8, 4); s = p - (0);   assert_eq(is(&s, p, 4), 1, "s = p - (0)");
+    slice_set(&s, 8, 4); s = p | (0);   assert_eq(is(&s, p, 4), 1, "s = p | (0)");
+    slice_set(&s, 8, 4); s = z || 0;    assert_eq(is(&s, 0, 4), 1, "s = z || 0");
+    slice_set(&s, 8, 4); s = p || 0;    assert_eq(is(&s, 1, 4), 1, "s = p || 0");
+    slice_set(&s, 8, 4); s = z + t;     assert_eq(is(&s, p, 4), 1, "s = z + t");
+    slice_set(&s, 8, 4); s = z | (t);   assert_eq(is(&s, p, 4), 1, "s = z | (t)");
+    slice_set(&s, 8, 4); s = (0) + (t); assert_eq(is(&s, p, 4), 1, "s = (0) + (t)");
+    slice_set(&s, 8, 4); s = t + 8;     assert_eq(is(&s, p + 8, 4), 1, "s = t + 8");
+    slice_set(&s, 8, 4); s = t.ptr;     assert_eq(is(&s, p, 4), 1, "s = t.ptr");
+    # A slice's name where a word is wanted stays its pointer.
+    var w = t;                          assert_eq(w == p, 1, "var w = t is the pointer");
+    w = 5; w = t;                       assert_eq(w == p, 1, "w = t is the pointer");
+    assert_eq(id(t) == p, 1, "t as an argument is the pointer");
+    return 0;
+}
+# The closure's copy of a slice, into slices of its own.
+fn captured(): i64 {
+    var h = alloc(64);
+    var s: [i64] = 0; slice_set(&s, h, 4);
+    var c = |k| { var r: [i64] = s; var u: [i64] = 0; u = s; return is(&r, h, 4) * 10 + is(&u, h, 4) + k; };
+    assert_eq(fncall1(c, 0), 11, "a captured slice, declared and assigned");
+    var a = 1; var v = P3 { 2, 3, 4 };
+    var d = |k| { var r: [i64] = (s); r.len = k; return is(&s, h, 4) * 100 + r.len * 10 + v.z + a; };
+    assert_eq(fncall1(d, 2), 125, "beside other captures; the copy is its own");
+    var e = |k| { var f = |j| { var r: [i64] = s; return is(&r, h, 4) + j; }; return fncall1(f, k); };
+    assert_eq(fncall1(e, 5), 6, "through a closure in a closure");
+    return 0;
+}
+fn widths(): i64 {
+    var h = alloc(64); store8(h, 9); store8(h + 1, 0 - 3);
+    var a: [u8] = 0; slice_set(&a, h, 5); var a2: [u8] = a; assert_eq(is(&a2, h, 5) * 100 + a2[0], 109, "[u8]");
+    var b: [i8] = 0; slice_set(&b, h, 5); var b2: [i8] = 0; b2 = b; assert_eq(b2[1], 0 - 3, "[i8]: read signed");
+    var c: [i32] = 0; slice_set(&c, h, 6); var c2: slice<i32> = c; assert_eq(is(&c2, h, 6), 1, "[i32]");
+    var d: [u128] = 0; slice_set(&d, h, 3); var d2: [u128] = d; assert_eq(is(&d2, h, 3), 1, "[u128]");
+    var e: [P3] = 0; slice_set(&e, h, 2); var e2: [P3] = 0; e2 = e; assert_eq(is(&e2, h, 2), 1, "a struct of 24 bytes");
+    var f: [*i64] = 0; slice_set(&f, h, 7); var f2: [*i64] = f; assert_eq(is(&f2, h, 7), 1, "[*i64]");
+    # one width, two readings: the same elements, seen as the destination says
+    b2 = a; assert_eq(b2.len * 10 + (b2[1] == 0 - 3), 51, "[i8] from [u8]");
+    return 0;
+}
+fn inst<T>(p: *T, n: i64): i64 { var s: [T] = 0; slice_set(&s, p, n); var r: [T] = s; var u: [T] = 0; u = r; r = 0; return r.len * 100 + u.len * 10 + (u.ptr == p); }
+# A u128 beside slices, and slots that a slice sat in: neither takes the other's store.
+fn neighbours(): i64 {
+    var x: u128 = 5; store64(&x + 8, 7);
+    var s: [i64] = 0; slice_set(&s, &g_i, 4);
+    var y: u128 = x;
+    assert_eq(load64(&y) * 10 + load64(&y + 8), 57, "a u128 copy");
+    y = 0;
+    assert_eq(load64(&y) + load64(&y + 8), 0, "a u128 = 0");
+    { var o: [i64] = s; assert_eq(o.len, 4, "a slice in a block"); }
+    { var n = 3; n = 0; var m = 6; assert_eq(n * 10 + m, 6, "words where the slice was"); }
+    return 0;
+}
+
+fn main(): i64 {
+    alloc_init();
+    g_i[0] = 11; g_i[1] = 12; g_i[2] = 13; g_i[3] = 14;
+    test_group("the declaration"); declared();
+    test_group("the assignment"); assigned();
+    test_group("the for step and a loop"); stepped();
+    test_group("0 clears both words"); cleared();
+    test_group("any other value"); others();
+    test_group("a captured slice"); captured();
+    test_group("element widths"); widths();
+    var b: i32[3];
+    assert_eq(inst<i32>(&b, 3), 31, "a generic at i32");
+    assert_eq(inst<i64>(&g_i, 4), 41, "a generic at i64");
+    neighbours();
+    return 0;
+}
+main();
+
+# Slices after the first top-level statement: 16-byte globals.
+test_group("top-level slices");
+var gs: [i64] = 0;
+slice_set(&gs, &g_i, 4);
+var gr: [i64] = gs;
+assert_eq(is(&gr, &g_i, 4), 1, "var gr: [i64] = gs");
+var gu: [i64] = 0;
+gu = (gs);
+assert_eq(is(&gu, &g_i, 4), 1, "gu = (gs)");
+gu = 0;
+assert_eq(is(&gu, 0, 0), 1, "gu = 0");
+var gn = 0;
+for (var i = 1; i <= 2; i = i + 1) {
+    var ge: [i64] = 0;
+    gn = gn * 10 + slice_len(&ge);
+    slice_set(&ge, &g_i, i + 2);
+    var gf: [i64] = ge;
+    gn = gn * 10 + slice_len(&gf);
+}
+assert_eq(gn, 304, "one declared again in a top-level loop: empty, then its copy");
+fn across(): i64 {
+    var l: [i64] = gs;
+    assert_eq(is(&l, &g_i, 4), 1, "a local from a top-level slice");
+    l.len = 2; gu = l;
+    assert_eq(is(&gu, &g_i, 2), 1, "a top-level slice from a local");
+    gu = 0;
+    assert_eq(is(&gu, 0, 0), 1, "a top-level slice cleared in a fn");
+    var c = |k| { var r: [i64] = gs; return is(&r, &g_i, 4) + k; };
+    assert_eq(fncall1(c, 1), 2, "in a closure");
+    return 0;
+}
+across();
+var g2[2];
+store64(&g2, 6); store64(&g2 + 8, 7);
+g2 = 0;
+assert_eq(load64(&g2) * 10 + load64(&g2 + 8), 7, "a bare array of 16 bytes keeps its second word");
+var gw: u128 = 9;
+gw = 0;
+assert_eq(load64(&gw) + load64(&gw + 8), 0, "a top-level u128 = 0");
+
+var r = assert_summary();
+syscall(60, r);

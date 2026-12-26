@@ -700,6 +700,7 @@ fn _sl_load_marks(S, li): i64 {
     if (ps > 0) { SPSC(S, ps); }
     if (GLBOOL(S, li) == 1) { _BX_MARK(S); }   # 6.7.3: a bool local's read is a boolean value
     if (GLW128(S, li) == 1) { _W128_MARK(S, 1, li); }   # 6.7.6 (D2): a u128 local's read is the u128
+    if (GLSLICE(S, li) == 1) { _SLV_MARK(S, 1, li, _slice_lw(S, li)); }   # 6.8.5: a slice's name, for a store into a slice
     return 0;
 }
 
