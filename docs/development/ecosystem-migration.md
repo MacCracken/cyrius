@@ -35,9 +35,10 @@ does or builds; never a per-repo worklist.*
 ### 6.8.5
 
 **Code that computes something else, with no message** (the user's decision of 2026-12-25):
-- **`u = s;` between two slices gives `u` the length of `s`.** It kept its own. Look for a `u = s;` that relied on that: one that moves a view to
-  another start and keeps its count writes `u.ptr = s.ptr;`. A `u = s; u.len = s.len;` is right as it is.
-- **`var r: [T] = s;` gives `r` the length of `s`.** It was the pointer, so no index stopped. One past the end is a bounds violation now (exit 134).
+- **`u = s;` between two slices gives `u` the length of `s`.** It kept its own. To move a view and keep its count, write `u.ptr = s.ptr;` in a fn, and
+  `slice_set(&u, slice_ptr(&s), slice_len(&u));` for a top-level slice. A `u = s; u.len = s.len;` is right as it is.
+- **`var r: [T] = s;` gives `r` the length of `s`.** In a fn it was the pointer, so no index stopped: one past the end is a bounds violation now (exit
+  134). At top level it was 0.
 - **`s = 0;` empties a slice.** It cleared the pointer and left the length: `s[0]` read address 0, and is a bounds violation now. A loop that runs to
   `s.len` after it runs no more.
 
@@ -174,7 +175,7 @@ it, and one that returns a bool `g`, not `g$impl`. The 7th parameter of a `#nake
 - **A word assigned to a struct, a slice or a `var a[24]` there** (`s = 0;`, `s = n;`, `s = p` with a `*i64`) goes into its first word, as in any fn;
   it went into the last. ⚠ Look for a slice: its last word is the length. `s = 0;` emptied it, and now clears the pointer and leaves the length, so a
   subscript after it is a segmentation fault, no longer a bounds violation. `u = s;` copied the length alone and copies the pointer alone.
-  `var r: [T] = s;` had the length of `s` and no pointer, and has the pointer in both words. Write `slice_set(&s, 0, 0)` and
+  `var r: [T] = s;` had the length of `s` and no pointer, and has the pointer in both words. (From 6.8.5 all three write both words.) Write `slice_set(&s, 0, 0)` and
   `slice_set(&u, slice_ptr(&s), slice_len(&s))`: both are right before and after the pin moves.
 - **A slice declared with a pointer there**, `var s: [u8] = &buf;`, has its pointer; it was never set. Its length is not the buffer's, there or in
   any fn: `slice_set(&s, &buf, n)` sets both, before and after the pin moves.

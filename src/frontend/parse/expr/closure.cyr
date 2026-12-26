@@ -285,7 +285,7 @@ fn _cl_snap_arr(esl): i64 {
 fn _cl_slv_mark(S, esl, capi): i64 {
     if (_cl_snap == 0) { return 0; }
     if (((L64(_cl_snap + _cl_snap_n * 8 + esl * 8) >> 62) & 1) == 0) { return 0; }
-    return _SLV_MARK(S, 4, capi, L64(_cl_snap + _cl_snap_n * 24 + esl * 8) & 0xFFFFFFFF);
+    return _SLV_MARK(S, 4, capi, L64(_cl_snap + _cl_snap_n * 24 + esl * 8));
 }
 # Word offset of capture `capi` inside the env object (slot 0 is the fn pointer).
 fn _cl_cap_woff(capi): i64 {

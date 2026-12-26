@@ -195,7 +195,7 @@ after the first statement uses the helper API.
 | `slice_ptr` | `slice_ptr(&s) → ptr` | Read .ptr field |
 | `slice_len` | `slice_len(&s) → len` | Read .len field |
 | `slice_zero` | `slice_zero(&s) → 0` | Set both fields to 0; on a slice local or a top-level slice `s = 0;` does the same (6.8.5) |
-| `slice_copy` | `slice_copy(&dst, &src) → 0` | Copy ptr+len fields; between two slices by their names `dst = src;` does the same (6.8.5) |
+| `slice_copy` | `slice_copy(&dst, &src) → 0` | Copy ptr+len fields; between two slices whose elements have one width `dst = src;` does the same (6.8.5) |
 | `slice_eq` | `slice_eq(&a, &b) → 0/1` | Pointer-equality (NOT content) |
 | `slice_is_empty` | `slice_is_empty(&s) → 0/1` | True iff `.len == 0` |
 | `slice_is_null` | `slice_is_null(&s) → 0/1` | True iff `.ptr == 0` |

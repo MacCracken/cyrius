@@ -4030,13 +4030,20 @@ copy both words, so `r.len` is `s.len` and an index past it stops. `s` is a slic
 top-level slice, or in a closure the slice it captured (the copy has the length it was captured with). The copy is a second
 view of the same elements, and setting a field of one leaves the other. The elements have to have one width, since a length
 counts them: an `[i64]` into a `[u8]` is *slice 's' has 8-byte elements and goes into a slice of 1-byte ones*; write
-`slice_set(&u, slice_ptr(&s), slice_len(&s) * 8)`. `[i8]` and `[u8]` take each other, and each reads as it is declared.
-**`s = 0` empties a slice**: both words, for the constant 0 however it is written (`0`, `(0)`, a const or an enum's constant
-of that value). Any other value goes into the pointer alone in an assignment (`u = p;` keeps `u.len`), and into both words in
-a declaration (`var u: [T] = p;`, whose length is then no length): write `slice_set(&u, p, n)`. Where a word is wanted a
-slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. ⚠ Through 6.8.4 `var r: [T] = s;` put the pointer in the
-length too, so `r[9000]` read past the elements; `u = s;` left `u.len` as it was; and `s = 0;` left `s.len`, so `s[0]` read
-address 0.
+`slice_set(&u, slice_ptr(&s), slice_len(&s) * 8)`. `[i8]` and `[u8]` take each other, and each reads as it is declared. In a
+generic, a width that comes from `T` is judged in each instance: `var r: [i8] = s;` with `s: [T]` is right where `T` is `i8`.
+
+**`s = 0` empties a slice**: both words. The 0 is a literal, a const or an enum's constant, in parentheses or not. An
+expression that comes to 0 (`1 - 1`) or a variable that holds it is another value.
+
+**Any other value is a pointer, and brings no length.** An assignment puts it in the pointer alone (`u = p;` keeps `u.len`).
+A declaration in a fn puts it in both words (`var u: [T] = p;`, whose length is then no length), a top-level one in the
+pointer alone. Write `slice_set(&u, p, n)`.
+
+Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s` it
+is the address of the closure's copy: write `s.ptr`.) ⚠ Through 6.8.4 a fn's `var r: [T] = s;` put the pointer in the length
+too, so `r[9000]` read past the elements, and a top-level one had the length 0; `u = s;` left `u.len` as it was; and `s = 0;`
+left `s.len`, so `s[0]` read address 0.
 
 **Reads.** `s[i]` loads the element at `s.ptr + i * sizeof(T)` at T's width, after checking `i`
 against `s.len` (out of range or negative: `slice bounds violation`, exit 134 — under the

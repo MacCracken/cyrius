@@ -1,7 +1,7 @@
 # slice_store_both_words.tcyr — 6.8.5 — a slice stored into a slice brings its length, and 0 clears both words (the user's
 # decision, 2026-12-25).
 #
-# Through 6.8.4 `var r: [T] = s;` put s's pointer into the length as well, so no index was ever out of range; `u = s;`
+# Through 6.8.4 a fn's `var r: [T] = s;` put s's pointer into the length as well, so no index was ever out of range; `u = s;`
 # copied the pointer alone, so u kept the length it had; `s = 0;` cleared the pointer alone, so `s[0]` read address 0. What
 # a slice is stored FROM and INTO is walked here: a local, a closure's capture, a top-level slice; the declaration, the
 # assignment and the for step. Any other value keeps what it did. The refusal of another element width and the bounds
@@ -80,7 +80,7 @@ fn stepped(): i64 {
     assert_eq(n, 10203, "a slice declared again in a loop: empty, then its copy");
     return 0;
 }
-# Every spelling of the constant 0 clears both words; nothing else does.
+# The constant 0 alone clears both words: a literal, a const, an enum's constant, in parentheses or not.
 fn cleared(): i64 {
     var s: [i64] = 0;
     slice_set(&s, &g_i, 4); s = 0;      assert_eq(is(&s, 0, 0), 1, "s = 0");
@@ -112,6 +112,8 @@ fn others(): i64 {
     slice_set(&s, 8, 4); s = p | (0);   assert_eq(is(&s, p, 4), 1, "s = p | (0)");
     slice_set(&s, 8, 4); s = z || 0;    assert_eq(is(&s, 0, 4), 1, "s = z || 0");
     slice_set(&s, 8, 4); s = p || 0;    assert_eq(is(&s, 1, 4), 1, "s = p || 0");
+    slice_set(&s, 8, 4); s = z && 0;    assert_eq(is(&s, 0, 4), 1, "s = z && 0");
+    slice_set(&s, 8, 4); s = 1 - 1;     assert_eq(is(&s, 0, 4), 1, "s = 1 - 1, an expression");
     slice_set(&s, 8, 4); s = z + t;     assert_eq(is(&s, p, 4), 1, "s = z + t");
     slice_set(&s, 8, 4); s = z | (t);   assert_eq(is(&s, p, 4), 1, "s = z | (t)");
     slice_set(&s, 8, 4); s = (0) + (t); assert_eq(is(&s, p, 4), 1, "s = (0) + (t)");
@@ -134,6 +136,8 @@ fn captured(): i64 {
     assert_eq(fncall1(d, 2), 125, "beside other captures; the copy is its own");
     var e = |k| { var f = |j| { var r: [i64] = s; return is(&r, h, 4) + j; }; return fncall1(f, k); };
     assert_eq(fncall1(e, 5), 6, "through a closure in a closure");
+    var g = |k| { var w: [i64] = 0; for (var i = 0; i < k; w = s) { i = i + 1; } return is(&w, h, 4); };
+    assert_eq(fncall1(g, 2), 1, "in a for step");
     return 0;
 }
 fn widths(): i64 {
@@ -148,6 +152,8 @@ fn widths(): i64 {
     b2 = a; assert_eq(b2.len * 10 + (b2[1] == 0 - 3), 51, "[i8] from [u8]");
     return 0;
 }
+# `[i8]` from a `[T]` is right at i8 and is never judged at i64, for nothing calls it there.
+fn at_i8<T>(p: *T, n: i64): i64 { var s: [T] = 0; slice_set(&s, p, n); var r: [i8] = s; return r.len * 10 + r[n - 1]; }
 fn inst<T>(p: *T, n: i64): i64 { var s: [T] = 0; slice_set(&s, p, n); var r: [T] = s; var u: [T] = 0; u = r; r = 0; return r.len * 100 + u.len * 10 + (u.ptr == p); }
 # A u128 beside slices, and slots that a slice sat in: neither takes the other's store.
 fn neighbours(): i64 {
@@ -175,6 +181,8 @@ fn main(): i64 {
     var b: i32[3];
     assert_eq(inst<i32>(&b, 3), 31, "a generic at i32");
     assert_eq(inst<i64>(&g_i, 4), 41, "a generic at i64");
+    var c: i8[3]; c[2] = 0 - 7;
+    assert_eq(at_i8<i8>(&c, 3), 23, "a generic's [i8] from its [T], at i8 alone");
     neighbours();
     return 0;
 }
@@ -207,6 +215,10 @@ fn across(): i64 {
     assert_eq(is(&gu, &g_i, 2), 1, "a top-level slice from a local");
     gu = 0;
     assert_eq(is(&gu, 0, 0), 1, "a top-level slice cleared in a fn");
+    for (var i = 0; i < 2; gu = gs) { i = i + 1; }
+    assert_eq(is(&gu, &g_i, 4), 1, "a for step into a top-level slice");
+    for (var i = 0; i < 2; gu = (0)) { i = i + 1; }
+    assert_eq(is(&gu, 0, 0), 1, "a for step that clears one");
     var c = |k| { var r: [i64] = gs; return is(&r, &g_i, 4) + k; };
     assert_eq(fncall1(c, 1), 2, "in a closure");
     return 0;

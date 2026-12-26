@@ -264,7 +264,7 @@ fn _sl_slice(S, li, w, ann): i64 {
     if (w <= 0) { return SLSLICE(S, li, w); }
     var et = ann + 1;                              # `[T]`
     if (TOKTYP(S, ann) != 28) { et = ann + 2; }    # `slice<T>`
-    return SLSLICE(S, li, w | (_slice_ek(S, et, w) << 32));
+    return SLSLICE(S, li, w | (_slice_ek(S, et, w) << 32) | (_slw_tdep(S, et) << 40));   # 6.8.5: bit 40
 }
 # The element descriptor of a slice of `w`-byte elements whose type is token `et`: an integer /
 # f64 / f32 / bool's (`_ek_at`); 8 for any other 8-byte element but a struct — a pointer `[*T]`,

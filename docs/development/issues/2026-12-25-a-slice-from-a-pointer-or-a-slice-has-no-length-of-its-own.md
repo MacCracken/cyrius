@@ -57,7 +57,10 @@ first word. The assignments `u = s;` and `s = 0;` are a word's: they store into 
 
 ## The question for the user
 
-(1 is answered and done: CHANGELOG, `slice_store_both_words.sh`. As built: both widths have to be equal, and the kinds may differ. 2 is open.)
+(1 is answered and done: CHANGELOG, `slice_store_both_words.sh`. As built: both widths have to be equal, and the kinds may differ. A slice of a
+struct with no fields, `[E]`, is no slice to the compiler, 6.8.4's too, and keeps the old stores. 2 is open. No program,
+library, fold or test file in the repository stores anything but 0 or a slice into a slice, only probes inside gates do: a compiler that names each
+such store found none, 2026-12-25.)
 
 1. A slice from a slice (`var r: [T] = s;`, `u = s;`) copies both words, or is refused with "write `slice_set(&u, slice_ptr(&s),
    slice_len(&s))`". Both element types have to be the same for the copy.
