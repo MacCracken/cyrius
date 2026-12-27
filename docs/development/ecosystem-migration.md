@@ -12055,9 +12055,10 @@ Each block names its CHANGELOG [6.7.12] bite (the tools lane, TL-*); the decisio
   writes that version into an existing `.cyrius-toolchain`. It copied every file of `$CYRIUS_HOME/current`'s snapshot,
   whatever the manifest declared or pinned. A project that relied on update filling lib/ with the whole stdlib runs
   `cyrius update --full` (or `cyrius lib sync --full`).
-- It reads the manifest's pin, never `current`: that version must be installed (`cyrius install <pin>`; the refusal
-  names it). Update's fallback to a sibling `../cyrius/lib` is gone. Under an unchanged pin, a lock row that disagrees
-  with the installed snapshot is refused as `lib sync` refuses it (reinstall that version).
+- It reads the manifest's pin, never `current`: that version must be installed (`cyriusly install <pin>`, on Windows
+  install.ps1 with that release's archive; the refusal names it). Update's fallback to a sibling `../cyrius/lib` is gone.
+  Under an unchanged pin, a lock row that disagrees with the installed snapshot is refused as `lib sync` refuses it
+  (reinstall that version).
 - The named-deps half (re-fetch untagged deps, newer tags) is unchanged.
 
 **TL-17 — the lock's SHA-256 is computed in process**
