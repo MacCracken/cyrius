@@ -159,6 +159,8 @@ fn kr_sigil(): i64 {
     return kr_mix(kr_mix(ed25519_verify(pk, &kr_data, 100, sg), out, 64), sg, 64);
 }
 fn kr_tls(): i64 { return tls_init_main(); }
+# No thread has started here, so these arenas are freelist blocks. With one they are heap memory, and no scope opens:
+# tests/tcyr/crossos/sandhi_reset_with_a_thread.tcyr has that half.
 fn kr_sandhi(): i64 {
     var r = _sandhi_conn_arena_take();
     if (r == 0) { return 0 - 1; }
