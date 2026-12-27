@@ -9,7 +9,7 @@
 # A `lib/<leaf>.cyr` include that does not open in the CWD is retried by READFILE (below)
 # against ONE store slot, the one named by this cycc's own version (`_VERSION_TOOLCHAIN`):
 #   CYRIUS_HOME/versions/<VERSION>/lib/      when CYRIUS_HOME is set and non-empty
-#   HOME/.cyrius/versions/<VERSION>/lib/     otherwise
+#   HOME/.cyrius/versions/<VERSION>/lib/     otherwise (USERPROFILE for HOME on Windows)
 # — the home the CLI resolves (cbt `_home`), so `cyrius` and a raw cycc read one stdlib.
 # ⛔ A set CYRIUS_HOME is AUTHORITATIVE: no fall-through to HOME's slot when its slot lacks
 # a file (that compiles a mix of two stdlibs, the misattribution this exists to end), and
@@ -18,9 +18,13 @@
 # `HOME=` was read, and only the first 4 KB of the environment. CHANGELOG [6.6.16]
 # Why version-PINNED (never the `~/.cyrius/lib` symlink): a cycc compiling against another
 # version's stdlib emits calls to helpers that lib lacks. CHANGELOG [5.10.9]
-# Linux-targeted builds only — the environment off the initial stack (`_args_sp0`, 6.7.21), or
-# /proc/self/environ where no landing stored it (the seed's gen1); the macOS and PE-native cycc
-# have no fallback. CHANGELOG [5.5.9] [6.7.21]
+# Every host but agnos has it. Where the environment is read: Linux, the initial stack
+# (`_args_sp0`, 6.7.21), or /proc/self/environ where no landing stored it (the seed's gen1);
+# macOS, the entry stack (`_env_entry_vec`, src/backend/common/env.cyr); Windows, kernel32. With
+# neither variable set there is NO fallback: a default such as the CLI's `/root` is a path on the
+# current drive on Windows, where another user can make it. Through 6.8.4 macOS and Windows had
+# none at all, so a program outside a project found no installed library there. agnos has no home
+# to look in and no slots. CHANGELOG [5.5.9] [6.7.21] [6.8.5]
 # `[2048]` is 2048 B under cybs (the seed's gen1 runs this file) and 16,384 B under cycc: a bare
 # top-level array is N bytes under cybs and N*8 under cycc (v6.4.10). `_cl_append` fills at most
 # 2048, so both hold it. It was `[256]` — 2048 B in cycc, 256 in gen1 — so in gen1 a CYRIUS_HOME (or
@@ -30,7 +34,7 @@
 var _cyrius_lib[2048];
 var _cyrius_lib_len = 0;
 
-#ifdef CYRIUS_TARGET_LINUX
+#ifndef CYRIUS_TARGET_AGNOS
 # Append the NUL-terminated `s` to the fallback path. 0, or -1 when it would not fit the
 # 2048-B buffer: the caller then disables the fallback, because a TRUNCATED path names a
 # DIFFERENT directory (the long-HOME overflow bug). CHANGELOG [6.6.16]
@@ -47,7 +51,8 @@ fn _cl_append(s): i64 {
 }
 
 # The environ scan's state, `st` (i64 slots), carried across reads so an entry split between
-# two chunks still matches:
+# two chunks still matches (Windows asks for each variable by its name, and HOME is USERPROFILE
+# there: +32 to +56 alone):
 #   +0  bytes into the current entry      +8  name bits still matching: 1 CYRIUS_HOME=, 2 HOME=
 #   +16 capturing: 0 no, 1 CYRIUS_HOME, 2 HOME                +24 bytes captured
 #   +32 CYRIUS_HOME length  +40 HOME length: -1 absent, -2 over 1984 B (unusable, never
@@ -55,6 +60,7 @@ fn _cl_append(s): i64 {
 #   +48 CYRIUS_HOME buffer  +56 HOME buffer (2048 B each, NUL-terminated)
 # A capture slot is at st + 24 + 8*which and its buffer at st + 40 + 8*which.
 
+#ifndef CYRIUS_TARGET_WIN
 # Keep `bit` in `mt` only while byte `ep` of the entry still spells `name` (`nl` bytes).
 fn _env_name_bit(mt, bit, name, nl, ep, c): i64 {
     if ((mt & bit) == 0) { return mt; }
@@ -112,12 +118,18 @@ fn _env_step(st, c): i64 {
 }
 
 # ONE pass over the environment: the initial stack's envp when the landing stored `_args_sp0`
-# (6.7.21, `_env_scan_homes_vec`), else /proc/self/environ read in chunks TO EOF (it was a
-# single 4096-B read, so a HOME past the first 4 KB of the environment was silently missed). No
+# (6.7.21, `_env_scan_homes_vec`), macOS's entry stack (6.8.5), else /proc/self/environ read in
+# chunks TO EOF (it was a single 4096-B read, so a HOME past the first 4 KB was silently missed). No
 # heap, and not _read_env: this captures BOTH paths in one pass, each up to 1984 B, where
 # _read_env holds one value of at most 255 B. 0, or -1 (unreadable: no fallback). The open
 # matches READFILE's: aarch64 has only openat. CHANGELOG [5.11.27]
 fn _env_scan_homes(st): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    var envp = _env_entry_vec();
+    if (envp == 0) { return 0 - 1; }
+    return _env_scan_homes_vec(st, envp);
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
     # 6.7.21: the initial stack's envp when the landing stored the stack pointer (`_args_sp0`,
     # src/common/util.cyr) — no /proc, no descriptor; in a chroot without /proc the compiler found
     # no home and no stdlib. The seed's first compiler has no anchor and reads /proc below.
@@ -141,6 +153,7 @@ fn _env_scan_homes(st): i64 {
     if (n < 0) { return 0 - 1; }
     _env_step(st, 0);   # end an unterminated last entry
     return 0;
+    #endif
 }
 
 # The same scan over the NULL-terminated `NAME=VALUE` array `envp` (the initial stack's): each
@@ -164,6 +177,29 @@ fn _env_scan_homes_vec(st, envp): i64 {
     }
     return 0;
 }
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# Variable `which` of the scan's state from kernel32, as UTF-8 (`_env_get_w`, `_env_w2u8`,
+# src/backend/common/env.cyr): the compiler's opens take UTF-8, so a home under a user name in
+# another script is found. An empty value reads as unset, and one over 1984 B as unusable.
+fn _env_scan_home_w(st, which, name): i64 {
+    var w[4096];    # 2048 UTF-16 units
+    var n = _env_get_w(name, &w, 2048);
+    if (n <= 0) { return 0; }
+    var k = 0 - 1;
+    if (n < 2048) { k = _env_w2u8(&w, n, load64(st + 40 + 8 * which), 1984); }
+    if (k < 0) { k = 0 - 2; }
+    store64(st + 24 + 8 * which, k);
+    return 0;
+}
+
+fn _env_scan_homes(st): i64 {
+    _env_scan_home_w(st, 1, "CYRIUS_HOME");
+    _env_scan_home_w(st, 2, "USERPROFILE");
+    return 0;
+}
+#endif
 
 # Build the slot path from the scan's two values (see the block comment above). 1, or 0
 # for no fallback.
@@ -185,7 +221,7 @@ fn _cl_select(st): i64 {
 #endif
 
 fn _init_cyrius_lib(): i64 {
-    #ifdef CYRIUS_TARGET_LINUX
+    #ifndef CYRIUS_TARGET_AGNOS
     var st[64];
     var ch[2048];
     var hm[2048];
@@ -203,6 +239,11 @@ fn _init_cyrius_lib(): i64 {
     if (ok != 1) {
         _cyrius_lib_len = 0;
         store8(&_cyrius_lib, 0);
+        # macOS and Windows run the drift check with no home too, as they have since 6.7.12's D5
+        # (the pin contract on every host): once here, or once below. CHANGELOG [6.7.12]
+        #ifndef CYRIUS_TARGET_LINUX
+        _check_cyml_pin_drift();
+        #endif
         return 0;
     }
     # Once, after EITHER home selected the slot (it ran on the HOME branch only until
@@ -210,17 +251,9 @@ fn _init_cyrius_lib(): i64 {
     _check_cyml_pin_drift();
     return 1;
     #endif
-    # 6.7.12 (D5): the macOS and Windows compilers have no fallback slot to choose, but the
-    # drift check (warn; fail under CYRIUS_STRICT_PIN) is the pin contract on EVERY host —
-    # `--strict-pin` built green on a drifted pin there, rc 0, no message. CHANGELOG [6.7.12]
-    #ifdef CYRIUS_TARGET_MACOS
-    _check_cyml_pin_drift();
-    #endif
-    #ifdef CYRIUS_TARGET_WIN
-    _check_cyml_pin_drift();
-    #endif
-    # agnos too (the agnos cycc_cx): it had no arm, so CYRIUS_STRICT_PIN and
-    # CYRIUS_NO_WARN_PIN_DRIFT were dead there and a drifted pin built silently. CHANGELOG [6.7.16]
+    # agnos (its cycc and cycc_cx) has no fallback and runs the check all the same: with no arm here
+    # CYRIUS_STRICT_PIN and CYRIUS_NO_WARN_PIN_DRIFT were dead there, and a drifted pin built
+    # silently. CHANGELOG [6.7.16]
     #ifdef CYRIUS_TARGET_AGNOS
     _check_cyml_pin_drift();
     #endif

@@ -10,7 +10,7 @@
 # and never failed: `--strict-pin` built green on a drifted pin, rc 0, no message (measured on cass
 # and under wine). The fix drops the two guards — `_read_env` has a macOS and a PE arm, and the raw
 # open / read / close / write / exit are routed on both Macs and rerouted on PE — and calls the check
-# from `_init_cyrius_lib` under `#ifdef CYRIUS_TARGET_MACOS` / `CYRIUS_TARGET_WIN`. The Linux call
+# from `_init_cyrius_lib` on macOS and Windows too, with a home and with none. The Linux call
 # is where it was, so the Linux compiler is byte-identical. (`--pie` on the Windows CLI, the issue's
 # other half, is refused in win_cli_refuses_foreign_targets.sh W11-W12.)
 #
@@ -32,6 +32,9 @@
 #          fake kernel (its open / read / close / exit are agnos's own numbers)
 # Mutations (measured): the two guards restored (6.7.11's lex.cyr) -> S1 S2 W1 W2 W6 W7 RED; the PE
 # call dropped from `_init_cyrius_lib` -> S2 W1 W2 W6 W7 RED; the macOS call dropped -> S2 RED.
+# The last two were measured at 6.7.12, when Windows and macOS each had a call of its own. Since 6.8.5 they share the
+# Linux call when a home was chosen, and one other when none was (`#ifndef CYRIUS_TARGET_LINUX`): the mutants
+# drift_twice and drift_needs_home of include_fallback_every_host.sh hold those. CHANGELOG [6.8.5]
 set -u
 G=strict_pin_every_host
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

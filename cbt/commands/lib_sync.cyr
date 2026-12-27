@@ -356,7 +356,7 @@ fn cmd_lib_sync(): i64 {
     if (is_dir(str_from(src_dir)) == 0) {
         _ew("error: snapshot lib not found at ");
         sys_write(STDERR_FD, src_dir, strlen(src_dir));
-        _ew("\n  run: cyrius install ");
+        _ew(_install_advice());
         sys_write(STDERR_FD, sync_ver, strlen(sync_ver));
         _ew("\n");
         return 1;

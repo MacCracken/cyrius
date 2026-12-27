@@ -21,8 +21,8 @@
 # cross, cx, the PE cross, the native aarch64 fork under qemu-aarch64 — the openat branch) and the
 # seed's gen1 (6.7.21: the one compiler left on the /proc read — the others take the environment
 # off their initial stack, so the read-boundary rows bite on gen1 alone). The x86 and gen1 rows
-# also RUN the binary (exit 22 = CYRIUS_HOME's, 11 = HOME's). The macOS forks and the PE-native
-# cycc.exe compile the fallback out (`#ifdef CYRIUS_TARGET_LINUX`), as before.
+# also RUN the binary (exit 22 = CYRIUS_HOME's, 11 = HOME's). The compilers that run on macOS and Windows
+# have the fallback since 6.8.5: include_fallback_every_host.sh, and the hardware legs.
 #
 # Rows, per compiler: precedence in both environ orders; CYRIUS_HOME alone and with a missing
 # HOME; unset (HOME's slot, unchanged) + its anti-vacuous twin; empty CYRIUS_HOME = unset, both
@@ -53,7 +53,7 @@ ROOT=$R
 G=include_fallback_cyrius_home
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$T"' EXIT
-[ -r /proc/self/environ ] || { echo "SKIP: $G: no /proc/self/environ on this host — the fallback is Linux-only"; exit 77; }
+[ -r /proc/self/environ ] || { echo "SKIP: $G: no /proc/self/environ on this host — these are the Linux compilers' rows (include_fallback_every_host.sh has the others)"; exit 77; }
 VER=$(sed -n 's/^var _VERSION_TOOLCHAIN *= *"\(.*\)";.*/\1/p' "$R/src/version_str.cyr")
 [ -n "$VER" ] || { echo "FAIL: $G: could not read _VERSION_TOOLCHAIN from src/version_str.cyr"; exit 1; }
 

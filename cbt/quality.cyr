@@ -1175,17 +1175,15 @@ fn _covx_key_of(p): i64 {
 
 # The path include spelling `f` opened in the running entry's compile, in the compiler's order
 # (src/frontend/lex/readfile.cyr READFILE): the working directory, the toolchain's copy of a
-# `lib/` path (on Linux, the one host with that fallback: `_cl_select`'s slot), then the entry's
+# `lib/` path (`_cl_select`'s slot; every host the CLI runs on, since 6.8.5), then the entry's
 # own directory. Only the last names another file of the project; the toolchain's copy is none,
 # and keeps the spelling, which no file here has.
 fn _covx_opened(f): i64 {
     if (_covx_incdir == 0 || file_exists(f) == 1) { return f; }
-    #ifdef CYRIUS_TARGET_LINUX
     if (strlen(f) > 4 && memeq(f, "lib/", 4) == 1) {
         var slot = _cat2(make_path(_home, "versions/"), _VERSION_TOOLCHAIN);
         if (file_exists(make_path(slot, f)) == 1) { return f; }
     }
-    #endif
     var b = make_path(_covx_incdir, f);
     if (file_exists(b) == 1) { return b; }
     return f;

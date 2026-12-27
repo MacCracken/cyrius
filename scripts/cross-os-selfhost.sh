@@ -557,6 +557,75 @@ _co_js() {
   return "$_jbad"
 }
 
+# 6.8.5: a program outside a project finds the installed library, on every host. Through 6.8.4 the macOS and Windows
+# compilers read no store slot, and the README's first program stopped with `cannot open include file: lib/string.cyr`.
+# The home is this leg's own, ~/$RD/_olh/.cyrius (bin/ and versions/<VERSION>/lib), never the machine's ~/.cyrius, and
+# the directory the program is run from is empty:
+#   O1  `cyrius run` of it with HOME alone: its line, rc 0
+#   O2  the same with CYRIUS_HOME alone
+#   O3  a CYRIUS_HOME that names nothing beside the good HOME: rc 1, the file named; never HOME's copy
+# _co_outside <host> <cli> <cc> [<cc's other name>...]: ecb, ach, pi and rv. Names each miss.
+# tests/gates/toolchain/include_fallback_every_host.sh holds the rest of the rule (Windows under wine). CHANGELOG [6.8.5]
+CO_OLV=$(sed -n 's/^var _VERSION_TOOLCHAIN *= *"\(.*\)";.*/\1/p' src/version_str.cyr)
+printf 'include "lib/string.cyr"\n\nfn main() {\n    println("Hello from Cyrius");\n    return 0;\n}\n' > "$CO_TMP"/_olp.cyr
+_co_outside() {
+  _oh=$1; _ocli=$2; _occ=$3; shift 3
+  _oextra=""
+  for _on in "$@"; do _oextra="$_oextra && cp $_occ _olh/.cyrius/bin/$_on"; done
+  scp -q $SSHO "$CO_TMP"/_olp.cyr "$_oh:~/$RD/" \
+    && ssh $SSHO "$_oh" "cd ~/$RD && rm -rf _olh _ole && mkdir -p _olh/.cyrius/bin _olh/.cyrius/versions/$CO_OLV _ole && cp $_ocli _olh/.cyrius/bin/cyrius && cp $_occ _olh/.cyrius/bin/cycc$_oextra && cp -R lib _olh/.cyrius/versions/$CO_OLV/lib" \
+    || { echo "  outside a project: the home could not be staged on $_oh"; return 1; }
+  _orun='D=$(cd .. && pwd) && env -i PATH=/usr/bin:/bin'
+  _ORC1=0; _OUT1=$(ssh $SSHO "$_oh" "cd ~/$RD/_ole && $_orun"' HOME="$D/_olh" "$D/_olh/.cyrius/bin/cyrius" run ../_olp.cyr 2> ../_ol1.err') || _ORC1=$?
+  _ORC2=0; _OUT2=$(ssh $SSHO "$_oh" "cd ~/$RD/_ole && $_orun"' CYRIUS_HOME="$D/_olh/.cyrius" "$D/_olh/.cyrius/bin/cyrius" run ../_olp.cyr 2> ../_ol2.err') || _ORC2=$?
+  _ORC3=0; _OUT3=$(ssh $SSHO "$_oh" "cd ~/$RD/_ole && $_orun"' HOME="$D/_olh" CYRIUS_HOME="$D/_olnone" "$D/_olh/.cyrius/bin/cycc" < ../_olp.cyr 2>&1 > /dev/null') || _ORC3=$?
+  _OLEFT=$(ssh $SSHO "$_oh" "ls -A ~/$RD/_ole") || _OLEFT="(could not be listed)"
+  _obad=0
+  [ "$_ORC1 $_OUT1" = "0 Hello from Cyrius" ] || { echo "  outside a project O1 ($_oh): HOME alone: rc $_ORC1, '$_OUT1' (want 0, 'Hello from Cyrius'; ~/$RD/_ol1.err)"; _obad=1; }
+  [ "$_ORC2 $_OUT2" = "0 Hello from Cyrius" ] || { echo "  outside a project O2 ($_oh): CYRIUS_HOME alone: rc $_ORC2, '$_OUT2' (want 0, 'Hello from Cyrius'; ~/$RD/_ol2.err)"; _obad=1; }
+  case "$_ORC3 $_OUT3" in
+    "1 "*"cannot open include file: lib/string.cyr"*) ;;
+    *) echo "  outside a project O3 ($_oh): a CYRIUS_HOME that names nothing: rc $_ORC3, '$_OUT3' (want 1 and 'cannot open include file: lib/string.cyr')"; _obad=1 ;;
+  esac
+  [ -z "$_OLEFT" ] || { echo "  outside a project ($_oh): the directory is not empty any more: $_OLEFT"; _obad=1; }
+  [ "$_obad" = 0 ] && echo "  outside a project on $_oh: the installed library is found by HOME and by CYRIUS_HOME; a wrong CYRIUS_HOME fails and names the file"
+  return "$_obad"
+}
+# _co_outside_cass <the home with bin\cyrius.exe and bin\cycc.exe>: O1 (USERPROFILE for HOME), O2, O3, and O4: a
+# USERPROFILE with a space and letters outside ASCII. A .bat, for cass's ssh shell is PowerShell; `chcp 65001`, so that
+# cmd reads the name as the UTF-8 it is written in.
+_co_outside_cass() {
+  {
+    printf '@echo off\r\nchcp 65001 > nul\r\nset R=C:\\cyrius-tests\\%s\r\nset V=%s\r\n' "$RD" "$CO_OLV"
+    printf 'set U=%%R%%\\_olh Ж ä\r\nset HOME=\r\nset TEMP=%%R%%\\wtmp\r\nset TMP=%%R%%\\wtmp\r\n'
+    printf 'mkdir "%%U%%\\.cyrius\\bin" & mkdir "%%U%%\\.cyrius\\versions\\%%V%%" & mkdir %%R%%\\_ole\r\n'
+    printf 'copy /y %%R%%\\%s\\bin\\cyrius.exe "%%U%%\\.cyrius\\bin" > nul\r\ncopy /y %%R%%\\%s\\bin\\cycc.exe "%%U%%\\.cyrius\\bin" > nul\r\n' "$1" "$1"
+    printf 'xcopy /e /i /q /y %%R%%\\lib "%%U%%\\.cyrius\\versions\\%%V%%\\lib" > nul\r\nxcopy /e /i /q /y "%%U%%" %%R%%\\_olh > nul\r\n'
+    printf 'cd /d %%R%%\\_ole\r\n'
+    printf 'set CYRIUS_HOME=\r\nset USERPROFILE=%%R%%\\_olh\r\n%%R%%\\_olh\\.cyrius\\bin\\cyrius.exe run ..\\_olp.cyr > ..\\_ol1.out 2> ..\\_ol1.err\r\n(echo %%errorlevel%%)> ..\\_ol1.rc\r\n'
+    printf 'set CYRIUS_HOME=%%R%%\\_olh\\.cyrius\r\nset USERPROFILE=%%R%%\\_olnone\r\n%%R%%\\_olh\\.cyrius\\bin\\cyrius.exe run ..\\_olp.cyr > ..\\_ol2.out 2> ..\\_ol2.err\r\n(echo %%errorlevel%%)> ..\\_ol2.rc\r\n'
+    printf 'set CYRIUS_HOME=%%R%%\\_olnone\r\nset USERPROFILE=%%R%%\\_olh\r\n%%R%%\\_olh\\.cyrius\\bin\\cycc.exe < ..\\_olp.cyr 2> ..\\_ol3.out > nul\r\n(echo %%errorlevel%%)> ..\\_ol3.rc\r\n'
+    printf 'set CYRIUS_HOME=\r\nset USERPROFILE=%%U%%\r\n"%%U%%\\.cyrius\\bin\\cyrius.exe" run ..\\_olp.cyr > ..\\_ol4.out 2> ..\\_ol4.err\r\n(echo %%errorlevel%%)> ..\\_ol4.rc\r\n'
+    printf 'dir /b /a > ..\\_ol5.out\r\n'
+  } > "$CO_TMP"/_ol.bat
+  scp -q $SSHO "$CO_TMP"/_olp.cyr "$CO_TMP"/_ol.bat "cass:$WRDS/" || { echo "  outside a project: could not be staged on cass"; return 1; }
+  ssh $SSHO cass 'cmd /c C:\cyrius-tests\'"$RD"'\_ol.bat' > /dev/null 2>&1 || true
+  rm -f "$CO_TMP"/_ol[1-5].*
+  for _of in _ol1.out _ol1.rc _ol2.out _ol2.rc _ol3.out _ol3.rc _ol4.out _ol4.rc _ol5.out; do scp -q $SSHO "cass:$WRDS/$_of" "$CO_TMP/" 2> /dev/null || true; done
+  _ogot() { printf '%s %s' "$(tr -d '\r ' < "$CO_TMP/_ol$1.rc" 2> /dev/null || echo none)" "$(tr -d '\r' < "$CO_TMP/_ol$1.out" 2> /dev/null || true)"; }
+  _obad=0
+  for _on in 1 2 4; do
+    [ "$(_ogot $_on)" = "0 Hello from Cyrius" ] || { echo "  outside a project O$_on (cass): '$(_ogot $_on)' (want '0 Hello from Cyrius'; $WRD\\_ol$_on.err)"; _obad=1; }
+  done
+  case "$(_ogot 3)" in
+    "1 "*"cannot open include file: lib/string.cyr"*) ;;
+    *) echo "  outside a project O3 (cass): a CYRIUS_HOME that names nothing: '$(_ogot 3)' (want 1 and 'cannot open include file: lib/string.cyr')"; _obad=1 ;;
+  esac
+  { [ -e "$CO_TMP/_ol5.out" ] && [ ! -s "$CO_TMP/_ol5.out" ]; } || { echo "  outside a project (cass): the directory is not empty any more, or was not listed: $(head -3 "$CO_TMP/_ol5.out" 2> /dev/null | tr -d '\r' | tr '\n' ' ')"; _obad=1; }
+  [ "$_obad" = 0 ] && echo "  outside a project on cass: the installed library is found by USERPROFILE (a name outside ASCII too) and by CYRIUS_HOME; a wrong CYRIUS_HOME fails and names the file"
+  return "$_obad"
+}
+
 # _co_cov_check <host> <X2's `Corpus runs:` tail> [<a second X2 FAIL line, as a prefix>] — grades
 # the X1 / X2 runs that _co_cov_posix or the cass leg made: their exit codes (_COV_RC1 must be 0,
 # _COV_RC2 1), the temp dir left empty (_COV_LEFT), and their output, pulled back to $CO_TMP (CRs
@@ -950,6 +1019,9 @@ case "$HOST" in
     # CLI with r1r as cycc and as cycc_aarch64, the one this CLI runs.
     _co_js ecb cyrius_native r1r cycc_aarch64 \
       || { echo "JS_FAIL: ecb — cyrius build --target=js with no selector did not emit (J1), or --aarch64 --target=js was not refused by D20's line (J2) (~/$RD/_js*.out). NOT SELFHOST_OK."; exit 1; }
+    # 6.8.5: the README's program outside a project, against a home of this leg's own (see _co_outside).
+    _co_outside ecb cyrius_native r1r cycc_aarch64 \
+      || { echo "OUTSIDE_FAIL: ecb — a program outside a project did not find the installed library (~/$RD/_ol*). NOT SELFHOST_OK."; exit 1; }
     # 6.7.16 — cyrius-lsp on arm64 macOS (see _co_lsp): built by r1r; its home holds the native CLI
     # and r1r as cycc and cycc_aarch64 (the arm64 CLI asks for the latter).
     _co_lsp ecb "CYRIUS_MACHO_ARM=1 ./r1r" r1r cyrius_native cycc_aarch64 \
@@ -1096,6 +1168,9 @@ case "$HOST" in
     # 6.7.16 — `cyrius build --target=js` with no selector on x86_64 macOS (see _co_js).
     _co_js ach cyrius_native r1 \
       || { echo "JS_FAIL: ach — cyrius build --target=js with no selector did not emit (J1), or --aarch64 --target=js was not refused by D20's line (J2) (~/$RD/_js*.out). NOT SELFHOST_OK."; exit 1; }
+    # 6.8.5: the README's program outside a project, against a home of this leg's own (see _co_outside).
+    _co_outside ach cyrius_native r1 \
+      || { echo "OUTSIDE_FAIL: ach — a program outside a project did not find the installed library (~/$RD/_ol*). NOT SELFHOST_OK."; exit 1; }
     # 6.7.16 — cyrius-lsp on x86_64 macOS (see _co_lsp): built by r1, unsigned (as every binary here);
     # ach has no ~/.cyrius, so the throwaway home is the only one.
     _co_lsp ach "./r1" r1 cyrius_native \
@@ -1241,6 +1316,9 @@ case "$HOST" in
     # CLI with n1 (the native fork ARM users install) as cycc.
     _co_js pi cyrius_native n1 \
       || { echo "JS_FAIL: pi — cyrius build --target=js with no selector did not emit (J1), or --aarch64 --target=js was not refused by D20's line (J2) (~/$RD/_js*.out). NOT SELFHOST_OK."; exit 1; }
+    # 6.8.5: the README's program outside a project, against a home of this leg's own (see _co_outside).
+    _co_outside pi cyrius_native n1 \
+      || { echo "OUTSIDE_FAIL: pi — a program outside a project did not find the installed library (~/$RD/_ol*). NOT SELFHOST_OK."; exit 1; }
     ;;
   rv)
     # 6.8.1 — Linux riscv64 (an Orange Pi RV2; the user's D2). ONE driver, src/main_riscv64.cyr, is the compiler on the
@@ -1307,6 +1385,9 @@ case "$HOST" in
       || { echo "SELFHOST_FAIL: rv — coverage --exec (X1: rc 0 and 5/7 executed; X2: rc 1, bad_test's exit 1 and asm_test's missing record named; the temp dir left empty) FAILED (~/$RD/_cov1.*, _cov2.*). NOT SELFHOST_OK."; exit 1; }
     _co_js rv cyrius_native r1 \
       || { echo "JS_FAIL: rv — cyrius build --target=js with no selector did not emit (J1), or --aarch64 --target=js was not refused by D20's line (J2) (~/$RD/_js*.out). NOT SELFHOST_OK."; exit 1; }
+    # 6.8.5: the README's program outside a project, against a home of this leg's own (see _co_outside).
+    _co_outside rv cyrius_native r1 \
+      || { echo "OUTSIDE_FAIL: rv — a program outside a project did not find the installed library (~/$RD/_ol*). NOT SELFHOST_OK."; exit 1; }
     # 6.8.4 — the release archive, installed here as a user installs it. GitHub has no riscv64 machine, so this leg is where a
     # broken package stops a tag. The archive comes from the release job's own builder. install.sh runs with a HOME of its own,
     # and the archive's .sha256 must be there: without one it installs a local archive unchecked. Then what a user does next,
@@ -1483,6 +1564,9 @@ INST
       echo "SELFHOST_FAIL: cass — the Windows CLI spawn FAILED (lint --strict-deferrals must be 2 in both positions, plain lint 0, the CRLF-wrapped deferral 2, run argc a b c 4, run --target=cx 21). Remote output: $WRD\\_cl*.txt. NOT SELFHOST_OK."
       exit 1
     fi
+    # 6.8.5: the README's program outside a project, against a home of this leg's own (see _co_outside_cass).
+    _co_outside_cass wh \
+      || { _co_cass_defender; echo "OUTSIDE_FAIL: cass — a program outside a project did not find the installed library ($WRD\\_ol*). NOT SELFHOST_OK."; exit 1; }
     # 6.7.16 — `cyrius sign-efi` reaches the cyrsign-efi.exe beside cyrius.exe (the Windows tarball
     # ships it): rc 0 and its usage. The CLI exec'd the helper in place — `sys_execve` is a -38 stub
     # on PE — and said "helper not found (Linux-only …)", rc 127. With the helper removed, rc 127

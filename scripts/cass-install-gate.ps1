@@ -42,6 +42,17 @@ if (-not (Test-Path $out)) { Write-Host "NO OUTPUT"; exit 1 }
 $rc = $LASTEXITCODE
 if ($rc -ne 42) { Write-Host "RUN exit $rc != 42"; exit 1 }
 
+# v6.8.5: the README's first program, run in a directory of its own: no project and no lib\ there, so its include is read
+# from the install (versions\<v>\lib). Through 6.8.4 cycc.exe did not look there: "cannot open include file". CHANGELOG [6.8.5]
+$alone = Join-Path $RunDir "alone"
+New-Item -ItemType Directory -Force -Path $alone | Out-Null
+Set-Content -Path (Join-Path $alone "hello.cyr") -Encoding ASCII -Value 'include "lib/string.cyr"', '', 'fn main() {', '    println("Hello from Cyrius");', '    return 0;', '}'
+Push-Location $alone
+$said = & (Join-Path $env:CYRIUS_HOME "bin\cyrius.exe") run hello.cyr
+$rc = $LASTEXITCODE
+Pop-Location
+if (($rc -ne 0) -or ("$said" -ne "Hello from Cyrius")) { Write-Host "OUTSIDE A PROJECT: exit $rc, '$said', want 0 and 'Hello from Cyrius'"; exit 1 }
+
 # v6.8.4: a stage that is no whole toolchain is refused by name before anything is made: no versions\9.9.9, and `current`
 # and bin\cycc.exe are what the install above left. With an empty bin\ install.ps1 said "installed" and `current` was
 # 9.9.9, over the old cycc.exe. CHANGELOG [6.8.4]

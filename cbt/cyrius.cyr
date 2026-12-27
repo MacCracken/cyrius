@@ -500,7 +500,7 @@ fn _try_redirect_to_pinned(): i64 {
         _ew_shown(pin);
         _ew(" but cyrius binary is not installed at ");
         _ew_shown(pinned_bin);
-        _ew("\n  run: cyrius install ");
+        _ew(_install_advice());
         _ew_shown(pin);
         _ew("\n");
         _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]

@@ -6689,6 +6689,32 @@ files)`). Until 6.7.15 only the first 127 bytes of a spelling were kept, so a sp
 characters — easy to reach through directories — was included again at its second `include`,
 with no message.
 
+### Where an include is looked for
+
+`include "<path>"` opens the first of these that is there:
+
+1. `<path>` from the current directory (for a `lib/` path, first the copy that a local or a `--locked`
+   resolve put under `build/`);
+2. for a path that begins `lib/`, the installed library of the compiler's own version:
+   `$CYRIUS_HOME/versions/<version>/lib/`, or `~/.cyrius/versions/<version>/lib/` when `CYRIUS_HOME` is
+   unset or empty. This is how a program outside any project finds the standard library;
+3. `<path>` beside the file you build (`#@incdir`, below).
+
+With none of them, `error: cannot open include file: lib/string.cyr`. Rule 2 holds on Linux, macOS and
+Windows; on Windows the home directory is `%USERPROFILE%`, either slash will do, and a name outside ASCII is
+read as it is. Through 6.8.4 only the Linux compilers had it: on macOS and Windows `cyrius run hello.cyr` in
+a directory of its own failed with the line above.
+
+- A `CYRIUS_HOME` that is set is the only place looked in. One that names the wrong directory, or whose
+  library lacks the file, is an error: the library of `~/.cyrius` is not mixed in.
+- A home longer than 1984 bytes is not used, and is not cut short to another directory.
+- With neither variable set there is no installed library to look in. The compiler guesses no directory: on
+  Windows a path such as `\root\.cyrius` is on the current drive, where another user may have made it.
+- agnos has no such home, so its compilers have rules 1 and 3 only.
+
+In a project the file rule 2 finds is one that neither `lib/` nor `cyrius.lock` covers, so the build names it:
+see *An include of a module `[deps] stdlib` does not list*.
+
 ### File-relative resolution — `#@incdir` (v6.5.7)
 
 cycc reads its source from **stdin**, so it never learns where that source lives, and an
@@ -8534,9 +8560,10 @@ Locked means nothing is written in ANY verb: under `CYRIUS_LOCKED=1` a verb whos
 refused …`); `deps --verify` and `lib sync --dry-run`, which write nothing, still run.
 
 **An include of a module `[deps] stdlib` does not list (6.7.20).** `include "lib/X.cyr"` resolves
-CWD-first; when the project's `lib/` has no such file, the Linux-hosted compilers read the
-toolchain's own copy from their store slot (`$CYRIUS_HOME/versions/<cycc's version>/lib/`). That
-file is in neither `lib/` nor `cyrius.lock` — `deps --locked` and `--verify` pass over it, and a
+CWD-first; when the project's `lib/` has no such file, the compiler reads the
+toolchain's own copy from its store slot (`$CYRIUS_HOME/versions/<cycc's version>/lib/`; see *Where an
+include is looked for*). That file is in neither `lib/` nor `cyrius.lock` — `deps --locked` and
+`--verify` pass over it, and a
 toolchain change changes it unseen — so for a project whose dependencies it resolves (in every mode,
 `--locked` and local included) a compiling verb names it, where the compiler's diagnostics go:
 
@@ -8549,8 +8576,9 @@ a file includes (listing it vendors its includes too — `-v` shows their notes)
 The build itself is unchanged. Underneath is a compiler switch, `CYRIUS_NOTE_STORE_INCLUDES=1`:
 with it cycc writes `note: "lib/X.cyr" read from the toolchain store (<file>), included by
 "<includer>"` (`"<source>"` for the entry) for each such file; the CLI sets it for its compiles,
-and without it a raw `cycc` prints nothing new. The PE and Mach-O compilers have no store fallback
-(the include does not open there). Through 6.7.19 the build said nothing.
+and without it a raw `cycc` prints nothing new. The macOS and Windows compilers do the same since
+6.8.5: through 6.8.4 they read no store slot, and such a build stopped with `cannot open include file`.
+Through 6.7.19 the build on Linux said nothing.
 
 **`cyrius update` (6.7.6).** `update` first refreshes `lib/` exactly as `cyrius lib sync` does
 (6.7.12, D18): the declared `[deps] stdlib` set, its per-OS peers and the test scope's leaves, from
