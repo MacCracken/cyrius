@@ -285,6 +285,7 @@ one G3 "... at i64 by another generic that is called" "fn g<T>(v: T): i64 { $P2 
 one G4 "T itself, at two structs: one line" 'fn g<T>(v: T): i64 { var f = |x| rd(v) & 255; return fncall1(f, 0); } fn go(): i64 { var s = K3 { 5, 6, 7 }; var t = F2 { 1, 2 }; return g(s) + g(t) + g(5); }' "$(ref v x)"
 one G5 "T itself in one nothing calls" 'fn g<T>(v: T): i64 { var f = |x| rd(v) & 255; return fncall1(f, 0); } fn go(): i64 { return 0; }' ""
 one G6 "a struct without T in one nothing calls" 'fn g<T>(v: T): i64 { var s = K3 { 5, 6, 7 }; var f = |x| rd(s); return fncall1(f, 0); } fn go(): i64 { return 0; }' "$(ref s x)"
+one G7 "... and whose body no i64 fits, read at the end of the build" 'fn g<T>(v: T): T { var s = K3 { 5, 6, 7 }; var r: T = v; var f = |x| rd(s) + r.q; return v; } fn go(): i64 { return 0; }' "$(ref s x)"
 
 echo "U. a fn nothing defines"
 NO="undefined function 'nofn'
