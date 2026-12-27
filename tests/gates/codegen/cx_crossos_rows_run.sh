@@ -257,7 +257,7 @@
 #   R79 (6.8.5) tests/tcyr/crossos/f64_parse_wide_multiply.tcyr — the number parser's rounded high half, through cx's
 #       own mulh64. Floors 10, 10.
 #   R80, R81 (6.8.5) the same parser's digits taken eight at a time, a word loaded as it lies on cx:
-#       f64_parse_eight_digits.tcyr (floors 55, 55) and f64_parse_correctly_rounded.tcyr (99 on each leg).
+#       f64_parse_eight_digits.tcyr (floors 78, 78) and f64_parse_correctly_rounded.tcyr (99 on each leg).
 # mutant: cx_maybe_naked src/frontend/parse/fn/sig.cyr - "    if (_TARGET_CX == 1) { return 0; }\n    var j = ti - 1;" => "    var j = ti - 1;" -> "R69 tests/tcyr/crossos/tailcall_struct_ptr_params.tcyr cxvm"
 #   Anti-vacuous: each inline file's native leg is the control (a cx green on a file that is wrong
 #   everywhere is impossible), each .tcyr must match a count derived from its source (R55's, R60's, R61's, R64's - R68's and R81's are
@@ -1217,7 +1217,7 @@ cxonly R78 tests/tcyr/crossos/clock_refused.tcyr 4
 echo "R79 — f64_parse_wide_multiply.tcyr (the rounded high half of a 128-bit product; 6.8.5):"
 tgt_pair R79 tests/tcyr/crossos/f64_parse_wide_multiply.tcyr 10 10
 echo "R80, R81 — the same parser's fraction digits, up to eight from one word (6.8.5):"
-tgt_pair R80 tests/tcyr/crossos/f64_parse_eight_digits.tcyr 55 55
+tgt_pair R80 tests/tcyr/crossos/f64_parse_eight_digits.tcyr 78 78
 wrote_pair R81 tests/tcyr/crossos/f64_parse_correctly_rounded.tcyr 99 99
 
 WANT=179

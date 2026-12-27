@@ -2088,18 +2088,33 @@ fn _f64p_upto8(p): i64 {
 # CHANGELOG [6.7.23]
 # An n of 2147483647 or more is no length: the text ends at its NUL (f64_parse, bayan's and the `#derive` readers'
 # calls), nothing says that eight bytes are there, and every digit is loaded by itself. Under a real length the
-# fraction's digits are taken up to eight at a time. CHANGELOG [6.8.5]
+# fraction's digits are taken up to eight at a time. A byte is loaded once and then compared: the first one
+# was loaded five times here and five in the strict front, and a digit skips all that is asked of a blank or a sign.
+# CHANGELOG [6.8.5]
 fn _f64_parse_n(s, n, b32 = 0): i64 {
     var i = 0;
     var neg = 0;
-    while (i < n && (load8(s + i) == 32 || load8(s + i) == 9)) { i = i + 1; }
-    if (i < n && load8(s + i) == 45) { neg = 1; i = i + 1; }
-    elif (i < n && load8(s + i) == 43) { i = i + 1; }
+    var c = 0;                                   # the byte at i, 0 past the span
+    if (n > 0) { c = load8(s); }
+    if (c < 48) {                                # below the digits: blanks and one sign may come first
+        while (c == 32 || c == 9) {
+            i = i + 1;
+            c = 0;
+            if (i < n) { c = load8(s + i); }
+        }
+        if (c == 45 || c == 43) {
+            if (c == 45) { neg = 1; }
+            i = i + 1;
+            c = 0;
+            if (i < n) { c = load8(s + i); }
+        }
+    }
     # NaN / Inf (JSON emits null for these, but accept literals defensively)
-    var c0 = 0;
-    if (i < n) { c0 = load8(s + i); }
-    if (c0 == 110 || c0 == 78) { return _f64p_nan(b32); }              # n/N -> NaN (also 'null')
-    if (c0 == 105 || c0 == 73) { return _f64p_inf(neg, b32); }         # i/I -> Inf
+    if (c > 57) {
+        c = c | 32;
+        if (c == 110) { return _f64p_nan(b32); }                       # n/N -> NaN (also 'null')
+        if (c == 105) { return _f64p_inf(neg, b32); }                  # i/I -> Inf
+    }
     var ms = i;            # the mantissa text starts here; tier 3 re-reads it
     var W = 0;
     var ndig = 0;          # SIGNIFICANT digits accumulated into W (leading zeros excluded)
@@ -2158,11 +2173,14 @@ fn _f64_parse_n(s, n, b32 = 0): i64 {
     if (seen == 0) { return 0; }
     # exponent
     var xe = 0;
-    if (i < n && (load8(s + i) == 101 || load8(s + i) == 69)) {
+    if (i < n && (load8(s + i) | 32) == 101) {   # e or E
         i = i + 1;
         var esign = 1;
-        if (i < n && load8(s + i) == 45) { esign = 0 - 1; i = i + 1; }
-        elif (i < n && load8(s + i) == 43) { i = i + 1; }
+        if (i < n) {
+            c = load8(s + i);
+            if (c == 45) { esign = 0 - 1; i = i + 1; }
+            elif (c == 43) { i = i + 1; }
+        }
         # SATURATE past any offset the mantissa text can make (|dexp| and tier 3's |dp|
         # are at most its length), not at a fixed bound: an exponent cut short there still
         # puts |dexp + xe| past 400, where both gross gates answer 0 or inf, and the loop
@@ -2201,7 +2219,7 @@ fn _f64_parse_n(s, n, b32 = 0): i64 {
 # pattern, reading at most n bytes: a field inside a larger buffer (the (ptr, len)
 # a JSON / TOML / CSV reader holds) needs no NUL and no copy, and the bytes after
 # it are never used: f64_parse_n("2.57,", 3) == 2.5. All n bytes must be there, as
-# up to eight digits are loaded at a time; off x86_64 the aligned word that holds the
+# up to eight digits are loaded at a time; on aarch64 and riscv64 the aligned word that holds the
 # last one is loaded whole, never a page the span does not reach (CHANGELOG [6.8.5]).
 # An n of 2147483647 says that a NUL ends the text. The grammar is f64_parse's:
 # leading spaces/tabs, then an optional sign; a strict `nan` (any case, sign
@@ -2259,12 +2277,22 @@ fn _f64p_word(s, n): i64 {
 fn _f64p_strict_n(s, n, b32): i64 {
     var i = 0;
     var neg = 0;
-    while (i < n && (load8(s + i) == 32 || load8(s + i) == 9)) { i = i + 1; }
-    if (i < n && load8(s + i) == 45) { neg = 1; i = i + 1; }
-    elif (i < n && load8(s + i) == 43) { i = i + 1; }
-    var c = 0;
-    if (i < n) { c = load8(s + i); }
-    if (c == 78 || c == 110 || c == 73 || c == 105) {
+    var c = 0;                                   # the byte at i, 0 past the span
+    if (n > 0) { c = load8(s); }
+    if (c < 48) {                                # below the digits: blanks and one sign may come first
+        while (c == 32 || c == 9) {
+            i = i + 1;
+            c = 0;
+            if (i < n) { c = load8(s + i); }
+        }
+        if (c == 45 || c == 43) {
+            if (c == 45) { neg = 1; }
+            i = i + 1;
+            c = 0;
+            if (i < n) { c = load8(s + i); }
+        }
+    }
+    if (c > 57) {                                # a letter: nan or inf, or no number at all
         var w = _f64p_word(s + i, n - i);
         if (w == 1) { return _f64p_nan(b32); }
         if (w == 2) { return _f64p_inf(neg, b32); }
@@ -2279,11 +2307,11 @@ fn _f64p_strict_n(s, n, b32): i64 {
 # CHANGELOG [6.7.23]
 fn _f64p_starts(s): i64 {
     var i = 0;
-    while (load8(s + i) == 32 || load8(s + i) == 9) { i = i + 1; }
-    if (load8(s + i) == 45 || load8(s + i) == 43) { i = i + 1; }
-    var c = load8(s + i);
+    var c = load8(s);
+    while (c == 32 || c == 9) { i = i + 1; c = load8(s + i); }
+    if (c == 45 || c == 43) { i = i + 1; c = load8(s + i); }
+    if (c > 57) { return _f64p_word(s + i, 3) != 0; }
     if (c == 46) { c = load8(s + i + 1); }
-    elif (_f64p_word(s + i, 3) != 0) { return 1; }
     if (c < 48) { return 0; }
     if (c > 57) { return 0; }
     return 1;

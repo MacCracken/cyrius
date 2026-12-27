@@ -111,6 +111,32 @@ assert_eq(reads("2.5e3,7", 0x40A3880000000000, 0x451C4000), 0, "an exponent, a c
 assert_eq(reads("2.5e-3:7", 0x3F647AE147AE147B, 0x3B23D70A), 0, "an exponent below 0, a colon, a digit");
 assert_eq(reads("12:5", 0x4028000000000000, 0x41400000), 0, "an integer, a colon, a digit");
 
+# ── what comes before the digits ──────────────────────────────────────────────────────────────────
+assert_eq(reads(" 1.5", 0x3FF8000000000000, 0x3FC00000), 0, "a space");
+assert_eq(reads("\t \t1.5", 0x3FF8000000000000, 0x3FC00000), 0, "tabs and spaces");
+assert_eq(reads("-1.5", 0xBFF8000000000000, 0xBFC00000), 0, "a minus");
+assert_eq(reads("+1.5", 0x3FF8000000000000, 0x3FC00000), 0, "a plus");
+assert_eq(reads(" \t-1.5", 0xBFF8000000000000, 0xBFC00000), 0, "blanks, then a minus");
+assert_eq(reads("-.5", 0xBFE0000000000000, 0xBF000000), 0, "a minus and a point");
+assert_eq(reads("- 1.5", 0x0000000000000000, 0x00000000), 0, "a blank behind the sign: no number");
+assert_eq(reads("--1.5", 0x0000000000000000, 0x00000000), 0, "two signs: no number");
+assert_eq(reads("+-1.5", 0x0000000000000000, 0x00000000), 0, "a plus and a minus: no number");
+assert_eq(reads("-", 0x0000000000000000, 0x00000000), 0, "a sign alone");
+assert_eq(reads(" ", 0x0000000000000000, 0x00000000), 0, "a blank alone");
+assert_eq(reads("", 0x0000000000000000, 0x00000000), 0, "no text");
+assert_eq(reads("/1.5", 0x0000000000000000, 0x00000000), 0, "the byte below the digits");
+assert_eq(reads(":1.5", 0x0000000000000000, 0x00000000), 0, "the byte above them");
+assert_eq(reads("x1.5", 0x0000000000000000, 0x00000000), 0, "a letter");
+assert_eq(reads("-inf", 0xFFF0000000000000, 0xFF800000), 0, "-inf");
+assert_eq(reads(" +InFinity", 0x7FF0000000000000, 0x7F800000), 0, "a longer word that opens with inf");
+assert_eq(reads("-in", 0x0000000000000000, 0x00000000), 0, "half of inf");
+assert_eq(reads(" -NaN", 0x7FF8000000000000, 0x7FC00000), 0, "a NaN takes no sign");
+# the core that bayan's and the `#derive` readers call takes any n for a NaN and any i for an infinity
+assert_eq(_f64_parse_n(" null", 5), 0x7FF8000000000000, "the core: null");
+assert_eq(_f64_parse_n("-If", 3), 0xFFF0000000000000, "the core: -If");
+assert_eq(_f64_parse_n("-null", 1), 0, "the core: a span of 1 byte ends before the n");
+assert_eq(_f64_parse_n(" null", 1), 0, "the core: the same behind a blank");
+
 # 3.1415926535897932384 with the byte `c` in the place of a digit: how many of the 246 bytes that are no digit change
 # the number before it. An `e` or an `E` there makes an exponent of the digits after it, past every float.
 var before: u64[16] = {
