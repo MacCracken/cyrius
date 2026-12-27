@@ -60,6 +60,9 @@
 # mutant: shared_exported src/backend/x86/fixup.cyr _fn_exported "    if (_gth_hole(fi) == 1) { return 0; }" => "" -> "O shared: 1, a held"
 # mutant: held_no_hole src/frontend/parse/fn/held.cyr _gth_holes "elif (k >= 65536) { h = 1; }" => "" -> "O object: held"
 # mutant: width_no_hole src/frontend/parse/fn/held.cyr _gth_holes "elif (k >= 65536) { h = 1; }" => "elif (k >= 65536 && k < 0x100000000) { h = 1; }" -> "O object: width"
+# mutant: capture_no_hole src/frontend/parse/fn/held.cyr _gth_holes "if (k < 0) { h = 1; } elif" => "if" -> "O object: capt"
+# mutant: literal_untyped src/frontend/parse/fn/generic.cyr _gtd_f "        if (TOKTYP(S, o) == 13) { return _gtd_any(S, fi, a + 1, o); }\n" => "" -> "E literal-fields"
+# mutant: literal_targs_compared src/frontend/parse/fn/generic.cyr _gtd_targ_skip "{ if (TOKTYP(S, k + 1) != 13) { return j; } }" => "{ return j; }" -> "T capture-literal"
 # mutant: binder_no_hole src/frontend/parse/fn/held.cyr _gth_holes "{ h = _gth_hole(k); }" => "{ }" -> "O object: binds"
 # mutant: binders_read_once src/frontend/parse/fn/held.cyr _gth_holes "_gth_hole_set(fi); ch = 1; }" => "_gth_hole_set(fi); }" -> "O object: two"
 # mutant: stub_no_hole src/frontend/parse/fn/def.cyr _fn_b3_stub "    _gth_hole_set(fi); " => "" -> "O object: stub"
@@ -135,6 +138,7 @@ said() {   # <a code of the tables> -> its words
         DYN) echo "cannot form dyn Sh from 'h' - $DYN (bind it: \`var n: i64 = *h;\`)" ;;
         DX) echo "cannot form dyn Sh from this expression - $DX" ;;
         ARG) echo "cannot pass an f64 to struct parameter 'p' of 'take' - it takes the struct 'TT'" ;;
+        "CAP "*) _nm=${1#CAP }; _nm=${_nm%.*}; echo "'$_nm' is the address of the closure's copy here - write \`&$_nm\` for the address, or a field: \`${1#CAP }\`" ;;
         "UN "*) echo "undefined variable '${1#UN }' (missing include or enum?)" ;;
         "UA "*) echo "undefined variable '${1#UA }'" ;;
         *) echo "no such code: $1" ;;
@@ -228,6 +232,8 @@ dyn-field~fn g<T>(h: *T, b: *Hd): i64 { b.d = ^h; return b.d.sh(); }~g(&t, hp)~7
 argument~fn g<T>(x: T): i64 { return take(^x * 2.0); }~g(t)~30~g(w)~ARG
 closure-if~fn g<T>(x: T, n: i64): i64 { var c = |k| { var v: f64 = if (k) { x } else { ^1.5 }; return f64_to(v * 2.0); }; return fncall1(c, n); }~g(2.5, 1)~5~g(w, 1)~MIX: an f64 here, an integer before it
 closure-field~fn g<T>(r: *T): i64 { var c = |k| { return idp^(r).a + k; }; return fncall1(c, 1); }~g(&t)~8~g(&w)~FLD idp
+capture~fn g<T>(t: Two<T>): i64 { var c = |k| { return (k + ^t) & 255; }; return fncall1(c, 1); }~g(t32)~2~g(ti)~CAP t.u
+capture-literal~fn g<T>(x: T): i64 { var s = Two<T> { x, x }; var c = |k| { return (k + ^s) & 255; }; return fncall1(c, 1); }~g<i32>(2)~3~g(w)~CAP s.u
 ROWS
 cat > "$T/pre" <<'EOF'
 include "lib/alloc.cyr"
@@ -280,7 +286,7 @@ while IFS='~' read -r row gen right code wrong codes; do
         comp "$f" "$T/wrong.cyr"; refused "T $row, at an i64 too" "$f"
     done
 done < "$T/rows"
-[ "$nrow" -ge 54 ] || bad "T: $nrow rows were read (floor 54)"
+[ "$nrow" -ge 56 ] || bad "T: $nrow rows were read (floor 56)"
 
 # ── U, Q ──
 GI='fn g<T>(x: T, n: i64): T { return if (n) { x } else { ^1.5 }; }'
@@ -373,6 +379,8 @@ beside~fn g<T>(r: *T): i64 { return idp(r).a + ^zz9; }~UN zz9
 beside-in-the-call~fn g<T>(r: *T): i64 { return pick(*r, ^zz9).a; }~UN zz9
 beside-another-statement~fn g<T>(r: *T): i64 { var q = idp(r).a; ^zz9 = 1; return q; }~UA zz9
 dyn-deref~fn g<T>(h: *T): i64 { return show(^*h); }~DX
+literal-fields~fn g<T>(x: T): i64 { var s = TT { x, 0 }; var c = |k| k + ^s; return fncall1(c, 1); }~CAP s.a
+literal-targs~fn g<T>(x: T): i64 { var s = Two<i64> { x, 0 }; var c = |k| k + ^s; return fncall1(c, 1); }~CAP s.u
 ROWS
 { cat "$T/pre"; printf 'fn plain(n: i64): i64 { return n; }\nfn count<U>(z: U): i64 { return 1; }\nfn pick<U>(z: U, n: i64): U { return z; }\n'; } > "$T/epre"
 NE=$(($(wc -l < "$T/epre") + 1))
@@ -384,11 +392,13 @@ while IFS='~' read -r row gen codes; do
     wants "$NE" "$gen" "$codes"
     for f in $FEW; do comp "$f" "$T/e.cyr"; refused "E $row" "$f"; done
 done < "$T/erows"
-[ "$erow" -ge 23 ] || bad "E: $erow rows were read (floor 23)"
+[ "$erow" -ge 25 ] || bad "E: $erow rows were read (floor 25)"
 
 # ── O ── (`object;` and `shared;` are x86_64 ELF's alone)
 # `one` and `two` bind each other, and `two` is written above what makes it one of these.
 cat > "$T/o.body" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
 include "lib/slice.cyr"
 trait Sh { fn sh(self): i64; }
 impl Sh for f64 { fn sh(self): i64 { return 4; } }
@@ -402,14 +412,17 @@ fn mix<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }
 fn width<T>(p: *T): i64 { var s: [T] = 0; slice_set(&s, p, 3); var r: [i8] = s; return r.len; }
 fn stub<T>(r: *T): i64 { return r.b; }
 fn bound<T: Sh>(x: T): i64 { return x.sh(); }
+struct Bx<T> { u: T; w: T; }
+fn capt<T>(x: T): i64 { var s = Bx<T> { x, x }; var c = |k| (k + s) & 1; return fncall1(c, 1); }
 fn usf(): i64 {
+    alloc_init();
     var t = TT { 7, 8 };
     var b[16];
     var bp: *i8 = &b;
-    return held(&t) + binds(&t) + one(&t, 3) + width(bp) + stub(&t) + bound(2.5) + f64_to(mix(2.5, 1) * 2.0) + idv(1);
+    return held(&t) + binds(&t) + one(&t, 3) + width(bp) + stub(&t) + bound(2.5) + f64_to(mix(2.5, 1) * 2.0) + idv(1) + capt<i32>(4);
 }
 EOF
-HOLES="held binds one two mix width stub bound"
+HOLES="held binds one two mix width stub bound capt"
 "$CC" < programs/cyrld.cyr > "$T/cyrld" 2> "$T/err" && [ -s "$T/cyrld" ] && chmod +x "$T/cyrld" || bad "O cyrld does not build: $(head -1 "$T/err")"
 obj() {   # <name>: $T/<name>.o of $T/<name>.cyr
     RC=0; "$CC" < "$T/$1.cyr" > "$T/$1.o" 2> "$T/err" || RC=$?
@@ -425,7 +438,7 @@ links() {   # <row> <exit code> <object>...: cyrld links them and the program gi
 { echo 'object;'; cat "$T/o.body"; } > "$T/lib.cyr"
 printf 'object;\nvar r = 9;\nr = usf() + idv(100);\nsyscall(60, r);\n' > "$T/use.cyr"
 obj lib; obj use
-links "object, each at the type that takes it, and idv at an i64 from the other object" 159 "$T/use.o" "$T/lib.o"
+links "object, each at the type that takes it, and idv at an i64 from the other object" 160 "$T/use.o" "$T/lib.o"
 for h in $HOLES; do
     printf 'object;\nvar t: i64[4];\nvar r = 9;\nr = %s(&t, 0);\nsyscall(60, r);\n' "$h" > "$T/call.cyr"
     obj call
@@ -474,8 +487,8 @@ EOF
 RC=0; "$CC" < "$T/host.cyr" > "$T/host" 2> "$T/err" || RC=$?
 [ "$RC" = 0 ] && [ -s "$T/host" ] && chmod +x "$T/host" || bad "O shared: the host does not compile, rc $RC: $(head -1 "$T/err" | cut -c1-170)"
 RC=0; (cd "$T" && timeout 30 ./host > /dev/null 2>&1) || RC=$?
-if [ "$RC" = 159 ]; then pass=$((pass + 1))
-else bad "O shared: $RC, a held one is exported (1 - 8 of $HOLES), 210 - 213 the loader; want 159"; fi
+if [ "$RC" = 160 ]; then pass=$((pass + 1))
+else bad "O shared: $RC, a held one is exported (1 - 9 of $HOLES), 210 - 213 the loader; want 160"; fi
 
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G: $fail failed, $pass passed"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

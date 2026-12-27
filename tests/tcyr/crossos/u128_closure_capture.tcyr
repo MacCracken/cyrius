@@ -19,6 +19,7 @@ include "lib/assert.cyr"
 
 fn set2(p, lo, hi): i64 { store64(p, lo); store64(p + 8, hi); return 0; }
 
+var gu: u128 = 9;
 fn tmain(): i64 {
     alloc_init();
     # K1-K2, the filed repro's capture half: c = 5 (high word 0).
@@ -75,6 +76,21 @@ fn tmain(): i64 {
         return callptr(inner, 0);
     };
     assert_eq(callptr(outer, 0), 2, "K16: a nested closure's capture of a capture is the value (7 + 2^64 > 7)");
+    # K17-K22 (6.8.5): an expression body that begins with it. The `|` that ends the parameters was taken for an operator:
+    # "`|` on a u128 value is refused".
+    var e1 = |q| c;
+    var e2 = |q, w| h + w;
+    var e3 = |q| h == 7;
+    var e4 = |q| (h - 8) < h;
+    var e5 = |q| |w| c + q + w;
+    var e6 = |q| gu + q;
+    var n: i64 = callptr(e2, 0, 3);
+    assert_eq(callptr(e1, 0), 5, "K17: `|q| c` is the low word");
+    assert_eq(n, 10, "K18: `|q, w| h + w`: the low word of 7 + 2^64 + 3");
+    assert_eq(callptr(e3, 0), 0, "K19: `|q| h == 7` reads the high word");
+    assert_eq(callptr(e4, 0), 1, "K20: `|q| (h - 8) < h`, all 128 bits");
+    assert_eq(callptr(callptr(e5, 1), 2), 8, "K21: in a closure that a closure returns");
+    assert_eq(callptr(e6, 1), 10, "K22: a u128 global");
     return 0;
 }
 var tr = tmain();

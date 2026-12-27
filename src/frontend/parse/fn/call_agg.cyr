@@ -941,7 +941,13 @@ fn _op_rhs(S, fi): i64 {
     # 6.7.10 (B7-1): a HANDLE of 8 B or less into a by-value parameter passes its struct (`b + a`);
     # (B7-1b) a typed pointer or `&s` passes the struct it points at (`b + sp`, `b + &s`).
     if (_hl_byval(S, fi, 1) == 1) { if (_hl_byval_arg(S, fi, 1, rb, rps) == 1) { return 0 - 1; } }
-    return _op_operand_sv(S, fi, 1, GESVAR(S), _op_bare(S, rb, GTI(S)), sv);
+    # ⛔ 6.8.5 — THE VARIABLE READ LAST IS THE OPERAND ONLY WHERE THE OPERAND IS ITS NAME. Behind a longer one, `q - rd(q)` or
+    # `q - (0 + rd(q))`, it is a name inside it, and the operator fn was passed that struct's ADDRESS in place of the operand's
+    # value, with no message (every release with struct operators over 8 bytes). CHANGELOG [6.8.5]
+    var bare = _op_bare(S, rb, GTI(S));
+    var ev = GESVAR(S);
+    if (bare == 0) { ev = 0 - 1; }
+    return _op_operand_sv(S, fi, 1, ev, bare, sv);
 }
 # ⛔ 6.7.3 — the right operand [rb, cursor) of operator fn `fi`, already parsed, is ARGUMENT 1 of
 # that fn: its static struct against parameter 1's (`_sarg_type_err`) — a bare name (`p`, `(p)`),

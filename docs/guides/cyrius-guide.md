@@ -1098,8 +1098,8 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
   type, `var a: Foo;` / `var b: Box<i64>;` (6.7.16; it was *uninitialized variable not allowed*, which lint does not
   count as context — `var p: *Foo;` still owes its value).
 - **For stdlib authors:** the compiler itself calls some library fns with a FIXED argument
-  count: `alloc`, `vec_len`, `vec_get`, `str_from`, `future_force`, `future_pending`, the
-  `_slice_idx_get_N` family and `_slice_idx_addr` (6.7.8, the slice store), the `_chk_*` /
+  count: `alloc`, `vec_len`, `vec_get`, `str_from`, `future_force`, `future_pending`,
+  `_slice_bounds_trap` (what an index out of a slice's range calls, 6.8.5), the `_chk_*` /
   `_sat_*` overflow helpers, the `_f64_*_polyfill`
   family and `f64v2_make` / `f64v4_make`. None of them may take a default, because such a
   call would never fill it. Row S-R5 of `tests/gates/frontend/default_named_args_checked.sh`
@@ -1363,7 +1363,8 @@ the subject zero-extended, as `n == b` does: `match 0 { b => .. }` does not take
 2^64. A `u128` read where an integer is expected — an argument, `var n = b`,
 `return b` — is its low word, as it always was. A `u128` captured by a closure is its value, as the
 local is (6.7.14; the capture read was the ADDRESS of its env copy, so `c == 5` and `c + 0` were
-wrong). A `u128` is not yet a parameter, return or field type: `fn f(v: u128)`, `fn f(): u128` and
+wrong), and an expression body may begin with one, `|x| c + x` (6.8.5; the `|` that ends the parameters
+was refused as an operator on it). A `u128` is not yet a parameter, return or field type: `fn f(v: u128)`, `fn f(): u128` and
 `struct S { w: u128; }` are each one error by name (6.7.14, the user's decision D10 (a), 2026-10-16; a trait
 member's `fn n(self): u128;` too since 6.7.15, the user's D3),
 `` `u128` is not supported as a parameter type yet - pass `*u128` `` (`... as a fn return type yet`,
@@ -1725,7 +1726,7 @@ zone's `var G: *Str = GW.h.name;` warned through 6.7.15 (the local's `l = h.name
 into the local and into a handle too (6.7.16).
 A `Str` handle's name is quiet too (6.7.16): `var p: *Str = GA;`, `GQ = (GA);` with `GA` a `Str` handle global — in a
 fn, after the first statement, in the declaration zone — and a closure's captured handle warned through 6.7.15, where a
-handle local did not.
+handle local did not. Since 6.8.5 so is any struct's handle into a pointer to that struct: `var p: *P3 = GH;`, `GP = h;`.
 A field of any other type (`h.n`) and a value its parentheses do not wrap
 whole (`(h.name) + 0`) are judged as any value is. Any other struct's call keeps the warning (a struct of 8 B or less is returned as its word) — into a `*T` local
 or a `p: *T` parameter as well (6.7.16: `p = str_from(..);` into a `*P` local, a `*i64` or a `p: *P` parameter, `h =
@@ -4028,6 +4029,11 @@ fn slices_demo(fd): i64 {     # a slice is a fn-local (6.7.8)
     r = s;                  # the same, over what r held
     r = 0;                  # empty: both words 0
 
+    # A slice from an array with an element type: its address and its N (6.8.5).
+    var tab: u8[4];
+    var q: [u8] = &tab;     # q.len is 4
+    r = &tab;
+
     # Slice-typed wrapper helpers (v5.8.18) — additive, take slice POINTERS.
     sys_read_slice(fd, &s);                 # read up to s.len bytes into s.ptr
     slice_copy_bytes(&dst, &src);           # memcpy with min-length cap
@@ -4044,17 +4050,28 @@ counts them: an `[i64]` into a `[u8]` is *slice 's' has 8-byte elements and goes
 `slice_set(&u, slice_ptr(&s), slice_len(&s) * 8)`. `[i8]` and `[u8]` take each other, and each reads as it is declared. In a
 generic, a width that comes from `T` is judged in each instance: `var r: [i8] = s;` with `s: [T]` is right where `T` is `i8`.
 
+**A slice from an array (6.8.5, the user's decision of 2026-12-25).** `var g: [T] = &b;`, `g = &b;` and a `for` step
+`g = &b`, with `b` a fixed array `var b: U[N]`, give the slice `b`'s address and its length: `g.len` is N. `&b` is the whole
+value, in parentheses or not; `b` is a local, a global, an array in static storage, or in a closure the array it captured
+(the slice is then of the closure's copy). The slice is a view, so it is good as long as `b` is. The widths have to agree
+here too: *array 'b' has 8-byte elements and goes into a slice of 1-byte ones*.
+
 **`s = 0` empties a slice**: both words. The 0 is a literal, a const or an enum's constant, in parentheses or not. An
 expression that comes to 0 (`1 - 1`) or a variable that holds it is another value.
 
-**Any other value is a pointer, and brings no length.** An assignment puts it in the pointer alone (`u = p;` keeps `u.len`).
-A declaration in a fn puts it in both words (`var u: [T] = p;`, whose length is then no length), a top-level one in the
-pointer alone. Write `slice_set(&u, p, n)`.
+**Any other value has no length and is refused (6.8.5):** *'p' has no length - write slice_set(&u, p, n)*. So is a variable
+that holds an address, a `*T`, a call's result, `&b + 8`, a string literal, an array by its name (its first
+element), and `&b` of a bare `var b[N]`, which states no element type. The value of an `if` is one of them, whatever its
+branches are. A `Str` is no slice either: it is the address of its header, not of the bytes, so the advice is another:
+*'st' is a Str, not a slice - write slice_set(&u, str_data(st), str_len(st))*. (`str_len` counts bytes: into a slice of
+wider elements it says `n`.)
 
-Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s` it
-is the address of the closure's copy: write `s.ptr`.) ⚠ Through 6.8.4 a fn's `var r: [T] = s;` put the pointer in the length
-too, so `r[9000]` read past the elements, and a top-level one had the length 0; `u = s;` left `u.len` as it was; and `s = 0;`
-left `s.len`, so `s[0]` read address 0.
+Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s`
+the name is refused there: write `s.ptr`, or `&s` for the address of the closure's copy. See [Closures](#closures).)
+⚠ Through 6.8.4 a fn's `var r: [T] = s;` or `= &b;` or `= p;` put the
+pointer in the length too, so `r[9000]` read past the elements, and a top-level one had the length 0; `u = s;` and `u = p;`
+left `u.len` as it was; and `s = 0;` left `s.len`, so `s[0]` read address 0. `s = x;` with a `u128` `x` stored its two halves
+as the two words.
 
 **Reads.** `s[i]` loads the element at `s.ptr + i * sizeof(T)` at T's width, after checking `i`
 against `s.len` (out of range or negative: `slice bounds violation`, exit 134 — under the
@@ -4105,6 +4122,11 @@ element (`store*` at `slice_ptr(&s) + i * sizeof(T)`), `OP=` on an `f64` / `f32`
 that captured it (pass `slice_ptr(&s)` / `slice_len(&s)`, or declare the slice in the closure).
 ⚠ Before 6.7.8 a store was "cannot subscript 's'"; the spelling was `store8(slice_ptr(&s) + i, v)`,
 which stays valid.
+
+**In what order, and at what cost.** The index first, then `s.ptr` and `s.len`, so an index that changes the slice is
+checked against what it left there; and a store's check comes before its value: `s[9] = f()` on a shorter slice stops and
+`f` does not run. Since 6.8.5 the two compares and the load or store are compiled where the access stands (only the way out
+is a call, so `lib/slice.cyr` is still included); each access was a call through 6.8.4, about twice the time.
 
 **Slices are fn-locals (6.7.8).** `[T]` / `slice<T>` declares a `var` in a function (or a closure, or
 a generic instance at its `T`). Every other position is refused by name, once, the whole type
@@ -4736,7 +4758,7 @@ is address-taken, as `&f` makes a fn: dead-code elimination keeps it when a live
 (6.7.21; until then it kept every vtable method, a dyn formed only in a dead fn included). The call is
 `call [rbp+disp32]` on x86 (PE included), `blr` on aarch64, `jalr` on riscv64. Each trait member a
 dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build lists as one undefined symbol
-(GNU ld links it). [ADR-007](../adr/007-traits.md) records the design.
+(GNU ld links it, and cyrld since 6.8.5). [ADR-007](../adr/007-traits.md) records the design.
 
 `lib/trait.cyr` keeps its run-time vtables as an unchecked library pattern; its `{ vtable, data }`
 order is the reverse of a dyn's, and the two do not interconvert.
@@ -10256,8 +10278,9 @@ first word was passed and one over 8 bytes crashed; through 6.7.24 every argumen
 word: `callptr(&f, 1.5)` passed the f64's bits to an `f32` (0 where `f(1.5)` gives 42), and `callptr(&walk, a)` into
 `n: *N` read through a's first word (42 where `walk(a)` gives 7). A callee held in a variable is unknown: a struct is
 passed as its first word, with a warning at the argument, and so is an inline `Str` (6.8.0; the user's D3: its first
-word is its data pointer — pass `&s`). To pass a struct through one, have the callee take a pointer, and pass the
-address the warning names — `&a`, or `&h + offsetof(H, e)` for a field:
+word is its data pointer — pass `&s`). One that a closure captured is refused by its name there (6.8.5, *Closures*). To
+pass a struct through one, have the callee take a pointer, and pass the address the warning names — `&a`, or
+`&h + offsetof(H, e)` for a field:
 
 ```
 struct Pt { x: i64; y: i64; }
@@ -10426,6 +10449,13 @@ Capture is **by value**: the closure sees the value the variable held at
 construction. Mutating the original afterward does not change what the closure
 returns, and the closure cannot write back to the enclosing variable. Two
 closures built from the same literal have independent environments.
+In the body a captured name is the enclosing variable wherever it stands, whatever global has the same name, and a generic
+takes `T` from it as from the variable (6.8.5). ⚠ Through 6.8.4 an argument could be taken for the global: `|x| v3(s)` with
+an enclosing `var s = alloc(24);` and a `var s = K3 { 9, 9, 9 };` at top level passed the global struct's address, with no
+message; and `gx(b)` with `fn gx<T>(b: Bx<T>)` and a captured `b: Bx<i32>` was refused as of another struct type. A static
+array (one over the frame's budget) that the body declares over a captured name is the array until its block closes (6.8.5;
+through 6.8.4 `&s` there was the captured word, and a write through it ran past that). Pinned by
+`tests/gates/frontend/closure_capture_hides_global.sh` and `tests/gates/frontend/closure_declared_names_not_captured.sh`.
 A narrow scalar local (`i8` .. `i32`, `u8` .. `u32`) is captured as its value — sign-extended for a signed type,
 zero-extended for an unsigned one — exactly as reading it in its own fn gives it, in a nested closure too. ⚠ Through
 6.7.12 the copy took the local's whole 8-byte slot: a captured `i8` holding -3 read 253 (65533 / 4294967293 at 16 /
@@ -10445,9 +10475,45 @@ patterns (3.0 × 0.25 gave 0x0, under *integer arithmetic with an f64 right oper
 integers, and at f32 every form was silent (`k + x` of 3.0 and 0.1 gave about 4.7 × 10^37). Pinned by
 `tests/tcyr/crossos/closure_captured_float_operands.tcyr` and `tests/gates/diagnostics/f64_int_mix_warn.sh` (axis 21).
 
+**A captured struct over 8 bytes, an inline `Str` or a slice, named where a word is wanted, is refused** (6.8.5; the user's
+decision D4, 2026-12-25, and for the `Str` and the slice an agent default, a3): *'s' is the address of the closure's copy
+here - write `&s` for the address, or a field: `s.x`*. In the fn that declared `s` the name is its first word there, in the
+closure it was the address of the closure's copy: `100 - s` with `var s = K3 { 5, 6, 7 };` was 95 in the fn and 100 minus
+an address in the closure, with no message. `&s` and `s.x` mean the same in both, before 6.8.5 too.
+
+```
+struct K3 { x; y; z; }
+fn second(p): i64 { return load64(p + 8); }
+fn run(): i64 {
+    var s = K3 { 5, 6, 7 };
+    var f = |x| second(&s) + s.x;    # 6 + 5; `second(s)` and `100 - s` are refused
+    return fncall1(f, 0);
+}
+```
+
+A word is wanted by an operator (`100 - s`, `5 == s`, `load64(8 + s)`), a condition, a parameter with no type (`rd(s)`,
+`vec_push(v, s)`, a closure's) and a callee held in a variable (`callptr(fp, s)`). A `Str` and a slice also go into a
+variable (`n = s;`, `var n: i64 = s;`, a slice's `var q = s;`), a global, a field, an array's element, `store64(&b, s)`, a
+tuple's element, a variant's payload (`Ok(s)`) and a branch of an `if` value, and are refused there. Where the struct is
+wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`, `var p: *S = s;`, an inline `Str` where a
+`Str` is, a slice into a slice, an operator fn's operand, a method, `match`. A captured array, a `u128` and a struct of 8
+bytes or less are their word, as in the fn. A closure returns one word, and for such a struct `return s;` and `|x| s` give
+the address of the closure's copy, which lives as long as the closure (in a fn with no return type `return s;` gives the
+first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call. Pinned by
+`tests/gates/frontend/closure_captured_struct_word.sh` and `tests/tcyr/crossos/closure_captured_struct_word.tcyr`.
+
 Because the environment is heap-allocated, a translation unit that constructs a
 capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
 the closure is built. (A non-capturing closure needs neither.)
+
+**Where `alloc` has no memory for the environment the program stops** (6.8.5; the user's decision D5, 2026-12-25): it
+writes `out of memory: a closure's environment` to stderr and exits with code 70, as an arena that is full does under
+`ARENA_FULL_ABORT`. A Future an `async fn` makes stops it the same way (`out of memory: a Future's object`). ⚠ Through
+6.8.4 the first store went through `alloc`'s 0: a crash with nothing said, and a kernel image wrote to address 0 and went
+on. Neither value is ever 0, so there is nothing to test for in the program. A kernel image has no stderr and no exit: its
+core halts there; a UEFI application returns 70 to the firmware. The compiler brings the message and the exit itself, and
+only into a program that makes a capturing closure or a Future. Pinned by
+`tests/gates/frontend/future_closure_no_memory_stops.sh` and `tests/tcyr/crossos/closure_no_memory_stops.tcyr`.
 
 **Limitations.** A capturing closure takes at most **five** parameters on
 Linux/macOS (x86_64, aarch64, riscv64) and **three** on Windows — the hidden
@@ -11553,7 +11619,8 @@ heap Future and returns its pointer; the body is emitted as a hidden `f$impl`.
 The Future reuses the same heap construction as a closure env. Requires
 `include "lib/alloc.cyr"` (the Future is heap-allocated), `lib/fnptr.cyr` and
 `lib/async.cyr` (for `future_force`); `alloc_init()` must run before the first
-`async`-fn call. The constructor and `lib/async.cyr` ship in lockstep: a program
+`async`-fn call. Where there is no memory for the Future the program stops with a
+message and exit code 70 (6.8.5, as for a closure's environment, see *Closures*). The constructor and `lib/async.cyr` ship in lockstep: a program
 built by one release needs that release's `lib/async.cyr`. No call names `f$impl`,
 so `#inline` on an `async fn` cannot take effect: it is warned
 `#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent). A diagnostic about
@@ -11673,11 +11740,11 @@ or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) th
 `q = q + 2` step by the pointee as they do in any fn.
 
 **A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
-the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (Not in a
-closure that captured it: there the bare name of a struct over 8 bytes, an inline `Str` or a slice is the address of the
-closure's copy. `&s` and `s.x` mean the same in both.) A word assigned by the name (a `*i64` to a struct, a pointer to a
-slice) goes into that word too, and into that word alone. A slice stored into a slice, and `s = 0;`, write both words of it
-(6.8.5), as in any fn: [Slices](#slices). ⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
+the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (In a closure that
+captured it the bare name of a struct over 8 bytes, an inline `Str` or a slice is refused there: [Closures](#closures).) A
+word assigned by the name (a `*i64` to a struct) goes into that word too, and into that word alone. What a slice takes
+writes both words of it (6.8.5), as in any fn: [Slices](#slices).
+⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
 `var s = K3 { 5, 6, 7 };` gave 93, a slice declared with a pointer kept its pointer word unset, and `s = 0;` cleared the
 length alone. A field, an element and `&s` were right.
 
@@ -12607,7 +12674,10 @@ offsets past the params.
 
 - **Dynamic loop bounds**: `for (i = 0; i < GLOBAL; ...)` re-evaluates each iteration
 - **Operator overloading**: a struct operand over 8 bytes is passed by address (and copied on
-  entry when the parameter is by value); one of 8 bytes or less is passed by value
+  entry when the parameter is by value); one of 8 bytes or less is passed by value. An operand that is more than
+  the struct's name is its own value: `q - rd(q)` passes what `rd` returns. ⚠ Through 6.8.4 it passed the address of
+  `q`, the last name the operand reads, where the operator fn's second parameter is no struct, with no message
+  (`tests/tcyr/crossos/struct_operator_operand_inner_name.tcyr`)
 - **Enum constructors**: a BOXED payload variant (an `enum` without `: stack`) calls `alloc()` —
   init the heap first. The stdlib's `Ok` / `Err` / `Some` / `None` are `: stack` since v6.6.0 and
   allocate nothing
@@ -13493,6 +13563,11 @@ firmware through its own `ret`, it must undo its own frame AND the 8-byte landin
 see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `add rsp,0x28`
 is the worked example. **R13 is reserved from the register allocator in UEFI builds**
 (`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
+The registers the firmware keeps values in (RBX, RBP, RDI, RSI, R12–R15, XMM6–XMM15) are given back to it on each of these
+ways out, an asm block's own `ret` too (6.8.5): the landing puts them on the stack first, and the return address the image
+finds is that of the code that restores them. ⚠ Through 6.8.4 R13, R14 and R15 came back changed from every image, and
+after a `syscall(60, status)` inside a fn the others as well: under OVMF the firmware then faulted (#GP) on its own RBX.
+Pinned by `tests/gates/platform/efi_exit_keeps_registers.sh`.
 The Windows-hosted compiler (`cycc.exe`) writes the UEFI image `cycc` writes, byte for byte,
 since 6.7.21; through 6.7.20 its landing did not save ImageHandle / SystemTable, a defined
 `efi_main` was never called, and a `kernel;` image (PE, UEFI or ELF) ran its global initializers
@@ -14549,8 +14624,12 @@ syscall(60, main());
 PIE reuses the `_IS_OBJ` codegen gate, which gates both shared-object emission
 (`kmode==2`) and PIE (`_pie_mode`). The distinction is:
 - **Shared-object mode** (`shared;`): emits an ET_DYN `.so` whose exported fns are in `.dynsym`, loaded with
-  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld` or
-  `ld.lld`)
+  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld`,
+  `ld.lld` or, for several cyrius modules, `cyrld`). In the `.o` a fn the source names is a GLOBAL symbol, a `private`
+  one too unless another file of the unit has a fn of that name; what the compiler makes for the unit is LOCAL (6.8.5):
+  a closure's fn, the stop of a closure or a Future that gets no memory, the helpers a derive writes once per unit. So
+  modules that are linked together may each have closures, `async fn`s and derived codecs; a fn's name is defined in
+  one of them
 - **PIE mode** (`--pie`): emits standalone ET_DYN executables that fix up all relocations internally
 
 For `.so` emission, v6.1.9 additionally migrates from SysV `.hash` to `.gnu.hash`

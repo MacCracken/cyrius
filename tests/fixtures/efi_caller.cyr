@@ -1,0 +1,142 @@
+# efi_caller.cyr - runs a UEFI application's image as a Linux process, called the way firmware calls it, and says what it did to
+# the registers that are the caller's. (6.8.5; tests/gates/platform/efi_exit_keeps_registers.sh)
+#
+# usage: efi_caller <image.efi>
+# stdout: `status <n>`, then one line for each register the MS x64 convention keeps for the caller that came back with another
+# value: rsp, rbx, rbp, rdi, rsi, r12 - r15, xmm6 - xmm15. Nothing but the status is a clean return. Exit 0 when the image
+# returned; a fault in it ends this program as it would hang the firmware.
+#
+# The image has no imports (a UEFI image never has) and is mapped at its ImageBase, so no relocation is applied. Its two
+# arguments are a pointer each into this program's own memory, all zero: an image that uses a firmware service faults here.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+include "lib/args.cyr"
+
+# enter(entry, m), SysV: this program's own registers kept on the stack, m on top of them; each kept register loaded from
+# m + 0x80 (rbx, rbp, r12 - r15, rdi, rsi) and m + 0x100 (xmm6 - xmm15), 32 bytes of home space, the call. Then the status to
+# m + 8 and what the registers are to m + 0x200 and m + 0x280; rsp before to m and after to m + 0x10.
+#naked
+fn enter(entry, m): i64 {
+    asm {
+        0x53;                                                  # push rbx
+        0x55;                                                  # push rbp
+        0x41; 0x54;                                            # push r12
+        0x41; 0x55;                                            # push r13
+        0x41; 0x56;                                            # push r14
+        0x41; 0x57;                                            # push r15
+        0x56;                                                  # push rsi
+        0x48; 0x83; 0xEC; 0x20;                                # sub rsp,0x20
+        0x48; 0x89; 0x26;                                      # mov [rsi],rsp
+        0x48; 0x89; 0xF8;                                      # mov rax,rdi
+        0x0F; 0x10; 0xB6; 0x00; 0x01; 0x00; 0x00;              # movups xmm6,[rsi+0x100]
+        0x0F; 0x10; 0xBE; 0x10; 0x01; 0x00; 0x00;              # movups xmm7,[rsi+0x110]
+        0x44; 0x0F; 0x10; 0x86; 0x20; 0x01; 0x00; 0x00;        # movups xmm8,[rsi+0x120]
+        0x44; 0x0F; 0x10; 0x8E; 0x30; 0x01; 0x00; 0x00;        # movups xmm9,[rsi+0x130]
+        0x44; 0x0F; 0x10; 0x96; 0x40; 0x01; 0x00; 0x00;        # movups xmm10,[rsi+0x140]
+        0x44; 0x0F; 0x10; 0x9E; 0x50; 0x01; 0x00; 0x00;        # movups xmm11,[rsi+0x150]
+        0x44; 0x0F; 0x10; 0xA6; 0x60; 0x01; 0x00; 0x00;        # movups xmm12,[rsi+0x160]
+        0x44; 0x0F; 0x10; 0xAE; 0x70; 0x01; 0x00; 0x00;        # movups xmm13,[rsi+0x170]
+        0x44; 0x0F; 0x10; 0xB6; 0x80; 0x01; 0x00; 0x00;        # movups xmm14,[rsi+0x180]
+        0x44; 0x0F; 0x10; 0xBE; 0x90; 0x01; 0x00; 0x00;        # movups xmm15,[rsi+0x190]
+        0x48; 0x8B; 0x9E; 0x80; 0x00; 0x00; 0x00;              # mov rbx,[rsi+0x80]
+        0x48; 0x8B; 0xAE; 0x88; 0x00; 0x00; 0x00;              # mov rbp,[rsi+0x88]
+        0x4C; 0x8B; 0xA6; 0x90; 0x00; 0x00; 0x00;              # mov r12,[rsi+0x90]
+        0x4C; 0x8B; 0xAE; 0x98; 0x00; 0x00; 0x00;              # mov r13,[rsi+0x98]
+        0x4C; 0x8B; 0xB6; 0xA0; 0x00; 0x00; 0x00;              # mov r14,[rsi+0xa0]
+        0x4C; 0x8B; 0xBE; 0xA8; 0x00; 0x00; 0x00;              # mov r15,[rsi+0xa8]
+        0x48; 0x8B; 0xBE; 0xB0; 0x00; 0x00; 0x00;              # mov rdi,[rsi+0xb0]
+        0x48; 0x89; 0xF1;                                      # mov rcx,rsi
+        0x48; 0x89; 0xF2;                                      # mov rdx,rsi
+        0x48; 0x8B; 0xB6; 0xB8; 0x00; 0x00; 0x00;              # mov rsi,[rsi+0xb8]
+        0xFF; 0xD0;                                            # call rax
+        0x48; 0x8B; 0x4C; 0x24; 0x20;                          # mov rcx,[rsp+0x20]
+        0x48; 0x89; 0x41; 0x08;                                # mov [rcx+0x8],rax
+        0x48; 0x89; 0x61; 0x10;                                # mov [rcx+0x10],rsp
+        0x48; 0x89; 0x99; 0x00; 0x02; 0x00; 0x00;              # mov [rcx+0x200],rbx
+        0x48; 0x89; 0xA9; 0x08; 0x02; 0x00; 0x00;              # mov [rcx+0x208],rbp
+        0x4C; 0x89; 0xA1; 0x10; 0x02; 0x00; 0x00;              # mov [rcx+0x210],r12
+        0x4C; 0x89; 0xA9; 0x18; 0x02; 0x00; 0x00;              # mov [rcx+0x218],r13
+        0x4C; 0x89; 0xB1; 0x20; 0x02; 0x00; 0x00;              # mov [rcx+0x220],r14
+        0x4C; 0x89; 0xB9; 0x28; 0x02; 0x00; 0x00;              # mov [rcx+0x228],r15
+        0x48; 0x89; 0xB9; 0x30; 0x02; 0x00; 0x00;              # mov [rcx+0x230],rdi
+        0x48; 0x89; 0xB1; 0x38; 0x02; 0x00; 0x00;              # mov [rcx+0x238],rsi
+        0x0F; 0x11; 0xB1; 0x80; 0x02; 0x00; 0x00;              # movups [rcx+0x280],xmm6
+        0x0F; 0x11; 0xB9; 0x90; 0x02; 0x00; 0x00;              # movups [rcx+0x290],xmm7
+        0x44; 0x0F; 0x11; 0x81; 0xA0; 0x02; 0x00; 0x00;        # movups [rcx+0x2a0],xmm8
+        0x44; 0x0F; 0x11; 0x89; 0xB0; 0x02; 0x00; 0x00;        # movups [rcx+0x2b0],xmm9
+        0x44; 0x0F; 0x11; 0x91; 0xC0; 0x02; 0x00; 0x00;        # movups [rcx+0x2c0],xmm10
+        0x44; 0x0F; 0x11; 0x99; 0xD0; 0x02; 0x00; 0x00;        # movups [rcx+0x2d0],xmm11
+        0x44; 0x0F; 0x11; 0xA1; 0xE0; 0x02; 0x00; 0x00;        # movups [rcx+0x2e0],xmm12
+        0x44; 0x0F; 0x11; 0xA9; 0xF0; 0x02; 0x00; 0x00;        # movups [rcx+0x2f0],xmm13
+        0x44; 0x0F; 0x11; 0xB1; 0x00; 0x03; 0x00; 0x00;        # movups [rcx+0x300],xmm14
+        0x44; 0x0F; 0x11; 0xB9; 0x10; 0x03; 0x00; 0x00;        # movups [rcx+0x310],xmm15
+        0x48; 0x83; 0xC4; 0x20;                                # add rsp,0x20
+        0x5E;                                                  # pop rsi
+        0x41; 0x5F;                                            # pop r15
+        0x41; 0x5E;                                            # pop r14
+        0x41; 0x5D;                                            # pop r13
+        0x41; 0x5C;                                            # pop r12
+        0x5D;                                                  # pop rbp
+        0x5B;                                                  # pop rbx
+        0xC3;                                                  # ret
+    }
+}
+
+fn rd4(p): i64 { return load32(p) & 0xFFFFFFFF; }
+fn name(i): i64 {
+    if (i == 0) { return "rbx"; }
+    if (i == 1) { return "rbp"; }
+    if (i == 2) { return "r12"; }
+    if (i == 3) { return "r13"; }
+    if (i == 4) { return "r14"; }
+    if (i == 5) { return "r15"; }
+    if (i == 6) { return "rdi"; }
+    return "rsi";
+}
+fn say(s): i64 { return sys_write(1, s, strlen(s)); }
+fn fail(why): i64 { sys_write(2, why, strlen(why)); sys_exit(2); return 0; }
+
+fn caller_main(): i64 {
+    alloc_init();
+    args_init();
+    if (argc() < 2) { fail("usage: efi_caller <image.efi>\n"); }
+    var cap = 1 << 20;
+    var f = alloc(cap);
+    var n = file_read_all(argv(1), f, cap);
+    if (n < 512) { fail("efi_caller: no image\n"); }
+    var o = rd4(f + 60) + 24;   # the optional header
+    if (load16(f) != 0x5A4D || load16(f + o) != 0x20B) { fail("efi_caller: not a PE32+ image\n"); }
+    var base = load64(f + o + 24);
+    var size = rd4(f + o + 56);
+    if (syscall(SYS_MMAP, base, size, 7, 0x100022, 0 - 1, 0) != base) { fail("efi_caller: the image's base is taken\n"); }
+    var s = f + o + load16(f + o - 4);
+    for (var k = load16(f + o - 18); k > 0; k -= 1) {
+        memcpy(base + rd4(s + 12), f + rd4(s + 20), rd4(s + 16));
+        s = s + 40;
+    }
+    var m = alloc(4096);
+    memset(m, 0, 4096);
+    for (var i = 0; i < 8; i += 1) { store64(m + 0x80 + i * 8, 0x5A00000000000001 + i * 0x0101010100000000 + i); }
+    for (var i = 0; i < 20; i += 1) { store64(m + 0x100 + i * 8, 0x3FF0123456780000 + i); }
+    enter(base + rd4(f + o + 16), m);
+    say("status ");
+    print_num(load64(m + 8));
+    say("\n");
+    if (load64(m + 0x10) != load64(m)) { say("rsp\n"); }
+    for (var i = 0; i < 8; i += 1) {
+        if (load64(m + 0x200 + i * 8) != load64(m + 0x80 + i * 8)) { say(name(i)); say("\n"); }
+    }
+    for (var i = 0; i < 10; i += 1) {
+        if (load64(m + 0x280 + i * 16) != load64(m + 0x100 + i * 16) || load64(m + 0x288 + i * 16) != load64(m + 0x108 + i * 16)) {
+            say("xmm");
+            print_num(i + 6);
+            say("\n");
+        }
+    }
+    return 0;
+}
+var r = caller_main();
+syscall(60, r);

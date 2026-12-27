@@ -2,7 +2,7 @@
 # declares, as `[Pt]` does: `var e: [Box<i64>] = 0;`, `var f: slice<Box<i64>> = 0;` and `var g: [*Box<i64>] = 0;` were a
 # parse error ("expected ']', got '<'"; the word form went on to "expected '='" and "undefined variable 'i64'"). The
 # element is the instance, its width the instance's size, as `var b: Box<i64>` sizes it; a pointer element is 8 bytes.
-# A read is what `[Pt]`'s is: a 16-byte element reads as its address (`_slice_idx_get_16`), an 8-byte one as its word, a
+# A read is what `[Pt]`'s is: a 16-byte element reads as its address, an 8-byte one as its word, a
 # pointer element as the pointer. The refusals in an element's list (an unknown type, D5's extra argument) are
 # tests/gates/frontend/generic_type_arg_unknown_refused.sh's NS rows; the store into a struct element stays refused
 # (slice_position_refused.sh R13a).

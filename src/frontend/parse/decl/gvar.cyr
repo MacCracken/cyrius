@@ -362,8 +362,8 @@ fn _gvi_store(S, vi): i64 {
 # value (_w128_init_place): a u128 source (a u128 variable, a `+` / `-` result) all 16 bytes, an
 # integer zero-extended. It stored the value into BOTH halves — `var a: u128 = 5;` had a high word
 # of 5, `var a: u128 = c;` c's low word twice — while a global got 0 (the high half). The slot is
-# marked (SLW128) last, after the registration's SLAGG. A slice takes a slice's two words, and 0 into both
-# (`_slv_put`, 6.8.5); any other value goes into both words.
+# marked (SLW128) last, after the registration's SLAGG. A slice takes a slice's two words, an array's address and its N, or
+# 0 into both; any other value is refused (`_slv_put`, 6.8.5).
 # Both halves are written through the ADDRESS (`&canonical + 8` is the high half): the regalloc
 # picker counts `mov [rbp+disp32], rax` per slot to decide what to pin to a callee-saved register,
 # and the nameless high half has no other reference — an EFLSTORE to it would be patched into a
@@ -375,14 +375,7 @@ fn _w16_local_init(S, lc, ann, st): i64 {
         SLW128(S, lc);
         return 0;
     }
-    if (_slv_store(S, lc, 0, st) == 1) { return 0; }   # 6.8.5: a slice, or 0
-    EPUSHR(S);                 # the value
-    EFLADDR_X1(S, lc);         # rcx = &slice
-    EADDIMM_X1(S, 8);          # rcx = &slice + 8 (the high half)
-    EPOPR(S);
-    ESTOC(S);
-    _fl_word0_to(S, lc);       # the canonical slot (.ptr) — address-taken by slice_set / slice_ptr
-    return 0;
+    return _slv_store(S, lc, 0, st);   # 6.8.5
 }
 # Local `li`'s first word, read by its name: a struct where an integer is wanted (its first field), an array (its first
 # element), a u128's low half, a call's struct result. ⛔ In a coroutine's heap frame the slots ascend and an aggregate
@@ -397,7 +390,7 @@ fn _fl_word0(S, li): i64 {
     EFLLOAD(S, li);
     return 0;
 }
-# ... and rax stored there: a slice's pointer, a `*i64` assigned to a struct value.
+# ... and rax stored there: a `*i64` assigned to a struct value.
 fn _fl_word0_to(S, li): i64 {
     if (_cur_fn_coro == 1) { if (GLSPAN(S, li) > 1) {
             EFLADDR_X1(S, li);
@@ -407,9 +400,8 @@ fn _fl_word0_to(S, li): i64 {
     EFLSTORE(S, li);
     return 0;
 }
-# The same for a 16-byte GLOBAL after the first top-level statement (PARSE_VAR): a u128 whole, a slice's two words from a
-# slice or from 0 (6.8.5: `ew` its element width, `vt` the value's first token), else its first word (the high half is zero in the image,
-# until a loop declares it again). 6.7.6 (D2)
+# The same for an 8- or 16-byte GLOBAL after the first top-level statement (PARSE_VAR): a u128 whole, a slice as a local's
+# (6.8.5: `ew` its element width, `vt` the value's first token), else a word. 6.7.6 (D2)
 fn _w16_global_init(S, vi, st, ann, ew, vt): i64 {
     if (st == 16) { if (TOKTYP(S, ann) == 105) {
             _w128_init_place(S, 2, vi);
@@ -417,7 +409,7 @@ fn _w16_global_init(S, vi, st, ann, ew, vt): i64 {
         } }
     if (st == 16) {
         _gv_slw_set(vi, _slw(S, ew, ann));
-        if (_slv_store(S, vi, 1, vt) == 1) { return 0; }
+        return _slv_store(S, vi, 1, vt);
     }
     EVSTORE(S, vi);
     return 0;

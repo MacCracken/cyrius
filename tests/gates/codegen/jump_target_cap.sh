@@ -8,6 +8,14 @@
 # sources, NOP runs), measured by a probe copy of the compiler — _PARSE_FN_DEF_IMPL had saturated its jump sources.
 # mutant: replay_targets_kept src/backend/x86/jump.cyr _jt_evict "if (_jie_t == 0) { return n; }" => "return n;" -> "one fn calling an #inline clamp 1,100 times"
 # mutant: window_budget_off src/frontend/parse/fn/inline.cyr _inl_can_asked "if (_inl_bytes > 262144 || _inl_xs > 256) { return 0; }" => "" -> "5,000 struct temps passed"
+# 6.8.5 (J): a slice subscript is two jumps where it stands (`_sl_at`), so a fn has as many ranges of dropped targets as it
+# has subscripts. They are kept in the order of the code and a question halves them; the probe compiler asks each one again
+# by walking them all. (That a fn of 4,000 subscripts compiles: tests/gates/frontend/slice_element_in_place.sh, K.)
+# mutant: ranges_unordered src/frontend/parse/fn/generic.cyr _jir_push "load64(_jir_v + i * 16 - 16) >= s && load64(_jir_v + i * 16 - 8) > e" => "0 == 1" -> "J: a range"
+# mutant: inner_kept src/frontend/parse/fn/generic.cyr _jir_push "    while (j > _jir_lo && load64(_jir_v + j * 16 - 16) >= s) { j = j - 1; }\n" => "" -> "J: a range"
+# mutant: inner_counted_twice src/frontend/parse/fn/inline.cyr _jie_add "        _jie_t = _jie_t - _jie_top(2);\n" => "" -> "J: a range"
+# mutant: landing_counted_twice src/frontend/parse/fn/inline.cyr _jie_add "    if (_jie_top(1) == cp) { lo = cp + 1; }" => "" -> "J: a range"
+# mutant: end_included src/frontend/parse/fn/generic.cyr _jir_in "if (off < load64(_jir_v + lo * 16 - 8))" => "if (off <= load64(_jir_v + lo * 16 - 8))" -> "J: a range"
 # Mutant: the 6.7.17 tree (src/ at l6718-integ) -> H RED, naming _PARSE_FN_DEF_IMPL (1024 sources) and
 # _PARSE_FACTOR_IMPL (898).
 set -e
@@ -130,5 +138,115 @@ HN=${HR%%|*}; HR=${HR#*|}; HS=${HR%%|*}; HR=${HR#*|}; HB=${HR%%|*}; HM=${HR#*|}
 [ "$HN" -ge 4000 ] && [ "$HS" -eq 1 ] || { echo "FAIL: H: the probe reported $HN fns (want >= 4000, _PARSE_FN_DEF_IMPL among them: $HS) — the anchor no longer runs for every fn"; exit 1; }
 [ -z "$HB" ] || { echo "FAIL: H: cycc fns at 3/4 or more of a per-fn x86 table (caps: $HCAP_T targets, $HCAP_S sources, $HCAP_N NOP runs):$HB"; exit 1; }
 echo "  ok   H: $HN fns of cycc's own source, each under 3/4 of the per-fn x86 tables — the most: $HM"
+
+# 6.8.5 — J: the ranges, kept in order, against a walk of them all. The program mixes what makes them: slice subscripts,
+# replays with a subscript in an argument or in the body, and generic instances, whose ranges are recorded before those of
+# the code in front of them. A replay that the table fills up in comes to lie round the subscripts dropped inside it. `at <m> <d>` is a push with <m> ranges behind it and <d> inside it.
+JF="$H/src/frontend/parse/fn/generic.cyr"
+[ "$(grep -cxF 'fn _jir_push(s, e): i64 {' "$JF")" -eq 1 ] && [ "$(grep -cxF 'fn _jir_in(off): i64 {' "$JF")" -eq 1 ] \
+    && [ "$(grep -cxF 'fn _jt_evict(S): i64 {' "$ROOT/src/backend/x86/jump.cyr")" -eq 1 ] \
+    || { echo "FAIL: J: _jir_push / _jir_in / _jt_evict are not one line each of parse/fn/generic.cyr and x86/jump.cyr — the probe has no anchor"; exit 1; }
+cp "$ROOT/src/frontend/parse/fn/def.cyr" "$HF"
+sed 's/^fn _jir_push(s, e): i64 {$/fn _jir_push_t(s, e): i64 {/; s/^fn _jir_in(off): i64 {$/fn _jir_in_t(off): i64 {/' "$JF" > "$JF.p" && mv "$JF.p" "$JF"
+sed 's/^fn _jt_evict(S): i64 {$/fn _jt_evict_t(S): i64 {/' "$ROOT/src/backend/x86/jump.cyr" > "$H/src/backend/x86/jump.cyr"
+cat >> "$JF" <<'EOF'
+fn _jt_evict(S): i64 {   # of the table's entries, _jie_t are in the ranges to drop
+    var n = L64(S + 0x19E000);
+    var c = 0;
+    var i = 0;
+    while (i < n) {
+        var k = _jie_lo;
+        var y = 0;
+        while (k < vec_len(_jie_v)) {
+            if (L64(S + 0x19E008 + i * 8) >= vec_get(_jie_v, k)) { if (L64(S + 0x19E008 + i * 8) <= vec_get(_jie_v, k + 1)) { y = 1; } }
+            k = k + 3;
+        }
+        c = c + y;
+        i = i + 1;
+    }
+    if (c != _jie_t) { _jw_said("held", c - _jie_t); }
+    return _jt_evict_t(S);
+}
+fn _jw_said(m, off): i64 { PRSTR("jw: "); PRSTR(m); PRSTR(" "); PRNUM(off); PRSTR("\n"); return 0; }
+fn _jw_walk(v, n, off): i64 {
+    var i = 0;
+    while (i < n) { if (off >= load64(v + i * 16)) { if (off < load64(v + i * 16 + 8)) { return 1; } } i = i + 1; }
+    return 0;
+}
+fn _jir_in(off): i64 {
+    var a = _jir_in_t(off);
+    if (a != _jw_walk(_jir_v + _jir_lo * 16, _jir_n - _jir_lo, off)) { _jw_said("asked", off); }
+    return a;
+}
+fn _jir_push(s, e): i64 {
+    var n = _jir_n - _jir_lo;
+    var b = alloc(n * 16 + 32);
+    var m = 0;
+    var d = 0;
+    var i = 0;
+    while (i < n) {
+        var x = load64(_jir_v + (_jir_lo + i) * 16);
+        var y = load64(_jir_v + (_jir_lo + i) * 16 + 8);
+        store64(b + i * 16, x);
+        store64(b + i * 16 + 8, y);
+        if (x >= s) { if (y <= e) { d = d + 1; } else { m = m + 1; } }
+        i = i + 1;
+    }
+    store64(b + n * 16, s);
+    store64(b + n * 16 + 8, e);
+    _jir_push_t(s, e);
+    if (_jir_n - _jir_lo != n + 1 - d) { _jw_said("count", s); }
+    i = 0;
+    while (i <= n) {
+        var p = load64(b + i * 16);
+        var q = load64(b + i * 16 + 8);
+        if (_jir_in_t(p) == 0 || _jir_in_t(q - 1) == 0) { _jw_said("lost", p); }
+        if (_jir_in_t(q) != _jw_walk(b, n + 1, q)) { _jw_said("end", q); }
+        i = i + 1;
+    }
+    PRSTR("at "); PRNUM(m); PRSTR(" "); PRNUM(d); PRSTR("\n");
+    return 0;
+}
+EOF
+(cd "$H" && "$CC" < src/main.cyr > jprobe 2> jprobe.err) && [ -s "$H/jprobe" ] || { echo "FAIL: J: the probe compiler did not build: $(grep -m1 error "$H/jprobe.err")"; exit 1; }
+chmod +x "$H/jprobe"
+JW=0   # what the program sums up
+{
+    echo 'include "lib/slice.cyr"'
+    echo "$CLAMP"
+    printf '#inline\nfn pk(p, i) { var s: [i64] = 0; slice_set(&s, p, 8); return s[i & 7] + s[(i + 1) & 7] + s[(i + 2) & 7]; }\n'
+    printf '#inline\nfn z() { if (0 == 1) { return 1; } return 2; }\n'   # its end is a landing, and the next one's start
+    i=0; while [ "$i" -lt 12 ]; do echo "fn w$i<T>(x: T, p: *i64): i64 { var s: [i64] = 0; slice_set(&s, p, 8); if (sizeof(T) == 8) { return s[$((i % 8))]; } return 0; }"; i=$((i + 1)); done
+    echo 'fn f(k) {'
+    echo '  var a: i64[8]; for (var i = 0; i < 8; i += 1) { a[i] = i; }'
+    echo '  var s: [i64] = 0; slice_set(&s, &a, 8); var h: f64 = 1.5; var t = 0;'
+    i=0; while [ "$i" -lt 1200 ]; do
+        case $((i % 100)) in
+            50) echo "  t = t + w$((i / 100))(h, &a);"; v=$((i / 100 % 8)) ;;
+            *7) echo "  z(); z();"; v=0 ;;
+            *5) echo "  t = t + clamp(s[$((i % 8))], s[1], s[6]);"; v=$((i % 8)); [ "$v" -ne 0 ] || v=1; [ "$v" -ne 7 ] || v=6 ;;
+            *) echo "  t = t + s[(k + $i) & 7];"; v=$(((5 + i) % 8)) ;;
+        esac
+        JW=$((JW + v))
+        i=$((i + 1)); done
+    i=0; while [ "$i" -lt 900 ]; do   # one subscript of its own to five replays, so the table fills at another place each time
+        echo "  t = t + pk(&a, k + $i);"; JW=$((JW + (5 + i) % 8 + (6 + i) % 8 + (7 + i) % 8))
+        if [ $((i % 5)) -eq 4 ]; then echo "  t = t + s[1];"; JW=$((JW + 1)); fi
+        i=$((i + 1)); done
+    echo '  return t; }'
+    echo 'var e = f(5); syscall(60, e % 251);'
+} > "$T"
+for m in 0 3; do
+    (cd "$H" && CYRIUS_IR=$m ./jprobe < "$T" > jout 2> jw.txt) || { echo "FAIL: J: the probe did not compile the program (CYRIUS_IR=$m): $(grep -m1 error "$H/jw.txt")"; exit 1; }
+    JB=$(grep -c '^jw: ' "$H/jw.txt" || true)
+    [ "$JB" -eq 0 ] || { echo "FAIL: J: a range of dropped jump targets is lost, answers for code that is not in it, or is miscounted (CYRIUS_IR=$m): $JB times, first $(grep -m1 '^jw: ' "$H/jw.txt")"; exit 1; }
+    JN=$(awk '$1 == "at" { n++; if ($2 > 0) f++; if ($3 > 0) g++ } END { print n + 0, f + 0, g + 0 }' "$H/jw.txt")
+    set -- $JN
+    [ "$1" -ge 1000 ] && [ "$2" -ge 100 ] && [ "$3" -ge 1 ] || { echo "FAIL: J: $1 ranges recorded, $2 of them in front of another, $3 round others — the program no longer makes them"; exit 1; }
+    chmod +x "$H/jout"
+    rc=0; "$H/jout" || rc=$?
+    [ "$rc" -eq $((JW % 251)) ] || { echo "FAIL: J: the program exited $rc, want $((JW % 251)) (CYRIUS_IR=$m)"; exit 1; }
+    echo "  ok   J (CYRIUS_IR=$m): $1 ranges of dropped jump targets, $2 recorded in front of another, $3 round others that were dropped before them: each question is answered as a walk of them all answers it"
+done
 
 echo "PASS: >1023 jump targets hard-errors, 1000 compiles (the jump-target table overflow bug); 300 generic instances inside one fn are not its targets (6.7.16); nor are 1,100 inlined calls, and 5,000 struct temps passed to an #inline fn fit the frame (6.7.23); every fn of cycc's own source stays under 3/4 of the per-fn x86 tables (6.7.18)"

@@ -418,7 +418,8 @@ var _gtw_a = 0 - 1;   # the integer operand of the mix being reported: tokens [_
 var _gtw_b = 0;
 # Held, three words each: (base fi, token, kind), or (base fi, -1, a base it binds), or, an error (`_slv_width_ok`, 6.8.5),
 # (base fi, a slice's name, its element width << 32 | the other's), or an error's text (parse/fn/held.cyr, 6.8.5), (base fi,
-# its token, 65536 + its place in `_gth_v`).
+# its token, 65536 + its place in `_gth_v`), or another (`_cwp_say`, 6.8.5), (base fi, a captured struct's name, -1 - its
+# first field's name).
 var _gtw_v = 0;
 var _gtw_u = 0;       # a byte per fi: 1 = its base is used (its held warnings said)
 # A mix warning of `kind` at the cursor whose integer operand is [a, b) (a -1: not one to hold).
@@ -517,7 +518,8 @@ fn _gtw_say(S, fi): i64 {
         if (vec_get(_gtw_v, i) == fi) {
             var t = vec_get(_gtw_v, i + 1);
             var k = vec_get(_gtw_v, i + 2);
-            if (k >= 0x100000000) { _slv_width_err(S, t, k >> 32, k & 0xFFFFFFFF); }   # 6.8.5: a slice of another width
+            if (k < 0) { _cwp_err(S, t, 0 - 1 - k); }   # 6.8.5: a captured struct by its name (`_cwp_say`)
+            elif (k >= 0x100000000) { _slv_width_err(S, t, k >> 32, k & 0xFFFFFFFF); }   # 6.8.5: a slice of another width
             elif (t < 0) { _gtw_say(S, k); }
             elif (k >= 65536) { _gth_say(S, k - 65536); }   # 6.8.5: an error's text
             else { _flt_say(S, t, k); }

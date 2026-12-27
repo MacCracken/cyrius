@@ -1,0 +1,233 @@
+# closure_no_memory_stops.tcyr - 6.8.5: a closure that captures keeps its variables in memory from `alloc`; where `alloc`
+# has none the program stops (`_nmem_test`, src/frontend/parse/expr/nomem.cyr). It wrote through address 0. CHANGELOG [6.8.5]
+#
+#   VALUE  with memory a closure is what it was, wherever it is made; one that captures nothing asks for none
+#   DEATH  with none: exit 70 and `out of memory: a closure's environment` on stderr, nothing else, wherever it is made
+#
+# DEATH spawns this file with the row's number. `ok` is the child whose closures all have their memory: exit 65. Where a
+# program cannot spawn (cx, an emulator: the argument `nospawn`) the rows are named `not run:`; the gate
+# tests/gates/frontend/future_closure_no_memory_stops.sh runs each child itself. A Future is that gate's too: an `async fn`
+# needs CYRIUS_ASYNC=1, which the corpus does not set.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+include "lib/args.cyr"
+#ifndef CYRIUS_TARGET_CX
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/tagged.cyr"
+include "lib/fs.cyr"
+include "lib/chrono.cyr"
+include "lib/process.cyr"
+#endif
+
+struct K5 { a: i64; b: i64; c: i64; d: i64; e: i64; }
+
+# ---- the places: each makes its closure once `none` says whether there is memory ----
+fn none(dry): i64 { if (dry == 1) { ALLOC_MAX = 0; } return 0; }
+fn two(a, f): i64 { return a * 100 + callptr(f, 7); }
+fn eight(a, b, c, d, e, g, h, f): i64 { return a + b + c + d + e + g + h + callptr(f, 7); }
+fn in_var(dry, k): i64 { none(dry); var g = |x| x + k; return callptr(g, 7); }
+fn made(k): i64 { return |x| x + k; }
+fn returned(dry, k): i64 { none(dry); return callptr(made(k), 7); }
+fn argument(dry, k): i64 { none(dry); return two(k, |x| x + k); }
+fn eighth(dry, k): i64 { none(dry); return eight(1, 2, 3, 4, 5, 6, k, |x| x + k); }
+fn operand(dry, k): i64 { none(dry); return 100 - callptr(|x| x + k, 7); }
+fn wide(dry, k): i64 {
+    var s = K5 { 1, 2, 3, 4, k };
+    none(dry);
+    var g = |x| s.a * 1000 + s.e * 10 + x;
+    return callptr(g, 7);
+}
+fn nested(dry, k): i64 {
+    var g = |x| { none(dry); var h = |y| y * 10 + x + k; return callptr(h, 2); };
+    return callptr(g, 7);
+}
+fn outer(dry, k): i64 {
+    var g = |x| { var h = |y| y * 10 + x + k; return h; };
+    none(dry);
+    return callptr(callptr(g, 7), 2);
+}
+fn of_generic<T>(dry, k: T): i64 { none(dry); var n = k + 1; var g = |x| x + n; return callptr(g, 7); }
+#inline
+fn replayed(dry, k): i64 { none(dry); var g = |x| x + k; return callptr(g, 7); }
+fn in_inline(dry, k): i64 { var a = k + 1; var r = replayed(dry, a); return r * 10 + a; }
+fn looped(dry, k): i64 {
+    var t = 0;
+    for (var i = 0; i < 5; i += 1) {
+        if (i == 3) { none(dry); }
+        var g = |x| x + i * k;
+        t = t + callptr(g, 1);
+    }
+    return t;
+}
+fn branch(dry, k): i64 {
+    none(dry);
+    var g = if (k == 3) { |x| x + k } else { |x| x - k };
+    return callptr(g, 7);
+}
+var LATE = 0;
+fn at_the_end(dry, k): i64 {
+    defer { none(dry); var g = |x| x + k; LATE = callptr(g, 7); }
+    return k;
+}
+#regalloc
+fn hot(dry, k): i64 {
+    var t = 0;
+    for (var i = 0; i < 20; i += 1) { t = t + i * k; }
+    none(dry);
+    var g = |x| x + t;
+    for (var i = 0; i < 20; i += 1) { t = t - i * k; }
+    return callptr(g, 7) + t;
+}
+
+var PLACES = 14;
+fn place(p, dry): i64 {
+    if (p == 0) { return in_var(dry, 3); }
+    if (p == 1) { return returned(dry, 3); }
+    if (p == 2) { return argument(dry, 3); }
+    if (p == 3) { return eighth(dry, 3); }
+    if (p == 4) { return operand(dry, 3); }
+    if (p == 5) { return wide(dry, 3); }
+    if (p == 6) { return nested(dry, 3); }
+    if (p == 7) { return outer(dry, 3); }
+    if (p == 8) { return of_generic<i32>(dry, 3); }
+    if (p == 9) { return in_inline(dry, 3); }
+    if (p == 10) { return looped(dry, 3); }
+    if (p == 11) { return branch(dry, 3); }
+    if (p == 12) { at_the_end(dry, 3); return LATE; }
+    return hot(dry, 3);
+}
+fn p_want(p): i64 {
+    if (p == 0) { return 10; }
+    if (p == 1) { return 10; }
+    if (p == 2) { return 310; }
+    if (p == 3) { return 34; }
+    if (p == 4) { return 90; }
+    if (p == 5) { return 1037; }
+    if (p == 6) { return 30; }
+    if (p == 7) { return 30; }
+    if (p == 8) { return 11; }
+    if (p == 9) { return 114; }
+    if (p == 10) { return 35; }
+    if (p == 11) { return 10; }
+    if (p == 12) { return 10; }
+    return 577;
+}
+fn p_name(p): i64 {
+    if (p == 0) { return "in a var"; }
+    if (p == 1) { return "returned"; }
+    if (p == 2) { return "the second argument of a call"; }
+    if (p == 3) { return "the eighth argument, on the stack"; }
+    if (p == 4) { return "called where it stands, an operand waiting"; }
+    if (p == 5) { return "a struct of five fields captured"; }
+    if (p == 6) { return "in a closure, a capture of it and of the fn"; }
+    if (p == 7) { return "made by a closure that has its memory"; }
+    if (p == 8) { return "in a generic"; }
+    if (p == 9) { return "in an #inline fn"; }
+    if (p == 10) { return "the fourth of a loop"; }
+    if (p == 11) { return "a branch of an if value"; }
+    if (p == 12) { return "in a defer"; }
+    return "in a #regalloc fn";
+}
+var TOP = 0;   # the last row: a closure in one the top level made (a name of the top level is a global, never captured)
+
+fn values(): i64 {
+    test_group("VALUE: a closure that has its memory is what it was");
+    for (var p = 0; p < PLACES; p += 1) { assert_eq(place(p, 0), p_want(p), p_name(p)); }
+    var keep = ALLOC_MAX;
+    ALLOC_MAX = 0;
+    var g = |x| x * 2;
+    var r = callptr(g, 21);
+    ALLOC_MAX = keep;
+    assert_eq(r, 42, "one that captures nothing, with no memory");
+    return 0;
+}
+
+# The child: row `d`, or -1 for the one that has its memory.
+fn child(d): i64 {
+    #ifndef CYRIUS_TARGET_CX
+    #ifndef CYRIUS_TARGET_WIN
+    #ifndef CYRIUS_TARGET_AGNOS
+    sys_dup2(1, 2);   # the capture drops a child's stderr
+    #endif
+    #endif
+    #endif
+    if (d < 0) {
+        for (var p = 0; p < PLACES; p += 1) { if (place(p, 0) != p_want(p)) { return 66; } }
+        return 65;
+    }
+    if (d == PLACES) { TOP = 1; return 0; }
+    place(d, 1);
+    return 11;   # nothing stopped it
+}
+fn put(m): i64 { return sys_write(1, m, strlen(m)); }
+fn d_name(d): i64 {
+    if (d == PLACES) { return "in a closure of the top level"; }
+    return p_name(d);
+}
+fn not_run(why): i64 {
+    for (var d = 0; d <= PLACES; d += 1) {
+        put("  not run: "); put(why); put(": "); put(d_name(d)); put("\n");
+    }
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+fn spawn_run(d, buf, st): i64 {
+    var num: u8[8];
+    num[0] = d / 10 + 48; num[1] = d % 10 + 48; num[2] = 0;
+    var av = vec_new();
+    vec_push(av, argv(0));
+    if (d < 0) { vec_push(av, "ok"); } else { vec_push(av, &num); }
+    return exec_capture_status(av, buf, 4096, st);
+}
+fn spawned(): i64 {
+    test_group("DEATH: exit 70 and one line, wherever the closure is made");
+    var buf = alloc(4096);
+    var st = alloc(16);
+    var n = spawn_run(0 - 1, buf, st);
+    assert_eq(load64(st), 65, "the child with memory runs on: exit 65");
+    assert_eq(n, 0, "... and writes nothing");
+    var want = "out of memory: a closure's environment\n";
+    var w = strlen(want);
+    for (var d = 0; d <= PLACES; d += 1) {
+        n = spawn_run(d, buf, st);
+        assert_eq(load64(st), 70, d_name(d));
+        var same = 0;
+        if (n == w) { same = memeq(buf, want, w); }
+        assert_eq(same, 1, "... and printed exactly its line");
+    }
+    return 0;
+}
+#endif
+
+fn stops_main(): i64 {
+    alloc_init();
+    args_init();
+    var sp = 1;
+    if (argc() > 1) {
+        var m = argv(1);
+        if (streq(m, "ok") == 1) { return child(0 - 1); }
+        if (streq(m, "nospawn") == 0) { return child(atoi(m)); }
+        sp = 0;
+    }
+    values();
+    #ifdef CYRIUS_TARGET_CX
+    not_run("cx has no process spawn");
+    #endif
+    #ifndef CYRIUS_TARGET_CX
+    if (sp == 1) { spawned(); }
+    if (sp == 0) { not_run("nospawn"); }
+    #endif
+    return assert_summary();
+}
+var r = stops_main();
+if (TOP == 1) {
+    ALLOC_MAX = 0;
+    var g = |x| { var h = |y| y * 10 + x; return callptr(h, 2); };
+    r = callptr(g, 7);
+}
+syscall(60, r);

@@ -20,8 +20,11 @@
 #   V  6.7.8 — the index variable stored just before the read, under CYRIUS_IR=3: the slice's frame
 #      base is raw bytes on x86 (no IR node), so the pass took rax for the variable it had just
 #      stored — `var i = 1; return s[i] + 10;` passed &s as the index and exited 134 (6.7.7 too).
-#      `_slice_sub_read` marks the base (IR_RAW_EMIT) as `_arr_sub_addr` marks its own. V1-V2 here,
+#      The base was marked (IR_RAW_EMIT) as `_arr_sub_addr` marks its own. V1-V2 here,
 #      the tcyr's V group on every leg (A3 the IR=3 one)
+#
+# Since 6.8.5 the element is reached where it stands (`_sl_at`), with no call and the index first: the rows are what
+# they were.
 #
 # MUTATION LEDGER (scratch trees, each rebuilt with the one change, run as CYCC=<mutant>; 2026-10-10):
 #   M0 the 6.7.7 read (none of the three resets)  -> RED R1 R2 R3 P1 and A1-A7: x86 134 (IR=1, IR=3 too),
@@ -31,7 +34,8 @@
 #                                                    0"), A1-A7 (as M0)
 #   M2 `_slice_sub_read` without `SPSC(S, 0)`     -> RED A1-A7 (tcyr I9: s[ix()] + 1 is 16)
 #   M3 `_slice_sub_read` without `SESTYPE(S, 0)`  -> RED A1-A7 (tcyr I10: s[n] + 10 is 99, Idx_add)
-#   M4 `_slice_sub_read` without its IR_RAW_EMIT mark -> RED V1 V2 A3 (exit 134; every other leg green)
+#   M4 `_slice_sub_read` without its IR_RAW_EMIT mark -> RED V1 V2 A3 (exit 134; every other leg green). No longer to
+#      be made: 6.8.5 took the mark with the push of &s it stood before
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}

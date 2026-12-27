@@ -40,7 +40,7 @@ fn _backend_ft_fn(ft): i64 {
     return 0;
 }
 fn _backend_ft_var(ft): i64 {
-    if (ft >= 1 && ft <= 4) { return 0; }
+    if (ft >= 1 && ft <= 5) { return 0; }
     return 1;
 }
 
@@ -1844,6 +1844,7 @@ fn EMITELF_SHARED(S): i64 {
 #   type 1 (string addr) → R_X86_64_PC32 against .rodata symbol (LEA rax,[rip+disp32])
 #   type 2 (fn call)     → R_X86_64_PC32 against function symbol (CALL rel32)
 #   type 3 (fn pointer)  → R_X86_64_PC32 against function symbol (LEA rax,[rip+disp32])
+#   type 5 (a call of a fn compiled before it: `_obj_site`) → R_X86_64_PC32 against .text
 
 # `lit` and its NUL appended to the string table at `sp`; returns the offset past them.
 fn _fxo_put(strtab, sp, lit): i64 {
@@ -1876,6 +1877,55 @@ fn _fxo_anchor_sym(S, symp, noff, vi): i64 {
     }
     S64(symp + 16, 8);                   # st_size
     return 0;
+}
+
+# ⛔ 6.8.5 — WHAT THE COMPILER MAKES FOR ONE UNIT IS A LOCAL SYMBOL OF ITS OBJECT: a closure's `__clNNNNN`, whose number is
+# counted in its unit alone, the two fns that stop a program without memory (`_nmem_fn`) and the helpers of a derive's fns
+# (`_cy_jdec_int` ..), which every unit that needs one brings. They were GLOBAL, and a linker takes no second definition of a
+# global name: two modules whose closures had the same number did not link ("duplicate strong definition"), nor did two that
+# each made a capturing closure, or each derived a codec. No other module can name one. A fn the source names, and a derive's
+# `<T>_..`, stays GLOBAL, but for a private fn whose name another file's fn has as well (fn flags 64 and 128,
+# `_findfn_scoped`): the object defined the name twice, and no linker took it. CHANGELOG [6.8.5]
+fn _fxo_own(S, fi): i64 {
+    if (L64(_fnt_offsets + fi * 8) < 0) { return 0; }
+    if (_nmem_own(fi) == 1) { return 1; }
+    if ((GFLG(S, fi) & 192) == 192) { return 1; }
+    if (_fn_is_closure(S, fi) == 1) { return 1; }
+    return _dl_dshared(S + 0xEC00000 + L64(_fnt_names + fi * 8));
+}
+# The symbol each fn has, written to `ix` (8 bytes a fn): `n` is the first one's, and the unit's own fns come first, as ELF has
+# every LOCAL symbol before the first GLOBAL one. Returns that first GLOBAL one. A unit with none of its own keeps its table.
+fn _fxo_order(S, ix, n, fnc): i64 {
+    var fi = 0;
+    while (fi < fnc) {
+        if (_fxo_own(S, fi) == 1) { S64(ix + fi * 8, n); n = n + 1; }
+        fi = fi + 1;
+    }
+    var first = n;
+    fi = 0;
+    while (fi < fnc) {
+        if (_fxo_own(S, fi) == 0) { S64(ix + fi * 8, n); n = n + 1; }
+        fi = fi + 1;
+    }
+    return first;
+}
+
+# The signed 32 bits at code offset `at`.
+fn _fxo_rel(at): i64 {
+    var d = load32(_codebuf_base + at);
+    if (d >= 0x80000000) { d = d - 0x100000000; }
+    return d;
+}
+# Where a call of the fn at code offset `t` arrives: `t`, or its last definition where that one was defined again. An earlier
+# body begins with a jump to the next one (`_fn_redirect`) and has no symbol, so a linker may drop it: a program whose
+# first fn is such a body crashed. The bodies are recorded in the order they lost. CHANGELOG [6.8.5]
+fn _fxo_def(t): i64 {
+    var i = 0;
+    while (i < _fnr_n) {
+        if (load64(_fnr_base + i * 16) == t) { t = t + 5 + _fxo_rel(t + 1); }
+        i = i + 1;
+    }
+    return t;
 }
 
 fn EMITELF_OBJ(S): i64 {
@@ -1928,7 +1978,7 @@ fn EMITELF_OBJ(S): i64 {
     var anch_vi = _find_gvar_by_name(S, "_args_sp0", 9);
     var nanch = 0;
     if (anch_vi >= 0) { nanch = 1; }
-    var fsym0 = 5 + nanch;                  # the first fn symbol (and the first GLOBAL one)
+    var fsym0 = 5 + nanch;                  # the first fn symbol
     var stf = 0;
     while (stf < fnc) {
         var st_noff = L64(_fnt_names + stf * 8);
@@ -1940,7 +1990,8 @@ fn EMITELF_OBJ(S): i64 {
     }
     var off_strtab = 0;
     var off_fnoff  = (st_need + 15) / 16 * 16;
-    var off_symtab = off_fnoff + fnc * 8 + 16;
+    var off_symix  = off_fnoff + fnc * 8 + 16;   # each fn's symbol (`_fxo_order`)
+    var off_symtab = off_symix + fnc * 8 + 16;
     var off_rela   = off_symtab + (fsym0 + fnc + 1) * 24 + 16;
     var scratch_need = off_rela + fcnt * 24 + 4096;
     var scratch = alloc(scratch_need);
@@ -2007,7 +2058,7 @@ fn EMITELF_OBJ(S): i64 {
 
     # --- Symbol table (.symtab) ---
     # Entry: 24 bytes each (Elf64_Sym)
-    # Layout: null + 4 sections [+ the args anchor] + functions + _cyrius_init — the locals first
+    # Layout: null + 4 sections [+ the args anchor] + functions (the unit's own first) + _cyrius_init — the locals first
     var nsyms = fsym0 + fnc + 1;
     var symtab_size = nsyms * 24;
     var symtab = scratch + off_symtab;         # v6.5.50: sized from fnc, not 0x48000
@@ -2032,19 +2083,22 @@ fn EMITELF_OBJ(S): i64 {
     # Symbol 5: the args anchor (LOCAL OBJECT), when the unit declares it
     if (nanch == 1) { _fxo_anchor_sym(S, symtab + 120, anch_stoff, anch_vi); }
 
-    # Function symbols (index fsym0+)
+    # Function symbols (index fsym0+), each where `_fxo_order` puts it
+    var symix = scratch + off_symix;
+    var first_global = _fxo_order(S, symix, fsym0, fnc);   # the locals before it: null, 4 sections, the anchor, the unit's own fns
     fi = 0;
     while (fi < fnc) {
-        var symp = symtab + (fsym0 + fi) * 24;
+        var symp = symtab + L64(symix + fi * 8) * 24;
         # st_name (4 bytes)
         var name_off = L64(fn_strtab_off + fi * 8);
         store8(symp, name_off & 0xFF);
         store8(symp + 1, (name_off >> 8) & 0xFF);
         store8(symp + 2, (name_off >> 16) & 0xFF);
         store8(symp + 3, (name_off >> 24) & 0xFF);
-        # st_info: STT_FUNC=2, STB_GLOBAL=1 → (1 << 4) | 2 = 0x12
+        # st_info: STT_FUNC=2, STB_GLOBAL=1 → (1 << 4) | 2 = 0x12; STB_LOCAL=0 → 2
         store8(symp + 4, 0x12);
         if (_gth_hole(fi) == 1) { store8(symp + 4, 0x22); }   # 6.8.5: weak: two objects may hold one library's
+        if (L64(symix + fi * 8) < first_global) { store8(symp + 4, 2); }
         # st_other: 0 (STV_DEFAULT), or 2 (STV_HIDDEN) for a libc-reserved name — see
         # _fx_libc_reserved above. Hidden rather than local so the ELF local-before-global
         # ordering invariant is untouched; ld makes it local at link time.
@@ -2101,16 +2155,13 @@ fn EMITELF_OBJ(S): i64 {
     # Bonus: GLOBAL also fixes the spec-non-conformance the old
     # comment flagged (locals must precede globals in .symtab) —
     # the symbol now sits in the global block alongside the user
-    # functions, so sh_info=first_global (set below: 5, or 6 past the args anchor) is correct.
+    # functions, so sh_info=first_global is correct.
     store8(init_symp + 4, 0x12);  # STT_FUNC | STB_GLOBAL
     store8(init_symp + 6, 1); store8(init_symp + 7, 0);  # st_shndx = .text
     S64(init_symp + 8, L64(S + 0x1903F8));  # st_value = init offset
 
-    var first_global = fsym0;  # first non-local symbol index (the locals: null, 4 sections, the anchor)
-
     # --- Relocation table (.rela.text) ---
-    # Only emit relocations for UNRESOLVED fixups (external symbols).
-    # For .o files, all function calls become relocations since the linker resolves them.
+    # Every fixup is one, and the direct calls are fixups in an object (type 5): a linker may move each fn by itself.
     # Entry: 24 bytes each (Elf64_Rela: r_offset, r_info, r_addend)
     var rela = scratch + off_rela;             # v6.5.50: sized from fnc, bounded by fcnt below
     var rela_cnt = 0;
@@ -2127,7 +2178,7 @@ fn EMITELF_OBJ(S): i64 {
         if (ftype == 2) {
             # Function call → R_X86_64_PC32 (type 2)
             S64(rp, coff);                              # r_offset
-            var sym_idx = fsym0 + idx;                  # function symbol index
+            var sym_idx = L64(symix + idx * 8);         # function symbol index
             S64(rp + 8, (sym_idx << 32) | 2);           # r_info = (sym << 32) | R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4 (PC-relative adjustment)
             rela_cnt = rela_cnt + 1;
@@ -2135,7 +2186,7 @@ fn EMITELF_OBJ(S): i64 {
         elif (ftype == 3) {
             # Function pointer → R_X86_64_PC32 (PIC-safe)
             S64(rp, coff);
-            var sym_idx = fsym0 + idx;
+            var sym_idx = L64(symix + idx * 8);
             S64(rp + 8, (sym_idx << 32) | 2);           # R_X86_64_PC32
             S64(rp + 16, 0 - 4);                        # r_addend = -4
             rela_cnt = rela_cnt + 1;
@@ -2145,6 +2196,13 @@ fn EMITELF_OBJ(S): i64 {
             S64(rp, coff);
             S64(rp + 8, (3 << 32) | 2);                 # sym=.rodata(3), type=R_X86_64_PC32
             S64(rp + 16, idx - 4);                       # r_addend = string offset - 4 (PC-relative)
+            rela_cnt = rela_cnt + 1;
+        }
+        elif (ftype == 5) {
+            # A call inside this unit: the distance is written there already
+            S64(rp, coff);
+            S64(rp + 8, (1 << 32) | 2);                 # sym=.text(1), type=R_X86_64_PC32
+            S64(rp + 16, _fxo_def(coff + 4 + _fxo_rel(coff)) - 4);
             rela_cnt = rela_cnt + 1;
         }
         else {
@@ -2303,7 +2361,8 @@ fn EMITELF_OBJ(S): i64 {
     S64(O + op, symtab_size); op = op + 8;
     # sh_link=5 (.strtab index), sh_info=first_global
     store8(O + op, 5); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
-    store8(O + op, first_global & 0xFF); store8(O + op + 1, 0); store8(O + op + 2, 0); store8(O + op + 3, 0); op = op + 4;
+    store8(O + op, first_global & 0xFF); store8(O + op + 1, (first_global >> 8) & 0xFF); store8(O + op + 2, (first_global >> 16) & 0xFF);
+    store8(O + op + 3, (first_global >> 24) & 0xFF); op = op + 4;
     S64(O + op, 8); op = op + 8;
     S64(O + op, 24); op = op + 8;
 

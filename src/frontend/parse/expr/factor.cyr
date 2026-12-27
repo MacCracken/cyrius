@@ -157,13 +157,14 @@ fn _pf_ident(S): i64 {
                     _CL_CAP_OPTYPE(S, cl_esl, cl_capi);              # see the fn's note
                     _CL_CAP_WORDS_RA(S, cl_capi);                    # rax = &env[woff]
                     if (_cl_cap_w128(S, cl_esl) == 1) { return 0; }   # 6.7.14: a u128 is its value
-                    # 6.6.5: a multi-word capture IS those words — its value is its
-                    # address, the same convention an enclosing inline aggregate has in
-                    # its own frame. A single-word capture is a value; load it.
+                    # 6.6.5: a multi-word capture IS those words, and the read gives their
+                    # address, for a reader that wants the struct. A single-word capture is a
+                    # value; load it.
                     if (L64(_cl_cap_w + cl_capi * 8) > 1) {
                         if (_cl_snap_arr(cl_esl) == 1) { ELOAD64(S); return 0; }   # 6.7.17: its first word
                         SPSC(S, 1);
                         _cl_slv_mark(S, cl_esl, cl_capi);   # 6.8.5
+                        _cwp_note(S, cl_esl);   # 6.8.5 (D4): refused, unless what reads it wants the struct
                         return 0;
                     }
                     _cl_cap_load(S, cl_esl);                         # rax = captured value (6.7.3: + a bool's mark)
@@ -237,6 +238,7 @@ fn _pf_amp(S): i64 {
     # &var or &fn — address of variable or function
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 2) { _amp_not_name(S); return 0; }   # 6.7.15: one error, the factor ends there
+    _sla_t = 0 - 1;   # 6.8.5: no array's yet (`_sla_mark`)
     var anoff = PEEKV(S);
     STI(S, GTI(S) + 1);
     # 6.7.2 (B1): a const has no address; 6.7.3: nor has an enum constant (parse/fn.cyr).
@@ -274,6 +276,7 @@ fn _pf_amp(S): i64 {
             # Any tail call in this fn would free the frame before the
             # callee dereferences it — disable TCO for the rest of the fn.
             _fn_local_addr = 1;
+            _sla_mark(S, 1, ali);   # 6.8.5: an array's, for a store into a slice
             ELOAD_LOCAL_ADDR(S, adisp);
             # v6.5.29 — `&x` IS a pointer, so say so. This branch never set a pointer
             # scale, so `var p: *i64 = &nodes;` — the canonical address-of idiom — tripped
@@ -298,6 +301,7 @@ fn _pf_amp(S): i64 {
             if (acap_esl >= 0) {
                 var acap_i = _cl_cap_find(acap_esl);
                 if (acap_i >= 0) {
+                    _sla_mark(S, 2, acap_esl);   # 6.8.5: the closure's copy of an array
                     _CL_CAP_WORDS_RA(S, acap_i);
                     SPSC(S, 1);
                     return 0;
@@ -308,6 +312,7 @@ fn _pf_amp(S): i64 {
     var aidx = 0 - 1;
     if (_mod_fn_first(S, anoff) == 0) { aidx = FINDVAR(S, anoff); }   # 6.7.23 (D9): the file's own fn, before another's global
     if (aidx >= 0) {
+        _sla_mark(S, 3, aidx);   # 6.8.5
         EVADDR(S, aidx);
         SPSC(S, 1);   # v6.5.29 — see the note above: `&global` is a pointer too.
         return 0;
@@ -336,6 +341,7 @@ fn _pf_amp(S): i64 {
         return 0;
     }
     # Nothing of this name exists in any scope.
+    _synonly_unseen();   # 6.8.5: another file's, an array maybe
     if (_syntax_only == 1) { if (_unp_names == 0) { EMOVI(S, 0); return 0; } }   # v6.5.19: see _syntax_only; 6.7.17 (D110)
     _undef_var_report(S, _nm_ti(S, GTI(S) - 1, anoff), anoff, "");   # 6.7.14: once per token (ERR_UNDEF)
     EMOVI(S, 0); return 0;
@@ -556,6 +562,8 @@ fn _pf_closure(S, typ): i64 {
     # global is NOT in the save/reset set below, so it persists past the
     # closure to the enclosing fn's PARSE_FN_DEF end.
     _cur_fn_has_closure = 1;
+    var cl_cw = _cwp_n;
+    var cl_ce = _err_n;
     STI(S, GTI(S) + 1);  # consume `|` (or the whole `||` for a zero-param closure)
     # Generate a UNIQUE anonymous name __clNNNNN (5 zero-padded decimal digits
     # of the fn count). The old `__cl<clid%10>` was single-digit, so the 11th
@@ -735,6 +743,7 @@ fn _pf_closure(S, typ): i64 {
     _rp_patch_here(S);
     _defer_emit_walk(S);
     EFNEPI(S);
+    _cwp_end(S, cl_cw, cl_ce);   # 6.8.5 (D4): an expression body's names
     # v6.3.7 — patch the closure frame size now that GFLC is final (param +
     # body local count) and the high-water is known: `_cl_frame_bytes`.
     var cl_fsz = _cl_frame_bytes(S);
@@ -771,6 +780,7 @@ fn _pf_closure(S, typ): i64 {
         ECALLPOPS(S, 1);                 # → rdi
         ECALLFIX(S, cl_alloc_fi);        # rax = obj
         ECALLCLEAN(S, 1);                # 6.6.5: was missing (see ECALLCLEAN)
+        _nmem_test(S, 1);                # 6.8.5: 0 stops the program (expr/nomem.cyr)
         var cl_obj_slot = GFLC(S);
         # Anonymous scratch — the name table isn't cleared per-fn, so an unnamed
         # slot would keep a STALE name from a prior fn and a later `var` with that

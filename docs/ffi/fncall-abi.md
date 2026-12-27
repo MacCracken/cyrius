@@ -290,7 +290,12 @@ Sandhi-filed: `sandhi/docs/issues/2026-04-25-cyrius-7arg-frame-tls-connect-segfa
    allocator may assign to a hot local is not parked. Hand-written asm in
    a UEFI image that returns through its own `ret` must carry the same
    correction itself — see `programs/efi_probe.cyr`'s deliberately
-   asymmetric `sub rsp,0x20` / `add rsp,0x28`.
+   asymmetric `sub rsp,0x20` / `add rsp,0x28`. Since 6.8.5 the landing
+   first saves the registers that are the firmware's (rbx, rbp, rdi, rsi,
+   r12 - r15, xmm6 - xmm15) and leaves, where firmware's return address
+   was, the address of the code that restores them, so every such `ret`
+   gives them back; before, r13 - r15 never came back and an exit from
+   inside a fn could leave the others changed too.
 4. **x86_64 Mach-O has NO fixed entry parity, and that is a per-KERNEL
    fact rather than an ABI one.** Items 2 and 3 are both "this platform
    enters at RSP ≡ 8, so seed the landing". Darwin is not that: MEASURED

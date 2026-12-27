@@ -26,9 +26,9 @@
 #   S   6.8.0 (D3, the user's decision, 2026-12-20: "same value, plus a warning"): an inline `Str` (its first word is its
 #       data pointer) to a callee held in a variable keeps that word and gains the struct's one warning, naming `&si` (`p`
 #       for `*p` of a `*Str`): the filed repro verbatim (still 2), `*p`, in parentheses, `*(&si)`, a closure callee,
-#       through fncall2, an inline global at top level, `*(&si)` of a closure's captured copy. None for a closure's
-#       captured copy read by name (its environment words' address: the header), a handle, `&si`, `h.s`, `str_from(..)`,
-#       a `*Str`, or a known callee (whose `Str` parameter takes the header). Through 6.7.24 none was said anywhere
+#       through fncall2, an inline global at top level, `*(&si)` of a closure's captured copy (whose name there is refused
+#       since 6.8.5: closure_captured_struct_word.sh). None for a handle, `&si`, `h.s`, `str_from(..)`, a `*Str`, or a
+#       known callee (whose `Str` parameter takes the header). Through 6.7.24 none was said anywhere
 #       6.8.0 (AGENT DEFAULT a13): `*u` of a `Str` HANDLE is the header, as `*p` is (S7), and W21's `var si: Str = *s;` is an
 #       inline copy since, so it is said there
 #   F   6.8.0 (D2, the user's decision, 2026-12-20: "every argument, as f(..)"): the callee written `&f`, EVERY argument is
@@ -70,7 +70,7 @@
 # mutant: other_pointer_advised src/frontend/parse/types/ptr_ann.cyr _pps_other "if (t == 8 || t == 32) { return 1; }" => "" -> "W26 "
 # mutant: inline_str_unsaid src/frontend/parse/expr/callee.cyr _icall_word "if (r == 0) { return _icall_istr(S, ord, t); }" => "if (r == 0) { return 0; }" -> "S1 "
 # mutant: str_deref_unsaid src/frontend/parse/expr/callee.cyr _icall_istr "    if (k == 0) { if (_istr_dref(S, a, pe) == 0) { return 0; } }" => "    if (k == 0) { return 0; }" -> "S2 "
-# mutant: capture_said src/frontend/parse/expr/callee.cyr _icall_istr "    if (k == 3) { if (_istr_am == 0) { return 0; } }" => "" -> "S4 "
+# mutant: capture_unsaid src/frontend/parse/expr/callee.cyr _icall_istr "    var a = _ie_unparen(S, t, e);\n" => "    if (k == 3) { return 0; }\n    var a = _ie_unparen(S, t, e);\n" -> "S4 "
 # mutant: str_said_per_instance src/frontend/parse/expr/callee.cyr _icall_istr "if (_warn_seen(a, \"_icall_istr\", ord) == 1) { return 0; }" => "" -> "S6 "
 # mutant: handle_deref_unsaid src/frontend/parse/expr/callee.cyr _istr_dref "if (_hl_psid(S, a + 1, pe) != ss) { if (_hl_hstr(S, a + 1, pe) != ss) { return 0; } }" => "if (_hl_psid(S, a + 1, pe) != ss) { return 0; }" -> "S7 "
 # mutant: paren_field_unsaid src/frontend/parse/deref_store.cyr _ssv_at "    } elif (t == 10) {\n        sid = _ssv_pfld(S, a, pe);\n    }" => "    }" -> "W25 "
@@ -254,7 +254,7 @@ SH='include "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\nin
 warns S1 "the filed repro verbatim: its value (2) and one warning" "$(istr 5:74 si '&si')" 'include "lib/alloc.cyr"\ninclude "lib/string.cyr"\ninclude "lib/str.cyr"\nfn st(s: Str, k: i64): i64 { return str_len(s) * 10 + k; }\nfn go(p: *Str): i64 { var si: Str = *p; var fp = &st; return callptr(fp, si, 2); }\nfn main(): i64 { alloc_init(); return go(str_from("abcd")); }\nsyscall(60, main());\n' 2
 warns S2 "\`*p\` of a \`*Str\`, in parentheses, \`*(&si)\`, a closure callee, through fncall2" "$(istr 10:21 '*p' p)\n$(istr 11:23 si '&si')\n$(istr 12:21 '*(&si)' '&si')\n$(istr 14:20 si '&si')\n$(istr 15:22 '*p' p)" "${SH}fn go(p: *Str): i64 { var si: Str = *p; var fp = &sk;\nvar r = callptr(fp, *p, 1);\nr = r + callptr(fp, ((si)), 1);\nr = r + fncall2(fp, *(&si), 1);\nvar c = |s, k| k;\nr = r + fncall2(c, si, 1);\nr = r + callptr(fp, (*p), 5);\nreturn r; }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
 warns S3 "an inline global, at top level" "$(istr 11:25 gs '&gs')" "${SH}var gf = &sk;\nalloc_init();\nsyscall(60, callptr(gf, gs, 9));\n"
-warns S4 "a closure's captured copy: the header, unsaid; through \`*(&si)\`: its word, said" "$(istr 9:114 '*(&si)' '&si')" "${SH}fn go(p: *Str): i64 { var si: Str = *p; var fp = &st; var fq = &sk; var c = |k| callptr(fp, si, k) + callptr(fq, *(&si), 0) - 38; return fncall1(c, 7); }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
+warns S4 "a closure's captured copy: \`&si\` the header, unsaid; \`*(&si)\` its word, said" "$(istr 9:115 '*(&si)' '&si')" "${SH}fn go(p: *Str): i64 { var si: Str = *p; var fp = &st; var fq = &sk; var c = |k| callptr(fp, &si, k) + callptr(fq, *(&si), 0) - 38; return fncall1(c, 7); }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
 runs S5 "none for a handle, \`&si\`, \`h.s\`, \`str_from(..)\`, a \`*Str\`, a known callee" "${SH}fn go(p: *Str): i64 { var s = str_from(\"abcd\"); var t: Str = str_from(\"abcd\"); var si: Str = *p; var h: HS; h.n = 1; h.s = t; var fp = &st;\nreturn callptr(fp, s, 2) + callptr(fp, t, 0) + callptr(fp, &si, 0) + callptr(fp, h.s, 0) + callptr(fp, str_from(\"abcd\"), 0) + callptr(fp, p, 0) + callptr(&st, si, 0) + fncall2(&st, *p, 0) - 313; }\nfn main(): i64 { alloc_init(); return go(str_from(\"abcd\")); }\nsyscall(60, main());\n"
 warns S6 "once in a generic called at two types" "$(istr 9:83 si '&si')" "${SH}fn gn<T>(k: T, p: *Str): i64 { var si: Str = *p; var fp = &sk; return callptr(fp, si, 9); }\nfn main(): i64 { alloc_init(); var s = str_from(\"ab\"); return (gn(5, s) + gn(s, s)) / 2; }\nsyscall(60, main());\n"
 # 6.8.0 (AGENT DEFAULT a13): `*u` of a `Str` HANDLE is the header u points at, as `*p` of a `*Str` is: its first word is

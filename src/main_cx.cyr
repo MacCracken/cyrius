@@ -428,6 +428,7 @@ if (_main_found >= 0) {
 }
 _cov_tail(S);   # 6.7.10 (P5-B): the execution-coverage dump, the exit value kept (parse/cov.cyr)
 EEXIT(S);
+_nmem_tail(S);   # 6.8.5: the stop of a Future or a closure that has no memory, when one is made (expr/nomem.cyr)
 
 # Fixup: resolve string/var/fn addresses in bytecode
 # For .cyx, an address is a byte offset from the code's start (guest address 0 is the first instruction).

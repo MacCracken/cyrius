@@ -5,18 +5,19 @@
 # [i8] / [i16] / [i32] (or slice<i8> ..) slice local called lib/slice.cyr's `_slice_idx_get_1/2/4`,
 # whose load8 / load16 / load32 zero-extend: a stored -3 in an [i8] read 253 and `s[0] < 0` was false
 # (6.7.7 and every release since v5.8.15), while the same bytes in an `i8[N]` array, through a `*i8`
-# or in an i8 field read -3. The read now takes the element's checked address from the store's call
-# (`_slice_idx_addr(&s, i, sizeof(T))`, the same "slice bounds violation" / 134 check) and loads it at
+# or in an i8 field read -3. The read now takes the element's checked address as a store does
+# (`_slice_sub_addr`, the same "slice bounds violation" / 134 check; since 6.8.5 it is computed in place,
+# `_sl_at`, where a fn of lib/slice.cyr was called) and loads it at
 # the negative width (`_esub_load`, src/frontend/parse/expr/subscript.cyr `_slice_sub_sread`), and `s[i] OP= v`
-# (C2-6a) loads the element the same way. Unsigned, i64, float, bool, pointer and u128 elements keep
-# their getter byte for byte (the differential: nothing else that compiled changes).
+# (C2-6a) loads the element the same way. Unsigned, i64, float, bool, pointer and u128 elements are
+# read zero-extended, as before.
 #
 #   R  the decision's shape by exit code: `s[0] = -3; return s[0] < 0;` on [i8] / [i16] / [i32] (was
 #      0), `return s[0] + 2 < 0;` on [i8] (the C2-1b left-operand shape; was 0); the controls: [u8]
 #      0xFD reads 253 and [u16] 0xFFFD < 0 is false
 #   T  a signed read out of range on every leg (x86 plain / CYRIUS_IR=3, aarch64 qemu, cx, PE wine):
 #      past the end of an [i8], a negative index into an [i16], past the end of an [i32] in an
-#      expression — exit 134, "slice bounds violation" (the read's check moved to `_slice_idx_addr`)
+#      expression — exit 134, "slice bounds violation"
 #   W  tests/tcyr/crossos/slice_signed_read.tcyr (every signed width and its extremes, the unsigned
 #      controls, the slice read == the typed array == the `*T` == the field holding the same
 #      bytes, a negative element in every expression position, OP= as the typed array's, generic /
@@ -26,7 +27,7 @@
 #
 # MUTATION LEDGER (scratch trees, each its 2-stage mutant cycc, the gates run from that tree as
 # CYCC=<mutant>; 2026-10-10):
-#   MS1  `_slice_sub_read` without its signed arm (every read through the getter) -> RED R1-R4,
+#   MS1  `_slice_sub_read` without its signed arm (every read zero-extends) -> RED R1-R4,
 #        Wa Wb Wf Wg Wc Wd We (the 6.7.7 values) and slice_position_refused.sh E1; T green
 #   MS2  the store / OP= path drops an integer's sign (`_arr_sub_addr`'s slice arm) -> RED Wa Wb Wf
 #        Wg Wc Wd We (the O rows) and slice_position_refused.sh E1 (OP= and the read disagree)
@@ -35,7 +36,9 @@
 #   MS3  `_slice_sub_sread` loads by `_arr_sub_load` (no `_esub_load` resets) -> RED R4 and Wa-We
 #        (exit 132: `s[0] + 2` with a constant index, the C2-1b crash back on the signed path) and
 #        slice_read_left_operand.sh A1-A7 (139 / cxvm "guest address out of range" / PE 84)
-#   MS4  `_slice_idx_addr` without its two checks (lib/slice.cyr) -> RED T1a-T3e (15: every leg)
+#   MS4  the element's address without its two checks -> RED T1a-T3e (15: every leg). They were `_slice_idx_addr`'s
+#        (lib/slice.cyr); since 6.8.5 they stand at the access, and this is re-run by programs/dev/mutate.cyr:
+# mutant: MS4 src/frontend/parse/expr/subscript.cyr _sl_at "    ECALLPOPS(S, 0);\n    ECALLFIX(S, tf);\n    ECALLCLEAN(S, 0);\n" => "" -> "T1a"
 #   MS5  `_arr_sub_load` without its signed-width IR record (C2-4a's M25, shared) -> RED Wb (IR=3); since
 #        6.7.14 the record is x86 EFIELD_LOAD_W's `width < 0` arm, and dropping it -> RED Wb (measured)
 #   the C2-6a compiler (before this bite) -> RED R1-R4, Wa Wb Wf Wg We; R5 R6 T W0 W0s green; Wc Wd

@@ -142,7 +142,8 @@ fn _gth_hole(fi): i64 {
     if (_gth_hv == 0) { return 0; }
     return load8(_gth_hv + fi);
 }
-# `_gtw_v`: an error held (a slice's width too) marks its base; a base that binds a marked one is marked, until none is new.
+# `_gtw_v`: an error held (a slice's width, a captured struct's name too) marks its base; a base that binds a marked one is
+# marked, until none is new.
 fn _gth_holes(): i64 {
     _gth_hd = 1;
     var n = 0;
@@ -155,7 +156,7 @@ fn _gth_holes(): i64 {
             var fi = vec_get(_gtw_v, i);
             var k = vec_get(_gtw_v, i + 2);
             var h = 0;
-            if (vec_get(_gtw_v, i + 1) < 0) { h = _gth_hole(k); } elif (k >= 65536) { h = 1; }
+            if (k < 0) { h = 1; } elif (vec_get(_gtw_v, i + 1) < 0) { h = _gth_hole(k); } elif (k >= 65536) { h = 1; }
             if (h == 1) { if (_gth_hole(fi) == 0) { _gth_hole_set(fi); ch = 1; } }
             i = i + 3;
         }

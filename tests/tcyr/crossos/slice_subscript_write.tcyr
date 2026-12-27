@@ -3,7 +3,7 @@
 #
 # Before 6.7.8 a slice element could be read (`s[i]`, bounds-checked since v5.8.15) but not stored:
 # `s[1] = 9;` was "cannot subscript 's'", so the spelling was `store8(slice_ptr(&s) + i, v)`. The
-# store's address now comes from lib/slice.cyr's `_slice_idx_addr(&s, i, sizeof(T))`, which checks i
+# store's address is checked where the store stands (`_sl_at`; a call into lib/slice.cyr until 6.8.5): i
 # against s.len exactly as the reads do — out of range prints "slice bounds violation" and exits 134,
 # in every mode. The element is stored as an element of T is: 1, 2, 4 or 8 bytes, an f64 value into
 # an f32 element rounds, a bool element takes a boolean, a pointer element a word; `OP=` combines

@@ -299,7 +299,7 @@ fn SLVAR(S, v): i64 { store64(S + 0x18FCB0, v); return 0; }
 # can expand to 128 KB (0x60000–0x80000) without overlap.
 fn GSPOS(S): i64 { return load64(S + 0x18FCC8); }
 fn SSPOS(S, v): i64 { store64(S + 0x18FCC8, v); return 0; }
-# The pool's KNOWN writers (the lexer, `_lex_dir_msg_fix`'s wind-back, `_bck_file`) move its end through `_sp_set`,
+# The pool's KNOWN writers (the lexer, `_lex_dir_msg_fix`'s wind-back, `_bck_file`, `_nmem_say`) move its end through `_sp_set`,
 # which records it: CYRIUS_DCE=1's string compaction (runtime.cyr _dce_str_compact) knows every byte they wrote (a
 # NUL-free segment, or a NUL-holding literal's recorded extent) and runs only while the pool ends where they left it.
 # A writer that moves it with SSPOS alone switches the compaction off — it never shrinks bytes it cannot account
@@ -1087,7 +1087,7 @@ fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
 # parse/fn/'s version.
 # 6.7.18: through the fn name hash (FINDFN's: `_REGFN_HASH`, FNV-1a of the name's bytes, open addressing). It
 # compared the string with every registered fn's name, and its callers ask once per occurrence — every slice
-# index (`_slice_idx_get_N`), every `&x` first argument (`_fnc_ptr_sib`'s `<name>_ptr`), every `await`, every
+# index (`_slice_bounds_trap`), every `&x` first argument (`_fnc_ptr_sib`'s `<name>_ptr`), every `await`, every
 # closure — so N fns and N such sites cost O(N^2) (10,000 fns each called `f(&p)`: 67 % of the compile).
 # Same answer: REGFN is the only writer of a name and hashes each fn as it registers it (`_fnt_grow` re-hashes
 # in index order), nothing is ever removed, so among equal names the probe meets the lowest index first — the

@@ -120,6 +120,7 @@ include "src/frontend/parse/types/lookup.cyr"
 # 6.7.18: that file (parse/expr.cyr) is split along its seams into parse/expr/, each piece moved unchanged and
 # included HERE, one after another in its old order, so the token stream, and every compiler built from it, is the
 # same. One parent, no nesting. CHANGELOG [6.7.18]
+include "src/frontend/parse/expr/nomem.cyr"
 include "src/frontend/parse/expr/closure.cyr"
 include "src/frontend/parse/expr/callee.cyr"
 include "src/frontend/parse/expr/stamp.cyr"

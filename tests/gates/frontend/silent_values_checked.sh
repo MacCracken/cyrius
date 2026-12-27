@@ -135,6 +135,8 @@
 #   reason, the `lea` before it is marked. The mark is kept. T1 / T3 / T4 alone stay green under M57 /
 #   M58: the integer path's stored subject word is then the copy's ADDRESS, never 0 to 3, so the
 #   default arm wins by accident — T5 is the row that pins them.)
+# 6.8.5: the `|` that ends a closure's parameters is no operator (U18, U19).
+# mutant: closing_bar_is_an_operator src/frontend/parse/expr/wide.cyr _w128_rchk "if (ti0 < 1 || ti0 == _vop_clb) { return 0; }" => "if (ti0 < 1) { return 0; }" -> "U19"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -229,6 +231,9 @@ refused u14 "\`+|\` on u128 'b'" "U14: \`b +| 1\` (saturating)" "include \"lib/o
 refused u15 "\`-?\` on u128 'b'" "U15: \`b -? 1\` (checked)" "include \"lib/overflow.cyr\"\n${UR}    x = b -? 1;\n${UE}"
 refused u16 "\`*\` on u128 'G'" "U16: a u128 global, at top level" "var G: u128 = 0;\nvar x = G * 2;\nsyscall(60, x);\n"
 refused u17 "\`&\` on u128 'c'" "U17: \`x & c\` (the right operand of \`&\`)" "${UR}    x = x & c;\n${UE}"
+UL='include "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nfn main(): i64 {\n    alloc_init();\n    var b: u128 = 5;\n'
+refused u18 "\`|\` on a u128 value $UB" "U18: \`|k| k | b\`, the operator in a closure's body" "${UL}    var f = |k| k | b;\n    return fncall1(f, 1);\n}\nsyscall(60, main());\n"
+exits u19 7 "U19: \`|k| b + k\`: the \`|\` before b ends the parameters (6.8.5: it was refused as an operator)" "${UL}    var f = |k| b + k;\n    return fncall1(f, 2);\n}\nsyscall(60, main());\n"
 refused u20 "compound assignment \`*=\` to u128 'b' $UC" "U20: \`b *= 2\`" "${UR}    b *= 2;\n${UE}"
 refused u21 "compound assignment \`/=\` to u128 'b'" "U21: \`b /= 2\`" "${UR}    b /= 2;\n${UE}"
 refused u22 "compound assignment \`%=\` to u128 'b'" "U22: \`b %= 2\`" "${UR}    b %= 2;\n${UE}"
