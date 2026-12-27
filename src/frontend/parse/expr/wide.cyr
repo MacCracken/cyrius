@@ -730,7 +730,7 @@ fn _slv_put(S, pk, pv, w, st): i64 {
         }
     }
     if (n == 2) { if (_sla_t == a + 1) { return _sla_put(S, pk, pv, w); } }   # `&b`: no other two tokens end in its name
-    _slv_refuse(S, pk, pv, a, n);
+    _slv_refuse(S, pk, pv, w, a, n);
     return 1;
 }
 # ... = the address in rax, of the array the array stamp names: that and the array's N.
@@ -749,8 +749,9 @@ fn _sla_put(S, pk, pv, w): i64 {
 # "'p' has no length - write slice_set(&g, p, n)", at the value: the `n` tokens from `a`, parentheses apart. Not after an
 # error of the value's own, nor where its end is not (`g = p` with no `;`), nor of a name whose declaration was refused:
 # each has its one error. Under --syntax-only a value with another file's name in it says nothing (`_synonly_unseen`): it
-# may be a slice, an array or a constant 0. CHANGELOG [6.8.5]
-fn _slv_refuse(S, pk, pv, a, n): i64 {
+# may be a slice, an array or a constant 0. A `Str` has a length, and what a slice of it needs is not its address, the header's:
+# "'st' is a Str, not a slice - write slice_set(&g, str_data(st), str_len(st))". `w` is the place's slice word. CHANGELOG [6.8.5]
+fn _slv_refuse(S, pk, pv, w, a, n): i64 {
     if (_panic == 1 || _unseen == 1) { return 0; }
     if (_had_error == 1) { if (_err_n != _flt_en) { return 0; } }
     if (PEEKT(S) != 5) { if (PEEKT(S) != 11) { return 0; } }
@@ -759,11 +760,12 @@ fn _slv_refuse(S, pk, pv, a, n): i64 {
     if (n == 1) { nt = a; }
     if (n == 2) { if (TOKTYP(S, a) == 27) { nt = a + 1; amp = 1; } }
     if (nt >= 0) { if (TOKTYP(S, nt) != 2) { nt = 0 - 1; } }
-    var k = 0;        # what it names: 1 an array, 2 a slice, 0 anything else
+    var k = 0;        # what it names: 1 an array, 2 a slice, 0 anything else; 3: it is a `Str`
     if (nt >= 0) {
         k = _slv_vkind(S, TOKVAL(S, nt));
         if (k < 0) { return 0; }
     }
+    if (k == 0) { if (_slv_is_str(S, a, n, nt) == 1) { k = 3; } }
     _err_n = _err_n + 1;
     _had_error = 1;
     if (_tn_once(S, a) == 0) { return 0; }   # a generic base and its instances parse the same tokens
@@ -778,6 +780,7 @@ fn _slv_refuse(S, pk, pv, a, n): i64 {
     if (k == 1 && amp == 0) { PRSTR(", the first element of an array,"); amp = 1; }
     elif (k == 1) { PRSTR(", a bare array with no element type,"); }
     if (k == 2) { PRSTR(", the address of a slice, has no length - write "); _slv_vname(S, nt, 0, ""); }
+    elif (k == 3) { _slv_str_say(S, dn, w, nt, amp); }
     else {
         PRSTR(" has no length - write slice_set(&");
         PRSTR(S + 0xEC00000 + dn);
@@ -788,6 +791,37 @@ fn _slv_refuse(S, pk, pv, a, n): i64 {
     PRSTR("\n");
     _err_excerpt(S);
     STI(S, sv);
+    return 0;
+}
+# 1 = the value `_slv_refuse` is about is a `Str`, a handle or an inline one: the name `nt`, with a `&` or without, else a field,
+# a call's result or `*(&st)`.
+fn _slv_is_str(S, a, n, nt): i64 {
+    var ss = _STR_SID(S);
+    if (ss <= 0) { return 0; }
+    if (nt >= 0) {
+        if (_arg_name_sid(S, TOKVAL(S, nt)) == ss) { return 1; }
+        return 0;
+    }
+    if (_fls_beg == a) { if (_fls_end == a + n) { return 1; } }
+    if (TOKTYP(S, a) == 8) { if (_istr_at(S, a, a + n) != 0) { return 1; } }
+    if (TOKTYP(S, a) != 2) { return 0; }
+    var o = _gcall_open(S, a);
+    if (o < 0) { return 0; }
+    if (_call_close(S, o) + 1 != a + n) { return 0; }
+    if (_sarg_call_rs(S, a) == ss) { return 1; }
+    return 0;
+}
+# ... what is said of it. `str_len` counts bytes: into a slice of wider elements the length is the writer's.
+fn _slv_str_say(S, dn, w, nt, amp): i64 {
+    if (amp == 1) { PRSTR(", the address of a Str, is not a slice - write slice_set(&"); }
+    else { PRSTR(" is a Str, not a slice - write slice_set(&"); }
+    PRSTR(S + 0xEC00000 + dn);
+    PRSTR(", str_data(");
+    if (nt < 0) { PRSTR("s"); } else { _slv_vname(S, nt, 0, ""); }
+    if ((w & 0xFFFFFFFF) != 1 || ((w >> 41) & 1) == 1) { PRSTR("), n)"); return 0; }
+    PRSTR("), str_len(");
+    if (nt < 0) { PRSTR("s"); } else { _slv_vname(S, nt, 0, ""); }
+    PRSTR("))");
     return 0;
 }
 # The name at token `t`, after a `&` (`amp` 1), between two of `q`.

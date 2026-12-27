@@ -4049,9 +4049,11 @@ here too: *array 'b' has 8-byte elements and goes into a slice of 1-byte ones*.
 expression that comes to 0 (`1 - 1`) or a variable that holds it is another value.
 
 **Any other value has no length and is refused (6.8.5):** *'p' has no length - write slice_set(&u, p, n)*. So is a variable
-that holds an address, a `*T`, a call's result, `&b + 8`, a string literal, a `Str`, an array by its name (its first
+that holds an address, a `*T`, a call's result, `&b + 8`, a string literal, an array by its name (its first
 element), and `&b` of a bare `var b[N]`, which states no element type. The value of an `if` is one of them, whatever its
-branches are.
+branches are. A `Str` is no slice either: it is the address of its header, not of the bytes, so the advice is another:
+*'st' is a Str, not a slice - write slice_set(&u, str_data(st), str_len(st))*. (`str_len` counts bytes: into a slice of
+wider elements it says `n`.)
 
 Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s`
 the name is refused there: write `s.ptr`, or `&s` for the address of the closure's copy. See [Closures](#closures).)

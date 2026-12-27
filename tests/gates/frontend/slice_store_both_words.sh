@@ -32,7 +32,7 @@
 # mutant: array_width_unchecked src/frontend/parse/expr/wide.cyr _sla_put "    if (_slv_width_ok(S, w) == 0) { return 1; }\n" => "" -> "E10 "
 # mutant: captured_array_unmarked src/frontend/parse/expr/factor.cyr _pf_amp "                    _sla_mark(S, 2, acap_esl);   # 6.8.5: the closure's copy of an array\n" => "" -> "B9 "
 # mutant: global_padding_counted src/frontend/parse/decl/array.cyr _arr_slw "- pad) / _asw_n" => ") / _asw_n" -> "B10 "
-# mutant: no_length_unsaid src/frontend/parse/expr/wide.cyr _slv_put "    _slv_refuse(S, pk, pv, a, n);\n" => "" -> "R1 "
+# mutant: no_length_unsaid src/frontend/parse/expr/wide.cyr _slv_put "    _slv_refuse(S, pk, pv, w, a, n);\n" => "" -> "R1 "
 # mutant: u128_marked_a_slice src/frontend/parse/types/slice_type.cyr _sl_slice "    if (TOKTYP(S, ann) == 105) { return SLSLICE(S, li, 0); }\n" => "" -> "R14 "
 # mutant: said_after_the_value's src/frontend/parse/expr/wide.cyr _slv_refuse "    if (_had_error == 1) { if (_err_n != _flt_en) { return 0; } }\n" => "" -> "U6 "
 # mutant: the_steps_errors_are_the_bodys src/frontend/parse/ctrl.cyr _for_step_assign "        _flt_en = _err_n;" => "       " -> "U8 "
@@ -52,6 +52,10 @@
 # mutant: top_level_width_unknown src/frontend/parse/decl/gvar.cyr _w16_global_init "        _gv_slw_set(vi, _slw(S, ew, ann));\n" => "" -> "B6 "
 # mutant: refused_per_instance src/frontend/parse/expr/wide.cyr _slv_width_err "    if (_tn_once(S, n) == 0) { return 0; }" => "" -> "E6 "
 # mutant: reported_at_the_end src/frontend/parse/expr/wide.cyr _slv_width_err "    STI(S, n);\n" => "" -> "E1 "
+# mutant: str_has_no_length src/frontend/parse/expr/wide.cyr _slv_refuse "if (_slv_is_str(S, a, n, nt) == 1) { k = 3; }" => "" -> "S1 "
+# mutant: bytes_counted_as_elements src/frontend/parse/expr/wide.cyr _slv_str_say "(w & 0xFFFFFFFF) != 1 || " => "" -> "S9 "
+# mutant: str_field_unseen src/frontend/parse/expr/wide.cyr _slv_is_str "    if (_fls_beg == a) { if (_fls_end == a + n) { return 1; } }\n" => "" -> "S6 "
+# mutant: str_call_unseen src/frontend/parse/expr/wide.cyr _slv_is_str "    if (_sarg_call_rs(S, a) == ss) { return 1; }\n" => "" -> "S7 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -281,6 +285,39 @@ fn main(): i64 { alloc_init(); var a: i32[2]; var b: i16[2]; return g<i32>(&a) +
 syscall(60, main());'
 once R20 "'p' has no length - write slice_set(&s, p, n)" "a generic at two types"
 
+# --- S: a `Str` has a length, and the address in its name is its header's: the bytes and their count are what the slice needs
+# strs <id> <statements>: the program; strv <id> <statements, a value into the [u8] h> <what is said before `slice_set(`> <what to write> <what>
+strs() { src "$1" 'include "lib/str.cyr"
+struct Sf { n; s: Str; }
+var gt: Str = Str { "abc", 3 };
+fn same(a: Str): Str { return a; }
+fn f(st: Str): i64 { var i: Str = Str { "abc", 3 }; var d: Str = str_from("abc"); var w: Sf; w.n = 1; w.s = d; var z = 0; var h: [u8] = 0; '"$2"' return h.len * 100 + h[0]; }
+fn main(): i64 { alloc_init(); return f(str_from("abc")) - 200; }
+var e = main();
+syscall(60, e);'; }
+strv() {
+    strs "$1" "$2"
+    if built "$1"; then bad "$1 $5: BUILT"; return 0; fi
+    say=$(sed -n 's/^error:<source>:[0-9:]* //p' "$T/$1.err")
+    if [ "$say" = "$3 - write slice_set($4)" ] && [ ! -s "$T/$1.out" ]; then ok "$1 $5: refused once"; else bad "$1 $5: '$say'"; fi
+}
+nots="is a Str, not a slice"
+strv S1 "h = d;" "'d' $nots" "&h, str_data(d), str_len(d)" "a handle"
+strv S2 "var g: [u8] = i;" "'i' $nots" "&g, str_data(i), str_len(i)" "an inline one"
+strv S3 "h = st;" "'st' $nots" "&h, str_data(st), str_len(st)" "a parameter"
+strv S4 "var c = |k| { var g: [u8] = i; return g.len; }; z = fncall1(c, 0);" "'i' $nots" "&g, str_data(i), str_len(i)" "an inline one that a closure captured"
+strv S5 "h = (gt);" "'gt' $nots" "&h, str_data(gt), str_len(gt)" "a global"
+strv S6 "h = w.s;" "this value $nots" "&h, str_data(s), str_len(s)" "a field"
+strv S7 "h = same(d);" "this value $nots" "&h, str_data(s), str_len(s)" "a call"
+strv S8 "h = &i;" "'&i', the address of a Str, is not a slice" "&h, str_data(i), str_len(i)" "&i"
+strv S9 "var g: [i64] = d;" "'d' $nots" "&g, str_data(d), n" "into elements of 8 bytes, which str_len does not count"
+strv S10 "h = *(&i);" "this value $nots" "&h, str_data(s), str_len(s)" "*(&i)"
+strv S11 "h = w.n;" "this value has no length" "&h, p, n" "the i64 field beside it is no Str"
+strs S12 "slice_set(&h, str_data(d), str_len(d));"
+runs S12 197 "" "what S1's message says to write: the 3 bytes, the first an a"
+strs S13 "var c = |k| { var g: [u8] = 0; slice_set(&g, str_data(i), str_len(i)); return g.len * 100 + g[0]; }; return fncall1(c, 0);"
+runs S13 197 "" "what S4's says to write"
+
 # --- F: a generic. Its template is its i64 instance: a width that comes from T is judged there only when something uses it.
 TH='fn third<T>(p: *T, n: i64): i64 { var s: [T] = 0; slice_set(&s, p, n); var r: [i8] = s; return r[2] * 10 + r.len; }'
 src F1 "$TH
@@ -488,6 +525,6 @@ if leg "$lrc" main_cx; then
 fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G ($GATE_FAILS row(s) red)"; exit 1; fi
-[ "$GATE_ROWS" -ge 75 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran (floor 75)"; exit 1; }
+[ "$GATE_ROWS" -ge 88 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran (floor 88)"; exit 1; }
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G: $skips leg(s) could not run, every one that ran passed"; exit 77; fi
 echo "PASS: $G ($GATE_ROWS rows)"
