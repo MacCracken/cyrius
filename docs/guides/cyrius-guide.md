@@ -1352,7 +1352,8 @@ the subject zero-extended, as `n == b` does: `match 0 { b => .. }` does not take
 2^64. A `u128` read where an integer is expected — an argument, `var n = b`,
 `return b` — is its low word, as it always was. A `u128` captured by a closure is its value, as the
 local is (6.7.14; the capture read was the ADDRESS of its env copy, so `c == 5` and `c + 0` were
-wrong). A `u128` is not yet a parameter, return or field type: `fn f(v: u128)`, `fn f(): u128` and
+wrong), and an expression body may begin with one, `|x| c + x` (6.8.5; the `|` that ends the parameters
+was refused as an operator on it). A `u128` is not yet a parameter, return or field type: `fn f(v: u128)`, `fn f(): u128` and
 `struct S { w: u128; }` are each one error by name (6.7.14, the user's decision D10 (a), 2026-10-16; a trait
 member's `fn n(self): u128;` too since 6.7.15, the user's D3),
 `` `u128` is not supported as a parameter type yet - pass `*u128` `` (`... as a fn return type yet`,

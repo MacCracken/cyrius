@@ -298,10 +298,11 @@ fn _w128_lchk(S, typ): i64 {
 }
 # The factor that began at token `ti0` (PARSE_FACTOR, after it) is the u128 the stamp names: the
 # RIGHT operand of a refused operator just before it — `~x` too. A `*` / `&` with no operand before
-# it is a dereference / an address (`*p`, `&x`), not this.
+# it is a dereference / an address (`*p`, `&x`), not this; nor is the `|` that ends a closure's parameters (`|x| c + 1`
+# with a captured or global u128 c was "`|` on a u128 value is refused"). CHANGELOG [6.8.5]
 fn _w128_rchk(S, ti0): i64 {
     if (_W128_IS(S) == 0) { return 0; }
-    if (ti0 < 1) { return 0; }
+    if (ti0 < 1 || ti0 == _vop_clb) { return 0; }
     var t = TOKTYP(S, ti0 - 1);
     if (_w128_refused_op(t) == 0) { return 0; }
     if (t == 8 || t == 27) { if (_tok_ends_operand(S, ti0 - 2) == 0) { return 0; } }
