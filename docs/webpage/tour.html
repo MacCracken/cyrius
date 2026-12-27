@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tour of Cyrius</title>
 <meta name="description" content="Sixteen short programs that show the Cyrius language, each with what it prints.">
+<meta property="og:title" content="Tour of Cyrius">
+<meta property="og:description" content="Sixteen short programs, each with what it prints.">
 <meta name="theme-color" content="#f5b52e" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#101f4d" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -18,41 +20,46 @@
     <nav class="top" aria-label="Main">
       <a class="name" href="index.html">Cyrius</a>
       <a href="tour.html" aria-current="page">Tour</a>
-      <a href="index.html#build">How it is built</a>
-      <a href="index.html#platforms">Platforms</a>
-      <a href="index.html#library">Library</a>
+      <a class="opt" href="index.html#build">How it is built</a>
+      <a class="opt" href="index.html#platforms">Platforms</a>
+      <a class="opt" href="index.html#library">Library</a>
       <a href="index.html#install">Install</a>
       <a href="https://github.com/MacCracken/cyrius">GitHub</a>
     </nav>
     <div>
       <h1>Tour of the language</h1>
-      <p class="lead">Sixteen short programs. Save any of them as <code>try.cyr</code> and run it with <code>cyrius run try.cyr</code>. What each one prints was recorded with Cyrius 6.8.4.</p>
+      <p class="lead">Sixteen short programs, for people who have programmed before. Save any of them as <code>try.cyr</code> and run it with <code>cyrius run try.cyr</code>. What each one prints was recorded with Cyrius 6.8.4.</p>
+      <p>The compiler also writes a <code>note:</code> line that counts the library functions a program never calls. It goes to standard error and is left out here. If you know another language, read <a href="index.html#know">what to know before you start</a> first.</p>
     </div>
   </div>
 </header>
 <main class="band" id="main">
   <div class="in tour">
     <aside><nav aria-label="Steps of the tour">
+      <p class="grp">Basics</p>
       <a href="#hello">Hello</a>
       <a href="#values">Values</a>
       <a href="#functions">Functions</a>
       <a href="#control">Control flow</a>
+      <p class="grp">Types</p>
       <a href="#structs">Structs and methods</a>
       <a href="#traits">Traits</a>
       <a href="#enums">Enums and match</a>
       <a href="#errors">Errors</a>
       <a href="#generics">Generics</a>
+      <p class="grp">The machine</p>
       <a href="#memory">Memory</a>
       <a href="#overflow">Overflow</a>
       <a href="#compile-time">Work at compile time</a>
       <a href="#threads">Threads</a>
       <a href="#simd">Vectors</a>
+      <p class="grp">Library and tools</p>
       <a href="#json">JSON</a>
       <a href="#tests">Tests</a>
     </nav></aside>
     <div>
       <section class="stop" id="hello">
-        <div><h2>Hello</h2><p>A program starts at its top-level code, and then runs <code>main</code> if there is one. What <code>main</code> returns is the exit code.</p><p><code>include</code> brings in a library file. In a project, the manifest does this for you.</p></div>
+        <div><h2>Hello</h2><p>A program starts at its top-level code, and then runs <code>main</code> if there is one. What <code>main</code> returns is the exit code.</p><p><code>include</code> brings in a library file. In a project, the manifest does this for you.</p><p class="try"><b>Try</b> Misspell <code>println</code>. The build stops: <code>undefined function 'printn'</code>.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 
 fn main() {
@@ -61,7 +68,7 @@ fn main() {
 }</code></pre><pre class="out">Hello from Cyrius</pre></div>
       </section>
       <section class="stop" id="values">
-        <div><h2>Values</h2><p>A plain <code>var</code> is a 64-bit integer. Write a type when you want something else, such as a <code>bool</code> or an <code>f64</code>.</p><p>A <code>const</code> takes no storage. Every use of it is its value.</p></div>
+        <div><h2>Values</h2><p>A plain <code>var</code> is a 64-bit integer. Write a type when you want something else, such as a <code>bool</code> or an <code>f64</code>.</p><p>A <code>const</code> takes no storage. Every use of it is its value.</p><p class="try"><b>Try</b> Set <code>LIMIT</code> to 3. The second line becomes 126, and the exit code becomes 1.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/fmt.cyr"
 
 const LIMIT = 7;                  # no storage, just a value
@@ -105,7 +112,7 @@ fn main() {
 49</pre></div>
       </section>
       <section class="stop" id="control">
-        <div><h2>Control flow</h2><p>Besides <code>while</code> and the three-part <code>for</code> there are ranges, <code>loop</code> and <code>do</code>. An <code>if</code> can also be a value.</p></div>
+        <div><h2>Control flow</h2><p>Besides <code>while</code> and the three-part <code>for</code> there are ranges, <code>loop</code> and <code>do</code>. An <code>if</code> can also be a value.</p><p class="try"><b>Try</b> Start <code>n</code> at 97. It takes 118 steps.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 
 fn main() {
@@ -127,7 +134,7 @@ fn main() {
 111</pre></div>
       </section>
       <section class="stop" id="structs">
-        <div><h2>Structs and methods</h2><p>An <code>impl</code> block gives a type its methods. <code>*Point</code> is a pointer to a struct, and a dot reaches through it.</p></div>
+        <div><h2>Structs and methods</h2><p>An <code>impl</code> block gives a type its methods. <code>*Point</code> is a pointer to a struct, and a dot reaches through it.</p><p class="try"><b>Try</b> Write <code>p.z</code> in <code>grow</code>. The compiler answers <code>unknown field 'z' on struct 'Point'</code>.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 
 struct Point { x; y; }
@@ -150,7 +157,7 @@ fn main() {
 }</code></pre><pre class="out">27</pre></div>
       </section>
       <section class="stop" id="traits">
-        <div><h2>Traits</h2><p>A trait names methods a type must have, and can supply some itself. Calls are direct.</p><p><code>dyn Shape</code> takes any type that has the trait, and looks the method up at run time.</p></div>
+        <div><h2>Traits</h2><p>A trait names methods a type must have, and can supply some itself. Calls are direct.</p><p><code>dyn Shape</code> takes any type that has the trait, and looks the method up at run time.</p><p class="try"><b>Try</b> Delete <code>area</code> from the second <code>impl</code>. The compiler answers <code>impl is missing method 'area', required by trait 'Shape'</code>.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 
 trait Shape {
@@ -186,7 +193,7 @@ fn main() {
 20</pre></div>
       </section>
       <section class="stop" id="enums">
-        <div><h2>Enums and match</h2><p>Each variant of a <code>union</code> enum can carry a value, stored in place. <code>match</code> picks the variant and names what it holds.</p></div>
+        <div><h2>Enums and match</h2><p>Each variant of a <code>union</code> enum can carry a value, stored in place. <code>match</code> picks the variant and names what it holds.</p><p class="try"><b>Try</b> Delete the <code>Quit()</code> arm. The program still builds, with a warning: <code>non-exhaustive match over enum 'Event' — covers 2 of 3 variants</code>.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 
 struct Key   { code; shift; }
@@ -242,7 +249,7 @@ fn main() {
 division by zero</pre></div>
       </section>
       <section class="stop" id="generics">
-        <div><h2>Generics</h2><p>A function or struct can take a type. <code>T: Show</code> limits it to types with that trait, and the compiler checks this where the function is written.</p></div>
+        <div><h2>Generics</h2><p>A function or struct can take a type. <code>T: Show</code> limits it to types with that trait, and the compiler checks this where the function is written.</p><p class="try"><b>Try</b> Change the call to <code>print_all(1.5, 2.5)</code>. No <code>impl</code> gives <code>f64</code> the trait, so the build stops with the message under the program.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 
 trait Show { fn show(self): i64; }
@@ -273,10 +280,13 @@ fn main() {
 4
 5
 12
-34</pre></div>
+34</pre><pre class="out" data-label="with print_all(1.5, 2.5), the compiler says">error:&lt;source&gt;:22:15: generic 'print_all': its type argument does not implement trait 'Show'
+        print_all(1.5, 2.5);
+                  ^
+  note: the bound on type parameter 'T' needs `impl Show for f64`, and there is none</pre></div>
       </section>
       <section class="stop" id="memory">
-        <div><h2>Memory</h2><p><code>var bytes[5]</code> is five bytes on the stack. A typed pointer steps by the size of what it points to.</p><p>A slice is a pointer and a length, and every access to it is checked. <code>defer</code> runs when the function ends.</p></div>
+        <div><h2>Memory</h2><p><code>var bytes[5]</code> is five bytes on the stack. A typed pointer steps by the size of what it points to.</p><p>A slice is a pointer and a length, and every access to it is checked. <code>defer</code> runs when the function ends.</p><p class="try"><b>Try</b> Write to <code>view[5]</code>. The program prints <code>slice bounds violation</code> and stops with exit code 134.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 include "lib/alloc.cyr"
 include "lib/vec.cyr"
@@ -326,7 +336,7 @@ fn main() {
 (stops here, exit code 57)</pre></div>
       </section>
       <section class="stop" id="compile-time">
-        <div><h2>Work at compile time</h2><p>A <code>const fn</code> called for a constant, an array size or an <code>#assert</code> runs inside the compiler.</p></div>
+        <div><h2>Work at compile time</h2><p>A <code>const fn</code> called for a constant, an array size or an <code>#assert</code> runs inside the compiler.</p><p class="try"><b>Try</b> Change the 55 in the <code>#assert</code> to 56. The build stops: <code>#assert failed: fib is wrong</code>.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
 
 const fn fib(n) {
@@ -408,7 +418,7 @@ fn main() {
 }</code></pre><pre class="out">{"host":"localhost","port":8081,"tls":true}</pre></div>
       </section>
       <section class="stop" id="tests">
-        <div><h2>Tests</h2><p>Put tests in <code>.tcyr</code> files under <code>tests/</code>. <code>cyrius test</code> finds and runs them all.</p></div>
+        <div><h2>Tests</h2><p>Put tests in <code>.tcyr</code> files under <code>tests/</code>. <code>cyrius test</code> finds and runs them all.</p><p class="try"><b>Try</b> Change the first test to <code>1 + 1 == 3</code>. It prints <code>FAIL: math works</code>, counts 1 failed, and the exit code is 1.</p></div>
         <div class="code"><pre tabindex="0"><code class="cyr">include "lib/assert.cyr"
 
 fn main() {

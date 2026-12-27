@@ -38,10 +38,8 @@ function paint(code) {
 for (const code of document.querySelectorAll("code.cyr")) {
   paint(code);
 }
-for (const button of document.querySelectorAll(".cmd button")) {
-  button.hidden = false;
+function copies(button, code) {
   button.addEventListener("click", async () => {
-    const code = button.parentElement.querySelector("code");
     try {
       await navigator.clipboard.writeText(code.textContent || "");
       button.textContent = "Copied";
@@ -53,6 +51,21 @@ for (const button of document.querySelectorAll(".cmd button")) {
       button.textContent = "Copy";
     }, 1600);
   });
+}
+for (const button of document.querySelectorAll(".cmd button")) {
+  button.hidden = false;
+  copies(button, button.parentElement.querySelector("code"));
+}
+for (const code of document.querySelectorAll("code.cyr")) {
+  const panel = code.closest(".code");
+  if (!panel) {
+    continue;
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Copy";
+  panel.append(button);
+  copies(button, code);
 }
 const samples = Array.from(document.querySelectorAll(".sample"));
 const picker = document.querySelector(".pick");

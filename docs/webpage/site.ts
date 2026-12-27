@@ -44,10 +44,8 @@ for (const code of document.querySelectorAll<HTMLElement>("code.cyr")) { paint(c
 
 // ── copy buttons ─────────────────────────────────────────────────────────────
 
-for (const button of document.querySelectorAll<HTMLButtonElement>(".cmd button")) {
-  button.hidden = false;
+function copies(button: HTMLButtonElement, code: HTMLElement): void {
   button.addEventListener("click", async () => {
-    const code = button.parentElement!.querySelector("code")!;
     try {
       await navigator.clipboard.writeText(code.textContent || "");
       button.textContent = "Copied";
@@ -57,6 +55,22 @@ for (const button of document.querySelectorAll<HTMLButtonElement>(".cmd button")
     }
     setTimeout(() => { button.textContent = "Copy"; }, 1600);
   });
+}
+
+for (const button of document.querySelectorAll<HTMLButtonElement>(".cmd button")) {
+  button.hidden = false;
+  copies(button, button.parentElement!.querySelector<HTMLElement>("code")!);
+}
+
+// Every program gets a button too: the tour says to save one and run it.
+for (const code of document.querySelectorAll<HTMLElement>("code.cyr")) {
+  const panel = code.closest(".code");
+  if (!panel) { continue; }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Copy";
+  panel.append(button);
+  copies(button, code);
 }
 
 // ── the sample picker ────────────────────────────────────────────────────────

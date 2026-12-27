@@ -21,16 +21,17 @@
     <nav class="top" aria-label="Main">
       <a class="name" href="index.html">Cyrius</a>
       <a href="tour.html">Tour</a>
-      <a href="#build">How it is built</a>
-      <a href="#platforms">Platforms</a>
-      <a href="#library">Library</a>
+      <a class="opt" href="#build">How it is built</a>
+      <a class="opt" href="#platforms">Platforms</a>
+      <a class="opt" href="#library">Library</a>
       <a href="#install">Install</a>
       <a href="https://github.com/MacCracken/cyrius">GitHub</a>
     </nav>
     <h1>A systems language that builds itself from a 29 KB seed</h1>
     <div class="say">
-      <p class="lead">Cyrius compiles itself, byte for byte, on Linux, macOS and Windows. Building it takes no C compiler, no LLVM and no Rust. It writes the kernel of its own operating system, <a href="https://github.com/MacCracken/agnos" style="color:inherit">AGNOS</a>.</p>
+      <p class="lead">Cyrius compiles itself, byte for byte, on Linux, macOS and Windows. Building it takes no C compiler, no LLVM and no Rust. It writes the kernel of its own operating system, <a href="https://github.com/MacCracken/agnos">AGNOS</a>.</p>
       <div class="cmd"><code>curl -sSf https://raw.githubusercontent.com/<wbr>MacCracken/cyrius/main/<wbr>scripts/install.sh | sh</code><button type="button" hidden>Copy</button></div>
+      <p class="next"><a class="go" href="tour.html">Take the tour</a><span>Version 6.8.4, 25 December 2026</span></p>
     </div>
   </div>
 </header>
@@ -196,7 +197,7 @@ fn main() {
     <div class="chain">
       <div class="stack-text">
       <h2>Two steps from the seed to the compiler</h2>
-      <p class="lead">Most compilers are built with another compiler, which was built with another. Cyrius starts from one small program that a single person can read in full. The squares show the three files at the same scale.</p>
+      <p class="lead">Most compilers are built with another compiler, which was built with another. Cyrius starts from one 29 KB program. Its source is 1,110 lines, short enough for one person to read in full. The squares show the three files at the same scale.</p>
       <ol class="steps">
         <li><i class="seed"></i><div><p class="big">29,024 bytes</p><h3>The seed</h3><p>An assembler, kept in the repository as a binary. It assembles the next step.</p></div></li>
         <li><i class="cybs"></i><div><p class="big">23,551 bytes</p><h3>cybs, the bootstrap compiler</h3><p>It rebuilds the seed exactly, as a check, and then compiles the full compiler's source.</p></div></li>
@@ -231,13 +232,13 @@ fn main() {
     <p class="lead" style="margin-top:14px">There is no runtime to carry along. This is the file each toolchain writes on x86-64 Linux when asked for a small release build.</p>
     <div class="bars">
       <div class="us" style="--v:.00348"><b>Cyrius</b><span>4,520</span></div>
-      <div style="--v:.00373"><b>Zig<small>ReleaseSmall</small></b><span>4,840</span></div>
-      <div style="--v:.01103"><b>C, GCC<small>stripped, libc not included</small></b><span>14,320</span></div>
-      <div style="--v:.26037"><b>Rust<small>optimized, stripped</small></b><span>338,120</span></div>
-      <div style="--v:.59464"><b>C, GCC, static<small>stripped, libc included</small></b><span>772,200</span></div>
-      <div style="--v:1"><b>Go<small>-s -w</small></b><span>1,298,592</span></div>
+      <div style="--v:.00373"><b>Zig<small>ReleaseSmall</small></b><span>4,840 <i>1.1×</i></span></div>
+      <div style="--v:.01103"><b>C, GCC<small>stripped, libc not included</small></b><span>14,320 <i>3×</i></span></div>
+      <div style="--v:.26037"><b>Rust<small>optimized, stripped</small></b><span>338,120 <i>75×</i></span></div>
+      <div style="--v:.59464"><b>C, GCC, static<small>stripped, libc included</small></b><span>772,200 <i>171×</i></span></div>
+      <div style="--v:1"><b>Go<small>-s -w</small></b><span>1,298,592 <i>287×</i></span></div>
     </div>
-    <p class="soft">File sizes in bytes. Of the 4,520, only 336 are loaded; most of the rest is padding that keeps code and data on separate pages, so that no page is both writable and executable. Measured with GCC 16.2.1, Rust 1.97.1, Go 1.27.1 and Zig 0.16.0. <a href="https://github.com/MacCracken/cyrius/blob/main/docs/size-comparisons.md">Commands and every row</a>.</p>
+    <p class="soft">File sizes in bytes, and how many times the Cyrius file each one is. Of the 4,520, only 336 are loaded; most of the rest is padding that keeps code and data on separate pages, so that no page is both writable and executable. Measured with GCC 16.2.1, Rust 1.97.1, Go 1.27.1 and Zig 0.16.0. <a href="https://github.com/MacCracken/cyrius/blob/main/docs/size-comparisons.md">Commands and every row</a>.</p>
   </div>
 </section>
 
@@ -289,13 +290,13 @@ fn main() {
       <li><b>sandhi</b>HTTP/2, JSON-RPC and TLS policy</li>
       <li><b>sigil</b>Signatures, X.509 and other cryptography</li>
       <li><b>bayan</b>JSON, TOML, YAML, CSV, PDF and big integers</li>
-      <li><b>patra</b>Storage</li>
+      <li><b>patra</b>A SQL database in one file</li>
       <li><b>mabda</b>GPU graphics and compute</li>
       <li><b>ganita</b>Linear algebra and advanced math</li>
-      <li><b>sankoch</b>Compression</li>
+      <li><b>sankoch</b>gzip, zstd, LZ4, Brotli, bzip2 and xz</li>
       <li><b>niyama</b>Regular expressions, five engines</li>
-      <li><b>sakshi</b>Tracing</li>
-      <li><b>vani</b>Audio</li>
+      <li><b>sakshi</b>Tracing with spans, logs and trace files</li>
+      <li><b>vani</b>Audio playback, capture and mixing</li>
       <li><b>yukti</b>Finding the hardware in a machine</li>
       <li><b>yantra</b>Testing user interfaces end to end</li>
     </ul>
@@ -308,10 +309,11 @@ fn main() {
     <h2>Install Cyrius 6.8.4</h2>
     <div class="get">
       <div>
-        <h3>Linux and macOS</h3>
-        <p>The installer checks the release's signature and puts everything in <code>~/.cyrius</code>. On Windows, run the same line in Git Bash or MSYS2.</p>
+        <h3>With the installer</h3>
+        <p>On Linux and macOS it checks the download against its SHA-256 checksum and puts everything in <code>~/.cyrius</code>. On an upgrade it also checks the release's signature, using the Cyrius that is already installed.</p>
+        <p>On Windows, run the same line in Git Bash or MSYS2, or run <code>install.ps1</code> from the Windows archive in PowerShell.</p>
         <div class="cmd"><code>curl -sSf https://raw.githubusercontent.com/<wbr>MacCracken/cyrius/main/<wbr>scripts/install.sh | sh</code><button type="button" hidden>Copy</button></div>
-        <p><a href="https://github.com/MacCracken/cyrius/releases">All releases</a></p>
+        <p><a href="https://github.com/MacCracken/cyrius/blob/main/CHANGELOG.md">What changed in 6.8.4</a>, and <a href="https://github.com/MacCracken/cyrius/releases">all releases</a>.</p>
       </div>
       <div>
         <h3>From the seed</h3>
@@ -332,7 +334,7 @@ cyrius test</code></pre></div>
       </div>
       <div>
         <h3>Set up your editor</h3>
-        <p>The language server comes with the toolchain: go to definition, references, hover, highlighting, and errors each time you save. The repository has settings for <a href="https://github.com/MacCracken/cyrius/tree/main/editors">VS Code and Neovim</a>, and the <a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/editor-integration.md">editor guide</a> covers Helix, Zed and JetBrains.</p>
+        <p>The language server comes with the toolchain: go to definition, references, hover, highlighting, and errors each time you save. The repository has settings for <a href="https://github.com/MacCracken/cyrius/tree/main/editors">VS Code and Neovim</a>. Any other editor that speaks the Language Server Protocol can start <code>cyrius-lsp</code>, and the <a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/editor-integration.md">editor guide</a> has the configuration.</p>
         <p>New here? <a href="tour.html">Take the tour</a>, then keep the <a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/cyrius-guide.md">language guide</a> open.</p>
       </div>
     </div>

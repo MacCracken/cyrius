@@ -83,13 +83,17 @@ nav.top .name { font-family: var(--display); font-size: 21px; margin-inline-end:
 
 /* ── first screen ── */
 .hero { background: var(--sky); color: var(--ink); padding-inline: max(5vw, 16px); }
-.hero .in { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px clamp(28px, 5vw, 80px); align-items: end; }
+.hero .in { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px clamp(28px, 5vw, 80px); align-items: start; }
 .hero nav { grid-column: 1 / -1; }
-.hero h1 { padding-block: clamp(8px, 2vw, 28px) 0; }
+.hero h1, .hero .say { padding-top: clamp(8px, 1.4vw, 20px); }
 .hero .say { display: grid; gap: 18px; }
+.hero .say a { color: inherit; }
+.next { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; }
+.next .go { border: 2px solid currentColor; padding: 9px 18px; font-weight: 600; text-decoration: none; }
+.next .go:hover { background: var(--ink); color: var(--sky); border-color: var(--ink); }
 .hero ~ .wall, .wall { background: var(--sky); }
-.wall { position: relative; margin: 0; padding-top: clamp(20px, 2.6vw, 36px); }
-.wall canvas { display: block; width: 100%; height: clamp(400px, 34vw, 560px); touch-action: pan-y; cursor: crosshair; }
+.wall { position: relative; margin: 0; padding-top: clamp(16px, 1.6vw, 24px); }
+.wall canvas { display: block; width: 100%; height: clamp(400px, 32vw, 560px); touch-action: pan-y; cursor: crosshair; }
 .wall figcaption {
   background: var(--panel); color: var(--panel-ink);
   padding: 14px max(5vw, 16px);
@@ -112,12 +116,18 @@ nav.top .name { font-family: var(--display); font-size: 21px; margin-inline-end:
 /* ── code panels ── */
 pre { margin: 0; overflow-x: auto; font: 14.5px/1.6 var(--mono); tab-size: 4; }
 pre code { font: inherit; overflow-wrap: normal; }
-.code { background: var(--panel); color: var(--panel-ink); }
+.code { background: var(--panel); color: var(--panel-ink); position: relative; }
+.code > button {
+  position: absolute; top: 0; right: 0; border: 0; background: #0a1a45; color: var(--panel-ink);
+  padding: 0 14px; min-height: 40px; font-size: 15px;
+}
+.code > button:hover { background: #06112f; }
 .code pre { padding: 22px 24px; }
 .code pre + pre, .out { background: #0a1a45; }
 .out { color: #d6e4ff; }
 .out::before { content: "prints"; display: block; font: 14px/1 var(--text); color: var(--panel-soft); margin-bottom: 10px; }
-.sh::before { content: none; }
+.out[data-label]::before { content: attr(data-label); }
+.out[data-label] { white-space: pre-wrap; overflow-wrap: anywhere; }
 .k { color: #7fe3da; }
 .s { color: #ffd27a; }
 .n { color: #ffd27a; }
@@ -166,6 +176,7 @@ pre code { font: inherit; overflow-wrap: normal; }
 .bars small { display: block; font-size: 14px; color: var(--soft); font-weight: 400; }
 .bars span { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bars span::before { content: ""; flex: none; height: 26px; width: calc((100% - 7.5em) * var(--v)); min-width: 2px; background: light-dark(#7d8fb8, #6d80b3); border-radius: 0 4px 4px 0; }
+.bars i { font-style: normal; color: var(--soft); }
 .bars .us { font-weight: 700; }
 .bars .us b { font-weight: 700; }
 .bars .us span::before { background: var(--mark); }
@@ -208,12 +219,18 @@ footer p { color: var(--panel-soft); }
 
 /* ── the tour ── */
 .plain-top { background: var(--sky); padding-inline: max(5vw, 16px); }
+.plain-top a { color: inherit; }
 .plain-top .in > div { padding-block: clamp(20px, 3vw, 44px) clamp(28px, 4vw, 56px); display: grid; gap: 16px; }
 .tour { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: clamp(28px, 4vw, 56px); align-items: start; }
 .tour aside { position: sticky; top: 20px; }
 .tour aside a { display: block; color: var(--ink); text-decoration: none; padding: 5px 0; }
 .tour aside a:hover { text-decoration: underline; }
 .tour aside a[aria-current] { font-weight: 700; color: var(--link); }
+.tour .grp { font-size: 14px; color: var(--soft); margin: 18px 0 4px; break-after: avoid; }
+.tour .grp:first-child { margin-top: 0; }
+.try { border-inline-start: 3px solid var(--mark); padding-inline-start: 12px; }
+.try b { margin-inline-end: 4px; }
+.try code { white-space: normal; }
 .stop { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); gap: 20px clamp(24px, 3vw, 48px); align-items: start; padding-bottom: clamp(40px, 5vw, 72px); }
 .stop h2 { font-size: clamp(22px, 2vw, 28px); }
 .stop pre { font-size: 14px; }
@@ -227,7 +244,12 @@ footer p { color: var(--panel-soft); }
   .hero .in, .sample, .chain, .proof, .two, .lib .head, .get { grid-template-columns: minmax(0, 1fr); }
   .know dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   footer .in { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sample .why { order: 2; }
+  .sample { display: flex; flex-direction: column; }
+  .sample .why { display: contents; }
+  .sample .why h3 { padding: 22px 24px 0; }
+  .sample .why p { padding: 10px 24px 20px; }
+  .sample .code { order: 1; }
+  .sample .why .out { order: 2; padding: 20px 24px; background: #0a1a45; }
   .tour { grid-template-columns: minmax(0, 1fr); }
   .tour aside { position: static; columns: 2; }
   .scale { max-width: 520px; }
@@ -235,7 +257,9 @@ footer p { color: var(--panel-soft); }
 @media (max-width: 600px) {
   body { font-size: 16px; }
   nav.top { gap: 0 20px; }
-  nav.top .name { margin-inline-end: 0; }
+  nav.top .name { margin-inline-end: auto; }
+  nav.top .opt { display: none; }
+  .sample .why h3, .sample .why p, .sample .why .out { padding-inline: 16px; }
   .cmd { flex-direction: column; }
   .cmd code { font-size: 13px; padding-inline: 14px; }
   .cmd button { min-height: 44px; }
