@@ -4,17 +4,20 @@
 
 1. **Bootstrap**: `sh bootstrap/bootstrap.sh`
 2. **Build compiler**: `cat src/main.cyr | ./build/cycc > /tmp/cycc && chmod +x /tmp/cycc`
-3. **Make changes** to compiler or libraries
-4. **Test**: `sh scripts/check.sh` (self-host + heap audit + .tcyr tests + lint)
-5. **Self-host verify**: two-step bootstrap (cycc compiles itself byte-identical)
+3. **Make one change** to the compiler or a library
+4. **Self-host verify**: the new compiler compiles its own source byte-identical (`cycc == cycc`)
+5. **Seed verify**, for any change under `src/` or `bootstrap/`: `sh scripts/seed-derive-cycc.sh`
+6. **Test**: `sh scripts/check.sh`, every gate green
 
 ## Rules
 
-- Every change must pass full audit (`cyrius audit`) with 0 failures
-- Self-hosting must remain byte-identical (cycc == cycc)
-- No external dependencies — the entire toolchain bootstraps from a 29KB binary
 - One change at a time. Test after each change, not after the feature is "done"
-- If 3 attempts fail: defer, document root cause, move on
+- Self-hosting must remain byte-identical, and the chain from the seed must hold
+- No external dependencies — the entire toolchain bootstraps from a 29KB binary
+- If a change breaks something: revert it, apply one change, test, repeat
+- If you are stuck, stop and ask. Do not defer the work, split it or leave out the hard half: a bug is fixed whole
+- When the compiler cannot compile valid Cyrius, fix the compiler, not the program
+- A bug, a miscompile included, is a public issue. A vulnerability is not: see [SECURITY.md](SECURITY.md) for which is which
 
 ## Code Style
 

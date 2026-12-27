@@ -45,8 +45,8 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 | [`benchmarks.md`](benchmarks.md) | ✅ Fresh | 6.8.4 | — |
 | [`BENCHMARKS.md`](../BENCHMARKS.md) | ⚙️ Generated | — | `scripts/bench-history.sh` writes it at every release. |
 | [`webpage/`](webpage/README.md) | ✅ Fresh | 6.8.4 | The website. Its version and figures are written by hand: its README lists what a release updates. |
-| [`SECURITY.md`](../SECURITY.md) | 🟡 Stale in part | 6.8.4 | *Scope* counts miscompiles and tool faults as security matters; `CLAUDE.md` calls them bugs. Which of the two holds is the user's. |
-| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | 🟡 Stale in part | 6.8.4 | "If 3 attempts fail: defer" is not the rule any more: `CLAUDE.md` says to stop and ask. A policy line, so the user's. |
+| [`SECURITY.md`](../SECURITY.md) | ✅ Fresh | 6.8.5 | — |
+| [`CONTRIBUTING.md`](../CONTRIBUTING.md) | ✅ Fresh | 6.8.5 | — |
 | [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) | 🔵 Principle | — | — |
 | [`keys/README.md`](../keys/README.md) | ✅ Fresh | 6.8.4 | — |
 | [`scripts/macos-arm64-README.md`](../scripts/macos-arm64-README.md) | ✅ Fresh | 6.8.4 | The macOS archive ships it as its README. |
@@ -77,7 +77,7 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 | [`development/lib-tls-contract.md`](development/lib-tls-contract.md) | ✅ Fresh | 6.7.9 | — |
 | [`development/crash-localization.md`](development/crash-localization.md) | ✅ Fresh | 6.7.9 | — |
 | [`development/stdlib-review.md`](development/stdlib-review.md) | ✅ Fresh | 6.8.1 | Its tables are `programs/dev/stdlib_inventory.cyr --write`'s, made again when a phase of the review opens and closes. |
-| [`development/threat-model.md`](development/threat-model.md) | 🟡 Stale in part | 6.7.9 | It treats compiled source as untrusted input; `CLAUDE.md`'s security rule does not. Which of the two holds is the user's. |
+| [`development/threat-model.md`](development/threat-model.md) | ✅ Fresh | 6.8.5 | It names what holds each boundary. It is not an audit. |
 | `programs/{dev,folds,release}/README.md`, [`scripts/release/README.md`](../scripts/release/README.md) | ✅ Fresh | — | Each changes with the programs beside it. Never read whole together. |
 | [`scripts/shims/README.md`](../scripts/shims/README.md) | ✅ Fresh | 6.8.4 | — |
 | `programs/cyrius-init-templates/*.md` | ✅ Fresh | — | What `cyrius init` copies into a new project; the init gates run it. |

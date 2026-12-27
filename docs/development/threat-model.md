@@ -7,14 +7,23 @@
 > bridge to system libraries (libssl, libc) via the v5.6.37
 > fdlopen-bootstrapped helper — see Trust Boundaries below.
 >
-> **Last reviewed**: 2026-10-12 (6.7.9 doc sweep — stale facts corrected against the tree; the
-> attack surface was not re-audited — the last full security audit is named in the Security
-> ledger row of `docs/development/state.md`).
+> **Last reviewed**: 2026-12-27, against CLAUDE.md's rule for what a vulnerability is. The attack
+> surface was not audited again: the last full security audit is named in the Security ledger row
+> of `docs/development/state.md`.
 > Seed boundary: `seed → cybs → cycc` is byte-identical-derivable, enforced every release by
 > `scripts/release-gate.sh` (step 2). Native TLS is the *default* backend (since v6.1.21), PIE/ASLR
 > is opt-in (`--pie`, since v6.1.6), stack canaries are accepted-with-rationale (see Known
 > Limitations), and the binary-release trust root is the committed `build/cycc`. Vulnerabilities
 > carry project ids `CYRIUS-YYYY-NNNN`, recorded in `docs/audit/2026-10-08-security-ledger.md`.
+
+## What this model covers
+
+A finding is a **vulnerability** when an attacker who does not already control the victim's own code,
+build or chosen dependencies can cross a boundary: to run code, corrupt memory, get past an
+authentication or authorization check, read a secret, tamper with a trusted artifact, or deny a
+service from a remote or unprivileged position. The attacker and the boundary can be named in one
+line. Everything else is a **bug**, however severe, and is filed in `docs/development/issues/`
+(CLAUDE.md § *Security Audit Process*; the user, 2026-10-08).
 
 ## Trust Boundaries
 
@@ -31,16 +40,36 @@
 
 ## Attack Surface
 
-| Area | Risk | Mitigation |
+Where an attacker's input or files reach Cyrius code. The ids are the ledger's.
+
+| Attacker | What they reach | What holds it |
 |------|------|------------|
-| **Buffer overflow in compiler** | Malicious input overflows tok_names, codebuf, or fixup table | The compiler's tables check their caps and exit with a named error past them: the token arrays (`ADDTOK`), the identifier dedup table (`LEXID`), and the fn / var / fixup tables and code buffer, which grow on demand (the fixup table doubles since v6.2.0) up to a hard ceiling |
-| **Heap layout corruption** | Adjacent buffers overflow silently | Guard checks, documented HEAP MAP (`src/main.cyr`), the check suite's heap audit, P-1 hardening |
-| **Preprocessor path traversal** | `include "../../../etc/passwd"` reads arbitrary files | `READFILE` (`src/frontend/lex/readfile.cyr`) rejects an include path with a `..` component or an absolute path and FAILS the build (v6.1.41), unless `CYRIUS_ALLOW_PARENT_INCLUDES=1` / `CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1` is set — the caller's switch: `cyrius build` sets neither (an `include` resolves relative to the entry file through its `#@incdir` marker, and deps are vendored into `lib/` by `cyrius deps`). `cyrius deny` reports both shapes. |
-| **Integer overflow in alloc** | Large allocation wraps to small size | `alloc` refuses a size ≤ 0 or above `ALLOC_MAX` before rounding it, and returns 0 when the kernel refuses a chunk (the Linux heap is mmap'd chunks since v6.1.19, not brk) |
-| **Code injection via inline asm** | `asm { ... }` emits arbitrary bytes | By design — asm is a power tool, not a vulnerability |
-| **Denial of service** | Extremely large source files | The source and preprocess buffers, the token arrays and every growable table are capped, and a program past a cap fails to compile with a named error (sizes: the HEAP MAP in `src/main.cyr`; usage: `CYRIUS_STATS=1` or `cyrius capacity`). The x86 jump-target table **hard-errors** past its per-fn cap (v6.3.21) rather than silently mis-eliminating code |
-| **Supply chain** | Compromised compiler binary | **Narrow-scope self-hosting verification**: the compiler must produce byte-identical output when recompiling its own source — `release-gate.sh` step 1 (`build/cycc` reproduces itself and equals cycc(src)) before every release, step 2 re-deriving it from the seed, and step 4 self-hosting on real macOS (arm64, x86_64), Windows, aarch64 and riscv64 hardware. **Note on scope**: this mitigates trusting-trust attacks against the compiler's own codegen only. It does NOT address platform-loader tolerance of the emitted binary (a separate "broad-scope" property — see `docs/architecture/cyrius.md` §"Self-hosting: two scopes of byte-identity"). |
-| **Bootstrap trust** | Trusting the committed 29KB seed | Diverse double compilation: `bootstrap/verify.sh` rebuilds the seed from the archived Rust seed (out of band); the seed is auditable |
+| **A network peer or a host on the path: TLS** | The handshake and record parsers, chain, hostname, EKU and client-certificate checks of both backends | The chain is checked against the OS trust store and the leaf is bound to the host by default, on both backends; records are capped at the protocol's 2^14 bytes; the work one certificate message can cost has a limit (`CYRIUS-2026-0052`); a deadline can be set on every connection (`tls_set_deadline`) |
+| **A network peer: plain sockets, HTTP, WebSocket, sandhi** | Lengths and counts the peer chooses, allocations made from them, waits, a write to a connection that was reset | A length from the wire is checked before it is used (a WebSocket frame: 1 MB on a server, 16 MB on a client); the send and receive timeouts and the `http_get` deadline end a wait; a reset peer gives `-EPIPE` and no signal (`CYRIUS-2026-0021`, `-0025`) |
+| **A host that forges DNS answers** | The resolvers | Each query has a random id, and an answer has to carry it and the question that was asked (`CYRIUS-2026-0062`); the resolver does not authenticate DNS, so a program that needs to know its peer uses TLS |
+| **Whoever supplies a document or a text** that a program parses | The JSON readers, protobuf, PDF, the Unicode case tables | Bounded nesting (`CYRIUS-2026-0057`), lengths checked for sign and wrap (`-0061`), a budget for what a PDF inflates to (`-0045`). The decoders are the program's to feed: give them a length limit where the source is remote |
+| **Another user of the same machine** | Predictable names in shared directories, planted links, permissions | The CLI works in a private directory and does not fall back to a shared name; a temp file is created exclusively and follows no link (`CYRIUS-2026-0034`, `-0046`) |
+| **Another user of the same Windows machine** | Rooted Unix paths, which Windows reads on the current drive, where any user may create `C:\etc` | No such path is opened in a Windows build (`CYRIUS-2026-0012`, `-0055`, `-0056`) |
+| **The invoker of a set-id program** | The environment, `$HOME`, closed standard descriptors, an inherited signal disposition | `AT_SECURE` selects the root-owned helper (`-0041`) and reopens closed descriptors (`-0059`); `lib/pam.cyr` fails closed when it cannot read its helper's exit status (`-0029`) |
+| **The release and download channel** | The tarballs, the signature, the installer | A checksum on every download and an Ed25519 signature that an installed, trusted `cyrsign` checks at an upgrade; a stripped signature is refused there (`-0035`). The first install rests on HTTPS and the checksum |
+| **Whoever can repoint a dependency's tag** | `cyrius deps` | The lock pins the commit of each tag. The first resolve trusts what it finds; a later one refuses a tag that moved (`-0030`, `-0032`) |
+| **A compromised compiler binary** | Everything built with it | `build/cycc` is derived from the seed and reproduces itself, on five kinds of real machine, before every release (`release-gate.sh` steps 1, 2 and 4). This speaks for the compiler's own code generation, not for what a platform's loader accepts (`docs/architecture/cyrius.md` § "Self-hosting: two scopes of byte-identity") |
+| **A compromised seed** | The whole chain | `bootstrap/verify.sh` rebuilds the seed from the archived Rust seed with another toolchain, by hand; the seed is small enough to read |
+| **Whoever can time a private-key operation or read memory left behind** | Signing, key exchange, session keys | ECDSA and RSA signing and the key exchanges run on sigil's constant-time engines (`-0023`), and keys and scratch are wiped after use. sigil's `SECURITY.md` lists the timing exceptions that are left, a table in software AES among them. A secret left in memory that reaches nobody is hardening, with no id |
+
+## Not an attack surface
+
+The compiler reads the developer's own source, and the tools act on manifests, repositories and
+directories the developer chose. A fault there is a bug. These protections keep a mistake from
+passing in silence; they are not a sandbox.
+
+| Area | What the compiler or tool does |
+|------|------------|
+| **Compiler tables** | The token arrays (`ADDTOK`), the identifier table (`LEXID`), the fn / var / fixup tables and the code buffer check their caps and stop with a named error. The last four grow on demand up to a hard ceiling (sizes: the HEAP MAP in `src/main.cyr`; usage: `CYRIUS_STATS=1` or `cyrius capacity`) |
+| **Heap layout** | Guard checks, the documented HEAP MAP, the check suite's heap audit |
+| **Include paths** | `READFILE` (`src/frontend/lex/readfile.cyr`) refuses an include path with a `..` component or an absolute path, unless `CYRIUS_ALLOW_PARENT_INCLUDES=1` / `CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1` is set. `cyrius deny` reports both shapes |
+| **`alloc` sizes** | `alloc` refuses a size ≤ 0 or above `ALLOC_MAX` before rounding it, and returns 0 when the kernel refuses a chunk |
+| **Inline asm** | `asm { ... }` emits the bytes it is given, by design |
 
 ## Known Limitations
 
@@ -106,5 +135,5 @@ when `tls_available()` is 0 and sends no early data when `tls_supports_early_dat
 - Self-hosting verification after every compiler change
 - Byte-exact reproducibility — same source always produces same binary
 - Fixed heap layout is documented and auditable
-- P-1 hardening before every feature release
-- `cyrius audit` must pass before every commit
+- A hardening pass, P(-1), before new work on a release
+- Every change is tested when it is made, and `scripts/release-gate.sh` is green before every tag

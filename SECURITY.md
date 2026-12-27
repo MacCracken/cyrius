@@ -6,38 +6,46 @@ Report security issues to: security@agnosticos.org
 
 Do **not** open public issues for security vulnerabilities.
 
-## Scope
+## What counts as a vulnerability
 
-Cyrius is a systems language compiler. Security-relevant areas:
+A finding is a vulnerability when **an attacker who does not already control your own code, your build or the
+dependencies you chose** can cross a boundary, and by that run code, corrupt memory, get past an authentication or
+authorization check, read a secret, tamper with a trusted artifact, or stop a service from a remote or unprivileged
+position. Where that attacker reaches Cyrius code:
 
-- **Compiler correctness**: codegen bugs that produce wrong behavior
-- **Bootstrap chain integrity**: the ~29 KB `bootstrap/asm` binary is the
-  committed root of trust, backed by **two distinct checks** — don't conflate
-  them:
-  1. **Independent re-derivation of the asm root** (`bootstrap/verify.sh`):
-     rebuilds `bootstrap/asm` from the archived **Rust seed** (`archive/seed/`)
-     via a different toolchain and checks byte-identity. This is the diverse leg
-     that makes the asm binary itself trustworthy (not self-attesting). It needs
-     rustc/cargo, so it is **offline / out-of-band** — run it on a clean machine;
-     it is **not** in normal CI (no Rust on the build path).
-  2. **Closure from the trusted asm root** (`scripts/seed-derive-cycc.sh`):
-     given the committed asm binary, proves `build/cycc` descends from it with
-     NO bridge rung — asm assembles `cybs` (`bootstrap/cybs.cyr`); `cybs`
-     reproduces the asm binary (closure); `cybs` compiles `src/main.cyr` → gen1;
-     gen1 → gen2 == `build/cycc` (self-host fixpoint, gen2 == gen3).
-  **the seed-chain cycc hardening item (resolved 2026-06-20):** `build/cycc` is now machine-derivable from
-  the seed (it used to be a disjoint blob nobody re-derived). The
-  `trust-root-attest` CI job runs the **closure** check (`seed-derive-cycc.sh`)
-  plus a self-host-fixpoint drift backstop (`build-cycc-verify.sh`) — it does
-  **not** run `verify.sh`. Full trusting-trust resistance = **both legs**: a
-  backdoor in `build/cycc` would have to live in the committed asm binary
-  (caught by `verify.sh` re-deriving asm from the Rust source) or in the
-  hand-auditable `cybs.cyr` / `main.cyr` source. (The seed-chain cycc hardening item completing fix was a
-  missing NUL-terminator in cybs's string lexer, which had broken the
-  preprocessor macro-hash and dropped the Linux `#ifdef` block.)
-- **Kernel code**: AGNOS kernel memory safety, interrupt handling, syscall validation
-- **Build tool (cyrius)**: fork/exec security, path handling
-- **Package manager (ark)**: package verification, database integrity
+- **The network**: the TLS stacks (native and libssl), `net`, `http`, `ws`, sandhi, DNS answers
+- **Another user of the same machine**: shared temporary directories, files written or run from places others can
+  write to, permissions, rooted paths on Windows
+- **The release and download channel**: release signatures, the installer, pinned tags and the lock's commit pins, the
+  chain from the seed to `cycc`
+- **Privilege and authentication helpers**: `pam`, set-id programs
+- **Secrets**: key material that reaches an attacker, by timing or on the wire
+
+If you cannot name the attacker and the boundary in one line, it is a bug. Please open a public issue for it, however
+severe it is. These are bugs:
+
+- a miscompile, a compiler crash or accepted bad syntax. The compiler is not a sandbox for untrusted source: compiling
+  a program trusts it as much as running it does
+- what a manifest, a repository or a directory that you chose makes the `cyrius` tool do. A dependency's code already
+  runs in your build
+- a fault in this project's own development and CI scripts
+
+The boundaries, and what holds each, are in [the threat model](docs/development/threat-model.md).
+
+## The bootstrap chain
+
+The ~29 KB `bootstrap/asm` binary is the committed root of trust. **Two distinct checks** back it:
+
+1. **The asm root, derived again independently** (`bootstrap/verify.sh`): rebuilds `bootstrap/asm` from the archived
+   **Rust seed** (`archive/seed/`) with a different toolchain and compares the bytes, so the binary does not attest
+   itself. It needs rustc and cargo, so it is run by hand on a clean machine and is **not** in CI.
+2. **The closure from that root** (`scripts/seed-derive-cycc.sh`): asm assembles `cybs` (`bootstrap/cybs.cyr`), `cybs`
+   reproduces the asm binary and compiles `src/main.cyr` to gen1, and gen1's output gen2 equals `build/cycc` and
+   reproduces itself. CI's `trust-root-attest` job runs it, with `build-cycc-verify.sh` beside it, and it runs before
+   every release.
+
+Resistance to a trusting-trust attack needs **both**: a backdoor in `build/cycc` would have to live in the committed asm
+binary, which the first check catches, or in the source of `cybs.cyr` and `main.cyr`, which can be read.
 
 ## Supported Versions
 
