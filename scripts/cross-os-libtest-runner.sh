@@ -73,7 +73,13 @@ run_bounded() {
 # 6.8.5: what a failing file's compile or run said. The next file writes over _ltout, and the leg named the file alone (pi,
 # crossos/http_get_deadlines.tcyr, red once in two runs: no row known). Its FAIL lines and its last lines go back as
 # `__LIBTEST_SAID__ <relpath>: <line>`; the callers print them. The cass leg has had this since 6.8.0 (_co_cass_said).
-_said() {   # $1 = the file's path under tests/tcyr
+_said() {   # $1 = the file's path under tests/tcyr, $2 = how its run ended, "" when the compiler refused it
+    case "$2" in
+        "") echo "__LIBTEST_SAID__ $1: (it does not compile)" ;;
+        124) echo "__LIBTEST_SAID__ $1: (killed at the limit of ${LT_TIMEOUT}s)" ;;
+        129|1[3-5][0-9]) echo "__LIBTEST_SAID__ $1: (ended by signal $(($2 - 128)), exit $2)" ;;
+        *) echo "__LIBTEST_SAID__ $1: (exit $2)" ;;
+    esac
     LC_ALL=C awk -v r="$1" '
         { gsub(/[^ -~]/, ""); if ($0 == "") next; n++; L[n] = substr($0, 1, 300) }
         /FAIL|panic|error/ && k < 8 { k++; if (n > 0) W[n] = 1 }
@@ -99,6 +105,7 @@ for t in $LT_FILES; do
     ok=1
     skip=0
     _np=""
+    rc=""
     sh -c "cat '$t' | $CC_CMD > _lt 2>_ltout" || ok=0
     [ -s _lt ] || ok=0
     if [ "$ok" = "1" ]; then
@@ -243,7 +250,7 @@ for t in $LT_FILES; do
     fi
     echo "TCYR_REAL $LT_HOST $rel ${_np:-0}"
     if [ "$ok" = "1" ] && [ "$skip" = "1" ]; then sk=$((sk + 1)); skipped="$skipped $rel"
-    elif [ "$ok" = "1" ]; then p=$((p + 1)); else f=$((f + 1)); bad="$bad $b"; _said "$rel"; fi
+    elif [ "$ok" = "1" ]; then p=$((p + 1)); else f=$((f + 1)); bad="$bad $b"; _said "$rel" "$rc"; fi
 done
 [ "$hung" != "0" ] && echo "__LIBTEST_HUNG__ $hung test(s) killed at ${LT_TIMEOUT}s"
 echo "__LIBTEST_SUMMARY__ $p $f $sk"

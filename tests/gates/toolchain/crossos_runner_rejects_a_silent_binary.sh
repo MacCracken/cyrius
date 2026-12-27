@@ -81,8 +81,10 @@
 # 6.8.5 — A FAILING FILE'S OUTPUT COMES BACK. The next file wrote over it, and the leg named the file alone: a red on pi that
 # did not come back could not be explained. The FAIL lines, the last lines, and a refused file's error go back as
 # `__LIBTEST_SAID__ <relpath>: <line>`, and both callers print them. Rows C, E, J (what is said), B (nothing was), A (a file
-# that passes says nothing), T (the callers). CHANGELOG [6.8.5]
-# mutant: failing_file_not_said scripts/cross-os-libtest-runner.sh - " _said \"$rel\"; fi" => " fi" -> "row C"
+# that passes says nothing), T (the callers). It says first how the run ended: an exit, a signal (K), the limit, or a compile that
+# was refused. CHANGELOG [6.8.5]
+# mutant: signal_reads_as_an_exit scripts/cross-os-libtest-runner.sh - "        129|1[3-5][0-9]) echo" => "        999) echo" -> "row K"
+# mutant: failing_file_not_said scripts/cross-os-libtest-runner.sh - " _said \"$rel\" \"$rc\"; fi" => " fi" -> "row C"
 # mutant: compile_error_dropped scripts/cross-os-libtest-runner.sh - "$CC_CMD > _lt 2>_ltout" => "$CC_CMD > _lt 2>/dev/null" -> "row J"
 # mutant: selfhost_leg_does_not_print scripts/cross-os-selfhost.sh - "sed -n 's/^__LIBTEST_SAID__ /    /p'" => "sed -n ''" -> "row T"
 # mutant: qemu_corpus_does_not_print scripts/qemu-corpus.sh - "sed -n 's/^__LIBTEST_SAID__ /    /p'" => "sed -n ''" -> "row T"
@@ -123,6 +125,9 @@ EXIT0='include "lib/assert.cyr"\nvar r1 = assert_eq(2 + 2, 4, "right");\nvar r2 
 SKIPONLY='include "lib/assert.cyr"\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
 SKIPMIX='include "lib/assert.cyr"\nvar r1 = assert_eq(2 + 2, 4, "arithmetic");\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
 SKIPEXIT3='include "lib/assert.cyr"\nvar s1 = assert_skip("this host has no frob route: the frob row");\nvar rc = assert_summary();\nsyscall(60, 3);\n'
+
+# 6.8.5: a signal ends it before its summary.
+FAULTS='include "lib/assert.cyr"\nvar r1 = assert_eq(2 + 2, 4, "right");\nstore64(0, 1);\nvar rc = assert_summary();\nsyscall(60, rc);\n'
 
 # 6.8.2: the compiler refuses it.
 BROKEN='include "lib/assert.cyr"\nvar r1 = assert_eq(not_declared_anywhere, 4, "never compiled");\nvar rc = assert_summary();\nsyscall(60, rc);\n'
@@ -179,6 +184,9 @@ _says B gb/silent.tcyr "(nothing was printed)"
 _row C gc 0 1 "$RUNNER" "failing:FAILING"
 _says C gc/failing.tcyr "deliberately wrong"
 _says C gc/failing.tcyr "0 passed, 1 failed"
+_says C gc/failing.tcyr "(exit 1)"
+_row K gk 0 1 "$RUNNER" "faults:FAULTS"
+_says K gk/faults.tcyr "(ended by signal 11, exit 139)"
 # D — a file that never calls assert_summary is not subject to the check (the corpus has one).
 _row D gd 1 0 "$RUNNER" "optout:OPTOUT"
 # E — 6.6.11: `1 failed` in the summary, exit 0 via main-twice. Must be a failure.
@@ -204,6 +212,7 @@ _row J gj 1 1 "$RUNNER" "broken:BROKEN" "good:REAL"
 printf '%s\n' "$_ROW_OUT" | grep -qx '__LIBTEST_FAILED__ gj/broken.tcyr' \
     || bad "row J: the file that does not compile is not named in __LIBTEST_FAILED__"
 _says J gj/broken.tcyr "not_declared_anywhere"
+_says J gj/broken.tcyr "(it does not compile)"
 _quiet J gj/good.tcyr
 # T — 6.8.5: both callers print those lines.
 for _cl in cross-os-selfhost.sh qemu-corpus.sh; do
