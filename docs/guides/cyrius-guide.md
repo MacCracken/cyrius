@@ -347,7 +347,12 @@ did not compile. A parameter still takes `Str`, `cstring`, `Result`, `Option` an
 by name, without their `include`. A program's own `struct Result` / `Option` / `Tagged` is a plain
 struct, passed by value as any other (6.7.14: as a parameter it was read as the stdlib's one-word
 handle, so the caller pushed its first field and the callee faulted), and so is a struct named like a vector
-type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
+type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A program's own `struct cstring`
+(or union, or enum) is its type in a parameter too (6.8.5; through 6.8.4 `s: cstring` was the string there, and a struct
+over 8 bytes crashed), and the library beside it keeps the string: in a file of `lib/` - the stdlib's, a dependency's -
+`cstring` is the built-in type, so `strlen(s: cstring)` is what it was. Such a file means the program's struct when it shows
+it: it declares the struct, writes a literal of it or an `impl` for it, or reads a field or calls a method on a name of that
+type. One that only hands such a value on does not show it. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
 (6.7.3), a vector type, `Result`, `Option`, `Tagged`, `cstring`, a pointer `*T` (6.6.17), a
 multi-value `(T1, T2)` / `(T1, T2, T3)` (see [Multi-Return](#multi-return)), `dyn Tr` (6.7.8) or
 a generic fn's first or second type parameter — `fn f(): u8`, `: u64` and an enum are

@@ -1,0 +1,70 @@
+# struct_named_cstring_8b.tcyr — 6.8.5: a program's own `struct cstring` of one word, as a parameter's type.
+#
+# The twin of struct_named_cstring.tcyr, a file of its own because a program declares the name once. Through 6.8.4 the word
+# went through, but the type was the built-in string all the same: an untyped `self` was "no struct type in scope for 'self'",
+# a `*cstring` took no `s` for `&s`, and lib/string.cyr's `s + i` on its own `s: cstring` was this struct's operator: a
+# warning "undefined function 'cstring_add'", and strchr, streq and atoi answered 0.
+# issues/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md
+# Gate: tests/gates/frontend/struct_named_cstring.sh.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+struct cstring { a: i32; b: i32; }
+struct Two<T> { u: T; w: T; }
+impl cstring {
+    fn sum(self): i64 { return self.a + self.b; }
+    fn last(self: cstring): i64 { return self.b; }
+    fn put(self: *cstring, v): i64 { self.b = v; return 0; }
+    fn with(self, o: cstring): i64 { return self.a * 100 + o.b; }
+}
+fn cstring_mul(x: cstring, y: cstring): cstring { var r: cstring; r.a = x.a * y.a; r.b = x.b * y.b; return r; }
+fn f(s: cstring): i64 { return s.b; }
+fn wr(s: cstring): i64 { s.b = 99; return s.b; }
+fn fp(p: *cstring): i64 { p.a = 9; return p.b; }
+fn fpp(p: *cstring): i64 { return fp(p); }
+fn mk(b): cstring { var t = cstring { 1, b }; return t; }
+fn idv<T>(x: T): T { return x; }
+fn second<T>(t: Two<T>): T { return t.w; }
+
+var G: cstring = cstring { 4, 5 };
+
+fn t_value(): i64 { var s = cstring { 1, 42 }; return f(s); }
+fn t_wr(): i64 { var s = cstring { 1, 42 }; return wr(s) * 100 + s.b; }
+fn t_ptr(): i64 { var s = cstring { 1, 42 }; return fp(&s) * 10 + s.a; }
+fn t_ptr_name(): i64 { var s = cstring { 1, 42 }; return fpp(s) * 10 + s.a; }
+fn t_self(): i64 { var s = cstring { 1, 42 }; return s.sum(); }
+fn t_self_typed(): i64 { var s = cstring { 1, 42 }; return s.last(); }
+fn t_self_ptr(): i64 { var s = cstring { 1, 2 }; s.put(42); return s.b; }
+fn t_method(): i64 { var s = cstring { 1, 42 }; return s.with(s); }
+fn t_gen(): i64 { var s = cstring { 1, 42 }; var r = idv(s); return r.b; }
+fn t_gen_two(): i64 { var t: Two<cstring>; t.u = mk(1); t.w = mk(42); var r = second(t); return r.b; }
+fn t_op(): i64 { var s = cstring { 1, 6 }; var t = cstring { 1, 7 }; var u = s * t; return f(u); }
+fn t_all(): i64 {
+    assert_eq(t_value(), 42, "a by-value parameter");
+    assert_eq(t_wr(), 9942, "the callee writes its copy");
+    assert_eq(f(mk(42)), 42, "a call's result");
+    assert_eq(f(G) * 10 + G.sum(), 59, "a global");
+    assert_eq(t_ptr(), 429, "&s into a *cstring");
+    assert_eq(t_ptr_name(), 429, "s into a *cstring, and handed on");
+    assert_eq(t_self(), 43, "an untyped self");
+    assert_eq(t_self_typed(), 42, "self: cstring");
+    assert_eq(t_self_ptr(), 42, "self: *cstring");
+    assert_eq(t_method(), 142, "a method's parameter");
+    assert_eq(t_gen(), 42, "a generic's argument");
+    assert_eq(t_gen_two(), 42, "a Two<cstring>");
+    assert_eq(t_op(), 42, "an operator of the struct");
+    return 0;
+}
+fn strings(): i64 {
+    var p = "12abc";
+    assert_eq(strlen(p), 5, "lib/string.cyr's strlen");
+    assert_eq(strchr(p, 97), 2, "... strchr");
+    assert_eq(streq(p, "12abc"), 1, "... streq");
+    assert_eq(atoi(p), 12, "... atoi");
+    return 0;
+}
+
+t_all();
+strings();
+var r = assert_summary();
