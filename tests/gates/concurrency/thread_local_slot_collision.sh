@@ -15,7 +15,7 @@
 #      one that arrives through a local, an assignment, a helper fn's answer or another global.
 #      Read from code, comments dropped. lib/thread_local.cyr (the definer) and lib/thread_agnos.cyr
 #      (it saves and clears every slot by number) are the two that name slots themselves.
-#   F  the floor: 16 slots in 3 modules (sigil 1, patra 14, sandhi 1; patra had 9 until 1.17.5, 13 there, 6.8.1). It is
+#   F  the floor: 17 slots in 3 modules (sigil 1, patra 14, sandhi 2; patra had 9 until 1.17.5, 13 there, 6.8.1). It is
 #      the exact count: a refold that claims more raises it, or a slot can leave the reading unseen
 #
 # 6.7.22 (test-suite pass D) — it read ONE of patra's nine slots, not sandhi's, and no call: patra's
@@ -139,8 +139,8 @@ done
 touch "$T/held"
 n=$(grep -c . "$T/held" || true); m=$(cut -d' ' -f1 "$T/held" | sort -u | grep -c . || true)
 [ "$GATE_FAILS" -gt 0 ] || ok "2 $n slots in $m modules, each claimed from the allocator"
-if [ "$n" -lt 16 ] || [ "$m" -lt 3 ]; then bad "F only $n claimed slots in $m modules (floor 16 in 3: sigil, patra, sandhi)"; fi
+if [ "$n" -lt 17 ] || [ "$m" -lt 3 ]; then bad "F only $n claimed slots in $m modules (floor 17 in 3: sigil, patra, sandhi)"; fi
 
 if [ "$GATE_FAILS" -gt 0 ]; then echo "FAIL: $NAME — $GATE_FAILS row(s) red"; exit 1; fi
-echo "PASS: $NAME — every thread-local slot in lib/ is claimed from the allocator (>= 16, each its own); v6.3.25 collision class closed structurally (v6.4.65)"
+echo "PASS: $NAME — every thread-local slot in lib/ is claimed from the allocator (>= 17, each its own); v6.3.25 collision class closed structurally (v6.4.65)"
 exit 0
