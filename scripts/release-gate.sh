@@ -190,7 +190,8 @@ _rg_union_verdict() {
 # line the driver does not read is RED, not missing. A mutant NOT MEASURED (its gate exits 77 with nothing
 # changed) is RED too: a gate that could not run its check is not a pass. It never writes <$1>.
 # A gate is a script of tests/gates or of scripts/: qemu-boot-gate.sh declares its own since 6.8.4.
-# RG_MUTATE_JOBS sets the workers: a quarter of the CPUs, at most 4 (step 3b's sweep takes half).
+# RG_MUTATE_JOBS sets the workers: half the CPUs. It was a quarter, at most 4, which was 2 h 31 min of 6.8.5's first
+# run (4,189 mutants, 24 CPUs) and 33 min everything else: the cross-OS legs wait for their hosts, step 3b is 4 min.
 _rg_gate_mutants() {
     _RG_WHY=""
     _rg_ml=$(cd "$1" && find tests/gates scripts -name '*.sh' -exec grep -l '^# mutant:' {} + 2>/dev/null | LC_ALL=C sort || true)
@@ -200,7 +201,7 @@ _rg_gate_mutants() {
     fi
     _rg_mj=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
     case "$_rg_mj" in ''|*[!0-9]*) _rg_mj=4 ;; esac
-    _rg_mj=$((_rg_mj / 4)); [ "$_rg_mj" -gt 4 ] && _rg_mj=4; [ "$_rg_mj" -lt 1 ] && _rg_mj=1
+    _rg_mj=$((_rg_mj / 2)); [ "$_rg_mj" -lt 1 ] && _rg_mj=1
     case "${RG_MUTATE_JOBS:-}" in ''|*[!0-9]*|0) ;; *) _rg_mj=$RG_MUTATE_JOBS ;; esac
     mkdir -p "$3/tmp"
     # the tree's own compiler throughout, never a caller's $CYCC: it is the one the steps above proved

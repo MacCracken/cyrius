@@ -549,6 +549,11 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 
 ### Metrics
 
+- **A generic called with a scalar that it has no instance for** is refused at the call, and four new rows ask for those words where the generic
+  takes a value through a dereference or a parenthesised field (GS11 in `generic_deref_pointer_param.sh`; GDR13, GDR14 and GP19 in
+  `paren_field_access.sh`). The rows that held the code for it run without it since a generic waits for the type that calls it.
+- **`release-gate.sh` runs the gates' declared mutants on half the CPUs**, no longer on four at most: with 4,189 of them that step alone took 2 hours
+  45 minutes of 3 hours 4. `RG_MUTATE_JOBS` sets another number, as before. `scripts/qemu-corpus.sh` prints a failed row once.
 - **cycc is 3,044,160 B** (`.text` 2,907,536), 62,640 B more than 6.8.4's 2,981,520. `cycc-native-aarch64` is 3,740,608 B (3,608,312), 1.23
   times cycc; `cycc_riscv64` 2,870,112 B on x86_64 (2,807,504) and 5,827,424 B as riscv64 builds itself (5,695,184); `cycc_win` 3,667,968 B
   (3,589,120). No heap region was added or moved.
