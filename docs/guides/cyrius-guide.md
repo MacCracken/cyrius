@@ -4064,14 +4064,15 @@ that holds an address, a `*T`, a call's result, `&b + 8`, a string literal, an a
 element), and `&b` of a bare `var b[N]`, which states no element type. The value of an `if` is one of them, whatever its
 branches are. A `Str` is no slice either: it is the address of its header, not of the bytes, so the advice is another:
 *'st' is a Str, not a slice - write slice_set(&u, str_data(st), str_len(st))*. (`str_len` counts bytes: into a slice of
-wider elements it says `n`.)
+wider elements it says `n`.) A `Vec` is a word like any other to the compiler: `vec_as_slice(&u, v)` makes the slice of
+its elements.
 
 Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s`
 the name is refused there: write `s.ptr`, or `&s` for the address of the closure's copy. See [Closures](#closures).)
 ⚠ Through 6.8.4 a fn's `var r: [T] = s;` or `= &b;` or `= p;` put the
 pointer in the length too, so `r[9000]` read past the elements, and a top-level one had the length 0; `u = s;` and `u = p;`
-left `u.len` as it was; and `s = 0;` left `s.len`, so `s[0]` read address 0. `s = x;` with a `u128` `x` stored its two halves
-as the two words.
+left `u.len` as it was; and `s = 0;` left `s.len`, so `s[0]` read address 0. A `u128` `x` was taken
+too: a declaration put its low half in both words, `s = x;` put it in the pointer alone.
 
 **Reads.** `s[i]` loads the element at `s.ptr + i * sizeof(T)` at T's width, after checking `i`
 against `s.len` (out of range or negative: `slice bounds violation`, exit 134 — under the
@@ -7331,10 +7332,15 @@ fn nk(x): i64 {
 - a `var` of any kind (a number, a struct, an array, a vector, `stack var`, the one of a `for (var ..)`);
 - a parameter by its name: read, written, or its address (`&x`, `x.a`, `*x`, `x[1]`, in a closure too). The `asm` reads it
   where the call put it (the table above; `param_load` is taken there, and does not load a parameter);
-- a statement that takes a slot of its own: `switch`, `match`, `for i in ..`, `fncallN`, `x?`, an operator on a `u128`, a
-  call that takes a vector or returns a struct over 8 bytes, and a field read of any struct a call returns (`mk(1).a`);
+- a statement that takes a slot of its own: `switch`, `match`, `for i in ..`, `fncallN`, `callptr`, `x?`, an operator on a
+  `u128`, a vector verb (`f64v_add`), a call that takes a vector or returns a struct over 8 bytes (on Windows a vector
+  too), an operator that gives such a struct, a struct of any size read or written through `*p`, a pointer passed to a `dyn`
+  parameter, and a field read of any struct a call returns (`mk(1).a`);
 - `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments, and under the bounds-checked
   mode a checked subscript.
+
+⚠ A call in the body overwrites the return address on aarch64 and riscv64 (`x30`, `ra`), and the `ret` of the `asm` then
+never leaves the fn: save it in an `asm` block before the first call, and load it back before the `ret`.
 
 Each is said once for a generic, at the template's line. Through 6.8.4 the first three compiled without a word, and the
 caller computed a wrong value: 72 for 42 (aarch64, riscv64; on x86_64 only where the caller's value was not in a
@@ -11187,11 +11193,14 @@ What waits is a refusal of a value that comes from `T`:
   on a value in parentheses (`(*(h + 1)).a` with `h: *T`), and on a `T` field of such a result (`idv(t).u.a` with
   `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`);
 - a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
-  (`take(x * 2.0)`).
+  (`take(x * 2.0)`);
+- the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
+  the closure's copy at an i64 (*Closures*).
 
 What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
 { 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name
-beside any of these. Through 6.8.4 each of them was refused there, though every call was at the type that takes it. Pinned
+beside any of these. (An `if` value inside an operator or a call in another one's branch, `2.0 * (if ..)`, is said only when
+something uses the generic.) Through 6.8.4 each of them was refused there, though every call was at the type that takes it. Pinned
 by `tests/gates/frontend/generic_judged_where_used.sh`.
 
 **An object gives away a generic only where it has an i64 instance** (6.8.5). An `object;` and a `shared;` build export a
