@@ -353,6 +353,7 @@ fn FIXUP(S): i64 {
     # 6.6.10: `object;`/`shared;` on PE and all three modes on Mach-O have no emitter —
     # refused by name BEFORE the object early return below (runtime.cyr). CHANGELOG [6.6.10]
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
+    if (_k_base_refused(S) == 1) { syscall(SYS_EXIT, 1); }
     _msx_stubs_drained();   # 6.7.12: a `call .` placeholder left unpatched would recurse for ever
     _pew_stubs_drained();   # 6.7.14: the PE errno stub sites, the same `call .` placeholder
     var cp = _fx_code_pad(S);

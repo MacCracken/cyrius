@@ -2129,6 +2129,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/release_tarballs_ship_release_scripts.sh"
 # 6.7.14 — the aarch64-linux tarball ships every [release] bin, built for aarch64 (the user's D59):
 # release.yml's aarch64 step, run in a scratch checkout, ships each bin but cybs as an AArch64 ELF
 # (it shipped cycc, cyrsign, cyrius-init and the cyriusly script: no `cyrius` CLI on an ARM install).
+# 6.8.5: its bin/cycc is src/main_aarch64_native.cyr's compiler, the one CI and the pi leg test and `cyrius self` builds.
 _chk_gate "$ROOT/tests/gates/toolchain/aarch64_tarball_ships_release_bins.sh"
 
 # 6.8.4 — the riscv64 Linux archive, from its one builder: it holds every [release] bin for riscv64, install.sh installs it
@@ -3170,7 +3171,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_includes_all_used.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cyrius_soak_describes_failures.sh"
 # 6.6.11 (B10: S2) — a named dep's THIN PROFILE of a package the consumer declares as a stdlib
 # leaf (bote → libro → sigil-mldsa) is neither vendored nor auto-included; the fold is the
-# package and the build succeeds on it alone. Exit 77 with no compiler, CLI or lib/sigil.cyr.
+# package and the build succeeds on it alone. 6.8.5: in every order of the tables, and by the unit in the test scope.
+# Exit 77 with no compiler, CLI or lib/sigil.cyr.
 _chk_gate "$ROOT/tests/gates/toolchain/deps_stdlib_profile_not_vendored.sh"
 # 6.6.11 (B10: K5/K8) — a distlib `.deps` sidecar is the UNION over every target, identical
 # whichever host / target env runs it, with a named owner rule for target-partial symbols.

@@ -75,6 +75,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
                     errs = errs + 1;
                 } elif (stdlib_dir != 0) {
                     _dep_note_nd_leaf(d + 4);
+                    _dep_list_note(pkg, d + 4);
                     if (_dep_copy_stdlib_recursive(stdlib_dir, d + 4, 1) == 1) { errs = errs + 1; }
                 }
             } else {
@@ -97,6 +98,15 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
     var _kf = _dep_keep_fold_over_profile(pkg, dst_full, wdst, submod);
     if (_kf < 0) { return errs + 1; }
     if (_kf == 1) { return errs; }
+    # 6.8.5: nor over a stdlib leaf this resolve copied, as a `modules` entry is refused there (named.cyr); the
+    # file is this dep's module in scope all the same (distlib verify). CHANGELOG [6.8.5]
+    var _cs = _dep_lib_dst_stem(dst_full);
+    if (_cs != 0 && _dep_stdlib_seen_has(_cs) == 1) {
+        _dep_refuse_stdlib_clobber(_cs, src, dst_full);
+        _dep_list_leaf(_cs);
+        vec_push(_dep_nd_modules, dst_full);
+        return errs;
+    }
     # v6.5.37 (A0) — refuse BEFORE the write. A symlinked destination must not be replaced
     # either: a rename over a link removes the link, but the guard exists so a vendoring
     # run cannot touch a shared target at all.
@@ -112,6 +122,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
     if (cr == 0 || cr == 2) {
         vec_push(_dep_includes, dst_full);
         vec_push(_dep_nd_modules, dst_full);   # 6.6.9: a named dep's module (distlib verify)
+        _dep_vend_add(pkg, dst_full, wdst, submod);
     } elif (cr == 1) {
         _ew("error: modular sub-module ");
         _ew_shown(pkg);

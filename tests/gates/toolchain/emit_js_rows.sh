@@ -281,7 +281,7 @@ for f in tests/fixtures/ts_emit/*.ts tests/fixtures/ts_emit/*.tsx; do
     if [ "$rc" = 0 ] && [ ! -s "$T/a.err" ] && cmp -s "tests/fixtures/ts_emit/$b.js" "$T/a.js"; then ok
     else bad "A $b: rc $rc, $(head -1 "$T/a.err")"; diff "tests/fixtures/ts_emit/$b.js" "$T/a.js" | head -6 | sed 's/^/      /'; fi
 done
-[ "$n" -ge 8 ] || bad "A: $n fixtures (floor 8)"
+[ "$n" -ge 9 ] || bad "A: $n fixtures (floor 9)"
 
 # ── B — refused: `label | source | the line on stderr between "error: --emit-js: " and "; nothing written"` ──
 _named() {   # _named LABEL 'source' 'line N: ...'

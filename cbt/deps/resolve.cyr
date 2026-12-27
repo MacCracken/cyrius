@@ -189,6 +189,7 @@ fn _deps_resolve(buf, n, cdir): i64 {
     # terminate naturally because re-encountered names are skipped.
     _dep_qi = 0;
     errors = errors + _deps_drain();
+    errors = errors + _dep_judge_vendored(0);   # 6.8.5: a fold a later table brought in
 
     # === Phase 4 (6.7.6, part T): the TEST SCOPE ===
     # After every production dependency, so a leaf or a dep both sides name is the production one.
@@ -204,6 +205,13 @@ fn _deps_resolve(buf, n, cdir): i64 {
 # copied at all). CHANGELOG [6.7.13]
 fn _deps_pass_reset(): i64 {
     _dep_includes = vec_new();
+    _dep_vend = vec_new();           # 6.8.5: the modules copied for named deps (_dep_judge_vendored)
+    _dep_stand = vec_new();          # 6.8.5: the leaves that stand in for a module (_dep_list_leaf)
+    _dep_stand_at = vec_new();
+    _dep_test_ahead = vec_new();
+    _dep_lists = vec_new();
+    _dep_lists_of = 0;
+    _dep_test_nd_leaves = 0;         # 6.8.5: the leaves the test scope's deps brought (_deps_test_scope)
     _dep_nd_modules = vec_new();     # 6.6.9: named-dep modules, for distlib's verify unit
     _dep_nd_leaves = vec_new();      # 6.6.9: stdlib leaves pulled for named deps (same)
     _dep_nd_stood_in = vec_new();    # 6.7.22: named deps a stdlib file stood in for (same)
@@ -687,20 +695,15 @@ fn _deps_test_scope(buf, n, dir0): i64 {
     var errs = 0;
     var leaves = _tc_resolve_leaves();
     if (leaves < 0) { return 1; }
+    var every = 0;                   # cyrius.cyml's own: every unit has them
     if (leaves != 0) {
         if (_dep_stdlib_seen == 0) { _dep_stdlib_seen_init(); }
-        var dir = _dep_find_stdlib_dir();
-        if (dir == 0) {
+        if (_dep_find_stdlib_dir() == 0) {
             _ew("error: cannot find cyrius stdlib (for [test] stdlib)\n");
             return 1;
         }
-        var i = 0;
-        while (i < vec_len(leaves)) {
-            var lf = vec_get(leaves, i);
-            if (_dep_copy_stdlib_recursive(dir, lf, 0) == 1) { errs = errs + 1; }
-            elif (_verbose == 1) { _ew("  stdlib (test): "); _ew_shown(lf); _ew("\n"); }
-            i = i + 1;
-        }
+        every = _tc_manifest_leaves();
+        errs = errs + _deps_test_leaves(every, 0);
     }
     # The project's `scope = "test"` deps and their own dependencies: their includes go to
     # `_dep_test_includes` (the test scope prepends them, `_tc_incs_for`), and none of them is a
@@ -709,6 +712,7 @@ fn _deps_test_scope(buf, n, dir0): i64 {
     var sv_ndm = _dep_nd_modules;
     var sv_ndl = _dep_nd_leaves;
     var sv_nds = _dep_nd_stood_in;
+    _dep_incs_under = _dep_includes;
     _dep_test_includes = vec_new();
     _dep_includes = _dep_test_includes;
     _dep_nd_modules = vec_new();
@@ -719,11 +723,34 @@ fn _deps_test_scope(buf, n, dir0): i64 {
     _dep_ctx_owner = 0;
     errs = errs + _process_named_deps(buf, n, dir0);
     errs = errs + _deps_drain();
+    errs = errs + _dep_judge_vendored(1);
+    _dep_test_nd_leaves = _dep_nd_leaves;
     _dep_test_pass = 0;
+    _dep_incs_under = 0;
     _dep_includes = sv_inc;
     _dep_nd_modules = sv_ndm;
     _dep_nd_leaves = sv_ndl;
     _dep_nd_stood_in = sv_nds;
+    # 6.8.5: a test.cyml's leaves, which only the units under it have, come after the test scope's deps, so that a
+    # dep's module is judged by the leaves every unit has: one dropped for a directory's leaf was missing in the others.
+    errs = errs + _deps_test_leaves(leaves, every);
+    errs = errs + _dep_judge_test_units();
+    return errs;
+}
+
+# The test leaves `leaves` (0 = none) but those in `had`, copied and not listed. The error count. CHANGELOG [6.8.5]
+fn _deps_test_leaves(leaves, had): i64 {
+    if (leaves == 0) { return 0; }
+    var errs = 0;
+    var dir = _dep_find_stdlib_dir();
+    var i = 0;
+    while (i < vec_len(leaves)) {
+        var lf = vec_get(leaves, i);
+        i = i + 1;
+        if (_dep_list_has(had, lf) == 1) { continue; }
+        if (_dep_copy_stdlib_recursive(dir, lf, 0) == 1) { errs = errs + 1; }
+        elif (_verbose == 1) { _ew("  stdlib (test): "); _ew_shown(lf); _ew("\n"); }
+    }
     return errs;
 }
 

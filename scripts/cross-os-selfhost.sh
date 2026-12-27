@@ -1186,8 +1186,9 @@ case "$HOST" in
     #
     # ⭐ v6.6.3 — this leg self-hosted src/main_aarch64.cyr ONLY: the CROSS source, an
     # x86-hosted compiler that happens to also build on ARM. The fork ARM users actually
-    # install is src/main_aarch64_native.cyr (build/cycc-native-aarch64), and it was never
-    # built or self-hosted here. That is the SAME SHAPE as the macOS rot this whole script
+    # install is src/main_aarch64_native.cyr (build/cycc-native-aarch64, and since 6.8.5 the
+    # release archive's bin/cycc), and it was never built or self-hosted here.
+    # That is the SAME SHAPE as the macOS rot this whole script
     # exists to prevent — a green cross-OS check that runs a compiler, just not the one that
     # ships. CI's aarch64-native job fixed precisely this at v6.0.68; the local gate was never
     # updated, so at 6.6.3 the full release gate passed GREEN on all four hosts while
@@ -1195,9 +1196,11 @@ case "$HOST" in
     # it: the shipped native source must self-host byte-identical on real ARM hardware too.
     cat src/main_aarch64.cyr | "$CO_TMP"/_co_l  > "$CO_TMP"/_co_x   && chmod +x "$CO_TMP"/_co_x
     cat src/main_aarch64.cyr | "$CO_TMP"/_co_x  > "$CO_TMP"/_co_a64 && chmod +x "$CO_TMP"/_co_a64
+    # The archive's bin/cycc, built as release.yml's aarch64 job builds it. CHANGELOG [6.8.5]
+    cat src/main_aarch64_native.cyr | "$CO_TMP"/_co_x > "$CO_TMP"/_co_nat && chmod +x "$CO_TMP"/_co_nat
     _co_reap_stale pi
     ssh $SSHO pi "rm -rf ~/$RD && mkdir ~/$RD"
-    scp -q $SSHO "$CO_TMP"/_co.tgz "$CO_TMP"/_co_a64 "$CO_TMP"/_co_cx.cyx "$CO_TMP"/_co_cx.cyr "$CO_TMP"/_co_cxt.cyx "$CO_TMP"/_co_cxh.cyx "pi:~/$RD/"
+    scp -q $SSHO "$CO_TMP"/_co.tgz "$CO_TMP"/_co_a64 "$CO_TMP"/_co_nat "$CO_TMP"/_co_cx.cyx "$CO_TMP"/_co_cx.cyr "$CO_TMP"/_co_cxt.cyx "$CO_TMP"/_co_cxh.cyx "pi:~/$RD/"
     # Self-host twice + cmp, then cx C: build a NATIVE aarch64 cxvm with r1 and
     # run the portable .cyx I/O fixture — proves ESYSXLAT translates the guest's
     # runtime syscall number (incl. open→openat AT_FDCWD shift). Must exit 42.
@@ -1219,6 +1222,18 @@ case "$HOST" in
       && ! grep -q "raw syscall" _cli.err \
       && printf "fn main(): i64 { return 0; }\nvar r = main();\nsyscall(60, r);\n" > _hello.cyr \
       && mkdir -p build && cp n1 build/cycc && CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native run _hello.cyr > _run.out 2>&1'
+    # 6.8.5 — `cyrius self` on the ARM hardware, as on rv. Then in a checkout as it comes, whose build/cycc is an x86_64
+    # program (its first 20 bytes stand for it): the verb refuses and prints the command that builds this machine's own.
+    # That command writes the bytes of the installed bin/cycc. Through 6.8.4 the archive held src/main_aarch64.cyr's
+    # compiler, and the command wrote another one. CHANGELOG [6.8.5]
+    ssh $SSHO pi "cd ~/$RD && "'CYRIUS_HOME=$PWD/_home CYRIUS_RESOLVED=1 ./cyrius_native self > _self.out 2>&1 \
+      && grep -qxF "  PASS: cycc==cycc byte-identical" _self.out \
+      && mkdir -p _own/bin && mv _co_nat _own/bin/cycc && mv build/cycc _n1 \
+      && printf "\177ELF\2\1\1\0\0\0\0\0\0\0\0\0\2\0\076\0" > build/cycc \
+      && (_s=0; CYRIUS_HOME=$PWD/_own CYRIUS_RESOLVED=1 ./cyrius_native self > _own.out 2>&1 || _s=$?; [ $_s -eq 1 ]) \
+      && mv _n1 build/cycc && grep "/_own/bin/cycc\" < src/main_[a-z0-9_]*\.cyr > cycc\.new\$" _own.out > _own.sh \
+      && sh _own.sh && cmp cycc.new _own/bin/cycc' \
+      || { echo "SELF_FAIL: pi — cyrius self did not pass, or the command it prints does not write the installed bin/cycc (~/$RD/_self.out, _own.out, _own.sh, cycc.new). NOT SELFHOST_OK."; exit 1; }
     # 6.7.20 — `cyrius capacity` and the padded CYRIUS_TEST_TIMEOUT on the ARM hardware, as on ecb:
     # the aarch64 compilers printed no CYRIUS_STATS=1 meter either.
     ssh $SSHO pi "cd ~/$RD && "'D=$PWD && mkdir -p "_cap h/bin" _capp && cp n1 "_cap h/bin/cycc" && cp n1 "_cap h/bin/cycc_aarch64" \
@@ -1275,7 +1290,7 @@ case "$HOST" in
            && $c < _fm.cyr > _fk0 2> /dev/null && [ -s _fk0 ] \
            && env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 $c < _fm.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1 || exit 1; \
          done \
-      && W="error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)" \
+      && W="error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc on an Apple Silicon Mac, or cycc_aarch64 on x86_64 Linux)" \
       && _fk ./n1 CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1' \
       || { echo "FMT_FAIL: pi — an x86-only format knob was not refused before the compile by the native compiler n1 or by r1 (rc 1, no output, only its line), or the knobs at =0 changed the image (~/$RD/_fk.err, _fk.out, _fk0, _fk1)"; exit 1; }
     # 6.7.21 (a44) — the native cycc_cx (built above from src/main_cx.cyr) reads the output knobs from its own

@@ -204,8 +204,11 @@ jobs:
           chmod +x build/cycc
           # Step 1: x86 cycc → cross-compiler (x86 binary that emits aarch64)
           cat src/main_aarch64.cyr | ./build/cycc > /tmp/cc5_cross && chmod +x /tmp/cc5_cross
-          # Step 2: cross-compiler → native aarch64 binary
-          cat src/main_aarch64.cyr | /tmp/cc5_cross > ./build/cycc_aarch64 && chmod +x ./build/cycc_aarch64
+          # Step 2: cross-compiler → native aarch64 binary, the archive's bin/cycc. Its source is the one that CI's
+          # aarch64-native job and the pi leg test, that `cyrius self` and bootstrap.sh name on this machine, and that
+          # build/cycc-native-aarch64 is. Through 6.8.4 it was src/main_aarch64.cyr, the cross-compiler's own.
+          # tests/gates/toolchain/self_host_src_per_target.sh compares them. CHANGELOG [6.8.5]
+          cat src/main_aarch64_native.cyr | /tmp/cc5_cross > ./build/cycc_aarch64 && chmod +x ./build/cycc_aarch64
           echo "cycc_aarch64: $(wc -c < ./build/cycc_aarch64) bytes"
           # Verify architecture
           file ./build/cycc_aarch64 | grep -q "ARM aarch64" || { echo "ERROR: not aarch64"; file ./build/cycc_aarch64; exit 1; }
@@ -213,10 +216,8 @@ jobs:
           echo "var x = 42;" | /tmp/cc5_cross > /tmp/a64_test && chmod +x /tmp/a64_test
           result=$(timeout 5 qemu-aarch64 /tmp/a64_test; echo $?)
           test "$result" = "42" && echo "PASS: cross-compiler output works under qemu"
-          # NOTE: native compiler smoke test skipped — self-hosted aarch64 binary
-          # generates code with a subtle codegen difference under QEMU.
-          # Cross-compiler is the shipped artifact for x86 hosts.
-          # Native binary tested on real ARM hardware (agnosarm).
+          # The native compiler builds every tool of the package step below, under qemu. CI's aarch64-native job, which this
+          # release waits for, runs it on real ARM: self-host, the consumer flow and the whole corpus.
 
       - name: Package aarch64 tarball
         run: |

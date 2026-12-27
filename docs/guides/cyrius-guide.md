@@ -8384,6 +8384,34 @@ was silently dropped and a transitive declaration of the same name resolved in i
 `[deps.NAME]` whose NAME contains `/` or `..` is refused — it would make the clone directory a
 path outside the dep cache.
 
+**A fold wins over a thin profile of the same package.** `[deps.sigil] modules = ["dist/sigil-mldsa.cyr"]`
+pins a part of a package the stdlib ships whole. When a resolve also brings the leaf `sigil` in, from
+`[deps] stdlib`, a dependency's `.deps` file, a `requires`, or another leaf's own `include`, the fold
+`lib/sigil.cyr` is the package: the profile (a `dist/<name>-*.cyr`, a `src/` file, a `modular`
+sub-module) is not vendored, and `note: [deps.sigil] dist/sigil-mldsa.cyr not vendored — 'sigil' is a
+stdlib leaf here, and its fold lib/sigil.cyr is the package` says so. The order of the tables does not
+matter (6.8.5): the modules are judged when every table is read, and the fold then takes the place of the
+profile among the includes. Through 6.8.4 a profile whose table came before the one that brought the fold
+stayed, both were compiled, and the build failed or warned `duplicate fn`. A `lib/` an older version left
+with both loses the profile at the next resolve. The fold is in the compile on every target, also where the
+leaf that brought it includes it under an `#if` this target does not take: it then stands ahead of that leaf,
+with the leaves it needs. A leaf's piece for one target (`thread_win`) is not: `thread` includes it where it
+belongs.
+
+The test scope has the same rule, by the compile (6.8.5; through 6.8.4 such a test compiled both). A leaf of
+`[test] stdlib`, of a `test.cyml`, or one a `scope = "test"` dependency brings is in some tests and not in
+`cyrius build`. Those tests get the fold in the profile's place, every other compile keeps the profile, `lib/`
+and `cyrius.lock` hold both, and `note: [deps.sigil] dist/sigil-mldsa.cyr is left out of the tests that compile
+with the stdlib's lib/sigil.cyr …` says so. The tests then run on another copy of the package than the build:
+name the leaf in `[deps] stdlib` to have the fold in both.
+
+A table that pins the whole bundle (`dist/sigil.cyr`, vendored as `lib/sigil.cyr`) beside the leaf of that
+name gets the stdlib's file too: one name, one file. With the leaf first `cyrius deps` warns `refusing to
+overwrite stdlib leaf 'sigil'`; with the table first it says (6.8.5; nothing through 6.8.4) `note:
+[deps.sigil] dist/sigil.cyr replaced — 'sigil' is a stdlib leaf here, and lib/sigil.cyr is the stdlib's
+file, with other bytes`, or nothing when the bytes are the same. Either way it takes the place the table had, with the
+leaves it needs ahead of it.
+
 **`cyrius.lock` is a contract, not a cache (v6.6.4).** The resolver writes `cyrius.lock`:
 one `commit	…` line per git dep (a repointed tag is refused against it), one
 `<sha256>  lib/<file>` line per vendored file (sorted), and a `cyrius	<pin>` trailer naming
@@ -9255,6 +9283,17 @@ compile src/kernel.cyr -> build/kernel [x86_64] OK (664 bytes)
 Through 6.8.3 that line was worked out from cyrius.cyml alone, so it was wrong when the base came from the shell's
 `CYRIUS_KERNEL_BASE`, when the compiler did not take the base (`"0X200000"`), and with `--pie`.
 
+The base is a string, `0x` and hex digits: `base = "0x200000"`. The compiler itself reads it in `CYRIUS_KERNEL_BASE`. One it
+cannot read is refused on x86_64, aarch64 and riscv64 alike, and no image is written (6.8.5): a decimal number, `0X`, any other
+text, 0, a number of more than 64 bits. Through 6.8.4 x86_64 and aarch64 linked such a kernel at the default, and all three took
+the low 64 bits of a longer number, without a word:
+
+```text
+error: CYRIUS_KERNEL_BASE=40300000 (`[sections] base`) is no load address for a kernel image: write a 64-bit hex number above 0, as 0x80200000
+```
+
+With no base, or an empty one, the default holds: `0x100000` on x86_64, `0x40000000` on aarch64, `0x80200000` on riscv64.
+
 ### A riscv64 kernel image (6.8.4)
 
 ```sh
@@ -9273,7 +9312,7 @@ the header's first word jumps over the rest. The ELF has that image as its one s
 aarch64 kernel image has no such form: that knob leaves it the ELF it is. No address in the riscv64 image's code is
 absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base
 (`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF tells its loader. It is `0x80200000` when nothing sets
-it: there QEMU's firmware starts a program. A base that is no multiple of 4096 above 0 is refused:
+it: there QEMU's firmware starts a program. Here the base starts a page too; one that is no multiple of 4096 is refused:
 
 ```text
 error: CYRIUS_KERNEL_BASE=0x80200100 (`[sections] base`) is no load address for a riscv64 kernel image: write a multiple of 4096 above 0, as 0x80200000
@@ -12656,8 +12695,10 @@ error: CYRIUS_MACHO=1 requires the x86_64 backend; this is the arm64 macOS cycc 
 ```
 
 Through 6.7.20 each read none of them and wrote its plain aarch64 image (an ELF, or the arm64
-Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format (the native
-aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter); any `=0` names no
+Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format; the native
+aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter. That compiler is the
+`cycc` of an aarch64 Linux install since 6.8.5. Through 6.8.4 the release held `cycc_aarch64`'s own
+source built for ARM, which wrote the Mach-O: build one on x86_64 Linux or on a Mac. Any `=0` names no
 format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI never sets these
 (it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
 its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
@@ -14670,6 +14711,12 @@ quoted). `{expr}` values inlined, spreads
 (`{...obj}`) passed through; an attribute's value may be an element (`icon=<b />`). `{expr}` children
 inlined, `{...list}` spread. Self-closing handled.
 
+A fragment is a call whose tag and props are null: `<>a<b/></>` is `h(null, null, "a", h("b", null))`. With the
+built-in `h` that is a `DocumentFragment` (since 6.8.5): its children, and no element around them. Appended, it
+moves its children into the parent and is empty then, so a second append adds nothing; and it has no `remove()`,
+`replaceWith()` or `setAttribute()`. A page that wants to move or take out what it shows writes an element there.
+Before 6.8.5 a fragment was an element named `<null>`, which stood between `ul` and `li`. See CHANGELOG [6.8.5].
+
 Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
 
 | Source | Child |
@@ -14694,7 +14741,7 @@ brings the runtime):
 ```javascript
 function h(t, p, ...c) {
   if (typeof t === "function") return t(Object.assign({}, p, { children: c }));
-  const e = document.createElement(t);
+  const e = t === null ? document.createDocumentFragment() : document.createElement(t);
   for (const k in (p || {})) {
     const v = p[k];
     if (k === "className") e.className = v;

@@ -72,6 +72,16 @@
 # mutant: call_in_comment cbt/commands/self.cyr cmd_self "var self_src = _self_host_src();" => "var self_src = \"src/main.cyr\";   # was _self_host_src()" -> "axis5: cmd_self does not call _self_host_src()"
 # mutant: call_in_string cbt/commands/soak_smoke.cyr cmd_soak "var soak_src = _self_host_src();" => "var soak_src = \"src/main.cyr\"; _ow(\"# the fork _self_host_src() names\\n\");" -> "axis5: cmd_soak does not call _self_host_src()"
 # mutant: gate_fork programs/checks/selfhost.cyr _self_host_gate "_root_path(\"src/main.cyr\")" => "_root_path(\"src/main_aarch64_native.cyr\")" -> "axis6: programs/checks/selfhost.cyr _self_host_gate self-hosts from"
+# AXIS 4 READS FOUR PLACES FOR AARCH64 LINUX (6.8.5): release.yml's job (the archive's bin/cycc), `cyrius pulsar` (the
+# tracked binary), CI's native job and the pi leg (what they test). The row was compared with `cyrius pulsar` alone, and the
+# archive held src/main_aarch64.cyr's compiler while the other places tested src/main_aarch64_native.cyr's as the one that
+# ships. CHANGELOG [6.8.5]
+# mutant: archive_cross_fork .github/workflows/release.yml - "cat src/main_aarch64_native.cyr | /tmp/cc5_cross" => "cat src/main_aarch64.cyr | /tmp/cc5_cross" -> "and 'src/main_aarch64.cyr' is what .github/workflows/release.yml"
+# mutant: ci_stages_cross_fork .github/workflows/ci.yml - "cat src/main_aarch64_native.cyr | ./build/cycc_aarch64 >" => "cat src/main_aarch64.cyr | ./build/cycc_aarch64 >" -> ".github/workflows/ci.yml (its aarch64 jobs) names more than one fork"
+# mutant: ci_tests_cross_fork .github/workflows/ci.yml - "cat src/main_aarch64_native.cyr | ./cycc_native_a64 > r1" => "cat src/main_aarch64.cyr | ./cycc_native_a64 > r1" -> ".github/workflows/ci.yml (its aarch64 jobs) names more than one fork"
+# mutant: pi_tests_cross_fork scripts/cross-os-selfhost.sh - "cat src/main_aarch64_native.cyr | ./_co_a64 > n1" => "cat src/main_aarch64.cyr | ./_co_a64 > n1" -> "scripts/cross-os-selfhost.sh (its pi leg) names more than one fork"
+# mutant: pi_installs_cross_fork scripts/cross-os-selfhost.sh - "cat src/main_aarch64_native.cyr | \"$CO_TMP\"/_co_x" => "cat src/main_aarch64.cyr | \"$CO_TMP\"/_co_x" -> "scripts/cross-os-selfhost.sh (its pi leg) names more than one fork"
+# mutant: pulsar_cross_fork cbt/pulsar.cyr cmd_pulsar "\"src/main_aarch64_native.cyr\", \"build/cycc-native-aarch64\"" => "\"src/main_aarch64.cyr\", \"build/cycc-native-aarch64\"" -> "and 'src/main_aarch64.cyr' is what cbt/pulsar.cyr"
 # AXIS 8 (6.8.4): bootstrap/bootstrap.sh, where the seed cannot start, names the source the installed compiler builds this
 # checkout's from. That is the same mapping by the machine's name, so it is compared with the answers of axis 2.
 # mutant: boot_cross_fork bootstrap/bootstrap.sh - "_own=src/main_aarch64_native.cyr" => "_own=src/main_aarch64.cyr" -> "axis8: Linux aarch64"
@@ -209,26 +219,35 @@ expect_from() {   # <file> <anchor-regex> -> every distinct src/main*.cyr on the
   # distinct fork across the matches is reported as ambiguous rather than silently
   # resolved, because picking one would make the expected side a guess.
   _f=$1; _a=$2
-  grep -E "$_a" "$_f" 2>/dev/null | grep -oE 'src/main[A-Za-z0-9_]*\.cyr' | sort -u | tr '\n' ' ' || true
+  grep -vE '^[[:space:]]*#' "$_f" 2>/dev/null | grep -E "$_a" | grep -oE 'src/main[A-Za-z0-9_]*\.cyr' | sort -u | tr '\n' ' ' || true
 }
 check_row() {     # <label> <expected-source-file> <expected-one-fork>
   _lab=$1; _src=$2; _exp=$3
   _exp=$(printf '%s' "$_exp" | sed 's/ *$//')
   case "$_exp" in
-    "")   echo "FAIL axis4: $_lab — no src/main*.cyr found in $_src; the shipping recipe moved or was reworded"; fail=1; return ;;
-    *" "*) echo "FAIL axis4: $_lab — $_src names more than one fork ($_exp); anchor is ambiguous"; fail=1; return ;;
+    "")   echo "FAIL axis4: $_lab — no src/main*.cyr found in $_src; the recipe moved or was reworded"; fail=1; return ;;
+    *" "*) echo "FAIL axis4: $_lab — $_src names more than one fork ($_exp): two sources, or the anchor is ambiguous"; fail=1; return ;;
   esac
   [ -f "$_exp" ] || { echo "FAIL axis4: $_lab — $_src names '$_exp', which does not exist"; fail=1; return; }
   _got=$(awk -v l="$_lab" '$1==l{print $2}' "$D/answers" || true)
   if [ "$_got" != "$_exp" ]; then
-    echo "FAIL axis4: $_lab self-hosts from '$_got' but ships '$_exp' (per $_src)"
+    echo "FAIL axis4: $_lab self-hosts from '$_got', and '$_exp' is what $_src builds"
     fail=1
   else
     note "$(printf '%-14s -> %-32s (agrees with %s)' "$_lab" "$_got" "$_src")"
   fi
 }
 check_row linux-x86     scripts/install.sh                     "$(expect_from scripts/install.sh 'src/main.*\$_sh1')"
-check_row linux-aarch64 cbt/pulsar.cyr                         "$(expect_from cbt/pulsar.cyr 'build/cycc-native-aarch64')"
+# aarch64 Linux: what the archive's bin/cycc is built from, then what the tracked binary is, and what CI's native job and
+# the pi leg test. release.yml writes a file of the same name in its x86_64 job, so only the job is read.
+_part() { awk -v b="$2" -v e="$3" 'f && $0 ~ e { exit } $0 ~ b { f = 1; next } f' "$1"; }   # _part <file> <first line> <the line after it>
+_part .github/workflows/release.yml '^  build-aarch64:' '^  [a-z0-9-]+:' > "$D/a64_release"
+{ _part .github/workflows/ci.yml '^  aarch64:' '^  [a-z0-9-]+:'; _part .github/workflows/ci.yml '^  aarch64-native:' '^  [a-z0-9-]+:'; } > "$D/a64_ci"
+_part scripts/cross-os-selfhost.sh '^  pi[)]$' '^    ;;$' > "$D/a64_pi"
+check_row linux-aarch64 .github/workflows/release.yml            "$(expect_from "$D/a64_release" '> \./build/cycc_aarch64( |$)')"
+check_row linux-aarch64 cbt/pulsar.cyr                           "$(expect_from cbt/pulsar.cyr 'build/cycc-native-aarch64')"
+check_row linux-aarch64 ".github/workflows/ci.yml (its aarch64 jobs)" "$(expect_from "$D/a64_ci" 'cycc_native_a64( |$)|\./r1 > r2')"
+check_row linux-aarch64 "scripts/cross-os-selfhost.sh (its pi leg)"   "$(expect_from "$D/a64_pi" '> (n[12]|"\$CO_TMP"/_co_nat)( |$)')"
 check_row linux-riscv64 scripts/build-linux-riscv64-tarball.sh "$(expect_from scripts/build-linux-riscv64-tarball.sh 'bin/cycc"')"
 check_row macos-arm64   scripts/build-macos-arm64-tarball.sh   "$(expect_from scripts/build-macos-arm64-tarball.sh 'bin/cycc"')"
 check_row macos-x86     scripts/build-macos-x86-tarball.sh     "$(expect_from scripts/build-macos-x86-tarball.sh 'bin/cycc"')"
