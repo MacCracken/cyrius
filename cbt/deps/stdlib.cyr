@@ -891,11 +891,35 @@ fn _dep_judge_test_units(): i64 {
     return 0;
 }
 
+# The lists of leaves the test units had so far, and what `_dep_test_unit_incs` answered for each (_deps_pass_reset).
+# One directory's units have one list, and nothing the placing allocates is given back: a unit kept 5.9 MB with the
+# leaves of lib/sandhi.cyr. CHANGELOG [6.8.5]
+var _dep_unit_ls = 0;
+var _dep_unit_all = 0;
+
+# The index of the list `ls` among those, or -1.
+fn _dep_unit_index(ls): i64 {
+    var i = 0;
+    while (i < vec_len(_dep_unit_ls)) {
+        var had = vec_get(_dep_unit_ls, i);
+        var k = 0;
+        if (vec_len(had) != vec_len(ls)) { k = 0 - 1; }
+        while (k >= 0 && k < vec_len(ls)) {
+            if (streq(vec_get(had, k), vec_get(ls, k)) == 1) { k = k + 1; } else { k = 0 - 1; }
+        }
+        if (k >= 0) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
 # The whole include list of a test unit whose own leaves are `ls`: [deps]' and then `tests`, with each marked module
 # whose fold the unit brings left out for the fold, and the leaves of `_dep_test_ahead` in their places. 0 when there is
 # neither, and the two lists stand. CHANGELOG [6.8.5]
 fn _dep_test_unit_incs(ls, tests): i64 {
     if (_dep_vend == 0 || _dep_leaf_none() == 1) { return 0; }
+    var had = _dep_unit_index(ls);
+    if (had >= 0) { return vec_get(_dep_unit_all, had); }
     var all = 0;
     var have = 0;
     var root = _dep_find_stdlib_dir();
@@ -927,6 +951,8 @@ fn _dep_test_unit_incs(ls, tests): i64 {
         _dep_incs_place(root, owner, all, 0, at);
     }
     _dep_lists = lists;
+    vec_push(_dep_unit_ls, ls);
+    vec_push(_dep_unit_all, all);
     return all;
 }
 

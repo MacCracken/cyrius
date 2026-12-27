@@ -57,6 +57,7 @@
 #      compiles only: those get the fold in the profile's place, every other keeps the profile, and lib/ holds both. A
 #      test-scope profile gives way whole to a leaf every test has, and stays for the tests a test.cyml's leaf misses.
 #      The tests alone put a fold ahead of a leaf of [deps] that takes it in on some targets: the build has it inside.
+#      The units of one directory have one list, which is made once.
 # MUTATION (6.8.5, programs/dev/mutate.cyr runs these): nothing judged again; a `modules` file, or a `modular` one, not
 # recorded; the stdlib's second file dropped from the includes with the dep's; one pass, not from the start again; the
 # place of a leaf that stands in: the end, not the module's; moved though the compile has it; behind a leaf that takes
@@ -67,8 +68,9 @@
 # for the stdlib's by its name; a leaf in the compile on another target taken for one that is in this; the dep's entry
 # kept, or the leaf's own not made; axis 8's note not said, or said of the same bytes, or the same bytes left in place;
 # the leaf a refused or a replaced bundle stands for not listed; axis 9's units not judged, the test scope's own modules
-# not judged again, a test.cyml's leaf taken for every test's, the unit's own list not read, a fold that a leaf of
-# [deps] takes in listed behind it; the snapshot asked for where no leaf is used.
+# not judged again, a test.cyml's leaf taken for every test's, the unit's own list not read, that list made anew for
+# each unit, or another directory's taken for it, a fold that a leaf of [deps] takes in listed behind it; the snapshot
+# asked for where no leaf is used.
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored(0);" => "_dep_stand_settle(_dep_find_stdlib_dir(), 0 - 1);" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
@@ -106,8 +108,10 @@
 # mutant: directory_for_all cbt/deps/resolve.cyr _deps_test_scope "every = _tc_manifest_leaves();" => "every = leaves;" -> "test scope, a test.cyml's leaf and a test-scope profile"
 # mutant: every_unit cbt/deps/stdlib.cyr _dep_test_unit_incs "        if (owner == 0) { continue; }\n" => "        if (owner == 0) { owner = load64(r + _VD_DEP); }\n" -> "test scope, a test.cyml's leaf: the tests elsewhere keep the profile"
 # mutant: unit_list_unread cbt/deps/stdlib.cyr _dep_test_unit_incs "    vec_push(_dep_lists, ls);\n" => "" -> "test scope, [test] stdlib brings the fold"
+# mutant: list_made_anew cbt/deps/stdlib.cyr _dep_test_unit_incs "if (had >= 0) { return vec_get(_dep_unit_all, had); }" => "" -> "test scope, one list for the units of a directory"
+# mutant: any_list_taken cbt/deps/stdlib.cyr _dep_unit_index "if (vec_len(had) != vec_len(ls)) { k = 0 - 1; }" => "if (vec_len(had) != vec_len(ls)) { return i; }" -> "test scope, a test.cyml's leaf: the tests elsewhere keep the profile"
 # mutant: behind_the_builds_leaf cbt/deps/stdlib.cyr _dep_incs_ahead "vec_push(_dep_test_ahead, leaf);" => "vec_push(v, _cyr_path(\"lib\", leaf));" -> "test scope, a leaf of [deps] includes the fold on this target and uses it, a test-scope profile"
-# Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage).
+# Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage), or not all of it (no /proc for axis 9's memory).
 # PREMISE (6.7.21, test-suite pass B): axis 2's program exits 42 on the fold's sha256_bsig0 (it
 # exited 0) and must be a non-empty ELF: a compiler that accepted everything and emitted NOTHING
 # passed (the CLI wrote an empty app, which ran as an empty shell script and exited 0). MUTATION
@@ -123,7 +127,7 @@ VER=$(cat "$ROOT/VERSION")
 [ -f "$ROOT/lib/sigil.cyr" ] || { echo "SKIP: deps_stdlib_profile_not_vendored: no lib/sigil.cyr in the tree"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: deps_stdlib_profile_not_vendored: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-fails=0
+fails=0; skipped=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }
 
@@ -614,6 +618,36 @@ OT=$(bare9 test) || why="$why cyrius test failed: $(echo "$OT" | grep -m1 -E 'er
 echo "$OT" | grep -q '^1 passed, 0 failed$' || why="$why not 1 test passed;"
 ! echo "$OD$OB$OT" | grep -q 'is not installed at' || why="$why the snapshot was asked for;"
 [ -z "$why" ] && ok "test scope, a project with no leaf, and no snapshot of its pin" || bad "test scope, a project with no leaf, and no snapshot of its pin:$why"
+# The units of one directory have one list: it is made once, not for each unit (the CLI gives no memory back). The most
+# memory the CLI itself holds (VmHWM, sampled) in a run of 42 tests, less that in a run of 2, with 24 leaves ahead
+# of the fold in [test] stdlib, each of which includes the one before: 2 MB, and 260 MB when each unit's list was made anew.
+if [ -r /proc/self/status ]; then
+    DL=""; p=zneed; i=0
+    while [ "$i" -lt 24 ]; do
+        i=$((i + 1)); printf 'include "lib/%s.cyr"\nfn zq%s_id(x): i64 { return x; }\n' "$p" "$i" > "$HL/zq$i.cyr"
+        p=zq$i; DL="$DL, \"$p\""
+    done
+    cons9 "$MINI$NL$MID$NL$(leaf9 zfold)" 11; sed -i "s/^stdlib = \[\"zneed\"/stdlib = [\"zneed\"$DL/" "$C7/cyrius.cyml"
+    grep -q '"zq24", "zfold"\]' "$C7/cyrius.cyml" || bad "test scope, premise: the 24 leaves are not in the manifest"
+    run7 deps > /dev/null || bad "test scope, premise: deps with 24 leaves failed"
+    peak9() {  # peak9 <n>: into $most, KB with n tests (tests/f/f.tcyr and copies of it)
+        i=1; while [ "$i" -lt "$1" ]; do i=$((i + 1)); cp "$C7/tests/f/f.tcyr" "$C7/tests/f/f$i.tcyr"; done
+        ( cd "$C7" && exec env CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$CLI" test > "$W/peak9" 2>&1 ) &
+        P9=$!; most=0
+        while kill -0 "$P9" 2>/dev/null; do
+            now=$(awk '$1 == "VmHWM:" { print $2 }' "/proc/$P9/status" 2>/dev/null || true)
+            [ "${now:-0}" -le "$most" ] || most=$now
+            sleep 0.02
+        done
+        wait "$P9" || bad "test scope, premise: $1 tests failed: $(tail -1 "$W/peak9")"
+        grep -q "^$1 passed, 0 failed\$" "$W/peak9" || bad "test scope, premise: not $1 tests passed"
+    }
+    peak9 2; few=$most; peak9 42; grew=$((most - few))
+    [ "$few" -gt 0 ] || bad "test scope, premise: no memory was read from /proc/<pid>/status"
+    echo "    the CLI's memory: $few KB with 2 tests, $most KB with 42"
+    [ "$grew" -lt 16384 ] && ok "test scope, one list for the units of a directory" \
+        || bad "test scope, one list for the units of a directory: 40 more tests took $grew KB more, want below 16384"
+else echo "  SKIP: test scope, one list for the units of a directory: no /proc/self/status here"; skipped=1; fi
 # bayan's second file: the leaf `bayan` in the tests alone, over a profile the build keeps (it answers -7)
 cons9 "$(printf '\n[deps.bayan]\npath = "%s"\nmodules = ["src/pdf.cyr"]\n' "$W/bayan")$NL"'[test]
 stdlib = ["alloc", "string", "bayan"]' 0
@@ -629,6 +663,10 @@ OT=$(run7 test) || why="$why cyrius test failed: $(echo "$OT" | grep -m1 -E '^er
 [ -z "$why" ] && ok "test scope, the leaf bayan in the tests alone: they get the stdlib's lib/bayan-pdf.cyr, the build keeps the dep's" || bad "test scope, the leaf bayan in the tests alone:$why"
 
 echo ""
+if [ "$fails" = 0 ] && [ "$skipped" = 1 ]; then
+    echo "SKIP: deps_stdlib_profile_not_vendored — the row named above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"
+    exit 77
+fi
 if [ "$fails" = "0" ]; then
     echo "PASS: deps_stdlib_profile_not_vendored — a thin profile of a stdlib leaf is neither vendored nor included and the fold builds alone; bayan's second file, lib/bayan-pdf.cyr, is the stdlib's own copy in every shape; the order of the tables does not decide; a bundle the stdlib's file replaces is said; and a test that brings the fold compiles with it alone"
     exit 0
