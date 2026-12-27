@@ -511,14 +511,11 @@ jobs:
           test $fail -eq 0
       - name: Stage native aarch64 cycc + source for native self-host
         run: |
-          # v6.0.68: build the SHIPPED native compiler — the one install.sh /
-          # pulsar put on real ARM hardware — which is main_aarch64_NATIVE.cyr
-          # piped through the cross (cycc_aarch64), NOT main_aarch64.cyr. The old
-          # gate built cycc_a64 from main_aarch64.cyr (the cross source), so it
-          # self-hosted+funcgated a binary NOBODY SHIPS: when main_aarch64_native.cyr
-          # silently lacked the v5.9.37 auto-call-main port, the gate stayed green
-          # while every `cyrius build` on real ARM exited 0 (the placebo-gate /
-          # "found by ports" pattern). Test what ships. See CHANGELOG [6.0.68].
+          # v6.0.68: build the SHIPPED native compiler, main_aarch64_NATIVE.cyr piped through the cross (cycc_aarch64),
+          # NOT main_aarch64.cyr, the cross source. release.yml builds the aarch64 archive's bin/cycc the same way since
+          # 6.8.5. The old gate built cycc_a64 from the cross source: when main_aarch64_native.cyr silently lacked the
+          # v5.9.37 auto-call-main port, it stayed green while every `cyrius build` on real ARM exited 0 (the
+          # placebo-gate / "found by ports" pattern). Test what ships. See CHANGELOG [6.0.68], [6.8.5].
           mkdir -p /tmp/a64_out
           cat src/main_aarch64_native.cyr | ./build/cycc_aarch64 > /tmp/a64_out/cycc_native_a64 && chmod +x /tmp/a64_out/cycc_native_a64
           file /tmp/a64_out/cycc_native_a64 | grep -q "ARM aarch64" || { echo "ERROR: cycc_native_a64 not aarch64 ELF"; exit 1; }

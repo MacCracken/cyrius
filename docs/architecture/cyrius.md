@@ -139,7 +139,7 @@ shared code is never re-forked into a driver.
 |------|------------|
 | `src/main.cyr` | `cycc`, the x86_64 compiler — ELF by default, x86_64 Mach-O under `CYRIUS_MACHO=1`, PE32+ under `CYRIUS_TARGET_WIN=1`, and the TypeScript front end; the binary the self-host fixpoint and the seed derive are about |
 | `src/main_aarch64.cyr` | The aarch64 cross compiler, `cycc_aarch64` (an x86_64 binary that emits aarch64 ELF) |
-| `src/main_aarch64_native.cyr` | The native aarch64 compiler, `cycc-native-aarch64` (built by `cycc_aarch64`; runs on ARM) |
+| `src/main_aarch64_native.cyr` | The native aarch64 compiler, `cycc-native-aarch64` (built by `cycc_aarch64`; runs on ARM, where the release installs it as `cycc`) |
 | `src/main_aarch64_macho.cyr` / `src/main_x86_macho.cyr` | The compilers that run on macOS — arm64 (built by `cycc_aarch64` with `CYRIUS_MACHO_ARM=1`) and x86_64 (built by `cycc` with `CYRIUS_MACHO=1`) |
 | `src/main_win.cyr` | `cycc_win`, the compiler that runs on Windows (built by `cycc` with `CYRIUS_TARGET_WIN=1`) |
 | `src/main_riscv64.cyr` | The riscv64 Linux compiler, `cycc_riscv64` (RV64GC, the double-float ABI) — one driver for both hosts: built by `cycc` it is the cross compiler, and compiled by that one it runs on riscv64. The x86_64 Linux release has the cross compiler since 6.8.2, and the riscv64 one the native compiler since 6.8.4 |

@@ -12649,8 +12649,10 @@ error: CYRIUS_MACHO=1 requires the x86_64 backend; this is the arm64 macOS cycc 
 ```
 
 Through 6.7.20 each read none of them and wrote its plain aarch64 image (an ELF, or the arm64
-Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format (the native
-aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter); any `=0` names no
+Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format; the native
+aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter. That compiler is the
+`cycc` of an aarch64 Linux install since 6.8.5. Through 6.8.4 the release held `cycc_aarch64`'s own
+source built for ARM, which wrote the Mach-O: build one on x86_64 Linux or on a Mac. Any `=0` names no
 format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI never sets these
 (it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
 its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
