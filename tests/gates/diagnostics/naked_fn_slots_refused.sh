@@ -26,6 +26,7 @@
 # mutant: said_once_for_all src/frontend/parse/fn/naked.cyr _nk_tok "if (t == 5) { _nk_said = 0; return 0; }" => "" -> "T two-statements"
 # mutant: block_is_one src/frontend/parse/expr/closure.cyr _cl_prescan_nested "    _nk_said = 0;   # 6.8.5" => "    # 6.8.5" -> "T if"
 # mutant: slot_beside_the_var src/frontend/parse/fn/naked.cyr _nk_slot "if (_nk_told(S, k) == 1) { return 0; }" => "" -> "T var"
+# mutant: warning_is_a_report src/frontend/parse/fn/naked.cyr _nk_told "    if (_had_error == 0) { return 0; }\n" => "" -> "T switch-beside-a-warning"
 # mutant: closure_block_unread src/frontend/parse/fn/naked.cyr _nk_told "if (p != 35 && p != 54) { return 0; }" => "return 0;" -> "T closure-block"
 # mutant: slot_in_a_defer src/frontend/parse/fn/naked.cyr _nk_slot " || _in_defer == 1" => "" -> "T defer"
 # mutant: nested_fn_slots src/frontend/parse/state.cyr _fnst_save "    _nk_ti = 0;\n" => "" -> "T ok-naked-instance"
@@ -156,7 +157,10 @@ switch-in-an-if|s||if (g == 1) { ^switch (g) { case 1: g = 2; } }
 switch-var|s v||^switch (g) { case 1: ^var t = 1; }
 range|s||^for i in 0..3 { g = i; }
 match|s||^match g { RED => { g = 1; } GREEN => { g = 2; } }
+switch-beside-a-warning|s||^switch (ga[9]) { case 1: g = 2; }
+range-beside-a-warning|s||^for i in 0..ga[9] { g = i; }
 call-pair|s||^g = mk2(3).a;
+pair-beside-a-warning|s||^g = ga[9] + mk2(3).a;
 call-struct|s||^g3 = mk3(1);
 call-struct-argument|s||^g = take3(mk3(1));
 call-vector-argument|s||^g = lane(vmk(1));
@@ -233,7 +237,7 @@ while IFS='|' read -r row said params body; do
         taken "T $row" "$CX"
     fi
 done < "$T/rows"
-[ "$nrow" -ge 72 ] || bad "T: $nrow rows were read (floor 72)"
+[ "$nrow" -ge 75 ] || bad "T: $nrow rows were read (floor 75)"
 
 # ── G ──
 cat > "$T/g.cyr" <<'EOF'

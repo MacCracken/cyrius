@@ -109,8 +109,10 @@ fn _nk_ends(t): i64 {
     return 0;
 }
 # 1 = something is reported in the statement at token `k`: to its `;`, a closure's block in it included, or to its own
-# block.
+# block. A warning marks its token as an error does (`ga[8]`, one past the end), and the slot is refused beside it all
+# the same: with no error printed the marks are warnings', and with one printed the build stops anyway.
 fn _nk_told(S, k): i64 {
+    if (_had_error == 0) { return 0; }
     var d = 0;
     while (k < GTCNT(S)) {
         if (_tn_has(k) == 1) { return 1; }
