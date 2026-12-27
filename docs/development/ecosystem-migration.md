@@ -92,7 +92,9 @@ end with `(provides _slice_bounds_trap)` for every program without the file; the
   - An untyped `var q = s;` stops for a slice alone: write `s.ptr`, or for a copy `var q: [T] = 0; slice_set(&q, s.ptr, s.len);` (`var q: [T] = s;` is
     right from this release on).
 
-  `cyrius lint` does not report this one: build the program. `return s;` and `|x| s` stay as they are, the address of the closure's copy (a12).
+  In a generic it is refused where it is written when the struct has more than 8 bytes at every `T`, though nothing calls the generic; else at the
+  first call of a type at which it has. `cyrius lint` does not report this one: build the program. `return s;` and `|x| s` stay as they are, the
+  address of the closure's copy (a12).
 
 **Computes something else:**
 - **A captured name in a closure, where a global has the same name.** `|x| v3(s)` passed the global struct `s`, and passes the captured variable now.

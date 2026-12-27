@@ -11161,9 +11161,10 @@ bound inside one is held on the generic. Called only at `f64`, or never, `blend`
 its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a non-f32 right operand*: `half(d)`
 is an f64 there). An operand typed without `T` warns at the definition, called or not, though its tokens name a
 `T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
-half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`; from 6.8.5 the `n: i64` of a `b: Box<T>` too), a call whose callee declares its return without `T`
-(`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with `fn szt<U>(x: U): i64`, an untyped return, `mkp(p)`
-with a `: *U` return, read as the pointer), a builtin's call (`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
+half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`; from 6.8.5 the `n: i64` of a `b: Box<T>` too), a call
+whose callee declares its return without `T` (`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with
+`fn szt<U>(x: U): i64`, an untyped return, `mkp(p)` with a `: *U` return, read as the pointer), a builtin's call
+(`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
 a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose result is an integer at every `T` (`(a <
 2)`, `a % 2`, `a << 1`, `(a & 1)`, `&a`, `!a`). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p,
 0)` with `fn gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`, and a dereference (`*p`,
@@ -11198,7 +11199,8 @@ What waits is a refusal of a value that comes from `T`:
 - a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
   (`take(x * 2.0)`);
 - the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
-  the closure's copy at an i64. A struct with more than 8 bytes at every `T` is refused where it is written (*Closures*).
+  the closure's copy at an i64. A struct with more than 8 bytes at every `T` is refused where it is written (*Closures*);
+- the width of a slice's elements, where one side's is that of `T` (`var u: [i32] = s;` with `s: [T]`; *Slices*).
 
 What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
 { 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name
@@ -14641,7 +14643,8 @@ PIE reuses the `_IS_OBJ` codegen gate, which gates both shared-object emission
   one too unless another file of the unit has a fn of that name; what the compiler makes for the unit is LOCAL (6.8.5):
   a closure's fn, the stop of a closure or a Future that gets no memory, the helpers a derive writes once per unit. So
   modules that are linked together may each have closures, `async fn`s and derived codecs; a fn's name is defined in
-  one of them
+  one of them. A generic that has no i64 instance is the weak symbol `g<T>`, which no caller can name (*Generic
+  Functions*)
 - **PIE mode** (`--pie`): emits standalone ET_DYN executables that fix up all relocations internally
 
 For `.so` emission, v6.1.9 additionally migrates from SysV `.hash` to `.gnu.hash`

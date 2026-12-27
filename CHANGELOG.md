@@ -41,7 +41,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   `var b[N]`, `&b + 8`, a `*T`, a call and an expression that comes to 0 are "any other pointer" and are refused; only the constant 0 empties (a2) ·
   so are `false`, `0.0` and the value of an `if`, whatever its branches are · the `_slice_idx_*` fns of `lib/slice.cyr` stay (a6).
 - **Closures:** D4 holds for an inline `Str` and a slice too (a3) · `return s;` and `|x| s` stay the address of the closure's copy (a12) · the message
-  names the struct's first field as its example · where the struct's type names `T`, D4 is judged where something uses the generic.
+  names the struct's first field as its example · where the struct's type names `T` and it can be of 8 bytes or less at some `T`, D4 is judged where
+  something uses the generic.
 - **`#naked` fns:** a parameter read, written or addressed by its name is refused as a `var` is; `asm`-only bodies and `param_load` stay (a4) · so is
   every other statement there that takes a stack slot.
 - **A type named `cstring`:** in a file of `lib/` the name is what that file shows, the built-in string or the program's struct.
@@ -214,8 +215,10 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   at an f64 or at a struct. Such an error waits now, and is printed once, at its place, when something uses the generic at an integer: a call above or
   below, `g<i64>`, `&g`, a method, another generic, a closure, a fn that nothing calls.
 - **What waits is a refusal of a value that comes from `T`:** a mix of an if value's branches, a branch that is over 8 bytes at an i64 only, a field,
-  a method or a store on a generic call's result or on a name bound to one, `(*(h + 1)).a`, a `dyn` made from a `*T`, an operator's result passed as a
-  struct. So does the bare name of a captured struct in a closure (D4) where the struct's type names `T`: a `b: Bx<T>`, or a literal `Bx<T> { .. }`.
+  a method or a store on a generic call's result, on a name bound to one or to an operator's result (`var v = x + y; v.a`), `(*(h + 1)).a`,
+  `(**p).a`, a `dyn` made from a `*T`, an operator's result passed as a struct, a slice's element width. So does the bare name of a captured struct
+  in a closure (D4) that can be of 8 bytes or less at some `T`, as a struct of two `T` is at an i32. One of more at every `T`, with a `T` and an i64
+  in it, is refused where it is written, called or not.
   What is wrong at every `T`, an undefined name beside such a value too, is refused where it is written, called or not. One kind is still quiet until
   something uses the generic: an if value inside an operator or a call, in a branch of another
   (`if (n) { 2.0 * (if (n) { x } else { 1.5 }) } else { 1 }`).
@@ -281,17 +284,20 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - **A `#naked` body calls a generic fn like any other.** `g = id<i32>(4);` was refused at the generic's own line, *return is not allowed in a #naked
   fn*, for its body was written in place of the call.
 - **A generic that nothing calls is no longer refused for an if value with a constant in its other branch:** `tp(if (n) { x.o } else { sizeof(T) })`
-  with `tp(p: P3)` was *cannot pass an integer to struct parameter 'p' of 'tp'*, and compiled once something called the generic.
+  with `tp(p: P3)` was *cannot pass an integer to struct parameter 'p' of 'tp'*, and compiled once something called the generic. And
+  `return ((sizeof(Bx<T>) + 1) * 2) - x.a;` with an `x: T` in one ended the compiler with a segmentation fault and no message; before a call later in
+  the line it was *expected ';', got ')'*.
 - **A slice subscript is refused where nothing can stop it.** Without `lib/slice.cyr` it was refused already, but not in a program with a
   `_slice_idx_addr` of its own: there `s[i] = v` and a read of an `[i32]` compiled, and no index was checked.
 
 ### Fixed: what the compiler says
 
 - **The warning *integer arithmetic with an f64 right operand* stands where it is right.** An error in a loop's body hid the one of its `for` step. A
-  generic called at an f64 alone, or never, got it for a name bound to a method's result, a carrier's field or a dereference
+  generic called at an f64 alone, or never, got it for a name bound to a method's result, a carrier's field, a dereference or an operator's result
   (`var e = o.mv(x); e + 1.5`), and for `zero<T>() + 1.5`. The values were right. It gets none now, and a name bound to an if value,
   `var e = if (n) { x } else { y };`, warns no more where nothing calls the generic. At an f64 the warning stays, and it is right: such an `e` is an
-  integer, as in any fn. Write `var e: T`.
+  integer, as in any fn. Write `var e: T`. A plain field, the `n: i64` of a `b: Bx<T>` in `b.n + half(1.0)`, gets the warning in a generic that
+  nothing calls too; it came with the first call.
 - **A struct handle's name into a pointer to its struct no longer warns** *assigning non-pointer to typed pointer*: `var p: *K3 = GH;` and `GP = GH;`
   for a handle at top level, and for one that a closure captured. A local handle never did.
 - **A refused line says no more than is wrong with it:**
@@ -482,13 +488,13 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - **The cross-OS runner prints what a failing test said.** On the two Macs, pi and rv, and under qemu, it named the file alone, and a failure that did
   not come back could not be explained. The test's FAIL lines and its last four lines come back from the machine now, or the compiler's error where it
   refused the file. The Windows leg has had this since 6.8.0.
-- **Slices:** `slice_store_both_words.sh` (95 rows, 30 mutants) and `slice_element_in_place.sh` (30 rows, 11 mutants) are new, each with a `.tcyr` of
+- **Slices:** `slice_store_both_words.sh` (98 rows, 31 mutants) and `slice_element_in_place.sh` (30 rows, 11 mutants) are new, each with a `.tcyr` of
   its name that every host runs (114 and 190 rows; 69 of the second are a child that has to stop). The second gate also compiles 4,000 accesses in one
   function. New rows: J in `jump_target_cap.sh`, that the compiler's sorted list of the accesses' jumps answers as a walk of it all does; JF in
   `hot_path_call_counts.sh`, that twice the jumps in a fn are not four times the work under `CYRIUS_IR=3`; and axis 14 of
   `coroutine_midbody_suspend.sh`, a slice read and stored across an `await`. `benches/bench_slice.bcyr` has five rows, the first of a slice in the
   bench history.
-- **Closures and memory:** `closure_captured_struct_word.sh` (117 rows, 20 mutants) asks each place for a struct, a `Str` and a slice, refused alone
+- **Closures and memory:** `closure_captured_struct_word.sh` (128 rows, 33 mutants) asks each place for a struct, a `Str` and a slice, refused alone
   and right with `&s`; `closure_capture_hides_global.sh` (32 rows, 4 mutants) puts seven kinds of global beside a captured name.
   `future_closure_no_memory_stops.sh` (87 rows, 15 mutants) runs out of memory on every target that runs here and in an aarch64 and a riscv64 kernel
   image, and reads the x86_64 one. Each has a `.tcyr` on every host (39, 13 and 47 rows).
