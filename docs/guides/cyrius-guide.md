@@ -8863,10 +8863,11 @@ allocators into poisoning ones (6.6.18, P6):
   `poison_fill()`.
 - **Arenas under poison** run their bookkeeping on the request, so `arena_used` /
   `arena_remaining` and every accept / refuse decision are the non-poison values, but an arena
-  never re-issues an address after `arena_reset` — do not assert pointer identity across a reset
-  in a fuzz harness. Its header is 72 bytes, not 56: `alloc_used()` and, inside an `alloc_push`
-  scope, `alloc_scope_used()` give the 16 back (6.7.19), but a scope's own allocator sees the
-  72-byte request — an arena scope's `arena_used` reads 16 more per `arena_new` made inside it.
+  does not re-issue an address after `arena_reset` (one of an `alloc_push` scope: not before 4,096
+  more frees, below) — do not assert pointer identity across a reset in a fuzz harness. Its header
+  is 72 bytes, not 56: `alloc_used()` and, inside an `alloc_push` scope, `alloc_scope_used()` give
+  the 16 back (6.7.19), but a scope's own allocator sees the 72-byte request — an arena scope's
+  `arena_used` reads 16 more per `arena_new` made inside it.
 - **An arena made or grown in an `alloc_push` scope** lives as long as in a plain build (6.8.5). The
   chunk that serves the request decides:
   - A chunk in the global heap, as from a scope over `default_alloc()`, `bump_allocator()`,
@@ -8881,15 +8882,20 @@ allocators into poisoning ones (6.6.18, P6):
   `arena_reset` and `arena_free`; `alloc_reset()` does not look at it, for it lives on. After its end
   the block waits as a freed `fl_alloc` block does: a stale read gives the fill (the table above says
   what a block past 3,920 bytes does); a stale write is reported as an `fl block`, at an address and a
-  size that include the redzones; and the address may come back after 4,096 more frees. `fl_live_count()` counts
-  these blocks, and `fl_fail_after` does not. The reset of an arena ends the arenas made in a scope over
-  it. What does not hold:
+  size that include the redzones; and the address may come back after 4,096 more frees. `fl_live_count()`
+  and `fl_fail_after` do not count these blocks. An arena also ends with the memory its chunk stands in:
+  the reset of an arena ends those made in a scope over it, and `fl_free` or `poison_free` of a buffer
+  (or `free_via`, where one of the two serves it) ends those in the buffer. What does not hold:
   - An Allocator of your own that takes its memory back does not end the arenas in it for the mode: it
     cannot know. A stale pointer reads the old value until an `alloc()` in a scope is given the chunk's
-    memory again. Every sweep still looks at the redzones, and never into your memory.
+    memory again. Every sweep still looks at the redzones, and never into your memory. The same holds for
+    a mapping that you unmap yourself. There, call `arena_free` first, or the mode keeps the arena's
+    blocks for good.
   - In a program that does not include `lib/freelist.cyr` such an arena serves the bytes of its chunk,
     as a plain build does: no redzones, no fill. One line on stderr says so, and the include brings
-    them back. The same, unsaid, on cx, which has no `fl_alloc`, and when the kernel has no memory left.
+    them back. Nor does an arena end there with the memory its chunk stands in, the heap's included:
+    after the reset of the outer arena, a stale pointer into the inner one reads the old value. All
+    this, unsaid, on cx, which has no `fl_alloc`, and when the kernel has no memory left.
 - **NOT covered:** a read that jumps a whole redzone into a live neighbour, a read past a logical
   bound inside one allocation, a copy from one block's redzone into another's (fill onto fill: no
   byte changes, so both `--poison=ab` legs agree — the shape a copy loop running one element past
