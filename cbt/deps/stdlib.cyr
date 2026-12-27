@@ -239,9 +239,9 @@ fn _dep_lib_dst_stem(dst): i64 {
 # ⚠ THE DISCRIMINATOR IS `_dep_stdlib_seen`, NOT "does the file exist in the stdlib dir".
 # Every one of the ~101 stdlib modules exists in the snapshot, so an existence test would also
 # refuse a project that legitimately depends on a package of that name WITHOUT declaring it as
-# a stdlib leaf — leaving it with no `lib/<name>.cyr` at all. The seen-set holds exactly what
-# Phase 1 actually copied, and Phase 1 completes before Phase 3 begins, so by here it is
-# fully populated and order-insensitive for this purpose.
+# a stdlib leaf — leaving it with no `lib/<name>.cyr` at all. The seen-set holds what this resolve
+# has copied so far: all of `[deps] stdlib`, and the leaves the tables walked by then brought. A
+# leaf a later table brings lands over the dep's file (`_dep_copy_stdlib_recursive`).
 #
 # ⚠ NAMES PATHS, NOT VERSIONS, and that is deliberate. The filing's own ⚠ records that the
 # obvious version grep (`v?[0-9]+\.[0-9]+\.[0-9]+`) matches an earlier unrelated string in
@@ -324,6 +324,20 @@ var _dep_dry_drop = 0;
 # then still says "fetched"); 0 when no dry pass ran this resolve.
 var _dep_dry_fetched = 0;
 
+# The RULE on its own: the stdlib leaf that stands in for lib/<stem>.cyr, a module of the named dep `dep`, where the
+# leaves `leaves` (names) are in scope. `dep` (the fold), or `<dep>-<profile>` when the snapshot `root` ships that; 0
+# when the module is the package. CHANGELOG [6.8.5]
+fn _dep_fold_for(dep, stem, root, leaves): i64 {
+    if (_dep_is_leaf_profile(stem, dep) == 0) { return 0; }
+    var prof = _dep_snapshot_profile(root, stem, dep);
+    if (_dep_list_has(leaves, dep) == 0) {
+        if (prof == 0) { return 0; }
+        if (_dep_list_has(leaves, prof) == 0) { return 0; }
+    }
+    if (prof != 0) { return prof; }
+    return dep;
+}
+
 fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     var stem = _dep_lib_dst_stem(dst);
     if (stem == 0) { return 0; }
@@ -331,13 +345,10 @@ fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     if (vec_len(_dep_stdlib_seen) == 0) { return 0; }      # no leaf copied: the snapshot is not asked for
     if (_dep_is_leaf_profile(stem, dep) == 0) { return 0; }
     var root = _dep_find_stdlib_dir();
-    var prof = _dep_snapshot_profile(root, stem, dep);
-    if (_dep_stdlib_seen_has(dep) == 0) {
-        if (prof == 0) { return 0; }
-        if (_dep_stdlib_seen_has(prof) == 0) { return 0; }
-    }
-    var owner = dep;
-    if (prof != 0) { owner = prof; }
+    var owner = _dep_fold_for(dep, stem, root, _dep_stdlib_seen);
+    if (owner == 0) { return 0; }
+    var prof = 0;
+    if (streq(owner, dep) == 0) { prof = owner; }
     # `stem` can be a stdlib leaf of its own this resolve copied (a dep `thread` with src/local.cyr, beside the leaf
     # `thread_local`): the file there is the stdlib's, not a stale copy. CHANGELOG [6.8.5]
     if (streq(stem, owner) == 0 && _dep_stdlib_seen_has(stem) == 0) {
@@ -371,6 +382,114 @@ fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     _ew_shown(dep);
     _ew(".cyr is the package\n");
     return 1;
+}
+
+# ⭐ 6.8.5 (D1) — THE ORDER OF THE TABLES DOES NOT DECIDE. The rule above is asked as a module is about to be copied,
+# and knows the leaves copied SO FAR. A later table brings more, through its `.deps` file or its `requires`: a thin
+# profile whose table came first was then vendored beside its fold, so the same tables built in one order and failed in
+# the other (filed by secureyeoman's probe). So each module a named dep vendors is recorded, one `_VD_*` record, and
+# judged again when every table is walked (`_dep_judge_vendored`). CHANGELOG [6.8.5]
+var _dep_vend = 0;          # vec of records, in the order vendored (_deps_pass_reset)
+var _VD_DEP = 0;
+var _VD_DST = 8;            # lib/<file>.cyr: its include string
+var _VD_WDST = 16;          # where this run wrote it (`_dep_wpath`)
+var _VD_MOD = 24;           # as the manifest spells it
+var _VD_SIZE = 32;
+
+fn _dep_vend_add(dep, dst, wdst, mod_path): i64 {
+    if (_dep_vend == 0) { return 0; }
+    var r = alloc(_VD_SIZE);
+    store64(r + _VD_DEP, dep);
+    store64(r + _VD_DST, dst);
+    store64(r + _VD_WDST, wdst);
+    store64(r + _VD_MOD, mod_path);
+    vec_push(_dep_vend, r);
+    return 0;
+}
+
+# The first index of cstr `want` in `v` from `at` on, or -1.
+fn _dep_vec_index(v, want, at): i64 {
+    while (at < vec_len(v)) {
+        if (streq(vec_get(v, at), want) == 1) { return at; }
+        at = at + 1;
+    }
+    return 0 - 1;
+}
+
+# Every entry of `v` equal to `want`, removed.
+fn _dep_vec_drop(v, want): i64 {
+    if (v == 0) { return 0; }
+    var at = _dep_vec_index(v, want, 0);
+    while (at >= 0) {
+        vec_remove(v, at);
+        at = _dep_vec_index(v, want, at);
+    }
+    return 0;
+}
+
+# 1 when include `inc` is a file of the stdlib at `root`, or a module a table pins of a package the stdlib ships.
+fn _dep_inc_is_std(inc, root): i64 {
+    var stem = _dep_lib_dst_stem(inc);
+    if (stem == 0) { return 0; }
+    if (file_exists(_cyr_path(root, stem)) == 1) { return 1; }
+    var i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        i = i + 1;
+        if (streq(load64(r + _VD_DST), inc) == 1) { return file_exists(_cyr_path(root, load64(r + _VD_DEP))); }
+    }
+    return 0;
+}
+
+# The include list `v` once `dst`, a dep's module in it, has given way to the stdlib. `gone` 1: the entry goes; else
+# lib/<file> is the stdlib's own now, and the entry that brought it as such is the one that stays. The fold came in
+# behind the modules listed since, and one of them may need it ahead of itself (an enum value in a const context), as it
+# had the profile: from `dst`'s place on, the stdlib's files go first, both halves in their own order. The stdlib needs
+# nothing from the rest, so that breaks no order. CHANGELOG [6.8.5]
+fn _dep_incs_settle(v, dst, gone, root): i64 {
+    var at = _dep_vec_index(v, dst, 0);
+    if (at < 0) { return 0; }
+    if (gone == 1) { _dep_vec_drop(v, dst); }
+    elif (_dep_vec_index(v, dst, at + 1) >= 0) { vec_remove(v, at); }
+    var rest = vec_new();
+    var i = at;
+    while (i < vec_len(v)) {
+        var e = vec_get(v, i);
+        i = i + 1;
+        if (_dep_inc_is_std(e, root) == 1) {
+            vec_set(v, at, e);
+            at = at + 1;
+        } else { vec_push(rest, e); }
+    }
+    i = 0;
+    while (i < vec_len(rest)) {
+        vec_set(v, at + i, vec_get(rest, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Every table is walked and the set of leaves is whole: each vendored module is judged once more by the one rule, and
+# one a fold stands in for is taken out of all that recorded it. From the start again after each, since the stdlib's
+# file brought in for one can include the fold of another. The error count. CHANGELOG [6.8.5]
+fn _dep_judge_vendored(): i64 {
+    var i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        i = i + 1;
+        var dst = load64(r + _VD_DST);
+        var wdst = load64(r + _VD_WDST);
+        var kf = _dep_keep_fold_over_profile(load64(r + _VD_DEP), dst, wdst, load64(r + _VD_MOD));
+        if (kf < 0) { return 1; }
+        if (kf == 0) { continue; }
+        vec_remove(_dep_vend, i - 1);
+        i = 0;
+        var gone = 1 - _dep_stdlib_seen_has(_dep_lib_dst_stem(dst));
+        _dep_vec_drop(_dep_nd_modules, dst);
+        if (gone == 1) { _dep_vec_drop(_dep_closure, wdst); }
+        _dep_incs_settle(_dep_includes, dst, gone, _dep_find_stdlib_dir());
+    }
+    return 0;
 }
 
 fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {

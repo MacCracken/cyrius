@@ -120,6 +120,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
     if (cr == 0 || cr == 2) {
         vec_push(_dep_includes, dst_full);
         vec_push(_dep_nd_modules, dst_full);   # 6.6.9: a named dep's module (distlib verify)
+        _dep_vend_add(pkg, dst_full, wdst, submod);
     } elif (cr == 1) {
         _ew("error: modular sub-module ");
         _ew_shown(pkg);

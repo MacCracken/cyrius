@@ -189,6 +189,7 @@ fn _deps_resolve(buf, n, cdir): i64 {
     # terminate naturally because re-encountered names are skipped.
     _dep_qi = 0;
     errors = errors + _deps_drain();
+    errors = errors + _dep_judge_vendored();   # 6.8.5: a fold a later table brought in
 
     # === Phase 4 (6.7.6, part T): the TEST SCOPE ===
     # After every production dependency, so a leaf or a dep both sides name is the production one.
@@ -204,6 +205,7 @@ fn _deps_resolve(buf, n, cdir): i64 {
 # copied at all). CHANGELOG [6.7.13]
 fn _deps_pass_reset(): i64 {
     _dep_includes = vec_new();
+    _dep_vend = vec_new();           # 6.8.5: the modules copied for named deps (_dep_judge_vendored)
     _dep_nd_modules = vec_new();     # 6.6.9: named-dep modules, for distlib's verify unit
     _dep_nd_leaves = vec_new();      # 6.6.9: stdlib leaves pulled for named deps (same)
     _dep_nd_stood_in = vec_new();    # 6.7.22: named deps a stdlib file stood in for (same)

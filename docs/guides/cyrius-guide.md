@@ -8356,6 +8356,17 @@ was silently dropped and a transitive declaration of the same name resolved in i
 `[deps.NAME]` whose NAME contains `/` or `..` is refused — it would make the clone directory a
 path outside the dep cache.
 
+**A fold wins over a thin profile of the same package.** `[deps.sigil] modules = ["dist/sigil-mldsa.cyr"]`
+pins a part of a package the stdlib ships whole. When a resolve also brings the leaf `sigil` in, from
+`[deps] stdlib`, a dependency's `.deps` file, a `requires`, or another leaf's own `include`, the fold
+`lib/sigil.cyr` is the package: the profile (a `dist/<name>-*.cyr`, a `src/` file, a `modular`
+sub-module) is not vendored, and `note: [deps.sigil] dist/sigil-mldsa.cyr not vendored — 'sigil' is a
+stdlib leaf here, and its fold lib/sigil.cyr is the package` says so. The order of the tables does not
+matter (6.8.5): the modules are judged when every table is read, and the fold then takes the place of the
+profile among the includes. Through 6.8.4 a profile whose table came before the one that brought the fold
+stayed, both were compiled, and the build failed or warned `duplicate fn`. A `lib/` an older version left
+with both loses the profile at the next resolve.
+
 **`cyrius.lock` is a contract, not a cache (v6.6.4).** The resolver writes `cyrius.lock`:
 one `commit	…` line per git dep (a repointed tag is refused against it), one
 `<sha256>  lib/<file>` line per vendored file (sorted), and a `cyrius	<pin>` trailer naming

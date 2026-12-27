@@ -45,6 +45,9 @@
 #      names the kept fold a module includes, `a = ["lib:ct"]` (K9; it was `a = []`).
 #      MUTATION (measured): `_distlib_dep_stood_in` answering 0 -> RED K5, K8 and K9, the rest green; the CLI
 #      before the fix -> the same three.
+#   K10 (6.8.5) the same, with the fold brought in by a LATER dep's .deps, in both orders of the tables.
+# MUTATION (programs/dev/mutate.cyr runs these): the module a fold replaced late still read as a named dep's.
+# mutant: late_module_named cbt/deps/stdlib.cyr _dep_judge_vendored "_dep_vec_drop(_dep_nd_modules, dst);" => "" -> "K10 thin first"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 G=distlib_named_dep_transitive
@@ -242,6 +245,21 @@ rc=0; _cy distlib --modular > "$W/k9.out" 2>&1 || rc=$?
 if [ "$rc" -eq 0 ] && grep -qxF 'a = ["lib:ct"]' "$P/dist/dla/index.cyml" 2> /dev/null; then
     ok "K9 distlib --modular, a module that includes the fold kept over its own thin [deps.ct]: the index row is a = [\"lib:ct\"]"
 else bad "K9 (rc=$rc, index row: $(grep '^a = ' "$P/dist/dla/index.cyml" 2> /dev/null || echo none)): $(tail -2 "$W/k9.out" | cut -c1-200)"; fi
+# K10 (6.8.5): the table order. The thin [deps.ct] comes first, and the fold only through a LATER dep's .deps (`cu`):
+# the resolve takes the profile out when it knows, so ct is the stdlib's here too. It had stayed a named dep's module,
+# and the sidecar lacked the leaf the bundle calls.
+CU="$W/o/cu"
+mkdir -p "$CU/dist" && printf 'fn cu_eq(a, b): i64 { return ct_eq_bytes_lens(a, 1, b, 1); }\n' > "$CU/dist/cu.cyr" && printf 'ct\n' > "$CU/dist/cu.deps" \
+  && ( cd "$CU" && git init -q . && git add -A && git commit -qm v1 && git tag v1 ) || bad "setup: cannot tag cu"
+CUTAB=$(printf '[deps.cu]\ngit = "file://%s"\ntag = "v1"\nmodules = ["dist/cu.cyr"]' "$CU")
+for ord in "thin first" "thin last"; do
+    if [ "$ord" = "thin first" ]; then TB=$(printf '%s\n\n%s' "$CTTHIN" "$CUTAB"); else TB=$(printf '%s\n\n%s' "$CUTAB" "$CTTHIN"); fi
+    _projo "$TB" '"syscalls"' 'fn own_eq(a, b): i64 { return ct_eq_bytes(a, b, 1); }'
+    _dl k10
+    if [ "$rc" -eq 0 ] && [ "$(cat "$W/k10.sc")" = "ct" ] && [ ! -e "$P/lib/ct-thin.cyr" ] && grep -q "ct recorded for 'ct_eq_bytes'" "$W/k10.out" && ! grep -q 'still undefined' "$W/k10.out"; then
+        ok "K10 the bundle's thin [deps.ct], the fold through another dep's .deps ($ord): ct recorded"
+    else bad "K10 $ord (rc=$rc, sidecar: $(cat "$W/k10.sc")): $(grep -E "recorded|still undefined|error" "$W/k10.out" | head -2 | cut -c1-200)"; fi
+done
 
 echo "$G: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

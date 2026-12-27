@@ -757,6 +757,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     if (cr2 == 0 || cr2 == 2) {
                         vec_push(_dep_includes, dst);
                         vec_push(_dep_nd_modules, dst);   # 6.6.9: a named dep's module (distlib verify)
+                        _dep_vend_add(dep_name, dst, wdst, mod_path);
                         dep_had_success = 1;
                         if (cr2 == 0) {
                             if (_verbose == 1) {

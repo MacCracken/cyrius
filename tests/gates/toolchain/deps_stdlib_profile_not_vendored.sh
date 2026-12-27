@@ -40,6 +40,22 @@
 # src/ or modular); the profile never looked up in the snapshot (`_dep_snapshot_profile` returning 0) -> the
 # same fourteen; its loop trying the whole stem only (`e = e - 1;` made `e = 0;`) -> 4 RED, the three
 # src/pdf_flow.cyr shapes and the '-' row; '-' no longer ending a piece (`c == 45` dropped) -> the '-' row RED.
+#   7. (6.8.5, D1) THE ORDER OF THE TABLES DOES NOT DECIDE. The rule was asked as a module was copied, of the leaves
+#      copied so far; a fold a later table's .deps or `requires` brought came after the profile, and both were compiled
+#      (docs/development/issues/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md). Every
+#      order and way in resolves to one fold: a later .deps, a later `requires`, a leaf that includes the fold, a
+#      dependency's manifest, `modular`, `git`, bayan's second file. Each program also needs an enum value of the
+#      package AHEAD of the dep that computes with it, so the fold must land where the profile stood.
+# MUTATION (6.8.5, programs/dev/mutate.cyr runs these): nothing judged again; a `modules` file, or a `modular` one, not
+# recorded; the fold left where the later table put it; the stdlib's second file dropped from the includes with the
+# dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again.
+# mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored();" => "" -> "table order, the profile's table first, a later .deps brings the fold"
+# mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
+# mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
+# mutant: fold_stays_behind cbt/deps/stdlib.cyr _dep_incs_settle "if (_dep_inc_is_std(e, root) == 1) {" => "if (0 == 1) {" -> "table order, the profile's table first, a later .deps brings the fold"
+# mutant: second_file_dropped cbt/deps/stdlib.cyr _dep_judge_vendored "var gone = 1 - _dep_stdlib_seen_has(_dep_lib_dst_stem(dst));" => "var gone = 1;" -> "first and a later .deps with bayan"
+# mutant: dep_entry_kept cbt/deps/stdlib.cyr _dep_incs_settle "elif (_dep_vec_index(v, dst, at + 1) >= 0) { vec_remove(v, at); }" => "" -> "table order, the file that stands in for a later module includes the fold"
+# mutant: one_pass cbt/deps/stdlib.cyr _dep_judge_vendored "        i = 0;\n" => "        i = i - 1;\n" -> "table order, the file that stands in for a later module includes the fold"
 # Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage).
 # PREMISE (6.7.21, test-suite pass B): axis 2's program exits 42 on the fold's sha256_bsig0 (it
 # exited 0) and must be a non-empty ELF: a compiler that accepted everything and emitted NOTHING
@@ -219,9 +235,136 @@ OH=$(run5 build src/main.cyr "$C5/app") && bad "a program that calls bayan_pdf_n
     || { echo "$OH" | grep -q "hint: 'bayan_pdf_new' is defined by stdlib leaf 'bayan-pdf'" && ok "bayan_pdf_new with the leaf bayan alone: refused, and the hint names 'bayan-pdf'" \
         || bad "bayan_pdf_new with the leaf bayan alone: no hint names 'bayan-pdf': $(echo "$OH" | tail -2)"; }
 
+# ── axis 7 (6.8.5): the ORDER of the tables does not decide ─────────────────────────────────────────
+# Three leaves of this home's own, so that each row controls what they hold: `zfold` (the fold; its pick takes three)
+# needs `zneed` ahead of it, and `ztop` includes both. The dep `zfold` ships thin copies whose pick takes two; `mid`
+# needs an enum value of the package AHEAD of itself, as it had it from the thin copy; `user` calls the fold and says so
+# in its .deps. Exit 42 = the fold's pick (40) and mid's enum (2).
+HL="$W/home/versions/$VER/lib"
+printf 'enum ZN { ZN_ONE = 1 }\n' > "$HL/zneed.cyr"
+printf 'enum ZF { ZF_ONE = ZN_ONE }\nfn zfold_pick(c, a, b): i64 { if (c == 1) { return a; } return b; }\n' > "$HL/zfold.cyr"
+printf 'include "lib/zneed.cyr"\ninclude "lib/zfold.cyr"\nfn ztop_id(x): i64 { return x; }\n' > "$HL/ztop.cyr"
+printf '# a leaf of its own, spelled like a piece of zfold\n' > "$HL/zfold_piece.cyr"
+A7="$W/a7"
+pkg7() { mkdir -p "$A7/$1/dist" "$A7/$1/src"; printf '[package]\nname = "%s"\nversion = "1.0.0"\n' "$1" > "$A7/$1/cyrius.cyml"; }
+for k in zfold mid user bare toper outer; do pkg7 "$k"; done
+printf 'enum ZF { ZF_ONE = 1 }\nfn zfold_pick(a, b): i64 { return 9; }\n' > "$A7/zfold/dist/zfold-mini.cyr"
+printf 'enum ZF { ZF_ONE = 1 }\nfn zfold_pick(c, a, b): i64 { return 9; }\n' > "$A7/zfold/dist/zfold-same.cyr"
+cp "$A7/zfold/dist/zfold-mini.cyr" "$A7/zfold/src/piece.cyr"
+mkdir -p "$A7/zfold/dist/zfold"; cp "$A7/zfold/dist/zfold-mini.cyr" "$A7/zfold/dist/zfold/mini.cyr"; printf 'mini = []\n' > "$A7/zfold/dist/zfold/index.cyml"
+printf 'enum MID { MID_TWO = ZF_ONE + 1 }\nfn mid_two(): i64 { return MID_TWO; }\n' > "$A7/mid/dist/mid.cyr"
+printf 'fn user_do(): i64 { return zfold_pick(1, 40, 9) + mid_two(); }\n' > "$A7/user/dist/user.cyr"
+cp "$A7/user/dist/user.cyr" "$A7/bare/dist/bare.cyr"; cp "$A7/user/dist/user.cyr" "$A7/toper/dist/toper.cyr"
+printf 'zneed\nzfold\n' > "$A7/user/dist/user.deps"
+printf 'ztop\n' > "$A7/toper/dist/toper.deps"
+printf 'fn outer_id(x): i64 { return x; }\n' > "$A7/outer/dist/outer.cyr"
+tab7() { printf '\n[deps.%s]\npath = "%s"\n%s\n' "$1" "$A7/$1" "$2"; }   # tab7 <dep> <its selection lines>
+MINI=$(tab7 zfold 'modules = ["dist/zfold-mini.cyr"]')
+MID=$(tab7 mid 'modules = ["dist/mid.cyr"]')
+USER=$(tab7 user 'modules = ["dist/user.cyr"]')
+NL='
+'
+printf '%s\n' "$MINI$NL$MID$NL$USER" | sed "s|\"$A7/|\"../|" >> "$A7/outer/cyrius.cyml"   # a dependency's paths are relative
+C7="$W/cons7"
+run7() { ( cd "$C7" && CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 300 "$CLI" "$@" 2>&1 ); }
+cons7() {  # cons7 <the tables>: a fresh consumer
+    rm -rf "$C7"; mkdir -p "$C7/src"
+    printf '[package]\nname = "cons7"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps]\nstdlib = ["syscalls"]\n%s\n' "$VER" "$1" > "$C7/cyrius.cyml"
+    printf 'fn main(): i64 { return user_do(); }\nsyscall(60, main());\n' > "$C7/src/main.cyr"
+}
+lock7() { grep -c 'lib/zfold[-_.]' "$C7/cyrius.lock" 2>/dev/null || true; }
+# judge7 <label> <times the note is said>: resolve, build, run, verify, resolve again; one verdict
+judge7() {
+    why=""
+    OD=$(run7 deps) || why="$why deps failed: $(echo "$OD" | tail -1);"
+    [ "$(echo "$OD" | grep -c "^note: \[deps.zfold\] .* not vendored — 'zfold' is a stdlib leaf here")" = "$2" ] || why="$why the note was not said $2 time(s);"
+    for f in "$C7"/lib/zfold[-_]*.cyr; do [ ! -e "$f" ] || why="$why lib/${f##*/} stayed beside the fold;"; done
+    cmp -s "$C7/lib/zfold.cyr" "$HL/zfold.cyr" || why="$why lib/zfold.cyr is not the stdlib's;"
+    [ "$(lock7)" = 1 ] || why="$why cyrius.lock holds $(lock7) zfold lines, want 1;"
+    cp "$C7/cyrius.lock" "$W/lock7" 2>/dev/null
+    OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E '^error|undefined');"
+    ! echo "$OB" | grep -qE 'duplicate fn|cannot open|toolchain.s copy' || why="$why $(echo "$OB" | grep -m1 -E 'duplicate fn|cannot open|toolchain.s copy');"
+    RA=none
+    if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
+    [ "$RA" = 42 ] || why="$why the program exited $RA, want 42;"
+    run7 deps --verify > /dev/null || why="$why deps --verify failed;"
+    cmp -s "$C7/cyrius.lock" "$W/lock7" || why="$why the second resolve rewrote cyrius.lock;"
+    if [ -z "$why" ]; then ok "table order, $1"; else bad "table order, $1:$why"; fi
+}
+cons7 "$USER$NL$MINI$NL$MID"; judge7 "the profile's table last" 1
+cons7 "$MINI$NL$MID$NL$USER"; judge7 "the profile's table first, a later .deps brings the fold" 1
+cons7 "$MINI$NL$USER$NL$MID"; judge7 "the profile's table first, the dep that needs its enum last" 1
+cons7 "$(tab7 outer 'modules = ["dist/outer.cyr"]')"; judge7 "the same tables in a dependency's manifest" 1
+cons7 "$MINI$NL$MID$NL$(tab7 bare 'modules = ["dist/bare.cyr"]
+requires = ["zneed", "zfold"]')"; judge7 "a later \`requires\` brings the fold" 1
+cons7 "$MINI$NL$MID$NL$(tab7 toper 'modules = ["dist/toper.cyr"]')"; judge7 "a later .deps brings a leaf that includes the fold" 1
+cons7 "$(tab7 zfold 'modules = ["dist/zfold-same.cyr"]')$NL$MID$NL$USER"; judge7 "a profile with the fold's own signature" 1
+cons7 "$(tab7 zfold 'modular = ["mini"]')$NL$MID$NL$USER"; judge7 "a \`modular\` profile" 1
+cons7 "$(tab7 zfold 'modules = ["dist/zfold-mini.cyr", "src/piece.cyr"]')$NL$MID$NL$USER"; judge7 "two modules of the package" 2
+# what an older CLI left: both copies in lib/ and in cyrius.lock
+cons7 "$MINI$NL$MID$NL$USER"
+run7 deps > /dev/null; cp "$A7/zfold/dist/zfold-mini.cyr" "$C7/lib/zfold-mini.cyr"
+{ echo "$(sha256sum "$C7/lib/zfold-mini.cyr" | cut -d' ' -f1)  lib/zfold-mini.cyr"; cat "$C7/cyrius.lock"; } > "$W/lock7b" && cp "$W/lock7b" "$C7/cyrius.lock"
+[ "$(lock7)" = 2 ] || bad "table order, premise: the lock with both copies holds $(lock7) zfold lines"
+judge7 "a lib/ and a lock that held both copies" 1
+# the stdlib's file brought in for one module (lib/zpair-two.cyr) includes the fold of another, judged before it, and
+# needs the leaves of the later table ahead of itself: it does not take the place its dep's copy had
+printf 'fn zpair_id(x): i64 { return x; }\n' > "$HL/zpair.cyr"
+printf 'include "lib/zfold.cyr"\nfn zpair_two(): i64 { return 2; }\n' > "$HL/zpair-two.cyr"
+pkg7 zpair; printf 'fn zpair_two(): i64 { return 9; }\n' > "$A7/zpair/dist/zpair-two.cyr"
+pkg7 pairer; cp "$A7/user/dist/user.cyr" "$A7/pairer/dist/pairer.cyr"; printf 'zneed\nzpair\n' > "$A7/pairer/dist/pairer.deps"
+cons7 "$MINI$NL$MID$NL$(tab7 zpair 'modules = ["dist/zpair-two.cyr"]')$NL$(tab7 pairer 'modules = ["dist/pairer.cyr"]')"
+judge7 "the file that stands in for a later module includes the fold" 1
+# `git` dependencies, and `deps --locked` over what they resolved (it refuses a `path` alone)
+if command -v git > /dev/null 2>&1; then
+    export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$W/gitconfig" GIT_ALLOW_PROTOCOL=file
+    printf '[user]\n\tname = gate\n\temail = gate@example.invalid\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n' > "$W/gitconfig"
+    GT=""
+    for k in zfold/zfold-mini mid/mid user/user; do
+        ( cd "$A7/${k%/*}" && git init -q . && git add -A && git commit -qm v1 && git tag v1 ) || bad "table order, setup: cannot tag ${k%/*}"
+        GT="$GT$NL$(printf '[deps.%s]\ngit = "file://%s"\ntag = "v1"\nmodules = ["dist/%s.cyr"]' "${k%/*}" "$A7/${k%/*}" "${k#*/}")"
+    done
+    cons7 "$GT"; judge7 "git dependencies, the profile's table first" 1
+    OL=$(run7 deps --locked) && ok "table order: deps --locked agrees with what that resolve wrote" || bad "table order: deps --locked after it: $(echo "$OL" | tail -1)"
+else bad "table order: git not found, the rows of git dependencies did not run"; fi
+# anti-vacuous: nothing brings the fold, and the thin copy is the package
+cons7 "$MINI$NL$MID"; printf 'syscall(60, zfold_pick(1, 2) + mid_two());\n' > "$C7/src/main.cyr"
+O7=$(run7 deps); run7 build src/main.cyr "$C7/app" > /dev/null; RA=0; "$C7/app" || RA=$?
+[ "$RA" = 11 ] && [ -f "$C7/lib/zfold-mini.cyr" ] && [ ! -e "$C7/lib/zfold.cyr" ] && ok "table order: with no fold in reach the thin copy is vendored and runs" \
+    || bad "table order: with no fold in reach the thin copy did not run (exit $RA): $(echo "$O7" | tail -1)"
+# A pin move whose resolve drops the profile late: the snapshot ships other bytes at that name, and the dry pass must not
+# hold the copy against the move (D19).
+cons7 "$(tab7 zfold 'modules = ["src/piece.cyr"]')$NL$MID"
+run7 deps > /dev/null
+cmp -s "$C7/lib/zfold_piece.cyr" "$A7/zfold/src/piece.cyr" || bad "table order, premise: lib/zfold_piece.cyr is not the dep's before the pin move"
+printf '%s\n' "$USER" >> "$C7/cyrius.cyml"
+sed -i "s/^cyrius\(.\)$VER\$/cyrius\10.0.1/" "$C7/cyrius.lock"
+grep -q '^cyrius.0\.0\.1$' "$C7/cyrius.lock" || bad "table order, premise: the lock does not name another pin"
+judge7 "a pin move that drops the profile late" 1
+# The package's second file: a table pins dist/bayan-pdf.cyr, a later .deps names `bayan`. The stdlib's file stands in.
+mkdir -p "$A7/pdfer/dist"; printf '[package]\nname = "pdfer"\nversion = "1.0.0"\n' > "$A7/pdfer/cyrius.cyml"
+printf 'fn user_do(): i64 { alloc_init(); var d = bayan_pdf_new(); if (d == 0 - 7) { return 7; } if (d == 0) { return 1; } return 42; }\n' > "$A7/pdfer/dist/pdfer.cyr"
+for lf in bayan bayan-pdf; do
+    printf 'alloc\nstring\n%s\n' "$lf" > "$A7/pdfer/dist/pdfer.deps"
+    for sel in 'modules = ["dist/bayan-pdf.cyr"]' 'modules = ["src/pdf.cyr"]' 'modular = ["pdf"]'; do
+        cons7 "$(printf '\n[deps.bayan]\npath = "%s"\n%s\n' "$W/bayan" "$sel")$NL$(tab7 pdfer 'modules = ["dist/pdfer.cyr"]')"
+        why=""
+        OD=$(run7 deps) || why="$why deps failed;"
+        cmp -s "$C7/lib/bayan-pdf.cyr" "$ROOT/lib/bayan-pdf.cyr" || why="$why lib/bayan-pdf.cyr is not the stdlib's;"
+        [ ! -e "$C7/lib/bayan_pdf.cyr" ] || why="$why lib/bayan_pdf.cyr stayed;"
+        [ "$(echo "$OD" | grep -c 'not vendored — the stdlib ships it as lib/bayan-pdf.cyr')" = 1 ] || why="$why the note was not said once;"
+        OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E 'undefined|^error');"
+        ! echo "$OB" | grep -q 'duplicate fn' || why="$why duplicate fn;"
+        RA=none
+        if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
+        [ "$RA" = 42 ] || why="$why the program exited $RA, want 42 (7 = the dep's copy ran);"
+        if [ -z "$why" ]; then ok "table order, bayan's $sel first and a later .deps with $lf"; else bad "table order, bayan's $sel first and a later .deps with $lf:$why"; fi
+    done
+done
+
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: deps_stdlib_profile_not_vendored — a thin profile of a stdlib leaf is neither vendored nor included and the fold builds alone; bayan's second file, lib/bayan-pdf.cyr, is the stdlib's own copy in every shape"
+    echo "PASS: deps_stdlib_profile_not_vendored — a thin profile of a stdlib leaf is neither vendored nor included and the fold builds alone; bayan's second file, lib/bayan-pdf.cyr, is the stdlib's own copy in every shape; and the order of the tables does not decide"
     exit 0
 fi
 echo "FAIL: deps_stdlib_profile_not_vendored — $fails assertion(s) failed"
