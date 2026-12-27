@@ -3,7 +3,7 @@
 #
 # IN A CLOSURE A CAPTURED NAME IS THE ENCLOSING VARIABLE, WHATEVER GLOBAL HAS THE SAME NAME.
 #
-# THE DEFECT (6.8.4 and before, every target; met beside issues/2026-12-25-a-captured-struct-by-its-bare-name-is-an-address.md).
+# THE DEFECT (6.8.4 and before, every target; met beside issues/archived/2026-12-25-a-captured-struct-by-its-bare-name-is-an-address.md).
 # A read finds the capture first. The lookups that take or judge an argument asked for a local and then for a global: `|x| v3(s)`
 # with a captured `var s = alloc(24);` and a `var s = K3 { 9, 9, 9 };` at top level passed the global's address, with no message,
 # and others refused the call for the global's type. And T of a generic struct was never taken from a captured `b: Bx<i32>`:

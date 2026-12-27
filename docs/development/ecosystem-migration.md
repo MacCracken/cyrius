@@ -34,28 +34,326 @@ does or builds; never a per-repo worklist.*
 
 ### 6.8.5
 
-**Code that computes something else, with no message** (the user's decision of 2026-12-25):
-- **`u = s;` between two slices gives `u` the length of `s`.** It kept its own. To move a view and keep its count, write `u.ptr = s.ptr;` in a fn, and
-  `slice_set(&u, slice_ptr(&s), slice_len(&u));` for a top-level slice. A `u = s; u.len = s.len;` is right as it is.
-- **`var r: [T] = s;` gives `r` the length of `s`.** In a fn it was the pointer, so no index stopped: one past the end is a bounds violation now (exit
-  134). At top level it was 0.
-- **`s = 0;` empties a slice.** It cleared the pointer and left the length: `s[0]` read address 0, and is a bounds violation now. A loop that runs to
-  `s.len` after it runs no more.
+Look first at slices that are given a pointer (`var s: [u8] = &buf;`, `s = p;`), at closures that name a struct of the function around them, at an
+`f64_parse_n` whose length is a guess, and at tests and harnesses that run with `--poison`: these are what most programs can meet. Then, where you
+have one: a `#naked` fn, a table that pins a part of a package the standard library ships, a `[sections] base`, a page that keeps the value of a JSX
+fragment, the certificate of a sandhi TLS server, and what the body of an `async_timeout` starts on macOS. A program that still compiles computes what
+it did, but for what the lists below name. D1 – D10 are the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.5]'s head).
 
-**Code that is refused:** a slice into a slice whose elements have another width (`var r: [u8] = s;` of an `[i64]`): *slice 's' has 8-byte elements and
-goes into a slice of 1-byte ones*. Write `slice_set(&r, slice_ptr(&s), slice_len(&s) * 8)`. Elements of one width take each other (`[i8]`, `[u8]`).
+#### Slices
 
-**sandhi's server** (1.14.14):
-- **A TLS server whose certificate or key it cannot use does not start:** `sandhi_server_run_tls` and `sandhi_server_run_pooled_tls` return 1,
+**Stops compiling:**
+- **A slice declared from, or assigned, a value that has no length (D3, a2)**: *'p' has no length - write slice_set(&s, p, n)*. That is a variable
+  that holds an address, a `*T`, `&b + 8`, a call, a string, an array by its name, a `u128`, the value of an `if`, an expression that comes to 0, and
+  `&b` of a bare `var b[64]`. Write `var s: [u8] = 0; slice_set(&s, p, n);`, which is right before and after the pin moves. ⚠ This stops programs that
+  were right, most of them those that set the length on the next line:
+  - `var s: [u8] = &buf; s.len = n;` with a bare `var buf[64]`. Give the array its type, `var buf: u8[64];`, or call `slice_set`.
+  - `s = p; s.len = n;`. In a fn write `s.ptr = p; s.len = n;`, or call `slice_set`.
+  - `s = s + 1; s.len = s.len - 1;`, to step over a byte. Write `s.ptr += 1; s.len -= 1;`. Both count the pointer in bytes, whatever the elements.
+  - `s = z;` with a variable that is 0, or `s = 1 - 1;`, to empty the slice. Write `s = 0;`; on an older pin `slice_set(&s, 0, 0)`.
+- **A `Str` stored into a slice**: *'st' is a Str, not a slice - write slice_set(&s, str_data(st), str_len(st))*. The slice pointed at the `Str`'s
+  16-byte header, not at its text. Into elements wider than a byte count them yourself: `str_len` counts bytes. A `Vec` is no slice either: write
+  `vec_as_slice(&s, v)`, not the `slice_set(&s, v, n)` that the message names, which would point at the vec's header.
+- **A slice or an array whose elements have another width (a1)**: *slice 's' has 8-byte elements and goes into a slice of 1-byte ones*, *array 'b' has
+  ..*. Write `slice_set(&r, slice_ptr(&s), slice_len(&s) * 8)`, or `slice_set(&r, &b, n)` with n in the slice's own elements. `[i8]` and `[u8]` take
+  each other.
+- **`s[i]` in a program that does not include `lib/slice.cyr` and has a `_slice_idx_addr` of its own**: *slice subscript requires include
+  "lib/slice.cyr" (provides _slice_bounds_trap)*. Include it. A `lib/slice.cyr` of any release since 5.8.15 has that function.
+
+`cyrius lint` reports the first three too, but not for a value with a name that another file declares: that wants a build. The words of the last one
+end with `(provides _slice_bounds_trap)` for every program without the file; they were `(provides _slice_idx_get_W helpers)`.
+
+**Computes something else, with no message:**
+- **`u = s;` between two slices gives `u` the length of `s` (D2).** It kept its own. To move a view and keep its count, write `u.ptr = s.ptr;` in a
+  fn, and `slice_set(&u, slice_ptr(&s), slice_len(&u));` for a top-level slice. A `u = s; u.len = s.len;` is right as it is.
+- **`var r: [T] = s;` gives `r` the length of `s` (D2).** In a fn it was the pointer, so an index past the end read on: it is a bounds violation now
+  (exit 134). At top level it was 0.
+- **`var g: [T] = &b;` and `g = &b;` give `g` the N of `var b: U[N]` (D3).** The declaration put the address there in a fn, 0 at top level, and the
+  assignment kept `g`'s own. A `g.len = n;` behind it is right as it is. Look at code that fills a part of the array and reads `g.len` without setting
+  it: N counts the whole array.
+- **`s = 0;` empties a slice (D2).** It cleared the pointer and left the length: `s[0]` read address 0, and is a bounds violation now. A loop that
+  runs to `s.len` after it runs no more.
+- **A test that holds a program to its size:** the code of each `s[i]` is longer than the call it was. A program with sandhi, sigil and bayan has
+  0.79 % more code on x86_64, 0.57 % on aarch64 and 0.22 % on riscv64. A coverage run no longer shows the `_slice_idx_*` functions as reached, and the
+  `N unreachable fns` note can count them.
+
+#### Closures, `async fn` and operators
+
+**Stops compiling:**
+- **In a closure, the bare name of a captured struct over 8 bytes where a word is wanted (D4)**, and of a captured inline `Str` or slice (a3): `rd(s)`
+  with an `rd(p)` that states no type, `memcpy(d, s, 24)`, `vec_push(v, s)`, `callptr(fp, s)`, `100 - s`, `5 == s`, `-s`, `!s`, and `|x| s == 5`. *'s'
+  is the address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. Both spellings are right before and after the pin moves.
+  A union and an inline enum over 8 bytes are structs here. ⚠ This stops programs that were right:
+  - Where the callee read the fields through the address, write `rd(&s)`, `memcpy(d, &s, 24)`. For a slice that is `slice_len(&s)`, not
+    `slice_len(s)`.
+  - Where the first word was meant the closure computed with an address. Write `s.x`, `s.data` of a `Str`, `s.ptr` of a slice.
+  - An inline `Str` and a slice are refused in more places: on the left of an operator (`s == 0`), a condition, an `i64` or `cstring` parameter,
+    `n = s;`, a field, an element, `Ok(s)`, a branch of an `if` value. A handle (`var s = str_from("ab");`) is its word as before.
+  - An untyped `var q = s;` stops for a slice alone: write `s.ptr`, or for a copy `var q: [T] = 0; slice_set(&q, s.ptr, s.len);` (`var q: [T] = s;` is
+    right from this release on).
+
+  `cyrius lint` does not report this one: build the program. `return s;` and `|x| s` stay as they are, the address of the closure's copy (a12).
+
+**Computes something else:**
+- **A captured name in a closure, where a global has the same name.** `|x| v3(s)` passed the global struct `s`, and passes the captured variable now.
+  In a closure that reads more than 64 variables of the fn around it, the 65th and those behind it read such a global, and read the variable now.
+  Nothing has to be rewritten; look at an expected value that was taken from such a closure's output: it recorded the wrong one.
+- **`q - rd(q)` with an operator fn (`fn K2_sub(a: K2, b): i64`) passes what `rd` returns.** For a struct over 8 bytes and an `rd` whose parameter has
+  no type it passed the address of `q`. If the operator fn read through that address, write the address: `q - (&q)`.
+- **A program that has no memory left for a Future or for a closure that captures (D5)** exits with 70 and a line on stderr, *out of memory: a
+  Future's object* or *out of memory: a closure's environment*. It crashed (139). A supervisor or a test that knows the 139 has to know the 70. A test
+  `if (g == 0)` behind such a call never saw a 0 and can go. A kernel image halts its core there. An x86_64 or aarch64 one had written to address 0
+  and gone on, so there such a test did see the 0; the core halts before it now.
+
+**Compiles now:** in a closure, `gx(b)` of a captured `b: Bx<i32>` or `*Bx<i32>`, a body that begins with a `u128` (`|x| c + x`), and a subscript of a
+static array that has a captured name. A test that expects the refusal of one fails.
+
+**These messages have other words**, for a script that looks for them: *'s' is the struct 'K3', passed as its first word* about a captured struct is
+the refusal above, and *assigning non-pointer to typed pointer* is no longer said of a struct handle's name, `var p: *K3 = GH;`.
+
+#### `#naked` fns
+
+**Stops compiling** (D1; the parameter is a4, the other statements an agent default). A `#naked` fn has no frame, so each of these was a place in its
+caller's. `cyrius lint` reports them too. cx has no `#naked` and takes them all.
+- **A `var` of any kind, and a parameter by its name**, read, written or addressed (`x`, `x.a`, `*x`, `x[1]`, `&x`, `self`, in a closure too).
+- **A statement that takes a stack slot of its own**, *this statement needs a stack slot, and a #naked fn has no frame*: `switch`, `match`,
+  `for x in ..`, `callptr` and `fncallN`, `x?`, an operator on a `u128`, a vector verb (`f64v_add`), `*p = s`, `s = *p` and `(*p).a` of a struct of
+  any size, a pointer handed to a `dyn` parameter, a call that takes a vector (on Windows one that returns a vector), a call or an operator that gives
+  a struct over 8 bytes, and a field of any struct a call returns (`mk(1).a`).
+
+What to write:
+- Take the `#naked` away, if the fn needs no entry or exit of its own.
+- Read an argument in the `asm`, in the register the call put it in (the guide's table under *`#naked`*). `param_load` is taken there and loads no
+  parameter.
+- Keep state in a global, and write `if` / `elif` for a `switch`, `f(1)` for `callptr(&f, 1)`, `p.a` for `(*p).a`, and `p.a = s.a;` field by field for
+  a struct's copy.
+- Move the rest to an ordinary fn that the `#naked` one calls. ⚠ On aarch64 and riscv64 a call overwrites the return address (`x30`, `ra`), and the
+  `ret` in the `asm` then never leaves the fn: save it in an `asm` block before the first call (the bytes of `stp x29, x30, [sp, #-16]!`) and load it
+  back in the last one. That was so on 6.8.4 too.
+
+⚠ This can stop a program that was right:
+- On x86_64 and Windows the caller's value was often in a register, and nobody read the slot that was overwritten. The same fn is wrong on another
+  target, or once its caller changes.
+- A body whose own `asm` bytes make a frame first (`push rbp`, `mov rbp, rsp`, `sub rsp, 64`) and then declares a `var`. The compiler does not read
+  the `asm`. Take the `#naked` and the hand-made frame away, or call an ordinary fn.
+
+#### Generics
+
+Nothing that compiled stops compiling, and no value changes, but for the link of an `object;` build (*Object files and cyrld*, below).
+
+**Compiles now:**
+- **A generic that means something at another type than i64 only (D1).** A test that expects *if expression branches differ in type* or *cannot take a
+  field of the result of* for one that nothing calls at an integer fails. ⚠ The first call at an integer brings the error, at the generic's line and
+  not at the call's: `g(2, 1)` with a plain `2` is one. Write `g(2.0, 1)`, or give the variable its type.
+
+**A refused generic can name another place**, for a test that compares the text: in an if value the first branch that no `T` mends, and beside an
+undefined name that name alone.
+
+#### A type of your own named `cstring`
+
+Only a program that declares a `struct`, a `union` or an `enum` named `cstring` is touched, in its own files or in a dependency's. The shortest way
+out of all of it is another name for the type.
+
+**Stops compiling:**
+- **A parameter `s: cstring` of your own files that meant the built-in string (D1)**: it is your struct now. `load8(s)` and `println(s)` in it are *a
+  struct value cannot be passed to an integer parameter*, `s == 0` is *a struct value cannot be used as an integer*, `s + 1` is *undefined function
+  'cstring_add'*, `return s;` is *a struct value cannot be returned as i64*, and `g = s;` and `var p: i64 = s;` are refused too. Leave the type out:
+  `fn f(s)`. ⚠ Not every use is refused: see below. A struct of 8 bytes or less still passes its word, so `load8(s)` goes on working there.
+- **A file of `lib/`, a dependency's, that uses the name for both** (an agent default). One field read, `p.b` with `p: *cstring`, makes the name the
+  struct in the whole file, and a `fn ln(s: cstring)` beside it that takes the string is refused as above. Leave its type out.
+- **A field read from outside of a record that such a file declares.** In a file that takes the string by value `struct Hd { q: cstring; }` holds a
+  string now, and your `h.q.b` is *field 'q' is not a struct*. It held the struct.
+- **A string stored in a derived field**: with your `struct cstring` above it, or an `enum cstring` on either side,
+  `#derive(Serialize) struct W { q: cstring; }` writes `q` as that type, and the build asks for `cstring_to_json`; with `#derive(Debug)` it is *field
+  'q' of W holds cstring, which has no Debug text*. It wrote the string. Declare the derived struct above `struct cstring`, or give yours another
+  name. (A struct over 8 bytes that derives nothing was refused there before.)
+
+**Computes something else:**
+- ⚠ **Such a parameter `s: cstring` that your fn hands on to a parameter with no type**, `k(s)`, `callptr(&k, s)`, `vec_push(v, s)` or `str_from(s)`,
+  where your struct is over 8 bytes. Nothing says so: the callee gets the text's first 8 bytes where it got its address, and crashes (139) when it
+  reads the text. Leave the type out here too: look at every `: cstring` of your own files, not only at what is refused.
+- ⚠ **A string stored in a derived field, where your `struct cstring` derives too**: it compiles, and `q` is written as your struct, with the text's
+  address as its first field: `{"q":{"a":6292994},"n":3}` for `{"q":"abc","n":3}`.
+- **`sizeof(cstring)`, the size of a struct that holds one, and the step of `p + 1` with `p: *cstring`, in a `lib/` file that takes the string by
+  value**: 8 bytes, where it was your struct's size. Where the file meant the string that is the right size. A file that shows neither the string nor
+  the struct reads the struct, as before.
+
+**Compiles now:** a method of your type with an untyped `self`, `s` for `&s` into a `*cstring`, and a number for a parameter of your `enum cstring`. A
+test that expects *no struct type in scope for 'self'* or *expects a cstring* there fails.
+
+#### Object files and cyrld
+
+- **Compile every `object;` module again before cyrld links it.** An object of this release says where its direct calls are, and cyrld goes by that.
+  It cannot see that an older one does not: the link succeeds, and the program can crash or compute something else. An older cyrld refuses a new
+  object that calls a fn compiled before the call, as nearly every one does: *unresolved symbol for reloc in module 0*, or the module's own number.
+  GNU ld takes both. A build that keeps `.o` files between two pins has to delete them.
+- **A closure's function and the helpers of a derive are LOCAL symbols of an object** (`__cl00012`, `_cy_json_skipval`). C code or another module that
+  called one by its name no longer links: give it a function of your own that calls it.
+- **A generic with no i64 instance is not given away by its plain name** (an agent default; `object;` and `shared;` builds). It is one that uses its
+  `T` as a struct (`x.a`, `r.b` with `r: *T`), one whose bound i64 misses, or one that hands its `T` to such a generic. A caller in another object, C
+  or cyrius, got 0 and gets *undefined reference to* now, and `dlsym` answers 0 where it gave a fn that answered 0. Export a plain fn that calls the
+  generic at the type meant: `fn g_pt(p: *Pt): i64 { return g(p); }`. A generic that has an i64 instance is exported as before.
+
+#### Kernel and UEFI images
+
+**Is refused:**
+- **A `[sections] base` or `CYRIUS_KERNEL_BASE` that is not `0x` and hex digits, or is `0x0` (D1, a11)**, on x86_64 and aarch64: `"40300000"`,
+  `"0X40300000"`, `"zzz"`. Such a kernel was linked at the default. Write the address it should have, or take the line out to keep the default,
+  `0x100000` on x86_64 and `0x40000000` on aarch64. A number of more than 64 bits is refused on riscv64 too; its low 64 were taken.
+- For a script that compares the line: on riscv64 a base that cannot be read has the words of the other two now,
+  `is no load address for a kernel image`. One that is not on a page keeps its own.
+
+**A UEFI image is 184 bytes longer, in front of its first instruction**, and gives the firmware its registers back on every way out. `asm` that
+returns with its own `ret` needs no change.
+
+#### `--emit-js`
+
+**Answers something else**, with the emitter's own `h` (D8). With a `CYRIUS_JSX_PRAGMA` nothing changes.
+- **A page that keeps the value of a fragment.** A DocumentFragment is empty once it is appended, so a second append adds nothing; the wrapper moved.
+  `.remove()`, `.replaceWith()` and `.setAttribute()` are not there (a TypeError). Write an element, `<div>..</div>`, where the page needs one to
+  hold.
+- **A rule of CSS or a selector that names `null`**, or counts on an element around the fragment's children, finds nothing.
+- **A test with a `document` of its own** needs `createDocumentFragment` beside `createElement`: *document.createDocumentFragment is not a function*.
+- **A component whose value is `null`** (`<X/>`) made a `<null>` element as well. It is a fragment too, and with an attribute a TypeError in most
+  cases.
+
+#### Dependencies and the command line
+
+**Answers something else:**
+- **A project that got two copies of one package compiles the library's alone (D1, a8).** It is one that pins a part of a package which the standard
+  library ships whole (`dist/ct-mini.cyr`, a `src/` file, `modular`), above what brings the whole: a table whose `.deps` or `requires` names it, a
+  library file that includes it, or a dependency's own manifest. It built with `duplicate fn` warnings, its calls going to the library's copy as they
+  do now, or it stopped. `cyrius deps` prints `note: [deps.ct] dist/ct-mini.cyr not vendored — ..` and takes the part out of `lib/` and `cyrius.lock`:
+  run it once and commit both. `--locked` stops until then, as at every pin move; where `lib/` is not committed it names the file too: `cyrius.lock
+  lists lib/ct-mini.cyr, which neither lib/ nor the tags hold`.
+- ⚠ **One such project built without a warning, on the part it pins, and runs on the library's file now**: where the library file that brings the
+  package includes it for another target only, as `lib/thread_local.cyr` includes `lib/freelist.cyr` for agnos. No folded library (sigil, sandhi and
+  the like) is included so; a package of yours with the name of a small library file can be. The `not vendored` note is the sign. To keep the part,
+  pin it under another table name.
+- **A test that has a package from the test scope compiles with the library's copy alone (a8)**: from `[test] stdlib`, a `test.cyml` or a
+  `scope = "test"` dependency, beside a part of it pinned in `[deps]`. `cyrius build` keeps the part, so the tests run on another copy than the build.
+  Name the package in `[deps] stdlib` to have one copy in both.
+- **On macOS and Windows the installed library is read (a13).** A build that stopped with `cannot open include file: lib/X.cyr`, because the project's
+  `lib/` has no such file, compiles the installed one and says `hint: include "lib/X.cyr" compiled the toolchain's copy ..`, as on Linux since 6.7.20,
+  under `--locked` too. A CI that relied on the failure to find a module that is not listed has to look for the hint. List the module in
+  `[deps] stdlib`. ⚠ A `lib/X.cyr` of your own that stands beside the entry file and not in the directory you build from gives way to the installed
+  one of that name: build from the directory that holds it, or give the file another name.
+- **These messages have other words**, for a script that compares the line: the advice for a pinned version that is not installed is
+  `run: cyriusly install <version>` (it was `cyrius install`), and on Windows names `install.ps1`.
+
+**Stops compiling:**
+- **A program or a test that uses a name which only the copy that is left out has**: `undefined function`, or `undefined variable` for a variable, a
+  constant or a struct. It is so where the part you pin is of another version than the library's file. Drop the table and use the library's file, or
+  keep what you need in a file of your own.
+- **A `modular` module that vendors under the name of a library file which you list, or which a table above it brings**
+  (`[deps.thread] modular = ["local"]` is `lib/thread_local.cyr`). It replaced the library's file in silence. It is refused with
+  `refusing to overwrite stdlib leaf 'thread_local'`, the library's file stays, and a call of the module's functions is undefined. Pin the file under
+  another table name: `[deps.mythread]` with `modules = ["dist/thread/local.cyr"]` is `lib/mythread_local.cyr`. Or take the name out of
+  `[deps] stdlib`, where nothing else brings it.
+
+**Compiles now:** a project whose tables had to stand in one order, and a program outside a project on macOS and Windows. A workaround for either, the
+package named in `[deps] stdlib` or a `lib/` copied beside the program, still works.
+
+#### An aarch64 Linux install
+
+**Is refused:**
+- **`CYRIUS_MACHO_ARM=1 cycc`**, and `cyrius build` with it exported (it follows from D7): exit 1, nothing written. The installed compiler wrote an
+  arm64 Mach-O. Build it with `cycc_aarch64` on x86_64 Linux, or with `cycc` on an Apple Silicon Mac. What it refused already (`CYRIUS_TARGET_WIN=1`
+  and the like) has other words. What it writes for Linux does not change by it.
+
+#### The standard library
+
+**Can crash now:**
+- **`f64_parse_n(s, n)`, `f32_parse_n(s, n)` and `bayan_f64_parse(s, n)` with an n that is longer than the text.** All n bytes have to be there:
+  behind a point, bytes of the span past the number are loaded now, up to eight at a time, though never used. A NUL-terminated string with a guessed n
+  (`f64_parse_n(s, 100)`) gives the same number, and `4.2` a segmentation fault when the string ends where its memory does; `42` has no point and
+  gives none. Write `f64_parse(s)`, `f32_parse(s)` or `bayan_f64_from_json(s)`, or pass 2147483647, which says that a NUL ends the text. A call with
+  the true length is as before.
+
+**Answers something else, on macOS:**
+- **`async_timeout` ends all that its body started (D6)**, as on Linux.
+  - A child that the body leaves running no longer outlives the limit. To keep one, let that child call `sys_setsid()` itself. When the body gives its
+    result in time, its children are left alone, as before.
+  - The body gets a TERM first, where it was killed at once. If your program ignores or handles SIGTERM its body does too, and the -1 comes some 5 s
+    after the limit.
+  - The body runs in a session of its own. It cannot open `/dev/tty` (-6), a Ctrl-C at the terminal ends the caller and not the body, and a
+    `sys_setsid()` of the body's own answers an error. A question at the terminal belongs before the call.
+  - A body that closes its descriptors and runs on gets its -1 at the limit. It was waited for to its end.
+
+**Answers something else, on Linux and macOS:**
+- **A time limit of `lib/process.cyr` or `lib/regression.cyr`, and `proc_kill_tree`,** end what a command left in a process group that it made only
+  after its SIGTERM. That ran on. A helper that has to outlive the limit needs a session of its own (`setsid`), and on Linux a parent that has ended,
+  as before: there a limit ends each process whose parent it can still see.
+
+**Stops compiling:**
+- **A call of `_f64p_pow10_i`, or a use of `_F64P_MASK32`,** both private to `lib/math.cyr` and gone. Write the loop or the number yourself.
+- **A function of your own with the name of a new private (`_`) one** of `lib/math.cyr` (`_f64p_upto8`), of niyama (`_nfa_next`), of sandhi
+  (`_sandhi_*`, `_hsv_*`) or, on macOS, of `lib/async_macos.cyr` (`_async_timeout_ended`), and other parameters: rename it. Names with a leading `_`
+  are the library's own. With `--poison` or `CYRIUS_POISON=1` the same holds for the new fns of `lib/poison.cyr` (`poison_queue_set`, `_poison_*`) and
+  `lib/freelist.cyr` (`_fl_*`).
+
+#### `cyrius fuzz --poison` and `CYRIUS_POISON=1`
+
+A build without the flag computes what it did. With it, a harness or a test that passed can fail (D1):
+- **It uses memory from before an `alloc_reset()`, or an `fl_alloc` block that it freed.** The access went through, to whatever stood there by then.
+  Now it is `FAIL (killed by signal 11 SIGSEGV)`, on macOS `10 SIGBUS`; on Windows, and in a freed block of up to 4,096 bytes anywhere, a read gives
+  the fill, and a write ends with exit 86. This is a fault in every build: there the pointer reads whatever the program has put in that place. Take
+  the memory again after the reset, or keep it in a global array, a mapping or an `fl_alloc` block.
+- **It ends with exit 86 inside `alloc_reset()`.** A block from before the reset was written past its end. That was there before, and nobody looked.
+- **It rests on an address coming back after `fl_free`.** Switch the waiting off in that test. The fn exists with the flag only, so it needs the
+  `#ifdef`:
+
+      #ifdef CYRIUS_POISON
+      poison_queue_set(0);
+      #endif
+
+- **It rests on an address coming back after `alloc_reset()`** (`alloc(16) == p`). There is no such switch: under `#ifdef CYRIUS_POISON` the row says
+  the opposite. cx alone still gives the same address.
+- **It has an older sankoch or sandhi.** Both have to know this mode: on Linux and macOS sankoch 2.10.5 and older crash at the first call after a
+  reset, sandhi 1.14.14 and older at the first TLS connection or serve loop after one, once a thread has started. This version's `lib/` has sankoch
+  2.10.6 and sandhi 1.14.15. A project that vendors one itself takes these. A plain build is right with either.
+- **It expects sankoch to keep its tables through a reset, or through `poison_forget_all()`.** In this mode they are made again, with the same
+  answers.
+- **It runs close to its time limit.** 20 allocations and a reset take 2.6 times as long as in the mode of 6.8.4; two of cyrius's own harnesses that
+  reset take a fifth and three quarters longer (measured on a busy box).
+- **It runs under a limit on the address space** (`ulimit -v`). No `alloc()` or `fl_alloc` is refused for want of the closed addresses, and a line on
+  stderr says when they go back, *poison: the kernel refused a mapping (.. bytes): closed addresses are given back, and may be issued again*. A
+  thread's stack or a mapping of `lib/mmap.cyr`'s can be refused: raise the limit.
+@ARENA@
+
+**These messages have other words**, for a script that compares the whole line of `cyrius fuzz`, with `--poison` or without: a harness that a signal
+ended is `FAIL (killed by signal 11 SIGSEGV)` and was `FAIL`; with `--poison=ab` it is
+`FAIL (A killed by signal 11 SIGSEGV, B killed by signal 11 SIGSEGV)` and was `FAIL (A exit 139, B exit 139)`. Under `--poison` a line with the likely
+cause may follow. A harness that exits by itself has the words it had.
+
+#### The folded libraries
+
+**Answers something else** (sandhi 1.14.14):
+- **A TLS server whose certificate or key it cannot use does not start (D9):** `sandhi_server_run_tls` and `sandhi_server_run_pooled_tls` return 1,
   `SANDHI_SERVER_FAIL_CONFIG`, before the port is opened. It listened and served nobody. Pass one certificate in DER with nothing after it, and its
-  own key (Ed25519, P-256 or P-384; PEM or DER). On the deprecated libssl backend the key is DER, and the pooled loop does not start.
-- **A server that untrusted clients reach with no buffering proxy in front** sets `sandhi_server_options_answer_ms` and
-  `sandhi_server_options_max_conns_per_peer`. Neither is on by default, and without them a client that reads slowly holds a thread
-  (CYRIUS-2026-0064). After a write that ran out of time every later one on that connection fails at once, with `-EAGAIN` over plaintext and
-  `TLS_ERR_PROTOCOL` over TLS: a handler looks at each result.
-- The router's 405 has an `Allow` line, and a 405 or 404 that does not fit in `req_arena` is a 500. A GET route does not answer HEAD: register one, and
-  answer it with `sandhi_server_send_head`.
-- Four structs grew: `SANDHI_SERVER_OPT_STRUCT_SIZE` 128, `SANDHI_CONN_SIZE` 48, `SANDHI_POOL_WORKER_ARG_SIZE` 88, `SANDHI_POOL_TLS_WORKER_ARG_SIZE` 120.
+  own key (Ed25519, P-256 or P-384; PEM or DER): `openssl x509 -in cert.pem -outform DER -out cert.der` makes the one from the other. A chain and a
+  line end after the certificate are refused too. On the deprecated libssl backend the key is DER, and the pooled loop does not start.
+- **The router's 405 has an `Allow` line (D10)**, and a 405 or 404 that does not fit in `req_arena` is a 500, where the connection was closed. A test
+  that compares the whole head of a 405 needs the line.
+- **Four structs grew:** `SANDHI_SERVER_OPT_STRUCT_SIZE` 128 (120), `SANDHI_CONN_SIZE` 48 (40), `SANDHI_POOL_WORKER_ARG_SIZE` 88 (80),
+  `SANDHI_POOL_TLS_WORKER_ARG_SIZE` 120 (112). Take the names, not the numbers.
+
+**Worth a change:**
+- **A sandhi server that untrusted clients reach with no buffering proxy in front** sets `sandhi_server_options_answer_ms` (a7) and
+  `sandhi_server_options_max_conns_per_peer`. Neither is on by default, and without them a client that reads slowly holds a thread (CYRIUS-2026-0064).
+  Choose the first so that an honest client on the slowest link you serve can take your largest piece: 2 MB at 100 KB/s are 20 s. After a write that
+  ran out of time every later one on that connection fails at once, with `-EAGAIN` over plaintext and `TLS_ERR_PROTOCOL` over TLS, so a handler looks
+  at each result. A deadline that the handler has set on the TLS session itself is gone after its next write.
+- **A GET route does not answer HEAD:** register a HEAD route, and answer it with `sandhi_server_send_head`, or `sandhi_server_send_head_c` for a
+  conn.
+
+**Stops compiling:**
+- A program that includes `lib/sandhi.cyr` (`lib/yantra.cyr` and `lib/ws_server.cyr` do) and has a function of its own named
+  `sandhi_server_send_head`, `sandhi_server_send_head_a`, `_c` or `_c_a`, `sandhi_server_options_answer_ms` or `sandhi_server_options_get_answer_ms`,
+  with another number of parameters, a `Str` parameter or an `f64` answer: *duplicate fn 'sandhi_server_send_head' disagrees about arity*, *about its
+  parameter types* or *about its return type*. With the same ones it warns, and the last of the two serves every call. Rename yours, or take sandhi's.
+
+niyama 1.2.5 changes no answer: nothing to do.
 
 ### 6.8.4
 
@@ -187,10 +485,11 @@ it, and one that returns a bool `g`, not `g$impl`. The 7th parameter of a `#nake
 - **A word assigned to a struct, a slice or a `var a[24]` there** (`s = 0;`, `s = n;`, `s = p` with a `*i64`) goes into its first word, as in any fn;
   it went into the last. ⚠ Look for a slice: its last word is the length. `s = 0;` emptied it, and now clears the pointer and leaves the length, so a
   subscript after it is a segmentation fault, no longer a bounds violation. `u = s;` copied the length alone and copies the pointer alone.
-  `var r: [T] = s;` had the length of `s` and no pointer, and has the pointer in both words. (From 6.8.5 all three write both words.) Write `slice_set(&s, 0, 0)` and
-  `slice_set(&u, slice_ptr(&s), slice_len(&s))`: both are right before and after the pin moves.
-- **A slice declared with a pointer there**, `var s: [u8] = &buf;`, has its pointer; it was never set. Its length is not the buffer's, there or in
-  any fn: `slice_set(&s, &buf, n)` sets both, before and after the pin moves.
+  `var r: [T] = s;` had the length of `s` and no pointer, and has the pointer in both words. (From 6.8.5 all three write both words.) Write
+  `slice_set(&s, 0, 0)` and `slice_set(&u, slice_ptr(&s), slice_len(&s))`: both are right before and after the pin moves.
+- **A slice declared with a pointer there**, `var s: [u8] = &buf;`, has its pointer; it was never set. Its length is not the buffer's, there or in any
+  fn (from 6.8.5 it is, of an array with an element type of the slice's width; a bare `var buf[64]` is refused): `slice_set(&s, &buf, n)` sets both,
+  before and after the pin moves.
 
 **Compiles now:**
 - **An `async fn` that awaits in its own body, for aarch64 and riscv64 (D1).** A test that expects the refusal there fails, and an `#ifdef` that kept

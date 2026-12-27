@@ -1,6 +1,8 @@
-# A generic that joins a `T` value and an f64 in one `if` value is refused at its definition, though every call is at f64 — OPEN
+# A generic that joins a `T` value and an f64 in one `if` value is refused at its definition, though every call is at f64 — RESOLVED
 
-**Status:** 🟡 **OPEN**, answered: the user (2026-12-25): a generic is not judged at an i64 that nothing calls it at. Reproduced on 6.8.3 and
+> ✅ **RESOLVED in v6.8.5** (the user's D1). The two filed programs give 5 and 7 on every target. Such an error waits and is printed once, at its place, when something uses the generic at an integer: with `g(2, 1)` in place of the f64 call the first program is refused at 1:55, as before. What is wrong at every type is still refused where it is written, but for one kind the review of the repair found: an if value inside an operator or a call, in a branch of another, is quiet until something uses the generic. Rows: `generic_judged_where_used.sh`, `generic_judged_where_used.tcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN**, answered: the user (2026-12-25): a generic is not judged at an i64 that nothing calls it at. Reproduced on 6.8.3 and
 6.8.4.
 **Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, checking 13,000 random generic bodies of the lane's row 4 (D7) against real instantiations

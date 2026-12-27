@@ -1,6 +1,8 @@
-# `cyrius deps` vendors a thin profile beside its fold when its `[deps.*]` table comes first — OPEN
+# `cyrius deps` vendors a thin profile beside its fold when its `[deps.*]` table comes first — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed 2026-12-25; reproduced that day on the released 6.7.24 and 6.8.3, and the cause read
+> ✅ **RESOLVED in v6.8.5** (the user's D1). The filed script, run as it is, builds all ten apps, each compile with one copy of `ct`: `ct-first`, `nested`, `requires` and `modular` print 9 (they were exit 1), and `same` has no second copy and no warning. The test of `testscope` passes with the library's file alone, while `cyrius build` keeps the profile, so `lib/` holds both there. `full-first` stays the stdlib's file and says so in a note. `modular`, the test scope and the note are an agent default (a8). A program that uses a name only the profile has is refused now (`undefined function`). Rows: `deps_stdlib_profile_not_vendored.sh` axes 7 to 9, `distlib_named_dep_transitive.sh` K10. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN** — filed 2026-12-25; reproduced that day on the released 6.7.24 and 6.8.3, and the cause read
 in the 6.8.3 source. No project we know of is hit. Its prototype applies to 6.8.4 as it is.
 **Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25 while looking at kavach for yeo-cy-test (secureyeoman's Cyrius probe)

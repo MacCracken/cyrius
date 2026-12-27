@@ -6,21 +6,549 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**A slice is given its length wherever it is known, an element of a slice is read and stored without a call, and more shapes that gave a wrong value
+with no message are refused by name or right.** A decimal number is read with a fifth to a third fewer instructions. `cyrius fuzz --poison` finds a
+pointer to memory that was given back where it is used. The order of the dependency tables no longer decides which copy of a package is built, and on
+macOS and Windows a program outside a project finds the installed library. The aarch64 Linux archive ships the compiler that is tested.
+`async_timeout` on macOS ends all that its body started, and a sandhi TLS server that cannot use its certificate does not start. The README is a front
+page now, and the language has a website.
+
+Decisions, the user's of 2026-12-25 (one round, before the open):
+- **D1** what 6.8.5 holds: the slice repair, a slice element compiled in place, niyama's word search, decimal text read eight digits at a time,
+  `--poison` never giving an address a second owner, yeo-cy-test's four filings (`cyrius deps`, and three in sandhi), and the small language repairs:
+  a `var` in a `#naked` fn, a malformed `[sections] base`, a program's own `struct cstring`, a generic judged at an i64 that nothing calls it at. Not
+  in it: dead code taken out for Windows and Intel macOS, with the question of `--dce` as the default, and the rest of the stdlib review's S3.
+- **D2** a slice stored into a slice brings its length, and `s = 0` empties it ("Copy the length").
+- **D3** a slice from `&b` of a fixed array takes the array's length when the elements have the slice's width ("Use the array's length"); any other
+  pointer is refused, with a hint to use `slice_set`.
+- **D4** in a closure the bare name of a captured struct over 8 bytes is refused where a word is wanted, and the message says to write `&s` or `s.x`.
+  A later release may give the name its first word.
+- **D5** a Future or a capturing closure that cannot have its memory stops the program with a message.
+- **D6** `async_timeout` on macOS ends all that the body started, as on Linux: the body runs in a session of its own.
+- **D7** the aarch64 Linux archive ships `src/main_aarch64_native.cyr`'s compiler, the one CI and the pi leg test.
+- **D8** with `--emit-js`'s own `h` a JSX fragment is a DocumentFragment.
+- **D9** a sandhi TLS server that cannot use its certificate or key does not start: a CONFIG failure before the port is opened.
+- **D10** sandhi gets a public call that sends the head alone, for HEAD; an app registers its HEAD routes itself. The router's 405 names the methods
+  in `Allow`.
+- After the round (2026-12-26): the agent pushes the fold releases ("you are allowed to push any stdlib that is folded"). That it tags them too is its
+  own reading of that. It changes no program.
+- After the round, on the documents (2026-12-27): the README is made new as a front page ("a review sweep and clean design to the primary README.md"),
+  CONTRIBUTING, SECURITY and the threat model follow CLAUDE.md ("CLAUDE.md is right, update those three docs to match"), and doc-health.md is "a
+  status / state of docs not a history log".
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned (one with no number was taken while the work was done):
+- **Slices:** elements of one width take each other, `[i8]` and `[u8]` or two structs of one size, and another width is refused (a1) · `&b` of a bare
+  `var b[N]`, `&b + 8`, a `*T`, a call and an expression that comes to 0 are "any other pointer" and are refused; only the constant 0 empties (a2) ·
+  so are `false`, `0.0` and the value of an `if`, whatever its branches are · the `_slice_idx_*` fns of `lib/slice.cyr` stay (a6).
+- **Closures:** D4 holds for an inline `Str` and a slice too (a3) · `return s;` and `|x| s` stay the address of the closure's copy (a12) · the message
+  names the struct's first field as its example · where the struct's type names `T`, D4 is judged where something uses the generic.
+- **`#naked` fns:** a parameter read, written or addressed by its name is refused as a `var` is; `asm`-only bodies and `param_load` stay (a4) · so is
+  every other statement there that takes a stack slot.
+- **A type named `cstring`:** in a file of `lib/` the name is what that file shows, the built-in string or the program's struct.
+- **`object;` files:** what the compiler makes for one unit is a LOCAL symbol of its object, so nothing outside can call it by name · a `private` fn
+  stays a GLOBAL one · an `object;` or `shared;` build gives away a generic only where it has an i64 instance.
+- **No memory:** the message names what was being made, not the fn, and the exit code is 70, as for an arena that is full (a10) · a kernel image halts
+  its core; a UEFI image says nothing and returns 70 to the firmware.
+- **A kernel's load base:** the refusal has riscv64's words, and what a base may be stays each target's own (a11) · `0x0` and a number of more than 64
+  bits are refused too, on all three · an empty one is none.
+- **Dependencies:** `modular` and the test scope have the rule of the tables · a bundle pinned whole that the library's file replaces is said in a
+  note, and stays replaced (a8); with the same bytes nothing is said.
+- **Outside a project:** macOS and Windows find the installed library as Linux does (a13).
+- **Folds:** each release is a patch on pin 6.8.4 (a9) · sandhi's limit on the time an answer takes is an option, off by default (a7) · beside D9, a
+  certificate with anything after it and the pooled loop on libssl are refused too, for such a server serves nobody · a 405 or 404 that the request
+  arena cannot hold is a 500 · with no thread-local slot left a plaintext server that has a limit does not start · niyama: the one shape that gets
+  slower at 16 bytes is taken for the gains (a5), and a wrong guess at a literal's rarest byte is left to cost time.
+- **`--poison`:** Windows keeps 64 MB of what the heap gave back and as much of large blocks, agnos 16 MB of each · `poison_queue_set` is public and
+  has that name · closed addresses go back when the kernel refuses a mapping, and one line says so · when the kernel refuses an arena for `fl_alloc`
+  the small freed blocks that wait may be issued again, and a line says that.
+- **Library:** an `n` of 2147483647 or more is no length to `f64_parse_n` · on macOS a body of `async_timeout` that has closed its descriptors is held
+  to the limit; Linux ends it at once.
+- **Beyond a decision's text**, and it refuses programs that compiled: a slice subscript in a program without `lib/slice.cyr` that has a
+  `_slice_idx_addr` of its own.
+
+**⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.5 says how to migrate each.
+
+*Is refused now:*
+- A value with no length stored into a slice (D3, a2), and a slice or an array whose elements have another width (a1). A slice subscript in a program
+  that has a `_slice_idx_addr` of its own and no `lib/slice.cyr`.
+- In a closure, the bare name of a captured struct over 8 bytes, an inline `Str` or a slice where a word is wanted (D4, a3).
+- In a `#naked` fn: a `var`, a parameter by its name, and a statement that takes a stack slot of its own (D1, a4).
+- Beside a program's own `struct cstring` of more than 8 bytes: a parameter `s: cstring` of its own files that is used as the string (D1), and a
+  `lib/` file that takes the string by value and reads a field of the struct. Beside one of any size: `h.q.b` of a record `h` that is declared in a
+  `lib/` file of the string, and a derived field `q: cstring` that holds a string, where the program's type (an enum too) derives nothing itself.
+- By cyrld and GNU ld: C code, or another module, that calls by its name a closure's fn, a derive's helper, or a generic that has no i64 instance in
+  its object. By an older cyrld: an object of this release that calls a fn compiled before the call, as nearly every one does (*unresolved symbol for
+  reloc in module 0*, or the module's own number).
+- For a kernel image on x86_64 and aarch64, a `[sections] base` or `CYRIUS_KERNEL_BASE` that is no `0x..` number, or is 0 (D1, a11). On riscv64 too,
+  one of more than 64 bits.
+- `CYRIUS_MACHO_ARM=1` on an aarch64 Linux install (it follows from D7).
+- Where a table pins a part of a package and the library's copy alone is compiled now (*Answers something else*, below): a program or a test that uses
+  a name which only the part has. It is an `undefined function`, or an `undefined variable` for a variable, a constant or a struct. The same holds for
+  a `modular` module under a library file's name (D1, a8).
+- A sandhi TLS server whose certificate or key it cannot use, before its port is opened (D9), and the pooled TLS loop on the deprecated libssl
+  backend.
+- A program's own fn with other parameters and the name of one of sandhi's six new ones, or of a new private (`_`) one of `lib/math.cyr`, sandhi or
+  niyama, on macOS of `lib/async_macos.cyr` too; in a poison build also of `poison_queue_set` or a new private one of `lib/poison.cyr` or
+  `lib/freelist.cyr`. A use of the private `_f64p_pow10_i` or `_F64P_MASK32`, which are gone.
+
+*Answers something else:*
+- `u = s;` and `var r: [T] = s;` between slices bring the length, and `s = 0;` clears it (D2). `var g: [T] = &b;` and `g = &b;` give the array's N
+  (D3).
+- `s[i]` calls no `_slice_idx_*` fn: a coverage run no longer shows them as reached, and the `N unreachable fns` note can count them.
+- A program that has no memory left for a Future or a closure exits with 70 and a line on stderr; it crashed (139). A kernel image halts there (D5).
+- In a closure a captured name passed to a function, and each one from the 65th on, is the captured variable, where a global of the same name was
+  taken. `&s` of a static array that the closure declares over a captured name is the array.
+- `q - rd(q)` with an operator fn passes what `rd` returns, where it passed the address of `q`.
+- Beside a program's own `struct cstring`: the parameter is the struct (it crashed over 8 bytes), and a derived field is written as the struct (it
+  crashed). In a `lib/` file that takes the string, `sizeof(cstring)`, a field of that type and the step of a `*cstring` are 8 bytes.
+- ⚠ With no message, beside such a struct over 8 bytes: a parameter `s: cstring` that meant the string and is handed on to a parameter with no type
+  (`k(s)`, `vec_push(v, s)`) gives the text's first 8 bytes, where it gave its address. And where the program's `struct cstring` derives too, a string
+  in a derived field is written as a number.
+- What cyrld links: programs that crashed, or had a wrong constant, are right. ⚠ An object made by an older cycc has to be compiled again.
+- In an `object;` a closure's fn and a derive's helpers are LOCAL symbols, in front of the GLOBAL ones, and each direct call has a relocation. In a
+  `shared;` build `dlsym` finds no generic that has no i64 instance.
+- A UEFI image gives the firmware its registers back, and is 184 bytes longer.
+- `--emit-js` with its own `h`: a fragment has no element of its own (D8). A page that keeps one finds it empty once it is appended, and without
+  `remove()`.
+- Dependency tables that left two copies of one package in `lib/` leave the library's one, and `cyrius.lock` loses the other (D1). A test that has the
+  package from the test scope compiles with that copy alone (a8).
+- A program that was built on the pinned part alone, without a warning, because a library file includes the package's own file for another target only
+  (`lib/thread_local.cyr` includes `lib/freelist.cyr` for agnos): it runs on the library's file now, and a note says so.
+- `cyrius deps` keeps a listed library file that it deleted beside a dependency's module of the same name, and one that a `modular` module replaced.
+- On macOS and Windows a `lib/X.cyr` that stands only beside the entry file gives way to the installed one of that name, as on Linux (a13).
+- `f64_parse_n`, `f32_parse_n` and `bayan_f64_parse` given a length past the end of a number with a point: the same number, or a segmentation fault
+  where the text ends with its memory.
+- `async_timeout` on macOS: at the limit a TERM and then a KILL, for all that the body started; the body has no controlling terminal (D6).
+- What a command left in a process group that it made only after its TERM is ended with it (Linux and macOS).
+- `cyrius fuzz --poison` and every build with `CYRIUS_POISON=1`: a harness or a test that uses memory it gave back, that rests on an address coming
+  back, or that wrote past a block before `alloc_reset()` fails; it passed (D1).
+- `cyrius fuzz` prints `FAIL (killed by signal 11 SIGSEGV)` for a harness that a signal ended, where it printed `FAIL`.
+- sandhi: the router's 405 has an `Allow` line (D10); a 405 or 404 that does not fit in the request arena is a 500, where the connection was closed;
+  four of its structs are 8 bytes larger.
+- Three things only stand in another place. An error in a generic that rests on `T` being an i64 is printed when something uses the generic at one, at
+  the same line and column; and in an if value whose branches no `T` can join, the error stands at the first branch that no `T` mends, which can be a
+  later one. In a project that pins a bundle whole which the library's file replaces, the library files that a later table brings for it stand ahead
+  of it: the program computes the same, and its functions are at other addresses.
+
+*Is accepted now:*
+- In a closure: `gx(b)` of a captured generic struct, or of a pointer to one, a body that begins with a `u128`, a subscript of a static array that has
+  a captured name, and more than 64 captured variables. One that reads nothing around it needs no `lib/alloc.cyr` where an `asm` word, the field in
+  `offsetof(T, f)` or a name of its own behind 64 others has the name of a variable around it.
+- A generic whose body means something at another type than i64 only, as long as nothing uses it at an i64 (D1), and a generic fn called in a `#naked`
+  body.
+- With a program's own type `cstring`: `s` for `&s` into a `*cstring`, an untyped `self` in its methods, and a number for a parameter of an enum of
+  that name.
+- By cyrld: two modules whose closures got the same number, or that each derive a codec, a call through a `dyn`, an object over 1 MiB. By GNU ld as
+  well: the first two, and an `object;` whose files each have a private fn of one name.
+- On macOS and Windows a program outside a project, and in a project an `include` of a library module that it does not list, with a hint (a13).
+- Dependency tables in the order that failed: a thin profile ahead of what brings its package whole, in `[deps]`, by `modular` or in the test scope
+  (D1, a8). In the other order, a program that calls a package whose own file only another target's `#ifdef` included.
+- New calls, and nothing changes without them: sandhi's `sandhi_server_options_answer_ms` (a7) and its `_get_` form, `sandhi_server_send_head` and its
+  three forms (D10), and `poison_queue_set`, which only a poison build has.
+
+### Security
+
+- **CYRIUS-2026-0064: a client that reads its answer slowly kept a thread of a sandhi server for as long as it liked** (sandhi in 5.7.0 to 6.8.4, P3;
+  filed by yeo-cy-test). **It can be limited now, by an option that is off by default** (a7). Attacker: any client that can connect. Boundary: the
+  network, from its own connections to the service every other client gets. `idle_ms` ends a write only when no byte moves, so a client that took a
+  few thousand bytes now and then passed it: 128 of them held a default pool for the whole 65 s of a test, and one holds `sandhi_server_run_opts`,
+  `_run_tls` or `_run_async`. It takes a route with a large answer and no buffering proxy in front.
+  - `sandhi_server_options_answer_ms(opts, ms)` is the longest one write of an answer may take, in all five loops. With 3 s the same pool answered its
+    next request after 2.0 s. With an `idle_ms` of 1 s beside it a stop of `sandhi_server_run_async` took 1.0 s; without the option it had not ended
+    after 22 s. On agnos a fake kernel alone has run it.
+  - The write fails with `-EAGAIN`, over TLS with `TLS_ERR_TIMEOUT`, and every later one on that connection at once. It bounds a write and not the
+    answer, so an event stream is not cut while its client reads. Not covered: a handler that calls `sock_send` itself, over plaintext a write from
+    another thread than the handler's, and a host where the clock cannot be read.
+  - A client can connect again: set `sandhi_server_options_max_conns_per_peer` beside it. sandhi's guide has a section on both, and no longer promises
+    that a stop waits for `idle_ms` and `request_ms` at most.
+
 ### Changed: the language
 
-- **A slice stored into a slice brings its length, and `s = 0` empties it**
-  ([issue](docs/development/issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), its first question; the user, 2026-12-25:
-  "Copy the length"). `var r: [T] = s;`, `u = s;` and a `for` step copy the pointer and the length, from a local, a top-level slice or the one a closure
-  captured, in a coroutine too. Through 6.8.4 a declaration in a fn put the pointer into the length as well, so the bounds check of `r[i]` let every
-  index through (at top level the length was 0); the assignment kept the length that `u` had; and `s = 0;` cleared the pointer alone. The 0 is a
-  literal, a const or an enum's constant, in parentheses or not. Any other value does what it did, `1 - 1` and `s = z + t` with a slice `t` too.
-- **A slice into a slice of another element width is refused by name.** A length counts elements, so that of an `[i64]` is wrong for a `[u8]`:
-  *slice 's' has 8-byte elements and goes into a slice of 1-byte ones*. Elements of one width take each other: `[i8]` and `[u8]`, or two structs of
-  one size (an agent default). In a generic a width that comes from `T` is judged in each instance, and one that is not known (an element type of
-  another file, under `--syntax-only` and `cyrius lint`) is not judged.
+- **A slice stored into a slice brings its length, and `s = 0` empties it** (D2;
+  [issue](docs/development/issues/archived/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md)). `var r: [T] = s;`, `u = s;` and
+  a `for` step copy the pointer and the length of a local, a top-level or a captured slice, in a coroutine too. Through 6.8.4 a declaration in a fn
+  put the pointer into the length as well, so no index past the end of `r` was stopped (at top level the length was 0). An assignment kept `u`'s own
+  length, and `s = 0;` cleared the pointer alone, so `s[0]` read address 0. The 0 is a literal, a const or an enum's constant.
+- **A slice from an array takes the array's length** (D3). `var g: [T] = &b;`, `g = &b;` and a `for` step, with `b` declared `var b: U[N]` and
+  elements of the slice's width, give `g` the address of `b` and the length N. `b` is a local, a global, a static array, or the closure's copy of one
+  it captured, in a coroutine and at top level too. Through 6.8.4 a declaration in a fn put the address into the length, so `g[9000]` read past the
+  array; an assignment kept the length that `g` had.
+- **Any other value stored into a slice is refused** (D3; which values, an agent default, a2): a variable that holds an address, a `*T`, `&b + 8`, a
+  call, a string, an array by its name, a `u128`, `s + 1`, an expression that comes to 0, and `&b` of a bare `var b[64]`, which has no element type.
+  The message gives the line to write: *'p' has no length - write slice_set(&g, p, n)*. A `Str` has its own: *'st' is a Str, not a slice - write
+  slice_set(&h, str_data(st), str_len(st))*. Such a value went into both words, or into the pointer alone, with no message.
+- **A slice or an array of another element width is refused** (a1). A length counts elements, so that of an `[i64]` is wrong for a `[u8]`: *slice 's'
+  has 8-byte elements and goes into a slice of 1-byte ones*, or *array 'b' has ..*. Elements of one width take each other: `[i8]` and `[u8]`, or two
+  structs of one size. In a generic a width that comes from `T` is judged in each instance. One that is not known, an element type of another file
+  under `cyrius lint`, is not judged.
+- **In a closure the bare name of a captured struct is refused where a word is wanted** (D4;
+  [issue](docs/development/issues/archived/2026-12-25-a-captured-struct-by-its-bare-name-is-an-address.md)). `|x| 100 - s` with
+  `var s = K3 { 5, 6, 7 };` was 100 minus the address of the closure's copy, with no message; the fn's own `100 - s` is 95. Now it is *'s' is the
+  address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. Both mean the same in the fn and in the closure, on older
+  releases too. For a struct over 8 bytes, a union and an inline enum among them, the places are the right side of an operator, the operand of `-`,
+  `!` and `~`, an argument to a parameter with no type or to a callee held in a variable, and the left side of a comparison, `&&`, `||`, `&`, `|` or
+  `^` that a closure of one expression begins with, `|x| s == 5`. (Anywhere else such a left side was refused already, *a struct value cannot be used
+  as an integer*.)
+- **The same holds for an inline `Str` and a slice** (a3), wherever a word is read: also on the left of an operator (`s == 0`), in a condition, for an
+  `i64` or a `cstring` parameter, and stored into a variable, a field, an element or a payload. A parameter of the struct's type, a copy, a field,
+  `&s`, a method and `match` take the name as before. A captured array, a `u128` and a struct of 8 bytes or less are what they were, and `return s;`
+  and `|x| s` still give the address of the copy (a12).
+- **A Future or a closure that cannot have its memory stops the program with a message** (D5;
+  [issue](docs/development/issues/archived/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md)). Calling an `async fn`, or
+  making a closure that captures, stored through the 0 that `alloc` answers when it has nothing left: a crash with nothing said, and in an x86_64 or
+  aarch64 kernel image a write to address 0. Now it is *out of memory: a Future's object*, or *.. a closure's environment*, on stderr and exit code 70
+  (a10). A kernel image halts its core. Each place costs 14 bytes on x86_64, 12 on aarch64 and 16 on riscv64.
+- **A `#naked` fn holds no `var`, names no parameter and takes no stack slot**
+  ([issue](docs/development/issues/archived/2026-12-25-a-var-in-a-naked-fn-is-a-slot-of-its-callers-frame.md), D1; the parameter is a4). It has no
+  frame, so each was a place in its caller's: with `var k = 7;` in it the caller got 72 for 42, with `var k = x;` 2 (aarch64, riscv64; on x86_64 only
+  where the value was in no register), and nothing said so. They are *var is not allowed in a #naked fn (it has no frame: the slot would be its
+  caller's)* and *a #naked fn cannot use its parameter 'x' by name (..)*, once for a generic. cx has no `#naked` and takes all of it.
+- **So is a statement there that takes a slot no name shows** (an agent default): *this statement needs a stack slot, and a #naked fn has no frame*.
+  These are `switch`, `match`, `for x in ..`, `callptr` and `fncallN`, `x?`, an operator on a `u128`, a vector verb (`f64v_add`), a struct of any size
+  read or written through a pointer (`*p = s`, `s = *p`, `(*p).a`), a pointer handed to a `dyn` parameter, a call that takes a vector (on Windows one
+  that returns a vector), a call or an operator that gives a struct over 8 bytes, and a field of any struct a call returns. `asm`, globals, a local
+  `const`, `if`, `while`, plain calls, `p.a` of a global pointer and a closure with names of its own stay.
+- **A generic is not refused for an i64 that nothing calls it at**
+  ([issue](docs/development/issues/archived/2026-12-25-a-generic-is-judged-at-an-integer-no-call-uses.md), D1).
+  `fn g<T>(x: T, n): T { return if (n) { x } else { 1.5 }; }` and `idv(*r).a` with `r: *T` were refused where they are written, though every call was
+  at an f64 or at a struct. Such an error waits now, and is printed once, at its place, when something uses the generic at an integer: a call above or
+  below, `g<i64>`, `&g`, a method, another generic, a closure, a fn that nothing calls.
+- **What waits is a refusal of a value that comes from `T`:** a mix of an if value's branches, a branch that is over 8 bytes at an i64 only, a field,
+  a method or a store on a generic call's result or on a name bound to one, `(*(h + 1)).a`, a `dyn` made from a `*T`, an operator's result passed as a
+  struct. So does the bare name of a captured struct in a closure (D4) where the struct's type names `T`: a `b: Bx<T>`, or a literal `Bx<T> { .. }`.
+  What is wrong at every `T`, an undefined name beside such a value too, is refused where it is written, called or not. One kind is still quiet until
+  something uses the generic: an if value inside an operator or a call, in a branch of another
+  (`if (n) { 2.0 * (if (n) { x } else { 1.5 }) } else { 1 }`).
+- **A program's own `struct cstring` is its struct as a parameter's type too**
+  ([issue](docs/development/issues/archived/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md), D1). `fn f(s: cstring)` took the
+  built-in string, one word: a struct over 8 bytes crashed (139) with no message, a method's untyped `self` was *no struct type in scope for 'self'*,
+  and a `*cstring` took no `s` for `&s`. A union and an enum of the name are the program's type as well. As a local's, a field's and a result's type
+  the name was the struct already. ⚠ A parameter of such a program that meant the string is refused where it is used as a number, but
+  `vec_push(v, s)`, into a parameter with no type, still compiles, and gives the text's first 8 bytes: leave the type out, `fn f(s)`.
+- **In a file of `lib/` the name `cstring` is what that file shows** (an agent default), the stdlib's or a dependency's. It is the program's struct
+  where the file declares it, writes a literal of it or an `impl` for it, or reads a field of one. Else it is the string, in the whole file, where the
+  file takes one by value, stores a string literal in one or returns a word as one. A file with a derived field of the type means the string, unless
+  it declares the type, and one that shows nothing the struct, as before. So `strlen(s: cstring)` stays what it is; beside a struct of one word a
+  program that calls `atoi`, `strchr` or `streq` did not build (*undefined function 'cstring_add'*).
 
-Gate: `tests/gates/frontend/slice_store_both_words.sh` (43 rows, 15 mutants), and `tests/tcyr/crossos/slice_store_both_words.tcyr` (81 rows) on every
-host.
+### Faster: slices, numbers read from text, and `CYRIUS_IR=3`
+
+- **A slice element is read and stored where it stands** ([issue](docs/development/issues/archived/2026-12-25-a-slice-element-is-a-function-call.md)).
+  `s[i]`, `s[i] = v`, `s[i] OP= v` and a `for` step called a function of `lib/slice.cyr` for each element. The two compares stand at the access now,
+  and only the way out is a call: the same indexes stop, with the same text and exit 134. A loop that sums a `[u8]` runs 33 instructions an element on
+  x86_64 (51 before), 32 on aarch64 (52) and 43 on riscv64 (87).
+- **What that saves in time, and costs in size.** On a quiet Raspberry Pi 4 and an Orange Pi RV2 a loop that reads a `[u8]` or an `[i32]` takes 46 to
+  49 % of the time it took, `b[i] = 3` 65 % on the Pi and 44 % on the board, and the parse of a 1.7 MB JSON text 92 % and 85 %. A program that
+  includes sandhi, sigil and bayan has 14,208 bytes more code on x86_64 (0.79 %), 0.57 % more on aarch64 and 0.22 % on riscv64. The `_slice_idx_*` fns
+  stay in the library (a6).
+- **Reading a decimal number takes a fifth to a third fewer instructions on x86_64, aarch64 and riscv64, with the same bits**
+  ([issue](docs/development/issues/archived/2026-12-25-decimal-text-is-read-a-digit-at-a-time.md), D1): `f64_parse`, `f64_parse_n`, `f64_parse_ok`,
+  their f32 forms, and what reads through them, bayan's JSON and TOML and the readers of `#derive`. A number like `4.2`, read by its length, costs 449
+  instructions on x86_64 (609 at 6.8.4), 473 on aarch64 (602) and 779 on riscv64 (1,052); one like `123.456789012345678` 2,119 (2,973), 2,595 (3,394)
+  and 4,560 (6,140), the loop around it counted. The eight new bench rows take 82 to 86 % of the old time on the quiet Pi and 75 to 81 % on the RV2.
+  On cx these two numbers take a quarter fewer of `cxvm`'s instructions.
+  - A byte of the text is loaded once and then compared. A digit was loaded up to three times, and a number's first byte ten times.
+  - Where the caller gives a length, up to eight digits of the fraction come from one word. A text that ends at a NUL is still read byte by byte, for
+    nothing says that the word is there. aarch64 and riscv64 load aligned words alone, so a kernel image with its MMU off reads numbers too.
+  - The high half of a 128-bit product is one `mulh64` and its rounding carry; it was four multiplies.
+  - A program that reads a number holds some 64 B more code with `CYRIUS_DCE=1`; on cx one that includes `lib/math.cyr` is 528 B larger, read or not.
+- **⚠ `f64_parse_n(s, n)`, `f32_parse_n(s, n)` and `bayan_f64_parse(s, n)` need all n bytes to be there.** Behind a point they load up to eight bytes
+  of the span past the number now, and never use them. With an n that only had to be large enough, `4.2` and its NUL at the very end of their memory
+  are a segmentation fault; 6.8.4 read them. An n of 2147483647 or more says that a NUL ends the text, as `f64_parse(s)` does.
+- **`CYRIUS_IR=3` compiles a fn of many jumps in time that grows with their number.** For each jump it walked all the ones before it: 5,000 calls of
+  an `#inline` fn that branches, in one fn, took 1.3 s and take 53 ms. The code it writes is the same, byte for byte.
+
+### Fixed: the compiler
+
+- **In a closure a captured name is never the global of that name.** `|x| v3(s)`, with `var s = alloc(24);` in the fn and `var s = K3 { 9, 9, 9 };` at
+  top level, passed the global struct, with no message. Other uses were refused for the global's type.
+- **A closure captures more than 64 variables.** The 65th and those behind it were *undefined variable*, or, beside a global of its name, that global
+  was read with no message: a sum over 150 captured variables gave 66 for 152. There is no limit of its own now.
+- **Three shapes in a closure are what they are in the fn:**
+  - `gx(b)` and `gx(&b)`, with `fn gx<T>(b: Bx<T>)` and a captured `b: Bx<i32>`, take `T` from it, and so does a call with a captured `*Bx<i32>`. They
+    were *cannot pass 'b' to a parameter of a different struct type*.
+  - A static array, one too large for the frame, that the closure declares over a name it captured is the array. A write through its address ran past
+    the captured word, with no message, and its subscript was refused.
+  - `|x| c + x` with a `u128` c compiles. The `|` that ends the parameters was refused as an operator on it.
+- **Three names in a closure are no captures:** a word of an `asm` block (`nop`), the field in `offsetof(T, f)`, and a name the closure declares
+  behind 64 others. Beside a variable of that name in the fn around it, each made the closure a capturing one, and without the library's allocator the
+  build stopped at *a capturing closure needs include "lib/alloc.cyr" for its heap env*.
+- **The right operand of a struct's operator fn is its value.** `q - rd(q)`, with `fn K2_sub(a: K2, b): i64` and an `rd` whose parameter has no type,
+  passed the address of `q` for `b`, with no message, through 6.8.4: the last name that the operand read was taken for the operand. So it was in
+  `q - (0 + rd(q))` and `q - arr[rd(q)]`, for a struct over 8 bytes, in a fn, in a closure and at top level. A bare name still passes its struct.
+- **`#derive(Serialize)` and `#derive(Debug)` write a field of the program's own `struct cstring` as that struct**, and a payload `V(cstring)` too:
+  `{"q":{"a":1,"b":42},"n":3}`. They read its first word as a string's address and crashed (139).
+- **A `#naked` body calls a generic fn like any other.** `g = id<i32>(4);` was refused at the generic's own line, *return is not allowed in a #naked
+  fn*, for its body was written in place of the call.
+- **A generic that nothing calls is no longer refused for an if value with a constant in its other branch:** `tp(if (n) { x.o } else { sizeof(T) })`
+  with `tp(p: P3)` was *cannot pass an integer to struct parameter 'p' of 'tp'*, and compiled once something called the generic.
+- **A slice subscript is refused where nothing can stop it.** Without `lib/slice.cyr` it was refused already, but not in a program with a
+  `_slice_idx_addr` of its own: there `s[i] = v` and a read of an `[i32]` compiled, and no index was checked.
+
+### Fixed: what the compiler says
+
+- **The warning *integer arithmetic with an f64 right operand* stands where it is right.** An error in a loop's body hid the one of its `for` step. A
+  generic called at an f64 alone, or never, got it for a name bound to a method's result, a carrier's field or a dereference
+  (`var e = o.mv(x); e + 1.5`), and for `zero<T>() + 1.5`. The values were right. It gets none now, and a name bound to an if value,
+  `var e = if (n) { x } else { y };`, warns no more where nothing calls the generic. At an f64 the warning stays, and it is right: such an `e` is an
+  integer, as in any fn. Write `var e: T`.
+- **A struct handle's name into a pointer to its struct no longer warns** *assigning non-pointer to typed pointer*: `var p: *K3 = GH;` and `GP = GH;`
+  for a handle at top level, and for one that a closure captured. A local handle never did.
+- **A refused line says no more than is wrong with it:**
+  - A method of a field that is no struct, `w.n.m()`, is *field 'n' is not a struct: it has no method 'm'*, at the name. It was *expected ';', got
+    '.'*, or in a condition *expected ')', got '.'*.
+  - A field refused behind parentheses in a generic that is called at two types, `var v = (n + 1).a; return v.b;` with `n` an i64, is one error. It
+    added *no struct type in scope for 'v'*.
+
+### Fixed: `object;` files and cyrld
+
+- **Two modules may each have closures and derived codecs.** What the compiler makes for one unit, the sources of one compile, was a GLOBAL symbol of
+  its object: a closure's function, whose number is counted in its unit, and the helpers of a derive. Two modules whose closures got the same number
+  did not link, *duplicate strong definition of '__cl00012'*, nor did two that each derived a codec. They are LOCAL now. So is a private fn whose name
+  another file of the same unit has too: neither cyrld nor GNU ld took such an object. Every other fn that the source names is GLOBAL as before, a
+  `private` one too.
+- **An `object;` or `shared;` build gives away a generic only where it has an i64 instance** (an agent default). One that uses `T` as a struct, or
+  whose bound i64 misses, was exported under its plain name and returned 0, so a caller in another object got 0 with no message. The link says
+  *undefined reference to* it now (cyrld: *unresolved reference to 'g'*), and `dlsym` finds nothing. The object's symbol table lists it as `g<T>`.
+- **cyrld keeps a function that is only reached through its address.** A callback, a closure in a closure and what an `async fn` runs were dropped.
+  The linker said nothing, and the program crashed (139).
+- **cyrld changes the calls of a module and nothing else.** It took each byte E8 or E9 of the code for a call and changed the four behind it, so
+  `fn k(): i64 { return 0xFFFFFF65E8000000; }` could return another number, with no message. An object lists its direct calls now, and cyrld goes by
+  the list. ⚠ An object made by an older cycc has no such list: compile it again, or the linked program can crash. GNU ld takes both.
+- **cyrld links what it refused or broke:** a module that calls through a `dyn` (*unresolved reference to 'dyn Show.sh'*), an object over 1 MiB, of
+  which it read the first 1,048,576 bytes, a function that its unit defines twice, and a function with an instance of an `#inline` generic inside it
+  that nothing calls. The last two could crash.
+
+### Fixed: kernel and UEFI images
+
+- **A kernel's load base that cannot be read is refused on x86_64 and aarch64, as on riscv64**
+  ([issue](docs/development/issues/archived/2026-12-25-a-malformed-kernel-load-base-is-ignored-on-x86-and-aarch64.md); D1, a11).
+  `[sections] base = "40300000"`, `"0X40300000"` or `"zzz"`, or the same in `CYRIUS_KERNEL_BASE`, linked the kernel at the default, 0x100000 or
+  0x40000000, exit 0, without a word. It is one error on the three now, and no image is written: ``CYRIUS_KERNEL_BASE=zzz (`[sections] base`) is no
+  load address for a kernel image: write a 64-bit hex number above 0, as 0x80200000``. So is `0x0`, and a number of more than 64 bits, of which each
+  of the three took the low 64. Every other base links where it did, and with none the default holds.
+- **A UEFI image gives the firmware its registers back.** r13, r14 and r15 came back changed from every image. After a `syscall(60, x)` inside a
+  function, which is how `lib/` ends when it gives up, rbx, rbp, r12 and the vector registers could too, and the firmware (OVMF) faulted on its own
+  rbx. All of them are kept on every way out, an `asm` block's own `ret` included. It costs 184 bytes an image.
+
+### Fixed: TypeScript to JavaScript
+
+- **With `--emit-js`'s own `h` a JSX fragment is a DocumentFragment**
+  ([issue](docs/development/issues/archived/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md); D8). `<>a<b/></>` made an element named
+  `<null>` around its children, exit 0, and it stood between `ul` and `li` and in tables, lists and flex containers: of the four items of a list with
+  a fragment in it `ul > li` found two in a browser, and finds four now. The call that is written, `h(null, null, ..)`, has not changed, and with a
+  `CYRIUS_JSX_PRAGMA` of your own nothing does.
+
+### Fixed: the release archives
+
+- **The aarch64 Linux archive's `cycc` is the compiler that is tested**
+  ([issue](docs/development/issues/archived/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md); D7). The release built it
+  from `src/main_aarch64.cyr`, the cross compiler's source, while CI and the pi leg tested `src/main_aarch64_native.cyr`'s as the one that ships. It
+  is the second one now, the bytes of `build/cycc-native-aarch64`. What it writes for Linux is the same. In a checkout on an ARM machine the command
+  that `cyrius self` prints writes the installed compiler's bytes now; it wrote another compiler.
+- **`CYRIUS_MACHO_ARM=1` on an aarch64 Linux install is refused by name** (it follows from D7): exit 1, nothing written. The installed `cycc` wrote an
+  arm64 Mach-O; the tested one has no writer for it. The line says where one is: `use cycc on an Apple Silicon Mac, or cycc_aarch64 on x86_64 Linux`.
+
+### Fixed: the command line and the dependency resolver
+
+- **On macOS and Windows a program outside a project finds the installed library** (a13). `cyrius run hello.cyr` in an empty directory, with
+  `include "lib/string.cyr"`, stopped with `cannot open include file: lib/string.cyr`: only the compilers that run on Linux looked in the install.
+  `cycc` and `cycc_cx` read `$CYRIUS_HOME/versions/<version>/lib/` on all three systems now, or the same under `~/.cyrius` when `CYRIUS_HOME` is unset
+  or empty (`%USERPROFILE%\.cyrius` on Windows, a name outside ASCII too). A `CYRIUS_HOME` that is set is the only place looked in, and with neither
+  nothing is guessed. The README's two programs and the website tour's sixteen failed on two Macs and on Windows, and print there what the pages say.
+- **On macOS and Windows `cyrius build` names a library module that the project does not list**, as on Linux since 6.7.20: `hint: include "lib/X.cyr"
+  compiled the toolchain's copy — lib/ and cyrius.lock do not cover it; add "X" to [deps] stdlib in cyrius.cyml`. Such a build stopped with `cannot
+  open include file`. `cyrius coverage --exec` no longer counts a `lib/` beside the entry file for the installed file there.
+- **The order of the dependency tables does not decide which copy of a package is built**
+  ([issue](docs/development/issues/archived/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md); D1). A thin profile
+  that a table pins (`dist/ct-mini.cyr`) gives way to the package's own file in the standard library. It did so only when that file had come first:
+  brought by a later table, through its `.deps`, its `requires` or a file that includes it, both were compiled, and the build failed
+  (`duplicate fn 'ct_select' disagrees about arity`) or warned. Each pinned module, a `modular` one too (a8), is judged again now when every table is
+  read. The library's file takes the profile's place, a note says so, and `lib/` and `cyrius.lock` lose the profile. ⚠ A name that only the profile
+  has is undefined then.
+- **A test that brings a package whole compiles with it alone** (a8). With the thin profile in `[deps]` and the package in `[test] stdlib`,
+  `cyrius test` compiled both, and failed or warned. The library's file, from `[test] stdlib`, a `test.cyml` or a `scope = "test"` dependency, takes
+  the profile's place in the tests that have it. `cyrius build` and the other tests keep the profile, and a note says so. A profile of the test scope
+  was also left out of every test when the `test.cyml` of one directory named its package: the tests elsewhere had neither copy.
+- **A bundle pinned whole that the library's file replaces is said in a note** (a8): `[deps.ct] dist/ct.cyr replaced — 'ct' is a stdlib leaf here, and
+  lib/ct.cyr is the stdlib's file, with other bytes`. With its table ahead of the one that brings `ct` it was replaced without a word; behind it there
+  was a warning already. It stays replaced. The library files that a later table brings for it stand ahead of it now: a build that needed one there
+  failed in this order alone.
+- **Three more of the resolver's:**
+  - `cyrius deps` deleted a listed library file with the name of a dependency's module that it had left out: `thread_local`, beside a dependency
+    `thread` with `src/local.cyr`. `lib/` and `cyrius.lock` lacked it, exit 0.
+  - A `modular` module with the name of a library file that was there already, listed or brought by a table above it, replaced that file in silence.
+    It is refused with `refusing to overwrite stdlib leaf 'thread_local'` and the library's file stays, as for a `modules` entry.
+  - A library file that takes the place of a dependency's module is in the compile on every target. Where only another target's `#ifdef` included it,
+    it was missing (`undefined function`), or, with the module's table first, the program was built on the module.
+- **The advice for a pinned version that is not installed is a command that installs it**: `cyriusly install <version>`, and on Windows `install.ps1`
+  with that release's archive. Every command in such a project said `run: cyrius install <version>`. That command stopped there with the same message,
+  and outside the project it is refused (`unexpected extra argument`): there is no registry behind it.
+
+### Folded libraries
+
+- **Three folds are vendored, each byte-identical to its tag, a patch on pin 6.8.4: sankoch 2.10.6, niyama 1.2.5 and sandhi 1.14.15, with 1.14.14 in
+  it** (a9). Six public names are new, all of them sandhi's; none is gone.
+- **niyama: a search with bre, re2 or vim looks for the pattern's literals a word at a time**
+  ([issue](docs/development/issues/archived/2026-12-25-niyama-looks-for-its-literals-a-byte-at-a-time.md), D1), with the same answers. It went a byte
+  at a time to the literal's first byte. It goes to the byte of it that is rarest in text now, by `memchr`, and a byte at a time where that byte is
+  near. In instructions on x86_64: 16 MB searched for a word that is not there 413 M, now 77 M; 300,000 lines searched one by one for `line.*005` a
+  quarter fewer, for `[0-9][0-9]5 of` a seventh fewer, for a word that is in every line 1 %.
+  - Timed on a quiet Raspberry Pi 4 and an Orange Pi RV2, 256 bytes searched for `[a-z]* the end` take 28 % and 25 % of the old time, and 64 bytes
+    44 % and 38 %.
+  - What costs more: `[a-z]57` over the 16 bytes `58885888..`, up to 11 % on the first and 6 % on the second (a5). Which byte is rare is a guess at
+    text; on a subject made of that byte a search can take more than twice the instructions. The skip takes up to 5 % more of them where its byte
+    comes back every 18 bytes, a subject under 16 bytes some 60 more, and a compile up to 4 % more, 7 % with four literals or more.
+- **A sandhi TLS server that cannot use its certificate or key does not start** (D9; filed by yeo-cy-test). `sandhi_server_run_tls` and
+  `sandhi_server_run_pooled_tls` return 1 with `SANDHI_SERVER_FAIL_CONFIG`, before the port is opened. With a PEM certificate, a junk key or another
+  certificate's key it listened, dropped every client and said nothing. Refused as well, for such a server serves nobody either: a certificate with a
+  second one or a line end after it, and the pooled loop on the deprecated libssl backend. A certificate is one in DER, and its key Ed25519, P-256 or
+  P-384, in PEM or DER; two comments of sandhi's allowed a PEM certificate and a chain.
+- **sandhi's routers name the methods of a path in their 405, and HEAD can be answered** (D10; filed by yeo-cy-test). The 405 has `Allow: GET`; it had
+  no such line, which RFC 9110 requires. `sandhi_server_send_head` (`_a`, and `_c`, `_c_a` for a conn) sends the head that GET's answer has, with
+  GET's `Content-Length`, and no body; no sender did that. A GET route does not answer HEAD by itself: register a HEAD route.
+- **sandhi: a 405 or a 404 that does not fit in the request arena is a 500.** The connection was closed with no answer.
+- **sankoch and sandhi work in 6.8.5's poison mode.** Both learned of an `alloc_reset()` from a mark that they had left in the heap, and with the
+  pages closed that look is itself a stale read. They go by the mode's count of the resets now; without the flag that changes no byte. ⚠ A project
+  that vendors an older one of the two itself crashes in this mode on Linux and macOS: at the next `crc32()` after a reset, and once a thread has
+  started at the next TLS connection or serve loop.
+
+### Fixed: time limits and the async runtime
+
+- **`async_timeout` on macOS ends all that its body started, as on Linux**
+  ([issue](docs/development/issues/archived/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md), D6). At its limit it killed
+  the body's process alone, and a child that the body had started ran on. The body runs in a session of its own now. At the limit it and all it
+  started get a TERM, and what is left some 5 s later a KILL, so the -1 can come that much after the limit: with 300 ms, and a body and a child that
+  ignore the TERM, it came after 5.8 s and 6.4 s on the two Macs. ⚠ The body has no controlling terminal there: a Ctrl-C does not reach it, and
+  `/dev/tty` does not open. What starts a session itself, such as a nested `async_timeout`, is still out of reach on macOS.
+- **On macOS a body of `async_timeout` that has closed its descriptors is held to the limit.** It was waited for to its end: 2,004 ms under a limit of
+  300 ms, and 314 to 323 ms now.
+- **A command that makes its process group only after its TERM is ended with that group** (Linux and macOS): `proc_kill_tree` and every time limit of
+  `lib/process.cyr` and `lib/regression.cyr`. Whether the command leads a group was asked once, at the TERM. One that ignored the TERM and called
+  `setsid()` a moment later was ended without its group: on macOS all it had started there ran on, on Linux what had lost its parent.
+
+### Changed: `cyrius fuzz --poison`
+
+- **With `--poison` no address gets a second owner, so a pointer to memory that was given back is found where it is used**
+  ([issue](docs/development/issues/archived/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md), D1). The block of an `fl_free` was the next
+  `fl_alloc`'s, a large one's address the next mapping's, and `alloc_reset()` issued the heap again from its first byte. A stale pointer then read the
+  new owner's value and wrote into it, and `poison_sweep()` answered 0. Three released bugs passed the mode that way (`getenv` and `regex_match` in
+  6.7.18, `pwd_getpwnam` in 6.8.0).
+  - On Linux and macOS all that `alloc_reset()` takes back, and a freed block past 4,096 bytes, is closed: a stale access is a signal, SIGSEGV or on
+    macOS SIGBUS. A smaller freed block waits until 4,096 more were freed: a read of it gives the fill, and a sweep reports a write, `[after-free]`.
+  - Windows and agnos close no page. They fill the memory and keep it, up to 64 MB and 16 MB; past that the oldest goes back. A stale read gives the
+    fill, a stale write is exit 86. On cx nothing changed, and an address may come back there.
+  @ARENA@
+  - The mode is the same with `CYRIUS_POISON=1`. A build without it holds nothing of this. ⚠ A test that rests on an address coming back needs an arm
+    for the mode; [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.5 says how.
+- **`alloc_reset()` looks at every block before it takes the heap back** in that mode, but on cx. An overwrite from before the reset was dropped
+  unread; it is *poison: redzone overwrite — alloc block 0x.. (16 bytes): 1 byte(s) changed [trailing]* and exit 86 now.
+- **`cyrius fuzz` names the signal that ended a harness**: `FAIL (killed by signal 11 SIGSEGV)`, and with `--poison=ab`
+  `FAIL (A killed by signal 11 SIGSEGV, B killed by signal 11 SIGSEGV)`. They were `FAIL` and `FAIL (A exit 139, B exit 139)`. Under `--poison` a line
+  below it says that a closed address is the likely cause, and the banner says whether the target closes the memory or fills it.
+- **`poison_queue_set(n)`** (new, in a poison build alone) says how many freed blocks wait, 0 to 4,096. With 0 a freed block is the next one at once
+  and a large one is unmapped, as before.
+- **A limit on the address space does not stop a harness in the mode.** When the kernel refuses a mapping the closed addresses go back, and one line
+  on stderr says so, so no `alloc()` and no `fl_alloc` that a plain build is given is refused for want of them. A mapping that another module makes,
+  such as a thread's stack, can be.
+- **What it costs, in the mode alone** (in brackets the mode of 6.8.4): 20 allocations and an `alloc_reset()` take 4.0 µs (1.5), an `fl_alloc` and its
+  `fl_free` 170 ns (160), `fuzz/bayan_json.fcyr` 4.2 s (3.5) and `fuzz/chrono_tz.fcyr` 0.7 s (0.4), on a busy box. 10,000 resets peak at 2.3 MB.
+
+### Changed: the documents
+
+- **The README is a front page**: what Cyrius is, how to install it, two programs, the tools, the library, the platforms, how it is built, and which
+  document to read. It has 250 lines (372), links to the reference material that it held, and names no library version and no exact size, so a release
+  changes nothing in it. Its first program runs outside a project on every system that has an installer.
+- **A website for the language is in `docs/webpage`**: a front page and a tour of sixteen programs. Each of its 21 programs is whole and is shown with
+  what it printed, and ten steps of the tour name one change to try. It is static and loads nothing from another host, and its script is TypeScript
+  written out by `cycc --emit-js`.
+- **SECURITY.md says what a vulnerability is, and what is a bug**: a finding is one when an attacker who does not control your code, your build or the
+  dependencies you chose crosses a boundary. A miscompile is a bug and a public issue; it stood under the security areas. 6.8.x and 6.7.x are the
+  supported lines. The threat model lists where an attacker's input arrives and what holds it there; it is no new audit. CONTRIBUTING says to stop and
+  ask when you are stuck; it said to defer.
+- **`docs/doc-health.md` is the state of the documents, not their history**: one row a document, when it was last read whole, and what is known to be
+  wrong in it. It has 101 lines (613).
+- **In the guide:** a new section, *Where an include is looked for*; when a package's file takes a thin profile's place, in the build and in the
+  tests; what a kernel's load base may be; what a fragment is; and in *Fuzzing with `--poison`* what each system does with memory that was given back.
+  A dependency's module keeps its name in `lib/` when that begins with the dependency's (`dist/mylib.cyr` is `lib/mylib.cyr`); the guide said that
+  each gets the prefix.
+- **Elsewhere:** `cyrius distlib` takes a module of at most 1,048,575 bytes ([package-format.md](docs/architecture/package-format.md)).
+  [stdlib-reference.md](docs/stdlib-reference.md) says what becomes of a block at `fl_free` and `poison_queue_set`, what `async_timeout` ends and what
+  `f64_parse_n` loads. The README of the macOS archive says what holds there today: `getenv` works, and `cyrius vet` is the command (it named
+  `cybs vet`). The editor guide says that the Neovim settings look for `cyrius.cyml`.
+
+### Tests and gates
+
+- **The cross-OS runner prints what a failing test said.** On the two Macs, pi and rv, and under qemu, it named the file alone, and a failure that did
+  not come back could not be explained. The test's FAIL lines and its last four lines come back from the machine now, or the compiler's error where it
+  refused the file. The Windows leg has had this since 6.8.0.
+- **Slices:** `slice_store_both_words.sh` (95 rows, 30 mutants) and `slice_element_in_place.sh` (30 rows, 11 mutants) are new, each with a `.tcyr` of
+  its name that every host runs (114 and 190 rows; 69 of the second are a child that has to stop). The second gate also compiles 4,000 accesses in one
+  function. New rows: J in `jump_target_cap.sh`, that the compiler's sorted list of the accesses' jumps answers as a walk of it all does; JF in
+  `hot_path_call_counts.sh`, that twice the jumps in a fn are not four times the work under `CYRIUS_IR=3`; and axis 14 of
+  `coroutine_midbody_suspend.sh`, a slice read and stored across an `await`. `benches/bench_slice.bcyr` has five rows, the first of a slice in the
+  bench history.
+- **Closures and memory:** `closure_captured_struct_word.sh` (117 rows, 20 mutants) asks each place for a struct, a `Str` and a slice, refused alone
+  and right with `&s`; `closure_capture_hides_global.sh` (32 rows, 4 mutants) puts seven kinds of global beside a captured name.
+  `future_closure_no_memory_stops.sh` (87 rows, 15 mutants) runs out of memory on every target that runs here and in an aarch64 and a riscv64 kernel
+  image, and reads the x86_64 one. Each has a `.tcyr` on every host (39, 13 and 47 rows).
+- **`efi_exit_keeps_registers.sh`** (21 rows, 3 mutants) calls seven images as firmware does, inside a Linux process, one of them out of memory, and
+  names each register that came back changed. **`cyrld_links_module_fns.sh`** (44 rows, 19 mutants) compares what cyrld links with the same sources as
+  one unit. `struct_operator_operand_inner_name.tcyr` has 29 rows, 21 of them red before.
+- **`naked_fn_slots_refused.sh`** is new: each shape that a `#naked` body may not hold and each that it may, on a driver of every target.
+  **`naked_fn_caller_frame.tcyr`** runs the calls that stay.
+- **`generic_judged_where_used.sh`** is new: each kind of error that waits, in a generic that nothing calls, one called at the type that takes it, and
+  one called at an i64 too; what is refused at every `T`; and what an `object;` and a `shared;` build give away. `generic_judged_where_used.tcyr` runs
+  the values on every host.
+- **`struct_named_cstring.sh`** is new: programs with a type named `cstring` against the same programs with another name, byte for byte, every library
+  file that names the type beside such a struct, and library files of its own that show the string, the struct, or neither.
+  `struct_named_cstring.tcyr` and `struct_named_cstring_8b.tcyr` run on every host.
+- **`float/f64_parse_n_2`, `_5`, `_8`, `_18` and `float/f64_parse_2`, `_5`, `_8`, `_18`** are new bench rows; no row read a number. Their sums come
+  from Python's `float()`. The parser's wide multiply has a row of its own, `f64_parse_wide_multiply.tcyr`, for no parsed number shows a lost carry,
+  and `f64_parse_eight_digits.tcyr` puts each text at all eight places of a word and against a closed page.
+- **`reset_files_pass_poison.sh`** finds every test and fuzz harness that calls `alloc_reset()` and runs it in poison mode; no gate had built 27 of
+  the 29 test files so. **`poison_never_reissues.sh`** holds the mode on every target that runs here, under a limit on the address space and with a
+  kernel that refuses to close a page.
+- **`fuzz/keep_across_reset.fcyr`** calls 22 of the library's modules that keep something, resets the heap or a scope, fills it and calls them again:
+  the shape of the three bugs above.
+- **The whole corpus passes with `CYRIUS_POISON=1`.** `derive_array_fields.tcyr` read a string past its end there, and three gates were wrong in the
+  mode for a reason of their own.
+- **`async_macos_verbs.tcyr` and `deadline_ends_late_child.tcyr`** hold what a limit ends on macOS, and a child that makes its group late.
+- **`include_fallback_every_host.sh`** is new: 74 rows on where the installed library is looked for, `cycc.exe`, `cycc_cx.exe` and `cyrius.exe` run
+  under wine, the macOS and agnos compilers read. The cross-OS legs run the README's first program in an empty directory on all five machines, and
+  each check that installs a release on macOS or Windows runs one after it.
+- **`deps_stdlib_profile_not_vendored.sh`** goes through the orders of the tables and the ways a package comes in, in 108 rows, and declares 41
+  mutants; it declared none. `deps_stdlib_leaf_not_clobbered.sh` and `distlib_named_dep_transitive.sh` have the repairs beside it.
+- **The aarch64 archive is held to its source.** `aarch64_tarball_ships_release_bins.sh` runs the compiler step of `release.yml` itself; it repeated
+  the recipe by hand, from the wrong source too, and was green. `self_host_src_per_target.sh` compares `release.yml`, CI, the pi leg, `cyrius pulsar`
+  and `bootstrap.sh` with what `cyrius self` names. The pi leg runs `cyrius self`, then the command that it prints, and compares the bytes.
+- **`fork_flag_parity.sh` and `target_selectors_exclusive.sh`** give the compilers that write a kernel image the texts that are no load base, from the
+  shell and from the manifest. The second one held the old answer, a kernel at the default address.
+- **`emit_js_runs_under_node.sh` and `emit_js_rows.sh`** have a ninth fixture, fragments in every place an element may stand.
+
+### Filed
+
+- [A struct over 8 bytes is its first word behind two generic
+  calls](docs/development/issues/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md), with no message, as on 6.8.4.
+  Whether both shapes are refused, as each shape beside them is, is the user's to decide.
+- [An x86_64 `kernel;` image that is an ELF32 cuts a load base of 4 GiB or more to 32
+  bits](docs/development/issues/2026-12-27-an-x86-elf32-kernel-cuts-a-load-base-of-4-gib-to-32-bits.md), with no message, as on 6.8.4:
+  `CYRIUS_KERNEL_BASE=0x140300000` links at 0x40300000. The ELF64 image, which `cyrius build --target=x86_64-bare-metal-elf` writes, is right. Whether
+  such a base is refused is the user's to decide.
+
+### Metrics
+
+- **cycc is @CYCC@ B** (`.text` @CYCC_TEXT@), @CYCC_DELTA@ B more than 6.8.4's 2,981,520. `cycc-native-aarch64` is @ARM@ B (3,608,312), @ARM_RATIO@
+  times cycc; `cycc_riscv64` @RV@ B on x86_64 (2,807,504) and @RV_NATIVE@ B as riscv64 builds itself (5,695,184); `cycc_win` @WIN@ B (3,589,120). No
+  heap region was added or moved.
+- **Speed:** a self-compile takes @SELF_MS@ ms in the recorded run on a quiet box (332 at 6.8.4). Head to head on one core, the least of 15 runs,
+  6.8.4's source takes @H2H_OLD_OLD@ ms with 6.8.4's compiler and @H2H_OLD_NEW@ with this one, and this release's own source @H2H_NEW_NEW@ ms:
+  @INSN_NEW@ M instructions, where 6.8.4's takes @INSN_OLD@ M.
+- **`release-gate.sh` is GREEN on `@GATE@`**: the fixpoint, the seed derivation, check.sh's @SHELL@ of @SHELL@ shell gates and the driver's @DRIVER@
+  rows with @SKIPS@ SKIPs, the stub sweep, and all @MUTANTS@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+  the compiler to the same bytes on real hardware and pass the @TCYR@ files of the corpus; what a machine cannot run it skips by name. rv installed
+  the riscv64 archive and worked with it. The commits after it change documents and the version only.
+- **Not run:** a riscv64 kernel image on a board, and the corpus with `CYRIUS_DCE=1` on real hardware, as at 6.8.4.
 
 ## [6.8.4] — 2026-12-25
 
@@ -539,22 +1067,21 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 ### Filed
 
 - [A slice declared from a pointer or from another slice takes that pointer as its
-  length](docs/development/issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), in any fn; a plain fn did so on 6.8.3.
-  After `var r: [i64] = s;` the read `r[9000]` is not stopped by the bounds check, `u = s;` copies the pointer alone, and `s = 0;` leaves the length.
-  Copying both words, or refusing the forms, is the user's to decide.
+  length](docs/development/issues/archived/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), in any fn; a plain fn did so on
+  6.8.3. After `var r: [i64] = s;` the read `r[9000]` is not stopped by the bounds check, `u = s;` copies the pointer alone, and `s = 0;` leaves the
+  length. Copying both words, or refusing the forms, is the user's to decide.
 - [An `async fn` called, or a capturing closure made, when the heap refuses writes at address
-  0](docs/development/issues/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md) and ends the program (exit 139), as on 6.8.3.
-  Whether it answers 0 there or stops by name is the user's to decide.
+  0](docs/development/issues/archived/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md) and ends the program (exit 139), as
+  on 6.8.3. Whether it answers 0 there or stops by name is the user's to decide.
 - [A JSX fragment with the emitter's own `h` becomes an element named
-  `<null>`](docs/development/issues/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md), as on 6.8.3. A `DocumentFragment` is what the
-  syntax means, but a page that keeps the wrapper and calls `.remove()` on it would stop working. The user's to decide.
+  `<null>`](docs/development/issues/archived/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md), as on 6.8.3. A `DocumentFragment` is what
+  the syntax means, but a page that keeps the wrapper and calls `.remove()` on it would stop working. The user's to decide.
 - [`async_timeout` on macOS ends the body's process
-  alone](docs/development/issues/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md): what the body had started lives on past
-  the limit. Linux and agnos end the whole tree. It was so before this release. Whether macOS does the same is the user's to decide.
-- [The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler, and CI tests
-  `src/main_aarch64_native.cyr`'s as the one that
-  ships](docs/development/issues/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md). Both write the same programs for
-  Linux. Which one it is to be is the user's to decide.
+  alone](docs/development/issues/archived/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md): what the body had started lives
+  on past the limit. Linux and agnos end the whole tree. It was so before this release. Whether macOS does the same is the user's to decide.
+- [The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler, and CI tests `src/main_aarch64_native.cyr`'s as the one that
+  ships](docs/development/issues/archived/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md). Both write the same programs
+  for Linux. Which one it is to be is the user's to decide.
 
 ### Metrics
 

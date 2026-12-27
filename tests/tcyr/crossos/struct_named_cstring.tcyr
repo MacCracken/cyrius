@@ -3,7 +3,7 @@
 # ⛔ THE DEFECT, through 6.8.4: the built-in name was read before the struct in a parameter's type alone, so `fn f(s: cstring)`
 # took one word. Three fields passed the first one and the callee read through it (139 on x86_64, aarch64 and riscv64), a
 # method with an untyped `self` was "no struct type in scope for 'self'", and a `*cstring` took no `s` for `&s`.
-# issues/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md
+# issues/archived/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md
 #
 # The library beside it (lib/string.cyr's `strlen(s: cstring)`) still means the string: the rows of `strings` below, and
 # every line lib/assert.cyr prints. The struct of one word is struct_named_cstring_8b.tcyr. Every shape against the same

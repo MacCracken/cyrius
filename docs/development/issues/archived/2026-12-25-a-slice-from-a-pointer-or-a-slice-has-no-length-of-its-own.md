@@ -1,6 +1,8 @@
-# A slice declared from a pointer or from another slice takes that pointer as its length, and `u = s;` copies the pointer alone
+# A slice declared from a pointer or from another slice takes that pointer as its length, and `u = s;` copies the pointer alone — RESOLVED
 
-**Status:** 🟡 **OPEN**, half of it: question 1 is answered (the user, 2026-12-25: "Copy the length") and repaired on the branch `l685-slice`, for
+> ✅ **RESOLVED in v6.8.5** (both questions are the user's answers of 2026-12-25: "Copy the length", D2, and "Use the array's length", D3). The program below prints `0 4 1 0 1 4`: a slice stored into a slice brings its length, `&b` of `b: i64[4]` gives 4, and `s = 0;` clears both words, so `s[0]` behind it is a bounds violation. A value with no length is refused with the `slice_set` to write (agent default a2), and so are elements of another width (a1). Rows: `slice_store_both_words.sh`, `slice_store_both_words.tcyr`, axis 13 of `coroutine_midbody_suspend.sh`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN**, half of it: question 1 is answered (the user, 2026-12-25: "Copy the length") and repaired on the branch `l685-slice`, for
 6.8.5: a slice from a slice brings its length, and `s = 0;` clears both words. Question 2, a slice from anything else, waits for the user's answer.
 **Placement:** unplaced — the user's to place; found by the 6.8.4 lane coro and filed at that release's close — never 7.x.
 **Discovered:** 2026-12-25, by the review of the 6.8.4 lane coro, in plain fns; the repro was run again in the lane's fix step

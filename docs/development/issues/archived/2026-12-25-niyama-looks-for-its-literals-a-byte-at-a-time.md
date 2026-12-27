@@ -1,6 +1,8 @@
-# niyama looks for its literals a byte at a time — OPEN
+# niyama looks for its literals a byte at a time — RESOLVED
 
-**Status:** 🟡 **OPEN** — measured 2026-12-25 on the 6.8.4 integration tree (`a8a28a3d1`), x86_64 Linux. Tried in
+> ✅ **RESOLVED in v6.8.5** (the user's D1; niyama 1.2.5, vendored byte-identical). bre, re2 and vim look for a literal's rarest byte by `memchr`, with short stretches a byte at a time, and give the same answers. On x86_64 the search below for `Zebra` takes 77 M instructions (413 M), and `line.*005` a quarter fewer; on pi and rv every row of the acceptance is inside its limit, and `[a-z]57` over `5888..` at 16 bytes is up to 11 % and 6 % slower there (agent default a5). What was built differs from the proposed shape: the rank of a byte is a table, a lead byte of UTF-8 counts as frequent, and the last 8 places are walked. The times on x86_64 were taken on a loaded box alone. Rows: niyama's `tests/literal_search.tcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN** — measured 2026-12-25 on the 6.8.4 integration tree (`a8a28a3d1`), x86_64 Linux. Tried in
 private copies of niyama 1.2.4; nothing of it is in niyama or in the tree.
 **Placement:** 6.8.5 — the release after 6.8.4 (the user, 2026-12-25: "put all three speed changes in the next release")
 — never 7.x.

@@ -14,7 +14,7 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 
 ## Where we are
 
-**Current head: v6.8.4** (2026-12-25) — riscv64 finished as a platform (a release of its own, a bare-metal kernel image), coroutines and dead-code elimination on aarch64 and riscv64; D1 – D11; sigil 3.16.2, ganita 1.5.3, sandhi 1.14.13, yantra 1.3.5 refolded · cycc **2,981,520 B** · `cycc-native-aarch64` **3,608,312 B** · **1,017** `.tcyr`, **657** in `crossos/`, all compile for riscv64 · **32** fuzz harnesses · **118** `lib/*.cyr` · **778** shell gates under `tests/gates/<bucket>/` · api-surface **6,996** · `release-gate.sh` GREEN on `10fc8dc29`: check.sh 782 / 782 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
+**Current head: v6.8.4** (2026-12-25) — a slice is given its length or refused, its elements are reached in place, `--poison` gives no address a second owner, and the repairs beside them; D1 – D10; sankoch 2.10.6, niyama 1.2.5, sandhi 1.14.15 refolded; ledger id 0064 spent · cycc **@CYCC@ B** · `cycc-native-aarch64` **@ARM@ B** · **@TCYR@** `.tcyr`, **@CROSSOS@** in `crossos/`, all compile for riscv64 · **@FUZZ@** fuzz harnesses · **@LIB@** `lib/*.cyr` · **@GATES@** shell gates under `tests/gates/<bucket>/` · api-surface **@API@** · `release-gate.sh` GREEN on `@GATE@`: check.sh @SHELL@ / @SHELL@ shell gates, the driver @DRIVER@ / @DRIVER@, @SKIPS@ SKIPs, ecb · ach · cass · pi · rv on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -46,33 +46,9 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
 6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
 
-**6.8.5** — scoped and decided on 2026-12-25, open since 2026-12-26 (the user: "lets work on 6.8.5 now"). Its decisions
-are the user's; the plan and one brief per unit are named in [state.md](state.md) § *Next up*.
-
-*Slices.* [A slice from a slice, from 0 and from an array](issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md): the
-first two are finished on the branch `l685-slice`, the array's length is to be built.
-
-*Speed, the first bites of S3, and the test mode* (the user, 2026-12-25: "yes, put all three speed changes in the next release and the Making
---poison never reuse an address would catch the same bugs more cheaply"):
-[a slice element compiled in place](issues/2026-12-25-a-slice-element-is-a-function-call.md) ·
-[niyama's search for its literals](issues/2026-12-25-niyama-looks-for-its-literals-a-byte-at-a-time.md) (a niyama patch, refolded) ·
-[decimal text read eight digits at a time](issues/2026-12-25-decimal-text-is-read-a-digit-at-a-time.md) ·
-[`--poison` never gives an address a second owner](issues/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md) (a sankoch
-patch comes first).
-
-*Language repairs:* [a captured struct's bare name in a closure](issues/2026-12-25-a-captured-struct-by-its-bare-name-is-an-address.md), refused first ·
-[a `var` in a `#naked` fn](issues/2026-12-25-a-var-in-a-naked-fn-is-a-slot-of-its-callers-frame.md) ·
-[a generic judged at an integer](issues/2026-12-25-a-generic-is-judged-at-an-integer-no-call-uses.md) ·
-[a program's own `struct cstring`](issues/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md) ·
-[a Future or a closure without memory](issues/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md).
-
-*Library and tools:* [`async_timeout` on macOS](issues/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md) ·
-[`cyrius deps` and the order of its tables](issues/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md) ·
-[the aarch64 archive's compiler](issues/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md) ·
-[a JSX fragment](issues/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md) ·
-[a kernel's load base](issues/2026-12-25-a-malformed-kernel-load-base-is-ignored-on-x86-and-aarch64.md).
-
-*Folds:* niyama (its search), sankoch (the reset count, before `--poison`), sandhi (secureyeoman's three filings, in sandhi's own queue).
+**6.8.5** — ✅ a slice is given its length or refused and its elements are reached in place, the first bites of the stdlib
+review's S3 (niyama's search, decimal text), `--poison` gives no address a second owner, and the repairs of the language, the
+library and the tools that the user placed with them (2026-12-25). Record: CHANGELOG [6.8.5].
 
 **After 6.8.5:** dead code taken out for Windows and Intel macOS, then item 5's question, the default. The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).
@@ -142,6 +118,8 @@ the register picker the rv64 emitters are written against, so the port starts af
 - **6.8.4** — ✅ rv64 finished: a release archive that a riscv64 machine installs, a bare-metal target with a flat image, dead code taken out and
   coroutines on aarch64 and riscv64. Beside it four folds, the round's six language shapes, `--emit-js`, and S2's parts that change no behaviour.
   Record: CHANGELOG [6.8.4]. Not run: a kernel image on a board (6.8.4's a17, one manual run of the user's).
+- **6.8.5** — ✅ nothing of the port. What it repairs and makes faster holds on aarch64 and riscv64 too, and a kernel's load base that
+  cannot be read is refused on x86_64 and aarch64 as on riscv64. Record: CHANGELOG [6.8.5].
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 
@@ -164,7 +142,7 @@ modules one by one for hardening or their API.
 | S3 optimization | P0's bench rows re-run pinned on anshan as the new baseline (no comparison with archaemenid's figures), rows for the modules 6.7.x did not bench, the hot paths S0 finds | outputs identical; interleaved A/B, min of five, load stated; no row slower beyond its spread |
 | S4 docs | `docs/stdlib-reference.md` covers every public module, vidya's stdlib entries | `doc --check` green; the coverage count derived, not quoted |
 
-S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)), S1 ✅ in 6.8.3; the phases after it ride the following RISC-V releases in order, sized at each
+S0 ✅ shipped in 6.8.1 ([stdlib-review.md](stdlib-review.md)), S1 ✅ in 6.8.3; the phases after it (of S2 what changes no behaviour ✅ in 6.8.4, of S3 the first bites ✅ in 6.8.5) ride the following RISC-V releases in order, sized at each
 release's open against what the port's lanes touch (a family the port is editing that release waits for the next).
 
 ## Placed arcs — open by design (moved out of the bug queue)

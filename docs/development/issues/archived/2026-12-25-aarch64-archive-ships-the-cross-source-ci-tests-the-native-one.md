@@ -1,6 +1,8 @@
-# The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler; CI and the pi leg test `src/main_aarch64_native.cyr`'s as "the one that ships"
+# The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler; CI and the pi leg test `src/main_aarch64_native.cyr`'s as "the one that ships" — RESOLVED
 
-**Status:** 🟡 **OPEN**, answered: the user took answer 1 (2026-12-25): the archive ships the compiler that is
+> ✅ **RESOLVED in v6.8.5** (the user's D7: answer 1). `release.yml` builds the archive's `bin/cycc` from `src/main_aarch64_native.cyr`, the source that CI and the pi leg test, so it is the bytes of `build/cycc-native-aarch64`; `CYRIUS_MACHO_ARM=1` is refused there by name, where a Mach-O was written. On pi the command that `cyrius self` prints writes the archive's `bin/cycc`. Rows: `self_host_src_per_target.sh` axis 4, `aarch64_tarball_ships_release_bins.sh` axes 2 and 4, and the pi leg of `cross-os-selfhost.sh` (`SELF_FAIL`). CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN**, answered: the user took answer 1 (2026-12-25): the archive ships the compiler that is
 tested, `src/main_aarch64_native.cyr`'s.
 **Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, by the review of the 6.8.4 lane plat; the repro was run again in the lane's fix step

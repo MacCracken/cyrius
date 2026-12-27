@@ -1,6 +1,8 @@
-# Decimal text is read a digit at a time, and a wide product is built from four multiplies — OPEN
+# Decimal text is read a digit at a time, and a wide product is built from four multiplies — RESOLVED
 
-**Status:** 🟡 **OPEN** — measured 2026-12-25 on the 6.8.4 integration tree (`a8a28a3d1`), x86_64 Linux. Tried in
+> ✅ **RESOLVED in v6.8.5** (the user's D1). Both steps are in: the wide multiply is one `mulh64` and its rounding carry, a byte is loaded once, and under a real length up to eight digits of the fraction come from one word. A number of 3 and 15 digits, read as a span, costs 2,119 instructions on x86_64 (2,973), 2,595 on aarch64 (3,394) and 4,560 on riscv64 (6,140), with the same bits; the eight new bench rows take 82 to 86 % of the old time on pi and 75 to 81 % on rv. The time on x86_64 was taken on a loaded box alone. Beyond the text below: the bytes in front of the digits are loaded once too, which decides the short rows, and a length of 2147483647 or more is no length. Rows: `f64_parse_eight_digits.tcyr`, `f64_parse_wide_multiply.tcyr`, `fuzz/f64_parse.fcyr`, the group U of the two bare-metal gates. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN** — measured 2026-12-25 on the 6.8.4 integration tree (`a8a28a3d1`), x86_64 Linux. Tried in
 private copies of `lib/`; nothing of it is in the tree.
 **Placement:** 6.8.5 — the release after 6.8.4 (the user, 2026-12-25: "put all three speed changes in the next release")
 — never 7.x.

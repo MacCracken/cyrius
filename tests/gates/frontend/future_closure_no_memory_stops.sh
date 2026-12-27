@@ -2,7 +2,7 @@
 # tests/gates/frontend/future_closure_no_memory_stops.sh — 6.8.5
 #
 # A FUTURE OR A CLOSURE THAT CANNOT HAVE ITS MEMORY STOPS THE PROGRAM
-# (docs/development/issues/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md; the user's D5).
+# (docs/development/issues/archived/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md; the user's D5).
 #
 # THE DEFECT (every release with closures or `async fn`, every target). Calling an `async fn` and making a closure that
 # captures call `alloc`, and `alloc` answers 0 when it has nothing left. The code the compiler writes there stored through the

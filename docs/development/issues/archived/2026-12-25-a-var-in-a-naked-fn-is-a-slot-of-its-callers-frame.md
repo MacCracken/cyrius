@@ -1,6 +1,8 @@
-# A `var` in a `#naked` fn, or a parameter it reads by name, is a slot of the caller's frame: the caller computes a wrong value — OPEN
+# A `var` in a `#naked` fn, or a parameter it reads by name, is a slot of the caller's frame: the caller computes a wrong value — RESOLVED
 
-**Status:** 🟡 **OPEN**, answered: the user (2026-12-25): it is refused. Reproduced again on 6.8.4: 72 and 2 on aarch64 and riscv64 (qemu)
+> ✅ **RESOLVED in v6.8.5** (the user's D1 for the `var`; agent default a4 for a parameter by its name). Both filed programs, which gave 72 and 2 for 42 on aarch64 and riscv64, are refused at the `var`, 2:17, on every target that has `#naked`; cx, which has none, takes the two fns without their `asm`, as before, and gives 42. A `var` of any kind, a parameter read, written or addressed by its name, and (an agent default beyond the filing) a statement that takes a stack slot no name shows are refused, once for a generic's instances. An `asm`-only body and the `#naked` fns of lib/fdlopen.cyr, lib/dynlib.cyr and lib/sbi.cyr stay. Rows: `naked_fn_slots_refused.sh`, `naked_fn_caller_frame.tcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN**, answered: the user (2026-12-25): it is refused. Reproduced again on 6.8.4: 72 and 2 on aarch64 and riscv64 (qemu)
 where 42 is right; x86_64 gives 42.
 **Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, the 6.8.4 fb lane (`#naked` on a generic fn, agent default a23) and its review

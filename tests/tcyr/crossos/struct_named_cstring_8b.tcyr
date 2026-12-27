@@ -4,7 +4,7 @@
 # went through, but the type was the built-in string all the same: an untyped `self` was "no struct type in scope for 'self'",
 # a `*cstring` took no `s` for `&s`, and lib/string.cyr's `s + i` on its own `s: cstring` was this struct's operator: a
 # warning "undefined function 'cstring_add'", and strchr, streq and atoi answered 0.
-# issues/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md
+# issues/archived/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md
 # Gate: tests/gates/frontend/struct_named_cstring.sh.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"

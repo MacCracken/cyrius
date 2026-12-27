@@ -1,6 +1,8 @@
-# Every slice element is a function call: `s[i]` costs about twice what its check needs — OPEN
+# Every slice element is a function call: `s[i]` costs about twice what its check needs — RESOLVED
 
-**Status:** 🟡 **OPEN** — measured 2026-12-25 on the 6.8.4 integration tree (`a8a28a3d1`). Tried in private copies;
+> ✅ **RESOLVED in v6.8.5** (placed there by the user, 2026-12-25). `s[i]`, `s[i] = v`, `s[i] OP= v` and a `for` step compare and load or store at the place of the access, and only the way out is a call; the same indexes stop, with the same text and exit 134. On a quiet pi and rv the reads take 46 to 49 % of the old time, `b[i] = 3` 65 % and 44 %, the JSON parse 92 % and 85 %. The `_slice_idx_*` fns stay in `lib/slice.cyr` (agent default a6), and one trap a fn, out of line, was not tried. Rows: `slice_element_in_place.sh`, `slice_element_in_place.tcyr`, axis 14 of `coroutine_midbody_suspend.sh`, row J of `jump_target_cap.sh`, `bench_slice.bcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN** — measured 2026-12-25 on the 6.8.4 integration tree (`a8a28a3d1`). Tried in private copies;
 nothing of it is in the tree.
 **Placement:** 6.8.5 — the release after 6.8.4 (the user, 2026-12-25: "put all three speed changes in the next release")
 — never 7.x.
