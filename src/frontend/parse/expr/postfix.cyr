@@ -175,6 +175,15 @@ fn _call_fld_err(S, fi, noff, beg): i64 {
     _err_ident_fn(S, "cannot take a field of the result of ", noff, fi, ": it does not return a struct", 0 - 1);
     return 0;
 }
+# ... of the call [a, e), whose result may follow the type parameter of the generic it is in (`idv(*r).a` with `r: *T`): held
+# on its base then, and the call stepped with its chain, a value of no type: 1. CHANGELOG [6.8.5]
+fn _call_fld_t(S, fi, noff, beg, a, e): i64 {
+    var w = 0;
+    if (fi >= 0) { if (GFRS(S, fi) != MULTIRET_SID) { if (_gth_dep(S, a, e) == 1) { w = _gth_open(S); } } }
+    _call_fld_err(S, fi, noff, beg);
+    if (_gth_close(S, w) == 0) { return 0; }
+    return _gth_step(S, _pf_chain_end(S, e));
+}
 fn _mret_fld_err(S, fi, noff, beg): i64 {
     if (_panic == 1) { return 0; }
     _refuse_in_sync(S);   # 6.8.1
@@ -331,7 +340,7 @@ fn _pf_call(S, st, a, k): i64 {
     var sid = GFRS(S, fi);
     if (sid <= 0 || GINFN(S) != 1) {
         if (_syntax_only == 0) {
-            if (sid <= 0) { _call_fld_err(S, fi, TOKVAL(S, a), 0 - 1); }
+            if (sid <= 0) { if (_call_fld_t(S, fi, TOKVAL(S, a), 0 - 1, a, _pf_e) == 1) { return 1; } }
             else { _refuse_toplevel_struct_call(S, TOKVAL(S, a)); }
         }
         return _pf_skip(S);
@@ -372,7 +381,10 @@ fn _pf_value(S, st, a, k): i64 {
     if (_pf_lsc(S, a) == 0) {
         if (_sc_rbeg == a) { if (_sc_rend == GTI(S)) { return _pf_skip(S); } }   # refused at top level (no frame)
         if (_pf_bsv(S, st, k, e, nm) == 1) { return 1; }   # 6.8.0 (a12): `(b.v).show()` at a scalar T
+        var w = 0;
+        if (_gth_dep(S, a, e) == 1) { w = _gth_open(S); }   # 6.8.5: `(*(h + 1)).a` with `h: *T`, a struct at some T
         _pf_err(S, e);
+        if (_gth_close(S, w) == 1) { return _gth_step(S, _pf_chain_end(S, e)); }
         return _pf_skip(S);
     }
     var sid = _lsc_sid;
@@ -738,7 +750,9 @@ fn _call_field(S): i64 {
     if (sid <= 0 || GINFN(S) != 1) {
         # --syntax-only: a return type from a sibling file reads as a scalar, so stay silent.
         if (_syntax_only == 0) {
-            if (sid <= 0) { _call_fld_err(S, fi, TOKVAL(S, ti), 0 - 1); }   # 6.7.7 (T5): + a multi-value one's hint
+            if (sid <= 0) {   # 6.7.7 (T5): + a multi-value one's hint; 6.8.5: 1, held on a generic's base
+                if (_call_fld_t(S, fi, TOKVAL(S, ti), 0 - 1, ti, _call_close(S, _gcall_open(S, ti)) + 1) == 1) { return 1; }
+            }
             else { _refuse_toplevel_struct_call(S, TOKVAL(S, ti)); }
         }
         # --syntax-only still parses a plain call's arguments, for the grammar errors in them.

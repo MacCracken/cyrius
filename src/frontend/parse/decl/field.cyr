@@ -485,8 +485,9 @@ fn _resolve_leaf_field(S, si, fi, off): i64 {
 # the chain is stepped and the panic latch keeps the statement to the one error. A field whose type its declaration
 # refused (`p: Later`, Later declared below: `_fld_rtype`) stands down — that declaration's error is the one. Silent
 # under --syntax-only (a sibling file's struct reads as no struct). 1 = refused (the caller stops). CHANGELOG [6.7.16]
-# 6.8.5: and a method of one, `w.n.m()`, which read "expected ';', got '.'". CHANGELOG [6.8.5]
-fn _fld_tail_bad(S): i64 {
+# 6.8.5: and a method of one, `w.n.m()`, which read "expected ';', got '.'". A field of T of a call's result (`idv(t).u.a` with
+# `t: Two<T>`, from token `beg`) may be a struct: held on the generic's base (parse/fn/held.cyr). CHANGELOG [6.8.5]
+fn _fld_tail_bad(S, beg): i64 {
     if (PEEKT(S) != 41) { return 0; }
     if (TOKTYP(S, GTI(S) + 1) != 2) { return 0; }
     var n2 = TOKTYP(S, GTI(S) + 2);
@@ -502,11 +503,13 @@ fn _fld_tail_bad(S): i64 {
         _panic = 1;
         _err_n = _err_n + 1;   # counted, as a report the latch swallows is (6.7.16)
     } else {
+        var w = 0;
+        if (_gth_dep(S, beg, nti) == 1) { w = _gth_open(S); }
         STI(S, nti);
         ERR_IDENT(S, "field ", fnm, tail, TOKVAL(S, nti));
+        _gth_close(S, w);
     }
-    STI(S, _pf_chain_end(S, nti - 1));
-    return 1;
+    return _gth_step(S, _pf_chain_end(S, nti - 1));
 }
 # The fields whose declared type was refused (`_refuse_field_type`): (struct name, field name) pairs, so a `.name` past
 # one stands down (`_fld_tail_bad`). CHANGELOG [6.7.16]
@@ -1545,6 +1548,7 @@ fn _meth_sid0_said(S, noff, pfl_beg, idx): i64 {
 fn _fld_sid0_said(S, noff, idx, kind): i64 {
     if (_ce_fld_said(S) == 1) { return 1; }
     if (_ann_refd_said(S, noff, idx) == 1) { return 1; }
+    if (_gth_var(S, noff, kind) == 1) { return 1; }   # 6.8.5: a generic's `var v = o.idv(x);`
     return _gu_phold(S, noff, idx, kind);
 }
 # The `sid == 0` arms' report at the cursor, `kind` 0 a `.field` read, 1 a `.field` store, 2 a method call (and the
@@ -1582,7 +1586,8 @@ fn _method_chain(S, fi, noff, beg, t): i64 {
     if (fi >= 0) { sid = GFRS(S, fi); }
     if (sid <= 0) {
         if (_hl_fn_psid(fi) > 0) { return _mchain_ptr(S, noff, beg, _hl_fn_psid(fi)); }
-        if (_syntax_only == 0) { _call_fld_err(S, fi, noff, beg); }   # 6.7.7 (T5): + a multi-value one's hint
+        # 6.7.7 (T5): + a multi-value one's hint; 6.8.5: 1, held on a generic's base
+        if (_syntax_only == 0) { if (_call_fld_t(S, fi, noff, beg, beg, GTI(S)) == 1) { return 1; } }
         _mchain_skip(S);
         return 1;
     }
@@ -2139,7 +2144,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
             # list through PCMPE so a grammar error inside it is caught (6.7.16: `_synonly_args`, named arguments too),
             # and the chain on its result: `a.m(1).g`, `a.m(1).k(2)` were "expected ';', got '.'". CHANGELOG [6.7.16]
             if (_syntax_only == 1) { _synonly_chain_call(S); return 0; }
-            if (_meth_sid0_said(S, noff, pfl_beg, idx) == 1) { return 0; }   # 6.7.15: a const; a refused const fn
+            if (_meth_sid0_said(S, noff, pfl_beg, idx) == 1) { return _gth_tail(S); }   # 6.7.15: a const; a refused const fn
             _s0_err(S, noff, 2);
             return 0;
         }
@@ -2236,7 +2241,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
         if (_meth_targs(S, noff, fnoff, pfl_beg, idx, sid) == 1) { return 0; }   # 6.7.16 (D4): a scalar T's `t.m<..>(`
         if (_meth_ngt0(S, noff, fnoff, pfl_beg, idx, sid) == 1) { return 0; }   # 6.7.16: `q.m<i64>(1)` / `C.m<i64>(1)`, as `.m(1)`
         if (_cst_fld_at(S, noff, 0, pfl_beg + 1) == 1) { return 0; }   # 6.7.14: a top-level const
-        if (_fld_sid0_said(S, noff, idx, 0) == 1) { return 0; }        # 6.7.14 a refused const fn, 6.7.15 type
+        if (_fld_sid0_said(S, noff, idx, 0) == 1) { return _gth_tail(S); }   # 6.7.14 a refused const fn, 6.7.15 type
         _s0_err(S, noff, 0);
         return 0;
     }
@@ -2260,7 +2265,7 @@ fn _field_load_on(S, noff, fnoff, pfl_beg, idx, sid): i64 {
     if (hop < 0) { if (_fld_meth_inline(S, ft) == 1) { return _load_inline_hop(S, noff, pfl_beg, idx, sid, off); } }   # 6.7.0 (A5)
     # 6.7.14: --syntax-only, a `.name` / `.m(..)` left past a `*T` field whose T this file does not declare.
     if (_syntax_only == 1) { if (_mchain_at(S, GTI(S)) == 1) { return _synonly_chain_call(S); } }
-    if (_fld_tail_bad(S) == 1) { return 0; }   # 6.7.16: `w.n.b`, n no struct
+    if (_fld_tail_bad(S, pfl_beg) == 1) { return 0; }   # 6.7.16: `w.n.b`, n no struct
     if (IS_ARR_FIELD(ft) == 1) { return _afd_read(S, pfl_beg, idx, sid); }   # 6.7.22: `s.w[i]`; a whole `s.w`
     if (hop < 0) { if (_fpk_want == pfl_beg) { _fpk_note(S, ft); } }   # 6.7.3: passive, emits nothing
     if (hop < 0) { _fls_note(S, pfl_beg, ft); }   # 6.7.6: passive, emits nothing
@@ -2569,7 +2574,7 @@ fn PARSE_FIELD_STORE(S, noff, term): i64 {
         # below does or the leftover `=` becomes an INVENTED syntax error.
         if (_syntax_only == 1) { return _synonly_fld_tail(S, term); }
         if (_cst_fld_at(S, noff, 1, GTI(S) - 2) == 1) { return 0; }   # 6.7.14: a top-level const
-        if (_fld_sid0_said(S, noff, idx, 1) == 1) { return 0; }       # 6.7.14 a refused const fn, 6.7.15 type
+        if (_fld_sid0_said(S, noff, idx, 1) == 1) { return _gth_store(S, term); }   # 6.7.14 a refused const fn, 6.7.15 type
         _s0_err(S, noff, 1);
         return 0;
     }
@@ -2602,7 +2607,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     }
     # 6.7.14: --syntax-only, a `.name` left past a `*T` field whose T this file does not declare.
     if (_syntax_only == 1) { if (_mchain_at(S, GTI(S)) == 1) { return _synonly_fld_tail(S, term); } }
-    if (_fld_tail_bad(S) == 1) { return 0; }   # 6.7.16: `w.n.b = v`, n no struct
+    if (_fld_tail_bad(S, _cpf_st) == 1) { return _gth_store(S, term); }   # 6.7.16: `w.n.b = v`, n no struct
     if (_eu_tag_store(S, _rlf_si, _rlf_fi) == 1) { return 0; }   # 6.7.23: `e.tag = v`, e an inline enum
     var hop = _rlf_hop;   # 6.6.17: saved before the RHS can re-resolve a field
     if (PEEKT(S) == 28) { return _fld_sub_store(S, idx, sid, off, hop, term); }   # 6.7.8: `h.p[i] = v`

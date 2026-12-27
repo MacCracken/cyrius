@@ -1351,7 +1351,12 @@ fn _sfs_arg(S, fi, ord, b, en): i64 {
     }
     if (w == 0) { return 0; }
     if (_eu_tagd(S, b) == 1) { return 1; }   # an inline enum's bare tag, in an if expression too: `_eu_tagv` said it
-    if (_dyn_ebeg(S, b) == 0) { return 1; }
+    var t = _dsr_t;
+    _dsr_t = 0;
+    if (st == F64_TYID || st == F32_TYID) { _dsr_t = _gth_left(S, b, GTI(S)); }   # 6.8.5: `take(x * 2.0)`, x a generic's T
+    var go = _dyn_ebeg(S, b);
+    _dsr_t = t;
+    if (go == 0) { return 1; }
     PRSTR("cannot pass ");
     PRSTR(w);
     _sfs_tail(S, fi, ord, ps);

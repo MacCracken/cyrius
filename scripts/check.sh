@@ -3674,6 +3674,10 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_deref_pointer_param.sh"
 # f64 or never called. The filed repro, the arms and spellings in the crossos values file, never called, and the true
 # warnings that stay, x86 / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_base_float_mix_warn.sh"
+# 6.8.5 (the user's D1) — an error a generic has at an i64 alone (`if (n) { x } else { 1.5 }`, `idv(*r).a`) is printed when
+# something uses it at one, not at the definition; what is wrong at every T, there. Never called, called at the type that
+# takes it, and at an i64 beside, on a driver of each target.
+_chk_gate "$ROOT/tests/gates/frontend/generic_judged_where_used.sh"
 # 6.8.0 (AGENT DEFAULT a31) — a field chain whose leaf is declared `f64` / `f32` / `i8` / `i16` / `i32` binds a generic's
 # `x: T` as that type (`ad(v.x, v.x)` the f64 instance, 3, not the bits' sum; `szt(v.y)` of an i32 field 4), and a
 # method leaf as its free call. The brief's repro, every chain spelling and kind, the crossos values file, and the

@@ -455,6 +455,7 @@ fn _tn_prefix_note(S, noff): i64 {
 var _tn_seen = 0;
 var _tn_seen_n = 0;
 fn _tn_once(S, ti): i64 {
+    if (_gth_on == 1) { _gth_ti = ti; _gth_id = 0; return 1; }   # 6.8.5: held, so not printed (parse/fn/held.cyr)
     if (_tn_seen == 0) {
         _tn_seen_n = GTCNT(S) + 1;
         _tn_seen = alloc(_tn_seen_n);

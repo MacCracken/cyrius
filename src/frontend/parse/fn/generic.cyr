@@ -1465,7 +1465,7 @@ fn _gtd_call(S, fi, a, b): i64 {
     if (TOKTYP(S, o) != 10) { return _gtd_any(S, fi, a, b); }
     var c = _call_close(S, o);
     if (c == b - 1) { if (_gtd_ret_t(S, FINDFN(S, TOKVAL(S, a))) == 2) { return 0; } }
-    return _gtd_any(S, fi, o + 1, b);
+    return _gtd_any(S, fi, a + 1, b);   # its type arguments too: `mk<T>()`
 }
 # Any read of a value typed by T in [a, b): a name the scan types by T (a pointer-like one too) or T itself, but
 # not a field's name, the arguments of a callee typed without T (`_gtd_skip`), a builtin's, nor a subscript's index.
@@ -1631,6 +1631,7 @@ fn _gtd_load(S, fi): i64 {
     }
     i = 0;
     while (i < _gcr_n) { vec_push(_gtd_v, TOKVAL(S, load64(_gcr + i * 24))); i = i + 1; }
+    if (b >= 0) { _gtd_vars(S, fi, b); }
     _bbf_swap();
     _gsw_ti = wt;
     _gsw_k = wk;
@@ -1651,6 +1652,27 @@ fn _gtd_walk(S, fi, i): i64 {
         i = i + 1;
     }
     _opp_unpark(S, k);
+    return 0;
+}
+# 6.8.5 — and each untyped `var e = E;` the stub scan leaves alone, E one value of T with no operator beside it: `o.idv(x)`, `b.v`,
+# `*(p + 1)`, `if (n) { x } else { y }`. e has the type T gives it, so `e + 1.5` was warned of at the definition though every
+# call was at an f64. CHANGELOG [6.8.5]
+fn _gtd_vars(S, fi, i): i64 {
+    var n = _blk_n(S, i - 1);
+    var d = 1;
+    while (i < n) {
+        var t = TOKTYP(S, i);
+        if (t == 12) { return 0; }
+        if (t == 13) { d = d + 1; }
+        if (t == 14) { d = d - 1; if (d == 0) { return 0; } }
+        if (t == 3 && TOKTYP(S, i + 1) == 2 && TOKTYP(S, i + 2) == 4) {
+            var e = _gz_end(S, i + 3);
+            if (_gtd_in(_gtd_v, TOKVAL(S, i + 1)) == 0 && _gtd_split(S, i + 3, e) == 4) {
+                if (_gtd_x(S, fi, i + 3, e) == 1) { vec_push(_gtd_v, TOKVAL(S, i + 1)); }
+            }
+        }
+        i = i + 1;
+    }
     return 0;
 }
 # The `(` of fi's definition, from its recorded def-start.

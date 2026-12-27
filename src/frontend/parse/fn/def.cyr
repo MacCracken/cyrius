@@ -1873,7 +1873,7 @@ fn _unp_in(v, x): i64 {
 # 1 = recorded body `i` was never parsed and is not an earlier entry's (an inherited generic default records its base
 # once per impl). Asked of each in turn: a body past every earlier one's token is no repeat (`_unp_hi`).
 var _unp_hi = 0 - 1;
-fn _unp_due(i): i64 {
+fn _unp_due(S, i): i64 {
     var b = i * 5;
     var bt = vec_get(_unp_v, b + 3);
     var j = 0;
@@ -1882,7 +1882,8 @@ fn _unp_due(i): i64 {
         if (vec_get(_unp_v, j * 5 + 3) == bt) { return 0; }
         j = j + 1;
     }
-    if (vec_get(_unp_v, b) == 0) { return 1 - _unp_in(_unp_iv, vec_get(_unp_v, b + 1)); }
+    if (vec_get(_unp_v, b) == 2) { if (_gth_due(S, bt) == 0) { return 0; } }   # 6.8.5: a base with an error held
+    if (vec_get(_unp_v, b) != 1) { return 1 - _unp_in(_unp_iv, vec_get(_unp_v, b + 1)); }
     return 1 - _unp_in(_unp_dv, vec_get(_unp_v, b + 4));
 }
 fn _unp_run(S): i64 {
@@ -2122,6 +2123,7 @@ fn _ann_refd_rec(S, i, sc, noff, idx): i64 {
 # declared it (`_cl_cap_origin`) — a nested closure's capture of a capture too. CHANGELOG [6.7.16]
 fn _ann_refd_said(S, noff, idx): i64 {
     if (_ann_refd_q(S, noff, idx) == 0) { return 0; }
+    if (_had_error == 0) { return _gth_novar(); }   # 6.8.5: no error was printed, so the initializer's is held
     _had_error = 1;
     _panic = 1;
     return 1;

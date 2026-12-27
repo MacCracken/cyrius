@@ -1,0 +1,200 @@
+# PARSER — fn: an error a generic has at an integer T alone waits until something uses the generic at one.
+# ================================================================
+# ⛔ 6.8.5 (the user's D1, 2026-12-25) — A GENERIC IS NOT JUDGED AT AN i64 THAT NOTHING CALLS IT AT. Its base is its
+# T = i64 instance, parsed where the generic is written. `if (n) { x } else { 1.5 }` with `x: T` means something at an
+# f64 alone, `idv(*r).a` with `r: *T` at a struct alone, and each was refused there, though every call was at the type
+# that takes it. Such an error is written into a buffer (`_gth_on`, common/util.cyr) and goes on the base, as a float's
+# warning does (`_gtw_push`, parse/expr/pexpr.cyr). It is printed when something binds the base. An instance parses the
+# body for itself. Only an error about a value that comes from T is held (`_gth_dep`): any other is printed at once. A
+# base with one held, which no call binds and no instance parses, is checked as a stub is (`_unp_rec`): what is wrong at
+# every type is refused. CHANGELOG [6.8.5]
+# The errors, four words each: the token, the once-only identity (0: `_tn_once`'s), the text, its length.
+var _gth_v = 0;
+var _gth_he = 0;    # what the window found, put back at its end: `_had_error`, `_err_quiet`, the in-sync refusal's mark
+var _gth_eq = 0;
+var _gth_pt = 0;
+var _gth_ps = 0;
+var _gth_lt = 0;    # `_err_n` past the last one held that latches
+
+# The generic whose base the cursor is in, while nothing uses that base; else -1.
+fn _gth_base(S): i64 {
+    var fi = _gtw_base(S);
+    if (fi < 0) { return 0 - 1; }
+    if (_gtw_used(fi) == 1) { return 0 - 1; }
+    return fi;
+}
+# 1 = the cursor is in such a base and the tokens [a, b) read a value typed by its type parameter, or a pointer to one.
+fn _gth_dep(S, a, b): i64 {
+    var fi = _gth_base(S);
+    if (fi < 0 || a < 0) { return 0; }
+    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }
+    _gtd_load(S, fi);
+    return _gtd_any(S, fi, a, b);
+}
+# ... and are such a value themselves (`_gtd_x`: no comparison, no pointer, no call typed without T).
+fn _gth_val(S, a, b): i64 {
+    if (_gth_dep(S, a, b) == 0) { return 0; }
+    return _gtd_x(S, _gtd_fi, a, b);
+}
+# ... whose first operand is one: at a struct the operator is the struct's own. `2.0 * x` is an f64 at every T.
+fn _gth_left(S, a, b): i64 {
+    if (_gth_base(S) < 0) { return 0; }
+    while (_gtd_split(S, a, b) != 4) { b = _gtd_op; }
+    return _gth_dep(S, a, b);
+}
+
+# The window: what the refusal called next prints is held. 1 = open.
+fn _gth_open(S): i64 {
+    if (_gth_on == 1 || _panic == 1 || _syntax_only == 1) { return 0; }
+    if (_gth_base(S) < 0) { return 0; }
+    _gth_he = _had_error;
+    _gth_eq = _err_quiet;
+    _gth_pt = _pair_sync_ti;
+    _gth_ps = _pair_sync_sd;
+    _gth_buf = 0;
+    _gth_cap = 0;
+    _gth_len = 0;
+    _gth_ti = 0 - 1;
+    _gth_on = 1;
+    return 1;
+}
+# ... closed, `w` what `_gth_open` answered, which is returned: the error is the base's. The value it was about has no
+# type here, so what stands around it does not judge it (`_err_n`, `_tsc_n`).
+fn _gth_close(S, w): i64 {
+    if (w == 0) { return 0; }
+    _gth_on = 0;
+    _had_error = _gth_he;
+    _err_quiet = _gth_eq;
+    _pair_sync_ti = _gth_pt;
+    _pair_sync_sd = _gth_ps;
+    var k = _gth_lt;
+    _err_n = _err_n + 1;
+    _tsc_n = _tsc_n + 1;
+    if (_panic == 1) { _gth_lt = _err_n; }
+    _panic = 0;
+    if (_gth_len == 0 || _gth_ti < 0) { return 1; }
+    if (k > _flt_en) { return 1; }   # one before it in this statement latched: printed, it would have silenced this one
+    if (_gth_v == 0) { _gth_v = vec_new(); }
+    var fi = _gth_base(S);
+    _gtw_push(fi, _gth_ti, 65536 + vec_len(_gth_v));
+    vec_push(_gth_v, _gth_ti);
+    vec_push(_gth_v, _gth_id);
+    vec_push(_gth_v, _gth_buf);
+    vec_push(_gth_v, _gth_len);
+    _gth_rec(S, fi);
+    return 1;
+}
+# The base is used: the error at word r of `_gth_v` is printed, unless an instance printed it. It is one either way.
+fn _gth_say(S, r): i64 {
+    var ti = vec_get(_gth_v, r);
+    var id = vec_get(_gth_v, r + 1);
+    _had_error = 1;
+    if (id == 0) { if (_tn_once(S, ti) == 0) { return 0; } }
+    elif (_err_dup_at(ti, id) == 1) { return 0; }
+    var p = vec_get(_gth_v, r + 2);
+    _ew(p, 6);   # `error:` opens the record that its token keys
+    _eb_hti = _err_ti(S, ti);
+    _eb_at(S, GTLINE(S, _eb_hti));
+    return _ew(p + 6, vec_get(_gth_v, r + 3) - 6);
+}
+# 1 = an error is held at a token of [a, b).
+fn _gth_in(a, b): i64 {
+    var n = 0;
+    if (_gth_v != 0) { n = vec_len(_gth_v); }
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_gth_v, i) >= a && vec_get(_gth_v, i) < b) { return 1; }
+        i = i + 4;
+    }
+    return 0;
+}
+
+# Base fi is recorded, once, for the check of the bodies nothing calls (`_unp_run`).
+fn _gth_rec(S, fi): i64 {
+    var n = 0;
+    if (_unp_v != 0) { n = vec_len(_unp_v); }
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_unp_v, i) == 2) { if (vec_get(_unp_v, i + 1) == fi) { return 0; } }
+        i = i + 5;
+    }
+    var o = _gen_def_open(S, fi);
+    if (o < 0) { return 0; }
+    var b = _gs_body_open(S, _call_close(S, o) + 1);
+    if (b < 0) { return 0; }
+    return _unp_rec(S, 2, fi, o, b, GFDS(S, fi) - 1);
+}
+# 1 = a recorded base, its body from token bt, is to be checked: no error was printed in it (one in use has its own).
+fn _gth_due(S, bt): i64 {
+    var e = _tok_skip_block(S, bt - 1, GTCNT(S));
+    var n = 0;
+    if (_gk_dn != 0) { n = vec_len(_gk_dn); }
+    var i = 0;
+    while (i < n) {
+        var k = vec_get(_gk_dn, i);
+        if (k >= bt && k < e) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# The cursor to token e, past a value whose type T decides: 0 in rax, of no type. 1.
+fn _gth_step(S, e): i64 {
+    STI(S, e);
+    _addr_field_val(S);
+    SESTYPE(S, 0);
+    SEXW(S, 0);
+    _cfo = 0;
+    return 1;
+}
+# A variable whose initializer has an error held (`_ini_refd` and `_ie_decl_mark` mark it as a refused one's) has no
+# type either: its `.f`, method, subscript or store is not judged. Nothing is latched, so each of them steps in sync. 1.
+fn _gth_novar(): i64 {
+    _err_n = _err_n + 1;
+    _tsc_n = _tsc_n + 1;
+    return 1;
+}
+# ... and `var v = o.idv(x);` or `var v = if (n) { o.idv(x) } else { *p };` with `x: T`, whose `v.a` is no struct's at
+# an i64: held, `kind` as `_s0_err`'s. 1 = held.
+fn _gth_var(S, noff, kind): i64 {
+    var fi = _gth_base(S);
+    if (fi < 0) { return 0; }
+    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }
+    var o = _gen_def_open(S, fi);
+    var d = GTI(S);
+    var nm = noff;
+    var e = 0;
+    while (e == 0) {
+        d = _tok_name_decl(S, o, d, nm);
+        if (d < 0) { return 0; }
+        if (TOKTYP(S, d - 1) != 3 || TOKTYP(S, d + 1) != 4) { return 0; }
+        e = _gz_end(S, d + 2);
+        if (e == d + 3 && TOKTYP(S, d + 2) == 2) { nm = TOKVAL(S, d + 2); e = 0; }   # `var v = w;`: w's
+    }
+    var a = d + 2;
+    if (TOKTYP(S, a) != 15) {   # an `if` value, else a call that ends a chain, on `(*(p + 1))` too
+        if (TOKTYP(S, e - 1) != 11) { return 0; }
+        if (TOKTYP(S, a) == 10) { a = _call_close(S, a) + 1; if (_pf_chain_end(S, a) != e) { return 0; } }
+        elif (_ini_chain(S, a, e) == 0) { return 0; }
+    }
+    if (_gth_dep(S, d + 2, e) == 0) { return 0; }
+    if (_gth_in(d + 2, e) == 1) { return _gth_novar(); }
+    var w = _gth_open(S);
+    _s0_err(S, noff, kind);
+    return _gth_close(S, w);
+}
+# ... past `.name` of one, the cursor after the name: the call's arguments and the rest of the chain. After a refusal
+# that latched, nothing. 0.
+fn _gth_tail(S): i64 {
+    if (_panic == 1) { return 0; }
+    var e = GTI(S);
+    if (TOKTYP(S, e) == 10) { e = _call_close(S, e) + 1; }
+    _gth_step(S, _pf_chain_end(S, e));
+    return 0;
+}
+# ... past a store to `.name` of one, through its `term`. 0.
+fn _gth_store(S, term): i64 {
+    if (_panic == 1) { return 0; }
+    STI(S, _dyn_ext(S, GTI(S), term));
+    return _fst_end(S, term);
+}

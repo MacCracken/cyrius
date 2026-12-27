@@ -10574,7 +10574,8 @@ to lane 0's word, with no diagnostic). A `u128` comparison
 (`{ b == c }`) is an integer, as everywhere. The result is a `bool` when every
 branch is boolean (6.7.3): `var b: bool = if (c) { x > 0 } else { false };`. ⚠ An untyped variable
 holding a float is an integer (ADR-002), so `if (c) { u } else { 2.5 }` with `var u = 1.5;` is a
-mix — declare it `: f64`. And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
+mix — declare it `: f64`. In a generic a branch of a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is
+an f64's (6.8.5, [Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
 `var t = 1.5;` does); write `var t: f64 = ..`.
 
 It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
@@ -10988,7 +10989,37 @@ a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose 
 0)` with `fn gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`, and a dereference (`*p`,
 `*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
 of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
-were right). Pinned by `tests/gates/frontend/generic_base_float_mix_warn.sh`.
+were right). An untyped name bound to one value of `T` is one too, whatever gives it: a method's result, a carrier's
+field, a dereference, an `if` value (`var e = o.mv(x); e + 1.5`; 6.8.5, it warned at the definition). Pinned by
+`tests/gates/frontend/generic_base_float_mix_warn.sh`.
+
+**A generic is not refused for an i64 that nothing calls it at** (6.8.5, the user's D1 of 2026-12-25). What a body means at
+some other type alone is no error of the generic. It waits on the base, and is printed, once and at its place in the body,
+when something uses the generic at an i64: the uses are those of the float mix above, a call from a fn nothing calls too.
+
+```
+fn g<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }   # an f64's
+fn idv<U>(x: U): U { return x; }
+fn a<T>(r: *T): i64 { return idv(*r).a; }                         # a struct's with a field `a`
+
+g(2.5, 1);    # 2.5
+g(2, 1);      # error, at the 1.5 above: if expression branches differ in type: an f64 here, an integer before it
+```
+
+What waits is a refusal of a value that comes from `T`:
+
+- an `if` value with a branch of `T` beside an f64, an f32 or a small struct, and one whose struct is over 8 bytes at an
+  i64 alone (`Two<T>` with two `T` fields is 8 at an i32);
+- a field, a method or a store on the result of a generic call or method (`idv(*r).a`, `idp(r).a = 5;`, `o.mv(x).m()`),
+  on a value in parentheses (`(*(h + 1)).a` with `h: *T`), and on a `T` field of such a result (`idv(t).u.a` with
+  `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`);
+- a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
+  (`take(x * 2.0)`).
+
+What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
+{ 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name
+beside any of these. Through 6.8.4 each of them was refused there, though every call was at the type that takes it. Pinned
+by `tests/gates/frontend/generic_judged_where_used.sh`.
 
 **A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
 value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`

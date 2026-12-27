@@ -180,6 +180,7 @@ include "src/frontend/parse/fn/impl.cyr"
 include "src/frontend/parse/fn/generic.cyr"
 include "src/frontend/parse/fn/body_pass.cyr"
 include "src/frontend/parse/fn/naked.cyr"
+include "src/frontend/parse/fn/held.cyr"
 include "src/frontend/parse/fn/sig.cyr"
 # 6.7.15: the top-level scans and PARSE_FN_DEF, split from parse/fn.cyr (its fmt / lint read cap); 6.7.18: moved
 # from parse/fn_def.cyr into the folder, still last.

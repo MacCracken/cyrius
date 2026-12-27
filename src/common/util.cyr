@@ -2633,7 +2633,9 @@ var _gk_mn = 0;     # ... the name it is parsed under, and the one a refusal cal
 var _gk_cfn = 0;
 var _unp_said = 0;  # the reports that read said (a syntax error, an undefined name)
 var _unp_names = 0; # 1: the read says an undefined name too (D110; not under --syntax-only, whose names are a sibling's)
-var _unp_v = 0;     # per body pass 2 stepped: kind (0 a generic base, 1 a trait default), fi, its `(`, its first token, its `fn`
+# Per body pass 2 stepped: kind (0 a generic base, 1 a trait default), fi, its `(`, its first token, its `fn`. Kind 2 (6.8.5) is
+# a generic's base it parsed, with an error held on it (`_gth_rec`).
+var _unp_v = 0;
 var _unp_iv = 0;    # the generics an instance was minted of (their bases' bodies parsed)
 var _unp_dv = 0;    # the trait defaults an impl inherited (their `fn` tokens: parsed as its methods)
 # A report the read says (ERR's, ERR_EXPECT's): printed through the mute, and counted.
@@ -2681,7 +2683,31 @@ fn _unp_syn_off(): i64 {
     _ew_say = 0;
     return 0;
 }
+# ⛔ 6.8.5 — AN ERROR THAT RESTS ON A GENERIC'S T READ AS i64 IS HELD, NOT PRINTED (parse/fn/held.cyr): while `_gth_on` is 1 what
+# `_ew` is given goes into a buffer of its own, and the once-only tables say "not yet" and record nothing: `_gth_ti` /
+# `_gth_id` are the token and the identity they were asked. CHANGELOG [6.8.5]
+var _gth_on = 0;
+var _gth_buf = 0;
+var _gth_cap = 0;
+var _gth_len = 0;
+var _gth_ti = 0;
+var _gth_id = 0;
+fn _gth_put(b, n): i64 {
+    if (_gth_len + n > _gth_cap) {
+        var nc = _gth_cap * 2;
+        while (nc < _gth_len + n) { nc = nc + 1024; }
+        var nb = alloc(nc);
+        if (nb == 0) { return n; }
+        _wcopy(nb, _gth_buf, _gth_len);
+        _gth_buf = nb;
+        _gth_cap = nc;
+    }
+    _wcopy(_gth_buf + _gth_len, b, n);
+    _gth_len = _gth_len + n;
+    return n;
+}
 fn _ew(b, n): i64 {
+    if (_gth_on == 1) { return _gth_put(b, n); }
     if (_ew_mute == 1) {
         if (_ew_say == 0) { return _ew_hold(b, n); }
         _ew_hn = 0;
@@ -4702,6 +4728,7 @@ fn _err_once(S, id): i64 {
 fn _err_dup(S, id): i64 { return _err_dup_at(GTI(S), id); }
 # ... at token `ti`. CHANGELOG [6.7.15]
 fn _err_dup_at(ti, id): i64 {
+    if (_gth_on == 1) { _gth_ti = ti; _gth_id = id; return 0; }   # 6.8.5: held, so not printed (parse/fn/held.cyr)
     if (_edup == 0) {
         _edup_cap = 256;
         _edup = alloc(_edup_cap * 16);
