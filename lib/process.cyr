@@ -770,8 +770,8 @@ fn _proc_snap_sweep(snap, n, sig): i64 {
 #   macOS: there is no /proc, so "the tree" is `pid`'s PROCESS GROUP — the whole group gets
 #          one TERM, then one KILL. That covers the tree when the child called setsid() before
 #          exec (this module's verbs do when a deadline is set; cbt's batch runner and
-#          lib/async_macos.cyr's async_run_process always do). A child that does not lead a
-#          group of its own is ended alone.
+#          lib/async_macos.cyr's async_run_process and async_timeout always do). A child that does not lead a
+#          group of its own is ended alone, and what called setsid() itself is out of reach.
 # Not defined on Windows (a process there is a HANDLE; process_win.cyr ends a tree through a
 # Job object). The agnos peer defines it on kill#16's tree bit.
 # 6.6.10: public. It was the private `_proc_kill_tree` (6.6.8), so every other deadline in the
