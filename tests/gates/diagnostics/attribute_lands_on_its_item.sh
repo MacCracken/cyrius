@@ -1086,6 +1086,7 @@ fn raw<T>(x: T): i64 {
 syscall(60, raw<P3>(G3) + raw<P2>(G2));
 EOF
 cat > "$T/fx/nk_chk.want" <<'EOF'
+error:<source>:9:5: var is not allowed in a #naked fn (it has no frame: the slot would be its caller's)
 error:<source>:10:5: defer is not allowed in a #naked fn (it has no epilogue to run the block)
 error:<source>:11:5: secret var is not allowed in a #naked fn (it has no epilogue to zeroise it)
 error:<source>:12:10: the bounds check is a call, which a #naked fn cannot make - wrap the access in @unsafe { }

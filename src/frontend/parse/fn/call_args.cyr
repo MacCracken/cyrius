@@ -2190,7 +2190,8 @@ fn _local_is_sptr_param(S, li): i64 {
 }
 # ⛔ 6.7.9 — 1 when `&q` of slot `li` is the slot's CONTENT: an address-passed by-value struct
 # parameter, whose slot holds the caller's struct's address (since 6.6.16 only a `#naked` fn's: the
-# rest are copied in, and an `async fn` refuses one). A `q: *P` parameter (an untyped impl `self`) has
+# rest are copied in, and an `async fn` refuses one; since 6.8.5 naming that one is refused, and the arm
+# keeps the refusal the only error). A `q: *P` parameter (an untyped impl `self`) has
 # the same `-sid` type and non-inline layout, so `_local_is_sptr_param` answers 1 for it, but its
 # slot holds a POINTER: `&q` is the slot's address, as for a `*P` local, a `*Q` of 8 B or less, a
 # `*i64` and in 6.6.5. It was the pointee (`load64(&q)` read q's first field). CHANGELOG [6.7.9]

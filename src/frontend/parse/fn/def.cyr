@@ -5580,6 +5580,7 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fn_dup_strict(S, noff, _defstart_ti, _vis_fid);   # 6.7.19's D6: under --strict, not from two files
     # Parse body
     _fn_body_open(S);   # 6.7.16: its `{`, or a `;` refused as an empty body
+    _nk_body(S);        # 6.8.5 (D1): a `var` or a parameter's name in a `#naked` body, which has no frame
     # The defer-flag init jmp (backpatched after the body), only for a body that can register a
     # defer; 6.6.7: such a fn's `return f(..)` never tail-calls (`_cur_fn_has_defer`).
     var defer_init_jmp = _defer_init_jmp(S, _fn_body_defer(S), _pending_coro);

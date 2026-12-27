@@ -623,7 +623,7 @@ fn _fnst_get_coro(b): i64 {
 # Words 280..303 were free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36); 6.8.0's replay
 # state takes them.
 fn _fnst_save(S): i64 {
-    var b = alloc(344);
+    var b = alloc(352);
     _lc_enter(S, b + 328);
     store64(b, GLVAR(S));
     store64(b + 8, GINFN(S));
@@ -648,6 +648,8 @@ fn _fnst_save(S): i64 {
     store64(b + 304, _cur_fn_has_defer);
     store64(b + 312, _cur_iself_sid);   # 6.7.0 (A4): kept, not cleared — a closure inherits it
     store64(b + 320, _tcp_base);        # 6.7.3: the in-loop tail calls' range, as rp_vec's
+    store64(b + 344, _nk_ti);           # 6.8.5: a nested body's slots are its own, `#naked` though the enclosing fn is
+    _nk_ti = 0;
     _fnst_put_cg(b);
     _fnst_put_coro(b);
     SINFN(S, 1);
@@ -706,6 +708,7 @@ fn _fnst_restore(S, b): i64 {
     _cur_fn_has_defer = load64(b + 304);
     _cur_iself_sid = load64(b + 312);
     _tcp_base = load64(b + 320);
+    _nk_ti = load64(b + 344);
     _fnst_get_cg(b);
     _fnst_get_coro(b);
     return 0;

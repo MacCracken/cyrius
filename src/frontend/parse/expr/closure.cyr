@@ -447,6 +447,7 @@ fn _cl_prescan_body(S, is_block): i64 {
         }
         elif (t == 14) { go = 0; }
         elif (t == 48) { _cl_skip_asm(S); t = 0 - 1; }                         # 6.8.5
+        elif (_nk_tok(S, t, t0) == 1) { t = 0 - 1; }                           # 6.8.5: a `#naked` body's walk
         elif (t == 55) {
             if (TOKTYP(S, GTI(S) + 1) == 10) { _cl_prescan_for(S); t = 0 - 1; }
             elif (_cl_at_forin(S) == 1) { _cl_prescan_forin(S); t = 0 - 1; }   # 6.7.11
@@ -478,9 +479,9 @@ fn _cl_prescan_body(S, is_block): i64 {
     }
     return 0;
 }
-# 6.8.5 — AN `asm` BLOCK NAMES NO VARIABLE. Its words are mnemonics and registers, and the walk took one for a read of the
-# enclosing local of that name: `|a| { asm { nop; } return a; }` beside a local `nop` was refused without lib/alloc.cyr.
-# Cursor at `asm`: past its `}` (a block holds no other brace). CHANGELOG [6.8.5]
+# 6.8.5 — AN `asm` BLOCK NAMES NO VARIABLE. Its words are mnemonics and registers, and the walk took one for a read of
+# the enclosing local of that name: `|a| { asm { nop; } return a; }` beside a local `nop` was refused without
+# lib/alloc.cyr. Cursor at `asm`: past its `}` (a block holds no other brace). CHANGELOG [6.8.5]
 fn _cl_skip_asm(S): i64 {
     STI(S, GTI(S) + 1);
     if (PEEKT(S) != 13) { return 0; }
@@ -602,7 +603,9 @@ fn _cl_prescan_var(S): i64 {
 fn _cl_prescan_nested(S): i64 {
     var mk = _cl_nshadow;
     STI(S, GTI(S) + 1);
+    _nk_said = 0;   # 6.8.5: a statement of its own begins, and behind the block
     _cl_prescan_body(S, 1);
+    _nk_said = 0;
     _cl_nshadow = mk;
     if (PEEKT(S) == 14) { STI(S, GTI(S) + 1); }
     return 0;
@@ -667,8 +670,7 @@ fn _cl_prescan_lit(S): i64 {
         j = j + 1;
     }
     STI(S, e + 1);
-    if (PEEKT(S) == 13) { _cl_prescan_nested(S); }
-    else { _cl_prescan_body(S, 0); }
+    _nk_closure(S);
     _cl_nshadow = mk;
     return 0;
 }
@@ -731,9 +733,10 @@ fn _cl_is_lit_label(S, ti): i64 {
     if (FINDSTRUCT(S, TOKVAL(S, o - 1)) > 0) { return 1; }
     return 0;
 }
-# 6.8.5: nor is the field of `offsetof(T, f)`: beside a local `f` the closure was refused without lib/alloc.cyr. The name at
-# `ti` is one behind a comma directly in the parentheses of `offsetof(T, ..)`. Where T is a variable (the closure's own or
-# the enclosing fn's) that is a call of the program's own `fn offsetof`, and the name is read. CHANGELOG [6.8.5]
+# 6.8.5: nor is the field of `offsetof(T, f)`: beside a local `f` the closure was refused without lib/alloc.cyr. The
+# name at `ti` is one behind a comma directly in the parentheses of `offsetof(T, ..)`. Where T is a variable (the
+# closure's own or the enclosing fn's) that is a call of the program's own `fn offsetof`, and the name is read.
+# CHANGELOG [6.8.5]
 fn _cl_is_ofs_field(S, ti): i64 {
     if (ti < 4) { return 0; }
     if (TOKTYP(S, ti - 1) != 31) { return 0; }
@@ -752,6 +755,7 @@ fn _cl_prescan_ident(S, noff): i64 {
     if (_cl_is_field_name(S, GTI(S)) == 1) { return 0; }   # 6.7.9: `p.y`'s `y`
     if (_cl_is_lit_label(S, GTI(S)) == 1) { return 0; }   # 6.7.9: `Pt { y: 2 }`'s `y`
     if (_cl_is_ofs_field(S, GTI(S)) == 1) { return 0; }   # 6.8.5: `offsetof(Pt, y)`'s `y`
+    if (_nk_scan == 1) { return _nk_name(S, noff); }      # 6.8.5: a `#naked` body's walk
     if (FINDLOCAL(S, noff) >= 0) { return 0; }
     if (_cl_shadow_find(S, noff) >= 0) { return 0; }
     var esl = _cl_snap_find(S, noff);

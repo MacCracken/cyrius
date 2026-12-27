@@ -1209,12 +1209,16 @@ fn GVW128(S, vi): i64 { return _gbt_at(_gvw_base, vi); }
 # to S+0x5D9D000.. (4×128 KB) — hold 16384 slots each. Fire before the
 # 16384th-slot write overflows the table.
 var _slots_said = 0;   # 6.7.23: 1 = a type too large for a frame was refused by name (`_eu_big`)
+# 6.8.5: 1 + the first token of the statement being parsed in a `#naked` body (PARSE_STMT), 0 outside one. That fn has
+# no frame, so a slot given out there is its caller's: `_nk_slot` (parse/fn/naked.cyr) refuses it. CHANGELOG [6.8.5]
+var _nk_ti = 0;
 fn SFLC(S, v): i64 {
     if (v >= 16384) {
         if (_slots_said == 0) { _ew("error: too many stack slots in one function (max 16384)\n", 56); }
         _die(1);
     }
     if (_lfi_base != 0) { _lfi_clear(S, v); }
+    if (_nk_ti > 0) { if (v > GFLC(S)) { _nk_slot(S); } }
     store64(S + 0x18DA10, v);
     return 0;
 }

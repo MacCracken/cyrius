@@ -422,7 +422,7 @@ attr_axis 15 '#must_use fn g(): i64 { var s = '  '; return 0; }'                
 attr_axis 16 '#pure fn g(): i64 { var s = '      '; return 0; }'                '#pure line with a multi-line string'
 attr_axis 17 '#io fn g(): i64 { var s = '        '; return 0; }'                '#io line with a multi-line string'
 attr_axis 18 '#alloc fn g(): i64 { var s = '     '; return 0; }'                '#alloc line with a multi-line string'
-attr_axis 19 '#naked fn g() { var s = '          '; asm { iretq } }'            '#naked line with a multi-line string'
+attr_axis 19 '#naked fn g() { R = '              '; asm { iretq } }'            '#naked line with a multi-line string'
 attr_axis 20 '#inline fn g(): i64 { var s = '    '; return 0; }'                '#inline line with a multi-line string'
 attr_axis 21 '#pe_import('                       ', "y")'                       '#pe_import(...) with a multi-line string'
 

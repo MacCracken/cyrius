@@ -2334,6 +2334,10 @@ _chk_gate "$ROOT/tests/gates/codegen/hidden_temp_census.sh"
 # rows are tests/tcyr/crossos/defer_every_return_path.tcyr.
 _chk_gate "$ROOT/tests/gates/diagnostics/defer_misuse_refused.sh"
 
+# 6.8.5 (the user's D1) — a `#naked` body has no frame: a `var`, a parameter's name and a statement that takes a stack slot of
+# its own were places in the CALLER's frame (a wrong value there, compile rc 0). Refused, once, at the place.
+_chk_gate "$ROOT/tests/gates/diagnostics/naked_fn_slots_refused.sh"
+
 # 6.6.7 (bite 2): a defer / secret runs on EVERY return path (tail-shaped `return f(..)` and
 # `return Ok(x)` included) with the whole return convention intact, and never rides an inline
 # replay. The runtime rows are tests/tcyr/crossos/defer_every_return_path.tcyr; this gate adds

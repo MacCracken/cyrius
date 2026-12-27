@@ -465,6 +465,11 @@ fn _tn_once(S, ti): i64 {
     store8(_tn_seen + ti, 1);
     return 1;
 }
+# 1 = something was reported at token `ti` through `_tn_once`. CHANGELOG [6.8.5]
+fn _tn_has(ti): i64 {
+    if (_tn_seen == 0 || ti < 0 || ti >= _tn_seen_n) { return 0; }
+    return load8(_tn_seen + ti);
+}
 # The table holds tokens [0, n): those appended since it was made too (6.8.1: a never-called generic's copy).
 fn _tn_grow(n): i64 {
     if (_tn_seen == 0 || n <= _tn_seen_n) { return 0; }

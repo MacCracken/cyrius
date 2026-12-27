@@ -7253,9 +7253,30 @@ A struct over 8 bytes is its address, a smaller one its value, a float its bits,
 of 32 bytes takes two `xmm` / `v` registers. A struct result over 16 bytes has a hidden pointer, the address the `asm`
 writes it to; on Windows a vector result has one too.
 
-Refused by name in such a body: `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments,
-and under the bounds-checked mode a checked subscript. ⚠ A `var` or a parameter read by its name is not refused, and
-there is no frame for it: it is a slot of the caller's. cx takes no `#naked`: the fn is an ordinary one there.
+The body may also use globals, a local `const`, `if` and `while`, calls, and a closure with names of its own. What needs a
+frame is refused, on every target that has `#naked`, because the frame there is the caller's:
+
+```
+#naked
+fn nk(x): i64 {
+    var k = 7;                       # refused: var is not allowed in a #naked fn (it has no frame: the slot would be its caller's)
+    g = x;                           # refused: a #naked fn cannot use its parameter 'x' by name (..)
+    switch (g) { case 1: g = 2; }    # refused: this statement needs a stack slot, and a #naked fn has no frame (..)
+    asm { 0xC3; }
+}
+```
+
+- a `var` of any kind (a number, a struct, an array, a vector, `stack var`, the one of a `for (var ..)`);
+- a parameter by its name: read, written, or its address (`&x`, `x.a`, `*x`, `x[1]`, in a closure too). The `asm` reads it
+  where the call put it (the table above; `param_load` is taken there, and does not load a parameter);
+- a statement that takes a slot of its own: `switch`, `match`, `for i in ..`, `fncallN`, a call that returns a struct or
+  takes a vector;
+- `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments, and under the bounds-checked
+  mode a checked subscript.
+
+Each is said once for a generic, at the template's line. Through 6.8.4 the first three compiled without a word, and the
+caller computed a wrong value: 72 for 42 (aarch64, riscv64; on x86_64 only where the caller's value was not in a
+register). cx takes no `#naked`: the fn is an ordinary one there, and may hold all of these.
 
 On a generic it holds for every instance, whether the call is above the fn or below it (6.8.4). Through 6.8.3 only the
 template's own body was `#naked`: an instance had a frame, and the `ret` in its `asm` left with it open (SIGSEGV on
