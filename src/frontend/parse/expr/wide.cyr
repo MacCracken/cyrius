@@ -714,6 +714,7 @@ fn _slv_put(S, pk, pv, w, st): i64 {
     elif (n == 3) { if (TOKTYP(S, a + 1) == 41) { one = 1; } }
     if (one == 1) {
         if (_SLV_IS(S) == 1) {
+            if (_slv_k == 4) { _cwp_takec(S, _slv_v); }
             if (_slv_width_ok(S, w) == 0) { return 1; }
             if (_slv_k == 4) { _CL_CAP_WORDS_RA(S, _slv_v); } else { _w128_addr(S, _slv_k, _slv_v, 0); }
             _slv_k = 0;

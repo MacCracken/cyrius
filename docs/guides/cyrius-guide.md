@@ -4052,8 +4052,9 @@ that holds an address, a `*T`, a call's result, `&b + 8`, a string literal, a `S
 element), and `&b` of a bare `var b[N]`, which states no element type. The value of an `if` is one of them, whatever its
 branches are.
 
-Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s` it
-is the address of the closure's copy: write `s.ptr`.) ⚠ Through 6.8.4 a fn's `var r: [T] = s;` or `= &b;` or `= p;` put the
+Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s`
+the name is refused there: write `s.ptr`, or `&s` for the address of the closure's copy. See [Closures](#closures).)
+⚠ Through 6.8.4 a fn's `var r: [T] = s;` or `= &b;` or `= p;` put the
 pointer in the length too, so `r[9000]` read past the elements, and a top-level one had the length 0; `u = s;` and `u = p;`
 left `u.len` as it was; and `s = 0;` left `s.len`, so `s[0]` read address 0. `s = x;` with a `u128` `x` stored its two halves
 as the two words.
@@ -10146,8 +10147,9 @@ first word was passed and one over 8 bytes crashed; through 6.7.24 every argumen
 word: `callptr(&f, 1.5)` passed the f64's bits to an `f32` (0 where `f(1.5)` gives 42), and `callptr(&walk, a)` into
 `n: *N` read through a's first word (42 where `walk(a)` gives 7). A callee held in a variable is unknown: a struct is
 passed as its first word, with a warning at the argument, and so is an inline `Str` (6.8.0; the user's D3: its first
-word is its data pointer — pass `&s`). To pass a struct through one, have the callee take a pointer, and pass the
-address the warning names — `&a`, or `&h + offsetof(H, e)` for a field:
+word is its data pointer — pass `&s`). One that a closure captured is refused by its name there (6.8.5, *Closures*). To
+pass a struct through one, have the callee take a pointer, and pass the address the warning names — `&a`, or
+`&h + offsetof(H, e)` for a field:
 
 ```
 struct Pt { x: i64; y: i64; }
@@ -10334,6 +10336,33 @@ nested closure's capture of it as well, and the same at f32. A closure's paramet
 patterns (3.0 × 0.25 gave 0x0, under *integer arithmetic with an f64 right operand*), `k < x` compared them as
 integers, and at f32 every form was silent (`k + x` of 3.0 and 0.1 gave about 4.7 × 10^37). Pinned by
 `tests/tcyr/crossos/closure_captured_float_operands.tcyr` and `tests/gates/diagnostics/f64_int_mix_warn.sh` (axis 21).
+
+**A captured struct over 8 bytes, an inline `Str` or a slice, named where a word is wanted, is refused** (6.8.5; the user's
+decision D4, 2026-12-25, and for the `Str` and the slice an agent default, a3): *'s' is the address of the closure's copy
+here - write `&s` for the address, or a field: `s.x`*. In the fn that declared `s` the name is its first word there, in the
+closure it was the address of the closure's copy: `100 - s` with `var s = K3 { 5, 6, 7 };` was 95 in the fn and 100 minus
+an address in the closure, with no message. `&s` and `s.x` mean the same in both, before 6.8.5 too.
+
+```
+struct K3 { x; y; z; }
+fn second(p): i64 { return load64(p + 8); }
+fn run(): i64 {
+    var s = K3 { 5, 6, 7 };
+    var f = |x| second(&s) + s.x;    # 6 + 5; `second(s)` and `100 - s` are refused
+    return fncall1(f, 0);
+}
+```
+
+A word is wanted by an operator (`100 - s`, `5 == s`, `load64(8 + s)`), a condition, a parameter with no type (`rd(s)`,
+`vec_push(v, s)`, a closure's) and a callee held in a variable (`callptr(fp, s)`). A `Str` and a slice also go into a
+variable (`n = s;`, `var n: i64 = s;`, a slice's `var q = s;`), a global, a field, an array's element, `store64(&b, s)`, a
+tuple's element, a variant's payload (`Ok(s)`) and a branch of an `if` value, and are refused there. Where the struct is
+wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`, `var p: *S = s;`, an inline `Str` where a
+`Str` is, a slice into a slice, an operator fn's operand, a method, `match`. A captured array, a `u128` and a struct of 8
+bytes or less are their word, as in the fn. A closure returns one word, and for such a struct `return s;` and `|x| s` give
+the address of the closure's copy, which lives as long as the closure (in a fn with no return type `return s;` gives the
+first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call. Pinned by
+`tests/gates/frontend/closure_captured_struct_word.sh` and `tests/tcyr/crossos/closure_captured_struct_word.tcyr`.
 
 Because the environment is heap-allocated, a translation unit that constructs a
 capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
@@ -11526,10 +11555,11 @@ or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) th
 `q = q + 2` step by the pointee as they do in any fn.
 
 **A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
-the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (Not in a
-closure that captured it: there the bare name of a struct over 8 bytes, an inline `Str` or a slice is the address of the
-closure's copy. `&s` and `s.x` mean the same in both.) A word assigned by the name (a `*i64` to a struct) goes into that word
-too, and into that word alone. What a slice takes writes both words of it (6.8.5), as in any fn: [Slices](#slices). ⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
+the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (In a closure that
+captured it the bare name of a struct over 8 bytes, an inline `Str` or a slice is refused there: [Closures](#closures).) A
+word assigned by the name (a `*i64` to a struct) goes into that word too, and into that word alone. What a slice takes
+writes both words of it (6.8.5), as in any fn: [Slices](#slices).
+⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
 `var s = K3 { 5, 6, 7 };` gave 93, a slice declared with a pointer kept its pointer word unset, and `s = 0;` cleared the
 length alone. A field, an element and `&s` were right.
 

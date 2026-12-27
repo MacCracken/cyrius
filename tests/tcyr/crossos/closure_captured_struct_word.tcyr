@@ -1,0 +1,192 @@
+# closure_captured_struct_word.tcyr — 6.8.5 (D4, the user's decision, 2026-12-25; a `Str` and a slice: an agent default, a3)
+#
+# In a closure the bare name of a captured struct over 8 bytes, an inline `Str` or a slice where a word is wanted is refused.
+# It was the address of the closure's copy, where the fn reads the first word: `100 - s` with `s = K3 { 5, 6, 7 }` was 95 in
+# the fn and 100 minus an address in the closure, with no message, on every target. The refusals are rows of
+# tests/gates/frontend/closure_captured_struct_word.sh, which runs this file on every target this box can run. Here is what
+# stays: the two spellings the refusal names, `s.x` and `&s`, at every such place (w_*, a_*); the readers that want the
+# struct (k_*); and what is its word in a closure too, a struct of 8 bytes, an array and a u128 (o_*). The struct has 16
+# bytes in some rows and 24 in others.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/slice.cyr"
+include "lib/vec.cyr"
+include "lib/tagged.cyr"
+include "lib/assert.cyr"
+
+struct K1 { x; }
+struct K2 { x; y; }
+struct K3 { x; y; z; }
+struct O3 { x; y; z; }
+struct W3 { p: *K3; n; }
+struct H3 { n; k: K3; }
+struct F2 { a; b; }
+struct WS { s: Str; n; }
+struct Bx<T> { v: T; n; }
+struct P2<T> { a: T; b: T; }
+union Un { a: i64; b: i64[3]; }
+enum Sh: union { Ci(i64); Re(i64); }
+impl K3 { fn sum(self): i64 { return self.x * 100 + self.y * 10 + self.z; } fn at(self, k: K3): i64 { return self.x * 10 + k.z; } }
+fn O3_add(a: O3, b: O3): i64 { return a.z * 10 + b.x; }
+fn O3_sub(a: O3, b: O3): O3 { var r = O3 { a.x - b.x + 1, a.y - b.y + 2, a.z - b.z + 3 }; return r; }
+fn w1(a): i64 { return a; }
+fn w3(a, b, c): i64 { return a * 100 + b * 10 + c; }
+fn mid(a, b, c): i64 { return b; }
+fn v3(k: K3): i64 { return k.x * 100 + k.y * 10 + k.z; }
+fn p3(k: *K3): i64 { return k.x * 100 + k.y * 10 + k.z; }
+fn vsh(e: Sh): i64 { match (e) { Ci(r) => { return r; } Re(q) => { return q + 100; } } return 0; }
+fn slen(s: Str): i64 { return str_len(s); }
+fn plen(s: *Str): i64 { return str_len(s); }
+var g_buf: i64[8];
+var gn = 0;
+var gk = K3 { 5, 6, 7 };
+
+# `s.x`: a word, the same in the fn and in the closure
+fn filed(): i64 {
+    var s = K3 { 5, 6, 7 };
+    var a: i64[2]; a[0] = 4; a[1] = 6;
+    var f = |x| 100 - s.x;
+    var g = |x| x + a;
+    return (100 - s.x == 95) + (fncall1(f, 0) == 95) * 2 + (0 + a == 4) * 4 + (fncall1(g, 0) == 4) * 8;
+}
+fn w_ops(): i64 {
+    var s = K3 { 5, 6, 7 };
+    var f = |x| (100 + s.x) + (3 * s.x) + (100 / s.x) + (7 & s.x) + (8 | s.x) + (1 << s.x) + (0 - s.x) + (~s.x & 15);
+    return fncall1(f, 0) * 1000 + (100 + s.x) + (3 * s.x) + (100 / s.x) + (7 & s.x) + (8 | s.x) + (1 << s.x) + (0 - s.x) + (~s.x & 15);
+}
+fn w_cond(): i64 {
+    var s = K2 { 5, 6 };
+    var f = |x| {
+        var n = 0;
+        if (5 == s.x) { n = n + 1; }
+        while (n < s.x) { n = n + 1; }
+        for (var i = 0; i < s.x; i = i + s.x) { n = n + 10; }
+        do { n = n + 100; } while (n < 100 * s.y);
+        return n;
+    };
+    return fncall1(f, 0);
+}
+fn w_nested(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| { var g = |y| 100 - s.x - y; return fncall1(g, x); }; return fncall1(f, 1); }
+fn w_str(): i64 { var d = "abcd"; var t: Str = Str { d, 4 }; var f = |x| (t.data == d) * 10 + t.len; return fncall1(f, 0); }
+fn w_slice(): i64 { var s: [u8] = 0; slice_of(&s, &g_buf, 7); var f = |x| (s.ptr == &g_buf) * 10 + s.len; return fncall1(f, 0); }
+
+# `&s`: the address of the closure's copy, at every place that takes a word. `at` is the second word there.
+fn at(p): i64 { return load64(p + 8); }
+fn a_arg(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| at(&s) * 100 + at((&s)) * 10 + at(mid(1, &s, 2)); return fncall1(f, 0); }
+fn a_named(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| at(mid(a: 1, c: 2, b: &s)); return fncall1(f, 0); }
+fn a_vec(): i64 { var s = K2 { 5, 6 }; var v = vec_new(); var f = |x| { vec_push(v, &s); return at(vec_get(v, 0)); }; return fncall1(f, 0); }
+fn a_var(): i64 {
+    var s = K3 { 5, 6, 7 }; var fp = &w1; var c = |z| z;
+    var f = |x| at(callptr(fp, &s)) * 100 + at(fncall1(fp, &s)) * 10 + at(fncall1(c, &s));
+    return fncall1(f, 0);
+}
+fn a_opd(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| load64(&s) * 100 + load64(8 + &s) * 10 + load64(&s + 16); return fncall1(f, 0); }
+fn a_nested(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| { var g = |y| at(&s) + y; return fncall1(g, x); }; return fncall1(f, 1); }
+fn a_str(): i64 {
+    var t: Str = Str { "abcd", 4 };
+    var f = |x| {
+        var n = 0; n = &t; var m: i64 = &t; gn = &t;
+        var q: F2; q.a = &t; var a: i64[2]; a[1] = &t; var b[8]; store64(&b, &t);
+        return at(n) + at(m) * 10 + at(gn) * 100 + at(q.a) * 1000 + at(a[1]) * 10000 + at(load64(&b)) * 100000;
+    };
+    return fncall1(f, 0);
+}
+fn a_slice(): i64 {
+    var s: [u8] = 0; slice_of(&s, &g_buf, 7);
+    var f = |x| {
+        var q = &s; var n = 0; n = &s; gn = &s;
+        var h = F2 { &s, 1 }; var tt = (&s, 1); var a, b = Ok(&s);
+        return slice_len(q) + slice_len(n) * 10 + at(gn) * 100 + at(h.a) * 1000 + at(tt.0) * 10000 + at(b) * 100000;
+    };
+    return fncall1(f, 0);
+}
+
+# the readers that want the struct, or its address
+fn k_value(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| v3(s) * 1000 + v3((s)); return fncall1(f, 0); }
+fn k_ptr(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| p3(s) * 1000 + p3(&s); return fncall1(f, 0); }
+fn k_ind(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| fncall1(&v3, s) * 1000 + callptr(&p3, s); return fncall1(f, 0); }
+fn k_field(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| { s.y = s.y + 2; s.z += 1; return s.x * 100 + s.y * 10 + s.z; }; return fncall1(f, 0) * 1000 + s.sum(); }
+fn k_method(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| s.sum() * 100 + s.at(s); return fncall1(f, 0); }
+fn k_copy(): i64 {
+    var s = K3 { 5, 6, 7 };
+    var f = |x| { var t: K3 = s; var u = s; var h: H3; h.n = 1; h.k = s; t.z = 8; t = s; gk = s; return t.z * 1000 + u.z * 100 + h.k.z * 10 + gk.z; };
+    return fncall1(f, 0);
+}
+fn k_slot(): i64 {
+    var s = K3 { 5, 6, 7 };
+    var f = |x| { var q: *K3 = s; var w = W3 { s, 1 }; q.z = 8; var r: W3; r.p = &s; return w.p.z * 100 + s.z * 10 + r.p.z; };
+    return fncall1(f, 0) * 10 + s.z;
+}
+fn k_op(): i64 { var s = O3 { 5, 6, 7 }; var o = O3 { 1, 2, 3 }; var f = |x| s + o + s.x; return fncall1(f, 0); }
+fn k_opv(): i64 { var s = O3 { 5, 6, 7 }; var o = O3 { 1, 2, 3 }; var f = |x| { var d = s - o; var e: O3 = d - s; return d.x * 100 + e.z * 10 + (s - o).y; }; return fncall1(f, 0); }
+fn k_match(): i64 { var e: Sh = Re(3); var f = |x| { match (e) { Ci(r) => { return r; } Re(q) => { return q * 10 + (vsh(e) == 103); } } return 0; }; return fncall1(f, 0); }
+fn k_str(): i64 {
+    var t: Str = Str { "abcd", 4 };
+    var f = |x| { var h: Str = t; var p: *Str = t; var g = t; var w = WS { t, 1 }; h = t;
+        return slen(t) * 100000 + str_len(h) * 10000 + p.len * 1000 + plen(t) * 100 + str_len(g) * 10 + str_len(w.s); };
+    return fncall1(f, 0);
+}
+fn k_slice(): i64 { var s: [u8] = 0; slice_of(&s, &g_buf, 7); var f = |x| { var r: [u8] = s; var q: [u8] = 0; q = (s); return r.len * 10 + q.len; }; return fncall1(f, 0); }
+fn k_nested(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| { var g = || v3(s) + s.z; return fncall0(g); }; return fncall1(f, 0); }
+fn k_defer(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| { defer { gn = v3(s); } return 1; }; return fncall1(f, 0) * 1000 + gn; }
+# a closure returns one word: for such a struct the address of the closure's copy
+fn k_ret(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| { return s; }; return p3(fncall1(f, 0)); }
+fn k_retw(): i64 { var s = K2 { 5, 6 }; var f = |x| { if (x == 1) { return ((s)); } return 0; }; return at(fncall1(f, 1)); }
+fn k_body(): i64 { var s = K3 { 5, 6, 7 }; var f = |x| s; var g = |x| (s); return at(fncall1(f, 0)) * 10 + load64(fncall1(g, 0) + 16); }
+fn k_rets(): i64 { var t: Str = Str { "abcd", 4 }; var s: [u8] = 0; slice_of(&s, &g_buf, 7); var f = |x| t; var g = |x| { return s; }; return str_len(fncall1(f, 0)) * 10 + slice_len(fncall1(g, 0)); }
+
+# its word in a closure too
+fn o_8(): i64 { var s = K1 { 5 }; var f = |x| 100 - s; return fncall1(f, 0) * 1000 + (100 - s); }
+fn o_array(): i64 { var a: i64[3]; a[0] = 5; a[1] = 6; var f = |x| 100 - a; return fncall1(f, 0) * 1000 + (100 - a); }
+fn o_bare(): i64 { var b[24]; store64(&b, 5); store64(&b + 8, 6); var f = |x| 100 - b; return fncall1(f, 0) * 1000 + (100 - b); }
+fn o_u128(): i64 { var u: u128 = 5; var f = |x| 100 - u; var n: i64 = fncall1(f, 0); return n; }
+fn o_handle(): i64 { var h: K3 = alloc(24); h.x = 1; h.y = 2; h.z = 3; var f = |x| load64(w1(h) + 16) * 10 + h.y; return fncall1(f, 0); }
+fn o_strh(): i64 { var h: Str = str_from("abc"); var f = |x| str_len(w1(h)); return fncall1(f, 0); }
+# a generic struct of T is over 8 bytes at i64 and not at i8, the one type this fn is called with
+fn o_gen<T>(v: T): i64 { var p: P2<T>; p.a = v; p.b = v; var f = |x| w1(p) & 255; return fncall1(f, 0); }
+
+alloc_init();
+var k8: i8 = 7;
+assert_eq(filed(), 15, "the reported program with s.x: 95 in the fn and in the closure");
+assert_eq(w_ops(), 195195, "s.x beside the operators");
+assert_eq(w_cond(), 615, "s.x in a while's, a for's and a do-while's condition, and a for step");
+assert_eq(w_nested(), 94, "s.x in a closure in a closure");
+assert_eq(w_str(), 14, "an inline Str's .data and .len");
+assert_eq(w_slice(), 17, "a slice's .ptr and .len");
+assert_eq(a_arg(), 666, "&s: an untyped parameter, in parentheses, in the middle of a call");
+assert_eq(a_named(), 6, "&s: ... by its name");
+assert_eq(a_vec(), 6, "&s: vec_push");
+assert_eq(a_var(), 666, "&s: a callee in a variable, a closure's parameter");
+assert_eq(a_opd(), 567, "&s: an operand");
+assert_eq(a_nested(), 7, "&s: in a closure in a closure");
+assert_eq(a_str(), 444444, "&t of an inline Str: a variable, an i64, a global, a field, an element, store64");
+assert_eq(a_slice(), 777777, "&s of a slice: a variable, a global, a literal's field, a tuple's element, a payload");
+assert_eq(k_value(), 567567, "keep: a by-value parameter takes the struct");
+assert_eq(k_ptr(), 567567, "keep: a *K3 parameter takes its address, as &s");
+assert_eq(k_ind(), 567567, "keep: ... through fncall1(&f, s) and callptr(&f, s)");
+assert_eq(k_field(), 588567, "keep: a field read, stored and compound, the fn's s untouched");
+assert_eq(k_method(), 56757, "keep: a method, and a method's by-value parameter");
+assert_eq(k_copy(), 7777, "keep: a copy into a local, an untyped local, a field, an assignment, a global");
+assert_eq(k_slot(), 8887, "keep: a *K3 declaration and a literal's *K3 element point at the copy");
+assert_eq(k_op(), 76, "keep: an operator fn takes both structs");
+assert_eq(k_opv(), 536, "keep: ... and one that returns a struct over 16 bytes");
+assert_eq(k_match(), 31, "keep: a match on an inline enum, and it by value");
+assert_eq(k_str(), 444444, "keep: an inline Str where a Str or a *Str is taken is its header");
+assert_eq(k_slice(), 77, "keep: a slice into a slice brings its length");
+assert_eq(k_nested(), 574, "keep: a by-value parameter and a field in a closure in a closure");
+assert_eq(k_defer(), 1567, "keep: a by-value parameter in a defer");
+assert_eq(k_ret(), 567, "keep: return s is the copy's address");
+assert_eq(k_retw(), 6, "keep: ... in parentheses, in a branch");
+assert_eq(k_body(), 67, "keep: ... an expression body");
+assert_eq(k_rets(), 47, "keep: ... of an inline Str and of a slice");
+assert_eq(o_8(), 95095, "a struct of 8 bytes is its word");
+assert_eq(o_array(), 95095, "an array is its first element");
+assert_eq(o_bare(), 95095, "a bare array too");
+assert_eq(o_u128(), 95, "a u128 is its value");
+assert_eq(o_handle(), 32, "a handle is the address it holds");
+assert_eq(o_strh(), 3, "a Str handle too");
+assert_eq(o_gen<i8>(k8), 7, "a generic struct of 2 bytes at i8, wide only at the i64 nothing calls");
+var r = assert_summary();

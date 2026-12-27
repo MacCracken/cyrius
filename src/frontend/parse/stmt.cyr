@@ -787,12 +787,15 @@ fn PARSE_STMT(S): i64 {
     _agc_ovr = 0;
     var fe = _flt_en;   # 6.7.16: this statement's errors are counted from here (`_FLT_TYPE_WARN`)
     _flt_en = _err_n;
+    var ce = _err_n;
+    var cw = _cwp_n;   # 6.8.5 (D4): the captured structs named where a word is wanted (`_cwp_end`)
     var fu = _unseen;   # 6.7.22: and no value of another file's read yet (`_synonly_unseen`)
     _unseen = 0;
     # 6.7.17: a statement nested in an assignment's value (a closure body) keeps the assignment's name token: `zq =
     # |a| { var t = 1; t = t + 1; return a; };` reported 'zq' under the inner `t`. CHANGELOG [6.7.17]
     var an = _asg_nti;
     _PARSE_STMT_IMPL(S);
+    if (_cwp_n != 0) { _cwp_end(S, cw, ce); }
     _asg_nti = an;
     _flt_en = fe;
     _unseen = fu;

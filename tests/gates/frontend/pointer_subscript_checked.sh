@@ -232,14 +232,14 @@
 #       difference, `var r: *u32 = w;` was silent, and `w + q32` made w the pointer, adding it UNSCALED
 #       (a silent wrong value) — where an i64 local, a narrow global and a narrow parameter are integers.
 #       It loads step 0 now; and `_add_word` writes a kind-less step 1 too (`&x`, a `*B1` — `_add_rb1`'s
-#       `*B1` typing folded in), all but a MULTI-WORD closure capture's (its env words' address: `z + s`
-#       on a captured struct stays the integer the frame's `m + s` is — `_rhs_mwcap`).
+#       `*B1` typing folded in). A struct a closure captured was excepted (`_rhs_mwcap`: its name was the address of
+#       the closure's copy, and `z + s` stayed an integer); that name is refused since 6.8.5.
 #       NSR the issue's repro VERBATIM: d3 refused alone, r1 / r2 warn (it refused d1 / d2 and warned at
 #       r2 / r3); NS1 `w - q32`, `(w + 1) - q32` are `n - p`; NS2 `w`, `1 + w`, `w + 1` into a `*T` warn
 #       as an i64 local does; NS3 `4 + &B`, `m + &x`, `2 + (&B + 4)`, `m + (&x)` into a `*T` silent, NS3d /
 #       NS3e `(4 + &B) - q32` / `(m + &x) - q32` refused, NS3c one size a count; NS4 i8 / u16 / i32 / u32
 #       locals and a u8 capture as the u8 local (the locals' values, every warning); NS6 `n + q32` with an i32 / u8 / i16
-#       local steps 4 (it added 1, 2, 3); NS5 the multi-word capture kept out. (NS1, NS4, NS6: x86 plain,
+#       local steps 4 (it added 1, 2, 3); NS5 `z + s`, `z + (s)` on a captured struct: one refusal each. (NS1, NS4, NS6: x86 plain,
 #       CYRIUS_IR=3, aarch64 (qemu); the value file's narrow_rows on every PL leg.)
 #
 # MUTATION LEDGER (C2-5, scratch trees, each its 2-stage mutant cycc, this gate + the value file as
@@ -272,7 +272,7 @@
 #   MNS1  the narrow local's `SPSC(S, 1)` back          -> RED DXn NSR NS1a NS1b NS2 NS4a NS4b NS4w NS6a
 #                                                          NS6b, PL0 PL0s PLa PLb PLf PLg PLe (17)
 #   MNS2  `_add_word`'s element-kind test back          -> RED DXs1 (5) DXs1m DXs3 NSR NS3 NS3d NS3e NS5 (12)
-#   MNS3  `_ptr_add` without the `_rhs_mwcap` exclusion -> RED NS5 (`z + s`, `z + (s)` silent)
+#   MNS3  `_ptr_add` without the `_rhs_mwcap` exclusion -> RED NS5 (`z + s`, `z + (s)` silent); of the code before 6.8.5
 #   The compiler before this bite -> RED NSR NS1a NS1b NS2 NS3 NS3d NS3e NS4a NS4b NS4w NS5 NS6a NS6b, PL0
 #   PL0s PLa PLb PLf PLg PLe (20; its aarch64 compiler: `n + q32` 1, 2 for 4, 8)
 #   The compiler before this bite -> RED DXc1 (6) DXc2 DXc3 DXR PL0 (its two warnings); the values all pass
@@ -1194,14 +1194,15 @@ else bad "NS4w: warning lines '$wl' (want '17 18 19 20 21 ')"; fi
 # pointer, so the `+` added w unscaled (`n: i32 = 1`: q + 1 for q + 4; a silent wrong value)
 printf 'var B: i64[8];\nfn d(a, b): i64 { return a - b; }\nfn f(): i64 {\n    var q: *i32 = &B;\n    var n: i32 = 1;\n    var w: u8 = 2;\n    var s: i16 = 3;\n    var m = 1;\n    var r = 0;\n    if (d(n + q, &B) == 4) { r = r + 1; }\n    if (d(w + q, &B) == 8) { r = r + 10; }\n    if (d(s + q, &B) == 12) { r = r + 100; }\n    if (d(m + q, &B) == 4) { r = r + 2; }\n    return r;\n}\nsyscall(60, f());\n' > "$T/ns6.cyr"
 xrow - ns6 NS6 113 "n + q32 / w + q32 / s + q32 (i32, u8, i16 locals) step 4, as m + q32 does: 4, 8, 12 (they were 1, 2, 3)" a64
-# NS5: a MULTI-WORD capture's value is its env words' address (step 1, no kind) — no `&x`: `z + s` and
-# `z + (s)` with `s: Pt` captured stay integers, as `m + s` on the frame's own `s` is (each into a `*u32`
-# warns); `z + &s` is the byte pointer (silent)
+# NS5: `m + s` on the frame's own `s: Pt` is an integer, and warns into a `*u32`. `z + s` and `z + (s)` in a closure that
+# captured s are refused at the name (6.8.5; they were z plus the address of the closure's copy, with that warning), and the
+# warning is not said beside it; `z + &s` is the byte pointer (silent)
 printf 'include "lib/alloc.cyr"\nstruct Pt { x; y; z; }\nfn f(m): i64 {\n    var s: Pt;\n    s.x = 1;\n    var r: *u32 = m + s;\n    var k1 = |z| { var r1: *u32 = z + s; return 0; };\n    var k2 = |z| { var r2: *u32 = z + (s); return 0; };\n    var k3 = |z| { var r3: *u32 = z + &s; return 0; };\n    return 0;\n}\nsyscall(60, f(1));\n' > "$T/ns5.cyr"
 rc=0; timeout 60 "$CC" < "$T/ns5.cyr" > "$T/ns5.bin" 2> "$T/ns5.err" || rc=$?
 wl=$(grep '^warning' "$T/ns5.err" | grep -F 'assigning non-pointer to typed pointer' | sed 's/^warning:<source>:\([0-9]*\):.*/\1/' | tr '\n' ' ')
-if [ "$rc" -eq 0 ] && [ "$wl" = "6 7 8 " ]; then ok "NS5: m + s, and z + s / z + (s) on a captured struct, into a *u32 warn; z + &s does not"
-else bad "NS5: rc $rc, warning lines '$wl' (want '6 7 8 '): $(grep '^warning\|^error' "$T/ns5.err" | head -3 | tr '\n' '|')"; fi
+er=$(grep '^error' "$T/ns5.err" | sed "s/^error:<source>:\([0-9]*:[0-9]*\): 's' is the address of the closure's copy here .*/\1/" | tr '\n' ' ')
+if [ "$rc" -ne 0 ] && [ "$wl" = "6 " ] && [ "$er" = "7:39 8:40 " ]; then ok "NS5: m + s into a *u32 warns; z + s / z + (s) on a captured struct are refused, with no warning; z + &s is silent"
+else bad "NS5: rc $rc, warning lines '$wl' (want '6 '), refused at '$er' (want '7:39 8:40 '): $(grep '^warning\|^error' "$T/ns5.err" | head -3 | tr '\n' '|')"; fi
 
 # ── PL: a pointer's step dies with the operator that consumed it (6.7.9) ──────────────────────
 # PL0: the value file (its op_rows_* section holds the issue's table) compiles with no diagnostic (its `#inline` fns take

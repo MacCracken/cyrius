@@ -334,9 +334,7 @@ fn _ptr_add(S, ps): i64 {
     EMOVCA(S);
     EUNSPILL(S);
     EADDR(S);
-    var w = _add_word(ps, rs);
-    if (ps == 0) { if (_rhs_mwcap(S) == 1) { w = 0; } }   # 6.7.11: `n + cap`, no pointer
-    return _pk_set(S, w);
+    return _pk_set(S, _add_word(ps, rs));
 }
 # `+`'s result word: the left operand's (`p + n`), else a one-byte pointer's on the right (`n + p`, the
 # user's decision 1(b), 2026-10-11). It wrote the LEFT one's, the integer's 0, so `1 + p8` was no
@@ -356,24 +354,8 @@ fn _add_word(ps, rs): i64 {
 # carries no element kind (a struct is no subscript element), so `_add_word` could not tell it from `&x`
 # or a narrow local's step 1 and wrote no step: `t1(m + pb)` passed the address's low byte as the B1, and
 # `(1 + pb) - q32` was a byte difference where `(1 + p8) - q32` is refused. 6.7.11 (`n + &x`): a narrow
-# local loads no step now, and `&x` commutes too, so `_add_word` writes every step-1 word — but one: a
-# MULTI-WORD closure capture's value is its env words' address, step 1 with no kind, and the struct it
-# holds is no pointer the source wrote (`m + s` on the frame's own `s: Pt` is an integer). 1 when the
-# right term [`_rhs_b`, cursor) is such a capture's bare (parenthesised) name. CHANGELOG [6.7.11]
-fn _rhs_mwcap(S): i64 {
-    if (_cl_capturing != 1) { return 0; }
-    if (_rhs_b < 0) { return 0; }
-    var a = _ie_unparen(S, _rhs_b, GTI(S));
-    if (_ie_pe != a + 1) { return 0; }
-    if (TOKTYP(S, a) != 2) { return 0; }
-    if (FINDLOCAL(S, TOKVAL(S, a)) >= 0) { return 0; }
-    var esl = _cl_snap_find(S, TOKVAL(S, a));
-    if (esl < 0) { return 0; }
-    var c = _cl_cap_find(esl);
-    if (c < 0) { return 0; }
-    if (L64(&_cl_cap_w + c * 8) > 1) { return 1; }
-    return 0;
-}
+# local loads no step now, and `&x` commutes too, so `_add_word` writes every step-1 word. CHANGELOG [6.7.11]
+# (`n + s` of a struct a closure captured, an address of step 1 too, was excepted here until 6.8.5: `_cwp_note` refuses it.)
 # Stack = n, rax = p: rax = n * rs + p (EIMUL clobbers rcx, so n goes round the stack). `rs` is p's
 # step word (6.7.8): the multiplier is its step, and the result keeps the word.
 fn _int_plus_ptr(S, rs): i64 {
@@ -496,7 +478,7 @@ fn _OP_OPERAND_ADDR(S, svar, ofi, ord): i64 {
     # local arm below would read it as a nonsense slot index. `_CL_CAP_OPTYPE` only ever puts a
     # MULTI-WORD capture here, and those words ARE the aggregate, so `&env[woff]` is its
     # address with no load — the same convention `_CL_CAP_BASE_RA` uses. CHANGELOG [6.6.5]
-    if (svar <= 0 - 1000000) { _CL_CAP_WORDS_RA(S, 0 - 1000000 - svar); return 0; }
+    if (svar <= 0 - 1000000) { _cwp_takec(S, 0 - 1000000 - svar); _CL_CAP_WORDS_RA(S, 0 - 1000000 - svar); return 0; }
     if (svar >= 0) { EVADDR(S, svar); return 0; }
     if (svar <= 0 - 2) { _op_operand_local(S, 0 - 2 - svar, ofi, ord); }
     return 0;

@@ -1226,6 +1226,12 @@ _chk_gate "$ROOT/tests/gates/frontend/stub_body_type_checked.sh"
 # + a PE (wine) leg and crossos/untyped_struct_name_copy.tcyr on every leg.
 _chk_gate "$ROOT/tests/gates/frontend/closure_captured_slice_fields.sh"
 
+# 6.8.5 (D4): in a closure the bare name of a captured struct over 8 bytes, an inline Str or a slice was the address of the
+# closure's copy where a word is wanted (`100 - s`: 100 minus an address), with no message, on every target. It is refused:
+# every such place, `&s` and `s.x` beside it, what still wants the struct, generics, coroutines; every target, and
+# crossos/closure_captured_struct_word.tcyr whole.
+_chk_gate "$ROOT/tests/gates/frontend/closure_captured_struct_word.sh"
+
 # 6.7.13: a closure's capture of a narrow scalar local (i8 .. i32, u8 .. u32) copied the slot's whole raw word: a
 # captured `i8` holding -3 read 253 on every target, a positive one the slot's stale upper bytes on aarch64 / cx. The
 # env copy loads it at its width, sign-extended for a signed one; the filed repro and crossos/closure_capture_narrow_

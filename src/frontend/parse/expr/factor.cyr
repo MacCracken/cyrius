@@ -157,13 +157,14 @@ fn _pf_ident(S): i64 {
                     _CL_CAP_OPTYPE(S, cl_esl, cl_capi);              # see the fn's note
                     _CL_CAP_WORDS_RA(S, cl_capi);                    # rax = &env[woff]
                     if (_cl_cap_w128(S, cl_esl) == 1) { return 0; }   # 6.7.14: a u128 is its value
-                    # 6.6.5: a multi-word capture IS those words — its value is its
-                    # address, the same convention an enclosing inline aggregate has in
-                    # its own frame. A single-word capture is a value; load it.
+                    # 6.6.5: a multi-word capture IS those words, and the read gives their
+                    # address, for a reader that wants the struct. A single-word capture is a
+                    # value; load it.
                     if (L64(&_cl_cap_w + cl_capi * 8) > 1) {
                         if (_cl_snap_arr(cl_esl) == 1) { ELOAD64(S); return 0; }   # 6.7.17: its first word
                         SPSC(S, 1);
                         _cl_slv_mark(S, cl_esl, cl_capi);   # 6.8.5
+                        _cwp_note(S, cl_esl);   # 6.8.5 (D4): refused, unless what reads it wants the struct
                         return 0;
                     }
                     _cl_cap_load(S, cl_esl);                         # rax = captured value (6.7.3: + a bool's mark)
@@ -561,6 +562,8 @@ fn _pf_closure(S, typ): i64 {
     # global is NOT in the save/reset set below, so it persists past the
     # closure to the enclosing fn's PARSE_FN_DEF end.
     _cur_fn_has_closure = 1;
+    var cl_cw = _cwp_n;
+    var cl_ce = _err_n;
     STI(S, GTI(S) + 1);  # consume `|` (or the whole `||` for a zero-param closure)
     # Generate a UNIQUE anonymous name __clNNNNN (5 zero-padded decimal digits
     # of the fn count). The old `__cl<clid%10>` was single-digit, so the 11th
@@ -740,6 +743,7 @@ fn _pf_closure(S, typ): i64 {
     _rp_patch_here(S);
     _defer_emit_walk(S);
     EFNEPI(S);
+    _cwp_end(S, cl_cw, cl_ce);   # 6.8.5 (D4): an expression body's names
     # v6.3.7 — patch the closure frame size now that GFLC is final (param +
     # body local count) and the high-water is known: `_cl_frame_bytes`.
     var cl_fsz = _cl_frame_bytes(S);
