@@ -141,6 +141,30 @@ fn np_after(): i64 { var m = 5; var cl = |n| { var h = |m| { return m * 2; }; re
 fn np_arg(): i64 { var m = 5; var cl = |n| fncall2(|m, k| m * 10 + k, m, n); return fncall1(cl, 1); }
 fn np_thunk(): i64 { var m = 5; var cl = |n| { var t = || m + n; return fncall0(t); }; return fncall1(cl, 1); }
 
+# 6.8.5: more than 64 variables captured. The 65th and those behind it were the GLOBALS of their names (or undefined).
+var w64 = 100;
+var w65 = 100;
+fn many_captured(): i64 {
+    var w0 = 1; var w1 = 1; var w2 = 1; var w3 = 1; var w4 = 1; var w5 = 1; var w6 = 1; var w7 = 1;
+    var w8 = 1; var w9 = 1; var w10 = 1; var w11 = 1; var w12 = 1; var w13 = 1; var w14 = 1; var w15 = 1;
+    var w16 = 1; var w17 = 1; var w18 = 1; var w19 = 1; var w20 = 1; var w21 = 1; var w22 = 1; var w23 = 1;
+    var w24 = 1; var w25 = 1; var w26 = 1; var w27 = 1; var w28 = 1; var w29 = 1; var w30 = 1; var w31 = 1;
+    var w32 = 1; var w33 = 1; var w34 = 1; var w35 = 1; var w36 = 1; var w37 = 1; var w38 = 1; var w39 = 1;
+    var w40 = 1; var w41 = 1; var w42 = 1; var w43 = 1; var w44 = 1; var w45 = 1; var w46 = 1; var w47 = 1;
+    var w48 = 1; var w49 = 1; var w50 = 1; var w51 = 1; var w52 = 1; var w53 = 1; var w54 = 1; var w55 = 1;
+    var w56 = 1; var w57 = 1; var w58 = 1; var w59 = 1; var w60 = 1; var w61 = 1; var w62 = 1; var w63 = 1;
+    var w64 = 1; var w65 = 1;
+    var cl = |n| (n + w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + w12 + w13 + w14 + w15 +
+      w16 + w17 + w18 + w19 + w20 + w21 + w22 + w23 + w24 + w25 + w26 + w27 + w28 + w29 + w30 + w31 +
+      w32 + w33 + w34 + w35 + w36 + w37 + w38 + w39 + w40 + w41 + w42 + w43 + w44 + w45 + w46 + w47 +
+      w48 + w49 + w50 + w51 + w52 + w53 + w54 + w55 + w56 + w57 + w58 + w59 + w60 + w61 + w62 + w63 +
+      w64 + w65);
+    return fncall1(cl, 2);
+}
+# 6.8.5: a field's name in `offsetof` is no read, and one beside it is.
+struct DnOf { a: i64; b: i64; c: i64; }
+fn offset_field(): i64 { var c = 5; var cl = |n| offsetof(DnOf, c) * 10 + c + n; c = 9; return fncall1(cl, 1); }
+
 alloc_init();
 assert_eq(fi(), 10, "repro: for i in 0..4 is the closure's i");
 assert_eq(fc(), 4, "repro: const k is the closure's k");
@@ -168,4 +192,8 @@ assert_eq(np_bitwise(), 23, "a bitwise | beside a nested closure keeps its captu
 assert_eq(np_after(), 7, "the enclosing m read after a nested |m| literal is still a capture (2 + 5)");
 assert_eq(np_arg(), 51, "fncall2(|m, k| .., m, n): the argument m after the literal is the enclosing m");
 assert_eq(np_thunk(), 6, "a || thunk reads the enclosing m through the outer closure");
+test_group("6.8.5: more than 64 captures, and a field's name in offsetof");
+assert_eq(many_captured(), 68, "66 captured variables, two of them beside a global of the same name");
+assert_eq(offset_field(), 166, "offsetof(T, c) beside a read of the enclosing c");
+
 var r = assert_summary();

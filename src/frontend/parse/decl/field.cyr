@@ -144,9 +144,9 @@ fn _cl_cslice_store_err(S, noff): i64 {
 # inline span holds the address, as over 8 B; an inline one (span 1) is the struct's word.
 fn _CL_CAP_BASE_RA(S, capi, sid): i64 {
     _CL_CAP_WORDS_RA(S, capi);
-    if (L64(&_cl_cap_w + capi * 8) == 1) {
+    if (L64(_cl_cap_w + capi * 8) == 1) {
         if (sid > 0) {
-            var esl = L64(&_cl_cap_slots + capi * 8);
+            var esl = L64(_cl_cap_slots + capi * 8);
             if (STRUCTSZ(S, sid - 1) > 8) { ELOAD64(S); }
             elif (_cl_snap_ptrp(esl) == 1) { ELOAD64(S); }
             elif (_cl_snap_span(esl) == 0) { ELOAD64(S); }
