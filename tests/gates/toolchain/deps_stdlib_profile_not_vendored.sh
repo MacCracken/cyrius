@@ -66,7 +66,7 @@
 # the dep's entry kept, or the leaf's own not made; axis 8's note not said, or said of the same bytes, or the same bytes
 # left in place; the leaf a refused or a replaced bundle stands for not listed; axis 9's units not judged, the test
 # scope's own modules not judged again, a test.cyml's leaf taken for every test's, the unit's own list not read, a fold
-# that a leaf of [deps] takes in listed behind it.
+# that a leaf of [deps] takes in listed behind it; the snapshot asked for where no leaf is used.
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored(0);" => "_dep_stand_settle(_dep_find_stdlib_dir(), 0 - 1);" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
@@ -94,6 +94,8 @@
 # mutant: same_bytes_in_place cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (cr != 1) { _dep_vend_over" => "if (cr == 0) { _dep_vend_over" -> "a pinned bundle, with the stdlib's own bytes, its table first: nothing said"
 # mutant: replaced_unlisted cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_list_leaf(_dep_lib_dst_stem(dst));\n" => "" -> "a pinned bundle, a later leaf includes the fold on another target"
 # mutant: refused_unlisted cbt/deps/named.cyr _process_named_deps "_dep_list_leaf(_cl_stem);" => "" -> "a pinned bundle, an earlier leaf includes the fold on another target"
+# mutant: snapshot_wanted cbt/deps/stdlib.cyr _dep_judge_vendored "if (_dep_leaf_none() == 1) { return 0; }" => "" -> "test scope, a project with no leaf, and no snapshot of its pin"
+# mutant: snapshot_wanted_by_a_unit cbt/deps/stdlib.cyr _dep_test_unit_incs " || _dep_leaf_none() == 1" => "" -> "test scope, a project with no leaf, and no snapshot of its pin"
 # mutant: units_unjudged cbt/deps/resolve.cyr _deps_test_scope "    errs = errs + _dep_judge_test_units();\n" => "" -> "test scope, [test] stdlib brings the fold"
 # mutant: unit_keeps_both cbt/manifest.cyr _tc_incs_for "    _tc_cur_all = _dep_test_unit_incs(ls, out);\n" => "" -> "test scope, a test dependency's .deps brings the fold"
 # mutant: test_judged_once cbt/deps/resolve.cyr _deps_test_scope "    errs = errs + _dep_judge_vendored(1);\n" => "    _dep_stand_settle(_dep_find_stdlib_dir(), 0 - 1);\n" -> "test scope, the profile and the later .deps both of the test scope"
@@ -575,6 +577,21 @@ cons9 "$MINI$NL$MID" 11; leaf9 zfold > "$C7/tests/f/test.cyml"; thin9; judge9 "a
 cons9 "$MINI$TS$NL$MID$TS" 0; leaf9 zfold > "$C7/tests/f/test.cyml"; thin9; judge9 "a test.cyml's leaf and a test-scope profile" "zfold-mini.cyr zfold.cyr" "$LEFT"
 # one name is one file: the test leaf replaces the pinned bundle for the build too, and that is said
 cons9 "$FULL$NL$MID$NL$(leaf9 zfold)" 0; sed -i 's/"syscalls"/"syscalls", "zneed"/' "$C7/cyrius.cyml"; judge9 "a bundle pinned whole and a leaf of [test] stdlib" "zfold.cyr" "replaced — 'zfold' is a stdlib leaf here"
+# no leaf anywhere: nothing gives way, and the snapshot is not asked for. A home without one resolves, builds and tests
+cons7 "$MINI"; sed -i 's/^stdlib = .*//' "$C7/cyrius.cyml"
+printf 'syscall(60, zfold_pick(1, 2));\n' > "$C7/src/main.cyr"; mkdir -p "$C7/tests"; printf 'var r = zfold_pick(1, 2) - 9;\nsyscall(60, r);\n' > "$C7/tests/a.tcyr"
+mkdir -p "$W/bare/bin" && cp "$CLI" "$W/home/bin/cycc" "$W/bare/bin/"
+bare9() { ( cd "$C7" && CYRIUS_HOME="$W/bare" CYRIUS_RESOLVED=1 timeout 300 "$W/bare/bin/cyrius" "$@" 2>&1 ); }
+why=""
+OD=$(bare9 deps) || why="$why deps failed: $(echo "$OD" | grep -m1 error || true);"
+OB=$(bare9 build src/main.cyr "$C7/app") || why="$why build failed: $(echo "$OB" | grep -m1 error || true);"
+RA=none
+if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
+[ "$RA" = 9 ] || why="$why the build exited $RA, want 9;"
+OT=$(bare9 test) || why="$why cyrius test failed: $(echo "$OT" | grep -m1 -E 'error|FAIL' || true);"
+echo "$OT" | grep -q '^1 passed, 0 failed$' || why="$why not 1 test passed;"
+! echo "$OD$OB$OT" | grep -q 'is not installed at' || why="$why the snapshot was asked for;"
+[ -z "$why" ] && ok "test scope, a project with no leaf, and no snapshot of its pin" || bad "test scope, a project with no leaf, and no snapshot of its pin:$why"
 # bayan's second file: the leaf `bayan` in the tests alone, over a profile the build keeps (it answers -7)
 cons9 "$(printf '\n[deps.bayan]\npath = "%s"\nmodules = ["src/pdf.cyr"]\n' "$W/bayan")$NL"'[test]
 stdlib = ["alloc", "string", "bayan"]' 0

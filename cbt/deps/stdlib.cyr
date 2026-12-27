@@ -152,6 +152,14 @@ fn _dep_stdlib_seen_has(name): i64 {
     return 0;
 }
 
+# 1 when this resolve copied no leaf. No module gives way then, and the snapshot is not asked for: a project that uses
+# no stdlib resolves where its pin is not installed, and `_dep_find_stdlib_dir` refuses there. CHANGELOG [6.8.5]
+fn _dep_leaf_none(): i64 {
+    if (_dep_stdlib_seen == 0) { return 1; }
+    if (vec_len(_dep_stdlib_seen) == 0) { return 1; }
+    return 0;
+}
+
 fn _dep_stdlib_seen_add(name): i64 {
     var nl = strlen(name);
     var dup = alloc(nl + 1);
@@ -655,8 +663,7 @@ fn _dep_stand_settle(root, at): i64 {
 fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     var stem = _dep_lib_dst_stem(dst);
     if (stem == 0) { return 0; }
-    if (_dep_stdlib_seen == 0) { return 0; }
-    if (vec_len(_dep_stdlib_seen) == 0) { return 0; }      # no leaf copied: the snapshot is not asked for
+    if (_dep_leaf_none() == 1) { return 0; }
     if (_dep_is_leaf_profile(stem, dep) == 0) { return 0; }
     var root = _dep_find_stdlib_dir();
     var owner = _dep_fold_for(dep, stem, root, _dep_stdlib_seen);
@@ -800,6 +807,7 @@ fn _dep_incs_give_way(root, dst): i64 {
 # file brought in for one can include the fold of another. `scope` 0 judges the production tables' modules, 1 the test
 # scope's (`scope = "test"`), whose includes `_dep_includes` then is. The error count. CHANGELOG [6.8.5]
 fn _dep_judge_vendored(scope): i64 {
+    if (_dep_leaf_none() == 1) { return 0; }
     var root = _dep_find_stdlib_dir();
     _dep_stand_settle(root, 0 - 1);
     var i = 0;
@@ -836,8 +844,7 @@ fn _dep_judge_vendored(scope): i64 {
 # each unit's includes leave one out (`_dep_test_unit_incs`). Through 6.8.4 such a test compiled both. Runs when the
 # test scope has resolved, with every leaf any compile has copied. The error count. CHANGELOG [6.8.5]
 fn _dep_judge_test_units(): i64 {
-    if (_dep_stdlib_seen == 0) { return 0; }
-    if (vec_len(_dep_stdlib_seen) == 0) { return 0; }
+    if (_dep_leaf_none() == 1) { return 0; }
     var root = _dep_find_stdlib_dir();
     var i = 0;
     while (i < vec_len(_dep_vend)) {
@@ -873,7 +880,7 @@ fn _dep_judge_test_units(): i64 {
 # whose fold the unit brings left out for the fold, and the leaves of `_dep_test_ahead` in their places. 0 when there is
 # neither, and the two lists stand. CHANGELOG [6.8.5]
 fn _dep_test_unit_incs(ls, tests): i64 {
-    if (_dep_vend == 0) { return 0; }
+    if (_dep_vend == 0 || _dep_leaf_none() == 1) { return 0; }
     var all = 0;
     var have = 0;
     var root = _dep_find_stdlib_dir();
