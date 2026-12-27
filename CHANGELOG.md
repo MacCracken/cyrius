@@ -240,16 +240,16 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   `s[i]`, `s[i] = v`, `s[i] OP= v` and a `for` step called a function of `lib/slice.cyr` for each element. The two compares stand at the access now,
   and only the way out is a call: the same indexes stop, with the same text and exit 134. A loop that sums a `[u8]` runs 33 instructions an element on
   x86_64 (51 before), 32 on aarch64 (52) and 43 on riscv64 (87).
-- **What that saves in time, and costs in size.** On a quiet Raspberry Pi 4 and an Orange Pi RV2 a loop that reads a `[u8]` or an `[i32]` takes 46 to
-  49 % of the time it took, `b[i] = 3` 65 % on the Pi and 44 % on the board, and the parse of a 1.7 MB JSON text 92 % and 85 %. A program that
-  includes sandhi, sigil and bayan has 14,208 bytes more code on x86_64 (0.79 %), 0.57 % more on aarch64 and 0.22 % on riscv64. The `_slice_idx_*` fns
-  stay in the library (a6).
+- **What that saves in time, and costs in size.** On a quiet Ryzen AI 9 HX PRO 370, a Raspberry Pi 4 and an Orange Pi RV2 a loop that reads a `[u8]`
+  or an `[i32]` takes 40 to 49 % of the time it took, `b[i] = 3` 42 %, 65 % and 44 %, and the parse of a 1.7 MB JSON text 92 %, 92 % and 85 %. A
+  program that includes sandhi, sigil and bayan has 14,208 bytes more code on x86_64 (0.79 %), 0.57 % more on aarch64 and 0.22 % on riscv64. The
+  `_slice_idx_*` fns stay in the library (a6).
 - **Reading a decimal number takes a fifth to a third fewer instructions on x86_64, aarch64 and riscv64, with the same bits**
   ([issue](docs/development/issues/archived/2026-12-25-decimal-text-is-read-a-digit-at-a-time.md), D1): `f64_parse`, `f64_parse_n`, `f64_parse_ok`,
   their f32 forms, and what reads through them, bayan's JSON and TOML and the readers of `#derive`. A number like `4.2`, read by its length, costs 449
   instructions on x86_64 (609 at 6.8.4), 473 on aarch64 (602) and 779 on riscv64 (1,052); one like `123.456789012345678` 2,119 (2,973), 2,595 (3,394)
-  and 4,560 (6,140), the loop around it counted. The eight new bench rows take 82 to 86 % of the old time on the quiet Pi and 75 to 81 % on the RV2.
-  On cx these two numbers take a quarter fewer of `cxvm`'s instructions.
+  and 4,560 (6,140), the loop around it counted. The eight new bench rows take 77 to 85 % of the old time on
+  x86_64, 82 to 86 % on the quiet Pi and 75 to 81 % on the RV2. On cx these two numbers take a quarter fewer of `cxvm`'s instructions.
   - A byte of the text is loaded once and then compared. A digit was loaded up to three times, and a number's first byte ten times.
   - Where the caller gives a length, up to eight digits of the fraction come from one word. A text that ends at a NUL is still read byte by byte, for
     nothing says that the word is there. aarch64 and riscv64 load aligned words alone, so a kernel image with its MMU off reads numbers too.
@@ -549,15 +549,15 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 
 ### Metrics
 
-- **cycc is @CYCC@ B** (`.text` @CYCC_TEXT@), @CYCC_DELTA@ B more than 6.8.4's 2,981,520. `cycc-native-aarch64` is @ARM@ B (3,608,312), @ARM_RATIO@
-  times cycc; `cycc_riscv64` @RV@ B on x86_64 (2,807,504) and @RV_NATIVE@ B as riscv64 builds itself (5,695,184); `cycc_win` @WIN@ B (3,589,120). No
-  heap region was added or moved.
-- **Speed:** a self-compile takes @SELF_MS@ ms in the recorded run on a quiet box (332 at 6.8.4). Head to head on one core, the least of 15 runs,
-  6.8.4's source takes @H2H_OLD_OLD@ ms with 6.8.4's compiler and @H2H_OLD_NEW@ with this one, and this release's own source @H2H_NEW_NEW@ ms:
-  @INSN_NEW@ M instructions, where 6.8.4's takes @INSN_OLD@ M.
+- **cycc is 3,044,160 B** (`.text` 2,907,536), 62,640 B more than 6.8.4's 2,981,520. `cycc-native-aarch64` is 3,740,608 B (3,608,312), 1.23
+  times cycc; `cycc_riscv64` 2,870,112 B on x86_64 (2,807,504) and 5,827,424 B as riscv64 builds itself (5,695,184); `cycc_win` 3,667,968 B
+  (3,589,120). No heap region was added or moved.
+- **Speed:** a self-compile takes 335 ms in the recorded run on a quiet box (332 at 6.8.4). Head to head on one core, the least of 15 runs,
+  6.8.4's source takes 326 ms with 6.8.4's compiler and 323 with this one, and this release's own source 331 ms: 5,987 M instructions, where 6.8.4's
+  takes 5,857 M.
 - **`release-gate.sh` is GREEN on `@GATE@`**: the fixpoint, the seed derivation, check.sh's @SHELL@ of @SHELL@ shell gates and the driver's @DRIVER@
   rows with @SKIPS@ SKIPs, the stub sweep, and all @MUTANTS@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
-  the compiler to the same bytes on real hardware and pass the @TCYR@ files of the corpus; what a machine cannot run it skips by name. rv installed
+  the compiler to the same bytes on real hardware and pass the 1,031 files of the corpus; what a machine cannot run it skips by name. rv installed
   the riscv64 archive and worked with it. The commits after it change documents and the version only.
 - **Not run:** a riscv64 kernel image on a board, and the corpus with `CYRIUS_DCE=1` on real hardware, as at 6.8.4.
 

@@ -14,7 +14,7 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 
 ## Where we are
 
-**Current head: v6.8.4** (2026-12-25) — a slice is given its length or refused, its elements are reached in place, `--poison` gives no address a second owner, and the repairs beside them; D1 – D10; sankoch 2.10.6, niyama 1.2.5, sandhi 1.14.15 refolded; ledger id 0064 spent · cycc **@CYCC@ B** · `cycc-native-aarch64` **@ARM@ B** · **@TCYR@** `.tcyr`, **@CROSSOS@** in `crossos/`, all compile for riscv64 · **@FUZZ@** fuzz harnesses · **@LIB@** `lib/*.cyr` · **@GATES@** shell gates under `tests/gates/<bucket>/` · api-surface **@API@** · `release-gate.sh` GREEN on `@GATE@`: check.sh @SHELL@ / @SHELL@ shell gates, the driver @DRIVER@ / @DRIVER@, @SKIPS@ SKIPs, ecb · ach · cass · pi · rv on the whole corpus
+**Current head: v6.8.4** (2026-12-25) — a slice is given its length or refused, its elements are reached in place, `--poison` gives no address a second owner, and the repairs beside them; D1 – D10; sankoch 2.10.6, niyama 1.2.5, sandhi 1.14.15 refolded; ledger id 0064 spent · cycc **3,044,160 B** · `cycc-native-aarch64` **3,740,608 B** · **1,031** `.tcyr`, **671** in `crossos/`, all compile for riscv64 · **33** fuzz harnesses · **118** `lib/*.cyr` · **791** shell gates under `tests/gates/<bucket>/` · api-surface **7,003** · `release-gate.sh` GREEN on `@GATE@`: check.sh @SHELL@ / @SHELL@ shell gates, the driver @DRIVER@ / @DRIVER@, @SKIPS@ SKIPs, ecb · ach · cass · pi · rv on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
