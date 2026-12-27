@@ -34,7 +34,7 @@
 # mutant: no_look_before_the_reset lib/poison.cyr _poison_kill_epoch "            if (gone == 1) {\n                _poison_check_bump(b);\n" => "            if (gone == 1) {\n" -> "issue: x86"
 # mutant: queue_of_length_0 lib/poison.cyr - "var _poison_fq_max = 4096;" => "var _poison_fq_max = 0;" -> "issue: x86"
 # mutant: sweep_skips_the_queue lib/poison.cyr poison_sweep "    n = n + _poison_fq_sweep();\n" => "" -> "report: a write"
-# mutant: reset_called_a_sweep lib/poison.cyr _poison_kill_epoch "_poison_report_stop(\"reset\"," => "_poison_report_stop(\"sweep\"," -> "report: a reset"
+# mutant: reset_called_a_sweep lib/poison.cyr _poison_kill_epoch "            _poison_in_reset = 1;\n" => "" -> "report: a reset"
 # mutant: wrappers_block_filled lib/poison.cyr _poison_kill_epoch "if (((meta >> 52) & 1) == 1) { gone = closes; }" => "gone = closes;" -> "crossos: agnos"
 # mutant: spill_chunk_dropped lib/alloc_windows.cyr alloc_reset "        _heap_base = _heap_spill_base;\n        _heap_ptr = _heap_spill_ptr;\n        _heap_end = _heap_spill_end;\n" => "" -> "crossos: win"
 # mutant: count_stands_still lib/poison.cyr _poison_retire "    _poison_gen = _poison_gen + 1; " => "    " -> "crossos: x86"

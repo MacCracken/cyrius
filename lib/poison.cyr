@@ -121,6 +121,7 @@ var _poison_cur = 0;                 # the base of the mapping `_heap_base` stan
 const _POISON_GONE_MAX = 64;
 var _poison_gone: i64[_POISON_GONE_MAX * 2];
 var _poison_gone_n = 0;
+var _poison_in_reset = 0;            # 1: the walk that _poison_report_stop speaks of is alloc_reset()'s
 var _poison_refused = 0;             # 1: the kernel has refused to close pages of the heap, which are filled instead
 # THE QUEUE: the last freed fl blocks, 4,096 x { block, the word its free left at blk + 8 | REPORTED bit 56, and for a
 # large block alone: its fill | bit 9 CLOSED | (user pointer - block) << 16 | (what its mapping holds, in 4 KB pages)
@@ -432,7 +433,7 @@ fn poison_sweep(): i64 {
             seen = seen + 1;
             if (r != 0) { n = n + 1; }
             if (r < 0) {
-                _poison_report_stop("sweep", b + _POISON_HDR + _POISON_RZ, _poison_nlisted - seen);
+                _poison_report_stop(b + _POISON_HDR + _POISON_RZ, _poison_nlisted - seen);
                 b = 0;
             } else { b = load64(b); }
         }
@@ -449,7 +450,7 @@ fn poison_sweep(): i64 {
             seen = seen + 1;
             if (rf != 0) { n = n + 1; }
             if (rf < 0) {
-                _poison_report_stop("sweep", b + 40 + _POISON_RZ, _poison_fl_n - seen);
+                _poison_report_stop(b + 40 + _POISON_RZ, _poison_fl_n - seen);
                 b = 0;
             } else { b = load64(b + 24); }
         }
@@ -480,13 +481,15 @@ fn _poison_report_cycle(walk, list, seen): i64 {
     return 0;
 }
 
-# A walk (`sweep`, `reset`) stopped at a smashed header: the link past it is as untrustworthy as the
-# header, so say so — and how many older listed blocks went unchecked — rather than look clean.
-fn _poison_report_stop(walk, u, left): i64 {
+# A walk stopped at a smashed header: the link past it is as untrustworthy as the header, so
+# say so — and how many older listed blocks went unchecked — rather than look clean. With the flag
+# alloc_reset() walks too. (No parameter for that: a build without the flag stays as it is.)
+fn _poison_report_stop(u, left): i64 {
     var line[160];
-    var pos = _poison_cat(&line, 0, "poison: ");
-    pos = _poison_cat(&line, pos, walk);
-    pos = _poison_cat(&line, pos, " stopped at block ");
+    var pos = _poison_cat(&line, 0, "poison: sweep stopped at block ");
+    #ifdef CYRIUS_POISON
+    if (_poison_in_reset == 1) { pos = _poison_cat(&line, 0, "poison: reset stopped at block "); }
+    #endif
     pos = _poison_cat_hex(&line, pos, u);
     pos = _poison_cat(&line, pos, " (header overwritten): ");
     pos = _poison_cat_dec(&line, pos, left);
@@ -700,7 +703,9 @@ fn _poison_kill_epoch(closes): i64 {
             b = 0;
         } elif (_poison_meta_ok(meta) == 0) {
             _poison_check_bump(b);       # [header]: the link beside it is no better, so the walk ends
-            _poison_report_stop("reset", b + _POISON_HDR + _POISON_RZ, left - seen - 1);
+            _poison_in_reset = 1;
+            _poison_report_stop(b + _POISON_HDR + _POISON_RZ, left - seen - 1);
+            _poison_in_reset = 0;
             b = 0;
         } else {
             var nx = load64(b);
