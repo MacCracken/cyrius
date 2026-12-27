@@ -3978,6 +3978,11 @@ _chk_gate "$ROOT/tests/gates/platform/pe_import_dll_honoured.sh"
 # the same programs build for Windows with the import under its DLL and run under wine.
 _chk_gate "$ROOT/tests/gates/platform/efi_reroutes_refused.sh"
 
+# 6.8.5: a UEFI image gives the firmware its registers back (rbx, rbp, rdi, rsi, r12 - r15, xmm6 - xmm15) however it returns:
+# each image is mapped into a Linux process and called as firmware calls it. r13 - r15 never came back, and after an exit from
+# inside a fn the firmware faulted on its own rbx (OVMF).
+_chk_gate "$ROOT/tests/gates/platform/efi_exit_keeps_registers.sh"
+
 # 6.6.20 (sec-pe SEC-08, the Windows bare-name process-start bug) — on Windows a System32 program is started by its absolute
 # GetSystemDirectoryW path, never by a bare name: CreateProcessW searches the PARENT'S CURRENT
 # DIRECTORY before System32, so a cmd.exe committed to a checkout ran on every `cyrius build` and a

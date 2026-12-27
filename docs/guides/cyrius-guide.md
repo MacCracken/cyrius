@@ -13390,6 +13390,11 @@ firmware through its own `ret`, it must undo its own frame AND the 8-byte landin
 see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `add rsp,0x28`
 is the worked example. **R13 is reserved from the register allocator in UEFI builds**
 (`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
+The registers the firmware keeps values in (RBX, RBP, RDI, RSI, R12–R15, XMM6–XMM15) are given back to it on each of these
+ways out, an asm block's own `ret` too (6.8.5): the landing puts them on the stack first, and the return address the image
+finds is that of the code that restores them. ⚠ Through 6.8.4 R13, R14 and R15 came back changed from every image, and
+after a `syscall(60, status)` inside a fn the others as well: under OVMF the firmware then faulted (#GP) on its own RBX.
+Pinned by `tests/gates/platform/efi_exit_keeps_registers.sh`.
 The Windows-hosted compiler (`cycc.exe`) writes the UEFI image `cycc` writes, byte for byte,
 since 6.7.21; through 6.7.20 its landing did not save ImageHandle / SystemTable, a defined
 `efi_main` was never called, and a `kernel;` image (PE, UEFI or ELF) ran its global initializers

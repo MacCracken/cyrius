@@ -461,6 +461,43 @@ fn EPARK_EFI_RSP(S): i64 {
     EB(S, 0x4C); EB(S, 0x8D); EB(S, 0x2C); EB(S, 0x24);
     return 0;
 }
+# ⛔ 6.8.5 — THE FIRMWARE'S OWN REGISTERS ARE GIVEN BACK. Firmware calls an image as any MS x64 fn, so rbx, rbp, rdi, rsi,
+# r12 - r15 and xmm6 - xmm15 are the caller's. The landing itself takes r13, r14 and r15, and an exit from inside a fn leaves
+# what the fns on the way had in the others: a fn puts back what it saved in its epilogue, which such an exit never reaches.
+# Measured under OVMF: a `syscall(60, x)` in a fn whose caller had a value in rbx, then a #GP in the firmware as it stored the
+# image's status through its own rbx.
+#
+# So the landing starts here: the registers onto the stack, 32 bytes above them that are the image's home space, and a call
+# over the code that puts them back, which leaves that code's address where the firmware's return address was. All behind
+# this is what it was: `lea r13, [rsp]` keeps the address of that word, and every `ret` to the firmware (EEXIT's, an asm
+# block's own) goes through the code here, with rax the status. 184 bytes, an even number (EPARK_EFI_RSP says why).
+# tests/gates/platform/efi_exit_keeps_registers.sh. CHANGELOG [6.8.5]
+fn EEFI_KEEP_REGS(S): i64 {
+    EDISP32(S, 0x56575553);                                        # push rbx; push rbp; push rdi; push rsi
+    EDISP32(S, 0x55415441); EDISP32(S, 0x57415641);                # push r12; push r13; push r14; push r15
+    E3(S, 0xEC8148); EDISP32(S, 0xC8);                             # sub rsp, 0xC8
+    _efi_xmms(S, 0x11);                                            # movups [rsp + 0x28 ..], xmm6 .. xmm15
+    EB(S, 0xE8); EDISP32(S, 90);                                   # call over the 90 bytes below
+    _efi_xmms(S, 0x10);                                            # movups xmm6 .. xmm15, [rsp + 0x28 ..]
+    E3(S, 0xC48148); EDISP32(S, 0xC8);                             # add rsp, 0xC8
+    EDISP32(S, 0x5E415F41); EDISP32(S, 0x5C415D41);                # pop r15; pop r14; pop r13; pop r12
+    EDISP32(S, 0x5B5D5F5E);                                        # pop rsi; pop rdi; pop rbp; pop rbx
+    EB(S, 0xC3);                                                   # ret, to the firmware
+    return 0;
+}
+# 0F 11 (op 0x11) stores xmm6 - xmm15 at rsp + 0x28, 16 bytes each; 0F 10 (op 0x10) loads them.
+fn _efi_xmms(S, op): i64 {
+    var r = 6;
+    while (r < 16) {
+        var d = 0x28 + (r - 6) * 16;
+        if (r > 7) { EB(S, 0x44); }
+        EB(S, 0x0F); EB(S, op);
+        if (d < 128) { EB(S, 0x44 | ((r & 7) << 3)); EB(S, 0x24); EB(S, d); }
+        else { EB(S, 0x84 | ((r & 7) << 3)); EB(S, 0x24); EDISP32(S, d); }
+        r = r + 1;
+    }
+    return 0;
+}
 # 6.6.5 — ESTABLISH the 16-byte alignment invariant at a process entry landing:
 # `and rsp, -16`  →  48 83 E4 F0.  Rounds rsp DOWN, so it is correct whatever parity the
 # kernel handed over, and a no-op when the entry was already aligned.
@@ -514,6 +551,8 @@ fn _x86_secure_start(S): i64 {
 }
 # ⛔ THE x86 ENTRY LANDING — the bytes a process entry runs before the gvar inits, for the target
 # the image is for, in this order (each relies on the ones before it):
+#   UEFI       the firmware's registers onto the stack, and a return address that puts them back
+#              (EEFI_KEEP_REGS, 6.8.5).
 #   UEFI       `lea r13, [rsp]` (EPARK_EFI_RSP): EEXIT returns to firmware with `mov rsp, r13; ret`,
 #              correct at any call depth where a bare `ret` is not (`ret` pops [rsp] itself, and the
 #              seed below moves rsp). r13 is reserved from the register allocator on this target
@@ -546,7 +585,10 @@ fn _x86_secure_start(S): i64 {
 # (6.7.21's a31), and the native x86 Mach-O fork kept its own copy of its two, byte-identical by hand
 # (cross == native self-host). CHANGELOG [6.6.5] [6.7.21]
 fn _x86_landing(S): i64 {
-    if (_TARGET_EFI_APPLICATION == 1) { EPARK_EFI_RSP(S); }   # lea r13, [rsp]  (4C 8D 2C 24)
+    if (_TARGET_EFI_APPLICATION == 1) {
+        EEFI_KEEP_REGS(S);
+        EPARK_EFI_RSP(S);   # lea r13, [rsp]  (4C 8D 2C 24)
+    }
     if (_TARGET_PE == 1) { ESUB_RSP_IMM8(S, 8); }
     if (_TARGET_MACHO == 1) {
         E3(S, 0xE78949);    # mov r15, rsp   (49 89 E7)
