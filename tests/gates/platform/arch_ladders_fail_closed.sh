@@ -48,7 +48,7 @@
 # mutant: lock_behind_x86 lib/freelist.cyr _fl_lock_acquire "    while (atomic_cas(&_fl_lock, 0, 1) == 0) {" => "    while (_fl_lock == 0 - 1) {" -> "right: tests/tcyr/crossos/freelist_thread_safe.tcyr"
 # mutant: argument_dropped lib/fnptr.cyr fncall8 "return callptr(fp, a, b, c, d, e, f, g, h);" => "return callptr(fp, a, b, c, d, e, f, g, 0);" -> "right: tests/tcyr/crossos/fncall_stack_args.tcyr"
 # mutant: sigil_fence_arm_alone lib/sigil.cyr _sigil_once_acquired "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "census: lib/sigil.cyr"
-# mutant: sankoch_fence_arm_alone lib/sankoch.cyr _sankoch_arena_quiet "#ifndef CYRIUS_ARCH_X86" => "#ifdef CYRIUS_ARCH_AARCH64" -> "right: tests/tcyr/crossos/fold_publish_once_fences.tcyr"
+# mutant: sankoch_fence_arm_alone lib/sankoch.cyr _sankoch_arena_quiet "    #ifndef CYRIUS_ARCH_X86\n    atomic_fence();\n    #endif\n    return 1;" => "    #ifdef CYRIUS_ARCH_AARCH64\n    atomic_fence();\n    #endif\n    return 1;" -> "right: tests/tcyr/crossos/fold_publish_once_fences.tcyr"
 # mutant: sakshi_numbers_gone lib/sakshi.cyr - "#assert 0 == 1, \"lib/sakshi.cyr has no arm for this architecture\";\n" => "" -> "census: lib/sakshi.cyr"
 # mutant: sakshi_clock_of_zeros lib/sakshi.cyr _sk_now_ticks "#assert 0 == 1, \"_sk_now_ticks has no arm for this architecture\";" => "return 0;" -> "refuses: _sk_now_ticks"
 # mutant: fold_name_undefined lib/vani.cyr vani_observability_enable "    # Nothing to refuse. aarch64's" => "    clock = _VO_UNDEFINED;\n    # Nothing to refuse. aarch64's" -> "refuses: lib/vani.cyr"
