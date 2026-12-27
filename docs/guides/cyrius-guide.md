@@ -7282,8 +7282,8 @@ fn nk(x): i64 {
 - a `var` of any kind (a number, a struct, an array, a vector, `stack var`, the one of a `for (var ..)`);
 - a parameter by its name: read, written, or its address (`&x`, `x.a`, `*x`, `x[1]`, in a closure too). The `asm` reads it
   where the call put it (the table above; `param_load` is taken there, and does not load a parameter);
-- a statement that takes a slot of its own: `switch`, `match`, `for i in ..`, `fncallN`, a call that returns a struct or
-  takes a vector;
+- a statement that takes a slot of its own: `switch`, `match`, `for i in ..`, `fncallN`, `x?`, an operator on a `u128`, a
+  call that takes a vector or returns a struct over 8 bytes, and a field read of any struct a call returns (`mk(1).a`);
 - `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments, and under the bounds-checked
   mode a checked subscript.
 

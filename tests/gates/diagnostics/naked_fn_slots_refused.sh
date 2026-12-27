@@ -161,7 +161,11 @@ switch-beside-a-warning|s||^switch (ga[9]) { case 1: g = 2; }
 range-beside-a-warning|s||^for i in 0..ga[9] { g = i; }
 call-pair|s||^g = mk2(3).a;
 pair-beside-a-warning|s||^g = ga[9] + mk2(3).a;
+call-pair-small|s||^g = mk1(3).a;
 call-struct|s||^g3 = mk3(1);
+try|s||^g = tr()?;
+u128|s||^gu = gu + 1;
+u128-compared|s||^if (gu == gu) { g = 1; }
 call-struct-argument|s||^g = take3(mk3(1));
 call-vector-argument|s||^g = lane(vmk(1));
 defer|d|x|^defer { g = x; var t = 1; }
@@ -175,7 +179,8 @@ ok-label|-|y|g = w2(1, y: 2);
 ok-offsetof|-|b|g = offsetof(P3, b);
 ok-call-name|-|one|g = one(1);
 ok-const|-|x|const K = 3; g = K;
-ok-copy|-|x|g3 = h3;
+ok-copy|-|x|g3 = h3; gu = hu;
+ok-call-struct-small|-|x|g1 = mk1(3);
 ok-asm-word|-|nop|asm { nop; }
 ok-closure-param|-|x|g = ap(|x| x + 1, 2);
 ok-closure-var|-|x|g = ap(|a| { var x = a; return x; }, 2);
@@ -186,11 +191,16 @@ ok-naked-instance|-|x|g = raw<i8>(4);
 ROWS
 cat > "$T/pre" <<'EOF'
 include "lib/alloc.cyr"
+include "lib/result.cyr"
 struct P3 { a: i64; b: i64; c: i64; }
 struct P2 { a: i64; b: i64; }
+struct P1 { a: i64; }
 impl P3 { fn sum(self): i64 { return self.a; } }
 enum Col { RED; GREEN; }
 var g = 5; var gf: f64 = 1.5; var ga: i64[8]; var g3 = P3 { 1, 2, 3 }; var h3 = P3 { 4, 5, 6 };
+var g1 = P1 { 1 }; var gu: u128 = 1; var hu: u128 = 2;
+fn mk1(a): P1 { var p: P1 = P1 { a }; return p; }
+fn tr(): Result { return Ok(1); }
 fn two(): (i64, i64) { return (1, 2); }
 fn mk3(a): P3 { var p: P3 = P3 { a, 2, 3 }; return p; }
 fn mk2(a): P2 { var p: P2 = P2 { a, 2 }; return p; }
@@ -237,7 +247,7 @@ while IFS='|' read -r row said params body; do
         taken "T $row" "$CX"
     fi
 done < "$T/rows"
-[ "$nrow" -ge 75 ] || bad "T: $nrow rows were read (floor 75)"
+[ "$nrow" -ge 80 ] || bad "T: $nrow rows were read (floor 80)"
 
 # ── G ──
 cat > "$T/g.cyr" <<'EOF'
