@@ -61,6 +61,9 @@ WP="$T/wine"
 trap '_wine_down "$WP"; rm -rf "$T"' EXIT
 ulimit -c 0
 skips=0
+# CYRIUS_RESOLVED: a CLI that ran a pinned version hands it to its children (`cyrius audit --internal` runs check.sh), and
+# with it the pin of row C is not looked at
+unset CYRIUS_RESOLVED CYRIUS_LOCKED CYRIUS_LOCAL
 unset CYRIUS_HOME CYRIUS_STRICT_PIN CYRIUS_NO_WARN_PIN_DRIFT CYRIUS_NOTE_STORE_INCLUDES CYRIUS_LIB_OVERLAY CYRIUS_BOUNDS \
     CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE CYRIUS_TARGET_WIN CYRIUS_MACHO CYRIUS_MACHO_ARM 2> /dev/null || true
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', want '$3'"; fi; }
