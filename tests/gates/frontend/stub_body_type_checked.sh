@@ -115,6 +115,8 @@
 # mutant: M-GK78 src/frontend/parse/fn/stub_copy.cyr _gk_htup "s = _gk_tl(S, d, s + 1);" => "s = s + 1;" -> "V17 "
 # mutant: M-GK79 src/frontend/parse/fn/stub_copy.cyr _gk_wrap "        s = _gk_tl(S, d, s);" => "" -> "TT37 "
 # mutant: M-GK80 src/frontend/parse/fn/stub_copy.cyr _gk_istup "if (c > a) { a = c; }" => "" -> "TT37 "
+# mutant: M-GK81 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "            if (_gk_isk(S, d, s) == 1) { k = 2; }" => "" -> "V18 "
+# mutant: M-GK82 src/frontend/parse/fn/stub_copy.cyr _gk_isk " || (t >= 17 && t <= 22) || t == 53 || t == 54" => "" -> "V19 "
 # mutant: M-B1 src/frontend/parse/ctrl.cyr _ie_shape "    _unp_syn = 1;\n" => "" -> "B1 "
 # mutant: M-B2 src/frontend/parse/pair_check.cyr _unp_unlatch "    _panic = 0;\n" => "" -> "B5 "
 # mutant: M-B3 src/frontend/parse/pair_check.cyr _unp_unlatch "if (_pair_sync_sd != _unp_said) { return 0; }" => "" -> "B6 "
@@ -1137,6 +1139,16 @@ fn h<T>(x: T): T { x.y = 1; return (pick<P3, i64>(GL, 1)); }
 fn main(): i64 { return 3; }
 syscall(60, main());
 ' 3
+
+# 6.8.5: the branch that stands for one of T's is a constant there, and the whole `if` value was one (it was "cannot pass an
+# integer to struct parameter").
+ok V18 "an if value whose other branch is a constant, into a struct parameter" "${VH}fn g<T>(x: T, n: i64): i64 {
+    return tp(if (n) { x.o } else { sizeof(T) }) + tp(if (n) { x.o } elif (n == 2) { (4 * 2) } else { 5 }) + tp(if (n) { sizeof(P3) - 1 } else { x.o });
+}
+$MN" 3
+
+ok V19 "... a boolean one stays a boolean" "${VH}fn g<T>(x: T, n: i64): i64 { var w: bool = if (n) { x.w } else { 1 < 2 }; w = if (n) { x.w } else { true }; return n; }
+$MN" 3
 
 echo "=== L: nothing of the check is left ==="
 # The two sources differ in the never-called bodies alone, which emit nothing: the images and the notes are equal.
