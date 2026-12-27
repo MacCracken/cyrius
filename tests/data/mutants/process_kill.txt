@@ -31,3 +31,7 @@ regression_late_child_unlisted lib/regression.cyr _regression_kill_tree "    n =
 kill_group_spared lib/process.cyr _proc_kill_finish "    if (load64(ks + 40) == 1) { sys_kill(0 - pid, 9); }\n" => "" -> crossos/deadline_ends_late_child.tcyr "the process it started is ended too"
 kill_group_empty_kept lib/process.cyr _proc_kill_step "    if (load64(ks + 40) == 1) { if (sys_kill(0 - pid, 0) != 0) { store64(ks + 40, 0); } }\n" => "" -> crossos/deadline_ends_late_child.tcyr "the KILL no longer goes to its group"
 regression_group_spared lib/regression.cyr _regression_kill_tree "    if (grp == 1) { sys_kill(0 - pid, 9); }\n" => "" -> crossos/deadline_ends_late_child.tcyr "the process it started is ended too"
+
+# 6.8.5: a command that leads its group only after the TERM has come: the group is not asked for at the TERM.
+kill_group_asked_once lib/process.cyr _proc_kill_begin "    store64(ks + 40, 1);\n" => "    store64(ks + 40, sys_kill(0 - pid, 0) == 0);\n" -> crossos/deadline_ends_late_child.tcyr "the process in its late group is ended too"
+regression_group_asked_once lib/regression.cyr _regression_kill_tree "    var grp = 1; " => "    var grp = sys_kill(0 - pid, 0) == 0; " -> crossos/deadline_ends_late_child.tcyr "the process in its late group is ended too"

@@ -13,6 +13,9 @@
 #   L3 * the command starts a process in its TERM trap and exits: with the command reaped nothing names that
 #        process's parent, so only the process group they share leads to it
 #   L4 * a process the command had left behind before the TERM (its parent gone, PPID 1): the same
+#   L5, L6 * (red before 6.8.5, on macOS too) the command makes its process group after the TERM has come, for its
+#        limit was over before it ran: what it leaves in that group is ended, L5 with the command KILLed after its
+#        grace, L6 with one that exits in it. The group was looked for once, at the TERM. CHANGELOG [6.8.5]
 #   N1, N2 * (Linux) L1 and L2 for a command that leads no process group, as lib/regression.cyr's and
 #        lib/async.cyr's children do not: there only the walk of /proc reaches the process
 #   E  * (Linux) a listed process that ends during the grace is off the list while the command still runs
@@ -113,6 +116,53 @@ fn _lc_row(kill, script, what): i64 {
     return 0;
 }
 
+# The command of L5 and L6. It is ended before it leads a group: it ignores the TERM, says so with a byte, waits
+# until the TERM has come and gone, and only then calls setsid() and starts a process that leaves one behind
+# (its parent gone). It writes that one's pid and stays, or with `bye` exits.
+fn _lc_late_leader(wr, bye): i64 {
+    signal_ignore(SIGTERM);
+    sys_write(wr, "u", 1);
+    sleep_ms(300);
+    sys_setsid();
+    var mid = sys_fork();
+    if (mid == 0) {
+        var p = sys_fork();
+        if (p == 0) { sleep_ms(20000); sys_exit(0); }
+        sys_write(wr, &p, 8);
+        sys_exit(0);
+    }
+    var ms[8];
+    sys_waitpid(mid, &ms, 0);
+    if (bye == 0) { sleep_ms(20000); }
+    sys_exit(0);
+    return 0;
+}
+
+fn _lc_late_leader_row(kill, bye, what): i64 {
+    test_group(what);
+    var pfd[8];
+    var st[8];
+    var b[8];
+    assert_eq(sys_pipe(&pfd), 0, "a pipe (the premise)");
+    var pid = sys_fork();
+    if (pid == 0) { _lc_late_leader(load32(&pfd + 4), bye); }
+    assert_gt(pid, 1, "the command runs (the premise)");
+    if (pid <= 1) { return 0; }
+    sys_read(load32(&pfd), &b, 1);
+    assert_neq(sys_kill(0 - pid, 0), 0, "and leads no process group yet (the premise)");
+    assert_eq(fncall2(kill, pid, &st), 0, "it is ended");
+    sys_close(load32(&pfd + 4));
+    var late: i64 = 0;
+    sys_read(load32(&pfd), &late, 8);
+    sys_close(load32(&pfd));
+    assert_gt(late, 1, "it had left a process in the group it made (the premise)");
+    if (late <= 1) { return 0; }
+    var gone = _lc_ended(late);
+    assert_eq(gone, 1, "the process in its late group is ended too");
+    if (gone == 0) { sys_kill(late, 9); }
+    return 0;
+}
+
 fn _lc_l_rows(): i64 {
     var own = "trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done";
     var left = "(trap 'sleep 20 >/dev/null & echo $!' TERM; echo up; while :; do sleep 0.1; done) & exec sleep 20";
@@ -127,6 +177,10 @@ fn _lc_l_rows(): i64 {
     _lc_row(&_regression_kill_tree, left, "R L2: a process the command left does");
     _lc_row(&_regression_kill_tree, bye, "R L3: the command starts a process in its TERM trap and exits");
     _lc_row(&_regression_kill_tree, orphan, "R L4: a process the command had left behind before the TERM");
+    _lc_late_leader_row(&proc_kill_tree, 0, "P L5: the command leads its group only after the TERM");
+    _lc_late_leader_row(&proc_kill_tree, 1, "P L6: the same, and it exits");
+    _lc_late_leader_row(&_regression_kill_tree, 0, "R L5: the command leads its group only after the TERM");
+    _lc_late_leader_row(&_regression_kill_tree, 1, "R L6: the same, and it exits");
     #ifdef CYRIUS_TARGET_LINUX
     _lc_lead = 0;
     _lc_row(&proc_kill_tree, own, "P N1: L1, and the command leads no process group");

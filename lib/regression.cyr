@@ -660,14 +660,14 @@ fn _regression_tree_sweep(tb, n, term): i64 {
 # Linux (6.8.1): when `pid` leads a group, whoever is still in it gets the KILL too, for what `pid`
 # started in its TERM trap before it exited has no parent /proc could list it under. This module's own
 # verbs make no group there (`_regression_child_guard`). lib/process.cyr's `_proc_kill_finish` twin.
-# CHANGELOG [6.8.1]
+# CHANGELOG [6.8.1] A group `pid` makes only after the TERM gets it as well. CHANGELOG [6.8.5]
 fn _regression_kill_tree(pid, stbuf): i64 {
     var tb = _regression_tree_take();     # this kill's own; with none, `pid` alone is ended
     var n = _regression_tree_collect(tb, pid);
     var tgt = pid;
-    var grp = sys_kill(0 - pid, 0) == 0;  # 1 while the group `pid` leads, when it does, has a member
+    var grp = 1;                          # 1 until `pid` is reaped and its group is empty, or was never made
     #ifdef CYRIUS_TARGET_MACOS
-    if (grp == 1) { tgt = 0 - pid; }
+    if (sys_kill(0 - pid, 0) == 0) { tgt = 0 - pid; }
     #endif
     sys_kill(tgt, 15);
     var got = 0;

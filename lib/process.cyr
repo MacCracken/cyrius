@@ -813,10 +813,13 @@ fn _proc_kill_group(pid, stbuf): i64 {
 #   got   0 until `pid` is reaped; 1 reaped into the caller's status buffer; 2 waitpid failed.
 #   n, snap   the /proc descendant snapshot (Linux, `grp` 0): `n` entries at `snap`, a tree block of
 #         this kill's own from begin to finish (0: none). A begun kill must be finished: that unmaps it.
-#   group   (`grp` 0) 1 while `pid`'s process group, when it leads one, has a member: the finish KILLs
+#   group   1 until `pid` is reaped and its process group is empty, or was never made: the finish KILLs
 #         that group. ⛔ 6.8.1 — a command that started a process in its TERM trap and then exited left it
 #         running: with the command reaped nothing lists it any more. 0 once the group is seen empty,
 #         for then its number can be a stranger's. CHANGELOG [6.8.1]
+#         ⛔ 6.8.5 — not asked at the TERM: a child whose limit is over before it has called setsid(), and
+#         which ignores the TERM, makes its group after that, and what it left there ran on. While `pid` is not
+#         reaped no other process can lead a group of that number. CHANGELOG [6.8.5]
 const _PROC_KILL_STATE = 48;
 
 # Begin ending `pid`: with `grp` 1 target its process group when it leads one, else snapshot its
@@ -826,7 +829,7 @@ fn _proc_kill_begin(ks, pid, grp): i64 {
     store64(ks + 16, 0);
     store64(ks + 24, 0);
     store64(ks + 32, 0);
-    store64(ks + 40, 0);
+    store64(ks + 40, 1);
     var tgt = pid;
     if (grp == 1) {
         if (sys_kill(0 - pid, 0) == 0) { tgt = 0 - pid; }
@@ -834,7 +837,6 @@ fn _proc_kill_begin(ks, pid, grp): i64 {
         var tb = _proc_tree_new();
         store64(ks + 24, _proc_tree_collect(tb, pid));
         store64(ks + 32, tb);
-        if (sys_kill(0 - pid, 0) == 0) { store64(ks + 40, 1); }
     }
     store64(ks + 8, tgt);
     sys_kill(tgt, 15);
@@ -855,11 +857,7 @@ fn _proc_kill_step(ks, stbuf): i64 {
     }
     if (load64(ks + 16) == 0) { _proc_snap_sweep(load64(ks + 32), load64(ks + 24), 0); return 0; }
     if (load64(ks + 40) == 1) { if (sys_kill(0 - pid, 0) != 0) { store64(ks + 40, 0); } }
-    var tgt = load64(ks + 8);
-    if (tgt != pid) {
-        if (sys_kill(tgt, 0) != 0) { return 1; }
-        return 0;
-    }
+    if (load64(ks + 8) != pid) { return load64(ks + 40) == 0; }
     if (_proc_snap_sweep(load64(ks + 32), load64(ks + 24), 15) == 0) { return 1; }
     return 0;
 }
@@ -869,13 +867,11 @@ fn _proc_kill_step(ks, stbuf): i64 {
 # snapshot. Returns 0. The caller must not waitpid `pid` again.
 fn _proc_kill_finish(ks, stbuf): i64 {
     var pid = load64(ks);
-    var tgt = load64(ks + 8);
     var snap = load64(ks + 32);
     var root = pid;
     if (load64(ks + 16) != 0) { root = 0; }
     var n = _proc_tree_late(snap, root, load64(ks + 24));
     _proc_snap_sweep(snap, n, 9);
-    if (tgt != pid) { sys_kill(tgt, 9); }
     if (load64(ks + 40) == 1) { sys_kill(0 - pid, 9); }
     if (load64(ks + 16) == 0) { sys_kill(pid, 9); sys_waitpid(pid, stbuf, 0); }
     _proc_snap_sweep(snap, n, 0);
