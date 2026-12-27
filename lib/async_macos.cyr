@@ -14,7 +14,7 @@
 #                      async_with_timeout deadline sentinel and async_interval; Linux's timerfd
 #   child exit         EVFILT_PROC + NOTE_EXIT, keyed (pid, filter) — async_spawn_process;
 #                      Linux's pidfd
-#   async_timeout      fork + a pipe + a bounded poll() wait
+#   async_timeout      fork + a session of its own + a pipe + a bounded poll() wait
 # kqueue keys a registration by (ident, filter), so two directions of one fd, a timer and a pid
 # never collide and need no union mask.
 #
@@ -33,7 +33,7 @@ include "lib/fnptr.cyr"
 # `sleep_ms` (NOT the agnos-only `sys_sleep_ms`): lib/chrono.cyr's portable one is
 # `poll(NULL, 0, ms)`, 7 -> 230 on Darwin (CHANGELOG [6.0.65]).
 include "lib/chrono.cyr"
-# `proc_kill_tree` — async_run_process's deadline ends the child's whole tree and reaps it.
+# `proc_kill_tree` — the deadlines of async_run_process and async_timeout end the child's whole tree and reap it.
 include "lib/process.cyr"
 include "lib/freelist.cyr"   # fork_safe (async_timeout)
 
@@ -767,12 +767,11 @@ fn _asm_relay_unread(rfd, k): i64 {
     return 0;
 }
 
-# Wait until async_timeout's child has written its result, or has ended without one, for at most `ms`
-# milliseconds (< 0: no limit; 0: one look). 1: read it; 0: the time is over; else poll's error. A signal
+# Wait until async_timeout's child has written its result, or has closed the pipe without one, at most
+# until `until` (_async_deadline_ns; -1: no limit). 1: read it; 0: the time is over; else poll's error. A signal
 # does not end it: kevent's -EINTR read as "timed out", and the body was killed. Mirror of lib/async.cyr's.
 # CHANGELOG [6.8.3]
-fn _async_timeout_wait(rfd, ms): i64 {
-    var until = _async_deadline_ns(ms);
+fn _async_timeout_wait(rfd, until): i64 {
     while (1 == 1) {
         var left = _async_ms_left(until);
         var r = fd_wait_ready(rfd, 0, left);
@@ -782,11 +781,35 @@ fn _async_timeout_wait(rfd, ms): i64 {
     return 0;
 }
 
+# The pipe is closed and gave no result: wait until the body has ended too, at most until `until`. 1: it has
+# ended and is reaped. 0: it runs on without its pipe and the time is over.
+fn _async_timeout_ended(pid, until): i64 {
+    if (until < 0) { _async_reap_code(pid); return 1; }
+    var sb[8];
+    var nap = 1;
+    while (sys_waitpid(pid, &sb, 1) == 0) {
+        if (_async_ms_left(until) == 0) { return 0; }
+        sleep_ms(nap);
+        if (nap < 10) { nap = nap + 1; }
+    }
+    return 1;
+}
+
 # Run `fp(arg)` in a forked child and wait at most `ms` milliseconds for its 8-byte result
-# (`ms < 0` waits without limit). Returns the result, or -1 if the deadline fired (the child is
-# SIGKILLed and reaped), the body did not deliver a whole result (it exited early or crashed), or
-# the pipe or fork failed. ⚠ A body that legitimately returns -1 is indistinguishable
-# from a failure — the same contract as the epoll backend.
+# (`ms < 0` waits without limit). Returns the result, or -1 if the deadline fired, the body did not
+# deliver a whole result (it exited early or crashed), or the pipe or fork failed.
+# ⚠ A body that legitimately returns -1 is indistinguishable from a failure — the same contract as
+# the epoll backend.
+# At the deadline the body and all it started are ended, as on Linux: a TERM, and a KILL for what is left
+# after _PROC_GRACE_MS (5 s), so -1 can come some 5 s after the limit. There is no /proc here, so the body
+# leads a session of its own and its process group is the tree. ⚠ So it has no controlling terminal: a
+# Ctrl-C does not reach it and it cannot open /dev/tty. What starts a session itself is out of reach: a
+# nested async_timeout's body, a command under a time limit of its own.
+# A body that has ended before the deadline, its pipe closed, is no deadline: what it left running is left alone.
+# A child that still holds the pipe keeps the wait going to the limit, and is ended then (on Linux it runs on: its
+# parent is gone). A body that closes the pipe and runs on is held to its limit here; Linux ends it at once.
+# ⛔ Until 6.8.5 the body's process alone was SIGKILLed and its children ran on; and a body that had
+# closed the pipe was waited for to its end, whatever `ms` was. CHANGELOG [6.8.5]
 # ⛔ Until 6.6.10 this ran the body INLINE and ignored `ms` (the agnos no-fork rationale, on a
 # kernel with fork). The result is accepted only on an EXACT 8-byte read: a child that died before
 # writing wakes the wait with EOF, and taking whatever the buffer held then is the stale-result
@@ -802,6 +825,7 @@ fn async_timeout(fp, arg, ms): i64 {
     var pid = fork_safe();
     if (pid < 0) { sys_close(rfd); sys_close(wfd); return 0 - 1; }
     if (pid == 0) {
+        sys_setsid();
         sys_close(rfd);
         var out[8];
         store64(&out, fncall1(fp, arg));
@@ -809,12 +833,24 @@ fn async_timeout(fp, arg, ms): i64 {
         sys_exit(0);
     }
     sys_close(wfd);
+    var until = _async_deadline_ns(ms);
     var got = 0 - 1;
+    var over = 1;                       # the time is over, or the wait failed: the body is to be ended
     var rbuf[8];
-    if (_async_timeout_wait(rfd, ms) == 1) { got = sys_read(rfd, &rbuf, 8); }
-    else { sys_kill(pid, 9); }
+    if (_async_timeout_wait(rfd, until) == 1) {
+        got = sys_read(rfd, &rbuf, 8);
+        if (got == 8) { _async_reap_code(pid); over = 0; }
+        elif (_async_timeout_ended(pid, until) == 1) { over = 0; }
+    }
+    # Guarded as async_run_process's kill is: a whole-lib PE build compiles this file without
+    # process.cyr's POSIX block.
+    #ifndef CYRIUS_TARGET_WIN
+    if (over == 1) {
+        var ksb[8];
+        proc_kill_tree(pid, &ksb);
+    }
+    #endif
     sys_close(rfd);
-    _async_reap_code(pid);
     if (got == 8) { return load64(&rbuf); }
     return 0 - 1;
 }

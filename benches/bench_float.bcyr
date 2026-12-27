@@ -74,6 +74,48 @@ fn _walk_row(all, name, fp, want): i64 {
     return 0;
 }
 
+# Reading a number: 1.1, 2.3, 2.6 and 3.15 digits before and after the point, as a span and as a NUL-terminated text.
+# Each row walks 1,024 texts of its shape, 24 bytes apart. The wanted sums come from Python's float() over the same
+# texts, not from this parser. CHANGELOG [6.8.5]
+var _num_2 = 0;
+var _num_5 = 0;
+var _num_8 = 0;
+var _num_18 = 0;
+var _num_i = 0;
+fn _num_init(before, after): i64 {
+    var texts = alloc(1024 * 24);
+    var s = 0x9E3779B97F4A7C15;
+    var i = 0;
+    while (i < 1024) {
+        var p = texts + i * 24;
+        var k = 0;
+        while (k < before + after) {
+            s = s ^ (s << 13);
+            s = s ^ (s >> 7);
+            s = s ^ (s << 17);
+            if (k == before) { store8(p, 46); p = p + 1; }
+            store8(p, 48 + (s >> 33) % 10);
+            p = p + 1;
+            k = k + 1;
+        }
+        store8(p, 0);
+        i = i + 1;
+    }
+    return texts;
+}
+fn _num_next(texts): i64 {
+    _num_i = (_num_i + 1) & 1023;
+    return texts + _num_i * 24;
+}
+fn work_f64_parse_n_2() { return f64_parse_n(_num_next(_num_2), 3); }
+fn work_f64_parse_n_5() { return f64_parse_n(_num_next(_num_5), 6); }
+fn work_f64_parse_n_8() { return f64_parse_n(_num_next(_num_8), 9); }
+fn work_f64_parse_n_18() { return f64_parse_n(_num_next(_num_18), 19); }
+fn work_f64_parse_2() { return f64_parse(_num_next(_num_2)); }
+fn work_f64_parse_5() { return f64_parse(_num_next(_num_5)); }
+fn work_f64_parse_8() { return f64_parse(_num_next(_num_8)); }
+fn work_f64_parse_18() { return f64_parse(_num_next(_num_18)); }
+
 fn main() {
     alloc_init();
     _fa = f64_from(3);
@@ -94,6 +136,18 @@ fn main() {
     if (bc_row(all, "float/f64_fmod_gap2097", &work_f64_fmod_gap2097, N, 0) != 0) { return 1; }
     if (_walk_row(all, "float/f64_fmod_mixed", &work_f64_fmod_mixed, 0x8F42710624DD2632) != 0) { return 1; }
     if (_walk_row(all, "float/f64_rem_euclid_mixed", &work_f64_rem_euclid_mixed, 0x8DCECDF3B645B410) != 0) { return 1; }
+    _num_2 = _num_init(1, 1);
+    _num_5 = _num_init(2, 3);
+    _num_8 = _num_init(2, 6);
+    _num_18 = _num_init(3, 15);
+    if (_walk_row(all, "float/f64_parse_n_2", &work_f64_parse_n_2, 0xF47B666666666663) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_parse_n_5", &work_f64_parse_n_5, 0x0B0467AE147AE143) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_parse_n_8", &work_f64_parse_n_8, 0x099B706E32E3821E) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_parse_n_18", &work_f64_parse_n_18, 0xDCF5BD4B56CD493A) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_parse_2", &work_f64_parse_2, 0xF47B666666666663) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_parse_5", &work_f64_parse_5, 0x0B0467AE147AE143) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_parse_8", &work_f64_parse_8, 0x099B706E32E3821E) != 0) { return 1; }
+    if (_walk_row(all, "float/f64_parse_18", &work_f64_parse_18, 0xDCF5BD4B56CD493A) != 0) { return 1; }
 
     bench_report_all(all);
     return 0;

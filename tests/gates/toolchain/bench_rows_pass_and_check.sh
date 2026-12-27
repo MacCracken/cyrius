@@ -168,6 +168,8 @@ mut() {
 mut alloc alloc/1KB 's/{ alloc(1024); return 0; }/{ alloc(8); return 0; }/'
 mut fmt fmt/int_large 's/fmt_int_buf(1234567890, /fmt_int_buf(123456789, /'
 mut float float/f64_mul 's/{ return f64_mul(_fa, _fb); }/{ return f64_add(_fa, _fb); }/'
+mut float float/f64_parse_n_18 's/_num_next(_num_18), 19)/_num_next(_num_18), 18)/'
+mut float float/f64_parse_5 's/return f64_parse(_num_next(_num_5))/return f64_parse(_num_next(_num_5) + 1)/'
 mut interning intern/classify 's/var cmd = "delete";/var cmd = "list";/'
 mut memmove memmove/memmove_4k 's/work_memmove_4k() { memmove(/work_memmove_4k() { memcpy(/'
 mut mulmod mulmod/binary_slow 's/{ r = (r + a) % m; }/{ r = (r + a + 1) % m; }/'

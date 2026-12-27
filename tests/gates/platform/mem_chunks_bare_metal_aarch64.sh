@@ -45,9 +45,11 @@
 #      at every position -> that position (6.7.21: aligned words from the one holding s, on every target)
 #   Z  strchr at s offset 0..7, every length 0..64: the byte below s and after the NUL -> -1, at every
 #      position -> that position (6.7.21: the NUL and c tested in the same aligned word)
+#   U  _f64p_upto8 (lib/math.cyr's number parser: up to eight digits from one word) at offset 0..7, 0 to 9 digits:
+#      their count and value, whatever is around them (6.8.5: the word is put together from two aligned ones)
 # A wrong byte writes 'x'; a fault stops the stream (QEMU then runs to the timeout). Expected
 # serial: "S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567"
-# "H01234567Z01234567" (one string), compared whole, so
+# "H01234567Z01234567U01234567" (one string), compared whole, so
 # an image that prints nothing (or stops early) cannot pass. Exit 77 (a SKIP, never a pass)
 # without qemu-system-aarch64; a FAIL instead under CYRIUS_REQUIRE_BOOT=1, as
 # scripts/qemu-boot-gate.sh does.
@@ -76,12 +78,13 @@
 # mask of the bytes below s dropped -> Q4"H0xxxxxxxZ01234567"; strchr reading from s itself -> Q4"H01234567Z0";
 # strchr's mask dropped -> Q4"H01234567Z0xxxxxxx"; 6.7.20's byte loops are green.
 #
-# Five of them, run by programs/dev/mutate.cyr. The first four stop the stream at the unaligned word:
+# Six of them, run by programs/dev/mutate.cyr. All but the fifth stop the stream at the unaligned word:
 # mutant: fill_two_byte_step_dropped lib/string.cyr memset "            if (((dst + i) & 2) != 0) {\n                store16(dst + i, w);\n                i = i + 2;\n            }\n" => "" -> "the image wrote 'S' (QEMU"
 # mutant: copy_loads_unaligned lib/string.cyr memcpy "            if ((gap & 7) != 0) { return _mem_fwd_mis(dst, src, n); }\n" => "" -> "B1234567s01234567M' (QEMU"
 # mutant: length_read_from_s lib/string.cyr strlen "var a = s & (0 - 8);" => "var a = s;" -> "R1234567N0' (QEMU"
 # mutant: compare_loads_unaligned lib/string.cyr memeq "if (((a ^ b) & 7) == 0) {" => "if (1 == 1) {" -> "N01234567E0' (QEMU"
 # mutant: scan_sees_the_bytes_below lib/string.cyr memchr " | ((1 << ((s & 7) << 3)) - 1);" => ";" -> "Q01234567H0xxxxxxxZ"
+# mutant: digits_loaded_unaligned lib/math.cyr _f64p_upto8 "    v = load64(a) >> s;\n    if (s != 0) { v = v | (load64(a + 8) << (64 - s)); }\n" => "    v = load64(p);\n" -> "Z01234567U0' (QEMU"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: mem_chunks_bare_metal_aarch64: cannot cd to $R"; exit 1; }
@@ -112,10 +115,10 @@ QR=0
 timeout 30 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
     -serial "file:$T/serial" -kernel "$T/k.elf" > "$T/qemu.out" 2>&1 || QR=$?
 OUT=$(tr -d '\r\n' < "$T/serial" 2>/dev/null || true)
-WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567H01234567Z01234567
+WANT=S1234567C1234567F1234567B1234567s01234567M1234567L1234567R1234567N01234567E01234567Q01234567H01234567Z01234567U01234567
 if [ "$OUT" != "$WANT" ]; then
     echo "FAIL: mem_chunks_bare_metal_aarch64: the image wrote '$OUT' (QEMU exit $QR), want '$WANT' — the stream stops where a case faulted (an unaligned access on MMU-off Device memory); 'x' is a wrong byte"
     exit 1
 fi
-echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset at every dst offset and n 0-64, memcpy and forward / backward memmove co-aligned and at every dst - src mod 8, n 8-64, strlen at every s offset, n 0-64, memeq and streq at every offset and every difference mod 8, n 0-40, and memchr / strchr at every offset, n 0-64: every access is aligned)"
+echo "PASS: mem_chunks_bare_metal_aarch64 (an aarch64 kernel image with the MMU off runs memset at every dst offset and n 0-64, memcpy and forward / backward memmove co-aligned and at every dst - src mod 8, n 8-64, strlen at every s offset, n 0-64, memeq and streq at every offset and every difference mod 8, n 0-40, memchr / strchr at every offset, n 0-64, and the number parser's run of up to eight digits at every offset: every access is aligned)"
 exit 0

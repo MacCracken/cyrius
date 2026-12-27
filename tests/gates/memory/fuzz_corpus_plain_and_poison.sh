@@ -55,6 +55,12 @@
 # mutant: f64_dropped lib/math.cyr _f64_parse_n "                if (d != 0) { trunc = 1; }\n" => "" -> "f64 parse fuzz: FAIL case"
 # mutant: f64_dropped_frac lib/math.cyr _f64_parse_n "                elif (d2 != 0) { trunc = 1; }\n" => "" -> "f64 parse fuzz: FAIL case"
 # mutant: f64_above lib/math.cyr _f64_parse_n "if (_f64p_approx(W + 1, dexp, neg) == lo) { r = lo; }" => "r = lo;" -> "f64 parse fuzz: FAIL case"
+# 6.8.5: the eight digits it takes at a time: never under a NUL alone, never past the span, never past 19 digits; and
+# nothing behind a sign that ends the text
+# mutant: f64_words_to_a_nul lib/math.cyr _f64_parse_n "if (n < 2147483647) {" => "if (1 == 1) {" -> "f64 parse fuzz: FAIL case"
+# mutant: f64_words_past_the_span lib/math.cyr _f64_parse_n "while (ndig <= 11 && i + 8 <= n) {" => "while (ndig <= 11) {" -> "f64 parse fuzz: FAIL case"
+# mutant: f64_words_past_19 lib/math.cyr _f64_parse_n "while (ndig <= 11 && i + 8 <= n) {" => "while (ndig <= 12 && i + 8 <= n) {" -> "f64 parse fuzz: FAIL case"
+# mutant: f64_past_a_sign lib/math.cyr _f64_parse_n "            if (i < n) { c = load8(s + i); }\n        }\n    }\n    # NaN" => "            c = load8(s + i);\n        }\n    }\n    # NaN" -> "f64 parse fuzz: FAIL case"
 set -u
 # 6.7.22: the plain leg is plain; the poison leg asks for --poison under `CYRIUS_POISON=1 sh scripts/check.sh` too
 unset CYRIUS_POISON

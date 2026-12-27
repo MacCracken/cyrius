@@ -1,9 +1,11 @@
-# mem_chunks_kernel.cyr — lib/string.cyr's fills, copies, compares and scans in a kernel image, at every offset: what
+# mem_chunks_kernel.cyr — lib/string.cyr's fills, copies, compares and scans in a kernel image, at every offset, and
+# since 6.8.5 the digits lib/math.cyr's number parser takes eight at a time: what
 # tests/gates/platform/mem_chunks_bare_metal_aarch64.sh and mem_chunks_bare_metal_riscv64.sh boot on QEMU's `virt`
 # machine. It writes a letter for each group and a digit for each offset that is right, `x` for one that is not; the
 # aarch64 gate's header has the list. Compiled from the repository's root, with CYRIUS_KERNEL=1. CHANGELOG [6.8.4]
 kernel;
 include "lib/string.cyr"
+include "lib/math.cyr"
 var kbuf[160];
 #ifdef CYRIUS_ARCH_RISCV64
 include "lib/sbi.cyr"
@@ -250,6 +252,30 @@ fn schr_all(b, off): i64 {
     }
     return ok;
 }
+# _f64p_upto8 at p = b + 8 + off, n digits 0..9 there, digits below p and past the byte that ends them (`/` and `:`, the
+# neighbours of the digits, by turns): their count, eight at most, in the top byte and their value below it.
+fn dig_all(b, off): i64 {
+    var ok = 1;
+    var p = b + 8 + off;
+    var n = 0;
+    while (n <= 9) {
+        var k = 0;
+        while (k < 32) { store8(b + k, 57); k = k + 1; }
+        store8(p + n, 47 + (n & 1) * 11);
+        var want = 0;
+        k = 0;
+        while (k < n) {
+            var d = (k * 3 + n + off) % 10;
+            store8(p + k, 48 + d);
+            if (k < 8) { want = want * 10 + d; }
+            k = k + 1;
+        }
+        if (k > 8) { k = 8; }
+        if (_f64p_upto8(p) != ((k << 56) | want)) { ok = 0; }
+        n = n + 1;
+    }
+    return ok;
+}
 fn mark(ok, off): i64 {
     if (ok == 1) { uart(48 + off); } else { uart(120); }
     return 0;
@@ -340,6 +366,12 @@ fn kmain(): i64 {
     off = 0;
     while (off <= 7) {
         mark(schr_all(b, off), off);
+        off = off + 1;
+    }
+    uart(85);
+    off = 0;
+    while (off <= 7) {
+        mark(dig_all(b, off), off);
         off = off + 1;
     }
     uart(10);

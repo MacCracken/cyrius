@@ -20,6 +20,11 @@
 # setsid; the refused-alloc checks; the refused-registration reap — every one reddens or hangs
 # this file.
 #
+# 6.8.5 added what async_timeout does at its limit: it SIGKILLed the body alone, and what the body had started ran
+# on. Each of these lines taken out reddens its rows on ecb and ach: the body's sys_setsid(), and proc_kill_tree
+# (back to a KILL of the body). And a body that closed the pipe was waited for to its end: the third line is
+# _async_timeout_ended (back to a blocking wait). CHANGELOG [6.8.5]
+#
 # ⚠ The tree-kill row depends on lib/process.cyr's `proc_kill_tree` (6.6.10 bite 11) ending the
 # child's PROCESS GROUP on macOS; async_run_process makes the child a group leader for it.
 include "lib/syscalls.cyr"
@@ -38,6 +43,64 @@ include "lib/async.cyr"
 fn _body_ok(arg): i64 { return arg * 2; }
 fn _body_slow(arg): i64 { sleep_ms(3000); return 7; }
 fn _body_exit(arg): i64 { sys_exit(3); return 0; }
+# Bodies that start a child (6.8.5). Each writes the child's pid down the pipe at `pp`.
+fn _body_starts(pp): i64 {
+    var p = sys_fork();
+    if (p == 0) { sleep_ms(4000); sys_exit(0); }
+    sys_write(load32(pp + 4), &p, 8);
+    sleep_ms(4000);
+    return 5;
+}
+fn _body_starts_deaf(pp): i64 { signal_ignore(SIGTERM); return _body_starts(pp); }
+fn _body_starts_and_ends(pp): i64 {
+    var p = sys_fork();
+    if (p == 0) { sleep_ms(4000); sys_exit(0); }
+    sys_write(load32(pp + 4), &p, 8);
+    return 6;
+}
+# Close every descriptor from 3 on, async_timeout's pipe among them.
+fn _shut(): i64 {
+    for (var i = 3; i < 64; i += 1) { sys_close(i); }
+    return 0;
+}
+fn _body_shuts(ms): i64 { _shut(); sleep_ms(ms); return 5; }
+# A body that leaves a child holding none of its descriptors, and ends without a result.
+fn _body_leaves(pp): i64 {
+    var p = sys_fork();
+    if (p == 0) { _shut(); sleep_ms(4000); sys_exit(0); }
+    sys_write(load32(pp + 4), &p, 8);
+    sys_exit(3);
+    return 5;
+}
+# The same, but the child keeps the descriptors, async_timeout's pipe among them.
+fn _body_leaves_holding(pp): i64 {
+    var p = sys_fork();
+    if (p == 0) { sleep_ms(4000); sys_exit(0); }
+    sys_write(load32(pp + 4), &p, 8);
+    sys_exit(3);
+    return 5;
+}
+fn _body_leads(arg): i64 { return sys_kill(0 - sys_getpid(), 0) == 0; }
+
+# Run `body` under a limit of `ms`; its answer. The time it took goes to `el`, and to `kid` what
+# kill(the body's child, 0) says 200 ms later: -3 when it is gone, 0 when it lives (it is ended then).
+fn _limit_run(body, ms, el, kid): i64 {
+    var pp[8];
+    store64(kid, 1);
+    if (sys_pipe(&pp) < 0) { return 0 - 99; }
+    var t0 = clock_now_ms();
+    var r = async_timeout(body, &pp, ms);
+    store64(el, clock_now_ms() - t0);
+    sys_close(load32(&pp + 4));
+    var g: i64 = 0;
+    if (sys_read(load32(&pp), &g, 8) == 8 && g > 1) {      # a refused fork wrote -errno, and kill(-1) is every process
+        sleep_ms(200);
+        store64(kid, sys_kill(g, 0));
+        if (load64(kid) == 0) { sys_kill(g, 9); }
+    }
+    sys_close(load32(&pp));
+    return r;
+}
 
 # ---- async_with_timeout tasks ----
 var _pp[2];              # pipe P: never written while a task waits on it
@@ -178,6 +241,54 @@ fn main(): i64 {
     assert_eq(async_timeout(&_body_exit, 0, 5000), 0 - 1,
       "a body that exits before writing: -1, never the previous call's 42 (exact 8-byte read)");
     assert_eq(async_timeout(&_body_ok, 5, 0 - 1), 10, "ms < 0 waits without limit");
+    #endif
+
+    test_group("async_timeout: the limit ends all that the body started (6.8.5)");
+    #ifndef CYRIUS_TARGET_MACOS
+    println("    SKIP: the macOS kqueue backend (lib/async_macos.cyr) only - not this target");
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    var tel: i64 = 0;
+    var kid: i64 = 0;
+    assert_eq(_limit_run(&_body_starts, 300, &tel, &kid), 0 - 1, "a body that started a child, 300 ms: -1");
+    assert_eq(kid, 0 - 3, "...and the child is gone with it (it ran on: 0)");
+    assert_lt(tel, 3000, "...at the TERM: no grace was waited out");
+    assert_eq(async_timeout(&_body_leads, 0, 5000), 1, "the body leads a process group of its own");
+    var gwas = _PROC_GRACE_MS;
+    _PROC_GRACE_MS = 1000;                        # 5 s is the same shape; keep the rows short
+    assert_eq(_limit_run(&_body_starts_deaf, 300, &tel, &kid), 0 - 1, "a body and a child that ignore the TERM: -1");
+    assert_eq(kid, 0 - 3, "...both are KILLed");
+    assert_gte(tel, 1200, "...after the grace, which they were given (a KILL at once: 300)");
+    # A limit of 0 is over before the body has a session: with the TERM ignored it still gets one, and a child.
+    signal_ignore(SIGTERM);
+    assert_eq(_limit_run(&_body_starts, 0, &tel, &kid), 0 - 1, "a limit of 0, the TERM ignored: -1");
+    signal_default(SIGTERM);
+    assert_eq(kid, 0 - 3, "...and what the body started after its TERM is ended");
+    _PROC_GRACE_MS = gwas;
+    assert_eq(_limit_run(&_body_starts_and_ends, 5000, &tel, &kid), 6, "a body that ends in time: its result");
+    assert_eq(kid, 0, "...and the child it left running is left alone");
+    #endif
+
+    test_group("async_timeout: a body that has closed the pipe is held to its limit (6.8.5)");
+    #ifndef CYRIUS_TARGET_MACOS
+    println("    SKIP: the macOS kqueue backend (lib/async_macos.cyr) only - not this target");
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    t0 = clock_now_ms();
+    assert_eq(async_timeout(&_body_shuts, 4000, 300), 0 - 1, "a body of 4 s without its pipe, 300 ms: -1");
+    el = clock_now_ms() - t0;
+    assert_gte(el, 300, "...not before the limit");
+    assert_lt(el, 3000, "...and not when the body would have ended");
+    t0 = clock_now_ms();
+    assert_eq(async_timeout(&_body_shuts, 400, 0 - 1), 0 - 1, "ms < 0: such a body runs to its end, -1");
+    assert_gte(clock_now_ms() - t0, 400, "...which was waited for");
+    assert_eq(_limit_run(&_body_leaves, 5000, &tel, &kid), 0 - 1, "a body that exits without a result: -1");
+    assert_lt(tel, 3000, "...at once");
+    assert_eq(kid, 0, "...and the child it left running is left alone: no limit was reached");
+    assert_eq(_limit_run(&_body_leaves_holding, 500, &tel, &kid), 0 - 1, "the same, but its child holds the pipe: -1");
+    assert_gte(tel, 500, "...at the limit, not before it");
+    assert_lt(tel, 3000, "...and not when the child would have ended");
+    assert_eq(kid, 0 - 3, "...and that child is ended: the limit was reached");
     #endif
 
     test_group("async_with_timeout: an EVFILT_TIMER deadline sentinel in the reactor");
