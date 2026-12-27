@@ -23,7 +23,7 @@
 # mutant: said_twice src/frontend/parse/fn/held.cyr _gth_say "    if (id == 0) { if (_tn_once(S, ti) == 0) { return 0; } }\n    elif (_err_dup_at(ti, id) == 1) { return 0; }\n" => "" -> "U i32 too"
 # mutant: kinds_unread src/frontend/parse/ctrl.cyr _ie_merge_t "    if (alive == 1 || L64(st + 152) == 0) { return 0; }\n    return 1;" => "    return 0;" -> "E if-deref"
 # mutant: word_at_f64 src/frontend/parse/ctrl.cyr _ie_tkind "    if (TOKTYP(S, a) == 8) { return 1; }" => "" -> "E if-deref"
-# mutant: nested_unread src/frontend/parse/ctrl.cyr _ie_merge_t "    if (t == 1) { if (a == _ie_kb && _ie_pe == _ie_ke) { t = 2; } }" => "" -> "E if-nested"
+# mutant: nested_unread src/frontend/parse/ctrl.cyr _ie_merge_t "    if (t == 1) { if (_ie_last(S, a) == 1) { t = 2; } }" => "" -> "E if-nested"
 # mutant: struct_operator_float src/frontend/parse/ctrl.cyr _ie_tkind "        if (cl == 1 || _gth_left(S, a, _ie_pe) == 1) { return _IE_ANY; }" => "" -> "T if-operator"
 # mutant: name_a_struct src/frontend/parse/ctrl.cyr _ie_tkind "        if (a + 1 == _ie_pe) { return _IE_ANY; }" => "" -> "T if-name-of-a-word"
 # mutant: kind_lost src/frontend/parse/ctrl.cyr _ie_kinds "    if (L64(st + 152) != 1) { return 0; }" => "    if (1 == 1) { return 0; }" -> "T if-nested-struct"
@@ -50,6 +50,11 @@
 # mutant: latch_unread src/frontend/parse/fn/held.cyr _gth_close "    if (k > _flt_en) { return 1; }" => "" -> "T two-fields"
 # mutant: words_of_an_i64 src/frontend/parse/ctrl.cyr _ie_merge_t "if (m == k) { if (cl != 1) { n = 1; } }" => "if (m == k) { n = 1; }" -> "E if-words"
 # mutant: first_words_kept src/frontend/parse/ctrl.cyr _ie_merge_t " || L64(p + 8) == 1" => "" -> "E if-words-operator"
+# mutant: said_around_it_too src/frontend/parse/ctrl.cyr _ie_merge "    if (_gth_base(S) >= 0) { hk = _gth_in(bti, GTI(S)); }" => "" -> "T if-held-inside,"
+# mutant: held_kind_kept src/frontend/parse/ctrl.cyr _ie_merge " || L64(st + 160) == 1" => "" -> "T if-held-inside,"
+# mutant: held_is_no_mix src/frontend/parse/ctrl.cyr _ie_merge "            if (hk == 1) { if (_ie_last(S, _ie_unparen(S, bti, GTI(S))) == 1) { S64(st + 152, 1); } }" => "" -> "E if-held-inside"
+# mutant: held_own_unsaid src/frontend/parse/ctrl.cyr _ie_merge "{ _gth_out(S, L64(st + 56), GTI(S)); }" => "{ }" -> "E if-held-its-own"
+# mutant: two_integers src/frontend/parse/ctrl.cyr _ie_merge "if (_ie_wk == 0 || c0 + cl == 2) {" => "if (_ie_wk == 0) {" -> "E if-held-its-own-struct"
 # mutant: object_plain_name src/backend/x86/fixup.cyr EMITELF_OBJ "        if (_gth_hole(fi) == 1) { sp = _fxo_put(strtab, sp, \"<T>\") - 1; }" => "" -> "O object: held"
 # mutant: object_names_unsized src/backend/x86/fixup.cyr EMITELF_OBJ " + _gth_hole(stf) * 3" => "" -> "O sixty of them"
 # mutant: object_strong src/backend/x86/fixup.cyr EMITELF_OBJ "        if (_gth_hole(fi) == 1) { store8(symp + 4, 0x22); }" => "" -> "O in two objects"
@@ -184,6 +189,10 @@ if-operator~fn g<T>(x: T, s: S1, n: i64): i64 { var r: S1 = if (n) { s } else { 
 if-elif~fn g<T>(x: T, n: i64): T { return if (n == 1) { x } elif (n == 2) { ^1.5 } else { x }; }~f64_to(g(2.5, 0) * 2.0)~5~g(w, 1)~MIX: an f64 here, an integer before it
 if-nested~fn g<T>(x: T, y: T, n: i64): T { return if (n) { if (n) { x } else { y } } else { ^1.5 }; }~f64_to(g(2.5, 1.0, 1) * 2.0)~5~g(w, w, 1)~MIX: an f64 here, an integer before it
 if-nested-struct~fn g<T>(x: T, s: S1, n: i64): i64 { var r = if (n) { if (n == 1) { x } else { ^s } } else { s }; return r.a; }~g(s, s, 1)~7~g(w, s, 1)~MIX: struct 'S1' here, an integer before it
+if-held-inside~fn g<T>(x: T, n: i64): T { return if (n) { if (n == 1) { x } else { ^1.5 } } else { x }; }~f64_to(g(2.5, 1) * 2.0)~5~g(w, 1)~MIX: an f64 here, an integer before it
+if-held-inside-last~fn g<T>(x: T, n: i64): T { return if (n) { x } else { (if (n == 1) { x } else { ^1.5 }) }; }~f64_to(g(2.5, 1) * 2.0)~5~g(w, 1)~MIX: an f64 here, an integer before it
+if-held-inside-and-out~fn g<T>(x: T, n: i64): T { return if (n == 2) { if (n) { x } else { ^1.5 } } elif (n) { x } else { ^2.5 }; }~f64_to(g(1.5, 0) * 2.0)~5~g(w, 1)~MIX: an f64 here, an integer before it;MIX: an f64 here, an integer before it
+if-held-in-a-call~fn g<T>(x: T, n: i64): i64 { var e: f64 = if (n) { half(if (n == 1) { x } else { ^1.5 }) } else { half(4.0) }; return f64_to(e * 4.0); }~g(2.5, 1)~5~g(w, 1)~MIX: an f64 here, an integer before it
 if-assigned~fn g<T>(x: T, s: S1, n: i64): i64 { var r: S1 = S1 { 0 }; r = if (n) { x } else { ^s }; return r.a; }~g(s, s, 1)~7~g(w, s, 1)~MIX: struct 'S1' here, an integer before it
 if-name-of-a-word~fn g<T>(p: *T, y: T, n: i64): i64 { var q = *p; return if (n == 1) { 1 } elif (n == 2) { q } else { ^y + 2.0 }; }~g(&s, s, 1)~1~g(&w, w, 1)~MIX: an f64 here, an integer before it
 if-name~fn g<T>(x: T, n: i64): T { var o = O { 1 }; var e = o.mv(x); return if (n) { 1.5 } else { ^e }; }~f64_to(g(2.5, 0) * 2.0)~5~g(w, 1)~MIX: an integer here, an f64 before it
@@ -272,7 +281,7 @@ while IFS='~' read -r row gen right code wrong codes; do
         comp "$f" "$T/wrong.cyr"; refused "T $row, at an i64 too" "$f"
     done
 done < "$T/rows"
-[ "$nrow" -ge 50 ] || bad "T: $nrow rows were read (floor 50)"
+[ "$nrow" -ge 54 ] || bad "T: $nrow rows were read (floor 54)"
 
 # ── U, Q ──
 GI='fn g<T>(x: T, n: i64): T { return if (n) { x } else { ^1.5 }; }'
@@ -349,6 +358,9 @@ if-struct-and-float~fn g<T>(x: T, s: S1, n: i64): T { return if (n == 1) { x } e
 if-words~fn g<T>(x: T, n: i64): i64 { var e: T = if (n == 1) { x } elif (n == 2) { 1.5 } elif (n == 3) { x } else { ^1 }; return n; }~MIX: an integer here, an f64 before it
 if-words-operator~fn g<T>(x: T, n: i64): i64 { var e: T = if (n == 1) { x } elif (n == 2) { 2.0 * x } else { ^1 }; return n; }~MIX: an integer here, an f64 before it
 if-words-struct~fn g<T>(x: T, s: S1, n: i64): i64 { var e = if (n == 1) { x } elif (n == 2) { s } elif (n == 3) { x } else { ^1 }; return n; }~MIX: an integer here, struct 'S1' before it
+if-held-inside~fn g<T>(x: T, n: i64): i64 { var e = if (n) { if (n == 1) { x } else { 1.5 } } else { ^1 }; return n; }~MIX: an integer here, an f64 before it
+if-held-its-own~fn g<T>(x: T, n: i64): i64 { var e = if (n) { if (n == 1) { idv(x) } else { n } } else { if (n == 1) { x } else { ^1.5 } }; return n; }~MIX: an f64 here, an integer before it
+if-held-its-own-struct~fn g<T>(x: T, s: S1, n: i64): i64 { var e = if (n == 1) { if (n) { x } else { n } } elif (n == 2) { if (n) { 2.0 * (if (n) { x } else { ^s }) } else { x } } else { x }; return n; }~MIX: struct 'S1' here, an integer before it
 if-comparison~fn g<T>(x: T, n: i64): i64 { var r = if (n) { x < 2 } else { ^1.5 }; return 1; }~MIX: an f64 here, an integer before it
 if-size-of~fn g<T>(x: T, n: i64): i64 { var r = if (n) { sizeof(T) } else { ^1.5 }; return 1; }~MIX: an f64 here, an integer before it
 if-pointer~fn g<T>(p: *T, n: i64): i64 { var r = if (n) { p } else { ^1.5 }; return 1; }~MIX: an f64 here, an integer before it
@@ -373,7 +385,7 @@ while IFS='~' read -r row gen codes; do
     wants "$NE" "$gen" "$codes"
     for f in $FEW; do comp "$f" "$T/e.cyr"; refused "E $row" "$f"; done
 done < "$T/erows"
-[ "$erow" -ge 20 ] || bad "E: $erow rows were read (floor 20)"
+[ "$erow" -ge 23 ] || bad "E: $erow rows were read (floor 23)"
 
 # ── O ── (`object;` and `shared;` are x86_64 ELF's alone)
 # `one` and `two` bind each other, and `two` is written above what makes it one of these.

@@ -97,6 +97,17 @@ fn _gth_say(S, r): i64 {
     _eb_at(S, GTLINE(S, _eb_hti));
     return _ew(p + 6, vec_get(_gth_v, r + 3) - 6);
 }
+# The errors held at tokens of [a, b) are wrong at every T: said now, once.
+fn _gth_out(S, a, b): i64 {
+    var n = vec_len(_gth_v);
+    var i = 0;
+    while (i < n) {
+        if (vec_get(_gth_v, i) >= a && vec_get(_gth_v, i) < b) { _gth_say(S, i); }
+        i = i + 4;
+    }
+    _err_n = _err_n + 1;
+    return 0;
+}
 # 1 = an error is held at a token of [a, b).
 fn _gth_in(a, b): i64 {
     var n = 0;
