@@ -40,7 +40,7 @@ fn _backend_ft_fn(ft): i64 {
     return 0;
 }
 fn _backend_ft_var(ft): i64 {
-    if (ft >= 1 && ft <= 4) { return 0; }
+    if (ft >= 1 && ft <= 5) { return 0; }
     return 1;
 }
 
@@ -1842,6 +1842,7 @@ fn EMITELF_SHARED(S): i64 {
 #   type 1 (string addr) → R_X86_64_PC32 against .rodata symbol (LEA rax,[rip+disp32])
 #   type 2 (fn call)     → R_X86_64_PC32 against function symbol (CALL rel32)
 #   type 3 (fn pointer)  → R_X86_64_PC32 against function symbol (LEA rax,[rip+disp32])
+#   type 5 (a call of a fn compiled before it: `_obj_site`) → R_X86_64_PC32 against .text
 
 # `lit` and its NUL appended to the string table at `sp`; returns the offset past them.
 fn _fxo_put(strtab, sp, lit): i64 {
@@ -1903,6 +1904,24 @@ fn _fxo_order(S, ix, n, fnc): i64 {
         fi = fi + 1;
     }
     return first;
+}
+
+# The signed 32 bits at code offset `at`.
+fn _fxo_rel(at): i64 {
+    var d = load32(_codebuf_base + at);
+    if (d >= 0x80000000) { d = d - 0x100000000; }
+    return d;
+}
+# Where a call of the fn at code offset `t` arrives: `t`, or its last definition where that one was defined again. An earlier
+# body begins with a jump to the next one (`_fn_redirect`) and has no symbol, so a linker may drop it: a program whose
+# first fn is such a body crashed. The bodies are recorded in the order they lost. CHANGELOG [6.8.5]
+fn _fxo_def(t): i64 {
+    var i = 0;
+    while (i < _fnr_n) {
+        if (load64(_fnr_base + i * 16) == t) { t = t + 5 + _fxo_rel(t + 1); }
+        i = i + 1;
+    }
+    return t;
 }
 
 fn EMITELF_OBJ(S): i64 {
@@ -2136,8 +2155,7 @@ fn EMITELF_OBJ(S): i64 {
     S64(init_symp + 8, L64(S + 0x1903F8));  # st_value = init offset
 
     # --- Relocation table (.rela.text) ---
-    # Only emit relocations for UNRESOLVED fixups (external symbols).
-    # For .o files, all function calls become relocations since the linker resolves them.
+    # Every fixup is one, and the direct calls are fixups in an object (type 5): a linker may move each fn by itself.
     # Entry: 24 bytes each (Elf64_Rela: r_offset, r_info, r_addend)
     var rela = scratch + off_rela;             # v6.5.50: sized from fnc, bounded by fcnt below
     var rela_cnt = 0;
@@ -2172,6 +2190,13 @@ fn EMITELF_OBJ(S): i64 {
             S64(rp, coff);
             S64(rp + 8, (3 << 32) | 2);                 # sym=.rodata(3), type=R_X86_64_PC32
             S64(rp + 16, idx - 4);                       # r_addend = string offset - 4 (PC-relative)
+            rela_cnt = rela_cnt + 1;
+        }
+        elif (ftype == 5) {
+            # A call inside this unit: the distance is written there already
+            S64(rp, coff);
+            S64(rp + 8, (1 << 32) | 2);                 # sym=.text(1), type=R_X86_64_PC32
+            S64(rp + 16, _fxo_def(coff + 4 + _fxo_rel(coff)) - 4);
             rela_cnt = rela_cnt + 1;
         }
         else {

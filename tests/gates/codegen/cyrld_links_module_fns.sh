@@ -12,10 +12,17 @@
 # stop so were any two that each made a capturing closure or each had an `async fn`.
 # unused: a call through a `dyn` leaves the trait's member in the object as an undefined symbol that nothing uses, and
 # cyrld refused it: "unresolved reference to 'dyn Show.sh'".
+# moved: cyrld drops what nothing reaches and moves the rest together. The calls of a fn compiled before them had no
+# relocation, so it took each byte E8 or E9 for a call and changed the four behind it: a constant that holds one was another
+# in the linked program, with nothing said. A body inside a fn that nothing calls (an `#inline` generic's instance) was dropped
+# from between a conditional jump and its landing: exit 139. And a call of a fn that is defined again was to its first
+# body, which has no symbol: exit 139.
 #
 # THE FIX. `dce_scan_fn` (programs/cyrld.cyr) follows `lea r, [rip + d]` too. EMITELF_OBJ (src/backend/x86/fixup.cyr) gives a
 # fn the compiler made for one unit a LOCAL symbol (`_fxo_own`), in front of the GLOBAL ones (`_fxo_order`). `merge_symbols`
-# (programs/cyrld.cyr) asks for a definition only of a name that a relocation uses (`sym_used`).
+# (programs/cyrld.cyr) asks for a definition only of a name that a relocation uses (`sym_used`). An object has a relocation
+# for each direct call (`_obj_site`, src/backend/x86/emit.cyr; its place in .text, `text_va`), so cyrld writes nowhere else;
+# what a jump passes over stays (`dce_jump`).
 #
 # ROWS. Each program is compiled as modules, linked in the orders given, and run; its exit code is the one the sources
 # give as one unit, which is compiled and run beside it. `table` reads an object's symbols, and has GNU ld take two of them.
@@ -31,6 +38,11 @@
 # mutant: count_of_a_byte src/backend/x86/fixup.cyr EMITELF_OBJ "store8(O + op + 1, (first_global >> 8) & 0xFF);" => "store8(O + op + 1, 0);" -> "table: 300 closures"
 # mutant: unused_wanted programs/cyrld.cyr merge_symbols "if (sym_used(mi, si) == 0) { skip_gsym = 1; }" => "" -> "unused: a call through a dyn"
 # mutant: used_not_wanted programs/cyrld.cyr sym_used "== si) { return 1; }" => "== si) { return 0; }" -> "unused: a call of a fn"
+# mutant: call_not_recorded src/backend/x86/emit.cyr ECALLTO "    _obj_site(S, cp);\n" => "" -> "moved: a call past a fn"
+# mutant: first_body_called src/backend/x86/fixup.cyr EMITELF_OBJ "_fxo_def(coff + 4 + _fxo_rel(coff)) - 4);" => "coff + _fxo_rel(coff));" -> "moved: a fn defined again"
+# mutant: fn_moves_apart programs/cyrld.cyr text_va "load64(&FN_MERGED_OFF + fi * 8) + mod_off - st;" => "load64(&MOD_TEXT_BASE + mi * 8) + mod_off;" -> "moved: a call past a fn"
+# mutant: between_dropped programs/cyrld.cyr dce_jump "if (o > lo && o < hi) { dce_enqueue(fi); }" => "" -> "moved: a body inside a fn"
+# mutant: tail_call_keeps_all programs/cyrld.cyr dce_jump "if (t == hi || " => "if (" -> "moved: a tail call"
 # CHANGELOG [6.8.5]
 #
 # Exit 77 = no binutils, named: the other rows are green then.
@@ -254,6 +266,68 @@ rc=0; "$CC" < "$T/a.cyr" > "$T/a.o" 2> "$T/err" || rc=$?
 if [ "$rc" -eq 1 ] && [ "$(head -1 "$T/err")" = "error: unresolved reference to 'nobody'" ]; then ok "unused: a call of a fn no module has is still refused"
 else bad "unused: a call of a fn no module has: rc $rc: $(head -1 "$T/err")"; fi
 
+# --- moved: `dead` is dropped from between each two of these
+cat > "$T/a.cyr" <<'EOS'
+object;
+fn live(x): i64 { return x + 1; }
+fn dead(x): i64 { return x * 3; }
+fn k(): i64 { return 0xFFFFFF65E8000000; }
+var t = 0 - 1;
+t = t << 40;
+t = t | 0x65E8000000;
+var r = live(0);
+if (k() != t) { r = r + 40; }
+syscall(60, r);
+EOS
+row "moved: a constant with the byte E8" 1 a
+unit "moved: a constant with the byte E8" 1 a
+cat > "$T/a.cyr" <<'EOS'
+object;
+fn low(x): i64 { return x + 1; }
+fn dead(x): i64 { return x * 3; }
+fn high(x): i64 { return low(x) * 10; }
+syscall(60, high(3));
+EOS
+row "moved: a call past a fn that is dropped" 40 a
+if grep -q ' 1 dead ' "$T/plan"; then ok "moved: one is dropped there"; else bad "moved: nothing is dropped there, so the row above asks nothing: $(grep 'dce:' "$T/plan")"; fi
+cat > "$T/a.cyr" <<'EOS'
+object;
+fn first(x): i64 { return x; }
+fn dead1(x): i64 { return x * 7; }
+fn g(x): i64 { return x + 1; }
+fn h(x): i64 { return g(x) * 10; }
+fn dead2(x): i64 { return x * 3; }
+fn g(x): i64 { return x + 2; }
+fn h2(x): i64 { return g(x) * 10; }
+fn dead3(x): i64 { return x * 9; }
+fn g(x): i64 { return x + 3; }
+syscall(60, h(1) + h2(2) + first(1));
+EOS
+row "moved: a fn defined again" 91 a
+unit "moved: a fn defined again" 91 a
+grep -v '^fn first' "$T/a.cyr" | grep -v '^fn dead1' | sed 's/ + first(1)//' > "$T/b.cyr"
+row "moved: a fn defined again, the first body the unit's first" 90 b
+cat > "$T/a.cyr" <<'EOS'
+object;
+fn dead(x): i64 { return x * 3; }
+fn inner<T>(x: T): i64 { var t = 0; for (var i = 0; i < 3; i += 1) { t = t + x * i + sizeof(T); } return t; }
+#inline
+fn outer<T>(x: T): i64 { return inner<T>(x) + sizeof(T); }
+fn go(k): i64 { if (k == 1) { var a: i8 = 5; return outer<i8>(a); } return 7; }
+syscall(60, go(1) * 10 + go(2));
+EOS
+row "moved: a body inside a fn that nothing calls" 197 a
+unit "moved: a body inside a fn that nothing calls" 197 a
+cat > "$T/a.cyr" <<'EOS'
+object;
+fn last(x): i64 { return x + 2; }
+fn dead(x): i64 { return x * 3; }
+fn tail(x): i64 { return last(x * 2); }
+syscall(60, tail(4));
+EOS
+row "moved: a tail call" 10 a
+if grep -q ' 1 dead ' "$T/plan"; then ok "moved: a tail call keeps its fn and no other"; else bad "moved: a tail call keeps what lies between: $(grep 'dce:' "$T/plan")"; fi
+
 # --- table: every LOCAL symbol before the first GLOBAL one, whose index the header has; and another linker
 CANT=""
 for t in readelf objcopy ld; do command -v "$t" > /dev/null 2>&1 || CANT="$CANT $t"; done
@@ -273,6 +347,10 @@ if [ -z "$CANT" ]; then
     objcopy -L _cyrius_init "$T/b.o" "$T/b2.o" 2> "$T/err" || rc=$?
     ld -r -o "$T/ab.o" "$T/a.o" "$T/b2.o" 2> "$T/err" || rc=$?
     if [ "$rc" -eq 0 ]; then ok "table: GNU ld takes two objects that each make a capturing closure"; else bad "table: GNU ld on two objects that each make a capturing closure: rc $rc: $(head -1 "$T/err")"; fi
+    printf 'object;\nfn low(x): i64 { return x * 3; }\nfn high(x): i64 { return low(x) + 1; }\n' > "$T/a.cyr"
+    rc=0; "$CC" < "$T/a.cyr" > "$T/a.o" 2> "$T/err" || rc=$?
+    ld -shared -o "$T/a.so" "$T/a.o" 2> "$T/err" || rc=$?
+    if [ "$rc" -eq 0 ]; then ok "table: GNU ld makes a shared object of calls inside one"; else bad "table: GNU ld -shared on calls inside one object: rc $rc: $(head -1 "$T/err")"; fi
 fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL $G: $GATE_FAILS of $((GATE_FAILS + GATE_ROWS)) rows"; exit 1; fi
