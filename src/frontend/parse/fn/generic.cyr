@@ -2624,32 +2624,54 @@ fn _jt_merge(S, buf, jmp): i64 {
 }
 
 # The code ranges [start, end) of the instances emitted inline in the fns being parsed, as a stack: the fn being
-# parsed owns the pairs from `_jir_lo` up (PARSE_FN_DEF truncates to it at its start: a top-level fn to 0).
+# parsed owns the pairs from `_jir_lo` up (PARSE_FN_DEF truncates to it at its start: a top-level fn to 0). What the full
+# x86 jump-target table gave up is here too (`_jt_evict`). A fn's own are in the order of its code and none is inside
+# another, so a question halves them: a fn of 20,000 slice subscripts has as many, and each was asked for in turn.
 var _jir_v = 0;
 var _jir_n = 0;
 var _jir_cap = 0;
 var _jir_lo = 0;
-fn _jir_push(s, e): i64 {
-    if (_jir_n >= _jir_cap) {
-        var nc = _jir_cap * 2 + 64;
-        var nb = alloc(nc * 16);
-        var i = 0;
-        while (i < _jir_n * 2) { store64(nb + i * 8, load64(_jir_v + i * 8)); i = i + 1; }
-        _jir_v = nb;
-        _jir_cap = nc;
-    }
-    store64(_jir_v + _jir_n * 16, s);
-    store64(_jir_v + _jir_n * 16 + 8, e);
-    _jir_n = _jir_n + 1;
+fn _jir_grow(): i64 {
+    var nc = _jir_cap * 2 + 64;
+    var nb = alloc(nc * 16);
+    var i = 0;
+    while (i < _jir_n * 2) { store64(nb + i * 8, load64(_jir_v + i * 8)); i = i + 1; }
+    _jir_v = nb;
+    _jir_cap = nc;
     return 0;
 }
-# 1 when code offset `off` is inside an instance emitted in the fn being parsed.
-fn _jir_in(off): i64 {
-    var i = _jir_lo;
-    while (i < _jir_n) {
-        if (off >= load64(_jir_v + i * 16)) { if (off < load64(_jir_v + i * 16 + 8)) { return 1; } }
-        i = i + 1;
+fn _jir_move(from, to): i64 {
+    store64(_jir_v + to * 16, load64(_jir_v + from * 16));
+    store64(_jir_v + to * 16 + 8, load64(_jir_v + from * 16 + 8));
+    return 0;
+}
+fn _jir_push(s, e): i64 {
+    if (_jir_n >= _jir_cap) { _jir_grow(); }
+    var i = _jir_n;   # the first of those behind it: a replay's range comes after the instances' it was written among
+    while (i > _jir_lo && load64(_jir_v + i * 16 - 16) >= s && load64(_jir_v + i * 16 - 8) > e) { i = i - 1; }
+    var j = i;        # the first of those inside it: it is in their place
+    while (j > _jir_lo && load64(_jir_v + j * 16 - 16) >= s) { j = j - 1; }
+    var k = _jir_n;
+    if (j == i) { while (k > i) { _jir_move(k - 1, k); k = k - 1; } }
+    else {
+        k = i;
+        while (k < _jir_n) { _jir_move(k, k + j + 1 - i); k = k + 1; }
     }
+    store64(_jir_v + j * 16, s);
+    store64(_jir_v + j * 16 + 8, e);
+    _jir_n = _jir_n + j + 1 - i;
+    return 0;
+}
+# 1 when code offset `off` is inside one of them, in the fn being parsed.
+fn _jir_in(off): i64 {
+    var lo = _jir_lo;
+    var hi = _jir_n;
+    while (lo < hi) {   # the ones below `lo` start at `off` or before it, the ones from `hi` up behind it
+        var mid = (lo + hi) / 2;
+        if (load64(_jir_v + mid * 16) <= off) { lo = mid + 1; } else { hi = mid; }
+    }
+    if (lo == _jir_lo) { return 0; }
+    if (off < load64(_jir_v + lo * 16 - 8)) { return 1; }
     return 0;
 }
 fn _jir_reset(): i64 {

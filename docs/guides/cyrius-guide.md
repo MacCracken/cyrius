@@ -1087,8 +1087,8 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
   type, `var a: Foo;` / `var b: Box<i64>;` (6.7.16; it was *uninitialized variable not allowed*, which lint does not
   count as context — `var p: *Foo;` still owes its value).
 - **For stdlib authors:** the compiler itself calls some library fns with a FIXED argument
-  count: `alloc`, `vec_len`, `vec_get`, `str_from`, `future_force`, `future_pending`, the
-  `_slice_idx_get_N` family and `_slice_idx_addr` (6.7.8, the slice store), the `_chk_*` /
+  count: `alloc`, `vec_len`, `vec_get`, `str_from`, `future_force`, `future_pending`,
+  `_slice_bounds_trap` (what an index out of a slice's range calls, 6.8.5), the `_chk_*` /
   `_sat_*` overflow helpers, the `_f64_*_polyfill`
   family and `f64v2_make` / `f64v4_make`. None of them may take a default, because such a
   call would never fill it. Row S-R5 of `tests/gates/frontend/default_named_args_checked.sh`
@@ -4107,6 +4107,11 @@ element (`store*` at `slice_ptr(&s) + i * sizeof(T)`), `OP=` on an `f64` / `f32`
 that captured it (pass `slice_ptr(&s)` / `slice_len(&s)`, or declare the slice in the closure).
 ⚠ Before 6.7.8 a store was "cannot subscript 's'"; the spelling was `store8(slice_ptr(&s) + i, v)`,
 which stays valid.
+
+**In what order, and at what cost.** The index first, then `s.ptr` and `s.len`, so an index that changes the slice is
+checked against what it left there; and a store's check comes before its value: `s[9] = f()` on a shorter slice stops and
+`f` does not run. Since 6.8.5 the two compares and the load or store are compiled where the access stands (only the way out
+is a call, so `lib/slice.cyr` is still included); each access was a call through 6.8.4, about twice the time.
 
 **Slices are fn-locals (6.7.8).** `[T]` / `slice<T>` declares a `var` in a function (or a closure, or
 a generic instance at its `T`). Every other position is refused by name, once, the whole type

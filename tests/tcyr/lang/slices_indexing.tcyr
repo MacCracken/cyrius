@@ -1,10 +1,9 @@
 # slices_indexing.tcyr — v5.8.15 §7 — bounds-aware indexing s[i].
 #
 # §7 ships the `s[i]` postfix subscript operator on slice-typed
-# locals. Lowering: `s[i]` → `_slice_idx_get_W(&s, i)` where W is
-# the element byte-width tracked at PARSE_VAR time (v5.8.14 §6's
-# GSLICE_W). Each helper validates idx is in [0, s.len) and
-# returns the element via the correct sized load (load8/16/32/64).
+# locals: idx is checked to be in [0, s.len) and the element read
+# by the load of its width (load8/16/32/64). It was a call of
+# `_slice_idx_get_W(&s, i)` until 6.8.5.
 # Bounds violation exits 134 with `slice bounds violation\n`
 # on stderr.
 #
@@ -18,9 +17,8 @@
 #
 # Out-of-range bounds-trap behavior (exit 134) is verified by
 # the standalone smoke probes in CHANGELOG §7 — tcyr can't
-# directly test exit-code semantics on a sub-process, but the
-# trap path is exercised in lib/slice.cyr's _slice_idx_get_W
-# helpers.
+# directly test exit-code semantics on a sub-process (since
+# 6.8.5: crossos/slice_element_in_place.tcyr).
 #
 # §7 SCOPE NOTE: the `s[i]` syntax lowers via the local-ident
 # branch in PARSE_FACTOR — slice-typed FUNCTION LOCALS only.

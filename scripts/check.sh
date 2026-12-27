@@ -3453,8 +3453,8 @@ _chk_gate "$ROOT/tests/gates/frontend/pointer_subscript_checked.sh"
 # struct. Junk refused once on every arm; every arm still runs its step on x86 / IR / DCE /
 # aarch64 / cx / PE; fork parity. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/for_step_terminator_checked.sh"
-# 6.7.8 (C2-6a) — slices: `s[i] = v`, `s[i] OP= v` and the for step store through the bounds-checked
-# `_slice_idx_addr` (out of range: exit 134 in every mode, every leg); a slice parameter, return,
+# 6.7.8 (C2-6a) — slices: `s[i] = v`, `s[i] OP= v` and the for step store at a bounds-checked
+# address (out of range: exit 134 in every mode, every leg); a slice parameter, return,
 # field, `*[T]`, declaration-zone global, slice of slices and type argument are refused by name, once
 # (they were generic parse errors). x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/slice_position_refused.sh"
@@ -3462,6 +3462,10 @@ _chk_gate "$ROOT/tests/gates/frontend/slice_position_refused.sh"
 # top level: an index out of the copied range stops with exit 134, where it read. Another element width is refused by name.
 # x86_64 (IR=3 and the bounds mode too), aarch64 and riscv64 under qemu.
 _chk_gate "$ROOT/tests/gates/frontend/slice_store_both_words.sh"
+# 6.8.5 — a slice element is read and stored where it stands, not by a call into lib/slice.cyr (51 -> 33 instructions round a
+# loop's element on x86_64): every width at its edges, what an index may do to the slice, and exit 134 out of range on every
+# target; no `_slice_idx_` fn entered under coverage; 4,000 subscripts in one fn; refused once without lib/slice.cyr.
+_chk_gate "$ROOT/tests/gates/frontend/slice_element_in_place.sh"
 # 6.7.8 (C2-6c) — an [i8] / [i16] / [i32] slice element reads sign-extended (a stored -3 read 253,
 # `s[0] < 0` was false), as a typed array, a `*T` and a field do; `s[i] OP= v` loads it the same way;
 # the unsigned controls zero-extend. x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
@@ -4040,7 +4044,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
 # 6.7.22 (test-suite pass C, the driver) — programs/dev/mutate.cyr applies each DECLARED mutant (tests/data/
 # mutants/*.txt, a gate's `# mutant:` header line) alone in a scratch copy and requires its named row red.
 # First over a fixture tree (a stale anchor, a survivor, a killer already red, a wrong row, a malformed
-# line ... each RED by name), then the real lists at 100 %: 18 slice / overflow / str / regex mutants, 9 network-
+# line ... each RED by name), then the real lists at 100 %: 21 slice / overflow / str / regex mutants, 9 network-
 # parser bounds, 27 failed TLS handshake writes, one raw read. A change that moves an anchored line
 # re-derives the anchor with it.
 _chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"

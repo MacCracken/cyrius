@@ -1087,7 +1087,7 @@ fn _capacity_warnings(S, codebuf_cap, codebuf_growable): i64 {
 # parse/fn/'s version.
 # 6.7.18: through the fn name hash (FINDFN's: `_REGFN_HASH`, FNV-1a of the name's bytes, open addressing). It
 # compared the string with every registered fn's name, and its callers ask once per occurrence — every slice
-# index (`_slice_idx_get_N`), every `&x` first argument (`_fnc_ptr_sib`'s `<name>_ptr`), every `await`, every
+# index (`_slice_bounds_trap`), every `&x` first argument (`_fnc_ptr_sib`'s `<name>_ptr`), every `await`, every
 # closure — so N fns and N such sites cost O(N^2) (10,000 fns each called `f(&p)`: 67 % of the compile).
 # Same answer: REGFN is the only writer of a name and hashes each fn as it registers it (`_fnt_grow` re-hashes
 # in index order), nothing is ever removed, so among equal names the probe meets the lowest index first — the

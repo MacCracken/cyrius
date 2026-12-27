@@ -341,6 +341,7 @@ run_bench "$REPO_ROOT/benches/bench_regalloc.bcyr"
 run_bench "$REPO_ROOT/benches/bench_shortcircuit.bcyr"
 run_bench "$REPO_ROOT/benches/bench_switch.bcyr"
 run_bench "$REPO_ROOT/benches/bench_array_field.bcyr"
+run_bench "$REPO_ROOT/benches/bench_slice.bcyr"
 
 # Compiler self-compile timing (direct, no fork overhead)
 bench_cmd() {

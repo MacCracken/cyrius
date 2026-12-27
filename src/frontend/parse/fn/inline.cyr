@@ -1672,7 +1672,6 @@ fn _ilsp_chain_end(S, rb): i64 {
 fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
     var rpc = vec_len(rp_vec);
     var cp = GCP(S);
-    var jt = _jie_now(S);
     # v6.3.9 (F-fns): T -> concrete for the body, the enclosing binding saved first (a generic body that itself
     # inline-calls). `_bind_generic_call` does nothing for a fn that is no generic.
     var n0 = _tp_n0;
@@ -1718,7 +1717,7 @@ fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
     _ret_box_f64(S, cfrs);   # 6.6.20: the replay's landing boxes for the CALLEE
     vec_truncate(rp_vec, rpc);
     SIDEP(S, GIDEP(S) - 1);
-    if (GIDEP(S) == 0) { _jie_push(S, cp, jt); }
+    if (GIDEP(S) == 0) { _jie_push(S, cp); }
     _inl_cti = cti;
     _inl_cen = cen;
     _tp_n0 = n0;
@@ -1953,36 +1952,44 @@ fn _inl_coro_pair(S, fi): i64 {
     return 1;
 }
 
-# The jump targets of the replays in the fn being parsed, as code ranges [start, end] of the outermost ones: what
+# The jump targets of the replays in the fn being parsed, as code ranges [start, end] of the outermost ones, and of its
+# slice subscripts (6.8.5, `_sl_at`): what
 # `_jt_evict` (backend/x86/jump.cyr) drops from the x86 table when it is full. Inside a dropped range IS_JUMP_TARGET
 # answers 1 for every offset (`_jir_push`, as for a generic instance's code), so nothing is optimised across a landing it
-# no longer knows. A stack of pairs, the fn being parsed owning those from `_jie_lo` up; `_jie_t` is how many of the
-# table's entries they hold, `_jie_ev` how many were ever dropped.
+# no longer knows. A stack of triples, the fn being parsed owning those from `_jie_lo` up; `_jie_t` is how many of the
+# table's entries they hold.
 var _jie_v = 0;
 var _jie_lo = 0;
 var _jie_t = 0;
-var _jie_ev = 0;
-fn _jie_now(S): i64 { return L64(S + 0x19E000) + _jie_ev; }
-fn _jie_push(S, cp, jt): i64 {
+fn _jie_push(S, cp): i64 {
     _inl_bytes = _inl_bytes + GCP(S) - cp;
-    var n = _jie_now(S) - jt;
-    if (n <= 0) { return 0; }
+    return _jie_add(S, cp);
+}
+# The code from `cp` to here is one: its landings need not be known one by one. They are counted in the table, where they
+# are the last: some of the code's may have gone already, dropped while it was being written. (No table but on x86.)
+fn _jie_add(S, cp): i64 {
     if (_jie_v == 0) { _jie_v = vec_new(); }
-    var go = 1;
-    while (go == 1) {   # one in an argument read in place lies inside this one
-        var k = vec_len(_jie_v);
-        go = 0;
-        if (k > _jie_lo) { if (vec_get(_jie_v, k - 3) >= cp) {
-                _jie_t = _jie_t - vec_get(_jie_v, k - 1);
-                vec_truncate(_jie_v, k - 3);
-                go = 1;
-            } }
+    while (_jie_top(0) >= cp) {   # one in an argument read in place lies inside this one
+        _jie_t = _jie_t - _jie_top(2);
+        vec_truncate(_jie_v, vec_len(_jie_v) - 3);
     }
+    var lo = cp;
+    if (_jie_top(1) == cp) { lo = cp + 1; }   # a landing right here is the one's that ends here
+    var c = L64(S + 0x19E000);
+    var n = 0;
+    while (n < c && L64(S + 0x19E000 + (c - n) * 8) >= lo) { n = n + 1; }
+    if (n == 0) { return 0; }
     vec_push(_jie_v, cp);
     vec_push(_jie_v, GCP(S));
     vec_push(_jie_v, n);
     _jie_t = _jie_t + n;
     return 0;
+}
+# Word `w` (start, end, count) of the last of them in the fn being parsed, or -1.
+fn _jie_top(w): i64 {
+    var k = vec_len(_jie_v);
+    if (k <= _jie_lo) { return 0 - 1; }
+    return vec_get(_jie_v, k - 3 + w);
 }
 # A fn starts: no replay in it yet.
 fn _inl_fn_start(): i64 {

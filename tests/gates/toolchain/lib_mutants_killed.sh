@@ -33,7 +33,7 @@
 #       S13 a gate that takes a tool from build/ gets one built from the copy's source, in a tree that has
 #           none and in one whose build/cyrius is older than its source; a programs/ tool's mutant is
 #           compiled into it
-#   L   the real lists: tests/data/mutants/*.txt (the 18 sample mutants of slice / overflow / str / regex, the
+#   L   the real lists: tests/data/mutants/*.txt (the 21 sample mutants of slice / overflow / str / regex, the
 #       9 network-parser bounds, the 27 of a failed TLS handshake write, and since 6.7.23 the derive's JSON and Debug, the
 #       inline enum's match, lib/unicode's UTF-8 reader, tables, properties and full lowercase, lib/regex.cyr's empty
 #       iterations, the native TLS refusal log, fmt_float's exact digits and proc_kill_tree, and since 6.8.0

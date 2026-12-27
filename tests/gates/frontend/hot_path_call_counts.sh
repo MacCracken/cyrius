@@ -128,7 +128,7 @@
 #      slot from its own (`_psig_late_name`, parse/fn/def.cyr); FINDSTRUCT's index answers it. The parent: 87,211
 #      STREQ calls at 200 impls, 334,603 at 400 (3.84x; the gate reads 383%). Bound: under 3x (the tree: 8,208 ->
 #      16,624, 2.03x; 6.7.20, row K's interned test: 5,601 -> 11,393, 2.03x).
-#   F  a fn looked up by a C-string name (`_FINDFN_CSTR`: every slice index's `_slice_idx_get_N`, every `&x` first
+#   F  a fn looked up by a C-string name (`_FINDFN_CSTR`: every slice index's `_slice_bounds_trap`, every `&x` first
 #      argument's `<name>_ptr` sibling, every `await`, every closure's `alloc`) goes through the fn name hash, not a
 #      walk of the whole fn table: 2,000 fns each called once as `fK(&p)` cost O(N^2) — the walk read each fn's name
 #      through L64, so the parent made 5,305,335 L64 calls (80 per lexed token), the tree 1,301,335 (19). Bound:

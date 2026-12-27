@@ -7,8 +7,8 @@
 # the checked mode checks "slice reads AND writes").
 #
 # Before 6.7.8 a slice element could be read (`s[i]`, bounds-checked since v5.8.15) but not stored —
-# `s[1] = 9;` was "cannot subscript 's'". It is now stored through lib/slice.cyr's
-# `_slice_idx_addr(&s, i, sizeof(T))`, which checks i against s.len as the reads do: out of range is
+# `s[1] = 9;` was "cannot subscript 's'". It is now stored at the element's address (`_slice_sub_addr`),
+# with i checked against s.len as the reads check it: out of range is
 # "slice bounds violation", exit 134, in every mode. And `[T]` / `slice<T>` anywhere but a fn-local
 # `var` (and the post-statement top-level one) met a generic parse error — a parameter `expected ')',
 # got identifier 'u8'` (with an arity cascade at a forward call), a return / field / `*[T]`
@@ -61,15 +61,18 @@
 #
 # MUTATION LEDGER (scratch trees, each its 2-stage mutant cycc, this gate run from that tree as
 # CYCC=<mutant>; 2026-10-10):
-#   M21   `_slice_idx_addr` without its two checks (lib/slice.cyr) -> RED T1a-T3e (15: every leg) and
-#         Wa Wb Wf Wg We (the value file's SPAWN group; Wc / Wd run without it)
+#   M21   the element's address without its two checks -> RED T1a-T3e (15: every leg) and
+#         Wa Wb Wf Wg We (the value file's SPAWN group; Wc / Wd run without it). They were `_slice_idx_addr`'s
+#         (lib/slice.cyr); since 6.8.5 they stand at the access, and this is re-run by programs/dev/mutate.cyr:
+# mutant: M21 src/frontend/parse/expr/subscript.cyr _sl_at "    ECALLPOPS(S, 0);\n    ECALLFIX(S, tf);\n    ECALLCLEAN(S, 0);\n" => "" -> "T1a"
 #   M28   pass 1 steps one token of a `[T]` parameter (`_param_type_step_q`) -> RED S1c (the arity error)
 #   MSK   `_sl_slice` drops the element (the width only) -> RED R10 R7 R13b1-R13b3 R13b1w E T1a-T3e W0 W0s
 #         Wa-Wg (every store refused as a struct element)
 #   MSL   `_slice_lw` unmasked (the kind bits read as the width) -> RED S1a E W0 W0s Wa-Wg (no getter)
 #   MSE   `_slice_sub_addr` keeps an integer's sign -> RED E (E1: `OP=` sign-extends, the read does not)
 #         — C2-6c made the sign the rule for both; its inverse (the sign dropped) is slice_signed_read.sh's MS2
-#   MIR   the store's frame base unmarked for the IR pass -> RED Wb (CYRIUS_IR=3: a variable index)
+#   MIR   the store's frame base unmarked for the IR pass -> RED Wb (CYRIUS_IR=3: a variable index). No longer to be
+#         made: the index comes first since 6.8.5, and the base's address marks itself (EFLADDR)
 #   MR12  the captured-slice refusal dropped -> RED R12a R12b (the untyped-name text)
 #   MR13b the float / bool `OP=` refusal dropped -> RED R13b1-R13b3 (they compile)
 #   MSK2  `_sl_ann_skip` steps one token of a `[..]` -> RED SR1 SR2 S1a S1c S1d S1e S1p1 S1p3 S1p4 S1p6
@@ -294,8 +297,8 @@ refused r10 "cannot store a value that is not a bool into a bool element of 's'"
     "${SL}fn f(): i64 { var b: i64[8]; var s: [bool] = 0; slice_set(&s, &b, 2); s[1] = 1; return 0; }\nsyscall(60, f());\n"
 refused r7 "a subscript's result is an element, not an array" "R7: s[1][2] = 5" "${SB}    s[1][2] = 5;\n${SE}"
 
-# ── R14: a READ of an element no `_slice_idx_get_W` serves is refused by name (6.7.16, the f16 review) ───────
-# lib/slice.cyr reads a 1-, 2-, 4-, 8- or 16-byte element; a 12- or 24-byte one (`[P3]`, and since D89 a generic
+# ── R14: a READ of an element of any other width is refused by name (6.7.16, the f16 review) ───────
+# A slice subscript reads a 1-, 2-, 4-, 8- or 16-byte element; a 12- or 24-byte one (`[P3]`, and since D89 a generic
 # instance) was the false "slice subscript requires include "lib/slice.cyr"" with the include there. The width named
 # is the element's size: `[Box<Pt>]` / `slice<Box<Pt>>` 24 = sizeof(Box<Pt>) (R14s), `[W<i32>]` 12.
 #   (measured) the lane before it (b2ae86cc5) -> RED R14a R14b R14c R14d R14f (the include message); R14e R14s green
