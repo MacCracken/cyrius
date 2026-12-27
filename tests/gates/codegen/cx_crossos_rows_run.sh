@@ -385,6 +385,9 @@
 # mutant: empty_field_owed src/frontend/parse/decl/struct_lit.cyr _fld_zsz "if (FIELDSZ(S, ft) == 0) { return 1; }" => "" -> "R56 native: does not compile"
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
+# 6.8.5: the rows are the plain build's under `CYRIUS_POISON=1 sh scripts/check.sh` too: a guest has 8 MB, and with
+# redzones R68's program does not fit (`cyrius fuzz --poison` refuses cx)
+unset CYRIUS_POISON
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 # The gate cd's to $ROOT before it runs anything, so a RELATIVE compiler path (the mutation

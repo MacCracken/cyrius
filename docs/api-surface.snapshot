@@ -3058,6 +3058,7 @@ poison::poison_fill/0
 poison::poison_fill_set/1
 poison::poison_forget_all/0
 poison::poison_free/1
+poison::poison_queue_set/1
 poison::poison_reset/0
 poison::poison_sweep/0
 poison::poison_trap_set/1

@@ -6,6 +6,9 @@ include "lib/vec.cyr"
 include "lib/str.cyr"
 include "lib/freelist.cyr"
 include "lib/assert.cyr"
+#ifdef CYRIUS_POISON
+var _no_queue = poison_queue_set(0);     # rows below rest on a freed block coming back at once (6.8.5)
+#endif
 
 alloc_init();
 

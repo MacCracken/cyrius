@@ -1290,7 +1290,13 @@ fn main(): i64 {
         if (_poison_mode == 1) {
             println("poison mode: alloc(), arenas, fl_alloc and poison_alloc / poison_allocator blocks — leading + trailing redzones, fill 0xA5");
             println("  an overwrite stops the harness with exit 86; an overread shows up under --poison=ab (or assert on poison_fill())");
-            println("  NOT covered: a read that jumps a redzone into a live neighbour, a read past a logical bound inside one allocation, stack and static memory, agnos and cx targets; no guard pages");
+            # 6.8.5: what becomes of memory that was given back (lib/poison.cyr). CHANGELOG [6.8.5]
+            if (_fuzz_fills() == 1) {
+                println("  what alloc_reset() or fl_free took back is filled and not issued again: a stale read gives the fill, a stale write exit 86; the oldest goes back past 64 MB");
+            } else {
+                println("  what alloc_reset() took back, or fl_free of a block past 4,096 bytes, is closed: a stale pointer to it is a signal, SIGSEGV or SIGBUS; a small fl_free'd block waits for 4,096 more");
+            }
+            println("  NOT covered: a read that jumps a redzone into a live neighbour, a read past a logical bound inside one allocation, stack and static memory, agnos and cx targets (an address may come back there too); no guard pages");
             if (_poison_ab == 1) {
                 println("  --poison=ab: each harness is compiled and run twice (fill 0xA5, then 0x5A) and both runs must exit 0 with identical output");
             }

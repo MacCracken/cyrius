@@ -23,9 +23,10 @@
 #       macOS / Windows, lies outside C's spill chunk (alloc_reset() dropped it)
 # Measured before the fix (6.7.21's tree at 879b652d3): P and C fail on PE (wine) and Mach-O —
 # alloc_used() unchanged by the blocks, each block its own mapping (on Linux every row passes).
-# Every row holds in the poison mode too (`CYRIUS_POISON=1 sh scripts/check.sh` compiles the corpus
-# so): a block's span is then _poison_bump_total(n), its user pointer sits _POISON_HDR + _POISON_RZ
-# into it, and alloc_used() still counts the request (_span / _uoff below).
+# Every row but one holds in the poison mode too (`CYRIUS_POISON=1 sh scripts/check.sh` compiles the corpus
+# so), and R's first one says the opposite there: the heap goes on in fresh memory (6.8.5). A block's
+# span is then _poison_bump_total(n), its user pointer sits _POISON_HDR + _POISON_RZ into it, and
+# alloc_used() still counts the request (_span / _uoff below).
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
 
@@ -71,7 +72,7 @@ fn _first_base(): i64 {
 # the poison mode.
 fn _span(n): i64 {
     #ifdef CYRIUS_POISON
-    return _poison_bump_total(n);
+    if (_poison_alloc_armed() == 1) { return _poison_bump_total(n); }     # agnos and cx arm none of alloc()'s
     #endif
     return (n + 7) & (0 - 8);
 }
@@ -80,7 +81,17 @@ fn _span(n): i64 {
 # header and leading redzone.
 fn _uoff(): i64 {
     #ifdef CYRIUS_POISON
-    return _POISON_HDR + _POISON_RZ;
+    if (_poison_alloc_armed() == 1) { return _POISON_HDR + _POISON_RZ; }
+    #endif
+    return 0;
+}
+
+# 1 where alloc_reset() issues nothing again and the heap goes on behind it: the poison mode (6.8.5), but not on cx.
+fn _goes_on(): i64 {
+    #ifdef CYRIUS_POISON
+    #ifndef CYRIUS_TARGET_CX
+    return 1;
+    #endif
     #endif
     return 0;
 }
@@ -177,7 +188,8 @@ var base = _first_base();
 alloc_reset();
 assert_eq(alloc_used(), 0, "R: alloc_used() restarts at 0");
 var r0 = alloc(24);
-assert_eq(r0, base + _uoff(), "R: the first block after the reset is the first region's first byte");
+var rewound = r0 == base + _uoff();
+assert_eq(rewound, 1 - _goes_on(), "R: the first block after the reset is the first region's first byte (poison: not)");
 #ifndef CYRIUS_TARGET_CX
 room = _first_room();
 assert_eq(_fill_region(room, &fq), 1, "R: the first region filled again");

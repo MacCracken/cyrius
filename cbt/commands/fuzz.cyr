@@ -49,7 +49,10 @@ fn _fuzz_run_one(path, passcnt_ptr, failcnt_ptr, found_ptr): i64 {
             store64(passcnt_ptr, load64(passcnt_ptr) + 1);
             return 0;
         }
-        println("FAIL");
+        _ow("FAIL");
+        if (_run_last_signal > 0) { _ow(" ("); _fuzz_leg_end(ec, _run_last_signal); _ow(")"); }
+        println("");
+        _fuzz_closed_hint(_run_last_signal);
         _fuzz_relay_capture(errf);
         store64(failcnt_ptr, load64(failcnt_ptr) + 1);
         return 1;
@@ -63,12 +66,57 @@ fn _fuzz_run_one(path, passcnt_ptr, failcnt_ptr, found_ptr): i64 {
     return 1;
 }
 
+# How a run ended: `exit <n>`, or `killed by signal <n> <its name>` (`sig`, _run_last_signal's; 0 = it exited).
+fn _fuzz_leg_end(ec, sig): i64 {
+    if (sig <= 0) {
+        _ow("exit ");
+        fmt_int_fd(STDOUT_FD, ec);
+        return 0;
+    }
+    _ow("killed by signal ");
+    fmt_int_fd(STDOUT_FD, sig);
+    if (sig == 11) { _ow(" SIGSEGV"); }
+    if (sig == _FUZZ_SIGBUS) { _ow(" SIGBUS"); }
+    if (sig == 6) { _ow(" SIGABRT"); }
+    if (sig == 4) { _ow(" SIGILL"); }
+    if (sig == 8) { _ow(" SIGFPE"); }
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_MACOS
+const _FUZZ_SIGBUS = 10;
+#endif
+#ifndef CYRIUS_TARGET_MACOS
+const _FUZZ_SIGBUS = 7;
+#endif
+
+# 1 when the harnesses are Windows programs, on a Windows host or with --win: no page is closed there, and what a
+# program gives back is filled (lib/poison.cyr). It is the target that counts, not the host. CHANGELOG [6.8.5]
+fn _fuzz_fills(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return 1;
+    #endif
+    return _win_target;
+}
+
+# --poison closes the memory a program gives back (lib/poison.cyr), so a fault there is most often a stale pointer: one
+# line that says so. CHANGELOG [6.8.5]
+fn _fuzz_closed_hint(sig): i64 {
+    if (_poison_mode == 0 || _fuzz_fills() == 1) { return 0; }
+    if (sig != 11 && sig != _FUZZ_SIGBUS) { return 0; }
+    _ow("    likely a closed address: memory used after alloc_reset(), ");
+    println("or after fl_free of a block past 4,096 bytes");
+    return 1;
+}
+
 # Run one capture leg: the binary's stdout captured (`_run_capture`, cbt/build.cyr — a pipe on a
 # POSIX host since 6.7.21). Answers the exit code and leaves the output in `_fuzz_leg_buf` /
-# `_fuzz_leg_len`, and in `_fuzz_leg_err` why it could not be held whole (0 when it was).
+# `_fuzz_leg_len`, in `_fuzz_leg_err` why it could not be held whole (0 when it was), and in `_fuzz_leg_sig` the signal
+# that ended it (0 when it exited).
 var _fuzz_leg_buf = 0;
 var _fuzz_leg_len = 0;
 var _fuzz_leg_err = 0;
+var _fuzz_leg_sig = 0;
 fn _fuzz_leg(bin): i64 {
     _run_capture = 1;
     var ec = run_binary_timed(bin, _run_timeout_ms(), 0);
@@ -77,6 +125,7 @@ fn _fuzz_leg(bin): i64 {
     _fuzz_leg_buf = _run_cap_buf;
     _fuzz_leg_len = _run_cap_len;
     _fuzz_leg_err = _run_cap_err;
+    _fuzz_leg_sig = _run_last_signal;
     return ec;
 }
 
@@ -84,8 +133,9 @@ fn _fuzz_leg(bin): i64 {
 # leg B is compiled with `CYRIUS_POISON_B` pushed onto `_defines` (a `#define` the materialized
 # source carries, so nothing else changes) and popped straight after — the manifest's [build]
 # defines must survive into the next harness. PASS only when both legs exit 0 and print the same
-# bytes; otherwise `FAIL (A exit x, B exit y)` or `FAIL (A/B diverged at byte N)`. A's output
-# is echoed after the verdict either way. CHANGELOG [6.6.18]
+# bytes; otherwise `FAIL (A exit x, B exit y)`, with `A killed by signal n NAME` for a leg that a
+# signal ended (6.8.5), or `FAIL (A/B diverged at byte N)`. A's output is echoed after the verdict
+# either way. CHANGELOG [6.6.18]
 fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
     var bin_b = _cbt_tmpexe("fuzzb");
     var errb = _cbt_tmpfile("fuzz_errb");
@@ -115,6 +165,7 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
     var ba = _fuzz_leg_buf;
     var na = _fuzz_leg_len;
     var erra = _fuzz_leg_err;
+    var siga = _fuzz_leg_sig;
     var eb = _fuzz_leg(bin_b);
     _progress_open = 0;
     var bb = _fuzz_leg_buf;
@@ -136,11 +187,12 @@ fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
         if (errb_cap != 0) { _ow("the B leg: "); _ow(errb_cap); }
         println(")");
     } elif (ea != 0 || eb != 0) {
-        _ow("FAIL (A exit ");
-        fmt_int_fd(STDOUT_FD, ea);
-        _ow(", B exit ");
-        fmt_int_fd(STDOUT_FD, eb);
+        _ow("FAIL (A ");
+        _fuzz_leg_end(ea, siga);
+        _ow(", B ");
+        _fuzz_leg_end(eb, _fuzz_leg_sig);
         println(")");
+        if (_fuzz_closed_hint(siga) == 0) { _fuzz_closed_hint(_fuzz_leg_sig); }
     } elif (diff >= 0) {
         _ow("FAIL (A/B diverged at byte ");
         fmt_int_fd(STDOUT_FD, diff);

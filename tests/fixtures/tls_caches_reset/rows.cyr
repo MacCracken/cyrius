@@ -174,6 +174,9 @@ fn _cr_test_set(): i64 {
 fn _cr_test_set_refused(): i64 {
     test_group("a root set refused memory part-way answers TLS_ERR_OOM and gives back what it took");
     var skip = 0;
+    #ifdef CYRIUS_POISON
+    var len = poison_queue_set(0);      # the blocks given back are counted below: none may wait (6.8.5)
+    #endif
     fl_fail_after(1 << 40);
     var set = _cr_kept(&skip);
     var total = _fl_fail_n;
@@ -202,6 +205,9 @@ fn _cr_test_set_refused(): i64 {
     assert_eq(_fl_arena_pos - pos, 0, "  no small block is left behind");
     assert_eq(_fl_big_bytes - big, 0, "  no large one");
     assert_eq(fl_live_count() - live, 0, "  and none is live (poison mode counts them)");
+    #ifdef CYRIUS_POISON
+    poison_queue_set(len);
+    #endif
     return 0;
 }
 

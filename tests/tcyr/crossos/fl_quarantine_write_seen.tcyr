@@ -21,6 +21,9 @@ include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/freelist.cyr"
+#ifdef CYRIUS_POISON
+var _no_queue = poison_queue_set(0);     # rows below rest on a freed block coming back at once (6.8.5)
+#endif
 
 # Detections since the last call, by the freelist's counter; the core's must agree.
 fn seen(): i64 {

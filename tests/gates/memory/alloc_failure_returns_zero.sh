@@ -98,6 +98,9 @@ cat > "$W/refill.cyr" <<'EOF'
 include "lib/freelist.cyr"
 
 fn main(): i64 {
+    #ifdef CYRIUS_POISON
+    poison_queue_set(0);      # under `CYRIUS_POISON=1 sh scripts/check.sh` a freed block would wait first (6.8.5)
+    #endif
     var first = fl_alloc(8);
     if (first == 0) { return 3; }
     # Exhaust the address space the rlimit leaves: 1 MiB maps, then 4 KiB maps.

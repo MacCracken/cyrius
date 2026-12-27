@@ -117,12 +117,23 @@ fn _text_row(began, buf, needle, msg): i64 {
     return 0;
 }
 
-# 1 where alloc_reset() forgets the bump list itself: under CYRIUS_POISON, on every target
+# 1 where alloc_reset() sees to the bump list itself: under CYRIUS_POISON, on every target
 # (agnos and cx too since 6.7.19 — their alloc() is not armed, but poison_alloc's blocks still
-# live in its heap, and their reset left them listed: a re-issued one was linked twice).
+# live in its heap, and their reset left them listed: a re-issued one was linked twice). Since 6.8.5 it issues no
+# block again there, but on cx.
 fn _reset_forgets(): i64 {
     #ifdef CYRIUS_POISON
     return 1;
+    #endif
+    return 0;
+}
+
+# 1 where alloc_reset() issues nothing again and the heap goes on behind it: the poison mode (6.8.5), but not on cx.
+fn _goes_on(): i64 {
+    #ifdef CYRIUS_POISON
+    #ifndef CYRIUS_TARGET_CX
+    return 1;
+    #endif
     #endif
     return 0;
 }
@@ -187,13 +198,13 @@ var b2 = poison_alloc(16);
 var nl1 = _poison_nlisted;           # before `out`, which CYRIUS_POISON lists too
 var out = alloc(4096);
 assert_nonnull(b1, "poison_alloc(16)");
-assert_eq(b2, b1, "premise: alloc_reset() re-issues the block");
+assert_eq(b2 == b1, 1 - _goes_on(), "premise: alloc_reset() re-issues the block (the flag: it does not)");
 if (_cap_ok() == 0) {
     var _skip = "  SKIP (this target): the report-text rows need a stderr capture (Linux and macOS only)\n";
     sys_write(1, _skip, strlen(_skip));
 }
 if (_reset_forgets() == 1) {
-    assert_eq(nl1, 1, "under CYRIUS_POISON alloc_reset() forgot the list: listed once");
+    assert(nl1 <= 1 + _goes_on(), "under CYRIUS_POISON nothing is listed twice (the dead one stays, if kept)");
     assert_eq(poison_sweep(), 0, "and the sweep is clean");
 } else {
     assert_eq(nl1, 2, "premise: listed twice, a cycle of one block");
@@ -272,6 +283,9 @@ if (_fl_maps() == 0) {
     # links included) and pushed it; the second finds it off the list with only fill in it. It is
     # refused, counted, and reported as the double free it is — it read as a smashed `[header]`.
     var d = fl_alloc(100);
+    #ifdef CYRIUS_POISON
+    poison_queue_set(0);             # it would wait; what is asked here is whether it was pushed twice
+    #endif
     fl_free(d);
     var fv2c = fl_poison_violations();
     var v2c = poison_violations();
@@ -289,6 +303,9 @@ if (_fl_maps() == 0) {
     assert_eq(fl_poison_violations() - fv2c, 1, "with no live block refused on the way");
     fl_free(e1);
     fl_free(e2);
+    #ifdef CYRIUS_POISON
+    poison_queue_set(4096);
+    #endif
 }
 
 # ── 3. An fl list cycle (what 6.7.18's fl_alloc did at that second pop) ─────────────────────
