@@ -11,10 +11,12 @@
 #   L   the scope's memory outlives alloc_reset(): so do the arena and its blocks, and every count and every refusal is
 #       the plain build's
 #   H   it is the global heap's, by whatever way: the blocks die at alloc_reset(), as those of any arena do
-#   G   chunks from two places: made in a scope and grown outside it, and the reverse; ARENA_FULL_SPILL
+#   G   chunks from two places: made in a scope and grown outside it, and the reverse; ARENA_FULL_SPILL; an arena that
+#       stands where the header of an older one stood
 #   Z   the redzones: an overwrite is found by a sweep, by arena_reset and by arena_free; a stale pointer reads the fill
-#   E   the end of a scope over an arena ends the arenas made in it; memory that a scope issues again ends them too
-#   F   the blocks are not counted by fl_fail_after, and what the mode keeps about a chunk does not pile up
+#   E   the end of a scope over an arena ends the arenas made in it; memory that a scope issues again ends them too, and
+#       so does the free of the block they stand in
+#   F   fl_fail_after and fl_live_count do not count the blocks, and what the mode keeps about a chunk does not pile up
 #   T   threads. Last, for from its first thread on a program is a threaded one
 # The rows L, H, G and T hold in a build without the flag as well (but for what they say of a stale pointer):
 # tests/gates/memory/poison_never_reissues.sh runs this file both ways, and holds the mutants, and what the mode does
@@ -81,6 +83,27 @@ fn _buffer(): i64 {
     store64(&_sb_vt + 24, &_sb_reset);
     store64(&_sb_vt + 32, 0);
     return &_sb_vt;
+}
+
+# An Allocator over `n` bytes at `base`, a block that the program frees later.
+var _ob: i64[3];
+var _ob_vt: i64[5];
+fn _ob_alloc(st, n): i64 {
+    var at = load64(st + 8);
+    if (at + n > load64(st + 16)) { return 0; }
+    store64(st + 8, at + ((n + 7) & (0 - 8)));
+    return load64(st) + at;
+}
+fn _over(base, n): i64 {
+    store64(&_ob, base);
+    store64(&_ob + 8, 0);
+    store64(&_ob + 16, n);
+    store64(&_ob_vt, &_ob_alloc);
+    store64(&_ob_vt + 8, &_sb_realloc);
+    store64(&_ob_vt + 16, &_sb_free);
+    store64(&_ob_vt + 24, &_sb_reset);
+    store64(&_ob_vt + 32, &_ob);
+    return &_ob_vt;
 }
 
 # alloc_reset(). Without the flag a program that poisons for itself (poison_allocator_over) drops the list after it.
@@ -329,6 +352,49 @@ fn _records(): i64 {
     while (r != 0) { n = n + 1; r = load64(r); }
     return n;
 }
+
+const _FL_FREE = 0;
+const _MODE_OFF = 1;
+const _POISON_FREE = 2;
+const _WRAPPER = 3;
+const _RESET = 4;
+# An arena in a buffer of `n` bytes, past its first 256, and then the buffer's end.
+fn _buffer_ends(how, n, what: cstring): i64 {
+    test_group(what);
+    var w = poison_allocator_over(fl_allocator());
+    var o = arena_new(65536);
+    if (how == _MODE_OFF) { fl_poison_disable(); }
+    var b = 0;
+    if (how <= _MODE_OFF) { b = fl_alloc(n); }
+    if (how == _POISON_FREE) { b = poison_alloc(n); }
+    if (how == _WRAPPER) { b = alloc_via(w, n); }
+    if (how == _RESET) { b = arena_alloc(o, n); }
+    var other = _new_in(_buffer(), 256);
+    var k = arena_alloc(other, 40);
+    store64(k, 9);
+    var was = _records();
+    alloc_push(_over(b, n));
+    alloc(256);
+    var a = arena_new(1024);
+    alloc_pop();
+    var p = arena_alloc(a, 40);
+    var q = arena_alloc(a, 40);
+    store64(p, 42);
+    var v = poison_violations();
+    store8(q + 40, 1);
+    if (how <= _MODE_OFF) { fl_free(b); }
+    if (how == _POISON_FREE) { poison_free(b); }
+    if (how == _WRAPPER) { free_via(w, b); }
+    if (how == _RESET) { arena_reset(o); }
+    assert_eq(poison_violations() - v, 1, "E: a byte written past a block of the arena in it is reported");
+    assert_eq(load8(p), poison_fill(), "E: a stale pointer into that arena reads the fill");
+    assert_eq(_records() - was, 0, "E: the mode keeps nothing of it");
+    assert_eq(load64(k), 9, "E: an arena that is not in it goes on");
+    if (how == _MODE_OFF) { fl_poison_enable(); }
+    arena_free(other);
+    assert_eq(poison_sweep(), 0, "E: clean");
+    return 0;
+}
 #endif
 
 # -- T: an arena of the freelist's memory for each thread, used, read back and reset.
@@ -408,6 +474,22 @@ if (_guards() == 1) {
     alloc_reset();
     _dead(hp, "H: the block died at alloc_reset()");
     assert_eq(poison_sweep(), 0, "H: a sweep is clean");
+
+    test_group("H: poison_forget_all() between two blocks");
+    hm = _new_in(default_alloc(), 4096);
+    arena_alloc(hm, 64);
+    poison_forget_all();
+    hp = arena_alloc(hm, 64);
+    var hq = arena_alloc(hm, 64);
+    var hv = poison_violations();
+    store8(hq + 64, 1);
+    arena_reset(hm);
+    assert_eq(poison_violations() - hv, 1, "H: arena_reset reports a byte written past one from after it");
+    assert_eq(load8(hp), poison_fill(), "H: a stale pointer reads the fill");
+    store64(hp, 7);
+    assert_eq(poison_sweep(), 1, "H: a sweep finds a write through it");
+    _poison_set(hp, 8, poison_fill());
+    assert_eq(poison_sweep(), 0, "H: clean again");
 }
 #endif
 
@@ -480,6 +562,30 @@ if (_fl_maps() == 1) {
     if (gx >= 0) { assert_eq(gx, 1070, "G: past its end it exits 70"); }
     assert_neq(arena_alloc(g, 64), 0, "G: up to there it serves");
     arena_free(g);
+
+    # Windows gives the heap's oldest dead memory back past 64 MB, so the header of a later arena stands where the one
+    # of a round before did. On Linux that takes a limit on the address space: the gate's row.
+    test_group("G: an arena of the heap that stands where an older one stood");
+    var gk: i64[20];
+    var gi = 0;
+    while (gi < 40) {
+        g = arena_new_growable(64);
+        alloc_push(fl_allocator());
+        g1 = arena_alloc(g, 1000);
+        alloc_pop();
+        store64(g1, 1000 + gi);
+        if (gi < 20) { gk[gi] = g1; } else { arena_free(g); }
+        assert_neq(alloc(0xF00000), 0, "G: 15 MB of the heap");
+        _reset();
+        gi = gi + 1;
+    }
+    var gbad = 0;
+    gi = 0;
+    while (gi < 20) {
+        if (load64(gk[gi]) != 1000 + gi) { gbad = gbad + 1; }
+        gi = gi + 1;
+    }
+    assert_eq(gbad, 0, "G: its end leaves the older ones' blocks in the freelist's memory alone");
 }
 
 # -- Z, E ------------------------------------------------------------------------------------
@@ -518,6 +624,29 @@ if (_guards() == 1) {
     arena_free(e2);
     assert_eq(load64(ep), 3, "E: a chunk of its own elsewhere is not the new arena's to end");
     assert_eq(poison_sweep(), 0, "E: clean");
+
+    #ifdef CYRIUS_POISON
+    _buffer_ends(_FL_FREE, 2000, "E: a buffer that fl_free takes");
+    _buffer_ends(_FL_FREE, 65536, "E: a large one");
+    _buffer_ends(_MODE_OFF, 2000, "E: the same with fl_poison_disable()");
+    _buffer_ends(_MODE_OFF, 65536, "E: a large one with it");
+    _buffer_ends(_POISON_FREE, 2000, "E: a buffer that poison_free takes");
+    _buffer_ends(_WRAPPER, 2000, "E: one that a poison_allocator_over takes back");
+    _buffer_ends(_RESET, 2000, "E: a block of an arena of the heap that is reset");
+
+    test_group("Z: a header that something wrote over");
+    e1 = _new_in(fl_allocator(), 4096);
+    arena_alloc(e1, 40);
+    ep = arena_alloc(e1, 40) - _POISON_RZ - _POISON_HDR;
+    store64(ep, 0x4141414141414141);               # the link to the block before it
+    store64(ep + 8, 0x4141414141414141);           # and what says that it is one
+    var ev = poison_violations();
+    assert_eq(poison_sweep(), 1, "Z: a sweep says so, and does not follow the link");
+    arena_reset(e1);
+    assert_eq(poison_violations() - ev, 2, "Z: nor does arena_reset");
+    assert_eq(poison_sweep(), 0, "Z: clean");
+    arena_free(e1);
+    #endif
 }
 
 # -- F ----------------------------------------------------------------------------------------
@@ -537,8 +666,23 @@ if (_guards() == 1) {
     fl_free(f1);
     arena_free(ff);
 
+    test_group("F: fl_live_count does not count what the mode takes");
+    var was = fl_live_count();
+    ff = _new_in(default_alloc(), 4096);           # the program itself has no fl_alloc block
+    arena_alloc(ff, 64);
+    var fo = _new_in(_buffer(), 4096);
+    arena_alloc(fo, 64);
+    arena_alloc(fo, 3000);
+    assert_eq(fl_live_count() - was, 0, "F: a scope over the heap, and one over a buffer");
+    arena_reset(fo);
+    arena_alloc(fo, 64);
+    assert_eq(fl_live_count() - was, 0, "F: after an arena_reset");
+    arena_free(fo);
+    _reset();
+    assert_eq(fl_live_count() - was, 0, "F: and at the end");
+
     test_group("F: nothing piles up");
-    var was = _records();
+    was = _records();
     var step = arena_allocator(65536);
     var fi = 0;
     while (fi < 3000) {
@@ -564,6 +708,19 @@ if (_guards() == 1) {
     }
     assert_eq(fl_live_count() - was, 2, "F: 1,000 rounds of one arena keep its header and its chunk");
     arena_free(ff);
+    was = _records();
+    var all = _poison_fl_n;
+    fi = 0;
+    while (fi < 1000) {
+        var fb = fl_alloc(2000 + (fi & 1) * 6000);
+        ff = _new_in(_over(fb, 2000), 1000);
+        arena_alloc(ff, 40);
+        arena_alloc(ff, 900);
+        fl_free(fb);
+        fi = fi + 1;
+    }
+    assert_eq(_records() - was, 0, "F: 1,000 buffers from fl_alloc, freed with the arena in them: no record is left");
+    assert_eq(_poison_fl_n - all, 0, "F: and no block");
     assert_eq(poison_sweep(), 0, "F: clean");
 }
 #endif

@@ -1176,6 +1176,9 @@ fn poison_free(p): i64 {
         _poison_kill(blk);
     }
     _poison_lock_release();
+    #ifdef CYRIUS_POISON
+    if (dead == 0 && _poison_meta_ok(meta) == 1) { _poison_issued(p, meta & 0xFFFFFFFFFFFF); }
+    #endif
     return 0;
 }
 
@@ -1461,6 +1464,9 @@ fn _poison_arena_new(capacity): i64 {
     if (routed == 1) { u0 = alloc_used(); }
     var a = alloc(72);
     if (a == 0) { return 0; }
+    #ifdef CYRIUS_POISON
+    if (routed == 0) { _poison_issued(a, 72); }    # the heap's addresses can come back too
+    #endif
     if (routed == 1) { _alloc_scope_bytes = _alloc_scope_bytes - 16; }
     if (_poison_alloc_armed() == 1) {
         var counted = 0;
@@ -1572,9 +1578,10 @@ fn _poison_arena_quarantine(a): i64 {
 # newest block, the generation of its blocks, -1 for the mode's own }. The heap's blocks are linked at blk + 16, and on
 # the live list as well; the mode's own at blk + 0, and only here. The scope may have issued the memory of the arena and
 # of the chunk again: a record's two addresses are compared, never read through.
-# WHAT ENDS its blocks: arena_reset and arena_free of the arena; the end of the block its chunk lies in, so the reset of
-# an arena ends the arenas made in a scope over it; and an alloc() that a scope serves from the chunk's memory. When an
-# allocator of the program's own takes its memory back, nothing says so before that.
+# WHAT ENDS its blocks: arena_reset and arena_free of the arena; the end of the block its chunk lies in, so fl_free and
+# poison_free of a buffer end the arenas in it, and the reset of an arena those made in a scope over it; and an alloc()
+# that a scope serves from the chunk's memory. When an allocator of the program's own takes its memory back, or the
+# program unmaps it, nothing says so before that.
 # LOCKS: _poison_lock. fl_alloc and fl_free take _fl_lock, which is the outer one: they are called without it.
 # ⚠ lib/freelist.cyr lends its two calls through a pointer. `cyrius deps` follows an include whatever #ifdef it stands
 # under, so one here would put that file and lib/mmap.cyr in the lib/ of every project that takes alloc.cyr.
@@ -1599,7 +1606,9 @@ fn _poison_in_heap(p): i64 {
     return r;
 }
 
-# The record of the chunk that arena `a` is in, made at its first request; 0 when there is no memory for one.
+# The record of the chunk that arena `a` is in, made at its first request; 0 when there is no memory for one. The heap's
+# blocks from before a poison_forget_all() are off the lists: such a record goes on without them, under the lock, for
+# who ends another arena drops a record of an older generation.
 fn _poison_rec(a): i64 {
     var ch = load64(a + 40);
     _poison_lock_acquire();
@@ -1613,6 +1622,10 @@ fn _poison_rec(a): i64 {
         store64(link, load64(r));                  # to the front: the next request is most often its own
         store64(r, _poison_recs);
         _poison_recs = r;
+        if (load64(r + 32) >= 0 && load64(r + 32) != _poison_gen) {
+            store64(r + 24, 0);
+            store64(r + 32, _poison_gen);
+        }
     }
     _poison_lock_release();
     if (r != 0 || _poison_lent == 0) { return r; }
@@ -1678,8 +1691,10 @@ fn _poison_rec_free(out): i64 {
     return 0;
 }
 
-# A scope has served [p, p + n): a chunk that stood there is over, and an arena whose header did has no more records.
+# [p, p + n) is given to a new owner, or was freed: a chunk that stood there is over, and an arena whose header did has
+# no more records. A record's address of a header must not outlast it: who comes to stand there would end that arena.
 fn _poison_issued(p, n): i64 {
+    if (_poison_recs == 0) { return 0; }
     _poison_lock_acquire();
     var out = _poison_rec_take(0, p, p + n, 0);
     var r = _poison_recs;
