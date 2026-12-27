@@ -35,7 +35,9 @@
 # mutant: unsaid cbt/deps/named.cyr - "_dep_refuse_stdlib_clobber(_cl_stem, src, dst);" => "" -> "axis 2: the leaf was preserved but nothing was reported"
 # mutant: snapshot_asked cbt/deps/named.cyr - "if (_dep_stdlib_seen_has(_cl_stem) == 1) {" => "if (file_exists(_cyr_path(_dep_find_stdlib_dir(), _cl_stem)) == 1) {" -> "axis 4: "
 # mutant: profile_lands cbt/deps/stdlib.cyr _dep_is_leaf_profile "if (c == 45 || c == 95) { return 1; }" => "" -> "axis 2b: lib/sakshi-thin.cyr was vendored"
-# CHANGELOG [6.7.22]
+# 6.8.5: a leaf taken for the stale copy of a dep's module.
+# mutant: leaf_unlinked cbt/deps/stdlib.cyr _dep_keep_fold_over_profile "if (streq(stem, owner) == 0 && _dep_stdlib_seen_has(stem) == 0) {" => "if (streq(stem, owner) == 0) {" -> "axis 6: the declared leaf lib/thread_local.cyr was deleted"
+# CHANGELOG [6.7.22] [6.8.5]
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -161,4 +163,28 @@ grep -q "$SENTINEL" "$WORK/b/consumer/lib/sakshi.cyr" \
 [ -f "$WORK/b/consumer/lib/mydep.cyr" ] \
     || fail "axis 5: the intermediate dep did not resolve at all — the fixture is not exercising the transitive path the defect lives on"
 
-echo "PASS: deps_stdlib_leaf_not_clobbered (declared leaf survives + refusal announced + no thin profile beside it + lib-sync round-trip holds + undeclared package dep still lands)"
+# ── axis 6 (6.8.5): a leaf named like a dep's module is not that module's STALE COPY ─
+# The leaves `thread` and `thread_local`, and a dep `thread` whose src/local.cyr vendors as
+# lib/thread_local.cyr. The fold rule skipped the module, then unlinked the leaf Phase 1 had
+# copied there: a declared leaf missing from lib/ and the lock, at rc 0.
+mk_thread() {   # mk_thread <root> <leaves> <the dep's selection line>
+    mkdir -p "$1/thread/src" "$1/thread/dist/thread" "$1/consumer"
+    printf '[package]\nname = "thread"\nversion = "9.9.9"\n' > "$1/thread/cyrius.cyml"
+    printf '# %s\nfn fake_thread_marker(): i64 { return 7; }\n' "$SENTINEL" > "$1/thread/src/local.cyr"
+    cp "$1/thread/src/local.cyr" "$1/thread/dist/thread/local.cyr"
+    printf 'local = []\n' > "$1/thread/dist/thread/index.cyml"
+    printf '[package]\nname = "consumer"\nversion = "0.1.0"\ncyrius = "%s"\n\n[deps]\nstdlib = [%s]\n\n[deps.thread]\npath = "../thread"\n%s\n' \
+        "$V" "$2" "$3" > "$1/consumer/cyrius.cyml"
+}
+SNAPD=$(dirname "$SNAP")
+mk_thread "$WORK/c" '"thread", "thread_local"' 'modules = ["src/local.cyr"]'
+set +e
+OUT3=$(cd "$WORK/c/consumer" && "$CYRIUS" deps 2>&1); RC3=$?
+set -e
+[ "$RC3" -eq 0 ] || fail "axis 6: deps failed (exit $RC3): $OUT3"
+echo "$OUT3" | grep -q "src/local.cyr not vendored" || fail "axis 6: the skipped module is not named; got: $OUT3"
+cmp -s "$WORK/c/consumer/lib/thread_local.cyr" "$SNAPD/thread_local.cyr" \
+    || fail "axis 6: the declared leaf lib/thread_local.cyr was deleted as the dep's stale copy"
+grep -q '  lib/thread_local\.cyr$' "$WORK/c/consumer/cyrius.lock" || fail "axis 6: cyrius.lock does not hold lib/thread_local.cyr"
+
+echo "PASS: deps_stdlib_leaf_not_clobbered (declared leaf survives + refusal announced + no thin profile beside it + lib-sync round-trip holds + undeclared package dep still lands + a leaf spelled like a dep's module stays)"

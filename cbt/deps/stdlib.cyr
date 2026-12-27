@@ -338,7 +338,9 @@ fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     }
     var owner = dep;
     if (prof != 0) { owner = prof; }
-    if (streq(stem, owner) == 0) {
+    # `stem` can be a stdlib leaf of its own this resolve copied (a dep `thread` with src/local.cyr, beside the leaf
+    # `thread_local`): the file there is the stdlib's, not a stale copy. CHANGELOG [6.8.5]
+    if (streq(stem, owner) == 0 && _dep_stdlib_seen_has(stem) == 0) {
         if (_dep_dry_drop != 0) { vec_push(_dep_dry_drop, dst); }   # 6.7.13 (D41): the real pass drops it
         if (file_exists(wdst) == 1) {
             if (_dep_vendor_mode == 1) {
