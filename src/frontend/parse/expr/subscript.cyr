@@ -206,6 +206,7 @@ fn _sub_ptr_sid(S, noff, k, ix): i64 {
 fn _sub_cslice(S, noff): i64 {
     var esl = _cl_snap_find(S, noff);
     if (esl < 0) { return 0; }
+    if ((L64(_cl_snap + _cl_snap_n * 24 + esl * 8) & 0xFFFFFFFF) == 0) { return 0; }   # 6.8.5: of no width, as in the fn
     return (L64(_cl_snap + _cl_snap_n * 8 + esl * 8) >> 62) & 1;
 }
 # 1 when the base is a bare array (`var a[N]` / `stack var a[N]`): a local's / a capture's bit 61

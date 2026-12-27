@@ -4,6 +4,24 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed: the language
+
+- **A slice stored into a slice brings its length, and `s = 0` empties it**
+  ([issue](docs/development/issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), its first question; the user, 2026-12-25:
+  "Copy the length"). `var r: [T] = s;`, `u = s;` and a `for` step copy the pointer and the length, from a local, a top-level slice or the one a closure
+  captured, in a coroutine too. Through 6.8.4 a declaration in a fn put the pointer into the length as well, so the bounds check of `r[i]` let every
+  index through (at top level the length was 0); the assignment kept the length that `u` had; and `s = 0;` cleared the pointer alone. The 0 is a
+  literal, a const or an enum's constant, in parentheses or not. Any other value does what it did, `1 - 1` and `s = z + t` with a slice `t` too.
+- **A slice into a slice of another element width is refused by name.** A length counts elements, so that of an `[i64]` is wrong for a `[u8]`:
+  *slice 's' has 8-byte elements and goes into a slice of 1-byte ones*. Elements of one width take each other: `[i8]` and `[u8]`, or two structs of
+  one size (an agent default). In a generic a width that comes from `T` is judged in each instance, and one that is not known (an element type of
+  another file, under `--syntax-only` and `cyrius lint`) is not judged.
+
+Gate: `tests/gates/frontend/slice_store_both_words.sh` (43 rows, 15 mutants), and `tests/tcyr/crossos/slice_store_both_words.tcyr` (81 rows) on every
+host.
+
 ## [6.8.4] — 2026-12-25
 
 **riscv64 is finished as a platform, and aarch64 and riscv64 have what only x86_64 had.** A riscv64 Linux machine installs cyrius from a release of

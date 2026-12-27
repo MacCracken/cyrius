@@ -494,7 +494,7 @@ fn _param_record(S, li, pnoff, is_async): i64 {
     if (_cur_fn_ptrp != li + 1) { MARK_SMALL_STRUCT(S, li, GLTYPE(S, li)); }
     if (_cur_fn_ptrp == li + 1) { SLPTRP(S, li); }
     _cur_fn_ptrp = 0;
-    if (_cur_fn_slp == li + 1) { SLSLICE(S, li, 8 | (8 << 32)); }   # 6.7.8 (C2-6a): see _sl_param_refuse
+    if (_cur_fn_slp == li + 1) { SLSLICE(S, li, 8 | (8 << 32) | (3 << 41)); }   # 6.7.8 (C2-6a): see _sl_param_refuse; 6.8.5: `_slw`
     _cur_fn_slp = 0;
     _dsc_param_slot(S, li);   # 6.7.8 (D5): last
     _ann_refd_bind(S, pnoff, 0 - 2 - li);   # 6.7.16: a refused annotation's stand-down is this parameter's

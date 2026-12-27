@@ -416,7 +416,9 @@ fn _ifm_warn(S, kind, lb, le): i64 {
 # untyped `var k = 5` — is judged at the definition as before (`k + half(d)` warns, called or not). CHANGELOG [6.8.0]
 var _gtw_a = 0 - 1;   # the integer operand of the mix being reported: tokens [_gtw_a, _gtw_b), -1 none
 var _gtw_b = 0;
-var _gtw_v = 0;       # held, three words each: (base fi, token, kind), or (base fi, -1, a base it binds)
+# Held, three words each: (base fi, token, kind), or (base fi, -1, a base it binds), or, an error (`_slv_width_ok`, 6.8.5),
+# (base fi, a slice's name, its element width << 32 | the other's).
+var _gtw_v = 0;
 var _gtw_u = 0;       # a byte per fi: 1 = its base is used (its held warnings said)
 # A mix warning of `kind` at the cursor whose integer operand is [a, b) (a -1: not one to hold).
 fn _mix_warn(S, kind, a, b): i64 {
@@ -512,8 +514,10 @@ fn _gtw_say(S, fi): i64 {
     while (i < n) {
         if (vec_get(_gtw_v, i) == fi) {
             var t = vec_get(_gtw_v, i + 1);
-            if (t >= 0) { _flt_say(S, t, vec_get(_gtw_v, i + 2)); }
-            else { _gtw_say(S, vec_get(_gtw_v, i + 2)); }
+            var k = vec_get(_gtw_v, i + 2);
+            if (k >= 0x100000000) { _slv_width_err(S, t, k >> 32, k & 0xFFFFFFFF); }   # 6.8.5: a slice of another width
+            elif (t >= 0) { _flt_say(S, t, k); }
+            else { _gtw_say(S, k); }
         }
         i = i + 3;
     }

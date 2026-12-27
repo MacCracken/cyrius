@@ -3458,6 +3458,10 @@ _chk_gate "$ROOT/tests/gates/frontend/for_step_terminator_checked.sh"
 # field, `*[T]`, declaration-zone global, slice of slices and type argument are refused by name, once
 # (they were generic parse errors). x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/slice_position_refused.sh"
+# 6.8.5 — a slice stored into a slice brings its length and 0 clears both words, in every fn, a closure, a coroutine and at
+# top level: an index out of the copied range stops with exit 134, where it read. Another element width is refused by name.
+# x86_64 (IR=3 and the bounds mode too), aarch64 and riscv64 under qemu.
+_chk_gate "$ROOT/tests/gates/frontend/slice_store_both_words.sh"
 # 6.7.8 (C2-6c) — an [i8] / [i16] / [i32] slice element reads sign-extended (a stored -3 read 253,
 # `s[0] < 0` was false), as a typed array, a `*T` and a field do; `s[i] OP= v` loads it the same way;
 # the unsigned controls zero-extend. x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.

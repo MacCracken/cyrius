@@ -1455,6 +1455,7 @@ fn _fi_slw(S, noff, at): i64 {
         if (li >= 0) {
             if (GLSLICE(S, li) == 0) { return 0 - 1; }
             var w = _slice_lw(S, li);
+            if (w == 0) { return 0 - 1; }   # 6.8.5: a slot of no element width (`_slw`)
             _fi_x = 2;
             if (w == 1 || w == 2 || w == 4 || w == 8) { _fi_x = 1; }
             return w;

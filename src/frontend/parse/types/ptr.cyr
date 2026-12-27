@@ -195,6 +195,26 @@ fn _gv_psid_set(vi, sid): i64 {
     if (vi < 1048576) { S64(_gv_psid + vi * 8, sid); }
     return 0;
 }
+# 6.8.5: a slice global's slice word (`_slw`; `var gs: [T]` after the first top-level statement), 0 for any other global. It
+# shares its 16 bytes and GVTYPE 0 with a u128 and a `var b[2]`; a store of a slice into it, or of it into a slice, has to
+# know it. Allocated at the first slice, like `_gv_psid`; `_gv_clear` zeroes an entry. CHANGELOG [6.8.5]
+var _gv_slw = 0;
+fn _gv_slw_set(vi, w): i64 {
+    if (vi < 0) { return 0; }
+    if (vi >= 1048576) { return 0; }
+    if (_gv_slw == 0) {
+        if (w <= 0) { return 0; }
+        _gv_slw = alloc(1048576 * 8);
+    }
+    S64(_gv_slw + vi * 8, w);
+    return 0;
+}
+fn _gv_slw_get(vi): i64 {
+    if (_gv_slw == 0) { return 0; }
+    if (vi < 0) { return 0; }
+    if (vi >= 1048576) { return 0; }
+    return L64(_gv_slw + vi * 8);
+}
 # A `*T` global's element kind (6.7.8, C2-3a; `_ps_word`): a byte per global, written with the
 # last declaration's marks (`_gv_last_marks`) and NOT part of `_gv_same_shape`, so `var g: *u8`
 # redeclared `var g: *i8` folds as it always did (the later declaration's kind).

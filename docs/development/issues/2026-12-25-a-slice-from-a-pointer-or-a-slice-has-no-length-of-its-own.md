@@ -1,6 +1,7 @@
 # A slice declared from a pointer or from another slice takes that pointer as its length, and `u = s;` copies the pointer alone
 
-**Status:** 🟡 **OPEN**: the repair changes what compiles or what it computes, so it waits for the user's answer.
+**Status:** 🟡 **OPEN**, half of it: question 1 is answered (the user, 2026-12-25: "Copy the length") and repaired on the branch `l685-slice`, for
+6.8.5: a slice from a slice brings its length, and `s = 0;` clears both words. Question 2, a slice from anything else, waits for the user's answer.
 **Placement:** unplaced — the user's to place; found by the 6.8.4 lane coro and filed at that release's close — never 7.x.
 **Discovered:** 2026-12-25, by the review of the 6.8.4 lane coro, in plain fns; the repro was run again in the lane's fix step
 **Severity:** High: silent, and the subscript's bounds check is void
@@ -55,6 +56,11 @@ What follows, with one more read in front of `return 0;`:
 first word. The assignments `u = s;` and `s = 0;` are a word's: they store into the first word alone.
 
 ## The question for the user
+
+(1 is answered and done: CHANGELOG, `slice_store_both_words.sh`. As built: both widths have to be equal, and the kinds may
+differ. A slice of no element width (`var s: slice = 0;`, `[E]` of a struct with no fields) takes both words too; its `.len`
+and `s[i]` are refused, as in 6.8.4. 2 is open. No program, library, fold or test file in the repository stores anything but 0
+or a slice into a slice, only probes inside gates do: a compiler that names each such store found none, 2026-12-25.)
 
 1. A slice from a slice (`var r: [T] = s;`, `u = s;`) copies both words, or is refused with "write `slice_set(&u, slice_ptr(&s),
    slice_len(&s))`". Both element types have to be the same for the copy.

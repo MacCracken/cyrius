@@ -4012,6 +4012,11 @@ fn slices_demo(fd): i64 {     # a slice is a fn-local (6.7.8)
     s.len = 3;              # truncate the view
     s.ptr = &data + 1;      # rewrite view start
 
+    # A slice from a slice: the pointer and the length (6.8.5).
+    var r: [u8] = s;        # r.len is s.len
+    r = s;                  # the same, over what r held
+    r = 0;                  # empty: both words 0
+
     # Slice-typed wrapper helpers (v5.8.18) — additive, take slice POINTERS.
     sys_read_slice(fd, &s);                 # read up to s.len bytes into s.ptr
     slice_copy_bytes(&dst, &src);           # memcpy with min-length cap
@@ -4019,6 +4024,26 @@ fn slices_demo(fd): i64 {     # a slice is a fn-local (6.7.8)
     return 0;
 }
 ```
+
+**A slice from a slice (6.8.5, the user's decision of 2026-12-25).** `var r: [T] = s;`, `u = s;` and a `for` step `u = s`
+copy both words, so `r.len` is `s.len` and an index past it stops. `s` is a slice's name, in parentheses or not: a local, a
+top-level slice, or in a closure the slice it captured (the copy has the length it was captured with). The copy is a second
+view of the same elements, and setting a field of one leaves the other. The elements have to have one width, since a length
+counts them: an `[i64]` into a `[u8]` is *slice 's' has 8-byte elements and goes into a slice of 1-byte ones*; write
+`slice_set(&u, slice_ptr(&s), slice_len(&s) * 8)`. `[i8]` and `[u8]` take each other, and each reads as it is declared. In a
+generic, a width that comes from `T` is judged in each instance: `var r: [i8] = s;` with `s: [T]` is right where `T` is `i8`.
+
+**`s = 0` empties a slice**: both words. The 0 is a literal, a const or an enum's constant, in parentheses or not. An
+expression that comes to 0 (`1 - 1`) or a variable that holds it is another value.
+
+**Any other value is a pointer, and brings no length.** An assignment puts it in the pointer alone (`u = p;` keeps `u.len`).
+A declaration in a fn puts it in both words (`var u: [T] = p;`, whose length is then no length), a top-level one in the
+pointer alone. Write `slice_set(&u, p, n)`.
+
+Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s` it
+is the address of the closure's copy: write `s.ptr`.) ⚠ Through 6.8.4 a fn's `var r: [T] = s;` put the pointer in the length
+too, so `r[9000]` read past the elements, and a top-level one had the length 0; `u = s;` left `u.len` as it was; and `s = 0;`
+left `s.len`, so `s[0]` read address 0.
 
 **Reads.** `s[i]` loads the element at `s.ptr + i * sizeof(T)` at T's width, after checking `i`
 against `s.len` (out of range or negative: `slice bounds violation`, exit 134 — under the
@@ -11485,11 +11510,9 @@ or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) th
 **A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
 the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (Not in a
 closure that captured it: there the bare name of a struct over 8 bytes, an inline `Str` or a slice is the address of the
-closure's copy. `&s` and `s.x` mean the same in both.) A slice declared
-with a pointer (`var s: [u8] = &buf;`) and a word assigned by the name (a `*i64` to a struct, `s = 0;` or `u = s;` on a
-slice) write that word too, and that word alone: the length of a slice stays as it was. (The declaration puts its value in
-the length as well, as in any fn.) So write a slice with `slice_set(&u, slice_ptr(&s), slice_len(&s))`, and empty one with
-`slice_set(&s, 0, 0)`. ⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
+closure's copy. `&s` and `s.x` mean the same in both.) A word assigned by the name (a `*i64` to a struct, a pointer to a
+slice) goes into that word too, and into that word alone. A slice stored into a slice, and `s = 0;`, write both words of it
+(6.8.5), as in any fn: [Slices](#slices). ⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
 `var s = K3 { 5, 6, 7 };` gave 93, a slice declared with a pointer kept its pointer word unset, and `s = 0;` cleared the
 length alone. A field, an element and `&s` were right.
 

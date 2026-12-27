@@ -641,7 +641,7 @@ fn PARSE_VAR(S): i64 {
             SLAGG(S, li_canon, 2);   # 6.6.5: a slice / u128 is a 2-slot INLINE pair
             SLTYPE(S, li_canon, 0);
             _sl_slice(S, li_canon, slice_elt_w, ann_ti);   # 6.7.8: width + slice bit 62 (C2-2a), element (C2-6a)
-            _w16_local_init(S, li_canon, ann_ti);   # the initial value: a slice's, or (6.7.6) a u128's whole
+            _w16_local_init(S, li_canon, ann_ti, scv_start);   # the initial value: a slice's, or (6.7.6) a u128's whole
             SFLC(S, li_canon + 1);
         } else {
             SLNAME(S, li, noff);
@@ -748,7 +748,7 @@ fn PARSE_VAR(S): i64 {
                 # expression statement like `alloc_init();` that stops
                 # pass 1 — see _tl_scan1's termination, parse/fn_def.cyr).
                 S64(_vars_base + vcnt * 8, scalar_type);
-                _w16_global_init(S, vcnt, scalar_type, ann_ti);   # 6.7.6 (D2): a u128 whole
+                _w16_global_init(S, vcnt, scalar_type, ann_ti, slice_elt_w, scv_start);   # 6.7.6 (D2): a u128 whole; 6.8.5: a slice
             }
         } else {
             _vecg_size(S, vcnt, pscale);   # 6.6.17 (a3): 8, or a vector's 16/32 bytes
