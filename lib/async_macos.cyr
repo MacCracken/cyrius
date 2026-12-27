@@ -804,8 +804,10 @@ fn _async_timeout_ended(pid, until): i64 {
 # after _PROC_GRACE_MS (5 s), so -1 can come some 5 s after the limit. There is no /proc here, so the body
 # leads a session of its own and its process group is the tree. ⚠ So it has no controlling terminal: a
 # Ctrl-C does not reach it and it cannot open /dev/tty. What starts a session itself is out of reach: a
-# nested async_timeout's body, a command under a time limit of its own. A body that ended before the deadline
-# is no deadline: what it left running is left alone.
+# nested async_timeout's body, a command under a time limit of its own.
+# A body that has ended before the deadline, its pipe closed, is no deadline: what it left running is left alone.
+# A child that still holds the pipe keeps the wait going to the limit, and is ended then (on Linux it runs on: its
+# parent is gone). A body that closes the pipe and runs on is held to its limit here; Linux ends it at once.
 # ⛔ Until 6.8.5 the body's process alone was SIGKILLed and its children ran on; and a body that had
 # closed the pipe was waited for to its end, whatever `ms` was. CHANGELOG [6.8.5]
 # ⛔ Until 6.6.10 this ran the body INLINE and ignored `ms` (the agnos no-fork rationale, on a

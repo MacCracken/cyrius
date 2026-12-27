@@ -72,6 +72,14 @@ fn _body_leaves(pp): i64 {
     sys_exit(3);
     return 5;
 }
+# The same, but the child keeps the descriptors, async_timeout's pipe among them.
+fn _body_leaves_holding(pp): i64 {
+    var p = sys_fork();
+    if (p == 0) { sleep_ms(4000); sys_exit(0); }
+    sys_write(load32(pp + 4), &p, 8);
+    sys_exit(3);
+    return 5;
+}
 fn _body_leads(arg): i64 { return sys_kill(0 - sys_getpid(), 0) == 0; }
 
 # Run `body` under a limit of `ms`; its answer. The time it took goes to `el`, and to `kid` what
@@ -277,6 +285,10 @@ fn main(): i64 {
     assert_eq(_limit_run(&_body_leaves, 5000, &tel, &kid), 0 - 1, "a body that exits without a result: -1");
     assert_lt(tel, 3000, "...at once");
     assert_eq(kid, 0, "...and the child it left running is left alone: no limit was reached");
+    assert_eq(_limit_run(&_body_leaves_holding, 500, &tel, &kid), 0 - 1, "the same, but its child holds the pipe: -1");
+    assert_gte(tel, 500, "...at the limit, not before it");
+    assert_lt(tel, 3000, "...and not when the child would have ended");
+    assert_eq(kid, 0 - 3, "...and that child is ended: the limit was reached");
     #endif
 
     test_group("async_with_timeout: an EVFILT_TIMER deadline sentinel in the reactor");
