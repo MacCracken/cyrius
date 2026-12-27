@@ -32,8 +32,9 @@
 #       overwrite)
 # cx's heap is one region alloc_reset() zeroes whole (filling it would starve sankoch), so only D runs
 # there: tests/gates/codegen/cx_crossos_rows_run.sh R37 runs this file natively and on cxvm, each leg
-# against the assertion lines its target compiles. Every row holds in the poison mode too: a filler
-# leaves room for no redzoned block.
+# against the assertion lines its target compiles. Every row holds in the poison mode too (a filler leaves
+# room for no redzoned block) but the three of C that want the reset unseen: there sankoch goes by
+# lib/poison.cyr's count of the resets, and they say the opposite (sankoch 2.10.6).
 # Mutants, each built from a scratch copy (6.7.21): alloc_reset() re-issuing the dropped spill chunk
 # (`_heap_spill_ptr = _heap_spill_base`) -> C's crc64 row RED on wine, cass, ecb and ach (crc32 too
 # on the x86 three); `_sankoch_reserve_stranded` without `ptr < armed` -> D's re-arm row RED, then the
@@ -253,9 +254,13 @@ fn cell_c_unseen_reset_is_safe(): i64 {
     assert_eq(_rg_has(decoy) + _rg_has(victim), 0, "C: the caller's blocks are past the region");
     _rg_fill64(victim, vn / 8, 0x5A5AC3C3A5A53C3C);
     crc32_init_table();
-    assert_eq(_sankoch_canary, c, "C: the reset is unseen: the canary stays");
-    assert_eq(crc32_table, t, "C: the reset is unseen: the CRC-32 table stays where it was");
-    assert_eq(crc64_table, t64, "C: and so does the CRC-64 table");
+    var seen = 0;
+    #ifdef CYRIUS_POISON
+    seen = 1;               # by lib/poison.cyr's count of the resets (sankoch 2.10.6)
+    #endif
+    assert_eq(_sankoch_canary != c, seen, "C: the reset is unseen: the canary stays (poison: seen, a new one)");
+    assert_eq(crc32_table != t, seen, "C: the reset is unseen: the CRC-32 table stays where it was (poison: a new one)");
+    assert_eq(crc64_table != t64, seen, "C: and so does the CRC-64 table (poison: dropped)");
     assert_eq(crc32(&_rg_data, 64), _rg_want, "C: crc32 still exact: nothing was handed out over the table");
     assert_eq(crc64(&_rg_data, 64), _rg_want64, "C: crc64 still exact: nothing was handed out over its table");
     assert_eq(_rg_bad64(victim, vn / 8, 0x5A5AC3C3A5A53C3C), 0, "C: the caller's buffer is intact");

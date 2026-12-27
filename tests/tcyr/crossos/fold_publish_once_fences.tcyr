@@ -58,6 +58,9 @@ ed25519_init();
 assert_eq(_fences, want, "sigil ed25519_init");
 _fences = 0;
 assert_eq(_sankoch_arena_quiet(), 1, "sankoch _sankoch_arena_quiet finds its canary whole");
+#ifdef CYRIUS_POISON
+want = want * 2;   # the count of the resets is read behind a fence of its own (sankoch 2.10.6)
+#endif
 assert_eq(_fences, want, "sankoch _sankoch_arena_quiet");
 
 var r = assert_summary();
