@@ -75,8 +75,8 @@ var _poison_lock = 0;
 # the state from memory that outlives alloc_reset() (a static buffer) while the listed blocks came
 # from the global heap; an owner list from an older generation is dropped, never walked or linked
 # into, because its blocks died at that reset. CHANGELOG [6.7.19]
-# ⚠ A FOLD READS THIS COUNT: sankoch (2.10.6) keeps it beside the marker of its tables and looks at the marker only
-# while the two agree. It moves at EVERY alloc_reset() under the flag, on every target, before alloc_reset() returns
+# ⚠ TWO FOLDS READ THIS COUNT: sankoch (2.10.6) keeps it beside the marker of its tables and looks at the marker only
+# while the two agree; sandhi (1.14.15) keeps it + 1 for each list of arenas it holds, and forgets a list when it moved. It moves at EVERY alloc_reset() under the flag, on every target, before alloc_reset() returns
 # (and before a page is closed). A rename stops the build; a count that no longer moves compiles, and the next crc32()
 # reads a closed page. tests/tcyr/crossos/poison_no_second_owner.tcyr holds it. CHANGELOG [6.8.5]
 var _poison_gen = 0;

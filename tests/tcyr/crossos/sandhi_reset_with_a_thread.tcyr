@@ -1,0 +1,76 @@
+# sandhi_reset_with_a_thread.tcyr — sandhi's lists of arenas after alloc_reset(), once a thread has started (6.8.5).
+#
+# WHY. sandhi keeps the arenas of its TLS connections and of its serve loops on two lists. Until a thread has started
+# they are freelist blocks, which a reset does not take. From then on they are global heap memory: a reset takes them,
+# and sandhi must forget the lists. Through sandhi 1.14.14 it learned of the reset from a mark in that same memory. A
+# plain build is right by that. Under CYRIUS_POISON a reset closes the pages since 6.8.5, and the look at the mark
+# ended the program: SIGSEGV on Linux, SIGBUS on macOS. sandhi 1.14.15 goes by lib/poison.cyr's count of the resets.
+#
+# THE ROWS. An arena of each kind is taken, written and given back, twice; then the heap is reset and the program takes
+# 1 MiB and fills it with 0x55. Four rounds.
+#   - each round gets its arenas, and the second take of a round is the first one's arena again
+#   - after a reset a new connection arena is made, once
+#   - no byte of the program's 1 MiB changes
+# tests/gates/memory/reset_files_pass_poison.sh runs this file in poison mode, and there 1.14.14 fails. (Windows and
+# agnos close no page, so there it passes.)
+# fuzz/keep_across_reset.fcyr asks sandhi too, but may start no thread: with one, no allocation scope opens.
+# CHANGELOG [6.8.5]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/thread.cyr"
+include "lib/sandhi.cyr"
+include "lib/assert.cyr"
+
+const SR_PLANT = 1048576;
+const SR_ROUNDS = 4;
+
+fn sr_thread(a): i64 { return 0; }
+
+# Take, write and give back a connection arena and a serve loop's: 1 when both were there.
+fn sr_use(): i64 {
+    var rec = _sandhi_conn_arena_take();
+    if (rec == 0) { return 0; }
+    var b = alloc_via(load64(rec), 100000);
+    if (b == 0) { return 0; }
+    memset(b, 0x22, 100000);
+    _sandhi_conn_arena_put(rec);
+    var al = _sandhi_server_arena_take(65536);
+    if (al == 0) { return 0; }
+    var s = alloc_via(al, 60000);
+    if (s == 0) { return 0; }
+    memset(s, 0x33, 60000);
+    _sandhi_server_arena_give(al);
+    return 1;
+}
+
+fn main(): i64 {
+    alloc_init();
+    test_group("sandhi's lists of arenas after a reset, a thread started");
+    var th = thread_create(&sr_thread, 0);
+    if (th != 0) { thread_join(th); }
+    var used = 0;
+    var made = 0;
+    var hurt = 0;
+    var p = 0;
+    for (var k = 0; k < SR_ROUNDS; k += 1) {
+        var before = sandhi_conn_arena_count();
+        used += sr_use();
+        made += sandhi_conn_arena_count() - before;
+        before = sandhi_conn_arena_count();
+        used += sr_use();
+        assert_eq(sandhi_conn_arena_count() - before, 0, "with no reset between, the idle arena is taken again");
+        if (p != 0) {
+            for (var i = 0; i < SR_PLANT; i += 1) { if (load8(p + i) != 0x55) { hurt += 1; } }
+        }
+        alloc_reset();
+        p = alloc(SR_PLANT);
+        if (p != 0) { memset(p, 0x55, SR_PLANT); }
+    }
+    assert_eq(used, 2 * SR_ROUNDS, "each round has its arenas");
+    if (_threads_active != 0) { assert_eq(made, SR_ROUNDS, "after each reset one new connection arena is made"); }
+    assert_eq(hurt, 0, "no byte of the program's changed");
+    return assert_summary();
+}
+var r = main();
+sys_exit(r);
