@@ -41,7 +41,7 @@
 # mutant: M-GW9 src/frontend/parse/fn/call.cyr _callee_site_checks "    if (_fnt_tparams != 0) { _gtw_use(S, fi); }" => "" -> "W1 "
 # mutant: M-GW10 src/frontend/parse/fn/generic.cyr _gtd_skip "        if (g < 0) { return _call_close(S, o); }" => "" -> "W8 "
 # mutant: M-GW11 src/frontend/parse/fn/generic.cyr _gtd_load "    while (i < _gsn_n) { vec_push(_gtd_v, TOKVAL(S, load64(_gsn + i * 8))); i = i + 1; }" => "" -> "R0 "
-# mutant: M-GW12 src/frontend/parse/fn/generic.cyr _gtd_load "    while (i < _gcr_n) { vec_push(_gtd_v, TOKVAL(S, load64(_gcr + i * 24))); i = i + 1; }" => "" -> "A1 "
+# mutant: M-GW12 src/frontend/parse/fn/generic.cyr _gtd_pp "if (_gtd_nested(S, fi, j + 1) == 1)" => "if (1 == 0)" -> "A1 "
 # mutant: M-GW13 src/frontend/parse/fn/generic.cyr _gtd_walk "        if (t == 3) { _gs_var(S, fi, i); }" => "" -> "A1 "
 # mutant: M-GW14 src/frontend/parse/expr/pexpr.cyr _gtw_hold "    if (_gtw_used(fi) == 1) { return 0; }" => "" -> "W3 "
 # mutant: M-GW15 src/frontend/parse/expr/pexpr.cyr _gtw_hold "_gtd_dep(S, _gtw_tf(fi), _gtw_a, _gtw_b)" => "_gtd_dep(S, fi, _gtw_a, _gtw_b)" -> "A1 "
@@ -103,6 +103,7 @@
 # mutant: M-GW30 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_cur_fn_ix >= 0) { if (_cur_fn_ix == _gtw_cfi) { return _gtw_cbase; } }" => "" -> "C1 "
 # mutant: M-GW31 src/frontend/parse/expr/pexpr.cyr _gtw_cl_exit "    _gtw_cfi = (sv >> 40) - 1;" => "" -> "C4 "
 # mutant: M-GW40 src/frontend/parse/expr/pexpr.cyr _gtw_cl_exit "    _gtw_ctf = (sv & 0xFFFFF) - 1;" => "" -> "C8 "
+# mutant: M-GW43 src/frontend/parse/fn/generic.cyr _gtd_name "    if (_gtd_plain(S, fi, i, e) == 1) { return 0; }\n" => "" -> "L2 "
 # mutant: M-GW42 src/frontend/parse/fn/generic.cyr _gtd_f "        if (TOKTYP(S, o) == 13) { return _gtd_any(S, fi, a + 1, o); }\n" => "" -> "L1 "
 # mutant: M-GW41 src/frontend/parse/expr/pexpr.cyr _gtw_tf "    if (_cur_fn_ix >= 0) { if (_cur_fn_ix == _gtw_cfi) { return _gtw_ctf; } }" => "" -> "C8 "
 # mutant: M-GW32 src/frontend/parse/expr/pexpr.cyr _gtw_use "    var cb = _gtw_base(S);" => "    var cb = 0 - 1;\n    if (_ret_gen_base(S) == 1) { cb = _cur_fn_ix; }" -> "C5 "
@@ -483,8 +484,18 @@ fn main(): i64 { return 0; }
 syscall(60, main());' "warning:<source>:5:83: $MIX
 "
 warns L1 0 "a name bound to an i64 field of St { x, 1 }, x: T, g never called - said at the definition"
+srcc L2 'struct Bx<A> { v: A; n: i64; }
+struct Pr<A, B> { a: A; b: B; }
+fn g<T>(b: Bx<T>): i64 { return f64_to(b.v + half(1.0)) + f64_to(b.n + half(1.0)); }
+fn h<T>(c: *Pr<i64, Bx<T>>): i64 { return f64_to(c.b.v + half(1.0)) + f64_to(c.a + half(1.0)) + f64_to(c.b.n + half(1.0)); }
+fn main(): i64 { return 0; }
+syscall(60, main());' "warning:<source>:6:81: $MIX
+warning:<source>:7:93: $MIX
+warning:<source>:7:121: $MIX
+"
+warns L2 0 "the i64 field beside T's one in Bx<T> and in a list of a list, never called - said at the definition, T's is not"
 
-FLOOR=40
+FLOOR=41
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

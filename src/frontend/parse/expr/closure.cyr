@@ -457,16 +457,9 @@ fn _lsz_t(S, a, u0, s0, u1, s1): i64 {
     var v = TOKVAL(S, a);
     var g = _lsz_gen(S, a);
     if (g > 0) {
-        var e = _tok_targs_close(S, a + 2);
-        var k = a + 2;   # the second argument
-        var n = 0;
-        while (k < e) {
-            if (n == 0 && TOKTYP(S, k) == 31) { break; }
-            if (TOKTYP(S, k) == 19) { n = n + 1; } else { n = n - _targ_gt_n(TOKTYP(S, k)); }
-            k = k + 1;
-        }
+        var k = _targ_2nd(S, a + 2);
         var z1 = 0;
-        if (k < e) { z1 = _lsz_t(S, k + 1, u0, s0, u1, s1); }
+        if (k > 0) { z1 = _lsz_t(S, k, u0, s0, u1, s1); }
         return _lsz_g(S, g, _lsz_t(S, a + 2, u0, s0, u1, s1), z1);
     }
     if (v == u0) { return s0; }

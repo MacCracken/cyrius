@@ -39,7 +39,7 @@
 # mutant: held_without_t src/frontend/parse/expr/closure.cyr _cwp_least "    if (_gtd_dep(S, fi, t, t + 1) == 0) { return 9; }" => "" -> "G14 "
 # mutant: written_type_unread src/frontend/parse/expr/closure.cyr _cwp_least "if (_lsz_gen(S, d + 2) > 0)" => "if (1 == 0)" -> "G11 "
 # mutant: copy_unread src/frontend/parse/expr/closure.cyr _cwp_least "while (d >= 0 && " => "while (1 == 0 && " -> "G11 "
-# mutant: second_argument_unread src/frontend/parse/expr/closure.cyr _lsz_t "    if (k < e) { z1 = " => "    if (k < e) { n = " -> "G11 "
+# mutant: second_argument_unread src/frontend/parse/expr/closure.cyr _lsz_t "    if (k > 0) { z1 = " => "    if (k > 0) { a = " -> "G11 "
 # mutant: argument_of_an_instance src/frontend/parse/expr/closure.cyr _lsz_c "    if (c < 0) { return _tn_bytes(S, _tn_from_rc(c)); }" => "    if (c < 0) { return m; }" -> "G11 "
 # mutant: plain_field_unread src/frontend/parse/expr/closure.cyr _lsz_g "        else { z = z + FIELDSZ(S, GETFTYPE(S, g - 1, i)); }" => "" -> "G11 "
 # mutant: pointer_field_unread src/frontend/parse/expr/closure.cyr _lsz_t "    if (TOKTYP(S, a) == 8) { return 8; }" => "    if (TOKTYP(S, a) == 8) { return 0; }" -> "G11 "

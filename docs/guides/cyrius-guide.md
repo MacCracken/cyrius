@@ -11161,7 +11161,7 @@ bound inside one is held on the generic. Called only at `f64`, or never, `blend`
 its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a non-f32 right operand*: `half(d)`
 is an f64 there). An operand typed without `T` warns at the definition, called or not, though its tokens name a
 `T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
-half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`), a call whose callee declares its return without `T`
+half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`; from 6.8.5 the `n: i64` of a `b: Box<T>` too), a call whose callee declares its return without `T`
 (`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with `fn szt<U>(x: U): i64`, an untyped return, `mkp(p)`
 with a `: *U` return, read as the pointer), a builtin's call (`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
 a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose result is an integer at every `T` (`(a <
