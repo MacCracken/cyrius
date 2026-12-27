@@ -44,6 +44,7 @@
 # mutant: users_value_lost cbt/build.cyr _cc_win_note_on "return was;" => "return 0;" -> "C the user's own value"
 # mutant: posix_advice cbt/core.cyr _install_advice "run install.ps1 (cyriusly install is not available on Windows) with the archive of release " => "run: cyriusly install " -> "C a pin that is not installed"
 # mutant: leg_dropped scripts/cross-os-selfhost.sh - "\n    _co_outside ach " => "\n    : _co_outside ach " -> "H the ach leg"
+# mutant: built_at_home cbt/commands/audit.cyr - "&& cd $D && CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/tx.cyr" => "&& CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/tx.cyr" -> "H ... from the directory"
 # CHANGELOG [6.8.5]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -95,6 +96,7 @@ done
 is "H the cass leg does too" "$(grep -c '^    _co_outside_cass ' $CO)" 1
 is "H funcgate-posix.sh runs it after an install" "$(grep -c '^r=0; "\$CY" run hello.cyr ' scripts/funcgate-posix.sh)" 1
 is "H the audit's two Mac installs build a program that includes lib/string.cyr" "$(grep -c "printf 'include .\"lib/string.cyr.\".*; ssh .* \(ecb\|ach\) " cbt/commands/audit.cyr)" 2
+is "H ... from the directory they made, which has no lib/ and no manifest" "$(grep -cF 'sh $D/install.sh >/dev/null 2>&1 && cd $D && CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/' cbt/commands/audit.cyr)" 2
 is "H cass-install-gate.ps1 runs it after an install" "$(grep -c 'cyrius.exe") run hello.cyr$' scripts/cass-install-gate.ps1)" 1
 
 # ── W: the Windows compilers, under wine ────────────────────────────────────────────────────────
