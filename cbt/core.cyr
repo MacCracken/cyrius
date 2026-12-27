@@ -265,6 +265,18 @@ fn _ew_shown(s): i64 {
     return 0;
 }
 
+# The advice line for a pinned version that is not installed, up to the version (the caller ends it).
+# It said `cyrius install <version>`, a verb that only prints that there is no package registry. On
+# Windows `cyriusly install` is refused (6.7.16's D84), so install.ps1 is named. CHANGELOG [6.8.5]
+fn _install_advice(): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return "\n  run install.ps1 (cyriusly install is not available on Windows) with the archive of release ";
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return "\n  run: cyriusly install ";
+    #endif
+}
+
 # v6.6.6 (bite 24d) — IS THERE AN UNTERMINATED PROGRESS LINE ON STDOUT?
 # `cmd_build` deliberately leaves `compile a.cyr -> out [x86_64] ` open so the `OK` lands
 # on the same line. When the verb then failed with a NAMED error, the error was spliced

@@ -81,7 +81,7 @@ fn _dep_find_stdlib_dir(): i64 {
         _ew_shown(pin);
         _ew(" but it is not installed at ");
         _ew_shown(pinned_lib);
-        _ew("\n  run: cyrius install ");
+        _ew(_install_advice());
         _ew_shown(pin);
         _ew("\n");
         _cbt_exit(1);   # sweeps the private temp dir — CHANGELOG [6.6.6]

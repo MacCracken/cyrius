@@ -31,7 +31,10 @@
 #      each would lead inside the store)
 #   5  controls: no pin and pin == VERSION run; a well-formed absent pin (`_` included) gets the
 #      existing "not installed" error, not the shape refusal; a well-formed INSTALLED pin still
-#      redirects
+#      redirects. The error's advice is a command that installs it, `cyriusly install <v>`, at each of the
+#      three places that say it (the redirect; deps and lib sync under CYRIUS_RESOLVED=1): it was `cyrius
+#      install <v>`, a verb that prints that there is no registry (6.8.5; on Windows:
+#      include_fallback_every_host.sh, row C)
 #   6  PE (wine): cyrius.exe with a forward-slash and a backslash traversal pin, and `9\x` (the
 #      charset alone; the probe waits at versions\9\x) -> refused, the payload .exe never runs;
 #      control: a well-formed installed pin still redirects (exit 37).
@@ -48,6 +51,9 @@
 # (each traversal row was refused by the `..` or leading-digit rule first); with them, allowing `/`
 # turns the `6/x` row RED (the payload at versions/6/x ran), `\` the `6\x` row AND the PE `9\x`
 # row (exit 37), `:` the `6:x` row.
+# mutant: advice_no_verb cbt/core.cyr _install_advice "run: cyriusly install " => "run: cyrius install " -> "axis 5 (the advice, version)"
+# mutant: advice_deps cbt/deps/stdlib.cyr - "_ew(_install_advice());" => "_ew(\"\\n  run: cyrius install \");" -> "axis 5 (the advice, deps)"
+# mutant: advice_lib_sync cbt/commands/lib_sync.cyr - "_ew(_install_advice());" => "_ew(\"\\n  run: cyrius install \");" -> "axis 5 (the advice, lib sync)"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$ROOT/tests/gates/gate.inc"
@@ -192,6 +198,13 @@ pin '"0.0.1-absent_rc"'
 run 0 version
 { [ "$RC" -eq 1 ] && grep -q "but cyrius binary is not installed" "$W/stderr" && ! grep -q "is not a version" "$W/stderr"; } \
     || { bad "axis 5 (well-formed absent pin): exit $RC, expected the existing 'not installed' error"; a5=1; }
+for v in "0 version" "1 deps" "1 lib sync"; do
+    printf '[package]\nname = "pinprobe"\nversion = "0.1.0"\ncyrius = "0.0.1"\n[deps]\nstdlib = ["alloc"]\n' > "$W/proj/cyrius.cyml"
+    # shellcheck disable=SC2086
+    run $v
+    { [ "$RC" -eq 1 ] && [ "$(grep -c 'run: ' "$W/stderr")" = 1 ] && grep -qxF '  run: cyriusly install 0.0.1' "$W/stderr"; } \
+        || { bad "axis 5 (the advice, ${v#* }): exit $RC, expected '  run: cyriusly install 0.0.1', got '$(grep 'run: ' "$W/stderr")'"; a5=1; }
+done
 mkdir -p "$H/versions/9.9.9/bin"
 printf '#!/bin/sh\necho "REDIRECTED-9.9.9 $*"\nexit 0\n' > "$H/versions/9.9.9/bin/cyrius"
 chmod +x "$H/versions/9.9.9/bin/cyrius"
