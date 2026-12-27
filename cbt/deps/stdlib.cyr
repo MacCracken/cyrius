@@ -319,13 +319,6 @@ fn _dep_snapshot_profile(stdlib_dir, stem, leaf): i64 {
     return 0;
 }
 
-# 1 when a stdlib file stands in for `dst` (lib/<stem>.cyr), a module of the named dep `dep` — the
-# caller then skips it (see above). That is the snapshot's own `<dep>-<profile>.cyr` when it ships
-# one and `dep` or that profile is a leaf already copied: it is brought in and included, the one
-# copy. Else the fold lib/<dep>.cyr, when `dep` is. Either is noted as the dep's leaf (6.7.13:
-# distlib's verify splices it as the dep's, not as the bundle's own need). Removes a stale vendored
-# copy at `wdst` (where this run writes `dst`: `_dep_wpath`), through the symlink guard; -1 when
-# that guard refuses or the snapshot's file could not be brought in.
 # 6.7.13 (D41) — during the pin-move dry pass (`_deps_pin_move_dry`) a vec of the lib/ paths of
 # stale thin-profile copies Phase 2 removes (in scope: they are not held after the real pass); else 0.
 var _dep_dry_drop = 0;
@@ -652,6 +645,13 @@ fn _dep_stand_settle(root, at): i64 {
     return 0;
 }
 
+# 1 when a stdlib file stands in for `dst` (lib/<stem>.cyr), a module of the named dep `dep` — the
+# caller then skips it (see above). That is the snapshot's own `<dep>-<profile>.cyr` when it ships
+# one and `dep` or that profile is a leaf already copied: it is brought in and included, the one
+# copy. Else the fold lib/<dep>.cyr, when `dep` is. Either is noted as the dep's leaf (6.7.13:
+# distlib's verify splices it as the dep's, not as the bundle's own need). Removes a stale vendored
+# copy at `wdst` (where this run writes `dst`: `_dep_wpath`), through the symlink guard; -1 when
+# that guard refuses or the snapshot's file could not be brought in.
 fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     var stem = _dep_lib_dst_stem(dst);
     if (stem == 0) { return 0; }
