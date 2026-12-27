@@ -4745,7 +4745,7 @@ is address-taken, as `&f` makes a fn: dead-code elimination keeps it when a live
 (6.7.21; until then it kept every vtable method, a dyn formed only in a dead fn included). The call is
 `call [rbp+disp32]` on x86 (PE included), `blr` on aarch64, `jalr` on riscv64. Each trait member a
 dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build lists as one undefined symbol
-(GNU ld links it). [ADR-007](../adr/007-traits.md) records the design.
+(GNU ld links it, and cyrld since 6.8.5). [ADR-007](../adr/007-traits.md) records the design.
 
 `lib/trait.cyr` keeps its run-time vtables as an unchecked library pattern; its `{ vtable, data }`
 order is the reverse of a dyn's, and the two do not interconvert.

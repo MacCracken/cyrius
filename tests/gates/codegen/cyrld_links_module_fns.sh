@@ -10,9 +10,12 @@
 # (6.8.5) and the helpers a derive writes once per unit (`_cy_..`) were GLOBAL symbols of the object. Two modules that each
 # made a closure of the same number, or each derived a codec, were "duplicate strong definition of ..", and with 6.8.5's
 # stop so were any two that each made a capturing closure or each had an `async fn`.
+# unused: a call through a `dyn` leaves the trait's member in the object as an undefined symbol that nothing uses, and
+# cyrld refused it: "unresolved reference to 'dyn Show.sh'".
 #
 # THE FIX. `dce_scan_fn` (programs/cyrld.cyr) follows `lea r, [rip + d]` too. EMITELF_OBJ (src/backend/x86/fixup.cyr) gives a
-# fn the compiler made for one unit a LOCAL symbol (`_fxo_own`), in front of the GLOBAL ones (`_fxo_order`).
+# fn the compiler made for one unit a LOCAL symbol (`_fxo_own`), in front of the GLOBAL ones (`_fxo_order`). `merge_symbols`
+# (programs/cyrld.cyr) asks for a definition only of a name that a relocation uses (`sym_used`).
 #
 # ROWS. Each program is compiled as modules, linked in the orders given, and run; its exit code is the one the sources
 # give as one unit, which is compiled and run beside it. `table` reads an object's symbols, and has GNU ld take two of them.
@@ -26,6 +29,8 @@
 # mutant: call_by_old_index src/backend/x86/fixup.cyr EMITELF_OBJ "            var sym_idx = L64(symix + idx * 8);         # function symbol index\n" => "            var sym_idx = fsym0 + idx;\n" -> "names: the filed programs"
 # mutant: address_by_old_index src/backend/x86/fixup.cyr EMITELF_OBJ "            var sym_idx = L64(symix + idx * 8);\n" => "            var sym_idx = fsym0 + idx;\n" -> "names: the filed programs"
 # mutant: count_of_a_byte src/backend/x86/fixup.cyr EMITELF_OBJ "store8(O + op + 1, (first_global >> 8) & 0xFF);" => "store8(O + op + 1, 0);" -> "table: 300 closures"
+# mutant: unused_wanted programs/cyrld.cyr merge_symbols "if (sym_used(mi, si) == 0) { skip_gsym = 1; }" => "" -> "unused: a call through a dyn"
+# mutant: used_not_wanted programs/cyrld.cyr sym_used "== si) { return 1; }" => "== si) { return 0; }" -> "unused: a call of a fn"
 # CHANGELOG [6.8.5]
 #
 # Exit 77 = no binutils, named: the other rows are green then.
@@ -230,6 +235,24 @@ syscall(60, b_go() * 10 + a_go());
 EOS
 both "names: a derived codec each" 65 b a
 unit "names: a derived codec each" 65 a b
+
+# --- unused: an undefined name is missing when something uses it
+cat > "$T/a.cyr" <<'EOS'
+object;
+trait Show { fn sh(self): i64; }
+struct P { a; b; }
+impl Show for P { fn sh(self): i64 { return self.a * 10 + self.b; } }
+fn shown(d: dyn Show): i64 { return d.sh(); }
+fn go(): i64 { var p = P { 4, 2 }; return shown(&p); }
+syscall(60, go());
+EOS
+row "unused: a call through a dyn" 42 a
+unit "unused: a call through a dyn" 42 a
+printf 'object;\nfn f(): i64 { return nobody(1); }\nsyscall(60, f());\n' > "$T/a.cyr"
+rc=0; "$CC" < "$T/a.cyr" > "$T/a.o" 2> "$T/err" || rc=$?
+[ "$rc" -ne 0 ] || "$T/cyrld" -o "$T/exe" "$T/a.o" > "$T/plan" 2> "$T/err" || rc=$?
+if [ "$rc" -eq 1 ] && [ "$(head -1 "$T/err")" = "error: unresolved reference to 'nobody'" ]; then ok "unused: a call of a fn no module has is still refused"
+else bad "unused: a call of a fn no module has: rc $rc: $(head -1 "$T/err")"; fi
 
 # --- table: every LOCAL symbol before the first GLOBAL one, whose index the header has; and another linker
 CANT=""
