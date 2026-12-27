@@ -53,7 +53,8 @@
 # recorded; the fold left where the later table put it; the stdlib's second file dropped from the includes with the
 # dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again; axis 8's
 # note not said, or said of the same bytes; its stdlib file left ahead of the leaves it needs; its include lost when a
-# leaf brings it on another target only.
+# leaf brings it on another target only; the same for a fold over a profile, or a refused bundle; a fold listed that a
+# listed leaf includes, which takes it out of the place that leaf needs it in.
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored();" => "" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
@@ -63,7 +64,11 @@
 # mutant: replaced_unsaid cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_say_replaced(r);\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
 # mutant: same_bytes_said cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (cr == 0) { _dep_vend_over(dst_full); }" => "_dep_vend_over(dst_full);" -> "a pinned bundle, with the stdlib's own bytes"
 # mutant: replaced_in_place cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_incs_settle(_dep_includes, dst, 0, _dep_find_stdlib_dir());\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
-# mutant: entry_lost cbt/deps/stdlib.cyr _dep_incs_settle "if (_dep_vec_index(v, dst, at) < 0) { vec_push(rest, dst); }" => "" -> "a pinned bundle, a later leaf includes the fold on another target"
+# mutant: entry_lost cbt/deps/stdlib.cyr _dep_incs_settle "        _dep_list_leaf(root, _dep_lib_dst_stem(dst));\n" => "" -> "a pinned bundle, a later leaf includes the fold on another target"
+# mutant: fold_unlisted cbt/deps/stdlib.cyr _dep_keep_fold_over_profile "{ _dep_list_leaf(root, owner); }" => "{ prof = prof; }" -> "table order, a leaf that includes the fold on another target, the profile's table last"
+# mutant: always_listed cbt/deps/stdlib.cyr _dep_list_leaf "if (_dep_leaf_reached(root, leaf) == 0) {" => "if (0 == 0) {" -> "table order, an earlier .deps brings a leaf that includes the fold"
+# mutant: if_unread cbt/deps/stdlib.cyr _dep_leaf_reached "_dep_inc_names(b, n, 0)" => "_dep_inc_names(b, n, 1)" -> "table order, a leaf that includes the fold on another target, the profile's table last"
+# mutant: refused_unlisted cbt/deps/named.cyr _process_named_deps "_dep_list_leaf(_dep_find_stdlib_dir(), _cl_stem);" => "" -> "a pinned bundle, an earlier leaf includes the fold on another target"
 # mutant: one_pass cbt/deps/stdlib.cyr _dep_judge_vendored "        i = 0;\n" => "        i = i - 1;\n" -> "table order, the file that stands in for a later module includes the fold"
 # Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage).
 # PREMISE (6.7.21, test-suite pass B): axis 2's program exits 42 on the fold's sha256_bsig0 (it
@@ -246,13 +251,13 @@ OH=$(run5 build src/main.cyr "$C5/app") && bad "a program that calls bayan_pdf_n
 
 # ── axis 7 (6.8.5): the ORDER of the tables does not decide ─────────────────────────────────────────
 # Three leaves of this home's own, so that each row controls what they hold: `zfold` (the fold; its pick takes three)
-# needs `zneed` ahead of it, and `ztop` includes both. The dep `zfold` ships thin copies whose pick takes two; `mid`
+# needs `zneed` ahead of it, and `ztop` includes both and uses the fold's enum itself. The dep `zfold` ships thin copies whose pick takes two; `mid`
 # needs an enum value of the package AHEAD of itself, as it had it from the thin copy; `user` calls the fold and says so
 # in its .deps. Exit 42 = the fold's pick (40) and mid's enum (2).
 HL="$W/home/versions/$VER/lib"
 printf 'enum ZN { ZN_ONE = 1 }\n' > "$HL/zneed.cyr"
 printf 'enum ZF { ZF_ONE = ZN_ONE }\nfn zfold_pick(c, a, b): i64 { if (c == 1) { return a; } return b; }\n' > "$HL/zfold.cyr"
-printf 'include "lib/zneed.cyr"\ninclude "lib/zfold.cyr"\nfn ztop_id(x): i64 { return x; }\n' > "$HL/ztop.cyr"
+printf 'include "lib/zneed.cyr"\ninclude "lib/zfold.cyr"\nenum ZT { ZT_ONE = ZF_ONE }\nfn ztop_id(x): i64 { return x; }\n' > "$HL/ztop.cyr"
 printf '# a leaf of its own, spelled like a piece of zfold\n' > "$HL/zfold_piece.cyr"
 A7="$W/a7"
 pkg7() { mkdir -p "$A7/$1/dist" "$A7/$1/src"; printf '[package]\nname = "%s"\nversion = "1.0.0"\n' "$1" > "$A7/$1/cyrius.cyml"; }
@@ -306,7 +311,9 @@ cons7 "$MINI$NL$USER$NL$MID"; judge7 "the profile's table first, the dep that ne
 cons7 "$(tab7 outer 'modules = ["dist/outer.cyr"]')"; judge7 "the same tables in a dependency's manifest" 1
 cons7 "$MINI$NL$MID$NL$(tab7 bare 'modules = ["dist/bare.cyr"]
 requires = ["zneed", "zfold"]')"; judge7 "a later \`requires\` brings the fold" 1
-cons7 "$MINI$NL$MID$NL$(tab7 toper 'modules = ["dist/toper.cyr"]')"; judge7 "a later .deps brings a leaf that includes the fold" 1
+TOPER=$(tab7 toper 'modules = ["dist/toper.cyr"]')
+cons7 "$MINI$NL$MID$NL$TOPER"; judge7 "a later .deps brings a leaf that includes the fold" 1
+cons7 "$TOPER$NL$MINI$NL$MID"; judge7 "an earlier .deps brings a leaf that includes the fold" 1
 cons7 "$(tab7 zfold 'modules = ["dist/zfold-same.cyr"]')$NL$MID$NL$USER"; judge7 "a profile with the fold's own signature" 1
 cons7 "$(tab7 zfold 'modular = ["mini"]')$NL$MID$NL$USER"; judge7 "a \`modular\` profile" 1
 cons7 "$(tab7 zfold 'modules = ["dist/zfold-mini.cyr", "src/piece.cyr"]')$NL$MID$NL$USER"; judge7 "two modules of the package" 2
@@ -316,6 +323,12 @@ run7 deps > /dev/null; cp "$A7/zfold/dist/zfold-mini.cyr" "$C7/lib/zfold-mini.cy
 { echo "$(sha256sum "$C7/lib/zfold-mini.cyr" | cut -d' ' -f1)  lib/zfold-mini.cyr"; cat "$C7/cyrius.lock"; } > "$W/lock7b" && cp "$W/lock7b" "$C7/cyrius.lock"
 [ "$(lock7)" = 2 ] || bad "table order, premise: the lock with both copies holds $(lock7) zfold lines"
 judge7 "a lib/ and a lock that held both copies" 1
+# a leaf that includes the fold on ANOTHER target only: the fold is the package on this one too, in both orders
+printf 'include "lib/zneed.cyr"\n#ifdef CYRIUS_TARGET_CX\ninclude "lib/zfold.cyr"\n#endif\nfn zcx_id(x): i64 { return x; }\n' > "$HL/zcx.cyr"
+pkg7 cxer; cp "$A7/user/dist/user.cyr" "$A7/cxer/dist/cxer.cyr"; printf 'zcx\n' > "$A7/cxer/dist/cxer.deps"
+CXER=$(tab7 cxer 'modules = ["dist/cxer.cyr"]')
+cons7 "$CXER$NL$MINI$NL$MID"; judge7 "a leaf that includes the fold on another target, the profile's table last" 1
+cons7 "$MINI$NL$MID$NL$CXER"; judge7 "a leaf that includes the fold on another target, the profile's table first" 1
 # the stdlib's file brought in for one module (lib/zpair-two.cyr) includes the fold of another, judged before it, and
 # needs the leaves of the later table ahead of itself: it does not take the place its dep's copy had
 printf 'fn zpair_id(x): i64 { return x; }\n' > "$HL/zpair.cyr"
@@ -394,10 +407,9 @@ full8() {
 }
 FULL=$(tab7 zfold 'modules = ["dist/zfold.cyr"]')
 cons7 "$FULL$NL$MID$NL$USER"; full8 "a later .deps brings the fold: replaced, and said" 1 42 zfold dist/zfold.cyr
-cons7 "$FULL$NL$MID$NL$(tab7 toper 'modules = ["dist/toper.cyr"]')"; full8 "a later leaf includes the fold: replaced, and said" 1 42 zfold dist/zfold.cyr
-printf 'include "lib/zneed.cyr"\n#ifdef CYRIUS_TARGET_CX\ninclude "lib/zfold.cyr"\n#endif\nfn zcx_id(x): i64 { return x; }\n' > "$HL/zcx.cyr"
-pkg7 cxer; cp "$A7/user/dist/user.cyr" "$A7/cxer/dist/cxer.cyr"; printf 'zcx\n' > "$A7/cxer/dist/cxer.deps"
-cons7 "$FULL$NL$MID$NL$(tab7 cxer 'modules = ["dist/cxer.cyr"]')"; full8 "a later leaf includes the fold on another target: replaced, said, and in the build" 1 42 zfold dist/zfold.cyr
+cons7 "$FULL$NL$MID$NL$TOPER"; full8 "a later leaf includes the fold: replaced, and said" 1 42 zfold dist/zfold.cyr
+cons7 "$FULL$NL$MID$NL$CXER"; full8 "a later leaf includes the fold on another target: replaced, said, and in the build" 1 42 zfold dist/zfold.cyr
+cons7 "$CXER$NL$FULL$NL$MID"; full8 "an earlier leaf includes the fold on another target: refused, and in the build" 0 42 zfold
 cons7 "$(tab7 zfold 'modules = ["src/zfold.cyr"]')$NL$MID$NL$USER"; sed -i 's/, "zfold"//' "$C7/cyrius.cyml"
 sed -i 's/"syscalls"/"syscalls", "zneed"/' "$C7/cyrius.cyml"; full8 "with the stdlib's own bytes: nothing said" 0 42 zfold
 printf 'zfold_piece\n' > "$A7/bare/dist/bare.deps"; printf 'fn bare_id(x): i64 { return x; }\n' > "$A7/bare/dist/bare.cyr"

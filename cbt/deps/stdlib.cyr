@@ -338,6 +338,49 @@ fn _dep_fold_for(dep, stem, root, leaves): i64 {
     return dep;
 }
 
+# 1 when the compile has stdlib leaf `leaf` whatever its target: a listed include is it, or includes it, or includes what
+# does, never under an `#if`. The production list counts while the test scope's is filled (`_dep_incs_under`).
+var _dep_incs_under = 0;
+
+fn _dep_leaf_reached(root, leaf): i64 {
+    var q = vec_new();
+    var i = 0;
+    while (i < vec_len(_dep_includes)) { vec_push(q, _dep_lib_dst_stem(vec_get(_dep_includes, i))); i = i + 1; }
+    i = 0;
+    while (_dep_incs_under != 0 && i < vec_len(_dep_incs_under)) {
+        vec_push(q, _dep_lib_dst_stem(vec_get(_dep_incs_under, i)));
+        i = i + 1;
+    }
+    var done = vec_new();
+    i = 0;
+    while (i < vec_len(q)) {
+        var nm = vec_get(q, i);
+        i = i + 1;
+        if (nm == 0) { continue; }
+        if (streq(nm, leaf) == 1) { return 1; }
+        if (_dep_list_has(done, nm) == 1) { continue; }
+        vec_push(done, nm);
+        var fp = _cyr_path(root, nm);
+        if (file_exists(fp) == 0) { continue; }
+        var n = 0;
+        var b = file_read_whole(fp, &n);
+        if (b == 0) { continue; }
+        var incs = _dep_inc_names(b, n, 0);
+        var k = 0;
+        while (k < vec_len(incs)) { vec_push(q, vec_get(incs, k)); k = k + 1; }
+    }
+    return 0;
+}
+
+# List leaf `leaf`, which this resolve copied, unless the compile has it already. The leaf that brought it may include it
+# on another target only, and a module it stands in for left nothing here. Listed beside a leaf that does include it, it
+# would leave its place INSIDE that leaf, ahead of what uses it there: a listed include is the one that counts.
+# CHANGELOG [6.8.5]
+fn _dep_list_leaf(root, leaf): i64 {
+    if (_dep_leaf_reached(root, leaf) == 0) { _dep_push_include_once(leaf); }
+    return 0;
+}
+
 fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     var stem = _dep_lib_dst_stem(dst);
     if (stem == 0) { return 0; }
@@ -361,9 +404,8 @@ fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
             sys_unlink(wdst);
         }
     }
-    if (prof != 0) {
-        if (_dep_copy_stdlib_recursive(root, prof, 1) == 1) { return 0 - 1; }
-    }
+    if (_dep_stdlib_seen_has(owner) == 1) { _dep_list_leaf(root, owner); }
+    elif (_dep_copy_stdlib_recursive(root, owner, 1) == 1) { return 0 - 1; }
     _dep_note_nd_leaf(owner);
     if (_dep_nd_stood_in != 0) { vec_push(_dep_nd_stood_in, dep); }   # distlib's exclude set asks it
     _ew("note: [deps.");
@@ -409,7 +451,7 @@ fn _dep_vend_add(dep, dst, wdst, mod_path): i64 {
     return 0;
 }
 
-# A stdlib leaf was just written, with other bytes than were there, to `dst`: a dep's module that had the name is marked.
+# A stdlib leaf was just written over other bytes at `dst`: a dep's module that had the name is marked.
 fn _dep_vend_over(dst): i64 {
     if (_dep_vend == 0) { return 0; }
     var i = 0;
@@ -422,8 +464,8 @@ fn _dep_vend_over(dst): i64 {
 }
 
 # A module a table pins whole (dist/ct.cyr) goes to the name of the leaf, and the stdlib's file wins there in every
-# order: `_dep_refuse_stdlib_clobber` warns when the leaf came first, this when it came later. The stdlib's file replaced
-# the pinned one with no word through 6.8.4. CHANGELOG [6.8.5]
+# order: `_dep_refuse_stdlib_clobber` warns when the leaf came first, this when it came later. The stdlib's file
+# replaced the pinned one with no word through 6.8.4. CHANGELOG [6.8.5]
 fn _dep_say_replaced(r): i64 {
     var stem = _dep_lib_dst_stem(load64(r + _VD_DST));
     _ew("note: [deps.");
@@ -473,20 +515,20 @@ fn _dep_inc_is_std(inc, root): i64 {
 }
 
 # The include list `v` once `dst`, a dep's module in it, has given way to the stdlib. `gone` 1: the entry goes; else
-# lib/<file> is the stdlib's own now, and stands where a leaf's entry for it does, or behind the stdlib's files when it
-# has none (the `include` in one of them brought it, on this target or another). The fold came in
+# lib/<file> is the stdlib's own now, and the dep's entry goes for a leaf's: the one it has, or one behind the stdlib's
+# files when no leaf listed there includes it (`_dep_list_leaf`). The fold came in
 # behind the modules listed since, and one of them may need it ahead of itself (an enum value in a const context), as it
 # had the profile: from `dst`'s place on, the stdlib's files go first, both halves in their own order. The stdlib needs
 # nothing from the rest, so that breaks no order. CHANGELOG [6.8.5]
 fn _dep_incs_settle(v, dst, gone, root): i64 {
     var at = _dep_vec_index(v, dst, 0);
     if (at < 0) { return 0; }
-    var rest = vec_new();
     if (gone == 1) { _dep_vec_drop(v, dst); }
     else {
         vec_remove(v, at);
-        if (_dep_vec_index(v, dst, at) < 0) { vec_push(rest, dst); }
+        _dep_list_leaf(root, _dep_lib_dst_stem(dst));
     }
+    var rest = vec_new();
     var tail = vec_new();
     while (vec_len(v) > at) { vec_push(tail, vec_pop(v)); }
     var i = vec_len(tail) - 1;
@@ -709,8 +751,12 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
 # includes: the resolver's transitive walk above and distlib's named-dep closure
 # (`_distlib_nd_closure`, cbt/commands/distlib/verify.cyr) both read it, so the closure distlib credits to a
 # named dep is the one `cyrius deps` vendors for it. CHANGELOG [6.7.12]
-fn _dep_stdlib_inc_names(fbuf, nread): i64 {
+fn _dep_stdlib_inc_names(fbuf, nread): i64 { return _dep_inc_names(fbuf, nread, 1); }
+
+# ... and with `cond` 0 only those under no `#if` (`#ifdef`, `#ifndef`, `#ifplat`): what every target's compile takes in.
+fn _dep_inc_names(fbuf, nread, cond): i64 {
     var out = vec_new();
+    var deep = 0;
     var pos = 0;
     while (pos < nread) {
         var ls = pos;
@@ -724,8 +770,10 @@ fn _dep_stdlib_inc_names(fbuf, nread): i64 {
             if (lc != 32 && lc != 9) { break; }
             lp = lp + 1;
         }
+        if (cond == 0 && le - lp >= 3 && memeq(fbuf + lp, "#if", 3) == 1) { deep = deep + 1; }
+        if (cond == 0 && le - lp >= 4 && memeq(fbuf + lp, "#end", 4) == 1) { deep = deep - 1; }
         # Comment line — skip
-        if (lp < le && load8(fbuf + lp) != 35 && le - lp >= 13) {
+        if (lp < le && load8(fbuf + lp) != 35 && le - lp >= 13 && deep <= 0) {
             # Match `include "lib/`
             if (memeq(fbuf + lp, "include \"lib/", 13) == 1) {
                 var name_start = lp + 13;

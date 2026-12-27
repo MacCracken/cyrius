@@ -102,6 +102,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
     var _cs = _dep_lib_dst_stem(dst_full);
     if (_cs != 0 && _dep_stdlib_seen_has(_cs) == 1) {
         _dep_refuse_stdlib_clobber(_cs, src, dst_full);
+        _dep_list_leaf(_dep_find_stdlib_dir(), _cs);
         vec_push(_dep_nd_modules, dst_full);
         return errs;
     }
