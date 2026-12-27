@@ -32,29 +32,28 @@
 # mutant: subdirectory_is_one src/frontend/lex/filemap.cyr _fm_libpath "{ d = i; }" => "{ if (d == 0) { d = i; } }" -> "M lib/sub"
 # mutant: one_file_for_all src/frontend/parse/types/own_cstring.cyr _csn_means "if (_fm_file(S, GTLINE(S, k)) == f) {" => "if (f > 0) {" -> "M declared"
 # mutant: field_unread src/frontend/parse/types/own_cstring.cyr _csn_typed "    if (_csn_dot(S, v, k + 1, w) == 1) { return 1; }" => "" -> "M field ["
-# mutant: pointer_unread src/frontend/parse/types/own_cstring.cyr _csn_stars "    while (k > 0) { if (TOKTYP(S, k) != 8) { break; } k = k - 1; }" => "" -> "M pointer ["
-# mutant: declaration_unread src/frontend/parse/types/own_cstring.cyr _csn_sign "    if (p == 40 || p == 101 || p == 60) { return 1; }" => "" -> "M declared"
+# mutant: pointer_unread src/frontend/parse/types/own_cstring.cyr _csn_stars "    while (k > 0) { if (TOKTYP(S, k) != 8) { break; } k = k - 1; }" => "" -> "M pointer in parentheses"
+# mutant: declaration_unread src/frontend/parse/types/own_cstring.cyr _csn_sign "    if (p == 40 || p == 101 || p == 60) { return 1; }" => "" -> "M declared, an enum of a union"
 # mutant: literal_unread src/frontend/parse/types/own_cstring.cyr _csn_sign "    if (nx == 13) { if (p != 75) { return 1; } }" => "" -> "M literal ["
 # mutant: subject_is_a_literal src/frontend/parse/types/own_cstring.cyr _csn_sign "if (p != 75) { return 1; }" => "return 1;" -> "M a subject of the name"
-# mutant: lists_are_no_types src/frontend/parse/types/own_cstring.cyr _csn_sign "p != 28 && p != 31) { return 4; }" => "p != 28) { return 4; }" -> "M the second type in a list"
-# mutant: names_in_lists src/frontend/parse/types/own_cstring.cyr _csn_sign "    if (nx == 49 || nx == 4 || nx == 10) { return 4; }" => "" -> "M parameter's name"
-# mutant: names_of_parameters src/frontend/parse/types/own_cstring.cyr _csn_sign "    if (_csn_fname(S, _csn_open(S, k)) > 0) { return 4; }" => "" -> "M parameter's name"
+# mutant: names_in_lists src/frontend/parse/types/own_cstring.cyr _csn_sign "    if (nx == 49 || nx == 4 || nx == 10) { return 4; }" => "" -> "M named elsewhere"
+# mutant: names_of_parameters src/frontend/parse/types/own_cstring.cyr _csn_sign "    if (_csn_fname(S, _csn_open(S, k)) > 0) { return 4; }" => "" -> "M a parameter called by the name"
 # mutant: offsetof_unread src/frontend/parse/types/own_cstring.cyr _csn_sign "        if (_csn_of(S, j, 0x666F74657366666F) == 1) { return 1; }" => "" -> "M offsetof"
 # mutant: type_argument_unread src/frontend/parse/types/own_cstring.cyr _csn_sign "{ return _csn_targ(S, k); }" => "{ return 0; }" -> "M type argument ["
 # mutant: names_renamed src/frontend/parse/types/own_cstring.cyr _csn_str "if (st == 2) { return 1; }" => "if (st >= 2) { return 1; }" -> "M fn ["
 # mutant: name_shows_the_string src/frontend/parse/types/own_cstring.cyr _csn_str "    if ((st & 2) == 0) { return 0; }" => "    if (st == 0) { return 0; }" -> "M a name alone"
 # mutant: all_the_string src/frontend/parse/types/own_cstring.cyr _csn_str "    if ((st & 2) == 0) { return 0; }" => "    if (st == 0) { return 1; }" -> "M sizeof alone"
 # mutant: beside_a_name_annotation src/frontend/parse/types/own_cstring.cyr _csn_str "    if (p == 49) { return 1; }" => "" -> "M a variable of the name"
-# mutant: beside_a_name_list src/frontend/parse/types/own_cstring.cyr _csn_str "    if (TOKTYP(S, j - 1) == 49) { return 1; }" => "" -> "M the types beside a name"
+# mutant: beside_a_name_list src/frontend/parse/types/own_cstring.cyr _csn_str "    if (TOKTYP(S, j - 1) == 49) { return 1; }" => "" -> "M a slice beside a name"
 # mutant: beside_a_name_payload src/frontend/parse/types/own_cstring.cyr _csn_str "_csn_variant(S, j) > 0 || " => "" -> "M the types beside a name"
 # mutant: beside_a_name_sizeof src/frontend/parse/types/own_cstring.cyr _csn_str " || _csn_of(S, j, 0x0000666F657A6973) == 1" => "" -> "M the types beside a name"
 # mutant: arm_read src/frontend/parse/types/own_cstring.cyr _csn_typed "    if (TOKVAL(S, v) == _em_nm(S)) { return 0; }" => "" -> "M enum's payload ["
 # mutant: constructor_read src/frontend/parse/types/own_cstring.cyr _csn_typed "    if (TOKVAL(S, v) == _eu_np - 1) { return 0; }" => "" -> "M payload no file makes"
 # mutant: pointer_by_value src/frontend/parse/types/own_cstring.cyr _csn_typed "    if (TOKTYP(S, k - 1) == 8) { return 0; }" => "" -> "M pointer taken"
 # mutant: variable_literal_unread src/frontend/parse/types/own_cstring.cyr _csn_typed "    return _csn_lit(S, k + 1);" => "    return 0;" -> "M a literal in a variable"
-# mutant: variable_to_the_semicolon src/frontend/parse/types/own_cstring.cyr _csn_place "    if (TOKTYP(S, o) == 10) { return 1; }" => "    if (1 == 1) { return 1; }" -> "S "
-# mutant: past_the_fn src/frontend/parse/types/own_cstring.cyr _csn_dot "if (d < w) { return 0; } }\n        elif (t == 5)" => "if (d < 0) { return 0; } }\n        elif (t == 5)" -> "M next fn"
-# mutant: past_the_member src/frontend/parse/types/own_cstring.cyr _csn_dot "        elif (t == 5) { if (d < w) { return 0; } }\n" => "" -> "M member"
+# mutant: field_is_a_parameter src/frontend/parse/types/own_cstring.cyr _csn_place "    if (TOKTYP(S, o) == 10) { return 1; }" => "    if (1 == 1) { return 1; }" -> "M field alone"
+# mutant: past_the_fn src/frontend/parse/types/own_cstring.cyr _csn_dot "if (d < w) { return 0; } }\n        elif (t == 5)" => "if (d < 0) { return 0; } }\n        elif (t == 5)" -> "M a global of a parameter's name"
+# mutant: past_the_member src/frontend/parse/types/own_cstring.cyr _csn_dot "        elif (t == 5) { if (d < w) { return 0; } }\n" => "" -> "M a global of a member's name"
 # mutant: global_shadow_unread src/frontend/parse/types/own_cstring.cyr _csn_dot "        elif (t == 32) { if (_csn_has(S, k, nm) == 1) { k = _tok_skip_block(S, k, n); } }\n" => "" -> "M a global shadowed"
 # mutant: shadow_initializer_unread src/frontend/parse/types/own_cstring.cyr _csn_dot "if (_csn_read(S, k) == 1) { return 1; } } }" => "} }" -> "M read by the shadow's initializer"
 # mutant: field_name_is_the_variable src/frontend/parse/types/own_cstring.cyr _csn_read "    if (TOKTYP(S, i - 1) == 41) { return 0; }" => "" -> "M a field of a parameter's name"
@@ -362,6 +361,7 @@ take() {
 }
 take lib/syscalls.cyr
 take lib/string.cyr
+take lib/slice.cyr
 # tree <row> <where the file stands> <how the program names it> <exit code>: $T/mine is the file, $T/prog the program
 # below its includes; a line of $T/prog that starts with `INCLUDE` is the include
 tree() {
@@ -471,6 +471,14 @@ fn main(): i64 { var s = Qstring { 1, 39, 3 }; return mf(s) + strlen("abc"); }
 syscall(60, main());
 EOF
 tree "declared" lib/mine.cyr lib/mine.cyr 42
+printf 'enum Qstring: union { V(i64); N(); }\nfn vv(s: Qstring): i64 { match (s) { V(x) => { return x; } N() => { return 1; } } return 0; }\n' > "$T/mine"
+cat > "$T/prog" <<'EOF'
+include "lib/syscalls.cyr"
+INCLUDE
+fn main(): i64 { var e: Qstring = V(42); return vv(e); }
+syscall(60, main());
+EOF
+tree "declared, an enum of a union" lib/mine.cyr lib/mine.cyr 42
 # ... beside a file that means the string: each its own
 echo 'fn mf(s: Qstring): i64 { return s.b; }' > "$T/mine"
 cat > "$T/prog" <<'EOF'
@@ -521,12 +529,26 @@ fn main(): i64 { var r = Rn { 1, 2 }; r.cstring = 40; rn(&r, 2); return r.n + r.
 syscall(60, main());
 EOF
 none "field's name" 42
-printf '%s\nfn nx(n, cstring: i64 = 2): i64 { return n * 2; }\nfn ny(cstring, s: cstring): i64 { return cstring - ln(s); }\n' "$WORD" > "$T/p/w/lib/mine.cyr"
+printf '%s\nfn nx(n, cstring: i64 = 2): i64 { return n * 2; }\n' "$WORD" > "$T/p/w/lib/mine.cyr"
 rest <<'EOF'
-fn main(): i64 { return nx(1) + nx(20, cstring: 30) + ny(cstring: 3, s: "abc"); }
+fn main(): i64 { return nx(1) + nx(20, cstring: 30); }
 syscall(60, main());
 EOF
 none "parameter's name" 42
+printf '%s\nfn ny(cstring, s: cstring): i64 { return ln(cstring) + ln(s) + 36; }\n' "$WORD" > "$T/p/w/lib/mine.cyr"
+rest <<'EOF'
+fn main(): i64 { return ny(cstring: "abc", s: "abc"); }
+syscall(60, main());
+EOF
+none "a parameter called by the name" 42
+printf '%s\nfn zz(): i64 { return ln("abc") + take(cstring: 37) + ln(cstring("ab")); }\n' "$WORD" > "$T/p/w/lib/mine.cyr"
+rest <<'EOF'
+fn take(cstring): i64 { return cstring; }
+fn cstring(p): i64 { return p; }
+fn main(): i64 { return zz(); }
+syscall(60, main());
+EOF
+none "named elsewhere" 42
 # An inline enum above the program's type, whose payload the parser reads as the string there
 printf 'enum ZE: union { V(cstring); N(); }\nfn zz(): i64 { return sizeof(ZE); }\n' > "$T/p/w/lib/mine.cyr"
 rest <<'EOF'
@@ -549,7 +571,9 @@ a parameter of the name before one~fn zf(cstring, s: cstring): i64 { return ln(c
 a field of the name~struct ZR { cstring; n; }|fn zz(): i64 { var r = ZR { "abc", 3 }; return ln(r.cstring); }
 a fn of the name~fn cstring(s: cstring): cstring { return s; }|fn zz(): i64 { return ln(cstring("abc")); }
 a subject of the name~enum ZC { RR; GG; }|fn zm(cstring): i64 { match cstring { RR => { return 1; } GG => { return 2; } } return 3; }|fn zz(): i64 { return ln("a") + zm(GG); }
-the second type in a list~fn two(): (i64, cstring) { return (1, "abc"); }|fn zz(): i64 { var a, b = two(); return ln(b); }
+a slice beside a name~include "lib/slice.cyr"|fn zz(): i64 { var cstring = "a"; var ar: i64[2]; store64(&ar, cstring); store64(&ar + 8, "abc"); var sl: [cstring] = 0; slice_set(&sl, &ar, 2); return ln(sl[1]); }
+a global of a parameter's name~struct ZL { len: i64; }|var s: ZL = ZL { 1 };|fn zf(s: cstring): i64 { return ln(s); }|fn zz(): i64 { return zf("ab") + s.len; }
+a global of a member's name~struct ZL { len: i64; }|var s: ZL = ZL { 1 };|trait Tk { fn take(self, s: cstring): i64; fn also(self): i64 { return s.len; } }|fn zz(): i64 { return ln("ab") + s.len; }
 the types beside a name~enum ZE: union { V(cstring); N(); }|struct ZR { cstring; p: *cstring; }|fn two(): (cstring, i64) { return ("abc", 1); }|fn zz(): i64 { var e: ZE = V("abc"); var a, b = two(); match (e) { V(q) => { return ln(q) + ln(a) + sizeof(cstring) + sizeof(ZR) - 27; } N() => { return 1; } } return 0; }
 shadowed in a block~struct ZL { len: i64; }|fn zf(s: cstring): i64 { { var s = ZL { 3 }; return s.len; } }|fn zz(): i64 { return zf("abcd"); }
 shadowed in a loop~struct ZL { len: i64; }|fn zf(s: cstring): i64 { var r = 0; for (var s = ZL { 2 }; r < 3; r = r + 1) { r = s.len; } return r; }|fn zz(): i64 { return zf("abcd"); }
@@ -629,7 +653,7 @@ syscall(60, main());
 EOF
 printf 'enum ZP: union { P(Qstring); O(); }\nfn mk(): Qstring { return mq(); }\nfn zv(q: Qstring): i64 { return 1; }\n' > "$T/mine"
 tree "read by the program" lib/mine.cyr lib/mine.cyr 42
-[ "$nrow" -ge 49 ] || bad "M: $nrow rows of the tables were read (floor 49)"
+[ "$nrow" -ge 51 ] || bad "M: $nrow rows of the tables were read (floor 51)"
 # A literal in a list is the struct's: refused in the other name's words
 printf 'fn zv(q: Qstring): i64 { return 1; }\nstruct ZW { n; q: Qstring; }\nfn zz(): i64 { var r = ZW { 4, Qstring { 1, 2, 3 } }; return r.n; }\n' > "$T/mine"
 for nm in cstring cstrinx; do
