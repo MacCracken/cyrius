@@ -85,6 +85,15 @@
 #   m11 the walk's-first-token rule dropped         -> RED P4, every leg (3)
 #   m12 the parameter shadow kept after the literal -> RED KP10 (102) KP11 (233: the global m), every leg (6)
 #   real tree                                       -> GREEN (168: 51 rows and 5 repros per leg)
+#
+# 6.8.5 — A STATIC ARRAY A CLOSURE DECLARES OVER A NAME IT CAPTURED IS THE ARRAY. An array over the frame's budget gets static
+# storage, a global of its scope, and a read asks for a capture before a global: `|n| { var y = s; if (n) { var s[200000];
+# .. } }` with an enclosing `s` wrote through `&s` past the captured word in the closure's environment, and `s[0]` of a typed
+# one was refused. `_fs_push` hides the capture until the array's block closes, as it hides a local. S1 - S5: typed and bare,
+# the captured name read before and after, one array inside another, in a closure in a closure, a for step.
+# mutant: capture_not_hidden src/frontend/parse/state.cyr _fs_push "    _fs_hide_cap(S, noff);" => "    S64(&_fs_hidcp + _fs_n * 8, 0);" -> "row S1:"
+# mutant: capture_not_back src/frontend/parse/state.cyr _fs_kill "    if (_ch > 0) { _fs_unhide_cap(S, _ch - 1); }" => "" -> "row S2:"
+# mutant: inner_array_unhides src/frontend/parse/state.cyr _fs_hide_cap "                S64(_cl_snap + i * 8, 0 - 2 - sn);\n                S64(&_fs_hidcp + _fs_n * 8, noff + 1);\n            } }" => "                S64(_cl_snap + i * 8, 0 - 2 - sn);\n            } }\n        S64(&_fs_hidcp + _fs_n * 8, noff + 1);" -> "row S3:"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -168,6 +177,11 @@ KP7|r|2|fn f(): i64 { var m = 5; var cl = |n| { var t = || m + 1; return fncall0
 KP8|a|13|var m = 100;\nfn f(): i64 { alloc_init(); var m = 5; var cl = |n| { var g = |k| m + k; var h = |m| m * 2; return fncall1(g, n) + fncall1(h, n) + m; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 KP9|x|a closure's parameters are untyped|fn f(): i64 { var m = 5; var cl = |n| { var g = |m: i64| m + 1; return fncall1(g, n); }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 KP10|a|7|var m = 100;\nfn f(): i64 { alloc_init(); var m = 5; var cl = |n| { var h = |m| { return m * 2; }; return fncall1(h, n) + m; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
+S1|a|134|fn f(): i64 { alloc_init(); var s = 1; var cl = |n| { var y = s; if (n > 0) { var s: i64[30000]; s[0] = 3; s[29999] = 4; y = y * 100 + s[0] * 10 + s[29999]; } return y; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
+S2|a|39|fn f(): i64 { alloc_init(); var s = 5; var cl = |n| { var y = s; if (n > 0) { var s[200000]; store64(&s, 3); store64(&s + 199992, 4); y = y + load64(&s) * 5 + load64(&s + 199992); } return y + s * 3; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
+S3|a|98|var s = 70;\nfn f(): i64 { alloc_init(); var s = 1; var cl = |n| { var y = s; if (n > 0) { var s: i64[30000]; s[2] = 8; if (n > 0) { var s: i64[40000]; s[2] = 9; y = y * s[2]; } y = y * 10 + s[2]; } return y; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
+S4|a|13|fn f(): i64 { alloc_init(); var s = 5; var cl = |n| { var y = s; if (n > 0) { var s: i64[30000]; s[2] = 7; var h = |q| { return s[2] + q; }; y = y + fncall1(h, n); } return y; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
+S5|a|11|fn f(): i64 { alloc_init(); var s = 5; var cl = |n| { var y = s; if (n > 0) { var s: i64[30000]; for (var i = 0; i < 3; s[0] += 2) { i += 1; } y = y + s[0]; } return y; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 KP11|a|51|var m = 100;\nfn f(): i64 { alloc_init(); var m = 5; var cl = |n| fncall2(|m, k| m * 10 + k, m, n); return fncall1(cl, 1); }\nsyscall(60, f());\n
 ROWS
 NTAB=$(grep -c '|' "$WORK/rows")

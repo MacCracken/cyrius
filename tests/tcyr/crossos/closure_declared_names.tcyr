@@ -19,6 +19,10 @@
 # 6.7.13: a nested closure literal's parameters (`|n| { var g = |m| m + 1; .. }`) are its own, not a
 # read of the enclosing `m`; a bitwise `|` beside it keeps its captures. The np_* rows.
 #
+# 6.8.5: a static array (one over the frame's budget) declared in a closure over a name it captured is the array, and the
+# name is the capture again after the array's block: it was the captured word, and a write through `&s` ran past it. The st_*
+# rows.
+#
 # CROSS-HOST: the pre-scan is the shared frontend; the env copy and the loop / destructure code
 # are each backend's.
 include "lib/syscalls.cyr"
@@ -36,6 +40,16 @@ var a = 100;
 var m = 100;
 var q = 100;
 
+fn st_typed(): i64 {
+    var q = 5;
+    var cl = |n| { var y = q; if (n > 0) { var q: i64[30000]; q[0] = 3; q[29999] = 4; y = y * 100 + q[0] * 10 + q[29999]; } return y * 10 + q; };
+    return fncall1(cl, 1);
+}
+fn st_bare(): i64 {
+    var q = 5;
+    var cl = |n| { var y = q; if (n > 0) { var q[200000]; store64(&q, 3); store64(&q + 199992, 4); y = y * 100 + load64(&q) * 10 + load64(&q + 199992); } return y * 10 + q; };
+    return fncall1(cl, 1);
+}
 fn two(): (i64, i64) { return (3, 4); }
 fn tw(v): (i64, i64) { return (v, v + 1); }
 fn three(): (i64, i64, i64) { return (1, 2, 3); }
@@ -168,4 +182,6 @@ assert_eq(np_bitwise(), 23, "a bitwise | beside a nested closure keeps its captu
 assert_eq(np_after(), 7, "the enclosing m read after a nested |m| literal is still a capture (2 + 5)");
 assert_eq(np_arg(), 51, "fncall2(|m, k| .., m, n): the argument m after the literal is the enclosing m");
 assert_eq(np_thunk(), 6, "a || thunk reads the enclosing m through the outer closure");
+assert_eq(st_typed(), 5345, "a static `var q: i64[30000]` over a captured q, and q after its block");
+assert_eq(st_bare(), 5345, "a static `var q[200000]` over a captured q: both ends of it, and q after its block");
 var r = assert_summary();
