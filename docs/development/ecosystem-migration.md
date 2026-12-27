@@ -321,7 +321,8 @@ A build without the flag computes what it did. With it, a harness or a test that
 - **It runs under a limit on the address space** (`ulimit -v`). No `alloc()` or `fl_alloc` is refused for want of the closed addresses, and a line on
   stderr says when they go back, *poison: the kernel refused a mapping (.. bytes): closed addresses are given back, and may be issued again*. A
   thread's stack or a mapping of `lib/mmap.cyr`'s can be refused: raise the limit.
-@ARENA@
+- **It has an arena in an `alloc_push` scope over memory of its own.** An `alloc_reset()` no longer takes that arena's blocks: an arm that stepped
+  around it can go. Include `lib/freelist.cyr`, or such an arena has no redzones, and call `arena_free` before you unmap that memory yourself.
 
 **These messages have other words**, for a script that compares the whole line of `cyrius fuzz`, with `--poison` or without: a harness that a signal
 ended is `FAIL (killed by signal 11 SIGSEGV)` and was `FAIL`; with `--poison=ab` it is

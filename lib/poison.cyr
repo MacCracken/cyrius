@@ -136,7 +136,9 @@ var _poison_fq_n = 0;
 var _poison_fq_big = 0;              # the bytes of the large blocks among them that are not closed
 var _poison_fq_max = 4096;           # poison_queue_set
 var _poison_step = 0;                # _poison_map_step's, once it was asked (Linux)
-var _poison_gave_back = 0;           # bit 0: _poison_give_back has said what it did; bit 1: _poison_fq_out has
+var _poison_gave_back = 0;           # who has said so: bit 0 _poison_give_back, 1 _poison_fq_out, 2 _poison_own_take
+var _poison_recs = 0;                # the chunks that alloc_push scopes served to arenas ("The arenas of a scope")
+var _poison_lent = 0;                # &_fl_for_poison, once lib/freelist.cyr is in the program
 #endif
 
 include "lib/alloc.cyr"
@@ -458,6 +460,7 @@ fn poison_sweep(): i64 {
     }
     #ifdef CYRIUS_POISON
     n = n + _poison_fq_sweep();
+    n = n + _poison_rec_sweep();
     #endif
     _poison_lock_release();
     return n;
@@ -1137,6 +1140,9 @@ fn poison_alloc(n): i64 {
 fn _poison_block(n, kind): i64 {
     if (n <= 0) { return 0; }
     if (n > 0x80000000) { return 0; }
+    #ifdef CYRIUS_POISON
+    if (kind == 1 && _alloc_routes() == 1) { return alloc(n); }    # agnos and cx too
+    #endif
     if (_poison_alloc_armed() == 1) {
         if (kind == 1) { return alloc(n); }
         var p = _alloc_unscoped(n);
@@ -1171,6 +1177,9 @@ fn poison_free(p): i64 {
         _poison_kill(blk);
     }
     _poison_lock_release();
+    #ifdef CYRIUS_POISON
+    if (dead == 0 && _poison_meta_ok(meta) == 1) { _poison_issued(p, meta & 0xFFFFFFFFFFFF); }
+    #endif
     return 0;
 }
 
@@ -1456,6 +1465,9 @@ fn _poison_arena_new(capacity): i64 {
     if (routed == 1) { u0 = alloc_used(); }
     var a = alloc(72);
     if (a == 0) { return 0; }
+    #ifdef CYRIUS_POISON
+    if (routed == 0) { _poison_issued(a, 72); }    # the heap's addresses can come back too
+    #endif
     if (routed == 1) { _alloc_scope_bytes = _alloc_scope_bytes - 16; }
     if (_poison_alloc_armed() == 1) {
         var counted = 0;
@@ -1487,7 +1499,18 @@ fn _poison_arena_new(capacity): i64 {
 
 # Serve an accepted arena request: a redzoned block of exactly `req` bytes, owned by `a`. An
 # owner list from before the last poison_forget_all() is dropped first (see `_poison_gen`).
+# With the flag, one that has a chunk of an alloc_push scope's (bit 62 of a + 48 is clear) goes by the
+# chunk that serves the request: "The arenas of a scope", below. CHANGELOG [6.8.5]
 fn _poison_arena_take(a, req): i64 {
+    #ifdef CYRIUS_POISON
+    var r = 0;
+    if ((load64(a + 48) >> 62) != 1) {
+        var gen = 0 - 1;
+        r = _poison_rec(a);
+        if (r != 0) { gen = load64(r + 32); } elif (_poison_in_heap(load64(a + 40)) == 1) { gen = 0; }
+        if (gen < 0) { return _poison_own_take(a, r, req); }
+    }
+    #endif
     var u = _poison_block(req, 2);
     if (u == 0) { return 0; }
     var blk = u - _POISON_RZ - _POISON_HDR;
@@ -1496,6 +1519,13 @@ fn _poison_arena_take(a, req): i64 {
         _poison_hidden = _poison_hidden + ((req + 7) & (0 - 8));
         _poison_lock_release();
     }
+    #ifdef CYRIUS_POISON
+    if (r != 0) {
+        store64(blk + 16, load64(r + 24));
+        store64(r + 24, blk);
+        return u;
+    }
+    #endif
     _poison_owner_drop_stale(a + 56, 0, a + 64);
     store64(blk + 16, load64(a + 56));
     store64(a + 56, blk);
@@ -1506,18 +1536,218 @@ fn _poison_arena_take(a, req): i64 {
 # stays on the live list, so a write through a stale pointer is found by the next sweep), and
 # drop the owner list. The memory is never reused: fuzz-only growth. A list from before the last
 # poison_forget_all() is dropped without the walk: an arena whose header a scope served outlives
-# alloc_reset(), its blocks do not, and filling them filled whatever alloc() put there since.
-# CHANGELOG [6.7.19]
+# alloc_reset(), its blocks from the global heap do not, and filling them filled whatever alloc() put
+# there since. CHANGELOG [6.7.19] The rest of a scope's arena: "The arenas of a scope", below.
 fn _poison_arena_quarantine(a): i64 {
     _poison_lock_acquire();
     _poison_owner_drop_stale(a + 56, 0, a + 64);
     var b = load64(a + 56);
+    #ifdef CYRIUS_POISON
+    var out = _poison_rec_take(a, 0, 0, 0);
+    #endif
     while (b != 0) {
         var nx = load64(b + 16);
         _poison_kill(b);
+        #ifdef CYRIUS_POISON
+        out = _poison_rec_inside(b, out);
+        #endif
         b = nx;
     }
     store64(a + 56, 0);
     _poison_lock_release();
+    #ifdef CYRIUS_POISON
+    _poison_rec_free(out);
+    #endif
     return 0;
 }
+
+#ifdef CYRIUS_POISON
+# ================================================================
+# The arenas of a scope (6.8.5)
+# ================================================================
+# An arena made or grown inside an alloc_push scope has its chunk from the scope's allocator, so without the flag it
+# lives as long as that memory: across alloc_reset(), over fl_allocator() or a buffer of the program's own. In poison
+# mode its blocks were the global heap's, and alloc_reset() took them: a false alarm. Now the chunk that serves the
+# request decides. Nothing of the allocator is kept or called: its own words may die at an alloc_reset() that its memory
+# outlives, and its memory has no room for redzones.
+#   - A chunk in the global heap, by whatever way: its blocks are the heap's, as every other arena's.
+#   - Any other: each block is an fl_alloc block of the mode's own with a bump block inside it. Only the arena's end
+#     gives it back, so no walk reads a block whose memory went.
+#   - Where there is none to have (the program does not include lib/freelist.cyr; cx; the kernel refuses): the chunk's
+#     own bytes, as without the flag. No redzones.
+# A RECORD is what the mode keeps about a chunk that a scope served, an fl block too: { next, the arena, the chunk, its
+# newest block, the generation of its blocks, -1 for the mode's own }. The heap's blocks are linked at blk + 16, and on
+# the live list as well; the mode's own at blk + 0, and only here. The scope may have issued the memory of the arena and
+# of the chunk again: a record's two addresses are compared, never read through.
+# WHAT ENDS its blocks: arena_reset and arena_free of the arena; the end of the block its chunk lies in, so fl_free and
+# poison_free of a buffer end the arenas in it, and the reset of an arena those made in a scope over it; and an alloc()
+# that a scope serves from the chunk's memory. When an allocator of the program's own takes its memory back, or the
+# program unmaps it, nothing says so before that.
+# LOCKS: _poison_lock. fl_alloc and fl_free take _fl_lock, which is the outer one: they are called without it.
+# ⚠ lib/freelist.cyr lends its two calls through a pointer. `cyrius deps` follows an include whatever #ifdef it stands
+# under, so one here would put that file and lib/mmap.cyr in the lib/ of every project that takes alloc.cyr.
+
+# 1 when `p` lies in the global heap: in a mapping it uses, or one it has left since the last reset.
+fn _poison_in_heap(p): i64 {
+    var r = 0;
+    _alloc_lock_acquire();
+    if (p >= _heap_base && p < _heap_end) { r = 1; }
+    #ifdef CYRIUS_TARGET_MACOS
+    if (p >= _heap_spill_base && p < _heap_spill_end) { r = 1; }
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    if (p >= _heap_spill_base && p < _heap_spill_end) { r = 1; }
+    #endif
+    var i = _poison_ch_dead;
+    while (i < _poison_ch_n) {
+        if (p >= _poison_ch[i * 3 + 2] && p < _poison_ch[i * 3 + 1]) { r = 1; }
+        i = i + 1;
+    }
+    _alloc_lock_release();
+    return r;
+}
+
+# The record of the chunk that arena `a` is in, made at its first request; 0 when there is no memory for one. The heap's
+# blocks from before a poison_forget_all() are off the lists: such a record goes on without them, under the lock, for
+# who ends another arena drops a record of an older generation.
+fn _poison_rec(a): i64 {
+    var ch = load64(a + 40);
+    _poison_lock_acquire();
+    var link = &_poison_recs;
+    var r = _poison_recs;
+    while (r != 0 && (load64(r + 16) != ch || load64(r + 8) != a)) {
+        link = r;
+        r = load64(r);
+    }
+    if (r != 0) {
+        store64(link, load64(r));                  # to the front: the next request is most often its own
+        store64(r, _poison_recs);
+        _poison_recs = r;
+        if (load64(r + 32) >= 0 && load64(r + 32) != _poison_gen) {
+            store64(r + 24, 0);
+            store64(r + 32, _poison_gen);
+        }
+    }
+    _poison_lock_release();
+    if (r != 0 || _poison_lent == 0) { return r; }
+    r = fncall2(_poison_lent, 40, 0);
+    if (r == 0) { return 0; }
+    store64(r + 8, a);
+    store64(r + 16, ch);
+    store64(r + 24, 0);
+    store64(r + 32, 0 - 1);
+    if (_poison_in_heap(ch) == 1) { store64(r + 32, _poison_gen); }
+    _poison_lock_acquire();
+    store64(r, _poison_recs);
+    _poison_recs = r;
+    _poison_lock_release();
+    return r;
+}
+
+# End the records of arena `a` (0: of none) and those whose chunk lies in [lo, hi), and forget those whose blocks an
+# alloc_reset() took. A block is checked, filled and DEAD (_poison_kill), and the records of chunks in it end with it.
+# The records and the mode's own blocks come back in front of `out`, chained by their first word, for
+# _poison_rec_free. Under _poison_lock.
+fn _poison_rec_take(a, lo, hi, out): i64 {
+    var link = &_poison_recs;
+    var r = _poison_recs;
+    while (r != 0) {
+        var ch = load64(r + 16);
+        var gen = load64(r + 32);
+        var gone = gen >= 0 && gen != _poison_gen;
+        if (gone || (a != 0 && load64(r + 8) == a) || (ch >= lo && ch < hi)) {
+            store64(link, load64(r));
+            var b = load64(r + 24);
+            if (gone) { b = 0; }
+            store64(r, out);
+            out = r;
+            while (b != 0) {
+                var nx = load64(b + 16);
+                if (gen < 0) { nx = load64(b); }
+                if (_poison_kill(b) < 0) { nx = 0; }           # [header]: the link beside it is no better
+                else { out = _poison_rec_inside(b, out); }
+                if (gen < 0) { store64(b, out); out = b; }
+                b = nx;
+            }
+            link = &_poison_recs;                  # from the start: more than this one may have left the list
+        } else { link = r; }
+        r = load64(link);
+    }
+    return out;
+}
+
+# The records of the chunks that lie in block `b`, which is over.
+fn _poison_rec_inside(b, out): i64 {
+    if (_poison_recs == 0) { return out; }
+    return _poison_rec_take(0, b, b + _poison_bump_total(load64(b + 8) & 0xFFFFFFFFFFFF), out);
+}
+
+# Give what _poison_rec_take chained to fl_free: a block waits there, filled, as every freed one does.
+fn _poison_rec_free(out): i64 {
+    while (out != 0) {
+        var nx = load64(out);
+        fncall2(_poison_lent, 0, out);
+        out = nx;
+    }
+    return 0;
+}
+
+# [p, p + n) is given to a new owner, or was freed: a chunk that stood there is over, and an arena whose header did has
+# no more records. A record's address of a header must not outlast it: who comes to stand there would end that arena.
+fn _poison_issued(p, n): i64 {
+    if (_poison_recs == 0) { return 0; }
+    _poison_lock_acquire();
+    var out = _poison_rec_take(0, p, p + n, 0);
+    var r = _poison_recs;
+    while (r != 0) {
+        if (load64(r + 8) >= p && load64(r + 8) < p + n) { store64(r + 8, 0); }
+        r = load64(r);
+    }
+    _poison_lock_release();
+    return _poison_rec_free(out);
+}
+
+# poison_sweep()'s look at the mode's own blocks: how many are bad. Under _poison_lock.
+fn _poison_rec_sweep(): i64 {
+    var n = 0;
+    var r = _poison_recs;
+    while (r != 0) {
+        var b = 0;
+        if (load64(r + 32) < 0) { b = load64(r + 24); }
+        while (b != 0) {
+            var bad = _poison_check_bump(b);
+            if (bad != 0) { n = n + 1; }
+            b = load64(b);
+            if (bad < 0) { b = 0; }
+        }
+        r = load64(r);
+    }
+    return n;
+}
+
+# Serve `req` bytes that arena `a` has just counted: a block of the mode's own, on the record `r`, or the chunk's bytes.
+fn _poison_own_take(a, r, req): i64 {
+    var blk = 0;
+    if (r != 0) { blk = fncall2(_poison_lent, _poison_bump_total(req), 0); }
+    if (blk == 0) {
+        #ifndef CYRIUS_TARGET_CX
+        if (_poison_lent == 0 && (_poison_gave_back & 4) == 0) {
+            _poison_gave_back = _poison_gave_back | 4;
+            var line[128];
+            var n = _poison_cat(&line, 0, "poison: no redzones for the arenas of an alloc_push scope: ");
+            syscall(1, 2, &line, _poison_cat(&line, n, "lib/freelist.cyr is not included\n"));
+        }
+        #endif
+        return load64(a + 8) - ((req + 7) & (0 - 8));
+    }
+    var u = _poison_arm_bump(blk, req, 2);
+    _poison_set(u, req, 0);
+    _poison_lock_acquire();
+    var h = load64(r + 24);
+    if (h != 0) { _poison_check_bump(h); }         # the one before it, as _poison_publish does
+    store64(blk, h);
+    store64(r + 24, blk);
+    _poison_lock_release();
+    return u;
+}
+#endif

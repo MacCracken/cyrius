@@ -21,7 +21,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
 [ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
-FLOOR=31          # 6.8.5: the 29 that reset at its open, poison_no_second_owner.tcyr and sandhi_reset_with_a_thread.tcyr
+FLOOR=32          # 6.8.5: the 29 that reset at its open, poison_no_second_owner, sandhi_reset_with_a_thread, poison_arena_in_a_scope
 FLOOR_FUZZ=3      # bayan_json, chrono_tz, keep_across_reset
 SECS=${RESET_FILE_SECS:-120}
 cd "$ROOT" || exit 1

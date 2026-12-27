@@ -986,6 +986,9 @@ fn _alloc_scoped(size): i64 {
     _alloc_scope = 0;
     var p = alloc_via(s, size);
     _alloc_scope = s;
+    #ifdef CYRIUS_POISON
+    if (p != 0 && _poison_recs != 0) { _poison_issued(p, size); }     # who stood there is over
+    #endif
     if (p != 0) { _alloc_scope_bytes = _alloc_scope_bytes + ((size + 7) & (0 - 8)); }
     return p;
 }

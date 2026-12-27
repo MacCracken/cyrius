@@ -11,6 +11,13 @@
 #               on aarch64 and riscv64 under qemu, on Windows under wine
 #   crossos     tests/tcyr/crossos/poison_no_second_owner.tcyr (it says what each target does) on every target this box
 #               runs, agnos on the fake kernel and cx included; the five hosts run it in the release gate
+#   scope       tests/tcyr/crossos/poison_arena_in_a_scope.tcyr on the same targets, with the flag and without it: an arena
+#               of an alloc_push scope lives as long in the mode as in a plain build. `filed`: the program as it was
+#               filed, exit 0 both ways. `refused`: when the kernel has no memory for a block with redzones, the arena
+#               serves its chunk's own bytes, for a plain build is given them. `no freelist`: the same in a program that
+#               does not include lib/freelist.cyr, and one line says that there are no redzones. `came back`: an arena of
+#               the heap stands where an older one stood, whose addresses went back to the kernel, and its end is not
+#               the older one's (on Windows a row of the file, with no limit needed)
 #   report      a stale write into a waiting block is named with its request, once, and the exit code is 86; a walk that
 #               stops at an overwritten header is named, a reset's as a reset's
 #   class       the class of the three bugs: a module that keeps a heap block across a reset passes a plain build and
@@ -54,6 +61,34 @@
 # mutant: dead_memory_unbounded lib/poison.cyr _poison_ch_limit "if (held > _POISON_KEEP)" => "if (held < 0)" -> "crossos: win"
 # mutant: small_ones_pushed_out lib/poison.cyr _poison_fq_over "r = _poison_fq_pop_large(out);" => "r = _poison_fq_pop(out);" -> "crossos: win"
 # mutant: agnos_step_4k lib/poison.cyr _poison_map_step "return AGNOS_CHUNK;" => "return 4096;" -> "memory: agnos"
+# mutant: scope_from_the_heap lib/poison.cyr _poison_arena_take "        if (gen < 0) { return _poison_own_take(a, r, req); }\n" => "" -> "scope: filed: x86"
+# mutant: heap_chunk_unseen lib/poison.cyr _poison_in_heap "    if (p >= _heap_base && p < _heap_end) { r = 1; }\n" => "" -> "scope: x86, with the flag"
+# mutant: left_mapping_unseen lib/poison.cyr _poison_in_heap "while (i < _poison_ch_n) {" => "while (i < 0) {" -> "scope: x86, with the flag"
+# mutant: inner_arena_outlives lib/poison.cyr _poison_arena_quarantine "        out = _poison_rec_inside(b, out);\n" => "" -> "scope: x86, with the flag"
+# mutant: second_scope_in_outlives lib/poison.cyr _poison_rec_take "else { out = _poison_rec_inside(b, out); }" => "" -> "scope: x86, with the flag"
+# mutant: issued_again_unseen lib/alloc.cyr _alloc_scoped "if (p != 0 && _poison_recs != 0) { _poison_issued(p, size); }" => "" -> "scope: x86, with the flag"
+# mutant: new_arena_ends_the_old lib/poison.cyr _poison_issued "{ store64(r + 8, 0); }" => "{ }" -> "scope: x86, with the flag"
+# mutant: sweep_skips_a_scope lib/poison.cyr poison_sweep "    n = n + _poison_rec_sweep();\n" => "" -> "scope: x86, with the flag"
+# mutant: no_look_at_the_one_before lib/poison.cyr _poison_own_take "    if (h != 0) { _poison_check_bump(h); }  " => "  " -> "scope: x86, with the flag"
+# mutant: fill_left_in_a_block lib/poison.cyr _poison_own_take "    _poison_set(u, req, 0);\n" => "" -> "scope: x86, with the flag"
+# mutant: read_after_the_reset lib/poison.cyr _poison_rec_take "            if (gone) { b = 0; }\n" => "" -> "scope: x86, with the flag"
+# mutant: records_pile_up lib/poison.cyr _poison_rec_take "if (gone || " => "if (" -> "scope: x86, with the flag"
+# mutant: block_never_freed lib/poison.cyr _poison_rec_free "        fncall2(_poison_lent, 0, out);\n" => "" -> "scope: x86, with the flag"
+# mutant: counted_by_fl_fail_after lib/freelist.cyr _fl_for_poison "    _fl_fail_on = 0;\n" => "" -> "scope: x86, with the flag"
+# mutant: spilled_to_the_heap lib/poison.cyr _poison_block "    if (kind == 1 && _alloc_routes() == 1) { return alloc(n); } " => "    " -> "scope: agnos, with the flag"
+# mutant: refused_with_the_block lib/poison.cyr _poison_own_take "        return load64(a + 8) - ((req + 7) & (0 - 8));\n" => "        return 0;\n" -> "scope: refused"
+# mutant: lost_redzones_unsaid lib/poison.cyr _poison_own_take "if (_poison_lent == 0 && " => "if (_poison_lent == 1 && " -> "scope: no freelist"
+# mutant: freed_buffer_unseen lib/freelist.cyr _fl_free_poisoned "    _poison_issued(ptr, load64(blk + 32) & 0xFFFFFFFFFFFF); " => "    " -> "scope: x86, with the flag"
+# mutant: freed_plain_unseen lib/freelist.cyr fl_free "    _poison_issued(ptr, 16 << cls);\n" => "" -> "scope: x86, with the flag"
+# mutant: freed_plain_large_unseen lib/freelist.cyr fl_free "        _poison_issued(ptr, cls - 16); " => "        " -> "scope: x86, with the flag"
+# mutant: poison_free_unseen lib/poison.cyr poison_free "    if (dead == 0 && _poison_meta_ok(meta) == 1) { _poison_issued(p, meta & 0xFFFFFFFFFFFF); }\n" => "" -> "scope: x86, with the flag"
+# mutant: heap_header_came_back lib/poison.cyr _poison_arena_new "    if (routed == 0) { _poison_issued(a, 72); } " => "    " -> "scope: came back"
+# mutant: heap_header_came_back_win lib/poison.cyr _poison_arena_new "    if (routed == 0) { _poison_issued(a, 72); } " => "    " -> "scope: win, with the flag"
+# mutant: own_blocks_counted lib/freelist.cyr fl_live_count "    n = n - _fl_own_n;\n" => "" -> "scope: x86, with the flag"
+# mutant: forgotten_and_unread lib/poison.cyr _poison_rec "if (load64(r + 32) >= 0 && load64(r + 32) != _poison_gen) {" => "if (0 == 1) {" -> "scope: x86, with the flag"
+# mutant: first_bytes_only lib/poison.cyr _poison_rec_inside "b + _poison_bump_total(load64(b + 8) & 0xFFFFFFFFFFFF)" => "b + 128" -> "scope: x86, with the flag"
+# mutant: link_followed_at_the_end lib/poison.cyr _poison_rec_take "if (_poison_kill(b) < 0) { nx = 0; } " => "if (_poison_kill(b) < 0) { } " -> "scope: x86, with the flag"
+# mutant: link_followed_by_a_sweep lib/poison.cyr _poison_rec_sweep "            if (bad < 0) { b = 0; }\n" => "" -> "scope: x86, with the flag"
 # mutant: banner_by_host cbt/commands/fuzz.cyr _fuzz_fills "    return _win_target;\n" => "    return 0;\n" -> "fuzz: --win"
 # mutant: signal_unnamed cbt/commands/fuzz.cyr _fuzz_run_one "_fuzz_leg_end(ec, _run_last_signal);" => "" -> "fuzz: --poison"
 # CHANGELOG [6.8.5]
@@ -143,29 +178,182 @@ for d in $LEGS; do
     else bad "issue: $l: exit $RC (want 86 and two blocks that did not come back): $(tr '\n' '|' < "$T/issue.$l.out" | cut -c1-400)"; fi
 done
 
-# ── crossos ──────────────────────────────────────────────────────────────────────────────────
+# ── crossos, scope ───────────────────────────────────────────────────────────────────────────
 F=tests/tcyr/crossos/poison_no_second_owner.tcyr
-NA=$(grep -c 'assert[a-z_]*(' "$F")
-# crossed <label> <exit code> <output>
+FS=tests/tcyr/crossos/poison_arena_in_a_scope.tcyr
+sed '1{/^#define CYRIUS_POISON$/d;}' "$FS" > "$T/plain.tcyr"
+# crossed <row> <exit code> <output> <floor>
 crossed() {
     n=$(sed -n 's/^\([0-9]*\) passed, 0 failed ([0-9]* total)$/\1/p' "$3" | tail -1)
-    floor=60; [ "$1" != cx ] || floor=14
-    if [ "$2" = 0 ] && [ "${n:-0}" -ge "$floor" ]; then ok "crossos: $1: $n passed"
-    else bad "crossos: $1: exit $2, ${n:-no} passed (floor $floor of $NA assertion lines): $(grep -a 'FAIL' "$3" | head -3 | tr '\n' '|' | cut -c1-300)"; fi
+    if [ "$2" = 0 ] && [ "${n:-0}" -ge "$4" ]; then ok "$1: $n passed"
+    else bad "$1: exit $2, ${n:-no} passed (floor $4): $(grep -a 'FAIL' "$3" | head -3 | tr '\n' '|' | cut -c1-300)"; fi
+}
+# cross <driver> <label> <row> <source> <name> <floor>: built for that target and run
+cross() {
+    make "$1" "$ROOT" "$4" "$T/$5.$2" || { bad "$3: no build: $(grep -a -m1 '^error' "$T/$5.$2.err")"; return 0; }
+    go "$1" "$T/$5.$2"
+    crossed "$3" "$RC" "$T/$5.$2.out" "$6"
 }
 for d in $LEGS; do
     l=$(drv "$d" label)
-    make "$d" "$ROOT" "$ROOT/$F" "$T/rows.$l" || { bad "crossos: $l: no build: $(grep -a -m1 '^error' "$T/rows.$l.err")"; continue; }
-    go "$d" "$T/rows.$l"
-    crossed "$l" "$RC" "$T/rows.$l.out"
+    r=60; s=410; p=235; [ "$l" != cx ] || { r=14; s=80; p=80; }
+    cross "$d" "$l" "crossos: $l" "$ROOT/$F" rows "$r"
+    cross "$d" "$l" "scope: $l, with the flag" "$ROOT/$FS" scope "$s"
+    cross "$d" "$l" "scope: $l, without it" "$T/plain.tcyr" plain "$p"
 done
-if CYRIUS_TARGET_AGNOS=1 "$CC" < "$F" > "$T/ag" 2> "$T/ag.err" && [ -s "$T/ag" ] \
-    && "$CC" < tests/fixtures/agnos_sctrace.cyr > "$T/sct" 2> "$T/sct.err" && [ -s "$T/sct" ]; then
-    chmod +x "$T/ag" "$T/sct"
-    timeout 120 "$T/sct" "$T/ag" cli > "$T/ag.log" 2>&1 3> "$T/ag.out" < /dev/null || true
-    if ! grep -q '^sc ' "$T/ag.log"; then NOTRUN="$NOTRUN; not run: agnos (the fake kernel traced nothing: is ptrace refused here?)"
-    else crossed agnos "$(sed -n '$s/^exit \([0-9]*\).*/\1/p' "$T/ag.log")" "$T/ag.out"; fi
-else bad "crossos: agnos: no build: $(cat "$T/ag.err" "$T/sct.err" 2> /dev/null | grep -a -m1 '^error')"; fi
+# agcross <row> <source> <name> <floor>: the same on the fake agnos kernel
+agcross() {
+    CYRIUS_TARGET_AGNOS=1 "$CC" < "$2" > "$T/$3" 2> "$T/$3.err" && [ -s "$T/$3" ] || { bad "$1: no build: $(grep -a -m1 '^error' "$T/$3.err")"; return 0; }
+    chmod +x "$T/$3"
+    timeout 120 "$T/sct" "$T/$3" cli > "$T/$3.log" 2>&1 3> "$T/$3.out" < /dev/null || true
+    if ! grep -q '^sc ' "$T/$3.log"; then NOTRUN="$NOTRUN; not run: $1 (the fake kernel traced nothing: is ptrace refused here?)"
+    else crossed "$1" "$(sed -n '$s/^exit \([0-9]*\).*/\1/p' "$T/$3.log")" "$T/$3.out" "$4"; fi
+}
+if "$CC" < tests/fixtures/agnos_sctrace.cyr > "$T/sct" 2> "$T/sct.err" && [ -s "$T/sct" ]; then
+    chmod +x "$T/sct"
+    agcross "crossos: agnos" "$F" ag 60
+    agcross "scope: agnos, with the flag" "$FS" ags 405
+    agcross "scope: agnos, without it" "$T/plain.tcyr" agp 235
+else bad "crossos: agnos: the fake kernel does not build: $(grep -a -m1 '^error' "$T/sct.err")"; fi
+
+cat > "$T/filed.cyr" <<'E'
+# cyrius alone: an arena made in a scope over fl_allocator(), no thread, alloc_reset(), then a read
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/string.cyr"
+fn main(): i64 {
+    alloc_init();
+    alloc_push(fl_allocator());
+    var a = arena_new(4096);
+    var p = arena_alloc(a, 64);
+    alloc_pop();
+    store64(p, 42);
+    alloc_reset();
+    if (load64(p) == 42) { println("the block is as it was"); return 0; }
+    println("the block was taken");
+    return 1;
+}
+sys_exit(main());
+E
+{ echo '#define CYRIUS_POISON'; cat "$T/filed.cyr"; } > "$T/filedp.cyr"
+for d in $LEGS; do
+    l=$(drv "$d" label)
+    [ "$l" != cx ] || continue               # no fl_alloc
+    make "$d" "$ROOT" "$T/filed.cyr" "$T/filed.$l" && go "$d" "$T/filed.$l" || RC=none
+    a=$RC
+    make "$d" "$ROOT" "$T/filedp.cyr" "$T/filedp.$l" && go "$d" "$T/filedp.$l" || RC=none
+    if [ "$a" = 0 ] && [ "$RC" = 0 ] && cmp -s "$T/filed.$l.out" "$T/filedp.$l.out"; then ok "scope: filed: $l: exit 0 and the same line, with the flag and without it"
+    else bad "scope: filed: $l: plain exit $a, poison exit $RC (want 0 and 0): $(head -2 "$T/filedp.$l.out" 2> /dev/null)"; fi
+done
+# 4 MB in one chunk, and then nothing is left to map: 40,000 blocks of 100 bytes are a plain build's, each its own.
+cat > "$T/none.cyr" <<'E'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+alloc_push(fl_allocator());
+var a = arena_new(4194304);
+alloc_pop();
+var n = 1048576;
+while (n >= 16) {
+    while (fl_alloc(n) != 0) { }
+    n = n / 2;
+}
+var last = 0;
+var i = 0;
+while (i < 40000) {
+    var p = arena_alloc(a, 100);
+    if (p == 0) { sys_exit(1); }
+    store64(p, i);
+    if (last != 0 && load64(last) != i - 1) { sys_exit(2); }
+    store64(p + 92, i);
+    last = p;
+    i = i + 1;
+}
+if (arena_used(a) != 4160000) { sys_exit(3); }
+sys_exit(poison_sweep());
+E
+{ echo '#define CYRIUS_POISON'; cat "$T/none.cyr"; } > "$T/nonep.cyr"
+a=none; b=none
+if make main "$ROOT" "$T/none.cyr" "$T/none" && make main "$ROOT" "$T/nonep.cyr" "$T/nonep"; then
+    a=0; ( ulimit -v 60000; exec "$T/none" ) > "$T/none.out" 2>&1 || a=$?
+    b=0; ( ulimit -v 60000; exec "$T/nonep" ) > "$T/nonep.out" 2>&1 || b=$?
+fi
+if [ "$a" = 0 ] && [ "$b" = 0 ]; then ok "scope: refused: 40,000 blocks out of a chunk when no memory is left, as without the mode"
+else bad "scope: refused: plain exit $a, poison exit $b (want 0 and 0; 1 a refused request, 2 two blocks in one place, 3 the count): $(head -2 "$T/nonep.out" 2> /dev/null)"; fi
+
+# The closed addresses go back under a limit, so a later arena's header stands where an older one's did. The older ones
+# grew in a scope over fl_allocator(), and what they hold there is not the new one's to end.
+cat > "$T/back.cyr" <<'E'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+var keep: i64[20];
+var r = 0;
+while (r < 40) {
+    var a = arena_new_growable(64);
+    alloc_push(fl_allocator());
+    var p = arena_alloc(a, 1000);
+    alloc_pop();
+    store64(p, 1000 + r);
+    if (r < 20) { keep[r] = p; } else { arena_free(a); }
+    if (alloc(0xF00000) == 0) { sys_exit(100); }
+    alloc_reset();
+    r = r + 1;
+}
+var lost = 0;
+r = 0;
+while (r < 20) {
+    if (load64(keep[r]) != 1000 + r) { lost = lost + 1; }
+    r = r + 1;
+}
+sys_exit(lost + poison_sweep());
+E
+{ echo '#define CYRIUS_POISON'; cat "$T/back.cyr"; } > "$T/backp.cyr"
+a=none; b=none
+if make main "$ROOT" "$T/back.cyr" "$T/back" && make main "$ROOT" "$T/backp.cyr" "$T/backp"; then
+    a=0; ( ulimit -v 200000; exec "$T/back" ) > "$T/back.out" 2>&1 || a=$?
+    b=0; ( ulimit -v 200000; exec "$T/backp" ) > "$T/backp.out" 2>&1 || b=$?
+fi
+if [ "$a" = 0 ] && [ "$b" = 0 ] && [ "$(grep -c '^poison: the kernel refused a mapping .* may be issued again$' "$T/backp.out")" = 1 ]; then
+    ok "scope: came back: 20 arenas of the heap at the addresses of older ones, and no block of those is lost"
+else bad "scope: came back: plain exit $a, poison exit $b (want 0 and 0; up to 20 the blocks that were lost, 100 a refused request) and one line that addresses went back: $(head -2 "$T/backp.out" 2> /dev/null)"; fi
+
+cat > "$T/nofl.cyr" <<'E'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+var _sb: i64[2048];
+var _at = 0;
+fn _al(st, n): i64 {
+    var p = &_sb + _at;
+    if (_at + n > 16384) { return 0; }
+    _at = _at + ((n + 7) & (0 - 8));
+    return p;
+}
+fn _re(st, op, os, ns): i64 { return 0; }
+fn _fr(st, p): i64 { return 0; }
+fn _rs(st): i64 { _at = 0; return 0; }
+alloc_push(allocator_new(&_al, &_re, &_fr, &_rs, 0));
+var a = arena_new(4096);
+alloc_pop();
+var p = arena_alloc(a, 60);
+var q = arena_alloc(a, 60);
+store64(p, 42);
+store64(q, 43);
+alloc_reset();
+store64(alloc(4000), 1);
+if (load64(p) != 42 || load64(q) != 43) { sys_exit(1); }
+arena_reset(a);
+if (arena_alloc(a, 4096) == 0) { sys_exit(2); }
+if (arena_alloc(a, 1) != 0) { sys_exit(3); }
+arena_free(a);
+sys_exit(0);
+E
+{ echo '#define CYRIUS_POISON'; cat "$T/nofl.cyr"; } > "$T/noflp.cyr"
+make main "$ROOT" "$T/nofl.cyr" "$T/nofl" && go main "$T/nofl" || RC=none
+a=$RC
+make main "$ROOT" "$T/noflp.cyr" "$T/noflp" && go main "$T/noflp" || RC=none
+if [ "$a" = 0 ] && [ "$RC" = 0 ] && [ "$(cat "$T/noflp.out")" = "poison: no redzones for the arenas of an alloc_push scope: lib/freelist.cyr is not included" ]; then
+    ok "scope: no freelist: the arena lives as in a plain build, and one line says that it has no redzones"
+else bad "scope: no freelist: plain exit $a, poison exit $RC (want 0 and 0; 1 a lost block, 2 and 3 the count), and one line: $(head -2 "$T/noflp.out" 2> /dev/null)"; fi
 
 # ── report ───────────────────────────────────────────────────────────────────────────────────
 cat > "$T/report.cyr" <<'E'

@@ -1532,7 +1532,7 @@ Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr 
 | `fl_allocator` | `fl_allocator() → Allocator` | 6.7.21 — this allocator behind the `Allocator` vtable (`alloc.cyr`), for any `_a` API or `alloc_push` scope: `alloc_via` is `fl_alloc`, `free_via` is `fl_free`, `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block (0, with the old block kept and untouched, when the new one is refused), `reset_via` is a no-op. The one built-in Allocator that frees. Static storage (every call returns the same one; `alloc_reset()` cannot scrub it); never 0 |
 | `fl_capacity` | `fl_capacity(ptr) → bytes` | 6.7.21 — the bytes usable at `ptr` (a live `fl_alloc` block): its class's capacity (16 … 4096, at least the request), the request on the large path, and the request for a block allocated in poison mode (the rest is redzone). 0 for `ptr` 0 |
 | `fl_class_free_count` | `fl_class_free_count(size) → n/-1/-2` | 6.7.21 — the free blocks waiting on the class list `fl_alloc(size)` would pop from now (in poison mode, the class of `size` plus its overhead). -1 for a size with no list (<= 0, or > 4096: a large block has no class; the large-block cache is not counted); -2 for a list that loops (a plain block freed twice). Walks under the freelist lock |
-| `fl_live_count` | `fl_live_count() → n` | 6.7.21 — the blocks allocated in poison mode and not yet freed (the live list `poison_sweep()` walks). A plain block is never tracked: 0 without poison mode |
+| `fl_live_count` | `fl_live_count() → n` | 6.7.21 — the blocks allocated in poison mode and not yet freed (the live list `poison_sweep()` walks). A plain block is never tracked: 0 without poison mode. What the mode takes for itself, for the arenas of an `alloc_push` scope, is not counted (6.8.5) |
 
 
 ## Math & SIMD
@@ -2663,7 +2663,10 @@ reused, with the flag across `alloc_reset()` too: its pages are closed, or fille
 block waits first, 6.8.5, and is checked against that fill when it is handed out again), and one report
 line per detection — fatal (exit **86**, reserved for poison) under the compile flag, counted
 otherwise. Under `CYRIUS_POISON`, `alloc()` and arenas are poisoned too; without the flag the
-explicit `poison_*` entry points still work. Includes: atomic, syscalls, alloc.
+explicit `poison_*` entry points still work. An arena made or grown in an `alloc_push` scope lives as
+long as in a plain build: where its chunk is not the global heap's, its blocks are `fl_alloc` blocks
+that the mode takes (in a program that includes freelist.cyr), and an `alloc_reset()` leaves them
+(6.8.5; the guide's *Fuzzing with `--poison`* says what differs). Includes: atomic, syscalls, alloc.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -2673,7 +2676,7 @@ explicit `poison_*` entry points still work. Includes: atomic, syscalls, alloc.
 | `poison_allocator_over` | `poison_allocator_over(inner) → Allocator/0` | Wrap any Allocator with redzones; `reset_via` on it checks and forgets its blocks, then resets `inner`. Reset `inner` only through the wrapper: a direct reset re-issues listed blocks, and the wrapper's next reset reports the lists that then do not end (`poison: reset stopped after …`, 6.7.19). Its state is 32 B (`inner`, its list's head, count and generation); after `poison_forget_all()` a wrapper that outlived `alloc_reset()` (made in a static-buffer `alloc_push` scope) drops its list instead of walking blocks `alloc()` has re-issued (6.7.19) |
 | `poison_sweep` | `poison_sweep() → bad` | Check every listed block now; each bad one is reported and counted once. A list that does not end (a block linked twice) stops its walk at the list's count with one line — `poison: sweep stopped after N block(s): the <bump\|fl> list does not end` — counted, and adds 1 to `bad` (6.7.19; it hung). With `CYRIUS_POISON` the freed `fl_alloc` blocks that wait are checked too (6.8.5) |
 | `poison_violations` / `poison_reset` | `() → n` · `() → 0` | Detections since the last reset / reset the counter (the lists are kept) |
-| `poison_forget_all` | `poison_forget_all() → 0` | Drop every listed bump block — call it after `alloc_reset()` when poisoning without the flag. With it there is no need: `alloc_reset` checks every block itself and issues none of their addresses again (6.8.5; cx alone rewinds its heap, and drops the list). Every `poison_allocator_over` wrapper's and poisoned arena's own block list is dropped with it, at its next use (6.7.19) |
+| `poison_forget_all` | `poison_forget_all() → 0` | Drop every listed bump block — call it after `alloc_reset()` when poisoning without the flag. With it there is no need: `alloc_reset` checks every block itself and issues none of their addresses again (6.8.5; cx alone rewinds its heap, and drops the list). Every `poison_allocator_over` wrapper's and poisoned arena's own list of blocks from the global heap is dropped with it, at its next use (6.7.19) |
 | `poison_fill` / `poison_fill_set` | `() → byte` · `(b) → previous/-1` | Read / set the fill (1..255; 0 is refused) for blocks armed from now on |
 | `poison_trap_set` | `poison_trap_set(on) → previous` | 1: a detection reports and exits 86; 0: reports and counts |
 | `poison_queue_set` | `poison_queue_set(n) → previous/-1` | 6.8.5, with `CYRIUS_POISON` only (call it under `#ifdef CYRIUS_POISON`). How many freed `fl_alloc` blocks wait before their addresses may be issued again: 4,096, or 0 to 4,096. With 0 a freed block is the next one at once and a large one is unmapped, for a test that rests on an address coming back; the blocks past a shorter length leave at the next `fl_free`. -1 for any other `n` |

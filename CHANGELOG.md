@@ -444,7 +444,11 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
     macOS SIGBUS. A smaller freed block waits until 4,096 more were freed: a read of it gives the fill, and a sweep reports a write, `[after-free]`.
   - Windows and agnos close no page. They fill the memory and keep it, up to 64 MB and 16 MB; past that the oldest goes back. A stale read gives the
     fill, a stale write is exit 86. On cx nothing changed, and an address may come back there.
-  @ARENA@
+  - An arena made or grown in an `alloc_push` scope lives as long in this mode as in a plain build. Its blocks were the global heap's, so over
+    `fl_allocator()` or a buffer of your own an `alloc_reset()` took them from a program that was right. They are `fl_alloc` blocks now, with both
+    redzones, and `fl_live_count()` and `fl_fail_after` do not count them. Such an arena ends with the memory it stands in: at the reset of an outer
+    arena, and when its buffer goes back by `fl_free` or `poison_free`. In a program without `lib/freelist.cyr` it has no redzones and no fill, and a
+    line on stderr says so.
   - The mode is the same with `CYRIUS_POISON=1`. A build without it holds nothing of this. ⚠ A test that rests on an address coming back needs an arm
     for the mode; [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.5 says how.
 - **`alloc_reset()` looks at every block before it takes the heap back** in that mode, but on cx. An overwrite from before the reset was dropped
@@ -514,7 +518,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   and `f64_parse_eight_digits.tcyr` puts each text at all eight places of a word and against a closed page.
 - **`reset_files_pass_poison.sh`** finds every test and fuzz harness that calls `alloc_reset()` and runs it in poison mode; no gate had built 27 of
   the 29 test files so. **`poison_never_reissues.sh`** holds the mode on every target that runs here, under a limit on the address space and with a
-  kernel that refuses to close a page.
+  kernel that refuses to close a page (49 rows, 55 mutants). `poison_arena_in_a_scope.tcyr` has every kind of arena in every kind of scope, on every
+  host (422 rows in the mode, 245 in a plain build).
 - **`fuzz/keep_across_reset.fcyr`** calls 22 of the library's modules that keep something, resets the heap or a scope, fills it and calls them again:
   the shape of the three bugs above.
 - **The whole corpus passes with `CYRIUS_POISON=1`.** `derive_array_fields.tcyr` read a string past its end there, and three gates were wrong in the
