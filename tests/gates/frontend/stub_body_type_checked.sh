@@ -145,7 +145,9 @@
 # mutant: M-B26 src/frontend/parse/decl/tuple_lit.cyr _tup_r9 "if (_lit_ann_open(S, ann, 0 - 1) == 0) { _unp_syn = 1; }" => "_unp_syn = 1;" -> "B15 "
 # mutant: M-B27 src/frontend/parse/fn/stub_copy.cyr _gk_asg "_gk_app(_gk_pre, b, b0, _gk_len(b));" => "_gk_cat(_gk_pre, b);" -> "B16 "
 # mutant: M-B28 src/frontend/parse/decl/gvar.cyr _decl_eq_err "or initial value\", 69);\n        return 0;\n" => "or initial value\", 69);\n" -> "V2 "
-# mutant: M-B29 src/frontend/parse/fn/stub_copy.cyr _gk_tl " && _gk_bt(d, i) != 13" => "" -> "B19 "
+# mutant: M-B29 src/frontend/parse/fn/stub_copy.cyr _gk_tl "while (n > 0 && i < m) {" => "while (i < m) {" -> "TT39 "
+# mutant: M-GK83 src/frontend/parse/fn/stub_copy.cyr _gk_tl "if (_gk_bt(d, i) == 19) { n = n + 1; } else" => "" -> "V17 "
+# mutant: M-GK84 src/frontend/parse/fn/stub_copy.cyr _gk_tl "n - _targ_gt_n(_gk_bt(d, i))" => "n - (_gk_bt(d, i) == 20)" -> "V20 "
 # mutant: M-B30 src/frontend/parse/fn/stub_copy.cyr _gk_match "if (_gk_litv(S, d) == 1) { k = 0; }" => "" -> "B19 "
 # mutant: M-B31 src/frontend/parse/fn/stub_copy.cyr _gk_arm "            _gk_pat = 1;\n" => "" -> "B20 "
 # mutant: M-B32 src/frontend/parse/fn/stub_copy.cyr _gk_hoist "    if (_gk_pat == 1 && _slit_at(S, at) == 1) {" => "    if (0 == 1) {" -> "B20 "
@@ -444,6 +446,9 @@ var y = 1; var y: @T = (pk2<@T, i64>(x, 1));'
 tt TT38 'n = GL.nope x.a;
 b.nope x.a;
 return GL.nope x.a;'
+# 6.8.5: a type-argument list that no `(` or `{` follows, in parentheses (V20)
+tt TT39 'n = ((sizeof(Bx<@T>) + 1) * two(1)) - x.a;
+n = ((two(sizeof(Bx<@T>), n) ^ idv<i64>(zz)) || n) - x.a;'
 
 echo "=== D: an error beside a value of T ==="
 DH="${P}struct Mx { q; }
@@ -1132,7 +1137,7 @@ fn g<T>(x: T, p: *T, q: *P2, b: Bx<i64>, n: i64): i64 {
     n = tp(if (n) { p } else { q }) + tp(if (n) { q } else { p }) + tpp(if (n) { x.o } else { q }) + tpp((if (n) { q } else { x.o }));
     n = tp(if (n) { if (n) { q } else { p } } else { q }) + tpp(if (n) { q } elif (n == 2) { q } else { p });
     x.f = (pick<P3, i64>(GL, 1)); x.f = (pick<P3, i64>(GL, 1), 2); x = (pick<P3, i64>(GL, 1)); *p = ((pick<P3, i64>(GL, 1)));
-    var y: T = (pick<P3, i64>(GL, 1)); x.g = (n < 2, n > (3)); x.f = (pick<P3, Bx<i64>>(GL, b), 2);
+    var y: T = (pick<P3, i64>(GL, 1)); x.g = (n < 2, n > (3)); x.f = (pick<P3, Bx<i64>>(GL, b), 2); x.f = (pick<Bx<i64>, i64>(b, 1));
     return y.x;
 }
 fn h<T>(x: T): T { x.y = 1; return (pick<P3, i64>(GL, 1)); }
@@ -1148,6 +1153,21 @@ ok V18 "an if value whose other branch is a constant, into a struct parameter" "
 $MN" 3
 
 ok V19 "... a boolean one stays a boolean" "${VH}fn g<T>(x: T, n: i64): i64 { var w: bool = if (n) { x.w } else { 1 < 2 }; w = if (n) { x.w } else { true }; return n; }
+$MN" 3
+
+# 6.8.5: `_gk_tl` read past the end of these tokens (139), or up to the next call's `(` (V21: "expected ';', got ')'").
+ok V20 "a type-argument list that no call follows, in parentheses beside a value of T" "${VH}fn a1<T>(x: T, n: i64): i64 { return ((sizeof(Bx<T>) + 1) * 2) - x.a; }
+fn a2<T>(x: T, n: i64): i64 {
+    x.f = (sizeof(Pr<T, i64>), 2); x.f = ((sizeof(Bx<Bx<T>>) + 1), two(1, 2)); n = ((n + sizeof(Pr<P3, Bx<T>>)) * 2) + x.a;
+    n = ((sizeof(Pr<Bx<i64>, T>) + 1) * 2) + idv(x).a; x.f = (sizeof(Pr<Bx<T>, i64>), 2);
+    return n;
+}
+$MN" 3
+ok V21 "... before a call that has one" "${VH}fn a1<T>(x: T, p: *T, n: i64): i64 {
+    n = ((two(sizeof(Bx<T>), n)) + (idv<i64>(n))) - x.a;
+    n = ((two(sizeof(Bx<Bx<T>>), b: n) ^ idv<i64>(n)) || (*(p + 1)).a) - -x.a;
+    return n;
+}
 $MN" 3
 
 echo "=== L: nothing of the check is left ==="
