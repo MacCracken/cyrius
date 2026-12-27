@@ -1882,10 +1882,12 @@ fn _fxo_anchor_sym(S, symp, noff, vi): i64 {
 # (`_cy_jdec_int` ..), which every unit that needs one brings. They were GLOBAL, and a linker takes no second definition of a
 # global name: two modules whose closures had the same number did not link ("duplicate strong definition"), nor did two that
 # each made a capturing closure, or each derived a codec. No other module can name one. A fn the source names, and a derive's
-# `<T>_..`, stays GLOBAL. CHANGELOG [6.8.5]
+# `<T>_..`, stays GLOBAL, but for a private fn whose name another file's fn has as well (fn flags 64 and 128,
+# `_findfn_scoped`): the object defined the name twice, and no linker took it. CHANGELOG [6.8.5]
 fn _fxo_own(S, fi): i64 {
     if (L64(_fnt_offsets + fi * 8) < 0) { return 0; }
     if (_nmem_own(fi) == 1) { return 1; }
+    if ((GFLG(S, fi) & 192) == 192) { return 1; }
     if (_fn_is_closure(S, fi) == 1) { return 1; }
     return _dl_dshared(S + 0xEC00000 + L64(_fnt_names + fi * 8));
 }

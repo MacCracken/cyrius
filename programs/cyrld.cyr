@@ -100,6 +100,7 @@ var FN_MERGED_OFF[8192];    # tbase + MOD_OFF
 var FN_MERGED_END[8192];
 var FN_REACHED[8192];       # 1 = reachable from some _cyrius_init
 var FN_IS_INIT[8192];       # 1 = this is a module's _cyrius_init (always a root)
+var FN_LOCAL[8192];         # 1 = its symbol is LOCAL: the name is its module's alone (6.8.5)
 var FN_COUNT = 0;
 
 fn emsg(s): i64 { syscall(SYS_WRITE, 2, s, strlen(s)); return 0; }
@@ -652,11 +653,11 @@ fn find_fn_by_mod_off(mi, mod_off): i64 {
 }
 
 # Find a fn index by name across all modules. Returns -1 if not found.
-# Used for global/weak function references.
+# Used for global/weak function references, so a LOCAL fn of the name is not the one.
 fn find_fn_by_name(name): i64 {
     var fi = 0;
     while (fi < FN_COUNT) {
-        if (streq(load64(&FN_NAMEP + fi * 8), name) == 1) { return fi; }
+        if (load64(&FN_LOCAL + fi * 8) == 0) { if (streq(load64(&FN_NAMEP + fi * 8), name) == 1) { return fi; } }
         fi = fi + 1;
     }
     return 0 - 1;
@@ -889,6 +890,7 @@ fn collect_functions(): i64 {
                 store64(&FN_REACHED + fi * 8, 1);
                 var is_init = streq(name_ptr, "_cyrius_init");
                 store64(&FN_IS_INIT + fi * 8, is_init);
+                store64(&FN_LOCAL + fi * 8, (st_info >> 4) == STB_LOCAL);
                 FN_COUNT = FN_COUNT + 1;
             }
             si = si + 1;

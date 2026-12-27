@@ -9,7 +9,8 @@
 # names: a closure's fn (`__clNNNNN`, a number counted in one unit), the two fns that stop a program without memory
 # (6.8.5) and the helpers a derive writes once per unit (`_cy_..`) were GLOBAL symbols of the object. Two modules that each
 # made a closure of the same number, or each derived a codec, were "duplicate strong definition of ..", and with 6.8.5's
-# stop so were any two that each made a capturing closure or each had an `async fn`.
+# stop so were any two that each made a capturing closure or each had an `async fn`. An object whose files each have a
+# private fn of one name defined that name twice: neither cyrld nor GNU ld took it.
 # unused: a call through a `dyn` leaves the trait's member in the object as an undefined symbol that nothing uses, and
 # cyrld refused it: "unresolved reference to 'dyn Show.sh'".
 # moved: cyrld drops what nothing reaches and moves the rest together. The calls of a fn compiled before them had no
@@ -32,6 +33,8 @@
 # mutant: address_one_byte_off programs/cyrld.cyr dce_scan_fn "& 0xC7) == 5)" => "& 0xC7) == 4)" -> "address: a table"
 # mutant: closure_name_global src/backend/x86/fixup.cyr _fxo_own "    if (_fn_is_closure(S, fi) == 1) { return 1; }\n" => "" -> "names: two closures of one number"
 # mutant: stop_global src/backend/x86/fixup.cyr _fxo_own "    if (_nmem_own(fi) == 1) { return 1; }\n" => "" -> "names: the filed programs"
+# mutant: twin_global src/backend/x86/fixup.cyr _fxo_own "    if ((GFLG(S, fi) & 192) == 192) { return 1; }\n" => "" -> "names: a private fn of one name in two files"
+# mutant: local_taken_for_global programs/cyrld.cyr find_fn_by_name "if (load64(&FN_LOCAL + fi * 8) == 0) {" => "if (fi >= 0) {" -> "names: a private fn beside a public one"
 # mutant: helper_global src/backend/x86/fixup.cyr _fxo_own "return _dl_dshared(S + 0xEC00000 + L64(_fnt_names + fi * 8));" => "return 0;" -> "names: a derived codec each"
 # mutant: globals_first src/backend/x86/fixup.cyr _fxo_order "if (_fxo_own(S, fi) == 1) {" => "if (_fxo_own(S, fi) == 2) {" -> "names: the filed programs"
 # mutant: call_by_old_index src/backend/x86/fixup.cyr EMITELF_OBJ "            var sym_idx = L64(symix + idx * 8);         # function symbol index\n" => "            var sym_idx = fsym0 + idx;\n" -> "names: the filed programs"
@@ -249,6 +252,25 @@ syscall(60, b_go() * 10 + a_go());
 EOS
 both "names: a derived codec each" 65 b a
 unit "names: a derived codec each" 65 a b
+
+mkdir "$T/p" "$T/q"
+printf 'private\nfn _helper(x): i64 { return 1 + x; }\npublic fn a_entry(): i64 { return _helper(0); }\n' > "$T/p/a.cyr"
+printf 'private\nfn _helper(x): i64 { return 7 + x; }\npublic fn b_entry(): i64 { return _helper(0); }\n' > "$T/p/b.cyr"
+cp "$T/p/a.cyr" "$T/q/a.cyr"; grep -v '^private$' "$T/p/b.cyr" > "$T/q/b.cyr"
+for d in p q; do printf 'object;\ninclude "a.cyr"\ninclude "b.cyr"\nsyscall(60, a_entry() * 10 + b_entry());\n' > "$T/$d/m.cyr"; done
+twins() { # <directory> <label>: the module and the unit are compiled from that directory
+    here=$PWD; cd "$T/$1" || return 0
+    rc=0; "$CC" < m.cyr > "$T/a.o" 2> "$T/err" || rc=$?
+    [ "$rc" -ne 0 ] || "$T/cyrld" -o "$T/exe" "$T/a.o" > "$T/plan" 2> "$T/err" || rc=$?
+    grep -v '^object;$' m.cyr > "$T/unit.cyr"; urc=0; "$CC" < "$T/unit.cyr" > "$T/unit" 2> /dev/null || urc=$?
+    cd "$here" || exit 1
+    if [ "$rc" -ne 0 ] || [ "$urc" -ne 0 ]; then bad "$2: rc $rc, $urc: $(head -1 "$T/err")"; return 0; fi
+    run "$T/unit"; u=$RC
+    run "$T/exe"
+    if [ "$RC" -eq 17 ] && [ "$u" -eq 17 ]; then ok "$2: 17, as one unit"; else bad "$2: exits $RC, as one unit $u, want 17"; fi
+}
+twins p "names: a private fn of one name in two files"
+twins q "names: a private fn beside a public one of its name"
 
 # --- unused: an undefined name is missing when something uses it
 cat > "$T/a.cyr" <<'EOS'
