@@ -134,7 +134,7 @@ fn rows(): i64 {
 
     # K
     var z1 = "{\"u\":0,\"a\":[0,0,0],\"b\":[0,0],\"c\":[0,0],\"d\":[0,0],\"e\":[0,0],\"f\":[0,0],\"g\":[0,0],\"h\":[0.0,0.0,0.0],\"i\":[0.0,0.0],\"j\":[false,false],\"z\":[],\"k\":";
-    var z5 = str_data(str_cat(str_from(z1), str_from("5}")));
+    var z5 = str_cstr(str_cat(str_from(z1), str_from("5}")));     # str_cat's text ends with no NUL
     assert_eq(both("{\"k\":5}", z5), 1, "a missing key: zeros");
     assert_eq(both("{\"a\":null,\"g\":7,\"h\":{\"x\":[1,2,3]},\"j\":true,\"k\":5}", z5), 1, "no array: zeros, the next key read");
     assert_eq(both("{\"a\":\"[1,2,3]\",\"k\":5}", z5), 1, "a quoted array is a string");
