@@ -502,12 +502,13 @@ fn _fl_leave(e): i64 {
 }
 
 # A freed large block of `total` bytes, mapped at `len`, keeps its address: its pages are closed, or, where the target
-# closes none, it is filled and waits. `u` is the user pointer less `blk`. Returns 1, or 0 when there is no queue: the
-# caller unmaps it.
+# closes none, it is filled and waits. `u` is the user pointer less `blk`. What the queue counts for it is what its
+# mapping holds, in whole steps of the kernel's. Returns 1, or 0 when there is no queue: the caller unmaps it.
 fn _fl_big_wait(blk, total, len, u): i64 {
     if (_poison_fq_max == 0) { return _fl_wait(0, 0, 0); }     # 0, once those that still wait have left
     var w = total | (_FL_ST_KEPT << 48);
-    var m = ((len + 4095) / 4096) << 24;
+    var g = _poison_map_step();
+    var m = ((len + g - 1) / g * (g / 4096)) << 24;
     if (_poison_close(blk, len) == 1) { return _fl_wait(blk, w, m | (1 << 9)); }
     var fill = poison_fill();
     _poison_set(blk + 16, total - 16, fill);

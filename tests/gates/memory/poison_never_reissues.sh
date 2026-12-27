@@ -16,7 +16,7 @@
 #               fails in the mode, by a signal where the page is closed, by exit 86 where it is filled
 #   memory      10,000 rounds of 20 x alloc(100) and a reset peak under 16 MB; three rounds that each leave 70 mappings
 #               of 16 MB, more than the table of them holds, peak under 600 MB (two huge pages of each are touched, and
-#               filled they would be 1.1 GB)
+#               filled they would be 1.1 GB); on agnos the large blocks that wait hold 16 MB of mappings, however small
 #   address     under a limit on the address space the mode refuses no request that a plain build is given: 20,000
 #               resets, 1,000 blocks of 8 MB; the closed addresses go back, and one line says so
 #   refused     a kernel that refuses to close: one line, and the heap is filled and listed, so a sweep finds the write;
@@ -37,6 +37,7 @@
 # mutant: large_block_unmapped lib/freelist.cyr _fl_free_poisoned "if (_fl_big_wait(blk, cls, cls, _FL_PHDR + _POISON_RZ) == 1) { return 0; }" => "" -> "issue: x86"
 # mutant: dead_memory_unbounded lib/poison.cyr _poison_ch_limit "if (held > _POISON_KEEP)" => "if (held < 0)" -> "crossos: win"
 # mutant: small_ones_pushed_out lib/poison.cyr _poison_fq_over "r = _poison_fq_pop_large(out);" => "r = _poison_fq_pop(out);" -> "crossos: win"
+# mutant: agnos_step_4k lib/poison.cyr _poison_map_step "return AGNOS_CHUNK;" => "return 4096;" -> "memory: agnos"
 # mutant: signal_unnamed cbt/commands/fuzz.cyr _fuzz_run_one "_fuzz_leg_end(ec, _run_last_signal);" => "" -> "fuzz: --poison"
 # CHANGELOG [6.8.5]
 set -u
@@ -255,6 +256,33 @@ make main "$ROOT" "$T/many.cyr" "$T/many" && go main "$T/many" || RC=none
 KB=$(sed -n 's/^VmHWM:[^0-9]*\([0-9]*\) kB$/\1/p' "$T/many.out")
 if [ "$RC" = 0 ] && [ "${KB:-0}" -gt 0 ] && [ "$KB" -lt 600000 ]; then ok "memory: three rounds of 70 mappings peak at $KB kB"
 else bad "memory: three rounds of 70 mappings: exit $RC (1 a refused request, 2 a false report), a peak of ${KB:-no} kB (want under 600000)"; fi
+
+# agnos maps 2 MB at least, so a block of 8,000 bytes that waits holds that much. Counted from the calls the kernel got,
+# not from the queue's own count: 16 MB of blocks, and 2 MB of the queue.
+cat > "$T/agbig.cyr" <<'E'
+#define CYRIUS_POISON
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+var i = 0;
+while (i < 3000) {
+    var b = fl_alloc(8000);
+    if (b == 0) { sys_exit(2); }
+    store64(b, 1);
+    fl_free(b);
+    i = i + 1;
+}
+sys_exit(poison_sweep());
+E
+if [ -s "$T/sct" ] && CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/agbig.cyr" > "$T/agbig" 2> "$T/agbig.err" && [ -s "$T/agbig" ]; then
+    chmod +x "$T/agbig"
+    timeout 120 "$T/sct" "$T/agbig" cli > "$T/agbig.log" 2>&1 < /dev/null || true
+    MM=$(grep -c '^sc 27 ' "$T/agbig.log" || true); MU=$(grep -c '^sc 28 ' "$T/agbig.log" || true)
+    HELD=$(( 2 * (MM - MU) ))
+    if ! grep -q '^sc ' "$T/agbig.log"; then NOTRUN="$NOTRUN; not run: memory on agnos (the fake kernel traced nothing: is ptrace refused here?)"
+    elif grep -q '^exit 0 ' "$T/agbig.log" && [ "$MM" -gt 3000 ] && [ "$HELD" -gt 2 ] && [ "$HELD" -le 18 ]; then
+        ok "memory: agnos: 3,000 freed blocks of 8,000 bytes keep $HELD MB"
+    else bad "memory: agnos: 3,000 freed blocks of 8,000 bytes: $(tail -1 "$T/agbig.log"), $MM mappings and $MU given back, $HELD MB kept (want 18 at most)"; fi
+else bad "memory: agnos: no build: $(grep -a -m1 '^error' "$T/agbig.err" 2> /dev/null)"; fi
 
 # ── address ──────────────────────────────────────────────────────────────────────────────────
 cat > "$T/address.cyr" <<'E'

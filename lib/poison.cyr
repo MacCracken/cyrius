@@ -117,15 +117,17 @@ var _poison_ch_n = 0;
 var _poison_ch_dead = 0;
 var _poison_cur = 0;                 # the base of the mapping `_heap_base` stands in
 # THE QUEUE: the last freed fl blocks, 4,096 x { block, the word its free left at blk + 8 | REPORTED bit 56, and for a
-# large block alone: its fill | bit 9 CLOSED | (user pointer - block) << 16 | (its mapping in 4 KB pages) << 24 }, from
-# place _poison_fq_at on. Under _poison_lock. It is a mapping, made by the first fl_free (lib/freelist.cyr's _fl_wait):
-# as 98 KB of static data it made the compiler warn of large static data in builds that had been quiet.
+# large block alone: its fill | bit 9 CLOSED | (user pointer - block) << 16 | (what its mapping holds, in 4 KB pages)
+# << 24 }, from place _poison_fq_at on. Under _poison_lock. It is a mapping, made by the first fl_free
+# (lib/freelist.cyr's _fl_wait): as 98 KB of static data it made the compiler warn of large static data in builds that
+# had been quiet.
 const _POISON_FQ_BYTES = 98304;
 var _poison_fq = 0;
 var _poison_fq_at = 0;
 var _poison_fq_n = 0;
 var _poison_fq_big = 0;              # the bytes of the large blocks among them that are not closed
 var _poison_fq_max = 4096;           # poison_queue_set
+var _poison_step = 0;                # _poison_map_step's, once it was asked (Linux)
 var _poison_gave_back = 0;           # 1: _poison_give_back has said what it did
 #endif
 
@@ -818,6 +820,27 @@ fn _poison_give_back(size): i64 {
     _alloc_lock_release();
     _poison_lock_release();
     return r;
+}
+
+# The step in which the target maps: a mapping takes whole ones, however small the request. agnos: 2 MB, so a block of
+# 8,000 bytes holds that much.
+fn _poison_map_step(): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return AGNOS_CHUNK;
+    #endif
+    #ifdef CYRIUS_TARGET_LINUX
+    if (_poison_step == 0) {
+        _poison_step = auxv_get(6);      # AT_PAGESZ: 16 or 64 KB in some aarch64 kernels
+        if (_poison_step < 4096) { _poison_step = 4096; }
+    }
+    return _poison_step;
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    #ifdef CYRIUS_ARCH_AARCH64
+    return 16384;
+    #endif
+    #endif
+    return 4096;
 }
 
 # The entry `i` places behind the oldest.

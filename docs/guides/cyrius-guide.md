@@ -8721,7 +8721,7 @@ allocators into poisoning ones (6.6.18, P6):
   | host | after `alloc_reset()`, and for a freed block past 4096 bytes |
   |---|---|
   | Linux, macOS | its pages are closed: any use of a stale pointer ends the harness with SIGSEGV (macOS: SIGBUS), and `cyrius fuzz` says so: `FAIL (killed by signal 11 SIGSEGV)` |
-  | Windows, agnos | it is filled and kept: a stale read gives the fill, a stale write is `[after-free]` at the next sweep. Past 64 MB (agnos: 16 MB) for the heap, and as much for the large blocks, the oldest goes back, and a stale pointer older than that is not seen |
+  | Windows, agnos | it is filled and kept: a stale read gives the fill, a stale write is `[after-free]` at the next sweep. Past 64 MB (agnos: 16 MB, eight mappings of 2 MB) for the heap, and as much for the large blocks, the oldest goes back, and a stale pointer older than that is not seen |
   | cx | the heap is rewound, as without the flag |
 
   So a harness may not rest on an address coming back, or read old memory after `alloc_reset()`. For

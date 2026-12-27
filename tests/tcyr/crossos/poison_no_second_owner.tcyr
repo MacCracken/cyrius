@@ -224,15 +224,17 @@ if (_fl_maps() == 1) {
     store64(big, 5);
     fl_free(big);
     fl_free(end);
+    var more = 64;
+    if (_poison_map_step() > 65536) { more = 4; }     # agnos: 2 MB each, and all of them may hold 16
     var bi = 0;
     var same = 0;
-    while (bi < 64) {
+    while (bi < more) {
         var b2 = fl_alloc(8000);
         if (b2 == big || b2 == end) { same = same + 1; }
         fl_free(b2);
         bi = bi + 1;
     }
-    assert_eq(same, 0, "L: none of the next 64 of its size is at its address");
+    assert_eq(same, 0, "L: none of the next ones of its size is at its address");
     _stale(big, "L: a stale pointer to it");
     _stale(end + 7992, "L: a stale pointer to another's last word");
     if (_closes() == 1) {
