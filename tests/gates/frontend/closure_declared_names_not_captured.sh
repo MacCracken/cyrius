@@ -91,9 +91,9 @@
 # .. } }` with an enclosing `s` wrote through `&s` past the captured word in the closure's environment, and `s[0]` of a typed
 # one was refused. `_fs_push` hides the capture until the array's block closes, as it hides a local. S1 - S5: typed and bare,
 # the captured name read before and after, one array inside another, in a closure in a closure, a for step.
-# mutant: capture_not_hidden src/frontend/parse/state.cyr _fs_push "    _fs_hide_cap(S, noff);" => "    S64(&_fs_hidcp + _fs_n * 8, 0);" -> "row S1:"
+# mutant: capture_not_hidden src/frontend/parse/state.cyr _fs_push "    _fs_hide_cap(S, noff);" => "" -> "row S1:"
 # mutant: capture_not_back src/frontend/parse/state.cyr _fs_kill "    if (_ch > 0) { _fs_unhide_cap(S, _ch - 1); }" => "" -> "row S2:"
-# mutant: inner_array_unhides src/frontend/parse/state.cyr _fs_hide_cap "                S64(_cl_snap + i * 8, 0 - 2 - sn);\n                S64(&_fs_hidcp + _fs_n * 8, noff + 1);\n            } }" => "                S64(_cl_snap + i * 8, 0 - 2 - sn);\n            } }\n        S64(&_fs_hidcp + _fs_n * 8, noff + 1);" -> "row S3:"
+# mutant: inner_array_unhides src/frontend/parse/state.cyr _fs_hide_cap "                S64(_cl_snap + i * 8, 0 - 2 - sn);\n                S64(_fs_hidcp + _fs_n * 8, noff + 1);\n            } }" => "                S64(_cl_snap + i * 8, 0 - 2 - sn);\n            } }\n        S64(_fs_hidcp + _fs_n * 8, noff + 1);" -> "row S3:"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
