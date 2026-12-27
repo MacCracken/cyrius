@@ -23,6 +23,8 @@
 #   Q   poison_queue_set
 #   M   the mappings 10,000 resets take, and the limit where dead memory is kept: large freed blocks past it leave
 #       the queue, and no small one with them
+#   B   _poison_give_back, which a refused mapping calls: the live blocks are untouched and the heap goes on. Asked for
+#       here, for not every system can be made to refuse (macOS, Windows): poison_never_reissues.sh does it on Linux
 #   T   four threads that allocate, stamp and free through the full queue: no block is in two hands, and the queue holds
 #       its 4,096 at the end. Last, for from its first thread on a program is a threaded one
 # The issue's program is the same three parts with the trap on (exit 86):
@@ -444,6 +446,36 @@ if (_rewinds() == 0) {
         assert(worst <= _POISON_KEEP, "M: no more than _POISON_KEEP bytes of them");
         assert_eq(poison_sweep(), 0, "M: clean");
     }
+}
+
+# -- B ----------------------------------------------------------------------------------------
+if (_rewinds() == 0) {
+    test_group("B: the closed addresses go back to the kernel");
+    _poison_gave_back = 3;               # quiet: this row asks, and no mapping was refused
+    var b0 = alloc(100);
+    var b1 = fl_alloc(100);
+    var b2 = fl_alloc(9000);
+    store64(b0, 41);
+    store64(b1, 42);
+    store64(b2 + 8992, 43);
+    fl_free(fl_alloc(9000));
+    assert_eq(_poison_give_back(1), 1, "B: there was something to give back");
+    assert_eq(load64(b0), 41, "B: a live alloc() block is untouched");
+    assert_eq(load64(b1), 42, "B: a live fl_alloc block");
+    assert_eq(load64(b2 + 8992), 43, "B: a live large one");
+    var b3 = alloc(100);
+    assert_eq(load64(b3), 0, "B: the heap goes on, and the block reads 0");
+    store64(b3 + 92, 44);
+    var b4 = alloc(3000000);
+    store64(b4 + 2999992, 45);
+    assert_eq(load64(b0), 41, "B: the first one still");
+    assert_eq(_poison_give_back(1), 0, "B: nothing is left to give back");
+    fl_free(b1);
+    fl_free(b2);
+    assert_eq(poison_sweep(), 0, "B: clean");
+    alloc_reset();
+    assert_eq(load64(alloc(100)), 0, "B: and a reset after it is a reset");
+    assert_eq(poison_sweep(), 0, "B: clean after that");
 }
 
 # -- T ----------------------------------------------------------------------------------------

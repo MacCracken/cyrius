@@ -43,6 +43,7 @@
 # mutant: queue_forgets lib/freelist.cyr _fl_leave "_poison_gone_add(blk, blk + len);" => "" -> "address: queue"
 # mutant: table_forgets lib/poison.cyr _poison_left "if (_poison_refused == 0) { _poison_gone_add(_poison_ch[0], _poison_ch[1]); }" => "" -> "address: table"
 # mutant: start_kept lib/poison.cyr _poison_give_back "var n = _poison_starts_free();" => "var n = 0;" -> "address: start"
+# mutant: start_given_back_twice lib/poison.cyr _poison_starts_free "        _poison_cur = _heap_base;\n" => "" -> "crossos: x86"
 # mutant: rest_kept lib/poison.cyr _poison_give_back "        _poison_rest_free();\n" => "" -> "address: rest"
 # mutant: given_back_when_enough lib/poison.cyr _poison_give_back "    if (n > 0) { return 1; }\n" => "    if (n >= size) { return 1; }\n" -> "address: less"
 # mutant: small_ones_wait_on lib/freelist.cyr fl_alloc "if (_fl_all_leave() == 1) { return fl_alloc(size); }" => "" -> "address: small"
