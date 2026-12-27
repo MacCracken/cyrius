@@ -60,6 +60,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 NAME=manifest_pin_shape_refused
 VER=$(tr -d '[:space:]' < "$ROOT/VERSION")
+unset CYRIUS_LOCAL CYRIUS_LOCKED CYRIUS_LIB_OVERLAY   # the caller's; with the second, deps wants a lock
 
 [ -x "$CC" ] || { echo "SKIP: $NAME — $CC missing"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $NAME: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }

@@ -111,6 +111,7 @@ cd "$ROOT" || exit 2
 . "$ROOT/tests/gates/gate.inc"
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "SKIP: coverage_exec_cli: no compiler at $CC"; exit 77; }
+unset CYRIUS_LOCAL CYRIUS_LOCKED CYRIUS_LIB_OVERLAY   # the caller's; with the second, deps wants a lock
 FIX="$ROOT/tests/fixtures/coverage_exec"
 [ -f "$FIX/src/shapes.cyr" ] && [ -f "$FIX/tests/tcyr/t.tcyr.in" ] || { echo "FAIL: coverage_exec_cli: the fixture $FIX is missing"; exit 1; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: coverage_exec_cli: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
