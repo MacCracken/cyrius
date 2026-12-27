@@ -152,6 +152,14 @@ fn _dep_stdlib_seen_has(name): i64 {
     return 0;
 }
 
+# 1 when this resolve copied no leaf. No module gives way then, and the snapshot is not asked for: a project that uses
+# no stdlib resolves where its pin is not installed, and `_dep_find_stdlib_dir` refuses there. CHANGELOG [6.8.5]
+fn _dep_leaf_none(): i64 {
+    if (_dep_stdlib_seen == 0) { return 1; }
+    if (vec_len(_dep_stdlib_seen) == 0) { return 1; }
+    return 0;
+}
+
 fn _dep_stdlib_seen_add(name): i64 {
     var nl = strlen(name);
     var dup = alloc(nl + 1);
@@ -184,14 +192,23 @@ fn _dep_stdlib_seen_add(name): i64 {
 # v6.5.28 — push `include "lib/<mod>.cyr"` onto `_dep_includes` unless it is already there.
 # Needed because the seen-guard below now has to service a TOP-LEVEL request for a module that
 # a transitive pull already copied; without the once-check that would double-prepend.
+# 6.8.5: an entry of that name can be a dependency's module, whose file the leaf has just replaced. That one goes when
+# the walk is over (`_dep_judge_vendored`), so it is not the leaf's. CHANGELOG [6.8.5]
 fn _dep_push_include_once(mod_name): i64 {
     var want = _cyr_path("lib", mod_name);
+    var have = 0;
     var pi = 0;
     while (pi < vec_len(_dep_includes)) {
-        if (streq(vec_get(_dep_includes, pi), want) == 1) { return 0; }
+        if (streq(vec_get(_dep_includes, pi), want) == 1) { have = have + 1; }
         pi = pi + 1;
     }
-    vec_push(_dep_includes, want);
+    pi = 0;
+    while (_dep_vend != 0 && pi < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, pi);
+        if (load64(r + _VD_SCOPE) == _dep_test_pass && streq(load64(r + _VD_DST), want) == 1) { have = have - 1; }
+        pi = pi + 1;
+    }
+    if (have <= 0) { vec_push(_dep_includes, want); }
     return 0;
 }
 
@@ -239,9 +256,9 @@ fn _dep_lib_dst_stem(dst): i64 {
 # ⚠ THE DISCRIMINATOR IS `_dep_stdlib_seen`, NOT "does the file exist in the stdlib dir".
 # Every one of the ~101 stdlib modules exists in the snapshot, so an existence test would also
 # refuse a project that legitimately depends on a package of that name WITHOUT declaring it as
-# a stdlib leaf — leaving it with no `lib/<name>.cyr` at all. The seen-set holds exactly what
-# Phase 1 actually copied, and Phase 1 completes before Phase 3 begins, so by here it is
-# fully populated and order-insensitive for this purpose.
+# a stdlib leaf — leaving it with no `lib/<name>.cyr` at all. The seen-set holds what this resolve
+# has copied so far: all of `[deps] stdlib`, and the leaves the tables walked by then brought. A
+# leaf a later table brings lands over the dep's file (`_dep_vend_over`).
 #
 # ⚠ NAMES PATHS, NOT VERSIONS, and that is deliberate. The filing's own ⚠ records that the
 # obvious version grep (`v?[0-9]+\.[0-9]+\.[0-9]+`) matches an earlier unrelated string in
@@ -310,13 +327,6 @@ fn _dep_snapshot_profile(stdlib_dir, stem, leaf): i64 {
     return 0;
 }
 
-# 1 when a stdlib file stands in for `dst` (lib/<stem>.cyr), a module of the named dep `dep` — the
-# caller then skips it (see above). That is the snapshot's own `<dep>-<profile>.cyr` when it ships
-# one and `dep` or that profile is a leaf already copied: it is brought in and included, the one
-# copy. Else the fold lib/<dep>.cyr, when `dep` is. Either is noted as the dep's leaf (6.7.13:
-# distlib's verify splices it as the dep's, not as the bundle's own need). Removes a stale vendored
-# copy at `wdst` (where this run writes `dst`: `_dep_wpath`), through the symlink guard; -1 when
-# that guard refuses or the snapshot's file could not be brought in.
 # 6.7.13 (D41) — during the pin-move dry pass (`_deps_pin_move_dry`) a vec of the lib/ paths of
 # stale thin-profile copies Phase 2 removes (in scope: they are not held after the real pass); else 0.
 var _dep_dry_drop = 0;
@@ -324,21 +334,345 @@ var _dep_dry_drop = 0;
 # then still says "fetched"); 0 when no dry pass ran this resolve.
 var _dep_dry_fetched = 0;
 
+# The RULE on its own: the stdlib leaf that stands in for lib/<stem>.cyr, a module of the named dep `dep`, where the
+# leaves `leaves` (names) are in scope. `dep` (the fold), or `<dep>-<profile>` when the snapshot `root` ships that; 0
+# when the module is the package. CHANGELOG [6.8.5]
+fn _dep_fold_for(dep, stem, root, leaves): i64 {
+    if (_dep_is_leaf_profile(stem, dep) == 0) { return 0; }
+    var prof = _dep_snapshot_profile(root, stem, dep);
+    if (_dep_list_has(leaves, dep) == 0) {
+        if (prof == 0) { return 0; }
+        if (_dep_list_has(leaves, prof) == 0) { return 0; }
+    }
+    if (prof != 0) { return prof; }
+    return dep;
+}
+
+# What a file of the snapshot includes, read once a run: its path, the names in the order of its text, and for each the
+# `#if` arms it is under (`_dep_inc_names`). CHANGELOG [6.8.5]
+var _dep_li_path = 0;
+var _dep_li_names = 0;
+var _dep_li_arms = 0;
+
+# The index of the snapshot's `root`/<nm>.cyr in those three; a file that is not there includes nothing.
+fn _dep_leaf_incs(root, nm): i64 {
+    if (_dep_li_path == 0) {
+        _dep_li_path = vec_new();
+        _dep_li_names = vec_new();
+        _dep_li_arms = vec_new();
+    }
+    var fp = _cyr_path(root, nm);
+    var at = _dep_vec_index(_dep_li_path, fp, 0);
+    if (at >= 0) { return at; }
+    var names = vec_new();
+    var arms = vec_new();
+    var n = 0;
+    var b = 0;
+    if (file_exists(fp) == 1) { b = file_read_whole(fp, &n); }
+    if (b != 0) { names = _dep_inc_names(b, n, arms); }
+    vec_push(_dep_li_path, fp);
+    vec_push(_dep_li_names, names);
+    vec_push(_dep_li_arms, arms);
+    return vec_len(_dep_li_path) - 1;
+}
+
+# The leaves `q` (a vec of names, used up here; 0 = none) and every one they include, from the snapshot `root`: with
+# `cond` 0 only through an `include` under no `#if`, which every target's compile takes in. Not through one of `but` (a
+# vec of names, or 0).
+fn _dep_leaf_closure(root, q, cond, but): i64 {
+    var done = vec_new();
+    var i = 0;
+    while (q != 0 && i < vec_len(q)) {
+        var nm = vec_get(q, i);
+        i = i + 1;
+        if (_dep_list_has(done, nm) == 1) { continue; }
+        vec_push(done, nm);
+        var li = _dep_leaf_incs(root, nm);
+        var incs = vec_get(_dep_li_names, li);
+        var arms = vec_get(_dep_li_arms, li);
+        var k = 0;
+        while (k < vec_len(incs)) {
+            var on = cond;
+            if (vec_len(vec_get(arms, k)) == 0) { on = 1; }
+            if (on == 1 && _dep_list_has(but, vec_get(incs, k)) == 0) { vec_push(q, vec_get(incs, k)); }
+            k = k + 1;
+        }
+    }
+    return done;
+}
+
+# The leaves among the entries of the include list `v` from index `at` up to `end`, but `leaf` (0 = none), onto `q`;
+# `q`.
+fn _dep_leaves_listed(v, at, end, leaf, q): i64 {
+    while (at < end) {
+        var e = vec_get(v, at);
+        at = at + 1;
+        if (_dep_inc_is_std(e) == 0) { continue; }
+        if (leaf != 0 && streq(_dep_lib_dst_stem(e), leaf) == 1) { continue; }
+        vec_push(q, _dep_lib_dst_stem(e));
+    }
+    return q;
+}
+
+# 1 when a compile with the include list `v`, behind `w` (0 = none), has leaf `leaf` ahead of the entry `n` of `v`,
+# whatever its target. A file that is listed is taken in where it is listed, and nowhere else.
+fn _dep_leaf_reached(root, leaf, v, n, w): i64 {
+    var q = _dep_leaves_listed(v, 0, n, 0, vec_new());
+    if (w != 0) { _dep_leaves_listed(w, 0, vec_len(w), 0, q); }
+    if (_dep_list_has(q, leaf) == 1) { return 1; }
+    return _dep_list_has(_dep_leaf_closure(root, q, 0, _dep_leaves_listed(v, n, vec_len(v), 0, vec_new())), leaf);
+}
+
+# The first of the first `n` entries of `v` that is a leaf which takes in `leaf` on some target, or -1.
+fn _dep_leaf_bringer(root, leaf, v, n): i64 {
+    var but = _dep_leaves_listed(v, 0, vec_len(v), leaf, vec_new());
+    var i = 0;
+    while (i < n) {
+        var q = _dep_leaves_listed(v, i, i + 1, leaf, vec_new());
+        if (_dep_list_has(_dep_leaf_closure(root, q, 1, but), leaf) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# 1 when `leaf` is a piece of another file of the snapshot `root` (`thread_win`, of `thread`). That one takes it in on
+# the targets it is for, and on another it need not compile: it is listed only where a table names it. CHANGELOG
+# [6.8.5]
+fn _dep_leaf_piece(root, leaf): i64 {
+    var head = alloc(strlen(leaf) + 1);              # ... up to each '_'
+    var i = 0;
+    while (load8(leaf + i) != 0) {
+        store8(head + i, 0);
+        if (load8(leaf + i) == 95 && file_exists(_cyr_path(root, head)) == 1) { return 1; }
+        store8(head + i, load8(leaf + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when a target that compiles the `#if` arms `b` compiles the arms `a` of the same file: `a` is `b`'s head.
+fn _dep_arms_in(a, b): i64 {
+    if (vec_len(a) > vec_len(b)) { return 0; }
+    var i = 0;
+    while (i < vec_len(a)) {
+        if (vec_get(a, i) != vec_get(b, i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# The leaves that `s` takes in ahead of `leaf`, in the order of the text, onto `out`: those that each target which
+# takes in `leaf` there takes in too, but a piece under an `#if` (`_dep_leaf_piece`). 1 when `s` takes in `leaf` on
+# some target. Two leaves may include each other: `done` holds the files read on the way here, `up` those whose text
+# we are in the middle of, which are ahead of nothing in it.
+fn _dep_leaves_ahead(root, s, leaf, out, done, up): i64 {
+    vec_push(done, s);
+    vec_push(up, s);
+    var li = _dep_leaf_incs(root, s);
+    var incs = vec_get(_dep_li_names, li);
+    var arms = vec_get(_dep_li_arms, li);
+    var hit = 0;
+    var i = 0;
+    while (hit == 0 && i < vec_len(incs)) {
+        var nm = vec_get(incs, i);
+        var sub = vec_new();
+        hit = streq(nm, leaf);
+        if (hit == 0 && _dep_list_has(done, nm) == 0) { hit = _dep_leaves_ahead(root, nm, leaf, sub, done, up); }
+        if (hit == 1) {
+            var k = 0;
+            while (k < i) {
+                var a = vec_get(incs, k);
+                var ok = _dep_arms_in(vec_get(arms, k), vec_get(arms, i));
+                if (vec_len(vec_get(arms, k)) > 0 && _dep_leaf_piece(root, a) == 1) { ok = 0; }
+                if (ok == 1 && _dep_list_has(up, a) == 0) { vec_push(out, a); }
+                k = k + 1;
+            }
+            k = 0;
+            while (k < vec_len(sub)) { vec_push(out, vec_get(sub, k)); k = k + 1; }
+        }
+        i = i + 1;
+    }
+    vec_pop(up);
+    return hit;
+}
+
+# The leaves the tables name (`requires`, `.deps`, a modular index), a list for each dependency, in the order named.
+var _dep_lists = 0;
+var _dep_lists_of = 0;      # the dependency of the last one (_deps_pass_reset)
+
+fn _dep_list_note(dep, leaf): i64 {
+    if (_dep_lists_of == 0 || streq(_dep_lists_of, dep) == 0) { vec_push(_dep_lists, vec_new()); }
+    _dep_lists_of = dep;
+    vec_push(vec_get(_dep_lists, vec_len(_dep_lists) - 1), leaf);
+    return 0;
+}
+
+# The leaves ahead of `leaf`, or of the fold it is a second file of (`bayan-pdf`), in the list of the first dependency
+# that names it, which is in the order they need each other. 0 when none does.
+fn _dep_list_before(leaf): i64 {
+    var i = 0;
+    while (i < vec_len(_dep_lists)) {
+        var ls = vec_get(_dep_lists, i);
+        i = i + 1;
+        var out = vec_new();
+        var k = 0;
+        while (k < vec_len(ls)) {
+            var nm = vec_get(ls, k);
+            k = k + 1;
+            if (streq(nm, leaf) == 1) { return out; }
+            if (_dep_is_leaf_profile(leaf, nm) == 1 && load8(leaf + strlen(nm)) == 45) { return out; }   # '-'
+            vec_push(out, nm);
+        }
+    }
+    return 0;
+}
+
+# What leaf `leaf` may need ahead of itself in the include list `v`, in order: the leaves ahead of it in its list, or,
+# when no list names it, those ahead of the leaf of `v` that takes it in and those that one takes in before it; and
+# the listed leaves that `leaf` takes in (a listed include is the one that counts, so behind it they would be missing
+# in it). Never a leaf that takes in `leaf`. CHANGELOG [6.8.5]
+fn _dep_leaf_needs(root, leaf, v): i64 {
+    var ahead = _dep_list_before(leaf);
+    if (ahead == 0) {
+        ahead = vec_new();
+        var by = _dep_leaf_bringer(root, leaf, v, vec_len(v));
+        if (by >= 0) {
+            var e = _dep_lib_dst_stem(vec_get(v, by));
+            if (_dep_list_before(e) != 0) { ahead = _dep_list_before(e); }
+            _dep_leaves_ahead(root, e, leaf, ahead, _dep_leaves_listed(v, 0, vec_len(v), leaf, vec_new()), vec_new());
+        }
+    }
+    var taken = _dep_leaves_taken(root, leaf);
+    var listed = _dep_leaves_listed(v, 0, vec_len(v), leaf, vec_new());
+    var i = 0;
+    while (i < vec_len(listed)) {
+        if (_dep_list_has(taken, vec_get(listed, i)) == 1) { vec_push(ahead, vec_get(listed, i)); }
+        i = i + 1;
+    }
+    var out = vec_new();
+    i = 0;
+    while (i < vec_len(ahead)) {
+        var n = vec_get(ahead, i);
+        i = i + 1;
+        if (file_exists(_cyr_path(root, n)) == 0) { continue; }
+        if (_dep_list_has(_dep_leaves_taken(root, n), leaf) == 0) { vec_push(out, n); }
+    }
+    return out;
+}
+
+# Leaf `leaf` and every leaf it takes in on some target.
+fn _dep_leaves_taken(root, leaf): i64 {
+    var q = vec_new();
+    vec_push(q, leaf);
+    return _dep_leaf_closure(root, q, 1, 0);
+}
+
+# `x` into `v` at index `at`.
+fn _dep_vec_insert(v, at, x): i64 {
+    vec_push(v, x);
+    var i = vec_len(v) - 1;
+    while (i > at) {
+        vec_set(v, i, vec_get(v, i - 1));
+        i = i - 1;
+    }
+    vec_set(v, at, x);
+    return 0;
+}
+
+# ⭐ 6.8.5 — WHERE A LEAF GOES THAT STANDS IN FOR A DEPENDENCY'S MODULE. Into the module's place, index `at` of the
+# include list `v`: what stands behind it may need the package ahead of itself (an enum value in a const context). Two
+# things move that place forward or bring others along:
+# - A listed include is the one that counts. Listed behind a leaf that takes it in (`lib/async.cyr` takes in `process`
+#   on some targets), `leaf` would leave its place INSIDE that one, and what uses it there would not compile. So it
+#   goes directly ahead of the first such leaf before the place, and an entry of its own behind the place moves there.
+# - It may need other leaves ahead of itself (`_dep_leaf_needs`): each goes ahead of it by the same rule.
+# In the compile ahead of the place already, on every target, nothing moves. `under` is a list the compile has in
+# front of `v` (0 = none): when one of its leaves takes `leaf` in, only the whole list of a test unit can place it
+# (`_dep_test_unit_incs`). CHANGELOG [6.8.5]
+var _dep_incs_under = 0;    # the production includes, while the test scope's are listed (_deps_test_scope)
+var _dep_test_ahead = 0;    # leaves a test unit's whole list places: a production leaf takes them in on some target
+
+fn _dep_incs_place(root, leaf, v, under, at): i64 { return _dep_incs_ahead(root, leaf, v, under, at, vec_new()); }
+
+# `busy`: the leaves whose needs are being placed.
+fn _dep_incs_ahead(root, leaf, v, under, at, busy): i64 {
+    if (_dep_list_has(busy, leaf) == 1) { return 0; }
+    if (_dep_leaf_reached(root, leaf, v, at, under) == 1) { return 0; }
+    if (under != 0 && _dep_leaf_bringer(root, leaf, under, vec_len(under)) >= 0) {
+        vec_push(_dep_test_ahead, leaf);
+        return 0;
+    }
+    var by = _dep_leaf_bringer(root, leaf, v, at);
+    if (by >= 0) { at = by; }
+    var needs = _dep_leaf_needs(root, leaf, v);
+    var inc = _cyr_path("lib", leaf);
+    var own = _dep_vec_index(v, inc, 0);
+    if (own >= 0) {
+        inc = vec_get(v, own);
+        vec_remove(v, own);
+    }
+    _dep_vec_insert(v, at, inc);
+    vec_push(busy, leaf);
+    var i = 0;
+    while (i < vec_len(needs)) {
+        _dep_incs_ahead(root, vec_get(needs, i), v, under, vec_find(v, inc), busy);
+        i = i + 1;
+    }
+    vec_pop(busy);
+    return 0;
+}
+
+# Leaf `leaf` stands in for a module that is not vendored: list it, unless the compile has it already. A later table can
+# still bring what it needs, or the leaf itself, so till then an entry of its own ("") holds the module's place, and the
+# leaf is placed when the tables are walked (`_dep_stand_settle`). CHANGELOG [6.8.5]
+var _dep_stand = 0;         # the leaves, and their entries: two vecs of one length (_deps_pass_reset)
+var _dep_stand_at = 0;
+
+fn _dep_list_leaf(leaf): i64 {
+    if (_dep_leaf_piece(_dep_find_stdlib_dir(), leaf) == 1) { return 0; }
+    var hold = alloc(8);
+    store64(hold, 0);
+    vec_push(_dep_includes, hold);
+    vec_push(_dep_stand, leaf);
+    vec_push(_dep_stand_at, hold);
+    return 0;
+}
+
+# Each leaf that stands in is placed: at `at`, or where its entry is when `at` is below 0.
+fn _dep_stand_settle(root, at): i64 {
+    var i = 0;
+    while (i < vec_len(_dep_stand)) {
+        var p = vec_find(_dep_includes, vec_get(_dep_stand_at, i));
+        vec_remove(_dep_includes, p);
+        if (at >= 0) { p = at; }
+        _dep_incs_place(root, vec_get(_dep_stand, i), _dep_includes, _dep_incs_under, p);
+        i = i + 1;
+    }
+    _dep_stand = vec_new();
+    _dep_stand_at = vec_new();
+    return 0;
+}
+
+# 1 when a stdlib file stands in for `dst` (lib/<stem>.cyr), a module of the named dep `dep` — the
+# caller then skips it (see above). That is the snapshot's own `<dep>-<profile>.cyr` when it ships
+# one and `dep` or that profile is a leaf already copied: it is brought in and included, the one
+# copy. Else the fold lib/<dep>.cyr, when `dep` is. Either is noted as the dep's leaf (6.7.13:
+# distlib's verify splices it as the dep's, not as the bundle's own need). Removes a stale vendored
+# copy at `wdst` (where this run writes `dst`: `_dep_wpath`), through the symlink guard; -1 when
+# that guard refuses or the snapshot's file could not be brought in.
 fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     var stem = _dep_lib_dst_stem(dst);
     if (stem == 0) { return 0; }
-    if (_dep_stdlib_seen == 0) { return 0; }
-    if (vec_len(_dep_stdlib_seen) == 0) { return 0; }      # no leaf copied: the snapshot is not asked for
+    if (_dep_leaf_none() == 1) { return 0; }
     if (_dep_is_leaf_profile(stem, dep) == 0) { return 0; }
     var root = _dep_find_stdlib_dir();
-    var prof = _dep_snapshot_profile(root, stem, dep);
-    if (_dep_stdlib_seen_has(dep) == 0) {
-        if (prof == 0) { return 0; }
-        if (_dep_stdlib_seen_has(prof) == 0) { return 0; }
-    }
-    var owner = dep;
-    if (prof != 0) { owner = prof; }
-    if (streq(stem, owner) == 0) {
+    var owner = _dep_fold_for(dep, stem, root, _dep_stdlib_seen);
+    if (owner == 0) { return 0; }
+    var prof = 0;
+    if (streq(owner, dep) == 0) { prof = owner; }
+    # `stem` can be a stdlib leaf of its own this resolve copied (a dep `thread` with src/local.cyr, beside the leaf
+    # `thread_local`): the file there is the stdlib's, not a stale copy. CHANGELOG [6.8.5]
+    if (streq(stem, owner) == 0 && _dep_stdlib_seen_has(stem) == 0) {
         if (_dep_dry_drop != 0) { vec_push(_dep_dry_drop, dst); }   # 6.7.13 (D41): the real pass drops it
         if (file_exists(wdst) == 1) {
             if (_dep_vendor_mode == 1) {
@@ -348,9 +682,8 @@ fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
             sys_unlink(wdst);
         }
     }
-    if (prof != 0) {
-        if (_dep_copy_stdlib_recursive(root, prof, 1) == 1) { return 0 - 1; }
-    }
+    if (_dep_stdlib_seen_has(owner) == 0 && _dep_copy_stdlib_recursive(root, owner, 0) == 1) { return 0 - 1; }
+    _dep_list_leaf(owner);
     _dep_note_nd_leaf(owner);
     if (_dep_nd_stood_in != 0) { vec_push(_dep_nd_stood_in, dep); }   # distlib's exclude set asks it
     _ew("note: [deps.");
@@ -369,6 +702,217 @@ fn _dep_keep_fold_over_profile(dep, dst, wdst, mod_path): i64 {
     _ew_shown(dep);
     _ew(".cyr is the package\n");
     return 1;
+}
+
+# ⭐ 6.8.5 (D1) — THE ORDER OF THE TABLES DOES NOT DECIDE. The rule above is asked as a module is about to be copied,
+# and knows the leaves copied SO FAR. A later table brings more, through its `.deps` file or its `requires`: a thin
+# profile whose table came first was then vendored beside its fold, so the same tables built in one order and failed in
+# the other (filed by secureyeoman's probe). So each module a named dep vendors is recorded, one `_VD_*` record, and
+# judged again when every table is walked (`_dep_judge_vendored`). CHANGELOG [6.8.5]
+var _dep_vend = 0;          # vec of records, in the order vendored (_deps_pass_reset)
+var _VD_DEP = 0;
+var _VD_DST = 8;            # lib/<file>.cyr: its include string
+var _VD_WDST = 16;          # where this run wrote it (`_dep_wpath`)
+var _VD_MOD = 24;           # as the manifest spells it
+var _VD_OVER = 32;          # a leaf copied since has the name: 1 with other bytes, 3 with the same; 2: that is settled
+var _VD_SCOPE = 40;         # 1: a dependency of the test scope
+var _VD_PART = 48;          # 1: a fold some tests bring stands in for it there (_dep_judge_test_units)
+var _VD_SIZE = 56;
+
+fn _dep_vend_add(dep, dst, wdst, mod_path): i64 {
+    if (_dep_vend == 0) { return 0; }
+    var r = alloc(_VD_SIZE);
+    store64(r + _VD_DEP, dep);
+    store64(r + _VD_DST, dst);
+    store64(r + _VD_WDST, wdst);
+    store64(r + _VD_MOD, mod_path);
+    store64(r + _VD_OVER, 0);
+    store64(r + _VD_SCOPE, _dep_test_pass);
+    store64(r + _VD_PART, 0);
+    vec_push(_dep_vend, r);
+    return 0;
+}
+
+# A stdlib leaf was just copied to `dst`, over other bytes (`how` 1) or the same (3): a dep's module that had the name
+# is marked. With the same bytes there is nothing to say, but the file is the stdlib's all the same, and is included
+# behind the leaves it needs, not where the dep's table stood. CHANGELOG [6.8.5]
+fn _dep_vend_over(dst, how): i64 {
+    if (_dep_vend == 0) { return 0; }
+    var i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        if (streq(load64(r + _VD_DST), dst) == 1) { store64(r + _VD_OVER, how); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# A module a table pins whole (dist/ct.cyr) goes to the name of the leaf, and the stdlib's file wins there in every
+# order: `_dep_refuse_stdlib_clobber` warns when the leaf came first, this when it came later. The stdlib's file
+# replaced the pinned one with no word through 6.8.4. CHANGELOG [6.8.5]
+fn _dep_say_replaced(r): i64 {
+    var stem = _dep_lib_dst_stem(load64(r + _VD_DST));
+    _ew("note: [deps.");
+    _ew_shown(load64(r + _VD_DEP));
+    _ew("] ");
+    _ew_shown(load64(r + _VD_MOD));
+    _ew(" replaced — '");
+    _ew_shown(stem);
+    _ew("' is a stdlib leaf here, and lib/");
+    _ew_shown(stem);
+    _ew(".cyr is the stdlib's file, with other bytes\n");
+    return 0;
+}
+
+# The first index of cstr `want` in `v` from `at` on, or -1.
+fn _dep_vec_index(v, want, at): i64 {
+    while (at < vec_len(v)) {
+        if (streq(vec_get(v, at), want) == 1) { return at; }
+        at = at + 1;
+    }
+    return 0 - 1;
+}
+
+# Every entry of `v` equal to `want`, removed.
+fn _dep_vec_drop(v, want): i64 {
+    if (v == 0) { return 0; }
+    var at = _dep_vec_index(v, want, 0);
+    while (at >= 0) {
+        vec_remove(v, at);
+        at = _dep_vec_index(v, want, at);
+    }
+    return 0;
+}
+
+# 1 when include `inc` is a stdlib leaf this resolve copied. Asked of the seen-set, not "does the snapshot have a file
+# of this name" (see `_dep_refuse_stdlib_clobber`): a project's own dependency may be called like a stdlib file it
+# does not use, and may need another dependency ahead of itself.
+fn _dep_inc_is_std(inc): i64 {
+    var stem = _dep_lib_dst_stem(inc);
+    if (stem == 0) { return 0; }
+    return _dep_stdlib_seen_has(stem);
+}
+
+# `dst`, a dep's module, has given way: its entry goes, and the leaf that stands in for it comes in its place. A leaf
+# that lib/<file> is now, when another one stands in (`thread_local` for a module of `thread`), is in the compile only
+# where a table or a leaf brings it: it may be another target's half of the fold. CHANGELOG [6.8.5]
+fn _dep_incs_give_way(root, dst): i64 {
+    var at = _dep_vec_index(_dep_includes, dst, 0);
+    if (at >= 0) { vec_remove(_dep_includes, at); }
+    return _dep_stand_settle(root, at);
+}
+
+# Every table is walked and the set of leaves is whole: each vendored module is judged once more by the one rule, and
+# one a fold stands in for is taken out of all that recorded it. From the start again after each, since the stdlib's
+# file brought in for one can include the fold of another. `scope` 0 judges the production tables' modules, 1 the test
+# scope's (`scope = "test"`), whose includes `_dep_includes` then is. The error count. CHANGELOG [6.8.5]
+fn _dep_judge_vendored(scope): i64 {
+    if (_dep_leaf_none() == 1) { return 0; }
+    var root = _dep_find_stdlib_dir();
+    _dep_stand_settle(root, 0 - 1);
+    var i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        i = i + 1;
+        if (load64(r + _VD_SCOPE) != scope) { continue; }
+        var dst = load64(r + _VD_DST);
+        var wdst = load64(r + _VD_WDST);
+        var kf = _dep_keep_fold_over_profile(load64(r + _VD_DEP), dst, wdst, load64(r + _VD_MOD));
+        if (kf < 0) { return 1; }
+        if (kf == 0) {
+            var over = load64(r + _VD_OVER);
+            if (over == 1 || over == 3) {
+                store64(r + _VD_OVER, 2);
+                if (over == 1) { _dep_say_replaced(r); }
+                _dep_list_leaf(_dep_lib_dst_stem(dst));
+                _dep_incs_give_way(root, dst);
+            }
+            continue;
+        }
+        vec_remove(_dep_vend, i - 1);
+        i = 0;
+        _dep_vec_drop(_dep_nd_modules, dst);
+        if (_dep_stdlib_seen_has(_dep_lib_dst_stem(dst)) == 0) { _dep_vec_drop(_dep_closure, wdst); }
+        _dep_incs_give_way(root, dst);
+    }
+    return 0;
+}
+
+# ⭐ 6.8.5 (a8) — A FOLD ONLY SOME COMPILES HAVE. A leaf of `[test] stdlib`, or one a test dependency brings, is in the
+# tests and not in `cyrius build`; a test.cyml's is in the tests under its directory. There the fold is the package, by
+# the same rule; everywhere else the module a table pins still is. So both files stay in lib/, the module is marked, and
+# each unit's includes leave one out (`_dep_test_unit_incs`). Through 6.8.4 such a test compiled both. Runs when the
+# test scope has resolved, with every leaf any compile has copied. The error count. CHANGELOG [6.8.5]
+fn _dep_judge_test_units(): i64 {
+    if (_dep_leaf_none() == 1) { return 0; }
+    var root = _dep_find_stdlib_dir();
+    var i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        i = i + 1;
+        if (load64(r + _VD_OVER) == 1) {
+            store64(r + _VD_OVER, 2);
+            _dep_say_replaced(r);
+        }
+        var stem = _dep_lib_dst_stem(load64(r + _VD_DST));
+        if (stem == 0 || load64(r + _VD_PART) == 1) { continue; }
+        if (_dep_stdlib_seen_has(stem) == 1) { continue; }         # one name, one file: the stdlib's, everywhere
+        var owner = _dep_fold_for(load64(r + _VD_DEP), stem, root, _dep_stdlib_seen);
+        if (owner == 0) { continue; }
+        if (streq(owner, stem) == 1) { continue; }                 # the pinned file has that name: it stays
+        store64(r + _VD_PART, 1);
+        if (_dep_stdlib_seen_has(owner) == 0) {
+            if (_dep_copy_stdlib_recursive(root, owner, 0) == 1) { return 1; }
+            i = 0;
+        }
+        _ew("note: [deps.");
+        _ew_shown(load64(r + _VD_DEP));
+        _ew("] ");
+        _ew_shown(load64(r + _VD_MOD));
+        _ew(" is left out of the tests that compile with the stdlib's lib/");
+        _ew_shown(owner);
+        _ew(".cyr ([test] stdlib, or a test dependency's leaf) — every other compile keeps it\n");
+    }
+    return 0;
+}
+
+# The whole include list of a test unit whose own leaves are `ls`: [deps]' and then `tests`, with each marked module
+# whose fold the unit brings left out for the fold, and the leaves of `_dep_test_ahead` in their places. 0 when there is
+# neither, and the two lists stand. CHANGELOG [6.8.5]
+fn _dep_test_unit_incs(ls, tests): i64 {
+    if (_dep_vend == 0 || _dep_leaf_none() == 1) { return 0; }
+    var all = 0;
+    var have = 0;
+    var root = _dep_find_stdlib_dir();
+    var lists = _dep_lists;
+    _dep_lists = vec_new();                          # the unit's own leaves are the first list of its compile
+    vec_push(_dep_lists, ls);
+    _dep_lists = _tc_cat(_dep_lists, lists);
+    var i = 0;
+    while (i < vec_len(_dep_test_ahead)) {
+        if (all == 0) { all = _tc_cat(_dep_includes, tests); }
+        _dep_incs_place(root, vec_get(_dep_test_ahead, i), all, 0, vec_len(_dep_includes));
+        i = i + 1;
+    }
+    i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        i = i + 1;
+        if (load64(r + _VD_PART) == 0) { continue; }
+        if (have == 0) {
+            have = _dep_leaf_closure(root, _tc_cat(ls, _dep_test_nd_leaves), 1, 0);
+        }
+        var dst = load64(r + _VD_DST);
+        var owner = _dep_fold_for(load64(r + _VD_DEP), _dep_lib_dst_stem(dst), root, have);
+        if (owner == 0) { continue; }
+        if (all == 0) { all = _tc_cat(_dep_includes, tests); }
+        var at = _dep_vec_index(all, dst, 0);
+        if (at < 0) { continue; }
+        _dep_vec_drop(all, dst);
+        _dep_incs_place(root, owner, all, 0, at);
+    }
+    _dep_lists = lists;
+    return all;
 }
 
 fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
@@ -491,6 +1035,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
     if (_dep_writes_lib() == 1) { gr = _dep_lock_guard_stdlib_leaf(src, dst_full); }
     if (gr == 0) {
         cr = _dep_copy_file(src, wdst);
+        if (cr != 1) { _dep_vend_over(dst_full, 1 + cr); }
         # 6.6.9: a vendored leaf the lock has no line for — a new leaf, or no lock at all —
         # makes cmd_deps write the lock. A new leaf has no locked hash to disagree with, so
         # the 6.6.4 moved-snapshot refusal above is not in play. CHANGELOG [6.6.9]
@@ -545,8 +1090,15 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
 # includes: the resolver's transitive walk above and distlib's named-dep closure
 # (`_distlib_nd_closure`, cbt/commands/distlib/verify.cyr) both read it, so the closure distlib credits to a
 # named dep is the one `cyrius deps` vendors for it. CHANGELOG [6.7.12]
-fn _dep_stdlib_inc_names(fbuf, nread): i64 {
+fn _dep_stdlib_inc_names(fbuf, nread): i64 { return _dep_inc_names(fbuf, nread, 0); }
+
+# ... and onto `into` (a vec, or 0) for each name the arms of the conditionals (`#ifdef`, `#ifndef`, `#ifplat`, `#if`;
+# `#else` and `#elif` open the next one) it stands in, outermost first, each arm a number of its own: an empty vec for
+# an `include` that every target compiles. CHANGELOG [6.8.5]
+fn _dep_inc_names(fbuf, nread, into): i64 {
     var out = vec_new();
+    var open = vec_new();
+    var arm = 0;
     var pos = 0;
     while (pos < nread) {
         var ls = pos;
@@ -559,6 +1111,14 @@ fn _dep_stdlib_inc_names(fbuf, nread): i64 {
             var lc = load8(fbuf + lp);
             if (lc != 32 && lc != 9) { break; }
             lp = lp + 1;
+        }
+        if (into != 0 && lp < le && load8(fbuf + lp) == 35) {
+            var ck = _src_cond_kind(fbuf, lp, le);
+            if (ck == SRC_COND_ELSE || ck == SRC_COND_END) { vec_pop(open); }
+            if (ck == SRC_COND_IF || ck == SRC_COND_ELSE) {
+                arm = arm + 1;
+                vec_push(open, arm);
+            }
         }
         # Comment line — skip
         if (lp < le && load8(fbuf + lp) != 35 && le - lp >= 13) {
@@ -581,6 +1141,12 @@ fn _dep_stdlib_inc_names(fbuf, nread): i64 {
                     memcpy(inc_name, fbuf + name_start, inc_len);
                     store8(inc_name + inc_len, 0);
                     vec_push(out, inc_name);
+                    if (into != 0) {
+                        var at = vec_new();
+                        var oi = 0;
+                        while (oi < vec_len(open)) { vec_push(at, vec_get(open, oi)); oi = oi + 1; }
+                        vec_push(into, at);
+                    }
                 }
             }
         }

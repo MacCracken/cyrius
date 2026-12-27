@@ -72,17 +72,13 @@ fn _kernel_load_base(S): i64 {
     if (b != 0) { return b; }
     return 0x80200000;
 }
-# 1, said by name, for a base the image cannot have: its segment starts on a page. A text that is no number is refused
-# too, for the default would stand in for it without a word. Read again here, where a source's own `kernel;` is known.
+# 1, said by name, for a base the image cannot have: one that cannot be read, as on every target (runtime.cyr), and one
+# that is not on a page, for the segment starts there.
 fn _rv_k_base_refused(S): i64 {
-    if (L64(S + 0x18FCA0) != 1) { return 0; }
-    var p = _read_env("CYRIUS_KERNEL_BASE");
-    if (p == 0) { return 0; }
-    if (load8(p) == 0) { return 0; }
-    var b = _parse_hex_env(p);
-    if (b != 0 && (b & 4095) == 0) { return 0; }
+    if (_k_base_refused(S) == 1) { return 1; }
+    if (L64(S + 0x18FCA0) != 1 || (_kernel_load_base(S) & 4095) == 0) { return 0; }
     _ew("error: CYRIUS_KERNEL_BASE=", 26);
-    PRSTR(p);
+    PRSTR(_read_env("CYRIUS_KERNEL_BASE"));
     PRSTR(" (`[sections] base`) is no load address for a riscv64 kernel image: ");
     PRSTR("write a multiple of 4096 above 0, as 0x80200000\n");
     return 1;

@@ -740,9 +740,9 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                             # The DEP resolved fine — only this one module is skipped — so
                             # `dep_had_success` stays set and the dep is still marked visited
                             # and queued for the transitive walk below.
-                            # ⚠ Deliberately NO `vec_push(_dep_includes, dst)`: Phase 1
-                            # already pushed this exact path when it copied the snapshot, and
-                            # a second push would emit the include twice.
+                            # ⚠ Deliberately NO `vec_push(_dep_includes, dst)`: the leaf is listed,
+                            # or a listed one includes it. 6.8.5: unless only on another target.
+                            _dep_list_leaf(_cl_stem);
                             # 6.6.9: it IS this dep's module in scope, so distlib's verify
                             # splices it (the leaf of the same name is then skipped there).
                             vec_push(_dep_nd_modules, dst);
@@ -757,6 +757,7 @@ fn _process_named_deps(buf, n, manifest_dir): i64 {
                     if (cr2 == 0 || cr2 == 2) {
                         vec_push(_dep_includes, dst);
                         vec_push(_dep_nd_modules, dst);   # 6.6.9: a named dep's module (distlib verify)
+                        _dep_vend_add(dep_name, dst, wdst, mod_path);
                         dep_had_success = 1;
                         if (cr2 == 0) {
                             if (_verbose == 1) {

@@ -2319,10 +2319,12 @@ fn _has_jsx(ts_base): i64 {
 
 # Emit the standalone hyperscript runtime (only when pragma is the default
 # `h` and JSX is present), so the output runs in a browser with no deps.
+# A fragment's tag is null: its children and no element, which in the DOM is a DocumentFragment.
+# createElement(null) makes an element named `null`. CHANGELOG [6.8.5]
 fn _ej_prelude(): i64 {
     _ejs("function h(t, p, ...c) {\n");
     _ejs("  if (typeof t === \"function\") return t(Object.assign({}, p, { children: c }));\n");
-    _ejs("  const e = document.createElement(t);\n");
+    _ejs("  const e = t === null ? document.createDocumentFragment() : document.createElement(t);\n");
     _ejs("  for (const k in (p || {})) {\n");
     _ejs("    const v = p[k];\n");
     _ejs("    if (k === \"className\") e.className = v;\n");

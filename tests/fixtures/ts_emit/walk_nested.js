@@ -1,6 +1,6 @@
 function h(t, p, ...c) {
   if (typeof t === "function") return t(Object.assign({}, p, { children: c }));
-  const e = document.createElement(t);
+  const e = t === null ? document.createDocumentFragment() : document.createElement(t);
   for (const k in (p || {})) {
     const v = p[k];
     if (k === "className") e.className = v;
