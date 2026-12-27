@@ -46,7 +46,7 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
    ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
 6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
 
-**6.8.5** — scoped and decided on 2026-12-25, NOT opened yet (the user: "hold off actual work until account switch tomorrow morning"). Its decisions
+**6.8.5** — scoped and decided on 2026-12-25, open since 2026-12-26 (the user: "lets work on 6.8.5 now"). Its decisions
 are the user's; the plan and one brief per unit are named in [state.md](state.md) § *Next up*.
 
 *Slices.* [A slice from a slice, from 0 and from an array](issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md): the
