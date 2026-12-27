@@ -59,9 +59,9 @@ cyrius build
 The [tutorial](docs/guides/tutorial.md) goes on from there.
 
 Releases come often, and one can ask for changes in your code. So a project names the version it is built with, in
-`cyrius.cyml`, and the `cyrius` command uses that one. `cyriusly install <version>` adds a version and
-`cyriusly use <version>` switches. What each release changes is in the
-[migration notes](docs/development/ecosystem-migration.md).
+`cyrius.cyml`, and the `cyrius` command uses that one. On Linux and macOS `cyriusly install <version>` adds a version;
+on Windows, run `install.ps1` from that release's archive. In a project, `cyriusly use <version>` changes the version
+its `cyrius.cyml` names. What each release changes is in the [migration notes](docs/development/ecosystem-migration.md).
 
 ## A look at the language
 
