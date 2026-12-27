@@ -17,8 +17,12 @@
 #   memory      10,000 rounds of 20 x alloc(100) and a reset peak under 16 MB; three rounds that each leave 70 mappings
 #               of 16 MB, more than the table of them holds, peak under 600 MB (two huge pages of each are touched, and
 #               filled they would be 1.1 GB); on agnos the large blocks that wait hold 16 MB of mappings, however small
-#   address     under a limit on the address space the mode refuses no request that a plain build is given: 20,000
-#               resets, 1,000 blocks of 8 MB; the closed addresses go back, and one line says so
+#   address     under a limit on the address space no alloc() and no fl_alloc that a plain build is given is refused for
+#               want of what the mode has closed, wherever that is: it goes back, and one line says so. (A mapping that
+#               another module makes itself, a thread's stack or lib/mmap.cyr's, can be refused.) `resets`: in the
+#               mappings the heap has left and in the queue; `queue` and `table`: forgotten by either; `start`: at the
+#               start of the mapping the heap stands in; `rest`: behind it; `less`: less than the request; `small`: no
+#               arena, and the small blocks that wait must do
 #   refused     a kernel that refuses to close: one line, and the heap is filled and listed, so a sweep finds the write;
 #               the large blocks that wait filled past their limit leave the queue, and no small one with them
 #   fuzz        `cyrius fuzz --poison` names the signal and the likely cause, in both legs of =ab too; a harness that
@@ -32,7 +36,14 @@
 # mutant: spill_chunk_dropped lib/alloc_windows.cyr alloc_reset "        _heap_base = _heap_spill_base;\n        _heap_ptr = _heap_spill_ptr;\n        _heap_end = _heap_spill_end;\n" => "" -> "crossos: win"
 # mutant: count_stands_still lib/poison.cyr _poison_retire "    _poison_gen = _poison_gen + 1; " => "    " -> "crossos: x86"
 # mutant: turn_unlocked lib/freelist.cyr _fl_turn "    if (_threads_active != 0) { _poison_lock_acquire(); }\n    var e" => "    var e" -> "crossos: x86"
-# mutant: nothing_given_back lib/poison.cyr _poison_give_back "if (have > 0 && have >= size) {" => "if (have < 0) {" -> "address: under"
+# mutant: nothing_given_back lib/poison.cyr _poison_give_back "    if (n > 0) { return 1; }\n" => "" -> "address: resets"
+# mutant: queue_forgets lib/freelist.cyr _fl_leave "_poison_gone_add(blk, blk + len);" => "" -> "address: queue"
+# mutant: table_forgets lib/poison.cyr _poison_left "if (_poison_refused == 0) { _poison_gone_add(_poison_ch[0], _poison_ch[1]); }" => "" -> "address: table"
+# mutant: start_kept lib/poison.cyr _poison_give_back "var n = _poison_starts_free();" => "var n = 0;" -> "address: start"
+# mutant: rest_kept lib/poison.cyr _poison_give_back "        _poison_rest_free();\n" => "" -> "address: rest"
+# mutant: given_back_when_enough lib/poison.cyr _poison_give_back "    if (n > 0) { return 1; }\n" => "    if (n >= size) { return 1; }\n" -> "address: less"
+# mutant: small_ones_wait_on lib/freelist.cyr fl_alloc "if (_fl_all_leave() == 1) { return fl_alloc(size); }" => "" -> "address: small"
+# mutant: gone_not_merged lib/poison.cyr _poison_gone_add "if (a == hi || b == lo) {" => "if (a == b) {" -> "address: queue"
 # mutant: refused_and_unlisted lib/poison.cyr _poison_span_end "        return _poison_span_dead(lo, hi);\n    }\n    if" => "        return 0;\n    }\n    if" -> "refused: a sweep"
 # mutant: large_block_unmapped lib/freelist.cyr _fl_free_poisoned "if (_fl_big_wait(blk, cls, cls, _FL_PHDR + _POISON_RZ) == 1) { return 0; }" => "" -> "issue: x86"
 # mutant: dead_memory_unbounded lib/poison.cyr _poison_ch_limit "if (held > _POISON_KEEP)" => "if (held < 0)" -> "crossos: win"
@@ -285,7 +296,21 @@ if [ -s "$T/sct" ] && CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/agbig.cyr" > "$T/agbig" 
 else bad "memory: agnos: no build: $(grep -a -m1 '^error' "$T/agbig.err" 2> /dev/null)"; fi
 
 # ── address ──────────────────────────────────────────────────────────────────────────────────
-cat > "$T/address.cyr" <<'E'
+# room <name> <limit in KB> <what the one line is about> <text>: the program on stdin, plain and in the mode, with no
+# more addresses than that
+room() {
+    cat > "$T/room.cyr"
+    { echo '#define CYRIUS_POISON'; cat "$T/room.cyr"; } > "$T/roomp.cyr"
+    a=none; b=none
+    if make main "$ROOT" "$T/room.cyr" "$T/room" && make main "$ROOT" "$T/roomp.cyr" "$T/roomp"; then
+        a=0; ( ulimit -v "$2"; exec "$T/room" ) > "$T/room.out" 2>&1 || a=$?
+        b=0; ( ulimit -v "$2"; exec "$T/roomp" ) > "$T/roomp.out" 2>&1 || b=$?
+    fi
+    NL=$(grep -c "^poison: the kernel refused $3 ([0-9]* bytes): .* may be issued again\$" "$T/roomp.out" 2> /dev/null || true)
+    if [ "$a" = 0 ] && [ "$b" = 0 ] && [ "$NL" = 1 ] && [ "$(grep -c . "$T/roomp.out")" = 1 ]; then ok "address: $1: $4: served, as without the mode, and one line"
+    else bad "address: $1: $4: plain exit $a, poison exit $b (want 0 and 0; 1, 2 and 3 are a refused request), $NL line(s) of 1: $(head -2 "$T/roomp.out" 2> /dev/null)"; fi
+}
+room resets 400000 "a mapping" "20,000 resets, then 1,000 blocks of 8 MB" <<'E'
 include "lib/syscalls.cyr"
 include "lib/freelist.cyr"
 alloc_init();
@@ -307,16 +332,77 @@ while (i < 1000) {
 }
 sys_exit(poison_sweep());
 E
-{ echo '#define CYRIUS_POISON'; cat "$T/address.cyr"; } > "$T/addressp.cyr"
-a=none; b=none
-if make main "$ROOT" "$T/address.cyr" "$T/address" && make main "$ROOT" "$T/addressp.cyr" "$T/addressp"; then
-    a=0; ( ulimit -v 400000; exec "$T/address" ) > "$T/address.out" 2>&1 || a=$?
-    b=0; ( ulimit -v 400000; exec "$T/addressp" ) > "$T/addressp.out" 2>&1 || b=$?
-fi
-NL=$(grep -c '^poison: the kernel refused a mapping ([0-9]* bytes): closed addresses are given back, and may be issued again$' "$T/addressp.out" 2> /dev/null || true)
-if [ "$a" = 0 ] && [ "$b" = 0 ] && [ "$NL" = 1 ] && [ "$(grep -c . "$T/addressp.out")" = 1 ]; then
-    ok "address: under 400 MB of addresses every request is served, as without the mode, and one line says that addresses went back"
-else bad "address: under 400 MB of addresses: plain exit $a, poison exit $b (want 0 and 0, 1 and 2 are a refused request), $NL line(s) of 1: $(head -2 "$T/addressp.out")"; fi
+room queue 400000 "a mapping" "100 MB after 100,000 blocks of 8,000 bytes, most of them out of the queue" <<'E'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+alloc_init();
+var i = 0;
+while (i < 100000) {
+    var b = fl_alloc(8000);
+    if (b == 0) { sys_exit(1); }
+    store64(b, 1);
+    fl_free(b);
+    i = i + 1;
+}
+var big = fl_alloc(100000000);
+if (big == 0) { sys_exit(2); }
+fl_free(big);
+if (alloc(100000000) == 0) { sys_exit(3); }
+sys_exit(poison_sweep());
+E
+room table 1600000 "a mapping" "1.3 GB after 90 mappings of the heap, more than its table holds" <<'E'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+alloc_init();
+_linux_grain = _LINUX_CHUNK_SMALL;
+var i = 0;
+while (i < 90) {
+    var p = alloc(15000000);
+    if (p == 0) { sys_exit(1); }
+    store64(p, 1);
+    alloc_reset();
+    i = i + 1;
+}
+if (alloc(1300000000) == 0) { sys_exit(2); }
+sys_exit(poison_sweep());
+E
+# 3,000 rounds close 187 MB at the start of the heap's 256 MB, 1,000 rounds 62: then the rest of it has to go back too.
+for c in "start 3000" "rest 1000"; do
+    room "${c% *}" 400000 "a mapping" "250 MB from the heap after ${c#* } resets" <<E
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+var i = 0;
+while (i < ${c#* }) { store64(alloc(100), 1); alloc_reset(); i = i + 1; }
+if (alloc(250000000) == 0) { sys_exit(2); }
+sys_exit(poison_sweep());
+E
+done
+room less 400000 "a mapping" "350 MB when 82 MB are closed" <<'E'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+var i = 0;
+while (i < 4000) {
+    var b = fl_alloc(20000);
+    if (b == 0) { sys_exit(1); }
+    fl_free(b);
+    i = i + 1;
+}
+if (fl_alloc(350000000) == 0) { sys_exit(2); }
+sys_exit(poison_sweep());
+E
+room small 14000 "an arena" "6,000 blocks of 3,900 bytes in 14 MB" <<'E'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+var i = 0;
+while (i < 6000) {
+    var b = fl_alloc(3900);
+    if (b == 0) { sys_exit(1); }
+    store64(b, 1);
+    fl_free(b);
+    i = i + 1;
+}
+sys_exit(poison_sweep());
+E
 
 # ── refused ──────────────────────────────────────────────────────────────────────────────────
 # A kernel that refuses, by a length it does not take.

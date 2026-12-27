@@ -116,6 +116,12 @@ var _poison_ch: i64[_POISON_CH_MAX * 3];
 var _poison_ch_n = 0;
 var _poison_ch_dead = 0;
 var _poison_cur = 0;                 # the base of the mapping `_heap_base` stands in
+# The closed ranges that this table and the queue below have forgotten, 64 x { from, to }, for _poison_give_back alone.
+# Under _alloc_lock.
+const _POISON_GONE_MAX = 64;
+var _poison_gone: i64[_POISON_GONE_MAX * 2];
+var _poison_gone_n = 0;
+var _poison_refused = 0;             # 1: the kernel has refused to close pages of the heap, which are filled instead
 # THE QUEUE: the last freed fl blocks, 4,096 x { block, the word its free left at blk + 8 | REPORTED bit 56, and for a
 # large block alone: its fill | bit 9 CLOSED | (user pointer - block) << 16 | (what its mapping holds, in 4 KB pages)
 # << 24 }, from place _poison_fq_at on. Under _poison_lock. It is a mapping, made by the first fl_free
@@ -128,7 +134,7 @@ var _poison_fq_n = 0;
 var _poison_fq_big = 0;              # the bytes of the large blocks among them that are not closed
 var _poison_fq_max = 4096;           # poison_queue_set
 var _poison_step = 0;                # _poison_map_step's, once it was asked (Linux)
-var _poison_gave_back = 0;           # 1: _poison_give_back has said what it did
+var _poison_gave_back = 0;           # bit 0: _poison_give_back has said what it did; bit 1: _poison_fq_out has
 #endif
 
 include "lib/alloc.cyr"
@@ -569,11 +575,12 @@ fn _poison_note(what, n, then): i64 {
 }
 
 # The heap leaves the mapping [base, end), used from `from` on since the last reset. Under _alloc_lock. A full table
-# forgets a closed one, which stays closed for good. When it has none (64 left in one round) this mapping is not
-# noted: it stays as it is, neither closed nor given back, and is not issued again either.
+# forgets a closed one, and only the ranges above know it then. When it has none (64 left in one round) this mapping is
+# not noted: it stays as it is, neither closed nor given back, and is not issued again either.
 fn _poison_left(base, end, from): i64 {
     if (_poison_ch_n == _POISON_CH_MAX) {
         if (_poison_closes() == 0 || _poison_ch_dead == 0) { return 0; }
+        if (_poison_refused == 0) { _poison_gone_add(_poison_ch[0], _poison_ch[1]); }
         _poison_ch_drop(1);
     }
     var e = &_poison_ch + _poison_ch_n * 24;
@@ -581,6 +588,39 @@ fn _poison_left(base, end, from): i64 {
     store64(e + 8, end);
     store64(e + 16, from);
     _poison_ch_n = _poison_ch_n + 1;
+    return 0;
+}
+
+# Remember the closed range [lo, hi). One that touches it is the same range, as mappings made one after the other mostly
+# are. Of more than 64 the smallest is forgotten, and stays closed for good. Under _alloc_lock.
+fn _poison_gone_add(lo, hi): i64 {
+    var i = 0;
+    while (i < _poison_gone_n) {
+        var a = _poison_gone[i * 2];
+        var b = _poison_gone[i * 2 + 1];
+        if (a == hi || b == lo) {
+            if (a < lo) { lo = a; }
+            if (b > hi) { hi = b; }
+            _poison_gone_n = _poison_gone_n - 1;
+            _poison_gone[i * 2] = _poison_gone[_poison_gone_n * 2];
+            _poison_gone[i * 2 + 1] = _poison_gone[_poison_gone_n * 2 + 1];
+        } else { i = i + 1; }
+    }
+    var at = _poison_gone_n;
+    if (at < _POISON_GONE_MAX) {
+        _poison_gone_n = at + 1;
+    } else {
+        var least = hi - lo;
+        i = 0;
+        while (i < _POISON_GONE_MAX) {
+            var n = _poison_gone[i * 2 + 1] - _poison_gone[i * 2];
+            if (n < least) { least = n; at = i; }
+            i = i + 1;
+        }
+        if (at == _POISON_GONE_MAX) { return 0; }
+    }
+    _poison_gone[at * 2] = lo;
+    _poison_gone[at * 2 + 1] = hi;
     return 0;
 }
 
@@ -699,6 +739,7 @@ fn _poison_span_end(lo, hi): i64 {
     if (hi <= lo) { return 0; }
     if (_poison_closes() == 1) {
         if (_poison_close(lo, hi - lo) == 1) { return 0; }
+        _poison_refused = 1;
         _poison_note("to close pages of the heap (", hi - lo, " bytes): filled instead\n");
         return _poison_span_dead(lo, hi);
     }
@@ -778,48 +819,87 @@ fn _poison_ch_free(k): i64 {
     return _poison_ch_drop(k);
 }
 
-# The kernel refused a mapping of `size` bytes: give back the dead memory and the closed addresses that are still
-# known, when they are that much. 1 = ask again. Poison mode does not change which requests succeed, and an address
-# space has an end: 256 GB for a program on riscv64, less under a limit. Said once, for a stale pointer into what goes
-# back may find a new owner. Holds no lock but _fl_lock at its call.
+# The kernel refused a mapping of `size` bytes: give back every closed address that is still known, and the dead memory
+# that is kept where none can be closed. 1 = ask again. So no alloc() and no fl_alloc is refused for want of an address
+# that is only closed. A mapping another module makes (a thread's stack, lib/mmap.cyr) does not ask here, and can be.
+# An address space has an end: 256 GB for a program on riscv64, less under a limit. Known are the mappings of the table,
+# the closed start of those the heap still uses, the queue, and the ranges those have forgotten. Said once, for a stale
+# pointer into what goes back may find a new owner. Holds no lock but _fl_lock at its call.
 fn _poison_give_back(size): i64 {
     _poison_lock_acquire();
     _alloc_lock_acquire();
-    var have = 0;
+    var n = _poison_starts_free();
     var i = 0;
-    while (i < _poison_ch_dead) {
-        have = have + _poison_ch[i * 3 + 1] - _poison_ch[i * 3];
+    while (i < _poison_gone_n) {
+        n = n + _poison_unmap(_poison_gone[i * 2], _poison_gone[i * 2 + 1]);
         i = i + 1;
     }
+    _poison_gone_n = 0;
+    i = 0;
+    while (i < _poison_ch_dead) {
+        n = n + _poison_ch[i * 3 + 1] - _poison_ch[i * 3];
+        i = i + 1;
+    }
+    if (_poison_ch_dead > 0) { _poison_ch_free(_poison_ch_dead); }
     i = 0;
     while (i < _poison_fq_n) {
-        have = have + _poison_fq_len(_poison_fq_place(i));
+        var e = _poison_fq_place(i);
+        var len = _poison_fq_len(e);
+        if (len > 0) {
+            _poison_fq_look(e);
+            if (((load64(e + 16) >> 9) & 1) == 0) { _poison_fq_big = _poison_fq_big - len; }
+            n = n + _poison_unmap(load64(e), load64(e) + len);
+            store64(e, 0);
+        }
         i = i + 1;
     }
-    var r = 0;
-    if (have > 0 && have >= size) {
-        r = 1;
-        if (_poison_ch_dead > 0) { _poison_ch_free(_poison_ch_dead); }
-        i = 0;
-        while (i < _poison_fq_n) {
-            var e = _poison_fq_place(i);
-            var n = _poison_fq_len(e);
-            if (n > 0) {
-                _poison_fq_look(e);
-                if (((load64(e + 16) >> 9) & 1) == 0) { _poison_fq_big = _poison_fq_big - n; }
-                syscall(SYS_MUNMAP, load64(e), n);
-                store64(e, 0);
-            }
-            i = i + 1;
-        }
-        if (_poison_gave_back == 0) {
-            _poison_gave_back = 1;
+    if (n > 0) {
+        _poison_rest_free();
+        if ((_poison_gave_back & 1) == 0) {
+            _poison_gave_back = _poison_gave_back | 1;
             _poison_note("a mapping (", size, " bytes): closed addresses are given back, and may be issued again\n");
         }
     }
     _alloc_lock_release();
     _poison_lock_release();
-    return r;
+    if (n > 0) { return 1; }
+    return 0;
+}
+
+# Give [lo, hi) back to the kernel: its length, 0 for none.
+fn _poison_unmap(lo, hi): i64 {
+    if (hi <= lo) { return 0; }
+    syscall(SYS_MUNMAP, lo, hi - lo);
+    return hi - lo;
+}
+
+# Give back the closed start of each mapping the heap still uses, all that stands before the round's first byte; the
+# mapping begins there from then on. How many bytes: 0 where a close was refused, for what stands there is filled and
+# listed.
+fn _poison_starts_free(): i64 {
+    if (_poison_closes() == 0 || _poison_refused == 1) { return 0; }
+    var n = 0;
+    var i = _poison_ch_dead;
+    while (i < _poison_ch_n) {
+        n = n + _poison_unmap(_poison_ch[i * 3], _poison_ch[i * 3 + 2]);
+        _poison_ch[i * 3] = _poison_ch[i * 3 + 2];
+        i = i + 1;
+    }
+    if (_poison_cur != 0) {
+        n = n + _poison_unmap(_poison_cur, _heap_base);
+        _poison_cur = _heap_base;
+    }
+    return n;
+}
+
+# Give back what the heap has not used of the mapping it stands in: without the flag a reset would have gone back to the
+# start of it, and a large request that found room there may find none behind the closed pages. The heap goes on in a
+# new one.
+fn _poison_rest_free(): i64 {
+    if (_poison_closes() == 0) { return 0; }
+    var to = (_heap_ptr + _POISON_PAGE - 1) & (0 - _POISON_PAGE);
+    if (_poison_unmap(to, _heap_end) > 0) { _heap_end = to; }
+    return 0;
 }
 
 # The step in which the target maps: a mapping takes whole ones, however small the request. agnos: 2 MB, so a block of
@@ -898,6 +978,22 @@ fn _poison_fq_over(out): i64 {
         r = _poison_fq_pop(out);
     } elif (_poison_fq_big > _POISON_KEEP) {
         r = _poison_fq_pop_large(out);
+    }
+    _poison_lock_release();
+    return r;
+}
+
+# 1, with the oldest entry in `out`, while there is one: the kernel refused an arena of `size` bytes, and a freed block
+# of the class must do. Said once, as _poison_give_back's line is.
+fn _poison_fq_out(out, size): i64 {
+    var r = 0;
+    _poison_lock_acquire();
+    if (_poison_fq_n > 0) {
+        r = _poison_fq_pop(out);
+        if ((_poison_gave_back & 2) == 0) {
+            _poison_gave_back = _poison_gave_back | 2;
+            _poison_note("an arena (", size, " bytes): the freed blocks that wait may be issued again\n");
+        }
     }
     _poison_lock_release();
     return r;

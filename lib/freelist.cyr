@@ -479,7 +479,8 @@ fn _fl_turn(blk): i64 {
 
 # The wait of the block in the queue's entry `e` is over. One of a size class goes on its class list, where fl_alloc's
 # pop looks at it (6.7.22); one that was reported while it waited, or whose class word changed, is never issued again.
-# A large one is unmapped, looked at first, for nothing can do so later; a closed one stays closed.
+# A large one is unmapped, looked at first, for nothing can do so later; a closed one stays closed, and its range is
+# remembered for the day the addresses run out.
 fn _fl_leave(e): i64 {
     var blk = load64(e);
     var w = load64(e + 8);
@@ -496,9 +497,27 @@ fn _fl_leave(e): i64 {
     if (_poison_fq_look(e) == 1) { _fl_poison_viol = _fl_poison_viol + 1; }
     var len = _poison_fq_len(e);
     if (len > 0) {
-        if (((load64(e + 16) >> 9) & 1) == 0) { syscall(SYS_MUNMAP, blk, len); }
+        if (((load64(e + 16) >> 9) & 1) == 0) {
+            syscall(SYS_MUNMAP, blk, len);
+        } else {
+            _alloc_lock_acquire();
+            _poison_gone_add(blk, blk + len);
+            _alloc_lock_release();
+        }
     }
     return 0;
+}
+
+# The kernel refused an arena: every block that waits leaves the queue, for one of the class may be among them, and
+# without the flag that one would have been issued. 1 when there was any.
+fn _fl_all_leave(): i64 {
+    var e: i64[3];
+    var r = 0;
+    while (_poison_fq_out(&e, FL_ARENA_SIZE) == 1) {
+        _fl_leave(&e);
+        r = 1;
+    }
+    return r;
 }
 
 # A freed large block of `total` bytes, mapped at `len`, keeps its address: its pages are closed, or, where the target
@@ -961,6 +980,11 @@ fn fl_alloc(size): i64 {
     var bsize = _fl_block_size(cls);
     var blk = _fl_arena_alloc(bsize);
     if (_threads_active != 0) { _fl_lock_release(); }
+    #ifdef CYRIUS_POISON
+    if (blk == 0) {
+        if (_fl_all_leave() == 1) { return fl_alloc(size); }
+    }
+    #endif
     if (blk == 0) { return 0; }      # refill refused — nothing was taken
     # The block is exclusively ours once the bump pointer has advanced, so its
     # header is written outside the lock — shorter critical section, same result.

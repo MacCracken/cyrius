@@ -8727,8 +8727,12 @@ allocators into poisoning ones (6.6.18, P6):
   So a harness may not rest on an address coming back, or read old memory after `alloc_reset()`. For
   a row about `fl_free` that must, `poison_queue_set(0)` (under `#ifdef CYRIUS_POISON`; it exists only
   there) lets a freed block be the next one at once and unmaps a large one, as before 6.8.5. If the
-  address space is used up (a long run on riscv64, or a limit on it), closed addresses are given back
-  so that no request is refused that a plain build is given, and one line on stderr says it.
+  address space is used up (a long run on riscv64, or a limit on it), closed addresses are given back,
+  and one line on stderr says it, so no `alloc()` or `fl_alloc` that a plain build is given is refused
+  for want of them. (Known for this are the last 64 mappings of the heap, the 4,096 blocks that wait,
+  and the 64 largest ranges of older ones.) A mapping that another module makes itself, a thread's
+  stack or one of `lib/mmap.cyr`, can be refused. Where no arena is left for a small `fl_alloc`, the
+  blocks that wait may be issued again, and a line says that.
 - **When a write is seen.** Every poisoned allocation checks the previous block's redzones; a full
   `poison_sweep()` runs each time the poisoned-allocation count reaches a power of two (from
   1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
