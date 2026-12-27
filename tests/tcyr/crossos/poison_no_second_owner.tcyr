@@ -1,0 +1,485 @@
+#define CYRIUS_POISON
+# poison_no_second_owner.tcyr - CROSS-HOST: in poison mode an address that was given back is not issued again, so a
+# stale pointer to it is found (6.8.5).
+#
+# WHY. Poison mode finds a stale pointer by the fill it reads or changes. Three calls gave the address a new owner, and
+# from then on the stale pointer read the owner's value, wrote into it, and no sweep saw it: fl_free and the next
+# fl_alloc of the class, fl_free of a block past 4,096 bytes, and alloc_reset(). getenv, regex_match and pwd_getpwnam
+# each kept memory across alloc_reset() in a released library, and each passed this mode.
+#
+# WHAT EACH TARGET DOES. Linux and macOS close the pages a reset leaves, and those of a freed large block: a stale
+# access is a signal (S rows, in a child). Windows and agnos close no page: the memory is filled and kept, so a stale
+# read gives the fill and a sweep finds a stale write, until they hold more than _POISON_KEEP bytes. cx rewinds its heap
+# as without the flag, and has no fl_alloc; its rows say so.
+#
+# THE ROWS
+#   F   fl_alloc of a size class: the freed block waits, a stale write to it is reported, and it comes back after
+#       4,096 more frees; freed twice while it waits, it is a double free
+#   L   the same past 4,096 bytes: it never comes back
+#   R   alloc_reset(): no address of an earlier round comes back; an overwrite from before the reset is reported by
+#       the reset; the count sankoch reads moves
+#   N   no false report: a value that a poison_allocator_over wrapper keeps in its own static memory outlives the reset,
+#       and a wrapper over bump_allocator() is clean when the heap has left its first mapping
+#   Q   poison_queue_set
+#   M   the mappings 10,000 resets take, and the limit where dead memory is kept
+#   T   four threads that allocate, stamp and free through the full queue: no block is in two hands, and the queue holds
+#       its 4,096 at the end. Last, for from its first thread on a program is a threaded one
+# The issue's program is the same three parts with the trap on (exit 86):
+# tests/gates/memory/poison_never_reissues.sh runs it, reads the report lines, and holds the mutants.
+# issues/archived/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md CHANGELOG [6.8.5]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+include "lib/assert.cyr"
+
+# 1 where a page is closed: a stale access is a signal.
+fn _closes(): i64 { return _poison_closes(); }
+
+# 0 on cx: fl_alloc has no guest mapping there and answers 0.
+fn _fl_maps(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return 1;
+}
+
+# 1 where alloc_reset() rewinds the heap, flag or not.
+fn _rewinds(): i64 { return 1 - _fl_maps(); }
+
+const _READ = 0;
+const _WRITE = 1;
+const _FREE = 2;
+var _sink = 0;
+
+# The signal a child dies of when it reads, writes or frees through `p`; 0 when it lives, -1 where nothing forks.
+fn _dies(how, p): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return _dies_in_a_child(how, p);
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return _dies_in_a_child(how, p);
+    #endif
+    return 0 - 1;
+}
+
+#ifndef CYRIUS_TARGET_AGNOS
+fn _dies_in_a_child(how, p): i64 {
+    var pid = sys_fork();
+    if (pid == 0) {
+        #ifdef CYRIUS_TARGET_LINUX
+        sys_prctl(4, 0, 0, 0, 0);        # PR_SET_DUMPABLE 0: a child that is meant to fault leaves no core
+        #endif
+        if (how == _READ) { _sink = load64(p); }
+        if (how == _WRITE) { store64(p, 1); }
+        if (how == _FREE) { fl_free(p); }
+        sys_exit(7);
+    }
+    var st = 0;
+    sys_waitpid(pid, &st, 0);
+    if ((st & 0xFFFF) == 7 * 256) { return 0; }
+    return st & 127;
+}
+#endif
+
+# SIGSEGV; macOS answers SIGBUS (10) for a page that is there but closed.
+fn _is_fault(sig): i64 {
+    if (sig == 11) { return 1; }
+    #ifdef CYRIUS_TARGET_MACOS
+    if (sig == 10) { return 1; }
+    #endif
+    return 0;
+}
+
+# A stale pointer `p` to dead memory: a signal where the pages are closed; else a read gives the fill, a sweep finds a
+# write, once, and the fill put back is clean again.
+fn _stale(p, what: cstring): i64 {
+    test_group(what);
+    if (_closes() == 1) {
+        assert_eq(_is_fault(_dies(_READ, p)), 1, "a read through the stale pointer is a signal");
+        assert_eq(_is_fault(_dies(_WRITE, p)), 1, "a write through it too");
+        return 0;
+    }
+    assert_eq(load8(p), poison_fill(), "a read through the stale pointer gives the fill");
+    var v = poison_violations();
+    var was = load64(p);
+    store64(p, 99);
+    assert_eq(poison_sweep(), 1, "a sweep finds a write through it");
+    assert_eq(poison_violations() - v, 1, "and reports it");
+    assert_eq(poison_sweep(), 1, "the next sweep still counts it");
+    assert_eq(poison_violations() - v, 1, "and says no more");
+    store64(p, was);
+    assert_eq(poison_sweep(), 0, "the fill put back: clean");
+    return 0;
+}
+
+# An Allocator over a static buffer: a wrapper over it keeps its blocks out of the heap.
+var _own: i64[64];
+var _own_at = 0;
+fn _own_alloc(st, n): i64 {
+    var p = &_own + _own_at;
+    _own_at = _own_at + ((n + 7) & (0 - 8));
+    if (_own_at > 512) { return 0; }
+    return p;
+}
+fn _own_realloc(st, op, os, ns): i64 { return 0; }
+fn _own_free(st, p): i64 { return 0; }
+fn _own_reset(st): i64 { _own_at = 0; return 0; }
+
+# One thread: 5,000 blocks of two classes and, every 50th time, a large one, each stamped, read back and freed.
+var _crossed = 0;
+var _cycles = 0;
+fn _cycle(arg): i64 {
+    var i = 0;
+    var bad = 0;
+    while (i < 5000) {
+        var n = 40 + (i & 1) * 100;
+        if (i % 50 == 0) { n = 8000; }
+        var p = fl_alloc(n);
+        var v = arg * 1000000 + i;
+        store64(p, v);
+        store64(p + n - 8, v);
+        if (load64(p) != v || load64(p + n - 8) != v) { bad = bad + 1; }
+        fl_free(p);
+        i = i + 1;
+    }
+    atomic_fetch_add(&_crossed, bad);
+    atomic_fetch_add(&_cycles, i);
+    return 0;
+}
+
+alloc_init();
+poison_trap_set(0);
+poison_reset();
+fl_poison_reset();
+
+# -- F ----------------------------------------------------------------------------------------
+if (_fl_maps() == 1) {
+    test_group("F: a freed block of a size class waits");
+    var p = fl_alloc(100);
+    fl_free(p);
+    var q = fl_alloc(100);
+    assert_neq(q, p, "F: the next fl_alloc of the class is another block");
+    store64(q, 22);
+    assert_neq(load64(p), 22, "F: a read through the stale pointer is not the new block's value");
+    assert_eq(load8(p), poison_fill(), "F: it is the fill");
+    assert_eq(poison_sweep(), 0, "F: a waiting block is clean");
+    var v = poison_violations();
+    store64(p + 8, 33);
+    assert_eq(load64(q), 22, "F: a write through it does not reach the new block");
+    assert_eq(poison_sweep(), 1, "F: a sweep finds that write");
+    assert_eq(poison_violations() - v, 1, "F: and reports it");
+    assert_eq(poison_sweep(), 1, "F: the next sweep still counts it");
+    assert_eq(poison_violations() - v, 1, "F: and says no more");
+    _poison_set(p + 8, 8, poison_fill());
+    assert_eq(poison_sweep(), 0, "F: the fill put back: clean");
+    var w = load64(p - 64);
+    store64(p - 64, 5);
+    assert_eq(poison_sweep(), 1, "F: a write to its class word is found too");
+    store64(p - 64, w);
+
+    var fv = fl_poison_violations();
+    var r = fl_alloc(100);
+    fl_free(r);
+    fl_free(r);
+    assert_eq(fl_poison_violations() - fv, 1, "F: freed twice while it waits: a double free");
+
+    # The two blocks above were reported: neither is issued again. A clean one comes back when its turn has come.
+    poison_queue_set(0);
+    fl_free(fl_alloc(100));
+    poison_queue_set(4096);
+    var c = fl_alloc(100);
+    fl_free(c);
+    var i = 0;
+    var back = 0 - 1;
+    var seen = 0;
+    while (i < 6000 && back < 0) {
+        var x = fl_alloc(100);
+        if (x == c) { back = i; }
+        if (x == p) { seen = 1; }
+        fl_free(x);
+        i = i + 1;
+    }
+    assert_eq(back, 4096, "F: a block comes back after 4,096 more frees, not before");
+    assert_eq(seen, 0, "F: one that was reported while it waited does not");
+    assert_eq(poison_sweep(), 0, "F: all clean");
+
+    # A plain block, from before the mode was on, waits as well.
+    fl_poison_disable();
+    var pl = fl_alloc(200);
+    fl_poison_enable();
+    fl_free(pl);
+    v = poison_violations();
+    store8(pl + 199, 1);
+    assert_eq(poison_sweep(), 1, "F: a plain block freed in the mode waits too");
+    store8(pl + 199, poison_fill());
+    assert_eq(poison_violations() - v, 1, "F: reported once");
+
+    # -- L ------------------------------------------------------------------------------------
+    test_group("L: a freed block past 4,096 bytes keeps its address");
+    var big = fl_alloc(8000);
+    var end = fl_alloc(8000);
+    store64(big, 5);
+    fl_free(big);
+    fl_free(end);
+    var bi = 0;
+    var same = 0;
+    while (bi < 64) {
+        var b2 = fl_alloc(8000);
+        if (b2 == big || b2 == end) { same = same + 1; }
+        fl_free(b2);
+        bi = bi + 1;
+    }
+    assert_eq(same, 0, "L: none of the next 64 of its size is at its address");
+    _stale(big, "L: a stale pointer to it");
+    _stale(end + 7992, "L: a stale pointer to another's last word");
+    if (_closes() == 1) {
+        assert_eq(_is_fault(_dies(_FREE, big)), 1, "L: freed twice: a signal");
+    } else {
+        fv = fl_poison_violations();
+        fl_free(big);
+        assert_eq(fl_poison_violations() - fv, 1, "L: freed twice: a double free");
+    }
+    fl_poison_disable();
+    var pb = fl_alloc(9000);
+    fl_poison_enable();
+    fl_free(pb);
+    var pb2 = fl_alloc(9000);
+    assert_neq(pb2 - 72, pb - 16, "L: a plain one keeps its address too");
+    _stale(pb, "L: a stale pointer to the plain one");
+    fl_free(pb2);
+} else {
+    assert_eq(fl_alloc(100), 0, "F, L: cx premise: fl_alloc answers 0; the rows skip");
+}
+
+# -- R ----------------------------------------------------------------------------------------
+test_group("R: alloc_reset() issues no address again");
+var a = alloc(16);
+var af = poison_alloc(40);
+alloc(16);
+poison_free(af);
+var hv = poison_violations();
+if (_poison_alloc_armed() == 1) { store8(a + 16, 1); }     # a byte past `a`, which is no longer the newest block
+store8(af + 3, 1);                                         # and one in a freed block
+var g = _poison_gen;
+alloc_reset();
+if (_rewinds() == 1) {
+    assert_eq(poison_violations() - hv, 0, "R: cx rewinds, as without the flag: nothing is looked at");
+} else {
+    assert_eq(poison_violations() - hv, 1 + _poison_alloc_armed(), "R: the reset reports what was written before it");
+}
+assert_eq(_poison_gen - g, 1, "R: the count of resets moved (sankoch reads it)");
+assert_eq(poison_sweep(), 0, "R: what it reported is not reported again");
+var n = alloc(16);
+store64(n, 88);
+if (_rewinds() == 1) {
+    assert_eq(n, a, "R: cx rewinds: the first block of the round again");
+} else {
+    assert_neq(n, a, "R: the first block after the reset is not the first one before it");
+    assert_eq(load64(n + 8), 0, "R: and reads 0");
+    var hit = 0;
+    var ri = 0;
+    while (ri < 300) {
+        alloc_reset();
+        var rn = alloc(16);
+        if (rn < a + 16 && rn + 16 > a) { hit = hit + 1; }
+        ri = ri + 1;
+    }
+    assert_eq(hit, 0, "R: nor is it in one of the 300 rounds after");
+    n = alloc(16);
+    store64(n, 88);
+    _stale(a, "R: a stale pointer from the first round");
+    assert_eq(load64(n), 88, "R: the newest block is untouched");
+}
+g = _poison_gen;
+alloc_reset();
+alloc_reset();
+assert_eq(_poison_gen - g, 2, "R: a reset with nothing to end is counted too");
+
+# A header that something wrote over: the walk ends there and says so, and the reset is still a reset.
+if (_poison_alloc_armed() == 1) {
+    test_group("R: a smashed header before the reset");
+    var s0 = alloc(16);
+    var s1 = alloc(16);
+    alloc(16);
+    hv = poison_violations();
+    store64(s1 - 48, 0x4141414141414141);
+    alloc_reset();
+    assert_eq(poison_violations() - hv, 1, "R: reported once");
+    assert_eq(poison_sweep(), 0, "R: the round after it is clean");
+    var s2 = alloc(16);
+    assert(s2 < s0 || s2 > s1 + 64, "R: and somewhere else");
+}
+
+# -- N ----------------------------------------------------------------------------------------
+test_group("N: what is not the heap's outlives the reset");
+var wr = poison_allocator_over(allocator_new(&_own_alloc, &_own_realloc, &_own_free, &_own_reset, 0));
+var kept = alloc_via(wr, 40);
+store64(kept, 4242);
+store64(kept + 32, 77);
+var fk = 0;
+if (_fl_maps() == 1) {
+    fk = fl_alloc(64);
+    store64(fk, 31);
+}
+hv = poison_violations();
+alloc_reset();
+assert_eq(load64(kept), 4242, "N: a value in a wrapper's own memory");
+assert_eq(load64(kept + 32), 77, "N: its last word");
+if (fk != 0) {
+    assert_eq(load64(fk), 31, "N: an fl_alloc block");
+    fl_free(fk);
+}
+assert_eq(poison_sweep(), 0, "N: the sweep is clean");
+
+if (_rewinds() == 0) {
+    # A wrapper over the heap itself: its blocks lie inside alloc()'s, and alloc()'s are filled or closed.
+    var bw = poison_allocator_over(bump_allocator());
+    var one = alloc_via(bw, 24);
+    var room = _heap_end - _heap_ptr;
+    alloc(room - 96 - 88 * _poison_alloc_armed());        # 96 bytes of the heap's mapping are left: too few for `two`
+    var two = alloc_via(bw, 24);
+    var three = alloc_via(bw, 24);
+    store64(one, 1);
+    store64(two, 2);
+    assert(three != 0, "N: premise: the heap is in a second mapping");
+    hv = poison_violations();
+    alloc_reset();
+    assert_eq(poison_sweep(), 0, "N: a wrapper over bump_allocator(), two mappings used: clean");
+    alloc(24);
+    alloc_reset();
+    assert_eq(poison_sweep(), 0, "N: and after one more reset");
+    assert_eq(poison_violations() - hv, 0, "N: nothing was reported on the way");
+    _stale(two, "N: a stale pointer into the second mapping");
+    _stale(one, "N: and into the first");
+}
+
+# -- Q ----------------------------------------------------------------------------------------
+test_group("Q: poison_queue_set");
+assert_eq(poison_queue_set(0 - 1), 0 - 1, "Q: a negative length is refused");
+assert_eq(poison_queue_set(4097), 0 - 1, "Q: and one past 4,096");
+assert_eq(poison_queue_set(0), 4096, "Q: it answers the length it had, 4,096");
+if (_fl_maps() == 1) {
+    var z = fl_alloc(100);
+    fl_free(z);
+    assert_eq(fl_alloc(100), z, "Q: with 0 a freed block is the next one at once");
+    fl_free(z);
+    var held = fl_class_free_count(100);
+    poison_queue_set(2);
+    var z1 = fl_alloc(100);
+    var z2 = fl_alloc(100);
+    var z3 = fl_alloc(100);
+    fl_free(z1);
+    fl_free(z2);
+    var was = fl_class_free_count(100);
+    fl_free(z3);
+    assert_eq(fl_class_free_count(100) - was, 1, "Q: with 2 the third free sends the first one on");
+    assert_eq(fl_alloc(100), z1, "Q: which is the next one");
+    fl_free(z1);
+    poison_queue_set(0);
+    was = fl_class_free_count(100);
+    var zb = fl_alloc(8000);
+    fl_free(zb);
+    assert_eq(fl_class_free_count(100) - was, 2, "Q: a shorter queue lets the others go at the next free");
+    assert_eq(_poison_fq_n, 0, "Q: all of them");
+    assert_eq(_poison_fq_big, 0, "Q: no bytes left behind");
+}
+assert_eq(poison_queue_set(4096), 0, "Q: back to 4,096");
+assert_eq(poison_sweep(), 0, "Q: clean");
+
+# -- M ----------------------------------------------------------------------------------------
+if (_rewinds() == 0) {
+    test_group("M: what the resets take");
+    var maps = 0;
+    var cur = _poison_cur;
+    var mi = 0;
+    var mk = 0;
+    while (mi < 10000) {
+        mk = 0;
+        while (mk < 20) { store64(alloc(100), 1); mk = mk + 1; }
+        alloc_reset();
+        if (_poison_cur != cur) { maps = maps + 1; cur = _poison_cur; }
+        mi = mi + 1;
+    }
+    # 64 KB a round where pages are closed, 3,840 bytes a round where not (agnos: 2,080, in mappings of 2 MB).
+    var most = 10000 * 65536 / _maps_of() + 1;
+    if (_closes() == 0) { most = 10000 * 3840 / _maps_of() + 1; }
+    assert(maps <= most, "M: 10,000 resets take no more mappings than their bytes need");
+    if (_closes() == 0) {
+        mi = 0;
+        var worst = 0;
+        while (mi < 60) {
+            mk = 0;
+            while (mk < 4) { alloc(1000000); mk = mk + 1; }
+            alloc_reset();
+            var h = _dead_bytes();
+            if (h > worst) { worst = h; }
+            mi = mi + 1;
+        }
+        assert(worst > 0, "M: premise: dead mappings are kept");
+        assert(worst <= _POISON_KEEP, "M: no more than _POISON_KEEP bytes of them");
+        assert_eq(poison_sweep(), 0, "M: and what is left of the list is clean");
+        poison_queue_set(4096);
+        mi = 0;
+        worst = 0;
+        while (mi < 100) {
+            fl_free(fl_alloc(1000000));
+            if (_poison_fq_big > worst) { worst = _poison_fq_big; }
+            mi = mi + 1;
+        }
+        assert(worst > 1000000, "M: premise: large fl blocks wait");
+        assert(worst <= _POISON_KEEP, "M: no more than _POISON_KEEP bytes of them");
+        assert_eq(poison_sweep(), 0, "M: clean");
+    }
+}
+
+# -- T ----------------------------------------------------------------------------------------
+if (_fl_maps() == 1) {
+    test_group("T: four threads through one queue");
+    var tv = poison_violations();
+    var t0 = thread_create(&_cycle, 1);
+    var t1 = thread_create(&_cycle, 2);
+    var t2 = thread_create(&_cycle, 3);
+    var t3 = thread_create(&_cycle, 4);
+    thread_join(t0);
+    thread_join(t1);
+    thread_join(t2);
+    thread_join(t3);
+    assert_eq(_cycles, 20000, "T: every thread ran to its end");
+    assert_eq(_crossed, 0, "T: no block was in two hands");
+    assert_eq(poison_violations() - tv, 0, "T: nothing was reported");
+    var full = _poison_fq_n == 4096 || _poison_fq_big > _POISON_KEEP / 2;
+    assert(full, "T: the queue holds 4,096, or what its large blocks leave room for");
+    assert_eq(poison_sweep(), 0, "T: the sweep is clean");
+}
+
+# A fresh mapping of the heap: its size here.
+fn _maps_of(): i64 {
+    #ifdef CYRIUS_TARGET_LINUX
+    return _linux_chunk_grain();
+    #endif
+    #ifdef CYRIUS_TARGET_MACOS
+    return _MACOS_HEAP_GRAIN;
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    return _WIN_HEAP_GRAIN;
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    return AGNOS_CHUNK;
+    #endif
+    return 1;
+}
+
+# The bytes of the mappings the heap has left and still keeps.
+fn _dead_bytes(): i64 {
+    var t = 0;
+    var i = 0;
+    while (i < _poison_ch_n) {
+        t = t + _poison_ch[i * 3 + 1] - _poison_ch[i * 3];
+        i = i + 1;
+    }
+    return t;
+}
+
+var r = assert_summary();

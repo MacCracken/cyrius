@@ -1,0 +1,340 @@
+#!/bin/sh
+# poison_never_reissues.sh - 6.8.5. In poison mode no address gets a second owner, so a stale pointer is found where it
+# is used (issues/archived/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md).
+#
+# WHY. fl_free and the next fl_alloc, fl_free of a block past 4,096 bytes, and alloc_reset() each gave an address a new
+# owner. The stale pointer then read the owner's value and wrote into it, and poison_sweep() answered 0. Three released
+# bugs passed the mode that way (getenv, regex_match: 6.7.18; pwd_getpwnam: 6.8.0).
+#
+# ROWS
+#   issue       the issue's program, as filed, ends with exit 86 at the reset, and neither freed block came back: here,
+#               on aarch64 and riscv64 under qemu, on Windows under wine
+#   crossos     tests/tcyr/crossos/poison_no_second_owner.tcyr (it says what each target does) on every target this box
+#               runs, agnos on the fake kernel and cx included; the five hosts run it in the release gate
+#   report      a stale write into a waiting block is named with its request, once, and the exit code is 86
+#   class       the class of the three bugs: a module that keeps a heap block across a reset passes a plain build and
+#               fails in the mode, by a signal where the page is closed, by exit 86 where it is filled
+#   memory      10,000 rounds of 20 x alloc(100) and a reset peak under 16 MB; three rounds that each leave 70 mappings
+#               of 16 MB, more than the table of them holds, peak under 600 MB (two huge pages of each are touched, and
+#               filled they would be 1.1 GB)
+#   address     under a limit on the address space the mode refuses no request that a plain build is given: 20,000
+#               resets, 1,000 blocks of 8 MB; the closed addresses go back, and one line says so
+#   refused     a kernel that refuses to close: one line, and the heap is filled and listed, so a sweep finds the write
+#   fuzz        `cyrius fuzz --poison` names the signal and the likely cause, in both legs of =ab too; a harness that
+#               only exits has neither
+# mutant: pages_not_closed lib/poison.cyr _poison_close "    #ifdef CYRIUS_TARGET_LINUX\n" => "    #ifdef CYRIUS_TARGET_LINUX\n    return 1;\n" -> "class: x86: a kept block"
+# mutant: heap_rewound lib/poison.cyr _poison_retire "    return to;\n" => "    return lo;\n" -> "crossos: x86"
+# mutant: no_look_before_the_reset lib/poison.cyr _poison_kill_epoch "            if (gone == 1) {\n                _poison_check_bump(b);\n" => "            if (gone == 1) {\n" -> "issue: x86"
+# mutant: queue_of_length_0 lib/poison.cyr - "var _poison_fq_max = 4096;" => "var _poison_fq_max = 0;" -> "issue: x86"
+# mutant: sweep_skips_the_queue lib/poison.cyr poison_sweep "    n = n + _poison_fq_sweep();\n" => "" -> "report: a write"
+# mutant: wrappers_block_filled lib/poison.cyr _poison_kill_epoch "if (((meta >> 52) & 1) == 1) { gone = closes; }" => "gone = closes;" -> "crossos: agnos"
+# mutant: spill_chunk_dropped lib/alloc_windows.cyr alloc_reset "        _heap_base = _heap_spill_base;\n        _heap_ptr = _heap_spill_ptr;\n        _heap_end = _heap_spill_end;\n" => "" -> "crossos: win"
+# mutant: count_stands_still lib/poison.cyr _poison_retire "    _poison_gen = _poison_gen + 1; " => "    " -> "crossos: x86"
+# mutant: turn_unlocked lib/freelist.cyr _fl_turn "    if (_threads_active != 0) { _poison_lock_acquire(); }\n    var e" => "    var e" -> "crossos: x86"
+# mutant: nothing_given_back lib/poison.cyr _poison_give_back "if (have > 0 && have >= size) {" => "if (have < 0) {" -> "address: under"
+# mutant: refused_and_unlisted lib/poison.cyr _poison_span_end "        return _poison_span_dead(lo, hi);\n    }\n    if" => "        return 0;\n    }\n    if" -> "refused: a sweep"
+# mutant: large_block_unmapped lib/freelist.cyr _fl_free_poisoned "if (_fl_big_wait(blk, cls, cls, _FL_PHDR + _POISON_RZ) == 1) { return 0; }" => "" -> "issue: x86"
+# mutant: dead_memory_unbounded lib/poison.cyr _poison_ch_limit "if (held > _POISON_KEEP)" => "if (held < 0)" -> "crossos: win"
+# mutant: signal_unnamed cbt/commands/fuzz.cyr _fuzz_run_one "_fuzz_leg_end(ec, _run_last_signal);" => "" -> "fuzz: --poison"
+# CHANGELOG [6.8.5]
+set -u
+unset CYRIUS_POISON
+G=poison_never_reissues
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+cd "$ROOT" || exit 1
+. "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+WP="$T/wp"; export WINEPREFIX="$WP"
+trap '_wine_down "$WP"; rm -rf "$T"' EXIT
+ulimit -c 0 2> /dev/null || true
+NOTRUN=""
+
+# make <driver> <tree holding lib/> <source> <out>
+make() {
+    ( cd "$2" && "$T/$1" < "$3" > "$4" 2> "$4.err" ) && [ -s "$4" ] || { : > "$4.out"; return 1; }
+    chmod +x "$4"
+}
+# go <driver> <program>: its exit code in RC, its output in <program>.out
+go() { RC=0; ( cd "$T" && drv_run "$1" "$T" "$2" ) > "$2.out" 2>&1 < /dev/null || RC=$?; tr -d '\r' < "$2.out" | sed '/^wine: created the configuration directory/d' > "$2.o"; mv "$2.o" "$2.out"; }
+
+LEGS=""
+for d in $(drv_distinct target); do
+    rc=0; drv_leg "$d" "$T" || rc=$?
+    case $rc in
+        0) LEGS="$LEGS $d" ;;
+        77) NOTRUN="$NOTRUN; not run: $(drv "$d" label) ($DRV_WHY)" ;;
+        *) bad "$(drv "$d" label): $DRV_WHY" ;;
+    esac
+done
+
+# ── issue ────────────────────────────────────────────────────────────────────────────────────
+cat > "$T/issue.cyr" <<'E'
+#define CYRIUS_POISON
+include "lib/freelist.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+fn say(n: i64, s: cstring): i64 { fmt_int(n); println(s); return 0; }
+fn main(): i64 {
+    alloc_init();
+    var p = fl_alloc(100);
+    fl_free(p);
+    var q = fl_alloc(100);
+    store64(q, 22);
+    say(p == q, " 1: the freed block has a second owner");
+    say(load64(p), " read through the stale pointer: the new owner's value");
+    store64(p, 33);
+    say(load64(q), " the new owner's value after a stale write");
+    var big = fl_alloc(8000);
+    fl_free(big);
+    say(big == fl_alloc(8000), " 2: so has a block past 4,096 bytes");
+    var a = alloc(16);
+    alloc(16);
+    store8(a + 16, 1);                 # a byte past `a`, which is no longer the newest block
+    alloc_reset();
+    var n = alloc(16);
+    store64(n, 88);
+    say(a == n, " 3: so has a block from before alloc_reset()");
+    store64(a, 99);
+    say(load64(n), " the new owner's value after a stale write");
+    say(poison_sweep(), " bad blocks the sweep finds");
+    say(poison_violations(), " detections, the byte past `a` included");
+    return 0;
+}
+var r = main();
+sys_exit(r);
+E
+cat > "$T/issue.want" <<'E'
+0 1: the freed block has a second owner
+22 the new owner's value after a stale write
+0 2: so has a block past 4,096 bytes
+E
+for d in $LEGS; do
+    l=$(drv "$d" label)
+    [ "$l" != cx ] || continue               # no fl_alloc, and the heap is rewound (crossos says so)
+    make "$d" "$ROOT" "$T/issue.cyr" "$T/issue.$l" || { bad "issue: $l: no build: $(grep -a -m1 '^error' "$T/issue.$l.err")"; continue; }
+    go "$d" "$T/issue.$l"
+    if [ "$RC" = 86 ] && grep -v 'through the stale pointer\|^poison:' "$T/issue.$l.out" | cmp -s - "$T/issue.want" \
+        && [ "$(grep -c '^poison: redzone overwrite .* alloc block .*(16 bytes): 1 byte(s) changed \[trailing\]$' "$T/issue.$l.out" || true)" = 1 ]; then
+        ok "issue: $l: exit 86 at the reset, and no block came back"
+    else bad "issue: $l: exit $RC (want 86 and two blocks that did not come back): $(tr '\n' '|' < "$T/issue.$l.out" | cut -c1-400)"; fi
+done
+
+# ── crossos ──────────────────────────────────────────────────────────────────────────────────
+F=tests/tcyr/crossos/poison_no_second_owner.tcyr
+NA=$(grep -c 'assert[a-z_]*(' "$F")
+# crossed <label> <exit code> <output>
+crossed() {
+    n=$(sed -n 's/^\([0-9]*\) passed, 0 failed ([0-9]* total)$/\1/p' "$3" | tail -1)
+    floor=60; [ "$1" != cx ] || floor=14
+    if [ "$2" = 0 ] && [ "${n:-0}" -ge "$floor" ]; then ok "crossos: $1: $n passed"
+    else bad "crossos: $1: exit $2, ${n:-no} passed (floor $floor of $NA assertion lines): $(grep -a 'FAIL' "$3" | head -3 | tr '\n' '|' | cut -c1-300)"; fi
+}
+for d in $LEGS; do
+    l=$(drv "$d" label)
+    make "$d" "$ROOT" "$ROOT/$F" "$T/rows.$l" || { bad "crossos: $l: no build: $(grep -a -m1 '^error' "$T/rows.$l.err")"; continue; }
+    go "$d" "$T/rows.$l"
+    crossed "$l" "$RC" "$T/rows.$l.out"
+done
+if CYRIUS_TARGET_AGNOS=1 "$CC" < "$F" > "$T/ag" 2> "$T/ag.err" && [ -s "$T/ag" ] \
+    && "$CC" < tests/fixtures/agnos_sctrace.cyr > "$T/sct" 2> "$T/sct.err" && [ -s "$T/sct" ]; then
+    chmod +x "$T/ag" "$T/sct"
+    timeout 120 "$T/sct" "$T/ag" cli > "$T/ag.log" 2>&1 3> "$T/ag.out" < /dev/null || true
+    if ! grep -q '^sc ' "$T/ag.log"; then NOTRUN="$NOTRUN; not run: agnos (the fake kernel traced nothing: is ptrace refused here?)"
+    else crossed agnos "$(sed -n '$s/^exit \([0-9]*\).*/\1/p' "$T/ag.log")" "$T/ag.out"; fi
+else bad "crossos: agnos: no build: $(cat "$T/ag.err" "$T/sct.err" 2> /dev/null | grep -a -m1 '^error')"; fi
+
+# ── report ───────────────────────────────────────────────────────────────────────────────────
+cat > "$T/report.cyr" <<'E'
+#define CYRIUS_POISON
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+var p = fl_alloc(100);
+fl_free(p);
+store64(p + 8, 1);
+poison_sweep();
+sys_exit(0);
+E
+make main "$ROOT" "$T/report.cyr" "$T/report" && go main "$T/report" || RC=none
+if [ "$RC" = 86 ] && [ "$(grep -c . "$T/report.out")" = 1 ] \
+    && grep -q '^poison: redzone overwrite — fl block 0x[0-9a-f]* (100 bytes): 8 byte(s) changed \[after-free\]$' "$T/report.out"; then
+    ok "report: a write into a waiting block is named with its request, exit 86"
+else bad "report: a write into a waiting block: exit $RC (want 86 and one [after-free] line): $(head -2 "$T/report.out")"; fi
+
+# ── class ────────────────────────────────────────────────────────────────────────────────────
+cat > "$T/keeps.cyr" <<'E'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+var _table = 0;                        # the bug: alloc_reset() takes the block, and the module keeps its address
+fn count(): i64 {
+    if (_table == 0) { _table = alloc(64); }
+    store64(_table, load64(_table) + 1);
+    return 1;
+}
+alloc_init();
+count();
+alloc_reset();
+var mine = alloc(16);
+store64(mine + 8, 90);
+assert_eq(count(), 1, "the module answers");
+assert_eq(load64(mine + 8), 90, "the program's own word");
+var r = assert_summary();
+sys_exit(r);
+E
+for d in $LEGS; do
+    l=$(drv "$d" label)
+    case $l in x86 | win) ;; *) continue ;; esac
+    { echo '#define CYRIUS_POISON'; cat "$T/keeps.cyr"; } > "$T/keepsp.cyr"
+    make "$d" "$ROOT" "$T/keeps.cyr" "$T/keeps.$l" && go "$d" "$T/keeps.$l" || RC=none
+    a=$RC
+    make "$d" "$ROOT" "$T/keepsp.cyr" "$T/keepsp.$l" && go "$d" "$T/keepsp.$l" || RC=none
+    want=139; [ "$l" != win ] || want=86
+    if [ "$a" = 0 ] && [ "$RC" = "$want" ]; then ok "class: $l: a kept block passes a plain build, and is exit $want in the mode"
+    else bad "class: $l: a kept block: plain exit $a (want 0), poison exit $RC (want $want): $(head -2 "$T/keepsp.$l.out")"; fi
+done
+
+# ── memory ───────────────────────────────────────────────────────────────────────────────────
+cat > "$T/memory.cyr" <<'E'
+#define CYRIUS_POISON
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+alloc_init();
+var i = 0;
+while (i < 10000) {
+    var k = 0;
+    while (k < 20) { store64(alloc(100), 1); k = k + 1; }
+    alloc_reset();
+    i = i + 1;
+}
+var b = alloc(65536);
+var n = file_read_all("/proc/self/status", b, 65535);
+if (n > 0) { sys_write(1, b, n); }
+sys_exit(0);
+E
+make main "$ROOT" "$T/memory.cyr" "$T/memory" && go main "$T/memory" || RC=none
+KB=$(sed -n 's/^VmHWM:[^0-9]*\([0-9]*\) kB$/\1/p' "$T/memory.out")
+if [ "$RC" = 0 ] && [ "${KB:-0}" -gt 0 ] && [ "$KB" -lt 16384 ]; then ok "memory: 10,000 resets peak at $KB kB"
+else bad "memory: 10,000 resets: exit $RC, a peak of ${KB:-no} kB (want under 16384)"; fi
+
+cat > "$T/many.cyr" <<'E'
+#define CYRIUS_POISON
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+_linux_grain = _LINUX_CHUNK_SMALL;      # mappings of 16 MB: a fault here fills 1 GB, not 18
+var r = 0;
+while (r < 3) {
+    var k = 0;
+    while (k < 70) {
+        var p = alloc(16000000);
+        if (p == 0) { sys_exit(1); }
+        store64(p, 1);
+        k = k + 1;
+    }
+    alloc_reset();
+    if (poison_sweep() != 0) { sys_exit(2); }
+    r = r + 1;
+}
+var b = alloc(65536);
+var n = file_read_all("/proc/self/status", b, 65535);
+if (n > 0) { sys_write(1, b, n); }
+sys_exit(0);
+E
+make main "$ROOT" "$T/many.cyr" "$T/many" && go main "$T/many" || RC=none
+KB=$(sed -n 's/^VmHWM:[^0-9]*\([0-9]*\) kB$/\1/p' "$T/many.out")
+if [ "$RC" = 0 ] && [ "${KB:-0}" -gt 0 ] && [ "$KB" -lt 600000 ]; then ok "memory: three rounds of 70 mappings peak at $KB kB"
+else bad "memory: three rounds of 70 mappings: exit $RC (1 a refused request, 2 a false report), a peak of ${KB:-no} kB (want under 600000)"; fi
+
+# ── address ──────────────────────────────────────────────────────────────────────────────────
+cat > "$T/address.cyr" <<'E'
+include "lib/syscalls.cyr"
+include "lib/freelist.cyr"
+alloc_init();
+var i = 0;
+while (i < 20000) {
+    var p = alloc(100);
+    if (p == 0) { sys_exit(1); }
+    store64(p, 1);
+    alloc_reset();
+    i = i + 1;
+}
+i = 0;
+while (i < 1000) {
+    var b = fl_alloc(8388608);
+    if (b == 0) { sys_exit(2); }
+    store64(b, 1);
+    fl_free(b);
+    i = i + 1;
+}
+sys_exit(poison_sweep());
+E
+{ echo '#define CYRIUS_POISON'; cat "$T/address.cyr"; } > "$T/addressp.cyr"
+a=none; b=none
+if make main "$ROOT" "$T/address.cyr" "$T/address" && make main "$ROOT" "$T/addressp.cyr" "$T/addressp"; then
+    a=0; ( ulimit -v 400000; exec "$T/address" ) > "$T/address.out" 2>&1 || a=$?
+    b=0; ( ulimit -v 400000; exec "$T/addressp" ) > "$T/addressp.out" 2>&1 || b=$?
+fi
+NL=$(grep -c '^poison: the kernel refused a mapping ([0-9]* bytes): closed addresses are given back, and may be issued again$' "$T/addressp.out" 2> /dev/null || true)
+if [ "$a" = 0 ] && [ "$b" = 0 ] && [ "$NL" = 1 ] && [ "$(grep -c . "$T/addressp.out")" = 1 ]; then
+    ok "address: under 400 MB of addresses every request is served, as without the mode, and one line says that addresses went back"
+else bad "address: under 400 MB of addresses: plain exit $a, poison exit $b (want 0 and 0, 1 and 2 are a refused request), $NL line(s) of 1: $(head -2 "$T/addressp.out")"; fi
+
+# ── refused ──────────────────────────────────────────────────────────────────────────────────
+# A kernel that refuses, by a length it does not take.
+mkdir -p "$T/ref/lib" && cp lib/*.cyr "$T/ref/lib/"
+sed 's/syscall(SYS_MMAP, lo, n, 0, 0x4032, 0 - 1, 0)/syscall(SYS_MMAP, lo, 0, 0, 0x4032, 0 - 1, 0)/' lib/poison.cyr > "$T/ref/lib/poison.cyr"
+cat > "$T/refused.cyr" <<'E'
+#define CYRIUS_POISON
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+poison_trap_set(0);
+var a = alloc(16);
+alloc(16);
+alloc_reset();
+var n = alloc(16);
+if (a == n || load8(a) != poison_fill()) { sys_exit(1); }
+if (poison_sweep() != 0) { sys_exit(2); }
+store64(a, 99);
+if (poison_sweep() != 1) { sys_exit(3); }
+if (poison_violations() != 1) { sys_exit(4); }
+sys_exit(0);
+E
+if cmp -s lib/poison.cyr "$T/ref/lib/poison.cyr"; then bad "refused: the close is not where this row looks for it in lib/poison.cyr"
+else
+    make main "$T/ref" "$T/refused.cyr" "$T/refused" && go main "$T/refused" || RC=none
+    if [ "$RC" = 0 ] && [ "$(grep -c '^poison: the kernel refused to close pages of the heap ([0-9]* bytes): filled instead$' "$T/refused.out")" = 1 ]; then
+        ok "refused: one line, and a sweep finds a write into the heap that was filled instead"
+    else bad "refused: a sweep or the line is missing where the kernel refuses to close: exit $RC (1 not filled, 2 a false report, 3 and 4 the write unseen): $(head -2 "$T/refused.out")"; fi
+fi
+
+# ── fuzz ─────────────────────────────────────────────────────────────────────────────────────
+"$CC" < cbt/cyrius.cyr > "$T/cyrius" 2> "$T/cli.err" && [ -s "$T/cyrius" ] || bad "fuzz: cbt/cyrius.cyr did not build"
+chmod +x "$T/cyrius"; cp "$CC" "$T/cycc"; mkdir -p "$T/p"; ln -s "$ROOT/lib" "$T/p/lib"
+cp "$T/keeps.cyr" "$T/p/keeps.fcyr"
+printf 'include "lib/syscalls.cyr"\nsys_exit(3);\n' > "$T/p/exits.fcyr"
+fz() { ( cd "$T/p" && CYRIUS_RESOLVED=1 "$T/cyrius" fuzz "$@" ) > "$T/fz.out" 2>&1 || true; }
+HINT='    likely a closed address: memory used after alloc_reset(), or after fl_free of a block past 4,096 bytes'
+fz --poison keeps.fcyr
+if grep -qE '^  keeps\.fcyr +FAIL \(killed by signal 11 SIGSEGV\)$' "$T/fz.out" && grep -qxF "$HINT" "$T/fz.out" \
+    && grep -q '^  what alloc_reset() took back, .* is closed: ' "$T/fz.out"; then ok "fuzz: --poison names the signal and the likely cause, and its banner says closed"
+else bad "fuzz: --poison: the signal, the cause or the banner's line is missing: $(grep -a 'keeps\|likely\|took back' "$T/fz.out" | tr '\n' '|' | cut -c1-400)"; fi
+fz --poison=ab keeps.fcyr
+if grep -qE '^  keeps\.fcyr +FAIL \(A killed by signal 11 SIGSEGV, B killed by signal 11 SIGSEGV\)$' "$T/fz.out" \
+    && [ "$(grep -cxF "$HINT" "$T/fz.out")" = 1 ]; then ok "fuzz: --poison=ab names both legs' signals"
+else bad "fuzz: --poison=ab: $(grep -a 'keeps\|likely' "$T/fz.out" | tr '\n' '|' | cut -c1-400)"; fi
+fz --poison exits.fcyr
+if grep -qE '^  exits\.fcyr +FAIL$' "$T/fz.out" && ! grep -q 'likely' "$T/fz.out"; then ok "fuzz: a harness that only exits is FAIL, with no guess"
+else bad "fuzz: a harness that exits 3: $(grep -a 'exits\|likely' "$T/fz.out" | tr '\n' '|' | cut -c1-300)"; fi
+
+if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G ($GATE_ROWS rows$NOTRUN)"; exit 0; fi
+echo "FAIL: $G: $GATE_FAILS failed$NOTRUN"
+exit 1

@@ -2662,6 +2662,12 @@ _chk_gate "$ROOT/tests/gates/memory/io_alloc_refused_per_call.sh"
 # stdlib_inventory.cyr --kept's; a new one, and a reviewed row that matches none, are red.
 _chk_gate "$ROOT/tests/gates/memory/heap_kept_in_globals.sh"
 
+# 6.8.5 — in poison mode no address gets a second owner: a freed fl block waits, a large one and what alloc_reset()
+# leaves are closed (Windows and agnos: filled and kept), so a stale pointer is a signal or a report. The issue's
+# program and the cross-host rows on every target this box runs, the memory, the address space, and what `cyrius fuzz`
+# says of it.
+_chk_gate "$ROOT/tests/gates/memory/poison_never_reissues.sh"
+
 # 6.7.19 — a whole-file read takes the file's size of heap, not 2-4x it: the filed repro's
 # 2^24, 2^24 + 1 and max rows at <= 1.01x, max + 1 still -EFBIG, a pipe on stdin read to end
 # of file with no empty doubled buffer (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md).

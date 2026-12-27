@@ -428,6 +428,17 @@ fn _as_fill25(x): i64 {
 # too (allocator_new's would die at the reset). CHANGELOG [6.7.19]
 var _as_sb_vt: i64[5];
 
+# 1 when alloc() gives the block again after a reset; 0 under CYRIUS_POISON since 6.8.5 (but on cx), where the arena
+# and the wrapper must leave alone what is closed or filled.
+fn _as_reissues(): i64 {
+    #ifdef CYRIUS_POISON
+    #ifndef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    #endif
+    return 1;
+}
+
 # alloc_reset(), then poison_forget_all() as the guide says for poisoning without the flag (with
 # it, alloc_reset() has done it).
 fn _as_reset_all(): i64 {
@@ -456,8 +467,8 @@ fn _as_survive_rows(): i64 {
     var x = alloc(200);
     _as_fill25(x);
     #ifdef CYRIUS_POISON
-    assert_eq(_as_overlaps(t1 - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), x, 200), 1,
-      "ANTI-VACUOUS: alloc() re-issued the block the scope's arena handed out");
+    assert_eq(_as_overlaps(t1 - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), x, 200), _as_reissues(),
+      "ANTI-VACUOUS: alloc() re-issued the block the scope's arena handed out (the flag: it did not)");
     #endif
     arena_reset(ar);
     assert_eq(_as_changed(x), 0,
@@ -477,8 +488,8 @@ fn _as_survive_rows(): i64 {
     _as_reset_all();
     var y = alloc(200);
     _as_fill25(y);
-    assert_eq(_as_overlaps(p - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), y, 200), 1,
-      "ANTI-VACUOUS: alloc() re-issued the block the scope's wrapper handed out");
+    assert_eq(_as_overlaps(p - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), y, 200), _as_reissues(),
+      "ANTI-VACUOUS: alloc() re-issued the block the scope's wrapper handed out (the flag: it did not)");
     assert_eq(reset_via(w), 0, "reset_via(a wrapper that outlived alloc_reset())");
     assert_eq(_as_changed(y), 0, "leaves the re-issued bytes alone");
     var p2 = alloc_via(w, 32);

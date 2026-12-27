@@ -8710,17 +8710,35 @@ allocators into poisoning ones (6.6.18, P6):
   Linux, macOS and Windows), arenas, `fl_alloc`, and any `_a` API you hand `poison_allocator()` or
   `poison_allocator_over(inner)`. Each block gets a 32-byte LEADING and a trailing redzone filled
   with the poison byte (0xA5 by default; `poison_fill_set(b)` takes 1..255), sits on a live list,
-  and is filled and quarantined when freed. A bump or arena block is never reused; an `fl_alloc`
-  block goes back on its class list and is handed out again. agnos and cx `alloc()` are not
-  instrumented (the seam still compiles there).
+  and is filled and quarantined when freed. agnos and cx `alloc()` are not instrumented (the seam
+  still compiles there).
+- **No address gets a second owner** (6.8.5), so a stale pointer is found where it is used, and not
+  read as the new owner's value. A bump or arena block is never reused, across `alloc_reset()` too:
+  the reset checks every block, and the heap goes on in fresh memory. A freed `fl_alloc` block of up
+  to 4096 bytes waits until 4,096 more were freed; a larger one never comes back. What the host does
+  with the memory that was given back:
+
+  | host | after `alloc_reset()`, and for a freed block past 4096 bytes |
+  |---|---|
+  | Linux, macOS | its pages are closed: any use of a stale pointer ends the harness with SIGSEGV (macOS: SIGBUS), and `cyrius fuzz` says so: `FAIL (killed by signal 11 SIGSEGV)` |
+  | Windows, agnos | it is filled and kept: a stale read gives the fill, a stale write is `[after-free]` at the next sweep. Past 64 MB (agnos: 16 MB) for the heap, and as much for the large blocks, the oldest goes back, and a stale pointer older than that is not seen |
+  | cx | the heap is rewound, as without the flag |
+
+  So a harness may not rest on an address coming back, or read old memory after `alloc_reset()`. For
+  a row about `fl_free` that must, `poison_queue_set(0)` (under `#ifdef CYRIUS_POISON`; it exists only
+  there) lets a freed block be the next one at once and unmaps a large one, as before 6.8.5. If the
+  address space is used up (a long run on riscv64, or a limit on it), closed addresses are given back
+  so that no request is refused that a plain build is given, and one line on stderr says it.
 - **When a write is seen.** Every poisoned allocation checks the previous block's redzones; a full
   `poison_sweep()` runs each time the poisoned-allocation count reaches a power of two (from
   1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
-  it returns how many blocks are bad, plus one for each list that does not end (below). A write to
-  a freed `fl_alloc` block is reported, `[after-free]`, when the block is handed out again (6.7.22;
-  before that it was refilled unchecked) — `[header]` when it changed the word the free left its
-  record in, the eight bytes below a plain block's pointer. No sweep visits a class list, so a write to a block that
-  is never handed out again is not seen; one past 4096 bytes is unmapped at its free and faults.
+  it returns how many blocks are bad, plus one for each list that does not end (below).
+  `alloc_reset()` looks at every block made since the last one, for nothing can later (6.8.5; it
+  dropped them unread). A write to a freed `fl_alloc` block is reported, `[after-free]`, by a sweep
+  while the block waits (6.8.5), and after that when it is handed out again (6.7.22) — `[header]`
+  when it changed the word the free left its record in, the eight bytes below a plain block's
+  pointer. No sweep visits a class list, so a write to a block that has waited and is never handed
+  out again is not seen.
 - **What happens.** The first overwrite prints one line on stderr —
   `poison: redzone overwrite — <alloc|arena|fl|seam> block <addr> (<req> bytes): <n> byte(s)
   changed [leading|trailing|after-free|header]` — and the harness exits **86**, a code reserved for
@@ -8733,8 +8751,8 @@ allocators into poisoning ones (6.6.18, P6):
   freed twice is refused at the second `fl_free` with the same line (`(0 bytes)`: the first free
   filled its record of the request) and is never on its class list twice (6.7.19); so is a plain
   block freed twice once poison mode is on (6.7.22). A walk of a
-  live list stops at the list's count, so a list that does not end — a poisoned block
-  `alloc_reset()` re-issued without `poison_forget_all()`, or an `inner` allocator reset directly
+  live list stops at the list's count, so a list that does not end — without the compile flag a
+  poisoned block `alloc_reset()` re-issued with no `poison_forget_all()`, or an `inner` allocator reset directly
   under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):
   the <bump|fl|wrapper> list does not end`, counted and trapped like an overwrite (6.7.19; until
   then the sweep never returned, the automatic one included).
@@ -8756,7 +8774,8 @@ allocators into poisoning ones (6.6.18, P6):
 - **NOT covered:** a read that jumps a whole redzone into a live neighbour, a read past a logical
   bound inside one allocation, a copy from one block's redzone into another's (fill onto fill: no
   byte changes, so both `--poison=ab` legs agree — the shape a copy loop running one element past
-  two exact blocks makes), stack and static memory, agnos and cx. There are no guard pages.
+  two exact blocks makes), stack and static memory, agnos and cx (an address may come back there,
+  too). There are no guard pages.
 
 The switch underneath is the environment variable `CYRIUS_POISON`, read by every compile (`cycc`
 included, on every target) the way `CYRIUS_BOUNDS` and `CYRIUS_COVERAGE` are: `1` on; `0`, empty or
@@ -8776,7 +8795,8 @@ blocks stay listed, and a scope's reset would re-issue them); to poison what a s
 (or, under the flag, an arena) made inside a scope whose memory outlives `alloc_reset()` — a static
 buffer — keeps working after it: `poison_forget_all()` also drops every wrapper's and arena's list
 of the blocks it handed out, which came from the global heap and died there, so its next reset
-leaves the bytes `alloc()` has since put there alone (6.7.19).
+leaves the bytes `alloc()` has since put there alone (6.7.19). `alloc_reset()` never fills a wrapper's
+blocks: their memory is `inner`'s, and what a program keeps in it outlives the reset (6.8.5).
 `poison_reset()` resets the violation counter only.
 
 ## Linter

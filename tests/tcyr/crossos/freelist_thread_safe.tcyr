@@ -312,6 +312,9 @@ fn test_single_threaded_still_correct() {
     var distinct = 1;
     if (a == b) { distinct = 0; }
     assert_eq(distinct, 1, "two live allocations are distinct");
+    #ifdef CYRIUS_POISON
+    poison_queue_set(0);         # there a freed block waits first (6.8.5); the threads above ran with the queue
+    #endif
     fl_free(a);
     var c = fl_alloc(64);
     assert_eq(c, a, "a freed block is recycled by the next same-class alloc");

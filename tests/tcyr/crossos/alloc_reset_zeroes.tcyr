@@ -11,6 +11,16 @@ include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/syscalls.cyr"
 
+# 1 where alloc_reset() issues nothing again and the heap goes on behind it: the poison mode (6.8.5), but not on cx.
+fn _goes_on(): i64 {
+    #ifdef CYRIUS_POISON
+    #ifndef CYRIUS_TARGET_CX
+    return 1;
+    #endif
+    #endif
+    return 0;
+}
+
 fn main(): i64 {
     alloc_init();
     # Reset first so the reused address is deterministic and no test-framework
@@ -36,7 +46,7 @@ fn main(): i64 {
 
     test_group("alloc_reset scrubs reused memory (v6.4.1 info-leak fix)");
     assert_neq(wrote, 0, "sentinel was actually written pre-reset (test is meaningful)");
-    assert_eq(b, a, "reset + realloc reuses the same base address (the reuse channel)");
+    assert_eq(b == a, 1 - _goes_on(), "reset + realloc reuses the same base address (the reuse channel; poison: no)");
     assert_eq(leaked, 0, "reused span reads all-zero, not the prior sentinel (no leak)");
 
     var rc = assert_summary();
