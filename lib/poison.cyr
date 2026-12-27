@@ -865,14 +865,40 @@ fn _poison_fq_put(blk, w, m, out): i64 {
     return r;
 }
 
-# 1, with the oldest entry in `out`, while the queue is longer than poison_queue_set allows, or its large blocks hold
-# more than _POISON_KEEP bytes.
+# 1, with an entry in `out` whose wait is over: the oldest while the queue is longer than poison_queue_set allows, and
+# the oldest LARGE one while those hold more than _POISON_KEEP bytes. A small block ahead of it waits on: it holds none
+# of those bytes, and its address would have a new owner long before its turn.
 fn _poison_fq_over(out): i64 {
     var r = 0;
     _poison_lock_acquire();
-    if (_poison_fq_n > _poison_fq_max || _poison_fq_big > _POISON_KEEP) { r = _poison_fq_pop(out); }
+    if (_poison_fq_n > _poison_fq_max) {
+        r = _poison_fq_pop(out);
+    } elif (_poison_fq_big > _POISON_KEEP) {
+        r = _poison_fq_pop_large(out);
+    }
     _poison_lock_release();
     return r;
+}
+
+# Take the oldest large entry that is not closed out, into `out`; its place in the queue is left empty. 0 when there is
+# none: then none of their bytes are counted either, and _fl_wait's loop ends. Under _poison_lock.
+fn _poison_fq_pop_large(out): i64 {
+    var i = 0;
+    while (i < _poison_fq_n) {
+        var e = _poison_fq_place(i);
+        var n = _poison_fq_len(e);
+        if (n > 0 && ((load64(e + 16) >> 9) & 1) == 0) {
+            store64(out, load64(e));
+            store64(out + 8, load64(e + 8));
+            store64(out + 16, load64(e + 16));
+            store64(e, 0);
+            _poison_fq_big = _poison_fq_big - n;
+            return 1;
+        }
+        i = i + 1;
+    }
+    _poison_fq_big = 0;
+    return 0;
 }
 
 # Look at the block of one entry: 1 when it was written since its free, 0 when not (or its pages are closed). Reported

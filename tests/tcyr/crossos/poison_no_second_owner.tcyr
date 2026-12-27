@@ -21,7 +21,8 @@
 #   N   no false report: a value that a poison_allocator_over wrapper keeps in its own static memory outlives the reset,
 #       and a wrapper over bump_allocator() is clean when the heap has left its first mapping
 #   Q   poison_queue_set
-#   M   the mappings 10,000 resets take, and the limit where dead memory is kept
+#   M   the mappings 10,000 resets take, and the limit where dead memory is kept: large freed blocks past it leave
+#       the queue, and no small one with them
 #   T   four threads that allocate, stamp and free through the full queue: no block is in two hands, and the queue holds
 #       its 4,096 at the end. Last, for from its first thread on a program is a threaded one
 # The issue's program is the same three parts with the trap on (exit 86):
@@ -406,6 +407,15 @@ if (_rewinds() == 0) {
     var most = 10000 * 65536 / _maps_of() + 1;
     if (_closes() == 0) { most = 10000 * 3840 / _maps_of() + 1; }
     assert(maps <= most, "M: 10,000 resets take no more mappings than their bytes need");
+    # Large blocks past their limit in bytes leave the queue, and a small one ahead of them stays in it.
+    var sm = fl_alloc(100);
+    fl_free(sm);
+    mi = 0;
+    while (mi * 1000000 <= 2 * _POISON_KEEP) { fl_free(fl_alloc(1000000)); mi = mi + 1; }
+    var sn = fl_alloc(100);
+    assert_neq(sn, sm, "M: large freed blocks do not end a small one's wait");
+    assert_eq(load8(sm), poison_fill(), "M: a read through a stale pointer to it is the fill");
+    fl_free(sn);
     if (_closes() == 0) {
         mi = 0;
         var worst = 0;

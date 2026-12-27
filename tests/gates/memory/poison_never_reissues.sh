@@ -19,7 +19,8 @@
 #               filled they would be 1.1 GB)
 #   address     under a limit on the address space the mode refuses no request that a plain build is given: 20,000
 #               resets, 1,000 blocks of 8 MB; the closed addresses go back, and one line says so
-#   refused     a kernel that refuses to close: one line, and the heap is filled and listed, so a sweep finds the write
+#   refused     a kernel that refuses to close: one line, and the heap is filled and listed, so a sweep finds the write;
+#               the large blocks that wait filled past their limit leave the queue, and no small one with them
 #   fuzz        `cyrius fuzz --poison` names the signal and the likely cause, in both legs of =ab too; a harness that
 #               only exits has neither
 # mutant: pages_not_closed lib/poison.cyr _poison_close "    #ifdef CYRIUS_TARGET_LINUX\n" => "    #ifdef CYRIUS_TARGET_LINUX\n    return 1;\n" -> "class: x86: a kept block"
@@ -35,6 +36,7 @@
 # mutant: refused_and_unlisted lib/poison.cyr _poison_span_end "        return _poison_span_dead(lo, hi);\n    }\n    if" => "        return 0;\n    }\n    if" -> "refused: a sweep"
 # mutant: large_block_unmapped lib/freelist.cyr _fl_free_poisoned "if (_fl_big_wait(blk, cls, cls, _FL_PHDR + _POISON_RZ) == 1) { return 0; }" => "" -> "issue: x86"
 # mutant: dead_memory_unbounded lib/poison.cyr _poison_ch_limit "if (held > _POISON_KEEP)" => "if (held < 0)" -> "crossos: win"
+# mutant: small_ones_pushed_out lib/poison.cyr _poison_fq_over "r = _poison_fq_pop_large(out);" => "r = _poison_fq_pop(out);" -> "crossos: win"
 # mutant: signal_unnamed cbt/commands/fuzz.cyr _fuzz_run_one "_fuzz_leg_end(ec, _run_last_signal);" => "" -> "fuzz: --poison"
 # CHANGELOG [6.8.5]
 set -u
@@ -295,7 +297,7 @@ sed 's/syscall(SYS_MMAP, lo, n, 0, 0x4032, 0 - 1, 0)/syscall(SYS_MMAP, lo, 0, 0,
 cat > "$T/refused.cyr" <<'E'
 #define CYRIUS_POISON
 include "lib/syscalls.cyr"
-include "lib/alloc.cyr"
+include "lib/freelist.cyr"
 poison_trap_set(0);
 var a = alloc(16);
 alloc(16);
@@ -306,14 +308,19 @@ if (poison_sweep() != 0) { sys_exit(2); }
 store64(a, 99);
 if (poison_sweep() != 1) { sys_exit(3); }
 if (poison_violations() != 1) { sys_exit(4); }
+var p = fl_alloc(100);
+fl_free(p);
+var i = 0;
+while (i < 70) { fl_free(fl_alloc(1000000)); i = i + 1; }
+if (fl_alloc(100) == p) { sys_exit(5); }
 sys_exit(0);
 E
 if cmp -s lib/poison.cyr "$T/ref/lib/poison.cyr"; then bad "refused: the close is not where this row looks for it in lib/poison.cyr"
 else
     make main "$T/ref" "$T/refused.cyr" "$T/refused" && go main "$T/refused" || RC=none
     if [ "$RC" = 0 ] && [ "$(grep -c '^poison: the kernel refused to close pages of the heap ([0-9]* bytes): filled instead$' "$T/refused.out")" = 1 ]; then
-        ok "refused: one line, and a sweep finds a write into the heap that was filled instead"
-    else bad "refused: a sweep or the line is missing where the kernel refuses to close: exit $RC (1 not filled, 2 a false report, 3 and 4 the write unseen): $(head -2 "$T/refused.out")"; fi
+        ok "refused: one line, a sweep finds a write into the heap that was filled instead, and a small freed block waits behind 70 MB of large ones"
+    else bad "refused: a sweep or the line is missing where the kernel refuses to close: exit $RC (1 not filled, 2 a false report, 3 and 4 the write unseen, 5 a small freed block came back early): $(head -2 "$T/refused.out")"; fi
 fi
 
 # ── fuzz ─────────────────────────────────────────────────────────────────────────────────────
