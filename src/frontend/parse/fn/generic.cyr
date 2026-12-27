@@ -1345,7 +1345,7 @@ fn _gen_rescan(S): i64 {
 }
 # ⛔ 6.8.0 (AGENT DEFAULT a30) — AN OPERAND TYPED BY T, READ FROM THE TOKENS (`_gtw_hold`, parse/expr/pexpr.cyr): 1 = the
 # tokens [a, b) of generic fi's body are a value typed by one of its type parameters — through a name the stub scan
-# types by T (`_gsn`: `a: T`, `p: *T`, `var d: T`, D102's untyped `var e = d;`), a struct carrier (`_gcr`: `b.v` of a
+# types by T (`_gsn`: `a: T`, `p: *T`, `var d: T`, D102's untyped `var e = d;`), a struct carrier (`_gtd_nv`: `b.v` of a
 # `b: Box<T>`), a `pp: **T` (`**pp`) or the type parameter itself (`mk<T>()`). The names are read once per fn
 # (`_gtd_fi`), on the scan's spare tables (`_bbf_swap`). CHANGELOG [6.8.0]
 # The operand is read as the instance types it (`_gtd_x`): a comparison or logical (`(a < 2)`), `% << >> & | ^` and a
@@ -1359,6 +1359,7 @@ var _gtd_fi = 0 - 1;
 var _gtd_v = 0;
 var _gtd_pv = 0;   # the pointer-like names among them (`_gtd_ptr`)
 var _gtd_p2 = 0;   # its `pp: **T` / `var pp: **T` names (`_gtd_pp`)
+var _gtd_nv = 0;   # its names of a struct carrier, `b: Bx<T>`, `b: *Bx<Bx<T>>` (`_gtd_pp`)
 var _gtd_op = 0;   # `_gtd_split`: the operator it found
 fn _gtd_dep(S, fi, a, b): i64 {
     _gtd_load(S, fi);
@@ -1423,12 +1424,19 @@ fn _gtd_iop(t): i64 {
     return 0;
 }
 # The name at token j: when `<..>(` or `<..> {` follows it (the type arguments of a generic call, of a struct literal), the
-# closing `>`; else j.
+# closing `>`; else j. The `(` behind `Bx<T>>` in `idv<Bx<T>>(b)` is idv's, whose list the `>>` closes too: j.
 fn _gtd_targ_skip(S, j): i64 {
     if (TOKTYP(S, j + 1) != 19) { return j; }
     var k = _tok_targs_close(S, j + 2);
     if (k < 0) { return j; }
     if (TOKTYP(S, k + 1) != 10) { if (TOKTYP(S, k + 1) != 13) { return j; } }
+    var d = 0;
+    var i = j + 1;
+    while (i <= k) {
+        if (TOKTYP(S, i) == 19) { d = d + 1; } else { d = d - _targ_gt_n(TOKTYP(S, i)); }
+        i = i + 1;
+    }
+    if (d < 0) { return j; }
     return k;
 }
 # A factor [a, b): no binary operator outside its parentheses.
@@ -1447,9 +1455,8 @@ fn _gtd_f(S, fi, a, b): i64 {
     return _gtd_any(S, fi, a, b);
 }
 # `*x`, x from token a: the element through a narrow pointer — counted as any read of x (`*p`, `*(p + 1)`,
-# `*mkp(p)`), and `**pp` of a `pp: **T`.
+# `*mkp(p)`, `**pp` and `*(*pp)` of a `pp: **T`).
 fn _gtd_dref(S, fi, a, b): i64 {
-    if (TOKTYP(S, a) == 8) { if (a + 2 == b) { if (_gtd_in(_gtd_p2, TOKVAL(S, a + 1)) == 1) { return 1; } } }
     return _gtd_any(S, fi, a, b);
 }
 # A name alone: a value typed by T; a pointer-like name is the pointer.
@@ -1474,26 +1481,34 @@ fn _gtd_call(S, fi, a, b): i64 {
 }
 # Any read of a value typed by T in [a, b): a name the scan types by T (a pointer-like one too) or T itself, but
 # not a field's name, the arguments of a callee typed without T (`_gtd_skip`), a builtin's, nor a subscript's index.
+# 6.8.5: and a `pp: **T` behind a `*`: `*pp` is a pointer to one, `**pp` the value.
 fn _gtd_any(S, fi, a, b): i64 {
     var i = a;
+    var d = 0;
     while (i < b) {
         var t = TOKTYP(S, i);
         if (t == 2) {
             if (_gtd_name(S, fi, i) == 1) { return 1; }
+            if (d == 1 && TOKTYP(S, i - 1) != 41) { if (_gtd_in(_gtd_p2, TOKVAL(S, i)) == 1) { return 1; } }
             i = _gtd_skip(S, i);
         } elif (t == 28) { i = _gtd_sub(S, i); }
+        elif (t == 8) { if (i == a || _gtd_val_end(TOKTYP(S, i - 1)) == 0) { d = 1; } }
         elif (TOKTYP(S, i + 1) == 10) { if (TOKNAME_BUILTIN(t) != 0) { i = _call_close(S, i + 1); } }
         i = i + 1;
     }
     return 0;
 }
-# 1 = the name at token i reads a value typed by fi's type parameter (a pointer-like one too), or is T.
+# 1 = the name at token i reads a value typed by fi's type parameter (a pointer-like one too), or is T. 6.8.5: no field of a
+# struct's that has no T in its type.
 fn _gtd_name(S, fi, i): i64 {
     if (TOKTYP(S, i - 1) == 41) { return 0; }   # a field's or a method's name (`s.a`, `s.m(a)`)
     var v = TOKVAL(S, i);
-    if (_gtd_in(_gtd_v, v) == 1) { return 1; }
     if (_is_tparam_of(S, fi, v) == 1) { return 1; }
-    return 0;
+    if (_gtd_in(_gtd_v, v) + _gtd_in(_gtd_nv, v) == 0) { return 0; }
+    var e = i + 1;
+    while (TOKTYP(S, e) == 41 && TOKTYP(S, e + 1) == 2 && TOKTYP(S, e + 2) != 10) { e = e + 2; }
+    if (_gtd_plain(S, fi, i, e) == 1) { return 0; }
+    return 1;
 }
 # A call at the name token i whose callee types its result without T: its `)`; else i (its arguments counted). The
 # callee: a method (`_call_meth_fn`; unresolved, counted), a fn (`_gtd_ret_t` 0), none (an intrinsic by name —
@@ -1587,7 +1602,8 @@ fn _gtd_decl(S, j): i64 {
     if (t == 2) { if (TOKTYP(S, j + 3) == 28) { return 2; } }
     return 1;
 }
-# Generic fi's `pp: **T` / `var pp: **T` names, from its `(` at token o, into `_gtd_p2`.
+# Generic fi's `pp: **T` / `var pp: **T` names, from its `(` at token o, into `_gtd_p2`; 6.8.5: and those of a struct whose list
+# names T, or of a pointer to one, into `_gtd_nv` (the stub scan's own, `_gcr`, are those where T is a whole argument).
 fn _gtd_pp(S, fi, o): i64 {
     var n = _blk_n(S, o);
     var j = o;
@@ -1597,12 +1613,22 @@ fn _gtd_pp(S, fi, o): i64 {
         if (t == 12) { return 0; }
         if (t == 13) { d = d + 1; }
         if (t == 14) { d = d - 1; if (d == 0) { return 0; } }
+        if (t == 49 && TOKTYP(S, j - 1) == 2) { if (_gtd_nested(S, fi, j + 1) == 1) { vec_push(_gtd_nv, TOKVAL(S, j - 1)); } }
         if (t == 49) { if (TOKTYP(S, j - 1) == 2) { if (TOKTYP(S, j + 1) == 8) { if (TOKTYP(S, j + 2) == 8) {
                         if (_gtd_ppt(S, fi, j + 3) == 1) { vec_push(_gtd_p2, TOKVAL(S, j - 1)); }
                     } } } }
         j = j + 1;
     }
     return 0;
+}
+# 1 = the annotation at token k is such a type; no call's list behind a label (`g(a: f<T>(x))`).
+fn _gtd_nested(S, fi, k): i64 {
+    while (TOKTYP(S, k) == 8) { k = k + 1; }
+    if (TOKTYP(S, k) != 2 || TOKTYP(S, k + 1) != 19) { return 0; }
+    var e = _tok_targs_close(S, k + 2);
+    if (e < 0 || TOKTYP(S, e + 1) == 10) { return 0; }
+    var p = GFTP(S, fi);
+    return _gk_has(S, k + 2, e, (p & 0xFFFFFFFF) - 1, (p >> 32) - 1);
 }
 # 1 = token k is a type parameter of fi closing a `**` annotation (no `***`, no `G<..>`).
 fn _gtd_ppt(S, fi, k): i64 {
@@ -1616,6 +1642,7 @@ fn _gtd_load(S, fi): i64 {
     _gtd_v = vec_new();
     _gtd_pv = vec_new();
     _gtd_p2 = vec_new();
+    _gtd_nv = vec_new();
     var o = _gen_def_open(S, fi);
     if (o < 0) { return 0; }
     _gtd_pp(S, fi, o);
@@ -1634,8 +1661,6 @@ fn _gtd_load(S, fi): i64 {
         if (_gtd_ptr(S, v, o) == 1) { vec_push(_gtd_pv, v); }
         i = i + 1;
     }
-    i = 0;
-    while (i < _gcr_n) { vec_push(_gtd_v, TOKVAL(S, load64(_gcr + i * 24))); i = i + 1; }
     if (b >= 0) { _gtd_vars(S, fi, b); }
     _bbf_swap();
     _gsw_ti = wt;
@@ -1659,8 +1684,111 @@ fn _gtd_walk(S, fi, i): i64 {
     _opp_unpark(S, k);
     return 0;
 }
-# 6.8.5 — and each untyped `var e = E;` the stub scan leaves alone, E one value of T with no operator beside it: `o.idv(x)`, `b.v`,
-# `*(p + 1)`, `if (n) { x } else { y }`. e has the type T gives it, so `e + 1.5` was warned of at the definition though every
+# 1 = [a, b) has the type T gives it, its operators too: `x`, `x + 1`, `idv(x) * 2 - y`. The first operand says it: `n + x` is an
+# integer at an f64, and no struct's operator at a struct. (`_gtd_x` asks for either side: such a mix is said of each.)
+fn _gtd_lead(S, fi, a, b): i64 {
+    var lv = _gtd_split(S, a, b);
+    while (lv != 4) {
+        if (lv <= 1 || _gtd_iop(TOKTYP(S, _gtd_op)) == 1) { return 0; }
+        b = _gtd_op;
+        lv = _gtd_split(S, a, b);
+    }
+    if (_gtd_plain(S, fi, a, b) == 2) { return 0; }   # `var e = b.v;`, a struct's field that is a struct: a word
+    return _gtd_x(S, fi, a, b);
+}
+# The field [a, b) of a carrier (`b.n`, `b.v.n` with `b: Bx<Bx<T>>`), followed through each struct's declaration: 1 = its type
+# has no T in it, 2 = it is a carrier itself, 0 = T's, or no such chain.
+fn _gtd_plain(S, fi, a, b): i64 {
+    if (b < a + 3 || TOKTYP(S, a) != 2) { return 0; }
+    var i = a + 1;
+    while (i < b) {
+        if (TOKTYP(S, i) != 41 || TOKTYP(S, i + 1) != 2) { return 0; }
+        i = i + 2;
+    }
+    var d = _tok_name_decl(S, _gen_def_open(S, fi), a, TOKVAL(S, a));
+    if (d < 0) { return 0; }
+    if (TOKTYP(S, d + 2) == 8) { d = d + 1; }
+    if (TOKTYP(S, d + 2) != 2 || TOKTYP(S, d + 3) != 19) { return 0; }
+    var p = GFTP(S, fi);
+    _gtf_a = d + 2;
+    _gtf_e = 0;
+    _gtf_e = _gtf_env((p & 0xFFFFFFFF) - 1, 0 - 1, (p >> 32) - 1, 0 - 1);
+    i = a + 2;
+    while (i < b) {
+        var k = _gtf_step(S, TOKVAL(S, i));
+        if (k != 2) { return k; }
+        i = i + 2;
+    }
+    if (_gtf_has(S, _gtf_a, _gtf_e) == 0) { return 1; }
+    if (_gtf_a >= 0) { if (TOKTYP(S, _gtf_a + 1) == 19) { return 2; } }
+    return 0;
+}
+# The type of the chain so far: its token (-1: T), and what the type parameters' names at that token stand for, five words:
+# the first one's name and the token of its argument, the second one's, and the words for the tokens of these arguments.
+var _gtf_a = 0;
+var _gtf_e = 0;
+fn _gtf_env(u0, a0, u1, a1): i64 {
+    var e = alloc(40);
+    S64(e, u0);
+    S64(e + 8, a0);
+    S64(e + 16, u1);
+    S64(e + 24, a1);
+    S64(e + 32, _gtf_e);
+    return e;
+}
+# A name of a type parameter is replaced by its argument.
+fn _gtf_arg(S): i64 {
+    while (_gtf_a >= 0) {
+        var e = _gtf_e;
+        if (TOKTYP(S, _gtf_a) != 2) { return 0; }
+        if (TOKVAL(S, _gtf_a) == L64(e)) { _gtf_a = L64(e + 8); }
+        elif (TOKVAL(S, _gtf_a) == L64(e + 16)) { _gtf_a = L64(e + 24); }
+        else { return 0; }
+        _gtf_e = L64(e + 32);
+    }
+    return 0;
+}
+# ... the type of its field `fld`, 2. 0 = it has a field of T's (`b.v.x` of a `b: Bx<T>`), 1 = one without T: of a struct
+# with no list, or declared with no type.
+fn _gtf_step(S, fld): i64 {
+    if (_gtf_a >= 0) { if (TOKTYP(S, _gtf_a) == 8) { _gtf_a = _gtf_a + 1; _gtf_arg(S); } }
+    if (_gtf_a < 0) { return 0; }
+    if (TOKTYP(S, _gtf_a + 1) != 19) { return 1; }
+    var lt = _gs_gdef(S, TOKVAL(S, _gtf_a));
+    if (lt < 0) { return 0; }
+    var f = _gs_gfield_tok(S, lt, fld);
+    if (f < 0) { return 1; }
+    _gtf_e = _gtf_env(_gs_gtp(S, lt, 0), _gtf_a + 2, _gs_gtp(S, lt, 1), _targ_2nd(S, _gtf_a + 2));
+    _gtf_a = f;
+    _gtf_arg(S);
+    return 2;
+}
+# 1 = the type at token a, its parameters' names `e`'s, has T in it.
+fn _gtf_has(S, a, e): i64 {
+    if (a < 0) { return 1; }
+    if (TOKTYP(S, a) == 8) { a = a + 1; }
+    if (TOKTYP(S, a) != 2) { return 0; }
+    if (TOKVAL(S, a) == L64(e)) { return _gtf_has(S, L64(e + 8), L64(e + 32)); }
+    if (TOKVAL(S, a) == L64(e + 16)) { return _gtf_has(S, L64(e + 24), L64(e + 32)); }
+    if (TOKTYP(S, a + 1) != 19) { return 0; }
+    if (_gtf_has(S, a + 2, e) == 1) { return 1; }
+    a = _targ_2nd(S, a + 2);
+    if (a < 0) { return 0; }
+    return _gtf_has(S, a, e);
+}
+# The first token of the second argument of the type-argument list that starts at token i, -1 when the list has one.
+fn _targ_2nd(S, i): i64 {
+    var e = _tok_targs_close(S, i);
+    var n = 0;
+    while (i < e) {
+        if (n == 0 && TOKTYP(S, i) == 31) { return i + 1; }
+        if (TOKTYP(S, i) == 19) { n = n + 1; } else { n = n - _targ_gt_n(TOKTYP(S, i)); }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+# 6.8.5 — and each untyped `var e = E;` the stub scan leaves alone, E typed by T (`_gtd_lead`): `o.idv(x)`, `b.v`, `*(p + 1)`,
+# `if (n) { x } else { y }`, `x + y`. e has the type T gives it, so `e + 1.5` was warned of at the definition though every
 # call was at an f64. CHANGELOG [6.8.5]
 fn _gtd_vars(S, fi, i): i64 {
     var n = _blk_n(S, i - 1);
@@ -1672,8 +1800,8 @@ fn _gtd_vars(S, fi, i): i64 {
         if (t == 14) { d = d - 1; if (d == 0) { return 0; } }
         if (t == 3 && TOKTYP(S, i + 1) == 2 && TOKTYP(S, i + 2) == 4) {
             var e = _gz_end(S, i + 3);
-            if (_gtd_in(_gtd_v, TOKVAL(S, i + 1)) == 0 && _gtd_split(S, i + 3, e) == 4) {
-                if (_gtd_x(S, fi, i + 3, e) == 1) { vec_push(_gtd_v, TOKVAL(S, i + 1)); }
+            if (_gtd_in(_gtd_v, TOKVAL(S, i + 1)) == 0) {
+                if (_gtd_lead(S, fi, i + 3, e) == 1) { vec_push(_gtd_v, TOKVAL(S, i + 1)); }
             }
         }
         i = i + 1;

@@ -10505,7 +10505,8 @@ wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`, `var
 `Str` is, a slice into a slice, an operator fn's operand, a method, `match`. A captured array, a `u128` and a struct of 8
 bytes or less are their word, as in the fn. A closure returns one word, and for such a struct `return s;` and `|x| s` give
 the address of the closure's copy, which lives as long as the closure (in a fn with no return type `return s;` gives the
-first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call. Pinned by
+first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call; one that has more than 8
+bytes at every `T`, `Bx<T>` with a `T` and an i64 in it, is refused where the generic is written, called or not. Pinned by
 `tests/gates/frontend/closure_captured_struct_word.sh` and `tests/tcyr/crossos/closure_captured_struct_word.tcyr`.
 
 Because the environment is heap-allocated, a translation unit that constructs a
@@ -11160,7 +11161,7 @@ bound inside one is held on the generic. Called only at `f64`, or never, `blend`
 its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a non-f32 right operand*: `half(d)`
 is an f64 there). An operand typed without `T` warns at the definition, called or not, though its tokens name a
 `T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
-half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`), a call whose callee declares its return without `T`
+half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`; from 6.8.5 the `n: i64` of a `b: Box<T>` too), a call whose callee declares its return without `T`
 (`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with `fn szt<U>(x: U): i64`, an untyped return, `mkp(p)`
 with a `: *U` return, read as the pointer), a builtin's call (`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
 a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose result is an integer at every `T` (`(a <
@@ -11169,7 +11170,8 @@ a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose 
 `*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
 of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
 were right). An untyped name bound to one value of `T` is one too, whatever gives it: a method's result, a carrier's
-field, a dereference, an `if` value (`var e = o.mv(x); e + 1.5`; 6.8.5, it warned at the definition). Pinned by
+field declared with `T`, a dereference, an `if` value, an operator whose first operand is one (`var e = o.mv(x);`
+`var e = idv(x) + x;`, then `e + 1.5`; 6.8.5, it warned at the definition). Pinned by
 `tests/gates/frontend/generic_base_float_mix_warn.sh`.
 
 **A generic is not refused for an i64 that nothing calls it at** (6.8.5, the user's D1 of 2026-12-25). What a body means at
@@ -11190,12 +11192,13 @@ What waits is a refusal of a value that comes from `T`:
 - an `if` value with a branch of `T` beside an f64, an f32 or a small struct, and one whose struct is over 8 bytes at an
   i64 alone (`Two<T>` with two `T` fields is 8 at an i32);
 - a field, a method or a store on the result of a generic call or method (`idv(*r).a`, `idp(r).a = 5;`, `o.mv(x).m()`),
-  on a value in parentheses (`(*(h + 1)).a` with `h: *T`), and on a `T` field of such a result (`idv(t).u.a` with
-  `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`);
+  on a value in parentheses (`(*(h + 1)).a` with `h: *T`, `(**p).a` with `p: **T`), and on a `T` field of such a result
+  (`idv(t).u.a` with `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`), or to an
+  operator's result whose first operand is one, where some struct has that operator (`var v = x + y; v.a`);
 - a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
   (`take(x * 2.0)`);
 - the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
-  the closure's copy at an i64 (*Closures*).
+  the closure's copy at an i64. A struct with more than 8 bytes at every `T` is refused where it is written (*Closures*).
 
 What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
 { 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name

@@ -46,6 +46,7 @@
 # mutant: stand_in_width_judged src/frontend/parse/expr/wide.cyr _slv_width_ok "    if ((((_slv_w | w) >> 41) & 1) == 1) { return 1; }" => "" -> "U1 "
 # mutant: unknown_name_has_width_8 src/frontend/parse/types/slice_type.cyr _slw_unk "    if (c == 0) { return 1; }" => "" -> "U5 "
 # mutant: no_width_no_slice src/frontend/parse/types/slice_type.cyr _slw "    var k = 1 << 42;" => "    if (w <= 0) { return 0; }\n    var k = 1 << 42;" -> "Z1 "
+# mutant: names_of_the_base src/frontend/parse/expr/wide.cyr _slw_tdep "    fi = _gtw_tf(fi);\n" => "" -> "F12 "
 # mutant: used_template_not_judged src/frontend/parse/expr/pexpr.cyr _gtw_say "{ _slv_width_err(S, t, k >> 32, k & 0xFFFFFFFF); }" => "{ }" -> "F3 "
 # mutant: part_of_a_value_taken src/frontend/parse/expr/wide.cyr _slv_put "    if (one == 1) {" => "    if (0 == 0) {" -> "A0 "
 # mutant: capture_unmarked src/frontend/parse/expr/factor.cyr - "                        _cl_slv_mark(S, cl_esl, cl_capi);   # 6.8.5\n" => "" -> "B5 "
@@ -369,6 +370,28 @@ src F11 'fn g<T>(): i64 { var b: i64[sizeof(T)]; var r: [i8] = &b; return r.len;
 fn main(): i64 { return 9; }
 syscall(60, main());'
 refused F11 "array 'b' $AW" "T in the N alone, in a generic that nothing calls"
+# 6.8.5: the body of an #inline generic, written in place of the call in another one's: U is no name of ou's
+IH='#inline
+fn ia<U>(y: U): i64 { var a: U[2]; a[1] = 6; var u: [i32] = &a; return u[1]; }
+#inline
+fn is<U>(y: U): i64 { var a: U[2]; a[1] = 6; var s: [U] = &a; var u: [i32] = 0; u = s; return u[1]; }
+#inline
+fn ic<U>(y: U): i64 { var a: U[2]; a[1] = 6; var c = |k| { var r: [i32] = &a; return r[k]; }; return fncall1(c, 1); }
+fn ou<T>(k: T): i64 { return ia<T>(k) * 10 + is<T>(k) + ic<T>(k); }'
+src F12 "$IH
+fn main(): i64 { alloc_init(); var q: i32 = 0; return ou<i32>(q); }
+syscall(60, main());"
+runs F12 72 "" "[i32] from a U[2], from a [U], and in a closure, in #inline generics that another calls, at i32 alone"
+src F13 "$IH
+fn main(): i64 { return 9; }
+syscall(60, main());"
+runs F13 9 "" "... called by nothing"
+src F14 '#inline
+fn ia<U>(y: U): i64 { var a: U[2]; var u: [i32] = &a; return u.len; }
+fn ou<T>(k: T): i64 { return ia<T>(k); }
+fn main(): i64 { alloc_init(); var q: i32 = 0; return ou<i32>(q) + ou(1); }
+syscall(60, main());'
+refused F14 "array 'a' has 8-byte elements and goes into a slice of 4-byte ones" "... called at i32 and at i64"
 
 # --- U: a width that is not known, and a value with an error of its own. One error each, the first.
 src U1 'fn f(s: [i32]): i64 { var r: [i32] = s; var q: [i32] = 0; q = s; return r.len + q.len; }
@@ -525,6 +548,6 @@ if leg "$lrc" main_cx; then
 fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G ($GATE_FAILS row(s) red)"; exit 1; fi
-[ "$GATE_ROWS" -ge 88 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran (floor 88)"; exit 1; }
+[ "$GATE_ROWS" -ge 91 ] || { echo "FAIL: $G: only $GATE_ROWS rows ran (floor 91)"; exit 1; }
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G: $skips leg(s) could not run, every one that ran passed"; exit 77; fi
 echo "PASS: $G ($GATE_ROWS rows)"

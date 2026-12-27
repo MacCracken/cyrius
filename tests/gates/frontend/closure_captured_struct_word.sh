@@ -31,7 +31,20 @@
 # mutant: tuple_noted src/frontend/parse/expr/closure.cyr _cwp_note "        if (_tup_is(S, 0 - t) + _dyn_is(S, 0 - t) != 0) { return 0; }\n" => "" -> "O8 "
 # mutant: body_error_hides src/frontend/parse/expr/closure.cyr _cwp_end "S64(_cwp_e(i) + 8, _err_n); }" => "i = i; }" -> "W2 "
 # mutant: closure_has_no_end src/frontend/parse/expr/factor.cyr _pf_closure "    _cwp_end(S, cl_cw, cl_ce);" => "" -> "W3 "
-# mutant: base_judged_at_once src/frontend/parse/expr/closure.cyr _cwp_say "if (_gtd_dep(S, fi, t, t + 1) == 1)" => "if (_gtd_dep(S, fi, t, t + 1) == 9)" -> "G1 "
+# mutant: base_judged_at_once src/frontend/parse/expr/closure.cyr _cwp_say "if (_gtw_used(fi) == 0)" => "if (_gtw_used(fi) == 9)" -> "G1 "
+# mutant: names_of_the_base src/frontend/parse/expr/closure.cyr _cwp_say "_cwp_least(S, tf, t)" => "_cwp_least(S, fi, t)" -> "G8 "
+# mutant: names_where_it_ends src/frontend/parse/expr/closure.cyr _cwp_say "_cwp_least(S, tf, t)" => "_cwp_least(S, _gtw_tf(fi), t)" -> "G15 "
+# mutant: closure_ends_the_replay src/frontend/parse/expr/pexpr.cyr _gtw_cl_enter "    var tf = _gtw_tf(b);" => "    var tf = b;" -> "G8 "
+# mutant: held_at_every_t src/frontend/parse/expr/closure.cyr _cwp_say "if (_cwp_least(S, tf, t) <= 8)" => "if (_cwp_least(S, tf, t) <= 99)" -> "G11 "
+# mutant: held_without_t src/frontend/parse/expr/closure.cyr _cwp_least "    if (_gtd_dep(S, fi, t, t + 1) == 0) { return 9; }" => "" -> "G14 "
+# mutant: written_type_unread src/frontend/parse/expr/closure.cyr _cwp_least "if (_lsz_gen(S, d + 2) > 0)" => "if (1 == 0)" -> "G11 "
+# mutant: copy_unread src/frontend/parse/expr/closure.cyr _cwp_least "while (d >= 0 && " => "while (1 == 0 && " -> "G11 "
+# mutant: second_argument_unread src/frontend/parse/expr/closure.cyr _lsz_t "    if (k > 0) { z1 = " => "    if (k > 0) { a = " -> "G11 "
+# mutant: argument_of_an_instance src/frontend/parse/expr/closure.cyr _lsz_c "    if (c < 0) { return _tn_bytes(S, _tn_from_rc(c)); }" => "    if (c < 0) { return m; }" -> "G11 "
+# mutant: plain_field_unread src/frontend/parse/expr/closure.cyr _lsz_g "        else { z = z + FIELDSZ(S, GETFTYPE(S, g - 1, i)); }" => "" -> "G11 "
+# mutant: pointer_field_unread src/frontend/parse/expr/closure.cyr _lsz_t "    if (TOKTYP(S, a) == 8) { return 8; }" => "    if (TOKTYP(S, a) == 8) { return 0; }" -> "G11 "
+# mutant: sized_at_an_i64 src/frontend/parse/expr/closure.cyr _cwp_least "    var m = 1;" => "    var m = 8;" -> "G12 "
+# mutant: no_empty_struct src/frontend/parse/expr/closure.cyr _cwp_least "{ m = 0; }" => "{ }" -> "G13 "
 # mutant: held_never_said src/frontend/parse/expr/pexpr.cyr _gtw_say "if (k < 0) { _cwp_err(S, t, 0 - 1 - k); }" => "if (k < 0) { t = t; }" -> "G2 "
 # mutant: said_per_instance src/frontend/parse/expr/closure.cyr _cwp_err "    if (_tn_once(S, t) == 0) { return 0; }" => "" -> "G4 "
 # mutant: undefined_callee_too src/frontend/parse/fn/sig.cyr _arg_push_snap "        _cwp_arg(S, fi, noff, st, en);" => "" -> "U1 "
@@ -39,7 +52,7 @@
 # mutant: refused_twice src/frontend/parse/expr/closure.cyr _cwp_arg "    if (_err_n == en) {" => "    if (_err_n >= en) {" -> "O10 "
 # mutant: passed_as_first_word src/frontend/parse/expr/callee.cyr _icall_word "    if (_cwp_is(S, t) == 1) { return 0; }" => "" -> "P11 "
 # mutant: said_by_syntax_only src/frontend/parse/expr/closure.cyr _cwp_note "_panic + _syntax_only" => "_panic" -> "N2 "
-# mutant: notes_not_moved src/frontend/parse/expr/closure.cyr _cwp_grow "i < _cwp_n * 3" => "i < _cwp_n" -> "N3 "
+# mutant: notes_not_moved src/frontend/parse/expr/closure.cyr _cwp_grow "i < _cwp_n * 4" => "i < _cwp_n" -> "N3 "
 # mutant: operand_takes_inner_note src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (bare == 0) { ev = 0 - 1; }\n" => "" -> "P50 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -294,6 +307,56 @@ one G4 "T itself, at two structs: one line" 'fn g<T>(v: T): i64 { var f = |x| rd
 one G5 "T itself in one nothing calls" 'fn g<T>(v: T): i64 { var f = |x| rd(v) & 255; return fncall1(f, 0); } fn go(): i64 { return 0; }' ""
 one G6 "a struct without T in one nothing calls" 'fn g<T>(v: T): i64 { var s = K3 { 5, 6, 7 }; var f = |x| rd(s); return fncall1(f, 0); } fn go(): i64 { return 0; }' "$(ref s x)"
 one G7 "... and whose body no i64 fits, read at the end of the build" 'fn g<T>(v: T): T { var s = K3 { 5, 6, 7 }; var r: T = v; var f = |x| rd(s) + r.q; return v; } fn go(): i64 { return 0; }' "$(ref s x)"
+# 6.8.5: g's body, written in place of the call, names g's type parameter in h's (#inline): it was judged at once.
+GI="#inline
+fn g<U>(v: U): i64 { var p = P2<U> { v, v }; var f = |x| { var k = |y| rd(p) & 255; return fncall1(k, x); }; return fncall1(f, 0); }
+#inline
+fn h<U>(v: U): i64 { return g<U>(v); }
+fn hh<T>(v: T): i64 { return h<T>(v); }"
+one G8 "an #inline generic in an #inline one in another, called at i8 alone" "$GI fn go(): i64 { var k: i8 = 7; return hh<i8>(k); }" ""
+x=0; timeout 20 "$T/o" > /dev/null 2>&1 || x=$?
+[ "$x" = 7 ] && ok "G8 it runs: 7" || bad "G8 it runs: exit $x, want 7"
+one G9 "... called by nothing" "$GI fn go(): i64 { return 0; }" ""
+one G15 "in an argument that such a body reads in place" "fn iv<U>(z: U): U { return z; }
+fn g<T>(v: T): i64 { var p = P2<T> { v, v }; var f = |x| { var z = iv(rd(p)); return z & 255; }; return fncall1(f, 0); }
+fn go(): i64 { var k: i8 = 7; return g<i8>(k); }" ""
+x=0; timeout 20 "$T/o" > /dev/null 2>&1 || x=$?
+[ "$x" = 7 ] && ok "G15 it runs: 7" || bad "G15 it runs: exit $x, want 7"
+one G10 "... called at i64 too" "$GI fn go(): i64 { var k: i8 = 7; return hh<i8>(k) + hh(7); }" "$(ref p a)"
+# 6.8.5: such a struct may be a word at some T, or at none: `Bx<T>`, a T and an i64, has 9 bytes at an i8.
+PR='struct Pr<A, B> { a: A; b: B; }
+struct Hd<A> { p: *A; q: A; }
+trait Sho { fn sho(self): i64; }
+impl Sho for i32 { fn sho(self): i64 { return self; } }
+struct Bd<A: Sho> { a: A; b: A; }
+fn mkf<U>(v: U): Pr<U, f64> { var r: Pr<U, f64>; r.a = v; r.b = 1.0; return r; }'
+RS='var f = |x| rd(s) & 255; return fncall1(f, 0);'
+one G11 "a struct of T that is over 8 bytes at every T, called by nothing: each is said" "$PR
+fn g1<T>(v: T): i64 { var s = Bx<T> { v, 1 }; $RS }
+fn g2<T>(v: T): i64 { var s: Bx<T>; s.v = v; $RS }
+fn g3<T>(v: T, s: *Bx<T>, t: Bx<T>): i64 { var f = |x| rd(t); return fncall1(f, 0); }
+fn g4<T>(v: T): i64 { var s = Pr<i64, T> { 1, v }; $RS }
+fn g5<T>(v: T): i64 { var q: Pr<T, i64>; q.b = 1; var s = q; $RS }
+fn g6<T>(v: T): i64 { var s = mkf(v); $RS }
+fn g7<T>(v: T): i64 { var s: Pr<P2<T>, P2<Hd<T>>>; $RS }
+fn go(): i64 { return 0; }" "$(ref s v)
+$(ref s v)
+$(ref t v)
+$(ref s a)
+$(ref s a)
+$(ref s a)
+$(ref s a)"
+one G12 "... over 8 at some T alone, called by nothing" "$PR
+fn g1<T>(v: T): i64 { var s = P2<T> { v, v }; $RS }
+fn g2<T>(v: T): i64 { var s: Pr<P2<T>, P2<T>>; $RS }
+fn g3<T>(v: T): i64 { var s = Pr<i32, T> { 1, v }; $RS }
+fn g4<T: Sho>(v: T): i64 { var s = Bd<T> { v, v }; $RS }
+fn go(): i64 { return 0; }" ""
+one G14 "a struct without T that no declaration writes, called by nothing" "fn mk2(): P2<i64> { var r: P2<i64>; return r; }
+fn g<T>(v: T): i64 { var s = mk2(); $RS } fn go(): i64 { return 0; }" "$(ref s a)"
+one G13 "... whose T has no field: 8 bytes, its name a word" "fn g<T>(v: T): i64 { var s: Bx<T>; s.n = 7; $RS } struct Nl { } fn go(): i64 { var e: Nl; return g<Nl>(e); }" ""
+x=0; timeout 20 "$T/o" > /dev/null 2>&1 || x=$?
+[ "$x" = 7 ] && ok "G13 it runs: 7" || bad "G13 it runs: exit $x, want 7"
 
 echo "U. a fn nothing defines"
 NO="undefined function 'nofn'
@@ -361,7 +424,7 @@ for d in $LEGS; do
     else bad "T ($l): exit $x, '$last' (want $NTC passed): $(grep -a FAIL "$T/out" | head -2 | tr '\r\n' '  ')"; fi
 done
 
-if [ "$GATE_FAILS" = 0 ] && [ "$GATE_ROWS" -lt 100 ]; then bad "only $GATE_ROWS rows ran (floor 100)"; fi
+if [ "$GATE_FAILS" = 0 ] && [ "$GATE_ROWS" -lt 111 ]; then bad "only $GATE_ROWS rows ran (floor 111)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G - $skips target(s) above could not run here; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G - $GATE_ROWS rows: a captured struct's bare name where a word is wanted is refused, and the struct where it is wanted"

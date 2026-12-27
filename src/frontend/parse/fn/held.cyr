@@ -27,7 +27,7 @@ fn _gth_base(S): i64 {
 fn _gth_dep(S, a, b): i64 {
     var fi = _gth_base(S);
     if (fi < 0 || a < 0) { return 0; }
-    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }
+    fi = _gtw_tf(fi);
     _gtd_load(S, fi);
     return _gtd_any(S, fi, a, b);
 }
@@ -214,7 +214,7 @@ fn _gth_novar(): i64 {
 fn _gth_var(S, noff, kind): i64 {
     var fi = _gth_base(S);
     if (fi < 0) { return 0; }
-    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }
+    fi = _gtw_tf(fi);
     var o = _gen_def_open(S, fi);
     var d = GTI(S);
     var nm = noff;
@@ -227,7 +227,11 @@ fn _gth_var(S, noff, kind): i64 {
         if (e == d + 3 && TOKTYP(S, d + 2) == 2) { nm = TOKVAL(S, d + 2); e = 0; }   # `var v = w;`: w's
     }
     var a = d + 2;
-    if (TOKTYP(S, a) != 15) {   # an `if` value, else a call that ends a chain, on `(*(p + 1))` too
+    _gtd_load(S, fi);
+    if (_gtd_split(S, a, e) != 4) {   # an operator's result: at a struct it is the struct's own (`x + y`)
+        if (_gth_opfn(S, _gtd_op) == 0) { return 0; }
+        if (_gtd_lead(S, fi, a, e) == 0) { return 0; }
+    } elif (TOKTYP(S, a) != 15) {   # an `if` value, else a call that ends a chain, on `(*(p + 1))` too
         if (TOKTYP(S, e - 1) != 11) { return 0; }
         if (TOKTYP(S, a) == 10) { a = _call_close(S, a) + 1; if (_pf_chain_end(S, a) != e) { return 0; } }
         elif (_ini_chain(S, a, e) == 0) { return 0; }
@@ -237,6 +241,18 @@ fn _gth_var(S, noff, kind): i64 {
     var w = _gth_open(S);
     _s0_err(S, noff, kind);
     return _gth_close(S, w);
+}
+# 1 = a struct of the program has the operator at token k, and it returns a struct: at no other T is `x + 1` one.
+fn _gth_opfn(S, k): i64 {
+    var i = GSTC(S);
+    while (i > 0) {
+        if (_dyn_is(S, i) == 0) {
+            var f = _gs_op_fn(S, i, k);
+            if (f >= 0) { if (GFRS(S, f) > 0 || GFTP(S, f) != 0) { return 1; } }
+        }
+        i = i - 1;
+    }
+    return 0;
 }
 # ... past `.name` of one, the cursor after the name: the call's arguments and the rest of the chain. After a refusal
 # that latched, nothing. 0.
