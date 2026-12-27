@@ -35,8 +35,11 @@
 # mutant: unsaid cbt/deps/named.cyr - "_dep_refuse_stdlib_clobber(_cl_stem, src, dst);" => "" -> "axis 2: the leaf was preserved but nothing was reported"
 # mutant: snapshot_asked cbt/deps/named.cyr - "if (_dep_stdlib_seen_has(_cl_stem) == 1) {" => "if (file_exists(_cyr_path(_dep_find_stdlib_dir(), _cl_stem)) == 1) {" -> "axis 4: "
 # mutant: profile_lands cbt/deps/stdlib.cyr _dep_is_leaf_profile "if (c == 45 || c == 95) { return 1; }" => "" -> "axis 2b: lib/sakshi-thin.cyr was vendored"
-# 6.8.5: a leaf taken for the stale copy of a dep's module.
+# 6.8.5: a leaf taken for the stale copy of a dep's module; a `modular` sub-module over a leaf, and one refused where no
+# leaf was copied.
 # mutant: leaf_unlinked cbt/deps/stdlib.cyr _dep_keep_fold_over_profile "if (streq(stem, owner) == 0 && _dep_stdlib_seen_has(stem) == 0) {" => "if (streq(stem, owner) == 0) {" -> "axis 6: the declared leaf lib/thread_local.cyr was deleted"
+# mutant: modular_lands cbt/deps/submodule.cyr _dep_pull_submodule "if (_cs != 0 && _dep_stdlib_seen_has(_cs) == 1) {" => "if (_cs == 0) {" -> "axis 7: a modular sub-module CLOBBERED"
+# mutant: modular_snapshot_asked cbt/deps/submodule.cyr _dep_pull_submodule "if (_cs != 0 && _dep_stdlib_seen_has(_cs) == 1) {" => "if (file_exists(_cyr_path(_dep_find_stdlib_dir(), _cs)) == 1) {" -> "axis 7: with no leaf 'thread_local' the sub-module must land"
 # CHANGELOG [6.7.22] [6.8.5]
 set -eu
 
@@ -187,4 +190,17 @@ cmp -s "$WORK/c/consumer/lib/thread_local.cyr" "$SNAPD/thread_local.cyr" \
     || fail "axis 6: the declared leaf lib/thread_local.cyr was deleted as the dep's stale copy"
 grep -q '  lib/thread_local\.cyr$' "$WORK/c/consumer/cyrius.lock" || fail "axis 6: cyrius.lock does not hold lib/thread_local.cyr"
 
-echo "PASS: deps_stdlib_leaf_not_clobbered (declared leaf survives + refusal announced + no thin profile beside it + lib-sync round-trip holds + undeclared package dep still lands + a leaf spelled like a dep's module stays)"
+# ── axis 7 (6.8.5): a `modular` sub-module does not land on a stdlib leaf either ─────
+mk_thread "$WORK/d" '"thread_local"' 'modular = ["local"]'
+set +e
+OUT4=$(cd "$WORK/d/consumer" && "$CYRIUS" deps 2>&1); RC4=$?
+set -e
+[ "$RC4" -eq 0 ] || fail "axis 7: deps failed (exit $RC4): $OUT4"
+cmp -s "$WORK/d/consumer/lib/thread_local.cyr" "$SNAPD/thread_local.cyr" \
+    || fail "axis 7: a modular sub-module CLOBBERED the declared leaf lib/thread_local.cyr"
+echo "$OUT4" | grep -q "refusing to overwrite stdlib leaf 'thread_local'" || fail "axis 7: the refusal is not said; got: $OUT4"
+mk_thread "$WORK/e" '"syscalls"' 'modular = ["local"]'
+( cd "$WORK/e/consumer" && "$CYRIUS" deps ) >/dev/null 2>&1 || fail "axis 7: deps failed with no such leaf"
+grep -q "$SENTINEL" "$WORK/e/consumer/lib/thread_local.cyr" || fail "axis 7: with no leaf 'thread_local' the sub-module must land"
+
+echo "PASS: deps_stdlib_leaf_not_clobbered (declared leaf survives + refusal announced + no thin profile beside it + lib-sync round-trip holds + undeclared package dep still lands + a leaf spelled like a dep's module stays, over a modular one too)"
