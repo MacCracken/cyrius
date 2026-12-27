@@ -3,18 +3,32 @@
 #
 # WHAT cyrld LINKS OUT OF SEVERAL `object;` MODULES COMPUTES WHAT THE SAME SOURCE COMPUTES IN ONE UNIT.
 #
-# THE DEFECT. address: cyrld keeps the fns that something reaches and packs them. It looked for calls and jumps alone, so
+# THE DEFECTS. address: cyrld keeps the fns that something reaches and packs them. It looked for calls and jumps alone, so
 # a fn that is only reached through its address (`&f`, a closure in a closure, what an `async fn` runs) was dropped. The
 # address then named other code or none: exit 139, and the linker had said nothing.
+# names: a closure's fn (`__clNNNNN`, a number counted in one unit), the two fns that stop a program without memory
+# (6.8.5) and the helpers a derive writes once per unit (`_cy_..`) were GLOBAL symbols of the object. Two modules that each
+# made a closure of the same number, or each derived a codec, were "duplicate strong definition of ..", and with 6.8.5's
+# stop so were any two that each made a capturing closure or each had an `async fn`.
 #
-# THE FIX. `dce_scan_fn` (programs/cyrld.cyr) follows `lea r, [rip + d]` too.
+# THE FIX. `dce_scan_fn` (programs/cyrld.cyr) follows `lea r, [rip + d]` too. EMITELF_OBJ (src/backend/x86/fixup.cyr) gives a
+# fn the compiler made for one unit a LOCAL symbol (`_fxo_own`), in front of the GLOBAL ones (`_fxo_order`).
 #
 # ROWS. Each program is compiled as modules, linked in the orders given, and run; its exit code is the one the sources
-# give as one unit, which is compiled and run beside it.
+# give as one unit, which is compiled and run beside it. `table` reads an object's symbols, and has GNU ld take two of them.
 #
 # mutant: address_not_followed programs/cyrld.cyr dce_scan_fn "if (op == 0x8D && p + 6 <= end) {" => "if (op == 0x8D && p + 6 <= 0) {" -> "address: the filed program"
 # mutant: address_one_byte_off programs/cyrld.cyr dce_scan_fn "& 0xC7) == 5)" => "& 0xC7) == 4)" -> "address: a table"
+# mutant: closure_name_global src/backend/x86/fixup.cyr _fxo_own "    if (_fn_is_closure(S, fi) == 1) { return 1; }\n" => "" -> "names: two closures of one number"
+# mutant: stop_global src/backend/x86/fixup.cyr _fxo_own "    if (_nmem_own(fi) == 1) { return 1; }\n" => "" -> "names: the filed programs"
+# mutant: helper_global src/backend/x86/fixup.cyr _fxo_own "return _dl_dshared(S + 0xEC00000 + L64(_fnt_names + fi * 8));" => "return 0;" -> "names: a derived codec each"
+# mutant: globals_first src/backend/x86/fixup.cyr _fxo_order "if (_fxo_own(S, fi) == 1) {" => "if (_fxo_own(S, fi) == 2) {" -> "names: the filed programs"
+# mutant: call_by_old_index src/backend/x86/fixup.cyr EMITELF_OBJ "            var sym_idx = L64(symix + idx * 8);         # function symbol index\n" => "            var sym_idx = fsym0 + idx;\n" -> "names: the filed programs"
+# mutant: address_by_old_index src/backend/x86/fixup.cyr EMITELF_OBJ "            var sym_idx = L64(symix + idx * 8);\n" => "            var sym_idx = fsym0 + idx;\n" -> "names: the filed programs"
+# mutant: count_of_a_byte src/backend/x86/fixup.cyr EMITELF_OBJ "store8(O + op + 1, (first_global >> 8) & 0xFF);" => "store8(O + op + 1, 0);" -> "table: 300 closures"
 # CHANGELOG [6.8.5]
+#
+# Exit 77 = no binutils, named: the other rows are green then.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=cyrld_links_module_fns
@@ -35,21 +49,39 @@ trap 'rm -rf "$T"' EXIT
 # run <program>: its exit code in RC, what it wrote to stderr in $T/said
 run() {
     chmod +x "$1"; RC=0
-    timeout 60 "$1" > /dev/null 2> "$T/said" || RC=$?
+    timeout 10 "$1" > /dev/null 2> "$T/said" || RC=$?
 }
-# row <label> <exit code wanted> <module>...: each $T/<module>.cyr compiled, and all linked in this order
-row() {
-    l=$1; want=$2; shift 2
+# linked <label> <module>...: each $T/<module>.cyr compiled, and all linked in this order into $T/exe; 1 = said why not
+linked() {
+    l=$1; shift
     objs=""
     for m in "$@"; do
         rc=0; "$CC" < "$T/$m.cyr" > "$T/$m.o" 2> "$T/err" || rc=$?
-        if [ "$rc" -ne 0 ] || [ ! -s "$T/$m.o" ]; then bad "$l: module $m did not build: $(grep -m1 '^error' "$T/err")"; return; fi
+        if [ "$rc" -ne 0 ] || [ ! -s "$T/$m.o" ]; then bad "$l: module $m did not build: $(grep -m1 '^error' "$T/err")"; return 1; fi
         objs="$objs $T/$m.o"
     done
     rc=0; "$T/cyrld" -o "$T/exe" $objs > "$T/plan" 2> "$T/err" || rc=$?
-    if [ "$rc" -ne 0 ]; then bad "$l: cyrld exits $rc: $(head -1 "$T/err")"; return; fi
+    if [ "$rc" -ne 0 ]; then bad "$l: cyrld exits $rc: $(head -1 "$T/err")"; return 1; fi
+    return 0
+}
+# row <label> <exit code wanted> <module>...
+row() {
+    l=$1; want=$2; shift 2
+    linked "$l" "$@" || return 0
     run "$T/exe"
     if [ "$RC" -eq "$want" ]; then ok "$l: $want"; else bad "$l: exits $RC, want $want"; fi
+}
+# both <label> <exit code wanted> <main module> <module>: linked in the two orders
+both() {
+    row "$1" "$2" "$3" "$4"
+    row "$1, linked the other way" "$2" "$4" "$3"
+}
+# stops <label> <line wanted> <module>...: out of memory, exit 70 with that line and no other
+stops() {
+    l=$1; want=$2; shift 2
+    linked "$l" "$@" || return 0
+    run "$T/exe"
+    if [ "$RC" -eq 70 ] && [ "$(cat "$T/said")" = "$want" ]; then ok "$l: 70, '$want'"; else bad "$l: exits $RC and says '$(head -1 "$T/said")', want 70 and '$want'"; fi
 }
 # unit <label> <exit code wanted> <module>...: the same sources as one unit, in an order one unit takes
 unit() {
@@ -118,10 +150,109 @@ object;
 alloc_init();
 syscall(60, a_go(2));
 EOS
-row "address: what an async fn runs" 9 a b
-row "address: what an async fn runs, linked the other way" 9 b a
+both "address: what an async fn runs" 9 b a
 unit "address: what an async fn runs" 9 a b
+
+# --- names: two modules, each with fns of the compiler's own
+cat > "$T/a.cyr" <<'EOS'
+object;
+include "lib/fnptr.cyr"
+var pool: i64[64];
+var used = 0;
+fn alloc(n): i64 { used = used + n; return &pool + used - n; }
+fn c1_mk(k): i64 { var g = |x| x + k; return g; }
+fn c1_call(g, x): i64 { return fncall1(g, x); }
+EOS
+cat > "$T/b.cyr" <<'EOS'
+object;
+fn m2_buf(): i64 { return alloc(8); }
+fn f(k): i64 { var g = |x| x * k; return c1_call(g, 5) * 10 + c1_call(c1_mk(1), 1); }
+syscall(60, f(3));
+EOS
+both "names: the filed programs" 152 b a
+unit "names: the filed programs" 152 a b
+sed 's/^object;$/&\nfn p1(): i64 { return 1; }\nfn p2(): i64 { return 2; }\nfn p3(): i64 { return 3; }\nfn p4(): i64 { return 4; }\nfn p5(): i64 { return 5; }\nfn p6(): i64 { return 6; }\nfn p7(): i64 { return 7; }\nfn p8(): i64 { return 8; }\nfn p9(): i64 { return 9; }/' \
+    "$T/b.cyr" > "$T/c.cyr"
+both "names: two closures of one number" 152 c a
+ca=$(grep -ao '__cl[0-9]*' "$T/a.o" || true); cc=$(grep -ao '__cl[0-9]*' "$T/c.o" || true)
+if [ -n "$ca" ] && [ "$ca" = "$cc" ]; then ok "names: they do have one number, $ca"
+else bad "names: the closures are '$ca' and '$cc': the row above asks nothing"; fi
+cat > "$T/a.cyr" <<'EOS'
+object;
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/async.cyr"
+fn a_none(): i64 { ALLOC_MAX = 0; return 0; }
+async fn a_one(k) { return k + 1; }
+async fn a_two(k) { var z = await a_one(k); return z * 2; }
+fn a_drive(C): i64 { var v = future_force(C); while (future_pending(C) == 1) { v = future_force(C); } return v; }
+fn a_go(k): i64 { return a_drive(a_two(k)) + future_force(a_one(k)); }
+fn a_shuts(k): i64 { var g = |x| x + k; return fncall1(g, 1); }
+EOS
+cat > "$T/b.cyr" <<'EOS'
+object;
+fn b_uses(): i64 { return alloc(8) + future_force(0) + future_pending(0); }
+async fn b_one(k) { return k + 5; }
+async fn b_two(k) { var z = await b_one(k); return z * 3; }
+fn b_go(k): i64 { return a_drive(b_two(k)) + future_force(b_one(k)) + a_go(k); }
+alloc_init();
+syscall(60, b_go(2));
+EOS
+both "names: an async fn each" 37 b a
+unit "names: an async fn each" 37 a b
+sed 's/^syscall.*/a_none();\nsyscall(60, future_force(b_one(2)));/' "$T/b.cyr" > "$T/c.cyr"
+stops "names: no memory for the second module's Future" "out of memory: a Future's object" c a
+sed 's/^syscall.*/a_none();\nsyscall(60, a_shuts(2));/' "$T/b.cyr" > "$T/c.cyr"
+stops "names: no memory for the first module's closure" "out of memory: a closure's environment" c a
+cat > "$T/a.cyr" <<'EOS'
+object;
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/bayan.cyr"
+#derive(Serialize)
+#derive(Deserialize)
+struct Pa { x: i64; ok: bool; }
+fn a_go(): i64 { var p: Pa = Pa_from_json_str("{\"x\": 4, \"ok\": true}"); return p.x + p.ok; }
+EOS
+cat > "$T/b.cyr" <<'EOS'
+object;
+#derive(Serialize)
+#derive(Deserialize)
+struct Pb { x: i64; ok: bool; }
+fn b_go(): i64 { var p: Pb = Pb_from_json_str("{\"x\": 5, \"ok\": true}"); return p.x + p.ok; }
+alloc_init();
+syscall(60, b_go() * 10 + a_go());
+EOS
+both "names: a derived codec each" 65 b a
+unit "names: a derived codec each" 65 a b
+
+# --- table: every LOCAL symbol before the first GLOBAL one, whose index the header has; and another linker
+CANT=""
+for t in readelf objcopy ld; do command -v "$t" > /dev/null 2>&1 || CANT="$CANT $t"; done
+if [ -z "$CANT" ]; then
+    { echo 'object;'; echo 'include "lib/fnptr.cyr"'; echo 'var t = 0;'; i=0
+      while [ "$i" -lt 300 ]; do echo "fn n$i(k): i64 { var g = |x| x + $i; return fncall1(g, k); }"; i=$((i + 1)); done; } > "$T/a.cyr"
+    rc=0; "$CC" < "$T/a.cyr" > "$T/a.o" 2> "$T/err" || rc=$?
+    readelf -sW "$T/a.o" > "$T/syms" 2>&1 || true
+    nl=$(grep -c ' LOCAL ' "$T/syms" || true); after=$(sed -n '/ GLOBAL /,$p' "$T/syms" | grep -c ' LOCAL ' || true)
+    info=$(readelf -SW "$T/a.o" 2> /dev/null | awk '/ \.symtab /{print $(NF - 1)}')
+    if [ "$rc" -eq 0 ] && [ "$nl" -gt 300 ] && [ "$after" -eq 0 ] && [ "$info" = "$nl" ]; then ok "table: 300 closures: $nl LOCAL symbols, then the GLOBAL ones, and the header says so"
+    else bad "table: 300 closures: rc $rc, $nl LOCAL symbols, $after of them behind a GLOBAL one, the header says $info"; fi
+    # _cyrius_init is a GLOBAL name of every object, for a C program's launcher: GNU ld takes two once one keeps its own to itself
+    printf 'object;\nfn alloc(n): i64 { return n; }\nfn a_mk(k): i64 { var g = |x| x + k; return g; }\n' > "$T/a.cyr"
+    printf 'object;\nfn b_buf(): i64 { return alloc(8); }\nfn b_mk(k): i64 { var g = |x| x * k; return g; }\n' > "$T/b.cyr"
+    rc=0; { "$CC" < "$T/a.cyr" > "$T/a.o" && "$CC" < "$T/b.cyr" > "$T/b.o"; } 2> "$T/err" || rc=$?
+    objcopy -L _cyrius_init "$T/b.o" "$T/b2.o" 2> "$T/err" || rc=$?
+    ld -r -o "$T/ab.o" "$T/a.o" "$T/b2.o" 2> "$T/err" || rc=$?
+    if [ "$rc" -eq 0 ]; then ok "table: GNU ld takes two objects that each make a capturing closure"; else bad "table: GNU ld on two objects that each make a capturing closure: rc $rc: $(head -1 "$T/err")"; fi
+fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL $G: $GATE_FAILS of $((GATE_FAILS + GATE_ROWS)) rows"; exit 1; fi
 echo "PASS $G: $GATE_ROWS rows, what cyrld links computes what the sources compute as one unit"
+if [ -n "$CANT" ]; then echo "SKIP: $G: the rows \`table\` need$CANT"; exit 77; fi
 exit 0

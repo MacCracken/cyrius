@@ -14451,8 +14451,11 @@ syscall(60, main());
 PIE reuses the `_IS_OBJ` codegen gate, which gates both shared-object emission
 (`kmode==2`) and PIE (`_pie_mode`). The distinction is:
 - **Shared-object mode** (`shared;`): emits an ET_DYN `.so` whose exported fns are in `.dynsym`, loaded with
-  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld` or
-  `ld.lld`)
+  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld`,
+  `ld.lld` or, for several cyrius modules, `cyrld`). In the `.o` a fn the source names is a GLOBAL symbol, a `private`
+  one too; what the compiler makes for the unit is LOCAL (6.8.5): a closure's fn, the stop of a closure or a Future
+  that gets no memory, the helpers a derive writes once per unit. So modules that are linked together may each have
+  closures, `async fn`s and derived codecs; a fn's name is defined in one of them
 - **PIE mode** (`--pie`): emits standalone ET_DYN executables that fix up all relocations internally
 
 For `.so` emission, v6.1.9 additionally migrates from SysV `.hash` to `.gnu.hash`
