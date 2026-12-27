@@ -8805,7 +8805,8 @@ allocators into poisoning ones (6.6.18, P6):
   still compiles there).
 - **No address gets a second owner** (6.8.5), so a stale pointer is found where it is used, and not
   read as the new owner's value. A bump or arena block is never reused, across `alloc_reset()` too:
-  the reset checks every block, and the heap goes on in fresh memory. A freed `fl_alloc` block of up
+  the reset checks every block, and the heap goes on in fresh memory. (An arena of an `alloc_push`
+  scope can have other blocks: below.) A freed `fl_alloc` block of up
   to 4096 bytes waits until 4,096 more were freed; a larger one never comes back. What the host does
   with the memory that was given back:
 
@@ -8866,6 +8867,29 @@ allocators into poisoning ones (6.6.18, P6):
   in a fuzz harness. Its header is 72 bytes, not 56: `alloc_used()` and, inside an `alloc_push`
   scope, `alloc_scope_used()` give the 16 back (6.7.19), but a scope's own allocator sees the
   72-byte request — an arena scope's `arena_used` reads 16 more per `arena_new` made inside it.
+- **An arena made or grown in an `alloc_push` scope** lives as long as in a plain build (6.8.5). The
+  chunk that serves the request decides:
+  - A chunk in the global heap, as from a scope over `default_alloc()`, `bump_allocator()`,
+    `test_allocator()` or an arena of the heap: its blocks are the heap's, and die at `alloc_reset()`.
+  - Any other, from `fl_allocator()` or a buffer or mapping of your own: each block is an `fl_alloc`
+    block that the mode takes for itself, with both redzones. It outlives `alloc_reset()`, as the chunk
+    does. The scope's allocator is asked for nothing more, so an arena fits a buffer as it does without
+    the flag (but for the 16 bytes of its header). Until then these blocks were the global heap's too,
+    and a program that was right in a plain build read another owner's memory after an `alloc_reset()`.
+
+  An overwrite past such a block is reported by the next request, by a sweep, and by the arena's
+  `arena_reset` and `arena_free`; `alloc_reset()` does not look at it, for it lives on. After its end
+  the block waits as a freed `fl_alloc` block does: a stale read gives the fill (the table above says
+  what a block past 3,920 bytes does); a stale write is reported as an `fl block`, at an address and a
+  size that include the redzones; and the address may come back after 4,096 more frees. `fl_live_count()` counts
+  these blocks, and `fl_fail_after` does not. The reset of an arena ends the arenas made in a scope over
+  it. What does not hold:
+  - An Allocator of your own that takes its memory back does not end the arenas in it for the mode: it
+    cannot know. A stale pointer reads the old value until an `alloc()` in a scope is given the chunk's
+    memory again. Every sweep still looks at the redzones, and never into your memory.
+  - In a program that does not include `lib/freelist.cyr` such an arena serves the bytes of its chunk,
+    as a plain build does: no redzones, no fill. One line on stderr says so, and the include brings
+    them back. The same, unsaid, on cx, which has no `fl_alloc`, and when the kernel has no memory left.
 - **NOT covered:** a read that jumps a whole redzone into a live neighbour, a read past a logical
   bound inside one allocation, a copy from one block's redzone into another's (fill onto fill: no
   byte changes, so both `--poison=ab` legs agree — the shape a copy loop running one element past
@@ -8889,7 +8913,7 @@ blocks stay listed, and a scope's reset would re-issue them); to poison what a s
 `poison_allocator_over(<the scope's allocator>)` and reset through the wrapper (6.7.19). A wrapper
 (or, under the flag, an arena) made inside a scope whose memory outlives `alloc_reset()` — a static
 buffer — keeps working after it: `poison_forget_all()` also drops every wrapper's and arena's list
-of the blocks it handed out, which came from the global heap and died there, so its next reset
+of the blocks it handed out from the global heap, which died there, so its next reset
 leaves the bytes `alloc()` has since put there alone (6.7.19). `alloc_reset()` never fills a wrapper's
 blocks: their memory is `inner`'s, and what a program keeps in it outlives the reset (6.8.5).
 `poison_reset()` resets the violation counter only.
@@ -12476,7 +12500,8 @@ its reset:
 
 `alloc_used()` does not count what a scope served (`alloc_scope_used()` does); it counts the
 scope allocator's own chunks. `poison_alloc`'s blocks always come from the global heap (they stay
-on the poison live list); to fuzz a scope, push `poison_allocator_over(<your allocator>)`.
+on the poison live list); to fuzz a scope, push `poison_allocator_over(<your allocator>)`. An arena
+made in a scope has its redzones without that (*Fuzzing with `--poison`*, 6.8.5).
 
 ## Protobuf (proto3 wire codec)
 
