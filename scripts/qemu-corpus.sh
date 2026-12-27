@@ -169,6 +169,7 @@ _report() {
     fi
     P=$((P + $2)); F=$((F + $3)); S=$((S + $4))
     sed -n 's/^__LIBTEST_FAILED__//p' "$D/$1/out" | sed 's/ \([^ (]*\.tcyr\)/\n\1 /g' | sed '/^$/d' >> "$D/failed"
+    sed -n 's/^__LIBTEST_SAID__ /    /p' "$D/$1/out"
     sed -n 's/^__LIBTEST_SKIPPED__ /  SKIP (no real assertion under qemu): /p' "$D/$1/out"
 }
 _listed() { awk -F'|' -v h="$1" -v f="$2" '$1 == h && $2 == f { print $3 }' "$D/known"; }

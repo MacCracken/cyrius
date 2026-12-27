@@ -78,6 +78,14 @@
 # Row J: a file the compiler refuses, beside one that passes, is failed and named, on every host the runner serves.
 # CHANGELOG [6.8.2]
 # mutant: unbuilt_file_passed_over scripts/cross-os-libtest-runner.sh - "    [ -s _lt ] || ok=0\n" => "    [ -s _lt ] || { sk=$((sk + 1)); continue; }\n" -> "row J"
+# 6.8.5 — A FAILING FILE'S OUTPUT COMES BACK. The next file wrote over it, and the leg named the file alone: a red on pi that
+# did not come back could not be explained. The FAIL lines, the last lines, and a refused file's error go back as
+# `__LIBTEST_SAID__ <relpath>: <line>`, and both callers print them. Rows C, E, J (what is said), B (nothing was), A (a file
+# that passes says nothing), T (the callers). CHANGELOG [6.8.5]
+# mutant: failing_file_not_said scripts/cross-os-libtest-runner.sh - " _said \"$rel\"; fi" => " fi" -> "row C"
+# mutant: compile_error_dropped scripts/cross-os-libtest-runner.sh - "$CC_CMD > _lt 2>_ltout" => "$CC_CMD > _lt 2>/dev/null" -> "row J"
+# mutant: selfhost_leg_does_not_print scripts/cross-os-selfhost.sh - "sed -n 's/^__LIBTEST_SAID__ /    /p'" => "sed -n ''" -> "row T"
+# mutant: qemu_corpus_does_not_print scripts/qemu-corpus.sh - "sed -n 's/^__LIBTEST_SAID__ /    /p'" => "sed -n ''" -> "row T"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -156,12 +164,21 @@ _real() {
 # A — a genuine test passes, so the check is not a blanket refusal.
 _row A ga 1 0 "$RUNNER" "good:REAL"
 _real A ga/good.tcyr 1
+_quiet() { if printf '%s\n' "$_ROW_OUT" | grep -q "^__LIBTEST_SAID__ $2"; then bad "row $1: a file that passed is quoted"; fi; }
+_says() {   # $1 = id, $2 = relpath, $3 = a text one of its __LIBTEST_SAID__ lines holds
+    printf '%s\n' "$_ROW_OUT" | grep "^__LIBTEST_SAID__ $2: " > "$D/said" || true
+    grep -qF "$3" "$D/said" || bad "row $1: what $2 said does not come back: want '$3', got '$(head -3 "$D/said" | tr '\n' '|')'"
+}
+_quiet A ga/good.tcyr
 # B — THE ROW THIS GATE EXISTS FOR: exit 0, no output, and the source says it asserts.
 _row B gb 0 1 "$RUNNER" "silent:SILENT"
 printf '%s\n' "$_ROW_OUT" | grep -q 'printed NO assert summary' \
     || bad "row B: the failure does not say the binary printed no summary"
+_says B gb/silent.tcyr "(nothing was printed)"
 # C — the exit-code leg is untouched: a test that runs and FAILS is still a failure.
 _row C gc 0 1 "$RUNNER" "failing:FAILING"
+_says C gc/failing.tcyr "deliberately wrong"
+_says C gc/failing.tcyr "0 passed, 1 failed"
 # D — a file that never calls assert_summary is not subject to the check (the corpus has one).
 _row D gd 1 0 "$RUNNER" "optout:OPTOUT"
 # E — 6.6.11: `1 failed` in the summary, exit 0 via main-twice. Must be a failure.
@@ -186,6 +203,13 @@ _row I gi 0 1 "$RUNNER" "skipexit3:SKIPEXIT3"
 _row J gj 1 1 "$RUNNER" "broken:BROKEN" "good:REAL"
 printf '%s\n' "$_ROW_OUT" | grep -qx '__LIBTEST_FAILED__ gj/broken.tcyr' \
     || bad "row J: the file that does not compile is not named in __LIBTEST_FAILED__"
+_says J gj/broken.tcyr "not_declared_anywhere"
+_quiet J gj/good.tcyr
+# T — 6.8.5: both callers print those lines.
+for _cl in cross-os-selfhost.sh qemu-corpus.sh; do
+    NROWS=$((NROWS + 1))
+    grep -qF "sed -n 's/^__LIBTEST_SAID__ /    /p'" "$ROOT/scripts/$_cl" || bad "row T: $_cl does not print what a failing file said"
+done
 
 # L — 6.8.1: LT_LIST runs what it names and nothing else; what it cannot run it never sums up.
 printf 'tests/tcyr/gl/good.tcyr\n' > "$D/_cyaud/lt_one"

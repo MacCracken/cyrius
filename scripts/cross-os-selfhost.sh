@@ -1901,7 +1901,8 @@ if [ -n "$LIBTEST" ]; then
       exit 1
     fi
     if [ "$LT_FAIL" != "0" ]; then
-      printf '%s\n' "$LT_OUT" | grep '__LIBTEST_FAILED__' | sed 's/__LIBTEST_FAILED__/  failing:/'
+      printf '%s\n' "$LT_OUT" | sed -n 's/^__LIBTEST_SAID__ /    /p'
+      printf '%s\n' "$LT_OUT" | grep '^__LIBTEST_FAILED__' | sed 's/__LIBTEST_FAILED__/  failing:/'
       echo "  LIBTEST_FAIL: $LT_FAIL test(s) on $HOST"
       exit 1
     fi
