@@ -48,6 +48,8 @@
 # mutant: inline_names src/frontend/parse/fn/held.cyr _gth_dep "    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }" => "" -> "Q an #inline generic in another"
 # mutant: copy_uses src/frontend/parse/expr/pexpr.cyr _gtw_use " || _gk_on == 1" => "" -> "Q a stub"
 # mutant: latch_unread src/frontend/parse/fn/held.cyr _gth_close "    if (k > _flt_en) { return 1; }" => "" -> "T two-fields"
+# mutant: words_of_an_i64 src/frontend/parse/ctrl.cyr _ie_merge_t "if (m == k) { if (cl != 1) { n = 1; } }" => "if (m == k) { n = 1; }" -> "E if-words"
+# mutant: first_words_kept src/frontend/parse/ctrl.cyr _ie_merge_t " || L64(p + 8) == 1" => "" -> "E if-words-operator"
 # mutant: object_plain_name src/backend/x86/fixup.cyr EMITELF_OBJ "        if (_gth_hole(fi) == 1) { sp = _fxo_put(strtab, sp, \"<T>\") - 1; }" => "" -> "O object: held"
 # mutant: object_names_unsized src/backend/x86/fixup.cyr EMITELF_OBJ " + _gth_hole(stf) * 3" => "" -> "O sixty of them"
 # mutant: object_strong src/backend/x86/fixup.cyr EMITELF_OBJ "        if (_gth_hole(fi) == 1) { store8(symp + 4, 0x22); }" => "" -> "O in two objects"
@@ -344,6 +346,9 @@ if-hard~fn g<T>(x: T, n: i64): T { return if (n) { 1 } else { ^1.5 }; }~MIX: an 
 if-two-more~fn g<T>(x: T, n: i64): T { return if (n == 1) { x } elif (n == 2) { 1 } else { ^1.5 }; }~MIX: an f64 here, an integer before it
 if-two-more-last~fn g<T>(x: T, n: i64): T { return if (n == 1) { x } elif (n == 2) { 1.5 } else { ^1 }; }~MIX: an integer here, an f64 before it
 if-struct-and-float~fn g<T>(x: T, s: S1, n: i64): T { return if (n == 1) { x } elif (n == 2) { 1.5 } else { ^s }; }~MIX: struct 'S1' here, an integer before it
+if-words~fn g<T>(x: T, n: i64): i64 { var e: T = if (n == 1) { x } elif (n == 2) { 1.5 } elif (n == 3) { x } else { ^1 }; return n; }~MIX: an integer here, an f64 before it
+if-words-operator~fn g<T>(x: T, n: i64): i64 { var e: T = if (n == 1) { x } elif (n == 2) { 2.0 * x } else { ^1 }; return n; }~MIX: an integer here, an f64 before it
+if-words-struct~fn g<T>(x: T, s: S1, n: i64): i64 { var e = if (n == 1) { x } elif (n == 2) { s } elif (n == 3) { x } else { ^1 }; return n; }~MIX: an integer here, struct 'S1' before it
 if-comparison~fn g<T>(x: T, n: i64): i64 { var r = if (n) { x < 2 } else { ^1.5 }; return 1; }~MIX: an f64 here, an integer before it
 if-size-of~fn g<T>(x: T, n: i64): i64 { var r = if (n) { sizeof(T) } else { ^1.5 }; return 1; }~MIX: an f64 here, an integer before it
 if-pointer~fn g<T>(p: *T, n: i64): i64 { var r = if (n) { p } else { ^1.5 }; return 1; }~MIX: an f64 here, an integer before it
@@ -368,7 +373,7 @@ while IFS='~' read -r row gen codes; do
     wants "$NE" "$gen" "$codes"
     for f in $FEW; do comp "$f" "$T/e.cyr"; refused "E $row" "$f"; done
 done < "$T/erows"
-[ "$erow" -ge 17 ] || bad "E: $erow rows were read (floor 17)"
+[ "$erow" -ge 20 ] || bad "E: $erow rows were read (floor 20)"
 
 # ── O ── (`object;` and `shared;` are x86_64 ELF's alone)
 # `one` and `two` bind each other, and `two` is written above what makes it one of these.
