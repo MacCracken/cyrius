@@ -426,7 +426,12 @@ fn _pf_fld(S, st, k): i64 {
 }
 fn _pf_err(S, e): i64 {
     if (_syntax_only == 1) { return 0; }
-    if (_tn_once(S, e) == 0) { return 0; }
+    if (_tn_once(S, e) == 0) {   # an instance's repeat counts as the report did: `var v = (*p).a;` marks v (`_ini_refd`). CHANGELOG [6.8.5]
+        _had_error = 1;
+        _err_n = _err_n + 1;
+        _panic = 1;
+        return 0;
+    }
     var sv = GTI(S);
     STI(S, e);
     ERR_MSG(S, "a field is read only from a struct value - the value in these parentheses is not a struct (or a pointer to one)", 111);
