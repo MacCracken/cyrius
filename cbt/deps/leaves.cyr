@@ -102,6 +102,7 @@ fn _dep_pull_leaves(stdlib_dir, dep_name, leaves): i64 {
             continue;
         }
         _dep_note_nd_leaf(leaf);
+        _dep_list_note(dep_name, leaf);
         var r = _dep_copy_stdlib_recursive(stdlib_dir, leaf, 1);
         if (r == 1) {
             # v6.5.24 — SAY WHICH CONDITION ACTUALLY HELD. This printed

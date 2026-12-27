@@ -8365,7 +8365,10 @@ stdlib leaf here, and its fold lib/sigil.cyr is the package` says so. The order 
 matter (6.8.5): the modules are judged when every table is read, and the fold then takes the place of the
 profile among the includes. Through 6.8.4 a profile whose table came before the one that brought the fold
 stayed, both were compiled, and the build failed or warned `duplicate fn`. A `lib/` an older version left
-with both loses the profile at the next resolve.
+with both loses the profile at the next resolve. The fold is in the compile on every target, also where the
+leaf that brought it includes it under an `#if` this target does not take: it then stands ahead of that leaf,
+with the leaves it needs. A leaf's piece for one target (`thread_win`) is not: `thread` includes it where it
+belongs.
 
 The test scope has the same rule, by the compile (6.8.5; through 6.8.4 such a test compiled both). A leaf of
 `[test] stdlib`, of a `test.cyml`, or one a `scope = "test"` dependency brings is in some tests and not in
@@ -8378,7 +8381,8 @@ A table that pins the whole bundle (`dist/sigil.cyr`, vendored as `lib/sigil.cyr
 name gets the stdlib's file too: one name, one file. With the leaf first `cyrius deps` warns `refusing to
 overwrite stdlib leaf 'sigil'`; with the table first it says (6.8.5; nothing through 6.8.4) `note:
 [deps.sigil] dist/sigil.cyr replaced — 'sigil' is a stdlib leaf here, and lib/sigil.cyr is the stdlib's
-file, with other bytes`, or nothing when the bytes are the same.
+file, with other bytes`, or nothing when the bytes are the same. Either way it takes the place the table had, with the
+leaves it needs ahead of it.
 
 **`cyrius.lock` is a contract, not a cache (v6.6.4).** The resolver writes `cyrius.lock`:
 one `commit	…` line per git dep (a repointed tag is refused against it), one

@@ -206,6 +206,11 @@ fn _deps_resolve(buf, n, cdir): i64 {
 fn _deps_pass_reset(): i64 {
     _dep_includes = vec_new();
     _dep_vend = vec_new();           # 6.8.5: the modules copied for named deps (_dep_judge_vendored)
+    _dep_stand = vec_new();          # 6.8.5: the leaves that stand in for a module (_dep_list_leaf)
+    _dep_stand_at = vec_new();
+    _dep_test_ahead = vec_new();
+    _dep_lists = vec_new();
+    _dep_lists_of = 0;
     _dep_test_nd_leaves = 0;         # 6.8.5: the leaves the test scope's deps brought (_deps_test_scope)
     _dep_nd_modules = vec_new();     # 6.6.9: named-dep modules, for distlib's verify unit
     _dep_nd_leaves = vec_new();      # 6.6.9: stdlib leaves pulled for named deps (same)

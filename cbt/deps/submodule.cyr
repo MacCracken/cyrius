@@ -75,6 +75,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
                     errs = errs + 1;
                 } elif (stdlib_dir != 0) {
                     _dep_note_nd_leaf(d + 4);
+                    _dep_list_note(pkg, d + 4);
                     if (_dep_copy_stdlib_recursive(stdlib_dir, d + 4, 1) == 1) { errs = errs + 1; }
                 }
             } else {
@@ -102,7 +103,7 @@ fn _dep_pull_submodule(dep_src, pkg, submod, stdlib_dir, seen): i64 {
     var _cs = _dep_lib_dst_stem(dst_full);
     if (_cs != 0 && _dep_stdlib_seen_has(_cs) == 1) {
         _dep_refuse_stdlib_clobber(_cs, src, dst_full);
-        _dep_list_leaf(_dep_find_stdlib_dir(), _cs);
+        _dep_list_leaf(_cs);
         vec_push(_dep_nd_modules, dst_full);
         return errs;
     }
