@@ -2045,12 +2045,10 @@ fn _f64p_upto8(p): i64 {
     var v = 0;
     #ifdef CYRIUS_ARCH_X86
     v = load64(p);
-    #endif
+    #else
     #ifdef CYRIUS_TARGET_CX
     v = load64(p);
-    #endif
-    #ifndef CYRIUS_ARCH_X86
-    #ifndef CYRIUS_TARGET_CX
+    #else
     var a = p & (0 - 8);
     var s = (p & 7) << 3;
     v = load64(a) >> s;
