@@ -47,26 +47,31 @@
 #      dependency's manifest, `modular`, `git`, bayan's second file. Each program also needs an enum value of the
 #      package AHEAD of the dep that computes with it, so the fold must land where the profile stood. A fold that a leaf
 #      takes in on SOME targets is in the compile on every one, and stays in reach of what that leaf does with it: a
-#      listed include is the one that counts, so listed behind that leaf the fold is missing inside it.
+#      listed include is the one that counts, so listed behind that leaf the fold is missing inside it. What the fold needs
+#      can be a directory family (`unicode`).
 #   8. (6.8.5, a8) A bundle a table pins WHOLE (dist/zfold.cyr) and a fold that comes later: lib/zfold.cyr is the
 #      stdlib's file, as in the other order, and a note says so; with the same bytes there is nothing to say. In both
 #      cases the leaves that the stdlib's file needs are ahead of it, and a leaf that another file takes in only on its
-#      own target (`zpeer_cx`) is not in the compile of this one.
+#      own target (`zpeer_cx`) is not in the compile of this one. A leaf that is only NAMED like a piece (`zpeer_own`; the
+#      stdlib's `thread_local`, `hashmap_fast`, `chrono_tz`, `ws_server`) is.
 #   9. (6.8.5, a8) THE TEST SCOPE. A leaf of [test] stdlib, a test.cyml's, or one a `scope = "test"` dep brings is in some
 #      compiles only: those get the fold in the profile's place, every other keeps the profile, and lib/ holds both. A
 #      test-scope profile gives way whole to a leaf every test has, and stays for the tests a test.cyml's leaf misses.
 #      The tests alone put a fold ahead of a leaf of [deps] that takes it in on some targets: the build has it inside.
+#      The units of one directory have one list, which is made once.
 # MUTATION (6.8.5, programs/dev/mutate.cyr runs these): nothing judged again; a `modules` file, or a `modular` one, not
 # recorded; the stdlib's second file dropped from the includes with the dep's; one pass, not from the start again; the
-# place of a leaf that stands in: the end, not the module's; moved though the compile has it; behind a leaf that takes it
-# in on some targets; without what it needs; what it needs not read from the list that names it, from the leaf that takes
-# it in, from that one's list, or from under the same `#if`; a listed file taken for one that is in the compile where
-# another includes it; another target's piece taken along, or listed; two leaves that include each other read for ever; a
-# dependency taken for the stdlib's by its name; a leaf in the compile on another target taken for one that is in this;
-# the dep's entry kept, or the leaf's own not made; axis 8's note not said, or said of the same bytes, or the same bytes
-# left in place; the leaf a refused or a replaced bundle stands for not listed; axis 9's units not judged, the test
-# scope's own modules not judged again, a test.cyml's leaf taken for every test's, the unit's own list not read, a fold
-# that a leaf of [deps] takes in listed behind it; the snapshot asked for where no leaf is used.
+# place of a leaf that stands in: the end, not the module's; moved though the compile has it; behind a leaf that takes
+# it in on some targets; without what it needs; what it needs not read from the list that names it, from the leaf that
+# takes it in, from that one's list, or from under the same `#if`, or a directory family in it passed over; a listed
+# file taken for one that is in the compile where another includes it; another target's piece taken along, or listed; a
+# file taken for a piece by its name, or though the other one includes it on every target; two leaves that include each
+# other read for ever; a dependency taken for the stdlib's by its name; a leaf in the compile on another target taken
+# for one that is in this; the dep's entry kept, or the leaf's own not made; axis 8's note not said, or said of the same
+# bytes, or the same bytes left in place; the leaf a refused or a replaced bundle stands for not listed; axis 9's units
+# not judged, the test scope's own modules not judged again, a test.cyml's leaf taken for every test's, the unit's own
+# list not read, that list made anew for each unit, or another directory's taken for it, a fold that a leaf of [deps]
+# takes in listed behind it; the snapshot asked for where no leaf is used.
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored(0);" => "_dep_stand_settle(_dep_find_stdlib_dir(), 0 - 1);" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
@@ -81,9 +86,12 @@
 # mutant: takers_list_unread cbt/deps/stdlib.cyr _dep_leaf_needs "if (_dep_list_before(e) != 0) {" => "if (0 == 1) {" -> "table order, the file that stands in for a later module includes the fold"
 # mutant: same_if_unread cbt/deps/stdlib.cyr _dep_leaves_ahead "var ok = _dep_arms_in(vec_get(arms, k), vec_get(arms, i));" => "var ok = 0; if (vec_len(vec_get(arms, k)) == 0) { ok = 1; }" -> "table order, a leaf that includes the fold and what it needs under one #if"
 # mutant: listed_unread cbt/deps/stdlib.cyr _dep_leaf_reached "_dep_leaves_listed(v, n, vec_len(v), 0, vec_new())" => "0" -> "table order, a leaf that includes the fold on every target, the profile, then a .deps with the fold"
+# mutant: family_unopened cbt/deps/stdlib.cyr _dep_leaf_needs "    ahead = _dep_families_open(root, ahead, listed);\n" => "" -> "table order, the fold needs a directory family, the profile's table first"
 # mutant: taken_unread cbt/deps/stdlib.cyr _dep_leaf_needs "if (_dep_list_has(taken, vec_get(listed, i)) == 1) {" => "if (0 == 1) {" -> "a pinned bundle, one that takes in the fold a later table names"
 # mutant: piece_along cbt/deps/stdlib.cyr _dep_leaves_ahead "_dep_leaf_piece(root, a) == 1" => "0 == 1" -> "table order, a leaf that includes the fold on another target, behind that target's piece of a leaf"
 # mutant: piece_listed cbt/deps/stdlib.cyr _dep_list_leaf "if (_dep_leaf_piece(_dep_find_stdlib_dir(), leaf) == 1) { return 0; }" => "" -> "another target's piece, a dependency with its name, the table last"
+# mutant: piece_by_name cbt/deps/stdlib.cyr _dep_leaf_piece "_dep_leaf_inc_if(root, head, leaf) == 1" => "file_exists(_cyr_path(root, head)) == 1" -> "no piece of the file it is named after, zpeer_own, its table first, a later .deps names it"
+# mutant: piece_everywhere cbt/deps/stdlib.cyr _dep_leaf_inc_if "if (vec_len(vec_get(arms, k)) == 0) { return 0; }" => "" -> "no piece of the file it is named after, zpeer_all, its table first, a later leaf includes it on another target"
 # mutant: mutual_unread cbt/deps/stdlib.cyr _dep_leaves_ahead "if (hit == 0 && _dep_list_has(done, nm) == 0) {" => "if (hit == 0) {" -> "table order, a leaf that includes the fold on this target, behind one that includes it back"
 # mutant: name_asked cbt/deps/stdlib.cyr _dep_inc_is_std "return _dep_stdlib_seen_has(stem);" => "return file_exists(_cyr_path(_dep_find_stdlib_dir(), stem));" -> "table order, a dependency called like a leaf that includes the fold, and is none here"
 # mutant: if_unread cbt/deps/stdlib.cyr _dep_leaf_reached "_dep_leaf_closure(root, q, 0, " => "_dep_leaf_closure(root, q, 1, " -> "table order, a leaf that includes the fold on another target, the profile's table last"
@@ -102,8 +110,10 @@
 # mutant: directory_for_all cbt/deps/resolve.cyr _deps_test_scope "every = _tc_manifest_leaves();" => "every = leaves;" -> "test scope, a test.cyml's leaf and a test-scope profile"
 # mutant: every_unit cbt/deps/stdlib.cyr _dep_test_unit_incs "        if (owner == 0) { continue; }\n" => "        if (owner == 0) { owner = load64(r + _VD_DEP); }\n" -> "test scope, a test.cyml's leaf: the tests elsewhere keep the profile"
 # mutant: unit_list_unread cbt/deps/stdlib.cyr _dep_test_unit_incs "    vec_push(_dep_lists, ls);\n" => "" -> "test scope, [test] stdlib brings the fold"
+# mutant: list_made_anew cbt/deps/stdlib.cyr _dep_test_unit_incs "if (had >= 0) { return vec_get(_dep_unit_all, had); }" => "" -> "test scope, one list for the units of a directory"
+# mutant: any_list_taken cbt/deps/stdlib.cyr _dep_unit_index "if (vec_len(had) != vec_len(ls)) { k = 0 - 1; }" => "if (vec_len(had) != vec_len(ls)) { return i; }" -> "test scope, a test.cyml's leaf: the tests elsewhere keep the profile"
 # mutant: behind_the_builds_leaf cbt/deps/stdlib.cyr _dep_incs_ahead "vec_push(_dep_test_ahead, leaf);" => "vec_push(v, _cyr_path(\"lib\", leaf));" -> "test scope, a leaf of [deps] includes the fold on this target and uses it, a test-scope profile"
-# Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage).
+# Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage), or not all of it (no /proc for axis 9's memory).
 # PREMISE (6.7.21, test-suite pass B): axis 2's program exits 42 on the fold's sha256_bsig0 (it
 # exited 0) and must be a non-empty ELF: a compiler that accepted everything and emitted NOTHING
 # passed (the CLI wrote an empty app, which ran as an empty shell script and exited 0). MUTATION
@@ -119,7 +129,7 @@ VER=$(cat "$ROOT/VERSION")
 [ -f "$ROOT/lib/sigil.cyr" ] || { echo "SKIP: deps_stdlib_profile_not_vendored: no lib/sigil.cyr in the tree"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: deps_stdlib_profile_not_vendored: mktemp -d failed"; exit 1; }
 trap 'rm -rf "$W"' EXIT
-fails=0
+fails=0; skipped=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }
 
@@ -401,6 +411,15 @@ leaf7 zcy '#ifdef CYRIUS_TARGET_CX\ninclude "lib/zfold.cyr"\n#endif\nfn zcy_id(x
 cons7 "$T7$NL$MINI$NL$MID$NL$USER"; judge7 "a leaf that includes the fold on another target, the profile, then a .deps with the fold" 1
 leaf7 zsu 'include "lib/zneed.cyr"\ninclude "lib/zfold.cyr"\nenum ZS { ZS_ONE = ZF_ONE }\n' 'zsu\n' 'fn zsur_id(x): i64 { return x; }\n'
 cons7 "$T7$NL$MINI$NL$MID$NL$USER"; judge7 "a leaf that includes the fold on every target, the profile, then a .deps with the fold" 1
+# what the fold needs is a directory family (as lib/unicode is one: a name with files and no file of its own), which the
+# list ahead of the fold names once: its members go ahead of the fold, with a profile of the fold's own signature too
+mkdir -p "$HL/zfam"; printf 'enum ZY { ZY_ONE = 1 }\n' > "$HL/zfam/one.cyr"; printf 'enum ZW { ZW_ONE = ZY_ONE }\n' > "$HL/zfam/two.cyr"
+cp "$HL/zfold.cyr" "$W/zfold.one"; cp "$A7/user/dist/user.deps" "$W/user.one"
+sed -i 's/ZN_ONE/ZW_ONE/' "$HL/zfold.cyr"; sed -i 's/zneed/zfam/' "$A7/user/dist/user.deps"
+cons7 "$MINI$NL$MID$NL$USER"; judge7 "the fold needs a directory family, the profile's table first" 1
+cons7 "$(tab7 zfold 'modules = ["dist/zfold-same.cyr"]')$NL$MID$NL$USER"; judge7 "the fold needs a directory family, a profile with the fold's own signature" 1
+cons7 "$USER$NL$MINI$NL$MID"; judge7 "the fold needs a directory family, the profile's table last" 1
+cp "$W/zfold.one" "$HL/zfold.cyr"; cp "$W/user.one" "$A7/user/dist/user.deps"
 # a dependency of one's own called `ztop`, as a leaf that is none here: what THAT file includes is not in this compile
 printf 'fn ztop_own(): i64 { return 1; }\n' > "$A7/ztop.cyr"; pkg7 ztop; mv "$A7/ztop.cyr" "$A7/ztop/dist/ztop.cyr"
 cons7 "$CXER$NL$(tab7 ztop 'modules = ["dist/ztop.cyr"]')$NL$MINI$NL$MID"; judge7 "a dependency called like a leaf that includes the fold, and is none here" 1
@@ -504,15 +523,15 @@ cons7 "$(tab7 zfold 'modular = ["piece"]')$NL$(tab7 bare 'modules = ["dist/bare.
 full8 "a \`modular\` sub-module at a leaf's name: replaced, and said" 1 42 zfold_piece piece
 # `zpeer_cx` is `zpeer`'s piece for another target, and does not compile here: a dependency's module that has its name
 # does not bring it in. The table that names it does (there with a text that compiles).
-peer8() {  # peer8 <label>: resolve, build, run
-    why=""
+peer8() {  # peer8 <label> [<the file, zpeer_cx>] [<what it is>]: resolve, build, run
+    why=""; f8=${2:-zpeer_cx}; k8=${3:-"another target's piece"}
     OD=$(run7 deps) || why="$why deps failed: $(echo "$OD" | tail -1);"
-    cmp -s "$C7/lib/zpeer_cx.cyr" "$HL/zpeer_cx.cyr" || why="$why lib/zpeer_cx.cyr is not the stdlib's;"
+    cmp -s "$C7/lib/$f8.cyr" "$HL/$f8.cyr" || why="$why lib/$f8.cyr is not the stdlib's;"
     OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E 'error|undefined' || true);"
     RA=none
     if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
     [ "$RA" = 42 ] || why="$why the program exited $RA, want 42;"
-    if [ -z "$why" ]; then ok "another target's piece, $1"; else bad "another target's piece, $1:$why"; fi
+    if [ -z "$why" ]; then ok "$k8, $1"; else bad "$k8, $1:$why"; fi
 }
 pkg7 zpeer; printf 'fn zpeer_id(x): i64 { return 9; }\n' > "$A7/zpeer/src/cx.cyr"
 pkg7 zpeer_cx; cp "$A7/zpeer/src/cx.cyr" "$A7/zpeer_cx/dist/zpeer_cx.cyr"
@@ -525,6 +544,24 @@ cons7 "$T7$NL$CXN"; peer8 "a dependency with its name, the table last"
 printf 'fn zpeer_two(): i64 { return 2; }\n' > "$HL/zpeer_cx.cyr"
 leaf7 zid 'fn zid_id(x): i64 { return x; }\n' 'zpeer\nzpeer_cx\n' 'fn user_do(): i64 { return zpeer_id(40) + zpeer_two(); }\n'
 cons7 "$CX8$NL$T7"; peer8 "named by a table itself"
+# A name that begins like another file's is not yet a piece of it: `zpeer` does not include `zpeer_own` (as `thread` does
+# not include `thread_local`), and includes `zpeer_all` on every target. A dependency of that name is replaced by the
+# stdlib's file as any other: it is in the compile, where the dependency's module stood (`own8` needs its enum there).
+pkg7 own8; printf 'enum OE { OE_TWO = ZO_ONE + 1 }\nfn own_two(): i64 { return OE_TWO; }\n' > "$A7/own8/dist/own8.cyr"
+OWN8=$(tab7 own8 'modules = ["dist/own8.cyr"]')
+for f in zpeer_own zpeer_all; do
+    printf 'enum ZO { ZO_ONE = 1 }\nfn zo_id(x): i64 { return x; }\n' > "$HL/$f.cyr"
+    pkg7 "$f"; printf 'enum ZO { ZO_ONE = 1 }\nfn zo_id(x): i64 { return 9; }\n' > "$A7/$f/dist/$f.cyr"
+done
+printf 'include "lib/zpeer_all.cyr"\n' >> "$HL/zpeer.cyr"
+for f in zpeer_own zpeer_all; do
+    F8=$(tab7 "$f" "modules = [\"dist/$f.cyr\"]")
+    leaf7 zid 'fn zid_id(x): i64 { return x; }\n' "$f\\n" 'fn user_do(): i64 { return zo_id(40) + own_two(); }\n'
+    cons7 "$F8$NL$OWN8$NL$T7"; peer8 "$f, its table first, a later .deps names it" "$f" "no piece of the file it is named after"
+    leaf7 zie '#ifdef CYRIUS_TARGET_CX\ninclude "lib/'"$f"'.cyr"\n#endif\nfn zie_id(x): i64 { return x; }\n' 'zie\n' 'fn user_do(): i64 { return zo_id(40) + own_two(); }\n'
+    cons7 "$F8$NL$OWN8$NL$T7"; peer8 "$f, its table first, a later leaf includes it on another target" "$f" "no piece of the file it is named after"
+    cons7 "$T7$NL$F8$NL$OWN8"; peer8 "$f, its table last, a leaf includes it on another target" "$f" "no piece of the file it is named after"
+done
 
 # ── axis 9 (6.8.5): the test scope, by the unit ─────────────────────────────────────────────────────
 # A build with the thin copy exits 11 (its pick answers 9, mid 2); a test with the fold exits 0 on 42, one with the thin
@@ -592,6 +629,36 @@ OT=$(bare9 test) || why="$why cyrius test failed: $(echo "$OT" | grep -m1 -E 'er
 echo "$OT" | grep -q '^1 passed, 0 failed$' || why="$why not 1 test passed;"
 ! echo "$OD$OB$OT" | grep -q 'is not installed at' || why="$why the snapshot was asked for;"
 [ -z "$why" ] && ok "test scope, a project with no leaf, and no snapshot of its pin" || bad "test scope, a project with no leaf, and no snapshot of its pin:$why"
+# The units of one directory have one list: it is made once, not for each unit (the CLI gives no memory back). The most
+# memory the CLI itself holds (VmHWM, sampled) in a run of 42 tests, less that in a run of 2, with 24 leaves ahead
+# of the fold in [test] stdlib, each of which includes the one before: 2 MB, and 260 MB when each unit's list was made anew.
+if [ -r /proc/self/status ]; then
+    DL=""; p=zneed; i=0
+    while [ "$i" -lt 24 ]; do
+        i=$((i + 1)); printf 'include "lib/%s.cyr"\nfn zq%s_id(x): i64 { return x; }\n' "$p" "$i" > "$HL/zq$i.cyr"
+        p=zq$i; DL="$DL, \"$p\""
+    done
+    cons9 "$MINI$NL$MID$NL$(leaf9 zfold)" 11; sed -i "s/^stdlib = \[\"zneed\"/stdlib = [\"zneed\"$DL/" "$C7/cyrius.cyml"
+    grep -q '"zq24", "zfold"\]' "$C7/cyrius.cyml" || bad "test scope, premise: the 24 leaves are not in the manifest"
+    run7 deps > /dev/null || bad "test scope, premise: deps with 24 leaves failed"
+    peak9() {  # peak9 <n>: into $most, KB with n tests (tests/f/f.tcyr and copies of it)
+        i=1; while [ "$i" -lt "$1" ]; do i=$((i + 1)); cp "$C7/tests/f/f.tcyr" "$C7/tests/f/f$i.tcyr"; done
+        ( cd "$C7" && exec env CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 "$CLI" test > "$W/peak9" 2>&1 ) &
+        P9=$!; most=0
+        while kill -0 "$P9" 2>/dev/null; do
+            now=$(awk '$1 == "VmHWM:" { print $2 }' "/proc/$P9/status" 2>/dev/null || true)
+            [ "${now:-0}" -le "$most" ] || most=$now
+            sleep 0.02
+        done
+        wait "$P9" || bad "test scope, premise: $1 tests failed: $(tail -1 "$W/peak9")"
+        grep -q "^$1 passed, 0 failed\$" "$W/peak9" || bad "test scope, premise: not $1 tests passed"
+    }
+    peak9 2; few=$most; peak9 42; grew=$((most - few))
+    [ "$few" -gt 0 ] || bad "test scope, premise: no memory was read from /proc/<pid>/status"
+    echo "    the CLI's memory: $few KB with 2 tests, $most KB with 42"
+    [ "$grew" -lt 16384 ] && ok "test scope, one list for the units of a directory" \
+        || bad "test scope, one list for the units of a directory: 40 more tests took $grew KB more, want below 16384"
+else echo "  SKIP: test scope, one list for the units of a directory: no /proc/self/status here"; skipped=1; fi
 # bayan's second file: the leaf `bayan` in the tests alone, over a profile the build keeps (it answers -7)
 cons9 "$(printf '\n[deps.bayan]\npath = "%s"\nmodules = ["src/pdf.cyr"]\n' "$W/bayan")$NL"'[test]
 stdlib = ["alloc", "string", "bayan"]' 0
@@ -607,6 +674,10 @@ OT=$(run7 test) || why="$why cyrius test failed: $(echo "$OT" | grep -m1 -E '^er
 [ -z "$why" ] && ok "test scope, the leaf bayan in the tests alone: they get the stdlib's lib/bayan-pdf.cyr, the build keeps the dep's" || bad "test scope, the leaf bayan in the tests alone:$why"
 
 echo ""
+if [ "$fails" = 0 ] && [ "$skipped" = 1 ]; then
+    echo "SKIP: deps_stdlib_profile_not_vendored — the row named above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"
+    exit 77
+fi
 if [ "$fails" = "0" ]; then
     echo "PASS: deps_stdlib_profile_not_vendored — a thin profile of a stdlib leaf is neither vendored nor included and the fold builds alone; bayan's second file, lib/bayan-pdf.cyr, is the stdlib's own copy in every shape; the order of the tables does not decide; a bundle the stdlib's file replaces is said; and a test that brings the fold compiles with it alone"
     exit 0

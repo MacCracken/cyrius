@@ -209,6 +209,8 @@ fn _deps_pass_reset(): i64 {
     _dep_stand = vec_new();          # 6.8.5: the leaves that stand in for a module (_dep_list_leaf)
     _dep_stand_at = vec_new();
     _dep_test_ahead = vec_new();
+    _dep_unit_ls = vec_new();        # 6.8.5: the test units' include lists (_dep_test_unit_incs)
+    _dep_unit_all = vec_new();
     _dep_lists = vec_new();
     _dep_lists_of = 0;
     _dep_test_nd_leaves = 0;         # 6.8.5: the leaves the test scope's deps brought (_deps_test_scope)

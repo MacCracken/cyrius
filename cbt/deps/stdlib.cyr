@@ -435,19 +435,34 @@ fn _dep_leaf_bringer(root, leaf, v, n): i64 {
     return 0 - 1;
 }
 
-# 1 when `leaf` is a piece of another file of the snapshot `root` (`thread_win`, of `thread`). That one takes it in on
-# the targets it is for, and on another it need not compile: it is listed only where a table names it. CHANGELOG
-# [6.8.5]
+# 1 when `leaf` is a piece of another file of the snapshot `root`: `thread_win`, which `thread` includes, and only under
+# an `#if`. That one takes it in on the targets it is for, and on another it need not compile: it is listed only where
+# a table names it. The name alone does not say it: `thread_local`, `hashmap_fast` and `ws_server` are files of their
+# own, which `thread`, `hashmap` and `ws` do not include. CHANGELOG [6.8.5]
 fn _dep_leaf_piece(root, leaf): i64 {
     var head = alloc(strlen(leaf) + 1);              # ... up to each '_'
     var i = 0;
     while (load8(leaf + i) != 0) {
         store8(head + i, 0);
-        if (load8(leaf + i) == 95 && file_exists(_cyr_path(root, head)) == 1) { return 1; }
+        if (load8(leaf + i) == 95 && _dep_leaf_inc_if(root, head, leaf) == 1) { return 1; }
         store8(head + i, load8(leaf + i));
         i = i + 1;
     }
     return 0;
+}
+
+# 1 when the snapshot's `root`/<nm>.cyr includes `leaf` itself, and under an `#if` wherever it does.
+fn _dep_leaf_inc_if(root, nm, leaf): i64 {
+    var li = _dep_leaf_incs(root, nm);
+    var incs = vec_get(_dep_li_names, li);
+    var arms = vec_get(_dep_li_arms, li);
+    var k = _dep_vec_index(incs, leaf, 0);
+    if (k < 0) { return 0; }
+    while (k >= 0) {
+        if (vec_len(vec_get(arms, k)) == 0) { return 0; }
+        k = _dep_vec_index(incs, leaf, k + 1);
+    }
+    return 1;
 }
 
 # 1 when a target that compiles the `#if` arms `b` compiles the arms `a` of the same file: `a` is `b`'s head.
@@ -527,6 +542,27 @@ fn _dep_list_before(leaf): i64 {
     return 0;
 }
 
+# The names `ls`, a directory family (`unicode`: lib/unicode/*.cyr, no file of its own) as those of its members that
+# `listed` has, in the order they are listed. CHANGELOG [6.8.5]
+fn _dep_families_open(root, ls, listed): i64 {
+    var out = vec_new();
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var n = vec_get(ls, i);
+        i = i + 1;
+        vec_push(out, n);
+        if (file_exists(_cyr_path(root, n)) == 1) { continue; }
+        var dir = _cat2(n, "/");
+        var k = 0;
+        while (k < vec_len(listed)) {
+            var m = vec_get(listed, k);
+            k = k + 1;
+            if (strlen(m) > strlen(dir) && memeq(m, dir, strlen(dir)) == 1) { vec_push(out, m); }
+        }
+    }
+    return out;
+}
+
 # What leaf `leaf` may need ahead of itself in the include list `v`, in order: the leaves ahead of it in its list, or,
 # when no list names it, those ahead of the leaf of `v` that takes it in and those that one takes in before it; and
 # the listed leaves that `leaf` takes in (a listed include is the one that counts, so behind it they would be missing
@@ -550,6 +586,7 @@ fn _dep_leaf_needs(root, leaf, v): i64 {
         i = i + 1;
     }
     var out = vec_new();
+    ahead = _dep_families_open(root, ahead, listed);
     i = 0;
     while (i < vec_len(ahead)) {
         var n = vec_get(ahead, i);
@@ -876,11 +913,35 @@ fn _dep_judge_test_units(): i64 {
     return 0;
 }
 
+# The lists of leaves the test units had so far, and what `_dep_test_unit_incs` answered for each (_deps_pass_reset).
+# One directory's units have one list, and nothing the placing allocates is given back: a unit kept 5.9 MB with the
+# leaves of lib/sandhi.cyr. CHANGELOG [6.8.5]
+var _dep_unit_ls = 0;
+var _dep_unit_all = 0;
+
+# The index of the list `ls` among those, or -1.
+fn _dep_unit_index(ls): i64 {
+    var i = 0;
+    while (i < vec_len(_dep_unit_ls)) {
+        var had = vec_get(_dep_unit_ls, i);
+        var k = 0;
+        if (vec_len(had) != vec_len(ls)) { k = 0 - 1; }
+        while (k >= 0 && k < vec_len(ls)) {
+            if (streq(vec_get(had, k), vec_get(ls, k)) == 1) { k = k + 1; } else { k = 0 - 1; }
+        }
+        if (k >= 0) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
 # The whole include list of a test unit whose own leaves are `ls`: [deps]' and then `tests`, with each marked module
 # whose fold the unit brings left out for the fold, and the leaves of `_dep_test_ahead` in their places. 0 when there is
 # neither, and the two lists stand. CHANGELOG [6.8.5]
 fn _dep_test_unit_incs(ls, tests): i64 {
     if (_dep_vend == 0 || _dep_leaf_none() == 1) { return 0; }
+    var had = _dep_unit_index(ls);
+    if (had >= 0) { return vec_get(_dep_unit_all, had); }
     var all = 0;
     var have = 0;
     var root = _dep_find_stdlib_dir();
@@ -912,6 +973,8 @@ fn _dep_test_unit_incs(ls, tests): i64 {
         _dep_incs_place(root, owner, all, 0, at);
     }
     _dep_lists = lists;
+    vec_push(_dep_unit_ls, ls);
+    vec_push(_dep_unit_all, all);
     return all;
 }
 
