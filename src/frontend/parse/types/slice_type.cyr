@@ -259,8 +259,10 @@ fn _tn_slice_pskip(S): i64 {
 }
 # A slice local's canonical slot `li` (PARSE_VAR, `ann` the annotation's `[` / `slice`): its element
 # width `w` and, above bit 31, its element descriptor (`_slice_led`) — a slice store checks and
-# stores by it. 6.7.8 (C2-6a)
+# stores by it. 6.7.8 (C2-6a) PARSE_VAR asks it of a u128 too, whose slot is no slice: marked as one, `s = x` took both
+# its words for a pointer and a length.
 fn _sl_slice(S, li, w, ann): i64 {
+    if (TOKTYP(S, ann) == 105) { return SLSLICE(S, li, 0); }
     return SLSLICE(S, li, _slw(S, w, ann));
 }
 # THE SLICE WORD of the annotation at `ann` (its `[`, or the word `slice`), `w` its element's bytes: w below bit 32, the

@@ -35,6 +35,20 @@ fn _SLV_IS(S): i64 {
     if (GTI(S) != _slv_ti) { return 0; }
     return 1;
 }
+# ⛔ 6.8.5 — THE ARRAY STAMP: the last `&name` parsed names an array with an element type (`_pf_amp`): `t` the name's token
+# (-1: it named something else), `n` its N, `w` the slice word of its element (`_arr_slw`). A store into a slice whose
+# whole value is that `&name` takes the array's length (`_slv_put`). It is good for its token, whatever has been emitted
+# since, so it is not in `_cg_stamps_void`. CHANGELOG [6.8.5]
+var _sla_t = 0 - 1;
+var _sla_n = 0;
+var _sla_w = 0;
+fn _sla_mark(S, k, ix): i64 {
+    _sla_w = _arr_slw(S, k, ix);
+    if (_sla_w == 0) { return 0; }
+    _sla_n = _asw_n;
+    _sla_t = GTI(S) - 1;
+    return 0;
+}
 # 1 = the value just parsed is the constant 0, under parentheses too (`_cfo` ends at a `)`): it clears both words of a
 # slice. CHANGELOG [6.8.5]
 var _slz_cp = 0;
@@ -680,11 +694,13 @@ fn _w128_store(S, idx, g): i64 {
     return 1;
 }
 
-# ⛔ 6.8.5 — A SLICE STORED INTO A SLICE BRINGS ITS LENGTH, AND 0 CLEARS BOTH WORDS (the user's decision, 2026-12-25). Slice
-# place `(pk, pv)`, `w` its slice word, = the value just parsed; 1 = stored, 0 = another value, whose store is the
-# caller's. `var r: [T] = s;` put s's pointer into the length too, so no index was ever out of range; `u = s;` copied the
-# pointer alone and `s = 0;` cleared it alone. Both widths have to agree: the length counts elements, so another width's
-# would allow reads past the end. `st` = the value's first token: the slice's name, or a constant 0 (`0`, a const, an enum's),
+# ⛔ 6.8.5 — WHAT IS STORED INTO A SLICE BRINGS A LENGTH (the user's decisions, 2026-12-25): a slice its own ("Copy the
+# length"), `&b` of an array `var b: U[N]` its N ("Use the array's length", D3), the constant 0 none: it clears both words.
+# Any other value has no length and is refused (`_slv_refuse`). Slice place `(pk, pv)`, `w` its slice word, = the value
+# just parsed; 1 = stored or refused. A fn's `var r: [T] = p;`, p a pointer or a slice, put the pointer into the length
+# too, so no index was ever out of range; `u = p;` stored the pointer alone and `s = 0;` cleared it alone. Both widths
+# have to agree: a length counts elements, so another width's would allow reads past the end. `st` = the value's first
+# token (-1: a compound assignment, refused before this): the slice's name, `&b` or a constant 0 (`0`, a const, an enum's)
 # has to be ALL of the value, parentheses apart: `_cfo` is the last factor's, so `z && 0` ends with it set. An expression
 # that comes to 0 (`1 - 1`) is another value. The declaration's store (`_w16_local_init`, `_w16_global_init`) and the
 # assignment's (`_asg_store_slot`). CHANGELOG [6.8.5]
@@ -693,19 +709,119 @@ fn _slv_put(S, pk, pv, w, st): i64 {
     var a = st;
     while (TOKTYP(S, a) == 10) { a = a + 1; }
     var n = GTI(S) - (a - st) - a;   # the tokens between the parentheses
-    if (n != 1) { if (n != 3 || TOKTYP(S, a + 1) != 41) { return 0; } }   # one, or `E.V`
-    if (_SLV_IS(S) == 1) {
-        if (_slv_width_ok(S, w) == 0) { return 1; }
-        if (_slv_k == 4) { _CL_CAP_WORDS_RA(S, _slv_v); } else { _w128_addr(S, _slv_k, _slv_v, 0); }
-        _slv_k = 0;
-        _w128_addr(S, pk, pv, 1);
-        EW128_ACCM(S, 2);
-        return 1;
+    var one = 0;   # 1 = it is one name or literal, or `E.V`
+    if (n == 1) { one = 1; }
+    elif (n == 3) { if (TOKTYP(S, a + 1) == 41) { one = 1; } }
+    if (one == 1) {
+        if (_SLV_IS(S) == 1) {
+            if (_slv_width_ok(S, w) == 0) { return 1; }
+            if (_slv_k == 4) { _CL_CAP_WORDS_RA(S, _slv_v); } else { _w128_addr(S, _slv_k, _slv_v, 0); }
+            _slv_k = 0;
+            _w128_addr(S, pk, pv, 1);
+            EW128_ACCM(S, 2);
+            return 1;
+        }
+        if (_slz_is(S) == 1) {
+            _w128_addr(S, pk, pv, 1);
+            EW128_ACCI(S, 2);
+            return 1;
+        }
     }
-    if (_slz_is(S) == 0) { return 0; }
-    _w128_addr(S, pk, pv, 1);
-    EW128_ACCI(S, 2);
+    if (n == 2) { if (_sla_t == a + 1) { return _sla_put(S, pk, pv, w); } }   # `&b`: no other two tokens end in its name
+    _slv_refuse(S, pk, pv, a, n);
     return 1;
+}
+# ... = the address in rax, of the array the array stamp names: that and the array's N.
+fn _sla_put(S, pk, pv, w): i64 {
+    _slv_w = _sla_w;
+    _slv_n = _sla_t;
+    if (_slv_width_ok(S, w) == 0) { return 1; }
+    _w128_addr(S, pk, pv, 1);
+    ESTOC(S);
+    EMOVI(S, _sla_n);
+    _w128_addr(S, pk, pv, 1);
+    EADDIMM_X1(S, 8);
+    ESTOC(S);
+    return 1;
+}
+# "'p' has no length - write slice_set(&g, p, n)", at the value: the `n` tokens from `a`, parentheses apart. Not after an
+# error of the value's own, nor where its end is not (`g = p` with no `;`), nor of a name whose declaration was refused:
+# each has its one error. Under --syntax-only a value with another file's name in it says nothing (`_synonly_unseen`): it
+# may be a slice, an array or a constant 0. CHANGELOG [6.8.5]
+fn _slv_refuse(S, pk, pv, a, n): i64 {
+    if (_panic == 1 || _unseen == 1) { return 0; }
+    if (_had_error == 1) { if (_err_n != _flt_en) { return 0; } }
+    if (PEEKT(S) != 5) { if (PEEKT(S) != 11) { return 0; } }
+    var nt = 0 - 1;   # the name in it, of `p` and of `&p`
+    var amp = 0;
+    if (n == 1) { nt = a; }
+    if (n == 2) { if (TOKTYP(S, a) == 27) { nt = a + 1; amp = 1; } }
+    if (nt >= 0) { if (TOKTYP(S, nt) != 2) { nt = 0 - 1; } }
+    var k = 0;        # what it names: 1 an array, 2 a slice, 0 anything else
+    if (nt >= 0) {
+        k = _slv_vkind(S, TOKVAL(S, nt));
+        if (k < 0) { return 0; }
+    }
+    _err_n = _err_n + 1;
+    _had_error = 1;
+    if (_tn_once(S, a) == 0) { return 0; }   # a generic base and its instances parse the same tokens
+    var dn = 0;
+    if (pk == 2) { dn = _mod_wname(S, L64(_varn_base + pv * 8)); } else { dn = L64(S + 0x5D9D000 + pv * 8); }
+    var sv = GTI(S);
+    STI(S, a);
+    _ew("error:", 6);
+    _err_head(S);
+    PRSTR(": ");
+    if (nt < 0) { PRSTR("this value"); } else { _slv_vname(S, nt, amp, "'"); }
+    if (k == 1 && amp == 0) { PRSTR(", the first element of an array,"); amp = 1; }
+    elif (k == 1) { PRSTR(", a bare array with no element type,"); }
+    if (k == 2) { PRSTR(", the address of a slice, has no length - write "); _slv_vname(S, nt, 0, ""); }
+    else {
+        PRSTR(" has no length - write slice_set(&");
+        PRSTR(S + 0xEC00000 + dn);
+        PRSTR(", ");
+        if (nt < 0) { PRSTR("p"); } else { _slv_vname(S, nt, amp, ""); }
+        PRSTR(", n)");
+    }
+    PRSTR("\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    return 0;
+}
+# The name at token `t`, after a `&` (`amp` 1), between two of `q`.
+fn _slv_vname(S, t, amp, q): i64 {
+    PRSTR(q);
+    if (amp == 1) { PRSTR("&"); }
+    PRSTR(S + 0xEC00000 + TOKVAL(S, t));
+    PRSTR(q);
+    return 0;
+}
+# What variable `noff` is, found as a read of it is (a local, a closure's capture, a global): 1 an array, 2 a slice, 0
+# neither; -1 = its own declaration was refused (`_ann_refd_mark`), which is its one error.
+fn _slv_vkind(S, noff): i64 {
+    if (GINFN(S) == 1) {
+        var li = FINDLOCAL(S, noff);
+        if (li >= 0) {
+            if (_ann_refd_q(S, noff, 0 - 2 - li) == 1) { return 0 - 1; }
+            if (GLSLICE(S, li) == 1) { return 2; }
+            if (GLAEW(S, li) != 0 || GLBARR(S, li) == 1) { return 1; }
+            return 0;
+        }
+        if (_cl_capturing == 1) {
+            var e = _cl_snap_find(S, noff);
+            if (e >= 0) {
+                if (_ann_refd_q(S, noff, 0 - 1000000 - _cl_cap_find(e)) == 1) { return 0 - 1; }
+                if (_cl_snap_slw(e) != 0) { return 2; }
+                return _cl_snap_arr(e);
+            }
+        }
+    }
+    var gi = _findvar_core(S, noff);
+    if (gi < 0) { return 0; }
+    if (_ann_refd_q(S, noff, gi) == 1) { return 0 - 1; }
+    if (_gv_slw_get(gi) != 0) { return 2; }
+    if (_arr_gdesc(S, gi) != 0 || _arr_gbare(S, gi) == 1) { return 1; }
+    return 0;
 }
 # The same for slot `idx` (g 1 a global): 1 when that is a slice and the store is done.
 fn _slv_store(S, idx, g, st): i64 {
@@ -739,7 +855,8 @@ fn _slv_width_ok(S, w): i64 {
     return 0;
 }
 # 1 = the element type of the slice annotation at token `et` names a type parameter of the generic whose base is being
-# parsed (`[T]`, `[Bx<T>]`; a pointer's width is 8 at every T): bit 40 of the slot's slice word. CHANGELOG [6.8.5]
+# parsed (`[T]`, `[Bx<T>]`; a pointer's width is 8 at every T), or an array's `T[N]`: bit 40 of the slot's slice word.
+# CHANGELOG [6.8.5]
 fn _slw_tdep(S, et): i64 {
     var fi = _gtw_base(S);
     if (fi < 0) { return 0; }
@@ -747,26 +864,29 @@ fn _slw_tdep(S, et): i64 {
     var i = et;
     while (i < GTCNT(S)) {
         var t = TOKTYP(S, i);
-        if (t == 29 || t == 4 || t == 5) { return 0; }   # `]`, `=`, `;`
+        if (t == 29 || t == 28 || t == 4 || t == 5) { return 0; }   # `]`, an array's `[`, `=`, `;`
         if (t == 2) { if (_is_tparam_of(S, fi, TOKVAL(S, i)) == 1) { return 1; } }
         i = i + 1;
     }
     return 0;
 }
-# "slice 's' has 8-byte elements and goes into a slice of 1-byte ones", at the source's name `n`.
+# "slice 's' has 8-byte elements and goes into a slice of 1-byte ones", at the source's name `n`; "array 'b'" of a `&b`.
 fn _slv_width_err(S, n, sw, w): i64 {
     var sv = GTI(S);
     if (_tn_once(S, n) == 0) { return 0; }   # a generic base and its instances parse the same tokens
     STI(S, n);
     _ew("error:", 6);
     _err_head(S);
-    PRSTR(": slice '");
+    var arr = 0;
+    if (TOKTYP(S, n - 1) == 27) { arr = 1; }
+    if (arr == 1) { PRSTR(": array '"); } else { PRSTR(": slice '"); }
     PRSTR(S + 0xEC00000 + TOKVAL(S, n));
     PRSTR("' has ");
     PRNUM(sw);
     PRSTR("-byte elements and goes into a slice of ");
     PRNUM(w);
-    PRSTR("-byte ones - a length counts elements, so give this one its own: slice_set(&dst, slice_ptr(&src), n)\n");
+    PRSTR("-byte ones - a length counts elements, so give this one its own: slice_set(&dst, ");
+    if (arr == 1) { PRSTR("&src, n)\n"); } else { PRSTR("slice_ptr(&src), n)\n"); }
     _err_excerpt(S);
     _had_error = 1;
     STI(S, sv);

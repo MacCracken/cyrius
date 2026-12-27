@@ -1790,8 +1790,7 @@ refuse "FE15b a u8 array's element" "cannot assign 'b\[1\]: u8' from 'mkp'" "$FQ
 refuse "FE15c a global array at top level" "cannot assign 'GB\[0\]: i64' from 'mkp'" "$FQ"'syscall(1, 1, "", 0);
 GB[0] = mkp();
 fn g(): i64 { return GB[0]; }'"$FTE" one
-refuse "FE16 a slice's .len" "cannot assign 's\.len: i64' from 'mkp'" "$FQ"'fn g(): i64 { var a: i64[2]; var s: [i64] = slice_of(&a, 2); s.len = mkp(); return 0; }
-fn slice_of(p, n): i64 { return p; }'"$FTE" one
+refuse "FE16 a slice's .len" "cannot assign 's\.len: i64' from 'mkp'" "$FQ"'fn g(): i64 { var a: i64[2]; var s: [i64] = &a; s.len = mkp(); return 0; }'"$FTE" one
 refuse "FE17 a struct literal's element" "cannot assign 'n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { mkp(), 0 }; return w.n; }'"$FTE" one
 refuse "FE17b ... a named element" "cannot assign 'n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { n: mkp(), pi: 0 }; return w.n; }'"$FTE" one
 refuse "FE17c ... a global's, in the declaration zone" "cannot assign 'n: i64' from 'mkp'" "$FQ"'var GW2 = W { mkp(), 0 };
@@ -1850,8 +1849,7 @@ refuse "CO10 an array's element" "cannot assign 'b\[0\]: i64' from 'mkp'" "$CQ"'
 refuse "CO11 a global array's element" "cannot assign 'GB\[1\]: i64' from 'mkp'" "$CQ"'fn g(): i64 { GB[1] |= mkp(); return GB[1]; }'"$FTE" one
 refuse "CO12 a *i64's element p[0]" "cannot assign 'p\[0\]: i64' from 'mkp'" "$CQ"'fn g(): i64 { var x = 1; var p: *i64 = &x; p[0] += mkp(); return x; }'"$FTE" one
 refuse "CO13 a *i64 name p += (D32's words)" "cannot assign 'p: \*i64' from 'mkp', which returns the struct 'Q' - declare 'p: Q' and take" "$CQ"'fn g(): i64 { var x = 1; var p: *i64 = &x; p += mkp(); return 0; }'"$FTE" one
-refuse "CO14 a slice's .len" "cannot assign 's\.len: i64' from 'mkp'" "$CQ"'fn g(): i64 { var a: i64[2]; var s: [i64] = sl(&a, 2); s.len += mkp(); return 0; }
-fn sl(p, n): i64 { return p; }'"$FTE" one
+refuse "CO14 a slice's .len" "cannot assign 's\.len: i64' from 'mkp'" "$CQ"'fn g(): i64 { var a: i64[2]; var s: [i64] = &a; s.len += mkp(); return 0; }'"$FTE" one
 refuse "CO15 a for step" "cannot assign 'y' from 'mkp'" "$CQ"'fn g(): i64 { var y = 1; for (var i = 0; i < 1; y += mkp()) { i = 1; } return y; }'"$FTE" one
 refuse "CO16 a method's result" "cannot assign 'y' from 'Q\.dup'" "$CQ"'fn g(): i64 { var q: Q; var y = 1; y += q.dup(); return y; }'"$FTE" one
 refuse "CO17 an operator's result" "cannot assign 'y' from 'Q_add'" "$CQ"'fn g(): i64 { var q: Q; var y = 1; y += q + q; return y; }'"$FTE" one

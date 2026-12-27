@@ -227,7 +227,10 @@ fn _ek_legacy(g): i64 {
 #     narrow mark is -1 / -2 / -4), and the word's other readers never see an array's slot (they
 #     ask behind the slice bit 62, the pointer bit 56, or a narrow scalar's SLTYPE). The closure
 #     snapshot copies the word, so a captured array carries its N.
-# Nothing reads N yet: every emitted byte is unchanged. CHANGELOG [6.7.8]
+# 6.8.5 — AND THE BYTES OF ONE ELEMENT, for a slice that takes the array's length (`_sla_mark`): the descriptor has no
+# width for a struct, a pointer, a vector or an enum. A local's band word holds them above N (`_arr_lew`); a global's word
+# has fifteen bits left, which hold what its size has over N of them (`_arr_gew`). Both hold beside it whether the width
+# comes from a generic's T and whether it is known at all (`_arr_ewm`). CHANGELOG [6.8.5]
 fn _arr_gsgn(S, ew, sgn, typed, ann, n): i64 {
     var d = _arr_desc_k(S, ew, sgn, typed, ann);
     if (d == 0) { return 0x100; }
@@ -244,13 +247,62 @@ fn _arr_gbare(S, vi): i64 {
     if (GVSGN(S, vi) == 0x100) { return 1; }
     return 0;
 }
+# The marks of element type `ann`: 1 its width comes from the generic's T, 2 it is not known (`_slw`'s bits 40 and 41).
+fn _arr_ewm(S, ann): i64 {
+    if (_slw_unk(S, ann) == 1) { return 2; }
+    return _slw_tdep(S, ann);
+}
+# A stack array's, above N: bits 32-49 the `eb` bytes of an element (N of them fit the frame, so they do), 50 and 51 the
+# marks. An array of none may have any element: not known, and no slice of it has one.
+fn _arr_lew(S, eb, ann): i64 {
+    if (ann == 0) { return 0; }
+    if (eb >= 0x40000) { return 2 << 50; }
+    return (eb << 32) | (_arr_ewm(S, ann) << 50);
+}
+# A global's or a static one's of `bytes`, above N: bits 48-51 the bytes (0..8) it is larger than N elements, 15 for an
+# element of none, 52 and 53 the marks.
+fn _arr_gew(S, ann, eb, n, bytes): i64 {
+    if (ann == 0) { return 0; }
+    var pad = 15;
+    if (eb > 0) { pad = bytes - n * eb; }
+    return (pad << 48) | (_arr_ewm(S, ann) << 52);
+}
+# The slice word (`_slw`: bytes, bits 40, 41 and 42) of a slice of the array at `ix`: `k` 1 a stack local, 2 the
+# enclosing slot a closure captured, 3 a global or one in static storage; `_asw_n` its N. 0 = no array with an element
+# type.
+var _asw_n = 0;
+fn _arr_slw(S, k, ix): i64 {
+    var v = 0;
+    if (k == 3) {
+        if (_arr_gdesc(S, ix) == 0) { return 0; }
+        v = GVSGN(S, ix) >> 16;
+        _asw_n = v & 0xFFFFFFFF;
+        var m = (v >> 36) & 3;
+        var eb = 0;
+        var pad = (v >> 32) & 15;
+        if (_asw_n == 0) { eb = _ek_w(_arr_gdesc(S, ix)); if (eb == 0) { m = 2; } }
+        elif (pad != 15) { eb = (L64(_vars_base + ix * 8) - pad) / _asw_n; }
+        return (1 << 42) | (m << 40) | eb;
+    }
+    if (k == 2) {
+        if (_cl_snap_aew(ix) == 0) { return 0; }
+        v = L64(_cl_snap + _cl_snap_n * 24 + ix * 8);
+    } else {
+        if (GLAEW(S, ix) == 0) { return 0; }
+        v = GSLICE_W(S, ix);
+    }
+    v = 0 - v - 0x1000000000000;
+    _asw_n = v & 0xFFFFFFFF;
+    return (1 << 42) | (((v >> 50) & 3) << 40) | ((v >> 32) & 0x3FFFF);
+}
 fn _gsgn_shape(g): i64 {
     if (g == 0x100) { return 0; }
     return _ek_legacy(g & 0xFFFF);   # 6.7.8: the element kinds (C2-3a) and N (C2-3b) are no new shape
 }
 # The named slot of an array local (PARSE_ARRAY's stack path): its element descriptor (6.6.12), a
 # stale slice width at the index cleared, and (6.7.6, D2) the bare mark when it has no element type.
-# 6.7.8 (C2-3b): an element-typed array's exact N `n` in that slice-width word (see `_arr_gsgn`).
+# 6.7.8 (C2-3b): an element-typed array's exact N `n` in that slice-width word (see `_arr_gsgn`), 6.8.5: and its element's
+# bytes above it (`_arr_lew`).
 fn _arr_named_marks(S, li, d, n): i64 {
     SLAEW(S, li, d);
     if (d == 0) {
@@ -585,7 +637,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
         # The duplicate check (FINDLOCAL skips the pad's -1 name), the fillers, the named slot (SLTYPE 0); 6.6.5: the
         # slots ARE the array. 6.7.20: `_sci_slots`. CHANGELOG [6.7.20]
         var sa_named = _sci_slots(S, noff, 0, sa_nslots);
-        _arr_named_marks(S, sa_named, _arr_desc_k(S, ew, sgn, ann_ti, ann_ti), asz);   # 6.6.12: after SLAGG (see util.cyr SLAEW); 6.7.6: + the typed / bare marks; 6.7.8: + the kind, N
+        _arr_named_marks(S, sa_named, _arr_desc_k(S, ew, sgn, ann_ti, ann_ti), asz | _arr_lew(S, eb, ann_ti));   # 6.6.12: after SLAGG (see util.cyr SLAEW); 6.7.6: + the typed / bare marks; 6.7.8: + the kind, N
         _lav_set(S, sa_named, ann_ti);   # 6.7.17 (D103): an array of vectors
         _ann_refd_bind_l(S, sa_named);   # 6.8.2: a refused element type's stand-down is this slot's
         return 0;
@@ -593,7 +645,7 @@ fn PARSE_ARRAY(S, noff, ew, sgn, eb, ann_ti): i64 {
     var vcnt = GVCNT(S);
     S64(_varn_base + vcnt * 8, _mod_dname(S, noff));
     S64(_vars_base + vcnt * 8, aligned);
-    SVSGN(S, vcnt, _arr_gsgn(S, ew, sgn, ann_ti, ann_ti, asz));   # 6.6.12: the element descriptor (see _arr_gsgn); 6.7.6: + the typed mark; 6.7.8: + the kind, N
+    SVSGN(S, vcnt, _arr_gsgn(S, ew, sgn, ann_ti, ann_ti, asz) | _arr_gew(S, ann_ti, eb, asz, aligned));   # 6.6.12: the element descriptor (see _arr_gsgn); 6.7.6: + the typed mark; 6.7.8: + the kind, N
     _gav_set(S, vcnt, ann_ti);   # 6.7.17 (D103): an array of vectors
     _ann_refd_bind_g(S, vcnt);   # 6.8.2: a refused element type's stand-down is this global's
     # 6.6.5 — a fn-local STATIC array is scoped to its block, not stamped as a file global.

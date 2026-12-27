@@ -190,7 +190,7 @@ after the first statement uses the helper API.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place. A negative `len` is stored as given: such a slice has no element, and every index into it ends the program (exit 134) |
+| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place; from a whole array with an element type, `var b: T[N]`, `s = &b;` does the same (6.8.5), and any other address has no length of its own and needs this call. A negative `len` is stored as given: such a slice has no element, and every index into it ends the program (exit 134) |
 | `slice_of` | `slice_of(&s, ptr, len) → 0` | Builder alias for `slice_set` |
 | `slice_ptr` | `slice_ptr(&s) → ptr` | Read .ptr field |
 | `slice_len` | `slice_len(&s) → len` | Read .len field |

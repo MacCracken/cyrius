@@ -283,9 +283,15 @@ fn _cl_snap_arr(esl): i64 {
 # A captured slice was just read by its name: the slice stamp, for a store into a slice of the closure's own (`_slv_put`),
 # which takes both words of the env copy (the read is that copy's address). CHANGELOG [6.8.5]
 fn _cl_slv_mark(S, esl, capi): i64 {
+    var w = _cl_snap_slw(esl);
+    if (w == 0) { return 0; }
+    return _SLV_MARK(S, 4, capi, w);
+}
+# The slice word of enclosing slot `esl` (util.cyr GLSLICE, bit 62 of its depth word), 0 when it is no slice.
+fn _cl_snap_slw(esl): i64 {
     if (_cl_snap == 0) { return 0; }
     if (((L64(_cl_snap + _cl_snap_n * 8 + esl * 8) >> 62) & 1) == 0) { return 0; }
-    return _SLV_MARK(S, 4, capi, L64(_cl_snap + _cl_snap_n * 24 + esl * 8));
+    return L64(_cl_snap + _cl_snap_n * 24 + esl * 8);
 }
 # Word offset of capture `capi` inside the env object (slot 0 is the fn pointer).
 fn _cl_cap_woff(capi): i64 {

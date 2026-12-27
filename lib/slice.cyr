@@ -40,7 +40,7 @@ include "lib/string.cyr"
 #   var data[5];
 #   store8(&data, 65);  store8(&data + 1, 66);  ...
 #   var s: [u8] = 0;
-#   slice_set(&s, &data, 5);
+#   slice_set(&s, &data, 5);     # with `var data: u8[5]`: `var s: [u8] = &data;` (6.8.5)
 #   var p = slice_ptr(&s);   # &data   (s.ptr in the declaring fn)
 #   var n = slice_len(&s);   # 5       (s.len)
 #   var first = s[0];        # 65, checked against s.len
