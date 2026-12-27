@@ -13,6 +13,9 @@
 #   U  the ways to use a generic at an i64: a call below it or above it, `g<i64>`, `&g`, a method, a global's initializer,
 #      another generic, a closure, `#inline`, a fn nothing calls. Q: another generic nothing calls is none
 #   E  what is wrong at every T: refused where it is written, never called
+#   O  what an `object;` and a `shared;` build give away by the generic's plain name: a base that has an i64 instance, and none
+#      that has not (an error held, one that binds such a base, a slice's width, T used as a struct, a bound i64 misses). A
+#      caller in another object got 0, or a value computed with 0, without a word; its link says now that the name is undefined
 #
 # mutant: mix_at_once src/frontend/parse/ctrl.cyr _ie_merge "} elif (mix == 1) { w = _gth_open(S); }" => "}" -> "F if"
 # mutant: field_at_once src/frontend/parse/expr/postfix.cyr _call_fld_t "if (_gth_dep(S, a, e) == 1) { w = _gth_open(S); }" => "" -> "F field"
@@ -45,6 +48,15 @@
 # mutant: inline_names src/frontend/parse/fn/held.cyr _gth_dep "    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }" => "" -> "Q an #inline generic in another"
 # mutant: copy_uses src/frontend/parse/expr/pexpr.cyr _gtw_use " || _gk_on == 1" => "" -> "Q a stub"
 # mutant: latch_unread src/frontend/parse/fn/held.cyr _gth_close "    if (k > _flt_en) { return 1; }" => "" -> "T two-fields"
+# mutant: object_plain_name src/backend/x86/fixup.cyr EMITELF_OBJ "        if (_gth_hole(fi) == 1) { sp = _fxo_put(strtab, sp, \"<T>\") - 1; }" => "" -> "O object: held"
+# mutant: object_names_unsized src/backend/x86/fixup.cyr EMITELF_OBJ " + _gth_hole(stf) * 3" => "" -> "O sixty of them"
+# mutant: object_strong src/backend/x86/fixup.cyr EMITELF_OBJ "        if (_gth_hole(fi) == 1) { store8(symp + 4, 0x22); }" => "" -> "O in two objects"
+# mutant: shared_exported src/backend/x86/fixup.cyr _fn_exported "    if (_gth_hole(fi) == 1) { return 0; }" => "" -> "O shared: 1, a held"
+# mutant: held_no_hole src/frontend/parse/fn/held.cyr _gth_holes "elif (k >= 65536) { h = 1; }" => "" -> "O object: held"
+# mutant: width_no_hole src/frontend/parse/fn/held.cyr _gth_holes "elif (k >= 65536) { h = 1; }" => "elif (k >= 65536 && k < 0x100000000) { h = 1; }" -> "O object: width"
+# mutant: binder_no_hole src/frontend/parse/fn/held.cyr _gth_holes "{ h = _gth_hole(k); }" => "{ }" -> "O object: binds"
+# mutant: binders_read_once src/frontend/parse/fn/held.cyr _gth_holes "_gth_hole_set(fi); ch = 1; }" => "_gth_hole_set(fi); }" -> "O object: two"
+# mutant: stub_no_hole src/frontend/parse/fn/def.cyr _fn_b3_stub "    _gth_hole_set(fi); " => "" -> "O object: stub"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=generic_judged_where_used
@@ -358,6 +370,97 @@ while IFS='~' read -r row gen codes; do
 done < "$T/erows"
 [ "$erow" -ge 17 ] || bad "E: $erow rows were read (floor 17)"
 
+# ── O ── (`object;` and `shared;` are x86_64 ELF's alone)
+# `one` and `two` bind each other, and `two` is written above what makes it one of these.
+cat > "$T/o.body" <<'EOF'
+include "lib/slice.cyr"
+trait Sh { fn sh(self): i64; }
+impl Sh for f64 { fn sh(self): i64 { return 4; } }
+struct TT { a: i64; b: i64; }
+fn idv<U>(x: U): U { return x; }
+fn two<T>(r: *T, n: i64): i64 { return one(r, n); }
+fn one<T>(r: *T, n: i64): i64 { if (n > 0) { return two(r, n - 1); } return binds(r); }
+fn binds<T>(r: *T): i64 { return held(r) + 1; }
+fn held<T>(r: *T): i64 { return idv(*r).a + 5; }
+fn mix<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }
+fn width<T>(p: *T): i64 { var s: [T] = 0; slice_set(&s, p, 3); var r: [i8] = s; return r.len; }
+fn stub<T>(r: *T): i64 { return r.b; }
+fn bound<T: Sh>(x: T): i64 { return x.sh(); }
+fn usf(): i64 {
+    var t = TT { 7, 8 };
+    var b[16];
+    var bp: *i8 = &b;
+    return held(&t) + binds(&t) + one(&t, 3) + width(bp) + stub(&t) + bound(2.5) + f64_to(mix(2.5, 1) * 2.0) + idv(1);
+}
+EOF
+HOLES="held binds one two mix width stub bound"
+"$CC" < programs/cyrld.cyr > "$T/cyrld" 2> "$T/err" && [ -s "$T/cyrld" ] && chmod +x "$T/cyrld" || bad "O cyrld does not build: $(head -1 "$T/err")"
+obj() {   # <name>: $T/<name>.o of $T/<name>.cyr
+    RC=0; "$CC" < "$T/$1.cyr" > "$T/$1.o" 2> "$T/err" || RC=$?
+    [ "$RC" = 0 ] && [ -s "$T/$1.o" ] || bad "O $1.cyr does not compile, rc $RC: $(head -1 "$T/err" | cut -c1-170)"
+}
+links() {   # <row> <exit code> <object>...: cyrld links them and the program gives that code
+    _l=$1; _w=$2; shift 2; rm -f "$T/linked"
+    RC=0; "$T/cyrld" -o "$T/linked" "$@" > "$T/err" 2>&1 || RC=$?
+    if [ "$RC" != 0 ] || [ ! -s "$T/linked" ]; then bad "O $_l: cyrld, rc $RC: $(grep -a -m2 '^error' "$T/err" | tr '\n' ' ')"; return 0; fi
+    chmod +x "$T/linked"; RC=0; timeout 20 "$T/linked" > /dev/null 2>&1 || RC=$?
+    if [ "$RC" = "$_w" ]; then pass=$((pass + 1)); else bad "O $_l: exit $RC, want $_w"; fi
+}
+{ echo 'object;'; cat "$T/o.body"; } > "$T/lib.cyr"
+printf 'object;\nvar r = 9;\nr = usf() + idv(100);\nsyscall(60, r);\n' > "$T/use.cyr"
+obj lib; obj use
+links "object, each at the type that takes it, and idv at an i64 from the other object" 159 "$T/use.o" "$T/lib.o"
+for h in $HOLES; do
+    printf 'object;\nvar t: i64[4];\nvar r = 9;\nr = %s(&t, 0);\nsyscall(60, r);\n' "$h" > "$T/call.cyr"
+    obj call
+    RC=0; "$T/cyrld" -o "$T/linked" "$T/call.o" "$T/lib.o" > "$T/got" 2>&1 || RC=$?
+    said=$(grep -a '^error' "$T/got" || true)
+    if [ "$RC" != 0 ] && [ "$said" = "error: unresolved reference to '$h'" ]; then pass=$((pass + 1))
+    else bad "O object: $h, called from another object: cyrld rc $RC, want one error, unresolved reference to '$h': $(echo "$said" | head -2 | cut -c1-120 | tr '\n' ' ')"; fi
+done
+# One library's generic, which nothing uses, in two objects of a program; and sixty in one, whose names are three bytes longer.
+printf 'object;\nfn stub<T>(r: *T): i64 { return r.b; }\nfn usf(): i64 { return 5; }\n' > "$T/d1.cyr"
+printf 'object;\nfn stub<T>(r: *T): i64 { return r.b; }\nvar r = 9;\nr = usf();\nsyscall(60, r);\n' > "$T/d2.cyr"
+obj d1; obj d2
+links "in two objects" 5 "$T/d2.o" "$T/d1.o"
+{
+    printf 'object;\nfn usf(): i64 { return 5; }\nfn us2(): i64 { return 1; }\n'
+    i=0; while [ $i -lt 60 ]; do echo "fn s$i<T>(r: *T): i64 { return r.b; }"; i=$((i + 1)); done
+} > "$T/d3.cyr"
+printf 'object;\nvar r = 9;\nr = usf() + us2();\nsyscall(60, r);\n' > "$T/d4.cyr"
+obj d3; obj d4
+links "sixty of them" 6 "$T/d4.o" "$T/d3.o"
+
+{ echo 'shared;'; cat "$T/o.body"; } > "$T/so.cyr"
+RC=0; "$CC" < "$T/so.cyr" > "$T/x.so" 2> "$T/err" || RC=$?
+[ "$RC" = 0 ] && [ -s "$T/x.so" ] || bad "O shared: so.cyr does not compile, rc $RC: $(head -1 "$T/err" | cut -c1-170)"
+{
+    for i in syscalls alloc string str fmt io vec hashmap mmap dynlib fnptr; do echo "include \"lib/$i.cyr\""; done
+    printf 'fn host(h): i64 {\n'
+    n=1; for h in $HOLES; do printf '    if (dynlib_sym(h, "%s") != 0) { return %s; }\n' "$h" "$n"; n=$((n + 1)); done
+    cat <<'EOF'
+    var u = dynlib_sym(h, "usf");
+    var i = dynlib_sym(h, "idv");
+    if (u == 0 || i == 0) { return 213; }
+    return fncall0(u) + fncall1(i, 100);
+}
+fn m(): i64 {
+    alloc_init();
+    if (dynlib_bootstrap_cpu_features() != 0) { return 210; }
+    var h = dynlib_open("./x.so");
+    if (h == 0) { return 211; }
+    if (dynlib_init(h) != 0) { return 212; }
+    return host(h);
+}
+syscall(60, m());
+EOF
+} > "$T/host.cyr"
+RC=0; "$CC" < "$T/host.cyr" > "$T/host" 2> "$T/err" || RC=$?
+[ "$RC" = 0 ] && [ -s "$T/host" ] && chmod +x "$T/host" || bad "O shared: the host does not compile, rc $RC: $(head -1 "$T/err" | cut -c1-170)"
+RC=0; (cd "$T" && timeout 30 ./host > /dev/null 2>&1) || RC=$?
+if [ "$RC" = 159 ]; then pass=$((pass + 1))
+else bad "O shared: $RC, a held one is exported (1 - 8 of $HOLES), 210 - 213 the loader; want 159"; fi
+
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G: $fail failed, $pass passed"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G: $pass rows — a generic's error at an i64 is printed when something uses it at one, once; what no T mends, where it is written; on [$(echo $ALL)]$DRV_NOTYET_SAID"
+echo "PASS: $G: $pass rows — a generic's error at an i64 is printed when something uses it at one, once; what no T mends, where it is written; an object gives away no base without an i64 instance; on [$(echo $ALL)]$DRV_NOTYET_SAID"

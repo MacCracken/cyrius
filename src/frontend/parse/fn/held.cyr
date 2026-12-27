@@ -109,6 +109,49 @@ fn _gth_in(a, b): i64 {
     return 0;
 }
 
+# ── What a base is to another file ──
+# 6.8.5 — `object;` AND `shared;` GIVE A GENERIC'S BASE AWAY BY ITS PLAIN NAME, and some bases are no fn: one whose body was
+# left out (`_fn_b3_stub`: it uses T as a struct, or i64 has not its bound) returns 0, one with an error held computes with
+# 0 in the refused value's place, and one that binds such a base takes its answer. No call in this file reaches one; a
+# caller in another object did, or a host's dlsym: a wrong value, silently. `shared;` does not export one
+# (`_fn_exported`). `object;` names it `g<T>` (EMITELF_OBJ), which no caller can write: `g` is undefined, the linker says.
+var _gth_hv = 0;    # a byte per fi: 1 = such a base
+var _gth_hd = 0;    # 1 = those that bind one are marked too
+fn _gth_hole_set(fi): i64 {
+    if (_gth_hv == 0) {
+        _gth_hv = alloc(131072);
+        _wzero(_gth_hv, 131072);
+    }
+    store8(_gth_hv + fi, 1);
+    return 0;
+}
+# 1 = fi is such a base. Asked when every body is parsed.
+fn _gth_hole(fi): i64 {
+    if (_gth_hd == 0) { _gth_holes(); }
+    if (_gth_hv == 0) { return 0; }
+    return load8(_gth_hv + fi);
+}
+# `_gtw_v`: an error held (a slice's width too) marks its base; a base that binds a marked one is marked, until none is new.
+fn _gth_holes(): i64 {
+    _gth_hd = 1;
+    var n = 0;
+    if (_gtw_v != 0) { n = vec_len(_gtw_v); }
+    var ch = 1;
+    while (ch == 1) {
+        ch = 0;
+        var i = 0;
+        while (i < n) {
+            var fi = vec_get(_gtw_v, i);
+            var k = vec_get(_gtw_v, i + 2);
+            var h = 0;
+            if (vec_get(_gtw_v, i + 1) < 0) { h = _gth_hole(k); } elif (k >= 65536) { h = 1; }
+            if (h == 1) { if (_gth_hole(fi) == 0) { _gth_hole_set(fi); ch = 1; } }
+            i = i + 3;
+        }
+    }
+    return 0;
+}
+
 # Base fi is recorded, once, for the check of the bodies nothing calls (`_unp_run`).
 fn _gth_rec(S, fi): i64 {
     var n = 0;

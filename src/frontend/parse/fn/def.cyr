@@ -4743,6 +4743,7 @@ fn _fn_b3_stub(S, fi, _defstart_ti): i64 {
             STI(S, GTI(S) + 1);
         }
     }
+    _gth_hole_set(fi);                            # 6.8.5: no fn to another file (parse/fn/held.cyr)
     EMOVI(S, 0);                                  # dead stub: rax = 0
     return 0;
 }

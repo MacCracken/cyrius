@@ -11029,6 +11029,12 @@ What is wrong at every `T` is still refused where the generic is written, called
 beside any of these. Through 6.8.4 each of them was refused there, though every call was at the type that takes it. Pinned
 by `tests/gates/frontend/generic_judged_where_used.sh`.
 
+**An object gives away a generic only where it has an i64 instance** (6.8.5). An `object;` and a `shared;` build export a
+generic by its plain name, and that is its i64 instance: C calls `idv(7)`. A generic that has none is not exported: one an
+error waits on, as above, one that uses `T` as a struct, one whose bound i64 misses, and one that calls such a generic with
+its `T`. A caller in another object gets the linker's *undefined reference*, and `dlsym` finds nothing. The object's symbol
+table lists it as `g<T>`. Through 6.8.4 the last three were exported, and answered 0 or a value computed with it.
+
 **A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
 value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`
 with `b: Box<T>` / `b: *Box<T>` or a `var x: Box<T>` local, where `Box` declares
