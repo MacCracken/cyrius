@@ -1715,7 +1715,7 @@ zone's `var G: *Str = GW.h.name;` warned through 6.7.15 (the local's `l = h.name
 into the local and into a handle too (6.7.16).
 A `Str` handle's name is quiet too (6.7.16): `var p: *Str = GA;`, `GQ = (GA);` with `GA` a `Str` handle global — in a
 fn, after the first statement, in the declaration zone — and a closure's captured handle warned through 6.7.15, where a
-handle local did not.
+handle local did not. Since 6.8.5 so is any struct's handle into a pointer to that struct: `var p: *P3 = GH;`, `GP = h;`.
 A field of any other type (`h.n`) and a value its parentheses do not wrap
 whole (`(h.name) + 0`) are judged as any value is. Any other struct's call keeps the warning (a struct of 8 B or less is returned as its word) — into a `*T` local
 or a `p: *T` parameter as well (6.7.16: `p = str_from(..);` into a `*P` local, a `*i64` or a `p: *P` parameter, `h =

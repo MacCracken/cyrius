@@ -19,6 +19,10 @@
 # ⭐ AXIS 4 IS THE ANTI-VACUOUS ONE. Axes 1-3 all assert an ABSENCE, so deleting the
 # warning outright would make them all pass. Axis 4 requires the warning to still fire on
 # a genuine typed pointer, which is also the case that never worked before this fix.
+#
+# Axis 19 (6.8.5): a struct handle's name into a pointer to its struct.
+# mutant: handle_is_no_pointer src/frontend/parse/decl/gvar_init.cyr _tp_call_pointee "        if (_hl_hst(S, st, GTI(S)) == psid) { return 1; }" => "" -> "axis 19 TH4"
+# mutant: any_handle_will_do src/frontend/parse/decl/gvar_init.cyr _tp_call_pointee "if (_hl_hst(S, st, GTI(S)) == psid)" => "if (_hl_hst(S, st, GTI(S)) > 0)" -> "axis 19 TH5"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -542,6 +546,16 @@ AX=18
 tpx TH1 0 0 54 "a Str handle global / a captured handle into a *Str declaration or global: in a fn, a closure, after a statement, the zone (8 warnings before)" 'include "lib/syscalls.cyr"\ninclude "lib/str.cyr"\nvar GA: Str = 0;\nvar GQ: *Str = 0;\nvar GZ: *Str = GA;\nvar GZ2: *Str = (GA);\nfn f(h: Str): i64 {\n    var y: *Str = GA;\n    GQ = ((GA));\n    var c = || { var y3: *Str = h; GQ = h; return str_len(y3); };\n    return str_len(y) + callptr(c) + str_len(GQ);\n}\nvar _ai = alloc_init();\nGA = str_from("ab");\nvar LY: *Str = GA;\nGQ = (GA);\nvar r = str_len(LY) * 10 + str_len(GQ) + f(str_from("xyz")) * 100;\nsyscall(60, r % 256);\n'
 tpx TH2 1 0 - "control: a Str handle global into a *Q1 still warns" 'include "lib/syscalls.cyr"\ninclude "lib/str.cyr"\nstruct Q1 { a; }\nvar GA: Str = 0;\nvar _ai = alloc_init();\nvar q: *Q1 = GA;\nsyscall(60, 0);\n'
 tpx TH3 0 0 - "an untyped top-level global from a : Str call into a *Str is quiet" 'include "lib/syscalls.cyr"\ninclude "lib/str.cyr"\nvar GQ: *Str = 0;\nvar _ai = alloc_init();\nvar bb = str_from("x");\nGQ = bb;\nsyscall(60, 0);\n'
+
+# --- axis 19 (6.8.5; met in the lane's unit L3) ---
+# Any struct's handle into a pointer to that struct is quiet, as TH1's `Str` handle is: a handle holds the struct's address. A
+# handle global (in a fn, after a statement, in the zone, in parentheses) and a captured handle (a generic struct's too)
+# warned; a handle local never did. Into another struct's pointer, with something added, and an untyped or integer value: as
+# before.
+AX=19
+HK='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nstruct K3 { x; y; z; }\nstruct Q1 { a; }\nstruct Bx<T> { v: T; n; }\nvar GH: K3 = 0;\nvar GQ: *K3 = 0;\n'
+tpx TH4 0 0 15 "a struct handle global / a captured handle into a pointer to its struct: in a fn, a closure, after a statement, the zone (8 warnings before)" "${HK}var GZ: *K3 = GH;\nvar GZ2: *K3 = (GH);\nvar _a = alloc_init();\nGH = alloc(24);\nvar LQ: *K3 = GH;\nGQ = (GH);\nfn f(): i64 {\n    var p: *K3 = GH;\n    GQ = GH;\n    var h: K3 = alloc(24);\n    var b: Bx<i64> = alloc(16);\n    var c = |x| { var q: *K3 = h; var r: *Bx<i64> = (b); return (q == h) + (r == b) * 2; };\n    return (p == GH) * 4 + (GQ == GH) * 8 + fncall1(c, 0);\n}\nsyscall(60, f());\n"
+tpx TH5 5 0 0 "controls: into another struct's pointer, a sum, an untyped global, an integer" "${HK}var GU = 0;\nvar _a = alloc_init();\nGH = alloc(24);\nfn f(): i64 {\n    var p: *Q1 = GH;\n    var h: K3 = alloc(24);\n    var c = |x| { var q: *Q1 = h; return 0; };\n    var r: *K3 = GH + 0;\n    var s: *K3 = GU;\n    var t: *K3 = 7;\n    return 0;\n}\nsyscall(60, f());\n"
 
 [ "$fail" -eq 0 ] || { echo "FAIL: typed-pointer-warn-sign"; exit 1; }
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: typed-pointer-warn-sign — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
