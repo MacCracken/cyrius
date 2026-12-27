@@ -40,7 +40,7 @@
 # mutant: timing_is_known scripts/qemu-corpus.sh - "if [ -s \"$D/failed\" ]; then note=" => "if false; then note=" -> "row C2"
 # mutant: any_file_excused scripts/qemu-corpus.sh - "elif grep -qE \"$_TIMED\" \"tests/tcyr/$f\"; then" => "elif true; then" -> "row C3"
 # mutant: serial_in_the_pool scripts/qemu-corpus.sh - "xargs grep -l '^# corpus: serial' /dev/null < \"$D/sel\" > \"$D/serial\"" => ": > \"$D/serial\"" -> "row C4"
-# mutant: reason_not_shown scripts/qemu-corpus.sh - "grep 'FAIL' \"$D/again$AGAIN/_ltout\" 2> /dev/null; }" => "true; }" -> "row A7"
+# mutant: reason_not_shown scripts/qemu-corpus.sh _report "sed -n 's/^__LIBTEST_SAID__ /    /p' \"$D/$1/out\"" => ":" -> "row A7"
 # mutant: runs_without_the_entry scripts/qemu-corpus.sh - "|| _cannot \"$QEMU_NS_WHY\"" => "|| echo \"$QEMU_NS_WHY\"" -> "row E1"
 # mutant: host_entry_not_used scripts/qemu-ns.sh - "    QEMU_NS=\"\"\n" => "    return 1\n" -> "row E4"
 # mutant: host_entry_loses_argv0 scripts/qemu-ns.sh - " && grep -q '^flags: [A-Z]*P' \"$_qn_he\"" => "" -> "row E5"

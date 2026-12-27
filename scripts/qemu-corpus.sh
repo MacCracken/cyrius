@@ -169,7 +169,7 @@ _report() {
     fi
     P=$((P + $2)); F=$((F + $3)); S=$((S + $4))
     sed -n 's/^__LIBTEST_FAILED__//p' "$D/$1/out" | sed 's/ \([^ (]*\.tcyr\)/\n\1 /g' | sed '/^$/d' >> "$D/failed"
-    sed -n 's/^__LIBTEST_SAID__ /    /p' "$D/$1/out"
+    sed -n 's/^__LIBTEST_SAID__ /    /p' "$D/$1/out"   # what each failing file's compile or run said (the runner's `_said`)
     sed -n 's/^__LIBTEST_SKIPPED__ /  SKIP (no real assertion under qemu): /p' "$D/$1/out"
 }
 _listed() { awk -F'|' -v h="$1" -v f="$2" '$1 == h && $2 == f { print $3 }' "$D/known"; }
@@ -231,9 +231,6 @@ while read -r f note; do
     fi
     BAD=$((BAD + 1))
     echo "  FAIL: $f $note"
-    if [ "$FIRST" -le 10 ] && [ "$N" != 1 ]; then
-        { "$D/cc" < "tests/tcyr/$f" 2>&1 > /dev/null | grep -A3 '^error'; grep 'FAIL' "$D/again$AGAIN/_ltout" 2> /dev/null; } | head -8 | sed 's/^/      /'
-    fi
 done < "$D/first"
 # A row that names no file, whatever qemu it is for; then one whose file ran and did not fail: qemu can do it now, or the
 # test changed.
