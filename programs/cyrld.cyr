@@ -910,21 +910,28 @@ fn dce_enqueue(fi): i64 {
     return 0;
 }
 
-# Scan [start, end) in merged .text for E8/E9 rel32 instructions, mark
-# the target function as reached if the rel32 lands inside a known fn.
+# The fn that holds merged .text offset `t` is reached, when `t` is in the text and in one.
+fn dce_reach(t): i64 {
+    if (t < 0 || t >= MERGED_TEXT_SIZE) { return 0; }
+    var fi = find_fn_at(t);
+    if (fi >= 0) { dce_enqueue(fi); }
+    return 0;
+}
+
+# Scan [start, end) in merged .text for the instructions that name a fn, and mark it reached: E8 / E9 rel32
+# (a call, a jump) and 8D with a RIP-relative operand (`lea r, [rip + d]`, how cycc writes `&f`).
+# ⛔ 6.8.5 — `&f` WAS NOT LOOKED FOR. A fn that is only reached through its address (a callback, a method behind a
+# dyn, what an `async fn` runs) was dropped, and the address was one in the packed text that was no longer its: a crash, or
+# another fn's code, with no message from the linker. CHANGELOG [6.8.5]
 fn dce_scan_fn(src_fi): i64 {
     var start = load64(&FN_MERGED_OFF + src_fi * 8);
     var end = load64(&FN_MERGED_END + src_fi * 8);
     var p = start;
     while (p + 5 <= end) {
         var op = load8(MERGED_TEXT + p);
-        if (op == 0xE8 || op == 0xE9) {
-            var rel = read_i32(MERGED_TEXT, p + 1);
-            var target = p + 5 + rel;
-            if (target >= 0 && target < MERGED_TEXT_SIZE) {
-                var tgt_fi = find_fn_at(target);
-                if (tgt_fi >= 0) { dce_enqueue(tgt_fi); }
-            }
+        if (op == 0xE8 || op == 0xE9) { dce_reach(p + 5 + read_i32(MERGED_TEXT, p + 1)); }
+        if (op == 0x8D && p + 6 <= end) {
+            if ((load8(MERGED_TEXT + p + 1) & 0xC7) == 5) { dce_reach(p + 6 + read_i32(MERGED_TEXT, p + 2)); }
         }
         p = p + 1;
     }

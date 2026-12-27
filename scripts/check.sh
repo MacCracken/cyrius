@@ -1622,6 +1622,9 @@ _chk_gate "$ROOT/tests/gates/codegen/zero_globals_memory_only.sh"
 # 6.7.20 (met): cyrld starts each module's .data 16-aligned — after a 1-byte .data the next module's i64 sat at
 # an odd address.
 _chk_gate "$ROOT/tests/gates/codegen/cyrld_module_data_aligned.sh"
+# 6.8.5: what cyrld links out of `object;` modules computes what the sources compute as one unit: a fn reached only through
+# its address was dropped.
+_chk_gate "$ROOT/tests/gates/codegen/cyrld_links_module_fns.sh"
 # 6.7.20 (met): an `object;` unit's >8-byte globals are 16-aligned in .data / .bss (the m128 pad an image has).
 _chk_gate "$ROOT/tests/gates/codegen/object_globals_m128_aligned.sh"
 
