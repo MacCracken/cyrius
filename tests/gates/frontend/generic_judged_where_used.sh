@@ -63,6 +63,8 @@
 # mutant: capture_no_hole src/frontend/parse/fn/held.cyr _gth_holes "if (k < 0) { h = 1; } elif" => "if" -> "O object: capt"
 # mutant: literal_untyped src/frontend/parse/fn/generic.cyr _gtd_f "        if (TOKTYP(S, o) == 13) { return _gtd_any(S, fi, a + 1, o); }\n" => "" -> "E literal-fields"
 # mutant: literal_targs_compared src/frontend/parse/fn/generic.cyr _gtd_targ_skip "{ if (TOKTYP(S, k + 1) != 13) { return j; } }" => "{ return j; }" -> "T capture-literal"
+# mutant: list_of_a_list src/frontend/parse/fn/generic.cyr _gtd_targ_skip "    if (d < 0) { return j; }\n" => "" -> "T if-listed,"
+# mutant: list_counted_flat src/frontend/parse/fn/generic.cyr _gtd_targ_skip "if (TOKTYP(S, i) == 19) { d = d + 1; } else" => "if (i == j + 1) { d = 1; } else" -> "T if-listed-literal"
 # mutant: binder_no_hole src/frontend/parse/fn/held.cyr _gth_holes "{ h = _gth_hole(k); }" => "{ }" -> "O object: binds"
 # mutant: binders_read_once src/frontend/parse/fn/held.cyr _gth_holes "_gth_hole_set(fi); ch = 1; }" => "_gth_hole_set(fi); }" -> "O object: two"
 # mutant: stub_no_hole src/frontend/parse/fn/def.cyr _fn_b3_stub "    _gth_hole_set(fi); " => "" -> "O object: stub"
@@ -200,6 +202,10 @@ if-assigned~fn g<T>(x: T, s: S1, n: i64): i64 { var r: S1 = S1 { 0 }; r = if (n)
 if-name-of-a-word~fn g<T>(p: *T, y: T, n: i64): i64 { var q = *p; return if (n == 1) { 1 } elif (n == 2) { q } else { ^y + 2.0 }; }~g(&s, s, 1)~1~g(&w, w, 1)~MIX: an f64 here, an integer before it
 if-name~fn g<T>(x: T, n: i64): T { var o = O { 1 }; var e = o.mv(x); return if (n) { 1.5 } else { ^e }; }~f64_to(g(2.5, 0) * 2.0)~5~g(w, 1)~MIX: an integer here, an f64 before it
 if-made~fn g<T>(x: T, n: i64): T { return if (n) { 1.5 } else { ^zero<T>() }; }~f64_to(g(2.5, 1) * 2.0)~3~g(w, 1)~MIX: an integer here, an f64 before it
+if-listed~fn g<T>(b: One<T>, n: i64): T { return if (n) { idv<One<T>>(b).v } else { ^1.5 }; }~f64_to(g(o64, 1) * 2.0)~5~g(oi, 1)~MIX: an f64 here, an integer before it
+if-listed-method~fn g<T>(b: One<T>, n: i64): T { var o = O { 1 }; return if (n) { (o.mv<One<T>>(b)).v } else { ^1.5 }; }~f64_to(g(o64, 1) * 2.0)~5~g(oi, 1)~MIX: an f64 here, an integer before it
+if-listed-deep~fn g<T>(x: T, n: i64): T { var q = One<One<T>> { x }; return if (n) { idv<One<One<T>>>(q).v.v } else { ^1.5 }; }~f64_to(g(2.5, 1) * 2.0)~5~g(w, 1)~MIX: an f64 here, an integer before it
+if-listed-literal~fn g<T>(x: T, n: i64): T { var q = One<One<T>> { x }; return if (n) { q.v.v } else { ^1.5 }; }~f64_to(g(2.5, 1) * 2.0)~5~g(w, 1)~MIX: an f64 here, an integer before it
 field~fn g<T>(r: *T): i64 { return idv^(*r).a; }~g(&t)~7~g(&w)~FLD idv
 field-pointer~fn g<T>(r: *T): i64 { return idp^(r).b; }~g(&t)~8~g(&w)~FLD idp
 field-explicit~fn g<T>(r: *T): i64 { return idv^<T>(*r).a; }~g(&t)~7~g(&w)~FLD idv
@@ -226,6 +232,7 @@ bound-if~fn g<T>(x: T, n: i64): i64 { var o = O { 1 }; var v = if (n) { x } else
 deref~fn g<T>(h: *T): i64 { return (*(h + 1))^.a; }~g(tp)~9~g(&w)~PAR
 deref-method~fn g<T>(h: *T): i64 { return (*(h + 1))^.sum(); }~g(tp)~19~g(&w)~PAR
 carrier~fn g<T>(t: Two<T>): i64 { return idv(t).u.^a; }~g(ts)~7~g(ti)~TAIL field 'a'
+carrier-listed~fn g<T>(t: Two<T>): i64 { return idv<Two<T>>(t).u.^a; }~g(ts)~7~g(ti)~TAIL field 'a'
 carrier-method~fn g<T>(t: Two<T>): i64 { return idv(t).u.^one(); }~g(ts)~7~g(ti)~TAIL method 'one'
 dyn~fn g<T>(h: *T): i64 { return show(^h); }~g(&t)~7~g(&w)~DYN
 dyn-field~fn g<T>(h: *T, b: *Hd): i64 { b.d = ^h; return b.d.sh(); }~g(&t, hp)~7~g(&w, hp)~DYN
@@ -286,7 +293,7 @@ while IFS='~' read -r row gen right code wrong codes; do
         comp "$f" "$T/wrong.cyr"; refused "T $row, at an i64 too" "$f"
     done
 done < "$T/rows"
-[ "$nrow" -ge 56 ] || bad "T: $nrow rows were read (floor 56)"
+[ "$nrow" -ge 61 ] || bad "T: $nrow rows were read (floor 61)"
 
 # ── U, Q ──
 GI='fn g<T>(x: T, n: i64): T { return if (n) { x } else { ^1.5 }; }'

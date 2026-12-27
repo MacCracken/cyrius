@@ -1423,12 +1423,19 @@ fn _gtd_iop(t): i64 {
     return 0;
 }
 # The name at token j: when `<..>(` or `<..> {` follows it (the type arguments of a generic call, of a struct literal), the
-# closing `>`; else j.
+# closing `>`; else j. The `(` behind `Bx<T>>` in `idv<Bx<T>>(b)` is idv's, whose list the `>>` closes too: j.
 fn _gtd_targ_skip(S, j): i64 {
     if (TOKTYP(S, j + 1) != 19) { return j; }
     var k = _tok_targs_close(S, j + 2);
     if (k < 0) { return j; }
     if (TOKTYP(S, k + 1) != 10) { if (TOKTYP(S, k + 1) != 13) { return j; } }
+    var d = 0;
+    var i = j + 1;
+    while (i <= k) {
+        if (TOKTYP(S, i) == 19) { d = d + 1; } else { d = d - _targ_gt_n(TOKTYP(S, i)); }
+        i = i + 1;
+    }
+    if (d < 0) { return j; }
     return k;
 }
 # A factor [a, b): no binary operator outside its parentheses.
