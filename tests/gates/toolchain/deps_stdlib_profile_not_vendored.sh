@@ -47,7 +47,8 @@
 #      dependency's manifest, `modular`, `git`, bayan's second file. Each program also needs an enum value of the
 #      package AHEAD of the dep that computes with it, so the fold must land where the profile stood. A fold that a leaf
 #      takes in on SOME targets is in the compile on every one, and stays in reach of what that leaf does with it: a
-#      listed include is the one that counts, so listed behind that leaf the fold is missing inside it.
+#      listed include is the one that counts, so listed behind that leaf the fold is missing inside it. What the fold needs
+#      can be a directory family (`unicode`).
 #   8. (6.8.5, a8) A bundle a table pins WHOLE (dist/zfold.cyr) and a fold that comes later: lib/zfold.cyr is the
 #      stdlib's file, as in the other order, and a note says so; with the same bytes there is nothing to say. In both
 #      cases the leaves that the stdlib's file needs are ahead of it, and a leaf that another file takes in only on its
@@ -62,15 +63,15 @@
 # recorded; the stdlib's second file dropped from the includes with the dep's; one pass, not from the start again; the
 # place of a leaf that stands in: the end, not the module's; moved though the compile has it; behind a leaf that takes
 # it in on some targets; without what it needs; what it needs not read from the list that names it, from the leaf that
-# takes it in, from that one's list, or from under the same `#if`; a listed file taken for one that is in the compile
-# where another includes it; another target's piece taken along, or listed; a file taken for a piece by its name, or
-# though the other one includes it on every target; two leaves that include each other read for ever; a dependency taken
-# for the stdlib's by its name; a leaf in the compile on another target taken for one that is in this; the dep's entry
-# kept, or the leaf's own not made; axis 8's note not said, or said of the same bytes, or the same bytes left in place;
-# the leaf a refused or a replaced bundle stands for not listed; axis 9's units not judged, the test scope's own modules
-# not judged again, a test.cyml's leaf taken for every test's, the unit's own list not read, that list made anew for
-# each unit, or another directory's taken for it, a fold that a leaf of [deps] takes in listed behind it; the snapshot
-# asked for where no leaf is used.
+# takes it in, from that one's list, or from under the same `#if`, or a directory family in it passed over; a listed
+# file taken for one that is in the compile where another includes it; another target's piece taken along, or listed; a
+# file taken for a piece by its name, or though the other one includes it on every target; two leaves that include each
+# other read for ever; a dependency taken for the stdlib's by its name; a leaf in the compile on another target taken
+# for one that is in this; the dep's entry kept, or the leaf's own not made; axis 8's note not said, or said of the same
+# bytes, or the same bytes left in place; the leaf a refused or a replaced bundle stands for not listed; axis 9's units
+# not judged, the test scope's own modules not judged again, a test.cyml's leaf taken for every test's, the unit's own
+# list not read, that list made anew for each unit, or another directory's taken for it, a fold that a leaf of [deps]
+# takes in listed behind it; the snapshot asked for where no leaf is used.
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored(0);" => "_dep_stand_settle(_dep_find_stdlib_dir(), 0 - 1);" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
@@ -85,6 +86,7 @@
 # mutant: takers_list_unread cbt/deps/stdlib.cyr _dep_leaf_needs "if (_dep_list_before(e) != 0) {" => "if (0 == 1) {" -> "table order, the file that stands in for a later module includes the fold"
 # mutant: same_if_unread cbt/deps/stdlib.cyr _dep_leaves_ahead "var ok = _dep_arms_in(vec_get(arms, k), vec_get(arms, i));" => "var ok = 0; if (vec_len(vec_get(arms, k)) == 0) { ok = 1; }" -> "table order, a leaf that includes the fold and what it needs under one #if"
 # mutant: listed_unread cbt/deps/stdlib.cyr _dep_leaf_reached "_dep_leaves_listed(v, n, vec_len(v), 0, vec_new())" => "0" -> "table order, a leaf that includes the fold on every target, the profile, then a .deps with the fold"
+# mutant: family_unopened cbt/deps/stdlib.cyr _dep_leaf_needs "    ahead = _dep_families_open(root, ahead, listed);\n" => "" -> "table order, the fold needs a directory family, the profile's table first"
 # mutant: taken_unread cbt/deps/stdlib.cyr _dep_leaf_needs "if (_dep_list_has(taken, vec_get(listed, i)) == 1) {" => "if (0 == 1) {" -> "a pinned bundle, one that takes in the fold a later table names"
 # mutant: piece_along cbt/deps/stdlib.cyr _dep_leaves_ahead "_dep_leaf_piece(root, a) == 1" => "0 == 1" -> "table order, a leaf that includes the fold on another target, behind that target's piece of a leaf"
 # mutant: piece_listed cbt/deps/stdlib.cyr _dep_list_leaf "if (_dep_leaf_piece(_dep_find_stdlib_dir(), leaf) == 1) { return 0; }" => "" -> "another target's piece, a dependency with its name, the table last"
@@ -409,6 +411,15 @@ leaf7 zcy '#ifdef CYRIUS_TARGET_CX\ninclude "lib/zfold.cyr"\n#endif\nfn zcy_id(x
 cons7 "$T7$NL$MINI$NL$MID$NL$USER"; judge7 "a leaf that includes the fold on another target, the profile, then a .deps with the fold" 1
 leaf7 zsu 'include "lib/zneed.cyr"\ninclude "lib/zfold.cyr"\nenum ZS { ZS_ONE = ZF_ONE }\n' 'zsu\n' 'fn zsur_id(x): i64 { return x; }\n'
 cons7 "$T7$NL$MINI$NL$MID$NL$USER"; judge7 "a leaf that includes the fold on every target, the profile, then a .deps with the fold" 1
+# what the fold needs is a directory family (as lib/unicode is one: a name with files and no file of its own), which the
+# list ahead of the fold names once: its members go ahead of the fold, with a profile of the fold's own signature too
+mkdir -p "$HL/zfam"; printf 'enum ZY { ZY_ONE = 1 }\n' > "$HL/zfam/one.cyr"; printf 'enum ZW { ZW_ONE = ZY_ONE }\n' > "$HL/zfam/two.cyr"
+cp "$HL/zfold.cyr" "$W/zfold.one"; cp "$A7/user/dist/user.deps" "$W/user.one"
+sed -i 's/ZN_ONE/ZW_ONE/' "$HL/zfold.cyr"; sed -i 's/zneed/zfam/' "$A7/user/dist/user.deps"
+cons7 "$MINI$NL$MID$NL$USER"; judge7 "the fold needs a directory family, the profile's table first" 1
+cons7 "$(tab7 zfold 'modules = ["dist/zfold-same.cyr"]')$NL$MID$NL$USER"; judge7 "the fold needs a directory family, a profile with the fold's own signature" 1
+cons7 "$USER$NL$MINI$NL$MID"; judge7 "the fold needs a directory family, the profile's table last" 1
+cp "$W/zfold.one" "$HL/zfold.cyr"; cp "$W/user.one" "$A7/user/dist/user.deps"
 # a dependency of one's own called `ztop`, as a leaf that is none here: what THAT file includes is not in this compile
 printf 'fn ztop_own(): i64 { return 1; }\n' > "$A7/ztop.cyr"; pkg7 ztop; mv "$A7/ztop.cyr" "$A7/ztop/dist/ztop.cyr"
 cons7 "$CXER$NL$(tab7 ztop 'modules = ["dist/ztop.cyr"]')$NL$MINI$NL$MID"; judge7 "a dependency called like a leaf that includes the fold, and is none here" 1

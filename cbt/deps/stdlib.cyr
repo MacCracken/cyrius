@@ -542,6 +542,27 @@ fn _dep_list_before(leaf): i64 {
     return 0;
 }
 
+# The names `ls`, a directory family (`unicode`: lib/unicode/*.cyr, no file of its own) as those of its members that
+# `listed` has, in the order they are listed. CHANGELOG [6.8.5]
+fn _dep_families_open(root, ls, listed): i64 {
+    var out = vec_new();
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var n = vec_get(ls, i);
+        i = i + 1;
+        vec_push(out, n);
+        if (file_exists(_cyr_path(root, n)) == 1) { continue; }
+        var dir = _cat2(n, "/");
+        var k = 0;
+        while (k < vec_len(listed)) {
+            var m = vec_get(listed, k);
+            k = k + 1;
+            if (strlen(m) > strlen(dir) && memeq(m, dir, strlen(dir)) == 1) { vec_push(out, m); }
+        }
+    }
+    return out;
+}
+
 # What leaf `leaf` may need ahead of itself in the include list `v`, in order: the leaves ahead of it in its list, or,
 # when no list names it, those ahead of the leaf of `v` that takes it in and those that one takes in before it; and
 # the listed leaves that `leaf` takes in (a listed include is the one that counts, so behind it they would be missing
@@ -565,6 +586,7 @@ fn _dep_leaf_needs(root, leaf, v): i64 {
         i = i + 1;
     }
     var out = vec_new();
+    ahead = _dep_families_open(root, ahead, listed);
     i = 0;
     while (i < vec_len(ahead)) {
         var n = vec_get(ahead, i);
