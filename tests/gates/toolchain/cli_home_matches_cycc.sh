@@ -11,8 +11,8 @@
 #
 # Each row runs `cyrius which` (prints <home>/bin/cycc) AND compiles an include-fallback probe
 # with the tree's cycc under the SAME environment, built exactly (duplicates and order kept) by a
-# small exec helper compiled here; both must name the expected home. Linux only (cycc's fallback
-# reads /proc/self/environ).
+# small exec helper compiled here; both must name the expected home. The Linux CLI and compiler
+# (Windows': include_fallback_every_host.sh rows W and C).
 # PE (under wine when installed): a 600+ B CYRIUS_HOME is picked; GetEnvironmentVariableA was
 # given 512, so a longer value left the buffer unwritten and the home read as "".
 # no_compiler: `cyrius which` with no compiler anywhere names it and exits 1 (it SIGSEGV'd).
@@ -34,7 +34,7 @@ G=cli_home_matches_cycc
 CC=${CYCC:-"$ROOT/build/cycc"}
 case $CC in /*) ;; *) CC="$ROOT/$CC" ;; esac   # run from a scratch dir
 [ -x "$CC" ] || { echo "FAIL: $G: $CC missing"; exit 1; }
-[ -r /proc/self/environ ] || { echo "SKIP: $G: no /proc/self/environ — cycc's include fallback is Linux-only"; exit 77; }
+[ -r /proc/self/environ ] || { echo "SKIP: $G: no /proc/self/environ — the rows are the Linux CLI's and compiler's"; exit 77; }
 [ "$(uname -m)" = x86_64 ] || { echo "SKIP: $G: the probes exit through x86_64 syscall 60"; exit 77; }
 W=$(mktemp -d) && [ -d "$W" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$W"' EXIT

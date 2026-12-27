@@ -2953,6 +2953,12 @@ _chk_gate "$ROOT/tests/gates/diagnostics/builtin_call_malformed_keeps_block.sh"
 # reachable-undefined refusal, so nothing has to run.
 _chk_gate "$ROOT/tests/gates/toolchain/include_fallback_cyrius_home.sh"
 
+# 6.8.5 — the same on Windows and macOS: outside a project a program finds the installed library (through 6.8.4 `cyrius run
+# hello.cyr` in a directory of its own stopped there with "cannot open include file: lib/string.cyr"). cycc.exe and cycc_cx.exe
+# under wine, every row of the home's rule and nothing from the drive's root; the Windows CLI's hint; the macOS compilers read;
+# agnos has none; the hardware legs and the install checks run the README's program.
+_chk_gate "$ROOT/tests/gates/toolchain/include_fallback_every_host.sh"
+
 # 6.6.17 — the CLI picks its home by cycc's rule (first duplicate wins, empty = unset, the whole
 # environment read): `cyrius which` and an include-fallback probe agree on every row; a 600+ B
 # CYRIUS_HOME is read by cyrius.exe under wine (SKIP by name without wine).

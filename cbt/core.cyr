@@ -1099,19 +1099,20 @@ fn _cbt_env_str(name): i64 {
 }
 
 # ── The home: ONE rule with cycc's `lib/` include fallback ──────────────────────────────
-# CYRIUS_HOME when set and non-empty, else HOME/.cyrius — the rule of `_init_cyrius_lib`
+# CYRIUS_HOME when set and non-empty, else HOME/.cyrius (USERPROFILE/.cyrius on Windows) — the rule
+# of `_init_cyrius_lib`
 # (src/frontend/lex/readfile.cyr, C10 at 6.6.16): the FIRST occurrence of a name wins (as getenv and
 # cycc), an EMPTY value is unset, and the WHOLE environment is read. Until 6.6.17 the CLI took
 # the LAST duplicate, kept an empty CYRIUS_HOME as the home "" (root-anchored paths), and read
 # only the first 32 KB of the environment, so a CYRIUS_HOME past it was invisible to the CLI
 # and still honoured by cycc: two stdlibs. On Windows a value of 512+ B came back as an
-# unwritten buffer, the home "". Not shared code: cycc's scanner is a Linux-only raw-syscall
-# reader with fixed 2 KB buffers kept small for the seed's bootstrap compiler; this one also
-# covers the macOS entry-stack envp and Windows. Two differences stay, both where cycc has NO
+# unwritten buffer, the home "". Not shared code: cycc's scanner is a raw-syscall reader with fixed
+# 2 KB buffers kept small for the seed's bootstrap compiler; it covers macOS and Windows since 6.8.5,
+# as this one does. Two differences stay, both where cycc has NO
 # fallback and the CLI still needs a home, so neither makes the two read different stdlibs:
 # a home over 1,984 B (cycc's buffer, the long-HOME overflow bug's bound) the CLI uses as given, and with no
-# usable CYRIUS_HOME or HOME at all the CLI uses /root/.cyrius. Neither tool ever falls through
-# from a set CYRIUS_HOME to HOME. CHANGELOG [6.6.17]
+# usable CYRIUS_HOME or HOME at all the POSIX CLI uses /root/.cyrius (the Windows one stops by name).
+# Neither tool ever falls through from a set CYRIUS_HOME to HOME. CHANGELOG [6.6.17] [6.8.5]
 
 # The whole POSIX environment as one NUL-separated block with a NUL past its end; its length
 # is stored at `lenp`. Linux: lib/io.cyr's env_block — the initial stack's envp, through the

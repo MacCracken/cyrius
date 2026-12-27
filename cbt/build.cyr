@@ -1225,10 +1225,34 @@ fn _cc_own_err_end(own, rc): i64 {
 # include closure; under -v its note is relayed as the compiler wrote it), a leaf is hinted once
 # per run (`cyrius test` compiles many units), and --quiet drops the hints as it drops the
 # resolve's own. The hint is the note rewritten, where the note was — like the compiler's own
-# lines it does not close the open `compile ... ` progress line. The PE and Mach-O compilers have
-# no store fallback (an unvendored include does not open there), so this is the POSIX compile's.
-# CHANGELOG [6.7.20]
+# lines it does not close the open `compile ... ` progress line. The macOS and Windows compilers read
+# the store too since 6.8.5 (an unvendored include did not open there), so their CLIs hint as well.
+# CHANGELOG [6.7.20] [6.8.5]
 fn _cc_store_notes_wanted(): i64 { return _dep_lock_active; }
+
+# The Windows arm's half of that: the switch set on THIS process for one compile (there is no envp to
+# hand CreateProcessW), then put back as it was, so the program run next, which may run cycc itself,
+# inherits none of it. `own` is the capture the notes are read back from; the per-target compile of the
+# distlib verify asks for none, as in the POSIX arm. `_cc_win_note_on` answers the value the switch had
+# (0: unset), for `_cc_win_note_off`. CHANGELOG [6.8.5]
+#ifdef CYRIUS_TARGET_WIN
+fn _cc_win_note_asked(own): i64 {
+    if (own == 0 || _cc_target_env != 0) { return 0; }
+    return _cc_store_notes_wanted();
+}
+
+fn _cc_win_note_on(own): i64 {
+    if (_cc_win_note_asked(own) == 0) { return 0; }
+    var was = _win_getenv_alloc("CYRIUS_NOTE_STORE_INCLUDES");
+    _win_setenv("CYRIUS_NOTE_STORE_INCLUDES", "1");
+    return was;
+}
+
+fn _cc_win_note_off(own, was): i64 {
+    if (_cc_win_note_asked(own) == 0) { return 0; }
+    return _win_setenv("CYRIUS_NOTE_STORE_INCLUDES", was);
+}
+#endif
 
 var _cc_store_hinted = 0;   # the include paths hinted this run (a vec of cstr)
 
@@ -1966,7 +1990,9 @@ fn compile(source, output): i64 {
     }
     var w_out = _cbt_out_tmp_name(output);
     var w_own = _cc_own_err_begin();
+    var w_note = _cc_win_note_on(w_own);
     wrc = _win_compile_spawn_err(cc, actual_source, w_out, _cc_stderr_to);
+    _cc_win_note_off(w_own, w_note);
     _cc_own_err_end(w_own, wrc);
     _covx_win_unset();   # 6.7.10: the program run next never inherits the coverage mode
     if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }

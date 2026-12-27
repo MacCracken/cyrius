@@ -64,6 +64,8 @@
 #       instrumented and its dump read: 1/2 executed), and the program run next sees neither
 #       (it exits 1 / 2 / 3 when GetEnvironmentVariableA finds one)
 #   W2  (wine) `include "src\W.cyr"` opens src/w.cyr there: its fn counts for src/w.cyr (6.7.22)
+#   W3  (wine) a `lib/` path the working directory lacks is the installed library's there too (6.8.5), so a lib/ of that name
+#       beside the entry did not run: coverage_exec_by_declaration.sh's D4 on Windows
 #   XH  (static) every host scripts/release-gate.sh's step 4 walks has a leg in
 #       scripts/cross-os-selfhost.sh that runs X1 and X2 on the hardware (_co_cov_stage, its X1 run,
 #       `_co_cov_check <host>`) and fails as `SELFHOST_FAIL: <host> — coverage --exec`; the checker
@@ -102,6 +104,8 @@
 #   NH5 _co_cov_check's X2 exit-code grade deleted                 XH
 #   NH6 the cass failure branch's `_co_cass_defender;` deleted       XH
 #   NH7 `Get-MpThreat` dropped from _co_cass_defender               XH
+# And, which programs/dev/mutate.cyr runs: the installed copy asked for on Linux alone, as through 6.8.4 (2026-12-27)
+# mutant: installed_copy_linux cbt/quality.cyr _covx_opened "    if (strlen(f) > 4 && memeq(f, \"lib/\", 4) == 1) {" => "    if (_covx_incdir == f) {" -> "W3:"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 . "$ROOT/tests/gates/gate.inc"
@@ -442,10 +446,23 @@ CYR
         tr -d '\r' < "$W/err" > "$W/err.u" && mv "$W/err.u" "$W/err"
         [ "$wrc" = 0 ] && grep -q '^  Functions executed: 1/2 (50%)' "$W/out" \
             || { fail "W2: a fn entered through 'src\W.cyr' does not count for src/w.cyr (rc $wrc, want 0 and 1/2)"; show; }
+        # W3 — the installed library's file and one of its name beside the entry: only the first runs (exit 0)
+        v=$(sed -n 's/^var _VERSION_TOOLCHAIN *= "\(.*\)";$/\1/p' src/version_str.cyr)
+        mkdir -p "$W/wh/versions/$v/lib" "$W/wp3/tools/lib"
+        cp "$W/wp/cyrius.cyml" "$W/wp3/cyrius.cyml"
+        printf 'fn zz_one(): i64 { return 1; }\n' > "$W/wh/versions/$v/lib/zz_own.cyr"
+        printf 'fn zz_one(): i64 { return 2; }\n' > "$W/wp3/tools/lib/zz_own.cyr"
+        printf 'include "lib/zz_own.cyr"\nvar r = zz_one() - 1;\nsyscall(60, r);\n' > "$W/wp3/tools/c_test.cyr"
+        wrc=0
+        ( cd "$W/wp3" && env -u CYRIUS_COVERAGE -u CYRIUS_COVERAGE_FILE -u CYRIUS_TEST_TIMEOUT CYRIUS_HOME="$W/wh" CYRIUS_RESOLVED=1 timeout 600 wine "$W/wh/bin/cyrius.exe" coverage --exec=tools/c_test.cyr ) > "$W/out" 2> "$W/err" || wrc=$?
+        tr -d '\r' < "$W/out" > "$W/out.u" && mv "$W/out.u" "$W/out"
+        tr -d '\r' < "$W/err" > "$W/err.u" && mv "$W/err.u" "$W/err"
+        [ "$wrc" = 0 ] && grep -q '^  Functions executed: 0/1 (0%)' "$W/out" \
+            || { fail "W3: a lib/ beside the entry counts for the installed library's file (rc $wrc, want 0 and 0/1)"; show; }
     else
         fail "W1: could not build the PE cross compiler, cyrius.exe or cycc.exe"
     fi
-    [ "$FAIL" = "$x" ] && echo "  ok W1: (wine) cyrius.exe hands cycc.exe the coverage mode (1/2 executed) and the program run next sees neither variable; W2: 'src\W.cyr' counts for src/w.cyr"
+    [ "$FAIL" = "$x" ] && echo "  ok W1: (wine) cyrius.exe hands cycc.exe the coverage mode (1/2 executed) and the program run next sees neither variable; W2: 'src\W.cyr' counts for src/w.cyr; W3: the installed library's file is not a lib/ beside the entry"
 fi
 
 # ── XH: every hardware leg runs X1 and X2 (static: this reads scripts/cross-os-selfhost.sh) ──────

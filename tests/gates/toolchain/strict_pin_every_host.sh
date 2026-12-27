@@ -10,7 +10,7 @@
 # and never failed: `--strict-pin` built green on a drifted pin, rc 0, no message (measured on cass
 # and under wine). The fix drops the two guards — `_read_env` has a macOS and a PE arm, and the raw
 # open / read / close / write / exit are routed on both Macs and rerouted on PE — and calls the check
-# from `_init_cyrius_lib` under `#ifdef CYRIUS_TARGET_MACOS` / `CYRIUS_TARGET_WIN`. The Linux call
+# from `_init_cyrius_lib` on macOS and Windows too, with a home and with none. The Linux call
 # is where it was, so the Linux compiler is byte-identical. (`--pie` on the Windows CLI, the issue's
 # other half, is refused in win_cli_refuses_foreign_targets.sh W11-W12.)
 #

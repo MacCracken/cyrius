@@ -9,7 +9,8 @@
 #
 #   init -> lib sync (dir-walk) -> pull deps -> build a fib that ALLOCATES
 #   (vec-grown sequence) -> run/assert -> hash + reproducible-build -> build a
-#   SECOND program that exercises the hashmap (hash_u64 + str/fmt) -> run/assert.
+#   SECOND program that exercises the hashmap (hash_u64 + str/fmt) -> run/assert
+#   -> run the README's first program in a directory of its own, outside any project.
 #
 # Two distinct allocating programs (vec path + hashmap/str path) so a codegen or
 # stdlib regression localizes to a toolchain area by exit code rather than a
@@ -20,7 +21,7 @@
 # Usage: funcgate-posix.sh <cyrius-bin> <scratch-dir> <CYRIUS_HOME>
 # Exits 0 only if the WHOLE flow works; a distinct non-zero code per failing step:
 #   10 init    11 lib-sync(dir-walk)   12 deps   13 fib-build   14 fib-run/alloc
-#   15 non-reproducible   16 map-build   17 map-run(hashmap/str). See
+#   15 non-reproducible   16 map-build   17 map-run(hashmap/str)   18 outside a project. See
 # docs/development/issues/archived/2026-06-04-shipped-broken-functionality-found-by-consumers.md.
 set -e
 # 6.7.9 — a gate, so its verdict is the DEFAULT build's: an inherited CYRIUS_BOUNDS /
@@ -135,4 +136,13 @@ echo "funcgate: run hashmap program (assert sum-of-squares -> exit 43)"
 r=0; ./build/mapprog || r=$?
 [ "$r" -eq 43 ] || { echo "FUNCGATE FAIL(17): mapprog exited $r (expected 43) — hashmap/str codegen broken"; exit 17; }
 
-echo "FUNCGATE_OK hash=$H1 (fib+hashmap flows verified)"
+# 6.8.5 — no project, no lib/: the include is read from the install (versions/<v>/lib). Through 6.8.4 the
+# macOS and Windows compilers did not look there, and every step above passed. CHANGELOG [6.8.5]
+echo "funcgate: run the README's first program in a directory of its own (no project)"
+cd .. && mkdir outside && cd outside   # out of proj, in the scratch directory
+printf 'include "lib/string.cyr"\n\nfn main() {\n    println("Hello from Cyrius");\n    return 0;\n}\n' > hello.cyr
+r=0; "$CY" run hello.cyr > hello.out 2> hello.err || r=$?
+{ [ "$r" -eq 0 ] && [ "$(cat hello.out)" = "Hello from Cyrius" ]; } \
+  || { echo "FUNCGATE FAIL(18): cyrius run hello.cyr outside a project: exit $r, '$(head -1 hello.out)': $(grep -m1 error hello.err)"; exit 18; }
+
+echo "FUNCGATE_OK hash=$H1 (fib+hashmap flows and a program outside a project verified)"
