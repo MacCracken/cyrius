@@ -2668,6 +2668,10 @@ _chk_gate "$ROOT/tests/gates/memory/heap_kept_in_globals.sh"
 # says of it.
 _chk_gate "$ROOT/tests/gates/memory/poison_never_reissues.sh"
 
+# 6.8.5 — every test and fuzz harness that calls alloc_reset(), found by a search, passes in poison mode: that is where
+# the mode finds memory a module keeps across a reset, and nothing built the test files so.
+_chk_gate "$ROOT/tests/gates/memory/reset_files_pass_poison.sh"
+
 # 6.7.19 — a whole-file read takes the file's size of heap, not 2-4x it: the filed repro's
 # 2^24, 2^24 + 1 and max rows at <= 1.01x, max + 1 still -EFBIG, a pipe on stdin read to end
 # of file with no empty doubled buffer (issues/archived/2026-10-28-file-read-whole-keeps-outgrown-buffers.md).
