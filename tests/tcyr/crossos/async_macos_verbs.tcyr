@@ -85,7 +85,7 @@ fn _limit_run(body, ms, el, kid): i64 {
     store64(el, clock_now_ms() - t0);
     sys_close(load32(&pp + 4));
     var g: i64 = 0;
-    if (sys_read(load32(&pp), &g, 8) == 8) {
+    if (sys_read(load32(&pp), &g, 8) == 8 && g > 1) {      # a refused fork wrote -errno, and kill(-1) is every process
         sleep_ms(200);
         store64(kid, sys_kill(g, 0));
         if (load64(kid) == 0) { sys_kill(g, 9); }
