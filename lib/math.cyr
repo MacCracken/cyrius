@@ -1571,7 +1571,6 @@ fn lcm(a, b): i64 {
 # The exact tier keeps 1,656 B of scratch on the stack (dg[800], tmp[832], st[24]),
 # so the parser is reentrant.
 
-var _F64P_MASK32 = 0xFFFFFFFF;
 var _F64P_BIT63  = 0x8000000000000000;
 
 # Cached power idx (0..86) as a DiyFp significand (u64, bit 63 set):
@@ -1635,23 +1634,12 @@ fn _f64p_pow10_i(n): i64 {
 # a < b as u64: flip both sign bits, then a signed compare yields the u64 order.
 fn _f64p_ult(a, b): i64 { return (a ^ 0x8000000000000000) < (b ^ 0x8000000000000000); }
 
-# High 64 bits of (a*b), rounded, both treated as u64 — the DiyFp significand
-# multiply (rapidjson DiyFp::Multiply). Splits into 32-bit pieces so each partial
-# product fits a register; `>>` is logical so the bit patterns are true unsigned
-# products even when the i64 sign bit is set.
-fn _f64p_mul_hi(a, b): i64 {
-    var ah = (a >> 32) & _F64P_MASK32;
-    var al = a & _F64P_MASK32;
-    var bh = (b >> 32) & _F64P_MASK32;
-    var bl = b & _F64P_MASK32;
-    var ac = ah * bh;
-    var bc = al * bh;
-    var ad = ah * bl;
-    var bd = al * bl;
-    var tmp = ((bd >> 32) & _F64P_MASK32) + (ad & _F64P_MASK32) + (bc & _F64P_MASK32);
-    tmp = tmp + 0x80000000;   # round-to-nearest of the discarded low half (1<<31)
-    return ac + ((ad >> 32) & _F64P_MASK32) + ((bc >> 32) & _F64P_MASK32) + ((tmp >> 32) & _F64P_MASK32);
-}
+# High 64 bits of (a*b), rounded, both treated as u64: the DiyFp significand
+# multiply (rapidjson DiyFp::Multiply). The low half's top bit is the carry: 1 when the
+# discarded half is 2^63 or more. The error bound below counts on it, and no parsed
+# number shows it missing (tests/tcyr/crossos/f64_parse_wide_multiply.tcyr does).
+# The high half was built from four 32-bit multiplies until 6.8.5. CHANGELOG [6.8.5]
+fn _f64p_mul_hi(a, b): i64 { return mulh64(a, b) + ((a * b) >> 63); }
 
 # Tier 2's error bound, in units of the last bit of its 64-bit significand rf:
 #   * the cached power is correctly rounded (<= 0.5 for all 87 entries, checked

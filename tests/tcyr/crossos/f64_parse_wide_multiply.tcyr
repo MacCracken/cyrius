@@ -1,0 +1,74 @@
+# f64_parse_wide_multiply.tcyr — lib/math.cyr's `_f64p_mul_hi(a, b)`, the high half of a 64 by 64 bit unsigned product
+# rounded by the low half's top bit, on every target.
+#
+# The number parser's second tier multiplies by a power of ten with it, and its error bound (above `_F64P_WINDOW`)
+# counts on a rounded product. No text can show a lost carry: the window of 16 units around a rounding boundary hides
+# it, and every parser row and the fuzz digest stay the same. So the multiply has rows of its own: against the four
+# 32 bit multiplies it was built from until 6.8.5, written out here, and against Python's integers.
+# CHANGELOG [6.8.5]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/assert.cyr"
+include "lib/math.cyr"
+
+const LOW = 0xFFFFFFFF;
+const ONES = 0xFFFFFFFFFFFFFFFF;
+
+# the same product from 32 bit halves: 2^31 added to its bits 32 to 63 carries when bit 63 is set
+fn by_halves(a, b): i64 {
+    var ah = a >> 32;
+    var al = a & LOW;
+    var bh = b >> 32;
+    var bl = b & LOW;
+    var ad = ah * bl;
+    var bc = al * bh;
+    var mid = ((al * bl) >> 32) + (ad & LOW) + (bc & LOW) + 0x80000000;
+    return ah * bh + (ad >> 32) + (bc >> 32) + (mid >> 32);
+}
+
+var edges: i64[6] = { 0, 1, 0xFFFFFFFF, 0x100000000, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF };
+
+var differ = 0;
+var mix = 0;
+var i = 0;
+while (i < 36) {
+    var a = edges[i / 6];
+    var b = edges[i % 6];
+    if (_f64p_mul_hi(a, b) != by_halves(a, b)) { differ = differ + 1; }
+    mix = mix * 31 + _f64p_mul_hi(a, b);
+    i = i + 1;
+}
+assert_eq(differ, 0, "36 pairs of 0, 1, 2^32 - 1, 2^32, 2^63 and all ones: the four multiplies' answer");
+assert_eq(mix, 0x8D5689A21BDD8C80, "the same 36 pairs: Python's answer");
+
+differ = 0;
+mix = 0;
+i = 0;
+var s = 0x9E3779B97F4A7C15;
+fn draw(): i64 {
+    s = s ^ (s << 13);
+    s = s ^ (s >> 7);
+    s = s ^ (s << 17);
+    return s;
+}
+while (i < 20000) {
+    var a2 = draw();
+    var b2 = draw();
+    if (_f64p_mul_hi(a2, b2) != by_halves(a2, b2)) { differ = differ + 1; }
+    mix = mix * 31 + _f64p_mul_hi(a2, b2);
+    i = i + 1;
+}
+assert_eq(differ, 0, "20,000 random pairs: the four multiplies' answer");
+assert_eq(mix, 0x7F0F4A9454578D98, "20,000 random pairs: Python's answer");
+
+# what the carry is
+assert_eq(_f64p_mul_hi(0x8000000000000000, 1), 1, "2^63 is half of 2^64: up");
+assert_eq(_f64p_mul_hi(0x7FFFFFFFFFFFFFFF, 1), 0, "2^63 - 1 is under half: down");
+assert_eq(_f64p_mul_hi(0x8000000000000000, 3), 2, "1.5 times 2^64: up");
+assert_eq(_f64p_mul_hi(0xFFFFFFFF, 0x100000001), 1, "2^64 - 1: up");
+assert_eq(_f64p_mul_hi(ONES, ONES), 0xFFFFFFFFFFFFFFFE, "all ones squared: the low half is 1, no carry");
+assert_eq(_f64p_mul_hi(0xFA8FD5A0081C0288, 0x9C40000000000000), 0x98EE4A22ECF3188C, "10^-348 times 10^4, normalized");
+
+var r = assert_summary();

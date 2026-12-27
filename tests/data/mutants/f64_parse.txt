@@ -1,0 +1,4 @@
+# f64_parse.txt — 6.8.5: the decimal reader's wide multiply. A lost carry changes no parsed number (the window around a
+# rounding boundary hides it), so only the multiply's own rows can kill it.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+FP1 lib/math.cyr _f64p_mul_hi "mulh64(a, b) + ((a * b) >> 63)" => "mulh64(a, b)" -> crossos/f64_parse_wide_multiply.tcyr "2^63 is half of 2^64: up"
