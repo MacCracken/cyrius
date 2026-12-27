@@ -48,7 +48,7 @@
 #       flags_int_range, privilege, regression, dynlib's new lines), memory, text and time (alloc_size, alloc_refused, mmap,
 #       slice, trait, collections, io_print, print_failure, str_numbers, chrono), and since 6.8.4 the bodies the platform
 #       files of a module share (peer_bodies) and those several modules share (module_bodies), and since 6.8.5 the
-#       number parser's wide multiply (f64_parse)) and the `# mutant:` line of net_parsers_read_through_slices.sh,
+#       number parser (f64_parse)) and the `# mutant:` line of net_parsers_read_through_slices.sh,
 #       every one killed, at least FLOOR of them read
 #
 # MUTATION: the lines below, each a defect in the driver that this gate's S rows must name
@@ -71,7 +71,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=813   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.5; raise it as they grow
+FLOOR=821   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.5; raise it as they grow
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0

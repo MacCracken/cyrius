@@ -1,0 +1,159 @@
+# f64_parse_eight_digits.tcyr — decimal text whose fraction the parser takes up to eight digits at a time, on every
+# target.
+#
+# `_f64_parse_n` (lib/math.cyr) loads a word of a fraction's digits where the caller gave the length, and every digit
+# by itself where the text ends at a NUL. Off x86_64 and cx the word is put together from the two aligned ones it lies
+# in, so each text is read at all eight places in a word: as a span with more digits behind it, as a NUL-terminated
+# text, as an f64 and as an f32. Then as the last bytes before a closed page, where a read past the text is a fault:
+# the span's last byte, and the NUL. (On Windows, cx and agnos lib/mmap.cyr closes no page: values only there.)
+#
+# The wanted bits are Python's: float() for the f64, the nearest binary32 of the exact decimal for the f32. They are
+# never the other form's answer, and never this parser's.
+# CHANGELOG [6.8.5]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+include "lib/mmap.cyr"
+include "lib/assert.cyr"
+include "lib/math.cyr"
+
+alloc_init();
+var work = alloc(256);               # 8 aligned
+var edge = 0;                        # the first byte that may not be read
+# 64 KiB, then 64 KiB closed: whole pages on every host (16 KiB ones on Apple silicon)
+var pages = mmap_anon(131072);
+if (pages != 0) {
+    edge = pages + 65536;
+    if (cyr_mprotect(edge, 65536, 0) != 0) { edge = 0; }
+}
+if (edge == 0) { edge = alloc(256) + 256; }
+
+# The n bytes at s read in every form, as f64 `want` and f32 `want32`: 0 when all agree, else a bit for each that does
+# not. 1 a span, 2 its f32, 4 a NUL-terminated text, 8 its f32, and the same four times 16 at the closed page.
+fn read_as(s, n, want, want32, first, last): i64 {
+    var wrong = 0;
+    var place = first;
+    while (place <= last) {
+        var p = work + 64 + place;
+        memset(work, 55, 256);           # digits all around it
+        memcpy(p, s, n);
+        if (f64_parse_n(p, n) != want) { wrong = wrong | 1; }
+        if (f32_parse_n(p, n) != want32) { wrong = wrong | 2; }
+        store8(p + n, 0);
+        if (f64_parse(p) != want) { wrong = wrong | 4; }
+        if (f32_parse(p) != want32) { wrong = wrong | 8; }
+        place = place + 1;
+    }
+    var e = edge - n;
+    memcpy(e, s, n);
+    if (f64_parse_n(e, n) != want) { wrong = wrong | 16; }
+    if (f32_parse_n(e, n) != want32) { wrong = wrong | 32; }
+    memcpy(e - 1, s, n);
+    store8(edge - 1, 0);
+    if (f64_parse(e - 1) != want) { wrong = wrong | 64; }
+    if (f32_parse(e - 1) != want32) { wrong = wrong | 128; }
+    return wrong;
+}
+fn reads(s: cstring, want, want32): i64 { return read_as(s, strlen(s), want, want32, 0, 7); }
+
+# ── every number of digits after the point ─────────────────────────────────────────────────────────
+assert_eq(reads("7.", 0x401C000000000000, 0x40E00000), 0, "0 digits after the point");
+assert_eq(reads("7.3", 0x401D333333333333, 0x40E9999A), 0, "1 digit after the point");
+assert_eq(reads("7.31", 0x401D3D70A3D70A3D, 0x40E9EB85), 0, "2 digits after the point");
+assert_eq(reads("7.314", 0x401D4189374BC6A8, 0x40EA0C4A), 0, "3 digits after the point");
+assert_eq(reads("7.3141", 0x401D41A36E2EB1C4, 0x40EA0D1B), 0, "4 digits after the point");
+assert_eq(reads("7.31415", 0x401D41B089A02752, 0x40EA0D84), 0, "5 digits after the point");
+assert_eq(reads("7.314159", 0x401D41B2E59AF9EC, 0x40EA0D97), 0, "6 digits after the point");
+assert_eq(reads("7.3141592", 0x401D41B2F306F339, 0x40EA0D98), 0, "7 digits after the point");
+assert_eq(reads("7.31415926", 0x401D41B2F70DBE04, 0x40EA0D98), 0, "8 digits after the point");
+assert_eq(reads("7.314159265", 0x401D41B2F763A43F, 0x40EA0D98), 0, "9 digits after the point");
+assert_eq(reads("7.3141592653", 0x401D41B2F768CBA9, 0x40EA0D98), 0, "10 digits after the point");
+assert_eq(reads("7.31415926535", 0x401D41B2F769A790, 0x40EA0D98), 0, "11 digits after the point");
+assert_eq(reads("7.314159265358", 0x401D41B2F769CABF, 0x40EA0D98), 0, "12 digits after the point");
+assert_eq(reads("7.3141592653589", 0x401D41B2F769CEB5, 0x40EA0D98), 0, "13 digits after the point");
+assert_eq(reads("7.31415926535897", 0x401D41B2F769CF04, 0x40EA0D98), 0, "14 digits after the point");
+assert_eq(reads("7.314159265358979", 0x401D41B2F769CF0E, 0x40EA0D98), 0, "15 digits after the point");
+assert_eq(reads("7.3141592653589793", 0x401D41B2F769CF0E, 0x40EA0D98), 0, "16 digits after the point");
+assert_eq(reads("7.31415926535897932", 0x401D41B2F769CF0E, 0x40EA0D98), 0, "17 digits after the point");
+assert_eq(reads("7.314159265358979323", 0x401D41B2F769CF0E, 0x40EA0D98), 0, "18 digits after the point");
+assert_eq(reads("7.3141592653589793238", 0x401D41B2F769CF0E, 0x40EA0D98), 0, "19 digits after the point");
+assert_eq(reads("7.31415926535897932384", 0x401D41B2F769CF0E, 0x40EA0D98), 0, "20 digits after the point");
+
+# ── digits before the point: at 11 a word still fits the 19 digits that are kept, at 12 it does not ─
+assert_eq(reads("987.6543210987654321987", 0x408EDD3C0CB3423E, 0x4476E9E0), 0, "3 digits before the point");
+assert_eq(reads("9876.54321098765432198765", 0x40C34A4587F00967, 0x461A522C), 0, "4 digits before the point");
+assert_eq(reads("98765432.109876543219876543", 0x41978C29E070837A, 0x4CBC614F), 0, "8 digits before the point");
+assert_eq(reads("9876543210.9876543219876", 0x42026580B757E6B7, 0x50132C06), 0, "10 digits before the point");
+assert_eq(reads("98765432109.8765432198765", 0x4236FEE0E52DE065, 0x51B7F707), 0, "11 digits before the point");
+assert_eq(reads("987654321098.7654321987654", 0x426CBE991E79587E, 0x5365F4C9), 0, "12 digits before the point");
+assert_eq(reads("9876543210987654321.9876543", 0x43E12210F71C76E2, 0x5F091088), 0, "19 digits before the point");
+
+# ── zeros after the point do not count as digits ───────────────────────────────────────────────────
+assert_eq(reads("0.00012345678901234567", 0x3F202E85BE180B74, 0x3901742E), 0, "3 zeros after the point");
+assert_eq(reads("0.000000001234567890123", 0x3E1535AFDF5ADFCD, 0x30A9AD7F), 0, "9 zeros after the point");
+assert_eq(reads("0.0000000000000000000000000000123456789", 0x39EF4CCDC0AACFFA, 0x0F7A666E), 0, "28 zeros");
+assert_eq(reads("00.0000000912345678901234567", 0x3E787D977DF40963, 0x33C3ECBC), 0, "a zero, the point, 8 zeros");
+assert_eq(reads("5.0000000012345678", 0x40140000001535B0, 0x40A00000), 0, "zeros behind a digit that counts");
+assert_eq(reads("0.00000000", 0x0000000000000000, 0x00000000), 0, "nothing but zeros");
+assert_eq(reads("-0.0000000000", 0x8000000000000000, 0x80000000), 0, "the same under a minus");
+assert_eq(reads(".12345678", 0x3FBF9ADD1091C895, 0x3DFCD6E9), 0, "no digit before the point, 8 after it");
+assert_eq(reads("-.00000000", 0x8000000000000000, 0x80000000), 0, "a minus, a point and 8 zeros");
+assert_eq(reads(".0000000098765432109", 0x3E4535AFE29833F4, 0x3229AD7F), 0, "a point, 8 zeros and more");
+
+# ── what ends the digits ───────────────────────────────────────────────────────────────────────────
+assert_eq(reads("1.2345678e12", 0x4271F71F9A4C0000, 0x538FB8FD), 0, "8 digits, then an exponent");
+assert_eq(reads("1.23456789e5", 0x40FE240C9FBE76C9, 0x47F12065), 0, "9 digits, then an exponent");
+assert_eq(reads("1.2345678901e-7", 0x3E8091F1667DAB6D, 0x34048F8B), 0, "10 digits, then an exponent below 0");
+assert_eq(reads("0.00000000123e15", 0x4132C4B000000000, 0x49962580), 0, "zeros, 3 digits and an exponent");
+assert_eq(reads("9.8765432198765432e+20", 0x444AC53A8283F4B4, 0x625629D4), 0, "16 digits, then an exponent");
+assert_eq(reads("2.5e3,7", 0x40A3880000000000, 0x451C4000), 0, "an exponent, a comma, a digit");
+assert_eq(reads("2.5e-3:7", 0x3F647AE147AE147B, 0x3B23D70A), 0, "an exponent below 0, a colon, a digit");
+assert_eq(reads("12:5", 0x4028000000000000, 0x41400000), 0, "an integer, a colon, a digit");
+
+# 3.1415926535897932384 with the byte `c` in the place of a digit: how many of the 246 bytes that are no digit change
+# the number before it. An `e` or an `E` there makes an exponent of the digits after it, past every float.
+var before: u64[16] = {
+    0x4008000000000000, 0x4008CCCCCCCCCCCD, 0x40091EB851EB851F, 0x400920C49BA5E354,
+    0x400921CAC083126F, 0x400921F9F01B866E, 0x400921FAFC8B007A, 0x400921FB4D12D84A,
+    0x400921FB53C8D4F1, 0x400921FB542FE938, 0x400921FB54411744, 0x400921FB5443D6F4,
+    0x400921FB5444261E, 0x400921FB54442C46, 0x400921FB54442D11, 0x400921FB54442D18
+};
+fn misread(place): i64 {
+    var text[24];
+    var bad = 0;
+    var c = 0;
+    while (c < 256) {
+        if (c < 48 || c > 57) {
+            memcpy(&text, "3.1415926535897932384", 21);
+            store8(&text + 2 + place, c);
+            var want: i64 = before[place];
+            if (c == 69 || c == 101) { want = 0x7FF0000000000000; }
+            if (read_as(&text, 21, want, f32_from(want), c & 7, c & 7) != 0) { bad = bad + 1; }
+        }
+        c = c + 1;
+    }
+    return bad;
+}
+fn misread_from(place): i64 {
+    var bad = 0;
+    var i = 0;
+    while (i < 8) { bad = bad + misread(place + i); i = i + 1; }
+    return bad;
+}
+assert_eq(misread_from(0), 0, "every byte that is no digit, at each place of the first eight");
+assert_eq(misread_from(8), 0, "every byte that is no digit, at each place of the second eight");
+
+# ── the length ─────────────────────────────────────────────────────────────────────────────────────
+var digits = "0.12345678901234567890";
+assert_eq(f64_parse_n(digits, 9), 0x3FBF9ADBB8F8DA72, "a span of 9 bytes: 7 digits after the point");
+assert_eq(f64_parse_n(digits, 10), 0x3FBF9ADD1091C895, "a span of 10 bytes: 8 digits");
+assert_eq(f64_parse_n(digits, 11), 0x3FBF9ADD3739635F, "a span of 11 bytes: 9 digits");
+assert_eq(f64_parse_n(digits, 17), 0x3FBF9ADD3746F62E, "a span of 17 bytes: 15 digits");
+assert_eq(f64_parse_n(digits, 18), 0x3FBF9ADD3746F659, "a span of 18 bytes: 16 digits");
+# 2147483647 and what is larger is no length: the text ends at its NUL, here the last byte that may be read
+memcpy(edge - 5, "1.25", 5);
+assert_eq(f64_parse_n(edge - 5, 2147483647), 0x3FF4000000000000, "1.25 and a NUL, under a length of 2147483647");
+assert_eq(f64_parse_n(edge - 5, 0x7FFFFFFFFFFFFFFF), 0x3FF4000000000000, "1.25 and a NUL, under the largest length");
+
+var r = assert_summary();

@@ -1,4 +1,13 @@
-# f64_parse.txt — 6.8.5: the decimal reader's wide multiply. A lost carry changes no parsed number (the window around a
-# rounding boundary hides it), so only the multiply's own rows can kill it.
+# f64_parse.txt — 6.8.5: the decimal reader's wide multiply, and the digits it takes up to eight at a time. A lost carry
+# changes no parsed number (the window around a rounding boundary hides it), so only the multiply's own rows can kill it.
+# What reads past the text is in fuzz_corpus_plain_and_poison.sh and mem_chunks_bare_metal_aarch64.sh.
 # Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
 FP1 lib/math.cyr _f64p_mul_hi "mulh64(a, b) + ((a * b) >> 63)" => "mulh64(a, b)" -> crossos/f64_parse_wide_multiply.tcyr "2^63 is half of 2^64: up"
+FP2 lib/math.cyr _f64_parse_n "while (ndig <= 11 && i + 8 <= n) {" => "while (ndig <= 12 && i + 8 <= n) {" -> crossos/f64_parse_eight_digits.tcyr "12 digits before the point"
+FP3 lib/math.cyr _f64_parse_n "if (d > 9) { break; }" => "if (d > 10) { break; }" -> crossos/f64_parse_eight_digits.tcyr "an integer, a colon, a digit"
+FP4 lib/math.cyr _f64_parse_n "                    seen = 1;\n                    i = i + k;" => "                    i = i + k;" -> crossos/f64_parse_eight_digits.tcyr "no digit before the point, 8 after it"
+FP5 lib/math.cyr _f64_parse_n "dexp = dexp - 1; seen = 1; i = i + 1; } }" => "dexp = dexp - 1; i = i + 1; } }" -> crossos/f64_parse_eight_digits.tcyr "a minus, a point and 8 zeros"
+FP6 lib/math.cyr _f64p_upto8 "(v + 0x0606060606060606)" => "(v + 0x0505050505050505)" -> crossos/f64_parse_eight_digits.tcyr "every byte that is no digit, at each place of the first eight"
+FP7 lib/math.cyr _f64p_upto8 "v = v << (64 - (k << 3));" => "" -> crossos/f64_parse_eight_digits.tcyr "8 digits, then an exponent"
+FP8 lib/math.cyr _f64_parse_n "if (d2 > 9) { break; }" => "if (d2 > 10) { break; }" -> crossos/f64_parse_eight_digits.tcyr "every byte that is no digit, at each place of the first eight"
+FP9 lib/math.cyr _f64_parse_n "if (d3 > 9) { break; }" => "if (d3 > 10) { break; }" -> crossos/f64_parse_eight_digits.tcyr "an exponent below 0, a colon, a digit"
