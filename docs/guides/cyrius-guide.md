@@ -1781,7 +1781,7 @@ does too wherever its instance binds T to a struct: `b.p.y`, `b.p.y = 3` and `b.
 the chain stopped at `b.p`: `expected ';', got '.'`). A `.name` past a field that is no struct — `w.n.b` with `n` an
 i64, an `f64`, a narrow integer or a `bool` — is refused once, at the name, *field 'n' is not a struct: it has no field
 'b'*, a read, a store and a compound store alike (6.7.16; a read was *expected ';', got '.'*, a store added *undefined
-variable 'b'*); past a field whose type its own declaration refused (`p: Later`, `Later` declared below), that
+variable 'b'*), and a call there, `w.n.m()`, *.. it has no method 'm'* (6.8.5); past a field whose type its own declaration refused (`p: Later`, `Later` declared below), that
 declaration's error is the one.
 
 ```

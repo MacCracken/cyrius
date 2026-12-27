@@ -4,6 +4,7 @@
 # crashes/hangs on malformed input. Guards the _panic/_sync_skip mechanism, the
 # _had_error output gate (EMITELF x2 + cx) + per-fork exit, and the PEEKT anti-hang
 # watchdog. (Robustness vs byte-mutated input is the VR-02 parser-fuzz gate's job.)
+# mutant: method_of_a_scalar_field src/frontend/parse/decl/field.cyr _fld_tail_bad "    var tail = " => "    if (n2 == 10 || n2 == 19) { return 0; }\n    var tail = " -> "F15"
 # mutant: step_reads_any_token src/frontend/parse/ctrl.cyr _for_step_replay "if (_for_step_noname(S) == 1) { return 0; }" => "" -> "BN11"
 set -e
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -416,6 +417,13 @@ cascade_legs F9 1 'struct V { n; }\nvar z = 1;\nz = 2;\nvar GV = V { 4 };\nsysca
 cascade_legs F10 1 "$FH"'fn f(pw: *W): i64 { return pw.n.b.c; }\nsyscall(60, 0);\n' "3:33: field 'n' $FNS 'b'"
 cascade_legs F11 1 'struct W { p: Later; }\nstruct Later { a; }\nfn f(): i64 { var w: W; w.p.a = 33; return w.p.a; }\nsyscall(60, f());\n' "1:15: struct field type 'Later' is declared after its use"
 cascade_legs F12 2 "$FH"'fn f(): i64 { var w: W; var t = w.n.b; return u; }\nsyscall(60, f());\n' "3:37: field 'n' $FNS 'b'" "3:47: undefined variable 'u'"
+# 6.8.5: a method of such a field, plain or with a type list, in the same words (it was "expected ';', got '.'"), and a field
+# with a `<` behind it (the same, or "expected ')'").
+FNM="is not a struct: it has no method"
+cascade_legs F15 1 "$FH"'fn f(): i64 { var w: W; return w.n.m(); }\nsyscall(60, f());\n' "3:36: field 'n' $FNM 'm'"
+cascade_legs F16 1 "$FH"'fn f(): i64 { var w: W; w.f.m(1).q(2); return 0; }\nsyscall(60, f());\n' "3:29: field 'f' $FNM 'm'"
+cascade_legs F17 1 "$FH"'fn f(): i64 { var w: W; return w.p.a.m<i64>(1); }\nsyscall(60, f());\n' "3:38: field 'a' $FNM 'm'"
+cascade_legs F18 1 "$FH"'fn f(): i64 { var w: W; if (w.n.b < 3) { return 1; } return 0; }\nsyscall(60, f());\n' "3:33: field 'n' $FNS 'b'"
 printf 'struct Pt { a; }\nstruct W { p: Pt; n; }\nfn f(): i64 { var w: W; w.p.a = 30; w.n = 2; var s = 0; for i in w.n..4 { s = s + i; } return w.p.a + s - 2; }\nsyscall(60, f());\n' > "$T"
 rc=0; "$CC" < "$T" > "$O" 2>"$E" || rc=$?
 if [ "$rc" -ne 0 ] || [ ! -s "$O" ]; then echo "FAIL: F13: a struct field's chain / a range after a scalar field did not compile:"; cat "$E"; kfail=$((kfail + 1))
@@ -498,5 +506,5 @@ printf 'fn main(): i64 { return 42; }\n' > "$T"
 "$CC" < "$T" > "$O" 2>/dev/null || { echo "FAIL: valid program failed to compile"; exit 1; }
 [ -s "$O" ] || { echo "FAIL: valid program emitted no output"; exit 1; }
 
-echo "PASS: dx multi-error — N>=2 errors, no output on error, no crash/hang on garbage, truncated input bounded (<=200 lines, no watchdog), error-then-emit does not fault (x86 + cx), one mistake one error (K1-K16; a list ending \`,)\` KT1-KT4), one error per declaration-zone declaration (Z1-Z8), the zone's last latch released for the first statement on x86_64 / aarch64 / cx / PE and in a kernel build (Z9-Z13), the parse's diagnostics in source order, held through an exit, a fault and a vec abort, ended where the parse ends, every head through the writer (ZO1-ZO13), a block head's missing \`)\` one error (KH1-KH6), an uninitialized vector global in the zone one error (G1-G2), a struct literal whose name is nothing one error at the name (L1-L13), a \`.name\` past a field that is no struct one error in its own words (F1-F14), a stray \`)\` / \`]\` at the top level is its own error (D1-D5), a refused signature over an empty body ends at its \`}\` (D6-D11), a refused initializer that decided its variable's type silences the variable's \`.field\` / method uses, in a fn, the zone (a fn body before the replay too) and after the first statement, by slot (RI1-RI16), valid emits"
+echo "PASS: dx multi-error — N>=2 errors, no output on error, no crash/hang on garbage, truncated input bounded (<=200 lines, no watchdog), error-then-emit does not fault (x86 + cx), one mistake one error (K1-K16; a list ending \`,)\` KT1-KT4), one error per declaration-zone declaration (Z1-Z8), the zone's last latch released for the first statement on x86_64 / aarch64 / cx / PE and in a kernel build (Z9-Z13), the parse's diagnostics in source order, held through an exit, a fault and a vec abort, ended where the parse ends, every head through the writer (ZO1-ZO13), a block head's missing \`)\` one error (KH1-KH6), an uninitialized vector global in the zone one error (G1-G2), a struct literal whose name is nothing one error at the name (L1-L13), a \`.name\` past a field that is no struct one error in its own words, a method of one too (F1-F18), a stray \`)\` / \`]\` at the top level is its own error (D1-D5), a refused signature over an empty body ends at its \`}\` (D6-D11), a refused initializer that decided its variable's type silences the variable's \`.field\` / method uses, in a fn, the zone (a fn body before the replay too) and after the first statement, by slot (RI1-RI16), valid emits"
 exit 0

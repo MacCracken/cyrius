@@ -485,11 +485,13 @@ fn _resolve_leaf_field(S, si, fi, off): i64 {
 # the chain is stepped and the panic latch keeps the statement to the one error. A field whose type its declaration
 # refused (`p: Later`, Later declared below: `_fld_rtype`) stands down — that declaration's error is the one. Silent
 # under --syntax-only (a sibling file's struct reads as no struct). 1 = refused (the caller stops). CHANGELOG [6.7.16]
+# 6.8.5: and a method of one, `w.n.m()`, which read "expected ';', got '.'". CHANGELOG [6.8.5]
 fn _fld_tail_bad(S): i64 {
     if (PEEKT(S) != 41) { return 0; }
     if (TOKTYP(S, GTI(S) + 1) != 2) { return 0; }
     var n2 = TOKTYP(S, GTI(S) + 2);
-    if (n2 == 10 || n2 == 19) { return 0; }
+    var tail = " is not a struct: it has no field ";
+    if (n2 == 10 || _mchain_targs(S, GTI(S) + 2) != GTI(S) + 2) { tail = " is not a struct: it has no method "; }
     if (_syntax_only == 1) { return 0; }
     var ft = GETFTYPE(S, _rlf_si, _rlf_fi);
     if (ft > 0) { if (ft < 2048) { return 0; } }
@@ -501,14 +503,9 @@ fn _fld_tail_bad(S): i64 {
         _err_n = _err_n + 1;   # counted, as a report the latch swallows is (6.7.16)
     } else {
         STI(S, nti);
-        ERR_IDENT(S, "field ", fnm, " is not a struct: it has no field ", TOKVAL(S, nti));
+        ERR_IDENT(S, "field ", fnm, tail, TOKVAL(S, nti));
     }
-    var i = nti + 1;
-    while (TOKTYP(S, i) == 41) {
-        if (TOKTYP(S, i + 1) != 2) { break; }
-        i = i + 2;
-    }
-    STI(S, i);
+    STI(S, _pf_chain_end(S, nti - 1));
     return 1;
 }
 # The fields whose declared type was refused (`_refuse_field_type`): (struct name, field name) pairs, so a `.name` past

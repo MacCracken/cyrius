@@ -581,7 +581,7 @@ refused7 dc_zone "${P10}var q = P { 1 };\nvar a, b = q.one().m2();\nsyscall(60, 
 refused7 dc_top "${P10}syscall(1, 1, \"\", 0);\nvar q = P { 1 };\nvar a, b = q.one().m2();\nsyscall(60, a + b);\n" "6:19: $DC10 'P.one'"
 DCN="multi-value destructure needs a call on the right-hand side"
 refused7 dc_ctl_op "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.one().m2() + 1; return a + b; }\nsyscall(60, r());\n" "4:43: $DCN"
-refused7 dc_ctl_fld "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.k.m2(); return a + b; }\nsyscall(60, r());\n" "4:43: $DCN"
+refused7 dc_ctl_fld "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.k.m2(); return a + b; }\nsyscall(60, r());\n" "4:47: field 'k' is not a struct: it has no method 'm2'"
 runs7 dc_ctl_ok "${P10}fn r(): i64 { var q = P { 1 }; var a, b = q.me().m2(); return a + b; }\nsyscall(60, r());\n" 7
 
 echo "axis 11 - a free call's type-argument list the call refuses reports its own error, not the destructure's (6.7.20):"
