@@ -15,6 +15,7 @@ include "lib/fmt.cyr"
 include "lib/str.cyr"
 include "lib/vec.cyr"
 include "lib/fnptr.cyr"
+include "lib/slice.cyr"
 include "lib/assert.cyr"
 
 trait Sh { fn sh(self): i64; }
@@ -24,6 +25,7 @@ struct Nx { k: i64; ne: TT; }
 struct Fl { k: i64; f: f64; }
 struct One<A> { v: A; }
 struct Two<A> { u: A; w: A; }
+struct Px<A> { v: A; n: i64; }
 struct O { k: i64; }
 impl Sh for TT { fn sh(self): i64 { return self.a; } }
 impl TT {
@@ -73,6 +75,36 @@ fn c_if<T>(x: T, n: i64): i64 {
     return fncall1(c, n);
 }
 fn c_fld<T>(r: *T): i64 { var c = |k| { return idp(r).a + k; }; return fncall1(c, 1); }
+
+# A type-argument list that ends in `>>`, a name bound to an operator's result, a `**T`, a struct in another one's list.
+fn m_list<T>(b: Px<T>, n: i64): T { return if (n) { idv<Px<T>>(b).v } else { 1.5 }; }
+fn m_op<T>(x: T, p: *T): i64 { var v = *p * 2.0; var u = v; return u.sum() * 10 + idv(x).a; }
+fn m_two<T>(h: **T): i64 { return (**h).a * 100 + (*h).b * 10 + idv(**h).sum(); }
+fn m_deep<T>(b: *Px<Px<T>>, n: i64): i64 {
+    var e = b.v.v * 2.0;
+    return if (n) { idv(b.v.v).a + e.b } else { b.v.n + b.n };
+}
+
+# The body of an #inline generic, written in place of its call in another one's, and closures in it.
+#inline
+fn n_cap<U>(y: U): i64 {
+    var s = Two<U> { y, y };
+    var c = |k| { var d = |j| (100 - s) + j; return fncall1(d, k); };
+    return fncall1(c, 5);
+}
+#inline
+fn n_fld<U>(q: *U): i64 { var c = |k| idp(q).a * 10 + idv(*q).b + k; return fncall1(c, 100); }
+#inline
+fn n_arr<U>(y: U): i64 {
+    var a: U[3]; a[2] = 6;
+    var s: [i32] = &a; var t: [U] = &a; s = t;
+    return s[2] * 10 + s.len;
+}
+fn n_word<T>(x: T): i64 { return n_cap<T>(x); }
+fn n_field<T>(r: *T): i64 { return n_fld(r) + 1; }
+fn n_slice<T>(x: T): i64 { return n_arr<T>(x); }
+fn wordof(p): i64 { return p; }
+fn n_arg<T>(x: T): i64 { var s = Two<T> { x, x }; var c = |k| idv(wordof(s)) + k; return fncall1(c, 1); }
 
 # Each is called from a fn with locals of its own that have to be whole afterwards.
 fn t_if(): i64 {
@@ -126,9 +158,25 @@ fn t_rest(): i64 {
     assert_eq(k0 * 100 + k1, 1122, "the caller's locals");
     return 0;
 }
+fn t_more(): i64 {
+    var k0 = 11; var k1 = 22;
+    var t: TT = TT { 7, 8 }; var pt: *TT = &t; var b1: i8 = 3; var w1: i32 = 0;
+    var f: Px<f64> = Px<f64> { 2.5, 1 }; var d: Px<Px<TT>>; d.v.v = t; d.v.n = 40; d.n = 2;
+    assert_eq(f64_to(m_list(f, 1) * 2.0) * 10 + f64_to(m_list(f, 0) * 2.0), 53, "a list that ends in >>");
+    assert_eq(m_op(t, &t), 307, "a name bound to an operator's result");
+    assert_eq(m_two(&pt), 795, "a **T");
+    assert_eq(m_deep<TT>(&d, 1) * 100 + m_deep<TT>(&d, 0), 2342, "a struct in another one's list");
+    assert_eq(n_word<i8>(b1) & 255, 102, "#inline: a captured struct of 2 bytes, its word");
+    assert_eq(n_field(&t), 179, "#inline: a field of a call's T in a closure");
+    assert_eq(n_slice<i32>(w1), 63, "#inline: a slice from an array of T");
+    assert_eq(n_arg<i8>(b1) & 255, 4, "a captured struct in an argument read in the body of idv");
+    assert_eq(k0 * 100 + k1, 1122, "the caller's locals");
+    return 0;
+}
 
 alloc_init();
 t_if();
 t_field();
 t_rest();
+t_more();
 var r = assert_summary();
