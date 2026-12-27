@@ -354,8 +354,9 @@ program's struct where the file declares it, writes a literal of it or an `impl`
 or reads a field or calls a method on a value of it: a variable, a parameter, a field (`w.q.b`), a call's result (`mk().b`,
 `r.b` with `var r = mk();`, `f<cstring>(x).b`), an enum's payload. Else it is the built-in string, in the whole file, where
 the file takes one by value (`strlen(s: cstring)`, a payload `V(cstring)` that something makes or matches), stores a string
-literal in one (`var s: cstring = "..";`, `r.s = "..";`, `R { ".." }`), returns a literal, a load or an untyped name as one, or derives
-`Serialize` or `Debug` with such a field; so the library is what it was beside such a program. A file that shows neither,
+literal in one (`var s: cstring = "..";`, `r.s = "..";`, `R { ".." }`), or returns a literal, a load or an untyped name as
+one; so the library is what it was beside such a program. A file that derives `Serialize` or `Debug` with such a field means
+the string too, unless it declares the type, whatever else it shows. A file that shows neither,
 one that only says `sizeof(cstring)` or `fn mk(): cstring { return other(); }`, reads the struct. A variable, field, parameter
 or fn *named* `cstring` shows nothing. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
 (6.7.3), a vector type, `Result`, `Option`, `Tagged`, `cstring`, a pointer `*T` (6.6.17), a
