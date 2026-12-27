@@ -12506,7 +12506,10 @@ offsets past the params.
 
 - **Dynamic loop bounds**: `for (i = 0; i < GLOBAL; ...)` re-evaluates each iteration
 - **Operator overloading**: a struct operand over 8 bytes is passed by address (and copied on
-  entry when the parameter is by value); one of 8 bytes or less is passed by value
+  entry when the parameter is by value); one of 8 bytes or less is passed by value. An operand that is more than
+  the struct's name is its own value: `q - rd(q)` passes what `rd` returns. ⚠ Through 6.8.4 it passed the address of
+  `q`, the last name the operand reads, where the operator fn's second parameter is no struct, with no message
+  (`tests/tcyr/crossos/struct_operator_operand_inner_name.tcyr`)
 - **Enum constructors**: a BOXED payload variant (an `enum` without `: stack`) calls `alloc()` —
   init the heap first. The stdlib's `Ok` / `Err` / `Some` / `None` are `: stack` since v6.6.0 and
   allocate nothing

@@ -22,6 +22,10 @@
 #      and `||` tiers: a looser operator before the value, a tighter one after it). PK6 `x * *q % 2` (q an inline Q) is refused at its `*` since 6.8.0's
 #      a22 (an inline struct value is no pointer): re-pinned to that message (it said 'q' is the struct 'Q').
 #
+#   O  (6.8.5) the right operand of an operator fn is its value: `q - rd(q)` passed the ADDRESS of q, the last name the
+#      operand reads, in place of the call's result, in silence (`_op_rhs`). OA tests/tcyr/crossos/
+#      struct_operator_operand_inner_name.tcyr (21 of its 29 assertions red before).
+#
 # Every row runs on x86_64, aarch64 (qemu-aarch64), cx (cxvm) and PE (wine, a private prefix); a missing tool is a SKIP
 # that names it. A refusal is one error line naming the value, no warning, no binary.
 #
@@ -48,6 +52,7 @@
 # mutant: M-OB7 src/frontend/parse/deref_store.cyr _sop_prec "    if (lp >= _sop_lvl(n)) { return 1; }" => "    if (lp > _sop_lvl(n)) { return 1; }" -> "P7 "
 # mutant: M-OB8 src/frontend/parse/deref_store.cyr _sop_lvl "    if (t == 53) { return 2; }" => "    if (t == 53) { return 1; }" -> "PK10 "
 # mutant: M-OB9 src/frontend/parse/deref_store.cyr _sop_lvl "    if (t >= 17) { if (t <= 22) { return 3; } }" => "    if (t >= 17) { if (t <= 22) { return 2; } }" -> "PK9 "
+# mutant: inner_name_is_operand src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (bare == 0) { ev = 0 - 1; }\n" => "" -> "OA "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -249,8 +254,11 @@ refused PK9 "$SWU - 'q' is the struct 'Q'" "x && q == 21: q the left operand of 
 psrc PK10 'if (x || q && 1) { return 1; }'
 refused PK10 "$SWU - 'q' is the struct 'Q'" "x || q && 1: q the left operand of the tighter &&"
 
-FLOOR=33
+echo "=== O (6.8.5): the right operand is its value, not the last name it reads ==="
+tcyr OA tests/tcyr/crossos/struct_operator_operand_inner_name.tcyr
+
+FLOOR=34
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — $rows rows: +% -% *% on a struct over 8 bytes call its operator fn (a17); a struct operand after an integer one or under a unary operator is word arithmetic whatever follows (a18); the value an operator takes as its left operand stays refused"
+echo "PASS: $G — $rows rows: +% -% *% on a struct over 8 bytes call its operator fn (a17); a struct operand after an integer one or under a unary operator is word arithmetic whatever follows (a18); the right operand of an operator fn is its value, whatever name it reads last (6.8.5); the value an operator takes as its left operand stays refused"

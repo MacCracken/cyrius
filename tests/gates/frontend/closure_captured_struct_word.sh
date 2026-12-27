@@ -40,6 +40,7 @@
 # mutant: passed_as_first_word src/frontend/parse/expr/callee.cyr _icall_word "    if (_cwp_is(S, t) == 1) { return 0; }" => "" -> "P11 "
 # mutant: said_by_syntax_only src/frontend/parse/expr/closure.cyr _cwp_note "_panic + _syntax_only" => "_panic" -> "N2 "
 # mutant: notes_not_moved src/frontend/parse/expr/closure.cyr _cwp_grow "i < _cwp_n * 3" => "i < _cwp_n" -> "N3 "
+# mutant: operand_takes_inner_note src/frontend/parse/fn/call_agg.cyr _op_rhs "    if (bare == 0) { ev = 0 - 1; }\n" => "" -> "P50 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -87,6 +88,10 @@ fn rd3(a, b, c): i64 { return b; }
 fn rdd(p, k = 3): i64 { return p; }
 #inline
 fn rin(p): i64 { return p; }
+fn F2_sub(a: F2, b): i64 { return b; }
+fn K3_sub(a: K3, b): i64 { return b; }
+#inline
+fn F2_add(a: F2, b): i64 { return b; }
 '
 SETK='var s = K3 { 5, 6, 7 }; var o = K3 { 8, 9, 1 };'
 SETS='var s: Str = Str { "abcd", 6 }; var o: Str = str_from("ab");'
@@ -172,9 +177,12 @@ P46|S|var h: Str = if (x == 0) { @ } else { o }; r = h;
 P47|L|var q = @; r = q;
 P48|L|r = &s; if (@ + 8 == 8) { r = 0; }
 P49|L|r = &s; if (slice_len(@) != 6) { r = 0; }
+P50|K S L|var q = F2 { 1, 2 }; r = q - rd(@);
+P51|K S L|var q = F2 { 1, 2 }; r = q + (0 + rd(@));
+P52|K|r = s - rd(@);
 X
 NP=$(grep -c . "$T/places")
-[ "$NP" -ge 47 ] || { echo "FAIL: $G: $NP places (floor 47)"; exit 1; }
+[ "$NP" -ge 52 ] || { echo "FAIL: $G: $NP places (floor 52)"; exit 1; }
 setof() { case $1 in K) echo "$SETK" ;; S) echo "$SETS" ;; *) echo "$SETL" ;; esac; }
 fldof() { case $1 in K) echo x ;; S) echo data ;; *) echo ptr ;; esac; }
 # body <kind> <statement, the name written> <n>: a fn whose closure runs it and answers 11 when r is the copy's address
