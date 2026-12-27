@@ -491,10 +491,13 @@ fn _fld_tail_bad(S, beg): i64 {
     if (PEEKT(S) != 41) { return 0; }
     if (TOKTYP(S, GTI(S) + 1) != 2) { return 0; }
     var n2 = TOKTYP(S, GTI(S) + 2);
-    var tail = " is not a struct: it has no field ";
-    if (n2 == 10 || _mchain_targs(S, GTI(S) + 2) != GTI(S) + 2) { tail = " is not a struct: it has no method "; }
     if (_syntax_only == 1) { return 0; }
     var ft = GETFTYPE(S, _rlf_si, _rlf_fi);
+    var tail = " is not a struct: it has no field ";
+    if (n2 == 10 || _mchain_targs(S, GTI(S) + 2) != GTI(S) + 2) {
+        if (IS_ARR_FIELD(ft) == 1) { return 0; }   # `s.w.len()`: the whole array is no value (`_afd_read`)
+        tail = " is not a struct: it has no method ";
+    }
     if (ft > 0) { if (ft < 2048) { return 0; } }
     if (_fld_ptr_sid(S, _rlf_si, _rlf_fi) > 0) { return 0; }
     var nti = GTI(S) + 1;

@@ -116,7 +116,7 @@
 # mutant: M-GK79 src/frontend/parse/fn/stub_copy.cyr _gk_wrap "        s = _gk_tl(S, d, s);" => "" -> "TT37 "
 # mutant: M-GK80 src/frontend/parse/fn/stub_copy.cyr _gk_istup "if (c > a) { a = c; }" => "" -> "TT37 "
 # mutant: M-GK81 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "            if (_gk_isk(S, d, s) == 1) { k = 2; }" => "" -> "V18 "
-# mutant: M-GK82 src/frontend/parse/fn/stub_copy.cyr _gk_isk " || (t >= 17 && t <= 22) || t == 53 || t == 54" => "" -> "V19 "
+# mutant: M-GK82 src/frontend/parse/fn/stub_copy.cyr _gk_isk "            if (t >= 17 && t <= 22) { return 0; }\n" => "" -> "V19 "
 # mutant: M-B1 src/frontend/parse/ctrl.cyr _ie_shape "    _unp_syn = 1;\n" => "" -> "B1 "
 # mutant: M-B2 src/frontend/parse/pair_check.cyr _unp_unlatch "    _panic = 0;\n" => "" -> "B5 "
 # mutant: M-B3 src/frontend/parse/pair_check.cyr _unp_unlatch "if (_pair_sync_sd != _unp_said) { return 0; }" => "" -> "B6 "

@@ -1142,7 +1142,8 @@ fn _gk_isk(S, d, s): i64 {
             while (s < e && _gk_bt(d, s) != 11) { s = s + 1; }
             n = 1;
         } elif (t != 10 && t != 11) {
-            if (_tal_binop(t) == 0 || (t >= 17 && t <= 22) || t == 53 || t == 54) { return 0; }
+            if (_tal_binop(t) == 0 || t == 53 || t == 54) { return 0; }
+            if (t >= 17 && t <= 22) { return 0; }
         }
         s = s + 1;
     }
