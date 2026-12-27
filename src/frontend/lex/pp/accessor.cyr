@@ -221,20 +221,27 @@ fn PP_DBOOL_HELPER(out, op): i64 {
 # type does. CHANGELOG [6.7.10] [6.7.19]
 fn PP_DFIELD_CSTR(S, fi): i64 { return _pp_is_cstr(PP_DFT(S, fi)); }
 # ⛔ 6.8.5 — A FIELD OF THE PROGRAM'S OWN `struct cstring` IS THAT STRUCT IN THE DERIVES TOO, as in a parameter (the user's D1;
-# parse/types/type.cyr `_csn_fold`): the name alone made it a string, so `W_to_json` read the struct's first word as an address
+# parse/types/own_cstring.cyr): the name alone made it a string, so `W_to_json` read the struct's first word as an address
 # (139). 1 = the type at `t` is the built-in string where the construct being expanded stands: no struct or union of the name
 # is declared above it (below it the parser reads the string too) nor a plain enum on either side, or it stands in a library's
 # file, unless that file declares the type. The derives expand in one walk over the whole text (6.7.21's a41), so it is read
 # once, at the first `cstring` field. CHANGELOG [6.8.5]
 var _pp_csn_at = 0;   # where the first declaration of the name stands: 0 not read yet, -1 none
 var _pp_csn_en = 0;   # 1 = it is a plain enum's
+var _pp_csn_lib = 0;  # the library files whose derives read the string: the parser reads it there too (`_csn_derived`)
 fn _pp_is_cstr(t): i64 {
     if (load64(t) != 0x00676E6972747363) { return 0; }   # "cstring\0"
     if (_pp_csn_at == 0) { _pp_csn_read(_pp_dline_base, _pp_dbl); }
     if (_pp_csn_at < 0) { return 1; }
     if (_pp_csn_en == 0) { if (_pp_csn_at > _pp_dline_at) { return 1; } }
     if (_fm_libpath(_pp_curfile_ptr()) == 0) { return 0; }
-    return 1 - _pp_csn_here(_pp_dline_base, _pp_csn_at);
+    if (_pp_csn_here(_pp_dline_base, _pp_csn_at) == 1) { return 0; }
+    if (_pp_csn_lib == 0) { _pp_csn_lib = vec_new(); }
+    var f = _pp_curfile_ptr();
+    var n = 0;
+    while (load8(f + n) != 0) { n = n + 1; }
+    vec_push(_pp_csn_lib, _pp_dcopy(f, n));
+    return 1;
 }
 fn _pp_csn_read(b, n): i64 {
     _pp_csn_at = 0 - 1;

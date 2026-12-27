@@ -1,0 +1,476 @@
+# PARSER — types: a program's own type `cstring`, beside a library that means the string by that name.
+# ================================================================
+# ⛔ 6.8.5 — A PROGRAM'S OWN `struct cstring` IS ITS STRUCT AS A PARAMETER'S TYPE TOO, AND THE LIBRARY KEEPS THE BUILT-IN
+# ONE. `_classify_param_type` read the name before any struct, so `fn f(s: cstring)` was the one-word string: a struct over
+# 8 bytes passed its first word (139), an untyped `self` found no struct, `*cstring` took no `s` for `&s`. It reads the
+# struct now, a union and an enum of the name as well (`_csn_nm`, from the tokens, so pass 1 and pass 2 agree). But almost
+# every program includes a library that says `s: cstring` and means the string (lib/string.cyr's `strlen`), and beside a
+# struct of three words not one of them would compile. So before any pass reads a name, a library file's `cstring` is
+# given a name of its own, the built-in type's: the spelling and two bytes 1, which no source writes, PRSTR does not print
+# and `_tpn_mint` (one) does not make. A library file is one of `lib/`: the stdlib's, a dependency's. A program that
+# declares no such type has none of this.
+#
+# WHAT A LIBRARY FILE MEANS is read from the file (`_csn_sign`). It means the struct when it declares it, writes its literal or
+# an `impl` for it, or reads a field or a method of a value of the type: a variable's, a parameter's, a field's (`w.q.b`), a
+# call's (`mk().b`, and `r.b` with `var r = mk();`), a payload's. Else it means the string, in every place, when it takes one
+# by value (a parameter, an enum's payload: through 6.8.4 no struct went in there), or makes one of a string literal or a
+# word. A file that shows neither is left as it is, the struct as through 6.8.4: `sizeof(cstring)` alone, a field that is
+# never read, `fn mk(): cstring { return mq(); }`. A derive that wrote such a field decides first (`_csn_derived`).
+# CHANGELOG [6.8.5]
+var _csn_nm = 0;   # the name offset + 1 of a struct, union or enum `cstring` the source declares; 0 = none
+var _csn_at = 0;   # the first such name's token
+# The name at token `k`, behind a declaration's keyword.
+fn _csn_decl(S, k): i64 {
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (L64(S + 0xEC00000 + TOKVAL(S, k)) != 0x00676E6972747363) { return 0; }   # "cstring\0"
+    if (_csn_nm == 0) { _csn_at = k; }
+    _csn_nm = TOKVAL(S, k) + 1;
+    return 0;
+}
+fn _csn_fold(S): i64 {
+    if (_csn_nm == 0) { return 0; }
+    var at = vec_new();   # the library files' `cstring` tokens
+    var n = GTCNT(S);
+    var k = 0;
+    while (k < n) {
+        if (TOKTYP(S, k) == 2) { if (TOKVAL(S, k) == _csn_nm - 1) {
+                if (_csn_libfile(S, _fm_file(S, GTLINE(S, k))) == 1) { vec_push(at, k); }
+            } }
+        k = k + 1;
+    }
+    n = vec_len(at);
+    if (n == 0) { return 0; }
+    var own = _csn_mint(S);
+    var f = 0;            # the file last read, and what it means
+    var st = 0;
+    var i = 0;
+    while (i < n) {
+        k = vec_get(at, i);
+        var kf = _fm_file(S, GTLINE(S, k));
+        if (kf != f) { f = kf; st = _csn_means(S, at, f); }
+        if (_csn_str(S, k, st) == 1) { S64(S + 0xAC00000 + k * 8, own); }
+        i = i + 1;
+    }
+    return 0;
+}
+# 1 = the file `f` (`_fm_file`'s id, 0 the build's entry) is a library's.
+fn _csn_libfile(S, f): i64 {
+    if (f == 0) { return 0; }
+    return _fm_libpath(S + 0x721000 + f - 1);
+}
+fn _csn_mint(S): i64 {
+    NPOS_GUARD(S, 10);
+    var np = GNPOS(S);
+    S64(S + 0xEC00000 + np, 0x01676E6972747363);   # "cstring", 1
+    store8(S + 0xEC00000 + np + 8, 1);
+    store8(S + 0xEC00000 + np + 9, 0);
+    SNPOS(S, np + 10);
+    return np;
+}
+# 1 = the name at `noff`, whose first seven bytes are `cstring`, is the built-in type's: that word, or a library's.
+fn _csn_bi(S, noff): i64 {
+    var e = L64(S + 0xEC00000 + noff + 7) & 0xFFFFFF;
+    if ((e & 0xFF) == 0) { return 1; }
+    if (e == 0x000101) { return 1; }
+    return 0;
+}
+
+# 1 = a derive in the file `f` read a `cstring` field as the string (lex/pp/accessor.cyr): it works on the text, before any
+# sign is read, and the parser follows it.
+fn _csn_derived(S, f): i64 {
+    if (_pp_csn_lib == 0) { return 0; }
+    var b = S + 0x721000 + f - 1;
+    var n = 0;
+    while (load8(b + n) != 0) { n = n + 1; }
+    var i = 0;
+    while (i < vec_len(_pp_csn_lib)) {
+        if (_drv_is(b, 0, n, vec_get(_pp_csn_lib, i)) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# What the library file `f` shows, of its tokens `at`: 1 the struct; else the sum of 2 the string, and 4 a variable, a fn, a
+# field or a parameter of that name.
+fn _csn_means(S, at, f): i64 {
+    var n = vec_len(at);
+    var dv = _csn_derived(S, f);
+    var st = dv * 2;
+    var i = 0;
+    while (i < n) {
+        var k = vec_get(at, i);
+        if (_fm_file(S, GTLINE(S, k)) == f) {
+            var r = _csn_sign(S, k, f);
+            if (r != 1) { st = st | r; }
+            elif (dv == 0) { return 1; }
+        }
+        i = i + 1;
+    }
+    return st;
+}
+# 1 = the `cstring` at token `k` is the string, in a file that shows `st`. A name keeps its spelling: beside one, only what
+# can be no name is taken for a type.
+fn _csn_str(S, k, st): i64 {
+    if (st == 2) { return 1; }
+    if ((st & 2) == 0) { return 0; }
+    var j = _csn_stars(S, k);
+    var p = TOKTYP(S, j);
+    if (p == 49) { return 1; }
+    if (p != 10 && p != 28) { return 0; }
+    if (TOKTYP(S, j - 1) == 49) { return 1; }   # `: (cstring, i64)`, `: [cstring]`
+    if (p == 10) { if (_csn_variant(S, j) > 0 || _csn_of(S, j, 0x0000666F657A6973) == 1) { return 1; } }   # "sizeof\0\0"
+    return 0;
+}
+# 1 = the `(` at token `o` is behind the name `w`, at most eight bytes.
+fn _csn_of(S, o, w): i64 {
+    if (TOKTYP(S, o - 1) != 2) { return 0; }
+    var e = L64(S + 0xEC00000 + TOKVAL(S, o - 1));
+    if (w >> 56 == 0) { e = e & 0x00FFFFFFFFFFFFFF; }
+    return e == w;
+}
+# The token before the type at `k`, its `*`s stepped over.
+fn _csn_stars(S, k): i64 {
+    k = k - 1;
+    while (k > 0) { if (TOKTYP(S, k) != 8) { break; } k = k - 1; }
+    return k;
+}
+# What the `cstring` at token `k` shows, as `_csn_means` has it.
+fn _csn_sign(S, k, f): i64 {
+    var j = _csn_stars(S, k);
+    var p = TOKTYP(S, j);
+    var nx = TOKTYP(S, k + 1);
+    if (p == 49) {
+        if (TOKTYP(S, j - 1) == 11) { return _csn_result(S, j - 1, k); }
+        return _csn_typed(S, j - 1, k, f);
+    }
+    if (p == 40 || p == 101 || p == 60) { return 1; }   # its declaration
+    if (nx == 13) { if (p != 75) { return 1; } }        # its literal, an `impl`; `match cstring {` is a variable
+    if (p != 10 && p != 19 && p != 28 && p != 31) { return 4; }
+    if (nx == 49 || nx == 4 || nx == 10) { return 4; }   # in a list: `cstring: x`, `cstring = x`, `cstring(x)`
+    if (_csn_fname(S, _csn_open(S, k)) > 0) { return 4; }   # `fn f(cstring, s: cstring)`
+    if (p == 10) {
+        if (_csn_of(S, j, 0x666F74657366666F) == 1) { return 1; }   # "offsetof": of a field
+        return _csn_payload(S, j);
+    }
+    if (p == 19 || p == 31) { return _csn_targ(S, k); }
+    return 0;
+}
+
+# ── the places ──
+# The `(`, `[` or `{` that token `i` stands in, or 0.
+fn _csn_open(S, i): i64 {
+    var d = 0;
+    i = i - 1;
+    while (i > 0) {
+        var t = TOKTYP(S, i);
+        if (t == 11 || t == 14 || t == 29) { d = d + 1; }
+        elif (t == 10 || t == 13 || t == 28) {
+            if (d == 0) { return i; }
+            d = d - 1;
+        }
+        i = i - 1;
+    }
+    return 0;
+}
+# The keyword (`struct`, `union`, `enum`) whose body opens at token `b`, or 0.
+fn _csn_kw(S, b): i64 {
+    if (TOKTYP(S, b) != 13) { return 0; }
+    var r = 0;
+    b = b - 1;
+    while (b >= 0) {
+        var t = TOKTYP(S, b);
+        if (t == 5 || t == 13 || t == 14) { return r; }
+        if (t == 40 || t == 60 || t == 101) { r = t; }   # the first of them: `enum E: union {`
+        b = b - 1;
+    }
+    return r;
+}
+# What the name at token `v`, a type behind it, is: 1 a parameter, 2 a field, 0 a variable.
+fn _csn_place(S, v): i64 {
+    var t = TOKTYP(S, v - 1);
+    if (t == 3 || t == 168) { return 0; }
+    var o = _csn_open(S, v);
+    if (TOKTYP(S, o) == 10) { return 1; }
+    t = _csn_kw(S, o);
+    if (t == 40 || t == 101) { return 2; }
+    return 0;
+}
+# The token before `o`, a list `<..>` there stepped over: `f` of `f<T>(`.
+fn _csn_back(S, o): i64 {
+    o = o - 1;
+    if (TOKTYP(S, o) != 20) { return o; }
+    while (o > 1) { if (TOKTYP(S, o) == 19) { break; } o = o - 1; }
+    return o - 1;
+}
+# The name of the fn whose parameters open at token `o`, or 0.
+fn _csn_fname(S, o): i64 {
+    if (o < 2) { return 0; }
+    if (TOKTYP(S, o) != 10) { return 0; }
+    o = _csn_back(S, o);
+    if (TOKTYP(S, o - 1) != 32) { return 0; }
+    return o;
+}
+# The variant whose payload's `(` is token `o`, or 0.
+fn _csn_variant(S, o): i64 {
+    if (TOKTYP(S, o - 1) != 2) { return 0; }
+    if (_csn_kw(S, _csn_open(S, o - 1)) != 60) { return 0; }
+    return o - 1;
+}
+
+# ── the signs ──
+# `<name>: cstring`, the name at token `v`.
+fn _csn_typed(S, v, k, f): i64 {
+    if (TOKTYP(S, v) != 2) { return 0; }
+    if (TOKVAL(S, v) == _em_nm(S)) { return 0; }   # an inline enum's arm (`_eu_arm`): the `.` behind it is the payload's
+    if (TOKVAL(S, v) == _eu_np - 1) { return 0; }  # ... and its constructor's parameter (`_eu_gen`): the payload's sign
+    var w = _csn_place(S, v);
+    if (w == 2) { return _csn_field(S, v, f); }
+    if (_csn_dot(S, v, k + 1, w) == 1) { return 1; }
+    if (TOKTYP(S, k - 1) == 8) { return 0; }
+    if (w == 1) { return 2; }
+    return _csn_lit(S, k + 1);
+}
+# 2 = a string literal is stored from token `i` on, `= "..."`. (`= load64(p)` may be a struct's address.)
+fn _csn_lit(S, i): i64 {
+    if (TOKTYP(S, i) == 4 && TOKTYP(S, i + 1) == 30) { return 2; }
+    return 0;
+}
+# 1 = the name at token `i` has a field or a method read behind it, or behind the parentheses around it: `s.b`, `(*p).b`.
+fn _csn_read(S, i): i64 {
+    if (TOKTYP(S, i - 1) == 41) { return 0; }   # a field of that name
+    var d = _gw_read(S, i);
+    if (d < 0) { return 0; }
+    return TOKTYP(S, d + 1) == 2;
+}
+# 1 = the variable (`w` 0) or the parameter (1) at token `v` is read so from token `k` on: to the end of its block, a parameter
+# to the end of its fn (a trait member's to the `;`), a global to the end of the source. Where another variable, parameter or
+# payload of the name stands, the name is that one's.
+fn _csn_dot(S, v, k, w): i64 {
+    var n = GTCNT(S);
+    var nm = TOKVAL(S, v);
+    var d = 0;
+    while (k < n) {
+        var t = TOKTYP(S, k);
+        if (t == 13) { d = d + 1; }
+        elif (t == 14) { d = d - 1; if (d < w) { return 0; } }
+        elif (t == 5) { if (d < w) { return 0; } }
+        elif (t == 32) { if (_csn_has(S, k, nm) == 1) { k = _tok_skip_block(S, k, n); } }
+        elif (t == 2) { if (TOKVAL(S, k) == nm) {
+                if (_csn_read(S, k) == 1) { return 1; }
+                var e = _csn_other(S, k);
+                if (TOKTYP(S, k + 1) != 11) { while (k < e && TOKTYP(S, k) != 5) {   # `var s = s.n;` reads this one
+                        k = k + 1;
+                        if (TOKTYP(S, k) == 2) { if (TOKVAL(S, k) == nm) { if (_csn_read(S, k) == 1) { return 1; } } }
+                    } }
+                k = e;
+            } }
+        k = k + 1;
+    }
+    return 0;
+}
+# 1 = the fn at token `k` has a parameter `nm`, and a body.
+fn _csn_has(S, k, nm): i64 {
+    while (TOKTYP(S, k) != 10) { if (TOKTYP(S, k) == 5 || TOKTYP(S, k) == 13 || TOKTYP(S, k) == 12) { return 0; } k = k + 1; }
+    var c = _call_close(S, k);
+    var r = 0;
+    while (k < c) {
+        if (TOKTYP(S, k) == 2) { if (TOKVAL(S, k) == nm) { if (TOKTYP(S, k - 1) == 10 || TOKTYP(S, k - 1) == 31) { r = 1; } } }
+        k = k + 1;
+    }
+    while (k < GTCNT(S)) {
+        if (TOKTYP(S, k) == 5) { return 0; }
+        if (TOKTYP(S, k) == 13) { return r; }
+        k = k + 1;
+    }
+    return 0;
+}
+# The name at token `k` declares another variable, `var s = ..` or an arm's `V(s) =>`: the last token where it is that one. Else
+# `k`. (`var a, s = ..` gives a word, which has no field.)
+fn _csn_other(S, k): i64 {
+    if (TOKTYP(S, k - 1) == 3) {
+        var e = _tok_for_end(S, k);
+        if (e > 0) { return e; }
+        return _csn_block_end(S, k);
+    }
+    if (_csn_arm(S, k) == 0) { return k; }
+    if (TOKTYP(S, k + 4) == 13) { return _tok_skip_block(S, k + 4, GTCNT(S)); }
+    return k;
+}
+# 1 = the name at token `k` is what an arm declares, `V(s) =>`.
+fn _csn_arm(S, k): i64 {
+    if (TOKTYP(S, k) != 2) { return 0; }
+    if (TOKTYP(S, k - 1) != 10 || TOKTYP(S, k - 2) != 2) { return 0; }
+    if (TOKTYP(S, k + 1) != 11 || TOKTYP(S, k + 2) != 4) { return 0; }
+    return TOKTYP(S, k + 3) == 20;
+}
+# The token before the `}` that ends the block token `k` stands in, or the source's end.
+fn _csn_block_end(S, k): i64 {
+    var n = GTCNT(S);
+    var d = 0;
+    while (k < n) {
+        var t = TOKTYP(S, k);
+        if (t == 13) { d = d + 1; }
+        if (t == 14) { if (d == 0) { return k - 1; } d = d - 1; }
+        k = k + 1;
+    }
+    return n;
+}
+# A field's, at token `v`: `.q.` in the file, when no other struct of the source has a `q` of another type; else a string
+# literal in it, `.q = "..."` or `W { "...", 1 }`.
+fn _csn_field(S, v, f): i64 {
+    var n = GTCNT(S);
+    var nm = TOKVAL(S, v);
+    var r = 0;
+    var i = 1;
+    while (i < n) {
+        if (TOKTYP(S, i) == 2) { if (TOKVAL(S, i) == nm) {
+                if (TOKTYP(S, i - 1) == 41) {
+                    if (_fm_file(S, GTLINE(S, i)) == f) {
+                        if (TOKTYP(S, i + 1) == 41 && TOKTYP(S, i + 2) == 2) { r = r | 1; }
+                        r = r | _csn_lit(S, i + 1);
+                    }
+                } elif (TOKTYP(S, i + 1) == 49 && TOKTYP(S, i + 2) == 30) { r = r | 2; }   # `W { q: "..." }`
+                elif (TOKTYP(S, i + 1) == 49) {
+                    if (TOKVAL(S, i + 2) != _csn_nm - 1) { if (_csn_place(S, i) == 2) { return 0; } }
+                }
+            } }
+        i = i + 1;
+    }
+    if ((r & 1) == 1) { return 1; }
+    return r | _csn_made(S, v, f);
+}
+# 2 = a literal of the struct whose field stands at token `v` holds a string in its place.
+fn _csn_made(S, v, f): i64 {
+    var b = _csn_open(S, v);
+    var m = _csn_back(S, b);
+    var x = _csn_nth(S, b, v);
+    var n = GTCNT(S);
+    var i = 1;
+    while (i < n) {
+        if (TOKTYP(S, i) == 2 && TOKTYP(S, i + 1) == 13) { if (TOKVAL(S, i) == TOKVAL(S, m) && i != m) {
+                if (_fm_file(S, GTLINE(S, i)) == f) {
+                    var k = i + 2;
+                    while (k < n && _csn_items(S, i + 1, k) < x) { k = k + 1; }
+                    if (TOKTYP(S, k) == 30) { return 2; }
+                }
+            } }
+        i = i + 1;
+    }
+    return 0;
+}
+# How many fields the struct whose body opens at token `b` has before the one at token `v`, by their names.
+fn _csn_nth(S, b, v): i64 {
+    var a = 0;
+    var r = 0;
+    while (b < v) {
+        var t = TOKTYP(S, b);
+        if (t == 19) { a = a + 1; }
+        if (t == 20) { a = a - 1; }
+        if (t == 2 && a == 0) { t = TOKTYP(S, b - 1); if (t != 49 && t != 8) { r = r + 1; } }
+        b = b + 1;
+    }
+    return r;
+}
+# The commas of the literal that opens at token `b`, before token `e`; 1 << 30 when it ends first.
+fn _csn_items(S, b, e): i64 {
+    var d = 0;
+    var r = 0;
+    while (b < e) {
+        var t = TOKTYP(S, b);
+        if (t == 10 || t == 13 || t == 28) { d = d + 1; }
+        elif (t == 11 || t == 14 || t == 29) { d = d - 1; if (d == 0) { return 1 << 30; } }
+        elif (t == 31) { if (d == 1) { r = r + 1; } }
+        b = b + 1;
+    }
+    return r;
+}
+# A result's, `) : cstring`, the `)` at token `c`: what is done with a call of the fn, in any file, else what the fn returns.
+fn _csn_result(S, c, k): i64 {
+    var o = _csn_open(S, c);
+    var m = _csn_fname(S, o);
+    if (m == 0) { return 0; }
+    var n = GTCNT(S);
+    var i = 1;
+    while (i < n) {
+        if (TOKTYP(S, i) == 2) { if (TOKVAL(S, i) == TOKVAL(S, m) && i != m) {
+                if (_csn_called(S, i) == 1) { return 1; }
+            } }
+        i = i + 1;
+    }
+    if (TOKTYP(S, k - 1) == 8 || TOKTYP(S, k + 1) != 13) { return 0; }
+    n = _tok_skip_block(S, k + 1, n);
+    while (k < n) {
+        if (TOKTYP(S, k) == 33) { if (_csn_word(S, o, k + 1) == 1) { return 2; } }
+        k = k + 1;
+    }
+    return 0;
+}
+# 1 = the value returned from token `i` on, in the fn whose list opens at token `o`, is a word and no struct: a string, a number
+# or a load, or a name that has one and no type (`var p = "..";`, an untyped parameter).
+fn _csn_word(S, o, i): i64 {
+    var t = TOKTYP(S, i);
+    if (t == 30 || t == 1 || t == 44) { return 1; }
+    if (t != 2 || TOKTYP(S, i + 1) != 5) { return 0; }
+    var d = _tok_name_decl(S, o, i, TOKVAL(S, i));
+    if (d < 0) { d = _csn_global(S, TOKVAL(S, i)); }
+    if (d < 0) { return 0; }
+    if (d < i) { if (TOKTYP(S, d - 1) != 3) { return TOKTYP(S, d + 1) != 49; } }
+    if (TOKTYP(S, d + 1) != 4) { return 0; }
+    t = TOKTYP(S, d + 2);
+    if (t == 30 || t == 1 || t == 44) { return 1; }
+    return 0;
+}
+# The global variable `nm`'s declaration, or -1.
+fn _csn_global(S, nm): i64 {
+    var i = 1;
+    while (i < GTCNT(S)) {
+        if (TOKTYP(S, i) == 2) { if (TOKVAL(S, i) == nm) { if (TOKTYP(S, i - 1) == 3) { if (_csn_open(S, i) == 0) { return i; } } } }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+# 1 = the call `f(..)`, `f<..>(..)`, its name at token `i`, has a field read behind it, or is the value of a variable that has.
+fn _csn_called(S, i): i64 {
+    var o = i + 1;
+    if (TOKTYP(S, o) == 19) { o = _tok_targs_close(S, o + 1) + 1; }
+    if (o == 0) { return 0; }
+    if (TOKTYP(S, o) != 10) { return 0; }
+    var c = _call_close(S, o);
+    var b = i;
+    while (TOKTYP(S, b - 1) == 41 && TOKTYP(S, b - 2) == 2) { b = b - 2; }   # `x.f(..)`
+    _gw_po = _gw_open(S, b);
+    o = _gw_shut(S, c + 1);
+    if (TOKTYP(S, o) == 41) { return TOKTYP(S, o + 1) == 2; }
+    if (TOKTYP(S, b - 1) != 4 || TOKTYP(S, b - 2) != 2 || TOKTYP(S, b - 3) != 3) { return 0; }
+    return _csn_dot(S, b - 2, c + 1, 0);
+}
+# A type argument, at token `k`: `f<cstring>(..)` is a call that gives one, as a result's is.
+fn _csn_targ(S, k): i64 {
+    var i = k;
+    while (i > 0) {
+        i = i - 1;
+        var t = TOKTYP(S, i);
+        if (t == 19) { break; }
+        if (t != 2 && t != 31 && t != 8) { return 0; }
+    }
+    if (TOKTYP(S, i - 1) != 2) { return 0; }
+    return _csn_called(S, i - 1);
+}
+# A payload's, its `(` at token `o`: one by value, as a parameter, unless an arm of the variant reads a field of it. A variant
+# that no file makes or matches shows nothing, below the program's type; above it the parser reads the string.
+fn _csn_payload(S, o): i64 {
+    var v = _csn_variant(S, o);
+    if (v == 0) { return 0; }
+    var n = GTCNT(S);
+    var r = 0;
+    var i = 1;
+    while (i < n) {
+        if (TOKTYP(S, i) == 2 && TOKTYP(S, i + 1) == 10) { if (TOKVAL(S, i) == TOKVAL(S, v) && i != v && TOKTYP(S, i - 1) != 32) {
+                r = 2;
+                if (_csn_arm(S, i + 2) == 1) { if (_csn_dot(S, i + 2, i + 6, 1) == 1) { return 1; } }
+            } }
+        i = i + 1;
+    }
+    if (TOKTYP(S, o + 1) == 8) { return 0; }
+    if (v < _csn_at) { return 2; }
+    return r;
+}

@@ -349,10 +349,15 @@ struct, passed by value as any other (6.7.14: as a parameter it was read as the 
 handle, so the caller pushed its first field and the callee faulted), and so is a struct named like a vector
 type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A program's own `struct cstring`
 (or union, or enum) is its type in a parameter too (6.8.5; through 6.8.4 `s: cstring` was the string there, and a struct
-over 8 bytes crashed), and the library beside it keeps the string: in a file of `lib/` - the stdlib's, a dependency's -
-`cstring` is the built-in type, so `strlen(s: cstring)` is what it was. Such a file means the program's struct when it shows
-it: it declares the struct, writes a literal of it or an `impl` for it, or reads a field or calls a method on a name of that
-type. One that only hands such a value on does not show it. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
+over 8 bytes crashed). What the name is in a file of `lib/`, the stdlib's or a dependency's, that file shows. It is the
+program's struct where the file declares it, writes a literal of it or an `impl` for it, names a field of it in `offsetof`,
+or reads a field or calls a method on a value of it: a variable, a parameter, a field (`w.q.b`), a call's result (`mk().b`,
+`r.b` with `var r = mk();`, `f<cstring>(x).b`), an enum's payload. Else it is the built-in string, in the whole file, where
+the file takes one by value (`strlen(s: cstring)`, a payload `V(cstring)` that something makes or matches), stores a string
+literal in one (`var s: cstring = "..";`, `r.s = "..";`, `R { ".." }`), returns a literal, a load or an untyped name as one, or derives
+`Serialize` or `Debug` with such a field; so the library is what it was beside such a program. A file that shows neither,
+one that only says `sizeof(cstring)` or `fn mk(): cstring { return other(); }`, reads the struct. A variable, field, parameter
+or fn *named* `cstring` shows nothing. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
 (6.7.3), a vector type, `Result`, `Option`, `Tagged`, `cstring`, a pointer `*T` (6.6.17), a
 multi-value `(T1, T2)` / `(T1, T2, T3)` (see [Multi-Return](#multi-return)), `dyn Tr` (6.7.8) or
 a generic fn's first or second type parameter — `fn f(): u8`, `: u64` and an enum are

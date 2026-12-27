@@ -21,7 +21,7 @@ fn _cpt_byname(S, tnoff, c): i64 {
 #   (9 is `_param_class`'s `*V`; an integer 128-bit vector is its negative descriptor, below)
 # Byte-compares over the name pool plus one FINDSTRUCT for the three by-name handles
 # (`_cpt_byname`, 6.7.14) and the program's own declarations for a vector name (`_cpt_vec`, 6.7.14) and for `cstring`
-# (parse/types/type.cyr `_csn_fold`, 6.8.5).
+# (parse/types/own_cstring.cyr, 6.8.5).
 # Extracted verbatim from the PARSE_FN_DEF param loop so the pass-1 signature
 # prescan (_prescan_fn_sig) and the pass-2 definition agree byte-for-byte.
 fn _classify_param_type(S, tnoff): i64 {

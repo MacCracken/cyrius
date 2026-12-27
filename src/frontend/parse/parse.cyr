@@ -99,6 +99,7 @@ include "src/frontend/parse/vis.cyr"
 # included HERE, one after another in its old order, so the token stream, and every compiler built from it, is the
 # same. One parent, no nesting. CHANGELOG [6.7.18]
 include "src/frontend/parse/types/type.cyr"
+include "src/frontend/parse/types/own_cstring.cyr"
 include "src/frontend/parse/types/tuple.cyr"
 include "src/frontend/parse/types/dyn.cyr"
 include "src/frontend/parse/types/dyn_call.cyr"
