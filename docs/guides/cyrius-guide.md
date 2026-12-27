@@ -14665,6 +14665,12 @@ quoted). `{expr}` values inlined, spreads
 (`{...obj}`) passed through; an attribute's value may be an element (`icon=<b />`). `{expr}` children
 inlined, `{...list}` spread. Self-closing handled.
 
+A fragment is a call whose tag and props are null: `<>a<b/></>` is `h(null, null, "a", h("b", null))`. With the
+built-in `h` that is a `DocumentFragment` (since 6.8.5): its children, and no element around them. Appended, it
+moves its children into the parent and is empty then, so a second append adds nothing; and it has no `remove()`,
+`replaceWith()` or `setAttribute()`. A page that wants to move or take out what it shows writes an element there.
+Before 6.8.5 a fragment was an element named `<null>`, which stood between `ul` and `li`. See CHANGELOG [6.8.5].
+
 Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
 
 | Source | Child |
@@ -14689,7 +14695,7 @@ brings the runtime):
 ```javascript
 function h(t, p, ...c) {
   if (typeof t === "function") return t(Object.assign({}, p, { children: c }));
-  const e = document.createElement(t);
+  const e = t === null ? document.createDocumentFragment() : document.createElement(t);
   for (const k in (p || {})) {
     const v = p[k];
     if (k === "className") e.className = v;

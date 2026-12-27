@@ -5,7 +5,7 @@
 # source says. tests/gates/toolchain/emit_js_rows.sh compares the bytes and needs nothing; this one asks an engine
 # whether those bytes mean what the TypeScript means, so a wrong text that was taken over into the .js is caught.
 #
-# Each .out was compared with what node's own TypeScript transform makes of the same source; those of the two .tsx
+# Each .out was compared with what node's own TypeScript transform makes of the same source; those of the .tsx
 # (that transform does not lower JSX) were worked out by hand. m.js.txt is the module the fixtures import.
 # A fixture with no .out is red, and so are fewer fixtures than the floor.
 #
@@ -16,6 +16,7 @@
 # mutant: property_not_set src/backend/js/emit.cyr _ej_ctor_body "return _ej_body_of(ts_base, src, list, props, 1);" => "return _ej_body(ts_base, src, list);" -> "param_props: node rc"
 # mutant: string_member_reversed src/backend/js/emit.cyr _ej_enum_member "if (is != 2) { _ejs(\"] = \"); _ej_member_str(src, nm); }" => "_ejs(\"] = \"); _ej_member_str(src, nm);" -> "enums: node rc"
 # mutant: static_unwritten src/backend/js/emit.cyr _ej_member_mods "\"static \"" => "\"\"" -> "members: node rc 1"
+# mutant: fragment_is_an_element src/backend/js/emit.cyr _ej_prelude "t === null ? document.createDocumentFragment() : " => "" -> "fragment: node rc 0"
 set -u
 CC=${CYCC:-}
 case $CC in ''|/*) ;; *) CC=$PWD/$CC ;; esac
@@ -49,7 +50,7 @@ for f in tests/fixtures/ts_emit/*.ts tests/fixtures/ts_emit/*.tsx; do
         diff "$want" "$T/$b.got" | head -6 | sed 's/^/      /' || :
     fi
 done
-[ "$n" -ge 8 ] || { echo "  FAIL: $n fixtures (floor 8)"; fail=1; }
+[ "$n" -ge 9 ] || { echo "  FAIL: $n fixtures (floor 9)"; fail=1; }
 [ "$fail" = 0 ] || { echo "FAIL $G"; exit 1; }
 echo "PASS $G: $n modules run under node $(node --version) and print what they should"
 exit 0
