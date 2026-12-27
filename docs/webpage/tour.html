@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tour of Cyrius</title>
+<meta name="description" content="Sixteen short programs that show the Cyrius language, each with what it prints.">
+<meta name="theme-color" content="#f5b52e" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101f4d" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/special-gothic-expanded-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="plain-top">
+  <div class="in">
+    <nav class="top" aria-label="Main">
+      <a class="name" href="index.html">Cyrius</a>
+      <a href="tour.html" aria-current="page">Tour</a>
+      <a href="index.html#build">How it is built</a>
+      <a href="index.html#platforms">Platforms</a>
+      <a href="index.html#library">Library</a>
+      <a href="index.html#install">Install</a>
+      <a href="https://github.com/MacCracken/cyrius">GitHub</a>
+    </nav>
+    <div>
+      <h1>Tour of the language</h1>
+      <p class="lead">Sixteen short programs. Save any of them as <code>try.cyr</code> and run it with <code>cyrius run try.cyr</code>. What each one prints was recorded with Cyrius 6.8.4.</p>
+    </div>
+  </div>
+</header>
+<main class="band" id="main">
+  <div class="in tour">
+    <aside><nav aria-label="Steps of the tour">
+      <a href="#hello">Hello</a>
+      <a href="#values">Values</a>
+      <a href="#functions">Functions</a>
+      <a href="#control">Control flow</a>
+      <a href="#structs">Structs and methods</a>
+      <a href="#traits">Traits</a>
+      <a href="#enums">Enums and match</a>
+      <a href="#errors">Errors</a>
+      <a href="#generics">Generics</a>
+      <a href="#memory">Memory</a>
+      <a href="#overflow">Overflow</a>
+      <a href="#compile-time">Work at compile time</a>
+      <a href="#threads">Threads</a>
+      <a href="#simd">Vectors</a>
+      <a href="#json">JSON</a>
+      <a href="#tests">Tests</a>
+    </nav></aside>
+    <div>
+      <section class="stop" id="hello">
+        <div><h2>Hello</h2><p>A program starts at its top-level code, and then runs <code>main</code> if there is one. What <code>main</code> returns is the exit code.</p><p><code>include</code> brings in a library file. In a project, the manifest does this for you.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+fn main() {
+    println("Hello from Cyrius");
+    return 0;
+}</code></pre><pre class="out">Hello from Cyrius</pre></div>
+      </section>
+      <section class="stop" id="values">
+        <div><h2>Values</h2><p>A plain <code>var</code> is a 64-bit integer. Write a type when you want something else, such as a <code>bool</code> or an <code>f64</code>.</p><p>A <code>const</code> takes no storage. Every use of it is its value.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/fmt.cyr"
+
+const LIMIT = 7;                  # no storage, just a value
+
+fn main() {
+    var x = 42;                   # an i64: one machine word
+    var ready: bool = LIMIT &gt; 5;
+    var ratio: f64 = 1.5;         # floating-point arithmetic
+    var name = "cyrius";          # points at a C-style string
+
+    println(name);
+    println_int(x * LIMIT);
+    fmt_float(ratio * 4.0, 2);
+    println("");
+    return if (ready) { 0 } else { 1 };
+}</code></pre><pre class="out">cyrius
+294
+6.00</pre></div>
+      </section>
+      <section class="stop" id="functions">
+        <div><h2>Functions</h2><p>The last parameters may have defaults, and a call may name its arguments.</p><p>A function can return two or three values. Take them all at once.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+fn area(w, h = 2, depth = 1) {        # trailing defaults
+    return w * h * depth;
+}
+
+fn order(a, b): (i64, i64) {          # two results, in two registers
+    if (a &lt; b) { return (a, b); }
+    return (b, a);
+}
+
+fn main() {
+    println_int(area(5));             # 10
+    println_int(area(5, depth: 3));   # 30: an argument by name
+    var lo, hi = order(9, 4);
+    println_int(lo * 10 + hi);        # 49
+    return 0;
+}</code></pre><pre class="out">10
+30
+49</pre></div>
+      </section>
+      <section class="stop" id="control">
+        <div><h2>Control flow</h2><p>Besides <code>while</code> and the three-part <code>for</code> there are ranges, <code>loop</code> and <code>do</code>. An <code>if</code> can also be a value.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+fn main() {
+    var total = 0;
+    for i in 0..5 { total += i; }           # 0 up to 4
+
+    var n = 27;
+    var steps = 0;
+    loop {
+        if (n == 1) { break; }
+        n = if (n % 2 == 0) { n / 2 } else { 3 * n + 1 };
+        steps += 1;
+    }
+
+    println_int(total);
+    println_int(steps);
+    return 0;
+}</code></pre><pre class="out">10
+111</pre></div>
+      </section>
+      <section class="stop" id="structs">
+        <div><h2>Structs and methods</h2><p>An <code>impl</code> block gives a type its methods. <code>*Point</code> is a pointer to a struct, and a dot reaches through it.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+struct Point { x; y; }
+
+impl Point {
+    fn norm1(self): i64 { return self.x + self.y; }
+}
+
+fn grow(p: *Point, by = 1) {
+    p.x += by;
+    p.y += by;
+}
+
+fn main() {
+    var p = Point { 3, 2 };
+    grow(&amp;p);
+    grow(&amp;p, by: 10);
+    println_int(p.norm1());       # 27
+    return 0;
+}</code></pre><pre class="out">27</pre></div>
+      </section>
+      <section class="stop" id="traits">
+        <div><h2>Traits</h2><p>A trait names methods a type must have, and can supply some itself. Calls are direct.</p><p><code>dyn Shape</code> takes any type that has the trait, and looks the method up at run time.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+trait Shape {
+    fn area(self): i64;                      # required
+    fn twice(self): i64 {                    # a default
+        return self.area() * 2;
+    }
+}
+
+struct Square { side; }
+struct Rect   { w; h; }
+
+impl Shape for Square {
+    fn area(self): i64 { return self.side * self.side; }
+}
+impl Shape for Rect {
+    fn area(self): i64 { return self.w * self.h; }
+}
+
+fn show(s: dyn Shape) {
+    println_int(s.area());        # looked up at run time
+}
+
+fn main() {
+    var q = Square { 3 };
+    var r = Rect { 2, 5 };
+    show(&amp;q);                     # 9
+    show(&amp;r);                     # 10
+    println_int(r.twice());       # 20, a direct call
+    return 0;
+}</code></pre><pre class="out">9
+10
+20</pre></div>
+      </section>
+      <section class="stop" id="enums">
+        <div><h2>Enums and match</h2><p>Each variant of a <code>union</code> enum can carry a value, stored in place. <code>match</code> picks the variant and names what it holds.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+struct Key   { code; shift; }
+struct Click { x; y; }
+
+enum Event: union {
+    Press(Key);
+    Tap(Click);
+    Quit();
+}
+
+fn handle(e: Event): i64 {
+    match e {
+        Press(k) =&gt; { return k.code + k.shift; }
+        Tap(c)   =&gt; { return c.x * c.y; }
+        Quit()   =&gt; { return 0; }
+    }
+}
+
+fn main() {
+    var c = Click { 6, 7 };
+    var e: Event = Tap(c);           # stored inline, no allocation
+    println_int(handle(e));          # 42
+    println_int(sizeof(Event));      # 24: tag and largest payload
+    return 0;
+}</code></pre><pre class="out">42
+24</pre></div>
+      </section>
+      <section class="stop" id="errors">
+        <div><h2>Errors</h2><p><code>Ok</code> and <code>Err</code> make a <code>Result</code>, which is a tag and a value. Take both, and test the tag.</p><p><code>?</code> after a call returns early with the error.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+include "lib/result.cyr"
+
+fn div(a, b) {
+    if (b == 0) { return Err(1); }
+    return Ok(a / b);
+}
+
+fn average(total, count, people) {
+    var each = div(total, count)?;       # an Err returns here
+    var share = div(each, people)?;
+    return Ok(share);
+}
+
+fn main() {
+    var tag, value = average(100, 4, 5);
+    if (is_ok(tag)) { println_int(value); }
+
+    var tag2, why = average(100, 0, 5);
+    if (!is_ok(tag2)) { println("division by zero"); }
+    return 0;
+}</code></pre><pre class="out">5
+division by zero</pre></div>
+      </section>
+      <section class="stop" id="generics">
+        <div><h2>Generics</h2><p>A function or struct can take a type. <code>T: Show</code> limits it to types with that trait, and the compiler checks this where the function is written.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+trait Show { fn show(self): i64; }
+
+struct Point { x; y; }
+impl Show for Point {
+    fn show(self): i64 { return self.x * 10 + self.y; }
+}
+impl Show for i64 {
+    fn show(self): i64 { return self; }
+}
+
+fn larger&lt;T&gt;(a: T, b: T): T { return if (a &gt; b) { a } else { b }; }
+
+fn print_all&lt;T: Show&gt;(a: T, b: T) {
+    println_int(a.show());
+    println_int(b.show());
+}
+
+fn main() {
+    println_int(larger(3, 8));
+    print_all(4, 5);
+    var p = Point { 1, 2 };
+    var q = Point { 3, 4 };
+    print_all(p, q);
+    return 0;
+}</code></pre><pre class="out">8
+4
+5
+12
+34</pre></div>
+      </section>
+      <section class="stop" id="memory">
+        <div><h2>Memory</h2><p><code>var bytes[5]</code> is five bytes on the stack. A typed pointer steps by the size of what it points to.</p><p>A slice is a pointer and a length, and every access to it is checked. <code>defer</code> runs when the function ends.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+include "lib/slice.cyr"
+
+fn sum(p: *i64, n): i64 {
+    var total = 0;
+    for i in 0..n { total += p[i]; }
+    return total;
+}
+
+var squares: i64[4] = { 1, 4, 9, 16 };
+
+fn main() {
+    defer { println("done"); }        # runs on every way out
+
+    println_int(sum(&amp;squares, 4));
+
+    var bytes[5];                     # five bytes on the stack
+    var view: [u8] = 0;
+    slice_set(&amp;view, &amp;bytes, 5);
+    view[4] = 200;                    # checked against its length
+    println_int(view[4]);
+
+    var v = vec_new();                # a growable vector on the heap
+    for i in 0..1000 { vec_push(v, i); }
+    println_int(vec_len(v));
+    return 0;
+}</code></pre><pre class="out">30
+200
+1000
+done</pre></div>
+      </section>
+      <section class="stop" id="overflow">
+        <div><h2>Overflow</h2><p>Ordinary arithmetic wraps. Three more forms of <code>+</code>, <code>-</code> and <code>*</code> say what you want at the edge: <code>%</code> wraps, <code>|</code> clamps and <code>?</code> stops the program.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+include "lib/overflow.cyr"
+
+fn main() {
+    var big = 0x7FFFFFFFFFFFFFFF;     # the largest i64
+    println_int(big +% 1);            # wraps round
+    println_int(big +| 1);            # stays at the largest
+    println_int(big +? 1);            # stops the program
+    return 0;
+}</code></pre><pre class="out">-9223372036854775808
+9223372036854775807
+(stops here, exit code 57)</pre></div>
+      </section>
+      <section class="stop" id="compile-time">
+        <div><h2>Work at compile time</h2><p>A <code>const fn</code> called for a constant, an array size or an <code>#assert</code> runs inside the compiler.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+const fn fib(n) {
+    var a = 0;
+    var b = 1;
+    for i in 0..n { var t = a + b; a = b; b = t; }
+    return a;
+}
+
+const F20 = fib(20);              # worked out by the compiler
+var table[fib(10)];               # an array of 55
+#assert fib(10) == 55, "fib is wrong";
+
+fn main() {
+    println_int(F20);
+    return 0;
+}</code></pre><pre class="out">6765</pre></div>
+      </section>
+      <section class="stop" id="threads">
+        <div><h2>Threads</h2><p><code>thread_create</code> starts a system thread. A channel carries values between threads and makes the receiver wait.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/alloc.cyr"
+include "lib/thread.cyr"
+
+var results = 0;
+
+fn worker(n): i64 {
+    var sum = 0;
+    for i in 1..n + 1 { sum += i; }
+    chan_send(results, sum);
+    return 0;
+}
+
+fn main() {
+    results = chan_new(4);
+    var a = thread_create(&amp;worker, 100);
+    var b = thread_create(&amp;worker, 1000);
+
+    var total = chan_recv(results) + chan_recv(results);
+    thread_join(a);
+    thread_join(b);
+    println_int(total);               # 5050 + 500500
+    return 0;
+}</code></pre><pre class="out">505550</pre></div>
+      </section>
+      <section class="stop" id="simd">
+        <div><h2>Vectors</h2><p>Vector types hold two to sixteen numbers and work on all of them at once. The same source runs on every target. Where the hardware path is missing, it goes lane by lane.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/simd.cyr"
+include "lib/fmt.cyr"
+
+fn main() {
+    var a: f64v2 = f64v2_make(1.0, 2.0);
+    var b: f64v2 = f64v2_splat(10.0);
+    var c: f64v2 = f64v2_mul(a, b);     # both lanes at once
+    fmt_float(f64v2_lo(c), 1); println("");
+    fmt_float(f64v2_hi(c), 1); println("");
+    return 0;
+}</code></pre><pre class="out">10.0
+20.0</pre></div>
+      </section>
+      <section class="stop" id="json">
+        <div><h2>JSON</h2><p><code>#derive(Serialize)</code> writes a struct's JSON encoder and decoder. Parsing returns a pointer to a new struct.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/str.cyr"
+include "lib/bayan.cyr"
+
+#derive(Serialize)
+struct Server { host: Str; port: i64; tls: bool; }
+
+fn next_port(s: *Server) { s.port += 1; }
+
+fn main() {
+    var s = Server_from_json_str(
+        "{\"host\":\"localhost\",\"port\":8080,\"tls\":true}");
+    next_port(s);
+
+    var out = str_builder_new();
+    Server_to_json(s, out);
+    str_println(str_builder_build(out));
+    return 0;
+}</code></pre><pre class="out">{"host":"localhost","port":8081,"tls":true}</pre></div>
+      </section>
+      <section class="stop" id="tests">
+        <div><h2>Tests</h2><p>Put tests in <code>.tcyr</code> files under <code>tests/</code>. <code>cyrius test</code> finds and runs them all.</p></div>
+        <div class="code"><pre tabindex="0"><code class="cyr">include "lib/assert.cyr"
+
+fn main() {
+    assert(1 + 1 == 2, "math works");
+    assert_eq(strlen("abc"), 3, "strlen");
+    return assert_summary();
+}</code></pre><pre class="out">2 passed, 0 failed (2 total)</pre></div>
+      </section>
+      <div class="stack-text">
+        <h2>Where to go next</h2>
+        <p class="lead"><a href="index.html#install">Install Cyrius</a> and start a project with <code>cyrius init</code>. The <a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/cyrius-guide.md">language guide</a> explains every rule, and the <a href="https://github.com/MacCracken/cyrius/blob/main/docs/stdlib-reference.md">library reference</a> lists every function.</p>
+      </div>
+    </div>
+  </div>
+</main>
+<svg class="merlons" aria-hidden="true"><defs><pattern id="m" width="72" height="40" patternUnits="userSpaceOnUse"><path fill="#10265f" d="M0 40V30H9V20H18V10H27V0H45V10H54V20H63V30H72V40Z"/></pattern></defs><rect width="100%" height="40" fill="url(#m)"/></svg>
+<footer>
+  <div class="in">
+    <div class="stack-text"><p class="name" style="color:inherit">Cyrius</p><p>Version 6.8.4. Free software under GPL-3.0-only.</p><p>This site loads nothing from any other host.</p></div>
+    <div><h3>Learn</h3><ul>
+      <li><a href="tour.html">Tour</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/cyrius-guide.md">Language guide</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/faq.md">Questions and answers</a></li>
+    </ul></div>
+    <div><h3>Look up</h3><ul>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/stdlib-reference.md">Library reference</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/platform-status.md">Platform status</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/CHANGELOG.md">Changelog</a></li>
+    </ul></div>
+    <div><h3>Take part</h3><ul>
+      <li><a href="https://github.com/MacCracken/cyrius">Source on GitHub</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/CONTRIBUTING.md">Contributing</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/SECURITY.md">Security</a></li>
+    </ul></div>
+  </div>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
