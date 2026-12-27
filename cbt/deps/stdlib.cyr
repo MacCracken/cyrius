@@ -507,26 +507,21 @@ fn _dep_vec_drop(v, want): i64 {
     return 0;
 }
 
-# 1 when include `inc` is a file of the stdlib at `root`, or a module a table pins of a package the stdlib ships.
-fn _dep_inc_is_std(inc, root): i64 {
+# 1 when include `inc` is a stdlib leaf this resolve copied. Asked of the seen-set, not "does the snapshot have a file of
+# this name" (see `_dep_refuse_stdlib_clobber`): a project's own dependency may be called like a stdlib file it does not
+# use, and may need another dependency ahead of itself.
+fn _dep_inc_is_std(inc): i64 {
     var stem = _dep_lib_dst_stem(inc);
     if (stem == 0) { return 0; }
-    if (file_exists(_cyr_path(root, stem)) == 1) { return 1; }
-    var i = 0;
-    while (i < vec_len(_dep_vend)) {
-        var r = vec_get(_dep_vend, i);
-        i = i + 1;
-        if (streq(load64(r + _VD_DST), inc) == 1) { return file_exists(_cyr_path(root, load64(r + _VD_DEP))); }
-    }
-    return 0;
+    return _dep_stdlib_seen_has(stem);
 }
 
 # The include list `v` once `dst`, a dep's module in it, has given way to the stdlib. `gone` 1: the entry goes; else
-# lib/<file> is the stdlib's own now, and the dep's entry goes for a leaf's: the one it has, or one behind the stdlib's
-# files when no leaf listed there includes it (`_dep_list_leaf`). The fold came in
+# lib/<file> is the stdlib's own now, and the dep's entry goes for a leaf's: the one it has, or one behind the other
+# leaves when no leaf listed there includes it (`_dep_list_leaf`). The fold came in
 # behind the modules listed since, and one of them may need it ahead of itself (an enum value in a const context), as it
-# had the profile: from `dst`'s place on, the stdlib's files go first, both halves in their own order. The stdlib needs
-# nothing from the rest, so that breaks no order. CHANGELOG [6.8.5]
+# had the profile: from `dst`'s place on, the leaves this resolve copied go first, both halves in their own order. A leaf
+# needs nothing from the project's dependencies, so that breaks no order. CHANGELOG [6.8.5]
 fn _dep_incs_settle(v, dst, gone, root): i64 {
     var at = _dep_vec_index(v, dst, 0);
     if (at < 0) { return 0; }
@@ -542,7 +537,7 @@ fn _dep_incs_settle(v, dst, gone, root): i64 {
     while (i >= 0) {
         var e = vec_get(tail, i);
         i = i - 1;
-        if (_dep_inc_is_std(e, root) == 1) { vec_push(v, e); }
+        if (_dep_inc_is_std(e) == 1) { vec_push(v, e); }
         else { vec_push(rest, e); }
     }
     i = 0;

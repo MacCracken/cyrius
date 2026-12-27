@@ -53,8 +53,8 @@
 #      compiles only: those get the fold in the profile's place, every other keeps the profile, and lib/ holds both. A
 #      test-scope profile gives way whole to a leaf every test has, and stays for the tests a test.cyml's leaf misses.
 # MUTATION (6.8.5, programs/dev/mutate.cyr runs these): nothing judged again; a `modules` file, or a `modular` one, not
-# recorded; the fold left where the later table put it; the stdlib's second file dropped from the includes with the
-# dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again; axis 8's
+# recorded; the fold left where the later table put it; a dependency taken for the stdlib's by its name; the stdlib's
+# second file dropped from the includes with the dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again; axis 8's
 # note not said, or said of the same bytes; its stdlib file left ahead of the leaves it needs; its include lost when a
 # leaf brings it on another target only; the same for a fold over a profile, or a refused bundle; a fold listed that a
 # listed leaf includes, which takes it out of the place that leaf needs it in; axis 9's units not judged, the test
@@ -62,7 +62,8 @@
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored(0);" => "" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
-# mutant: fold_stays_behind cbt/deps/stdlib.cyr _dep_incs_settle "if (_dep_inc_is_std(e, root) == 1) {" => "if (0 == 1) {" -> "table order, the profile's table first, a later .deps brings the fold"
+# mutant: fold_stays_behind cbt/deps/stdlib.cyr _dep_incs_settle "if (_dep_inc_is_std(e) == 1) {" => "if (0 == 1) {" -> "table order, the profile's table first, a later .deps brings the fold"
+# mutant: name_asked cbt/deps/stdlib.cyr _dep_inc_is_std "return _dep_stdlib_seen_has(stem);" => "return file_exists(_cyr_path(_dep_find_stdlib_dir(), stem));" -> "table order, a dependency called like a stdlib file that is no leaf here"
 # mutant: second_file_dropped cbt/deps/stdlib.cyr _dep_judge_vendored "var gone = 1 - _dep_stdlib_seen_has(_dep_lib_dst_stem(dst));" => "var gone = 1;" -> "first and a later .deps with bayan"
 # mutant: dep_entry_kept cbt/deps/stdlib.cyr _dep_incs_settle "        vec_remove(v, at);\n" => "" -> "table order, the file that stands in for a later module includes the fold"
 # mutant: replaced_unsaid cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_say_replaced(r);\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
@@ -326,6 +327,15 @@ cons7 "$TOPER$NL$MINI$NL$MID"; judge7 "an earlier .deps brings a leaf that inclu
 cons7 "$(tab7 zfold 'modules = ["dist/zfold-same.cyr"]')$NL$MID$NL$USER"; judge7 "a profile with the fold's own signature" 1
 cons7 "$(tab7 zfold 'modular = ["mini"]')$NL$MID$NL$USER"; judge7 "a \`modular\` profile" 1
 cons7 "$(tab7 zfold 'modules = ["dist/zfold-mini.cyr", "src/piece.cyr"]')$NL$MID$NL$USER"; judge7 "two modules of the package" 2
+# a project's own dependency called like a stdlib file (`args`), which is no leaf here and needs an enum value of another
+# dependency ahead of itself: it is no file of the stdlib, and keeps its place
+pkg7 mybase; printf 'enum MB { MB_ONE = 1 }\n' > "$A7/mybase/dist/mybase.cyr"
+pkg7 args; printf 'enum AR { AR_TWO = MB_ONE + 1 }\nfn args_two(): i64 { return AR_TWO; }\n' > "$A7/args/dist/args.cyr"
+[ -f "$HL/args.cyr" ] || bad "table order, premise: the stdlib has no args.cyr"
+OWN=$(tab7 mybase 'modules = ["dist/mybase.cyr"]')$NL$(tab7 args 'modules = ["dist/args.cyr"]')
+main_own() { printf 'fn main(): i64 { return user_do() + args_two() - 2; }\nsyscall(60, main());\n' > "$C7/src/main.cyr"; }
+cons7 "$MINI$NL$MID$NL$OWN$NL$USER"; main_own; judge7 "a dependency called like a stdlib file that is no leaf here" 1
+cons7 "$USER$NL$MINI$NL$MID$NL$OWN"; main_own; judge7 "the same dependency, the profile's table behind the fold's" 1
 # what an older CLI left: both copies in lib/ and in cyrius.lock
 cons7 "$MINI$NL$MID$NL$USER"
 run7 deps > /dev/null; cp "$A7/zfold/dist/zfold-mini.cyr" "$C7/lib/zfold-mini.cyr"
@@ -418,6 +428,7 @@ FULL=$(tab7 zfold 'modules = ["dist/zfold.cyr"]')
 cons7 "$FULL$NL$MID$NL$USER"; full8 "a later .deps brings the fold: replaced, and said" 1 42 zfold dist/zfold.cyr
 cons7 "$FULL$NL$MID$NL$TOPER"; full8 "a later leaf includes the fold: replaced, and said" 1 42 zfold dist/zfold.cyr
 cons7 "$FULL$NL$MID$NL$CXER"; full8 "a later leaf includes the fold on another target: replaced, said, and in the build" 1 42 zfold dist/zfold.cyr
+cons7 "$FULL$NL$OWN$NL$MID$NL$USER"; main_own; full8 "beside a dependency called like a stdlib file that is no leaf here: replaced, and said" 1 42 zfold dist/zfold.cyr
 cons7 "$CXER$NL$FULL$NL$MID"; full8 "an earlier leaf includes the fold on another target: refused, and in the build" 0 42 zfold
 cons7 "$(tab7 zfold 'modules = ["src/zfold.cyr"]')$NL$MID$NL$USER"; sed -i 's/, "zfold"//' "$C7/cyrius.cyml"
 sed -i 's/"syscalls"/"syscalls", "zneed"/' "$C7/cyrius.cyml"; full8 "with the stdlib's own bytes: nothing said" 0 42 zfold
