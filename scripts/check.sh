@@ -3164,7 +3164,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_includes_all_used.sh"
 _chk_gate "$ROOT/tests/gates/toolchain/cyrius_soak_describes_failures.sh"
 # 6.6.11 (B10: S2) — a named dep's THIN PROFILE of a package the consumer declares as a stdlib
 # leaf (bote → libro → sigil-mldsa) is neither vendored nor auto-included; the fold is the
-# package and the build succeeds on it alone. Exit 77 with no compiler, CLI or lib/sigil.cyr.
+# package and the build succeeds on it alone. 6.8.5: in every order of the tables, and by the unit in the test scope.
+# Exit 77 with no compiler, CLI or lib/sigil.cyr.
 _chk_gate "$ROOT/tests/gates/toolchain/deps_stdlib_profile_not_vendored.sh"
 # 6.6.11 (B10: K5/K8) — a distlib `.deps` sidecar is the UNION over every target, identical
 # whichever host / target env runs it, with a named owner rule for target-partial symbols.
