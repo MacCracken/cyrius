@@ -26,7 +26,7 @@
 #   refused     a kernel that refuses to close: one line, and the heap is filled and listed, so a sweep finds the write;
 #               the large blocks that wait filled past their limit leave the queue, and no small one with them
 #   fuzz        `cyrius fuzz --poison` names the signal and the likely cause, in both legs of =ab too; a harness that
-#               only exits has neither
+#               only exits has neither; with --win the banner says filled, not closed, whatever this host does
 # mutant: pages_not_closed lib/poison.cyr _poison_close "    #ifdef CYRIUS_TARGET_LINUX\n" => "    #ifdef CYRIUS_TARGET_LINUX\n    return 1;\n" -> "class: x86: a kept block"
 # mutant: heap_rewound lib/poison.cyr _poison_retire "    return to;\n" => "    return lo;\n" -> "crossos: x86"
 # mutant: no_look_before_the_reset lib/poison.cyr _poison_kill_epoch "            if (gone == 1) {\n                _poison_check_bump(b);\n" => "            if (gone == 1) {\n" -> "issue: x86"
@@ -49,6 +49,7 @@
 # mutant: dead_memory_unbounded lib/poison.cyr _poison_ch_limit "if (held > _POISON_KEEP)" => "if (held < 0)" -> "crossos: win"
 # mutant: small_ones_pushed_out lib/poison.cyr _poison_fq_over "r = _poison_fq_pop_large(out);" => "r = _poison_fq_pop(out);" -> "crossos: win"
 # mutant: agnos_step_4k lib/poison.cyr _poison_map_step "return AGNOS_CHUNK;" => "return 4096;" -> "memory: agnos"
+# mutant: banner_by_host cbt/commands/fuzz.cyr _fuzz_fills "    return _win_target;\n" => "    return 0;\n" -> "fuzz: --win"
 # mutant: signal_unnamed cbt/commands/fuzz.cyr _fuzz_run_one "_fuzz_leg_end(ec, _run_last_signal);" => "" -> "fuzz: --poison"
 # CHANGELOG [6.8.5]
 set -u
@@ -455,6 +456,13 @@ else bad "fuzz: --poison=ab: $(grep -a 'keeps\|likely' "$T/fz.out" | tr '\n' '|'
 fz --poison exits.fcyr
 if grep -qE '^  exits\.fcyr +FAIL$' "$T/fz.out" && ! grep -q 'likely' "$T/fz.out"; then ok "fuzz: a harness that only exits is FAIL, with no guess"
 else bad "fuzz: a harness that exits 3: $(grep -a 'exits\|likely' "$T/fz.out" | tr '\n' '|' | cut -c1-300)"; fi
+
+if drv_runs main_win; then
+    fz --poison --win keeps.fcyr
+    if grep -q '^  what alloc_reset() or fl_free took back is filled and not issued again: ' "$T/fz.out" && ! grep -q 'is closed\|likely' "$T/fz.out" \
+        && grep -q '^FAIL$' "$T/fz.out" && grep -q '\[after-free\]' "$T/fz.out"; then ok "fuzz: --win: the banner says filled, which is what a Windows harness does on any host"
+    else bad "fuzz: --win: the banner or the verdict of a Windows harness is wrong: $(grep -a 'keeps\|likely\|took back\|FAIL' "$T/fz.out" | tr '\n' '|' | cut -c1-400)"; fi
+else NOTRUN="$NOTRUN; not run: fuzz --win ($DRV_WHY)"; fi
 
 if [ "$GATE_FAILS" = 0 ]; then echo "PASS: $G ($GATE_ROWS rows$NOTRUN)"; exit 0; fi
 echo "FAIL: $G: $GATE_FAILS failed$NOTRUN"
