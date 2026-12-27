@@ -435,19 +435,34 @@ fn _dep_leaf_bringer(root, leaf, v, n): i64 {
     return 0 - 1;
 }
 
-# 1 when `leaf` is a piece of another file of the snapshot `root` (`thread_win`, of `thread`). That one takes it in on
-# the targets it is for, and on another it need not compile: it is listed only where a table names it. CHANGELOG
-# [6.8.5]
+# 1 when `leaf` is a piece of another file of the snapshot `root`: `thread_win`, which `thread` includes, and only under
+# an `#if`. That one takes it in on the targets it is for, and on another it need not compile: it is listed only where
+# a table names it. The name alone does not say it: `thread_local`, `hashmap_fast` and `ws_server` are files of their
+# own, which `thread`, `hashmap` and `ws` do not include. CHANGELOG [6.8.5]
 fn _dep_leaf_piece(root, leaf): i64 {
     var head = alloc(strlen(leaf) + 1);              # ... up to each '_'
     var i = 0;
     while (load8(leaf + i) != 0) {
         store8(head + i, 0);
-        if (load8(leaf + i) == 95 && file_exists(_cyr_path(root, head)) == 1) { return 1; }
+        if (load8(leaf + i) == 95 && _dep_leaf_inc_if(root, head, leaf) == 1) { return 1; }
         store8(head + i, load8(leaf + i));
         i = i + 1;
     }
     return 0;
+}
+
+# 1 when the snapshot's `root`/<nm>.cyr includes `leaf` itself, and under an `#if` wherever it does.
+fn _dep_leaf_inc_if(root, nm, leaf): i64 {
+    var li = _dep_leaf_incs(root, nm);
+    var incs = vec_get(_dep_li_names, li);
+    var arms = vec_get(_dep_li_arms, li);
+    var k = _dep_vec_index(incs, leaf, 0);
+    if (k < 0) { return 0; }
+    while (k >= 0) {
+        if (vec_len(vec_get(arms, k)) == 0) { return 0; }
+        k = _dep_vec_index(incs, leaf, k + 1);
+    }
+    return 1;
 }
 
 # 1 when a target that compiles the `#if` arms `b` compiles the arms `a` of the same file: `a` is `b`'s head.
