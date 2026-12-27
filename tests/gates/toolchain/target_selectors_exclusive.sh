@@ -34,9 +34,11 @@
 #   Q       (qemu-aarch64) the --aarch64 single runs and exits 7; a named SKIP without qemu
 #   6.8.2: P11 `--riscv64` with another; P12 all five, counted by name; S8 `--riscv64` a riscv64 ELF (0xf3).
 #   Its other pairs, and what its output does, are cli_riscv64_target.sh's.
-#   K (6.8.4)  the kernel line of a bare-metal build says what the file's own header says: K1 the manifest's base, K2 a base
-#           the compiler does not take, K3 a base from the shell, K4 --pie, K5 aarch64's; K6 an `object;` and a `shared;`
-#           source, which write no kernel, have no line. Through 6.8.3 the CLI worked the line out itself: K2 - K6 were wrong.
+#   K (6.8.4)  the kernel line of a bare-metal build says what the file's own header says: K1 the manifest's base, K3 a base
+#           from the shell, K4 --pie, K5 aarch64's; K6 an `object;` and a `shared;` source, which write no kernel, have no
+#           line. Through 6.8.3 the CLI worked the line out itself: K3 - K6 were wrong.
+#           K2 (6.8.5) a base that cannot be read, from the manifest and from the shell, is refused on the three machines
+#           with one text, and nothing is written. Through 6.8.4 x86_64 and aarch64 linked it at their default.
 #           K7 riscv64's, entered at its first byte (--riscv64 and its two --targets are cli_riscv64_target.sh's K rows).
 # mutant: line_of_the_manifest cbt/commands/build_run.cyr _kernel_line "    var entry = load64(h + 24);\n" => "    var entry = 0x1000A8;\n" -> "K1"
 # mutant: base_is_the_entry cbt/commands/build_run.cyr _kernel_line "load64(h + 88)" => "load64(h + 24)" -> "K1"
@@ -157,8 +159,6 @@ kline() {
     rm -f "$W/p/cyrius.cyml"
 }
 kline K1 x86_64 0x2000a8 0x200000 0x200000
-kline K2 x86_64 0x1000a8 0x100000 0X200000
-kline K2 x86_64 0x1000a8 0x100000 0x200000zz
 kline K3 x86_64 0x3000a8 0x300000 - CYRIUS_KERNEL_BASE=0x300000
 kline K4 x86_64 0xa8 0x0 - --pie
 kline K5 aarch64 0x200078 0x200000 0x200000
@@ -170,7 +170,22 @@ for m in object shared; do
     cy build --target=x86_64-bare-metal-elf $m.cyr k
     if [ "$RC" = 0 ] && ! grep -q 'kernel:' "$W/out"; then nk=$((nk + 1)); else fail "K6: a '$m;' source: rc $RC, or a kernel line for a file that is no kernel"; show; fi
 done
-[ "$nk" = 11 ] && echo "  ok K1-K7: the kernel line has the entry and the load base of the file, whatever set them; an object; or shared; source has none"
+[ "$nk" = 9 ] && echo "  ok K1, K3-K7: the kernel line has the entry and the load base of the file, whatever set them; an object; or shared; source has none"
+# kbad <arch> <base> <manifest | shell>
+nb=0
+kbad() {
+    rm -f "$W/p/k" "$W/p/cyrius.cyml"
+    if [ "$3" = shell ]; then ev="CYRIUS_KERNEL_BASE=$2"
+    else ev=CYRIUS_KERNEL_FLAT=0; printf '[package]\nname = "k"\nversion = "0.1.0"\n\n[sections]\nbase = "%s"\n' "$2" > "$W/p/cyrius.cyml"; fi
+    RC=0; ( cd "$W/p" && env HOME="$W/h" CYRIUS_HOME="$W/ch" "$ev" "$W/bin/cyrius" build --target=$1-bare-metal-elf hello.cyr k ) > "$W/out" 2>&1 < /dev/null || RC=$?
+    if [ "$RC" = 1 ] && [ ! -e "$W/p/k" ] && ! grep -q 'kernel: entry' "$W/out" && grep -qF "error: CYRIUS_KERNEL_BASE=$2 (\`[sections] base\`) is no load address for a kernel image: write a 64-bit hex number above 0, as 0x80200000" "$W/out"; then nb=$((nb + 1))
+    else fail "K2: $1, base '$2' from the $3: rc $RC, output $( [ -e "$W/p/k" ] && echo written || echo absent), not the named refusal"; show; fi
+    rm -f "$W/p/cyrius.cyml"
+}
+for a in x86_64 aarch64 riscv64; do
+    for b in 40300000 0X40300000 zzz; do kbad $a $b manifest; kbad $a $b shell; done
+done
+[ "$nb" = 18 ] && echo "  ok K2: a load base that cannot be read is refused on x86_64, aarch64 and riscv64 with one text, from the manifest and from the shell"
 
 # ── C: the consistent pair (D20) ──
 rm -f "$W/p/s_kc"

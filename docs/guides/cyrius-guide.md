@@ -9249,6 +9249,17 @@ compile src/kernel.cyr -> build/kernel [x86_64] OK (664 bytes)
 Through 6.8.3 that line was worked out from cyrius.cyml alone, so it was wrong when the base came from the shell's
 `CYRIUS_KERNEL_BASE`, when the compiler did not take the base (`"0X200000"`), and with `--pie`.
 
+The base is a string, `0x` and hex digits: `base = "0x200000"`. The compiler itself reads it in `CYRIUS_KERNEL_BASE`. One it
+cannot read is refused on x86_64, aarch64 and riscv64 alike, and no image is written (6.8.5): a decimal number, `0X`, any other
+text, 0, a number of more than 64 bits. Through 6.8.4 x86_64 and aarch64 linked such a kernel at the default, and all three took
+the low 64 bits of a longer number, without a word:
+
+```text
+error: CYRIUS_KERNEL_BASE=40300000 (`[sections] base`) is no load address for a kernel image: write a 64-bit hex number above 0, as 0x80200000
+```
+
+With no base, or an empty one, the default holds: `0x100000` on x86_64, `0x40000000` on aarch64, `0x80200000` on riscv64.
+
 ### A riscv64 kernel image (6.8.4)
 
 ```sh
@@ -9267,7 +9278,7 @@ the header's first word jumps over the rest. The ELF has that image as its one s
 aarch64 kernel image has no such form: that knob leaves it the ELF it is. No address in the riscv64 image's code is
 absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base
 (`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF tells its loader. It is `0x80200000` when nothing sets
-it: there QEMU's firmware starts a program. A base that is no multiple of 4096 above 0 is refused:
+it: there QEMU's firmware starts a program. Here the base starts a page too; one that is no multiple of 4096 is refused:
 
 ```text
 error: CYRIUS_KERNEL_BASE=0x80200100 (`[sections] base`) is no load address for a riscv64 kernel image: write a multiple of 4096 above 0, as 0x80200000
