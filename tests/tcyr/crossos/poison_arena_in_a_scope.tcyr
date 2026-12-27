@@ -1,0 +1,608 @@
+#define CYRIUS_POISON
+# poison_arena_in_a_scope.tcyr - CROSS-HOST: in poison mode an arena lives as long as in a plain build, whatever its
+# memory came from (6.8.5).
+#
+# WHY. An arena made inside an alloc_push scope takes its header and its chunks from the scope's allocator, so over
+# fl_allocator(), or over a buffer of the program's own, it outlives alloc_reset(). In poison mode its blocks were the
+# global heap's all the same, and alloc_reset() took them: a program that is right in a plain build read another owner's
+# memory (6.8.4) or died of a signal (6.8.5's closed pages). sandhi keeps the arena of a TLS connection so.
+#
+# THE ROWS. What decides is where the chunk came from that serves the request.
+#   L   the scope's memory outlives alloc_reset(): so do the arena and its blocks, and every count and every refusal is
+#       the plain build's
+#   H   it is the global heap's, by whatever way: the blocks die at alloc_reset(), as those of any arena do
+#   G   chunks from two places: made in a scope and grown outside it, and the reverse; ARENA_FULL_SPILL
+#   Z   the redzones: an overwrite is found by a sweep, by arena_reset and by arena_free; a stale pointer reads the fill
+#   E   the end of a scope over an arena ends the arenas made in it; memory that a scope issues again ends them too
+#   F   the blocks are not counted by fl_fail_after, and what the mode keeps about a chunk does not pile up
+#   T   threads. Last, for from its first thread on a program is a threaded one
+# The rows L, H, G and T hold in a build without the flag as well (but for what they say of a stale pointer):
+# tests/gates/memory/poison_never_reissues.sh runs this file both ways, and holds the mutants, and what the mode does
+# when there is no fl_alloc block to have.
+# CHANGELOG [6.8.5]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/freelist.cyr"
+include "lib/atomic.cyr"
+include "lib/thread.cyr"
+include "lib/assert.cyr"
+
+# 0 on cx: fl_alloc has no guest mapping there and answers 0.
+fn _fl_maps(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    return 1;
+}
+
+# 1 when a scope's arena has redzones here: the flag is on, and there is an fl_alloc to take its blocks from.
+fn _guards(): i64 {
+    #ifdef CYRIUS_POISON
+    return _fl_maps();
+    #endif
+    return 0;
+}
+
+# 1 when alloc_used() leaves out what an arena took from the heap: everywhere without the flag, and with it where
+# alloc() arms its own blocks.
+fn _hides(): i64 {
+    #ifdef CYRIUS_POISON
+    return _poison_alloc_armed();
+    #endif
+    return 1;
+}
+
+# The bytes an arena's header asks of the scope's allocator.
+fn _header(): i64 {
+    #ifdef CYRIUS_POISON
+    return 72;
+    #endif
+    return 56;
+}
+
+# A buffer of the program's own, and an Allocator over it in static storage.
+var _sb: i64[4096];
+var _sb_at = 0;
+var _sb_vt: i64[5];
+fn _sb_alloc(st, n): i64 {
+    var p = &_sb + _sb_at;
+    if (_sb_at + n > 32768) { return 0; }
+    _sb_at = _sb_at + ((n + 7) & (0 - 8));
+    return p;
+}
+fn _sb_realloc(st, op, os, ns): i64 { return 0; }
+fn _sb_free(st, p): i64 { return 0; }
+fn _sb_reset(st): i64 { _sb_at = 0; return 0; }
+fn _buffer(): i64 {
+    _sb_at = 0;
+    store64(&_sb_vt, &_sb_alloc);
+    store64(&_sb_vt + 8, &_sb_realloc);
+    store64(&_sb_vt + 16, &_sb_free);
+    store64(&_sb_vt + 24, &_sb_reset);
+    store64(&_sb_vt + 32, 0);
+    return &_sb_vt;
+}
+
+# alloc_reset(). Without the flag a program that poisons for itself (poison_allocator_over) drops the list after it.
+fn _reset(): i64 {
+    alloc_reset();
+    #ifndef CYRIUS_POISON
+    poison_forget_all();
+    #endif
+    return 0;
+}
+
+fn _new_in(al, cap): i64 {
+    alloc_push(al);
+    var a = arena_new(cap);
+    alloc_pop();
+    return a;
+}
+
+# An arena Allocator whose own memory is the freelist's.
+fn _arena_on_fl(cap): i64 {
+    alloc_push(fl_allocator());
+    var al = arena_allocator(cap);
+    alloc_pop();
+    return al;
+}
+
+fn _spoil(p, n): i64 {
+    var i = 0;
+    while (i + 8 <= n) { store64(p + i, 0x7777777777777777); i = i + 8; }
+    return 0;
+}
+
+const _READ = 0;
+const _WRITE = 1;
+const _FULL = 2;
+var _sink = 0;
+
+# How a child ends that reads or writes at `p`, or asks the arena `p` for more than it has: its signal, or 1000 + its
+# exit code; -1 where nothing forks.
+fn _child(how, p): i64 {
+    #ifndef CYRIUS_TARGET_LINUX
+    #ifndef CYRIUS_TARGET_MACOS
+    return 0 - 1;
+    #endif
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    var pid = sys_fork();
+    if (pid == 0) {
+        #ifdef CYRIUS_TARGET_LINUX
+        sys_prctl(4, 0, 0, 0, 0);        # PR_SET_DUMPABLE 0: a child that is meant to fault leaves no core
+        #endif
+        if (how == _READ) { _sink = load64(p); }
+        if (how == _WRITE) { store64(p, 1); }
+        if (how == _FULL) { arena_alloc(p, 100000); }
+        sys_exit(7);
+    }
+    var st = 0;
+    sys_waitpid(pid, &st, 0);
+    if ((st & 127) != 0) { return st & 127; }
+    return 1000 + ((st >> 8) & 255);
+    #endif
+}
+
+# `p` is dead: with the flag a signal, or the fill where no page is closed. (cx rewinds its heap, and a plain build
+# says nothing about a stale pointer.)
+fn _dead(p, what: cstring): i64 {
+    if (_guards() == 0) { return 0; }
+    #ifdef CYRIUS_POISON
+    if (_poison_closes() == 1) {
+        var sig = _child(_READ, p);
+        assert(sig == 11 || sig == 10, what);      # macOS: SIGBUS for a page that is there but closed
+        return 0;
+    }
+    assert_eq(load8(p), poison_fill(), what);
+    #endif
+    return 0;
+}
+
+# -- L ----------------------------------------------------------------------------------------
+# An arena made in a scope over `al`, whose memory alloc_reset() does not reach. `al` itself may be on the heap: it is
+# not used after the reset.
+fn _outlives(al, what: cstring): i64 {
+    test_group(what);
+    var v = poison_violations();
+    var u = alloc_used();
+    alloc_push(al);
+    var a = arena_new(4096);
+    var su = alloc_scope_used();
+    alloc_pop();
+    assert_eq(su, 56 + 4112, "L: the scope served the header and the chunk");
+    var p = arena_alloc(a, 60);
+    store64(p, 42);
+    store8(p + 59, 7);
+    var q = arena_alloc(a, 64);
+    store64(q, 43);
+    store64(q + 56, 44);
+    assert_eq(arena_used(a), 128, "L: arena_used");
+    assert_eq(arena_remaining(a), 3968, "L: arena_remaining");
+    assert_eq(alloc_used() - u, 0, "L: the heap gave nothing");
+    _reset();
+    _spoil(alloc(6000), 6000);
+    assert_eq(load64(p), 42, "L: a block from before alloc_reset() is as it was");
+    assert_eq(load8(p + 59), 7, "L: its last byte");
+    assert_eq(load64(q), 43, "L: the other one");
+    assert_eq(load64(q + 56), 44, "L: and its last word");
+    u = alloc_used();
+    var r = arena_alloc(a, 3960);
+    assert_neq(r, 0, "L: the arena goes on");
+    store64(r, 45);
+    store64(r + 3952, 46);
+    assert_eq(arena_alloc(a, 9), 0, "L: 8 bytes are left: 9 are refused");
+    assert_neq(arena_alloc(a, 8), 0, "L: 8 are not");
+    assert_eq(arena_alloc(a, 1), 0, "L: and then nothing");
+    assert_eq(load64(q + 56), 44, "L: no block runs into another");
+    assert_eq(load64(r + 3952), 46, "L: nor into this one");
+    _reset();
+    _reset();
+    _spoil(alloc(6000), 6000);
+    assert_eq(load64(p) + load64(q) + load64(r), 130, "L: two resets more");
+    assert_eq(poison_sweep(), 0, "L: a sweep is clean");
+    arena_reset(a);
+    assert_eq(arena_used(a), 0, "L: arena_reset");
+    p = arena_alloc(a, 4096);
+    store64(p + 4088, 47);
+    _reset();
+    assert_eq(load64(p + 4088), 47, "L: the next round's block outlives a reset too");
+    arena_free(a);
+    assert_eq(arena_alloc(a, 8), 0, "L: arena_free ends it");
+    assert_eq(poison_sweep(), 0, "L: clean at the end");
+    assert_eq(poison_violations() - v, 0, "L: nothing was reported on the way");
+    return 0;
+}
+
+# -- H ----------------------------------------------------------------------------------------
+# An arena made in a scope over `al`, whose memory is the global heap's.
+fn _dies(al, what: cstring): i64 {
+    test_group(what);
+    var v = poison_violations();
+    var a = _new_in(al, 4096);
+    var u = alloc_used();
+    var p = arena_alloc(a, 60);
+    store64(p, 42);
+    assert_eq(arena_used(a), 64, "H: arena_used");
+    assert_neq(arena_alloc(a, 4032), 0, "H: the arena serves all it has");
+    assert_eq(arena_alloc(a, 1), 0, "H: and no more");
+    if (_hides() == 1) { assert_eq(alloc_used() - u, 0, "H: alloc_used() does not count its blocks"); }
+    _reset();
+    _dead(p, "H: the block died at alloc_reset()");
+    var n = alloc(64);
+    store64(n, 5);
+    assert_eq(poison_sweep(), 0, "H: a sweep is clean");
+    assert_eq(poison_violations() - v, 0, "H: nothing was reported on the way");
+    return 0;
+}
+
+# -- Z ----------------------------------------------------------------------------------------
+# `al`'s memory may be anything; the scope is not reset here.
+fn _guarded(al, what: cstring): i64 {
+    #ifdef CYRIUS_POISON
+    test_group(what);
+    var a = _new_in(al, 65536);
+    var p = arena_alloc(a, 60);
+    var q = arena_alloc(a, 60);
+    var s = arena_alloc(a, 60);
+    assert_eq(load64(p), 0, "Z: a block reads 0");
+    assert_eq(load8(p - 1), poison_fill(), "Z: the byte before it is the fill");
+    assert_eq(load8(p + 60), poison_fill(), "Z: the byte after it too");
+    var v = poison_violations();
+    store8(p + 60, 1);
+    assert_eq(poison_sweep(), 1, "Z: a sweep finds a byte written past it");
+    assert_eq(poison_violations() - v, 1, "Z: and reports it");
+    store8(p + 60, poison_fill());
+    assert_eq(poison_sweep(), 0, "Z: the fill put back: clean");
+    v = poison_violations();
+    store8(q - 1, 1);
+    arena_reset(a);
+    assert_eq(poison_violations() - v, 1, "Z: arena_reset reports a byte written before one");
+    assert_eq(poison_sweep(), 0, "Z: once");
+    assert_eq(load8(p), poison_fill(), "Z: a stale pointer reads the fill");
+    assert_eq(load8(s + 59), poison_fill(), "Z: to its last byte");
+    var n = arena_alloc(a, 60);
+    assert(n != p && n != q && n != s, "Z: none of the addresses comes back");
+    v = poison_violations();
+    store8(n + 60, 1);
+    arena_alloc(a, 60);
+    assert_eq(poison_violations() - v, 1, "Z: the next request reports a byte written past the block before it");
+    store8(n + 60, poison_fill());
+    v = poison_violations();
+    store64(s, 3);
+    assert_eq(poison_sweep(), 1, "Z: a sweep finds a write through a stale pointer");
+    assert_eq(poison_violations() - v, 1, "Z: and reports it");
+    _poison_set(s, 8, poison_fill());
+    assert_eq(poison_sweep(), 0, "Z: clean again");
+    var big = arena_alloc(a, 20000);
+    v = poison_violations();
+    store8(big + 20000, 1);
+    arena_free(a);
+    assert_eq(poison_violations() - v, 1, "Z: arena_free reports a byte written past a large one");
+    assert_eq(load8(n), poison_fill(), "Z: and a stale pointer reads the fill");
+    assert_eq(poison_sweep(), 0, "Z: clean at the end");
+    #endif
+    return 0;
+}
+
+# -- E ----------------------------------------------------------------------------------------
+# An arena in a scope over the arena Allocator `al`: that one's reset ends it.
+fn _ends_with(al, what: cstring): i64 {
+    #ifdef CYRIUS_POISON
+    test_group(what);
+    var o = allocator_state(al);
+    var a = _new_in(al, 4096);
+    alloc_push(al);
+    var deep = arena_allocator(1024);
+    alloc_pop();
+    var b = _new_in(deep, 256);                    # and one a scope deeper
+    var p = arena_alloc(a, 40);
+    var q = arena_alloc(b, 40);
+    var other = _new_in(_buffer(), 256);
+    var k = arena_alloc(other, 40);
+    store64(k, 9);
+    var v = poison_violations();
+    store8(p + 40, 1);
+    arena_reset(o);
+    assert_eq(poison_violations() - v, 1, "E: the outer arena's reset reports a byte written past an inner block");
+    assert_eq(load8(p), poison_fill(), "E: and a stale pointer to it reads the fill");
+    assert_eq(load8(q), poison_fill(), "E: so does one to an arena two scopes in");
+    assert_eq(load64(k), 9, "E: an arena that is not in it goes on");
+    assert_eq(poison_sweep(), 0, "E: clean");
+    arena_free(other);
+    a = _new_in(al, 4096);
+    p = arena_alloc(a, 40);
+    store64(p, 10);
+    assert_eq(poison_sweep(), 0, "E: the next round of the scope is clean");
+    assert_eq(poison_violations() - v, 1, "E: and nothing more was reported");
+    arena_free(o);
+    assert_eq(load8(p), poison_fill(), "E: arena_free of the outer arena ends it too");
+    #endif
+    return 0;
+}
+
+#ifdef CYRIUS_POISON
+# How many chunks the mode keeps a record of.
+fn _records(): i64 {
+    var n = 0;
+    var r = _poison_recs;
+    while (r != 0) { n = n + 1; r = load64(r); }
+    return n;
+}
+#endif
+
+# -- T: an arena of the freelist's memory for each thread, used, read back and reset.
+var _bad = 0;
+var _rounds = 0;
+fn _worker(a): i64 {
+    var i = 0;
+    var bad = 0;
+    while (i < 400) {
+        var p = arena_alloc(a, 40 + (i & 7) * 24);
+        var q = arena_alloc(a, 24);
+        store64(p, a + i);
+        store64(q + 16, i);
+        if (load64(p) != a + i || load64(q + 16) != i) { bad = bad + 1; }
+        if ((i & 3) == 3) { arena_reset(a); }
+        i = i + 1;
+    }
+    atomic_fetch_add(&_bad, bad);
+    atomic_fetch_add(&_rounds, i);
+    return 0;
+}
+
+alloc_init();
+poison_trap_set(0);
+poison_reset();
+
+# -- L ----------------------------------------------------------------------------------------
+_outlives(_buffer(), "L: a scope over a buffer of the program's own");
+_buffer();
+_outlives(allocator_new(&_sb_alloc, &_sb_realloc, &_sb_free, &_sb_reset, 0), "L: the same, its Allocator on the heap");
+_buffer();
+_outlives(poison_allocator_over(_buffer()), "L: over a poison_allocator_over the buffer");
+if (_fl_maps() == 1) {
+    _outlives(fl_allocator(), "L: over fl_allocator()");
+    _outlives(poison_allocator_over(fl_allocator()), "L: over a poison_allocator_over fl_allocator()");
+    _outlives(_arena_on_fl(65536), "L: over an arena of the freelist's memory");
+    alloc_push(default_alloc());
+    _outlives(fl_allocator(), "L: over fl_allocator(), inside a scope over the heap");
+    alloc_pop();
+
+    test_group("L: the repro as it was filed");
+    alloc_push(fl_allocator());
+    var fa = arena_new(4096);
+    var fp = arena_alloc(fa, 64);
+    alloc_pop();
+    store64(fp, 42);
+    _reset();
+    assert_eq(load64(fp), 42, "L: the block is as it was");
+} else {
+    assert_eq(fl_alloc(100), 0, "L: cx premise: fl_alloc answers 0; its rows skip");
+}
+
+test_group("L: the buffer gives the header and the chunk, and nothing for a block");
+var ba = _new_in(_buffer(), 4096);
+assert_eq(_sb_at, _header() + 4112, "L: the bytes it gave");
+var bi = 0;
+while (arena_alloc(ba, 8) != 0) { bi = bi + 1; }
+assert_eq(bi, 512, "L: 512 blocks of 8 bytes, as in a plain build");
+assert_eq(_sb_at, _header() + 4112, "L: and it gave no more for them");
+arena_free(ba);
+
+# -- H ----------------------------------------------------------------------------------------
+_dies(default_alloc(), "H: a scope over default_alloc()");
+_dies(bump_allocator(), "H: over bump_allocator()");
+_dies(test_allocator(), "H: over test_allocator()");
+if (_fl_maps() == 1) {                             # cx: 8 MB in all, and nothing of the heap comes back before a reset
+    _dies(arena_allocator(65536), "H: over an arena of the heap");
+    _dies(poison_allocator_over(bump_allocator()), "H: over a poison_allocator_over the heap");
+}
+
+#ifdef CYRIUS_POISON
+if (_guards() == 1) {
+    test_group("H: the heap has left the mapping the chunk is in");
+    var hm = _new_in(default_alloc(), 4096);
+    alloc(_heap_end - _heap_ptr + 100);
+    var hp = arena_alloc(hm, 40);
+    alloc_reset();
+    _dead(hp, "H: the block died at alloc_reset()");
+    assert_eq(poison_sweep(), 0, "H: a sweep is clean");
+}
+#endif
+
+# -- G ----------------------------------------------------------------------------------------
+if (_fl_maps() == 1) {
+    test_group("G: made in a scope over fl_allocator(), grown there and outside it");
+    alloc_push(fl_allocator());
+    var g = arena_new_growable(256);
+    var g1 = arena_alloc(g, 200);
+    var g2 = arena_alloc(g, 1000);
+    alloc_pop();
+    var g3 = arena_alloc(g, 5000);                 # this chunk is the heap's
+    store64(g1, 1);
+    store64(g2 + 992, 2);
+    store64(g3 + 4992, 3);
+    assert_eq(arena_capacity_total(g), 256 + 1024 + 8192, "G: three chunks");
+    _reset();
+    assert_eq(load64(g1), 1, "G: the first chunk's block outlives alloc_reset()");
+    assert_eq(load64(g2 + 992), 2, "G: the second's too");
+    _dead(g3, "G: the heap chunk's does not");
+    assert_neq(arena_alloc(g, 8), 0, "G: the arena still answers");
+    arena_reset(g);
+    assert_eq(poison_sweep(), 0, "G: arena_reset leaves alone what the heap took");
+    g1 = arena_alloc(g, 100);
+    store64(g1, 4);
+    assert_eq(load64(g1), 4, "G: and the first chunk serves again");
+    alloc_push(fl_allocator());
+    g2 = arena_alloc(g, 1000);
+    alloc_pop();
+    assert_neq(g2, 0, "G: and the second");
+    arena_reset(g);
+
+    test_group("G: made on the heap, grown in a scope over fl_allocator()");
+    g = arena_new_growable(256);
+    g1 = arena_alloc(g, 200);
+    store64(g1, 5);
+    alloc_push(fl_allocator());
+    g2 = arena_alloc(g, 1000);
+    alloc_pop();
+    store64(g2 + 992, 6);
+    assert_eq(arena_used(g), 1000, "G: arena_used, of the chunk it is in");
+    assert_eq(arena_remaining(g), 24, "G: arena_remaining");
+    _reset();
+    assert_eq(load64(g2 + 992), 6, "G: the grown chunk's block outlives alloc_reset()");
+    _dead(g1, "G: the first chunk's does not");
+    assert_eq(poison_sweep(), 0, "G: clean");
+
+    test_group("G: ARENA_FULL_SPILL");
+    alloc_push(fl_allocator());
+    g = arena_new(64);
+    arena_set_on_full(g, ARENA_FULL_SPILL);
+    g1 = arena_alloc(g, 64);
+    g2 = arena_alloc(g, 500);                      # the scope's allocator serves it
+    alloc_pop();
+    g3 = arena_alloc(g, 500);                      # the heap does
+    store64(g1, 7);
+    store64(g2 + 488, 8);
+    store64(g3, 9);
+    _reset();
+    assert_eq(load64(g1), 7, "G: the arena's own block outlives alloc_reset()");
+    assert_eq(load64(g2 + 488), 8, "G: so does what was spilled inside the scope");
+    _dead(g3, "G: what was spilled outside it does not");
+    assert_eq(poison_sweep(), 0, "G: clean");
+
+    test_group("G: ARENA_FULL_ABORT");
+    g = _new_in(fl_allocator(), 64);
+    arena_set_on_full(g, ARENA_FULL_ABORT);
+    _reset();
+    var gx = _child(_FULL, g);
+    if (gx >= 0) { assert_eq(gx, 1070, "G: past its end it exits 70"); }
+    assert_neq(arena_alloc(g, 64), 0, "G: up to there it serves");
+    arena_free(g);
+}
+
+# -- Z, E ------------------------------------------------------------------------------------
+if (_guards() == 1) {
+    _guarded(fl_allocator(), "Z: the redzones in a scope over fl_allocator()");
+    _guarded(_arena_on_fl(200000), "Z: over an arena of the freelist's memory");
+    _guarded(poison_allocator_over(fl_allocator()), "Z: over a poison_allocator_over");
+    _guarded(arena_allocator(200000), "Z: over an arena of the heap");
+    _guarded(default_alloc(), "Z: over default_alloc()");
+    _ends_with(_arena_on_fl(65536), "E: a scope over an arena of the freelist's memory");
+    _ends_with(arena_allocator(65536), "E: over an arena of the heap");
+
+    test_group("E: a buffer that is issued again");
+    var e1 = _new_in(_buffer(), 512);
+    var ep = arena_alloc(e1, 40);
+    store64(ep, 1);
+    var e2 = _new_in(_buffer(), 512);              # the buffer from its first byte again
+    assert_eq(e2, e1, "E: premise: the second arena stands where the first one did");
+    var eq = arena_alloc(e2, 40);
+    store64(eq, 2);
+    assert_neq(eq, ep, "E: its block is another one");
+    #ifdef CYRIUS_POISON
+    assert_eq(load8(ep), poison_fill(), "E: and a stale pointer to the first one's reads the fill");
+    #endif
+    assert_eq(load64(eq), 2, "E: the new one is whole");
+    # A chunk of the first arena in memory that was not issued again lives on.
+    e1 = _new_in(_buffer(), 64);
+    arena_set_on_full(e1, ARENA_FULL_GROW);
+    alloc_push(fl_allocator());
+    ep = arena_alloc(e1, 400);
+    alloc_pop();
+    store64(ep, 3);
+    e2 = _new_in(_buffer(), 64);
+    arena_alloc(e2, 40);
+    arena_reset(e2);
+    arena_free(e2);
+    assert_eq(load64(ep), 3, "E: a chunk of its own elsewhere is not the new arena's to end");
+    assert_eq(poison_sweep(), 0, "E: clean");
+}
+
+# -- F ----------------------------------------------------------------------------------------
+#ifdef CYRIUS_POISON
+if (_guards() == 1) {
+    test_group("F: fl_fail_after does not count them");
+    var ff = _new_in(fl_allocator(), 4096);
+    fl_fail_after(1);
+    assert_neq(arena_alloc(ff, 64), 0, "F: a block of the arena");
+    var f1 = fl_alloc(16);
+    var f2 = fl_alloc(16);
+    var f3 = arena_alloc(ff, 64);
+    fl_fail_after(0 - 1);
+    assert_neq(f1, 0, "F: the one fl_alloc is served");
+    assert_eq(f2, 0, "F: the next one is refused");
+    assert_neq(f3, 0, "F: the arena serves on, as in a plain build");
+    fl_free(f1);
+    arena_free(ff);
+
+    test_group("F: nothing piles up");
+    var was = _records();
+    var step = arena_allocator(65536);
+    var fi = 0;
+    while (fi < 3000) {
+        var fs = _new_in(step, 512);
+        arena_alloc(fs, 40);
+        fs = _new_in(_buffer(), 512);
+        arena_alloc(fs, 40);
+        fs = _new_in(default_alloc(), 512);
+        arena_alloc(fs, 40);
+        reset_via(step);
+        if ((fi & 63) == 63) { _reset(); step = arena_allocator(65536); }
+        fi = fi + 1;
+    }
+    assert(_records() - was <= 64, "F: 3,000 rounds of three arenas leave no more records than one reset's");
+    was = fl_live_count();
+    ff = _new_in(fl_allocator(), 4096);
+    fi = 0;
+    while (fi < 1000) {
+        arena_alloc(ff, 40);
+        arena_alloc(ff, 3000);
+        arena_reset(ff);
+        fi = fi + 1;
+    }
+    assert_eq(fl_live_count() - was, 2, "F: 1,000 rounds of one arena keep its header and its chunk");
+    arena_free(ff);
+    assert_eq(poison_sweep(), 0, "F: clean");
+}
+#endif
+
+# -- T ----------------------------------------------------------------------------------------
+if (_fl_maps() == 1) {
+    test_group("T: arenas made in a scope, and used from threads");
+    var tv = poison_violations();
+    alloc_push(fl_allocator());
+    var t0 = arena_new_growable(512);
+    var t1 = arena_new(4096);
+    var t2 = arena_new(4096);
+    var t3 = arena_new(4096);
+    alloc_pop();
+    var tp = arena_alloc(t0, 40);
+    store64(tp, 11);
+    var h1 = thread_create(&_worker, t1);
+    var h2 = thread_create(&_worker, t2);
+    var h3 = thread_create(&_worker, t3);
+    thread_join(h1);
+    thread_join(h2);
+    thread_join(h3);
+    assert_eq(_rounds, 1200, "T: every thread ran to its end");
+    assert_eq(_bad, 0, "T: no block was in two hands");
+    var tq = arena_alloc(t0, 40);
+    store64(tq, 12);
+    var tg = arena_alloc(t0, 2000);                # no scope routes now: this chunk is the heap's
+    store64(tg, 13);
+    _reset();
+    assert_eq(load64(tp), 11, "T: a block from before the first thread outlives alloc_reset()");
+    assert_eq(load64(tq), 12, "T: one from after it, of the same chunk, too");
+    _dead(tg, "T: one of a chunk the heap gave does not");
+    arena_reset(t0);
+    tp = arena_alloc(t0, 40);
+    store64(tp, 14);
+    assert_eq(load64(tp), 14, "T: the arena goes on");
+    assert_eq(poison_sweep(), 0, "T: the sweep is clean");
+    assert_eq(poison_violations() - tv, 0, "T: nothing was reported");
+}
+
+var r = assert_summary();
+sys_exit(r);

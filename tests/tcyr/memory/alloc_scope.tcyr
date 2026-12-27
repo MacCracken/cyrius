@@ -420,7 +420,8 @@ fn _as_fill25(x): i64 {
 }
 
 # An arena header or a poison_allocator_over wrapper state that a static-buffer scope served
-# outlives alloc_reset(); the blocks on its owner list came from the global heap and did not.
+# outlives alloc_reset(); the blocks on its owner list came from the global heap and did not. (Since
+# 6.8.5 such an arena's own blocks do: tests/tcyr/crossos/poison_arena_in_a_scope.tcyr.)
 # alloc() re-issues them, and the arena's next reset (or the wrapper's) must leave the new
 # owner's bytes alone. Under CYRIUS_POISON arena_reset filled them (a silent overwrite: no
 # report), and the wrapper's reset wrote a FORGET bit into them and reported a smashed header
@@ -428,8 +429,8 @@ fn _as_fill25(x): i64 {
 # too (allocator_new's would die at the reset). CHANGELOG [6.7.19]
 var _as_sb_vt: i64[5];
 
-# 1 when alloc() gives the block again after a reset; 0 under CYRIUS_POISON since 6.8.5 (but on cx), where the arena
-# and the wrapper must leave alone what is closed or filled.
+# 1 when alloc() gives the block again after a reset; 0 under CYRIUS_POISON since 6.8.5 (but on cx), where the
+# wrapper must leave alone what is closed or filled.
 fn _as_reissues(): i64 {
     #ifdef CYRIUS_POISON
     #ifndef CYRIUS_TARGET_CX
@@ -466,10 +467,8 @@ fn _as_survive_rows(): i64 {
     _as_reset_all();
     var x = alloc(200);
     _as_fill25(x);
-    #ifdef CYRIUS_POISON
-    assert_eq(_as_overlaps(t1 - _POISON_RZ - _POISON_HDR, _poison_bump_total(32), x, 200), _as_reissues(),
-      "ANTI-VACUOUS: alloc() re-issued the block the scope's arena handed out (the flag: it did not)");
-    #endif
+    assert_eq(_as_overlaps(t1, 32, x, 200), 0, "alloc() does not issue a block of the scope's arena again");
+    assert_eq(load64(t1), 5, "and it is as it was (the flag, through 6.8.4: another owner's)");
     arena_reset(ar);
     assert_eq(_as_changed(x), 0,
       "arena_reset of an arena that outlived alloc_reset() leaves the re-issued bytes alone");

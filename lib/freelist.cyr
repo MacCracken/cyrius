@@ -998,6 +998,21 @@ fn fl_alloc(size): i64 {
     return blk + 16;
 }
 
+#ifdef CYRIUS_POISON
+# What lib/poison.cyr calls here for the blocks of a scope's arena: `n` bytes, or with n 0 the block `p` freed.
+# fl_fail_after neither counts nor refuses such a block, for without the flag there is no such call. CHANGELOG [6.8.5]
+fn _fl_for_poison(n, p): i64 {
+    if (n == 0) { return fl_free(p); }
+    var on = _fl_fail_on;
+    _fl_fail_on = 0;
+    p = fl_alloc(n);
+    if (on != 0) { _fl_fail_on = on; }
+    return p;
+}
+var _fl_lent = _fl_lend();
+fn _fl_lend(): i64 { _poison_lent = &_fl_for_poison; return 1; }
+#endif
+
 # Release the mapping of a large plain block whose total word is `cls` (_fl_map_len gives the mapped
 # length back from it): 0, or the kernel's -errno when it REFUSED — the mapping
 # is then still there (leaked), and the caller is told rather than handed a silent 0.
@@ -1175,7 +1190,7 @@ fn _fl_list_len(head): i64 {
 
 # How many blocks allocated in poison mode are live (fl_alloc'd and still unfreed): the fl live
 # list poison_sweep() walks. A block allocated with poison mode off is never tracked, so without
-# poison mode this is 0.
+# poison mode this is 0. With CYRIUS_POISON the blocks of a scope's arena are among them (_fl_for_poison).
 fn fl_live_count(): i64 {
     _poison_lock_acquire();
     var n = _poison_fl_n;
