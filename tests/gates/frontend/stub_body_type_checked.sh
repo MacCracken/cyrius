@@ -81,7 +81,7 @@
 # mutant: M-GK37 src/frontend/parse/fn/stub_copy.cyr _gk_stmt0 "    if (af == 1) { _gk_after(S, d, st); }" => "" -> "TT15 "
 # mutant: M-GK39 src/frontend/parse/fn/ret_agg.cyr _b3_skip_tok "if (TOKTYP(S, GTI(S) - 1) == 8) { return 0; }" => "" -> "V11 "
 # mutant: M-GK46 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "        if (k == 2) { any = 1; vec_push(v, s); }" => "        if (k == 2) { any = 1; vec_push(v, s); return 2; }" -> "TT21 "
-# mutant: M-GK47 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "if (ck == 2 && _gk_bt(d, cs) == 1) {" => "if (1 == 0) {" -> "V15 "
+# mutant: M-GK47 src/frontend/parse/fn/stub_copy.cyr _gk_ifx "if (ck == 2 && _gk_bt(d, cs) != 61) {" => "if (1 == 0) {" -> "V15 "
 # mutant: M-GK48 src/frontend/parse/fn/stub_copy.cyr _gk_masg "else { _gk_many(S, b, e + 1); }" => "else { _gk_num(b, 0, e + 1); }" -> "TT22 "
 # mutant: M-GK59 src/frontend/parse/fn/stub_copy.cyr _gk_ntgt "    if (t != 5) { _gk_put(b, t, TOKVAL(S, at), at); }" => "" -> "TT22 "
 # mutant: M-GK49 src/frontend/parse/stmt.cyr _masg_ebool "    if (_gk_on == 1) { if (_gk_manyc(S) == 1) { return 1; } }" => "" -> "V15 "
