@@ -1454,9 +1454,8 @@ fn _gtd_f(S, fi, a, b): i64 {
     return _gtd_any(S, fi, a, b);
 }
 # `*x`, x from token a: the element through a narrow pointer — counted as any read of x (`*p`, `*(p + 1)`,
-# `*mkp(p)`), and `**pp` of a `pp: **T`.
+# `*mkp(p)`, `**pp` and `*(*pp)` of a `pp: **T`).
 fn _gtd_dref(S, fi, a, b): i64 {
-    if (TOKTYP(S, a) == 8) { if (a + 2 == b) { if (_gtd_in(_gtd_p2, TOKVAL(S, a + 1)) == 1) { return 1; } } }
     return _gtd_any(S, fi, a, b);
 }
 # A name alone: a value typed by T; a pointer-like name is the pointer.
@@ -1481,14 +1480,18 @@ fn _gtd_call(S, fi, a, b): i64 {
 }
 # Any read of a value typed by T in [a, b): a name the scan types by T (a pointer-like one too) or T itself, but
 # not a field's name, the arguments of a callee typed without T (`_gtd_skip`), a builtin's, nor a subscript's index.
+# 6.8.5: and a `pp: **T` behind a `*`: `*pp` is a pointer to one, `**pp` the value.
 fn _gtd_any(S, fi, a, b): i64 {
     var i = a;
+    var d = 0;
     while (i < b) {
         var t = TOKTYP(S, i);
         if (t == 2) {
             if (_gtd_name(S, fi, i) == 1) { return 1; }
+            if (d == 1 && TOKTYP(S, i - 1) != 41) { if (_gtd_in(_gtd_p2, TOKVAL(S, i)) == 1) { return 1; } }
             i = _gtd_skip(S, i);
         } elif (t == 28) { i = _gtd_sub(S, i); }
+        elif (t == 8) { if (i == a || _gtd_val_end(TOKTYP(S, i - 1)) == 0) { d = 1; } }
         elif (TOKTYP(S, i + 1) == 10) { if (TOKNAME_BUILTIN(t) != 0) { i = _call_close(S, i + 1); } }
         i = i + 1;
     }
@@ -1666,8 +1669,32 @@ fn _gtd_walk(S, fi, i): i64 {
     _opp_unpark(S, k);
     return 0;
 }
-# 6.8.5 — and each untyped `var e = E;` the stub scan leaves alone, E one value of T with no operator beside it: `o.idv(x)`, `b.v`,
-# `*(p + 1)`, `if (n) { x } else { y }`. e has the type T gives it, so `e + 1.5` was warned of at the definition though every
+# 1 = [a, b) has the type T gives it, its operators too: `x`, `x + 1`, `idv(x) * 2 - y`. The first operand says it: `n + x` is an
+# integer at an f64, and no struct's operator at a struct. (`_gtd_x` asks for either side: such a mix is said of each.)
+fn _gtd_lead(S, fi, a, b): i64 {
+    var lv = _gtd_split(S, a, b);
+    while (lv != 4) {
+        if (lv <= 1 || _gtd_iop(TOKTYP(S, _gtd_op)) == 1) { return 0; }
+        b = _gtd_op;
+        lv = _gtd_split(S, a, b);
+    }
+    if (_gtd_plain(S, fi, a, b) == 1) { return 0; }
+    return _gtd_x(S, fi, a, b);
+}
+# 1 = [a, b) is `b.n`, a field that the struct of the carrier `b: Bx<T>` declares without its type parameters.
+fn _gtd_plain(S, fi, a, b): i64 {
+    if (b != a + 3 || TOKTYP(S, a) != 2 || TOKTYP(S, a + 1) != 41) { return 0; }
+    var d = _tok_name_decl(S, _gen_def_open(S, fi), a, TOKVAL(S, a));
+    if (d < 0) { return 0; }
+    d = d + 2;
+    if (TOKTYP(S, d) == 8) { d = d + 1; }
+    if (TOKTYP(S, d) != 2 || TOKTYP(S, d + 1) != 19) { return 0; }
+    if (_gs_gdef(S, TOKVAL(S, d)) < 0) { return 0; }
+    if (_gk_cfld(S, d, TOKVAL(S, a + 2)) != 0) { return 0; }
+    return 1;
+}
+# 6.8.5 — and each untyped `var e = E;` the stub scan leaves alone, E typed by T (`_gtd_lead`): `o.idv(x)`, `b.v`, `*(p + 1)`,
+# `if (n) { x } else { y }`, `x + y`. e has the type T gives it, so `e + 1.5` was warned of at the definition though every
 # call was at an f64. CHANGELOG [6.8.5]
 fn _gtd_vars(S, fi, i): i64 {
     var n = _blk_n(S, i - 1);
@@ -1679,8 +1706,8 @@ fn _gtd_vars(S, fi, i): i64 {
         if (t == 14) { d = d - 1; if (d == 0) { return 0; } }
         if (t == 3 && TOKTYP(S, i + 1) == 2 && TOKTYP(S, i + 2) == 4) {
             var e = _gz_end(S, i + 3);
-            if (_gtd_in(_gtd_v, TOKVAL(S, i + 1)) == 0 && _gtd_split(S, i + 3, e) == 4) {
-                if (_gtd_x(S, fi, i + 3, e) == 1) { vec_push(_gtd_v, TOKVAL(S, i + 1)); }
+            if (_gtd_in(_gtd_v, TOKVAL(S, i + 1)) == 0) {
+                if (_gtd_lead(S, fi, i + 3, e) == 1) { vec_push(_gtd_v, TOKVAL(S, i + 1)); }
             }
         }
         i = i + 1;

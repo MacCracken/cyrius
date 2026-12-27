@@ -65,6 +65,15 @@
 # mutant: literal_targs_compared src/frontend/parse/fn/generic.cyr _gtd_targ_skip "{ if (TOKTYP(S, k + 1) != 13) { return j; } }" => "{ return j; }" -> "T capture-literal"
 # mutant: list_of_a_list src/frontend/parse/fn/generic.cyr _gtd_targ_skip "    if (d < 0) { return j; }\n" => "" -> "T if-listed,"
 # mutant: list_counted_flat src/frontend/parse/fn/generic.cyr _gtd_targ_skip "if (TOKTYP(S, i) == 19) { d = d + 1; } else" => "if (i == j + 1) { d = 1; } else" -> "T if-listed-literal"
+# mutant: operator_at_once src/frontend/parse/fn/held.cyr _gth_var "        if (_gtd_lead(S, fi, a, e) == 0) { return 0; }" => "        return 0;" -> "T bound-operator,"
+# mutant: any_operator_held src/frontend/parse/fn/held.cyr _gth_var "        if (_gtd_lead(S, fi, a, e) == 0) { return 0; }" => "" -> "E bound-integer"
+# mutant: operator_of_no_struct src/frontend/parse/fn/held.cyr _gth_opfn "if (GFRS(S, f) > 0 || GFTP(S, f) != 0)" => "if (1 == 1)" -> "E bound-no-operator"
+# mutant: comparison_of_t src/frontend/parse/fn/generic.cyr _gtd_lead "lv <= 1 || " => "" -> "E bound-comparison"
+# mutant: remainder_of_t src/frontend/parse/fn/generic.cyr _gtd_lead " || _gtd_iop(TOKTYP(S, _gtd_op)) == 1" => "" -> "E bound-remainder"
+# mutant: plain_field_of_t src/frontend/parse/fn/generic.cyr _gtd_lead "    if (_gtd_plain(S, fi, a, b) == 1) { return 0; }\n" => "" -> "E bound-plain-field"
+# mutant: operator_name_untyped src/frontend/parse/fn/generic.cyr _gtd_vars "if (_gtd_lead(S, fi, i + 3, e) == 1)" => "if (_gtd_split(S, i + 3, e) == 4 && _gtd_lead(S, fi, i + 3, e) == 1)" -> "T bound-operator-call"
+# mutant: pointer_twice_unread src/frontend/parse/fn/generic.cyr _gtd_any "{ if (_gtd_in(_gtd_p2, TOKVAL(S, i)) == 1) { return 1; } }" => "{ }" -> "T deref-twice,"
+# mutant: pointer_never_followed src/frontend/parse/fn/generic.cyr _gtd_any "if (d == 1 && TOKTYP(S, i - 1) != 41)" => "if (TOKTYP(S, i - 1) != 41)" -> "E pointer-to-a-pointer"
 # mutant: binder_no_hole src/frontend/parse/fn/held.cyr _gth_holes "{ h = _gth_hole(k); }" => "{ }" -> "O object: binds"
 # mutant: binders_read_once src/frontend/parse/fn/held.cyr _gth_holes "_gth_hole_set(fi); ch = 1; }" => "_gth_hole_set(fi); }" -> "O object: two"
 # mutant: stub_no_hole src/frontend/parse/fn/def.cyr _fn_b3_stub "    _gth_hole_set(fi); " => "" -> "O object: stub"
@@ -231,6 +240,14 @@ bound-copy~fn g<T>(x: T): i64 { var o = O { 1 }; var v = o.mv(x); var u = v; ret
 bound-if~fn g<T>(x: T, n: i64): i64 { var o = O { 1 }; var v = if (n) { x } else { o.mv(x) }; return v.a^; }~g(s, 1)~7~g(w, 1)~S0 v
 deref~fn g<T>(h: *T): i64 { return (*(h + 1))^.a; }~g(tp)~9~g(&w)~PAR
 deref-method~fn g<T>(h: *T): i64 { return (*(h + 1))^.sum(); }~g(tp)~19~g(&w)~PAR
+bound-operator~fn g<T>(x: T): i64 { var v = x * 2.0; return v.a^; }~g(t)~14~g(w)~S0 v
+bound-operators~fn g<T>(x: T, p: *T): i64 { var v = (idv(*p) * 2.0) * 2.0; var u = v; return u.b^; }~g(t, &t)~32~g(w, &w)~S0 u
+bound-operator-call~fn g<T>(x: T): i64 { var v = x * 2.0; return idv^(v).a; }~g(t)~14~g(w)~FLD idv
+deref-twice~fn g<T>(h: **T): i64 { return (**h)^.a; }~g(&pt)~7~g(&pw)~PAR
+deref-twice-parted~fn g<T>(h: **T): i64 { return (*(*h))^.b; }~g(&pt)~8~g(&pw)~PAR
+deref-once-of-two~fn g<T>(h: **T): i64 { return (*h)^.b; }~g(&pt)~8~g(&pw)~PAR
+deref-twice-call~fn g<T>(h: **T): i64 { return idv^(**h).a; }~g(&pt)~7~g(&pw)~FLD idv
+deref-twice-bound~fn g<T>(h: **T): i64 { var c = |k| { var v = **h * 2.0; return k + v.a^; }; return fncall1(c, 1); }~g(&pt)~15~g(&pw)~S0 v
 carrier~fn g<T>(t: Two<T>): i64 { return idv(t).u.^a; }~g(ts)~7~g(ti)~TAIL field 'a'
 carrier-listed~fn g<T>(t: Two<T>): i64 { return idv<Two<T>>(t).u.^a; }~g(ts)~7~g(ti)~TAIL field 'a'
 carrier-method~fn g<T>(t: Two<T>): i64 { return idv(t).u.^one(); }~g(ts)~7~g(ti)~TAIL method 'one'
@@ -252,6 +269,7 @@ struct Nx { k: i64; ne: TT; }
 struct Fl { k: i64; f: f64; }
 struct One<A> { v: A; }
 struct Two<A> { u: A; w: A; }
+struct Px<A> { v: A; n: i64; }
 struct O { k: i64; }
 struct Hd { k: i64; d: dyn Sh; }
 impl Sh for TT { fn sh(self): i64 { return self.a; } }
@@ -275,7 +293,7 @@ cat > "$T/vars" <<'EOF'
     var n: Nx; n.k = 1; n.ne.a = 7; n.ne.b = 8; var fl: Fl = Fl { 1, 2.5 };
     var o64: One<f64>; o64.v = 2.5; var oi: One<i64>; oi.v = 3;
     var t32: Two<i32>; t32.u = 1; t32.w = 2; var ti: Two<i64>; ti.u = 1; ti.w = 2; var ts: Two<S1>; ts.u = s; ts.w = s;
-    var hp = alloc(24);
+    var hp = alloc(24); var pt: *TT = &t; var pw: *i64 = &w;
 EOF
 NL=$(($(wc -l < "$T/pre") + 1))
 nrow=0
@@ -293,7 +311,7 @@ while IFS='~' read -r row gen right code wrong codes; do
         comp "$f" "$T/wrong.cyr"; refused "T $row, at an i64 too" "$f"
     done
 done < "$T/rows"
-[ "$nrow" -ge 61 ] || bad "T: $nrow rows were read (floor 61)"
+[ "$nrow" -ge 69 ] || bad "T: $nrow rows were read (floor 69)"
 
 # ── U, Q ──
 GI='fn g<T>(x: T, n: i64): T { return if (n) { x } else { ^1.5 }; }'
@@ -360,6 +378,8 @@ quiet "a stub, called" "${FI}fn h<T>(r: *T): i64 { return r.b + g(r); }\nfn m():
 quiet "an #inline generic in another" 'struct TT { a: i64; b: i64; }\nfn idv<U>(z: U): U { return z; }\n#inline\nfn il<U>(q: *U): i64 { return idv(*q).a; }\nfn g<T>(r: *T): i64 { return il(r) + 1; }\nfn m(): i64 { var t = TT { 7, 8 }; return g(&t); }\nsyscall(60, m());\n' 8
 quiet "a method result by its name" 'struct O { k: i64; }\nimpl O { fn mv<U>(self, z: U): U { return z; } }\nfn g<T>(x: T): i64 { var o = O { 1 }; var e = o.mv(x); return f64_to(e + 1.5); }\nsyscall(60, g(2.5));\n' 4
 
+quiet "a name of an operator's result" 'fn idv<U>(z: U): U { return z; }\nfn g<T>(x: T): i64 { var e = idv(x) + x; return f64_to(e + 1.5); }\nsyscall(60, g(2.5));\n' 6
+
 # ── E ──
 # <row> ~ <the generic, nothing calls it> ~ <what is said>
 cat > "$T/erows" <<'ROWS'
@@ -382,6 +402,12 @@ if-nested~fn g<T>(x: T, p: *T, n: i64): T { return if (n) { if (n) { x } else { 
 if-into-a-struct~fn g<T>(x: T, n: i64): i64 { return take(^if (n) { x } else { 1.5 }); }~ARG
 field-of-an-integer~fn g<T>(x: T, n: i64): i64 { return plain^(n).a; }~FLD plain
 field-of-a-count~fn g<T>(x: T): i64 { return count^(x).a; }~FLD count
+bound-integer~fn g<T>(x: T, n: i64): i64 { var v = n * x; return v.a^; }~S0 v
+bound-no-operator~fn g<T>(x: T): i64 { var v = x + 1.5; return v.a^; }~S0 v
+bound-comparison~fn g<T>(x: T, n: i64): i64 { var v = x < n; return idv^(v).a; }~FLD idv
+bound-remainder~fn g<T>(x: T, n: i64): i64 { var v = x % 3 + 1; return idv^(v).a; }~FLD idv
+bound-plain-field~fn g<T>(b: Px<T>, x: T): i64 { var v = b.n * x; return v.a^; }~S0 v
+pointer-to-a-pointer~fn g<T>(h: **T): i64 { return (h + 1)^.a; }~PAR
 beside~fn g<T>(r: *T): i64 { return idp(r).a + ^zz9; }~UN zz9
 beside-in-the-call~fn g<T>(r: *T): i64 { return pick(*r, ^zz9).a; }~UN zz9
 beside-another-statement~fn g<T>(r: *T): i64 { var q = idp(r).a; ^zz9 = 1; return q; }~UA zz9
@@ -399,7 +425,7 @@ while IFS='~' read -r row gen codes; do
     wants "$NE" "$gen" "$codes"
     for f in $FEW; do comp "$f" "$T/e.cyr"; refused "E $row" "$f"; done
 done < "$T/erows"
-[ "$erow" -ge 25 ] || bad "E: $erow rows were read (floor 25)"
+[ "$erow" -ge 31 ] || bad "E: $erow rows were read (floor 31)"
 
 # ── O ── (`object;` and `shared;` are x86_64 ELF's alone)
 # `one` and `two` bind each other, and `two` is written above what makes it one of these.

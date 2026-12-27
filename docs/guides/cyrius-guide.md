@@ -11169,7 +11169,8 @@ a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose 
 `*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
 of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
 were right). An untyped name bound to one value of `T` is one too, whatever gives it: a method's result, a carrier's
-field, a dereference, an `if` value (`var e = o.mv(x); e + 1.5`; 6.8.5, it warned at the definition). Pinned by
+field declared with `T`, a dereference, an `if` value, an operator whose first operand is one (`var e = o.mv(x);`
+`var e = idv(x) + x;`, then `e + 1.5`; 6.8.5, it warned at the definition). Pinned by
 `tests/gates/frontend/generic_base_float_mix_warn.sh`.
 
 **A generic is not refused for an i64 that nothing calls it at** (6.8.5, the user's D1 of 2026-12-25). What a body means at
@@ -11190,8 +11191,9 @@ What waits is a refusal of a value that comes from `T`:
 - an `if` value with a branch of `T` beside an f64, an f32 or a small struct, and one whose struct is over 8 bytes at an
   i64 alone (`Two<T>` with two `T` fields is 8 at an i32);
 - a field, a method or a store on the result of a generic call or method (`idv(*r).a`, `idp(r).a = 5;`, `o.mv(x).m()`),
-  on a value in parentheses (`(*(h + 1)).a` with `h: *T`), and on a `T` field of such a result (`idv(t).u.a` with
-  `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`);
+  on a value in parentheses (`(*(h + 1)).a` with `h: *T`, `(**p).a` with `p: **T`), and on a `T` field of such a result
+  (`idv(t).u.a` with `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`), or to an
+  operator's result whose first operand is one, where some struct has that operator (`var v = x + y; v.a`);
 - a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
   (`take(x * 2.0)`);
 - the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
