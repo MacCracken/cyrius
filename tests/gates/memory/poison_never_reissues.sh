@@ -23,8 +23,9 @@
 #               mappings the heap has left and in the queue; `queue` and `table`: forgotten by either; `start`: at the
 #               start of the mapping the heap stands in; `rest`: behind it; `less`: less than the request; `small`: no
 #               arena, and the small blocks that wait must do
-#   refused     a kernel that refuses to close: one line, and the heap is filled and listed, so a sweep finds the write;
-#               the large blocks that wait filled past their limit leave the queue, and no small one with them
+#   refused     a kernel that refuses to close: one line for all the resets, and the heap is filled and listed, so a sweep
+#               finds the write; the large blocks that wait filled past their limit leave the queue, and no small one with
+#               them
 #   fuzz        `cyrius fuzz --poison` names the signal and the likely cause, in both legs of =ab too; a harness that
 #               only exits has neither; with --win the banner says filled, not closed, whatever this host does
 # mutant: pages_not_closed lib/poison.cyr _poison_close "    #ifdef CYRIUS_TARGET_LINUX\n" => "    #ifdef CYRIUS_TARGET_LINUX\n    return 1;\n" -> "class: x86: a kept block"
@@ -45,6 +46,7 @@
 # mutant: small_ones_wait_on lib/freelist.cyr fl_alloc "if (_fl_all_leave() == 1) { return fl_alloc(size); }" => "" -> "address: small"
 # mutant: gone_not_merged lib/poison.cyr _poison_gone_add "if (a == hi || b == lo) {" => "if (a == b) {" -> "address: queue"
 # mutant: refused_and_unlisted lib/poison.cyr _poison_span_end "        return _poison_span_dead(lo, hi);\n    }\n    if" => "        return 0;\n    }\n    if" -> "refused: a sweep"
+# mutant: refusal_said_each_time lib/poison.cyr _poison_span_end "if (_poison_refused == 0) {" => "if (_poison_refused >= 0) {" -> "refused: a sweep or the line"
 # mutant: large_block_unmapped lib/freelist.cyr _fl_free_poisoned "if (_fl_big_wait(blk, cls, cls, _FL_PHDR + _POISON_RZ) == 1) { return 0; }" => "" -> "issue: x86"
 # mutant: dead_memory_unbounded lib/poison.cyr _poison_ch_limit "if (held > _POISON_KEEP)" => "if (held < 0)" -> "crossos: win"
 # mutant: small_ones_pushed_out lib/poison.cyr _poison_fq_over "r = _poison_fq_pop_large(out);" => "r = _poison_fq_pop(out);" -> "crossos: win"
@@ -423,9 +425,11 @@ if (poison_sweep() != 0) { sys_exit(2); }
 store64(a, 99);
 if (poison_sweep() != 1) { sys_exit(3); }
 if (poison_violations() != 1) { sys_exit(4); }
+var i = 0;
+while (i < 3) { alloc(16); alloc_reset(); i = i + 1; }
 var p = fl_alloc(100);
 fl_free(p);
-var i = 0;
+i = 0;
 while (i < 70) { fl_free(fl_alloc(1000000)); i = i + 1; }
 if (fl_alloc(100) == p) { sys_exit(5); }
 sys_exit(0);
