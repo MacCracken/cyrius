@@ -831,12 +831,19 @@ fn _materialize_source(source): i64 {
                     _mat_write(tfd, emb, emn);
                 }
             }
-            # Prepend dep includes (v5.7.8: skipped under _skip_deps)
+            # Prepend dep includes (v5.7.8: skipped under _skip_deps). 6.8.5: a test unit in which a fold stands in for
+            # a module [deps] lists has one list of its own (`_tc_cur_all`). CHANGELOG [6.8.5]
+            var dincs = _dep_includes;
+            var tincs = _tc_cur_incs;
+            if (_test_scope == 1 && _tc_cur_all != 0) {
+                dincs = _tc_cur_all;
+                tincs = 0;
+            }
             if (_skip_deps == 0) {
-                if (_dep_includes != 0) {
+                if (dincs != 0) {
                     var ii = 0;
-                    while (ii < vec_len(_dep_includes)) {
-                        var inc = vec_get(_dep_includes, ii);
+                    while (ii < vec_len(dincs)) {
+                        var inc = vec_get(dincs, ii);
                         _mat_write(tfd, "include \"", 9);
                         _mat_write_cstr(tfd, inc);
                         _mat_write(tfd, "\"\n", 2);
@@ -846,11 +853,11 @@ fn _materialize_source(source): i64 {
             }
             # 6.7.6 (part T): the test scope's leaves (`[test] stdlib`), after the [deps] prepend
             # they may build on; skipped with it (--no-deps, `[build] test_standalone`).
-            if (_test_scope == 1 && _skip_deps == 0 && _tc_cur_incs != 0) {
+            if (_test_scope == 1 && _skip_deps == 0 && tincs != 0) {
                 var tii = 0;
-                while (tii < vec_len(_tc_cur_incs)) {
+                while (tii < vec_len(tincs)) {
                     _mat_write(tfd, "include \"", 9);
-                    _mat_write_cstr(tfd, vec_get(_tc_cur_incs, tii));
+                    _mat_write_cstr(tfd, vec_get(tincs, tii));
                     _mat_write(tfd, "\"\n", 2);
                     tii = tii + 1;
                 }

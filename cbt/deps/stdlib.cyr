@@ -338,26 +338,14 @@ fn _dep_fold_for(dep, stem, root, leaves): i64 {
     return dep;
 }
 
-# 1 when the compile has stdlib leaf `leaf` whatever its target: a listed include is it, or includes it, or includes what
-# does, never under an `#if`. The production list counts while the test scope's is filled (`_dep_incs_under`).
-var _dep_incs_under = 0;
-
-fn _dep_leaf_reached(root, leaf): i64 {
-    var q = vec_new();
-    var i = 0;
-    while (i < vec_len(_dep_includes)) { vec_push(q, _dep_lib_dst_stem(vec_get(_dep_includes, i))); i = i + 1; }
-    i = 0;
-    while (_dep_incs_under != 0 && i < vec_len(_dep_incs_under)) {
-        vec_push(q, _dep_lib_dst_stem(vec_get(_dep_incs_under, i)));
-        i = i + 1;
-    }
+# The leaves `q` (a vec of names, used up here; 0 = none) and every one they include, from the snapshot `root`: with
+# `cond` 0 only through an `include` under no `#if`, which every target's compile takes in.
+fn _dep_leaf_closure(root, q, cond): i64 {
     var done = vec_new();
-    i = 0;
-    while (i < vec_len(q)) {
+    var i = 0;
+    while (q != 0 && i < vec_len(q)) {
         var nm = vec_get(q, i);
         i = i + 1;
-        if (nm == 0) { continue; }
-        if (streq(nm, leaf) == 1) { return 1; }
         if (_dep_list_has(done, nm) == 1) { continue; }
         vec_push(done, nm);
         var fp = _cyr_path(root, nm);
@@ -365,19 +353,34 @@ fn _dep_leaf_reached(root, leaf): i64 {
         var n = 0;
         var b = file_read_whole(fp, &n);
         if (b == 0) { continue; }
-        var incs = _dep_inc_names(b, n, 0);
+        var incs = _dep_inc_names(b, n, cond);
         var k = 0;
         while (k < vec_len(incs)) { vec_push(q, vec_get(incs, k)); k = k + 1; }
     }
-    return 0;
+    return done;
 }
 
-# List leaf `leaf`, which this resolve copied, unless the compile has it already. The leaf that brought it may include it
-# on another target only, and a module it stands in for left nothing here. Listed beside a leaf that does include it, it
-# would leave its place INSIDE that leaf, ahead of what uses it there: a listed include is the one that counts.
+# 1 when a compile that lists the includes `v` and `w` (0 = none) has leaf `leaf` whatever its target.
+fn _dep_leaf_reached(root, leaf, v, w): i64 {
+    var all = _tc_cat(v, w);
+    var q = vec_new();
+    var i = 0;
+    while (all != 0 && i < vec_len(all)) {
+        var st = _dep_lib_dst_stem(vec_get(all, i));
+        if (st != 0) { vec_push(q, st); }
+        i = i + 1;
+    }
+    return _dep_list_has(_dep_leaf_closure(root, q, 0), leaf);
+}
+
+# List leaf `leaf`, which this resolve copied, unless the compile has it already. The leaf that brought it may include
+# it on another target only, and a module it stands in for left nothing here. Listed beside a leaf that does include it,
+# it would leave its place INSIDE that leaf, ahead of what uses it there: a listed include is the one that counts.
 # CHANGELOG [6.8.5]
+var _dep_incs_under = 0;    # the production includes, while the test scope's are listed (_deps_test_scope)
+
 fn _dep_list_leaf(root, leaf): i64 {
-    if (_dep_leaf_reached(root, leaf) == 0) { _dep_push_include_once(leaf); }
+    if (_dep_leaf_reached(root, leaf, _dep_includes, _dep_incs_under) == 0) { _dep_push_include_once(leaf); }
     return 0;
 }
 
@@ -437,7 +440,9 @@ var _VD_DST = 8;            # lib/<file>.cyr: its include string
 var _VD_WDST = 16;          # where this run wrote it (`_dep_wpath`)
 var _VD_MOD = 24;           # as the manifest spells it
 var _VD_OVER = 32;          # 1: a leaf copied since wrote other bytes there
-var _VD_SIZE = 40;
+var _VD_SCOPE = 40;         # 1: a dependency of the test scope
+var _VD_PART = 48;          # 1: a fold some tests bring stands in for it there (_dep_judge_test_units)
+var _VD_SIZE = 56;
 
 fn _dep_vend_add(dep, dst, wdst, mod_path): i64 {
     if (_dep_vend == 0) { return 0; }
@@ -447,6 +452,8 @@ fn _dep_vend_add(dep, dst, wdst, mod_path): i64 {
     store64(r + _VD_WDST, wdst);
     store64(r + _VD_MOD, mod_path);
     store64(r + _VD_OVER, 0);
+    store64(r + _VD_SCOPE, _dep_test_pass);
+    store64(r + _VD_PART, 0);
     vec_push(_dep_vend, r);
     return 0;
 }
@@ -548,12 +555,14 @@ fn _dep_incs_settle(v, dst, gone, root): i64 {
 
 # Every table is walked and the set of leaves is whole: each vendored module is judged once more by the one rule, and
 # one a fold stands in for is taken out of all that recorded it. From the start again after each, since the stdlib's
-# file brought in for one can include the fold of another. The error count. CHANGELOG [6.8.5]
-fn _dep_judge_vendored(): i64 {
+# file brought in for one can include the fold of another. `scope` 0 judges the production tables' modules, 1 the test
+# scope's (`scope = "test"`), whose includes `_dep_includes` then is. The error count. CHANGELOG [6.8.5]
+fn _dep_judge_vendored(scope): i64 {
     var i = 0;
     while (i < vec_len(_dep_vend)) {
         var r = vec_get(_dep_vend, i);
         i = i + 1;
+        if (load64(r + _VD_SCOPE) != scope) { continue; }
         var dst = load64(r + _VD_DST);
         var wdst = load64(r + _VD_WDST);
         var kf = _dep_keep_fold_over_profile(load64(r + _VD_DEP), dst, wdst, load64(r + _VD_MOD));
@@ -574,6 +583,71 @@ fn _dep_judge_vendored(): i64 {
         _dep_incs_settle(_dep_includes, dst, gone, _dep_find_stdlib_dir());
     }
     return 0;
+}
+
+# ⭐ 6.8.5 (a8) — A FOLD ONLY SOME COMPILES HAVE. A leaf of `[test] stdlib`, or one a test dependency brings, is in the
+# tests and not in `cyrius build`; a test.cyml's is in the tests under its directory. There the fold is the package, by
+# the same rule; everywhere else the module a table pins still is. So both files stay in lib/, the module is marked, and
+# each unit's includes leave one out (`_dep_test_unit_incs`). Through 6.8.4 such a test compiled both. Runs when the
+# test scope has resolved, with every leaf any compile has copied. The error count. CHANGELOG [6.8.5]
+fn _dep_judge_test_units(): i64 {
+    if (_dep_stdlib_seen == 0) { return 0; }
+    if (vec_len(_dep_stdlib_seen) == 0) { return 0; }
+    var root = _dep_find_stdlib_dir();
+    var i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        i = i + 1;
+        if (load64(r + _VD_OVER) == 1) {
+            store64(r + _VD_OVER, 2);
+            _dep_say_replaced(r);
+        }
+        var stem = _dep_lib_dst_stem(load64(r + _VD_DST));
+        if (stem == 0 || load64(r + _VD_PART) == 1) { continue; }
+        if (_dep_stdlib_seen_has(stem) == 1) { continue; }         # one name, one file: the stdlib's, everywhere
+        var owner = _dep_fold_for(load64(r + _VD_DEP), stem, root, _dep_stdlib_seen);
+        if (owner == 0) { continue; }
+        if (streq(owner, stem) == 1) { continue; }                 # the pinned file has that name: it stays
+        store64(r + _VD_PART, 1);
+        if (_dep_stdlib_seen_has(owner) == 0) {
+            if (_dep_copy_stdlib_recursive(root, owner, 0) == 1) { return 1; }
+            i = 0;
+        }
+        _ew("note: [deps.");
+        _ew_shown(load64(r + _VD_DEP));
+        _ew("] ");
+        _ew_shown(load64(r + _VD_MOD));
+        _ew(" is left out of the tests that compile with the stdlib's lib/");
+        _ew_shown(owner);
+        _ew(".cyr ([test] stdlib, or a test dependency's leaf) — every other compile keeps it\n");
+    }
+    return 0;
+}
+
+# The whole include list of a test unit whose own leaves are `ls`: [deps]' and then `tests`, with each marked module
+# whose fold the unit brings left out for the fold. 0 when there is none, and the two lists stand. CHANGELOG [6.8.5]
+fn _dep_test_unit_incs(ls, tests): i64 {
+    if (_dep_vend == 0) { return 0; }
+    var all = 0;
+    var have = 0;
+    var root = 0;
+    var i = 0;
+    while (i < vec_len(_dep_vend)) {
+        var r = vec_get(_dep_vend, i);
+        i = i + 1;
+        if (load64(r + _VD_PART) == 0) { continue; }
+        if (have == 0) {
+            root = _dep_find_stdlib_dir();
+            have = _dep_leaf_closure(root, _tc_cat(ls, _dep_test_nd_leaves), 1);
+        }
+        var dst = load64(r + _VD_DST);
+        var owner = _dep_fold_for(load64(r + _VD_DEP), _dep_lib_dst_stem(dst), root, have);
+        if (owner == 0) { continue; }
+        if (all == 0) { all = _tc_cat(_dep_includes, tests); }
+        if (_dep_leaf_reached(root, owner, all, 0) == 0) { vec_push(all, _cyr_path("lib", owner)); }
+        _dep_incs_settle(all, dst, 1, root);
+    }
+    return all;
 }
 
 fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
@@ -753,7 +827,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
 # named dep is the one `cyrius deps` vendors for it. CHANGELOG [6.7.12]
 fn _dep_stdlib_inc_names(fbuf, nread): i64 { return _dep_inc_names(fbuf, nread, 1); }
 
-# ... and with `cond` 0 only those under no `#if` (`#ifdef`, `#ifndef`, `#ifplat`): what every target's compile takes in.
+# ... and with `cond` 0 only those under no `#if` (`#ifdef`, `#ifndef`, `#ifplat`): what every target compiles.
 fn _dep_inc_names(fbuf, nread, cond): i64 {
     var out = vec_new();
     var deep = 0;

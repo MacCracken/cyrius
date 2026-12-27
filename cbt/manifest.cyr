@@ -2034,6 +2034,9 @@ var _tc_arg_timeout = 0 - 1;   # --timeout N (seconds), -1 = not given
 var _tc_cur_timeout = 0 - 1;   # the unit being run: [test] timeout, -1 = not declared
 var _tc_cur_mods = 0;      # the unit being compiled: [test] modules (vec), 0 = none
 var _tc_cur_incs = 0;      # ...its test-scope includes ("lib/<leaf>.cyr", vec), 0 = none
+# ...or its whole include list, [deps]' and those, when a fold the unit brings stands in for a module [deps] lists
+# (`_dep_test_unit_incs`); 0 = the two lists as they are. CHANGELOG [6.8.5]
+var _tc_cur_all = 0;
 var _tc_cur_embeds = 0;    # ...[embed] + its [test.embed] entries (vec), 0 = only [embed]'s
 var _tc_coll = 0;          # [test.embed]'s collision check: 0 = not run, 1 = clear, 2 = refused
 # 6.7.6 (part T): what the runner exports to the unit it runs, so a test finds data beside itself
@@ -2249,6 +2252,14 @@ fn _tc_resolve_leaves(): i64 {
         if (_tc_leaves_into(out, cb, cn, cy) != 0) { return 0 - 1; }
     }
     if (vec_len(out) == 0) { return 0; }
+    return out;
+}
+
+# cyrius.cyml's `[test] stdlib` alone, the leaves every unit of the project has (a vec). It has been read and checked by
+# `_tc_resolve_leaves` before. CHANGELOG [6.8.5]
+fn _tc_manifest_leaves(): i64 {
+    var out = vec_new();
+    if (_mf_state == 1) { _tc_leaves_into(out, _mf_buf, _mf_len, "cyrius.cyml"); }
     return out;
 }
 
@@ -2672,6 +2683,7 @@ fn _tc_incs_for(ls): i64 {
         }
     }
     if (vec_len(out) > 0) { _tc_cur_incs = out; }
+    _tc_cur_all = _dep_test_unit_incs(ls, out);
     return 0;
 }
 
@@ -2728,6 +2740,7 @@ fn _tc_for(path): i64 {
     _tc_cur_mods = load64(rec + _TA_MODULES);
     _tc_cur_timeout = load64(rec + _TA_TIMEOUT);
     _tc_cur_incs = 0;
+    _tc_cur_all = 0;
     if (_tc_incs_for(load64(rec + _TA_STDLIB)) != 0) { return 1; }
     _tc_cur_embeds = 0;
     if (load64(rec + _TA_EMBED) != 0) {

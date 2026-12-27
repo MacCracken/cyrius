@@ -8367,6 +8367,13 @@ profile among the includes. Through 6.8.4 a profile whose table came before the 
 stayed, both were compiled, and the build failed or warned `duplicate fn`. A `lib/` an older version left
 with both loses the profile at the next resolve.
 
+The test scope has the same rule, by the compile (6.8.5; through 6.8.4 such a test compiled both). A leaf of
+`[test] stdlib`, of a `test.cyml`, or one a `scope = "test"` dependency brings is in some tests and not in
+`cyrius build`. Those tests get the fold in the profile's place, every other compile keeps the profile, `lib/`
+and `cyrius.lock` hold both, and `note: [deps.sigil] dist/sigil-mldsa.cyr is left out of the tests that compile
+with the stdlib's lib/sigil.cyr …` says so. The tests then run on another copy of the package than the build:
+name the leaf in `[deps] stdlib` to have the fold in both.
+
 A table that pins the whole bundle (`dist/sigil.cyr`, vendored as `lib/sigil.cyr`) beside the leaf of that
 name gets the stdlib's file too: one name, one file. With the leaf first `cyrius deps` warns `refusing to
 overwrite stdlib leaf 'sigil'`; with the table first it says (6.8.5; nothing through 6.8.4) `note:

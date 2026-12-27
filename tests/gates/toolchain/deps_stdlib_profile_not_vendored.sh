@@ -49,13 +49,17 @@
 #   8. (6.8.5, a8) A bundle a table pins WHOLE (dist/zfold.cyr) and a fold that comes later: lib/zfold.cyr is the
 #      stdlib's file, as in the other order, and a note says so; with the same bytes there is nothing to say. The
 #      stdlib's file is included behind the leaves it needs, not where the pinned one stood.
+#   9. (6.8.5, a8) THE TEST SCOPE. A leaf of [test] stdlib, a test.cyml's, or one a `scope = "test"` dep brings is in some
+#      compiles only: those get the fold in the profile's place, every other keeps the profile, and lib/ holds both. A
+#      test-scope profile gives way whole to a leaf every test has, and stays for the tests a test.cyml's leaf misses.
 # MUTATION (6.8.5, programs/dev/mutate.cyr runs these): nothing judged again; a `modules` file, or a `modular` one, not
 # recorded; the fold left where the later table put it; the stdlib's second file dropped from the includes with the
 # dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again; axis 8's
 # note not said, or said of the same bytes; its stdlib file left ahead of the leaves it needs; its include lost when a
 # leaf brings it on another target only; the same for a fold over a profile, or a refused bundle; a fold listed that a
-# listed leaf includes, which takes it out of the place that leaf needs it in.
-# mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored();" => "" -> "table order, the profile's table first, a later .deps brings the fold"
+# listed leaf includes, which takes it out of the place that leaf needs it in; axis 9's units not judged, the test
+# scope's own modules not judged again, a test.cyml's leaf taken for every test's.
+# mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored(0);" => "" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
 # mutant: fold_stays_behind cbt/deps/stdlib.cyr _dep_incs_settle "if (_dep_inc_is_std(e, root) == 1) {" => "if (0 == 1) {" -> "table order, the profile's table first, a later .deps brings the fold"
@@ -66,9 +70,14 @@
 # mutant: replaced_in_place cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_incs_settle(_dep_includes, dst, 0, _dep_find_stdlib_dir());\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
 # mutant: entry_lost cbt/deps/stdlib.cyr _dep_incs_settle "        _dep_list_leaf(root, _dep_lib_dst_stem(dst));\n" => "" -> "a pinned bundle, a later leaf includes the fold on another target"
 # mutant: fold_unlisted cbt/deps/stdlib.cyr _dep_keep_fold_over_profile "{ _dep_list_leaf(root, owner); }" => "{ prof = prof; }" -> "table order, a leaf that includes the fold on another target, the profile's table last"
-# mutant: always_listed cbt/deps/stdlib.cyr _dep_list_leaf "if (_dep_leaf_reached(root, leaf) == 0) {" => "if (0 == 0) {" -> "table order, an earlier .deps brings a leaf that includes the fold"
-# mutant: if_unread cbt/deps/stdlib.cyr _dep_leaf_reached "_dep_inc_names(b, n, 0)" => "_dep_inc_names(b, n, 1)" -> "table order, a leaf that includes the fold on another target, the profile's table last"
+# mutant: always_listed cbt/deps/stdlib.cyr _dep_list_leaf "if (_dep_leaf_reached(root, leaf, _dep_includes, _dep_incs_under) == 0) {" => "if (0 == 0) {" -> "table order, an earlier .deps brings a leaf that includes the fold"
+# mutant: if_unread cbt/deps/stdlib.cyr _dep_leaf_reached "_dep_leaf_closure(root, q, 0)" => "_dep_leaf_closure(root, q, 1)" -> "table order, a leaf that includes the fold on another target, the profile's table last"
 # mutant: refused_unlisted cbt/deps/named.cyr _process_named_deps "_dep_list_leaf(_dep_find_stdlib_dir(), _cl_stem);" => "" -> "a pinned bundle, an earlier leaf includes the fold on another target"
+# mutant: units_unjudged cbt/deps/resolve.cyr _deps_test_scope "    errs = errs + _dep_judge_test_units();\n" => "" -> "test scope, [test] stdlib brings the fold"
+# mutant: unit_keeps_both cbt/manifest.cyr _tc_incs_for "    _tc_cur_all = _dep_test_unit_incs(ls, out);\n" => "" -> "test scope, a test dependency's .deps brings the fold"
+# mutant: test_judged_once cbt/deps/resolve.cyr _deps_test_scope "    errs = errs + _dep_judge_vendored(1);\n" => "" -> "test scope, the profile and the later .deps both of the test scope"
+# mutant: directory_for_all cbt/deps/resolve.cyr _deps_test_scope "every = _tc_manifest_leaves();" => "every = leaves;" -> "test scope, a test.cyml's leaf and a test-scope profile"
+# mutant: every_unit cbt/deps/stdlib.cyr _dep_test_unit_incs "        if (owner == 0) { continue; }\n" => "        if (owner == 0) { owner = load64(r + _VD_DEP); }\n" -> "test scope, a test.cyml's leaf: the tests elsewhere keep the profile"
 # mutant: one_pass cbt/deps/stdlib.cyr _dep_judge_vendored "        i = 0;\n" => "        i = i - 1;\n" -> "table order, the file that stands in for a later module includes the fold"
 # Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage).
 # PREMISE (6.7.21, test-suite pass B): axis 2's program exits 42 on the fold's sha256_bsig0 (it
@@ -416,9 +425,70 @@ printf 'zfold_piece\n' > "$A7/bare/dist/bare.deps"; printf 'fn bare_id(x): i64 {
 cons7 "$(tab7 zfold 'modular = ["piece"]')$NL$(tab7 bare 'modules = ["dist/bare.cyr"]')"; printf 'syscall(60, bare_id(42));\n' > "$C7/src/main.cyr"
 full8 "a \`modular\` sub-module at a leaf's name: replaced, and said" 1 42 zfold_piece piece
 
+# ── axis 9 (6.8.5): the test scope, by the unit ─────────────────────────────────────────────────────
+# A build with the thin copy exits 11 (its pick answers 9, mid 2); a test with the fold exits 0 on 42, one with the thin
+# copy on 11. The files under tests/f name the fold's three arguments, those under tests/t the thin copy's two.
+cons9() {  # cons9 <the tables> <the exit of the build: 11 with the thin copy, 0 with none>
+    cons7 "$1"
+    mkdir -p "$C7/tests/f"
+    if [ "$2" = 11 ]; then printf 'syscall(60, zfold_pick(1, 2) + mid_two());\n' > "$C7/src/main.cyr"; else printf 'syscall(60, 0);\n' > "$C7/src/main.cyr"; fi
+    printf 'var r = zfold_pick(1, 40, 9) + mid_two() - 42;\nsyscall(60, r);\n' > "$C7/tests/f/f.tcyr"
+    E9=$2; N9=1
+}
+thin9() { mkdir -p "$C7/tests/t"; printf 'var r = zfold_pick(1, 2) + mid_two() - 11;\nsyscall(60, r);\n' > "$C7/tests/t/t.tcyr"; N9=2; }
+leaf9() { printf '[test]\nstdlib = ["zneed", "%s"]\n' "$1"; }
+# judge9 <label> <the copies lib/ must hold, sorted> <text the note must have>
+judge9() {
+    why=""
+    OD=$(run7 deps) || why="$why deps failed: $(echo "$OD" | tail -1);"
+    [ "$(echo "$OD" | grep -c "^note: \[deps.zfold\] .*$3")" = 1 ] || why="$why the note was not said once: $(echo "$OD" | grep -m1 deps.zfold || true);"
+    have=$(cd "$C7/lib" 2>/dev/null && ls | grep '^zfold' | tr '\n' ' ' || true)
+    [ "$have" = "$2 " ] || why="$why lib/ holds $have, want $2;"
+    cmp -s "$C7/lib/zfold.cyr" "$HL/zfold.cyr" || why="$why lib/zfold.cyr is not the stdlib's;"
+    cp "$C7/cyrius.lock" "$W/lock7" 2>/dev/null
+    OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E '^error|undefined' || true);"
+    ! echo "$OB" | grep -q 'duplicate fn' || why="$why the build has a duplicate fn;"
+    RA=none
+    if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
+    [ "$RA" = "$E9" ] || why="$why the build exited $RA, want $E9;"
+    OT=$(run7 test) || why="$why cyrius test failed: $(echo "$OT" | grep -m1 -E '^error|undefined|FAIL' || true);"
+    echo "$OT" | grep -q "^$N9 passed, 0 failed\$" || why="$why not $N9 test(s) passed;"
+    ! echo "$OT" | grep -q 'duplicate fn' || why="$why a test has a duplicate fn;"
+    run7 deps --verify > /dev/null || why="$why deps --verify failed;"
+    cmp -s "$C7/cyrius.lock" "$W/lock7" || why="$why cyrius.lock was rewritten;"
+    if [ -z "$why" ]; then ok "test scope, $1"; else bad "test scope, $1:$why"; fi
+}
+LEFT="is left out of the tests that compile with the stdlib's lib/zfold.cyr"
+GONE="not vendored — 'zfold' is a stdlib leaf here"
+TS='
+scope = "test"'
+cons9 "$MINI$NL$MID$NL$(leaf9 zfold)" 11; judge9 "[test] stdlib brings the fold: the build keeps the profile" "zfold-mini.cyr zfold.cyr" "$LEFT"
+cons9 "$MINI$NL$MID$NL$(leaf9 ztop)" 11; judge9 "a leaf of [test] stdlib includes the fold" "zfold-mini.cyr zfold.cyr" "$LEFT"
+cons9 "$(tab7 zfold 'modular = ["mini"]')$NL$MID$NL$(leaf9 zfold)" 11; judge9 "a \`modular\` profile" "zfold.cyr zfold_mini.cyr" "$LEFT"
+cons9 "$MINI$NL$MID$NL$USER$TS" 11; judge9 "a test dependency's .deps brings the fold" "zfold-mini.cyr zfold.cyr" "$LEFT"
+cons9 "$MINI$TS$NL$MID$TS$NL$USER$TS" 0; judge9 "the profile and the later .deps both of the test scope" "zfold.cyr" "$GONE"
+cons9 "$MINI$TS$NL$MID$TS$NL$(leaf9 zfold)" 0; judge9 "a test-scope profile and a leaf every test has" "zfold.cyr" "$GONE"
+cons9 "$MINI$NL$MID" 11; leaf9 zfold > "$C7/tests/f/test.cyml"; thin9; judge9 "a test.cyml's leaf: the tests elsewhere keep the profile" "zfold-mini.cyr zfold.cyr" "$LEFT"
+cons9 "$MINI$TS$NL$MID$TS" 0; leaf9 zfold > "$C7/tests/f/test.cyml"; thin9; judge9 "a test.cyml's leaf and a test-scope profile" "zfold-mini.cyr zfold.cyr" "$LEFT"
+# one name is one file: the test leaf replaces the pinned bundle for the build too, and that is said
+cons9 "$FULL$NL$MID$NL$(leaf9 zfold)" 0; sed -i 's/"syscalls"/"syscalls", "zneed"/' "$C7/cyrius.cyml"; judge9 "a bundle pinned whole and a leaf of [test] stdlib" "zfold.cyr" "replaced — 'zfold' is a stdlib leaf here"
+# bayan's second file: the leaf `bayan` in the tests alone, over a profile the build keeps (it answers -7)
+cons9 "$(printf '\n[deps.bayan]\npath = "%s"\nmodules = ["src/pdf.cyr"]\n' "$W/bayan")$NL"'[test]
+stdlib = ["alloc", "string", "bayan"]' 0
+printf 'syscall(60, 0 - bayan_pdf_new());\n' > "$C7/src/main.cyr"
+printf 'alloc_init();\nvar d = bayan_pdf_new();\nvar r = 0;\nif (d == 0 || d == 0 - 7) { r = 1; }\nsyscall(60, r);\n' > "$C7/tests/f/f.tcyr"
+why=""
+OD=$(run7 deps) || why="$why deps failed;"
+[ "$(echo "$OD" | grep -c "^note: \[deps.bayan\] src/pdf.cyr is left out of the tests that compile with the stdlib's lib/bayan-pdf.cyr")" = 1 ] || why="$why the note was not said once;"
+OB=$(run7 build src/main.cyr "$C7/app") || why="$why build failed;"
+RA=0; "$C7/app" || RA=$?; [ "$RA" = 7 ] || why="$why the build exited $RA, want 7 (the dep's);"
+OT=$(run7 test) || why="$why cyrius test failed: $(echo "$OT" | grep -m1 -E '^error|undefined|FAIL' || true);"
+! echo "$OT" | grep -q 'duplicate fn' || why="$why a test has a duplicate fn;"
+[ -z "$why" ] && ok "test scope, the leaf bayan in the tests alone: they get the stdlib's lib/bayan-pdf.cyr, the build keeps the dep's" || bad "test scope, the leaf bayan in the tests alone:$why"
+
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: deps_stdlib_profile_not_vendored — a thin profile of a stdlib leaf is neither vendored nor included and the fold builds alone; bayan's second file, lib/bayan-pdf.cyr, is the stdlib's own copy in every shape; and the order of the tables does not decide"
+    echo "PASS: deps_stdlib_profile_not_vendored — a thin profile of a stdlib leaf is neither vendored nor included and the fold builds alone; bayan's second file, lib/bayan-pdf.cyr, is the stdlib's own copy in every shape; the order of the tables does not decide; a bundle the stdlib's file replaces is said; and a test that brings the fold compiles with it alone"
     exit 0
 fi
 echo "FAIL: deps_stdlib_profile_not_vendored — $fails assertion(s) failed"
