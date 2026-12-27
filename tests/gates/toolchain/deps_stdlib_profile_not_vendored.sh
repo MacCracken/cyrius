@@ -46,15 +46,24 @@
 #      order and way in resolves to one fold: a later .deps, a later `requires`, a leaf that includes the fold, a
 #      dependency's manifest, `modular`, `git`, bayan's second file. Each program also needs an enum value of the
 #      package AHEAD of the dep that computes with it, so the fold must land where the profile stood.
+#   8. (6.8.5, a8) A bundle a table pins WHOLE (dist/zfold.cyr) and a fold that comes later: lib/zfold.cyr is the
+#      stdlib's file, as in the other order, and a note says so; with the same bytes there is nothing to say. The
+#      stdlib's file is included behind the leaves it needs, not where the pinned one stood.
 # MUTATION (6.8.5, programs/dev/mutate.cyr runs these): nothing judged again; a `modules` file, or a `modular` one, not
 # recorded; the fold left where the later table put it; the stdlib's second file dropped from the includes with the
-# dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again.
+# dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again; axis 8's
+# note not said, or said of the same bytes; its stdlib file left ahead of the leaves it needs; its include lost when a
+# leaf brings it on another target only.
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored();" => "" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
 # mutant: fold_stays_behind cbt/deps/stdlib.cyr _dep_incs_settle "if (_dep_inc_is_std(e, root) == 1) {" => "if (0 == 1) {" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: second_file_dropped cbt/deps/stdlib.cyr _dep_judge_vendored "var gone = 1 - _dep_stdlib_seen_has(_dep_lib_dst_stem(dst));" => "var gone = 1;" -> "first and a later .deps with bayan"
-# mutant: dep_entry_kept cbt/deps/stdlib.cyr _dep_incs_settle "elif (_dep_vec_index(v, dst, at + 1) >= 0) { vec_remove(v, at); }" => "" -> "table order, the file that stands in for a later module includes the fold"
+# mutant: dep_entry_kept cbt/deps/stdlib.cyr _dep_incs_settle "        vec_remove(v, at);\n" => "" -> "table order, the file that stands in for a later module includes the fold"
+# mutant: replaced_unsaid cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_say_replaced(r);\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
+# mutant: same_bytes_said cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (cr == 0) { _dep_vend_over(dst_full); }" => "_dep_vend_over(dst_full);" -> "a pinned bundle, with the stdlib's own bytes"
+# mutant: replaced_in_place cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_incs_settle(_dep_includes, dst, 0, _dep_find_stdlib_dir());\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
+# mutant: entry_lost cbt/deps/stdlib.cyr _dep_incs_settle "if (_dep_vec_index(v, dst, at) < 0) { vec_push(rest, dst); }" => "" -> "a pinned bundle, a later leaf includes the fold on another target"
 # mutant: one_pass cbt/deps/stdlib.cyr _dep_judge_vendored "        i = 0;\n" => "        i = i - 1;\n" -> "table order, the file that stands in for a later module includes the fold"
 # Exit 77 when it could not run (no compiler, no CLI, no stdlib to stage).
 # PREMISE (6.7.21, test-suite pass B): axis 2's program exits 42 on the fold's sha256_bsig0 (it
@@ -282,7 +291,7 @@ judge7() {
     cmp -s "$C7/lib/zfold.cyr" "$HL/zfold.cyr" || why="$why lib/zfold.cyr is not the stdlib's;"
     [ "$(lock7)" = 1 ] || why="$why cyrius.lock holds $(lock7) zfold lines, want 1;"
     cp "$C7/cyrius.lock" "$W/lock7" 2>/dev/null
-    OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E '^error|undefined');"
+    OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E '^error|undefined' || true);"
     ! echo "$OB" | grep -qE 'duplicate fn|cannot open|toolchain.s copy' || why="$why $(echo "$OB" | grep -m1 -E 'duplicate fn|cannot open|toolchain.s copy');"
     RA=none
     if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
@@ -353,7 +362,7 @@ for lf in bayan bayan-pdf; do
         cmp -s "$C7/lib/bayan-pdf.cyr" "$ROOT/lib/bayan-pdf.cyr" || why="$why lib/bayan-pdf.cyr is not the stdlib's;"
         [ ! -e "$C7/lib/bayan_pdf.cyr" ] || why="$why lib/bayan_pdf.cyr stayed;"
         [ "$(echo "$OD" | grep -c 'not vendored — the stdlib ships it as lib/bayan-pdf.cyr')" = 1 ] || why="$why the note was not said once;"
-        OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E 'undefined|^error');"
+        OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E 'undefined|^error' || true);"
         ! echo "$OB" | grep -q 'duplicate fn' || why="$why duplicate fn;"
         RA=none
         if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
@@ -361,6 +370,39 @@ for lf in bayan bayan-pdf; do
         if [ -z "$why" ]; then ok "table order, bayan's $sel first and a later .deps with $lf"; else bad "table order, bayan's $sel first and a later .deps with $lf:$why"; fi
     done
 done
+
+# ── axis 8 (6.8.5): a bundle a table pins WHOLE is replaced by a fold that comes later, and that is said ─
+# The other order warns ("refusing to overwrite", deps_stdlib_leaf_not_clobbered.sh). The pinned bundle's pick answers 9.
+printf 'enum ZF { ZF_ONE = 1 }\nfn zfold_pick(c, a, b): i64 { return 9; }\n' > "$A7/zfold/dist/zfold.cyr"
+cp "$HL/zfold.cyr" "$A7/zfold/src/zfold.cyr"
+printf 'fn zpair_id(x): i64 { return 9; }\n' > "$A7/zfold/dist/zfold/piece.cyr"; printf 'mini = []\npiece = []\n' > "$A7/zfold/dist/zfold/index.cyml"
+# full8 <label> <times the note is said> <the program's exit> <file> [<the note's module>]: the file is the stdlib's
+full8() {
+    why=""
+    for n in first second; do
+        OD=$(run7 deps) || why="$why the $n deps failed: $(echo "$OD" | tail -1);"
+        [ "$(echo "$OD" | grep -c "^note: \[deps.zfold\] ${5:-.*} replaced — '$4' is a stdlib leaf here, and lib/$4.cyr is the stdlib's file, with other bytes\$")" = "$2" ] \
+            || why="$why the $n resolve did not say the note $2 time(s): $(echo "$OD" | grep -m1 deps.zfold || true);"
+    done
+    cmp -s "$C7/lib/$4.cyr" "$HL/$4.cyr" || why="$why lib/$4.cyr is not the stdlib's;"
+    OB=$(run7 build src/main.cyr "$C7/app") || why="$why build: $(echo "$OB" | grep -m1 -E '^error|undefined' || true);"
+    ! echo "$OB" | grep -q 'duplicate fn' || why="$why duplicate fn;"
+    RA=none
+    if [ "$(head -c 4 "$C7/app" 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then RA=0; "$C7/app" || RA=$?; fi
+    [ "$RA" = "$3" ] || why="$why the program exited $RA, want $3;"
+    if [ -z "$why" ]; then ok "a pinned bundle, $1"; else bad "a pinned bundle, $1:$why"; fi
+}
+FULL=$(tab7 zfold 'modules = ["dist/zfold.cyr"]')
+cons7 "$FULL$NL$MID$NL$USER"; full8 "a later .deps brings the fold: replaced, and said" 1 42 zfold dist/zfold.cyr
+cons7 "$FULL$NL$MID$NL$(tab7 toper 'modules = ["dist/toper.cyr"]')"; full8 "a later leaf includes the fold: replaced, and said" 1 42 zfold dist/zfold.cyr
+printf 'include "lib/zneed.cyr"\n#ifdef CYRIUS_TARGET_CX\ninclude "lib/zfold.cyr"\n#endif\nfn zcx_id(x): i64 { return x; }\n' > "$HL/zcx.cyr"
+pkg7 cxer; cp "$A7/user/dist/user.cyr" "$A7/cxer/dist/cxer.cyr"; printf 'zcx\n' > "$A7/cxer/dist/cxer.deps"
+cons7 "$FULL$NL$MID$NL$(tab7 cxer 'modules = ["dist/cxer.cyr"]')"; full8 "a later leaf includes the fold on another target: replaced, said, and in the build" 1 42 zfold dist/zfold.cyr
+cons7 "$(tab7 zfold 'modules = ["src/zfold.cyr"]')$NL$MID$NL$USER"; sed -i 's/, "zfold"//' "$C7/cyrius.cyml"
+sed -i 's/"syscalls"/"syscalls", "zneed"/' "$C7/cyrius.cyml"; full8 "with the stdlib's own bytes: nothing said" 0 42 zfold
+printf 'zfold_piece\n' > "$A7/bare/dist/bare.deps"; printf 'fn bare_id(x): i64 { return x; }\n' > "$A7/bare/dist/bare.cyr"
+cons7 "$(tab7 zfold 'modular = ["piece"]')$NL$(tab7 bare 'modules = ["dist/bare.cyr"]')"; printf 'syscall(60, bare_id(42));\n' > "$C7/src/main.cyr"
+full8 "a \`modular\` sub-module at a leaf's name: replaced, and said" 1 42 zfold_piece piece
 
 echo ""
 if [ "$fails" = "0" ]; then

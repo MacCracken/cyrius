@@ -8367,6 +8367,12 @@ profile among the includes. Through 6.8.4 a profile whose table came before the 
 stayed, both were compiled, and the build failed or warned `duplicate fn`. A `lib/` an older version left
 with both loses the profile at the next resolve.
 
+A table that pins the whole bundle (`dist/sigil.cyr`, vendored as `lib/sigil.cyr`) beside the leaf of that
+name gets the stdlib's file too: one name, one file. With the leaf first `cyrius deps` warns `refusing to
+overwrite stdlib leaf 'sigil'`; with the table first it says (6.8.5; nothing through 6.8.4) `note:
+[deps.sigil] dist/sigil.cyr replaced — 'sigil' is a stdlib leaf here, and lib/sigil.cyr is the stdlib's
+file, with other bytes`, or nothing when the bytes are the same.
+
 **`cyrius.lock` is a contract, not a cache (v6.6.4).** The resolver writes `cyrius.lock`:
 one `commit	…` line per git dep (a repointed tag is refused against it), one
 `<sha256>  lib/<file>` line per vendored file (sorted), and a `cyrius	<pin>` trailer naming
