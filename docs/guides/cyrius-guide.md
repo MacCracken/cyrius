@@ -10505,7 +10505,8 @@ wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`, `var
 `Str` is, a slice into a slice, an operator fn's operand, a method, `match`. A captured array, a `u128` and a struct of 8
 bytes or less are their word, as in the fn. A closure returns one word, and for such a struct `return s;` and `|x| s` give
 the address of the closure's copy, which lives as long as the closure (in a fn with no return type `return s;` gives the
-first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call. Pinned by
+first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call; one that has more than 8
+bytes at every `T`, `Bx<T>` with a `T` and an i64 in it, is refused where the generic is written, called or not. Pinned by
 `tests/gates/frontend/closure_captured_struct_word.sh` and `tests/tcyr/crossos/closure_captured_struct_word.tcyr`.
 
 Because the environment is heap-allocated, a translation unit that constructs a
@@ -11197,7 +11198,7 @@ What waits is a refusal of a value that comes from `T`:
 - a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
   (`take(x * 2.0)`);
 - the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
-  the closure's copy at an i64 (*Closures*).
+  the closure's copy at an i64. A struct with more than 8 bytes at every `T` is refused where it is written (*Closures*).
 
 What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
 { 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name

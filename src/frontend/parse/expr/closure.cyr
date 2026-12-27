@@ -413,13 +413,95 @@ fn _cwp_end(S, b, en): i64 {
     return 0;
 }
 # In a generic's base (T = i64) a struct whose type names T is judged when something uses the base, as a slice of T's is
-# (`_slv_width_ok`): it may be of 8 bytes or less in every instance, and its name a word.
+# (`_slv_width_ok`): it may be of 8 bytes or less in every instance, and its name a word. One of 9 bytes or more at every T
+# (`struct Bx<T> { v: T; n: i64; }`) is refused where it is written, called or not (the user's D1).
 fn _cwp_say(S, t, f, tf): i64 {
     if (f >= 0) {
         var fi = _gtw_base(S);
-        if (fi >= 0) { if (_gtw_used(fi) == 0) { if (_gtd_dep(S, tf, t, t + 1) == 1) { return _gtw_push(fi, t, 0 - 1 - f); } } }
+        if (fi >= 0) { if (_gtw_used(fi) == 0) { if (_cwp_least(S, tf, t) <= 8) { return _gtw_push(fi, t, 0 - 1 - f); } } }
     }
     return _cwp_err(S, t, f);
+}
+# The bytes the captured struct named at token t of generic fi has at least, whatever its type parameters are: by the type its
+# declaration writes, else, when its value is T's, by the struct it holds at an i64, each i64 argument of which may be T. The
+# narrowest type is an i8, or an empty struct where the program declares one.
+fn _cwp_least(S, fi, t): i64 {
+    var m = 1;
+    var i = 0;
+    while (i < GSTC(S)) { if (GETFCOUNT(S, i) == 0) { m = 0; } i = i + 1; }
+    var o = _gen_def_open(S, fi);
+    if (o < 0) { return 9; }   # no generic's: the body of a plain #inline fn
+    var d = _tok_name_decl(S, o, t, TOKVAL(S, t));
+    while (d >= 0 && TOKTYP(S, d + 1) == 4 && TOKTYP(S, d + 2) == 2 && TOKTYP(S, d + 3) == 5) {   # `var s = q;`: q's
+        d = _tok_name_decl(S, o, d, TOKVAL(S, d + 2));
+    }
+    if (d >= 0) { if (_lsz_gen(S, d + 2) > 0) {
+            var p = GFTP(S, fi);
+            return _lsz_t(S, d + 2, (p & 0xFFFFFFFF) - 1, m, (p >> 32) - 1, m);
+        } }
+    if (_gtd_dep(S, fi, t, t + 1) == 0) { return 9; }
+    return _lsz_c(S, 0 - _cl_snap_type(_cl_snap_find(S, TOKVAL(S, t))), m);
+}
+# The generic struct that `Bx<..>` at token a is a list of (its sid), else 0.
+fn _lsz_gen(S, a): i64 {
+    if (TOKTYP(S, a) != 2 || TOKTYP(S, a + 1) != 19) { return 0; }
+    var g = FINDSTRUCT(S, TOKVAL(S, a));
+    if (g <= 0) { return 0; }
+    if (GSTP(S, g - 1) == 0) { return 0; }
+    return g;
+}
+# The least bytes of the type at token a, where the names u0 and u1 are types of s0 and s1 bytes at least.
+fn _lsz_t(S, a, u0, s0, u1, s1): i64 {
+    if (TOKTYP(S, a) == 8) { return 8; }
+    if (TOKTYP(S, a) != 2) { return 0; }
+    var v = TOKVAL(S, a);
+    var g = _lsz_gen(S, a);
+    if (g > 0) {
+        var e = _tok_targs_close(S, a + 2);
+        var k = a + 2;   # the second argument
+        var n = 0;
+        while (k < e) {
+            if (n == 0 && TOKTYP(S, k) == 31) { break; }
+            if (TOKTYP(S, k) == 19) { n = n + 1; } else { n = n - _targ_gt_n(TOKTYP(S, k)); }
+            k = k + 1;
+        }
+        var z1 = 0;
+        if (k < e) { z1 = _lsz_t(S, k + 1, u0, s0, u1, s1); }
+        return _lsz_g(S, g, _lsz_t(S, a + 2, u0, s0, u1, s1), z1);
+    }
+    if (v == u0) { return s0; }
+    if (v == u1) { return s1; }
+    return _tn_bytes(S, _tn_resolve_at(S, a));
+}
+# ... of generic struct g, its type parameters of s0 and s1.
+fn _lsz_g(S, g, s0, s1): i64 {
+    var p = GSTP(S, g - 1);
+    var u0 = (p & 0xFFFFFFFF) - 1;
+    var u1 = (p >> 32) - 1;
+    var lt = _gs_gdef(S, L64(S + 0x1A6018 + (g - 1) * 8));
+    var z = 0;
+    var i = 0;
+    while (i < GETFCOUNT(S, g - 1)) {
+        var a = _gs_gfield_tok(S, lt, GETFNAME(S, g - 1, i));
+        var e = a;
+        while (a > 0 && TOKTYP(S, e) != 5 && TOKTYP(S, e) != 14 && TOKTYP(S, e) != 12) { e = e + 1; }
+        if (_gk_has(S, a, e, u0, u1) == 1) { z = z + _lsz_t(S, a, u0, s0, u1, s1); }
+        else { z = z + FIELDSZ(S, GETFTYPE(S, g - 1, i)); }
+        i = i + 1;
+    }
+    return z;
+}
+# ... of the type argument or struct c, an i64 being of m.
+fn _lsz_c(S, c, m): i64 {
+    if (c == 0 || c == 0 - 8) { return m; }
+    if (c < 0) { return _tn_bytes(S, _tn_from_rc(c)); }
+    var b = _sinst_base(c);
+    if (b == 0) {
+        if (GSTP(S, c - 1) == 0) { return STRUCTSZ(S, c - 1); }
+        return _lsz_g(S, c, m, m);   # a generic struct at an i64 is its base
+    }
+    var e = _sinst + (c - 1) * 24;
+    return _lsz_g(S, b, _lsz_c(S, L64(e + 8), m), _lsz_c(S, L64(e + 16), m));
 }
 fn _cwp_err(S, t, f): i64 {
     _err_n = _err_n + 1;

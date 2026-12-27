@@ -103,6 +103,7 @@
 # mutant: M-GW30 src/frontend/parse/expr/pexpr.cyr _gtw_base "    if (_cur_fn_ix >= 0) { if (_cur_fn_ix == _gtw_cfi) { return _gtw_cbase; } }" => "" -> "C1 "
 # mutant: M-GW31 src/frontend/parse/expr/pexpr.cyr _gtw_cl_exit "    _gtw_cfi = (sv >> 40) - 1;" => "" -> "C4 "
 # mutant: M-GW40 src/frontend/parse/expr/pexpr.cyr _gtw_cl_exit "    _gtw_ctf = (sv & 0xFFFFF) - 1;" => "" -> "C8 "
+# mutant: M-GW42 src/frontend/parse/fn/generic.cyr _gtd_f "        if (TOKTYP(S, o) == 13) { return _gtd_any(S, fi, a + 1, o); }\n" => "" -> "L1 "
 # mutant: M-GW41 src/frontend/parse/expr/pexpr.cyr _gtw_tf "    if (_cur_fn_ix >= 0) { if (_cur_fn_ix == _gtw_cfi) { return _gtw_ctf; } }" => "" -> "C8 "
 # mutant: M-GW32 src/frontend/parse/expr/pexpr.cyr _gtw_use "    var cb = _gtw_base(S);" => "    var cb = 0 - 1;\n    if (_ret_gen_base(S) == 1) { cb = _cur_fn_ix; }" -> "C5 "
 set -u
@@ -475,7 +476,15 @@ warning:<source>:6:77: $MIX
 "
 warns C9 0 "g(3) binds il's base through g's: each said once"
 
-FLOOR=39
+# L1 — 6.8.5: a struct's literal has the struct's type, whatever its fields are given.
+srcc L1 'struct St { a: i64; b: i64; }
+fn g<T>(x: T): i64 { var s = St { x, 1 }; var e = s.a; return f64_to(e + half(1.0)); }
+fn main(): i64 { return 0; }
+syscall(60, main());' "warning:<source>:5:83: $MIX
+"
+warns L1 0 "a name bound to an i64 field of St { x, 1 }, x: T, g never called - said at the definition"
+
+FLOOR=40
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
