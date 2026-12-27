@@ -392,22 +392,10 @@ fn _csn_fold(S): i64 {
     }
     return 0;
 }
-# 1 = the file `f` (`_fm_file`'s id, 0 the build's entry) is a library's: `lib/x.cyr`, or a `lib/x.cyr` of another tree
-# (`../a/lib/x.cyr`, `/a/lib/x.cyr`). A program's own `src/lib/x.cyr` is none.
+# 1 = the file `f` (`_fm_file`'s id, 0 the build's entry) is a library's.
 fn _csn_libfile(S, f): i64 {
     if (f == 0) { return 0; }
-    var p = S + 0x721000 + f - 1;
-    while (load8(p) == 46 && load8(p + 1) == 47) { p = p + 2; }   # `./`
-    var d = 0;            # the last `/`
-    var i = 0;
-    while (load8(p + i) != 0) { if (load8(p + i) == 47) { d = i; } i = i + 1; }
-    if (d < 3) { return 0; }
-    if (load8(p + d - 3) != 108 || load8(p + d - 2) != 105 || load8(p + d - 1) != 98) { return 0; }
-    if (d == 3) { return 1; }
-    if (load8(p + d - 4) != 47) { return 0; }
-    if (load8(p) == 47 || load8(p + 1) == 58) { return 1; }   # `/a/lib/x.cyr`, `C:/a/lib/x.cyr`
-    if (load8(p) == 46 && load8(p + 1) == 46) { return 1; }
-    return 0;
+    return _fm_libpath(S + 0x721000 + f - 1);
 }
 # 1 = one of the tokens `at` that stand in the library file `f` shows that it means the program's struct.
 fn _csn_means(S, at, f): i64 {

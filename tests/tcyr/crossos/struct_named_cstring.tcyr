@@ -11,11 +11,21 @@
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
 include "lib/fnptr.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
 include "lib/assert.cyr"
 
 fn above(s: cstring): i64 { return s.b; }   # the struct is declared below it
+#derive(Serialize)
 struct cstring { a; b; c; }
+#derive(Serialize)
+struct Out { q: cstring; n: i64; }
 struct Box<T> { v: T; n; }
 struct Rec { n; s: cstring; p: *cstring; }
 
@@ -112,6 +122,16 @@ fn t_generics(): i64 {
     assert_eq(t_gen_box(), 43, "a Box<cstring>");
     return 0;
 }
+fn t_json(): i64 {
+    var o: Out; o.q = mk(42); o.n = 7;
+    var sb = str_builder_new();
+    Out_to_json(&o, sb);
+    var t = str_builder_build(sb);
+    assert_streq(str_cstr(t), "{\"q\":{\"a\":1,\"b\":42,\"c\":3},\"n\":7}", "a derived struct's field, written");
+    var r: Out = Out_from_json_str(str_cstr(t));
+    assert_eq(f(r.q) * 10 + r.n, 427, "... and read");
+    return 0;
+}
 fn strings(): i64 {
     var p = "12abc";
     assert_eq(strlen(p), 5, "lib/string.cyr's strlen");
@@ -126,5 +146,6 @@ t_params();
 t_pointers();
 t_methods();
 t_generics();
+t_json();
 strings();
 var r = assert_summary();

@@ -3753,7 +3753,7 @@ _chk_gate "$ROOT/tests/gates/codegen/small_struct_handle_line.sh"
 _chk_gate "$ROOT/tests/gates/codegen/struct_named_like_stdlib_handle.sh"
 # 6.8.5 (the user's D1) — and `struct cstring`, a parameter's type that was the built-in word (139 at three fields), while a
 # library's `s: cstring` beside it stays the string: every shape byte for byte the same program under another name, on a driver
-# of each target; the whole library beside such a struct; which files are a library's.
+# of each target; the whole library beside such a struct; which files are a library's; a derived struct's field of the type.
 _chk_gate "$ROOT/tests/gates/frontend/struct_named_cstring.sh"
 # 6.7.10 (B7-2) — u8 / u16 / u32 / f32 struct fields are their widths (packed): 199 rows (sizeof /
 # offsets, zero-extension and wrap, the by-value class sweep at every size 1..17 and 20), the

@@ -72,7 +72,7 @@ fn PP_DBG_KIND(t): i64 {
     if (load8(t) == 0) { return 32; }
     var w = load64(t);
     if ((w & 0xFFFFFFFF) == 0x00727453) { return 8192; }   # "Str\0"
-    if (w == 0x00676E6972747363) { return 16384; }         # "cstring\0"
+    if (_pp_is_cstr(t) == 1) { return 16384; }
     if (_pp_is_bool_ty(t) == 1) { return 4096; }
     var k = _ek_of_code(_tn_scalar(w));
     var n = _ek_w(k);

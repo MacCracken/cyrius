@@ -5670,6 +5670,9 @@ after its use`). A `Vec<Str>` field is not supported. Since 6.7.10 (through 6.7.
   written (`42` gives `"42"`, `{"k":"a\"b"}` gives those 12 bytes; through 6.7.18 an object's or an
   array's escapes were decoded too). A quoted `"null"` is the four-byte string `null` in both
   decoders, never NULL. A decoded `\u0000` ends the C string there.
+  Beside a program's own `struct cstring` (declared above the field, or an enum of the name on either side) such a field is
+  that type's, here and in `#derive(Debug)`: `{"q":{"a":1,"b":42}}` (6.8.5; through 6.8.4 the writer read the struct's first
+  word as an address and crashed). In a library's file it stays the string, unless that file declares the type.
 - **`Str`** decodes every escape the same way in both decoders, into a fresh `Str` whose length
   counts a decoded U+0000. Through 6.7.9 the scanner decoded only `\n` `\t` `\r` and kept the letter
   of every other escape (`"\u0001\b"` read `u0001b`), and the pairs form stored bayan's value

@@ -219,8 +219,79 @@ fn PP_DBOOL_HELPER(out, op): i64 {
 # str_json_unescape_cstr: a JSON string unescaped, a decoded U+0000 ending it; any other value its
 # text as written, str_cstr_from_buf, 6.7.19). A missing key leaves the field as every other field
 # type does. CHANGELOG [6.7.10] [6.7.19]
-fn PP_DFIELD_CSTR(S, fi): i64 {
-    if (load64(PP_DFT(S, fi)) == 0x00676E6972747363) { return 1; }
+fn PP_DFIELD_CSTR(S, fi): i64 { return _pp_is_cstr(PP_DFT(S, fi)); }
+# ⛔ 6.8.5 — A FIELD OF THE PROGRAM'S OWN `struct cstring` IS THAT STRUCT IN THE DERIVES TOO, as in a parameter (the user's D1;
+# parse/types/type.cyr `_csn_fold`): the name alone made it a string, so `W_to_json` read the struct's first word as an address
+# (139). 1 = the type at `t` is the built-in string where the construct being expanded stands: no struct or union of the name
+# is declared above it (below it the parser reads the string too) nor a plain enum on either side, or it stands in a library's
+# file, unless that file declares the type. The derives expand in one walk over the whole text (6.7.21's a41), so it is read
+# once, at the first `cstring` field. CHANGELOG [6.8.5]
+var _pp_csn_at = 0;   # where the first declaration of the name stands: 0 not read yet, -1 none
+var _pp_csn_en = 0;   # 1 = it is a plain enum's
+fn _pp_is_cstr(t): i64 {
+    if (load64(t) != 0x00676E6972747363) { return 0; }   # "cstring\0"
+    if (_pp_csn_at == 0) { _pp_csn_read(_pp_dline_base, _pp_dbl); }
+    if (_pp_csn_at < 0) { return 1; }
+    if (_pp_csn_en == 0) { if (_pp_csn_at > _pp_dline_at) { return 1; } }
+    if (_fm_libpath(_pp_curfile_ptr()) == 0) { return 0; }
+    return 1 - _pp_csn_here(_pp_dline_base, _pp_csn_at);
+}
+fn _pp_csn_read(b, n): i64 {
+    _pp_csn_at = 0 - 1;
+    var p = 5;
+    while (p + 7 < n) {
+        if (load8(b + p) == 99) { if ((load64(b + p) & 0x00FFFFFFFFFFFFFF) == 0x00676E6972747363) {
+                if (_pp_csn_decl(b, p, n) == 1) { _pp_csn_at = p; return 0; }
+            } }
+        p = p + 1;
+    }
+    return 0;
+}
+# 1 = the `cstring` at `p` is a whole name behind a `struct`, `union` or `enum` in code (`_pp_csn_en` set).
+fn _pp_csn_decl(b, p, n): i64 {
+    if (CCLASS(load8(b + p + 7)) >= 2) { return 0; }
+    var e = p;
+    while (e > 0) { if (load8(b + e - 1) > 32) { break; } e = e - 1; }
+    if (e == p) { return 0; }
+    var w = 0;
+    if (_pp_csn_word(b, e, "struct", 6) == 1) { w = 6; }
+    if (_pp_csn_word(b, e, "union", 5) == 1) { w = 5; }
+    if (_pp_csn_word(b, e, "enum", 4) == 1) { w = 4; }
+    if (w == 0) { return 0; }
+    var i = 0;
+    var st = 0;
+    while (i < e - w) {
+        if (load8(b + i) == 35) { st = PP_LEXST_AT(b, i, n, st); } else { st = PP_LEXST(st, load8(b + i)); }
+        i = i + 1;
+    }
+    if (st != 0) { return 0; }
+    _pp_csn_en = 0;
+    if (w == 4) { _pp_csn_en = 1 - _pp_csn_union(b, p + 7, n); }
+    return 1;
+}
+# 1 = the text's `m` bytes before `e` are the word `w` (no name stands before a name in code, so none ends in it).
+fn _pp_csn_word(b, e, w, m): i64 {
+    if (e < m) { return 0; }
+    return _drv_is(b, e - m, m, w);
+}
+# 1 = `: union` follows the enum's name at `p`: a struct.
+fn _pp_csn_union(b, p, n): i64 {
+    p = PP_DTRIV(b, p, n);
+    if (load8(b + p) != 58) { return 0; }
+    p = PP_DTRIV(b, p + 1, n);
+    return _drv_is(b, p, 5, "union");
+}
+# 1 = the text at `p` is the current file's: the last `#@file` line above it names that file.
+fn _pp_csn_here(b, p): i64 {
+    while (p > 0) {
+        p = p - 1;
+        if (load8(b + p) == 35) { if (load64(b + p) == 0x2220656C69664023) { if (p == 0 || load8(b + p - 1) == 10) {   # `#@file "`
+                    var f = _pp_curfile_ptr();
+                    var i = 0;
+                    while (load8(f + i) != 0) { if (load8(b + p + 8 + i) != load8(f + i)) { return 0; } i = i + 1; }
+                    return load8(b + p + 8 + i) == 34;
+                } } }
+    }
     return 0;
 }
 fn PP_DCSTR_SER(out, op, off, wa): i64 {

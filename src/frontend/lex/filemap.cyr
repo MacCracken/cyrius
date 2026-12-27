@@ -272,6 +272,22 @@ fn _fm_file(S, expanded_line): i64 {
     return fid;
 }
 
+# 1 = the path at `p` is a library file's: `lib/x.cyr`, or a `lib/x.cyr` of another tree (`../a/lib/x.cyr`,
+# `/a/lib/x.cyr`). A program's own `src/lib/x.cyr` is none. CHANGELOG [6.8.5]
+fn _fm_libpath(p): i64 {
+    while (load8(p) == 46 && load8(p + 1) == 47) { p = p + 2; }   # `./`
+    var d = 0;            # the last `/`
+    var i = 0;
+    while (load8(p + i) != 0) { if (load8(p + i) == 47) { d = i; } i = i + 1; }
+    if (d < 3) { return 0; }
+    if (load8(p + d - 3) != 108 || load8(p + d - 2) != 105 || load8(p + d - 1) != 98) { return 0; }
+    if (d == 3) { return 1; }
+    if (load8(p + d - 4) != 47) { return 0; }
+    if (load8(p) == 47 || load8(p + 1) == 58) { return 1; }   # `/a/lib/x.cyr`, `C:/a/lib/x.cyr`
+    if (load8(p) == 46 && load8(p + 1) == 46) { return 1; }
+    return 0;
+}
+
 # 6.7.8 (C2-8) — FM_LOOKUP's arithmetic without the printing: the file-name offset (into the
 # filename scratch at S + 0x721000) of the span holding `expanded_line`, or -1 when no span does
 # (an empty map, or a line above its first span); `_fm_site_line` receives the line within that

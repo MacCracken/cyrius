@@ -13,6 +13,7 @@
 #   L  every library file that names the type, in one program beside the struct: byte for byte the other name's
 #   M  which files keep the built-in type: a tree with a `lib/` of its own
 #   K  no such type declared: `s: cstring` is the string, with its checks
+#   D  a field of the type in a struct that derives: the JSON and the Debug text of the other name's program
 # What it computes on every target: tests/tcyr/crossos/struct_named_cstring.tcyr and struct_named_cstring_8b.tcyr.
 #
 # mutant: name_first src/frontend/parse/fn/sig.cyr _classify_param_type "if (_csn_nm != 0) { if (load8(S + 0xEC00000 + tnoff + 7) == 0) { return 0; } }" => "" -> "R report"
@@ -23,12 +24,12 @@
 # mutant: library_parameter_unread src/frontend/parse/fn/sig.cyr _classify_param_type "if (_csn_bi(S, tnoff) == 1) {" => "if (load8(S + 0xEC00000 + tnoff + 7) == 0) {" -> "M checks"
 # mutant: library_result_unread src/frontend/parse/fn/sig.cyr _crt_name "if (_csn_bi(S, rt_noff) == 1) {" => "if (load8(S + 0xEC00000 + rt_noff + 7) == 0) {" -> "M positions"
 # mutant: own_name_is_a_parameters src/frontend/parse/types/type.cyr _csn_bi "    if (e == 0x000101) { return 1; }" => "    if ((e & 0xFF) == 1) { return 1; }" -> "S type parameter"
-# mutant: own_lib_directory src/frontend/parse/types/type.cyr _csn_libfile "    if (load8(p) == 46 && load8(p + 1) == 46) { return 1; }\n    return 0;" => "    return 1;" -> "M src/lib"
-# mutant: other_tree_unread src/frontend/parse/types/type.cyr _csn_libfile "    if (load8(p) == 46 && load8(p + 1) == 46) { return 1; }" => "" -> "M ../lib"
-# mutant: rooted_unread src/frontend/parse/types/type.cyr _csn_libfile "    if (load8(p) == 47 || load8(p + 1) == 58) { return 1; }" => "" -> "M /lib"
-# mutant: dot_slash_unread src/frontend/parse/types/type.cyr _csn_libfile "    while (load8(p) == 46 && load8(p + 1) == 47) { p = p + 2; }" => "" -> "M ./lib"
-# mutant: directory_misread src/frontend/parse/types/type.cyr _csn_libfile "    if (load8(p + d - 4) != 47) { return 0; }" => "" -> "M ../mylib"
-# mutant: subdirectory_is_one src/frontend/parse/types/type.cyr _csn_libfile "{ d = i; }" => "{ if (d == 0) { d = i; } }" -> "M lib/sub"
+# mutant: own_lib_directory src/frontend/lex/filemap.cyr _fm_libpath "    if (load8(p) == 46 && load8(p + 1) == 46) { return 1; }\n    return 0;" => "    return 1;" -> "M src/lib"
+# mutant: other_tree_unread src/frontend/lex/filemap.cyr _fm_libpath "    if (load8(p) == 46 && load8(p + 1) == 46) { return 1; }" => "" -> "M ../lib"
+# mutant: rooted_unread src/frontend/lex/filemap.cyr _fm_libpath "    if (load8(p) == 47 || load8(p + 1) == 58) { return 1; }" => "" -> "M /lib"
+# mutant: dot_slash_unread src/frontend/lex/filemap.cyr _fm_libpath "    while (load8(p) == 46 && load8(p + 1) == 47) { p = p + 2; }" => "" -> "M ./lib"
+# mutant: directory_misread src/frontend/lex/filemap.cyr _fm_libpath "    if (load8(p + d - 4) != 47) { return 0; }" => "" -> "M ../mylib"
+# mutant: subdirectory_is_one src/frontend/lex/filemap.cyr _fm_libpath "{ d = i; }" => "{ if (d == 0) { d = i; } }" -> "M lib/sub"
 # mutant: one_file_for_all src/frontend/parse/types/type.cyr _csn_means "if (_fm_file(S, GTLINE(S, k)) == f) {" => "if (f > 0) {" -> "M declared"
 # mutant: field_unread src/frontend/parse/types/type.cyr _csn_own "return _csn_dot(S, j - 1, k + 1, f);" => "return 0;" -> "M field"
 # mutant: pointer_unread src/frontend/parse/types/type.cyr _csn_own "    while (j > 0) { if (TOKTYP(S, j) != 8) { break; } j = j - 1; }" => "" -> "M positions"
@@ -39,6 +40,16 @@
 # mutant: past_the_member src/frontend/parse/types/type.cyr _csn_dot "        elif (t == 5) { if (d < lo) { return 0; } }\n" => "" -> "M member"
 # mutant: variable_to_the_semicolon src/frontend/parse/types/type.cyr _csn_dot "    if (TOKTYP(S, v - 1) == 3) { lo = 0; }" => "" -> "M local"
 # mutant: past_the_file src/frontend/parse/types/type.cyr _csn_dot "if (_fm_file(S, GTLINE(S, k)) == f) { return 1; }" => "return 1;" -> "M global"
+# mutant: derive_name_first src/frontend/lex/pp/accessor.cyr _pp_is_cstr "    if (_pp_csn_at < 0) { return 1; }" => "    return 1;" -> "D struct"
+# mutant: derive_debug_name_first src/frontend/lex/pp/debug.cyr PP_DBG_KIND "if (_pp_is_cstr(t) == 1) {" => "if (w == 0x00676E6972747363) {" -> "D Debug"
+# mutant: derive_below_is_above src/frontend/lex/pp/accessor.cyr _pp_is_cstr "    if (_pp_csn_en == 0) { if (_pp_csn_at > _pp_dline_at) { return 1; } }" => "" -> "D struct below"
+# mutant: derive_enum_is_a_struct src/frontend/lex/pp/accessor.cyr _pp_csn_decl "    if (w == 4) { _pp_csn_en = 1 - _pp_csn_union(b, p + 7, n); }" => "" -> "D enum below"
+# mutant: derive_enum_union_is_plain src/frontend/lex/pp/accessor.cyr _pp_csn_union "    return _drv_is(b, p, 5, \"union\");" => "    return 0;" -> "D enum of a union below"
+# mutant: derive_reads_a_comment src/frontend/lex/pp/accessor.cyr _pp_csn_decl "    if (st != 0) { return 0; }" => "" -> "D comment"
+# mutant: derive_reads_a_longer_name src/frontend/lex/pp/accessor.cyr _pp_csn_decl "    if (CCLASS(load8(b + p + 7)) >= 2) { return 0; }" => "" -> "D longer name"
+# mutant: derive_library_unread src/frontend/lex/pp/accessor.cyr _pp_is_cstr "    if (_fm_libpath(_pp_curfile_ptr()) == 0) { return 0; }\n    return 1 - " => "    return 0 * " -> "D library"
+# mutant: derive_library_never_its_own src/frontend/lex/pp/accessor.cyr _pp_is_cstr "return 1 - _pp_csn_here(_pp_dline_base, _pp_csn_at);" => "return 1;" -> "D library's own"
+# mutant: derive_library_any_file src/frontend/lex/pp/accessor.cyr _pp_csn_here "if (load8(b + p + 8 + i) != load8(f + i)) { return 0; }" => "" -> "D library, the type in a file"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=struct_named_cstring
@@ -296,9 +307,16 @@ alike "L the library" main "$T/l.cyr" 42
 # ── M ── a tree of its own: the program in the directory, what it includes beside it
 export CYRIUS_ALLOW_PARENT_INCLUDES=1 CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1   # the rows of a library elsewhere
 mkdir -p "$T/p/w/lib/sub" "$T/p/w/src/lib" "$T/p/lib" "$T/p/mylib"
-for f in lib/syscalls*.cyr lib/string.cyr; do cp "$f" "$T/p/w/lib/"; done
-{ echo 'include "lib/syscalls.cyr"'; grep -h '^include' lib/syscalls*.cyr lib/string.cyr || true; } | sed 's/.*"\(.*\)".*/\1/' | sort -u > "$T/deps"
-while read -r f; do [ ! -f "$f" ] || [ -f "$T/p/w/$f" ] || cp "$f" "$T/p/w/lib/"; done < "$T/deps"
+# take <lib/x.cyr>: that file into the tree, and what it includes
+take() {
+    [ ! -f "$T/p/w/$1" ] || return 0
+    [ -f "$1" ] || return 0          # another system's, named under a condition
+    mkdir -p "$T/p/w/$(dirname "$1")"
+    cp "$1" "$T/p/w/$1"
+    for _t in $(sed -n 's/^[[:space:]]*include "\([^"]*\)".*/\1/p' "$1"); do take "$_t"; done
+}
+take lib/syscalls.cyr
+take lib/string.cyr
 # tree <row> <where the file stands> <how the program names it> <exit code>: $T/mine is the file, $T/prog the program
 # below its includes; a line of $T/prog that starts with `INCLUDE` is the include
 tree() {
@@ -485,7 +503,147 @@ comp main "$T/k2.cyr" "$T/bin"
 if [ "$RC" -ne 0 ] && grep -q "passing integer literal 5 to 'ln' which expects a cstring" "$T/bin.err"; then ok
 else bad "K checks: rc $RC, want the literal refused: $(first "$T/bin.err")"; fi
 
-[ "$pass" -ge 300 ] || bad "only $pass checks ran, want 300 or more"
+# ── D ── in the tree of M: what a program prints, the type's name in it read as `Qstring`
+DLIB="syscalls alloc string str vec fmt fnptr hashmap result io bayan float_text"
+for f in $DLIB; do take "lib/$f.cyr"; done
+says() {   # <row> <the text>: $T/prog is the program below its includes; $T/mine and $T/type, where there, two files of its tree
+    for nm in cstrinx cstring; do
+        rm -f "$T/p/w/lib/mine.cyr"
+        [ ! -f "$T/mine" ] || sed "s/Qstring/$nm/g" "$T/mine" > "$T/p/w/lib/mine.cyr"
+        [ ! -f "$T/type" ] || sed "s/Qstring/$nm/g" "$T/type" > "$T/p/w/src/type.cyr"
+        { for f in $DLIB; do echo "include \"lib/$f.cyr\""; done
+          sed "s/Qstring/$nm/g" "$T/prog"; echo 'syscall(60, main());'; } > "$T/m.cyr"
+        for d in main $(drivers sample=yes); do
+            RC=0; (cd "$T/p/w" && "$T/$d.emit" < "$T/m.cyr" > "$T/bin" 2> "$T/bin.err") || RC=$?
+            if [ "$RC" -ne 0 ]; then bad "D $1 [$d, $nm]: rc $RC: $(first "$T/bin.err")"; continue; fi
+            case " $RUN " in *" $d "*) ;; *) ok; continue ;; esac
+            rc=0; drv_run "$d" "$T" "$T/bin" > "$T/out" 2> /dev/null || rc=$?
+            sed "s/$nm/Qstring/g" "$T/out" > "$T/said"
+            if [ "$rc" = 0 ] && [ "$(cat "$T/said")" = "$2" ]; then ok
+            else bad "D $1 [$d, $nm]: exit $rc, '$(head -c 90 "$T/said")', want '$2'"; fi
+        done
+    done
+    rm -f "$T/mine" "$T/type"
+}
+SAY='alloc_init(); var w: W; w.n = 7; var s = str_builder_new();'
+PUT='println(str_builder_build(s)); return 0;'
+BACK='var t = str_builder_build(s); println(t); var v = W_from_json_str(str_cstr(t)); var o = str_builder_new(); W_to_json(v, o); if (str_eq(str_builder_build(o), t) == 0) { return 2; } return 0;'
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+struct Qstring { a: i64; b: i64; }
+#derive(Serialize)
+struct W { q: Qstring; n: i64; }
+fn main(): i64 { $SAY w.q.a = 1; w.q.b = 42; W_to_json(&w, s); $BACK }
+EOF
+says "struct" '{"q":{"a":1,"b":42},"n":7}'
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+struct Qstring { b: i64; }
+#derive(Serialize)
+struct W { n: i64; q: Qstring; }
+fn main(): i64 { $SAY w.q.b = 42; W_to_json(&w, s); $BACK }
+EOF
+says "struct of one word" '{"n":7,"q":{"b":42}}'
+cat > "$T/prog" <<EOF
+struct Qstring { b: i64; }
+fn Qstring_to_json(p, sb): i64 { str_builder_add_cstr(sb, "<"); str_builder_add_int(sb, load64(p)); str_builder_add_cstr(sb, ">"); return 0; }
+#derive(Serialize, writer)
+struct W { q: Qstring; n: i64; }
+fn main(): i64 { $SAY w.q.b = 42; W_to_json(&w, s); $PUT }
+EOF
+says "a writer of its own" '{"q":<42>,"n":7}'
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+enum Qstring { Aa; Bb = 42; }
+#derive(Serialize)
+struct W { q: Qstring; n: i64; }
+fn main(): i64 { $SAY w.q = Bb; W_to_json(&w, s); $BACK }
+EOF
+says "enum" '{"q":"Bb","n":7}'
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+struct W { q: Qstring; n: i64; }
+#derive(Serialize)
+enum Qstring { Aa; Bb = 42; }
+fn main(): i64 { $SAY w.q = Bb; W_to_json(&w, s); $BACK }
+EOF
+says "enum below" '{"q":"Bb","n":7}'
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+struct Qstring { a: i64; b: i64; }
+#derive(Serialize)
+enum W: union { V(Qstring); N(); }
+fn main(): i64 { alloc_init(); var e = Qstring { 1, 42 }; var w: W = V(e); var s = str_builder_new(); W_to_json(&w, s); $PUT }
+EOF
+says "payload" '{"V":{"a":1,"b":42}}'
+cat > "$T/prog" <<EOF
+#derive(Debug)
+struct Qstring { a: i64; b: i64; }
+#derive(Debug)
+struct W { q: Qstring; v: Vec<Qstring>; n: i64; }
+fn main(): i64 { $SAY w.q.a = 1; w.q.b = 42; w.v = vec_new(); vec_push(w.v, &w); W_debug(&w, s, 0); $PUT }
+EOF
+says "Debug" 'W { q: Qstring { a: 1, b: 42 }, v: [Qstring { a: 1, b: 42 }], n: 7 }'
+
+# The string where the parser reads the string: the type declared below its use, and in no more than a comment, a longer name
+SW='struct W { q: cstring; n: i64; }'
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+$SW
+struct Qstring { b: i64; }
+fn main(): i64 { $SAY w.q = "hi"; W_to_json(&w, s); $PUT }
+EOF
+says "struct below" '{"q":"hi","n":7}'
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+$SW
+enum Qstring : union { V(i64); }
+fn main(): i64 { $SAY w.q = "hi"; W_to_json(&w, s); $PUT }
+EOF
+says "enum of a union below" '{"q":"hi","n":7}'
+cat > "$T/prog" <<EOF
+# struct cstring { a; }
+var text = "struct cstring { b; }";
+#derive(Serialize)
+$SW
+fn main(): i64 { $SAY w.q = "hi"; W_to_json(&w, s); $PUT }
+EOF
+says "comment" '{"q":"hi","n":7}'
+cat > "$T/prog" <<EOF
+struct cstrings { a; }
+struct mystruct { cstring: i64; }
+#derive(Serialize)
+$SW
+fn main(): i64 { $SAY w.q = "hi"; W_to_json(&w, s); $PUT }
+EOF
+says "longer name" '{"q":"hi","n":7}'
+# A library's derived struct keeps the string beside the program's type, and has the type it declares itself
+printf '#derive(Serialize)\n%s\n' "$SW" > "$T/mine"
+cat > "$T/prog" <<EOF
+#derive(Serialize)
+struct Qstring { b: i64; }
+#derive(Serialize)
+struct Z { q: Qstring; n: i64; }
+include "lib/mine.cyr"
+fn main(): i64 { $SAY var z: Z; z.q.b = 42; z.n = 8; w.q = "hi"; W_to_json(&w, s); Z_to_json(&z, s); $PUT }
+EOF
+says "library" '{"q":"hi","n":7}{"q":{"b":42},"n":8}'
+printf '#derive(Serialize)\n%s\n' "$SW" > "$T/mine"
+printf '#derive(Serialize)\nstruct Qstring { b: i64; }\n' > "$T/type"
+cat > "$T/prog" <<EOF
+include "src/type.cyr"
+include "lib/mine.cyr"
+fn main(): i64 { $SAY w.q = "hi"; W_to_json(&w, s); $PUT }
+EOF
+says "library, the type in a file" '{"q":"hi","n":7}'
+printf '#derive(Serialize)\nstruct Qstring { b: i64; }\n#derive(Serialize)\nstruct W { q: Qstring; n: i64; }\nfn setw(w: *W): i64 { w.q.b = 42; return 0; }\n' > "$T/mine"
+cat > "$T/prog" <<EOF
+include "lib/mine.cyr"
+fn main(): i64 { $SAY setw(&w); W_to_json(&w, s); $PUT }
+EOF
+says "library's own" '{"q":{"b":42},"n":7}'
+
+[ "$pass" -ge 400 ] || bad "only $pass checks ran, want 400 or more"
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail red, $pass green"; exit 1; fi
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $G — $GATE_SKIPS part(s) named above could not run; $pass checks green"; exit 77; fi
 echo "PASS: $G — a program's own struct cstring is its struct in every place, and a library's cstring the string ($pass checks)"
