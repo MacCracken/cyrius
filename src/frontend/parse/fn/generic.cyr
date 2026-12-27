@@ -2094,6 +2094,18 @@ fn _gsc_call(S, a): i64 {
     if (r > 0) { return r; }
     return 0;
 }
+# ⛔ 6.8.5 — A NAME A CLOSURE CAPTURED IS THE CAPTURE HERE TOO. `|x| gx(b)` with `fn gx<T>(b: Box<T>)` and a captured `b:
+# Box<i32>` looked b up among the globals: none, so T was i64 and the call was refused, "a parameter of a different struct
+# type", where the fn that declares b calls `gx$i32`; and a global of the name was bound instead. The struct captured `noff`
+# holds or points at (`amp` 0), or that `&noff` is the address of (1: an inline struct's copy). CHANGELOG [6.8.5]
+fn _gsc_cap(S, noff, amp): i64 {
+    var esl = _cl_cap_esl(S, noff);
+    var t = _cl_snap_type(esl);
+    if (t >= 0) { return 0; }
+    if (t <= 0 - 2048) { return 0; }
+    if (amp == 1) { if (_cl_snap_span(esl) < 1) { return 0; } }   # a pointer's or a handle's own slot
+    return 0 - t;
+}
 fn _gsc_name(S, noff): i64 {
     var li = FINDLOCAL(S, noff);
     if (li >= 0) {
@@ -2102,6 +2114,7 @@ fn _gsc_name(S, noff): i64 {
         if (lt <= 0 - 2048) { return 0; }
         return 0 - lt;
     }
+    if (_cl_cap_esl(S, noff) >= 0) { return _gsc_cap(S, noff, 0); }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     var ps = _gv_ptr_sid(S, vi);
@@ -2125,6 +2138,7 @@ fn _gsc_addr_of(S, noff): i64 {
         if (_local_is_sptr_param(S, li) == 1) { return 0 - lt; }
         return 0;
     }
+    if (_cl_cap_esl(S, noff) >= 0) { return _gsc_cap(S, noff, 1); }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     if (GVPM(S, vi) != 2) { return 0; }

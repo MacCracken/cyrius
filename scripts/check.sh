@@ -1232,6 +1232,11 @@ _chk_gate "$ROOT/tests/gates/frontend/closure_captured_slice_fields.sh"
 # crossos/closure_captured_struct_word.tcyr whole.
 _chk_gate "$ROOT/tests/gates/frontend/closure_captured_struct_word.sh"
 
+# 6.8.5: a name a closure captured was looked up among the globals where an argument is taken or judged: `|x| v3(s)` with a
+# captured address `s` and a global struct `s` passed the global, with no message. 23 shapes beside seven globals of the name,
+# T of a captured generic struct, and crossos/closure_capture_hides_global.tcyr on every target.
+_chk_gate "$ROOT/tests/gates/frontend/closure_capture_hides_global.sh"
+
 # 6.7.13: a closure's capture of a narrow scalar local (i8 .. i32, u8 .. u32) copied the slot's whole raw word: a
 # captured `i8` holding -3 read 253 on every target, a positive one the slot's stale upper bytes on aarch64 / cx. The
 # env copy loads it at its width, sign-extended for a signed one; the filed repro and crossos/closure_capture_narrow_

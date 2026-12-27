@@ -10319,6 +10319,13 @@ Capture is **by value**: the closure sees the value the variable held at
 construction. Mutating the original afterward does not change what the closure
 returns, and the closure cannot write back to the enclosing variable. Two
 closures built from the same literal have independent environments.
+In the body a captured name is the enclosing variable wherever it stands, whatever global has the same name, and a generic
+takes `T` from it as from the variable (6.8.5). ⚠ Through 6.8.4 an argument could be taken for the global: `|x| v3(s)` with
+an enclosing `var s = alloc(24);` and a `var s = K3 { 9, 9, 9 };` at top level passed the global struct's address, with no
+message; and `gx(b)` with `fn gx<T>(b: Bx<T>)` and a captured `b: Bx<i32>` was refused as of another struct type. A static
+array (one over the frame's budget) that the body declares over a captured name is the array until its block closes (6.8.5;
+through 6.8.4 `&s` there was the captured word, and a write through it ran past that). Pinned by
+`tests/gates/frontend/closure_capture_hides_global.sh` and `tests/gates/frontend/closure_declared_names_not_captured.sh`.
 A narrow scalar local (`i8` .. `i32`, `u8` .. `u32`) is captured as its value — sign-extended for a signed type,
 zero-extended for an unsigned one — exactly as reading it in its own fn gives it, in a nested closure too. ⚠ Through
 6.7.12 the copy took the local's whole 8-byte slot: a captured `i8` holding -3 read 253 (65533 / 4294967293 at 16 /

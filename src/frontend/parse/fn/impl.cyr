@@ -304,8 +304,9 @@ fn _ic_pscalar(w): i64 {
 # A name a capturing closure's body reads as a capture (`_cl_cap_esl`), through `p: *T`: its struct when the
 # enclosing slot is a `*S` (its pointer mark rides the snapshot, `_cl_snap_ptrp`), 6.7.15 (D11) its scalar when it is
 # a scalar pointer; 6.7.15 (D12 (a)) a captured struct VALUE its struct through either shape, as a struct local
-# binds (through `p: *T` the call passes the capture's copy's address); any other capture reads as before (a global
-# of its name, else i64). CHANGELOG [6.7.14]
+# binds (through `p: *T` the call passes the capture's copy's address); any other capture is i64, as the local it captures
+# is (through 6.8.4 a global of its name was bound: `gt(p)` with a captured `p: *K3` beside a `var p = K1 { 9 };` called
+# `gt$K1`). CHANGELOG [6.7.14]
 # ⛔ 6.7.16 — a captured f64 VALUE binds f64 through either shape, as the f64 local it captures does (`_infer_conc_at`'s
 # `_load_lt` rung; the user's D3, 6.7.16's, 2026-10-19: "binds f64, like the local it captures"): `|| gid(h) * 2.0`
 # ran the i64 base and multiplied the double's bits. A captured `*f64` keeps its pointee rung (6.7.15's D11 (a)).
@@ -315,9 +316,9 @@ fn _ic_cap(S, noff, ptr): i64 {
     if (_cl_snap_ptrp(esl) == 0) { if (t < 0) { if (t > 0 - 2048) { return 0 - t; } } }
     if (_cl_snap_ptrp(esl) == 0) { if (t == F64_TYID) { return 0 - 9; } }   # CHANGELOG [6.7.16]
     if (_cl_snap_ptrp(esl) == 0) { if (t == F32_TYID) { return 0 - 10; } }   # 6.7.21 (D8): a captured f32
-    if (ptr == 0) { return _infer_conc_global(S, noff, 0); }
-    if (_cl_snap_ptrp(esl) == 0) { return _infer_conc_global(S, noff, 0); }
-    if (t <= 0 - 2048) { return _infer_conc_global(S, noff, 0); }
+    if (ptr == 0) { return 0 - 8; }
+    if (_cl_snap_ptrp(esl) == 0) { return 0 - 8; }
+    if (t <= 0 - 2048) { return 0 - 8; }
     if (t < 0) { return 0 - t; }
     return _ic_pscalar(_cl_snap_ptr_word(esl));
 }

@@ -1,0 +1,60 @@
+# closure_capture_hides_global.tcyr — 6.8.5
+#
+# In a closure a captured name is the enclosing variable, whatever global has the same name. A read of it was; the lookups
+# that take or judge an argument asked for a local and then for a global: `|x| v3(s)` with a captured `var s = alloc(24);` and
+# a `var s = K3 { 9, 9, 9 };` at top level passed the global's address, with no message (99 for 57 below), and others were
+# refused for the global's type. Each name below has such a global. And a generic took T from a captured `b: Bx<i32>` no more
+# than from an unknown name (the b_* rows): the call was refused, "a parameter of a different struct type".
+# The table of shapes and globals is tests/gates/frontend/closure_capture_hides_global.sh.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/assert.cyr"
+
+struct K1 { x; }
+struct K3 { x; y; z; }
+struct Bx<T> { v: T; n; }
+impl K1 { fn at(self, k: K3): i64 { return k.x * 10 + k.z; } }
+fn v3(k: K3): i64 { return k.x * 10 + k.z; }
+fn p3(k: *K3): i64 { return k.x * 10 + k.z; }
+fn gt<T>(k: T): i64 { return sizeof(T); }
+fn gx<T>(b: Bx<T>): i64 { return sizeof(T) * 10 + b.n; }
+fn gp<T>(b: *Bx<T>): i64 { return sizeof(T) * 10 + b.n; }
+
+var s = K3 { 9, 9, 9 };
+var p = K1 { 9 };
+var n: i32[4];
+var t = K1 { 9 };
+var b: Bx<i8> = Bx<i8> { 9, 9 };
+
+fn mk(): i64 { var r = alloc(24); store64(r, 5); store64(r + 8, 6); store64(r + 16, 7); return r; }
+fn a_value(): i64 { var s = mk(); var f = |x| v3(s) + x; return fncall1(f, 0); }
+fn a_ptr(): i64 { var s = mk(); var f = |x| p3(s) + x; return fncall1(f, 0); }
+fn a_method(): i64 { var s = mk(); var m = K1 { 1 }; var f = |x| m.at(s) + x; return fncall1(f, 0); }
+fn a_nested(): i64 { var s = mk(); var f = |x| { var g = || v3(s) + x; return fncall0(g); }; return fncall1(f, 0); }
+fn a_defer(): i64 { var s = mk(); var r = alloc(8); var f = |x| { defer { store64(r, v3(s)); } return x; }; fncall1(f, 0); return load64(r); }
+fn a_tuple(): i64 { var n = 5; var f = |x| { var q = (n, 1); return q.0 * 10 + q.1 + x; }; return fncall1(f, 0); }
+fn a_if(): i64 { var n = 5; var f = |x| { return if (x == 0) { n } else { 0 }; }; return fncall1(f, 0); }
+fn a_str(): i64 { var t = str_from("abcd"); var f = |x| str_len(t) + x; return fncall1(f, 0); }
+fn a_infer(): i64 { var k = K3 { 5, 6, 7 }; var p: *K3 = &k; var f = |x| gt(p) + x; return fncall1(f, 0); }
+fn b_value(): i64 { var b: Bx<i32> = Bx<i32> { 5, 4 }; var f = |x| gx(b) * 100 + gp(b) + x; return fncall1(f, 0); }
+fn b_addr(): i64 { var b: Bx<i32> = Bx<i32> { 5, 4 }; var f = |x| gx(&b) * 100 + gp(&b) + x; return fncall1(f, 0); }
+fn b_ptr(): i64 { var k: Bx<i32> = Bx<i32> { 5, 4 }; var b: *Bx<i32> = &k; var f = |x| gx(b) * 100 + gp((b)) + x; return fncall1(f, 0); }
+
+alloc_init();
+assert_eq(a_value(), 57, "a captured address into a by-value struct parameter, not the global struct");
+assert_eq(a_ptr(), 57, "... into a *K3 parameter");
+assert_eq(a_method(), 57, "... of a method");
+assert_eq(a_nested(), 57, "... in a closure in a closure");
+assert_eq(a_defer(), 57, "... in a defer");
+assert_eq(a_tuple(), 51, "a captured integer into a tuple, beside a global array");
+assert_eq(a_if(), 5, "... as a branch of an if value");
+assert_eq(a_str(), 4, "a captured Str address into a Str parameter, beside a global struct");
+assert_eq(a_infer(), 8, "T of a captured *K3 through x: T, beside a global struct");
+assert_eq(b_value(), 4444, "T of a captured Bx<i32>, beside a global Bx<i8>");
+assert_eq(b_addr(), 4444, "... of its address");
+assert_eq(b_ptr(), 4444, "... of a captured *Bx<i32>");
+assert_eq(v3(s) + gx(b), 118, "control: outside a closure that captured them the names are the globals");
+var r = assert_summary();
