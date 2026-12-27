@@ -40,7 +40,7 @@
 # mutant: M-PD7 src/frontend/parse/fn/def.cyr _gs_cfv_ft "    if (j - ft != byval - 1) { return 0 - 1; }" => "    if (j - ft != byval) { return 0 - 1; }" -> "GS4 "
 # mutant: M-PD8 src/frontend/parse/fn/generic.cyr _gs_arg_named "        return _gs_cfv_w(S, fi, a0, 2 * _ic_ptr_param(S, cfi, k - 1));" => "        return _gs_cfv_w(S, fi, a0, 0);" -> "GS1 "
 # mutant: M-PD9 src/frontend/parse/fn/def.cyr _gs_cb_pp "    if (TOKTYP(S, a) == 8) { return _gs_cb_dref(S, fi, a, d); }" => "" -> "GS7 "
-# mutant: M-PD10 src/frontend/parse/fn/def.cyr _gs_cb_carr "        if (ds != _gdr_k) { if (ds != _gdr_k + 1) { return 0; } }" => "        if (ds != _gdr_k) { return 0; }" -> "GS7 "
+# mutant: M-PD10 src/frontend/parse/fn/def.cyr _gs_cb_carr "        if (ds != _gdr_k) { if (ds != _gdr_k + 1) { return 0; } }" => "        if (ds != _gdr_k) { return 0; }" -> "GS11 "
 # mutant: M-PD11 src/frontend/parse/pair_scan.cyr _tok_ta_pderef "    var r = _tpl_as_sid(S, _tok_pp_arg(S, a, i, b, _gdr_k + 1));" => "    var r = 0;" -> "GS5 "
 # mutant: M-PD12 src/frontend/parse/pair_scan.cyr _tok_pp_arg "        return _tok_pp_arg(S, a, i, b, d + _gdr_k);" => "        return 0;" -> "GS5 "
 # mutant: M-PD13 src/frontend/parse/pair_scan.cyr _tok_sc_pderef "    var r = _tok_ann_walk(S, h, g, f);" => "    var r = 0;" -> "GS5 "
@@ -259,6 +259,12 @@ for leg in $(legs); do
       || bad "GS9 ($leg): no note naming idp(*pp)'s line: $(grep 'note' "$T/GS9.$leg.err" | head -1 || true)"
 done
 
+# GS11 6.8.5: a generic is no longer refused at an i64 nobody calls it at, so GS7's `var r = gvb(*ppb);` runs without
+# the scan's reading of `*ppb`. What it still decides is the words at a call with a scalar: the refusal at the call.
+src GS11 'fn gg<T>(ppb: **Box<T>): i64 { var r = gvb(*ppb); return r.v.c; }
+fn main(): i64 { var b: Box<i64>; b.v = 5; var pb: *Box<i64> = &b; return gg(&pb); } syscall(60, main());'
+refused GS11 "<source>:26:78: generic 'gg' has no i64 (or other scalar) instance" "gg(&pb) with pb a *Box<i64>: the stub's refusal at the call, var r = gvb(*ppb) typed by T"
+
 src K1 "$M var p: *H = &h; return sz(*p); }
 syscall(60, main());"
 refused K1 "cannot pass '*p' to a parameter that is not a pointer to its struct type in a call to 'sz' - a struct value is no address" "regression: sz(*p) with p: *H, a value of H through a p: *U — today's refusal"
@@ -280,7 +286,7 @@ $M return gg(&h); }
 syscall(60, main());"
 refused K6 "<source>:25:35: generic 'idp' has no i64 (or other scalar) instance" "regression: idp(*h) with h: *T at T = H — a value of H through a p: *U, refused at the instance"
 
-FLOOR=25
+FLOOR=26
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

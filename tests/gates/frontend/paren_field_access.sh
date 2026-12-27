@@ -81,9 +81,9 @@
 # mutant: M-GW5 src/frontend/parse/fn/def.cyr _gs_cfv "    while (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 8) { a = a + 1; }" => "" -> "GP15 "
 # mutant: M-GW9 src/frontend/parse/fn/def.cyr _gs_cfv "    if (_gs_cfv_star(S, a0, a) == 0) { return 0; }" => "" -> "GDK3 "
 # mutant: M-DR1 src/frontend/parse/fn/generic.cyr _gs_cfv_w "    return _gs_dref(S, fi, a, car);" => "    return 0;" -> "GDR0 "
-# mutant: M-DR2 src/frontend/parse/fn/def.cyr _gs_cbind "    return _gs_dref(S, fi, at, 0);" => "    return 0;" -> "GDR4 "
+# mutant: M-DR2 src/frontend/parse/fn/def.cyr _gs_cbind "    return _gs_dref(S, fi, at, 0);" => "    return 0;" -> "GDR13 "
 # mutant: M-DR3 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_decl_stars(S, b) == _gdr_k) { return 1; }" => "" -> "GDR8 "
-# mutant: M-DR4 src/frontend/parse/fn/def.cyr _gs_cb_carr "    if (TOKTYP(S, a) == 8) {" => "    if (TOKTYP(S, a) == 0) {" -> "GDR8 "
+# mutant: M-DR4 src/frontend/parse/fn/def.cyr _gs_cb_carr "    if (TOKTYP(S, a) == 8) {" => "    if (TOKTYP(S, a) == 0) {" -> "GDR14 "
 # mutant: M-DR5 src/frontend/parse/fn/def.cyr _gs_cfv_by "    return p;" => "    return 1 - p;" -> "GPD1 "
 # mutant: M-DR6 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gs_nm_stars(S, fi, b, _gdr_k) == 1) { return 1; }" => "        if (_gs_nm_stars(S, fi, b, 1) == 1) { return 1; }" -> "GDR6 "
 # mutant: M-DR7 src/frontend/parse/fn/def.cyr _gs_dref "        if (_gcr_live(S, b) == 0) { return 0; }\n" => "" -> "GDK7 "
@@ -91,7 +91,7 @@
 # mutant: M-PC2 src/frontend/parse/decl/handle.cyr _hl_cw "{ if (ko < 0) { if (TOKTYP(S, b) != 10) { return 0; } } }" => "{ if (ko < 0) { return 0; } }" -> "PD9 "
 # mutant: M-PC3 src/frontend/parse/decl/handle.cyr _hl_psrc "{ if (_icall_open_at(S, a) < 0) { if (TOKTYP(S, a) != 10) { return 0; } } }" => "{ if (_icall_open_at(S, a) < 0) { return 0; } }" -> "PD8 "
 # mutant: M-PC4 src/frontend/parse/decl/handle.cyr _hl_ppchain "    if (c + 1 == e) { return _pf_ty(S, b, e); }" => "    if (c + 1 == e) { return 0; }" -> "PD10 "
-# mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP4 (b).v.z"
+# mutant: M-GW6 src/frontend/parse/fn/generic.cyr _gs_cfield "TOKVAL(S, d1 + 1)) == 1) { return 1; }" => "TOKVAL(S, i + 2)) == 1) { return 1; }" -> "GP19 "
 # mutant: M-GW7 src/frontend/parse/fn/traits.cyr _bnd_fsite "    var m = TOKVAL(S, d2 + 1);" => "    var m = TOKVAL(S, i + 4);" -> "GP13 "
 # mutant: M-GW8 src/frontend/parse/fn/traits.cyr _bnd_site_refuse "if (_gw_d2 + 1 == mti)" => "if (_gw_d2 + 3 == mti)" -> "the note does not name 'b.v'"
 # mutant: M-GR1 src/frontend/parse/fn/def.cyr _rbs_use "    var d1 = _gw_read(S, t);" => "    var d1 = 0 - 1;\n    if (TOKTYP(S, t + 1) == 41) { d1 = t + 1; }" -> "GR3 "
@@ -692,6 +692,10 @@ gsrc GP16 'fn gn<T>(b: Box<T>): i64 { return ((b).v).z + 40; } fn main(): i64 { 
 runs GP16 42 "a never-called ((b).v).z: the stub, its body read for syntax only (SO1)"
 gsrc GP17 'fn gg<T>(h: T): i64 { return (h).z + 40; } fn main(): i64 { var f = &gg; return gg<i64>(5); } syscall(60, main());'
 refused GP17 "<source>:15:72: $GS" "&gg, gg<i64>(5): the stub's refusal at each" 2
+# GP19 6.8.5: GP4's twin at a scalar, whose words the scan's reading of `(b).v` decides (GDR13's note)
+gsrc GP19 'fn gg<T>(b: Box<T>): i64 { return (b).v.z + 40; }
+fn main(): i64 { var b: Box<i64>; b.v = 5; return gg(b); } syscall(60, main());'
+refused GP19 "<source>:16:54: $GS" "gg(b) with b: Box<i64>, (b).v.z: the stub's refusal at the call"
 gsrc GP18 'impl K { fn rd<T>(self, h: T): i64 { return (h).z + self.k; } }
 fn main(): i64 { var k: K; k.k = 40; return k.rd(mk()); } syscall(60, main());'
 runs GP18 42 "a generic method: k.rd(mk()) with (h).z"
@@ -808,6 +812,14 @@ refused GDR11 "<source>:14:40: generic 'gg' has no i64 (or other scalar) instanc
 esrc GDR12 'fn gg<T>(pb: *Box<T>): i64 { return gx(*pb) + 40; }
 fn main(): i64 { var b: Box<i64>; b.v = 5; b.k = 0; return gg(&b); } syscall(60, main());'
 refused GDR12 "<source>:14:63: generic 'gg' has no i64 (or other scalar) instance" "gg(&b) with b: Box<i64>: the stub's refusal"
+# GDR13, GDR14 6.8.5: a generic is no longer refused at an i64 nobody calls it at, so GDR4 and GDR8 run without the
+# scan's reading of the dereference. What it still decides is the words at a call with a scalar: the refusal at the call.
+esrc GDR13 'fn gg<T>(h: *T): i64 { var r = idt(*h); return r.z + 20; }
+fn main(): i64 { var v = 5; return gg(&v); } syscall(60, main());'
+refused GDR13 "<source>:14:39: generic 'gg' has no i64 (or other scalar) instance" "gg(&v), var r = idt(*h) typed by T: the stub's refusal at the call"
+esrc GDR14 'fn gg<T>(pb: *Box<T>): i64 { var r = gvb(*pb); return r.v.y + 18; }
+fn main(): i64 { var b: Box<i64>; b.v = 5; b.k = 0; return gg(&b); } syscall(60, main());'
+refused GDR14 "<source>:14:63: generic 'gg' has no i64 (or other scalar) instance" "gg(&b) with b: Box<i64>, var r = gvb(*pb) typed by T: the stub's refusal at the call"
 GDK="generic 'rdb' has no i64 (or other scalar) instance"
 esrc GDK1 'fn gg<T>(h: T): i64 { return rdb(*h) + 40; } fn main(): i64 { return 42; } syscall(60, main());'
 refused GDK1 "<source>:13:34: $GDK" "regression: rdb(*h) with h: T — no value of T"
@@ -1147,7 +1159,7 @@ for leg in $(legs); do
     done
 done
 
-FLOOR=91   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS13, A3, V14
+FLOOR=94   # 6.7.16: + KC1-KC5, A2; + PS0-PS11 (D22); + FS1-FS11, N8 (the for step; --syntax-only's store); 6.7.20: QS1-QS13, A3, V14
 [ "$rows" -ge "$FLOOR" ] || bad "only $rows rows ran (floor $FLOOR)"
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails failed ($rows rows, $skips legs skipped)"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

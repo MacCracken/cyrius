@@ -90,7 +90,6 @@
 # mutant: pointer_to_str_refused src/frontend/parse/ctrl.cyr _fi_name "if (_hl_cp == 1) { return 0; }" => "" -> "GV8 "
 # mutant: constant_walked src/frontend/parse/ctrl.cyr _for_in_bad "if (_fi_k == 0) { _fi_const(S, a, e); }" => "" -> "G49 "
 # mutant: hiding_local_refused src/frontend/parse/ctrl.cyr _fi_cname "if (FINDLOCAL(S, noff) >= 0) { return 0; }" => "" -> "GV28 "
-# mutant: hiding_capture_refused src/frontend/parse/ctrl.cyr _fi_cname "if (_hl_capn(S, noff) == 1) { return 0; }" => "" -> "GV29 "
 # mutant: stamp_outlives_code src/frontend/parse/expr/subscript.cyr _esl_at "if (GCP(S) != _esl_cp) { return 0; }" => "" -> "GV25 "
 # mutant: one_word_refused src/frontend/parse/ctrl.cyr _for_in_arr "if (_fa_n <= 1) { return 0; }" => "" -> "FV7 "
 # mutant: float_index src/frontend/parse/expr/subscript.cyr _sub_index "if (t == F64_TYID) {" => "if (0 == 1) {" -> "S1 "

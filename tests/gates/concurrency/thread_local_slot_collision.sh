@@ -35,7 +35,7 @@
 # mutant: literal_from_a_helper lib/sigil.cyr _sigil_ensure_slot "if (s != (0 - 1)) { return s; }" => "if (s != (0 - 1)) { return 9; }" -> "2 lib/sigil.cyr: a literal slot, or an expression: 9"
 # mutant: literal_after_the_claim lib/patra.cyr - "TLS_WFAIL = thread_local_alloc();" => "TLS_WFAIL = thread_local_alloc();\n        TLS_PR = 1;" -> "2 lib/patra.cyr: TLS_PR can hold a literal slot"
 # mutant: one_slot_two_names lib/patra.cyr - "TLS_PR = thread_local_alloc();" => "TLS_PR = TLS_TOKS;" -> "2 lib/patra.cyr: TLS_PR can hold the slot of TLS_TOKS"
-# mutant: slot_out_of_the_reading lib/patra.cyr - "return thread_local_get(TLS_FREED);\n}\n\nfn _pt_freed_set(num): i64 {\n    if (TLS_FREED < 0) { _patra_tls_ensure(); }\n    thread_local_set(TLS_FREED, num);" => "return 0;\n}\n\nfn _pt_freed_set(num): i64 {" -> "F only 15 claimed slots"
+# mutant: slot_out_of_the_reading lib/patra.cyr - "return thread_local_get(TLS_FREED);\n}\n\nfn _pt_freed_set(num): i64 {\n    if (TLS_FREED < 0) { _patra_tls_ensure(); }\n    thread_local_set(TLS_FREED, num);" => "return 0;\n}\n\nfn _pt_freed_set(num): i64 {" -> "F only 16 claimed slots"
 set -u
 NAME=thread_local_slot_collision
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
