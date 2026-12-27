@@ -1,7 +1,7 @@
 # An x86_64 `kernel;` image that is an ELF32 cuts a load base of 4 GiB or more to 32 bits, without a word
 
 **Status:** 🟡 **OPEN**, waits for one answer of the user (below). Reproduced on 6.8.4 and on 6.8.5's tree.
-**Placement:** 6.8.6, once the user has answered; found by 6.8.5's review of the kernel load base. Never 7.x.
+**Placement:** 6.8.6 (once the user has answered); found by 6.8.5's review of the kernel load base. Never 7.x.
 **Discovered:** 2026-12-27, by the 6.8.5 lane tool (unit T4, the kernel load base)
 **Severity:** Low: a silent wrong address, and the CLI's bare-metal targets are not hit
 **Affects:** `CYRIUS_KERNEL_BASE` with `build/cycc` for a `kernel;` source, without `CYRIUS_ELF64_KERNEL=1`
