@@ -168,9 +168,11 @@ fn gsym_find_or_add(name): i64 {
 # Load a single .o file into the module table. Returns module id, or -1 on error.
 fn load_module(path): i64 {
     if (MOD_COUNT >= MAX_MODULES) { emsg("error: too many modules (limit 64)\n"); return 0 - 1; }
-    var buf = alloc(1048576);
-    var n = file_read_all(path, buf, 1048576);
-    if (n <= 0) { emsg("error: cannot read "); emsg(path); emsg("\n"); return 0 - 1; }
+    # 6.8.5: the whole file. It was the first 1,048,576 bytes: a larger object has its symbols behind them, and the link
+    # ended in "module has no _cyrius_init", or left out what the rest defines. CHANGELOG [6.8.5]
+    var n = 0;
+    var buf = file_read_whole(path, &n);
+    if (buf == 0 || n <= 0) { emsg("error: cannot read "); emsg(path); emsg("\n"); return 0 - 1; }
     if (verify_elf_header(buf, n, path) == 0) { return 0 - 1; }
 
     var id = MOD_COUNT;

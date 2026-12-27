@@ -17,12 +17,13 @@
 # in the linked program, with nothing said. A body inside a fn that nothing calls (an `#inline` generic's instance) was dropped
 # from between a conditional jump and its landing: exit 139. And a call of a fn that is defined again was to its first
 # body, which has no symbol: exit 139.
+# large: of an object over 1 MiB the first 1,048,576 bytes were read: "module has no _cyrius_init - cannot link".
 #
 # THE FIX. `dce_scan_fn` (programs/cyrld.cyr) follows `lea r, [rip + d]` too. EMITELF_OBJ (src/backend/x86/fixup.cyr) gives a
 # fn the compiler made for one unit a LOCAL symbol (`_fxo_own`), in front of the GLOBAL ones (`_fxo_order`). `merge_symbols`
 # (programs/cyrld.cyr) asks for a definition only of a name that a relocation uses (`sym_used`). An object has a relocation
 # for each direct call (`_obj_site`, src/backend/x86/emit.cyr; its place in .text, `text_va`), so cyrld writes nowhere else;
-# what a jump passes over stays (`dce_jump`).
+# what a jump passes over stays (`dce_jump`). It reads an object whole.
 #
 # ROWS. Each program is compiled as modules, linked in the orders given, and run; its exit code is the one the sources
 # give as one unit, which is compiled and run beside it. `table` reads an object's symbols, and has GNU ld take two of them.
@@ -43,6 +44,7 @@
 # mutant: fn_moves_apart programs/cyrld.cyr text_va "load64(&FN_MERGED_OFF + fi * 8) + mod_off - st;" => "load64(&MOD_TEXT_BASE + mi * 8) + mod_off;" -> "moved: a call past a fn"
 # mutant: between_dropped programs/cyrld.cyr dce_jump "if (o > lo && o < hi) { dce_enqueue(fi); }" => "" -> "moved: a body inside a fn"
 # mutant: tail_call_keeps_all programs/cyrld.cyr dce_jump "if (t == hi || " => "if (" -> "moved: a tail call"
+# mutant: first_mebibyte programs/cyrld.cyr load_module "file_read_whole(path, &n);" => "file_read_whole(path, &n); if (n > 1048576) { memset(buf + 1048576, 0, n - 1048576); n = 1048576; }" -> "large: "
 # CHANGELOG [6.8.5]
 #
 # Exit 77 = no binutils, named: the other rows are green then.
@@ -327,6 +329,14 @@ syscall(60, tail(4));
 EOS
 row "moved: a tail call" 10 a
 if grep -q ' 1 dead ' "$T/plan"; then ok "moved: a tail call keeps its fn and no other"; else bad "moved: a tail call keeps what lies between: $(grep 'dce:' "$T/plan")"; fi
+
+# --- large: 20 strings of 60,000 bytes in front of the symbols
+i=0; s60=$(printf '%060000d' 0)
+{ echo 'object;'; echo 'include "lib/string.cyr"'; while [ "$i" -lt 20 ]; do echo "var s$i = \"$i$s60\";"; i=$((i + 1)); done
+  echo 'fn a_len(): i64 { return strlen(s0) + strlen(s19) - 120000; }'; } > "$T/a.cyr"
+printf 'object;\nsyscall(60, a_len());\n' > "$T/b.cyr"
+row "large: an object over 1 MiB" 3 b a
+if [ "$(wc -c < "$T/a.o")" -gt 1048576 ]; then ok "large: it is over 1 MiB"; else bad "large: it is $(wc -c < "$T/a.o") bytes, so the row above asks nothing"; fi
 
 # --- table: every LOCAL symbol before the first GLOBAL one, whose index the header has; and another linker
 CANT=""
