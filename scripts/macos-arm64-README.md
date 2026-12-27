@@ -10,24 +10,17 @@ first exec), and `cyrius build` ad-hoc-signs its own output.
 
 After install, `cyrius build foo.cyr foo && ./foo` works directly.
 
-> **NOTE (v6.0.38):** before v6.0.38 this tarball shipped only a
-> `smoke.macho` toy binary and **no compiler** — every macOS arm64
-> install was empty. The release packaging plus a real-install
-> verification gate (`cyrius audit --internal=platform-check`, run on real
-> Apple Silicon; v6.2.12 moved the cross-OS/install gate behind that flag) were
-> added in v6.0.38 so this can't regress unnoticed. See CHANGELOG.
-
 ## Status
 
-The macOS aarch64 target reached functional parity with Linux
-x86_64 / aarch64 and Windows PE32+ over the v5.5.11–v5.5.17 arc; the
-v6.0.32–v6.0.38 arc fixed the on-device runtime (self-host, exit-code
-propagation, `cyrius build`) **and the release/install packaging**
-that had been shipping nothing.
-Cross-compiled Cyrius binaries run through `libSystem` via
-classic dyld binds, use an mmap-based heap, read command-line
-args from the Darwin ABI entry registers, and call out to
-`_exit` / `_write` / `_read` through a bound `__got`.
+macOS on Apple Silicon is a shipped target. At every release the compiler
+reproduces itself byte for byte on such a machine, and the whole test corpus
+runs there. What each target can do: `docs/platform-status.md` in the
+repository.
+
+Cyrius binaries run through `libSystem` via classic dyld binds, use an
+mmap-based heap, read command-line args from the Darwin ABI entry
+registers, and call out to `_exit` / `_write` / `_read` through a bound
+`__got`.
 
 ## How it works
 
@@ -61,8 +54,8 @@ modules dispatch per-OS:
 
 - `lib/alloc.cyr` → `lib/alloc_macos.cyr` (mmap-based, no brk).
 - `lib/args.cyr` → `lib/args_macos.cyr` (see argv plumbing below).
-- `lib/io.cyr` flock helpers are `#ifdef CYRIUS_TARGET_LINUX`-gated
-  (Darwin BSD flock number doesn't match Linux's 73).
+- `lib/io.cyr`'s `xflock` calls Darwin's `flock`, whose number and
+  operation bits differ from Linux's.
 
 ### argv plumbing (v5.5.17)
 
@@ -94,15 +87,11 @@ Tool binaries ship pre-built in this tarball:
     ./cyrfmt --check file.cyr       # exit 1 if formatting differs
     ./cyrlint file.cyr              # lint warnings
     ./cyrdoc file.cyr               # generate markdown API reference
-    ./cybs vet file.cyr             # scan dependencies
+    ./cyrius vet file.cyr           # scan dependencies
 
 ## Known limitations
 
-- `src/main.cyr`'s `--version` / `--strict` flag parsing still reads
-  `/proc/self/cmdline`. Only relevant if `cycc` itself is ever
-  built as a macOS binary (not today's flow — `cycc_aarch64` cross-
-  compiles FROM Linux TO Mach-O).
-- `envp` / `apple[]` are not exposed by `lib/args_macos.cyr`.
-  Trivial follow-up: grow the entry prologue to push x2/x3 too.
+- `apple[]` is not exposed. The environment is: `getenv` and
+  `env_block` (`lib/io.cyr`) read it from the entry stack.
 - `_malloc` / `_fopen` are bound at load but have no
   `syscall()`-shape reroute. Reserved for future C-FFI calls.
