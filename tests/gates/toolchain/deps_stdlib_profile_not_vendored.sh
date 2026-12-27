@@ -54,11 +54,12 @@
 #      test-scope profile gives way whole to a leaf every test has, and stays for the tests a test.cyml's leaf misses.
 # MUTATION (6.8.5, programs/dev/mutate.cyr runs these): nothing judged again; a `modules` file, or a `modular` one, not
 # recorded; the fold left where the later table put it; a dependency taken for the stdlib's by its name; the stdlib's
-# second file dropped from the includes with the dep's; the entry of the dep's copy kept ahead of what the stdlib's needs; one pass, not from the start again; axis 8's
-# note not said, or said of the same bytes; its stdlib file left ahead of the leaves it needs; its include lost when a
-# leaf brings it on another target only; the same for a fold over a profile, or a refused bundle; a fold listed that a
-# listed leaf includes, which takes it out of the place that leaf needs it in; axis 9's units not judged, the test
-# scope's own modules not judged again, a test.cyml's leaf taken for every test's.
+# second file dropped from the includes with the dep's; the entry of the dep's copy kept ahead of what the stdlib's needs;
+# one pass, not from the start again; axis 8's note not said, or said of the same bytes; its stdlib file left ahead of
+# the leaves it needs, or only when it has the pinned one's bytes; its include lost when a leaf brings it on another
+# target only; the same for a fold over a profile, or a refused bundle; a fold listed that a listed leaf includes, which
+# takes it out of the place that leaf needs it in; axis 9's units not judged, the test scope's own modules not judged
+# again, a test.cyml's leaf taken for every test's.
 # mutant: judged_once cbt/deps/resolve.cyr _deps_resolve "errors = errors + _dep_judge_vendored(0);" => "" -> "table order, the profile's table first, a later .deps brings the fold"
 # mutant: module_unrecorded cbt/deps/named.cyr _process_named_deps "_dep_vend_add(dep_name, dst, wdst, mod_path);" => "" -> "table order, a later `requires` brings the fold"
 # mutant: modular_unrecorded cbt/deps/submodule.cyr _dep_pull_submodule "_dep_vend_add(pkg, dst_full, wdst, submod);" => "" -> "table order, a `modular` profile"
@@ -66,8 +67,9 @@
 # mutant: name_asked cbt/deps/stdlib.cyr _dep_inc_is_std "return _dep_stdlib_seen_has(stem);" => "return file_exists(_cyr_path(_dep_find_stdlib_dir(), stem));" -> "table order, a dependency called like a stdlib file that is no leaf here"
 # mutant: second_file_dropped cbt/deps/stdlib.cyr _dep_judge_vendored "var gone = 1 - _dep_stdlib_seen_has(_dep_lib_dst_stem(dst));" => "var gone = 1;" -> "first and a later .deps with bayan"
 # mutant: dep_entry_kept cbt/deps/stdlib.cyr _dep_incs_settle "        vec_remove(v, at);\n" => "" -> "table order, the file that stands in for a later module includes the fold"
-# mutant: replaced_unsaid cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_say_replaced(r);\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
-# mutant: same_bytes_said cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (cr == 0) { _dep_vend_over(dst_full); }" => "_dep_vend_over(dst_full);" -> "a pinned bundle, with the stdlib's own bytes"
+# mutant: replaced_unsaid cbt/deps/stdlib.cyr _dep_judge_vendored "if (over == 1) { _dep_say_replaced(r); }" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
+# mutant: same_bytes_said cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "_dep_vend_over(dst_full, 1 + cr);" => "_dep_vend_over(dst_full, 1);" -> "a pinned bundle, with the stdlib's own bytes, its table first: nothing said"
+# mutant: same_bytes_in_place cbt/deps/stdlib.cyr _dep_copy_stdlib_recursive "if (cr != 1) { _dep_vend_over" => "if (cr == 0) { _dep_vend_over" -> "a pinned bundle, with the stdlib's own bytes, its table first: nothing said"
 # mutant: replaced_in_place cbt/deps/stdlib.cyr _dep_judge_vendored "                _dep_incs_settle(_dep_includes, dst, 0, _dep_find_stdlib_dir());\n" => "" -> "a pinned bundle, a later .deps brings the fold: replaced, and said"
 # mutant: entry_lost cbt/deps/stdlib.cyr _dep_incs_settle "        _dep_list_leaf(root, _dep_lib_dst_stem(dst));\n" => "" -> "a pinned bundle, a later leaf includes the fold on another target"
 # mutant: fold_unlisted cbt/deps/stdlib.cyr _dep_keep_fold_over_profile "{ _dep_list_leaf(root, owner); }" => "{ prof = prof; }" -> "table order, a leaf that includes the fold on another target, the profile's table last"
@@ -430,8 +432,10 @@ cons7 "$FULL$NL$MID$NL$TOPER"; full8 "a later leaf includes the fold: replaced, 
 cons7 "$FULL$NL$MID$NL$CXER"; full8 "a later leaf includes the fold on another target: replaced, said, and in the build" 1 42 zfold dist/zfold.cyr
 cons7 "$FULL$NL$OWN$NL$MID$NL$USER"; main_own; full8 "beside a dependency called like a stdlib file that is no leaf here: replaced, and said" 1 42 zfold dist/zfold.cyr
 cons7 "$CXER$NL$FULL$NL$MID"; full8 "an earlier leaf includes the fold on another target: refused, and in the build" 0 42 zfold
-cons7 "$(tab7 zfold 'modules = ["src/zfold.cyr"]')$NL$MID$NL$USER"; sed -i 's/, "zfold"//' "$C7/cyrius.cyml"
-sed -i 's/"syscalls"/"syscalls", "zneed"/' "$C7/cyrius.cyml"; full8 "with the stdlib's own bytes: nothing said" 0 42 zfold
+SAME=$(tab7 zfold 'modules = ["src/zfold.cyr"]')
+cmp -s "$A7/zfold/src/zfold.cyr" "$HL/zfold.cyr" || bad "a pinned bundle, premise: src/zfold.cyr has not the stdlib's bytes"
+cons7 "$SAME$NL$MID$NL$USER"; full8 "with the stdlib's own bytes, its table first: nothing said" 0 42 zfold
+cons7 "$USER$NL$SAME$NL$MID"; full8 "with the stdlib's own bytes, its table behind the fold's" 0 42 zfold
 printf 'zfold_piece\n' > "$A7/bare/dist/bare.deps"; printf 'fn bare_id(x): i64 { return x; }\n' > "$A7/bare/dist/bare.cyr"
 cons7 "$(tab7 zfold 'modular = ["piece"]')$NL$(tab7 bare 'modules = ["dist/bare.cyr"]')"; printf 'syscall(60, bare_id(42));\n' > "$C7/src/main.cyr"
 full8 "a \`modular\` sub-module at a leaf's name: replaced, and said" 1 42 zfold_piece piece

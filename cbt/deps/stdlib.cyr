@@ -439,7 +439,7 @@ var _VD_DEP = 0;
 var _VD_DST = 8;            # lib/<file>.cyr: its include string
 var _VD_WDST = 16;          # where this run wrote it (`_dep_wpath`)
 var _VD_MOD = 24;           # as the manifest spells it
-var _VD_OVER = 32;          # 1: a leaf copied since wrote other bytes there
+var _VD_OVER = 32;          # a leaf copied since has the name: 1 with other bytes, 3 with the same; 2: that is settled
 var _VD_SCOPE = 40;         # 1: a dependency of the test scope
 var _VD_PART = 48;          # 1: a fold some tests bring stands in for it there (_dep_judge_test_units)
 var _VD_SIZE = 56;
@@ -458,13 +458,15 @@ fn _dep_vend_add(dep, dst, wdst, mod_path): i64 {
     return 0;
 }
 
-# A stdlib leaf was just written over other bytes at `dst`: a dep's module that had the name is marked.
-fn _dep_vend_over(dst): i64 {
+# A stdlib leaf was just copied to `dst`, over other bytes (`how` 1) or the same (3): a dep's module that had the name is
+# marked. With the same bytes there is nothing to say, but the file is the stdlib's all the same, and is included behind
+# the leaves it needs, not where the dep's table stood. CHANGELOG [6.8.5]
+fn _dep_vend_over(dst, how): i64 {
     if (_dep_vend == 0) { return 0; }
     var i = 0;
     while (i < vec_len(_dep_vend)) {
         var r = vec_get(_dep_vend, i);
-        if (streq(load64(r + _VD_DST), dst) == 1) { store64(r + _VD_OVER, 1); }
+        if (streq(load64(r + _VD_DST), dst) == 1) { store64(r + _VD_OVER, how); }
         i = i + 1;
     }
     return 0;
@@ -563,9 +565,10 @@ fn _dep_judge_vendored(scope): i64 {
         var kf = _dep_keep_fold_over_profile(load64(r + _VD_DEP), dst, wdst, load64(r + _VD_MOD));
         if (kf < 0) { return 1; }
         if (kf == 0) {
-            if (load64(r + _VD_OVER) == 1) {
+            var over = load64(r + _VD_OVER);
+            if (over == 1 || over == 3) {
                 store64(r + _VD_OVER, 2);
-                _dep_say_replaced(r);
+                if (over == 1) { _dep_say_replaced(r); }
                 _dep_incs_settle(_dep_includes, dst, 0, _dep_find_stdlib_dir());
             }
             continue;
@@ -765,7 +768,7 @@ fn _dep_copy_stdlib_recursive(stdlib_dir, mod_name, is_top): i64 {
     if (_dep_writes_lib() == 1) { gr = _dep_lock_guard_stdlib_leaf(src, dst_full); }
     if (gr == 0) {
         cr = _dep_copy_file(src, wdst);
-        if (cr == 0) { _dep_vend_over(dst_full); }
+        if (cr != 1) { _dep_vend_over(dst_full, 1 + cr); }
         # 6.6.9: a vendored leaf the lock has no line for — a new leaf, or no lock at all —
         # makes cmd_deps write the lock. A new leaf has no locked hash to disagree with, so
         # the 6.6.4 moved-snapshot refusal above is not in play. CHANGELOG [6.6.9]
