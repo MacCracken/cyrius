@@ -432,7 +432,7 @@ fn poison_sweep(): i64 {
             seen = seen + 1;
             if (r != 0) { n = n + 1; }
             if (r < 0) {
-                _poison_report_stop(b + _POISON_HDR + _POISON_RZ, _poison_nlisted - seen);
+                _poison_report_stop("sweep", b + _POISON_HDR + _POISON_RZ, _poison_nlisted - seen);
                 b = 0;
             } else { b = load64(b); }
         }
@@ -449,7 +449,7 @@ fn poison_sweep(): i64 {
             seen = seen + 1;
             if (rf != 0) { n = n + 1; }
             if (rf < 0) {
-                _poison_report_stop(b + 40 + _POISON_RZ, _poison_fl_n - seen);
+                _poison_report_stop("sweep", b + 40 + _POISON_RZ, _poison_fl_n - seen);
                 b = 0;
             } else { b = load64(b + 24); }
         }
@@ -480,11 +480,13 @@ fn _poison_report_cycle(walk, list, seen): i64 {
     return 0;
 }
 
-# A walk stopped at a smashed header: the link past it is as untrustworthy as the header, so
-# say so — and how many older listed blocks went unchecked — rather than look clean.
-fn _poison_report_stop(u, left): i64 {
+# A walk (`sweep`, `reset`) stopped at a smashed header: the link past it is as untrustworthy as the
+# header, so say so — and how many older listed blocks went unchecked — rather than look clean.
+fn _poison_report_stop(walk, u, left): i64 {
     var line[160];
-    var pos = _poison_cat(&line, 0, "poison: sweep stopped at block ");
+    var pos = _poison_cat(&line, 0, "poison: ");
+    pos = _poison_cat(&line, pos, walk);
+    pos = _poison_cat(&line, pos, " stopped at block ");
     pos = _poison_cat_hex(&line, pos, u);
     pos = _poison_cat(&line, pos, " (header overwritten): ");
     pos = _poison_cat_dec(&line, pos, left);
@@ -698,7 +700,7 @@ fn _poison_kill_epoch(closes): i64 {
             b = 0;
         } elif (_poison_meta_ok(meta) == 0) {
             _poison_check_bump(b);       # [header]: the link beside it is no better, so the walk ends
-            _poison_report_stop(b + _POISON_HDR + _POISON_RZ, left - seen - 1);
+            _poison_report_stop("reset", b + _POISON_HDR + _POISON_RZ, left - seen - 1);
             b = 0;
         } else {
             var nx = load64(b);

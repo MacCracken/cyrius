@@ -133,8 +133,9 @@ fn _fuzz_leg(bin): i64 {
 # leg B is compiled with `CYRIUS_POISON_B` pushed onto `_defines` (a `#define` the materialized
 # source carries, so nothing else changes) and popped straight after — the manifest's [build]
 # defines must survive into the next harness. PASS only when both legs exit 0 and print the same
-# bytes; otherwise `FAIL (A exit x, B exit y)` or `FAIL (A/B diverged at byte N)`. A's output
-# is echoed after the verdict either way. CHANGELOG [6.6.18]
+# bytes; otherwise `FAIL (A exit x, B exit y)`, with `A killed by signal n NAME` for a leg that a
+# signal ended (6.8.5), or `FAIL (A/B diverged at byte N)`. A's output is echoed after the verdict
+# either way. CHANGELOG [6.6.18]
 fn _fuzz_ab_finish(path, bin_a, errf, passcnt_ptr, failcnt_ptr): i64 {
     var bin_b = _cbt_tmpexe("fuzzb");
     var errb = _cbt_tmpfile("fuzz_errb");

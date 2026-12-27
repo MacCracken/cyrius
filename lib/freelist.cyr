@@ -210,12 +210,13 @@ fn fl_init(): i64 {
 # fork copies only the calling thread. A lock another thread holds at that moment stays held
 # in the child, where no thread will ever release it, so the child's first fl_alloc / alloc()
 # spins for ever (bote, 2026-11-02: 13 of 24 children hung). These take EVERY allocator lock
-# before the fork (this file's, the poison core's and alloc()'s, in that order — no path
-# nests any two of them, so no order can deadlock against an allocation) and release them on
-# both sides after it. In the child the forking thread is the only thread, so it may release
-# what it took. Without threads all three are no-ops. They are a superset of lib/alloc.cyr's
-# alloc_fork_prepare / alloc_fork_release: call one pair, never both (the spinlocks are not
-# recursive). CHANGELOG [6.7.19]
+# before the fork (this file's, the poison core's and alloc()'s, in that order, the order in which
+# every path that nests them takes them: with CYRIUS_POISON fl_alloc's refill through
+# _poison_give_back, _poison_grow_top and alloc_reset(); so no order can deadlock against an
+# allocation) and release them on both sides after it. In the child the forking thread is the
+# only thread, so it may release what it took. Without threads all three are no-ops. They are a
+# superset of lib/alloc.cyr's alloc_fork_prepare / alloc_fork_release: call one pair, never both
+# (the spinlocks are not recursive). CHANGELOG [6.7.19]
 
 # Take every allocator lock before a fork made by hand; pair it with fl_fork_release() on both
 # sides of the fork. Returns 0.

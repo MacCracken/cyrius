@@ -11,7 +11,8 @@
 #               on aarch64 and riscv64 under qemu, on Windows under wine
 #   crossos     tests/tcyr/crossos/poison_no_second_owner.tcyr (it says what each target does) on every target this box
 #               runs, agnos on the fake kernel and cx included; the five hosts run it in the release gate
-#   report      a stale write into a waiting block is named with its request, once, and the exit code is 86
+#   report      a stale write into a waiting block is named with its request, once, and the exit code is 86; a walk that
+#               stops at an overwritten header is named, a reset's as a reset's
 #   class       the class of the three bugs: a module that keeps a heap block across a reset passes a plain build and
 #               fails in the mode, by a signal where the page is closed, by exit 86 where it is filled
 #   memory      10,000 rounds of 20 x alloc(100) and a reset peak under 16 MB; three rounds that each leave 70 mappings
@@ -33,6 +34,7 @@
 # mutant: no_look_before_the_reset lib/poison.cyr _poison_kill_epoch "            if (gone == 1) {\n                _poison_check_bump(b);\n" => "            if (gone == 1) {\n" -> "issue: x86"
 # mutant: queue_of_length_0 lib/poison.cyr - "var _poison_fq_max = 4096;" => "var _poison_fq_max = 0;" -> "issue: x86"
 # mutant: sweep_skips_the_queue lib/poison.cyr poison_sweep "    n = n + _poison_fq_sweep();\n" => "" -> "report: a write"
+# mutant: reset_called_a_sweep lib/poison.cyr _poison_kill_epoch "_poison_report_stop(\"reset\"," => "_poison_report_stop(\"sweep\"," -> "report: a reset"
 # mutant: wrappers_block_filled lib/poison.cyr _poison_kill_epoch "if (((meta >> 52) & 1) == 1) { gone = closes; }" => "gone = closes;" -> "crossos: agnos"
 # mutant: spill_chunk_dropped lib/alloc_windows.cyr alloc_reset "        _heap_base = _heap_spill_base;\n        _heap_ptr = _heap_spill_ptr;\n        _heap_end = _heap_spill_end;\n" => "" -> "crossos: win"
 # mutant: count_stands_still lib/poison.cyr _poison_retire "    _poison_gen = _poison_gen + 1; " => "    " -> "crossos: x86"
@@ -180,6 +182,27 @@ if [ "$RC" = 86 ] && [ "$(grep -c . "$T/report.out")" = 1 ] \
     && grep -q '^poison: redzone overwrite — fl block 0x[0-9a-f]* (100 bytes): 8 byte(s) changed \[after-free\]$' "$T/report.out"; then
     ok "report: a write into a waiting block is named with its request, exit 86"
 else bad "report: a write into a waiting block: exit $RC (want 86 and one [after-free] line): $(head -2 "$T/report.out")"; fi
+
+# A header that something wrote over ends the reset's walk, as it ends a sweep's, and the line names the walk.
+for w in reset sweep; do
+    c="alloc_reset();"; [ "$w" = reset ] || c="poison_sweep();"
+    cat > "$T/stop.cyr" <<E
+#define CYRIUS_POISON
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+poison_trap_set(0);
+alloc(16);
+var a = alloc(16);
+alloc(16);
+store64(a - 48, 0x4141414141414141);
+$c
+sys_exit(poison_violations());
+E
+    make main "$ROOT" "$T/stop.cyr" "$T/stop" && go main "$T/stop" || RC=none
+    if [ "$RC" = 1 ] && [ "$(grep -c "^poison: $w stopped at block 0x[0-9a-f]* (header overwritten): 1 older block(s) not checked\$" "$T/stop.out")" = 1 ] \
+        && [ "$(grep -c . "$T/stop.out")" = 2 ]; then ok "report: a $w that stops at an overwritten header says that it was a $w"
+    else bad "report: a $w that stops at an overwritten header: exit $RC (want 1 detection, a [header] line and the $w's own): $(tr '\n' '|' < "$T/stop.out" | cut -c1-300)"; fi
+done
 
 # ── class ────────────────────────────────────────────────────────────────────────────────────
 cat > "$T/keeps.cyr" <<'E'
