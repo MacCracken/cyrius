@@ -54,6 +54,8 @@
 # compiler from THIS tree's src/main_cx.cyr, and cxvm from programs/cxvm.cyr (CXVM overrides it).
 # Exit 77 = could not run (no compiler at $CC, no timeout(1)); never a SKIP line with exit 0.
 set -u
+# 6.8.5: the plain build's rows under `CYRIUS_POISON=1 sh scripts/check.sh` too: there the native heap does not rewind (H8)
+unset CYRIUS_POISON
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 _abs() { case $1 in /*|'') printf '%s' "$1" ;; *) printf '%s/%s' "$(pwd)" "$1" ;; esac; }
 CC=$(_abs "${CYCC:-$ROOT/build/cycc}")

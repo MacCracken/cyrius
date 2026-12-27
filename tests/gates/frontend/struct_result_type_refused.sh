@@ -2524,7 +2524,7 @@ fn kb<T>(b: Bx<i32>, x: T): T { return b; }
 fn kc<T>(x: T): T { var l: P3 = GL; return l.y; }
 fn kd<T>(x: T): T { var l = GO; return l.s.y; }
 fn ke<T>(h: P3, u: *T): T { return *(u); }
-fn kf<T>(x: T): *T { var a: P3[2]; return a; }
+fn kf<T>(x: T): *T { var a: P3[2]; store64(&a, 5); return a; }
 fn main(): i64 {
     alloc_init(); GH = alloc(24);
     var b: Bx<i32>; b.v = 3; b.n = 0; var z = 4;
