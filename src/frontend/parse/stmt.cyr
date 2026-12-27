@@ -792,7 +792,10 @@ fn PARSE_STMT(S): i64 {
     # 6.7.17: a statement nested in an assignment's value (a closure body) keeps the assignment's name token: `zq =
     # |a| { var t = 1; t = t + 1; return a; };` reported 'zq' under the inner `t`. CHANGELOG [6.7.17]
     var an = _asg_nti;
+    var nk = _nk_ti;   # 6.8.5: the statement a slot given out in a `#naked` body is refused at (`_nk_slot`)
+    if (_cur_fn_naked == 1) { _nk_ti = before + 1; }
     _PARSE_STMT_IMPL(S);
+    _nk_ti = nk;
     _asg_nti = an;
     _flt_en = fe;
     _unseen = fu;

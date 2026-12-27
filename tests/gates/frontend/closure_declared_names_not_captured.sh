@@ -85,6 +85,18 @@
 #   m11 the walk's-first-token rule dropped         -> RED P4, every leg (3)
 #   m12 the parameter shadow kept after the literal -> RED KP10 (102) KP11 (233: the global m), every leg (6)
 #   real tree                                       -> GREEN (168: 51 rows and 5 repros per leg)
+#
+# 6.8.5 — THREE MORE NAMES THAT ARE NO READ, each refused without lib/alloc.cyr as those above: a word of an `asm` block
+# (A1; cx has no mnemonics, so the block is not there), the field of `offsetof(T, f)` (O1), and a name the body declares behind 64 others (T2: the list of the body's own
+# names was full). The list of captures held 64 too: of 150 captured variables the last 86 were globals of the same names,
+# read silently (T1), or "undefined variable". A2 O2 O3 O4 are controls: a read beside the block or the field, and a
+# program's own `fn offsetof`, whose arguments are read.
+# mutant: asm_word_read src/frontend/parse/expr/closure.cyr _cl_prescan_body "elif (t == 48) {" => "elif (t == 4800) {" -> "row A1"
+# mutant: ofs_field_read src/frontend/parse/expr/closure.cyr _cl_prescan_ident "if (_cl_is_ofs_field(S, GTI(S)) == 1) { return 0; }" => "" -> "row O1"
+# mutant: own_offsetof_param src/frontend/parse/expr/closure.cyr _cl_is_ofs_field "if (_cl_shadow_find(S, TOKVAL(S, o + 1)) >= 0) { return 0; }" => "" -> "row O3"
+# mutant: own_offsetof_local src/frontend/parse/expr/closure.cyr _cl_is_ofs_field "if (_cl_snap_find(S, TOKVAL(S, o + 1)) >= 0) { return 0; }" => "" -> "row O4"
+# mutant: captures_64 src/frontend/parse/expr/closure.cyr _cl_cap_add "    var c = _cl_cap_find(esl);" => "    if (_cl_ncap >= 64) { return 0 - 1; }\n    var c = _cl_cap_find(esl);" -> "row T1"
+# mutant: names_64 src/frontend/parse/expr/closure.cyr _cl_shadow_add "    if (_cl_nshadow >= _cl_shadow_room) {" => "    if (_cl_nshadow >= 64) { return 0; }\n    if (_cl_nshadow >= _cl_shadow_room) {" -> "row T2"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -169,7 +181,25 @@ KP8|a|13|var m = 100;\nfn f(): i64 { alloc_init(); var m = 5; var cl = |n| { var
 KP9|x|a closure's parameters are untyped|fn f(): i64 { var m = 5; var cl = |n| { var g = |m: i64| m + 1; return fncall1(g, n); }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 KP10|a|7|var m = 100;\nfn f(): i64 { alloc_init(); var m = 5; var cl = |n| { var h = |m| { return m * 2; }; return fncall1(h, n) + m; }; return fncall1(cl, 1); }\nsyscall(60, f());\n
 KP11|a|51|var m = 100;\nfn f(): i64 { alloc_init(); var m = 5; var cl = |n| fncall2(|m, k| m * 10 + k, m, n); return fncall1(cl, 1); }\nsyscall(60, f());\n
+A1|n|3|fn f(): i64 { var nop = 9; var cl = |n| {\n#ifndef CYRIUS_TARGET_CX\nasm { nop; }\n#endif\nreturn n + 1; }; return fncall1(cl, 2) + nop - 9; }\nsyscall(60, f());\n
+A2|r|1|fn f(): i64 { var nop = 9; var cl = |n| {\n#ifndef CYRIUS_TARGET_CX\nasm { nop; }\n#endif\nreturn n + nop; }; return fncall1(cl, 2); }\nsyscall(60, f());\n
+O1|n|18|struct Of3 { a: i64; b: i64; c: i64; }\nfn f(): i64 { var c = 9; var cl = |n| n + offsetof(Of3, c); return fncall1(cl, 2) + c - 9; }\nsyscall(60, f());\n
+O2|r|1|struct Of3 { a: i64; b: i64; c: i64; }\nfn f(): i64 { var c = 9; var cl = |n| offsetof(Of3, c) + c; return fncall1(cl, 2); }\nsyscall(60, f());\n
+O3|a|29|var c = 100;\nfn offsetof(a, b): i64 { return a * 10 + b; }\nfn f(): i64 { alloc_init(); var c = 9; var cl = |n| offsetof(n, c); return fncall1(cl, 2); }\nsyscall(60, f());\n
+O4|a|32|var c = 100;\nfn offsetof(a, b): i64 { return a * 10 + b; }\nfn f(): i64 { alloc_init(); var c = 2; var d = 3; var cl = |n| offsetof(d, c); return fncall1(cl, 7); }\nsyscall(60, f());\n
 ROWS
+# 6.8.5: T1, 150 captured variables, each beside a global of its name that holds 0; T2, a name the body declares behind 150
+# others, without lib/alloc.cyr.
+gen150() {   # <what to write for each number, one % in it>
+    i=0
+    while [ "$i" -lt 150 ]; do printf '%s' "$1" | sed "s/%/$i/g"; i=$((i + 1)); done
+}
+{
+    printf 'T1|a|152|%s\\nfn f(): i64 { alloc_init(); %svar cl = |n| n%s; return fncall1(cl, 2); }\\nsyscall(60, f());\\n\n' \
+        "$(gen150 'var q% = 0; ')" "$(gen150 'var q% = 1; ')" "$(gen150 ' + q%')"
+    printf 'T2|n|5|fn f(): i64 { var z = 9; var cl = |n| { %svar z = n; return z + 3; }; return fncall1(cl, 2) + z - 9; }\\nsyscall(60, f());\\n\n' \
+        "$(gen150 'var q% = n; ')"
+} >> "$WORK/rows"
 NTAB=$(grep -c '|' "$WORK/rows")
 
 # run_row <leg> <compiler> <runner> <id> <mode> <want> <src> — runner is "" for native
@@ -283,8 +313,8 @@ else
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
 fi
 
-# Derived floor: the row table (51 rows) and the repros on host + cx, even with qemu absent.
-if [ "$NTAB" -lt 51 ]; then bad "the row table holds $NTAB rows (floor 51) — it did not load"; fi
+# Derived floor: the row table (59 rows) and the repros on host + cx, even with qemu absent.
+if [ "$NTAB" -lt 59 ]; then bad "the row table holds $NTAB rows (floor 59) — it did not load"; fi
 if [ "$NROWS" -lt $(((NTAB + NREPRO) * 2)) ]; then bad "only $NROWS rows ran (floor $(((NTAB + NREPRO) * 2)))"; fi
 if [ "$NFAIL" -ne 0 ]; then
     echo "FAIL: closure_declared_names_not_captured ($NFAIL of $NROWS rows)"

@@ -1,0 +1,134 @@
+# generic_judged_where_used.tcyr — 6.8.5: a generic that means something at one type alone, called at that type.
+#
+# ⛔ THE DEFECT: a generic's base, its T = i64 instance, was judged where the generic is written, though nothing called it
+# at an i64. `if (n) { x } else { 1.5 }` with `x: T` is an f64's, `idv(*r).a` with `r: *T` a struct's, and each was
+# refused, called at the right type, at several, or not at all. The user's D1, 2026-12-25: the error waits until
+# something uses the generic at an i64. Each fn below was refused through 6.8.4. What is printed, and when:
+# tests/gates/frontend/generic_judged_where_used.sh.
+#
+# ⚠ WHY crossos/: the base is still compiled and nothing calls it, beside instances whose values go through float,
+# struct and dyn code that each backend writes on its own.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+trait Sh { fn sh(self): i64; }
+struct TT { a: i64; b: i64; }
+struct S1 { a: i64; }
+struct Nx { k: i64; ne: TT; }
+struct Fl { k: i64; f: f64; }
+struct One<A> { v: A; }
+struct Two<A> { u: A; w: A; }
+struct O { k: i64; }
+impl Sh for TT { fn sh(self): i64 { return self.a; } }
+impl TT {
+    fn sum(self): i64 { return self.a + self.b; }
+    fn set(self, v: i64): i64 { self.a = v; return 0; }
+    fn dup(self): TT { var r: TT = TT { self.a, self.b }; return r; }
+}
+impl S1 { fn one(self): i64 { return self.a; } }
+fn S1_mul(p: S1, k: f64): S1 { var r: S1 = S1 { p.a * 2 }; return r; }
+fn TT_mul(p: TT, k: f64): TT { var r: TT = TT { p.a * 2, p.b * 2 }; return r; }
+fn show(d: dyn Sh): i64 { return d.sh(); }
+fn take(p: TT): i64 { return p.a + p.b; }
+fn half(x: f64): f64 { return x * 0.5; }
+fn idv<U>(z: U): U { return z; }
+fn idp<U>(z: *U): *U { return z; }
+impl O { fn mv<U>(self, z: U): U { return z; } }
+
+# An `if` value whose branches are one kind at an f64, an f32 or a small struct.
+fn i_f64<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }
+fn i_call<T>(x: T, n: i64): T { return if (n) { half(5.0) } else { x }; }
+fn i_f32<T>(x: T, h: f32, n: i64): T { return if (n) { x } else { h }; }
+fn i_st<T>(x: T, s: S1, n: i64): i64 { var r: S1 = if (n) { x } else { s }; return r.a; }
+fn i_deref<T>(p: *T, s: S1, n: i64): i64 { var r: S1 = if (n) { *p } else { s }; return r.a; }
+fn i_op<T>(x: T, s: S1, n: i64): i64 { var r: S1 = if (n) { s } else { x * 2.0 }; return r.a; }
+fn i_two<T>(a: Two<T>, b: Two<T>, n: i64): i64 { var r = if (n) { a } else { b }; var q: Two<T> = r; return q.w; }
+fn i_nest<T>(x: T, y: T, n: i64): T { return if (n) { if (n == 1) { x } else { y } } else { 1.5 }; }
+fn i_out<T>(x: T, n: i64): T { return i_f64(x, n); }
+
+# A field, a method and a store on the result of a generic call or method.
+fn f_v<T>(r: *T): i64 { return idv(*r).a; }
+fn f_p<T>(r: *T): i64 { return idp(r).a * 10 + (idp(r)).b; }
+fn f_deep<T>(r: *T): i64 { return idp(r).ne.b; }
+fn f_flt<T>(r: *T): f64 { return idp(r).f + 1.5; }
+fn f_m<T>(r: *T): i64 { var o = O { 1 }; return o.mv(*r).sum(); }
+fn f_st<T>(r: *T): i64 { idp(r).a = 5; idp(r).b += 4; idp(r).set(idp(r).a + 1); return 0; }
+fn f_arg<T>(r: *T): i64 { return take(idp(r).ne); }
+fn f_bind<T>(r: *T): i64 { var q = idp(r).dup(); q.a = 1; return q.sum() + r.a; }
+fn f_var<T>(x: T): i64 { var o = O { 1 }; var v = o.mv(x); return v.a; }
+fn f_paren<T>(h: *T): i64 { return (*(h + 1)).a * 100 + (*(h + 1)).sum(); }
+fn f_car<T>(t: Two<T>): i64 { return idv(t).w.a + idv(t).u.one(); }
+
+# A dyn formed from a `*T`, an operator's result in a struct parameter, a closure's body.
+fn d_show<T>(h: *T): i64 { return show(h); }
+fn a_take<T>(x: T): i64 { return take(x * 2.0); }
+fn c_if<T>(x: T, n: i64): i64 {
+    var c = |k| { var v: f64 = if (k) { x } else { 1.5 }; return f64_to(v * 2.0); };
+    return fncall1(c, n);
+}
+fn c_fld<T>(r: *T): i64 { var c = |k| { return idp(r).a + k; }; return fncall1(c, 1); }
+
+# Each is called from a fn with locals of its own that have to be whole afterwards.
+fn t_if(): i64 {
+    var k0 = 11; var k1 = 22;
+    var h: f32 = f32_from(2.5); var g: f32 = f32_from(0.5);
+    var s: S1 = S1 { 7 }; var u: S1 = S1 { 8 };
+    var t: Two<i32>; t.u = 3; t.w = 4; var w: Two<i32>; w.u = 5; w.w = 6;
+    assert_eq(f64_to(i_f64(2.5, 1) * 2.0), 5, "an f64 branch of T");
+    assert_eq(f64_to(i_f64(2.5, 0) * 2.0), 3, "... and the literal");
+    assert_eq(f64_to(i_call(4.0, 0) * 2.0), 8, "T in the else branch");
+    assert_eq(f64_to(i_call(4.0, 1) * 2.0), 5, "... and the call");
+    assert_eq(f64_to(f32_to(i_f32(h, g, 1)) * 2.0), 5, "an f32 branch of T");
+    assert_eq(f64_to(f32_to(i_f32(h, g, 0)) * 2.0), 1, "... and the f32");
+    assert_eq(i_st(s, u, 1) * 10 + i_st(s, u, 0), 78, "a struct branch of T");
+    assert_eq(i_deref(&s, u, 1) * 10 + i_deref(&s, u, 0), 78, "a dereference of a *T");
+    assert_eq(i_op(s, u, 1) * 100 + i_op(s, u, 0), 814, "an operator of T's struct");
+    assert_eq(i_two(t, w, 1) * 10 + i_two(t, w, 0), 46, "a struct of 8 bytes at an i32");
+    assert_eq(f64_to((i_nest(1.0, 2.0, 1) + i_nest(4.0, 8.0, 2) + i_nest(0.0, 0.0, 0)) * 2.0), 21, "a nested if value");
+    assert_eq(f64_to(i_out(2.5, 1) * 2.0), 5, "through another generic");
+    assert_eq(k0 * 100 + k1, 1122, "the caller's locals");
+    return 0;
+}
+fn t_field(): i64 {
+    var k0 = 11; var k1 = 22;
+    var t: TT = TT { 7, 8 }; var s: S1 = S1 { 7 }; var fl: Fl = Fl { 1, 2.5 };
+    var n: Nx; n.k = 1; n.ne.a = 3; n.ne.b = 4;
+    var tt: TT[2]; store64(&tt + 16, 9); store64(&tt + 24, 10); var p: *TT = &tt;
+    var v: S1 = S1 { 5 }; var w: Two<S1>; w.u = s; w.w = v;
+    assert_eq(f_v(&t), 7, "a field of a call's T");
+    assert_eq(f_p(&t), 78, "... through a *T result, in parentheses too");
+    assert_eq(f_deep(&n), 4, "a field of its field");
+    assert_eq(f64_to(f_flt(&fl) * 2.0), 8, "an f64 field in arithmetic");
+    assert_eq(f_m(&t), 15, "a method on a generic method's result");
+    assert_eq(f_arg(&n), 7, "a struct field as an argument");
+    assert_eq(f_bind(&t), 16, "a name bound to a method's result, and a store to it");
+    f_st(&t);
+    assert_eq(t.a * 100 + t.b, 612, "stores through a *T result");
+    assert_eq(f_var(s), 7, "a name bound to a generic method's result");
+    assert_eq(f_paren(p), 919, "a dereference in parentheses");
+    assert_eq(f_car(w), 12, "a T field of a call's result");
+    assert_eq(k0 * 100 + k1, 1122, "the caller's locals");
+    return 0;
+}
+fn t_rest(): i64 {
+    var k0 = 11; var k1 = 22;
+    var t: TT = TT { 7, 8 };
+    assert_eq(d_show(&t), 7, "a dyn formed from a *T");
+    assert_eq(a_take(t), 30, "an operator's result in a struct parameter");
+    assert_eq(c_if(2.5, 1) * 10 + c_if(2.5, 0), 53, "an if value in a closure");
+    assert_eq(c_fld(&t), 8, "a field in a closure");
+    assert_eq(k0 * 100 + k1, 1122, "the caller's locals");
+    return 0;
+}
+
+alloc_init();
+t_if();
+t_field();
+t_rest();
+var r = assert_summary();

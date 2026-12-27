@@ -2335,6 +2335,10 @@ _chk_gate "$ROOT/tests/gates/codegen/hidden_temp_census.sh"
 # rows are tests/tcyr/crossos/defer_every_return_path.tcyr.
 _chk_gate "$ROOT/tests/gates/diagnostics/defer_misuse_refused.sh"
 
+# 6.8.5 (the user's D1) — a `#naked` body has no frame: a `var`, a parameter's name and a statement that takes a stack slot of
+# its own were places in the CALLER's frame (a wrong value there, compile rc 0). Refused, once, at the place.
+_chk_gate "$ROOT/tests/gates/diagnostics/naked_fn_slots_refused.sh"
+
 # 6.6.7 (bite 2): a defer / secret runs on EVERY return path (tail-shaped `return f(..)` and
 # `return Ok(x)` included) with the whole return convention intact, and never rides an inline
 # replay. The runtime rows are tests/tcyr/crossos/defer_every_return_path.tcyr; this gate adds
@@ -3688,6 +3692,10 @@ _chk_gate "$ROOT/tests/gates/frontend/generic_deref_pointer_param.sh"
 # f64 or never called. The filed repro, the arms and spellings in the crossos values file, never called, and the true
 # warnings that stay, x86 / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/generic_base_float_mix_warn.sh"
+# 6.8.5 (the user's D1) — an error a generic has at an i64 alone (`if (n) { x } else { 1.5 }`, `idv(*r).a`) is printed when
+# something uses it at one, not at the definition; what is wrong at every T, there. Never called, called at the type that
+# takes it, and at an i64 beside, on a driver of each target.
+_chk_gate "$ROOT/tests/gates/frontend/generic_judged_where_used.sh"
 # 6.8.0 (AGENT DEFAULT a31) — a field chain whose leaf is declared `f64` / `f32` / `i8` / `i16` / `i32` binds a generic's
 # `x: T` as that type (`ad(v.x, v.x)` the f64 instance, 3, not the bits' sum; `szt(v.y)` of an i32 field 4), and a
 # method leaf as its free call. The brief's repro, every chain spelling and kind, the crossos values file, and the
@@ -3761,6 +3769,10 @@ _chk_gate "$ROOT/tests/gates/codegen/small_struct_handle_line.sh"
 # handle by name: its by-value parameter took the first field, SIGSEGV), the stdlib's stay byte-identical:
 # the filed repro, the cmp rows and 29 rows, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/struct_named_like_stdlib_handle.sh"
+# 6.8.5 (the user's D1) — and `struct cstring`, a parameter's type that was the built-in word (139 at three fields), while a
+# library's `s: cstring` beside it stays the string: every shape byte for byte the same program under another name, on a driver
+# of each target; the whole library beside such a struct; which files are a library's; a derived struct's field of the type.
+_chk_gate "$ROOT/tests/gates/frontend/struct_named_cstring.sh"
 # 6.7.10 (B7-2) — u8 / u16 / u32 / f32 struct fields are their widths (packed): 199 rows (sizeof /
 # offsets, zero-extension and wrap, the by-value class sweep at every size 1..17 and 20), the
 # redefinition warnings, the dyn / top-level refusals that follow the size, the derive's layout,

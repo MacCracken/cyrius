@@ -371,7 +371,7 @@ fn _rhs_mwcap(S): i64 {
     if (esl < 0) { return 0; }
     var c = _cl_cap_find(esl);
     if (c < 0) { return 0; }
-    if (L64(&_cl_cap_w + c * 8) > 1) { return 1; }
+    if (L64(_cl_cap_w + c * 8) > 1) { return 1; }
     return 0;
 }
 # Stack = n, rax = p: rax = n * rs + p (EIMUL clobbers rcx, so n goes round the stack). `rs` is p's

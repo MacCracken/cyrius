@@ -213,8 +213,8 @@ fn _fn_has_body(S): i64 {
     return 0;
 }
 # Nothing when the mode is off or the fn is the compiler's own. A `#naked` fn has no frame and a
-# raw-asm body: no hit, and its line is recorded as not instrumented (`- ` in the dump). A replay
-# inside a `#naked` CALLER gets no hit either (it would push and clobber inside the raw body).
+# raw-asm body: no hit, and its line is recorded as not instrumented (`- ` in the dump). No replay is made
+# inside one (`_inl_can`).
 fn _cov_body(S, fi, ti): i64 {
     if (_fn_has_body(S) == 0) { return 0; }   # 6.7.16: `fn h(): i64;` — no body to read (`_fn_body_open`)
     if (_cov_mode == 1) {

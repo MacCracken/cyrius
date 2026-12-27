@@ -99,6 +99,7 @@ include "src/frontend/parse/vis.cyr"
 # included HERE, one after another in its old order, so the token stream, and every compiler built from it, is the
 # same. One parent, no nesting. CHANGELOG [6.7.18]
 include "src/frontend/parse/types/type.cyr"
+include "src/frontend/parse/types/own_cstring.cyr"
 include "src/frontend/parse/types/tuple.cyr"
 include "src/frontend/parse/types/dyn.cyr"
 include "src/frontend/parse/types/dyn_call.cyr"
@@ -179,6 +180,8 @@ include "src/frontend/parse/fn/const_eval.cyr"
 include "src/frontend/parse/fn/impl.cyr"
 include "src/frontend/parse/fn/generic.cyr"
 include "src/frontend/parse/fn/body_pass.cyr"
+include "src/frontend/parse/fn/naked.cyr"
+include "src/frontend/parse/fn/held.cyr"
 include "src/frontend/parse/fn/sig.cyr"
 # 6.7.15: the top-level scans and PARSE_FN_DEF, split from parse/fn.cyr (its fmt / lint read cap); 6.7.18: moved
 # from parse/fn_def.cyr into the folder, still last.

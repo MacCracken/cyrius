@@ -253,12 +253,14 @@ var _tpn_ty = 0;   # a name map: every struct, union and enum the source declare
 fn _tpn_fold(S): i64 {
     _tpn_ty = 0;
     var n = GTCNT(S);
-    var i = 2;
+    var i = 0;
     while (i < n) {
-        if (TOKTYP(S, i) == 19) { if (TOKTYP(S, i - 1) == 2) {
-                var k = TOKTYP(S, i - 2);
-                if (k == 32 || k == 40) { _tpn_decl(S, i, k); }   # `fn f<` / `struct S<`
-            } }
+        var t = TOKTYP(S, i);
+        if (t == 19) { if (i > 1) { if (TOKTYP(S, i - 1) == 2) {
+                    var k = TOKTYP(S, i - 2);
+                    if (k == 32 || k == 40) { _tpn_decl(S, i, k); }   # `fn f<` / `struct S<`
+                } } }
+        elif (t == 40 || t == 101 || t == 60) { _csn_decl(S, i + 1); }   # 6.8.5: a type of the program's named `cstring`
         i = i + 1;
     }
     return 0;
@@ -455,6 +457,7 @@ fn _tn_prefix_note(S, noff): i64 {
 var _tn_seen = 0;
 var _tn_seen_n = 0;
 fn _tn_once(S, ti): i64 {
+    if (_gth_on == 1) { _gth_ti = ti; _gth_id = 0; return 1; }   # 6.8.5: held, so not printed (parse/fn/held.cyr)
     if (_tn_seen == 0) {
         _tn_seen_n = GTCNT(S) + 1;
         _tn_seen = alloc(_tn_seen_n);
@@ -464,6 +467,11 @@ fn _tn_once(S, ti): i64 {
     if (load8(_tn_seen + ti) == 1) { return 0; }
     store8(_tn_seen + ti, 1);
     return 1;
+}
+# 1 = something was reported at token `ti` through `_tn_once`. CHANGELOG [6.8.5]
+fn _tn_has(ti): i64 {
+    if (_tn_seen == 0 || ti < 0 || ti >= _tn_seen_n) { return 0; }
+    return load8(_tn_seen + ti);
 }
 # The table holds tokens [0, n): those appended since it was made too (6.8.1: a never-called generic's copy).
 fn _tn_grow(n): i64 {

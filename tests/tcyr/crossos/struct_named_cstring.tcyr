@@ -1,0 +1,151 @@
+# struct_named_cstring.tcyr — 6.8.5: a program's own `struct cstring` is its struct as a parameter's type too.
+#
+# ⛔ THE DEFECT, through 6.8.4: the built-in name was read before the struct in a parameter's type alone, so `fn f(s: cstring)`
+# took one word. Three fields passed the first one and the callee read through it (139 on x86_64, aarch64 and riscv64), a
+# method with an untyped `self` was "no struct type in scope for 'self'", and a `*cstring` took no `s` for `&s`.
+# issues/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md
+#
+# The library beside it (lib/string.cyr's `strlen(s: cstring)`) still means the string: the rows of `strings` below, and
+# every line lib/assert.cyr prints. The struct of one word is struct_named_cstring_8b.tcyr. Every shape against the same
+# struct under another name, on each backend: tests/gates/frontend/struct_named_cstring.sh.
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/fmt.cyr"
+include "lib/fnptr.cyr"
+include "lib/hashmap.cyr"
+include "lib/result.cyr"
+include "lib/io.cyr"
+include "lib/bayan.cyr"
+include "lib/assert.cyr"
+
+fn above(s: cstring): i64 { return s.b; }   # the struct is declared below it
+#derive(Serialize)
+struct cstring { a; b; c; }
+#derive(Serialize)
+struct Out { q: cstring; n: i64; }
+struct Box<T> { v: T; n; }
+struct Rec { n; s: cstring; p: *cstring; }
+
+impl cstring {
+    fn sum(self): i64 { return self.a + self.b + self.c; }
+    fn last(self: cstring): i64 { return self.c; }
+    fn put(self: *cstring, v): i64 { self.b = v; return 0; }
+    fn with(self, o: cstring): i64 { return self.a * 100 + o.c; }
+}
+struct Tag { k; }
+impl Tag { fn of(self, s: cstring): i64 { return self.k + s.b; } }
+
+fn f(s: cstring): i64 { return s.b; }
+fn fp(p: *cstring): i64 { return p.b * 10 + (*p).c; }
+fn fpp(p: *cstring): i64 { return fp(p); }
+fn step(p: *cstring): i64 { return (*(p + 1)).a; }
+fn mid(n, s: cstring, m): i64 { return n * 100 + s.b + m; }
+fn far(a, b, c, d, e, g, h, i, s: cstring): i64 { return s.c + i; }
+fn wr(s: cstring): i64 { s.b = 99; return s.b; }
+fn bump(p: *cstring): i64 { p.b = p.b + 1; return 0; }
+fn seen(s: cstring, n): i64 { return s.b; }
+fn pass(s: cstring): i64 { return f(s); }
+fn mk(b): cstring { var t = cstring { 1, b, 3 }; return t; }
+fn capt(s: cstring): i64 { var k = |x| x + s.b; return fncall1(k, 2); }
+#inline
+fn inl(s: cstring): i64 { return s.b; }
+fn idv<T>(x: T): T { return x; }
+fn beside<T>(x: T, s: cstring): i64 { return s.b; }
+fn unbox<T>(b: Box<T>): T { return b.v; }
+
+var G: cstring = cstring { 4, 5, 6 };
+
+# Each caller has one local and no more, so a wrong word is not hidden by the frame's own.
+fn t_value(): i64 { var s = cstring { 1, 42, 3 }; return f(s); }
+fn t_above(): i64 { var s = cstring { 1, 42, 3 }; return above(s); }
+fn t_below(): i64 { var s = cstring { 1, 42, 3 }; return below(s); }
+fn t_mid(): i64 { var s = cstring { 1, 42, 3 }; return mid(1, s, 2); }
+fn t_far(): i64 { var s = cstring { 1, 42, 3 }; return far(1, 2, 3, 4, 5, 6, 7, 8, s); }
+fn t_wr(): i64 { var s = cstring { 1, 42, 3 }; return wr(s) * 100 + s.b; }
+fn t_seen(): i64 { var s = cstring { 1, 42, 3 }; return seen(s, bump(&s)) * 100 + s.b; }
+fn t_pass(): i64 { var s = cstring { 1, 42, 3 }; return pass(s); }
+fn t_made(): i64 { return f(mk(42)); }
+fn t_capt(): i64 { var s = cstring { 1, 40, 3 }; return capt(s); }
+fn t_inl(): i64 { var s = cstring { 1, 42, 3 }; return inl(s); }
+fn t_field(): i64 { var r: Rec; var q = mk(7); r.s = mk(42); r.p = &q; r.p.c = 5; return f(r.s) * 100 + fp(r.p); }
+fn t_ptr(): i64 { var s = cstring { 1, 4, 2 }; return fp(&s); }
+fn t_ptr_name(): i64 { var s = cstring { 1, 4, 2 }; return fpp(s); }
+fn t_step(): i64 { var a: i64[6]; a[0] = 1; a[1] = 2; a[3] = 42; return step(&a); }
+fn t_self(): i64 { var s = cstring { 1, 42, 3 }; return s.sum(); }
+fn t_self_typed(): i64 { var s = cstring { 1, 42, 3 }; return s.last(); }
+fn t_self_ptr(): i64 { var s = cstring { 1, 2, 3 }; s.put(42); return s.b; }
+fn t_method(): i64 { var s = cstring { 1, 42, 3 }; return s.with(s); }
+fn t_other(): i64 { var s = cstring { 1, 42, 3 }; var t = Tag { 7 }; return t.of(s); }
+fn t_gen(): i64 { var s = cstring { 1, 42, 3 }; var r = idv(s); return r.a * 100 + r.b; }
+fn t_gen_said(): i64 { var s = cstring { 1, 42, 3 }; var r = idv<cstring>(s); return r.c * 100 + r.b; }
+fn t_gen_beside(): i64 { var s = cstring { 1, 42, 3 }; return beside(9, s); }
+fn t_gen_box(): i64 { var b: Box<cstring>; b.v = mk(42); b.n = 1; var r = unbox(b); return r.b + b.n; }
+fn below(s: cstring): i64 { return s.b; }
+
+fn t_params(): i64 {
+    assert_eq(t_value(), 42, "a by-value parameter");
+    assert_eq(t_above(), 42, "... of a fn above the struct");
+    assert_eq(t_below(), 42, "... called above its fn");
+    assert_eq(t_mid(), 144, "... between two integers");
+    assert_eq(t_far(), 11, "... behind the registers");
+    assert_eq(t_wr(), 9942, "the callee writes its copy");
+    assert_eq(t_seen(), 4243, "the copy is made where the argument stands");
+    assert_eq(t_pass(), 42, "handed on");
+    assert_eq(t_made(), 42, "a call's result");
+    assert_eq(t_capt(), 42, "a closure over the parameter");
+    assert_eq(t_inl(), 42, "an #inline fn's");
+    assert_eq(t_field(), 4275, "a field of the struct's type, and a *cstring one");
+    assert_eq(f(G) * 10 + G.sum(), 65, "a global");
+    return 0;
+}
+fn t_pointers(): i64 {
+    assert_eq(t_ptr(), 42, "&s into a *cstring");
+    assert_eq(t_ptr_name(), 42, "s into a *cstring, and handed on");
+    assert_eq(t_step(), 42, "p + 1 steps the struct");
+    return 0;
+}
+fn t_methods(): i64 {
+    assert_eq(t_self(), 46, "an untyped self");
+    assert_eq(t_self_typed(), 3, "self: cstring");
+    assert_eq(t_self_ptr(), 42, "self: *cstring");
+    assert_eq(t_method(), 103, "a method's parameter");
+    assert_eq(t_other(), 49, "another struct's method's");
+    return 0;
+}
+fn t_generics(): i64 {
+    assert_eq(t_gen(), 142, "a generic's argument");
+    assert_eq(t_gen_said(), 342, "... with its type written");
+    assert_eq(t_gen_beside(), 42, "a generic's own cstring parameter");
+    assert_eq(t_gen_box(), 43, "a Box<cstring>");
+    return 0;
+}
+fn t_json(): i64 {
+    var o: Out; o.q = mk(42); o.n = 7;
+    var sb = str_builder_new();
+    Out_to_json(&o, sb);
+    var t = str_builder_build(sb);
+    assert_streq(str_cstr(t), "{\"q\":{\"a\":1,\"b\":42,\"c\":3},\"n\":7}", "a derived struct's field, written");
+    var r: Out = Out_from_json_str(str_cstr(t));
+    assert_eq(f(r.q) * 10 + r.n, 427, "... and read");
+    return 0;
+}
+fn strings(): i64 {
+    var p = "12abc";
+    assert_eq(strlen(p), 5, "lib/string.cyr's strlen");
+    assert_eq(strchr(p, 97), 2, "... strchr");
+    assert_eq(streq(p, "12abc"), 1, "... streq");
+    assert_eq(atoi(p), 12, "... atoi");
+    return 0;
+}
+
+alloc_init();
+t_params();
+t_pointers();
+t_methods();
+t_generics();
+t_json();
+strings();
+var r = assert_summary();

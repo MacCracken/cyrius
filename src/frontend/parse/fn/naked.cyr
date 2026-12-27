@@ -1,0 +1,148 @@
+# PARSER — fn: what a `#naked` body cannot hold.
+# ================================================================
+# 6.8.5 (the user's D1, 2026-12-25) — A `#naked` FN HAS NO FRAME, SO ITS BODY NAMES NONE. The frame register is still
+# its caller's: a `var`, or a parameter read, written or addressed by its name, was a slot of the CALLER's frame, and
+# the caller computed a wrong value, silently (`var k = 7;` gave 72 for 42 on aarch64 and riscv64; x86_64 was right
+# only where the register picker had the caller's value in a register). Refused, beside `return`, `defer`, `secret var`
+# and a `dyn`. What the body may still hold: `asm`, globals, a local `const`, calls.
+#
+# Two halves. `_nk_body` reads the body's tokens before the parser does, for the `var`s and the parameters' names: one
+# report in a statement, at the name, and one for a generic however many instances it has. It is the walk a closure's
+# captures are found by (`_cl_prescan_body`, parse/expr/closure.cyr), which knows a read from a field, a label or a
+# closure's own name; `_nk_scan` makes it this one. `_nk_slot` is for a slot no name shows: the `switch` value, a range
+# loop's variable and end, the struct a call returns. `SFLC` (common/util.cyr) says when the body takes one.
+# cx has no `#naked`: the fn is an ordinary one there. CHANGELOG [6.8.5]
+var _nk_scan = 0;   # 1 = `_cl_prescan_body` walks a `#naked` body for `_nk_body`
+var _nk_quiet = 0;  # > 0: inside what is refused already (a `var`'s statement, a `return`, a `defer`, a `secret var`)
+var _nk_cl = 0;     # > 0: inside a closure, whose `var`s and `return`s are its own
+var _nk_said = 0;   # 1 = this statement has its report
+
+# Cursor on the body's first token (its `{` taken), the parameters registered: every refusal of a name in it. The cursor
+# is left where it was.
+fn _nk_body(S): i64 {
+    if (_cur_fn_naked == 0 || _gk_on == 1) { return 0; }   # `_gk_on`: the copy of a body read already
+    if (_fn_has_body(S) == 0) { return 0; }
+    var sv = GTI(S);
+    var mk = _cl_nshadow;
+    _nk_scan = 1;
+    _nk_quiet = 0;
+    _nk_cl = 0;
+    _nk_said = 0;
+    _cl_prescan_body(S, 1);
+    _nk_scan = 0;
+    _cl_nshadow = mk;
+    STI(S, sv);
+    return 0;
+}
+# The walk's own tokens for this body: 1 = the cursor is past what `t` began. `t0`: the walk's first token, an operand's
+# place (`_cl_at_lit`).
+fn _nk_tok(S, t, t0): i64 {
+    if (_nk_scan == 0) { return 0; }
+    if (t == 5) { _nk_said = 0; return 0; }   # a block's `{` and `}`: `_cl_prescan_nested`
+    if (t == 54) {   # `||`: a closure of no parameters, where an operand starts
+        if (GTI(S) != t0) { if (_cl_lit_pos(S, GTI(S)) == 0) { return 0; } }
+        STI(S, GTI(S) + 1);
+        _nk_closure(S);
+        return 1;
+    }
+    if (_nk_cl > 0) { return 0; }
+    if (t == 3) { _nk_var(S); return 1; }
+    if (t == 33) { _nk_over(S, 4); return 1; }
+    if (t == 106) { _nk_over(S, 1); return 1; }
+    if (t == 108) { _nk_over(S, 3); return 1; }
+    return 0;
+}
+# A closure's body, the cursor on it: a block, or an expression.
+fn _nk_closure(S): i64 {
+    _nk_cl = _nk_cl + 1;
+    if (PEEKT(S) == 13) { _cl_prescan_nested(S); }
+    else { _cl_prescan_body(S, 0); }
+    _nk_cl = _nk_cl - 1;
+    return 0;
+}
+# Cursor at a `var`: refused there, and its statement read for the name it takes.
+fn _nk_var(S): i64 {
+    if (_nk_due(S) == 1) {
+        ERR_MSG(S, "var is not allowed in a #naked fn (it has no frame: the slot would be its caller's)", 83);
+        _panic = 0;
+    }
+    _nk_quiet = _nk_quiet + 1;
+    if (_cl_at_mvar(S) == 1) { _cl_prescan_mvar(S); }
+    elif (TOKTYP(S, GTI(S) + 1) == 2) { _cl_prescan_var(S); }
+    else { STI(S, GTI(S) + 1); }
+    _nk_quiet = _nk_quiet - 1;
+    return 0;
+}
+# Cursor at a statement the parser refuses by its first word: read without a report. `k`: 4 a `return`, to its `;`; 1 a
+# `defer`, to its block's end; 3 a `secret var`.
+fn _nk_over(S, k): i64 {
+    STI(S, GTI(S) + 1);
+    _nk_quiet = _nk_quiet + 1;
+    if (k == 4) { _cl_prescan_body(S, 4); }
+    if (k == 1) { if (PEEKT(S) == 13) { _cl_prescan_nested(S); } }
+    if (k == 3) { if (PEEKT(S) == 3) { _nk_var(S); } }
+    _nk_quiet = _nk_quiet - 1;
+    return 0;
+}
+# A name the walk took for a read (cursor on it): refused when it is a parameter's.
+fn _nk_name(S, noff): i64 {
+    if (_cl_shadow_find(S, noff) >= 0) { return 0; }
+    if (FINDLOCAL(S, noff) < 0) { return 0; }
+    if (_nk_due(S) == 1) {
+        var tail = " by name (it has no frame: the asm reads it where the call put it)";
+        ERR_IDENT(S, "a #naked fn cannot use its parameter ", noff, tail, 0 - 1);
+        _panic = 0;
+    }
+    return 0;
+}
+# 1 = a report at the cursor's token is due: the statement has none, no other instance of the generic gave it, and the
+# panic latch is off (the caller puts it back off).
+fn _nk_due(S): i64 {
+    if (_nk_quiet > 0 || _nk_said == 1) { return 0; }
+    _nk_said = 1;
+    if (_panic == 1) { return 0; }
+    return _tn_once(S, GTI(S));
+}
+# 1 = a token of type `t` ends a statement, or opens a block: `;` `{` `}`, or the file's end.
+fn _nk_ends(t): i64 {
+    if (t == 5 || t == 13 || t == 14 || t == 12) { return 1; }
+    return 0;
+}
+# 1 = something is reported in the statement at token `k`: to its `;`, a closure's block in it included, or to its own
+# block. A warning marks its token as an error does (`ga[8]`, one past the end), and the slot is refused beside it all
+# the same: with no error printed the marks are warnings', and with one printed the build stops anyway.
+fn _nk_told(S, k): i64 {
+    if (_had_error == 0) { return 0; }
+    var d = 0;
+    while (k < GTCNT(S)) {
+        if (_tn_has(k) == 1) { return 1; }
+        var t = TOKTYP(S, k);
+        if (d == 0) { if (_nk_ends(t) == 1) {
+                if (t != 13 || k == 0) { return 0; }
+                var p = TOKTYP(S, k - 1);
+                if (p != 35 && p != 54) { return 0; }
+            } }
+        if (t == 13) { d = d + 1; }
+        if (t == 14) { d = d - 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+# `SFLC` gives out a slot while the statement at token `_nk_ti` - 1 is parsed: refused at that statement when it is a
+# `#naked` body's and has no report yet.
+fn _nk_slot(S): i64 {
+    if (_cur_fn_naked == 0 || _panic == 1 || _in_defer == 1) { return 0; }   # a `defer` is refused already
+    var ti = _nk_ti - 1;
+    var k = ti;
+    if (_gk_on == 1) {   # the check of a generic nothing calls parses a copy: the statement it stands for
+        k = k - _gk_c0;
+        if (k < 0 || k >= _gk_len(_gk_cb)) { return 0; }
+        k = _gk_at(_gk_cb, k);
+        while (k > 0 && _nk_ends(TOKTYP(S, k - 1)) == 0) { k = k - 1; }
+    }
+    if (_nk_told(S, k) == 1) { return 0; }
+    var msg = "this statement needs a stack slot, and a #naked fn has no frame (the slot would be its caller's)";
+    _bnd_errm_at(S, ti, msg, 96);
+    _panic = 0;
+    return 0;
+}

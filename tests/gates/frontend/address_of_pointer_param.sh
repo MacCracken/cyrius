@@ -18,11 +18,9 @@
 #   R2 the filing's size probe (pa*27 + pb*9 + pc*3 + la; 1 = `load64(&q)` read the pointee, 2 = the
 #      pointer) exits 80, every `&q` the slot (53 before: the `*P` parameter over 8 B alone read the
 #      pointee), on the same legs
-#   N  a `#naked` fn, compile only (it has no frame, so it is never run): its BY-VALUE `q: P` keeps the
-#      6.6.6 arm — `var a = &q;` builds byte-identical to `var a = q;` of an i64 parameter (the slot's
-#      content) — and its `q: *P` takes the slot — byte-identical to `var a = &q;` of an i64 parameter
-#      (before: identical to the content load). x86_64, aarch64 and PE; on cx `#naked` is inert (the
-#      by-value parameter is copied in, so only the `*P` half applies there)
+#   N  a `#naked` fn has no slot to give the address of (the user's D1 of 6.8.5, 2026-12-25; through 6.8.4 `&q` built, and was
+#      a place in the caller's frame): `z = &q;` of a `q: P`, a `q: *P` and a `q: i64` is refused by name, once, on x86_64,
+#      aarch64 and PE. On cx `#naked` is inert, and `&q` of a `q: *P` builds byte-identical to `&q` of an i64 parameter
 #   R3 6.7.16 — issues/archived/2026-10-18-dereference-of-address-of-compound-assignment-steps-one-byte.md row 1, the
 #      filed repro verbatim: `*(&pi) += 1` of a `pi: *i32` steps 4 bytes, as `q += 1` does (6.7.15's D21 A:
 #      `*(&p)` is p) — exit 44 (14 before: one byte) on x86_64, x86_64 CYRIUS_IR=3, aarch64 (qemu), cx (cxvm)
@@ -66,8 +64,8 @@
 #                                                    every leg; N the `*P` half on every leg; T 10 of 19
 #                                                    rows on every leg (the `*P` ones; the controls and
 #                                                    the inferred generic, whose T binds i64, green)
-#   M1  `_addr_is_slot_content` answers 0 (the arm gone) -> RED N the by-value half on x86_64, aarch64
-#                                                    and PE; R1, R2 and T green (no other `&q` reaches it)
+#   M1  `_addr_is_slot_content` answers 0 (the arm gone) -> was RED N the by-value half on x86_64, aarch64 and PE; since
+#                                                    6.8.5 no program that compiles reaches the arm
 #   M2  (2026-10-19) `_deref_store` without its `_amp_pw` line (the 6.7.16 fix reverted) -> RED 12: R3 (exit
 #                                                    14) on all 5 legs; T on all 7 legs, the 11 amp_cop_*
 #                                                    step rows (the `*u8` control green)
@@ -402,14 +400,15 @@ else
     else bad "R7a: exit $got, want 1 (2: y was not 255)"; fi
 fi
 
-echo "N. a #naked fn (compile only): by-value \`&q\` stays the slot's content, a *P parameter's \`&q\` is the slot"
-# nk_src <param type> <initialiser> <out>: one #naked fn, kept by `&nk`, its asm a bare return.
+echo "N. a #naked fn: \`&q\` is refused by name; on cx, where it has a frame, a *P parameter's \`&q\` is the slot"
+# nk_src <param type> <value> <out>: one #naked fn, kept by `&nk`, its asm a bare return.
 nk_src() {
     cat > "$3" <<EOF
 struct P { x; y; }
+var z = 0;
 #naked
 fn nk(q: $1): i64 {
-    var a = $2;
+    z = $2;
     #ifdef CYRIUS_ARCH_X86
     asm { 0xC3; }
     #endif
@@ -417,24 +416,26 @@ fn nk(q: $1): i64 {
     asm { 0xC0; 0x03; 0x5F; 0xD6; }
     #endif
 }
-var z = &nk;
+z = &nk;
 syscall(60, 0);
 EOF
 }
 nk_src P '&q' "$D/nk_bv.cyr"
 nk_src '*P' '&q' "$D/nk_ptr.cyr"
 nk_src i64 '&q' "$D/nk_addr.cyr"
-nk_src i64 q "$D/nk_load.cyr"
+NKW="error:<source>:5:10: a #naked fn cannot use its parameter 'q' by name (it has no frame: the asm reads it where the call put it)"
 for leg in x86 $OTHER; do
     nb=0
-    for v in bv ptr addr load; do
-        build_leg "$leg" "$D/nk_$v.cyr" "$D/nk_${v}_$leg" || { bad "N $leg: nk_$v did not build: $(grep -m1 'error' "$D/nk_${v}_$leg.err")"; nb=1; }
+    for v in bv ptr addr; do
+        if build_leg "$leg" "$D/nk_$v.cyr" "$D/nk_${v}_$leg"; then
+            [ "$leg" = cx ] || { bad "N $leg: nk_$v built, want \`&q\` refused"; nb=1; }
+        elif [ "$leg" = cx ]; then bad "N cx: nk_$v did not build: $(grep -m1 'error' "$D/nk_${v}_$leg.err")"; nb=1
+        elif [ "$(grep '^error' "$D/nk_${v}_$leg.err")" != "$NKW" ]; then
+            bad "N $leg: nk_$v: $(grep '^error' "$D/nk_${v}_$leg.err" | head -2 | tr '\n' ' ')"; nb=1
+        fi
     done
     [ "$nb" = 0 ] || continue
-    if [ "$leg" != cx ]; then
-        if cmp -s "$D/nk_bv_$leg" "$D/nk_load_$leg"; then ok "N $leg: by-value q: P — \`&q\` is the slot's content (= \`q\` of an i64)"
-        else bad "N $leg: by-value q: P — \`&q\` no longer builds as the slot's content (the 6.6.6 arm is gone)"; fi
-    fi
+    if [ "$leg" != cx ]; then ok "N $leg: \`&q\` of a P, a *P and an i64 parameter is refused by name"; continue; fi
     if cmp -s "$D/nk_ptr_$leg" "$D/nk_addr_$leg"; then ok "N $leg: q: *P — \`&q\` is the slot (= \`&q\` of an i64)"
     else bad "N $leg: q: *P — \`&q\` does not build as the slot's address"; fi
 done
@@ -459,4 +460,4 @@ done
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — \`&q\` of a \`q: *P\` parameter is its slot: the filed repro (R1) and size probe (R2) on x86_64 / IR / aarch64 / cx / PE, the #naked halves (N), \`*(&pi) += 1\` steps the element (R3), \`*(&GQ)\` of a narrow global reads its width (R4), \`*(&f)\` of a float is f (R5 / R5d) and of a captured bool / f64 in a closure (R5e), a signed narrow global after a statement reads signed (R6), a narrow parameter is narrowed (R7), and $N + $N2 rows (T / T2) on x86_64 / IR / DCE / aarch64 / cx / PE"
+echo "PASS: $G — \`&q\` of a \`q: *P\` parameter is its slot: the filed repro (R1) and size probe (R2) on x86_64 / IR / aarch64 / cx / PE, \`&q\` in a #naked fn refused (N), \`*(&pi) += 1\` steps the element (R3), \`*(&GQ)\` of a narrow global reads its width (R4), \`*(&f)\` of a float is f (R5 / R5d) and of a captured bool / f64 in a closure (R5e), a signed narrow global after a statement reads signed (R6), a narrow parameter is narrowed (R7), and $N + $N2 rows (T / T2) on x86_64 / IR / DCE / aarch64 / cx / PE"

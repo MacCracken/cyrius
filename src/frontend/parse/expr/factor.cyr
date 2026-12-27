@@ -160,7 +160,7 @@ fn _pf_ident(S): i64 {
                     # 6.6.5: a multi-word capture IS those words — its value is its
                     # address, the same convention an enclosing inline aggregate has in
                     # its own frame. A single-word capture is a value; load it.
-                    if (L64(&_cl_cap_w + cl_capi * 8) > 1) {
+                    if (L64(_cl_cap_w + cl_capi * 8) > 1) {
                         if (_cl_snap_arr(cl_esl) == 1) { ELOAD64(S); return 0; }   # 6.7.17: its first word
                         SPSC(S, 1);
                         _cl_slv_mark(S, cl_esl, cl_capi);   # 6.8.5

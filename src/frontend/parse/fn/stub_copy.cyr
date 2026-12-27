@@ -1128,6 +1128,27 @@ fn _gk_ncall(S, b, i): i64 {
     }
     return 0;
 }
+# 1 = the copy d from s to its end is an integer constant: numbers, `sizeof(..)`, their operators, parentheses (no boolean).
+# As the branch that stands for one of T's it made the whole `if` value a constant, which no instance is, and `take(if (n) {
+# x.a } else { sizeof(T) })` into a struct parameter was refused in a generic nothing calls. CHANGELOG [6.8.5]
+fn _gk_isk(S, d, s): i64 {
+    var e = _gk_len(d);
+    var n = 0;
+    while (s < e) {
+        var t = _gk_bt(d, s);
+        if (t == 1) { n = 1; }
+        elif (t == 2) {
+            if (_is_sizeof_word(S, load64(load64(d) + s * 24 + 8)) == 0) { return 0; }
+            while (s < e && _gk_bt(d, s) != 11) { s = s + 1; }
+            n = 1;
+        } elif (t != 10 && t != 11) {
+            if (_tal_binop(t) == 0 || t == 53 || t == 54) { return 0; }
+            if (t >= 17 && t <= 22) { return 0; }
+        }
+        s = s + 1;
+    }
+    return n;
+}
 # `if (c) { a } elif (d) { b } else { e }` as a value, its copy at entry n0 of b. Its branches have one type, so a branch
 # of T is written as the first that is not; the whole is T's where nothing says its type (`_gk_c2`), and stands where a
 # place does. With T's alone, its conditions are checked.
@@ -1138,7 +1159,7 @@ fn _gk_ifx(S, b, n0): i64 {
     var cs = 0 - 1;      # the first other branch
     var ce = 0;
     var cx = 0;          # ... its `}`
-    var ck = 0;          # ... 2 when it is one number: no struct, nothing to refuse
+    var ck = 0;          # ... 2 when it is a constant: no struct, nothing to refuse
     var s = 0;
     var i = _gk_i;
     var t = 15;
@@ -1155,7 +1176,8 @@ fn _gk_ifx(S, b, n0): i64 {
         if (k == 2) { any = 1; vec_push(v, s); }
         else {
             k = 1;
-            if (_gk_len(d) == s + 1) { if (_gk_bt(d, s) == 1 || _gk_bt(d, s) == 61) { k = 2; } }
+            if (_gk_len(d) == s + 1) { if (_gk_bt(d, s) == 61) { k = 2; } }
+            if (_gk_isk(S, d, s) == 1) { k = 2; }
             if (k > ck) { cs = s; ce = _gk_len(d); cx = _gk_i; ck = k; }
             if (_gk_t(S, _gk_i) == 5 && _gk_t(S, _gk_i + 1) == 14) { _gk_tok(S, d, _gk_i); _gk_i = _gk_i + 1; }   # ... `{ 1; }` too
         }
@@ -1174,7 +1196,7 @@ fn _gk_ifx(S, b, n0): i64 {
         if (t < vec_len(v)) {
             if (cs < 0) { _gk_num(b, 0, i); }
             else {   # its `}` too, where a value cut short is refused
-                if (ck == 2 && _gk_bt(d, cs) == 1) { _gk_put(b, 2, _gk_nm(S, 0), cx); } else { _gk_app(b, d, cs, ce); }
+                if (ck == 2 && _gk_bt(d, cs) != 61) { _gk_put(b, 2, _gk_nm(S, 0), cx); } else { _gk_app(b, d, cs, ce); }
                 _gk_put(b, 14, 0, cx);
                 s = s + 1;
             }

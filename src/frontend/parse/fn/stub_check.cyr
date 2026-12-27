@@ -4,8 +4,8 @@
 # ⛔ 6.8.1 (the user's D4, 2026-12-22: "an uncalled generic's body reports every type error a plain fn's would") — 6.8.0
 # read such a body for its syntax alone, so `fn g<T>(p: *P3): T { var l: P3 = GL; l += GL; return *p; }` compiled, and
 # the error showed at the first call that built. The copy holds what is the same for every T, so an error in it is one in
-# every instance. It is parsed at a struct no program names (`$W`, 24 bytes); an error is kept only when the i64, f64
-# and one-word struct (`$V`) parses report it at the same token too, so a rule about T itself (a by-value struct array,
+# every instance. It is parsed at a struct no program names (`$W`, 24 bytes); an error is kept only when the i64, f64,
+# one-word struct (`$V`) and i32 parses report it at the same token too, so a rule about T itself (a by-value struct array,
 # a scalar's `*T`) refuses nothing. The image is built by now: the code, fixups, strings and globals the parse adds are
 # taken back. CHANGELOG [6.8.1]
 var _gk_w = 0;       # the sids of `$W` (0: not made yet) and `$X`, a second type parameter's ...
@@ -296,12 +296,13 @@ fn _gk_check(S, r): i64 {
     _gk_ran = 1;
     var v = _gk_rs;
     var w = 0;
-    while (w < 3) {
-        if (vec_len(v) == 0) { w = 3; }
+    while (w < 4) {
+        if (vec_len(v) == 0) { w = 4; }
         else {
             var c = 0 - 8;
             if (w == 1) { c = 0 - 9; }
             if (w == 2) { c = _gk_v; }
+            if (w == 3) { c = 0 - 4; }   # 6.8.5: a `Two<T>` is over 8 bytes at each of those, and 8 at an i32
             if (_gk_parse(S, fi, b, c, c) == 1) { v = _gk_both(v, _gk_rs); }
             w = w + 1;
         }
@@ -510,7 +511,7 @@ fn _gk_run(S): i64 {
     var n = vec_len(_unp_v);
     var r = 0;
     while (r < n) {
-        if (_unp_due(r / 5) == 1) {
+        if (_unp_due(S, r / 5) == 1) {
             _gk_bm = _bnd_memo_n;
             _gk_check(S, r);   # first: the read below writes over a number where a name is due (`_err_unname`)
             var ck = _gk_rs;

@@ -137,6 +137,39 @@ fn nf_mixed_held(x): i64 {
     return a + b * 3 + a * b + c * 1000;
 }
 
+# 6.8.5: a `#naked` body calls a generic fn like any other. The generic's body was written in place of the call, as in a fn
+# with a frame, and the build stopped at a `return` of the generic's: "return is not allowed in a #naked fn". The `asm`
+# saves what a call changes (the return address on aarch64 and riscv64) and keeps the stack pointer a multiple of 16.
+# CHANGELOG [6.8.5]
+var nf_got = 0;
+fn nf_id<T>(x: T): T { return x; }
+#naked
+fn nf_calls(): i64 {
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xFD; 0x7B; 0xBF; 0xA9; }                 # stp x29, x30, [sp, #-16]!
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x13; 0x01; 0x01; 0xFF; 0x23; 0x30; 0x11; 0x00; }   # addi sp, sp, -16; sd ra, 0(sp)
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0x50; }                                   # push rax
+    #endif
+    nf_got = nf_id<i32>(40) + nf_id(2);
+    #ifdef CYRIUS_TARGET_CX
+    return 0;
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0xFD; 0x7B; 0xC1; 0xA8; 0xC0; 0x03; 0x5F; 0xD6; }   # ldp x29, x30, [sp], #16; ret
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x83; 0x30; 0x01; 0x00; 0x13; 0x01; 0x01; 0x01; 0x67; 0x80; 0x00; 0x00; }   # ld ra, 0(sp); addi sp, sp, 16; ret
+    #endif
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0x58; 0xC3; }                             # pop rax; ret
+    #endif
+}
+fn nf_calls_p(x, z): i64 { nf_calls(); return x * 10 + z; }
+
 test_group("a #naked fn stores nothing in its caller's frame");
 assert_eq(nf_struct_p(4, 2), 42, "a returned struct: the caller's parameters");
 assert_eq(nf_struct_held(4) % 1000, 77, "a returned struct: the caller's caller's locals");
@@ -146,5 +179,7 @@ assert_eq(nf_vec4_p(4, 2), 42, "an f64v4 parameter: the caller's parameters");
 assert_eq(nf_vec4_held(4) % 1000, 77, "an f64v4 parameter: the caller's caller's locals");
 assert_eq(nf_mixed_p(4, 2), 42, "two f64v2 parameters past an integer: the caller's parameters");
 assert_eq(nf_mixed_held(4) % 1000, 77, "two f64v2 parameters past an integer: the caller's caller's locals");
+assert_eq(nf_calls_p(4, 2), 42, "a call of a generic fn in the body: the caller's parameters");
+assert_eq(nf_got, 42, "a call of a generic fn in the body: at i32 and at i64");
 
 var r = assert_summary();

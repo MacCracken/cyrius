@@ -347,7 +347,18 @@ did not compile. A parameter still takes `Str`, `cstring`, `Result`, `Option` an
 by name, without their `include`. A program's own `struct Result` / `Option` / `Tagged` is a plain
 struct, passed by value as any other (6.7.14: as a parameter it was read as the stdlib's one-word
 handle, so the caller pushed its first field and the callee faulted), and so is a struct named like a vector
-type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
+type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A program's own `struct cstring`
+(or union, or enum) is its type in a parameter too (6.8.5; through 6.8.4 `s: cstring` was the string there, and a struct
+over 8 bytes crashed). What the name is in a file of `lib/`, the stdlib's or a dependency's, that file shows. It is the
+program's struct where the file declares it, writes a literal of it or an `impl` for it, names a field of it in `offsetof`,
+or reads a field or calls a method on a value of it: a variable, a parameter, a field (`w.q.b`), a call's result (`mk().b`,
+`r.b` with `var r = mk();`, `f<cstring>(x).b`), an enum's payload. Else it is the built-in string, in the whole file, where
+the file takes one by value (`strlen(s: cstring)`, a payload `V(cstring)` that something makes or matches), stores a string
+literal in one (`var s: cstring = "..";`, `r.s = "..";`, `R { ".." }`), or returns a literal, a load or an untyped name as
+one; so the library is what it was beside such a program. A file that derives `Serialize` or `Debug` with such a field means
+the string too, unless it declares the type, whatever else it shows. A file that shows neither,
+one that only says `sizeof(cstring)` or `fn mk(): cstring { return other(); }`, reads the struct. A variable, field, parameter
+or fn *named* `cstring` shows nothing. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
 (6.7.3), a vector type, `Result`, `Option`, `Tagged`, `cstring`, a pointer `*T` (6.6.17), a
 multi-value `(T1, T2)` / `(T1, T2, T3)` (see [Multi-Return](#multi-return)), `dyn Tr` (6.7.8) or
 a generic fn's first or second type parameter — `fn f(): u8`, `: u64` and an enum are
@@ -1781,7 +1792,7 @@ does too wherever its instance binds T to a struct: `b.p.y`, `b.p.y = 3` and `b.
 the chain stopped at `b.p`: `expected ';', got '.'`). A `.name` past a field that is no struct — `w.n.b` with `n` an
 i64, an `f64`, a narrow integer or a `bool` — is refused once, at the name, *field 'n' is not a struct: it has no field
 'b'*, a read, a store and a compound store alike (6.7.16; a read was *expected ';', got '.'*, a store added *undefined
-variable 'b'*); past a field whose type its own declaration refused (`p: Later`, `Later` declared below), that
+variable 'b'*), and a call there, `w.n.m()`, *.. it has no method 'm'* (6.8.5); past a field whose type its own declaration refused (`p: Later`, `Later` declared below), that
 declaration's error is the one.
 
 ```
@@ -5665,6 +5676,9 @@ after its use`). A `Vec<Str>` field is not supported. Since 6.7.10 (through 6.7.
   written (`42` gives `"42"`, `{"k":"a\"b"}` gives those 12 bytes; through 6.7.18 an object's or an
   array's escapes were decoded too). A quoted `"null"` is the four-byte string `null` in both
   decoders, never NULL. A decoded `\u0000` ends the C string there.
+  Beside a program's own `struct cstring` (declared above the field, or an enum of the name on either side) such a field is
+  that type's, here and in `#derive(Debug)`: `{"q":{"a":1,"b":42}}` (6.8.5; through 6.8.4 the writer read the struct's first
+  word as an address and crashed). In a library's file it stays the string, unless that file declares the type.
 - **`Str`** decodes every escape the same way in both decoders, into a fresh `Str` whose length
   counts a decoded U+0000. Through 6.7.9 the scanner decoded only `\n` `\t` `\r` and kept the letter
   of every other escape (`"\u0001\b"` read `u0001b`), and the pairs form stored bayan's value
@@ -7279,9 +7293,30 @@ A struct over 8 bytes is its address, a smaller one its value, a float its bits,
 of 32 bytes takes two `xmm` / `v` registers. A struct result over 16 bytes has a hidden pointer, the address the `asm`
 writes it to; on Windows a vector result has one too.
 
-Refused by name in such a body: `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments,
-and under the bounds-checked mode a checked subscript. ⚠ A `var` or a parameter read by its name is not refused, and
-there is no frame for it: it is a slot of the caller's. cx takes no `#naked`: the fn is an ordinary one there.
+The body may also use globals, a local `const`, `if` and `while`, calls, and a closure with names of its own. What needs a
+frame is refused, on every target that has `#naked`, because the frame there is the caller's:
+
+```
+#naked
+fn nk(x): i64 {
+    var k = 7;                       # refused: var is not allowed in a #naked fn (it has no frame: the slot would be its caller's)
+    g = x;                           # refused: a #naked fn cannot use its parameter 'x' by name (..)
+    switch (g) { case 1: g = 2; }    # refused: this statement needs a stack slot, and a #naked fn has no frame (..)
+    asm { 0xC3; }
+}
+```
+
+- a `var` of any kind (a number, a struct, an array, a vector, `stack var`, the one of a `for (var ..)`);
+- a parameter by its name: read, written, or its address (`&x`, `x.a`, `*x`, `x[1]`, in a closure too). The `asm` reads it
+  where the call put it (the table above; `param_load` is taken there, and does not load a parameter);
+- a statement that takes a slot of its own: `switch`, `match`, `for i in ..`, `fncallN`, `x?`, an operator on a `u128`, a
+  call that takes a vector or returns a struct over 8 bytes, and a field read of any struct a call returns (`mk(1).a`);
+- `return`, `defer`, `secret var`, a `dyn` type, a named call that reorders its arguments, and under the bounds-checked
+  mode a checked subscript.
+
+Each is said once for a generic, at the template's line. Through 6.8.4 the first three compiled without a word, and the
+caller computed a wrong value: 72 for 42 (aarch64, riscv64; on x86_64 only where the caller's value was not in a
+register). cx takes no `#naked`: the fn is an ordinary one there, and may hold all of these.
 
 On a generic it holds for every instance, whether the call is above the fn or below it (6.8.4). Through 6.8.3 only the
 template's own body was `#naked`: an instance had a frame, and the `ret` in its `asm` left with it open (SIGSEGV on
@@ -10646,7 +10681,8 @@ to lane 0's word, with no diagnostic). A `u128` comparison
 (`{ b == c }`) is an integer, as everywhere. The result is a `bool` when every
 branch is boolean (6.7.3): `var b: bool = if (c) { x > 0 } else { false };`. ⚠ An untyped variable
 holding a float is an integer (ADR-002), so `if (c) { u } else { 2.5 }` with `var u = 1.5;` is a
-mix — declare it `: f64`. And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
+mix — declare it `: f64`. In a generic a branch of a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is
+an f64's (6.8.5, [Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
 `var t = 1.5;` does); write `var t: f64 = ..`.
 
 It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
@@ -11060,7 +11096,43 @@ a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose 
 0)` with `fn gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`, and a dereference (`*p`,
 `*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
 of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
-were right). Pinned by `tests/gates/frontend/generic_base_float_mix_warn.sh`.
+were right). An untyped name bound to one value of `T` is one too, whatever gives it: a method's result, a carrier's
+field, a dereference, an `if` value (`var e = o.mv(x); e + 1.5`; 6.8.5, it warned at the definition). Pinned by
+`tests/gates/frontend/generic_base_float_mix_warn.sh`.
+
+**A generic is not refused for an i64 that nothing calls it at** (6.8.5, the user's D1 of 2026-12-25). What a body means at
+some other type alone is no error of the generic. It waits on the base, and is printed, once and at its place in the body,
+when something uses the generic at an i64: the uses are those of the float mix above, a call from a fn nothing calls too.
+
+```
+fn g<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }   # an f64's
+fn idv<U>(x: U): U { return x; }
+fn a<T>(r: *T): i64 { return idv(*r).a; }                         # a struct's with a field `a`
+
+g(2.5, 1);    # 2.5
+g(2, 1);      # error, at the 1.5 above: if expression branches differ in type: an f64 here, an integer before it
+```
+
+What waits is a refusal of a value that comes from `T`:
+
+- an `if` value with a branch of `T` beside an f64, an f32 or a small struct, and one whose struct is over 8 bytes at an
+  i64 alone (`Two<T>` with two `T` fields is 8 at an i32);
+- a field, a method or a store on the result of a generic call or method (`idv(*r).a`, `idp(r).a = 5;`, `o.mv(x).m()`),
+  on a value in parentheses (`(*(h + 1)).a` with `h: *T`), and on a `T` field of such a result (`idv(t).u.a` with
+  `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`);
+- a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
+  (`take(x * 2.0)`).
+
+What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
+{ 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name
+beside any of these. Through 6.8.4 each of them was refused there, though every call was at the type that takes it. Pinned
+by `tests/gates/frontend/generic_judged_where_used.sh`.
+
+**An object gives away a generic only where it has an i64 instance** (6.8.5). An `object;` and a `shared;` build export a
+generic by its plain name, and that is its i64 instance: C calls `idv(7)`. A generic that has none is not exported: one an
+error waits on, as above, one that uses `T` as a struct, one whose bound i64 misses, and one that calls such a generic with
+its `T`. A caller in another object gets the linker's *undefined reference*, and `dlsym` finds nothing. The object's symbol
+table lists it as `g<T>`. Through 6.8.4 the last three were exported, and answered 0 or a value computed with it.
 
 **A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
 value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`

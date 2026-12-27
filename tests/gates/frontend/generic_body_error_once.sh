@@ -107,6 +107,7 @@
 #   MD2 (2026-10-18) `_CHECK_ARITY` keyed on the cursor, not `_ar_site` -> RED A1 (2 lines: the tail arm's cursor)
 #   MD3 (2026-10-18) `_CHECK_ARITY`'s identity without what it names -> RED A4 (Q.m's line swallowed)
 #   The warning bite's compiler (CYCC) -> RED A1, A1b, A2, DW1-DW19
+# mutant: repeat_not_counted src/frontend/parse/expr/postfix.cyr _pf_err "        _err_n = _err_n + 1;\n        _panic = 1;\n" => "" -> "DW20"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -427,6 +428,9 @@ erows DW17 "$D/DW17.cyr" 1 "a number into a value-form vector local (3 before)" 
 wbody DW18 'struct Big { a; b; c; }
 fn mkb(): Big { var r: Big; r.a = 1; return r; }' 'var a, b = mkb(); return a;'
 erows DW18 "$D/DW18.cyr" 1 "a destructure of a struct return (3 before)" "cannot destructure 'mkb' - it returns struct 'Big', which is not in registers"
+# 6.8.5: the value it declares is a refused one in each parse (`v.b` was "no struct type in scope for 'v'" at the second type).
+wbody DW20 '' 'var n = 5; var v = (n + 1).a; return v.b;'
+erows DW20 "$D/DW20.cyr" 1 "a field after parentheses, and a use of what it declares (2 before)" "a field is read only from a struct value - the value in these parentheses is not a struct"
 mkdir -p "$D/vis"
 printf 'private\nvar pg = 5;\nvar pg2 = 6;\n' > "$D/vis/privmod.cyr"
 printf 'include "privmod.cyr"\nstruct P { a; b; }\nstruct Q { c; d; e; }\nfn g<T>(x: T): i64 {\n    var a = pg;\n    var b = pg2;\n    return a + b;\n}\nfn run(): i64 { var u = P { 1, 2 }; var w = Q { 1, 2, 3 }; return g(1) + g(u) + g(w); }\nsyscall(60, run());\n' > "$D/vis/main.cyr"

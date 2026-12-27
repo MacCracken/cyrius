@@ -381,9 +381,12 @@ fn PARSE_IF(S): i64 {
 # 4 a small struct), [8] its sid, [16] every branch boolean, [24] any f64 / f32 TYPED (not only
 # flagged), [32] the common float-builtin flag (-1 unset), [40] the common pointer scale (-1 unset),
 # [48] the widest SEXW, [56] the expression's first token, [64] every branch a pointer (6.7.11), [72] a branch refused
-# as a value over 8 bytes (6.7.16, `_ie_big`).
+# as a value over 8 bytes (6.7.16, `_ie_big`), [80] the branches at the three other kinds of T in a generic's base (6.8.5,
+# `_ie_merge_t`), [152] 1 = they differ at an i64, or one is an if value whose branches do, [160] 1 = class and sid are those
+# of a branch with an error held in it: the next one's take their place.
 fn PARSE_IF_EXPR(S): i64 {
-    var st = alloc(80);
+    var st = alloc(168);
+    _wzero(st + 80, 88);
     S64(st, 0);
     S64(st + 8, 0);
     S64(st + 16, 1);
@@ -710,13 +713,163 @@ fn _ie_merge(S, st, bti, cl, sid, fl): i64 {
     if (typed == 1) { S64(st + 24, 1); }
     if (L64(st + 32) == 0 - 1) { S64(st + 32, fbk); } elif (L64(st + 32) != fbk) { S64(st + 32, 0); }
     var c0 = L64(st);
-    if (c0 == 0) {
+    var s0 = L64(st + 8);
+    var mix = 1;
+    # 6.8.5: at an i64 a branch with an error held in it has no kind, as one with an error of its own (`_ie_branch`).
+    var hk = 0;
+    if (_gth_base(S) >= 0) { hk = _gth_in(bti, GTI(S)); }
+    if (c0 == 0 || L64(st + 160) == 1) {
         S64(st, cl);
         S64(st + 8, sid);
-        return 0;
+        S64(st + 160, hk);
+        mix = 0;
+    } elif (hk == 1) { mix = 0; }
+    elif (c0 == cl) { if (cl != 4 || s0 == sid) { mix = 0; } }
+    var w = 0;
+    if (_gth_base(S) >= 0) { if (L64(st + 152) != 2) {   # 6.8.5: a generic's base nothing uses
+            if (mix == 1) { S64(st + 152, 1); }
+            if (hk == 1) { if (_ie_last(S, _ie_unparen(S, bti, GTI(S))) == 1) { S64(st + 152, 1); } }
+            if (_ie_merge_t(S, st, bti, cl, sid) == 1) {
+                S64(st + 152, 2);
+                if (mix == 0) {
+                    c0 = _ie_was(st, 8);
+                    s0 = _ie_was(st, 16);
+                    if (c0 + cl == 2) {   # two integers at an i64: what they are where T ended
+                        c0 = _ie_flt(0 - _ie_was(st, 0));
+                        cl = _ie_flt(_ie_wk);
+                    }
+                    if (_ie_wk == 0 || c0 + cl == 2) { _gth_out(S, L64(st + 56), GTI(S)); }   # only an i64 was left: what is wrong there
+                    else { mix = 1; }
+                }
+            } elif (mix == 1) { w = _gth_open(S); }
+            _ie_ends(st);
+        } }
+    if (mix == 0) { return 0; }
+    var en = _err_n;
+    var tn = _tsc_n;
+    if (_ie_mix_err(S, bti, c0, s0, cl, sid) == 1) { if (ufv == 1) { _ie_ufv_note(); } }
+    if (_gth_close(S, w) == 1) { _err_n = en; _tsc_n = tn; }   # the value has a kind (`_ie_kinds`): what is around it is judged
+    return 0;
+}
+# ⛔ 6.8.5 (the user's D1, 2026-12-25) — IN A GENERIC'S BASE A BRANCH OF T HAS NO KIND YET. `{ x } else { 1.5 }` with `x: T` is one
+# kind at an f64 and was refused where the generic is written. The base's own reading, T an i64, holds its mix on the base
+# (`_gth_open`). Beside it the branches are merged as they are at the three other kinds of T, an f64, an f32 and a struct:
+# three words each from st + 80, the kind so far (0 none yet, `_IE_NONE` two that differ), its class and its struct. 1 = this
+# branch leaves no kind of T: the mix is the generic's own error, said at once. Its words are the base's own when the branch
+# differs at an i64 too, else those of the first kind of T that ended here (`_ie_was`). CHANGELOG [6.8.5]
+var _ie_kb = 0 - 1;   # the last if value in such a base: its tokens and the kinds it left
+var _ie_ke = 0;
+var _ie_kk = 0;       # (three words)
+var _ie_wk = 0;       # the kind of the branch at the first kind of T that ends at it (`_ie_was`'s), 0 none
+var _IE_FLT = 5;    # an f64 or an f32, which of them T says
+var _IE_STR = 6;    # a struct, which one T says
+var _IE_ANY = 7;    # what an operator of T's struct returns
+var _IE_NONE = 9;
+fn _ie_merge_t(S, st, bti, cl, sid): i64 {
+    var e = GTI(S);
+    var t = 0;
+    if (cl == 1) { t = _gth_val(S, bti, e); } else { t = _gth_dep(S, bti, e); }
+    var a = _ie_unparen(S, bti, e);
+    if (t == 1) { if (_ie_last(S, a) == 1) { t = 2; } }   # an if value itself: the kinds it left
+    var alive = 0;
+    _ie_wk = 0;
+    var i = 0;
+    while (i < 3) {
+        var p = st + 80 + i * 24;
+        var k = cl;
+        if (t == 1) { k = _ie_tkind(S, bti, e, cl, i); }
+        if (t == 2) { k = load64(_ie_kk + i * 8); }
+        if (L64(p) != _IE_NONE) {
+            var m = _ie_join(L64(p), L64(p + 16), k, sid);
+            if (m != _IE_NONE) {
+                if (L64(p) == 0 || m == k) { S64(p + 8, cl); S64(p + 16, sid); }
+                S64(p, m);
+                alive = 1;
+            } elif (L64(p) == 0) { S64(p, _IE_NONE); }
+            else {   # it ends here
+                S64(p, 0 - L64(p));
+                if (_ie_wk == 0) { _ie_wk = k; }
+            }
+        }
+        i = i + 1;
     }
-    if (c0 == cl) { if (cl != 4 || L64(st + 8) == sid) { return 0; } }
-    if (_ie_mix_err(S, bti, c0, L64(st + 8), cl, sid) == 1) { if (ufv == 1) { _ie_ufv_note(); } }
+    if (alive == 1 || L64(st + 152) == 0) { return 0; }
+    return 1;
+}
+# 1 = the branch, unparenthesised to [a, `_ie_pe`), is the last if value.
+fn _ie_last(S, a): i64 {
+    if (a == _ie_kb && _ie_pe == _ie_ke) { return 1; }
+    return 0;
+}
+# The kind at T's kind `i` (0 an f64, 1 an f32, 2 a struct) of a branch [a, e) whose value T decides, of class cl at an i64.
+fn _ie_tkind(S, a, e, cl, i): i64 {
+    a = _ie_unparen(S, a, e);
+    if (i == 2) {
+        if (a + 1 == _ie_pe) { return _IE_ANY; }   # a name: `var q = *p;` is the struct's word
+        if (cl == 4 || TOKTYP(S, a) == 8 || _ini_chain(S, a, _ie_pe) == 1) { return _IE_STR; }
+        if (cl == 1 || _gth_left(S, a, _ie_pe) == 1) { return _IE_ANY; }
+        return _IE_FLT;
+    }
+    if (cl == 4) { return _IE_STR; }
+    if (cl != 1) { return _IE_FLT; }
+    if (i == 1) { return 3; }
+    if (TOKTYP(S, a) == 8) { return 1; }   # `*p` of a `*f64` is a word
+    return 2;
+}
+# The one kind that `a` (its struct as) and `b` (bs) can be, or `_IE_NONE`.
+fn _ie_join(a, as, b, bs): i64 {
+    if (a == _IE_NONE || b == _IE_NONE) { return _IE_NONE; }
+    if (a == 0 || a == _IE_ANY) { return b; }
+    if (b == _IE_ANY) { return a; }
+    if (a == b) { if (a != 4 || as == bs) { return a; } }
+    if (a == _IE_FLT) { if (b == 2 || b == 3) { return b; } }
+    if (b == _IE_FLT) { if (a == 2 || a == 3) { return a; } }
+    if (a == _IE_STR) { if (b == 4) { return b; } }
+    if (b == _IE_STR) { if (a == 4) { return a; } }
+    return _IE_NONE;
+}
+# Word `w` of the first kind of T that ended at this branch.
+fn _ie_was(st, w): i64 {
+    var i = 0;
+    while (i < 2 && L64(st + 80 + i * 24) >= 0) { i = i + 1; }
+    return L64(st + 80 + i * 24 + w);
+}
+# The class a kind is named by: an f64, an f32, else an integer.
+fn _ie_flt(k): i64 {
+    if (k == 2 || k == 3) { return k; }
+    return 1;
+}
+# The kinds of T that end at this branch are ended.
+fn _ie_ends(st): i64 {
+    var i = 0;
+    while (i < 3) {
+        if (L64(st + 80 + i * 24) < 0) { S64(st + 80 + i * 24, _IE_NONE); }
+        i = i + 1;
+    }
+    return 0;
+}
+# The end of an if value in such a base: its kinds, for the one it is a branch of. A held mix leaves the kind T has to give.
+fn _ie_kinds(S, st): i64 {
+    var i = 0;
+    if (_ie_kk == 0) { _ie_kk = alloc(24); }
+    while (i < 3) { store64(_ie_kk + i * 8, L64(st + 80 + i * 24)); i = i + 1; }
+    _ie_kb = L64(st + 56);
+    _ie_ke = GTI(S);
+    if (L64(st + 152) != 1) { return 0; }
+    i = 0;
+    while (i < 3) {
+        var p = st + 80 + i * 24;
+        var k = L64(p);
+        if (k != 0 && k != _IE_NONE) {
+            S64(st, L64(p + 8));
+            S64(st + 8, L64(p + 16));
+            S64(st + 16, 0);
+            S64(st + 24, 1);
+            S64(st + 64, 0);
+            return 0;
+        }
+        i = i + 1;
+    }
     return 0;
 }
 fn _ie_ufv_note(): i64 {
@@ -762,7 +915,10 @@ fn _ie_mix_err(S, ti, c0, s0, cl, sid): i64 {
 # A branch refused as a value over 8 bytes (`_ie_big_err`), noted for the join (`_ie_decl_mark`).
 fn _ie_big(S, st, bti, sid): i64 {
     S64(st + 72, 1);
-    return _ie_big_err(S, bti, sid);
+    var w = 0;
+    if (sid > 0) { if (_gth_dep(S, bti, GTI(S)) == 1) { w = _gth_open(S); } }   # 6.8.5: a `Two<T>`, 16 bytes at i64 and 8 at i32
+    _ie_big_err(S, bti, sid);
+    return _gth_close(S, w);
 }
 # ⛔ 6.7.16 — A DECLARATION WHOSE IF-EXPRESSION WAS REFUSED IS NOT A SECOND ERROR AT ITS USE. A branch over 8 bytes is
 # refused (`_ie_big_err`) and the variable it initialises is left untyped, so `var g = if (c) { B2 } else { B2 };` then
@@ -811,6 +967,7 @@ fn _ie_big_err(S, ti, sid): i64 {
 # branch. The B2 stamp goes on LAST, and only when every branch was boolean.
 fn _ie_finish(S, st): i64 {
     if (L64(st + 72) == 1) { _ie_decl_mark(S, L64(st + 56)); }
+    if (L64(st + 80) != 0) { _ie_kinds(S, st); }
     _flags_reflect_rax = 0;
     _last_push_cp = 0 - 1;
     _last_emovca_cp = 0 - 1;
