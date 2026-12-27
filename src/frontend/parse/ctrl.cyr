@@ -782,10 +782,7 @@ fn _ie_merge_t(S, st, bti, cl, sid): i64 {
         if (L64(p) != _IE_NONE) {
             var m = _ie_join(L64(p), L64(p + 16), k, sid);
             if (m != _IE_NONE) {
-                var n = 0;   # the words: an integer at an i64 is none where T is known by another branch
-                if (L64(p) == 0 || L64(p + 8) == 1) { n = 1; }
-                if (m == k) { if (cl != 1) { n = 1; } }
-                if (n == 1) { S64(p + 8, cl); S64(p + 16, sid); }
+                if (L64(p) == 0 || m == k) { S64(p + 8, cl); S64(p + 16, sid); }
                 S64(p, m);
                 alive = 1;
             } elif (L64(p) == 0) { S64(p, _IE_NONE); }
