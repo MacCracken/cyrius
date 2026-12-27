@@ -33,7 +33,7 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 
 | Document | State | Read whole | Known gaps |
 |---|---|---|---|
-| [`README.md`](../README.md) | ✅ Fresh | 6.7.9 | Its figures are measured again at every release. The ceilings in *Caps + heap* are 6.7.21's. |
+| [`README.md`](../README.md) | ✅ Fresh | 6.8.5 | Its sizes are rounded on purpose, so a release changes none of it. |
 | [`guides/cyrius-guide.md`](guides/cyrius-guide.md) | ✅ Fresh | 6.7.9 | Each release checks the sections it changes, and `guide_examples_compile.sh` compiles the examples. It has no table of contents, and it still carries notes about toolchains before 6.7. |
 | [`guides/tutorial.md`](guides/tutorial.md) | ✅ Fresh | 6.7.9 | — |
 | [`guides/faq.md`](guides/faq.md) | ✅ Fresh | 6.7.9 | — |

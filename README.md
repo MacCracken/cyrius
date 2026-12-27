@@ -1,225 +1,157 @@
 # Cyrius
 
-**Sovereign, self-hosting systems language. Assembly up.**
- 
-A self-hosting compiler toolchain that bootstraps from a 29 KB binary with zero external dependencies. No Rust, no LLVM, no Python, no libc. Writes the [AGNOS](https://github.com/MacCracken/agnos) kernel, its own package manager, its own build tool, and bootable UEFI applications.
+**A sovereign, self-hosting systems language. Assembly up.**
 
-A ~2.98 MB compiler (`cycc`, x86_64 Linux) that reproduces itself byte-identically on x86_64, aarch64 and riscv64 Linux, macOS (arm64 and Intel Mach-O) and Windows (PE32+) — checked on real hardware at every release — and also emits UEFI applications, bare-metal kernels and cyrius-x bytecode (run by `cxvm`). Position-independent code (`--pie`), `.gnu.hash` dynamic linking, **W^X** userland ELF by default (separate `R E` / `RW ` `PT_LOAD` segments; `CYRIUS_WX=0` restores the single `RWE` segment), and a TS/TSX → JS emitter (`cycc --emit-js`). Packed SIMD — f32 / f64 / integer 128-bit and **256-bit AVX2** (elementwise, FMA, horizontal dot) with CPUID runtime dispatch — on every backend: x86 (SSE + AVX2), aarch64 NEON, Windows PE, and lane by lane on riscv64 and cx bytecode. Sovereign native TLS 1.3 — client + server, sigil-backed X.509 chain verification, no OpenSSL — is the **default** TLS backend (`-D CYRIUS_TLS_LIBSSL` opts back to the libssl bridge). `Result` / `Option` / `Either` are **value-form** — a payload variant returns `(tag, payload)` in a register pair, so construction allocates **zero bytes**. 118 stdlib modules with **0 git dependencies**: twelve sibling libraries are folded into `lib/` byte-identical from their tags (see *Standard Library* below). Sizes and counts are in *Metrics* below; the live figures are in [docs/development/state.md](docs/development/state.md).
+Cyrius is a compiled language for kernels, tools and services. Its programs carry no runtime: the smallest is about
+4.5 KB on Linux.
+
+It builds itself from a 29 KB seed, a small assembler kept in the repository. No C compiler, no LLVM, no Rust, no Python
+and no libc take part. The compiler reproduces itself byte for byte on Linux, macOS and Windows, checked on real machines
+before every release. The kernel of its own operating system, [AGNOS](https://github.com/MacCracken/agnos), is written in
+it, and so are Cyrius's build tool, linker and language server.
+
+[Install](#install) · [A look at the language](#a-look-at-the-language) · [Tools](#tools) · [Library](#library) ·
+[Platforms](#platforms) · [How it is built](#how-it-is-built) · [Documentation](#documentation)
 
 ## Install
+
+Linux (x86_64, aarch64, riscv64) and macOS (Apple silicon, Intel):
 
 ```sh
 curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | sh
 ```
 
-Or bootstrap from source, in a clone (Linux x86_64):
+It installs into `~/.cyrius` and adds that to your PATH. Open a new terminal afterwards.
 
-```sh
-sh bootstrap/bootstrap.sh          # the 29 KB seed assembles cybs (+ the closure check)
-sh scripts/seed-derive-cycc.sh     # seed → cybs → cycc, byte-identical to the committed build/cycc
+On Windows, unpack the archive from the [releases](https://github.com/MacCracken/cyrius/releases) and, in the folder it
+makes, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1 -Stage .
 ```
 
-## Quick Start
-
-```sh
-# Compile and run
-cyrius run hello.cyr
-
-# Create a project
-cyrius init myproject
-cd myproject
-cyrius build src/main.cyr build/myproject
-
-# Port a Rust project
-cyrius port /path/to/rust-project
-
-# Project sweep (format, lint, doc, test, bench)
-cyrius audit
-```
-
-## Language
+Then write `hello.cyr`:
 
 ```cyrius
-include "lib/alloc.cyr"
+include "lib/string.cyr"
 
-struct Point { x; y; }
+fn main() {
+    println("Hello from Cyrius");
+    return 0;
+}
+```
+
+```sh
+cyrius run hello.cyr
+```
+
+The compiler also notes how many library functions the program did not use. That is not an error.
+
+To start a project with a manifest, a test and a benchmark:
+
+```sh
+cyrius init myproject
+cd myproject
+cyrius build
+./build/myproject
+```
+
+The [tutorial](docs/guides/tutorial.md) goes on from there.
+
+Releases come often, and one can ask for changes in your code. So a project names the version it is built with, in
+`cyrius.cyml`, and the `cyrius` command uses that one. `cyriusly install <version>` adds a version and
+`cyriusly use <version>` switches. What each release changes is in the
+[migration notes](docs/development/ecosystem-migration.md).
+
+## A look at the language
+
+```cyrius
+include "lib/string.cyr"
+include "lib/result.cyr"
+
+struct Rect { w; h; }                     # two 64-bit integers
 
 trait Shape {
-    fn area(self): i64;                               # required
-    fn twice(self): i64 { return self.area() * 2; }   # a default
+    fn area(self): i64;                   # required
+    fn twice(self): i64 {                 # a default
+        return self.area() * 2;
+    }
 }
 
-impl Shape for Point {
-    fn area(self): i64 { return self.x * self.y; }
+impl Shape for Rect {
+    fn area(self): i64 { return self.w * self.h; }
 }
 
-enum Dir { North; East; South; West; }
+enum Step: union { Grow(i64); Reset(); }  # Grow carries a number
 
-const STEP = 2;                                       # a compile-time constant
-
-fn grow(p: *Point, by = STEP) {                       # a default argument
-    p.x += by;
-    p.y += by;
+fn apply(r: *Rect, s: Step) {
+    match s {
+        Grow(by) => { r.w += by; r.h += by; }
+        Reset() => { r.w = 1; r.h = 1; }
+    }
 }
 
-fn order(a, b): (i64, i64) {                          # two return values
-    if (a < b) { return (a, b); }
-    return (b, a);
+fn split(total, parts = 2) {              # parts is 2 unless you say
+    if (parts == 0) { return Err(1); }    # an error is a value
+    return Ok(total / parts);
 }
 
-fn main(): i64 {
-    alloc_init();
-    var p = Point { 3, 2 };
-    grow(&p);                                         # { 5, 4 }
-    grow(&p, by: 1);                                  # named argument: { 6, 5 }
-    var lo, hi = order(p.x, p.y);                     # lo = 5, hi = 6
-    var d = Dir.East;
-    var wide: bool = hi > lo;
-    return if (wide && d == Dir.East) { p.twice() - lo } else { 0 };   # 60 - 5 = 55
+fn share(r: Rect, parts) {
+    var each = split(r.twice(), parts: parts)?;  # an Err returns here
+    return Ok(each);
 }
 
-var r = main();
-syscall(60, r);
+fn main() {
+    var r = Rect { 3, 2 };
+    defer { println("done"); }            # runs on every way out
+    apply(&r, Grow(2));                   # r is now { 5, 4 }
+    println_int(r.area());                # 20
+
+    var tag, each = share(r, 8);          # a Result: a tag and a value
+    if (is_ok(tag)) { println_int(each); }  # 5
+    return 0;
+}
 ```
 
-The language reference is [docs/guides/cyrius-guide.md](docs/guides/cyrius-guide.md); [docs/guides/tutorial.md](docs/guides/tutorial.md) walks through it.
+It prints `20`, `5` and `done`.
 
-### Features
+- **Data.** Structs with narrow fields and inline arrays, tuples, slices (a pointer and a length), generics, enums whose
+  variants carry data without an allocation, `f32` and `f64`, and SIMD vectors that work on every target.
+- **Dispatch.** A trait's method is found when the program is compiled. Write `dyn` where the type is known only at run
+  time, and the compiler builds and checks the table.
+- **Control flow.** `match`, `if` as a value, `for … in`, `loop`, closures, several return values, default and named
+  arguments, and `defer` on every way out. `async` and `await` are there when you build with `CYRIUS_ASYNC=1`.
+- **Errors.** `Result` and `Option` come back in two registers, and `?` hands an error to the caller. There is no `try`
+  or `catch`, by design.
+- **Before the program runs.** `const fn`, `#assert`, `sizeof`, `offsetof`, conditional compilation, and
+  `#derive(Serialize)`, `#derive(Debug)` and `#derive(accessors)`.
+- **The machine.** Inline assembly, typed pointers, raw system calls, and operators that say what an overflow does:
+  `+%` wraps, `+|` saturates, `+?` stops the program.
 
-- Structs, enums (`Enum.VARIANT` namespacing), match, for-in, closures, function pointers, `async` / `await`
-- Sum types and `match` (`Result` / `Option` / `Either` are value-form), `?` to propagate a `Result`'s error; no try / catch by design
-- Generics — `fn f<T>`, `struct Box<T>`, inferred or explicit type arguments
-- Traits (6.7.0): `trait` declarations with required and default methods, checked `impl Trait for T`, inherent `impl T`, trait-qualified names when two traits collide; trait bounds on generics, `fn f<T: Show + Eq>` (6.7.1). Dispatch is static
-- Checked trait objects (6.7.8): `o: dyn Show` is a two-word {data, vtable} value whose vtable the compiler builds and verifies from the impl; `o.show()` is an indirect call
-- `const` and `const fn` (6.7.2): a const context — a `const`'s value, an array size, `#assert`, a `case` label, an enum value — takes any constant expression, and a `const fn` called there runs at compile time (elsewhere it is an ordinary call)
-- `bool` / `true` / `false` / `!` (6.7.3), with checked writes into a bool
-- If-expressions (6.7.4): `var v = if (c) { a } elif (d) { b } else { e };`
-- `loop { … }` and `do { … } while (c);` (6.7.5); compound assignment on every lvalue — fields, `*p`, slices — including `>>>=`
-- Tuples (6.7.7): `(i64, f64)` is a type, `t.0` / `t.1` its elements; `var t: (i64, i64) = f();` keeps every value of a multi-value call
-- Default and named arguments (6.7.7): `fn f(a, b = 2, c = 3)`, called `f(1, c: 9)`
-- Packed narrow struct fields (6.7.10): `u8` / `u16` / `u32` / `f32` fields take their own width (an ABI change)
-- String literals joined by `+` at compile time (6.7.19): `"abc" + "def"` is one literal
-- `offsetof(T, f)` (6.7.21), and an `f32` argument binds a generic's `T = f32` (6.7.21)
-- Inline array fields (6.7.22): `struct Frame { id: i32; hdr: u8[16]; pos: f64[3]; }` holds the arrays in the struct, and `f.hdr[3]` subscripts them
-- Enums that carry their data inline (6.7.23): `enum Shape: union { Dot(Pt); Len(i64); Nil(); }` is a struct value, nothing allocated, and `match` binds the payload: `Dot(p) => { return p.x * p.y; }`
-- `f32` as a full type (6.7.23): a float literal beside an `f32` is an `f32`, `fn half(x: f32): f32`, `const K: f32 = 0.25;`, and an exact widening into an `f64`
-- `mod NAME;` prefixes a file's functions, globals and constants (globals and constants since 6.7.23); the file itself reads its own names short
-- Integer-vector bitwise, shift and byte-lookup operations (6.7.22): `iv_and` / `iv_or` / `iv_xor`, `iv_shl` / `iv_shr`, `iv_tbl8`, on every target
-- An opt-in bounds-checked mode (6.7.8): `--bounds` / `CYRIUS_BOUNDS=1` / `[build] bounds` / `#bounds` checks typed-array and slice subscripts (and a `*T` subscript for a negative index), and `@unsafe { }` opts a block out; `p[i]` subscripts a typed pointer and `*p` reads and writes at the element's width
-- 20+ f64 builtins (add/sub/mul/div + sin/cos/exp/ln/log2/exp2/sqrt/abs/floor/ceil/round/trunc + atan)
-- Phase O1–O6 optimizer: FNV-1a fn lookup, strength reduction, flag-result reuse, push/pop cancel, combine-shuttle elim, IR const-fold, DCE, DSE, linear-scan regalloc (default-on), NOP-harvest codebuf compaction
-- Explicit overflow operators: `+%`/`-%`/`*%` (wrap), `+|`/`-|`/`*|` (saturate), `+?`/`-?`/`*?` (checked-panic)
-- `>>>` arithmetic (sign-preserving) right-shift (v6.4.46; `>>` stays logical — reverse of JS/Java)
-- `#derive(Serialize)` for JSON serialization, with `array`, `names`, `validate`, `matrix`, `serde_floats` and `writer` options (6.7.23), `#derive(Debug)` for Rust's `{:?}` text (6.7.23), `#derive(accessors)` for field getters/setters
-- `#ref "file.cyml"` directive for CYML config loading
-- `#must_use`, `#deprecated("msg")` (on a `var` / `const` too, 6.7.20), `@unsafe` attributes
-- `#else` / `#elif` / `#ifndef` / `#ifplat` preprocessor
-- File-scoped visibility (v6.5.0): a bare `private` flips a file to private-by-default, `public fn` / `public var` re-exposes; a file with no declaration stays fully public
-- `#@incdir <dir>` (v6.5.7) — file-relative `include` resolution, carried in-band on line 1
-- Native multi-return: `return (a, b)`, `var x, y = f();` to bind, `x, y = f();` to re-assign (6.7.7)
-- Switch case blocks: `case N: { ... }` with scoped variables
-- Defer on all exit paths (per-defer runtime flags, unreached defers skipped)
-- Str/cstr auto-coercion, compile-time string interning, `#assert`, `secret var`
-- Expression-position comparisons: `var r = (a == b)` works everywhere
-- Inline small functions (token replay), relaxed fn ordering
-- Include-once semantics, inline assembly (`asm { }`)
+Good to know before you start:
 
-### Metrics
+- A value is a 64-bit integer unless you declare something else.
+- You manage memory; there is no garbage collector. `alloc` is fast and never frees a single block, an arena frees all
+  its blocks at once, and the free-list allocator frees them one by one.
+- A slice is always checked against its length. Fixed arrays are checked when you build with `--bounds`.
+- `>>` fills with zeros. The shift that keeps the sign is `>>>`.
+- The license is GPL-3.0-only. It covers the compiler, the tools and the standard library.
 
-Measured at 6.8.4's close, 2026-12-25: the compilers and tools as the release's tree builds them, the counts from the tree. Every figure here moves; [docs/development/state.md](docs/development/state.md) carries the live ones.
+The [language guide](docs/guides/cyrius-guide.md) is the reference.
 
-| Metric | Value |
-|--------|-------|
-| Compiler (`cycc`) | **2,981,520 B** (~2.98 MB; `.text` 2,843,744 B) x86_64 at 6.8.4 |
-| Cross compilers | `cycc_aarch64` 2,854,824 B, `cycc_win` 3,589,120 B (the PE32+ compiler), `cycc_cx` 2,508,144 B; `cycc-native-aarch64` 3,608,312 B (aarch64-native, built by `cyrius pulsar`, verified on pi), `cycc_riscv64` 2,807,504 B (in the release since 6.8.2) — at 6.8.4 |
-| Seed binary (`asm`) | **29,024 B** (committed binary root of trust; re-derivable from `archive/seed/` via `bootstrap/verify.sh`) |
-| Bootstrap compiler (`cybs`) | **23,551 B** (assembled by the seed; compiles all of `src/main.cyr`) |
-| LSP server (`cyrius-lsp`) | **220,616 B** (definition / documentSymbol / references / semanticTokens / hover / diagnostics) |
-| Linker (`cyrld`) | **113,968 B** |
-| External dependencies | **0** at the compiler level, **0** git deps at the stdlib level (every sibling library is folded) |
-| Tests | **1,018** .tcyr (**658** in `tests/tcyr/crossos/`, the cross-host bucket; the release gate runs the whole corpus on real ecb / ach / cass / pi / rv) + **32** .fcyr fuzz + **27** .bcyr bench (`benches/`) + 1 .scyr soak + 1 .smcyr smoke — every reader is recursive; the corpus lives in topical subfolders |
-| Gates (`scripts/check.sh`) | **783** registered shell gates — **779** under `tests/gates/<bucket>/*.sh` (9 buckets: codegen, concurrency, diagnostics, frontend, ir-opt, memory, platform, stdlib, toolchain) plus 4 `scripts/` gates (the QEMU kernel boot, sign-efi and agnos cross-build `*-gate.sh` and `differential-smoke.sh`), registered in `scripts/check.sh` or by path in `programs/checks/*.cyr` — plus the check driver's built-in rows. The 6.8.4 release gate ran it GREEN: 782 of 782 and the driver's 128 rows, 0 failed, 0 SKIPs. ⚠ Re-derive before quoting: `sh scripts/check.sh --registry \| wc -l` and `find tests/gates -name '*.sh' \| wc -l` |
-| Architectures | x86_64 + aarch64 (cross + native), riscv64 Linux (cross since 6.8.2, native since 6.8.4), Windows PE (cross + the native PE32+ compiler), macOS Mach-O (arm64 + x86), UEFI Application emit, bare-metal kernel images (x86_64, aarch64 and, since 6.8.4, riscv64), cyrius-x bytecode (SIMD lowered to per-lane loops). What each has: [platform status](docs/platform-status.md) |
-| Stdlib modules | **118** `lib/*.cyr` (plus the `lib/unicode/` tables; twelve folded sibling libraries among them — see *Standard Library* and [docs/stdlib-modules.md](docs/stdlib-modules.md)) |
-| Public API surface | **6,996** public fns (`docs/api-surface.snapshot`, regenerated by `cyrius_api_surface`) |
-| Cross-host CI | aarch64 Linux (Pi 4) + Apple Silicon macOS (ecb) + Intel macOS x86_64 Mach-O (ach) + Windows 11 PE (cass) + riscv64 Linux (Orange Pi RV2, from 6.8.1), all SSH-wired; the release gate self-hosts on each |
-| Heap layout | **114** mapped regions (the `heapmap` gate's own count — shared layout 112, cx layout 112; run `sh tests/gates/memory/heapmap.sh`, never a raw `grep` over the map, which also matches `FREED` entries), at fixed offsets from the map in `src/main.cyr` (str_data at 0x21A000); the code buffer is off-heap and growable, the var / fn / fixup tables relocate off-heap as they grow, and the binary output buffer is a 1 GiB off-heap region. A program's `alloc()` (`lib/alloc.cyr`) is an anonymous-mmap **chunk** bump allocator on Linux (no `brk`, so glibc's arena cannot collide with the fdlopen / libssl bridge); `alloc_init()` is idempotent |
+## Tools
 
-### Toolchain size comparison
+One command, `cyrius`, drives everything. `cyrius --help` lists every verb, and `cyrius <verb> --help` its flags.
 
-The core Cyrius toolchain totals **20,005,488 B (~20.0 MB)**, measured at 6.8.4 as the installer stages it, across the compiler, five cross-compilers (aarch64 / Windows PE / native-aarch64 / riscv64 / cx bytecode), linker, LSP, formatter, linter, doc tool, init scaffolder (which is also the port utility), and `cyrius` CLI dispatcher. The whole installed `bin/` directory is larger — **23,300,973 B** (~23.3 MB, symlinks dereferenced) — mostly the two `cyrsign*` Authenticode helpers (1,224,752 B and 1,220,416 B). Re-measure rather than re-stamp: `wc -c` over the slot's `bin/`.
+| To | Use |
+|---|---|
+| Build and run | `build`, `run`, `check`, `clean` |
+| Test | `test`, `bench`, `fuzz`, `coverage`, `doctest`, `soak` |
+| Check quality | `fmt`, `lint`, `doc`, `vet`; `audit` goes over a whole project: format, lint, doc comments, tests and benchmarks |
+| Manage a project | `init`, `port` (from a Rust or Python project), `deps`, `update`, `distlib`, `publish` |
+| Edit | the language server, `cyrius-lsp`, comes with the Linux and macOS installs; the [editor guide](docs/guides/editor-integration.md) covers VS Code, Neovim, Claude Code and any other editor that speaks LSP |
 
-For order-of-magnitude context (approximate, per typical Linux distribution package sizes):
-
-| Toolchain | Approximate size | Notes |
-|-----------|------------------|-------|
-| **Cyrius** (core toolchain) | **~20.0 MB** | Compiler + linker + LSP + fmt + lint + doc + 5 cross-compilers + init + CLI |
-| TCC (Tiny C Compiler, self-hosting) | ~500 KB | C compiler binary only; no LSP / linker / fmt |
-| `gcc` | ~150-200 MB | Compiler + dependencies; libc not included |
-| `rustc` | ~150 MB (binary) | + ~850 MB stdlib metadata |
-| `clang` + LLVM | ~1-2 GB | |
-| `go` (gc compiler) | ~80-100 MB | Includes stdlib |
-| `zig` | ~60-150 MB | Version-dependent |
-
-Per-binary sizes for the Cyrius single-pipeline compile path:
-
-| Stage | Binary | Size |
-|-------|--------|------|
-| 1. Root of trust (source) | `bootstrap/asm` | 29 KB |
-| 2. Bootstrap compiler | `cybs` | ~24 KB |
-| 3. Full compiler | `cycc` | ~2.98 MB |
-| 4. Linker | `cyrld` | 110 KB |
-
-### Language surface
-
-Source of truth: `TOKNAME_BUILTIN` + `IS_KEYWORD_TOK` in `src/common/util.cyr`. Don't re-derive these counts by grepping the lexer; two keyword paths and >8-char u64-compare names make a regex sweep under-count. `IS_KEYWORD_TOK` takes its builtin half from `TOKNAME_BUILTIN` but lists the keywords and two builtins by hand, so the two halves can drift; a fourth source, the identifier-spelled intrinsics, is refused where a name is declared (`src/frontend/parse/builtin.cyr`, 6.6.20) — the table below is derived from all of them (re-derived at 6.7.22), not carried. `offsetof(T, f)` (6.7.21) is contextual: a builtin only where no value of that name is in scope.
-
-| Category | Reserved-token count | Examples |
-|----------|----------------------|----------|
-| Keywords (control flow, declarations, modules, visibility, types) | **30** | `if` `elif` `else` `while` `do` `for` `in` `switch` `case` `default` `match` `break` `continue` `return` `fn` `var` `const` `struct` `enum` `trait` `impl` `dyn` `mod` `use` `asm` `pub`/`public` `private` `shared` `object` `stack` |
-| Boolean literals | **2** | `true` `false` |
-| Memory + bit + return ops | **14** | `load8/16/32/64` `store8/16/32/64` `bitget` `bitset` `bitclr` `ret2` `rethi` `u128` |
-| Other builtins | **6** | `syscall` `union` `defer` `secret` `async` `await` |
-| f64 / f32 / 128-bit SIMD math intrinsics | **56** | `f64_*` (24) `f64v_*` (10) `f32_from/to` (2) `f32v_*` (5) `iv_*` (10) `f32v8_*` (5) |
-| 256-bit AVX2 f64 vector intrinsics | **9** | `f64v256_add/sub/mul/div/abs/sqrt/dot/fmadd/scale` |
-| Builtins `IS_KEYWORD_TOK` lists BY HAND (not in `TOKNAME_BUILTIN`) | **2** | `f64_sqrt` (token 136) `callptr` (137) |
-| Identifier-spelled intrinsics — reserved names, not tokens | (11) | `sizeof` `mulh64` `fncall0` … `fncall8`: lowered by name at the call, so declaring one is refused |
-| Contextual words — not reserved | — | `loop` (a keyword only as `loop {` at a statement's start), `kernel` (only as the top-level `kernel;`) |
-| Preprocessor directives (`#`-prefix) | — (not lexer tokens) | `#assert` `#regalloc` `#derive` `#pe_import` `#ref` `#@incdir` `#bounds` `#define` `#ifdef` (+ `#else` / `#elif` / `#ifndef` / `#ifplat`) |
-
-**119 total** lexer-reserved tokens (32 keyword tokens + 85 in `TOKNAME_BUILTIN` + 2 hand-listed builtins; the sets are disjoint — zero overlap), plus the 11 identifier-spelled intrinsics refused as names. C23 has 59 keywords for comparison. The math intrinsics (66 across both vector widths, `f64_sqrt` included) are exposed as keywords because they emit specific instruction sequences and dispatch per-backend (x86 SSE/AVX2, aarch64 NEON, riscv64 and cx bytecode per-lane loops); in C those would be `__builtin_*` or library calls.
-
-### Caps + heap
-
-Re-derived at 6.7.21 from the heap map in `src/main.cyr` (the authority): identifier pool / `tok_names` **8 MB** at `S + 0xEC00000`, input_buf **24 MB**, preprocess_out **24 MB**, str_data **2 MB**, token arrays **4,194,304** entries, distlib per-module 1 MB, binary output **1 GiB** off-heap on all platforms, the compiler's own `alloc()` off-heap on all platforms.
-
-**Growable tables.** These relocate off-heap and grow on demand instead of being fixed caps: **fn tables** (grow + rehash from 2,048; **131,072** ceiling), **fixup table** (64M-entry ceiling; the cx driver keeps a fixed table), **codebuf** (an 8 MiB off-heap base growing in +8 MiB steps, 64 MiB ceiling; the cx bytecode backend keeps its own fixed 4 MiB buffer), and the var table (1,048,576 ceiling).
-
-## Build Tool (cyrius)
-
-```
-Build & run:             build [--aarch64|--riscv64|--win|--agnos|--target=<v>] [--no-deps] [--pie] [--dce] [--bounds] [--features <list>]
-                               [-D NAME]... [--print-config] [<src> [<out>]]  (default: [build] entry / output)
-                         ([--strict] / [build] strict: cycc --strict, one public fn defined in two files is an
-                          error naming both; by default a warning, the last definition wins — 6.7.19)
-                         run [--aarch64|--riscv64|--target=cx] [--bounds] <src.cyr> [args...], check, clean
-Test:                    test [--bounds] [file.tcyr|dir]... (a dir is walked recursively; none: the whole suite),
-                         bench, fuzz, doctest, smoke, soak [N],
-                         coverage [--full] [--min <pct>] [--programs <glob>] [--per-entry] [--exec[=<glob>]]
-Code quality & API:      fmt, lint, doc, vet, deny, audit [--internal[=platform-check]], api-surface, header
-Project & dependencies:  init, port, update, package, publish, install
-                         deps [--verify|--lock|--relock|--no-lock|--dry-run|--locked|--local[=a,b]]
-                           — resolve [deps] from cyrius.cyml into lib/ + cyrius.lock (auto-runs on build)
-                         lib sync [--dry-run] [--full] — vendor declared [deps].stdlib from pin
-                         distlib [--all|--check] [--modular] [profile] — bundle src/ into dist/
-Toolchain:               self, pulsar, capacity, which, version [--project], hooks install
-                         lsp — build/install cyrius-lsp (the installer and `cyriusly setup` already ship it)
-                         sign-efi <pe> <key.der> <cert.der> <out> — Authenticode-sign a PE for UEFI Secure Boot
-Interactive:             repl
-Help:                    help [manifest] — `cyrius --help` lists every command, `cyrius <command> --help` its flags
-```
-
-Dependencies declared in `cyrius.cyml` are auto-resolved on `build`/`run`/`test`:
+A project's manifest is `cyrius.cyml`. A dependency is a git tag, and `cyrius.lock` pins its commit:
 
 ```toml
 [deps.mylib]
@@ -228,145 +160,91 @@ tag = "1.2.0"
 modules = ["dist/mylib.cyr"]
 ```
 
-Git comes first: every machine builds the TAG, its commit pinned in `cyrius.lock`. A `path` beside
-`git` / `tag` is a development override, used only in local mode (`--local`, `CYRIUS_LOCAL=1`), and
-`--locked` / `CYRIUS_LOCKED=1` checks `lib/` and the lock against the tags without writing anything.
-A module is vendored as `lib/<basename>` when its file name starts with the dependency's name
-(`dist/mylib.cyr` → `lib/mylib.cyr`), otherwise as `lib/<depname>_<basename>`.
-Includes are auto-prepended — source files only need project-specific includes.
-`cyrius help manifest` lists every `cyrius.cyml` key and what reads it.
+`cyrius build` resolves it into `lib/`. `cyrius help manifest` lists every key.
 
-## Standard Library (118 modules + 0 git deps)
+## Library
 
-**118 `lib/*.cyr` modules** (first-party + vendored sibling distfiles
-folded byte-identical, sandhi-pattern) with **0 git deps** — no
-`[deps.*]` resolution is needed for any of it. Coverage spans core data
-structures, types (Option / Result), concurrency (thread / atomic / async),
-networking (sovereign native TLS 1.3, HTTP/2, WebSockets), crypto, Unicode
-(UAX #15 normalization), regex, GPU, and OS interop.
+The standard library comes with the toolchain, and none of it is downloaded: strings and collections, allocators, files,
+threads and channels, async, TLS 1.2 and 1.3 with no OpenSSL, HTTP and WebSockets, Unicode, regular expressions, time,
+cryptographic primitives and SIMD. The [module index](docs/stdlib-modules.md) says what is there, and the
+[reference](docs/stdlib-reference.md) how to call it.
 
-The twelve folded sibling libraries, at the versions `lib/` carries
-(each file's `# Version:` header): sakshi 2.7.3 (tracing) · patra 1.17.7
-(storage) · sigil 3.16.2 (security / crypto) · vani 1.3.4 (audio) ·
-yukti 2.5.3 (hardware) · sankoch 2.10.5 (compression) · sandhi 1.14.13
-(HTTP/2, JSON-RPC, TLS policy) · niyama 1.2.4 (regex) · mabda 4.5.6
-(GPU / compute) · bayan 1.11.9 (data formats + big-int) and its second
-file, bayan-pdf 1.11.9 (PDF) · ganita 1.5.3 (linear algebra + advanced
-math) · yantra 1.3.5 (UI / E2E testing).
-Each is opt-in with an explicit `include "lib/<name>.cyr"`;
-[docs/ecosystem.md](docs/ecosystem.md) records the tag each was folded from
-(`fold_table_matches_vendored` checks both against the headers).
+Twelve larger libraries are part of it. Bring one in with `include "lib/<name>.cyr"`:
 
-See **[docs/stdlib-modules.md](docs/stdlib-modules.md)** for the full
-categorized module index + fold-in lineage, and
-**[docs/stdlib-reference.md](docs/stdlib-reference.md)** for the per-function
-API reference.
+| Library | For | Library | For |
+|---|---|---|---|
+| `sakshi` | tracing and logs | `sankoch` | gzip, zstd, LZ4, Brotli, bzip2, xz |
+| `patra` | a SQL database in one file | `sandhi` | HTTP/2 and JSON-RPC, client and server |
+| `sigil` | signatures, X.509, encryption | `niyama` | regular expressions, five engines |
+| `bayan` | JSON, TOML, YAML, CSV, big integers, PDF | `mabda` | GPU |
+| `ganita` | linear algebra | `vani` | audio |
+| `yukti` | finding the hardware in a machine | `yantra` | UI testing |
 
-## Compiler Architecture
+Each has a repository of its own; [this table](docs/ecosystem.md#folded-in-distlibs-sandhi-pattern) has their versions.
 
-```
-src/
-  main.cyr              Entry point (orchestration, passes)
-  main_aarch64.cyr      aarch64 cross-compiler entry
-  main_aarch64_native.cyr   Native aarch64 (Pi) entry
-  main_aarch64_macho.cyr    macOS aarch64 Mach-O entry
-  main_x86_macho.cyr    macOS x86_64 Mach-O entry (Intel Mac)
-  main_win.cyr          Windows PE entry
-  main_riscv64.cyr      riscv64 Linux entry, cross and native
-  main_cx.cyr           cyrius-x bytecode entry
-  version_str.cyr       Auto-generated version string
+## Platforms
 
-  frontend/
-    lex/                lex.cyr (the lexer) + pp/ (the preprocessor, by seam: directive predicates, include, #derive / Serialize / accessors, #define and macros, the passes, PREPROCESS with #@incdir and #bounds) + attr.cyr (the `#` attribute words)
-    parse/              parse.cyr (the entry: the pending attribute flags, then every piece in order) + its own body by seam (pair_scan / pair_check — pair-returning calls, state, vis, switch, builtin, assign / deref_store / assign_copy, stmt — the statement dispatch, prog — the program walk) + its split: decl/ (by seam: arrays, fields, struct and tuple literals, globals, copies, vectors, receives, PARSE_VAR, handles), expr/ (by seam: closures, callees and syscall routes, value stamps, u128 and tuples, postfix fields, subscripts, derefs, the factor, intrinsics, the term and operators, PEXPR and compares), fn/ (by seam: the definition and the top-level scans, the call path, the return / tail path, traits, generics, the const-fn evaluator, ...), types/ (by seam: type names, tuples, dyn and its calls, pointers and their annotations, slices and sizeof, the struct table, enums, struct definitions, name lookup), ctrl, cov
-    ts/                 TypeScript frontend (lex + parse + JS emit; .ts/.tsx → JS via `cycc --emit-js`)
+| The compiler runs on, and rebuilds itself on | Format |
+|---|---|
+| Linux x86_64, aarch64, riscv64 | ELF |
+| macOS on Apple silicon and Intel | Mach-O |
+| Windows x86_64 | PE32+ |
 
-  backend/x86/          x86_64 emission (emit/jump/fixup/decode) + float.cyr = SSE/AVX scalar-f64 + ALL SIMD emitters
-  backend/aarch64/      aarch64 emission + NEON SIMD emitters (same emit/jump/fixup structure)
-  backend/riscv64/      riscv64 emission (emit/jump/fixup) + system call routing (syscalls) + the scalar floats (float) and the vectors, lane by lane (vector)
-  backend/pe/           Windows PE/COFF container emission
-  backend/macho/        macOS Mach-O container emission (arm64 + x86_64)
-  backend/cx/           cyrius-x bytecode emission (scalar VM; SIMD lowers to per-lane loops)
-  backend/js/           TS/TSX → JS emitter (`cycc --emit-js`)
-  backend/common/       Shared across backends: runtime, token tables, target answers, foreign-emitter stand-ins, syscall rows, dead-code pass
+From x86_64 Linux, `cyrius build --aarch64`, `--riscv64` or `--win` builds for another machine. The compiler also writes
+UEFI applications, bare-metal kernels for x86_64, aarch64 and riscv64, programs for AGNOS, a portable bytecode that
+`cxvm` runs, and JavaScript from TypeScript. What works where is in [platform status](docs/platform-status.md).
 
-  common/
-    util.cyr            State accessors, error functions, the reserved-word tables
-    ir.cyr              IR + control-flow graph (LASE, const-fold, DCE, DSE, regalloc, NOP-harvest)
-    heap_regions.cyr    Heap-region bases + caps, one copy for the native drivers (the map is in main.cyr)
-    syscall_xlat.cyr    x86_64 -> aarch64 syscall-number table (generated by programs/gen_syscall_xlat.cyr)
-    syscall_xlat_riscv64.cyr  the riscv64 syscall names and numbers (generated by programs/gen_syscall_xlat.cyr)
-```
-
-### Bootstrap Chain
+## How it is built
 
 ```
-bootstrap/asm (29,024 B committed binary -- root of trust)
-  -> cybs (23,551 B bootstrap compiler, assembled from bootstrap/cybs.cyr)
-    -> cycc (modular compiler + IR, 2,981,520 B at 6.8.4)
-      -> cycc_aarch64, cycc_win, cycc-native-aarch64, cycc_cx, cycc_riscv64 (cross-compilers)
+bootstrap/asm    29 KB   the seed: a small assembler, kept as a binary
+  → cybs         24 KB   the bootstrap compiler, assembled by the seed
+    → cycc       3 MB    the full compiler, which then compiles itself
 ```
 
-> **Trust root, precisely:** `bootstrap/asm` is the *committed binary* root,
-> backed by two distinct checks. (1) `bootstrap/verify.sh` re-derives
-> `bootstrap/asm` from the archived **Rust seed** (`archive/seed/`) and checks
-> byte-identity — the independent leg that makes the asm binary itself
-> trustworthy; it needs rustc/cargo, so it runs **offline**, not in CI.
-> (2) Given that asm binary, `scripts/seed-derive-cycc.sh` proves `build/cycc`
-> descends from it with no intermediate rung: asm assembles `cybs`, `cybs`
-> reproduces asm (closure) and compiles `src/main.cyr` → gen1, gen1 → gen2 ==
-> `build/cycc` (self-host fixpoint, gen2 == gen3). So `cycc` is
-> machine-derivable from the seed in two hops — the **closure** leg is
-> validated in CI (`trust-root-attest`) and by every release gate, the
-> **asm-from-Rust-source** leg offline by `verify.sh`; full trusting-trust
-> resistance needs both. See [SECURITY.md](SECURITY.md).
-
-## Editor Integration
-
-`cyrius-lsp` ships in-tree (`cyrius lsp` to build/install). The Claude
-Code wiring lives in the sibling repo
-[`MacCracken/cyrius-plugins`](https://github.com/MacCracken/cyrius-plugins) —
-install once and every Cyrius project on the machine picks up the LSP:
+On x86_64 Linux one script goes the whole way:
 
 ```sh
-/plugin marketplace add MacCracken/cyrius-plugins
-/plugin install cyrius-lsp@cyrius-plugins
+git clone https://github.com/MacCracken/cyrius.git
+cd cyrius
+sh scripts/seed-derive-cycc.sh
 ```
 
-See [docs/guides/editor-integration.md](docs/guides/editor-integration.md) for the
-`.lsp.json` shape, supported extensions, capabilities, and per-editor
-notes (Helix / Zed / VS Code / Neovim / JetBrains).
+It fails unless `cybs` reproduces the seed and the compiler it derives is identical to `build/cycc`, the one in the
+repository. It runs in CI and before every release. The seed was first written in Rust; `bootstrap/verify.sh` rebuilds it
+from that source and compares. That needs a Rust toolchain, so it is run by hand. [SECURITY.md](SECURITY.md) says why
+both checks matter.
 
-## Migration
+[Sizes](docs/size-comparisons.md) against C, Rust, Go and Zig, and [speed](docs/benchmarks.md), are measured, with the
+commands to repeat them.
 
-`cyrius port` scaffolds Cyrius projects from Rust repos. Moving an existing project to a newer cyrius: [ecosystem migration](docs/development/ecosystem-migration.md).
+## Working on Cyrius
 
-## Development
-
-Setting up a dev / verification environment? Install the **per-environment toolchain** first so cross-target work doesn't stall on a missing tool:
-
-- [docs/development/dev-tools-linux.md](docs/development/dev-tools-linux.md) — x86_64 Linux dev/verification box: build + cross-emit every target, run the aarch64/riscv64/PE binaries locally (qemu/wine) to reproduce platform self-host bugs without round-tripping to hardware, disassemble (llvm-objdump), and SSH to the real hosts for authoritative verification. macOS/Windows siblings to follow.
-
-```bash
-sh bootstrap/bootstrap.sh                                          # seed asm → cybs (+ closure check)
-sh scripts/seed-derive-cycc.sh                                     # seed → cybs → cycc == build/cycc
+```sh
+# build the compiler
 cat src/main.cyr | build/cycc > /tmp/cycc && chmod +x /tmp/cycc
-cat src/main.cyr | /tmp/cycc > /tmp/cc5b && cmp /tmp/cycc /tmp/cc5b # self-host byte-identical
-sh scripts/check.sh                                                # full Linux audit
-sh scripts/cross-os-selfhost.sh ecb                                # real-hardware self-host (per host: ecb/ach/pi/cass/rv)
+# it reproduces itself
+cat src/main.cyr | /tmp/cycc > /tmp/cycc2 && cmp /tmp/cycc /tmp/cycc2
+# every gate and test
+sh scripts/check.sh
 ```
 
-## See also
+Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [source layout](docs/architecture/cyrius.md#source-layout).
+[Development tools](docs/development/dev-tools-linux.md) lists the packages the gates use on Linux; without one,
+`check.sh` names the gates it skipped. [Documentation health](docs/doc-health.md) says when each document was last
+checked.
 
-- [docs/guides/cyrius-guide.md](docs/guides/cyrius-guide.md) — the language reference; [docs/guides/faq.md](docs/guides/faq.md) — common questions
-- [docs/stdlib-reference.md](docs/stdlib-reference.md) — the per-function stdlib reference
-- [docs/platform-status.md](docs/platform-status.md) — what works on which platform today (refreshed every closeout)
-- [docs/benchmarks.md](docs/benchmarks.md) — where the benchmark numbers live; [docs/size-comparisons.md](docs/size-comparisons.md) — binary sizes against C / Rust / Go / Zig
-- [docs/ecosystem.md](docs/ecosystem.md) — downstream consumer repos + folded distlibs + live deps (refreshed every closeout)
-- [docs/development/roadmap.md](docs/development/roadmap.md) — release plan + pinned slots + long-term considerations
-- [docs/development/state.md](docs/development/state.md) — current version, cycc size, in-flight slots
-- [docs/development/completed-phases.md](docs/development/completed-phases.md) — historical release narrative
+## Documentation
+
+| To | Read |
+|---|---|
+| learn the language | [tutorial](docs/guides/tutorial.md), [language guide](docs/guides/cyrius-guide.md), [questions and answers](docs/guides/faq.md) |
+| find something in the library | [module index](docs/stdlib-modules.md), [function reference](docs/stdlib-reference.md), [the twelve larger libraries](docs/ecosystem.md#folded-in-distlibs-sandhi-pattern) |
+| move a project to a newer version | [migration, release by release](docs/development/ecosystem-migration.md) |
+| see what changed, and what comes next | [changelog](CHANGELOG.md), [roadmap](docs/development/roadmap.md), [current state](docs/development/state.md) |
+| understand the design | [architecture](docs/architecture/cyrius.md), [decisions](docs/adr/), [threat model](docs/development/threat-model.md) |
+| report a problem | a bug: [GitHub issues](https://github.com/MacCracken/cyrius/issues); a vulnerability: [SECURITY.md](SECURITY.md), not a public issue |
 
 ## License
 
-GPL-3.0-only
+[GPL-3.0-only](LICENSE), for the compiler, the tools and the standard library.

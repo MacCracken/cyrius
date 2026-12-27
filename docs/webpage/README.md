@@ -30,7 +30,8 @@ The pages carry 6.8.4's figures, written by hand:
 - the length of the seed's source: `wc -l bootstrap/asm.cyr`
 - the size chart: from `docs/size-comparisons.md`. A bar's `--v` is its size divided by the largest one, and the
   figure after each size is that document's × column
-- the counts of library modules and test programs, and the platform table: from `README.md` and `docs/platform-status.md`
+- the counts of library modules and test programs: from the *Corpus* row of `docs/development/state.md`
+- the platform table: from `docs/platform-status.md`
 
 Every sample is a whole program. Its output was recorded from `cyrius run` in an empty folder, so run a sample again
 when you change it. Ten steps of the tour end in a line that begins **Try**. Each names one change to the program and
