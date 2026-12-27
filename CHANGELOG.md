@@ -82,11 +82,14 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - For a kernel image on x86_64 and aarch64, a `[sections] base` or `CYRIUS_KERNEL_BASE` that is no `0x..` number, or is 0 (D1, a11). On riscv64 too,
   one of more than 64 bits.
 - `CYRIUS_MACHO_ARM=1` on an aarch64 Linux install (it follows from D7).
-- A program or a test that uses a name only the copy that is left out has (`undefined function`, or `undefined variable` for a variable, a constant or
-  a struct): a thin profile's, or a `modular` module's under a library file's name (D1, a8).
-- A sandhi TLS server whose certificate or key it cannot use, before its port is opened (D9).
-- A program's own fn with the name of one of sandhi's six new ones and other parameters, or of a new private (`_`) one of `lib/math.cyr`, sandhi or
-  niyama. A use of the private `_f64p_pow10_i` or `_F64P_MASK32`, which are gone.
+- Where a table pins a part of a package and the library's copy alone is compiled now (*Answers something else*, below): a program or a test that uses
+  a name which only the part has. It is an `undefined function`, or an `undefined variable` for a variable, a constant or a struct. The same holds for
+  a `modular` module under a library file's name (D1, a8).
+- A sandhi TLS server whose certificate or key it cannot use, before its port is opened (D9), and the pooled TLS loop on the deprecated libssl
+  backend.
+- A program's own fn with other parameters and the name of one of sandhi's six new ones, or of a new private (`_`) one of `lib/math.cyr`, sandhi or
+  niyama, on macOS of `lib/async_macos.cyr` too; in a poison build also of `poison_queue_set` or a new private one of `lib/poison.cyr` or
+  `lib/freelist.cyr`. A use of the private `_f64p_pow10_i` or `_F64P_MASK32`, which are gone.
 
 *Answers something else:*
 - `u = s;` and `var r: [T] = s;` between slices bring the length, and `s = 0;` clears it (D2). `var g: [T] = &b;` and `g = &b;` give the array's N
@@ -122,10 +125,10 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - `cyrius fuzz` prints `FAIL (killed by signal 11 SIGSEGV)` for a harness that a signal ended, where it printed `FAIL`.
 - sandhi: the router's 405 has an `Allow` line (D10); a 405 or 404 that does not fit in the request arena is a 500, where the connection was closed;
   four of its structs are 8 bytes larger.
-- Two things only move. An error in a generic that rests on `T` being an i64 is printed when something uses the generic at one, at the same line and
-  column; and in an if value whose branches no `T` can join, the error stands at the first branch that no `T` mends, which can be a later one. In a
-  project that pins a bundle whole which the library's file replaces, the library files that a later table brings for it stand ahead of it: the
-  program computes the same, and its functions are at other addresses.
+- Three things only stand in another place. An error in a generic that rests on `T` being an i64 is printed when something uses the generic at one, at
+  the same line and column; and in an if value whose branches no `T` can join, the error stands at the first branch that no `T` mends, which can be a
+  later one. In a project that pins a bundle whole which the library's file replaces, the library files that a later table brings for it stand ahead
+  of it: the program computes the same, and its functions are at other addresses.
 
 *Is accepted now:*
 - In a closure: `gx(b)` of a captured generic struct, or of a pointer to one, a body that begins with a `u128`, a subscript of a static array that has
@@ -135,8 +138,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   body.
 - With a program's own type `cstring`: `s` for `&s` into a `*cstring`, an untyped `self` in its methods, and a number for a parameter of an enum of
   that name.
-- By cyrld: modules that each have a closure of one number or a derived codec, a call through a `dyn`, an object over 1 MiB. By GNU ld as well: the
-  first two, and an `object;` whose files each have a private fn of one name.
+- By cyrld: two modules whose closures got the same number, or that each derive a codec, a call through a `dyn`, an object over 1 MiB. By GNU ld as
+  well: the first two, and an `object;` whose files each have a private fn of one name.
 - On macOS and Windows a program outside a project, and in a project an `include` of a library module that it does not list, with a hint (a13).
 - Dependency tables in the order that failed: a thin profile ahead of what brings its package whole, in `[deps]`, by `modular` or in the test scope
   (D1, a8). In the other order, a program that calls a package whose own file only another target's `#ifdef` included.
@@ -183,7 +186,9 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   `var s = K3 { 5, 6, 7 };` was 100 minus the address of the closure's copy, with no message; the fn's own `100 - s` is 95. Now it is *'s' is the
   address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. Both mean the same in the fn and in the closure, on older
   releases too. For a struct over 8 bytes, a union and an inline enum among them, the places are the right side of an operator, the operand of `-`,
-  `!` and `~`, and an argument to a parameter with no type or to a callee held in a variable.
+  `!` and `~`, an argument to a parameter with no type or to a callee held in a variable, and the left side of a comparison, `&&`, `||`, `&`, `|` or
+  `^` that a closure of one expression begins with, `|x| s == 5`. (Anywhere else such a left side was refused already, *a struct value cannot be used
+  as an integer*.)
 - **The same holds for an inline `Str` and a slice** (a3), wherever a word is read: also on the left of an operator (`s == 0`), in a condition, for an
   `i64` or a `cstring` parameter, and stored into a variable, a field, an element or a payload. A parameter of the struct's type, a copy, a field,
   `&s`, a method and `match` take the name as before. A captured array, a `u128` and a struct of 8 bytes or less are what they were, and `return s;`
@@ -297,10 +302,11 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 
 ### Fixed: `object;` files and cyrld
 
-- **Two modules may each have closures and derived codecs.** What the compiler makes for one unit was a GLOBAL symbol of its object: a closure's
-  function, whose number is counted in its unit, and the helpers of a derive. Two modules with a closure of one number did not link, *duplicate strong
-  definition of '__cl00012'*, nor did two that each derived a codec. They are LOCAL now. So is a private fn whose name another file of the same unit
-  has too: neither cyrld nor GNU ld took such an object. Every other fn that the source names is GLOBAL as before, a `private` one too.
+- **Two modules may each have closures and derived codecs.** What the compiler makes for one unit, the sources of one compile, was a GLOBAL symbol of
+  its object: a closure's function, whose number is counted in its unit, and the helpers of a derive. Two modules whose closures got the same number
+  did not link, *duplicate strong definition of '__cl00012'*, nor did two that each derived a codec. They are LOCAL now. So is a private fn whose name
+  another file of the same unit has too: neither cyrld nor GNU ld took such an object. Every other fn that the source names is GLOBAL as before, a
+  `private` one too.
 - **An `object;` or `shared;` build gives away a generic only where it has an i64 instance** (an agent default). One that uses `T` as a struct, or
   whose bound i64 misses, was exported under its plain name and returned 0, so a caller in another object got 0 with no message. The link says
   *undefined reference to* it now (cyrld: *unresolved reference to 'g'*), and `dlsym` finds nothing. The object's symbol table lists it as `g<T>`.

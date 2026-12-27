@@ -81,9 +81,9 @@ end with `(provides _slice_bounds_trap)` for every program without the file; the
 
 **Stops compiling:**
 - **In a closure, the bare name of a captured struct over 8 bytes where a word is wanted (D4)**, and of a captured inline `Str` or slice (a3): `rd(s)`
-  with an `rd(p)` that states no type, `memcpy(d, s, 24)`, `vec_push(v, s)`, `callptr(fp, s)`, `100 - s`, `5 == s`, `-s`, `!s`. *'s' is the address of
-  the closure's copy here - write `&s` for the address, or a field: `s.x`*. Both spellings are right before and after the pin moves. A union and an
-  inline enum over 8 bytes are structs here. ⚠ This stops programs that were right:
+  with an `rd(p)` that states no type, `memcpy(d, s, 24)`, `vec_push(v, s)`, `callptr(fp, s)`, `100 - s`, `5 == s`, `-s`, `!s`, and `|x| s == 5`. *'s'
+  is the address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. Both spellings are right before and after the pin moves.
+  A union and an inline enum over 8 bytes are structs here. ⚠ This stops programs that were right:
   - Where the callee read the fields through the address, write `rd(&s)`, `memcpy(d, &s, 24)`. For a slice that is `slice_len(&s)`, not
     `slice_len(s)`.
   - Where the first word was meant the closure computed with an address. Write `s.x`, `s.data` of a `Str`, `s.ptr` of a slice.
@@ -287,8 +287,10 @@ package named in `[deps] stdlib` or a `lib/` copied beside the program, still wo
 
 **Stops compiling:**
 - **A call of `_f64p_pow10_i`, or a use of `_F64P_MASK32`,** both private to `lib/math.cyr` and gone. Write the loop or the number yourself.
-- **A function of your own with the name of a new private (`_`) one** of `lib/math.cyr` (`_f64p_upto8`), of niyama (`_nfa_next`) or of sandhi
-  (`_sandhi_*`, `_hsv_*`) and other parameters: rename it. Names with a leading `_` are the library's own.
+- **A function of your own with the name of a new private (`_`) one** of `lib/math.cyr` (`_f64p_upto8`), of niyama (`_nfa_next`), of sandhi
+  (`_sandhi_*`, `_hsv_*`) or, on macOS, of `lib/async_macos.cyr` (`_async_timeout_ended`), and other parameters: rename it. Names with a leading `_`
+  are the library's own. With `--poison` or `CYRIUS_POISON=1` the same holds for the new fns of `lib/poison.cyr` (`poison_queue_set`, `_poison_*`) and
+  `lib/freelist.cyr` (`_fl_*`).
 
 #### `cyrius fuzz --poison` and `CYRIUS_POISON=1`
 
