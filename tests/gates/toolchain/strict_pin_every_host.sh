@@ -32,6 +32,9 @@
 #          fake kernel (its open / read / close / exit are agnos's own numbers)
 # Mutations (measured): the two guards restored (6.7.11's lex.cyr) -> S1 S2 W1 W2 W6 W7 RED; the PE
 # call dropped from `_init_cyrius_lib` -> S2 W1 W2 W6 W7 RED; the macOS call dropped -> S2 RED.
+# The last two were measured at 6.7.12, when Windows and macOS each had a call of its own. Since 6.8.5 they share the
+# Linux call when a home was chosen, and one other when none was (`#ifndef CYRIUS_TARGET_LINUX`): the mutants
+# drift_twice and drift_needs_home of include_fallback_every_host.sh hold those. CHANGELOG [6.8.5]
 set -u
 G=strict_pin_every_host
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
