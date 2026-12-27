@@ -896,6 +896,7 @@ fn _slv_width_ok(S, w): i64 {
 fn _slw_tdep(S, et): i64 {
     var fi = _gtw_base(S);
     if (fi < 0) { return 0; }
+    fi = _gtw_tf(fi);
     if (TOKTYP(S, et) == 8) { return 0; }
     var i = et;
     while (i < GTCNT(S)) {

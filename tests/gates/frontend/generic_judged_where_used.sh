@@ -45,7 +45,10 @@
 # mutant: head_unread src/frontend/parse/fn/held.cyr _gth_var "        if (TOKTYP(S, a) == 10) { a = _call_close(S, a) + 1; if (_pf_chain_end(S, a) != e) { return 0; } }\n        elif" => "        if" -> "T bound-deref"
 # mutant: said_beside_its_cause src/frontend/parse/fn/held.cyr _gth_var "    if (_gth_in(d + 2, e) == 1) { return _gth_novar(); }" => "" -> "T bound-deref"
 # mutant: rest_unread src/frontend/parse/fn/held.cyr _gth_tail "    _gth_step(S, _pf_chain_end(S, e));" => "    _gth_step(S, e);" -> "T bound-deep"
-# mutant: inline_names src/frontend/parse/fn/held.cyr _gth_dep "    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }" => "" -> "Q an #inline generic in another"
+# mutant: inline_names src/frontend/parse/fn/held.cyr _gth_dep "    fi = _gtw_tf(fi);\n" => "" -> "Q an #inline generic in another"
+# mutant: inline_bound_name src/frontend/parse/fn/held.cyr _gth_var "    fi = _gtw_tf(fi);\n" => "" -> "Q a name bound in"
+# mutant: replay_unread src/frontend/parse/expr/pexpr.cyr _gtw_tf "    if (_inl_end >= 0) { if (_inl_rfi >= 0) { return _inl_rfi; } }" => "" -> "Q an #inline generic in another"
+# mutant: closure_of_the_replay src/frontend/parse/expr/pexpr.cyr _gtw_tf "    if (_cur_fn_ix >= 0) { if (_cur_fn_ix == _gtw_cfi) { return _gtw_ctf; } }" => "" -> "Q a closure of"
 # mutant: copy_uses src/frontend/parse/expr/pexpr.cyr _gtw_use " || _gk_on == 1" => "" -> "Q a stub"
 # mutant: latch_unread src/frontend/parse/fn/held.cyr _gth_close "    if (k > _flt_en) { return 1; }" => "" -> "T two-fields"
 # mutant: said_around_it_too src/frontend/parse/ctrl.cyr _ie_merge "    if (_gth_base(S) >= 0) { hk = _gth_in(bti, GTI(S)); }" => "" -> "T if-held-inside,"
@@ -336,6 +339,8 @@ once "through another generic" 1 'GI\nfn ou<T>(x: T): T { return g(x, 1); }\nfn 
 once "through two, the lowest first" 3 'fn m(): i64 { var v: f64 = o2(2.5); return o2(2); }\nfn o2<T>(x: T): T { return ou(x); }\nGI\nfn ou<T>(x: T): T { return g(x, 1); }\nsyscall(60, m());\n'
 once "in a closure of another generic" 3 "${AL}GI\nfn ou<T>(x: T): i64 { var c = |k| { return g(x, k); }; return fncall1(c, 1); }\nfn m(): i64 { return ou(2); }\nalloc_init();\nsyscall(60, m());\n"
 once "#inline" 2 '#inline\nGI\nfn m(): i64 { return g(2, 1); }\nsyscall(60, m());\n'
+GI='fn g<T>(x: T, n: i64): i64 { var c = |k| { var v: f64 = if (k) { x } else { ^1.5 }; return f64_to(v * 2.0); }; return fncall1(c, n); }'
+once "a closure of an #inline one, in another generic" 4 "${AL}#inline\nGI\nfn ou<T>(x: T): i64 { return g(x, 1); }\nfn m(): i64 { return ou(2.5) + ou(2); }\nalloc_init();\nsyscall(60, m());\n"
 GI='impl Q { fn g<T>(self, x: T, n: i64): T { return if (n) { x } else { ^1.5 }; } }'
 once "a method" 2 'struct Q { k: i64; }\nGI\nfn m(): i64 { var q = Q { 1 }; return q.g(2, 1); }\nsyscall(60, m());\n'
 
@@ -376,6 +381,9 @@ quiet "another generic" "${FI}fn h<T>(r: *T): i64 { return g(r) + 1; }\nsyscall(
 quiet "a stub" "${FI}fn h<T>(r: *T): i64 { return r.b + g(r); }\nsyscall(60, 5);\n" 5
 quiet "a stub, called" "${FI}fn h<T>(r: *T): i64 { return r.b + g(r); }\nfn m(): i64 { var t = TT { 7, 8 }; return h(&t); }\nsyscall(60, m());\n" 15
 quiet "an #inline generic in another" 'struct TT { a: i64; b: i64; }\nfn idv<U>(z: U): U { return z; }\n#inline\nfn il<U>(q: *U): i64 { return idv(*q).a; }\nfn g<T>(r: *T): i64 { return il(r) + 1; }\nfn m(): i64 { var t = TT { 7, 8 }; return g(&t); }\nsyscall(60, m());\n' 8
+IL='include "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nstruct TT { a: i64; b: i64; }\nfn TT_mul(p: TT, k: f64): TT { var r: TT = TT { p.a * 2, p.b * 2 }; return r; }\nfn idv<U>(z: U): U { return z; }\n'
+quiet "a closure of an #inline generic in another" "${IL}#inline\nfn il<U>(q: *U): i64 { var c = |k| { var d = |j| idv(*q).a + j; return fncall1(d, k); }; return fncall1(c, 1); }\nfn g<T>(r: *T): i64 { return il(r) + 1; }\nfn m(): i64 { alloc_init(); var t = TT { 7, 8 }; return g(&t); }\nsyscall(60, m());\n" 9
+quiet "a name bound in an #inline generic in another" "${IL}#inline\nfn il<U>(x: U): i64 { var v = x * 2.0; return v.a; }\nfn g<T>(y: T): i64 { return il(y) + 1; }\nfn m(): i64 { var t = TT { 7, 8 }; return g(t); }\nsyscall(60, m());\n" 15
 quiet "a method result by its name" 'struct O { k: i64; }\nimpl O { fn mv<U>(self, z: U): U { return z; } }\nfn g<T>(x: T): i64 { var o = O { 1 }; var e = o.mv(x); return f64_to(e + 1.5); }\nsyscall(60, g(2.5));\n' 4
 
 quiet "a name of an operator's result" 'fn idv<U>(z: U): U { return z; }\nfn g<T>(x: T): i64 { var e = idv(x) + x; return f64_to(e + 1.5); }\nsyscall(60, g(2.5));\n' 6

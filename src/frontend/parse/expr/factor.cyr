@@ -596,8 +596,8 @@ fn _pf_closure(S, typ): i64 {
     # lost its patch and fell through), and it never isolated the defer table (a closure's
     # `defer` zeroed an ENCLOSING slot and ran, if at all, from the enclosing epilogue). The
     # v6.3.7 regalloc leak (`|a,b| a+b` reading an unloaded rbx) was the same family.
-    var cl_st = _fnst_save(S);
     var cl_gtw = _gtw_cl_enter(S, clfi);   # 6.8.0 (a30): a base's closure holds its mixes on T on the base (pexpr.cyr)
+    var cl_st = _fnst_save(S);
     _cur_fn_ix = clfi;
     # v6.3.8 — save capture state and run the free-var pre-scan BEFORE the
     # prologue/params, so the env-param decision is made in one pass. The

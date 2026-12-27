@@ -27,7 +27,7 @@ fn _gth_base(S): i64 {
 fn _gth_dep(S, a, b): i64 {
     var fi = _gth_base(S);
     if (fi < 0 || a < 0) { return 0; }
-    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }
+    fi = _gtw_tf(fi);
     _gtd_load(S, fi);
     return _gtd_any(S, fi, a, b);
 }
@@ -214,7 +214,7 @@ fn _gth_novar(): i64 {
 fn _gth_var(S, noff, kind): i64 {
     var fi = _gth_base(S);
     if (fi < 0) { return 0; }
-    if (_inl_end >= 0) { if (_inl_rfi >= 0) { fi = _inl_rfi; } }
+    fi = _gtw_tf(fi);
     var o = _gen_def_open(S, fi);
     var d = GTI(S);
     var nm = noff;
