@@ -1,0 +1,86 @@
+# bench_slice.bcyr — a slice's elements in a loop (6.8.5)
+#
+# `s[i]` compares i with 0 and with s.len in every build. Until 6.8.5 that was a call into lib/slice.cyr for each
+# element, which took about twice the time of the two compares. Each row's timed fn goes once over 4,096 elements, so a
+# figure divided by 4,096 is an element's:
+#   read_u8      t = t + s[i], [u8]: what the network, TLS and JSON code does
+#   by_hand      the same two compares and the load, written out: what read_u8 is to stay near
+#   read_i32     a signed element
+#   store_u8     s[i] = 3
+#   json_parse   100 records of 86 bytes by lib/bayan.cyr, which reads its text through a slice
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/alloc.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/bench.cyr"
+include "lib/slice.cyr"
+include "lib/bayan.cyr"
+include "benches/bench_check.cyr"
+
+var _p = 0;      # 4,096 elements, each byte 3
+var _q = 0;      # the store's
+var _json = 0;
+var _json_n = 0;
+
+fn w_read(): i64 {
+    var s: [u8] = 0;
+    slice_set(&s, _p, 4096);
+    var t = 0;
+    for (var i = 0; i < 4096; i += 1) { t = t + s[i]; }
+    return t;
+}
+fn w_hand(): i64 {
+    var s: [u8] = 0;
+    slice_set(&s, _p, 4096);
+    var t = 0;
+    for (var i = 0; i < 4096; i += 1) {
+        if (i < 0 || i >= load64(&s + 8)) { _slice_bounds_trap(); }
+        t = t + load8(load64(&s) + i);
+    }
+    return t;
+}
+fn w_signed(): i64 {
+    var s: [i32] = 0;
+    slice_set(&s, _p, 4096);
+    var t = 0;
+    for (var i = 0; i < 4096; i += 1) { t = t + s[i]; }
+    return t;
+}
+fn w_store(): i64 {
+    var s: [u8] = 0;
+    slice_set(&s, _q, 4096);
+    for (var i = 0; i < 4096; i += 1) { s[i] = 3; }
+    return load8(_q) + load8(_q + 2048) + load8(_q + 4095);
+}
+fn w_json(): i64 { return bayan_json_v_arr_len(bayan_json_v_parse_buf(_json, _json_n)); }
+
+fn json_text(n): i64 {
+    var rec = "{\"id\":1234,\"level\":\"INFO\",\"ms\":12.5,\"msg\":\"request handled for the user by a worker\"},";
+    var k = strlen(rec);
+    _json = alloc(n * k + 2);
+    store8(_json, 91);
+    for (var i = 0; i < n; i += 1) { memcpy(_json + 1 + i * k, rec, k); }
+    store8(_json + n * k, 93);   # over the last comma
+    _json_n = n * k + 1;
+    return 0;
+}
+
+fn main() {
+    alloc_init();
+    _p = alloc(4096 * 4);
+    _q = alloc(4096);
+    memset(_p, 3, 4096 * 4);
+    json_text(100);
+    var all = vec_new();
+    if (bc_row(all, "slice/read_u8", &w_read, 5000, 4096 * 3) != 0) { return 1; }
+    if (bc_row(all, "slice/by_hand", &w_hand, 5000, 4096 * 3) != 0) { return 1; }
+    if (bc_row(all, "slice/read_i32", &w_signed, 5000, 4096 * 0x03030303) != 0) { return 1; }
+    if (bc_row(all, "slice/store_u8", &w_store, 5000, 9) != 0) { return 1; }
+    if (bc_row(all, "slice/json_parse", &w_json, 500, 100) != 0) { return 1; }
+    bench_report_all(all);
+    return 0;
+}
+var exit_code = main();
+syscall(60, exit_code);

@@ -24,7 +24,7 @@ fn _warn_undefined_prepass(S): i64 {
     var wfi = 0;
     var wfc = GFNC(S);
     while (wfi < wfc) {
-        if (L64(_fnt_offsets + wfi * 8) < 0 && GFFI(S, wfi) == 0) {
+        if (L64(_fnt_offsets + wfi * 8) < 0 && GFFI(S, wfi) == 0 && _nmem_own(wfi) == 0) {
             _ew("warning: undefined function '", 29);
             PRSTR(S + 0xEC00000 + _fn_src_name(S, wfi, L64(_fnt_names + wfi * 8)));   # 6.7.14: `S.nope`
             _ew("'\n", 2);
@@ -1353,6 +1353,25 @@ fn _dl_dname_dbgh(p, n): i64 {
     }
     return 0;
 }
+# 1 = `p` names a codecs' helper the registration's PP_DERIVE_FAM bits `fam` say it emitted.
+fn _dl_dname_fam(p, fam): i64 {
+    if ((fam & 2) != 0) { if (PP_CSEQ(p, "_cy_enum_name_eq") == 1) { return 1; } }
+    if ((fam & 4) != 0) { if (PP_CSEQ(p, "_cy_vecdec_int") == 1) { return 1; } }
+    if ((fam & 8) != 0) { if (PP_CSEQ(p, "_cy_vecdec_f64") == 1) { return 1; } }
+    if ((fam & 16) != 0) {
+        if (_dl_dname_pair(p, "_cy_json_skipval", "_cy_json_key") == 1) { return 1; }
+        if (_dl_dname_jk(p) == 1) { return 1; }   # 6.7.21's a21
+    }
+    if ((fam & 32) != 0) { if (_dl_dname_vec(p) == 1) { return 1; } }
+    return _dl_dname_kind(p, fam);
+}
+# 1 = `p` names a helper that some derive writes once per compilation, whichever wrote it: an object gives it no global
+# name (x86/fixup.cyr `_fxo_own`). CHANGELOG [6.8.5]
+fn _dl_dshared(p): i64 {
+    if (load8(p) != 95 || load8(p + 1) != 99 || load8(p + 2) != 121 || load8(p + 3) != 95) { return 0; }   # `_cy_`
+    if (_dl_dname_fam(p, 0 - 1) == 1) { return 1; }
+    return _dl_dname_dbgh(p, 0 - 1);
+}
 fn _dl_dname_pair(p, a, b): i64 {
     if (PP_CSEQ(p, a) == 1) { return 1; }
     return PP_CSEQ(p, b);
@@ -1369,15 +1388,7 @@ fn _dl_dname_pair(p, a, b): i64 {
 fn _dl_dname(S, noff, tnoff): i64 {
     var p = S + 0xEC00000 + noff;
     var fam = PP_DERIVE_FAM(_dl_dv_r);
-    if ((fam & 2) != 0) { if (PP_CSEQ(p, "_cy_enum_name_eq") == 1) { return 1; } }
-    if ((fam & 4) != 0) { if (PP_CSEQ(p, "_cy_vecdec_int") == 1) { return 1; } }
-    if ((fam & 8) != 0) { if (PP_CSEQ(p, "_cy_vecdec_f64") == 1) { return 1; } }
-    if ((fam & 16) != 0) {
-        if (_dl_dname_pair(p, "_cy_json_skipval", "_cy_json_key") == 1) { return 1; }
-        if (_dl_dname_jk(p) == 1) { return 1; }   # 6.7.21's a21
-    }
-    if ((fam & 32) != 0) { if (_dl_dname_vec(p) == 1) { return 1; } }
-    if (_dl_dname_kind(p, fam) == 1) { return 1; }
+    if (_dl_dname_fam(p, fam) == 1) { return 1; }
     var q = S + 0xEC00000 + tnoff;
     var dbg = PP_DERIVE_DBG(_dl_dv_r);   # 6.7.23: `#derive(Debug)`'s
     if (dbg != 0) { if (_dl_dname_dbg(p, q, dbg) == 1) { return 1; } }
@@ -3149,6 +3160,8 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     # list drifted; the shared snapshot is what stops the next one drifting.) CHANGELOG [6.6.7]
     var st = _fnst_save(S);
     _cur_fn_ix = fi_f;
+    S64(S + 0x19E000, 0);   # 6.8.5: its own jump targets too (it has one, `_nmem_test`): the body may have filled the table
+    _inl_fn_start();
     # 6.6.11: no skip-jmp before the constructor. Every caller is either unreachable by
     # fall-through here (the previous byte is f$impl's `ret`) or already jumps over the whole
     # definition (PARSE_PROG's fn_skip, the generic re-emit). The jmp sat in no fn's range,
@@ -3194,6 +3207,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     ECALLPOPS(S, 1);
     ECALLFIX(S, alloc_fi);
     ECALLCLEAN(S, 1);   # 6.6.5: was missing (see ECALLCLEAN)
+    _nmem_test(S, 0);   # 6.8.5: 0 stops the program (expr/nomem.cyr)
     var obj_slot = pc;
     SLNAME(S, obj_slot, 0 - 1);
     SLDEP(S, obj_slot, 0);

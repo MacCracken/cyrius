@@ -1422,12 +1422,13 @@ fn _gtd_iop(t): i64 {
     if (t == 114 || t == 115 || t == 117 || t == 118 || t == 120 || t == 121) { return 1; }
     return 0;
 }
-# The name at token j: when `<..>(` follows it (a generic call's type arguments), the closing `>`; else j.
+# The name at token j: when `<..>(` or `<..> {` follows it (the type arguments of a generic call, of a struct literal), the
+# closing `>`; else j.
 fn _gtd_targ_skip(S, j): i64 {
     if (TOKTYP(S, j + 1) != 19) { return j; }
     var k = _tok_targs_close(S, j + 2);
     if (k < 0) { return j; }
-    if (TOKTYP(S, k + 1) != 10) { return j; }
+    if (TOKTYP(S, k + 1) != 10) { if (TOKTYP(S, k + 1) != 13) { return j; } }
     return k;
 }
 # A factor [a, b): no binary operator outside its parentheses.
@@ -1438,6 +1439,10 @@ fn _gtd_f(S, fi, a, b): i64 {
     if (t == 8) { return _gtd_dref(S, fi, a + 1, b); }  # `*x`
     if (t == 10) { if (_call_close(S, a) == b - 1) { return _gtd_x(S, fi, a + 1, b - 1); } }
     if (t == 2) { if (a + 1 == b) { return _gtd_bare(S, fi, a); } }
+    if (t == 2) {   # 6.8.5: a struct literal is typed by its type arguments, not by what its fields are given
+        var o = _gtd_targ_skip(S, a) + 1;
+        if (TOKTYP(S, o) == 13) { return _gtd_any(S, fi, a + 1, o); }
+    }
     if (t == 2) { if (TOKTYP(S, a + 1) == 10 || TOKTYP(S, a + 1) == 19) { return _gtd_call(S, fi, a, b); } }
     return _gtd_any(S, fi, a, b);
 }
@@ -2116,6 +2121,18 @@ fn _gsc_call(S, a): i64 {
     if (r > 0) { return r; }
     return 0;
 }
+# ⛔ 6.8.5 — A NAME A CLOSURE CAPTURED IS THE CAPTURE HERE TOO. `|x| gx(b)` with `fn gx<T>(b: Box<T>)` and a captured `b:
+# Box<i32>` looked b up among the globals: none, so T was i64 and the call was refused, "a parameter of a different struct
+# type", where the fn that declares b calls `gx$i32`; and a global of the name was bound instead. The struct captured `noff`
+# holds or points at (`amp` 0), or that `&noff` is the address of (1: an inline struct's copy). CHANGELOG [6.8.5]
+fn _gsc_cap(S, noff, amp): i64 {
+    var esl = _cl_cap_esl(S, noff);
+    var t = _cl_snap_type(esl);
+    if (t >= 0) { return 0; }
+    if (t <= 0 - 2048) { return 0; }
+    if (amp == 1) { if (_cl_snap_span(esl) < 1) { return 0; } }   # a pointer's or a handle's own slot
+    return 0 - t;
+}
 fn _gsc_name(S, noff): i64 {
     var li = FINDLOCAL(S, noff);
     if (li >= 0) {
@@ -2124,6 +2141,7 @@ fn _gsc_name(S, noff): i64 {
         if (lt <= 0 - 2048) { return 0; }
         return 0 - lt;
     }
+    if (_cl_cap_esl(S, noff) >= 0) { return _gsc_cap(S, noff, 0); }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     var ps = _gv_ptr_sid(S, vi);
@@ -2147,6 +2165,7 @@ fn _gsc_addr_of(S, noff): i64 {
         if (_local_is_sptr_param(S, li) == 1) { return 0 - lt; }
         return 0;
     }
+    if (_cl_cap_esl(S, noff) >= 0) { return _gsc_cap(S, noff, 1); }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     if (GVPM(S, vi) != 2) { return 0; }
@@ -2646,32 +2665,54 @@ fn _jt_merge(S, buf, jmp): i64 {
 }
 
 # The code ranges [start, end) of the instances emitted inline in the fns being parsed, as a stack: the fn being
-# parsed owns the pairs from `_jir_lo` up (PARSE_FN_DEF truncates to it at its start: a top-level fn to 0).
+# parsed owns the pairs from `_jir_lo` up (PARSE_FN_DEF truncates to it at its start: a top-level fn to 0). What the full
+# x86 jump-target table gave up is here too (`_jt_evict`). A fn's own are in the order of its code and none is inside
+# another, so a question halves them: a fn of 20,000 slice subscripts has as many, and each was asked for in turn.
 var _jir_v = 0;
 var _jir_n = 0;
 var _jir_cap = 0;
 var _jir_lo = 0;
-fn _jir_push(s, e): i64 {
-    if (_jir_n >= _jir_cap) {
-        var nc = _jir_cap * 2 + 64;
-        var nb = alloc(nc * 16);
-        var i = 0;
-        while (i < _jir_n * 2) { store64(nb + i * 8, load64(_jir_v + i * 8)); i = i + 1; }
-        _jir_v = nb;
-        _jir_cap = nc;
-    }
-    store64(_jir_v + _jir_n * 16, s);
-    store64(_jir_v + _jir_n * 16 + 8, e);
-    _jir_n = _jir_n + 1;
+fn _jir_grow(): i64 {
+    var nc = _jir_cap * 2 + 64;
+    var nb = alloc(nc * 16);
+    var i = 0;
+    while (i < _jir_n * 2) { store64(nb + i * 8, load64(_jir_v + i * 8)); i = i + 1; }
+    _jir_v = nb;
+    _jir_cap = nc;
     return 0;
 }
-# 1 when code offset `off` is inside an instance emitted in the fn being parsed.
-fn _jir_in(off): i64 {
-    var i = _jir_lo;
-    while (i < _jir_n) {
-        if (off >= load64(_jir_v + i * 16)) { if (off < load64(_jir_v + i * 16 + 8)) { return 1; } }
-        i = i + 1;
+fn _jir_move(from, to): i64 {
+    store64(_jir_v + to * 16, load64(_jir_v + from * 16));
+    store64(_jir_v + to * 16 + 8, load64(_jir_v + from * 16 + 8));
+    return 0;
+}
+fn _jir_push(s, e): i64 {
+    if (_jir_n >= _jir_cap) { _jir_grow(); }
+    var i = _jir_n;   # the first of those behind it: a replay's range comes after the instances' it was written among
+    while (i > _jir_lo && load64(_jir_v + i * 16 - 16) >= s && load64(_jir_v + i * 16 - 8) > e) { i = i - 1; }
+    var j = i;        # the first of those inside it: it is in their place
+    while (j > _jir_lo && load64(_jir_v + j * 16 - 16) >= s) { j = j - 1; }
+    var k = _jir_n;
+    if (j == i) { while (k > i) { _jir_move(k - 1, k); k = k - 1; } }
+    else {
+        k = i;
+        while (k < _jir_n) { _jir_move(k, k + j + 1 - i); k = k + 1; }
     }
+    store64(_jir_v + j * 16, s);
+    store64(_jir_v + j * 16 + 8, e);
+    _jir_n = _jir_n + j + 1 - i;
+    return 0;
+}
+# 1 when code offset `off` is inside one of them, in the fn being parsed.
+fn _jir_in(off): i64 {
+    var lo = _jir_lo;
+    var hi = _jir_n;
+    while (lo < hi) {   # the ones below `lo` start at `off` or before it, the ones from `hi` up behind it
+        var mid = (lo + hi) / 2;
+        if (load64(_jir_v + mid * 16) <= off) { lo = mid + 1; } else { hi = mid; }
+    }
+    if (lo == _jir_lo) { return 0; }
+    if (off < load64(_jir_v + lo * 16 - 8)) { return 1; }
     return 0;
 }
 fn _jir_reset(): i64 {

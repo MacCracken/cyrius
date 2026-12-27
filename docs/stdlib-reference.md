@@ -190,7 +190,7 @@ after the first statement uses the helper API.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place. A negative `len` is stored as given: such a slice has no element, and every index into it ends the program (exit 134) |
+| `slice_set` | `slice_set(&s, ptr, len) → 0` | Initialize in-place; from a whole array with an element type, `var b: T[N]`, `s = &b;` does the same (6.8.5), and any other address has no length of its own and needs this call. A negative `len` is stored as given: such a slice has no element, and every index into it ends the program (exit 134) |
 | `slice_of` | `slice_of(&s, ptr, len) → 0` | Builder alias for `slice_set` |
 | `slice_ptr` | `slice_ptr(&s) → ptr` | Read .ptr field |
 | `slice_len` | `slice_len(&s) → len` | Read .len field |
@@ -203,8 +203,8 @@ after the first statement uses the helper API.
 | `slice_from_buf` | `slice_from_buf(&dst, buf, len) → 0` | Init from `(buf, len)` pair |
 | `vec_as_slice` | `vec_as_slice(&dst, v) → 0` | Snapshot vec's first 16 bytes |
 | `slice_get_be` | `slice_get_be(&s, i, w) → value` | The `w`-byte (1..8) big-endian unsigned field at element `i` of a `[u8]` slice, every byte checked (`slice bounds violation`, exit 134) — the network parsers' multi-byte reads (6.7.18) |
-| `_slice_idx_get_W(&s, i)` | width 1/2/4/8/16 | Bounds-checked sized load (used by `s[i]` lowering) |
-| `_slice_idx_addr(&s, i, w)` | width 1/2/4/8 | Bounds-checked element address (used by `s[i] = v`, `s[i] OP= v` and a signed `s[i]`, 6.7.8) |
+| `_slice_idx_get_W(&s, i)` | width 1/2/4/8/16 | Bounds-checked sized load, zero-extended, for a slice reached through its address; `s[i]` on a slice local is compiled in place and calls none of them (6.8.5) |
+| `_slice_idx_addr(&s, i, w)` | any width | Bounds-checked element address, the same way (6.7.8) |
 | `slice_unchecked_get_W(&s, i)` | width 1/2/4/8/16 | Same as above, no bounds check |
 | `sys_read_slice` | `sys_read_slice(fd, &s) → n/-errno` | `sys_read` taking a slice (v5.8.18); -22 for a negative length (6.8.3). On Windows a slice of 4 GiB or more reads at most 1 GiB a call (6.8.3; it answered 0, or read too little) |
 | `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with min-length cap (v5.8.18); 0 and nothing copied for a negative length (6.8.3) |

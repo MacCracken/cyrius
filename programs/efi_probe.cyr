@@ -18,6 +18,10 @@
 # touches RCX or RDX, so the firmware arguments survive into our first
 # user byte — and the landing stays an EVEN number of bytes, which is
 # what keeps the CHAR16 msg below 2-byte aligned.
+# 6.8.5: in front of the park stand 184 bytes more, which keep the
+# registers that are the firmware's and give them back when the image
+# returns (EEFI_KEEP_REGS, src/backend/x86/emit.cyr): every offset below
+# from 0x05 on is 0xb8 higher in the file, and nothing else changed.
 #
 # Byte-level entry layout (offsets relative to .text start; verified
 # against a real build with `xxd`, not derived on paper):

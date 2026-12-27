@@ -33,7 +33,7 @@
 #       S13 a gate that takes a tool from build/ gets one built from the copy's source, in a tree that has
 #           none and in one whose build/cyrius is older than its source; a programs/ tool's mutant is
 #           compiled into it
-#   L   the real lists: tests/data/mutants/*.txt (the 18 sample mutants of slice / overflow / str / regex, the
+#   L   the real lists: tests/data/mutants/*.txt (the 21 sample mutants of slice / overflow / str / regex, the
 #       9 network-parser bounds, the 27 of a failed TLS handshake write, and since 6.7.23 the derive's JSON and Debug, the
 #       inline enum's match, lib/unicode's UTF-8 reader, tables, properties and full lowercase, lib/regex.cyr's empty
 #       iterations, the native TLS refusal log, fmt_float's exact digits and proc_kill_tree, and since 6.8.0
@@ -72,7 +72,7 @@ CC=${CYCC:-"$ROOT/build/cycc"}
 for t in git timeout; do
     command -v $t > /dev/null 2>&1 || { echo "SKIP: $G: no $t on PATH (the driver needs it)"; exit 77; }
 done
-FLOOR=829   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.5; raise it as they grow
+FLOOR=832   # what the lists of tests/data/mutants/ and the gates' headers it reads declared at 6.8.5; raise it as they grow
 D=$(mktemp -d) && [ -d "$D" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
 trap 'rm -rf "$D"' EXIT INT TERM
 FAILS=0

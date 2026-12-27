@@ -1,0 +1,91 @@
+# struct_operator_operand_inner_name.tcyr — 6.8.5. THE RIGHT OPERAND OF A STRUCT'S OPERATOR FN IS ITS VALUE, WHATEVER NAME IT
+# READS LAST.
+#
+# ⛔ THROUGH 6.8.4, for a struct over 8 bytes, `q - rd(q)` with `fn K2_sub(a: K2, b): i64` passed the ADDRESS of q for b, with no
+# message: the operand's variable was taken to be the last name read, also where the operand is longer than a name. So
+# did `q - (0 + rd(q))`, `q - arr[rd(q)]`, `q - rd(s)` with another struct s, an `#inline` operator fn, a generic one, one that
+# returns a struct, and a global at top level. `q - rd(&q)` and `var n = rd(q); q - n` were right.
+# Here every operand comes to 7. A bare name, in parentheses too, still passes its struct (the `name` rows).
+#
+# The gate tests/gates/frontend/struct_operand_binding.sh runs this file on x86_64, aarch64, cx and PE, the release gate on the
+# five machines. CHANGELOG [6.8.5]
+include "lib/syscalls.cyr"
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+
+struct K1 { v; }
+struct K2 { a; b; }
+struct K3 { x; y; z; }
+fn rd(p): i64 { return 7; }
+fn rd2(a, b): i64 { return 7; }
+fn at(p): i64 { return load64(p + 8); }
+fn K1_sub(a: K1, b): i64 { return a.v * 100 + b; }
+fn K2_sub(a: K2, b): i64 { return a.a * 100 + b; }
+fn K3_sub(a: K3, n: i64): i64 { return a.x * 100 + n; }
+#inline
+fn K2_add(a: K2, b): i64 { return a.a * 200 + b; }
+fn K2_mul(a: K2, b): K2 { var r = K2 { a.a * 300 + b, a.b }; return r; }
+fn K2_div(a: K2, b): K3 { var r = K3 { a.a * 400 + b, a.b, 5 }; return r; }
+fn Kn_sub(a: Kn, b: Kn): i64 { return a.a * 100 + b.b; }
+struct Kn { a; b; }
+fn Kg_sub<T>(a: Kg, b: T): i64 { return a.a * 100 + b; }
+struct Kg { a; b; }
+impl K2 { fn sev(self, p): i64 { return 7; } }
+var G = K2 { 1, 2 };
+
+fn go(): i64 {
+    var q = K2 { 1, 2 };
+    var s = K3 { 3, 4, 5 };
+    var o = K1 { 1 };
+    var arr: i64[8];
+    arr[7] = 7;
+    var one = 1;
+    assert_eq(q - rd(q), 107, "a call that is given q");
+    assert_eq(q - rd(&q), 107, "a call that is given &q");
+    assert_eq(q - rd(s), 107, "a call that is given another struct");
+    assert_eq(q - rd((q)), 107, "a call that is given (q)");
+    assert_eq(q - (rd(q)), 107, "the call in parentheses");
+    assert_eq(q - (0 + rd(q)), 107, "0 + the call");
+    assert_eq(q - rd2(1, q), 107, "a call whose last argument is q");
+    assert_eq(q - rd2(q, 1), 107, "a call whose first argument is q");
+    assert_eq(q - q.sev(s), 107, "a method that is given a struct");
+    assert_eq(q - arr[rd(q)], 107, "an element whose index reads q");
+    assert_eq(q - (if (one == 1) { rd(q) } else { 0 }), 107, "an if value");
+    assert_eq(q - rd(G), 107, "a call that is given a global");
+    assert_eq(G - rd(q), 107, "a global on the left");
+    assert_eq(G - rd(G), 107, "a global on both sides");
+    assert_eq(s - rd(s), 307, "a parameter that is an i64, 24 bytes on the left");
+    assert_eq(o - rd(q), 107, "8 bytes on the left");
+    assert_eq(q - rd(o), 107, "a call that is given a struct of 8 bytes");
+    assert_eq(q + rd(q), 207, "an #inline operator fn");
+    assert_eq(q + (0 + rd(q)), 207, "an #inline operator fn, 0 + the call");
+    var r = q * rd(q);
+    assert_eq(r.a * 10 + r.b, 3072, "an operator fn that returns 16 bytes");
+    var t = q / rd(q);
+    assert_eq(t.x * 100 + t.y * 10 + t.z, 40725, "an operator fn that returns 24 bytes");
+    var k = Kg { 1, 2 };
+    assert_eq(k - rd(k), 107, "a generic operator fn");
+    var n = Kn { 1, 2 };
+    var m = Kn { 3, 4 };
+    assert_eq(n - m, 104, "name: m");
+    assert_eq(n - ((m)), 104, "name: ((m))");
+    assert_eq((q - q) - 100 == &q, 1, "name: q into a parameter with no type is its address, as rd(q) passes it");
+    var f = |x| q - at(&q) + x;
+    assert_eq(fncall1(f, 1), 103, "in a closure, with &q");
+    return 0;
+}
+fn par(q: K2, s: K3): i64 { return (q - rd(q)) * 1000 + (q - rd(s)); }
+fn by_value(): i64 {
+    var q = K2 { 1, 2 };
+    var s = K3 { 3, 4, 5 };
+    return par(q, s);
+}
+
+alloc_init();
+go();
+assert_eq(by_value(), 107107, "by-value parameters");
+assert_eq(G - rd(G), 107, "at top level");
+assert_eq(G + (0 + rd(G)), 207, "at top level, an #inline operator fn");
+var r = assert_summary();
+syscall(60, r);

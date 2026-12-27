@@ -1,0 +1,120 @@
+# PARSER — expr: what a program does when `alloc` has no memory for something the compiler itself makes (`_nmem_*`).
+# ================================================================
+# ⛔ 6.8.5 — A FUTURE OR A CLOSURE THAT CANNOT HAVE ITS MEMORY STOPS THE PROGRAM (the user's D5, 2026-12-25). An `async fn`'s
+# constructor (parse/fn/def.cyr) and a closure that captures (parse/expr/factor.cyr) call `alloc` and store through its
+# answer, and `alloc` answers 0 when it cannot: the first store went to address 0. Now the answer is tested where it
+# comes back, and 0 is a line on stderr that names what was being made and exit code 70, as an arena that is full
+# (lib/alloc.cyr, ARENA_FULL_ABORT).
+#
+# Where the object is made stand the test, a branch and a call without an argument. What is called is one fn a kind, written
+# after the program's own code (`_nmem_tail`) and only when the program makes that kind: a program with no closure that
+# captures and no `async fn` has not a byte of it. The two fns are written here and not in lib/fatal.cyr, whose exit it
+# is: a program may define an `alloc` of its own and include nothing. CHANGELOG [6.8.5]
+var _nmem_ff = 0 - 1;   # the fn that stops for a Future, -1: none asked for
+var _nmem_fc = 0 - 1;   # ... and the one for a closure
+
+# The stopping fn of kind `k` (0 a Future, 1 a closure), registered at the first question.
+fn _nmem_fn(S, k): i64 {
+    if (k == 0) {
+        if (_nmem_ff < 0) { _nmem_ff = _nmem_reg(S, "__cyrius_no_mem_future"); }
+        return _nmem_ff;
+    }
+    if (_nmem_fc < 0) { _nmem_fc = _nmem_reg(S, "__cyrius_no_mem_closure"); }
+    return _nmem_fc;
+}
+fn _nmem_reg(S, nm): i64 {
+    NPOS_GUARD(S, 32);
+    var o = GNPOS(S);
+    var i = 0;
+    while (load8(nm + i) != 0) { store8(S + 0xEC00000 + o + i, load8(nm + i)); i = i + 1; }
+    store8(S + 0xEC00000 + o + i, 0);
+    SNPOS(S, o + i + 1);
+    return REGFN(S, o);
+}
+# 1 = fn `fi` is one of the two: called already and written later (`_warn_undefined_prepass`).
+fn _nmem_own(fi): i64 {
+    if (fi < 0) { return 0; }
+    if (fi == _nmem_ff || fi == _nmem_fc) { return 1; }
+    return 0;
+}
+
+# Right after the call of `alloc`: the first register is its answer, and still is behind this when it is not 0. (cx has no
+# flags: its branch writes the comparison over the register, so the answer is kept beside it.) The landing does not count
+# against the 1,023 jump targets a fn has on x86 (`_jie_add`): each closure of a fn brings one.
+fn _nmem_test(S, k): i64 {
+    var fi = _nmem_fn(S, k);
+    var cp = GCP(S);
+    if (_TARGET_CX == 1) { EMOVR3RAX(S); }
+    ETESTAZ(S);
+    var j = EJCC(S, 0x85);
+    ECALLPOPS(S, 0);
+    ECALLFIX(S, fi);
+    ECALLCLEAN(S, 0);
+    EPATCH(S, j);
+    if (_TARGET_CX == 1) { EMOVRA_R3(S); }
+    _jie_add(S, cp);
+    return 0;
+}
+
+# After the program's last instruction, in every driver, and before the stubs its system calls may ask for: the bodies of
+# the ones that are called. Nothing falls into them.
+fn _nmem_tail(S): i64 {
+    if (_nmem_ff >= 0) { _nmem_body(S, _nmem_ff, "out of memory: a Future's object\n"); }
+    if (_nmem_fc >= 0) { _nmem_body(S, _nmem_fc, "out of memory: a closure's environment\n"); }
+    return 0;
+}
+fn _nmem_body(S, fi, msg): i64 {
+    var st = _fnst_save(S);
+    var xd = _xdepth;
+    _xdepth = 0;
+    _cur_fn_ix = fi;
+    S64(_fnt_offsets + fi * 8, GCP(S));
+    EFNPRO(S);
+    var fp = ESUBRSP(S);   # a frame of 0 bytes, as every fn with nothing to keep has
+    if (L64(S + 0x18FCA0) == 1) { EHALT(S); }   # a kernel image: nobody to tell and nothing to exit to
+    else {
+        if (_TARGET_EFI_APPLICATION == 0) { _nmem_say(S, msg); }   # UEFI has no fd 2, and its exit is a return to the firmware
+        var nr = 60;
+        if (_TARGET_AGNOS == 1) { nr = 0; }
+        EMOVI(S, nr);
+        EPUSHR(S);
+        EMOVI(S, 70);
+        EPUSHR(S);
+        _nmem_sys(S, nr, 2);
+    }
+    EFNEPI(S);
+    EPATCHFRAME(S, fp, 0);
+    SFNE(S, fi, GCP(S));
+    _xdepth = xd;
+    _fnst_restore(S, st);
+    return 0;
+}
+# write(2, msg, its length)
+fn _nmem_say(S, msg): i64 {
+    var n = _cstr_len(msg);
+    var so = GSPOS(S);
+    if (so + n + 1 > 2097152) {
+        _ew("error: string data overflow (2MB limit)\n", 40);
+        _die(1);
+    }
+    var i = 0;
+    while (i <= n) { store8(S + 0x21A000 + so + i, load8(msg + i)); i = i + 1; }
+    _sp_set(S, so + n + 1);
+    EMOVI(S, 1);
+    EPUSHR(S);
+    EMOVI(S, 2);
+    EPUSHR(S);
+    ESADDR(S, so);
+    EPUSHR(S);
+    EMOVI(S, n);
+    EPUSHR(S);
+    return _nmem_sys(S, 1, 4);
+}
+# The system call `n`, whose `a` values (the number counted) are pushed: what `_pf_syscall` does with a number it knows.
+fn _nmem_sys(S, n, a): i64 {
+    _sc_args_done(S, n, a);   # the coverage mode's dump before an exit
+    if (_TARGET_MACHO != 0) { if (_macho_routed(S, n, a) == 1) { return 0; } }
+    if (_TARGET_PE == 1) { if (_pe_route_lit(S, n, a) == 1) { return 0; } }
+    ESCPOPS(S, a, n);
+    return 0;
+}

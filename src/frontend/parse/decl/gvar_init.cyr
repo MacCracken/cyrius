@@ -1089,11 +1089,15 @@ fn _tps_warn_g(S, gvi, st): i64 {
 # of those and the call under parentheses that wrap the value whole (`(h.name)`, `(str_from(..))` — in the local too).
 # 1 = the value from `st` to its `;` is one primary the local's arm types as the destination's pointee (`_tpv_sid`,
 # parse/assign_copy.cyr: the same reader) and that pointee is `Str`. A field of any other type (`h.n`) is still warned
-# about.
+# about. 6.8.5: or the name of a handle of the pointee, any struct's: `var p: *P3 = GH;`, `GP = GH;` with a `GH: P3` that
+# holds an address, and with a captured handle, warned where a handle local did not. CHANGELOG [6.8.5]
 fn _tp_call_pointee(S, st, psid): i64 {
     if (st < 0) { return 0; }
     if (psid <= 0) { return 0; }
-    if (psid != _STR_SID(S)) { return 0; }
+    if (psid != _STR_SID(S)) {
+        if (_hl_hst(S, st, GTI(S)) == psid) { return 1; }   # 6.8.5: another struct's handle, by its name
+        return 0;
+    }
     if (_tp_hdl_name(S, st) == 1) { return 1; }   # 6.7.16: a `Str` handle's name
     if (_tpv_sid(S, st) == psid) { return 1; }
     return 0;

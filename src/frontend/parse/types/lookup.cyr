@@ -217,9 +217,16 @@ fn _fvh_next(vi): i64 { return load64(_fvh_prev + vi * 8); }
 # 6.7.23 (D10, D11): the name written there, by the name it is registered under — its file's `mod`, or a `use`
 # (`_mod_vres`, parse/fn/def.cyr). A program with neither pays the one test. A DECLARATION asks `_findvar_raw` for the
 # name it registers. CHANGELOG [6.7.23]
+# ⛔ 6.8.5 — A NAME A CLOSURE CAPTURED IS NO GLOBAL'S (-1). A read finds the capture first, but the lookups that judge or
+# take an argument asked for a local and then here: `|x| v3(s)` with a captured `var s = alloc(24);` and a `var s = K3 { 9,
+# 9, 9 };` at top level passed the global's address, with no message, and `gt(p)` was bound to the global's struct.
+# CHANGELOG [6.8.5]
 fn _findvar_core(S, noff): i64 {
+    var nm = noff;
     if (_mod_vx == 1) { noff = _mod_vres(S, noff); }
-    return _findvar_raw(S, noff);
+    var vi = _findvar_raw(S, noff);
+    if (_cl_capturing == 1) { if (vi >= 0) { if (_cl_cap_esl(S, nm) >= 0) { return 0 - 1; } } }
+    return vi;
 }
 fn _findvar_raw(S, noff): i64 {
     var e = _fvh_head(S, noff);

@@ -100,6 +100,7 @@ var FN_MERGED_OFF[8192];    # tbase + MOD_OFF
 var FN_MERGED_END[8192];
 var FN_REACHED[8192];       # 1 = reachable from some _cyrius_init
 var FN_IS_INIT[8192];       # 1 = this is a module's _cyrius_init (always a root)
+var FN_LOCAL[8192];         # 1 = its symbol is LOCAL: the name is its module's alone (6.8.5)
 var FN_COUNT = 0;
 
 fn emsg(s): i64 { syscall(SYS_WRITE, 2, s, strlen(s)); return 0; }
@@ -168,9 +169,11 @@ fn gsym_find_or_add(name): i64 {
 # Load a single .o file into the module table. Returns module id, or -1 on error.
 fn load_module(path): i64 {
     if (MOD_COUNT >= MAX_MODULES) { emsg("error: too many modules (limit 64)\n"); return 0 - 1; }
-    var buf = alloc(1048576);
-    var n = file_read_all(path, buf, 1048576);
-    if (n <= 0) { emsg("error: cannot read "); emsg(path); emsg("\n"); return 0 - 1; }
+    # 6.8.5: the whole file. It was the first 1,048,576 bytes: a larger object has its symbols behind them, and the link
+    # ended in "module has no _cyrius_init", or left out what the rest defines. CHANGELOG [6.8.5]
+    var n = 0;
+    var buf = file_read_whole(path, &n);
+    if (buf == 0 || n <= 0) { emsg("error: cannot read "); emsg(path); emsg("\n"); return 0 - 1; }
     if (verify_elf_header(buf, n, path) == 0) { return 0 - 1; }
 
     var id = MOD_COUNT;
@@ -417,10 +420,25 @@ fn build_merged_data(): i64 {
     return 1;
 }
 
+# 1 = a relocation of module `mi` names its symbol `si`.
+fn sym_used(mi, si): i64 {
+    var rela = load64(&MOD_BUF + mi * 8) + load64(&MOD_RELA_OFF + mi * 8);
+    var n = load64(&MOD_RELA_SIZE + mi * 8) / 24;
+    var i = 0;
+    while (i < n) {
+        if ((load64(rela + i * 24 + 8) >> 32) == si) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
 # Pass 2: walk each module's symtab, populate the global symbol table.
 # A strong defined symbol (GLOBAL, st_shndx != 0) claims ownership.
 # If a symbol is defined twice strongly, flag as duplicate.
 # If undefined (UND), just ensure a slot exists so we can detect unresolved.
+# ⛔ 6.8.5 — AN UNDEFINED NAME THAT NOTHING USES IS NOT MISSING, as for GNU ld. A program that calls through a `dyn`
+# lists the trait's member as one (`dyn Show.sh`: a signature, no fn), and none of them linked: "unresolved reference
+# to 'dyn Show.sh'". CHANGELOG [6.8.5]
 fn merge_symbols(): i64 {
     var mi = 0;
     while (mi < MOD_COUNT) {
@@ -460,6 +478,7 @@ fn merge_symbols(): i64 {
                             skip_gsym = 1;
                         }
                     }
+                    if (st_shndx == 0) { if (sym_used(mi, si) == 0) { skip_gsym = 1; } }
                     if (strlen(name_ptr) > 0 && skip_gsym == 0) {
                         var gi = gsym_find_or_add(name_ptr);
                         if (st_shndx != 0) {
@@ -634,11 +653,27 @@ fn find_fn_by_mod_off(mi, mod_off): i64 {
 }
 
 # Find a fn index by name across all modules. Returns -1 if not found.
-# Used for global/weak function references.
+# Used for global/weak function references, so a LOCAL fn of the name is not the one.
 fn find_fn_by_name(name): i64 {
     var fi = 0;
     while (fi < FN_COUNT) {
-        if (streq(load64(&FN_NAMEP + fi * 8), name) == 1) { return fi; }
+        if (load64(&FN_LOCAL + fi * 8) == 0) { if (streq(load64(&FN_NAMEP + fi * 8), name) == 1) { return fi; } }
+        fi = fi + 1;
+    }
+    return 0 - 1;
+}
+
+# The final VA of the place `mod_off` bytes into module `mi`'s .text: as far into its fn as it was. -1 when no fn holds
+# it.
+fn text_va(mi, mod_off): i64 {
+    var fi = 0;
+    while (fi < FN_COUNT) {
+        if (load64(&FN_MODULE + fi * 8) == mi) {
+            var st = load64(&FN_MOD_OFF + fi * 8);
+            if (mod_off >= st && mod_off < load64(&FN_MOD_END + fi * 8)) {
+                return ENTRY_VA + load64(&FN_MERGED_OFF + fi * 8) + mod_off - st;
+            }
+        }
         fi = fi + 1;
     }
     return 0 - 1;
@@ -648,8 +683,9 @@ fn find_fn_by_name(name): i64 {
 # `sym_idx`. Returns the symbol's final VA, or -1 if UND/not found.
 # Uses the FN table for function symbols (works pre- and post-compaction).
 # Data/rodata section symbols use MOD_*_BASE (layouts don't change in
-# compaction).
-fn resolve_sym_va(mi, sym_idx): i64 {
+# compaction). `add` is the relocation's addend: .text's own symbol says a place by it (a rel32's is the place - 4), and
+# each fn of the section may have moved by another distance. CHANGELOG [6.8.5]
+fn resolve_sym_va(mi, sym_idx, add): i64 {
     var buf = load64(&MOD_BUF + mi * 8);
     var symtab_off = load64(&MOD_SYMTAB_OFF + mi * 8);
     var strtab_off = load64(&MOD_STRTAB_OFF + mi * 8);
@@ -664,8 +700,11 @@ fn resolve_sym_va(mi, sym_idx): i64 {
     # cycc's relocations encode the in-section offset in the addend, so
     # st_value is usually 0; we still add it for correctness.
     if (sttyp == STT_SECTION) {
-        # .text section refs would need byte-level mapping (old offset →
-        # new offset) post-compaction. cycc doesn't emit these today.
+        if (st_shndx == load64(&MOD_TEXT_SHNDX + mi * 8)) {
+            var pva = text_va(mi, st_value + add + 4);
+            if (pva < 0) { return pva; }
+            return pva - add - 4;
+        }
         if (st_shndx == load64(&MOD_DATA_SHNDX + mi * 8)) {
             return DATA_VA + load64(&MOD_DATA_BASE + mi * 8) + st_value;
         }
@@ -738,7 +777,7 @@ fn apply_relocations(): i64 {
             var patch_merged_off = load64(&FN_MERGED_OFF + host_fi * 8)
             + (r_off - host_mod_start);
             var patch_va = ENTRY_VA + patch_merged_off;
-            var target_va = resolve_sym_va(mi, r_sym);
+            var target_va = resolve_sym_va(mi, r_sym, r_add);
             if (target_va < 0) {
                 emsg("error: unresolved symbol for reloc in module ");
                 var eb[24]; var el = fmt_int_buf(mi, &eb);
@@ -854,6 +893,7 @@ fn collect_functions(): i64 {
                 store64(&FN_REACHED + fi * 8, 1);
                 var is_init = streq(name_ptr, "_cyrius_init");
                 store64(&FN_IS_INIT + fi * 8, is_init);
+                store64(&FN_LOCAL + fi * 8, (st_info >> 4) == STB_LOCAL);
                 FN_COUNT = FN_COUNT + 1;
             }
             si = si + 1;
@@ -910,21 +950,54 @@ fn dce_enqueue(fi): i64 {
     return 0;
 }
 
-# Scan [start, end) in merged .text for E8/E9 rel32 instructions, mark
-# the target function as reached if the rel32 lands inside a known fn.
+# The fn that holds merged .text offset `t` is reached, when `t` is in the text and in one.
+fn dce_reach(t): i64 {
+    if (t < 0 || t >= MERGED_TEXT_SIZE) { return 0; }
+    var fi = find_fn_at(t);
+    if (fi >= 0) { dce_enqueue(fi); }
+    return 0;
+}
+
+# A jump at the fn `src` goes to merged offset `t`. To a fn's first byte it is a tail call. Anywhere else it is a jump
+# inside one source fn, over the bodies that stand in it (a closure's, a generic's instance): each has a symbol of its
+# own, so the fn is several here, and what lies between the jump and its landing stays with it, reached or not, at the
+# distance it has. A body has an E9 over it in front, so a conditional jump over it needs no look of its own.
+# ⛔ 6.8.5 — a body between that nothing called was dropped (an `#inline` generic's instance), the two ends moved apart,
+# and a conditional jump over it landed elsewhere: exit 139. CHANGELOG [6.8.5]
+fn dce_jump(src, t): i64 {
+    if (t < 0 || t >= MERGED_TEXT_SIZE) { return 0; }
+    var to = find_fn_at(t);
+    if (to < 0 || to == src) { return 0; }
+    dce_enqueue(to);
+    var lo = load64(&FN_MERGED_OFF + src * 8);
+    var hi = load64(&FN_MERGED_OFF + to * 8);
+    if (t == hi || load64(&FN_MODULE + to * 8) != load64(&FN_MODULE + src * 8)) { return 0; }
+    if (hi < lo) { var x = lo; lo = hi; hi = x; }
+    var fi = 0;
+    while (fi < FN_COUNT) {
+        var o = load64(&FN_MERGED_OFF + fi * 8);
+        if (o > lo && o < hi) { dce_enqueue(fi); }
+        fi = fi + 1;
+    }
+    return 0;
+}
+
+# Scan [start, end) in merged .text for the instructions that name a fn, and mark it reached: E8 rel32 (a call), E9
+# rel32 (a jump) and 8D with a RIP-relative operand (`lea r, [rip + d]`, how cycc writes `&f`). Every byte is asked, a
+# constant's too: what is found by mistake is kept, no more.
+# ⛔ 6.8.5 — `&f` WAS NOT LOOKED FOR. A fn that is only reached through its address (a callback, a method behind a
+# dyn, what an `async fn` runs) was dropped, and the address was one in the packed text that was no longer its: a crash,
+# or another fn's code, with no message from the linker. CHANGELOG [6.8.5]
 fn dce_scan_fn(src_fi): i64 {
     var start = load64(&FN_MERGED_OFF + src_fi * 8);
     var end = load64(&FN_MERGED_END + src_fi * 8);
     var p = start;
     while (p + 5 <= end) {
         var op = load8(MERGED_TEXT + p);
-        if (op == 0xE8 || op == 0xE9) {
-            var rel = read_i32(MERGED_TEXT, p + 1);
-            var target = p + 5 + rel;
-            if (target >= 0 && target < MERGED_TEXT_SIZE) {
-                var tgt_fi = find_fn_at(target);
-                if (tgt_fi >= 0) { dce_enqueue(tgt_fi); }
-            }
+        if (op == 0xE8) { dce_reach(p + 5 + read_i32(MERGED_TEXT, p + 1)); }
+        if (op == 0xE9) { dce_jump(src_fi, p + 5 + read_i32(MERGED_TEXT, p + 1)); }
+        if (op == 0x8D && p + 6 <= end) {
+            if ((load8(MERGED_TEXT + p + 1) & 0xC7) == 5) { dce_reach(p + 6 + read_i32(MERGED_TEXT, p + 2)); }
         }
         p = p + 1;
     }
@@ -992,10 +1065,10 @@ var FN_NEW_OFF[8192];    # new merged offset per reached fn (-1 if dead)
 
 # After DCE has marked FN_REACHED, repack merged .text keeping only the
 # reached functions. Copies original module bytes (from each .o file) to
-# the new layout, so intra-module rel32 bytes are in their original
-# (module-local) form. apply_relocations will re-patch cross-module and
-# data-ref sites; remap_intra_module_calls walks E8/E9 and fixes
-# intra-module rel32 against the new offsets.
+# the new layout. apply_relocations then patches every call, address and
+# data reference of a reached fn again: an object has a relocation for each
+# (6.8.5: the direct calls too, which were found by their E8 / E9 bytes, a
+# constant's among them). A jump inside a fn needs none: `dce_jump`.
 # Returns the new text size.
 fn compact_text(): i64 {
     var dead = 0;
@@ -1077,66 +1150,6 @@ fn compact_text(): i64 {
     # Data / rodata / bss VAs shift because text got smaller.
     set_data_vas();
     return new_size;
-}
-
-# Walk the compacted merged .text, for each intra-module E8/E9 rel32 that
-# points to another fn in the same module, patch the rel32 against the
-# new layout. Cross-module calls had their bytes reset to 0 by the
-# copy-from-original step in compact_text — apply_relocations will
-# patch them using .rela.text. Data/rodata LEA sites likewise.
-fn remap_intra_module_calls(): i64 {
-    var fi = 0;
-    while (fi < FN_COUNT) {
-        if (load64(&FN_REACHED + fi * 8) == 1) {
-            var fn_mod = load64(&FN_MODULE + fi * 8);
-            var fn_start = load64(&FN_MERGED_OFF + fi * 8);
-            var fn_end = load64(&FN_MERGED_END + fi * 8);
-            var mod_fn_start = load64(&FN_MOD_OFF + fi * 8);
-            var p = fn_start;
-            while (p + 5 <= fn_end) {
-                var op = load8(MERGED_TEXT + p);
-                if (op == 0xE8 || op == 0xE9) {
-                    var rel = read_i32(MERGED_TEXT, p + 1);
-                    if (rel != 0) {
-                        # Compute what this rel32 pointed to in the
-                        # ORIGINAL module's .text.
-                        var offset_in_fn = p - fn_start;
-                        var old_src_mod_off = mod_fn_start + offset_in_fn;
-                        var old_target_mod_off = old_src_mod_off + 5 + rel;
-                        # Find the target fn in the SAME module.
-                        var tgt_fi = 0 - 1;
-                        var fj = 0;
-                        while (fj < FN_COUNT) {
-                            if (load64(&FN_MODULE + fj * 8) == fn_mod) {
-                                var tstart = load64(&FN_MOD_OFF + fj * 8);
-                                var tend = load64(&FN_MOD_END + fj * 8);
-                                if (old_target_mod_off >= tstart
-                                  && old_target_mod_off < tend) {
-                                    tgt_fi = fj;
-                                    fj = FN_COUNT;
-                                }
-                            }
-                            fj = fj + 1;
-                        }
-                        if (tgt_fi >= 0
-                          && load64(&FN_REACHED + tgt_fi * 8) == 1) {
-                            var tmod_start = load64(&FN_MOD_OFF + tgt_fi * 8);
-                            var new_tgt_off = load64(&FN_MERGED_OFF + tgt_fi * 8)
-                            + (old_target_mod_off - tmod_start);
-                            var new_rel = new_tgt_off - (p + 5);
-                            store8(MERGED_TEXT + p + 1, new_rel & 0xFF);
-                            store8(MERGED_TEXT + p + 2, (new_rel >> 8) & 0xFF);
-                            store8(MERGED_TEXT + p + 3, (new_rel >> 16) & 0xFF);
-                            store8(MERGED_TEXT + p + 4, (new_rel >> 24) & 0xFF);
-                        }
-                    }
-                }
-                p = p + 1;
-            }
-        }
-        fi = fi + 1;
-    }
-    return 0;
 }
 
 # Write the linked merged sections as an ET_EXEC ELF to `out_path`.
@@ -1448,8 +1461,7 @@ fn main(): i64 {
         emsg(" relocation error(s)\n");
         return 1;
     }
-    # DCE reachability + compaction: drop dead fns, remap intra-module
-    # calls in the new layout, then re-apply all relocations.
+    # DCE reachability + compaction: drop dead fns, then re-apply all relocations in the new layout.
     run_dce();
     var old_size = MERGED_TEXT_SIZE;
     var new_size = compact_text();
@@ -1457,7 +1469,6 @@ fn main(): i64 {
         prints("  compacted: "); printn(old_size);
         prints(" → "); printn(new_size);
         prints(" bytes (-"); printn(old_size - new_size); prints(")\n");
-        remap_intra_module_calls();
         var rerrs2 = apply_relocations();
         if (rerrs2 > 0) {
             emsg("cyrld: post-compaction reloc errors\n");

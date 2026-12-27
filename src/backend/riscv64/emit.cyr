@@ -758,6 +758,8 @@ fn _rv_halt(S): i64 {
     return 0;
 }
 
+fn EHALT(S): i64 { return _rv_halt(S); }   # the name the other backends have (parse/expr/nomem.cyr)
+
 # A KERNEL IMAGE'S ENTRY, the first code of its landing. The firmware starts it in supervisor mode with a0 the hart (the
 # core), a1 the device tree, paging and sstatus.SIE off (the SBI specification); the rest is as the firmware or a loader
 # left it, so the entry makes it:

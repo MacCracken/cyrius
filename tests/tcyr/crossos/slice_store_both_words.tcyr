@@ -1,13 +1,15 @@
-# slice_store_both_words.tcyr — 6.8.5 — a slice stored into a slice brings its length, and 0 clears both words (the user's
-# decision, 2026-12-25).
+# slice_store_both_words.tcyr — 6.8.5 — a slice stored into a slice brings its length, `&b` of an array `var b: U[N]` its N,
+# and 0 clears both words (the user's decisions, 2026-12-25).
 #
-# Through 6.8.4 a fn's `var r: [T] = s;` put s's pointer into the length as well, so no index was ever out of range; `u = s;`
-# copied the pointer alone, so u kept the length it had; `s = 0;` cleared the pointer alone, so `s[0]` read address 0. What
-# a slice is stored FROM and INTO is walked here: a local, a closure's capture, a top-level slice; the declaration, the
-# assignment and the for step. Any other value keeps what it did. The refusal of another element width and the bounds
-# violations: tests/gates/frontend/slice_store_both_words.sh. In a coroutine: that gate too (an `async fn` needs CYRIUS_ASYNC=1).
+# Through 6.8.4 a fn's `var r: [T] = s;` or `= &b;` put the pointer into the length as well, so no index was ever out of
+# range; `u = s;` and `u = &b;` stored the pointer alone, so u kept the length it had; `s = 0;` cleared the pointer alone, so
+# `s[0]` read address 0. What a slice is stored FROM and INTO is walked here: a local, a closure's capture, a top-level
+# slice, a stack, global, static and captured array of every kind of element; the declaration, the assignment and the for
+# step. The refusals (another element width, a value with no length) and the bounds violations:
+# tests/gates/frontend/slice_store_both_words.sh. In a coroutine: that gate too (an `async fn` needs CYRIUS_ASYNC=1).
 #
-# CROSS-HOST: the two-word copy and the clear are each backend's (EW128_ACCM / EW128_ACCI).
+# CROSS-HOST: the two-word copy and the clear are each backend's (EW128_ACCM / EW128_ACCI), and so is the address of each
+# place an array is in.
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
@@ -16,14 +18,19 @@ include "lib/slice.cyr"
 include "lib/assert.cyr"
 
 struct P3 { x; y; z; }
+struct S3 { a: u8; b: u8; c: u8; }
+struct None { }
 enum K { NONE = 0; SOME = 1; }
 const CZ = 0;
 var g_i: i64[4];
-var g_z = 0;
+var g_b: u8[5];
+var g_s: S3[2];
+var g_p: P3[3];
+var g_f: f32[3];
+var g_n: None[3];
 
 fn is(s, p, n): i64 { return slice_ptr(s) == p && slice_len(s) == n; }
 fn id(p): i64 { return p; }
-fn zero(p): i64 { return 0; }
 
 fn declared(): i64 {
     var s: [i64] = 0; slice_set(&s, &g_i, 4);
@@ -93,38 +100,113 @@ fn cleared(): i64 {
     slice_set(&s, &g_i, 4); s = (K.NONE); assert_eq(is(&s, 0, 0), 1, "s = (K.NONE)");
     return 0;
 }
-fn others(): i64 {
-    var p = &g_i; var z = 0; var q: *i64 = &g_i;
-    var t: [i64] = 0; slice_set(&t, p, 3);
-    var s: [i64] = 0;
-    slice_set(&s, 8, 4); s = p;         assert_eq(is(&s, p, 4), 1, "s = p: the pointer alone");
-    slice_set(&s, 8, 4); s = q;         assert_eq(is(&s, p, 4), 1, "s = q, a *i64");
-    slice_set(&s, 8, 4); s = id(p);     assert_eq(is(&s, p, 4), 1, "s = a call");
-    slice_set(&s, 8, 4); s = z;         assert_eq(is(&s, 0, 4), 1, "s = a variable that is 0");
-    slice_set(&s, 8, 4); s = g_z;       assert_eq(is(&s, 0, 4), 1, "s = a global that is 0");
-    slice_set(&s, 8, 4); s = zero(0);   assert_eq(is(&s, 0, 4), 1, "s = a call that answers 0");
-    slice_set(&s, 8, 4); s = K.SOME;    assert_eq(is(&s, 1, 4), 1, "s = K.SOME");
-    # Values that END in a 0 or in a slice's name: aarch64's `p + (0)` ends at the code address its `(0)` did.
-    slice_set(&s, 8, 4); s = p + 0;     assert_eq(is(&s, p, 4), 1, "s = p + 0");
-    slice_set(&s, 8, 4); s = p + (0);   assert_eq(is(&s, p, 4), 1, "s = p + (0)");
-    slice_set(&s, 8, 4); s = (p) + (0); assert_eq(is(&s, p, 4), 1, "s = (p) + (0)");
-    slice_set(&s, 8, 4); s = p - (0);   assert_eq(is(&s, p, 4), 1, "s = p - (0)");
-    slice_set(&s, 8, 4); s = p | (0);   assert_eq(is(&s, p, 4), 1, "s = p | (0)");
-    slice_set(&s, 8, 4); s = z || 0;    assert_eq(is(&s, 0, 4), 1, "s = z || 0");
-    slice_set(&s, 8, 4); s = p || 0;    assert_eq(is(&s, 1, 4), 1, "s = p || 0");
-    slice_set(&s, 8, 4); s = z && 0;    assert_eq(is(&s, 0, 4), 1, "s = z && 0");
-    slice_set(&s, 8, 4); s = 1 - 1;     assert_eq(is(&s, 0, 4), 1, "s = 1 - 1, an expression");
-    slice_set(&s, 8, 4); s = z + t;     assert_eq(is(&s, p, 4), 1, "s = z + t");
-    slice_set(&s, 8, 4); s = z | (t);   assert_eq(is(&s, p, 4), 1, "s = z | (t)");
-    slice_set(&s, 8, 4); s = (0) + (t); assert_eq(is(&s, p, 4), 1, "s = (0) + (t)");
-    slice_set(&s, 8, 4); s = t + 8;     assert_eq(is(&s, p + 8, 4), 1, "s = t + 8");
-    slice_set(&s, 8, 4); s = t.ptr;     assert_eq(is(&s, p, 4), 1, "s = t.ptr");
-    # A slice's name where a word is wanted stays its pointer.
+# A slice's name where a word is wanted stays its pointer.
+fn word(): i64 {
+    var p = &g_i; var t: [i64] = 0; slice_set(&t, p, 3);
     var w = t;                          assert_eq(w == p, 1, "var w = t is the pointer");
     w = 5; w = t;                       assert_eq(w == p, 1, "w = t is the pointer");
     assert_eq(id(t) == p, 1, "t as an argument is the pointer");
     return 0;
 }
+# `&b` of an array brings its N: exactly it, where `u8[5]` has eight bytes.
+fn array_declared(): i64 {
+    var b: i64[4]; b[0] = 21; b[3] = 24;
+    var g: [i64] = &b;
+    assert_eq(is(&g, &b, 4) * 100 + g[3], 124, "var g: [i64] = &b, a stack array");
+    var h: slice<i64> = (&b);
+    assert_eq(is(&h, &b, 4), 1, "var h: slice<i64> = (&b)");
+    var hh: [i64] = ((&b));
+    assert_eq(is(&hh, &b, 4), 1, "var hh: [i64] = ((&b))");
+    g[2] = 7; g.len = 2;
+    assert_eq(b[2] * 10 + h.len, 74, "a store through it is the array's; its length is its own");
+    var i: [i64] = &g_i;
+    assert_eq(is(&i, &g_i, 4) * 100 + i[1], 112, "a global array");
+    var c: u8[5]; c[4] = 9;
+    var d: [u8] = &c;
+    assert_eq(is(&d, &c, 5) * 100 + d[4], 109, "a u8[5]");
+    var e: [u8] = &g_b;
+    assert_eq(is(&e, &g_b, 5), 1, "a global u8[5]");
+    { var b: i64[2]; var g: [i64] = &b; assert_eq(is(&g, &b, 2), 1, "an inner b, of another N"); }
+    var o: slice = &b;
+    assert_eq(is(&o, &b, 4), 1, "into the bare `slice`");
+    return 0;
+}
+fn array_assigned(): i64 {
+    var b: i64[4]; var c: i64[2]; var s: [i64] = 0;
+    s = &b;                             assert_eq(is(&s, &b, 4), 1, "s = &b over an empty slice");
+    s = &c;                             assert_eq(is(&s, &c, 2), 1, "s = &c over a longer one");
+    s = (&g_i);                         assert_eq(is(&s, &g_i, 4), 1, "s = (&g_i)");
+    slice_set(&s, 8, 9);
+    for (var i = 0; i < 2; s = &c) { i = i + 1; }
+    assert_eq(is(&s, &c, 2), 1, "a for step s = &c");
+    var n = 0;
+    for (var i = 1; i <= 3; i = i + 1) {
+        var e: [i64] = &c;
+        n = n * 10 + e.len;
+        e.len = 7;
+        e = &b;
+        n = n * 10 + e.len;
+    }
+    assert_eq(n, 242424, "declared again in a loop");
+    var p = &b; var q = &c; s = &b;     assert_eq(is(&s, p, 4), 1, "the last `&` counts");
+    return 0;
+}
+# One that is over the frame's budget is in static storage.
+fn array_static(): i64 {
+    var b: i64[20000]; b[19999] = 5;
+    var g: [i64] = &b; var u: [i64] = 0; u = &b;
+    assert_eq(is(&g, &b, 20000) * 10 + g[19999], 15, "var g: [i64] = &b, b in static storage");
+    assert_eq(is(&u, &b, 20000), 1, "u = &b, b in static storage");
+    var t: S3[50001]; var v: [S3] = &t;
+    assert_eq(is(&v, &t, 50001), 1, "3-byte structs in static storage");
+    return 0;
+}
+# Every kind of element, on the stack and in a global.
+fn array_kinds(): i64 {
+    var a: i8[3]; a[2] = 0 - 4; var a1: [i8] = &a; assert_eq(is(&a1, &a, 3) * 10 + (a1[2] == 0 - 4), 11, "i8");
+    var b: u16[5]; var b1: [u16] = &b; assert_eq(is(&b1, &b, 5), 1, "u16");
+    var c: i32[7]; var c1: [i32] = &c; assert_eq(is(&c1, &c, 7), 1, "i32");
+    var d: u128[3]; var d1: [u128] = &d; assert_eq(is(&d1, &d, 3), 1, "u128");
+    var e: f64[3]; var e1: [f64] = &e; assert_eq(is(&e1, &e, 3), 1, "f64");
+    var f: f32[3]; var f1: [f32] = &f; assert_eq(is(&f1, &f, 3), 1, "f32");
+    var g: bool[6]; var g1: [bool] = &g; assert_eq(is(&g1, &g, 6), 1, "bool");
+    var h: K[2]; var h1: [K] = &h; assert_eq(is(&h1, &h, 2), 1, "an enum");
+    var i: *u8[4]; var i1: [*u8] = &i; assert_eq(is(&i1, &i, 4), 1, "a pointer");
+    var j: P3[3]; var j1: [P3] = &j; assert_eq(is(&j1, &j, 3), 1, "a struct of 24 bytes");
+    var k: S3[2]; var k1: [S3] = &k; assert_eq(is(&k1, &k, 2), 1, "a struct of 3 bytes: 8 for two of them");
+    var l: cstring[2]; var l1: [cstring] = &l; assert_eq(is(&l1, &l, 2), 1, "a cstring");
+    var m: None[3]; var m1: [None] = &m; assert_eq(is(&m1, &m, 3), 1, "a struct with no fields");
+    var n: i64[0]; var n1: [i64] = &n; assert_eq(is(&n1, &n, 0), 1, "an array of none");
+    var o: [S3] = &g_s; assert_eq(is(&o, &g_s, 2), 1, "a global's 3-byte structs");
+    var p: [P3] = &g_p; assert_eq(is(&p, &g_p, 3), 1, "a global's 24-byte structs");
+    var q: [f32] = &g_f; assert_eq(is(&q, &g_f, 3), 1, "a global's f32");
+    var r: [None] = &g_n; assert_eq(is(&r, &g_n, 3), 1, "a global's structs with no fields");
+    # one width, two readings: the elements seen as the slice says
+    a1 = &g_b; g_b[1] = 0xFD; assert_eq(is(&a1, &g_b, 5) * 10 + (a1[1] == 0 - 3), 11, "[i8] from a u8[5]");
+    return 0;
+}
+# In a closure `&b` is the address of its copy of b.
+fn array_captured(): i64 {
+    var b: i64[4]; b[0] = 1; b[3] = 6; var z = 1;
+    var c = |k| { var g: [i64] = &b; var u: [i64] = 0; u = &b; g[0] = 8; return is(&g, &b, 4) * 100 + is(&u, &b, 4) * 10 + g[3] + k; };
+    assert_eq(fncall1(c, 1), 117, "a captured array, declared and assigned");
+    assert_eq(b[0], 1, "a store through it is the copy's");
+    var v = P3 { 2, 3, 4 }; var y: u8[5]; y[4] = 5;
+    var d = |k| { var g: [u8] = &y; return g.len * 100 + g[4] * 10 + v.z + z + k; };
+    assert_eq(fncall1(d, 0), 555, "beside other captures");
+    var e = |k| { var f = |j| { var g: [i64] = &b; return g.len * 10 + g[3] + j; }; return fncall1(f, k); };
+    assert_eq(fncall1(e, 0), 46, "through a closure in a closure");
+    var h = |k| { var g: [i64] = &g_i; var o: i64[3]; var w: [i64] = &o; return g.len * 10 + w.len + k; };
+    assert_eq(fncall1(h, 0), 43, "a global and a closure's own");
+    return 0;
+}
+#inline
+fn array_in(k): i64 { var b: i64[3]; b[2] = k; var g: [i64] = &b; return g.len * 10 + g[2]; }
+#regalloc
+fn array_regs(a, b, c): i64 { var d: i32[3]; d[1] = c; var g: [i32] = &d; var h: [i32] = g; return a * 1000 + b * 100 + h.len * 10 + h[1]; }
+# A frame with nothing spare in it: the length's word is beside another local's.
+fn array_tight(): i64 { var a = 1; var g: [i64] = &g_i; var c = 2; g = &g_i; return a * 100 + c * 10 + g.len; }
+fn array_t<T>(k: T): i64 { var b: T[3]; b[2] = k; var g: [T] = &b; var u: [T] = 0; u = &b; return g.len * 100 + u.len * 10 + (u.ptr == &b); }
 # The closure's copy of a slice, into slices of its own.
 fn captured(): i64 {
     var h = alloc(64);
@@ -175,7 +257,15 @@ fn main(): i64 {
     test_group("the assignment"); assigned();
     test_group("the for step and a loop"); stepped();
     test_group("0 clears both words"); cleared();
-    test_group("any other value"); others();
+    test_group("a slice where a word is wanted"); word();
+    test_group("from an array"); array_declared(); array_assigned(); array_static();
+    test_group("an array's kinds of element"); array_kinds();
+    test_group("a captured array"); array_captured();
+    assert_eq(array_in(5) + array_in(6), 71, "in an inlined fn");
+    assert_eq(array_regs(1, 2, 4), 1234, "in a #regalloc fn");
+    assert_eq(array_tight(), 124, "in a tight frame");
+    assert_eq(array_t<i32>(3), 331, "a generic at i32");
+    assert_eq(array_t<i64>(3), 331, "a generic at i64");
     test_group("a captured slice"); captured();
     test_group("element widths"); widths();
     var b: i32[3];
@@ -208,6 +298,16 @@ for (var i = 1; i <= 2; i = i + 1) {
     gn = gn * 10 + slice_len(&gf);
 }
 assert_eq(gn, 304, "one declared again in a top-level loop: empty, then its copy");
+var ta: i64[6]; var tb: u8[5]; var ts: S3[2];
+var ha: [i64] = &ta;
+assert_eq(is(&ha, &ta, 6), 1, "var ha: [i64] = &ta, a top-level array below the first statement");
+ha = &g_i;
+assert_eq(is(&ha, &g_i, 4), 1, "ha = &g_i, one above it");
+for (var i = 0; i < 2; ha = (&ta)) { i = i + 1; }
+assert_eq(is(&ha, &ta, 6), 1, "a for step ha = (&ta)");
+var hb: slice<u8> = &tb; var hs: [S3] = &ts;
+assert_eq(is(&hb, &tb, 5) * 10 + is(&hs, &ts, 2), 11, "a u8[5] and 3-byte structs");
+if (1) { var tl: i32[3]; var hl: [i32] = &tl; assert_eq(is(&hl, &tl, 3), 1, "in a top-level block"); }
 fn across(): i64 {
     var l: [i64] = gs;
     assert_eq(is(&l, &g_i, 4), 1, "a local from a top-level slice");
@@ -219,6 +319,10 @@ fn across(): i64 {
     assert_eq(is(&gu, &g_i, 4), 1, "a for step into a top-level slice");
     for (var i = 0; i < 2; gu = (0)) { i = i + 1; }
     assert_eq(is(&gu, 0, 0), 1, "a for step that clears one");
+    gu = &ta;
+    assert_eq(is(&gu, &ta, 6), 1, "a top-level slice from an array, in a fn");
+    var b: i64[2]; gu = &b;
+    assert_eq(is(&gu, &b, 2), 1, "... from a stack array");
     var c = |k| { var r: [i64] = gs; return is(&r, &g_i, 4) + k; };
     assert_eq(fncall1(c, 1), 2, "in a closure");
     return 0;

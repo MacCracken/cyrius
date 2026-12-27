@@ -600,6 +600,8 @@ fn EEXIT(S): i64 {
     return 0;
 }
 
+fn EHALT(S): i64 { return 0; }   # a kernel image's stop: `kernel;` is refused here (`_cx_mode_refused`)
+
 # Call: emit call with fixup
 fn ECALLTO(S, target): i64 {
     var cp = GCP(S);

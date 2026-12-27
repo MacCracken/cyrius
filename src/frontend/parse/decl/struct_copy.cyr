@@ -790,7 +790,7 @@ fn _istr_ra(S, k): i64 {
         EFLADDR(S, _istr_ix);
     }
     if (k == 2) { EVADDR(S, _istr_ix); }
-    if (k == 3) { if (_istr_am == 1) { _istr_cap_amp(S); } }
+    if (k == 3) { if (_istr_am == 1) { _istr_cap_amp(S); } else { _cwp_take(S, TOKVAL(S, _istr_ti)); } }
     return 0;
 }
 # rax = the address of the captured copy `_istr_ti` names: its `& NAME` parsed again (nothing else moves).
@@ -888,7 +888,7 @@ fn _spd_ra(S, noff): i64 {
             EFLADDR(S, li);
             return 0;
         }
-        if (_hl_capn(S, noff) == 1) { return _cl_cap_amp(S, noff); }
+        if (_hl_capn(S, noff) == 1) { _cwp_take(S, noff); return _cl_cap_amp(S, noff); }
     }
     EVADDR(S, _findvar_core(S, noff));
     return 0;

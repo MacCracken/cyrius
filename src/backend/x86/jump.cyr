@@ -134,7 +134,8 @@ fn EPATCH(S, off): i64 {
     return 0;
 }
 
-# ⛔ 6.7.23 — THE CAP IS A FN'S OWN TARGETS, NOT ITS INLINED CALLS'. The table is full: the entries inside the code of a
+# ⛔ 6.7.23 — THE CAP IS A FN'S OWN TARGETS, NOT ITS INLINED CALLS' (nor, 6.8.5, its slice subscripts'). The table is full:
+# the entries inside the code of a
 # replayed `#inline` body (`_jie_push`, parse/fn/inline.cyr) are dropped and each body's range, its landing included, is
 # recorded as code whose every offset may be a target (`_jir_push`), which is what a generic instance's is since 6.7.16.
 # The count left. So a fn that compiled with its helpers called compiles with them inlined, however many there are.
@@ -158,7 +159,6 @@ fn _jt_evict(S): i64 {
     }
     vec_truncate(_jie_v, _jie_lo);
     _jie_t = 0;
-    _jie_ev = _jie_ev + n - m;
     S64(S + 0x19E000, m);
     _push_jtc = 0 - 1;
     return m;

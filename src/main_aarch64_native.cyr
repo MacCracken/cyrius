@@ -313,6 +313,7 @@ if (_epi_km_pre == 0) {
 
 _cov_tail(S);   # 6.7.10 (P5-B): the execution-coverage dump, the exit value kept (parse/cov.cyr)
 EEXIT(S);
+_nmem_tail(S);   # 6.8.5: the stop of a Future or a closure that has no memory, when one is made (expr/nomem.cyr)
 # 6.6.18: the shared ESYSXLAT stubs for variable syscall numbers, after all code (emit.cyr).
 ESYSX_STUBS(S);
 

@@ -40,6 +40,7 @@ _cg_in rv64
 _cg_stamps_void rv64
 _codebuf_grow cx
 _dce_drift_check a64 a64m a64n rv64
+_dl_dshared a64 a64m a64n cx rv64
 _eb_fault a64m win x86m
 _find_gvar_by_name a64m cx
 _fx_fixed rv64

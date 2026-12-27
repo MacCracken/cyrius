@@ -1226,6 +1226,23 @@ _chk_gate "$ROOT/tests/gates/frontend/stub_body_type_checked.sh"
 # + a PE (wine) leg and crossos/untyped_struct_name_copy.tcyr on every leg.
 _chk_gate "$ROOT/tests/gates/frontend/closure_captured_slice_fields.sh"
 
+# 6.8.5 (D4): in a closure the bare name of a captured struct over 8 bytes, an inline Str or a slice was the address of the
+# closure's copy where a word is wanted (`100 - s`: 100 minus an address), with no message, on every target. It is refused:
+# every such place, `&s` and `s.x` beside it, what still wants the struct, generics, coroutines; every target, and
+# crossos/closure_captured_struct_word.tcyr whole.
+_chk_gate "$ROOT/tests/gates/frontend/closure_captured_struct_word.sh"
+
+# 6.8.5: a name a closure captured was looked up among the globals where an argument is taken or judged: `|x| v3(s)` with a
+# captured address `s` and a global struct `s` passed the global, with no message. 23 shapes beside seven globals of the name,
+# T of a captured generic struct, and crossos/closure_capture_hides_global.tcyr on every target.
+_chk_gate "$ROOT/tests/gates/frontend/closure_capture_hides_global.sh"
+
+# 6.8.5 (D5): calling an `async fn` and making a closure that captures stored through `alloc`'s answer when it was 0: a crash
+# with nothing said, on every target. The program stops with a line that names what was being made and exit 70 (a kernel
+# image halts): every place a Future or a closure is made, on every target, an `alloc` of the program's own, agnos under a
+# tracer, two kernels under qemu-system (exit 77 without it), and not a byte of it in a program that makes neither.
+_chk_gate "$ROOT/tests/gates/frontend/future_closure_no_memory_stops.sh"
+
 # 6.7.13: a closure's capture of a narrow scalar local (i8 .. i32, u8 .. u32) copied the slot's whole raw word: a
 # captured `i8` holding -3 read 253 on every target, a positive one the slot's stale upper bytes on aarch64 / cx. The
 # env copy loads it at its width, sign-extended for a signed one; the filed repro and crossos/closure_capture_narrow_
@@ -1605,6 +1622,10 @@ _chk_gate "$ROOT/tests/gates/codegen/zero_globals_memory_only.sh"
 # 6.7.20 (met): cyrld starts each module's .data 16-aligned — after a 1-byte .data the next module's i64 sat at
 # an odd address.
 _chk_gate "$ROOT/tests/gates/codegen/cyrld_module_data_aligned.sh"
+# 6.8.5: what cyrld links out of `object;` modules computes what the sources compute as one unit: a fn reached only through
+# its address was dropped, two modules that each made a closure, a Future or a derived codec clashed over a name of the
+# compiler's own, a program with a dyn did not link, and a constant with a byte E8 in it was changed.
+_chk_gate "$ROOT/tests/gates/codegen/cyrld_links_module_fns.sh"
 # 6.7.20 (met): an `object;` unit's >8-byte globals are 16-aligned in .data / .bss (the m128 pad an image has).
 _chk_gate "$ROOT/tests/gates/codegen/object_globals_m128_aligned.sh"
 
@@ -3475,8 +3496,8 @@ _chk_gate "$ROOT/tests/gates/frontend/pointer_subscript_checked.sh"
 # struct. Junk refused once on every arm; every arm still runs its step on x86 / IR / DCE /
 # aarch64 / cx / PE; fork parity. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/for_step_terminator_checked.sh"
-# 6.7.8 (C2-6a) — slices: `s[i] = v`, `s[i] OP= v` and the for step store through the bounds-checked
-# `_slice_idx_addr` (out of range: exit 134 in every mode, every leg); a slice parameter, return,
+# 6.7.8 (C2-6a) — slices: `s[i] = v`, `s[i] OP= v` and the for step store at a bounds-checked
+# address (out of range: exit 134 in every mode, every leg); a slice parameter, return,
 # field, `*[T]`, declaration-zone global, slice of slices and type argument are refused by name, once
 # (they were generic parse errors). x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/frontend/slice_position_refused.sh"
@@ -3484,6 +3505,10 @@ _chk_gate "$ROOT/tests/gates/frontend/slice_position_refused.sh"
 # top level: an index out of the copied range stops with exit 134, where it read. Another element width is refused by name.
 # x86_64 (IR=3 and the bounds mode too), aarch64 and riscv64 under qemu.
 _chk_gate "$ROOT/tests/gates/frontend/slice_store_both_words.sh"
+# 6.8.5 — a slice element is read and stored where it stands, not by a call into lib/slice.cyr (51 -> 33 instructions round a
+# loop's element on x86_64): every width at its edges, what an index may do to the slice, and exit 134 out of range on every
+# target; no `_slice_idx_` fn entered under coverage; 4,000 subscripts in one fn; refused once without lib/slice.cyr.
+_chk_gate "$ROOT/tests/gates/frontend/slice_element_in_place.sh"
 # 6.7.8 (C2-6c) — an [i8] / [i16] / [i32] slice element reads sign-extended (a stored -3 read 253,
 # `s[0] < 0` was false), as a typed array, a `*T` and a field do; `s[i] OP= v` loads it the same way;
 # the unsigned controls zero-extend. x86 / IR / DCE / aarch64 / cx / PE. Mutation ledger in the header.
@@ -3987,6 +4012,11 @@ _chk_gate "$ROOT/tests/gates/platform/pe_import_dll_honoured.sh"
 # the same programs build for Windows with the import under its DLL and run under wine.
 _chk_gate "$ROOT/tests/gates/platform/efi_reroutes_refused.sh"
 
+# 6.8.5: a UEFI image gives the firmware its registers back (rbx, rbp, rdi, rsi, r12 - r15, xmm6 - xmm15) however it returns:
+# each image is mapped into a Linux process and called as firmware calls it. r13 - r15 never came back, and after an exit from
+# inside a fn the firmware faulted on its own rbx (OVMF).
+_chk_gate "$ROOT/tests/gates/platform/efi_exit_keeps_registers.sh"
+
 # 6.6.20 (sec-pe SEC-08, the Windows bare-name process-start bug) — on Windows a System32 program is started by its absolute
 # GetSystemDirectoryW path, never by a bare name: CreateProcessW searches the PARENT'S CURRENT
 # DIRECTORY before System32, so a cmd.exe committed to a checkout ran on every `cyrius build` and a
@@ -4070,7 +4100,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/stub_sweep_self_proof.sh"
 # 6.7.22 (test-suite pass C, the driver) — programs/dev/mutate.cyr applies each DECLARED mutant (tests/data/
 # mutants/*.txt, a gate's `# mutant:` header line) alone in a scratch copy and requires its named row red.
 # First over a fixture tree (a stale anchor, a survivor, a killer already red, a wrong row, a malformed
-# line ... each RED by name), then the real lists at 100 %: 18 slice / overflow / str / regex mutants, 9 network-
+# line ... each RED by name), then the real lists at 100 %: 21 slice / overflow / str / regex mutants, 9 network-
 # parser bounds, 27 failed TLS handshake writes, one raw read. A change that moves an anchored line
 # re-derives the anchor with it.
 _chk_gate "$ROOT/tests/gates/toolchain/lib_mutants_killed.sh"

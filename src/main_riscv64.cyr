@@ -182,6 +182,7 @@ if (L64(S + 0x18FCA0) == 0) {
 }
 _cov_tail(S);     # the execution-coverage dump, the exit value kept (parse/cov.cyr)
 EEXIT(S);
+_nmem_tail(S);   # 6.8.5: the stop of a Future or a closure that has no memory, when one is made (expr/nomem.cyr)
 ESYSX_STUBS(S);   # the shared stubs of a syscall whose number is not a literal, after all code
 ENAN_STUBS(S);    # ... and of a float result that is a NaN
 

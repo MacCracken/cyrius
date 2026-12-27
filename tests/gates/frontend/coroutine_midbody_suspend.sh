@@ -37,13 +37,15 @@
 # mutant: rv64_struct_at_named_slot src/backend/riscv64/emit.cyr _rv_abase "if (b == 6) { _rv_so = _ECORO_AGG_OFF(S, idx); }" => "" -> "riscv64"
 # mutant: aggregate_at_named_slot src/backend/common/runtime.cyr _ECORO_AGG_OFF "if (sp > 1) { b = idx - sp + 1; }" => "" -> "axis7"
 # mutant: name_reads_last_word src/frontend/parse/decl/gvar.cyr _fl_word0 "if (GLSPAN(S, li) > 1) {" => "if (0 == 1) {" -> "axis13"
+# mutant: slice_pointer_by_its_slot src/frontend/parse/expr/subscript.cyr _sl_at "    EFLADDR(S, li);\n    ELOAD64(S);\n    EADDR(S);" => "    EFLLOAD(S, li);\n    EADDR(S);" -> "axis14"
+# mutant: slice_length_by_its_slot src/frontend/parse/expr/subscript.cyr _sl_at "    EFLADDR(S, li);\n    EADDRA_IMM(S, 8);\n    ELOAD64(S);" => "    EFLLOAD(S, li - 1);" -> "axis14"
 # mutant: name_writes_last_word src/frontend/parse/decl/gvar.cyr _fl_word0_to "if (GLSPAN(S, li) > 1) {" => "if (0 == 1) {" -> "axis13"
 # mutant: call_result_last_word src/frontend/parse/fn/call.cyr _fnc_agg "_fl_word0(S, t);" => "EFLLOAD(S, t);" -> "axis13"
 # mutant: operator_result_last_word src/frontend/parse/fn/call_agg.cyr _sc_post "_fl_word0(S, t);" => "EFLLOAD(S, t);" -> "axis13"
 # mutant: pair_store_unrefused src/backend/x86/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (stage1)"
 # mutant: a64_pair_store_unrefused src/backend/aarch64/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (cc_aarch64)"
 # mutant: rv64_pair_store_unrefused src/backend/riscv64/emit.cyr EFLSTORE_STRUCT_INT_PAIR "    _ECORO_NO_PAIR(S);\n" => "" -> "a 9 to 16 byte struct from a call in a coroutine COMPILED (cc_riscv64)"
-# mutant: slice_pointer_never_set src/frontend/parse/decl/gvar.cyr _w16_local_init "_fl_word0_to(S, lc);" => "EFLSTORE(S, lc);" -> "axis13"
+# mutant: slice_pointer_never_set src/frontend/parse/expr/wide.cyr _sla_put "    _w128_addr(S, pk, pv, 1);\n    ESTOC(S);\n    EMOVI" => "    EFLSTORE(S, pv);\n    EMOVI" -> "axis13"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: coroutine_midbody_suspend: cannot cd to $R"; exit 1; }
@@ -1060,7 +1062,7 @@ for a in $WORDS; do A12_CC="$T/cc_$a"; a12_leg "$a (qemu)" "qemu-$a"; done
 # that word is in the aggregate's named slot; in a coroutine's heap frame, which ascends, the named slot holds the LAST
 # word, and the name read and wrote that one, silently, on every target: `100 - s` with `s = K3 { 5, 6, 7 }` gave 93.
 # Rows (the program prints `<row>:<got>/<want>` for a red one): 1 a struct as an operand, 2 an array as a word argument,
-# 3 a u128 as one, 4 a slice initialised from a pointer (its pointer word was never set), 5 a call's struct result as an
+# 3 a u128 as one, 4 a slice initialised from an array (its pointer word was never set), 5 a call's struct result as an
 # operand, 6 a `*i64` assigned to a struct value, 7 an operator's struct result. Each against a plain fn with the same
 # body; on x86_64 under CYRIUS_IR=3 and for PE too.
 cat > "$T/a13.cyr" <<'EOF'
@@ -1072,7 +1074,7 @@ include "lib/syscalls.cyr"
 include "lib/slice.cyr"
 include "lib/async.cyr"
 struct K3 { x; y; z; }
-var GB[8];
+var GB: u8[8];
 fn np(): i64 { return 0; }
 fn word(w): i64 { return w; }
 fn mk(a): K3 { var r = K3 { a, a + 1, a + 2 }; return r; }
@@ -1082,8 +1084,8 @@ async fn a2(k): i64 { var s: i64[3]; s[0] = k; s[1] = 7; s[2] = 9; var z = await
 fn p2(k): i64 { var s: i64[3]; s[0] = k; s[1] = 7; s[2] = 9; return word(s) + 1; }
 async fn a3(k): i64 { var w: u128 = k; store64(&w + 8, 77); var z = await np(); return word(w); }
 fn p3(k): i64 { var w: u128 = k; store64(&w + 8, 77); return word(w); }
-async fn a4(k): i64 { var s: [u8] = &GB; var z = await np(); return (slice_ptr(&s) == &GB) * 10 + (slice_len(&s) == 0) + k; }
-fn p4(k): i64 { var s: [u8] = &GB; return (slice_ptr(&s) == &GB) * 10 + (slice_len(&s) == 0) + k; }
+async fn a4(k): i64 { var s: [u8] = &GB; var z = await np(); return (slice_ptr(&s) == &GB) * 100 + slice_len(&s) * 10 + k; }
+fn p4(k): i64 { var s: [u8] = &GB; return (slice_ptr(&s) == &GB) * 100 + slice_len(&s) * 10 + k; }
 async fn a5(k): i64 { var z = await np(); return 1 + mk(k); }
 fn p5(k): i64 { return 1 + mk(k); }
 async fn a6(k): i64 { var c = k; var p: *i64 = &c; var s = K3 { 1, 2, 3 }; var z = await np(); s = p; return (s.x == p) * 100 + s.y * 10 + s.z; }
@@ -1119,7 +1121,105 @@ if [ "$a12_skip" -eq 0 ]; then
 fi
 word_legs axis13 a13 0
 
+# ── axis 14 — A SLICE'S ELEMENT AFTER AN AWAIT (6.8.5) ─────────────────────────────────────────
+# An element is read and stored where it stands since 6.8.5 (`_sl_at`, src/frontend/parse/expr/subscript.cyr): its code reads the
+# slice's pointer and length itself, where a fn of lib/slice.cyr was handed their address. In a coroutine both are in the
+# frame on the heap, in ascending order, and a word read by its slot is another one: a trial that did so faulted after the
+# first await. Rows (`<row>:<got>/<want>`): 1 reads of [u8], [i32] and [i64] across three awaits, 2 stores and OP= the same,
+# 3 for steps across an await, 4 an index that is a slice read and one that moves the slice. Each against a plain fn. Then
+# an index out of range after an await ends the program: a read past the end, a store at -1.
+cat > "$T/a14.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/syscalls.cyr"
+include "lib/slice.cyr"
+include "lib/async.cyr"
+var ARM = 2;   # 2 the rows, 0 the read past the end, 1 the store at -1
+fn np(): i64 { return 0; }
+fn fill(h): i64 { for (var i = 0; i < 64; i += 1) { store8(h + i, i * 5 + 3); } return h; }
+fn mv(s, p, r): i64 { store64(s, p); return r; }
+async fn a1(h): i64 {
+    var a = 1; var s: [u8] = 0; slice_set(&s, h, 64); var t: [i32] = 0; slice_set(&t, h, 16); var u: [i64] = 0; slice_set(&u, h, 8); var r = s[1];
+    var x = await np(); r = r * 3 + s[2] + t[3];
+    var y = await np(); r = r * 3 + u[4] + s[a + 4];
+    var z = await np(); return r * 3 + t[a] + u[a + 1] + s[63];
+}
+fn p1(h): i64 {
+    var a = 1; var s: [u8] = 0; slice_set(&s, h, 64); var t: [i32] = 0; slice_set(&t, h, 16); var u: [i64] = 0; slice_set(&u, h, 8); var r = s[1];
+    r = r * 3 + s[2] + t[3];
+    r = r * 3 + u[4] + s[a + 4];
+    return r * 3 + t[a] + u[a + 1] + s[63];
+}
+async fn a2(h): i64 {
+    var s: [u8] = 0; slice_set(&s, h, 64); var k = 9; var u: [i64] = 0; slice_set(&u, h, 8); s[0] = 7;
+    var x = await np(); s[k] = 77; u[2] = k; s[k + 1] += 4;
+    var y = await np(); u[k - 6] -= 100; s[63] ^= 21;
+    return load64(h) + load64(h + 8) * 3 + load64(h + 16) * 5 + load64(h + 24) * 7 + load64(h + 56) * 11;
+}
+fn p2(h): i64 {
+    var s: [u8] = 0; slice_set(&s, h, 64); var k = 9; var u: [i64] = 0; slice_set(&u, h, 8); s[0] = 7;
+    s[k] = 77; u[2] = k; s[k + 1] += 4;
+    u[k - 6] -= 100; s[63] ^= 21;
+    return load64(h) + load64(h + 8) * 3 + load64(h + 16) * 5 + load64(h + 24) * 7 + load64(h + 56) * 11;
+}
+async fn a3(h): i64 {
+    var s: [i64] = 0; slice_set(&s, h, 8); s[5] = 0;
+    for (var i = 0; i < 4; s[5] += i) { var x = await np(); i += 1; }
+    for (var i = 0; i < 4; s[6] = i) { i += 1; var y = await np(); }
+    return s[5] * 10 + s[6];
+}
+fn p3(h): i64 { return 10 * 10 + 4; }
+async fn a4(h): i64 {
+    var g = alloc(64); fill(g); store64(g + 16, 1234); var s: [i64] = 0; slice_set(&s, h, 8); var b: [u8] = 0; slice_set(&b, h, 64);
+    var x = await np(); b[1] = 2; b[2] = 3;
+    var y = await np(); var r = b[b[1]] + s[mv(&s, g, 2)];
+    var z = await np(); s[mv(&s, h, 0)] = 5; return r * 10 + load64(h);
+}
+fn p4(h): i64 { return (3 + 1234) * 10 + 5; }
+async fn out(h, n, w): i64 {
+    var s: [u8] = 0; slice_set(&s, h, n); var k = s[0];
+    var x = await np(); if (w == 1) { s[k - 4] = 1; } else { k = s[n]; }
+    return k;
+}
+fn show(n, C, want): i64 { var r = 0; for (var i = 0; i < 12; i += 1) { r = future_force(C); } if (r == want) { return 0; }
+    fmt_int(n); syscall(SYS_WRITE, 1, ":", 1); fmt_int(r); syscall(SYS_WRITE, 1, "/", 1); fmt_int(want); syscall(SYS_WRITE, 1, " ", 1);
+    return 1;
+}
+fn main(): i64 {
+    alloc_init(); var h = alloc(64); var g = alloc(64);
+    if (ARM < 2) { var C = out(fill(h), 16, ARM); future_force(C); return future_force(C); }
+    return show(1, a1(fill(h)), p1(fill(g))) + show(2, a2(fill(h)), p2(fill(g))) + show(3, a3(fill(h)), p3(g)) + show(4, a4(fill(h)), p4(g));
+}
+var e = main();
+syscall(60, e);
+EOF
+sed 's/^var ARM = 2;/var ARM = 0;/' "$T/a14.cyr" > "$T/a14r.cyr"
+sed 's/^var ARM = 2;/var ARM = 1;/' "$T/a14.cyr" > "$T/a14w.cyr"
+# a14_run <label> <compiler> <runner>: the values, then the two that must stop
+a14_run() {
+  for p in a14 a14r a14w; do
+    CYRIUS_ASYNC=1 "$2" < "$T/$p.cyr" > "$T/a14.out" 2>"$T/a14.err" && [ -s "$T/a14.out" ] || {
+      echo "FAIL coroutine_midbody_suspend axis14: $1: the slice probe did not compile"; grep -m2 '^error' "$T/a14.err"; exit 1; }
+    chmod +x "$T/a14.out"; g14=0; timeout 60 $3 "$T/a14.out" > "$T/a14.txt" 2>&1 || g14=$?
+    o14=$(tr -d '\r' < "$T/a14.txt")
+    if [ "$p" = a14 ]; then
+      [ "$g14" -eq 0 ] || { echo "FAIL coroutine_midbody_suspend axis14: $1: exit $g14, a slice read or stored after an await: $o14"; exit 1; }
+    else
+      [ "$g14" -eq 134 ] && [ "$o14" = "slice bounds violation" ] || {
+        echo "FAIL coroutine_midbody_suspend axis14: $1: an index out of range after an await ($p): exit $g14, '$o14' (want 134, 'slice bounds violation')"; exit 1; }
+    fi
+  done
+}
+a14_run x86_64 "$T/stage1" ""
+CYRIUS_IR=3; export CYRIUS_IR; a14_run CYRIUS_IR=3 "$T/stage1" ""; unset CYRIUS_IR
+if [ "$a12_skip" -eq 0 ]; then CYRIUS_TARGET_WIN=1; export CYRIUS_TARGET_WIN; a14_run PE "$T/stage1" "$T/winrun"; unset CYRIUS_TARGET_WIN; fi
+word_legs axis14 a14 0
+word_legs axis14 a14r 134
+word_legs axis14 a14w 134
+
 [ "$a12_skip" -eq 0 ] || WSKIP="$WSKIP PE"
 [ -z "$WSKIP" ] || { echo "SKIP coroutine_midbody_suspend: every leg that ran passed, not run:$WSKIP (exit 77: a SKIP, not a PASS)"; exit 77; }
-echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / IR=3 / PE / aarch64 / riscv64) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical · an aggregate's first word by its name · all of it on aarch64 and riscv64 too"
+echo "PASS coroutine_midbody_suspend: a narrow (i8 .. u32) parameter or local of a coroutine holds its type's value (D27: the filed repro prints -32768 255 255 -32768; 28 rows on x86_64 / IR=3 / PE / aarch64 / riscv64) · a closure made in a coroutine captures a struct / tuple / u128 / array / slice in field order (before and after the await, nested) · the reactor resumes a coroutine whose await did not park (async_run, task_join; parked tasks and the deadline are not starved) · vector params refused by name (4 classes x coroutine/plain; a pointer works) · by-value struct params over 8 B (24 B / 16 B x coroutine/plain) refused by name with the p: *T spelling (a *P3, a <= 8 B struct and a Str still compute) · by-value struct returns (24 B / 16 B) and value-form vector returns (4 classes) refused by name, with the <= 8 B struct and the sync vector fn still computing · mid-body suspend resumes in place · in loops · multi-parameter · &local across suspends · arity 6/7/8 against plain-fn controls · &struct-local (typed AND literal, single- and multi-word) across a suspend with a trashed stack · no-await async fns bit-identical · an aggregate's first word by its name · a slice read and stored after an await, and stopped there out of range · all of it on aarch64 and riscv64 too"
 exit 0

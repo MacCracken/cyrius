@@ -1281,6 +1281,8 @@ fn _for_step_assign(S, noff): i64 {
         if (PEEKT(S) != 4) { return _for_step_not_asg(S); }   # 6.7.14
         STI(S, GTI(S) + 1);
         step_ti = GTI(S);
+        _flt_en = _err_n;   # 6.8.5: its value's errors, not the body's, silence `_slv_refuse` (PARSE_STMT puts both back)
+        _unseen = 0;
     }
     if (step_cop != 0) {
         var step_lt = _asg_compound_load(S, noff);

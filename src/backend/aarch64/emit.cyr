@@ -2138,6 +2138,15 @@ fn EEXIT(S): i64 {
     return 0;
 }
 
+# The core stops for good, a kernel image's end where there is no one to exit to: every exception masked, and round
+# again when it wakes all the same. CHANGELOG [6.8.5]
+fn EHALT(S): i64 {
+    EW(S, 0xD5034FDF);    # msr daifset, #15
+    EW(S, 0xD503207F);    # wfi
+    EW(S, 0x17FFFFFF);    # b -4
+    return 0;
+}
+
 # v5.5.13 Mach-O arm64 first __got reroute — syscall(60, code) → libSystem._exit.
 # Stack on entry (argc==2): [exit_code][sc_num=60] top-down.
 # Sequence:

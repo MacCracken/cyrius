@@ -20,6 +20,8 @@
 # killed by 6.7.21's new rows, M11 – M12 by rows that were already there, and M13 by the strcore
 # lane's 6.7.21 row (its anchor re-derived at the integration: strcore's `_mem_find` rewrite moved
 # str_contains's text, and the old `while (ci <= slen - nlen)` anchor no longer occurs).
+# M2, M5 and M11 are in the compiler since 6.8.5: `s[i]` and `s[i] = v` check their index where they stand (`_sl_at`). Each
+# broke the same check inside a fn of lib/slice.cyr, which a program may still call; M19 - M21 are those three.
 # M14 - M16 are 6.7.22's: str_cat of two empty Strs answered 0 (fuzz/str_coerce.fcyr's random pairs met
 # it), and an empty result's data was the literal "", no block for the caller to free.
 # Measured (6.7.21, x86_64 Linux): the pristine tests pass; each mutant, applied alone in a scratch
@@ -28,16 +30,16 @@
 # re-derives the anchor in the same change — the driver reads a stale anchor as RED.
 
 M1 lib/overflow.cyr _chk_mul_i64 "if (r / b != a) {\n        _overflow_die();\n    }" => "if (r / b != a) {\n    }" -> crossos/checked_overflow_exit.tcyr "2^32 *? 2^31 exits 57 (_chk_mul_i64: the divide-back check)"
-M2 lib/slice.cyr _slice_idx_get_8 "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_read_trap_edges.tcyr "[i64] s[len] exits 134 (_slice_idx_get_8: idx >= len)"
+M2 src/frontend/parse/expr/subscript.cyr _sl_at "var j2 = EJCC(S, 0x8C);" => "var j2 = EJCC(S, 0x8E);" -> crossos/slice_element_in_place.tcyr "v = s[i], [i64]: i = len"
 M3 lib/slice.cyr slice_get_be "i > load64(s + 8) - w" => "i > load64(s + 8) - w + 1" -> crossos/slice_read_trap_edges.tcyr "slice_get_be one byte past the end (i = len - w + 1) exits 134"
 M4 lib/slice.cyr slice_eq_bytes "if (an != load64(b + 8)) { return 0; }" => "" -> lang/slice_byte_helpers.tcyr "len 3 vs len 5 sharing the first 3 bytes → unequal (shorter first)"
-M5 lib/slice.cyr _slice_idx_get_1 "idx < 0 || " => "" -> crossos/slice_read_trap_edges.tcyr "[u8] s[-1] exits 134 (_slice_idx_get_1: idx < 0)"
+M5 src/frontend/parse/expr/subscript.cyr _sl_at "var j1 = EJCC(S, 0x8C);" => "var j1 = EJCC(S, 0x82);" -> crossos/slice_element_in_place.tcyr "v = s[i], [u8]: i = -1"
 M6 lib/str.cyr str_starts_with "plen > str_len(s)" => "plen >= str_len(s)" -> text/str_ext.tcyr "starts: the whole string (equal length) → 1"
 M7 lib/str.cyr str_ends_with "xlen > slen" => "xlen >= slen" -> text/str_ext.tcyr "ends: the whole string (equal length) → 1"
 M8 lib/overflow.cyr _chk_add_i64 "_overflow_die();" => "" -> crossos/checked_overflow_exit.tcyr "MAX +? 1 exits 57 (_chk_add_i64)"
 M9 lib/overflow.cyr _chk_sub_i64 "_overflow_die();" => "" -> crossos/checked_overflow_exit.tcyr "MIN -? 1 exits 57 (_chk_sub_i64)"
 M10 lib/overflow.cyr _chk_mul_i64 "if (b == 0 - 1) { _overflow_die(); }" => "if (b == 0 - 1) { }" -> crossos/checked_overflow_exit.tcyr "MIN *? -1 exits 57 (_chk_mul_i64: the INT64_MIN * -1 guard)"
-M11 lib/slice.cyr _slice_idx_addr "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_subscript_write.tcyr "s[4] = 1 on a 4-element slice exits 134"
+M11 src/frontend/parse/expr/subscript.cyr _sl_at "var j2 = EJCC(S, 0x8C);" => "var j2 = EJMP0(S);" -> crossos/slice_element_in_place.tcyr "s[i] = v, [i64]: i = len"
 M12 lib/slice.cyr slice_copy_bytes "if (sn < n)" => "if (sn > n)" -> lang/slice_byte_helpers.tcyr "shorter src caps the byte count"
 M13 lib/str.cyr str_contains ") < 0) { return 0; }" => ") <= 0) { return 0; }" -> crossos/string_scan_words.tcyr "str_contains(s, \"\") -> 1"
 M14 lib/str.cyr str_cat_a "    if (newlen == 0) { return str_clone_a(alloc, x); }\n" => "" -> text/str_ext.tcyr "str_cat(\"\", \"\") is a Str, not 0"
@@ -45,3 +47,6 @@ M15 lib/str.cyr str_cat_a "return str_clone_a(alloc, x);" => "return str_from_a(
 M16 lib/str.cyr str_builder_build_a "    var out = alloc_via(a, total + 1);" => "    if (total == 0) { return str_from_a(a, \"\"); }\n    var out = alloc_via(a, total + 1);" -> memory/two_block_constructors_refused.tcyr "str_builder_build_a (empty)"
 M17 lib/regex.cyr _re_quantify_braces "    st.class_n = st.class_n + more * (st.class_n - g.classes);\n" => "    st.class_n = st.class_n + more * (st.class_n - g.classes);\n    st.cap_n = st.cap_n + more;\n" -> crossos/regex_group_numbers.tcyr "(a){2}(b) regex_search"
 M18 lib/regex.cyr _re_copy "if (two) { w1 = w1 + to - from; }" => "if (two) { w1 = w1 + to - from; }\n        if (op == REOP_SAVE) { w0 = REOP_JMP | ((to + i + 1) << 32); }" -> crossos/regex_group_numbers.tcyr "(a){2,}(b) regex_match_a"
+M19 lib/slice.cyr _slice_idx_get_8 "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_read_trap_edges.tcyr "_slice_idx_get_8 at len exits 134 (idx >= len)"
+M20 lib/slice.cyr _slice_idx_get_1 "idx < 0 || " => "" -> crossos/slice_read_trap_edges.tcyr "_slice_idx_get_1 at -1 exits 134 (idx < 0)"
+M21 lib/slice.cyr _slice_idx_addr "idx >= load64(s_addr + 8)" => "idx > load64(s_addr + 8)" -> crossos/slice_read_trap_edges.tcyr "_slice_idx_addr at len exits 134 (idx >= len)"
