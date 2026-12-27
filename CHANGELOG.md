@@ -59,8 +59,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   arena cannot hold is a 500 · with no thread-local slot left a plaintext server that has a limit does not start · niyama: the one shape that gets
   slower at 16 bytes is taken for the gains (a5), and a wrong guess at a literal's rarest byte is left to cost time.
 - **`--poison`:** Windows keeps 64 MB of what the heap gave back and as much of large blocks, agnos 16 MB of each · `poison_queue_set` is public and
-  has that name · closed addresses go back when the kernel refuses a mapping, and one line says so · with no arena left the small blocks that wait may
-  be issued again, and a line says that.
+  has that name · closed addresses go back when the kernel refuses a mapping, and one line says so · when the kernel refuses an arena for `fl_alloc`
+  the small freed blocks that wait may be issued again, and a line says that.
 - **Library:** an `n` of 2147483647 or more is no length to `f64_parse_n` · on macOS a body of `async_timeout` that has closed its descriptors is held
   to the limit; Linux ends it at once.
 - **Beyond a decision's text**, and it refuses programs that compiled: a slice subscript in a program without `lib/slice.cyr` that has a
