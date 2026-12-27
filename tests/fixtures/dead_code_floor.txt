@@ -45,6 +45,8 @@ _find_gvar_by_name a64m cx
 _fx_fixed rv64
 _fx_shift rv64
 _fx_shift_frk rv64
+_gth_hole a64 a64m a64n cx rv64
+_gth_holes a64 a64m a64n cx rv64
 _gvk_arm a64 a64m a64n cx rv64
 _ir_arena_init a64 a64m a64n cx rv64
 _ir_bb_transfer a64 a64m a64n cx rv64
