@@ -42,7 +42,7 @@
 # src/pdf_flow.cyr shapes and the '-' row; '-' no longer ending a piece (`c == 45` dropped) -> the '-' row RED.
 #   7. (6.8.5, D1) THE ORDER OF THE TABLES DOES NOT DECIDE. The rule was asked as a module was copied, of the leaves
 #      copied so far; a fold a later table's .deps or `requires` brought came after the profile, and both were compiled
-#      (docs/development/issues/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md). Every
+#      (docs/development/issues/archived/2026-12-25-yeo-cy-test-deps-table-order-vendors-a-thin-profile-beside-its-fold.md). Every
 #      order and way in resolves to one fold: a later .deps, a later `requires`, a leaf that includes the fold, a
 #      dependency's manifest, `modular`, `git`, bayan's second file. Each program also needs an enum value of the
 #      package AHEAD of the dep that computes with it, so the fold must land where the profile stood. A fold that a leaf

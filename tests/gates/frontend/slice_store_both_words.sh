@@ -3,7 +3,7 @@
 #
 # A SLICE STORED INTO A SLICE BRINGS ITS LENGTH, `&b` OF AN ARRAY `var b: U[N]` ITS N, AND 0 CLEARS BOTH WORDS; ANY OTHER
 # VALUE HAS NO LENGTH AND IS REFUSED (the user's decisions, 2026-12-25; docs/development/
-# issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md).
+# issues/archived/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md).
 #
 # THE DEFECT (5.8.10 - 6.8.4, every target). A slice is two words, `.ptr` and `.len`. In a fn `var r: [T] = s;` put s's
 # pointer into both, so r's length was an address and the bounds check of `r[i]` let every index through: `r[9000]` read far

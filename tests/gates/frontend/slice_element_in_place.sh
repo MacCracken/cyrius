@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/gates/frontend/slice_element_in_place.sh — 6.8.5
 #
-# A SLICE ELEMENT IS REACHED WHERE IT STANDS (docs/development/issues/2026-12-25-a-slice-element-is-a-function-call.md).
+# A SLICE ELEMENT IS REACHED WHERE IT STANDS (docs/development/issues/archived/2026-12-25-a-slice-element-is-a-function-call.md).
 #
 # THE DEFECT (reads since 5.8.15, stores since 6.7.8, every target). `s[i]` and `s[i] = v` were calls into lib/slice.cyr: a
 # frame, two compares, the element. The network, TLS and JSON code reads its input through slices, and paid that for each

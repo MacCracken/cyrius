@@ -1,6 +1,8 @@
-# `--poison` gives an address a second owner, and a stale pointer to it goes unseen — OPEN
+# `--poison` gives an address a second owner, and a stale pointer to it goes unseen — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-25 on the 6.8.4 integration branch (`a8a28a3d1`), x86_64 Linux; the same
+> ✅ **RESOLVED in v6.8.5** (the user's D1). The first program below ends with exit 86 inside `alloc_reset()`, with no second owner in it: a small freed block waits for 4,096 more, and a large one and all that `alloc_reset()` takes back are closed on Linux and macOS, and filled and kept up to a limit on Windows and agnos. `cyrius fuzz` names the signal of a stale access. cx rewinds its heap as before. sankoch 2.10.6 and sandhi 1.14.15 came first or with it. Rows: `poison_no_second_owner.tcyr`, `poison_never_reissues.sh`, `reset_files_pass_poison.sh`, `fuzz/keep_across_reset.fcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN** — reproduced 2026-12-25 on the 6.8.4 integration branch (`a8a28a3d1`), x86_64 Linux; the same
 eight lines from aarch64 and riscv64 under qemu-user, and from the PE build under wine.
 **Placement:** 6.8.5 — the release after 6.8.4 (the user, 2026-12-25: "and the Making --poison never reuse an address would
 catch the same bugs more cheaply") — never 7.x.
@@ -183,7 +185,7 @@ Lines of `a8a28a3d1`:
 Arenas do it right already: under the flag a reset arena's blocks are filled, stay listed as dead, and are never issued
 again.
 
-[The archived issue on `fl_alloc`](archived/2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md)
+[The archived issue on `fl_alloc`](2026-12-09-fl-alloc-refills-a-quarantined-block-without-checking-it.md)
 asked for a check of the block at its refill, and named a delayed reuse as optional. 6.7.22 built the check. It closed
 the filed program, and the delay was not taken. No other reason is on record. The check needs the write to come before
 the refill; a write after it, and every read, still pass.
@@ -319,7 +321,7 @@ until then.
 - No generation number in a pointer. A pointer is one plain word: the number would need bits of it, and every raw load
   and store a check.
 - No guard page behind each block here. That is
-  [its own issue](2026-10-08-poison-guard-pages-unbuilt.md), and it stays where it is placed.
+  [its own issue](../2026-10-08-poison-guard-pages-unbuilt.md), and it stays where it is placed.
 - No line outside the `#ifdef`. `lib/alloc.cyr` is compiler source. With the trial, `src/main.cyr` compiled to the same
   bytes, and `scripts/seed-derive-cycc.sh` was green.
 - `poison_allocator_over(inner)` keeps handing addresses out again at its reset: the memory is the inner allocator's.

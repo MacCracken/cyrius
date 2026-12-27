@@ -53,7 +53,7 @@ Then update the `--poison` banner (`cbt/cyrius.cyr:1188`) to name the guard mode
 ## Design notes (2026-12-25, from the review that led to the second-owner issue)
 
 The placement stays as it is. Build nothing of this until
-[the second-owner issue](2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md) has shipped and something still
+[the second-owner issue](archived/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md) has shipped and something still
 escapes: that one takes the stale pointers, which are the larger part. What is left for guard pages is a read or a write
 that jumps a whole redzone into a live neighbour.
 

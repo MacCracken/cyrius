@@ -1,6 +1,8 @@
-# In a closure, a captured struct named where a word is wanted is an address, not its first word
+# In a closure, a captured struct named where a word is wanted is an address, not its first word — RESOLVED
 
-**Status:** 🟡 **OPEN**, answered: the user (2026-12-25) has it refused by name first, saying to write `&s` or `s.x`, which mean
+> ✅ **RESOLVED in v6.8.5** (the user's D4: refused by name first; a later release may give the name its first word). `100 - s` in the closure below is refused, *'s' is the address of the closure's copy here - write `&s` for the address, or a field: `s.x`*, and with `s.x` the program exits 15, as it did before. An inline `Str` and a slice are refused too (agent default a3); `return s;` and `|x| s` still give the address of the copy (a12). Rows: `closure_captured_struct_word.sh`, `closure_captured_struct_word.tcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN**, answered: the user (2026-12-25) has it refused by name first, saying to write `&s` or `s.x`, which mean
 the same before and after; a later release may give the name its first word. The places are those of the unmerged branch
 `captured-struct-first-word`.
 **Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.

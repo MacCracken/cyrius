@@ -5,7 +5,7 @@
 # a struct of three passed its first and the callee read through it (139, compile rc 0). `Result`, `Option`, `Tagged` and the
 # vectors lost to a program's struct in 6.7.14; `cstring` was left out. The library beside such a struct still means the
 # string by `s: cstring` (parse/types/own_cstring.cyr): lib/string.cyr would not compile otherwise.
-# The user's D1 of 2026-12-25. issues/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md  CHANGELOG [6.8.5]
+# The user's D1 of 2026-12-25. issues/archived/2026-12-25-a-programs-own-struct-cstring-crashes-as-a-parameter.md  CHANGELOG [6.8.5]
 #
 #   R  the report's program, as it was filed: 42
 #   S  the table below, a program a row: with the type named `cstring` it is the program with the type named `cstrinx`, byte

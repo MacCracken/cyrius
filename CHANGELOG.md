@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed: the language
 
 - **A slice stored into a slice brings its length, and `s = 0` empties it**
-  ([issue](docs/development/issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), its first question; the user, 2026-12-25:
+  ([issue](docs/development/issues/archived/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), its first question; the user, 2026-12-25:
   "Copy the length"). `var r: [T] = s;`, `u = s;` and a `for` step copy the pointer and the length, from a local, a top-level slice or the one a closure
   captured, in a coroutine too. Through 6.8.4 a declaration in a fn put the pointer into the length as well, so the bounds check of `r[i]` let every
   index through (at top level the length was 0); the assignment kept the length that `u` had; and `s = 0;` cleared the pointer alone. The 0 is a
@@ -539,22 +539,21 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned:
 ### Filed
 
 - [A slice declared from a pointer or from another slice takes that pointer as its
-  length](docs/development/issues/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), in any fn; a plain fn did so on 6.8.3.
-  After `var r: [i64] = s;` the read `r[9000]` is not stopped by the bounds check, `u = s;` copies the pointer alone, and `s = 0;` leaves the length.
-  Copying both words, or refusing the forms, is the user's to decide.
+  length](docs/development/issues/archived/2026-12-25-a-slice-from-a-pointer-or-a-slice-has-no-length-of-its-own.md), in any fn; a plain fn did so on
+  6.8.3. After `var r: [i64] = s;` the read `r[9000]` is not stopped by the bounds check, `u = s;` copies the pointer alone, and `s = 0;` leaves the
+  length. Copying both words, or refusing the forms, is the user's to decide.
 - [An `async fn` called, or a capturing closure made, when the heap refuses writes at address
-  0](docs/development/issues/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md) and ends the program (exit 139), as on 6.8.3.
-  Whether it answers 0 there or stops by name is the user's to decide.
+  0](docs/development/issues/archived/2026-12-25-a-future-or-closure-made-without-memory-writes-at-address-0.md) and ends the program (exit 139), as
+  on 6.8.3. Whether it answers 0 there or stops by name is the user's to decide.
 - [A JSX fragment with the emitter's own `h` becomes an element named
-  `<null>`](docs/development/issues/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md), as on 6.8.3. A `DocumentFragment` is what the
-  syntax means, but a page that keeps the wrapper and calls `.remove()` on it would stop working. The user's to decide.
+  `<null>`](docs/development/issues/archived/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md), as on 6.8.3. A `DocumentFragment` is what
+  the syntax means, but a page that keeps the wrapper and calls `.remove()` on it would stop working. The user's to decide.
 - [`async_timeout` on macOS ends the body's process
-  alone](docs/development/issues/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md): what the body had started lives on past
-  the limit. Linux and agnos end the whole tree. It was so before this release. Whether macOS does the same is the user's to decide.
-- [The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler, and CI tests
-  `src/main_aarch64_native.cyr`'s as the one that
-  ships](docs/development/issues/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md). Both write the same programs for
-  Linux. Which one it is to be is the user's to decide.
+  alone](docs/development/issues/archived/2026-12-25-async-timeout-on-macos-leaves-what-the-body-started-running.md): what the body had started lives
+  on past the limit. Linux and agnos end the whole tree. It was so before this release. Whether macOS does the same is the user's to decide.
+- [The aarch64 Linux archive ships `src/main_aarch64.cyr`'s compiler, and CI tests `src/main_aarch64_native.cyr`'s as the one that
+  ships](docs/development/issues/archived/2026-12-25-aarch64-archive-ships-the-cross-source-ci-tests-the-native-one.md). Both write the same programs
+  for Linux. Which one it is to be is the user's to decide.
 
 ### Metrics
 

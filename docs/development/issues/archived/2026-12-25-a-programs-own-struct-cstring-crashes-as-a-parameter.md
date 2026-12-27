@@ -1,6 +1,8 @@
-# A program's own `struct cstring` crashes as a parameter's type
+# A program's own `struct cstring` crashes as a parameter's type — RESOLVED
 
-**Status:** 🟡 **OPEN**: a wrong program from valid source, no diagnostic. Reproduced on 6.8.4, x86_64 Linux.
+> ✅ **RESOLVED in v6.8.5** (the user's D1). The filed program exits 42 on every target; so do a struct of 8, 16 and 24 bytes, a method's parameter, a generic's argument and a `*cstring`, and a union and an enum of the name. In a file of `lib/` the name is what that file shows, the built-in string or the struct (an agent default), so `strlen(s: cstring)` stays what it is beside such a program. A program without such a type keeps its bytes. Rows: `struct_named_cstring.sh`, `struct_named_cstring.tcyr`, `struct_named_cstring_8b.tcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN**: a wrong program from valid source, no diagnostic. Reproduced on 6.8.4, x86_64 Linux.
 **Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, by the 6.8.4 lane lang; 6.8.3 does the same
 **Severity:** Medium: a crash at run time, compile rc 0

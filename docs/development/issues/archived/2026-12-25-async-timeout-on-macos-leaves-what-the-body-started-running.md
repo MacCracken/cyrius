@@ -1,6 +1,8 @@
-# `async_timeout` on macOS ends the body's process alone: what the body had started lives on
+# `async_timeout` on macOS ends the body's process alone: what the body had started lives on — RESOLVED
 
-**Status:** 🟡 **OPEN**, answered: the user took answer 1 (2026-12-25): as on Linux.
+> ✅ **RESOLVED in v6.8.5** (the user's D6, answer 1 below). The program below exits 0 on ecb and ach: the body runs in a session of its own, and at the limit `proc_kill_tree` ends it and all it started, with a TERM and some 5 s later a KILL. Two things met on the way are repaired: a body that has closed its descriptors is held to the limit, and a command that makes its process group only after its TERM is ended with it. What starts a session itself inside the body is out of reach on macOS, as before. Rows: `async_macos_verbs.tcyr`, `deadline_ends_late_child.tcyr`. CHANGELOG [6.8.5].
+
+**Status:** ✅ **RESOLVED in v6.8.5** (see the banner). Was: 🟡 **OPEN**, answered: the user took answer 1 (2026-12-25): as on Linux.
 **Placement:** 6.8.5 (the user, 2026-12-25) — never 7.x.
 **Discovered:** 2026-12-25, by unit R2 of the 6.8.4 lane refac and its review; the repro was run again in the lane's fix step
 **Severity:** Medium: a process nobody waits for, left running past the limit that was to end it

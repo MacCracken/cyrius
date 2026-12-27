@@ -48,7 +48,7 @@ files 429 come out right, none wrong, and 113 are refused, 89 of them for a priv
 `verbatimModuleSyntax`. **Taken, though it is no TypeScript:** `>` in a JSX text, `a.b="1"` as an attribute's name, `a={}`.
 
 One question is filed by itself: [a JSX fragment with the emitter's own
-`h`](2026-12-25-emit-js-fragment-becomes-an-element-named-null.md).
+`h`](archived/2026-12-25-emit-js-fragment-becomes-an-element-named-null.md).
 
 ## What "true language support" means here (the arc's scope, sized at its open)
 

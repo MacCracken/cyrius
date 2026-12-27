@@ -5,7 +5,7 @@
 # refused there, whether the generic was called at that type, at several, or not at all: `if (n) { x } else { 1.5 }` with
 # `x: T`, `idv(*r).a` with `r: *T`. The user's D1 of 2026-12-25: such an error waits on the base and is printed when something
 # uses the generic at an i64 (parse/fn/held.cyr). One that is wrong at every T is printed where the generic is written.
-# issues/2026-12-25-a-generic-is-judged-at-an-integer-no-call-uses.md  CHANGELOG [6.8.5]
+# issues/archived/2026-12-25-a-generic-is-judged-at-an-integer-no-call-uses.md  CHANGELOG [6.8.5]
 #
 #   F  the two programs of the report, as they were filed: 5 and 7
 #   T  the table below. A row's generic, never called: taken, without a word. Called at the type that takes it: its value.

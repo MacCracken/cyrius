@@ -6,7 +6,7 @@
 # saved a register for its own caller. `fn nk(x): i64 { var k = 7; asm { ret } }` made its caller answer 72, and `var k = x;`
 # 2, where 42 is right (aarch64, riscv64, and x86_64 with no register picker), at compile rc 0. So did a slot no name shows:
 # a `switch` value, a range loop's variable and end, the struct a call returns, a vector argument (10 for 42).
-# The user's D1 of 2026-12-25: refused. issues/2026-12-25-a-var-in-a-naked-fn-is-a-slot-of-its-callers-frame.md
+# The user's D1 of 2026-12-25: refused. issues/archived/2026-12-25-a-var-in-a-naked-fn-is-a-slot-of-its-callers-frame.md
 # CHANGELOG [6.8.5]
 #
 #   R  the report's two programs, with each target's own `ret`: refused, one error, at the `var`. On cx, which has no
