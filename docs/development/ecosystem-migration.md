@@ -45,6 +45,18 @@ does or builds; never a per-repo worklist.*
 **Code that is refused:** a slice into a slice whose elements have another width (`var r: [u8] = s;` of an `[i64]`): *slice 's' has 8-byte elements and
 goes into a slice of 1-byte ones*. Write `slice_set(&r, slice_ptr(&s), slice_len(&s) * 8)`. Elements of one width take each other (`[i8]`, `[u8]`).
 
+**sandhi's server** (1.14.14):
+- **A TLS server whose certificate or key it cannot use does not start:** `sandhi_server_run_tls` and `sandhi_server_run_pooled_tls` return 1,
+  `SANDHI_SERVER_FAIL_CONFIG`, before the port is opened. It listened and served nobody. Pass one certificate in DER with nothing after it, and its
+  own key (Ed25519, P-256 or P-384; PEM or DER). On the deprecated libssl backend the key is DER, and the pooled loop does not start.
+- **A server that untrusted clients reach with no buffering proxy in front** sets `sandhi_server_options_answer_ms` and
+  `sandhi_server_options_max_conns_per_peer`. Neither is on by default, and without them a client that reads slowly holds a thread
+  (CYRIUS-2026-0064). After a write that ran out of time every later one on that connection fails at once, with `-EAGAIN` over plaintext and
+  `TLS_ERR_PROTOCOL` over TLS: a handler looks at each result.
+- The router's 405 has an `Allow` line, and a 405 or 404 that does not fit in `req_arena` is a 500. A GET route does not answer HEAD: register one, and
+  answer it with `sandhi_server_send_head`.
+- Four structs grew: `SANDHI_SERVER_OPT_STRUCT_SIZE` 128, `SANDHI_CONN_SIZE` 48, `SANDHI_POOL_WORKER_ARG_SIZE` 88, `SANDHI_POOL_TLS_WORKER_ARG_SIZE` 120.
+
 ### 6.8.4
 
 Look first at your own `var`s in top-level blocks, at structs handed to a parameter of one word, at a struct literal under a declared type that is no

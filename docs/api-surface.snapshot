@@ -3652,7 +3652,9 @@ sandhi::sandhi_server_get_path_a/3
 sandhi::sandhi_server_ip4_str/1
 sandhi::sandhi_server_ip4_str_a/2
 sandhi::sandhi_server_last_failure/3
+sandhi::sandhi_server_options_answer_ms/2
 sandhi::sandhi_server_options_backlog/2
+sandhi::sandhi_server_options_get_answer_ms/1
 sandhi::sandhi_server_options_get_backlog/1
 sandhi::sandhi_server_options_get_idle_ms/1
 sandhi::sandhi_server_options_get_max_conns/1
@@ -3702,6 +3704,10 @@ sandhi::sandhi_server_send_chunk/3
 sandhi::sandhi_server_send_chunked_end/1
 sandhi::sandhi_server_send_chunked_start/4
 sandhi::sandhi_server_send_chunked_start_a/5
+sandhi::sandhi_server_send_head/6
+sandhi::sandhi_server_send_head_a/7
+sandhi::sandhi_server_send_head_c/6
+sandhi::sandhi_server_send_head_c_a/7
 sandhi::sandhi_server_send_response/7
 sandhi::sandhi_server_send_response_a/8
 sandhi::sandhi_server_send_response_c/7
