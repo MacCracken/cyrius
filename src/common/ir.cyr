@@ -1511,6 +1511,9 @@ fn ir_build_bbs(S): i64 {
 # exactly one BB, so "first match from 0" and "first match from lo" are the same BB. The
 # below-`lo` sweep afterwards keeps the old behaviour exactly if a jump ever does leave its
 # function, so this is a pure speedup with no new failure mode.
+# 6.8.5: a forward jump's own BB is its `lo` (`ir_build_edges`): it lands behind itself, and near. From the function's first
+# BB each of N jumps in one fn walked the ones before it: 5,000 calls of an #inline fn that branches took 1.3 s under
+# CYRIUS_IR=3, and 20,000 slice subscripts, which are jumps since 6.8.5, 20 s. CHANGELOG [6.8.5]
 fn _ir_find_bb_for_patch_at(S, patch_off, lo): i64 {
     var bcnt = IR_BCNT(S);
     var pass = 0;
@@ -1570,7 +1573,7 @@ fn ir_build_edges(S): i64 {
     var edges = 0;
 
     var bi = 0;
-    # First BB of the function currently being walked — the scan hint above. A BB whose last
+    # First BB of the function currently being walked — the scan hint above, for a jump back. A BB whose last
     # node is IR_EPILOGUE ends a function, so the next BB opens the next one.
     var fn_lo = 0;
     while (bi < bcnt) {
@@ -1585,7 +1588,7 @@ fn ir_build_edges(S): i64 {
                 # Forward JMP — patch offset stored in arg2
                 var patch_off = IR_NODE_A2(S, last_ni);
                 if (patch_off > 0) {
-                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, fn_lo);
+                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, bi);
                     if (target_bb >= 0) {
                         ir_bb_set_succ(S, bi, target_bb);
                         edges = edges + 1;
@@ -1610,7 +1613,7 @@ fn ir_build_edges(S): i64 {
                 # Jump target (condition true — resolved via patch offset)
                 var patch_off = IR_NODE_A2(S, last_ni);
                 if (patch_off > 0) {
-                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, fn_lo);
+                    var target_bb = _ir_find_bb_for_patch_at(S, patch_off, bi);
                     if (target_bb >= 0) {
                         var fall_bb = bi;
                         if (bi + 1 < bcnt) { fall_bb = bi + 1; }
