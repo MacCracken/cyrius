@@ -881,7 +881,7 @@ XA
     fi
 done
 if [ "$HAVE_QEMU" = 1 ]; then
-    want="error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc_aarch64, or cycc on macOS)"
+    want="error: CYRIUS_MACHO_ARM=1: this native aarch64-Linux cycc has no Mach-O emitter (use cycc on an Apple Silicon Mac, or cycc_aarch64 on x86_64 Linux)"
     rc=0; env CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 "$T/cc/main_aarch64_native" < "$T/ma.cyr" > "$T/af" 2> "$T/af.err" || rc=$?
     rows=$((rows + 1))
     { [ "$rc" = 1 ] && [ ! -s "$T/af" ] && [ "$(cat "$T/af.err")" = "$want" ]; } \
