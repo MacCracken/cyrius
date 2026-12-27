@@ -277,10 +277,11 @@ All 9 items complete:
 - Migrate Ark package manager to Cyrius
 - AGNOS userland tools (cyrfmt/cyrlint/cyrdoc/cybs all self-hosting)
 - Benchmark suite vs C/Rust (`docs/benchmarks.md`)
-- Compiler optimization arc (v5.6.x): O1 FNV-1a, O2 peephole (5/5
-  shipped), O3 IR passes (LASE + const-fold + DCE shipped, copy-prop
-  + dead-store + fixpoint pinned v5.6.18, regalloc v5.6.19, codebuf
-  compaction v5.6.22)
+- Compiler optimization arc (v5.6.x), shipped. By default the x86_64 compiler
+  keeps busy locals in registers and shortens common instruction sequences as
+  it writes them. `CYRIUS_IR=3` adds the passes over the intermediate
+  representation: repeated loads, constant folding, dead code and dead stores.
+  `--dce` (`CYRIUS_DCE=1`) removes the functions that nothing calls
 - Documentation + tutorials (`docs/guides/cyrius-guide.md` ongoing)
 
 ### Phase 11 — Full Sovereignty
@@ -318,7 +319,7 @@ All 9 items complete:
 
 ```
 bootstrap/asm (29KB committed binary — the seed)
-  → assembles bootstrap/cybs.cyr → cybs (~21 KB bootstrap compiler)
+  → assembles bootstrap/cybs.cyr → cybs (~24 KB bootstrap compiler)
     → compiles bootstrap/asm.cyr → asm_v2 (byte-identical to the seed ✓)
     → compiles src/main.cyr → gen1 (a working cycc)
       → gen1 compiles src/main.cyr → gen2 == build/cycc ✓ (scripts/seed-derive-cycc.sh)

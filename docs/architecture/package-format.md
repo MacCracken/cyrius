@@ -88,7 +88,8 @@ source repo itself keeps no lock — its `lib/` is authored stdlib, not vendored
 **`dist/<name>.cyr`**; `cyrius distlib <profile>` builds `[lib.<profile>] modules` into
 `dist/<name>-<profile>.cyr`, `--all` builds the base bundle and every profile, `--check` verifies
 without writing, and `--modular` writes one `dist/<name>/<module>.cyr` per module plus a
-`dist/<name>/index.cyml` map. A bundle starts with a fixed header —
+`dist/<name>/index.cyml` map. One module may be at most 1,048,575 bytes: a larger one is
+refused by name and no bundle is written. A bundle starts with a fixed header —
 
 ```text
 # <name>.cyr -- bundled distribution

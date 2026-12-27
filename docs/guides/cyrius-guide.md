@@ -8259,7 +8259,9 @@ modules = ["src/types.cyr", "src/error.cyr"]
 # Resolved to: lib/agnostik_types.cyr, lib/agnostik_error.cyr
 ```
 
-Named deps are namespaced: `lib/{depname}_{basename}`. Stdlib is unprefixed.
+A module is vendored as `lib/<file>` when its file name starts with the dependency's name (`dist/mylib.cyr` of
+`[deps.mylib]` is `lib/mylib.cyr`), and as `lib/<depname>_<file>` otherwise (`src/util.cyr` is `lib/mylib_util.cyr`).
+Stdlib is unprefixed.
 A `path` is relative to the manifest's directory; an absolute one is taken as given — `/…`, and on
 Windows a drive-rooted `C:/…` / `C:\\…` or a rooted `\…` (6.7.13: cyrius.exe used to join a
 drive-rooted path onto the manifest's directory and report the module missing).
@@ -12360,7 +12362,8 @@ var v = 0; pos = pb_read_varint(buf, pos, len, &v);  # v = 150
 The AGNOS components (agnostik, agnosys, …) are **downstream sibling
 repos**, not bundled in cyrius's `lib/`. Consume them as named deps in
 `cyrius.cyml` — the build tool resolves each picked module to a flat,
-namespaced file `lib/{depname}_{basename}.cyr` (see *Build Tool & Dependencies* above;
+namespaced file `lib/{depname}_{basename}.cyr` (a file whose name already starts with the
+dependency's name keeps it; see *Build Tool & Dependencies* above;
 there is no `lib/{depname}/` subdirectory form):
 
 ```
@@ -14879,7 +14882,7 @@ is built with this toolchain.
 
 ```
 bootstrap/asm (29KB seed)
-  → cybs (~21 KB bootstrap compiler)
+  → cybs (~24 KB bootstrap compiler)
     → cycc (modular compiler + IR)
       → cycc_aarch64 (Linux + macOS Mach-O cross-compiler)
       → cycc_win    (Windows PE32+ cross-compiler)
