@@ -1237,6 +1237,12 @@ _chk_gate "$ROOT/tests/gates/frontend/closure_captured_struct_word.sh"
 # T of a captured generic struct, and crossos/closure_capture_hides_global.tcyr on every target.
 _chk_gate "$ROOT/tests/gates/frontend/closure_capture_hides_global.sh"
 
+# 6.8.5 (D5): calling an `async fn` and making a closure that captures stored through `alloc`'s answer when it was 0: a crash
+# with nothing said, on every target. The program stops with a line that names what was being made and exit 70 (a kernel
+# image halts): every place a Future or a closure is made, on every target, an `alloc` of the program's own, agnos under a
+# tracer, two kernels under qemu-system (exit 77 without it), and not a byte of it in a program that makes neither.
+_chk_gate "$ROOT/tests/gates/frontend/future_closure_no_memory_stops.sh"
+
 # 6.7.13: a closure's capture of a narrow scalar local (i8 .. i32, u8 .. u32) copied the slot's whole raw word: a
 # captured `i8` holding -3 read 253 on every target, a positive one the slot's stale upper bytes on aarch64 / cx. The
 # env copy loads it at its width, sign-extended for a signed one; the filed repro and crossos/closure_capture_narrow_

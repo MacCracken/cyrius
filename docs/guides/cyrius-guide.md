@@ -10376,6 +10376,15 @@ Because the environment is heap-allocated, a translation unit that constructs a
 capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
 the closure is built. (A non-capturing closure needs neither.)
 
+**Where `alloc` has no memory for the environment the program stops** (6.8.5; the user's decision D5, 2026-12-25): it
+writes `out of memory: a closure's environment` to stderr and exits with code 70, as an arena that is full does under
+`ARENA_FULL_ABORT`. A Future an `async fn` makes stops it the same way (`out of memory: a Future's object`). ⚠ Through
+6.8.4 the first store went through `alloc`'s 0: a crash with nothing said, and a kernel image wrote to address 0 and went
+on. Neither value is ever 0, so there is nothing to test for in the program. A kernel image has no stderr and no exit: its
+core halts there; a UEFI application returns 70 to the firmware. The compiler brings the message and the exit itself, and
+only into a program that makes a capturing closure or a Future. Pinned by
+`tests/gates/frontend/future_closure_no_memory_stops.sh` and `tests/tcyr/crossos/closure_no_memory_stops.tcyr`.
+
 **Limitations.** A capturing closure takes at most **five** parameters on
 Linux/macOS (x86_64, aarch64, riscv64) and **three** on Windows — the hidden
 environment argument occupies the next argument register, and it is a compile
@@ -11443,7 +11452,8 @@ heap Future and returns its pointer; the body is emitted as a hidden `f$impl`.
 The Future reuses the same heap construction as a closure env. Requires
 `include "lib/alloc.cyr"` (the Future is heap-allocated), `lib/fnptr.cyr` and
 `lib/async.cyr` (for `future_force`); `alloc_init()` must run before the first
-`async`-fn call. The constructor and `lib/async.cyr` ship in lockstep: a program
+`async`-fn call. Where there is no memory for the Future the program stops with a
+message and exit code 70 (6.8.5, as for a closure's environment, see *Closures*). The constructor and `lib/async.cyr` ship in lockstep: a program
 built by one release needs that release's `lib/async.cyr`. No call names `f$impl`,
 so `#inline` on an `async fn` cannot take effect: it is warned
 `#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent). A diagnostic about

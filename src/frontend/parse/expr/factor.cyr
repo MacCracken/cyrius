@@ -780,6 +780,7 @@ fn _pf_closure(S, typ): i64 {
         ECALLPOPS(S, 1);                 # → rdi
         ECALLFIX(S, cl_alloc_fi);        # rax = obj
         ECALLCLEAN(S, 1);                # 6.6.5: was missing (see ECALLCLEAN)
+        _nmem_test(S, 1);                # 6.8.5: 0 stops the program (expr/nomem.cyr)
         var cl_obj_slot = GFLC(S);
         # Anonymous scratch — the name table isn't cleared per-fn, so an unnamed
         # slot would keep a STALE name from a prior fn and a later `var` with that

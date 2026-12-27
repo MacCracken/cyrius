@@ -51,7 +51,8 @@ var fut = later(1, 42, 3);
 cap(empty());
 syscall(60, direct(1, 42, 3));
 EOS
-FNS=10  # alloc, Box, direct, empty, later's body and its constructor, two, nine, cap, and the closure in cap
+FNS=12  # alloc, Box, direct, empty, later's body and its constructor, two, nine, cap, the closure in cap, and the two fns that
+        # stop a program with no memory for a closure or a Future (6.8.5)
 
 # <image> <backend>: the instruction after each one that sets the frame pointer, a line each
 after() {

@@ -24,7 +24,7 @@ fn _warn_undefined_prepass(S): i64 {
     var wfi = 0;
     var wfc = GFNC(S);
     while (wfi < wfc) {
-        if (L64(_fnt_offsets + wfi * 8) < 0 && GFFI(S, wfi) == 0) {
+        if (L64(_fnt_offsets + wfi * 8) < 0 && GFFI(S, wfi) == 0 && _nmem_own(wfi) == 0) {
             _ew("warning: undefined function '", 29);
             PRSTR(S + 0xEC00000 + _fn_src_name(S, wfi, L64(_fnt_names + wfi * 8)));   # 6.7.14: `S.nope`
             _ew("'\n", 2);
@@ -3146,6 +3146,8 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     # list drifted; the shared snapshot is what stops the next one drifting.) CHANGELOG [6.6.7]
     var st = _fnst_save(S);
     _cur_fn_ix = fi_f;
+    S64(S + 0x19E000, 0);   # 6.8.5: its own jump targets too (it has one, `_nmem_test`): the body may have filled the table
+    _inl_fn_start();
     # 6.6.11: no skip-jmp before the constructor. Every caller is either unreachable by
     # fall-through here (the previous byte is f$impl's `ret`) or already jumps over the whole
     # definition (PARSE_PROG's fn_skip, the generic re-emit). The jmp sat in no fn's range,
@@ -3191,6 +3193,7 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
     ECALLPOPS(S, 1);
     ECALLFIX(S, alloc_fi);
     ECALLCLEAN(S, 1);   # 6.6.5: was missing (see ECALLCLEAN)
+    _nmem_test(S, 0);   # 6.8.5: 0 stops the program (expr/nomem.cyr)
     var obj_slot = pc;
     SLNAME(S, obj_slot, 0 - 1);
     SLDEP(S, obj_slot, 0);

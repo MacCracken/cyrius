@@ -1404,6 +1404,17 @@ fn EEXIT(S): i64 {
     return 0;
 }
 
+# The core stops for good, a kernel image's end where there is no one to exit to: no interrupt it could wake for, and
+# round again when one that cannot be masked wakes it all the same. The bytes are the same in 32- and 64-bit mode.
+# CHANGELOG [6.8.5]
+fn EHALT(S): i64 {
+    if (_IR_REC0(S, IR_RAW_EMIT) == 1) { return 0; }
+    EB(S, 0xFA);                 # cli
+    EB(S, 0xF4);                 # hlt
+    EB(S, 0xEB); EB(S, 0xFD);    # jmp to the hlt
+    return 0;
+}
+
 # v6.0.41: x86_64 Darwin BSD syscall translation — the x86 analog of the
 # arm64 ESYSXLAT (v6.0.34). On Mach-O, `cycc`'s syscalls carry Linux
 # numbers (the compiler's Sys enum is x86-Linux), but Darwin uses BSD

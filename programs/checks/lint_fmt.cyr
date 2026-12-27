@@ -255,6 +255,7 @@ fn _parse_emit_drift_gate(): i64 {
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/receive.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/var.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/decl/handle.cyr"));
+    fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/nomem.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/closure.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/callee.cyr"));
     fail = fail + _parse_drift_scan(_root_path("src/frontend/parse/expr/stamp.cyr"));
