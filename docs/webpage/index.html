@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cyrius programming language</title>
+<meta name="description" content="Cyrius is a self-hosting systems language that builds itself from a 29 KB seed, with no C compiler and no LLVM. It runs on Linux, macOS and Windows.">
+<meta property="og:title" content="Cyrius programming language">
+<meta property="og:description" content="A systems language that builds itself from a 29 KB seed.">
+<meta name="theme-color" content="#f5b52e" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101f4d" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/special-gothic-expanded-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="hero">
+  <div class="in">
+    <nav class="top" aria-label="Main">
+      <a class="name" href="index.html">Cyrius</a>
+      <a href="tour.html">Tour</a>
+      <a class="opt" href="#build">How it is built</a>
+      <a class="opt" href="#platforms">Platforms</a>
+      <a class="opt" href="#library">Library</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/MacCracken/cyrius">GitHub</a>
+    </nav>
+    <h1>A systems language that builds itself from a 29 KB seed</h1>
+    <div class="say">
+      <p class="lead">Cyrius compiles itself, byte for byte, on Linux, macOS and Windows. Building it takes no C compiler, no LLVM and no Rust. It writes the kernel of its own operating system, <a href="https://github.com/MacCracken/agnos">AGNOS</a>.</p>
+      <div class="cmd"><code>curl -sSf https://raw.githubusercontent.com/<wbr>MacCracken/cyrius/main/<wbr>scripts/install.sh | sh</code><button type="button" hidden>Copy</button></div>
+      <p class="next"><a class="go" href="tour.html">Take the tour</a><span>Version 6.8.4, 25 December 2026</span></p>
+    </div>
+  </div>
+</header>
+<figure class="wall">
+  <canvas id="wall" role="img" aria-label="A brick wall with stepped battlements that spells CYRIUS. Each of its 29,024 bricks is one byte of the seed the language is built from."></canvas>
+  <div id="pin" aria-hidden="true"></div>
+  <figcaption><div class="in"><span>This wall is the seed: 29,024 bytes, one brick each, laid from the bottom left.</span><span id="byte">Point at a brick to read its byte</span></div></figcaption>
+</figure>
+
+<main id="main">
+<section class="band samples" id="code">
+  <div class="in">
+    <div class="head">
+      <h2>What it looks like</h2>
+      <p class="lead">These are whole programs. Each one was compiled and run with Cyrius 6.8.4 and is shown with what it printed. The <a href="tour.html">tour</a> has more steps like these.</p>
+    </div>
+    <div class="pick" aria-label="Samples"></div>
+
+    <article class="sample" id="s-traits" data-name="Traits">
+      <div class="why"><h3>Traits cost nothing until you ask</h3><p>A method call is a direct call. Write <code>dyn</code> where the type is only known at run time, and the compiler builds and checks the table for it.</p><pre class="out">9
+10
+20</pre></div>
+      <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+trait Shape {
+    fn area(self): i64;                      # required
+    fn twice(self): i64 {                    # a default
+        return self.area() * 2;
+    }
+}
+
+struct Square { side; }
+struct Rect   { w; h; }
+
+impl Shape for Square {
+    fn area(self): i64 { return self.side * self.side; }
+}
+impl Shape for Rect {
+    fn area(self): i64 { return self.w * self.h; }
+}
+
+fn show(s: dyn Shape) {
+    println_int(s.area());        # looked up at run time
+}
+
+fn main() {
+    var q = Square { 3 };
+    var r = Rect { 2, 5 };
+    show(&amp;q);                     # 9
+    show(&amp;r);                     # 10
+    println_int(r.twice());       # 20, a direct call
+    return 0;
+}</code></pre></div>
+    </article>
+    <article class="sample" id="s-enums" data-name="Enums with data">
+      <div class="why"><h3>Variants that carry their data</h3><p>A <code>union</code> enum stores its tag and payload side by side. Nothing is allocated, and the layout is the one C would give it.</p><pre class="out">42
+24</pre></div>
+      <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+
+struct Key   { code; shift; }
+struct Click { x; y; }
+
+enum Event: union {
+    Press(Key);
+    Tap(Click);
+    Quit();
+}
+
+fn handle(e: Event): i64 {
+    match e {
+        Press(k) =&gt; { return k.code + k.shift; }
+        Tap(c)   =&gt; { return c.x * c.y; }
+        Quit()   =&gt; { return 0; }
+    }
+}
+
+fn main() {
+    var c = Click { 6, 7 };
+    var e: Event = Tap(c);           # stored inline, no allocation
+    println_int(handle(e));          # 42
+    println_int(sizeof(Event));      # 24: tag and largest payload
+    return 0;
+}</code></pre></div>
+    </article>
+    <article class="sample" id="s-errors" data-name="Errors">
+      <div class="why"><h3>Errors are values</h3><p>A <code>Result</code> comes back in two registers. <code>?</code> hands an error to the caller and otherwise gives you the value.</p><pre class="out">5
+division by zero</pre></div>
+      <div class="code"><pre tabindex="0"><code class="cyr">include "lib/string.cyr"
+include "lib/result.cyr"
+
+fn div(a, b) {
+    if (b == 0) { return Err(1); }
+    return Ok(a / b);
+}
+
+fn average(total, count, people) {
+    var each = div(total, count)?;       # an Err returns here
+    var share = div(each, people)?;
+    return Ok(share);
+}
+
+fn main() {
+    var tag, value = average(100, 4, 5);
+    if (is_ok(tag)) { println_int(value); }
+
+    var tag2, why = average(100, 0, 5);
+    if (!is_ok(tag2)) { println("division by zero"); }
+    return 0;
+}</code></pre></div>
+    </article>
+    <article class="sample" id="s-threads" data-name="Threads">
+      <div class="why"><h3>Threads and channels</h3><p>These are the system's own threads on Linux, macOS and Windows, with a bounded channel between them.</p><pre class="out">505550</pre></div>
+      <div class="code"><pre tabindex="0"><code class="cyr">include "lib/alloc.cyr"
+include "lib/thread.cyr"
+
+var results = 0;
+
+fn worker(n): i64 {
+    var sum = 0;
+    for i in 1..n + 1 { sum += i; }
+    chan_send(results, sum);
+    return 0;
+}
+
+fn main() {
+    results = chan_new(4);
+    var a = thread_create(&amp;worker, 100);
+    var b = thread_create(&amp;worker, 1000);
+
+    var total = chan_recv(results) + chan_recv(results);
+    thread_join(a);
+    thread_join(b);
+    println_int(total);               # 5050 + 500500
+    return 0;
+}</code></pre></div>
+    </article>
+    <article class="sample" id="s-json" data-name="JSON">
+      <div class="why"><h3>JSON from a struct</h3><p>One line above the struct writes its encoder and its decoder at compile time.</p><pre class="out">{"host":"localhost","port":8081,"tls":true}</pre></div>
+      <div class="code"><pre tabindex="0"><code class="cyr">include "lib/str.cyr"
+include "lib/bayan.cyr"
+
+#derive(Serialize)
+struct Server { host: Str; port: i64; tls: bool; }
+
+fn next_port(s: *Server) { s.port += 1; }
+
+fn main() {
+    var s = Server_from_json_str(
+        "{\"host\":\"localhost\",\"port\":8080,\"tls\":true}");
+    next_port(s);
+
+    var out = str_builder_new();
+    Server_to_json(s, out);
+    str_println(str_builder_build(out));
+    return 0;
+}</code></pre></div>
+    </article>
+  </div>
+</section>
+
+<section class="band" id="build">
+  <div class="in">
+    <div class="chain">
+      <div class="stack-text">
+      <h2>Two steps from the seed to the compiler</h2>
+      <p class="lead">Most compilers are built with another compiler, which was built with another. Cyrius starts from one 29 KB program. Its source is 1,110 lines, short enough for one person to read in full. The squares show the three files at the same scale.</p>
+      <ol class="steps">
+        <li><i class="seed"></i><div><p class="big">29,024 bytes</p><h3>The seed</h3><p>An assembler, kept in the repository as a binary. It assembles the next step.</p></div></li>
+        <li><i class="cybs"></i><div><p class="big">23,551 bytes</p><h3>cybs, the bootstrap compiler</h3><p>It rebuilds the seed exactly, as a check, and then compiles the full compiler's source.</p></div></li>
+        <li><i></i><div><h3>Then the compiler compiles itself</h3><p>It repeats until its output stops changing. One pass takes about a third of a second.</p></div></li>
+      </ol>
+      </div>
+      <div class="scale"><div class="cycc"><p class="big">2,981,520 bytes</p><h3>cycc, the full compiler</h3><p>The language, the optimizer and the x86-64 backend, as one program.</p></div></div>
+    </div>
+    <div class="proof">
+      <div class="stack-text">
+        <h3>Run it yourself</h3>
+        <p>The script fails unless the compiler it derives is identical to the one in the repository. This run took two seconds on a 12-core Ryzen.</p>
+        <p class="soft">The seed was first written in Rust. That source is kept too, and <code>bootstrap/verify.sh</code> rebuilds the seed from it and compares.</p>
+      </div>
+      <div class="code"><pre tabindex="0"><code>$ sh scripts/seed-derive-cycc.sh
+=== seed -&gt; cybs -&gt; cycc derivation (seed: 29024 bytes) ===
+  [1/6] seed assembles bootstrap/cybs.cyr -&gt; cybs
+  [2/6] closure: cybs(bootstrap/asm.cyr) == bootstrap/asm
+  [3/6] cybs compiles src/main.cyr -&gt; gen1
+  [4/6] gen1 compiles src/main.cyr -&gt; gen2 ; gen2 == build/cycc
+  [5/6] fixpoint: gen2 compiles src/main.cyr -&gt; gen3 ; gen2 == gen3
+  [6/6] gen1 and gen2 report the same diagnostics compiling src/main.cyr
+
+=== OK: build/cycc is machine-derivable from the 29024-byte seed ===</code></pre></div>
+    </div>
+  </div>
+</section>
+
+<section class="band tint" id="size">
+  <div class="in">
+    <h2>A program that returns 42 is 4,520 bytes</h2>
+    <p class="lead" style="margin-top:14px">There is no runtime to carry along. This is the file each toolchain writes on x86-64 Linux when asked for a small release build.</p>
+    <div class="bars">
+      <div class="us" style="--v:.00348"><b>Cyrius</b><span>4,520</span></div>
+      <div style="--v:.00373"><b>Zig<small>ReleaseSmall</small></b><span>4,840 <i>1.1×</i></span></div>
+      <div style="--v:.01103"><b>C, GCC<small>stripped, libc not included</small></b><span>14,320 <i>3×</i></span></div>
+      <div style="--v:.26037"><b>Rust<small>optimized, stripped</small></b><span>338,120 <i>75×</i></span></div>
+      <div style="--v:.59464"><b>C, GCC, static<small>stripped, libc included</small></b><span>772,200 <i>171×</i></span></div>
+      <div style="--v:1"><b>Go<small>-s -w</small></b><span>1,298,592 <i>287×</i></span></div>
+    </div>
+    <p class="soft">File sizes in bytes, and how many times the Cyrius file each one is. Of the 4,520, only 336 are loaded; most of the rest is padding that keeps code and data on separate pages, so that no page is both writable and executable. Measured with GCC 16.2.1, Rust 1.97.1, Go 1.27.1 and Zig 0.16.0. <a href="https://github.com/MacCracken/cyrius/blob/main/docs/size-comparisons.md">Commands and every row</a>.</p>
+  </div>
+</section>
+
+<section class="band" id="platforms">
+  <div class="in two">
+    <div class="stack-text">
+      <h2>Checked on real machines</h2>
+      <p>Before each release the compiler rebuilds itself on every one of these and has to come out identical. The whole test corpus, 1,017 programs, runs on them too. A test that a machine cannot support is skipped by name.</p>
+      <p>On x86-64 Linux, one flag builds for another target: <code>--aarch64</code>, <code>--riscv64</code> or <code>--win</code>.</p>
+    </div>
+    <div>
+      <table>
+        <thead><tr><th scope="col">Compiles itself on</th><th scope="col">Program format</th><th scope="col">Machine</th></tr></thead>
+        <tbody>
+          <tr><td>Linux, x86-64</td><td>ELF</td><td>The development machine</td></tr>
+          <tr><td>Linux, 64-bit Arm</td><td>ELF</td><td>Raspberry Pi 4</td></tr>
+          <tr><td>Linux, 64-bit RISC-V</td><td>ELF</td><td>Orange Pi RV2</td></tr>
+          <tr><td>macOS, Apple silicon</td><td>Mach-O</td><td>Mac</td></tr>
+          <tr><td>macOS, Intel</td><td>Mach-O</td><td>Mac</td></tr>
+          <tr><td>Windows, x86-64</td><td>PE32+</td><td>Windows 11</td></tr>
+        </tbody>
+      </table>
+      <p style="margin-top:22px">It also writes UEFI applications, bare-metal kernels for x86-64, Arm and RISC-V, a portable bytecode, and JavaScript from TypeScript. The script on this page is TypeScript compiled by Cyrius. <a href="https://github.com/MacCracken/cyrius/blob/main/docs/platform-status.md">What works where</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band know" id="know">
+  <div class="in">
+    <h2>Good to know before you start</h2>
+    <dl>
+      <div><dt>A value is a 64-bit integer</dt><dd>That holds unless you say otherwise. Floats, structs, narrow fields and vectors are there when you declare them.</dd></div>
+      <div><dt>You manage memory</dt><dd>There is no garbage collector. The library has a bump allocator, arenas and a free-list allocator, and <code>defer</code> cleans up on every way out.</dd></div>
+      <div><dt>Bounds checks are partly opt-in</dt><dd>Slices are always checked. Fixed arrays are checked when you build with <code>--bounds</code>.</dd></div>
+      <div><dt>No exceptions</dt><dd>There is no try or catch, by design. Functions return a <code>Result</code>.</dd></div>
+      <div><dt><code>&gt;&gt;</code> fills with zeros</dt><dd>The shift that keeps the sign is <code>&gt;&gt;&gt;</code>. That is the reverse of Java and JavaScript.</dd></div>
+      <div><dt>The license is GPL-3.0</dt><dd>It covers the compiler, the tools and the standard library. <a href="https://github.com/MacCracken/cyrius/blob/main/LICENSE">Read it</a>.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="band lib" id="library">
+  <div class="in">
+    <div class="head">
+      <h2>118 library modules, and nothing to download</h2>
+      <p>Everything in the standard library is written in Cyrius and ships with it. Twelve larger libraries are part of it.</p>
+    </div>
+    <ul class="folds">
+      <li><b>sandhi</b>HTTP/2, JSON-RPC and TLS policy</li>
+      <li><b>sigil</b>Signatures, X.509 and other cryptography</li>
+      <li><b>bayan</b>JSON, TOML, YAML, CSV, PDF and big integers</li>
+      <li><b>patra</b>A SQL database in one file</li>
+      <li><b>mabda</b>GPU graphics and compute</li>
+      <li><b>ganita</b>Linear algebra and advanced math</li>
+      <li><b>sankoch</b>gzip, zstd, LZ4, Brotli, bzip2 and xz</li>
+      <li><b>niyama</b>Regular expressions, five engines</li>
+      <li><b>sakshi</b>Tracing with spans, logs and trace files</li>
+      <li><b>vani</b>Audio playback, capture and mixing</li>
+      <li><b>yukti</b>Finding the hardware in a machine</li>
+      <li><b>yantra</b>Testing user interfaces end to end</li>
+    </ul>
+    <p>The rest covers TLS 1.2 and 1.3 for clients and servers without OpenSSL, WebSockets, threads, async, SIMD vectors, Unicode 18 and the usual collections. <a href="https://github.com/MacCracken/cyrius/blob/main/docs/stdlib-modules.md">All modules</a> and <a href="https://github.com/MacCracken/cyrius/blob/main/docs/stdlib-reference.md">every function</a>.</p>
+  </div>
+</section>
+
+<section class="band" id="install">
+  <div class="in">
+    <h2>Install Cyrius 6.8.4</h2>
+    <div class="get">
+      <div>
+        <h3>With the installer</h3>
+        <p>On Linux and macOS it checks the download against its SHA-256 checksum and puts everything in <code>~/.cyrius</code>. On an upgrade it also checks the release's signature, using the Cyrius that is already installed.</p>
+        <p>On Windows, run the same line in Git Bash or MSYS2, or run <code>install.ps1</code> from the Windows archive in PowerShell.</p>
+        <div class="cmd"><code>curl -sSf https://raw.githubusercontent.com/<wbr>MacCracken/cyrius/main/<wbr>scripts/install.sh | sh</code><button type="button" hidden>Copy</button></div>
+        <p><a href="https://github.com/MacCracken/cyrius/blob/main/CHANGELOG.md">What changed in 6.8.4</a>, and <a href="https://github.com/MacCracken/cyrius/releases">all releases</a>.</p>
+      </div>
+      <div>
+        <h3>From the seed</h3>
+        <p>On x86-64 Linux you can derive the compiler instead of downloading it.</p>
+        <div class="code"><pre tabindex="0"><code>git clone https://github.com/MacCracken/cyrius.git
+cd cyrius
+sh bootstrap/bootstrap.sh
+sh scripts/seed-derive-cycc.sh</code></pre></div>
+      </div>
+      <div>
+        <h3>Start a project</h3>
+        <p>One command builds, tests, formats, lints, benchmarks and fuzzes. <code>cyrius --help</code> lists the rest.</p>
+        <div class="code"><pre tabindex="0"><code>cyrius init myproject
+cd myproject
+cyrius build
+./build/myproject
+cyrius test</code></pre></div>
+      </div>
+      <div>
+        <h3>Set up your editor</h3>
+        <p>The language server comes with the toolchain: go to definition, references, hover, highlighting, and errors each time you save. The repository has settings for <a href="https://github.com/MacCracken/cyrius/tree/main/editors">VS Code and Neovim</a>. Any other editor that speaks the Language Server Protocol can start <code>cyrius-lsp</code>, and the <a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/editor-integration.md">editor guide</a> has the configuration.</p>
+        <p>New here? <a href="tour.html">Take the tour</a>, then keep the <a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/cyrius-guide.md">language guide</a> open.</p>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+<svg class="merlons" aria-hidden="true"><defs><pattern id="m" width="72" height="40" patternUnits="userSpaceOnUse"><path fill="#10265f" d="M0 40V30H9V20H18V10H27V0H45V10H54V20H63V30H72V40Z"/></pattern></defs><rect width="100%" height="40" fill="url(#m)"/></svg>
+<footer>
+  <div class="in">
+    <div class="stack-text"><p class="name" style="color:inherit">Cyrius</p><p>Version 6.8.4. Free software under GPL-3.0-only.</p><p>This site loads nothing from any other host.</p></div>
+    <div><h3>Learn</h3><ul>
+      <li><a href="tour.html">Tour</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/cyrius-guide.md">Language guide</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/faq.md">Questions and answers</a></li>
+    </ul></div>
+    <div><h3>Look up</h3><ul>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/stdlib-reference.md">Library reference</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/platform-status.md">Platform status</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/CHANGELOG.md">Changelog</a></li>
+    </ul></div>
+    <div><h3>Take part</h3><ul>
+      <li><a href="https://github.com/MacCracken/cyrius">Source on GitHub</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/CONTRIBUTING.md">Contributing</a></li>
+      <li><a href="https://github.com/MacCracken/cyrius/blob/main/SECURITY.md">Security</a></li>
+    </ul></div>
+  </div>
+</footer>
+<script src="seed.js"></script>
+<script src="site.js"></script>
+</body>
+</html>

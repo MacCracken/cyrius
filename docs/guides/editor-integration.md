@@ -251,8 +251,7 @@ for the full rationale (drift, scaffold gaps, single edit point).
   and bracket / comment configuration. It registers `.cyr` only.
 - **Neovim** — [`editors/neovim.lua`](../../editors/neovim.lua) maps `.cyr`
   to the `cyrius` filetype and starts `cyrius-lsp` with `vim.lsp.start`.
-  ⚠ Its project-root marker is `cyrius.toml`; a cyrius project's manifest is
-  `cyrius.cyml`, so change that name (or rely on its `.git` fallback).
+  Its project root is the nearest folder that holds a `cyrius.cyml`, or else a `.git`.
 - **Helix / Zed / generic LSP managers** — most expect their own
   config file, but the `.lsp.json` shape above is portable enough to
   lift verbatim into per-editor configs.
