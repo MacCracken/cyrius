@@ -11,7 +11,7 @@
 | **Current** compiler self-host + stdlib microbench timings (3-tier auto-gen, machine-readable run history) | [`/BENCHMARKS.md`](../BENCHMARKS.md) at repo root | Every `sh scripts/bench-history.sh` invocation; CSV history in [`bench-history.csv`](../bench-history.csv) (repo root). Mandatory on every release (release-gate step 5) |
 | What a recorded row means — the measurement regimes, and which historical rows are not comparable | [`docs/development/benchmark-regimes.md`](development/benchmark-regimes.md) | When the measurement method changes |
 | The headline per release (self_compile ms + cycc size, and the same-box A/B against the previous release) | each release's **Bench** / **Size** lines in [`CHANGELOG.md`](../CHANGELOG.md) | Every `.NN` release |
-| `exit42` binary size across languages (C / Rust / Go / Zig / Cyrius) on Linux ELF + Windows PE | [`docs/size-comparisons.md`](size-comparisons.md) | Every minor / major release |
+| `exit42` binary size across languages (C / Rust / Go / Zig / Blood / Cyrius) on Linux ELF + Windows PE | [`docs/size-comparisons.md`](size-comparisons.md) | Every minor / major release |
 | Compiler perf-arc narrative (v5.6.x optimization arc: peephole / regalloc / DCE per-pass deltas) | [`docs/development/archive/benchmarks.md`](development/archive/benchmarks.md) — historical | Frozen — bounded to v5.6.x; do NOT quote as current state |
 | Toolchain disk footprint (cycc + cyrius + cyrfmt + cyrlint + …) | [`docs/size-comparisons.md`](size-comparisons.md) §"Cyrius self-host context" | Every minor / major release |
 

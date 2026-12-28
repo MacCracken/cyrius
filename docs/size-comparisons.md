@@ -12,7 +12,8 @@
 > header (a sixth section-table entry, 64 B, and its name, 8 B of `.shstrtab` with the pad)
 > added 72 B to both ELF rows. Every other row is the 2026-10-12 sweep at 6.7.9, when **every row was re-measured**:
 > the C / Rust / Go / Zig rows built and run with the toolchains named in each row (all on
-> PATH on this box); the × column is recomputed against 4,520 B. The self-host figures are
+> PATH on this box); the × column is recomputed against 4,520 B. The Blood rows were built and run on
+> 2026-12-28 with Blood 0.0.25's release binary. The self-host figures are
 > 6.8.2's, read on 2026-12-24 from the release tree as the installer stages it.
 > **Methodology**: `int main() { return 42; }` (or language equivalent — all
 > sources are ≤ 5 lines, listed under *Methodology / reproduction*), no external
@@ -25,13 +26,17 @@
 |----------|-----------|-----------|------:|---------:|
 | **Cyrius** (`CYRIUS_WX=0`) | cycc 6.7.23 | single `RWE` `PT_LOAD`, opt-out | 704 | 0.16× |
 | **Cyrius** (default, W^X) | cycc 6.7.23 | `echo 'syscall(60, 42);' \| cycc` | **4,520** | 1× |
+| Blood | 0.0.25 `--dev`, its own backend (opt-in, development only) | `BLOOD_DEV_BACKEND=x64 BLOOD_DEV_STANDALONE=1 blood build --dev` | 4,520 | 1.0× |
 | Zig | 0.16.0 `-OReleaseSmall` Windows PE | `zig build-exe -target x86_64-windows -OReleaseSmall` | 4,608 | 1.0× |
 | Zig | 0.16.0 `-OReleaseSmall` | `zig build-exe -OReleaseSmall` | 4,840 | 1.1× |
 | C (GCC) | gcc 16.2.1 `-O2 -s` | `gcc -O2 -s` | 14,320 | 3× |
 | C (clang) | clang 23.1.1 `-O2 -s` | `clang -O2 -s` | 14,344 | 3× |
 | C (GCC) | gcc 16.2.1 `-O2` | `gcc -O2` (w/ symbols) | 15,784 | 3× |
+| Blood | 0.0.25 `--opt z` | `blood build --opt z` | 76,104 | 17× |
+| Blood | 0.0.25 default (a release build) | `blood build` | 170,312 | 38× |
 | Rust | rustc 1.97.1 `-O` stripped | `rustc -O && strip` | 338,120 | **75×** |
 | C (GCC) | gcc 16.2.1 `-O2 -s -static` | full static w/ libc | 772,200 | 171× |
+| Blood | 0.0.25 `--dev` (w/ symbols) | `blood build --dev` | 977,864 | 216× |
 | Go | go 1.27.1 `-s -w` | `go build -ldflags="-s -w"` | 1,298,592 | 287× |
 | Go | go 1.27.1 default | `go build` | 2,085,846 | 461× |
 | Rust | rustc 1.97.1 `-O` (w/ symbols) | `rustc -O` | 4,347,296 | 962× |
@@ -99,6 +104,14 @@ verified on real Windows 11 (`cass`) by every release gate.
   page-alignment padding at this size, not by code — while staying ~3× on
   Windows PE. Zig's `panic_handler` and `_start` are present but minimal.
   Against the `CYRIUS_WX=0` single-segment build the gap is ~7× (4,840 / 704 B).
+- **Blood**'s release builds go through LLVM and link the system's C library, as the C rows do, so libc is
+  not in these bytes. `--opt s` and `--opt 2` both give 84,296 B, `--opt 3` is the default's 170,312 B, and
+  `--lto full` takes nothing off `--opt z`. Release files are written already stripped. Its own x86-64
+  backend writes a static ELF with no libc, 310 B of it loaded; that the file is also 4,520 B is a coincidence of two
+  files that are mostly page padding. Blood keeps that backend behind two environment variables and
+  for `--dev` builds: without `--dev` the same variables gave the 170,312 B file. The sizes were linked
+  by clang 23.1.7 with GNU ld 2.47, and a second build from an empty cache gave the same bytes. There is
+  no PE row: `--target windows-x64` needs a Windows linker that this box does not have.
 - **Go** bundles a goroutine scheduler, garbage collector, and runtime
   reflection — the 1.3–2.3 MB is the Go runtime, not the user code.
 
@@ -185,6 +198,7 @@ CYRIUS_TARGET_WIN=1 ./build/cycc < /tmp/exit42.cyr > /tmp/exit42.exe       # 153
 #   Rust  fn main() { std::process::exit(42); }
 #   Go    package main; import "os"; func main() { os.Exit(42) }   (one statement per line)
 #   Zig   pub fn main() u8 { return 42; }
+#   Blood `blood new exit42`, then main.blood:  namespace exit42; pub fn main() -> u8 { 42 }   (one per line, no semicolon)
 echo 'int main(void) { return 42; }' > /tmp/exit42.c
 gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 14320
 # ... and so on for each row, with the invocation in its table.
@@ -258,6 +272,10 @@ gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 1432
   `cycc_win` under wine emits the same bytes); aarch64 65,960 / 592 B (+72 B). The
   × column recomputed against 4,520 B; the other rows and the self-host figures are
   6.7.9's, unchanged.
+- **After 6.8.5** (2026-12-28): Blood 0.0.25 added, four rows, each built and run. The Cyrius exit42 rows were measured again
+  beside it with the 6.8.5 compiler, unchanged (4,520 / 704 / 1,536 B), and so were the C rows with gcc 16.2.1 and clang 23.1.7. The Rust
+  rows are still 1.97.1's: rustc 1.100.1 gives 332,848 B stripped, 4,485,688 with symbols and 4,486,336 for debug. Go and Zig are
+  not installed on this box and were not measured again.
 - **6.8.5** (2026-12-27): the self-host figures measured again from the release tree as the installer stages it: compiler 3,044,160 B
   (`.text` 2,907,536), cross-compilers 2,917,456 (aarch64) / 2,870,112 (riscv64) / 3,667,968 (win, PE32+) / 2,570,592 (cx) / 3,740,608
   (native aarch64); core toolchain 20,414,072 B, installed `bin/` 23,726,101 B; self-compile 335 ms on a quiet box. The Cyrius exit42 size is

@@ -41,7 +41,7 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 | [`stdlib-modules.md`](stdlib-modules.md) | ✅ Fresh | 6.8.4 | — |
 | [`stdlib-reference.md`](stdlib-reference.md) | ✅ Fresh | 6.7.9 | Its tables are a selection by design; `api-surface.snapshot` is the whole list. |
 | [`platform-status.md`](platform-status.md) | ✅ Fresh | 6.7.9 | The riscv64 and bare-metal rows are 6.8.4's; the other rows' claims are as old as the reading. |
-| [`size-comparisons.md`](size-comparisons.md) | ✅ Fresh | 6.8.4 | Cyrius's own sizes. The rows of C, Rust, Go and Zig were measured at 6.7.9. |
+| [`size-comparisons.md`](size-comparisons.md) | ✅ Fresh | 6.8.4 | Cyrius's own sizes. The rows of C, Rust, Go and Zig were measured at 6.7.9, Blood's on 2026-12-28. |
 | [`benchmarks.md`](benchmarks.md) | ✅ Fresh | 6.8.4 | — |
 | [`BENCHMARKS.md`](../BENCHMARKS.md) | ⚙️ Generated | — | `scripts/bench-history.sh` writes it at every release. |
 | [`webpage/`](webpage/README.md) | ✅ Fresh | 6.8.4 | The website. Its version and figures are written by hand: its README lists what a release updates. |

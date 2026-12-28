@@ -215,7 +215,7 @@ repository. It runs in CI and before every release. The seed was first written i
 from that source and compares. That needs a Rust toolchain, so it is run by hand. [SECURITY.md](SECURITY.md) says why
 both checks matter.
 
-[Sizes](docs/size-comparisons.md) against C, Rust, Go and Zig, and [speed](docs/benchmarks.md), are measured, with the
+[Sizes](docs/size-comparisons.md) against C, Rust, Go, Zig and Blood, and [speed](docs/benchmarks.md), are measured, with the
 commands to repeat them.
 
 ## Working on Cyrius
