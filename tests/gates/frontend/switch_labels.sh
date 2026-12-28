@@ -11,7 +11,7 @@
 #
 # ROWS (each program's exit status and every error and warning line it gets, on every target)
 #   D  one value in two labels: the first body, in the compares and in the jump table (agent default a9)
-#   L  a list: what is refused in one, each once and in sync; its body is written once. A label with no `:` (L15 - L29): one
+#   L  a list: what is refused in one, each once and in sync; its body is written once. A label with no `:` (L15 - L31): one
 #      error, as its body is read from where it begins. A `{` there was stepped, so the labels below were errors too
 #   T  tests/tcyr/crossos/switch_value_list.tcyr, what a list does, on every target and in x86_64's compile modes
 #   E  a label with no body because another label stands there: one warning for the labels that stand together, at the
@@ -45,6 +45,9 @@
 # mutant: open_brace_is_a_body src/frontend/parse/switch.cyr _sw_body "if (t == 13 && _lx_br > 0) { return 0 - i - 1; }" => "" -> "L26 (x86"
 # mutant: equals_is_a_statement src/frontend/parse/switch.cyr _sw_body "if (t == 4) { i = i + 1; t = TOKTYP(S, i); }" => "" -> "L24 (x86"
 # mutant: assignment_from_its_equals src/frontend/parse/switch.cyr _sw_body "if (v == 0) { return 0 - k; }" => "" -> "L22 (x86"
+# mutant: said_after_no_colon src/frontend/parse/switch.cyr PARSE_SWITCH "if (colon == 1 && lbad == 0)" => "if (lbad == 0)" -> "L30 (x86"
+# mutant: said_after_no_colon_in_the_table src/frontend/parse/switch.cyr PARSE_SWITCH "if (_sw_step(S, ci, ok) == 1 && lbad == 0) {" => "_sw_step(S, ci, ok);\n                if (lbad == 0) {" -> "L31 (x86"
+# mutant: said_after_a_refused_head src/frontend/parse/switch.cyr _sw_empty "    if (_panic == 1) { return 0; }\n" => "" -> "L32 (x86"
 # mutant: labels_latch_kept src/frontend/parse/switch.cyr PARSE_SWITCH "    _panic = pl;" => "" -> "L27 (x86"
 # mutant: replay_is_no_refusal src/frontend/parse/fn/const_eval.cyr _cst_ctx_val "if (_ew_mute == 0 || _unp_said != u) { end = 0 - end; }" => "" -> "L20 (x86"
 # mutant: name_beside_the_offset src/frontend/parse/switch.cyr _sw_of_t " || (k == 2 && _sw_cname(S, t) == 0)" => "" -> "E29 (x86"
@@ -150,6 +153,9 @@ row L26 "a { typed for the :" no "$E2:47: $XC '{'|$E2:71: undefined variable 'zz
 row L27 "a body above a refused label has errors of its own" no "$E2:58: unexpected ';'|$E2:68: $NC|$E2:97: undefined variable 'yy' (missing include or enum?)|$W3" "$(sw 'case 5: return 1 +; case 1, { return 1; } case 3: return yy;')$WW"
 row L28 "in a generic nothing calls" no "error:<source>:1:58: $XC '{'|error:<source>:1:82: $NC" "fn g<T>(x: T, d): i64 { switch (d) { case offsetof(T, a) { return x.a; } case 3, { return 2; } default: return x.b; } return 9; }\nsyscall(60, 7);\n"
 row L29 "a ( left open in a switch in a case: its value is read past both" no "$E2:68: a tuple in a const context - a const is one value (take a tuple at run time: \`var t = ( .. );\`)|$E2:105: undefined variable 'zz' (missing include or enum?)|$W3" "$(sw 'case 1: { switch (r) { case (4 + 1: break; } } case 2, 3: return zz; default: return 0;')$WW"
+row L30 "no : between two labels: that alone" no "$E2:46: $XC ';'|$W3" "$(sw 'case 1; case 2: return 1;')$WW"
+row L31 "... in the jump table" no "$E2:46: $XC ';'|$W3" "$(sw 'case 1; case 2: return 1; case 3: return 2; case 4: return 3;')$WW"
+row L32 "a refused head, then two labels with no body between: that alone" no "error:<source>:1:26: expected ')', got '{'|error:<source>:2:22: undefined variable 'ww' (missing include or enum?)" "fn f(d): i64 { switch (d { case 1: case 2: return 1; } return 9; }\n$WW"
 
 # the body of `case 6, 7:` is there once: the image grows by one compare, not by a second body
 B='r = r * 3 + d; r = r ^ d * 5; r = r + d * 7; r = r - d / 3; r = r * 9 + d; r = r ^ d * 11; r = r + d * 13; r = r * 15 - d;'
