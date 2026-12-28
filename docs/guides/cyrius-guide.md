@@ -7731,9 +7731,9 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
 | `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
-| `[build]` | `fae` | read | — | `CYRIUS_FAE` | `--fae/--no-fae` | cyrius build --agnos: the program is a FAE file, agnos's own format, and not an ELF (bool) |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
+| `[build]` | `fae` | read | — | `CYRIUS_FAE` | `--fae/--no-fae` | cyrius build --agnos: the program is a FAE file, agnos's own format, and not an ELF (bool) |
 | `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line |
 | `[build]` | `features` | dropped | — | — | — | features are [features] + --features |
 | `[coverage]` | `programs` | read | — | — | `--programs` | cyrius coverage: RUN programs in the corpus (globs) |
