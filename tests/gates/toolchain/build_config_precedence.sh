@@ -360,7 +360,7 @@ want "the inherited CYRIUS_PIE=0 is dropped (one CYRIUS_PIE entry)" "$(grep -c '
 # The mode is observed where it lands: the stub records the CYRIUS_BOUNDS cycc was handed, and the
 # REAL cycc behind it predefines CYRIUS_BOUNDS when the mode is on — the program exits 5 with it, 0
 # without. A manifest `false` is handed down as CYRIUS_BOUNDS=0, so it beats the source's `#bounds`
-# (cycc's lowest rung); an environment-origin value is inherited as it is (the `dce` model).
+# (cycc's lowest rung); an environment-origin value is inherited as it is.
 x=$FAIL
 printf 'var code = 0;\n#ifdef CYRIUS_BOUNDS\ncode = 5;\n#endif\nsyscall(60, code);\n' > "$W/p/src/nb.cyr"
 printf '#bounds\nvar code = 0;\n#ifdef CYRIUS_BOUNDS\ncode = 5;\n#endif\nsyscall(60, code);\n' > "$W/p/src/hb.cyr"
