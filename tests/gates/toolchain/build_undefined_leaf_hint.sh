@@ -23,8 +23,10 @@
 #      under [build] test_standalone; a leaf the compile prepends gets none (6.7.20)
 #   11 a fn the compiler makes of what a leaf declares has its hint: a method `ZzM_m1` of `impl ZzM`, an
 #      accessor `ZzM_x` of a `#derive(accessors)` (6.7.22)
-#   12 a plain `cyrius check` names --with-deps, and the option helps; on a leaf [deps] does not hold, an include (6.8.6)
+#   12 a plain `cyrius check` names --with-deps, and the option helps; on a leaf [deps] does not hold, an include; for a
+#      bare-metal target the second file of one command line is judged as the first (6.8.6)
 # mutant: check_untold cbt/commands/check.cyr cmd_check "if (was_skip == 0) { _check_alone = 1; }" => "" -> "axis 12"
+# mutant: second_file_prepended cbt/commands/check.cyr cmd_check "_skip_deps = was_skip;" => "_skip_deps = 0;" -> "axis 12: the second file"
 # mutant: declared_only cbt/commands/distlib/verify.cyr _cc_hint_owner "_distlib_snap_has(i - 1, nm, nlen)" => "_src_ids_has(vec_get(_dl_snap_sets, i - 1), nm, nlen)" -> "axis 11"
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
@@ -177,6 +179,16 @@ printf 'fn main(): i64 { return bench_new("n") & 0; }\nvar r = main();\nsyscall(
 O12=$(chk src/main.cyr) || true
 echo "$O12" | grep -q "^hint: 'bench_new' is defined by stdlib leaf 'bench' — include it in the file (a check without --with-deps prepends no stdlib)$" \
     || fail "axis 12: a plain check on a leaf [deps] does not hold: $(echo "$O12" | grep '^hint:' | head -2)"
+# A bare-metal build puts no stdlib in front of the program. The check forgot that after its first file, so the second
+# one was checked behind [deps] stdlib and passed: `ok:` for a file that does not build.
+printf 'kernel;\nvar n = 0;\nn = strlen("abc");\n' > "$C12/src/a.cyr"
+cp "$C12/src/a.cyr" "$C12/src/b.cyr"
+rc=0; O12=$(chk --with-deps --no-redirect --target=x86_64-bare-metal-elf src/a.cyr src/b.cyr) || rc=$?
+echo "$O12" | grep -q "^error: src/a.cyr (compiler exit 1)$" || fail "axis 12: a bare-metal check has a stdlib in front of its first file: $(echo "$O12" | head -4)"
+echo "$O12" | grep -q "^error: src/b.cyr (compiler exit 1)$" || fail "axis 12: the second file of a bare-metal check is not judged as the first, the same source: $(echo "$O12" | tail -2)"
+echo "$O12" | grep -q "^ok: " && fail "axis 12: a bare-metal check says ok of a file that does not build: $(echo "$O12" | grep '^ok: ')"
+[ "$rc" -ne 0 ] || fail "axis 12: a bare-metal check of two files that do not build ends with rc 0"
+[ "$(echo "$O12" | grep -c "undefined function 'strlen' (reachable call site)")" = 2 ] || fail "axis 12: the bare-metal check of two files fails on something else: $(echo "$O12" | head -4)"
 
-echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success; the source repo's own lib/ is the one it names; a test / bench unit names [test] stdlib, a standalone test an include, a plain check --with-deps)"
+echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success; the source repo's own lib/ is the one it names; a test / bench unit names [test] stdlib, a standalone test an include, a plain check --with-deps, and a bare-metal check judges its second file as its first)"
 exit 0
