@@ -3302,8 +3302,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/build_print_config.sh"
 # 6.6.17 (P1) — [build] dce / strict / defines resolve argument > environment > manifest > default
 # at every rung, observed where they land (a stub cycc's argv + CYRIUS_DCE, the program's exit
 # code); mistyped values refused; held target / dropped features / unknown keys warned by name.
-# 6.8.6: `dce` is one key for every verb that compiles a program, one row a verb (capacity always off; distlib, publish,
-# package, lint and lsp what the shell has), and --no-dce.
+# 6.8.6: `dce` is on by default and one key for every verb that compiles a program, one row a verb (capacity always off;
+# distlib, publish, package, lint and lsp what the shell has), and --no-dce.
 _chk_gate "$ROOT/tests/gates/toolchain/build_config_precedence.sh"
 
 # 6.6.17 (P1) — on Windows the resolved dce / strict reach cycc.exe (CYRIUS_DCE in its
@@ -4096,8 +4096,9 @@ _chk_gate "$ROOT/tests/gates/toolchain/dev_helpers_match_golden.sh"
 # (`_check_output_cap`, runtime.cyr) that names the code / data / strings split and the three largest vars:
 # x86 ELF, `shared;`, `object;`, `kernel;`, PE, x86 Mach-O, aarch64 ELF, aarch64 `kernel;`, arm64 Mach-O.
 _chk_gate "$ROOT/tests/gates/diagnostics/output_cap_names_the_split.sh"
-# 6.7.20 — a failed compile prints its errors, not FIXUP's dead-code notes (`N unreachable fns`, `N bytes of dead code
-# eliminated`): x86 ELF, PE, x86 Mach-O, aarch64 ELF, arm64 Mach-O, CYRIUS_DCE unset and 1.
+# 6.7.20 — a failed compile prints its errors and no dead-code note (`N unreachable fns`, `N bytes of dead code
+# eliminated`): x86 ELF, PE, x86 Mach-O, aarch64 ELF, arm64 Mach-O, riscv64 ELF, CYRIUS_DCE unset and 1. 6.8.6: nor does a
+# build that is refused after its layout, and a build that succeeds prints one.
 _chk_gate "$ROOT/tests/gates/diagnostics/dce_note_not_after_error.sh"
 # 6.7.21 (test-suite pass B) — scripts/stub-sweep.sh (release-gate.sh step 3b, never run here: it sweeps
 # every gate) tells a vacuous gate from a working one: over a fixture tree it names VACUOUS, SKIPPED AFTER A

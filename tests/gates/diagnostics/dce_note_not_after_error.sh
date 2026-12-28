@@ -3,11 +3,11 @@
 #
 # WHY. The compile goes on to FIXUP after an error (the multi-error contract: a reachable undefined call is still
 # reported), and FIXUP printed `note: N unreachable fns (... set CYRIUS_DCE=1 to eliminate ...)` under the error —
-# advice for an image the failed build never writes, and a count that was the error's: `fn m( { return d(); }`
-# cuts m's header, its body is never compiled, and `d` read "unreachable". Under CYRIUS_DCE=1 the x86 ELF build went
-# on to eliminate the dead code and say "note: N bytes of dead code eliminated" too. Both are skipped on a failed
-# compile now (runtime.cyr _dce_dead_note, every FIXUP's). Since 6.8.6 the two are one line: a build by the CLI eliminates
-# by default, and it printed both. And since 6.8.6 the driver says it once the image is written: FIXUP said it, and what
+# advice for an image the failed build never writes, and a count that was the error's: `fn m( { return d(); }` cuts
+# m's header, its body is never compiled, and `d` read "unreachable". Under CYRIUS_DCE=1 the x86 ELF build went on to
+# eliminate the dead code and say "note: N bytes of dead code eliminated" too. Both are skipped on a failed compile
+# now (runtime.cyr _dce_dead_note, every FIXUP's). Since 6.8.6 the two are one line: a build by the CLI eliminates by
+# default, and it printed both. And since 6.8.6 the driver says it once the image is written: FIXUP said it, and what
 # refused the build after FIXUP stood under it.
 #
 # ROWS, each on x86 ELF, PE (CYRIUS_TARGET_WIN=1), x86 Mach-O (CYRIUS_MACHO=1), aarch64 ELF, arm64 Mach-O

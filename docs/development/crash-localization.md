@@ -30,14 +30,14 @@ match a frame's `+ 0x…` offset from the binary instead.
 
 A build by the CLI removes its unreachable functions and moves the code down
 (the default since 6.8.6, on every native target; `cycc` alone does it with
-`CYRIUS_DCE=1`), and the file is written after that: a removed function is absent and every other one
-is at its moved address. (Until 6.7.14 the file held the pre-compaction
-addresses — a removed function at a live one's address, and everything after
-it too high.) A dead function the compiler keeps — one holding an instruction
-the length decoder cannot size, or one whose range holds a live generic
-instance — stays listed where it now sits. To compare with a build that kept them, build
-with `--no-dce`: the addresses are other ones, so take the file and the binary
-from one build.
+`CYRIUS_DCE=1`), and the file is written after that: a removed function is
+absent and every other one is at its moved address. (Until 6.7.14 the file held
+the pre-compaction addresses — a removed function at a live one's address, and
+everything after it too high.) A dead function the compiler keeps — one holding
+an instruction the length decoder cannot size, or one whose range holds a live
+generic instance — stays listed where it now sits. To compare with a build that
+kept them, build with `--no-dce`: the addresses are other ones, so take the
+file and the binary from one build.
 
 ## Mapping a crash to a function
 
