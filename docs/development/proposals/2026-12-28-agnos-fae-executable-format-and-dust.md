@@ -172,7 +172,9 @@ Size of the function table and the names, from `CYRIUS_SYMS` (6.7.24, `--agnos`,
 ## cyrius's answers (2026-12-28, for 6.8.6, not released yet)
 
 6.8.6 takes items 1 – 3. The layout can be met as it stands and nothing in it is changed. A prototype wrote the test corpus as
-FAE, with and without dead code, and the script below accepted every file. No agnos kernel has loaded one yet.
+FAE, with and without dead code, and the script below accepted every file. agnos accepted the eight points below as written and
+booted files of that prototype on its 1.59.0 kernel the same day (QEMU, not hardware): its loader test, 31 of 31 at one and at four
+processors, and a crash whose address DUST resolved to the faulting method. Its three additions are in points 1 and 2.
 
 **The four questions**
 
@@ -186,9 +188,12 @@ FAE, with and without dead code, and the script below accepted every file. No ag
 **Eight points that the text leaves open, and what cyrius writes.** None changes a byte rule; a reader has to know them.
 
 1. The earlier body of a function that is defined twice is in no entry. An address there can only be its first instruction, a jump,
-   and the return address is at `[rsp]`.
+   and the return address is at `[rsp]`. Entries never overlap, and there can be code that no entry covers: a reader stops there and
+   says so.
 2. A function can have several entries: closures and generic instances are compiled inside other functions. Its parts share one
-   `name` offset, and a distance from the start counts from the first part.
+   `name` offset, and a distance from the start counts from the first part. So does the check for a frame that is not up yet. Two
+   different functions with one name have two strings and two offsets: the offset is what says "the same function", so equal names
+   are never merged.
 3. The code outside every function is named `<top level>`, with `frame` 1. A closure is named `<closure>`.
 4. Bit *i* of `saved` on x86_64 is rbx, r12, r13, r14, r15, in that order.
 5. `file` has no value for "unknown", and cyrius needs none: such code counts as the entry file's.
