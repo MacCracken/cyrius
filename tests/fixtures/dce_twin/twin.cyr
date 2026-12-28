@@ -32,8 +32,10 @@ fn _dead_mid(x): i64 {
 #endif
 fn say(p, n): i64 {
     #ifndef QUIET
+    #ifdef CYRIUS_ARCH_X86
     syscall(1, 1, p, n);
     return syscall(3, 99) + syscall(8, 99, 0, 0);
+    #endif
     #endif
     return 0 - 18;
 }
