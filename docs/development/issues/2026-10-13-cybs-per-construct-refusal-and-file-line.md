@@ -4,8 +4,8 @@
 that the seed's label table cannot hold today. 6.7.11 shipped the user's option A (2026-10-13): one class message that
 lists what cybs lacks, followed by the offending line's text from the expanded stream; an undefined name is named. The
 per-construct refusal and `file:line` were filed here by that decision.
-**Placement:** roadmap_6.md § *A seed-rotation minor* (filed 2026-10-13 from the 6.7.11 infra lane; it needs more seed
-labels than cybs.cyr has left) — never 7.x.
+**Placement:** 7.0.0 — only if a new seed is needed at all (the user, 2026-12-27): roadmap_6.md § *A seed rotation* (filed
+2026-10-13 from the 6.7.11 infra lane; it needs more seed labels than cybs.cyr has left).
 **Discovered:** 2026-10-13, sizing the bare `syntax error` fix against the seed's 512-label table.
 **Severity:** Low — every case is refused, nothing miscompiles; the line text already greps to its `src/` file.
 **Affects:** `bootstrap/cybs.cyr` as of 6.7.11.
@@ -48,7 +48,7 @@ Six labels are left, so neither fits without a new seed.
 
 ## Proposed fix
 
-With the seed-rotation minor (roadmap_6.md), once the label table has headroom: (a) a named refusal per construct,
+With the seed rotation (roadmap_6.md), once the label table has headroom: (a) a named refusal per construct,
 each saying what to write instead; (b) the include-boundary table in `pp_expand`, and `file:line` in front of the line
 text on both refusals (`parse_err`, `find_var_undef`). Gate: extend `tests/gates/toolchain/cybs_diagnostics_named.sh`
 (each row's expected message gains the construct's name and its `file:line`, the included-file row its file's name).

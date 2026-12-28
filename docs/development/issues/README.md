@@ -166,7 +166,9 @@ done            # every row must read "1 1"
   substrate productionization"`), or plainly `unpinned — 6.x-line
   backlog`. Per CLAUDE.md, **every technical / codegen / runtime item
   is an issue file placed in the 6.x line — nothing
-  codegen is EVER parked to 7.x** (7.x = the language book + legal).
+  codegen is EVER parked to 7.x** (7.x = the language book + legal; the
+  user's one exception, 2026-12-27: a seed rotation, if one is needed,
+  is part of 7.0.0).
   Say "never 7.x" so the next reader does not have to re-derive it.
 
 **Open-by-design is a real category.** An accepted filing that is the
@@ -235,7 +237,7 @@ about.
 ## Open queue
 
 Regenerate from the files (title = first heading, group = `**Placement:**`); never hand-count. The
-order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12-23).
+order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12-23 and 2026-12-27).
 
 **6.7.9 — repair batch: the quick fixes + the critical / high (user, 2026-10-11)** (0)
 
@@ -287,6 +289,11 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [A struct over 8 bytes becomes its first word behind two shapes of a generic call](2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md)
 - [An x86_64 `kernel;` image that is an ELF32 cuts a load base of 4 GiB or more to 32 bits, without a word](2026-12-27-an-x86-elf32-kernel-cuts-a-load-base-of-4-gib-to-32-bits.md)
 
+**7.0.0** (2)
+
+- [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
+- [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
+
 **Open by design — placed arcs, not bugs** (6)
 
 - [A constant `if` condition is tested at run time and its dead arm is emitted (DEAD-10)](2026-10-08-constant-if-arms-not-folded.md)
@@ -296,10 +303,8 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [`cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible](2026-10-08-poison-guard-pages-unbuilt.md)
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 
-**Unplaced** (3)
+**Unplaced** (1)
 
-- [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
-- [cybs names neither the construct it refused nor the file and line](2026-10-13-cybs-per-construct-refusal-and-file-line.md)
 - [`cyrius package` compiles the entry without `[build] defines`, `strict` or `bounds`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
 
 ## Recommended security floor

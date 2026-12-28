@@ -25,8 +25,9 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 
 Set in one planning round after a review of the language (the user, 2026-12-23, while 6.8.1 closed). Arcs in sequence:
 where a minor ends is the user's, each arc's size is stated by the user at its open, and dense minors are fine ("I
-don't have a problem with dense minors"). This section holds placements and links; an item's text is its proposal or
-its section, here or in [roadmap_6.md](roadmap_6.md).
+don't have a problem with dense minors"). The user set the boundary on 2026-12-27: items 1 – 6 stay v6.8.x ("we will keep
+6.8.x as is"), items 7 – 10 are v6.9.x, and a seed rotation, if there is one, is part of v7.0.0. This section holds
+placements and links; an item's text is its proposal or its section, here or in [roadmap_6.md](roadmap_6.md).
 
 **Inside v6.8.x**
 
@@ -42,33 +43,38 @@ its section, here or in [roadmap_6.md](roadmap_6.md).
    ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (for
    aarch64 and riscv64; cx refuses an `async fn` that suspends in its body). Left: PE and x86 Mach-O compaction, and what of
    the stdlib review's S2 changes behaviour ([stdlib-review.md](stdlib-review.md) § *S2*). Record: CHANGELOG [6.8.4].
-5. **Dead-code elimination as the default build**, once every target compacts: a decision of the user's
-   ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
+5. **Dead-code elimination as the default build** — decided (the user, 2026-12-27: "default build will be DCE after we
+   include Windows and Intel macOS targets capabilities"): once Windows and Intel macOS take dead code out as the other
+   targets do ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
 6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
 
 **6.8.5** — ✅ a slice is given its length or refused and its elements are reached in place, the first bites of the stdlib
 review's S3 (niyama's search, decimal text), `--poison` gives no address a second owner, and the repairs of the language, the
 library and the tools that the user placed with them (2026-12-25). Record: CHANGELOG [6.8.5].
 
-**After 6.8.5:** dead code taken out for Windows and Intel macOS, then item 5's question, the default. The rest of S3 waits for a size from the user
+**After 6.8.5:** dead code taken out for Windows and Intel macOS, then item 5, the default build. The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).
 
-**After it** (the same minor or the next: the user's boundary)
+**v6.9.x** (the user, 2026-12-27: "will be apart of 6.9.x work"), after the v6.8.x closeout
 
-7. [The stage-1 rung](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) (the compiler
+7. **Compiler and language.** [The stage-1 rung](proposals/2026-12-23-the-compiler-written-in-full-cyrius-through-a-stage-1-rung.md) (the compiler
    written in full cyrius; the user: "yes - full cyrius - second rung if benifetial"), then [one value record and one
    type reader for expressions](proposals/2026-12-23-one-value-record-and-one-type-reader-for-expressions.md) (the user:
    "Yes, scope it"), then the value features that wait on it: [roadmap_6.md](roadmap_6.md) § *u128 as a value type*,
    tuple element types, typed fn pointers, [the enum
    proposal](proposals/archived/2026-12-02-data-carrying-enum-variants.md)'s stage 3, and a Future that carries more
    than one word.
-8. **The placed library arcs**, where lanes are free, each in [roadmap_6.md](roadmap_6.md) under its name: § *The
+8. **The placed library arcs**, as lanes free up, each in [roadmap_6.md](roadmap_6.md) under its name: § *The
    native-TLS capability arc*, § *`lib/net.cyr` AF_UNIX*, § *The syscall families still unnamed by the stdlib* (with
-   riscv64 arms from the start), § *The public-constants `const` migration*, the TypeScript arc (§ *Placed arcs* below)
-   and § *The test-suite pass's long tail*. The next full security audit (the last was 6.7.18's).
-9. **Later, each needing a call from the user first**: IR passes and register allocation for aarch64 and riscv64,
-   line-level debug info and rv32 bare metal ([roadmap-future.md](roadmap-future.md)); [roadmap_6.md](roadmap_6.md) § *A
-   seed-rotation minor* only on its own trigger.
+   riscv64 arms from the start), § *The public-constants `const` migration*, and the TypeScript arc (§ *Placed arcs*
+   below). § *The test-suite pass's long tail* stays beside them, where it was: the user's list does not name it.
+9. **Backends and debugging**, each in [roadmap_6.md](roadmap_6.md) under its name: § *IR passes and integer register
+   allocation for aarch64 and riscv64*, § *Line-level debug information* and § *32-bit RISC-V (rv32), bare metal*.
+10. **Security**: the next full audit and its repairs, the minor's last release work before its closeout (the last full
+    audit was 6.7.18's). The process: [CLAUDE.md](../../CLAUDE.md) § *Security Audit Process*.
+
+**v7.0.0**: a seed rotation, only if a new seed is needed at all (the user, 2026-12-27: "if we need a seed rotation make it
+apart of 7.0.0"): [roadmap_6.md](roadmap_6.md) § *A seed rotation*. The rest of 7.x is § *7.x* below.
 
 ## v6.8.x — Platform: RISC-V rv64
 
@@ -148,18 +154,18 @@ release's open against what the port's lanes touch (a family the port is editing
 ## Placed arcs — open by design (moved out of the bug queue)
 
 - [Native TLS capability limits](issues/2026-10-08-native-tls-capability-limits.md):
-  - items 1–5 go to [roadmap_6](roadmap_6.md), a capability arc on top of 6.7.12's conformance bite and its 6.7.14 residue;
+  - items 1–5 go to [roadmap_6](roadmap_6.md), a capability arc on top of 6.7.12's conformance bite and its 6.7.14 residue, in v6.9.x;
   - item 6 goes to [roadmap-future](roadmap-future.md), pending constant-time X448 / P-521 in sigil's source.
 - [Constant `if` arms](issues/2026-10-08-constant-if-arms-not-folded.md) → roadmap_6, beside the DCE compaction arc.
 - [The public-constants `const` migration](issues/2026-10-08-lib-public-constants-const-migration.md) → roadmap_6:
-  a stdlib arc that changes what compiles, with sandhi's patch planned at its open.
+  a stdlib arc that changes what compiles, with sandhi's patch planned at its open, in v6.9.x.
 - [Build profiles and `[build] target`](issues/2026-10-08-manifest-build-profiles-and-target-unread.md) →
   roadmap-future: a CLI feature with two forks.
 - [Poison guard pages](issues/2026-10-08-poison-guard-pages-unbuilt.md) → roadmap-future: P6's unbuilt step, which
   needs a PE `VirtualProtect` reroute.
-- u128 carriage → roadmap_6, after 6.7.7's register fix. The file itself closes in 6.7.14.
+- u128 carriage → roadmap_6, after 6.7.7's register fix, in v6.9.x behind the value record. The file itself closes in 6.7.14.
 - [TypeScript language support](issues/2026-10-19-typescript-support-measured-against-one-projects-files.md) — its own
-  arc AFTER the 6.7.18 audit (the user, 2026-10-19), sized at its open: an in-tree conformance corpus organized by the
+  arc AFTER the 6.7.18 audit (the user, 2026-10-19), in v6.9.x (2026-12-27), sized at its open: an in-tree conformance corpus organized by the
   language with byte-checked JS emit as the gate, a supported / refused matrix, the gaps fixed; it replaces the
   secureyeoman corpus measure, which leaves the gate in 6.7.16.
 
@@ -187,13 +193,14 @@ The backlog is [`issues/`](issues/) (user, 2026-10-08: "issues that are backlogg
 in the roadmap"): one file per item, each with a repro and a `**Placement:**` line. This file carries placements and
 links only. Only the user promotes an unplaced item into a release. The open queue, with each file's placement, is
 [`issues/README.md`](issues/README.md) § *Open queue*. Placed later-minor work (the DCE compaction arc, `net.cyr` §4,
-AF_UNIX, the syscall families) is in [roadmap_6.md](roadmap_6.md); unpinned features (DWARF, `tantu`,
-auto-vectorization, …) are in [roadmap-future.md](roadmap-future.md).
+AF_UNIX, the syscall families, the aarch64 and riscv64 passes, line-level debug information, rv32) is in
+[roadmap_6.md](roadmap_6.md); unpinned features (`tantu`, auto-vectorization, …) are in [roadmap-future.md](roadmap-future.md).
 
 ## 7.x — public-release ONLY
 
 The language book + legal (licensing / public-release prep). **No codegen, runtime or platform work ever lives at
-7.x — if it compiles code, it is 6.x.**
+7.x — if it compiles code, it is 6.x.** One exception, the user's (2026-12-27): a seed rotation, if one is needed, is part of
+v7.0.0 ([roadmap_6.md](roadmap_6.md) § *A seed rotation*).
 
 ## Open questions — standing defaults, not a queue
 

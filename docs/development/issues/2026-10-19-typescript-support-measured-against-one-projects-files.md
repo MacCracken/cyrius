@@ -4,7 +4,7 @@
 The user, 2026-10-19: "I get TS corpus from SY but in effect that needs to convert into true language support not just
 SY corpus there was tons of work relates to that."
 **Placement:** open by design — a feature / arc, not a bug: roadmap.md § *Placed arcs* — the TypeScript language-support arc, its own
-arc AFTER the 6.7.17 audit (the user, 2026-10-19); sized at its open, its release set with the 6.7.17 review follow-ups — never 7.x.
+arc in v6.9.x (the user, 2026-12-27; "AFTER the 6.7.17 audit", the user, 2026-10-19); sized at its open — never 7.x.
 **Decision (user, 2026-10-19):** its own arc after the audit. Until then the secureyeoman rows leave the gate with the
 6.7.16 cross-project rip, and the 40 in-tree fixtures are the measure.
 **Severity:** Medium — the front end's only broad conformance measure is "how much of one consumer's code parses", which

@@ -3,7 +3,7 @@
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED.** Measurements and the bites they point at; one bite was tried on a scratch copy.
 **Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: the `#inline` bite at item 1 (✅ 6.8.2, 47 fns, −14.6 % instructions for one source), dead-code
-elimination as the default build at item 5 (a decision of the user's), the rest with the arcs named in each row. Never 7.x.
+elimination as the default build at item 5 (decided, the user, 2026-12-27), the rest with the arcs named in each row. Never 7.x.
 **Decision (the user, 2026-12-23):** "yeah if we can make the language more efficient from seed to libs I'm for it, so
 long as we are taking the proper approaches". Read here as: each bite shows a measured before and after, and passes
 the proof the project already demands (the seed derivation, the fixpoint, the corpus on real hardware).
@@ -54,12 +54,13 @@ file it includes.
 | `programs/cyrfmt.cyr` | 237,256 B | 43,648 B |
 | the compiler itself (`l681-int`) | 2,715,280 B | 2,702,648 B, and 5.5 % slower to build (350 → 369 ms) |
 
-Real elimination exists only for x86 ELF today; aarch64, PE and both Mach-O targets fill dead code with no-ops
+Real elimination existed only for x86 ELF when this was measured. Since 6.8.4 aarch64 and riscv64 ELF and arm64 Mach-O have
+it, and PE and x86_64 Mach-O still fill dead code with no-ops
 ([roadmap_6.md](../roadmap_6.md) § *The DCE compaction arc*). So the order is: compaction on every target first, then
-the question.
+the default.
 
-**The question for the user**, when that arc closes: does `cyrius build` eliminate by default, with `dce = false` to
-turn it off? It changes what a default build writes and what its symbol dump lists, not what a program computes. The
+**Decided** (the user, 2026-12-27): "default build will be DCE after we include Windows and Intel macOS targets
+capabilities". So `cyrius build` eliminates by default then, with `dce = false` to turn it off. It changes what a default build writes and what its symbol dump lists, not what a program computes. The
 installer already builds the x86_64 Linux CLI this way since 6.7.20.
 
 ## What was not measured

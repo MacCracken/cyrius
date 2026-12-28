@@ -1,8 +1,8 @@
 # Cyrius Development Roadmap — the placed arcs of 6.x
 
-**Scope — FORWARD ONLY**: the arcs placed in the 6.x line outside the active minor's own plan (the DCE compaction arc, the
-net migration, the library arcs), a seed-rotation minor (only if a new seed is ever needed), and the shape of what
-follows v6.x. When each arc runs is [roadmap.md](roadmap.md) § *The line after 6.8.1*; what each one is, is
+**Scope — FORWARD ONLY**: the arcs placed in the 6.x line outside the active minor's own plan (the DCE compaction arc, and
+v6.9.x's: the library arcs, the backends, debugging), a seed rotation (part of v7.0.0, and only if a new seed is ever
+needed), and the shape of what follows v6.x. When each arc runs is [roadmap.md](roadmap.md) § *The line after 6.8.1*; what each one is, is
 here. Not a record of shipped work and not a spec for the active minor.
 
 | You want | Go to |
@@ -17,7 +17,8 @@ here. Not a record of shipped work and not a spec for the active minor.
 > roadmap.md's unscheduled backlog. **Nothing codegen is EVER parked to 7.x** — 7.x is the language book plus
 > legal-for-public-release, only that. This file has violated it four times (DWARF, incremental compilation, LSP /
 > formatter / linter evolution, agnos alignment — each found by a sweep, not by the rule): **if you are about to write
-> a capability under a 7.x heading, stop.**
+> a capability under a 7.x heading, stop.** The one exception is the user's (2026-12-27): a seed rotation, if one is
+> needed, is part of v7.0.0 (§ *A seed rotation*).
 
 ## Closed minors
 
@@ -43,8 +44,14 @@ as a planning aid, never a cap (user, 2026-06-10: "no worries about patch size, 
 ## Placed arcs — the DCE compaction arc, the net migration and the library arcs (placed 2026-10-02; sequenced 2026-12-23)
 
 Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opened with the platform work (the user, 2026-12-19);
-where these arcs sit around it was set on 2026-12-23: [roadmap.md](roadmap.md) § *The line after 6.8.1*, items 4, 7 and
-8.
+where these arcs sit around it was set on 2026-12-23 and 2026-12-27: [roadmap.md](roadmap.md) § *The line after 6.8.1*.
+
+- **v6.8.x** (item 4): what is left of the DCE compaction arc, then the default build that eliminates (item 5).
+- **v6.9.x** (items 7 – 9; the user, 2026-12-27): u128 as a value type behind the value record, the native-TLS
+  capabilities, AF_UNIX, the syscall families, the public-constants `const` migration, the aarch64 and riscv64 passes,
+  line-level debug information, rv32. The TypeScript arc is in roadmap.md § *Placed arcs*.
+- **In neither list of the user's**: `lib/net.cyr` §4 (its premise is the user's to settle, below) and the test-suite
+  pass's long tail (it stays beside the library arcs).
 
 **Placed at 6.8.0** (the first release after v6.7.x) — ✅ shipped 2026-12-21 ([CHANGELOG [6.8.0]](../../CHANGELOG.md): these six, kana's two filings and every find its sixteen lanes met, 23 issues): [inlined struct returns and float locals in registers](issues/archived/2026-12-19-inlined-struct-returns-and-float-locals-in-registers.md)
 (6.7.23's D33) and [`lib/pam.cyr` refuses empty passwords — drop `nullok`](issues/archived/2026-10-22-pam-nullok-empty-password-authenticates.md)
@@ -60,7 +67,8 @@ says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19
 **aarch64 ELF, riscv64 ELF and arm64 Mach-O shipped in 6.8.4**, `kernel;`, `--pie` and `CYRIUS_WX=0` images with them: one pass
 for the word backends (`src/backend/common/dce_words.cyr`) reads each word that stays and writes it again for where its two
 ends are, the `bl <ESYSXLAT stub>` sites included. What is left is PE and x86_64 Mach-O (no consumer today), x86_64 `--pie`
-and `shared;`. Each is correct today and only skips the shrink: it fills with no-ops, and since 6.6.18 names itself and its
+and `shared;`. PE and x86_64 Mach-O come first: with them the default build eliminates (the user, 2026-12-27; roadmap.md,
+item 5). Each is correct today and only skips the shrink: it fills with no-ops, and since 6.6.18 names itself and its
 reason in the "compaction declined: <why>" note.
 
 - **`kernel;` layouts decline since 6.6.20** (REVBE-01: FIXUP patches data addresses against the PRE-compaction
@@ -102,11 +110,11 @@ rows per number (`tests/gates/platform/net_esysxlat_coupling.sh`), and 6.8.1's a
 rule (a raw number under 1000 is x86_64's and is translated). If that rule stands, this entry is retired, not
 scheduled: the user's call. It is not in [roadmap.md](roadmap.md) § *The line after 6.8.1* for that reason.
 
-### `lib/net.cyr` AF_UNIX
+### `lib/net.cyr` AF_UNIX (v6.9.x, 2026-12-27)
 
 A design call, default **yes**: `net.cyr` grows a Unix-domain socket surface alongside INET.
 
-### The native-TLS capability arc (placed 2026-10-09)
+### The native-TLS capability arc (placed 2026-10-09; v6.9.x, 2026-12-27)
 
 1–2 releases on top of 6.7.13's conformance bite: RSA client / server keys, the full certificate chain,
 `certificate_authorities`, 1.3 second-flight reassembly past one record, a libssl `tls_set_groups`
@@ -114,14 +122,14 @@ A design call, default **yes**: `net.cyr` grows a Unix-domain socket surface alo
 item 2 changes what an existing multi-block PEM sends, so it is decided at the arc's open. Item 6 (X448 / secp521r1)
 waits on constant-time implementations in sigil's source (roadmap-future.md).
 
-### The public-constants `const` migration of cyrius `lib/` (placed 2026-10-09)
+### The public-constants `const` migration of cyrius `lib/` (placed 2026-10-09; v6.9.x, 2026-12-27)
 
 The folds' W2 ask ([issue](issues/2026-10-08-lib-public-constants-const-migration.md), open by design): a stdlib arc
 that CHANGES WHAT COMPILES (a program that re-declares, assigns or takes `&X` of a converted name stops compiling), so
 every name is the user's call at the arc's open, with a per-name collision survey of the folds and sandhi's
 `HTTP_OK` / `HTTP_NOT_FOUND` patch planned with it.
 
-### u128 as a value type (placed 2026-10-09)
+### u128 as a value type (placed 2026-10-09; v6.9.x, 2026-12-27)
 
 u128 parameters, returns and struct fields carried as a 16-byte value — a call / return ABI change on five backends,
 after 6.7.7's aarch64 pair-register fix. 6.7.13 closes the bug half (the capture miscompile; the other shapes refused by
@@ -138,7 +146,7 @@ fall; a gate converts when it is next touched), and line / branch coverage joins
 Acceptance: the prose-only count at 0, and a branch-coverage figure per core `lib/` module recorded with a ratchet
 floor.
 
-### The syscall families still unnamed by the stdlib
+### The syscall families still unnamed by the stdlib (v6.9.x, 2026-12-27)
 
 `setrlimit`, `ptrace`, `sched_getaffinity`, `pread64` / `pwrite64` — what remains of the surface v6.6.5 measured and
 deliberately did not ship (per-family reasons in
@@ -159,9 +167,36 @@ nothing (raw 160 on the aarch64 fork is silent). Already shipped and no longer l
   row whose placement `esysxlat_row_order.sh` passes, and a runtime assertion in `tests/tcyr/crossos/` that fails when
   the number is wrong.
 
+### IR passes and integer register allocation for aarch64 and riscv64 (v6.9.x, 2026-12-27)
+
+Both are x86-family only. The IR records x86 accumulator operations and its passes edit x86 bytes
+(`src/main_aarch64.cyr`: "this fork never enables CYRIUS_IR"), the integer register picker is a pass over x86 encodings
+(`src/backend/aarch64/emit.cyr`: "aarch64 has no regalloc slots"), and a `switch` jump table is x86's. Float locals do live
+in registers on aarch64 (v16 – v31, 6.8.0). The same compiler is 3,044,160 B for x86_64 and 5,827,424 B for riscv64 at
+6.8.5. What the passes would give is NOT measured: it needs bench rows on pi and rv first. The question at the
+arc's open is whether the passes get a form that is not x86 bytes, so that a third and fourth architecture inherit them.
+[The measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md).
+
+### Line-level debug information (v6.9.x, 2026-12-27)
+
+DWARF. Crash localization to a fn and an offset (`CYRIUS_SYMS`) is written by every native backend since v6.3.23 (not cx);
+which source line an address belongs to is written by none, nor is anything a debugger reads. To settle at the arc's open:
+which debugger it is for on each target, since Windows's read PDB files and not DWARF.
+
+### 32-bit RISC-V (rv32), bare metal (v6.9.x, 2026-12-27)
+
+The user, 2026-12-20, for three boards they have: ESP32-C3 (RV32IMC), ESP32-C6 (RV32IMAC) and ESP32-S31 (RV32IMAFC, two
+cores). The rv64 backend's instruction encoders carry over, and so does
+[its bare-metal target](proposals/archived/2026-12-23-a-bare-metal-riscv64-target.md) (6.8.4). A cross-compile target only:
+each chip has about 512 KB of SRAM and no Linux, so cycc never self-hosts there, and its gate is a program run on the real
+board. **Decide first, with the user**: how 64-bit values and 8-byte pointers map onto 32-bit registers, since a layout
+change is a language change. Known gaps: the C3 has no atomic instructions (`atomic_cas`), and only the S31 has an FPU,
+single precision (`f64` in software). Bring-up under `qemu-system-riscv32`; then the chip's image format and flashing. The
+user's ESP32, S3 and S3R8 boards are Xtensa, a backend of its own, and not part of this.
+
 ---
 
-## A seed-rotation minor — only if a new seed is needed at all (user, 2026-10-09)
+## A seed rotation — part of v7.0.0, only if a new seed is needed at all (the user, 2026-10-09 and 2026-12-27)
 
 **Not scheduled — a consideration.** The seed (`bootstrap/asm`, 29,024 B, `bootstrap/SHA256SUMS`) assembles exactly one
 input, `bootstrap/cybs.cyr`, and that input is inside all three of the seed's unchecked caps (6.7.11: input 115,974 /
@@ -178,9 +213,10 @@ rung if benifetial" — [proposal](proposals/2026-12-23-the-compiler-written-in-
 With it cybs compiles a frozen copy of the compiler and never `src/` itself, so cybs's caps stop bounding the
 compiler's source, and the trigger above is left with cybs's own fixes.
 
-**If it happens, it is its own MINOR** (the user): a new seed is a new trusted root, so it never rides a patch and it
-is never a reason to open 7.x — it opens a 6.x minor (a minor break). While the seed is open, everything about it is
-done once:
+**If it happens, it is part of v7.0.0** (the user, 2026-12-27: "if we need a seed rotation make it apart of 7.0.0"; until
+then it was to be a 6.x minor of its own, 2026-10-09). A new seed is a new trusted root, so it never rides a patch. Up to
+v7.0.0 `bootstrap/cybs.cyr` stays inside the three caps, and a cybs fix that needs more labels than are left waits for it.
+While the seed is open, everything about it is done once:
 
 1. **Bounds checks** on every fixed region (input, labels, code, and any other table): an over-cap input is refused
    with a message naming the cap, a non-zero exit and nothing emitted — never a silent truncation or overwrite.
@@ -202,10 +238,11 @@ done once:
 ## What comes after v6.x
 
 **v6.x is not capped** (user, 2026-06-11): the cycle grows further before any major bump — v6.7.x (the language arc) →
-v6.8.x (RISC-V) are the current pins, and more v6.x minors can follow before v7.0.0.
+v6.8.x (RISC-V) → v6.9.x (the compiler in full cyrius, the library arcs, the backends; the user, 2026-12-27) are the current
+pins, and more v6.x minors can follow before v7.0.0.
 
 v7.x scope is open; its known invariants are in [roadmap-future.md](roadmap-future.md) § *v7.0 commitments* (no binary
-rename at v7.0.0; the prior-major slot rotates to the last v6.x `cycc`).
+rename at v7.0.0; the prior-major slot rotates to the last v6.x `cycc`; a seed rotation, if one is needed, is part of it).
 
 ### Usability / adoption readiness
 
@@ -215,14 +252,14 @@ of a launch date ([`docs/audit/2026-06-10-deep-dive-review.md`](../audit/2026-06
 
 - **Licensing (LEGAL-01)** — a hard blocker *if/when* it goes public. The GPL-3.0-only stdlib is source-included into
   every consumer binary with no runtime-library exception, and `sigil.cyr` elects the GPLv2-only leg of dual BSD/GPLv2
-  code (GPL-3-incompatible). Needs legal review and a linking-exception decision. (The only genuine 7.x item.)
+  code (GPL-3-incompatible). Needs legal review and a linking-exception decision. (The only genuine 7.x item beside a seed rotation.)
 - **Trust story — resolved**: sovereign release signing (`cyrsign` Ed25519), integrity / pinning, and seed → cycc
   derivation (`build/cycc` is machine-derivable from the 29 KB seed, byte-identical).
 - **Diagnostics — the error-reporting half shipped in v6.4.x** (column + excerpt v6.4.60, multi-error recovery
   v6.4.62, the reserved-word diagnostic naming the token v6.4.77).
 - **Debug-info (DWARF) — still absent.** Crash localization to a fn and an offset (`CYRIUS_SYMS`) is written by every
   native backend since v6.3.23 ([crash-localization.md](crash-localization.md); not cx); what is absent is line-level
-  information and anything a debugger reads. 6.x-line codegen work: it is a roadmap-future.md row, not a v7 item.
+  information and anything a debugger reads. v6.9.x's: § *Line-level debug information*.
 - **stdlib-reference coverage** — `docs/stdlib-reference.md` covers a subset of the `lib/*.cyr` modules (re-derive the
   gap; 65 of 99 at 2026-08-07, 106 modules now). Docs work, so it can ride the public-release track.
 - **Toolchain evolution (LSP / formatter / linter)** — `cbt/` and `programs/` tooling: 6.x-line work, an `issues/` file

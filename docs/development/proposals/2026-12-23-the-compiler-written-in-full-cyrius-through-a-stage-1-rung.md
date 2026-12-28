@@ -3,7 +3,7 @@
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED — scoped, not started.** B0 and the rung were each tried on a scratch copy.
 **Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: B0 at item 1 (6.8.2, the user, 2026-12-23; it needs no rung), B1 at
-item 7, ahead of [the value-record arc](2026-12-23-one-value-record-and-one-type-reader-for-expressions.md), which is
+item 7 (v6.9.x, the user, 2026-12-27), ahead of [the value-record arc](2026-12-23-one-value-record-and-one-type-reader-for-expressions.md), which is
 its first user. Never 7.x.
 **Decision (the user, 2026-12-23):** "yes - full cyrius - second rung if benifetial".
 **Affects:** `bootstrap/` (a new `stage1/`, `SHA256SUMS`, `bootstrap.sh`), `scripts/seed-derive-cycc.sh`,
@@ -62,7 +62,7 @@ seed → cybs → stage 1 = cybs(bootstrap/stage1/main.cyr)
 ```
 
 `src/` may then use the language as the frozen release compiles it. The seed's sha256 stays what it is, and cybs's
-caps stop bearing on the compiler at all, so the seed-rotation minor keeps the one trigger the roadmap gives it.
+caps stop bearing on the compiler at all, so the seed rotation keeps the one trigger the roadmap gives it.
 
 **Tried (scratch copy `rung/`).** A struct, a `const`, a `+=` on a field and a unary minus were added to
 `src/common/util.cyr` and called at the compiler's start (it exits 99 on a wrong sum):
