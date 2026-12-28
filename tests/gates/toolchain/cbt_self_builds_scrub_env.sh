@@ -157,7 +157,7 @@ check "C0 build --target=cx exits 0" 0 "$rc"
 check "C1 the cycc_cx build (src/main_cx.cyr) reads every switch unset" "$UNSET" "$(logged "$T/c.log" cx)"
 check "C2 the user's x.cyr, compiled by it, keeps all six" "$SET" "$(logged "$T/c.log" user)"
 (cd "$C" && inherit STUBLOG="$T/c.log" HOME="$T/home" CYRIUS_HOME="$T/home/.cyrius" PATH="$C/build:/usr/bin:/bin" \
-    timeout 120 "$T/cyrius" run out.cyx) > "$T/r.out" 2>&1 || :
+    timeout 120 "$T/cyrius" run out.cyx) < /dev/null > "$T/r.out" 2>&1 || :
 check "C3 the cxvm build (programs/cxvm.cyr) reads every switch unset" "$UNSET" "$(logged "$T/c.log" cxvm)"
 
 echo "== S: the self-host verifiers, cyrius self and cyrius soak =="
@@ -298,7 +298,7 @@ CYR
         timeout 300 wine "$T/w/home/bin/cyrius.exe" build --target=cx x.cyr out.cyx) > "$T/we.out" 2>&1 || :
     check "W2 the six set and empty: unset for the cycc_cx self-build, empty again for the user's x.cyr" \
         "$UNSET / POISON= BOUNDS= COVERAGE= COVFILE= DCE=1 PIE=" "$(wlog cx) / $(wlog user)"
-    (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" run out.cyx) > "$T/wr.out" 2>&1 || :
+    (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" run out.cyx) < /dev/null > "$T/wr.out" 2>&1 || :
     check "W3 the cxvm self-build reads every switch unset" "$UNSET" "$(wlog cxvm)"
     # 6.7.12 — the PE self-host verifiers (src/main_win.cyr is the PE self-host source).
     mkdir -p "$T/w/c/tests/tcyr"
