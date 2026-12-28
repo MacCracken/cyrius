@@ -177,6 +177,30 @@ fn _sw_case_test(S, swidx, val, swh): i64 {
     ECMPR(S);
     return EJCC(S, 0x85);
 }
+# ⛔ 6.8.6 — A LABEL TAKES A LIST (the user's D2, 2026-12-28): `case 6, 7: return 1;` is one body for 6 and for 7. It was
+# refused, *expected ':', got ','*, and there was no short way to write it. Each value is what a label takes: the
+# pre-scan counts every one (four in one label make a table), the table gives each the one body, and in the compares each
+# but the last jumps to the body when it is the subject's. A switch with no list has the bytes it had. CHANGELOG [6.8.6]
+#
+# The test of a value that is not its label's last (chain path): the jump taken when the subject IS `val`.
+fn _sw_case_hit(S, swidx, val, swh): i64 {
+    if (swh != 0 - 1) {
+        var sk = _sw_case_test(S, swidx, val, swh);
+        var j = EJMP0(S);
+        EPATCH(S, sk);
+        return j;
+    }
+    _HTLOAD(S, swidx);
+    EPUSHR(S);
+    EMOVI(S, val);
+    EMOVCA(S);
+    EPOPR(S);
+    ECMPR(S);
+    return EJCC(S, 0x84);
+}
+# Those jumps of the label being read. One vector for the compiler: they are patched before the label's body is parsed,
+# so a switch in that body may use it.
+var _sw_hits = 0;
 # One `match` arm's test (the cursor on its value): the jump taken when the subject is not that value.
 # ⛔ 6.7.6 (D4): a u128 subject (`mh`, its temporary; -1 for an integer one) compares all 128 bits — an
 # arm value zero-extended, a u128 arm as it is (_w128_case). And (FE) an INTEGER subject against a
@@ -358,14 +382,18 @@ fn PARSE_SWITCH(S): i64 {
     while (pgo == 1) {
         if (PEEKT(S) == 58) {
             STI(S, GTI(S) + 1);
-            var cv = _case_val(S);   # 6.7.2 (B1): a const expression; evaluated here once, replayed below
-            if (_case_ok == 1) {
-                if (case_count == 0) { case_min = cv; case_max = cv; }
-                else {
-                    if (cv < case_min) { case_min = cv; }
-                    if (cv > case_max) { case_max = cv; }
+            var lgo = 1;
+            while (lgo == 1) {   # each value of a list
+                var cv = _case_val(S);   # 6.7.2 (B1): a const expression; evaluated here once, replayed below
+                if (_case_ok == 1) {
+                    if (case_count == 0) { case_min = cv; case_max = cv; }
+                    else {
+                        if (cv < case_min) { case_min = cv; }
+                        if (cv > case_max) { case_max = cv; }
+                    }
+                    case_count = case_count + 1;
                 }
-                case_count = case_count + 1;
+                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }
             }
             # Skip to next case/default/} (track brace depth for block bodies)
             var _psd = 0;
@@ -455,22 +483,26 @@ fn PARSE_SWITCH(S): i64 {
         while (sgo == 1) {
             if (PEEKT(S) == 58) {
                 STI(S, GTI(S) + 1);
-                var val = _case_val(S);   # 6.7.2: the pre-scan's value
+                var body_cp = GCP(S);
+                var lgo = 1;
+                while (lgo == 1) {   # each value of a list has this body
+                    var val = _case_val(S);   # 6.7.2: the pre-scan's value
+                    # Patch table entry: table[val - min] = body_cp - table_cp
+                    # 6.8.1: only an entry the table has. After an earlier error the two walks can part, and a `case` the
+                    # pre-scan never saw wrote past the code buffer: SIGSEGV after the errors, not exit 1.
+                    if (val >= case_min && val <= case_max) {
+                        var toff = (val - case_min) * 4 + table_cp;
+                        var ta = _codebuf_base + toff;
+                        var trel = body_cp - table_cp;
+                        # The first body of a value written twice, as the compares and every target without a table have it:
+                        # the last took the entry on x86_64 and PE, with four labels or more. CHANGELOG [6.8.6]
+                        if (load32(ta) == 0) { S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF)); }
+                    }
+                    elif (_had_error == 0) { ERR_MSG(S, "a case the switch's own scan did not see", 40); }
+                    if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }
+                }
                 if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
                 STI(S, GTI(S) + 1);
-                # Patch table entry: table[val - min] = body_cp - table_cp
-                var body_cp = GCP(S);
-                # 6.8.1: only an entry the table has. After an earlier error the two walks can part, and a `case` the
-                # pre-scan never saw wrote past the code buffer: SIGSEGV after the errors, not exit 1.
-                if (val >= case_min && val <= case_max) {
-                    var toff = (val - case_min) * 4 + table_cp;
-                    var ta = _codebuf_base + toff;
-                    var trel = body_cp - table_cp;
-                    # The first body of a value written twice, as the compares and every target without a table have it: the
-                    # last took the entry on x86_64 and PE, with four labels or more. CHANGELOG [6.8.6]
-                    if (load32(ta) == 0) { S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF)); }
-                }
-                elif (_had_error == 0) { ERR_MSG(S, "a case the switch's own scan did not see", 40); }
                 # Parse case body
                 var cgo = 1;
                 while (cgo == 1) {
@@ -533,9 +565,21 @@ fn PARSE_SWITCH(S): i64 {
             if (PEEKT(S) == 58) {
                 STI(S, GTI(S) + 1);
                 var val = _case_val(S);   # 6.7.2: the pre-scan's value
+                var hn = 0;
+                if (PEEKT(S) == 31) {
+                    if (_sw_hits == 0) { _sw_hits = vec_new(); }
+                    vec_truncate(_sw_hits, 0);
+                }
+                while (PEEKT(S) == 31) {
+                    vec_push(_sw_hits, _sw_case_hit(S, swidx, val, swh));
+                    hn = hn + 1;
+                    STI(S, GTI(S) + 1);
+                    val = _case_val(S);
+                }
                 if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
                 STI(S, GTI(S) + 1);
                 var skip = _sw_case_test(S, swidx, val, swh);
+                while (hn > 0) { hn = hn - 1; EPATCH(S, vec_get(_sw_hits, hn)); }
                 var cgo = 1;
                 while (cgo == 1) {
                     if (PEEKT(S) == 58) { cgo = 0; }

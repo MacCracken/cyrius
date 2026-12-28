@@ -5,12 +5,20 @@
 # the user's D2 of 6.8.6, 2026-12-28).
 #
 # THE DEFECTS (6.8.5 and before). One value in two labels ran the first body with fewer than four labels and on every
-# target without a jump table, and the last one on x86_64 and PE with four or more.
+# target without a jump table, and the last one on x86_64 and PE with four or more. `case 6, 7: return 1;` was refused
+# (*expected ':', got ','*): there was no way to give two values one body.
 #
 # ROWS (each program's exit status and every error and warning line it gets, on every target)
 #   D  one value in two labels: the first body, in the compares and in the jump table (agent default a9)
+#   L  a list: what is refused in one, each once and in sync; its body is written once
+#   T  tests/tcyr/crossos/switch_value_list.tcyr, what a list does, on every target and in x86_64's compile modes
 #
 # mutant: last_of_a_value src/frontend/parse/switch.cyr PARSE_SWITCH "if (load32(ta) == 0) {" => "if (1 == 1) {" -> "D1 (x86"
+# mutant: list_end_unsynced src/frontend/parse/fn/const_eval.cyr _cst_ctx_skip "stop, 31, stop" => "stop, stop, stop" -> "L4 (x86"
+# mutant: hit_on_another_value src/frontend/parse/switch.cyr _sw_case_hit "return EJCC(S, 0x84);" => "return EJCC(S, 0x85);" -> "T (x86"
+# mutant: hit_not_patched src/frontend/parse/switch.cyr PARSE_SWITCH "EPATCH(S, vec_get(_sw_hits, hn));" => "" -> "T (x86"
+# mutant: u128_low_word src/frontend/parse/switch.cyr _sw_case_hit "if (swh != 0 - 1) {" => "if (0 == 1) {" -> "T (x86"
+# mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "                    case_count = case_count + 1;\n                }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "                    case_count = case_count + 1;\n                }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -70,7 +78,86 @@ row D2 "the compares" 1 - "$(sw 'case 6: return 1; case 6: return 2; default: re
 row D3 "the table's first and last entry, a value twice more, and what stands beside them" 152 - "$(sw 'case 4: return 1; case 9: return 5; case 5: return 2; case 9: return 6; case 4: return 7; case 7: return 3; case 9: return 8; default: return 0;')syscall(60, f(4) * 100 + f(9) * 10 + f(5) + f(6) + f(8));\n"
 row D4 "a constant and its number, in the table" 23 - "$(sw 'case K: r = 2; break; case 7: r = 3; break; case 8: r = 4; break; case 5 + 1: r = 5; break; default: r = 6;' | sed 's/return 9/return r/')syscall(60, f(6) * 10 + f(7));\n"
 
-if [ "$GATE_ROWS" -lt 24 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 24)"; fi
+NC="not a compile-time expression: a const context takes literals, consts, enum constants, sizeof, const fn calls and arithmetic"
+UK="in a const context"
+E2="error:<source>:2"
+echo "L. a list: what is refused, once and in sync"
+row L1 "no value after the ," no "$E2:48: $NC" "$(sw 'case 1, : return 1;')syscall(60, f(1));\n"
+row L2 "no value between two" no "$E2:47: $NC" "$(sw 'case 1,, 2: return 1;')syscall(60, f(1));\n"
+row L3 "a bad value in each of two labels: both, and the body's own" no "$E2:48: unknown name 'zz' $UK|$E2:59: undefined variable 'ww' (missing include or enum?)|$E2:68: unknown name 'yy' $UK" "$(sw 'case 1, zz: return ww; case yy, 1: return 2;')syscall(60, f(1));\n"
+row L4 "a bad value and a good one: the label below has its own error" no "$E2:45: unknown name 'zz' $UK|$E2:59: expected ':', got return" "$(sw 'case zz, 1: case 2 return 2;')syscall(60, f(1));\n"
+row L5 "a string, then a bad name" no "$E2:45: a case label must be an integer|$E2:50: unknown name 'yy' $UK" "$(sw 'case "a", yy: return 1;')syscall(60, f(1));\n"
+row L6 "a variable" no "$E2:48: 'd' is a variable - a const context takes only constants" "$(sw 'case 1, d: return 1;')syscall(60, f(1));\n"
+row L7 "no : after the last" no "$E2:50: expected ':', got return" "$(sw 'case 1, 2 return 1;')syscall(60, f(1));\n"
+row L8 "no , between two" no "$E2:47: expected ':', got number 2" "$(sw 'case 1 2, 3: return 1;')syscall(60, f(1));\n"
+row L9 "a range is no value" no "$E2:49: expected ':', got '.'" "$(sw 'case 6, 7..9: return 1;')syscall(60, f(1));\n"
+row L10 "an array's size is one value" no "error:<source>:1:17: expected ']', got ','" 'var a: i64[1 + 1, 2];\nsyscall(60, 1);\n'
+
+# the body of `case 6, 7:` is there once: the image grows by one compare, not by a second body
+B='r = r * 3 + d; r = r ^ d * 5; r = r + d * 7; r = r - d / 3; r = r * 9 + d; r = r ^ d * 11; r = r + d * 13; r = r * 15 - d;'
+# many <a fn's text, @ its number>: 40 of it, for `size`
+many() {
+    i=0
+    while [ "$i" -lt 40 ]; do echo "$1" | sed "s/@/$i/"; i=$((i + 1)); done > "$T/s.cyr"
+    echo 'syscall(60, 0);' >> "$T/s.cyr"
+}
+size() { "$T/cc/$1.emit" < "$T/s.cyr" 2> /dev/null | wc -c | tr -d ' '; }
+for d in $LEGS; do
+    l=$(drv "$d" label)
+    z=""
+    for v in "case 6: $B$B$B$B" "case 6, 7: $B$B$B$B" "case 6: $B$B$B$B case 7: $B$B$B$B"; do
+        many "fn f@(d): i64 { var r = 0; switch (d) { $v } return r; }"
+        z="$z $(size "$d")"
+    done
+    # shellcheck disable=SC2086 # the three sizes
+    set -- $z
+    if [ "$1" -gt 0 ] && [ $((($2 - $1) * 4)) -lt $(($3 - $1)) ]; then ok "L11 ($l): one body for a list: $1, $2 and $3 bytes for one label, a list, two labels"
+    else bad "L11 ($l): a list's body is not there once: $1, $2 and $3 bytes for one label, a list, two labels"; fi
+    [ "$(drv "$d" backend)" = x86 ] || continue
+    # 4 bytes for a table's entry, or a compare and a jump
+    many "fn f@(d): i64 { switch (d) { case $(seq -s ', ' 1 100): return 1; } return 0; }"
+    a=$(size "$d")
+    many "fn f@(d): i64 { switch (d) { case $(seq -s ', ' 10 10 1000): return 1; } return 0; }"
+    b=$(size "$d")
+    if [ "$a" -gt 0 ] && [ $((b - a)) -gt 40000 ]; then ok "L12 ($l): 100 near values in one label are a table: $a bytes, $b for 100 far ones"
+    else bad "L12 ($l): 100 near values in one label are no table: $a bytes, $b for 100 far ones"; fi
+done
+
+echo "T. what a list does"
+TC=tests/tcyr/crossos/switch_value_list.tcyr
+[ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
+# judged <row> <exit> <output>: the file's own verdict; each of its red rows is one here
+judged() {
+    n=$(tr -d '\r' < "$3" | sed -n 's/^\([0-9]*\) passed, 0 failed.*/\1/p')
+    if [ "$2" -eq 0 ] && [ "${n:-0}" -ge 99 ]; then ok "$1: $n rows"; return 0; fi
+    tr -d '\r' < "$3" | sed -n 's/^  FAIL: //p' | head -20 > "$T/red"
+    while read -r l; do bad "$1: $l"; done < "$T/red"
+    bad "$1: exit $2, '$(tail -1 "$3" | tr -d '\r')' (want 99 rows)"
+    [ "$2" -ne 124 ] || hung=1
+}
+hung=0   # a leg that did not end: the rest are not waited for
+for m in "" CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_BOUNDS=1; do
+    [ "$hung" = 0 ] || break
+    if [ -n "$m" ]; then export "${m?}"; fi
+    rc=0; timeout 120 "$CC" < "$TC" > "$T/tc" 2> "$T/err" || rc=$?
+    unset CYRIUS_IR CYRIUS_DCE CYRIUS_BOUNDS
+    if [ "$rc" != 0 ] || grep -qaE '^(error|warning)' "$T/err"; then bad "T (x86${m:+, $m}): rc $rc: $(grep -aE -m1 '^(error|warning)' "$T/err")"; continue; fi
+    chmod +x "$T/tc"
+    x=0; timeout 60 "$T/tc" > "$T/tc.txt" 2>&1 || x=$?
+    judged "T (x86${m:+, $m})" "$x" "$T/tc.txt"
+done
+for d in $LEGS; do
+    [ "$hung" = 0 ] || break
+    [ "$d" = main ] && continue
+    l=$(drv "$d" label)
+    rc=0; timeout 120 "$T/cc/$d.emit" < "$TC" > "$T/tc.$l" 2> "$T/err" || rc=$?
+    if [ "$rc" != 0 ] || grep -qaE '^(error|warning)' "$T/err"; then bad "T ($l): rc $rc: $(grep -aE -m1 '^(error|warning)' "$T/err")"; continue; fi
+    if ! drv_runs "$d"; then ok "T ($l): compiled"; continue; fi
+    x=0; DRV_TIMEOUT=60 drv_run "$d" "$T/cc" "$T/tc.$l" > "$T/tc.txt" 2>&1 < /dev/null || x=$?
+    judged "T ($l)" "$x" "$T/tc.txt"
+done
+
+if [ "$GATE_ROWS" -lt 100 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 100)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — $GATE_ROWS rows: a value's first body is its body, on every target"
+echo "PASS: $G — $GATE_ROWS rows: a list gives its values one body, and a value's first body is its body, on every target"

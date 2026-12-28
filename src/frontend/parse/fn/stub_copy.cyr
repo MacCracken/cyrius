@@ -2153,7 +2153,15 @@ fn _gk_sw(S, b): i64 {
         i = _gk_i;
         _gk_i = _gk_colon(S, i);
         if (_gk_i < 0) { _gk_i = i; _gk_bad = 1; return 0; }
-        if (_gk_t(S, i) == 58) { _gk_cplace(S, i + 1, _gk_i); }
+        if (_gk_t(S, i) == 58) {   # 6.8.6: each value of a list by itself; with no `,` or `:` behind it, all that is left
+            var a = i + 1;
+            while (a < _gk_i) {
+                var z = _ce_extent(S, a);
+                if (z <= a || z > _gk_i || (z < _gk_i && _gk_t(S, z) != 31)) { z = _gk_i; }
+                _gk_cplace(S, a, z);
+                a = z + 1;
+            }
+        }
         _gk_i = _gk_i + 1;
         _gk_toks(S, b, i, _gk_i);
         _gk_stmts(S, b);
