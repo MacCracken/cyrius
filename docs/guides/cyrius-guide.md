@@ -1679,7 +1679,10 @@ bytes from p's own slot (*'&p' is the address of the pointer 'p' itself, not of 
 Neither warns on a `: *Q4` fn's `return u + 36;` of an untyped `u`, `&o + 40` of a struct value, a same-struct `p +
 1`, `p - q`, a step of a scalar pointer (`p + 4` of a `*i32` or a `*i64`, stored into a `*Q4` or a `*u8`), or a
 literal 0 step (`p + 0`, `&p + 0`: no offset, as the non-pointer warning exempts a literal 0); an untyped copy's
-`u + 36` stored into a `*Q4` gets the non-pointer warning below instead, as designed.
+`u + 36` stored into a `*Q4` gets the non-pointer warning below instead, as designed. Since 6.8.6 the first of the two is
+an ERROR where the destination points to another STRUCT, a field and a `return` included: a pointer to a different struct
+type is refused at any step, `p + 0` too (see *A pointer to ANOTHER struct is refused wherever a pointer is STORED*), and
+the error ends with the same line about `offsetof`. The warning stays where the destination is no struct (`*u8`, `*i32`).
 `n + p` steps like `p + n`. A narrow scalar — a `u8` / `i8` / … / `i32` local, global or parameter —
 is an integer, never a pointer: `w - q` is `n - p`, `w + q` steps `q`'s `sizeof(T)`, and
 `var r: *u32 = w;` warns. (Through 6.7.10 a narrow LOCAL was a one-byte pointer to these rules:
@@ -1728,10 +1731,12 @@ A `Str` handle's name is quiet too (6.7.16): `var p: *Str = GA;`, `GQ = (GA);` w
 fn, after the first statement, in the declaration zone — and a closure's captured handle warned through 6.7.15, where a
 handle local did not. Since 6.8.5 so is any struct's handle into a pointer to that struct: `var p: *P3 = GH;`, `GP = h;`.
 A field of any other type (`h.n`) and a value its parentheses do not wrap
-whole (`(h.name) + 0`) are judged as any value is. Any other struct's call keeps the warning (a struct of 8 B or less is returned as its word) — into a `*T` local
-or a `p: *T` parameter as well (6.7.16: `p = str_from(..);` into a `*P` local, a `*i64` or a `p: *P` parameter, `h =
-mkq();` into a `*Str`, `h = mkh().n;` and `h = str_from(..) + 0;` were silent there through 6.7.15, while the declaration
-and the global warned); a struct call into a handle (`var a: P3 = ..`, no `*`) is a rebind at any type and never warns.
+whole (`(h.name) + 0`) are judged as any value is. Any other struct's call keeps the warning (a struct of 8 B or less is
+returned as its word) — into a `*T` local or a `p: *T` parameter as well (6.7.16: `p = str_from(..);` into a `*i64` or a
+`*u8`, `h = mkq();` into a `*Str`, `h = mkh().n;` and `h = str_from(..) + 0;` were silent there through 6.7.15, while
+the declaration and the global warned) — but a handle of one struct into a pointer to ANOTHER, `var p: *P =
+str_from("x");`, `p = GH;`, is refused since 6.8.6 (*cannot assign 'p: \*P' from 'GH', a handle of 'P3' - a pointer to a
+different struct type*); a struct call into a handle (`var a: P3 = ..`, no `*`) is a rebind at any type and never warns.
 A value refused by name — `p = &a[1];` (*&a[i] is not supported*), a struct result over 8 bytes (D14) — is
 not warned about as well.
 ⚠ Before 6.6.17 the step depended on where `p` was declared: a local `*i8` / `*i16` /
@@ -3337,10 +3342,11 @@ reports `cannot pass 'y' to a parameter of a different struct type in a call to 
 `Box<i64>`), and so do `nc4(&q)` with `q: Qd` into `p: *Pt`, `nc4(pq)` with `pq: *Qd`, and `nc2(&q)` with `q:
 *Box<Pt>` into `pp: **Box<i64>` — an `&x` of a struct variable (named `x`) or of a typed pointer (one star more), a
 `*Qd` local, parameter, global, capture, field, `: *Qd` call, method or generic call, `pq + n`, `*ppq` of a `**Qd`,
-an if-expression whose every branch is one, `self` — through a call, a tail call, a method's arguments, a method
-called by its fn name (`Pt_m(&q)`: an untyped `self` is a `*Pt`), a named argument and an operator's right operand,
-at every depth (`**S`, `***S`) and for a generic instance either way (`gb<i64>(&y)` with `p: *Box<T>`). A pointer
-to the declared struct, an untyped pointer (`var u = &p;`, `alloc(..)`) and `0` pass.
+an if-expression whose every branch is one (since 6.8.6 any branch: `take(if (c) { q } else { 0 })` with `q: *Qd` passed
+it, and so did a method's `: Str` result, `take(z.str())`), `self` — through a call, a tail call, a method's arguments,
+a method called by its fn name (`Pt_m(&q)`: an untyped `self` is a `*Pt`), a named argument and an operator's right
+operand, at every depth (`**S`, `***S`) and for a generic instance either way (`gb<i64>(&y)` with `p: *Box<T>`). A
+pointer to the declared struct, an untyped pointer (`var u = &p;`, `alloc(..)`) and `0` pass.
 Through 6.7.15 every such pointer was passed unchecked and the callee read the other struct at its own offsets
 (`nc1(&y)` returned `y.v.y`, 2, for `y.n`, 9). Since 6.7.17 (the user's decision D10, 2026-10-22) the same holds
 into a BY-VALUE struct parameter — of any size, a tuple or a `Str` handle: `bq(u)` with `u: *Pt` and `bq(&p)` into
@@ -3363,11 +3369,44 @@ pointer to a struct is judged the same (6.7.17; the user's decision D107, 2026-1
 handle, `var u: *Pt = pp;` with `pp: **Pt`, `var pp: **Pt = u;` with `u: *Pt` — a field, a call, `*ppp`, wrapped, a
 capture, in a fn, the declaration zone and after the first statement — reports `cannot initialise 'u: *Pt' from '&h',
 a '**Pt' - a pointer of another depth`; through 6.7.16 `u` held the handle's slot and `u.x` read its word as the Pt.
-A pointer of the annotation's depth still converts (to any struct, `var q: *Q = &p;`), and `*pp`, an untyped
-pointer, `0` and an inline struct (its address, D17) pass. The ASSIGNMENT is judged the same: `u = &h;`, `v = pp;`,
-`pp = u;` into a local, parameter or global declared a pointer to a struct at another depth (in a fn, a `for` step or
-at top level) reports `cannot assign 'u: *Pt' from '&h', a '**Pt' - a pointer of another depth`; a store THROUGH the
-name (`*pp = u`, `**pp = p`) keeps its own rules.
+A pointer of the annotation's depth to its own struct, `*pp`, an untyped pointer, `0` and an inline struct (its address,
+D17) pass. The ASSIGNMENT is judged the same: `u = &h;`, `v = pp;`, `pp = u;` into a local, parameter or global declared
+a pointer to a struct at another depth (in a fn, a `for` step or at top level) reports `cannot assign 'u: *Pt' from
+'&h', a '**Pt' - a pointer of another depth`; so, since 6.8.6, is every other store below.
+
+⚠ **A pointer to ANOTHER struct is refused wherever a pointer is STORED (6.8.6; the user's decision D1, 2026-12-28),**
+as an argument of one is — or storing it first was a way past that rule:
+
+```
+struct Size { w; h; }
+struct Pos { y; x; }
+fn width(s: *Size): i64 { return s.w; }
+
+fn main(): i64 {
+    var at = Pos { 7, 3 };
+    var s: *Size = &at;     # error: cannot initialise 's: *Size' from '&at', a '*Pos' - a pointer to a different
+    return width(s);        # struct type. Through 6.8.5 it compiled with no message, and s.w read at.y: 7
+}
+```
+
+It is one error, at the value, in a declaration (a fn's, a closure's, the declaration zone's, a `for` init), an
+assignment and a `for` step (*cannot assign 'p: \*P' from 'q', a '\*Z' - ..*), a field (`h.p = q`, a union's, `mk().p =
+q`), an element of a struct literal (by place, by name, a nested struct's: *cannot assign 'p: \*P' ..*, the field), a
+store through a pointer to a pointer (`*pp = q`, `*(pp + 1) = q`), a `return` (*cannot return 'q', a '\*Z', from 'f',
+which returns '\*P' - ..*), one value of several (`return (1, q);` and `ret2(1, q)` in a fn declared `: (i64, *P)`: *..
+as value 2 of 'f', a '\*P' - ..*), such a call handed on whole, and `a, b = f();` into a `b: *Z`. The value may be `&z`,
+a name, a field, a call, a method, `*qq`, `q + n`, any of these in a branch of an `if` value, or a HANDLE of another
+struct (`var hz: Z = alloc(16);`, a `Str`: *.., a handle of 'Str' - ..*), whose word is its struct's address. A pointer
+of another depth is refused at each of these places too (through 6.8.5 only in a declaration and an assignment).
+
+What is taken is as before: a pointer to the slot's own struct, a handle of it, `0`, `alloc(..)`, an untyped name, an
+address moved (`&z + n` is a plain address, 6.7.11), a word's `&i`, a `*i64`. The payload `x` of a `match` arm `V(x)`
+is V's own struct. **To read one struct's memory as another on purpose, go through an untyped name:** `var a = &at; var
+s: *Size = a;`. The second line warns *assigning non-pointer to typed pointer*: it says that a type is given up. A
+handle as the DESTINATION (`var hp: P = ..; hp = q;`) is still a rebind at any pair of types (6.6.16). In a generic, what
+is wrong at one type is said when the generic is used at that type: `fn f<T>(x: *T, b: *Bx<P>): i64 { var r: *Bx<T> = b;
+.. }` is right for `f<P>(..)` and refused for `f<Z>(..)`; so is an argument `tk<T>(b)`, which through 6.8.5 was refused
+for every use, `f<P>(..)` too.
 
 ⚠ **A struct value into a pointer of another kind is refused by name (6.7.13; the user's decision D5
 (a), 2026-10-15).** `ri(s)` with `fn ri(p: *i64)` — or `*u8`, `*f64`, `**T`, any `*T` whose `T` is
@@ -4959,11 +4998,13 @@ rebinds there (D73). `*p` of another struct into a `*Q` declaration keeps the fi
 `var x = *p;` the first word. `return *p;` of another struct from a fn returning a typed pointer — a `*P2`, a `*Str`, a
 `**P2`, a `**P3`, a `*u8`, a `*i64` — is refused at its `*` (6.8.0; an agent default, a32, of 2026-12-21), in the words
 a literal's element (`W2 { *p, 1 }`) and an argument (`idb(*p)`) are refused there: *cannot return '\*p', which is the
-struct 'P3', from 'rpo', which returns '\*P2' - return 'p' itself, or bind a field*. `((*p))`, `*q` of a P3 handle and
-`**pp` of a `**P3` alike, in an `#inline` fn and in a generic's instance (`rgo<P2>`); through 6.7.24 it returned the
-record's first word as the pointer, silently. To return the first field write `p.x` (or `load64(p)`), to hand the record
-on as another pointer type return `p` itself. A struct of 8 B or less and a `Str` keep their word there, as in the
-element; an untyped return of `*p` is the first word, and an `i64` return of one over 8 B is 6.7.17's D111 refusal.
+struct 'P3', from 'rpo', which returns '\*P2' - return it from a fn returning '\*P3', or bind a field* (from a fn that
+returns a pointer to no struct, such as `*i64`: *return 'p' itself, or bind a field*; p itself is refused from `rpo`
+since 6.8.6). `((*p))`, `*q` of a P3 handle and `**pp` of a `**P3` alike, in an `#inline` fn and in a generic's instance
+(`rgo<P2>`); through 6.7.24 it returned the record's first word as the pointer, silently. To return the first field
+write `p.x` (or `load64(p)`), to hand the record on as a pointer to no struct return `p` itself, as one to another
+struct an untyped copy of it (6.8.6). A struct of 8 B or less and a `Str` keep their word there, as in the element; an
+untyped return of `*p` is the first word, and an `i64` return of one over 8 B is 6.7.17's D111 refusal.
 
 **`*u` of a `Str` HANDLE is the header u points at**, as `*p` of a `*Str` is (6.8.0; an agent default, a13, of
 2026-12-20): a handle's word is the header's address. A handle here is a `Str` local or parameter that is no inline
