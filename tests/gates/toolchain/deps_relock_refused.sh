@@ -32,7 +32,7 @@
 #
 # Mutation ledger (MEASURED in a scratch ROOT with buildable mutants — a `:` no-op is a
 # cyrius syntax error and reads as "could not build", not as a caught mutant). The gate has
-# 15 ok() axes; the A1 setup assertions (lock written, ≥2 entries, trailer present) are
+# 16 ok() axes; the A1 setup assertions (lock written, ≥2 entries, trailer present) are
 # extra `bad` lines, not axes.
 #   the bite-4 (pre-fix) resolver                              → every axis but A5 red
 #   drop the `_dep_lock_guard_stdlib_leaf` call at the copy site → A1 A2b A4c A4d2 A5b A7 A8 red
@@ -47,6 +47,7 @@
 #   drop the commit-line carry in cmd_deps_lock                  → A6 red
 #   drop the CR tolerance                                        → A7 red
 #   drop CYRIUS_RESOLVED=1 from A5 after a version bump          → A5 measures the NEW reader (vacuous)
+#   drop the rmdir after A5's run (6.8.6)                        → A5t red
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT"
@@ -193,10 +194,16 @@ for d in "$OUTER_HOME"/versions/*/bin/cyrius; do
 done
 if [ -n "$OLDCY" ]; then
     ( cd "$P" && "$CY" deps --relock > /dev/null 2>&1 ) || true
-    rc=0; if ( cd "$P" && CYRIUS_RESOLVED=1 CYRIUS_HOME="$H" "$OLDCY" deps --verify > "$W/a5.out" 2>&1 ); then rc=0; else rc=$?; fi
+    # A CLI before 6.6.6 makes /tmp/cyrius-<its pid>, whatever TMPDIR says, and leaves it: every run of this gate left one.
+    # The shell writes its pid and becomes that CLI. CHANGELOG [6.8.6]
+    rc=0; ( cd "$P" && CYRIUS_RESOLVED=1 CYRIUS_HOME="$H" sh -c 'echo $$ > "$1"; exec "$2" deps --verify' sh "$W/a5.pid" "$OLDCY" ) > "$W/a5.out" 2>&1 || rc=$?
+    oldtmp=/tmp/cyrius-$(cat "$W/a5.pid" 2>/dev/null || echo none)
+    rmdir "$oldtmp" 2>/dev/null || true
     if [ "$rc" -eq 0 ] && grep -qE '[1-9][0-9]* verified, 0 failed' "$W/a5.out" && ! grep -q 'relock' "$W/a5.out"; then
         ok "A5 the pre-6.6.4 wrapper ($OLDV, no re-exec) verifies a trailer lock: 0 failed"
     else bad "A5 (rc=$rc): $(tail -1 "$W/a5.out")"; fi
+    if [ ! -e "$oldtmp" ]; then ok "A5t ... and its temp directory is gone"
+    else bad "A5t $oldtmp is left: $(ls -A "$oldtmp" | head -3 | tr '\n' ' ')"; fi
 else
     echo "  SKIP A5: no pre-6.6.4 wrapper installed under $OUTER_HOME/versions — old-reader tolerance not exercised"
     GATE_SKIPS=$((${GATE_SKIPS:-0} + 1))
