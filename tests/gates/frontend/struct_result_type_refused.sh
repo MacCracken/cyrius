@@ -229,9 +229,19 @@
 # mutant: M-SWT6 src/frontend/parse/deref_store.cyr _ssc_overl "        if (_ta_over(S, k) == 1) { return 1; }\n" => "" -> "SWTL5 "
 # mutant: M-SWT7 src/frontend/parse/deref_store.cyr _ssc_overl "fi = _meth_fn_at(S, rt, TOKVAL(S, k), k);" => "fi = 0 - 1;" -> "SWTL6 "
 # mutant: M-SWT8 src/frontend/parse/deref_store.cyr _ssc_tmeth "    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }" => "    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }" -> "SWT9 "
+# mutant: M-SWTS1 src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "        if (kt == 19) { if (_gs_p1end == 1) { return _tok_type_sid(S, k); } }\n" => "" -> "SWTS1 "
+# mutant: M-SWTS2 src/frontend/parse/fn/generic.cyr _gs_gopen "                return e + 1;" => "                return 0 - 1;" -> "SWTS2 "
+# mutant: M-SWTS3 src/frontend/parse/fn/generic.cyr _gs_gopen "                if (FINDSTRUCT(S, TOKVAL(S, k)) > 0) { return 0 - 1; }\n" => "" -> "SWTSK3 "
+# mutant: M-SWTS4 src/frontend/parse/decl/handle.cyr _gs_dx_chain "_gs_gopen(S, fi, b) == o" => "_gcall_open(S, b) == o" -> "SWTS4 "
+# mutant: M-SWTS5 src/frontend/parse/pair_scan.cyr _tok_decl_sid "            r = _tok_type_sid(S, at);" => "            r = FINDSTRUCT(S, TOKVAL(S, at));" -> "SWTS9 "
+# mutant: M-SWTS6 src/frontend/parse/fn/def.cyr _gs_rcall_g "        if (w < 0) { w = _gs_gret_w(S, cfi, 1); }" => "" -> "SWTS6 "
+# mutant: M-SWTS7 src/frontend/parse/decl/handle.cyr _gu_inst "    if (TOKTYP(S, n) == 8) { n = n + 1; }" => "" -> "SWTS7 "
+# mutant: M-SWTS8 src/frontend/parse/fn/generic.cyr _gs_recv_call "if (ms <= 0) { if (w >= 0) {" => "if (ms <= 0) { if (w >= 9) {" -> "SWTS8 "
+# mutant: M-SWTS9 src/frontend/parse/pair_scan.cyr _tok_type_sid "    elif (_gs_sfi >= 0) {" => "    elif (_gs_sfi >= 9999999) {" -> "SWTS10 "
 #
 # TGD (6.8.6): a struct stored through a destination that calls a generic fn (its block, after SWTK6).
-# mutant: M-TGD1 src/frontend/parse/deref_store.cyr _dsr_tdep "if (_gtw_base(S) >= 0) { return 1; }" => "return 1;" -> "TGD1 the filed repro"
+# (`_dsr_tdep` outside a base: `_dsr_errh` says such an error at once; the inline enum's arms are what reads the
+# difference, M21 of inline_enum_refused.sh and its mutant)
 # mutant: M-TGD2 src/frontend/parse/deref_store.cyr _dsr_errh "    var g = 0;\n" => "    var g = 0;\n    if (h == 1) { return 0; }\n" -> "TGD11 "
 # mutant: M-TGD3 src/frontend/parse/deref_store.cyr _dsr_errh "    if (h == 1) { g = _gth_open(S); }\n" => "" -> "TGDK3 "
 # mutant: M-TGD4 src/frontend/parse/deref_store.cyr _dsr_lit "    var h = _dsr_lit_tp(S, si);" => "    var h = _dsr_lit_tp(S, si);\n    if (h == 1) { return 0; }" -> "TGD13 "
@@ -2983,6 +2993,60 @@ fn m(): i64 {
     var h: Bx<Str>; h.v = str_from("abcd"); h.n = 1;
     return strlen(idv<Bx<Str>>(h).v) * 10 + sh(idv<Bx<Str>>(h).v);
 }'"$XTE" 44 'syscall(60, 44);'
+# SWTS (6.8.6, the same cause in the D1 stub scan, met beside SWT) - A GENERIC THAT RETURNS OR STORES A T, CALLED AT AN
+# i64, HAS NO SUCH INSTANCE WHEN THE VALUE IS A STRUCT (6.7.16's D1). The scan that says so read a list's plain names
+# alone too: `return idv<Bx<TT>>(b);` and `return two<T, TT>(x, t);` in a `: T` generic gave h(5) the first word, and a
+# name declared `b: Bx<TT>` was the base `Bx` when a call was given it (`return idv(b).v;`), as was the struct a `: *U`
+# call points to (`idp(&b).v`). Of 1,526 values and slots compared with a plain fn's, 489 compiled where the plain fn is
+# refused; none does now. Each SWTS row compiled before; SWTSK runs what must not be taken for one.
+XTS="$XTP"'struct One<T> { v: T; }
+fn idp<U>(x: *U): *U { return x; }
+fn gpb<U>(x: *Bx<U>): *Bx<U> { return x; }
+fn mk(): TT { var r = TT { 7, 8 }; return r; }
+impl TT { fn gmp<U>(self, u: *U): *U { return u; } }
+'
+XTG="generic 'h' has no i64 (or other scalar) instance: it uses its type parameter as a struct"
+swts() {  # $1 label  $2 h's body, x: T, t a TT, b a Bx<TT>, c a Bx<T>, o a One<TT>, q a One<Bx<T>>
+    refuse "$1" "$XTG" "$XTS"'fn h<T>(x: T, t: TT, b: Bx<TT>, c: Bx<T>, o: One<TT>, q: One<Bx<T>>, p: *T): T { '"$2"' }
+fn m(): i64 {
+    var t = mk(); var b = bx(t); var c = bx(3); var o: One<TT>; o.v = t; var q: One<Bx<i64>>; q.v = c; var z = 9;
+    return h(5, t, b, c, o, q, &z);
+}'"$XTE" one
+}
+swts "SWTS1 return idv<Bx<TT>>(b);" 'return idv<Bx<TT>>(b);'
+swts "SWTS2 return two<T, TT>(x, t);" 'return two<T, TT>(x, t);'
+swts "SWTS3 return bx<T>(x);" 'return bx<T>(x);'
+swts "SWTS4 return *idp<Bx<T>>(&c);" 'return *idp<Bx<T>>(&c);'
+swts "SWTS5 return idv(b).v;" 'return idv(b).v;'
+swts "SWTS6 return idp(&b).v;" 'return idp(&b).v;'
+swts "SWTS7 return gpb(&b).v;" 'return gpb(&b).v;'
+swts "SWTS8 return t.gmp(&b).v;" 'return t.gmp(&b).v;'
+swts "SWTS9 return idv(o);" 'return idv(o);'
+swts "SWTS10 return q; a One<Bx<T>>" 'return q;'
+swts "SWTS11 return two<Bx<TT>, TT>(b, t);" 'return two<Bx<TT>, TT>(b, t);'
+swts "SWTS12 var y: T = idv<Bx<T>>(c);" 'var y: T = idv<Bx<T>>(c); return y;'
+swts "SWTS13 x = t.gm<Bx<TT>>(b);" 'x = t.gm<Bx<TT>>(b); return x;'
+swts "SWTS14 *p = idv<Bx<TT>>(b);" '*p = idv<Bx<TT>>(b); return x;'
+accept "SWTSK1 kept: a word behind each, at an i64" "$XTS"'fn k1<T>(x: T, t: TT): T { return two<TT, T>(t, x); }
+fn k2<T>(x: T, c: Bx<T>): T { return idv<Bx<T>>(c).v; }
+fn k3<T>(x: T, c: Bx<T>): T { return idp<Bx<T>>(&c).v; }
+fn k4<T>(x: T, o: One<T>): T { return idv<One<T>>(o); }
+fn k5<T>(x: T, t: TT): T { return two<T, TT>(x, t).b; }
+fn k6<T>(x: T, c: Bx<T>): T { return gpb<T>(&c).n; }
+fn m(): i64 { var t = mk(); var c = bx(3); var o: One<i64>; o.v = 2; return k1(5, t) + k2(5, c) + k3(5, c) + k4(5, o) + k5(5, t) + k6(5, c); }'"$XTE" 26 'syscall(60, 26);'
+accept "SWTSK2 kept: at a TT each copies" "$XTS"'fn k1<T>(x: T, b: Bx<T>): T { return idv<Bx<T>>(b).v; }
+fn k2<T>(x: T, b: Bx<T>): T { return idp(&b).v; }
+fn k3<T>(x: T, t: TT): T { return two<T, TT>(x, t); }
+fn k4<T>(x: T, b: Bx<T>): T { return *idp<T>(&x); }
+fn m(): i64 {
+    var t = mk(); var b = bx(t);
+    var r1: TT = k1(t, b); var r2: TT = k2(t, b); var r3: TT = k3(t, t); var r4: TT = k4(t, b);
+    return r1.b + r2.b + r3.b + r4.b;
+}'"$XTE" 32 'syscall(60, 32);'
+accept "SWTSK3 kept: a type parameter named as a struct is" 'struct T { a: i64; b: i64; }
+fn idv<U>(x: U): U { return x; }
+fn h<T>(x: T): T { return idv<T>(x); }
+fn m(): i64 { return h(7); }'"$XTE" 7 'syscall(60, 7);'
 
 echo "=== 6.8.6 (D3): a struct stored behind a generic call in the destination ==="
 # TGD (6.8.6, the same issue, its second repro; the user's D3 and agent default a4, 2026-12-28) - A STORE WHOSE
@@ -4368,10 +4432,10 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
-# 6.8.4: 2782 rows with SWW. 6.8.6: 2878 with SWT and TGD, the floor 2790.
+# 6.8.4: 2782 rows with SWW. 6.8.6: 2895 with SWT and TGD, the floor 2815.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 2790 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2790"; exit 1
+if [ $((nrefuse + naccept)) -lt 2815 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2815"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

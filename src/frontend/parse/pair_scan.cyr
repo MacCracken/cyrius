@@ -536,8 +536,7 @@ fn _tok_decl_sid(S, a, i, b): i64 {
         if (TOKTYP(S, at) == 8) { _tds_ptr = 1; }
         if (pt != 3 || _pbw_on == 1) { if (TOKTYP(S, at) == 8) { at = at + 1; } }   # 6.7.23: a `*S` local's methods too
         if (TOKTYP(S, at) == 2) {
-            if (_pbw_on == 1) { r = _tok_type_sid(S, at); }
-            else { r = FINDSTRUCT(S, TOKVAL(S, at)); }
+            r = _tok_type_sid(S, at);
         }
     }
     elif (pt == 3) {
@@ -554,6 +553,9 @@ fn _tok_decl_sid(S, a, i, b): i64 {
 # for `(q)`, a global, a method's or an operator's result (`q.cp()`, `q + q`), `var y: *Q = &q;` and a generic struct's
 # field (`b.v.h(d)`, `b: Box<Q>`). Read only while `_pbw_on` is 1 (`_pair_body_scan` and the mixed-return walks): the
 # stub scan asks `_tok_decl_sid` too, and its answer decides what compiles. CHANGELOG [6.7.23]
+# 6.8.6 (the user's D3): the annotation's instance is read by all of them. To the stub scan a `b: Bx<TT>` given to a
+# call was the base `Bx`, so `return idv(b).v;` in a `: T` generic gave an i64 the first word of the TT. CHANGELOG
+# [6.8.6]
 var _pbw_on = 0;
 var _pbw_dep = 0;
 # The struct an untyped `var`'s initializer from token j to its `;` holds: `r`, what `_tok_init_sid` read there, unless it
@@ -632,6 +634,11 @@ fn _tok_type_sid(S, k): i64 {
         if (_inst_conc1 == 0) { _inst_conc1 = 0 - 8; }
         r = _gtype_sid(S, _gpb_fi, r);
     } elif (_targs_resolvable(S, k + 2) == 1) { r = _ret_targ_parse(S, r); }
+    elif (_gs_sfi >= 0) {   # 6.8.6: a generic is scanned, its T an i64: `One<Bx<T>>` is 16 bytes, not One's 8
+        _inst_conc0 = 0 - 8;
+        _inst_conc1 = 0 - 8;
+        r = _gtype_sid(S, _gs_sfi, r);
+    }
     STI(S, sv);
     _tp_n0 = n0;
     _tp_n1 = n1;
@@ -691,7 +698,7 @@ fn _gen_ret_tp(S, fi): i64 {
     return 0 - 1;
 }
 # The struct a generic's `: T` return is bound to at the call `g<..>(` / `g(` at token j (fi its
-# base), as the call binds it: T's explicit argument when that is a plain struct name, else the
+# base), as the call binds it: T's explicit argument (a struct, 6.8.6: or a generic one, `Bx<TT>`), else the
 # WHOLE argument in T's parameter position (`_gen_infer_tp`) — a name, typed scanning back from
 # token i (the declaration being typed, so an initializer never sees its own name), or a call of a
 # struct-returning fn. 0 when the return is not a type parameter or binds no struct.
@@ -706,10 +713,12 @@ fn _tok_gen_ret_sid(S, a, i, j, fi): i64 {
 fn _tok_gen_tp_sid(S, a, i, j, fi, w): i64 {
     var r = 0;
     if (_tok_gen_xl(S, j) == 1) {
-        var k = j + 2;
-        if (w == 1) { if (TOKTYP(S, k + 1) != 31) { return 0; } k = k + 2; }
+        var k = _gso_arg(S, j + 1, w);
+        if (k < 0) { return 0; }
         if (TOKTYP(S, k) != 2) { return 0; }
         var kt = TOKTYP(S, k + 1);
+        # 6.8.6: `idv<Bx<TT>>(b)` was no struct to the scans, so a `: T` generic gave an i64 its first word
+        if (kt == 19) { if (_gs_p1end == 1) { return _tok_type_sid(S, k); } }
         if (kt != 20) { if (kt != 31) { return 0; } }   # a plain name, not `Box<..>`
         r = _gpb_sid(TOKVAL(S, k));   # 6.7.23: a type parameter of the generic being judged (`_tok_gen_pair`)
         if (r == 0) { r = FINDSTRUCT(S, TOKVAL(S, k)); }

@@ -2647,7 +2647,10 @@ points at an `O`: a `*O` global (`GP.s`) or local (`var lp: *O`), `(*GP).s`, a k
 `callptr(&gpo).s`), a stepped pointer (`(GP + 0).s`), and a method's result through one (`return GPQ.dup();` of a
 `*P3` global) — through 6.7.24 each handed the `T = i64` instance its first word. An operand (`GP + 1`) is no
 receiver: it steps the pointer; `return p + 1;` of a `p: *P3` (or a handle's) stays a word beside a `P3_add`, and a
-field after an integer operator (`c + o.s`) is word arithmetic (6.8.0: the first had no scalar instance before).
+field after an integer operator (`c + o.s`) is word arithmetic (6.8.0: the first had no scalar instance before). A
+generic call is read with the types it is given, written out or not (6.8.6; the user's decision D3, 2026-12-28): `return
+idv<Box<P3>>(b);`, `return pick2<T, P3>(x, GL);`, `return idv(b).v;` and `return idp(&b).v;` of a `b: Box<P3>` have no
+scalar instance either; through 6.8.5 each gave it the first word, silently.
 A store THROUGH the pointer is one of them too (6.7.16, the user's D99 of 2026-10-20): `*p = mk(9);` with `p: *T`,
 `**pp = mk(9);` with `pp: **T`, `*(p + 0)`, `*w.p` through a `w: Wt<T>` carrier's `*T` field — the generic has no scalar
 instance, its note *'g' stores a struct result over 8 bytes through 'p', a pointer to its type parameter*; at `T = P3`

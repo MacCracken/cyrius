@@ -429,9 +429,13 @@ fn _gs_body_open(S, i): i64 {
 # mode 2 (6.7.14): every generic the body forwards its T to, pushed for `_bbs_fwd_bad`; answers 0.
 # 6.7.16 (D1): mode 0 also answers 1 for `return &n;` (`_gs_ret_amp`) and a struct result stored in a name typed by T
 # (`_gs_var_sres`, `_gs_asg_sres`); the token a verdict stands on is `_gsw_ti` (`_gen_stub_note`).
+var _gs_sfi = 0 - 1;   # the generic being scanned, its T an i64 (`_tok_type_sid`)
 fn _gs_scan(S, fi, i, mode): i64 {
     var k = _opp_park(S);   # 6.7.16: a body read with no operand's end read as `)`
+    var sf = _gs_sfi;
+    _gs_sfi = fi;
     var r = _gs_scan_w(S, fi, i, mode);
+    _gs_sfi = sf;
     _opp_unpark(S, k);
     return r;
 }
@@ -740,10 +744,33 @@ fn _gs_sres(S, fi, a, lo, hi): i64 {
         return 0;
     }
     if (TOKTYP(S, lo) == 2) {
-        var o = _gcall_open(S, lo);
+        var o = _gs_gopen(S, fi, lo);
         if (o > lo) { if (_call_close(S, o) == hi - 1) { return _gs_gcall(S, a, lo); } }
     }
     return _gs_mcall_sid(S, fi, a, hi - 1);
+}
+# ⛔ 6.8.6 (the user's D3, 2026-12-28) — `_gcall_open` FOR THE SCAN OF GENERIC fi: a list that names a type parameter of
+# fi, which is unbound here (`two<T, TT>(x, t)`), opens the call too. `_gcall_open` found no call, so its struct was
+# none to the scan and an i64 got the first word, silently. Not where a struct has the parameter's name (a call not
+# read, as before). The `(`, or -1. CHANGELOG [6.8.6]
+fn _gs_gopen(S, fi, ti): i64 {
+    var o = _gcall_open(S, ti);
+    if (o >= 0 || fi < 0) { return o; }
+    if (TOKTYP(S, ti + 1) != 19 || _MONOMORPH_OK == 0) { return 0 - 1; }
+    var g = FINDFN(S, TOKVAL(S, ti));
+    if (g < 0) { return 0 - 1; }
+    if (GFTP(S, g) == 0) { return 0 - 1; }
+    var e = _gs_targs_end(S, ti + 1);
+    if (e == ti + 1) { return 0 - 1; }
+    var k = ti + 2;
+    while (k < e) {
+        if (TOKTYP(S, k) == 2) { if (_is_tparam_of(S, fi, TOKVAL(S, k)) == 1) {
+                if (FINDSTRUCT(S, TOKVAL(S, k)) > 0) { return 0 - 1; }
+                return e + 1;
+            } }
+        k = k + 1;
+    }
+    return 0 - 1;
 }
 # The struct a method call `x.m(..)` (its `)` at token r, x typed as a receiver is) returns BY VALUE: a declared
 # `: S` (a generic's plain one only), never a `: *S`.
@@ -1128,7 +1155,12 @@ fn _gs_recv_call(S, fi, a, r, dep): i64 {
         if (xs <= 0) { return 0; }
         cfi = _meth_fn_at(S, xs, TOKVAL(S, nm), nm);
         if (cfi < 0) { return 0; }
-        if (GFTP(S, cfi) != 0) { return _gs_mret(S, a, o, cfi, xs); }   # 6.7.16: a generic method at its binding
+        if (GFTP(S, cfi) != 0) {   # 6.7.16: a generic method at its binding
+            var ms = _gs_mret(S, a, o, cfi, xs);
+            var w = _gs_gret_w(S, cfi, 1);   # 6.8.6: a `: *U` one too, as `_gs_rcall_g`
+            if (ms <= 0) { if (w >= 0) { return _gu_okc(_gs_mtp(S, a, o, cfi, w, xs)); } }
+            return ms;
+        }
     } else {
         cfi = FINDFN(S, TOKVAL(S, nm));
         if (cfi < 0) { return 0; }

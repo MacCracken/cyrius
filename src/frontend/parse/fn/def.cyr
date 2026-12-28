@@ -7711,10 +7711,9 @@ fn _gs_rcall_g(S, a, lo, cfi): i64 {
     var r = GFRS(S, cfi);
     if (r <= 0) {
         var w = _gen_ret_tp(S, cfi);
-        if (w < 0) { return 0; }
-        var b = _tok_gen_tp_sid(S, a, lo, lo, cfi, w);
-        if (b > 0) { if (b < 2048) { return b; } }
-        return 0;
+        if (w < 0) { w = _gs_gret_w(S, cfi, 1); }   # 6.8.6: a `: *U` too, whose `.v` was no struct's
+        if (w >= 0) { return _gu_okc(_tok_gen_tp_sid(S, a, lo, lo, cfi, w)); }
+        r = _gs_gret_sid(S, cfi, 1);   # ... and a `: *G<..>`
     }
     if (_gs_gdep(S, cfi, r) == 0) { return r; }
     var c0 = _tok_gen_tp_sid(S, a, lo, lo, cfi, 0);

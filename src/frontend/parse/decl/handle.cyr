@@ -783,7 +783,7 @@ fn _gs_dx_chain(S, fi, b, pe, n): i64 {
             var kf = _icall_fti(S, b);   # `fncall0(&gx)`, `callptr(&gx, ..)`: gx's, as `_gs_sres` reads a known `&f`
             if (kf >= 0) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, kf)), 0 - 1, n); }
         }
-        if (_gcall_open(S, b) == o) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, b)), b, n); }
+        if (_gs_gopen(S, fi, b) == o) { return _gs_dx_cfn(S, FINDFN(S, TOKVAL(S, b)), b, n); }
         var nm = _gs_call_nm(S, o);
         if (nm < 0) { return 0; }
         if (TOKTYP(S, nm - 1) != 41) { return 0; }
@@ -3104,6 +3104,7 @@ fn _gu_inst(S, fi, c0, c1): i64 {
     if (rc < 0) { return 0; }
     if (TOKTYP(S, rc + 1) != 49) { return 0; }
     var n = rc + 2;
+    if (TOKTYP(S, n) == 8) { n = n + 1; }   # 6.8.6: `: *G<..>`, G the scan's (`_gs_rcall_g`)
     if (TOKTYP(S, n) != 2) { return 0; }
     if (FINDSTRUCT(S, TOKVAL(S, n)) != _gz_gb) { return 0; }
     if (_gu_plain(S, n + 1) == 0) { return 0; }
