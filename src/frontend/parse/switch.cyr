@@ -245,9 +245,9 @@ fn _sw_empty(S, ci): i64 {
     _err_excerpt_at(S, h);
     return 0;
 }
-# 1 = the value at token t was refused in the check of a generic nothing calls for what its T is there, `offsetof(T, a)`,
-# and for nothing else in it that is seen here: a string, a float, or a name that is no constant's (`offsetof(T, a) + zz`,
-# whose own error is said).
+# 1 = the value at token t was refused in the check of a generic nothing calls for what its T is there,
+# `offsetof(T, a)`, and for nothing else in it that is seen here: a string, a float, or a name that is no constant's
+# (`offsetof(T, a) + zz`, whose own error is said).
 fn _sw_of_t(S, t): i64 {
     if (_gk_on == 0) { return 0; }
     var e = _ce_extent(S, t);
@@ -276,12 +276,12 @@ fn _sw_colon(S, k): i64 {
     while (TOKTYP(S, k) == 31) { k = _ce_extent(S, k + 1); }
     return k;
 }
-# ⛔ 6.8.6 — A LABEL WITH NO `:` IS REFUSED ONCE, AND ITS BODY IS READ. One token was stepped for the `:` whatever it was:
-# a `{`, so the body's `}` ended the switch and each label below was one more error; the switch's own `}`, so the fns
-# below stood inside this one; an `if`, a `var`. The same behind a refused value (`case 1, {`). Now the cursor goes where
-# the body begins (`_sw_body`), as for a `match` arm with no `=>` (`_arm_open`). `ci` the label's `case` / `default`; `ok`
-# 0 = a value of it was refused: that is said alone, and the body is sought from the label's first token, as the
-# evaluator may have run on past the label. 1 = the `:` was there. CHANGELOG [6.8.6]
+# ⛔ 6.8.6 — A LABEL WITH NO `:` IS REFUSED ONCE, AND ITS BODY IS READ. One token was stepped for the `:` whatever it
+# was: a `{`, so the body's `}` ended the switch and each label below was one more error; the switch's own `}`, so the
+# fns below stood inside this one; an `if`, a `var`. The same behind a refused value (`case 1, {`). Now the cursor
+# goes where the body begins (`_sw_body`), as for a `match` arm with no `=>` (`_arm_open`). `ci` the label's `case` or
+# `default`; `ok` 0 = a value of it was refused: that is said alone, and the body is sought from the label's first
+# token, as the evaluator may have run on past the label. 1 = the `:` was there. CHANGELOG [6.8.6]
 fn _sw_step(S, ci, ok): i64 {
     if (PEEKT(S) == 49) { STI(S, GTI(S) + 1); return 1; }
     var pb = _panic;
@@ -294,9 +294,10 @@ fn _sw_step(S, ci, ok): i64 {
     if (b == k) { _err_dup_at(b, 1); }   # `default case 1:`: no "unexpected case" there too (`_blk_said`)
     return 0;
 }
-# Where the body of a label with no `:` begins, sought from token `k`: past a `:` further on (`case 1 2:`, the last one of
-# `case kf n: 2):`), at a `{` that is no `if` value's, at a statement, or at what ends the body. `v` 1 = `k` begins the
-# value. Negative = a guess (`case 1 x = 5;`, a `(` left open, the end of the file): the statement there is not judged.
+# Where the body of a label with no `:` begins, sought from token `k`: past a `:` further on (`case 1 2:`, the last one
+# of `case kf n: 2):`), at a `{` that is no `if` value's, at a statement, or at what ends the body. `v` 1 = `k` begins
+# the value. Negative = a guess (`case 1 x = 5;`, a `(` left open, the end of the file): the statement there is not
+# judged.
 fn _sw_body(S, k, v): i64 {
     var i = k;
     var d = 0;
