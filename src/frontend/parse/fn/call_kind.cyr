@@ -360,15 +360,23 @@ fn _str_data_call(S, di, e, rsid, ssid): i64 {
 }
 # 6.6.17 — what a generic declared `: T` returns at THIS call: the struct T is bound to, by the
 # explicit type argument (`g<Str>(..)`) or by the argument the call infers it from (`g(s)`) — the
-# binding `_gen_resolve_call` instantiates on. A peek: no instance is minted here. 0 when T is not
+# binding `_gen_resolve_call` instantiates on. A peek: no fn instance is minted here. 0 when T is not
 # bound to a struct (the call returns a scalar, as before).
+# ⛔ 6.8.6 (the user's D3, 2026-12-28) — AN EXPLICIT TYPE ARGUMENT IS READ AS THE CALL READS IT
+# (`_gen_call_targs`), not by its one name: in `fn g<T>(x: T): i64`, `return idv<T>(x);` asked for a
+# struct named `T`, and `return idv<Bx<TT>>(b);` has no one name. Both read as "no struct", so the
+# struct's first word was returned, silently. CHANGELOG [6.8.6]
 fn _gen_ret_bound(S, fi, ti, o): i64 {
     if (_MONOMORPH_OK == 0) { return 0; }
     var w = _gen_ret_tparam(S, fi);
     if (w < 0) { return 0; }
     var c = 0;
-    if (o != ti + 1) { c = _gen_explicit_targ(S, ti, w); }
-    else { c = _gen_infer_tp(S, fi, o, w); }
+    if (o != ti + 1) {
+        _gen_call_targs(S, ti, o, fi);
+        c = _gct_c0;
+        if (w == 1) { c = _gct_c1; }
+        c = _gu_okc(c);
+    } else { c = _gen_infer_tp(S, fi, o, w); }
     if (c > 0) { return c; }
     return 0;
 }
@@ -393,21 +401,6 @@ fn _gen_ret_tparam(S, fi): i64 {
     if (t1 != 0) { if (rn == t1 - 1) { return 1; } }
     return 0 - 1;
 }
-# The struct named by explicit type argument `w` of the call at `ti` (`g<A>(` / `g<A, B>(`), when
-# it is a single name; 0 otherwise (a scalar or a nested generic is not a Str).
-fn _gen_explicit_targ(S, ti, w): i64 {
-    var a = ti + 2;
-    if (w == 1) {
-        if (TOKTYP(S, a + 1) != 31) { return 0; }
-        a = a + 2;
-    }
-    if (TOKTYP(S, a) != 2) { return 0; }
-    var nt = TOKTYP(S, a + 1);
-    if (nt != 20) { if (nt != 31) { return 0; } }
-    var sid = FINDSTRUCT(S, TOKVAL(S, a));
-    return sid;
-}
-
 # The argument as written: the head (`x`, `f(..)`, `g<..>(..)`), then its step (`.f`, `.m(..)`).
 fn _sca_print_arg(S): i64 {
     _sca_print_head(S);

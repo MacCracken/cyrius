@@ -1127,6 +1127,7 @@ fn _ssc_tok(S, a0, e): i64 {
     if (t >= 2048) { return 0; }
     if (_dx_plain(S, t) == 0) { return 0; }
     if (_rcv_big(S, t) == 0) { return 0; }
+    if (_ssc_badl(S, a, pe) == 1) { return 0; }
     _dsr_sid = t;
     _dsr_at = a;
     _dsr_fno = _ssc_cnm(S, a, pe);
@@ -1137,6 +1138,38 @@ fn _ssc_tok(S, a0, e): i64 {
         _dsr_afi = mf;
         _dsr_fno = L64(_fnt_names + mf * 8);
     }
+    return 1;
+}
+# 1 = a type-argument list in the call [a, pe) is one its own parse refuses: more arguments than the generic declares,
+# or an empty one. This judge runs before that parse, so `return idv<TT,>(t);` said two errors for one, and `idv<TT,
+# TT>(t)` named the struct and not the list. The list's error alone is said. CHANGELOG [6.8.6]
+fn _ssc_badl(S, a, pe): i64 {
+    var i = a + 1;
+    while (i < pe) {
+        var t = TOKTYP(S, i);
+        if (t == 19 || t == 31) {
+            var n = TOKTYP(S, i + 1);
+            if (n == 31 || _targ_gt_n(n) > 0) { return 1; }
+        }
+        if (t == 19 && TOKTYP(S, i - 1) == 2) { if (_ssc_overl(S, a, i - 1) == 1) { return 1; } }
+        i = i + 1;
+    }
+    return 0;
+}
+# ... the generic struct, fn or method named at token k of the chain from a, its `<` at k + 1, is given too many.
+fn _ssc_overl(S, a, k): i64 {
+    var fi = 0 - 1;
+    if (TOKTYP(S, k - 1) == 41) {
+        var rt = _hl_pchain(S, a, k - 1);
+        if (rt > 0 && rt < 2048) { fi = _meth_fn_at(S, rt, TOKVAL(S, k), k); }
+    } else {
+        if (_ta_over(S, k) == 1) { return 1; }
+        fi = FINDFN(S, TOKVAL(S, k));
+    }
+    if (fi < 0) { return 0; }
+    if (GFTP(S, fi) == 0) { return 0; }
+    if (_ta_list_n(S, k + 1) <= _tp_np(GFTP(S, fi))) { return 0; }
+    if (_ta_x3(S, 2, fi) == 1) { return 0; }   # refused where it is declared
     return 1;
 }
 # The callee the call [a, pe) names in that refusal: a free call's fn, a known `&f`'s f, else the chain's last name (a

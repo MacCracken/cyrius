@@ -2764,7 +2764,9 @@ returned as \*Q - 'mkp' returns the struct 'Q'*: the result is a temporary, so n
 pointer, silently; a struct VALUE there is § *`*p` into a `*S` slot*'s), a generic call's or generic method's result
 alike (6.8.0: `return idv(GQ);`, `return o.gv(GQ);`, and in every slot here and D106's the struct a field of one or a
 `*` of a `: *U` one gives, `y = gbox(GQ).v;`, `take(*o.gm(p))`; through 6.7.24 each used the first word, and `var l: Q =
-*o.gm(p);` faulted) — the left operand of an operator that does not
+*o.gm(p);` faulted; its type argument written out is read as the call reads it, a type parameter or a generic struct
+too (6.8.6; the user's decision D3, 2026-12-28): `return idv<T>(x);` in `fn g<T>(x: T): i64` at a `Q`, `y =
+idv<Bx<Q>>(b).v;`; through 6.8.5 each used the first word) — the left operand of an operator that does not
 dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as `+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a
 `match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the first word. A whole
 OVERLOADED-OPERATOR result over 8 bytes is

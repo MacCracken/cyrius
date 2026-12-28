@@ -1,0 +1,82 @@
+# tests/tcyr/crossos/struct_behind_a_generic_call.tcyr - 6.8.6 (D3, the user's decision, 2026-12-28;
+# issues/archived/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md)
+#
+# A struct over 8 bytes is refused where a call with a type argument would give its first word to an integer (the
+# refusals: tests/gates/frontend/struct_result_type_refused.sh SWT). These are the values beside it. The first group
+# was refused through 6.8.5 and the second read the bytes of an address: the type argument is itself a generic struct.
+# CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/assert.cyr"
+
+struct P1 { a: i64; }
+struct P2 { a: i64; b: i64; }
+struct P3 { a: i64; b: i64; c: i64; }
+struct P5 { a: i64; b: i64; c: i64; d: i64; e: i64; }
+struct Bx<T> { v: T; n: i64; }
+fn idv<U>(x: U): U { return x; }
+fn two<A, B>(a: A, b: B): B { return b; }
+fn bx<U>(x: U): Bx<U> { var r: Bx<U>; r.v = x; r.n = 5; return r; }
+
+fn h2(b: P2): P2 { return idv<Bx<P2>>(bx<P2>(b)).v; }
+fn h3(b: P3): P3 { return idv<Bx<P3>>(bx<P3>(b)).v; }
+fn h5(b: P5): P5 { return idv<Bx<P5>>(bx<P5>(b)).v; }
+fn hg<T>(b: T): T { return idv<Bx<T>>(bx<T>(b)).v; }
+fn field_of_a_call(): i64 {
+    test_group("return idv<Bx<S>>(..).v from a fn that returns S");
+    var p2 = P2 { 7, 8 };
+    var p3 = P3 { 1, 2, 3 };
+    var p5 = P5 { 1, 2, 3, 4, 5 };
+    var r2: P2 = h2(p2);
+    assert_eq(r2.a * 10 + r2.b, 78, "16 bytes");
+    var r3: P3 = h3(p3);
+    assert_eq(r3.a * 100 + r3.b * 10 + r3.c, 123, "24 bytes");
+    var r5: P5 = h5(p5);
+    assert_eq(r5.a * 1000 + r5.b * 100 + r5.d * 10 + r5.e, 1245, "40 bytes");
+    var g2: P2 = hg(p2);
+    var g5: P5 = hg(p5);
+    assert_eq(g2.b * 10 + g5.e, 85, "from a generic that returns T");
+    assert_eq(hg(6), 6, "... at an i64");
+    return 0;
+}
+
+fn sh(x): i64 { return 1; }
+fn sh_str(x: Str): i64 { return x.len(); }
+fn str_field(): i64 {
+    test_group("a Str field of idv<Bx<Str>>(h)");
+    var h: Bx<Str>;
+    h.v = str_from("abcd");
+    h.n = 1;
+    assert_eq(strlen(idv<Bx<Str>>(h).v), 4, "strlen takes its text");
+    assert_eq(sh(idv<Bx<Str>>(h).v), 4, "an overload takes its _str sibling");
+    assert_eq(strlen(idv(h).v), 4, "... as with the type inferred");
+    return 0;
+}
+
+fn word<T>(x: T): i64 { return idv<T>(x); }
+fn other<T>(x: T): i64 { return two<T, i64>(x, 3); }
+fn fld<T>(x: T): i64 { return idv<T>(x).b; }
+fn same<T>(x: T): T { return idv<T>(x); }
+fn kept(): i64 {
+    test_group("what keeps its value");
+    var p1 = P1 { 9 };
+    var p2 = P2 { 7, 8 };
+    var c: i8 = 0 - 3;
+    assert_eq(word(41), 41, "an i64");
+    assert_eq(word<i8>(c), 0 - 3, "an i8");
+    assert_eq(word(p1), 9, "a struct of 8 bytes");
+    assert_eq(other(p2), 3, "the other type argument");
+    assert_eq(fld(p2), 8, "a field of the call");
+    assert_eq(idv<Bx<P2>>(bx<P2>(p2)).n, 5, "... an integer field");
+    var r: P2 = same(p2);
+    assert_eq(r.a * 10 + r.b, 78, "a T returned");
+    return 0;
+}
+
+alloc_init();
+field_of_a_call();
+str_field();
+kept();
+var r = assert_summary();
