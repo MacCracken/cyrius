@@ -473,15 +473,15 @@ if [ "$REFRESH_ONLY" -eq 1 ] && ! _seed_starts bootstrap/asm; then
     err "--refresh-only builds this checkout with bootstrap/asm and build/cycc, which are x86_64 Linux programs, and this machine (${ARCH}-${OS_SUFFIX}) cannot start them. Install a release instead: sh scripts/install.sh"
 fi
 
-# 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. A Linux CLI is built with CYRIUS_DCE=1,
-# which takes out the stdlib fns it never reaches: x86_64 since 6.7.20, aarch64 and riscv64 since 6.8.4. Every other bin
-# is built without it. A source install on macOS does not set it either, though the flag takes code out there; the macOS
-# and Windows archives are built with it. Both builders below (`_rebuild_stale` for --refresh-only, `_build_tool` for a
-# source install) go through it; release.yml, the scripts/build-*-tarball.sh, `cyrius pulsar`, cyriusly's setup and the
-# check driver build the CLI the same way.
+# 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. The CLI is built with CYRIUS_DCE=1, which
+# takes out the stdlib fns it never reaches: on x86_64 Linux since 6.7.20, aarch64 and riscv64 since 6.8.4, on every system
+# since 6.8.6. Every other bin is built without it. Both builders below (`_rebuild_stale` for --refresh-only,
+# `_build_tool` for a source install) go through it; release.yml, the scripts/build-*-tarball.sh, `cyrius pulsar`,
+# cyriusly's setup and the check driver build the CLI the same way. scripts/verify-store.sh looks for the flag's line in a
+# tag's own install.sh.
 # Gate: tests/gates/toolchain/cli_ships_dce.sh. CHANGELOG [6.7.20], [6.8.4], [6.8.6]
 _tool_cc() {
-    if [ "$1" = cyrius ] && [ "$OS_SUFFIX" = linux ]; then
+    if [ "$1" = cyrius ]; then
         CYRIUS_DCE=1 ./build/cycc
     else
         ./build/cycc

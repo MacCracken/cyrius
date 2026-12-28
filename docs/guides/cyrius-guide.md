@@ -8096,8 +8096,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
 >
 > ⚠ **The `cyrius` CLI ships DCE-compacted on every system** (x86_64 Linux since 6.7.20; aarch64 Linux,
-> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS and Windows since 6.8.6). The release archives, and on Linux
-> `scripts/install.sh` (a source install and `--refresh-only`), `cyrius pulsar` and `cyriusly setup` too, build
+> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS and Windows since 6.8.6). The release archives,
+> `scripts/install.sh` (a source install and `--refresh-only`), `cyrius pulsar` and `cyriusly setup` build
 > `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the about 380 stdlib fns that the CLI never reaches: 64 KB of code on
 > x86_64 (95 KB on Windows), 80 KB on aarch64, 136 KB on riscv64. Every other tool is built without it. Pinned by
 > `tests/gates/toolchain/cli_ships_dce.sh`.

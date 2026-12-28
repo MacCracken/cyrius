@@ -3364,7 +3364,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/declarations_read_by_every_tool.sh"
 # all nine executables it runs come from its private run dir, planted build/ stubs and a
 # ~/.cyrius/bin copy are ignored, and a tool that does not compile is a FAIL naming it.
 _chk_gate "$ROOT/tests/gates/toolchain/check_driver_builds_its_tools.sh"
-# 6.7.20 (cbt-ship-cli-dce) — the Linux CLIs and arm64 macOS's (x86_64 Linux alone until 6.8.4) ship DCE-compacted from
+# 6.7.20 (cbt-ship-cli-dce) — the CLI ships DCE-compacted on every system (since 6.8.6; x86_64 Linux alone until 6.8.4) from
 # every builder (install.sh `_tool_cc`, release.yml, the scripts/build-*-tarball.sh, both cyriusly setups, the check
 # driver; pulsar is cbt_self_builds_scrub_env P3), and every verb runs in the compacted bytes as in the plain ones.
 _chk_gate "$ROOT/tests/gates/toolchain/cli_ships_dce.sh"
