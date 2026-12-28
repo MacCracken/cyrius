@@ -1264,6 +1264,10 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_block_var_scope.sh"
 # Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.
 _chk_gate "$ROOT/tests/gates/frontend/one_declaration_per_scope.sh"
 
+# 6.8.6 (the user's D2): what a `switch`'s labels say. A value written twice ran its last body from the jump table (x86_64
+# and PE) and its first everywhere else: the first, on every target.
+_chk_gate "$ROOT/tests/gates/frontend/switch_labels.sh"
+
 # 6.8.4 (the user's D6): a parameter list names each parameter once - a fn's, a method's, a closure's, a trait member's.
 # `fn f(y, y)` compiled and the last one was read. Said once per name, for a generic's instances and an inherited
 # default too. Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.

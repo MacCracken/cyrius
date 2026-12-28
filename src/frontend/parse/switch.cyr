@@ -466,7 +466,9 @@ fn PARSE_SWITCH(S): i64 {
                     var toff = (val - case_min) * 4 + table_cp;
                     var ta = _codebuf_base + toff;
                     var trel = body_cp - table_cp;
-                    S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF));
+                    # The first body of a value written twice, as the compares and every target without a table have it: the
+                    # last took the entry on x86_64 and PE, with four labels or more. CHANGELOG [6.8.6]
+                    if (load32(ta) == 0) { S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF)); }
                 }
                 elif (_had_error == 0) { ERR_MSG(S, "a case the switch's own scan did not see", 40); }
                 # Parse case body
