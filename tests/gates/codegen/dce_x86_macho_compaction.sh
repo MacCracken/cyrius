@@ -211,13 +211,13 @@ fi
 
 # src/common/ir.cyr with one level of its indent gone, so the tool has work on most lines
 sed 's/^    \([a-z]\)/  \1/' src/common/ir.cyr > "$T/in.cyr"
-if image cyrfmt "$T/f1" programs/cyrfmt.cyr CYRIUS_DCE=1; then
+if image cyrfmt "$T/f0" programs/cyrfmt.cyr && image cyrfmt "$T/f1" programs/cyrfmt.cyr CYRIUS_DCE=1; then
     "$CC" < programs/cyrfmt.cyr > "$T/fmt" 2> "$T/e" && chmod +x "$T/fmt" || bad "cyrfmt: it does not compile for x86_64 Linux: $(grep -m1 '^error' "$T/e")"
     "$T/fmt" "$T/in.cyr" > "$T/o_elf" 2>&1 || true
     rc=0; run "$T/f1" "$T/in.cyr" > "$T/o_mac" 2>&1 || rc=$?
-    if [ "$rc" = 0 ] && [ "$(size "$T/f1")" -lt 50000 ] && [ "$(size "$T/o_elf")" -gt 90000 ] && cmp -s "$T/o_elf" "$T/o_mac"; then
-        ok "cyrfmt: $(size "$T/f1") bytes, and it formats src/common/ir.cyr as the ELF does"
-    else bad "cyrfmt: $(size "$T/f1") bytes (under 50,000), exit $rc, and it wrote $(size "$T/o_mac") bytes where the ELF writes $(size "$T/o_elf")"; fi
+    if [ "$rc" = 0 ] && [ $(($(size "$T/f1") * 2)) -lt "$(size "$T/f0")" ] && [ "$(size "$T/o_elf")" -gt $(($(size "$T/in.cyr") / 2)) ] && cmp -s "$T/o_elf" "$T/o_mac"; then
+        ok "cyrfmt: $(size "$T/f0") -> $(size "$T/f1") bytes, and it formats src/common/ir.cyr as the ELF does"
+    else bad "cyrfmt: $(size "$T/f0") bytes plain and $(size "$T/f1") with the flag (under half is wanted), exit $rc, and for $(size "$T/in.cyr") bytes it wrote $(size "$T/o_mac") where the ELF writes $(size "$T/o_elf")"; fi
 fi
 if image itself "$T/c0" src/main_x86_macho.cyr && image itself "$T/c1" src/main_x86_macho.cyr CYRIUS_DCE=1; then
     rc=0; CYRIUS_DCE=1 run "$T/c1" < src/main_x86_macho.cyr > "$T/c2" 2> "$T/e" || rc=$?
