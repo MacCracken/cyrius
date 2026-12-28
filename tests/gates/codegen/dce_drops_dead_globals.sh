@@ -37,6 +37,9 @@
 #   G7  the image's caps count only the globals it keeps: two 1.5 GB arrays only a dead fn uses are refused
 #       unset ("globals too large"), and with the flag build and run (exit 7) on x86 ELF, --pie, PE (wine),
 #       aarch64 ELF (qemu-aarch64) and riscv64 ELF (qemu-riscv64).
+#   G8  (6.8.6) a global that only something outside the program reads, a boot loader's request and a version stamp, in a
+#       `kernel;` image: in the file unset, gone with the flag, and in it again when top-level code names it once, as the
+#       guide says. x86 ELF32, ELF64 and --pie, aarch64, riscv64; read from the file, nothing runs.
 # A runner that is absent (qemu-aarch64, qemu-riscv64, wine, qemu-system-x86_64) is a SKIP named on the last line, never a pass.
 #
 # MUTATION PROOF (6.7.21, each a scratch copy of src/ rebuilt with the one change, run through this gate with CYCC=
@@ -412,6 +415,32 @@ cap "G7 --pie" "$CC" native CYRIUS_PIE=1
 cap "G7 PE" "$CC" wine CYRIUS_TARGET_WIN=1
 [ -n "$A64" ] && cap "G7 aarch64 ELF" "$A64" qemu CYRIUS_X=0
 [ -n "$RV" ] && cap "G7 riscv64 ELF" "$RV" rv64 CYRIUS_X=0
+
+# ── G8: what only something outside the program reads ───────────────────────────────────────────────────────────
+# The first word of the request is the text BOOT_REQ.
+printf 'kernel;\nvar req: i64[4] = {0x5145525F544F4F42, 1, 2, 3};\nvar stamp = "KERN-STAMP 1.2.3";\nvar seen = 0;\nseen = 1;\n' > "$D/out.cyr"
+{ cat "$D/out.cyr"; printf 'seen = load64(&req);\nseen = load64(&stamp);\n'; } > "$D/named.cyr"
+holds() { # holds <file>: which of the two the image has
+    _h=""
+    LC_ALL=C grep -a -q 'BOOT_REQ' "$1" && _h="req "
+    LC_ALL=C grep -a -q 'KERN-STAMP' "$1" && _h="${_h}stamp"
+    echo "${_h:-none}"
+}
+# outside <label> <compiler> <env..>
+outside() {
+    _l="G8 $1"; BCC=$2; shift 2
+    if ! build "$D/g0" "$D/out.cyr" "$@" || ! build "$D/g1" "$D/out.cyr" CYRIUS_DCE=1 "$@" || ! build "$D/g2" "$D/named.cyr" CYRIUS_DCE=1 "$@"; then bad "$_l: an image did not build (rc $brc)"
+    elif [ "$(holds "$D/g0")" != "req stamp" ]; then bad "$_l: unset, the image holds $(holds "$D/g0"), want both"
+    elif [ "$(holds "$D/g1")" != none ]; then bad "$_l: with the flag the image holds $(holds "$D/g1"), and no code names it"
+    elif [ "$(holds "$D/g2")" != "req stamp" ]; then bad "$_l: named once in top-level code, the image holds $(holds "$D/g2"), want both"
+    else ok "$_l: the request and the stamp go with the flag, and stay when top-level code names them"; fi
+    BCC=$CC
+}
+outside "x86 kernel;" "$CC" CYRIUS_X=0
+outside "x86 ELF64 kernel;" "$CC" CYRIUS_ELF64_KERNEL=1
+outside "x86 --pie kernel;" "$CC" CYRIUS_PIE=1
+[ -n "$A64" ] && outside "aarch64 kernel;" "$A64" CYRIUS_X=0
+[ -n "$RV" ] && outside "riscv64 kernel;" "$RV" CYRIUS_X=0
 
 [ -n "$SKIP" ] && echo "  SKIP:$SKIP"
 if [ "$FAIL" -ne 0 ]; then exit 1; fi

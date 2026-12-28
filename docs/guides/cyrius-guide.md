@@ -9620,7 +9620,10 @@ so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` 
 **A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
 takes no place in the image: no memory, and no file bytes for one with a value (`var t: i64[512] =
-{..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. A dead fn the pass keeps (one
+{..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. ⚠ That includes a global which only something
+outside the program reads: the request that a boot loader finds by its magic words, a version stamp for `strings`. A
+default build leaves it out without a message (6.8.6). To keep it, name it once in top-level code
+(`seen = load64(&req);`, with a `var seen = 0;`), or build with `dce = false`. A dead fn the pass keeps (one
 it cannot size, or one holding a live generic instance) keeps the globals it names. Top-level code is
 always live, and so is the global the exit-value load every program ends with names: the one the top
 level's code stores into last — a declaration whose initializer runs as code, or a top-level assignment
