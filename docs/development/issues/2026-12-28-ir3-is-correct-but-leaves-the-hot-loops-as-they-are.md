@@ -1,7 +1,7 @@
 # `CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade
 
 **Status:** 🟡 **OPEN** — measured on 6.8.5, 2026-12-28: no wrong result found, and four of four hot loops come out unchanged.
-**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*, in v6.8.x after 6.8.6, with the stdlib review's S3 and before the stage-1 rung (the user, 2026-12-28) — never 7.x.
+**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*, a release of its own in v6.8.x after 6.8.6, beside the stdlib review's S3 and before the stage-1 rung (the user, 2026-12-28) — never 7.x.
 **Asked by:** the user, 2026-12-28: "re-review IR and make improvements and attempt release grade performance".
 **Discovered:** 2026-12-28 during vidya's comparison of Blood, Rust, Cyrius and C
 **Severity:** Medium: the four programs take 2.6 to 10 times as long as `gcc -O2`'s; nothing is wrong or refused
@@ -11,7 +11,7 @@
 
 The optimizer finds little to do, because what is slow is not something it can express. Its passes delete or patch bytes that are
 already emitted (LASE, constant fold, DCE, dead stores). They cannot choose a shorter instruction for a division, keep an operand in
-its register, or move work out of a loop. Those three are where the time goes, and two of them need no IR.
+its register, or move work out of a loop. The first of them is most of the Collatz loop's time, and the first two need no IR.
 
 The request: review what the IR is for, fix the cheap losses first, then decide what form of IR the loop work needs.
 
@@ -54,7 +54,7 @@ runs of one binary too. vidya's test suite passes 229 of 229, and the cycc built
 ## Reproduction
 
 [`repros/2026-12-28-ir3-leaves-hot-loops/`](repros/2026-12-28-ir3-leaves-hot-loops/) holds the four programs in Cyrius and C, two
-of them again with the loop rewritten by hand, and `measure.sh`, which prints the first table without the Rust column:
+of them again with the loop rewritten by hand, and `measure.sh`, which prints the table of instructions without the Rust column:
 
 ```sh
 cd <a project with alloc, fmt, string and syscalls in lib/> && sh <this directory>/repros/2026-12-28-ir3-leaves-hot-loops/measure.sh
@@ -70,9 +70,9 @@ mov %r15,%rax ; mov $0x2,%ecx ; cqto ; idiv %rcx ; mov %rdx,%rax ; test %rax,%ra
 ```
 
 Written by hand as `(x & 1) == 0` and `(x + (x >> 63)) >>> 1`, which is right for negative x too (`collatz_shift.cyr`), the program
-takes **164.9 ms instead of 463.5 ms (−64 %)**, for 5 % fewer instructions: an `idiv` is one slow instruction. `*` has this already: `_TRY_MUL_BY_POW2`
-(`src/frontend/parse/expr/intrin.cyr`). The `/` and `%` arms of `src/frontend/parse/expr/term.cyr`, and `/=` and `%=` in
-`src/frontend/parse/assign.cyr`, go straight to `ECQO; EIDIV`.
+takes **164.9 ms instead of 463.5 ms (−64 %)**, for 5 % fewer instructions: an `idiv` is one slow instruction. `*` has this
+already: `_TRY_MUL_BY_POW2` (`src/frontend/parse/expr/intrin.cyr`). The `/` and `%` arms of `src/frontend/parse/expr/term.cyr`,
+and `/=` and `%=` in `src/frontend/parse/assign.cyr`, go straight to `ECQO; EIDIV`.
 
 **2. Operands that are already in registers go through the stack.** `s[j] = 0; j += i;` with s, i and j in rbx, r12 and r13:
 
