@@ -1,0 +1,595 @@
+# fae_ref.cyr — a second opinion on a FAE file, for the gates. x86_64 Linux.
+#
+# Written from the format's text (docs/fae-format.md) and not from cycc's writer (src/backend/fae/), with another
+# SHA-256 (lib/sigil.cyr's). `load` is the kernel's rules, in the order agnos's reference script has them, so both name
+# the same rule for the same file. It is the only place these rules are written down a second time: change it with the
+# format.
+#
+#   fae_ref load FILE            the image it loads to, one line, or `refused (<rule>)` and exit 1
+#   fae_ref full FILE            load, and what a file cyrius writes keeps besides: the padding is zero, no signature,
+#                                DUST has its hash and its own rules, nothing follows it
+#   fae_ref dust FILE            the entries, a line each: start size frame saved file name
+#   fae_ref elf FILE OUT         the loaded image as an ELF, for the host's loader to map
+#   fae_ref walk FILE ELF        runs that ELF to its first fault and lists the calls, innermost first, by the DUST of
+#                                FILE
+#   fae_ref walk FILE ELF FN first|last|jump   the same, stopped at FN's first byte, at its last (its ret) or at the
+#                                jump of its tail call: no frame stands there
+#   fae_ref sample OUT           a small file of fixed bytes: altered.txt is written for it
+#   fae_ref alter FILE LIST      each line of LIST is `<verdict> = <length or -> <offset>:<hex bytes> ..`: FILE cut to
+#                                that length, with those bytes (`!` for the length: and the code's and the data's hash
+#                                made right again). Says each line whose verdict is another one, then `<n> altered, <m>
+#                                differ`. The verdicts in altered.txt are those of agnos's reference script, not of
+#                                this program
+#   fae_ref syms FILE SYMS       by the CYRIUS_SYMS of the same compile: each fn has an entry that starts at its
+#                                address, every byte of the code but a losing body's has one, and there is no fn more
+# CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/args.cyr"
+include "lib/io.cyr"
+include "lib/fmt.cyr"
+include "lib/sigil.cyr"
+
+#ifdef CYRIUS_ARCH_X86
+const PAGE = 4096;
+const BASE = 0x400000;
+
+var f = 0;          # the file's bytes, and room behind them
+var fl = 0;         # how many
+var l_entry = 0;    # what `load` found
+var l_code = 0;
+var l_data = 0;
+var l_dsize = 0;
+var l_zero = 0;
+var l_addr = 0;
+var l_dust = 0;
+var l_dsz = 0;
+
+fn say(s): i64 { return sys_write(1, s, strlen(s)); }
+fn num(v): i64 {
+    var b[32];
+    return sys_write(1, &b, fmt_int_buf(v, &b));
+}
+fn up(v): i64 { return (v + PAGE - 1) & (~(PAGE - 1)); }
+fn w(at): i64 { return load32(f + at); }
+fn zeros(at, end): i64 {
+    while (at < end) {
+        if (load8(f + at) != 0) { return 0; }
+        at = at + 1;
+    }
+    return 1;
+}
+fn hash_is(at, n, h): i64 {
+    var d[32];
+    sha256(f + at, n, &d);
+    return memeq(&d, f + h, 32);
+}
+# A name ends in a zero, and only zeros follow it.
+fn text_ok(at, n): i64 {
+    var i = 0;
+    while (i < n && load8(f + at + i) != 0) { i = i + 1; }
+    if (i == n) { return 0; }
+    return zeros(at + i, at + n);
+}
+
+# 0, or the rule that refused the file.
+fn load_fae(): cstring {
+    if (fl < PAGE) { return "short"; }
+    if (w(0) != 0x00454146 || w(4) != 1 || w(8) != 512) { return "format"; }
+    if (w(12) != 1 || w(16) != 1) { return "machine"; }
+    if (w(20) != 0 || zeros(48, 64) == 0 || zeros(208, 512) == 0) { return "reserved"; }
+    if (text_ok(160, 32) == 0 || text_ok(192, 16) == 0) { return "text"; }
+    if ((w(44) == 0) != (zeros(128, 160) == 1)) { return "dust"; }
+    l_entry = w(24);
+    l_code = w(28);
+    l_dsize = w(32);
+    l_zero = w(36);
+    l_addr = w(40);
+    l_dsz = w(44);
+    if (l_entry >= l_code) { return "entry"; }
+    if (l_addr % 0x200000 != 0 || l_addr < BASE + l_code) { return "address"; }
+    if (l_addr + l_dsize + l_zero > 0x10000000) { return "address"; }
+    l_data = up(PAGE + l_code);
+    if (l_data + l_dsize > fl) { return "short"; }
+    if (l_data + l_dsize > 0x1000000 || l_dsize + l_zero > 0x2000000) { return "large"; }
+    if (hash_is(PAGE, l_code, 64) == 0) { return "code hash"; }
+    if (hash_is(l_data, l_dsize, 96) == 0) { return "data hash"; }
+    return 0;
+}
+
+# ---- DUST ----
+var d = 0;          # the block
+var dn = 0;         # entries
+var dfiles = 0;     # how many paths
+var dnames = 0;     # where the names start
+var dnn = 0;        # their bytes
+fn ent(i): i64 { return d + 64 + i * 24; }
+fn name_at(o): cstring { return dnames + o; }
+fn file_of(e): cstring { return name_at(load32(d + 64 + dn * 24 + load16(e + 16) * 4)); }
+# 1 when the bytes [p, end) are UTF-8: each character is decoded, and has no shorter form, is no half of a UTF-16 pair
+# and does not lie past U+10FFFF.
+fn utf8(p, end): i64 {
+    while (p < end) {
+        var v = load8(p);
+        var more = 0;
+        var least = 0;
+        if (v >= 0xF0) { more = 3; v = v - 0xF0; least = 0x10000; }
+        elif (v >= 0xE0) { more = 2; v = v - 0xE0; least = 0x800; }
+        elif (v >= 0xC0) { more = 1; v = v - 0xC0; least = 0x80; }
+        elif (v >= 0x80) { return 0; }
+        p = p + 1;
+        while (more > 0) {
+            if ((load8(p) >> 6) != 2) { return 0; }
+            v = v * 64 + load8(p) % 64;
+            p = p + 1;
+            more = more - 1;
+        }
+        if (v < least || v > 0x10FFFF || (v >> 11) == 27) { return 0; }
+    }
+    return 1;
+}
+# 0, or the rule a DUST block breaks.
+fn dust_rule(at, n): cstring {
+    d = at;
+    if (n < 64) { return "dust: short"; }
+    if (load32(d) != 0x54535544 || load32(d + 4) != 1) { return "dust: format"; }
+    dn = load32(d + 8);
+    dfiles = load32(d + 12);
+    var lines = load32(d + 16);
+    dnn = load32(d + 20);
+    if (zeros(d - f + 24, d - f + 64) == 0) { return "dust: reserved"; }
+    if (64 + dn * 24 + dfiles * 4 + lines + dnn != n) { return "dust: size"; }
+    dnames = d + 64 + dn * 24 + dfiles * 4 + lines;
+    if (dnn > 0) { if (load8(dnames + dnn - 1) != 0) { return "dust: names"; } }
+    if (utf8(dnames, dnames + dnn) == 0) { return "dust: a name that is not UTF-8"; }
+    var i = 0;
+    while (i < dfiles) {
+        var o = load32(d + 64 + dn * 24 + i * 4);
+        if (o >= dnn) { return "dust: a path past the names"; }
+        var c = load8(name_at(o));
+        if (c == 47 || c == 92 || load8(name_at(o) + 1) == 58) { return "dust: an absolute path"; }
+        i = i + 1;
+    }
+    i = 0;
+    var last = 0;
+    while (i < dn) {
+        var e = ent(i);
+        var s = load32(e);
+        var z = load32(e + 4);
+        if (s < last || z == 0) { return "dust: order"; }
+        last = s + z;
+        if (last > l_code) { return "dust: past the code"; }
+        if (load32(e + 8) >= dnn) { return "dust: a name past the names"; }
+        if (load32(e + 12) != 0xFFFFFFFF && load32(e + 12) >= lines) { return "dust: lines"; }
+        if (load16(e + 16) >= dfiles) { return "dust: file"; }
+        if (load8(e + 18) > 2) { return "dust: frame"; }
+        if (load32(e + 20) != 0) { return "dust: reserved"; }
+        i = i + 1;
+    }
+    return 0;
+}
+# The entry that holds code offset pc, or 0: the last one that starts at or before it.
+fn look(pc): i64 {
+    var lo = 0;
+    var hi = dn;
+    while (lo < hi) {
+        var mid = (lo + hi) / 2;
+        if (load32(ent(mid)) <= pc) { lo = mid + 1; } else { hi = mid; }
+    }
+    if (lo == 0) { return 0; }
+    var e = ent(lo - 1);
+    if (pc - load32(e) >= load32(e + 4)) { return 0; }
+    return e;
+}
+
+fn full(): cstring {
+    var why = load_fae();
+    if (why != 0) { return why; }
+    if (zeros(512, PAGE) == 0) { return "a signature"; }
+    if (zeros(PAGE + l_code, l_data) == 0) { return "padding after the code"; }
+    var end = l_data + l_dsize;
+    if (l_dsz == 0) {
+        if (fl != end) { return "bytes after the data"; }
+        return 0;
+    }
+    l_dust = up(end);
+    if (l_dust + l_dsz != fl) { return "the file does not end with its DUST"; }
+    if (zeros(end, l_dust) == 0) { return "padding after the data"; }
+    if (hash_is(l_dust, l_dsz, 128) == 0) { return "dust hash"; }
+    return dust_rule(f + l_dust, l_dsz);
+}
+
+fn verdict(why: cstring): i64 {
+    if (why != 0) {
+        say("refused (");
+        say(why);
+        say(")\n");
+        return 1;
+    }
+    say("ok entry ");
+    num(l_entry);
+    say(" code ");
+    num(l_code);
+    say(" at ");
+    num(l_addr);
+    say(" data ");
+    num(l_dsize);
+    say(" zero ");
+    num(l_zero);
+    say("\n");
+    return 0;
+}
+
+fn list_dust(): i64 {
+    var i = 0;
+    while (i < dn) {
+        var e = ent(i);
+        num(load32(e));
+        say(" ");
+        num(load32(e + 4));
+        say(" ");
+        num(load8(e + 18));
+        say(" ");
+        num(load8(e + 19));
+        say(" ");
+        say(file_of(e));
+        say(" ");
+        say(name_at(load32(e + 8)));
+        say("\n");
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The image `load` gives, as an ELF with two segments. Its bytes come from the loaded image, never from how the file
+# lies.
+fn as_elf(out): i64 {
+    var o = alloc(l_data + l_dsize);
+    memset(o, 0, PAGE);
+    store64(o, 0x00010102464C457F);
+    store64(o + 16, 0x00000001003E0002);
+    store64(o + 24, BASE + l_entry);
+    store64(o + 32, 64);
+    store64(o + 48, 0x0038004000000000);
+    store64(o + 56, 2);
+    var i = 0;
+    while (i < 2) {
+        var p = o + 64 + i * 56;
+        var at = PAGE;
+        var va = BASE;
+        var n = l_code;
+        var m = l_code;
+        var fg = 5;
+        if (i == 1) { at = l_data; va = l_addr; n = l_dsize; m = l_dsize + l_zero; fg = 6; }
+        store64(p, 1 | (fg << 32));
+        store64(p + 8, at);
+        store64(p + 16, va);
+        store64(p + 24, va);
+        store64(p + 32, n);
+        store64(p + 40, m);
+        store64(p + 48, PAGE);
+        i = i + 1;
+    }
+    memcpy(o + PAGE, f + PAGE, l_code);
+    memset(o + PAGE + l_code, 0, l_data - PAGE - l_code);
+    memcpy(o + l_data, f + l_data, l_dsize);
+    if (file_write_all(out, o, l_data + l_dsize) != l_data + l_dsize) { return 1; }
+    return sys_chmod(out, 0x1ED);
+}
+
+# ---- the walk ----
+fn peek(pid, at): i64 {
+    var v = 0;
+    var lv[16];
+    var rv[16];
+    store64(&lv, &v);
+    store64(&lv + 8, 8);
+    store64(&rv, at);
+    store64(&rv + 8, 8);
+    syscall(310, pid, &lv, 1, &rv, 1, 0);          # process_vm_readv
+    return v;
+}
+fn line_of(pc): i64 {
+    var e = look(pc);
+    if (e == 0) { say("? not in the program\n"); return 0; }
+    say(name_at(load32(e + 8)));
+    say(" ");
+    say(file_of(e));
+    say("\n");
+    return e;
+}
+# The calls that led to `pc`. One rule: the caller's frame at [frame], the return address at [frame + 8]. Only the fault
+# itself can lie where the frame is not set up yet, or taken down already: that shows in the bytes.
+fn walk(pid, pc, fr, sp): i64 {
+    var e = look(pc - BASE);
+    var ret = 0;
+    if (e == 0) {
+        line_of(pc - BASE);
+        ret = peek(pid, sp);                       # a call to nowhere: its caller is still on the stack
+        if (look(ret - 1 - BASE) == 0) { return 0; }
+    } else {
+        line_of(pc - BASE);
+        if (load8(e + 18) == 1) { return 0; }
+        if (load8(e + 18) == 2) { say("(no frame)\n"); return 0; }
+        var c = f + PAGE + pc - BASE;
+        var into = pc - BASE - load32(e);
+        var std = 0;
+        if (load32(f + PAGE + load32(e)) == 0xE5894855) { std = 1; }
+        if (std == 1 && into == 0) { ret = peek(pid, sp); }
+        elif (std == 1 && into == 1) { fr = peek(pid, sp); ret = peek(pid, sp + 8); }
+        elif (load8(c - 1) == 0xC9 && load8(c) == 0xC3) { ret = peek(pid, sp); }
+        elif (tail_jump(c) == 1) { ret = peek(pid, sp); }
+        else { ret = peek(pid, fr + 8); fr = peek(pid, fr); }
+    }
+    var n = 0;
+    while (n < 64) {
+        e = line_of(ret - 1 - BASE);
+        if (e == 0) { return 0; }
+        if (load8(e + 18) == 1) { return 0; }
+        if (load8(e + 18) == 2) { say("(no frame)\n"); return 0; }
+        ret = peek(pid, fr + 8);
+        fr = peek(pid, fr);
+        n = n + 1;
+    }
+    return 0;
+}
+# 1 at the jump of a tail call: `mov rsp, rbp; pop rbp` lies in front of it, and no other jump has that there.
+fn tail_jump(c): i64 {
+    if (load8(c) != 0xE9) { return 0; }
+    return load32(c - 4) == 0x5DEC8948;
+}
+# The address of fn `name`'s first byte, of its last, or of its tail call's jump.
+fn stop_at(name, where: cstring): i64 {
+    var at = 0;
+    var i = 0;
+    while (i < dn) {
+        var e = ent(i);
+        if (streq(name_at(load32(e + 8)), name) == 1) {
+            if (streq(where, "last") == 1) { at = BASE + load32(e) + load32(e + 4) - 1; }
+            elif (streq(where, "jump") == 1) {
+                var j = load32(e) + 4;
+                while (j < load32(e) + load32(e + 4)) {
+                    if (tail_jump(f + PAGE + j) == 1) { at = BASE + j; }
+                    j = j + 1;
+                }
+            }
+            elif (at == 0) { at = BASE + load32(e); }
+        }
+        i = i + 1;
+    }
+    return at;
+}
+# Every system call is answered 0 and none is made (PTRACE_SYSEMU), as in agnos_sctrace.cyr.
+fn walk_run(elf): i64 {
+    var av[16];
+    store64(&av, elf);
+    store64(&av + 8, 0);
+    var ev[8];
+    store64(&ev, 0);
+    var pid = syscall(57);
+    if (pid == 0) {
+        syscall(101, 0, 0, 0, 0);
+        syscall(59, elf, &av, &ev);
+        syscall(60, 127);
+    }
+    var st = 0;
+    var regs[216];
+    syscall(61, pid, &st, 0, 0);
+    syscall(101, 0x4200, pid, 0, 0x100001);        # EXITKILL, and a call's stop is 0x85
+    var stop = 0;
+    if (argc() > 5) { stop = stop_at(argv(4), argv(5)); }
+    if (stop != 0) {
+        var was = peek(pid, stop);
+        syscall(101, 4, pid, stop, (was & (~255)) | 0xCC);       # PTRACE_POKETEXT: int3
+    }
+    var n = 0;
+    while (n < 100000) {
+        syscall(101, 31, pid, 0, 0);
+        syscall(61, pid, &st, 0, 0);
+        if ((st & 0x7F) == 0) { say("ended\n"); return 1; }
+        syscall(101, 12, pid, 0, &regs);
+        var sig = (st >> 8) & 0xFF;
+        if (sig == 5 && stop != 0 && load64(&regs + 128) == stop + 1) {
+            say("stop\n");
+            walk(pid, stop, load64(&regs + 32), load64(&regs + 152));
+            syscall(62, pid, 9);
+            return 0;
+        }
+        if (sig != 0x85) {
+            say("signal ");
+            num(sig);
+            say("\n");
+            walk(pid, load64(&regs + 128), load64(&regs + 32), load64(&regs + 152));
+            syscall(62, pid, 9);
+            return 0;
+        }
+        if (load64(&regs + 120) == 0) { say("exit\n"); syscall(62, pid, 9); return 1; }
+        store64(&regs + 80, 0);
+        syscall(101, 13, pid, 0, &regs);
+        n = n + 1;
+    }
+    return 1;
+}
+
+# ---- altered files ----
+fn hexv(c): i64 {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    return 0 - 1;
+}
+fn num_at(l, ip): i64 {
+    var v = 0;
+    var i = load64(ip);
+    while (load8(l + i) >= 48 && load8(l + i) <= 57) { v = v * 10 + load8(l + i) - 48; i = i + 1; }
+    store64(ip, i);
+    return v;
+}
+# `ok`, or the rule: what a line of the list opens with.
+fn alter(list): i64 {
+    var ln = 0;
+    var l = file_read_whole(list, &ln);
+    if (l == 0) { return 2; }
+    var whole = alloc(fl + 8192);
+    memcpy(whole, f, fl + 8192);
+    var n0 = fl;
+    var i = 0;
+    var n = 0;
+    var bad = 0;
+    while (i < ln) {
+        var line = i;
+        while (load8(l + i) != 61) { i = i + 1; }
+        var vl = i - 1 - line;
+        i = i + 2;
+        memcpy(f, whole, n0 + 8192);
+        fl = n0;
+        var fix = 0;
+        if (load8(l + i) == 33) { fix = 1; i = i + 1; }
+        elif (load8(l + i) == 45) { i = i + 1; }
+        else { fl = num_at(l, &i); }
+        while (load8(l + i) == 32) {
+            i = i + 1;
+            var at = num_at(l, &i);
+            i = i + 1;
+            while (hexv(load8(l + i)) >= 0) {
+                store8(f + at, hexv(load8(l + i)) * 16 + hexv(load8(l + i + 1)));
+                at = at + 1;
+                i = i + 2;
+            }
+        }
+        if (fix == 1) {
+            sha256(f + PAGE, w(28), f + 64);
+            sha256(f + up(PAGE + w(28)), w(32), f + 96);
+        }
+        var got: cstring = load_fae();
+        if (got == 0) { got = "ok"; }
+        n = n + 1;
+        if (strlen(got) != vl || memeq(got, l + line, vl) == 0) {
+            bad = bad + 1;
+            sys_write(1, l + line, i - line);
+            say("  here: ");
+            say(got);
+            say("\n");
+        }
+        i = i + 1;
+    }
+    num(n);
+    say(" altered, ");
+    num(bad);
+    say(" differ\n");
+    return bad != 0;
+}
+fn sample(out): i64 {
+    var cs = 5000;
+    var ds = 300;
+    var at = up(PAGE + cs);
+    var dat = up(at + ds);
+    var ds2 = 64 + 24 + 4 + 12;
+    f = alloc(dat + ds2);
+    memset(f, 0, dat + ds2);
+    store32(f, 0x00454146);
+    store32(f + 4, 1);
+    store32(f + 8, 512);
+    store32(f + 12, 1);
+    store32(f + 16, 1);
+    store32(f + 24, 40);
+    store32(f + 28, cs);
+    store32(f + 32, ds);
+    store32(f + 36, 8000);
+    store32(f + 40, 0x600000);
+    store32(f + 44, ds2);
+    memcpy(f + 160, "sample", 6);
+    memcpy(f + 192, "1.2.3", 5);
+    var i = 0;
+    while (i < cs) { store8(f + PAGE + i, i * 7 + 3); i = i + 1; }
+    i = 0;
+    while (i < ds) { store8(f + at + i, i * 5 + 1); i = i + 1; }
+    store32(f + dat, 0x54535544);
+    store32(f + dat + 4, 1);
+    store32(f + dat + 8, 1);
+    store32(f + dat + 12, 1);
+    store32(f + dat + 20, 12);
+    store32(f + dat + 68, cs);
+    store32(f + dat + 76, 0xFFFFFFFF);
+    store32(f + dat + 88, 5);
+    memcpy(f + dat + 92, "main", 4);
+    memcpy(f + dat + 97, "a.cyr", 5);
+    sha256(f + PAGE, cs, f + 64);
+    sha256(f + at, ds, f + 96);
+    sha256(f + dat, ds2, f + 128);
+    return file_write_all(out, f, dat + ds2) != dat + ds2;
+}
+
+# ---- against CYRIUS_SYMS ----
+# A line is 16 hex digits, a space and the table's name.
+fn syms(path): i64 {
+    var n = 0;
+    var s = file_read_whole(path, &n);
+    if (s == 0) { return 2; }
+    var i = 0;
+    var fns = 0;
+    var bad = 0;
+    while (i < n) {
+        var va = 0;
+        var k = 0;
+        while (k < 16) { va = va * 16 + hexv(load8(s + i + k)); k = k + 1; }
+        var e = look(va - BASE);
+        if (e == 0) { bad = bad + 1; }
+        elif (load32(e) != va - BASE) { bad = bad + 1; }
+        fns = fns + 1;
+        while (load8(s + i) != 10) { i = i + 1; }
+        i = i + 1;
+    }
+    # The entries of one fn share a `name`; the top level is the one that is no fn. Each entry's first and last byte is
+    # found, as itself.
+    var names = 0;
+    var cov = 0;
+    var j = 0;
+    while (j < dn) {
+        var g = ent(j);
+        if (look(load32(g)) != g || look(load32(g) + load32(g + 4) - 1) != g) { bad = bad + 1; }
+        cov = cov + load32(g + 4);
+        var seen = 0;
+        var m = 0;
+        while (m < j) { if (load32(ent(m) + 8) == load32(g + 8)) { seen = 1; m = j; } m = m + 1; }
+        if (seen == 0) { names = names + 1; }
+        j = j + 1;
+    }
+    num(bad);
+    say(" bad, ");
+    num(names - 1 - fns);
+    say(" more, ");
+    num(l_code - cov);
+    say(" bytes without\n");
+    return 0;
+}
+
+fn fae_main(): i64 {
+    alloc_init();
+    args_init();
+    if (argc() < 3) { sys_write(2, "usage: fae_ref load|full|dust|elf|walk|alter FILE [..]\n", 55); return 2; }
+    if (streq(argv(1), "sample") == 1) { return sample(argv(2)); }
+    var n = 0;
+    var got = file_read_whole(argv(2), &n);
+    if (got == 0 && n != 0) { sys_write(2, "fae_ref: cannot read the file\n", 30); return 2; }
+    f = alloc(n + 8192);                          # a short file reads as zeros behind its end
+    memset(f, 0, n + 8192);
+    if (n > 0) { memcpy(f, got, n); }
+    fl = n;
+    if (streq(argv(1), "load") == 1) { return verdict(load_fae()); }
+    if (streq(argv(1), "alter") == 1) { return alter(argv(3)); }
+    var why = full();
+    if (why != 0) { return verdict(why); }
+    if (streq(argv(1), "full") == 1) { return verdict(0); }
+    if (streq(argv(1), "dust") == 1) { return list_dust(); }
+    if (streq(argv(1), "syms") == 1) { return syms(argv(3)); }
+    if (streq(argv(1), "elf") == 1) { return as_elf(argv(3)); }
+    if (streq(argv(1), "walk") == 1) { return walk_run(argv(3)); }
+    return 2;
+}
+#endif
+#ifndef CYRIUS_ARCH_X86
+fn fae_main(): i64 { return 2; }
+#endif
+var rc = fae_main();
+sys_exit(rc);

@@ -151,6 +151,7 @@ shared code is never re-forked into a driver.
 | `src/backend/riscv64/` | `emit`, `jump`, `fixup`, `syscalls` (the system call routing), `float` (the scalar floats) and `vector` (lane by lane: the RV64GC base has no vector instruction) |
 | `src/backend/macho/` | The Mach-O writers: `emit_x86`, `emit_arm64`, and `emit`, the byte writers they and the PE one share |
 | `src/backend/pe/` | The PE32+ writer (`emit`) |
+| `src/backend/fae/` | The writer of FAE, AGNOS's own program format (`emit`): [fae-format.md](../fae-format.md) |
 | `src/backend/cx/` | The bytecode emitter (`emit`) |
 | `src/backend/js/` | TS / TSX → JS (`emit`; `cycc --emit-js`) |
 | `src/backend/common/` | `tokens`, `env`, `target` (what each backend answers about itself) and `foreign_shims` (stand-ins for the PE and Mach-O emitters a backend does not have) in every fork; `runtime` in every native fork (the cx driver keeps its own fixup recording); `dce_words` (the dead-code pass of the backends whose instructions are all 4 bytes, aarch64 and riscv64); `syscall_rows` (the one x86_64 → Linux system call table, read by the aarch64 and riscv64 backends) |

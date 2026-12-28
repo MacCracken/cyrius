@@ -744,6 +744,8 @@ include "src/backend/macho/emit.cyr"
 include "src/backend/macho/emit_x86.cyr"
 include "src/backend/pe/emit.cyr"
 include "src/backend/x86/fixup.cyr"
+include "src/common/sha256.cyr"
+include "src/backend/fae/emit.cyr"
 
 # CYRIUS_PROF=1: the compiler's own phase times, on stderr when it ends. `_prof_lap(&<phase>)` gives the time since
 # the last lap to that phase. It ADDS, because a phase can run in two pieces (the fn bodies, then the top-level
@@ -1113,6 +1115,7 @@ if (_env_var_is_1("CYRIUS_TARGET_AGNOS") == 1) { _is_agnos_build = 1; }
 # in one line naming both knobs; the branches below and the `_TARGET_*` flags then see one format.
 # `_x86_formats_exclusive` (src/backend/x86/fixup.cyr). CHANGELOG [6.7.21]
 if (_x86_formats_exclusive(_is_pe_build, _is_efi_build, _is_macho_build, _is_agnos_build) == 1) { syscall(SYS_EXIT, 1); }
+if (_fae_setup(_is_agnos_build) == 1) { syscall(SYS_EXIT, 1); }   # CYRIUS_FAE=1 (src/backend/fae/emit.cyr)
 # A PE output asked for PIE (CYRIUS_PIE=1 or --pie, both read above) is refused here too: PIE names an
 # ELF output, and the PE it wrote faulted at load. `_x86_pe_pie_refused` (src/backend/x86/fixup.cyr;
 # 6.7.21's a39). CHANGELOG [6.7.21]

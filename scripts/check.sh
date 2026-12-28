@@ -2394,6 +2394,10 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_syscall_a4_defined.sh"
 # every flag the Linux cycc reads, its refusals named, the agnos self-host fixpoint.
 _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
 
+# 6.8.6 — an agnos program as FAE, AGNOS's own format: the format's rules applied by a second reader, the program run
+# beside its ELF under the fake kernel, and each refusal.
+_chk_gate "$ROOT/tests/gates/platform/agnos_fae_file.sh"
+
 # 6.7.11 — on agnos a NEGATIVE fd is not a tagged socket fd: the filed repro (an agnos ELF run on
 # the x86_64 host) prints 0 0 -1 -1 12345 — no socket, no conn, sys_close(-1) = -1, slot 7
 # untouched. Built-in mutants put each of the three fix lines back alone and must go RED.

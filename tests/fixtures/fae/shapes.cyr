@@ -1,0 +1,58 @@
+# shapes.cyr — every kind of fn cycc makes, and data of every kind, for tests/gates/platform/agnos_fae_file.sh: enum
+# constructors, a method, a generic and its instances, closures inside a fn and outside one, a fn defined twice, a fn
+# after the first statement, a #naked one, a string, an array with values, a zero one. CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/args.cyr"
+
+enum Sh { Ci(r); Re(a, b); No(); }
+struct P { x: i64; y: i64; }
+impl P { fn sum(self): i64 { return self.x + self.y; } }
+fn idv<T>(v: T): T { return v; }
+fn twice<T>(v: T): T { return idv<T>(v); }
+fn apply(f, a): i64 { var r = fncall1(f, a); return r + 1; }
+#naked
+fn zero(): i64 { asm { 0x31; 0xC0; 0xC3; } }
+fn dead(a): i64 { return a * 3; }
+fn none_kept(a): i64 { return a + 1; }
+fn one_kept(n): i64 {
+    var t = 0;
+    t = t + n;
+    t = t * 3;
+    t = t + n;
+    return t;
+}
+fn redone(): i64 { return 1; }
+fn redone(): i64 { return 2; }
+var tbl: u8[64] = {1, 2, 3, 4, 5, 6, 7, 8};
+var room: i64[2000];
+var inc = |x| x + 1;
+fn work(n): i64 {
+    var k = n + 1;
+    var f = |x| x + k;
+    var s: i32 = 7;
+    var z = twice<i32>(s);
+    var b: i8 = 3;
+    var y = idv<i8>(b);
+    var i = 0;
+    var t = 0;
+    while (i < 8) { t = t + load8(&tbl + i) * n; i = i + 1; }
+    return apply(f, n) + z + y + t;
+}
+println("top level");
+fn after(): i64 { return zero() + 1; }
+fn main(): i64 {
+    args_init();
+    var i = 1;
+    while (i < argc()) { println(argv(i)); i = i + 1; }
+    room[1999] = 5;
+    var q = Re(1, 2);
+    var p = P { x: 3, y: 4 };
+    println("a string");
+    var m = after();
+    m = m + room[1999] + room[3] + one_kept(1) + none_kept(1) + (q == 0);
+    return work(2) + p.sum() + redone() + apply(inc, 1) + m;
+}
+var rc = main();
+sys_exit(rc);

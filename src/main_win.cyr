@@ -69,6 +69,8 @@ include "src/backend/macho/emit.cyr"
 include "src/backend/macho/emit_x86.cyr"
 include "src/backend/pe/emit.cyr"
 include "src/backend/x86/fixup.cyr"
+include "src/common/sha256.cyr"
+include "src/backend/fae/emit.cyr"
 
 # ================================================================
 # MAIN
@@ -352,6 +354,7 @@ PP_PREDEFINE(S, "CYRIUS_HAS_VAL_SIMD_PARAMS");
 # image it wrote the plain image, rc 0, without a word. The Windows CLI still refuses --agnos and --pie
 # (cbt/cli_args.cyr). pe_hosted_elf_object.sh rows 9 – 12. CHANGELOG [6.7.21]
 if (_env_var_is_1("CYRIUS_PIE") == 1) { _pie_mode = 1; }
+if (_fae_setup(_win_agnos) == 1) { syscall(SYS_EXIT, 1); }   # CYRIUS_FAE=1 (src/backend/fae/emit.cyr)
 # ...except PIE in the PE mode — CYRIUS_TARGET_WIN=1, CYRIUS_TARGET_EFI=1 or no format named (this
 # compiler's default): refused before the compile, as cycc refuses its CYRIUS_TARGET_WIN=1 build's
 # (6.7.21's a39, `_x86_pe_pie_refused`); the ELF mode's PIE is cycc's ET_DYN. CHANGELOG [6.7.21]
