@@ -134,6 +134,7 @@ refused A17 "a plain member" "$(arm 3:1 'A(x)' A p)" "enum K { A; C; }\nfn main(
 refused A18 "its name's field stored, read in a closure" "$(arm 4:1 'Circ(r)' Circ b)" "${B}${M}Circ(r) => { r.x = 1; var f = |k| k + r; return f; }${D}"
 refused A19 "two arms and the next statement" "$(arm 4:1 'Circ(r)' Circ b)\n$(arm 5:1 'Rect(w, h)' Rect b)\nerror:<source>:6:34: undefined variable 'zz' (missing include or enum?)" "${B}${M}Circ(r) => { return r; }\nRect(w, h) => { return w; }\n_ => { return 9; } } var z = 1 + zz; return 0; }\n"
 refused A20 "lib/result.cyr's" "$(arm 3:1 'Ok(v)' Ok s)\n$(arm 4:1 'Err(e)' Err s)" "include \"lib/result.cyr\"\nfn main(): i64 { var t, v = Ok(4); match t {\nOk(v) => { return v; }\nErr(e) => { return e; } } return 0; }\n"
+refused A21 "a space and a # for arguments" "$(arm 4:1 "Rect(' ', '#')" Rect b)" "${B}${M}Rect(' ', '#') => { return 1; }${D}"
 
 echo "K. what stays an arm"
 runs K1 "a : stack enum's None()" "${O}fn main(): i64 { var t = None(); match t { None() => { return 9; } Pt => { return 5; } Qt => { return 2; } } return 0; }\n"

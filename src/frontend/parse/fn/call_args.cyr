@@ -223,14 +223,14 @@ fn _fsn_num(S, wp, n, lim): i64 {
 # operand's LAST name — `ri(*gp(pb))` as '*pb', `ri(*&b)` '*b', `ri(*h.pv)` '*pv', `ri(**ppb)` '*ppb' (`_hl_lastnm`).
 # The tokens [a, e) — the operand `gp(pb)`, `&b`, `h.pv`, `*ppb`, `(pb)` — written from the source at GNPOS + 1024,
 # uncommitted, past `_fn_src_name`'s scratch so one message may print both: each token's own bytes, one space where
-# the source has any between two (a comment or a line break is one space too). `dflt` when the tokens have no source
-# spelling in order (a token the parser made). CHANGELOG [6.7.15]
+# the source has any between two (a comment or a line break is one space too), 960 bytes at most, then ` ..`. `dflt`
+# when the tokens have no source spelling in order (a token the parser made). CHANGELOG [6.7.15]
 fn _src_span_nm(S, a, e, dflt): i64 {
     if (e <= a) { return dflt; }
     if (_gk_on == 1) { if (_gk_span(S, a, e) == 1) { a = _gk_sa; e = _gk_se; } }   # 6.8.1 (D4)
     NPOS_GUARD(S, 2048);
     var b = GNPOS(S) + 1024;
-    var lim = b + 960;
+    var lim = b + 961;   # 960 bytes, and one that says there is more
     var wp = b;
     var pend = 0;
     var i = a;
@@ -255,6 +255,7 @@ fn _src_span_nm(S, a, e, dflt): i64 {
         pend = q;
         i = i + 1;
     }
+    if (wp == lim) { wp = _fsn_lit(S, lim - 1, " ..", lim + 8); }   # CHANGELOG [6.8.6]: a cut had no sign
     store8(S + 0xEC00000 + wp, 0);
     return b;
 }
@@ -270,7 +271,8 @@ fn _ssn_put(S, wp, o, q, lim): i64 {
 }
 # The end of token `i`'s text, which starts at source offset `o` (the next token at `nx`): the first space, line break
 # or `#` comment before `nx`; a string literal (a piece of one, from its quote at `o`) runs to
-# its closing quote.
+# its closing quote, and so does a character (6.8.6: `' '` and `'#'` were cut at their own byte, so the `case` line a
+# message gave to write did not compile). CHANGELOG [6.8.6]
 fn _ssn_tok_end(S, i, o, nx): i64 {
     var q = o;
     if (TOKTYP(S, i) == 30) {
@@ -281,6 +283,11 @@ fn _ssn_tok_end(S, i, o, nx): i64 {
             if (cs == 92) { q = q + 1; }
             q = q + 1;
         }
+        return nx;
+    }
+    if (load8(S + 0x459D000 + o) == 39) {   # one byte or one escape: the lexer refuses the rest
+        if (load8(S + 0x459D000 + o + 1) == 92) { q = o + 4; } else { q = o + 3; }
+        if (q <= nx) { return q; }
         return nx;
     }
     while (q < nx) {

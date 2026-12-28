@@ -5413,6 +5413,7 @@ switch (cmd) {
         process(buf);
     }
     case 2: result = 42;         # inline case still works
+    case 3, 4: { result = 7; }   # one body for two values (6.8.6)
     default: { result = 0; }
 }
 ```
@@ -7683,9 +7684,10 @@ are `[features]` + `--features`), and a key the vocabulary does not know — a t
 by name instead of being silently inert; a declared synonym (`src`) is not unknown.
 `[build] strict = true` (a bool), like `cyrius build --strict`, hands cycc `--strict`: one public
 fn defined in **two files** is then an error naming both (*Visibility* below has the rule; by
-default it is a warning and the last definition wins). The argument beats the manifest
-(`strict = false` with `--strict` is strict); there is no environment channel. (6.7.19, the
-user's D6. From 6.6.17 through 6.7.18 the key was **held** and warned when present: cycc's
+default it is a warning and the last definition wins). It makes some other warnings errors too, each
+named where the guide has it (a `case` with no body in front of another: *Switch*). The argument
+beats the manifest (`strict = false` with `--strict` is strict); there is no environment channel.
+(6.7.19, the user's D6. From 6.6.17 through 6.7.18 the key was **held** and warned when present: cycc's
 `--strict` had done nothing since 6.3.2.)
 
 **The toolchain pin.** cycc compares `[package] cyrius = "X.Y.Z"` in the working directory's
@@ -10123,11 +10125,38 @@ fn classify(n) {
 
 Note: a case value is any integer const expression — a literal, a `const`, an enum constant, `sizeof`, `offsetof`, a `const fn` call, arithmetic (6.7.2; before it, an integer literal only). No fallthrough — each case is independent.
 
+**Several values, one body (6.8.6).** A case takes a list of values, each as above:
+
+```
+fn is_weekend(day): i64 {
+    switch (day) {
+        case 6, 7: return 1;
+        default: return 0;
+    }
+    return 0;
+}
+```
+
+Through 6.8.5 the list was refused (`expected ':', got ','`). A value that two cases name, or that a list names twice, runs
+the first body that names it, on every target; nothing is said. (Through 6.8.5 it was the last one on x86-64 and Windows
+when the `switch` had four dense values or more.)
+
+⚠ **`case 6: case 7: return 1;` is not that list.** The first case has no body, and none falls through: a 6 does nothing.
+C gives both values the one body. Since 6.8.6 it is a warning at the first of the cases that stand together, with the line to
+write, and an error under `--strict` (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`):
+
+```
+warning:src/main.cyr:4:9: 'case 6' has no body and does not fall through - write `case 6, 7:` for one body, or `case 6: { }` if it does nothing
+```
+
+In front of `default:` it says to remove the label. A case that does nothing on purpose is written `case 6: { }` (or
+`case 6: break;`), and the last one before the `switch`'s `}` may be left empty: neither is warned.
+
 ### Leaving a case (v6.5.20)
 
 A case body may be left by **any** of `return`, running off the end of the body, or
 `break;` — all three are correct, in both dispatch regimes (`switch` compiles to an
-if-chain under 4 cases and to a jump table at 4 or more dense cases).
+if-chain under 4 values and to a jump table at 4 or more dense values; each value of a list counts).
 
 ```
 fn pick(x) {

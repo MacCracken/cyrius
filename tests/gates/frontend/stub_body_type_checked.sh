@@ -136,7 +136,9 @@
 # mutant: M-B17 src/frontend/parse/fn/stub_copy.cyr _gk_arm "_gk_put(b, 2, _gk_name1(S), i);" => "_gk_num(b, 0, i);" -> "B10 "
 # mutant: M-B18 src/frontend/parse/fn/stub_copy.cyr _gk_colon "if (c < 0) { c = i; }" => "" -> "B10 "
 # mutant: M-B19 src/frontend/parse/fn/const_eval.cyr _ce_eval_here "if (_ce_err == 1) { _ce_ti = _ce_past(S, GTI(S)); }" => "" -> "B12 "
-# mutant: M-B20 src/frontend/parse/fn/stub_copy.cyr _gk_sw "if (_gk_t(S, i) == 58) { _gk_cplace(S, i + 1, _gk_i); }" => "" -> "B11 "
+# mutant: M-B20 src/frontend/parse/fn/stub_copy.cyr _gk_sw "                _gk_cplace(S, a, z);\n" => "" -> "B11 "
+# mutant: M-B20a src/frontend/parse/fn/stub_copy.cyr _gk_sw "if (z <= a || z > _gk_i || (z < _gk_i && _gk_t(S, z) != 31)) { z = _gk_i; }" => "z = _gk_i;" -> "B11 "
+# mutant: M-B20b src/frontend/parse/fn/stub_copy.cyr _gk_sw "if (_gk_ck(S, a, z - 1) == 1) { _gk_cnames(S, a, z - 1); }" => "" -> "B10b "
 # mutant: M-B21 src/frontend/parse/fn/stub_copy.cyr _gk_var "_gk_cplace(S, e + 1, x);" => "" -> "B12 "
 # mutant: M-B22 src/frontend/parse/fn/stub_copy.cyr _gk_ck "elif (r == 0) { r = 2; }" => "else { return 2; }" -> "B11 "
 # mutant: M-B23 src/frontend/parse/fn/stub_copy.cyr _gk_const "if (k == 1 && _ce_extent(S, x + 1) == e) {" => "if (k == 1) {" -> "B11 "
@@ -847,6 +849,14 @@ match n { if (n) { x.b ; } else { 2 } => { n = GL; } x.a x.b => { n = GL; } _ =>
 switch (n) { case (1: n = GL; case 2: n = x.a; default: n = GL; }
 var e: Sh = Ci(1);
 match e { if (n) { x.a ; } else { 2 } => { n = GL; } Ci(k) => { n = GL; } _ => { n = 1; } }'
+# 6.8.6: a label with no `:`, and an operator with no value behind it
+tt B10a 'switch (n) { case 5 { n = 1; } case 6: n = 2; default { n = 3; } }
+switch (n) { case offsetof(@T, a) { n = 1; } case 6: n = 2; case 7 }
+switch (n) { case offsetof(@T, a) n = 1; case 6: n = 2; }
+var c: bool = 5;'
+tt B10b 'switch (n) { case offsetof(@T, a) * : n = 1; case 6: n = GL; }
+switch (n) { case 1, offsetof(@T, b) + , 72: n = GL; }
+var c: bool = 5;'
 # a refused const expression is stepped whole, and a T's size, refused quietly, hides nothing else in it
 tt B11 'var a = x.b;
 const K = if (sizeof(@T) == 8) { offsetof(@T, a) } else { 2 };
@@ -855,6 +865,8 @@ const L = if (sizeof(@T) == 8) { offsetof(@T, a) } else { zz };
 const M = offsetof(@T, a) + dfl(1, b: a);
 #assert offsetof(@T, a) >= x.a, "m";
 switch (n) { case offsetof(@T, a) + zz: n = 1; case 70: n = 2; }
+switch (n) { case 1, offsetof(@T, a) + zz: n = 1; case 70: n = 2; }
+switch (n) { case offsetof(@T, a) + zz, 70: n = x.b +; }
 const P = offsetof(@T, a) + x.b;
 const N = offsetof(@T, a) 5;
 var d: bool = 5;'

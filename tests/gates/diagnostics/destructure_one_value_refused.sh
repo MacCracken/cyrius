@@ -140,6 +140,8 @@
 #           statement still says one error. Measured: e88d88b2a -> RED 10, every row on the x86_64 and PE legs. Since 6.8.4
 #           a statement that stopped at its own `;` is over whatever it said, when what follows begins as most statements
 #           do (`_ended_at_semi`); after it a `(m).o(1);` still needs each refusal's own mark, so the rows have both.
+# mutant: M-LBL src/frontend/parse/fn/sig.cyr _ret2_lbl "if (t == 11 || t == 14) { d = d + 1; }" => "if (t == 11) { d = d + 1; }" -> "r2_case_lblif (x86_64)"
+# mutant: M-LBP src/frontend/parse/fn/sig.cyr _ret2_lbl "if (t == 11 || t == 14) { d = d + 1; }" => "if (t == 14) { d = d + 1; }" -> "r2_case_lblnamed (x86_64)"
 # mutant: M-IS1 src/frontend/parse/decl/receive.cyr _dt_arity_check "    if (p0 == 0) { if (_panic == 1) { _pair_sync_ti = GTI(S); _pair_sync_sd = sd; } }" => "" -> "is_count (x86_64): the lines"
 # mutant: M-IS2 src/frontend/parse/decl/receive.cyr _dt_rhs_refuse "    _refuse_in_sync(S);" => "" -> "is_nocall (x86_64): the lines"
 # mutant: M-IS3 src/frontend/parse/expr/postfix.cyr _call_fld_err "    _refuse_in_sync(S);" => "" -> "is_field (x86_64): the lines"
@@ -495,6 +497,12 @@ refused7 r2_case_loop "${H88}${CB7}fn main(): i64 { var x, y, w = h(); var a, b,
 refused7 r2_case_tup3 "${H88}${CL7}fn main(): i64 { var x, y, w = h(); var t: (i64, i64, i64) = g2(1); return t.2; }\nsyscall(60, main());\n" "3:62: cannot capture 'g2' into tuple (i64, i64, i64) - it returns 2 values"
 refused7 r2_case_expr "${H88}fn g2(x) { switch (x) { case 1 + 1: ret2(1, 2); case (3): ret2(5, 6); default: x = 1; } ret2(3, 4); }\nfn main(): i64 { var x, y, w = h(); var a, b, c = g2(1); return c; }\nsyscall(60, main());\n" "3:51: $G32"
 refused7 r2_case_method "struct P { x; }\nimpl P { fn dm(self) { switch (self.x) { case 1: ret2(1, 2); } ret2(3, 4); } }\nfn main(): i64 { var p = P { 4 }; var a, b, c = p.dm(); return a; }\nsyscall(60, main());\n" "binds 3 names, but 'P.dm' returns 2 values"
+# 6.8.6: ... after a label that holds a `:` or a brace of its own (the first two ran and read the seeded 88), or a list
+KF7='const fn kf(a: i64, n: i64): i64 { return a + n; }\n'
+refused7 r2_case_lblnamed "${H88}${KF7}fn g2(x) { switch (x) { case kf(1, n: 0): ret2(1, 2); default: x = 1; } ret2(3, 4); }\nfn main(): i64 { var x, y, w = h(); var a, b, c = g2(1); return c; }\nsyscall(60, main());\n" "4:51: $G32"
+refused7 r2_case_lblif "${H88}fn g2(x) { switch (x) { case if (1 == 1) { 1 } else { 2 }: ret2(1, 2); default: x = 1; } ret2(3, 4); }\nfn main(): i64 { var x, y, w = h(); var a, b, c = g2(1); return c; }\nsyscall(60, main());\n" "3:51: $G32"
+refused7 r2_case_lbllist "${H88}${KF7}fn g2(x) { switch (x) { case kf(if (1 == 1) { 1 } else { 2 }, n: 0), 9: ret2(1, 2); default: x = 1; } ret2(3, 4); }\nfn main(): i64 { var x, y, w = h(); var a, b, c = g2(1); return c; }\nsyscall(60, main());\n" "4:51: $G32"
+runs7 r2_case_lbltwo "${H88}${KF7}fn g2(x) { switch (x) { case kf(1, n: 0), 9: ret2(1, 2); default: x = 1; } ret2(3, 4); }\nfn main(): i64 { var x, y, w = h(); var a, b = g2(9); return a * 10 + b; }\nsyscall(60, main());\n" 12
 runs7 r2_case_two "${H88}${CL7}fn main(): i64 { var x, y, w = h(); var a, b = g2(1); return a * 10 + b; }\nsyscall(60, main());\n" 12
 runs7 r2_case_loop_two "${H88}${CB7}fn main(): i64 { var x, y, w = h(); var a, b = g2(1); return a * 10 + b; }\nsyscall(60, main());\n" 12
 runs7 r2_case_named "${H88}fn take(v) { return v; }\nfn g2(x) { switch (x) { case 1: take(v: ret2(1, 2)); default: x = 1; } ret2(3, 4); }\nfn main(): i64 { var x, y, w = h(); var a, b, c = g2(1); return a * 10 + b; }\nsyscall(60, main());\n" 12

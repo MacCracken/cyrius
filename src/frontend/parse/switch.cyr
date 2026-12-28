@@ -177,6 +177,180 @@ fn _sw_case_test(S, swidx, val, swh): i64 {
     ECMPR(S);
     return EJCC(S, 0x85);
 }
+# ⛔ 6.8.6 — A LABEL TAKES A LIST (the user's D2, 2026-12-28): `case 6, 7: return 1;` is one body for 6 and for 7. It was
+# refused, *expected ':', got ','*, and there was no short way to write it. Each value is what a label takes: the
+# pre-scan counts every one (four in one label make a table), the table gives each the one body, and in the compares each
+# but the last jumps to the body when it is the subject's. A switch with no list has the bytes it had. CHANGELOG [6.8.6]
+#
+# The test of a value that is not its label's last (chain path): the jump taken when the subject IS `val`.
+fn _sw_case_hit(S, swidx, val, swh): i64 {
+    if (swh != 0 - 1) {
+        var sk = _sw_case_test(S, swidx, val, swh);
+        var j = EJMP0(S);
+        EPATCH(S, sk);
+        return j;
+    }
+    _HTLOAD(S, swidx);
+    EPUSHR(S);
+    EMOVI(S, val);
+    EMOVCA(S);
+    EPOPR(S);
+    ECMPR(S);
+    return EJCC(S, 0x84);
+}
+# Those jumps of the label being read. One vector for the compiler: they are patched before the label's body is parsed,
+# so a switch in that body may use it.
+var _sw_hits = 0;
+# ⛔ 6.8.6 — A LABEL WITH NO BODY BECAUSE ANOTHER LABEL STANDS THERE IS SAID (the user's D2, 2026-12-28: a warning, refused
+# under --strict). C runs the next body for it; a case here ends, so `case 6: case 7: return 1;` did nothing for a 6, with
+# no message. Said once for the labels that stand together, at the first, with the line to write. `case 6: { }` says that
+# it is meant, and the last label before the switch's `}` may be empty, as in C. `ci` is its `case`, the cursor past its
+# `:`. Not asked once a label's value was refused (PARSE_SWITCH's `lbad`): the switch says that alone. CHANGELOG [6.8.6]
+fn _sw_empty(S, ci): i64 {
+    var k = GTI(S);
+    var h = ci;
+    var a = 0;
+    # The copy of a generic's body nothing calls leaves out a statement that is all of T: its source's labels are asked.
+    if (_gk_on == 1) { if (ci >= _gk_c0) {
+            a = _gk_c0;
+            ci = _gk_at(_gk_cb, ci - a);
+            k = _sw_colon(S, ci) + 1;
+        } }
+    if (TOKTYP(S, k) != 58 && TOKTYP(S, k) != 59) { return 0; }
+    if (_panic == 1) { return 0; }
+    var tg = "_sw_empty";   # one literal: its address is the identity
+    if (_warn_seen(ci, tg, a) == 1) { return 0; }
+    var n = 1;
+    while (TOKTYP(S, k) == 58) {
+        _warn_seen(k, tg, a);   # said with the first
+        k = _sw_colon(S, k) + 1;
+        if (TOKTYP(S, k) == 58 || TOKTYP(S, k) == 59) { n = n + 1; }
+    }
+    if (_strict_mode == 1) { _ew("error:", 6); _had_error = 1; } else { _ew("warning:", 8); }
+    _err_head_at(S, h);
+    PRSTR(": '");
+    _sw_labels(S, ci, n);
+    if (n == 1) { PRSTR("' has no body and does not fall through - "); } else { PRSTR("' have no body and do not fall through - "); }
+    if (TOKTYP(S, k) == 59) {
+        if (n == 1) { PRSTR("remove the label"); } else { PRSTR("remove the labels"); }
+        PRSTR(" for `default:` to run");
+    } else {
+        PRSTR("write `");
+        _sw_labels(S, ci, n + 1);
+        PRSTR(":` for one body");
+    }
+    PRSTR(", or `");
+    _sw_labels(S, ci, n);
+    if (n == 1) { PRSTR(": { }` if it does nothing\n"); } else { PRSTR(": { }` if they do nothing\n"); }
+    _err_excerpt_at(S, h);
+    return 0;
+}
+# 1 = the value at token t was refused in the check of a generic nothing calls for what its T is there,
+# `offsetof(T, a)`, and for nothing else in it that is seen here: a string, a float, or a name that is no constant's
+# (`offsetof(T, a) + zz`, whose own error is said).
+fn _sw_of_t(S, t): i64 {
+    if (_gk_on == 0) { return 0; }
+    var e = _ce_extent(S, t);
+    var r = 0;
+    while (t < e) {
+        var k = TOKTYP(S, t);
+        if (_ofs_at(S, t) == 1 && _gk_istp(S, TOKVAL(S, t + 2)) == 1) { r = 1; t = _cex_group(S, t + 1); }
+        elif (k == 30 || k == 61 || (k == 2 && _sw_cname(S, t) == 0)) { return 0; }
+        else { t = t + 1; }
+    }
+    return r;
+}
+# 1 = the name at token t is `sizeof`, T's, a const's, an enum's constant or the `E` of `E.A`.
+fn _sw_cname(S, t): i64 {
+    var n = TOKVAL(S, t);
+    if (_gk_istp(S, n) == 1 || _lc_find(S, n) >= 0 || _cst_find_at(S, n, t) >= 0) { return 1; }
+    if (TOKTYP(S, t + 1) == 41 || _is_sizeof_word(S, n) == 1) { return 1; }
+    var v = _findvar_core(S, n);
+    if (v < 0) { return 0; }
+    if (GVENUMID(S, v) == 0) { return 0; }
+    return 1;
+}
+# The `:` of the label whose `case` is token k.
+fn _sw_colon(S, k): i64 {
+    k = _ce_extent(S, k + 1);
+    while (TOKTYP(S, k) == 31) { k = _ce_extent(S, k + 1); }
+    return k;
+}
+# ⛔ 6.8.6 — A LABEL WITH NO `:` IS REFUSED ONCE, AND ITS BODY IS READ. One token was stepped for the `:` whatever it
+# was: a `{`, so the body's `}` ended the switch and each label below was one more error; the switch's own `}`, so the
+# fns below stood inside this one; an `if`, a `var`. The same behind a refused value (`case 1, {`). Now the cursor
+# goes where the body begins (`_sw_body`), as for a `match` arm with no `=>` (`_arm_open`). `ci` the label's `case` or
+# `default`; `ok` 0 = a value of it was refused: that is said alone, and the body is sought from the label's first
+# token, as the evaluator may have run on past the label. 1 = the `:` was there. CHANGELOG [6.8.6]
+fn _sw_step(S, ci, ok): i64 {
+    if (PEEKT(S) == 49) { STI(S, GTI(S) + 1); return 1; }
+    var pb = _panic;
+    var k = GTI(S);
+    if (ok == 1) { ERR_EXPECT(S, 49); } else { k = ci + 1; }
+    var b = _sw_body(S, k, 1 - ok);
+    if (b < 0) { STI(S, 0 - b); _panic = 1; return 0; }
+    STI(S, b);
+    _panic = pb;
+    if (b == k) { _err_dup_at(b, 1); }   # `default case 1:`: no "unexpected case" there too (`_blk_said`)
+    return 0;
+}
+# Where the body of a label with no `:` begins, sought from token `k`: past a `:` further on (`case 1 2:`, the last one
+# of `case kf n: 2):`), at a `{` that is no `if` value's, at a statement, or at what ends the body. `v` 1 = `k` begins
+# the value. Negative = a guess (`case 1 x = 5;`, a `(` left open, the end of the file): the statement there is not
+# judged.
+fn _sw_body(S, k, v): i64 {
+    var i = k;
+    var d = 0;
+    var c = 0;   # past the last `:` outside `(..)`
+    var t = TOKTYP(S, i);
+    if (t == 5) { return k + 1; }   # `case 1; case 2:`
+    if (t == 4) { i = i + 1; t = TOKTYP(S, i); }   # `case 1 = {`, `case 1 => {`
+    while (_sw_stop(S, i, t, d, v) == 0) {
+        if (t == 49 && d <= 0) { c = i + 1; }
+        if (t == 13) {
+            i = _cex_group(S, i);
+            t = TOKTYP(S, i);
+            if (t == 23 || t == 50) { i = _cex_group(S, i + 1); }   # an `else`'s block, an `elif`'s `(..)`
+        } else {
+            d = d + _nest_step(t);
+            i = i + 1;
+        }
+        t = TOKTYP(S, i);
+    }
+    if (t == 13 && _lx_br > 0) { return 0 - i - 1; }   # the program has a `{` left open: this one, typed for the `:`
+    if (t != 4 && t != 5 && t != 12) { return i; }
+    if (c > 0) { return c; }
+    if (v == 0) { return 0 - k; }
+    return 0 - i;
+}
+# 1 = a label with no `:` reaches no further than token `i`, of type `t`, `d` deep in `(..)`.
+fn _sw_stop(S, i, t, d, v): i64 {
+    if (t == 5 || t == 12 || t == 14 || t == 58 || t == 59) { return 1; }
+    if (t == 4) { if (TOKTYP(S, i + 1) == 20) { return 0; } return 1; }
+    if (t == 13) {
+        var n = TOKTYP(S, _cex_group(S, i));
+        if (n == 23 || n == 49 || n == 50) { return 0; }   # an `if` value's block
+        if (d > 0) { if (n == 11 || n == 31) { return 0; } }   # an argument's
+        return 1;
+    }
+    if (d > 0) { return 0; }
+    if (t == 48 || t == 51 || t == 52 || t == 106 || t == 123) { return 1; }   # asm, break, continue, defer, @unsafe
+    if (t == 15 && v == 1) { return 0; }
+    return _sync_kw_at(S, i, t);
+}
+# `case ` and the values of the `n` labels that stand together from token k, as the source spells them.
+fn _sw_labels(S, k, n): i64 {
+    PRSTR("case ");
+    while (n > 0) {   # a value at a time: `_src_span_nm` holds 960 bytes
+        var a = k + 1;
+        k = _ce_extent(S, a);
+        var q = _src_span_nm(S, a, k, 0 - 1);
+        if (q >= 0) { PRSTR(S + 0xEC00000 + q); } else { PRSTR(".."); }   # a token with no place in the source
+        if (TOKTYP(S, k) != 31) { k = k + 1; n = n - 1; }
+        if (n > 0) { PRSTR(", "); }
+    }
+    return 0;
+}
 # One `match` arm's test (the cursor on its value): the jump taken when the subject is not that value.
 # ⛔ 6.7.6 (D4): a u128 subject (`mh`, its temporary; -1 for an integer one) compares all 128 bits — an
 # arm value zero-extended, a u128 arm as it is (_w128_case). And (FE) an INTEGER subject against a
@@ -355,17 +529,25 @@ fn PARSE_SWITCH(S): i64 {
     var case_max = 0;
     var has_default = 0;
     var pgo = 1;
+    var lbad = 0;   # a label's value was refused
+    var pl = _panic;   # the latch as the labels are first read
     while (pgo == 1) {
         if (PEEKT(S) == 58) {
             STI(S, GTI(S) + 1);
-            var cv = _case_val(S);   # 6.7.2 (B1): a const expression; evaluated here once, replayed below
-            if (_case_ok == 1) {
-                if (case_count == 0) { case_min = cv; case_max = cv; }
-                else {
-                    if (cv < case_min) { case_min = cv; }
-                    if (cv > case_max) { case_max = cv; }
-                }
-                case_count = case_count + 1;
+            var lgo = 1;
+            while (lgo == 1) {   # each value of a list
+                var vt = GTI(S);
+                var cv = _case_val(S);   # 6.7.2 (B1): a const expression; evaluated here once, replayed below
+                if (_case_ok == 1) {
+                    if (case_count == 0) { case_min = cv; case_max = cv; }
+                    else {
+                        if (cv < case_min) { case_min = cv; }
+                        if (cv > case_max) { case_max = cv; }
+                    }
+                    case_count = case_count + 1;
+                } elif (_sw_of_t(S, vt) == 0) { lbad = 1; }
+                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }
+                if (_case_ok == 0 && lgo == 0 && PEEKT(S) != 49) { STI(S, vt); }   # it may have run on past the label
             }
             # Skip to next case/default/} (track brace depth for block bodies)
             var _psd = 0;
@@ -390,6 +572,7 @@ fn PARSE_SWITCH(S): i64 {
             else { pgo = 0; } }
     }
     STI(S, save_ti);
+    _panic = pl;   # 6.8.6: said; the bodies above that label have errors of their own
     # Decide: jump table if >= 4 cases, density >= 1/3, and range < 256.
     # v4.8.2 lowered threshold from 50% (*2) to 33% (*3) — more real-world
     # enum-like switches with a few gaps now hit the O(1) dispatch path.
@@ -454,21 +637,29 @@ fn PARSE_SWITCH(S): i64 {
         var sgo = 1;
         while (sgo == 1) {
             if (PEEKT(S) == 58) {
-                STI(S, GTI(S) + 1);
-                var val = _case_val(S);   # 6.7.2: the pre-scan's value
-                if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                STI(S, GTI(S) + 1);
-                # Patch table entry: table[val - min] = body_cp - table_cp
+                var ci = GTI(S);
+                STI(S, ci + 1);
                 var body_cp = GCP(S);
-                # 6.8.1: only an entry the table has. After an earlier error the two walks can part, and a `case` the
-                # pre-scan never saw wrote past the code buffer: SIGSEGV after the errors, not exit 1.
-                if (val >= case_min && val <= case_max) {
-                    var toff = (val - case_min) * 4 + table_cp;
-                    var ta = _codebuf_base + toff;
-                    var trel = body_cp - table_cp;
-                    S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF));
+                var lgo = 1;
+                var ok = 1;
+                while (lgo == 1) {   # each value of a list has this body
+                    var val = _case_val(S);   # 6.7.2: the pre-scan's value
+                    if (_case_ok == 0) { ok = 0; }
+                    # Patch table entry: table[val - min] = body_cp - table_cp
+                    # 6.8.1: only an entry the table has. After an earlier error the two walks can part, and a `case` the
+                    # pre-scan never saw wrote past the code buffer: SIGSEGV after the errors, not exit 1.
+                    if (val >= case_min && val <= case_max) {
+                        var toff = (val - case_min) * 4 + table_cp;
+                        var ta = _codebuf_base + toff;
+                        var trel = body_cp - table_cp;
+                        # The first body of a value written twice, as the compares and every target without a table have it:
+                        # the last took the entry on x86_64 and PE, with four labels or more. CHANGELOG [6.8.6]
+                        if (load32(ta) == 0) { S64(ta, (L64(ta) >> 32 << 32) | (trel & 0xFFFFFFFF)); }
+                    }
+                    elif (_had_error == 0) { ERR_MSG(S, "a case the switch's own scan did not see", 40); }
+                    if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }
                 }
-                elif (_had_error == 0) { ERR_MSG(S, "a case the switch's own scan did not see", 40); }
+                if (_sw_step(S, ci, ok) == 1 && lbad == 0) { _sw_empty(S, ci); }
                 # Parse case body
                 var cgo = 1;
                 while (cgo == 1) {
@@ -484,8 +675,7 @@ fn PARSE_SWITCH(S): i64 {
             }
             else { if (PEEKT(S) == 59) {
                     STI(S, GTI(S) + 1);
-                    if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                    STI(S, GTI(S) + 1);
+                    _sw_step(S, GTI(S) - 1, 1);
                     # Default body — patch default_patch to here
                     EPATCH(S, default_patch);
                     default_patch = 0;
@@ -529,11 +719,26 @@ fn PARSE_SWITCH(S): i64 {
         var sgo = 1;
         while (sgo == 1) {
             if (PEEKT(S) == 58) {
-                STI(S, GTI(S) + 1);
+                var ci = GTI(S);
+                STI(S, ci + 1);
                 var val = _case_val(S);   # 6.7.2: the pre-scan's value
-                if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                STI(S, GTI(S) + 1);
+                var hn = 0;
+                var ok = _case_ok;
+                if (PEEKT(S) == 31) {
+                    if (_sw_hits == 0) { _sw_hits = vec_new(); }
+                    vec_truncate(_sw_hits, 0);
+                }
+                while (PEEKT(S) == 31) {
+                    vec_push(_sw_hits, _sw_case_hit(S, swidx, val, swh));
+                    hn = hn + 1;
+                    STI(S, GTI(S) + 1);
+                    val = _case_val(S);
+                    if (_case_ok == 0) { ok = 0; }
+                }
+                var colon = _sw_step(S, ci, ok);
                 var skip = _sw_case_test(S, swidx, val, swh);
+                while (hn > 0) { hn = hn - 1; EPATCH(S, vec_get(_sw_hits, hn)); }
+                if (colon == 1 && lbad == 0) { _sw_empty(S, ci); }
                 var cgo = 1;
                 while (cgo == 1) {
                     if (PEEKT(S) == 58) { cgo = 0; }
@@ -549,8 +754,7 @@ fn PARSE_SWITCH(S): i64 {
             }
             else { if (PEEKT(S) == 59) {
                     STI(S, GTI(S) + 1);
-                    if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                    STI(S, GTI(S) + 1);
+                    _sw_step(S, GTI(S) - 1, 1);
                     # NOTE (v6.5.20): unlike the table path, this body deliberately gets
                     # NO jump to the end of the switch — the chain path REACHES its
                     # default by falling out of the last comparison, so the default body

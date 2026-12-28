@@ -76,7 +76,7 @@
 #      P14); one that ends elsewhere keeps the latch (P7, P15); each is evaluated with the latch clear, so an
 #      earlier declaration's latched error no longer swallows it (P18: an #assert said "#assert failed" in place of
 #      its refusal; P20); P5 the control that always printed both, P17 the contexts that hold, P19 6.6.10's
-#      "#assert failed" kept
+#      "#assert failed" kept; (6.8.6) a call with type arguments ends where the call does (P21, P22)
 #   K  (6.7.15) a method call or a subscript in a const fn, and a method call on a const, name their rule once:
 #      `a.m(..)` / `a[i]` on a const fn's local, parameter or body const ("a method call is not in a const fn: it
 #      calls only const fns" / "a subscript is not in a const fn: ...", at the `.` / `[`; each said "expected ';'"
@@ -642,6 +642,8 @@ exits p17 9 "P17: control — enum values, array sizes and #asserts that hold bu
 refusedn p18 2 "P18: an #assert after another declaration's latched error: its refusal (was \"#assert failed\")" 'enum E { Q = 1 2 }\n#assert yy == 1, "a";\nsyscall(60, 0);\n' "1:16: expected identifier, got number 2" "2:9: $CU 'yy'"
 refusedn p19 2 "P19: (control) a failing #assert after a latched error still says so (6.6.10)" 'enum E { Q = 1 2 }\n#assert 1 == 2, "f";\nsyscall(60, 0);\n' "1:16: expected identifier, got number 2" "2:17: #assert failed: f"
 refusedn p20 2 "P20: a global array size after a struct's latched syntax error" 'struct S { a: i64 = 3; }\nvar g: i64[yy];\nsyscall(60, 0);\n' "1:19: expected identifier, got '='" "2:12: $CU 'yy'"
+refusedn p21 2 "P21: a call with type arguments, then the next member (was \"expected identifier, got '>'\" between them; 6.8.6)" 'fn kf<T, U>(a: T): i64 { return a; }\nenum E { A = kf<i64, i64>(1), B = zz }\nsyscall(60, B);\n' "2:14: $CU 'kf'" "2:35: $CU 'zz'"
+refusedn p22 2 "P22: ... as an array's size, then the next array's (was kf only; 6.8.6)" 'fn kf<T, U>(a: T): i64 { return a; }\nvar g: i64[kf<i64, i64>(1)];\nvar h: i64[zz];\nsyscall(60, 1);\n' "2:12: $CU 'kf'" "3:12: $CU 'zz'"
 # B (6.7.14) — a statement or a for step that names a const or an enum constant WITHOUT assigning is the
 # syntax error a variable gets there, "expected '='", once — not "cannot assign to const 'N'"
 # (issues/archived/2026-10-08-bare-const-statement-reported-as-assignment.md; the filed repro verbatim, B0). L1 / L2 /
