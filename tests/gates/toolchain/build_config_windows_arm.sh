@@ -46,6 +46,10 @@
 #           refused by name and the stub never runs.
 #   axis 10 (6.8.2) a build that fails leaves the program that was there (cycc.exe wrote into it, and the failure
 #           deleted it), one that works replaces it, and an output that cannot be replaced is named.
+#   axis 11 (6.8.6) the program that `cyrius run`, `test` and `fuzz` start sees the shell's environment, not what
+#           the CLI set for cycc.exe (`run --bounds` gave the program CYRIUS_BOUNDS=1). A real cycc.exe: the program runs.
+# mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
+# mutant: win_empty_lost cbt/build.cyr _cc_win_env_save "getenv(_cc_win_env_name(vec_get(inj, i)))" => "_win_getenv_alloc(_cc_win_env_name(vec_get(inj, i)))" -> "axis 11: run --bounds, CYRIUS_BOUNDS set and empty"
 # mutant: win_build_in_place cbt/build.cyr compile "var w_out = _cbt_out_tmp_name(output);" => "var w_out = output;" -> "axis 10"
 #   axis 5  (6.6.20, CBTB-08) an environment rung longer than 512 bytes is READ on cyrius.exe: a
 #           719-byte CYRIUS_DEFINES beats `[build] defines = ["A"]` in `--print-config`, as on
@@ -283,5 +287,57 @@ done
 rm -f "$W/home/bin/cycc_cx.exe"
 [ "$FAIL" = "$x" ] && echo "  ok axis 10: a failed build leaves the old program and no temp, for cycc.exe and cycc_cx.exe; an output it cannot replace is named"
 
+# axis 11 (6.8.6): what the CLI sets for the compiler is put back before the program runs. Windows has no envp to hand a
+# child, so the arm sets this process's own environment, which the program inherits next; on POSIX it never saw any of it.
+x=$FAIL
+mkdir -p "$W/real/bin"; cp "$W/home/bin/cyrius.exe" "$W/real/bin/"; ln -s "$ROOT/lib" "$W/real/lib"
+"$W/cc_win" < src/main_win.cyr > "$W/real/bin/cycc.exe" 2> /dev/null && [ -s "$W/real/bin/cycc.exe" ] || fail "axis 11: src/main_win.cyr does not build for PE"
+ln -s "$ROOT/lib" "$W/p/lib"
+cat > "$W/p/src/env.cyr" <<'CYR'
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/io.cyr"
+fn say(name): i64 {
+    var v = getenv(name);
+    if (v == 0) { v = "unset"; }
+    elif (load8(v) == 0) { v = "empty"; }
+    sys_write(1, v, strlen(v));
+    sys_write(1, " ", 1);
+    return 0;
+}
+fn main(): i64 {
+    alloc_init();
+    sys_write(1, "env: ", 5);
+    say("CYRIUS_BOUNDS");
+    say("CYRIUS_DCE");
+    say("CYRIUS_STRICT_PIN");
+    say("CYRIUS_POISON");
+    sys_write(1, ".\n", 2);
+    return 0;
+}
+var r = main();
+syscall(60, r);
+CYR
+cp "$W/p/src/env.cyr" "$W/p/fuzz/env.fcyr"; cp "$W/p/src/env.cyr" "$W/p/src/env.tcyr"
+prog_env() {   # prog_env <row> <want: bounds dce strict_pin poison> <NAME=value or -> <verb> [args...]: what the program of that command reads
+    row=$1; want=$2; set_=$3; shift 3
+    [ "$set_" = - ] && set_=A=1
+    printf '[package]\nname = "p"\n' > "$W/p/cyrius.cyml"
+    ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_BOUNDS -u CYRIUS_STRICT_PIN -u CYRIUS_POISON "$set_" CYRIUS_HOME="$W/real" CYRIUS_RESOLVED=1 timeout 300 wine "$W/real/bin/cyrius.exe" "$@" ) > "$W/out" 2>&1 || true
+    got=$(tr -d '\r' < "$W/out" | sed -n 's/.*env: \(.*\) \..*/\1/p')
+    [ "$got" = "$want" ] || fail "axis 11: $row: the program reads CYRIUS_BOUNDS, _DCE, _STRICT_PIN, _POISON = '$got', want '$want': $(head -4 "$W/out" | tr '\r\n' '  ')"
+}
+prog_env "a plain run" "unset unset unset unset" - run src/env.cyr
+prog_env "run --bounds" "unset unset unset unset" - run --bounds src/env.cyr
+prog_env "run --bounds, CYRIUS_BOUNDS=0 in the shell" "0 unset unset unset" CYRIUS_BOUNDS=0 run --bounds src/env.cyr
+prog_env "run --bounds, CYRIUS_BOUNDS set and empty" "empty unset unset unset" CYRIUS_BOUNDS= run --bounds src/env.cyr
+prog_env "run, CYRIUS_DCE=0 in the shell" "unset 0 unset unset" CYRIUS_DCE=0 run src/env.cyr
+prog_env "test --bounds" "unset unset unset unset" - test --bounds src/env.tcyr
+prog_env "fuzz --poison" "unset unset unset unset" - fuzz --poison fuzz/env.fcyr
+rm -f "$W/p/lib" "$W/p/src/env.cyr" "$W/p/src/env.tcyr" "$W/p/fuzz/env.fcyr"
+[ "$FAIL" = "$x" ] && echo "  ok axis 11: the program that run, test and fuzz start sees the shell's CYRIUS_BOUNDS, _DCE, _STRICT_PIN and _POISON, not what the compiler was given"
+
 [ "$FAIL" = 0 ] || exit 1
-echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; under wine)"
+echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; the program run next sees the shell's environment; under wine)"

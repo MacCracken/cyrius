@@ -41,8 +41,8 @@
 # only the first entry -> axis 5.
 # 6.7.10 (P5-B) — `cyrius coverage --exec` adds CYRIUS_COVERAGE=1 + CYRIUS_COVERAGE_FILE=<dump> to the same
 # list (`_cc_flag_inject`, while `_covx_dump` is set), LAST among the flags: axis 5 drives it alone and
-# with every other flag and the targets on; axis 4 counts its literal once. (The arm deletes the two
-# again once the compiler exits — `_covx_win_unset`, outside the arm text; coverage_exec_cli.sh W1.)
+# with every other flag and the targets on; axis 4 counts its literal once. (The arm puts each
+# name back once the compiler has exited — `_cc_win_env_back`, 6.8.6; coverage_exec_cli.sh W1, build_config_windows_arm.sh axis 11.)
 # 6.7.21 — axis 7: the cx compile (cyrius build --target=cx) reads both lists on both arms; it read neither, so
 # --pie / --bounds / --strict reached cycc_cx as a plain build. Since 6.8.2 it is compile() itself.
 # The flags actually reaching the compiler through the verbs are pinned elsewhere:
