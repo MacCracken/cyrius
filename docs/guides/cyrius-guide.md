@@ -7308,7 +7308,8 @@ before an `impl` marked the impl's FIRST method alone.
 ### `#naked` — a body with no frame
 
 `#naked` before a fn or a method takes away its prologue, its frame and its epilogue. The body is `asm` that returns by
-itself, with `ret` or, in an interrupt handler, `iretq` (aarch64 `eret`, riscv64 `sret`):
+itself, with `ret` or, in an interrupt handler, `iretq` (aarch64 `eret`, riscv64 `sret`). It has to: nothing ends it for
+you, and the fn written after it may not be in the program (*Dead code*).
 
 ```
 #naked
@@ -9544,10 +9545,19 @@ note: 70533 bytes of dead code eliminated (444 unreachable fns; CYRIUS_DCE_VERBO
 A program with no dead function gets no note. `dce = false` in `[build]`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keeps
 the dead code, and the note then counts it (`N unreachable fns (B bytes — set CYRIUS_DCE=1 to eliminate, ..)`). The
 compiler itself, `cycc`, takes it out only with `CYRIUS_DCE=1`, which is what the CLI hands it. Through 6.8.5 the CLI did not,
-unless it was asked to. What a program computes is the same both ways, but for one that reads memory it did not name (a
-walk from one global into the next, *Where globals land*), one with a jump written as raw bytes over a function (below), and
-one that shows an address. An address shows in an exit code too: a top level that ends with no exit call exits with the value
-it stored last, and after `var s = "text";` that is the low byte of the string's address.
+unless it was asked to.
+
+What a program computes is the same both ways, but for five kinds of program, and none of them gets a message:
+
+- one that reads or writes memory it did not name: a walk from one global into the next (*Where globals land*);
+- one with a jump written as raw bytes over a function (below);
+- one with a `#naked` body that does not end. It runs on into the function written after it, and when nothing calls that
+  one it is gone, so control lands in the next. End the body in its own `ret`, `iretq`, `eret` or `sret`, or with a jump
+  inside its `asm` block;
+- one that puts code on an aligned address by counting the code before it, as a vector table behind a function of `nop`s:
+  what stood before it may be gone. Test the address at run time, or copy the code to an aligned buffer;
+- one that shows an address. An address shows in an exit code too: a top level that ends with no exit call exits with the
+  value it stored last, and after `var s = "text";` that is the low byte of the string's address.
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
