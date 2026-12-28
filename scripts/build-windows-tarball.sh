@@ -43,7 +43,7 @@ mkdir -p "$WORK/$STAGE/bin" "$WORK/$STAGE/lib"
 
 # Windows-native cycc (PE) + the cyrius wrapper + quality tools, all PE32+.
 cat src/main_win.cyr | "$WORK/cc_win" > "$WORK/$STAGE/bin/cycc.exe"
-cat cbt/cyrius.cyr   | "$WORK/cc_win" > "$WORK/$STAGE/bin/cyrius.exe"
+cat cbt/cyrius.cyr   | CYRIUS_DCE=1 "$WORK/cc_win" > "$WORK/$STAGE/bin/cyrius.exe"
 # cx: both cxvm.exe (RUNTIME) + cycc_cx.exe (COMPILER) ship — v6.4.22 fixed
 # cycc_cx's PE cross-native brk-fault (Win32 has no brk → now mmap→VirtualAlloc
 # per-target); verified on cass (native compile→run round-trip). A binary-install
