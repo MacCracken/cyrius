@@ -2563,7 +2563,8 @@ fn _cst_top_has(S, noff): i64 {
 # ── const contexts the parser reads twice: a `case` label (the switch's pre-scan, then its body
 # paths) and an enum value (pass 1, then pass 2) — evaluated ONCE, replayed by token index, so a
 # refusal is reported once. `_clm` (3 words): label token, value, the token after it (its `:` /
-# terminator). A switch trims what it added when it ends (nested switches stack).
+# terminator), negative when it was refused and that was said. A switch trims what it added when it ends (nested
+# switches stack).
 fn _clm_find(ti): i64 {
     var i = _clm_n - 1;
     while (i >= 0) {
@@ -2581,7 +2582,7 @@ fn _clm_add(ti, v, end): i64 {
     return 0;
 }
 # A label / value at the cursor: a plain number (followed by `stop`) as before, else an integer
-# const expression. The cursor is left after it. `_case_ok` = 0 when it was refused.
+# const expression. The cursor is left after it. `_case_ok` = 0 when it was refused (in a replay: and said).
 fn _cst_ctx_val(S, stop, what): i64 {
     var ti = GTI(S);
     _case_ok = 1;
@@ -2589,15 +2590,19 @@ fn _cst_ctx_val(S, stop, what): i64 {
     var m = _clm_find(ti);
     if (m >= 0) {
         var e = _clm + m * 24;
-        STI(S, load64(e + 16));
-        if (load64(e + 16) < 0) { _case_ok = 0; }
+        var k = load64(e + 16);
+        if (k < 0) { _case_ok = 0; k = 0 - k; }
+        STI(S, k);
         return load64(e + 8);
     }
     var pw = _ce_ctx_open(stop);   # 6.7.15: an enum value's
+    var u = _unp_said;
     var v = _ce_eval_int(S, what);
     if (_ce_err == 1) { _case_ok = 0; }
     _cst_ctx_skip(S, stop, ti, pw);
     var end = GTI(S);
+    # 6.8.6: `_case_ok` was 1 in every replay. A read that is muted refuses a value in silence: there its label is judged.
+    if (_case_ok == 0) { if (_ew_mute == 0 || _unp_said != u) { end = 0 - end; } }
     _clm_add(ti, v, end);
     return v;
 }
@@ -2612,7 +2617,7 @@ fn _cst_ctx_val(S, stop, what): i64 {
 # check said "expected ':', got identifier 'ww'" once a body statement had cleared the latch. CHANGELOG [6.7.16]
 fn _cst_ctx_skip(S, stop, ti, pw): i64 {
     if (stop >= 0) {
-        _ce_ctx_close(S, ti, pw, stop, 31, stop);   # its `:`, or a list's `,` (6.8.6)
+        _ce_ctx_close(S, ti, pw, stop, stop, stop);
         return 0;
     }
     _ce_ctx_close(S, ti, pw, 31, 5, 14);

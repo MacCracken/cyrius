@@ -261,6 +261,67 @@ fn _sw_colon(S, k): i64 {
     while (TOKTYP(S, k) == 31) { k = _ce_extent(S, k + 1); }
     return k;
 }
+# ⛔ 6.8.6 — A LABEL WITH NO `:` IS REFUSED ONCE, AND ITS BODY IS READ. One token was stepped for the `:` whatever it was:
+# a `{`, so the body's `}` ended the switch and each label below was one more error; the switch's own `}`, so the fns
+# below stood inside this one; an `if`, a `var`. The same behind a refused value (`case 1, {`). Now the cursor goes where
+# the body begins (`_sw_body`), as for a `match` arm with no `=>` (`_arm_open`). `ci` the label's `case` / `default`; `ok`
+# 0 = a value of it was refused: that is said alone, and the body is sought from the label's first token, as the
+# evaluator may have run on past the label. 1 = the `:` was there. CHANGELOG [6.8.6]
+fn _sw_step(S, ci, ok): i64 {
+    if (PEEKT(S) == 49) { STI(S, GTI(S) + 1); return 1; }
+    var pb = _panic;
+    var k = GTI(S);
+    if (ok == 1) { ERR_EXPECT(S, 49); } else { k = ci + 1; }
+    var b = _sw_body(S, k, 1 - ok);
+    if (b < 0) { STI(S, 0 - b); _panic = 1; return 0; }
+    STI(S, b);
+    _panic = pb;
+    if (b == k) { _err_dup_at(b, 1); }   # `default case 1:`: no "unexpected case" there too (`_blk_said`)
+    return 0;
+}
+# Where the body of a label with no `:` begins, sought from token `k`: past a `:` further on (`case 1 2:`, the last one of
+# `case kf n: 2):`), at a `{` that is no `if` value's, at a statement, or at what ends the body. `v` 1 = `k` begins the
+# value. Negative = a guess (`case 1 x = 5;`, a `(` left open, the end of the file): the statement there is not judged.
+fn _sw_body(S, k, v): i64 {
+    var i = k;
+    var d = 0;
+    var c = 0;   # past the last `:` outside `(..)`
+    var t = TOKTYP(S, i);
+    if (t == 5) { return k + 1; }   # `case 1; case 2:`
+    if (t == 4) { i = i + 1; t = TOKTYP(S, i); }   # `case 1 = {`, `case 1 => {`
+    while (_sw_stop(S, i, t, d, v) == 0) {
+        if (t == 49 && d <= 0) { c = i + 1; }
+        if (t == 13) {
+            i = _cex_group(S, i);
+            t = TOKTYP(S, i);
+            if (t == 23 || t == 50) { i = _cex_group(S, i + 1); }   # an `else`'s block, an `elif`'s `(..)`
+        } else {
+            d = d + _nest_step(t);
+            i = i + 1;
+        }
+        t = TOKTYP(S, i);
+    }
+    if (t == 13 && _lx_br > 0) { return 0 - i - 1; }   # the program has a `{` left open: this one, typed for the `:`
+    if (t != 4 && t != 5 && t != 12) { return i; }
+    if (c > 0) { return c; }
+    if (v == 0) { return 0 - k; }
+    return 0 - i;
+}
+# 1 = a label with no `:` reaches no further than token `i`, of type `t`, `d` deep in `(..)`.
+fn _sw_stop(S, i, t, d, v): i64 {
+    if (t == 5 || t == 12 || t == 14 || t == 58 || t == 59) { return 1; }
+    if (t == 4) { if (TOKTYP(S, i + 1) == 20) { return 0; } return 1; }
+    if (t == 13) {
+        var n = TOKTYP(S, _cex_group(S, i));
+        if (n == 23 || n == 49 || n == 50) { return 0; }   # an `if` value's block
+        if (d > 0) { if (n == 11 || n == 31) { return 0; } }   # an argument's
+        return 1;
+    }
+    if (d > 0) { return 0; }
+    if (t == 48 || t == 51 || t == 52 || t == 106 || t == 123) { return 1; }   # asm, break, continue, defer, @unsafe
+    if (t == 15 && v == 1) { return 0; }
+    return _sync_kw_at(S, i, t);
+}
 # `case ` and the values of the `n` labels that stand together from token k, as the source spells them.
 fn _sw_labels(S, k, n): i64 {
     PRSTR("case ");
@@ -453,6 +514,7 @@ fn PARSE_SWITCH(S): i64 {
     var has_default = 0;
     var pgo = 1;
     var lbad = 0;   # a label's value was refused
+    var pl = _panic;   # the latch as the labels are first read
     while (pgo == 1) {
         if (PEEKT(S) == 58) {
             STI(S, GTI(S) + 1);
@@ -469,6 +531,7 @@ fn PARSE_SWITCH(S): i64 {
                     case_count = case_count + 1;
                 } elif (_sw_of_t(S, vt) == 0) { lbad = 1; }
                 if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }
+                if (_case_ok == 0 && lgo == 0 && PEEKT(S) != 49) { STI(S, vt); }   # it may have run on past the label
             }
             # Skip to next case/default/} (track brace depth for block bodies)
             var _psd = 0;
@@ -493,6 +556,7 @@ fn PARSE_SWITCH(S): i64 {
             else { pgo = 0; } }
     }
     STI(S, save_ti);
+    _panic = pl;   # 6.8.6: said; the bodies above that label have errors of their own
     # Decide: jump table if >= 4 cases, density >= 1/3, and range < 256.
     # v4.8.2 lowered threshold from 50% (*2) to 33% (*3) — more real-world
     # enum-like switches with a few gaps now hit the O(1) dispatch path.
@@ -561,8 +625,10 @@ fn PARSE_SWITCH(S): i64 {
                 STI(S, ci + 1);
                 var body_cp = GCP(S);
                 var lgo = 1;
+                var ok = 1;
                 while (lgo == 1) {   # each value of a list has this body
                     var val = _case_val(S);   # 6.7.2: the pre-scan's value
+                    if (_case_ok == 0) { ok = 0; }
                     # Patch table entry: table[val - min] = body_cp - table_cp
                     # 6.8.1: only an entry the table has. After an earlier error the two walks can part, and a `case` the
                     # pre-scan never saw wrote past the code buffer: SIGSEGV after the errors, not exit 1.
@@ -577,9 +643,7 @@ fn PARSE_SWITCH(S): i64 {
                     elif (_had_error == 0) { ERR_MSG(S, "a case the switch's own scan did not see", 40); }
                     if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }
                 }
-                if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                STI(S, GTI(S) + 1);
-                if (lbad == 0) { _sw_empty(S, ci); }
+                if (_sw_step(S, ci, ok) == 1 && lbad == 0) { _sw_empty(S, ci); }
                 # Parse case body
                 var cgo = 1;
                 while (cgo == 1) {
@@ -595,8 +659,7 @@ fn PARSE_SWITCH(S): i64 {
             }
             else { if (PEEKT(S) == 59) {
                     STI(S, GTI(S) + 1);
-                    if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                    STI(S, GTI(S) + 1);
+                    _sw_step(S, GTI(S) - 1, 1);
                     # Default body — patch default_patch to here
                     EPATCH(S, default_patch);
                     default_patch = 0;
@@ -644,6 +707,7 @@ fn PARSE_SWITCH(S): i64 {
                 STI(S, ci + 1);
                 var val = _case_val(S);   # 6.7.2: the pre-scan's value
                 var hn = 0;
+                var ok = _case_ok;
                 if (PEEKT(S) == 31) {
                     if (_sw_hits == 0) { _sw_hits = vec_new(); }
                     vec_truncate(_sw_hits, 0);
@@ -653,12 +717,12 @@ fn PARSE_SWITCH(S): i64 {
                     hn = hn + 1;
                     STI(S, GTI(S) + 1);
                     val = _case_val(S);
+                    if (_case_ok == 0) { ok = 0; }
                 }
-                if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                STI(S, GTI(S) + 1);
+                var colon = _sw_step(S, ci, ok);
                 var skip = _sw_case_test(S, swidx, val, swh);
                 while (hn > 0) { hn = hn - 1; EPATCH(S, vec_get(_sw_hits, hn)); }
-                if (lbad == 0) { _sw_empty(S, ci); }
+                if (colon == 1 && lbad == 0) { _sw_empty(S, ci); }
                 var cgo = 1;
                 while (cgo == 1) {
                     if (PEEKT(S) == 58) { cgo = 0; }
@@ -674,8 +738,7 @@ fn PARSE_SWITCH(S): i64 {
             }
             else { if (PEEKT(S) == 59) {
                     STI(S, GTI(S) + 1);
-                    if (PEEKT(S) != 49) { ERR_EXPECT(S, 49); }
-                    STI(S, GTI(S) + 1);
+                    _sw_step(S, GTI(S) - 1, 1);
                     # NOTE (v6.5.20): unlike the table path, this body deliberately gets
                     # NO jump to the end of the switch — the chain path REACHES its
                     # default by falling out of the last comparison, so the default body

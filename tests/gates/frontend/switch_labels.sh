@@ -11,7 +11,8 @@
 #
 # ROWS (each program's exit status and every error and warning line it gets, on every target)
 #   D  one value in two labels: the first body, in the compares and in the jump table (agent default a9)
-#   L  a list: what is refused in one, each once and in sync; its body is written once
+#   L  a list: what is refused in one, each once and in sync; its body is written once. A label with no `:` (L15 - L29): one
+#      error, as its body is read from where it begins. A `{` there was stepped, so the labels below were errors too
 #   T  tests/tcyr/crossos/switch_value_list.tcyr, what a list does, on every target and in x86_64's compile modes
 #   E  a label with no body because another label stands there: one warning for the labels that stand together, at the
 #      first, with the line to write; an error under --strict. The filed program, `default`, lists, a nested switch, every
@@ -20,7 +21,6 @@
 #   N  what says that nothing is meant: `{ }`, `break;`, the last label before the switch's `}`: silent, under --strict too
 #
 # mutant: last_of_a_value src/frontend/parse/switch.cyr PARSE_SWITCH "if (load32(ta) == 0) {" => "if (1 == 1) {" -> "D1 (x86"
-# mutant: list_end_unsynced src/frontend/parse/fn/const_eval.cyr _cst_ctx_skip "stop, 31, stop" => "stop, stop, stop" -> "L4 (x86"
 # mutant: hit_on_another_value src/frontend/parse/switch.cyr _sw_case_hit "return EJCC(S, 0x84);" => "return EJCC(S, 0x85);" -> "L14 (x86"
 # mutant: hit_not_patched src/frontend/parse/switch.cyr PARSE_SWITCH "EPATCH(S, vec_get(_sw_hits, hn));" => "" -> "L14 (x86"
 # mutant: u128_low_word src/frontend/parse/switch.cyr _sw_case_hit "if (swh != 0 - 1) {" => "if (0 == 1) {" -> "T (x86"
@@ -38,6 +38,15 @@
 # mutant: escape_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "{ q = o + 4; }" => "{ q = o + 3; }" -> "E26 (x86"
 # mutant: labels_at_once src/frontend/parse/switch.cyr _sw_labels "k = _ce_extent(S, a);" => "k = _sw_colon(S, a - 1);" -> "E27 (x86"
 # mutant: cut_unsaid src/frontend/parse/fn/call_args.cyr _src_span_nm "    if (wp == lim) { wp = _fsn_lit(S, lim - 1, \" ..\", lim + 8); }" => "" -> "E28 (x86"
+# mutant: colon_steps_a_token src/frontend/parse/switch.cyr _sw_step "var b = _sw_body(S, k, 1 - ok);" => "var b = 0 - GTI(S) - 1;" -> "L15 (x86"
+# mutant: refused_and_no_colon src/frontend/parse/switch.cyr _sw_step "if (ok == 1) { ERR_EXPECT(S, 49); } else { k = ci + 1; }" => "ERR_EXPECT(S, 49);\n    if (ok == 0) { k = ci + 1; }" -> "L20 (x86"
+# mutant: refused_from_its_end src/frontend/parse/switch.cyr _sw_step "else { k = ci + 1; }" => "" -> "L29 (x86"
+# mutant: label_said_twice src/frontend/parse/switch.cyr _sw_step "if (b == k) { _err_dup_at(b, 1); }" => "" -> "L25 (x86"
+# mutant: open_brace_is_a_body src/frontend/parse/switch.cyr _sw_body "if (t == 13 && _lx_br > 0) { return 0 - i - 1; }" => "" -> "L26 (x86"
+# mutant: equals_is_a_statement src/frontend/parse/switch.cyr _sw_body "if (t == 4) { i = i + 1; t = TOKTYP(S, i); }" => "" -> "L24 (x86"
+# mutant: assignment_from_its_equals src/frontend/parse/switch.cyr _sw_body "if (v == 0) { return 0 - k; }" => "" -> "L22 (x86"
+# mutant: labels_latch_kept src/frontend/parse/switch.cyr PARSE_SWITCH "    _panic = pl;" => "" -> "L27 (x86"
+# mutant: replay_is_no_refusal src/frontend/parse/fn/const_eval.cyr _cst_ctx_val "if (_ew_mute == 0 || _unp_said != u) { end = 0 - end; }" => "" -> "L20 (x86"
 # mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "{ lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "{ lbad = 1; }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
@@ -118,6 +127,26 @@ row L10 "an array's size is one value" no "error:<source>:1:17: expected ']', go
 KF='fn kf<T, U>(a: T): i64 { return a; }\n'
 row L13 "a call with type arguments is one value" no "error:<source>:3:45: unknown name 'kf' $UK|error:<source>:3:62: unknown name 'zz' $UK" "$KF$(sw 'case kf<i64, i64>(1), zz: return 1;')syscall(60, f(1));\n"
 row L14 "... two compares of constants are two: 1 and 0" 55 - "$(sw 'case K < 7, K > (9): return 5;')syscall(60, f(1) + f(0) * 10);\n"
+
+# a label with no `:`: said once, its body read, and the fn below stands outside this one
+WW='fn g(): i64 { return ww; }\n'
+W3="error:<source>:3:22: undefined variable 'ww' (missing include or enum?)"
+XC="expected ':', got"
+row L15 "no : before a {, behind a list" no "$E2:50: $XC '{'|$W3" "$(sw 'case 1, 2 { return 1; } case 3: return 2; default: return 0;')$WW"
+row L16 "... no value there: that alone" no "$E2:48: $NC|$W3" "$(sw 'case 1, { return 1; } case 3: return 2; default: return 0;')$WW"
+row L17 "... behind one value and default, a real error between them" no "$E2:47: $XC '{'|$E2:76: undefined variable 'zz' (missing include or enum?)|$E2:88: $XC '{'|$W3" "$(sw 'case 1 { return 1; } case 3: return zz; default { return 0; }')$WW"
+row L18 "... in the jump table" no "$E2:47: $XC '{'|$E2:68: $XC '{'|$E2:97: undefined variable 'zz' (missing include or enum?)|$E2:109: $NC|$E2:131: $XC '{'|$W3" "$(sw 'case 1 { return 1; } case 2 { return 1; } case 3: return zz; case 4, { return 1; } default { return 0; }')$WW"
+row L19 "no : before the switch's }" no "$E2:65: $XC '}'|$W3" "$(sw 'case 1: return 1; case 2')$WW"
+row L20 "... no value there" no "$E2:66: $NC|$W3" "$(sw 'case 1: return 1; case 2,')$WW"
+row L21 "... behind default" no "$E2:66: $XC '}'|$W3" "$(sw 'case 1: return 1; default')$WW"
+row L22 "no : before a statement: a var, an if, a break, an assignment" no "$E2:47: $XC var|$E2:75: $XC if|$E2:91: undefined variable 'zz' (missing include or enum?)|$E2:104: $XC break|$E2:119: $XC identifier 'r'|$W3" "$(sw 'case 1 var x = 3; return x; case 2 if (d) { return zz; } case 3 break; default r = if (d) { 3 } else { 4 };')$WW"
+row L23 "a refused if value, a ( left open, a refused call, each before a {" no "$E2:49: unknown name 'zz' $UK|$E2:92: expected ')', got '{'|$E2:111: unknown fn 'kf' $UK|$W3" "$(sw 'case if (zz) { 4 } else { 9 } { return 1; } case (1 { return 2; } case kf(1, n: 2 { return 3; } default: return 0;')$WW"
+row L24 "=>, one more number and = in its place" no "$E2:47: $XC '='|$E2:71: $XC number 2|$E2:83: undefined variable 'zz' (missing include or enum?)|$E2:96: $XC '='|$W3" "$(sw 'case 1 => { return 1; } case 1 2: { return zz; } case 3 = { return 2; } default: return 0;')$WW"
+row L25 "no : before another label" no "$E2:47: $XC case|$E2:73: $XC case|$W3" "$(sw 'case 1 case 2: return 1; default case 3: return 0;')$WW"
+row L26 "a { typed for the :" no "$E2:47: $XC '{'|$E2:71: undefined variable 'zz' (missing include or enum?)|$W3" "$(sw 'case 1 { r = 5; case 2: return zz; default: return 0;')$WW"
+row L27 "a body above a refused label has errors of its own" no "$E2:58: unexpected ';'|$E2:68: $NC|$E2:97: undefined variable 'yy' (missing include or enum?)|$W3" "$(sw 'case 5: return 1 +; case 1, { return 1; } case 3: return yy;')$WW"
+row L28 "in a generic nothing calls" no "error:<source>:1:58: $XC '{'|error:<source>:1:82: $NC" "fn g<T>(x: T, d): i64 { switch (d) { case offsetof(T, a) { return x.a; } case 3, { return 2; } default: return x.b; } return 9; }\nsyscall(60, 7);\n"
+row L29 "a ( left open in a switch in a case: its value is read past both" no "$E2:68: a tuple in a const context - a const is one value (take a tuple at run time: \`var t = ( .. );\`)|$E2:105: undefined variable 'zz' (missing include or enum?)|$W3" "$(sw 'case 1: { switch (r) { case (4 + 1: break; } } case 2, 3: return zz; default: return 0;')$WW"
 
 # the body of `case 6, 7:` is there once: the image grows by one compare, not by a second body
 B='r = r * 3 + d; r = r ^ d * 5; r = r + d * 7; r = r - d / 3; r = r * 9 + d; r = r ^ d * 11; r = r + d * 13; r = r * 15 - d;'
@@ -250,7 +279,7 @@ row N5 "the only label" 9 - "$(sw 'case 6:')syscall(60, f(6));\n"
 row N6 "a list" 1 - "$(sw 'case 6, 7: return 1; default: return 0;')syscall(60, f(6));\n"
 FLAG=""
 
-if [ "$GATE_ROWS" -lt 300 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 300)"; fi
+if [ "$GATE_ROWS" -lt 450 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 450)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: a list gives its values one body, a value's first body is its body, and a label with no body before another is said, on every target"
