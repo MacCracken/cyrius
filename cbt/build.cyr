@@ -272,15 +272,14 @@ fn _cx_jit_build(cc, src, out, what): i64 {
 # compiler inherits THIS process's environment (there is no envp to hand CreateProcessW), so each
 # `_env_mode_switch` is saved (getenv, 6.7.19), deleted for the spawn, and put back by
 # `_win_mode_switches_restore`. What compile()'s own Windows arm sets it has put back itself
-# (`_cc_win_env_back`), so these are the shell's. An EMPTY value reads as unset here
-# and is not put back: empty is off for every one. Returns the saved values (0 = was unset).
-# CHANGELOG [6.7.11]
+# (`_cc_win_env_back`), so these are the shell's. Returns the saved values (0 = was unset; "" = set and
+# empty, put back as that). CHANGELOG [6.7.11] [6.8.6]
 #ifdef CYRIUS_TARGET_WIN
 fn _win_mode_switches_clear(): i64 {
     var saved = alloc(64);
     var i = 0;
     while (_env_mode_switch(i) != 0) {
-        store64(saved + i * 8, _win_getenv_alloc(_env_mode_switch(i)));
+        store64(saved + i * 8, getenv(_env_mode_switch(i)));
         _win_setenv(_env_mode_switch(i), 0);
         i = i + 1;
     }
@@ -1241,7 +1240,7 @@ fn _cc_store_notes_wanted(): i64 { return _dep_lock_active; }
 # hand CreateProcessW), then put back as it was, so the program run next, which may run cycc itself,
 # inherits none of it. `own` is the capture the notes are read back from; the per-target compile of the
 # distlib verify asks for none, as in the POSIX arm. `_cc_win_note_on` answers the value the switch had
-# (0: unset), for `_cc_win_note_off`. CHANGELOG [6.8.5]
+# (0: unset, "": set and empty), for `_cc_win_note_off`. CHANGELOG [6.8.5] [6.8.6]
 #ifdef CYRIUS_TARGET_WIN
 fn _cc_win_note_asked(own): i64 {
     if (own == 0 || _cc_target_env != 0) { return 0; }
@@ -1250,7 +1249,7 @@ fn _cc_win_note_asked(own): i64 {
 
 fn _cc_win_note_on(own): i64 {
     if (_cc_win_note_asked(own) == 0) { return 0; }
-    var was = _win_getenv_alloc("CYRIUS_NOTE_STORE_INCLUDES");
+    var was = getenv("CYRIUS_NOTE_STORE_INCLUDES");
     _win_setenv("CYRIUS_NOTE_STORE_INCLUDES", "1");
     return was;
 }
