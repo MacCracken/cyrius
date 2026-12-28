@@ -188,7 +188,8 @@ before this arc, in v6.8.x, by [the optimizer issue](issues/2026-12-28-ir3-is-co
 
 DWARF. Crash localization to a fn and an offset (`CYRIUS_SYMS`) is written by every native backend since v6.3.23 (not cx);
 which source line an address belongs to is written by none, nor is anything a debugger reads. To settle at the arc's open:
-which debugger it is for on each target, since Windows's read PDB files and not DWARF.
+which debugger it is for on each target, since Windows's read PDB files and not DWARF. agnos's DUST wants the same data
+([the FAE proposal](proposals/2026-12-28-agnos-fae-executable-format-and-dust.md), item 4): one record of which line each instruction came from, and two writers.
 
 ### 32-bit RISC-V (rv32), bare metal (v6.9.x, 2026-12-27)
 
