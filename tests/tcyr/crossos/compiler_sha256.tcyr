@@ -1,0 +1,42 @@
+# The SHA-256 a compiler puts in the head of a FAE file (src/common/sha256.cyr `_lk_sum`) against lib/sigil.cyr's: every
+# length to 200, where the tail and the padding take each of their shapes, and a few around a page and past 64 KB.
+# CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fmt.cyr"
+include "lib/assert.cyr"
+include "lib/sigil.cyr"
+include "src/common/sha256.cyr"
+
+fn same(p, n): i64 {
+    var a[32];
+    var b[32];
+    _lk_sum(p, n, &a);
+    sha256(p, n, &b);
+    return memeq(&a, &b, 32);
+}
+
+alloc_init();
+var buf = alloc(70000);
+var i = 0;
+while (i < 70000) { store8(buf + i, i * 31 + (i >> 8)); i = i + 1; }
+
+var bad = 0;
+var n = 0;
+while (n <= 200) {
+    if (same(buf, n) == 0) { bad = bad + 1; }
+    n = n + 1;
+}
+assert_eq(bad, 0, "every length from 0 to 200");
+assert_eq(same(buf, 4095) + same(buf, 4096) + same(buf, 4097), 3, "around a page");
+assert_eq(same(buf + 3, 65591), 1, "past 64 KB, from an odd address");
+
+# the published digest of "abc"
+var d[32];
+_lk_sum("abc", 3, &d);
+var top = load8(&d) * 0x1000000 + load8(&d + 1) * 0x10000 + load8(&d + 2) * 256 + load8(&d + 3);
+assert_eq(top, 0xba7816bf, "\"abc\" opens ba7816bf");
+
+var r = assert_summary();
+sys_exit(r);

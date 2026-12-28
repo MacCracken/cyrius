@@ -247,6 +247,9 @@ cp "$ROOT/src/version_str.cyr" "$L/src/"
 # `#derive(..)` line (derive_line.cyr).
 mkdir -p "$L/src/frontend/lex"
 cp "$ROOT/src/frontend/lex/attr.cyr" "$ROOT/src/frontend/lex/derive_line.cyr" "$L/src/frontend/lex/"
+# 6.8.6: cbt/deps/sha256.cyr includes the SHA-256 the compiler has too.
+mkdir -p "$L/src/common"
+cp "$ROOT/src/common/sha256.cyr" "$L/src/common/"
 cp "$CC" "$L/build/cycc"; chmod +x "$L/build/cycc"
 printf '9.9.9\n' > "$L/VERSION"
 printf '[release]\nbins = ["cycc", "cyrius", "cyrius-lsp", "ark"]\ncross_bins = []\nscripts = []\n' > "$L/cyrius.cyml"
