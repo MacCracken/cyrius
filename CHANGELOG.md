@@ -553,7 +553,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   takes a value through a dereference or a parenthesised field (GS11 in `generic_deref_pointer_param.sh`; GDR13, GDR14 and GP19 in
   `paren_field_access.sh`). The rows that held the code for it run without it since a generic waits for the type that calls it.
 - **`release-gate.sh` runs the gates' declared mutants on half the CPUs**, no longer on four at most: with 4,189 of them that step alone took 2 hours
-  45 minutes of 3 hours 4. `RG_MUTATE_JOBS` sets another number, as before. `scripts/qemu-corpus.sh` prints a failed row once.
+  45 minutes of 3 hours 4. The gate takes 2 hours now. `RG_MUTATE_JOBS` sets another number, as before. `scripts/qemu-corpus.sh` prints a failed row
+  once.
 - **The gate on a parameter's type among many enums** (`generic_definitions_scale_linear.sh`, row `[types]`) compares with the same file written with
   `i64` parameters. The slow way it watches for costs 5 times that; by doubling the file it cost 2.5 to 3.0 times, at the row's limit.
 - **cycc is 3,044,160 B** (`.text` 2,907,536), 62,640 B more than 6.8.4's 2,981,520. `cycc-native-aarch64` is 3,740,608 B (3,608,312), 1.23
@@ -562,8 +563,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - **Speed:** a self-compile takes 335 ms in the recorded run on a quiet box (332 at 6.8.4). Head to head on one core, the least of 15 runs,
   6.8.4's source takes 326 ms with 6.8.4's compiler and 323 with this one, and this release's own source 331 ms: 5,987 M instructions, where 6.8.4's
   takes 5,857 M.
-- **`release-gate.sh` is GREEN on `@GATE@`**: the fixpoint, the seed derivation, check.sh's @SHELL@ of @SHELL@ shell gates and the driver's @DRIVER@
-  rows with @SKIPS@ SKIPs, the stub sweep, and all @MUTANTS@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+- **`release-gate.sh` is GREEN on `a6c2274b2`**: the fixpoint, the seed derivation, check.sh's 795 of 795 shell gates and the driver's 128
+  rows with 0 SKIPs, the stub sweep, and all 4,188 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
   the compiler to the same bytes on real hardware and pass the 1,031 files of the corpus; what a machine cannot run it skips by name. rv installed
   the riscv64 archive and worked with it. The commits after it change documents and the version only.
 - **Not run:** a riscv64 kernel image on a board, and the corpus with `CYRIUS_DCE=1` on real hardware, as at 6.8.4.
