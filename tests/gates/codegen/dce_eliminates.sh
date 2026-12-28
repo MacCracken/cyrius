@@ -25,7 +25,7 @@
 #
 # Mutants (programs/dev/mutate.cyr): the compaction declined everywhere, the dead code padded as before v6.5.72; cause 6
 # above put back, a fn address left unrepaired; and the float probe refused.
-# mutant: compaction_off src/backend/common/runtime.cyr _dce_compact_why "return rw;" => "return \"off\";" -> "axis1: no elimination line"
+# mutant: compaction_off src/backend/common/runtime.cyr _dce_compact_why "return _wp_registry_why();" => "return \"off\";" -> "axis1: no elimination line"
 # mutant: fn_address_stale src/backend/x86/fixup.cyr _fx_patch "_fx_patch_fn(coff, idx, entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_fn(coff, idx, entry, kmode); }" -> "axis2: the eliminated cycc"
 # mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
 #   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])

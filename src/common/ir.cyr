@@ -1899,9 +1899,11 @@ fn wp_compact(S): i64 {
     # x86 family only: aarch64 and riscv64 keep no position tables of this shape and have a pass of
     # their own that reads the words (backend/common/dce_words.cyr), and cx is bytecode.
     if (_BACKEND_X86_CODE == 0) { return 0; }
-    # kmode 2/3 (shared / object) use rip-relative disp32 to data, which nothing records —
-    # the same exclusion the per-fn pass has carried since v5.6.27.
-    if (L64(S + 0x18FCA0) > 1) { return 0; }
+    # At the seam (CYRIUS_IR=3) not for `shared;` / `object;`, the exclusion the per-fn pass has carried since v5.6.27.
+    # ⛔ The runs go too. They are NOPs in LIVE fns. Left in the table, CYRIUS_DCE=1's pass took them for dead bodies: a
+    # jump to the start of one became a trap, or the build was refused (_wp_dead_xfer). After the patch walk a `shared;`
+    # image compacts: _fx_relay writes its rip-relative addresses again. CHANGELOG [6.8.6]
+    if (_wp_post_patch == 0) { if (L64(S + 0x18FCA0) > 1) { _wpnr_n = 0; return 0; } }
     if (_wpnr_n == 0) { return 0; }
     # A saturated registry means an INCOMPLETE repair list, and a partial repair is worse
     # than none. Decline the whole pass: correct code, merely unoptimised.
@@ -1964,6 +1966,8 @@ fn wp_compact(S): i64 {
         if (fend > 0) { S64(_fnt_codeend + qi * 8, fend - _wp_shift(S, fend)); }
         qi = qi + 1;
     }
+    # `shared;`: _cyrius_init's code offset (DT_INIT) waits in the slot the image's length takes later.
+    if (L64(S + 0x18FCA0) == 2) { var io = L64(S + 0x1903F8); S64(S + 0x1903F8, io - _wp_shift(S, io)); }
     _wp_fnr_shift(S);   # the losing bodies' ranges, read by FIXUP's seed pass after the seam
     # Stage 4 — switch jump tables. A table is DATA living inside `.text`, holding
     # `target_cp - table_cp` deltas; both ends move independently, so each entry is

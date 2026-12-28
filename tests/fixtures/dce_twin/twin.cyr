@@ -1,0 +1,71 @@
+# One program, and with `#define DEAD` in front of it the same program with dead code in every place dead code can
+# stand: before the first live fn, between two, behind the last. CYRIUS_DCE=1 makes of the second the first, byte for
+# byte (tests/gates/codegen/dce_every_layout_compacts.sh). So the dead code names what the live code names too, in the
+# same order: an import, a string and a global that only it names would be another thing that has to go.
+# `#define QUIET` for an image with no system calls: a kernel, a UEFI application.
+#ifdef DEAD
+var _DEADG: i64[9] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 };
+var _DEADZ: i64[700];
+fn _dead_first(x): i64 { var b: i64[40]; b[3] = x; _DEADZ[x] = b[3]; return b[3] + load8("only dead code reads this"); }
+#endif
+var G = 40;
+var Z: i64[33];
+var T: i64[3] = { 11, 22, 33 };
+var MSG = "live text\n";
+fn cb(x): i64 { return x * 2 + G; }
+var FP = &cb;
+#ifdef DEAD
+fn _dead_mid(x): i64 {
+    _DEADG[2] = x + G + Z[1];
+    if (x > 3) { return _dead_first(x - 1); }
+    switch (x) {
+        case 1: { return cb(5); }
+        case 2: { return 6; }
+        case 3: { return 7; }
+        case 4: { return 8; }
+        case 5: { return 9; }
+        case 6: { return 10; }
+        default: { return callptr(&cb, x); }
+    }
+    return 0;
+}
+#endif
+fn say(p, n): i64 {
+    #ifndef QUIET
+    syscall(1, 1, p, n);
+    return syscall(3, 99) + syscall(8, 99, 0, 0);
+    #endif
+    return 0 - 18;
+}
+fn sw(v): i64 {
+    switch (v) {
+        case 1: { return 5; }
+        case 2: { return 6; }
+        case 3: { return 7; }
+        case 4: { return 8; }
+        case 5: { return 9; }
+        case 6: { return 10; }
+        case 7: { return 12; }
+        default: { return 0; }
+    }
+    return 0;
+}
+fn twice(x): i64 { return x; }
+fn twice(x): i64 { return x * 2; }
+#ifdef DEAD
+fn _dead_calls(x): i64 { return say(MSG, x) + sw(x) + twice(x) + _dead_last(x) + _dead_mid(x); }
+#endif
+fn main(): i64 {
+    var i = 0;
+    while (i < 33) { Z[i] = i + T[i % 3]; i = i + 1; }
+    if (say(MSG, 10) != 0 - 18) { return 1; }
+    if ((&Z & 15) != 0 || (&T & 15) != 0) { return 2; }
+    if (callptr(FP, 5) != 50 || callptr(&cb, 1) != 42) { return 3; }
+    if (sw(6) != 10 || sw(7) != 12 || sw(9) != 0) { return 4; }
+    if (Z[32] != 65 || T[0] != 11 || twice(4) != 8) { return 5; }
+    if (load8("Az") != 65) { return 6; }
+    return 70;
+}
+#ifdef DEAD
+fn _dead_last(x): i64 { var f = &_dead_mid; return f + x + _dead_first(2); }
+#endif

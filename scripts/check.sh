@@ -1986,14 +1986,10 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_monotonic_clock_rdtsc.sh"
 # wall-clock ids as wall time. Mutations in its header.
 _chk_gate "$ROOT/tests/gates/platform/clock_epoch_secs_coarse.sh"
 
-# ⛔ v6.6.1 — `CYRIUS_DCE=1` emitted a PE that faulted 0xC0000005 BEFORE main, and an x86 Mach-O
-# that SIGSEGV'd on real Intel-Mac hardware. v6.5.72 made DCE physically remove dead bodies and
-# shrink GCP(S), but `_pe_layout(S)` runs at the TOP of FIXUP off the PRE-elimination length, so
-# the import payload got written at the post-compaction cursor while the section header still
-# named the old offset — the loader mapped the IAT from zero padding. The filing named only
-# `--win`; Mach-O was ALSO broken, unreported, by its data, which did not move with the code. It compacts since 6.8.6;
-# a PE still declines, and says why.
-_chk_gate "$ROOT/tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh"
+# 6.8.6 — CYRIUS_DCE=1 takes dead code out of every x86_64 image: what is left is byte for byte the program without it, on 16
+# layouts, and the ones this box can run do run. From 6.5.72 to 6.6.0 a PE lost its imports that way and faulted before main,
+# and an Intel Mach-O its data; from 6.6.1 to 6.8.5 both, --pie and `shared;` declined.
+_chk_gate "$ROOT/tests/gates/codegen/dce_every_layout_compacts.sh"
 
 # 6.8.4 — CYRIUS_DCE=1 takes dead bodies out of aarch64 and riscv64 ELF and arm64 Mach-O images too, by reading each word
 # that stays and writing the ones that go somewhere for where both ends are now. A word read wrong is a jump into the

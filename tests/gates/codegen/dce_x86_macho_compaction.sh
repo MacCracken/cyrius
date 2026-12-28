@@ -19,7 +19,7 @@
 #             instruction
 #   ir3       the same with CYRIUS_IR=3, whose own pass takes bytes out of live fns first: only then do the entries of
 #             the switch tables change
-#   pie       --pie reaches its data by distances that the pass cannot repair: it declines, says so, and runs
+#   pie       the same with --pie, whose data and fn addresses are distances
 #   cyrfmt    a shipped tool: under half its size, and it formats a file as the ELF does
 #   itself    the compiler, compacted, writes itself
 #
@@ -38,7 +38,7 @@
 # mutant: fn_address_left src/backend/x86/fixup.cyr _fx_patch "_fx_patch_fn(coff, idx, entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_fn(coff, idx, entry, kmode); }" -> "runs: compacted"
 # mutant: arrays_on_8 src/backend/x86/fixup.cyr _fx_relay "_fx_var_layout(S, dbase, pfx)" => "_fx_var_layout(S, dbase + 8, pfx)" -> "runs: compacted"
 # mutant: table_left src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;" -> "ir3: compacted"
-# mutant: declines_again src/backend/common/runtime.cyr _dce_compact_why "    var fmt = _emit_fmt(S);" => "    var fmt = _emit_fmt(S);\n    if (fmt == 1) { return \"it waits\"; }" -> "shrinks"
+# mutant: declines_again src/backend/common/runtime.cyr _dce_compact_why "    return _wp_registry_why();" => "    if (_emit_fmt(S) == 1) { return \"it waits\"; }\n    return _wp_registry_why();" -> "shrinks"
 # CHANGELOG [6.8.6]
 #
 # Exit 77 = no x86_64 Linux: nothing here can be run.
@@ -186,10 +186,10 @@ if image ir3 "$T/i0" "$T/p.cyr" CYRIUS_IR=3 && image ir3 "$T/i1" "$T/p.cyr" CYRI
     runs "ir3: plain" "$T/i0"
     runs "ir3: compacted" "$T/i1"
 fi
-if image pie "$T/e1" "$T/p.cyr" CYRIUS_PIE=1 CYRIUS_DCE=1; then
-    if grep -q '^note: .* bytes NOPed; compaction declined on x86_64 Mach-O: position-independent code ' "$T/e1.err"; then ok "pie: it declines, and says why"
-    else bad "pie: no reason, or another: $(cat "$T/e1.err")"; fi
-    runs "pie: runs" "$T/e1"
+if image pie "$T/e0" "$T/p.cyr" CYRIUS_PIE=1 && image pie "$T/e1" "$T/p.cyr" CYRIUS_PIE=1 CYRIUS_DCE=1; then
+    shorter "pie: shrinks" "$T/e0" "$T/e1"
+    runs "pie: plain" "$T/e0"
+    runs "pie: compacted" "$T/e1"
 fi
 
 # src/common/ir.cyr with one level of its indent gone, so the tool has work on most lines

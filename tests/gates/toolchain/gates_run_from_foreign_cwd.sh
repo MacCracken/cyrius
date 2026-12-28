@@ -101,7 +101,7 @@ _has_root_cd "$T/nocd.sh" && _fail "axis 5: the detector does not flag a gate wi
 _has_root_cd "$T/withcd.sh" || _fail "axis 5: the detector flags a gate that has its cd (self-test)"
 for g in codegen/aggregate_copy_all_words codegen/aggregate_copy_assign_slots \
          codegen/call_site_stack_alignment codegen/cx_forward_read_constant_global \
-         codegen/dce_eliminates codegen/dce_pe_macho_layout_declines_compaction \
+         codegen/dce_eliminates codegen/dce_every_layout_compacts \
          codegen/decode_len_coverage codegen/dx01_syms_parity codegen/f64_exp_infinite_argument \
          codegen/f64v4_ymm_disasm codegen/inline_directive codegen/inline_simd256_return_lanes \
          codegen/ir_edges_scaling codegen/ir_nop_harvest codegen/simd_direct_form \

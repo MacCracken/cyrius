@@ -531,8 +531,10 @@ fn _fx_data(S, sw, fnc, dce_enabled): i64 {
 # ⛔ 6.8.6 — CYRIUS_DCE=1: THE IMAGE IS LAID OUT ONCE MORE, WITHOUT ITS DEAD CODE AND DATA, AND EVERY ADDRESS IS WRITTEN
 # AGAIN. wp_compact (ir.cyr) moved the code and repaired what goes from code to code by itself (the recorded rel32s, the
 # switch tables, the tables of positions). What a fixup names is written here by the fns that wrote it the first time:
-# a call, a fn's address, a string, a global. So each layout is computed by its own code from the shorter GCP(S); through
-# 6.8.5 wp_compact did it with arithmetic of its own on the addresses.
+# a call, a fn's address, a string, a global, an import. So an absolute address, a rip-relative one (--pie, `shared;`)
+# and a PE's import are one path, and each layout is computed by its own code from the shorter GCP(S). 6.5.72 moved the
+# code of a PE and left its section headers, import addresses and relocations behind: every import resolved to 0 and the
+# first call faulted, 0xC0000005, before main (6.6.1 - 6.8.5 declined PE, x86_64 Mach-O, --pie and `shared;` for it).
 # ⚠ The order: the drops (_fx_data), the move, the layout, the patches. The caps run here with the flag: what was dropped
 # cannot refuse the image. Before the note: a refused image prints none.
 fn _fx_relay(S, kmode): i64 {
@@ -1553,8 +1555,8 @@ fn _so_exports(S): i64 {
 
 # The end of a shared object's file when its strings end at `str_end`: .dynsym, .dynstr, .gnu.hash and
 # .dynamic follow them, each 8-aligned (EMITELF_SHARED). 6.7.20: FIXUP lays the zero globals out from
-# here — past the file, in the PT_LOAD's p_memsz. The dead-code pass never compacts a shared object
-# (_dce_compact_why), so the exports FIXUP counts are the ones EMITELF_SHARED writes. CHANGELOG [6.7.20]
+# here — past the file, in the PT_LOAD's p_memsz. An export is a root of the dead-code pass (_dce_so_roots), so no
+# compaction takes one out and the exports FIXUP counts are the ones EMITELF_SHARED writes. CHANGELOG [6.7.20] [6.8.6]
 fn _so_file_end(S, str_end): i64 {
     _so_exports(S);
     var dynsym_off = (str_end + 7) & (0 - 8);
