@@ -7645,6 +7645,8 @@ dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (--no
                              # also for run / test / check and the others below (6.8.6)
 bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
                              # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
+fae = true                   # `cyrius build --agnos` writes a FAE file, agnos's own format, and not an ELF (6.8.6);
+                             # nothing for another target; --fae / CYRIUS_FAE=1, --no-fae / CYRIUS_FAE=0
 ```
 
 They configure every `cyrius build` in the project — a bare one AND `cyrius build <other source>
@@ -14024,6 +14026,40 @@ naming one — `async fn requires CYRIUS_ASYNC=1` — unactionable); it opened i
 agnos `mkdir`), so every compile died; and it had no pin-drift check, so a drifted pin built
 silently whatever the two pin knobs said. It runs whole under the fake kernel of
 `tests/gates/platform/agnos_peer_fake_kernel.sh` axis 14. See CHANGELOG [6.7.16].
+
+### FAE, AGNOS's own program format (6.8.6)
+
+`--fae` writes the program as **FAE** (Formatted AGNOS Executable) and not as an ELF: a one-page head with the
+project's name, its version and a hash of each part, then the code, the data, and **DUST**, the debug information. The
+agnos kernel checks the hashes before it runs the program, and DUST names the functions that led to a crash.
+
+```sh
+cyrius build --agnos --fae src/main.cyr build/myapp
+```
+
+An agnos program is an ELF unless you ask. FAE needs agnos 1.59.0 or later, and gdb and `readelf` read only the ELF.
+
+`cyrius build` has one setting with three ways to give it, as for `dce`: `[build] fae = true`, over it `CYRIUS_FAE`
+(`1` or `0`), over both `--fae` or `--no-fae`. The key says what `--agnos` writes, so a project that has it still
+builds for Linux. The argument without `--agnos` is an error, and so is the variable in a build for another system:
+
+```text
+error: --fae needs --agnos: FAE is agnos's own format
+error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1
+```
+
+With `--win` or a bare-metal target the variable is dropped, as every format is that the shell names.
+
+The name and the version are `[package]`'s; without a manifest both are empty. What a FAE file cannot hold is an error
+by name, rc 1, and the output that stood there is left alone:
+
+- a name over 31 bytes or a version over 15, a control byte in one, or one that is not UTF-8. None is ever cut;
+- a program over 16 MB of file, or over 32 MB of data and zeros;
+- `--pie`, `CYRIUS_WX=0`, and a source with `kernel;`, `shared;` or `object;`.
+
+DUST adds about 40 bytes for each function, its name included, and is never loaded. `CYRIUS_DUST=0` leaves it out.
+The same source gives the same file on every machine: it holds no time, no host's name and no path of the machine. The
+format, and how to look up an address and walk a stack with DUST, is in [fae-format.md](../fae-format.md).
 
 ### AGNOS Syscall ABI
 
