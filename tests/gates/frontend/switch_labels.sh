@@ -6,20 +6,33 @@
 #
 # THE DEFECTS (6.8.5 and before). One value in two labels ran the first body with fewer than four labels and on every
 # target without a jump table, and the last one on x86_64 and PE with four or more. `case 6, 7: return 1;` was refused
-# (*expected ':', got ','*): there was no way to give two values one body.
+# (*expected ':', got ','*): there was no way to give two values one body. And `case 6: case 7: return 1;`, C's way to
+# write it, did nothing for a 6, with no message.
 #
 # ROWS (each program's exit status and every error and warning line it gets, on every target)
 #   D  one value in two labels: the first body, in the compares and in the jump table (agent default a9)
 #   L  a list: what is refused in one, each once and in sync; its body is written once
 #   T  tests/tcyr/crossos/switch_value_list.tcyr, what a list does, on every target and in x86_64's compile modes
+#   E  a label with no body because another label stands there: one warning for the labels that stand together, at the
+#      first, with the line to write; an error under --strict. The filed program, `default`, lists, a nested switch, every
+#      kind of body a switch can stand in; after a refused value that error alone
+#   N  what says that nothing is meant: `{ }`, `break;`, the last label before the switch's `}`: silent, under --strict too
 #
 # mutant: last_of_a_value src/frontend/parse/switch.cyr PARSE_SWITCH "if (load32(ta) == 0) {" => "if (1 == 1) {" -> "D1 (x86"
 # mutant: list_end_unsynced src/frontend/parse/fn/const_eval.cyr _cst_ctx_skip "stop, 31, stop" => "stop, stop, stop" -> "L4 (x86"
-# mutant: hit_on_another_value src/frontend/parse/switch.cyr _sw_case_hit "return EJCC(S, 0x84);" => "return EJCC(S, 0x85);" -> "T (x86"
-# mutant: hit_not_patched src/frontend/parse/switch.cyr PARSE_SWITCH "EPATCH(S, vec_get(_sw_hits, hn));" => "" -> "T (x86"
+# mutant: hit_on_another_value src/frontend/parse/switch.cyr _sw_case_hit "return EJCC(S, 0x84);" => "return EJCC(S, 0x85);" -> "L14 (x86"
+# mutant: hit_not_patched src/frontend/parse/switch.cyr PARSE_SWITCH "EPATCH(S, vec_get(_sw_hits, hn));" => "" -> "L14 (x86"
 # mutant: u128_low_word src/frontend/parse/switch.cyr _sw_case_hit "if (swh != 0 - 1) {" => "if (0 == 1) {" -> "T (x86"
 # mutant: type_arguments_part_it src/frontend/parse/fn/const_eval.cyr _cex_operand "if (o >= 0) { return _cex_group(S, o); }" => "" -> "L13 (x86"
-# mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "                    case_count = case_count + 1;\n                }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "                    case_count = case_count + 1;\n                }\n                lgo = 0;" -> "T (x86"
+# mutant: nothing_said src/frontend/parse/switch.cyr _sw_empty "if (TOKTYP(S, k) != 58 && TOKTYP(S, k) != 59) { return 0; }" => "return 0;" -> "E1 (x86"
+# mutant: strict_builds src/frontend/parse/switch.cyr _sw_empty "_had_error = 1; } else {" => "} else {" -> "E3 (x86"
+# mutant: said_per_label src/frontend/parse/switch.cyr _sw_empty "        _warn_seen(k, tg, a);   # said with the first\n" => "" -> "E5 (x86"
+# mutant: said_per_instance src/frontend/parse/switch.cyr _sw_empty "if (_warn_seen(ci, tg, a) == 1) { return 0; }" => "_warn_seen(ci, tg, a);" -> "E13 (x86"
+# mutant: said_after_an_error src/frontend/parse/switch.cyr PARSE_SWITCH " else { lbad = 1; }" => "" -> "E17 (x86"
+# mutant: default_is_a_value src/frontend/parse/switch.cyr _sw_empty "    if (TOKTYP(S, k) == 59) {\n" => "    if (TOKTYP(S, k) == 99) {\n" -> "E6 (x86"
+# mutant: the_copy_is_asked src/frontend/parse/switch.cyr _sw_empty "if (_gk_on == 1) {" => "if (_gk_on == 9) {" -> "E21 (x86"
+# mutant: copies_share_a_mark src/frontend/parse/switch.cyr _sw_empty "a = _gk_c0;\n            ci = _gk_at(_gk_cb, ci - a);" => "ci = _gk_at(_gk_cb, ci - _gk_c0);" -> "E22 (x86"
+# mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "lbad = 1; }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -36,6 +49,7 @@ unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CY
     CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX CYRIUS_DIAG_UNBUFFERED
 cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
 skips=0
+hung=0   # 1 = a program did not end (red): the rest are compiled, and not run
 mkdir -p "$T/cc"
 
 LEGS=""
@@ -64,8 +78,10 @@ row() {
         fi
         if [ "$rc" != 0 ] || [ ! -s "$T/p.$leg" ]; then bad "$1 ($leg): $2: does not compile, rc $rc"; continue; fi
         if ! drv_runs "$d"; then ok "$1 ($leg): $2: compiled"; continue; fi
+        [ "$hung" = 0 ] || continue
         x=0
         DRV_TIMEOUT=60 drv_run "$d" "$T/cc" "$T/p.$leg" > /dev/null 2>&1 < /dev/null || x=$?
+        [ "$x" -ne 124 ] || hung=1
         if [ "$x" = "$3" ]; then ok "$1 ($leg): $2: $3"; else bad "$1 ($leg): $2: exit $x, want $3"; fi
         rm -f "$T/p.$leg.exe"
     done
@@ -139,7 +155,6 @@ judged() {
     bad "$1: exit $2, '$(tail -1 "$3" | tr -d '\r')' (want 99 rows)"
     [ "$2" -ne 124 ] || hung=1
 }
-hung=0   # a leg that did not end: the rest are not waited for
 for m in "" CYRIUS_IR=1 CYRIUS_IR=3 CYRIUS_DCE=1 CYRIUS_BOUNDS=1; do
     [ "$hung" = 0 ] || break
     if [ -n "$m" ]; then export "${m?}"; fi
@@ -161,7 +176,65 @@ for d in $LEGS; do
     judged "T ($l)" "$x" "$T/tc.txt"
 done
 
-if [ "$GATE_ROWS" -lt 100 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 100)"; fi
+# em <place> <has|have> <the labels> <the line to write; d: a default stands there> [error]: the message
+em() {
+    if [ "$2" = has ]; then a="does"; b="it does"; c=""; else a="do"; b="they do"; c="s"; fi
+    if [ "$4" = d ]; then w="remove the label$c for \`default:\` to run"; else w="write \`$4:\` for one body"; fi
+    echo "${5:-warning}:<source>:$1: '$3' $2 no body and $a not fall through - $w, or \`$3: { }\` if $b nothing"
+}
+FILED='include "lib/syscalls.cyr"
+fn is_weekend(day): i64 {
+    switch (day) {
+        case 6: case 7: return 1;
+        default: return 0;
+    }
+    return 9;
+}
+fn main(): i64 { return is_weekend(6); }
+sys_exit_group(main());
+'
+echo "E. a label with no body before another label"
+row E1 "the filed program" 9 "$(em 4:9 has "case 6" "case 6, 7")" "$FILED"
+"$CC" < "$T/p.cyr" 2>&1 > /dev/null | sed -n 2,3p > "$T/got" || true
+printf '            case 6: case 7: return 1;\n            ^\n' > "$T/want"
+if cmp -s "$T/got" "$T/want"; then ok "E1 the line and its caret"; else bad "E1 the line and its caret: $(tr '\n' '|' < "$T/got")"; fi
+row E2 "... called with 7" 1 "$(em 4:9 has "case 6" "case 6, 7")" "$(echo "$FILED" | sed 's/is_weekend(6)/is_weekend(7)/')\n"
+FLAG=--strict
+row E3 "... under --strict" no "$(em 4:9 has "case 6" "case 6, 7" error)" "$FILED"
+FLAG=""
+row E4 "an assignment for a body" 9 "$(em 2:40 has "case 1" "case 1, 2")" "$(sw 'case 1: case 2: r = 5;')syscall(60, f(1));\n"
+row E5 "five labels, the jump table: one line" 9 "$(em 2:40 have "case 1, 2, 3, 4" "case 1, 2, 3, 4, 5")" "$(sw 'case 1: case 2: case 3: case 4: case 5: return 1; default: return 0;')syscall(60, f(2));\n"
+row E6 "before default" 9 "$(em 2:40 has "case 1" d)" "$(sw 'case 1: default: return 8;')syscall(60, f(1));\n"
+row E7 "two before default" 9 "$(em 2:40 have "case 1, 2" d)" "$(sw 'case 1: case 2: default: return 8;')syscall(60, f(2));\n"
+row E8 "twice in one switch" 1 "$(em 2:40 has "case 1" "case 1, 2")|$(em 2:66 has "case 3" "case 3, 4")" "$(sw 'case 1: case 2: return 1; case 3: case 4: return 2; default: return 0;')syscall(60, f(2));\n"
+row E9 "a list, then a list" 1 "$(em 2:40 has "case 1, 2" "case 1, 2, 3, 4")" "$(sw 'case 1, 2: case 3, 4: return 1; default: return 0;')syscall(60, f(4));\n"
+row E10 "a switch in a case" 4 "$(em 2:61 has "case 1" "case 1, 2")" "$(sw 'case 2: switch (d) { case 1: case 2: return 4; } case 3: return 1; default: return 0;')syscall(60, f(2));\n"
+CF='const fn kf(a: i64, n: i64): i64 { return a + n; }\n'
+row E11 "values as they are written" 1 "$(em 3:40 have "case K, 0 - 4" "case K, 0 - 4, (1 + 1)")" "$CF$(sw 'case K: case 0 -   4: case (1 + 1): return 1; default: return 0;')syscall(60, f(2));\n"
+row E12 "a named argument and an if value among four" 1 "$(em 3:40 have "case kf(1, n: 2), if (1) { 4 } else { 9 }, 5" "case kf(1, n: 2), if (1) { 4 } else { 9 }, 5, 6")" "$CF$(sw 'case kf(1, n: 2): case if (1) { 4 } else { 9 }: case 5: case 6: return 1; default: return 0;')syscall(60, f(6));\n"
+GS='switch (d) { case 1: case 2: return 1; default: return 0; } return 9; }\n'
+row E13 "a generic at two types: one line" 1 "$(em 1:38 has "case 1" "case 1, 2")" "fn g<T>(x: T, d): i64 { ${GS}var b: i8 = 3;\nsyscall(60, g(5, 2) * g<i8>(b, 2));\n"
+row E14 "an #inline fn called twice: one line" 3 "$(em 2:40 has "case 1" "case 1, 2")" "#inline\nfn g(d): i64 { var r = 1; switch (d) { case 1: case 2: r = 3; default: r = 2; } return r; }\nfn m(): i64 { return g(1) * g(2); }\nsyscall(60, m());\n"
+row E15 "a closure" 9 "$(em 3:42 has "case 1" "case 1, 2")" "include \"lib/alloc.cyr\"\ninclude \"lib/fnptr.cyr\"\nfn m(): i64 { var f = |d| { switch (d) { case 1: case 2: return 1; default: return 0; } return 9; }; return fncall1(f, 1); }\nsyscall(60, m());\n"
+row E16 "outside every fn" 1 "$(em 3:14 has "case 1" "case 1, 2")" "var x = 0;\nx = 1;\nswitch (x) { case 1: case 2: x = 7; }\nsyscall(60, x);\n"
+row E17 "a refused value, then a label: that alone" no "$E2:45: unknown name 'zz' $UK" "$(sw 'case zz: case 7: return 1;')syscall(60, f(7));\n"
+row E18 "... in the middle of three" no "$E2:53: unknown name 'zz' $UK" "$(sw 'case 1: case zz: case 7: return 1;')syscall(60, f(7));\n"
+row E19 "a comment is no body" 9 "$(em 2:40 has "case 1" "case 1, 2")" "$(sw 'case 1: # nothing here\n case 2: return 1;')syscall(60, f(1));\n"
+row E20 "nor is one that #ifdef takes out" 9 "$(em 2:40 has "case 1" "case 1, 2")" "$(sw 'case 1:\n#ifdef NO_SUCH_FLAG\n return 5;\n#endif\n case 2: return 1;')syscall(60, f(1));\n"
+FLAG=--strict
+row E21 "--strict, a generic nothing calls: a body that is all of T is one" 7 - "fn g<T>(x: T, d): i64 { switch (d) { case 1: return x.a; case 2: return 1; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
+row E22 "... and three labels with none are one line, at the first" no "$(em 1:38 have "case 1, 2" "case 1, 2, sizeof(T)" error)" "fn g<T>(x: T, d): i64 { switch (d) { case 1: case 2: case sizeof(T): return x.a; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
+
+echo "N. nothing is meant"
+row N1 "an empty block" 9 - "$(sw 'case 6: { } case 7: return 1; default: return 0;')syscall(60, f(6));\n"
+row N2 "a break" 9 - "$(sw 'case 6: break; case 7: return 1; default: return 0;')syscall(60, f(6));\n"
+row N3 "the last label" 9 - "$(sw 'case 7: return 1; case 6:')syscall(60, f(6));\n"
+row N4 "the last label is default" 9 - "$(sw 'case 7: return 1; default:')syscall(60, f(6));\n"
+row N5 "the only label" 9 - "$(sw 'case 6:')syscall(60, f(6));\n"
+row N6 "a list" 1 - "$(sw 'case 6, 7: return 1; default: return 0;')syscall(60, f(6));\n"
+FLAG=""
+
+if [ "$GATE_ROWS" -lt 300 ] && [ "$GATE_FAILS" = 0 ]; then bad "only $GATE_ROWS rows ran (floor 300)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — $GATE_ROWS rows: a list gives its values one body, and a value's first body is its body, on every target"
+echo "PASS: $G — $GATE_ROWS rows: a list gives its values one body, a value's first body is its body, and a label with no body before another is said, on every target"

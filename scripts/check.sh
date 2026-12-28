@@ -1264,9 +1264,10 @@ _chk_gate "$ROOT/tests/gates/frontend/toplevel_block_var_scope.sh"
 # Host, PE (wine), aarch64, riscv64 (qemu) and cx legs run; both Macs compile.
 _chk_gate "$ROOT/tests/gates/frontend/one_declaration_per_scope.sh"
 
-# 6.8.6 (the user's D2): what a `switch`'s labels say. `case 6, 7: return 1;` gives both values one body: what a list does
-# (crossos/switch_value_list.tcyr on every target), what is refused in one. A value written twice ran its last body from
-# the jump table (x86_64 and PE) and its first everywhere else: the first, on every target.
+# 6.8.6 (the user's D2): what a `switch`'s labels say. `case 6: case 7: return 1;` did nothing for a 6, with no message: a
+# warning at the first of the labels that stand together, an error under --strict. `case 6, 7: return 1;` gives both
+# values one body: what a list does (crossos/switch_value_list.tcyr on every target), what is refused in one. A value
+# written twice ran its last body from the jump table (x86_64 and PE) and its first everywhere else: the first.
 _chk_gate "$ROOT/tests/gates/frontend/switch_labels.sh"
 
 # 6.8.4 (the user's D6): a parameter list names each parameter once - a fn's, a method's, a closure's, a trait member's.
