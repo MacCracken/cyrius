@@ -3146,7 +3146,14 @@ fn _ta_rest(S, np, gk, gi): i64 {
 }
 fn _ta_extra(S, np, gk, gi): i64 {
     if (_ta_comma(S) == 0) { return 0; }
-    if (_targ_gt_n(PEEKT(S)) > 0) { _parse_one_type_arg(S); return 0; }   # `Box<i64,>`: an empty argument, as before
+    # 6.8.6: `Box<,Pt>`, `g2<Pt,,Pt>`: an empty argument stands before this `,`, refused already. The list says no more.
+    var b = TOKTYP(S, GTI(S) - 2);
+    var said = 0;
+    if (b == 19 || b == 31) { said = 1; gk = 0; }
+    if (_targ_gt_n(PEEKT(S)) > 0) {   # `Box<i64,>`: an empty argument, as before
+        if (said == 0) { _parse_one_type_arg(S); }
+        return 0;
+    }
     var at = GTI(S);
     var n = np + 1;
     _targ_skip_arg(S);
