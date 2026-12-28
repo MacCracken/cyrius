@@ -312,25 +312,46 @@ fn _gk_check(S, r): i64 {
     return 0;
 }
 # `b = GB;` of a `b: Bx<T>` and a `GB: Bx<P3>` is wrong at every T but P3: with a carrier in the copy, an error left is
-# one at each type the program's generic structs are used at too.
+# one at each type the program's generic structs are used at too. 6.8.6: at every type in an instance, whichever
+# parameter's and however deep, and for two type parameters at each pair of them. `r = b;` of an `r: D2<P2, T>` and a
+# `b: D2<P2, P3>` was refused: P3 was no candidate.
 fn _gk_cand(S, fi, b): i64 {
     var n = GSTC(S);
     var c = 1;
     var tr = vec_new();   # the pairs parsed at
     while (c <= n && vec_len(_gk_rs) > 0) {
-        if (_sinst_base(c) > 0) {
-            var a0 = L64(_sinst + (c - 1) * 24 + 8);
-            var a1 = L64(_sinst + (c - 1) * 24 + 16);
-            if (a1 == 0) { a1 = a0; }
-            _gk_cand1(S, fi, b, a0, a1, tr);
-            if (_gk_tp1 >= 0 && a0 != a1) { _gk_cand1(S, fi, b, a1, a0, tr); }
+        if (_gk_full(S) == 1) { _gk_rs = vec_new(); }
+        elif (_sinst_base(c) > 0) {
+            var v = vec_new();
+            _gk_cargs(S, c, v);
+            var i = 0;
+            while (i < vec_len(v) * vec_len(v)) {
+                var x = vec_get(v, i / vec_len(v));
+                var y = vec_get(v, i % vec_len(v));
+                if (_gk_tp1 >= 0 || x == y) { _gk_cand1(S, fi, b, x, y, tr); }
+                i = i + 1;
+            }
         }
         c = c + 1;
     }
     return 0;
 }
+# The type arguments of instance c, and of those among them, added to v once each.
+fn _gk_cargs(S, c, v): i64 {
+    var k = 0;
+    while (k < 2) {
+        var a = L64(_sinst + (c - 1) * 24 + 8 + k * 8);
+        var i = 0;
+        while (i < vec_len(v)) { if (vec_get(v, i) == a) { a = 0; } i = i + 1; }
+        if (a != 0) {
+            vec_push(v, a);
+            if (_sinst_base(a) > 0) { _gk_cargs(S, a, v); }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
 fn _gk_cand1(S, fi, b, a0, a1, tr): i64 {
-    if (_gk_tp1 < 0) { a1 = a0; }
     if (a0 == 0 || _gk_witness(a0) == 1 || _gk_witness(a1) == 1) { return 0; }
     var i = 0;
     while (i < vec_len(tr)) {
