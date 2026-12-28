@@ -12953,10 +12953,11 @@ format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI
 (it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
 its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
 ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
-environment, knobs included) with the line — unset it.
+environment, knobs included) with the line — unset it. Each refuses `CYRIUS_FAE=1` too, after those (6.8.6): it asks for
+[agnos's own format](#fae-agnoss-own-program-format-686).
 
 `cycc_riscv64` (6.8.1) writes riscv64 ELF, and refuses the same knobs before the compile, rc 1, no output, naming the
-first one set, `CYRIUS_MACHO_ARM=1` before the others:
+first one set, `CYRIUS_MACHO_ARM=1` before the others and `CYRIUS_FAE=1` (6.8.6) after them:
 
 ```text
 error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.
@@ -12983,18 +12984,19 @@ the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TA
 
 The cx compiler (`cycc_cx`) writes cx bytecode alone — a `.cyx`, which `cxvm` runs — so since 6.7.21
 (a44) it answers every output knob another compiler reads. The three that shape a kernel image only
-leave the `.cyx` alone (below); the seven that name a format or mode it cannot write are refused,
+leave the `.cyx` alone (below); the eight that name a format or mode it cannot write are refused,
 before the compile, rc 1, no output, one line naming the first set in `cycc`'s order:
 `CYRIUS_MACHO_ARM=1` (`cycc`'s line), the x86-only formats (`CYRIUS_TARGET_EFI=1` over
 `CYRIUS_TARGET_WIN=1`, then `CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`: the aarch64 compilers'
 line), PIE (`CYRIUS_PIE=1`, or `--pie`: PIE names an ELF output, as beside a PE), then
-`CYRIUS_KERNEL=1` (the line a `kernel;` source gets):
+`CYRIUS_KERNEL=1` (the line a `kernel;` source gets), and `CYRIUS_FAE=1` last (6.8.6):
 
 ```text
 error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.
 error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.
 error: the cx bytecode output and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output, and a .cyx is none); set one
 error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)
+error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1
 ```
 
 Through 6.7.20 it read none of them and wrote its plain `.cyx`, rc 0, without a word. Any `=0` names
