@@ -751,8 +751,7 @@ fn _gs_sres(S, fi, a, lo, hi): i64 {
 }
 # ⛔ 6.8.6 (the user's D3, 2026-12-28) — `_gcall_open` FOR THE SCAN OF GENERIC fi: a list that names a type parameter of
 # fi, which is unbound here (`two<T, TT>(x, t)`), opens the call too. `_gcall_open` found no call, so its struct was
-# none to the scan and an i64 got the first word, silently. Not where a struct has the parameter's name (a call not
-# read, as before). The `(`, or -1. CHANGELOG [6.8.6]
+# none to the scan and an i64 got the first word, silently. The `(`, or -1. CHANGELOG [6.8.6]
 fn _gs_gopen(S, fi, ti): i64 {
     var o = _gcall_open(S, ti);
     if (o >= 0 || fi < 0) { return o; }
@@ -765,7 +764,6 @@ fn _gs_gopen(S, fi, ti): i64 {
     var k = ti + 2;
     while (k < e) {
         if (TOKTYP(S, k) == 2) { if (_is_tparam_of(S, fi, TOKVAL(S, k)) == 1) {
-                if (FINDSTRUCT(S, TOKVAL(S, k)) > 0) { return 0 - 1; }
                 return e + 1;
             } }
         k = k + 1;

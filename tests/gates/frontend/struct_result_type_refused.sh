@@ -231,7 +231,6 @@
 # mutant: M-SWT8 src/frontend/parse/deref_store.cyr _ssc_tmeth "    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }" => "    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }" -> "SWT9 "
 # mutant: M-SWTS1 src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "        if (kt == 19) { if (_gs_p1end == 1) { return _tok_type_sid(S, k); } }\n" => "" -> "SWTS1 "
 # mutant: M-SWTS2 src/frontend/parse/fn/generic.cyr _gs_gopen "                return e + 1;" => "                return 0 - 1;" -> "SWTS2 "
-# mutant: M-SWTS3 src/frontend/parse/fn/generic.cyr _gs_gopen "                if (FINDSTRUCT(S, TOKVAL(S, k)) > 0) { return 0 - 1; }\n" => "" -> "SWTSK3 "
 # mutant: M-SWTS4 src/frontend/parse/decl/handle.cyr _gs_dx_chain "_gs_gopen(S, fi, b) == o" => "_gcall_open(S, b) == o" -> "SWTS4 "
 # mutant: M-SWTS5 src/frontend/parse/pair_scan.cyr _tok_decl_sid "            r = _tok_type_sid(S, at);" => "            r = FINDSTRUCT(S, TOKVAL(S, at));" -> "SWTS9 "
 # mutant: M-SWTS6 src/frontend/parse/fn/def.cyr _gs_rcall_g "        if (w < 0) { w = _gs_gret_w(S, cfi, 1); }" => "" -> "SWTS6 "

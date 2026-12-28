@@ -1273,7 +1273,7 @@ fn _dsr_amp(S, d, oe, ti, at, fno, afi, sid): i64 {
 # ⛔ 6.8.6 (the user's D3, 2026-12-28) — A PLAIN FN AND THE TOP LEVEL HAVE NO INSTANCES. `_inst_name` is 0 there too,
 # so a call of a generic fn anywhere in the destination let the store through: `idp(&u).a = t;`, `*ga(&u) = t;` and
 # even `*(k + ix(1)) = t;` stored a 16-byte t's first word, silently. The call counts in a base alone (`_gtw_base`,
-# a closure in one too). CHANGELOG [6.8.6]
+# a closure in one too), for an inline enum's arms over `match idv(5)` as well (`_em_quiet`). CHANGELOG [6.8.6]
 fn _dsr_tdep(S, a, e, from): i64 {
     if (_inst_name != 0) { return 0; }
     var i = a;
