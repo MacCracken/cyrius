@@ -8,8 +8,7 @@
 # ⛔ EVERY CODE BYTE LIES IN ONE ENTRY, but for the earlier body of a fn defined twice (below). A fn can hold another
 # one's body (a closure, a generic's instance: compiled where it is first needed, with a jump over it). A lookup finds
 # the last entry that starts at or before an address, so the outer fn is written as the parts it has around the inner
-# one. Its parts share one `name` offset, and no two fns do. The code outside every fn is the top level: "<top level>",
-# where a stack begins.
+# one. No two entries overlap. The code outside every fn is the top level: "<top level>", where a stack begins.
 # The earlier body of a fn defined twice has no entry. One instruction of it runs, the first: `_fn_redirect` made it a
 # jump to the last definition, for the calls compiled in between. (An enum constructor's earlier body counts as the top
 # level: where it ended is not recorded.)
@@ -150,6 +149,8 @@ fn _dust_piece(S, D, o, fnc, at, end, top): i64 {
     return end;
 }
 # A string into the names; its offset. The names are UTF-8: a byte of a path that is none is written as U+FFFD.
+# ⛔ EQUAL STRINGS ARE NEVER MADE ONE. The offset is what says "the same fn" to a reader: the parts of a fn share it
+# (_dust_nm), and two closures, or the private `_helper` of two files, are two fns with one text.
 fn _dust_str(p): i64 {
     var at = _dust_nn;
     var d = _dust_nb + at;

@@ -42,6 +42,9 @@
 # mutant: name_any_length src/backend/fae/emit.cyr _fae_text "if (n > max) {" => "if (n > max + 1) {" -> "refused"
 # mutant: utf8_unread src/backend/fae/emit.cyr _fae_text "if (u == 0) { bad = 2; u = 1; }" => "if (u == 0) { u = 1; }" -> "refused"
 # mutant: utf8_short_form src/backend/fae/emit.cyr _fae_u8 "if (c == 0xF0) { lo = 0x90; }" => "" -> "refused"
+# mutant: names_merged src/backend/fae/dust.cyr _dust_str "    var at = _dust_nn;\n" => "    var at = 0;\n    while (at < _dust_nn) {\n        var q = 0;\n        while (load8(_dust_nb + at + q) == load8(p + q) && load8(p + q) != 0) { q = q + 1; }\n        if (load8(_dust_nb + at + q) == load8(p + q)) { return at; }\n        at = at + _cstr_len(_dust_nb + at) + 1;\n    }\n" -> "two fns with one name"
+# mutant: part_from_entry tests/fixtures/fae/fae_ref.cyr walk "load32(first_part(e));" => "load32(e);" -> "second part starts"
+# mutant: gap_unsaid tests/fixtures/fae/fae_ref.cyr look "if (pc - load32(e) >= load32(e + 4)) { return 0; }" => "" -> "no entry covers"
 # mutant: path_as_it_lies src/backend/fae/dust.cyr _dust_str "if (n == 0) {" => "if (n == 0) { n = 1; }\n        if (n == 0) {" -> "dust"
 # mutant: long_name_dropped src/backend/fae/emit.cyr _fae_text "if (_env_long == 1) {" => "if (_env_long == 2) {" -> "refused"
 # mutant: kernel_written src/backend/x86/fixup.cyr FIXUP "if (_fae_mode_refused(S) == 1) { syscall(SYS_EXIT, 1); }" => "" -> "refused"
@@ -172,6 +175,8 @@ walk "a call to nowhere" 2 "signal 11,? not in the program,atnull,main,<top leve
 walk "before the frame is set up" 3 "stop,early,main,<top level>," early first
 walk "after it is taken down" 4 "stop,late,main,<top level>," late last
 walk "at the jump of a tail call" 0 "stop,tail,main,<top level>," tail jump
+walk "where a fn's second part starts: its frame stands" 0 "stop,many,main,<top level>," many part
+walk "in code that no entry covers, and it says so" 5 "stop,? in no entry,between,main,<top level>," - gap
 
 # ── dust ──
 entry() { ref dust "$1" | awk -v n="$2" '{ m = $6; for (i = 7; i <= NF; i++) m = m " " $i } m == n { print $3, $4, $5; exit }'; }
@@ -180,6 +185,12 @@ check "dust: a thread's stack begins in _thr_entry" 1 "$(entry "$T/thr.fae" _thr
 check "dust: the top level is where a stack begins" "1 0 <source>" "$(entry "$T/thr.fae" '<top level>')"
 check "dust: one register saved, rbx" "0 1 <source>" "$(entry "$T/shapes.fae" one_kept)"
 check "dust: no register saved" "0 0 <source>" "$(entry "$T/shapes.fae" none_kept)"
+# Two closures, and the private `_helper` of two files: equal texts, four fns.
+mkdir "$T/two"
+for i in 1 2; do printf 'private\nfn _helper(x): i64 { var f = |y| y + %s; return x + (f != 0); }\npublic fn p%s(): i64 { return _helper(1); }\n' $i $i > "$T/two/h$i.cyr"; done
+printf 'include "h1.cyr"\ninclude "h2.cyr"\nfn main(): i64 { return p1() + p2(); }\n' > "$T/two/in.cyr"
+(cd "$T/two" && fae "$T/two.fae" in.cyr) || true
+check "dust: two fns with one name have two strings, and the parts of one fn have one" "2 h1.cyr _helper,1 h1.cyr <closure>,2 h2.cyr _helper,1 h2.cyr <closure>," "$(ref fns "$T/two.fae" | grep '_helper\|closure' | tr '\n' ',')"
 printf 'mod net;\nfn f(): i64 { return 1; }\nmod app;\nfn g(): i64 { return net_f(); }\nfn main(): i64 { return g(); }\n' > "$T/mod.cyr"
 fae "$T/mod.fae" "$T/mod.cyr" || true
 check "dust: a module's fns by their whole names" "<top net_f app_g app_main" "$(ref dust "$T/mod.fae" | awk '!s[$6]++ { print $6 }' | tr '\n' ' ' | sed 's/ $//')"
@@ -281,6 +292,6 @@ elf "$T/x0" "$F/shapes.cyr" CYRIUS_FAE=0 || true
 elf "$T/x1" "$F/shapes.cyr" || true
 check "elf: CYRIUS_FAE=0 is the ELF" "same 7f454c46" "$(cmp -s "$T/x0" "$T/x1" && echo same || echo differ) $(od -An -tx1 -N4 "$T/x0" | tr -d ' ')"
 
-[ $rows -ge 82 ] || { echo "  FAIL: $rows rows ran, 82 wanted"; fails=$((fails + 1)); }
+[ $rows -ge 87 ] || { echo "  FAIL: $rows rows ran, 87 wanted"; fails=$((fails + 1)); }
 if [ $fails -ne 0 ]; then echo "FAIL agnos_fae_file: $fails of $rows rows"; exit 1; fi
 echo "PASS agnos_fae_file: $rows rows"

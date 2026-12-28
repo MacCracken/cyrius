@@ -9,11 +9,13 @@
 #   fae_ref full FILE            load, and what a file cyrius writes keeps besides: the padding is zero, no signature,
 #                                DUST has its hash and its own rules, nothing follows it
 #   fae_ref dust FILE            the entries, a line each: start size frame saved file name
+#   fae_ref fns FILE             the fns, a line each: how many entries, file, name. One `name` offset is one fn
 #   fae_ref elf FILE OUT         the loaded image as an ELF, for the host's loader to map
 #   fae_ref walk FILE ELF        runs that ELF to its first fault and lists the calls, innermost first, by the DUST of
 #                                FILE
-#   fae_ref walk FILE ELF FN first|last|jump   the same, stopped at FN's first byte, at its last (its ret) or at the
-#                                jump of its tail call: no frame stands there
+#   fae_ref walk FILE ELF FN first|last|jump|part   the same, stopped at FN's first byte, at its last (its ret) or at
+#                                the jump of its tail call, where no frame stands, or where its second part starts
+#   fae_ref walk FILE ELF - gap  the same, stopped at the first byte of code that no entry covers
 #   fae_ref sample OUT           a small file of fixed bytes: altered.txt is written for it
 #   fae_ref alter FILE LIST      each line of LIST is `<verdict> = <length or -> <offset>:<hex bytes> ..`: FILE cut to
 #                                that length, with those bytes (`!` for the length: and the code's and the data's hash
@@ -182,6 +184,12 @@ fn look(pc): i64 {
     if (pc - load32(e) >= load32(e + 4)) { return 0; }
     return e;
 }
+# The first part of the fn that entry `e` is a part of. The same `name` offset says so, never the same text.
+fn first_part(e): i64 {
+    var i = 0;
+    while (load32(ent(i) + 8) != load32(e + 8)) { i = i + 1; }
+    return ent(i);
+}
 
 fn full(): cstring {
     var why = load_fae();
@@ -242,6 +250,29 @@ fn list_dust(): i64 {
     return 0;
 }
 
+fn list_fns(): i64 {
+    var i = 0;
+    while (i < dn) {
+        var e = ent(i);
+        if (first_part(e) == e) {
+            var n = 0;
+            var j = i;
+            while (j < dn) {
+                if (load32(ent(j) + 8) == load32(e + 8)) { n = n + 1; }
+                j = j + 1;
+            }
+            num(n);
+            say(" ");
+            say(file_of(e));
+            say(" ");
+            say(name_at(load32(e + 8)));
+            say("\n");
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 # The image `load` gives, as an ELF with two segments. Its bytes come from the loaded image, never from how the file
 # lies.
 fn as_elf(out): i64 {
@@ -292,7 +323,10 @@ fn peek(pid, at): i64 {
 }
 fn line_of(pc): i64 {
     var e = look(pc);
-    if (e == 0) { say("? not in the program\n"); return 0; }
+    if (e == 0) {
+        if (pc >= 0 && pc < l_code) { say("? in no entry\n"); } else { say("? not in the program\n"); }
+        return 0;
+    }
     say(name_at(load32(e + 8)));
     say(" ");
     say(file_of(e));
@@ -306,18 +340,16 @@ fn walk(pid, pc, fr, sp): i64 {
     var ret = 0;
     if (e == 0) {
         line_of(pc - BASE);
-        ret = peek(pid, sp);                       # a call to nowhere: its caller is still on the stack
+        ret = peek(pid, sp);                       # a call to nowhere, or an earlier body's jump: no frame yet
         if (look(ret - 1 - BASE) == 0) { return 0; }
     } else {
         line_of(pc - BASE);
         if (load8(e + 18) == 1) { return 0; }
         if (load8(e + 18) == 2) { say("(no frame)\n"); return 0; }
         var c = f + PAGE + pc - BASE;
-        var into = pc - BASE - load32(e);
-        var std = 0;
-        if (load32(f + PAGE + load32(e)) == 0xE5894855) { std = 1; }
-        if (std == 1 && into == 0) { ret = peek(pid, sp); }
-        elif (std == 1 && into == 1) { fr = peek(pid, sp); ret = peek(pid, sp + 8); }
+        var into = pc - BASE - load32(first_part(e));       # at the start of a later part the frame stands
+        if (into == 0) { ret = peek(pid, sp); }
+        elif (into == 1) { fr = peek(pid, sp); ret = peek(pid, sp + 8); }
         elif (load8(c - 1) == 0xC9 && load8(c) == 0xC3) { ret = peek(pid, sp); }
         elif (tail_jump(c) == 1) { ret = peek(pid, sp); }
         else { ret = peek(pid, fr + 8); fr = peek(pid, fr); }
@@ -339,12 +371,18 @@ fn tail_jump(c): i64 {
     if (load8(c) != 0xE9) { return 0; }
     return load32(c - 4) == 0x5DEC8948;
 }
-# The address of fn `name`'s first byte, of its last, or of its tail call's jump.
+# The address of fn `name`'s first byte, of its last, of its tail call's jump or of its second part; or of the first
+# byte that no entry covers.
 fn stop_at(name, where: cstring): i64 {
     var at = 0;
     var i = 0;
+    var end = 0;
     while (i < dn) {
         var e = ent(i);
+        if (streq(where, "gap") == 1) {
+            if (load32(e) != end) { return BASE + end; }
+            end = end + load32(e + 4);
+        }
         if (streq(name_at(load32(e + 8)), name) == 1) {
             if (streq(where, "last") == 1) { at = BASE + load32(e) + load32(e + 4) - 1; }
             elif (streq(where, "jump") == 1) {
@@ -354,6 +392,7 @@ fn stop_at(name, where: cstring): i64 {
                     j = j + 1;
                 }
             }
+            elif (streq(where, "part") == 1) { if (at == 0 && first_part(e) != e) { at = BASE + load32(e); } }
             elif (at == 0) { at = BASE + load32(e); }
         }
         i = i + 1;
@@ -567,7 +606,7 @@ fn syms(path): i64 {
 fn fae_main(): i64 {
     alloc_init();
     args_init();
-    if (argc() < 3) { sys_write(2, "usage: fae_ref load|full|dust|elf|walk|alter FILE [..]\n", 55); return 2; }
+    if (argc() < 3) { sys_write(2, "usage: fae_ref load|full|dust|fns|elf|walk|alter FILE [..]\n", 59); return 2; }
     if (streq(argv(1), "sample") == 1) { return sample(argv(2)); }
     var n = 0;
     var got = file_read_whole(argv(2), &n);
@@ -582,6 +621,7 @@ fn fae_main(): i64 {
     if (why != 0) { return verdict(why); }
     if (streq(argv(1), "full") == 1) { return verdict(0); }
     if (streq(argv(1), "dust") == 1) { return list_dust(); }
+    if (streq(argv(1), "fns") == 1) { return list_fns(); }
     if (streq(argv(1), "syms") == 1) { return syms(argv(3)); }
     if (streq(argv(1), "elf") == 1) { return as_elf(argv(3)); }
     if (streq(argv(1), "walk") == 1) { return walk_run(argv(3)); }

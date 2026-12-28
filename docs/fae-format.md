@@ -67,12 +67,15 @@ byte or that is not UTF-8 is an error and no file is written. So is a program ov
 | Names | each ends in a zero, UTF-8 |
 
 **To look up an address**: subtract `0x400000`, take the last entry whose `start` is not above it, and see that it lies
-within `size`. No two entries overlap, and each code byte lies in one, but for the earlier body of a fn that is defined
-twice. All that runs of that body is its first instruction, a jump to the last definition.
+within `size`. Entries never overlap, and there can be code that no entry covers: a reader stops there and says so. In a
+file from cyrius that is the earlier body of a fn that is defined twice. All that runs of it is its first instruction, a
+jump to the last definition.
 
 - **A fn can have several entries.** A closure and an instance of a generic are compiled inside the fn that first needs
-  them, with a jump over them. The outer fn is then written as the parts around them. The parts of one fn have the same
-  `name` offset, and no other fn has it. A distance from a fn's start is counted from its first part.
+  them, with a jump over them. The outer fn is then written as the parts around them. A distance from a fn's start is
+  counted from its first part.
+- **The `name` offset says "the same fn", the text does not.** The parts of one fn have one offset, and no other fn has
+  it. Two closures have the same text, and so have the private `_helper` of two files: each has a string of its own.
 - **Names** are the source's: `P.sum`, `idv<i32>`. Two are made: `<closure>`, and `<top level>` for the code outside
   every fn, which runs first. A fn that dead-code elimination took out has no entry.
 - **Files** are paths from the project's root, as the include spells them, with `.` and `x/..` folded. A file found
@@ -86,7 +89,8 @@ twice. All that runs of that body is its first instruction, a jump to the last d
   r13, r14, r15. They are always the first ones: 0, 1, 3, 7, 15 or 31.
 
 **To walk a stack**: the caller's frame is at `[frame]` and the return address at `[frame + 8]`. Look up the return
-address minus 1, for a call can be a fn's last instruction before another fn. Only the address of the fault needs care:
+address minus 1, for a call can be a fn's last instruction before another fn. Only the address of the fault needs care.
+The first two rows count from the fn's **first** part: at the start of a later part the frame stands.
 
 | The fault is | The return address is at | The caller's frame is |
 |---|---|---|
@@ -94,7 +98,7 @@ address minus 1, for a call can be a fn's last instruction before another fn. On
 | at its second instruction (`mov rbp, rsp`) | `[rsp + 8]` | `[rsp]` |
 | at the `ret` (C3) right behind a `leave` (C9) | `[rsp]` | rbp |
 | at the `jmp` (E9) right behind `mov rsp, rbp; pop rbp` (48 89 EC 5D), a tail call | `[rsp]` | rbp |
-| in no entry: a call to a bad address | `[rsp]`, if that is in the code | rbp |
+| in no entry: a call to a bad address, or the jump of an earlier body | `[rsp]`, if an entry holds it | rbp |
 | anywhere else | `[rbp + 8]` | `[rbp]` |
 
 Compare all four bytes in front of the `jmp`: a loop's jump back can stand behind any single byte, an instruction's
