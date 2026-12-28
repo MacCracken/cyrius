@@ -735,7 +735,7 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
         syscall(SYS_WRITE, 2, "\n", 1);
     }
     _fx_decode_audit(S, fnc);
-    # v6.5.72 — BASELINE for the post-elimination self-audit (_fx_dce_compact): which fn bodies
+    # v6.5.72 — BASELINE for the post-elimination self-audit (_fx_dce_after): which fn bodies
     # walk cleanly BEFORE anything is filled or moved, so the audit reports a REGRESSION rather
     # than an absolute verdict.
     # ⚠ THIS DISTINCTION IS NOT PEDANTRY. The first cut asserted absolutely and immediately
@@ -972,8 +972,8 @@ fn _fx_dead_safe(dfoff, dfend): i64 {
     return safe;
 }
 
-# CYRIUS_DCE=1's elimination (v6.5.72): the swept bodies are removed (wp_compact, ir.cyr), the
-# pad past the moved code is zeroed, and the surviving bodies are audited.
+# CYRIUS_DCE=1's elimination (v6.5.72): the swept bodies are removed (wp_compact, ir.cyr) and the pad past the moved
+# code is zeroed. Returns the bytes that went. `rmb`, the sweep's bitmap, is what `_dce_is_gone` reads from here on.
 fn _fx_dce_compact(S, fnc, rmb): i64 {
     # A dead fn inside a swept body goes with it.
     var fi = 0;
@@ -992,6 +992,7 @@ fn _fx_dce_compact(S, fnc, rmb): i64 {
     _dce_sw_n = 0;   # the index of the swept bodies is in the old offsets
     return moved;
 }
+# After the image is laid out and patched again: the surviving bodies are audited, the second note, the symbol map again.
 fn _fx_dce_after(S, live, fnc, pre_ok, rmb, sym_base, moved): i64 {
     _dce_drift_check(S, moved);
     if (moved <= 0) { return 0; }
