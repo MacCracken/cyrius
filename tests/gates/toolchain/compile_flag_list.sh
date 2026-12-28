@@ -28,8 +28,8 @@
 #           `_cc_child_inject` calls `_cc_flag_inject` and pushes nothing but target selectors
 #           (CYRIUS_TARGET_*, CYRIUS_KERNEL*, CYRIUS_ELF64_KERNEL); each flag entry literal is
 #           spelled once in cbt/build.cyr.
-#   axis 5  the REAL helpers, extracted, with a recording `_win_setenv`: for all 48 flag
-#           combinations (bounds off / =1 / =0 x dce x strict-pin x poison x pie), each with the
+#   axis 5  the REAL helpers, extracted, with a recording `_win_setenv`: for all 72 flag
+#           combinations (bounds off / =1 / =0 x dce none / =1 / =0 x strict-pin x poison x pie), each with the
 #           target selectors off and on, the POSIX list is the flags in their documented order and
 #           then the targets, and the Windows arm sets exactly the flags — each split NAME / value
 #           — and no target; a `_win_setenv` that fails names the entry it failed on.
@@ -172,7 +172,7 @@ else
     grep -vxE 'CYRIUS_(TARGET_[A-Z]+|MACHO|MACHO_ARM|KERNEL|KERNEL_BASE|KERNEL_FLAT|ELF64_KERNEL)' "$T/pushed" > "$T/nontgt" \
         && fail "axis 4: _cc_child_inject pushes a non-target entry of its own (the POSIX arm only): $(tr '\n' ' ' < "$T/nontgt")— put it in _cc_flag_inject"
 fi
-for lit in CYRIUS_DCE=1 CYRIUS_STRICT_PIN=1 CYRIUS_POISON=1 CYRIUS_PIE=1 CYRIUS_BOUNDS=1 CYRIUS_BOUNDS=0 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=; do
+for lit in CYRIUS_DCE=1 CYRIUS_DCE=0 CYRIUS_STRICT_PIN=1 CYRIUS_POISON=1 CYRIUS_PIE=1 CYRIUS_BOUNDS=1 CYRIUS_BOUNDS=0 CYRIUS_COVERAGE=1 CYRIUS_COVERAGE_FILE=; do
     n=$(sed 's/#.*//' cbt/build.cyr | grep -c -- "\"$lit\"" || true)
     [ "$n" = 1 ] || fail "axis 4: \"$lit\" is spelled $n times in cbt/build.cyr (want 1: in _cc_flag_inject / _cc_bounds_entry)"
 done
@@ -226,10 +226,10 @@ CYR
 # One line per combination: the POSIX list (each entry + ";"), "|", what the Windows arm set.
 fn row(m, tg): i64 {
     _cfg_bounds_inject = m % 3;
-    _cfg_dce_inject = (m / 3) & 1;
-    _strict_pin = (m / 6) & 1;
-    _poison_mode = (m / 12) & 1;
-    _pie_target = (m / 24) & 1;
+    _cfg_dce_inject = (m / 3) % 3;
+    _strict_pin = (m / 9) & 1;
+    _poison_mode = (m / 18) & 1;
+    _pie_target = (m / 36) & 1;
     _agnos_target = tg;
     _win_target = tg;
     _baremetal_target = tg;
@@ -252,15 +252,15 @@ fn main(): i64 {
     var tg = 0;
     while (tg < 2) {
         var m = 0;
-        while (m < 48) { row(m, tg); m = m + 1; }
+        while (m < 72) { row(m, tg); m = m + 1; }
         tg = tg + 1;
     }
     _fail_on = "CYRIUS_POISON";
-    row(47, 0);
+    row(68, 0);
     _fail_on = 0;
     _covx_dump = "/t/cov_1";
     row(0, 0);
-    row(47, 1);
+    row(68, 1);
     return 0;
 }
 var e = main();
@@ -268,7 +268,7 @@ syscall(60, e);
 CYR
     } > "$2"
 }
-run_env_probe() {   # $1 = _cc_win_env_apply source -> 97 lines, or BUILD-FAILED
+run_env_probe() {   # $1 = _cc_win_env_apply source -> 147 lines, or BUILD-FAILED
     mk_env_probe "$1" "$T/e.cyr"
     if ! "$CC" < "$T/e.cyr" > "$T/e" 2> "$T/e.err" || [ ! -s "$T/e" ]; then
         grep -E '^error' "$T/e.err" | head -2 | sed 's/^/    /'
@@ -283,13 +283,13 @@ env_want() {
     tg=0
     while [ $tg -lt 2 ]; do
         m=0
-        while [ $m -lt 48 ]; do
+        while [ $m -lt 72 ]; do
             f=""
             case $((m % 3)) in 1) f="${f}CYRIUS_BOUNDS=1;" ;; 2) f="${f}CYRIUS_BOUNDS=0;" ;; esac
-            [ $(( (m / 3) & 1 )) = 1 ] && f="${f}CYRIUS_DCE=1;"
-            [ $(( (m / 6) & 1 )) = 1 ] && f="${f}CYRIUS_STRICT_PIN=1;"
-            [ $(( (m / 12) & 1 )) = 1 ] && f="${f}CYRIUS_POISON=1;"
-            [ $(( (m / 24) & 1 )) = 1 ] && f="${f}CYRIUS_PIE=1;"
+            case $((m / 3 % 3)) in 1) f="${f}CYRIUS_DCE=1;" ;; 2) f="${f}CYRIUS_DCE=0;" ;; esac
+            [ $(( (m / 9) & 1 )) = 1 ] && f="${f}CYRIUS_STRICT_PIN=1;"
+            [ $(( (m / 18) & 1 )) = 1 ] && f="${f}CYRIUS_POISON=1;"
+            [ $(( (m / 36) & 1 )) = 1 ] && f="${f}CYRIUS_PIE=1;"
             t=""
             [ $tg = 1 ] && t="CYRIUS_TARGET_AGNOS=1;CYRIUS_TARGET_WIN=1;CYRIUS_KERNEL=1;CYRIUS_ELF64_KERNEL=1;CYRIUS_KERNEL_FLAT=1;CYRIUS_KERNEL_BASE=0x100000;"
             printf '%s%s|%s\n' "$f" "$t" "$f"
@@ -307,7 +307,7 @@ x=$FAIL
 env_want > "$T/ewant"
 run_env_probe "$T/_cc_win_env_apply.cyr" > "$T/eout"
 cmp -s "$T/ewant" "$T/eout" || { fail "axis 5: the env list differs between the arms or from the documented order:"; diff "$T/ewant" "$T/eout" | sed 's/^/      /' | head -12; }
-[ "$FAIL" = "$x" ] && echo "  ok axis 5: all 48 flag combinations x targets off / on — the POSIX list is the flags then the targets, the Windows arm sets exactly the flags (NAME / value split) and no target; a failing set names its entry"
+[ "$FAIL" = "$x" ] && echo "  ok axis 5: all 72 flag combinations x targets off / on — the POSIX list is the flags then the targets, the Windows arm sets exactly the flags (NAME / value split) and no target; a failing set names its entry"
 
 # ── axis 6 — anti-vacuous: a split one byte short is caught ───────────────────────────────
 x=$FAIL

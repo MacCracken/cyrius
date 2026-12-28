@@ -36,7 +36,7 @@ fn _mf_vocab_a(i): i64 {
     if (i == 9) { return "build|test|read|-|-|<path>...|bare cyrius test: these (file / dir / list), then tests/ (read when [test] files is absent)"; }
     if (i == 10) { return "build|test_standalone|read|-|-|-|cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool)"; }
     if (i == 11) { return "build|modules|read|-|-|-|every compile: these files prepended before the entry"; }
-    if (i == 12) { return "build|dce|read|-|CYRIUS_DCE|--dce|cyrius build: dead-code elimination (bool)"; }
+    if (i == 12) { return "build|dce|read|-|CYRIUS_DCE|--dce/--no-dce|every compile but those of capacity, distlib, package and publish: the functions, globals and literals nothing uses are left out (bool)"; }
     if (i == 13) { return "build|strict|read|-|-|--strict|cyrius build: cycc --strict, one public fn defined in two files is an error (bool)"; }
     if (i == 14) { return "build|defines|read|-|CYRIUS_DEFINES|-D|cyrius build: one #define each (NAME, or NAME, a space and a number)"; }
     if (i == 15) { return "build|target|held|-|-|-|pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line"; }
@@ -1520,12 +1520,13 @@ var _CK_TEST_EMBED = 19;   # [test.embed], as "NAME=path"
 var _CK_BOUNDS = 20;       # 6.7.8 (C2-7): the bounds-checked mode (bool; build / run / test / fuzz)
 var _CK_COV_EXEC = 21;     # 6.7.10 (P5-B): [coverage] exec, the execution-coverage programs (globs)
 var _CK_LSP_SKIP = 22;     # 6.7.16: [lsp] skip, the files cyrius-lsp never compiles (its --print-config read)
-# 1 when the resolved `dce` is on and did NOT come from the environment: compile() then hands cycc
-# CYRIUS_DCE=1, replacing any inherited value (an argument beats CYRIUS_DCE=0).
+# What compile() hands cycc for `dce`: 1 = CYRIUS_DCE=1, 2 = CYRIUS_DCE=0, 0 = nothing (a verb that
+# resolves no `dce`: the compiler inherits what the shell has). Always the resolved value, whatever
+# rung gave it. CHANGELOG [6.8.6]
 var _cfg_dce_inject = 0;
 # 6.7.8 (C2-7) — what compile() hands cycc for the bounds-checked mode: 1 = CYRIUS_BOUNDS=1, 2 =
 # CYRIUS_BOUNDS=0 (a manifest `false` must beat the entry file's `#bounds` line, cycc's lowest
-# rung), 0 = nothing — an environment-origin value is inherited as it is (the `dce` model).
+# rung), 0 = nothing — an environment-origin value is inherited as it is.
 var _cfg_bounds_inject = 0;
 var _cfg_warned = 0;
 var _cfg_v[24];   # the value: a cstr (0 = unset), a bool, an int, or a vec of cstrs (0 = empty)
@@ -1862,7 +1863,6 @@ fn _cfg_resolve_build(src_arg, out_arg): i64 {
     if (_cfg_mf_str(_CK_ENTRY, "build", "entry") != 0) { return 1; }
     if (_cfg_mf_str(_CK_OUTPUT, "build", "output") != 0) { return 1; }
     if (_cfg_output_refused(_cfg_val(_CK_OUTPUT)) != 0) { return 1; }
-    if (_cfg_mf_bool(_CK_DCE, "build", "dce") != 0) { return 1; }
     if (_cfg_mf_bool(_CK_STRICT, "build", "strict") != 0) { return 1; }   # 6.7.19's D6: read, no longer held
     if (_cfg_mf_strs(_CK_DEFINES, "build", "defines") != 0) { return 1; }
     if (_cfg_defines_ok(_cfg_val(_CK_DEFINES), "cyrius.cyml [build] defines") != 0) { return 1; }
@@ -1895,13 +1895,12 @@ fn _cfg_resolve_build(src_arg, out_arg): i64 {
     if (_cfg_mf_str(_CK_SECTIONS_BASE, "sections", "base") != 0) { return 1; }
     if (_cfg_mf_embed() != 0) { return 1; }
     if (_cfg_bounds_rungs() != 0) { return 1; }
-    if (_cfg_env_bool(_CK_DCE, "CYRIUS_DCE") != 0) { return 1; }
+    if (_cfg_dce_rungs() != 0) { return 1; }
     _cfg_env_csv(_CK_DEFINES, "CYRIUS_DEFINES");
     if (_cfg_org(_CK_DEFINES) == _CFG_ENV) {
         if (_cfg_defines_ok(_cfg_val(_CK_DEFINES), "CYRIUS_DEFINES") != 0) { return 1; }
     }
     if (src_arg != 0) { _cfg_put(_CK_ENTRY, src_arg, _CFG_ARG, "<source>"); }
-    if (_cli_has("--dce") == 1) { _cfg_put(_CK_DCE, 1, _CFG_ARG, "--dce"); }
     if (out_arg != 0) { _cfg_put(_CK_OUTPUT, out_arg, _CFG_ARG, "<output>"); }
     # `strict` (6.7.19's D6, the user, 2026-12-11): cycc --strict refuses one public fn defined in
     # two files. The argument beats the manifest; there is no environment channel. From 6.6.17
@@ -2862,11 +2861,50 @@ fn _cfg_apply_bounds(v): i64 {
     return _cfg_bounds_inject_set();
 }
 
+# Dead-code elimination: the default, `[build] dce`, CYRIUS_DCE (1 / 0), then --dce / --no-dce. 0, or 1 after
+# naming a bad value.
+fn _cfg_dce_rungs(): i64 {
+    _cfg_put(_CK_DCE, 0, _CFG_DEFAULT, 0);
+    if (_cfg_mf_bool(_CK_DCE, "build", "dce") != 0) { return 1; }
+    if (_cfg_env_bool(_CK_DCE, "CYRIUS_DCE") != 0) { return 1; }
+    var on = _cli_has("--dce");
+    var off = _cli_has("--no-dce");
+    if (on == 1 && off == 1) { _err("--dce and --no-dce contradict each other"); return 1; }
+    if (on == 1) { _cfg_put(_CK_DCE, 1, _CFG_ARG, "--dce"); }
+    if (off == 1) { _cfg_put(_CK_DCE, 0, _CFG_ARG, "--no-dce"); }
+    return 0;
+}
+
+fn _cfg_dce_inject_set(): i64 {
+    _cfg_dce_inject = 2;
+    if (_cfg_val(_CK_DCE) == 1) { _cfg_dce_inject = 1; }
+    return 0;
+}
+
+# 1 for the verbs whose compile takes the resolved `dce`: what is run, tested or judged is then what `cyrius
+# build` builds. The others hand over nothing, so the compiler sees what the shell has: distlib and publish check a
+# bundle whose fns nothing calls, capacity meters the compiler, package is left as it was (6.7.13's D44).
+fn _cfg_dce_verb(v): i64 {
+    if (streq(v, "distlib") == 1 || streq(v, "publish") == 1) { return 0; }
+    if (streq(v, "capacity") == 1 || streq(v, "package") == 1) { return 0; }
+    if (streq(v, "coverage") == 1) { return 1; }
+    return _cli_verb_compiles(v);
+}
+
+# Resolve `dce` for verb `v` before anything is fetched or compiled. 0, or 1 after naming a bad value.
+# CHANGELOG [6.8.6]
+fn _cfg_apply_dce(v): i64 {
+    _cfg_dce_inject = 0;
+    if (_cfg_dce_verb(v) == 0) { return 0; }
+    if (_mf_load() < 0) { return 1; }
+    if (_cfg_dce_rungs() != 0) { return 1; }
+    return _cfg_dce_inject_set();
+}
+
 # Hand the resolved values to the compile.
 fn _cfg_apply_build(): i64 {
     _strict = _cfg_val(_CK_STRICT);
-    _cfg_dce_inject = 0;
-    if (_cfg_val(_CK_DCE) == 1 && _cfg_org(_CK_DCE) != _CFG_ENV) { _cfg_dce_inject = 1; }
+    _cfg_dce_inject_set();
     _cfg_bounds_inject_set();
     _defines = 0;
     var d = _cfg_val(_CK_DEFINES);

@@ -7639,7 +7639,8 @@ entry = "programs/smoke.cyr"
 output = "build/sakshi-smoke"
 defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
                              # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
-dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (CYRIUS_DCE=0 turns it off)
+dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (--no-dce / CYRIUS_DCE=0 turn it off);
+                             # also for run / test / check and the others below (6.8.6)
 bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
                              # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
 ```
@@ -7650,6 +7651,11 @@ They configure every `cyrius build` in the project — a bare one AND `cyrius bu
 below). `CYRIUS_DCE` takes `1` or `0`; unset or
 empty is no rung at all, and any other value (`CYRIUS_DCE=true`) is refused by name — cycc
 itself reads every value but `1` as off, so it used to be a silent no.
+`dce` is one key for every verb that compiles a program (6.8.6; through 6.8.5 `cyrius build` alone read it):
+`run`, `test`, `bench`, `fuzz`, `check`, `smoke`, `soak`, `doctest`, `audit` and `coverage --exec` take the same value, so
+the program that is tested is the one that is built. The compiler always gets it, as `CYRIUS_DCE=1` or `CYRIUS_DCE=0`.
+`cyrius build --no-dce` turns it off over the variable and the key, as `--dce` turns it on; both together are refused.
+`distlib`, `publish` and `package` do not read the key: their compiler sees what the shell has.
 `[build] test` (a file, a directory, or a list of either; since 6.7.6 the older spelling of
 `[test] files`, which is what `cyrius init` writes) is what a bare `cyrius test` runs FIRST,
 before every `.tcyr` under `tests/`; a file both
@@ -7717,7 +7723,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `test` | read | — | — | `<path>...` | bare cyrius test: these (file / dir / list), then tests/ (read when [test] files is absent) |
 | `[build]` | `test_standalone` | read | — | — | — | cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool) |
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
-| `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce` | cyrius build: dead-code elimination (bool) |
+| `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, package and publish: the functions, globals and literals nothing uses are left out (bool) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |

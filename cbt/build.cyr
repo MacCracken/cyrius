@@ -1595,8 +1595,8 @@ fn _cc_child_inject(inj): i64 {
 #   bounds        CYRIUS_BOUNDS=1 / =0 from `--bounds` / `[build] bounds` (6.7.8) — `=0` too, so a
 #                 manifest `false` beats the entry's `#bounds` line; an environment-origin value is
 #                 inherited as it is. Pushed first.
-#   dce           CYRIUS_DCE=1 from `[build] dce` / `--dce` (6.6.17) — only when the resolved value
-#                 did not come FROM the environment, which the child then inherits as it is.
+#   dce           CYRIUS_DCE=1 / =0, the resolved value whatever rung gave it (`_cfg_apply_dce`, 6.8.6);
+#                 nothing from a verb that resolves none.
 #   --strict-pin  CYRIUS_STRICT_PIN=1: cycc's pin-drift check fails instead of warning (v5.11.58,
 #                 the CI gating path).
 #   --poison      CYRIUS_POISON=1 (v6.5.29, fuzz);  --pie  CYRIUS_PIE=1 (v6.6.5).
@@ -1607,6 +1607,7 @@ fn _cc_flag_inject(inj): i64 {
     var be = _cc_bounds_entry();
     if (be != 0) { vec_push(inj, be); }
     if (_cfg_dce_inject == 1) { vec_push(inj, "CYRIUS_DCE=1"); }
+    if (_cfg_dce_inject == 2) { vec_push(inj, "CYRIUS_DCE=0"); }
     if (_strict_pin == 1) { vec_push(inj, "CYRIUS_STRICT_PIN=1"); }
     if (_poison_mode == 1) { vec_push(inj, "CYRIUS_POISON=1"); }
     if (_pie_target == 1) { vec_push(inj, "CYRIUS_PIE=1"); }

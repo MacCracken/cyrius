@@ -199,7 +199,7 @@ fn _cli_verb_compiles(verb): i64 {
 
 fn _cli_spec_a(verb): i64 {
     if (streq(verb, "build") == 1) {
-        return "--no-deps|--strict|--strict-pin|--pie|--dry-run|--print-config|--dce|--bounds";
+        return "--no-deps|--strict|--strict-pin|--pie|--dry-run|--print-config|--dce|--no-dce|--bounds";
     }
     # 6.7.6 (part T): run / test / bench / fuzz take --no-deps (no [deps] prepend — the test scope's
     # too) and --no-lock (the resolve writes no cyrius.lock), as build has; --local / --no-local /
@@ -397,7 +397,8 @@ fn _cli_help_extra(verb): i64 {
         println("  --pie              emit a position-independent executable (CYRIUS_PIE=1; Linux ELF, and");
         println("                     arm64 macOS, whose Mach-O is always PIE — the Windows and x86_64");
         println("                     macOS CLIs refuse it)");
-        println("  --dce              dead-code elimination for this build (CYRIUS_DCE=1; [build] dce)");
+        println("  --dce              dead-code elimination for this build (CYRIUS_DCE=1; [build] dce);");
+        println("                     --no-dce turns it off over either (CYRIUS_DCE=0; dce = false)");
         println("  --bounds           the bounds-checked mode (CYRIUS_BOUNDS=1; [build] bounds; a #bounds");
         println("                     line in the entry file's leading block is the lowest rung)");
         println("  --strict           cycc --strict ([build] strict): one public fn defined in two files is");
