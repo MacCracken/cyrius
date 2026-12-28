@@ -81,6 +81,8 @@ fn _mf_vocab_b(i): i64 {
     if (i == 47) { return "coverage|exec|read|-|-|--exec|cyrius coverage --exec: RUN programs built instrumented and run; the fns they enter are counted (globs)"; }
     # 6.7.16 (the user, 2026-10-19): files cyrius-lsp never compiles (bootstrap/cybs.cyr here)
     if (i == 48) { return "lsp|skip|read|-|-|-|cyrius-lsp: files it never compiles (paths from the project root)"; }
+    # 6.8.6 (the user's D5): agnos's own program format, cbt/fae.cyr
+    if (i == 49) { return "build|fae|read|-|CYRIUS_FAE|--fae/--no-fae|cyrius build --agnos: the program is a FAE file, agnos's own format, and not an ELF (bool)"; }
     return 0;
 }
 
@@ -1494,7 +1496,7 @@ var _CFG_DEFAULT = 0;
 var _CFG_MANIFEST = 1;
 var _CFG_ENV = 2;
 var _CFG_ARG = 3;
-var _CFG_N = 23;
+var _CFG_N = 24;           # `_cfg_v` / `_cfg_o` / `_cfg_w` below have as many: a new key grows them
 var _CK_ENTRY = 0;
 var _CK_OUTPUT = 1;
 var _CK_DCE = 2;
@@ -1520,6 +1522,7 @@ var _CK_TEST_EMBED = 19;   # [test.embed], as "NAME=path"
 var _CK_BOUNDS = 20;       # 6.7.8 (C2-7): the bounds-checked mode (bool; build / run / test / fuzz)
 var _CK_COV_EXEC = 21;     # 6.7.10 (P5-B): [coverage] exec, the execution-coverage programs (globs)
 var _CK_LSP_SKIP = 22;     # 6.7.16: [lsp] skip, the files cyrius-lsp never compiles (its --print-config read)
+var _CK_FAE = 23;          # 6.8.6: an agnos program is a FAE file (bool; cbt/fae.cyr)
 # What compile() hands cycc for `dce`: 1 = CYRIUS_DCE=1, 2 = CYRIUS_DCE=0, 0 = nothing (a verb that
 # resolves no `dce`: the compiler inherits what the shell has). Always the resolved value, whatever
 # rung gave it. CHANGELOG [6.8.6]
@@ -1556,13 +1559,14 @@ fn _cfg_name(i): i64 {
     if (i == _CK_BOUNDS) { return "build.bounds"; }
     if (i == _CK_COV_EXEC) { return "coverage.exec"; }
     if (i == _CK_LSP_SKIP) { return "lsp.skip"; }
+    if (i == _CK_FAE) { return "build.fae"; }
     return "embed";
 }
 
 # 0 = string, 1 = bool, 2 = list, 3 = whole number
 fn _cfg_kind(i): i64 {
     if (i == _CK_TEST_TIMEOUT) { return 3; }
-    if (i == _CK_DCE || i == _CK_STRICT || i == _CK_TEST_STANDALONE || i == _CK_BOUNDS) { return 1; }
+    if (i == _CK_DCE || i == _CK_STRICT || i == _CK_TEST_STANDALONE || i == _CK_BOUNDS || i == _CK_FAE) { return 1; }
     if (i == _CK_DEFINES || i == _CK_TEST || i == _CK_MODULES || i == _CK_PROGRAMS || i == _CK_EMBED) { return 2; }
     if (i == _CK_TEST_FILES || i == _CK_TEST_MODULES || i == _CK_TEST_DEFINES || i == _CK_TEST_STDLIB) { return 2; }
     if (i == _CK_TEST_EMBED || i == _CK_COV_EXEC || i == _CK_LSP_SKIP) { return 2; }
@@ -1896,6 +1900,7 @@ fn _cfg_resolve_build(src_arg, out_arg): i64 {
     if (_cfg_mf_embed() != 0) { return 1; }
     if (_cfg_bounds_rungs() != 0) { return 1; }
     if (_cfg_dce_rungs() != 0) { return 1; }
+    if (_cfg_fae_rungs() != 0) { return 1; }
     _cfg_env_csv(_CK_DEFINES, "CYRIUS_DEFINES");
     if (_cfg_org(_CK_DEFINES) == _CFG_ENV) {
         if (_cfg_defines_ok(_cfg_val(_CK_DEFINES), "CYRIUS_DEFINES") != 0) { return 1; }

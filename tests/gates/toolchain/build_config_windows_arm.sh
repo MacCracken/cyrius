@@ -50,6 +50,11 @@
 #           the CLI set for cycc.exe (`run --bounds` gave the program CYRIUS_BOUNDS=1). A real cycc.exe: the program runs.
 #   axis 12 (6.8.6) `cyrius capacity` hands cycc.exe CYRIUS_DCE=0, whatever the shell and the manifest say: the arm has a
 #           command line of its own (`_win_capacity_spawn`).
+#   axis 13 (6.8.6) a shell with CYRIUS_TARGET_AGNOS=1 makes cycc.exe write an agnos program, though this CLI refuses
+#           --agnos: `[build] fae` makes it a FAE file with the project's name, and `src\main.cyr` is the file
+#           `src/main.cyr`. In a build for Windows the key does nothing and --no-fae beats CYRIUS_FAE=1.
+# mutant: win_fae_silent cbt/build.cyr compile "    _fae_inject(winj, 0, source);" => "" -> "axis 13"
+# mutant: win_fae_backslash cbt/fae.cyr _fae_entry "p = _fae_slashes(_cat2(src, \"\"));" => "" -> "axis 13"
 # mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "set CYRIUS_STATS=1& set CYRIUS_DCE=0& " => "set CYRIUS_STATS=1& " -> "axis 12"
 # mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
 # mutant: win_empty_lost cbt/build.cyr _cc_win_env_save "getenv(_cc_win_env_name(vec_get(inj, i)))" => "_win_getenv_alloc(_cc_win_env_name(vec_get(inj, i)))" -> "axis 11: run --bounds, CYRIUS_BOUNDS set and empty"
@@ -355,6 +360,26 @@ rm -f "$W/stub.log"
 ( cd "$W/p" && CYRIUS_DCE=1 CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 300 wine "$W/home/bin/cyrius.exe" capacity src/main.cyr ) > "$W/out" 2>&1 || true
 grep -qx 'dce=0' "$W/stub.log" 2> /dev/null || fail "axis 12: cyrius capacity with CYRIUS_DCE=1 set handed cycc.exe '$(grep '^dce=' "$W/stub.log" 2> /dev/null || echo nothing)', want dce=0: $(head -2 "$W/out" | tr '\n' ' ')"
 [ "$FAIL" = "$x" ] && echo "  ok axis 12: cyrius capacity hands cycc.exe CYRIUS_DCE=0, whatever the shell and the manifest say"
+
+# axis 13 (6.8.6): the project's FAE key and name reach cycc.exe from a shell that names agnos
+x=$FAIL
+"$CC" < tests/fixtures/fae/fae_ref.cyr > "$W/ref" 2> /dev/null && chmod +x "$W/ref" || fail "axis 13: fae_ref.cyr does not build"
+printf '[package]\nname = "p13"\nversion = "1.3"\n\n[build]\nfae = true\n' > "$W/p/cyrius.cyml"
+fae_exe() {   # fae_exe <row> <want> <NAME=value or -> <args of build...>: what the image is, and a FAE file's name, version and files
+    row=$1; want=$2; set_=$3; shift 3
+    [ "$set_" = - ] && set_=A=1
+    rm -f "$W/p/f.out"
+    ( cd "$W/p" && env -u CYRIUS_FAE -u CYRIUS_TARGET_AGNOS "$set_" CYRIUS_HOME="$W/real" CYRIUS_RESOLVED=1 timeout 300 wine "$W/real/bin/cyrius.exe" build "$@" ) > "$W/out" 2>&1 || true
+    case $(od -An -tx1 -N4 "$W/p/f.out" 2> /dev/null | tr -d ' ') in
+        46414500) got="fae $(dd if="$W/p/f.out" bs=1 skip=160 count=48 2> /dev/null | tr '\0' ' ' | awk '{ print $1, $2 }') $("$W/ref" dust "$W/p/f.out" | awk '!s[$5]++ { print $5 }' | tr '\n' ' ' | sed 's/ $//')" ;;
+        4d5a*) got=pe ;; 7f454c46) got=elf ;; *) got=none ;;
+    esac
+    [ "$got" = "$want" ] || fail "axis 13: $row: got '$got', want '$want': $(head -3 "$W/out" | tr '\r\n' '  ')"
+}
+fae_exe "the key, a shell that names agnos" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 'src\main.cyr' f.out
+fae_exe "the key, a build for Windows" pe - src/main.cyr f.out
+fae_exe "--no-fae, CYRIUS_FAE=1 in the shell" pe CYRIUS_FAE=1 --no-fae src/main.cyr f.out
+[ "$FAIL" = "$x" ] && echo "  ok axis 13: [build] fae and the project's name reach cycc.exe when the shell names agnos; a build for Windows is a PE with the key and with --no-fae over CYRIUS_FAE=1"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; the program run next sees the shell's environment; under wine)"

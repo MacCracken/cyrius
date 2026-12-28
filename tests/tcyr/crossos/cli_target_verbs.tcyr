@@ -5,6 +5,8 @@
 # Windows, `--aarch64` on pi and ecb, `--riscv64` on rv) and refuses every other. The refusal lines
 # the answers print on stderr are expected. tests/gates/toolchain/cli_target_is_used_or_refused.sh runs
 # the verbs themselves on x86_64 Linux. CHANGELOG [6.8.2]
+# And what `cyrius build` tells the compiler of an agnos program's format, the entry's path from this host's own
+# working directory (cbt/fae.cyr; tests/gates/toolchain/build_agnos_fae.sh). CHANGELOG [6.8.6]
 include "lib/assert.cyr"
 include "lib/syscalls.cyr"
 #ifndef CYRIUS_TARGET_AGNOS
@@ -26,6 +28,7 @@ include "src/version_str.cyr"
 include "cbt/core.cyr"
 include "cbt/cli_args.cyr"
 include "cbt/manifest.cyr"
+include "cbt/fae.cyr"
 include "cbt/sigclean.cyr"
 include "cbt/build.cyr"
 include "cbt/commands/build_run.cyr"
@@ -132,6 +135,34 @@ assert_eq(_ctv("soak", "--win"), 1 - host_win, "soak takes --win on Windows alon
 assert_eq(_ctv("soak", "--aarch64"), 1 - host_a64, "soak takes --aarch64 on an aarch64 host alone");
 assert_eq(_ctv("soak", "--riscv64"), 1 - host_rv, "soak takes --riscv64 on a riscv64 host alone");
 assert_eq(_ctv("no-such-verb", "--target=cx"), 1, "a verb that says nothing about targets takes none");
+
+# cbt/fae.cyr: the format of an agnos program, as `cyrius build` hands it to the compiler. CHANGELOG [6.8.6]
+fn _ctv_fae(on, agnos, targeted, src): i64 {
+    _cfg_put(_CK_FAE, on, _CFG_MANIFEST, 0);
+    _agnos_target = agnos;
+    var inj = vec_new();
+    _fae_inject(inj, targeted, src);
+    _agnos_target = 0;
+    return inj;
+}
+test_group("an agnos program as FAE");
+assert_eq(vec_len(_ctv_fae(1, 1, 1, "src/a.cyr")), 0, "a verb that resolves no key hands over nothing");
+_fae_known = 1;
+assert_streq(vec_get(_ctv_fae(0, 0, 0, "src/a.cyr"), 0), "CYRIUS_FAE=0", "an ELF is said for every target");
+assert_eq(vec_len(_ctv_fae(1, 0, 1, "src/a.cyr")), 0, "the key says nothing to a build for another target");
+var fae_e = _ctv_fae(1, 1, 1, "src/a.cyr");
+assert_eq(vec_len(fae_e), 4, "a FAE file is told its format, name, version and entry");
+assert_streq(vec_get(fae_e, 0), "CYRIUS_FAE=1", "the format");
+assert_streq(vec_get(fae_e, 1), "CYRIUS_FAE_NAME=", "no name is an empty one");
+assert_streq(vec_get(fae_e, 3), "CYRIUS_FAE_ENTRY=src/a.cyr", "the entry as it was typed");
+var fae_cwd[4096];
+assert_eq(_cwd_read(&fae_cwd, 4096) > 0, 1, "this host names its working directory");
+#ifdef CYRIUS_TARGET_WIN
+assert_streq(_fae_entry(_cat2(&fae_cwd, "\\src\\a.cyr")), "src/a.cyr", "a whole path, from the root");
+#endif
+#ifndef CYRIUS_TARGET_WIN
+assert_streq(_fae_entry(_cat2(&fae_cwd, "/src/a.cyr")), "src/a.cyr", "a whole path, from the root");
+#endif
 
 test_group("the names");
 assert_eq(_tgt_find("--target=cxx"), 0 - 1, "a misnamed target is none");

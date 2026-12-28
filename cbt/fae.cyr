@@ -1,0 +1,87 @@
+# CLI — FAE, agnos's own program format (docs/fae-format.md): the switch, and what the compiler is told of a project.
+# One setting with three rungs, as `dce`: `[build] fae` < CYRIUS_FAE (1 / 0) < --fae / --no-fae; the default is an ELF.
+# The key says what an agnos build writes and nothing about another target, so one manifest serves the Linux and the
+# agnos build of a program. The argument asks for this build: without --agnos it is refused. The variable goes to the
+# compiler as it is then, and the compiler refuses it by name. CHANGELOG [6.8.6]
+
+var _fae_known = 0;    # 1 once `cyrius build` has resolved the switch
+
+# 0, or 1 after naming a bad value.
+fn _cfg_fae_rungs(): i64 {
+    _fae_known = 1;
+    _cfg_put(_CK_FAE, 0, _CFG_DEFAULT, "an agnos program is an ELF");
+    if (_cfg_mf_bool(_CK_FAE, "build", "fae") != 0) { return 1; }
+    if (_cfg_env_bool(_CK_FAE, "CYRIUS_FAE") != 0) { return 1; }
+    var on = _cli_has("--fae");
+    var off = _cli_has("--no-fae");
+    if (on == 1 && off == 1) { _err("--fae and --no-fae contradict each other"); return 1; }
+    if (on == 1 && _agnos_target == 0) {
+        _err("--fae needs --agnos: FAE is agnos's own format");
+        return 1;
+    }
+    if (on == 1) { _cfg_put(_CK_FAE, 1, _CFG_ARG, "--fae"); }
+    if (off == 1) { _cfg_put(_CK_FAE, 0, _CFG_ARG, "--no-fae"); }
+    return 0;
+}
+
+# 1 when the compile writes an agnos program: `--agnos`, or no target argument (`targeted` 0) and the shell's own
+# CYRIUS_TARGET_AGNOS=1, which the compiler obeys then. Without the second the key would be passed over in silence, and
+# the shell's CYRIUS_FAE=1 would write a file with no name.
+fn _fae_for_agnos(targeted): i64 {
+    if (_agnos_target == 1) { return 1; }
+    if (targeted == 1) { return 0; }
+    var v = _cfg_env("CYRIUS_TARGET_AGNOS");
+    if (v == 0) { return 0; }
+    return streq(v, "1");
+}
+
+# The compiler's entries for the compile of `src` (compile(), cbt/build.cyr): the format, and for a FAE file the
+# project's name and version and the entry file. What is not known is handed over empty, so that no value of the shell
+# stands in. An ELF is said for every target: --no-fae beats the shell's CYRIUS_FAE=1 in a Linux build too. The
+# compiler judges the texts: one place, with or without this CLI. A verb that resolves nothing (package, capacity)
+# hands over nothing, and the compiler sees what the shell has.
+fn _fae_inject(inj, targeted, src): i64 {
+    if (_fae_known == 0) { return 0; }
+    if (_cfg_val(_CK_FAE) == 0) { vec_push(inj, "CYRIUS_FAE=0"); return 0; }
+    if (_fae_for_agnos(targeted) == 0) { return 0; }
+    vec_push(inj, "CYRIUS_FAE=1");
+    var nm = _cfg_val(_CK_PKG_NAME);
+    if (nm == 0) { nm = ""; }
+    var ver = _cfg_val(_CK_PKG_VERSION);
+    if (ver == 0) { ver = ""; }
+    vec_push(inj, _cat2("CYRIUS_FAE_NAME=", nm));
+    vec_push(inj, _cat2("CYRIUS_FAE_RELEASE=", ver));
+    vec_push(inj, _cat2("CYRIUS_FAE_ENTRY=", _fae_entry(src)));
+    return 0;
+}
+
+# The entry as a path from the project's root, where the CLI runs, with `/` between its parts. An absolute one below
+# the root loses that part; the compiler keeps the last part of any other. The compiler reads no variable over 255
+# bytes: of a longer path it gets the last part, and finds that in the entry's folder (`#@incdir`).
+fn _fae_entry(src): i64 {
+    var cwd[4096];
+    var n = _cwd_read(&cwd, 4096);
+    var p = src;
+    #ifdef CYRIUS_TARGET_WIN
+    p = _fae_slashes(_cat2(src, ""));
+    _fae_slashes(&cwd);
+    #endif
+    if (n > 0 && strlen(p) > n) {
+        if (memeq(p, &cwd, n) == 1 && load8(p + n) == 47) { p = p + n + 1; }
+    }
+    if (strlen(p) > 255) {
+        var i = 0;
+        var cut = 0;
+        while (load8(p + i) != 0) { if (load8(p + i) == 47) { cut = i + 1; } i = i + 1; }
+        p = p + cut;
+    }
+    return p;
+}
+#ifdef CYRIUS_TARGET_WIN
+# Each `\` of `p` as `/`, in place: `src\main.cyr` gives the file that `src/main.cyr` gives on every other system.
+fn _fae_slashes(p): i64 {
+    var i = 0;
+    while (load8(p + i) != 0) { if (load8(p + i) == 92) { store8(p + i, 47); } i = i + 1; }
+    return p;
+}
+#endif

@@ -1534,7 +1534,8 @@ var _cc_stderr_to = 0;
 # 6.6.11 — the distlib sidecar verify compiles ONE unit for every target, so it needs to pick
 # the compiler and the target per compile. When `_cc_override` is non-zero compile() runs that
 # binary instead of current_cc(); when `_cc_target_env` is non-zero the child's environment is
-# ours MINUS every target selector (CYRIUS_TARGET_WIN/EFI/AGNOS, CYRIUS_MACHO, CYRIUS_MACHO_ARM, CYRIUS_KERNEL_FLAT),
+# ours MINUS every target selector (CYRIUS_TARGET_WIN/EFI/AGNOS, CYRIUS_MACHO, CYRIUS_MACHO_ARM, CYRIUS_KERNEL_FLAT,
+# and CYRIUS_FAE, an agnos program's format),
 # with `_cc_target_env` itself FIRST unless it is "" (`_cc_child_envp`; 6.6.20 — it was appended,
 # so past 8 KiB of environment every target verified as Linux). Stripping is the point: B09 made every child
 # inherit the whole environment, so a CYRIUS_TARGET_WIN=1 left in a shell would otherwise turn
@@ -1555,6 +1556,7 @@ fn _cc_env_is_target(e): i64 {
     if (_cc_pfx(e, "CYRIUS_TARGET_WIN=") == 1) { return 1; }
     if (_cc_pfx(e, "CYRIUS_TARGET_EFI=") == 1) { return 1; }
     if (_cc_pfx(e, "CYRIUS_TARGET_AGNOS=") == 1) { return 1; }
+    if (_cc_pfx(e, "CYRIUS_FAE=") == 1) { return 1 - _agnos_target; }     # what an agnos program is, no other
     if (_cc_pfx(e, "CYRIUS_MACHO=") == 1) { return 1; }
     if (_cc_pfx(e, "CYRIUS_MACHO_ARM=") == 1) { return 1; }
     if (_cc_pfx(e, "CYRIUS_KERNEL_FLAT=") == 1) { return 1; }     # `-elf` is an ELF, whatever the shell has
@@ -2006,6 +2008,7 @@ fn compile(source, output): i64 {
     # Each entry is put back once the compiler has exited (`_cc_win_env_back`). CHANGELOG [6.8.6]
     var winj = vec_new();
     _cc_flag_inject(winj);
+    _fae_inject(winj, 0, source);   # this CLI refuses --agnos, but not a shell with CYRIUS_TARGET_AGNOS=1
     var wwas = _cc_win_env_save(winj);
     var wbad = _cc_win_env_apply(winj);
     if (wbad != 0) {
@@ -2115,6 +2118,7 @@ fn compile(source, output): i64 {
             if (strlen(_cc_target_env) > 0) { vec_push(inj, _cc_target_env); }
         } else {
             strip = _cc_child_inject(inj);
+            _fae_inject(inj, strip, source);
             # 6.7.20: name a `lib/` file read from the toolchain store — read back by this
             # compile's own capture, so only with it (`_cc_relay_err`)
             if (cap == 1 && own_err != 0 && _cc_store_notes_wanted() == 1) {

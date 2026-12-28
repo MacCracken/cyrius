@@ -82,6 +82,7 @@ include "cbt/core.cyr"
 include "cbt/cli_args.cyr"
 # 6.6.17: the manifest reader — before build (compile() reads its resolved configuration).
 include "cbt/manifest.cyr"
+include "cbt/fae.cyr"
 # 6.7.12: the kill handler and its scratch tables — before build (compile() registers its temps).
 include "cbt/sigclean.cyr"
 include "cbt/build.cyr"
@@ -169,7 +170,7 @@ fn _help_row(syn, desc): i64 {
 
 fn _help_build(): i64 {
     println("Build & run:");
-    _help_row("build [--aarch64|--riscv64|--win|--agnos|--target=<v>] [--no-deps] [--strict] [--pie] [--bounds] [--features <list>] [-D NAME]... [<src> [<out>]]",
+    _help_row("build [--aarch64|--riscv64|--win|--agnos|--target=<v>] [--no-deps] [--strict] [--pie] [--bounds] [--fae] [--features <list>] [-D NAME]... [<src> [<out>]]",
       "compile (default: [build] entry/output), resolving [deps] first");
     _help_row("run [--aarch64|--riscv64|--target=cx] [--bounds] <src.cyr> [args...]",
       "compile + run (args go to the program)");

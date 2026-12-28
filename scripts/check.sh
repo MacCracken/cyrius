@@ -3310,6 +3310,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/build_print_config.sh"
 # package, lint and lsp what the shell has), and --no-dce.
 _chk_gate "$ROOT/tests/gates/toolchain/build_config_precedence.sh"
 
+# 6.8.6 — `cyrius build --agnos` as a FAE file: the switch at each rung, the project's name and version in the head, the
+# files as from the root, the refusals, and a build that is stopped.
+_chk_gate "$ROOT/tests/gates/toolchain/build_agnos_fae.sh"
+
 # 6.6.17 (P1) — on Windows the resolved dce / strict reach cycc.exe (CYRIUS_DCE in its
 # environment, --strict on its command line): a PE stub compiler under a private wine prefix.
 # 6.8.6: the program that run, test or fuzz starts next sees the shell's environment, not the compiler's; `capacity`
