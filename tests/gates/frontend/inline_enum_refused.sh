@@ -91,6 +91,7 @@
 # mutant: strict_for_every_enum src/frontend/parse/switch.cyr _match_cov_warn "strict = _em_is_eid(S, eid);" => "strict = 1;" -> "V5 "
 # mutant: no_arm_uncounted src/frontend/parse/switch.cyr PARSE_MATCH "if (match_eid == 0) { match_eid = _em_eid(S, es); }" => "" -> "V2 "
 # mutant: lint_refuses_unknown_subject src/frontend/parse/match_enum.cyr _em_quiet "if (_syntax_only == 1) { return 2; }" => "" -> "N1:"
+# mutant: generic_call_arm_silent src/frontend/parse/deref_store.cyr _dsr_tdep "if (_gtw_base(S) >= 0) { return 1; }" => "return 1;" -> "M21 "
 # mutant: generic_base_refused src/frontend/parse/match_enum.cyr _em_quiet "if (_dsr_tdep(S, st, he, st) == 1) { return 2; }" => "" -> "K16 "
 # mutant: closure_captures_the_arms_name src/frontend/parse/expr/closure.cyr _cl_prescan_body "if (_em_pat(S, GTI(S)) > 0) { _cl_prescan_arm(S); t = 0 - 1; }" => "if (0 == 1) { }" -> "K14 "
 # mutant: outer_annotation_read src/frontend/parse/assign_copy.cyr _asa_back "h = _em_ann(S, noff, k);" => "" -> "M20 "
@@ -317,6 +318,7 @@ ref M7 "an integer, an expression" "$(e 2:30 "$NA")\n$(e 2:49 "$NA")" "$U\nfn f(
 ref M8 "... with an error of its own" "$(e 2:30 "undefined variable 'zz' (missing include or enum?)")" "$U\nfn f(e: *E): i64 { match e { zz + 1 => { return 4; } _ => { } } return 0; }"
 HV="a match arm names a variant, and \`V(x)\` calls its constructor - write \`V =>\`; a match over a value of 'E', not its tag, binds the payload"
 ref M9 "an untyped word" "$(e 2:26 "$HV")" "$U\nfn f(e): i64 { match e { V(x) => { return x; } _ => { } } return 0; }"
+ref M21 "a generic call's integer, in a plain fn (6.8.6, D3)" "$(e 3:30 "$HV")" "$U\nfn idv<T>(x: T): T { return x; }\nfn f(): i64 { match idv(5) { V(x) => { return x; } _ => { } } return 0; }"
 ref M10 "another struct's value" "$(e 4:21 "a struct value cannot be used as an integer - 'mk' returns the struct 'A'")" "$U\nstruct A { a: i64; b: i64; }\nfn mk(): A { var a = A { 1, 2 }; return a; }\nfn f(): i64 { match mk() { V(x) => { return x; } _ => { } } return 0; }"
 ref M11 "the subject's own error" "$(e 2:21 "undefined variable 'zz' (missing include or enum?)")\n$(e 3:33 "unknown field 'nope' on struct 'E'")" "$U\nfn f(): i64 { match zz { V(x) => { return x; } _ => { } } return 0; }\nfn g(e: *E): i64 { match e.nope { V(x) => { return x; } _ => { } } return 0; }"
 printf '%b' "$U\nfn f(e: *E): i64 { match nofn(e) { V(x) => { return x; } _ => { } } return 0; }\nsyscall(60, f(0));\n" > "$T/M12.cyr"
@@ -425,7 +427,7 @@ runs K22 "... an operator's operand" "$U\nfn E_add(a: E, b: E): i64 { return loa
 warns K23 "a tag into a *E, as any integer: a warning" "warning:<source>:4:25: assigning non-pointer to typed pointer\nwarning:<source>:5:6: assigning non-pointer to typed pointer" "$U\nvar g: E = W();\nvar p: *E = &g;\nfn f(q: *E): i64 { q = W; return 9; }\np = W;\nsyscall(60, f(p));\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((603 - SKIPS))
+FLOOR=$((607 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 if [ "$SKIPS" -gt 0 ]; then echo "SKIP: $G — $SKIPS run(s) of the aarch64 leg could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: each thing an inline enum refuses is one error at its token on four compilers, and what stands beside it runs"

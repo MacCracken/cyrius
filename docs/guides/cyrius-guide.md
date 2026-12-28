@@ -2729,7 +2729,10 @@ global's) — in a fn, a `for` step or at top level — is *cannot assign 'w.n: 
 an operator's, `(mkp())`, a nested leaf, a generic struct's `*T` at `T = P2`) is refused too, as `var h: *P2 = mkp();`
 is (6.7.13's D14): a literal has no pointee to copy into (6.8.0; through 6.7.24 it stored the result's first word as
 the pointer, silently). In a generic, a field or literal element typed by `T` (`b.v = mkp();` with `b:
-Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A struct-typed field
+Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A generic call in the
+destination changes none of this (6.8.6; the user's decision D3, 2026-12-28): with `fn idp<U>(x: *U): *U`, `idp(&q).a =
+mkp();`, `*(k + ix(1)) = q;` and the like are refused in a plain fn, at top level and in a generic used at an i64, and
+so is `Box<i64> { mkp(), 1 }` in that generic; through 6.8.5 each stored the first word, silently. A struct-typed field
 takes the copy (or its own refusal), a `bool` field its own, and a field of the result (`w.n = mkp().a`), 8 bytes or
 less and a `Str` keep their word. A COMPOUND assignment is judged as its `=` form is (6.7.17; the user's decision D15,
 2026-10-22): `y += mk3();`, `*p += mk3();`, `w.n -= mk3();`, `b[0] |= mk3();`, `p += mk3();` into a `*i64`, a slice's

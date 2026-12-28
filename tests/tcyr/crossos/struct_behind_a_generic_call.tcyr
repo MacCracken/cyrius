@@ -4,6 +4,7 @@
 # A struct over 8 bytes is refused where a call with a type argument would give its first word to an integer (the
 # refusals: tests/gates/frontend/struct_result_type_refused.sh SWT). These are the values beside it. The first group
 # was refused through 6.8.5 and the second read the bytes of an address: the type argument is itself a generic struct.
+# The last group is what a store may do through a destination that calls a generic fn (the refusals: TGD there).
 # CHANGELOG [6.8.6]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -75,8 +76,52 @@ fn kept(): i64 {
     return 0;
 }
 
+struct Wv { t: P2; p: *P2; n: i64; }
+struct D2<A, B> { x: A; y: B; k: i64; }
+fn mk(): P2 { var q = P2 { 7, 8 }; return q; }
+fn idp<U>(x: *U): *U { return x; }
+fn ga<U>(x: *U): *i64 { return x; }
+fn ix<U>(x: U): i64 { return x; }
+fn at<U>(p: *U, i: i64): *U { return p + i; }
+fn set<T>(b: *Bx<T>): i64 { idp(b).v = mk(); return b.n; }
+fn put<T>(p: *T): i64 { *at(p, 1) = mk(); return 0; }
+fn lit<T>(n: T): i64 {
+    var b = Bx<T> { mk(), 5 };
+    var d = D2<i64, T> { 1, mk(), 6 };
+    return b.v.b * 1000 + b.n * 100 + d.y.a * 10 + d.k;
+}
+fn stores(): i64 {
+    test_group("a store through a generic call");
+    var t = P2 { 7, 8 };
+    var u = P2 { 1, 2 };
+    idp(&u).a = 5;
+    ga(&u)[1] = 3;
+    *(ga(&u) + ix(0)) += 1;
+    assert_eq(u.a * 10 + u.b, 63, "an i64 into a field, an element, a word");
+    *idp(&u) = t;
+    assert_eq(u.a * 10 + u.b, 78, "the struct, whole");
+    var w = Wv { t, &u, 3 };
+    t.b = 9;
+    idp(&w).t = t;
+    assert_eq(w.t.b * 10 + w.n, 93, "... into a field of its type");
+    idp(&w).p = t;
+    assert_eq(u.b, 9, "... through a pointer field of its type");
+    var b = Bx<P2> { t, 5 };
+    b.v.a = 1;
+    assert_eq(set(&b), 5, "a generic at a struct: the field after it");
+    assert_eq(b.v.a * 10 + b.v.b, 78, "... the struct, whole");
+    var v: i64[4];
+    v[0] = 1;
+    var pv: *P2 = &v;
+    put(pv);
+    assert_eq(v[0] * 100 + v[2] * 10 + v[3], 178, "... the second of an array");
+    assert_eq(lit(t), 8576, "a generic struct's literal at a struct");
+    return 0;
+}
+
 alloc_init();
 field_of_a_call();
 str_field();
 kept();
+stores();
 var r = assert_summary();
