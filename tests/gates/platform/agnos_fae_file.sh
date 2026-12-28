@@ -13,7 +13,9 @@
 #   walk     the calls that led to a fault, and to each place where a fn's frame does not stand
 #   dust     frame, saved registers, files, names; without DUST only its size, its hash and the end of the file differ
 #   same     the same bytes twice, from the agnos cycc and from the Windows driver; no absolute path
-#   refused  by name, rc 1, nothing written: at the byte where a limit lies, and by every driver this box runs
+#   refused  by name, rc 1, nothing written: at the byte where a limit lies, and by every driver this box runs; each
+#            driver's source has the one line that does it, ahead of the compile (a Mac's compiler and the ARM one run
+#            on ecb, ach and pi: scripts/cross-os-selfhost.sh; under qemu: fork_flag_parity.sh a64fmt)
 #   elf      without the switch agnos gets its ELF
 # mutant: code_base src/backend/x86/fixup.cyr _entry_base "if (_fae_on == 1) { return 0x400000; }" => "if (_fae_on == 1) { return 0x4000B0; }" -> "runs"
 # mutant: data_derived src/backend/fae/emit.cyr EMITFAE "var da = _wx_dbase_frozen;" => "var da = _wx_data_vaddr(S, 0x400000, cp);" -> "crossed"
@@ -35,6 +37,8 @@
 # mutant: memory_edge src/backend/fae/emit.cyr EMITFAE "dsz + zsz, 0x2000000) == 1" => "dsz + zsz, 0x2000008) == 1" -> "refused"
 # mutant: riscv64_silent src/main_riscv64.cyr - "if (_fae_needs_agnos(0) == 1) { syscall(SYS_EXIT, 1); }" => "" -> "refused"
 # mutant: windows_silent src/main_win.cyr - "if (_fae_setup(_win_agnos) == 1) { syscall(SYS_EXIT, 1); }" => "_fae_setup(_win_agnos);" -> "refused"
+# mutant: native_a64_silent src/main_aarch64_native.cyr - "if (_fae_needs_agnos(0) == 1) { syscall(SYS_EXIT, 1); }" => "" -> "refused: src/main_aarch64_native.cyr"
+# mutant: macho_unended src/main_x86_macho.cyr - "if (_fae_setup(0) == 1) { syscall(SYS_EXIT, 1); }" => "_fae_setup(0);" -> "refused: src/main_x86_macho.cyr"
 # mutant: root_kept src/backend/fae/dust.cyr _dust_path "cut = i + 1;" => "" -> "dust"
 # mutant: beside_entry src/backend/fae/dust.cyr _dust_path "{ p = &b; }" => "{ }" -> "dust"
 # mutant: name_by_cursor src/backend/fae/dust.cyr _dust_name "_fsn_spell(S, nm, GFMETH(S, fi), GFIC(S, fi, 0), GFIC(S, fi, 1))" => "_fn_src_name(S, fi, nm)" -> "dust"
@@ -269,6 +273,15 @@ no "a Mach-O" "CYRIUS_FAE=1 writes agnos's own format" "$T/none.cyr" CYRIUS_TARG
 for d in $others; do
     drc=0; env CYRIUS_FAE=1 "$T/cc/$d" < "$T/none.cyr" > "$T/no" 2> "$T/no.err" || drc=$?
     check "refused: by $d, a program that is not agnos's" "rc 1, 0 bytes, said" "rc $drc, $(wc -c < "$T/no" | tr -d ' ') bytes, $(grep -q "^error: CYRIUS_FAE=1 writes agnos's own format" "$T/no.err" && echo said || head -1 "$T/no.err")"
+done
+for d in $(drivers); do
+    # the lines that end the compiler on the refusal, of all that ask for it, and where they stand
+    got=$(sed 's/#.*//' "src/$d.cyr" | awk '
+        /^if \(_fae_(setup|needs_agnos)\([a-z0-9_]+\) == 1\) \{ syscall\(SYS_EXIT, 1\); \}[ ]*$/ { n++; at = NR }
+        /_fae_(setup|needs_agnos)\(/ { all++ }
+        /^PREPROCESS\(S\);/ { if (!pp) pp = NR }
+        END { print n + 0, "of", all + 0, (n && pp && at < pp ? "before" : "not before"), "the compile" }')
+    check "refused: src/$d.cyr ends on CYRIUS_FAE=1 without its target" "1 of 1 before the compile" "$got"
 done
 # The two limits at their byte: a first build says what the program holds besides its array.
 arr() { printf 'fn main(): i64 { return 0; }\nvar a: u8[%s]%s;\n' "$1" "$2" > "$T/lim.cyr"; }
