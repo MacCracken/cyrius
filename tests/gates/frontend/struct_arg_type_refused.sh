@@ -1693,7 +1693,7 @@ refuse4 "PY11 another struct at another depth: var v: *Q = pp;" "cannot initiali
 refuse4 "PY12 a Str handle's &s into *Str" "cannot initialise 'ps: \*Str' from '&s', a '\*\*Str' - $PYW" \
     "${PV}fn go(): i64 { alloc_init(); var s: Str = str_from(\"ab\"); var ps: *Str = &s; return 0; } syscall(60, go());" 1 nowarn
 accept4 "PYK1 the annotation's depth, *pp, &h into **Pt, untyped, 0, alloc, an inline Pt" \
-    "${PV}fn go(): i64 { var p = Pt { 1, 2 }; var u: *Pt = &p; var pp: **Pt = &u; var a: *Pt = u; var b: **Pt = &u; var c: *Pt = *pp; var d: *Q = &p; var h: Pt = alloc(16); h.y = 3; var e: **Pt = &h; var x = &u; var f: **Pt = x; var g: *Pt = 0; var k: *Pt = alloc(16); var m: *Pt = p; var hh: *Pt = *e; return a.y + c.y + m.y + hh.y; } syscall(60, go());" 9
+    "${PV}fn go(): i64 { var p = Pt { 1, 2 }; var u: *Pt = &p; var pp: **Pt = &u; var a: *Pt = u; var b: **Pt = &u; var c: *Pt = *pp; var h: Pt = alloc(16); h.y = 3; var e: **Pt = &h; var x = &u; var f: **Pt = x; var g: *Pt = 0; var k: *Pt = alloc(16); var m: *Pt = p; var hh: *Pt = *e; return a.y + c.y + m.y + hh.y; } syscall(60, go());" 9
 # 6.7.17 (D107's assignment twin, the same decision) — `u = &h;`, `v = pp;`, `pp = u;` into a name declared a pointer
 # to a struct at another depth (`_ppd_asg` from `_try_aggregate_copy_assign`: the statement's own `NAME =`): "cannot
 # assign 'u: *Pt' from '&h', a '**Pt' - a pointer of another depth". PZ1 the vala review's twin repro (two lines;

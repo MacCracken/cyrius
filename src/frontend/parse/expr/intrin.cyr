@@ -533,11 +533,13 @@ fn PARSE_SIMD_EXT(S, ptyp): i64 {
         r2v = GTI(S);
         PCMPE(S);
         _mret_f32_round(S, 0, r2v);
+        _ppd_mret(S, 0, r2v);   # 6.8.6 (D1)
         EPUSHR(S);
         _expect_step(S, 31);
         r2v = GTI(S);
         PCMPE(S);
         _mret_f32_round(S, 1, r2v);
+        _ppd_mret(S, 1, r2v);
         # rax = b, stack = a → mov rdx, rax; pop rax
         EMOVRDXRAX(S);
         EPOPR(S);

@@ -160,13 +160,13 @@ fn a_capamp_8() { var s: S8; s.v = 5; var f = |d| take8(&s) + d; return callptr(
 fn a_capamp_h() { var s: H; s.v = 5; s.w = 0; var f = |d| takeh(&s) + d; return callptr(f, 0); }
 fn a_arith_8() {
     var t: Two8; t.a.v = 4; t.b.v = 5;
-    var pa: *S8 = &t;
+    var pa: *S8 = &t + 0;
     var i: i32 = 1;
     return take8(pa + 1) * 10 + take8(pa + i);
 }
 fn a_arith_h() {
     var t: TwoH; t.a.v = 4; t.a.w = 0; t.b.v = 5; t.b.w = 0;
-    var pa: *H = &t;
+    var pa: *H = &t + 0;
     var i: i32 = 1;
     return takeh(pa + 1) * 10 + takeh(pa + i);
 }
@@ -229,7 +229,7 @@ fn b_amp_narrow() {
     t.a.a = 1;
     t.b.a = 2;
     t.c.a = 3;
-    var pa: *B1 = &t;
+    var pa: *B1 = &t + 0;
     var i: i32 = 1;
     return t1(&c8) * 100000 + t1(xb.p) * 10000 + t1(pa + i) * 100 + t1(pa + 2) * 10 + p - 77;
 }
@@ -286,7 +286,7 @@ fn e_ie7(c) {
     var x = 9;
     var py: *B7 = &s;
     var py2: *B7 = &s2;
-    var pz: *B4 = &s2;
+    var pz: *B4 = &s2 + 0;
     var r = 0;
     if (t7(if (c == 1) { py } else { &s2 }) == 50000000 + (1 - c) * 10000000) { r = r + 1; }
     if (t7(if (c == 1) { &s } else { py2 }) == 50000000 + (1 - c) * 10000000) { r = r + 10; }
@@ -297,7 +297,7 @@ fn e_ie7(c) {
 }
 fn e_ie_narrow(n: i32) {
     var t: Three1; t.a.a = 1; t.b.a = 2; t.c.a = 3;
-    var pa: *B1 = &t;
+    var pa: *B1 = &t + 0;
     var b3: B1; b3.a = 3;
     var s: B7; s.a = 5; s.b = 0; s.c = 0;
     var py: *B7 = &s;
@@ -316,7 +316,7 @@ fn e_ie_mixed(c) {
 }
 fn e_left_1() {
     var t: Three1; t.a.a = 1; t.b.a = 2; t.c.a = 3;
-    var pb: *B1 = &t;
+    var pb: *B1 = &t + 0;
     var m = 1;
     var z = 0;
     var n: i32 = 2;
@@ -326,7 +326,7 @@ fn e_left_1() {
 # A chain: the LAST `+` carries the pointer (`(n - 2) + pb`, `(m + 1) + pb`).
 fn e_left_chain() {
     var t: Three1; t.a.a = 1; t.b.a = 2; t.c.a = 3;
-    var pb: *B1 = &t;
+    var pb: *B1 = &t + 0;
     var n: i32 = 2;
     var m = 1;
     return t1(n - 2 + pb) * 10 + t1(m + 1 + pb);

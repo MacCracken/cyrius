@@ -69,6 +69,7 @@ fn EMIT_STRUCT_FIELD_W(S, vcnt, boff, width): i64 {
                 _ifs_bx(S, fk, t0, lfn);
                 _istr_lit(S, ft, t0);   # 6.7.13 (D7 (1)): an inline `Str` into a `Str` field
                 _istr_pfld(S, pf, t0);   # 6.7.16 (D19): ... and into a `*Str` field (`W { gt, 1 }`)
+                _ppd_fld(S, t0, GTI(S), 0, lsi, lfi);   # 6.8.6 (D1): a pointer to another struct
                 _dsr_lit(S, t0, lsi, lfi);   # 6.7.17 (D16): a struct result over 8 B into a scalar field
                 _spd_lit(S, ps, t0);   # 6.8.0 (a33): an inline S into a `*S` element is its address, as D17's
                 _spd_flit(S, ps, t0, lfn);   # 6.8.0 (a34): ... a temporary's struct-typed field of S refused
@@ -336,14 +337,19 @@ fn _spi_chain_has(S, ft, want): i64 {
 
 # The float kind of the leaf a scalar carried into nested struct `ft` lands on (its first leaf).
 var _spi_first_fn = 0;   # 6.7.3: that leaf's field name
+var _spi_first_si = 0;   # 6.8.6: its struct and field (-1: none)
+var _spi_first_fi = 0;
 fn _spi_first_fk(S, ft): i64 {
     var t = ft;
+    _spi_first_si = 0 - 1;
     while (_spi_is_nested(S, t) == 1) {
         var i = _spi_ff(S, t);
         if (i < 0) { return 0; }
         var t2 = _spi_down(S, GETFTYPE(S, t - 1, i));
         if (_spi_is_nested(S, t2) == 0) {
             _spi_first_fn = GETFNAME(S, t - 1, i);
+            _spi_first_si = t - 1;
+            _spi_first_fi = i;
             # 6.7.22: its element 0 (no `return f(..)` in a loop: it keeps a `jmp +0`, jmp_to_next.sh)
             if (IS_ARR_FIELD(t2) == 1) { var k = _ek_fk(ARR_ED(t2)); return k; }
             return _fk_bx(S, t - 1, i);
@@ -665,6 +671,7 @@ fn _spi_expr(S, ft): i64 {
         return 1;
     }
     _spi_leaf_check(S, _spi_first_fk(S, ft), st, bx);
+    _ppd_fld(S, st, GTI(S), 0, _spi_first_si, _spi_first_fi);   # 6.8.6 (D1): `O { &z, 5 }`, O's first leaf a `*P`
     return 2;
 }
 # ⛔ 6.7.13 — A 9-16 B METHOD OR OPERATOR RESULT IN PARENTHESES AS A NESTED-STRUCT LITERAL ELEMENT

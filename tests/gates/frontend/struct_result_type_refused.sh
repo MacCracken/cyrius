@@ -2060,7 +2060,7 @@ fn g(): i64 { return rp() + rp(); }'"$FTE" one
 accept "SWPK1 kept: an 8-byte struct, a Str, *p, p" "$WQ"'fn r8(): *S8 { return mk8(); }
 fn rs(): *Str { return mks(); }
 fn rd(p: *Q): *Q { return *p; }
-fn rq(p: *Q): *Pt { return p; }
+fn rq(p: *Q): *Q { return p; }
 fn g(): i64 { var q = mkp(); var s: *Str = rs(); return (r8() == 9) + (str_len(s) == 3) + (rd(&q) == &q) + (rq(&q) == &q) + 38; }'"$FTE" 42 'fn main(): i64 { return 42; }
 syscall(60, main());
 '

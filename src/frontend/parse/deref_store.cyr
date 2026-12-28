@@ -1433,6 +1433,7 @@ fn _deref_store(S, term): i64 {
     var oe = GTI(S);   # 6.7.16 (D99): the operand's end, for `_dsr_sres`
     _deref_inl(S, d);   # 6.8.0 (a22): `*t = v` of an inline struct refused by name; the statement parses on
     if (_dst_struct(S, term, d) == 1) { return 0; }
+    _ppd_der(S, d + 1, oe, term);   # 6.8.6 (D1): `*pp = q;`, a pointer to another struct
     if (_dst_pslot(S, term, d) == 1) { return 0; }   # 6.7.17 (D14): a struct value into a `*S` slot copies through it
     if (_dst_vec(S, term, d) == 1) { return 0; }   # 6.7.17 (D23): through a `*V`, the whole vector
     _deref_u128(S, d);   # 6.7.15 (D20): `*pu = v` through a `*u128` refused by name; the statement parses on

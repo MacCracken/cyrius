@@ -1621,9 +1621,15 @@ fn _psv_rx_err(S, a, pe, ds): i64 {
     _psv_fnm(S, fi);
     PRSTR("', which returns '");
     _psv_rty(S, fi);
-    PRSTR("' - return '");
-    PRSTR(S + 0xEC00000 + _src_span_nm(S, a + 1, pe, _hl_dnm));
-    PRSTR("' itself, or bind a field\n");
+    if (_hl_fn_psid(fi) > 0 || _pps_of_pin(S, _ps_pin(_fn_ret_ps(fi))) > 0) {
+        PRSTR("' - return it from a fn returning '*");
+        _sn_pr(S, ds);
+        PRSTR("', or bind a field\n");
+    } else {
+        PRSTR("' - return '");
+        PRSTR(S + 0xEC00000 + _src_span_nm(S, a + 1, pe, _hl_dnm));
+        PRSTR("' itself, or bind a field\n");
+    }
     _err_excerpt(S);
     STI(S, sv);
     _had_error = 1;

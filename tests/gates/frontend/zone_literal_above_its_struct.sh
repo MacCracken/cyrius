@@ -253,10 +253,10 @@ echo "B. a built-in type's name"
 RT='struct Result { a: i64; b: i64; c: i64; }'
 late B1 "*Result above the program's own" 8 - "var GP: *Result = 0;\n$RT\nGP = GP + 1;\nsyscall(60, GP);\n"
 late B2 "*f64v2 above the program's own" 16 - "var GP: *f64v2 = 0;\nstruct f64v2 { a: i64; b: i64; c: i64; }\nGP = GP + 1;\nsyscall(60, GP);\n"
-late B3 "one that waits with another global" 8 - "var GW: *Foo = 0;\nvar GP: *Result = GW;\n$F3 $RT\nGP = GP + 1;\nsyscall(60, GP);\n"
+late B3 "one that waits with another global" 8 "warning:<source>:2:30: assigning non-pointer to typed pointer" "var GW: *Foo = 0;\nvar GP: *Result = load64(&GW);\n$F3 $RT\nGP = GP + 1;\nsyscall(60, GP);\n"
 late B4 "a vector global takes no value" no "$Q:1:15: vector global 'GV' takes no initializer but 0; set it through its address (\`&g\` with a \`*_ptr\` form)" "var GV: f64v2 = 5;\nstruct f64v2 { a: i64; b: i64; c: i64; }\nsyscall(60, 0);\n"
 late B5 "in a literal it is the struct" 2 - "var GL = Result { 1, 2, 3 };\n$RT\nsyscall(60, GL.b);\n"
-late B6 "below the struct it is the struct" 24 - "$RT\nvar GW: *Foo = 0;\nvar GP: *Result = GW;\n$F3\nGP = GP + 1;\nsyscall(60, GP);\n"
+late B6 "below the struct it is the struct" 24 "warning:<source>:3:30: assigning non-pointer to typed pointer" "$RT\nvar GW: *Foo = 0;\nvar GP: *Result = load64(&GW);\n$F3\nGP = GP + 1;\nsyscall(60, GP);\n"
 
 ANN=1
 echo "D. two declarations of one name"

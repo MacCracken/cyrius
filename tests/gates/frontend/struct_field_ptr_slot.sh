@@ -286,7 +286,7 @@ echo "=== F (a34): a struct-typed field value into a *S slot of its own S is the
 printf '%s\n' 'struct P3 { x; y; z; }' 'struct O { s: P3; k; }' 'struct W { p: *P3; n; }' 'var GO: O = O { 7, 8, 9, 1 };' \
   'fn rp(): *P3 { return GO.s; }' 'fn main(): i64 { var w: W = W { GO.s, 1 }; return rp(); }' 'syscall(60, main());' > "$T/F0.cyr"
 # the twin: rp's `return &GO;` (`&GO + offsetof(O, s)`, s the first field) — the same code, so GO's layout
-sed 's/return GO.s; }$/return \&GO; }/' "$T/F0.cyr" > "$T/F0t.cyr"
+sed 's/^fn rp(): \*P3 { return GO.s; }$/fn rp(): *O { return \&GO; }/' "$T/F0.cyr" > "$T/F0t.cyr"
 rows=$((rows + 1))
 for leg in $(legs); do
     [ "$leg" = pe ] && [ "$WINE" -eq 0 ] && continue

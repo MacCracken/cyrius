@@ -85,50 +85,161 @@ fn _pa_derr(S, fi, sa, sp, dp): i64 {
 # ⛔ 6.7.17 (D107, the user's decision, 2026-10-22: "refuse it, naming both pointer types, as an argument of another
 # depth is") — A POINTER OF ANOTHER DEPTH INTO A STRUCT-POINTER DECLARATION. `var u: *Pt = &h;` (h a handle: its `&` is
 # the slot holding the address, a `**Pt`) held the slot, so `u.x` read the handle's word as the Pt; `var u: *Pt = pp;`
-# (a `**Pt`) and `var pp: **Pt = pq;` (a `*Pt`) the same, silently. The annotation at `ann` (one or more `*`, then a
-# struct: `_ppd_ann`), the initialiser [ti, e) typed as an argument is (`_pa_sid`: a name, `&x`, a field, a call,
-# `*ppp`, an if-expression) at another number of stars: "cannot initialise 'u: *Pt' from '&h', a '**Pt' - a pointer of
-# another depth", at the initialiser. A pointer of the annotation's depth (to any struct, as 6.7.3 left declarations),
-# an untyped pointer, `0` and an inline struct (D17's address) are unchanged. PARSE_VAR in a fn and at top level
-# after the first statement (cursor on the `=`), the zone replay (`_vin_zone`). 1 = refused. CHANGELOG [6.7.17]
+# (a `**Pt`) and `var pp: **Pt = pq;` (a `*Pt`) the same, silently. CHANGELOG [6.7.17]
+# ⛔ 6.8.6 (D1, the user's decision, 2026-12-28) — AND A POINTER TO ANOTHER STRUCT, WHEREVER A POINTER IS STORED. `var s:
+# *Size = &at;` (a `Pos`) held at's address as a Size's: `s.w` read at.y, silently, and `width(s)` took it, whose
+# `width(&at)` is refused. A store refuses what an argument refuses, at the value, once: a declaration (in a fn, at top
+# level, the zone's replay: `_ppd_val`), an assignment and a for step (`_ppd_asg`), a field and a literal's element
+# (`_ppd_fld`), `*pp = q` (`_ppd_der`), a return (`_ppd_ret`, `_ppd_mret`), `a, b = f();` (`_ppd_masg`). An untyped
+# value, `0` and a pointer to the slot's own struct pass; an inline struct has rules of its own (D17's address).
+# CHANGELOG [6.8.6]
 var _ppd_d = 0;
-var _ppd_asgm = 0;   # 1: an assignment's words, "cannot assign" (`_ppd_asg`)
+# The initialiser [ti, e) of `noff`, whose annotation is at `ann` (`_ppd_ann`). PARSE_VAR in a fn and at top level after
+# the first statement (cursor on the `=`), the zone replay (`_vin_zone`). 1 = refused.
 fn _ppd_val(S, ti, e, ann, noff): i64 {
-    if (_syntax_only == 1) { return 0; }
-    if (e <= ti) { return 0; }
+    if (_eu_hold != 0) { return 0; }   # an arm's own `var x: *V = <payload>;` (`_em_decl`): the union, read as its V
     var ds = _ppd_ann(S, ann);
     if (ds <= 0) { return 0; }
-    var dd = _ppd_d;
-    var sa = _pa_sid(S, ti, e);
-    if (sa <= 0) { return 0; }
-    if (sa >= 2048) { return 0; }
-    if (_pa_d == dd) { return 0; }
-    if (_tn_once(S, _pa_b) == 0) { return 1; }
-    var sv = GTI(S);
-    STI(S, _pa_b);
-    _ew("error:", 6);
-    _err_head(S);
-    if (_ppd_asgm == 1) { PRSTR(": cannot assign '"); } else { PRSTR(": cannot initialise '"); }
-    PRSTR(S + 0xEC00000 + noff);
-    PRSTR(": ");
-    _pa_tyname(S, ds, dd);
-    PRSTR("' from '");
-    PRSTR(S + 0xEC00000 + _src_span_nm(S, _pa_b, _pa_e, TOKVAL(S, _pa_e - 1)));
-    PRSTR("', a '");
-    _pa_tyname(S, sa, _pa_d);
-    PRSTR("' - a pointer of another depth\n");
-    _err_excerpt(S);
-    STI(S, sv);
-    _had_error = 1;
+    if (_ppd_say(S, 0, ti, e, ds, _ppd_d, noff) == 0) { return 0; }
     _ptr_refd_ti = ann;
     return 1;
 }
-# 6.7.17 (D107, its assignment twin: the same decision) — `u = &h;`, `v = pp;`, `pp = u;` into a name declared a
-# pointer to a struct (a local, a parameter, a global, a capture: `_asa_ann` finds its annotation) at another depth
-# held the wrong pointer silently (`u.x + v.x` read 88 where 6 is right): "cannot assign 'u: *Pt' from '&h', a '**Pt' -
-# a pointer of another depth". `_try_aggregate_copy_assign`, the cursor on the value ending at `term`, the statement's
-# own `NAME =` (a dereference or field store reaches it with its operand's name: not judged); reports only, the
-# statement parses on. 0. CHANGELOG [6.7.17]
+# The value [ti, e) against a slot of `dd` stars to struct `ds`: the struct it points to when that is another one, or
+# stands behind another number of stars; else 0. `_pa_d` its stars, `_pa_b` / `_pa_e` its span, `_ppd_h` 1 = a handle,
+# whose word is its struct's address (into a `**S` that word is no pointer, as an argument has it). Of an if-expression
+# each branch is asked, and the first such one is the answer.
+var _ppd_h = 0;
+fn _ppd_bad(S, ti, e, ds, dd): i64 {
+    _ppd_h = 0;
+    if (e <= ti) { return 0; }
+    var b = _ie_unparen(S, ti, e);
+    var be = _ie_pe;
+    if (TOKTYP(S, b) == 15) { return _ppd_ie(S, b, be, ds, dd); }
+    var sa = _pa_sid(S, b, be);
+    if (sa <= 0) {
+        if (dd > 1) { return 0; }
+        sa = _hl_hdl(S, b, be);
+        if (sa <= 0) { return 0; }
+        _pa_d = 1;
+        _ppd_h = 1;
+    }
+    if (sa >= 2048) { return 0; }
+    if (sa == ds) { if (_pa_d == dd) { return 0; } }
+    return sa;
+}
+# ... an if-expression [b, be) (`if` at b): nothing, when its last `}` does not end the span.
+fn _ppd_ie(S, b, be, ds, dd): i64 {
+    if (_pa_iend(S, b) != be) { return 0; }
+    var i = b;
+    while (i < be) {
+        var o = _pa_iopen(S, i);
+        var e = _pa_brace(S, o);
+        var t = _ppd_bad(S, o + 1, e, ds, dd);
+        if (t > 0) { return t; }
+        i = e + 1;
+    }
+    return 0;
+}
+# The refusal of such a value [ti, e), once, at the value. `kind`: 0 a declaration, 1 an assignment or a literal's
+# element (`dn` the destination's name), 2 a return (`dn` 0, or the number of a multi-value return's element), 3 a store
+# whose destination is spelled by the tokens [`_ppd_ds`, `_ppd_de`) (`dn` the name when they have no spelling). In a
+# generic's base an error T may be the cause of is held (fn/held.cyr): `var r: *Bx<T> = b;` with `b: *Bx<P>` is right at
+# P. Another depth is wrong at every T. 1 = refused.
+var _ppd_ds = 0;
+var _ppd_de = 0;
+fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (_panic == 1) { return 0; }
+    var sa = _ppd_bad(S, ti, e, ds, dd);
+    if (sa <= 0) { return 0; }
+    var h = _ppd_h;
+    var d = _pa_d;
+    var b = _pa_b;
+    var pe = _pa_e;
+    _tp_refd_at = b;   # the line says no typed-pointer warning beside it (`_tp_warn`, `_tps_warn`)
+    var w = 0;
+    if (d == dd) { w = _ppd_hold(S, sa, ds); }
+    if (_tn_once(S, b) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, b);
+    _ew("error:", 6);
+    _err_head(S);
+    if (kind == 0) { PRSTR(": cannot initialise '"); }
+    elif (kind == 2) { PRSTR(": cannot return '"); }
+    else { PRSTR(": cannot assign '"); }
+    if (kind == 3) { dn = _src_span_nm(S, _ppd_ds, _ppd_de, dn); }
+    if (kind != 2) { _ppd_to(S, dn, ds, dd); }
+    PRSTR(S + 0xEC00000 + _src_span_nm(S, b, pe, TOKVAL(S, pe - 1)));
+    if (h == 1) { PRSTR("', a handle of '"); d = 0; } else { PRSTR("', a '"); }
+    _pa_tyname(S, sa, d);
+    if (kind == 2) { _ppd_from(S, dn, ds, dd); }
+    _ppd_tail(S, d + h, dd);
+    if (d + h == dd) { _tps_adv_at(S, b, pe); }
+    PRSTR("\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    _gth_close(S, w);
+    return 1;
+}
+# ... held (`_gth_open`), when some T makes the two one struct.
+fn _ppd_hold(S, sa, ds): i64 {
+    if (_ppd_mend(S, sa, ds) == 1) { return _gth_open(S); }
+    return 0;
+}
+# 1 = types a and b (a struct, or a type argument's code) are one, or may be at some T: one of them is an i64, as T is
+# in a base, or both are instances of one generic struct whose arguments may be.
+fn _ppd_mend(S, a, b): i64 {
+    if (a == b || a == 0 - 8 || b == 0 - 8) { return 1; }
+    if (a <= 0 || b <= 0) { return 0; }
+    var g = _ppd_gen(S, a);
+    if (g == 0 || g != _ppd_gen(S, b)) { return 0; }
+    if (_ppd_mend(S, _ppd_garg(S, a, g, 0), _ppd_garg(S, b, g, 0)) == 0) { return 0; }
+    return _ppd_mend(S, _ppd_garg(S, a, g, 1), _ppd_garg(S, b, g, 1));
+}
+# The generic struct that c is an instance of, or its base (c itself: every argument an i64); 0: neither.
+fn _ppd_gen(S, c): i64 {
+    if (_sinst_base(c) > 0) { return _sinst_base(c); }
+    if (GSTP(S, c - 1) == 0) { return 0; }
+    return c;
+}
+fn _ppd_garg(S, c, g, slot): i64 {
+    if (c == g) { return 0 - 8; }
+    return _sinst_conc(S, c, g, slot);
+}
+# ... "NAME: *S' from '".
+fn _ppd_to(S, dn, ds, dd): i64 {
+    PRSTR(S + 0xEC00000 + dn);
+    PRSTR(": ");
+    _pa_tyname(S, ds, dd);
+    PRSTR("' from '");
+    return 0;
+}
+# ... "', from 'f', which returns '*S", or for element `n` (from 1) of a multi-value return "', as value n of 'f', a
+# '*S".
+fn _ppd_from(S, n, ds, dd): i64 {
+    if (n > 0) {
+        PRSTR("', as value ");
+        PRNUM(n);
+        PRSTR(" of '");
+    } else { PRSTR("', from '"); }
+    _psv_fnm(S, _cur_fn_ix);
+    if (n > 0) { PRSTR("', a '"); } else { PRSTR("', which returns '"); }
+    _pa_tyname(S, ds, dd);
+    return 0;
+}
+fn _ppd_tail(S, d, dd): i64 {
+    if (d != dd) { PRSTR("' - a pointer of another depth"); }
+    else { PRSTR("' - a pointer to a different struct type"); }
+    return 0;
+}
+# 6.7.17 (D107, its assignment twin: the same decision) — `u = &h;`, `v = pp;`, `pp = u;` into a pointer to a struct (a
+# local, a parameter, a global, a capture) at another depth held the wrong pointer silently (`u.x + v.x` read 88 where
+# 6 is right): "cannot assign 'u: *Pt' from '&h', a '**Pt' - a pointer of another depth". 6.8.6 (D1): and one to another
+# struct. The name is typed as the value is, by its slot (`_pa_sid`; an impl's `self` is a `*T`), not by a walk back to
+# its annotation, which made a fn of N assignments quadratic (globals_scale_linear.sh). `_try_aggregate_copy_assign`,
+# the cursor on the value ending at `term`, the statement's own `NAME =` (a dereference or field store reaches it with
+# its operand's name: not judged). 1 = refused: the caller's arms say nothing more of the value. CHANGELOG [6.7.17]
 fn _ppd_asg(S, noff, term): i64 {
     if (_syntax_only == 1) { return 0; }
     var ti = GTI(S);
@@ -137,25 +248,178 @@ fn _ppd_asg(S, noff, term): i64 {
     if (STREQ(S, TOKVAL(S, ti - 2), noff) == 0) { return 0; }
     var pt = TOKTYP(S, ti - 3);
     if (pt == 8 || pt == 41) { return 0; }   # `**qq = ..`, `w.pq = ..`: a store through the name, not into it
-    var e = _hl_dx_end(S, ti, term);
-    if (e < 0) { return 0; }
-    # 6.7.17: the value's struct pointer (`_pa_sid`, its own tokens) before the destination's annotation (`_asa_ann`, a
-    # walk back over every earlier statement) — the walk on every `NAME = ..` made a fn of N assignments quadratic
-    # (`s = s + gN` x 10,000: 147 ms through 6.7.16, 6 s; globals_scale_linear.sh [ref]). `_ppd_val` refuses only
-    # such a value, so the answer is the same.
-    var sa = _pa_sid(S, ti, e);
-    if (sa <= 0) { return 0; }
-    if (sa >= 2048) { return 0; }
-    var a = _asa_ann(S, noff, ti - 1);
-    if (a <= 0) { return 0; }
-    if (TOKTYP(S, a) != 8) { return 0; }
-    _ppd_asgm = 1;
-    _ppd_val(S, ti, e, a, noff);
-    _ppd_asgm = 0;
+    var ds = _pa_sid(S, ti - 2, ti - 1);
+    if (ds <= 0 || ds >= 2048) { return 0; }
+    return _ppd_say(S, 1, ti, _hl_dx_end(S, ti, term), ds, _pa_d, noff);
+}
+# ⛔ 6.8.6 (D1) — THE VALUE [ti, e) INTO FIELD `fi` OF STRUCT `si`, a `*S` / `**S`: `h.p = q;` (the `=` token `eq`), or a
+# literal's element (`eq` 0), named by the field: "cannot assign 'h.p: *P' from 'q', a '*Z' - a pointer to a different
+# struct type". 1 = refused. CHANGELOG [6.8.6]
+fn _ppd_fld(S, ti, e, eq, si, fi): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (si < 0 || fi < 0) { return 0; }
+    var ds = _ppd_fsid(S, si, fi);
+    if (ds <= 0) { return 0; }
+    var dd = _ppd_d;
+    var nm = GETFNAME(S, si, fi);
+    if (eq == 0) { return _ppd_say(S, 1, ti, e, ds, dd, nm); }
+    return _ppd_dst(S, _vsl_sbeg(S, eq), eq, ti, e, ds, dd, nm);
+}
+# The struct the `*S` / `**S` field points through to, `_ppd_d` its stars; else 0.
+fn _ppd_fsid(S, si, fi): i64 {
+    var ds = _fld_ptr_sid(S, si, fi);
+    _ppd_d = 1;
+    if (ds <= 0) {
+        var w = _fld_ps_get(S, si, fi);
+        if (_ps_pinned(w) == 0) { return 0; }
+        ds = _pa_wsid(S, w);
+        _ppd_d = _pa_d;
+    }
+    if (ds >= 2048) { return 0; }
+    return ds;
+}
+# ... into the destination [a, eq), named by its tokens (`nm` when a is -1).
+fn _ppd_dst(S, a, eq, ti, e, ds, dd, nm): i64 {
+    if (a < 0) { return _ppd_say(S, 1, ti, e, ds, dd, nm); }
+    _ppd_ds = a;
+    _ppd_de = eq;
+    return _ppd_say(S, 3, ti, e, ds, dd, nm);
+}
+# ... `*pp = q;` with `pp` a `**S` (`*(pp + 1)`, `*h.pp`, `*(&p)`: a slot that holds a `*S`), the operand [a, oe), the
+# cursor on what follows it; the value ends at `term`. 1 = refused. CHANGELOG [6.8.6]
+fn _ppd_der(S, a, oe, term): i64 {
+    if (_syntax_only == 1) { return 0; }
+    if (PEEKT(S) != 4) { return 0; }
+    var ds = _pa_sid(S, a, oe);
+    var dd = _pa_d - 1;
+    if (ds <= 0 || ds >= 2048 || dd < 1) { return 0; }
+    var ti = GTI(S) + 1;
+    return _ppd_dst(S, a - 1, oe, ti, _hl_dx_end(S, ti, term), ds, dd, TOKVAL(S, oe - 1));
+}
+# ⛔ 6.8.6 (D1) — `return q;` IN A FN DECLARED `: *S` / `: **S`, the value at token `st`: "cannot return 'q', a '*Z',
+# from 'f', which returns '*P' - a pointer to a different struct type". Read from the annotation of the definition being
+# parsed (`_vsc_rt_at`: none for a closure, nor for an inline replay, which its fn's own definition judges). A
+# multi-value fn's call forwarded whole (`return g();`) is judged value by value; a literal's elements each at its own
+# parse (`_ppd_mret`). 1 = refused. CHANGELOG [6.8.6]
+fn _ppd_ret(S, st): i64 {
+    if (_syntax_only == 1) { return 0; }
+    var c = _vsc_rt_at(S);
+    if (c < 0) { return 0; }
+    if (TOKTYP(S, c + 1) == 10) { return _ppd_rfwd(S, st, c + 1); }
+    var ds = _ppd_ann(S, c + 1);
+    if (ds <= 0) { return 0; }
+    return _ppd_say(S, 2, st, _hl_dx_end(S, st, 5), ds, _ppd_d, 0);
+}
+# ... element `k` of `return (a, b[, c]);` / `ret2(a, b)`, its value [t, cursor) just parsed. A fn declared one type
+# gives its first value that type. 1 = refused. CHANGELOG [6.8.6]
+fn _ppd_mret(S, k, t): i64 {
+    if (_syntax_only == 1) { return 0; }
+    var c = _vsc_rt_at(S);
+    if (c < 0) { return 0; }
+    var ds = _ppd_ann(S, _ppd_el(S, c + 1, k));
+    if (ds <= 0) { return 0; }
+    return _ppd_say(S, 2, t, GTI(S), ds, _ppd_d, k + 1);
+}
+# The first token of element `k` of the return type at token a, `(T1, T2[, T3])`; a single type is its own element 0.
+# 0 = none.
+fn _ppd_el(S, a, k): i64 {
+    if (TOKTYP(S, a) != 10) {
+        if (k == 0) { return a; }
+        return 0;
+    }
+    a = a + 1;
+    while (k > 0) {
+        a = _asa_end(S, a);
+        if (TOKTYP(S, a) != 31) { return 0; }
+        a = a + 1;
+        k = k - 1;
+    }
+    return a;
+}
+# The struct value `k` of a call to multi-value fn `fi` points through to, by its declaration, `_ppd_d` its stars; else
+# 0 (`fi` -1: unknown). An instance's T is its own.
+fn _ppd_cel(S, fi, k): i64 {
+    if (fi < 0) { return 0; }
+    if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
+    var o = _dyn_def_open(S, fi);   # a `dyn`'s member too
+    if (o < 0) { return 0; }
+    var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;
+    _bind_inl_generic(S, fi, 0 - 8, 0 - 8);
+    var s = _ppd_ann(S, _ppd_el(S, _call_close(S, o) + 2, k));
+    _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;
+    return s;
+}
+# ... `return g();` at token `st` in a fn whose return type is the `(` at token a, g returning as many values. 1 =
+# refused.
+fn _ppd_rfwd(S, st, a): i64 {
+    var k = 0;
+    var fi = 0 - 2;
+    while (k < 3) {
+        var ds = _ppd_ann(S, _ppd_el(S, a, k));
+        var dd = _ppd_d;
+        if (ds > 0) {
+            if (fi == 0 - 2) { fi = _ret_whole_call(S, st, _pw_lead(S, st)); }
+            if (_ppd_csay(S, st, fi, k, ds, dd, 0 - 1) == 1) { return 1; }
+        }
+        k = k + 1;
+    }
     return 0;
 }
-# The struct the pointer annotation at `ann` points through to — `*S`, `**S`, `***S` (S a plain struct or an instance;
-# a bound T's at one star) — `_ppd_d` its stars; else 0.
+# ... value `k` of the call to `fi` against a slot of `dd` stars to `ds`: the fn's own value k (`nm` -1), or the
+# variable `nm` of `a, b = g();`. Refused at token `at`, once: 1.
+fn _ppd_csay(S, at, fi, k, ds, dd, nm): i64 {
+    if (_panic == 1) { return 0; }
+    var sa = _ppd_cel(S, fi, k);
+    var d = _ppd_d;
+    if (sa <= 0) { return 0; }
+    if (sa == ds) { if (d == dd) { return 0; } }
+    var w = 0;
+    if (d == dd) { w = _ppd_hold(S, sa, ds); }
+    if (_tn_once(S, at) == 0) { return 1; }
+    var sv = GTI(S);
+    STI(S, at);
+    _ew("error:", 6);
+    _err_head(S);
+    if (nm < 0) { PRSTR(": cannot return "); }
+    else {
+        PRSTR(": cannot assign '");
+        PRSTR(S + 0xEC00000 + nm);
+        PRSTR(": ");
+        _pa_tyname(S, ds, dd);
+        PRSTR("' from ");
+    }
+    PRSTR("value ");
+    PRNUM(k + 1);
+    PRSTR(" of '");
+    PRSTR(S + 0xEC00000 + _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+    PRSTR("', a '");
+    _pa_tyname(S, sa, d);
+    if (nm < 0) { _ppd_from(S, k + 1, ds, dd); }
+    _ppd_tail(S, d, dd);
+    PRSTR("\n");
+    _err_excerpt(S);
+    STI(S, sv);
+    _had_error = 1;
+    _gth_close(S, w);
+    return 1;
+}
+# ⛔ 6.8.6 (D1) — `a, b = g();` WITH `b: *Z` AND g DECLARED `(i64, *P)`: value 2 is a `*P`. The `n` targets from token
+# t0, one token between two, resolved (`_masg_ix`); the call's fn `fi`. 0. CHANGELOG [6.8.6]
+fn _ppd_masg(S, t0, n, fi): i64 {
+    if (_syntax_only == 1) { return 0; }
+    var k = 0;
+    while (k < n) {
+        var t = t0 + k * 2;
+        if (load64(&_masg_ix + k * 8) != 0 - 1) {
+            var ds = _pa_sid(S, t, t + 1);
+            if (ds > 0) { if (ds < 2048) { _ppd_csay(S, t, fi, k, ds, _pa_d, TOKVAL(S, t)); } }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+# The struct the pointer annotation at `ann` points through to — `*S`, `**S`, `***S` (S a plain struct, an instance or a
+# T bound to one; 6.8.6: such a T behind two stars too) — `_ppd_d` its stars; else 0.
 fn _ppd_ann(S, ann): i64 {
     if (ann <= 0) { return 0; }
     var d = 0;
@@ -164,7 +428,10 @@ fn _ppd_ann(S, ann): i64 {
     _ppd_d = d;
     var t = 0;
     if (d == 1) { t = _ptr_ann_sid_tp(S, ann); }
-    else { t = _ptr_tok_sid(S, ann + d); }
+    else {
+        t = _ptr_tok_sid(S, ann + d);
+        if (t <= 0) { if (_fld_tp_struct(S, ann + d) == 1) { t = _tp_resolve(S, TOKVAL(S, ann + d)); } }
+    }
     if (t <= 0) { return 0; }
     if (t >= 2048) { return 0; }
     if (_dx_plain(S, t) == 0) { if (t != _STR_SID(S)) { return 0; } }
@@ -258,11 +525,10 @@ fn _pa_sid(S, a, e): i64 {
     _pa_d = 1;
     return s;
 }
-# ... `&` of exactly one name [a, e), inside any parentheses: an inline struct (one star), or a typed pointer (its
-# own stars, plus one).
-fn _pa_amp(S, a, e): i64 {
-    var n = _ie_unparen(S, a, e);
-    if (_ie_pe != n + 1) { return 0; }
+# ... `&` of exactly one name, the token n: an inline struct (one star), or a typed pointer (its own stars, plus one).
+# `&(x)` is no address: the parser says so (6.8.6: alone).
+fn _pa_amp(S, n, e): i64 {
+    if (e != n + 1) { return 0; }
     if (TOKTYP(S, n) != 2) { return 0; }
     _pa_nt = n;
     var noff = TOKVAL(S, n);
@@ -330,33 +596,42 @@ fn _pa_hamp(S, noff): i64 {
 # stars to one struct (`_pa_sid` on each branch's expression); else 0. The span `_pa_b` / `_pa_e` is the whole of it.
 fn _pa_ie(S, b, be): i64 {
     if (_gk_on == 1) { if (_gk_ifv(b) == 1) { return 0; } }   # 6.8.1 (D4): a branch of T's may point elsewhere
+    if (_pa_iend(S, b) != be) { return 0; }
     var i = b;
     var d = 0 - 1;
     var s = 0;
-    var go = 1;
-    while (go == 1) {
-        var o = i + 1;   # `if` / `elif`: `( cond ) {`
-        if (TOKTYP(S, i) != 23) {
-            if (TOKTYP(S, o) != 10) { return 0; }
-            o = _call_close(S, o) + 1;
-        }
+    while (i < be) {
+        var o = _pa_iopen(S, i);
         var e = _pa_brace(S, o);
-        if (e < 0) { return 0; }
         var t = _pa_sid(S, o + 1, e);
         if (t <= 0) { return 0; }
         if (d >= 0) { if (_pa_d != d) { return 0; } if (t != s) { return 0; } }
         d = _pa_d;
         s = t;
-        if (TOKTYP(S, i) == 23) { go = 0; }
         i = e + 1;
-        if (go == 1) { if (TOKTYP(S, i) != 50) { if (TOKTYP(S, i) != 23) { return 0; } } }
     }
-    if (i != be) { return 0; }
     _pa_d = d;
     _pa_b = b;
     _pa_e = be;
     _pa_nt = 0 - 1;
     return s;
+}
+# The `{` of the branch whose `if` / `elif` / `else` is token i; -1: none.
+fn _pa_iopen(S, i): i64 {
+    if (TOKTYP(S, i) == 23) { return i + 1; }
+    if (TOKTYP(S, i + 1) != 10) { return 0 - 1; }
+    return _call_close(S, i + 1) + 1;
+}
+# The token after the last `}` of the if-expression at token i; -1: it has no `else`.
+fn _pa_iend(S, i): i64 {
+    while (TOKTYP(S, i) != 23) {
+        var o = _pa_iopen(S, i);
+        if (o < 0) { return 0 - 1; }
+        i = _pa_brace(S, o) + 1;
+        if (i == 0) { return 0 - 1; }
+        if (TOKTYP(S, i) != 50) { if (TOKTYP(S, i) != 23) { return 0 - 1; } }
+    }
+    return _pa_brace(S, i + 1) + 1;
 }
 # The `}` closing the `{` at token `o` (-1 when `o` is no `{`, or the stream ends first).
 fn _pa_brace(S, o): i64 {

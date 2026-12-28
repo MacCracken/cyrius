@@ -808,6 +808,7 @@ fn _bx_pcmpe_mret(S, k): i64 {
     var t = GTI(S);
     _mret_sval(S, t);   # PCMPE + 6.7.16's D90: a struct value over 8 B is no element
     _mret_f32_round(S, k, t);   # 6.7.21 (D8)
+    _ppd_mret(S, k, t);   # 6.8.6 (D1)
     if (_cur_fn_ix < 0) { return 0; }
     var fl = _bx_cur_bits(S);
     var el = 0;

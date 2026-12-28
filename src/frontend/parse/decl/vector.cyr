@@ -1138,6 +1138,7 @@ fn _vsc_rt_at(S): i64 {
     if (GIDEP(S) != 0) { return 0 - 1; }
     if (_cur_fn_ix < 0) { return 0 - 1; }
     var o = _gen_def_open(S, _cur_fn_ix);
+    if (_rdef_loser(S, _cur_fn_ix) == 1) { o = _gen_open_at(S, _rpd_ti); }   # 6.8.6: a redefined fn's earlier one
     if (o < 0) { return 0 - 1; }
     var c = _call_close(S, o) + 1;
     if (TOKTYP(S, c) != 49) { return 0 - 1; }

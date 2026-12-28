@@ -43,6 +43,9 @@
 # noted global — quadratic in their count: 10k 395 ms -> 20k 1,244 ms (3.1x; 16k 815 ms where
 # 6.7.14 took 137). `_gu_find` bisects the token-ordered notes: 121 -> 237 ms. Mutation: the
 # compiler before the fix (the scan) -> RED on this row only.
+#
+# PTRASG (6.8.6): N assignments `p = q;` between two pointers to a struct in one fn. Each read its destination's type by a
+# walk back over every statement before it: 4,000 cost 3.4 G instructions and 8,000 13.4 G (now 0.14 and 0.28).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
 [ -x "$CC" ] || { echo "FAIL: globals_scale_linear: $CC missing"; exit 1; }
@@ -66,6 +69,10 @@ gen() {  # gen shape n > file
       structcall) awk -v n="$2" 'BEGIN{print "struct P1 { a; }"; print "fn mk1(v: i64): P1 { var r = P1 { v }; return r; }"
                  for(i=0;i<n;i++) printf "var g%d = mk1(%d);\n", i, i+1
                  printf "syscall(60, g%d.a & 255);\n", n-1}' ;;
+      ptrasg) awk -v n="$2" 'BEGIN{print "struct P1 { a; }"; print "fn f(q: *P1): i64 {"; print "    var p: *P1 = 0;"
+                 for(i=0;i<n;i++) print "    p = q;"
+                 print "    return p.a;"; print "}"
+                 printf "var g = P1 { %d };\nsyscall(60, f(&g) & 255);\n", n}' ;;
     esac
 }
 want() {  # the exit code each program must produce at size $2
@@ -100,7 +107,7 @@ pair() {
 }
 
 NFAIL=0
-for shape in const enum defer ref redecl structcall; do
+for shape in const enum defer ref redecl structcall ptrasg; do
     gen "$shape" "$N" > "$D/$shape.1.cyr"
     gen "$shape" $((N * 2)) > "$D/$shape.2.cyr"
     pair "$shape"
@@ -140,5 +147,5 @@ if [ "$NFAIL" -gt 0 ]; then
     echo "FAIL: globals_scale_linear: $NFAIL rows"
     exit 1
 fi
-echo "PASS globals_scale_linear (const / enum / deferred / reference / redeclaration / struct-call compile time linear in the global count)"
+echo "PASS globals_scale_linear (const / enum / deferred / reference / redeclaration / struct-call compile time linear in the global count, pointer assignments in theirs)"
 exit 0

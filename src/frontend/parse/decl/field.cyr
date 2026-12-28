@@ -2625,6 +2625,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); }
     STI(S, GTI(S) + 1);
     _refuse_lossy_pair(S);   # 6.7.7 (T5b): `h.n = f();` stored the tag, into any field type
+    _ppd_fld(S, GTI(S), _hl_dx_end(S, GTI(S), term), GTI(S) - 1, _rlf_si, _rlf_fi);   # 6.8.6 (D1)
     if (_fst_pslot(S, idx, sid, off, hop, term) == 1) { return 0; }   # 6.7.17 (D14): `w.pq = r` copies through pq
     # 6.6.10: a struct VALUE into a struct-typed field copies the whole struct. See `_fsc_src`.
     var fsrc = GTI(S);   # 6.7.7: the source's first token (where a tuple field's refusal points)
