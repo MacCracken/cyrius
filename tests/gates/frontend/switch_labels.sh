@@ -15,7 +15,7 @@
 #   T  tests/tcyr/crossos/switch_value_list.tcyr, what a list does, on every target and in x86_64's compile modes
 #   E  a label with no body because another label stands there: one warning for the labels that stand together, at the
 #      first, with the line to write; an error under --strict. The filed program, `default`, lists, a nested switch, every
-#      kind of body a switch can stand in; after a refused value that error alone
+#      kind of body a switch can stand in; after a refused value that error alone; a character is written whole (E25, E26)
 #   N  what says that nothing is meant: `{ }`, `break;`, the last label before the switch's `}`: silent, under --strict too
 #
 # mutant: last_of_a_value src/frontend/parse/switch.cyr PARSE_SWITCH "if (load32(ta) == 0) {" => "if (1 == 1) {" -> "D1 (x86"
@@ -33,6 +33,8 @@
 # mutant: the_copy_is_asked src/frontend/parse/switch.cyr _sw_empty "if (_gk_on == 1) {" => "if (_gk_on == 9) {" -> "E21 (x86"
 # mutant: copies_share_a_mark src/frontend/parse/switch.cyr _sw_empty "a = _gk_c0;\n            ci = _gk_at(_gk_cb, ci - a);" => "ci = _gk_at(_gk_cb, ci - _gk_c0);" -> "E22 (x86"
 # mutant: size_of_t_is_an_error src/frontend/parse/switch.cyr _sw_of_t "if (_gk_istp(S, TOKVAL(S, t + 2)) == 1) { return 1; }" => "" -> "E23 (x86"
+# mutant: character_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "if (load8(S + 0x459D000 + o) == 39) {" => "if (0 == 1) {" -> "E25 (x86"
+# mutant: escape_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "{ q = o + 4; }" => "{ q = o + 3; }" -> "E26 (x86"
 # mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "{ lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "{ lbad = 1; }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
@@ -181,7 +183,7 @@ done
 em() {
     if [ "$2" = has ]; then a="does"; b="it does"; c=""; else a="do"; b="they do"; c="s"; fi
     if [ "$4" = d ]; then w="remove the label$c for \`default:\` to run"; else w="write \`$4:\` for one body"; fi
-    echo "${5:-warning}:<source>:$1: '$3' $2 no body and $a not fall through - $w, or \`$3: { }\` if $b nothing"
+    printf '%s\n' "${5:-warning}:<source>:$1: '$3' $2 no body and $a not fall through - $w, or \`$3: { }\` if $b nothing"
 }
 FILED='include "lib/syscalls.cyr"
 fn is_weekend(day): i64 {
@@ -227,6 +229,10 @@ row E21 "--strict, a generic nothing calls: a body that is all of T is one" 7 - 
 row E22 "... and three labels with none are one line, at the first" no "$(em 1:38 have "case 1, 2" "case 1, 2, sizeof(T)" error)" "fn g<T>(x: T, d): i64 { switch (d) { case 1: case 2: case sizeof(T): return x.a; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
 row E23 "... and a label that is an offset in T is no error of its own" no "$(em 1:38 has "case offsetof(T, a)" "case offsetof(T, a), 9" error)" "fn g<T>(x: T, d): i64 { switch (d) { case offsetof(T, a): case 9: return 1; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
 row E24 "... where a bad name is one" no "error:<source>:1:43: unknown name 'zz' $UK" "fn g<T>(x: T, d): i64 { switch (d) { case zz: case 9: return 1; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
+FLAG=""
+row E25 "a space" 1 "$(em 2:40 has "case ' '" "case ' ', 9")" "$(sw "case ' ': case 9: return 1; default: return 0;")syscall(60, f(9));\n"
+row E26 "a # and a space, a tab, a quote after a \\, a space inside a call" 1 "$(em 3:40 have "case '#', ' ', '\\t', '\\'' + 1" "case '#', ' ', '\\t', '\\'' + 1, kf(' ', n: '#')")" "$CF$(sw "case '#', ' ': case '\\\\t'  : case '\\\\''  + 1: case kf(' ', n: '#'): return 1; default: return 0;")syscall(60, f(67));\n"
+FLAG=--strict
 
 echo "N. nothing is meant"
 row N1 "an empty block" 9 - "$(sw 'case 6: { } case 7: return 1; default: return 0;')syscall(60, f(6));\n"

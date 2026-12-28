@@ -270,7 +270,8 @@ fn _ssn_put(S, wp, o, q, lim): i64 {
 }
 # The end of token `i`'s text, which starts at source offset `o` (the next token at `nx`): the first space, line break
 # or `#` comment before `nx`; a string literal (a piece of one, from its quote at `o`) runs to
-# its closing quote.
+# its closing quote, and so does a character (6.8.6: `' '` and `'#'` were cut at their own byte, so the `case` line a
+# message gave to write did not compile). CHANGELOG [6.8.6]
 fn _ssn_tok_end(S, i, o, nx): i64 {
     var q = o;
     if (TOKTYP(S, i) == 30) {
@@ -281,6 +282,11 @@ fn _ssn_tok_end(S, i, o, nx): i64 {
             if (cs == 92) { q = q + 1; }
             q = q + 1;
         }
+        return nx;
+    }
+    if (load8(S + 0x459D000 + o) == 39) {   # one byte or one escape: the lexer refuses the rest
+        if (load8(S + 0x459D000 + o + 1) == 92) { q = o + 4; } else { q = o + 3; }
+        if (q <= nx) { return q; }
         return nx;
     }
     while (q < nx) {
