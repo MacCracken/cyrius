@@ -9409,6 +9409,18 @@ the low 64 bits of a longer number, without a word:
 error: CYRIUS_KERNEL_BASE=40300000 (`[sections] base`) is no load address for a kernel image: write a 64-bit hex number above 0, as 0x80200000
 ```
 
+An x86_64 `kernel;` source built without a `--target` or `--pie` is an ELF32, whose addresses are 32 bits wide. An image
+that does not end by 4 GiB is refused, and nothing is written (6.8.6). The end counts the zero globals and the 64 KB after
+them. Through 6.8.5 such an image was loaded at the low 32 bits of the base, while its code read the globals at the whole
+address:
+
+```text
+error: CYRIUS_KERNEL_BASE=0x140300000 is no load address for this ELF32 kernel image, which must end by 4 GiB: write a lower one, or set CYRIUS_ELF64_KERNEL=1 for an ELF64
+```
+
+`--target=x86_64-bare-metal-elf` writes an ELF64, which takes such a base. That build reads `[sections] base`; one without
+a `--target` takes its base from `CYRIUS_KERNEL_BASE` alone.
+
 With no base, or an empty one, the default holds: `0x100000` on x86_64, `0x40000000` on aarch64, `0x80200000` on riscv64.
 
 ### A riscv64 kernel image (6.8.4)

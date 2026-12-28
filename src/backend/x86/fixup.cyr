@@ -1097,6 +1097,19 @@ fn _elf32_shdr(O, op, name, type, flags, addr, off, size, align): i64 {
     return op + 40;
 }
 
+# 1, said by name, for an ELF32 kernel image of `memsz` bytes that does not end by 4 GiB when it is linked at `kbase`.
+# An ELF32's addresses are 32 bits, so it named the low half of them, and the code the whole: a kernel at 0x140300000
+# was loaded at 0x40300000 and read its globals 4 GiB above, without a word. An ELF64 image has room. The base is the
+# shell's: `[sections] base` is read for a bare-metal target alone, and that one is an ELF64. CHANGELOG [6.8.6]
+fn _k32_past(kbase, memsz): i64 {
+    if ((kbase >> 32) == 0 && kbase + memsz <= 0x100000000) { return 0; }
+    _ew("error: CYRIUS_KERNEL_BASE=", 26);
+    PRSTR(_read_env("CYRIUS_KERNEL_BASE"));
+    PRSTR(" is no load address for this ELF32 kernel image, which must end by 4 GiB: ");
+    PRSTR("write a lower one, or set CYRIUS_ELF64_KERNEL=1 for an ELF64\n");
+    return 1;
+}
+
 # Kernel ELF: 32-bit ELF for multiboot1 boot, base 0x100000
 # v5.11.29: emit minimal section header table (.text/.data/.rodata/.bss/
 # .shstrtab) so GRUB's multiboot ELF loader accepts the binary.
@@ -1114,6 +1127,7 @@ fn EMITELF_KERNEL(S): i64 {
     var filesz = (dfoff + _gv_fend + 3) & (0 - 4);
     var memsz = ((dfoff + _gv_zend + 3) & (0 - 4)) + 65536;
     var kbase = _kernel_load_base(S);   # v6.3.3 #5: settable load base (default 0x100000)
+    if (_k32_past(kbase, memsz) == 1) { syscall(SYS_EXIT, 1); }
     # Entry = base + headers + pad + multiboot header
     var entry = kbase + hdrsz + mb_sz;
 
