@@ -16,6 +16,8 @@
 # `g2$<P$R>$i16`, `g2$P$<R$i16>`. Filed: docs/development/issues/archived/2026-10-14-two-param-generic-nested-instance-names-collide.md
 #   N  g2 / gq (non-inlinable) with a nested argument in either slot, both orders; `Two<..>`'s field
 #      layout; a two-parameter instance as the argument (`Two<P, R>` / `P<R<i16>>`)
+# 6.8.6: a `Vec<..>` as a type argument is the 8-byte word that i64 is, and says nothing of the other argument.
+#   V  beside an i16 in either slot, a fn instance and a struct's layout
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -86,6 +88,14 @@ fn run(): i64 {
     assert_eq(t1.a.v.w, 9, "N6: Two<P<R>, i16>'s nested field");
     assert_eq(g2<Two<P, R>, i16>(0, 0), 2402, "N7: a two-parameter instance as the argument, g2<Two<P, R>, i16>");
     assert_eq(g2<Two, P<R<i16>>>(0, 0), 1610, "N8: g2<Two, P<R<i16>>> after it (was 2402: both g2$Two$P$R$i16)");
+    assert_eq(g2<Vec<i64>, i16>(0, 0), 802, "V1: g2<Vec<i64>, i16> (was 808: the i16 was not bound)");
+    assert_eq(g2<i16, Vec<P<R>>>(0, 0), 208, "V2: g2<i16, Vec<P<R>>>");
+    assert_eq(gq<Vec<i64>, i16>(0, 0), 1604, "V3: non-inlinable gq<Vec<i64>, i16>");
+    var t3: Two<Vec<i64>, i16>;
+    t3.a = 0x123456789A;
+    t3.b = 0x12345;
+    assert_eq(sizeof(Two<Vec<i64>, i16>), sizeof(Two<i64, i16>), "V4: Two<Vec<i64>, i16> has its i16 field (was 16 B)");
+    assert_eq(t3.a + t3.b, 0x123456789A + 0x2345, "V5: and its values");
     return 0;
 }
 var r0 = run();
