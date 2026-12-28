@@ -27,13 +27,19 @@ fn _pa_chk(S, fi, k, a, e): i64 {
     var dp = _pps_d;
     if (sp <= 0) { sp = _pa_bv(S, fi, k); dp = 0; }
     if (sp <= 0) { return 0; }
-    var sa = _pa_sid(S, a, e);
-    if (sa <= 0) { return 0; }
-    if (sa >= 2048) { return 0; }
     var dw = dp;
     if (dw == 0) { dw = 1; }   # a by-value struct takes a `*S` of its own struct
+    var sa = _pa_sid(S, a, e);
+    if (sa <= 0) {   # 6.8.6: an if-expression whose branches differ, a handle no argument arm read
+        sa = _ppd_bad(S, a, e, sp, dw);
+        if (_tn_has(_pa_b) == 1) { return 0; }   # said: its own refusal is at that token
+        _pa_nt = 0 - 1;
+    }
+    if (sa <= 0) { return 0; }
+    if (sa >= 2048) { return 0; }
     if (_pa_d != dw) { return _pa_derr(S, fi, sa, sp, dp); }
     if (sa == sp) { return 0; }
+    var w = _ppd_hold(S, sa, sp);   # 6.8.6: in a generic's base, as a store's
     var nm = 0;
     if (_pa_nt >= 0) { nm = TOKVAL(S, _pa_nt); }
     else { nm = _src_span_nm(S, _pa_b, _pa_e, _hl_lastnm(S, _pa_b, _pa_e, 0)); }
@@ -41,6 +47,7 @@ fn _pa_chk(S, fi, k, a, e): i64 {
     STI(S, _pa_b);
     _sarg_ident_err(S, "cannot pass ", nm, 0 - 1, " to a parameter of a different struct type in a call to ", fi);
     STI(S, sv);
+    _gth_close(S, w);
     return 1;
 }
 # The struct a BY-VALUE struct parameter `k` of `fi` is declared (its recorded GFPSID: an address-passed struct or

@@ -4,7 +4,7 @@
 # A pointer to one struct is refused where a pointer to another is held (the refusals:
 # tests/gates/frontend/struct_pointer_store_refused.sh). These are the values beside it, on every machine: a pointer to the
 # slot's own struct at each of those places, the ways out (an untyped name, an address moved), and a generic that is right
-# at the type it is used at.
+# at the type it is used at. The last value was refused through 6.8.5.
 # CHANGELOG [6.8.6]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -117,6 +117,7 @@ fn ways_out(): i64 {
 }
 
 fn tk<T>(b: *Bx<T>): i64 { return b.n; }
+fn tv<T>(b: Bx<T>): i64 { return b.n; }
 fn held<T>(x: *T, b: *Bx<P>): *Bx<T> {
     var r: *Bx<T> = b;
     r = b;
@@ -129,6 +130,7 @@ fn held2<T>(x: *T, b: *D2<P, P>): i64 {
     var s: *D2<P, T> = b;
     return r.u.b * 10 + s.t.b;
 }
+fn as_argument<T>(x: *T, b: *Bx<P>): i64 { return tk<T>(b) * 10 + tv<T>(b); }
 fn as_branch<T>(x: *T, b: *Bx<P>): i64 { return tk<T>(if (b != 0) { b } else { 0 }); }
 fn generics(): i64 {
     test_group("a generic that is right at P, used at P");
@@ -140,6 +142,7 @@ fn generics(): i64 {
     d.u.b = 4;
     assert_eq(held2<P>(&o, &d), 43, "*D2<T, P> and *D2<P, T> from a *D2<P, P>");
     assert_eq(as_branch<P>(&o, &b), 6, "a branch as an argument");
+    assert_eq(as_argument<P>(&o, &b), 66, "tk<T>(b) and tv<T>(b): refused through 6.8.5");
     return 0;
 }
 

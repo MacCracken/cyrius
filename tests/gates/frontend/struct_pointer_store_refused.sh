@@ -14,6 +14,7 @@
 #       a return (each value of several), `a, b = f();`. Another struct, and another depth. One error each, at the value
 #   H I N  what the value is: a handle, a branch of an if value, a pointer stepped (it names the way to a field's address:
 #       6.7.21's warning, an error now where the slot points to a struct; agent default a5)
+#   T   an argument asks the same question: a branch, a `: Str` method (agent default a7)
 #   G   a generic: right at P is right; wrong at the type it is used at, or at every type, is refused, once
 #   K   what is taken as before: the same struct, an untyped name, `0`, a handle as the destination (agent default a8), a
 #       payload bound to its own struct
@@ -50,6 +51,14 @@
 # mutant: call_said_at_once src/frontend/parse/types/ptr_ann.cyr _ppd_csay "    if (d == dd) { w = _ppd_hold(S, sa, ds); }\n" => "" -> "G3 (x86"
 # mutant: last_definition_judges src/frontend/parse/decl/vector.cyr _vsc_rt_at "    if (_rdef_loser(S, _cur_fn_ix) == 1) { o = _gen_open_at(S, _rpd_ti); }" => "" -> "K7 (x86"
 # mutant: t_behind_two_stars src/frontend/parse/types/ptr_ann.cyr _ppd_ann "        if (t <= 0) { if (_fld_tp_struct(S, ann + d) == 1) { t = _tp_resolve(S, TOKVAL(S, ann + d)); } }\n" => "" -> "G4 (x86"
+# mutant: argument_asks_no_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        sa = _ppd_bad(S, a, e, sp, dw);\n" => "" -> "T1 (x86"
+# mutant: argument_said_twice src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (_tn_has(_pa_b) == 1) { return 0; }" => "" -> "T4 (x86"
+# mutant: argument_said_at_once src/frontend/parse/types/ptr_ann.cyr _pa_chk "    var w = _ppd_hold(S, sa, sp);" => "    var w = 0;" -> "T5 (x86"
+# mutant: any_two_mend src/frontend/parse/types/ptr_ann.cyr _ppd_mend "if (g == 0 || g != _ppd_gen(S, b)) { return 0; }" => "if (g == 0 && _ppd_gen(S, b) == 0) { return 0; }" -> "T9 (x86"
+# mutant: arguments_unread src/frontend/parse/types/ptr_ann.cyr _ppd_mend "    if (_ppd_mend(S, _ppd_garg(S, a, g, 0), _ppd_garg(S, b, g, 0)) == 0) { return 0; }\n    return _ppd_mend(S, _ppd_garg(S, a, g, 1), _ppd_garg(S, b, g, 1));" => "    return 1;" -> "T9 (x86"
+# mutant: argument_of_t_unread src/frontend/parse/fn/stub_copy.cyr _gk_gcall "if (vec_get(v, k * 5 + 2) != 2 && _gk_pcarr(S, op, px) == 1) {" => "if (0 == 1) {" -> "T9 (x86"
+# mutant: argument_right_at_none src/frontend/parse/fn/stub_copy.cyr _gk_gcall "{ _gk_cu = 1; }" => "{ }" -> "T8 (x86"
+# mutant: argument_with_t_unknown src/frontend/parse/fn/stub_copy.cyr _gk_pcarr "    if (_gk_qt < 0) { return 0; }\n" => "" -> "T8 (x86"
 #
 set -u
 G=struct_pointer_store_refused
@@ -110,6 +119,7 @@ row() {
 # The lines, each from its place `line:column`. The last word is how it ends: a pointer to another struct when left out.
 DT=" - a pointer to a different struct type"
 DD=" - a pointer of another depth"
+BR='an if expression branch cannot be a struct value over 8 bytes: struct '\''Z'\'' - branch on a pointer (`&x`, or a `*T` value)'
 adv() { printf '%s' "$DT - for a field's address add \`offsetof(Z, f)\` to an untyped copy (\`var a = $1; a + offsetof(Z, f)\`)"; }
 X() { printf 'error:<source>:%s: %s\n' "$1" "$2"; }
 N() { printf 'warning:<source>:%s: assigning non-pointer to typed pointer\n' "$1"; }
@@ -122,6 +132,8 @@ R() { X "$1" "cannot return '$2', a '$3', from '$4', which returns '$5'${6:-$DT}
 V() { X "$1" "cannot return '$2', a '$3', as value $4 of '$5', a '$6'${7:-$DT}"; }            # ... its value number $4
 F() { X "$1" "cannot return value $2 of '$3', a '$4', as value $5 of '$6', a '$7'${8:-$DT}"; }  # a call handed on
 C() { X "$1" "cannot assign '$2: $3' from value $4 of '$5', a '$6'${7:-$DT}"; }               # a, b = f();
+P() { X "$1" "cannot pass '$2' to a parameter of a different struct type in a call to '$3'"; }
+Q() { X "$1" "cannot pass '$2', a '$3', to a '$4' parameter in a call to '$5'$DD"; }
 
 P1='struct P { a; b; } struct Z { y; x; } struct S8 { w; } struct Str { d; n; } struct H { p: *P; k; pp: **P; } '\
 'struct O { h: H; n; } struct Hz { q: *Z; s: Str; } struct Bx<T> { v: T; n; }\n'
@@ -316,6 +328,38 @@ row N3 "a return, a call's result" no \
     "$(R 5:26 'q + 1' '*Z' f '*P' "$(adv q)"; R 6:21 'mkz() + 1' '*Z' g '*P' "$(adv p)")" \
     "$PRE"'fn f(q: *Z): *P { return q + 1; }\nfn g(): *P { return mkz() + 1; }\n'
 
+echo "T. an argument: the same question"
+row T1 "a branch: a *P, a **P, a P by value" no "$(P 6:15 q take; P 6:47 qq take2; P 6:89 q tby)" \
+    "$(m 'take(if (c) { q } else { 0 }); take2(if (c) { qq } else { 0 }); tby(if (c) { 0 } else { q });')"
+row T2 "... another depth" no "$(Q 6:15 '&q' '**Z' '*P' take; Q 6:48 p '*P' '**P' take2; Q 6:78 pp '**P' P tby)" \
+    "$(m 'take(if (c) { &q } else { 0 }); take2(if (c) { p } else { 0 }); tby(if (c) { pp } else { 0 });')"
+row T3 "a : Str method and a branch that is one, a payload" no \
+    "$(P 6:6 'q.str()' take; P 6:20 'q.str()' tby; P 6:44 s take; P 6:76 q A)" \
+    "$(m 'take(q.str()); tby(q.str()); take(if (c) { s } else { 0 }); e = A(if (c) { q } else { 0 });')"
+row T4 "a branch refused for itself: that error alone" no "$(X 6:15 "$BR"; X 6:72 "$BR")" \
+    "$(m 'take(if (c) { z } else { 0 }); var t: Z = &z; take(if (c) { 0 } else { t });')"
+row T5 "a generic that is right at P" 66 - \
+    "$(g 'fn f<T>(x: *T, b: *Bx<P>): i64 { return tk<T>(b) + tv<T>(b) * 10; }\n' 'var b = Bx<P> { 1, 2, 6 }; '\
+'return f<P>(&o, &b);')"
+row T6 "... a branch" 6 - \
+    "$(g 'fn f<T>(x: *T, b: *Bx<P>): i64 { return tk<T>(if (b != 0) { b } else { 0 }); }\n' 'var b = Bx<P> { '\
+'1, 2, 6 }; return f<P>(&o, &b);')"
+row T7 "... wrong at an i64" no "$(P 6:39 b tk; P 6:49 b tv; P 6:80 b tk)" \
+    "$(g 'fn f<T>(x: T, b: *Bx<P>): i64 { tk<T>(b); tv<T>(b); return tk<T>(if (b != 0) { b } else { 0 }); }\n'\
+'' 'var b = Bx<P> { 1, 2, 6 }; f(5, &b);')"
+row T8 "... that nothing uses: right at some T" 6 - \
+    "$(g 'fn f<T>(x: *T, b: *Bx<P>): i64 { tk<T>(b); tv<T>(b); return tk<T>(if (b != 0) { b } else { 0 }); } '\
+'fn tw<T>(b: *Bx<T>, x: T): i64 { return 0; }\nfn g<T>(x: *T, b: *Bx<P>): i64 { tk<T>(b); return x.a; } '\
+'fn h<T>(x: T, b: *Bx<P>): i64 { var c: Bx<P>; tv<T>(c); tw(b, x); tw(b, x.v); return x.a; }\n' 'return o.b;')"
+row T9 "... at none: another struct, another argument, T inferred, a body that reads T" no \
+    "$(P 7:43 b tk; P 9:46 b tw; P 9:56 d tw; P 8:50 b 'td<T>'; P 10:65 b 'tk<T>'; P 10:75 b 'tv<T>'
+    P 10:85 d 'td<T>'; P 10:95 e 'tk<T>')" \
+    "$(g 'fn td<T>(d: *D2<T, i64>): i64 { return 0; } fn tw<T>(d: *D2<T, P>, x: T): i64 { return 0; }\n'\
+'fn f<T>(x: *T, b: *Z): i64 { return tk<T>(b); }\nfn g<T>(x: *T, b: *D2<T, P>): i64 { return td<T>(b); }\n'\
+'fn k<T>(x: T, b: *Z, d: *D2<T, Z>): i64 { tw(b, x); tw(d, x); return 0; }\n'\
+'fn l<T>(x: *T, b: *Z, d: *D2<T, P>, e: *Bx<Bx<T>>): i64 { tk<T>(b); tv<T>(b); td<T>(d); tk<T>(e); return x.a; '\
+'}\n' '')"
+
 echo "G. a generic is judged at the types it is used at"
 row G1 "right at P: a declaration, an assignment, a field, an element, a return" 6 - \
     "$(g 'fn f<T>(x: *T, b: *Bx<P>): *Bx<T> { var r: *Bx<T> = b; r = b; var h: HB<T> = HB<T> { b, 1 }; h.b = b; '\
@@ -389,7 +433,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=518   # 74 programs on 7 targets
+floor=581   # 83 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

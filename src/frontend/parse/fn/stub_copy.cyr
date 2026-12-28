@@ -495,6 +495,20 @@ fn _gk_pdep(S, op, k, u0, u1): i64 {
     if (TOKTYP(S, q + 1) != 49) { return 0; }
     return _gk_has(S, q + 2, _pl_next(S, q), u0, u1);
 }
+# ⛔ 6.8.6 — AN ARGUMENT FOR A `*Bx<U>` OR A `Bx<U>` STANDS AS THE SOURCE HAS IT, where the call writes its type
+# arguments (`tk<T>(b)`): a struct is compared with what the parameter is at each type the copy is parsed at. It stood
+# as `$`, so `tk<T>(z)` with `z: *Z` was refused in a base alone. Without the list T may be what the argument gives. 1 =
+# parameter k is such a one. CHANGELOG [6.8.6]
+fn _gk_pcarr(S, op, k): i64 {
+    if (_gk_qt < 0) { return 0; }
+    var q = op + 1;
+    while (k > 0) {
+        q = _pl_next(S, q) + 1;
+        k = k - 1;
+    }
+    if (_gk_carr(S, q + 2, _pl_next(S, q)) < 0) { return 0; }
+    return 1;
+}
 # The return annotation of the generic whose parameters open at token op names one of them.
 fn _gk_rdep(S, op, u0, u1): i64 {
     var a = _call_close(S, op) + 1;
@@ -592,9 +606,13 @@ fn _gk_gcall(S, b, fi, sf): i64 {
     }
     k = 0;
     while (k < n) {
-        if (_gk_pdep(S, op, _gk_pix(S, op, v, k, sf), u0, u1) == 1) {
-            if (vec_get(v, k * 5 + 2) != 2) { _gk_hoist(S, d, vec_get(v, k * 5), vec_get(v, k * 5 + 1)); }
-            vec_set(v, k * 5 + 2, 2);
+        var px = _gk_pix(S, op, v, k, sf);
+        if (_gk_pdep(S, op, px, u0, u1) == 1) {
+            if (vec_get(v, k * 5 + 2) != 2 && _gk_pcarr(S, op, px) == 1) { _gk_cu = 1; }
+            else {
+                if (vec_get(v, k * 5 + 2) != 2) { _gk_hoist(S, d, vec_get(v, k * 5), vec_get(v, k * 5 + 1)); }
+                vec_set(v, k * 5 + 2, 2);
+            }
         }
         k = k + 1;
     }

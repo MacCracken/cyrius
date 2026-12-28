@@ -274,7 +274,7 @@ fn z8() { var b: S8; b.v = 0 - 7000000000; var p: *S8 = &b; return take8(&b) + t
 
 # ── 6.7.11: the two edges B7-1b left (issues/archived/2026-10-12-pointer-into-small-byvalue-param-untyped-edges.md) ──
 # (1) An if-expression whose branches are all pointers, of DIFFERENT steps (`py` step 7 beside `&s2` step
-# 1, `pz` step 4) merged to no step and passed the address as the struct (168 / 56 / 152 / 136 where 5 is
+# 1, a `*B4` step 4) merged to no step and passed the address as the struct (168 / 56 / 152 / 136 where 5 is
 # right); one whose branches share step 1 under a narrow condition (`n == 1`, `n: i32`) read the
 # condition as the narrow term. (2) An integer on the LEFT of a one-byte struct pointer (`m + pb`, `0 +
 # pb`, `n + pb` with `n: i32` / `u8`) or a narrow local left of a wider one (`n + pb2`) passed the address
@@ -286,7 +286,7 @@ fn e_ie7(c) {
     var x = 9;
     var py: *B7 = &s;
     var py2: *B7 = &s2;
-    var pz: *B4 = &s2 + 0;
+    var pz: *B7 = &s2;
     var r = 0;
     if (t7(if (c == 1) { py } else { &s2 }) == 50000000 + (1 - c) * 10000000) { r = r + 1; }
     if (t7(if (c == 1) { &s } else { py2 }) == 50000000 + (1 - c) * 10000000) { r = r + 10; }

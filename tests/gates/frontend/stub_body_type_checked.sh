@@ -113,7 +113,7 @@
 # mutant: M-GK74 src/frontend/parse/fn/stub_copy.cyr _gk_steps "                if (k != 2) { _gk_ixbad(S, b, n0, pl, i); }" => "" -> "TT36 "
 # mutant: M-GK75 src/frontend/parse/fn/stub_copy.cyr _gk_ixbad "    if (_gk_len(b) != n0 + 1) { if (_gk_none(S, b, n0) == 1) { _gk_cut(_gk_pre, pl); } }" => "" -> "TT36 "
 # mutant: M-GK76 src/frontend/parse/fn/stub_check.cyr _gk_wmang " || load8(p) == 60" => "" -> "V16 "
-# mutant: M-GK77 src/frontend/parse/types/ptr_ann.cyr _pa_ie "    if (_gk_on == 1) { if (_gk_ifv(b) == 1) { return 0; } }" => "" -> "V17 "
+# mutant: M-GK77 src/frontend/parse/types/ptr_ann.cyr _pa_ie "    if (_gk_on == 1) { if (_gk_ifv(b) == 1) { return 0; } }" => "" -> "V17b "
 # mutant: M-GK78 src/frontend/parse/fn/stub_copy.cyr _gk_htup "s = _gk_tl(S, d, s + 1);" => "s = s + 1;" -> "V17 "
 # mutant: M-GK79 src/frontend/parse/fn/stub_copy.cyr _gk_wrap "        s = _gk_tl(S, d, s);" => "" -> "TT37 "
 # mutant: M-GK80 src/frontend/parse/fn/stub_copy.cyr _gk_istup "if (c > a) { a = c; }" => "" -> "TT37 "
@@ -1134,13 +1134,12 @@ fn main(): i64 { return 3; }
 syscall(60, main());
 ' 3
 ok V17 "an if value of a T's pointer and another's into a struct or pointer parameter; a call with two type arguments in parentheses" 'struct P3 { x; y; z; }
-struct P2 { x; y; }
 struct Bx<U> { v: U; n; }
 var GL: P3 = P3 { 1, 2, 3 };
 fn tp(p: P3): i64 { return p.x; }
 fn tpp(p: *P3): i64 { return p.x; }
 fn pick<A, B>(a: A, b: B): A { return a; }
-fn g<T>(x: T, p: *T, q: *P2, b: Bx<i64>, n: i64): i64 {
+fn g<T>(x: T, p: *T, q: *P3, b: Bx<i64>, n: i64): i64 {
     n = tp(if (n) { p } else { q }) + tp(if (n) { q } else { p }) + tpp(if (n) { x.o } else { q }) + tpp((if (n) { q } else { x.o }));
     n = tp(if (n) { if (n) { q } else { p } } else { q }) + tpp(if (n) { q } elif (n == 2) { q } else { p });
     x.f = (pick<P3, i64>(GL, 1)); x.f = (pick<P3, i64>(GL, 1), 2); x = (pick<P3, i64>(GL, 1)); *p = ((pick<P3, i64>(GL, 1)));
@@ -1151,6 +1150,28 @@ fn h<T>(x: T): T { x.y = 1; return (pick<P3, i64>(GL, 1)); }
 fn main(): i64 { return 3; }
 syscall(60, main());
 ' 3
+
+# 6.8.6: ... and the other branch is judged on its own, as a plain fn's is: a `*P2` is no P3 at any T. It passed, here and in
+# a plain fn (the user's D1, agent default a7: tests/gates/frontend/struct_pointer_store_refused.sh T1).
+no V17b "an if value of a T's pointer and another struct's: that branch" 'struct P3 { x; y; z; }
+struct P2 { x; y; }
+fn tp(p: P3): i64 { return p.x; }
+fn tpp(p: *P3): i64 { return p.x; }
+fn g<T>(x: T, p: *T, q: *P2, n: i64): i64 {
+    n = tp(if (n) { p } else { q });
+    n = tp(if (n) { q } else { p });
+    n = tpp(if (n) { x.o } else { q }) + tpp((if (n) { q } else { x.o }));
+    n = tp(if (n) { if (n) { q } else { p } } else { q });
+    n = tpp(if (n) { p } elif (n == 2) { 0 } else { q });
+    return x.a;
+}
+fn main(): i64 { return 3; }
+syscall(60, main());
+' "${E}6:32: cannot pass 'q' to a parameter of a different struct type in a call to 'tp'
+${E}7:21: cannot pass 'q' to a parameter of a different struct type in a call to 'tp'
+${E}8:35: cannot pass 'q' to a parameter of a different struct type in a call to 'tpp'
+${E}9:30: cannot pass 'q' to a parameter of a different struct type in a call to 'tp'
+${E}10:53: cannot pass 'q' to a parameter of a different struct type in a call to 'tpp'"
 
 # 6.8.5: the branch that stands for one of T's is a constant there, and the whole `if` value was one (it was "cannot pass an
 # integer to struct parameter").
@@ -1195,7 +1216,7 @@ for leg in $LEGS; do
 done
 
 # The corpus floor (CLAUDE.md: every gate carries one): a row or a leg lost reads RED.
-if [ "$rows" -lt 685 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 685)"; fail=$((fail + 1)); fi
+if [ "$rows" -lt 690 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 690)"; fail=$((fail + 1)); fi
 if [ "$fail" != 0 ]; then
     echo "FAIL: stub-body-type-checked — $fail of $rows row-legs failed"
     exit 1
