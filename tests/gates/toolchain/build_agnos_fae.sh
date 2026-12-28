@@ -41,7 +41,8 @@ cp "$CC" "$T/home/bin/cycc"
 cp lib/*.cyr "$T/p/lib/"
 cd "$T/p" || exit 1
 printf 'fn helper(x): i64 { return x + 1; }\n' > src/util.cyr
-printf 'include "lib/syscalls.cyr"\ninclude "src/util.cyr"\nfn main(): i64 { return helper(2); }\nvar r = main();\nsys_exit(r);\n' > src/main.cyr
+entry() { printf 'include "lib/syscalls.cyr"\ninclude "src/util.cyr"\nfn main(): i64 { return helper(2); }\nvar r = main();\nsys_exit(r);\n'; }
+entry > src/main.cyr
 mf() { printf '[package]\nname = "%s"\nversion = "%s"\n[build]\nentry = "src/main.cyr"\noutput = "app"\n%b' "$1" "$2" "${3:-}" > cyrius.cyml; }
 # its exit code is a row's only where a row asks for it
 cy() { env HOME="$T/home" CYRIUS_HOME="$T/home" CYRIUS_RESOLVED=1 "$@" > "$T/out" 2>&1; }
@@ -93,7 +94,7 @@ eq "head: a version from a file" "hello-agnos|2.0.1" "$(head_of app)"
 # The compiler reads a variable of 255 bytes at most. A longer path is handed over as its last part, and the compiler
 # finds that in the entry's folder, which it knows.
 d=$(printf '%0200d/%0100d' 1 2)
-mkdir -p "$d"; cp src/main.cyr "$d/far.cyr"
+mkdir -p "$d"; entry > "$d/far.cyr"
 frc=0; cy "$C" build --agnos "$d/far.cyr" app || frc=$?
 eq "head: an entry's path of 309 bytes" "0 $d/far.cyr src/util.cyr" "$frc $(files app)"
 rm cyrius.cyml
