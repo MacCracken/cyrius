@@ -19,6 +19,8 @@
 #   C4  --check over the spaced home: "ok (all caps under 85%)", rc 0
 #   C5  (6.8.6) CYRIUS_DCE=1 inherited and `[build] dce = true`: the numbers are those of a compile without it; W2 the
 #       same on PE. (The meter read what was left once the dead code had gone: string_data 0; D below is the compiler's half.)
+#   C6  (6.8.6) a program with a reachable undefined fn: the meter has printed before the compiler refuses it, and
+#       capacity, --check and --json exit 1 all the same, with no table in the JSON and no "ok"
 #   M   the meter (CYRIUS_STATS=1) on every other driver this host runs (tests/gates/drivers.inc; the
 #       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
 #       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
@@ -38,6 +40,7 @@
 # mutant: meter_after_fixup src/main.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   main.cyr"
 # mutant: meter_after_fixup_rv src/main_riscv64.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   main_riscv64.cyr"
 # mutant: meter_after_fixup_macho src/main_x86_macho.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   order"
+# mutant: failed_compile_counts cbt/commands/capacity.cyr cmd_capacity "if (cap_failed == 1) {" => "if (cap_failed == 2) {" -> "C6"
 # Exit 77 = could not run (the compiler is missing).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -111,6 +114,16 @@ P=$P0; want5=$(nums "$T/c5a.out")
 sd=$(printf '%s' "$want5" | sed -n 's/.*string_data: \([0-9]*\) .*/\1/p')
 if [ "$rc/$rc2" = 0/0 ] && [ "${sd:-0}" -gt 1000 ] && [ "$(nums "$T/c5b.out")" = "$want5" ]; then ok "C5  CYRIUS_DCE=1 and dce = true: the tables of the whole program ($want5)"
 else bad "C5  capacity with CYRIUS_DCE=1 and dce = true: '$(nums "$T/c5b.out")' (rc $rc2), want '$want5' (rc $rc)"; fi
+
+printf 'fn a(): i64 { return nosuch(1); }\nsyscall(60, a());\n' > "$P/undef.cyr"
+c6=""
+for f in "" --check --json; do
+    rc=$(cap "$H0" "$T/c6.out" "$H0/bin/cyrius" capacity $f undef.cyr)
+    { [ "$rc" = 1 ] && grep -q '^  fn_table: ' "$T/c6.out" && grep -q 'compile failed — no capacity numbers to report: undef.cyr' "$T/c6.out" \
+        && ! grep -q '"used"\|all caps under' "$T/c6.out"; } || c6="$c6 'capacity $f' rc $rc: $(tail -2 "$T/c6.out" | tr '\n' ' ')"
+done
+if [ -z "$c6" ]; then ok "C6  a program the compiler refuses after the meter: rc 1 for capacity, --check and --json"
+else bad "C6  a program the compiler refuses after the meter:$c6"; fi
 
 # ── M: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
 # src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
