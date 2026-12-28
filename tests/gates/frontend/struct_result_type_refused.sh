@@ -221,6 +221,7 @@
 # SWG (6.7.21): the same slots in a generic's instance, x: T bound to a struct over 8 B (its block, after SWK4).
 #
 # SWT (6.8.6): the same behind a call whose type argument is a type parameter or a generic struct (its block, after SWGK3).
+# mutant: M-FE17d src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "_dsr_lit(S, t0, lsi, lfi);" => "_dsr_lit(S, t0, lsi, _sfw_fi);" -> "FE17d "
 # mutant: M-SWT1 src/frontend/parse/fn/call_kind.cyr _gen_ret_bound "        c = _gu_okc(c);" => "        c = 0;" -> "SWT1 the filed repro"
 # mutant: M-SWT2 src/frontend/parse/fn/call_kind.cyr _gen_ret_bound "        if (w == 1) { c = _gct_c1; }\n" => "" -> "SWT2 "
 # mutant: M-SWT3 src/frontend/parse/deref_store.cyr _ssc_tok "    if (_ssc_badl(S, a, pe) == 1) { return 0; }\n" => "" -> "SWTL1 "
@@ -1825,6 +1826,9 @@ refuse "FE17 a struct literal's element" "cannot assign 'n: i64' from 'mkp'" "$F
 refuse "FE17b ... a named element" "cannot assign 'n: i64' from 'mkp'" "$FQ"'fn g(): i64 { var w = W { n: mkp(), pi: 0 }; return w.n; }'"$FTE" one
 refuse "FE17c ... a global's, in the declaration zone" "cannot assign 'n: i64' from 'mkp'" "$FQ"'var GW2 = W { mkp(), 0 };
 fn g(): i64 { return GW2.n; }'"$FTE" one
+# 6.8.6: the element's own field, though its value holds a closure with a literal in it: 'c: u8', a field of another struct
+refuse "FE17d ... whose call is given a closure with a literal of its own" "cannot assign 'n: i64' from 'mkf'" "$FQ"'fn mkf(f): Q { return mkp(); }
+fn g(): i64 { var w = W { mkf(|x| { var t = Q3 { 1, 2, 3 }; return t.c; }), 0 }; return w.n; }'"$FTE" one
 refuse "FE18 b.v = mkp(); (b: Box<T>) at i64: a stub" "generic 'gf' has no i64 (or other scalar) instance" "$FQ"'fn gf<T>(x: T): i64 { var b: Box<T>; b.v = mkp(); return 7; }
 fn g(): i64 { return gf(5); }'"$FTE" one
 refuse "FE18b p.v through a *Box<T>: a stub" "generic 'gp' has no i64 (or other scalar) instance" "$FQ"'fn gp<T>(p: *Box<T>): i64 { p.v = mkp(); return 7; }

@@ -134,7 +134,7 @@
 #   M-FG6 `_gs_recv_wrap` without the stepped pointer    -> G15
 #   M-FG7 `_gs_recv_pnm` reading no local                -> G14
 #   M-FG8 `_gs_recv_dot` typing an operand too           -> GK4 (withdrawn 2026-12-21: see below)
-# mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F9b "
+# mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _spd_flit(S, ps, t0, lfn);" => "" -> "F9b "
 # mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, sid, start, ann); }" => "{ return 0; }" -> "F9a "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
 # mutant: M-FS4 src/frontend/parse/decl/struct_copy.cyr _psv_rvn "        if (_psv_rvf(S, ti, e, sid) == 1) { return 1; }" => "" -> "F7 "
