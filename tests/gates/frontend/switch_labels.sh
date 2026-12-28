@@ -28,11 +28,12 @@
 # mutant: strict_builds src/frontend/parse/switch.cyr _sw_empty "_had_error = 1; } else {" => "} else {" -> "E3 (x86"
 # mutant: said_per_label src/frontend/parse/switch.cyr _sw_empty "        _warn_seen(k, tg, a);   # said with the first\n" => "" -> "E5 (x86"
 # mutant: said_per_instance src/frontend/parse/switch.cyr _sw_empty "if (_warn_seen(ci, tg, a) == 1) { return 0; }" => "_warn_seen(ci, tg, a);" -> "E13 (x86"
-# mutant: said_after_an_error src/frontend/parse/switch.cyr PARSE_SWITCH " else { lbad = 1; }" => "" -> "E17 (x86"
+# mutant: said_after_an_error src/frontend/parse/switch.cyr PARSE_SWITCH " elif (_sw_of_t(S, vt) == 0) { lbad = 1; }" => "" -> "E17 (x86"
 # mutant: default_is_a_value src/frontend/parse/switch.cyr _sw_empty "    if (TOKTYP(S, k) == 59) {\n" => "    if (TOKTYP(S, k) == 99) {\n" -> "E6 (x86"
 # mutant: the_copy_is_asked src/frontend/parse/switch.cyr _sw_empty "if (_gk_on == 1) {" => "if (_gk_on == 9) {" -> "E21 (x86"
 # mutant: copies_share_a_mark src/frontend/parse/switch.cyr _sw_empty "a = _gk_c0;\n            ci = _gk_at(_gk_cb, ci - a);" => "ci = _gk_at(_gk_cb, ci - _gk_c0);" -> "E22 (x86"
-# mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "lbad = 1; }\n                lgo = 0;" -> "T (x86"
+# mutant: size_of_t_is_an_error src/frontend/parse/switch.cyr _sw_of_t "if (_gk_istp(S, TOKVAL(S, t + 2)) == 1) { return 1; }" => "" -> "E23 (x86"
+# mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "{ lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "{ lbad = 1; }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -224,6 +225,8 @@ row E20 "nor is one that #ifdef takes out" 9 "$(em 2:40 has "case 1" "case 1, 2"
 FLAG=--strict
 row E21 "--strict, a generic nothing calls: a body that is all of T is one" 7 - "fn g<T>(x: T, d): i64 { switch (d) { case 1: return x.a; case 2: return 1; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
 row E22 "... and three labels with none are one line, at the first" no "$(em 1:38 have "case 1, 2" "case 1, 2, sizeof(T)" error)" "fn g<T>(x: T, d): i64 { switch (d) { case 1: case 2: case sizeof(T): return x.a; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
+row E23 "... and a label that is an offset in T is no error of its own" no "$(em 1:38 has "case offsetof(T, a)" "case offsetof(T, a), 9" error)" "fn g<T>(x: T, d): i64 { switch (d) { case offsetof(T, a): case 9: return 1; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
+row E24 "... where a bad name is one" no "error:<source>:1:43: unknown name 'zz' $UK" "fn g<T>(x: T, d): i64 { switch (d) { case zz: case 9: return 1; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
 
 echo "N. nothing is meant"
 row N1 "an empty block" 9 - "$(sw 'case 6: { } case 7: return 1; default: return 0;')syscall(60, f(6));\n"
