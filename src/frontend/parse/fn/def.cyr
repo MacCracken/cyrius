@@ -7524,11 +7524,16 @@ fn _gso_arg(S, lt, s): i64 {
 }
 # ⛔ 6.7.16 (D99, the user's decision, 2026-10-20) — A DEREFERENCE STORE `*E = R;` / `**E = R;` (its `*` at token i,
 # opening a statement or a for step) whose operand E reads a name typed by T (a `p: *T`, `pp: **T`, a `w: Wt<T>` whose
-# field it reaches, `p + n`, a generic call: `_gs_name_dep`) and whose R is a struct result over 8 B: at a scalar T the
-# store lands in a scalar, refused in a plain fn (`_dsr_sres`, parse/deref_store.cyr), so the generic has no scalar
-# instance, as for `y = R` (D1): `g(5)` / `g<i32>(5)` are refused naming the line; at T a struct the store copies
+# field it reaches, `p + n`, a generic call given one: `_gs_dsr_dep`) and whose R is a struct result over 8 B: at a
+# scalar T the store lands in a scalar, refused in a plain fn (`_dsr_sres`, parse/deref_store.cyr), so the generic has
+# no scalar instance, as for `y = R` (D1): `g(5)` / `g<i32>(5)` are refused naming the line; at T a struct the store copies
 # (6.7.11). 6.7.16's review (710b98b29) had taken `*p = R` out of D1's lines. `_gsw_ti`: the name before the `=` (else
 # E's first name). CHANGELOG [6.7.16]
+# ⛔ 6.8.6 — NOT EVERY SUCH STORE LANDS IN A T. `fn h<T>(b: *Bx<T>, c: Bx<T>): i64 { *b = c; .. }`, `*w.q = c` into a
+# `q: *Bx<T>` field and `*idp(&u) = mk();` of a plain struct were refused at an i64 ("no i64 (or other scalar)
+# instance"), where a plain fn copies the struct. A destination that is a struct whatever T is (`_gs_dx_sid`) is no
+# stub line, and a generic fn's name reads no T: the names in its arguments and its list do. What the scan lets by,
+# the base's parse judges and holds (`_dsr_errh`). CHANGELOG [6.8.6]
 fn _gs_dsr_stmt(S, fi, i): i64 {
     var pt = TOKTYP(S, i - 1);
     if (pt != 5) { if (pt != 13) { if (pt != 14) { return 0; } } }
@@ -7547,18 +7552,20 @@ fn _gs_dsr_stmt(S, fi, i): i64 {
     }
     if (nm < 0) { return 0; }
     if (_gs_sres_big(S, fi, eq + 1) == 0) { return 0; }
+    if (_gs_dx_sid(S, fi, i, de, 0) > 0) { return 0; }
+    if (_gs_dx_sid(S, fi, i, de, 1) > 0) { return 0; }   # a slot that holds a pointer to one: D14's copy
     if (lt == 2) { nm = de - 1; }
     _gsw_k = 5;
     _gsw_ti = nm;
     return 1;
 }
 # 1 = the name at token j of a dereference store's destination reads T: `_gs_name_dep`'s (a type parameter, a name typed
-# by T, a generic fn), or a name declared with T anywhere in its annotation — a carrier `w: Wt<T>`, `*Wt<T>`.
+# by T), or a name declared with T anywhere in its annotation — a carrier `w: Wt<T>`, `*Wt<T>`.
 fn _gs_dsr_dep(S, fi, j): i64 {
     if (TOKTYP(S, j - 1) == 41) { return 0; }
-    if (_gs_name_dep(S, fi, _gs_open, j, 0) == 1) { return 1; }
     var d = _tok_name_decl(S, _gs_open, j, TOKVAL(S, j));
-    if (d < 0) { return 0; }
+    if (d < 0) { return _is_tparam_of(S, fi, TOKVAL(S, j)); }
+    if (_gs_name_dep(S, fi, _gs_open, j, 0) == 1) { return 1; }
     if (_gs_rebound(S, d, j, TOKVAL(S, j)) == 1) { return 0; }   # 6.7.17 (D1)
     if (TOKTYP(S, d + 1) != 49) { return 0; }
     var e = _asa_end(S, d + 2);

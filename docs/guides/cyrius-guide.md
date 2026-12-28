@@ -2654,7 +2654,9 @@ scalar instance either; through 6.8.5 each gave it the first word, silently.
 A store THROUGH the pointer is one of them too (6.7.16, the user's D99 of 2026-10-20): `*p = mk(9);` with `p: *T`,
 `**pp = mk(9);` with `pp: **T`, `*(p + 0)`, `*w.p` through a `w: Wt<T>` carrier's `*T` field — the generic has no scalar
 instance, its note *'g' stores a struct result over 8 bytes through 'p', a pointer to its type parameter*; at `T = P3`
-the store copies (through 6.7.15 every instance compiled and a scalar one kept the struct's first word). Each of these
+the store copies (through 6.7.15 every instance compiled and a scalar one kept the struct's first word). A store that
+copies a struct at every T is none of them (6.8.6; through 6.8.5 refused at `h(5)` with them): `*b = c;` with `b: *Box<T>`
+and `c: Box<T>`, `*w.q = c;` into a `q: *Box<T>` field, `*idp(&u) = mk(9);` of a `P3`. Each of these
 lines reads its result as the parse does — an operator chain `a + c + a`, a receiver in parentheses `(a + c).mk()`, a
 generic call's or method's result as a receiver, a local from a generic call (`var g = mkg1(q); .. g.v.mk()`) — 6.7.16:
 those compiled at `T = i64` and kept the first word.
