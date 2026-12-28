@@ -393,8 +393,9 @@ not read. Everything else is refused by name, once: a tuple (`a tuple type canno
 element`), an unknown name (`unknown type 'Nope' as the Vec element of 'v'`), a vector type, a slice,
 `u128`, a token that is no type (`expected a Vec element type for 'v', got number 1`; a pointer element
 `Vec<*Pt>` too, as the field form refuses it) or a second argument (`Vec<i64, i64>`). The handle is unchanged: `Vec<T>` declares the 8-byte word it always did.
-As a type argument it is the word that `i64` is, whatever stands beside it (6.8.6: through 6.8.5 `Two<Vec<i64>, i32>` and
-`two<Vec<i64>, i32>(v, n)` read the `i32` as an `i64`).
+As a type argument it is the word that `i64` is, whatever stands beside it and wherever the list is written (6.8.6: through
+6.8.5 `Two<Vec<i64>, i32>` and `two<Vec<i64>, i32>(v, n)` read the `i32` as an `i64`, a parameter or a return of such a
+type was the plain `Two`, and `var r = snd<Vec<i64>, f64>(v, x)` read the double as an `i64`).
 Through 6.7.10 these positions skipped the `<..>` unread, so `var v: Vec<(i64, i64)>`,
 `Vec<nosuchtype>` and `Vec<1 + 2>` compiled (the user's decision (a), 2026-10-13); through 6.7.13 the
 other positions and an element's own `<..>` did (the user's D4 (a) and D5 (a), 2026-10-16).

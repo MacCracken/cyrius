@@ -42,7 +42,8 @@
 #   V  (6.8.6) a `Vec<..>` type argument is the word i64 is. It was no type, so its instance was named by the count of
 #      fixups in front of the caller, read as a place among the names: a copy that met its own bytes had no end, and the
 #      compiler died (V1: 94 to 96 stores in front, rc 139). V2: such a call makes no instance of its own (`szof$ct`,
-#      `szof$zeof`: another one for each caller)
+#      `szof$zeof`: another one for each caller). V4: a `Vec<..>` with no good element is refused once,
+#      in source order, though the look-ahead of pass 1 reads the list too
 #   T  tests/tcyr/crossos/generic_instance_names.tcyr on x86_64 (default, CYRIUS_IR=1, CYRIUS_IR=3,
 #      CYRIUS_DCE=1), aarch64 (qemu), cx (cxvm) and PE (wine): "N passed, 0 failed (N total)", N derived
 #      from the file (one row per `assert_eq(` call); the release gate's cross-OS leg runs it on ecb / ach
@@ -67,6 +68,10 @@
 #       (the 6.7.15 fix reverted)                     and N E (26 rows); call_site_callee_spelling.sh N4c
 #   M4  (2026-10-18) `_targ_inst` without `_bnd_sbase` -> RED E6 (BUILT: the base's bound unchecked)
 # mutant: vec_unbound src/frontend/parse/fn/generic.cyr _parse_one_type_arg "            _c1 = 0 - 8;" => "" -> "V1"
+# mutant: vec_unresolved src/frontend/parse/fn/generic.cyr _targs_resolvable "if (_vec_ann_at(S, i) == 0) {" => "if (1 == 1) {" -> "T x86:"
+# mutant: vec_any_elem src/frontend/parse/fn/generic.cyr _targ_vec_tok "    if (t != 2) { return 0; }" => "    return 1;" -> "T x86:"
+# mutant: vec_unread src/frontend/parse/fn/generic.cyr _targ_vec "    if (_vec_ann_list(S, 0 - 1) < 0) { _ta_refd = 1; }" => "" -> "V4"
+# mutant: vec_tparam_pass1 src/frontend/parse/fn/generic.cyr _type_arg_leaf "if (_tn_tparam(S, GTI(S) - 1, noff) == 1)" => "if (1 == 0)" -> "T x86:"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -92,7 +97,7 @@ TC=tests/tcyr/crossos/generic_instance_names.tcyr
 [ -f "$TC" ] || { echo "FAIL: $G: $TC is missing"; exit 1; }
 # One row per `assert_eq(` call (the file defines none). The floor keeps a gutted file from passing.
 N=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TC")
-FLOOR=31
+FLOOR=43
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TC (floor $FLOOR) — rows were lost"; exit 1; fi
 
 # The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
@@ -357,6 +362,24 @@ vn=$(sed -n 's/^[0-9a-f]* \(szof.*\)/\1/p' "$D/v.syms" 2> /dev/null | tr '\n' ' 
 if [ "$vn" = 'szof szof$P ' ]; then ok "V2 x86: the call is the generic's own body, with no instance of its own"
 else bad "V2 x86: the names are '$vn', want 'szof szof\$P '"; fi
 xrow V3 "$D/v.cyr" 168 "szof<Vec<i64>> is 8"
+cat > "$D/v4.cyr" <<'EOF'
+struct P { x: i64; y: i64; }
+struct Bx<T> { v: T; }
+struct Two<A, B> { a: A; b: B; }
+fn a(): i64 { return zork; }
+fn b(t: Two<Vec<nosuch>, i32>): i64 { return 0; }
+fn c(t: Two<Vec<f32x4>, i32>): i64 { return 0; }
+fn d(t: Two<Vec<P<i32>>, i32>): i64 { return 0; }
+fn e(t: Two<Vec<Bx<bool>>, i32>): i64 { return 0; }
+fn f(t: Two<Vec<i64, i64>, i32>): i64 { return 0; }
+fn g(t: Two<i32, Vec<*P>>): i64 { return 0; }
+fn h(): Two<Vec<Vec<nosuch>>, i64> { var t: Two<i64, i64>; return t; }
+syscall(60, a());
+EOF
+v4rc=0; "$CC" < "$D/v4.cyr" > "$D/v4" 2> "$D/v4.err" || v4rc=$?
+v4=$(sed -n 's/^error:<source>:\([0-9]*\):.*/\1/p' "$D/v4.err" | tr '\n' ' ')
+if [ "$v4rc" -eq 1 ] && [ "$v4" = '4 5 6 7 8 9 10 11 ' ]; then ok "V4 x86: a Vec<..> that is refused is refused once, in source order"
+else bad "V4 x86: rc $v4rc, the errors' lines are '$v4', want '4 5 6 7 8 9 10 11 '"; fi
 
 echo "T. $TC ($N rows)"
 for leg in x86 x86:CYRIUS_IR=1 x86:CYRIUS_IR=3 x86:CYRIUS_DCE=1 $OTHER; do

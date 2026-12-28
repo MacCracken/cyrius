@@ -17,7 +17,8 @@
 #   N  g2 / gq (non-inlinable) with a nested argument in either slot, both orders; `Two<..>`'s field
 #      layout; a two-parameter instance as the argument (`Two<P, R>` / `P<R<i16>>`)
 # 6.8.6: a `Vec<..>` as a type argument is the 8-byte word that i64 is, and says nothing of the other argument.
-#   V  beside an i16 in either slot, a fn instance and a struct's layout
+#   V  beside an i16 in either slot, a fn instance and a struct's layout; and wherever such a list is written: a
+#      parameter's type, a return's, a call whose result is an f64 or a struct
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/assert.cyr"
@@ -53,6 +54,60 @@ fn gq<A, B>(a: *A, b: *B): i64 {
     return t;
 }
 
+fn vpar(t: Two<Vec<i64>, i16>): i64 { return t.a + t.b; }
+fn vpar2(t: Two<i16, Vec<Vec<i64>>>): i64 { return t.a + t.b; }
+fn vptr(t: *Two<Vec<i64>, i16>): i64 { return t.b; }
+fn vret(a, b): Two<Vec<i64>, i16> { var t: Two<Vec<i64>, i16>; t.a = a; t.b = b; return t; }
+fn vlate(t: Two<Vec<Late>, i16>): i64 { return t.b; }
+fn vgen<T>(t: Two<Vec<Box<T>>, i16>, k: T): i64 { return t.b * 10 + sizeof(T); }
+fn vsnd<A, B>(a: A, b: B): B { var z = a; return b; }
+fn vidp<T>(x: T): T { return x; }
+struct Late { q: i64; }
+var vgf = vsnd<Vec<i64>, f64>(1, 2.5);
+# each caller has only what it needs: a wide frame would hide a wrong store
+fn vf(): i64 { var r = vsnd<Vec<i64>, f64>(5, 1.5); var s = r * 2.0; return f64_to(s); }
+fn vf2(): i64 { return f64_to(vsnd<Vec<Late>, f64>(5, 3.5) * 2.0); }
+fn vs(): i64 {
+    var p: i;
+    p.a = 1;
+    p.b = 2;
+    p.c = 5;
+    var r: i = vsnd<Vec<i64>, i>(5, p);
+    return r.a * 100 + r.b * 10 + r.c;
+}
+fn vi(): i64 {
+    var q: Two<Vec<i64>, i16>;
+    q.a = 4;
+    q.b = 5;
+    var r = vidp<Two<Vec<i64>, i16>>(q);
+    return r.a * 10 + r.b;
+}
+fn vrun(): i64 {
+    var q: Two<Vec<i64>, i16>;
+    q.a = 0x100000000;
+    q.b = 0x10003;
+    var w: Two<i16, Vec<i64>>;
+    w.a = 0x10004;
+    w.b = 0x100000000;
+    assert_eq(vpar(q), 0x100000003, "V6: a parameter (was refused: a different struct type)");
+    assert_eq(vpar2(w), 0x100000004, "V7: a parameter, the Vec in the second slot (was refused)");
+    assert_eq(vptr(&q), 3, "V8: a pointer parameter (was refused)");
+    var r = vret(0x100000000, 0x10005);
+    assert_eq(r.a + r.b, 0x100000005, "V9: a return type (was refused)");
+    var d: Two<Vec<i64>, i16> = vret(6, 7);
+    assert_eq(d.a * 10 + d.b, 67, "V10: ... into a local of the same type (was refused)");
+    assert_eq(vf(), 3, "V11: a call's f64 in a local (was 0: read as an i64)");
+    assert_eq(f64_to(vgf * 2.0), 5, "V12: ... in a global (was 0)");
+    assert_eq(vf2(), 7, "V13: ... in an expression, the element struct declared further down");
+    assert_eq(vs(), 125, "V14: a call's 24-byte struct (was a crash)");
+    assert_eq(vi(), 45, "V15: vidp<Two<Vec<i64>, i16>> (was: no struct type in scope for 'r')");
+    assert_eq(vlate(q), 3, "V16: a parameter, the element struct declared further down (was refused)");
+    var g: Two<Vec<Box<i16>>, i16>;
+    g.b = 9;
+    var k: i16 = 1;
+    assert_eq(vgen<i16>(g, k), 92, "V17: a generic's parameter, the element Box<T> (was refused)");
+    return 0;
+}
 fn run(): i64 {
     assert_eq(gf<f64>(0), 8, "F1: gf<f64> first is the f64 instance");
     assert_eq(gf<i>(0), 24, "F2: gf<i> after it is the struct's (was 8: gf$i)");
@@ -99,5 +154,6 @@ fn run(): i64 {
     return 0;
 }
 var r0 = run();
+var r1 = vrun();
 var rr = assert_summary();
 syscall(60, rr);
