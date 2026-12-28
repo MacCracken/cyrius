@@ -8083,12 +8083,13 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > self-build script. Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh` and
 > `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
 >
-> ⚠ **The `cyrius` CLI ships DCE-compacted on Linux and on Apple Silicon** (x86_64 Linux since 6.7.20; aarch64 Linux,
-> riscv64 Linux and arm64 macOS since 6.8.4). The release archives, `scripts/install.sh` (a source install and
-> `--refresh-only`), `cyrius pulsar` and `cyriusly setup` build `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the
-> about 380 stdlib fns that the CLI never reaches: 64 KB of code on x86_64, 80 KB on aarch64, 136 KB on riscv64. The CLIs
-> for Windows and Intel macOS are built without the flag, which would write `nop`s over those fns there and drop none.
-> Every other tool is built without it. Pinned by `tests/gates/toolchain/cli_ships_dce.sh`.
+> ⚠ **The `cyrius` CLI ships DCE-compacted on Linux and on macOS** (x86_64 Linux since 6.7.20; aarch64 Linux,
+> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS since 6.8.6). The release archives, and on Linux
+> `scripts/install.sh` (a source install and `--refresh-only`), `cyrius pulsar` and `cyriusly setup` too, build
+> `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the about 380 stdlib fns that the CLI never reaches: 64 KB of code on
+> x86_64, 80 KB on aarch64, 136 KB on riscv64. The CLI for Windows is built without the flag, which would write `nop`s
+> over those fns there and drop none. Every other tool is built without it. Pinned by
+> `tests/gates/toolchain/cli_ships_dce.sh`.
 
 > ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).
 > Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the
@@ -9498,7 +9499,9 @@ instructions (an `out dx, al` in an `asm` block) keeps its body, and its calls i
 become `ud2`. So does a dead fn whose range holds a live one: a generic instance is emitted inline,
 inside the fn that first needs it, and an inline replay can leave the outer instance dead while the
 inner one is called (6.7.14; until then it was removed with the outer one, on every target).
-`CYRIUS_WX=0` executables, whose data also follows the code, compact the same way. There is no
+`CYRIUS_WX=0` executables, whose data also follows the code, compact the same way, and so does an x86_64
+Mach-O (Intel macOS) since 6.8.6: until then `CYRIUS_DCE=1` filled its dead bodies with `nop`s. Such a file
+ends on a page of 4,096 bytes, so its size changes in those steps. There is no
 dead-fn count past which compaction gives up (6.7.14; until then more than 4,096 dead-code runs
 declined it, and the dead bytes stayed NOP-filled).
 
@@ -9536,7 +9539,7 @@ On aarch64 and riscv64 `CYRIUS_DCE=1` removes the dead bodies too, since 6.8.4: 
 code kept its size. The data moves up behind the code that stays. A dead fn that is kept, for a live one lies inside it,
 has a word of zeros where it called a fn that went, which no core executes. An aarch64 executable's data begins
 on a multiple of 64 KiB in the file, so that file gets smaller in steps of 64 KiB, or not at all: read the change from
-`.text`. PE, x86_64 Mach-O, `shared;` and x86_64 `--pie` output still fill, and the note says why.
+`.text`. PE, `shared;` and x86_64 `--pie` output (ELF and Mach-O) still fill, and the note says why.
 
 ⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
 so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` can take out.
