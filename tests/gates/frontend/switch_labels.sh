@@ -33,7 +33,7 @@
 # mutant: default_is_a_value src/frontend/parse/switch.cyr _sw_empty "    if (TOKTYP(S, k) == 59) {\n" => "    if (TOKTYP(S, k) == 99) {\n" -> "E6 (x86"
 # mutant: the_copy_is_asked src/frontend/parse/switch.cyr _sw_empty "if (_gk_on == 1) {" => "if (_gk_on == 9) {" -> "E21 (x86"
 # mutant: copies_share_a_mark src/frontend/parse/switch.cyr _sw_empty "a = _gk_c0;\n            ci = _gk_at(_gk_cb, ci - a);" => "ci = _gk_at(_gk_cb, ci - _gk_c0);" -> "E22 (x86"
-# mutant: size_of_t_is_an_error src/frontend/parse/switch.cyr _sw_of_t "if (_gk_istp(S, TOKVAL(S, t + 2)) == 1) { return 1; }" => "" -> "E23 (x86"
+# mutant: size_of_t_is_an_error src/frontend/parse/switch.cyr _sw_of_t "{ r = 1; t = _cex_group(S, t + 1); }" => "{ t = _cex_group(S, t + 1); }" -> "E23 (x86"
 # mutant: character_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "if (load8(S + 0x459D000 + o) == 39) {" => "if (0 == 1) {" -> "E25 (x86"
 # mutant: escape_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "{ q = o + 4; }" => "{ q = o + 3; }" -> "E26 (x86"
 # mutant: labels_at_once src/frontend/parse/switch.cyr _sw_labels "k = _ce_extent(S, a);" => "k = _sw_colon(S, a - 1);" -> "E27 (x86"
@@ -47,6 +47,9 @@
 # mutant: assignment_from_its_equals src/frontend/parse/switch.cyr _sw_body "if (v == 0) { return 0 - k; }" => "" -> "L22 (x86"
 # mutant: labels_latch_kept src/frontend/parse/switch.cyr PARSE_SWITCH "    _panic = pl;" => "" -> "L27 (x86"
 # mutant: replay_is_no_refusal src/frontend/parse/fn/const_eval.cyr _cst_ctx_val "if (_ew_mute == 0 || _unp_said != u) { end = 0 - end; }" => "" -> "L20 (x86"
+# mutant: name_beside_the_offset src/frontend/parse/switch.cyr _sw_of_t " || (k == 2 && _sw_cname(S, t) == 0)" => "" -> "E29 (x86"
+# mutant: string_beside_the_offset src/frontend/parse/switch.cyr _sw_of_t "k == 30 || k == 61 || " => "" -> "E31 (x86"
+# mutant: constant_is_a_bad_name src/frontend/parse/switch.cyr _sw_cname "if (GVENUMID(S, v) == 0) { return 0; }" => "return 0;" -> "E30 (x86"
 # mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "{ lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "{ lbad = 1; }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
@@ -269,6 +272,10 @@ row E27 "300 values: each is there" 1 "$(em 2:40 has "case $V" "case $V, 7")" "$
 V=$(printf '%0960d' 0)
 row E28 "a value of 970 digits is cut, and says so" 1 "$(em 2:40 has "case $V .." "case $V .., 7")" "$(sw "case ${V}0000000000: case 7: return 1; default: return 0;")syscall(60, f(7));\n"
 FLAG=--strict
+OF='offsetof(T, a)'
+row E29 "... a bad name beside an offset in T: that alone, in front of it and behind" no "error:<source>:1:60: unknown name 'zz' $UK|error:<source>:1:125: unknown name 'yy' $UK" "fn g<T>(x: T, d): i64 { switch (d) { case $OF + zz: case 9: return x.a; default: return x.b; } switch (d) { case yy + $OF: case 9: return 1; } return 9; }\nsyscall(60, 7);\n"
+row E30 "... an offset in T beside constants and its size: said" no "$(em 3:51 have "case $OF + L, A + $OF, $OF + sizeof(T) + E.A" "case $OF + L, A + $OF, $OF + sizeof(T) + E.A, 9" error)" "enum E { A = 1; }\n\nfn g<T>(x: T, d): i64 { const L = 3; switch (d) { case $OF + L: case A + $OF: case $OF + sizeof(T) + E.A: case 9: return x.a; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
+row E31 "... a string beside one is no label to write" 7 - "fn g<T>(x: T, d): i64 { switch (d) { case $OF + \"s\": case 9: return x.a; default: return x.b; } return 9; }\nsyscall(60, 7);\n"
 
 echo "N. nothing is meant"
 row N1 "an empty block" 9 - "$(sw 'case 6: { } case 7: return 1; default: return 0;')syscall(60, f(6));\n"
