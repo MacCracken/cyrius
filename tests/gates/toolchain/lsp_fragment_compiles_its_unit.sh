@@ -51,7 +51,9 @@
 #       published) and its note names the selector
 #   F21 go-to-definition from a fragment reaches what an earlier include of its entry declares
 #   F22 a server started under CYRIUS_TARGET_WIN=1 / CYRIUS_MACHO=1: neither its print-config run nor
-#       its host unit's check carries them
+#       its host unit's check carries them; F22b (6.8.6) one started under CYRIUS_TARGET_AGNOS=1
+#       CYRIUS_FAE=1 publishes a unit's own error (the compiler refused CYRIUS_FAE=1 without its target, and
+#       that was the one error of every file)
 #   F23 a server KILLED after a lib/ module's compile (an editor that never sends shutdown) leaves no
 #       private directory: it is removed when the compile is done, not at exit
 #   THE UNIT NOTE FOLLOWS THE UNIT (issues/2026-10-19-cyrius-lsp-clears-a-fragment-unit-note-from-
@@ -120,6 +122,7 @@
 #   _cu_walk's nested-project probe back to `file_exists(<dir>/cyrius.cyml) == 1` (the 6.7.20 w3lib
 #       review)  F30b (src/frag.cyr checked through sub/use.cyr, src/dfrag.cyr through dsub/use.cyr)
 # mutant: riscv64_unknown programs/cyrius-lsp.cyr _cu_sym_mask "    if (n == 19 && memeq(s, \"CYRIUS_ARCH_RISCV64\", 19) == 1) { return 256; }\n" => "" -> "F12b lib/plat_rv.cyr"
+# mutant: fae_kept programs/cyrius-lsp.cyr _lsp_env_selects "    if (_lsp_env_named(e, \"CYRIUS_FAE=\") == 1) { return 1; }" => "" -> "F22b"
 # THE SHELL: the gate re-runs itself under `bash -eo pipefail` (GitHub's `run:` semantics), as
 # lsp_diagnostics_file_column.sh does; `CY_LSP_GATE_INNER=1` keeps the shell that started it. A
 # pipeline that can end early is written so its status is never the verdict (6.7.15's lesson: the
@@ -155,7 +158,7 @@ cat > "$W/h/.cyrius/bin/cyrius" <<EOF
 #!/bin/sh
 { printf 'run:'; for a in "\$@"; do printf ' %s' "\$a"; done
   printf ' | cwd=%s |' "\$(pwd)"
-  for v in CYRIUS_TARGET_WIN CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_MACHO; do
+  for v in CYRIUS_TARGET_WIN CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_MACHO CYRIUS_FAE; do
       eval "x=\\\${\$v:-}"; [ -n "\$x" ] && printf ' %s=%s' "\$v" "\$x"
   done
   printf '\n'
@@ -555,6 +558,11 @@ if empty "$W/r22" p1/src/b.cyr && grep -q '^run: build --print-config | cwd='"$W
    && grep -q '^run: check --with-deps --no-redirect src/main.cyr | cwd='"$W"'/p1 |$' "$W/r22.shim"; then
     ok "F22 a server started under CYRIUS_TARGET_WIN=1 / CYRIUS_MACHO=1 runs its host unit and print-config without them"
 else fail "F22 runs: $(tr '\n' ';' < "$W/r22.shim") / b.cyr: $(pub "$W/r22" p1/src/b.cyr | cut -c1-200)"; fi
+{ trap '' PIPE; start; open_msg Open "$W/p1/src/solo.cyr"; stop; true; } 2> /dev/null | SERVE_ENV="CYRIUS_TARGET_AGNOS=1 CYRIUS_FAE=1" serve "$W/r22b"
+P22=$(pub "$W/r22b" p1/src/solo.cyr | tail -1)
+if [ "$(sevs "$P22")" = '1 ' ] && printf '%s' "$P22" | grep -qF nope_solo && ! grep -q 'CYRIUS_FAE=' "$W/r22b.shim"; then
+    ok "F22b a server started under CYRIUS_TARGET_AGNOS=1 CYRIUS_FAE=1 publishes src/solo.cyr's own error"
+else fail "F22b runs: $(tr '\n' ';' < "$W/r22b.shim") / solo.cyr: $(printf '%s' "$P22" | cut -c1-200)"; fi
 
 # ── S: the acceptance sweep — this tree's own src/ and lib/, and bootstrap/cybs.cyr ──────────
 # Every file opened in one session; each one's LAST list of the session — what the editor shows when
