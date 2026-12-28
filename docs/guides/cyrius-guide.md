@@ -7656,6 +7656,8 @@ itself reads every value but `1` as off, so it used to be a silent no.
 the program that is tested is the one that is built. The compiler always gets it, as `CYRIUS_DCE=1` or `CYRIUS_DCE=0`.
 `cyrius build --no-dce` turns it off over the variable and the key, as `--dce` turns it on; both together are refused.
 `distlib`, `publish` and `package` do not read the key: their compiler sees what the shell has.
+`capacity` always compiles with it off: it reads the compiler's tables at the end of the compile, and with the dead
+code gone they look emptier than they were (`CYRIUS_DCE=1 cyrius capacity` said `string_data: 5` where 1,266 were used).
 `[build] test` (a file, a directory, or a list of either; since 6.7.6 the older spelling of
 `[test] files`, which is what `cyrius init` writes) is what a bare `cyrius test` runs FIRST,
 before every `.tcyr` under `tests/`; a file both

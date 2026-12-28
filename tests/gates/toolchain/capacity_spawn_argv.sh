@@ -17,6 +17,8 @@
 #   C2  CYRIUS_HOME holding a quote, a `;` and a `$` (the same unquoted interpolation)
 #   C3  CYRIUS_STATS=0 inherited: the injected CYRIUS_STATS=1 still reaches the compiler
 #   C4  --check over the spaced home: "ok (all caps under 85%)", rc 0
+#   C5  (6.8.6) CYRIUS_DCE=1 inherited and `[build] dce = true`: the numbers are those of a compile without it (the
+#       meter read the tables after the dead code had gone: string_data 0, a few hundred bytes of code); W2 the same on PE
 #   M   the meter (CYRIUS_STATS=1) on every other driver this host runs (tests/gates/drivers.inc; the
 #       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
 #       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
@@ -92,6 +94,18 @@ if [ "$rc" = 0 ] && grep -q 'cyrius capacity --check: ok (all caps under 85%)' "
     ok "C4  --check over the spaced home: ok, rc 0"
 else bad "C4  --check over the spaced home: rc $rc: $(tail -2 "$T/c4.out" | tr '\n' ' ')"; fi
 
+# C5: a program that is nearly all dead code
+mkdir "$T/dead"; cp "$P/cyrius.cyml" "$T/dead/cyrius.cyml"; printf '\n[build]\ndce = true\n' >> "$T/dead/cyrius.cyml"
+{ echo 'var r = 0;'; i=0; while [ "$i" -lt 40 ]; do echo "fn d$i(): i64 { return load8(\"literal number $i of a fn nothing calls\"); }"; i=$((i + 1)); done; } > "$T/dead/m.cyr"
+nums() { tr -d '\r' < "$1" | grep -E '^  (string_data|code_size): ' | tr -s ' ' | tr '\n' ' '; }
+P0=$P; P="$T/dead"
+sed -i.b 's/^dce = true$/dce = false/' "$P/cyrius.cyml"; rc=$(cap "$H0" "$T/c5a.out" "$H0/bin/cyrius" capacity m.cyr); mv "$P/cyrius.cyml.b" "$P/cyrius.cyml"
+rc2=$(cap "$H0" "$T/c5b.out" CYRIUS_DCE=1 "$H0/bin/cyrius" capacity m.cyr)
+P=$P0; want5=$(nums "$T/c5a.out")
+sd=$(printf '%s' "$want5" | sed -n 's/.*string_data: \([0-9]*\) .*/\1/p')
+if [ "$rc/$rc2" = 0/0 ] && [ "${sd:-0}" -gt 1000 ] && [ "$(nums "$T/c5b.out")" = "$want5" ]; then ok "C5  CYRIUS_DCE=1 and dce = true: the tables of the whole program ($want5)"
+else bad "C5  capacity with CYRIUS_DCE=1 and dce = true: '$(nums "$T/c5b.out")' (rc $rc2), want '$want5' (rc $rc)"; fi
+
 # ── M: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
 # src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
 # printed no meter, so `cyrius capacity` there said "no stats output from compiler"). ──────────
@@ -129,6 +143,14 @@ if command -v wine > /dev/null 2>&1; then
         else
             bad "W1  (wine) cyrius.exe capacity over a spaced CYRIUS_HOME: rc $wr: $(tr -d '\r' < "$T/w1.out" | tail -2 | tr '\n' ' ')"
         fi
+        wr=0
+        for d in 0 1; do
+            ( cd "$T/dead" && WINEPREFIX="$T/wine" HOME="$T/whm" XDG_CACHE_HOME="$T/whm/.cache" WINEDEBUG=-all CYRIUS_DCE=$d \
+                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' CYRIUS_HOME="Z:$WH" CYRIUS_RESOLVED=1 \
+                timeout 300 wine "$WH/bin/cyrius.exe" capacity m.cyr ) > "$T/w2.$d" 2>&1 < /dev/null || wr=$?
+        done
+        if [ "$wr" = 0 ] && [ -n "$(nums "$T/w2.0")" ] && [ "$(nums "$T/w2.1")" = "$(nums "$T/w2.0")" ]; then ok "W2  (wine) cyrius.exe capacity with CYRIUS_DCE=1: the same numbers"
+        else bad "W2  (wine) cyrius.exe capacity with CYRIUS_DCE=1: '$(nums "$T/w2.1")', want '$(nums "$T/w2.0")' (rc $wr)"; fi
     else
         bad "W1  (wine) could not build the PE toolchain"
     fi

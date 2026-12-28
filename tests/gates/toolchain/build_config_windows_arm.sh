@@ -48,6 +48,9 @@
 #           deleted it), one that works replaces it, and an output that cannot be replaced is named.
 #   axis 11 (6.8.6) the program that `cyrius run`, `test` and `fuzz` start sees the shell's environment, not what
 #           the CLI set for cycc.exe (`run --bounds` gave the program CYRIUS_BOUNDS=1). A real cycc.exe: the program runs.
+#   axis 12 (6.8.6) `cyrius capacity` hands cycc.exe CYRIUS_DCE=0, whatever the shell and the manifest say: the arm has a
+#           command line of its own (`_win_capacity_spawn`).
+# mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "set CYRIUS_STATS=1& set CYRIUS_DCE=0& " => "set CYRIUS_STATS=1& " -> "axis 12"
 # mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
 # mutant: win_empty_lost cbt/build.cyr _cc_win_env_save "getenv(_cc_win_env_name(vec_get(inj, i)))" => "_win_getenv_alloc(_cc_win_env_name(vec_get(inj, i)))" -> "axis 11: run --bounds, CYRIUS_BOUNDS set and empty"
 # mutant: win_build_in_place cbt/build.cyr compile "var w_out = _cbt_out_tmp_name(output);" => "var w_out = output;" -> "axis 10"
@@ -343,6 +346,15 @@ prog_env "test --bounds" "unset unset unset unset" - test --bounds src/env.tcyr
 prog_env "fuzz --poison" "unset unset unset unset" - fuzz --poison fuzz/env.fcyr
 rm -f "$W/p/lib" "$W/p/src/env.cyr" "$W/p/src/env.tcyr" "$W/p/fuzz/env.fcyr"
 [ "$FAIL" = "$x" ] && echo "  ok axis 11: the program that run, test and fuzz start sees the shell's CYRIUS_BOUNDS, _DCE, _STRICT_PIN and _POISON, not what the compiler was given"
+
+# axis 12 (6.8.6): `capacity` has a command line of its own, which hands cycc.exe CYRIUS_DCE=0: with the flag the meter
+# read the compiler's tables after the dead code had gone.
+x=$FAIL
+printf '[package]\nname = "p"\n\n[build]\ndce = true\n' > "$W/p/cyrius.cyml"
+rm -f "$W/stub.log"
+( cd "$W/p" && CYRIUS_DCE=1 CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 300 wine "$W/home/bin/cyrius.exe" capacity src/main.cyr ) > "$W/out" 2>&1 || true
+grep -qx 'dce=0' "$W/stub.log" 2> /dev/null || fail "axis 12: cyrius capacity with CYRIUS_DCE=1 set handed cycc.exe '$(grep '^dce=' "$W/stub.log" 2> /dev/null || echo nothing)', want dce=0: $(head -2 "$W/out" | tr '\n' ' ')"
+[ "$FAIL" = "$x" ] && echo "  ok axis 12: cyrius capacity hands cycc.exe CYRIUS_DCE=0, whatever the shell and the manifest say"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; the program run next sees the shell's environment; under wine)"

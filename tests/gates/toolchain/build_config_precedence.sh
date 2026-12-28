@@ -16,7 +16,8 @@
 #
 # 6.8.6: `dce` is one key for every verb that compiles a program, and the compiler gets the resolved value whatever rung
 # gave it (CYRIUS_DCE=1 or =0; it got nothing for `dce = false`); `--no-dce` is `build`'s other argument. One row for each
-# verb: what is run, tested or judged is what `build` builds. distlib and package hand over what the shell has.
+# verb: what is run, tested or judged is what `build` builds. distlib and package hand over what the shell has; capacity is
+# always compiled without it. A verb that joins main()'s list of those that compile and has no row here is a FAIL.
 #
 # ROWS, per read key: default; manifest beats default; environment beats manifest; argument beats
 # environment. CYRIUS_DCE: empty = unset, 0 / 1 accepted, anything else refused by name. Plus: a
@@ -43,7 +44,9 @@
 # mutant: dce_build_alone cbt/cyrius.cyr main "if (_cfg_apply_dce(cmd) != 0) { return 1; }" => "" -> "dce: cyrius run"
 # mutant: dce_coverage_left_out cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"coverage\") == 1) { return 1; }\n" => "" -> "dce: cyrius coverage"
 # mutant: dce_distlib_hands cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"distlib\") == 1 || streq(v, \"publish\") == 1) { return 0; }\n" => "" -> "dce: cyrius distlib"
-# mutant: dce_package_reads cbt/manifest.cyr _cfg_dce_verb "streq(v, \"capacity\") == 1 || streq(v, \"package\") == 1" => "streq(v, \"capacity\") == 1" -> "dce: cyrius package"
+# mutant: dce_package_reads cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"package\") == 1) { return 0; }\n" => "" -> "dce: cyrius package"
+# mutant: dce_capacity cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"capacity\") == 1) { return 2; }\n" => "" -> "dce: cyrius capacity"
+# mutant: dce_verb_without_row cbt/cyrius.cyr main "if (streq(cmd, \"build\") == 1 || streq(cmd, \"run\") == 1 ||" => "if (streq(cmd, \"build\") == 1 || streq(cmd, \"retry\") == 1 || streq(cmd, \"run\") == 1 ||" -> "no row here says"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -172,6 +175,9 @@ vd "1 unset" '' CYRIUS_DCE=1 soak 1
 vd "0 unset" 'dce = false\n' - soak 1
 vd 0 '' CYRIUS_DCE=0 test vt
 vd 1 'dce = false\n' CYRIUS_DCE=1 test vt
+# capacity reads the compiler's tables after the dead code has gone: always compiled without it, whatever is set
+vd 0 '' - capacity src/main.cyr
+vd 0 'dce = true\n' CYRIUS_DCE=1 capacity src/main.cyr
 # a value that is neither is refused by each of them, as by `build`, before anything compiles
 bad() {   # bad <manifest line> <env or -> <text>
     mk "$1"; _e=""; [ "$2" = - ] || _e=$2; _r=0
@@ -182,7 +188,14 @@ bad() {   # bad <manifest line> <env or -> <text>
 bad '' CYRIUS_DCE=true 'error: CYRIUS_DCE must be 0 or 1 (or unset): true'
 bad 'dce = "yes"\n' - 'error: cyrius.cyml [build] dce must be true or false'
 rm -rf "$W/p/vt" "$W/p/fuzz" "$W/p/benches" "$W/p/tests"
-[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib and package what the shell has"
+# a verb that joins main()'s list of those that compile gets a row here (publish has distlib's)
+n=0
+for v in $(sed -n '/# AUTO_DEPS_VERBS BEGIN/,/# AUTO_DEPS_VERBS END/p' cbt/cyrius.cyr | grep -o 'streq(cmd, "[a-z]*")' | sed 's/.*"\([a-z]*\)".*/\1/' | sort -u); do
+    n=$((n + 1))
+    case "$ASKED publish " in *" $v "*) ;; *) fail "dce: cyrius $v compiles, and no row here says what it hands the compiler" ;; esac
+done
+[ "$n" -ge 15 ] || fail "dce: only $n verbs read from the AUTO_DEPS_VERBS list of cbt/cyrius.cyr"
+[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib and package what the shell has, capacity always 0; no verb that compiles is left out"
 
 # ── strict: READ (6.7.19's D6) ──────────────────────────────────────────────────────────
 # `[build] strict = true` hands cycc `--strict` (one public fn defined in two files is refused —

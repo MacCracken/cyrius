@@ -3320,7 +3320,8 @@ fn _win_capacity_spawn(cc, source, errfile): i64 {
     # so it wrote 32 bytes past its buffer on every `cyrius capacity`.
     var ce = _win_sys_exe("cmd.exe");
     if (ce == 0) { _err_ctx("capacity spawn", cc); return 0 - 1; }
-    var pre = " /s /c \"set CYRIUS_STATS=1& \"";
+    # CYRIUS_DCE=0: as `_cfg_dce_verb` has it for capacity. This line is the arm's own. CHANGELOG [6.8.6]
+    var pre = " /s /c \"set CYRIUS_STATS=1& set CYRIUS_DCE=0& \"";
     var wbuf = _w_cmdbuf(strlen(ce) + strlen(pre) + strlen(cc) + strlen(source) + strlen(errfile));
     if (wbuf == 0) { _err_ctx("capacity spawn", cc); return 0 - 1; }
     var o = 0;
