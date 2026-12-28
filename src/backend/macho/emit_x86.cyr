@@ -5,8 +5,8 @@
 # in a single RWX __TEXT segment. FIXUP patches absolute addresses into
 # this flat layout, same as EMITELF_USER. 6.7.20: the zero vars are past the
 # segment's filesize (vmsize > filesize; the kernel zero-fills them).
-# With CYRIUS_DCE=1 the code is shorter when this runs and the data has moved down with it (wp_compact,
-# common/ir.cyr): every size and offset below is taken from GCP as it is now. CHANGELOG [6.8.6]
+# With CYRIUS_DCE=1 the code is shorter when this runs and the data is laid out behind it again
+# (_fx_relay, x86/fixup.cyr): every size and offset below is taken from GCP as it is now. CHANGELOG [6.8.6]
 #
 #   mach_header_64          32 bytes
 #   LC_SEGMENT_64 __PAGEZERO  72 bytes

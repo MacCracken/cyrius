@@ -66,23 +66,14 @@
 #   compacts under W^X.
 #
 # 6.7.11 — THE DECLINE IS GONE: BOTH LAYOUTS COMPACT AND MOVE THE DATA WITH THE CODE (rows 6-9).
-# agnos needs the shrink (issues/archived/2026-10-10-agnos-kernel-dce-compaction-moves-data.md). wp_compact
-# now ends the code at cp' = align8(cp - deleted), plus 8 when the move would be 8 mod 16, and
-# subtracts the move from every data imm64 FIXUP patched (_wp_data_follows, ir.cyr), so every
-# array FIXUP padded to 16 keeps its alignment. Rows 6 and 7 are INVERTED: the probe must compact
-# (`dead code eliminated`, a smaller image) AND keep running / keep its .bss and .rodata vaddrs
-# as imm64s in .text. Row 8 is the filed k.cyr (`var A[32]`), whose plain move is 8 mod 16: the
-# pad must be there, zero, and A's address 16-aligned. Row 9 builds a kernel at two load bases:
-# no byte of .bss or .rodata may differ, i.e. no data word holds a data address the move would
-# have to repair (the fix shifts code -> data sites only).
-# Mutations (6.7.11, each a scratch copy of the tree, its compiler built by build/cycc; re-run
-# 6.7.12 through this gate, which stops at its first RED row, and with `fail` made non-exiting to
-# list every RED row): the data shift dropped from _wp_data_fix -> the gate stops at row 6 (the
-# WX=0 binary exits 0 with no output); every RED row: 6, 7 (all four .bss / .rodata vaddrs absent
-# from .text, ELF32 and ELF64) and 8 (A not addressed, both kernels). The +8 pad dropped from
-# _wp_data_end -> the gate stops at row 8 (code ends at 184, want 192); every RED row: 8 only (the
-# code end and A at 8 mod 16, both kernels). The 6.6.20 declines restored in _dce_compact_why ->
-# the gate stops at row 6 (no elimination); every RED row: 6, 7, 8 and 9 (nothing compacts).
+# agnos needs the shrink (issues/archived/2026-10-10-agnos-kernel-dce-compaction-moves-data.md). Since 6.8.6 the data is laid
+# out again behind the shorter code and every address of it is written again (x86/fixup.cyr _fx_relay). Rows 6 and 7 are
+# INVERTED: the probe must compact (`dead code eliminated`, a smaller image) AND keep running / keep its .bss and .rodata
+# vaddrs as imm64s in .text. Row 8 is the filed k.cyr (`var A[32]`), whose code moves by 8 mod 16: the code still ends on
+# the next 8, and A must be on 16 and be what the code names. Row 9 builds a kernel at two load bases: no byte of .bss or
+# .rodata may differ, i.e. no data word holds a data address, which nothing would write again.
+# mutant: data_not_laid_out src/backend/x86/fixup.cyr _fx_relay "if (_wx_active(S) == 0) { dbase = entry + GCP(S); }" => "" -> "row 6"
+# mutant: arrays_not_padded src/backend/x86/fixup.cyr _fx_relay "_fx_var_layout(S, dbase, pfx)" => "_fx_var_layout(S, dbase + 8, pfx)" -> "row 8"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -211,26 +202,15 @@ for KE in KERNEL32=1 CYRIUS_ELF64_KERNEL=1; do
     [ $((0x$B1)) -lt $((0x$B0)) ] || fail "row 7 ($KE): .data did not move down with the code (0x$B0 -> 0x$B1)"
 done
 
-# 8. The filed k.cyr: `var A[32]` sits after G, padded to 16 against the OLD data base, and the
-#    plain move (cp - align8(cp - deleted)) is 8 mod 16 — so the new code end must carry 8 more
-#    bytes, zero, and A's address must still be 16-aligned and still be what the code uses.
-#    ⚠ 6.7.20 — WHICH PROBE MOVES 8 MOD 16 DEPENDS ON CODE SIZE. Frame-trim deleting the dead
-#    callee-saved saves (20 B per dead fn here) made the filed six-fn probe's move 672 B, 0 mod 16,
-#    and the row's anti-vacuous test went RED with nothing wrong. The row now walks 6..11 dead fns:
-#    every probe it builds is checked (the pad present exactly when the move is 8 mod 16), the
-#    filed six-fn shape always, and it stops once a probe exercised the pad on both kernels — none
-#    in the range doing so is the RED anti-vacuous verdict. Mutation (6.7.20): the +8 pad dropped
-#    from _wp_data_end -> RED "row 8 (KERNEL32=1, 7 fns): the compacted code ends at 160, want 168".
-#    ⚠ 6.7.20 — AND THE MOVE IS FROM THE CODE'S OWN END, NOT .text's. wp_compact rounds the code's pre-pad
-#    end moved down (`_wp_code_end`, 6.7.20's 6243de247), while .text's size is that end rounded up to 8
-#    by FIXUP. The row modelled the move from .text's size, which agrees only when the code ends on 8: the
-#    constant-operand fold left the 8-fn probe's code ending at 883 in an 888-byte .text, the compactor
-#    rightly ended the moved code at 152 and the row wanted 168. The end is now read off the plain image
-#    (the last `mov eax, 60; syscall`, where these probes end), and the pad past it must be zero in the
-#    plain image as in the moved one: FIXUP's pad held the bytes of code taken back past the end (the
-#    6-fn probe's `6d`, then 7 more), and the move carried them below the moved code. Mutations: the
-#    move taken from .text's size again -> RED on that probe ("ends at 152, want 168"); FIXUP's pad not
-#    written -> RED ("the plain image's 1-byte pad past its code is not zero"). CHANGELOG [6.7.20]
+# 8. The filed k.cyr: `var A[32]` sits after G on a multiple of 16. The code ends at align8(its end - what went), so the
+#    data can begin 8 mod 16 away from where it did, and A's pad must follow: A on 16, and still what the code names.
+#    ⚠ 6.7.20 — WHICH PROBE MOVES 8 MOD 16 DEPENDS ON CODE SIZE, so the row walks 6..11 dead fns. Every probe it builds is
+#    checked, the filed six-fn shape always, and it stops once one moved by 8 mod 16 on both kernels: none in the range
+#    doing so is the RED anti-vacuous verdict.
+#    ⚠ 6.7.20 — THE MOVE IS FROM THE CODE'S OWN END, NOT .text's, which FIXUP rounds up to 8. The end is read off the plain
+#    image (the last `mov eax, 60; syscall`, where these probes end), and the bytes past it must be zero in the plain image
+#    as in the compacted one: they held code that was taken back. CHANGELOG [6.7.20]
+#    Mutation (6.7.20): FIXUP's pad not written -> RED ("the plain image's 1-byte pad past its code is not zero").
 R8_PAD=0
 NF=6
 while [ "$NF" -le 11 ] && [ "$R8_PAD" -lt 2 ]; do
@@ -254,27 +234,24 @@ while [ "$NF" -le 11 ] && [ "$R8_PAD" -lt 2 ]; do
     [ -z "$PAD0" ] || fail "row 8 ($KE, $NF fns): the plain image's $((CP0 - E0))-byte pad past its code is not zero ($PAD0)"
     set -- $(sect "$WORK/ka1.bin" .text); CP1=$((0x$3 - MB)); CODE1=$((0x$2 + MB))
     WP=$((E0 - N)); AL=$(( (WP + 7) / 8 * 8 ))
-    PADW=0
-    if [ $(( (CP0 - AL) % 16 )) = 8 ]; then PADW=8; R8_PAD=$((R8_PAD + 1)); fi
-    [ "$CP1" = $((AL + PADW)) ] || fail "row 8 ($KE, $NF fns): the compacted code ends at $CP1, want $((AL + PADW)) (align8($E0 - $N) + a $PADW-byte pad)"
+    [ $(( (CP0 - AL) % 16 )) != 8 ] || R8_PAD=$((R8_PAD + 1))
+    [ "$CP1" = "$AL" ] || fail "row 8 ($KE, $NF fns): the compacted code ends at $CP1, want $AL (align8($E0 - $N))"
     PAD=$(od -An -tx1 -v -j $((CODE1 + WP)) -N $((CP1 - WP)) "$WORK/ka1.bin" | tr -d ' \n' | tr -d 0)
     [ -z "$PAD" ] || fail "row 8 ($KE, $NF fns): the $((CP1 - WP)) bytes between the moved code and its new end are not zero"
     set -- $(sect "$WORK/ka0.bin" .bss); A0=$((0x$1 + 0x$3 - 256))   # A is the last 256 bytes of .bss
     set -- $(sect "$WORK/ka1.bin" .bss); A1=$((0x$1 + 0x$3 - 256))
     [ $((A0 % 16)) = 0 ] || fail "row 8 ($KE, $NF fns): A is at $A0 without compaction, not 16-aligned — the probe is wrong"
-    [ $((A1 % 16)) = 0 ] || fail "row 8 ($KE, $NF fns): A moved to $(printf 0x%x $A1), 8 mod 16 — the data move is not a multiple of 16"
-    [ $((A0 - A1)) = $((CP0 - CP1)) ] || fail "row 8 ($KE, $NF fns): A moved $((A0 - A1)) B while the code end moved $((CP0 - CP1)) B"
+    [ $((A1 % 16)) = 0 ] || fail "row 8 ($KE, $NF fns): A moved to $(printf 0x%x $A1), not 16-aligned: its pad is the longer code's"
     imm_in_text "$WORK/ka1.bin" "$(printf %x $A1)" || fail "row 8 ($KE, $NF fns): A is at $(printf 0x%x $A1) but no code addresses it"
   done
   NF=$((NF + 1))
 done
-# anti-vacuous: some probe's plain move must be 8 mod 16 on both kernels, or this row does not exercise the pad
-[ "$R8_PAD" = 2 ] || fail "row 8: no probe of 6..11 dead fns has a plain move of 8 mod 16 on both kernels — the row no longer exercises the pad"
+# anti-vacuous: some probe's code must move by 8 mod 16 on both kernels, or A would be on 16 with its old pad too
+[ "$R8_PAD" = 2 ] || fail "row 8: no probe of 6..11 dead fns moves its code by 8 mod 16 on both kernels: the row no longer proves A's pad"
 
 # 9. Load base 0x100000 vs 0x200000, compacted: .text moves its imm64s, and NO byte of .data
 #    (static initializers; .bss until 6.7.20, when the zero globals left the file) or .rodata may
-#    differ — a data word holding a data address would, and the move above re-points code -> data
-#    sites only. The probe carries every static-init shape.
+#    differ — a data word holding a data address would, and only the addresses in the code are written again. The probe carries every static-init shape.
 { echo 'kernel;'
   awk 'BEGIN { for (i = 0; i < 6; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; return c - a + %d; }\n", i, i + 3, i * 1000 + 7 }'
   printf 'var G = 7;\nvar S = "hello";\nvar P = &G;\nvar Q: i64[2] = {1, 2};\nvar R = Q[1];\nfn main(): i64 { return G + load8(S) + load64(P) + R + Q[1]; }\nmain();\n'

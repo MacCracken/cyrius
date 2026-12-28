@@ -376,7 +376,7 @@ fn _a64_mem_cap(S, acp): i64 {
 }
 # ⛔ 6.7.21 — CYRIUS_DCE=1 DROPS THE GLOBALS NO SURVIVING CODE NAMES (runtime.cyr _dce_data_drops; `sw` the sweep's
 # bitmap of the bodies it fills) AND THE STRING BYTES NO SURVIVING CODE READS (runtime.cyr _dce_str_compact), as the
-# x86 FIXUP's _fx_data does: the layout and the patch loop ran first, the globals are laid out again without the
+# x86 FIXUP's _fx_data and _fx_relay do: the layout and the patch loop ran first, the globals are laid out again without the
 # dropped ones, after the compacted strings, and every string and global address outside the dead bodies is
 # patched again. 6.8.4: the dead bodies go first (dce_words.cyr _dce_word_compact), so the data's base is taken again
 # from where the code ends now, and frozen again. On arm64 Mach-O the strings sit in __TEXT behind the code, so either

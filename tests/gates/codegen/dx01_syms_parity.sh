@@ -10,6 +10,8 @@
 # from src/main_aarch64.cyr, and assert each writes a "<16-hex VA> <name>" line for
 # the function. The cross-compiler runs on x86 (it only EMITS aarch64), so the file
 # write happens host-side with aarch64 VAs — no ARM hardware needed for this check.
+#
+# mutant: nested_named src/backend/x86/fixup.cyr _fx_dce_compact "_bm_set(rmb, fi);" => "" -> "x86_64: the map of the compacted image names"
 set -e
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 CYCC="${CYCC:-$ROOT/build/cycc}"
@@ -106,6 +108,30 @@ for WX in 1 0; do
         [ -n "$p" ] && [ -n "$d" ] && [ $((0x$p - 0x$d)) = "$ELIM" ] \
             || { echo "FAIL: CYRIUS_DCE=1 (CYRIUS_WX=$WX) puts $fnn at ${d:-nothing}, want the plain ${p:-?} - $ELIM"; exit 1; }
     done
+done
+
+# ── 6.8.6: a dead fn that lies inside a removed one leaves the map with it ──
+# The closure in the body of an `#inline` fn: every call has a copy of its own, so the fn and that closure are dead. The
+# sweep takes the fn, the closure in it goes too, and the x86_64 map still named it, at an address in some other fn.
+cat > "$TMP/in.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+#inline
+fn replayed(k): i64 { var g = |x| x + k; return callptr(g, 7); }
+fn main(): i64 { alloc_init(); return replayed(3); }
+var e = main();
+syscall(60, e);
+EOF
+ln -sf "$CYCC" "$TMP/cc_x86_64"
+for A in x86_64 a64 rv64; do
+    CYRIUS_DCE=1 CYRIUS_DCE_VERBOSE=1 CYRIUS_SYMS="$TMP/in.syms" "$TMP/cc_$A" < "$TMP/in.cyr" > "$TMP/in.bin" 2> "$TMP/in.err"
+    sed -n 's/^  dead: //p' "$TMP/in.err" | sort > "$TMP/in.dead"
+    sed 's/^[0-9a-f]* //' "$TMP/in.syms" | sort > "$TMP/in.names"
+    [ "$(grep -c '^__cl' "$TMP/in.dead")" = 1 ] && [ "$(grep -c '^main$' "$TMP/in.names")" = 1 ] \
+        || { echo "FAIL: $A: the probe has no dead closure inside a dead fn: the row proves nothing"; exit 1; }
+    out=$(comm -12 "$TMP/in.dead" "$TMP/in.names" | tr '\n' ' ')
+    [ -z "$out" ] || { echo "FAIL: $A: the map of the compacted image names a fn that is not in it: $out"; exit 1; }
 done
 
 # ── 6.8.4: so does aarch64's and riscv64's, whose dead bodies go too ──

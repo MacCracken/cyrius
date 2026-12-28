@@ -116,10 +116,9 @@ fn _mode_unsupported(S): i64 {
 # them) and FIXUP flags any refusal this does not classify. 0 = compaction will run.
 # The reasons but the last are the x86 encodings'. The word backends compact in every layout they have (dce_words.cyr,
 # which asks this too), so only an alloc that failed declines there. CHANGELOG [6.6.18] [6.8.4]
-# `kernel;` and CYRIUS_WX=0, which 6.6.20 declined, compact again: their data follows the code,
-# and wp_compact moves the patched data addresses with it (_wp_data_follows). CHANGELOG [6.7.11]
-# So does an x86_64 Mach-O, which 6.6.1 declined: the same layout, and nothing in it is reached by a distance that the
-# pass does not repair (_fx_dce, x86/fixup.cyr). CHANGELOG [6.8.6]
+# `kernel;` and CYRIUS_WX=0, which 6.6.20 declined, compact again: their data follows the code, and x86/fixup.cyr
+# _fx_relay lays it out again behind what is left of it. CHANGELOG [6.7.11] [6.8.6]
+# So does an x86_64 Mach-O, which 6.6.1 declined: the same layout. CHANGELOG [6.8.6]
 fn _dce_compact_why(S): i64 {
     if (_BACKEND_X86_CODE == 0) {
         if (_dce_raw_ovf == 1) { return "the list of raw `asm` bytes could not grow (alloc failed)"; }
@@ -798,12 +797,29 @@ fn _dce_inner_scan(coff): i64 {
     return best;
 }
 
+# After a compaction: a bit for each fn that was taken out. Its start in the fn table means nothing then.
+var _dce_gone = 0;
+fn _dce_is_gone(idx): i64 {
+    if (_dce_gone == 0) { return 0; }
+    return (load8(_dce_gone + (idx >> 3)) >> (idx & 7)) & 1;
+}
+# Where fn `idx` starts now; below 0 when it has no body, or has none any more.
+fn _dce_fn_at(idx): i64 {
+    if (_dce_is_gone(idx) == 1) { return 0 - 1; }
+    return L64(_fnt_offsets + idx * 8);
+}
+# 1 when the program gives fn `idx` a body, taken out since or not.
+fn _dce_had_body(idx): i64 {
+    if (_dce_is_gone(idx) == 1) { return 1; }
+    if (L64(_fnt_offsets + idx * 8) >= 0) { return 1; }
+    return 0;
+}
 # The fns with a body that `live` does not mark.
 fn _dce_dead_count(live, fnc): i64 {
     var n = 0;
     var fi = 0;
     while (fi < fnc) {
-        if (L64(_fnt_offsets + fi * 8) >= 0) {
+        if (_dce_had_body(fi) == 1) {
             if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) { n = n + 1; }
         }
         fi = fi + 1;
@@ -831,7 +847,7 @@ fn _dce_dead_note(S, why, nbytes, dce_enabled, dce_verbose, live, fnc): i64 {
     if (dce_verbose == 1) {
         var fi = 0;
         while (fi < fnc) {
-            if (L64(_fnt_offsets + fi * 8) >= 0) {
+            if (_dce_had_body(fi) == 1) {
                 if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
                     _ew("  dead: ", 8);
                     PRSTR(S + 0xEC00000 + L64(_fnt_names + fi * 8));

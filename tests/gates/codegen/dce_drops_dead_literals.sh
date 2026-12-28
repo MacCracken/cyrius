@@ -10,7 +10,7 @@
 # surviving code outside such an initializer names. From each counted offset the bytes to the next NUL are kept, and a
 # NUL-holding literal's whole window (lex/string.cyr _lex_lit_done records it: interning can alias such a literal
 # across segments, 6.6.15). The pool is compacted in place and every string fixup rewritten before the data is
-# patched again (x86/fixup.cyr _fx_data, the aarch64 FIXUP's _a64_data). Equal bytes are one copy, kept while ANY
+# patched again (x86/fixup.cyr _fx_relay, the aarch64 FIXUP's _a64_data). Equal bytes are one copy, kept while ANY
 # reader of any declaration of them survives, and stay pointer-equal.
 #
 # ROWS (every build CYRIUS_DCE=1 unless named)

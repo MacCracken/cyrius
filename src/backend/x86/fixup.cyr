@@ -95,10 +95,8 @@ fn _entry_base(S): i64 {
 # lands on the pre-DCE 2 MB boundary and the gap is unmapped, exactly as the W^X note
 # above already describes. p_vaddr = p_offset (mod 0x1000) still holds: dbase is
 # 2 MB-aligned and data_foff is 4 KB-aligned, so both are 0 mod 0x1000.
-# ⚠ The freeze covers the W^X layout only. A kernel image, CYRIUS_WX=0 and an x86_64 Mach-O place data right after
-# the code, with no gap to freeze into, so the data moves down with the code instead: wp_compact
-# (ir.cyr) subtracts the move from every data address patched below, and keeps it a multiple
-# of 16 so the m128 padding computed against `dbase` still holds. CHANGELOG [6.7.11] [6.8.6]
+# ⚠ The freeze covers the W^X layout only. In every other image the data follows the code (a kernel, CYRIUS_WX=0, a
+# Mach-O, a PE's .rdata), so CYRIUS_DCE=1 lays it out again behind the shorter code (_fx_relay). CHANGELOG [6.8.6]
 var _wx_dbase_frozen = 0;
 
 # 6.7.14 — THE DEAD-CODE CALL GRAPH COUNTS AN E8 / E9 ONLY WHERE AN INSTRUCTION STARTS. FIXUP's
@@ -375,7 +373,7 @@ fn FIXUP(S): i64 {
     # its layout pass here so ftype=4 IAT-reference fixups resolve against
     # `_pe_*` RVAs in the patch walk.
     var entry = _entry_base(S);
-    # 6.7.21: with CYRIUS_DCE=1 the layout's caps wait for the dead globals to drop (_fx_data).
+    # 6.7.21: with CYRIUS_DCE=1 the layout's caps wait for the dead globals to drop (_fx_relay).
     var dce = _env_var_is_1("CYRIUS_DCE");
     if (_TARGET_PE == 1) {
         _pe_layout(S);
@@ -409,8 +407,8 @@ fn FIXUP(S): i64 {
     if (_TARGET_PE == 1) { sym_base = 0x140000000 + _pe_text_rva; }
     # 6.7.14: CYRIUS_DCE=1 compaction moves the code after this, so _fx_dce dumps again.
     _emit_sym_dump(S, sym_base, 0);
-    _fx_patch(S, entry, dbase, _gv_isz, pfx, kmode);
-    # Store data_size (6.7.21: before the dead-code pass, whose CYRIUS_DCE=1 relayout rewrites it — _fx_data)
+    _fx_patch(S, entry, dbase, pfx, kmode);
+    # Store data_size (6.7.21: before the dead-code pass, whose CYRIUS_DCE=1 relayout rewrites it — _fx_relay)
     S64(S + 0x18FCD0, totvar);
     _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base);
     return 0;
@@ -458,7 +456,7 @@ fn _fx_var_layout(S, dbase, pfx): i64 {
 # The patch walk: every fixup the codegen recorded gets its target. Types: 2 a call (rel32), 3 a
 # fn's address, 1 a string's, 4 a PE IAT slot, anything else a global's (an index past the globals
 # is skipped — a failed compile's entry).
-fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
+fn _fx_patch(S, entry, dbase, pfx, kmode): i64 {
     var vcnt = GVCNT(S);
     var fcnt = GFCNT(S);
     var fi = 0;
@@ -470,15 +468,18 @@ fn _fx_patch(S, entry, dbase, soff, pfx, kmode): i64 {
         var idx = raw & 0x00FFFFFFFFFFFFFF;
         # A site wp_compact's stage 0 voided (a negative CP: it lay inside a run an IR=3 pass removed — a dead
         # `movabs rcx, G` of a global load) has nothing to patch: patched, its imm64 landed at code offset -1,
-        # over the entry jump (6.8.0's a33 element rows under CYRIUS_IR=3 exited 139). _fx_patch_data and the
-        # PE relocation walk skip it too. CHANGELOG [6.8.0]
+        # over the entry jump (6.8.0's a33 element rows under CYRIUS_IR=3 exited 139). The PE relocation walk skips it
+        # too. CHANGELOG [6.8.0]
+        # A site in a body the sweep filled, when nothing was moved (_dce_compact_why): it stays a nop, and its global
+        # may have no place. After a move those sites are voided and the index is empty. CHANGELOG [6.8.6]
+        if (_dce_in_swept(coff) == 1) { coff = 0 - 1; }
         if (coff >= 0) {
             if (ftype == 2) {
-                _fx_patch_call(coff, L64(_fnt_offsets + idx * 8));
+                _fx_patch_call(coff, _dce_fn_at(idx));
             } elif (ftype == 3) {
                 _fx_patch_fn(coff, idx, entry, kmode);
             } elif (ftype == 1) {
-                _fx_patch_addr(coff, _fx_str_va(dbase, soff, idx), entry, kmode);
+                _fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode);
             } elif (ftype == 4) {
                 # PE IAT reference — patch disp32 for `FF 15 <disp32>`
                 # (call [rip+disp32]) to reach the IAT slot for import
@@ -515,34 +516,34 @@ fn _fx_var_va(dbase, pfx, idx): i64 {
 # bitmap of the bodies it fills) AND THE STRING BYTES NO SURVIVING CODE READS (runtime.cyr _dce_str_compact). The
 # layout and the patch walk ran before the dead-code pass, as they always have: the call graph is read from the
 # patched code, and a data address's bytes can read as a call in a span the byte scan keeps (6.7.14), so laying the
-# data out first keeps the live set the flag's and the unset build's alike. Then the globals are laid out again
-# without the dropped ones, after the compacted strings — PE's .rdata with them (_pe_layout: .text and .idata, and so
-# every call, `&f` and IAT patch, do not move) — and every string and global address outside the filled bodies is
-# patched again: the data follows its code, the code does not follow the data (dbase and the W^X freeze stand). The
-# caps run here with the flag (FIXUP deferred them): a dropped global cannot refuse the image. Unset, the drop table
-# only feeds the advisory's hint. Before the note: a refused image prints none. CHANGELOG [6.7.21]
-fn _fx_data(S, sw, fnc, dce_enabled, acp, kmode): i64 {
+# data out first keeps the live set the flag's and the unset build's alike. Here the globals are chosen and the string
+# pool is cut; `_fx_relay` lays out what is left. Unset, the drop table only feeds the advisory's hint.
+# CHANGELOG [6.7.21] [6.8.6]
+fn _fx_data(S, sw, fnc, dce_enabled): i64 {
     var t = 0;
     if (_had_error == 0) { t = _dce_data_drops(S, sw, fnc); }
     _dce_data_stash(S, t, dce_enabled);
     if (dce_enabled == 0) { return 0; }
     _gv_drop = t;
-    # 6.7.21: and the string bytes no surviving code reads (runtime.cyr _dce_str_compact) — a PE's `#pe_import` DLL
-    # names, which _pe_layout reads through pointers into the pool, are copied out first.
-    var sc = 0;
-    if (_had_error == 0) { if (_pe_udll_own() == 1) { sc = _dce_str_compact(S); } }
-    var mv = 0;
-    if (t != 0 || sc != 0) { mv = 1; }
+    if (_had_error == 0) { if (_pe_udll_own() == 1) { _dce_str_compact(S); } }
+    return 0;
+}
+# ⛔ 6.8.6 — CYRIUS_DCE=1: THE IMAGE IS LAID OUT ONCE MORE, WITHOUT ITS DEAD CODE AND DATA, AND EVERY ADDRESS IS WRITTEN
+# AGAIN. wp_compact (ir.cyr) moved the code and repaired what goes from code to code by itself (the recorded rel32s, the
+# switch tables, the tables of positions). What a fixup names is written here by the fns that wrote it the first time:
+# a call, a fn's address, a string, a global. So each layout is computed by its own code from the shorter GCP(S); through
+# 6.8.5 wp_compact did it with arithmetic of its own on the addresses.
+# ⚠ The order: the drops (_fx_data), the move, the layout, the patches. The caps run here with the flag: what was dropped
+# cannot refuse the image. Before the note: a refused image prints none.
+fn _fx_relay(S, kmode): i64 {
     var entry = _entry_base(S);
-    var dbase = entry + acp;
+    var dbase = _wx_dbase_frozen;
+    if (_wx_active(S) == 0) { dbase = entry + GCP(S); }
     var pfx = _output_base + 131072;
-    if (_TARGET_PE == 1) {
-        if (mv == 1) { _pe_layout(S); }
-        _pe_layout_caps(S);
-    }
-    if (mv == 1) { S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx)); }
-    _check_mem_cap(S, acp + _gv_zend, 0);
-    if (mv == 1) { _fx_patch_data(S, entry, dbase, pfx, kmode); }
+    if (_TARGET_PE == 1) { _pe_layout(S); _pe_layout_caps(S); }
+    S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx));
+    _check_mem_cap(S, dbase - entry + _gv_zend, 0);
+    if (_had_error == 0) { _fx_patch(S, entry, dbase, pfx, kmode); }
     return 0;
 }
 # A PE's `#pe_import` DLL names (`_pe_udll`, pe/emit.cyr _pe_user_import) point into the string pool, which the
@@ -562,29 +563,6 @@ fn _pe_udll_own(): i64 {
         k = k + 1;
     }
     return 1;
-}
-# The string and global arms of _fx_patch again, over the sites outside the bodies the sweep fills (_dce_in_swept)
-# and with an offset (a voided site has none).
-fn _fx_patch_data(S, entry, dbase, pfx, kmode): i64 {
-    var vcnt = GVCNT(S);
-    var fcnt = GFCNT(S);
-    var fi = 0;
-    while (fi < fcnt) {
-        var coff = L64(_fixup_base + fi * 16);
-        var raw = L64(_fixup_base + fi * 16 + 8);
-        var ftype = raw >> 56;
-        var idx = raw & 0x00FFFFFFFFFFFFFF;
-        if (coff >= 0) {
-            if (_dce_in_swept(coff) == 0) {
-                if (ftype == 1) { _fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode); }
-                elif (ftype > 4 || ftype == 0) {
-                    if (idx < vcnt) { _fx_patch_addr(coff, _fx_var_va(dbase, pfx, idx), entry, kmode); }
-                }
-            }
-        }
-        fi = fi + 1;
-    }
-    return 0;
 }
 # Function call — patch the rel32 at coff to reach target.
 # v5.6.29-1: undef-fn sentinel (-1 pre-warn, -2 post-warn). Default
@@ -628,6 +606,7 @@ fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
 # lets the program through. Without the flag only a dead body can name one, and its bytes are what they were. A PE asks
 # too (pe/emit.cyr _pe_layout): such an address takes no base relocation. CHANGELOG [6.8.4]
 fn _fx_fn_is_zero(idx): i64 {
+    if (_dce_is_gone(idx) == 1) { return 1; }
     if (_allow_undef == 0) { return 0; }
     if (L64(_fnt_offsets + idx * 8) < 0) { return 1; }
     return 0;
@@ -774,49 +753,23 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var dce_bytes = _fx_dce_sweep(S, &live, fnc, dce_enabled, rmb);
     # 6.7.21: the globals only the filled bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
     # (runtime.cyr _dce_data_drops / _dce_data_stash, shared with the aarch64 FIXUP). CHANGELOG [6.7.21]
-    _fx_data(S, rmb, fnc, dce_enabled, acp, kmode);
+    _fx_data(S, rmb, fnc, dce_enabled);
     # 6.6.18: computed ONCE, before the note — the note and the compaction gate below both read
     # it, so what the note says and what the pass does cannot differ (runtime.cyr).
     var wp_why = _dce_compact_why(S);
+    var moved = 0;
+    if (dce_enabled == 1) {
+        if (wp_why == 0 && _had_error == 0) { moved = _fx_dce_compact(S, fnc, rmb); }
+        _fx_relay(S, kmode);
+    }
     _dce_dead_note(S, wp_why, dce_bytes, dce_enabled, dce_verbose, &live, fnc);
-    # ⚠ ELIMINATION RUNS AFTER THE UNDEFINED-CALL VERDICT, DELIBERATELY. "Is this undefined
-    # call reachable?" is a property of the program the user WROTE, and answering it must not
-    # depend on whether dead code was physically removed. Placed before the check, compaction
-    # shifts a call site and its host function by different amounts when a deleted body lies
-    # between them, so the site slides into a neighbouring LIVE function and a call that was
-    # correctly ignored becomes a hard error — measured on tests/tcyr/memory/alloc_serdes.tcyr,
-    # which compiles with warnings at HEAD and failed with "5 reachable undefined functions".
-    #
-    # v6.5.72 — ELIMINATE the dead code the pass above only padded, then AUDIT THE RESULT.
-    # PIE writes function/string addresses as rip-relative disp32 rather than absolute values —
-    # a second repair shape this pass does not carry. Decline rather than half-repair.
-    #
-    # ⛔ v6.6.1 — A PE DECLINES, AND SHIPPED BROKEN FOR FOURTEEN RELEASES BECAUSE IT DIDN'T. It
-    # reaches its import table through a rip-relative disp32 that this pass cannot repair, and it
-    # computes its file geometry BEFORE the pass runs: `_pe_layout(S)` is called at the top of FIXUP
-    # off the pre-elimination `GCP(S)`, then `SCP` shrinks the code out from under it. The
-    # measured PE result: the `.idata` payload is written at the post-compaction cursor
-    # (`o = o + cp` in EMITPE_EXEC) while the section header still names the pre-compaction
-    # offset, so the loader maps the Import Address Table from what is now zero padding, every
-    # import resolves to 0, and the first `call *IAT(%rip)` faults 0xC0000005 at startup. The
-    # displacement is wrong independently: it was patched against the old geometry and then the
-    # instruction moved, so it pointed at RVA 0x39DD for an IAT the header puts at 0x23000.
-    # ⚠ Declining is not dropping the feature: the NOP-fill above still runs and still reports,
-    # so a PE gets exactly the v6.5.71 behaviour (correct binary, size unchanged, dead
-    # bodies zeroed and highly compressible).
-    #
-    # 6.8.6 — AN x86_64 MACH-O COMPACTS. It declined with the PE from 6.6.1 on, but for another defect: it crashed on
-    # Intel Macs because the data, which follows the code in this format, stayed where it was when the code moved. The
-    # pass moves the two together now (`_wp_data_follows`, 6.7.11). There is no stub table to repair: the image is
-    # static, a run-time system call reaches its shared stub by a recorded `call` (`_msx_stub_site`), and globals,
-    # strings and fn addresses are whole addresses. EMITMACHO_EXEC lays the header out after this pass, from the code
-    # that is left. With --pie its addresses are distances, so it declines as ELF does. CHANGELOG [6.8.6]
-    # 6.6.18: the decline predicate is `_dce_compact_why` (runtime.cyr) — the same value the
-    # unreachable-fns note above printed its reason from. _dce_drift_check names any refusal
-    # inside wp_compact that the predicate does not know about.
+    # ⚠ The elimination above runs after the undefined-call verdict (_dce_undef_check), deliberately: whether an
+    # undefined call is reachable is a property of the program the user wrote. Before it, a call site and its host move by
+    # different amounts when a body between them goes, and the site slides into a live fn (tests/tcyr/memory/
+    # alloc_serdes.tcyr failed with "5 reachable undefined functions").
     # 6.7.20: not after a failed compile — it writes no image, and the elimination's own note
     # ("N bytes of dead code eliminated") read as one more line of the failed build (_dce_dead_note).
-    if (dce_enabled == 1 && wp_why == 0 && _had_error == 0) { _fx_dce_compact(S, &live, fnc, kmode, pre_ok, rmb, sym_base); }
+    if (dce_enabled == 1 && wp_why == 0 && _had_error == 0) { _fx_dce_after(S, &live, fnc, pre_ok, rmb, sym_base, moved); }
     return 0;
 }
 
@@ -1018,27 +971,27 @@ fn _fx_dead_safe(dfoff, dfend): i64 {
 
 # CYRIUS_DCE=1's elimination (v6.5.72): the swept bodies are removed (wp_compact, ir.cyr), the
 # pad past the moved code is zeroed, and the surviving bodies are audited.
-fn _fx_dce_compact(S, live, fnc, kmode, pre_ok, rmb, sym_base): i64 {
+fn _fx_dce_compact(S, fnc, rmb): i64 {
+    # A dead fn inside a swept body goes with it.
+    var fi = 0;
+    while (fi < fnc) {
+        if (_dce_in_swept(L64(_fnt_offsets + fi * 8)) == 1) { _bm_set(rmb, fi); }
+        fi = fi + 1;
+    }
     _wp_post_patch = 1;
-    # A kernel image, CYRIUS_WX=0 and an x86_64 Mach-O place the data right after the code, so it moves down
-    # with the code: wp_compact re-points the data addresses patched above. CHANGELOG [6.7.11] [6.8.6]
-    if (kmode == 1 || _wx_active(S) == 0) { _wp_data_follows = 1; }
-    var wpdf = _wp_data_follows;
-    _wp_code_end = _dce_code_end;
     var moved = wp_compact(S);
     if (_dw_tn >= 0) { _dw_tn = _wpsw_n; }   # the removed bodies' tables left the registry. CHANGELOG [6.8.1]
     _wp_post_patch = 0;
-    _wp_data_follows = 0;
+    if (moved <= 0) { return 0; }
+    var cp2 = _dce_code_end - moved;
+    _wp_pad_to(S, cp2, (cp2 + 7) & (0 - 8));
+    _dce_gone = rmb;
+    _dce_sw_n = 0;   # the index of the swept bodies is in the old offsets
+    return moved;
+}
+fn _fx_dce_after(S, live, fnc, pre_ok, rmb, sym_base, moved): i64 {
     _dce_drift_check(S, moved);
     if (moved <= 0) { return 0; }
-    # Zeroed, not just realigned: the move leaves the pre-compaction bytes in the 8-byte
-    # pad past the moved code (`_wp_pad_to`, as the data-follows layouts do). CHANGELOG [6.7.14]
-    # 6.7.20: under W^X the new end is the CODE's end moved down, rounded up to 8 — not the
-    # padded end moved down: that kept up to 7 bytes of the old pad and, when the moved code
-    # ended on a multiple of 8, a whole extra 8-byte block of .text. CHANGELOG [6.7.20]
-    var cp2 = GCP(S);
-    if (wpdf == 0) { cp2 = _dce_code_end - moved; }
-    _wp_pad_to(S, cp2, (cp2 + 7) & (0 - 8));
     # ⭐ SELF-AUDIT. Compaction that repairs one table wrongly produces a binary that
     # looks fine and faults later, which is how three attempts at this were spent. The
     # length decoder added at v6.5.68 can say whether every surviving function still

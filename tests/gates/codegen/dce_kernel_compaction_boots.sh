@@ -7,7 +7,7 @@
 # BEFORE compaction shrinks the code. Through 6.6.19 the data moved and the addresses did not:
 # agnos printed ~18 serial lines of NUL bytes and died before its banner. 6.6.20 declined
 # compaction on kernel images instead, so a kernel could not shrink. Since 6.7.11 the compaction
-# moves the patched data addresses with the data (ir.cyr _wp_data_follows / _wp_data_fix).
+# moves the patched data addresses with the data (since 6.8.6 x86/fixup.cyr _fx_relay, which lays it out again).
 # dce_data_vaddr_frozen.sh rows 7-9 DECODE the image; this gate RUNS one.
 #
 # THE PROBE. QEMU's -kernel loads only multiboot1 (an ELF32 `kernel;`), which enters in 32-bit
@@ -25,8 +25,8 @@
 #   B1 the compacted build boots the same.
 # Exit 77 (a SKIP, never a pass) when qemu-system-x86_64 is absent; a FAIL instead under
 # CYRIUS_REQUIRE_BOOT=1, as scripts/qemu-boot-gate.sh does.
-# Mutations (6.7.11): the data shift dropped from _wp_data_fix -> B1 RED (serial is 10 NUL bytes
-# and a LF); the slot-open compiler (the 6.6.20 decline) -> C RED.
+# Mutations (6.7.11): the data addresses left as they were (since 6.8.6: _fx_relay without its _fx_patch) -> B1 RED (serial
+# is 10 NUL bytes and a LF); the slot-open compiler (the 6.6.20 decline) -> C RED.
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: dce_kernel_compaction_boots: cannot cd to $R"; exit 1; }

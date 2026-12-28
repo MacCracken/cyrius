@@ -9,7 +9,7 @@
 # 0x001018), and an initializer list only a dead fn read kept its file bytes too (8,616 B against 4,520 B). Now,
 # after the sweep, a global that no var-address fixup outside the filled bodies names is dropped (runtime.cyr
 # _dce_data_drops; util.cyr _gv_drop): the layout gives it no place, the static-init writers skip it, and every
-# string and global address outside the filled bodies is patched again (x86/fixup.cyr _fx_data, the aarch64
+# string and global address outside the filled bodies is patched again (x86/fixup.cyr _fx_relay, the aarch64
 # FIXUP's _a64_data). The code does not move for it.
 #
 # ROWS (every build CYRIUS_DCE=1 unless named; sizes are the file's and the writable segment's memory)
@@ -43,7 +43,7 @@
 # and CYCC_AARCH64=):
 #   M1 _EMIT_GVAR_STATIC_INITS / _gai_bake writing a dropped global's bytes at its stale offset -> G3 RED (mix's
 #      live table reads the dropped table's values) on x86 ELF, --pie, WX=0, PE and aarch64.
-#   M2 the re-patch skipped (_fx_patch_data / _a64_data's loop) -> G3 RED (every live global moved under its code).
+#   M2 the re-patch skipped (_fx_relay / _a64_data's loop) -> G3 RED (every live global moved under its code).
 #   M3 _dce_data_drops answering 0 (nothing drops, the pre-6.7.21 build) -> G1 G2 G4 G5 G7 RED.
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)

@@ -10,9 +10,9 @@
 # any other, by the bytes deleted below each end, so it landed on whatever now sits where the
 # callee was: measured on the slot-open compiler, a forward `call` onto an unrelated live fn, a
 # backward tail `jmp` onto the kept body's own entry. Harmless only while the kept body stays
-# dead. The repair (ir.cyr _wp_dead_xfer) covers both registries the pass repairs: the fixup
-# table (ftype 2: a forward call, a forward tail call) and the disp32 sources (a backward call,
-# a backward tail call). In passing: the same stage read FIXUP's ud2 sentinel back as a rel32 and
+# dead. The disp32 sources (a backward call, a backward tail call) are the pass's own to repair (ir.cyr _wp_dead_xfer).
+# The fixup table (ftype 2: a forward call, a forward tail call) is patched again after it (x86/fixup.cyr _fx_relay, 6.8.6),
+# where a fn that went has no start (_dce_fn_at). In passing: the same stage read FIXUP's ud2 sentinel back as a rel32 and
 # "adjusted" it into `0f 5f 0f` (maxps) — the undefined call then faulted SIGSEGV, not SIGILL.
 #
 # ROWS
@@ -23,7 +23,7 @@
 #   U  --allow-undef + CYRIUS_DCE=1, a dead fn below the undefined call so the call site moves:
 #      the sentinel's bytes are intact and the call dies SIGILL (132), as without CYRIUS_DCE.
 # Mutations (6.7.11, each in a scratch copy of src/): `_wp_dead_xfer` returning 0 -> K RED on
-# all four shapes (the bytes are a call/jmp again); the ftype-2 `poff2 >= 0` skip dropped -> U
+# all four shapes (since 6.8.6 on the two backward ones; the forward two are gone_called of dce_every_layout_compacts.sh); the ftype-2 `poff2 >= 0` skip dropped -> U
 # RED (rc 139, maxps where the sentinel was).
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
