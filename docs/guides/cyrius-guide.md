@@ -1517,10 +1517,12 @@ So `var a: u8[363]; var lock = 0;` puts `lock` at `&a + 368`, not `&a + 363`, an
 size: the global after a `u8[363]`, a narrow scalar, an `i32[3]` or a 12-byte struct was
 misaligned, and the first atomic on it (`ldaxr`/`stlxr`) died with SIGBUS on a Raspberry Pi 4
 and on Apple Silicon (x86 tolerated it). Adjacent narrow globals stay **packed**
-(`var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1`), on purpose: an atomic needs only natural
-alignment, and a store wider than its global still lands on the neighbour, where a test can
-see it, instead of vanishing into padding. Do not reach a global by adding an offset to the
-address of the one declared before it; the gap between them is the compiler's.
+(`var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1` when the program names both), on purpose: an
+atomic needs only natural alignment, and a store wider than its global still lands on the neighbour,
+where a test can see it, instead of vanishing into padding. Do not reach a global by adding an offset
+to the address of the one declared before it: the gap between them is the compiler's, and a global
+that no code names has no place at all in a program that `cyrius build`, `run` or `test` compiles
+(6.8.6, below).
 
 **A zero global costs memory, not file bytes** (6.7.20). The globals are laid out in two runs, each
 in declaration order: first the ones the image holds a value for (`var n = 5;`, `var x: f64 = 2.5;`,
@@ -1539,12 +1541,25 @@ over a `SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not 
 `.cyx` was written — every global in it — and refused only by cxvm. A `.cyx` built by the 6.7.20
 `cycc_cx` needs a 6.7.20 cxvm (an older one refuses it: `error: unsupported .cyx format version`);
 the 6.7.20 cxvm still runs an older `.cyx`.
-Adjacency, packing and the gap above hold within each run, on every target: `var a: u8 = 0; var b: u8
-= 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (until
-6.7.20 it did on cx, whose `.cyx` held every global in declaration order). The order globals are
-*initialised* in is unchanged. Under `CYRIUS_DCE=1` a global no surviving code names takes no place at
-all (6.7.21; *Kernel Mode*'s dead-code paragraphs), so the globals around it close up: `b`, read only
-as `load8(&a + 1)`, is gone, and that load reads whatever comes next.
+Adjacency, packing and the gap above hold within each run, on every target, for the globals that the
+program names: `var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 =
+0;` does not put `b` next to `a` (until 6.7.20 it did on cx, whose `.cyx` held every global in
+declaration order). The order globals are *initialised* in is unchanged.
+
+⚠ **A global that no surviving code names takes no place at all**, and the globals around it close up.
+That is so in every program the `cyrius` CLI compiles since 6.8.6, unless `dce = false` or `--no-dce`
+keeps the dead code (*Kernel Mode*'s dead-code paragraphs; 6.7.21 - 6.8.5: with `CYRIUS_DCE=1` alone).
+So a walk from one global into the next reads something else, with no message:
+
+```
+fn sum(p, n): i64 { var s = 0; for (var i = 0; i < n; i += 1) { s += load64(p + i * 8); } return s; }
+var t0 = 10;
+var t1 = 20;
+var t2 = 30;
+var r = sum(&t0, 3);        # not 60: nothing names t1 and t2, so neither is there
+```
+
+Declare what is walked as one array (`var t: i64[3] = {10, 20, 30};`, `sum(&t, 3)`), or name each global.
 
 ## Pointers
 
@@ -4274,8 +4289,8 @@ cannot make the checker's call, so a checked subscript in one is refused by name
 
 **Cost.** Each checked access is a call into the checker — six small fns the compiler appends to the
 program when the mode is on (the `__cyrius_bounds_*` names are the compiler's); an in-range constant
-index costs nothing. Fns the program never reaches are counted by the `N unreachable fns` note and
-dropped by `CYRIUS_DCE=1`. Measure a hot loop under the mode before shipping it on.
+index costs nothing. Those that the program never reaches are taken out with its other dead code.
+Measure a hot loop under the mode before shipping it on.
 
 ## The execution-coverage mode (6.7.10)
 
@@ -6953,7 +6968,7 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   (issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
   bundle B's same-signature fn). Two definitions **in one file** are still only a
   duplicate, strict or not — that is a redefinition of one symbol, not a collision between
-  two files. Every call reaches the last definition (6.6.20), and under `CYRIUS_DCE=1` an earlier one keeps
+  two files. Every call reaches the last definition (6.6.20), and an earlier one keeps
   nothing alive: a fn only a losing body calls is unreachable and removed (6.7.14). A call is
   typed by the last definition's return too, wherever it sits: with `fn gp(): *H` then
   `fn gp(): i64`, `gp() + 1` adds 1 and `gp().n = 5;` is refused as for one `fn gp(): i64`
@@ -9517,6 +9532,20 @@ it refuses. To try a board, begin with that program: it prints each line when th
 far it came.
 
 ### Dead code
+
+**The CLI takes dead code out by default (6.8.6).** A program that `cyrius build`, `run`, `test`, `bench`, `fuzz`
+or `check` compiles carries only the functions, the globals and the literals that it uses (the row of `[build] dce` names
+the verbs that keep the rest). One note says what went:
+
+```text
+note: 70533 bytes of dead code eliminated (444 unreachable fns; CYRIUS_DCE_VERBOSE=1 to list)
+```
+
+A program with no dead function gets no note. `dce = false` in `[build]`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keeps
+the dead code, and the note then counts it (`N unreachable fns (B bytes — set CYRIUS_DCE=1 to eliminate, ..)`). The
+compiler itself, `cycc`, takes it out only with `CYRIUS_DCE=1`, which is what the CLI hands it. Through 6.8.5 the CLI did not,
+unless it was asked to. What a program computes is the same both ways, but for one that reads memory it did not name:
+a walk from one global into the next (*Where globals land*), or a jump written as raw bytes over a function (below).
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
@@ -12998,8 +13027,8 @@ so alone they leave the `.cyx` as `cycc` leaves its image; `--version` still ans
 are the running compiler's environment, never the `CYRIUS_TARGET_*` that chose how it was built.
 `cyrius build --target=cx` hands it the shell's environment, so a knob exported there now stops the
 build with the line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused,
-above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, `--dce` (no-op
-on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
+above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, and `dce` (on by default since
+6.8.6; it does nothing on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
 It compiles the program `cyrius build` compiles for this host (6.8.2): includes beside the source file, `-D` and
 `[build] defines`, `[build] modules`, `[embed]`, `CYRIUS_PKG_VERSION` and the `[deps]` includes. Through 6.8.1
 `cycc_cx` got the bare file, so a `-D` was dropped and the rest was undefined. A project whose `[deps] stdlib` names a

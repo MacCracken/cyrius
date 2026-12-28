@@ -281,7 +281,8 @@ All 9 items complete:
   keeps busy locals in registers and shortens common instruction sequences as
   it writes them. `CYRIUS_IR=3` adds the passes over the intermediate
   representation: repeated loads, constant folding, dead code and dead stores.
-  `--dce` (`CYRIUS_DCE=1`) removes the functions that nothing calls
+  `CYRIUS_DCE=1` removes the functions, globals and literals that nothing uses:
+  the CLI's default since 6.8.6 (`dce = false`, `--no-dce` keep them)
 - Documentation + tutorials (`docs/guides/cyrius-guide.md` ongoing)
 
 ### Phase 11 — Full Sovereignty
