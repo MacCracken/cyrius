@@ -418,7 +418,7 @@ elif grep -q 'n\.fcyr.*note:' "$D/a12.out"; then
 elif ! grep -qE '^  n\.fcyr  +PASS$' "$D/a12.out"; then
   echo "FAIL axis12: PASS is no longer on the padded header line"
   sed 's/^/    /' "$D/a12.out"; fail=1
-elif ! grep -q '^note: 1 unreachable fns' "$D/a12.out"; then
+elif ! grep -q '^note: .*1 unreachable fns' "$D/a12.out"; then
   echo "FAIL axis12: the compiler's note was not relayed at all — the capture swallowed it"
   sed 's/^/    /' "$D/a12.out"; fail=1
 fi

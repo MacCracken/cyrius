@@ -147,16 +147,19 @@ fn _dce_target_word(S): i64 {
 }
 # The reason rides INSIDE the existing `note: N unreachable fns (...)` line, never on a line of
 # its own: consumers filter that note with `grep -v "unreachable fns"`, and a separate line
-# would slip through every such filter.
+# would slip through every such filter. With no byte to take out (each dead body is one that has to stay) nothing is
+# filled either, and the line says that. CHANGELOG [6.8.6]
 fn _dce_nop_tail(S, why, nbytes): i64 {
+    if (nbytes == 0) {
+        PRSTR(" bytes eliminated; CYRIUS_DCE_VERBOSE=1 to list)\n");
+        return 0;
+    }
     PRSTR(" bytes NOPed");
     if (why != 0) {
-        if (nbytes > 0) {
-            PRSTR("; compaction declined on ");
-            PRSTR(_dce_target_word(S));
-            PRSTR(": ");
-            PRSTR(why);
-        }
+        PRSTR("; compaction declined on ");
+        PRSTR(_dce_target_word(S));
+        PRSTR(": ");
+        PRSTR(why);
     }
     PRSTR(")\n");
     return 0;
@@ -177,15 +180,19 @@ fn _dce_hint_tail(S, why): i64 {
     PRSTR("; CYRIUS_DCE_VERBOSE=1 to list)\n");
     return 0;
 }
-# The second note of a build whose dead code was taken out, both FIXUPs'.
-fn _dce_out_note(n): i64 {
+# The note of a build whose dead code was taken out: `n` bytes, of `dead` fns. It is the only one such a build prints
+# (through 6.8.5 it was a second line, behind `N unreachable fns (B bytes NOPed)`), and it holds `unreachable fns`, so a
+# filter written for the other line takes it too. CHANGELOG [6.8.6]
+fn _dce_out_note(n, dead): i64 {
     _ew("note: ", 6);
     PRNUM(n);
-    _ew(" bytes of dead code eliminated\n", 31);
+    PRSTR(" bytes of dead code eliminated (");
+    PRNUM(dead);
+    PRSTR(" unreachable fns; CYRIUS_DCE_VERBOSE=1 to list)\n");
     return 0;
 }
 # Drift catch: called after a `why == 0` compaction. wp_compact zeroes the run count when it
-# compacts, so runs left over with nothing removed mean it refused for a reason the note above
+# compacts, so runs left over with nothing removed mean it refused for a reason the note
 # did not give — a guard added to wp_compact and not to _dce_compact_why. Say so, not nothing.
 fn _dce_drift_check(S, removed): i64 {
     if (removed != 0) { return 0; }
@@ -818,24 +825,27 @@ fn _dce_dead_count(live, fnc): i64 {
     }
     return n;
 }
-# The `note: N unreachable fns (B bytes ...)` line both FIXUPs print after their sweep: `why` is _dce_compact_why's
-# answer, `nbytes` the bytes the sweep covers.
+# The one note on dead code of a build, every FIXUP's, after its sweep: `why` is _dce_compact_why's answer, `nbytes` the
+# bytes the sweep covers, `out` those that were taken out of the image, below 0 when CYRIUS_DCE is not 1.
 # v5.11.45: the per-fn name list (`  dead: name`) only under CYRIUS_DCE_VERBOSE=1 — it is dominated
 # by mode-dispatched false positives (TS_*, _macho_*, ir_*, aarch64-only), not safe to remove.
 # Shared since 6.7.20 (two copies). ⚠ 6.7.20 — NOT AFTER A FAILED COMPILE: the build writes no image, so
 # "set CYRIUS_DCE=1 to eliminate" offered nothing, and the count was the error's: the body of a fn whose
 # header an error cut (`fn m( { return d(); }`) is never compiled, so `d` read "unreachable". Printed
 # under the error, it read as one more diagnostic of the failed build. CHANGELOG [6.7.20]
-fn _dce_dead_note(S, why, nbytes, dce_enabled, dce_verbose, live, fnc): i64 {
+fn _dce_dead_note(S, why, nbytes, out, dce_verbose, live, fnc): i64 {
     if (_had_error == 1) { return 0; }
     var dead = _dce_dead_count(live, fnc);
     if (dead == 0) { return 0; }
-    _ew("note: ", 6);
-    PRNUM(dead);
-    _ew(" unreachable fns (", 18);
-    PRNUM(nbytes);
-    if (dce_enabled == 1) { _dce_nop_tail(S, why, nbytes); }
-    else { _dce_hint_tail(S, why); }
+    if (out > 0) { _dce_out_note(out, dead); }
+    else {
+        _ew("note: ", 6);
+        PRNUM(dead);
+        _ew(" unreachable fns (", 18);
+        PRNUM(nbytes);
+        if (out == 0) { _dce_nop_tail(S, why, nbytes); }
+        else { _dce_hint_tail(S, why); }
+    }
     if (dce_verbose == 1) {
         var fi = 0;
         while (fi < fnc) {

@@ -95,7 +95,7 @@ cli() {
 # x86_64 Mach-O's __text holds the data too, so what the flag drops of the data comes on top: at most [slack] bytes
 shrinks() {
     _p=$("code_$2" "$T/$1.plain"); _c=$("code_$2" "$T/$1.dce")
-    _g=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$T/$1.dce.err"); _g=${_g:-0}
+    _g=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/$1.dce.err"); _g=${_g:-0}
     _off=$((${_p:-0} - ${_c:-0} - _g))
     if [ "$_g" -ge 20000 ] && [ "${_c:-0}" -gt 100000 ] && [ "$_off" -ge -8 ] && [ "$_off" -le "${3:-8}" ]; then
         ok "D1 $1: the CLI's code is $_p -> $_c B with CYRIUS_DCE=1 (the file $(size "$T/$1.plain") -> $(size "$T/$1.dce"))"

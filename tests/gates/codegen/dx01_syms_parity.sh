@@ -145,7 +145,7 @@ for A in a64 rv64; do
     for M in CYRIUS_WX=1 CYRIUS_WX=0 CYRIUS_PIE=1; do
         env $M CYRIUS_SYMS="$TMP/wp.syms" "$TMP/cc_$A" < "$TMP/sy.cyr" > "$TMP/wp.bin" 2> /dev/null
         env $M CYRIUS_DCE=1 CYRIUS_SYMS="$TMP/wd.syms" "$TMP/cc_$A" < "$TMP/sy.cyr" > "$TMP/wd.bin" 2> "$TMP/wd.err"
-        ELIM=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$TMP/wd.err")
+        ELIM=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$TMP/wd.err")
         [ "${ELIM:-0}" -gt 0 ] || { echo "FAIL: $A ($M): sy.cyr does not compact under CYRIUS_DCE=1 — the row proves nothing"; exit 1; }
         grep -q ' dead_a$' "$TMP/wp.syms" || { echo "FAIL: $A ($M): the plain map lost dead_a"; exit 1; }
         [ "$(wc -l < "$TMP/wd.syms")" -eq 2 ] || { echo "FAIL: $A ($M): the map of the compacted image is not live_fn and main: $(tr '\n' ' ' < "$TMP/wd.syms")"; exit 1; }

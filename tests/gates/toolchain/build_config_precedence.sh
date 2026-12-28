@@ -112,6 +112,7 @@ mk ''; bld --; want "dce default" "$DCE" "$DEF"
 if [ "$DEF" = 1 ]; then said=yes; word=true; else said=no; word=false; fi
 got=no; grep -q 'dead code eliminated' "$W/out" && got=yes
 want "dce default: the compiler eliminated" "$got" "$said"
+want "dce default: lines on dead code from a plain build" "$(grep -c 'unreachable fns\|dead code' "$W/out")" 1
 pcfg > "$W/pc"; grep -qF "  build.dce = $word  (default)" "$W/pc" || fail "dce default: --print-config does not report it: $(grep 'build.dce' "$W/pc")"
 mk 'dce = true\n'; bld --; want "dce manifest true" "$DCE" 1
 grep -q 'dead code eliminated' "$W/out" || fail "dce manifest true: the compiler did not eliminate (no 'dead code eliminated' note)"

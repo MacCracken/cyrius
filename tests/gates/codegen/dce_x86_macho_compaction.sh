@@ -159,7 +159,7 @@ u() { od -An -v -tu8 -j"$2" -N8 "$1" | tr -d ' '; }     # u <file> <offset>
 # The fixed header of EMITMACHO_EXEC: __TEXT's vmsize at 136 and filesize at 152, __text's address at 208 and size at 216,
 # the thread state's rip at 400.
 section() { u "$1" 216; }
-named() { sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$1.err"; }
+named() { sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$1.err"; }
 # image <row> <out> <source> [env ...]: a Mach-O, and what the compiler said in <out>.err
 image() {
     _row=$1; _out=$2; _src=$3; shift 3

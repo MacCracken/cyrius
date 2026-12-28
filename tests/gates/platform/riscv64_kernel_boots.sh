@@ -481,7 +481,7 @@ done
 boot hello.bin; is "E2 the image alone boots" "$HELLO 0 end [0]" "$OUT"
 # Built here: a compiler that leaves a store of the entry without an address writes no such image, and E1 names that.
 image hello.cyr dce.elf CYRIUS_DCE=1
-GONE=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' cc.err)
+GONE=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' cc.err)
 code() { u "$1" $(($(u "$1" 40 8 u) + 96)) 8 u; }     # the size of .text, its first section
 went=$(($(code hello.elf) - $(code dce.elf) - ${GONE:-0})); [ "${GONE:-0}" -gt 0 ] && [ "$went" -ge -4 ] && [ "$went" -le 4 ] && went=yes
 boot dce.elf; is "E3 with CYRIUS_DCE=1, its code shorter by the $GONE bytes the note names" "$HELLO 0 end [0] yes" "$OUT $went"

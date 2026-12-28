@@ -762,19 +762,19 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # 6.6.18: computed ONCE, before the note — the note and the compaction gate below both read
     # it, so what the note says and what the pass does cannot differ (runtime.cyr).
     var wp_why = _dce_compact_why(S);
-    var moved = 0;
+    var moved = 0 - 1;
     if (dce_enabled == 1) {
+        moved = 0;
         if (wp_why == 0 && _had_error == 0) { moved = _fx_dce_compact(S, fnc, rmb); }
         _fx_relay(S, kmode);
     }
-    _dce_dead_note(S, wp_why, dce_bytes, dce_enabled, dce_verbose, &live, fnc);
     # ⚠ The elimination above runs after the undefined-call verdict (_dce_undef_check), deliberately: whether an
     # undefined call is reachable is a property of the program the user wrote. Before it, a call site and its host move by
     # different amounts when a body between them goes, and the site slides into a live fn (tests/tcyr/memory/
     # alloc_serdes.tcyr failed with "5 reachable undefined functions").
-    # 6.7.20: not after a failed compile — it writes no image, and the elimination's own note
-    # ("N bytes of dead code eliminated") read as one more line of the failed build (_dce_dead_note).
     if (dce_enabled == 1 && wp_why == 0 && _had_error == 0) { _fx_dce_after(S, &live, fnc, pre_ok, rmb, sym_base, moved); }
+    # The note comes last: from the bytes that went, and not at all when the audit above refused the image.
+    _dce_dead_note(S, wp_why, dce_bytes, moved, dce_verbose, &live, fnc);
     return 0;
 }
 
@@ -994,7 +994,7 @@ fn _fx_dce_compact(S, fnc, rmb): i64 {
     _dce_sw_n = 0;   # the index of the swept bodies is in the old offsets
     return moved;
 }
-# After the image is laid out and patched again: the surviving bodies are audited, the second note, the symbol map again.
+# After the image is laid out and patched again: the surviving bodies are audited, and the symbol map is written again.
 fn _fx_dce_after(S, live, fnc, pre_ok, rmb, sym_base, moved): i64 {
     _dce_drift_check(S, moved);
     if (moved <= 0) { return 0; }
@@ -1010,7 +1010,6 @@ fn _fx_dce_after(S, live, fnc, pre_ok, rmb, sym_base, moved): i64 {
         syscall(SYS_WRITE, 2, " live function body/bodies; refusing to emit\n", 45);
         _had_error = 1;
     }
-    _dce_out_note(moved);
     # 6.7.14: the dump FIXUP wrote holds pre-compaction addresses — rewrite it from the moved
     # offsets, without the removed fns (a kept dead body stays, where it now is).
     _emit_sym_dump(S, sym_base, rmb);

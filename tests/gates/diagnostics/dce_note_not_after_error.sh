@@ -6,24 +6,26 @@
 # advice for an image the failed build never writes, and a count that was the error's: `fn m( { return d(); }`
 # cuts m's header, its body is never compiled, and `d` read "unreachable". Under CYRIUS_DCE=1 the x86 ELF build went
 # on to eliminate the dead code and say "note: N bytes of dead code eliminated" too. Both are skipped on a failed
-# compile now (runtime.cyr _dce_dead_note, shared by the x86 and aarch64 FIXUPs; x86/fixup.cyr _fx_dce).
+# compile now (runtime.cyr _dce_dead_note, every FIXUP's). Since 6.8.6 the two are one line: a build by the CLI eliminates
+# by default, and it printed both.
 #
 # ROWS, each on x86 ELF, PE (CYRIUS_TARGET_WIN=1), x86 Mach-O (CYRIUS_MACHO=1), aarch64 ELF, arm64 Mach-O
 # (CYRIUS_MACHO_ARM=1) and riscv64 ELF (6.8.1), with CYRIUS_DCE unset and =1:
 #   E  the error fixture exits 1, writes nothing, prints its error and no line of a dead-code note.
-#   T  the twin without the error (anti-vacuous): it builds, and its one dead fn is noted.
+#   T  the twin without the error (anti-vacuous): it builds, its one dead fn is noted, and by one line, with the flag too.
 #   U  (6.7.21) a reachable call to an undefined fn — the refusal FIXUP makes itself ("refusing to emit binary"):
 #      exit 1, nothing written, no line of a dead-code note. The verdict ran after the note, so the note (with its
 #      "set CYRIUS_DCE=1 to eliminate") printed above the refusal; it runs before the sweep now (both FIXUPs).
-#   A  (6.7.21) the U fixture with --allow-undef (anti-vacuous): it builds, and its one dead fn is noted.
-#   B  (6.8.1) the bytes the note counts are the same with the flag and without, and on x86 ELF they are the bytes
-#      eliminated: a dead #naked fn whose only `ret` is the one before it (a dead body's own, gone once that body was
+#   A  (6.7.21) the U fixture with --allow-undef (anti-vacuous): it builds, and its one dead fn is noted, by one line.
+#   B  (6.8.1) the bytes the note counts without the flag are the bytes that go with it: a dead #naked fn whose only `ret` is the one before it (a dead body's own, gone once that body was
 #      filled: 22 bytes promised, 18 eliminated), and a dead generic instance inside the dead fn it was emitted in
 #      (counted twice without the flag: 628 promised, 390 eliminated). CHANGELOG [6.8.1]
 # MUTATION (6.7.20, built and run): the `_had_error` test in _dce_dead_note taken out -> E RED on every row;
-# the one in _fx_dce taken out -> the x86 ELF CYRIUS_DCE=1 E row RED ("bytes of dead code eliminated").
+# the one in _fx_dce taken out -> the x86 ELF CYRIUS_DCE=1 E row RED ("bytes of dead code eliminated"; one test since 6.8.6).
 # MUTATION (6.7.21): the gate run from a copy of the parent commit's src/ (the verdict after the note) -> U RED on
 # all ten rows.
+# mutant: note_after_an_error src/backend/common/runtime.cyr _dce_dead_note "if (_had_error == 1) { return 0; }" => "" -> "x86-ELF DCE=1 E:"
+# mutant: note_twice src/backend/common/runtime.cyr _dce_dead_note "if (out > 0) { _dce_out_note(out, dead); }\n    else {" => "if (out > 0) { _dce_out_note(out, dead); }\n    if (1 == 1) {" -> "x86-ELF DCE=1 T:"
 # mutant: x86_filled_as_judged src/backend/x86/fixup.cyr _fx_dce_sweep "_bm_set(rmb, fi);" => "_bm_set(rmb, fi); if (dce_enabled == 1) { _fx_dce_fill(S, fnc, rmb); }" -> "x86-ELF B naked:"
 # mutant: words_filled_as_judged src/backend/common/dce_words.cyr _dce_word_sweep "_bm_set(sw, fi);" => "_bm_set(sw, fi); if (fill == 1) { _dce_word_fill(S, fnc, sw, nop); }" -> "riscv64-ELF B naked:"
 # mutant: nested_counted_twice src/backend/common/runtime.cyr _dce_swept_build "_dce_cover_merge(b, n)" => "n" -> "x86-ELF B nested:"
@@ -61,6 +63,9 @@ comp() {
   echo "$r" > "$T/rc"
 }
 
+# the one dead fn of the fixture is noted, by the one note there is
+noted() { grep -q '^note: \(.* bytes of dead code eliminated (\)*1 unreachable fns' "$T/e" && [ "$(grep -c '^note: ' "$T/e")" = 1 ]; }
+
 for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO=1 x86" "aarch64-ELF - aarch64" \
            "arm64-Mach-O CYRIUS_MACHO_ARM=1 aarch64" "riscv64-ELF - riscv64"; do
   set -- $cfg
@@ -75,7 +80,7 @@ for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO
     comp "$2" "$3" "$dce" ok
     rc=$(cat "$T/rc")
     if [ "$rc" != 0 ] || [ ! -s "$T/o" ]; then _bad "$1 DCE=$dce T: the twin did not build (rc $rc): $(head -c 200 "$T/e")"
-    elif ! grep -q '^note: 1 unreachable fns (' "$T/e"; then _bad "$1 DCE=$dce T: the twin's dead fn is not noted: $(head -c 200 "$T/e")"
+    elif ! noted; then _bad "$1 DCE=$dce T: the twin's dead fn is not noted by one line: $(head -c 300 "$T/e")"
     else pass=$((pass + 1)); fi
     comp "$2" "$3" "$dce" und
     rc=$(cat "$T/rc")
@@ -87,19 +92,15 @@ for cfg in "x86-ELF - x86" "PE CYRIUS_TARGET_WIN=1 x86" "x86-Mach-O CYRIUS_MACHO
     comp "$2" "$3" "$dce" und --allow-undef
     rc=$(cat "$T/rc")
     if [ "$rc" != 0 ] || [ ! -s "$T/o" ]; then _bad "$1 DCE=$dce A: --allow-undef did not build (rc $rc): $(head -c 200 "$T/e")"
-    elif ! grep -q '^note: 1 unreachable fns (' "$T/e"; then _bad "$1 DCE=$dce A: the dead fn is not noted under --allow-undef: $(head -c 200 "$T/e")"
+    elif ! noted; then _bad "$1 DCE=$dce A: the dead fn is not noted by one line under --allow-undef: $(head -c 300 "$T/e")"
     else pass=$((pass + 1)); fi
   done
   for fx in "naked 2" "nested 5"; do
-    n=${fx#* }; fx=${fx% *}; b0=""; b1=""
-    for dce in 0 1; do
-      comp "$2" "$3" "$dce" "$fx"
-      eval "b$dce=\$(sed -n 's/^note: $n unreachable fns (\([0-9]*\) bytes.*/\1/p' \"\$T/e\")"
-    done
-    want=$b1
-    [ "$1" != x86-ELF ] || want=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$T/e")
-    if [ -z "$b1" ] || [ "$b1" = 0 ]; then _bad "$1 B $fx: the fixture's $n dead fns are not noted: $(head -c 200 "$T/e")"
-    elif [ "$b0" != "$b1" ] || [ "$want" != "$b1" ]; then _bad "$1 B $fx: the note counts $b0 bytes without the flag and $b1 with it (${want:-none} filled or eliminated)"
+    n=${fx#* }; fx=${fx% *}
+    comp "$2" "$3" 0 "$fx"; b0=$(sed -n "s/^note: $n unreachable fns (\([0-9]*\) bytes — set.*/\1/p" "$T/e")
+    comp "$2" "$3" 1 "$fx"; b1=$(sed -n "s/^note: \([0-9]*\) bytes of dead code eliminated ($n unreachable fns;.*/\1/p" "$T/e")
+    if [ "${b1:-0}" = 0 ]; then _bad "$1 B $fx: the fixture's $n dead fns do not go, or are not noted: $(head -c 200 "$T/e")"
+    elif [ "$b0" != "$b1" ]; then _bad "$1 B $fx: the note counts ${b0:-no} bytes without the flag, and $b1 go with it"
     else pass=$((pass + 1)); fi
   done
 done
