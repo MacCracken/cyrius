@@ -9,6 +9,7 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     # behavior, useful when checking a file that depends on stdlib
     # modules pulled in by the manifest.
     var actual = source;
+    var was_skip = _skip_deps;
     if (_js_target == 1) {
         # TypeScript: no include, no module redirect, no manifest prepend
     } elif (with_deps == 1 && no_redirect == 1) {
@@ -52,6 +53,7 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
         }
     } else {
         # Default: parse standalone — skip the manifest auto-prepend.
+        if (was_skip == 0) { _check_alone = 1; }
         _skip_deps = 1;
     }
     # v5.7.8: PID-suffixed tmp path under /tmp. The pre-v5.7.8 path
@@ -72,7 +74,8 @@ fn cmd_check(source, with_deps, no_redirect): i64 {
     if (_js_target == 1) { r = _emit_js(actual, ck_out); }
     else { r = compile(actual, ck_out); }
     _cbt_scratch_drop(ck_out);
-    _skip_deps = 0;
+    _skip_deps = was_skip;   # the next file of one command line is checked as this one was
+    _check_alone = 0;
     if (r == 0) {
         _ow("ok: ");
         println(source);

@@ -8346,7 +8346,8 @@ never declared gets the remedy under the error — `hint: '<name>' is defined by
 [ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18. The remedy follows where
 the failing compile's stdlib came from (6.7.20): a test / bench / fuzz unit's hint says `add it to
 [test] stdlib in cyrius.cyml (or to [deps] stdlib if the program calls it too)`, and a compile that
-prepends no stdlib (`[build] test_standalone`, `--no-deps`) says `include it in the file`; a leaf
+prepends no stdlib (`[build] test_standalone`, `--no-deps`) says `include it in the file`; a `cyrius check` without
+`--with-deps`, which prepends none either, names that option (6.8.6); a leaf
 the compile already prepends (its `[test]` leaves included) gets no hint.
 
 ```toml

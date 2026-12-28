@@ -23,6 +23,8 @@
 #      under [build] test_standalone; a leaf the compile prepends gets none (6.7.20)
 #   11 a fn the compiler makes of what a leaf declares has its hint: a method `ZzM_m1` of `impl ZzM`, an
 #      accessor `ZzM_x` of a `#derive(accessors)` (6.7.22)
+#   12 a plain `cyrius check` names --with-deps, and the option helps; on a leaf [deps] does not hold, an include (6.8.6)
+# mutant: check_untold cbt/commands/check.cyr cmd_check "if (was_skip == 0) { _check_alone = 1; }" => "" -> "axis 12"
 # mutant: declared_only cbt/commands/distlib/verify.cyr _cc_hint_owner "_distlib_snap_has(i - 1, nm, nlen)" => "_src_ids_has(vec_get(_dl_snap_sets, i - 1), nm, nlen)" -> "axis 11"
 # 6.7.21 (test-suite pass B): the compiler under test failing to build what this gate stages (the CLI,
 # cycc_aarch64) is a FAIL — it exited 77, so a broken compiler read as "could not run". CHANGELOG [6.7.21]
@@ -161,5 +163,20 @@ rc=0; O10=$(verb "$T10" test tcyr) || rc=$?
 echo "$O10" | grep -q "undefined function 'sys_self_exe_w'" || fail "axis 10 premise: no undefined sys_self_exe_w: $(echo "$O10" | tail -3)"
 echo "$O10" | grep -q "^hint:" && fail "axis 10: a leaf [test] stdlib already prepends got advice: $(echo "$O10" | grep '^hint:')"
 
-echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success; the source repo's own lib/ is the one it names; a test / bench unit names [test] stdlib, a standalone test an include)"
+# axis 12 (6.8.6): `cyrius check` compiles a file with no stdlib in front of it, unless it has --with-deps. On a new
+# project it said "[build] test_standalone, --no-deps or a bare-metal target", and none of them was there.
+C12=$(mkproj c12 '"string", "chrono"' 'fn main(): i64 { return clock_now_ns() & 0; }')
+chk() { ( cd "$C12" && CYRIUS_HOME="$HOMEDIR" CYRIUS_RESOLVED=1 "$CLI" check "$@" 2>&1 ); }
+rc=0; O12=$(chk src/main.cyr) || rc=$?
+[ "$rc" -ne 0 ] || fail "axis 12 premise: the file checked clean without chrono"
+echo "$O12" | grep -q "^hint: 'clock_now_ns' is defined by stdlib leaf 'chrono' — check it with --with-deps, which prepends \[deps\] stdlib, or include it in the file$" \
+    || fail "axis 12: a plain check does not name --with-deps: $(echo "$O12" | grep '^hint:' | head -2)"
+rc=0; O12=$(chk --with-deps src/main.cyr) || rc=$?
+[ "$rc" -eq 0 ] || fail "axis 12: the option it names does not help (rc $rc): $(echo "$O12" | tail -3)"
+printf 'fn main(): i64 { return bench_new("n") & 0; }\nvar r = main();\nsyscall(60, r);\n' > "$C12/src/main.cyr"
+O12=$(chk src/main.cyr) || true
+echo "$O12" | grep -q "^hint: 'bench_new' is defined by stdlib leaf 'bench' — include it in the file (a check without --with-deps prepends no stdlib)$" \
+    || fail "axis 12: a plain check on a leaf [deps] does not hold: $(echo "$O12" | grep '^hint:' | head -2)"
+
+echo "PASS: build_undefined_leaf_hint (a failed build names the stdlib leaf for each undefined name, dispatcher not peer, no advice for unknown names, silent on success; the source repo's own lib/ is the one it names; a test / bench unit names [test] stdlib, a standalone test an include, a plain check --with-deps)"
 exit 0
