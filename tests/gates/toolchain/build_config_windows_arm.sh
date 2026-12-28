@@ -55,11 +55,12 @@
 #           `src/main.cyr`. In a build for Windows the key does nothing and --no-fae beats CYRIUS_FAE=1.
 #   axis 14 (6.8.6) `--win` beats a format that the shell names (CYRIUS_TARGET_WIN=0, _AGNOS, _EFI, CYRIUS_MACHO,
 #           CYRIUS_MACHO_ARM, CYRIUS_FAE): with _AGNOS it wrote an agnos ELF, with _WIN=0 a Linux one, rc 0. Without
-#           --win the shell's format stands.
+#           --win the shell's format stands. `capacity --win` measures the same program under each of them.
 # mutant: win_shell_format cbt/build.cyr compile "    _cc_win_format(winj);" => "" -> "axis 14"
 # mutant: win_fae_silent cbt/build.cyr compile "    _fae_inject(winj, _win_target, source);" => "" -> "axis 13"
 # mutant: win_fae_backslash cbt/fae.cyr _fae_entry "p = _fae_slashes(_cat2(src, \"\"));" => "" -> "axis 13"
-# mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "set CYRIUS_STATS=1& set CYRIUS_DCE=0& " => "set CYRIUS_STATS=1& " -> "axis 12"
+# mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "    _cc_flag_inject(inj);" => "" -> "axis 12"
+# mutant: win_capacity_format cbt/build.cyr _win_capacity_spawn "    _cc_win_format(inj);" => "" -> "axis 14: capacity"
 # mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
 # mutant: win_empty_lost cbt/build.cyr _cc_win_env_save "getenv(_cc_win_env_name(vec_get(inj, i)))" => "_win_getenv_alloc(_cc_win_env_name(vec_get(inj, i)))" -> "axis 11: run --bounds, CYRIUS_BOUNDS set and empty"
 # mutant: win_build_in_place cbt/build.cyr compile "var w_out = _cbt_out_tmp_name(output);" => "var w_out = output;" -> "axis 10"
@@ -395,7 +396,16 @@ for v in CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_EFI=1 CYRIUS_MA
     made "axis 14: --win, $v in the shell" pe $v --win src/main.cyr f.out
     cmp -s "$W/p/f.out" "$W/f.pe" || fail "axis 14: --win, $v in the shell: not the program that a plain build gives"
 done
-[ "$FAIL" = "$x" ] && echo "  ok axis 14: --win beats each format that the shell names: a PE for Windows"
+cap() {   # cap <NAME=value>: the figures of `capacity --win` with it in the shell
+    ( cd "$W/p" && env -u CYRIUS_FAE -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_AGNOS -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$1" CYRIUS_HOME="$W/real" CYRIUS_RESOLVED=1 timeout 300 wine "$W/real/bin/cyrius.exe" capacity --win src/main.cyr ) 2>&1 | tr -d '\r' || true
+}
+capw=$(cap A=1)
+case $capw in *code_size*) ;; *) fail "axis 14: capacity --win gives no figures: $(printf '%s' "$capw" | head -3 | tr '\n' ' ')" ;; esac
+for v in CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1 CYRIUS_FAE=1; do
+    got=$(cap $v)
+    [ "$got" = "$capw" ] || fail "axis 14: capacity --win, $v in the shell: $(printf '%s' "$got" | grep -m1 code_size), want $(printf '%s' "$capw" | grep -m1 code_size)"
+done
+[ "$FAIL" = "$x" ] && echo "  ok axis 14: --win beats each format that the shell names: a PE for Windows, and its figures from capacity"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; the program run next sees the shell's environment; under wine)"

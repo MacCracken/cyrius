@@ -3340,8 +3340,7 @@ fn _win_capacity_spawn(cc, source, errfile): i64 {
     # so it wrote 32 bytes past its buffer on every `cyrius capacity`.
     var ce = _win_sys_exe("cmd.exe");
     if (ce == 0) { _err_ctx("capacity spawn", cc); return 0 - 1; }
-    # CYRIUS_DCE=0: as `_cfg_dce_verb` has it for capacity. This line is the arm's own. CHANGELOG [6.8.6]
-    var pre = " /s /c \"set CYRIUS_STATS=1& set CYRIUS_DCE=0& \"";
+    var pre = " /s /c \"set CYRIUS_STATS=1& \"";
     var wbuf = _w_cmdbuf(strlen(ce) + strlen(pre) + strlen(cc) + strlen(source) + strlen(errfile));
     if (wbuf == 0) { _err_ctx("capacity spawn", cc); return 0 - 1; }
     var o = 0;
@@ -3354,12 +3353,23 @@ fn _win_capacity_spawn(cc, source, errfile): i64 {
     o = _w_append_cstr(wbuf, o, errfile);
     o = _w_append_cstr(wbuf, o, "\"\"");
     _w_terminate(wbuf, o);
-    var pi[24];
-    if (_win_create_process(wbuf, 0, 0, &pi) == 0) {
-        _err_ctx("failed to spawn the compiler for capacity stats", cc);
-        return 0 - 1;
+    # What compile() hands cycc.exe, as the POSIX arm of capacity does (`_cc_child_inject`): the flags, of which this verb
+    # has CYRIUS_DCE=0 (`_cfg_dce_verb`), and the format of `--win`. With CYRIUS_TARGET_AGNOS=1 in the shell `capacity
+    # --win` measured an agnos program. CHANGELOG [6.8.6]
+    var inj = vec_new();
+    _cc_flag_inject(inj);
+    _cc_win_format(inj);
+    var was = _cc_win_env_save(inj);
+    var bad = _cc_win_env_apply(inj);
+    var rc = 0 - 1;
+    if (bad != 0) { _err_ctx("could not set the compiler's environment entry", bad); }
+    else {
+        var pi[24];
+        if (_win_create_process(wbuf, 0, 0, &pi) == 0) { _err_ctx("failed to spawn the compiler for capacity stats", cc); }
+        else { rc = _win_wait_close(&pi); }
     }
-    return _win_wait_close(&pi);
+    _cc_win_env_back(inj, was);
+    return rc;
 }
 #endif
 
