@@ -397,8 +397,9 @@ fn _cli_help_extra(verb): i64 {
         println("  --pie              emit a position-independent executable (CYRIUS_PIE=1; Linux ELF, and");
         println("                     arm64 macOS, whose Mach-O is always PIE — the Windows and x86_64");
         println("                     macOS CLIs refuse it)");
-        println("  --no-dce           keep the functions nothing calls (dce = false; CYRIUS_DCE=0): by default a");
-        println("                     build takes them out. --dce puts it back over either");
+        println("  --no-dce           keep the functions, globals and literals nothing uses (dce = false;");
+        println("                     CYRIUS_DCE=0): by default a build leaves them out. --dce leaves them out");
+        println("                     over either");
         println("  --bounds           the bounds-checked mode (CYRIUS_BOUNDS=1; [build] bounds; a #bounds");
         println("                     line in the entry file's leading block is the lowest rung)");
         println("  --strict           cycc --strict ([build] strict): one public fn defined in two files is");
