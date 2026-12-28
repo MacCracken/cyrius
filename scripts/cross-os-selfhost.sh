@@ -925,7 +925,7 @@ case "$HOST" in
     # it would build at rc 0. 6.7.12: this probe ran `deps` with a fake `sha256sum` first on PATH,
     # but the CLI hashes cyrius.lock in process since 6.7.12 (no hasher child) — the stale probe
     # failed every run; the pin drift check reaches the macOS compilers in the same release (D5).
-    # The CLI is built with CYRIUS_DCE=1 here and on pi and rv, as it ships there. CHANGELOG [6.8.4]
+    # The CLI is built with CYRIUS_DCE=1 here and on ach, pi and rv, as it ships there. CHANGELOG [6.8.4] [6.8.6]
     ssh $SSHO ecb "cd ~/$RD && "'cat cbt/cyrius.cyr | CYRIUS_DCE=1 CYRIUS_MACHO_ARM=1 ./r1r > cyrius_native && chmod +x cyrius_native && codesign -s - -f cyrius_native \
       && D=$PWD && mkdir -p _envb _envh _envp && cp cyrius_native _envb/cyrius && cp r1r _envb/cycc && cp r1r _envb/cycc_aarch64 \
       && printf "[package]\nname = \"envp\"\nversion = \"0.1.0\"\ncyrius = \"0.0.1\"\n" > _envp/cyrius.cyml && printf "var x = 42;\n" > _envp/m.cyr \
@@ -1074,8 +1074,8 @@ case "$HOST" in
     # execs (cycc, git, test binaries) ran with no PATH/HOME/TMPDIR/CYRIUS_*; only execvp's
     # default /usr/bin:/bin hid it. As on ecb (6.7.12): the cycc child must see an inherited
     # CYRIUS_STRICT_PIN=1 and refuse a project pinned 0.0.1 (the old fake-`sha256sum` probe had no
-    # hasher child left to run it).
-    ssh $SSHO ach "cd ~/$RD && "'cat cbt/cyrius.cyr | ./r1 > cyrius_native && chmod +x cyrius_native \
+    # hasher child left to run it). The CLI is built with CYRIUS_DCE=1, as it ships here. CHANGELOG [6.8.6]
+    ssh $SSHO ach "cd ~/$RD && "'cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./r1 > cyrius_native && chmod +x cyrius_native \
       && D=$PWD && mkdir -p _envb _envh _envp && cp cyrius_native _envb/cyrius && cp r1 _envb/cycc \
       && printf "[package]\nname = \"envp\"\nversion = \"0.1.0\"\ncyrius = \"0.0.1\"\n" > _envp/cyrius.cyml && printf "var x = 42;\n" > _envp/m.cyr \
       && (cd _envp && _erc=0; env -i PATH=/usr/bin:/bin HOME="$HOME" CYRIUS_HOME="$D/_envh" CYRIUS_RESOLVED=1 CYRIUS_STRICT_PIN=1 "$D/_envb/cyrius" build m.cyr o > "$D/_env.log" 2>&1 || _erc=$?; [ $_erc -ne 0 ]) \

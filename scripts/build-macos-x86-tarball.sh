@@ -52,8 +52,8 @@ sh scripts/release-scripts.sh "$WORK/$STAGE/bin"
 # dedicated x86 macho driver — carries the .44 DCE-stub fix + .43 carry-negate
 # keystone). build/cycc + CYRIUS_MACHO=1 emits the x86 Mach-O directly.
 cat src/main_x86_macho.cyr | CYRIUS_MACHO=1 ./build/cycc > "$WORK/$STAGE/bin/cycc"
-# The wrapper, cross-emitted to x86_64 Mach-O.
-cat cbt/cyrius.cyr | CYRIUS_MACHO=1 ./build/cycc > "$WORK/$STAGE/bin/cyrius"
+# The wrapper, cross-emitted to x86_64 Mach-O without the stdlib fns it never reaches, as the arm64 one is. CHANGELOG [6.8.6]
+cat cbt/cyrius.cyr | CYRIUS_DCE=1 CYRIUS_MACHO=1 ./build/cycc > "$WORK/$STAGE/bin/cyrius"
 # Every other cyrius.cyml [release] bins entry, read from the manifest and arch-checked by
 # scripts/release-bins.sh (see the arm64 builder): bin/cyriusly is the compiled version manager, its
 # shell twin scripts/cyriusly. CHANGELOG [6.7.16]

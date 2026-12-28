@@ -1,28 +1,28 @@
 #!/bin/sh
-# cli_ships_dce.sh — 6.7.20; aarch64 and riscv64 Linux and arm64 macOS since 6.8.4. A CLI ships without the stdlib fns it
-# never reaches wherever CYRIUS_DCE=1 takes them out: every builder that ships it for such a target sets the flag, for
-# it and for no other bin, and every verb does in those bytes what it does in the plain ones.
+# cli_ships_dce.sh — 6.7.20; aarch64 and riscv64 Linux and arm64 macOS since 6.8.4, Intel macOS since 6.8.6. A CLI ships
+# without the stdlib fns it never reaches wherever CYRIUS_DCE=1 takes them out: every builder that ships it for such a
+# target sets the flag, for it and for no other bin, and every verb does in those bytes what it does in the plain ones.
 #
 # WHY. The CLI carries about 380 stdlib fns that it never reaches. The flag takes them out of x86_64, aarch64 and riscv64
-# ELF and of arm64 Mach-O; in an x86_64 Mach-O and a PE it writes `nop`s over them, so those two CLIs are built without it.
+# ELF and of both Mach-Os; in a PE it writes `nop`s over them, so that CLI is built without it.
 # The builders: scripts/install.sh (`_tool_cc`, used by `_rebuild_stale` for --refresh-only and by `_build_tool` for a
 # source install), release.yml's x86_64 and aarch64 jobs, the scripts/build-*-tarball.sh, both cyriusly setups, `cyrius
 # pulsar` (row P3 of tests/gates/toolchain/cbt_self_builds_scrub_env.sh), and the check driver, so the rows that run the
 # CLI run the bytes that ship. The archives themselves run in aarch64_tarball_ships_release_bins.sh and
-# riscv64_tarball_installs.sh, and on pi, rv and ecb in scripts/cross-os-selfhost.sh.
+# riscv64_tarball_installs.sh, and on pi, rv, ecb and ach in scripts/cross-os-selfhost.sh.
 #
 # ROWS
 #   D1  for each format that the drivers write (tests/gates/drivers.inc; a new one is red until this gate knows it): the CLI's
-#       code is shorter with the flag, by the bytes the note names and by 20,000 at least. For an x86_64 Mach-O and a PE the
-#       note says that the code stays, and the file is no more than a page shorter: the day that changes, this row says that
-#       their two builders want the flag
+#       code is shorter with the flag, by the bytes the note names and by 20,000 at least. For a PE the note says that the
+#       code stays, and the file is no more than a page shorter: the day that changes, this row says that its builder wants
+#       the flag
 #   D2  x86_64, and aarch64 and riscv64 under qemu: every verb main() dispatches (derived as cli_args_never_dropped.sh axis 0
 #       derives it, floor 30): `cyrius <verb> --help` prints the same with the same rc from both CLIs; and deps, build, run
 #       and test in a throwaway project and CYRIUS_HOME do the same (outputs with timings masked, the files they write)
 #   D3  install.sh: `_tool_cc` (the fn itself, over a stub ./build/cycc that logs) sets the flag for the CLI on every Linux,
 #       and not for cyrfmt, nor for the CLI on Intel macOS and Windows; both of its callers pipe through it
 #   D4  each line of release.yml and scripts/build-*-tarball.sh that builds the CLI, run over the stub: the flag is there for
-#       the four targets of D1 that shrink, and not for the two that do not
+#       the five targets of D1 that shrink, and not for the one that does not
 #   D5  the setups' tool loops, extracted and run over the stub with CYRIUS_DCE=1 INHERITED and a `uname` that answers for
 #       each machine: the CLI is built with the flag on every Linux, off elsewhere, and cyrfmt never
 #   D6  the check driver: `--tool-path cyrius` / `--tool-path cyrfmt` in a tree whose build/cycc is a logging wrapper over
@@ -38,12 +38,13 @@
 # mutant: a64_archive_plain .github/workflows/release.yml - "cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./build/cycc_aarch64 >" => "cat cbt/cyrius.cyr | ./build/cycc_aarch64 >" -> "D4 aarch64 Linux"
 # mutant: rv_archive_plain scripts/build-linux-riscv64-tarball.sh - "CYRIUS_DCE=1 \"$WORK/cc_x\"" => "\"$WORK/cc_x\"" -> "D4 riscv64 Linux"
 # mutant: mac_archive_plain scripts/build-macos-arm64-tarball.sh - "CYRIUS_DCE=1 CYRIUS_MACHO_ARM=1" => "CYRIUS_MACHO_ARM=1" -> "D4 arm64 macOS"
-# mutant: intel_mac_fills scripts/build-macos-x86-tarball.sh - "cat cbt/cyrius.cyr | CYRIUS_MACHO=1" => "cat cbt/cyrius.cyr | CYRIUS_DCE=1 CYRIUS_MACHO=1" -> "D4 Intel macOS"
+# mutant: intel_mac_plain scripts/build-macos-x86-tarball.sh - "cat cbt/cyrius.cyr | CYRIUS_DCE=1 CYRIUS_MACHO=1" => "cat cbt/cyrius.cyr | CYRIUS_MACHO=1" -> "D4 Intel macOS"
 # mutant: setup_plain programs/cyriusly.cyr - "| CYRIUS_DCE=$_d ./build/cycc" => "| ./build/cycc" -> "D5 the compiled setup on Linux x86_64"
 # mutant: setup_one_machine programs/cyriusly.cyr - "[ \\\"$(uname -s)\\\" = Linux ]" => "[ \\\"$(uname -s)-$(uname -m)\\\" = Linux-x86_64 ]" -> "D5 the compiled setup on Linux riscv64"
 # mutant: twin_plain scripts/cyriusly - "| CYRIUS_DCE=\"$_dce\" ./build/cycc" => "| ./build/cycc" -> "D5 the shell twin on Linux x86_64"
 # mutant: twin_one_machine scripts/cyriusly - "[ \"$(uname -s)\" = Linux ]; then _dce=1" => "[ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ]; then _dce=1" -> "D5 the shell twin on Linux aarch64"
 # mutant: driver_plain programs/checks/main.cyr _tool_build "store64(envp, \"CYRIUS_DCE=1\");" => "store64(envp, 0);" -> "D6 "
+# mutant: intel_mac_stays src/backend/common/runtime.cyr _dce_compact_why "    var fmt = _emit_fmt(S);" => "    var fmt = _emit_fmt(S);\n    if (fmt == 1) { return \"it waits\"; }" -> "D1 Intel-macOS"
 # mutant: words_stay src/backend/common/runtime.cyr _dce_compact_why "    if (_BACKEND_X86_CODE == 0) {\n" => "    if (_BACKEND_X86_CODE == 0) {\n        return \"it waits\";\n" -> "D1 riscv64"
 # mutant: addresses_left src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_addrs(S);\n" => "" -> "D2 aarch64"
 # (`pulsar` without `_cfg_dce_inject = 1` is red in cbt_self_builds_scrub_env.sh's P3)
@@ -90,12 +91,13 @@ cli() {
         chmod +x "$_o"
     done
 }
-# shrinks <tag> <elf|macho>: the code got shorter by the bytes that the note names; each end is padded to 8
+# shrinks <tag> <elf|macho> [bytes]: the code got shorter by the bytes that the note names; each end is padded to 8. An
+# x86_64 Mach-O's __text holds the data too, so the data that the flag drops comes on top there: [bytes] of it at most
 shrinks() {
     _p=$("code_$2" "$T/$1.plain"); _c=$("code_$2" "$T/$1.dce")
     _g=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$T/$1.dce.err"); _g=${_g:-0}
     _off=$((${_p:-0} - ${_c:-0} - _g))
-    if [ "$_g" -ge 20000 ] && [ "${_c:-0}" -gt 100000 ] && [ "$_off" -ge -8 ] && [ "$_off" -le 8 ]; then
+    if [ "$_g" -ge 20000 ] && [ "${_c:-0}" -gt 100000 ] && [ "$_off" -ge -8 ] && [ "$_off" -le "${3:-8}" ]; then
         ok "D1 $1: the CLI's code is $_p -> $_c B with CYRIUS_DCE=1 (the file $(size "$T/$1.plain") -> $(size "$T/$1.dce"))"
     else bad "D1 $1: the CLI's code is ${_p:-0} B plain and ${_c:-0} B with CYRIUS_DCE=1, and the note says that $_g went (at least 20,000)"; fi
 }
@@ -116,7 +118,7 @@ if [ "$HERE" = all ]; then
         case "$t0" in
             elf-*) cli "${t0#elf-}" "$T/$d0.emit" && { shrinks "${t0#elf-}" elf; LEGS="$LEGS ${t0#elf-}"; } ;;
             macho-aarch64) cli arm64-macOS "$T/$d0.emit" && shrinks arm64-macOS macho ;;
-            macho-x86_64) cli Intel-macOS "$T/$d0.emit" && keeps Intel-macOS scripts/build-macos-x86-tarball.sh ;;
+            macho-x86_64) cli Intel-macOS "$T/$d0.emit" && shrinks Intel-macOS macho 2048 ;;
             pe-x86_64) cli Windows "$T/$d0.emit" && keeps Windows scripts/build-windows-tarball.sh ;;
             *) bad "D1 $t0: this gate does not know the format: say in it whether CYRIUS_DCE=1 shrinks its CLI, and in D4 who builds it" ;;
         esac
@@ -247,7 +249,7 @@ for f in .github/workflows/release.yml scripts/build-*-tarball.sh; do
             *release.yml:*"./build/cycc_aarch64 >"*) what="aarch64 Linux (release.yml)"; want="DCE=1" ;;
             *build-linux-riscv64-tarball.sh:*) what="riscv64 Linux ($f)"; want="DCE=1" ;;
             *build-macos-arm64-tarball.sh:*) what="arm64 macOS ($f)"; want="DCE=1" ;;
-            *build-macos-x86-tarball.sh:*) what="Intel macOS ($f)"; want="DCE=unset" ;;
+            *build-macos-x86-tarball.sh:*) what="Intel macOS ($f)"; want="DCE=1" ;;
             *build-windows-tarball.sh:*) what="Windows ($f)"; want="DCE=unset" ;;
             *) bad "D4 $f: this gate has no row for the builder '$l': say in it whether D1's flag shrinks that CLI"; continue ;;
         esac
