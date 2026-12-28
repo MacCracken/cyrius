@@ -1646,6 +1646,22 @@ fn _cc_win_env_apply(inj): i64 {
 }
 #endif
 
+# `--win` on the Windows CLI names the format to cycc.exe, and one that the shell names is off, as the POSIX arm drops it
+# (`_cc_env_is_target`): an argument beats the environment. With CYRIUS_TARGET_AGNOS=1 in the shell `cyrius.exe build
+# --win` wrote an agnos ELF, with CYRIUS_TARGET_WIN=0 a Linux one, rc 0. CHANGELOG [6.8.6]
+#ifdef CYRIUS_TARGET_WIN
+fn _cc_win_format(inj): i64 {
+    if (_win_target == 0) { return 0; }
+    vec_push(inj, "CYRIUS_TARGET_WIN=1");
+    vec_push(inj, "CYRIUS_TARGET_EFI=0");
+    vec_push(inj, "CYRIUS_TARGET_AGNOS=0");
+    vec_push(inj, "CYRIUS_MACHO=0");
+    vec_push(inj, "CYRIUS_MACHO_ARM=0");
+    vec_push(inj, "CYRIUS_FAE=0");
+    return 0;
+}
+#endif
+
 # What each name of `inj` holds before `_cc_win_env_apply` sets it (0: not set), and the putting back of it once
 # the compiler has exited. The entries are set on THIS process and the program run next inherits its environment, so
 # `cyrius run --bounds` gave the program CYRIUS_BOUNDS=1, and one that runs cycc itself would compile in a mode nobody
@@ -2008,7 +2024,8 @@ fn compile(source, output): i64 {
     # Each entry is put back once the compiler has exited (`_cc_win_env_back`). CHANGELOG [6.8.6]
     var winj = vec_new();
     _cc_flag_inject(winj);
-    _fae_inject(winj, 0, source);   # this CLI refuses --agnos, but not a shell with CYRIUS_TARGET_AGNOS=1
+    _cc_win_format(winj);
+    _fae_inject(winj, _win_target, source);   # this CLI refuses --agnos, but not a shell with CYRIUS_TARGET_AGNOS=1
     var wwas = _cc_win_env_save(winj);
     var wbad = _cc_win_env_apply(winj);
     if (wbad != 0) {

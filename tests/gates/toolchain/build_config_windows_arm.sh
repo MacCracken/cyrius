@@ -53,7 +53,11 @@
 #   axis 13 (6.8.6) a shell with CYRIUS_TARGET_AGNOS=1 makes cycc.exe write an agnos program, though this CLI refuses
 #           --agnos: `[build] fae` makes it a FAE file with the project's name, and `src\main.cyr` is the file
 #           `src/main.cyr`. In a build for Windows the key does nothing and --no-fae beats CYRIUS_FAE=1.
-# mutant: win_fae_silent cbt/build.cyr compile "    _fae_inject(winj, 0, source);" => "" -> "axis 13"
+#   axis 14 (6.8.6) `--win` beats a format that the shell names (CYRIUS_TARGET_WIN=0, _AGNOS, _EFI, CYRIUS_MACHO,
+#           CYRIUS_MACHO_ARM, CYRIUS_FAE): with _AGNOS it wrote an agnos ELF, with _WIN=0 a Linux one, rc 0. Without
+#           --win the shell's format stands.
+# mutant: win_shell_format cbt/build.cyr compile "    _cc_win_format(winj);" => "" -> "axis 14"
+# mutant: win_fae_silent cbt/build.cyr compile "    _fae_inject(winj, _win_target, source);" => "" -> "axis 13"
 # mutant: win_fae_backslash cbt/fae.cyr _fae_entry "p = _fae_slashes(_cat2(src, \"\"));" => "" -> "axis 13"
 # mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "set CYRIUS_STATS=1& set CYRIUS_DCE=0& " => "set CYRIUS_STATS=1& " -> "axis 12"
 # mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
@@ -365,21 +369,33 @@ grep -qx 'dce=0' "$W/stub.log" 2> /dev/null || fail "axis 12: cyrius capacity wi
 x=$FAIL
 "$CC" < tests/fixtures/fae/fae_ref.cyr > "$W/ref" 2> /dev/null && chmod +x "$W/ref" || fail "axis 13: fae_ref.cyr does not build"
 printf '[package]\nname = "p13"\nversion = "1.3"\n\n[build]\nfae = true\n' > "$W/p/cyrius.cyml"
-fae_exe() {   # fae_exe <row> <want> <NAME=value or -> <args of build...>: what the image is, and a FAE file's name, version and files
+made() {   # made <row> <want> <NAME=value or -> <args of build...>: what the image is, and a FAE file's name, version and files
     row=$1; want=$2; set_=$3; shift 3
     [ "$set_" = - ] && set_=A=1
     rm -f "$W/p/f.out"
-    ( cd "$W/p" && env -u CYRIUS_FAE -u CYRIUS_TARGET_AGNOS "$set_" CYRIUS_HOME="$W/real" CYRIUS_RESOLVED=1 timeout 300 wine "$W/real/bin/cyrius.exe" build "$@" ) > "$W/out" 2>&1 || true
+    ( cd "$W/p" && env -u CYRIUS_FAE -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_AGNOS -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$set_" CYRIUS_HOME="$W/real" CYRIUS_RESOLVED=1 timeout 300 wine "$W/real/bin/cyrius.exe" build "$@" ) > "$W/out" 2>&1 || true
     case $(od -An -tx1 -N4 "$W/p/f.out" 2> /dev/null | tr -d ' ') in
         46414500) got="fae $(dd if="$W/p/f.out" bs=1 skip=160 count=48 2> /dev/null | tr '\0' ' ' | awk '{ print $1, $2 }') $("$W/ref" dust "$W/p/f.out" | awk '!s[$5]++ { print $5 }' | tr '\n' ' ' | sed 's/ $//')" ;;
         4d5a*) got=pe ;; 7f454c46) got=elf ;; *) got=none ;;
     esac
-    [ "$got" = "$want" ] || fail "axis 13: $row: got '$got', want '$want': $(head -3 "$W/out" | tr '\r\n' '  ')"
+    [ "$got" = "$want" ] || fail "$row: got '$got', want '$want': $(head -3 "$W/out" | tr '\r\n' '  ')"
 }
-fae_exe "the key, a shell that names agnos" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 'src\main.cyr' f.out
-fae_exe "the key, a build for Windows" pe - src/main.cyr f.out
-fae_exe "--no-fae, CYRIUS_FAE=1 in the shell" pe CYRIUS_FAE=1 --no-fae src/main.cyr f.out
+made "axis 13: the key, a shell that names agnos" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 'src\main.cyr' f.out
+made "axis 13: the key, a build for Windows" pe - src/main.cyr f.out
+made "axis 13: --no-fae, CYRIUS_FAE=1 in the shell" pe CYRIUS_FAE=1 --no-fae src/main.cyr f.out
 [ "$FAIL" = "$x" ] && echo "  ok axis 13: [build] fae and the project's name reach cycc.exe when the shell names agnos; a build for Windows is a PE with the key and with --no-fae over CYRIUS_FAE=1"
+
+# axis 14 (6.8.6): the argument --win beats a format of the shell, as on every other system
+x=$FAIL
+printf '[package]\nname = "p14"\n' > "$W/p/cyrius.cyml"
+made "axis 14: control: CYRIUS_TARGET_AGNOS=1 alone" elf CYRIUS_TARGET_AGNOS=1 src/main.cyr f.out
+made "axis 14: control: no --win" pe - src/main.cyr f.out
+cp "$W/p/f.out" "$W/f.pe" 2> /dev/null || true
+for v in CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1 CYRIUS_MACHO_ARM=1 CYRIUS_FAE=1 -; do
+    made "axis 14: --win, $v in the shell" pe $v --win src/main.cyr f.out
+    cmp -s "$W/p/f.out" "$W/f.pe" || fail "axis 14: --win, $v in the shell: not the program that a plain build gives"
+done
+[ "$FAIL" = "$x" ] && echo "  ok axis 14: --win beats each format that the shell names: a PE for Windows"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; the program run next sees the shell's environment; under wine)"

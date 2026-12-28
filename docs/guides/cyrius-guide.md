@@ -12851,6 +12851,10 @@ bare-metal target (6.8.4). Through 6.7.11 a combination silently kept one:
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
 
+`--win`, `--agnos` and a bare-metal target beat a format that the shell names (`CYRIUS_TARGET_AGNOS=1`,
+`CYRIUS_MACHO=1`, `CYRIUS_TARGET_WIN=0`). On the Windows CLI that is so since 6.8.6: `cyrius.exe build --win` with
+`CYRIUS_TARGET_AGNOS=1` set wrote an agnos ELF, rc 0.
+
 **The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2). `package`
 is the one exception:
 
