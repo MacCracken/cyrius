@@ -306,9 +306,12 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 - [`CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade](2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md)
 
-**Unplaced** (1)
+**Unplaced** (4)
 
 - [`cyrius package` compiles the entry without `[build] defines`, `strict` or `bounds`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
+- [In a kernel linked in the upper half, a call through `&f` is taken for a closure and faults](2026-12-28-a-fn-address-in-an-upper-half-kernel-is-taken-for-a-closure.md)
+- [`o = &o2;` stores the address of `o2` in the first word of the struct `o`, with no message](2026-12-28-an-address-assigned-to-an-inline-struct-is-its-first-word.md)
+- [`idv<i64>(t)` with a struct of 16 bytes passes its first word, with no message](2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md)
 
 ## Recommended security floor
 

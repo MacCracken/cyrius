@@ -53,7 +53,10 @@ review's S3 (niyama's search, decimal text), `--poison` gives no address a secon
 library and the tools that the user placed with them (2026-12-25). Record: CHANGELOG [6.8.5].
 
 **6.8.6** (open since 2026-12-28): dead code taken out for Windows and Intel macOS, then item 5, the default build, and the four issues placed there
-(two of 6.8.5's, two of the user's filing, 2026-12-28).
+(two of 6.8.5's, two of the user's filing, 2026-12-28). And [FAE and DUST](proposals/2026-12-28-agnos-fae-executable-format-and-dust.md), agnos's own program
+format (the user, 2026-12-28: "can we get it added to this release so bringing other projects onto 6.8 and get the binary benifet for
+agnos"): the writer, its hashes and DUST's function table (its items 1 – 3). DUST's line data (item 4) comes with § *Line-level debug
+information* in v6.9.x, one record and two writers; signing a finished file (item 5) follows, unplaced.
 
 **The optimizer and its IR**, after 6.8.6: a release of its own inside v6.8.x, beside S3's speed work and before item 7's stage-1 rung
 (the user, 2026-12-28: "add to later roadmap work where performance and improvements are being done to stdlibs / before cybs work";

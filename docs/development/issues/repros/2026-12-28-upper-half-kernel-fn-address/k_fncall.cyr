@@ -1,0 +1,14 @@
+kernel;
+include "lib/fnptr.cyr"
+fn putc(c): i64 { store32(0xFFFF000009000000, c); return 0; }
+fn power_off(): i64 { asm { 0x00; 0x01; 0x80; 0xD2; 0x00; 0x80; 0xB0; 0xF2; 0x02; 0x00; 0x00; 0xD4; } return 0; }
+fn f(x): i64 { putc(x); return x + 1; }
+putc(64);
+var g = 65;
+putc(g);
+var p = &f;
+putc(fncall1(p, 66));
+var s = "\x45\x46";
+putc(load8(s));
+putc(load8(s + 1));
+power_off();
