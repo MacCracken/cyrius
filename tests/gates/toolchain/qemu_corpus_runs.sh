@@ -29,6 +29,8 @@
 #            known, and an error when it passes; one that may fail is neither; under a newer one it is a failure
 #   H1 - H2  a file has the emulator's limit of time, not the board's 90 s (the runner's copy here takes a hundredth of
 #            what it is given), and the caller's own limit when there is one: the file it ends is named
+#   I1       a file is compiled as `cyrius test` compiles it: its dead code is not in it, and the compiler's switch is not
+#            in its environment (6.8.6)
 #
 # 77, by name, without qemu-riscv64 or where the system refuses the namespace.
 # CHANGELOG [6.8.2]
@@ -48,6 +50,8 @@
 # mutant: older_row_never_holds scripts/qemu-corpus.sh - "if (num(v) >= num(substr(h, RSTART + 8))) next; " => "next; " -> "row G1"
 # mutant: may_fail_must_fail scripts/qemu-corpus.sh - "    [ -n \"$why\" ] || why=$(_listed 'may fail' \"$f\")\n" => "" -> "row G3"
 # mutant: the_boards_limit scripts/qemu-corpus.sh - "CYRIUS_LIBTEST_TIMEOUT=${CYRIUS_LIBTEST_TIMEOUT:-600}" => "CYRIUS_LIBTEST_TIMEOUT=90" -> "row H1"
+# mutant: compiled_plain scripts/qemu-corpus.sh _job "sh _run.sh \"CYRIUS_DCE=1 ./_cc\"" => "sh _run.sh ./_cc" -> "row I1"
+# mutant: switch_left_on scripts/qemu-corpus.sh _job "sh _run.sh \"CYRIUS_DCE=1 ./_cc\"" => "env CYRIUS_DCE=1 sh _run.sh ./_cc" -> "row I1"
 # mutant: callers_limit_unread scripts/qemu-corpus.sh - "CYRIUS_LIBTEST_TIMEOUT=${CYRIUS_LIBTEST_TIMEOUT:-600}" => "CYRIUS_LIBTEST_TIMEOUT=600" -> "row H2"
 set -eu
 
@@ -261,6 +265,23 @@ export CYRIUS_LIBTEST_TIMEOUT=100
 _run h2 riscv64 slow
 unset CYRIUS_LIBTEST_TIMEOUT
 _row H2 "the caller's own limit holds, and the file it ends is named" "$(_t eval '[ "$RC" = 1 ] && _has "FAIL: crossos/slow.tcyr (HANG@1s)"')"
+
+# ── I ──
+_f elim 'fn never(): i64 { return strlen("Zq7-read by a dead fn alone"); }
+var b = alloc(4000000);
+var n = file_read_all("_lt", b, 4000000);
+var seen = 0;
+var i = 0;
+while (i + 3 < n) {
+    if (load8(b + i) == 90 && load8(b + i + 1) == 113 && load8(b + i + 2) == 55 && load8(b + i + 3) == 45) { seen = seen + 1; }
+    i = i + 1;
+}
+assert(n > 1000, "the program was read");
+assert_eq(seen, 0, "the string of a dead fn is not in it");
+assert_eq(getenv("CYRIUS_DCE"), 0, "the switch of the compiler is not here");
+'
+_run i1 riscv64 elim
+_row I1 "a file is compiled without its dead code, and the switch is not in its environment" "$(_t eval '[ "$RC" = 0 ] && _has "1 .tcyr run: 1 passed"')"
 
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: qemu_corpus_runs: $GATE_FAILS row(s) red"; exit 1; fi
 if [ -n "$legs" ]; then echo "SKIP: qemu_corpus_runs: $GATE_ROWS rows passed$legs (exit 77: a SKIP, not a PASS)"; exit 77; fi
