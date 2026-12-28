@@ -18,7 +18,8 @@
 # gave it (CYRIUS_DCE=1 or =0; it got nothing for `dce = false`); `--no-dce` is `build`'s other argument. One row for each
 # verb: what is run, tested or judged is what `build` builds. distlib, publish and package hand over what the shell has;
 # capacity is always compiled without it. A verb that joins main()'s list of those that compile and has no row here is a
-# FAIL.
+# FAIL. `lint` (its syntax pass) and `lsp` compile too and hand over what the shell has; `cyrius help manifest` names
+# each verb that does not read the key.
 #
 # ROWS, per read key: default; manifest beats default; environment beats manifest; argument beats
 # environment. CYRIUS_DCE: empty = unset, 0 / 1 accepted, anything else refused by name. Plus: a
@@ -48,6 +49,7 @@
 # mutant: dce_publish_hands cbt/manifest.cyr _cfg_dce_verb " || streq(v, \"publish\") == 1" => "" -> "dce: cyrius publish"
 # mutant: dce_package_reads cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"package\") == 1) { return 0; }\n" => "" -> "dce: cyrius package"
 # mutant: dce_capacity cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"capacity\") == 1) { return 2; }\n" => "" -> "dce: cyrius capacity"
+# mutant: dce_help_leaves_out cbt/manifest.cyr _mf_vocab_a "distlib, lint, lsp, package, publish, pulsar and self:" => "distlib, package and publish:" -> "dce: cyrius help manifest names"
 # mutant: dce_verb_without_row cbt/cyrius.cyr main "if (streq(cmd, \"build\") == 1 || streq(cmd, \"run\") == 1 ||" => "if (streq(cmd, \"build\") == 1 || streq(cmd, \"retry\") == 1 || streq(cmd, \"run\") == 1 ||" -> "no row here says"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -175,6 +177,15 @@ rm -rf "$W/stub/lib" "$W/stub/bin/cycc_aarch64" "$W/stub/bin/cycc_riscv64" "$W/p
 # package is left as it was (the user, 2026-10-15: 6.7.13's D44): what the shell has, whatever the manifest says
 vd unset 'dce = true\n' - package
 vd 1 'dce = false\n' CYRIUS_DCE=1 package
+# so are lint's syntax pass, whose program is thrown away, and lsp, which builds a tool of the toolchain
+mkdir -p "$W/p/programs"; cp "$W/p/src/main.cyr" "$W/p/programs/cyrius-lsp.cyr"
+for v in "lint src/main.cyr" lsp; do
+    # shellcheck disable=SC2086
+    vd unset 'dce = true\n' - $v
+    # shellcheck disable=SC2086
+    vd 1 'dce = false\n' CYRIUS_DCE=1 $v
+done
+rm -rf "$W/p/programs" "$W/stub/bin/cyrius-lsp"
 # soak compiles the compiler too, with no mode switch at all (`_env_mode_switch`), and then the tests/scyr harnesses
 vd "1 unset" '' CYRIUS_DCE=1 soak 1
 vd "0 unset" 'dce = false\n' - soak 1
@@ -199,8 +210,11 @@ for v in $(sed -n '/# AUTO_DEPS_VERBS BEGIN/,/# AUTO_DEPS_VERBS END/p' cbt/cyriu
     n=$((n + 1))
     case "$ASKED " in *" $v "*) ;; *) fail "dce: cyrius $v compiles, and no row here says what it hands the compiler" ;; esac
 done
+# what `cyrius help manifest` says of the key: these, and the two that build the toolchain itself (`_envp_self_build`)
+said=$("$W/cyrius" help manifest | sed -n 's/^  \[build\]  *dce  *.*every compile but those of \([^:]*\):.*/\1/p' | tr -d ',')
+[ "$said" = "capacity distlib lint lsp package publish pulsar and self" ] || fail "dce: cyrius help manifest names '$said' as the verbs that do not read the key"
 [ "$n" -ge 15 ] || fail "dce: only $n verbs read from the AUTO_DEPS_VERBS list of cbt/cyrius.cyr"
-[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib, publish and package what the shell has, capacity always 0; no verb that compiles is left out"
+[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib, publish, package, lint and lsp what the shell has, capacity always 0; no verb that compiles is left out"
 
 # ── strict: READ (6.7.19's D6) ──────────────────────────────────────────────────────────
 # `[build] strict = true` hands cycc `--strict` (one public fn defined in two files is refused —
