@@ -7880,9 +7880,11 @@ instruction.
   your own — so real embeds should stay well under it. Anything larger (a 40 MB asset) is not an
   embed: read it at run time.
 
-**What it costs.** The whole string pool is copied into the binary, so **every compile carries
-every embed** — each test binary of the project, each program, even one that never calls
-`NAME()`, and even under dead-code elimination (DCE removes the function, not its bytes).
+**What it costs.** A program that the CLI builds carries the embeds that it calls, and no other: an embed
+nothing calls goes with the rest of the dead code (6.8.6, by default; with `CYRIUS_DCE=1` since 6.7.21).
+With `dce = false` or `--no-dce`, and in what `cyrius package` or `cycc` alone compiles, every program and
+every test binary of the project carries every embed. The 2 MiB of the string pool count all of them
+either way.
 
 **Bundles.** `cyrius distlib` carries only the embeds a bundle names: `[lib] embed = ["NAME"]`
 for the base bundle, `[lib.PROFILE] embed` for a profile, nothing by default. A profile may be
