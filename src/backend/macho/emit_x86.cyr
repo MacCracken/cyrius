@@ -5,6 +5,8 @@
 # in a single RWX __TEXT segment. FIXUP patches absolute addresses into
 # this flat layout, same as EMITELF_USER. 6.7.20: the zero vars are past the
 # segment's filesize (vmsize > filesize; the kernel zero-fills them).
+# With CYRIUS_DCE=1 the code is shorter when this runs and the data has moved down with it (wp_compact,
+# common/ir.cyr): every size and offset below is taken from GCP as it is now. CHANGELOG [6.8.6]
 #
 #   mach_header_64          32 bytes
 #   LC_SEGMENT_64 __PAGEZERO  72 bytes
@@ -14,10 +16,9 @@
 #   padding to 4096
 #   code + vars with a value + strings + padding (the zero vars: memory only)
 #
-# macOS x86_64 syscall numbers use 0x2000000 | bsd_nr prefix.
-# Programs must use macOS numbers — the compiler does not translate.
-# include "lib/syscalls_macos.cyr" in your source for macOS constants.
-# macOS has no brk — use lib/alloc_macos.cyr (mmap-based) instead.
+# macOS x86_64 syscall numbers use 0x2000000 | bsd_nr prefix. A Linux number is translated to it (EMACHO_SYSXLAT,
+# x86/emit.cyr, since v6.0.41), and lib/syscalls.cyr includes the macOS constants on this target.
+# macOS has no brk: lib/alloc.cyr takes its memory from mmap here (alloc_macos.cyr).
 #
 # Split out of macho/emit.cyr (6.7.20): included only by the three x86-family forks (main.cyr,
 # main_win.cyr, main_x86_macho.cyr), after macho/emit.cyr (its _macho_w32 / _macho_w64 / _macho_wname).

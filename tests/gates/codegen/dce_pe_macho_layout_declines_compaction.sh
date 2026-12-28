@@ -1,5 +1,5 @@
 #!/bin/sh
-# Gate: CYRIUS_DCE=1 must not corrupt PE or x86 Mach-O layout (v6.6.1).
+# Gate: CYRIUS_DCE=1 must not corrupt a PE's layout (v6.6.1), and takes the dead code out of an x86_64 Mach-O (6.8.6).
 #
 # WHY THIS EXISTS. v6.5.72 turned CYRIUS_DCE=1 from NOP-padding into real elimination:
 # `wp_compact` physically removes dead bodies and shrinks GCP(S). But `_pe_layout(S)` runs at
@@ -11,16 +11,15 @@
 # earlier, so the loader mapped the Import Address Table from what had become zero padding,
 # every import resolved to 0, and the first `call *IAT(%rip)` faulted 0xC0000005 BEFORE main.
 #
-# ⛔ IT WAS NEVER PE-ONLY. main_x86_macho.cyr includes the same x86/fixup.cyr, so Intel-Mac
-# Mach-O took the identical path — it SIGSEGV'd (exit 139) on real ach hardware, shrinking
-# 376,832 -> 32,768. The filing named only `--win` because the reporter does not build that
-# platform. A PE-only guard would have shipped half the repair and left a silent
-# shipped-artifact crash live on a supported target.
+# THE INTEL-MAC MACH-O crashed beside it (exit 139 on ach) and declined with it from 6.6.1 to 6.8.5, but for another
+# defect: its data follows the code and did not move with it. It moves since 6.7.11 (`_wp_data_follows`), so since 6.8.6
+# this target compacts (axis 2, the other way round). What the compacted programs do is
+# tests/gates/codegen/dce_x86_macho_compaction.sh's. With --pie it still declines, as ELF does (axes 4 and 9).
 #
-# ⭐ AXIS 3 IS NOT DECORATION. Axes 1-2 assert that DCE stops changing the layout on these two
-# targets. DELETING DCE ENTIRELY WOULD SATISFY BOTH. Axis 3 pins that ELF still performs real
-# elimination, so the decline is proven TARGET-SCOPED rather than a blanket disable. A gate that
-# passes when the feature is gone would be worse than no gate.
+# ⭐ AXIS 3 IS NOT DECORATION. Axis 1 asserts that DCE stops changing the layout of a PE. DELETING DCE
+# ENTIRELY WOULD SATISFY IT. Axis 3 pins that ELF still performs real elimination, so the decline
+# is proven TARGET-SCOPED rather than a blanket disable. A gate that passes when the feature is
+# gone would be worse than no gate.
 #
 # 6.6.18 — A DECLINE MUST SAY SO, AND WHY (axes 4-7). Every declining target printed exactly what
 # a compacting one prints, `note: N unreachable fns (M bytes NOPed)`, so nothing told a user that
@@ -35,11 +34,11 @@
 # dead fns compact like 4,096 and the unset hint keeps its promise there; a run registry that
 # declines now means an alloc failed. issues/archived/2026-10-15-kybernet-dce-compaction-cap-agnos-init.md
 #
-# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): the PE and the x86 Mach-O decline each dropped, so the
-# compaction runs there (axes 1 and 2), and every target declined, the feature deleted (axis 3).
+# MUTATION PROOF (6.7.22, re-run by programs/dev/mutate.cyr): the PE's decline dropped, so the compaction runs there
+# (axis 1); the x86_64 Mach-O declined again (axis 2); ELF declined, the feature deleted (axis 3).
 # mutant: pe_compacts src/backend/common/runtime.cyr _dce_compact_why "if (fmt == 3) {" => "if (fmt == 99) {" -> "axis 1: PE import payload MOVED"
-# mutant: macho_compacts src/backend/common/runtime.cyr _dce_compact_why "if (fmt == 1) {" => "if (fmt == 99) {" -> "axis 2: x86 Mach-O code MOVED"
-# mutant: blanket_disable src/backend/common/runtime.cyr _dce_compact_why "return rw;" => "return \"off\";" -> "axis 3: no ELF fn moved"
+# mutant: macho_declines src/backend/common/runtime.cyr _dce_compact_why "    var fmt = _emit_fmt(S);" => "    var fmt = _emit_fmt(S);\n    if (fmt == 1) { return \"it waits\"; }" -> "axis 2: no x86 Mach-O fn moved"
+# mutant: elf_declines src/backend/common/runtime.cyr _dce_compact_why "return rw;" => "if (fmt == 0) { return \"off\"; }\n    return rw;" -> "axis 3: no ELF fn moved"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -142,23 +141,19 @@ if [ "$A" != "$B" ]; then
       first call *IAT(%rip) faults 0xC0000005 at startup."
 fi
 
-# ---- axis 2: x86 Mach-O layout must not move under DCE ------------------------------------
-# The code must not move: every fn sits at the same address with the flag (the CYRIUS_SYMS dump, which a compaction
-# rewrites from the moved offsets). 6.7.21: this read the image's size, but CYRIUS_DCE=1 now drops the globals and
-# the string bytes only dead code uses, so the data after the code shrinks while the code stays — the image may only
-# get smaller.
+# ---- axis 2: an x86 Mach-O loses its dead code --------------------------------------------
+# The fns move (the CYRIUS_SYMS dump, which a compaction rewrites from the moved offsets). The image's size alone would
+# not show it: CYRIUS_DCE=1 also drops the globals and the string bytes that only dead code uses. CHANGELOG [6.8.6]
 SRC="$SRC_MO"
 build "$WORK/mo_off" CYRIUS_MACHO=1 CYRIUS_SYMS="$WORK/mo_off.syms"
 build "$WORK/mo_dce" CYRIUS_MACHO=1 CYRIUS_DCE=1 CYRIUS_SYMS="$WORK/mo_dce.syms"
 MA=$(wc -c < "$WORK/mo_off" | tr -d ' ')
 MB=$(wc -c < "$WORK/mo_dce" | tr -d ' ')
 [ -s "$WORK/mo_off.syms" ] || fail "axis 2: CYRIUS_SYMS wrote no symbol dump for the x86 Mach-O build"
-if ! cmp -s "$WORK/mo_off.syms" "$WORK/mo_dce.syms"; then
-    fail "axis 2: x86 Mach-O code MOVED under CYRIUS_DCE=1 (the fn addresses differ; $MA -> $MB B). Same root
-      cause as axis 1 via main_x86_macho.cyr's include of x86/fixup.cyr; this SIGSEGV'd on real
-      Intel-Mac hardware."
+if cmp -s "$WORK/mo_off.syms" "$WORK/mo_dce.syms"; then
+    fail "axis 2: no x86 Mach-O fn moved under CYRIUS_DCE=1 ($MA -> $MB B): its dead code stays"
 fi
-[ "$MB" -le "$MA" ] || fail "axis 2: the x86 Mach-O image GREW under CYRIUS_DCE=1 ($MA -> $MB)"
+[ "$MB" -lt "$MA" ] || fail "axis 2: the x86 Mach-O image did not get smaller under CYRIUS_DCE=1 ($MA -> $MB)"
 
 # ---- axis 3: ANTI-VACUOUS — ELF must still really eliminate --------------------------------
 SRC="$SRC_ELF"
@@ -167,11 +162,11 @@ build "$WORK/elf_dce" CYRIUS_DCE=1 CYRIUS_SYMS="$WORK/elf_dce.syms"
 EA=$(wc -c < "$WORK/elf_off" | tr -d ' ')
 EB=$(wc -c < "$WORK/elf_dce" | tr -d ' ')
 if [ "$EB" -ge "$EA" ]; then
-    fail "axis 3: ELF did NOT shrink under CYRIUS_DCE=1 ($EA -> $EB). The PE/Mach-O decline has
-      become a blanket disable — axes 1-2 would then pass with the feature deleted."
+    fail "axis 3: ELF did NOT shrink under CYRIUS_DCE=1 ($EA -> $EB). The PE decline has
+      become a blanket disable — axis 1 would then pass with the feature deleted."
 fi
 # The image alone stopped proving it in 6.7.21: CYRIUS_DCE=1 also drops dead globals and string bytes, so it
-# shrinks with no code removed. The fn addresses must move (axis 2's dump, the other way). CHANGELOG [6.7.22]
+# shrinks with no code removed. The fn addresses must move (axis 2's dump). CHANGELOG [6.7.22]
 [ -s "$WORK/elf_off.syms" ] || fail "axis 3: CYRIUS_SYMS wrote no symbol dump for the ELF build"
 if cmp -s "$WORK/elf_off.syms" "$WORK/elf_dce.syms"; then
     fail "axis 3: no ELF fn moved under CYRIUS_DCE=1 ($EA -> $EB B is dropped data alone): the code elimination is gone"
@@ -212,8 +207,8 @@ declined() {  # declined <axis> <errfile> <target word> <reason word>
 # axis 4: each x86 decline path names its target and its reason
 pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a4pe.err" CYRIUS_DCE=1 CYRIUS_TARGET_WIN=1
 declined "axis 4 (PE)" "$WORK/a4pe.err" "PE" "import table"
-pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a4mo.err" CYRIUS_DCE=1 CYRIUS_MACHO=1
-declined "axis 4 (x86 Mach-O)" "$WORK/a4mo.err" "x86_64 Mach-O" "stub table"
+pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a4mo.err" CYRIUS_DCE=1 CYRIUS_MACHO=1 CYRIUS_PIE=1
+declined "axis 4 (x86 Mach-O, --pie)" "$WORK/a4mo.err" "x86_64 Mach-O" "position-independent"
 pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a4pie.err" CYRIUS_DCE=1 CYRIUS_PIE=1
 declined "axis 4 (--pie)" "$WORK/a4pie.err" "x86_64 ELF (--pie)" "position-independent"
 pbuild "$CYCC" "$WORK/p3s.cyr" "$WORK/a4so.err" CYRIUS_DCE=1
@@ -245,9 +240,10 @@ grep -q '^note: 1 unreachable fns (0 bytes NOPed' "$WORK/a7.err" \
 if grep -q 'compaction declined' "$WORK/a7.err"; then fail "axis 7: a PE build that padded 0 bytes reported a decline: $(cat "$WORK/a7.err")"; fi
 
 # axis 8: since 6.8.4 aarch64 ELF, arm64 Mach-O and riscv64 ELF compact (through 6.8.3 they NOP-filled and said so),
-# --pie and CYRIUS_WX=0 too: they say it, report no decline, and the fns that stay have moved. One FIXUP call site
-# covers aarch64 ELF, native aarch64 and arm64 Mach-O. The cross compilers are built from THIS tree (never a stale
-# build/cycc_aarch64). What the compacted programs do is tests/gates/codegen/dce_word_compaction.sh's.
+# --pie and CYRIUS_WX=0 too, and since 6.8.6 an x86_64 Mach-O: they say it, report no decline, and the fns that stay
+# have moved. One FIXUP call site covers aarch64 ELF, native aarch64 and arm64 Mach-O. The cross compilers are built
+# from THIS tree (never a stale build/cycc_aarch64). What the compacted programs do is
+# tests/gates/codegen/dce_word_compaction.sh's and dce_x86_macho_compaction.sh's.
 xrc=0
 "$CYCC" < src/main_aarch64.cyr > "$WORK/cc_x" 2> "$WORK/cc_x.err" || xrc=$?
 [ "$xrc" = 0 ] && [ -s "$WORK/cc_x" ] || fail "axis 8: cannot cross-build cycc_aarch64 from src/main_aarch64.cyr (rc $xrc): $(tail -1 "$WORK/cc_x.err")"
@@ -263,6 +259,7 @@ compacts() {  # compacts <row> <compiler> <env-assignment>
     m0=$(sed -n 's/ main$//p' "$WORK/a8_0.syms"); m1=$(sed -n 's/ main$//p' "$WORK/a8_1.syms")
     [ -n "$m0" ] && [ -n "$m1" ] && [ $((0x$m1)) -lt $((0x$m0)) ] || fail "axis 8 ($1): main is at '$m0' without the flag and at '$m1' with it: no code left the image"
 }
+compacts "x86_64 Mach-O" "$CYCC" CYRIUS_MACHO=1
 compacts "aarch64 ELF" "$WORK/cc_x" CYRIUS_WX=1
 compacts "aarch64 ELF, --pie" "$WORK/cc_x" CYRIUS_PIE=1
 compacts "aarch64 ELF, CYRIUS_WX=0" "$WORK/cc_x" CYRIUS_WX=0
@@ -282,8 +279,8 @@ hinted() {  # hinted <axis> <errfile> <target word>
 }
 pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9pe.err" CYRIUS_TARGET_WIN=1
 hinted "axis 9 (PE)" "$WORK/a9pe.err" "PE"
-pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9mo.err" CYRIUS_MACHO=1
-hinted "axis 9 (x86 Mach-O)" "$WORK/a9mo.err" "x86_64 Mach-O"
+pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9mo.err" CYRIUS_MACHO=1 CYRIUS_PIE=1
+hinted "axis 9 (x86 Mach-O, --pie)" "$WORK/a9mo.err" "x86_64 Mach-O"
 pbuild "$CYCC" "$WORK/p3.cyr" "$WORK/a9pie.err" CYRIUS_PIE=1
 hinted "axis 9 (--pie)" "$WORK/a9pie.err" "x86_64 ELF (--pie)"
 # past the old 4,096-run registry: =1 compacts there since 6.7.14, so unset keeps the promise
@@ -291,11 +288,11 @@ pbuild "$CYCC" "$WORK/g4097.cyr" "$WORK/a9cap.err" CYRIUS_DCE_UNSET=1
 grep -q '^note: 4097 unreachable fns ([0-9]* bytes .*set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)$' "$WORK/a9cap.err" \
     || fail "axis 9 (4097 dead fns, unset): the hint does not promise the elimination =1 performs: $(cat "$WORK/a9cap.err")"
 # anti-vacuous: the targets that DO eliminate keep the promise, word for word
-for r in "static x86 ELF|$CYCC|CYRIUS_WX=1" "aarch64 ELF|$WORK/cc_x|CYRIUS_WX=1" "arm64 Mach-O|$WORK/cc_x|CYRIUS_MACHO_ARM=1" "riscv64 ELF|$WORK/cc_r|CYRIUS_WX=1"; do
+for r in "static x86 ELF|$CYCC|CYRIUS_WX=1" "x86_64 Mach-O|$CYCC|CYRIUS_MACHO=1" "aarch64 ELF|$WORK/cc_x|CYRIUS_WX=1" "arm64 Mach-O|$WORK/cc_x|CYRIUS_MACHO_ARM=1" "riscv64 ELF|$WORK/cc_r|CYRIUS_WX=1"; do
     c=${r#*|}
     pbuild "${c%|*}" "$WORK/p3.cyr" "$WORK/a9elf.err" "${c#*|}"
     grep -q '^note: [0-9]* unreachable fns ([0-9]* bytes .*set CYRIUS_DCE=1 to eliminate, CYRIUS_DCE_VERBOSE=1 to list)$' "$WORK/a9elf.err" \
         || fail "axis 9 (${r%%|*}): the eliminating target lost its 'set CYRIUS_DCE=1 to eliminate' hint: $(cat "$WORK/a9elf.err")"
 done
 
-echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; Mach-O code in place, $MA -> $MB B; ELF $EA -> $EB B; declines named on PE, x86 Mach-O, --pie, shared;; aarch64 ELF, arm64 Mach-O and riscv64 ELF compact; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"
+echo "PASS: dce_pe_macho_layout_declines_compaction (PE payload pinned at $A; x86 Mach-O $MA -> $MB B; ELF $EA -> $EB B; declines named on PE, --pie, shared;; x86_64 Mach-O, aarch64 ELF, arm64 Mach-O and riscv64 ELF compact; 4,097 dead fns compact; the unset hint promises elimination only where it happens)"
