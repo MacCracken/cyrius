@@ -180,7 +180,8 @@ Both are x86-family only. The IR records x86 accumulator operations and its pass
 (`src/backend/aarch64/emit.cyr`: "aarch64 has no regalloc slots"), and a `switch` jump table is x86's. Float locals do live
 in registers on aarch64 (v16 – v31, 6.8.0). The same compiler is 3,044,160 B for x86_64 and 5,827,424 B for riscv64 at
 6.8.5. What the passes would give is NOT measured: it needs bench rows on pi and rv first. The question at the
-arc's open is whether the passes get a form that is not x86 bytes, so that a third and fourth architecture inherit them.
+arc's open is whether the passes get a form that is not x86 bytes, so that a third and fourth architecture inherit them. It is answered
+before this arc, in v6.8.x, by [the optimizer issue](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md)'s review.
 [The measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md).
 
 ### Line-level debug information (v6.9.x, 2026-12-27)

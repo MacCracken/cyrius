@@ -53,7 +53,12 @@ review's S3 (niyama's search, decimal text), `--poison` gives no address a secon
 library and the tools that the user placed with them (2026-12-25). Record: CHANGELOG [6.8.5].
 
 **6.8.6** (open since 2026-12-28): dead code taken out for Windows and Intel macOS, then item 5, the default build, and the four issues placed there
-(two of 6.8.5's, two of the user's filing, 2026-12-28). The rest of S3 waits for a size from the user
+(two of 6.8.5's, two of the user's filing, 2026-12-28).
+
+**After 6.8.6, with S3** (the user, 2026-12-28: "add to later roadmap work where performance and improvements are being done to
+stdlibs / before cybs work"): [the optimizer and its IR](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md). First what
+needs no IR and helps every build: a division by a constant power of two, operands that go through the stack, an index scaled with
+`imul`. Then the review of what the IR should be, and the work on loops. All of it before item 7's stage-1 rung. The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).
 
 **v6.9.x** (the user, 2026-12-27: "will be apart of 6.9.x work"), after the v6.8.x closeout
@@ -160,6 +165,7 @@ release's open against what the port's lanes touch (a family the port is editing
 - [Constant `if` arms](issues/2026-10-08-constant-if-arms-not-folded.md) → roadmap_6, beside the DCE compaction arc.
 - [The public-constants `const` migration](issues/2026-10-08-lib-public-constants-const-migration.md) → roadmap_6:
   a stdlib arc that changes what compiles, with sandhi's patch planned at its open, in v6.9.x.
+- [The optimizer and its IR](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) → v6.8.x, with S3 (§ *The line after 6.8.1*); sized at its open.
 - [Build profiles and `[build] target`](issues/2026-10-08-manifest-build-profiles-and-target-unread.md) →
   roadmap-future: a CLI feature with two forks.
 - [Poison guard pages](issues/2026-10-08-poison-guard-pages-unbuilt.md) → roadmap-future: P6's unbuilt step, which
