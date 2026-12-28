@@ -170,14 +170,17 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     var pi = 0;
     while (pi < 14) {
         var b = load8(buf + p);
-        if (b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E) { p = p + 1; pi = pi + 1; }
-        elif (b == 0x64 || b == 0x65) { p = p + 1; pi = pi + 1; }
-        elif (b == 0x66) { op_prefix = 1; p = p + 1; pi = pi + 1; }
-        elif (b == 0x67) { addr_prefix = 1; p = p + 1; pi = pi + 1; }
-        elif (b == 0xF0 || b == 0xF2 || b == 0xF3) { p = p + 1; pi = pi + 1; }
+        if (b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E) { rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0x64 || b == 0x65) { rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0x66) { op_prefix = 1; rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0x67) { addr_prefix = 1; rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0xF0 || b == 0xF2 || b == 0xF3) { rex_w = 0; p = p + 1; pi = pi + 1; }
         elif (b >= 0x40 && b <= 0x4F) { rex_w = b & 8; p = p + 1; pi = pi + 1; }
         else { pi = 14; }                      # not a prefix; break
     }
+    # REX.W wins over 0x66: the immediate has 4 bytes, not 2. A REX counts only right before the opcode, so a legacy
+    # prefix behind it takes it back (`48 66 05 iw` is add ax, imm16). op_prefix sizes immediates only. CHANGELOG [6.8.6]
+    if (rex_w != 0) { op_prefix = 0; }
 
     var op = load8(buf + p);
     p = p + 1;

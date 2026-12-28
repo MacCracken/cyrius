@@ -34,9 +34,11 @@
 # 6.7.20: `6B` / `69` (imul r, r/m, imm8 / imm32), which the constant-operand fold emits for `x * K`
 # (x86/emit.cyr `_kfold_mul`): without their cases axis 1 reads 166 of 5,486 fns undecodable.
 # 6.8.6: `A8` / `A9` (test al, imm8 / eax, imm32), which a PE alone holds (axis 1b), and the 2-byte immediate that 0x66
-# makes of an accumulator form's 4 (axis 1c). CHANGELOG [6.8.6]
+# makes of an accumulator form's 4, but not under REX.W (axis 1c). CHANGELOG [6.8.6]
 # mutant: test_al_long src/backend/x86/decode.cyr _dlt_init "store8(_dlt + 0xA8, 0x41);" => "store8(_dlt + 0xA8, 0x44);" -> "axis1b"
-# mutant: imm16_long src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op_prefix == 1) { return p - off + 2; }\n        return p - off + 4;\n    }\n    if (op == 0x04" => "        return p - off + 4;\n    }\n    if (op == 0x04" -> "axis1c"
+# mutant: imm16_long src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op_prefix == 1) { return p - off + 2; }\n        return p - off + 4;\n    }\n    if (op == 0x04" => "        return p - off + 4;\n    }\n    if (op == 0x04" -> "axis1c acc"
+# mutant: rexw_unread src/backend/x86/decode.cyr _DECODE_LEN_SLOW "    if (rex_w != 0) { op_prefix = 0; }\n" => "" -> "axis1c rexw"
+# mutant: rexw_kept src/backend/x86/decode.cyr _DECODE_LEN_SLOW "elif (b == 0x66) { op_prefix = 1; rex_w = 0; " => "elif (b == 0x66) { op_prefix = 1; " -> "axis1c rexw"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: decode_len_coverage: cannot cd to $R"; exit 1; }
@@ -82,25 +84,36 @@ for s in src/main_win.cyr programs/cyrfmt.cyr; do
     || { echo "FAIL decode_len_coverage axis1b: $s as a PE: $FNS fns, $UNDEC undecodable, $DESYNC desynced"; exit 1; }
 done
 
-# ── axis 1c — 6.8.6: the accumulator forms, as raw bytes: add ax, imm16 · mov rax, imm64 · test al, imm8 · test ax,
-# imm16 · test eax, imm32. The immediates are 06, no instruction: one byte out of step and the walk stops ───────────
-cat > "$T/acc.cyr" <<'EOF'
-fn acc(): i64 {
-    asm {
-        0x66; 0x05; 0x06; 0x06;
-        0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;
-        0xA8; 0x06;
-        0x66; 0xA9; 0x06; 0x06;
-        0xA9; 0x06; 0x06; 0x06; 0x06;
-    }
-    return 7;
+# ── axis 1c — 6.8.6: forms the compiler's own code does not hold, as raw bytes ───────────
+# One fn a class. The immediates are 06, no instruction in 64-bit code: one byte out of step and the walk stops. A
+# length that is 2 or 6 bytes too long lands inside the next instruction's immediate.
+raw() {   # raw <name>: stdin is the asm block of the one fn whose walk must end where the fn does
+  { echo "fn $1(): i64 { asm {"; cat; echo "} return 7; }"; echo "fn main(): i64 { return $1(); }"; echo "var e = main();"; echo "syscall(60, e);"; } > "$T/raw.cyr"
+  audit "$T/raw.cyr" "axis1c $1"
+  [ "$FNS" -eq 2 ] && [ "$CLEAN" -eq 2 ] || { echo "FAIL decode_len_coverage axis1c $1: $FNS fns, $UNDEC undecodable, $DESYNC desynced: one of its forms has the wrong length"; exit 1; }
 }
-fn main(): i64 { return acc(); }
-var e = main();
-syscall(60, e);
+# the accumulator forms
+raw acc <<'EOF'
+        0x66; 0x05; 0x06; 0x06;                                       # add ax, imm16
+        0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;   # mov rax, imm64
+        0xA8; 0x06;                                                   # test al, imm8
+        0x66; 0xA9; 0x06; 0x06;                                       # test ax, imm16
+        0xA9; 0x06; 0x06; 0x06; 0x06;                                 # test eax, imm32
 EOF
-audit "$T/acc.cyr" axis1c
-[ "$FNS" -eq 2 ] && [ "$CLEAN" -eq 2 ] || { echo "FAIL decode_len_coverage axis1c: $FNS fns, $UNDEC undecodable, $DESYNC desynced: an accumulator form has the wrong length"; exit 1; }
+# REX.W wins over 0x66: 4 bytes of immediate; and a REX in front of another prefix counts for nothing
+raw rexw <<'EOF'
+        0x66; 0x48; 0x05; 0x06; 0x06; 0x06; 0x06;                     # add rax, imm32
+        0x66; 0x48; 0xA9; 0x06; 0x06; 0x06; 0x06;                     # test rax, imm32
+        0x66; 0x48; 0x81; 0xC0; 0x06; 0x06; 0x06; 0x06;               # add rax, imm32 (group 1)
+        0x66; 0x48; 0x69; 0xC0; 0x06; 0x06; 0x06; 0x06;               # imul rax, rax, imm32
+        0x66; 0x48; 0xC7; 0xC0; 0x06; 0x06; 0x06; 0x06;               # mov rax, imm32
+        0x66; 0x48; 0xF7; 0xC0; 0x06; 0x06; 0x06; 0x06;               # test rax, imm32 (group 3)
+        0x66; 0x48; 0x68; 0x06; 0x06; 0x06; 0x06;                     # push imm32
+        0x48; 0x66; 0x05; 0x06; 0x06;                                 # add ax, imm16
+        0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;   # mov rax, imm64
+        0x48; 0x66; 0xB8; 0x06; 0x06;                                 # mov ax, imm16
+        0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;   # mov rax, imm64
+EOF
 
 # ── axis 3 — the opcode classes the fix added, which cycc's own source may not exercise ──
 # Each line here emits an opcode DECODE_LEN did not previously handle: `%`/`/` -> 48 99 CQO;
