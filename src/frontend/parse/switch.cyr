@@ -264,12 +264,12 @@ fn _sw_colon(S, k): i64 {
 # `case ` and the values of the `n` labels that stand together from token k, as the source spells them.
 fn _sw_labels(S, k, n): i64 {
     PRSTR("case ");
-    while (n > 0) {
-        var c = _sw_colon(S, k);
-        var q = _src_span_nm(S, k + 1, c, 0 - 1);
+    while (n > 0) {   # a value at a time: `_src_span_nm` holds 960 bytes
+        var a = k + 1;
+        k = _ce_extent(S, a);
+        var q = _src_span_nm(S, a, k, 0 - 1);
         if (q >= 0) { PRSTR(S + 0xEC00000 + q); } else { PRSTR(".."); }   # a token with no place in the source
-        k = c + 1;
-        n = n - 1;
+        if (TOKTYP(S, k) != 31) { k = k + 1; n = n - 1; }
         if (n > 0) { PRSTR(", "); }
     }
     return 0;

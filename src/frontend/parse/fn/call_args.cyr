@@ -223,14 +223,14 @@ fn _fsn_num(S, wp, n, lim): i64 {
 # operand's LAST name — `ri(*gp(pb))` as '*pb', `ri(*&b)` '*b', `ri(*h.pv)` '*pv', `ri(**ppb)` '*ppb' (`_hl_lastnm`).
 # The tokens [a, e) — the operand `gp(pb)`, `&b`, `h.pv`, `*ppb`, `(pb)` — written from the source at GNPOS + 1024,
 # uncommitted, past `_fn_src_name`'s scratch so one message may print both: each token's own bytes, one space where
-# the source has any between two (a comment or a line break is one space too). `dflt` when the tokens have no source
-# spelling in order (a token the parser made). CHANGELOG [6.7.15]
+# the source has any between two (a comment or a line break is one space too), 960 bytes at most, then ` ..`. `dflt`
+# when the tokens have no source spelling in order (a token the parser made). CHANGELOG [6.7.15]
 fn _src_span_nm(S, a, e, dflt): i64 {
     if (e <= a) { return dflt; }
     if (_gk_on == 1) { if (_gk_span(S, a, e) == 1) { a = _gk_sa; e = _gk_se; } }   # 6.8.1 (D4)
     NPOS_GUARD(S, 2048);
     var b = GNPOS(S) + 1024;
-    var lim = b + 960;
+    var lim = b + 961;   # 960 bytes, and one that says there is more
     var wp = b;
     var pend = 0;
     var i = a;
@@ -255,6 +255,7 @@ fn _src_span_nm(S, a, e, dflt): i64 {
         pend = q;
         i = i + 1;
     }
+    if (wp == lim) { wp = _fsn_lit(S, lim - 1, " ..", lim + 8); }   # CHANGELOG [6.8.6]: a cut had no sign
     store8(S + 0xEC00000 + wp, 0);
     return b;
 }

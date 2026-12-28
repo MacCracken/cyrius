@@ -15,7 +15,8 @@
 #   T  tests/tcyr/crossos/switch_value_list.tcyr, what a list does, on every target and in x86_64's compile modes
 #   E  a label with no body because another label stands there: one warning for the labels that stand together, at the
 #      first, with the line to write; an error under --strict. The filed program, `default`, lists, a nested switch, every
-#      kind of body a switch can stand in; after a refused value that error alone; a character is written whole (E25, E26)
+#      kind of body a switch can stand in; after a refused value that error alone; a character and a long list are written
+#      whole (E25 - E28)
 #   N  what says that nothing is meant: `{ }`, `break;`, the last label before the switch's `}`: silent, under --strict too
 #
 # mutant: last_of_a_value src/frontend/parse/switch.cyr PARSE_SWITCH "if (load32(ta) == 0) {" => "if (1 == 1) {" -> "D1 (x86"
@@ -35,6 +36,8 @@
 # mutant: size_of_t_is_an_error src/frontend/parse/switch.cyr _sw_of_t "if (_gk_istp(S, TOKVAL(S, t + 2)) == 1) { return 1; }" => "" -> "E23 (x86"
 # mutant: character_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "if (load8(S + 0x459D000 + o) == 39) {" => "if (0 == 1) {" -> "E25 (x86"
 # mutant: escape_cut src/frontend/parse/fn/call_args.cyr _ssn_tok_end "{ q = o + 4; }" => "{ q = o + 3; }" -> "E26 (x86"
+# mutant: labels_at_once src/frontend/parse/switch.cyr _sw_labels "k = _ce_extent(S, a);" => "k = _sw_colon(S, a - 1);" -> "E27 (x86"
+# mutant: cut_unsaid src/frontend/parse/fn/call_args.cyr _src_span_nm "    if (wp == lim) { wp = _fsn_lit(S, lim - 1, \" ..\", lim + 8); }" => "" -> "E28 (x86"
 # mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "{ lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "{ lbad = 1; }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
@@ -232,6 +235,10 @@ row E24 "... where a bad name is one" no "error:<source>:1:43: unknown name 'zz'
 FLAG=""
 row E25 "a space" 1 "$(em 2:40 has "case ' '" "case ' ', 9")" "$(sw "case ' ': case 9: return 1; default: return 0;")syscall(60, f(9));\n"
 row E26 "a # and a space, a tab, a quote after a \\, a space inside a call" 1 "$(em 3:40 have "case '#', ' ', '\\t', '\\'' + 1" "case '#', ' ', '\\t', '\\'' + 1, kf(' ', n: '#')")" "$CF$(sw "case '#', ' ': case '\\\\t'  : case '\\\\''  + 1: case kf(' ', n: '#'): return 1; default: return 0;")syscall(60, f(67));\n"
+V=$(seq -s ', ' 10 10 3000)
+row E27 "300 values: each is there" 1 "$(em 2:40 has "case $V" "case $V, 7")" "$(sw "case $V: case 7: return 1; default: return 0;")syscall(60, f(7));\n"
+V=$(printf '%0960d' 0)
+row E28 "a value of 970 digits is cut, and says so" 1 "$(em 2:40 has "case $V .." "case $V .., 7")" "$(sw "case ${V}0000000000: case 7: return 1; default: return 0;")syscall(60, f(7));\n"
 FLAG=--strict
 
 echo "N. nothing is meant"
