@@ -79,8 +79,8 @@ fn _fae_entry(src): i64 {
     }
     return p;
 }
-# 1 when the first `n` bytes of the paths `a` and `b` are one directory. Windows takes `z:` for `Z:` and `Src` for `src`,
-# and editors hand over a drive's letter in either case.
+# 1 when the first `n` bytes of the paths `a` and `b` are one directory. Windows takes `z:` for `Z:` and `Src` for
+# `src`, and editors hand over a drive's letter in either case.
 fn _fae_same(a, b, n): i64 {
     #ifndef CYRIUS_TARGET_WIN
     return memeq(a, b, n);

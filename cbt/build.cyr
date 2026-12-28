@@ -3353,9 +3353,9 @@ fn _win_capacity_spawn(cc, source, errfile): i64 {
     o = _w_append_cstr(wbuf, o, errfile);
     o = _w_append_cstr(wbuf, o, "\"\"");
     _w_terminate(wbuf, o);
-    # What compile() hands cycc.exe, as the POSIX arm of capacity does (`_cc_child_inject`): the flags, of which this verb
-    # has CYRIUS_DCE=0 (`_cfg_dce_verb`), and the format of `--win`. With CYRIUS_TARGET_AGNOS=1 in the shell `capacity
-    # --win` measured an agnos program. CHANGELOG [6.8.6]
+    # What compile() hands cycc.exe, as the POSIX arm of capacity does (`_cc_child_inject`): the flags, of which this
+    # verb has CYRIUS_DCE=0 (`_cfg_dce_verb`), and the format of `--win`. With CYRIUS_TARGET_AGNOS=1 in the shell
+    # `capacity --win` measured an agnos program. CHANGELOG [6.8.6]
     var inj = vec_new();
     _cc_flag_inject(inj);
     _cc_win_format(inj);
@@ -3365,8 +3365,8 @@ fn _win_capacity_spawn(cc, source, errfile): i64 {
     if (bad != 0) { _err_ctx("could not set the compiler's environment entry", bad); }
     else {
         var pi[24];
-        if (_win_create_process(wbuf, 0, 0, &pi) == 0) { _err_ctx("failed to spawn the compiler for capacity stats", cc); }
-        else { rc = _win_wait_close(&pi); }
+        if (_win_create_process(wbuf, 0, 0, &pi) != 0) { rc = _win_wait_close(&pi); }
+        else { _err_ctx("failed to spawn the compiler for capacity stats", cc); }
     }
     _cc_win_env_back(inj, was);
     return rc;
