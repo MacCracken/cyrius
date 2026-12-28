@@ -8083,12 +8083,11 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > self-build script. Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh` and
 > `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
 >
-> ⚠ **The `cyrius` CLI ships DCE-compacted on Linux and on macOS** (x86_64 Linux since 6.7.20; aarch64 Linux,
-> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS since 6.8.6). The release archives, and on Linux
+> ⚠ **The `cyrius` CLI ships DCE-compacted on every system** (x86_64 Linux since 6.7.20; aarch64 Linux,
+> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS and Windows since 6.8.6). The release archives, and on Linux
 > `scripts/install.sh` (a source install and `--refresh-only`), `cyrius pulsar` and `cyriusly setup` too, build
 > `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the about 380 stdlib fns that the CLI never reaches: 64 KB of code on
-> x86_64, 80 KB on aarch64, 136 KB on riscv64. The CLI for Windows is built without the flag, which would write `nop`s
-> over those fns there and drop none. Every other tool is built without it. Pinned by
+> x86_64 (95 KB on Windows), 80 KB on aarch64, 136 KB on riscv64. Every other tool is built without it. Pinned by
 > `tests/gates/toolchain/cli_ships_dce.sh`.
 
 > ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).
@@ -9491,17 +9490,17 @@ far it came.
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
-NOP-filled them); an x86 `--pie` kernel still declines (its data is reached through rip-relative
-displacements) and NOP-fills. The image's `.data`, `.rodata` and `.bss` follow the code, so they move
-down with it, and every data address in the code moves with them; the move is a multiple of 16, so an
-array keeps its 16-byte alignment. A dead fn the compiler keeps because it cannot size one of its
+NOP-filled them), and since 6.8.6 from an x86 `--pie` kernel. The image's `.data`, `.rodata` and `.bss`
+follow the code, so they are laid out again behind the shorter code and every address in it is written
+again; an array starts on a multiple of 16 there too. A dead fn the compiler keeps because it cannot size one of its
 instructions (an `out dx, al` in an `asm` block) keeps its body, and its calls into removed fns
 become `ud2`. So does a dead fn whose range holds a live one: a generic instance is emitted inline,
 inside the fn that first needs it, and an inline replay can leave the outer instance dead while the
 inner one is called (6.7.14; until then it was removed with the outer one, on every target).
 `CYRIUS_WX=0` executables, whose data also follows the code, compact the same way, and so does an x86_64
-Mach-O (Intel macOS) since 6.8.6: until then `CYRIUS_DCE=1` filled its dead bodies with `nop`s. Such a file
-ends on a page of 4,096 bytes, so its size changes in those steps. There is no
+Mach-O (Intel macOS), a Windows PE (a UEFI application too), a `shared;` object and x86_64 `--pie` output of
+every kind since 6.8.6: until then `CYRIUS_DCE=1` filled their dead bodies with `nop`s, and the note said why. A Mach-O
+ends on a page of 4,096 bytes and each section of a PE on 512, so their sizes change in those steps. There is no
 dead-fn count past which compaction gives up (6.7.14; until then more than 4,096 dead-code runs
 declined it, and the dead bytes stayed NOP-filled).
 
@@ -9539,7 +9538,7 @@ On aarch64 and riscv64 `CYRIUS_DCE=1` removes the dead bodies too, since 6.8.4: 
 code kept its size. The data moves up behind the code that stays. A dead fn that is kept, for a live one lies inside it,
 has a word of zeros where it called a fn that went, which no core executes. An aarch64 executable's data begins
 on a multiple of 64 KiB in the file, so that file gets smaller in steps of 64 KiB, or not at all: read the change from
-`.text`. PE, `shared;` and x86_64 `--pie` output (ELF and Mach-O) still fill, and the note says why.
+`.text`. So no image keeps `nop`s for its dead code any more; `object;` and cx have no dead-code pass.
 
 ⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
 so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` can take out.
