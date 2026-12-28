@@ -321,10 +321,10 @@ fn FIXUP(S): i64 {
     var asw = _bm_new(fnc);   # 6.7.21: the bodies it fills, or would fill unset (_a64_data)
     var dce_bytes = _dce_word_sweep(S, &live, fnc, asw, dce_enabled, 0xD65F03C0, 0xD503201F);
     # 6.7.21: the globals only the dead bodies name — dropped with CYRIUS_DCE=1, the advisory's hint without it
-    # (runtime.cyr, shared with the x86 FIXUP's _fx_data). Before the note: a refused image prints none.
+    # (runtime.cyr, shared with the x86 FIXUP's _fx_data).
     # 6.8.4: with CYRIUS_DCE=1 the bodies themselves go, and the data moves up behind the code that stays.
     totvar = _a64_data(S, &live, asw, fnc, dce_enabled, entry, acp, totvar);
-    # The notes: one call site for aarch64 ELF, native aarch64 and arm64 Mach-O.
+    # What the note says: one call site for aarch64 ELF, native aarch64 and arm64 Mach-O.
     _dce_word_note(S, &live, fnc, dce_bytes, dce_enabled);
     S64(S + 0x18FCD0, totvar);
     return 0;

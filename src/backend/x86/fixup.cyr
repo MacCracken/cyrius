@@ -537,7 +537,7 @@ fn _fx_data(S, sw, fnc, dce_enabled): i64 {
 # code of a PE and left its section headers, import addresses and relocations behind: every import resolved to 0 and the
 # first call faulted, 0xC0000005, before main (6.6.1 - 6.8.5 declined PE, x86_64 Mach-O, --pie and `shared;` for it).
 # ⚠ The order: the drops (_fx_data), the move, the layout, the patches. The caps run here with the flag: what was dropped
-# cannot refuse the image. Before the note: a refused image prints none.
+# cannot refuse the image.
 fn _fx_relay(S, kmode): i64 {
     var entry = _entry_base(S);
     var dbase = _wx_dbase_frozen;
@@ -676,12 +676,6 @@ fn _fx_patch_fn(coff, idx, entry, kmode): i64 {
 fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     var fnc = GFNC(S);
     var dce_enabled = _env_var_is_1("CYRIUS_DCE");
-    # v5.11.45: per-fn dead-name list is OFF by default. The list is
-    # noisy (typically ~37 fns) and most are mode/arch-dispatched
-    # false positives (TS_*, _macho_*, ir_*, aarch64-only ops) per
-    # feedback_dead_code_audit_scope. Set CYRIUS_DCE_VERBOSE=1 to
-    # see the per-fn list for actual cleanup work.
-    var dce_verbose = _env_var_is_1("CYRIUS_DCE_VERBOSE");
     # v6.0.4: CYRIUS_DEBUG_PHASES=1 emits DCE-pass progress markers
     # (cross-arch parity with aarch64/fixup.cyr). Env-gated → self-host
     # byte-identical (unset during verify).
@@ -773,8 +767,8 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # different amounts when a body between them goes, and the site slides into a live fn (tests/tcyr/memory/
     # alloc_serdes.tcyr failed with "5 reachable undefined functions").
     if (dce_enabled == 1 && wp_why == 0 && _had_error == 0) { _fx_dce_after(S, &live, fnc, pre_ok, rmb, sym_base, moved); }
-    # The note comes last: from the bytes that went, and not at all when the audit above refused the image.
-    _dce_dead_note(S, wp_why, dce_bytes, moved, dce_verbose, &live, fnc);
+    # What the note says is kept last, from the bytes that went; the driver says it once the image is written.
+    _dce_note_keep(wp_why, dce_bytes, moved, &live, fnc);
     return 0;
 }
 

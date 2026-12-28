@@ -813,51 +813,67 @@ fn _dce_had_body(idx): i64 {
     if (L64(_fnt_offsets + idx * 8) >= 0) { return 1; }
     return 0;
 }
-# The fns with a body that `live` does not mark.
-fn _dce_dead_count(live, fnc): i64 {
+# The fns with a body that `live` does not mark; each one's bit is set in `list`, when there is one.
+fn _dce_dead_count(live, fnc, list): i64 {
     var n = 0;
     var fi = 0;
     while (fi < fnc) {
         if (_dce_had_body(fi) == 1) {
-            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) { n = n + 1; }
+            if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) { n = n + 1; _bm_set(list, fi); }
         }
         fi = fi + 1;
     }
     return n;
 }
-# The one note on dead code of a build, every FIXUP's, after its sweep: `why` is _dce_compact_why's answer, `nbytes` the
-# bytes the sweep covers, `out` those that were taken out of the image, below 0 when CYRIUS_DCE is not 1.
+# ⛔ 6.8.6 — THE NOTE IS SAID WHEN THE IMAGE IS WRITTEN. FIXUP knows what it says, and a build is refused after FIXUP too:
+# an ELF32 kernel past 4 GiB (EMITELF_KERNEL), a file over the output cap (_check_output_cap), a syntax error in a body
+# that nothing compiled (_unp_run), a write that failed. Each printed its error under a note on an image that was never
+# there. So FIXUP keeps the answer here, and every native driver says it after its write. CHANGELOG [6.8.6]
+var _dcn_dead = 0;    # the dead fns; 0: no note
+var _dcn_why = 0;     # _dce_compact_why's answer
+var _dcn_bytes = 0;   # the bytes the sweep covers
+var _dcn_out = 0;     # the bytes that were taken out of the image, below 0 when CYRIUS_DCE is not 1
+var _dcn_list = 0;    # a bit for each dead fn, for CYRIUS_DCE_VERBOSE=1
+var _dcn_fnc = 0;     # the fns when they were counted
+fn _dce_note_keep(why, nbytes, out, live, fnc): i64 {
+    if (_env_var_is_1("CYRIUS_DCE_VERBOSE") == 1) { _dcn_list = _bm_new(fnc); }
+    _dcn_dead = _dce_dead_count(live, fnc, _dcn_list);
+    _dcn_why = why;
+    _dcn_bytes = nbytes;
+    _dcn_out = out;
+    _dcn_fnc = fnc;
+    return 0;
+}
+# The one note on dead code of a build, on every native target, from what FIXUP kept.
 # v5.11.45: the per-fn name list (`  dead: name`) only under CYRIUS_DCE_VERBOSE=1 — it is dominated
 # by mode-dispatched false positives (TS_*, _macho_*, ir_*, aarch64-only), not safe to remove.
 # Shared since 6.7.20 (two copies). ⚠ 6.7.20 — NOT AFTER A FAILED COMPILE: the build writes no image, so
 # "set CYRIUS_DCE=1 to eliminate" offered nothing, and the count was the error's: the body of a fn whose
 # header an error cut (`fn m( { return d(); }`) is never compiled, so `d` read "unreachable". Printed
 # under the error, it read as one more diagnostic of the failed build. CHANGELOG [6.7.20]
-fn _dce_dead_note(S, why, nbytes, out, dce_verbose, live, fnc): i64 {
+fn _dce_dead_note(S): i64 {
     if (_had_error == 1) { return 0; }
-    var dead = _dce_dead_count(live, fnc);
+    var dead = _dcn_dead;
+    var out = _dcn_out;
     if (dead == 0) { return 0; }
     if (out > 0) { _dce_out_note(out, dead); }
     else {
         _ew("note: ", 6);
         PRNUM(dead);
         _ew(" unreachable fns (", 18);
-        PRNUM(nbytes);
-        if (out == 0) { _dce_nop_tail(S, why, nbytes); }
-        else { _dce_hint_tail(S, why); }
+        PRNUM(_dcn_bytes);
+        if (out == 0) { _dce_nop_tail(S, _dcn_why, _dcn_bytes); }
+        else { _dce_hint_tail(S, _dcn_why); }
     }
-    if (dce_verbose == 1) {
-        var fi = 0;
-        while (fi < fnc) {
-            if (_dce_had_body(fi) == 1) {
-                if ((load8(live + (fi >> 3)) & (1 << (fi & 7))) == 0) {
-                    _ew("  dead: ", 8);
-                    PRSTR(S + 0xEC00000 + L64(_fnt_names + fi * 8));
-                    _ew("\n", 1);
-                }
-            }
-            fi = fi + 1;
+    if (_dcn_list == 0) { return 0; }
+    var fi = 0;
+    while (fi < _dcn_fnc) {
+        if (((load8(_dcn_list + (fi >> 3)) >> (fi & 7)) & 1) == 1) {
+            _ew("  dead: ", 8);
+            PRSTR(S + 0xEC00000 + L64(_fnt_names + fi * 8));
+            _ew("\n", 1);
         }
+        fi = fi + 1;
     }
     return 0;
 }
