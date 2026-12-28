@@ -245,9 +245,9 @@ if [ -n "$RV" ]; then
 fi
 
 # ── G5 `shared;`: an 8 KiB dead buffer gives the .so what an 8-byte one does; a dlopen host reads the live table ──
-# Both twins hold _unused (a `shared;` object is NOP-filled, never compacted, so its body stays in the file); only
-# the buffer's size differs. _dead_buf before _tbl: the last global declared is the init's return value (the
-# exit-value load every program's top level ends with), which names it.
+# `_unused` goes from both twins (a `shared;` object compacts since 6.8.6); only the buffer's size differs. _dead_buf
+# before _tbl: the last global declared is the init's return value (the exit-value load every program's top level ends
+# with), which names it.
 for v in with without; do
     n=8; [ "$v" = with ] && n=8192
     {
