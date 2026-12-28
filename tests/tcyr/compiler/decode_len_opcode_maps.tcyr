@@ -61,6 +61,36 @@ assert_eq(len_of(0xD2B60F, 3), 3, "movzx edx, dl");
 assert_eq(len_of(0x01010101D269, 6), 6, "imul edx, edx, imm32");
 assert_eq(len_of(0x7204B70F, 4), 4, "movzx eax, word [rdx+rsi*2]");
 assert_eq(len_of(0x72048966, 4), 4, "mov [rdx+rsi*2], ax");
+# 6.8.6: 0x66 makes a 4-byte immediate 2 bytes, but not under REX.W, and a REX in front of another prefix counts for
+# nothing.
+assert_eq(len_of(0x06060566, 4), 4, "add ax, imm16 (66 05 iw)");
+assert_eq(len_of(0x06060606054866, 7), 7, "add rax, imm32 (66 48 05 id)");
+assert_eq(len_of(0x06060606A94866, 7), 7, "test rax, imm32 (66 48 A9 id)");
+assert_eq(len_of(0x06060606C0814866, 8), 8, "add rax, imm32 (66 48 81 /0 id)");
+assert_eq(len_of(0x06060606C0694866, 8), 8, "imul rax, rax, imm32 (66 48 69 /r id)");
+assert_eq(len_of(0x06060606C0C74866, 8), 8, "mov rax, imm32 (66 48 C7 /0 id)");
+assert_eq(len_of(0x06060606C0F74866, 8), 8, "test rax, imm32 (66 48 F7 /0 id)");
+assert_eq(len_of(0x06060606684866, 7), 7, "push imm32 (66 48 68 id)");
+assert_eq(len_of(0x0606056648, 5), 5, "add ax, imm16 (48 66 05 iw)");
+assert_eq(len_of(0x0606B86648, 5), 5, "mov ax, imm16 (48 66 B8 iw)");
+assert_eq(len_of2(0x0606060606B84866, 0x060606, 11), 11, "mov rax, imm64 (66 48 B8 io)");
+# 6.8.6: the 0F opcodes with no ModR/M, and the ones whose ModR/M has no operand behind it.
+assert_eq(len_of(0xC80F48, 3), 3, "bswap rax (REX.W 0F C8)");
+assert_eq(len_of(0xCF0F, 2), 2, "bswap edi (0F CF)");
+assert_eq(len_of(0x060F, 2), 2, "clts");
+assert_eq(len_of(0xA00F, 2), 2, "push fs");
+assert_eq(len_of(0xA10F, 2), 2, "pop fs");
+assert_eq(len_of(0xA80F, 2), 2, "push gs");
+assert_eq(len_of(0xA90F, 2), 2, "pop gs");
+assert_eq(len_of(0x0E0F, 2), 2, "femms");
+assert_eq(len_of(0x370F, 2), 2, "getsec");
+assert_eq(len_of(0x1C220F, 3), 3, "mov cr3, rsp (its mod field 0)");
+assert_eq(len_of(0x05200F, 3), 3, "mov rbp, cr0 (its mod field 0)");
+assert_eq(len_of(0x40230F, 3), 3, "mov dr0, rax (its mod field 1)");
+assert_eq(len_of(0x9EC10F0F, 4), 4, "pfadd mm0, mm1 (3DNow!: its operation is the last byte)");
+assert_eq(len_of(0x0606C0780F66, 6), 6, "extrq xmm0, 6, 6");
+assert_eq(len_of(0x0606C1780FF2, 6), 6, "insertq xmm0, xmm1, 6, 6");
+assert_eq(len_of(0xC0780F, 3), 3, "vmread rax, rax");
 # Controls: forms the decoder already counted right.
 assert_eq(len_of(0x3FF0BA0F48, 5), 5, "btr rax, 63 (0F BA + imm8)");
 assert_eq(len_of(0x9948, 2), 2, "cqo");
