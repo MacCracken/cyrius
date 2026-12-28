@@ -9423,6 +9423,11 @@ a `--target` takes its base from `CYRIUS_KERNEL_BASE` alone.
 
 With no base, or an empty one, the default holds: `0x100000` on x86_64, `0x40000000` on aarch64, `0x80200000` on riscv64.
 
+An aarch64 kernel can be linked in the upper half: `base = "0xFFFF000043000000"`. The stack and each address its code holds,
+of a global, a string or a fn, are there too (6.8.6). Through 6.8.5 their top 16 bits were 0, so with no lower half mapped
+the kernel faulted at its first push. The loader maps the memory and turns the MMU on before it enters the image. A direct
+call works there. A call through a fn's address (`fncall1`, `callptr`) does not: the top bit of such a value marks a closure.
+
 ### A riscv64 kernel image (6.8.4)
 
 ```sh
