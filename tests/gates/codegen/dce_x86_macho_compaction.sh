@@ -18,17 +18,19 @@
 #   runs      the probe, plain and compacted, writes and returns what the x86_64 ELF does
 #   header    the segment's filesize is the file's size, its vmsize holds that, the section fits, the entry is the first
 #             instruction
-#   ir3       the same with CYRIUS_IR=3, whose own pass takes bytes out of live fns first: only then do the entries of
-#             the switch tables change
+#   ir3       the same with CYRIUS_IR=3, whose own pass takes bytes out of live fns first
 #   pie       --pie reaches its data by distances that the pass cannot repair: it declines, says so, and runs
 #   cyrfmt    a shipped tool: under half its size, and it formats a file as the ELF does
 #   itself    the compiler, compacted, writes itself
 #
-# THE PROBE must keep three things, or a row is green with the defect present (each was measured):
+# THE PROBE must keep four things, or a row is green with the defect present (each was measured):
 #   - a dead fn between the run-time syscall and the end of the code: the stubs stand behind all code, so with every
 #     dead fn in front of the call its distance does not change (stub_site_left)
-#   - a dead store in a `case` body: CYRIUS_IR=3 takes bytes out there, between a table and its later targets
-#     (table_left)
+#   - an `#inline` generic whose first instance is made in a `case` body (`inner`). The instance is emitted there, every
+#     call of it is replayed inline, so it is dead, and the flag takes it out from between the switch table and the later
+#     targets (table_left)
+#   - a dead store in a `case` body (`table`): CYRIUS_IR=3 takes bytes out there, between a table and its later targets
+#     (table_left_ir3)
 #   - it prints `&array & 15`: a program whose arrays stand on 8 instead of 16 runs on and ends well (arrays_on_8)
 #
 # mutant: data_stays src/backend/x86/fixup.cyr _fx_dce_compact "if (kmode == 1 || _wx_active(S) == 0) {" => "if (kmode == 1) {" -> "runs: compacted"
@@ -38,7 +40,8 @@
 # mutant: strings_left src/common/ir.cyr _wp_data_fix "if (pft != 1) { return 0; }" => "return 0;" -> "runs: compacted"
 # mutant: fn_address_left src/common/ir.cyr wp_compact "S64(_codebuf_base + pcoff, pcur - _wp_shift(S, poff3));" => "S64(_codebuf_base + pcoff, pcur);" -> "runs: compacted"
 # mutant: arrays_on_8 src/common/ir.cyr _wp_data_end "if (((old - ncp) & 15) != 0) {" => "if (((old - ncp) & 15) == 0) {" -> "runs: compacted"
-# mutant: table_left src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;" -> "ir3: compacted"
+# mutant: table_left src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;" -> "runs: compacted"
+# mutant: table_left_ir3 src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;\n            if (_wp_post_patch == 1) { nrel = tg - _wp_shift(S, tg) - new_tcp; }" -> "ir3: compacted"
 # mutant: declines_again src/backend/common/runtime.cyr _dce_compact_why "    var fmt = _emit_fmt(S);" => "    var fmt = _emit_fmt(S);\n    if (fmt == 1) { return \"it waits\"; }" -> "shrinks"
 # CHANGELOG [6.8.6]
 #
@@ -97,6 +100,18 @@ fn table(x): i64 {
     }
     return 0;
 }
+#inline
+fn plus3<T>(x: T): T { return x + 3; }
+fn inner(x): i64 {
+    switch (x) {
+        case 0: { var b: i8 = 5; return plus3<i8>(b); }         # a dead instance between the table and the next cases
+        case 1: { return 21; }
+        case 2: { return 22; }
+        case 3: { return 23; }
+        case 4: { return 24; }
+    }
+    return 0;
+}
 fn put(n, fd, s, len): i64 { return syscall(n, fd, s, len); }     # the number is known at run time alone: a shared stub
 fn dead_table(x): i64 {
     switch (x) {
@@ -113,6 +128,7 @@ fn main(): i64 {
     alloc_init();
     var i = 0;
     while (i < 6) { num(table(i)); i = i + 1; }
+    num(inner(0) + inner(4));
     num(tab[0] + tab[1] + tab[2]);
     put(1, 1, s1, 5);
     put(1, 1, load64(ps), 5);
@@ -137,7 +153,7 @@ fn main(): i64 {
 var r = main();
 syscall(60, r);
 EOS
-WANT='1 2 8 4 5 -7 66 firstfirst2 15 recname27 201 5 5 0 0 15 108 '
+WANT='1 2 8 4 5 -7 32 66 firstfirst2 15 recname27 201 5 5 0 0 15 108 '
 
 size() { wc -c < "$1" | tr -d ' '; }
 u() { od -An -v -tu8 -j"$2" -N8 "$1" | tr -d ' '; }     # u <file> <offset>

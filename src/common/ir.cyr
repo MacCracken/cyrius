@@ -2082,11 +2082,14 @@ fn wp_compact(S): i64 {
     # recomputed from scratch rather than adjusted by one delta — the same argument
     # `_sw_tbl_repair` makes per function. Writes into the CODE BUFFER, so it must precede
     # the move.
-    # The program that needs it: CYRIUS_IR=3 takes a dead store out of a `case` body, so bytes go from
-    # between the table and its later targets. Without this stage the next dispatch lands in the middle of
-    # an instruction (signal 11, in an ELF and in a Mach-O: row `ir3` of dce_x86_macho_compaction.sh). No
-    # program of the corpus has that shape, so a green corpus says nothing of this stage. The per-fn pass
-    # has the same repair (`_sw_tbl_repair`, v6.5.20). CHANGELOG [6.8.6]
+    # It is needed where bytes go from between a table and its later targets, and two programs do that:
+    #   - CYRIUS_DCE=1: the first instance of an `#inline` generic is emitted inside the `case` body that
+    #     uses it. Every call of it is replayed inline, so the instance is dead and goes.
+    #   - CYRIUS_IR=3: a dead store in a `case` body goes.
+    # Without this stage the next dispatch lands in the middle of an instruction and the program dies, as an
+    # ELF and as a Mach-O (rows `runs` and `ir3` of dce_x86_macho_compaction.sh). No program of the corpus
+    # has either shape, so a green corpus says nothing of this stage. The per-fn pass has the same repair
+    # (`_sw_tbl_repair`, v6.5.20). CHANGELOG [6.8.6]
     var si = 0;
     while (si < _wpsw_n) {
         var tcp = L64(_wpsw_base + si * 16);
