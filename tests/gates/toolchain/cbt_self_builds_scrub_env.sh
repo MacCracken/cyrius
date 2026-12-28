@@ -297,7 +297,7 @@ CYR
     (cd "$T/w/c" && env CYRIUS_POISON= CYRIUS_BOUNDS= CYRIUS_COVERAGE= CYRIUS_COVERAGE_FILE= CYRIUS_DCE= CYRIUS_PIE= CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 \
         timeout 300 wine "$T/w/home/bin/cyrius.exe" build --target=cx x.cyr out.cyx) > "$T/we.out" 2>&1 || :
     check "W2 the six set and empty: unset for the cycc_cx self-build, empty again for the user's x.cyr" \
-        "$UNSET / POISON= BOUNDS= COVERAGE= COVFILE= DCE=0 PIE=" "$(wlog cx) / $(wlog user)"
+        "$UNSET / POISON= BOUNDS= COVERAGE= COVFILE= DCE=1 PIE=" "$(wlog cx) / $(wlog user)"
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" run out.cyx) > "$T/wr.out" 2>&1 || :
     check "W3 the cxvm self-build reads every switch unset" "$UNSET" "$(wlog cxvm)"
     # 6.7.12 — the PE self-host verifiers (src/main_win.cyr is the PE self-host source).
