@@ -26,7 +26,7 @@
 #   tool (cyrfmt.exe: under 70,000 bytes, and it formats as the ELF one), itself (cycc.exe without its dead code
 #   compiles itself, to itself, under wine).
 #
-# mutant: layout_left src/backend/x86/fixup.cyr _fx_relay "_pe_layout(S); _pe_layout_caps(S);" => "_pe_layout_caps(S);" -> "twin: PE"
+# mutant: layout_left src/backend/x86/fixup.cyr _fx_relay "_pe_layout(S); _pe_reloc_layout(S);" => "_pe_reloc_layout(S);" -> "twin: PE"
 # mutant: addresses_left src/backend/x86/fixup.cyr _fx_relay "if (_had_error == 0) { _fx_patch(S, entry, dbase, pfx, kmode); }" => "" -> "twin: PE"
 # mutant: data_left src/backend/x86/fixup.cyr _fx_relay "if (_wx_active(S) == 0) { dbase = entry + GCP(S); }" => "" -> "twin: x86_64 Mach-O"
 # mutant: init_left src/common/ir.cyr wp_compact "if (L64(S + 0x18FCA0) == 2) { var io" => "if (L64(S + 0x18FCA0) == 99) { var io" -> "twin: shared;"

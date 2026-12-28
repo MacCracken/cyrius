@@ -373,11 +373,12 @@ fn FIXUP(S): i64 {
     # its layout pass here so ftype=4 IAT-reference fixups resolve against
     # `_pe_*` RVAs in the patch walk.
     var entry = _entry_base(S);
-    # 6.7.21: with CYRIUS_DCE=1 the layout's caps wait for the dead globals to drop (_fx_relay).
+    # 6.7.21: with CYRIUS_DCE=1 the layout's caps wait for the dead globals to drop, and a PE's relocations for the dead
+    # code to go (_fx_relay).
     var dce = _env_var_is_1("CYRIUS_DCE");
     if (_TARGET_PE == 1) {
         _pe_layout(S);
-        if (dce == 0) { _pe_layout_caps(S); }
+        if (dce == 0) { _pe_reloc_layout(S); _pe_layout_caps(S); }
     }
     # v6.3.12 (W^X): pad the code area so the data base lands on a fresh 2 MB page.
     # dbase = entry + acp feeds every absolute/PC-relative var+string fixup below, and
@@ -542,7 +543,7 @@ fn _fx_relay(S, kmode): i64 {
     var dbase = _wx_dbase_frozen;
     if (_wx_active(S) == 0) { dbase = entry + GCP(S); }
     var pfx = _output_base + 131072;
-    if (_TARGET_PE == 1) { _pe_layout(S); _pe_layout_caps(S); }
+    if (_TARGET_PE == 1) { _pe_layout(S); _pe_reloc_layout(S); _pe_layout_caps(S); }
     S64(S + 0x18FCD0, _fx_var_layout(S, dbase, pfx));
     _check_mem_cap(S, dbase - entry + _gv_zend, 0);
     if (_had_error == 0) { _fx_patch(S, entry, dbase, pfx, kmode); }
@@ -606,7 +607,7 @@ fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
 
 # 1 when fn idx has the address 0: nothing defines it (it has no start: -1, or -2 once it is reported) and --allow-undef
 # lets the program through. Without the flag only a dead body can name one, and its bytes are what they were. A PE asks
-# too (pe/emit.cyr _pe_layout): such an address takes no base relocation. CHANGELOG [6.8.4]
+# too (pe/emit.cyr _pe_reloc_layout): such an address takes no base relocation. CHANGELOG [6.8.4]
 fn _fx_fn_is_zero(idx): i64 {
     if (_dce_is_gone(idx) == 1) { return 1; }
     if (_allow_undef == 0) { return 0; }

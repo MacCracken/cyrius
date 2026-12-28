@@ -20,7 +20,7 @@
 # mutant: one_mark_known src/backend/x86/fixup.cyr _fx_fn_is_zero "if (L64(_fnt_offsets + idx * 8) < 0) { return 1; }" => "if (L64(_fnt_offsets + idx * 8) == 0 - 1) { return 1; }" -> "held: main_win CYRIUS_PIE=0 CYRIUS_DCE=1"
 # mutant: lea_kept src/backend/x86/fixup.cyr _fx_patch_fn "        store8(_codebuf_base + coff - 2, 0xC7);\n        store8(_codebuf_base + coff - 1, 0xC0);\n" => "" -> "report: main CYRIUS_PIE=1 CYRIUS_DCE=0"
 # mutant: shared_as_fixed src/backend/x86/fixup.cyr _fx_patch_fn "if (kmode != 2 && _pie_mode == 0) {" => "if (_pie_mode == 0) {" -> "read: shared;"
-# mutant: zero_relocated src/backend/pe/emit.cyr _pe_layout "if (_fx_fn_is_zero(rl_raw & 0x00FFFFFFFFFFFFFF) == 1) { rl_ft = 2; }" => "" -> "read: UEFI"
+# mutant: zero_relocated src/backend/pe/emit.cyr _pe_reloc_layout "if (_fx_fn_is_zero(rl_raw & 0x00FFFFFFFFFFFFFF) == 1) { rl_ft = 2; }" => "" -> "read: UEFI"
 # mutant: call_goes_on src/backend/x86/fixup.cyr _fx_patch_call "if (target < 0) {" => "if (target < 0 - 9) {" -> "call: CYRIUS_PIE=0"
 # mutant: object_name_dropped src/backend/x86/fixup.cyr EMITELF_OBJ "        elif (ftype == 3) {" => "        elif (ftype == 3 && L64(_fnt_offsets + idx * 8) < 0) { }\n        elif (ftype == 3) {" -> "object: "
 # mutant: unflagged_changed src/backend/x86/fixup.cyr _fx_fn_is_zero "if (_allow_undef == 0) { return 0; }" => "" -> "unflagged: "
