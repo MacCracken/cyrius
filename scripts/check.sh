@@ -1991,7 +1991,8 @@ _chk_gate "$ROOT/tests/gates/platform/clock_epoch_secs_coarse.sh"
 # shrink GCP(S), but `_pe_layout(S)` runs at the TOP of FIXUP off the PRE-elimination length, so
 # the import payload got written at the post-compaction cursor while the section header still
 # named the old offset — the loader mapped the IAT from zero padding. The filing named only
-# `--win`; Mach-O shares the path via main_x86_macho.cyr and was ALSO broken, unreported.
+# `--win`; Mach-O was ALSO broken, unreported, by its data, which did not move with the code. It compacts since 6.8.6;
+# a PE still declines, and says why.
 _chk_gate "$ROOT/tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh"
 
 # 6.8.4 — CYRIUS_DCE=1 takes dead bodies out of aarch64 and riscv64 ELF and arm64 Mach-O images too, by reading each word
@@ -2000,6 +2001,12 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh"
 # each kind, data in an asm block that looks like a branch, a dead fn that stays, a compiler that writes a distance wrong
 # (it must refuse its own image), the compacted aarch64 compiler and 175 corpus files (exit 77 without qemu-user).
 _chk_gate "$ROOT/tests/gates/codegen/dce_word_compaction.sh"
+
+# 6.8.6 — CYRIUS_DCE=1 takes the dead bodies out of an x86_64 Mach-O too. It filled them with nops since 6.6.1; what had
+# crashed on Intel Macs was the data, which follows the code there and stayed behind. The images run here:
+# tests/fixtures/darwin_x86_run.cyr maps one where its header says and answers its system calls from Linux. A probe, cyrfmt
+# and the compiler, compacted, do what the ELF does, with CYRIUS_IR=3 too (exit 77 without x86_64 Linux).
+_chk_gate "$ROOT/tests/gates/codegen/dce_x86_macho_compaction.sh"
 
 # 6.8.4 — with --allow-undef the address of a fn that nothing defines is 0 in every x86_64 image; it was the first
 # instruction's minus 1, so `if (p != 0)` took it for a fn. ELF, --pie and PE run; `shared;`, `kernel;`, agnos, Mach-O and

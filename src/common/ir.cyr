@@ -1870,10 +1870,11 @@ fn _wp_dead_xfer(S, src, tgt): i64 {
     return 1;
 }
 
-# Where the data follows the code (`_wp_data_follows`), the new code end: 8-aligned like FIXUP's,
-# and moved down by a multiple of 16 so every array FIXUP padded to 16 against the old data base
-# keeps its alignment (8 bytes of zero pad when the plain move would be 8 mod 16). GCP is still
-# FIXUP's aligned code end, which is the old data base's offset (these layouts have no W^X pad).
+# Where the data follows the code (`_wp_data_follows`: a kernel image, CYRIUS_WX=0, an x86_64
+# Mach-O), the new code end: 8-aligned like FIXUP's, and moved down by a multiple of 16 so every
+# array FIXUP padded to 16 against the old data base keeps its alignment (8 bytes of zero pad when
+# the plain move would be 8 mod 16). GCP is still FIXUP's aligned code end, which is the old data
+# base's offset (these layouts have no W^X pad).
 # 6.7.20: rounded from the CODE's end moved down (`_wp_code_end`, FIXUP's pre-pad end), not from
 # the padded end, which carried up to 7 bytes of the old pad into the new one. CHANGELOG [6.7.20]
 fn _wp_data_end(S): i64 {
@@ -1939,7 +1940,7 @@ fn wp_compact(S): i64 {
     if (_wpjs_ovf == 1) { return 0; }
     if (_wpsw_ovf == 1) { return 0; }
     _wp_sort_prefix(S);
-    # 6.7.11 — a kernel image and CYRIUS_WX=0 put the data right after the code, so in the
+    # 6.7.11 — a kernel image, CYRIUS_WX=0 and an x86_64 Mach-O put the data right after the code, so in the
     # post-patch pass it moves down by `dshift` and every data address FIXUP patched moves with
     # it (stage 1b); the new code end is `ncp`, set after stage 6. Under W^X the data segment is
     # frozen where it was (`_wx_dbase_frozen`) and nothing here runs.
@@ -1990,9 +1991,9 @@ fn wp_compact(S): i64 {
     #                          EJCC/EJMP/EJMP0/ECALLTO while this holds ECALLFIX.
     #   ftype 3 (fn address)  — an ABSOLUTE fn VA: rewrite it from the shifted `_fnt_offsets`.
     #   ftype 0 / 1 (data)    — absolute DATA addresses. Under W^X the data does not move
-    #                          (`_wx_dbase_frozen` pins its segment); a kernel image and
-    #                          CYRIUS_WX=0 put it right after the code, so there it moves down by
-    #                          `dshift` and each address moves with it (_wp_data_fix). CHANGELOG [6.7.11]
+    #                          (`_wx_dbase_frozen` pins its segment); a kernel image,
+    #                          CYRIUS_WX=0 and an x86_64 Mach-O put it right after the code, so there it
+    #                          moves down by `dshift` and each address with it (_wp_data_fix). CHANGELOG [6.7.11]
     #   A call (ftype 2) or `&fn` (ftype 3) aimed at a REMOVED fn sits in a kept dead body; it
     #   becomes the ud2 sentinel / 0 rather than an address in whatever moved there (_wp_dead_xfer).
     #   An ftype-2 site whose callee was never defined already holds FIXUP's ud2 sentinel — left
@@ -2081,15 +2082,14 @@ fn wp_compact(S): i64 {
     # recomputed from scratch rather than adjusted by one delta — the same argument
     # `_sw_tbl_repair` makes per function. Writes into the CODE BUFFER, so it must precede
     # the move.
-    # ⚠ HONESTLY UNPROVEN, AND RECORDED AS SUCH RATHER THAN CLAIMED. Disabling this stage
-    # changes the output of ZERO of 385 corpus programs — no run I could construct lands
-    # between a table and its targets, so nothing available demonstrates it firing. It is
-    # kept because it is the whole-program twin of a repair the per-fn pass provably DOES
-    # need (v6.5.20 added `_sw_tbl_repair` after the picker's runs landed in exactly this
-    # position and left every later entry stale), and because the failure it guards is a
-    # dispatch into the middle of an instruction — silent, and found by a consumer. Do not
-    # read the green corpus as evidence this stage works; read it as evidence nothing has
-    # exercised it yet.
+    # It is needed where bytes go from between a table and its later targets, and two programs do that:
+    #   - CYRIUS_DCE=1: the first instance of an `#inline` generic is emitted inside the `case` body that
+    #     uses it. Every call of it is replayed inline, so the instance is dead and goes.
+    #   - CYRIUS_IR=3: a dead store in a `case` body goes.
+    # Without this stage the next dispatch lands in the middle of an instruction and the program dies, as an
+    # ELF and as a Mach-O (rows `runs` and `ir3` of dce_x86_macho_compaction.sh). No program of the corpus
+    # has either shape, so a green corpus says nothing of this stage. The per-fn pass has the same repair
+    # (`_sw_tbl_repair`, v6.5.20). CHANGELOG [6.8.6]
     var si = 0;
     while (si < _wpsw_n) {
         var tcp = L64(_wpsw_base + si * 16);

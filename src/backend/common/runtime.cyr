@@ -118,6 +118,8 @@ fn _mode_unsupported(S): i64 {
 # which asks this too), so only an alloc that failed declines there. CHANGELOG [6.6.18] [6.8.4]
 # `kernel;` and CYRIUS_WX=0, which 6.6.20 declined, compact again: their data follows the code,
 # and wp_compact moves the patched data addresses with it (_wp_data_follows). CHANGELOG [6.7.11]
+# So does an x86_64 Mach-O, which 6.6.1 declined: the same layout, and nothing in it is reached by a distance that the
+# pass does not repair (_fx_dce, x86/fixup.cyr). CHANGELOG [6.8.6]
 fn _dce_compact_why(S): i64 {
     if (_BACKEND_X86_CODE == 0) {
         if (_dce_raw_ovf == 1) { return "the list of raw `asm` bytes could not grow (alloc failed)"; }
@@ -125,7 +127,6 @@ fn _dce_compact_why(S): i64 {
     }
     var fmt = _emit_fmt(S);
     if (fmt == 3) { return "its import table is reached through rip-relative disp32s this pass cannot repair"; }
-    if (fmt == 1) { return "its stub table is reached through rip-relative disp32s this pass cannot repair"; }
     if (_pie_mode != 0) { return "position-independent code reaches data through rip-relative disp32s this pass cannot repair"; }
     if (L64(S + 0x18FCA0) > 1) { return "a shared object reaches data through rip-relative disp32s this pass cannot repair"; }
     var rw = _wp_registry_why();

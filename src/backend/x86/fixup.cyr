@@ -95,10 +95,10 @@ fn _entry_base(S): i64 {
 # lands on the pre-DCE 2 MB boundary and the gap is unmapped, exactly as the W^X note
 # above already describes. p_vaddr = p_offset (mod 0x1000) still holds: dbase is
 # 2 MB-aligned and data_foff is 4 KB-aligned, so both are 0 mod 0x1000.
-# ⚠ The freeze covers the W^X layout only. A kernel image and CYRIUS_WX=0 place data right after
+# ⚠ The freeze covers the W^X layout only. A kernel image, CYRIUS_WX=0 and an x86_64 Mach-O place data right after
 # the code, with no gap to freeze into, so the data moves down with the code instead: wp_compact
 # (ir.cyr) subtracts the move from every data address patched below, and keeps it a multiple
-# of 16 so the m128 padding computed against `dbase` still holds. CHANGELOG [6.7.11]
+# of 16 so the m128 padding computed against `dbase` still holds. CHANGELOG [6.7.11] [6.8.6]
 var _wx_dbase_frozen = 0;
 
 # 6.7.14 — THE DEAD-CODE CALL GRAPH COUNTS AN E8 / E9 ONLY WHERE AN INSTRUCTION STARTS. FIXUP's
@@ -791,25 +791,26 @@ fn _fx_dce(S, cp, acp, kmode, fcnt_pre, sym_base): i64 {
     # PIE writes function/string addresses as rip-relative disp32 rather than absolute values —
     # a second repair shape this pass does not carry. Decline rather than half-repair.
     #
-    # ⛔ v6.6.1 — PE AND x86 MACH-O DECLINE FOR THE SAME REASON, AND SHIPPED BROKEN FOR
-    # FOURTEEN RELEASES BECAUSE THEY DIDN'T. Both reach a live import/stub table through a
-    # rip-relative disp32 that this pass cannot repair, and both compute their file geometry
-    # BEFORE it runs: `_pe_layout(S)` is called at the top of FIXUP off the
-    # pre-elimination `GCP(S)`, then `SCP` shrinks the code out from under it. The
+    # ⛔ v6.6.1 — A PE DECLINES, AND SHIPPED BROKEN FOR FOURTEEN RELEASES BECAUSE IT DIDN'T. It
+    # reaches its import table through a rip-relative disp32 that this pass cannot repair, and it
+    # computes its file geometry BEFORE the pass runs: `_pe_layout(S)` is called at the top of FIXUP
+    # off the pre-elimination `GCP(S)`, then `SCP` shrinks the code out from under it. The
     # measured PE result: the `.idata` payload is written at the post-compaction cursor
     # (`o = o + cp` in EMITPE_EXEC) while the section header still names the pre-compaction
     # offset, so the loader maps the Import Address Table from what is now zero padding, every
     # import resolves to 0, and the first `call *IAT(%rip)` faults 0xC0000005 at startup. The
     # displacement is wrong independently: it was patched against the old geometry and then the
     # instruction moved, so it pointed at RVA 0x39DD for an IAT the header puts at 0x23000.
-    # x86 Mach-O takes the same path (main_x86_macho.cyr includes this file) and SIGSEGVs on
-    # real Intel-Mac hardware — it was not in the filed report, which named only `--win`, and a
-    # PE-only guard would have left it live.
     # ⚠ Declining is not dropping the feature: the NOP-fill above still runs and still reports,
-    # so these targets get exactly the v6.5.71 behaviour (correct binary, size unchanged, dead
+    # so a PE gets exactly the v6.5.71 behaviour (correct binary, size unchanged, dead
     # bodies zeroed and highly compressible).
-    # ELF keeps the real elimination. Repairing the rip-relative shape is what would let these
-    # targets shrink too; that is a codegen arc, NOT a reason to keep emitting a crashing binary.
+    #
+    # 6.8.6 — AN x86_64 MACH-O COMPACTS. It declined with the PE from 6.6.1 on, but for another defect: it crashed on
+    # Intel Macs because the data, which follows the code in this format, stayed where it was when the code moved. The
+    # pass moves the two together now (`_wp_data_follows`, 6.7.11). There is no stub table to repair: the image is
+    # static, a run-time system call reaches its shared stub by a recorded `call` (`_msx_stub_site`), and globals,
+    # strings and fn addresses are whole addresses. EMITMACHO_EXEC lays the header out after this pass, from the code
+    # that is left. With --pie its addresses are distances, so it declines as ELF does. CHANGELOG [6.8.6]
     # 6.6.18: the decline predicate is `_dce_compact_why` (runtime.cyr) — the same value the
     # unreachable-fns note above printed its reason from. _dce_drift_check names any refusal
     # inside wp_compact that the predicate does not know about.
@@ -1019,8 +1020,8 @@ fn _fx_dead_safe(dfoff, dfend): i64 {
 # pad past the moved code is zeroed, and the surviving bodies are audited.
 fn _fx_dce_compact(S, live, fnc, kmode, pre_ok, rmb, sym_base): i64 {
     _wp_post_patch = 1;
-    # A kernel image and CYRIUS_WX=0 place the data right after the code, so it moves down
-    # with the code: wp_compact re-points the data addresses patched above. CHANGELOG [6.7.11]
+    # A kernel image, CYRIUS_WX=0 and an x86_64 Mach-O place the data right after the code, so it moves down
+    # with the code: wp_compact re-points the data addresses patched above. CHANGELOG [6.7.11] [6.8.6]
     if (kmode == 1 || _wx_active(S) == 0) { _wp_data_follows = 1; }
     var wpdf = _wp_data_follows;
     _wp_code_end = _dce_code_end;
