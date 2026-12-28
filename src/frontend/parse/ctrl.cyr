@@ -1868,7 +1868,6 @@ fn _fi_cname(S, noff): i64 {
         return 0;
     }
     if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { return 0; } }
-    if (_hl_capn(S, noff) == 1) { return 0; }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }
     if (GVECP(S, vi) == 1) { return 1; }

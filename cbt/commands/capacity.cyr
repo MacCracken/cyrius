@@ -106,9 +106,9 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     if (cap_rc == 0) { cap_failed = 0; }
 
     # Read stderr output.
-    # v6.4.73: 1 MiB, was 8 KiB. The stats block is printed at the END of the
-    # compile, so on any project whose warnings exceed the buffer the stats lines
-    # were the FIRST thing truncated away — stiva 3.0.6 emits ~20 KB of
+    # v6.4.73: 1 MiB, was 8 KiB. The stats block stands behind the front end's
+    # warnings (and before FIXUP's notes, 6.8.6), so on any project whose warnings exceed
+    # the buffer the stats lines were the FIRST thing truncated away — stiva 3.0.6 emits ~20 KB of
     # duplicate-fn warnings before them. An 8 KiB read there captured warnings
     # only, and the caller read that as "no tables near their cap".
     var errbuf = alloc(1048576);
@@ -129,10 +129,11 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     }
     store8(errbuf + errlen, 0);
     # The compile itself must have SUCCEEDED before any utilization number means
-    # anything. A failed compile produces no stats lines, and every consumer below
-    # treats "no lines" as "nothing over the threshold" — which is how `cyrius
-    # capacity --check` reported `ok (all caps under 85%)` for a project sitting at
-    # fn_table 90% / identifiers 92%. Fail loud instead.
+    # anything, and the exit code decides that, never the presence of the lines: a compile
+    # that fails early prints none, which `cyrius capacity --check` once read as `ok (all
+    # caps under 85%)` for a project sitting at fn_table 90% / identifiers 92%, and one
+    # that FIXUP refuses (a reachable undefined fn) has printed the whole block before it
+    # fails. CHANGELOG [6.4.73] [6.8.6]
     if (cap_failed == 1) {
         sys_write(STDERR_FD, errbuf, errlen);
         _err_ctx("compile failed — no capacity numbers to report", source);

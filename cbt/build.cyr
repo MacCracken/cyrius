@@ -271,16 +271,15 @@ fn _cx_jit_build(cc, src, out, what): i64 {
 # 6.7.11 — the Windows half of `_envp_self_build` (cbt/core.cyr). The cmd.exe that runs the
 # compiler inherits THIS process's environment (there is no envp to hand CreateProcessW), so each
 # `_env_mode_switch` is saved (getenv, 6.7.19), deleted for the spawn, and put back by
-# `_win_mode_switches_restore` — a value inherited from the shell and one compile()'s own Windows
-# arm set earlier in this process (`_cc_win_env_apply`) alike. An EMPTY value reads as unset here
-# and is not put back: empty is off for every one. Returns the saved values (0 = was unset).
-# CHANGELOG [6.7.11]
+# `_win_mode_switches_restore`. What compile()'s own Windows arm sets it has put back itself
+# (`_cc_win_env_back`), so these are the shell's. Returns the saved values (0 = was unset; "" = set and
+# empty, put back as that). CHANGELOG [6.7.11] [6.8.6]
 #ifdef CYRIUS_TARGET_WIN
 fn _win_mode_switches_clear(): i64 {
     var saved = alloc(64);
     var i = 0;
     while (_env_mode_switch(i) != 0) {
-        store64(saved + i * 8, _win_getenv_alloc(_env_mode_switch(i)));
+        store64(saved + i * 8, getenv(_env_mode_switch(i)));
         _win_setenv(_env_mode_switch(i), 0);
         i = i + 1;
     }
@@ -1241,7 +1240,7 @@ fn _cc_store_notes_wanted(): i64 { return _dep_lock_active; }
 # hand CreateProcessW), then put back as it was, so the program run next, which may run cycc itself,
 # inherits none of it. `own` is the capture the notes are read back from; the per-target compile of the
 # distlib verify asks for none, as in the POSIX arm. `_cc_win_note_on` answers the value the switch had
-# (0: unset), for `_cc_win_note_off`. CHANGELOG [6.8.5]
+# (0: unset, "": set and empty), for `_cc_win_note_off`. CHANGELOG [6.8.5] [6.8.6]
 #ifdef CYRIUS_TARGET_WIN
 fn _cc_win_note_asked(own): i64 {
     if (own == 0 || _cc_target_env != 0) { return 0; }
@@ -1250,7 +1249,7 @@ fn _cc_win_note_asked(own): i64 {
 
 fn _cc_win_note_on(own): i64 {
     if (_cc_win_note_asked(own) == 0) { return 0; }
-    var was = _win_getenv_alloc("CYRIUS_NOTE_STORE_INCLUDES");
+    var was = getenv("CYRIUS_NOTE_STORE_INCLUDES");
     _win_setenv("CYRIUS_NOTE_STORE_INCLUDES", "1");
     return was;
 }
@@ -1595,8 +1594,8 @@ fn _cc_child_inject(inj): i64 {
 #   bounds        CYRIUS_BOUNDS=1 / =0 from `--bounds` / `[build] bounds` (6.7.8) — `=0` too, so a
 #                 manifest `false` beats the entry's `#bounds` line; an environment-origin value is
 #                 inherited as it is. Pushed first.
-#   dce           CYRIUS_DCE=1 from `[build] dce` / `--dce` (6.6.17) — only when the resolved value
-#                 did not come FROM the environment, which the child then inherits as it is.
+#   dce           CYRIUS_DCE=1 / =0, the resolved value whatever rung gave it (`_cfg_apply_dce`, 6.8.6);
+#                 nothing from a verb that resolves none.
 #   --strict-pin  CYRIUS_STRICT_PIN=1: cycc's pin-drift check fails instead of warning (v5.11.58,
 #                 the CI gating path).
 #   --poison      CYRIUS_POISON=1 (v6.5.29, fuzz);  --pie  CYRIUS_PIE=1 (v6.6.5).
@@ -1607,6 +1606,7 @@ fn _cc_flag_inject(inj): i64 {
     var be = _cc_bounds_entry();
     if (be != 0) { vec_push(inj, be); }
     if (_cfg_dce_inject == 1) { vec_push(inj, "CYRIUS_DCE=1"); }
+    if (_cfg_dce_inject == 2) { vec_push(inj, "CYRIUS_DCE=0"); }
     if (_strict_pin == 1) { vec_push(inj, "CYRIUS_STRICT_PIN=1"); }
     if (_poison_mode == 1) { vec_push(inj, "CYRIUS_POISON=1"); }
     if (_pie_target == 1) { vec_push(inj, "CYRIUS_PIE=1"); }
@@ -1623,19 +1623,6 @@ fn _cc_flag_inject(inj): i64 {
 # only a failing test's output. CHANGELOG [6.7.10]
 var _covx_dump = 0;
 
-# 6.7.10 (P5-B) — the Windows arm sets the compiler's entries on THIS process, so the program run
-# next would inherit the coverage mode: one that runs cycc itself (a test of the toolchain) would
-# have every compile it starts instrumented, or refused for want of the file. Both are deleted once
-# the compiler has exited. CHANGELOG [6.7.10]
-#ifdef CYRIUS_TARGET_WIN
-fn _covx_win_unset(): i64 {
-    if (_covx_dump == 0) { return 0; }
-    _win_setenv("CYRIUS_COVERAGE", 0);
-    _win_setenv("CYRIUS_COVERAGE_FILE", 0);
-    return 0;
-}
-#endif
-
 # 6.7.8 — the Windows arm's half of `_cc_flag_inject`: set each "NAME=value" entry of
 # `inj` on this process (`_win_setenv`; Win32 has no envp to hand CreateProcessW here). 0 when
 # every entry is set, else the entry that could not be (the caller names it).
@@ -1651,6 +1638,37 @@ fn _cc_win_env_apply(inj): i64 {
         memcpy(nm, e, n);
         store8(nm + n, 0);
         if (_win_setenv(nm, e + n + 1) != 0) { return e; }
+        i = i + 1;
+    }
+    return 0;
+}
+#endif
+
+# What each name of `inj` holds before `_cc_win_env_apply` sets it (0: not set), and the putting back of it once
+# the compiler has exited. The entries are set on THIS process and the program run next inherits its environment, so
+# `cyrius run --bounds` gave the program CYRIUS_BOUNDS=1, and one that runs cycc itself would compile in a mode nobody
+# asked it for; no POSIX host does that. CHANGELOG [6.8.6]
+#ifdef CYRIUS_TARGET_WIN
+fn _cc_win_env_name(e): i64 {
+    var n = 0;
+    while (load8(e + n) != 0 && load8(e + n) != 61) { n = n + 1; }
+    return _cc_cut(e, n);
+}
+
+fn _cc_win_env_save(inj): i64 {
+    var was = vec_new();
+    var i = 0;
+    while (i < vec_len(inj)) {
+        vec_push(was, getenv(_cc_win_env_name(vec_get(inj, i))));   # "" when set and empty: put back as that
+        i = i + 1;
+    }
+    return was;
+}
+
+fn _cc_win_env_back(inj, was): i64 {
+    var i = 0;
+    while (i < vec_len(was)) {
+        _win_setenv(_cc_win_env_name(vec_get(inj, i)), vec_get(was, i));
         i = i + 1;
     }
     return 0;
@@ -1974,6 +1992,10 @@ fn compile(source, output): i64 {
     # Dep/define prepends still apply above (actual_source); a dep build needs a writable temp the Windows
     # path doesn't yet have — tracked for follow-up. See CHANGELOG [6.0.85].
     #ifdef CYRIUS_TARGET_WIN
+    if (_w_cmd_operand_ok(output, "the output") == 0) {   # by its own name, not the temp's
+        if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }
+        return 1;
+    }
     var wrc = 0;
     # 6.6.17: a resolved `dce` reaches cycc through the environment it inherits, and `strict`
     # through its command line — neither crossed this arm before (CYRIUS_DCE only if the user's
@@ -1981,18 +2003,15 @@ fn compile(source, output): i64 {
     # 6.7.8: EVERY compiler flag the POSIX arm injects crosses here too, from the same list
     # (`_cc_flag_inject`) — this arm set only CYRIUS_DCE and CYRIUS_BOUNDS, so `--poison`,
     # `--strict-pin` and `--pie` never reached cycc.exe. CHANGELOG [6.7.8]
+    # Each entry is put back once the compiler has exited (`_cc_win_env_back`). CHANGELOG [6.8.6]
     var winj = vec_new();
     _cc_flag_inject(winj);
+    var wwas = _cc_win_env_save(winj);
     var wbad = _cc_win_env_apply(winj);
     if (wbad != 0) {
-        _covx_win_unset();
+        _cc_win_env_back(winj, wwas);
         if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }
         _err_ctx("could not set the compiler's environment entry", wbad);
-        return 1;
-    }
-    if (_w_cmd_operand_ok(output, "the output") == 0) {   # by its own name, not the temp's
-        _covx_win_unset();
-        if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }
         return 1;
     }
     var w_out = _cbt_out_tmp_name(output);
@@ -2001,7 +2020,7 @@ fn compile(source, output): i64 {
     wrc = _win_compile_spawn_err(cc, actual_source, w_out, _cc_stderr_to);
     _cc_win_note_off(w_own, w_note);
     _cc_own_err_end(w_own, wrc);
-    _covx_win_unset();   # 6.7.10: the program run next never inherits the coverage mode
+    _cc_win_env_back(winj, wwas);
     if (tmp_src != 0) { _cbt_scratch_drop(tmp_src); }
     # v6.6.6 (bite 24 review) — the PE arm's status; see `_cc_last_exit`. `wrc` is what
     # `_win_wait_close` read out of the cmd.exe that ran the compiler, i.e. the compiler's
@@ -3300,7 +3319,8 @@ fn _win_capacity_spawn(cc, source, errfile): i64 {
     # so it wrote 32 bytes past its buffer on every `cyrius capacity`.
     var ce = _win_sys_exe("cmd.exe");
     if (ce == 0) { _err_ctx("capacity spawn", cc); return 0 - 1; }
-    var pre = " /s /c \"set CYRIUS_STATS=1& \"";
+    # CYRIUS_DCE=0: as `_cfg_dce_verb` has it for capacity. This line is the arm's own. CHANGELOG [6.8.6]
+    var pre = " /s /c \"set CYRIUS_STATS=1& set CYRIUS_DCE=0& \"";
     var wbuf = _w_cmdbuf(strlen(ce) + strlen(pre) + strlen(cc) + strlen(source) + strlen(errfile));
     if (wbuf == 0) { _err_ctx("capacity spawn", cc); return 0 - 1; }
     var o = 0;

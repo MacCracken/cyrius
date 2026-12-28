@@ -42,7 +42,7 @@
 # mutant: entry_renamed cbt/manifest.cyr _mf_vocab_a "build|entry|read|src|" => "build|source|read|src|" -> "axis 2: keys consumers write"
 # mutant: template_key programs/cyrius-init-templates/cyrius-cyml-bin - "language = \"cyrius\"" => "dialect = \"cyrius\"" -> "axis 3: documented keys"
 # mutant: guide_says_read docs/guides/cyrius-guide.md - "| `[build]` | `target` | held |" => "| `[build]` | `target` | read |" -> "axis 4: in the guide's table but not"
-# mutant: dce_unread cbt/manifest.cyr _cfg_resolve_build "if (_cfg_mf_bool(_CK_DCE, \"build\", \"dce\") != 0) { return 1; }" => "" -> "axis 6: [build] dce is listed READ"
+# mutant: dce_unread cbt/manifest.cyr _cfg_dce_rungs "if (_cfg_mf_bool(_CK_DCE, \"build\", \"dce\") != 0) { return 1; }" => "" -> "axis 6: [build] dce is listed READ"
 # mutant: held_silent cbt/manifest.cyr _cfg_warn_section "if (streq(st, \"held\") == 1) { str_builder_add_cstr(sb, \" is HELD and not read: \"); }" => "if (streq(st, \"held\") == 1) { continue; }" -> "axis 6: [build] target is listed held"
 # mutant: synonym_unknown cbt/manifest.cyr _mf_vocab_row "if (_mf_syn_has(_mf_vocab_field(row, 3), key) == 1) { return row; }" => "" -> "axis 6: [build] src is listed READ"
 # CHANGELOG [6.7.22]

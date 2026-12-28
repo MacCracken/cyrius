@@ -484,14 +484,21 @@ fn FIXUP_ADRP_LDR(S, coff, addr): i64 {
     return 0;
 }
 
+# The first of the three instructions that put the address `v` into xr. The two MOVKs behind it write bits 16 to 47.
+# A MOVZ leaves zeros above them and a MOVN ones, as an address of the upper half (0xFFFF..) has: a kernel linked there
+# read its globals, its strings and its stack in the lower half, for bits 48 to 63 were 0. CHANGELOG [6.8.6]
+fn _a64_adr0(r, v): i64 {
+    if ((v >> 48) == 0xFFFF) { return 0x92800000 | r | (((v ^ 0xFFFF) & 0xFFFF) << 5); }
+    return 0xD2800000 | r | ((v & 0xFFFF) << 5);
+}
+
 # Patch a MOVZ+MOVK sequence at codebuf offset with a 48-bit address
 # The sequence is 3 instructions (12 bytes):
-#   MOVZ xN, #low16          (offset +0)
+#   MOVZ xN, #low16          (offset +0; a MOVN for the upper half, _a64_adr0)
 #   MOVK xN, #mid16, LSL 16  (offset +4)
 #   MOVK xN, #hi16, LSL 32   (offset +8)
 fn FIXUP_MOV(S, coff, addr): i64 {
     var base = _codebuf_base + coff;
-    var lo = addr & 0xFFFF;
     var mid = (addr >> 16) & 0xFFFF;
     var hi = (addr >> 32) & 0xFFFF;
     # Read existing instructions to preserve register number
@@ -500,7 +507,7 @@ fn FIXUP_MOV(S, coff, addr): i64 {
     var insn2 = L64(base + 8) & 0xFFFFFFFF;
     # Clear imm16 field (bits [20:5]) and set new value
     var mask = 0xFFE0001F;
-    insn0 = (insn0 & mask) | (lo << 5);
+    insn0 = _a64_adr0(insn0 & 31, addr);
     insn1 = (insn1 & mask) | (mid << 5);
     insn2 = (insn2 & mask) | (hi << 5);
     S64(base, (L64(base) >> 32 << 32) | (insn0 & 0xFFFFFFFF));
@@ -682,13 +689,14 @@ fn EMITELF_KERNEL(S): i64 {
     S64(O + op, memsz); op = op + 8;
     S64(O + op, 0x0000000000010000); op = op + 8;
     # SP setup preamble (16 bytes = 4 instructions)
-    # Stack at top of memsz region
-    var stack_top = base + memsz;
-    var st_lo = stack_top & 0xFFFF;
+    # Stack at top of memsz region, down to a multiple of 16. With SCTLR_ELx.SA set, as it is at reset, a processor
+    # refuses each load and store through any other sp: every second kernel's first push. QEMU does not check it.
+    # CHANGELOG [6.8.6]
+    var stack_top = (base + memsz) & (0 - 16);
     var st_mid = (stack_top >> 16) & 0xFFFF;
     var st_hi = (stack_top >> 32) & 0xFFFF;
-    # MOVZ x9, #lo
-    var sp0 = 0xD2800009 | (st_lo << 5);
+    # MOVZ x9, #lo, or MOVN
+    var sp0 = _a64_adr0(9, stack_top);
     store8(O + op, sp0 & 0xFF); store8(O + op + 1, (sp0 >> 8) & 0xFF);
     store8(O + op + 2, (sp0 >> 16) & 0xFF); store8(O + op + 3, (sp0 >> 24) & 0xFF);
     op = op + 4;

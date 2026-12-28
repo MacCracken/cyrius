@@ -14,6 +14,13 @@
 # handed and then runs the real cycc, and the built program's exit code encodes which defines
 # reached it.
 #
+# 6.8.6: `dce` is one key for every verb that compiles a program, and the compiler gets the resolved value whatever rung
+# gave it (CYRIUS_DCE=1 or =0; it got nothing for `dce = false`); `--no-dce` is `build`'s other argument. One row for each
+# verb: what is run, tested or judged is what `build` builds. distlib, publish and package hand over what the shell has;
+# capacity is always compiled without it. A verb that joins main()'s list of those that compile and has no row here is a
+# FAIL. `lint` (its syntax pass) and `lsp` compile too and hand over what the shell has; `cyrius help manifest` names
+# each verb that does not read the key.
+#
 # ROWS, per read key: default; manifest beats default; environment beats manifest; argument beats
 # environment. CYRIUS_DCE: empty = unset, 0 / 1 accepted, anything else refused by name. Plus: a
 # mistyped value is refused by name and builds nothing; a define holding a newline is refused (it
@@ -34,6 +41,16 @@
 # mutant: eq_silent cbt/manifest.cyr _cfg_define_ok "if (c == 61) { return _cfg_define_eq(d, s, e, where); }" => "if (c == 61) { return 0; }" -> "build -D LEVEL=3: 0 warnings"
 # mutant: eq_every_unit cbt/manifest.cyr _cfg_define_eq "vec_push(_cfg_eq_said, d);" => "" -> "CYRIUS_DEFINES=LEVEL=3 test"
 # mutant: name_unchecked cbt/manifest.cyr _cfg_define_ok "return _cfg_define_bad(\"a define is not a name\", d, where);" => "return 0;" -> "CYRIUS_DEFINES=ALPHA,9X"
+# mutant: dce_default_turned cbt/manifest.cyr _cfg_dce_rungs "_cfg_put(_CK_DCE, 0, _CFG_DEFAULT, 0);" => "_cfg_put(_CK_DCE, 1, _CFG_DEFAULT, 0);" -> "dce default"
+# mutant: dce_false_inherits cbt/build.cyr _cc_flag_inject "if (_cfg_dce_inject == 2) { vec_push(inj, \"CYRIUS_DCE=0\"); }" => "" -> "dce manifest false"
+# mutant: dce_build_alone cbt/cyrius.cyr main "if (_cfg_apply_dce(cmd) != 0) { return 1; }" => "" -> "dce: cyrius run"
+# mutant: dce_coverage_left_out cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"coverage\") == 1) { return 1; }\n" => "" -> "dce: cyrius coverage"
+# mutant: dce_distlib_hands cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"distlib\") == 1 || streq(v, \"publish\") == 1) { return 0; }\n" => "" -> "dce: cyrius distlib"
+# mutant: dce_publish_hands cbt/manifest.cyr _cfg_dce_verb " || streq(v, \"publish\") == 1" => "" -> "dce: cyrius publish"
+# mutant: dce_package_reads cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"package\") == 1) { return 0; }\n" => "" -> "dce: cyrius package"
+# mutant: dce_capacity cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"capacity\") == 1) { return 2; }\n" => "" -> "dce: cyrius capacity"
+# mutant: dce_help_leaves_out cbt/manifest.cyr _mf_vocab_a "distlib, lint, lsp, package, publish, pulsar and self:" => "distlib, package and publish:" -> "dce: cyrius help manifest names"
+# mutant: dce_verb_without_row cbt/cyrius.cyr main "if (streq(cmd, \"build\") == 1 || streq(cmd, \"run\") == 1 ||" => "if (streq(cmd, \"build\") == 1 || streq(cmd, \"retry\") == 1 || streq(cmd, \"run\") == 1 ||" -> "no row here says"
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -48,6 +65,7 @@ mkdir -p "$W/stub/bin"
 cat > "$W/stub/bin/cycc" <<STUB
 #!/bin/sh
 { printf 'argv:'; for a in "\$@"; do printf ' %s' "\$a"; done; printf '\ndce:%s\nbounds:%s\n' "\${CYRIUS_DCE-unset}" "\${CYRIUS_BOUNDS-unset}"; } > "$W/stub.log"
+echo "\${CYRIUS_DCE-unset}" >> "$W/stub.all"
 tr '\\0' '\\n' < /proc/\$\$/environ > "$W/stub.env" 2>/dev/null || true
 exec "$CC" "\$@"
 STUB
@@ -88,13 +106,115 @@ has_strict() { case " $ARGV " in *" --strict "*) echo yes ;; *) echo no ;; esac;
 
 # ── dce ─────────────────────────────────────────────────────────────────────────────────
 x=$FAIL
-mk ''; bld --; want "dce default" "$DCE" unset
-mk 'dce = true\n'; bld --; want "dce manifest" "$DCE" 1
-grep -q 'dead code eliminated' "$W/out" || fail "dce manifest: the compiler did not eliminate (no 'dead code eliminated' note)"
-mk 'dce = true\n'; bld CYRIUS_DCE=0 --; want "dce environment beats manifest" "$DCE" 0
-mk 'dce = true\n'; bld CYRIUS_DCE=0 -- --dce; want "dce argument beats environment (the inherited 0 is REPLACED)" "$DCE" 1
+DEF=0   # the default of `dce`: what the compiler gets when no rung is set. Every row below reads it here
+# The compiler gets the resolved value on every rung (6.8.6): 1 or 0, never nothing.
+mk ''; bld --; want "dce default" "$DCE" "$DEF"
+if [ "$DEF" = 1 ]; then said=yes; word=true; else said=no; word=false; fi
+got=no; grep -q 'dead code eliminated' "$W/out" && got=yes
+want "dce default: the compiler eliminated" "$got" "$said"
+pcfg > "$W/pc"; grep -qF "  build.dce = $word  (default)" "$W/pc" || fail "dce default: --print-config does not report it: $(grep 'build.dce' "$W/pc")"
+mk 'dce = true\n'; bld --; want "dce manifest true" "$DCE" 1
+grep -q 'dead code eliminated' "$W/out" || fail "dce manifest true: the compiler did not eliminate (no 'dead code eliminated' note)"
+mk 'dce = false\n'; bld --; want "dce manifest false" "$DCE" 0
+grep -q 'dead code eliminated' "$W/out" && fail "dce manifest false: the compiler eliminated"
+mk 'dce = true\n'; bld CYRIUS_DCE=0 --; want "dce environment 0 beats manifest true" "$DCE" 0
+mk 'dce = false\n'; bld CYRIUS_DCE=1 --; want "dce environment 1 beats manifest false" "$DCE" 1
+mk 'dce = false\n'; bld CYRIUS_DCE=0 -- --dce; want "--dce beats environment and manifest (the inherited 0 is REPLACED)" "$DCE" 1
+mk 'dce = true\n'; bld CYRIUS_DCE=1 -- --no-dce; want "--no-dce beats environment and manifest (the inherited 1 is REPLACED)" "$DCE" 0
+mk ''; bld -- --dce --no-dce
+{ [ "$RC" -ne 0 ] && grep -q -- '--dce and --no-dce contradict each other' "$W/out" && [ "$EXIT" = none ]; } || fail "--dce --no-dce was not refused by name (rc $RC, built: $EXIT)"
+( cd "$W/p" && CYRIUS_DCE=1 CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" build --print-config --no-dce ) > "$W/pc" 2>&1; grep -qF '  build.dce = false  (argument: --no-dce)' "$W/pc" || fail "dce: --print-config does not report the argument rung"
 pcfg CYRIUS_DCE=0 > "$W/pc"; grep -qF '  build.dce = false  (environment: CYRIUS_DCE)' "$W/pc" || fail "dce: --print-config does not report the environment rung"
-[ "$FAIL" = "$x" ] && echo "  ok dce: default unset -> manifest 1 (eliminated) -> CYRIUS_DCE=0 wins -> --dce wins over it"
+[ "$FAIL" = "$x" ] && echo "  ok dce: default $DEF -> manifest true 1 (eliminated), false 0 -> CYRIUS_DCE wins -> --dce / --no-dce win over it; both together are refused"
+
+# The other verbs that compile hand on the same value: what is run, tested or judged is what `build` builds.
+x=$FAIL
+mkdir -p "$W/p/vt" "$W/p/fuzz" "$W/p/benches" "$W/p/tests/scyr" "$W/p/tests/smcyr"
+printf 'fn dead_two(): i64 { return 7; }\nsyscall(60, 0);\n' > "$W/p/vt/a.tcyr"
+cp "$W/p/vt/a.tcyr" "$W/p/fuzz/a.fcyr"; cp "$W/p/vt/a.tcyr" "$W/p/benches/a.bcyr"
+cp "$W/p/vt/a.tcyr" "$W/p/tests/scyr/a.scyr"; cp "$W/p/vt/a.tcyr" "$W/p/tests/smcyr/a.smcyr"
+ASKED=" build"
+# vd <want> <manifest line> <env or -> <verb> [args...]: every compile of the verb got CYRIUS_DCE=<want>
+vd() {
+    ASKED="$ASKED $4"; _w=$1; _m=$2; mk "$2"; _e=""; [ "$3" = - ] || _e=$3; shift 3
+    rm -f "$W/stub.log" "$W/stub.all"
+    ( cd "$W/p" && env -u CYRIUS_DCE -u CYRIUS_DEFINES -u CYRIUS_BOUNDS $_e CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" "$@" ) > "$W/vb.out" 2>&1 || true
+    _g=$(sort -u "$W/stub.all" 2> /dev/null | tr '\n' ' ')
+    [ "$_g" = "$_w " ] || fail "dce: cyrius $* (manifest '$_m', env '$_e') handed the compiler CYRIUS_DCE='$_g', want $_w: $(head -2 "$W/vb.out" | tr '\n' ' ')"
+}
+for v in "run src/main.cyr" "test vt/a.tcyr" "test vt" "check src/main.cyr" "bench benches/a.bcyr" "fuzz fuzz/a.fcyr" smoke; do
+    # shellcheck disable=SC2086
+    vd "$DEF" '' - $v
+    # shellcheck disable=SC2086
+    vd 1 'dce = true\n' - $v
+    # shellcheck disable=SC2086
+    vd 0 'dce = false\n' - $v
+done
+# doctest compiles the examples of a file's comments, coverage --exec and audit the tests they find
+printf '# >>> syscall(60, 0);\n# === 0\nfn doc_one(): i64 { return 7; }\n' > "$W/p/src/doc.cyr"
+cp "$W/p/vt/a.tcyr" "$W/p/tests/a.tcyr"
+for v in "doctest src/doc.cyr" "coverage --exec=src/main.cyr" audit; do
+    # shellcheck disable=SC2086
+    vd "$DEF" '' - $v
+    # shellcheck disable=SC2086
+    vd 1 'dce = true\n' - $v
+    # shellcheck disable=SC2086
+    vd 0 'dce = false\n' - $v
+done
+rm -f "$W/p/tests/a.tcyr"
+# distlib, and publish through it, checks a bundle whose fns nothing calls: they hand over nothing of their own
+printf '1.0.0\n' > "$W/p/VERSION"; ln -s "$ROOT/lib" "$W/stub/lib"
+for c in cycc_aarch64 cycc_riscv64; do   # the sidecar's verify wants one for each target; only the host's compile is judged here
+    printf '#!/bin/sh\ncat > /dev/null\necho x\n' > "$W/stub/bin/$c"; chmod +x "$W/stub/bin/$c"
+done
+vd unset 'dce = true\n[lib]\nmodules = ["src/doc.cyr"]\n' - distlib
+[ -s "$W/p/dist/p.cyr" ] || fail "dce: cyrius distlib wrote no bundle, so its self-check did not run: $(head -2 "$W/vb.out" | tr '\n' ' ')"
+vd 0 '[lib]\nmodules = ["src/doc.cyr"]\n' CYRIUS_DCE=0 distlib
+rm -rf "$W/p/dist"
+vd unset 'dce = true\n[lib]\nmodules = ["src/doc.cyr"]\n' "GIT_DIR=$W/nogit" publish   # its `git tag` finds no repository
+[ -s "$W/p/dist/p.cyr" ] || fail "dce: cyrius publish wrote no bundle, so its self-check did not run: $(head -2 "$W/vb.out" | tr '\n' ' ')"
+rm -rf "$W/stub/lib" "$W/stub/bin/cycc_aarch64" "$W/stub/bin/cycc_riscv64" "$W/p/VERSION" "$W/p/dist" "$W/p/cyrius.lock"
+# package is left as it was (the user, 2026-10-15: 6.7.13's D44): what the shell has, whatever the manifest says
+vd unset 'dce = true\n' - package
+vd 1 'dce = false\n' CYRIUS_DCE=1 package
+# so are lint's syntax pass, whose program is thrown away, and lsp, which builds a tool of the toolchain
+mkdir -p "$W/p/programs"; cp "$W/p/src/main.cyr" "$W/p/programs/cyrius-lsp.cyr"
+for v in "lint src/main.cyr" lsp; do
+    # shellcheck disable=SC2086
+    vd unset 'dce = true\n' - $v
+    # shellcheck disable=SC2086
+    vd 1 'dce = false\n' CYRIUS_DCE=1 $v
+done
+rm -rf "$W/p/programs" "$W/stub/bin/cyrius-lsp"
+# soak compiles the compiler too, with no mode switch at all (`_env_mode_switch`), and then the tests/scyr harnesses
+vd "1 unset" '' CYRIUS_DCE=1 soak 1
+vd "0 unset" 'dce = false\n' - soak 1
+vd 0 '' CYRIUS_DCE=0 test vt
+vd 1 'dce = false\n' CYRIUS_DCE=1 test vt
+# capacity measures the whole program: always compiled without it, whatever is set
+vd 0 '' - capacity src/main.cyr
+vd 0 'dce = true\n' CYRIUS_DCE=1 capacity src/main.cyr
+# a value that is neither is refused by each of them, as by `build`, before anything compiles
+bad() {   # bad <manifest line> <env or -> <text>
+    mk "$1"; _e=""; [ "$2" = - ] || _e=$2; _r=0
+    rm -f "$W/stub.log"
+    ( cd "$W/p" && env -u CYRIUS_DCE $_e CYRIUS_HOME="$W/stub" CYRIUS_RESOLVED=1 "$W/cyrius" test vt ) > "$W/vb.out" 2>&1 || _r=$?
+    { [ "$_r" = 1 ] && grep -qxF "$3" "$W/vb.out" && [ ! -f "$W/stub.log" ]; } || fail "dce: cyrius test (manifest '$1', env '$2') was not refused by name (rc $_r): $(head -2 "$W/vb.out" | tr '\n' ' ')"
+}
+bad '' CYRIUS_DCE=true 'error: CYRIUS_DCE must be 0 or 1 (or unset): true'
+bad 'dce = "yes"\n' - 'error: cyrius.cyml [build] dce must be true or false'
+rm -rf "$W/p/vt" "$W/p/fuzz" "$W/p/benches" "$W/p/tests"
+# a verb that joins main()'s list of those that compile gets a row here
+n=0
+for v in $(sed -n '/# AUTO_DEPS_VERBS BEGIN/,/# AUTO_DEPS_VERBS END/p' cbt/cyrius.cyr | grep -o 'streq(cmd, "[a-z]*")' | sed 's/.*"\([a-z]*\)".*/\1/' | sort -u); do
+    n=$((n + 1))
+    case "$ASKED " in *" $v "*) ;; *) fail "dce: cyrius $v compiles, and no row here says what it hands the compiler" ;; esac
+done
+# what `cyrius help manifest` says of the key: these, and the two that build the toolchain itself (`_envp_self_build`)
+said=$("$W/cyrius" help manifest | sed -n 's/^  \[build\]  *dce  *.*every compile but those of \([^:]*\):.*/\1/p' | tr -d ',')
+[ "$said" = "capacity distlib lint lsp package publish pulsar and self" ] || fail "dce: cyrius help manifest names '$said' as the verbs that do not read the key"
+[ "$n" -ge 15 ] || fail "dce: only $n verbs read from the AUTO_DEPS_VERBS list of cbt/cyrius.cyr"
+[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib, publish, package, lint and lsp what the shell has, capacity always 0; no verb that compiles is left out"
 
 # ── strict: READ (6.7.19's D6) ──────────────────────────────────────────────────────────
 # `[build] strict = true` hands cycc `--strict` (one public fn defined in two files is refused —
@@ -232,7 +352,7 @@ rb CYRIUS_STRICT_PIN=0 -- --strict-pin src/main.cyr o.bin
 [ "$RC" -ne 0 ] && grep -q 'drift' "$W/out" || fail "--strict-pin does not beat an inherited CYRIUS_STRICT_PIN=0: a drifted pin built (rc $RC)"
 # What the compiler RECEIVES: the injected entry FIRST, and the inherited one of the same name gone.
 mk ''; bld CYRIUS_PIE=0 -- --pie
-want "the child's first environment entry is the injected CYRIUS_PIE=1" "$(head -1 "$W/stub.env" 2>/dev/null)" CYRIUS_PIE=1
+want "the child's first two environment entries are the injected ones" "$(head -2 "$W/stub.env" 2>/dev/null | tr '\n' ' ')" "CYRIUS_DCE=$DEF CYRIUS_PIE=1 "
 want "the inherited CYRIUS_PIE=0 is dropped (one CYRIUS_PIE entry)" "$(grep -c '^CYRIUS_PIE=' "$W/stub.env" 2>/dev/null)" 1
 [ "$FAIL" = "$x" ] && echo "  ok injected entries: --win / --pie / --agnos / --strict-pin beat an inherited =0, --win drops CYRIUS_MACHO=1, and --win / --dce / bare metal hold past 8 KiB of environment (the injected entry is FIRST, the inherited same-name one dropped)"
 
@@ -240,7 +360,7 @@ want "the inherited CYRIUS_PIE=0 is dropped (one CYRIUS_PIE entry)" "$(grep -c '
 # The mode is observed where it lands: the stub records the CYRIUS_BOUNDS cycc was handed, and the
 # REAL cycc behind it predefines CYRIUS_BOUNDS when the mode is on — the program exits 5 with it, 0
 # without. A manifest `false` is handed down as CYRIUS_BOUNDS=0, so it beats the source's `#bounds`
-# (cycc's lowest rung); an environment-origin value is inherited as it is (the `dce` model).
+# (cycc's lowest rung); an environment-origin value is inherited as it is.
 x=$FAIL
 printf 'var code = 0;\n#ifdef CYRIUS_BOUNDS\ncode = 5;\n#endif\nsyscall(60, code);\n' > "$W/p/src/nb.cyr"
 printf '#bounds\nvar code = 0;\n#ifdef CYRIUS_BOUNDS\ncode = 5;\n#endif\nsyscall(60, code);\n' > "$W/p/src/hb.cyr"

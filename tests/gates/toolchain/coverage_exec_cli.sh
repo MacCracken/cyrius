@@ -83,7 +83,7 @@
 #   N7  the whole record line tokenised into the set               X1 X5 (+ X2 X4 X8 X9)
 #   N8  no `$` cut                                                  X1 (sh_gen) (+ X2 X4 X8 X9)
 #   N9  `<source>` records not skipped                             X1 X5 (+ X2 X4 X8 X9)
-#   N10 no Windows delete after the compile                        W1 (the program exits 3)
+#   N10 the environment not put back after the compile (Windows)   W1 (the program exits 3)
 #   N18 `_covx_path`'s Windows folds dropped, `\` then case (2026-12-18)  W2 (0/2, each)
 #   N11 the AUTO_DEPS conditional removed                          X1 (undefined stdlib fns) X2 X4 X6
 #       X8 X9; auto_deps_verb_gate.sh axis 2
@@ -415,7 +415,7 @@ else
         printf 'fn w_a(): i64 { return 0; }\n\nfn w_b(): i64 { return 1; }\n' > "$W/wp/src/w.cyr"
         cat > "$W/wp/programs/env_test.cyr" <<'CYR'
 # Exits 1 / 2 / 3 when it can see CYRIUS_COVERAGE / CYRIUS_COVERAGE_FILE: the Windows arm sets
-# them on cyrius.exe's own environment for the compiler, and must delete them before this runs.
+# them on cyrius.exe's own environment for the compiler, and must put them back before this runs.
 include "src/w.cyr"
 
 fn seen(name): i64 {

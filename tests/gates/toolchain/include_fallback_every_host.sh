@@ -20,8 +20,8 @@
 #       The pin-drift check is said once, whichever home was chosen and with none; CYRIUS_STRICT_PIN refuses.
 #   C   (wine) the CLI: the README's program, run in an empty directory; a project's include of a module its [deps]
 #       stdlib does not list is compiled and named in one hint, --locked too; the switch that asks the compiler for it
-#       is not in the environment of the program run next, and a value the user gave it is still there; a pin that is
-#       not installed names install.ps1, for `cyriusly install` is refused on Windows
+#       is not in the environment of the program run next, and a value the user gave it is still there, an empty one
+#       too; a pin that is not installed names install.ps1, for `cyriusly install` is refused on Windows
 #   M   both macOS compilers call the scan and the selection (neither is in their CYRIUS_DCE_VERBOSE dead list) and
 #       hold the slot's path. They run on a Mac only: rows H
 #   A   agnos has no home and no slots: its cycc and cycc_cx hold no slot path
@@ -42,6 +42,7 @@
 # mutant: no_hint cbt/build.cyr compile "var w_note = _cc_win_note_on(w_own);" => "var w_note = 0;" -> "C a project"
 # mutant: switch_left cbt/build.cyr _cc_win_note_off "return _win_setenv(\"CYRIUS_NOTE_STORE_INCLUDES\", was);" => "return was;" -> "C the program run next"
 # mutant: users_value_lost cbt/build.cyr _cc_win_note_on "return was;" => "return 0;" -> "C the user's own value"
+# mutant: users_empty_lost cbt/build.cyr _cc_win_note_on "getenv(\"CYRIUS_NOTE_STORE_INCLUDES\")" => "_win_getenv_alloc(\"CYRIUS_NOTE_STORE_INCLUDES\")" -> "C ... and one that is set and empty"
 # mutant: posix_advice cbt/core.cyr _install_advice "run install.ps1 (cyriusly install is not available on Windows) with the archive of release " => "run: cyriusly install " -> "C a pin that is not installed"
 # mutant: leg_dropped scripts/cross-os-selfhost.sh - "\n    _co_outside ach " => "\n    : _co_outside ach " -> "H the ach leg"
 # mutant: built_at_home cbt/commands/audit.cyr - "&& cd $D && CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/tx.cyr" => "&& CYRIUS_HOME=$D/ih $D/ih/bin/cyrius build $D/tx.cyr" -> "H ... from the directory"
@@ -222,12 +223,13 @@ else
     printf 'fn zz_five(): i64 { return 5; }\n' > "$H/versions/$VER/lib/zz_five.cyr"   # in the slot alone
     P="$T/proj"; mkdir -p "$P/src"
     printf '[package]\nname = "zz"\nversion = "0.1.0"\ncyrius = "%s"\n\n[build]\nentry = "src/main.cyr"\noutput = "build/zz.exe"\n\n[deps]\nstdlib = ["syscalls", "string", "io"]\n' "$VER" > "$P/cyrius.cyml"
-    # 5: the switch is unset, 6: it is 0, 7: anything else
+    # 5: the switch is unset, 6: it is 0, 8: it is set and empty, 7: anything else
     cat > "$P/src/main.cyr" <<'CYR'
 include "lib/zz_five.cyr"
 fn main() {
     var e = getenv("CYRIUS_NOTE_STORE_INCLUDES");
     if (e == 0) { return zz_five(); }
+    if (load8(e) == 0) { return 8; }
     return if (streq(e, "0") == 1) { 6 } else { 7 };
 }
 CYR
@@ -242,6 +244,8 @@ CYR
     is "C the program run next does not inherit the switch" "$RC $(grep -c '^hint: include' "$T/c.err" || true)" "5 1"
     cli "$P" "run src/main.cyr" CYRIUS_NOTE_STORE_INCLUDES=0
     is "C the user's own value of it is still there" "$RC $(grep -c '^hint: include' "$T/c.err" || true)" "6 1"
+    cli "$P" "run src/main.cyr" CYRIUS_NOTE_STORE_INCLUDES=
+    is "C ... and one that is set and empty" "$RC $(grep -c '^hint: include' "$T/c.err" || true)" "8 1"
     cli "$T/pin" "build mu.cyr o.exe"
     is "C a pin that is not installed names install.ps1" \
         "$RC $(grep -cxF '  run install.ps1 (cyriusly install is not available on Windows) with the archive of release 0.0.1' "$T/c.err" || true) $(grep -c 'run: cyri' "$T/c.err" || true)" "1 1 0"

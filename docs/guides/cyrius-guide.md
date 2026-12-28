@@ -7639,7 +7639,8 @@ entry = "programs/smoke.cyr"
 output = "build/sakshi-smoke"
 defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
                              # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
-dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (CYRIUS_DCE=0 turns it off)
+dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (--no-dce / CYRIUS_DCE=0 turn it off);
+                             # also for run / test / check and the others below (6.8.6)
 bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
                              # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
 ```
@@ -7650,6 +7651,13 @@ They configure every `cyrius build` in the project — a bare one AND `cyrius bu
 below). `CYRIUS_DCE` takes `1` or `0`; unset or
 empty is no rung at all, and any other value (`CYRIUS_DCE=true`) is refused by name — cycc
 itself reads every value but `1` as off, so it used to be a silent no.
+`dce` is one key for every verb that compiles a program (6.8.6; through 6.8.5 `cyrius build` alone read it):
+`run`, `test`, `bench`, `fuzz`, `check`, `smoke`, `soak`, `doctest`, `audit` and `coverage --exec` take the same value, so
+the program that is tested is the one that is built. The compiler always gets it, as `CYRIUS_DCE=1` or `CYRIUS_DCE=0`.
+`cyrius build --no-dce` turns it off over the variable and the key, as `--dce` turns it on; both together are refused.
+`distlib`, `publish`, `package`, `lint` and `lsp` do not read the key: their compiler sees what the shell has. `self` and
+`pulsar` build the toolchain itself, and take neither the key nor the variable.
+`capacity` always compiles with it off: it measures the whole program, and keeps no image.
 `[build] test` (a file, a directory, or a list of either; since 6.7.6 the older spelling of
 `[test] files`, which is what `cyrius init` writes) is what a bare `cyrius test` runs FIRST,
 before every `.tcyr` under `tests/`; a file both
@@ -7717,7 +7725,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `test` | read | — | — | `<path>...` | bare cyrius test: these (file / dir / list), then tests/ (read when [test] files is absent) |
 | `[build]` | `test_standalone` | read | — | — | — | cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool) |
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
-| `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce` | cyrius build: dead-code elimination (bool) |
+| `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
@@ -8052,7 +8060,9 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > ⚠ **`capacity` reports on every host** (6.7.20). The meter it reads (`CYRIUS_STATS=1`: each
 > table's use against the cap that refuses it, and code size against this target's code region)
 > was printed by the x86-64 Linux and Windows compilers only, so on macOS, aarch64 Linux and cx
-> `cyrius capacity` said `no stats output from compiler`; every compiler prints it now. And the
+> `cyrius capacity` said `no stats output from compiler`; every compiler prints it now. The meter, and the warning
+> a compile gives when a table nears its cap (`warning: string_data at 86%`), count what the program filled, with
+> `CYRIUS_DCE=1` too (6.8.6; both read the tables after the dead code had gone, so no warning came). And the
 > CLI runs the compiler by its path, so a toolchain home with a space in it
 > (`/Users/Jane Doe/.cyrius`) no longer fails with "compile failed — no capacity numbers".
 >
@@ -9409,7 +9419,24 @@ the low 64 bits of a longer number, without a word:
 error: CYRIUS_KERNEL_BASE=40300000 (`[sections] base`) is no load address for a kernel image: write a 64-bit hex number above 0, as 0x80200000
 ```
 
+An x86_64 `kernel;` source built without a `--target` or `--pie` is an ELF32, whose addresses are 32 bits wide. An image
+that does not end by 4 GiB is refused, and nothing is written (6.8.6). The end counts the zero globals and the 64 KB after
+them. Through 6.8.5 such an image was loaded at the low 32 bits of the base, while its code read the globals at the whole
+address:
+
+```text
+error: CYRIUS_KERNEL_BASE=0x140300000 is no load address for this ELF32 kernel image, which must end by 4 GiB: write a lower one, or set CYRIUS_ELF64_KERNEL=1 for an ELF64
+```
+
+`--target=x86_64-bare-metal-elf` writes an ELF64, which takes such a base. That build reads `[sections] base`; one without
+a `--target` takes its base from `CYRIUS_KERNEL_BASE` alone.
+
 With no base, or an empty one, the default holds: `0x100000` on x86_64, `0x40000000` on aarch64, `0x80200000` on riscv64.
+
+An aarch64 kernel can be linked in the upper half: `base = "0xFFFF000043000000"`. The stack and each address its code holds,
+of a global, a string or a fn, are there too (6.8.6). Through 6.8.5 their top 16 bits were 0, so with no lower half mapped
+the kernel faulted at its first push. The loader maps the memory and turns the MMU on before it enters the image. A direct
+call works there. A call through a fn's address (`fncall1`, `callptr`) does not: the top bit of such a value marks a closure.
 
 ### A riscv64 kernel image (6.8.4)
 

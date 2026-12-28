@@ -839,6 +839,8 @@ fn main(): i64 {
         # 6.7.8 (C2-7): the bounds-checked mode (--bounds > CYRIUS_BOUNDS > [build] bounds), named
         # before anything is resolved — build / run / test / fuzz only.
         if (_cfg_apply_bounds(cmd) != 0) { return 1; }
+        # 6.8.6: dead-code elimination, one value for every verb that compiles a program (`_cfg_dce_verb`)
+        if (_cfg_apply_dce(cmd) != 0) { return 1; }
         # 6.7.6 (part T): test / bench / fuzz compile in the TEST SCOPE — [test], cbt/manifest.cyr
         if (_tc_scope_verb(cmd) == 1) {
             if (_tc_setup(cmd) != 0) { return 1; }

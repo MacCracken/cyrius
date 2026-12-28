@@ -17,10 +17,17 @@
 #   C2  CYRIUS_HOME holding a quote, a `;` and a `$` (the same unquoted interpolation)
 #   C3  CYRIUS_STATS=0 inherited: the injected CYRIUS_STATS=1 still reaches the compiler
 #   C4  --check over the spaced home: "ok (all caps under 85%)", rc 0
+#   C5  (6.8.6) CYRIUS_DCE=1 inherited and `[build] dce = true`: the numbers are those of a compile without it; W2 the
+#       same on PE. (The meter read what was left once the dead code had gone: string_data 0; D below is the compiler's half.)
+#   C6  (6.8.6) a program with a reachable undefined fn: the meter has printed before the compiler refuses it, and
+#       capacity, --check and --json exit 1 all the same, with no table in the JSON and no "ok"
 #   M   the meter (CYRIUS_STATS=1) on every other driver this host runs (tests/gates/drivers.inc; the
 #       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
 #       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
 #       cross-OS legs' CAP rows (ecb, ach; pi for the native aarch64 one).
+#   D   (6.8.6) the same compilers with CYRIUS_DCE=1: the numbers of a compile without it, and "warning: string_data at N%"
+#       is said both ways. The meter ran after FIXUP, which takes the dead code and its literals out, so a build with the
+#       flag was never warned: 86% of the literal table was 0. It runs before FIXUP in each driver now.
 #   W1  (wine; a named SKIP without it) cyrius.exe capacity over a spaced CYRIUS_HOME — the PE
 #       arm (`_win_capacity_spawn`, cmd.exe with the path quoted)
 #
@@ -30,6 +37,10 @@
 #   `_cc_child_envp(inj, 0)` -> `_cc_child_envp(vec_new(), 0)`   -> the same: C0-C4 RED
 #   src/ at 94fe172dd (the meter inline in main.cyr / main_win.cyr) -> M RED on main_aarch64, _native and cx; GREEN on main_win
 #
+# mutant: meter_after_fixup src/main.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   main.cyr"
+# mutant: meter_after_fixup_rv src/main_riscv64.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   main_riscv64.cyr"
+# mutant: meter_after_fixup_macho src/main_x86_macho.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   order"
+# mutant: failed_compile_counts cbt/commands/capacity.cyr cmd_capacity "if (cap_failed == 1) {" => "if (cap_failed == 2) {" -> "C6"
 # Exit 77 = could not run (the compiler is missing).
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -92,6 +103,28 @@ if [ "$rc" = 0 ] && grep -q 'cyrius capacity --check: ok (all caps under 85%)' "
     ok "C4  --check over the spaced home: ok, rc 0"
 else bad "C4  --check over the spaced home: rc $rc: $(tail -2 "$T/c4.out" | tr '\n' ' ')"; fi
 
+# C5: a program that is nearly all dead code
+mkdir "$T/dead"; cp "$P/cyrius.cyml" "$T/dead/cyrius.cyml"; printf '\n[build]\ndce = true\n' >> "$T/dead/cyrius.cyml"
+{ echo 'var r = 0;'; i=0; while [ "$i" -lt 40 ]; do echo "fn d$i(): i64 { return load8(\"literal number $i of a fn nothing calls\"); }"; i=$((i + 1)); done; } > "$T/dead/m.cyr"
+nums() { tr -d '\r' < "$1" | awk '/^  (string_data|code_size): / { $1 = $1; printf "%s ", $0 }'; }
+P0=$P; P="$T/dead"
+sed -i.b 's/^dce = true$/dce = false/' "$P/cyrius.cyml"; rc=$(cap "$H0" "$T/c5a.out" "$H0/bin/cyrius" capacity m.cyr); mv "$P/cyrius.cyml.b" "$P/cyrius.cyml"
+rc2=$(cap "$H0" "$T/c5b.out" CYRIUS_DCE=1 "$H0/bin/cyrius" capacity m.cyr)
+P=$P0; want5=$(nums "$T/c5a.out")
+sd=$(printf '%s' "$want5" | sed -n 's/.*string_data: \([0-9]*\) .*/\1/p')
+if [ "$rc/$rc2" = 0/0 ] && [ "${sd:-0}" -gt 1000 ] && [ "$(nums "$T/c5b.out")" = "$want5" ]; then ok "C5  CYRIUS_DCE=1 and dce = true: the tables of the whole program ($want5)"
+else bad "C5  capacity with CYRIUS_DCE=1 and dce = true: '$(nums "$T/c5b.out")' (rc $rc2), want '$want5' (rc $rc)"; fi
+
+printf 'fn a(): i64 { return nosuch(1); }\nsyscall(60, a());\n' > "$P/undef.cyr"
+c6=""
+for f in "" --check --json; do
+    rc=$(cap "$H0" "$T/c6.out" "$H0/bin/cyrius" capacity $f undef.cyr)
+    { [ "$rc" = 1 ] && grep -q '^  fn_table: ' "$T/c6.out" && grep -q 'compile failed — no capacity numbers to report: undef.cyr' "$T/c6.out" \
+        && ! grep -q '"used"\|all caps under' "$T/c6.out"; } || c6="$c6 'capacity $f' rc $rc: $(tail -2 "$T/c6.out" | tr '\n' ' ')"
+done
+if [ -z "$c6" ]; then ok "C6  a program the compiler refuses after the meter: rc 1 for capacity, --check and --json"
+else bad "C6  a program the compiler refuses after the meter:$c6"; fi
+
 # ── M: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
 # src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
 # printed no meter, so `cyrius capacity` there said "no stats output from compiler"). ──────────
@@ -102,12 +135,35 @@ meter() {  # meter <label> <code cap> <compiler...> — CYRIUS_STATS=1 over m.cy
        && grep -q '^  fn_name_hash: ' "$T/m.err"; then ok "$_l: the meter, code_size against $_cap"
     else bad "$_l: no meter under CYRIUS_STATS=1: $(head -3 "$T/m.err" | tr '\n' ' ')"; fi
 }
+# D: a program that is nearly all dead code, its literals 86% of their table
+awk 'BEGIN { print "var r = 0;"; for (i = 0; i < 900; i++) { printf "fn d%d(): i64 {\n    var s = 0;\n", i; for (j = 0; j < 20; j++) { printf "    s = s + load8(\"%05d%03d%092d\");\n", i, j, 0 }; print "    return s;\n}" } }' > "$T/full.cyr"
+dead() {   # dead <driver> <compiler...>
+    _l=$1; shift
+    for _d in 0 1; do
+        ( cd "$P" && CYRIUS_DCE=$_d CYRIUS_STATS=1 "$@" < "$T/full.cyr" > /dev/null 2> "$T/d.n$_d" ) || true
+        ( cd "$P" && CYRIUS_DCE=$_d "$@" < "$T/full.cyr" > /dev/null 2> "$T/d.w$_d" ) || true
+        grep '^warning: string_data at ' "$T/d.w$_d" > "$T/d.s$_d" || true
+    done
+    if [ -n "$(nums "$T/d.n0")" ] && [ "$(nums "$T/d.n1")" = "$(nums "$T/d.n0")" ] && [ -s "$T/d.s0" ] && cmp -s "$T/d.s0" "$T/d.s1"; then
+        ok "D   $_l.cyr: the same numbers and '$(cut -d'(' -f1 < "$T/d.s1")' with CYRIUS_DCE=1"
+    else bad "D   $_l.cyr: with CYRIUS_DCE=1 '$(nums "$T/d.n1")', '$(cat "$T/d.s1")'; without '$(nums "$T/d.n0")', '$(cat "$T/d.s0")'"; fi
+}
+dead main "$CC"
+# ... and in the drivers this host cannot run, by their text: the meter stands before FIXUP in each
+n=0; late=""
+for f in "$ROOT"/src/main*.cyr; do
+    grep -q '^FIXUP(S);' "$f" || continue
+    m=$(awk '/^_capacity_warnings\(/ { print NR; exit }' "$f"); x=$(awk '/^FIXUP\(S\);/ { print NR; exit }' "$f")
+    n=$((n + 1)); { [ -n "$m" ] && [ "$m" -lt "$x" ]; } || late="$late ${f##*/}"
+done
+if [ "$n" -ge 7 ] && [ -z "$late" ]; then ok "D   order: the meter runs before FIXUP in all $n native drivers"
+else bad "D   order: the meter does not run before FIXUP in:$late ($n drivers read, want 7 or more)"; fi
 mkdir "$T/cc"
 for d in $(drivers here!=none driver!=main); do
     case $(drv "$d" backend) in cx) capn=4194304 ;; *) capn=67108864 ;; esac
     rc=0; drv_cc "$d" "$T/cc" || rc=$?
     case $rc in
-        0) meter "M   $d.cyr" "$capn" "$T/cc/$d" ;;
+        0) meter "M   $d.cyr" "$capn" "$T/cc/$d"; dead "$d" "$T/cc/$d" ;;
         77) echo "  SKIP: M $d.cyr — $DRV_WHY (its meter is the cross-OS legs' CAP row)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)) ;;
         *) bad "M   $DRV_WHY" ;;
     esac
@@ -129,6 +185,14 @@ if command -v wine > /dev/null 2>&1; then
         else
             bad "W1  (wine) cyrius.exe capacity over a spaced CYRIUS_HOME: rc $wr: $(tr -d '\r' < "$T/w1.out" | tail -2 | tr '\n' ' ')"
         fi
+        wr=0
+        for d in 0 1; do
+            ( cd "$T/dead" && WINEPREFIX="$T/wine" HOME="$T/whm" XDG_CACHE_HOME="$T/whm/.cache" WINEDEBUG=-all CYRIUS_DCE=$d \
+                WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' CYRIUS_HOME="Z:$WH" CYRIUS_RESOLVED=1 \
+                timeout 300 wine "$WH/bin/cyrius.exe" capacity m.cyr ) > "$T/w2.$d" 2>&1 < /dev/null || wr=$?
+        done
+        if [ "$wr" = 0 ] && [ -n "$(nums "$T/w2.0")" ] && [ "$(nums "$T/w2.1")" = "$(nums "$T/w2.0")" ]; then ok "W2  (wine) cyrius.exe capacity with CYRIUS_DCE=1: the same numbers"
+        else bad "W2  (wine) cyrius.exe capacity with CYRIUS_DCE=1: '$(nums "$T/w2.1")', want '$(nums "$T/w2.0")' (rc $wr)"; fi
     else
         bad "W1  (wine) could not build the PE toolchain"
     fi
@@ -138,5 +202,5 @@ fi
 
 [ "$fails" -eq 0 ] || { echo "FAIL: $NAME ($fails row(s))"; exit 1; }
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: $NAME — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $NAME (cyrius capacity execs the compiler by its path — a spaced or quote-bearing home reports the stats; CYRIUS_STATS=1 injected first; every driver here prints the meter)"
+echo "PASS: $NAME (cyrius capacity execs the compiler by its path — a spaced or quote-bearing home reports the stats; CYRIUS_STATS=1 injected first; every driver here prints the meter, of the whole program with CYRIUS_DCE=1 too)"
 exit 0

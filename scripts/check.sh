@@ -2875,7 +2875,8 @@ _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
 # 6.8.4 — `&f` in an aarch64 kernel image was 16 bytes below f (the instructions that set sp stand in front of the code),
 # and a call through it ran the end of the fn before: the map and an image that is booted, plain and with --pie (exit 77
-# without qemu-system-aarch64).
+# without qemu-system-aarch64). 6.8.6 — sp starts at a multiple of 16, which a processor asks for and QEMU does not,
+# and at a base in the upper half sp and each address in the code are there.
 _chk_gate "$ROOT/tests/gates/platform/aarch64_kernel_fn_address.sh"
 
 # 6.8.4 — the same program (tests/fixtures/mem_chunks_kernel.cyr) in a riscv64 kernel image under qemu-system-riscv64:
@@ -3043,6 +3044,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_env_one_reader.sh"
 # 6.7.20 (refactor cbt-capacity-argv-spawn) — `cyrius capacity` execs the compiler by its path with
 # CYRIUS_STATS=1 injected first (`_cc_child_envp`); its `/bin/sh -c "CYRIUS_STATS=1 <cc>"` split a
 # home with a space in it ("compile failed — no capacity numbers"). Wine row W1 SKIPs without wine.
+# 6.8.6: with CYRIUS_DCE=1 the meter and the warning of a nearly full table count the whole program too, for they run
+# before FIXUP in each native driver; a program refused after the meter is still rc 1.
 _chk_gate "$ROOT/tests/gates/toolchain/capacity_spawn_argv.sh"
 # 6.6.12 (B10: S-B1) — cbt `_macho_fill_environ` returns <= cap - 1 and keeps only WHOLE entries.
 # Its per-entry NUL was stored unconditionally, so a macOS environment larger than the buffer
@@ -3299,11 +3302,14 @@ _chk_gate "$ROOT/tests/gates/toolchain/build_print_config.sh"
 # 6.6.17 (P1) — [build] dce / strict / defines resolve argument > environment > manifest > default
 # at every rung, observed where they land (a stub cycc's argv + CYRIUS_DCE, the program's exit
 # code); mistyped values refused; held target / dropped features / unknown keys warned by name.
+# 6.8.6: `dce` is one key for every verb that compiles a program, one row a verb (capacity always off; distlib, publish,
+# package, lint and lsp what the shell has), and --no-dce.
 _chk_gate "$ROOT/tests/gates/toolchain/build_config_precedence.sh"
 
 # 6.6.17 (P1) — on Windows the resolved dce / strict reach cycc.exe (CYRIUS_DCE in its
 # environment, --strict on its command line): a PE stub compiler under a private wine prefix.
-# SKIP by name without wine.
+# 6.8.6: the program that run, test or fuzz starts next sees the shell's environment, not the compiler's; `capacity`
+# hands cycc.exe CYRIUS_DCE=0. SKIP by name without wine.
 _chk_gate "$ROOT/tests/gates/toolchain/build_config_windows_arm.sh"
 
 # 6.6.20 (REFACTOR-10 / CBTB-10) — compile() hands the compiler its flags from ONE list
@@ -3342,7 +3348,7 @@ _chk_gate "$ROOT/tests/gates/toolchain/coverage_run_programs.sh"
 # runs it) and every exec program built with CYRIUS_COVERAGE=1 and run; a public fn counts once a
 # run's dump records entering it (a path component, a `<source>` fn and a `$` suffix never count
 # another fn). A failed run is named and fails the run after the report; the text mode is
-# 6.7.9's stdout byte for byte; the Windows arm under wine deletes the mode before the program runs.
+# 6.7.9's stdout byte for byte; the Windows arm under wine puts the environment back before the program runs.
 _chk_gate "$ROOT/tests/gates/toolchain/coverage_exec_cli.sh"
 # 6.7.22 (test-suite pass E) — the executed count is by DECLARATION, file and line: a platform's file and
 # an `#ifdef` arm this host did not compile stay unexecuted (by name they read as run: 450 of this

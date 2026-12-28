@@ -45,6 +45,9 @@
 # (2,219,616 B) or position-independent (2,174,560 B) cycc whose two stages agreed, and pulsar
 # installed it over build/cycc. Every row reads all six (the stubs log them; `inherit` sets them).
 #
+# 6.8.6 — a switch that is set and EMPTY is put back as that on Windows (it came back unset): W's second W2 row.
+# mutant: win_empty_switch_lost cbt/build.cyr _win_mode_switches_clear "getenv(_env_mode_switch(i))" => "_win_getenv_alloc(_env_mode_switch(i))" -> "W2 the six set and empty"
+#
 # MUTATION PROOF (scratch copies of the tree with cbt/ mutated, run through THIS gate; GREEN 17/17
 # on the real tree):
 #   M0  the fix reverted (cbt/core.cyr, pulsar.cyr, build.cyr as before it)   RED 10: P1-P4, C1, C3,
@@ -211,17 +214,18 @@ else
     LOGC=$(printf '%s' "$LOGW" | sed 's/\\/\\\\/g')
     SELFC=$(printf '%s' "$SELFW" | sed 's/\\/\\\\/g')
     # The PE stub compiler: reads the source on stdin for its MARK_ word, writes
-    # `<log>\<word>.log` with the four variables (GetEnvironmentVariableA), and emits a copy of
+    # `<log>\<word>.log` with the six variables, and emits a copy of
     # itself (so the cycc_cx it "builds" is the stub again, for the user's compile).
     cat > "$T/wstub.cyr" <<CYR
 include "lib/io.cyr"
-fn _wv(out, o, tag, name, eb): i64 {
+fn _wv(out, o, tag, name): i64 {
     var tl = strlen(tag);
     memcpy(out + o, tag, tl);
     o = o + tl;
-    var n = syscall(0xF015, name, eb, 512);
-    if (n == 0) { memcpy(out + o, "unset", 5); return o + 5; }
-    memcpy(out + o, eb, n);
+    var v = getenv(name);   # 0: unset, "": set and empty
+    if (v == 0) { memcpy(out + o, "unset", 5); return o + 5; }
+    var n = strlen(v);
+    memcpy(out + o, v, n);
     return o + n;
 }
 fn main(): i64 {
@@ -249,7 +253,6 @@ fn main(): i64 {
     }
     if (wl == 0) { memcpy(w, "none", 4); wl = 4; }
     store8(w + wl, 0);
-    var eb = alloc(600);
     var lp = alloc(1024);
     var ll = strlen("$LOGC");
     memcpy(lp, "$LOGC", ll);
@@ -260,12 +263,12 @@ fn main(): i64 {
     var out = alloc(8192);
     var o = file_read_all(lp, out, 4096);   # append: a second step on the same word adds a line
     if (o < 0) { o = 0; }
-    o = _wv(out, o, "POISON=", "CYRIUS_POISON", eb);
-    o = _wv(out, o, " BOUNDS=", "CYRIUS_BOUNDS", eb);
-    o = _wv(out, o, " COVERAGE=", "CYRIUS_COVERAGE", eb);
-    o = _wv(out, o, " COVFILE=", "CYRIUS_COVERAGE_FILE", eb);
-    o = _wv(out, o, " DCE=", "CYRIUS_DCE", eb);
-    o = _wv(out, o, " PIE=", "CYRIUS_PIE", eb);
+    o = _wv(out, o, "POISON=", "CYRIUS_POISON");
+    o = _wv(out, o, " BOUNDS=", "CYRIUS_BOUNDS");
+    o = _wv(out, o, " COVERAGE=", "CYRIUS_COVERAGE");
+    o = _wv(out, o, " COVFILE=", "CYRIUS_COVERAGE_FILE");
+    o = _wv(out, o, " DCE=", "CYRIUS_DCE");
+    o = _wv(out, o, " PIE=", "CYRIUS_PIE");
     store8(out + o, 10);
     o = o + 1;
     file_write_all(lp, out, o);
@@ -289,6 +292,12 @@ CYR
     check "W0 cyrius.exe build --target=cx exits 0" 0 "$rc"
     check "W1 the cycc_cx self-build reads every switch unset" "$UNSET" "$(wlog cx)"
     check "W2 the user's x.cyr next, in the same process, sees all six again (restored)" "$SET" "$(wlog user)"
+    # 6.8.6: one that is set and empty comes back as that, not unset; DCE is the resolved value, so the CLI's own
+    rm -f "$T/w/log/user.log" "$T/w/log/cx.log" "$T/w/c/build/cycc_cx" "$T/w/c/build/cycc_cx.exe"
+    (cd "$T/w/c" && env CYRIUS_POISON= CYRIUS_BOUNDS= CYRIUS_COVERAGE= CYRIUS_COVERAGE_FILE= CYRIUS_DCE= CYRIUS_PIE= CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 \
+        timeout 300 wine "$T/w/home/bin/cyrius.exe" build --target=cx x.cyr out.cyx) > "$T/we.out" 2>&1 || :
+    check "W2 the six set and empty: unset for the cycc_cx self-build, empty again for the user's x.cyr" \
+        "$UNSET / POISON= BOUNDS= COVERAGE= COVFILE= DCE=0 PIE=" "$(wlog cx) / $(wlog user)"
     (cd "$T/w/c" && inherit CYRIUS_HOME="$T/w/home" CYRIUS_RESOLVED=1 timeout 300 wine "$T/w/home/bin/cyrius.exe" run out.cyx) > "$T/wr.out" 2>&1 || :
     check "W3 the cxvm self-build reads every switch unset" "$UNSET" "$(wlog cxvm)"
     # 6.7.12 — the PE self-host verifiers (src/main_win.cyr is the PE self-host source).
