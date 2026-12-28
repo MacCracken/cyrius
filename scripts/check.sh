@@ -2872,7 +2872,7 @@ _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 
 # 6.8.4 — `&f` in an aarch64 kernel image was 16 bytes below f (the instructions that set sp stand in front of the code),
 # and a call through it ran the end of the fn before: the map and an image that is booted, plain and with --pie (exit 77
-# without qemu-system-aarch64).
+# without qemu-system-aarch64). 6.8.6 — sp starts at a multiple of 16, which a processor asks for and QEMU does not.
 _chk_gate "$ROOT/tests/gates/platform/aarch64_kernel_fn_address.sh"
 
 # 6.8.4 — the same program (tests/fixtures/mem_chunks_kernel.cyr) in a riscv64 kernel image under qemu-system-riscv64:

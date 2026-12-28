@@ -16,12 +16,15 @@
 #          from the reading instruction's own; counted 16 bytes low, an `adrp` in the first 16 bytes of a page read 4096
 #          bytes too high. 1,500 reads a program, over a dozen pages, at four places of the code: 16 bytes apart, so that
 #          at two of them each page begins with one
+#   stack  those 16 bytes set sp to the end of the image's segment, down to a multiple of 16. A processor refuses a load
+#          or store through any other sp and QEMU does not, so no boot row can see it: half the kernels had one (6.8.6)
 #
 # mutant: entry_before_the_stack_setup src/backend/aarch64/fixup.cyr _entry_base "return _kernel_load_base(S) + 0x78 + 16;" => "return _kernel_load_base(S) + 0x78;" -> "map: (CYRIUS_PIE=0"
 # mutant: map_not_written_again src/backend/common/dce_words.cyr _dce_word_compact "    _emit_sym_dump(S, _entry_base(S), sw);" => "" -> "map: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: strings_left_behind src/backend/aarch64/fixup.cyr _a64_data "        sc = 1;\n" => "" -> "boots: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: pie_entry_first src/backend/aarch64/fixup.cyr _entry_base "    if (L64(S + 0x18FCA0) == 1) {" => "    if (_pie_mode == 1) { return 0x78; }\n    if (L64(S + 0x18FCA0) == 1) {" -> "boots: (CYRIUS_PIE=1"
 # mutant: page_of_a_global_16_low src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc = _entry_base(S) + coff;" => "var pc = _entry_base(S) + coff - 16;" -> "globals: (CYRIUS_PIE=1"
+# mutant: stack_not_a_multiple_of_16 src/backend/aarch64/fixup.cyr EMITELF_KERNEL "(base + memsz) & (0 - 16)" => "base + memsz" -> "stack: 0x40000000 0"
 # CHANGELOG [6.8.4]
 #
 # Exit 77 without qemu-system-aarch64, once the map rows are green; a FAIL under CYRIUS_REQUIRE_BOOT=1.
@@ -84,6 +87,28 @@ for m in "CYRIUS_PIE=0 CYRIUS_DCE=0" "CYRIUS_PIE=0 CYRIUS_DCE=1" "CYRIUS_PIE=1 C
     [ "$rc" = 0 ] && [ "$out" = ABCDEF ] && ok "boots: ($m) f runs through its address, and so does a closure" \
         || bad "boots: ($m) the image wrote '$out' (QEMU exit $rc), want 'ABCDEF'"
 done
+# at3 <word> <word> <word>: $a, the address that MOVZ and two MOVKs make.
+at3() { a=$(((($1 >> 5) & 0xFFFF) | ((($2 >> 5) & 0xFFFF) << 16) | ((($3 >> 5) & 0xFFFF) << 32))); }
+# The second kernel has 8 zero bytes more and no other code, so one of the two does not end at a multiple of 16.
+cp "$T/k.cyr" "$T/k0.cyr"
+{ cat "$T/k.cyr"; echo 'var z8[1];'; } > "$T/k8.cyr"
+for m in "0x40000000 0" "0x140300000 0"; do   # a base, CYRIUS_DCE
+    b=${m% *}; ends=
+    for k in k0 k8; do
+        rc=0; CYRIUS_DCE=${m#* } CYRIUS_KERNEL_BASE=$b "$T/main_aarch64" < "$T/$k.cyr" > "$T/k" 2> "$T/e" || rc=$?
+        if [ "$rc" != 0 ] || [ ! -s "$T/k" ]; then bad "stack: $m ($k) the image does not build, rc $rc: $(grep -m1 '^error' "$T/e" || true)"; continue; fi
+        lo=$(od -An -v -td8 -j80 -N8 "$T/k" | tr -d ' '); end=$((lo + $(od -An -v -td8 -j104 -N8 "$T/k")))
+        ends="$ends $((end & 15))"
+        # shellcheck disable=SC2046 # four words
+        set -- $(od -An -v -tu4 -j120 -N16 "$T/k")
+        op=$(printf '%x %x %x %x' $(($1 & 0xFFE0001F)) $(($2 & 0xFFE0001F)) $(($3 & 0xFFE0001F)) "$4")
+        at3 "$1" "$2" "$3"
+        if [ "$op" = "d2800009 f2a00009 f2c00009 9100013f" ] && [ "$a" = $((end & ~15)) ]; then
+            ok "stack: $m ($k) sp is the end of the image, down to a multiple of 16"
+        else bad "stack: $m ($k) sp is set to $a by '$op', and the image ends at $end"; fi
+    done
+    case $ends in " 0 8" | " 8 0") ;; *) bad "stack: $m the two images end at$ends past a multiple of 16: want 0 and 8, else nothing here is measured" ;; esac
+done
 if [ -n "$QEMU" ]; then
     reads=$(i=0; while [ "$i" -lt 1500 ]; do echo 'n = n + g;'; i=$((i + 1)); done)
     for k in 0 4 8 12; do
@@ -106,5 +131,5 @@ if [ -z "$QEMU" ]; then
     [ "${CYRIUS_REQUIRE_BOOT:-0}" != 1 ] || { echo "FAIL: $G: qemu-system-aarch64 absent but CYRIUS_REQUIRE_BOOT=1"; exit 1; }
     echo "SKIP: $G: no qemu-system-aarch64, so no image was started; the $GATE_ROWS map rows are green (exit 77: a SKIP, not a PASS)"; exit 77
 fi
-echo "PASS: $G: $GATE_ROWS rows: the address of a fn in an aarch64 kernel image is where the fn is, a call through it runs the fn, and a --pie image reads its globals and no other word"
+echo "PASS: $G: $GATE_ROWS rows: the address of a fn in an aarch64 kernel image is where the fn is, a call through it runs the fn, a --pie image reads its globals and no other word, and sp starts at a multiple of 16"
 exit 0
