@@ -53,8 +53,9 @@
 #   axis 13 (6.8.6) a shell with CYRIUS_TARGET_AGNOS=1 makes cycc.exe write an agnos program, though this CLI refuses
 #           --agnos: `[build] fae` makes it a FAE file with the project's name, and `src\main.cyr` is the file
 #           `src/main.cyr`. In a build for Windows the key does nothing and --no-fae beats CYRIUS_FAE=1. An entry two
-#           folders deep with includes beside it: typed with `\` or with `.\` in front, it is
-#           the file that `/` gives (the includes were `src\sub/bz.cyr`).
+#           folders deep with includes beside it: typed with `\`, with `.\` in front, or as a whole path with the
+#           drive's letter in the other case, it is the file that `/` gives (the includes were `src\sub/bz.cyr`, the
+#           entry `e.cyr`). The same where the project's root is a drive's own.
 #   axis 14 (6.8.6) `--win` beats a format that the shell names (CYRIUS_TARGET_WIN=0, _AGNOS, _EFI, CYRIUS_MACHO,
 #           CYRIUS_MACHO_ARM, CYRIUS_FAE): with _AGNOS it wrote an agnos ELF, with _WIN=0 a Linux one, rc 0. Without
 #           --win the shell's format stands. `capacity --win` measures the same program under each of them.
@@ -64,6 +65,8 @@
 # mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "    _cc_flag_inject(inj);" => "" -> "axis 12"
 # mutant: win_capacity_format cbt/build.cyr _win_capacity_spawn "    _cc_win_format(inj);" => "" -> "axis 14: capacity"
 # mutant: win_dust_backslash src/backend/fae/dust.cyr _dust_path "if (load8(p + j) == 92) { store8(p + j, 47); }" => "" -> "axis 13: the entry with"
+# mutant: win_drive_case cbt/fae.cyr _fae_fold "return c + 32;" => "return c;" -> "axis 13: the whole path"
+# mutant: win_drive_root cbt/fae.cyr _fae_entry "if (load8(&cwd + n - 1) == 47) { n = n - 1; }" => "" -> "axis 13: the drive's own"
 # mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
 # mutant: win_empty_lost cbt/build.cyr _cc_win_env_save "getenv(_cc_win_env_name(vec_get(inj, i)))" => "_win_getenv_alloc(_cc_win_env_name(vec_get(inj, i)))" -> "axis 11: run --bounds, CYRIUS_BOUNDS set and empty"
 # mutant: win_build_in_place cbt/build.cyr compile "var w_out = _cbt_out_tmp_name(output);" => "var w_out = output;" -> "axis 10"
@@ -396,6 +399,20 @@ for e in 'src\sub\e.cyr' '.\src\sub\e.cyr'; do
     made "axis 13: the entry with $e" "$wantp" CYRIUS_TARGET_AGNOS=1 "$e" f.out
     cmp -s "$W/p/f.out" "$W/f.fae" || fail "axis 13: the entry with $e: not the file that src/sub/e.cyr gives"
 done
+# A whole path: nothing beside the entry is found then (`_source_incdir`), so the entry is a file with no include.
+made "axis 13: a file with no include" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 src/main.cyr f.out
+cp "$W/p/f.out" "$W/f.fae" 2> /dev/null || true
+full=$(winepath -w "$W/p/src/main.cyr" 2> /dev/null)
+low=$(printf '%s' "$full" | cut -c1 | tr 'A-Z' 'a-z')$(printf '%s' "$full" | cut -c2-)
+[ "$full" != "$low" ] || fail "axis 13: winepath gave no capital drive letter: '$full'"
+for e in "$full" "$low"; do
+    made "axis 13: the whole path $e" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 "$e" f.out
+    cmp -s "$W/p/f.out" "$W/f.fae" || fail "axis 13: the whole path $e: not the file that src/main.cyr gives"
+done
+# A drive of its own for the project: its root ends in the separator (`P:\`).
+ln -s "$W/p" "$WP/dosdevices/p:"
+made "axis 13: the drive's own root" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 'p:\src\main.cyr' f.out
+rm -f "$WP/dosdevices/p:"
 made "axis 13: the key, a build for Windows" pe - src/main.cyr f.out
 made "axis 13: --no-fae, CYRIUS_FAE=1 in the shell" pe CYRIUS_FAE=1 --no-fae src/main.cyr f.out
 [ "$FAIL" = "$x" ] && echo "  ok axis 13: [build] fae and the project's name reach cycc.exe when the shell names agnos; a build for Windows is a PE with the key and with --no-fae over CYRIUS_FAE=1"
