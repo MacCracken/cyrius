@@ -52,7 +52,8 @@ placements and links; an item's text is its proposal or its section, here or in 
 review's S3 (niyama's search, decimal text), `--poison` gives no address a second owner, and the repairs of the language, the
 library and the tools that the user placed with them (2026-12-25). Record: CHANGELOG [6.8.5].
 
-**After 6.8.5:** dead code taken out for Windows and Intel macOS, then item 5, the default build. The rest of S3 waits for a size from the user
+**6.8.6** (open since 2026-12-28): dead code taken out for Windows and Intel macOS, then item 5, the default build, and the four issues placed there
+(two of 6.8.5's, two of the user's filing, 2026-12-28). The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).
 
 **v6.9.x** (the user, 2026-12-27: "will be apart of 6.9.x work"), after the v6.8.x closeout

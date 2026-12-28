@@ -284,10 +284,12 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.6** (2)
+**6.8.6** (4)
 
 - [A struct over 8 bytes becomes its first word behind two shapes of a generic call](2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md)
 - [An x86_64 `kernel;` image that is an ELF32 cuts a load base of 4 GiB or more to 32 bits, without a word](2026-12-27-an-x86-elf32-kernel-cuts-a-load-base-of-4-gib-to-32-bits.md)
+- [`var s: *Size = &at;` takes the address of another struct, which `width(&at)` refuses](2026-12-28-a-pointer-to-another-struct-is-stored-in-a-typed-pointer-unchecked.md)
+- [`case 6: case 7: return 1;` does nothing for 6, and no message says so](2026-12-28-stacked-case-labels-leave-the-first-one-empty-with-no-message.md)
 
 **7.0.0** (2)
 

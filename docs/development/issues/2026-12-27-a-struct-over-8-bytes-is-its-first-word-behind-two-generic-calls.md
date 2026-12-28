@@ -1,8 +1,9 @@
 # A struct over 8 bytes becomes its first word behind two shapes of a generic call
 
-**Status:** 🟡 **OPEN**, waits for one answer of the user (below): a wrong value, no diagnostic. Reproduced on 6.8.4 and on 6.8.5's
+**Status:** 🟡 **OPEN**: a wrong value, no diagnostic. Reproduced on 6.8.4 and on 6.8.5's
 tree, on x86_64, aarch64, riscv64 and cx.
-**Placement:** 6.8.6 (once the user has answered); found by 6.8.5's review of the generics. Never 7.x.
+**Decision (user, 2026-12-28, at the 6.8.6 open):** D3 — refuse both, as their neighbours are.
+**Placement:** 6.8.6 — found by 6.8.5's review of the generics. Never 7.x.
 **Discovered:** 2026-12-27, by lane decl's unit N2 and its review
 **Severity:** Medium: a silent wrong value, compile rc 0
 **Affects:** `return g<T>(x);` in a generic fn that returns `i64`, and a store through `g(&local).field`, `g` a generic fn
