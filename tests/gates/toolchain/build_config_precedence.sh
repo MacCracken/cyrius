@@ -16,8 +16,9 @@
 #
 # 6.8.6: `dce` is one key for every verb that compiles a program, and the compiler gets the resolved value whatever rung
 # gave it (CYRIUS_DCE=1 or =0; it got nothing for `dce = false`); `--no-dce` is `build`'s other argument. One row for each
-# verb: what is run, tested or judged is what `build` builds. distlib and package hand over what the shell has; capacity is
-# always compiled without it. A verb that joins main()'s list of those that compile and has no row here is a FAIL.
+# verb: what is run, tested or judged is what `build` builds. distlib, publish and package hand over what the shell has;
+# capacity is always compiled without it. A verb that joins main()'s list of those that compile and has no row here is a
+# FAIL.
 #
 # ROWS, per read key: default; manifest beats default; environment beats manifest; argument beats
 # environment. CYRIUS_DCE: empty = unset, 0 / 1 accepted, anything else refused by name. Plus: a
@@ -44,6 +45,7 @@
 # mutant: dce_build_alone cbt/cyrius.cyr main "if (_cfg_apply_dce(cmd) != 0) { return 1; }" => "" -> "dce: cyrius run"
 # mutant: dce_coverage_left_out cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"coverage\") == 1) { return 1; }\n" => "" -> "dce: cyrius coverage"
 # mutant: dce_distlib_hands cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"distlib\") == 1 || streq(v, \"publish\") == 1) { return 0; }\n" => "" -> "dce: cyrius distlib"
+# mutant: dce_publish_hands cbt/manifest.cyr _cfg_dce_verb " || streq(v, \"publish\") == 1" => "" -> "dce: cyrius publish"
 # mutant: dce_package_reads cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"package\") == 1) { return 0; }\n" => "" -> "dce: cyrius package"
 # mutant: dce_capacity cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"capacity\") == 1) { return 2; }\n" => "" -> "dce: cyrius capacity"
 # mutant: dce_verb_without_row cbt/cyrius.cyr main "if (streq(cmd, \"build\") == 1 || streq(cmd, \"run\") == 1 ||" => "if (streq(cmd, \"build\") == 1 || streq(cmd, \"retry\") == 1 || streq(cmd, \"run\") == 1 ||" -> "no row here says"
@@ -158,7 +160,7 @@ for v in "doctest src/doc.cyr" "coverage --exec=src/main.cyr" audit; do
     vd 0 'dce = false\n' - $v
 done
 rm -f "$W/p/tests/a.tcyr"
-# distlib checks a bundle whose fns nothing calls (publish runs the same fn): it hands over nothing of its own
+# distlib, and publish through it, checks a bundle whose fns nothing calls: they hand over nothing of their own
 printf '1.0.0\n' > "$W/p/VERSION"; ln -s "$ROOT/lib" "$W/stub/lib"
 for c in cycc_aarch64 cycc_riscv64; do   # the sidecar's verify wants one for each target; only the host's compile is judged here
     printf '#!/bin/sh\ncat > /dev/null\necho x\n' > "$W/stub/bin/$c"; chmod +x "$W/stub/bin/$c"
@@ -166,7 +168,10 @@ done
 vd unset 'dce = true\n[lib]\nmodules = ["src/doc.cyr"]\n' - distlib
 [ -s "$W/p/dist/p.cyr" ] || fail "dce: cyrius distlib wrote no bundle, so its self-check did not run: $(head -2 "$W/vb.out" | tr '\n' ' ')"
 vd 0 '[lib]\nmodules = ["src/doc.cyr"]\n' CYRIUS_DCE=0 distlib
-rm -rf "$W/stub/lib" "$W/stub/bin/cycc_aarch64" "$W/stub/bin/cycc_riscv64" "$W/p/VERSION" "$W/p/dist"
+rm -rf "$W/p/dist"
+vd unset 'dce = true\n[lib]\nmodules = ["src/doc.cyr"]\n' "GIT_DIR=$W/nogit" publish   # its `git tag` finds no repository
+[ -s "$W/p/dist/p.cyr" ] || fail "dce: cyrius publish wrote no bundle, so its self-check did not run: $(head -2 "$W/vb.out" | tr '\n' ' ')"
+rm -rf "$W/stub/lib" "$W/stub/bin/cycc_aarch64" "$W/stub/bin/cycc_riscv64" "$W/p/VERSION" "$W/p/dist" "$W/p/cyrius.lock"
 # package is left as it was (the user, 2026-10-15: 6.7.13's D44): what the shell has, whatever the manifest says
 vd unset 'dce = true\n' - package
 vd 1 'dce = false\n' CYRIUS_DCE=1 package
@@ -188,14 +193,14 @@ bad() {   # bad <manifest line> <env or -> <text>
 bad '' CYRIUS_DCE=true 'error: CYRIUS_DCE must be 0 or 1 (or unset): true'
 bad 'dce = "yes"\n' - 'error: cyrius.cyml [build] dce must be true or false'
 rm -rf "$W/p/vt" "$W/p/fuzz" "$W/p/benches" "$W/p/tests"
-# a verb that joins main()'s list of those that compile gets a row here (publish has distlib's)
+# a verb that joins main()'s list of those that compile gets a row here
 n=0
 for v in $(sed -n '/# AUTO_DEPS_VERBS BEGIN/,/# AUTO_DEPS_VERBS END/p' cbt/cyrius.cyr | grep -o 'streq(cmd, "[a-z]*")' | sed 's/.*"\([a-z]*\)".*/\1/' | sort -u); do
     n=$((n + 1))
-    case "$ASKED publish " in *" $v "*) ;; *) fail "dce: cyrius $v compiles, and no row here says what it hands the compiler" ;; esac
+    case "$ASKED " in *" $v "*) ;; *) fail "dce: cyrius $v compiles, and no row here says what it hands the compiler" ;; esac
 done
 [ "$n" -ge 15 ] || fail "dce: only $n verbs read from the AUTO_DEPS_VERBS list of cbt/cyrius.cyr"
-[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib and package what the shell has, capacity always 0; no verb that compiles is left out"
+[ "$FAIL" = "$x" ] && echo "  ok dce (verbs): run, test, check, bench, fuzz, smoke, soak, doctest, coverage --exec and audit hand the compiler the resolved value; distlib, publish and package what the shell has, capacity always 0; no verb that compiles is left out"
 
 # ── strict: READ (6.7.19's D6) ──────────────────────────────────────────────────────────
 # `[build] strict = true` hands cycc `--strict` (one public fn defined in two files is refused —
