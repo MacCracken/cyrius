@@ -6,8 +6,9 @@
 # so all it wants of macOS is where it is mapped, how it starts, and the system calls. The child maps the segment where
 # the header says and stops. The parent gives it the registers of the thread state and a stack with the arguments and
 # this program's environment, and runs it under PTRACE_SYSCALL: a Darwin number becomes the Linux one on the way in,
-# and an error comes back as Darwin says it, carry set and the errno positive (Linux's errno: they differ above 34).
-# So the header is read as macOS reads it: a segment too short for its code, or a wrong entry, fails here too.
+# and an error comes back as Darwin says it, carry set and the errno positive (Linux's errno: 11, EAGAIN, and those
+# above 34 differ). So the header is read as macOS reads it: a segment too short for its code, or a wrong entry, fails
+# here too.
 #
 # It knows the calls a compiler and a formatter make (_nr below). It is for a gate's probes, not for the corpus:
 # signals, threads, fork and sockets are Darwin's own and are not here.
