@@ -2712,6 +2712,9 @@ fn _cex_operand(S, ti): i64 {
         ti = ti + 1;
         while (TOKTYP(S, ti) == 41) { if (TOKTYP(S, ti + 1) == 2) { ti = ti + 2; } else { return ti; } }
         if (TOKTYP(S, ti) == 10) { return _cex_group(S, ti); }
+        # 6.8.6: `kf<i64, i64>(1)`, a call that is refused, is one operand. Its `,` ended an enum's value or a value of a
+        # `case` list, and what stood behind it was one more error.
+        if (TOKTYP(S, ti) == 19) { var o = _ugc_open(S, ti); if (o >= 0) { return _cex_group(S, o); } }
         return ti;
     }
     if (TOKTYP(S, ti + 1) == 10) { if (t != 1) { if (t != 61) { if (t != 30) { return _cex_group(S, ti + 1); } } } }

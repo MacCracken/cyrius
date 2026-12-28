@@ -18,6 +18,7 @@
 # mutant: hit_on_another_value src/frontend/parse/switch.cyr _sw_case_hit "return EJCC(S, 0x84);" => "return EJCC(S, 0x85);" -> "T (x86"
 # mutant: hit_not_patched src/frontend/parse/switch.cyr PARSE_SWITCH "EPATCH(S, vec_get(_sw_hits, hn));" => "" -> "T (x86"
 # mutant: u128_low_word src/frontend/parse/switch.cyr _sw_case_hit "if (swh != 0 - 1) {" => "if (0 == 1) {" -> "T (x86"
+# mutant: type_arguments_part_it src/frontend/parse/fn/const_eval.cyr _cex_operand "if (o >= 0) { return _cex_group(S, o); }" => "" -> "L13 (x86"
 # mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "                    case_count = case_count + 1;\n                }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "                    case_count = case_count + 1;\n                }\n                lgo = 0;" -> "T (x86"
 set -u
 G=switch_labels
@@ -92,6 +93,9 @@ row L7 "no : after the last" no "$E2:50: expected ':', got return" "$(sw 'case 1
 row L8 "no , between two" no "$E2:47: expected ':', got number 2" "$(sw 'case 1 2, 3: return 1;')syscall(60, f(1));\n"
 row L9 "a range is no value" no "$E2:49: expected ':', got '.'" "$(sw 'case 6, 7..9: return 1;')syscall(60, f(1));\n"
 row L10 "an array's size is one value" no "error:<source>:1:17: expected ']', got ','" 'var a: i64[1 + 1, 2];\nsyscall(60, 1);\n'
+KF='fn kf<T, U>(a: T): i64 { return a; }\n'
+row L13 "a call with type arguments is one value" no "error:<source>:3:45: unknown name 'kf' $UK|error:<source>:3:62: unknown name 'zz' $UK" "$KF$(sw 'case kf<i64, i64>(1), zz: return 1;')syscall(60, f(1));\n"
+row L14 "... two compares of constants are two: 1 and 0" 55 - "$(sw 'case K < 7, K > (9): return 5;')syscall(60, f(1) + f(0) * 10);\n"
 
 # the body of `case 6, 7:` is there once: the image grows by one compare, not by a second body
 B='r = r * 3 + d; r = r ^ d * 5; r = r + d * 7; r = r - d / 3; r = r * 9 + d; r = r ^ d * 11; r = r + d * 13; r = r * 15 - d;'
