@@ -37,6 +37,7 @@
 # mutant: window_back src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 0x1DC000;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
 # mutant: window_decimal src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 1949696;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
 # mutant: map_live src/main.cyr - "#   0x1DC000  (FREED v6.5.26" => "#   0x1DC000  (v6.5.26" -> "axis 4: heap map still describes 0x1DC000"
+# mutant: relocs_before_dce src/backend/x86/fixup.cyr FIXUP "        if (dce == 0) { _pe_reloc_layout(S); _pe_layout_caps(S); }" => "        _pe_reloc_layout(S);\n        if (dce == 0) { _pe_layout_caps(S); }" -> "axis 5"
 # mutant: linux_table_small src/frontend/parse/fn/table.cyr _fnt_grow "    if (nc > 131072) {" => "    if (nc > 2048) {" -> "axis 2: the Linux build of the same full-stdlib source regressed"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -144,6 +145,29 @@ else
     echo "  FAIL axis 4: heap map still describes 0x1DC000 as a live region — it is now lazily allocated"
     fail=1
 fi
+
+# --- axis 5: CYRIUS_DCE=1 — the table holds the relocations of the code that stays (6.8.6) ---
+# It was filled from the longer code first and once more behind it: 66,000 relocations in a dead fn refused an image that
+# keeps two, and a table over 75 % full said so twice.
+stores() {   # stores <n> <fn>: a program whose fn <fn> stores a global n times, two relocations each
+    awk -v n="$1" -v f="$2" 'BEGIN { print "var G = 0;"; print "fn " f "(): i64 {"; for (i = 0; i < n; i++) print "    G = G + 1;"; print "    return 7;"; print "}"
+        if (f != "main") print "fn main(): i64 { return 7; }"; print "var e = main();"; print "syscall(60, e);" }'
+}
+stores 33000 dead > "$D/dead.cyr"; stores 25000 main > "$D/live.cyr"
+rc=0; CYRIUS_TARGET_WIN=1 CYRIUS_DCE=1 "$CC" < "$D/dead.cyr" > "$D/o.bin" 2> "$D/e.err" || rc=$?
+rc0=0; CYRIUS_TARGET_WIN=1 CYRIUS_DCE=0 "$CC" < "$D/dead.cyr" > "$D/o0.bin" 2> "$D/e0.err" || rc0=$?
+if [ "$rc" = 0 ] && [ -s "$D/o.bin" ] && [ "$(wc -c < "$D/o.bin")" -lt 8192 ] && [ "$rc0" = 1 ] && grep -q 'base-relocation table full' "$D/e0.err"; then
+    echo "  ok axis 5: 66,000 relocations of a dead fn refuse the image without the flag, and with it none of them is in the table ($(wc -c < "$D/o.bin") B)"
+else
+    echo "  FAIL axis 5: 66,000 relocations of a dead fn: rc $rc with the flag (want 0), rc $rc0 without (want 1): $(head -1 "$D/e.err")"
+    fail=1
+fi
+for d in 0 1; do
+    CYRIUS_TARGET_WIN=1 CYRIUS_DCE=$d "$CC" < "$D/live.cyr" > "$D/o.bin" 2> "$D/e.err" || true
+    n=$(grep -c 'base-relocation table is over 75% full' "$D/e.err" || true)
+    if [ -s "$D/o.bin" ] && [ "$n" = 1 ]; then echo "  ok axis 5: 50,000 live ones, CYRIUS_DCE=$d: one warning"
+    else echo "  FAIL axis 5: 50,000 live relocations, CYRIUS_DCE=$d: $n warnings (want 1), $(wc -c < "$D/o.bin") B"; fail=1; fi
+done
 
 [ "$fail" -eq 0 ] || { echo "FAIL: pe-reloc-cap-full-stdlib"; exit 1; }
 echo "PASS: pe-reloc-cap-full-stdlib — full-stdlib Windows builds succeed; the relocation table is lazily allocated, not a fixed 64 KB ceiling"

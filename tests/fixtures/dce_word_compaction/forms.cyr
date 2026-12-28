@@ -69,7 +69,7 @@ fn pass(name, site, tgt, want): i64 {
     store8(&live, 1);
     store8(&swept, 2);
     _dcw_end = 48;
-    _dcw_gone = 0;
+    _dce_gone = 0;
     _dce_host_build(S, 2);
     var n = _dce_word_compact(S, &live, &swept, 2, NOP);
     var got = 0 - 9;

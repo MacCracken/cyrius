@@ -5,8 +5,7 @@
 # WHY. This target filled its dead bodies with nops from 6.6.1 to 6.8.5 and gave a stub table as the reason. No such
 # table is in the way: the image is static, and the shared stubs of a run-time system call are reached by calls that the
 # pass repairs. What crashed on an Intel Mac before 6.6.1 was the data, which follows the code in this format and did
-# not move with it. It moves since 6.7.11 (`_wp_data_follows`, for `kernel;` and CYRIUS_WX=0), so the same repair serves
-# here.
+# not move with it. Since 6.8.6 it is laid out again behind the shorter code (x86/fixup.cyr _fx_relay), as in every layout.
 #
 # HOW IT RUNS WITHOUT A MAC. tests/fixtures/darwin_x86_run.cyr maps the image where its header says and answers its
 # system calls from Linux. The same images ran on ach when this was written; the ach leg of scripts/cross-os-selfhost.sh
@@ -19,7 +18,7 @@
 #   header    the segment's filesize is the file's size, its vmsize holds that, the section fits, the entry is the first
 #             instruction
 #   ir3       the same with CYRIUS_IR=3, whose own pass takes bytes out of live fns first
-#   pie       --pie reaches its data by distances that the pass cannot repair: it declines, says so, and runs
+#   pie       the same with --pie, whose data and fn addresses are distances
 #   cyrfmt    a shipped tool: under half its size, and it formats a file as the ELF does
 #   itself    the compiler, compacted, writes itself
 #
@@ -33,16 +32,16 @@
 #     (table_left_ir3)
 #   - it prints `&array & 15`: a program whose arrays stand on 8 instead of 16 runs on and ends well (arrays_on_8)
 #
-# mutant: data_stays src/backend/x86/fixup.cyr _fx_dce_compact "if (kmode == 1 || _wx_active(S) == 0) {" => "if (kmode == 1) {" -> "runs: compacted"
+# mutant: data_stays src/backend/x86/fixup.cyr _fx_relay "if (_wx_active(S) == 0) { dbase = entry + GCP(S); }" => "" -> "runs: compacted"
 # mutant: geometry_before src/backend/macho/emit_x86.cyr EMITMACHO_EXEC "    var cp = GCP(S);" => "    var cp = (_dce_code_end + 7) & (0 - 8);" -> "runs: compacted"
 # mutant: filesize_short src/backend/macho/emit_x86.cyr EMITMACHO_EXEC "_macho_w64(O, o, seg_filepg);     # filesize" => "_macho_w64(O, o, seg_filepg - 4096);     # filesize" -> "header"
 # mutant: stub_site_left src/common/ir.cyr wp_compact "        if (_wp_dead_xfer(S, src, tgt) == 0) {" => "        if ((load8(da - 1) != 0xE8 || tgt < src) && _wp_dead_xfer(S, src, tgt) == 0) {" -> "runs: compacted"
-# mutant: strings_left src/common/ir.cyr _wp_data_fix "if (pft != 1) { return 0; }" => "return 0;" -> "runs: compacted"
-# mutant: fn_address_left src/common/ir.cyr wp_compact "S64(_codebuf_base + pcoff, pcur - _wp_shift(S, poff3));" => "S64(_codebuf_base + pcoff, pcur);" -> "runs: compacted"
-# mutant: arrays_on_8 src/common/ir.cyr _wp_data_end "if (((old - ncp) & 15) != 0) {" => "if (((old - ncp) & 15) == 0) {" -> "runs: compacted"
+# mutant: strings_left src/backend/x86/fixup.cyr _fx_patch "_fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_addr(coff, _fx_str_va(dbase, _gv_isz, idx), entry, kmode); }" -> "runs: compacted"
+# mutant: fn_address_left src/backend/x86/fixup.cyr _fx_patch "_fx_patch_fn(coff, idx, entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_fn(coff, idx, entry, kmode); }" -> "runs: compacted"
+# mutant: arrays_on_8 src/backend/x86/fixup.cyr _fx_relay "_fx_var_layout(S, dbase, pfx)" => "_fx_var_layout(S, dbase + 8, pfx)" -> "runs: compacted"
 # mutant: table_left src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;" -> "runs: compacted"
 # mutant: table_left_ir3 src/common/ir.cyr wp_compact "var nrel = tg - _wp_shift(S, tg) - new_tcp;" => "var nrel = rel;\n            if (_wp_post_patch == 1) { nrel = tg - _wp_shift(S, tg) - new_tcp; }" -> "ir3: compacted"
-# mutant: declines_again src/backend/common/runtime.cyr _dce_compact_why "    var fmt = _emit_fmt(S);" => "    var fmt = _emit_fmt(S);\n    if (fmt == 1) { return \"it waits\"; }" -> "shrinks"
+# mutant: declines_again src/backend/common/runtime.cyr _dce_compact_why "    return _wp_registry_why();" => "    if (_emit_fmt(S) == 1) { return \"it waits\"; }\n    return _wp_registry_why();" -> "shrinks"
 # CHANGELOG [6.8.6]
 #
 # Exit 77 = no x86_64 Linux: nothing here can be run.
@@ -203,10 +202,10 @@ if image ir3 "$T/i0" "$T/p.cyr" CYRIUS_IR=3 && image ir3 "$T/i1" "$T/p.cyr" CYRI
     runs "ir3: plain" "$T/i0"
     runs "ir3: compacted" "$T/i1"
 fi
-if image pie "$T/e1" "$T/p.cyr" CYRIUS_PIE=1 CYRIUS_DCE=1; then
-    if grep -q '^note: .* bytes NOPed; compaction declined on x86_64 Mach-O: position-independent code ' "$T/e1.err"; then ok "pie: it declines, and says why"
-    else bad "pie: no reason, or another: $(cat "$T/e1.err")"; fi
-    runs "pie: runs" "$T/e1"
+if image pie "$T/e0" "$T/p.cyr" CYRIUS_PIE=1 && image pie "$T/e1" "$T/p.cyr" CYRIUS_PIE=1 CYRIUS_DCE=1; then
+    shorter "pie: shrinks" "$T/e0" "$T/e1"
+    runs "pie: plain" "$T/e0"
+    runs "pie: compacted" "$T/e1"
 fi
 
 # src/common/ir.cyr with one level of its indent gone, so the tool has work on most lines

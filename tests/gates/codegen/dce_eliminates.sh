@@ -25,8 +25,8 @@
 #
 # Mutants (programs/dev/mutate.cyr): the compaction declined everywhere, the dead code padded as before v6.5.72; cause 6
 # above put back, a fn address left unrepaired; and the float probe refused.
-# mutant: compaction_off src/backend/common/runtime.cyr _dce_compact_why "return rw;" => "return \"off\";" -> "axis1: no elimination line"
-# mutant: fn_address_stale src/common/ir.cyr wp_compact "if (pft == 3) {" => "if (pft == 99) {" -> "axis2: the eliminated cycc"
+# mutant: compaction_off src/backend/common/runtime.cyr _dce_compact_why "return _wp_registry_why();" => "return \"off\";" -> "axis1: no elimination line"
+# mutant: fn_address_stale src/backend/x86/fixup.cyr _fx_patch "_fx_patch_fn(coff, idx, entry, kmode);" => "if (_dce_gone == 0) { _fx_patch_fn(coff, idx, entry, kmode); }" -> "axis2: the eliminated cycc"
 # mutant: float_probe_refused lib/fmt.cyr - "fn fmt_float(val, decimals): i64 {" => "fn fmt_float_gone(val, decimals): i64 {" -> "axis3: the float probe did not compile"
 #   (axis 3 answered SKIP, exit 77, when its probe did not compile with the compiler under test. CHANGELOG [6.7.22])
 # Then 6.8.1's: a removed fn's switch table kept in the registry, and the audit walking with the count from before the move
@@ -146,9 +146,8 @@ _text_ends() {   # $1 = ELF -> "<offset past the last nonzero .text byte> <.text
 # swept: j calls of a live fn (5 bytes each) in the dead fn walk the deleted length's residue, k at
 # the top level walk the moved code end through all 8 — and the sweep fails if no variant has the
 # shape. Mutation: FIXUP's `_cp2 = _dce_code_end - _wpd2` dropped -> RED at that variant.
-# With CYRIUS_WX=0 the data follows the code and moves down with it by a multiple of 16, so .text
-# may end one 8-byte block past that boundary, never more; the same rounding from the padded end
-# cost a further 16 bytes (`_wp_data_end`; mutation: its `_wp_code_end` back to GCP -> RED).
+# With CYRIUS_WX=0 the data follows the code and is laid out again behind it (6.8.6, x86/fixup.cyr _fx_relay), so .text
+# ends there too; 6.7.11 - 6.8.5 moved the data by a multiple of 16 and could leave 8 bytes more.
 sy_gen() {   # $1 = j calls of `nop0()` in the dead fn, $2 = k at the top level
   printf 'fn dead_a(x): i64 { var q = x * 3;'
   _i=0; while [ "$_i" -lt "$1" ]; do printf ' nop0();'; _i=$((_i + 1)); done
@@ -177,13 +176,8 @@ for j in 0 1; do
       [ "$L1" = $((L0 - E5)) ] || {
         echo "FAIL dce_eliminates axis5 ($v WX=$WX): sy.cyr's compacted code ends at .text+$L1, want $((L0 - E5)) (the plain $L0 - $E5 eliminated):"
         echo "  the bytes after the last instruction are stale pre-compaction code, not zero"; exit 1; }
-      if [ "$WX" = 1 ]; then
-        [ "$N1" = $(( (L1 + 7) / 8 * 8 )) ] || { echo "FAIL dce_eliminates axis5 ($v): .text is $N1 B, want $L1 rounded up to 8 ($E5 B eliminated)"; exit 1; }
-        if [ $((L1 % 8)) = 0 ] && [ $((E5 % 8)) != 0 ]; then shaped=$((shaped + 1)); fi
-      else
-        [ $((N1 - (L1 + 7) / 8 * 8)) -le 8 ] || { echo "FAIL dce_eliminates axis5 ($v WX=0): .text is $N1 B, more than one 8-byte block past $L1 rounded up to 8 ($E5 B eliminated)"; exit 1; }
-        [ $(((N0 - N1) % 16)) = 0 ] || { echo "FAIL dce_eliminates axis5 ($v WX=0): the data moved $((N0 - N1)) B (.text $N0 -> $N1), not a multiple of 16"; exit 1; }
-      fi
+      [ "$N1" = $(( (L1 + 7) / 8 * 8 )) ] || { echo "FAIL dce_eliminates axis5 ($v WX=$WX): .text is $N1 B, want $L1 rounded up to 8 ($E5 B eliminated)"; exit 1; }
+      if [ $((L1 % 8)) = 0 ] && [ $((E5 % 8)) != 0 ]; then shaped=$((shaped + 1)); fi
     done
     chmod +x "$T/sy1"; got=0; "$T/sy1" || got=$?
     [ "$got" = 0 ] || { echo "FAIL dce_eliminates axis5: the compacted sy.cyr ($v) exits $got, want 0"; exit 1; }

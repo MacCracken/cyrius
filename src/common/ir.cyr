@@ -1870,33 +1870,6 @@ fn _wp_dead_xfer(S, src, tgt): i64 {
     return 1;
 }
 
-# Where the data follows the code (`_wp_data_follows`: a kernel image, CYRIUS_WX=0, an x86_64
-# Mach-O), the new code end: 8-aligned like FIXUP's, and moved down by a multiple of 16 so every
-# array FIXUP padded to 16 against the old data base keeps its alignment (8 bytes of zero pad when
-# the plain move would be 8 mod 16). GCP is still FIXUP's aligned code end, which is the old data
-# base's offset (these layouts have no W^X pad).
-# 6.7.20: rounded from the CODE's end moved down (`_wp_code_end`, FIXUP's pre-pad end), not from
-# the padded end, which carried up to 7 bytes of the old pad into the new one. CHANGELOG [6.7.20]
-fn _wp_data_end(S): i64 {
-    var old = GCP(S);
-    var ncp = (_wp_code_end - _wp_deleted + 7) & (0 - 8);
-    if (((old - ncp) & 15) != 0) { ncp = ncp + 8; }
-    return ncp;
-}
-
-# A data address FIXUP patched as an imm64 (a string, ftype 1, or a global, ftype 0 below the
-# variable count — the only ftype-0 sites it patches) moves down by the data's move.
-fn _wp_data_fix(S, pcoff, praw, dshift): i64 {
-    var pft = praw >> 56;
-    if (pft == 0) {
-        if ((praw & 0x00FFFFFFFFFFFFFF) >= GVCNT(S)) { return 0; }
-    } else {
-        if (pft != 1) { return 0; }
-    }
-    S64(_codebuf_base + pcoff, L64(_codebuf_base + pcoff) - dshift);
-    return 0;
-}
-
 # The redefined fns' losing bodies (`_fnr_add`, util.cyr) move like the fn ranges. The CYRIUS_IR=3
 # seam compacts BEFORE FIXUP's dead-code seed pass asks `_dce_in_loser` about them: left
 # pre-move, a range lay over whatever moved into it (the winner's redirect jump, a top-level
@@ -1926,13 +1899,11 @@ fn wp_compact(S): i64 {
     # x86 family only: aarch64 and riscv64 keep no position tables of this shape and have a pass of
     # their own that reads the words (backend/common/dce_words.cyr), and cx is bytecode.
     if (_BACKEND_X86_CODE == 0) { return 0; }
-    # kmode 2/3 (shared / object) use rip-relative disp32 to data, which nothing records —
-    # the same exclusion the per-fn pass has carried since v5.6.27.
-    if (L64(S + 0x18FCA0) > 1) { return 0; }
-    # ⚠ The PIE exclusion lives at the CALL SITES, not here: `_pie_mode` is declared in the x86
-    # driver and this file is compiled into all seven forks — referencing it here breaks the cx
-    # build (`undefined variable '_pie_mode'`), the exact shared-file/per-target-symbol trap
-    # v6.5.66 shipped once already.
+    # At the seam (CYRIUS_IR=3) not for `shared;` / `object;`, the exclusion the per-fn pass has carried since v5.6.27.
+    # ⛔ The runs go too. They are NOPs in LIVE fns. Left in the table, CYRIUS_DCE=1's pass took them for dead bodies: a
+    # jump to the start of one became a trap, or the build was refused (_wp_dead_xfer). After the patch walk a `shared;`
+    # image compacts: _fx_relay writes its rip-relative addresses again. CHANGELOG [6.8.6]
+    if (_wp_post_patch == 0) { if (L64(S + 0x18FCA0) > 1) { _wpnr_n = 0; return 0; } }
     if (_wpnr_n == 0) { return 0; }
     # A saturated registry means an INCOMPLETE repair list, and a partial repair is worse
     # than none. Decline the whole pass: correct code, merely unoptimised.
@@ -1940,13 +1911,6 @@ fn wp_compact(S): i64 {
     if (_wpjs_ovf == 1) { return 0; }
     if (_wpsw_ovf == 1) { return 0; }
     _wp_sort_prefix(S);
-    # 6.7.11 — a kernel image, CYRIUS_WX=0 and an x86_64 Mach-O put the data right after the code, so in the
-    # post-patch pass it moves down by `dshift` and every data address FIXUP patched moves with
-    # it (stage 1b); the new code end is `ncp`, set after stage 6. Under W^X the data segment is
-    # frozen where it was (`_wx_dbase_frozen`) and nothing here runs.
-    var dshift = 0;
-    var ncp = 0;
-    if (_wp_post_patch == 1) { if (_wp_data_follows == 1) { ncp = _wp_data_end(S); dshift = GCP(S) - ncp; } }
     # Stage 0 — VOID every fixup whose CP lands strictly inside a run about to vanish. A dead
     # function's calls are still in the fixup table; shifting such a CP yields a plausible
     # address INSIDE LIVE CODE that the re-patch would then write a rel32 over — a miscompile
@@ -1978,82 +1942,8 @@ fn wp_compact(S): i64 {
         }
         ji = ji + 1;
     }
-    # Stage 1b — v6.5.72: repair the FIXUP-MEDIATED sites, but only once FIXUP has resolved
-    # them (the post-dead-code-elimination pass); before that they are placeholders and stage 2's
-    # CP shift is all they need.
-    #
-    # ⭐ THIS REPLACES RE-RUNNING THE PATCH LOOP, for a hard reason rather than taste: extracting
-    # that loop into its own function makes **cybs** — the hand-assembly bootstrap compiler —
-    # fail with a bare `syntax error`, so `seed-derive` goes red while `build/cycc` compiles it
-    # fine (v6.5.70). Repairing arithmetically needs no new large function.
-    #   ftype 2 (call rel32) — relative: adjust by the shifts at both ends, exactly as stage 1
-    #                          does for recorded jumps. Disjoint from WPJS, which holds
-    #                          EJCC/EJMP/EJMP0/ECALLTO while this holds ECALLFIX.
-    #   ftype 3 (fn address)  — an ABSOLUTE fn VA: rewrite it from the shifted `_fnt_offsets`.
-    #   ftype 0 / 1 (data)    — absolute DATA addresses. Under W^X the data does not move
-    #                          (`_wx_dbase_frozen` pins its segment); a kernel image,
-    #                          CYRIUS_WX=0 and an x86_64 Mach-O put it right after the code, so there it
-    #                          moves down by `dshift` and each address with it (_wp_data_fix). CHANGELOG [6.7.11]
-    #   A call (ftype 2) or `&fn` (ftype 3) aimed at a REMOVED fn sits in a kept dead body; it
-    #   becomes the ud2 sentinel / 0 rather than an address in whatever moved there (_wp_dead_xfer).
-    #   An ftype-2 site whose callee was never defined already holds FIXUP's ud2 sentinel — left
-    #   alone, not read back as a rel32.
-    #
-    # ⛔ IT MUST RUN HERE, BEFORE STAGE 2. It reads a fixup CP and writes four bytes AT that CP
-    # in the code buffer — so it needs PRE-compaction coordinates, exactly like stage 1. Placed
-    # after stage 2 it reads CPs that have already been shifted to their post-compaction values
-    # and writes them into a buffer stage 6 has not moved yet, scribbling over unrelated
-    # instructions: measured 3 corrupted live bodies in a five-line program and 147 in cycc.
-    if (_wp_post_patch == 1) {
-        var pfi = 0;
-        var pfc = GFCNT(S);
-        while (pfi < pfc) {
-            var pfa = _fixup_base + pfi * 16;
-            var pcoff = L64(pfa);
-            if (pcoff >= 0) {
-                var praw = L64(pfa + 8);
-                var pft = praw >> 56;
-                if (pft == 3) {
-                    # An ABSOLUTE function address (`&fn`, and every indirect call through a
-                    # function pointer). ⛔ Missing this was the last defect: a stale pointer
-                    # value made `callq *-0x48(%rbp)` land mid-instruction — SIGILL, with every
-                    # live body still decoding cleanly, so the body audit could not see it.
-                    # The stored value is `entry + fn_offset`; `entry` is not known here and does
-                    # not need to be — subtracting the shift at the OLD offset moves it exactly.
-                    # (`_fnt_offsets` is still pre-compaction at this stage; stage 3 shifts it.)
-                    var poff3 = L64(_fnt_offsets + (praw & 0x00FFFFFFFFFFFFFF) * 8);
-                    if (poff3 >= 0) {
-                        if (_wp_removed_at(S, poff3) == 1) { S64(_codebuf_base + pcoff, 0); }
-                        else {
-                            var pcur = L64(_codebuf_base + pcoff);
-                            S64(_codebuf_base + pcoff, pcur - _wp_shift(S, poff3));
-                        }
-                    }
-                }
-                if (pft == 2) {
-                    var poff2 = L64(_fnt_offsets + (praw & 0x00FFFFFFFFFFFFFF) * 8);
-                    if (poff2 >= 0) {
-                        if (_wp_dead_xfer(S, pcoff, poff2) == 0) {
-                            var pa2 = _codebuf_base + pcoff;
-                            var prel = load8(pa2) | (load8(pa2 + 1) << 8);
-                            prel = prel | (load8(pa2 + 2) << 16) | (load8(pa2 + 3) << 24);
-                            if (prel >= 0x80000000) { prel = prel - 0x100000000; }
-                            var ptgt = pcoff + 4 + prel;
-                            var pnew = prel - _wp_shift(S, ptgt) + _wp_shift(S, pcoff);
-                            store8(pa2 + 0, pnew & 0xFF);
-                            store8(pa2 + 1, (pnew >> 8) & 0xFF);
-                            store8(pa2 + 2, (pnew >> 16) & 0xFF);
-                            store8(pa2 + 3, (pnew >> 24) & 0xFF);
-                        }
-                    }
-                }
-                if (dshift != 0) { _wp_data_fix(S, pcoff, praw, dshift); }
-            }
-            pfi = pfi + 1;
-        }
-    }
-
-    # Stage 2 — every fixup-table CP. FIXUP has not run yet, so it will patch through these.
+    # Stage 2 — every fixup-table CP. FIXUP patches through these: for the first time after the seam, and once more after
+    # its dead-code pass (x86/fixup.cyr _fx_relay), so no value a fixup wrote is repaired here. CHANGELOG [6.8.6]
     # ⚠ ALL of [0, GFCNT), not the per-fn pass's [fn_start_fcnt, GFCNT) window.
     var fcnt = GFCNT(S);
     var fi = 0;
@@ -2076,6 +1966,8 @@ fn wp_compact(S): i64 {
         if (fend > 0) { S64(_fnt_codeend + qi * 8, fend - _wp_shift(S, fend)); }
         qi = qi + 1;
     }
+    # `shared;`: _cyrius_init's code offset (DT_INIT) waits in the slot the image's length takes later.
+    if (L64(S + 0x18FCA0) == 2) { var io = L64(S + 0x1903F8); S64(S + 0x1903F8, io - _wp_shift(S, io)); }
     _wp_fnr_shift(S);   # the losing bodies' ranges, read by FIXUP's seed pass after the seam
     # Stage 4 — switch jump tables. A table is DATA living inside `.text`, holding
     # `target_cp - table_cp` deltas; both ends move independently, so each entry is
@@ -2141,8 +2033,6 @@ fn wp_compact(S): i64 {
         }
     }
     SCP(S, wp);
-    # The data follows the code: end the code where stage 1b moved the data to. CHANGELOG [6.7.11]
-    if (ncp > 0) { _wp_pad_to(S, wp, ncp); }
     # RE-ENTRANCY. A second compaction follows when `CYRIUS_DCE=1` fills dead bodies AFTER
     # this pass has already moved the buffer, so leave the registries describing the NEW
     # layout and clear the run table — otherwise the second pass re-shifts positions by the

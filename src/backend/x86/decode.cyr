@@ -105,6 +105,8 @@ fn _dlt_init(): i64 {
     store8(_dlt + 0x90, 0x40);    # nop
     _dlt_rng(0x98, 0x99, 0x40);   # cdqe / cqo
     _dlt_rng(0xA4, 0xA7, 0x40);   # string ops
+    store8(_dlt + 0xA8, 0x41);    # test al, imm8 (a PE's file calls ask `test al, 3`)
+    store8(_dlt + 0xA9, 0x44);    # test eax, imm32
     _dlt_rng(0xAA, 0xAF, 0x40);
     _dlt_rng(0xB0, 0xB7, 0x41);   # mov r8, imm8
     _dlt_rng(0xB8, 0xBF, 0x64);   # mov r, imm32 / imm64
@@ -158,6 +160,16 @@ fn DECODE_LEN(buf, off): i64 {
     }
     return n + 1;
 }
+# The immediate bytes of the 0F 78 whose 0F is at `e`: 2 when 0x66 or 0xF2 is among its prefixes, from `p` on.
+# CHANGELOG [6.8.6]
+fn _dl_sse4a_imm(buf, p, e): i64 {
+    while (p < e) {
+        var b = load8(buf + p);
+        if (b == 0x66 || b == 0xF2) { return 2; }
+        p = p + 1;
+    }
+    return 0;
+}
 # The decoder the table defers to: every prefix, both opcode maps.
 fn _DECODE_LEN_SLOW(buf, off): i64 {
     var p = off;
@@ -168,14 +180,18 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     var pi = 0;
     while (pi < 14) {
         var b = load8(buf + p);
-        if (b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E) { p = p + 1; pi = pi + 1; }
-        elif (b == 0x64 || b == 0x65) { p = p + 1; pi = pi + 1; }
-        elif (b == 0x66) { op_prefix = 1; p = p + 1; pi = pi + 1; }
-        elif (b == 0x67) { addr_prefix = 1; p = p + 1; pi = pi + 1; }
-        elif (b == 0xF0 || b == 0xF2 || b == 0xF3) { p = p + 1; pi = pi + 1; }
+        if (b == 0x26 || b == 0x2E || b == 0x36 || b == 0x3E) { rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0x64 || b == 0x65) { rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0x66) { op_prefix = 1; rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0x67) { addr_prefix = 1; rex_w = 0; p = p + 1; pi = pi + 1; }
+        elif (b == 0xF0 || b == 0xF2 || b == 0xF3) { rex_w = 0; p = p + 1; pi = pi + 1; }
         elif (b >= 0x40 && b <= 0x4F) { rex_w = b & 8; p = p + 1; pi = pi + 1; }
         else { pi = 14; }                      # not a prefix; break
     }
+    # REX.W wins over 0x66: the immediate has 4 bytes, not 2. A REX counts only right before the opcode, so a legacy
+    # prefix behind it takes it back (`48 66 05 iw` is add ax, imm16). op_prefix sizes immediates only.
+    # CHANGELOG [6.8.6]
+    if (rex_w != 0) { op_prefix = 0; }
 
     var op = load8(buf + p);
     p = p + 1;
@@ -212,17 +228,24 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
         }
         # No-ModR/M, no-operand two-byte opcodes — the 2-byte form is the whole
         # instruction (v6.4.15 DECODE fix). Cyrius emits 0F 05 SYSCALL constantly
-        # and 0F A2 CPUID (sigil AES-NI/SHA-NI probes); the rest are future-proofing.
-        #   05 SYSCALL  07 SYSRET   08 INVD    09 WBINVD  0B UD2     30 WRMSR
-        #   31 RDTSC    32 RDMSR    33 RDPMC   34 SYSENTER 35 SYSEXIT 77 EMMS
-        #   A2 CPUID    AA RSM
+        # and 0F A2 CPUID (sigil AES-NI/SHA-NI probes); an `asm` block may hold the rest.
+        #   05 SYSCALL  06 CLTS     07 SYSRET  08 INVD    09 WBINVD  0B UD2     0E FEMMS (AMD)
+        #   30 WRMSR    31 RDTSC    32 RDMSR   33 RDPMC   34 SYSENTER 35 SYSEXIT 37 GETSEC
+        #   77 EMMS     A0/A1 PUSH/POP FS      A2 CPUID   A8/A9 PUSH/POP GS     AA RSM
         # (A2 CPUID is distinct from A3 BT/ModR/M; AA RSM from AB BTS/ModR/M.)
         if (op2 == 0x05 || op2 == 0x07 || op2 == 0x08 || op2 == 0x09 ||
           op2 == 0x0B || op2 == 0x30 || op2 == 0x31 || op2 == 0x32 ||
           op2 == 0x33 || op2 == 0x34 || op2 == 0x35 || op2 == 0x77 ||
-          op2 == 0xA2 || op2 == 0xAA) {
+          op2 == 0xA2 || op2 == 0xAA || op2 == 0x06 || op2 == 0x0E ||
+          op2 == 0x37 || op2 == 0xA0 || op2 == 0xA1 || op2 == 0xA8 ||
+          op2 == 0xA9) {
             return p - off;                    # 0F + op2 already consumed (2 bytes + prefixes)
         }
+        # 6.8.6: BSWAP has its register in the opcode; MOV cr / dr has a ModR/M that always names registers, whatever
+        # its mod field says. Both were read as a ModR/M with an operand behind it, 1 to 5 bytes too long: the walk of
+        # sigil's `_ghash_clmul_absorb` (six bswaps) went out of step. CHANGELOG [6.8.6]
+        if (op2 >= 0xC8 && op2 <= 0xCF) { return p - off; }
+        if (op2 >= 0x20 && op2 <= 0x23) { return p - off + 1; }
         # ModR/M-bearing forms carrying an imm8 AFTER the ModR/M (v6.5.68).
         # ⛔ THESE WERE MISSING AND THE OMISSION WAS NOT FAIL-SAFE. Everything else this
         # decoder cannot handle returns 0, and every caller treats 0 as "stop" — but a
@@ -232,14 +255,16 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
         # ECLENV's closure-tag strip) is FIVE bytes and this function returned FOUR.
         #   70 PSHUFD/PSHUFLW/PSHUFHW · 71/72/73 the PSRL/PSRA/PSLL groups · A4 SHLD ·
         #   AC SHRD · BA the BT/BTS/BTR/BTC group · C2 CMPPS/CMPPD · C4 PINSRW ·
-        #   C5 PEXTRW · C6 SHUFPS/SHUFPD
+        #   C5 PEXTRW · C6 SHUFPS/SHUFPD · 0F 3DNow! (its operation is the last byte) ·
+        #   78 behind 66 / F2: EXTRQ / INSERTQ, two of them (without a prefix it is VMREAD, none)
         # RA_SCAN_LOOPS (the regalloc picker's loop finder) is the live consumer, so a
         # desync there costs a missed backward edge — which is the v5.6.22 miscompile the
         # loop-extension exists to prevent. CHANGELOG [6.5.68]
         var _imm8_after = 0;
         if (op2 == 0x70 || op2 == 0x71 || op2 == 0x72 || op2 == 0x73 ||
           op2 == 0xA4 || op2 == 0xAC || op2 == 0xBA ||
-          op2 == 0xC2 || op2 == 0xC4 || op2 == 0xC5 || op2 == 0xC6) { _imm8_after = 1; }
+          op2 == 0xC2 || op2 == 0xC4 || op2 == 0xC5 || op2 == 0xC6 || op2 == 0x0F) { _imm8_after = 1; }
+        if (op2 == 0x78) { _imm8_after = _dl_sse4a_imm(buf, off, p - 2); }
         # ModR/M-bearing forms
         return p - off + 1 + _MODRM_FOLLOW(buf, p) + _imm8_after;
     }
@@ -266,13 +291,14 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
 
     # Two-byte sequences with no ModR/M — common Cyrius emissions:
     if (op == 0x05 || op == 0x0D || op == 0x15 || op == 0x1D ||
-      op == 0x25 || op == 0x2D || op == 0x35 || op == 0x3D) {
-        # ADD/OR/.../CMP eax, imm32 (or rax, imm32 with REX.W)
+      op == 0x25 || op == 0x2D || op == 0x35 || op == 0x3D || op == 0xA9) {
+        # ADD/OR/.../CMP/TEST eax, imm32 (or rax, imm32 with REX.W; ax, imm16 after 0x66)
+        if (op_prefix == 1) { return p - off + 2; }
         return p - off + 4;
     }
     if (op == 0x04 || op == 0x0C || op == 0x14 || op == 0x1C ||
-      op == 0x24 || op == 0x2C || op == 0x34 || op == 0x3C) {
-        return p - off + 1;                    # AL, imm8 family
+      op == 0x24 || op == 0x2C || op == 0x34 || op == 0x3C || op == 0xA8) {
+        return p - off + 1;                    # AL, imm8 family (A8 = TEST)
     }
 
     # MOV r64, imm64 — opcode B8..BF + 8-byte imm (with REX.W); imm32 without

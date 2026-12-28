@@ -475,10 +475,10 @@ fi
 
 # 6.7.20 — `_tool_cc <bin>`: ./build/cycc, stdin to stdout, as <bin> ships. A Linux CLI is built with CYRIUS_DCE=1,
 # which takes out the stdlib fns it never reaches: x86_64 since 6.7.20, aarch64 and riscv64 since 6.8.4. Every other bin
-# is built without it, and so is the CLI for Windows, where the flag writes `nop`s over them instead. A source install on
-# macOS does not set it either, though the flag takes code out there; the two macOS archives are built with it. Both
-# builders below (`_rebuild_stale` for --refresh-only, `_build_tool` for a source install) go through it; release.yml, the
-# scripts/build-*-tarball.sh, `cyrius pulsar`, cyriusly's setup and the check driver build the CLI the same way.
+# is built without it. A source install on macOS does not set it either, though the flag takes code out there; the macOS
+# and Windows archives are built with it. Both builders below (`_rebuild_stale` for --refresh-only, `_build_tool` for a
+# source install) go through it; release.yml, the scripts/build-*-tarball.sh, `cyrius pulsar`, cyriusly's setup and the
+# check driver build the CLI the same way.
 # Gate: tests/gates/toolchain/cli_ships_dce.sh. CHANGELOG [6.7.20], [6.8.4], [6.8.6]
 _tool_cc() {
     if [ "$1" = cyrius ] && [ "$OS_SUFFIX" = linux ]; then

@@ -1542,7 +1542,8 @@ INST
     # them ever worked, and nothing here ran the CLI at all (the legs above run cycc.exe
     # and programs it builds). tests/tcyr/crossos/tool_spawn_roundtrip.tcyr does not
     # cover it: it spawns through the same lib pair but never builds cyrius.exe.
-    # The layout is the SHIPPED one — only `*.exe` names (the .exe arm of _tool_path),
+    # The layout is the SHIPPED one, the CLI with CYRIUS_DCE=1 as its archive has it — only
+    # `*.exe` names (the .exe arm of _tool_path),
     # cycc.exe present (so lint's syntax pre-pass needs the private temp dir, which used
     # to be a literal "/tmp" + a raw getpid that is unrouted on PE). TEMP is pointed at
     # the Defender-excluded root: the compiled `run.exe` lands under %TEMP%, and a
@@ -1550,7 +1551,7 @@ INST
     # quarantines (CLAUDE.md, cass gotchas). Expected: the filed repro 2/2, plain lint
     # 0, and `run argc a b c` == 4 (argv[0] + 3). `set X=v&&` has NO space before && —
     # cmd keeps a trailing space in the value otherwise.
-    cat cbt/cyrius.cyr       | "$CO_TMP"/_co_w > "$CO_TMP"/_co_cli.exe
+    cat cbt/cyrius.cyr       | CYRIUS_DCE=1 "$CO_TMP"/_co_w > "$CO_TMP"/_co_cli.exe
     cat programs/cyrlint.cyr | "$CO_TMP"/_co_w > "$CO_TMP"/_co_lint.exe
     printf '# a deferred item with no tracking pointer\nfn f(): i64 { return 0; }\n' > "$CO_TMP"/_co_ld.cyr
     # v6.6.5 (bite 9) — the WRAPPED form, with CRLF line ends: cyrlint.exe must join the two

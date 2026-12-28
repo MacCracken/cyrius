@@ -168,7 +168,6 @@ var _dcw_end = 0;       # the code's end as FIXUP found it: behind it is the pad
 var _dcw_rec = 0;       # the words that go somewhere, by offset: offset << 32 | where it goes, both before the move
 var _dcw_n = 0;
 var _dcw_out = 0;       # the bytes taken out, 0: nothing moved
-var _dcw_gone = 0;      # after a move, a bit for each fn that was taken out
 var _dcw_raw = 0;       # the raw bytes: start << 32 | end, by start
 var _dcw_raw_n = 0;
 var _dcw_raw_cap = 0;
@@ -211,12 +210,6 @@ fn _dcw_raw_at(at): i64 {
     return 0;
 }
 
-# Where fn `idx` starts now; below 0 when it has no body, or has none any more.
-fn _dce_fn_at(idx): i64 {
-    if (_dcw_gone != 0) { if ((load8(_dcw_gone + (idx >> 3)) & (1 << (idx & 7))) != 0) { return 0 - 1; } }
-    return L64(_fnt_offsets + idx * 8);
-}
-
 # The pass: `sw` the bodies the sweep covered. Runs once the fn references are patched and what the dead bodies alone
 # name is dropped, and before the data is laid out. Returns the bytes it took out. 0: nothing moved. The bodies are
 # nops then, and `_dce_compact_why` says why when it was not for want of one.
@@ -243,7 +236,7 @@ fn _dce_word_compact(S, live, sw, fnc, nop): i64 {
     _dcw_tables(S, sw, fnc);
     _backend_code_moved(S);
     _dcw_move(S, nop);
-    _dcw_gone = sw;
+    _dce_gone = sw;
     _dcw_addrs(S);
     _dcw_check(S, nop);
     _dcw_out = _wp_deleted;

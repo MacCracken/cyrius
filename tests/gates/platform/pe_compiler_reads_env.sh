@@ -36,13 +36,11 @@
 #           when unset. This knob is read in src/main_win.cyr.
 #   axis 4  KNOB TWO, through a DIFFERENT code path. CYRIUS_DCE is read in
 #           src/backend/x86/fixup.cyr and is observable in the DCE note: unset it invites
-#           you ("set CYRIUS_DCE=1 to ..."; on PE "to NOP-fill them" since 6.6.18 — it never
-#           eliminated there), set it reports "NOPed". One knob could
-#           be wired by accident at one call site; two, in two files, cannot. Since 6.6.18
-#           the set run must also say WHY the PE fork keeps the bytes ("NOPed; compaction
-#           declined on PE: ...") — this is the only leg that runs the main_win.cyr fork's
-#           own copy of that predicate (dce_pe_macho_layout_declines_compaction.sh runs the
-#           Linux cross-compiler's).
+#           you ("set CYRIUS_DCE=1 to eliminate"), set it reports the bytes that went. One knob
+#           could be wired by accident at one call site; two, in two files, cannot. Since 6.8.6
+#           the set run takes the dead code out (6.6.18 - 6.8.5: it said why it did not), and the
+#           program must be smaller: the main_win.cyr fork's own run of the pass
+#           (dce_every_layout_compacts.sh has the Linux cross-compiler's, and cycc.exe's on itself).
 #
 # HARDWARE — MEASURED ON REAL cass (Win11), 2026-09-19, and this is the recipe to re-take it.
 # wine is the local approximation; nothing here should be believed from wine alone.
@@ -163,29 +161,20 @@ else
         echo "  ok axis 3: cycc.exe honours CYRIUS_STATS — the same $n_want meter rows as Linux, and none when unset"
     fi
 
-    CYRIUS_DCE=1 wine "$D/cycc.exe" < "$D/heavy.cyr" > /dev/null 2> "$D/pe_dce.err"
-    wine "$D/cycc.exe" < "$D/heavy.cyr" > /dev/null 2> "$D/pe_nodce.err"
-    noped=$(grep -c 'bytes NOPed' "$D/pe_dce.err" || true)
-    # 6.6.18: the unset hint reads "set CYRIUS_DCE=1 to NOP-fill them; no compaction on PE: ..."
-    # — PE cannot eliminate, so it no longer promises to. Match the invitation, not the verb.
-    invited=$(grep -c 'set CYRIUS_DCE=1 to' "$D/pe_nodce.err" || true)
-    promised=$(grep -c 'to eliminate' "$D/pe_nodce.err" || true)
-    still=$(grep -c 'set CYRIUS_DCE=1 to' "$D/pe_dce.err" || true)
-    said=$(grep -c 'NOPed; compaction declined on PE: ' "$D/pe_dce.err" || true)
+    CYRIUS_DCE=1 wine "$D/cycc.exe" < "$D/heavy.cyr" > "$D/pe_dce.out" 2> "$D/pe_dce.err"
+    wine "$D/cycc.exe" < "$D/heavy.cyr" > "$D/pe_nodce.out" 2> "$D/pe_nodce.err"
+    went=$(grep -c '^note: [1-9][0-9]* bytes of dead code eliminated' "$D/pe_dce.err" || true)
+    invited=$(grep -c 'set CYRIUS_DCE=1 to eliminate' "$D/pe_nodce.err" || true)
+    still=$(grep -c 'set CYRIUS_DCE=1 to\|compaction declined' "$D/pe_dce.err" || true)
+    a=$(wc -c < "$D/pe_nodce.out"); b=$(wc -c < "$D/pe_dce.out")
     if [ "$invited" -lt 1 ]; then
-        echo "  FAIL axis 4 (anti-vacuous): the unset PE run printed no DCE note at all, so the set run proves nothing"
+        echo "  FAIL axis 4 (anti-vacuous): the unset PE run did not offer to eliminate, so the set run proves nothing: $(grep 'unreachable fns' "$D/pe_nodce.err" | head -1)"
         fail=1
-    elif [ "$noped" -lt 1 ] || [ "$still" != "0" ]; then
-        echo "  FAIL axis 4: CYRIUS_DCE is invisible to cycc.exe — the note still invites you to set it ($still) and reports no elimination ($noped)"
-        fail=1
-    elif [ "$promised" != "0" ]; then
-        echo "  FAIL axis 4: cycc.exe's unset hint still promises elimination on PE, which cannot eliminate: $(grep 'unreachable fns' "$D/pe_nodce.err" | head -1)"
-        fail=1
-    elif [ "$said" != "1" ]; then
-        echo "  FAIL axis 4: cycc.exe NOP-filled under CYRIUS_DCE=1 but did not say compaction was declined on PE ($said report lines, want 1): $(grep 'unreachable fns' "$D/pe_dce.err" | head -1)"
+    elif [ "$went" != 1 ] || [ "$still" != 0 ] || [ "$b" -lt 1024 ] || [ "$b" -ge "$a" ]; then
+        echo "  FAIL axis 4: CYRIUS_DCE=1 took nothing out under cycc.exe ($a -> $b bytes): $(grep '^note' "$D/pe_dce.err" | tr '\n' ' ')"
         fail=1
     else
-        echo "  ok axis 4: cycc.exe honours CYRIUS_DCE too — a second knob, read in a different source file — and says why PE keeps the bytes"
+        echo "  ok axis 4: cycc.exe honours CYRIUS_DCE too — a second knob, read in a different source file — and takes the dead code out ($a -> $b bytes)"
     fi
     _wine_down "$WP"; rm -rf "$D/wp"
 fi
