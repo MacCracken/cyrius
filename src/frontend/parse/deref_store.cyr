@@ -1190,12 +1190,13 @@ fn _ssc_cnm(S, a, pe): i64 {
 fn _ssc_tmeth(S, a, pe): i64 {
     var o = _tok_open_back(S, pe - 1);
     if (o < a + 3) { return 0 - 1; }
-    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }
-    if (TOKTYP(S, o - 2) != 41) { return 0 - 1; }
-    var rt = _hl_pchain(S, a, o - 2);
+    var d = _hl_lastdot(S, a, o);   # 6.8.6: a type-argument list stands before the `(`: `t.gm<TT>(x)` was named 'x'
+    if (d < 0) { return 0 - 1; }
+    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }
+    var rt = _hl_pchain(S, a, d);
     if (rt <= 0) { return 0 - 1; }
     if (rt >= 2048) { return 0 - 1; }
-    return _meth_fn_at(S, rt, TOKVAL(S, o - 1), o - 1);
+    return _meth_fn_at(S, rt, TOKVAL(S, d + 1), d + 1);
 }
 # `y = q;` (`_pcmpe_struct_assign`, the value [st, cursor) just parsed, `noff` no struct): refused as `y = mkp();` is
 # (`_asa_refuse`: D27 / D32 / D33's words), naming the value. 1 = refused, `term` consumed. CHANGELOG [6.7.17]

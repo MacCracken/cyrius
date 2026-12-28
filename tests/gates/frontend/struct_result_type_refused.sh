@@ -228,6 +228,7 @@
 # mutant: M-SWT5 src/frontend/parse/deref_store.cyr _ssc_overl "    if (_ta_list_n(S, k + 1) <= _tp_np(GFTP(S, fi))) { return 0; }" => "    return 0;" -> "SWTL2 "
 # mutant: M-SWT6 src/frontend/parse/deref_store.cyr _ssc_overl "        if (_ta_over(S, k) == 1) { return 1; }\n" => "" -> "SWTL5 "
 # mutant: M-SWT7 src/frontend/parse/deref_store.cyr _ssc_overl "fi = _meth_fn_at(S, rt, TOKVAL(S, k), k);" => "fi = 0 - 1;" -> "SWTL6 "
+# mutant: M-SWT8 src/frontend/parse/deref_store.cyr _ssc_tmeth "    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }" => "    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }" -> "SWT9 "
 #
 # TGD (6.8.6): a struct stored through a destination that calls a generic fn (its block, after SWTK6).
 # mutant: M-TGD1 src/frontend/parse/deref_store.cyr _dsr_tdep "if (_gtw_base(S) >= 0) { return 1; }" => "return 1;" -> "TGD1 the filed repro"
@@ -260,7 +261,7 @@
 # mutant: M-SWP5 src/frontend/parse/deref_store.cyr _ssc_rty "    if (_ssc_rp == 1) { if (_inst_name != 0) { return _psv_rtn(S, _cur_fn_ix); } }" => "" -> "SWP8 a generic instance"
 # mutant: M-SWP6 src/frontend/parse/deref_store.cyr _sop_xret "    if (_dsr_rec(S, beg) == 0) { return 0; }" => "    if (_dsr_rec(S, beg) == 0) { return 0; }\n    if (_ssc_rp == 1) { return 0; }" -> "SWP6 return a + b;"
 # mutant: M-SWM1 src/frontend/parse/deref_store.cyr _ssc_tok "    if (mf >= 0) {\n        _dsr_afi = mf;" => "    if (mf >= 9999999) {\n        _dsr_afi = mf;" -> "SWM1 return q.dup();"
-# mutant: M-SWM2 src/frontend/parse/deref_store.cyr _ssc_tmeth "    var rt = _hl_pchain(S, a, o - 2);" => "    var rt = _hl_name_ty(S, TOKVAL(S, a));" -> "SWM3 return v.w.dup();"
+# mutant: M-SWM2 src/frontend/parse/deref_store.cyr _ssc_tmeth "    var rt = _hl_pchain(S, a, d);" => "    var rt = _hl_name_ty(S, TOKVAL(S, a));" -> "SWM3 return v.w.dup();"
 # mutant: M-SWS1 src/frontend/parse/fn/def.cyr _gs_scan_w "                if (_gs_ret_sres(S, fi, i) == 1) { return 1; }" => "                if (0 == 1) { return 1; }" -> "SWS1 gs(5)"
 # mutant: M-SWS2 src/frontend/parse/fn/generic.cyr _gs_sres_big "    return _gs_dx_big(S, fi, j);" => "    return 0;" -> "SWS2 gs(p, 5)"
 # mutant: M-SWS3 src/frontend/parse/decl/handle.cyr _gs_ret_sres "    if (_tok_in_cl(S, _gs_open, i) == 1) { return 0; }" => "" -> "SWSK1 kept"
@@ -2942,6 +2943,11 @@ fn m(): i64 { var t = TT { 7, 8 }; var o = T1 { 1 }; return o.gi(t); }'"$XTE" on
 refuse "SWT8b an #inline generic, called above" "$SWR - 'idv' returns the struct 'TT'" "$XTP"'fn m(): i64 { var t = TT { 7, 8 }; return g(t); }
 #inline
 fn g<T>(x: T): i64 { if (x.a) { return idv<T>(x); } return 0; }'"$XTE" one
+# SWT9: a method called with its type argument is named as the source spells it; the last name before the `(` was its
+# argument's ('x').
+swt_p "SWT9 return x.gm<TT>(x); names the method" 'return x.gm<TT>(x);' "$SWR - 'TT\.gm' returns the struct 'TT'"
+swt_p "SWT9b ... after a chain, in parentheses" 'return (idv(x).gm<Bx<TT>>(bx(x)));' "$SWR - 'TT\.gm' returns the struct 'Bx<TT>'"
+swt_g "SWT9c ... in a generic" i64 'var t = TT { 1, 2 }; return t.gm<T>(x);' "$SWR - 'TT\.gm' returns the struct 'TT'"
 swt_p "SWTL1 return idv<TT,>(x);" 'return idv<TT,>(x);' "a type argument is a type name, got '>'"
 swt_p "SWTL2 return idv<TT, TT>(x);" 'return idv<TT, TT>(x);' "'idv' takes 1 type argument, 2 given"
 swt_g "SWTL3 return idv<T, T>(x); in a generic" i64 'return idv<T, T>(x);' "'idv' takes 1 type argument, 2 given"
@@ -4362,7 +4368,7 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
-# 6.8.4: 2782 rows with SWW. 6.8.6: 2875 with SWT and TGD, the floor 2790.
+# 6.8.4: 2782 rows with SWW. 6.8.6: 2878 with SWT and TGD, the floor 2790.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
 if [ $((nrefuse + naccept)) -lt 2790 ]; then
     echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2790"; exit 1
