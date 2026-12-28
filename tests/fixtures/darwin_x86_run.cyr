@@ -1,0 +1,266 @@
+# darwin_x86_run.cyr — runs an x86_64 Mach-O that cycc writes on x86_64 Linux, for gates.
+#
+# usage: darwin_x86_run <image> [arg ...]
+#
+# The image is static (EMITMACHO_EXEC, src/backend/macho/emit_x86.cyr: one __TEXT segment, LC_UNIXTHREAD, no dylib),
+# so all it wants of macOS is where it is mapped, how it starts, and the system calls. The child maps the segment where
+# the header says and stops. The parent gives it the registers of the thread state and a stack with the arguments and
+# this program's environment, and runs it under PTRACE_SYSCALL: a Darwin number becomes the Linux one on the way in,
+# and an error comes back as Darwin says it, carry set and the errno positive (Linux's errno: they differ above 34).
+# So the header is read as macOS reads it: a segment too short for its code, or a wrong entry, fails here too.
+#
+# It knows the calls a compiler and a formatter make (_nr below). It is for a gate's probes, not for the corpus:
+# signals, threads, fork and sockets are Darwin's own and are not here.
+#
+# Exit code: the program's; 125, this tool could not run it; 126, it made a call that is not known here; 128 + n, it
+# ended by signal n. Each is said on stderr. The child ends with this program (PTRACE_O_EXITKILL). x86_64 Linux only.
+# CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/args.cyr"
+include "lib/fmt.cyr"
+
+# The offsets in user_regs_struct.
+var R_R10 = 56;
+var R_RAX = 80;
+var R_RSI = 104;
+var R_RDI = 112;
+var R_ORAX = 120;
+var R_RIP = 128;
+var R_EFLAGS = 144;
+var R_RSP = 152;
+
+fn _say(m): i64 {
+    syscall(1, 2, m, strlen(m));
+    return 0;
+}
+
+fn _num(v): i64 {
+    var b[32];
+    var l = fmt_int_buf(v, &b);
+    syscall(1, 2, &b, l);
+    return 0;
+}
+
+fn _cannot(m): i64 {
+    _say("darwin_x86_run: ");
+    _say(m);
+    _say("\n");
+    return 125;
+}
+
+# Darwin's number to Linux's; -1, not known here.
+fn _nr(d): i64 {
+    if (d == 1) { return 60; }      # exit
+    if (d == 3) { return 0; }       # read
+    if (d == 4) { return 1; }       # write
+    if (d == 5) { return 2; }       # open
+    if (d == 6) { return 3; }       # close
+    if (d == 20) { return 39; }     # getpid
+    if (d == 73) { return 11; }     # munmap
+    if (d == 74) { return 10; }     # mprotect
+    if (d == 197) { return 9; }     # mmap
+    if (d == 199) { return 8; }     # lseek
+    return 0 - 1;
+}
+
+# MAP_SHARED, MAP_PRIVATE and MAP_FIXED are the same bits; MAP_ANON is 0x1000 on Darwin.
+fn _map_flags(f): i64 {
+    return (f & 0x13) | ((f & 0x1000) >> 7);
+}
+
+# The access mode is the same; O_CREAT, O_TRUNC, O_EXCL and O_APPEND are not. O_CLOEXEC does nothing here: no exec.
+fn _open_flags(f): i64 {
+    return (f & 3) | ((f & 0x200) >> 3) | ((f & 0x400) >> 1) | ((f & 0x800) >> 4) | ((f & 8) << 7);
+}
+
+# An anonymous mapping of n bytes; 0 when there is none.
+fn _pages(n): i64 {
+    var p = syscall(9, 0, n, 3, 0x22, 0 - 1, 0);
+    if (p < 0) { return 0; }
+    return p;
+}
+
+# The stack a new program finds: argc, the arguments, 0, the environment, 0, and Darwin's `apple` strings (none here).
+# The arguments are this program's own but the first. Returns the stack pointer, 0 for no memory.
+fn _stack(argn): i64 {
+    var top = 0x7E0000;             # 128 KiB above it: room for 16,000 pointers
+    var stk = _pages(0x800000);
+    var env = _pages(0x200000);
+    if (stk == 0 || env == 0) { return 0; }
+    var sp = stk + top;
+    store64(sp, argn - 1);
+    var i = 1;
+    while (i < argn) {
+        store64(sp + i * 8, argv(i));
+        i = i + 1;
+    }
+    store64(sp + argn * 8, 0);
+    var fd = syscall(2, "/proc/self/environ", 0, 0);
+    var len = 0;
+    var got = 1;
+    while (got > 0) {
+        got = syscall(0, fd, env + len, 0x1FFFFF - len);
+        if (got > 0) { len = len + got; }
+    }
+    syscall(3, fd);
+    var at = sp + (argn + 1) * 8;
+    var end = stk + 0x800000 - 16;
+    i = 0;
+    while (i < len && at < end) {
+        store64(at, env + i);
+        at = at + 8;
+        while (load8(env + i) != 0) { i = i + 1; }
+        i = i + 1;
+    }
+    store64(at, 0);
+    store64(at + 8, 0);
+    return sp;
+}
+
+# The child: the segment, at its address or not at all, holds the file's bytes; then it stops for the parent.
+fn _child(img, va, vsz, fsz): i64 {
+    if (syscall(101, 0, 0, 0, 0) != 0) {                        # PTRACE_TRACEME
+        _cannot("no ptrace on this host");
+        syscall(60, 125);
+    }
+    var at = syscall(9, va, vsz, 7, 0x100022, 0 - 1, 0);        # MAP_FIXED_NOREPLACE
+    if (at != va) {
+        _cannot("the image's address is taken here");
+        syscall(60, 125);
+    }
+    var i = 0;
+    while (i < fsz) {
+        store8(va + i, load8(img + i));
+        i = i + 1;
+    }
+    syscall(62, syscall(39), 19);                               # SIGSTOP
+    syscall(60, 125);
+    return 0;
+}
+
+# A stop at a call's entry: the call becomes Linux's. Returns the number when there is none, else 0.
+fn _enter(regs): i64 {
+    var d = load64(regs + R_ORAX);
+    var l = 0 - 1;
+    if ((d >> 24) == 2) { l = _nr(d & 0xFFFFFF); }              # the class of BSD's calls
+    if (l == 9) { store64(regs + R_R10, _map_flags(load64(regs + R_R10))); }
+    if (l == 2) { store64(regs + R_RSI, _open_flags(load64(regs + R_RSI))); }
+    store64(regs + R_ORAX, l);
+    if (l >= 0) { return 0; }
+    _say("darwin_x86_run: no Linux call for Darwin's ");
+    _num(d);
+    _say("\n");
+    return d;
+}
+
+# A stop at a call's exit: an error is the carry flag and a positive errno.
+fn _leave(regs): i64 {
+    var v = load64(regs + R_RAX);
+    var fl = load64(regs + R_EFLAGS) & (0 - 2);
+    if (v < 0 && v >= 0 - 4095) {
+        store64(regs + R_RAX, 0 - v);
+        fl = fl | 1;
+    }
+    store64(regs + R_EFLAGS, fl);
+    return 0;
+}
+
+# Runs the stopped child to its end; its exit code, as the head of this file says it.
+fn _trace(pid, ip, sp, code): i64 {
+    var st[8];
+    var regs[256];
+    syscall(61, pid, &st, 0, 0);
+    if ((load32(&st) & 0xFF) != 0x7F) { return 125; }           # it said why
+    syscall(101, 0x4200, pid, 0, 0x100001);                     # PTRACE_SETOPTIONS: EXITKILL, TRACESYSGOOD
+    syscall(101, 12, pid, 0, &regs);                            # PTRACE_GETREGS
+    var i = 0;
+    while (i < R_ORAX) {
+        store64(&regs + i, 0);
+        i = i + 8;
+    }
+    store64(&regs + R_ORAX, 0 - 1);                             # no call to begin again
+    store64(&regs + R_RIP, ip);
+    store64(&regs + R_RSP, sp);
+    syscall(101, 13, pid, 0, &regs);                            # PTRACE_SETREGS
+    var inside = 0;
+    var unknown = 0;
+    var sig = 0;
+    while (1 == 1) {
+        syscall(101, 24, pid, 0, sig);                          # PTRACE_SYSCALL: to the next entry or exit
+        sig = 0;
+        if (syscall(61, pid, &st, 0, 0) != pid) { return _cannot("the child is lost"); }
+        var s = load32(&st);
+        if ((s & 0x7F) == 0) {
+            if (unknown != 0) { return 126; }
+            return (s >> 8) & 255;
+        }
+        if ((s & 0xFF) != 0x7F) { return 128 + (s & 0x7F); }
+        var why = (s >> 8) & 255;
+        syscall(101, 12, pid, 0, &regs);
+        if (why != 0x85) {                                      # not a system call: a signal, handed on
+            _say("darwin_x86_run: signal ");
+            _num(why);
+            _say(" at code offset ");
+            _num(load64(&regs + R_RIP) - code);
+            _say("\n");
+            sig = why;
+            continue;
+        }
+        if (inside == 0) {
+            var u = _enter(&regs);
+            if (u != 0) { unknown = u; }
+            inside = 1;
+        } else {
+            _leave(&regs);
+            inside = 0;
+        }
+        syscall(101, 13, pid, 0, &regs);
+    }
+    return 125;
+}
+
+fn _run(): i64 {
+    alloc_init();
+    args_init();
+    var argn = argc();
+    if (argn < 2) { return _cannot("usage: darwin_x86_run <image> [arg ...]"); }
+    var fd = syscall(2, argv(1), 0, 0);
+    if (fd < 0) { return _cannot("the image does not open"); }
+    var size = syscall(8, fd, 0, 2);
+    if (size < 4096) { return _cannot("the image is shorter than its header page"); }
+    var img = syscall(9, 0, size, 1, 2, fd, 0);
+    syscall(3, fd);
+    if (img < 0) { return _cannot("the image does not map"); }
+    if (load32(img) != 0xFEEDFACF || load32(img + 4) != 0x01000007) { return _cannot("no x86_64 Mach-O"); }
+    # The one segment that holds a part of the file, and the thread state's rip.
+    var n = load32(img + 16);
+    var p = img + 32;
+    var va = 0;
+    var vsz = 0;
+    var fsz = 0;
+    var ip = 0;
+    while (n > 0 && p < img + 3900) {
+        var cmd = load32(p);
+        if (cmd == 0x19 && load64(p + 48) != 0) {
+            va = load64(p + 24);
+            vsz = load64(p + 32);
+            fsz = load64(p + 48);
+        }
+        if (cmd == 5) { ip = load64(p + 16 + 128); }
+        p = p + load32(p + 4);
+        n = n - 1;
+    }
+    if (va == 0 || ip == 0) { return _cannot("no segment, or no entry"); }
+    if (fsz > size || fsz > vsz) { return _cannot("the segment's filesize is past the file, or past its vmsize"); }
+    var sp = _stack(argn);
+    if (sp == 0) { return _cannot("no memory for a stack"); }
+    var pid = syscall(57);
+    if (pid < 0) { return _cannot("no fork"); }
+    if (pid == 0) { _child(img, va, vsz, fsz); }
+    return _trace(pid, ip, sp, va + 4096);
+}
+
+var _run_rc = _run();
+syscall(60, _run_rc);

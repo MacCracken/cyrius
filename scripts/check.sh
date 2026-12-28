@@ -2001,6 +2001,11 @@ _chk_gate "$ROOT/tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh"
 # (it must refuse its own image), the compacted aarch64 compiler and 175 corpus files (exit 77 without qemu-user).
 _chk_gate "$ROOT/tests/gates/codegen/dce_word_compaction.sh"
 
+# 6.8.6 — an x86_64 Mach-O runs what the x86_64 ELF of the same source runs, with CYRIUS_DCE=1 and without, and its header
+# says what the file holds. The images run here: tests/fixtures/darwin_x86_run.cyr maps one where its header says and
+# answers its system calls from Linux (exit 77 without x86_64 Linux).
+_chk_gate "$ROOT/tests/gates/codegen/dce_x86_macho_compaction.sh"
+
 # 6.8.4 — with --allow-undef the address of a fn that nothing defines is 0 in every x86_64 image; it was the first
 # instruction's minus 1, so `if (p != 0)` took it for a fn. ELF, --pie and PE run; `shared;`, `kernel;`, agnos, Mach-O and
 # UEFI are read, a PE's relocations with them; an `object;` still leaves the name to the linker (exit 77 without wine).
