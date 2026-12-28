@@ -387,8 +387,8 @@ self-host unverified.
 12. **Backlog re-triage** — sweep `docs/development/issues/` + `proposals/` and re-pin the roadmap. Verify each item's
     status against LIVE code and the CHANGELOG, never the file's own claim. Archive the resolved; batch the rest by
     theme and dependency (finish-out items soonest). **Nothing codegen is EVER parked at 7.x** — 7.x is the language
-    book + legal-for-public-release only; every technical item is an issue file placed in the 6.x line. Delete
-    stale-shipped watching entries.
+    book + legal-for-public-release only; every technical item is an issue file placed in the 6.x line (one exception,
+    the user's, 2026-12-27: a seed rotation, if one is needed, is part of 7.0.0). Delete stale-shipped watching entries.
 
 Order matters: mechanical first (if self-host breaks, stop), then judgment, then docs, so the docs reflect what the
 judgment passes changed. A closeout refactor lands in the closeout only if it stays byte-identical; otherwise it is the
