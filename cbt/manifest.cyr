@@ -36,7 +36,7 @@ fn _mf_vocab_a(i): i64 {
     if (i == 9) { return "build|test|read|-|-|<path>...|bare cyrius test: these (file / dir / list), then tests/ (read when [test] files is absent)"; }
     if (i == 10) { return "build|test_standalone|read|-|-|-|cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool)"; }
     if (i == 11) { return "build|modules|read|-|-|-|every compile: these files prepended before the entry"; }
-    if (i == 12) { return "build|dce|read|-|CYRIUS_DCE|--dce/--no-dce|every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool)"; }
+    if (i == 12) { return "build|dce|read|-|CYRIUS_DCE|--dce/--no-dce|every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool, true by default)"; }
     if (i == 13) { return "build|strict|read|-|-|--strict|cyrius build: cycc --strict, one public fn defined in two files is an error (bool)"; }
     if (i == 14) { return "build|defines|read|-|CYRIUS_DEFINES|-D|cyrius build: one #define each (NAME, or NAME, a space and a number)"; }
     if (i == 15) { return "build|target|held|-|-|-|pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line"; }
@@ -2861,10 +2861,10 @@ fn _cfg_apply_bounds(v): i64 {
     return _cfg_bounds_inject_set();
 }
 
-# Dead-code elimination: the default, `[build] dce`, CYRIUS_DCE (1 / 0), then --dce / --no-dce. 0, or 1 after
-# naming a bad value.
+# Dead-code elimination: ON by default (the user, 2026-12-27), then `[build] dce`, CYRIUS_DCE (1 / 0), --dce /
+# --no-dce. 0, or 1 after naming a bad value. The raw compiler stays opt-in. CHANGELOG [6.8.6]
 fn _cfg_dce_rungs(): i64 {
-    _cfg_put(_CK_DCE, 0, _CFG_DEFAULT, 0);
+    _cfg_put(_CK_DCE, 1, _CFG_DEFAULT, 0);
     if (_cfg_mf_bool(_CK_DCE, "build", "dce") != 0) { return 1; }
     if (_cfg_env_bool(_CK_DCE, "CYRIUS_DCE") != 0) { return 1; }
     var on = _cli_has("--dce");

@@ -535,7 +535,7 @@ mkdir -p "$P/src" "$P/tool"
 printf '[package]\nname = "p6"\nversion = "0.1.0"\n\n[build]\nentry = "src/main.cyr"\n' > "$P/cyrius.cyml"
 printf 'var big[70000];\ninclude "src/s.cyr"\ninclude "src/f.cyr"\n' > "$P/src/main.cyr"
 printf 'fn dupg(): i64 { return 1; }\nfn dupg(): i64 { return 2; }\n' > "$P/src/s.cyr"
-printf 'var f = dupg();\n' > "$P/src/f.cyr"
+printf 'var f = dupg();\nstore64(&big, f);\n' > "$P/src/f.cyr"   # `big` is used: since 6.8.6 a check drops a global nothing names, and its advisory
 printf 'include "src/s.cyr"\ninclude "tool/o.cyr"\n' > "$P/tool/other.cyr"
 printf 'var o = dupg();\n' > "$P/tool/o.cyr"
 { trap '' PIPE; start; open_msg Open "$P/src/f.cyr"; stop; true; } 2> /dev/null | serve "$W/r17"

@@ -149,7 +149,7 @@ run() {   # run <extra manifest lines> <verb> [args...]
     [ -f "$W/stub.log" ] || { fail "the stub compiler never ran: $(head -3 "$W/out" | tr '\n' ' ')"; return 1; }
     return 0
 }
-DEF=0   # the default of `dce`: what cycc.exe gets from a plain build
+DEF=1   # the default of `dce`: what cycc.exe gets from a plain build
 has_flag() { head -1 "$W/stub.log" | grep -q -- " $1"; }
 
 if run 'dce = true\n' build --strict; then
