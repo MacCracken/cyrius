@@ -31,7 +31,7 @@
     <div class="say">
       <p class="lead">Cyrius compiles itself, byte for byte, on Linux, macOS and Windows. Building it takes no C compiler, no LLVM and no Rust. It writes the kernel of its own operating system, <a href="https://github.com/MacCracken/agnos">AGNOS</a>.</p>
       <div class="cmd"><code>curl -sSf https://raw.githubusercontent.com/<wbr>MacCracken/cyrius/main/<wbr>scripts/install.sh | sh</code><button type="button" hidden>Copy</button></div>
-      <p class="next"><a class="go" href="tour.html">Take the tour</a><span>Version 6.8.4, 25 December 2026</span></p>
+      <p class="next"><a class="go" href="tour.html">Take the tour</a><span>Version 6.8.5, 27 December 2026</span></p>
     </div>
   </div>
 </header>
@@ -46,7 +46,7 @@
   <div class="in">
     <div class="head">
       <h2>What it looks like</h2>
-      <p class="lead">These are whole programs. Each one was compiled and run with Cyrius 6.8.4 and is shown with what it printed. The <a href="tour.html">tour</a> has more steps like these.</p>
+      <p class="lead">These are whole programs. Each one was compiled and run with Cyrius 6.8.5 and is shown with what it printed. The <a href="tour.html">tour</a> has more steps like these.</p>
     </div>
     <div class="pick" aria-label="Samples"></div>
 
@@ -204,7 +204,7 @@ fn main() {
         <li><i></i><div><h3>Then the compiler compiles itself</h3><p>It repeats until its output stops changing. One pass takes about a third of a second.</p></div></li>
       </ol>
       </div>
-      <div class="scale"><div class="cycc"><p class="big">2,981,520 bytes</p><h3>cycc, the full compiler</h3><p>The language, the optimizer and the x86-64 backend, as one program.</p></div></div>
+      <div class="scale"><div class="cycc"><p class="big">3,044,160 bytes</p><h3>cycc, the full compiler</h3><p>The language, the optimizer and the x86-64 backend, as one program.</p></div></div>
     </div>
     <div class="proof">
       <div class="stack-text">
@@ -246,7 +246,7 @@ fn main() {
   <div class="in two">
     <div class="stack-text">
       <h2>Checked on real machines</h2>
-      <p>Before each release the compiler rebuilds itself on every one of these and has to come out identical. The whole test corpus, 1,017 programs, runs on them too. A test that a machine cannot support is skipped by name.</p>
+      <p>Before each release the compiler rebuilds itself on every one of these and has to come out identical. The whole test corpus, 1,031 programs, runs on them too. A test that a machine cannot support is skipped by name.</p>
       <p>On x86-64 Linux, one flag builds for another target: <code>--aarch64</code>, <code>--riscv64</code> or <code>--win</code>.</p>
     </div>
     <div>
@@ -306,14 +306,14 @@ fn main() {
 
 <section class="band" id="install">
   <div class="in">
-    <h2>Install Cyrius 6.8.4</h2>
+    <h2>Install Cyrius 6.8.5</h2>
     <div class="get">
       <div>
         <h3>With the installer</h3>
         <p>On Linux and macOS it checks the download against its SHA-256 checksum and puts everything in <code>~/.cyrius</code>. On an upgrade it also checks the release's signature, using the Cyrius that is already installed.</p>
         <p>On Windows, run the same line in Git Bash or MSYS2, or run <code>install.ps1</code> from the Windows archive in PowerShell.</p>
         <div class="cmd"><code>curl -sSf https://raw.githubusercontent.com/<wbr>MacCracken/cyrius/main/<wbr>scripts/install.sh | sh</code><button type="button" hidden>Copy</button></div>
-        <p><a href="https://github.com/MacCracken/cyrius/blob/main/CHANGELOG.md">What changed in 6.8.4</a>, and <a href="https://github.com/MacCracken/cyrius/releases">all releases</a>.</p>
+        <p><a href="https://github.com/MacCracken/cyrius/blob/main/CHANGELOG.md">What changed in 6.8.5</a>, and <a href="https://github.com/MacCracken/cyrius/releases">all releases</a>.</p>
       </div>
       <div>
         <h3>From the seed</h3>
@@ -344,7 +344,7 @@ cyrius test</code></pre></div>
 <svg class="merlons" aria-hidden="true"><defs><pattern id="m" width="72" height="40" patternUnits="userSpaceOnUse"><path fill="#10265f" d="M0 40V30H9V20H18V10H27V0H45V10H54V20H63V30H72V40Z"/></pattern></defs><rect width="100%" height="40" fill="url(#m)"/></svg>
 <footer>
   <div class="in">
-    <div class="stack-text"><p class="name" style="color:inherit">Cyrius</p><p>Version 6.8.4. Free software under GPL-3.0-only.</p><p>This site loads nothing from any other host.</p></div>
+    <div class="stack-text"><p class="name" style="color:inherit">Cyrius</p><p>Version 6.8.5. Free software under GPL-3.0-only.</p><p>This site loads nothing from any other host.</p></div>
     <div><h3>Learn</h3><ul>
       <li><a href="tour.html">Tour</a></li>
       <li><a href="https://github.com/MacCracken/cyrius/blob/main/docs/guides/cyrius-guide.md">Language guide</a></li>

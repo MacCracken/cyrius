@@ -115,9 +115,9 @@ Through 6.8.3 no release ran on a riscv64 machine, and `kernel;` was refused by 
 ## Consequences
 
 - The compiler's own source uses no float and no vector, so the self-host came a release before them. Compiled for riscv64
-  the compiler is 5,695,184 bytes in 6.8.4 (5,522,552 in 6.8.2, 4,957,728 in 6.8.1), the same under qemu-riscv64 and on the board.
-- Every `.tcyr` file compiles for riscv64 since 6.8.2. On the board 1,010 of 1,017 pass (6.8.4, 2026-12-25; 972 of
-  979 in 6.8.2), none fails, and 7 skip themselves by name: they test macOS or Windows, or need libssl. In 6.8.1 538 of
+  the compiler is 5,827,424 bytes in 6.8.5 (5,695,184 in 6.8.4, 5,522,552 in 6.8.2, 4,957,728 in 6.8.1), the same under qemu-riscv64 and on the board.
+- Every `.tcyr` file compiles for riscv64 since 6.8.2. On the board 1,024 of 1,031 pass (6.8.5, 2026-12-27; 1,010 of
+  1,017 in 6.8.4), none fails, and 7 skip themselves by name: they test macOS or Windows, or need libssl. In 6.8.1 538 of
   966 compiled.
 - A number the kernel itself reads, as a seccomp filter's is, must be written without the 1000: `SYS_IOCTL - 1000`.
 - A float is its bits in `a0` between operations and as a fn's result (`_BACKEND_F64_IN_FP` is 0), as an integer is. Between
