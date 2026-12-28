@@ -13,14 +13,15 @@
 # signals, threads, fork and sockets are Darwin's own and are not here.
 #
 # Exit code: the program's; 125, this tool could not run it; 126, it made a call that is not known here; 128 + n, it
-# ended by signal n. Each is said on stderr. The child ends with this program (PTRACE_O_EXITKILL). x86_64 Linux only.
-# CHANGELOG [6.8.6]
+# ended by signal n. Each is said on stderr. The child ends with this program (PTRACE_O_EXITKILL). x86_64 Linux only: the
+# numbers below are its own, so on another architecture this compiles to a message and 125. CHANGELOG [6.8.6]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/args.cyr"
 include "lib/fmt.cyr"
 
+#ifdef CYRIUS_ARCH_X86
 # The offsets in user_regs_struct.
 var R_R10 = 56;
 var R_RAX = 80;
@@ -264,3 +265,8 @@ fn _run(): i64 {
 
 var _run_rc = _run();
 syscall(60, _run_rc);
+#endif
+#ifndef CYRIUS_ARCH_X86
+sys_write(2, "darwin_x86_run: it needs x86_64 Linux and its ptrace\n", 53);
+syscall(SYS_EXIT, 125);
+#endif
