@@ -9544,8 +9544,10 @@ note: 70533 bytes of dead code eliminated (444 unreachable fns; CYRIUS_DCE_VERBO
 A program with no dead function gets no note. `dce = false` in `[build]`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keeps
 the dead code, and the note then counts it (`N unreachable fns (B bytes — set CYRIUS_DCE=1 to eliminate, ..)`). The
 compiler itself, `cycc`, takes it out only with `CYRIUS_DCE=1`, which is what the CLI hands it. Through 6.8.5 the CLI did not,
-unless it was asked to. What a program computes is the same both ways, but for one that reads memory it did not name:
-a walk from one global into the next (*Where globals land*), or a jump written as raw bytes over a function (below).
+unless it was asked to. What a program computes is the same both ways, but for one that reads memory it did not name (a
+walk from one global into the next, *Where globals land*), one with a jump written as raw bytes over a function (below), and
+one that shows an address. An address shows in an exit code too: a top level that ends with no exit call exits with the value
+it stored last, and after `var s = "text";` that is the low byte of the string's address.
 
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
