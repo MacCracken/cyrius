@@ -34,11 +34,16 @@
 # 6.7.20: `6B` / `69` (imul r, r/m, imm8 / imm32), which the constant-operand fold emits for `x * K`
 # (x86/emit.cyr `_kfold_mul`): without their cases axis 1 reads 166 of 5,486 fns undecodable.
 # 6.8.6: `A8` / `A9` (test al, imm8 / eax, imm32), which a PE alone holds (axis 1b), and the 2-byte immediate that 0x66
-# makes of an accumulator form's 4, but not under REX.W (axis 1c). CHANGELOG [6.8.6]
+# makes of an accumulator form's 4, but not under REX.W, and the 0F opcodes that
+# have no operand bytes (axis 1c). CHANGELOG [6.8.6]
 # mutant: test_al_long src/backend/x86/decode.cyr _dlt_init "store8(_dlt + 0xA8, 0x41);" => "store8(_dlt + 0xA8, 0x44);" -> "axis1b"
 # mutant: imm16_long src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op_prefix == 1) { return p - off + 2; }\n        return p - off + 4;\n    }\n    if (op == 0x04" => "        return p - off + 4;\n    }\n    if (op == 0x04" -> "axis1c acc"
 # mutant: rexw_unread src/backend/x86/decode.cyr _DECODE_LEN_SLOW "    if (rex_w != 0) { op_prefix = 0; }\n" => "" -> "axis1c rexw"
 # mutant: rexw_kept src/backend/x86/decode.cyr _DECODE_LEN_SLOW "elif (b == 0x66) { op_prefix = 1; rex_w = 0; " => "elif (b == 0x66) { op_prefix = 1; " -> "axis1c rexw"
+# mutant: bswap_operand src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op2 >= 0xC8 && op2 <= 0xCF) { return p - off; }\n" => "" -> "axis1c map0f"
+# mutant: clts_operand src/backend/x86/decode.cyr _DECODE_LEN_SLOW "op2 == 0x06 || " => "" -> "axis1c map0f"
+# mutant: mov_cr_operand src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op2 >= 0x20 && op2 <= 0x23) { return p - off + 1; }\n" => "" -> "axis1c map0f"
+# mutant: extrq_short src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op2 == 0x78) { _imm8_after = _dl_sse4a_imm(buf, off, p - 2); }\n" => "" -> "axis1c map0f"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: decode_len_coverage: cannot cd to $R"; exit 1; }
@@ -113,6 +118,29 @@ raw rexw <<'EOF'
         0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;   # mov rax, imm64
         0x48; 0x66; 0xB8; 0x06; 0x06;                                 # mov ax, imm16
         0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;   # mov rax, imm64
+EOF
+# the 0F map: opcodes with no ModR/M, or with one that has no operand behind it. After each comes a movabs: read as a
+# ModR/M and what follows it, its first bytes end the walk among the 06
+M="0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;"
+raw map0f <<EOF
+        0x48; 0x0F; 0xC8; $M                    # bswap rax
+        0x0F; 0xC9; $M                          # bswap ecx
+        0x49; 0x0F; 0xCF; $M                    # bswap r15
+        0x0F; 0x06; $M                          # clts
+        0x0F; 0xA0; $M                          # push fs
+        0x0F; 0xA1; $M                          # pop fs
+        0x0F; 0xA8; $M                          # push gs
+        0x0F; 0xA9; $M                          # pop gs
+        0x0F; 0x0E; $M                          # femms
+        0x0F; 0x37; $M                          # getsec
+        0x0F; 0x22; 0x1C; $M                    # mov cr3, rsp, its mod field 0
+        0x0F; 0x20; 0x05; $M                    # mov rbp, cr0, the same
+        0x0F; 0x23; 0x40; $M                    # mov dr0, rax, its mod field 1
+        0x0F; 0x21; 0xF8; $M                    # mov rax, dr7
+        0x0F; 0x0F; 0xC8; 0x06; $M              # a 3DNow! operation, its last byte
+        0x66; 0x0F; 0x78; 0xC0; 0x06; 0x06; $M  # extrq xmm0, 6, 6
+        0xF2; 0x0F; 0x78; 0xC1; 0x06; 0x06; $M  # insertq xmm0, xmm1, 6, 6
+        0x0F; 0x78; 0xC0; $M                    # vmread rax, rax
 EOF
 
 # ── axis 3 — the opcode classes the fix added, which cycc's own source may not exercise ──
