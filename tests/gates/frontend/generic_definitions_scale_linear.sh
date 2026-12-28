@@ -23,6 +23,9 @@
 # 6.8.4 - `types`: two parameters of a type parameter each, above as many enums and structs as a third of the fns. Every
 # parameter's type is asked whether it is an enum (`_bx_wkind`, parse/expr/stamp.cyr), from a map of the declared names; asked
 # of `_tn_resolve`, which walks the declarations, 3000 fns above 1000 enums and 1000 structs took ten times the instructions.
+# 6.8.5: that walk read 2.5x to 3.0x from N to 2N, a coin's toss at the limit of 3.0 (the enum table ends at 1024, so 2N
+# cannot grow). The row is also held to its control, the same file with `i64` parameters: 1.0x, against 5.5x with the walk
+# (0.7x-1.0x against 4.2x-6.2x beside 24 busy compilers); the limit is 2.5x.
 # mutant: enums_walked src/frontend/parse/expr/stamp.cyr _bx_wkind "    if (_tpn_kw(S, tnoff) == 60) { return 5; }" => "    if (_tn_resolve(S, tnoff) == _tn_code(4, 2)) { return 5; }" -> "[types]"
 #
 # ⚠ THE ACCEPTANCE IS A RATIO, NOT A WALL-CLOCK BOUND (the globals_scale_linear.sh rule): each shape is compiled at N
@@ -50,6 +53,7 @@ gen() {  # gen <shape> <n> > file — every program exits 7
       two)   awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<A, B>(x: A, y: B): i64 { return 5; }\n", i; print "syscall(60, 7);"}' ;;
       types) awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<A, B>(x: A, y: B): i64 { return 5; }\n", i
                  for(i=0;i<n/3;i++) printf "enum E%d { Q%d; }\nstruct S%d { a: i64; }\n", i, i, i; print "syscall(60, 7);"}' ;;
+      control) gen types "$2" | sed 's/(x: A, y: B)/(x: i64, y: i64)/' ;;
       chain) awk -v n="$2" 'BEGIN{print "fn o0<T>(x: T): i64 { return 5; }"
                  for(i=1;i<n;i++) printf "fn o%d<T>(x: T): i64 { return o%d(x); }\n", i, i-1; print "syscall(60, 7);"}' ;;
       called) awk -v n="$2" 'BEGIN{for(i=0;i<n;i++) printf "fn o%d<T>(x: T): i64 { return sizeof(T); }\nfn c%d(): i64 { var h: f64 = 1.5; return o%d(h); }\n", i, i, i
@@ -100,6 +104,25 @@ for shape in param ptr two types chain called mono0; do
         echo "  ok: [$shape] ${T1}ms -> ${T2}ms for ${N} -> $((N * 2)) — ratio ${R10}/10 (limit 3.0)"
     fi
 done
+# [types] against its control at 2N, timed in turns like the two sizes above
+cp "$D/types.2.cyr" "$D/against.2.cyr"
+gen control $((N * 2)) > "$D/against.1.cyr"
+P=$(pair against)
+T1=${P% *}
+T2=${P#* }
+if [ "$T1" -lt 0 ] || [ "$(grep -c '(x: i64, y: i64)' "$D/against.1.cyr")" != $((N * 2)) ]; then
+    echo "  FAIL: [types] the control did not compile, or is not the $((N * 2)) definitions with i64 parameters"
+    NFAIL=$((NFAIL + 1))
+else
+    [ "$T1" -lt 1 ] && T1=1
+    R10=$(( T2 * 10 / T1 ))
+    if [ "$R10" -gt 25 ]; then
+        echo "  FAIL: [types] $((N * 2)) definitions with type parameters cost ${R10}/10x the same ones with i64 parameters (${T1}ms -> ${T2}ms, limit 2.5x) — a parameter's type is walking the declarations again"
+        NFAIL=$((NFAIL + 1))
+    else
+        echo "  ok: [types] ${T1}ms with i64 parameters, ${T2}ms with type parameters — ratio ${R10}/10 (limit 2.5)"
+    fi
+fi
 if [ "$NFAIL" -gt 0 ]; then
     echo "FAIL: $G: $NFAIL rows"
     exit 1
