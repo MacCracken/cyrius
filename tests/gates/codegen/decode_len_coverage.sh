@@ -33,6 +33,10 @@
 #     correct                 -> 1275 fns, 1275 clean,  0 undecodable, 0 desynced
 # 6.7.20: `6B` / `69` (imul r, r/m, imm8 / imm32), which the constant-operand fold emits for `x * K`
 # (x86/emit.cyr `_kfold_mul`): without their cases axis 1 reads 166 of 5,486 fns undecodable.
+# 6.8.6: `A8` / `A9` (test al, imm8 / eax, imm32), which a PE alone holds (axis 1b), and the 2-byte immediate that 0x66
+# makes of an accumulator form's 4 (axis 1c). CHANGELOG [6.8.6]
+# mutant: test_al_long src/backend/x86/decode.cyr _dlt_init "store8(_dlt + 0xA8, 0x41);" => "store8(_dlt + 0xA8, 0x44);" -> "axis1b"
+# mutant: imm16_long src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op_prefix == 1) { return p - off + 2; }\n        return p - off + 4;\n    }\n    if (op == 0x04" => "        return p - off + 4;\n    }\n    if (op == 0x04" -> "axis1c"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$R" || { echo "FAIL: decode_len_coverage: cannot cd to $R"; exit 1; }
@@ -46,8 +50,8 @@ CC=${CYCC:-"$R/build/cycc"}
   echo "FAIL decode_len_coverage: stage1 build failed"; sed -n 1,3p "$T/e1"; exit 1; }
 chmod +x "$T/stage1"
 
-audit() {   # audit <source-file> <label>; sets FNS CLEAN UNDEC DESYNC
-  CYRIUS_DECODE_AUDIT=1 "$T/stage1" < "$1" > /dev/null 2>"$T/a.err" || {
+audit() {   # audit <source-file> <label> [environment]; sets FNS CLEAN UNDEC DESYNC
+  env "${3:-CYRIUS_WX=1}" CYRIUS_DECODE_AUDIT=1 "$T/stage1" < "$1" > /dev/null 2>"$T/a.err" || {
     echo "FAIL decode_len_coverage $2: compile failed"; sed -n 1,3p "$T/a.err"; exit 1; }
   line=$(awk '/decode-audit:/ { print; exit }' "$T/a.err" || true)
   [ -n "$line" ] || { echo "FAIL decode_len_coverage $2: no decode-audit line — the audit did not run"; exit 1; }
@@ -67,6 +71,36 @@ audit "$R/src/main.cyr" axis1
 [ "$FNS" -ge 1000 ] || { echo "FAIL decode_len_coverage axis2: the audit saw only $FNS fns compiling cycc itself."; echo "  Expected >=1000. A near-empty audit passes axis 1 trivially and proves nothing."; exit 1; }
 [ "$CLEAN" -eq "$FNS" ] || { echo "FAIL decode_len_coverage axis2: clean=$CLEAN != fns=$FNS (the three counts must partition)"; exit 1; }
 SELF_FNS=$FNS
+
+# ── axis 1b — 6.8.6: and every function of a PE ──────────────────────────────────────────
+# What a Win64 image alone holds: each file call asks `test al, 3` (A8 ib) whether its number is no descriptor, and
+# DECODE_LEN had no case for it. 27 of cyrfmt's 506 fns and 25 of the compiler's 7,390 could not be walked, so the
+# picker saw no loops there and CYRIUS_DCE=1 left a dead one as it was.
+for s in src/main_win.cyr programs/cyrfmt.cyr; do
+  audit "$R/$s" axis1b CYRIUS_TARGET_WIN=1
+  [ "$UNDEC" -eq 0 ] && [ "$DESYNC" -eq 0 ] && [ "$FNS" -ge 400 ] \
+    || { echo "FAIL decode_len_coverage axis1b: $s as a PE: $FNS fns, $UNDEC undecodable, $DESYNC desynced"; exit 1; }
+done
+
+# ── axis 1c — 6.8.6: the accumulator forms, as raw bytes: add ax, imm16 · mov rax, imm64 · test al, imm8 · test ax,
+# imm16 · test eax, imm32. The immediates are 06, no instruction: one byte out of step and the walk stops ───────────
+cat > "$T/acc.cyr" <<'EOF'
+fn acc(): i64 {
+    asm {
+        0x66; 0x05; 0x06; 0x06;
+        0x48; 0xB8; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06; 0x06;
+        0xA8; 0x06;
+        0x66; 0xA9; 0x06; 0x06;
+        0xA9; 0x06; 0x06; 0x06; 0x06;
+    }
+    return 7;
+}
+fn main(): i64 { return acc(); }
+var e = main();
+syscall(60, e);
+EOF
+audit "$T/acc.cyr" axis1c
+[ "$FNS" -eq 2 ] && [ "$CLEAN" -eq 2 ] || { echo "FAIL decode_len_coverage axis1c: $FNS fns, $UNDEC undecodable, $DESYNC desynced: an accumulator form has the wrong length"; exit 1; }
 
 # ── axis 3 — the opcode classes the fix added, which cycc's own source may not exercise ──
 # Each line here emits an opcode DECODE_LEN did not previously handle: `%`/`/` -> 48 99 CQO;

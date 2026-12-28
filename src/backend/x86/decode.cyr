@@ -105,6 +105,8 @@ fn _dlt_init(): i64 {
     store8(_dlt + 0x90, 0x40);    # nop
     _dlt_rng(0x98, 0x99, 0x40);   # cdqe / cqo
     _dlt_rng(0xA4, 0xA7, 0x40);   # string ops
+    store8(_dlt + 0xA8, 0x41);    # test al, imm8 (a PE's file calls ask `test al, 3`)
+    store8(_dlt + 0xA9, 0x44);    # test eax, imm32
     _dlt_rng(0xAA, 0xAF, 0x40);
     _dlt_rng(0xB0, 0xB7, 0x41);   # mov r8, imm8
     _dlt_rng(0xB8, 0xBF, 0x64);   # mov r, imm32 / imm64
@@ -266,13 +268,14 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
 
     # Two-byte sequences with no ModR/M — common Cyrius emissions:
     if (op == 0x05 || op == 0x0D || op == 0x15 || op == 0x1D ||
-      op == 0x25 || op == 0x2D || op == 0x35 || op == 0x3D) {
-        # ADD/OR/.../CMP eax, imm32 (or rax, imm32 with REX.W)
+      op == 0x25 || op == 0x2D || op == 0x35 || op == 0x3D || op == 0xA9) {
+        # ADD/OR/.../CMP/TEST eax, imm32 (or rax, imm32 with REX.W; ax, imm16 after 0x66)
+        if (op_prefix == 1) { return p - off + 2; }
         return p - off + 4;
     }
     if (op == 0x04 || op == 0x0C || op == 0x14 || op == 0x1C ||
-      op == 0x24 || op == 0x2C || op == 0x34 || op == 0x3C) {
-        return p - off + 1;                    # AL, imm8 family
+      op == 0x24 || op == 0x2C || op == 0x34 || op == 0x3C || op == 0xA8) {
+        return p - off + 1;                    # AL, imm8 family (A8 = TEST)
     }
 
     # MOV r64, imm64 — opcode B8..BF + 8-byte imm (with REX.W); imm32 without
