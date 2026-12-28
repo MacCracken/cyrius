@@ -2882,9 +2882,9 @@ fn _cfg_dce_inject_set(): i64 {
 }
 
 # 1 for the verbs whose compile takes the resolved `dce`: what is run, tested or judged is then what `cyrius
-# build` builds. 2 for capacity, always off: it reads the compiler's tables at the end of the compile, and with the
-# dead code gone they are no longer as full as they were. 0 hands over nothing, so the compiler sees what the shell
-# has: distlib and publish check a bundle whose fns nothing calls, package is left as it was (6.7.13's D44).
+# build` builds. 2 for capacity, always off: it measures the whole program and keeps no image. 0 hands over nothing,
+# so the compiler sees what the shell has: distlib and publish check a bundle whose fns nothing calls, package is
+# left as it was (6.7.13's D44).
 fn _cfg_dce_verb(v): i64 {
     if (streq(v, "distlib") == 1 || streq(v, "publish") == 1) { return 0; }
     if (streq(v, "package") == 1) { return 0; }

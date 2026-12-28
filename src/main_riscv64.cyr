@@ -186,8 +186,10 @@ _nmem_tail(S);   # 6.8.5: the stop of a Future or a closure that has no memory, 
 ESYSX_STUBS(S);   # the shared stubs of a syscall whose number is not a literal, after all code
 ENAN_STUBS(S);    # ... and of a float result that is a NaN
 
-FIXUP(S);
+# The soft capacity warnings and (CYRIUS_STATS=1) the meter, one copy (util.cyr). Before FIXUP: with CYRIUS_DCE=1 it
+# takes the dead code and its literals out, and the tables read emptier than they were. CHANGELOG [6.8.6]
 _capacity_warnings(S, 67108864, 1);
+FIXUP(S);
 EMITELF(S);
 _unp_run(S);      # the bodies pass 2 never parsed, read for their syntax (parse/fn/def.cyr)
 _write_out_all(_output_base, L64(S + 0x1903F8));

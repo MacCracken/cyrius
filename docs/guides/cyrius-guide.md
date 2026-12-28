@@ -7656,8 +7656,7 @@ itself reads every value but `1` as off, so it used to be a silent no.
 the program that is tested is the one that is built. The compiler always gets it, as `CYRIUS_DCE=1` or `CYRIUS_DCE=0`.
 `cyrius build --no-dce` turns it off over the variable and the key, as `--dce` turns it on; both together are refused.
 `distlib`, `publish` and `package` do not read the key: their compiler sees what the shell has.
-`capacity` always compiles with it off: it reads the compiler's tables at the end of the compile, and with the dead
-code gone they look emptier than they were (`CYRIUS_DCE=1 cyrius capacity` said `string_data: 5` where 1,266 were used).
+`capacity` always compiles with it off: it measures the whole program, and keeps no image.
 `[build] test` (a file, a directory, or a list of either; since 6.7.6 the older spelling of
 `[test] files`, which is what `cyrius init` writes) is what a bare `cyrius test` runs FIRST,
 before every `.tcyr` under `tests/`; a file both
@@ -8060,7 +8059,9 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > ⚠ **`capacity` reports on every host** (6.7.20). The meter it reads (`CYRIUS_STATS=1`: each
 > table's use against the cap that refuses it, and code size against this target's code region)
 > was printed by the x86-64 Linux and Windows compilers only, so on macOS, aarch64 Linux and cx
-> `cyrius capacity` said `no stats output from compiler`; every compiler prints it now. And the
+> `cyrius capacity` said `no stats output from compiler`; every compiler prints it now. The meter, and the warning
+> a compile gives when a table nears its cap (`warning: string_data at 86%`), count what the program filled, with
+> `CYRIUS_DCE=1` too (6.8.6; both read the tables after the dead code had gone, so no warning came). And the
 > CLI runs the compiler by its path, so a toolchain home with a space in it
 > (`/Users/Jane Doe/.cyrius`) no longer fails with "compile failed — no capacity numbers".
 >

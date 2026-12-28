@@ -175,7 +175,7 @@ vd "1 unset" '' CYRIUS_DCE=1 soak 1
 vd "0 unset" 'dce = false\n' - soak 1
 vd 0 '' CYRIUS_DCE=0 test vt
 vd 1 'dce = false\n' CYRIUS_DCE=1 test vt
-# capacity reads the compiler's tables after the dead code has gone: always compiled without it, whatever is set
+# capacity measures the whole program: always compiled without it, whatever is set
 vd 0 '' - capacity src/main.cyr
 vd 0 'dce = true\n' CYRIUS_DCE=1 capacity src/main.cyr
 # a value that is neither is refused by each of them, as by `build`, before anything compiles
