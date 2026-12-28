@@ -2,7 +2,7 @@
 
 **Filed:** 2026-12-28, by **agnos**, on the user's word ("can we look into that more for agnos so we can get it added and filed
 for cyrius to update").
-**Status:** 🟡 **OPEN — the format is accepted and the compiler work is placed; not started.**
+**Status:** 🟡 **OPEN — the format is accepted; items 1 – 3 are being built for 6.8.6 (2026-12-28).**
 **Placement:** **6.8.6** (the user, 2026-12-28). Items 1 – 3 under *What is asked* stand on their own: the FAE writer, its hashes, and
 DUST's function table. Item 4, DUST's line data, needs the record of which line each instruction came from, which [roadmap_6.md](../roadmap_6.md)
 § *Line-level debug information* has in v6.9.x. Item 5, signing, can follow either. How much of it 6.8.6 takes is the user's and the
@@ -11,7 +11,7 @@ language agent's call.
 **Affects:** the agnos output of the executable writers (`EMITELF_USER` in `src/backend/x86/fixup.cyr`; the aarch64 and riscv64
 twins once agnos runs there), `src/backend/common/runtime.cyr`, and the `cyrius` CLI. No language change. Linux, macOS,
 Windows and bare-metal output does not change.
-**Decision owed at its open:** the questions at the end. The layout below is settled: agnos builds its loader against it, so a
+**Decided at its open:** the questions at the end are answered (§ *cyrius's answers*). The layout below is settled: agnos builds its loader against it, so a
 change goes to the user and to agnos first.
 **agnos's half:** `agnos/docs/development/proposals/2026-12-28-fae-executable-format.md`. This file repeats everything the
 compiler side needs, so nobody has to open that one.
@@ -168,6 +168,37 @@ Size of the function table and the names, from `CYRIUS_SYMS` (6.7.24, `--agnos`,
 3. **`saved`:** does frame-trim leave each register in its own slot, or close the gaps? If it closes them, `saved` needs another rule.
 4. **If the optimizer ever drops the frame pointer**, `frame` = 2 stops an unwind there. A table of stack offsets would then be
    DUST version 2. Is that planned?
+
+## cyrius's answers (2026-12-28, for 6.8.6, not released yet)
+
+6.8.6 takes items 1 – 3. The layout can be met as it stands and nothing in it is changed. A prototype wrote the test corpus as
+FAE, with and without dead code, and the script below accepted every file. No agnos kernel has loaded one yet.
+
+**The four questions**
+
+1. One switch in three places: `fae = true` under `[build]`, `CYRIUS_FAE=1`, and `cyrius build --agnos --fae` (`--no-fae` turns it
+   off). The key says nothing to a build for another system; the argument and the variable are refused there by name. ELF stays the
+   default for `--agnos`. The compiler makes the hashes before it writes the first byte, so no file without them is ever left.
+2. Yes: DUST is written by default. `CYRIUS_DUST=0` leaves it out.
+3. Each register keeps its own slot after the frame trim, so version 1's rule describes `saved`.
+4. Not planned. A pass that wants to drop the frame pointer asks agnos first.
+
+**Eight points that the text leaves open, and what cyrius writes.** None changes a byte rule; a reader has to know them.
+
+1. The earlier body of a function that is defined twice is in no entry. An address there can only be its first instruction, a jump,
+   and the return address is at `[rsp]`.
+2. A function can have several entries: closures and generic instances are compiled inside other functions. Its parts share one
+   `name` offset, and a distance from the start counts from the first part.
+3. The code outside every function is named `<top level>`, with `frame` 1. A closure is named `<closure>`.
+4. Bit *i* of `saved` on x86_64 is rbx, r12, r13, r14, r15, in that order.
+5. `file` has no value for "unknown", and cyrius needs none: such code counts as the entry file's.
+6. The bytes of a frame that is already down are `C9` in front of `C3` (`leave; ret`), and `48 89 EC 5D` in front of `E9`
+   (`mov rsp, rbp; pop rbp; jmp`, a tail call). At both, the return address is at `[rsp]` and rbp is the caller's frame. All four
+   bytes have to be compared: a loop's jump can stand behind any single one. A function that ended in a tail call, and an
+   `#inline` one, are not in a list of callers.
+7. Look up the return address minus 1: a call can be the last instruction of its function.
+8. DUST that was cut off leaves `dust_size` and `dust_hash` in the signed head. A file shorter than its head says is then right, as
+   `load` takes it.
 
 ## Longer term: the kernel
 
