@@ -606,8 +606,10 @@ fn _fx_patch_addr(coff, tgt, entry, kmode): i64 {
 }
 
 # 1 when fn idx has the address 0: nothing defines it (it has no start: -1, or -2 once it is reported) and --allow-undef
-# lets the program through. Without the flag only a dead body can name one, and its bytes are what they were. A PE asks
-# too (pe/emit.cyr _pe_reloc_layout): such an address takes no base relocation. CHANGELOG [6.8.4]
+# lets the program through; or CYRIUS_DCE=1 took it out (_dce_is_gone): only a dead body that stays can name it then, and
+# its start in the fn table means nothing. Without --allow-undef only a dead body can name one that nothing defines, and
+# its bytes are what they were. A PE asks too (pe/emit.cyr _pe_reloc_layout): such an address takes no base relocation.
+# CHANGELOG [6.8.4] [6.8.6]
 fn _fx_fn_is_zero(idx): i64 {
     if (_dce_is_gone(idx) == 1) { return 1; }
     if (_allow_undef == 0) { return 0; }

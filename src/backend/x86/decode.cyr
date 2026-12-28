@@ -160,7 +160,8 @@ fn DECODE_LEN(buf, off): i64 {
     }
     return n + 1;
 }
-# The immediate bytes of 0F 78, whose 0F is at `e`: 2 when 0x66 or 0xF2 is among its prefixes, from `p` on. CHANGELOG [6.8.6]
+# The immediate bytes of the 0F 78 whose 0F is at `e`: 2 when 0x66 or 0xF2 is among its prefixes, from `p` on.
+# CHANGELOG [6.8.6]
 fn _dl_sse4a_imm(buf, p, e): i64 {
     while (p < e) {
         var b = load8(buf + p);
@@ -188,7 +189,8 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
         else { pi = 14; }                      # not a prefix; break
     }
     # REX.W wins over 0x66: the immediate has 4 bytes, not 2. A REX counts only right before the opcode, so a legacy
-    # prefix behind it takes it back (`48 66 05 iw` is add ax, imm16). op_prefix sizes immediates only. CHANGELOG [6.8.6]
+    # prefix behind it takes it back (`48 66 05 iw` is add ax, imm16). op_prefix sizes immediates only.
+    # CHANGELOG [6.8.6]
     if (rex_w != 0) { op_prefix = 0; }
 
     var op = load8(buf + p);

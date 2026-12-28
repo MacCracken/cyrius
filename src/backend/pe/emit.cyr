@@ -1374,7 +1374,7 @@ fn _pe_layout_caps(S): i64 {
 # Pass 2: serialize
 # ================================================================
 # Walks regions in file order, writing bytes into the output buffer at
-# _output_base. _pe_layout must have been called first. All
+# _output_base. _pe_layout and _pe_reloc_layout must have been called first. All
 # loop-local vars are hoisted to the function top because cycc
 # treats sequential `var x` declarations in the same scope as
 # redeclaration (reassignment is the supported pattern).
