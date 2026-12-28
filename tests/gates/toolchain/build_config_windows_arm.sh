@@ -52,7 +52,9 @@
 #           command line of its own (`_win_capacity_spawn`).
 #   axis 13 (6.8.6) a shell with CYRIUS_TARGET_AGNOS=1 makes cycc.exe write an agnos program, though this CLI refuses
 #           --agnos: `[build] fae` makes it a FAE file with the project's name, and `src\main.cyr` is the file
-#           `src/main.cyr`. In a build for Windows the key does nothing and --no-fae beats CYRIUS_FAE=1.
+#           `src/main.cyr`. In a build for Windows the key does nothing and --no-fae beats CYRIUS_FAE=1. An entry two
+#           folders deep with includes beside it: typed with `\` or with `.\` in front, it is
+#           the file that `/` gives (the includes were `src\sub/bz.cyr`).
 #   axis 14 (6.8.6) `--win` beats a format that the shell names (CYRIUS_TARGET_WIN=0, _AGNOS, _EFI, CYRIUS_MACHO,
 #           CYRIUS_MACHO_ARM, CYRIUS_FAE): with _AGNOS it wrote an agnos ELF, with _WIN=0 a Linux one, rc 0. Without
 #           --win the shell's format stands. `capacity --win` measures the same program under each of them.
@@ -61,6 +63,7 @@
 # mutant: win_fae_backslash cbt/fae.cyr _fae_entry "p = _fae_slashes(_cat2(src, \"\"));" => "" -> "axis 13"
 # mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "    _cc_flag_inject(inj);" => "" -> "axis 12"
 # mutant: win_capacity_format cbt/build.cyr _win_capacity_spawn "    _cc_win_format(inj);" => "" -> "axis 14: capacity"
+# mutant: win_dust_backslash src/backend/fae/dust.cyr _dust_path "if (load8(p + j) == 92) { store8(p + j, 47); }" => "" -> "axis 13: the entry with"
 # mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
 # mutant: win_empty_lost cbt/build.cyr _cc_win_env_save "getenv(_cc_win_env_name(vec_get(inj, i)))" => "_win_getenv_alloc(_cc_win_env_name(vec_get(inj, i)))" -> "axis 11: run --bounds, CYRIUS_BOUNDS set and empty"
 # mutant: win_build_in_place cbt/build.cyr compile "var w_out = _cbt_out_tmp_name(output);" => "var w_out = output;" -> "axis 10"
@@ -382,6 +385,17 @@ made() {   # made <row> <want> <NAME=value or -> <args of build...>: what the im
     [ "$got" = "$want" ] || fail "$row: got '$got', want '$want': $(head -3 "$W/out" | tr '\r\n' '  ')"
 }
 made "axis 13: the key, a shell that names agnos" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 'src\main.cyr' f.out
+mkdir -p "$W/p/src/sub/deep"
+printf 'include "bz.cyr"\ninclude "deep/dz.cyr"\nfn main(): i64 { return bz() + dz(); }\nvar r = main();\n' > "$W/p/src/sub/e.cyr"
+printf 'fn bz(): i64 { var a = 1; return a; }\n' > "$W/p/src/sub/bz.cyr"
+printf 'fn dz(): i64 { var a = 2; return a; }\n' > "$W/p/src/sub/deep/dz.cyr"
+wantp="fae p13 1.3 src/sub/e.cyr src/sub/bz.cyr src/sub/deep/dz.cyr"
+made "axis 13: an entry in a folder" "$wantp" CYRIUS_TARGET_AGNOS=1 src/sub/e.cyr f.out
+cp "$W/p/f.out" "$W/f.fae" 2> /dev/null || true
+for e in 'src\sub\e.cyr' '.\src\sub\e.cyr'; do
+    made "axis 13: the entry with $e" "$wantp" CYRIUS_TARGET_AGNOS=1 "$e" f.out
+    cmp -s "$W/p/f.out" "$W/f.fae" || fail "axis 13: the entry with $e: not the file that src/sub/e.cyr gives"
+done
 made "axis 13: the key, a build for Windows" pe - src/main.cyr f.out
 made "axis 13: --no-fae, CYRIUS_FAE=1 in the shell" pe CYRIUS_FAE=1 --no-fae src/main.cyr f.out
 [ "$FAIL" = "$x" ] && echo "  ok axis 13: [build] fae and the project's name reach cycc.exe when the shell names agnos; a build for Windows is a PE with the key and with --no-fae over CYRIUS_FAE=1"

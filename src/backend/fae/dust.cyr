@@ -296,6 +296,13 @@ fn _dust_path(p): i64 {
         while (load8(&a + o) == load8(&b + o) && load8(&b + o) != 0) { o = o + 1; }
         if (load8(&a + o) == 0 && load8(&b + o) == 0) { p = &b; }
     }
+    #ifdef CYRIUS_TARGET_WIN
+    # `\` is a separator there: `src\sub\e.cyr`, and a file found beside it, are named as on every other system.
+    _fm_cpy(&a, 0, p, 4096);
+    p = &a;
+    var j = 0;
+    while (load8(p + j) != 0) { if (load8(p + j) == 92) { store8(p + j, 47); } j = j + 1; }
+    #endif
     var c[4096];
     _fm_canon(p, &c);
     var cut = 0;
