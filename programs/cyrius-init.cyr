@@ -720,16 +720,12 @@ fn _count_cyr(entries): i64 {
     return c;
 }
 
-fn _vendor_stdlib(templates_dir, proj_root, inplace): i64 {
-    _print("Vendoring Cyrius stdlib...\n");
-    var src = _vendor_lib_src(templates_dir);
-    if (src == 0) {
-        _print("  warn: Cyrius stdlib not found, lib/ will be empty\n");
-        return 0;
-    }
-    var libdst = _join(proj_root, "lib");
+# Copy the modules in `src` to `dst`, and those of its directories (lib/unicode/): the count of modules in `dst` then.
+# Through 6.8.5 the directories were left out. The project's lib/ was then not the whole snapshot, and each verb that
+# resolves listed 89 of its files as outside the declared footprint. CHANGELOG [6.8.6]
+fn _vendor_dir(src, dst, inplace): i64 {
     var srcStr = str_from(src);
-    var dstStr = str_from(libdst);
+    var dstStr = str_from(dst);
     # 6.6.10: CHECKED — an unreadable stdlib source vendored NOTHING and the scaffold still
     # reported success; it now counts toward the INCOMPLETE-scaffold report. CHANGELOG [6.6.10]
     var entries = vec_new();
@@ -739,24 +735,38 @@ fn _vendor_stdlib(templates_dir, proj_root, inplace): i64 {
         return 0;
     }
     var dotcyr = str_from(".cyr");
+    var n = 0;
     var i = 0;
     while (i < vec_len(entries)) {
         var nameStr = vec_get(entries, i);
-        if (str_ends_with(nameStr, dotcyr) == 1) {
-            var dstf = str_data(path_join(dstStr, nameStr));
-            var doit = 1;
-            if (inplace == 1) { if (file_exists(dstf) == 1) { doit = 0; } }
-            if (doit == 1) {
-                # v6.6.6: a failed copy counts toward the INCOMPLETE-scaffold report.
-                if (_copy_file(str_data(path_join(srcStr, nameStr)), dstf) != 0) {
-                    _rw_fails = _rw_fails + 1;
-                    _eprint("error: cannot write "); _eprint(dstf); _eprint("\n");
-                }
-            }
-        }
         i = i + 1;
+        var from = str_data(path_join(srcStr, nameStr));
+        var dstf = str_data(path_join(dstStr, nameStr));
+        if (load8(str_data(nameStr)) == 46) { continue; }   # ".", ".."
+        if (is_dir(str_from(from)) == 1) {
+            sys_mkdir(dstf, 493);
+            n = n + _vendor_dir(from, dstf, inplace);
+            continue;
+        }
+        if (str_ends_with(nameStr, dotcyr) == 0) { continue; }
+        if (inplace == 1 && file_exists(dstf) == 1) { continue; }
+        # v6.6.6: a failed copy counts toward the INCOMPLETE-scaffold report.
+        if (_copy_file(from, dstf) != 0) {
+            _rw_fails = _rw_fails + 1;
+            _eprint("error: cannot write "); _eprint(dstf); _eprint("\n");
+        }
     }
-    return _count_cyr(dir_list(dstStr));
+    return n + _count_cyr(dir_list(dstStr));
+}
+
+fn _vendor_stdlib(templates_dir, proj_root, inplace): i64 {
+    _print("Vendoring Cyrius stdlib...\n");
+    var src = _vendor_lib_src(templates_dir);
+    if (src == 0) {
+        _print("  warn: Cyrius stdlib not found, lib/ will be empty\n");
+        return 0;
+    }
+    return _vendor_dir(src, _join(proj_root, "lib"), inplace);
 }
 
 # ────────────────────────────────────────────────────────────
