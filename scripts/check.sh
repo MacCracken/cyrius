@@ -2394,8 +2394,8 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_syscall_a4_defined.sh"
 # every flag the Linux cycc reads, its refusals named, the agnos self-host fixpoint.
 _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
 
-# 6.8.6 — an agnos program as FAE, AGNOS's own format: the format's rules applied by a second reader, the program run
-# beside its ELF under the fake kernel, and each refusal.
+# 6.8.6 — an agnos program as FAE, AGNOS's own format, with DUST: the format's rules applied by a second reader, the
+# program run beside its ELF under the fake kernel, the stack of a fault walked by the file's DUST, and each refusal.
 _chk_gate "$ROOT/tests/gates/platform/agnos_fae_file.sh"
 
 # 6.7.11 — on agnos a NEGATIVE fd is not a tagged socket fd: the filed repro (an agnos ELF run on

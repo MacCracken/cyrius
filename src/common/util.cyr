@@ -1611,6 +1611,18 @@ fn SVDEAD(S, vi, v): i64 { if (_var_dead == 0) { _var_dead = alloc(1048576); } s
 var _fnt_fileid = 0;
 fn GFFI(S, fi): i64 { if (_fnt_fileid == 0) { return 0; } return load64(_fnt_fileid + fi * 8); }
 fn SFFI(S, fi, v): i64 { if (_fnt_fileid == 0) { _fnt_fileid = alloc(131072 * 8); } store64(_fnt_fileid + fi * 8, v); return 0; }
+# The file of a fn that has no `fn` of its own, a closure and an enum's constructor, in GFFI's form: for a FAE file's
+# DUST alone (`_dust_on`, src/backend/fae/). Not GFFI's: `private` and the duplicate-fn reports read that one, and
+# such a fn has none there. CHANGELOG [6.8.6]
+var _dust_on = 0;
+var _dfi_tab = 0;
+fn _dfi_note(fi, v): i64 {
+    if (_dust_on == 0) { return 0; }
+    if (_dfi_tab == 0) { _dfi_tab = alloc(131072 * 8); }
+    if (_dfi_tab == 0) { return 0; }
+    store64(_dfi_tab + fi * 8, v);
+    return 0;
+}
 # v6.3.10 (generic structs): per-struct (0-based si) type-params (packed, like
 # _fnt_tparams) + the `struct`-keyword token (defstart+1; 0=unrecorded). Lazy-alloc'd
 # at 1024 slots (the struct cap). Used to instantiate `Box<Point>` by re-invoking

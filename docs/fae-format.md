@@ -51,13 +51,63 @@ is.
 | 208 | 304 | | 0 | |
 | 512 | 3,584 | signatures | a count, 4 zero bytes, then the signatures | 0: none |
 
-The CLI hands the compiler the name and the version in `CYRIUS_FAE_NAME` and `CYRIUS_FAE_RELEASE`; unset, they are
-empty. A name or a version that is too long, that holds a control byte or that is not UTF-8 is an error and no file is
-written. So is a program over one of the limits, `--pie`, `CYRIUS_WX=0`, and a source with `kernel;`, `shared;` or
-`object;`.
+The CLI hands the compiler the name, the version and the entry's path in `CYRIUS_FAE_NAME`, `CYRIUS_FAE_RELEASE` and
+`CYRIUS_FAE_ENTRY`; unset, `name` and `release` are empty. A name or a version that is too long, that holds a control
+byte or that is not UTF-8 is an error and no file is written. So is a program over one of the limits, `--pie`,
+`CYRIUS_WX=0`, and a source with `kernel;`, `shared;` or `object;`.
+
+## DUST
+
+| Part | Contents |
+|---|---|
+| Header, 64 bytes | `DUST` · version 1 · entries · files · bytes of line data · bytes of names (4 bytes each) · zeros |
+| Entries, 24 bytes each, by `start` | `start`, `size`, `name`, `lines` (4 bytes each) · `file` (2) · `frame` (1) · `saved` (1) · 4 zero bytes |
+| Files, 4 bytes each | the offset of a path in the names |
+| Line data | none yet: `lines` is `0xFFFFFFFF` |
+| Names | each ends in a zero, UTF-8 |
+
+**To look up an address**: subtract `0x400000`, take the last entry whose `start` is not above it, and see that it lies
+within `size`. No two entries overlap, and each code byte lies in one, but for the earlier body of a fn that is defined
+twice. All that runs of that body is its first instruction, a jump to the last definition.
+
+- **A fn can have several entries.** A closure and an instance of a generic are compiled inside the fn that first needs
+  them, with a jump over them. The outer fn is then written as the parts around them. The parts of one fn have the same
+  `name` offset, and no other fn has it. A distance from a fn's start is counted from its first part.
+- **Names** are the source's: `P.sum`, `idv<i32>`. Two are made: `<closure>`, and `<top level>` for the code outside
+  every fn, which runs first. A fn that dead-code elimination took out has no entry.
+- **Files** are paths from the project's root, as the include spells them, with `.` and `x/..` folded. A file found
+  beside the entry has the entry's folder in front. An absolute path is its last part alone, so two files can have one
+  name. A byte that is not UTF-8 is written as U+FFFD. The entry is `<source>` when the compiler was not told its path.
+  The top level and the two fns that cycc makes itself (`__cyrius_no_mem_future`, `__cyrius_no_mem_closure`) count as
+  the entry's.
+- **`frame`**: 0 the standard frame · 1 a stack begins here, stop (the top level, and `_thr_entry` of
+  `lib/thread_agnos.cyr`) · 2 no frame, stop and say so (a `#naked` fn).
+- **`saved`**: bit *i* is set when the fn stored a register at `frame − 8·(i + 1)`. On x86_64 bit 0 is rbx, then r12,
+  r13, r14, r15. They are always the first ones: 0, 1, 3, 7, 15 or 31.
+
+**To walk a stack**: the caller's frame is at `[frame]` and the return address at `[frame + 8]`. Look up the return
+address minus 1, for a call can be a fn's last instruction before another fn. Only the address of the fault needs care:
+
+| The fault is | The return address is at | The caller's frame is |
+|---|---|---|
+| at the first byte of the fn (`push rbp`) | `[rsp]` | rbp |
+| at its second instruction (`mov rbp, rsp`) | `[rsp + 8]` | `[rsp]` |
+| at the `ret` (C3) right behind a `leave` (C9) | `[rsp]` | rbp |
+| at the `jmp` (E9) right behind `mov rsp, rbp; pop rbp` (48 89 EC 5D), a tail call | `[rsp]` | rbp |
+| in no entry: a call to a bad address | `[rsp]`, if that is in the code | rbp |
+| anywhere else | `[rbp + 8]` | `[rbp]` |
+
+Compare all four bytes in front of the `jmp`: a loop's jump back can stand behind any single byte, an instruction's
+last.
+
+A fn that ended in a tail call is not in the list, and neither is one that was inlined (`#inline`): they have no frame
+then.
+
+DUST can be cut off the end of a signed file: the head and its signature stay as they are. `CYRIUS_DUST=0` builds
+without it.
 
 ## The second opinion
 
 `tests/fixtures/fae/fae_ref.cyr` applies all of this to a file, written from this text and not from the writer
-(`src/backend/fae/`). `tests/gates/platform/agnos_fae_file.sh` holds it equal to agnos's reference script and runs FAE
-programs under a fake agnos kernel beside their ELFs.
+(`src/backend/fae/`). `tests/gates/platform/agnos_fae_file.sh` holds it equal to agnos's reference script, runs FAE
+programs under a fake agnos kernel beside their ELFs, and walks the stacks of programs that fault.

@@ -1,0 +1,312 @@
+# ================================================================
+# DUST — the debug information of a FAE file, version 1: the function table (docs/fae-format.md)
+# ================================================================
+# header (64 bytes): "DUST", version, functions, files, bytes of line data, bytes of names, zeros
+# functions (24 bytes each, by start): start, size, name, lines (all ones: none yet), file (2), frame (1), saved (1), 0
+# files (4 bytes each): a path's offset in the names. Names: each ends in a zero.
+#
+# ⛔ EVERY CODE BYTE LIES IN ONE ENTRY, but for the earlier body of a fn defined twice (below). A fn can hold another
+# one's body (a closure, a generic's instance: compiled where it is first needed, with a jump over it). A lookup finds
+# the last entry that starts at or before an address, so the outer fn is written as the parts it has around the inner
+# one. Its parts share one `name` offset, and no two fns do. The code outside every fn is the top level: "<top level>",
+# where a stack begins.
+# The earlier body of a fn defined twice has no entry. One instruction of it runs, the first: `_fn_redirect` made it a
+# jump to the last definition, for the calls compiled in between. (An enum constructor's earlier body counts as the top
+# level: where it ended is not recorded.)
+#
+# Written after CYRIUS_DCE=1's compaction, from the moved table: a fn that went has no entry. CHANGELOG [6.8.6]
+
+var _dust_ent = 0;      # the entry file's path as the CLI names it (CYRIUS_FAE_ENTRY), or 0: "<source>"
+var _dust_n = 0;        # entries written so far
+var _dust_nn = 0;       # bytes of names
+var _dust_nb = 0;       # where the names are gathered: behind the most entries and paths there can be, then moved down
+var _dust_nf = 0;       # files
+var _dust_ft = 0;       # per file: its id (GFFI's form), its path's offset in the names
+var _dust_nm = 0;       # per fn: its name's offset + 1
+
+# CYRIUS_FAE_ENTRY, copied: `_read_env` answers in a buffer of its own.
+fn _dust_entry(): i64 {
+    var p = _read_env("CYRIUS_FAE_ENTRY");
+    if (p == 0) { return 0; }
+    if (load8(p) == 0) { return 0; }
+    var n = _cstr_len(p);
+    _dust_ent = alloc(n + 1);
+    if (_dust_ent == 0) { return 0; }
+    _wcopy(_dust_ent, p, n);
+    store8(_dust_ent + n, 0);
+    return 0;
+}
+
+# The DUST of the program at D, in the output buffer; its size, 0 when there was no memory for it (said).
+fn _dust_put(S, D, cp): i64 {
+    var fnc = GFNC(S);
+    var all = fnc + _fnr_n;
+    var ends = alloc(all * 8 + 8);
+    var keys = alloc(all * 16 + 16);
+    var stk = alloc(all * 8 + 8);
+    _dust_nm = alloc(fnc * 8 + 16);
+    _dust_ft = alloc((_fm_count + 2) * 16);
+    _dust_nb = D + 64 + (2 * all + 2) * 24 + (_fm_count + 2) * 4;
+    if (ends == 0 || keys == 0 || stk == 0 || _dust_nm == 0 || _dust_ft == 0) {
+        PRSTR("error: no memory for the program's DUST\n");
+        _had_error = 1;
+        return 0;
+    }
+    _dust_n = 0;
+    _dust_nn = 0;
+    _dust_nf = 0;
+    _wzero(D, 64);
+    _wzero(_dust_nm, fnc * 8 + 16);
+    # The ranges: each fn that is in the image, and each losing body (index fnc and up).
+    var n = 0;
+    var fi = 0;
+    while (fi < fnc) {
+        var fs = _dce_fn_at(fi);
+        if (fs >= 0) {
+            var fe = _dust_end(S, fi, fs, cp);
+            if (fe > fs) {
+                S64(ends + fi * 8, fe);
+                S64(keys + n * 8, (fs << 32) | fi);
+                n = n + 1;
+            }
+        }
+        fi = fi + 1;
+    }
+    var li = 0;
+    while (li < _fnr_n) {
+        S64(ends + (fnc + li) * 8, load64(_fnr_base + li * 16 + 8));
+        S64(keys + n * 8, (load64(_fnr_base + li * 16) << 32) | (fnc + li));
+        n = n + 1;
+        li = li + 1;
+    }
+    _dce_ls_sort(keys, n);
+    var top = _dust_thread(S);
+    # Walked in order with the open ranges on a stack: `at` is where the next byte without an entry lies.
+    var at = 0;
+    var sp = 0;
+    var k = 0;
+    while (k <= n) {
+        var s = cp;
+        var o = 0 - 1;
+        if (k < n) {
+            s = L64(keys + k * 8) >> 32;
+            o = L64(keys + k * 8) & 0xFFFFFFFF;
+        }
+        var more = 1;
+        while (more == 1) {
+            more = 0;
+            if (sp > 0) {
+                var h = L64(stk + (sp - 1) * 8);
+                var he = L64(ends + h * 8);
+                if (he <= s) {
+                    at = _dust_piece(S, D, h, fnc, at, he, top);
+                    sp = sp - 1;
+                    more = 1;
+                }
+            }
+        }
+        if (sp > 0) { at = _dust_piece(S, D, L64(stk + (sp - 1) * 8), fnc, at, s, top); }
+        else { at = _dust_piece(S, D, fnc + _fnr_n, fnc, at, s, top); }
+        if (k < n) {
+            # an inner range never ends after the one around it
+            if (sp > 0) {
+                var oe = L64(ends + L64(stk + (sp - 1) * 8) * 8);
+                if (L64(ends + o * 8) > oe) { S64(ends + o * 8, oe); }
+            }
+            S64(stk + sp * 8, o);
+            sp = sp + 1;
+        }
+        k = k + 1;
+    }
+    return _dust_close(S, D);
+}
+# One entry: owner `o` has [at, end). Returns `end`, or `at` when the part is empty.
+fn _dust_piece(S, D, o, fnc, at, end, top): i64 {
+    if (end <= at) { return at; }
+    if (o >= fnc && o < fnc + _fnr_n) { return end; }       # a losing body
+    var e = D + 64 + _dust_n * 24;
+    _dust_n = _dust_n + 1;
+    store32(e, at);
+    store32(e + 4, end - at);
+    store32(e + 12, 0xFFFFFFFF);
+    store32(e + 20, 0);
+    if (o >= fnc) {
+        o = fnc;
+        if (L64(_dust_nm + o * 8) == 0) { S64(_dust_nm + o * 8, _dust_str("<top level>") + 1); }
+        store32(e + 8, L64(_dust_nm + o * 8) - 1);
+        store16(e + 16, _dust_file(S, 1));
+        store8(e + 18, 1);
+        store8(e + 19, 0);
+        return end;
+    }
+    if (L64(_dust_nm + o * 8) == 0) { S64(_dust_nm + o * 8, _dust_name(S, o) + 1); }
+    store32(e + 8, L64(_dust_nm + o * 8) - 1);
+    store16(e + 16, _dust_file(S, _dust_fid(S, o)));
+    var fr = _dust_frame(S, o);
+    if (o == top) { fr = 1; }
+    store8(e + 18, fr);
+    store8(e + 19, 0);
+    if (fr != 2) { store8(e + 19, _dust_saved(S, o)); }
+    return end;
+}
+# A string into the names; its offset. The names are UTF-8: a byte of a path that is none is written as U+FFFD.
+fn _dust_str(p): i64 {
+    var at = _dust_nn;
+    var d = _dust_nb + at;
+    while (load8(p) != 0) {
+        var n = _fae_u8(p);
+        if (n == 0) {
+            store8(d, 0xEF);
+            store8(d + 1, 0xBF);
+            store8(d + 2, 0xBD);
+            d = d + 3;
+            p = p + 1;
+        }
+        while (n > 0) {
+            store8(d, load8(p));
+            d = d + 1;
+            p = p + 1;
+            n = n - 1;
+        }
+    }
+    store8(d, 0);
+    _dust_nn = d + 1 - _dust_nb;
+    return at;
+}
+# The files and the names behind the entries; the whole size.
+fn _dust_close(S, D): i64 {
+    var f = D + 64 + _dust_n * 24;
+    var i = 0;
+    while (i < _dust_nf) {
+        store32(f + i * 4, L64(_dust_ft + i * 16 + 8));
+        i = i + 1;
+    }
+    f = f + _dust_nf * 4;
+    _wcopy(f, _dust_nb, _dust_nn);
+    store32(D, 0x54535544);          # "DUST"
+    store32(D + 4, 1);
+    store32(D + 8, _dust_n);
+    store32(D + 12, _dust_nf);
+    store32(D + 16, 0);              # line data: none yet
+    store32(D + 20, _dust_nn);
+    return f + _dust_nn - D;
+}
+
+# Where fn fi ends. The parser records it (GFNE) but for a closure and an enum's constructor: the jump over a closure
+# ends at its last byte + 1, and a constructor has one `leave; ret`, its last instruction.
+fn _dust_end(S, fi, fs, cp): i64 {
+    var fe = GFNE(S, fi);
+    if (fe > fs) { return fe; }
+    if (_fn_is_closure(S, fi) == 1) {
+        if (fs >= 5) { if (load8(_codebuf_base + fs - 5) == 0xE9) { return fs + load32(_codebuf_base + fs - 4); } }
+        return fs;
+    }
+    var p = fs;
+    while (p + 2 <= cp) {
+        if (load16(_codebuf_base + p) == 0xC3C9) { return p + 2; }
+        var l = DECODE_LEN(_codebuf_base, p);
+        if (l <= 0) { return fs; }
+        p = p + l;
+    }
+    return fs;
+}
+# A fn's name as the source spells it: `P.sum`, `idv<i32>`, an async fn's body by the fn's own name. Below `mod net;` it
+# is the whole `net_f`, as in `cyrius coverage` and CYRIUS_SYMS (`_fn_src_name` would ask where the parse stands, at its
+# end). A closure has none: "<closure>".
+fn _dust_name(S, fi): i64 {
+    if (_fn_is_closure(S, fi) == 1) { return _dust_str("<closure>"); }
+    var nm = L64(_fnt_names + fi * 8);
+    if (_fn_async_impl(S, fi) == 1) {
+        var at = _dust_str(S + 0xEC00000 + nm);
+        store8(_dust_nb + _dust_nn - 6, 0);       # `$impl`
+        _dust_nn = _dust_nn - 5;
+        return at;
+    }
+    return _dust_str(S + 0xEC00000 + _fsn_spell(S, nm, GFMETH(S, fi), GFIC(S, fi, 0), GFIC(S, fi, 1)));
+}
+# 0 the standard frame, 2 none. By what the code does and not by `#naked`: a fn that opens with `push rbp; mov rbp, rsp`
+# has the frame an unwinder looks for.
+fn _dust_frame(S, fi): i64 {
+    if (load32(_codebuf_base + _dce_fn_at(fi)) != 0xE5894855) { return 2; }
+    return 0;
+}
+# The callee-saved registers fn fi stored, bit i for the slot at frame - 8 * (i + 1): rbx, r12, r13, r14, r15. Read from
+# the code: the frame trim takes the stores of the unused ones out (parse/fn/body_pass.cyr _ra_frame_trim), and leaves
+# each slot where it is.
+fn _dust_saved(S, fi): i64 {
+    if (GFRA(S, fi) == 0) { return 0; }
+    var p = _dce_fn_at(fi) + 4;
+    if ((load32(_codebuf_base + p) & 0xFFFFFF) != 0xEC8148) { return 0; }
+    p = p + 7;
+    var k = 0;
+    while (k < 5) {
+        if (_ra_quad_is(p + k * 4, k, 0x89) == 0) { return (1 << k) - 1; }
+        k = k + 1;
+    }
+    return 31;
+}
+# The fn a thread of lib/thread_agnos.cyr starts in, or -1: its stack begins there.
+fn _dust_thread(S): i64 { return _find_fn_by_name(S, "_thr_entry", 10); }
+
+# The file of fn fi in GFFI's form; a closure and a constructor have their own record (`_dfi_note`, common/util.cyr).
+fn _dust_fid(S, fi): i64 {
+    var v = GFFI(S, fi);
+    if (v == 0) { if (_dfi_tab != 0) { v = L64(_dfi_tab + fi * 8); } }
+    return v;
+}
+# The number of file `v` in the table (GFFI's form: 0 and 1 the entry), entered when it is new.
+fn _dust_file(S, v): i64 {
+    if (v > 1) { if (_dust_is_source(S + 0x721000 + v - 2) == 1) { v = 1; } }
+    if (v == 0) { v = 1; }
+    var i = 0;
+    while (i < _dust_nf) {
+        if (L64(_dust_ft + i * 16) == v) { return i; }
+        i = i + 1;
+    }
+    S64(_dust_ft + i * 16, v);
+    _dust_nf = i + 1;
+    if (v == 1) {
+        if (_dust_ent == 0) { S64(_dust_ft + i * 16 + 8, _dust_str("<source>")); return i; }
+        S64(_dust_ft + i * 16 + 8, _dust_path(_dust_ent));
+        return i;
+    }
+    S64(_dust_ft + i * 16 + 8, _dust_path(S + 0x721000 + v - 2));
+    return i;
+}
+fn _dust_is_source(p): i64 {
+    var q = "<source>";
+    var i = 0;
+    while (load8(p + i) == load8(q + i)) {
+        if (load8(q + i) == 0) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+# Path p into the names: folded, relative to the project's root. An absolute one, Windows's `C:\..` too, keeps its last
+# part only: what lies in front of it is this machine's.
+fn _dust_path(p): i64 {
+    var a[4096];
+    _fm_resolve(p, &a);
+    var b[4096];
+    var o = 0;
+    if (_pp_incdir_len > 0) {
+        o = _fm_cpy(&b, _fm_cpy(&b, _fm_cpy(&b, 0, &_pp_incdir, _pp_incdir_len), "/", 1), p, 4096);
+        o = 0;
+        while (load8(&a + o) == load8(&b + o) && load8(&b + o) != 0) { o = o + 1; }
+        if (load8(&a + o) == 0 && load8(&b + o) == 0) { p = &b; }
+    }
+    var c[4096];
+    _fm_canon(p, &c);
+    var cut = 0;
+    var abs = 0;
+    if (load8(&c) == 47 || load8(&c) == 92) { abs = 1; }
+    if (load8(&c) != 0) { if (load8(&c + 1) == 58) { abs = 1; } }
+    var i = 0;
+    while (abs == 1 && load8(&c + i) != 0) {
+        var ch = load8(&c + i);
+        if (i == 1 && ch == 58) { ch = 47; }
+        if (ch == 47 || ch == 92) { cut = i + 1; }
+        i = i + 1;
+    }
+    return _dust_str(&c + cut);
+}

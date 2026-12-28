@@ -613,6 +613,7 @@ fn _pf_closure(S, typ): i64 {
     # Emit function prologue
     var cl_jmp = EJMP0(S);
     S64(_fnt_offsets + clfi * 8, GCP(S));
+    _dfi_note(clfi, FM_FILEID(S, GTLINE(S, GTI(S))) + 1);
     EFNPRO(S);
     # The frame before the parameters are stored in it, as in every other fn: below sp a signal handler's own frame is
     # written, and aarch64 Linux, riscv64 and Windows keep no byte there. Through 6.8.0 it was reserved after the parameter

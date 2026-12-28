@@ -1,0 +1,45 @@
+# crash.cyr — programs that fault, for the walk in tests/gates/platform/agnos_fae_file.sh. The gate sets `mode`.
+# A fault is not in the last statement of a fn, so that no call becomes a jump but the one of `tail`. CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+
+struct P { x: i64; y: i64; }
+impl P { fn poke(self, at): i64 { store64(at, self.x); return self.y; } }
+fn deep<T>(v: T, at): i64 { var p = P { x: 1, y: 2 }; var r = p.poke(at); return r + 1; }
+fn idv<T>(v: T): T { return v; }
+fn apply(f, a): i64 { var r = fncall1(f, a); return r + 1; }
+fn unused(a): i64 { return a * 5; }
+fn many(a, b, c, d): i64 {
+    var i = 0;
+    var t = 0;
+    var u = 1;
+    var w = 2;
+    while (i < a) { t = t + i * u; u = u + w; w = w + t; i = i + 1; }
+    var g = |x| deep<i32>(x, 8);
+    var k = idv<i32>(t);
+    var r = apply(g, 8 - b);
+    return r + t + u + w + k;
+}
+fn tail(a): i64 { return many(a, 2, 3, 4); }
+fn bad0(): i64 { var z = 0; return 7 / load64(&z); }
+# call rdi; ret
+#naked
+fn hop(f): i64 { asm { 0xFF; 0xD7; 0xC3; } }
+fn viahop(): i64 { var r = hop(&bad0); return r + 1; }
+fn atnull(): i64 { var f = 0; var r = fncall0(f); return r + 1; }
+fn plain(a): i64 { var r = a + 1; return r * 2; }
+fn early(): i64 { return 1; }
+fn late(a): i64 { var r = a + 1; return r * 3; }
+
+var mode = 0;
+fn main(): i64 {
+    var r = 0;
+    if (mode == 0) { r = tail(3); }
+    if (mode == 1) { r = viahop(); }
+    if (mode == 2) { r = atnull(); }
+    # these two do not fault: the walk stops them at the first byte of early, and at the ret of late
+    if (mode == 3) { r = early(); }
+    if (mode == 4) { r = late(2); }
+    return r;
+}
+var rc = main();
+sys_exit(rc);

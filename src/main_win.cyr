@@ -70,6 +70,7 @@ include "src/backend/macho/emit_x86.cyr"
 include "src/backend/pe/emit.cyr"
 include "src/backend/x86/fixup.cyr"
 include "src/common/sha256.cyr"
+include "src/backend/fae/dust.cyr"
 include "src/backend/fae/emit.cyr"
 
 # ================================================================

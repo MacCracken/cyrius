@@ -9,11 +9,13 @@
 #            memory as an ELF's does, so the text offset is 0 for every address (x86/fixup.cyr _entry_base)
 #   page     data, at `data_addr`: the address the fixups were patched against (_wx_dbase_frozen), never one derived
 #            again
+#   page     DUST (dust.cyr), never loaded
 #
 # The hashes are made HERE, in the output buffer, before a byte is written: no unfinished file can be left behind, by a
 # raw cycc on stdout, by a CLI that is killed, or by a compile that failed. CHANGELOG [6.8.6]
 
 var _fae_on = 0;        # 1 = this compile writes a FAE file
+var _fae_dust = 1;      # 0 = without DUST (CYRIUS_DUST=0)
 var _fae_name: u8[32];  # the head's `name`, 32 bytes, zero to its end
 var _fae_rel: u8[16];   # `release`, 16 of them
 
@@ -32,7 +34,10 @@ fn _fae_setup(agnos): i64 {
     }
     if (_fae_text("CYRIUS_FAE_NAME", &_fae_name, 31, "the project's name") == 1) { return 1; }
     if (_fae_text("CYRIUS_FAE_RELEASE", &_fae_rel, 15, "the project's version") == 1) { return 1; }
+    if (_env_var_is_0("CYRIUS_DUST") == 1) { _fae_dust = 0; }
+    _dust_entry();
     _fae_on = 1;
+    _dust_on = _fae_dust;
     return 0;
 }
 # The text of `env` into `d`, `max` + 1 zeroed bytes. Unset is empty: what is not known is not made up. 1 after the
@@ -142,6 +147,14 @@ fn EMITFAE(S): i64 {
     _wzero_to(O, 4096 + cp, dfoff);
     var op = _data_file_part(S, O, dfoff);
     op = _wzero_to(O, op, dfoff + dsz);
+    var du = 0;
+    var dat = (op + 4095) & (0 - 4096);
+    if (_fae_dust == 1) {
+        du = _dust_put(S, O + dat, cp);
+        if (du == 0) { return 0; }
+        _wzero_to(O, op, dat);
+        op = dat + du;
+    }
     store32(O, 0x00454146);          # "FAE", 0
     store32(O + 4, 1);               # version
     store32(O + 8, 512);             # head_len
@@ -152,8 +165,10 @@ fn EMITFAE(S): i64 {
     store32(O + 32, dsz);
     store32(O + 36, zsz);
     store32(O + 40, da);
+    store32(O + 44, du);
     _lk_sum(O + 4096, cp, O + 64);
     _lk_sum(O + dfoff, dsz, O + 96);
+    if (du != 0) { _lk_sum(O + dat, du, O + 128); }
     _wcopy(O + 160, &_fae_name, 32);
     _wcopy(O + 192, &_fae_rel, 16);
     S64(S + 0x1903F8, op);

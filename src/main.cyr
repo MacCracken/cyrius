@@ -745,6 +745,7 @@ include "src/backend/macho/emit_x86.cyr"
 include "src/backend/pe/emit.cyr"
 include "src/backend/x86/fixup.cyr"
 include "src/common/sha256.cyr"
+include "src/backend/fae/dust.cyr"
 include "src/backend/fae/emit.cyr"
 
 # CYRIUS_PROF=1: the compiler's own phase times, on stderr when it ends. `_prof_lap(&<phase>)` gives the time since
