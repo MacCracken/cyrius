@@ -88,6 +88,12 @@ reason in the "compaction declined: <why>" note.
   with the ftype=4 IAT-reference fixups patched AFTER that re-layout, since their displacement is computed from
   `_pe_idata_rva`. ⚠ Order matters: fixing geometry without displacements, or the reverse, gives a binary that looks
   fine and faults later — the shape that cost three attempts at v6.5.72.
+- **Where it stands, measured at 6.8.5** (`programs/cyrfmt.cyr`, bytes without and with `CYRIUS_DCE=1`): x86_64 ELF 97,360 →
+  43,648 · aarch64 ELF 134,224 → 68,232 · riscv64 ELF 191,568 → 80,520 · arm64 Mach-O 180,792 → 98,872 · **PE 144,896 →
+  144,384 · x86_64 Mach-O 102,400 → 102,400** · x86_64 `--pie` 97,360 → 96,896 · cx 227,576, the same. The decision is
+  `_dce_compact_why` (`src/backend/common/runtime.cyr`), the pass `wp_compact` (`src/common/ir.cyr`), PE's geometry
+  `_pe_layout` and `_pe_layout_caps` (`src/backend/pe/emit.cyr`), called around the pass from `FIXUP`
+  (`src/backend/x86/fixup.cyr`).
 - **Acceptance**: `tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh` is **inverted** — axes 1-2 assert
   PE and Mach-O shrink *and still run* (verified by RUNNING on cass and ach — the defect class is "smaller and
   broken"); axis 3 (ELF still eliminates) is unchanged. Re-grep the decline / `_pe_layout` / IAT-disp32 sites in
