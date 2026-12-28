@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [6.8.5] — 2026-12-27
 
 **A slice is given its length wherever it is known, an element of a slice is read and stored without a call, and more shapes that gave a wrong value
 with no message are refused by name or right.** A decimal number is read with a fifth to a third fewer instructions. `cyrius fuzz --poison` finds a
