@@ -117,8 +117,8 @@ verified on real Windows 11 (`cass`) by every release gate.
 
 ## Cyrius self-host context
 
-For perspective, the Cyrius compiler itself (cycc) is **3,044,160 B**
-(~3.04 MB) on Linux ELF at 6.8.5. It compiles itself byte-identically, and every
+For perspective, the Cyrius compiler itself (cycc) is **3,102,672 B**
+(~3.10 MB) on Linux ELF at 6.8.6. It compiles itself byte-identically, and every
 release gate re-checks that fixpoint on real macOS (arm64 and Intel), Windows,
 aarch64 Linux and (since 6.8.1) riscv64 Linux hardware as well.
 That's the whole self-hosting compiler — TLS / atomics / dynlib /
@@ -133,28 +133,28 @@ mode, enums that carry their data inline — in two thirds of
 the bytes of an unstripped Rust exit42
 (4,347,296 B).
 
-- Cyrius cycc (Linux ELF): **3,044,160 B** (6.8.5; `.text` 2,907,536 B)
-- cycc_aarch64 (Linux aarch64 cross): **2,917,456 B** (6.8.5)
-- cycc_riscv64 (Linux riscv64 cross): **2,870,112 B** (6.8.5)
-- cycc_win (the PE32+ compiler): **3,667,968 B** (6.8.5)
-- cycc_cx (cyrius-x bytecode cross): **2,570,592 B** (6.8.5)
-- cycc-native-aarch64 (aarch64-hosted, verified on pi): **3,740,608 B** (6.8.5)
+- Cyrius cycc (Linux ELF): **3,102,672 B** (6.8.6; `.text` 2,963,392 B)
+- cycc_aarch64 (Linux aarch64 cross): **2,954,632 B** (6.8.6)
+- cycc_riscv64 (Linux riscv64 cross): **2,907,232 B** (6.8.6)
+- cycc_win (the PE32+ compiler): **3,734,016 B** (6.8.6)
+- cycc_cx (cyrius-x bytecode cross): **2,603,848 B** (6.8.6)
+- cycc-native-aarch64 (aarch64-hosted, verified on pi): **3,740,928 B** (6.8.6)
 - cycc compiles itself in ~0.33 s (no cache, no incremental build —
-  just `cat src/main.cyr | cycc > cycc_new`; 335 ms in the `bench-history.csv`
-  row 6.8.5 recorded on a quiet Ryzen AI 9 HX PRO 370, the fast cores). Read one run with suspicion: see
+  just `cat src/main.cyr | cycc > cycc_new`; 349 ms in the `bench-history.csv`
+  row 6.8.6 recorded on a quiet Ryzen AI 9 HX PRO 370, the fast cores). Read one run with suspicion: see
   [benchmarks.md](benchmarks.md).
-- Core toolchain: **20,414,072 B (~20.4 MB)** across compiler
+- Core toolchain: **20,652,032 B (~20.7 MB)** across compiler
   + 5 cross-compilers + linker (cyrld) + LSP (cyrius-lsp) + formatter
   (cyrfmt) + linter (cyrlint) + doc tool (cyrdoc) + CLI (cyrius)
-  + init/port (cyrius-init), at 6.8.5 as the installer stages it. The installed
-  `bin/` directory measures 23,726,101 B in total, ~2.5 MB of which is the two
+  + init/port (cyrius-init), at 6.8.6 as the installer stages it. The installed
+  `bin/` directory measures 23,968,109 B in total, ~2.5 MB of which is the two
   `cyrsign*` Authenticode helpers (1,233,024 B and 1,228,688 B).
 
-Whole-history growth to 6.8.5 (2026-04-25 → 2026-12-27):
-531,888 → 3,044,160 B, +2,512,272 B / +472%. Across the v6.4.x SIMD
+Whole-history growth to 6.8.6 (2026-04-25 → 2026-12-29):
+531,888 → 3,102,672 B, +2,570,784 B / +483%. Across the v6.4.x SIMD
 arc, the v6.5.x visibility + perf work, the v6.7.x language features
 (traits, `dyn`, tuples, `const fn`, the bounds-checked mode), 6.8.x's
-riscv64 and everything between, that is ~9.0× a stripped Rust exit42 (338,120 B) —
+riscv64 and everything between, that is ~9.2× a stripped Rust exit42 (338,120 B) —
 for a compiler, linker driver, six backends and a TypeScript frontend.
 The per-release sizes are in each `CHANGELOG.md` entry.
 
@@ -272,6 +272,10 @@ gcc -O2 -s /tmp/exit42.c -o /tmp/exit42_c && wc -c < /tmp/exit42_c        # 1432
   `cycc_win` under wine emits the same bytes); aarch64 65,960 / 592 B (+72 B). The
   × column recomputed against 4,520 B; the other rows and the self-host figures are
   6.7.9's, unchanged.
+- **6.8.6** (2026-12-29): the self-host figures measured again from the release tree as the installer stages it: compiler 3,102,672 B
+  (`.text` 2,963,392), cross-compilers 2,954,632 (aarch64) / 2,907,232 (riscv64) / 3,734,016 (win, PE32+) / 2,603,848 (cx) / 3,740,928
+  (native aarch64); core toolchain 20,652,032 B, installed `bin/` 23,968,109 B; self-compile 349 ms on a quiet box. The Cyrius exit42 size is
+  unchanged (4,520 / 704 / 1,536 B): the program has no dead code to lose. The compiler's own files are built with their dead code, as before.
 - **After 6.8.5** (2026-12-28): Blood 0.0.25 added, four rows, each built and run. The Cyrius exit42 rows were measured again
   beside it with the 6.8.5 compiler, unchanged (4,520 / 704 / 1,536 B), and so were the C rows with gcc 16.2.1 and clang 23.1.7. The Rust
   rows are still 1.97.1's: rustc 1.100.1 gives 332,848 B stripped, 4,485,688 with symbols and 4,486,336 for debug. Go and Zig are

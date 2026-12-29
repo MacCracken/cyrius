@@ -21,7 +21,7 @@ printf 'const SEED = "%s";\n' "$(base64 -w0 bootstrap/asm)" > docs/webpage/seed.
 
 ## What to update at a release
 
-The pages carry 6.8.5's figures, written by hand:
+The pages carry 6.8.6's figures, written by hand:
 
 - the version: in the footer of both pages, the install heading, the changelog link under the installer, and the
   sentences that say what the samples ran on

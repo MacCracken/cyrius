@@ -681,8 +681,8 @@ had both. Random programs found them.
 - **Speed:** a self-compile takes 349 ms in the recorded run on a quiet box (335 at 6.8.5). Head to head on one core, the least of 15 runs,
   6.8.5's source takes 334 ms with 6.8.5's compiler and 338 with this one, and this release's own source 345 ms: 6,116 M instructions, where 6.8.5's
   takes 6,004 M.
-- **`release-gate.sh` is GREEN on `@GATE@`**: the fixpoint, the seed derivation, check.sh's @SHELL@ of @SHELL@ shell gates and the driver's @DRIVER@
-  rows with @SKIPS@ SKIPs, the stub sweep, and all @MUTANTS@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+- **`release-gate.sh` is GREEN on `5f82cf71e`**: the fixpoint, the seed derivation, check.sh's 802 of 802 shell gates and the driver's 128
+  rows with 0 SKIPs, the stub sweep, and all 4,563 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
   the compiler to the same bytes on real hardware and pass the 1,036 files of the corpus, compiled without their dead code; what a machine cannot run
   it skips by name. The commits after it change documents and the version only.
 - **Not run:** a kernel image on a board, for any target; a FAE file on hardware. The release gate runs the
