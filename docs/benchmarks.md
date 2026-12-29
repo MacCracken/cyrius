@@ -34,7 +34,9 @@ BENCH_ITERS=1000 sh scripts/bench-history.sh   # override iter count
 ```
 
 The `size/*` rows (`size/cycc_bytes`, `size/cycc_text_bytes`) are byte counts and print in
-bytes (`2,114,376 B`); every other row is a time. (Before 6.7.11 the file-size row was named
+bytes (`2,114,376 B`). The `instructions/<loop>_<target>` rows (6.8.7) are counts: what eight hot loops
+(`benches/loops.cyr`) run on x86_64, aarch64, riscv64 and cx, exact and the same on every box
+(`sh benches/loop_instructions.sh`). Every other row is a time. (Before 6.7.11 the file-size row was named
 `size/cc5_bytes` and both printed as milliseconds — `2ms` for 2,114,376 bytes.)
 
 Run on **every `.NN` release**, not just at closeout — it is step 5 of
