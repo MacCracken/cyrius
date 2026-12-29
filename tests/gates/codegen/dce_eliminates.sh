@@ -469,7 +469,9 @@ done
 # live fn that stands before it. The audit after the move met a table there that is not that fn's own
 # and refused a good program: "corrupted 1 live function body". 11a is the filed program, verbatim;
 # 11b puts a live switch behind the dead one (its table moves down and is still walked and dispatched
-# on); 11c has two dead tables around a live one.
+# on); 11c has two dead tables around a live one. 6.8.6: such an address is the start of what follows the
+# removed body, not in the fn before it (_wp_shift), and a fn longer than the table can walk clean past
+# it; 11d has a live fn there that is shorter than the 32-byte table, so a record that stays is refused.
 # issues/archived/2026-12-23-dce-refuses-a-live-fn-after-a-dead-jump-table.md
 A11LIVE='fn live(a, b): i64 {
     if (a == b) { return 1; }
@@ -491,7 +493,8 @@ sw11() {   # $1 = fn name, $2 = added to every case's value
 { echo "$A11LIVE"; sw11 dead 0; sw11 pick 1; echo 'fn main(): i64 { return (live(3, 4) & 0) + pick(3) + pick(7); }'; echo 'var r = main();'; echo 'syscall(231, r);'; } > "$T/b11.cyr"
 { echo "$A11LIVE"; sw11 dead 0; sw11 pick 1; echo "$A11LIVE" | sed 's/fn live/fn live2/'; sw11 dead2 2
   echo 'fn main(): i64 { return ((live(3, 4) + live2(5, 6)) & 0) + pick(0) + pick(5); }'; echo 'var r = main();'; echo 'syscall(231, r);'; } > "$T/c11.cyr"
-for row in "a 0" "b 132" "c 77"; do
+{ echo "$A11LIVE"; sw11 dead 0; echo 'fn short(): i64 { return 9; }'; echo 'fn main(): i64 { return (live(3, 4) & 0) + short(); }'; echo 'var r = main();'; echo 'syscall(231, r);'; } > "$T/d11.cyr"
+for row in "a 0" "b 132" "c 77" "d 9"; do
   set -- $row
   CYRIUS_DCE=1 "$T/stage1" < "$T/${1}11.cyr" > "$T/${1}11d" 2> "$T/${1}11.err" || {
     echo "FAIL dce_eliminates axis11${1}: a good program is refused under CYRIUS_DCE=1: $(grep -a -m1 'error' "$T/${1}11.err")"; exit 1; }

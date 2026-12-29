@@ -33,7 +33,7 @@
 # mutant: seam_runs_kept src/common/ir.cyr wp_compact "> 1) { _wpnr_n = 0; return 0; }" => "> 1) { return 0; }" -> "ir3: shared;"
 # mutant: gone_named src/backend/x86/fixup.cyr _fx_fn_is_zero "if (_dce_is_gone(idx) == 1) { return 1; }" => "" -> "kept: PE"
 # mutant: gone_called src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "_fx_patch_call(coff, L64(_fnt_offsets + idx * 8));" -> "kept: PE"
-# mutant: gone_uncounted src/backend/common/runtime.cyr _dce_dead_count "if (_dce_had_body(fi) == 1) {" => "if (L64(_fnt_offsets + fi * 8) >= 0) {" -> "cliff: 4096"
+# mutant: gone_uncounted src/backend/common/runtime.cyr _dce_dead_count "if (_dce_had_body(fi) == 1) {" => "if (_dce_fn_at(fi) >= 0) {" -> "cliff: 4096"
 # mutant: map_left src/backend/x86/fixup.cyr _fx_dce_after "    _emit_sym_dump(S, sym_base, rmb);\n" => "" -> "syms: PE"
 # mutant: pe_declines src/backend/common/runtime.cyr _dce_compact_why "    return _wp_registry_why();" => "    if (_emit_fmt(S) == 3) { return \"it waits\"; }\n    return _wp_registry_why();" -> "twin: PE"
 # CHANGELOG [6.8.6]
