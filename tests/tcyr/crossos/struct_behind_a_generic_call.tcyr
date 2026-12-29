@@ -4,8 +4,7 @@
 # A struct over 8 bytes is refused where a call with a type argument would give its first word to an integer (the
 # refusals: tests/gates/frontend/struct_result_type_refused.sh SWT). These are the values beside it. The first group
 # was refused through 6.8.5 and the second read the bytes of an address: the type argument is itself a generic struct.
-# Then what a store may do through a destination that calls a generic fn (the refusals: TGD there), and in a generic
-# called at an i64 (refused through 6.8.5, TGDS there).
+# The last group is what a store may do through a destination that calls a generic fn (the refusals: TGD there).
 # CHANGELOG [6.8.6]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -120,42 +119,9 @@ fn stores(): i64 {
     return 0;
 }
 
-struct Wt<T> { q: *Bx<T>; n: i64; }
-fn copy<T>(b: *Bx<T>, c: Bx<T>): i64 { *b = c; return b.n; }
-fn copy_call<T>(b: *Bx<T>, c: Bx<T>): i64 { *idp(b) = c; return b.n; }
-fn copy_field<T>(w: *Wt<T>, c: Bx<T>): i64 { *w.q = c; return w.n; }
-fn copy_slot<T>(s: **Bx<T>, c: Bx<T>): i64 { *s = c; return c.n; }
-fn copy_plain<T>(n: T, u: *P2): i64 { *idp(u) = mk(); return u.a * 10 + u.b; }
-fn at_an_i64(): i64 {
-    test_group("a generic at an i64 copies a struct");
-    var b = Bx<i64> { 1, 2 };
-    var c = Bx<i64> { 3, 4 };
-    assert_eq(copy(&b, c) + b.v * 10, 34, "into a *Bx<T>");
-    b.v = 0;
-    b.n = 0;
-    assert_eq(copy_call(&b, c) + b.v * 10, 34, "... behind a call");
-    b.v = 0;
-    var w: Wt<i64>;
-    w.q = &b;
-    w.n = 6;
-    assert_eq(copy_field(&w, c) + b.v * 10, 36, "... in a field");
-    b.v = 0;
-    var pb: *Bx<i64> = &b;
-    assert_eq(copy_slot(&pb, c) + b.v * 10, 34, "... through a slot");
-    var u = P2 { 1, 2 };
-    assert_eq(copy_plain(5, &u), 78, "a plain struct");
-    var t = P2 { 7, 8 };
-    var d = Bx<P2> { t, 4 };
-    var e = Bx<P2> { u, 1 };
-    e.v.b = 1;
-    assert_eq(copy(&e, d) * 10 + e.v.b, 48, "at a struct");
-    return 0;
-}
-
 alloc_init();
 field_of_a_call();
 str_field();
 kept();
 stores();
-at_an_i64();
 var r = assert_summary();

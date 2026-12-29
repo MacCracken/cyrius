@@ -246,9 +246,7 @@
 # mutant: M-TGD3 src/frontend/parse/deref_store.cyr _dsr_errh "    if (h == 1) { g = _gth_open(S); }\n" => "" -> "TGDK3 "
 # mutant: M-TGD4 src/frontend/parse/deref_store.cyr _dsr_lit "    var h = _dsr_lit_tp(S, si);" => "    var h = _dsr_lit_tp(S, si);\n    if (h == 1) { return 0; }" -> "TGD13 "
 # mutant: M-TGD5 src/frontend/parse/deref_store.cyr _dsr_earr "    var h = _dsr_tdep(S, s, lb, s);" => "    var h = _dsr_tdep(S, s, lb, s);\n    if (h == 1) { return 0; }" -> "TGD14 "
-# mutant: M-TGDS1 src/frontend/parse/fn/def.cyr _gs_dsr_stmt "    if (_gs_dx_sid(S, fi, i, de, 0) > 0) { return 0; }\n" => "" -> "TGDS1 "
-# mutant: M-TGDS2 src/frontend/parse/fn/def.cyr _gs_dsr_stmt "    if (_gs_dx_sid(S, fi, i, de, 1) > 0) { return 0; }" => "" -> "TGDS3 "
-# mutant: M-TGDS3 src/frontend/parse/fn/def.cyr _gs_dsr_dep "return _is_tparam_of(S, fi, TOKVAL(S, j));" => "return _gs_name_dep(S, fi, _gs_open, j, 0);" -> "TGDS5 "
+# mutant: M-TGDS1 src/frontend/parse/fn/def.cyr _gs_dsr_stmt "    if (lt == 2) { nm = de - 1; }\n" => "    if (_gs_dx_sid(S, fi, i, de, 0) > 0) { return 0; }\n    if (lt == 2) { nm = de - 1; }\n" -> "TGDS2 "
 #
 # SWH (6.8.2): a struct over 8 B into a generic's integer or float parameter (its block, after SWGK3).
 # mutant: M-SWH1 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFTP(S, fi) != 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "SWH0 the filed repro"
@@ -3144,25 +3142,37 @@ fn h<T>(b: *Bx<T>): i64 { idp(b).v = mk(); return b.n; }'"$XTE" 85 'syscall(60, 
 tgd_k "TGDK3c ... and that nothing calls" 'fn h<T>(b: *Bx<T>): i64 { idp(b).v = mk(); return b.n; }' 'return 5;' 5
 tgd_k "TGDK4 kept: *at(p, 0) = mk(); at a TT" 'fn h<T>(p: *T): i64 { *at(p, 0) = mk(); return p.a * 10 + p.b; }' 'var u = TT { 1, 2 }; return h(&u);' 78
 tgd_k "TGDK5 kept: Bx<T> { mk(), 5 } and D2<i64, T> { 1, mk(), 5 } at a TT" 'fn h<T>(n: T): i64 { var b = Bx<T> { mk(), 5 }; var d = D2<i64, T> { 1, mk(), 5 }; return b.v.b * 10 + d.y.a; }' 'return h(t);' 87
-# TGDS (6.8.6, met beside TGD) - A STORE THAT COPIES A STRUCT AT EVERY T IS NO REASON TO REFUSE AN i64. The D1 stub scan
-# took every `*E = R` whose E names a T, or calls a generic fn, for a store into a T (`_gs_dsr_stmt`): `*b = c;` with
-# `b: *Bx<T>` and `c: Bx<T>` said "generic 'h' has no i64 (or other scalar) instance" at h(&b, c), where the plain fn
-# copies. Each row was refused. TGDS5: a store wrong at every T says the plain fn's words, not that.
-tgds() {  # $1 label  $2 h's body: b a *Bx<T>, c a Bx<T>, w a *Wt<T>, s a **Bx<T>, u a *TT, k an i64  $3 the exit
-    accept "$1" "$XDP"'struct Wt<T> { q: *Bx<T>; n: i64; }
-fn h<T>(b: *Bx<T>, c: Bx<T>, w: *Wt<T>, s: **Bx<T>, u: *TT): i64 { '"$2"' }
-fn m(): i64 {
-    var b = Bx<i64> { 1, 2 }; var c = Bx<i64> { 3, 4 }; var pb: *Bx<i64> = &b;
-    var w: Wt<i64>; w.q = pb; w.n = 6; var u = TT { 1, 2 };
-    return h(pb, c, &w, &pb, &u);
-}'"$XTE" "$3" "syscall(60, $3);"
-}
-tgds "TGDS1 *b = c; b a *Bx<T>" '*b = c; return b.v * 10 + b.n;' 34
-tgds "TGDS2 *idp(b) = c; *idp<Bx<T>>(b) = c;" '*idp(b) = c; b.v = 9; *idp<Bx<T>>(b) = c; return b.v * 10 + b.n;' 34
-tgds "TGDS3 *w.q = c; a *Bx<T> field, *s = c; a slot" '*w.q = c; b.n = 1; *s = c; return b.v * 10 + b.n;' 34
-tgds "TGDS4 *idp(u) = mk(); a plain struct" '*idp(u) = mk(); return u.a * 10 + u.b;' 78
-tgd_g "TGDS5 *ga(&u) = t; in h(3): the plain fn's words" 'fn h<T>(n: T): i64 { var t = TT { 7, 8 }; var u = TT { 1, 2 }; *ga(&u) = t; return u.a; }' 'return h(3);' "cannot assign '\*ga(&u): i64' from 't', $XDS"
-tgd_k "TGDS6 kept: *b = c; at a Bx<TT>" 'fn h<T>(b: *Bx<T>, c: Bx<T>): i64 { *b = c; return b.n; }' 'var b = Bx<TT> { t, 2 }; b.v.b = 1; var c = Bx<TT> { t, 4 }; var n = h(&b, c); return b.v.b * 10 + n;' 84
+# TGDS (6.8.6, met beside TGD) - A GENERIC WITH `*b = c;` INTO A `*Bx<T>` IS JUDGED ONLY WHERE IT IS USED. It has no i64
+# instance (the D1 stub scan: `_gs_dsr_stmt`), so its body is not parsed at an i64. At an i64 `bn(c)`, `var y: Bx<T> =
+# mbx();`, `return x;` through a `: TT` and the rest of TGDS4 are errors that a TT does not have, and most of them are
+# not held for the use. Giving such a generic its i64 instance refused each of these right programs, one that nothing
+# calls too.
+tgd_k "TGDS1 kept: *b = c; at a Bx<TT>" 'fn h<T>(b: *Bx<T>, c: Bx<T>): i64 { *b = c; return b.n; }' 'var b = Bx<TT> { t, 2 }; b.v.b = 1; var c = Bx<TT> { t, 4 }; var n = h(&b, c); return b.v.b * 10 + n;' 84
+TGS='struct O<T> { b: Bx<T>; k: i64; }
+struct WT { t: TT; k: i64; }
+enum E: union { X(Bx<TT>); N(i64); }
+fn mbx(): Bx<TT> { var b: Bx<TT>; b.v = mk(); b.n = 5; return b; }
+fn bn(b: Bx<TT>): i64 { return b.n; }
+fn bg<U>(b: Bx<U>): i64 { return b.n; }
+'
+tgd_k "TGDS2 kept: *p = mbx(); a call that returns a Bx<TT>, at a TT" "$TGS"'fn f<T>(x: T, p: *Bx<T>): i64 { *p = mbx(); return p.n; }' 'var b = mbx(); b.n = 1; return f(t, &b);' 5
+tgd_k "TGDS3 kept: *p = c; return bn(c); at a TT" "$TGS"'fn f<T>(x: T, p: *Bx<T>, c: Bx<T>): i64 { *p = c; return bn(c); }' 'var b = mbx(); b.n = 1; return f(t, &b, mbx());' 5
+TGS="$TGS"'fn rx<T>(x: T, p: *Bx<T>, c: Bx<T>): TT { *p = c; return x; }
+fn rc<T>(x: T, p: *Bx<T>, c: Bx<T>): Bx<TT> { *p = c; return c; }
+fn rm<T>(x: T, p: *Bx<T>, c: Bx<T>): Bx<T> { *p = c; return mbx(); }
+fn rp<T>(x: T, p: *Bx<T>, c: Bx<T>): Bx<TT> { *p = c; return *p; }
+fn rv<T>(x: T, p: *Bx<T>, c: Bx<T>): TT { *p = c; return c.v; }
+fn f<T>(x: T, p: *Bx<T>, c: Bx<T>, d: Bx<TT>, o: *O<TT>): i64 {
+    *p = c;
+    var y1: Bx<TT> = c; var y2: Bx<TT> = *p; var y3: Bx<T> = mbx(); var y4: Bx<T>; y4 = d;
+    o.b = c;
+    var l1 = O<TT> { c, 1 }; var l2 = Bx<TT> { x, 2 }; var l3 = WT { x, 3 }; var e: E = X(c);
+    return y1.n + y2.n + y3.n + y4.n + o.b.n + l1.k + l2.n + l3.k + bn(*p) + bg<TT>(c) + bg<T>(d);
+}'
+tgd_k "TGDS4 kept: a declaration, an assignment, a field, a literal, an argument, a return, behind *p = c; at a TT" "$TGS" 'var b = mbx(); var c = mbx(); c.n = 4; var o: O<TT>;
+    var n = f(t, &b, c, mbx(), &o); var r = rx(t, &b, c); var s = rc(t, &b, c); var q = rm(t, &b, c); var u = rp(t, &b, c); var w = rv(t, &b, c);
+    return n + r.a + s.n + q.n + u.n + w.b;' 69
+tgd_k "TGDS5 kept: ... that nothing calls" "$TGS" 'return 5;' 5
 
 echo "=== 6.8.2 (D4): a struct over 8 B into a generic's integer or float parameter ==="
 # SWH (6.8.2, issues/archived/2026-12-23-a-struct-passed-to-a-scalar-parameter-of-a-generic-compiles.md; the user's D4,
