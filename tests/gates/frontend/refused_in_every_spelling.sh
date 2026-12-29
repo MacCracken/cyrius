@@ -12,10 +12,12 @@
 #             an integer (the struct's word, 6)
 #   B         a captured vector as such a branch: x was the address of the closure's copy
 #   C4        a method's vector on a receiver in parentheses, where a number is wanted: a lane, 9 for the filed program
+#   D2        a vector stored through a destination that is a call with two type arguments: a lane, 9 for the filed program
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
 # mutant: receiver_moves_the_end src/frontend/parse/decl/vector.cyr _vop_call "+ 1 == pe) { r = a; }" => "+ 1 == _ie_pe) { r = a; }" -> "C4 (x86"
+# mutant: type_list_is_a_list_of_names src/frontend/parse/decl/vector.cyr _vsl_comma "        if (t == 2) { var o = _targs_copen(S, i); if (o > 0) { i = o - 1; } }" => "" -> "D2 (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
 set -u
@@ -209,8 +211,41 @@ syscall(60, x);'
 with K3 "control: where a vector is wanted it goes, whatever the receiver" 55 'fn m(): i64 { var v: i64v2 = (g).vv(5); return lane((*gp).vv(5)) * 10 + lane(v); }
 syscall(60, m());'
 
+# ── D2 ── the comma of a type-argument list in a store's destination
+row D2 no "idp2<S, i64>(&o, 1).a = mv(5);" "4:59: $VASG" <<'P'
+struct S { a: i64; b: i64; }
+fn mv(k: i64): i64v2 { var v: i64v2; store64(&v, k); store64(&v + 8, 9); return v; }
+fn idp2<T, U>(x: *T, y: U): *T { return x; }
+fn m(): i64 { var o = S { 3, 4 }; idp2<S, i64>(&o, 1).a = mv(5); return o.a; }
+syscall(60, m());
+P
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct S { a: i64; b: i64; }
+fn mv(k: i64): i64v2 { var v: i64v2; store64(&v, k); store64(&v + 8, 9); return v; }
+fn idp2<T, U>(x: *T, y: U): *T { return x; }
+impl S { fn m2<T, U>(self, x: T, y: U): *S { return self; } }
+fn two<T, U>(x: T, y: U): (T, U) { return (x, y); }
+var g: S = S { 3, 4 };'
+with D2n "idp2(&g, 1).a = mv(5);, its twin with no list" "$VASG" 'fn m(): i64 { idp2(&g, 1).a = @@mv(5); return g.a; }
+syscall(60, m());'
+with D2m "a method: g.m2<i64, i64>(1, 2).a = mv(5);" "$VASG" 'fn m(): i64 { g.m2<i64, i64>(1, 2).a = @@mv(5); return g.a; }
+syscall(60, m());'
+with D2c "idp2<S, i64>(&g, 1).a += mv(5);" "$VASG" 'fn m(): i64 { idp2<S, i64>(&g, 1).a += @@mv(5); return g.a; }
+syscall(60, m());'
+with D2t "at top level" "$VASG" 'idp2<S, i64>(&g, 1).a = @@mv(5);
+syscall(60, g.a);'
+with D2l "in a closure" "$VASG" 'fn m(): i64 { var f = |z| { idp2<S, i64>(&g, z).a = @@mv(5); return g.a; }; return fncall1(f, 1); }
+syscall(60, m());'
+with D2g "in a generic, the list naming its own T" "$VASG" 'fn h<T>(p: *S, t: T): i64 { idp2<S, T>(p, t).a = @@mv(5); return p.a; }
+fn m(): i64 { return h(&g, 1); }
+syscall(60, m());'
+with K4 "control: a number stored so, and a list of names filled from such a call" 57 'fn m(): i64 { var a = 0; var b = 0; idp2<S, i64>(&g, 1).a = 5; a, b = two<i64, i64>(1, 6); return g.a * 10 + a * b + 1; }
+syscall(60, m());'
+
 echo
-floor=189   # 27 programs on 7 targets
+floor=245   # 35 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
