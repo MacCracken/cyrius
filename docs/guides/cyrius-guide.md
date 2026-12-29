@@ -14530,6 +14530,13 @@ The rules, in order:
    Darwin has no getcwd syscall, so `sys_getcwd` there asks the `.` descriptor (`F_GETPATH`) and keeps
    Linux's answer, the length with its NUL; `sys_fchmodat2` is -78. A raw 266 or 267 on
    ELF-aarch64 (clock_adjtime, syncfs there) now warns with the name to spell.
+   ⭐ 6.8.6 added `sys_sigpending(set)` and `sys_sigtimedwait(set, info, timeout)`, with
+   `SYS_RT_SIGPENDING` and `SYS_RT_SIGTIMEDWAIT` in both Linux peers. The second takes a pending
+   signal that is blocked, so it is never delivered: the signal's number, or -11 when the time is
+   over (`timeout` 0 waits for ever). Until then no spelling reached it on aarch64: raw 128 ran
+   restart_syscall and the native 137 statfs. The aarch64 peer spells it 128 (row 128 → 137),
+   so a raw 128 is right there too; a raw 127 (sched_rr_get_interval) warns with the name to
+   spell. Both Macs answer -78, Windows, agnos and cx -38.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);

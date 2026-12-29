@@ -46,6 +46,7 @@ fn _SYSX_MEANT(n): i64 {
     if (n == 318) { return "getrandom"; }
     if (n == 322) { return "execveat"; }
     if (n == 288) { return "accept4"; }
+    if (n == 127) { return "rt_sigpending"; }
     if (n == 188) { return "setxattr"; }
     if (n == 189) { return "lsetxattr"; }
     if (n == 190) { return "fsetxattr"; }
@@ -109,6 +110,7 @@ fn _SYSX_USE(n): i64 {
     if (n == 318) { return "SYS_GETRANDOM"; }
     if (n == 322) { return "SYS_EXECVEAT"; }
     if (n == 288) { return "SYS_ACCEPT4"; }
+    if (n == 127) { return "SYS_RT_SIGPENDING"; }
     if (n == 188) { return "SYS_SETXATTR"; }
     if (n == 189) { return "SYS_LSETXATTR"; }
     if (n == 190) { return "SYS_FSETXATTR"; }
@@ -181,6 +183,7 @@ fn _SYSX_ACTUALLY(n): i64 {
     if (n == 218) { return "request_key"; }
     if (n == 231) { return "munlockall"; }
     if (n == 288) { return "pkey_mprotect"; }
+    if (n == 127) { return "sched_rr_get_interval"; }
     if (n == 188) { return "msgrcv"; }
     if (n == 189) { return "msgsnd"; }
     if (n == 190) { return "semget"; }
@@ -279,6 +282,7 @@ fn _SYSX_A64(n): i64 {
     if (n == 113) { return "clock_gettime"; }
     if (n == 125) { return "sched_get_priority_max"; }
     if (n == 126) { return "sched_get_priority_min"; }
+    if (n == 128) { return "restart_syscall"; }
     if (n == 137) { return "rt_sigtimedwait"; }
     if (n == 138) { return "rt_sigqueueinfo"; }
     if (n == 155) { return "getpgid"; }

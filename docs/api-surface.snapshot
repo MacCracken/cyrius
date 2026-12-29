@@ -5648,7 +5648,9 @@ syscalls_linux_common::sys_setsockopt/5
 syscalls_linux_common::sys_setuid/1
 syscalls_linux_common::sys_setxattr/5
 syscalls_linux_common::sys_signalfd/3
+syscalls_linux_common::sys_sigpending/1
 syscalls_linux_common::sys_sigprocmask/3
+syscalls_linux_common::sys_sigtimedwait/3
 syscalls_linux_common::sys_socket/3
 syscalls_linux_common::sys_socketpair/4
 syscalls_linux_common::sys_statfs/2
@@ -5867,7 +5869,9 @@ syscalls_windows::sys_setsockopt/5
 syscalls_windows::sys_setuid/1
 syscalls_windows::sys_setxattr/5
 syscalls_windows::sys_signalfd/3
+syscalls_windows::sys_sigpending/1
 syscalls_windows::sys_sigprocmask/3
+syscalls_windows::sys_sigtimedwait/3
 syscalls_windows::sys_socket/3
 syscalls_windows::sys_socketpair/4
 syscalls_windows::sys_stat/2
@@ -6064,7 +6068,9 @@ syscalls_x86_64_agnos::sys_shm_free/1
 syscalls_x86_64_agnos::sys_shm_read/3
 syscalls_x86_64_agnos::sys_shm_write/3
 syscalls_x86_64_agnos::sys_signalfd/3
+syscalls_x86_64_agnos::sys_sigpending/1
 syscalls_x86_64_agnos::sys_sigprocmask/3
+syscalls_x86_64_agnos::sys_sigtimedwait/3
 syscalls_x86_64_agnos::sys_sleep_ms/1
 syscalls_x86_64_agnos::sys_snd_avail/1
 syscalls_x86_64_agnos::sys_snd_close/1

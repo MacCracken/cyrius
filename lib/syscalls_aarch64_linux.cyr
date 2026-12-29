@@ -211,6 +211,9 @@ enum SysNr {
 
     # Signals + sync primitives
     SYS_RT_SIGPROCMASK = 135;
+    SYS_RT_SIGPENDING = 136;
+    # 6.8.6 — the x86 number: native 137 is the source of the statfs row (137→43). CHANGELOG [6.8.6]
+    SYS_RT_SIGTIMEDWAIT = 128;  # x86 rt_sigtimedwait → ESYSXLAT 128→137
     SYS_FUTEX = 98;
     # v6.5.36 — PRIVATE ALIAS, same collision as SYS_PPOLL above: ESYSXLAT rewrites
     # 74 (x86 fsync) → 82, so a native 74 made sys_signalfd() issue fsync(2).

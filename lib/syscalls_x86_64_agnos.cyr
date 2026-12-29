@@ -2394,6 +2394,11 @@ fn sys_pipe(fds): i64 { return syscall(SYS_PIPE, fds); }
 # Block/unblock signals (`how`: 0=BLOCK, 1=UNBLOCK). Ptrs ≥0x200000.
 fn sys_sigprocmask(how, set_ptr, oldset_ptr): i64 { return syscall(SYS_SIGPROCMASK, how, set_ptr, oldset_ptr); }
 
+# The signals that wait to be delivered. agnos has no such call. CHANGELOG [6.8.6]
+fn sys_sigpending(set): i64 { return 0 - 38; }
+# Take a pending signal, or wait for one. agnos has no such call: a signalfd gives them. CHANGELOG [6.8.6]
+fn sys_sigtimedwait(set, info, timeout): i64 { return 0 - 38; }
+
 # Allocate a signalfd watching `mask_ptr`. Returns a fd, or -1.
 fn sys_signalfd(fd, mask_ptr, flags): i64 { return syscall(SYS_SIGNALFD, fd, mask_ptr, flags); }
 

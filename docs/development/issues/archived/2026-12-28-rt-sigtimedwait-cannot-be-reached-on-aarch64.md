@@ -1,7 +1,9 @@
-# `rt_sigtimedwait` cannot be reached on aarch64: no `SYS_` name, no row for 128, no alias for 137
+# `rt_sigtimedwait` cannot be reached on aarch64: no `SYS_` name, no row for 128, no alias for 137 — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28. The renumbering is as the guide has it; what is missing is a way to the call.
-**Placement:** unpinned — 6.x-line backlog, for the user to place.
+> ✅ **RESOLVED in v6.8.6.** `SYS_RT_SIGTIMEDWAIT` and `SYS_RT_SIGPENDING` are in both Linux peers and riscv64's, with `sys_sigtimedwait(set, info, timeout)` and `sys_sigpending(set)`. The filed program, with the name, exits 13 on x86_64, aarch64 and riscv64, and `-strace` shows `rt_sigtimedwait`. The aarch64 peer spells it 128, x86_64's number, with a row 128 → 137 below statfs's, not the private alias 1137 that is proposed below: the native 128 is `restart_syscall`, which no program calls, so the raw `syscall(128, …)` of the first row is right too. A raw 127 warns with the name to spell. `rt_sigpending` is its native 136, which no row takes. Not done: `rt_sigqueueinfo`, which nobody has asked for. macOS declines both with -78, Windows, agnos and cx with -38. Rows: `tests/tcyr/crossos/signal_timer_helpers.tcyr`. CHANGELOG [6.8.6].
+
+**Status:** ✅ **RESOLVED in v6.8.6** (see the banner). Was: 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28. The renumbering is as the guide has it; what is missing is a way to the call.
+**Placement:** 6.8.6, as a gap in `lib/`, which is always repaired when it is met (the user's rule of 2026-10-09). Was: unpinned, for the user to place.
 **Discovered:** 2026-12-28 while cylander got its clipboard (0.2.0, on 6.7.24)
 **Severity:** Medium: a hard failure with a known workaround. A SIGPIPE that the program meant to take ended it
 **Affects:** 6.7.24 (as a variable, the way cylander had it) and 6.8.5 (every form below), Linux aarch64 under qemu 11.2.0.

@@ -1,6 +1,8 @@
 # signal_timer_helpers.tcyr — CROSS-HOST, 6.8.3: the small helpers beside the signal, timer and errno calls do what they
 # say, and on Linux the kernel takes what they build: a set in sys_signalfd, a timerspec in sys_timerfd_settime.
 # Nothing ran them but the Darwin peers' own test. Windows has none of them, agnos some. CHANGELOG [6.8.3]
+# 6.8.6: and a pending signal is taken with sys_sigtimedwait, by its number too: on aarch64 128 ran restart_syscall and the
+# native 137 statfs (issues/archived/2026-12-28-rt-sigtimedwait-cannot-be-reached-on-aarch64.md). CHANGELOG [6.8.6]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -52,6 +54,52 @@ fn _sh_kernel_rows(): i64 {
     sys_close(t);
     return 0;
 }
+
+# SIGPIPE, 13, held off, raised and taken: its default action would end this program when the mask is put back.
+fn _sh_take_rows(): i64 {
+    test_group("6.8.6 — a pending signal is taken, not delivered");
+    var set[8];
+    store64(&set, 0x1000);                                  # SIGPIPE
+    var old[8];
+    assert_eq(sys_sigprocmask(SIG_BLOCK, &set, &old), 0, "SIGPIPE is blocked");
+    var pend[16];
+    store64(&pend, 0 - 1);
+    store64(&pend + 8, 0x5A5A);
+    assert_eq(sys_sigpending(&pend), 0, "sys_sigpending answers 0");
+    assert_eq(load64(&pend) & 0x1000, 0, "...and SIGPIPE is not pending yet");
+    var now: i64[2];
+    now[0] = 0;
+    now[1] = 0;
+    assert_eq(sys_sigtimedwait(&set, 0, &now), 0 - 11, "nothing to take: -11 (EAGAIN) at once");
+    assert_eq(sys_kill(sys_getpid(), 13), 0, "SIGPIPE to this process");
+    assert_eq(sys_sigpending(&pend), 0, "sys_sigpending again");
+    assert_eq(load64(&pend) & 0x1000, 0x1000, "...and SIGPIPE is pending");
+    assert_eq(load64(&pend + 8), 0x5A5A, "...the set is 8 bytes, and nothing is written behind it");
+    var info[128];
+    assert_eq(sys_sigtimedwait(&set, &info, &now), 13, "sys_sigtimedwait takes it");
+    assert_eq(load32(&info), 13, "...its siginfo names it");
+    assert_eq(sys_sigpending(&pend), 0, "and once more");
+    assert_eq(load64(&pend) & 0x1000, 0, "...it is taken");
+    assert_eq(sys_kill(sys_getpid(), 13), 0, "SIGPIPE again");
+    var nr = SYS_RT_SIGTIMEDWAIT;
+    assert_eq(syscall(nr, &set, &info, 0, 8), 13, "by a variable with the call's name, and with no timeout");
+    assert_eq(sys_kill(sys_getpid(), 13), 0, "SIGPIPE once more");
+    assert_eq(syscall(128, &set, &info, &now, 8), 13, "by x86_64's number, on every architecture");
+    assert_eq(sys_sigprocmask(SIG_SETMASK, &old, 0), 0, "the mask is put back, and this line is reached");
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_MACOS
+fn _sh_take_rows(): i64 {
+    test_group("6.8.6 — macOS declines both");
+    var b[16];
+    store64(&b, 7);
+    assert_eq(sys_sigpending(&b), 0 - 78, "sys_sigpending is -78");
+    assert_eq(sys_sigtimedwait(&b, 0, 0), 0 - 78, "sys_sigtimedwait is -78, at once");
+    assert_eq(load64(&b), 7, "neither wrote");
+    return 0;
+}
 #endif
 
 #ifdef CYRIUS_TARGET_WIN
@@ -61,6 +109,10 @@ _sh_pure_rows();
 #endif
 #ifdef CYRIUS_TARGET_LINUX
 _sh_kernel_rows();
+_sh_take_rows();
+#endif
+#ifdef CYRIUS_TARGET_MACOS
+_sh_take_rows();
 #endif
 
 var r = assert_summary();

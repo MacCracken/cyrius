@@ -89,7 +89,6 @@ fn _SYSX_RV_X86(n): i64 {
     if (n == 123) { return "setfsgid"; }
     if (n == 124) { return "getsid"; }
     if (n == 127) { return "rt_sigpending"; }
-    if (n == 128) { return "rt_sigtimedwait"; }
     if (n == 129) { return "rt_sigqueueinfo"; }
     if (n == 130) { return "rt_sigsuspend"; }
     if (n == 131) { return "sigaltstack"; }
@@ -388,6 +387,7 @@ fn _SYSX_RV_USE(n): i64 {
     if (n == 52) { return "SYS_GETPEERNAME"; }
     if (n == 288) { return "SYS_ACCEPT4"; }
     if (n == 24) { return "SYS_SCHED_YIELD"; }
+    if (n == 127) { return "SYS_RT_SIGPENDING"; }
     if (n == 188) { return "SYS_SETXATTR"; }
     if (n == 189) { return "SYS_LSETXATTR"; }
     if (n == 190) { return "SYS_FSETXATTR"; }
