@@ -236,6 +236,8 @@ fn gat<T>(k): *T { return &BUF + k * sizeof(T); }
 struct Box { base; }
 impl Box {
     fn at(self, k): *u8 { return self.base + k; }
+    fn to<T>(self, k: T): *i16 { return self.base + 16; }
+    fn of<T>(self, k): *T { return self.base + k * sizeof(T); }
 }
 fn calls(): i64 {
     zero();
@@ -253,6 +255,14 @@ fn calls(): i64 {
     *b.at(9) = 0x1FF;
     assert_eq(*b.at(9), 0xFF, "*o.m(k) through a method declared `: *u8`: one byte");
     assert_eq(load64(&BUF + 8), 0x5555FF9C0000FF02, "*o.m(k) = v leaves the other bytes");
+    store64(&BUF + 16, 0x5555555555555555);
+    *b.to<i64>(1) = 0 - 2;
+    assert_eq(load64(&BUF + 16), 0x555555555555FFFE, "*o.m<i64>(k) = v through a generic method declared `: *i16`: 2 bytes");
+    assert_eq(*b.to<i64>(1), 0 - 2, "... read, sign-extended");
+    *(b.of<i32>(5)) = 0 - 3;
+    *b.of<i32>(5) += 1;
+    assert_eq(load64(&BUF + 16), 0xFFFFFFFE5555FFFE, "*o.m<i32>(k) at its T, in parentheses, OP=: 4 bytes");
+    assert_eq(*b.of<i32>(5), 0 - 2, "... read, sign-extended");
     return 0;
 }
 

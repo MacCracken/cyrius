@@ -367,6 +367,7 @@
 #   MSAT4 `-?` restores it                             -> RED SAT1a SAT1b SAT2a SAT2b SAT3 (`-?`), PL0 PL0s
 #                                                          PLa PLb PLf PLg PLe (the value file refused)
 #   (the aarch64 / cx legs' compilers are built from this tree's src)
+# mutant: method_list_unvouched src/frontend/parse/expr/deref.cyr _pk_post "if (_gs_call_nm(S, _sub_open(S)) < 0) { return 0; }" => "return 0;" -> "Da: x86"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
