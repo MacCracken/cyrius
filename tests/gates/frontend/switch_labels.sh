@@ -1,7 +1,7 @@
 #!/bin/sh
 # tests/gates/frontend/switch_labels.sh — 6.8.6
 #
-# WHAT A `switch`'S LABELS SAY (docs/development/issues/2026-12-28-stacked-case-labels-leave-the-first-one-empty-with-no-message.md;
+# WHAT A `switch`'S LABELS SAY (docs/development/issues/archived/2026-12-28-stacked-case-labels-leave-the-first-one-empty-with-no-message.md;
 # the user's D2 of 6.8.6, 2026-12-28).
 #
 # THE DEFECTS (6.8.5 and before). One value in two labels ran the first body with fewer than four labels and on every

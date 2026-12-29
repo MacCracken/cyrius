@@ -2905,7 +2905,7 @@ fn gp<T>(p: *T): i64 { if (take(p) != 0) { return 1; } return 0; }
 fn g(): i64 { var q = Q { 3, 4 }; return gf(q) * 10 + gp(&q); }'"$FTE" 31 'syscall(60, 31);'
 
 echo "=== 6.8.6 (D3): a struct behind a call whose type argument is a type parameter or a generic struct ==="
-# SWT (6.8.6, issues/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md; the user's D3,
+# SWT (6.8.6, issues/archived/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md; the user's D3,
 # 2026-12-28: "refuse both, as their neighbours are") - AN EXPLICIT TYPE ARGUMENT IS READ AS THE CALL READS IT.
 # `_gen_ret_bound` looked the list's name up among the structs, so `return idv<T>(x);` in `fn g<T>(x: T): i64` asked for
 # a struct named `T`, and `idv<Bx<TT>>(..)` has no one name: both were "no struct" and gave the first word (SWT1 the

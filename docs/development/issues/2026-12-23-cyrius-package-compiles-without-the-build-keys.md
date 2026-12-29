@@ -1,6 +1,6 @@
-# `cyrius package` compiles the entry without `[build] defines`, `strict` or `bounds` — OPEN
+# `cyrius package` compiles the entry without `[build] defines`, `strict`, `bounds`, `dce` or `fae` — OPEN
 
-**Status:** 🟡 **OPEN** — reproduced 2026-12-23 on x86_64 Linux at the 6.8.2 ship lane; not touched by it.
+**Status:** 🟡 **OPEN** — reproduced 2026-12-23 on x86_64 Linux at the 6.8.2 ship lane; not touched by it. `dce` and `fae` measured on 6.8.6's tree, 2026-12-28.
 **Placement:** unplaced — the user's to place: `cyrius package` belongs to ark and is left alone for now (the user, 2026-10-15) — never 7.x.
 **Discovered:** 2026-12-23, lane ship H2 (`cyrius package --riscv64`), confirmed by its review.
 **Severity:** Medium — `cyrius package` writes another program than `cyrius build` from the same manifest, rc 0, with no word.
@@ -33,7 +33,15 @@ defines = ["X"]
 | `bounds = true` | `var a: i64[2];` / `fn f(i): i64 { return a[i]; }` / `var r = f(5);` / `syscall(60, 0);` | 134 (the bounds trap) | **0** |
 | `strict = true` | two includes that each define `fn f` | refused, rc 1 | **packaged, rc 0**, a warning |
 
-`dce` is not read either (by reading; a program this small has the same size both ways).
+6.8.6 adds two keys that `cyrius build` reads and `package` does not. Both rows are the program of a new project (`cyrius init pk --bin`), x86_64:
+
+| key | `cyrius build`, `build/pk` | `cyrius package`, over the same file |
+|---|---|---|
+| `dce`, true by default since 6.8.6 | 12,792 bytes | **100,248 bytes**, with its dead code |
+| `fae = true`, `--agnos` | a FAE file, 17,132 bytes | **an ELF**, 116,768 bytes |
+
+So since 6.8.6 the two verbs write different programs from a manifest with no key in it at all. `package` hands the compiler what the shell has:
+`CYRIUS_DCE=1 cyrius package` writes the 12,792 bytes, and `CYRIUS_FAE=1 cyrius package --agnos` a FAE file with no name and no version in it.
 
 The target has the same gap: `cyrius package --target=cx` and `--target=js` write a program for this host at `[build] output`, rc 0, with no word
 (6.8.1 and 6.8.2; every other verb uses the target that is named, or refuses it, since 6.8.2). `--aarch64` and `--riscv64` are read.

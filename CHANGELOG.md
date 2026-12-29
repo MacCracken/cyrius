@@ -1086,10 +1086,10 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 ### Filed
 
 - [A struct over 8 bytes is its first word behind two generic
-  calls](docs/development/issues/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md), with no message, as on 6.8.4.
+  calls](docs/development/issues/archived/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md), with no message, as on 6.8.4.
   Whether both shapes are refused, as each shape beside them is, is the user's to decide.
 - [An x86_64 `kernel;` image that is an ELF32 cuts a load base of 4 GiB or more to 32
-  bits](docs/development/issues/2026-12-27-an-x86-elf32-kernel-cuts-a-load-base-of-4-gib-to-32-bits.md), with no message, as on 6.8.4:
+  bits](docs/development/issues/archived/2026-12-27-an-x86-elf32-kernel-cuts-a-load-base-of-4-gib-to-32-bits.md), with no message, as on 6.8.4:
   `CYRIUS_KERNEL_BASE=0x140300000` links at 0x40300000. The ELF64 image, which `cyrius build --target=x86_64-bare-metal-elf` writes, is right. Whether
   such a base is refused is the user's to decide.
 

@@ -1,6 +1,6 @@
 # switch_value_list.tcyr - 6.8.6: `case 6, 7: return 1;` gives several values one body (the user's D2, 2026-12-28), and
 # a value written twice runs its first body on every target (from the jump table it was the last, on x86_64 and PE).
-# docs/development/issues/2026-12-28-stacked-case-labels-leave-the-first-one-empty-with-no-message.md. CHANGELOG [6.8.6]
+# docs/development/issues/archived/2026-12-28-stacked-case-labels-leave-the-first-one-empty-with-no-message.md. CHANGELOG [6.8.6]
 #
 #   LIST   the compares and the jump table: each value, the values beside them, a list with no default
 #   VALUE  what a value may be: a constant, an enum's, sizeof, a const fn's call, a sum, a negative number, a character

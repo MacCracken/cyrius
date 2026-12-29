@@ -1,6 +1,8 @@
-# An x86_64 `kernel;` image that is an ELF32 cuts a load base of 4 GiB or more to 32 bits, without a word
+# An x86_64 `kernel;` image that is an ELF32 cuts a load base of 4 GiB or more to 32 bits, without a word — RESOLVED
 
-**Status:** 🟡 **OPEN**. Reproduced on 6.8.4 and on 6.8.5's tree.
+> ✅ **RESOLVED in v6.8.6** (the user's D4: refused by name; that the image's end counts and not its base alone is an agent default, a2). `0x140300000` and `0xFFFFFFFFFFFFF000` are exit 1 with nothing written, *.. is no load address for this ELF32 kernel image, which must end by 4 GiB: write a lower one, or set CYRIUS_ELF64_KERNEL=1 for an ELF64*; so is a base below 4 GiB whose image ends past it, which had the same wrong addresses. `0x40300000` links where it did, with the bytes it had, and the ELF64 image, `--pie`, aarch64 and riscv64 take such a base as before. Rows: `fork_flag_parity.sh` kernel-base. CHANGELOG [6.8.6].
+
+**Status:** ✅ **RESOLVED in v6.8.6** (see the banner). Was: 🟡 **OPEN**. Reproduced on 6.8.4 and on 6.8.5's tree.
 **Decision (user, 2026-12-28, at the 6.8.6 open):** D4 — refuse it, naming `CYRIUS_ELF64_KERNEL=1`.
 **Placement:** 6.8.6 — found by 6.8.5's review of the kernel load base. Never 7.x.
 **Discovered:** 2026-12-27, by the 6.8.5 lane tool (unit T4, the kernel load base)
