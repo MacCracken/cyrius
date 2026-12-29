@@ -1,5 +1,5 @@
 #!/bin/sh
-# check: serial — it runs a worker pool of its own (half the CPUs, at most 8): 2,260 programs compiled and run twice, 900 on two or three more targets
+# check: serial — it runs a worker pool of its own (half the CPUs, at most 8): 2,900 programs compiled and run twice, 900 on two or three more targets
 # tests/gates/ir-opt/generated_programs.sh — 6.8.7
 #
 # GENERATED PROGRAMS GIVE WHAT THEIR MODEL SAYS, IN THE DEFAULT BUILD AND UNDER CYRIUS_IR=3 + CYRIUS_DCE=1.
@@ -33,6 +33,8 @@
 # the second word of a 16-byte result lost 1, a defer that spoils the second of two results 3 or does not run 1, a missing
 # 0 at the end of a fn of two results 12, a compare-and-swap's answer 5. coro: the words kept over an `await` in the wrong
 # order 3, the awaited value lost 2.
+# And a real one, 6.7.23's to 6.8.6's: a defer that was not reached ran after an inlined call, wide 363 and 673 (repaired in
+# 6.8.7; crossos/defer_every_return_path.tcyr has its rows).
 # The first three mutants are CYRIUS_IR=3's defects of 6.8.0 and 6.8.6, put back.
 # mutant: seam src/common/ir.cyr _wp_shift "    if (o < l) { l = o; }\n" => "" -> "X norm"
 # mutant: cind src/common/ir.cyr ir_dead_store_capped "elif (oj == IR_CALL_INDIRECT) { j = count; }" => "elif (oj == IR_CALL_INDIRECT) { j = j + 1; }" -> "X norm"
@@ -124,7 +126,7 @@ _part "X norm" 1000 --modes x86,x86.3d
 _part "X loop" 300 --prof loop --modes x86,x86.3d
 _part "X trap" 200 --prof trap --modes x86,x86.3d
 _part "X div"  200 --prof div --modes x86,x86.3d
-_part "X wide" 360 --prof wide --modes x86,x86.3d
+_part "X wide" 1000 --prof wide --modes x86,x86.3d
 _part "X coro" 200 --prof coro --modes x86,x86.3d
 
 # each compiler of drivers.inc's table that runs here and writes for another machine: cycc_aarch64 for main_aarch64, as

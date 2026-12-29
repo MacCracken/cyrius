@@ -295,6 +295,51 @@ fn simd_caller(): i64 { var q: f64v2 = f64v2_make(1, 2); var r = simd_defer(q); 
 # 6.8.1: the body's names end at its `}` (the shapes that were refused: lang/defer.tcyr).
 fn defer_hides_param(p): i64 { if (p) { defer { var p = 7; } return p; } return 1; }
 
+# --- the flag of a `defer` / `secret var` is no other code's (6.8.7) --------------------------
+# An inlined body gives its frame slots back, and the flag took one: a defer that was never reached ran, and one that
+# was reached did not, when the loop's next turn called the inlined fn again. The seeds that showed it: `wide` 363 and
+# 673 of programs/dev/oracle.cyr.
+var fs_g = 0;
+#inline
+fn fs_inl(a): i64 { var q = a * 3; return q; }
+fn fs_unreached(k): i64 { fs_g = fs_inl(5); if (k == 2) { defer { cran = cran + 1; } } return 0; }
+fn fs_unreached_generic(k): i64 {
+    if (k == 0) { fs_g = wrap3<Pt>(fs_pt); } else { defer { cran = cran + 1; } }
+    return 0;
+}
+var fs_pt = Pt { 9, 2 };
+fn fs_two<T>(x: T): i64 { return x + sizeof(T); }
+fn fs_one<T>(x: T, k): i64 { return fs_two<T>(x) * 3 + k; }
+# a small generic compiled in place, one in the other's argument: their slots are given back too
+fn fs_generic_argument(k): i64 {
+    if (fs_one<i32>(k & 31, fs_one<i16>(k & 31, 0)) <= 0) {
+        var v = 0;
+        defer { cran = cran + 1; }
+    }
+    return 0;
+}
+fn fs_loop(n): i64 {
+    for i in 0..n {
+        fs_g = fs_inl(1 - i);                  # 3, then 0: the flag's slot, before
+        if (i == 0) { defer { cran = cran + 1; } }
+        if (i == 1) { return 7; }
+    }
+    return 0;
+}
+fn fs_secret(n): i64 {
+    for i in 0..n {
+        fs_g = fs_inl(1 - i);
+        if (i == 0) {
+            secret var fs_key[200000];         # over the frame budget: static storage, still there after the return
+            store64(&fs_key, 55);
+            store64(&fs_key + 199992, 66);
+            cran = &fs_key;
+        }
+        if (i == 1) { return 7; }
+    }
+    return 0;
+}
+
 fn main(): i64 {
     alloc_init();
 
@@ -389,6 +434,18 @@ fn main(): i64 {
     cran = 0; assert_eq(simd_caller(), 1, "SIMD-param fn with a defer: runs before the caller's next statement");
 
     assert_eq(defer_hides_param(58), 58, "the parameter is read after a defer body that declares its name");
+
+    cran = 0; fs_unreached(1);
+    assert_eq(cran, 0, "a defer that was not reached does not run after an inlined call");
+    cran = 0; fs_unreached(2); assert_eq(cran, 1, "the same defer, reached, runs once");
+    cran = 0; fs_unreached_generic(0);
+    assert_eq(cran, 0, "nor after a small generic fn's call");
+    cran = 0; fs_generic_argument(1);
+    assert_eq(cran, 0, "nor after a small generic in the argument of another");
+    cran = 0; assert_eq(fs_loop(3), 7, "a defer reached in a loop with an inlined call: the value");
+    assert_eq(cran, 1, "a defer reached in a loop with an inlined call runs");
+    cran = 0; assert_eq(fs_secret(3), 7, "a secret reached in a loop with an inlined call: the value");
+    assert_eq(load64(cran) + load64(cran + 199992), 0, "a secret reached in a loop with an inlined call is wiped");
 
     var r = assert_summary();
     return r;

@@ -3,3 +3,4 @@
 defer_no_scope src/frontend/parse/stmt.cyr _PARSE_DEFER "    SCOPE_PUSH(S);\n    PARSE_PROG(S);\n    SCOPE_POP(S);\n    _loop_depth = sv_ld;" => "    PARSE_PROG(S);\n    _loop_depth = sv_ld;" -> crossos/defer_every_return_path.tcyr "the parameter is read after a defer body that declares its name"
 # 6.8.7: a defer's flag lies in no slot that something before it had written and given back.
 defer_flag_in_a_given_back_slot src/frontend/parse/stmt.cyr _dfr_flag "        if (f >= _flc_hwm) { go = 0; }" => "        go = 0;" -> crossos/defer_init_jmp_shapes.tcyr "a defer behind an #inline call does not run when it is not reached"
+defer_flag_in_a_generics_slot src/frontend/parse/stmt.cyr _dfr_flag "if (f >= _flc_hwm)" => "if (f >= _inl_rel)" -> crossos/defer_every_return_path.tcyr "nor after a small generic in the argument of another"
