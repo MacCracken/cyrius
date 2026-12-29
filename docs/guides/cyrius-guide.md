@@ -12601,8 +12601,8 @@ invalidated the allocator itself. The vtable now lives in static storage — but
 pointers are still the caller's problem.) The environment block `getenv` and `env_block` read
 survives a reset too (6.7.19): it is a private mapping, not heap — it was heap, so after a reset
 every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
-the new owner wrote there. On cx, which has no mapping, it stays heap and is read again after a
-reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
+the new owner wrote there. On cx and agnos, which have no mapping, it stays heap and is read again
+after a reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
 So does the argument blob `argc()` / `argv(n)` read (6.7.19). So do thread-local slots
 (`lib/thread_local.cyr`, 6.7.19): the slot block `thread_local_init` installs on Linux and each
 thread's Windows block are private mappings. They were heap, so after a reset a slot read whatever
@@ -13592,14 +13592,15 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   Where no landing ran (a `shared;` / `object;` image loaded by a foreign host, and a `kernel;`
   image) Linux reads `/proc/self/environ`. The
   environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
-  does not disturb it (6.7.19; cx, which has no mapping, keeps `env_block`'s block on its heap and
-  reads it again after a reset, and its `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
+  does not disturb it (6.7.19; cx and agnos, which have no mapping, keep `env_block`'s block on their
+  heap and read it again after a reset, and cx's `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
   copy: each call asks the system for the one name, so a variable the process set since
   (`SetEnvironmentVariableW`) is seen.
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
-  the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
-  `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a
-  program building a child's envp reads instead of `/proc/self/environ`, which macOS lacks.
+  the stdlib, since `getenv` asks per name. On Linux, macOS and agnos (6.8.7; it answered 0 on
+  agnos, where `getenv` found each name) it answers the whole environment `getenv` reads,
+  NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a program building a
+  child's envp reads instead of `/proc/self/environ`, which macOS and agnos lack.
   `lib/process.cyr`'s `exec_cmd` (and so the compiled `cyriusly`) builds its child's environment
   from it since 6.7.16: it read `/proc/self/environ` itself, once and at most 65,535 bytes, so on
   macOS the child ran with an empty environment and on Linux every variable past the cut was lost.
@@ -14358,6 +14359,7 @@ lib/alloc.cyr             → lib/alloc_agnos.cyr
 lib/args.cyr              → lib/args_agnos.cyr
 lib/process.cyr           → lib/process_agnos.cyr
 lib/io.cyr (getenv)       → delegates to lib/args_agnos.cyr::_agnos_getenv
+lib/io.cyr (env_block)    → copies the staged envp, through lib/args_agnos.cyr::_agnos_argv_base (6.8.7)
 ```
 
 **`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#116),
