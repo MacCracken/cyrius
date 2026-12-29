@@ -227,8 +227,9 @@ fn _IS_FNCALL_NAME(S, noff): i64 {
 #
 # RUNTIME CLOSURE DISPATCH. The spilled callee value is read TWICE: once through
 # ECLENV for the hidden env argument, once through ECLNORM for the real code
-# address. A capturing closure carries its heap env object with BIT 63 SET, so both
-# reads answer correctly no matter where the value came from.
+# address. A capturing closure carries its heap env object with BIT 63 SET (flipped in a
+# kernel: `_cl_flip`, common/runtime.cyr), so both reads answer correctly no matter where
+# the value came from.
 #
 # This REPLACES a compile-time test (v6.3.8/v6.3.36) that peeked at the declaring
 # local's CLOSURE_TYID SLTYPE. That test could only see a closure while it was still

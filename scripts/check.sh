@@ -2889,6 +2889,12 @@ _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_aarch64.sh"
 # and at a base in the upper half sp and each address in the code are there.
 _chk_gate "$ROOT/tests/gates/platform/aarch64_kernel_fn_address.sh"
 
+# 6.8.6 — a kernel linked in the upper half, or with its heap there, calls its fns and its closures through values: one
+# program booted on x86_64, aarch64 and riscv64 behind a loader of the gate's own, with the memory it was loaded in mapped
+# at no other address, plain, with CYRIUS_DCE=1 and with --pie. The top bit marks a closure and is set in each address there
+# (exit 77, by name, without one of the three qemu-system emulators). A program keeps the mark it had.
+_chk_gate "$ROOT/tests/gates/platform/kernel_upper_half_boots.sh"
+
 # 6.8.4 — the same program (tests/fixtures/mem_chunks_kernel.cyr) in a riscv64 kernel image under qemu-system-riscv64:
 # the bytes are right at every offset (exit 77 without it). QEMU's riscv64 faults on no unaligned word; aarch64's does.
 _chk_gate "$ROOT/tests/gates/platform/mem_chunks_bare_metal_riscv64.sh"

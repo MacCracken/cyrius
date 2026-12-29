@@ -5571,23 +5571,37 @@ fn EFNREDIRECT(S, old_off, old_end, new_off): i64 {
 # those escapes jumped to the OBJECT instead of `[obj+0]` and died on the NX
 # heap. See hisab-capturing-closure-segv-across-fn-boundary.md.
 #
-# Bit 63 is free on every target we emit for: user-space pointers are < 2^48 on
+# Bit 63 is free in a PROGRAM: user-space pointers are < 2^48 on
 # Linux/macOS/Windows, x86_64 and aarch64 alike, and `alloc()` hands back heap
 # addresses far below that. A bare fn pointer (`&fn`, a non-capturing closure)
 # is a .text address, so it is never tagged and normalizes to itself.
 #
+# It is NOT free in a KERNEL, whose fns, or whose heap, may lie in the upper half: a call
+# through `&f` read f's code as an environment and faulted. A `kernel;` image flips the bit
+# instead, and a value is a closure when its bits 63 and 62 differ (`_cl_flip`,
+# common/runtime.cyr, says why that tells the two apart). CHANGELOG [6.8.6]
+#
 # ECLTAG — stamp the tag on a freshly built env object (rax).
 fn ECLTAG(S): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
-    EB(S, 0x48); EB(S, 0x0F); EB(S, 0xBA); EB(S, 0xE8); EB(S, 0x3F);   # bts rax, 63
+    var mark = 0xE8;                                                   # bts rax, 63
+    if (_cl_flip(S) == 1) { mark = 0xF8; }                             # btc rax, 63
+    EB(S, 0x48); EB(S, 0x0F); EB(S, 0xBA); EB(S, mark); EB(S, 0x3F);
     _flags_reflect_rax = 0;
     return 0;
 }
 # ECLENV — strip the tag, yielding the env pointer the closure body reads its
 # captures from. On a bare fn pointer this is a no-op (bit 63 already clear), so
 # the call site can push it unconditionally as the hidden trailing argument.
+# In a kernel: bit 63 made equal to bit 62, a no-op on a fn's address in either half.
 fn ECLENV(S): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
+    if (_cl_flip(S) == 1) {
+        E3(S, 0xE0D148);                                               # shl rax, 1
+        E3(S, 0xF8D148);                                               # sar rax, 1
+        _flags_reflect_rax = 0;
+        return 0;
+    }
     EB(S, 0x48); EB(S, 0x0F); EB(S, 0xBA); EB(S, 0xF0); EB(S, 0x3F);   # btr rax, 63
     _flags_reflect_rax = 0;
     return 0;
@@ -5602,14 +5616,27 @@ fn ECLENV(S): i64 {
 # survives the whole sequence. r11 is caller-saved under SysV and volatile under
 # Win64; regalloc only pins to callee-saved registers, so it is free here.
 # `idx` (the callee's spill slot) is unused on x86 — the cx backend needs it.
+# In a kernel the flags are those of a `cmp` of the value with its environment: equal = a fn.
 fn ECLNORM(S, idx): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
+    if (_cl_flip(S) == 1) { return _ecl_norm_flip(S); }
     EB(S, 0x48); EB(S, 0x89); EB(S, 0xC1);                              # mov rcx, rax
     EB(S, 0x48); EB(S, 0x0F); EB(S, 0xBA); EB(S, 0xF1); EB(S, 0x3F);    # btr rcx, 63   (CF = was tagged)
     EB(S, 0x49); EB(S, 0x89); EB(S, 0xE3);                              # mov r11, rsp
     EB(S, 0x49); EB(S, 0x0F); EB(S, 0x43); EB(S, 0xCB);                 # cmovnc rcx, r11
     EB(S, 0x48); EB(S, 0x8B); EB(S, 0x09);                              # mov rcx, [rcx]
     EB(S, 0x48); EB(S, 0x0F); EB(S, 0x42); EB(S, 0xC1);                 # cmovc rax, rcx
+    _flags_reflect_rax = 0;
+    return 0;
+}
+fn _ecl_norm_flip(S): i64 {
+    E3(S, 0xC18948);                                                    # mov rcx, rax
+    E3(S, 0xE1D148);                                                    # shl rcx, 1
+    E3(S, 0xF9D148);                                                    # sar rcx, 1    (the environment)
+    E3(S, 0xC13948);                                                    # cmp rcx, rax  (ZF = a fn's address)
+    EB(S, 0x48); EB(S, 0x0F); EB(S, 0x44); EB(S, 0xCC);                 # cmove rcx, rsp
+    E3(S, 0x098B48);                                                    # mov rcx, [rcx]
+    EB(S, 0x48); EB(S, 0x0F); EB(S, 0x45); EB(S, 0xC1);                 # cmovne rax, rcx
     _flags_reflect_rax = 0;
     return 0;
 }
