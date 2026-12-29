@@ -376,6 +376,18 @@ fn _k_base_refused(S): i64 {
     PRSTR("write a 64-bit hex number above 0, as 0x80200000\n");
     return 1;
 }
+# 1 for the image of a kernel, where a closure's mark is bit 63 FLIPPED and not set (each backend's ECLTAG, ECLENV and
+# ECLNORM; x86/emit.cyr says what the mark is). A kernel can have its code or its heap in the upper half, where bit 63
+# of every address is set. An address a machine can use has bits 63 and 62 alike in both halves, so the flip makes
+# them differ and nothing else does: the environment is the value with bit 63 made equal to bit 62. The mode decides
+# and not the base: a kernel at a low base can have its heap in the upper half, and a --pie one runs where its loader
+# puts it. Pass 1 has read a source's `kernel;` before the first closure is compiled. A PE or a Mach-O is loaded in
+# the lower half, so it keeps the set bit. CHANGELOG [6.8.6]
+fn _cl_flip(S): i64 {
+    if (L64(S + 0x18FCA0) != 1) { return 0; }
+    if (_emit_fmt(S) != 0) { return 0; }
+    return 1;
+}
 
 # Nanosecond wall clock for CYRIUS_PROF (v5.6.5 O1 + v5.6.6).
 # Linux x86_64: clock_gettime(CLOCK_MONOTONIC=1) via syscall 228.

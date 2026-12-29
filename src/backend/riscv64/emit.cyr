@@ -708,19 +708,29 @@ fn ECALLIND(S, idx): i64 {
 }
 # A capturing closure is its environment's address with bit 63 set (x86/emit.cyr keeps the why): ECLTAG sets it, ECLENV
 # takes it off (a fn's address, which has it clear, is left as it is), and ECLNORM makes the code address of either, a
-# closure's from its environment's first word. A fn's address is never read through.
+# closure's from its environment's first word. A fn's address is never read through. In a kernel ECLTAG flips the bit,
+# and the environment is the value with bit 63 made equal to bit 62 (`_cl_flip`, common/runtime.cyr). CHANGELOG [6.8.6]
 fn ECLTAG(S): i64 {
     EW(S, 0xFFF00293);   # li t0, -1
     EW(S, 0x03F29293);   # slli t0, t0, 63
+    if (_cl_flip(S) == 1) { EW(S, 0x00554533); return 0; }   # xor a0, a0, t0
     EW(S, 0x00556533);   # or a0, a0, t0
     return 0;
 }
 fn ECLENV(S): i64 {
     EW(S, 0x00151513);   # slli a0, a0, 1
+    if (_cl_flip(S) == 1) { EW(S, 0x40155513); return 0; }   # srai a0, a0, 1
     EW(S, 0x00155513);   # srli a0, a0, 1
     return 0;
 }
 fn ECLNORM(S, idx): i64 {
+    if (_cl_flip(S) == 1) {
+        EW(S, 0x00151293);   # slli t0, a0, 1
+        EW(S, 0x4012D293);   # srai t0, t0, 1   (the environment)
+        EW(S, 0x00A28463);   # beq t0, a0, 8    (a fn's address: skip the load)
+        EW(S, 0x0002B503);   # ld a0, 0(t0)
+        return 0;
+    }
     EW(S, 0x00055863);   # bgez a0, 16
     EW(S, 0x00151293);   # slli t0, a0, 1
     EW(S, 0x0012D293);   # srli t0, t0, 1

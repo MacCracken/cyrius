@@ -370,6 +370,9 @@ ECALLIND slot 0, a struct's pointer below it | FF043303 000300E7 | ld t1, -16(s0
 ECLTAG | FFF00293 03F29293 00556533 | li t0, -1; slli t0, t0, 63; or a0, a0, t0
 ECLENV | 00151513 00155513 | slli a0, a0, 1; srli a0, a0, 1
 ECLNORM | 00055863 00151293 0012D293 0002B503 | bgez a0, 16; slli t0, a0, 1; srli t0, t0, 1; ld a0, 0(t0)
+ECLTAG in a kernel | FFF00293 03F29293 00554533 | li t0, -1; slli t0, t0, 63; xor a0, a0, t0
+ECLENV in a kernel | 00151513 40155513 | slli a0, a0, 1; srai a0, a0, 1
+ECLNORM in a kernel | 00151293 4012D293 00A28463 0002B503 | slli t0, a0, 1; srai t0, t0, 1; beq t0, a0, 8; ld a0, 0(t0)
 EDEFER_SAVE | FC010113 00A13023 00B13423 00C13823 00D13C23 02A13027 02B13427 02C13827 02D13C27 | addi sp, sp, -64; sd a0, 0(sp); sd a1, 8(sp); sd a2, 16(sp); sd a3, 24(sp); fsd fa0, 32(sp); fsd fa1, 40(sp); fsd fa2, 48(sp); fsd fa3, 56(sp)
 EDEFER_RESTORE | 00013503 00813583 01013603 01813683 02013507 02813587 03013607 03813687 00013023 00013423 00013823 00013C23 02013023 02013423 02013823 02013C23 04010113 | ld a0, 0(sp); ld a1, 8(sp); ld a2, 16(sp); ld a3, 24(sp); fld fa0, 32(sp); fld fa1, 40(sp); fld fa2, 48(sp); fld fa3, 56(sp); sd zero, 0(sp); sd zero, 8(sp); sd zero, 16(sp); sd zero, 24(sp); sd zero, 32(sp); sd zero, 40(sp); sd zero, 48(sp); sd zero, 56(sp); addi sp, sp, 64
 ECALLFIX | 00000097 000080E7 | auipc ra, 0; jalr ra

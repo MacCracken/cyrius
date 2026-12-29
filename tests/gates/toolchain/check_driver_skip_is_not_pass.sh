@@ -499,9 +499,9 @@ unended $(cat "$D/a11files") > "$D/a12legs"
 echo "axis 13: no tests/gates script calls a missing emulator a failure"
 emured() {
     grep -HnE '(bad|fail|_bad|_fail) "|FAIL' "$@" | grep -vE '^[^:]*:[0-9]*:[[:space:]]*#' \
-        | grep -E '(qemu-[a-z0-9_-]+|wine)[^"]{0,40}(not installed|missing|absent|not found)' | grep -vE 'CYRIUS_[A-Z_]+=1' || true
+        | grep -E '(qemu-[a-z0-9_-]+|wine)[^"]{0,40}(not installed|missing|absent|not found)' | grep -vE 'CYRIUS_[A-Z_0-9]+=1' || true
 }
-printf 'command -v wine || bad "the PE runs: wine is not installed"\necho "  FAIL five rows: qemu-aarch64 is missing"\n# bad "wine is not installed"\necho "FAIL: g: qemu-system-x86_64 absent but CYRIUS_REQUIRE_BOOT=1"\necho "  SKIP: the PE runs (wine is not installed)"\nbad "exit 1 under wine, want 0"\n' > "$D/emured.sh"
+printf 'command -v wine || bad "the PE runs: wine is not installed"\necho "  FAIL five rows: qemu-aarch64 is missing"\n# bad "wine is not installed"\necho "FAIL: g: qemu-system-x86_64 absent but CYRIUS_REQUIRE_BOOT=1"\necho "FAIL: g: qemu-riscv64 absent but CYRIUS_REQUIRE_RV64=1"\necho "  SKIP: the PE runs (wine is not installed)"\nbad "exit 1 under wine, want 0"\n' > "$D/emured.sh"
 N13=$(emured "$D/emured.sh" | grep -c . || true)
 [ "$N13" = 2 ] || _fail "axis 13: the reader found $N13 of the 2 planted rows that call a missing emulator a failure (and must not flag a comment, a SKIP, a run that asks for it, or a red row about what ran)"
 emured $(cat "$D/a11files") | grep -vF ":printf 'command -v wine" > "$D/a13hits" || true   # the fixture above

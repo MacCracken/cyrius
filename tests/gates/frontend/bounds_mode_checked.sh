@@ -374,7 +374,7 @@ else bad "E3 #define CYRIUS_BOUNDS + kernel;: rc $RC: $(head -1 "$T/e3.err")"; f
 # E4 (6.7.9) — DERIVED: every shell script under scripts/ and bootstrap/ whose code names a
 # src/main*.cyr fork is a self-build (the header says which two are named out, and why).
 # _e4_unset <file> <var>: the first line that unsets <var> (comment lines never match).
-_e4_unset() { grep -nE "^[[:space:]]*unset([[:space:]]+[A-Z_]+)*[[:space:]]+$2([[:space:]]|\$)" "$1" | head -1 | cut -d: -f1 || true; }
+_e4_unset() { grep -nE "^[[:space:]]*unset([[:space:]]+[A-Z_0-9]+)*[[:space:]]+$2([[:space:]]|\$)" "$1" | head -1 | cut -d: -f1 || true; }
 : > "$T/e4set"
 for s in $(find scripts bootstrap -type f | LC_ALL=C sort); do
     case "$s" in scripts/cyrius-watch.sh|scripts/hooks/pre-commit) continue ;; esac
@@ -424,16 +424,23 @@ S0=$(grep -n '^fn _cmd_setup(' programs/cyriusly.cyr | head -1 | cut -d: -f1 || 
 if [ -z "$S0" ]; then bad "E4e programs/cyriusly.cyr has no fn _cmd_setup — the compiled setup moved; re-point this row"
 else
     E0=$(awk -v s="$S0" 'NR > s && /^fn / { print NR - 1; exit }' programs/cyriusly.cyr)
-    awk -v s="$S0" -v e="${E0:-999999}" -v vars="CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE" '
+    # _e4e_read <file> <first line> <last line>: `<line> ok` or `<line> missing <variable>..` for each such line
+    _e4e_read() { awk -v s="$2" -v e="$3" -v vars="CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE" '
         NR < s || NR > e || /^[[:space:]]*#/ { next }
         {
             i = match($0, /\.\/build\/cycc|sh scripts\/install\.sh/); if (i == 0) next
             pre = substr($0, 1, i - 1); u = " "
-            if (match(pre, /unset[ A-Z_]+;/)) u = " " substr(pre, RSTART + 6, RLENGTH - 7) " "
+            if (match(pre, /unset[ A-Z_0-9]+;/)) u = " " substr(pre, RSTART + 6, RLENGTH - 7) " "
             n = split(vars, v, " "); miss = ""
             for (k = 1; k <= n; k++) if (index(u, " " v[k] " ") == 0) miss = miss " " v[k]
             print NR (miss == "" ? " ok" : " missing" miss)
-        }' programs/cyriusly.cyr > "$T/e4e"
+        }' "$1"; }
+    # A name in front that has digits: the reader took letters alone. CHANGELOG [6.8.6]
+    echo 'unset CYRIUS_ELF64_KERNEL CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_PIE; ./build/cycc' > "$T/e4e.digits"
+    got=$(_e4e_read "$T/e4e.digits" 1 1)
+    if [ "$got" = "1 ok" ]; then ok "E4e the reader takes a name with digits on an unset line"
+    else bad "E4e the reader says '$got' of a line that unsets CYRIUS_ELF64_KERNEL and the six"; fi
+    _e4e_read programs/cyriusly.cyr "$S0" "${E0:-999999}" > "$T/e4e"
     e4en=$(grep -c . "$T/e4e" || true)
     if [ "$e4en" -lt 2 ]; then bad "E4e found $e4en build / install line(s) in _cmd_setup (floor 2: the tool loop, the install step) — the scan is blind"
     elif grep -q missing "$T/e4e"; then bad "E4e programs/cyriusly.cyr _cmd_setup: $(grep missing "$T/e4e" | sed 's/^/line /' | paste -sd';' -) — an inherited switch reaches what setup builds and installs"

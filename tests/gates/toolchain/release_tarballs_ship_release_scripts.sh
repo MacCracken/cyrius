@@ -32,7 +32,7 @@
 #      compile
 #   d. a hand `cp scripts/cyrius-watch.sh` added   -> RED: axis 2 (names an entry)
 #      to the aarch64 step
-# mutant: rv_scripts_last scripts/build-linux-riscv64-tarball.sh - "sh scripts/release-scripts.sh \"$WORK/$STAGE/bin\"\n" => "./build/cycc < src/main.cyr > /dev/null\nsh scripts/release-scripts.sh \"$WORK/$STAGE/bin\"\n" -> "axis 1: riscv64-linux"
+# mutant: rv_scripts_last scripts/build-linux-riscv64-tarball.sh - "sh scripts/release-scripts.sh \"$WORK/$STAGE/bin\"\n" => "CYRIUS_ELF64_KERNEL=1 ./build/cycc < src/main.cyr > /dev/null\nsh scripts/release-scripts.sh \"$WORK/$STAGE/bin\"\n" -> "axis 1: riscv64-linux"
 # mutant: rv_scripts_by_hand scripts/build-linux-riscv64-tarball.sh - "sh scripts/release-scripts.sh \"$WORK/$STAGE/bin\"\n" => "cp scripts/shims/cyrius-repl.sh \"$WORK/$STAGE/bin\"\n" -> "axis 2: riscv64-linux"
 set -u
 NAME=release_tarballs_ship_release_scripts
@@ -84,7 +84,7 @@ for k in x86_64-linux aarch64-linux x86_64-macos aarch64-macos riscv64-linux; do
     hall=$(printf '%s\n' "$code" | grep -c 'release-scripts\.sh' || true)
     lh=$(printf '%s\n' "$code" | grep -n 'sh scripts/release-scripts\.sh ' | head -1 | cut -d: -f1 || true)
     # A compile reads a pipe or, in the riscv64 builder, `<`.
-    lc=$(printf '%s\n' "$code" | grep -nE '(\||^) *([A-Z_]+=[^ ]+ +)*(\./build/cycc[a-z_0-9]*|"\$WORK/cc_[lx]")( |$)' | head -1 | cut -d: -f1 || true)
+    lc=$(printf '%s\n' "$code" | grep -nE '(\||^) *([A-Z_0-9]+=[^ ]+ +)*(\./build/cycc[a-z_0-9]*|"\$WORK/cc_[lx]")( |$)' | head -1 | cut -d: -f1 || true)
     a1=0
     if [ "$nh" != 1 ] || [ "$hall" != 1 ]; then bad "axis 1: $k: runs sh scripts/release-scripts.sh \"<stage>/bin\" $nh time(s) in code, release-scripts.sh named $hall time(s) (want 1 and 1)"; a1=1
     elif [ -n "$lc" ] && [ "$lh" -gt "$lc" ]; then bad "axis 1: $k: stages the scripts at code line $lh, after its first compile at line $lc"; a1=1

@@ -83,11 +83,15 @@ check_bin() {
 
 # ── axis 1: static wiring ────────────────────────────────────────────────────────────────
 a1=0
+# The first line that compiles, whatever names are set in front of the compiler. Asked first about a name with digits:
+# it took letters alone. CHANGELOG [6.8.6]
+compile_line() { grep -nE '\| *([A-Z_0-9]+=[^ ]+ +)*(\./build/cycc|"\$WORK/cc_[lx]")' | head -1 | cut -d: -f1 || true; }
+[ "$(echo 'cat a.cyr | CYRIUS_ELF64_KERNEL=1 ./build/cycc' | compile_line)" = 1 ] || { bad "axis 1: the reader does not see a compile behind CYRIUS_ELF64_KERNEL=1"; a1=1; }
 for b in $BUILDERS; do
     code=$(sed 's/^[[:space:]]*#.*$//' "$b")
     nh=$(printf '%s\n' "$code" | grep -c '^sh scripts/release-scripts\.sh "\$WORK/\$STAGE/bin"$' || true)
     lh=$(printf '%s\n' "$code" | grep -n '^sh scripts/release-scripts\.sh ' | head -1 | cut -d: -f1 || true)
-    lc=$(printf '%s\n' "$code" | grep -nE '\| *([A-Z_]+=[^ ]+ +)*(\./build/cycc|"\$WORK/cc_[lx]")' | head -1 | cut -d: -f1 || true)
+    lc=$(printf '%s\n' "$code" | compile_line)
     if [ "$nh" != 1 ]; then bad "axis 1: $b runs scripts/release-scripts.sh \"\$WORK/\$STAGE/bin\" $nh times in code (want 1)"; a1=1
     elif [ -z "$lc" ]; then bad "axis 1: $b: found no compile line, so the order check reads nothing"; a1=1
     elif [ "$lh" -gt "$lc" ]; then bad "axis 1: $b stages the scripts at line $lh, after its first compile at line $lc (a bad entry must fail before anything compiles)"; a1=1

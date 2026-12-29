@@ -483,13 +483,17 @@ elif [ ! -s "$T/found" ]; then ok "L2 no literal driver list in $ng gates, the c
 
 # ── W: a PE run through the helper runs in the gate's own prefix ────────────────────────────────
 nw=0
+# Whatever names stand before WINEPREFIX: the reader took A to Z alone, no `_` and no digit. CHANGELOG [6.8.6]
+own_prefix() { grep -qE 'export ([A-Z_0-9]+="?[^ ]*"? )*WINEPREFIX=' "$1" && grep -qE "trap '[^']*_wine_down " "$1"; }
+printf '%s\n' 'export XDG_CACHE_HOME="$T/c" CC64="$CC" WINEPREFIX="$T/wp"' "trap '_wine_down \"\$T/wp\"' EXIT" > "$T/w1"
+own_prefix "$T/w1" || bad "W the reader does not see a WINEPREFIX exported behind XDG_CACHE_HOME and CC64"
 while IFS= read -r g; do
     sed 's/^[[:space:]]*#.*//' "$g" > "$T/code"
     grep -qE '(^|[^a-z_])drv_(run|legs) ' "$T/code" || continue
     grep -qE '(^|[^a-z_])drv_run |drv_legs "[^"]*"( \|\||$)' "$T/code" || continue   # `here`: no PE is run
     if grep -qE 'drv_legs "[^"]*" runs!=wine' "$T/code"; then continue; fi
     nw=$((nw + 1))
-    if grep -qE 'export ([A-Z]+="?[^ ]*"? )*WINEPREFIX=' "$T/code" && grep -qE "trap '[^']*_wine_down " "$T/code"; then :
+    if own_prefix "$T/code"; then :
     else bad "W $g runs a PE through tests/gates/drivers.inc and does not export a WINEPREFIX of its own, or has no _wine_down in its EXIT trap"; fi
 done < "$T/users"
 if [ "$nw" -ge 6 ]; then ok "W the $nw gates that can run a PE through the helper were read"; else bad "W only $nw gates that can run a PE through the helper (floor 6)"; fi
