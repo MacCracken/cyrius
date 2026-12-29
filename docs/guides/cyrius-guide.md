@@ -10966,8 +10966,12 @@ to lane 0's word, with no diagnostic). A `u128` comparison
 (`{ b == c }`) is an integer, as everywhere. The result is a `bool` when every
 branch is boolean (6.7.3): `var b: bool = if (c) { x > 0 } else { false };`. ⚠ An untyped variable
 holding a float is an integer (ADR-002), so `if (c) { u } else { 2.5 }` with `var u = 1.5;` is a
-mix — declare it `: f64`. In a generic a branch of a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is
-an f64's (6.8.5, [Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
+mix — declare it `: f64`. A branch `fncallN(&f, ..)`, the callee written `&f`, is what `f` returns, a struct of 8 bytes or
+less or a float, as `callptr(&f, ..)` is (6.8.6; through 6.8.5 it was an integer, so two of them into a struct crashed). ⚠
+Beside an integer, or beside such a call of another kind, it is its word: with a `mk` that returns a struct of 8 bytes
+`if (c) { fncall1(&mk, 6) } else { 5 }` compiles, and with `mk(6)` or `callptr(&mk, 6)` it is a mix. In a generic a branch of
+a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is an f64's (6.8.5,
+[Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
 `var t = 1.5;` does); write `var t: f64 = ..`.
 
 It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
