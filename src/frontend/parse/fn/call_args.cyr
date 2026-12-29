@@ -519,7 +519,10 @@ fn _sarg_name_sid(S, ti): i64 {
             if (lt <= 0 - 2048) { return 0; }
             return 0 - lt;
         }
-        if (_CL_CAP_FIELD_IDX(S, nm) < 0 - 1) { return _cap_fld_sid; }
+        if (_CL_CAP_FIELD_IDX(S, nm) < 0 - 1) {
+            if (_cl_snap_ptrp(_cl_snap_find(S, nm)) == 1) { return 0; }   # 6.8.6: a captured `*T` is a pointer, as a local is
+            return _cap_fld_sid;
+        }
     }
     return _sarg_gv_sid(S, FINDVAR(S, nm));
 }
