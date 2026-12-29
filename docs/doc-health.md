@@ -57,7 +57,7 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 | Document | State | Read whole | Known gaps |
 |---|---|---|---|
 | [`CLAUDE.md`](../CLAUDE.md) | ✅ Fresh | 6.8.3 | The rules are the user's; only the facts were checked. `verify-store.sh --restore` rewrites more than it says there. |
-| [`CHANGELOG.md`](../CHANGELOG.md) | ✅ Fresh | — | The record of what shipped. Written at each release, never rewritten. |
+| [`CHANGELOG.md`](../CHANGELOG.md) | ✅ Fresh | — | The record of what shipped since 6.0.0. Written at each release, never rewritten. The entries before it are in [`development/archive/CHANGELOG-v1-5.md`](development/archive/CHANGELOG-v1-5.md). |
 | [`architecture/cyrius.md`](architecture/cyrius.md) | ✅ Fresh | 6.7.9 | — |
 | [`architecture/package-format.md`](architecture/package-format.md) | ✅ Fresh | 6.7.9 | — |
 | [`ffi/fncall-abi.md`](ffi/fncall-abi.md) | ✅ Fresh | 6.7.9 | — |

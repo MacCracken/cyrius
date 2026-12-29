@@ -247,8 +247,9 @@ Openers and interim work outside the SIMD arc:
 
 ## v0.9.x → v5.x — per-version detail
 
-Per-version slot history (every `## [x.y.z]` block) lives in
-[`CHANGELOG.md`](../../CHANGELOG.md) — the **source of truth**
+Per-version slot history (every `## [x.y.z]` block, 0.1.0 – 5.11.69) lives in
+[`archive/CHANGELOG-v1-5.md`](archive/CHANGELOG-v1-5.md), moved out of
+[`CHANGELOG.md`](../../CHANGELOG.md) on 2026-12-29 — the **source of truth**
 for what shipped when.
 
 Durable cycle retrospectives + field-note narratives live in
