@@ -232,6 +232,8 @@
 # mutant: M-SWT8 src/frontend/parse/deref_store.cyr _ssc_tmeth "    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }" => "    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }" -> "SWT9 "
 # mutant: M-FE20 src/frontend/parse/deref_store.cyr _dsr_ftn "    if (IS_VEC_FIELD(S, ft) == 1) { PRSTR(\"Vec\"); return 0; }" => "" -> "FE20 "
 # mutant: M-SWTC1 src/frontend/parse/assign.cyr _asg_compound_op "    _cop_fd = fd;" => "" -> "SWTC1 "
+# mutant: M-SWTC2 src/frontend/parse/decl/vector.cyr _vcall_vt "    var rs = _vcv_at(S, a);\n    _vcv_a = a;" => "    _vcv_a = a;\n    var rs = _vcv_at(S, a);" -> "SWTC2 "
+# mutant: M-SWTC2n src/frontend/parse/decl/vector.cyr _vcv_at "    var f = _vcall_fi(S, a);\n    _vcv_nt = a;" => "    _vcv_nt = a;\n    var f = _vcall_fi(S, a);" -> "SWTC2 "
 # mutant: M-SWTF1 src/frontend/parse/decl/handle.cyr _gs_fst_sres "    if (_gs_fst_fixed(S, fi, i, de) == 1) { return 0; }\n" => "" -> "SWTF1 "
 # mutant: M-SWTF2 src/frontend/parse/decl/handle.cyr _gs_lit_els "            if (fx == 0) {\n" => "            if (1 == 1) {\n" -> "SWTF2 "
 # mutant: M-SWTF3 src/frontend/parse/decl/handle.cyr _gs_lit_els "(S, TOKVAL(S, _gtf_a)) > 0) { x = 0 - 2; }" => "(S, TOKVAL(S, _gtf_a)) > 0) { }" -> "SWTF6 "
@@ -3156,6 +3158,14 @@ refuse "SWTC1 h.k += g(t); g's first call at a type, whose body has a field's +=
     "$XTP"'struct Hk { k: i32; j: i64; }
 fn g<T>(x: T): T { var h: Hk; h.j = 1; h.j += 2; return x; }
 fn m(): i64 { var t = TT { 7, 8 }; var h: Hk; h.k = 1; h.k += g(t); return h.k; }'"$XTE" one
+refuse_at "SWTC2 return gk<TT>(t); of a vector, gk's first call at a type, whose body holds a call in a value" "5:27: a vector value cannot be returned as i64 - 'gk' returns a vector" \
+    'struct TT { a: i64; b: i64; }
+fn mkv(a: i64): f64v2 { var v: f64v2; store64(&v, a); store64(&v + 8, a); return v; }
+fn k6(a: i64, b: f64): i64 { return a; }
+fn gk<T>(x: T): f64v2 { var q = 0; q = k6(1, 2.5); var v: f64v2 = mkv(1); return v; }
+fn m(o: TT): i64 { return gk<TT>(o); }
+syscall(60, 0);
+'
 
 echo "=== 6.8.6 (D3): a struct stored behind a generic call in the destination ==="
 # TGD (6.8.6, the same issue, its second repro; the user's D3 and agent default a4, 2026-12-28) - A STORE WHOSE
@@ -4572,7 +4582,7 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
-# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2908 with SWTF and 2909 with SWTC1, 2824; 2915 with FE20, 2928 with SWTG, 2840.
+# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2908 with SWTF and 2909 with SWTC1, 2824; 2915 with FE20, 2928 with SWTG, 2840; 2929 with SWTC2.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
 if [ $((nrefuse + naccept)) -lt 2840 ]; then
     echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2840"; exit 1

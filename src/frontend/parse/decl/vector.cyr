@@ -925,8 +925,8 @@ fn _vcall_vt(S, ti, term, start): i64 {
         pe = _ie_pe;
     }
     if (start == 1) { a = _vcv_wpeel(S, a); }
-    _vcv_a = a;
     var rs = _vcv_at(S, a);
+    _vcv_a = a;   # 6.8.6: behind it, as `_vcv_nt`: an instance compiled there set its own
     if (rs == 0) { return 0; }
     if (start == 1) { return rs; }
     if (_call_close(S, _vcv_o) + 1 != pe) { return 0; }
@@ -949,7 +949,6 @@ fn _vcv_maybe(S, ti): i64 {
 # the name its refusals give.
 var _vcv_o = 0;
 fn _vcv_at(S, a): i64 {
-    _vcv_nt = a;
     _vcv_o = a + 1;
     var rs = _icall_rs_at(S, a);
     if (rs <= 0 - 2048) {
@@ -957,6 +956,7 @@ fn _vcv_at(S, a): i64 {
         return rs;
     }
     var f = _vcall_fi(S, a);
+    _vcv_nt = a;
     if (f < 0) {
         f = _vmc_vfi(S, a);
         _vcv_nt = _vmc_mt;
