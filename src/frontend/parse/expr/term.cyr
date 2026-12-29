@@ -407,11 +407,21 @@ fn _ptr_diff(S, ps, rs): i64 {
     return 0;
 }
 
+# The offset in the accumulator times the pointer's step. 6.8.7: a step that is a power of two, every scalar's, is one
+# shift, in every backend; through 6.8.6 `p[i]` copied i away, loaded the step and multiplied. The other steps multiply.
+# CHANGELOG [6.8.7]
 fn EPTR_SCALE(S, ps): i64 {
-    # rax has the offset value; multiply by pointer scale
-    # mov rcx, rax; mov rax, ps; imul rcx → rax = offset * scale
     var st = _ps_step(ps);   # 6.7.8 (C2-3a): `ps` may be a step word (`_ps_word`, parse/types/ptr.cyr)
-    if (st > 1) { EMOVCA(S); EMOVI(S, st); EIMUL(S); }
+    if (st < 2) { return 0; }
+    if ((st & (st - 1)) == 0) {
+        var n = 0;
+        while (st > 1) { st = st >> 1; n = n + 1; }
+        ESHLIMM(S, n);
+        return 0;
+    }
+    EMOVCA(S);
+    EMOVI(S, st);
+    EIMUL(S);
     return 0;
 }
 

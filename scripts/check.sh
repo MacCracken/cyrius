@@ -3835,6 +3835,9 @@ _chk_gate "$ROOT/tests/gates/codegen/small_struct_handle_line.sh"
 # 6.8.7 — a fn that reaches its closing `}` without a `return` hands back 0 (the user's D2): every form of result, on every
 # target this box can run; nothing is written where the end cannot be reached (the clearings counted in the x86 bytes).
 _chk_gate "$ROOT/tests/gates/codegen/fn_end_hands_back_zero.sh"
+# 6.8.7 — a pointer steps by a power of two without a multiply on x86_64, aarch64, riscv64 and cx, and x86_64's shift has
+# its IR node (CYRIUS_IR=3 folded a constant index over it).
+_chk_gate "$ROOT/tests/gates/codegen/pointer_step_is_a_shift.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"

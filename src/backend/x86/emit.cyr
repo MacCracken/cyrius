@@ -877,7 +877,15 @@ fn EASHRCL(S): i64 { if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0
 # no-op and doesn't modify flags. Callers only pass n>=1, so the
 # "set flag" path is always safe. Still clear defensively so an
 # accidental n==0 caller doesn't leave a stale 1.
-fn ESHLIMM(S, n): i64 { EB(S, 0x48); EB(S, 0xC1); EB(S, 0xE0); EB(S, n & 0x3F); if (n > 0) { _flags_set(S); } return 0; }
+# 6.8.7: recorded for CYRIUS_IR=3, in the form a shift by a constant has (`_kfold_sh`: flags 1, a2 = n). Unrecorded, its bytes
+# were the node's before it, and a constant fold that rewrites up to the next node took them: `F[(2147483647 & 1)]`
+# read 1 byte past F, not 8. CHANGELOG [6.8.7]
+fn ESHLIMM(S, n): i64 {
+    _IR_REC(S, IR_SHL, 1, 0, n);
+    EB(S, 0x48); EB(S, 0xC1); EB(S, 0xE0); EB(S, n & 0x3F);
+    if (n > 0) { _flags_set(S); }
+    return 0;
+}
 # v5.8.56: ESHRIMM removed — sibling of ESHLIMM (heavily used at
 # parse/expr/intrin.cyr) that never got a call site. Re-add when a
 # parser path actually needs `shr rax, imm`.

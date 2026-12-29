@@ -35,7 +35,7 @@ cd "$ROOT" || { echo "FAIL: fn_end_hands_back_zero: cannot cd to $ROOT"; exit 1;
 . "$ROOT/tests/gates/gate.inc"
 . "$ROOT/tests/gates/drivers.inc"
 T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: fn_end_hands_back_zero: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
-WINEPREFIX="$T/wp"; export WINEPREFIX
+export WINEPREFIX="$T/wp"
 trap '_wine_down "$WINEPREFIX"; rm -rf "$T"' EXIT
 unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_PIE CYRIUS_ASYNC 2>/dev/null || :
 TAB=tests/tcyr/crossos/fn_end_hands_back_zero.tcyr
