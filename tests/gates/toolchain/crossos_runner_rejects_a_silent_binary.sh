@@ -88,6 +88,12 @@
 # mutant: compile_error_dropped scripts/cross-os-libtest-runner.sh - "$CC_CMD > _lt 2>_ltout" => "$CC_CMD > _lt 2>/dev/null" -> "row J"
 # mutant: selfhost_leg_does_not_print scripts/cross-os-selfhost.sh - "sed -n 's/^__LIBTEST_SAID__ /    /p'" => "sed -n ''" -> "row T"
 # mutant: qemu_corpus_does_not_print scripts/qemu-corpus.sh - "sed -n 's/^__LIBTEST_SAID__ /    /p'" => "sed -n ''" -> "row T"
+#
+# 6.8.6 — THE CORPUS IS COMPILED AS `cyrius test` COMPILES IT, without its dead code, and the switch is for the compiler
+# alone. Rows U: the command that each POSIX leg hands the runner, taken from the script; cass's line, on which `set` holds
+# for the test too unless it is taken back.
+# mutant: leg_compiles_plain scripts/cross-os-selfhost.sh - "ach) LT_CC='CYRIUS_DCE=1 ./r1';" => "ach) LT_CC='./r1';" -> "row U ach"
+# mutant: cass_switch_left scripts/cross-os-selfhost.sh - "&& set CYRIUS_DCE=&& $WLT >" => "&& $WLT >" -> "row U cass"
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -387,6 +393,18 @@ if [ -s "$D/cass_grade.sh" ]; then
 else
     bad "cass: could not extract _co_tcyr_grade from scripts/cross-os-selfhost.sh"
 fi
+
+# ── U: how each leg compiles the corpus (6.8.6) ──
+awk '/^  case "\$HOST" in$/ { b = "" } { b = b $0 "\n" } /LT_CC=.*;; *$/ { hit = 1 } /^  esac$/ { if (hit) { printf "%s", b; exit } }' "$CSH" > "$D/lt_cc.sh"
+for h in ecb ach pi rv; do
+    LT_CC=$( HOST=$h; LT_CC=""; . "$D/lt_cc.sh"; printf '%s' "$LT_CC" ) || LT_CC=""
+    case $LT_CC in
+        "CYRIUS_DCE=1 "*./r1*) ;;
+        *) bad "row U $h: the corpus is compiled by '$LT_CC', not without its dead code (CYRIUS_DCE=1 for the compiler)" ;;
+    esac
+done
+grep -qF '&& set CYRIUS_DCE=1&& c2.exe < $wt > $WLT && set CYRIUS_DCE=&& $WLT >' "$CSH" \
+    || bad "row U cass: its line does not set CYRIUS_DCE=1 for c2.exe and take it back before the test"
 
 # Anti-vacuity: the floor is DERIVED from this file's own row calls.
 WANT=$(grep -cE '^_row [A-J] ' "$0")

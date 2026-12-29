@@ -504,7 +504,7 @@ fn _cc_undef_hints(path): i64 {
         str_builder_add_cstr(sb, "' is defined by stdlib leaf '");
         str_builder_add_cstr(sb, own);
         str_builder_add_cstr(sb, "' — ");
-        _cc_hint_add_remedy(sb);
+        _cc_hint_add_remedy(sb, own);
         str_builder_add_cstr(sb, "\n");
         var m = str_data(str_builder_build(sb));
         sys_write(STDERR_FD, m, strlen(m));
@@ -548,7 +548,18 @@ fn _cc_hint_incs_have(incs, leaf): i64 {
 # none needs the leaf included in the file; a test / bench / fuzz unit takes a test-only leaf from
 # [test] stdlib; a build, from [deps] stdlib. Through 6.7.19 every hint said "[deps] stdlib" — under
 # `[build] test_standalone` advice that changes nothing. CHANGELOG [6.7.20]
-fn _cc_hint_add_remedy(sb): i64 {
+# 6.8.6: a `cyrius check` with no --with-deps is one that prepends none, and it was told of `test_standalone` and
+# --no-deps, neither of which it was. It names the option, when [deps] holds the leaf. CHANGELOG [6.8.6]
+fn _cc_hint_add_remedy(sb, leaf): i64 {
+    if (_check_alone == 1) {
+        if (_cc_hint_incs_have(_dep_includes, leaf) == 1) {
+            str_builder_add_cstr(sb, "check it with --with-deps, which prepends [deps] stdlib, ");
+            str_builder_add_cstr(sb, "or include it in the file");
+            return 0;
+        }
+        str_builder_add_cstr(sb, "include it in the file (a check without --with-deps prepends no stdlib)");
+        return 0;
+    }
     if (_skip_deps == 1) {
         str_builder_add_cstr(sb, "include it in the file (this compile prepends no stdlib: ");
         str_builder_add_cstr(sb, "[build] test_standalone, --no-deps or a bare-metal target)");

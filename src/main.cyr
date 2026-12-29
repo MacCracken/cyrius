@@ -1502,6 +1502,7 @@ _prof_lap(&_prof_emit_ns);
 # cannot be present in one and absent in the rest. CHANGELOG [6.6.6]
 var olen = L64(S + 0x1903F8);
 _write_out_all(_output_base, olen);
+_dce_dead_note(S);   # what FIXUP kept, now that the image is written (runtime.cyr). CHANGELOG [6.8.6]
 _prof_lap(&_prof_write_ns);
 
 # The phases in the order they run (kernel mode runs the globals' initialisers after the statements), each in ms.

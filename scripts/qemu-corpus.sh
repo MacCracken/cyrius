@@ -15,7 +15,9 @@
 #
 # WHAT IT IS FOR. The board (rv) and pi decide. This is the quick loop before them: the cross compiler is built from
 # src/main_<arch>.cyr of this tree, and the files are graded by the program that grades them on the board,
-# scripts/cross-os-libtest-runner.sh: the exit code, the assertion summary, a skip by name, a limit of time.
+# scripts/cross-os-libtest-runner.sh: the exit code, the assertion summary, a skip by name, a limit of time. Each file is
+# compiled as `cyrius test` compiles it and as the hosts' legs do, without its dead code (CYRIUS_DCE=1, for the compiler
+# alone). CHANGELOG [6.8.6]
 #
 # A TEST THAT STARTS A PROGRAM. qemu-user runs one process: the kernel refuses the exec of another riscv64 program
 # (ENOEXEC) unless a binfmt_misc entry names qemu for it. scripts/qemu-ns.sh gives each job a namespace with an entry of
@@ -155,7 +157,7 @@ _job() {
     mkdir -p "$D/$1/tmp" && chmod 1777 "$D/$1/tmp" && cp -r src lib tests cbt programs VERSION "$D/$1/" \
         && cp "$D/cc" "$D/$1/_cc" && cp scripts/cross-os-libtest-runner.sh "$D/$1/_run.sh" && cp "$2" "$D/$1/_list" \
         || { echo "FAIL: qemu-corpus: cannot copy the tree to $D/$1"; exit 1; }
-    LT_LIST=_list qemu_ns_exec "$D/$1" sh _run.sh ./_cc 0 "" . "$ARCH" > "$D/$1/out" 2>&1 &
+    LT_LIST=_list qemu_ns_exec "$D/$1" sh _run.sh "CYRIUS_DCE=1 ./_cc" 0 "" . "$ARCH" > "$D/$1/out" 2>&1 &
     PIDS="$PIDS $!"
 }
 # _report <name>: what the job said. P, F and S grow; its failures go to <D>/failed, `<file> <what the runner adds>`.

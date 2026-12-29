@@ -84,6 +84,8 @@ var _embeds = 0;
 # v5.7.8: when set, compile() skips the manifest-dep auto-prepend.
 # Used by `cyrius check` (default-on) and `cyrius build --no-deps`.
 var _skip_deps = 0;
+# 1 while `cyrius check` compiles a file with no stdlib in front of it, for it was given no --with-deps. CHANGELOG [6.8.6]
+var _check_alone = 0;
 # v5.7.8 P5: lockfile is written by default after every successful
 # `cyrius deps`. _no_lock = 1 suppresses the write for that run.
 var _no_lock = 0;

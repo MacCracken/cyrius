@@ -333,7 +333,7 @@ if [ "$ra" = 0 ] && [ "$RC" = 0 ] && grep -q '^1 passed, 0 failed$' "$W/out" && 
     && grep -q 'lib/assert.cyr' "$W/lb/cyrius.lock" && grep -q 'lib/bench.cyr' "$W/lb/cyrius.lock"; then
     echo "  ok L1: [test] stdlib = assert, bench — vendored into lib/, locked, and prepended to the test (no include of its own)"
 else fail "L1: rc $RC (assert in [deps]: $ra)"; show; fi
-cy la build; cy lb build
+cy la build --no-dce; cy lb build --no-dce   # by default both come out alike: assert and bench are dead code there (6.8.6)
 sa=$(wc -c < "$W/la/build/m" 2>/dev/null || echo 0); sb=$(wc -c < "$W/lb/build/m" 2>/dev/null || echo 0)
 if [ "$sb" -gt 0 ] && [ "$sa" -gt "$sb" ]; then echo "  ok L2: the production binary loses assert + bench: $sa -> $sb bytes"
 else fail "L2: sizes [deps] $sa, [test] $sb"; fi

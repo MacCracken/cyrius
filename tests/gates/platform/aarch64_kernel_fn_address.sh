@@ -76,7 +76,7 @@ for m in "CYRIUS_PIE=0 CYRIUS_DCE=0" "CYRIUS_PIE=0 CYRIUS_DCE=1" "CYRIUS_PIE=1 C
     z=$(u "$T/k" $(($(u "$T/k" 40) + 96)))   # the size of .text, the first section
     case $m in
         *DCE=0) z0=$z ;;
-        *) b=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$T/e"); d=$((z0 - z - ${b:-0}))
+        *) b=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/e"); d=$((z0 - z - ${b:-0}))
            [ "${b:-0}" -gt 0 ] && [ "$d" -ge -4 ] && [ "$d" -le 4 ] || bad "boots: ($m) the code is $z0 bytes without the flag and $z with it, and the note says that ${b:-none} went" ;;
     esac
     va=$(sed -n 's/ f$//p' "$T/syms")

@@ -415,9 +415,9 @@ fn _dcw_check(S, nop): i64 {
     _had_error = 1;
     return 0;
 }
-# FIXUP's note, and x86's second one when code was taken out.
+# What the note on dead code says, kept as x86's (runtime.cyr _dce_note_keep).
 fn _dce_word_note(S, live, fnc, nbytes, dce_enabled): i64 {
-    _dce_dead_note(S, _dce_compact_why(S), nbytes, dce_enabled, _env_var_is_1("CYRIUS_DCE_VERBOSE"), live, fnc);
-    if (_dcw_out > 0 && _had_error == 0) { _dce_out_note(_dcw_out); }
-    return 0;
+    var out = _dcw_out;
+    if (dce_enabled == 0) { out = 0 - 1; }
+    return _dce_note_keep(_dce_compact_why(S), nbytes, out, live, fnc);
 }

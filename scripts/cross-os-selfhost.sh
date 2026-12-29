@@ -1848,10 +1848,12 @@ if [ -n "$LIBTEST" ]; then
     echo "  corpus: $SEL_N of $CORPUS_TOTAL tcyr selected by subdir 'tests/tcyr/${LIBTEST}' ($((CORPUS_TOTAL - SEL_N)) NOT run on $HOST — set CYRIUS_CROSS_OS_FULL=1 for the whole corpus)"
   fi
 
+  # The corpus is compiled as `cyrius test` compiles it there: without its dead code. CYRIUS_DCE=1 is for the compiler
+  # alone, so no test finds it in its environment. The self-host above is without it. CHANGELOG [6.8.6]
   case "$HOST" in
-    ecb) LT_CC='CYRIUS_MACHO_ARM=1 ./r1r'; LT_SIGN=1 ;;
-    ach) LT_CC='./r1';                     LT_SIGN=0 ;;
-    pi|rv) LT_CC='./r1';                   LT_SIGN=0 ;;
+    ecb) LT_CC='CYRIUS_DCE=1 CYRIUS_MACHO_ARM=1 ./r1r'; LT_SIGN=1 ;;
+    ach) LT_CC='CYRIUS_DCE=1 ./r1';                     LT_SIGN=0 ;;
+    pi|rv) LT_CC='CYRIUS_DCE=1 ./r1';                   LT_SIGN=0 ;;
     *)   LT_CC='';                         LT_SIGN=0 ;;
   esac
   # The runner's seconds for one test: they only catch a hang. rv has twice as many (6.8.2): its slowest test,
@@ -1989,7 +1991,9 @@ if [ -n "$LIBTEST" ]; then
       # 180 s: the limit only catches a hang. 6.8.0's gate timed out a test at 90 s whose own output
       # was whole (typed_pointer_slot_width.tcyr: 49 passed, 0 failed) — the round trip (the compile,
       # Defender's look at a new unsigned exe, the run, ssh) ran past it on a loaded cass. CHANGELOG [6.8.0]
-      cass_out=$(timeout 180 ssh $SSHO cass "cmd /v /c \"cd /d C:\\cyrius-tests\\$RD && c2.exe < $wt > $WLT && $WLT > $WLO 2> $WLE & if !errorlevel! NEQ 0 (exit 1) else (type $WLO & exit 0)\"" 2>/dev/null) || rc=$?
+      # CYRIUS_DCE=1 for the compiler alone, as on the other hosts: `set` lasts for the whole line, so it is taken back
+      # before the test starts. No space before `&&`: it would be part of the value. CHANGELOG [6.8.6]
+      cass_out=$(timeout 180 ssh $SSHO cass "cmd /v /c \"cd /d C:\\cyrius-tests\\$RD && set CYRIUS_DCE=1&& c2.exe < $wt > $WLT && set CYRIUS_DCE=&& $WLT > $WLO 2> $WLE & if !errorlevel! NEQ 0 (exit 1) else (type $WLO & exit 0)\"" 2>/dev/null) || rc=$?
       # A timeout kills the local ssh only: the test keeps running on cass and holds $WLT and $WLO,
       # so every later test's compile and output failed and read "ran nothing" (6.8.0's gate: one
       # hang, 578 more). Reap it before the next test, as _co_cleanup does at the end. CHANGELOG [6.8.0]

@@ -117,7 +117,7 @@ for m in CYRIUS_WX=1 CYRIUS_PIE=1 CYRIUS_WX=0; do
 
     # ── gone ─────────────────────────────────────────────────────────────────────────────────
     rc=0; env $m "$RV" < "$T/calls.cyr" > "$T/plain" 2> "$T/pe" || rc=$?
-    b=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$T/e")
+    b=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/e")
     z=$(($(u "$T/plain" $(($(u "$T/plain" 40 8) + 96)) 8) - $(u "$T/calls" $(($(u "$T/calls" 40 8) + 96)) 8)))   # .text's
     n=$(grep -c ' dead_top$\| dead_under$\| far_apart$' "$T/syms" || true)
     [ "${b:-0}" -gt 1048576 ] && [ $((z - b)) -ge -4 ] && [ $((z - b)) -le 4 ] && [ "$n" = 0 ] && [ -s "$T/syms" ] \

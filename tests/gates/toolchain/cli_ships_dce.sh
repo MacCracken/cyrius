@@ -17,20 +17,20 @@
 #   D2  x86_64, and aarch64 and riscv64 under qemu: every verb main() dispatches (derived as cli_args_never_dropped.sh axis 0
 #       derives it, floor 30): `cyrius <verb> --help` prints the same with the same rc from both CLIs; and deps, build, run
 #       and test in a throwaway project and CYRIUS_HOME do the same (outputs with timings masked, the files they write)
-#   D3  install.sh: `_tool_cc` (the fn itself, over a stub ./build/cycc that logs) sets the flag for the CLI on every Linux,
-#       and not for cyrfmt, nor for the CLI on Intel macOS and Windows; both of its callers pipe through it
+#   D3  install.sh: `_tool_cc` (the fn itself, over a stub ./build/cycc that logs) sets the flag for the CLI on every
+#       system, and not for cyrfmt; both of its callers pipe through it
 #   D4  each line of release.yml and scripts/build-*-tarball.sh that builds the CLI, run over the stub: the flag is there,
 #       for all six targets of D1
 #   D5  the setups' tool loops, extracted and run over the stub with CYRIUS_DCE=1 INHERITED and a `uname` that answers for
-#       each machine: the CLI is built with the flag on every Linux, off elsewhere, and cyrfmt never
+#       each machine: the CLI is built with the flag on every system, and cyrfmt never
 #   D6  the check driver: `--tool-path cyrius` / `--tool-path cyrfmt` in a tree whose build/cycc is a logging wrapper over
 #       the real compiler: the CLI's compile saw the flag, cyrfmt's did not
 # D3, D4 and D5 need a shell alone. On a machine other than x86_64 Linux, D1, D2 and D6 ask $CYCC, a compiler for that
 # machine, about its own target. What this machine cannot run is named, and the gate exits 77. CHANGELOG [6.8.4]
 #
-# mutant: one_machine scripts/install.sh _tool_cc "[ \"$OS_SUFFIX\" = linux ]" => "[ \"$ARCH-$OS_SUFFIX\" = x86_64-linux ]" -> "D3 _tool_cc cyrius on aarch64 linux"
-# mutant: every_system scripts/install.sh _tool_cc " && [ \"$OS_SUFFIX\" = linux ]" => "" -> "D3 _tool_cc cyrius on x86_64 macos"
-# mutant: every_bin scripts/install.sh _tool_cc "[ \"$1\" = cyrius ] && " => "" -> "D3 _tool_cc cyrfmt on x86_64 linux"
+# mutant: linux_alone scripts/install.sh _tool_cc "[ \"$1\" = cyrius ]" => "[ \"$1-$OS_SUFFIX\" = cyrius-linux ]" -> "D3 _tool_cc cyrius on aarch64 macos"
+# mutant: one_machine scripts/install.sh _tool_cc "[ \"$1\" = cyrius ]" => "[ \"$1-$ARCH\" = cyrius-x86_64 ]" -> "D3 _tool_cc cyrius on riscv64 linux"
+# mutant: every_bin scripts/install.sh _tool_cc "[ \"$1\" = cyrius ]" => "[ -n \"$1\" ]" -> "D3 _tool_cc cyrfmt on x86_64 linux"
 # mutant: refresh_goes_round scripts/install.sh _rebuild_stale "| _tool_cc \"$target\" >" => "| ./build/cycc >" -> "D3 install.sh _rebuild_stale"
 # mutant: x86_archive_plain .github/workflows/release.yml - "cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./build/cycc >" => "cat cbt/cyrius.cyr | ./build/cycc >" -> "D4 x86_64 Linux"
 # mutant: a64_archive_plain .github/workflows/release.yml - "cat cbt/cyrius.cyr | CYRIUS_DCE=1 ./build/cycc_aarch64 >" => "cat cbt/cyrius.cyr | ./build/cycc_aarch64 >" -> "D4 aarch64 Linux"
@@ -38,10 +38,10 @@
 # mutant: mac_archive_plain scripts/build-macos-arm64-tarball.sh - "CYRIUS_DCE=1 CYRIUS_MACHO_ARM=1" => "CYRIUS_MACHO_ARM=1" -> "D4 arm64 macOS"
 # mutant: intel_mac_plain scripts/build-macos-x86-tarball.sh - "cat cbt/cyrius.cyr | CYRIUS_DCE=1 CYRIUS_MACHO=1" => "cat cbt/cyrius.cyr | CYRIUS_MACHO=1" -> "D4 Intel macOS"
 # mutant: windows_archive_plain scripts/build-windows-tarball.sh - "| CYRIUS_DCE=1 \"$WORK/cc_win\"" => "| \"$WORK/cc_win\"" -> "D4 Windows"
-# mutant: setup_plain programs/cyriusly.cyr - "| CYRIUS_DCE=$_d ./build/cycc" => "| ./build/cycc" -> "D5 the compiled setup on Linux x86_64"
-# mutant: setup_one_machine programs/cyriusly.cyr - "[ \\\"$(uname -s)\\\" = Linux ]" => "[ \\\"$(uname -s)-$(uname -m)\\\" = Linux-x86_64 ]" -> "D5 the compiled setup on Linux riscv64"
-# mutant: twin_plain scripts/cyriusly - "| CYRIUS_DCE=\"$_dce\" ./build/cycc" => "| ./build/cycc" -> "D5 the shell twin on Linux x86_64"
-# mutant: twin_one_machine scripts/cyriusly - "[ \"$(uname -s)\" = Linux ]; then _dce=1" => "[ \"$(uname -s)-$(uname -m)\" = Linux-x86_64 ]; then _dce=1" -> "D5 the shell twin on Linux aarch64"
+# mutant: setup_plain programs/cyriusly.cyr - "| CYRIUS_DCE=1 ./build/cycc" => "| ./build/cycc" -> "D5 the compiled setup on Linux x86_64"
+# mutant: setup_linux_alone programs/cyriusly.cyr - "| CYRIUS_DCE=1 ./build/cycc" => "| CYRIUS_DCE=$(uname -s | grep -c Linux) ./build/cycc" -> "D5 the compiled setup on Darwin arm64"
+# mutant: twin_plain scripts/cyriusly - "| CYRIUS_DCE=1 ./build/cycc" => "| ./build/cycc" -> "D5 the shell twin on Linux x86_64"
+# mutant: twin_linux_alone scripts/cyriusly - "| CYRIUS_DCE=1 ./build/cycc" => "| CYRIUS_DCE=$(uname -s | grep -c Linux) ./build/cycc" -> "D5 the shell twin on Darwin arm64"
 # mutant: driver_plain programs/checks/main.cyr _tool_build "store64(envp, \"CYRIUS_DCE=1\");" => "store64(envp, 0);" -> "D6 "
 # mutant: intel_mac_stays src/backend/common/runtime.cyr _dce_compact_why "    return _wp_registry_why();" => "    if (_emit_fmt(S) == 1) { return \"it waits\"; }\n    return _wp_registry_why();" -> "D1 Intel-macOS"
 # mutant: words_stay src/backend/common/runtime.cyr _dce_compact_why "    if (_BACKEND_X86_CODE == 0) {\n" => "    if (_BACKEND_X86_CODE == 0) {\n        return \"it waits\";\n" -> "D1 riscv64"
@@ -95,7 +95,7 @@ cli() {
 # x86_64 Mach-O's __text holds the data too, so what the flag drops of the data comes on top: at most [slack] bytes
 shrinks() {
     _p=$("code_$2" "$T/$1.plain"); _c=$("code_$2" "$T/$1.dce")
-    _g=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$T/$1.dce.err"); _g=${_g:-0}
+    _g=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/$1.dce.err"); _g=${_g:-0}
     _off=$((${_p:-0} - ${_c:-0} - _g))
     if [ "$_g" -ge 20000 ] && [ "${_c:-0}" -gt 100000 ] && [ "$_off" -ge -8 ] && [ "$_off" -le "${3:-8}" ]; then
         ok "D1 $1: the CLI's code is $_p -> $_c B with CYRIUS_DCE=1 (the file $(size "$T/$1.plain") -> $(size "$T/$1.dce"))"
@@ -210,8 +210,8 @@ FN=$(sed -n '/^_tool_cc() {$/,/^}$/p' scripts/install.sh)
 if [ -z "$FN" ]; then bad "D3 scripts/install.sh has no _tool_cc(): the CLI's builders moved; re-point this row"
 else
     X="$T/x3"; mkdir -p "$X/build"; mkstub "$X/build/cycc" "$T/x3.log"
-    for c in "cyrius x86_64 linux DCE=1" "cyrius aarch64 linux DCE=1" "cyrius riscv64 linux DCE=1" "cyrius x86_64 macos DCE=unset" \
-             "cyrius x86_64 windows DCE=unset" "cyrfmt x86_64 linux DCE=unset" "cyrfmt aarch64 linux DCE=unset"; do
+    for c in "cyrius x86_64 linux DCE=1" "cyrius aarch64 linux DCE=1" "cyrius riscv64 linux DCE=1" "cyrius aarch64 macos DCE=1" \
+             "cyrius x86_64 macos DCE=1" "cyrius x86_64 windows DCE=1" "cyrfmt x86_64 linux DCE=unset" "cyrfmt aarch64 macos DCE=unset"; do
         # shellcheck disable=SC2086
         set -- $c
         : > "$T/x3.log"
@@ -272,7 +272,7 @@ CMD=$(sed -n 's/^    var build_cmd = "\(.*\)";$/\1/p' programs/cyriusly.cyr | se
 TW=$(awk '/^        _built=0$/ { on = 1 } on { print } on && /built \$_built tool\(s\)/ { exit }' scripts/cyriusly)
 [ -n "$TW" ] || bad "D5 scripts/cyriusly has no setup tool loop: re-point this row"
 { echo '_BINS="cycc cyrius cyrfmt"; _CROSS_BINS=""'; printf '%s\n' "$TW"; } > "$T/twin.sh"; printf '%s\n' "$CMD" > "$T/compiled.sh"
-for m in "Linux x86_64 DCE=1" "Linux aarch64 DCE=1" "Linux riscv64 DCE=1" "Darwin arm64 DCE="; do
+for m in "Linux x86_64 DCE=1" "Linux aarch64 DCE=1" "Linux riscv64 DCE=1" "Darwin arm64 DCE=1" "Darwin x86_64 DCE=1"; do
     # shellcheck disable=SC2086
     set -- $m
     for k in compiled twin; do

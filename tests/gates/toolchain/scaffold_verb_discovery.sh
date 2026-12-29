@@ -35,6 +35,9 @@
 # mutant: empty_passes cbt/commands/benches.cyr cmd_bench "if (load64(&dfound) == 0) {" => "if (load64(&dfound) == 2) {" -> "cyrius bench tests exits non-zero"
 # mutant: walked_twice cbt/commands/benches.cyr _bench_all "    _bench_walk_dir(\"tests\", &pass_store, &fail_store, &found_store);" => "    _bench_walk_dir(\"tests\", &pass_store, &fail_store, &found_store);\n    _bench_walk_dir(\"tests/bcyr\", &pass_store, &fail_store, &found_store);" -> "no explicit tests/bcyr walk"
 # mutant: target_unchecked cbt/commands/api_doc_vet.cyr _cmd_target_ok "    _err_ctx(verb, t);\n    return 0;" => "    return 1;" -> "doc says error:"
+# 6.8.6: the scaffold's lib/ is the whole stdlib. `init` left lib/unicode/ out, and each verb that resolves then listed 89
+# files of lib/ as outside the declared footprint: a note for a project that vendors less than the whole.
+# mutant: lib_flat programs/cyrius-init.cyr _vendor_dir "            n = n + _vendor_dir(from, dstf, inplace);\n" => "" -> "lib/ is the whole stdlib"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -56,7 +59,7 @@ mkdir -p "$H/bin" "$H/versions/$V" "$H/programs"
 for b in cyrius cyrius-init cyrdoc cyaudit cyrfmt cyrlint; do
     [ -x "$ROOT/build/$b" ] && cp "$ROOT/build/$b" "$H/bin/$b" || { echo "FAIL: scaffold-verb-discovery — build/$b not built"; exit 1; }
 done
-[ -x "$CC" ] && cp "$CC" "$H/bin/cycc" && cp VERSION "$H/VERSION" && cp -R lib "$H/versions/$V/lib" \
+[ -x "$CC" ] && cp "$CC" "$H/bin/cycc" && cp VERSION "$H/VERSION" && printf '%s\n' "$V" > "$H/current" && cp -R lib "$H/versions/$V/lib" \
   && cp -R programs/cyrius-init-templates "$H/programs/cyrius-init-templates" || { echo "FAIL: scaffold-verb-discovery — cannot stage a home with $CC"; exit 1; }
 CYRIUS_HOME="$H"; export CYRIUS_HOME
 
@@ -69,6 +72,8 @@ echo "axis 0 — the scaffolder writes all three corpora (and where):"
 for ext in tcyr bcyr fcyr; do
     check "tests/vprobe.$ext exists" "yes" "$([ -f "$P/tests/vprobe.$ext" ] && echo yes || echo no)"
 done
+mods() { ( cd "$1" 2> /dev/null && find . -name '*.cyr' | LC_ALL=C sort | cksum ); }
+check "lib/ is the whole stdlib" "$(mods "$H/versions/$V/lib")" "$(mods "$P/lib")"
 
 # ── AXES 1-3: each verb must FIND its artifact and run it. The verb's own count, whole line: the
 # exit code was 0 over nothing, and (6.7.22) the absence of a "nothing found" message is no
@@ -80,6 +85,7 @@ lines() { printf '%s\n' "$out" | grep -cxF -- "$1" || true; }   # output lines t
 echo "axis 1 — cyrius test discovers tests/vprobe.tcyr (v6.4.72):"
 out=$(run_verb test || true)
 check "src/test.cyr and tests/vprobe.tcyr both ran" 1 "$(lines '2 passed, 0 failed')"
+check "no word on lib/ from a new project" 0 "$(printf '%s\n' "$out" | grep -c 'declared footprint' || true)"
 
 echo "axis 2 — cyrius bench discovers tests/vprobe.bcyr (v6.4.78):"
 out=$(run_verb bench || true)

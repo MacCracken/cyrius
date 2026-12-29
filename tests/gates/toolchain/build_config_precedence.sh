@@ -41,7 +41,7 @@
 # mutant: eq_silent cbt/manifest.cyr _cfg_define_ok "if (c == 61) { return _cfg_define_eq(d, s, e, where); }" => "if (c == 61) { return 0; }" -> "build -D LEVEL=3: 0 warnings"
 # mutant: eq_every_unit cbt/manifest.cyr _cfg_define_eq "vec_push(_cfg_eq_said, d);" => "" -> "CYRIUS_DEFINES=LEVEL=3 test"
 # mutant: name_unchecked cbt/manifest.cyr _cfg_define_ok "return _cfg_define_bad(\"a define is not a name\", d, where);" => "return 0;" -> "CYRIUS_DEFINES=ALPHA,9X"
-# mutant: dce_default_turned cbt/manifest.cyr _cfg_dce_rungs "_cfg_put(_CK_DCE, 0, _CFG_DEFAULT, 0);" => "_cfg_put(_CK_DCE, 1, _CFG_DEFAULT, 0);" -> "dce default"
+# mutant: dce_default_turned cbt/manifest.cyr _cfg_dce_rungs "_cfg_put(_CK_DCE, 1, _CFG_DEFAULT, 0);" => "_cfg_put(_CK_DCE, 0, _CFG_DEFAULT, 0);" -> "dce default"
 # mutant: dce_false_inherits cbt/build.cyr _cc_flag_inject "if (_cfg_dce_inject == 2) { vec_push(inj, \"CYRIUS_DCE=0\"); }" => "" -> "dce manifest false"
 # mutant: dce_build_alone cbt/cyrius.cyr main "if (_cfg_apply_dce(cmd) != 0) { return 1; }" => "" -> "dce: cyrius run"
 # mutant: dce_coverage_left_out cbt/manifest.cyr _cfg_dce_verb "    if (streq(v, \"coverage\") == 1) { return 1; }\n" => "" -> "dce: cyrius coverage"
@@ -106,12 +106,13 @@ has_strict() { case " $ARGV " in *" --strict "*) echo yes ;; *) echo no ;; esac;
 
 # ── dce ─────────────────────────────────────────────────────────────────────────────────
 x=$FAIL
-DEF=0   # the default of `dce`: what the compiler gets when no rung is set. Every row below reads it here
+DEF=1   # the default of `dce`: what the compiler gets when no rung is set. Every row below reads it here
 # The compiler gets the resolved value on every rung (6.8.6): 1 or 0, never nothing.
 mk ''; bld --; want "dce default" "$DCE" "$DEF"
 if [ "$DEF" = 1 ]; then said=yes; word=true; else said=no; word=false; fi
 got=no; grep -q 'dead code eliminated' "$W/out" && got=yes
 want "dce default: the compiler eliminated" "$got" "$said"
+want "dce default: lines on dead code from a plain build" "$(grep -c 'unreachable fns\|dead code' "$W/out")" 1
 pcfg > "$W/pc"; grep -qF "  build.dce = $word  (default)" "$W/pc" || fail "dce default: --print-config does not report it: $(grep 'build.dce' "$W/pc")"
 mk 'dce = true\n'; bld --; want "dce manifest true" "$DCE" 1
 grep -q 'dead code eliminated' "$W/out" || fail "dce manifest true: the compiler did not eliminate (no 'dead code eliminated' note)"

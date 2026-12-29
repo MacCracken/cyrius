@@ -193,4 +193,5 @@ FIXUP(S);
 EMITELF(S);
 _unp_run(S);      # the bodies pass 2 never parsed, read for their syntax (parse/fn/def.cyr)
 _write_out_all(_output_base, L64(S + 0x1903F8));
+_dce_dead_note(S);   # what FIXUP kept, now that the image is written (runtime.cyr). CHANGELOG [6.8.6]
 syscall(SYS_EXIT, _had_error);

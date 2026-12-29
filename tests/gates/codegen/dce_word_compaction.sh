@@ -78,7 +78,7 @@ F=tests/fixtures/dce_word_compaction
 CANT=""
 u() { od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '; }   # u <file> <offset> <size>
 text() { u "$1" $(($(u "$1" 40 8) + 96)) 8; }                # the size of an ELF's .text, its first section
-gone() { sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated$/\1/p' "$1"; }
+gone() { sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$1"; }
 # shorter <row> <plain size> <compacted size> <stderr>: by the bytes the note names; each end is padded to 8
 shorter() {
     b=$(gone "$4"); b=${b:-0}; d=$(($2 - $3 - b))

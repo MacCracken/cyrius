@@ -1517,10 +1517,12 @@ So `var a: u8[363]; var lock = 0;` puts `lock` at `&a + 368`, not `&a + 363`, an
 size: the global after a `u8[363]`, a narrow scalar, an `i32[3]` or a 12-byte struct was
 misaligned, and the first atomic on it (`ldaxr`/`stlxr`) died with SIGBUS on a Raspberry Pi 4
 and on Apple Silicon (x86 tolerated it). Adjacent narrow globals stay **packed**
-(`var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1`), on purpose: an atomic needs only natural
-alignment, and a store wider than its global still lands on the neighbour, where a test can
-see it, instead of vanishing into padding. Do not reach a global by adding an offset to the
-address of the one declared before it; the gap between them is the compiler's.
+(`var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1` when the program names both), on purpose: an
+atomic needs only natural alignment, and a store wider than its global still lands on the neighbour,
+where a test can see it, instead of vanishing into padding. Do not reach a global by adding an offset
+to the address of the one declared before it: the gap between them is the compiler's, and a global
+that no code names has no place at all in a program that `cyrius build`, `run` or `test` compiles
+(6.8.6, below).
 
 **A zero global costs memory, not file bytes** (6.7.20). The globals are laid out in two runs, each
 in declaration order: first the ones the image holds a value for (`var n = 5;`, `var x: f64 = 2.5;`,
@@ -1539,12 +1541,25 @@ over a `SizeOfImage` of `0x77000000` bytes (1,996,488,704): Windows 11 will not 
 `.cyx` was written — every global in it — and refused only by cxvm. A `.cyx` built by the 6.7.20
 `cycc_cx` needs a 6.7.20 cxvm (an older one refuses it: `error: unsupported .cyx format version`);
 the 6.7.20 cxvm still runs an older `.cyx`.
-Adjacency, packing and the gap above hold within each run, on every target: `var a: u8 = 0; var b: u8
-= 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 = 0;` does not put `b` next to `a` (until
-6.7.20 it did on cx, whose `.cyx` held every global in declaration order). The order globals are
-*initialised* in is unchanged. Under `CYRIUS_DCE=1` a global no surviving code names takes no place at
-all (6.7.21; *Kernel Mode*'s dead-code paragraphs), so the globals around it close up: `b`, read only
-as `load8(&a + 1)`, is gone, and that load reads whatever comes next.
+Adjacency, packing and the gap above hold within each run, on every target, for the globals that the
+program names: `var a: u8 = 0; var b: u8 = 0;` puts `b` at `&a + 1`, but `var a: u8 = 1; var b: u8 =
+0;` does not put `b` next to `a` (until 6.7.20 it did on cx, whose `.cyx` held every global in
+declaration order). The order globals are *initialised* in is unchanged.
+
+⚠ **A global that no surviving code names takes no place at all**, and the globals around it close up.
+That is so in every program the `cyrius` CLI compiles since 6.8.6, unless `dce = false` or `--no-dce`
+keeps the dead code (*Kernel Mode*'s dead-code paragraphs; 6.7.21 - 6.8.5: with `CYRIUS_DCE=1` alone).
+So a walk from one global into the next reads something else, with no message:
+
+```
+fn sum(p, n): i64 { var s = 0; for (var i = 0; i < n; i += 1) { s += load64(p + i * 8); } return s; }
+var t0 = 10;
+var t1 = 20;
+var t2 = 30;
+var r = sum(&t0, 3);        # not 60: nothing names t1 and t2, so neither is there
+```
+
+Declare what is walked as one array (`var t: i64[3] = {10, 20, 30};`, `sum(&t, 3)`), or name each global.
 
 ## Pointers
 
@@ -4274,8 +4289,8 @@ cannot make the checker's call, so a checked subscript in one is refused by name
 
 **Cost.** Each checked access is a call into the checker — six small fns the compiler appends to the
 program when the mode is on (the `__cyrius_bounds_*` names are the compiler's); an in-range constant
-index costs nothing. Fns the program never reaches are counted by the `N unreachable fns` note and
-dropped by `CYRIUS_DCE=1`. Measure a hot loop under the mode before shipping it on.
+index costs nothing. Those that the program never reaches are taken out with its other dead code.
+Measure a hot loop under the mode before shipping it on.
 
 ## The execution-coverage mode (6.7.10)
 
@@ -6954,7 +6969,7 @@ error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
   (issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
   bundle B's same-signature fn). Two definitions **in one file** are still only a
   duplicate, strict or not — that is a redefinition of one symbol, not a collision between
-  two files. Every call reaches the last definition (6.6.20), and under `CYRIUS_DCE=1` an earlier one keeps
+  two files. Every call reaches the last definition (6.6.20), and an earlier one keeps
   nothing alive: a fn only a losing body calls is unreachable and removed (6.7.14). A call is
   typed by the last definition's return too, wherever it sits: with `fn gp(): *H` then
   `fn gp(): i64`, `gp() + 1` adds 1 and `gp().n = 5;` is refused as for one `fn gp(): i64`
@@ -7294,7 +7309,8 @@ before an `impl` marked the impl's FIRST method alone.
 ### `#naked` — a body with no frame
 
 `#naked` before a fn or a method takes away its prologue, its frame and its epilogue. The body is `asm` that returns by
-itself, with `ret` or, in an interrupt handler, `iretq` (aarch64 `eret`, riscv64 `sret`):
+itself, with `ret` or, in an interrupt handler, `iretq` (aarch64 `eret`, riscv64 `sret`). It has to: nothing ends it for
+you, and the fn written after it may not be in the program (*Dead code*).
 
 ```
 #naked
@@ -7640,8 +7656,8 @@ entry = "programs/smoke.cyr"
 output = "build/sakshi-smoke"
 defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
                              # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
-dce = true                   # dead-code elimination; --dce / CYRIUS_DCE=1 (--no-dce / CYRIUS_DCE=0 turn it off);
-                             # also for run / test / check and the others below (6.8.6)
+dce = false                  # keep what nothing uses, as --no-dce and CYRIUS_DCE=0 do. True by default (6.8.6), for
+                             # run / test / check and the others below too; --dce / CYRIUS_DCE=1 beat a false here
 bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
                              # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
 ```
@@ -7652,7 +7668,9 @@ They configure every `cyrius build` in the project — a bare one AND `cyrius bu
 below). `CYRIUS_DCE` takes `1` or `0`; unset or
 empty is no rung at all, and any other value (`CYRIUS_DCE=true`) is refused by name — cycc
 itself reads every value but `1` as off, so it used to be a silent no.
-`dce` is one key for every verb that compiles a program (6.8.6; through 6.8.5 `cyrius build` alone read it):
+`dce` is on unless something turns it off (6.8.6; until then it was off): a program carries only the functions, the
+globals and the literals that it uses, and one note says what went (*Kernel Mode*'s *Dead code* has the details).
+It is one key for every verb that compiles a program (6.8.6; through 6.8.5 `cyrius build` alone read it):
 `run`, `test`, `bench`, `fuzz`, `check`, `smoke`, `soak`, `doctest`, `audit` and `coverage --exec` take the same value, so
 the program that is tested is the one that is built. The compiler always gets it, as `CYRIUS_DCE=1` or `CYRIUS_DCE=0`.
 `cyrius build --no-dce` turns it off over the variable and the key, as `--dce` turns it on; both together are refused.
@@ -7707,7 +7725,7 @@ cyrius build configuration (argument > environment > manifest > default)
   manifest: cyrius.cyml
   build.entry = "src/main.cyr"  (manifest: [build] src)
   build.output = "build/hisab"  (manifest: [build] output)
-  build.dce = true  (environment: CYRIUS_DCE)
+  build.dce = false  (environment: CYRIUS_DCE)
   build.strict = false  (default)
   build.defines = []  (default)
   ...
@@ -7727,7 +7745,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `test` | read | — | — | `<path>...` | bare cyrius test: these (file / dir / list), then tests/ (read when [test] files is absent) |
 | `[build]` | `test_standalone` | read | — | — | — | cyrius test: each test compiles standalone, its own includes only (no [deps] stdlib prepend; bool) |
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
-| `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool) |
+| `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool, true by default) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error, and some warnings are errors (a case with no body, a field declared twice; bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
@@ -7864,9 +7882,11 @@ instruction.
   your own — so real embeds should stay well under it. Anything larger (a 40 MB asset) is not an
   embed: read it at run time.
 
-**What it costs.** The whole string pool is copied into the binary, so **every compile carries
-every embed** — each test binary of the project, each program, even one that never calls
-`NAME()`, and even under dead-code elimination (DCE removes the function, not its bytes).
+**What it costs.** A program that the CLI builds carries the embeds that it calls, and no other: an embed
+nothing calls goes with the rest of the dead code (6.8.6, by default; with `CYRIUS_DCE=1` since 6.7.21).
+With `dce = false` or `--no-dce`, and in what `cyrius package` or `cycc` alone compiles, every program and
+every test binary of the project carries every embed. The 2 MiB of the string pool count all of them
+either way.
 
 **Bundles.** `cyrius distlib` carries only the embeds a bundle names: `[lib] embed = ["NAME"]`
 for the base bundle, `[lib.PROFILE] embed` for a profile, nothing by default. A profile may be
@@ -8096,8 +8116,8 @@ cyrius lsp                               # build + install cyrius-lsp into ~/.cy
 > `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
 >
 > ⚠ **The `cyrius` CLI ships DCE-compacted on every system** (x86_64 Linux since 6.7.20; aarch64 Linux,
-> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS and Windows since 6.8.6). The release archives, and on Linux
-> `scripts/install.sh` (a source install and `--refresh-only`), `cyrius pulsar` and `cyriusly setup` too, build
+> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS and Windows since 6.8.6). The release archives,
+> `scripts/install.sh` (a source install and `--refresh-only`), `cyrius pulsar` and `cyriusly setup` build
 > `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the about 380 stdlib fns that the CLI never reaches: 64 KB of code on
 > x86_64 (95 KB on Windows), 80 KB on aarch64, 136 KB on riscv64. Every other tool is built without it. Pinned by
 > `tests/gates/toolchain/cli_ships_dce.sh`.
@@ -8346,7 +8366,8 @@ never declared gets the remedy under the error — `hint: '<name>' is defined by
 [ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18. The remedy follows where
 the failing compile's stdlib came from (6.7.20): a test / bench / fuzz unit's hint says `add it to
 [test] stdlib in cyrius.cyml (or to [deps] stdlib if the program calls it too)`, and a compile that
-prepends no stdlib (`[build] test_standalone`, `--no-deps`) says `include it in the file`; a leaf
+prepends no stdlib (`[build] test_standalone`, `--no-deps`) says `include it in the file`; a `cyrius check` without
+`--with-deps`, which prepends none either, names that option (6.8.6); a leaf
 the compile already prepends (its `[test]` leaves included) gets no hint.
 
 ```toml
@@ -9517,6 +9538,31 @@ far it came.
 
 ### Dead code
 
+**The CLI takes dead code out by default (6.8.6).** A program that `cyrius build`, `run`, `test`, `bench`, `fuzz`
+or `check` compiles carries only the functions, the globals and the literals that it uses (the row of `[build] dce` names
+the verbs that keep the rest). One note says what went:
+
+```text
+note: 70533 bytes of dead code eliminated (444 unreachable fns; CYRIUS_DCE_VERBOSE=1 to list)
+```
+
+A program with no dead function gets no note. `dce = false` in `[build]`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keeps
+the dead code, and the note then counts it (`N unreachable fns (B bytes — set CYRIUS_DCE=1 to eliminate, ..)`). The
+compiler itself, `cycc`, takes it out only with `CYRIUS_DCE=1`, which is what the CLI hands it. Through 6.8.5 the CLI did not,
+unless it was asked to.
+
+What a program computes is the same both ways, but for five kinds of program, and none of them gets a message:
+
+- one that reads or writes memory it did not name: a walk from one global into the next (*Where globals land*);
+- one with a jump written as raw bytes over a function (below);
+- one with a `#naked` body that does not end. It runs on into the function written after it, and when nothing calls that
+  one it is gone, so control lands in the next. End the body in its own `ret`, `iretq`, `eret` or `sret`, or with a jump
+  inside its `asm` block;
+- one that puts code on an aligned address by counting the code before it, as a vector table behind a function of `nop`s:
+  what stood before it may be gone. Test the address at run time, or copy the code to an aligned buffer;
+- one that shows an address. An address shows in an exit code too: a top level that ends with no exit call exits with the
+  value it stored last, and after `var s = "text";` that is the low byte of the string's address.
+
 `CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
 `CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
 NOP-filled them), and since 6.8.6 from an x86 `--pie` kernel. The image's `.data`, `.rodata` and `.bss`
@@ -9543,9 +9589,12 @@ switch's jump table, and code holding an instruction the decoder does not know (
 The note and the elimination belong to a build that succeeds: a compile that reported an error writes
 no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
 only caller the error had cut, as in `fn m( { return d(); }`). The refusal of a reachable call to an
-undefined fn is such an error (6.7.21; the note printed above it). The bytes the note counts are the ones
-`CYRIUS_DCE=1` takes, each counted once (6.8.1; until then a dead `#naked` fn behind another dead fn was
-counted and then kept, and a dead generic instance was counted again in the dead fn it was emitted in).
+undefined fn is such an error (6.7.21; the note printed above it). The note is said last, once the image
+is written (6.8.6), so a build that is refused after its layout has none either: a kernel past its
+address limit, a file that is too large, a write that failed, a syntax error in a body that nothing
+compiles. The bytes the note counts are the ones `CYRIUS_DCE=1` takes, each counted once (6.8.1; until
+then a dead `#naked` fn behind another dead fn was counted and then kept, and a dead generic instance was
+counted again in the dead fn it was emitted in).
 
 An `&f` reaches `f` from the fn whose body holds it, as a call does — a closure literal, a dyn's
 vtable fill and an `async fn`'s Future (its `f$impl`) the same — and one outside every fn (top-level
@@ -9575,7 +9624,10 @@ so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` 
 **A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
 surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
 takes no place in the image: no memory, and no file bytes for one with a value (`var t: i64[512] =
-{..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. A dead fn the pass keeps (one
+{..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. ⚠ That includes a global which only something
+outside the program reads: the request that a boot loader finds by its magic words, a version stamp for `strings`. A
+default build leaves it out without a message (6.8.6). To keep it, name it once in top-level code
+(`seen = load64(&req);`, with a `var seen = 0;`), or build with `dce = false`. A dead fn the pass keeps (one
 it cannot size, or one holding a live generic instance) keeps the globals it names. Top-level code is
 always live, and so is the global the exit-value load every program ends with names: the one the top
 level's code stores into last — a declaration whose initializer runs as code, or a top-level assignment
@@ -13024,8 +13076,8 @@ so alone they leave the `.cyx` as `cycc` leaves its image; `--version` still ans
 are the running compiler's environment, never the `CYRIUS_TARGET_*` that chose how it was built.
 `cyrius build --target=cx` hands it the shell's environment, so a knob exported there now stops the
 build with the line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused,
-above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, `--dce` (no-op
-on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
+above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, and `dce` (on by default since
+6.8.6; it does nothing on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
 It compiles the program `cyrius build` compiles for this host (6.8.2): includes beside the source file, `-D` and
 `[build] defines`, `[build] modules`, `[embed]`, `CYRIUS_PKG_VERSION` and the `[deps]` includes. Through 6.8.1
 `cycc_cx` got the bare file, so a `-D` was dropped and the rest was undefined. A project whose `[deps] stdlib` names a

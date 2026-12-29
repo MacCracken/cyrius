@@ -205,9 +205,9 @@ compacts6() {   # <row> <src> <want exit> <max bytes>
   CYRIUS_DCE=1 "$T/stage1" < "$2" > "$T/a6.bin" 2> "$T/a6.err" || { echo "FAIL dce_eliminates axis6 $1: the build failed: $(head -2 "$T/a6.err")"; exit 1; }
   if grep -q 'compaction declined' "$T/a6.err"; then echo "FAIL dce_eliminates axis6 $1: $(grep 'declined' "$T/a6.err")"; exit 1; fi
   grep -q 'bytes of dead code eliminated' "$T/a6.err" || { echo "FAIL dce_eliminates axis6 $1: no elimination: $(cat "$T/a6.err")"; exit 1; }
-  nop=$(grep -o '([0-9]* bytes NOPed' "$T/a6.err" | grep -o '[0-9][0-9]*')
+  nop=$(CYRIUS_DCE=0 "$T/stage1" < "$2" 2>&1 > /dev/null | grep -o '([0-9]* bytes — set' | grep -o '[0-9][0-9]*')
   eli=$(grep 'bytes of dead code eliminated' "$T/a6.err" | grep -o '[0-9][0-9]*' | head -1)
-  [ "$nop" = "$eli" ] || { echo "FAIL dce_eliminates axis6 $1: $nop bytes NOP-filled, only $eli removed — runs were lost"; exit 1; }
+  [ "$nop" = "$eli" ] || { echo "FAIL dce_eliminates axis6 $1: $nop bytes counted without the flag, only $eli removed — runs were lost"; exit 1; }
   sz=$(wc -c < "$T/a6.bin")
   [ "$sz" -le "$4" ] || { echo "FAIL dce_eliminates axis6 $1: the compacted binary is $sz B, want <= $4"; exit 1; }
   chmod +x "$T/a6.bin"; got=0; "$T/a6.bin" || got=$?
@@ -428,8 +428,8 @@ CYRIUS_DCE=1 "$T/stage1" < "$T/a10b.cyr" > "$T/a10d" 2> "$T/a10d.err" || { echo 
 # `mov eax, imm` and `leave; ret`: 18 B since 6.7.20 — 96 B for the two through 6.7.19, which also stored the five
 # callee-saved registers neither uses, opened with the defer-init `jmp +0` and ended in a return `jmp +0`). Derived,
 # not quoted: the fns' size is the compiler's to change. CHANGELOG [6.7.20]
-NB10=$(sed -n 's/^note: 2 unreachable fns (\([0-9][0-9]*\) bytes NOPed)$/\1/p' "$T/a10d.err")
-[ -n "$NB10" ] && grep -q "^note: $NB10 bytes of dead code eliminated" "$T/a10d.err" || { echo "FAIL dce_eliminates axis10a: CYRIUS_DCE=1 did not remove both fns: $(cat "$T/a10d.err")"; exit 1; }
+NB10=$(sed -n 's/^note: 2 unreachable fns (\([0-9][0-9]*\) bytes — set CYRIUS_DCE=1 .*$/\1/p' "$T/a10b.err")
+[ -n "$NB10" ] && grep -q "^note: $NB10 bytes of dead code eliminated (2 unreachable fns;" "$T/a10d.err" || { echo "FAIL dce_eliminates axis10a: CYRIUS_DCE=1 did not remove both fns: $(cat "$T/a10d.err")"; exit 1; }
 chmod +x "$T/a10d"; got=0; "$T/a10d" || got=$?
 [ "$got" = 0 ] || { echo "FAIL dce_eliminates axis10a: the CYRIUS_DCE=1 probe exits $got, want 0"; exit 1; }
 live10() {   # <row> <src> <want exit>: no `dead: callee`, and the CYRIUS_DCE=1 binary exits <want>

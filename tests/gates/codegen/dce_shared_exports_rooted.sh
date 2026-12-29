@@ -72,7 +72,7 @@ row() {
     x=0; (cd "$D" && timeout 30 ./host > /dev/null 2>&1) || x=$?
     if [ "$x" -ne 42 ]; then echo "FAIL: $G [E1 $lab]: the host's exported_one(5) + exported_two() = $x, want 42 (210-213 the loader)"; FAIL=1
     else echo "  ok [E1 $lab] the dlopen host calls both exports: 42"; fi
-    n=$(sed -n 's/^note: \([0-9][0-9]*\) unreachable fns.*/\1/p' "$D/so.err" | head -1)
+    n=$(sed -n 's/^note: \(.* bytes of dead code eliminated (\)*\([0-9][0-9]*\) unreachable fns.*/\2/p' "$D/so.err" | head -1)
     dl=$(sed -n 's/^  dead: //p' "$D/so.err" | tr '\n' ' ')
     if [ "${n:-0}" != 1 ] || [ "$dl" != "_unused " ]; then
         echo "FAIL: $G [E2 $lab]: the note counts ${n:-0} unreachable fns ($dl), want 1 (_unused)"; FAIL=1

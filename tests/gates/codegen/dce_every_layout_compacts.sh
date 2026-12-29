@@ -20,7 +20,7 @@
 #             dce_kernel_compaction_boots.sh's, a Mach-O dce_x86_macho_compaction.sh's)
 #   kept      a dead fn that stays, for the length decoder does not know one of its instructions, has a trap where it
 #             called a fn that went and 0 where it took its address, on ELF, --pie and PE
-#   nothing   a dead fn that stays alone: "0 bytes", no decline
+#   nothing   a dead fn that stays alone: "0 bytes eliminated", no decline, and no word of a fill
 #   ir3       `shared;` with CYRIUS_IR=3, whose NOPs lie in live fns and stay there: with nothing dead the flag changes no byte
 # and once: cliff (4,097 dead fns go like 4,096), words (aarch64 ELF, its --pie and WX=0, arm64 Mach-O, riscv64 ELF),
 #   tool (cyrfmt.exe: under 70,000 bytes, and it formats as the ELF one), itself (cycc.exe without its dead code
@@ -162,7 +162,7 @@ for t in "x86_64 ELF|CYRIUS_WX=1|48b80000000000000000" "x86_64 ELF, --pie|CYRIUS
     if [ "$rc" = 0 ] && [ -n "$(gone "$T/k.err")" ] && [ "$a" = 1 ] && [ "$u" = 2 ]; then ok "kept: $n: two traps and one 0"
     else bad "kept: $n (rc $rc, $(gone "$T/k.err") bytes went): $u traps for 2 calls of fns that went, $a times 0 for 1 address"; fi
     rc=0; env "$e" CYRIUS_DCE=1 "$CC" < "$T/nothing.cyr" > "$T/k" 2> "$T/k.err" || rc=$?
-    if [ "$rc" = 0 ] && grep -q '^note: 1 unreachable fns (0 bytes NOPed)$' "$T/k.err" && ! grep -q 'declined\|eliminated' "$T/k.err"; then ok "nothing: $n"
+    if [ "$rc" = 0 ] && grep -q '^note: 1 unreachable fns (0 bytes eliminated; CYRIUS_DCE_VERBOSE=1 to list)$' "$T/k.err" && [ "$(grep -c '^note' "$T/k.err")" = 1 ]; then ok "nothing: $n"
     else bad "nothing: $n (rc $rc): $(grep '^note' "$T/k.err")"; fi
 done
 
