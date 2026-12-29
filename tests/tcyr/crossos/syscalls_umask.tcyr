@@ -54,7 +54,8 @@ assert_eq(sys_umask(0x3F), 0x1F, "a second call answers what the first one set: 
 assert_eq(mode_of_new(p), 0x180, "0666 under a mask of 0077 is 0600");
 assert_eq(sys_umask(0), 0x3F, "a third: 0077");
 assert_eq(mode_of_new(p), 0x1B6, "0666 under a mask of 0 is 0666");
-assert_eq(sys_umask(was), 0, "the old mask is put back");
+assert_eq(sys_umask(0xFFFF), 0, "a fourth: 0, and 0177777 is set");
+assert_eq(sys_umask(was), 0x1FF, "...as 0777: no other bit is part of a mask, on macOS too, whose own call keeps 07777");
 assert_eq(sys_umask(was), was, "...and it is the old one");
 #endif
 #endif
