@@ -75,8 +75,9 @@ rm -f "$T/c.off" "$T/c.on" "$T/c.no" "$T/c.no.err"
 
 # ── P1 — the four self-build scripts unset it before they build ───────────────────────────────
 x=$FAIL
+unset_line() { grep -nE '^[[:space:]]*unset([[:space:]]+[A-Z_0-9]+)*[[:space:]]+CYRIUS_POISON([[:space:]]|$)' "$1" | head -1 | cut -d: -f1 || true; }
 for s in scripts/seed-derive-cycc.sh scripts/release-gate.sh scripts/version-bump.sh bootstrap/bootstrap.sh; do
-    u=$(grep -nE '^[[:space:]]*unset([[:space:]]+[A-Z_]+)*[[:space:]]+CYRIUS_POISON([[:space:]]|$)' "$s" | head -1 | cut -d: -f1 || true)
+    u=$(unset_line "$s")
     b=$(grep -nE 'src/main\.cyr' "$s" | grep -v '^[0-9]*:[[:space:]]*#' | head -1 | cut -d: -f1 || true)
     if [ -z "$u" ]; then fail "P1: $s does not unset CYRIUS_POISON (an inherited one builds a poison-mode compiler)"
     elif [ -n "$b" ] && [ "$u" -gt "$b" ]; then fail "P1: $s unsets CYRIUS_POISON at line $u, after its first build line $b"
@@ -103,7 +104,12 @@ fi
 x=$FAIL
 # (a) no top-level scrub: an unset / blanking assignment at column 0 (inside `_chk_selfbuild`'s
 # subshell it is the point).
-g=$(sed 's/#.*//' scripts/check.sh | grep -nE '^(unset([[:space:]]+[A-Z_]+)*[[:space:]]+CYRIUS_POISON([[:space:]]|$)|(export[[:space:]]+)?CYRIUS_POISON=)' | head -1 || true)
+suite_drop() { sed 's/#.*//' "$1" | grep -nE '^(unset([[:space:]]+[A-Z_0-9]+)*[[:space:]]+CYRIUS_POISON([[:space:]]|$)|(export[[:space:]]+)?CYRIUS_POISON=)' | head -1 || true; }
+# Both readers first, on a line with a name in front that has digits: they took letters alone. CHANGELOG [6.8.6]
+echo 'unset CYRIUS_ELF64_KERNEL CYRIUS_POISON' > "$T/digits.sh"
+[ "$(unset_line "$T/digits.sh")" = 1 ] || fail "P1: the reader does not see 'unset CYRIUS_ELF64_KERNEL CYRIUS_POISON'"
+[ -n "$(suite_drop "$T/digits.sh")" ] || fail "P3a: the reader does not see 'unset CYRIUS_ELF64_KERNEL CYRIUS_POISON'"
+g=$(suite_drop scripts/check.sh)
 [ -z "$g" ] || fail "P3a: check.sh drops CYRIUS_POISON for the whole suite (line $g) — a poison run of the suite would test nothing in the poison mode"
 # (b) the real helper, out of check.sh.
 grep -E '^_chk_selfbuild\(\)' scripts/check.sh > "$T/sb.sh"
