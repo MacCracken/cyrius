@@ -1,8 +1,8 @@
 #!/bin/sh
 # tests/gates/frontend/struct_pointer_store_refused.sh — 6.8.6
 #
-# A POINTER TO ONE STRUCT IS NOT STORED IN A POINTER TO ANOTHER (docs/development/issues/2026-12-28-a-pointer-to-another-
-# struct-is-stored-in-a-typed-pointer-unchecked.md; the user's D1 of 6.8.6, 2026-12-28).
+# A POINTER TO ONE STRUCT IS NOT STORED IN A POINTER TO ANOTHER (the user's D1 of 6.8.6, 2026-12-28;
+# docs/development/issues/archived/2026-12-28-a-pointer-to-another-struct-is-stored-in-a-typed-pointer-unchecked.md).
 #
 # THE DEFECT (6.8.5 and before). `var s: *Size = &at;` with `at` a `Pos` compiled with no message, and `s.w` read at.y:
 # the filed program exits 7. `width(&at)` is refused since 6.7.16 (D97), and storing the pointer first was a way past it.
