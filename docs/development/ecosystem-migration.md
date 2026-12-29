@@ -231,7 +231,7 @@ generic's line. So do these compile:
 - `s.m(&q)` for a parameter `*B<S>`, `var l: B<S> = *s.m(&q);`, `var a, b = s.m(&q).v.two();`, and a method's `B<T>` at a float or a narrow integer,
   or its `D<T, U>` at a struct and one of these, as the argument of a generic function.
 - `(s.m<S, i64>(&q, 1))`, a method with two type arguments, in parentheses, in `return ( .. );`, as a named argument, in front of a default, in a
-  tuple and in a literal; and a closure `|n| pk<i64, i64>(n, 2) + b` that reads a variable behind such a list.
+  tuple and, dereferenced, in a literal; and a closure `|n| pk<i64, i64>(n, 2) + b` that reads a variable behind such a list.
 - `Box<T> { 7, 8, 5 }` in a generic that is used at a struct of two words alone. A use at an integer has the error, *expected '}', got number 5*.
 - `box(name(1))`, a generic function that is given a call of a function that returns a `cstring` or several values.
 

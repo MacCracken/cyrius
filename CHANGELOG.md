@@ -172,7 +172,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   at a float or a narrow integer, or its `D<T, U>` at a struct and one of these, given to a generic function. And `h.at = g<P>(o);`, which could be
   refused where it was the first such call.
 - `(s.m<S, i64>(&q, 1))`, a method with two type arguments in parentheses, and such a call in `return ( .. );`, as a named argument, in front of a
-  default, in a tuple and in a literal. `|n| pk<i64, i64>(n, 2) + b`, a closure that reads a variable behind such a list.
+  default, in a tuple and, dereferenced, in a literal. `|n| pk<i64, i64>(n, 2) + b`, a closure that reads a variable behind such a list.
 - In a closure `if (c) { &g } else { p }` with a captured `p: *S`; `idp(&s).b`; and `s.b` of a captured `s` where a global is named `b`.
 - A vector, a `dyn` and two values from a method on a global `gp: *S`, `var a, b = gp.mm<i64>(5);`.
 - `fncallN(&f, ..)` as a branch of an `if` value beside a struct of 8 bytes or less, or beside a float.
@@ -431,9 +431,9 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   struct's pointer, and `return *o.p.m<i64>(5);` from a function that returns `i64` are refused now, as without the list.
 - **The comma in a generic method's list of type arguments separates no arguments.** With `fn k<A, B>(self, a: A, b: B): i64`, the call
   `h(g.k<i64, i64>(1, 2), 5, g)` of an `fn h<T>(n: i64, z: i64, x: T)` ran for the type of the 5, with no message. `(s.m<S, i64>(&q, 1))` was read as
-  a tuple literal and refused. So were `return (s.k<i64, i64>(1, 2));`, a named argument and a default behind such a call, and one as an element of a
-  literal. A function that is no method was right there. An expression closure's body ended at that comma for both: in `|n| pk<i64, i64>(n, 2) + b`
-  the `b` was an undefined variable.
+  a tuple literal and refused. So were `return (s.k<i64, i64>(1, 2));`, a tuple's element, a named argument and a default behind such a call. A
+  function that is no method was right there. At two more places the comma ended what was read, for both: a literal's element that is dereferenced,
+  `W { *s.m<S, i64>(&q, 1), 5 }`, was refused, and in the closure `|n| pk<i64, i64>(n, 2) + b` the `b` was an undefined variable.
 - **`*o.at<i64>(1)` reads and writes what the method's pointer points at.** With `fn at<T>(self, k: T): *i32`, `*o.at<i64>(1) = 5;` wrote eight bytes
   and overwrote the value behind it, and `*o.at<i64>(1)` read eight, both with no message. Without the list, and for a function that is no method, it
   was right.
@@ -471,8 +471,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   pointer. Where it was none, a struct that `g` returns was not copied through a `*P` field, and the program could crash. A store into a struct field
   could be refused, or crash. The second call at the same type was right, and so was each at an i64.
 - **Many assignments between pointers to structs compile in time that grows with their number.** Each `p = q;` read back over every statement before
-  it: 8,000 in one function took 13.4 G instructions and take 0.27 G. So do calls of a generic method inside each other, `o.id(o.id(o.id(x)))`. Each
-  one more doubled the work: sixteen took 830 M instructions and take 3 M.
+  it: 8,000 in one function took 13.4 G instructions and take 0.27 G. So do calls of a generic method with one type parameter inside each other,
+  `o.id(o.id(o.id(x)))`. Each one more doubled the work: sixteen took 830 M instructions and take 3 M.
 - **Three broken programs no longer kill the compiler.** Each got its errors, and then the compiler died with SIGSEGV. One has two generic structs
   that hold each other, `struct A<T> { v: B<T>; }` and `struct B<T> { w: A<T>; }` with a `var g: A<S>;`. Another calls a generic whose parameter list
   has no `)`, `fn idp<U>(x: *U+: *U`, in a generic whose own list of types is broken. The third stores a struct over 8 bytes in a `Vec<i64>` field,
