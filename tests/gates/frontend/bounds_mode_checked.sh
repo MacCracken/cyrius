@@ -374,7 +374,7 @@ else bad "E3 #define CYRIUS_BOUNDS + kernel;: rc $RC: $(head -1 "$T/e3.err")"; f
 # E4 (6.7.9) — DERIVED: every shell script under scripts/ and bootstrap/ whose code names a
 # src/main*.cyr fork is a self-build (the header says which two are named out, and why).
 # _e4_unset <file> <var>: the first line that unsets <var> (comment lines never match).
-_e4_unset() { grep -nE "^[[:space:]]*unset([[:space:]]+[A-Z_]+)*[[:space:]]+$2([[:space:]]|\$)" "$1" | head -1 | cut -d: -f1 || true; }
+_e4_unset() { grep -nE "^[[:space:]]*unset([[:space:]]+[A-Z_0-9]+)*[[:space:]]+$2([[:space:]]|\$)" "$1" | head -1 | cut -d: -f1 || true; }
 : > "$T/e4set"
 for s in $(find scripts bootstrap -type f | LC_ALL=C sort); do
     case "$s" in scripts/cyrius-watch.sh|scripts/hooks/pre-commit) continue ;; esac
