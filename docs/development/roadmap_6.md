@@ -1,6 +1,6 @@
 # Cyrius Development Roadmap — the placed arcs of 6.x
 
-**Scope — FORWARD ONLY**: the arcs placed in the 6.x line outside the active minor's own plan (the DCE compaction arc, and
+**Scope — FORWARD ONLY**: the arcs placed in the 6.x line outside the active minor's own plan (the constant `if` arms, and
 v6.9.x's: the library arcs, the backends, debugging), a seed rotation (part of v7.0.0, and only if a new seed is ever
 needed), and the shape of what follows v6.x. When each arc runs is [roadmap.md](roadmap.md) § *The line after 6.8.1*; what each one is, is
 here. Not a record of shipped work and not a spec for the active minor.
@@ -41,12 +41,13 @@ as a planning aid, never a cap (user, 2026-06-10: "no worries about patch size, 
 
 ---
 
-## Placed arcs — the DCE compaction arc, the net migration and the library arcs (placed 2026-10-02; sequenced 2026-12-23)
+## Placed arcs — what the DCE compaction arc leaves, the net migration and the library arcs (placed 2026-10-02; sequenced 2026-12-23)
 
 Still 6.x. About 3–5 releases. v6.8.x is the RISC-V minor and opened with the platform work (the user, 2026-12-19);
 where these arcs sit around it was set on 2026-12-23 and 2026-12-27: [roadmap.md](roadmap.md) § *The line after 6.8.1*.
 
-- **v6.8.x** (item 4): what is left of the DCE compaction arc, then the default build that eliminates (item 5).
+- **v6.8.x** (items 4 and 5): ✅ 6.8.6, the DCE compaction arc and the default build that eliminates. Of the section below only the constant
+  `if` arms are left.
 - **v6.9.x** (items 7 – 9; the user, 2026-12-27): u128 as a value type behind the value record, the native-TLS
   capabilities, AF_UNIX, the syscall families, the public-constants `const` migration, the aarch64 and riscv64 passes,
   line-level debug information, rv32. The TypeScript arc is in roadmap.md § *Placed arcs*.
@@ -64,40 +65,21 @@ says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19
 
 ### The DCE compaction arc
 
-**aarch64 ELF, riscv64 ELF and arm64 Mach-O shipped in 6.8.4**, `kernel;`, `--pie` and `CYRIUS_WX=0` images with them: one pass
-for the word backends (`src/backend/common/dce_words.cyr`) reads each word that stays and writes it again for where its two
-ends are, the `bl <ESYSXLAT stub>` sites included. What is left is PE and x86_64 Mach-O (no consumer today), x86_64 `--pie`
-and `shared;`. PE and x86_64 Mach-O come first: with them the default build eliminates (the user, 2026-12-27; roadmap.md,
-item 5). Each is correct today and only skips the shrink: it fills with no-ops, and since 6.6.18 names itself and its
-reason in the "compaction declined: <why>" note.
+**Done in 6.8.6.** Dead code leaves every kind of image but an `object;` file and cx bytecode: x86_64 Linux ELF since 6.5.72, `kernel;` and
+`CYRIUS_WX=0` on x86_64 since 6.7.11, aarch64 and riscv64 ELF and arm64 Mach-O since 6.8.4, PE, x86_64 Mach-O, x86_64 `--pie` and
+`shared;` since 6.8.6. On x86_64 the image is laid out once more behind the shorter code, and every address is written again from the
+fixup table (`_fx_relay`, `src/backend/x86/fixup.cyr`); the word backends have one pass of their own
+(`src/backend/common/dce_words.cyr`). No layout declines. Only a table of the pass that cannot grow does, and the note says so
+(`_dce_compact_why`, `src/backend/common/runtime.cyr`). This page said that the x86_64 Mach-O had a stub table to repair. It has none:
+its data stayed behind when the code in front of it moved.
 
-- **`kernel;` layouts decline since 6.6.20** (REVBE-01: FIXUP patches data addresses against the PRE-compaction
-  code size while the kernel emitters place `.bss` / `.rodata` after the POST-compaction size, so every string and
-  global address pointed 162 KB high on agnos — [issue](issues/archived/2026-10-10-agnos-kernel-dce-compaction-moves-data.md),
-  agnos-filed, with real image-room pressure). The arc's kernel bite repairs the data base after compaction (or
-  freezes it, as `_wx_dbase_frozen` does for EMITELF_USER) so a kernel image shrinks again — **shipped in 6.7.11** (INF-5: a `kernel;` image and a `CYRIUS_WX=0`
-  executable compact, the data moving with the code; an x86_64 `--pie` kernel still declines), with the
-  kept-dead-body call retarget the agnos review found.
-- **PE and x86 Mach-O decline** (since v6.6.1) because both reach a live import / stub table through a rip-relative
-  disp32 the compaction pass does not repair, and both compute file geometry before elimination runs. Declining was the
-  right release fix (they emitted binaries that faulted before `main`), but it leaves them on NOP-fill. ELF still
-  eliminates for real (123,048 → 16,552 B, −86.5 %). **The repair is two things that land together:** (1) repair the
-  rip-relative shape in `wp_compact` — every `disp32` whose target did not move by the same delta is re-patched; the
-  same repair unblocks `_pie_mode` compaction, so never build a PE-only version; (2) re-run `_pe_layout(S)` after
-  compaction (and the Mach-O equivalent) so section geometry, RVAs and `PointerToRawData` describe the emitted code —
-  with the ftype=4 IAT-reference fixups patched AFTER that re-layout, since their displacement is computed from
-  `_pe_idata_rva`. ⚠ Order matters: fixing geometry without displacements, or the reverse, gives a binary that looks
-  fine and faults later — the shape that cost three attempts at v6.5.72.
-- **Where it stands, measured at 6.8.5** (`programs/cyrfmt.cyr`, bytes without and with `CYRIUS_DCE=1`): x86_64 ELF 97,360 →
-  43,648 · aarch64 ELF 134,224 → 68,232 · riscv64 ELF 191,568 → 80,520 · arm64 Mach-O 180,792 → 98,872 · **PE 144,896 →
-  144,384 · x86_64 Mach-O 102,400 → 102,400** · x86_64 `--pie` 97,360 → 96,896 · cx 227,576, the same. The decision is
-  `_dce_compact_why` (`src/backend/common/runtime.cyr`), the pass `wp_compact` (`src/common/ir.cyr`), PE's geometry
-  `_pe_layout` and `_pe_layout_caps` (`src/backend/pe/emit.cyr`), called around the pass from `FIXUP`
-  (`src/backend/x86/fixup.cyr`).
-- **Acceptance**: `tests/gates/codegen/dce_pe_macho_layout_declines_compaction.sh` is **inverted** — axes 1-2 assert
-  PE and Mach-O shrink *and still run* (verified by RUNNING on cass and ach — the defect class is "smaller and
-  broken"); axis 3 (ELF still eliminates) is unchanged. Re-grep the decline / `_pe_layout` / IAT-disp32 sites in
-  `src/backend/x86/fixup.cyr` at the arc's open — the lines move.
+`programs/cyrfmt.cyr`, bytes without and with elimination: PE 144,384 → 63,488 · x86_64 Mach-O 102,400 → 45,056 · x86_64 `--pie` 97,360 →
+43,648 · x86_64 ELF 97,360 → 43,648 · aarch64 ELF 134,224 → 68,232 · riscv64 ELF 191,568 → 80,520 · arm64 Mach-O 180,792 → 98,872. cx and
+`object;` have nothing that takes it out. The CLI eliminates by default since the same release ([roadmap.md](roadmap.md), item 5).
+
+Gates: `dce_every_layout_compacts.sh`, `dce_x86_macho_compaction.sh`, `dce_word_compaction.sh`. Records: CHANGELOG [6.7.11], [6.8.4], [6.8.6].
+
+What is left of it:
 
 - **Constant `if` arms folded at parse time** (DEAD-10 — [issue](issues/2026-10-08-constant-if-arms-not-folded.md),
   open by design, placed here 2026-10-09): an optimization, not a bug — the code that runs is correct; it needs emit-state

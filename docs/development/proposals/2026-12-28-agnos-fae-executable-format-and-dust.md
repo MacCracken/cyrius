@@ -2,11 +2,10 @@
 
 **Filed:** 2026-12-28, by **agnos**, on the user's word ("can we look into that more for agnos so we can get it added and filed
 for cyrius to update").
-**Status:** 🟡 **OPEN — the format is accepted; items 1 – 3 are being built for 6.8.6 (2026-12-28).**
-**Placement:** **6.8.6** (the user, 2026-12-28). Items 1 – 3 under *What is asked* stand on their own: the FAE writer, its hashes, and
-DUST's function table. Item 4, DUST's line data, needs the record of which line each instruction came from, which [roadmap_6.md](../roadmap_6.md)
-§ *Line-level debug information* has in v6.9.x. Item 5, signing, can follow either. How much of it 6.8.6 takes is the user's and the
-language agent's call.
+**Status:** 🟡 **PARTLY SHIPPED in v6.8.6**: items 1 – 3 under *What is asked*, the writer, the hashes and DUST's table of functions (the user's
+D5, the agent defaults a17 – a19). Open: item 4, DUST's line data, and item 5, signing a finished file. An ELF stays the default for `--agnos`.
+**Placement:** item 4 in v6.9.x, with the record of which line each instruction came from: [roadmap_6.md](../roadmap_6.md) § *Line-level debug
+information*. Item 5 unplaced. (Items 1 – 3 were placed in 6.8.6 by the user, 2026-12-28.)
 **Severity:** no build is broken. agnos programs are ELF today and stay buildable as ELF.
 **Affects:** the agnos output of the executable writers (`EMITELF_USER` in `src/backend/x86/fixup.cyr`; the aarch64 and riscv64
 twins once agnos runs there), `src/backend/common/runtime.cyr`, and the `cyrius` CLI. No language change. Linux, macOS,
@@ -158,7 +157,8 @@ Size of the function table and the names, from `CYRIUS_SYMS` (6.7.24, `--agnos`,
 | cyim | 1,173,984 | 2,371 | 94,628 | 8.1 % |
 | aethersafha | 3,208,648 | 9,988 | 423,689 | 13.2 % |
 
-**Line data is not measured**, since nothing records it yet. No FAE file has been loaded by a kernel.
+**Line data is not measured**, since nothing records it yet. When this was filed no kernel had loaded a FAE file; agnos's boot of a
+prototype's files, later the same day, is in § *cyrius's answers*.
 
 ## Questions for the open
 
@@ -169,7 +169,7 @@ Size of the function table and the names, from `CYRIUS_SYMS` (6.7.24, `--agnos`,
 4. **If the optimizer ever drops the frame pointer**, `frame` = 2 stops an unwind there. A table of stack offsets would then be
    DUST version 2. Is that planned?
 
-## cyrius's answers (2026-12-28, for 6.8.6, not released yet)
+## cyrius's answers (2026-12-28, for 6.8.6)
 
 6.8.6 takes items 1 – 3. The layout can be met as it stands and nothing in it is changed. A prototype wrote the test corpus as
 FAE, with and without dead code, and the script below accepted every file. agnos accepted the eight points below as written and
@@ -179,7 +179,8 @@ processors, and a crash whose address DUST resolved to the faulting method. Its 
 **The four questions**
 
 1. One switch in three places: `fae = true` under `[build]`, `CYRIUS_FAE=1`, and `cyrius build --agnos --fae` (`--no-fae` turns it
-   off). The key says nothing to a build for another system; the argument and the variable are refused there by name. ELF stays the
+   off). The key says nothing to a build for another system; the argument is refused there by name, and so is the variable, which
+   `--no-fae`, `--win`, `--target=js` and a bare-metal target pass over (as shipped). ELF stays the
    default for `--agnos`. The compiler makes the hashes before it writes the first byte, so no file without them is ever left.
 2. Yes: DUST is written by default. `CYRIUS_DUST=0` leaves it out.
 3. Each register keeps its own slot after the frame trim, so version 1's rule describes `saved`.

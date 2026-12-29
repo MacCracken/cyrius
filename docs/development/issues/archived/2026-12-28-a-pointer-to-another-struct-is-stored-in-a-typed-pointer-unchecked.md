@@ -1,6 +1,8 @@
-# `var s: *Size = &at;` takes the address of another struct, which `width(&at)` refuses
+# `var s: *Size = &at;` takes the address of another struct, which `width(&at)` refuses — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28: a wrong value with no diagnostic; decided (D1, below).
+> ✅ **RESOLVED in v6.8.6** (the user's D1, the first proposal below). The filed program is refused at 7:20, *cannot initialise 's: \*Size' from '&at', a '\*Pos' - a pointer to a different struct type*, and so is each row of the table that was taken, and `*pp = q`, a value of several and `a, b = f();`; through an untyped name it compiles, warns and exits 7 as before. A handle of another struct and a `Str` count (agent default a6), `p + 36` between two structs is this error and no warning any more (a5), an argument is refused in a branch of an `if` value and for a method's `Str` (a7), and a pointer of another depth is refused at each of these places (an agent default). Taken as before: `&i` of a word, a match payload bound to its own struct, a handle as the destination (a8). Not covered: the address of an array of structs and of a tuple, which have no struct type ([its own issue](../2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md), which waits for the user). Rows: `struct_pointer_store_refused.sh`, `struct_pointer_stores.tcyr`. CHANGELOG [6.8.6].
+
+**Status:** ✅ **RESOLVED in v6.8.6** (see the banner). Was: 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28: a wrong value with no diagnostic; decided (D1, below).
 **Placement:** 6.8.6 (the user, 2026-12-28). Never 7.x.
 **Decision (user, 2026-12-28, at the 6.8.6 open):** D1 — refuse it: at the declaration, the assignment, the field, the literal's
 element and the return, in the words an argument gets; a match payload bound to its own variant's struct stays legal.

@@ -32,6 +32,329 @@ does or builds; never a per-repo worklist.*
 
 ## 6.8.x — the RISC-V minor
 
+### 6.8.6
+
+Look first at code that rests on dead code or on a global's neighbour, for every program is built without what it does not use: a walk from one global
+into the next, a global that only a boot loader or a tool reads, a `#naked` body with no end of its own, and a script that reads a size or the
+`unreachable fns` note. Then at code that reads one struct's memory through a pointer to another: records with a common head, a struct that is one
+array, a union read through a pointer to its member, a `Str` read as a struct of the program's own. These are what most programs can meet. Then, where
+you have one: a generic that is called with an integer and handles structs, a type-argument list with a `Vec<..>` and something other than an i64
+beside it, two `case` labels in a row and a store right behind one, an `ORDER BY .. LIMIT` in patra that leaves ties, a Windows build whose bytes are
+pinned, and a kernel, on aarch64 most of all one whose base begins with 0xFFFF. A program that still compiles computes what it did, but for what the
+lists below name. FAE and DUST (D5) change nothing until a build asks for them. D1 – D5 are the user's decisions, the a-numbers agent defaults
+(CHANGELOG [6.8.6]'s head).
+
+#### Dead code is left out by default
+
+`cyrius build`, `run`, `test`, `bench`, `fuzz`, `check`, `smoke`, `soak`, `doctest`, `audit` and `coverage --exec` leave out the functions, the
+globals and the literals that nothing uses (the user, 2026-12-27), on every target but `object;` and cx, which have nothing that takes them out.
+`--dce`, `CYRIUS_DCE=1` and `dce = true` are no longer needed and do no harm. To keep the dead code: `dce = false` in `[build]` or `CYRIUS_DCE=0`, for
+each of these verbs (a11), or `cyrius build --no-dce`. `cycc` alone and `cyrius package` keep it, as before. For a script that runs on older pins too
+use the variable or the key: 6.8.5 does not know `--no-dce`.
+
+**Computes something else, with no message.** Each of these held in a build with `CYRIUS_DCE=1` already, where the flag took the code out:
+- **A walk from one global into the next.** With `var t0 = 10; var t1 = 20; var t2 = 30;`, where nothing names `t1` and `t2`, `sum(&t0, 3)` was 60 and
+  is not now. Declare an array, `var t: i64[3] = {10, 20, 30};`, or name each global. A write past the end of a global hits another one than before.
+- **A global that only something outside the program reads**: the request that a boot loader finds by its magic words, a version text that `strings`
+  should find. It is not in the file. Name it once in top-level code, `seen = load64(&req);` with a `var seen = 0;`, or build with `dce = false`.
+- **A `#naked` body that does not end by itself.** It ran on into the function written below it. When nothing calls that one it is gone, and the body
+  runs on into the next: such a program ended with 42, and ends with 1. End the body with its own `ret`, `iretq`, `eret` or `sret`, or with a jump
+  inside its `asm` block.
+- **A jump written as raw `asm` bytes over a function that nothing calls** lands in other code. Keep the jump inside its own block, or make it a call.
+- **Code that you put on an aligned address by counting what stands before it**, as a kernel does with its vector table, stands elsewhere. Test the
+  address at run time, or copy the table to an aligned buffer. (6.8.4 said this of the flag on aarch64 and riscv64; it holds for each default build
+  now.)
+- **A top level that ends without an exit call** exits with the value it stored last. Where that is an address, as after `var s = "text";`, the exit
+  code is another one. End with `sys_exit_group(0);`.
+
+**Answers something else:**
+- **The file is smaller, and what stays in it is at other addresses.** A size, an offset or a checksum taken from an older build is another one: take
+  it again. A crash address belongs to the `CYRIUS_SYMS` map of the same build, and that map lists only the functions that stay. To compare with a
+  program of an older release, build with `--no-dce`. A linker script, a boot shim or a loader that has an address of a kernel's data written into it
+  must read it from the image. An aarch64 Linux file gets smaller in steps of 64 KiB.
+- **A script that builds without the flag to see what a program carries** sees the short program: how large it is with everything in it, whether a
+  table is in there. Put `CYRIUS_DCE=0` in front of that build. A check of the kind "the flag makes it smaller" passes or fails for nothing until
+  then, for both of its builds are the same.
+- **A program carries the `[embed]` files that it calls, and no other.** A tool that looks in the program for the bytes of one that is not called does
+  not find them. `dce = false` or `--no-dce` keeps them all.
+- **The note on dead code** is one line, and stands last: *note: 85703 bytes of dead code eliminated (531 unreachable fns; CYRIUS_DCE_VERBOSE=1 to
+  list)*. A filter for `unreachable fns` takes it. One for `^note: [0-9]* unreachable fns` finds that line only where dead code is kept, or where a
+  function that nothing calls has to stay (`0 bytes eliminated`). With `CYRIUS_DCE=1` there were two lines. A program that loses globals or literals
+  alone has no note.
+- **The warning of large static data counts the globals that stay**, and its hint of globals that no code reaches comes only where dead code is kept.
+- **`cyrius package` writes another program than `cyrius build`**: the one with its dead code, over the file that `build` wrote.
+  `CYRIUS_DCE=1 cyrius package` gives the short one; the key `dce` is not read there.
+- **`cyrius capacity` with `CYRIUS_DCE=1` in the shell counts the whole program (a11).** `string_data` and `code_size` can be larger, and
+  `cyrius capacity --check` can fail where it passed: a table was that full, and the count came too late to show it. The same holds for
+  `CYRIUS_STATS=1` and for the warning *string_data at 86%*, which a build without its dead code gives now too, in front of the note on unreachable
+  functions. `code_size` is up to 7 bytes lower than it was on every target but cx, for a test that compares the number.
+- **`cyrius capacity --json` prints the tables and nothing else, and `--check` counts nothing else.** A CI step that filtered the first, or that
+  passed over a red `--check` whose table was a line of the source, needs that no more.
+- **`cyrius build --print-config`** says `build.dce = true  (default)`. It was `false  (default)`.
+
+**Is refused, by each of these verbs:** a `CYRIUS_DCE` that is not `1`, `0` or empty, and a `dce` that is not `true` or `false` (a11): *CYRIUS_DCE
+must be 0 or 1 (or unset): true*, *cyrius.cyml [build] dce must be true or false*. `cyrius build` alone looked. A CI that exports `CYRIUS_DCE=true`
+for `cyrius test` stops there: it had turned nothing on. Write 1, or take it out.
+
+**Compiles now:** a program that was *globals too large* by globals that nothing uses. `cycc` alone still refuses it.
+
+**If a build ends with** *error: internal: dead-code elimination: ..*, or on x86_64 with *error: dead-code elimination corrupted .. live function
+body/bodies; refusing to emit*, it wrote no program. No source is known that does it: build with `--no-dce` and report it.
+
+#### Windows, UEFI, Intel macOS, and x86_64 `--pie` and `shared;`
+
+- **`CYRIUS_DCE=1`, `--dce` and `dce = true` take the dead code out here too** (the user, 2026-12-27; `--pie` and `shared;` are a14 and a15). They
+  wrote `nop`s over it. All of the list above holds here. For a program that was built with the flag before, three things of it are new: the
+  addresses, a jump over a function that nothing calls, and code on an address that was counted. The program is smaller in steps: a Windows section
+  ends on 512 bytes, an Intel macOS file on 4,096. A `shared;` object keeps each function that it exports.
+- **The note there** reads *set CYRIUS_DCE=1 to eliminate* where dead code is kept. It was *set CYRIUS_DCE=1 to NOP-fill them; no compaction on PE:
+  ..*, or *on x86_64 Mach-O: ..*, *on x86_64 ELF (--pie): ..*, *on x86_64 ELF (shared;): ..*. No line says *compaction declined on ..* for a kind of
+  image any more.
+- **Nearly every Windows program that uses the standard library has other bytes, with its dead code too (a16)**: each in which a function with a
+  variable of its own opens, reads, writes or closes a file. It computes what it did. Take a pinned checksum of a Windows build again, one that `cycc`
+  alone made as well.
+- With the flag, a kernel and a `CYRIUS_WX=0` program on x86_64 can be up to 16 bytes shorter than 6.8.5 made them with it.
+
+#### Pointers to structs
+
+**Stops compiling:**
+- **A pointer to one struct stored in a pointer to another (D1)**: *cannot initialise 's: \*Size' from '&at', a '\*Pos' - a pointer to a different
+  struct type*, *cannot assign 'h.p: \*P' from 'q', a '\*Z' ..*, *cannot return 'x', a '\*Z', from 'f', which returns '\*P' ..*, *.. as value 2 of
+  'f', a '\*P' ..*. That is in a declaration, an assignment, a `for` step, a field, a literal's element, `*pp = q`, a `return`, and `a, b = f();`,
+  also where the pointer stands in a branch of an `if` value. The name of the struct counts: two structs with the same fields are two, and so are
+  `Bx<P>` and `Bx<i64>`; a `*Bx` with no list is a `*Bx<i64>`. A union and an inline enum count as structs. If the declared type is the mistake,
+  correct it: what was read there was the other struct's fields. ⚠ This stops programs that were right:
+  - **Records with a common head**, `struct Node { kind; }` and `struct Num { kind; val; }`, where `var r: *Num = nd;` follows a look at `nd.kind`.
+    Write one small function for each target and call it: `fn as_num(p): *Num { return p; }`, then `var r: *Num = as_num(nd);`. Its parameter has no
+    type, so it takes any pointer. It is right before and after the pin moves and gives no message, in a field, a `return` and an argument too. The
+    way back, `nd = &nm;`, needs one as well.
+  - **A struct whose first field is the array or the struct that is meant, and a union's member**: `struct Program { code: Inst[5]; }` and
+    `var code: *Inst = &program;`, or `var p: *Z = &u;` with `union U { a: i64; z: Z; }`. Write
+    `var code: *Inst = &program + offsetof(Program, code);` and `&u + offsetof(U, z)`, with no message, before and after the pin moves (`offsetof` is
+    there since 6.7.21). ⚠ Only for a struct or a union by its name. Of a pointer `p` take an untyped copy first, `var a = p;`, and write
+    `a + offsetof(Program, code)`: `p + n` steps n whole records and is refused, and `&p + n` is an address beside the pointer itself.
+  - **A buffer or a block of memory** that has a struct's type and is used as another. Give it none: `var a = q; var r: *P = a;`. The second line
+    warns *assigning non-pointer to typed pointer*, as on an older pin. In a field, a literal's element, a `return` and an argument an untyped name
+    gives no message.
+- **A handle of another struct, a `Str` among them, stored in a `*P` (a6)**: *cannot initialise 'p: \*P' from 'str_from("ab")', a handle of 'Str' -
+  ..*. A call that gives a `Str` was a warning in a declaration and an assignment; a local name gave none. If the text was meant, write
+  `var t = str_data(s);`. If its header was meant, read `s.len` and `s.data`, or go through a function as above. A handle as the destination, and any
+  handle into a `**P`, are taken as before.
+- **A pointer that was stepped (a5)**: *cannot initialise 'q: \*Q4' from 'p + 36', a '\*Bone' - .. - for a field's address add `offsetof(Bone, f)` to
+  an untyped copy (`var a = p; a + offsetof(Bone, f)`)*. It was a warning, or nothing in a field and a `return`. `p + 36` is 36 records further on:
+  write what the message says.
+- **A pointer of another depth in a field, a literal's element, `*pp = ..`, a `return` or `a, b = f();`**: *cannot assign 'h.p: \*P' from '&p', a
+  '\*\*P' - a pointer of another depth*. There is an `&` too many, or a `*` missing: `h.p = p;`, `h.p = *pp;`.
+- **An argument for a `*P` or a `P` by value (a7)**: another struct's pointer, or one of another depth, in a branch of an `if` value,
+  `take(if (c) { q } else { 0 })`, for a `**P` too, and the `Str` a method returns, `take(z.str())`. It is *cannot pass 'q' to a parameter of a
+  different struct type in a call to 'take'*, as for the value alone, or it ends with *a pointer of another depth*. An enum's payload and
+  `callptr(&take, ..)` count. What to write is above.
+- **In a generic** each of these comes at the type the generic is used at, at the line in its body. `fn f<T>(x: *T, b: *Bx<P>)` with
+  `var r: *Bx<T> = b;` is right for `f<P>(..)` and refused for `f<Z>(..)` and for a call with an integer: look for the call. One that nothing calls is
+  refused where it is wrong at every type; `tk<T>(z)` with a `z: *Z` for a `*Bx<T>` is new there, in a body that also reads a field of its `T`.
+
+`cyrius lint` reports the arguments and nothing else of this: build the program.
+
+#### Structs behind a generic call, and generics used at an integer
+
+A struct over 8 bytes, an inline enum with a payload among them, was its first word in these places, with no message. ⚠ Where the first word was what
+you meant, the program was right: write the field. A struct of 8 bytes or less, an integer, a float and a `Str` are what they were.
+
+**Stops compiling:**
+- **`return idv<T>(x);` in a generic that returns `i64`, `f64` or a pointer, and is called with such a struct (D3)**: *a struct value cannot be
+  returned as i64 - 'idv' returns the struct 'TT'*. Write `: T` for the result, and take the field at the call: `g(t).a`.
+- **`idv<Bx<TT>>(b)` returned as a number, and its field `.v` where a number is wanted (a4)**, in any function: *a struct value cannot be passed to an
+  integer parameter ..*, *.. be used as an integer ..*, *cannot initialise 'n: i64' from 'idv<Bx<TT>>(b).v', which is the struct 'TT' ..*. Write the
+  field: `idv<Bx<TT>>(b).v.a`.
+- **A store whose destination calls a generic function (D3)**: *cannot assign 'idp(&u).a: i64' from 't', which is the struct 'TT' - store it through a
+  '\*TT' or bind a field*. So are `ga(&u)[0] = t;`, `*(k + ix(1)) = t;`, `+=` and a `for` step. Write `idp(&u).a = t.a;`, or `*idp(&u) = t;` for the
+  whole struct.
+- **A generic that something uses at an integer, where its body stores such a struct (a4)**: `idp(b).v = mk();` with `b: *Bx<T>`, `a[0] = mk();` with
+  `var a: T[2];`, `Bx<i64> { mk(), 5 }`. The message is the one above, at the generic's line; the call with the integer brings it. Store a `T`, or
+  write a function of its own for the struct.
+- **A call `h(5, b)` of a generic that returns or stores the struct through its `T` (a4)**: *generic 'h' has no i64 (or other scalar) instance*. It is
+  for `return idv(b).v;`, `return idp(&b).v;`, `return two<T, TT>(x, t);`, `var y: T = idv(b).v;`. With no other generic in it, for the field `t.b` of
+  a `t: Two<T, TT>`, and for `q`, `q.v` and `*p` of a `q: One<Bx<T>>` or a `p: *One<Bx<T>>` (`struct One<T> { v: T; }`), returned as the `T` or stored
+  in one. If the generic always gives the struct, say so in its result: `fn h<T>(x: T, b: Bx<TT>): TT { return b.v; }`.
+- **A `match` over an integer with an arm `V(n) =>` or `W() =>` of an inline enum (a4)**: `match idv(5)`, and `match x` with `x: T` in a generic that
+  is called with an integer. *a match arm names a variant, and `V(n)` calls its constructor - write `V =>`; ..*. No such arm ran there. Give it the
+  enum's value, `g(e)` and not its tag; to look at a tag write `V =>` and `W =>`, without the parentheses.
+- **A generic that nothing calls, with a store through `idp(&u).a` that is wrong at every type.** It compiled.
+
+Of these `cyrius lint` reports the call that has no instance alone: build the program.
+
+**Stops compiling, with no generic in it:**
+- **`R { mkg(|x| { var t = P { 1, 2 }; .. }), o }` with `struct R { n: i64; at: P; }`**, where `mkg` returns a struct over 8 bytes and the closure
+  writes a struct literal of its own: *cannot assign 'n: i64' from 'mkg', which returns the struct 'Q3' ..*. It stored the first word where the field
+  at which the closure's literal ended, here the second, is a struct. Call it first, `var r = mkg(..);`, and write `R { r.p, o }`. Without the closure
+  it was refused already.
+
+**Computes something else:**
+- **What `idv<Bx<Str>>(b).v` gives is a `Str`.** `strlen(..)` and `println(..)` of it read the header's bytes as if they were the text, and an
+  overload took its integer form. Nothing has to be rewritten; an expected value that was taken from the output recorded the wrong one.
+- **In a generic that is used at an integer, `p + 1` and `*p` of a parameter `p: *Two<T, P>`** have the size of the struct: 24 bytes with a `P` of 16,
+  where it was 16. `*p` as an argument crashed. The same for `*Two<T, i32>` (12, where it was 16) and `*Bx<Bx<T>>`. A step that was written by hand to
+  get around it, with an untyped copy, stays right.
+
+**Compiles now**, so a test that expects the refusal fails: `return idv<Bx<TT>>(b).v;` from a function that returns `TT`; and a generic that is right
+at the types it is used at and was refused for an i64 that nothing calls it at. There a struct is passed (`tb<T>(b)` with a `b: Bx<P>`, `tk<T>(b)`
+with a `*Bx<P>`), copied, declared from a call, stored in a field or an element, or returned. A call with an integer brings the error, at the
+generic's line.
+
+#### A `Vec<..>` in a list of type arguments
+
+`grep -rnE '<.*Vec<' --include='*cyr' .` finds the lists. The examples have `struct Two<A, B> { a: A; b: B; }`. A `Vec<..>` alone in its list, or
+beside an `i64`, computes what it did, but for the last case under *Stops compiling* and for a list that itself stands in another one
+(`Bx<Bx<Vec<i64>>>`, `Two<Bx<Vec<i64>>, i64>`), to which the first case applies.
+
+**Stops compiling:**
+- **A plain `Two` where a fn takes a `Two<Vec<i64>, i32>`**, or a pointer to one: *cannot pass 'q' to a parameter of a different struct type in a call
+  to 'takes'*. And a fn that is declared to return one and returns a plain `Two`: *a fn returning the 9-16 byte struct `Two<i64, i32>` is returned in
+  two registers, so `return` takes a local, a global or a field of that struct, or a call returning it*; for one over 16 bytes it is *struct-return:
+  identifier type != fn ret_sid*. The message says `i64` for the `Vec<..>`. Declare the variable with the fn's own type, `var q: Two<Vec<i64>, i32>;`.
+  A pin before 6.8.6 refuses that one: where the source has to build on both, declare the fn's side as the plain `Two` too.
+- **A plain `Two` that takes what such a call returns**: `var z: Two = two<Vec<i64>, i32>(v, n);` is *fn return struct-id differs from declared var
+  type*. Leave the type out, `var z = two<Vec<i64>, i32>(v, n);`, which is right on every pin.
+- **An address where the list names a struct**: `snd<Vec<i64>, Pt>(v, &p)` with `load64(b)` or `b + 16` in the body, or a `Two<Vec<i64>, Pt>` whose
+  `b` holds `&p`. The place was 8 bytes wide and is a `Pt` now: *a struct value cannot be passed to an integer parameter - 'b' is the struct 'Pt'*, or
+  *undefined function 'Pt_add'*. The call's result is one too: `var r: *Pt = snd<Vec<i64>, Pt>(v, &p);` is refused (`cannot initialise 'r: *Pt' from
+  'snd', which returns the struct 'Pt'`), and so is an `r: i64`. To keep the address, write `i64` for `Pt` in the list: that is right on every pin. To
+  have the struct, pass `p` and read `b.x`, which needs this pin.
+- **A generic that has no i64 instance, called with a `Vec<..>`**: `fn h<T>(x: T): T { return mkp(); }`, where `mkp()` returns a struct over 8 bytes,
+  at `h<Vec<i64>>(5)`. *generic 'h' has no i64 (or other scalar) instance*, as for `h<i64>(5)`. It gave the struct's first word.
+
+**Computes something else, with no message:**
+- **A struct with such a type has another layout.** With an `i32`, `i16`, `i8` or `f32` beside the `Vec<..>` the field has its own width:
+  `sizeof(Two<Vec<i64>, i32>)` is 12, was 16, and every field behind it moves. With a struct beside it the field is as large as the struct. A value
+  that does not fit is cut: 5000000000 in an `i32` reads 705032704, and an `f32` holds the rounded number. ⚠ Bytes that 6.8.5 wrote to a file or sent
+  from such a struct do not fit the new layout. Write `i64` for the `i32` to keep the old one. A struct whose `Vec<..>` is the second argument,
+  `Two<i32, Vec<i64>>`, has the layout it had.
+- **`two<Vec<i64>, i32>(v, n)` takes `n` as an `i32`**, and gives an `i32` where it returns that type: the same cut, in either order of the list. In
+  the body `sizeof(B)` is 4, and with a `b: *B` a `*b` reads 4 bytes and `b + 1` steps by 4. All three were 8. With a struct for `B` it is the
+  struct's size, and was 8 too.
+- **An `f64` beside a `Vec<..>` is an `f64`.** `r * x` and `r + x` of `var r = snd<Vec<i64>, f64>(v, 1.5);`, or of such a field, work on the number,
+  and so does a comparison: -3.0 is no longer above -1.0. They worked on its bits, with a warning where the other side was known as an `f64` (*integer
+  arithmetic with an f64 right operand*, *comparison mixes f64 and integer operands*). Those are gone, and *f64 arithmetic with a non-f64 right
+  operand* stands where the other side is not known as one. `f64_mul(r, x)` and `f64_to(r)` give what they gave.
+
+**Compiles now:** a `Two<Vec<i64>, i32>` passed to a parameter of that type or to a generic's `Two<A, B>`, returned as one, or declared for what a
+call returns; a struct stored in the `b` of a `Two<Vec<i64>, Pt>`; and `snd<Vec<i64>, Pt>(v, p).x`. A test that expects the refusal fails.
+
+A tool that reads the map of `CYRIUS_SYMS` or the file of `CYRIUS_COVERAGE_FILE` no longer finds a second function for `idv<Vec<i64>>(v)`, such as
+`idv$_LSTAT`: the call is `idv` itself. The report of `cyrius coverage` is the same.
+
+#### `switch`
+
+**Stops compiling, with `cyrius build --strict`, `[build] strict = true` or `cycc --strict`:**
+- **A `case` with no body in front of another `case` or `default:` (D2)**: *'case 6' has no body and does not fall through - write `case 6, 7:` for
+  one body, or `case 6: { }` if it does nothing*. Without `--strict` it is a warning, and the program does what it did: nothing for a 6.
+  `cyrius test`, `run` and `check` only warn, whatever the key says. Ask which of the two was meant.
+  - The body was meant for both, as in C: write `case 6, 7: return 1;`. The program computes something else then, and that is the repair. Where the
+    source has to compile on a pin before 6.8.6 too, give each value the body: `case 6: return 1; case 7: return 1;`.
+  - It does nothing on purpose: write `case 6: { }` or `case 6: break;`. Both are right on every pin.
+  - In front of `default:` take the label out if the default was meant for it.
+  - ⚠ The body stands behind an `#ifdef` that is off for this target: put braces around the whole, `case 6: {`, the `#ifdef` block, `}`. The list that
+    the message names would give the 6 the next body.
+
+  `cyrius lint` does not report it: build the program. A generic that nothing calls can be silent until the first call. `--strict` refuses it there
+  too, but for a label that puts `offsetof(T, a)` together with a `const fn` call or another type's size.
+
+**Stops compiling:**
+- **`var a, b, c = f(..)`, and a tuple of three, where `f` returns two values by a `ret2(..)` behind `case kf(1, n: 2):` or
+  `case if (..) { .. } else { .. }:`**: *multi-value destructure binds 3 names, but 'f' returns 2 values*, *cannot capture 'f' into tuple (i64, i64,
+  i64) - it returns 2 values*. The third held whatever the register held. Bind two names. Behind any other label it was refused already.
+- **`case offsetof(T, a) * :`, an operator with no value behind it, in a generic that nothing calls.** The first call refused it before. Write the
+  value.
+
+**Stops compiling, right behind a `case` or a `default`.** Behind another statement each was refused already. `cyrius lint` reports the vector and the
+call with no instance.
+- **`case 1: y += mk3();`, right behind the label**, where `mk3` returns a struct over 8 bytes: *cannot assign 'y' from 'mk3', which returns the
+  struct 'Q3' ..*. It added the first word; write `y += mk3().p;`. So are `*pi += mk3();` and `-=`, `*=`, `|=` and the others.
+- **`case 1: s.a = mk2(4, 7);`, a vector into a number's field, an element, `a[0] = mk2(4, 7);`, or `*pi = mk2(4, 7);`**: *vector return type does not
+  match the assigned variable*. It stored what the call had left in a register, which need not be a lane at all. Keep the vector in a variable of its
+  type and take the lane from there: `var v: f64v2 = mk2(4, 7); s.a = load64(&v);` for the first.
+- **`case 1: y = mk();` with `y: T`, in a generic that is called with an integer**: *generic 'h' has no i64 (or other scalar) instance*, at the call.
+  It gave the first word.
+
+**Computes something else, with no message:**
+- **A value that two `case`s of one `switch` name, on x86_64 (Linux, Windows and Intel macOS), where the `switch` has four values or more that lie
+  close together (a9).** It runs the body of the first `case` for it, as aarch64, riscv64, cx and every shorter `switch` did; it ran the last one's.
+  Look for an enum's constant and its number in one `switch`, or two constants of one value. Take out the label that should not count.
+
+**Compiles now:** `case 6, 7:` (D2). A test that expects *expected ':', got ','* there fails. So does `case 1: z = mk();` with `var z = x;` in a
+generic that is used at a struct and reads no field of its `T`.
+
+#### Kernel images
+
+**Is refused:**
+- **An x86_64 `kernel;` image that is an ELF32 and does not end by 4 GiB (D4, a2)**: *CYRIUS_KERNEL_BASE=0x140300000 is no load address for this ELF32
+  kernel image, which must end by 4 GiB*. It is what `cycc`, and `cyrius build` without a `--target`, write for a `kernel;` source. The end counts the
+  zero globals and 64 KB behind them, so a base a little below 4 GiB can be refused too. Such an image was loaded at the low 32 bits of the base and
+  read its globals at the whole address. Write a lower base, or make it an ELF64: `CYRIUS_ELF64_KERNEL=1`, or
+  `cyrius build --target=x86_64-bare-metal-elf` with the address in `[sections] base`. ⚠ The ELF64 image has a multiboot2 header, where the ELF32 has
+  multiboot1: the loader has to know it.
+
+**Loses more dead functions, on x86_64** (the default build does it, and `CYRIUS_DCE=1`):
+- A dead function with `cli`, `sti`, `hlt`, `iretq`, `in` or `out` in its `asm` was kept whole through 6.8.5. ⚠ One that nothing in the source names,
+  and that a boot loader or a table written by hand reaches at a fixed address, goes with them: take its address in code that runs (`seen = &f;`), or
+  build with `dce = false`.
+
+**Is another image, on aarch64 (a3):**
+- **One whose base begins with 0xFFFF** has its stack and the address of each global, string and function in the upper half, where the ELF says. They
+  were in the lower half, so such a kernel ran only where the loader kept the image mapped there too. It needs the upper half alone now.
+- ⚠ **There `&g` was the low 48 bits of the address, and is all 64.** Where the image was mapped one to one that was its physical address. For a page
+  table, a system register or a device write `&g & 0xFFFFFFFFFFFF`. And `p > 0` is false for such an address: ask `p != 0`.
+- **One whose stack address was no multiple of 16** starts with it 8 bytes lower. One byte of the image differs, for a test that compares it.
+
+**Is another image, a `kernel;` source on x86_64 and aarch64 (a20):**
+- **Each call through a value is 2 bytes longer on x86_64 and 4 on aarch64.** A capturing closure's mark is a flipped bit 63 there, and a value is a
+  closure when its bits 63 and 62 differ, so that a call through `&f` and a closure work in the upper half. A kernel that makes or reads the mark by
+  hand (`v | (1 << 63)`, `v < 0`) flips bit 63 and compares it with bit 62; riscv64 the same. For an environment in the lower half the value is the
+  one it was.
+- ⚠ **A closure from an `object;`, a `shared;` or a PE file keeps the set bit**, and does not work in an upper-half kernel.
+
+#### The command line
+
+- **`cyrius check --with-deps` for a bare-metal target refuses a second file that needs the stdlib and does not include it**, as it refused the first
+  and as the build does. It said `ok:`. Include what the file uses.
+- **The hint of a plain `cyrius check`** on a name of the stdlib reads *check it with --with-deps, which prepends [deps] stdlib, or include it in the
+  file*, for a script that looks for the old words.
+- **A project that an older `cyrius init` made** lacks the eleven modules of `lib/unicode/`, and each build says *89 files in lib/ are outside the
+  declared footprint*. `cyrius lib sync --full` brings them, and the note is gone; `cyrius lib sync` without it does not. The first build after the
+  pin moves stops and asks for the same command, for `lib/patra.cyr` has other bytes in 6.8.6.
+- **On Windows, `cyrius build --win` with `CYRIUS_TARGET_AGNOS=1` or `CYRIUS_TARGET_WIN=0` in the shell** writes a Windows program. It wrote an agnos
+  or a Linux ELF, exit 0, and with `CYRIUS_TARGET_EFI=1` or `CYRIUS_MACHO=1` a UEFI or a Mach-O image. A script on Windows that counted on that leaves
+  `--win` out: without it the shell's format holds, as before. `cyrius capacity --win` measures the Windows program too, and `cyrius run --win` runs
+  one. On Linux nothing changes.
+- **On Windows a program that `cyrius run`, `test` or `fuzz` starts no longer finds `CYRIUS_BOUNDS=1` or `CYRIUS_POISON=1` in its environment**
+  because the CLI was called with `--bounds` or `--poison`. It finds what the shell has, as on Linux and macOS. To know how it was compiled a program
+  asks `#ifdef CYRIUS_BOUNDS` or `#ifdef CYRIUS_POISON`.
+- **A program built with `CYRIUS_IR=3` on x86_64 that crashed or miscounted at a call through `callptr` or `fncallN`, or behind an `if` value:** build
+  it again. No other image changes.
+
+#### The folded libraries
+
+**Answers something else** (patra 1.17.8):
+- **An `ORDER BY .. LIMIT` on an indexed `INT` column whose `ORDER BY` leaves ties** can give the tied rows in another order, and `LIMIT` can keep
+  others of them. The index answers more of these queries, where the table was scanned. End the `ORDER BY` with a unique column where that matters:
+  `ORDER BY day DESC, id DESC LIMIT 50`. One that does so gives the rows it gave, in the same order.
+
+**Worth a change:** a page below a cursor, `WHERE seq < ? ORDER BY seq DESC LIMIT n`, needs no second bound (`AND seq > ?`) to be fast any more.
+
+#### Messages
+
+**These have other words**, for a test or a script that compares them:
+- The warning *'\*Z' + n steps n whole records (16 bytes each), stored into a '\*P' - ..* is the error *.. - a pointer to a different struct type -
+  ..* now, with the same advice behind it.
+- *cannot return '\*p', which is the struct 'Z', from 'f', which returns '\*P'* ends with *- return it from a fn returning '\*Z', or bind a field*.
+  From a function that returns a `*i64` it still says *return 'p' itself*.
+- *'x' returns the struct 'TT'* about `t.gm<TT>(x)` names the method, *'TT.gm'*. A store behind a label is quoted without the label.
+- `Bx<,P>`, and `return if (c) { a } else { b };` from a function that returns a struct over 16 bytes, are one error each, where they were two. An
+  error about `*p` in a generic comes once, where it came again for each type the generic is used at.
+- A `case` or a `default` with no `:` is one error, where each label or function below it was one too; a refused call with two type arguments
+  (`kf<i64, i64>(1)`) as an enum's value, an array's size or a `case` value is one as well; and a character in a quoted source text is whole,
+  `Rect(' ', '#')`.
+
 ### 6.8.5
 
 Look first at slices that are given a pointer (`var s: [u8] = &buf;`, `s = p;`), at closures that name a struct of the function around them, at an

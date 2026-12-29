@@ -40,7 +40,8 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 | [`guides/editor-integration.md`](guides/editor-integration.md) | ✅ Fresh | 6.7.16 | What it says of the `cyrius-plugins` marketplace is another repository's and was not checked. |
 | [`stdlib-modules.md`](stdlib-modules.md) | ✅ Fresh | 6.8.4 | — |
 | [`stdlib-reference.md`](stdlib-reference.md) | ✅ Fresh | 6.7.9 | Its tables are a selection by design; `api-surface.snapshot` is the whole list. |
-| [`platform-status.md`](platform-status.md) | ✅ Fresh | 6.7.9 | The riscv64 and bare-metal rows are 6.8.4's; the other rows' claims are as old as the reading. |
+| [`platform-status.md`](platform-status.md) | ✅ Fresh | 6.7.9 | The riscv64 and bare-metal rows are 6.8.4's; what the rows say of dead code, of agnos's program formats and of a kernel in the upper half is 6.8.6's. The other claims are as old as the reading. |
+| [`fae-format.md`](fae-format.md) | ✅ Fresh | 6.8.6 | FAE and DUST, byte by byte. agnos owns the format: a change to it starts there. |
 | [`size-comparisons.md`](size-comparisons.md) | ✅ Fresh | 6.8.4 | Cyrius's own sizes. The rows of C, Rust, Go and Zig were measured at 6.7.9, Blood's on 2026-12-28. |
 | [`benchmarks.md`](benchmarks.md) | ✅ Fresh | 6.8.4 | — |
 | [`BENCHMARKS.md`](../BENCHMARKS.md) | ⚙️ Generated | — | `scripts/bench-history.sh` writes it at every release. |
@@ -66,7 +67,7 @@ wrong or unread in it. This is a state, not a log. What was found and repaired i
 | [`retired-symbols.allow`](retired-symbols.allow) | ⚙️ Generated | — | Written by hand; `removed_symbol_census.sh` fails when a removed name is missing. |
 | [`development/state.md`](development/state.md) | ✅ Fresh | every release | The state of the project and the handoff. |
 | [`development/roadmap.md`](development/roadmap.md) | ✅ Fresh | every release | The active minor. |
-| [`development/roadmap_6.md`](development/roadmap_6.md) | ✅ Fresh | 6.8.1 | The minors after it. |
+| [`development/roadmap_6.md`](development/roadmap_6.md) | ✅ Fresh | 6.8.1 | The minors after it. Its section on the dead-code arc is 6.8.6's. |
 | [`development/roadmap-future.md`](development/roadmap-future.md) | ✅ Fresh | 6.8.1 | What is watched and not placed. |
 | [`development/completed-phases.md`](development/completed-phases.md) | ✅ Fresh | every release | One line a release. |
 | [`development/issues/README.md`](development/issues/README.md) | ⚙️ Generated | — | `programs/dev/regen_issue_index.cyr` writes the queue's tables. |

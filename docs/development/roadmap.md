@@ -14,7 +14,7 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 
 ## Where we are
 
-**Current head: v6.8.5** (2026-12-27) — a slice is given its length or refused, its elements are reached in place, `--poison` gives no address a second owner, and the repairs beside them; D1 – D10; sankoch 2.10.6, niyama 1.2.5, sandhi 1.14.15 refolded; ledger id 0064 spent · cycc **3,044,160 B** · `cycc-native-aarch64` **3,740,608 B** · **1,031** `.tcyr`, **671** in `crossos/`, all compile for riscv64 · **33** fuzz harnesses · **118** `lib/*.cyr` · **791** shell gates under `tests/gates/<bucket>/` · api-surface **7,003** · `release-gate.sh` GREEN on `a6c2274b2`: check.sh 795 / 795 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
+**Current head: v6.8.5** (2026-12-27) — every program that the CLI builds is without its dead code, on Windows and Intel macOS too; a pointer to another struct is refused where it is stored; a list of values in a `case`; FAE and DUST for agnos; kernels in the upper half; D1 – D5; patra 1.17.8 refolded; no ledger id spent · cycc **@CYCC@ B** · `cycc-native-aarch64` **@ARM@ B** · **@TCYR@** `.tcyr`, **@CROSSOS@** in `crossos/`, all compile for riscv64 · **@FUZZ@** fuzz harnesses · **@LIB@** `lib/*.cyr` · **@GATES@** shell gates under `tests/gates/<bucket>/` · api-surface **@API@** · `release-gate.sh` GREEN on `@GATE@`: check.sh @SHELL@ / @SHELL@ shell gates, the driver @DRIVER@ / @DRIVER@, @SKIPS@ SKIPs, ecb · ach · cass · pi · rv on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -41,22 +41,25 @@ placements and links; an item's text is its proposal or its section, here or in 
    doen't need to support agnos on rv64 in 6.8").
 4. **One pass over the fixed-width backends, aarch64 and riscv64 together** (✅ 6.8.4, with S2's parts that change no behaviour. After S1; "later in 6.8.3+", the user, 2026-12-23): the compaction repair model
    ([roadmap_6.md](roadmap_6.md) § *The DCE compaction arc*, written once for both), then the coroutine frame (for
-   aarch64 and riscv64; cx refuses an `async fn` that suspends in its body). Left: PE and x86 Mach-O compaction, and what of
-   the stdlib review's S2 changes behaviour ([stdlib-review.md](stdlib-review.md) § *S2*). Record: CHANGELOG [6.8.4].
-5. **Dead-code elimination as the default build** — decided (the user, 2026-12-27: "default build will be DCE after we
-   include Windows and Intel macOS targets capabilities"): once Windows and Intel macOS take dead code out as the other
-   targets do ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4 beside it.
+   aarch64 and riscv64; cx refuses an `async fn` that suspends in its body). PE, x86_64 Mach-O, x86_64 `--pie` and `shared;`
+   followed in 6.8.6. Left: what of the stdlib review's S2 changes behaviour ([stdlib-review.md](stdlib-review.md) § *S2*).
+   Record: CHANGELOG [6.8.4].
+5. **Dead-code elimination as the default build** — ✅ 6.8.6 (the user, 2026-12-27: "default build will be DCE after we
+   include Windows and Intel macOS targets capabilities"): every verb of the CLI that compiles a program leaves out what nothing
+   uses; `dce = false`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keep it
+   ([the measurements](proposals/2026-12-23-efficiency-from-the-seed-to-the-libraries.md)). S3 and S4, which stood beside it,
+   remain. Record: CHANGELOG [6.8.6].
 6. **The repair releases** placed after the platform work (the user, 2026-12-19), then the v6.8.x closeout.
 
 **6.8.5** — ✅ a slice is given its length or refused and its elements are reached in place, the first bites of the stdlib
 review's S3 (niyama's search, decimal text), `--poison` gives no address a second owner, and the repairs of the language, the
 library and the tools that the user placed with them (2026-12-25). Record: CHANGELOG [6.8.5].
 
-**6.8.6** (open since 2026-12-28): dead code taken out for Windows and Intel macOS, then item 5, the default build, and the four issues placed there
-(two of 6.8.5's, two of the user's filing, 2026-12-28). And [FAE and DUST](proposals/2026-12-28-agnos-fae-executable-format-and-dust.md), agnos's own program
-format (the user, 2026-12-28: "can we get it added to this release so bringing other projects onto 6.8 and get the binary benifet for
-agnos"): the writer, its hashes and DUST's function table (its items 1 – 3). DUST's line data (item 4) comes with § *Line-level debug
-information* in v6.9.x, one record and two writers; signing a finished file (item 5) follows, unplaced.
+**6.8.6** — ✅ Windows and Intel macOS take dead code out, and then the default build does (item 5); [FAE and
+DUST](proposals/2026-12-28-agnos-fae-executable-format-and-dust.md), agnos's own program format (its items 1 – 3; the user, 2026-12-28: "can we
+get it added to this release"); and the four repairs the user decided at the open. Record: CHANGELOG [6.8.6]. Two items of that proposal are
+left: DUST's line data (item 4) comes with § *Line-level debug information* in v6.9.x, one record and two writers; signing a finished file
+(item 5) follows, unplaced.
 
 **The optimizer and its IR**, after 6.8.6: a release of its own inside v6.8.x, beside S3's speed work and before item 7's stage-1 rung
 (the user, 2026-12-28: "add to later roadmap work where performance and improvements are being done to stdlibs / before cybs work";
@@ -138,6 +141,8 @@ the register picker the rv64 emitters are written against, so the port starts af
   Record: CHANGELOG [6.8.4]. Not run: a kernel image on a board (6.8.4's a17, one manual run of the user's).
 - **6.8.5** — ✅ nothing of the port. What it repairs and makes faster holds on aarch64 and riscv64 too, and a kernel's load base that
   cannot be read is refused on x86_64 and aarch64 as on riscv64. Record: CHANGELOG [6.8.5].
+- **6.8.6** — ✅ nothing of the port. riscv64 programs are built without their dead code by default as all others are, and a riscv64
+  kernel linked in the upper half calls through a function's address (booted under QEMU). Record: CHANGELOG [6.8.6].
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 
@@ -205,7 +210,7 @@ checked `dyn`, sigil 3.14.0's cbank retirement, …; sandhi's libssl session-res
 The backlog is [`issues/`](issues/) (user, 2026-10-08: "issues that are backlogged should have issue/ filed, not sit
 in the roadmap"): one file per item, each with a repro and a `**Placement:**` line. This file carries placements and
 links only. Only the user promotes an unplaced item into a release. The open queue, with each file's placement, is
-[`issues/README.md`](issues/README.md) § *Open queue*. Placed later-minor work (the DCE compaction arc, `net.cyr` §4,
+[`issues/README.md`](issues/README.md) § *Open queue*. Placed later-minor work (the constant `if` arms, `net.cyr` §4,
 AF_UNIX, the syscall families, the aarch64 and riscv64 passes, line-level debug information, rv32) is in
 [roadmap_6.md](roadmap_6.md); unpinned features (`tantu`, auto-vectorization, …) are in [roadmap-future.md](roadmap-future.md).
 
