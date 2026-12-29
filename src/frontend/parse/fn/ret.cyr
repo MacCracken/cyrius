@@ -660,8 +660,12 @@ fn PARSE_RETURN(S): i64 {
     _ppd_ret(S, st);   # 6.8.6 (D1): a pointer to another struct
     _ssc_ret(S, st);   # 6.7.17 (D111): a struct value or call over 8 B from a scalar fn
     if (_eu_mk != 0) { _eu_ret(S, st); }   # 6.7.23: `return W;`
+    var rh = _rth;   # 6.8.6: a return inside the value has its own
+    _rth = _rth_at(S, st);
     _PARSE_RETURN_ARMS(S);
     _pair_ret_late(S);   # 6.7.16: the pair / vector class's refusal, after the value's own parse
+    _rth_end(S, st);
+    _rth = rh;
     if (_err_n == en) {   # 6.8.4: ... refused here, beside no error of the value's own
         _async_mv_ret(S, st);   # 6.7.11: `return (a, b);` in an async fn
         if (mvt > 0) { _ret_mv_late(S, mvt, mvf); }

@@ -431,7 +431,9 @@ fn _sc_decl_mismatch(S, pscale, sid): i64 {
     if (pscale >= 0) { return 0; }
     if (pscale <= 0 - 2048) { return 0; }
     if (pscale == 0 - sid) { return 0; }
+    var w = _ppd_hold(S, sid, 0 - pscale);   # 6.8.6
     ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
+    _gth_close(S, w);
     return 1;
 }
 
@@ -816,7 +818,9 @@ fn _fla_addr(S, fi, argc, tail): i64 {
     var ps = GFPSID(S, fi, argc);
     if (ps > 0) { if (ps != _fla_ft) {
             _refuse_in_sync(S);   # 6.7.23: the call parses on to its `;`: `s(h.b); t(7);` lost the second call's error
+            var w = _ppd_hold(S, _fla_ft, ps);   # 6.8.6
             ERR_IDENT(S, "cannot pass ", _fla_name, " to a parameter of a different struct type in a call to ", _fn_src_name(S, fi, L64(_fnt_names + fi * 8)));
+            _gth_close(S, w);
             return 0;
         } }
     elif (_sarg_svec_err(S, fi, argc, _fla_name, 0 - 1) == 1) { return 0; }
@@ -1063,7 +1067,7 @@ fn _return_struct_expr(S): i64 {
     var t = _sc_whole(S, st);
     if (t >= 0) { if (_sc_sid == _cur_fn_ret_sid) { return t; } }
     if (_err_n != en) { return 0; }
-    ERR_MSG(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
+    _ret_err(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
     return 0;
 }
 
@@ -1453,7 +1457,11 @@ fn _pair_ret_late(S): i64 {
     STI(S, ti);   # `_err_head` and `_pair_ret_offender` read the cursor's token
     if (_prr_k == 2) { _refuse_simd_return(S); }
     elif (_prr_k == 3) { _refuse_vector_tuple_return(S); }
-    else { _refuse_pair_return(S); }
+    else {
+        var w = _rth_open(S);   # 6.8.6
+        _refuse_pair_return(S);
+        _rth_close(S, w);
+    }
     STI(S, sv);
     return 0;
 }

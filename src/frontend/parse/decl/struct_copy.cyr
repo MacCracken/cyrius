@@ -1989,8 +1989,8 @@ fn _istr_vok(S, u): i64 {
 }
 # A `Str` field's or a literal `Str` element's refusal (`fnoff` the field): the field store's words.
 fn _istr_verr_f(S, fnoff): i64 {
-    if (_istr_vk == 2) { _fsc_type_err(S, _hl_dname(S), fnoff); return 0; }
-    _fsc_type_errf(S, _ess_nm, _ess_fi, fnoff);
+    if (_istr_vk == 2) { _fsc_type_err(S, _hl_dname(S), fnoff, 0, 0); return 0; }
+    _fsc_type_errf(S, _ess_nm, _ess_fi, fnoff, 0, 0);   # a `Str` is one struct at every T
     return 0;
 }
 # `w.s = <v>` into a `Str` field (`_fsc_src`, ending at `term`): the inline `Str` arm (`_istr_fsc`), then the value with

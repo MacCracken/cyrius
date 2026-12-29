@@ -817,11 +817,14 @@ fn _fsc_up(sid, off, nb): i64 {
     return 1;
 }
 
-fn _fsc_type_err(S, snoff, fnoff): i64 { return _fsc_type_errf(S, snoff, 0 - 1, fnoff); }
+# 6.8.6: `ss` the value's struct and `ds` the field's: in a generic's base the refusal may be held (`_ppd_hold`).
+fn _fsc_type_err(S, snoff, fnoff, ss, ds): i64 { return _fsc_type_errf(S, snoff, 0 - 1, fnoff, ss, ds); }
 # ... `snoff` the result of a call to fn `sfi` (a struct-call record's `_sc_fi`; -1: a name), named as the source spells
 # it: a method `Pt.dup` (`_err_ident_fn`). CHANGELOG [6.7.15]
-fn _fsc_type_errf(S, snoff, sfi, fnoff): i64 {
+fn _fsc_type_errf(S, snoff, sfi, fnoff, ss, ds): i64 {
+    var w = _ppd_hold(S, ss, ds);
     _err_ident_fn(S, "cannot copy ", snoff, sfi, " into a struct field of a different struct type: ", fnoff);
+    _gth_close(S, w);
     return 0;
 }
 
@@ -892,7 +895,7 @@ fn _fsc_name(S, ft, fnoff): i64 {
     var noff = PEEKV(S);
     var t = _fsc_name_src(S, noff);
     if (t == 0) { return 0; }
-    if (t != 0 - ft) { _fsc_type_err(S, noff, fnoff); return 0; }
+    if (t != 0 - ft) { _fsc_type_err(S, noff, fnoff, 0 - t, ft); return 0; }
     STI(S, GTI(S) + 1);
     return 1;
 }
@@ -911,7 +914,7 @@ fn _fsc_call(S, ft, fnoff, term): i64 {
     var rs = GFRS(S, fi);
     if (rs <= 0) { return 0; }
     if (_call_follow(S, o - 1) != term) { return 0; }
-    if (rs != ft) { _fsc_type_err(S, PEEKV(S), fnoff); return 0; }
+    if (rs != ft) { _fsc_type_err(S, PEEKV(S), fnoff, rs, ft); return 0; }
     var cls = _ret_agg_class(S, fi);
     if (cls == 0) { return 0; }
     if (GINFN(S) != 1) { _refuse_toplevel_struct_call(S, PEEKV(S)); return 0; }
@@ -935,7 +938,7 @@ fn _fsc_dstar(S, ft, fnoff, term): i64 {
     var ps = _hl_dstar_x(S, GTI(S), term, 1);
     if (ps <= 0) { return 0; }
     if (_dx_plain(S, ps) == 0) { return 0; }
-    if (ps != ft) { _fsc_type_err(S, _hl_dname(S), fnoff); return 0; }   # 6.7.16: '*qq', as written
+    if (ps != ft) { _fsc_type_err(S, _hl_dname(S), fnoff, ps, ft); return 0; }   # 6.7.16: '*qq', as written
     _fsc_hsrc(_hl_dx_src(S));
     return 1;
 }
@@ -955,7 +958,7 @@ fn _fsc_psrc(S, ft, fnoff, term): i64 {
     var ps = _hl_psrc(S, a, _ie_pe);
     if (ps <= 0) { return 0; }
     if (_dx_plain(S, ps) == 0) { return 0; }
-    if (ps != ft) { _fsc_type_err(S, _hl_pname(S), fnoff); return 0; }   # 6.7.16: 'gq(&q)', as written
+    if (ps != ft) { _fsc_type_err(S, _hl_pname(S), fnoff, ps, ft); return 0; }   # 6.7.16: 'gq(&q)', as written
     PCMPE(S);
     if (_ps_is_sz(_ps_step(GPSC(S)), STRUCTSZ(S, ft - 1)) == 0) { return 2; }   # 6.7.13: a zero-size T steps 8
     var h = _HTEMP(S);
@@ -1002,18 +1005,18 @@ fn _fsc_expr(S, ft, fnoff, term): i64 {
     var t = _sc_whole(S, st);
     if (t >= 0 || t == 0 - 1) { return _fsc_from_call(S, t, ft, fnoff); }
     # 6.6.11: a <= 8 B struct result (rax, no temp) is type-checked too, then stored. See `_sc_post`.
-    if (t == 0 - 3) { if (_sc_sid != ft) { _fsc_type_errf(S, _sc_fn, _sc_fi, fnoff); } return 2; }
+    if (t == 0 - 3) { if (_sc_sid != ft) { _fsc_type_errf(S, _sc_fn, _sc_fi, fnoff, _sc_sid, ft); } return 2; }
     if (_fla_hit == 1) {
         _fla_hit = 0;
-        if (_fla_ft != ft) { _fsc_type_err(S, _fla_name, fnoff); return 2; }
+        if (_fla_ft != ft) { _fsc_type_err(S, _fla_name, fnoff, _fla_ft, ft); return 2; }
         return 1;
     }
-    if (_fls_whole(S, st) == 1) { if (_fls_sid != ft) { _fsc_type_err(S, _fls_name, fnoff); } }   # 6.7.6
+    if (_fls_whole(S, st) == 1) { if (_fls_sid != ft) { _fsc_type_err(S, _fls_name, fnoff, _fls_sid, ft); } }   # 6.7.6
     return 2;
 }
 fn _fsc_from_call(S, t, ft, fnoff): i64 {
     if (t < 0) { _refuse_toplevel_struct_call(S, _sc_fn); return 2; }
-    if (_sc_sid != ft) { _fsc_type_errf(S, _sc_fn, _sc_fi, fnoff); return 2; }
+    if (_sc_sid != ft) { _fsc_type_errf(S, _sc_fn, _sc_fi, fnoff, _sc_sid, ft); return 2; }
     _fsc_reset();
     _fsc_li = t;
     return 1;

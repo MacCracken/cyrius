@@ -11280,7 +11280,11 @@ What waits is a refusal of a value that comes from `T`:
   (`take(x * 2.0)`);
 - the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
   the closure's copy at an i64. A struct with more than 8 bytes at every `T` is refused where it is written (*Closures*);
-- the width of a slice's elements, where one side's is that of `T` (`var u: [i32] = s;` with `s: [T]`; *Slices*).
+- the width of a slice's elements, where one side's is that of `T` (`var u: [i32] = s;` with `s: [T]`; *Slices*);
+- a struct that is the right one at some `T` alone (6.8.6; each was refused, also at that `T`). With `mk(): Box<P>`: passed by value
+  (`take(b)` with `b: Box<T>` and `fn take(b: Box<P>)`), copied (`var c: Box<P> = b;`, `c = b;`), declared from a call
+  (`var c: Box<T> = mk();`), stored in a field, an element of a literal, returned (`return b;` from a `: Box<P>`, `return x;` with
+  `x: T` from a `: P`), and `P2 { x, 1 }`, which is short of a field while `x` is one word.
 
 What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
 { 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name

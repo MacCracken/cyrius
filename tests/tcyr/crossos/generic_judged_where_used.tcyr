@@ -4,7 +4,7 @@
 # at an i64. `if (n) { x } else { 1.5 }` with `x: T` is an f64's, `idv(*r).a` with `r: *T` a struct's, and each was
 # refused, called at the right type, at several, or not at all. The user's D1, 2026-12-25: the error waits until
 # something uses the generic at an i64. Each fn below was refused through 6.8.4. What is printed, and when:
-# tests/gates/frontend/generic_judged_where_used.sh.
+# tests/gates/frontend/generic_judged_where_used.sh. 6.8.6 adds the structs (t_struct).
 #
 # ⚠ WHY crossos/: the base is still compiled and nothing calls it, beside instances whose values go through float,
 # struct and dyn code that each backend writes on its own.
@@ -174,9 +174,56 @@ fn t_more(): i64 {
     return 0;
 }
 
+# 6.8.6: a struct that is the right one at some T alone. Each fn below was refused through 6.8.5.
+struct Ho<A> { b: Px<A>; k: i64; }
+struct Nt { t: TT; k: i64; }
+struct Tz { a: i64; b: i64; c: i64; }
+fn pmk(): Px<TT> { var r: Px<TT>; r.v.a = 7; r.v.b = 8; r.n = 5; return r; }
+fn ptt(b: Px<TT>): i64 { return b.v.a * 100 + b.v.b * 10 + b.n; }
+fn pof<U>(b: Px<U>): i64 { return b.n; }
+fn s_pass<T>(x: T, b: Px<TT>, c: Px<T>): i64 { return pof<T>(b) * 1000 + ptt(c); }
+fn s_ptr<T>(p: *Px<T>, h: *Ho<T>): i64 { return ptt(*p) + ptt(h.b); }
+fn s_copy<T>(b: Px<T>, p: *Px<T>): i64 { var c: Px<TT> = b; var d: Px<TT>; d = *p; return ptt(c) - ptt(d) + c.v.b; }
+fn s_decl<T>(x: T): i64 { var c: Px<T> = pmk(); var d: Px<T>; d = pmk(); return c.n * 10 + d.n; }
+fn s_store<T>(b: Px<T>, h: *Ho<TT>): i64 { h.b = b; var y = Ho<TT> { b, 1 }; return ptt(h.b) + ptt(y.b) + y.k; }
+fn s_lit<T>(x: T): i64 { var y = Nt { x, 3 }; return y.t.a * 100 + y.t.b * 10 + y.k; }
+fn r_val<T>(x: T): TT { return x; }
+fn r_wide<T>(x: T): Tz { return x; }
+fn r_small<T>(b: One<T>): One<S1> { return b; }
+fn r_big<T>(b: Px<T>): Px<TT> { return b; }
+fn r_der<T>(p: *Px<T>): Px<TT> { return *p; }
+fn r_call<T>(x: T): Px<T> { return pmk(); }
+fn t_struct(): i64 {
+    var k0 = 11; var k1 = 22;
+    var t: TT = TT { 7, 8 };
+    var p = pmk();
+    var h: Ho<TT>;
+    h.b = p;
+    assert_eq(s_pass(t, p, p), 5785, "a struct passed by value");
+    assert_eq(s_ptr(&p, &h), 1570, "... a dereference, a field");
+    assert_eq(s_copy(p, &p), 8, "... copied");
+    assert_eq(s_decl(t), 55, "... from a call");
+    h.b.n = 0;
+    assert_eq(s_store(p, &h), 1571, "... into a field, a literal");
+    assert_eq(s_lit(t), 783, "a T in a literal of a struct");
+    var v = r_val(t);
+    assert_eq(v.a * 10 + v.b, 78, "a T returned as a struct of 16 bytes");
+    var w = Tz { 1, 2, 3 };
+    var z = r_wide(w);
+    assert_eq(z.a * 100 + z.b * 10 + z.c, 123, "... of 24");
+    var o1: One<S1>;
+    o1.v.a = 9;
+    var o2 = r_small(o1);
+    assert_eq(o2.v.a, 9, "... of 8");
+    assert_eq(ptt(r_big(p)) + ptt(r_der(&p)) + ptt(r_call(t)), 2355, "a struct of T returned");
+    assert_eq(k0 * 100 + k1, 1122, "the caller's locals");
+    return 0;
+}
+
 alloc_init();
 t_if();
 t_field();
 t_rest();
 t_more();
+t_struct();
 var r = assert_summary();

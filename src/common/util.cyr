@@ -4830,7 +4830,9 @@ fn _AGG_ASSIGN_TYPE_ERR(S, td, ts, dnoff, snoff): i64 {
     if (td >= 0) { return 0; }
     if (ts >= 0) { return 0; }
     if (td == ts) { return 0; }
+    var w = _ppd_hold(S, 0 - ts, 0 - td);   # 6.8.6: in a generic's base
     ERR_IDENT(S, "cannot copy ", snoff, " into a variable of a different struct/vector type: ", dnoff);
+    _gth_close(S, w);
     return 1;
 }
 # 6.7.3 — the passive whole-field record for the argument type check of a parameter that is not

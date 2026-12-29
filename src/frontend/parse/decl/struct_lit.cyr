@@ -228,7 +228,7 @@ fn _spi_nested(S, tidx, li, ft, fnm, off): i64 {
             return _spi_took(S);
         }
         if (_spi_chain_has(S, ft, _spi_ps) == 0) {
-            _fsc_type_errf(S, _spi_pn, _spi_pfi, fnm);
+            _fsc_type_errf(S, _spi_pn, _spi_pfi, fnm, _spi_ps, ft);
             return _spi_took(S);
         }
     }
@@ -250,8 +250,24 @@ fn _spi_nested(S, tidx, li, ft, fnm, off): i64 {
 fn _spi_short(S): i64 {
     _refuse_in_sync(S);
     if (_spi_whole(S) == 1) { _panic = 1; _err_n = _err_n + 1; return 0; }   # 6.7.22
+    var w = 0;
+    var e = GTI(S);
+    if (_gth_dep(S, _spi_open(S, e), e) == 1) { w = _gth_open(S); }   # 6.8.6
     ERR_MSG(S, "missing struct field in initializer", 35);
+    _gth_close(S, w);
     return 0;
+}
+# ⛔ 6.8.6 — AT AN i64 `Bx<TT> { x, 1 }` WITH `x: T` IS SHORT OF A FIELD, AT A TT IT IS WHOLE. In a generic's base such an error is
+# held (6.8.5's D1). The `{` of the literal whose `}` is token e. CHANGELOG [6.8.6]
+fn _spi_open(S, e): i64 {
+    var d = 0;
+    while (e > 0) {
+        var t = TOKTYP(S, e);
+        if (t == 14) { d = d + 1; }
+        if (t == 13) { d = d - 1; if (d == 0) { return e; } }
+        e = e - 1;
+    }
+    return e;
 }
 # 6.7.22: 1 = an element of the literal the cursor's `}` closes was a whole tuple or array, refused as a value at its
 # own token (`_fwv_ti`): `R { 1, r.w }` wrote it for the leaves the literal is now short of, and one error says so.
@@ -471,7 +487,7 @@ fn _spi_dsrc(S, ft, fnm): i64 {
     if (ps <= 0) { return 0; }
     if (ps == _STR_SID(S)) { return _spi_dstr(S, ft, ti, e, fnm); }   # 6.7.17 (D19)
     if (_dx_plain(S, ps) == 0) { return 0; }
-    if (ps != ft) { if (_spi_chain_has(S, ft, ps) == 0) { return _spi_dref(S, fnm); } }
+    if (ps != ft) { if (_spi_chain_has(S, ft, ps) == 0) { return _spi_dref(S, fnm, ps, ft); } }
     _fsc_hsrc(_hl_dx_src(S));
     _spi_ps = ps;
     _spi_pn = 0;
@@ -483,13 +499,13 @@ fn _spi_dsrc(S, ft, fnm): i64 {
 # leaf, silently. (A `Str` first leaf takes it as t, D98: `_spi_strnm`. Only the `*(&NAME)` form reaches here: a name is
 # `_spi_name`'s.)
 fn _spi_dref_t(S, fnm): i64 {
-    _fsc_type_err(S, TOKVAL(S, _istr_ti), fnm);
+    _fsc_type_err(S, TOKVAL(S, _istr_ti), fnm, 0, 0);
     PCMPE(S);
     return 4;
 }
 # ... refused by name, the element parsed (4: the whole field).
-fn _spi_dref(S, fnm): i64 {
-    _fsc_type_err(S, _hl_dname(S), fnm);
+fn _spi_dref(S, fnm, ss, ds): i64 {
+    _fsc_type_err(S, _hl_dname(S), fnm, ss, ds);
     PCMPE(S);
     return 4;
 }
@@ -500,7 +516,7 @@ fn _spi_dref(S, fnm): i64 {
 # a `**Str` reads the `*Str` itself: a word, carried as before (0). 2 = E parsed (rax = p), carried to the leaf.
 fn _spi_dstr(S, ft, ti, e, fnm): i64 {
     if (_hl_dpp != 0) { return 0; }
-    if (_spi_first_str(S, ft) == 0) { return _spi_dref(S, fnm); }
+    if (_spi_first_str(S, ft) == 0) { return _spi_dref(S, fnm, 0, 0); }
     _istr_vdx(S, ti, e);
     return 2;
 }

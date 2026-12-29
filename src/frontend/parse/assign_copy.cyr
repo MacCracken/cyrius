@@ -226,7 +226,9 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
 fn _agg_sc_err(S, td, noff): i64 {
     if (td >= 0) { return 0; }
     if (td == 0 - _sc_sid) { return 0; }
+    var w = _ppd_hold(S, _sc_sid, 0 - td);   # 6.8.6
     _err_ident_fn(S, "cannot copy ", _sc_fn, _sc_fi, " into a variable of a different struct/vector type: ", noff);
+    _gth_close(S, w);
     return 1;
 }
 # ⛔ 6.7.17 — A STRUCT VALUE OF ANOTHER TYPE INTO A `Str` HANDLE IS REFUSED BY NAME (the user's D18, 2026-10-22), as

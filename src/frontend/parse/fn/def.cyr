@@ -6852,8 +6852,9 @@ fn _ret_ptr_refuse(S, ti, a, e, usid, kind): i64 {
     var dflt = _hl_pnm(S, a, e);
     _hl_pspan(S, a, e);
     if (_panic == 1) { return 0; }
-    if (_derr_seen(ti, "_ret_sid_refuse", ((_hl_psa * 31 + usid) * 31 + 1) * 4096 + _cur_fn_ret_sid, 0) == 1) { return 0; }
-    return _rsr_print(S, ti, _src_span_nm(S, _hl_psa, _hl_pse, dflt), usid, 1);
+    var w = _rth_open(S);   # 6.8.6
+    if (_derr_seen(ti, "_ret_sid_refuse", ((_hl_psa * 31 + usid) * 31 + 1) * 4096 + _cur_fn_ret_sid, 0) == 0) { _rsr_print(S, ti, _src_span_nm(S, _hl_psa, _hl_pse, dflt), usid, 1); }
+    return _rth_close(S, w);
 }
 # ⛔ 6.7.16 — ... and `callptr(..)` at token `ti` followed by a chain, a by-value struct argument: `take(callptr(&gw,
 # &w).p.q16())` / `take(callptr(&gw, &w).p)` is the struct its last step gives, as `take(gw(&w).p.q16())` is through

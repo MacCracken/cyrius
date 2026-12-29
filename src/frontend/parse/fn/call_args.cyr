@@ -420,7 +420,9 @@ fn _sarg_type_errf(S, fi, argc, asid, anoff, afi): i64 {
     var ps = GFPSID(S, fi, argc);
     if (ps <= 0) { return _sarg_svec_err(S, fi, argc, anoff, afi); }   # 6.7.13 (D33): a `*V` records no struct
     if (ps == asid) { return 0; }
+    var w = _ppd_hold(S, asid, ps);   # 6.8.6: in a generic's base
     _sarg_ident_err(S, "cannot pass ", _ess_anm(S, anoff), afi, " to a parameter of a different struct type in a call to ", fi);
+    _gth_close(S, w);
     return 1;
 }
 # ⛔ 6.7.16 — A REFUSED DEREFERENCE ARGUMENT IS NAMED AS THE SOURCE SPELLS IT, FROM ITS `*`: `take8(*gu(pu))` is
