@@ -38,7 +38,8 @@
 #           cx's header as managing spill registers the backend keeps on the VM stack,
 #           `_stmt_topcall_fi` described as #must_use's tracker while _must_use_warn works
 #           without it, and `_pe_rdata_gvar_off` "always 0". ALLOW holds the named constants
-#           that document an enum / offset band and are intentionally unread.
+#           that document an enum / offset band and are intentionally unread; a name in it that is read, or gone,
+#           is red too (6.8.7: two were read, so an unread global of their name would have passed).
 #
 # `--write` regenerates the floor from the tree (review the diff — it is the whole point).
 # Each fork is compiled for its own host (drv_image): the two aarch64-hosted ones by the cross
@@ -51,6 +52,7 @@
 # mutant: new_dead_fn src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "fn _dce_mut_dead(): i64 { return 0; }\nfn _dce_target_word(S): i64 {" -> "src/ fn(s) newly unreachable"
 # mutant: live_on_the_floor tests/fixtures/dead_code_floor.txt - "EADD_RSP_IMM8 x86m\n" => "EADD_RSP_IMM8 x86m\n_dce_target_word x86\n" -> "no longer dead"
 # mutant: unread_global src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_unread = 1;\nfn _dce_target_word(S): i64 {" -> "axis2: top-level globals in src/ that nothing reads"
+# mutant: allowed_and_read src/common/util.cyr _kfold_reset "    return 0;\n" => "    return _dm_k;\n" -> "a name in ALLOW needs it no longer"
 # mutant: marks_unread tests/gates/codegen/dead_code_floor.sh _marked "{ p = $0 }" => "{ p = 0 }" -> "src/ fn(s) newly unreachable"
 # mutant: marked_and_unused src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_s = \"_dce_mut_mk\";   # _dce_mut_mk(S)\n#inline\nfn _dce_mut_mk(S): i64 { return S; }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
 # mutant: marked_calls_itself src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "#inline\nfn _dce_mut_rec(S): i64 { if (S == 0) { return 0; } return _dce_mut_rec(S - 1); }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
@@ -178,15 +180,17 @@ if [ -s "$T/unused" ]; then
 fi
 
 # ── axis 2 — no never-read top-level globals in src/ ──────────────────────────────────────────
-# Named constants that document a band (TS lexer/AST enum members and offsets, the future type
-# id) — read nowhere by design. `_strict_mode` is removed by DEAD-07 in the same release.
+# Named constants that document a band (TS lexer/AST enum members and offsets, the future type id) — read nowhere by
+# design. And (6.8.7) the record of a remainder by a power of two, `_dm_*`, declared once in src/common/util.cyr for the
+# backends that will set and read it: the first reader makes this gate name the entry to take out.
 ALLOW="FUTURE_TYID TS_AST_DECL_TYPE_PARAM TS_AST_DECORATOR TS_AST_ERROR TS_AST_EXPORT_NAMED
-TS_AST_JSX_CLOSING TS_AST_JSX_NAME TS_AST_JSX_OPENING TS_AST_PATTERN_DEFAULT TS_AST_STMT_LABELED
+TS_AST_JSX_CLOSING TS_AST_JSX_NAME TS_AST_JSX_OPENING TS_AST_PATTERN_DEFAULT
 TS_LS_NAME_BUF_USED TS_LS_STR_POOL_USED TS_NAMES_OFF TS_NAME_IDX_OFF TS_STR_POOL_OFF
-TS_TOK_BACKTICK TS_TOK_NEWLINE _strict_mode"
+TS_TOK_BACKTICK TS_TOK_NEWLINE _dm_end _dm_at _dm_k"
 grep -hoE '^var [A-Za-z_][A-Za-z0-9_]*' $(cat "$T/files") | awk '{print $2}' | sort -u > "$T/gnames"
 [ -s "$T/gnames" ] || { echo "FAIL dead_code_floor axis2: found no top-level var under src/"; exit 1; }
-awk -v allow="$ALLOW" '
+: > "$T/stale"
+awk -v allow="$ALLOW" -v stale="$T/stale" '
 BEGIN { n = split(allow, a, /[ \t\n]+/); for (i = 1; i <= n; i++) if (a[i] != "") ok[a[i]] = 1 }
 FNR == NR { G[$1] = 1; next }
 {
@@ -222,10 +226,17 @@ FNR == NR { G[$1] = 1; next }
 END {
     for (t in G) if (!(t in rd) && !(t in ok))
         printf "%s %s writes=%d\n", t, (t in where) ? where[t] : "?", wr[t] + 0
+    for (t in ok) if (!(t in G) || (t in rd)) printf "%s %s\n", t, (t in G) ? "is read" : "is not declared" > stale
 }' "$T/gnames" $(cat "$T/files") | sort > "$T/noread"
 if [ -s "$T/noread" ]; then
     echo "FAIL dead_code_floor axis2: top-level globals in src/ that nothing reads (delete them, or add a band constant to ALLOW with a reason):"
     sed 's/^/    /' "$T/noread"
+    fails=$((fails + 1))
+fi
+
+if [ -s "$T/stale" ]; then
+    echo "FAIL dead_code_floor axis2: a name in ALLOW needs it no longer (take it out, or the next unread global of that name passes):"
+    LC_ALL=C sort "$T/stale" | sed 's/^/    /'
     fails=$((fails + 1))
 fi
 
