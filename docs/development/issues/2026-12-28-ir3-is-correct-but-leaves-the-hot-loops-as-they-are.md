@@ -1,6 +1,6 @@
 # `CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade
 
-**Status:** 🟡 **OPEN** — measured on 6.8.5, 2026-12-28: no wrong result found, and four of four hot loops come out unchanged.
+**Status:** 🟡 **OPEN** — measured on 6.8.5, 2026-12-28: no wrong result found then (two since, repaired in 6.8.6: *Correctness*), and four of four hot loops come out unchanged.
 **Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*, a release of its own in v6.8.x after 6.8.6, beside the stdlib review's S3 and before the stage-1 rung (the user, 2026-12-28) — never 7.x.
 **Asked by:** the user, 2026-12-28: "re-review IR and make improvements and attempt release grade performance".
 **Discovered:** 2026-12-28 during vidya's comparison of Blood, Rust, Cyrius and C
@@ -50,6 +50,17 @@ On cycc the `ir:` line reads 7,744 LASE, 24 folds, 6,712 DCE and 18 DSE over 854
 **Correctness is good, and is the reason to build on it.** All 80 of vidya's Cyrius examples exit 0 under `CYRIUS_IR=3` with
 `CYRIUS_DCE=1`. 78 print the same bytes as the default build; the other two print timestamps and timings, which differ between two
 runs of one binary too. vidya's test suite passes 229 of 229, and the cycc built with it writes the default's bytes.
+
+**It was not all correct.** 3,300 generated programs, compiled on 6.8.6's merged tree, found two defects that 6.8.5 has too. Seven
+of the programs were wrong under `CYRIUS_IR=3`: six died with SIGSEGV, one printed a wrong value, and the compiler said nothing.
+
+- The store of the callee of `callptr` or `fncallN` was deleted as a dead store when its slot was used again
+  (`ir_dead_store_capped`). Six of the seven.
+- A jump whose target lies between two removed runs of NOPs landed inside an instruction (`_wp_shift`).
+
+Both are repaired in 6.8.6; axes 9 and 10 of `tests/gates/ir-opt/ir3_substrate_correctness.sh` hold them. No source of this
+repository has either shape, so a corpus without a difference is not enough for "release grade": generated programs belong in its
+list below.
 
 ## Reproduction
 
@@ -128,6 +139,7 @@ For the user to set. A proposal to start from, on x86_64:
 - [ ] Building with it costs at most 15 % more instructions than a default build.
 - [ ] `ir3_dce_corpus.sh` stays empty of expected failures, the self-host fixpoint holds, and vidya's 80 examples and its test suite
       give the default's results.
+- [ ] Some thousands of generated programs give the default build's results.
 - [ ] Rows for these programs in `benches/`, so that a later release cannot lose it unseen.
 - [ ] The docs stop calling it opt-in and not release grade, and it has a name to build with (`--release`, or the default build).
 

@@ -1346,8 +1346,9 @@ fn _ir_find_spill_intervals(S): i64 {
 # Conservative bail set:
 #   - IR_LOAD_ADDR_L of same lidx anywhere: pointer might survive,
 #     opaque ops downstream could deref it
-#   - IR_CALL / IR_CALL_KNOWN / IR_SYSCALL / IR_RAW_EMIT / IR_TAIL_JMP:
-#     opaque w.r.t. memory; may read any local
+#   - IR_CALL / IR_CALL_KNOWN / IR_CALL_INDIRECT / IR_SYSCALL / IR_RAW_EMIT / IR_TAIL_JMP:
+#     opaque w.r.t. memory; may read any local. IR_CALL_INDIRECT names the slot that holds its callee: stepped
+#     over, it lost that store when the slot was used again, and called what was there before. CHANGELOG [6.8.6]
 #   - IR_LOAD_LOCAL(same lidx): use found before re-store
 #
 # Returns kill count. CYRIUS_DSE_CAP=N caps kills for bisection.
@@ -1389,6 +1390,7 @@ fn ir_dead_store_capped(S, cap): i64 {
                     # Opaque memory-touching ops bail conservatively
                     if (oj == IR_CALL) { j = count; }
                     elif (oj == IR_CALL_KNOWN) { j = count; }
+                    elif (oj == IR_CALL_INDIRECT) { j = count; }   # 6.8.6: it reads its callee's slot itself
                     elif (oj == IR_SYSCALL) { j = count; }
                     elif (oj == IR_RAW_EMIT) { j = count; }
                     elif (oj == IR_TAIL_JMP) { j = count; }
