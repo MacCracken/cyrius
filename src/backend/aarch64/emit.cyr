@@ -1012,7 +1012,6 @@ fn ESYSXLAT(S): i64 {
         # cmp x8,#36 = 0xF100911F; movz x16,#474 = 0xD2803B50 (aarch64-linux-gnu-as verified).
         _esx_arm(S, 36, 474);  # symlinkat  36→474
         _esx_arm(S, 78, 473);  # readlinkat 78→473
-        _esx_arm(S, 276, 488);  # renameat2 276→renameatx_np 488 (its flags are Darwin's: sys_renameat2 maps them)
         _esx_arm(S, 1166, 60);  # umask 1166→60
         # v6.0.84: socketpair. arm-macho pulls syscalls_aarch64_linux.cyr (see
         # lib/syscalls.cyr — there is no syscalls_aarch64_macos.cyr), so the
@@ -1182,6 +1181,9 @@ fn ESYSXLAT(S): i64 {
         # __pthread_sigmask (329), not sigprocmask (48): 48 is process-wide in XNU, 329 the
         # calling thread's mask, as on Linux. CHANGELOG [6.7.12]
         _esx_arm(S, 1329, 329);  # __pthread_sigmask   1329→329
+        # 6.8.7 — renameatx_np, private alias; the x86 twin is in EMACHO_SYSXLAT. Not a row for aarch64 276: Darwin's
+        # flags are other numbers, and Linux's RENAME_NOREPLACE (1) is a flag there that replaces.
+        _esx_arm(S, 1488, 488);  # renameatx_np        1488→488
         # ── v6.5.16: the credential family. `is_root()` hardcoded `return 0` on macOS
         # (lib/sys.cyr), so the ONE consumer that would have exercised these never called
         # them and the whole family sat unrouted on BOTH Mach-O backends since forever:

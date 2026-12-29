@@ -14563,8 +14563,10 @@ The rules, in order:
    spell. Both Macs answer -78, Windows, agnos and cx -38.
    ⭐ 6.8.7 added `sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags)` with `RENAME_NOREPLACE`,
    `RENAME_EXCHANGE` and `RENAME_WHITEOUT`: 316 on x86_64, the native 276 on aarch64 and riscv64, and
-   Darwin's renameatx_np (488) on both Macs, whose flags are other numbers, so call the wrapper and not
-   the number. Windows, agnos and cx answer -38. A raw 316 on ELF-aarch64 warns with the name to spell.
+   Darwin's renameatx_np (488) on both Macs, through the private alias 1488: its flags are other numbers
+   and the wrapper maps them. Linux's 316 and 276 are not routed there and warn, since Linux's 1 is a
+   flag of Darwin's that replaces. Windows, agnos and cx answer -38. A raw 316 on ELF-aarch64 warns with
+   the name to spell.
    `sys_umask(mask)` came with it and answers the old mask: 95 on x86_64, 1166 on aarch64 and riscv64
    (row 1166 → 166 on aarch64, where a raw 95 is waitid and a raw 166 is taken for x86_64's umount2),
    Darwin's 60 on both Macs, 0 on Windows and agnos, which have no mask.
