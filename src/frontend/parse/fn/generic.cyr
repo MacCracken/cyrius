@@ -2280,7 +2280,11 @@ fn _gsc_call(S, a): i64 {
     var o = _gcall_open(S, a);
     if (o < 0) { return 0; }
     if (_call_is_whole_arg(S, o - 1) == 0) { return 0; }
-    if (_gu_noinst == 1) { if (_gu_gsc(S, a) == 1) { return _gu_gsc_s; } }   # 6.7.16: the zone sweep's instance
+    if (_gu_noinst == 1) {   # 6.7.16: the zone sweep's instance
+        var gf = FINDFN(S, TOKVAL(S, a));   # 6.8.6: a `: *G<..>` call, as a chain reads it (`_gu_ircp`)
+        if (gf >= 0) { if (GFTP(S, gf) != 0) { if (_gen_ret_ann(S, gf) >= 0) { return _gen_call_psid(S, a, o, gf); } } }
+        if (_gu_gsc(S, a) == 1) { return _gu_gsc_s; }
+    }
     var fi = _gen_call_inst(S, a);
     if (fi < 0) { return 0; }
     if (_fn_rpsid != 0) {

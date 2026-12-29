@@ -206,7 +206,7 @@ fn _mch_mres(S, sid, nt, o): i64 {
         if (t >= 2048) { return 0; }
         return t;
     }
-    return _hl_fn_psid(mf);
+    return _mch_pres(S, mf, sid, nt, o);
 }
 # Which type parameter (0 / 1) generic `fi` returns as `: T` or `: *T` (the struct T binds is the step's either way:
 # by value, or the `*S` the chain continues through), else -1. CHANGELOG [6.7.16]
@@ -222,8 +222,32 @@ fn _mch_rtp(S, fi): i64 {
 fn _mch_gres(S, mf, sid, nt, o, g): i64 {
     var c0 = _mch_bind(S, mf, sid, nt, o, 0);
     var c1 = 0;
-    if (_gs_tp2(S, mf) == 1) { c1 = _mch_bind(S, mf, sid, nt, o, 1); }
+    var two = _gs_tp2(S, mf);
+    if (two == 1) { c1 = _mch_bind(S, mf, sid, nt, o, 1); }
+    if (c0 < 0) { if (c1 < 0 || two == 0) {   # 6.8.6: at an f64 or an i32 too: `tx(s.mk(1.5))` was refused, its struct the bare `B`
+            var s = _gu_inst_g(S, mf, g, c0, c1);
+            if (s > 0) { return s; }
+        } }
     return _gs_ginst(S, mf, g, c0, c1);
+}
+# ⛔ 6.8.6 — ... the struct a `: *G<..>` step points at, G's instance that its binding names. The template's own record is
+# the one at an i64: `var p: *B<S> = s.m<S>(&q);` with `fn m<T>(self, p: *B<T>): *B<T>` was a pointer to a `B<i64>`, so a
+# right store was refused and a wrong one taken, and `tv(*s.m(&q))` passed the first word (SIGSEGV). CHANGELOG [6.8.6]
+fn _mch_pres(S, mf, sid, nt, o): i64 {
+    var t = _hl_fn_psid(mf);
+    if (t <= 0 || GFTP(S, mf) == 0) { return t; }
+    var an = _gen_ret_ann(S, mf);
+    if (an < 0) { return t; }
+    var c0 = _mch_bind(S, mf, sid, nt, o, 0);
+    var c1 = 0;
+    if (c0 == 0) { c0 = 0 - 8; }   # not read: as the template has it
+    if (_gs_tp2(S, mf) == 1) {
+        c1 = _mch_bind(S, mf, sid, nt, o, 1);
+        if (c1 == 0) { c1 = 0 - 8; }
+    }
+    var b = _gen_ann_bound(S, mf, an, c0, c1);
+    if (b > 0) { return b; }
+    return t;
 }
 # ... type parameter `w` of generic method `mf` at the step whose name is token nt (its `(` at o, on struct sid), read
 # without instantiating: an explicit `.m<..>(` list as the zone reads it (`_gu_xlist`; a token pass as its scans read
@@ -678,7 +702,7 @@ fn _acv_mptr(S, mf, rs, nt, o): i64 {
                 if (w >= 0) { return _gu_okc(_mch_bind(S, mf, rs, nt, o, w)); }
             } }
     }
-    return _hl_fn_psid(mf);
+    return _mch_pres(S, mf, rs, nt, o);
 }
 # The cursor on the call `fi` (`_vcall_fi`'s): its checks — and an explicit instance's own (`_gen_own_call_check`) —
 # then past its name, `<..>` and `(`, for a path that emits the call itself (Win64's hidden result pointer).

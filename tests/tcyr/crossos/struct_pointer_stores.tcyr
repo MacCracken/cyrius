@@ -182,6 +182,12 @@ fn gidv<T>(x: T): T { return x; }
 fn gidp<T>(x: *T): *T { return x; }
 fn gidq<T>(x: *T): *T { var r: *T = gidp(x); return r; }
 fn first<T, U>(x: *T, y: *U): *T { return x; }
+fn width<T>(b: *Bx<T>): i64 { return sizeof(T); }
+impl P {
+    fn mb<T>(self, b: *Bx<T>): *Bx<T> { return b; }
+    fn vb<T>(self, x: T, b: *Bx<T>): *Bx<T> { return b; }
+    fn mv<T>(self, x: T): Bx<T> { var r: Bx<T>; r.v = x; r.n = 9; return r; }
+}
 fn two_bindings(): i64 {
     test_group("a call of two bindings");
     var o = P { 1, 7 };
@@ -189,6 +195,22 @@ fn two_bindings(): i64 {
     var l = P { 0, 0 };
     l = *first(&o, gidq(&z));
     assert_eq(l.b, 7, "the second is read from a first call at a type: refused in 6.8.6 at first");
+    return 0;
+}
+fn generic_methods(): i64 {
+    test_group("a generic method's : *Bx<T>, : Bx<T>");
+    var o = P { 1, 7 };
+    var b = Bx<P> { 1, 2, 6 };
+    var r: *Bx<P> = o.mb<P>(&b);
+    assert_eq(r.n, 6, "by its list: refused in 6.8.6 at first");
+    r = o.mb(gidp(&b));
+    assert_eq(r.n, 6, "by its argument, a generic call");
+    r = o.vb(gidv(o), &b);
+    assert_eq(r.n, 6, "... of a local");
+    var l: Bx<P> = *o.mb(&b);
+    assert_eq(l.n * 10 + l.v.b, 62, "copied whole: refused through 6.8.5");
+    assert_eq(width(o.mb(&b)), 16, "what an argument binds: 8 through 6.8.5");
+    assert_eq(width(o.mv(gidv(1.5))) + width(o.mv<i32>(5)), 12, "at an f64 and an i32: refused through 6.8.5");
     return 0;
 }
 
@@ -199,4 +221,5 @@ ways_out();
 generics();
 first_calls();
 two_bindings();
+generic_methods();
 var r = assert_summary();

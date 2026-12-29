@@ -3102,9 +3102,10 @@ fn _gu_tp_ic(S, c, fi, w): i64 {
 }
 # `_ic_call_rs` at the sweep: what the GENERIC call at the cursor (fi its base, `r` its return) returns, with no instance
 # made — a `: T` return is T's binding at this call when that is a struct or f64 (the instance's, `_gtype_tp_ret`), else
-# `r`; a `: G<..>` return the instance the call makes (`_gu_icg`), a pointer carrier a miss. CHANGELOG [6.7.16]
+# `r`; a `: G<..>` return the instance the call makes (`_gu_icg`); a pointer carrier: `_gu_ircp`. CHANGELOG [6.7.16]
 fn _gu_ircs(S, fi, r, ptr): i64 {
-    if (ptr == 1) { _gu_miss = 1; return r; }
+    if (ptr == 1) { return _gu_ircp(S, fi, r); }
+    if (GINFN(S) == 1) { return _gu_ircf(S, fi, r); }
     var w = _gen_ret_tp(S, fi);
     if (w < 0) {
         if (_gz_gbase(S, r) == 1) { return _gu_icg(S, r); }
@@ -3122,6 +3123,38 @@ fn _gu_ircs(S, fi, r, ptr): i64 {
     if (b > 0) { return b; }
     if (b == 0 - 9) { return b; }
     if (b == 0 - 10) { return b; }   # 6.7.21 (D8): an f32 instance's
+    return r;
+}
+# ⛔ 6.8.6 — ... through a pointer carrier: what a call declared `: *..` points at, read as a chain reads the call
+# (`_gen_call_psid`; a scalar by its step word). It was a miss, so `s.m(idp(&q))` with `fn m<T>(self, p: *B<T>): *B<T>`
+# bound i64 in every lookahead. CHANGELOG [6.8.6]
+fn _gu_ircp(S, fi, r): i64 {
+    var c = GTI(S);
+    var o = _gcall_open(S, c);
+    if (o >= 0) { if (_gen_ret_ann(S, fi) >= 0) {
+            var t = _gen_call_psid(S, c, o, fi);
+            if (t > 0) { return t; }
+            var w = _gen_call_word(S, c, o, fi);
+            if (w > 0) { return _ic_pscalar(w); }
+        } }
+    _gu_miss = 1;
+    return r;
+}
+# ⛔ 6.8.6 — ... in a fn's body (a method step's lookahead, `_mch_itp`): its locals are in scope there and the zone's
+# reader knows none, so `s.m(p, idv(l))` bound i64, whatever the local l is. A `: G<..>` or a struct as a chain reads it
+# (`_gen_call_vsid`), a `: T` at a float its binding. CHANGELOG [6.8.6]
+fn _gu_ircf(S, fi, r): i64 {
+    var c = GTI(S);
+    var o = _gcall_open(S, c);
+    if (o < 0) { return r; }
+    var t = _gen_call_vsid(S, c, o, fi);
+    if (t > 0) { return t; }
+    var w = _gen_ret_tp(S, fi);
+    if (w < 0) { return r; }
+    _gen_call_targs(S, c, o, fi);
+    t = _gct_c0;
+    if (w == 1) { t = _gct_c1; }
+    if (t == 0 - 9 || t == 0 - 10) { return t; }
     return r;
 }
 # `_gu_ircs`'s `: G<..>` return (G = `r`, the cursor on the call's name): the instance the call makes (`_gu_cg`), as
@@ -4065,7 +4098,7 @@ fn _hl_psteps(S, t, p, i, e): i64 {
             var mc = _call_close(S, mo);
             if (mc >= e) { return 0; }
             var rs = t;
-            t = _hl_fn_psid(mf);
+            t = _mch_pres(S, mf, rs, i + 1, mo);
             if (t > 0) { p = 1; }
             elif (GFTP(S, mf) == 0) { t = GFRS(S, mf); }
             else {   # 6.8.0: what a generic method returns at this step's binding (`_mch_mres`: a `: *U`'s U too)

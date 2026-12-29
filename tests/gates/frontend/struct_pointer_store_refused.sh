@@ -54,6 +54,17 @@
 # mutant: last_definition_judges src/frontend/parse/decl/vector.cyr _vsc_rt_at "    if (_rdef_loser(S, _cur_fn_ix) == 1) { o = _gen_open_at(S, _rpd_ti); }" => "" -> "K7 (x86"
 # mutant: t_behind_two_stars src/frontend/parse/types/ptr_ann.cyr _ppd_ann "        if (t <= 0) { if (_fld_tp_struct(S, ann + d) == 1) { t = _tp_resolve(S, TOKVAL(S, ann + d)); } }\n" => "" -> "G4 (x86"
 # mutant: bindings_overwritten src/frontend/parse/decl/handle.cyr _gen_call_targs "        c0 = _gen_infer_tp(S, fi, o, 0);\n        c1 = _gen_infer_tp(S, fi, o, 1);\n        _gi_sc = sg;\n    }\n    _gct_c0 = c0;\n" => "        _gct_c0 = _gen_infer_tp(S, fi, o, 0);\n        c1 = _gen_infer_tp(S, fi, o, 1);\n        _gi_sc = sg;\n    }\n    if (o != b + 1) { _gct_c0 = c0; }\n" -> "C1 (x86"
+# mutant: method_of_the_template src/frontend/parse/decl/handle.cyr _hl_psteps "t = _mch_pres(S, mf, rs, i + 1, mo);" => "t = _hl_fn_psid(mf);" -> "C2 (x86"
+# mutant: step_of_the_template src/frontend/parse/decl/vector.cyr _mch_mres "return _mch_pres(S, mf, sid, nt, o);" => "return _hl_fn_psid(mf);" -> "C4 (x86"
+# mutant: argument_of_the_template src/frontend/parse/decl/vector.cyr _acv_mptr "return _mch_pres(S, mf, rs, nt, o);" => "return _hl_fn_psid(mf);" -> "C4 (x86"
+# mutant: binding_not_read_is_none src/frontend/parse/decl/vector.cyr _mch_pres "    if (c0 == 0) { c0 = 0 - 8; }   # not read: as the template has it\n" => "" -> "C2 (x86"
+# mutant: second_binding_is_none src/frontend/parse/decl/vector.cyr _mch_pres "        if (c1 == 0) { c1 = 0 - 8; }\n" => "" -> "C2 (x86"
+# mutant: scalar_binding_of_the_template src/frontend/parse/decl/vector.cyr _mch_gres "            if (s > 0) { return s; }\n" => "" -> "C5 (x86"
+# mutant: pointer_call_unread src/frontend/parse/decl/handle.cyr _gu_ircs "{ return _gu_ircp(S, fi, r); }" => "{ _gu_miss = 1; return r; }" -> "C5 (x86"
+# mutant: pointed_scalar_unread src/frontend/parse/decl/handle.cyr _gu_ircp "            if (w > 0) { return _ic_pscalar(w); }\n" => "" -> "C5 (x86"
+# mutant: carrier_call_unread src/frontend/parse/fn/generic.cyr _gsc_call "{ return _gen_call_psid(S, a, o, gf); }" => "{ }" -> "C2 (x86"
+# mutant: locals_unread src/frontend/parse/decl/handle.cyr _gu_ircs "    if (GINFN(S) == 1) { return _gu_ircf(S, fi, r); }\n" => "" -> "C2 (x86"
+# mutant: float_binding_unread src/frontend/parse/decl/handle.cyr _gu_ircf "    if (t == 0 - 9 || t == 0 - 10) { return t; }\n" => "" -> "C5 (x86"
 # mutant: argument_asks_no_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        sa = _ppd_bad(S, a, e, sp, dw);\n" => "" -> "T1 (x86"
 # mutant: argument_said_twice src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (_tn_has(_pa_b) == 1) { return 0; }" => "" -> "T4 (x86"
 # mutant: argument_said_at_once src/frontend/parse/types/ptr_ann.cyr _pa_chk "    var w = _ppd_hold(S, sa, sp);" => "    var w = 0;" -> "T5 (x86"
@@ -421,6 +432,19 @@ BL='var b = Bx<P> { 1, 2, 6 }; var d = Bx<Z> { 3, 4, 7 }; var j = Bx<i64> { 5, 8
 # cg <statements>: the statements on line 9
 cg() { g "$CG$CM" "$1"; }
 row C1 "a call of two bindings, the second read from a first call at a type" 6 - "$(cg 'var l = P { 0, 0 }; l = *fg(&o, idq(&z)); return l.b;')"
+CK='fn k1(o: P, x: *Bx<i64>): i64 { return o.mb(x).n; } fn k2(o: P, x: *Bx<i64>): i64 { return o.m2(o, x).n; }\n'
+row C2 "a generic method's : *Bx<T>, by its list, by its argument, through a generic call: right in each place" 80 - \
+    "$(g "$CG$CM$CK" "$BL"'var r: *Bx<P> = o.mb<P>(&b); r = o.mb(&b); var h2: HB<P> = HB<P> { o.mb(idp(&b)), 1 }; h2.b = o.vb(idv(o), &b); '\
+'return r.n + h2.b.n + tk<P>(if (c) { o.mb(&b) } else { 0 }) + o.mb(&d).n + o.mb<i64>(&j).n + tk<P>(o.mb(&b)) + r.n + (*o.mb(&b)).n + o.mb(&j).n + o.m2(o, &j).n + k1(o, &j) + k2(o, &j) - 3;')"
+row C3 "... wrong" no \
+    "$(I 9:97 r '*Bx<Z>' 'o.mb<P>(&b)' '*Bx<P>'; A 9:114 r '*Bx<Z>' 'o.mb(idp(&b))' '*Bx<P>'
+    A 9:151 h2.b '*Bx<P>' 'o.mb(&d)' '*Bx<Z>'; P 9:167 'o.vb(idv(z), &d)' 'tk<P>'; I 9:204 t '*Bx<i64>' 'o.mb(&b)' '*Bx<P>')" \
+    "$(cg "$BL"'var r: *Bx<Z> = o.mb<P>(&b); r = o.mb(idp(&b)); var h2: HB<P>; h2.b = o.mb(&d); tk<P>(o.vb(idv(z), &d)); var t: *Bx<i64> = o.mb(&b);')"
+row C4 "... copied whole, and what it binds" 84 - \
+    "$(cg "$BL"'var l: Bx<P> = *o.mb(&b); var m2: Bx<P>; m2 = *o.mb<P>(&b); var a1, a2 = o.mb(&b).v.two(); '\
+'return l.n + l.v.b + m2.v.b * 10 + tv<P>(*o.mb(&b)) + szb(o.mb(&b)) + sz(o.mb(&b).v) + a2 * 10 - 2 * a1;')"
+row C5 "a generic method's : Bx<T> at an f64 and an i32" 44 - \
+    "$(cg 'var f = 1.5; var n: i32 = 5; return szb(o.mv(1.5)) + szb(o.mv(idv(1.5))) + szb(o.mv(idv(f))) + szb(o.mv<i32>(5)) + szb(o.pv(&n)) + szb(o.pv(idp(&n))) + szb(o.pv(idp(&f)));')"
 
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
@@ -452,7 +476,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=602   # 86 programs on 7 targets
+floor=630   # 90 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
