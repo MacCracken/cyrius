@@ -1,0 +1,91 @@
+# ganita_exact_sums_and_typed_args.tcyr — what ganita 1.6.0 added and changed (folded 6.8.7)
+#
+# The exact running sums use integer operations only and promise the same bits on every target; ganita's own CI ran them
+# on x86_64, and on aarch64, riscv64 and Windows under an emulator. hypot_cr of an infinity and a signalling NaN is that
+# NaN quieted (it was +inf), and ganita_f32_tanh_fast narrows a typed f64 (it read its low 32 bits). CHANGELOG [6.8.7]
+include "lib/ganita.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+fn _bits(x: f64): i64 { return load64(&x); }
+
+fn _f64(b): f64 {
+    var x: f64 = 0.0;
+    store64(&x, b);
+    return x;
+}
+
+fn _f32(b): f32 {
+    var x: f32 = 0.0;
+    store32(&x, b);
+    return x;
+}
+
+fn sums(): i64 {
+    test_group("a clock of 1/144 s, one hour long");
+    var s: GanitaSum64;
+    assert_eq(ganita_sum64_clear(&s), 0, "clear");
+    var step: f64 = 1.0 / 144.0;
+    var plain: f64 = 0.0;
+    for (var i = 0; i < 518400; i += 1) {
+        ganita_sum64_add(&s, step);
+        plain = plain + step;
+    }
+    assert_eq(_bits(ganita_sum64_f64(&s)), 0x40AC200000000000, "the sum reads 3600.0");
+    assert_neq(_bits(plain), 0x40AC200000000000, "a plain f64 does not");
+    assert_eq(ganita_sum64_cmp(&s, 3600.0), 0 - 1, "and it is still just below it");
+    var n: GanitaSum64;
+    ganita_sum64_clear(&n);
+    assert_eq(ganita_sum64_add_times(&n, step, 518400), 0, "add_times");
+    assert_eq(memeq(&n, &s, sizeof(GanitaSum64)), 1, "is the same sum, every word");
+
+    test_group("three sizes that a double cannot hold together");
+    ganita_sum64_clear(&s);
+    ganita_sum64_add(&s, _f64(0x7E37E43C8800759C));
+    ganita_sum64_add(&s, 1.0);
+    ganita_sum64_add(&s, _f64(0x01A56E1FC2F8F359));
+    ganita_sum64_sub(&s, _f64(0x7E37E43C8800759C));
+    ganita_sum64_sub(&s, 1.0);
+    assert_eq(_bits(ganita_sum64_f64(&s)), 0x01A56E1FC2F8F359, "1e300 + 1 + 1e-300 - 1e300 - 1 = 1e-300");
+    assert_eq(ganita_sum64_add(&s, _f64(0x7FF0000000000000)), 0 - 2, "an infinity is refused");
+    assert_eq(_bits(ganita_sum64_f64(&s)), 0x01A56E1FC2F8F359, "and changes nothing");
+
+    test_group("binary32 values and their products");
+    var p: GanitaSumProducts;
+    ganita_sum_products_clear(&p);
+    for (var j = 0; j < 1000; j += 1) { ganita_sum_products_add(&p, _f32(0x3DCCCCCD), _f32(0x3F8CCCCD)); }
+    assert_eq(ganita_sum_products_f32(&p), 0x42DC0001, "0.1f * 1.1f, 1000 times");
+    assert_eq(_bits(ganita_sum_products_f64(&p)), 0x405B800010E00002, "and in binary64");
+    var t: GanitaSum32;
+    ganita_sum32_clear(&t);
+    for (var k = 0; k < 10; k += 1) { ganita_sum32_add(&t, _f32(0x3DCCCCCD)); }
+    assert_eq(ganita_sum32_cmp(&t, 1.0), 1, "0.1f ten times is past 1, as 0.1f is more than 1/10");
+    return 0;
+}
+
+fn changed(): i64 {
+    test_group("hypot_cr of an infinity and a NaN");
+    var inf = 0x7FF0000000000000;
+    var h: f64 = ganita_f64_hypot_cr(_f64(inf), _f64(0x7FF0000000000001));
+    assert_eq(_bits(h), 0x7FF8000000000001, "a signalling one is quieted");
+    h = ganita_f64_hypot_cr(_f64(0xFFF0000000000123), _f64(inf));
+    assert_eq(_bits(h), 0xFFF8000000000123, "its sign and payload kept");
+    h = ganita_f64_hypot_cr(_f64(inf), _f64(0x7FF8000000000000));
+    assert_eq(_bits(h), inf, "a quiet one still gives +inf");
+    var g = ganita_f32_hypot_cr(_f32(0x7F800000), _f32(0x7F800001)) & 0xFFFFFFFF;
+    assert_eq(g, 0x7FC00001, "binary32: quieted too");
+
+    test_group("ganita_f32_tanh_fast takes an f32");
+    var d: f64 = 0.75;
+    var f: f32 = 0.75;
+    assert_eq(ganita_f32_tanh_fast(d) & 0xFFFFFFFF, 0x3F22991F, "a typed f64 is narrowed: tanh(0.75)");
+    assert_eq(ganita_f32_tanh_fast(f) & 0xFFFFFFFF, 0x3F22991F, "as the f32");
+    return 0;
+}
+
+sums();
+changed();
+
+var r = assert_summary();
+syscall(SYS_EXIT, r);
