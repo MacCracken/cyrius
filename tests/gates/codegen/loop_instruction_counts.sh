@@ -10,7 +10,7 @@
 # ROWS
 #   <target> <loop>   the count is at most the held one, and not more than 2 % under it: a gain is written down in the
 #                     change that makes it, or the next loss up to the old number goes unseen.
-#   lines             every held line was counted, and every count is held: 8 loops on each target.
+#   lines             8 counts for each target, and every held line was counted, but those of a target named as not run.
 # A red row prints the line to write when the change is meant. A target without its qemu-<arch> is named: exit 77.
 #
 # mutant: a_step_multiplies src/frontend/parse/expr/term.cyr EPTR_SCALE "if ((st & (st - 1)) == 0) {" => "if (st == 1) {" -> "x86_64 matmul"
@@ -19,6 +19,7 @@
 # mutant: cx_dividend_copied src/backend/cx/emit.cyr EMODR "CX_EMIT(S, 20, 0, 0, 1);" => "CX_EMIT(S, 2, 13, 0, 0); CX_EMIT(S, 20, 0, 0, 1);" -> "cx collatz"
 # mutant: wrong_loop benches/loops.cyr loop_fib_of "return loop_fib_of(n - 1) + loop_fib_of(n - 2);" => "return loop_fib_of(n - 2) + loop_fib_of(n - 2);" -> "the counter"
 # mutant: half_the_loops benches/loop_instructions.sh - "fib matmul lexid hash fields switch\"" => "fib\"" -> "lines"
+# mutant: one_target_less benches/loop_instructions.sh - "set -- x86_64 aarch64 riscv64 cx" => "set -- x86_64 aarch64 riscv64" -> "lines"
 # mutant: a_loss_passes tests/data/loop_instructions.txt - "x86_64 fib 9" => "x86_64 fib 8" -> "x86_64 fib"
 # mutant: a_gain_unsaid tests/data/loop_instructions.txt - "x86_64 hash 1" => "x86_64 hash 2" -> "x86_64 hash"
 # CHANGELOG [6.8.7]
@@ -51,8 +52,10 @@ while read -r t l n; do
     else ok "$t $l: $n"; fi
 done < "$T/now"
 ts=$(cut -d' ' -f1 "$T/now" | LC_ALL=C sort -u | wc -l)
-if [ "$ts" -ge 1 ] && [ "$rows" -eq $((ts * 8)) ]; then ok "lines: 8 loops on each of $ts targets"
-else bad "lines: $rows counts for $ts targets, not 8 for each"; fi
+un=$(awk -v c="$crc" 'FILENAME ~ /now$/ { n[$1 " " $2]; t[$1]; next } !(($1 " " $2) in n) && (c != 77 || ($1 in t)) { printf " %s %s,", $1, $2 }' "$T/now" "$T/held")
+if [ "$ts" -lt 1 ] || [ "$rows" -ne $((ts * 8)) ]; then bad "lines: $rows counts for $ts targets, not 8 for each"
+elif [ -n "$un" ]; then bad "lines: held and not counted:$un"
+else ok "lines: 8 loops on each of $ts targets"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: loop_instruction_counts: $GATE_FAILS row(s) red"; exit 1; fi
 if [ $crc -eq 77 ]; then echo "SKIP: loop_instruction_counts: $GATE_ROWS rows green, but: $(tr '\n' ' ' < "$T/err")"; exit 77; fi
