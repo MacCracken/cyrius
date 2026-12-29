@@ -1624,18 +1624,16 @@ fn _win_readlink(path, buf, bufsize): i64 {
     var ok = 0;
     # FSCTL_GET_REPARSE_POINT. A REPARSE_DATA_BUFFER: the tag, 4 bytes, then the offset and the length in bytes of the
     # substitute name and of the print name, 2 each; a symlink has 4 bytes of flags before the names, a junction none.
+    # The substitute name is where Windows goes. The print name is for display: whoever makes the link writes what he
+    # likes there, or nothing.
     if (_win_devio_p != 0) { ok = callptr(_win_devio_p, h, 0x900A8, 0, 0, &rb, 16384, &got, 0) & 0xFFFFFFFF; }
     syscall(SYS_CLOSE, h);
     if (ok == 0 || load32(&got) < 16) { return 0 - 5; }
     var tag = load32(&rb);
     var base = 16;
     if (tag == 0xA000000C) { base = 20; } elif (tag != 0xA0000003) { return 0 - 5; }
-    var off = load16(&rb + 12);
-    var n = load16(&rb + 14);
-    if (n == 0) {                                 # no print name: the substitute name
-        off = load16(&rb + 8);
-        n = load16(&rb + 10);
-    }
+    var off = load16(&rb + 8);
+    var n = load16(&rb + 10);
     if (base + off + n > load32(&got)) { return 0 - 5; }
     return _win_wtext(&rb + base + off, n / 2, buf, bufsize);
 }

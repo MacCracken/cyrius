@@ -13,6 +13,7 @@
 #   L5  (Windows) a junction, the link that needs no privilege: the full path it names, with `/` for `\`
 #   L6  (Windows) the forms in which Windows keeps a name, given to the function that reads them: a drive's and a
 #       share's lose the prefix, a volume's id keeps it
+#   L7  (Windows) a junction whose print name, which is for display, is not where it goes: the text is where it goes
 # A Windows account may not make a symlink without Developer Mode or elevation: L1 to L3 are named as not run then. A cx
 # guest on a Windows host is served no readlink (-38): the whole file is named as not run there.
 # ⚠ Under wine a symlink is a Unix one, and its text is read where wine keeps it.
@@ -146,6 +147,45 @@ fn form_rows(): i64 {
 }
 #endif
 
+#ifdef CYRIUS_TARGET_WIN
+# The ASCII `s` as UTF-16LE at `p`; how many bytes.
+fn wide_at(p, s): i64 {
+    var n = strlen(s);
+    for (var i = 0; i < n; i += 1) { store16(p + i * 2, load8(s + i)); }
+    return n * 2;
+}
+
+# The empty directory `name` becomes a junction that goes to `to` and displays `shown`. 1, or 0 when Windows refuses.
+fn junction_shows(name, to, shown): i64 {
+    var b[1024];
+    memset(&b, 0, 1024);
+    var tn = wide_at(&b + 16, to);
+    var sn = wide_at(&b + 18 + tn, shown);
+    store32(&b, 0xA0000003);                      # a mount point; then the bytes after this head of 8
+    store16(&b + 4, 12 + tn + sn);
+    store16(&b + 10, tn);
+    store16(&b + 12, tn + 2);
+    store16(&b + 14, sn);
+    var h = syscall(SYS_OPEN, name, 196609, 0);   # O_WRONLY | O_DIRECTORY | O_NOFOLLOW
+    if (h < 0) { return 0; }
+    var ctl = syscall(0xF014, syscall(0xF013, "kernel32.dll"), "DeviceIoControl");
+    var got[8];
+    var ok = callptr(ctl, h, 0x900A4, &b, 20 + tn + sn, 0, 0, &got, 0) & 0xFFFFFFFF;   # FSCTL_SET_REPARSE_POINT
+    syscall(SYS_CLOSE, h);
+    return ok != 0;
+}
+
+fn display_rows(): i64 {
+    test_group("6.8.7 — xreadlink: a junction that displays another name");
+    var j = at("shows");
+    assert_eq(xmkdir(j, 448), 0, "L7 a directory to make one of");
+    assert_eq(junction_shows(j, "\\??\\C:\\goes\\here", "C:\\shown"), 1, "L7 a junction with two names is made");
+    assert_eq(says(j, "C:/goes/here", 512), 1, "L7 the text is where it goes");
+    assert_eq(xrmdir(j), 0, "L7 it is taken away");
+    return 0;
+}
+#endif
+
 fn rows(): i64 {
     #ifdef CYRIUS_TARGET_CX
     var lb[8];
@@ -167,6 +207,7 @@ fn rows(): i64 {
     #ifdef CYRIUS_TARGET_WIN
     junction_rows();
     form_rows();
+    display_rows();
     xrmdir(at("to_dir"));
     #endif
     #ifndef CYRIUS_TARGET_WIN

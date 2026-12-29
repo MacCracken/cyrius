@@ -25,6 +25,7 @@
 # mutant: pair_as_two lib/syscalls_windows.cyr _win_wtext "if (_win_wpair(w, j, n) == 1) {" => "if (_win_wpair(w, j, n) == 2) {" -> "L3 ...and says them byte for byte"
 # mutant: backslashes_kept lib/syscalls_windows.cyr _win_wtext "if (cp == 92) { cp = 47; }" => "" -> "L5 the text is a full path"
 # mutant: share_loses_a_slash lib/syscalls_windows.cyr _win_wtext "j = 6; store8(w + 12, 92);" => "j = 7;" -> "L6 a share is //host/share"
+# mutant: print_name_believed lib/syscalls_windows.cyr _win_readlink "var off = load16(&rb + 8);\n    var n = load16(&rb + 10);" => "var off = load16(&rb + 12);\n    var n = load16(&rb + 14);" -> "L7 the text is where it goes"
 # mutant: goes_into_a_link lib/io.cyr xreadlink "return _win_readlink(path, buf, bufsize);" => "return 0 - 1;" -> "R1 ...and what its links name is whole"
 # mutant: linux_link_unseen lib/syscalls_windows.cyr _win_readlink "if (_win_name_is_link(path) == 0) {" => "if (0 == 0) {" -> "host links: expected"
 # mutant: link_to_a_directory_refused lib/syscalls_windows.cyr _win_unlink_eacces "if (_win_is_surrogate(at) == 1) { return syscall(0xF03B, path); }" => "" -> "U1 xunlink of a junction"
@@ -67,7 +68,7 @@ ran() {
     elif [ -z "$red" ]; then bad "$1: exit $rc, ${n:-no} rows passed (floor $2): $(tail -1 "$T/$1.out")"; fi
     if [ -n "$(ls -A "$T/$1.d")" ] && [ -z "$red" ]; then bad "$1: it left something behind: $(ls -A "$T/$1.d" | tr '\n' ' ')"; fi
 }
-ran xreadlink_reads_links 32
+ran xreadlink_reads_links 36
 ran tree_removal_keeps_link_targets 41
 
 # A link that Linux made, to a directory. wine lists it as a link, and the handle is the directory's: xreadlink answers the
