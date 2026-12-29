@@ -1449,6 +1449,12 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_pointer_store_refused.sh"
 # each spelling beside its plain one.
 _chk_gate "$ROOT/tests/gates/frontend/spelling_twins.sh"
 
+# 6.8.7 (the user's D3): what one spelling refuses, every spelling refuses. A value that is no word went into a place that takes a
+# word when it was written in a way the refusal did not read: a call through `fncallN(&f, ..)` as a branch of an `if` value was a
+# SIGSEGV, a vector's lane or a struct's first word went on as an integer. Each filed program and its twins, by the exact lines, on
+# every target.
+_chk_gate "$ROOT/tests/gates/frontend/refused_in_every_spelling.sh"
+
 # 6.8.6: the first store behind a `case` or a `default` is judged as any other. Right behind the label a vector's first
 # lane and a struct's first word were stored or added with no message, where the line below it is refused.
 _chk_gate "$ROOT/tests/gates/frontend/store_after_switch_label.sh"

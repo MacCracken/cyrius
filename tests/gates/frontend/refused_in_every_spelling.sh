@@ -1,0 +1,147 @@
+#!/bin/sh
+# tests/gates/frontend/refused_in_every_spelling.sh — 6.8.7
+#
+# WHAT ONE SPELLING REFUSES, EVERY SPELLING REFUSES (the user's D3, 2026-12-29). A value that is no word in a place that takes a
+# word is refused: a struct over 8 bytes as a branch of an if value, a vector in an integer. The refusals read the value by its
+# tokens, and a spelling that one did not know went through, with no message: an address, a lane, the first word of a struct, or a
+# crash. docs/development/issues/archived/2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md.
+#
+# ROWS: each filed program as it was filed, and its twins at top level, in a closure and in a generic. What is wanted is every
+# error and warning line of the compile, its place and its words: once at each wrong value. On every target
+#   A1 A2 A3  a branch `fncallN(&f, ..)` is what f returns: over 8 bytes (SIGSEGV), a vector, beside another kind (SIGSEGV), beside
+#             an integer (the struct's word, 6)
+#   K         what is taken as before, and what it gives
+#
+# mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
+# mutant: vector_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "        if (_is_simd_any(S, rs) == 1) { return 0 - 1; }\n" => "" -> "A1v (x86"
+set -u
+G=refused_in_every_spelling
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC=$(pwd)/$CC ;; esac
+[ -x "$CC" ] || { echo "FAIL: $G: no compiler at $CC"; exit 1; }
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: $G: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
+. "$ROOT/tests/gates/drivers.inc"
+export WINEPREFIX="$T/wp"
+trap '_wine_down "$T/wp"; rm -rf "$T"' EXIT
+ulimit -c 0 2> /dev/null || true
+unset CYRIUS_BOUNDS CYRIUS_COVERAGE CYRIUS_COVERAGE_FILE CYRIUS_DCE CYRIUS_IR CYRIUS_KERNEL CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_MONOMORPH \
+    CYRIUS_PIE CYRIUS_POISON CYRIUS_SYMS CYRIUS_TARGET_AGNOS CYRIUS_TARGET_EFI CYRIUS_TARGET_WIN CYRIUS_WX CYRIUS_DIAG_UNBUFFERED
+cd "$ROOT" || { echo "FAIL: $G: cannot cd to $ROOT"; exit 1; }
+mkdir -p "$T/cc"
+skips=0
+
+LEGS=""
+for d in $(drv_distinct target); do
+    drv_emit "$d" "$T/cc" || { echo "FAIL: $G: $d: $DRV_WHY"; exit 1; }
+    LEGS="$LEGS $d"
+    [ "$(drv "$d" runs)" = none ] && continue
+    drv_runs "$d" || { echo "  SKIP: the $(drv "$d" label) runs ($DRV_WHY); their programs are compiled"; skips=$((skips + 1)); }
+done
+
+# row <id> <exit status, or no: refused> <what> <the lines wanted, `line:column: words`, `-` none>, the program on stdin
+row() {
+    cat > "$T/p.cyr"
+    : > "$T/want"
+    [ "$4" = - ] || printf '%s\n' "$4" | sed 's/^/error:<source>:/' > "$T/want"
+    for d in $LEGS; do
+        leg=$(drv "$d" label)
+        rc=0
+        timeout 60 "$T/cc/$d.emit" < "$T/p.cyr" > "$T/p.$leg" 2> "$T/err" || rc=$?
+        grep -aE '^(error|warning):' "$T/err" > "$T/got" || true
+        if ! cmp -s "$T/got" "$T/want"; then
+            bad "$1 ($leg): $3: rc $rc, not as wanted: $(diff "$T/want" "$T/got" | grep '^[<>]' | cut -c1-230 | head -3 | tr '\n' '|')"
+            continue
+        fi
+        if [ "$2" = no ]; then
+            if [ "$rc" = 0 ] || [ -s "$T/p.$leg" ]; then bad "$1 ($leg): $3: BUILT"; else ok "$1 ($leg): $3: refused"; fi
+            continue
+        fi
+        if [ "$rc" != 0 ] || [ ! -s "$T/p.$leg" ]; then bad "$1 ($leg): $3: does not compile, rc $rc"; continue; fi
+        if ! drv_runs "$d"; then ok "$1 ($leg): $3: compiled"; continue; fi
+        x=0
+        DRV_TIMEOUT=60 drv_run "$d" "$T/cc" "$T/p.$leg" > /dev/null 2>&1 < /dev/null || x=$?
+        if [ "$x" = "$2" ]; then ok "$1 ($leg): $3: $2"; else bad "$1 ($leg): $3: exit $x, want $2"; fi
+        rm -f "$T/p.$leg.exe"
+    done
+}
+# with <id> <what> <the words wanted, or an exit status> <the program below $PRE, `@@` in front of each wrong value>: a row whose first
+# lines are $PRE's. The words are wanted once at every `@@`
+with() {
+    { printf '%s\n' "$PRE"; printf '%s\n' "$4"; } > "$T/marked"
+    sed 's/@@//g' "$T/marked" > "$T/with"
+    case $3 in
+        *[!0-9]*) ;;
+        *) row "$1" "$3" "$2" - < "$T/with"; return 0 ;;
+    esac
+    at=$(awk '{ while ((k = index($0, "@@")) > 0) { print NR ":" k; $0 = substr($0, 1, k - 1) substr($0, k + 2) } }' "$T/marked")
+    [ -n "$at" ] || { bad "$1: no @@ in the program"; return 0; }
+    row "$1" no "$2" "$(for w in $at; do printf '%s: %s\n' "$w" "$3"; done)" < "$T/with"
+}
+
+BIG="an if expression branch cannot be a struct value over 8 bytes: struct 'T3' - branch on a pointer (\`&x\`, or a \`*T\` value)"
+WIDE='an if expression branch cannot be a vector, u128 or slice value - branch on a pointer (&x)'
+MIX='if expression branches differ in type:'
+
+# ── A ── a branch that is a call through `&f`
+row A1 no "{ fncall1(&mt, 6) } else { fncall1(&mt, 7) }, 16 bytes" "6:47: $BIG
+6:72: $BIG" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct T3 { a: i64; b: i64; }
+fn mt(k: i64): T3 { var r = T3 { k, 9 }; return r; }
+fn m(): i64 { var c = 1; var b: T3 = if (c) { fncall1(&mt, 6) } else { fncall1(&mt, 7) }; return b.a; }
+alloc_init();
+syscall(60, m());
+P
+row A2 no "{ fncall1(&mf, 1) } else { fncall1(&mk, 2) }, an f64 and a struct" "7:71: $MIX struct 'Q' here, an f64 before it" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct Q { a: i64; }
+fn mk(k: i64): Q { var r = Q { k }; return r; }
+fn mf(k: i64): f64 { return 2.5; }
+fn m(): i64 { var c = 1; var b: Q = if (c) { fncall1(&mf, 1) } else { fncall1(&mk, 2) }; return b.a; }
+alloc_init();
+syscall(60, m());
+P
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct Q { a: i64; }
+struct T3 { a: i64; b: i64; }
+fn mk(k: i64): Q { var r = Q { k }; return r; }
+fn mt(k: i64): T3 { var r = T3 { k, 9 }; return r; }
+fn mv(k: i64): i64v2 { var v: i64v2; store64(&v, k); return v; }
+fn mi(k: i64): i64 { return k; }
+var c = 1;'
+with A3 "{ fncall1(&mk, 6) } else { 5 }" "$MIX an integer here, struct 'Q' before it" 'fn m(): i64 { var x = if (c) { fncall1(&mk, 6) } else { @@5 }; return x; }
+syscall(60, m());'
+with A3n "{ mk(6) } else { 5 }, the spelling by name" "$MIX an integer here, struct 'Q' before it" 'fn m(): i64 { var x = if (c) { mk(6) } else { @@5 }; return x; }
+syscall(60, m());'
+with A3c "{ callptr(&mk, 6) } else { 5 }" "$MIX an integer here, struct 'Q' before it" 'fn m(): i64 { var x = if (c) { callptr(&mk, 6) } else { @@5 }; return x; }
+syscall(60, m());'
+with A3b "{ 5 } else { fncall1(&mk, 6) }" "$MIX struct 'Q' here, an integer before it" 'fn m(): i64 { var x = if (c) { 5 } else { @@fncall1(&mk, 6) }; return x; }
+syscall(60, m());'
+with A1v "a vector: { fncall1(&mv, 6) } else { fncall1(&mv, 7) }" "$WIDE" 'fn m(): i64 { var b = if (c) { @@fncall1(&mv, 6) } else { @@fncall1(&mv, 7) }; return b; }
+syscall(60, m());'
+with A1i "{ fncall1(&mt, 6) } else { 5 }" "$BIG" 'fn m(): i64 { var x = if (c) { @@fncall1(&mt, 6) } else { 5 }; return x; }
+syscall(60, m());'
+with A3t "at top level" "$MIX an integer here, struct 'Q' before it" 'var x = if (c) { fncall1(&mk, 6) } else { @@5 };
+syscall(60, x);'
+with A3l "in a closure" "$MIX an integer here, struct 'Q' before it" 'fn m(): i64 { var f = |z| if (z) { fncall1(&mk, 6) } else { @@5 }; return fncall1(f, 1); }
+syscall(60, m());'
+with A3g "in a generic, used at an i64 and an i32" "$MIX an integer here, struct 'Q' before it" 'fn g<T>(t: T): i64 { return if (c) { fncall1(&mk, 6) } else { @@5 }; }
+fn m(): i64 { var n: i32 = 1; return g(1) + g<i32>(n); }
+syscall(60, m());'
+with K1 "control: one struct on both sides, an integer beside an integer, and a callee held in a variable" 67 'fn m(): i64 { var p = &mi; var a: Q = if (c) { fncall1(&mk, 6) } else { mk(5) }; var x = if (c) { fncall1(&mi, 4) } else { 5 }; var y = if (c) { fncall1(p, 3) } else { 5 }; return a.a * 10 + x + y; }
+syscall(60, m());'
+
+echo
+floor=84   # 12 programs on 7 targets
+if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
+if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
+if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
+echo "PASS: $G — $GATE_ROWS rows: what one spelling refuses, every spelling refuses"
