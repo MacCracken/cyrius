@@ -69,6 +69,9 @@ sign-off.
 - **No binary rename at v7.0.0.** The v6.0.0 `cc5 → cycc` + `cyrc → cybs` rename was the last one.
 - **The prior-major slot rotates at v7.0.0** to the last v6.x `cycc` — the same binary name, so the slot effectively
   retires (`build/cc5`, the last v5.x top compiler, holds it today; cc3 was dropped at v6.1.0).
+- **v7.0.0 starts a new CHANGELOG** (the user, 2026-12-29). Until then `CHANGELOG.md` holds the whole of v6, 6.0.0 on. At
+  v7.0.0 its entries move to `docs/development/archive/`, as those before 6.0.0 did
+  ([CHANGELOG-v1-5.md](archive/CHANGELOG-v1-5.md)), and its *Earlier releases* section names both files.
 - **A seed rotation, if one is needed, is part of v7.0.0** (the user, 2026-12-27): [roadmap_6.md](roadmap_6.md) § *A seed
   rotation*.
 
