@@ -2756,7 +2756,10 @@ global's) — in a fn, a `for` step or at top level — is *cannot assign 'w.n: 
 an operator's, `(mkp())`, a nested leaf, a generic struct's `*T` at `T = P2`) is refused too, as `var h: *P2 = mkp();`
 is (6.7.13's D14): a literal has no pointee to copy into (6.8.0; through 6.7.24 it stored the result's first word as
 the pointer, silently). In a generic, a field or literal element typed by `T` (`b.v = mkp();` with `b:
-Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A generic call in the
+Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A field that is a struct at
+every `T` is judged as in a plain fn, and leaves the generic that instance (6.8.6): `r.u = mkp();` with `struct F<T, U> { u:
+U; s: P2; b: Box<T>; p: *Box<T>; }` and `r: F<T, P2>`, a store into `r.s`, `r.b` or through `r.p`, and these elements of
+its literal; through 6.8.5 `g(5)` was refused for each. A generic call in the
 destination changes none of this (6.8.6; the user's decision D3, 2026-12-28): with `fn idp<U>(x: *U): *U`, `idp(&q).a =
 mkp();`, `*(k + ix(1)) = q;` and the like are refused in a plain fn, at top level and in a generic used at an i64, and
 so is `Box<i64> { mkp(), 1 }` in that generic; through 6.8.5 each stored the first word, silently. A struct-typed field
@@ -11018,7 +11021,10 @@ a generic method's `: U` at what its argument binds (`g(b.idv(q))`), a `Str` fie
 D2, 2026-10-22: through 6.7.16 each ran the i64 base — `sizeof(T)` 8 for a 16-byte `P2` — and a body
 reading `v.b` was refused as having no i64 instance; a program passing such a value now calls the
 struct's instance, and a 9+ byte one at the top level is refused "call it inside a fn" as `g(q)` of a
-struct global is). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
+struct global is). A generic method's `: *Box<T>`, its `: *T` at a scalar and its `: Box<T>` at a float or a narrow
+integer bind what they are at the call (6.8.6): with `fn m<T>(self, b: *Box<T>): *Box<T>`, `gx(o.m(&b))` binds what `gx(&b)`
+does, and `rd(o.mp(&n))` with `n: i32` and `fn mp<T>(self, p: *T): *T` reads 4 bytes; through 6.8.5 the first ran the i64
+base, the second read 8, and `gx(o.mk(1.5))` was refused. Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
 `T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
 it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
 or not). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or
