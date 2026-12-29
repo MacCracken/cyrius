@@ -1493,6 +1493,12 @@ fn _io_replace_target_in(root, rel): i64 {
     _io_contain_root = 0;
     _io_contain_req = 0;
     if (load8(rel) == 47) { return 0 - 22; }   # `rel` is RELATIVE to `root` (-EINVAL: a misuse)
+    #ifdef CYRIUS_TARGET_WIN
+    _io_contain_req = _io_under(root, rel, strlen(rel));   # the named path, as `_io_replace_target` answers there
+    if (_io_contain_req == 0) { return 0 - 12; }
+    return _io_contain_req;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
     var lb = alloc(4097);
     if (lb == 0) { return 0 - 12; }
     var cur = rel;                     # the current name, relative to `root`
@@ -1501,9 +1507,6 @@ fn _io_replace_target_in(root, rel): i64 {
         var full = _io_under(root, cur, strlen(cur));
         if (full == 0) { return 0 - 12; }
         if (hops == 0) { _io_contain_req = full; }
-        #ifdef CYRIUS_TARGET_WIN
-        return full;   # the named path, as `_io_replace_target` answers there
-        #endif
         var n = xreadlink(full, lb, 4096);
         if (n <= 0) { return full; }   # not a link (or absent: it will be created)
         if (n >= 4096) { return _io_contain_refuse(full, lb, 4095, 4, root); }
@@ -1574,6 +1577,7 @@ fn _io_replace_target_in(root, rel): i64 {
         hops += 1;
     }
     return 0 - 40;
+    #endif
 }
 
 # file_replace_atomic, following a link only inside `root` (_io_replace_target_in). 0, or a
