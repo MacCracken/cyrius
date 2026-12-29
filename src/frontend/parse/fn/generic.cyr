@@ -1822,6 +1822,30 @@ fn _gtf_has(S, a, e): i64 {
     if (a < 0) { return 0; }
     return _gtf_has(S, a, e);
 }
+# 6.8.6: how many T's a value of the type at token a holds (its parameters' names `e`'s), counted to `cap`; a pointer holds none,
+# a struct with no T in it counts as `cap`, for a T may be that struct. `_gtf_n` is the types read: a struct that contains
+# itself has no end.
+var _gtf_n = 0;
+fn _gtf_tn(S, a, e, cap): i64 {
+    if (a < 0) { return 1; }
+    _gtf_n = _gtf_n + 1;
+    if (TOKTYP(S, a) != 2 || _gtf_n > 1000) { return 0; }
+    if (TOKVAL(S, a) == L64(e)) { return _gtf_tn(S, L64(e + 8), L64(e + 32), cap); }
+    if (TOKVAL(S, a) == L64(e + 16)) { return _gtf_tn(S, L64(e + 24), L64(e + 32), cap); }
+    var g = FINDSTRUCT(S, TOKVAL(S, a)) - 1;
+    if (g < 0) { return 0; }
+    if (_gtf_has(S, a, e) == 0) { return cap; }
+    var n = 0;
+    var i = 0;
+    while (i < GETFCOUNT(S, g) && n < cap) {
+        _gtf_a = a;
+        _gtf_e = e;
+        var k = _gtf_step(S, GETFNAME(S, g, i));
+        if (k == 2) { n = n + _gtf_tn(S, _gtf_a, _gtf_e, cap - n); } else { n = n + 1 - k; }
+        i = i + 1;
+    }
+    return n;
+}
 # The first token of the second argument of the type-argument list that starts at token i, -1 when the list has one.
 fn _targ_2nd(S, i): i64 {
     var e = _tok_targs_close(S, i);

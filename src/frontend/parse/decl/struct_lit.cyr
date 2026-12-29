@@ -172,14 +172,19 @@ var _spi_pfi = 0 - 1;   # 6.7.15: ... the fn `_spi_pn` is the result of (a metho
 # LEAF of the nested field, exactly as before. CHANGELOG [6.6.12]
 fn _emit_struct_positional_init(S, target_idx, sid): i64 {
     _spi_pk = 0;
+    var lv = _spi_lv;
+    _spi_lv = 0;
     _spi_fields(S, target_idx, _sl_base_li, sid - 1, 0);
+    _spi_lv = lv;
     _spi_pk = 0;
     return 0;
 }
+var _spi_lv = 0;   # how deep the walk is in structs: 1 = the literal's own fields
 
 # Every field of struct `si`, based `base` bytes into the literal's object. `li` is the frame
 # slot captured at entry (-1 for a global), since an initialiser can hold a closure with its own.
 fn _spi_fields(S, tidx, li, si, base): i64 {
+    _spi_lv = _spi_lv + 1;
     var fc = GETFCOUNT(S, si);
     var fi = 0;
     while (fi < fc) {
@@ -191,6 +196,7 @@ fn _spi_fields(S, tidx, li, si, base): i64 {
         else { _spi_leaf(S, tidx, si, fi, off); }
         fi = fi + 1;
     }
+    _spi_lv = _spi_lv - 1;
     return 0;
 }
 fn _spi_is_nested(S, ft): i64 {
@@ -229,7 +235,12 @@ fn _spi_nested(S, tidx, li, ft, fnm, off): i64 {
             return _spi_took(S);
         }
         if (_spi_chain_has(S, ft, _spi_ps) == 0) {
+            var w = 0;
+            if (_slit_over_t(S) == 1) {   # 6.8.6: it may fill a T further down (`_gs_lit_els`), and one behind it another field
+                if (_spi_lv > 1 || est != _slt_o + 1 || _slit_fld_t(S, fnm) + _gth_dep(S, est, GTI(S)) > 0) { w = _gth_open(S); }
+            }
             _fsc_type_errf(S, _spi_pn, _spi_pfi, fnm, _spi_ps, ft);
+            _gth_close(S, w);
             return _spi_took(S);
         }
     }
@@ -254,14 +265,69 @@ fn _spi_short(S): i64 {
     var w = 0;
     var e = GTI(S);
     if (_gth_dep(S, _spi_open(S, e), e) == 1) { w = _gth_open(S); }   # 6.8.6
+    elif (_slit_over_t(S) == 1) { if (_gth_in(_slt_o, e) == 1) { w = _gth_open(S); } }   # an element's error is held: nor is their count known
     ERR_MSG(S, "missing struct field in initializer", 35);
     _gth_close(S, w);
     return 0;
 }
 # ⛔ 6.8.6 — AT AN i64 `Bx<TT> { x, 1 }` WITH `x: T` IS SHORT OF A FIELD, AT A TT IT IS WHOLE. In a generic's base such an
 # error is held (6.8.5's D1). The `{` of the literal whose `}` is token e. CHANGELOG [6.8.6]
-fn _spi_open(S, e): i64 {
-    var d = 0;
+fn _spi_open(S, e): i64 { return _spi_open_at(S, e, 0); }
+# ⛔ 6.8.6 — THE LITERAL AROUND THE CURSOR, WHEN IT IS ONE OVER T (`Bx<T> { .. }`, its list names a type parameter of the generic
+# being read): 1, its struct's name at `_slt_nm`, its `{` at `_slt_o`, the generic `_slt_fi`. Else 0. CHANGELOG [6.8.6]
+var _slt_nm = 0;
+var _slt_o = 0;
+var _slt_fi = 0;
+fn _slit_over_t(S): i64 {
+    var fi = _gth_base(S);
+    if (fi >= 0) { fi = _gtw_tf(fi); } elif (_unp_on == 1) { fi = _unp_gf; }
+    if (fi < 0) { return 0; }
+    _slt_o = _spi_open_at(S, GTI(S) - 1, 1);
+    _slt_fi = fi;
+    var i = _slt_o - 1;
+    var d = _targ_gt_n(TOKTYP(S, i));
+    var r = 0;
+    while (d > 0 && i > 1) {
+        i = i - 1;
+        if (TOKTYP(S, i) == 2) { if (_is_tparam_of(S, fi, TOKVAL(S, i)) == 1) { r = 1; } }
+        d = d + _targ_gt_n(TOKTYP(S, i));
+        if (TOKTYP(S, i) == 19) { d = d - 1; }
+    }
+    _slt_nm = i - 1;
+    return r;
+}
+# ... 1 = its field `fld` has a T in its type.
+fn _slit_fld_t(S, fld): i64 {
+    _slit_env(S);
+    var k = _gtf_step(S, fld);
+    if (k == 2) { return _gtf_has(S, _gtf_a, _gtf_e); }
+    return k == 0;
+}
+fn _slit_env(S): i64 {
+    var p = GFTP(S, _slt_fi);
+    _gtf_a = _slt_nm;
+    _gtf_e = 0;
+    _gtf_e = _gtf_env((p & 0xFFFFFFFF) - 1, 0 - 1, (p >> 32) - 1, 0 - 1);
+    return 0;
+}
+# ... 1 = it has more T's to fill than elements that are values of T, or a struct one of these may be: how many elements it
+# takes is each instance's. Its `}` is token e.
+fn _slit_free(S, e): i64 {
+    var k = _slt_o + 1;
+    var m = 0;
+    _gtd_load(S, _slt_fi);
+    while (k < e) {
+        var b = _slit_eend(S, k);
+        if (b < 0) { b = e; }
+        if (_gtd_any(S, _slt_fi, k, b) == 1) { m = m + _gtd_x(S, _slt_fi, k, b); }
+        k = b + 1;
+    }
+    _slit_env(S);
+    _gtf_n = 0;
+    return _gtf_tn(S, _gtf_a, _gtf_e, m + 1) > m;
+}
+# ... the `{` that leaves d of them open behind it, read back from token e.
+fn _spi_open_at(S, e, d): i64 {
     while (e > 0) {
         var t = TOKTYP(S, e);
         if (t == 14) { d = d + 1; }

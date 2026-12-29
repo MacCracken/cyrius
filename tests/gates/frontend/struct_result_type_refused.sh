@@ -237,7 +237,17 @@
 # mutant: M-SWTF3 src/frontend/parse/decl/handle.cyr _gs_lit_els "(S, TOKVAL(S, _gtf_a)) > 0) { x = 0 - 2; }" => "(S, TOKVAL(S, _gtf_a)) > 0) { }" -> "SWTF6 "
 # mutant: M-SWTF4 src/frontend/parse/decl/handle.cyr _gtf_pcar "    return 1;" => "    return 0;" -> "SWTF1 "
 # mutant: M-SWTF5 src/frontend/parse/decl/handle.cyr _gs_lit_fixed "    if (TOKTYP(S, _gtf_a + 1) == 19) { return 1; }\n" => "" -> "SWTF2 "
-# mutant: M-SWTF6 src/frontend/parse/decl/handle.cyr _gs_lit_els "{ fld = TOKVAL(S, k); k = k + 2; x = 0 - 2; }" => "{ k = k + 2; x = 0 - 2; }" -> "SWTF7 "
+# mutant: M-SWTF6 src/frontend/parse/decl/handle.cyr _gs_lit_els "{ fld = TOKVAL(S, k); k = k + 2; x = 0 - 2; }" => "{ k = k + 2; x = 0 - 2; }" -> "SWTF5 "
+# mutant: M-SWTG1 src/frontend/parse/decl/handle.cyr _gs_lit_els "            if (fx == 1 && fld >= 0) { fx = _gs_lit_leaf(S, _gs_vsid(S, fi, k, _gs_expr_end(S, k))); }\n" => "" -> "SWTG2 "
+# mutant: M-SWTG2 src/frontend/parse/decl/handle.cyr _gs_lit_sres "_targ_gt_n(TOKTYP(S, i - 1))" => "(TOKTYP(S, i - 1) == 20) + (TOKTYP(S, i - 1) == 39) * 2" -> "SWTG2b "
+# mutant: M-SWTG3 src/frontend/parse/decl/handle.cyr _gs_lit_els "        var fx = 1;\n" => "        var fx = 0;\n" -> "SWTG3 "
+# mutant: M-SWTG4 src/frontend/parse/decl/handle.cyr _gs_lit_leaf "        if (_gtf_is(S, _gtf_a, _gtf_e, vs) == 1) { return 1 + (n > 1); }\n" => "" -> "SWTF2 "
+# mutant: M-SWTG5 src/frontend/parse/deref_store.cyr _dsr_lit "    if (h == 0) { h = _slit_over_t(S); }" => "" -> "SWTG4 "
+# mutant: M-SWTG6 src/frontend/parse/decl/struct_lit.cyr _spi_nested "{ w = _gth_open(S); }" => "{ }" -> "SWTG4b "
+# mutant: M-SWTG7 src/frontend/parse/decl/struct_lit.cyr _spi_nested "_slit_fld_t(S, fnm) + _gth_dep(S, est, GTI(S)) > 0" => "1 == 1" -> "SWTG9b "
+# mutant: M-SWTG8 src/frontend/parse/decl/gvar.cyr _slit_rbrace "if (_slit_more(S) == 0) { ERR_EXPECT(S, 14); }" => "ERR_EXPECT(S, 14);" -> "SWTG5 "
+# mutant: M-SWTG9 src/frontend/parse/decl/gvar.cyr _slit_more "    if (_unp_on == 1) {" => "    if (_unp_on == 7) {" -> "SWTG6 "
+# mutant: M-SWTG10 src/frontend/parse/decl/gvar.cyr _slit_more "    if (_slit_free(S, e) == 0) { return 0; }\n" => "" -> "SWTG8 "
 # mutant: M-SWTS1 src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "        if (kt == 19) { if (_gs_p1end == 1) { return _tok_type_sid(S, k); } }\n" => "" -> "SWTS1 "
 # mutant: M-SWTS2 src/frontend/parse/fn/generic.cyr _gs_gopen "                return e + 1;" => "                return 0 - 1;" -> "SWTS2 "
 # mutant: M-SWTS4 src/frontend/parse/decl/handle.cyr _gs_dx_chain "_gs_gopen(S, fi, b) == o" => "_gcall_open(S, b) == o" -> "SWTS4 "
@@ -3100,7 +3110,47 @@ fn m(): i64 { return h(5, mk()); }'"$XTE" one
 swtf "SWTF3 T's own field: r.v = t;" 'var r: Ft<T, TT>; r.v = t;'
 swtf "SWTF4 T's own element" 'var c: Bx<T>; var r: Ft<T, TT> = Ft<T, TT> { t, t, t, c, 0 };'
 swtf "SWTF5 ... by its name" 'var r: Bx<T> = Bx<T> { n: 3, v: t };'
-swtf "SWTF6 ... behind two that are a struct's leaves" 'var c: Bx<T>; var r: Ft<T, TT> = Ft<T, TT> { 1, 2, t, t, c, 0 };'
+refuse "SWTF6 ... behind two that are a struct's leaves" "cannot assign 'v: i64' from 't', which is the struct 'TT'" "$XTF"'fn h<T>(x: T, t: TT): T { var c: Bx<T>; var r: Ft<T, TT> = Ft<T, TT> { 1, 2, t, t, c, 0 }; return x; }
+fn m(): i64 { return h(5, mk()); }'"$XTE" one
+# SWTG (6.8.6, the review of the rows above) - AN ELEMENT MAY FILL A T FURTHER DOWN. `Bx<Bx<T>> { mk(), 8, 5 }` is right at T = TT, and
+# so are `Ft<T, TT> { 1, 2, t, .. }` and `Bx<T> { 7, 8, 5 }`. The base judges what an i64 makes of them, and what it holds is said where
+# the base is used. The first cut of SWTF refused the first where it is written; 6.8.5 refused the last, and `>>> {` at a struct.
+XTH="$XTF"'struct Vs<T> { s: TT; v: T; n: i64; }
+fn m9(): i64 { return 9; }
+'
+accept "SWTG1 a struct that fills the T of a nested Bx<T>, by its place" "$XTH"'fn k<T>(x: T, t: TT): i64 {
+    var r = Bx<Bx<T>> { mk(), 8, 5 }; var s = Bx<Bx<T>> { t, 8, r.n }; var u: Ft<T, TT> = Ft<T, TT> { t, x, t, mk(), 4, 0 };
+    var w = Bx<Bx<Bx<T>>> { mk(), 7, 8, 5 }; var z = Bx<Bx<Bx<T>>> { bx(t), 6, 3 };
+    return s.n + s.v.n + u.b.n + w.v.v.n + z.v.v.n + z.n;
+}
+fn m(): i64 { var t = mk(); return k(t, t); }'"$XTE" 32 'syscall(60, 32);'
+refuse "SWTG2 ... at an i64" "$XTG" "$XTH"'fn h<T>(x: T, t: TT): i64 { var r = Bx<Bx<T>> { t, 8, 5 }; return r.n; }
+fn m(): i64 { return h(5, mk()); }'"$XTE" one
+refuse "SWTG2b ... a list that ends in >>>" "$XTG" "$XTH"'fn h<T>(x: T, t: TT): i64 { var r = Bx<Bx<Bx<T>>> { t, 7, 8, 5 }; return r.n; }
+fn m(): i64 { return h(5, mk()); }'"$XTE" one
+accept "SWTG3 right at an i64: a struct behind elements that are a struct's leaves" "$XTH"'fn k<T>(x: T, t: TT, c: Bx<T>): i64 {
+    var r: Ft<T, TT> = Ft<T, TT> { 1, 2, x, t, c, 0 }; var s = Bx<Vs<Bx<T>>> { t, c, 4, 5 }; return r.u.b + r.f.b + s.v.n + s.n;
+}
+fn m(): i64 { var t = mk(); return k(5, t, bx(5)) + k(t, t, bx(t)); }'"$XTE" 38 'syscall(60, 38);'
+accept "SWTG4 what is no element of a TT at an i64: a T into a TT, then the T" "$XTH"'fn k<T>(x: T, t: TT): i64 { var r = Vs<T> { x, t, 5 }; return r.s.b + r.v.b + r.n; }
+fn m(): i64 { var t = mk(); return k(t, t); }'"$XTE" 21 'syscall(60, 21);'
+accept "SWTG4b ... a TT into a Bx<T>, behind elements that are a struct's leaves" "$XTH"'fn k<T>(x: T, t: TT): i64 { var r = Vs<Bx<T>> { 1, 2, t, 8, 5 }; return r.v.v.b + r.v.n + r.n; }
+fn m(): i64 { var t = mk(); return k(t, t); }'"$XTE" 21 'syscall(60, 21);'
+accept "SWTG5 more elements than at an i64" "$XTH"'fn k<T>(x: T, t: TT): i64 { var u: Vs<T>; u.s = t; var r = Bx<T> { 7, 8, 5 }; return r.n + sizeof(T); }
+fn m(): i64 { var t = mk(); return k(t, t); }'"$XTE" 21 'syscall(60, 21);'
+accept "SWTG6 ... in a generic nothing calls" "$XTH"'fn k<T>(x: T): i64 { var r = Bx<T> { 7, 8, 5 }; return r.n; }
+fn m(): i64 { return m9(); }'"$XTE" 9 'syscall(60, 9);'
+refuse "SWTG7 ... at an i64" "17:44: expected '}', got number 5" "$XTH"'fn k<T>(x: T): i64 { var r = Bx<T> { 7, 8, 5 }; return r.n; }
+fn m(): i64 { return k(5); }'"$XTE" one
+refuse "SWTG8 ... one too many at every T, in a generic nothing calls" "expected '}', got number 5" "$XTH"'fn k<T>(x: T): i64 { var r = Bx<T> { x, 8, 5 }; return r.n; }
+fn m(): i64 { return m9(); }'"$XTE" one
+refuse "SWTG9 a struct of another type into a field that has no T, in a generic nothing calls" "cannot copy 'c' into a struct field of a different struct type: 's'" "$XTH"'fn k<T>(x: T, c: Bx<i64>): i64 { var r = Vs<T> { c, x, 5 }; return r.n; }
+fn m(): i64 { return m9(); }'"$XTE" one
+refuse "SWTG9b ... by a longer list" "cannot copy 'c' into a struct field of a different struct type: 's'" "$XTH"'fn k<T>(x: T, c: Bx<i64>): i64 { var r = Vs<Bx<Bx<T>>> { c, x, 1, 2, 5 }; return r.n; }
+fn m(): i64 { return m9(); }'"$XTE" one
+refuse "SWTG10 a struct that contains itself: that error alone about it" "field 'v' makes a struct contain itself" "$XTH"'struct Sl<T> { v: Sl<T>; n: i64; }
+fn k<T>(x: T, t: TT): i64 { var r = Sl<T> { t, 5 }; return 1; }
+fn m(): i64 { return m9(); }'"$XTE"
 
 refuse "SWTC1 h.k += g(t); g's first call at a type, whose body has a field's += of its own" "cannot assign 'h\.k: i32' from 'g', which returns the struct 'TT'" \
     "$XTP"'struct Hk { k: i32; j: i64; }
@@ -4522,10 +4572,10 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
-# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2908 with SWTF and 2909 with SWTC1, 2824; 2915 with FE20.
+# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2908 with SWTF and 2909 with SWTC1, 2824; 2915 with FE20, 2928 with SWTG, 2840.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 2824 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2824"; exit 1
+if [ $((nrefuse + naccept)) -lt 2840 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2840"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0

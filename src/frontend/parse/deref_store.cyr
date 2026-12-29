@@ -478,6 +478,7 @@ fn _dsr_lit(S, ti, si, fi): i64 {
     if (_dsr_rec(S, ti) == 0) { return 0; }
     if (_fld_ptr_sid(S, si, fi) == _dsr_sid) { if (_dsr_isv == 1) { return 0; } }
     var h = _dsr_lit_tp(S, si);
+    if (h == 0) { h = _slit_over_t(S); }   # 6.8.6: a P's leaf in a `VS<T>` literal: at a struct T it may be the next field
     _dsr_tm = 2;
     _dsr_tk = ((si + 1) << 16) | fi;
     _dsr_tnm = GETFNAME(S, si, fi);

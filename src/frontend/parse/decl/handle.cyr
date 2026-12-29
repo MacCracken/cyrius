@@ -619,6 +619,42 @@ fn _gs_lit_fixed(S, fi, nm, fld): i64 {
     if (TOKTYP(S, _gtf_a + 1) == 19) { return 1; }
     return _gtf_pcar(S);
 }
+# ... an element of struct `vs` for the field just followed, one with no T or a carrier over T: 1 = the field is of that struct
+# at an i64, 2 = the element fills a first part of it that is no T (`G<P, T>`'s `u: P`), 0 = a T: `Bx<Bx<T>> { mkp(), 8, 5 }`
+# is right at T = P, and at no scalar. CHANGELOG [6.8.6]
+fn _gs_lit_leaf(S, vs): i64 {
+    if (vs <= 0) { return 1; }
+    if (_gtf_has(S, _gtf_a, _gtf_e) == 0) { return 2 - _gtf_is(S, _gtf_a, _gtf_e, vs); }
+    var n = 0;   # a struct that contains itself (refused where it is declared) has no last field
+    while (_gtf_a >= 0 && n < 64) {
+        n = n + 1;
+        if (TOKTYP(S, _gtf_a) != 2) { return _gtf_pcar(S); }
+        if (_gtf_is(S, _gtf_a, _gtf_e, vs) == 1) { return 1 + (n > 1); }
+        var g = FINDSTRUCT(S, TOKVAL(S, _gtf_a));
+        if (g <= 0) { return 1; }
+        if (GETFCOUNT(S, g - 1) == 0) { return 1; }
+        if (_gtf_step(S, GETFNAME(S, g - 1, 0)) != 2) { return 2; }
+        if (_gtf_has(S, _gtf_a, _gtf_e) == 0) { return 2; }
+    }
+    if (n == 64) { return 1; }
+    return 0;
+}
+# 1 = the type at token a, its parameters' names `e`'s and T an i64, is c: a struct, or a scalar's code.
+fn _gtf_is(S, a, e, c): i64 {
+    if (a < 0) { return c == 0 - 8; }
+    if (TOKTYP(S, a) != 2) { return 1; }
+    if (TOKVAL(S, a) == L64(e)) { return _gtf_is(S, L64(e + 8), L64(e + 32), c); }
+    if (TOKVAL(S, a) == L64(e + 16)) { return _gtf_is(S, L64(e + 24), L64(e + 32), c); }
+    var g = FINDSTRUCT(S, TOKVAL(S, a));
+    if (g <= 0) { return c <= 0; }
+    if (TOKTYP(S, a + 1) != 19) { return c == g; }
+    if (c <= 0) { return 0; }
+    if (_ppd_gen(S, c) != g) { return 0; }
+    if (_gtf_is(S, a + 2, e, _ppd_garg(S, c, g, 0)) == 0) { return 0; }
+    a = _targ_2nd(S, a + 2);
+    if (a < 0) { return 1; }
+    return _gtf_is(S, a, e, _ppd_garg(S, c, g, 1));
+}
 # 1 = the type just followed is `*G<..>`.
 fn _gtf_pcar(S): i64 {
     if (_gtf_a < 0) { return 0; }
@@ -631,17 +667,14 @@ fn _gtf_pcar(S): i64 {
 # scalar T a T-typed field is a word (`_dsr_lit` refuses a word field's in a plain fn; the base parse leaves a generic
 # struct's to each instance), so the generic has no scalar instance; at T a struct the field copies. CHANGELOG [6.7.17]
 fn _gs_lit_sres(S, fi, i): i64 {
-    var c = TOKTYP(S, i - 1);
-    if (c != 20) { if (c != 39) { return 0; } }
     var j = i - 2;
-    var d = 1;
-    if (c == 39) { d = 2; }
+    var d = _targ_gt_n(TOKTYP(S, i - 1));   # 6.8.6: `>>>` too: `Bx<Bx<Bx<T>>> { mkp(), 7, 8, 5 }`, right at T = P, was refused
+    if (d == 0) { return 0; }
     var tp = 0;
     while (d > 0) {
         if (j <= _gs_open) { return 0; }
         var t = TOKTYP(S, j);
-        if (t == 20) { d = d + 1; }
-        if (t == 39) { d = d + 2; }
+        d = d + _targ_gt_n(t);
         if (t == 19) { d = d - 1; }
         if (t == 2) { if (_is_tparam_of(S, fi, TOKVAL(S, j)) == 1) { tp = 1; } }
         if (t == 5 || t == 13 || t == 14) { return 0; }
@@ -653,8 +686,9 @@ fn _gs_lit_sres(S, fi, i): i64 {
     return _gs_lit_els(S, fi, i, j);
 }
 # ... the elements of the literal whose `{` is at token i (its struct's name at token nm): 1 at the first struct result
-# over 8 B, a named element's `name:` stepped over. 6.8.6: not into a field that is a struct at every T (`_gs_lit_fixed`). x is
-# the field an element by its place fills, below 0 when it is not known: an element before it may be a leaf of a struct's.
+# over 8 B that fills a T, a named element's `name:` stepped over. 6.8.6: not one into a field that is a struct at every T
+# (`_gs_lit_fixed`). x is the field an element by its place fills, below 0 when it is not known, for an element before it may be
+# a leaf of a struct's: the base's own parse judges that one, and holds the error (`_spi_nested`, `_dsr_lit`).
 fn _gs_lit_els(S, fi, i, nm): i64 {
     var k = i + 1;
     var g = FINDSTRUCT(S, TOKVAL(S, nm)) - 1;
@@ -663,14 +697,16 @@ fn _gs_lit_els(S, fi, i, nm): i64 {
         var fld = 0 - 1;
         if (x >= 0 && x < GETFCOUNT(S, g)) { fld = GETFNAME(S, g, x); }
         if (TOKTYP(S, k) == 2) { if (TOKTYP(S, k + 1) == 49) { fld = TOKVAL(S, k); k = k + 2; x = 0 - 2; } }
-        var fx = 0;
+        var fx = 1;
         if (fld >= 0) { fx = _gs_lit_fixed(S, fi, nm, fld); }
         if (_gs_sres_big(S, fi, k) == 1) {
+            if (fx == 1 && fld >= 0) { fx = _gs_lit_leaf(S, _gs_vsid(S, fi, k, _gs_expr_end(S, k))); }
             if (fx == 0) {
                 _gsw_k = 3;
                 _gsw_ti = nm;
                 return 1;
             }
+            if (fx == 2) { x = 0 - 2; }
         } elif (fx == 1 && _gtf_a >= 0) { if (TOKTYP(S, _gtf_a) == 2) { if (FINDSTRUCT(S, TOKVAL(S, _gtf_a)) > 0) { x = 0 - 2; } } }
         if (x >= 0) { x = x + 1; }
         k = _gs_expr_end(S, k);
