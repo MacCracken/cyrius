@@ -678,15 +678,22 @@ fn ot_mult(c, n): i64 {
 # Linux, aarch64's 59 on an arm64 Mac, the two of the machines whose emitter ends such a call in a branch round its last
 # word. Elsewhere it is a write of no bytes. Both answer 0. (An x86_64 Mac has a pipe too, but the runner of the gates,
 # tests/fixtures/darwin_x86_run.cyr, does not.)
-fn ot_target(t, nr): i64 {
-    os("#ifdef CYRIUS_TARGET_");
-    os(t);
-    if (nr == 59) { os("\n#ifdef CYRIUS_ARCH_X86\nvar NP = 1; var NA = 1;\n#else"); }
-    os("\nvar NP = ");
+fn ot_pipe(nr): i64 {
+    os("var NP = ");
     oi(nr);
-    if (nr == 1) { os("; var NA = 1;\n#endif\n"); } else { os("; var NA = &FD;\n#endif\n"); }
-    if (nr == 59) { os("#endif\n"); }
-    return 0;
+    if (nr == 1) { return os("; var NA = 1;\n"); }
+    return os("; var NA = &FD;\n");
+}
+fn ot_pipes(): i64 {
+    os("#ifdef CYRIUS_TARGET_LINUX\n");
+    ot_pipe(22);
+    os("#else\n#ifdef CYRIUS_TARGET_MACOS\n#ifdef CYRIUS_ARCH_X86\n");
+    ot_pipe(1);
+    os("#else\n");
+    ot_pipe(59);
+    os("#endif\n#else\n");
+    ot_pipe(1);
+    return os("#endif\n#endif\n");
 }
 fn ot_whead(): i64 {
     os("include \"lib/atomic.cyr\"\n");
@@ -694,10 +701,7 @@ fn ot_whead(): i64 {
     os("struct Q { a: i32; }\n");
     os("var N1 = 1;\nvar N2 = 2;\nvar N3 = 3;\nvar FD: i32[4];\n");
     os("var NL: u8[8] = { 10, 10, 10, 10, 10, 10, 10, 10 };\n");
-    ot_target("LINUX", 22);
-    ot_target("MACOS", 59);
-    ot_target("WIN", 1);
-    ot_target("CX", 1);
+    ot_pipes();
     os("fn cl(): i64 { if (NP != 1) { syscall(3, FD[0]); syscall(3, FD[1]); } return 0; }\n");
     os("fn mS(a, b): S { var s: S = S { a, b, a, b, a - b }; return s; }\n");
     os("fn mP(a, b): P { var s: P = P { a, b }; return s; }\n");

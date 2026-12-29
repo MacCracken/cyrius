@@ -76,9 +76,9 @@ norm 300 c1453483d32bfc3a
 loop 100 5d237f91f1a6818e
 trap 100 89195b873c4fa2f1
 div 100 819e52d69f4704d4
-wide 300 77ee3944b9941001
-coro 100 c75ce9365acd2278
-fall 100 eefde5fbabab0dad
+wide 300 6edbd6310fcb88f7
+coro 100 2eae8dd07ebea594
+fall 100 c9faea08eb7072b5
 EOF
 
 # ── G ────────────────────────────────────────────────────────────────────────────────────────────

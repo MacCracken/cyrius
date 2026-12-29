@@ -717,10 +717,13 @@ fn r_test(list): i64 {
         hc_sba(tail, hc_mk(ot_buf, ot_n));
         ot_n = 0;
     }
-    os("\nfn main(): i64 {\n");
+    os("\nfn main(): i64 {\n    #ifdef CYRIUS_TARGET_AGNOS\n");
+    os("    assert_skip(\"the programs: they write and close by Linux's numbers in a variable, ");
+    os("and agnos has its own\");\n");
+    os("    #else\n");
     y_take();
     hc_sba(y_out, hc_sbend(tail));
-    os("    return assert_summary();\n}\nvar r = main();\nsyscall(60, r);\n");
+    os("    #endif\n    return assert_summary();\n}\nvar r = main();\nsyscall(60, r);\n");
     y_take();
     hc_out(hc_sbend(y_out));
     return 0;
