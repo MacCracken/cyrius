@@ -120,7 +120,10 @@ fn gc_cmp_infer(): i64 { var a = 1; var b = 2; var c = 3; var d = 4; var p = Pt 
 # ── ... and a generic method's `l.mk<i64, i64>(..)` ─────────────────────────────────────────────
 struct Pw { s: Pt; n: i64; }
 struct Pn { n: i64; }
+struct Gz { y: i64; }
+var Gz = 5;
 impl Pt {
+    fn mz<A, B>(self, k: i64): i64 { return sizeof(A) + sizeof(B) + k; }
     fn mk<A, B>(self, a: A, b: B): i64 { return a * 10 + b; }
     fn mq<A, B>(self, p: *A, b: B): *A { return p; }
 }
@@ -133,6 +136,10 @@ fn gm_tuple(): i64 { var l: Pt = Pt { 7, 9 }; var t = (l.mk<i64, i64>(1, 2), 7);
 fn gm_elem(): i64 { var l: Pt = Pt { 7, 9 }; var q: Pt = Pt { 3, 4 }; var w: Pw = Pw { *l.mq<Pt, i64>(&q, 1), 5 }; return w.s.y * 10 + w.n; }
 fn gm_clos(): i64 { var l: Pt = Pt { 7, 9 }; var b = 3; var c = |n| l.mk<i64, i64>(n, 2) + b; return fncall1(c, 1); }
 fn gm_closf(): i64 { var b = 3; return fncall1(|n| pk<i64, i64>(n, 2) + b, 1); }
+fn gm_const(): i64 { const Pt = 5; const Pw = 7; var p: Pn = Pn { 3 }; return sz3(p.n < Pt, Pw > (3), p); }
+fn gm_cloc(): i64 { var Pt = 5; var Pw = 7; var p: Pn = Pn { 3 }; return apz(|n| p.n < Pt, Pw > (3)); }
+fn gm_clov(): i64 { var l: Pt = Pt { 7, 9 }; var b = 3; return apz(|n| l.mz<Gz, i64>(n) + b, 4); }
+fn apz(f, n): i64 { return fncall1(f, 2) * 10 + n; }
 fn gm_cmp(): i64 { var Pt = 5; var Pw = 7; var p: Pn = Pn { 3 }; return sz3(p.n < Pt, Pw > (3), p); }
 
 fn rows(): i64 {
@@ -178,6 +185,9 @@ fn rows(): i64 {
     assert_eq(gm_elem(), 45, "Pw { *l.mq<Pt, i64>(&q, 1), 5 } copies q");
     assert_eq(gm_clos(), 15, "|n| l.mk<i64, i64>(n, 2) + b captures b");
     assert_eq(gm_closf(), 15, "|n| pk<i64, i64>(n, 2) + b captures b");
+    assert_eq(gm_const(), 82, "... with local consts of these names");
+    assert_eq(gm_cloc(), 11, "apz(|n| p.n < Pt, Pw > (3)) has two arguments");
+    assert_eq(gm_clov(), 214, "|n| l.mz<Gz, i64>(n) + b, Gz a type and a variable, is a call and captures b");
     assert_eq(gm_cmp(), 82, "control: sz3(p.n < Pt, Pw > (3), p) compares p.n");
     return 0;
 }

@@ -260,12 +260,14 @@ fn _targs_copen(S, q): i64 {
     }
     return c + 1;
 }
-# 1 = one of the names in tokens [a, e) is a local's, a capture's or a global's.
+# 1 = one of the names in tokens [a, e) is a local's (a const's too), a capture's or a global's.
 fn _targs_var(S, a, e): i64 {
     while (a < e) {
         if (TOKTYP(S, a) == 2) {
             var n = TOKVAL(S, a);
             if (GINFN(S) == 1) { if (FINDLOCAL(S, n) >= 0) { return 1; } }
+            if (_lc_find(S, n) >= 0) { return 1; }
+            if (_cl_pre == 1) { if (_cl_shadow_find(S, n) >= 0) { return 1; } }
             if (_cl_capturing == 1) { if (_cl_snap_find(S, n) >= 0) { return 1; } }
             if (_findvar_core(S, n) >= 0) { return 1; }
         }

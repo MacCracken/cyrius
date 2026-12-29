@@ -97,6 +97,8 @@
 #      free fn's too, so what it reads behind the call was not captured (undefined variable); GC14 a literal's element
 #      ended there (refused); GC15 a list of generic bodies' `T`. Controls: GC16 a field is compared, `p.n < A, B > (3)`,
 #      with A and B a struct and a variable each; GC17 in a generic, read before its names are bound
+#      GC18 - GC20: the variables may be local consts, and in an expression closure the enclosing fn's names and the closure's own
+#      parameters are read as the body will read them (the first cut bound T from `Hi > (3)`, and Lo was undefined)
 #   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_IR=3 and CYRIUS_DCE=1, then
 #      aarch64 (qemu), cx (cxvm) and PE (wine), each with the full assertion count (cx: less the rows
 #      under `#ifndef CYRIUS_TARGET_CX`, derived); AC the same six legs for
@@ -220,6 +222,9 @@
 #
 # mutant: method_list_unread src/frontend/parse/fn/call_named.cyr _targs_copen "    if (TOKTYP(S, q - 1) != 41) { return _tup_gopen(S, q); }" => "    return _tup_gopen(S, q);" -> "GC9"
 # mutant: field_is_a_list src/frontend/parse/fn/call_named.cyr _targs_copen "        if (_mtargs_at(S, t, q) == 0) { return 0 - 1; }\n" => "" -> "GC16"
+# mutant: local_const_is_no_variable src/frontend/parse/fn/call_named.cyr _targs_var "            if (_lc_find(S, n) >= 0) { return 1; }\n" => "" -> "GC18"
+# mutant: closure_parameter_is_no_variable src/frontend/parse/fn/call_named.cyr _targs_var "            if (_cl_pre == 1) { if (_cl_shadow_find(S, n) >= 0) { return 1; } }\n" => "" -> "GC19"
+# mutant: enclosing_names_unread src/frontend/parse/expr/closure.cyr _cl_targs "    _cl_capturing = 1;\n" => "" -> "GC19"
 # mutant: any_words_are_types src/frontend/parse/fn/call_named.cyr _targs_copen "    if (_tylist_fl(S, q + 2, c) == 0) { return 0 - 1; }\n" => "" -> "GC17"
 # mutant: closure_body_ends_in_a_list src/frontend/parse/expr/closure.cyr _cl_prescan_body "if (o > 0) { STI(S, o - 1); }" => "" -> "GC13"
 # mutant: element_ends_in_a_list src/frontend/parse/decl/struct_lit.cyr _slit_eend "if (o > 0) { i = o - 1; }" => "" -> "GC14"
@@ -959,6 +964,11 @@ exits gc14 12 "GC14: W { *s.m2<S, i64>(&q, 1), 5 } copies q" "${GS}fn main(): i6
 exits gc15 28 "GC15: in a generic, h(s.k<T, i64>(x, 1), 5, s), at an i64 and at an i32" "${GS}"'fn f<T>(s: S, x: T): i64 { return h(s.k<T, i64>(x, 1), 5, s) + h(1, s.k<T, i64>(x, 1), x); }\nfn main(): i64 { var i: i32 = 4; return f(g, 4) + f<i32>(g, i) - 20; }\nsyscall(60, main());\n'
 exits gc16 27 "GC16: control: h(p.n < A, B > (3), p) and (p.n < A, B > (3)) compare p.n, A and B structs and variables" 'struct A { x: i64; }\nstruct B { y: i64; }\nstruct P { n: i64; m: i64; }\nfn h<T>(a: i64, b: i64, x: T): i64 { return a * 8 + b + sizeof(T); }\nfn main(): i64 { var A = 5; var B = 7; var p: P = P { 3, 9 }; var t = (p.n < A, B > (3)); return h(p.n < A, B > (3), p) + t.0 + t.1; }\nsyscall(60, main());\n'
 exits gc17 23 "GC17: control: in a generic, pick(p.n < a, b > (3), t) with t: T" 'struct S { a: i64; b: i64; }\nstruct P { n: i64; m: i64; }\nfn pick<T>(x, y, t: T): i64 { return t.b * 10 + x + y; }\nfn f<T>(p: P, t: T): i64 { var a = 5; var b = 7; return pick(p.n < a, b > (3), t) + 1; }\nfn main(): i64 { var p: P = P { 3, 9 }; var s: S = S { 1, 2 }; return f(p, s); }\nsyscall(60, main());\n'
+GT='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nstruct Lo { x: i64; }\nstruct Hi { y: i64; }\nstruct P { n: i64; m: i64; }\nimpl P { fn k<A, B>(self, x: i64): i64 { return sizeof(A) + sizeof(B) + x; } }\nfn h<T>(f, b, x: T): i64 { return f * 10 + b + sizeof(T); }\nfn h3(f, b): i64 { return fncall1(f, 1) * 10 + b; }\n'
+exits gc18 27 "GC18: h(p.n < Lo, Hi > (3), p) compares, Lo and Hi structs and local consts" "${GT}fn main(): i64 { const Lo = 5; const Hi = 7; var p: P = P { 3, 9 }; return h(p.n < Lo, Hi > (3), p); }\nsys_exit(main());\n"
+exits gc18b 11 "GC18b: ... (p.n < Lo, Hi > (3)) is a tuple" "${GT}fn main(): i64 { const Lo = 5; const Hi = 7; var p: P = P { 3, 9 }; var t = (p.n < Lo, Hi > (3)); return t.0 * 10 + t.1; }\nsys_exit(main());\n"
+exits gc19 44 "GC19: h3(|n| p.n < Lo, Hi > (3)) in a closure, Lo and Hi locals, consts, the closure's parameter, through a *P" "${GT}fn f1(): i64 { alloc_init(); var Lo = 5; var Hi = 7; var p: P = P { 3, 9 }; return h3(|n| p.n < Lo, Hi > (3)); }\nfn f2(): i64 { const Lo = 5; const Hi = 7; var p: P = P { 3, 9 }; return h3(|n| p.n < Lo, Hi > (3)); }\nfn f3(): i64 { var Hi = 7; var p: P = P { 0, 9 }; return h3(|Lo| p.n < Lo, Hi > (3)); }\nfn f4(p: *P, Lo, Hi): i64 { return h3(|n| p.n < Lo, Hi > (3)); }\nfn main(): i64 { var q: P = P { 3, 9 }; return f1() + f2() + f3() + f4(&q, 5, 7); }\nsys_exit(main());\n"
+exits gc20 51 "GC20: h3(|n| p.k<Lo, i64>(n) + q, 3) is a call beside a variable Lo, and captures q" "${GT}var Lo = 5;\nfn main(): i64 { alloc_init(); var p: P = P { 3, 9 }; var q = 0 - 13; return h3(|n| p.k<Lo, i64>(n) + q, 3) + 8; }\nsys_exit(main());\n"
 
 # ── A / AC: the crossos tcyrs, every leg, with their full assertion counts ──────────────────────
 tcyr_ok() {   # <label> <output file> <exit> <want>
