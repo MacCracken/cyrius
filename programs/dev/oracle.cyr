@@ -10,9 +10,9 @@
 #                 oracle_wide.cyr: an index that ends in a division by a variable, u128, defers, atomics, several
 #                 results, tables, structs by value ..), coro (wide and coroutines; not on cx), fall (wide and fns that
 #                 run off their end, which hands back 0: right from 6.8.7 on)
-#   --modes L     default: x86,x86.d,x86.3,x86.3d. Each is <target>[.<flags>]; targets: x86 pie a64 (qemu) rv (qemu)
-#                 cx (cxvm) pe (wine) mx (x86_64 Mach-O, by --dxr); flags: d CYRIUS_DCE=1, 3 CYRIUS_IR=3,
-#                 b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
+#   --modes L     default: x86,x86.d,x86.3,x86.3d. Each is <target>[.<flags>]; targets: x86 pie a64 (qemu) rv or
+#                 rv64 (qemu) cx (cxvm) pe (wine) mx (x86_64 Mach-O, by --dxr); flags: d CYRIUS_DCE=1,
+#                 3 CYRIUS_IR=3, b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
 #   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc); the cross compilers (cycc_aarch64,
 #                 cycc_riscv64, cycc_cx) and cxvm are taken from the directory it is in
 #   --env N=V     set for every compile, and repeats: a switch that has no flag above
@@ -27,6 +27,8 @@
 #                 stops a program) to --out; compile nothing
 #   --digest      print one digest over every text and expectation; compile nothing
 #   --reduce      one seed: shrink its program while the first of the modes that is wrong still is
+#   --test L      write a .tcyr with the programs of L (`wide:12,loop:3`: a profile and a seed each) to stdout, each
+#                 value asserted; tests/tcyr/crossos/generated_programs.tcyr is one, so every machine runs some
 # Output: a line for each wrong result (`<seed> <mode> DIFF|BUILD|HANG …`), then
 #   `RAN <P> <first> <last>: <mode>:<n> … WRONG <n>`. Exit 1 when one was wrong, 2 when nothing could be judged
 #   (usage, a mode that cannot run: named), else 0.
@@ -38,7 +40,7 @@ include "programs/dev/oracle_wide.cyr"
 
 var PROG = "oracle";
 var USAGE = "oracle.cyr [--prof P] [--modes L] [--cc FILE] [--env N=V] [--tree DIR] [--dxr FILE] [--jobs N]" +
-    " [--timeout S] [--stop N] [--out DIR] [--gen | --digest | --reduce] <first seed> <last seed>";
+    " [--timeout S] [--stop N] [--out DIR] [--gen | --digest | --reduce] <first seed> <last seed> | --test L";
 
 var r_cc = 0;
 var r_tree = 0;
@@ -79,7 +81,11 @@ fn r_mode(name): i64 {
     if (hc_eqc(t, "x86")) { }
     elif (hc_eqc(t, "pie")) { hc_env_setc(env, "CYRIUS_PIE", "1"); }
     elif (hc_eqc(t, "a64")) { cc = hc_joinc(dir, "cycc_aarch64"); vec_push(run, "qemu-aarch64"); }
-    elif (hc_eqc(t, "rv")) { cc = hc_joinc(dir, "cycc_riscv64"); vec_push(run, "qemu-riscv64"); }
+    elif (hc_eqc(t, "rv") || hc_eqc(t, "rv64")) {
+        t = hc_s("rv");
+        cc = hc_joinc(dir, "cycc_riscv64");
+        vec_push(run, "qemu-riscv64");
+    }
     elif (hc_eqc(t, "cx") && o_prof == P_CORO) { r_die(hc_s("mode cx cannot run --prof coro: cx has no coroutines")); }
     elif (hc_eqc(t, "cx")) { cc = hc_joinc(dir, "cycc_cx"); vec_push(run, hc_cstr(hc_joinc(dir, "cxvm"))); }
     elif (hc_eqc(t, "pe")) { hc_env_setc(env, "CYRIUS_TARGET_WIN", "1"); vec_push(run, "wine"); }
@@ -609,6 +615,14 @@ fn r_reduce(seed, prof): i64 {
     return 1;
 }
 
+# ── --test ───────────────────────────────────────────────────────────────────────────────
+#
+# Several programs in one file, each name of a global or a fn behind a letter of its own, and `ck` in `pn`'s place:
+# it compares each value with the model's. A program that a division may stop is refused, and so is one of coro (the
+# file is compiled as every test is).
+
+var y_out = 0;
+fn y_take(): i64 { hc_sba(y_out, hc_mk(ot_buf, ot_n)); ot_n = 0; return 0; }
 fn r_prof(s): i64 {
     if (hc_eqc(s, "norm")) { return P_NORM; }
     if (hc_eqc(s, "loop")) { return P_LOOP; }
@@ -619,12 +633,106 @@ fn r_prof(s): i64 {
     if (hc_eqc(s, "fall")) { return P_FALL; }
     return r_die(hc_ccat("no such profile: ", s));
 }
+fn y_head(list): i64 {
+    os("# generated_programs.tcyr — programs of programs/dev/oracle.cyr, each value they print compared with");
+    os("\n# their model's.\n#\n# WRITTEN, NOT EDITED:\n#   cyrius run programs/dev/oracle.cyr --test ");
+    os(hc_cstr(list));
+    os("\n# tests/gates/ir-opt/generated_programs.sh writes it again from the line above and compares. That gate runs");
+    os("\n# some thousand programs under emulators; these few are what every real machine runs. A red row says");
+    os("\n# which value is the first wrong one (from 1); its program alone, to shrink it: --reduce with the row's");
+    os("\n# profile and seed. The seeds are ones that see the defects planted on 2026-12-29. The empty lines in");
+    os("\n# the output are the programs' own writes. CHANGELOG [6.8.7]\n");
+    o_wide = 1;
+    o_coro = 0;
+    ot_head();
+    os("include \"lib/assert.cyr\"\n");
+    os("var ck_e: *i64 = 0;\nvar ck_n = 0;\nvar ck_i = 0;\nvar ck_bad = 0;\n");
+    os("fn ck_open(e, n): i64 { ck_e = e; ck_n = n; ck_i = 0; ck_bad = 0; return 0; }\n");
+    os("# the next value: the first wrong one is kept\n");
+    os("fn ck(v): i64 {\n");
+    os("    if (ck_i >= ck_n || *(ck_e + ck_i) != v) { if (ck_bad == 0) { ck_bad = ck_i + 1; } }\n");
+    os("    ck_i += 1;\n    return 0;\n}\n");
+    os("fn ck_done(): i64 { if (ck_bad == 0 && ck_i != ck_n) { return ck_i + 1; } return ck_bad; }\n");
+    ot_share();
+    return y_take();
+}
+fn r_test(list): i64 {
+    var items = hc_split(list, ',');
+    y_out = hc_sb();
+    y_head(list);
+    var tail = hc_sb();
+    o_pn = "ck";
+    for i in 0..vec_len(items) {
+        var it = vec_get(items, i);
+        var at = hc_findb(it, ':', 0);
+        if (at < 1 || i > 25) { r_die(hc_ccat("--test takes up to 26 of <profile>:<seed>, not ", it)); }
+        var prof = r_prof(hc_sub(it, 0, at));
+        var seed = r_num(hc_sub(it, at + 1, hc_n(it)));
+        if (prof == P_CORO) { r_die(hc_s("--test takes no coro: a test is compiled without CYRIUS_ASYNC")); }
+        var pre = alloc(4);
+        store8(pre, 'a' + i);
+        store8(pre + 1, '_');
+        store8(pre + 2, 0);
+        o_pre = pre;
+        o_program(seed, prof);
+        if (o_soft_n > 0) { r_die(hc_ccat("a division stops this one: ", it)); }
+        var n = 0;                  # its values, the empty lines (a program's own newlines) and `exit N` left out
+        var e = hc_sb();
+        var ls = hc_split(hc_mk(ot_buf + o_txt_n, o_exp_n), 10);
+        for j in 0..vec_len(ls) {
+            var x = vec_get(ls, j);
+            if (hc_n(x) != 16) { continue; }
+            if (n > 0) { hc_sbc(e, ","); }
+            if (n % 4 == 0) { hc_sbc(e, "\n    "); } else { hc_sbc(e, " "); }
+            hc_sbc(e, "0x");
+            hc_sba(e, x);
+            n += 1;
+        }
+        ot_n = 0;
+        os("\n# ");
+        os(hc_cstr(it));
+        oc(10);
+        ot_unit();
+        os("var ");
+        os(pre);
+        os("E: i64[");
+        oi(n);
+        os("] = {");
+        y_take();
+        hc_sba(y_out, hc_sbend(e));
+        hc_sbc(y_out, "\n};\n");
+        os("    ck_open(&");
+        os(pre);
+        os("E, ");
+        oi(n);
+        os(");\n    assert_eq(");
+        os(pre);
+        os("main(), ");
+        oi(o_exit);
+        os(", \"");
+        os(hc_cstr(it));
+        os(": it ends as its model says\");\n    assert_eq(ck_done(), 0, \"");
+        os(hc_cstr(it));
+        os(": its values are the model's\");\n");
+        hc_sba(tail, hc_mk(ot_buf, ot_n));
+        ot_n = 0;
+    }
+    os("\nfn main(): i64 {\n");
+    y_take();
+    hc_sba(y_out, hc_sbend(tail));
+    os("    return assert_summary();\n}\nvar r = main();\nsyscall(60, r);\n");
+    y_take();
+    hc_out(hc_sbend(y_out));
+    return 0;
+}
 
 fn main(): i64 {
+    hc_opt("test", 1);
     hc_opt("prof", 1); hc_opt("modes", 1); hc_opt("cc", 1); hc_opt("tree", 1); hc_opt("dxr", 1); hc_opt("jobs", 1);
     hc_opt("out", 1); hc_opt("timeout", 1); hc_opt("stop", 1); hc_opt("env", 2);
     hc_opt("gen", 0); hc_opt("digest", 0); hc_opt("reduce", 0);
     hc_parse(PROG, USAGE, 2);
+    if (hc_optv("test") != 0) { o_setup(); return r_test(hc_optv("test")); }
     if (hc_npos() < 1) { _hc_usage_err(PROG, USAGE, hc_s("the first and the last seed are required")); }
     var first = r_num(hc_pos(0));
     var last = first;
