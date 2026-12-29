@@ -3780,9 +3780,10 @@ fn _hl_cw(S, b, e): i64 {
     var t = _hl_pchain(S, b, dot);
     if (t <= 0) { return 0; }
     if (TOKTYP(S, dot + 1) != 2) { return 0; }
-    if (TOKTYP(S, dot + 2) == 10) {
-        if (_call_close(S, dot + 2) != e - 1) { return 0; }
-        return _fn_ret_ps(_meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1));
+    var mo = _mch_mopen(S, t, dot + 1);
+    if (mo >= 0) {
+        if (_call_close(S, mo) != e - 1) { return 0; }
+        return _mch_word(S, _meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1), t, dot + 1, mo);
     }
     if (e != dot + 2) { return 0; }
     var fi2 = FINDFIELD(S, t - 1, TOKVAL(S, dot + 1));

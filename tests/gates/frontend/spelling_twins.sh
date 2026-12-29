@@ -13,8 +13,13 @@
 #   C2+ ... and not filed: no call of the generic at all; a method behind a call's result
 #   C3  a forwarder of a `: stack` pair below its caller, on `(*gpf())`: SIGSEGV before
 #   C3+ ... and not filed: on a pointer plus or minus n that is no bare name, on `*pp` where pp is one, through `callptr(&f)`
+#   D1  a step on what a generic method returns, `width(o.m(pn) + 1)`: it ran at an i64 before (84), its list written or not
 #   D4  a dereferenced call with a block closure among its arguments: refused before, *a field is read only from a struct value ..*
 #   D4+ ... and not filed: `o.s = (*mk(..));`, which stored the address with no message, and an element of a literal
+#   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
+#       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
+#       readers, and an argument that is such a call asks again: 3.9 G instructions for sixteen `o.q(o.q(..))` of a method with
+#       two type parameters, and sixteen `q(q(..))` of such a fn were refused, *identifier buffer full*. 30 M now
 #
 # Each spelling beside its plain one, at top level, in a fn, in a closure and in a generic, on real machines too:
 # tests/tcyr/crossos/spelling_twins.tcyr. D3, two files: row T of struct_named_cstring.sh.
@@ -29,6 +34,11 @@
 # mutant: type_list_hides_the_method src/frontend/parse/decl/receive.cyr _dt_chain_m "    var m = _tcb_group(S, i - 1);" => "    var m = _tok_open_back(S, i - 1) - 1;" -> "C2 (x86"
 # mutant: closure_ends_the_operand src/frontend/parse/decl/handle.cyr _hl_dx_end "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4 (x86"
 # mutant: closure_ends_the_element src/frontend/parse/decl/struct_lit.cyr _slit_eend "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4+b (x86"
+# mutant: step_of_the_template src/frontend/parse/decl/handle.cyr _hl_cw "        return _mch_word(S, _meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1), t, dot + 1, mo);" => "        return _fn_ret_ps(_meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1));" -> "D1 (x86"
+# mutant: step_behind_a_list_unread src/frontend/parse/decl/handle.cyr _hl_cw "    var mo = _mch_mopen(S, t, dot + 1);" => "    var mo = 0 - 1;\n    if (TOKTYP(S, dot + 2) == 10) { mo = dot + 2; }" -> "D1+a (x86"
+# mutant: binding_read_again src/frontend/parse/fn/generic.cyr _ibm_ask "    if (load64(r) == k && " => "    if (0 == 1 && load64(r) == k && " -> "N1"
+# mutant: every_ask_is_the_outermost src/frontend/parse/fn/generic.cyr _ibm_ask "    if (_ibm_dp == 0) { _ibm_ep = _ibm_ep + 1; }" => "    _ibm_ep = _ibm_ep + 1;" -> "N2"
+# mutant: token_pass_reads_again src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "    return _ibm_ask(S, fi, j + 1, w + 4, a, i);" => "    return _tok_gen_tp_rd(S, a, i, j, fi, w);" -> "N1"
 # mutant: dereferenced_receiver_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_arg(S, a, ti, b + 1, 1)); }   # `(*gpf()).m(..)`, `(*o.p)`, `(*(&g))`\n" => "" -> "C3 (x86"
 # mutant: operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_ta_arith "    return _tok_ta_opnd(S, a, i, b, e);" => "    return 0;" -> "C3+a (x86"
 # mutant: operand_chain_unread src/frontend/parse/pair_scan.cyr _tok_ta_opnd "        if (_acv_is == 1) { return _gu_okc(r); }\n" => "" -> "C3+a (x86"
@@ -182,6 +192,20 @@ fwd C3+c "(*(self.mpp() + 0))" "(*(self.mpp() + 0))"
 fwd C3+c2 "(*callptr(&gppf))" "(*callptr(&gppf))"
 fwd C3+d "(*(&gp) + 0)" "(*(&gp) + 0)"
 
+row D1 44 "width(o.m(pn) + 1) * 10 + width(o.m(pn))" <<'P'
+struct S { a: i64; b: i64; }
+impl S { fn m<T>(self, p: *T): *T { return p; } }
+fn width<T>(p: *T): i64 { return sizeof(T); }
+fn m(): i64 { var o = S { 1, 2 }; var n: i32 = 7; var pn: *i32 = &n; return width(o.m(pn) + 1) * 10 + width(o.m(pn)); }
+syscall(60, m());
+P
+row D1+a 44 "... with its list written out" <<'P'
+struct S { a: i64; b: i64; }
+impl S { fn m<T>(self, p: *T): *T { return p; } }
+fn width<T>(p: *T): i64 { return sizeof(T); }
+fn m(): i64 { var o = S { 1, 2 }; var n: i32 = 7; var pn: *i32 = &n; return width(o.m<i32>(pn) + 1) * 10 + width(o.m<i32>(pn)); }
+syscall(60, m());
+P
 row D4 6 "(*mkpq(ap(|d| { gn = 2; return 4; }, 1))).b" <<'P'
 include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -215,8 +239,51 @@ P
     row "${x%%|*}" 6 "${x#*|}" < "$T/clo"
 done
 
+# ── N ── the compiler's own work: $CC alone, for the readers are the front end's
+NMAX=300000000
+nest() {   # <file> <how many> <one call, @ its argument> <the innermost argument> <the line, @ the calls>
+    e=$4
+    i=0
+    while [ "$i" -lt "$2" ]; do e=$(printf '%s' "$3" | sed "s|@|$e|"); i=$((i + 1)); done
+    cat > "$1" <<P
+struct S { a: i64; b: i64; }
+struct Pr<T, U> { a: T; b: U; }
+impl S { fn h<T>(self, p: *T): *T { return p; } fn q<T, U>(self, p: *Pr<T, U>): *Pr<T, U> { return p; } }
+fn q<T, U>(p: *Pr<T, U>): *Pr<T, U> { return p; }
+fn width<T>(p: *T): i64 { return sizeof(T); }
+fn both<T, U>(p: *Pr<T, U>): i64 { return sizeof(T) * 10 + sizeof(U); }
+fn m(): i64 { var o = S { 1, 2 }; var p: *S = &o; var g: Pr<i32, i64>; g.a = 1; g.b = 7; var pg: *Pr<i32, i64> = &g; $(printf '%s' "$5" | sed "s|@|$e|") }
+syscall(60, m());
+P
+}
+counts=1
+perf stat -x, -e instructions:u true > /dev/null 2> "$T/perf" || counts=0
+grep -q '^[0-9][0-9]*,' "$T/perf" || counts=0
+[ "$counts" = 1 ] || echo "  (N1: \`perf\` counts no instructions on this box; N2 measures the same compiles in seconds)"
+work() {   # <what> <exit status> <one call> <the innermost argument> <the line>
+    if [ "$counts" = 1 ]; then
+        nest "$T/n.cyr" 16 "$3" "$4" "$5"
+        rc=0
+        perf stat -x, -e instructions:u -o "$T/perf" timeout 120 "$CC" < "$T/n.cyr" > "$T/n" 2> "$T/err" || rc=$?
+        n=$(sed -n 's/^\([0-9][0-9]*\),.*instructions.*/\1/p' "$T/perf" | head -1)
+        x=0
+        if [ "$rc" = 0 ]; then chmod +x "$T/n"; timeout 60 "$T/n" || x=$?; fi
+        if [ "$rc" = 0 ] && [ "$x" = "$2" ] && [ "${n:-$NMAX}" -lt "$NMAX" ]; then ok "N1: sixteen $1: ${n} instructions"
+        else bad "N1: sixteen $1: rc $rc, exit $x (want $2), ${n:-no count of} instructions (at most $NMAX): $(grep -a '^error' "$T/err" | head -1 | cut -c1-120)"; fi
+    fi
+    nest "$T/n.cyr" 20 "$3" "$4" "$5"
+    rc=0
+    (ulimit -t 5; timeout 300 "$CC" < "$T/n.cyr" > "$T/n" 2> "$T/err") || rc=$?
+    if [ "$rc" = 0 ]; then ok "N2: twenty $1: inside five seconds of processor time"
+    else bad "N2: twenty $1: rc $rc, not compiled in five seconds of processor time: $(grep -a '^error' "$T/err" | head -1 | cut -c1-120)"; fi
+}
+work "o.q(o.q(..)), a method with two type parameters" 7 "o.q(@)" "pg" "var x: *Pr<i32, i64> = @; return x.b;"
+work "q(q(..)), a fn with two" 7 "q(@)" "pg" "return q(@).b;"
+work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);"
+work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
+
 echo
-floor=140   # 20 programs on 7 targets
+floor=158   # 22 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -726,6 +726,9 @@ fn _tok_gen_tp_sid(S, a, i, j, fi, w): i64 {
         if (r > 0) { if (GSTP(S, r - 1) != 0) { r = 0; } }
         return r;
     }
+    return _ibm_ask(S, fi, j + 1, w + 4, a, i);   # 6.8.7: read once
+}
+fn _tok_gen_tp_rd(S, a, i, j, fi, w): i64 {
     var m = GFGM(S, fi);
     var pk = w + 1;
     if ((m & 4) != 0) { pk = (m >> (8 + w * 8)) & 255; }

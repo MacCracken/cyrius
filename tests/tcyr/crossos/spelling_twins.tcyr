@@ -13,6 +13,8 @@
 #   D*  D4: a call whose argument is a closure with a block for its body: the reading of what the call gives ended at the first
 #       `;`, the closure's: `(*mkpq(ap(|d| { .. }, 1))).b` and `W { 1, *mkpq(..) }` were refused, and `o.s = (*mkpq(..));` stored
 #       an address
+#   W*  D1: a step on what a generic method returns, `width(o.m(pn) + 1)`, and the method with its list written out: it was read from the
+#       method's own text, an i64, so `width<T>(p: *T)` ran at an i64
 #   F*  C3: a forwarder of a `: stack` pair, below its caller, on a receiver in parentheses: `(*gpf()).rg(3)`, `(gp + 0).rg(3)`.
 #       SIGSEGV, for the caller's `?` took the call for a boxed Result
 #
@@ -28,6 +30,8 @@ include "lib/assert.cyr"
 enum TwR: stack { TwOk(v); TwEr(e); }
 struct TwS { a: i64; b: i64; }
 struct TwQ { v: i64; }
+struct TwB<T> { v: T; n: i64; }
+var tw_i: i32 = 7;
 struct TwO { k: i64; p: *TwS; s: TwS; q: *TwO; pp: **TwS; }
 impl TwS {
     fn rg<V>(self, x: V): i64 { if (x == 0) { return TwEr(9); } return TwOk(x + self.a); }
@@ -38,6 +42,10 @@ impl TwS {
     fn gf<V>(self, x: V): f64 { return 1.5; }
     fn qq(self, k: i64): TwQ { var q = TwQ { self.a + k }; return q; }
     fn mm<V>(self, x: V): (i64, i64) { return (self.a, x); }
+    fn mp<T>(self, p: *T): *T { return p; }
+    fn m2<T, U>(self, p: *T, q: *U): *U { return q; }
+    fn mb<T>(self, p: *TwB<T>): *TwB<T> { return p; }
+    fn mi<T>(self, k: T): *i32 { return &tw_i; }
     fn st(self): Str { return str_from("abcd"); }
 }
 impl TwO {   # an `rg` that is no pair: the receiver decides
@@ -122,6 +130,22 @@ fn d9() { var c = |k| { var o: TwW; o.s = (*tw_mk(tw_ap(|d| { tw_n = k; return 4
 fn d10<T>(p: *T) { return (*tw_id2(p, tw_ap(|d| { tw_n = 2; return 4; }, 1))).b; }
 fn tw_id2<T>(p: *T, k: i64): *T { return p; }
 var zd1 = (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).b;
+
+# ── W ── the size of what the step points at
+fn tw_w<T>(p: *T): i64 { return sizeof(T); }
+fn w1() { var n: i32 = 7; var o = tw_g; return tw_w(o.mp(&n)) * 10 + tw_w(tw_id(&n) + 1); }
+fn w2() { var n: i32 = 7; var pn: *i32 = &n; var o = tw_g; return tw_w(o.mp(pn) + 1) * 10 + tw_w(o.mp<i32>(pn) + 1); }
+fn w3() { var n: i16 = 7; var pn: *i16 = &n; var o = tw_g; return tw_w(o.m2(&tw_g, pn) - 1) * 10 + tw_w(1 + o.m2<TwS, i16>(&tw_g, pn)); }
+fn w4() { var o = tw_g; return tw_w(o.mp(&tw_g) + 1) + tw_w(o.mb(&tw_b) + 1) * 100; }
+fn w5() { var n: i32 = 7; var pn: *i32 = &n; var o = tw_g; var q = o.mp(pn) + 1; return (q + 0) - (o.mp(pn) + 0); }
+fn w6() { var a: i32[2]; a[0] = 3; a[1] = 9; var o = tw_g; return *(o.mp<i32>(&a) + 1) * 10 + *(o.mi(5) + 0); }
+fn w7() { var n: i32 = 7; var pn: *i32 = &n; var o = tw_g; var c = || tw_w(o.mp(pn) + 1); return fncall0(c); }
+fn w8<T>(p: *T) { var o = tw_g; return tw_w(o.mp(p) + 1) * 100 + tw_w(o.mp<T>(p) + 1); }
+fn w9() { var n: i32 = 7; var pn: *i32 = &n; var o = tw_g; return tw_w(o.mp(o.mp(o.mp(o.mp(pn + 1) + 1) + 1) + 1)); }
+var tw_b: TwB<i32> = TwB<i32> { 1, 2 };
+var tw_i8: i8 = 3;
+var tw_pi8: *i8 = &tw_i8;
+var zw1 = tw_w(tw_g.mp(tw_pi8) + 1);
 
 # ── F ── q's `?` stands above the forwarder it reads
 fn f1q() { var v = f1()?; return TwOk(v); }
@@ -246,6 +270,18 @@ assert_eq(d6() * 10 + d7(), 66, "D4 a multi-value method and an f64 method on it
 assert_eq(d8(), 6, "D5 in a condition, and the closure ran");
 assert_eq(d9(), 66, "D6 in a closure");
 assert_eq(d10(&tw_h2) * 10 + zd1, 66, "D7 in a generic, and at top level");
+
+test_group("W a step on what a generic method returns");
+assert_eq(w1(), 44, "W1 the plain ones: tw_w(o.mp(&n)), tw_w(tw_id(&n) + 1)");
+assert_eq(w2(), 44, "W2 tw_w(o.mp(pn) + 1), tw_w(o.mp<i32>(pn) + 1)");
+assert_eq(w3(), 22, "W3 two type parameters, the second: ... - 1, 1 + ...");
+assert_eq(w4(), 16 + sizeof(TwB<i32>) * 100, "W4 a struct, and an instance of a generic struct");
+assert_eq(w5(), 4, "W5 the step itself: o.mp(pn) + 1 is 4 bytes on");
+assert_eq(w6(), 97, "W6 *(o.mp<i32>(&a) + 1), and a method declared : *i32");
+assert_eq(w7(), 4, "W7 in a closure");
+assert_eq(w8(&tw_i) * 10000 + w8(&tw_g), 4041616, "W8 in a generic, at an i32 and at a struct");
+assert_eq(w9(), 4, "W9 inside each other");
+assert_eq(zw1, 1, "W10 at top level");
 
 test_group("F a forwarder below its caller, its receiver in parentheses");
 tw_f_rows();
