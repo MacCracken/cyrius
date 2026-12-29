@@ -1670,13 +1670,14 @@ fn _win_wtext(w, n, buf, cap): i64 {
     return o;
 }
 
-# 1 when the directory that holds `path` records it as a name surrogate (FindFirstFileW's dwReserved0): lib/fs.cyr's
-# is_symlink, for a NUL-terminated name. CHANGELOG [6.8.7]
+# 1 when the directory that holds `path` lists it as a name surrogate, a symlink or a junction: lib/fs.cyr's is_symlink.
+# The attributes are asked first (they do not follow a final link, so a dangling one answers), and then the listing's
+# reparse tag, FindFirstFileW's dwReserved0. CHANGELOG [6.6.9] [6.8.7]
 fn _win_name_is_link(path): i64 {
     var at = syscall(61465, path);                # GetFileAttributesW
-    if (at == 4294967295 || (at & 1024) == 0) { return 0; }
+    if (at == 4294967295 || (at & 1024) == 0) { return 0; }   # none, or no FILE_ATTRIBUTE_REPARSE_POINT
     var fd[592];                                  # WIN32_FIND_DATAW
-    var f = syscall(61462, path, &fd);
+    var f = syscall(61462, path, &fd);            # FindFirstFileW on the name itself
     if (f == 0 - 1) { return 0; }
     syscall(61464, f);                            # FindClose
     if ((load32(&fd + 36) & 0x20000000) != 0) { return 1; }
