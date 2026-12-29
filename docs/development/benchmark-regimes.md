@@ -35,6 +35,11 @@ Created v6.5.19, from the agnosai filing
   `size/cycc_text_bytes` — `BENCHMARKS.md` prints them in bytes since 6.7.11); neither touches
   `lib/bench.cyr`. **The release-gate headline (`self_compile` ms, `cycc` size) is
   unaffected by any of this** — the growth-tax series is intact.
+- **`instructions/*` rows (since 6.8.7) are counts and belong to no regime.** `instructions/<loop>_<target>` is what
+  one of the eight loops of `benches/loops.cyr` runs on x86_64, aarch64, riscv64 or cx, counted under qemu-user
+  (cxvm for cx) by `benches/loop_instructions.sh`: exact, the same on every box and under any load.
+  `tests/data/loop_instructions.txt` holds them. The `loop/*` rows time the same loops through `lib/bench.cyr`, and
+  move by up to a factor of two with a loop's place in its 64-byte line: judge a change by the counts.
 - **`compiler/phase_gvar` and `compiler/phase_parse` name other work since 6.8.2.** Through 6.8.1
   `phase_gvar` was everything between the lexer and the top-level statements: the declaration scan,
   every fn body and the initialisers. `phase_parse` was the top-level statements alone, about 1 ms

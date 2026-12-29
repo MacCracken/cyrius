@@ -59,11 +59,15 @@ fmt_ns() {
 # fmt_ns, so the cycc size printed as "2ms" (bytes / 10^6) beside its byte-percentage delta.
 # CHANGELOG [6.7.11]
 fmt_bytes() {
-    local b="$1"
-    if [ -z "$b" ]; then echo "-"; return; fi
-    echo "$b" | awk '{ s = $1; o = ""
+    if [ -z "$1" ]; then echo "-"; return; fi
+    echo "$(fmt_count "$1") B"
+}
+# An instructions row's value is a count: 284025 -> "284,025". CHANGELOG [6.8.7]
+fmt_count() {
+    if [ -z "$1" ]; then echo "-"; return; fi
+    echo "$1" | awk '{ s = $1; o = ""
         while (length(s) > 3) { o = "," substr(s, length(s) - 2) o; s = substr(s, 1, length(s) - 3) }
-        print s o " B" }'
+        print s o }'
 }
 
 render_md() {
@@ -98,6 +102,9 @@ render_md() {
         echo "> compiler's \`CYRIUS_PROF\`) and \`size/*\` rows are byte counts: neither touches"
         echo "> \`lib/bench.cyr\`, so both are unaffected in every regime. \`phase_gvar\` and \`phase_parse\` name other"
         echo "> work since 6.8.2. See \`docs/development/benchmark-regimes.md\`."
+        echo ">"
+        echo "> \`instructions/<loop>_<target>\` rows (6.8.7) are instructions run, exact and the same on every box:"
+        echo "> \`benches/loop_instructions.sh\`. The \`loop/*\` rows are the same loops in time, and move with their placement."
         echo ""
         echo "## Run History"
         echo ""
@@ -135,9 +142,11 @@ render_md() {
             V2=$(lookup "$RUN2_C" "$bench")
             V3=$(lookup "$RUN3_C" "$bench")
 
-            # The size group holds byte counts (wc -c, readelf); every other group, nanoseconds.
+            # The size group holds byte counts (wc -c, readelf), the instructions group instructions; every other group,
+            # nanoseconds.
             FMT=fmt_ns
             if [ "$GROUP" = "size" ]; then FMT=fmt_bytes; fi
+            if [ "$GROUP" = "instructions" ]; then FMT=fmt_count; fi
             D1=$($FMT "$V1")
             D2=$($FMT "$V2")
             D3=$($FMT "$V3")
@@ -342,6 +351,24 @@ run_bench "$REPO_ROOT/benches/bench_shortcircuit.bcyr"
 run_bench "$REPO_ROOT/benches/bench_switch.bcyr"
 run_bench "$REPO_ROOT/benches/bench_array_field.bcyr"
 run_bench "$REPO_ROOT/benches/bench_slice.bcyr"
+run_bench "$REPO_ROOT/benches/bench_loops.bcyr"
+
+# 6.8.7 — the same eight loops in instructions, on x86_64, aarch64, riscv64 and cx: rows `instructions/<loop>_<target>`.
+# A target this box cannot run is named and has no row; a loop that does not build, or answers wrong, is a FAIL.
+li_rc=0
+CYCC="$CC" sh "$REPO_ROOT/benches/loop_instructions.sh" > "$TMPDIR/loops" 2> "$TMPDIR/loops.err" || li_rc=$?
+while read -r li_t li_l li_n; do
+    echo "${TIMESTAMP},${COMMIT},${BRANCH},instructions/${li_l}_${li_t},${li_n}" >> "$HISTORY_FILE"
+    printf "  %-35s %s\n" "instructions/${li_l}_${li_t}" "$li_n"
+done < "$TMPDIR/loops"
+case $li_rc in
+    0) ;;
+    77) sed 's/^/  /' "$TMPDIR/loops.err" ;;
+    *)
+        echo "  FAIL: loop_instructions exited $li_rc"
+        sed -n '1,4p' "$TMPDIR/loops.err" | sed 's/^/      /'
+        BENCH_FAILED=$((BENCH_FAILED + 1)) ;;
+esac
 
 # Compiler self-compile timing (direct, no fork overhead)
 bench_cmd() {

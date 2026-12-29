@@ -1,0 +1,200 @@
+# benches/loops.cyr — eight hot loops, as programs write them. Not a bench (`cyrius bench` runs *.bcyr).
+#
+# benches/bench_loops.bcyr times them (rows `loop/<name>`); benches/loop_instructions.sh counts the instructions each
+# one runs on x86_64, aarch64, riscv64 and cx, and tests/gates/codegen/loop_instruction_counts.sh holds those counts.
+# Four are the issue's (docs/development/issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md), four
+# are from real code: the lexer's walk of an identifier, lib/hashmap.cyr's hash and its table walk, a byte-code switch.
+#
+# Each fn takes nothing and hands back its answer (`loop_want`'s). They need no include, so a count holds the loop and
+# nothing else. ⚠ The held counts change with the source: change a loop, and count again. CHANGELOG [6.8.7]
+
+const LOOP_N = 4000;        # the sieve's limit
+const LOOP_M = 12;          # the matrices' side
+var loop_buf: u8[8192];
+var loop_cls: u8[256];
+var loop_a: f64[144];
+var loop_b: f64[144];
+var loop_c: f64[144];
+
+struct LoopEnt { key: i64; val: i64; st: i64; }
+var loop_ent: i64[768];     # 256 entries
+
+# Eratosthenes over bytes: a store whose step is a variable, then a count.
+fn loop_sieve(): i64 {
+    var s: *u8 = &loop_buf;
+    for k in 0..LOOP_N + 1 { s[k] = 1; }
+    var i = 2;
+    while (i * i <= LOOP_N) {
+        if (s[i] != 0) {
+            var j = i * i;
+            while (j <= LOOP_N) { s[j] = 0; j += i; }
+        }
+        i += 1;
+    }
+    var count = 0;
+    for k in 2..LOOP_N + 1 { if (s[k] != 0) { count += 1; } }
+    return count;
+}
+
+# The longest Collatz chain below 300: a division and a remainder by 2, and an `if` as a value.
+fn loop_collatz(): i64 {
+    var best = 0;
+    var at = 0;
+    for n in 1..300 {
+        var x: u64 = n;
+        var steps = 1;
+        while (x != 1) {
+            x = if (x % 2 == 0) { x / 2 } else { 3 * x + 1 };
+            steps += 1;
+        }
+        if (steps > best) { best = steps; at = n; }
+    }
+    return at * 1000 + best;
+}
+
+# Calls, and nothing else.
+fn loop_fib_of(n): i64 {
+    if (n < 2) { return n; }
+    return loop_fib_of(n - 1) + loop_fib_of(n - 2);
+}
+fn loop_fib(): i64 { return loop_fib_of(17); }
+
+# A matrix product in f64: three indexed loads and a store, two of the indexes with a product in them.
+fn loop_matmul(): i64 {
+    var a: *f64 = &loop_a;
+    var b: *f64 = &loop_b;
+    var c: *f64 = &loop_c;
+    for i in 0..LOOP_M * LOOP_M {
+        a[i] = f64_from(i % 7);
+        b[i] = f64_from(i % 5);
+        c[i] = 0.0;
+    }
+    for i in 0..LOOP_M {
+        for k in 0..LOOP_M {
+            var x: f64 = a[i * LOOP_M + k];
+            for j in 0..LOOP_M { c[i * LOOP_M + j] += x * b[k * LOOP_M + j]; }
+        }
+    }
+    var sum: f64 = 0.0;
+    for i in 0..LOOP_M * LOOP_M { sum += c[i]; }
+    return f64_to(sum);
+}
+
+# src/frontend/lex/lex.cyr LEXID: a byte's class looked up and the byte copied, both at fixed places of one arena; four
+# parameters.
+fn loop_ident(arena, p, bl, npos): i64 {
+    var go = 1;
+    var c = 0;
+    while (go == 1) {
+        if (p >= bl) { go = 0; }
+        if (go == 1) {
+            c = load8(arena + 1024 + p);
+            if (load8(&loop_cls + c) >= 2) {
+                store8(arena + 4096 + npos, c);
+                npos = npos + 1;
+                p = p + 1;
+            } else { go = 0; }
+        }
+    }
+    store8(arena + 4096 + npos, 0);
+    return npos;
+}
+fn loop_lexid(): i64 {
+    for c in 0..256 { store8(&loop_cls + c, if (c >= 97) { 3 } else { 1 }); }
+    for i in 0..2000 { store8(&loop_buf + 1024 + i, if (i % 9 == 8) { 32 } else { 97 + i % 26 }); }
+    var total = 0;
+    var p = 0;
+    while (p < 2000) {
+        var e = loop_ident(&loop_buf, p, 2000, 0);
+        total = total + e;
+        p = p + e + 1;
+    }
+    return total;
+}
+
+# lib/hashmap.cyr's FNV-1a over 24-byte keys.
+fn loop_fnv(data, len): i64 {
+    var h = 0xCBF29CE484222325;
+    var hi = 0;
+    while (hi < len) {
+        h = h ^ load8(data + hi);
+        h = h * 0x100000001B3;
+        hi = hi + 1;
+    }
+    return h;
+}
+fn loop_hash(): i64 {
+    for i in 0..232 { store8(&loop_buf + i, (i * 7) & 255); }
+    var t = 0;
+    for i in 0..200 { t = t * 3 + loop_fnv(&loop_buf + i, 24); }
+    return t & 0xFFFFFFFF;
+}
+
+# lib/hashmap.cyr's table walk: 24-byte entries through a struct pointer, whose step is no power of two.
+fn loop_walk(e: *LoopEnt, cap): i64 {
+    var gi = 0;
+    var s = 0;
+    while (gi < cap) {
+        var oep: *LoopEnt = e + gi;
+        if (oep.st == 1) { s = s + oep.val; }
+        gi = gi + 1;
+    }
+    return s;
+}
+fn loop_fields(): i64 {
+    for i in 0..256 {
+        var e: *LoopEnt = &loop_ent + i * 24;
+        e.key = i;
+        e.val = i * 3;
+        e.st = (i >> 4) & 1;
+    }
+    var t = 0;
+    for r in 0..16 { t = t + loop_walk(&loop_ent, 256); }
+    return t;
+}
+
+# A byte-code interpreter's loop: eight dense cases.
+fn loop_run(code, n, a0): i64 {
+    var pc = 0;
+    var a = a0;
+    var b = 1;
+    while (pc < n) {
+        var op = load8(code + pc);
+        switch (op) {
+            case 0: { a = a + 1; }
+            case 1: { a = a + b; }
+            case 2: { b = b ^ a; }
+            case 3: { a = a << 1; }
+            case 4: { a = a & 0xFFFFFFF; }
+            case 5: { b = b + 3; }
+            case 6: { a = a - b; }
+            case 7: { b = b & 0xFFFF; }
+            default: { a = 0; }
+        }
+        pc = pc + 1;
+    }
+    return a + b;
+}
+fn loop_switch(): i64 {
+    for i in 0..512 { store8(&loop_buf + i, (i * 5 + (i >> 3)) & 7); }
+    var t = 1;
+    for r in 0..10 { t = loop_run(&loop_buf, 512, t & 0xFFFF); }
+    return t;
+}
+
+# What a count is taken against: a call that does nothing.
+fn loop_none(w): i64 { return w; }
+# The answers, worked out apart from the compiler, in the order above.
+fn loop_want(k): i64 {
+    switch (k) {
+        case 0: { return 550; }
+        case 1: { return 231128; }
+        case 2: { return 1597; }
+        case 3: { return 10122; }
+        case 4: { return 1778; }
+        case 5: { return 2103013376; }
+        case 6: { return 832512; }
+        case 7: { return 1016495123; }
+        default: { return 0; }
+    }
+}

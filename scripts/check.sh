@@ -3838,6 +3838,9 @@ _chk_gate "$ROOT/tests/gates/codegen/fn_end_hands_back_zero.sh"
 # 6.8.7 — a pointer steps by a power of two without a multiply on x86_64, aarch64, riscv64 and cx, and x86_64's shift has
 # its IR node (CYRIUS_IR=3 folded a constant index over it).
 _chk_gate "$ROOT/tests/gates/codegen/pointer_step_is_a_shift.sh"
+# 6.8.7 — eight hot loops (benches/loops.cyr) run no more instructions than tests/data/loop_instructions.txt says, on
+# x86_64, aarch64, riscv64 and cx: exact counts from qemu, not times. A gain has to be written down there.
+_chk_gate "$ROOT/tests/gates/codegen/loop_instruction_counts.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"
