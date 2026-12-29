@@ -633,7 +633,7 @@ fn _acv_mpsc(S, mf, rs, nt, o): i64 {
     if (TOKTYP(S, k) != 8) { return 0 - 8; }
     var w = _tok_tp_which(S, mf, k + 1);
     if (w < 0) { return _ic_pscalar(_fn_ret_ps(mf)); }
-    var b = _mch_bind(S, mf, rs, nt, o, w);
+    var b = _acv_b;
     if (b < 0 && b != 0 - 8) { return _ic_sc_mark(b); }
     return 0 - 8;
 }
@@ -646,7 +646,7 @@ fn _acv_msc(S, mf, rs, nt, o): i64 {
     if (GFTP(S, mf) != 0) {
         var w = _gen_ret_tparam(S, mf);
         if (w >= 0) {
-            var b = _mch_bind(S, mf, rs, nt, o, w);
+            var b = _acv_b;
             if (b == 0 - 9 || b == 0 - 10) { return _ic_sc_mark(b); }
             return 0 - 8;
         }
@@ -691,6 +691,14 @@ fn _acv_ppg(S, mf, rs, nt, o, d): i64 {
     if (c <= 0) { return 0 - 8; }
     return c;
 }
+# The struct type parameter w binds at the step; `_acv_b` keeps the binding, a scalar too, for `_acv_msc` and `_acv_mpsc`. 6.8.6:
+# each read it again, so a step whose argument is such a step, `o.id(o.id(..))`, was read twice at every depth.
+var _acv_b = 0;
+fn _acv_mb(S, mf, rs, nt, o, w): i64 {
+    var b = _mch_bind(S, mf, rs, nt, o, w);
+    _acv_b = b;
+    return _gu_okc(b);
+}
 # The struct method mf returns by value at the step whose name is token nt (its `(` at o, on struct rs) — a generic's
 # `: T` the struct T binds there, its `: G<..>` the instance that binding names (`_mch_bind`, `_mch_gres`: read, never
 # minted), as `_mch_mres` reads a step; else 0.
@@ -698,7 +706,7 @@ fn _acv_mval(S, mf, rs, nt, o): i64 {
     var t = GFRS(S, mf);
     if (GFTP(S, mf) != 0) {
         var w = _gen_ret_tparam(S, mf);
-        if (w >= 0) { return _gu_okc(_mch_bind(S, mf, rs, nt, o, w)); }
+        if (w >= 0) { return _acv_mb(S, mf, rs, nt, o, w); }
         if (_gz_gbase(S, t) == 1) { return _mch_gres(S, mf, rs, nt, o, t); }
     }
     if (t <= 0) { return 0; }
@@ -711,7 +719,7 @@ fn _acv_mptr(S, mf, rs, nt, o): i64 {
         var k = _tok_ret_ann(S, mf);
         if (k >= 0) { if (TOKTYP(S, k) == 8) {
                 var w = _tok_tp_which(S, mf, k + 1);
-                if (w >= 0) { return _gu_okc(_mch_bind(S, mf, rs, nt, o, w)); }
+                if (w >= 0) { return _acv_mb(S, mf, rs, nt, o, w); }
             } }
     }
     return _mch_pres(S, mf, rs, nt, o);

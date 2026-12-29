@@ -3134,30 +3134,40 @@ fn _gu_ircs(S, fi, r, ptr): i64 {
 fn _gu_ircp(S, fi, r): i64 {
     var c = GTI(S);
     var o = _gcall_open(S, c);
-    if (o >= 0) { if (_gen_ret_ann(S, fi) >= 0) {
-            var t = _gen_call_psid(S, c, o, fi);
+    if (o >= 0) {
+        var an = _gen_ret_ann(S, fi);
+        if (an >= 0) {
+            _gen_call_targs(S, c, o, fi);   # once: an argument may be such a call itself, at any depth
+            var c0 = _gct_c0;
+            var c1 = _gct_c1;
+            var t = _gen_ann_bound(S, fi, an, c0, c1);
             if (t > 0) { return t; }
-            var w = _gen_call_word(S, c, o, fi);
+            var w = _gen_ann_word(S, fi, an, c0, c1);
             if (w > 0) { return _ic_pscalar(w); }
-        } }
+        }
+    }
     _gu_miss = 1;
     return r;
 }
 # ⛔ 6.8.6 — ... in a fn's body (a method step's lookahead, `_mch_itp`): its locals are in scope there and the zone's
-# reader knows none, so `s.m(p, idv(l))` bound i64, whatever the local l is. A `: G<..>` or a struct as a chain reads it
-# (`_gen_call_vsid`), a `: T` at a float its binding. CHANGELOG [6.8.6]
+# reader knows none, so `s.m(p, idv(l))` bound i64, whatever the local l is. A `: T` is its binding when that is a struct or
+# a float, a `: G<..>` the instance its bindings name (`_gen_call_vsid` reads a chain's head so). CHANGELOG [6.8.6]
 fn _gu_ircf(S, fi, r): i64 {
     var c = GTI(S);
     var o = _gcall_open(S, c);
     if (o < 0) { return r; }
-    var t = _gen_call_vsid(S, c, o, fi);
-    if (t > 0) { return t; }
     var w = _gen_ret_tp(S, fi);
-    if (w < 0) { return r; }
-    _gen_call_targs(S, c, o, fi);
-    t = _gct_c0;
+    if (w < 0) { if (_gz_gbase(S, r) == 0) { return r; } }
+    _gen_call_targs(S, c, o, fi);   # once, as in `_gu_ircp`
+    var t = _gct_c0;
+    if (w < 0) {
+        t = _gu_okc(_gu_inst_g(S, fi, r, t, _gct_c1));
+        if (t > 0) { return t; }
+        return r;
+    }
     if (w == 1) { t = _gct_c1; }
     if (t == 0 - 9 || t == 0 - 10) { return t; }
+    if (_gu_okc(t) > 0) { return t; }
     return r;
 }
 # `_gu_ircs`'s `: G<..>` return (G = `r`, the cursor on the call's name): the instance the call makes (`_gu_cg`), as
@@ -4300,8 +4310,12 @@ fn _gen_call_word(S, b, o, fi): i64 {
     var ann = _gen_ret_ann(S, fi);
     if (ann < 0) { return 0; }
     _gen_call_targs(S, b, o, fi);
+    return _gen_ann_word(S, fi, ann, _gct_c0, _gct_c1);
+}
+# ... of the annotation at `ann` with fi's type parameters bound to `c0` / `c1` (as `_gen_ann_bound`).
+fn _gen_ann_word(S, fi, ann, c0, c1): i64 {
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;
-    _bind_generic_call(S, fi, _gct_c0, _gct_c1);
+    _bind_generic_call(S, fi, c0, c1);
     var w = _pp_word_at(S, ann, 0 - 1, 0 - 1);
     _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;
     return w;

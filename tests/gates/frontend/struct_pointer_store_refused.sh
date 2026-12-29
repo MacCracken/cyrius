@@ -430,7 +430,7 @@ CG='fn idv<U>(x: U): U { return x; } fn idp<U>(x: *U): *U { return x; } fn idq<U
 'fn szb<U>(b: *Bx<U>): i64 { return sizeof(U); } fn rd<U>(p: *U): U { return *p; }\n'
 CM='impl P { fn mb<U>(self, b: *Bx<U>): *Bx<U> { return b; } fn vb<U>(self, x: U, b: *Bx<U>): *Bx<U> { return b; } '\
 'fn mv<U>(self, x: U): Bx<U> { var r: Bx<U>; r.v = x; r.n = 9; return r; } fn pv<U>(self, p: *U): Bx<U> { var r: Bx<U>; r.v = *p; return r; } '\
-'fn mp<U>(self, p: *U): *U { return p; } fn m2<U, V>(self, x: U, b: *Bx<V>): *Bx<V> { return b; } fn pf<U>(self, x: U, p: *i32): *i32 { return p; } fn pm<U>(self, x: U): *P { return self; } fn two(self): (i64, i64) { return (self.a, self.b); } }\n'
+'fn mp<U>(self, p: *U): *U { return p; } fn mi<U>(self, x: U): U { return x; } fn m2<U, V>(self, x: U, b: *Bx<V>): *Bx<V> { return b; } fn pf<U>(self, x: U, p: *i32): *i32 { return p; } fn pm<U>(self, x: U): *P { return self; } fn two(self): (i64, i64) { return (self.a, self.b); } }\n'
 BL='var b = Bx<P> { 1, 2, 6 }; var d = Bx<Z> { 3, 4, 7 }; var j = Bx<i64> { 5, 8 }; '
 # cg <statements>: the statements on line 9
 cg() { g "$CG$CM" "$1"; }
@@ -460,6 +460,11 @@ row C7 "a chain that ends in a method with its list: wrong" no \
 row C8 "... right, and copied whole" 30 - \
     "$(g "$HK$CG$CM" 'gk.kp = &o; gk.n = *gk.kp.pm<i64>(5); var l: P = *gk.kp.pm<i64>(5); var r: *P = gk.kp.pm<i64>(5); '\
 'return gk.n.b + l.b + r.b + tby(*gk.n.pm<i64>(5)) + take(gk.kp.pm(1).pm<i64>(5));')"
+
+# nst <fn> <value>: the value in 24 calls. Each is read once; read twice at every depth, the compiler ran for hours
+nst() { v=$2; i=0; while [ "$i" -lt 24 ]; do v="$1($v)"; i=$((i + 1)); done; printf '%s' "$v"; }
+row C9 "a call in a call, 24 deep" 32 - \
+    "$(cg 'var n: i32 = 5; var f = 1.5; return szp('"$(nst o.mp '&n')"') + szp(o.mp('"$(nst idp '&n')"')) + szb(o.mv('"$(nst idv f)"')) + sz('"$(nst o.mi f)"') + szb(o.mv('"$(nst idv n)"'));')"
 
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
@@ -491,7 +496,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=651   # 93 programs on 7 targets
+floor=658   # 94 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
