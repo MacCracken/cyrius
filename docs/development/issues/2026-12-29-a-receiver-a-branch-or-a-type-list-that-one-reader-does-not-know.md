@@ -3,7 +3,7 @@
 **Status:** 🟡 **OPEN** — each program below was run with 6.8.5 and with the tree of 6.8.6, 2026-12-29: both have each defect. Six can be
 repaired as they are (C1, C2, C3, D1, D3, D4). The other eight refuse, or may refuse, what compiles today and need the user's word (*The
 questions*).
-**Placement:** unpinned — 6.x-line backlog, for the user to place. Never 7.x.
+**Placement:** 6.8.7 (the user, 2026-12-29: what one spelling refuses, every spelling refuses)
 **Discovered:** 2026-12-28 and 2026-12-29, by the checks and the reviews of 6.8.6 (random programs, and lines compared with their twins)
 **Severity:** Medium: compile rc 0 and no message, three die with SIGSEGV (A1, A2, C3) and six give a wrong value (B, C4, D1, D2, E1, E2). C1 gives
 one with a warning, and C2, D3 and D4 refuse a right program

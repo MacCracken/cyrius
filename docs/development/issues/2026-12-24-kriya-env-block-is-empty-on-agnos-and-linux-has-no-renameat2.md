@@ -1,7 +1,7 @@
 # `env_block` answers 0 on agnos, and Linux has no `renameat2` wrapper
 
 **Status:** 🟡 **OPEN** — filed by kriya 1.9.5 from its hardening pass; both read and measured on 6.7.24. Read again 2026-12-29 on 6.8.6: all three asks stand.
-**Placement:** for triage — in the plan for 6.8.7, which waits for the user.
+**Placement:** 6.8.7 (the user, 2026-12-29)
 **Severity:** Low. Each has a workaround in kriya; both are per-target code a program should not carry.
 
 ## 1. `env_block` has no agnos arm

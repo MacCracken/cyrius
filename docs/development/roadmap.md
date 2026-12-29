@@ -64,8 +64,18 @@ left: DUST's line data (item 4) comes with § *Line-level debug information* in 
 **The optimizer and its IR**, after 6.8.6: a release of its own inside v6.8.x, beside S3's speed work and before item 7's stage-1 rung
 (the user, 2026-12-28: "add to later roadmap work where performance and improvements are being done to stdlibs / before cybs work";
 "it can be a release of its own just keep it in the 6.8.x workloads"): [the issue](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md).
-First what needs no IR and helps every build: a division by a constant power of two, operands that go through the stack, an index
-scaled with `imul`. Then the review of what the IR should be, and the work on loops.
+It is two releases (the user, 2026-12-29, after the scoping built both parts):
+
+**6.8.7** — in work. What needs no IR and helps every build, on x86_64, aarch64, riscv64 and cx: operands off the stack, a division by a
+constant (a shift for a power of two, a multiplication for others on x86_64), a load through its own address, short addresses. Before it a tool that writes
+programs with a known result and a gate that runs them, for the corpus does not see what such work breaks. Beside it: a function that reaches
+its closing brace without a `return` gives 0 on every target, one that holds `asm` keeps what its asm leaves; what one spelling of a wrong value refuses, every spelling
+refuses; `o = &o2;` copies; the readers' repairs; three library asks; and all twelve folds on pin 6.8.6.
+
+**6.8.8** — the pass that rewrites whole functions, asked for by a switch, x86_64 Linux and Intel macOS first. It reads a function back from its own code and
+writes it again with values in registers. The prototype compiles cycc in a third less time than 6.8.6, but it removes a store that is meant to wipe a key: that
+design comes first. With it: the end of `CYRIUS_IR=1` to `3`, the numbers that an optimized build is held to, and the place of each source line, which
+§ *Line-level debug information* needs. Then loop work, and the other targets.
 
 The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).
@@ -176,7 +186,7 @@ release's open against what the port's lanes touch (a family the port is editing
 - [Constant `if` arms](issues/2026-10-08-constant-if-arms-not-folded.md) → roadmap_6, beside the DCE compaction arc.
 - [The public-constants `const` migration](issues/2026-10-08-lib-public-constants-const-migration.md) → roadmap_6:
   a stdlib arc that changes what compiles, with sandhi's patch planned at its open, in v6.9.x.
-- [The optimizer and its IR](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) → v6.8.x, a release of its own (§ *The line after 6.8.1*); sized at its open.
+- [The optimizer and its IR](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) → 6.8.7 and 6.8.8 (§ *The line after 6.8.1*).
 - [Build profiles and `[build] target`](issues/2026-10-08-manifest-build-profiles-and-target-unread.md) →
   roadmap-future: a CLI feature with two forks.
 - [Poison guard pages](issues/2026-10-08-poison-guard-pages-unbuilt.md) → roadmap-future: P6's unbuilt step, which

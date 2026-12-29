@@ -1,7 +1,7 @@
 # `idv<i64>(t)` with a struct of 16 bytes passes its first word, with no message
 
 **Status:** 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28: a wrong value with no diagnostic; what to do needs the user's decision (below).
-**Placement:** unpinned — 6.x-line backlog, for the user to place. Never 7.x.
+**Placement:** 6.8.7 (the user, 2026-12-29: refused, as every other spelling is)
 **Discovered:** 2026-12-28, by the check of 6.8.6's plan for the two generic calls (D3); not one of them, and not their cause
 **Severity:** Medium: a silent wrong value, compile rc 0, also under `--strict`
 **Affects:** cycc 6.8.5 on x86_64, aarch64 and riscv64 (each run)

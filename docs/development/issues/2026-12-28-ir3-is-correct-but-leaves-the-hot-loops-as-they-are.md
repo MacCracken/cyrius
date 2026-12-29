@@ -1,7 +1,7 @@
 # `CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade
 
 **Status:** 🟡 **OPEN** — measured on 6.8.5, 2026-12-28: no wrong result found then (two since, repaired in 6.8.6: *Correctness*), and four of four hot loops come out unchanged.
-**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*, a release of its own in v6.8.x after 6.8.6, beside the stdlib review's S3 and before the stage-1 rung (the user, 2026-12-28) — never 7.x.
+**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*. What needs no IR is 6.8.7; the pass that rewrites whole functions is 6.8.8, a release of its own (the user, 2026-12-29) — never 7.x.
 **Asked by:** the user, 2026-12-28: "re-review IR and make improvements and attempt release grade performance".
 **Discovered:** 2026-12-28 during vidya's comparison of Blood, Rust, Cyrius and C
 **Severity:** Medium: the four programs take 2.6 to 10 times as long as `gcc -O2`'s; nothing is wrong or refused

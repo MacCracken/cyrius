@@ -2,7 +2,7 @@
 
 **Status:** 🟡 **OPEN** — reproduced on 6.8.5 and on the tree of 6.8.6, 2026-12-28. Refusing it changes what compiles, so it needs the
 user's decision (below).
-**Placement:** unpinned — 6.x-line backlog, for the user to place. Never 7.x.
+**Placement:** 6.8.7 (the user, 2026-12-29: refused, as every other spelling is)
 **Discovered:** 2026-12-28, by the lane of 6.8.6 that refuses a pointer to one struct where a pointer to another is stored (its D1)
 **Severity:** Low: a wrong value with no message, where the program names the wrong struct
 **Affects:** cycc 6.8.5 and 6.8.6 on x86_64, aarch64 and riscv64 (each run)
