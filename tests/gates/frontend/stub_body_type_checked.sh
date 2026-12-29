@@ -20,7 +20,8 @@
 #            parameter, 6.8.2's D4)
 #   M*       a generic method; a trait default no impl inherits (its return, its bool, its names)
 #   E*       an error is said once: per statement, over instances, beside the syntax read's and the parse's, in source
-#            order; a malformed statement's whole parts; the fn and its types named as the source spells them
+#            order; a malformed statement's whole parts; the fn and its types named as the source spells them;
+#            E12 a callee whose parameter list is not closed (6.8.6: the compiler died)
 #   B*       6.8.4 (the user's D7, 2026-12-25): the branch of an if value holds one expression whatever T is, so a `;`, more
 #            past it, an assignment, a statement or nothing is refused where the generic is written, not at its first call
 #            (B1 the filed program; B2 - B4 twins, by shape and by place; B5 - B8 what hid one; B9 the branches that stay;
@@ -58,6 +59,7 @@
 # mutant: M-GK42b src/frontend/parse/fn/stub_check.cyr _gk_cargs "    while (k < 2) {" => "    while (k < 1) {" -> "V14b "
 # mutant: M-GK42c src/frontend/parse/fn/stub_check.cyr _gk_cargs "            if (_sinst_base(a) > 0) { _gk_cargs(S, a, v); }\n" => "" -> "V14b "
 # mutant: M-GK42 src/frontend/parse/fn/stub_check.cyr _gk_check "    if (_gk_cu == 1) { _gk_cand(S, fi, b); }" => "" -> "V14 "
+# mutant: M-GK85 src/frontend/parse/fn/stub_check.cyr _gk_sig "while (a < c0 && TOKTYP" => "while (TOKTYP" -> "E12 "
 # mutant: M-GK43 src/frontend/parse/fn/stub_check.cyr _gk_sig "    if (w == 2) { return 0 - 1; }" => "" -> "TT19 "
 # mutant: M-GK45 src/frontend/parse/fn/stub_copy.cyr _gk_wlist "if (lb != 0) {" => "if (1 == 0) {" -> "TT20 "
 # mutant: M-GK44 src/frontend/parse/fn/stub_copy.cyr _gk_c0k "    if (_gk_uk == 1) { return _gk_c2(S, b, n0, k); }" => "" -> "V14 "
@@ -196,7 +198,7 @@ no() {   # <id> <what> <source> <want-lines>
         cc "$leg" "$T/$1.cyr" "$o"
         rows=$((rows + 1))
         grep -E '^(error|warning)' "$o.err" > "$o.got" || true
-        if [ "$RC" -eq 0 ]; then echo "  FAIL: $1 $leg: $2: rc 0"; fail=$((fail + 1))
+        if [ "$RC" -ne 1 ]; then echo "  FAIL: $1 $leg: $2: rc $RC"; fail=$((fail + 1))   # 139 with every line said is no refusal
         elif ! cmp -s "$o.got" "$T/$1.want"; then echo "  FAIL: $1 $leg: $2: got $(tr '\n' '|' < "$o.got")"; fail=$((fail + 1))
         elif [ -s "$o" ]; then echo "  FAIL: $1 $leg: $2: refused, but an image was written"; fail=$((fail + 1))
         else echo "  ok: $1 $leg: $2"; fi
@@ -256,7 +258,7 @@ tw() {
         grep -E '^(error|warning)' "$T/$1p_$leg.err" | awk -F: -v l="$TL" 'BEGIN { OFS = ":" } $3 == l && $4 ~ /^[0-9]+$/ { $4 = $4 + 2 } { print }' > "$T/$1.want" || true
         grep -E '^(error|warning)' "$T/$1g_$leg.err" > "$T/$1.got" || true
         if [ "$r1" -eq 0 ] || [ ! -s "$T/$1.want" ]; then echo "  FAIL: $1 $leg: the plain fn is not refused: $2"; fail=$((fail + 1))
-        elif [ "$r2" -eq 0 ]; then echo "  FAIL: $1 $leg: the stub compiled: $2"; fail=$((fail + 1))
+        elif [ "$r2" -ne 1 ]; then echo "  FAIL: $1 $leg: rc $r2 for the stub (0: it compiled): $2"; fail=$((fail + 1))
         elif ! cmp -s "$T/$1.want" "$T/$1.got"; then echo "  FAIL: $1 $leg: $2: got $(tr '\n' '|' < "$T/$1.got"), a plain fn's $(tr '\n' '|' < "$T/$1.want")"; fail=$((fail + 1))
         elif [ -s "$T/$1g_$leg" ]; then echo "  FAIL: $1 $leg: refused, but an image was written"; fail=$((fail + 1))
         else echo "  ok: $1 $leg: $2"; fi
@@ -332,7 +334,7 @@ tt() {
         grep -E '^error' "$T/$1p_$leg.err" | grep -v 'undefined function(s) called' > "$T/$1.want" || true
         grep -E '^error' "$T/$1g_$leg.err" | sed 's/Tt/TT/g' > "$T/$1.got" || true
         if [ "$r1" -eq 0 ] || [ ! -s "$T/$1.want" ]; then echo "  FAIL: $1 $leg: the plain fn is not refused: $2"; fail=$((fail + 1))
-        elif [ "$r2" -eq 0 ]; then echo "  FAIL: $1 $leg: the stub compiled: $2"; fail=$((fail + 1))
+        elif [ "$r2" -ne 1 ]; then echo "  FAIL: $1 $leg: rc $r2 for the stub (0: it compiled): $2"; fail=$((fail + 1))
         elif ! cmp -s "$T/$1.want" "$T/$1.got"; then echo "  FAIL: $1 $leg: $2: got $(tr '\n' '|' < "$T/$1.got"), a plain fn's $(tr '\n' '|' < "$T/$1.want")"; fail=$((fail + 1))
         elif [ -s "$T/$1g_$leg" ]; then echo "  FAIL: $1 $leg: refused, but an image was written"; fail=$((fail + 1))
         else echo "  ok: $1 $leg: $2"; fi
@@ -732,6 +734,20 @@ no E11 "a match arm with no brace: that alone (it ran on to the file's end, and 
     return x.a;
 }
 $MN" "${E}7:22: expected '{', got identifier 'n'"
+# 6.8.6: the callee's head was copied up to its `{` or `;`, looked for past the last token when its `(` has no `)` (139)
+cu() {   # <id> <what> <the list as typed> <its errors>
+    no "$1" "a call of a generic whose parameter list is not closed: $2" "struct P { a: i64; b: i64; }
+struct Bx<T> { v: T; n: i64; }
+fn take<U>$3: i64 { return b.n; }
+fn f<T>(x: T, b: Bx<P>): i64 { return take<T>(b); }
+syscall(60, 0);
+" "$4"
+}
+cu E12 "a ']' for the ')'" "(b: Bx<U>]" "${E}3:20: expected ')', got ']'"
+cu E12b "a '.'" "(b: Bx<U>." "${E}3:20: expected ')', got '.'"
+cu E12c "a ';'" "(b: Bx<U>;" "${E}3:20: expected ')', got ';'"
+cu E12d "a second '('" "((: Bx<U>)" "${E}3:12: expected identifier, got '('
+${E}3:36: undefined variable 'b'"
 
 echo "=== B: an if value's branch holds one expression, whatever T is (6.8.4, the user's D7) ==="
 BX="an if expression branch"
@@ -1228,7 +1244,7 @@ for leg in $LEGS; do
 done
 
 # The corpus floor (CLAUDE.md: every gate carries one): a row or a leg lost reads RED.
-if [ "$rows" -lt 690 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 690)"; fail=$((fail + 1)); fi
+if [ "$rows" -lt 765 ]; then echo "  FAIL: floor: $rows row-legs ran (floor 765)"; fail=$((fail + 1)); fi
 if [ "$fail" != 0 ]; then
     echo "FAIL: stub-body-type-checked — $fail of $rows row-legs failed"
     exit 1

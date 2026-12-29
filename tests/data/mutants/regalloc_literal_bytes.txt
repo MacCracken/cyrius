@@ -16,3 +16,5 @@ ra_vex_no_modrm_lost src/backend/x86/decode.cyr _rasl_vex_len "    if (map == 1 
 ra_vex_map1_imm_lost src/backend/x86/decode.cyr _rasl_vex_len "        if (op >= 0x70 && op <= 0x73) { return n + 1; }" => "" -> compiler/count_walk_x87_vex_lengths.tcyr "vpsrlq ymm2, ymm2, 1 (C5 ED 73 /2 ib)"
 ra_vex_map3_imm_lost src/backend/x86/decode.cyr _rasl_vex_len "    if (map == 3) { return n + 1; }" => "" -> compiler/count_walk_x87_vex_lengths.tcyr "vextractf128 xmm0, ymm2, 1 (C4 E3: map 0F3A, ib)"
 ra_vex_map_unchecked src/backend/x86/decode.cyr _rasl_vex_len "    if (map < 1 || map > 3) { return 0; }" => "" -> compiler/count_walk_x87_vex_lengths.tcyr "C4 with map 4 (not a VEX map)"
+# the decoder's own: 8F with a reg field of 1 - 7 is AMD's XOP prefix and no pop, so its length is not known (6.8.6)
+xop_read_as_a_pop src/backend/x86/decode.cyr _DECODE_LEN_SLOW "if ((load8(buf + p) & 0x38) == 0) { has_modrm = 1; }" => "has_modrm = 1;" -> compiler/decode_len_opcode_maps.tcyr "vprotb xmm0, xmm0, 1's prefix (8F E9: XOP) is not read as a pop"

@@ -580,7 +580,8 @@ fn _gz_pnu(S, b, sid): i64 {
 # ⛔ 6.7.17 (D16) — A FIELD STORE `b.v = R;` (b at token i opening a statement or a for step, the `=` after a field
 # name) whose base reads a name typed by T (`_gs_dsr_dep`: `b: Box<T>`, `*Wt<T>`, a T-typed name) and whose R is a
 # struct result over 8 B: at a scalar T the field is a word (`_dsr_fld` refuses it in a plain fn), so the generic has
-# no scalar instance, as `*p = R` (D99) and `y = R` (D1); at T a struct it copies. CHANGELOG [6.7.17]
+# no scalar instance, as `*p = R` (D99) and `y = R` (D1); at T a struct it copies. CHANGELOG [6.7.17] 6.8.6: only where
+# the field's own type is T's (`_gs_fst_fixed`).
 fn _gs_fst_sres(S, fi, i): i64 {
     if (_gs_sopen(S, i) == 0) { return 0; }
     var eq = _gs_dsr_eq(S, i);
@@ -590,8 +591,39 @@ fn _gs_fst_sres(S, fi, i): i64 {
     if (TOKTYP(S, de - 2) != 41) { return 0; }
     if (_gs_dsr_dep(S, fi, i) == 0) { return 0; }
     if (_gs_sres_big(S, fi, eq + 1) == 0) { return 0; }
+    if (_gs_fst_fixed(S, fi, i, de) == 1) { return 0; }
     _gsw_k = 3;
     _gsw_ti = i;
+    return 1;
+}
+# ⛔ 6.8.6 — A STRUCT INTO A FIELD THAT IS ONE AT EVERY T IS NO FIRST WORD. `struct B<T, U> { u: U; v: T; }` and `var b:
+# B<T, S> = B<T, S> { g, x };` with g an S: u is an S whatever T is, and the call `f(5)` was "generic 'f' has no i64
+# instance", as for `r.u = g;`. 1 = the field [i, de) (`b.u`, `b.v.n`) is declared with no type parameter of fi in its type, or is a
+# generic struct over T or a pointer to one (`: Bx<T>`, `: *Bx<T>`); the store is judged by the base's own parse, as a
+# plain fn's. 0 = T's (`: T`, `: *T`, `: T[4]`), or not read. CHANGELOG [6.8.6]
+fn _gs_fst_fixed(S, fi, i, de): i64 {
+    _gtf_a = 0 - 1;
+    if (_gtd_plain(S, fi, i, de) != 0) { return 1; }
+    return _gtf_pcar(S);
+}
+# ... field `fld` of the literal whose struct's name is at token nm.
+fn _gs_lit_fixed(S, fi, nm, fld): i64 {
+    var p = GFTP(S, fi);
+    _gtf_a = nm;
+    _gtf_e = 0;
+    _gtf_e = _gtf_env((p & 0xFFFFFFFF) - 1, 0 - 1, (p >> 32) - 1, 0 - 1);
+    var k = _gtf_step(S, fld);
+    if (k != 2) { return k; }
+    if (_gtf_has(S, _gtf_a, _gtf_e) == 0) { return 1; }
+    if (_gtf_a < 0) { return 0; }
+    if (TOKTYP(S, _gtf_a + 1) == 19) { return 1; }
+    return _gtf_pcar(S);
+}
+# 1 = the type just followed is `*G<..>`.
+fn _gtf_pcar(S): i64 {
+    if (_gtf_a < 0) { return 0; }
+    if (TOKTYP(S, _gtf_a) != 8 || TOKTYP(S, _gtf_a + 1) != 2) { return 0; }
+    if (TOKTYP(S, _gtf_a + 2) != 19) { return 0; }
     return 1;
 }
 # ⛔ 6.7.17 (D16) — A GENERIC STRUCT'S LITERAL `Box<T> { R, .. }` (its `{` at token i, after the type-argument list's
@@ -621,16 +653,26 @@ fn _gs_lit_sres(S, fi, i): i64 {
     return _gs_lit_els(S, fi, i, j);
 }
 # ... the elements of the literal whose `{` is at token i (its struct's name at token nm): 1 at the first struct result
-# over 8 B, a named element's `name:` stepped over.
+# over 8 B, a named element's `name:` stepped over. 6.8.6: not into a field that is a struct at every T (`_gs_lit_fixed`). x is
+# the field an element by its place fills, below 0 when it is not known: an element before it may be a leaf of a struct's.
 fn _gs_lit_els(S, fi, i, nm): i64 {
     var k = i + 1;
+    var g = FINDSTRUCT(S, TOKVAL(S, nm)) - 1;
+    var x = 0;
     while (TOKTYP(S, k) != 14) {
-        if (TOKTYP(S, k) == 2) { if (TOKTYP(S, k + 1) == 49) { k = k + 2; } }
+        var fld = 0 - 1;
+        if (x >= 0 && x < GETFCOUNT(S, g)) { fld = GETFNAME(S, g, x); }
+        if (TOKTYP(S, k) == 2) { if (TOKTYP(S, k + 1) == 49) { fld = TOKVAL(S, k); k = k + 2; x = 0 - 2; } }
+        var fx = 0;
+        if (fld >= 0) { fx = _gs_lit_fixed(S, fi, nm, fld); }
         if (_gs_sres_big(S, fi, k) == 1) {
-            _gsw_k = 3;
-            _gsw_ti = nm;
-            return 1;
-        }
+            if (fx == 0) {
+                _gsw_k = 3;
+                _gsw_ti = nm;
+                return 1;
+            }
+        } elif (fx == 1 && _gtf_a >= 0) { if (TOKTYP(S, _gtf_a) == 2) { if (FINDSTRUCT(S, TOKVAL(S, _gtf_a)) > 0) { x = 0 - 2; } } }
+        if (x >= 0) { x = x + 1; }
         k = _gs_expr_end(S, k);
         if (TOKTYP(S, k) != 31) { return 0; }
         k = k + 1;
@@ -1401,7 +1443,10 @@ fn _gz_split(S, b, e): i64 {
             elif (c == 3) {
                 var mo = _gz_mxopen(S, os, i);
                 if (mo > 0) { i = mo; continue; }   # `R.m<..>(`: on to its `(`
-                opd = 0;
+                # 6.8.6: past the member's name, and `os` stays: the chain's next step asks from its head. `o.p.m<i64>(5)`
+                # asked from `p`, no receiver, so its list was a comparison and the value was judged by nobody.
+                i = i + 2;
+                continue;
             }
             elif (c == 0) { return 0 - 2; }
         }
@@ -3060,9 +3105,10 @@ fn _gu_tp_ic(S, c, fi, w): i64 {
 }
 # `_ic_call_rs` at the sweep: what the GENERIC call at the cursor (fi its base, `r` its return) returns, with no instance
 # made — a `: T` return is T's binding at this call when that is a struct or f64 (the instance's, `_gtype_tp_ret`), else
-# `r`; a `: G<..>` return the instance the call makes (`_gu_icg`), a pointer carrier a miss. CHANGELOG [6.7.16]
+# `r`; a `: G<..>` return the instance the call makes (`_gu_icg`); a pointer carrier: `_gu_ircp`. CHANGELOG [6.7.16]
 fn _gu_ircs(S, fi, r, ptr): i64 {
-    if (ptr == 1) { _gu_miss = 1; return r; }
+    if (ptr == 1) { return _gu_ircp(S, fi, r); }
+    if (GINFN(S) == 1) { return _gu_ircf(S, fi, r); }
     var w = _gen_ret_tp(S, fi);
     if (w < 0) {
         if (_gz_gbase(S, r) == 1) { return _gu_icg(S, r); }
@@ -3080,6 +3126,48 @@ fn _gu_ircs(S, fi, r, ptr): i64 {
     if (b > 0) { return b; }
     if (b == 0 - 9) { return b; }
     if (b == 0 - 10) { return b; }   # 6.7.21 (D8): an f32 instance's
+    return r;
+}
+# ⛔ 6.8.6 — ... through a pointer carrier: what a call declared `: *..` points at, read as a chain reads the call
+# (`_gen_call_psid`; a scalar by its step word). It was a miss, so `s.m(idp(&q))` with `fn m<T>(self, p: *B<T>): *B<T>`
+# bound i64 in every lookahead. CHANGELOG [6.8.6]
+fn _gu_ircp(S, fi, r): i64 {
+    var c = GTI(S);
+    var o = _gcall_open(S, c);
+    if (o >= 0) {
+        var an = _gen_ret_ann(S, fi);
+        if (an >= 0) {
+            _gen_call_targs(S, c, o, fi);   # once: an argument may be such a call itself, at any depth
+            var c0 = _gct_c0;
+            var c1 = _gct_c1;
+            var t = _gen_ann_bound(S, fi, an, c0, c1);
+            if (t > 0) { return t; }
+            var w = _gen_ann_word(S, fi, an, c0, c1);
+            if (w > 0) { return _ic_pscalar(w); }
+        }
+    }
+    _gu_miss = 1;
+    return r;
+}
+# ⛔ 6.8.6 — ... in a fn's body (a method step's lookahead, `_mch_itp`): its locals are in scope there and the zone's
+# reader knows none, so `s.m(p, idv(l))` bound i64, whatever the local l is. A `: T` is its binding when that is a struct or
+# a float, a `: G<..>` the instance its bindings name (`_gen_call_vsid` reads a chain's head so). CHANGELOG [6.8.6]
+fn _gu_ircf(S, fi, r): i64 {
+    var c = GTI(S);
+    var o = _gcall_open(S, c);
+    if (o < 0) { return r; }
+    var w = _gen_ret_tp(S, fi);
+    if (w < 0) { if (_gz_gbase(S, r) == 0) { return r; } }
+    _gen_call_targs(S, c, o, fi);   # once, as in `_gu_ircp`
+    var t = _gct_c0;
+    if (w < 0) {
+        t = _gu_okc(_gu_inst_g(S, fi, r, t, _gct_c1));
+        if (t > 0) { return t; }
+        return r;
+    }
+    if (w == 1) { t = _gct_c1; }
+    if (t == 0 - 9 || t == 0 - 10) { return t; }
+    if (_gu_okc(t) > 0) { return t; }
     return r;
 }
 # `_gu_ircs`'s `: G<..>` return (G = `r`, the cursor on the call's name): the instance the call makes (`_gu_cg`), as
@@ -4023,7 +4111,7 @@ fn _hl_psteps(S, t, p, i, e): i64 {
             var mc = _call_close(S, mo);
             if (mc >= e) { return 0; }
             var rs = t;
-            t = _hl_fn_psid(mf);
+            t = _mch_pres(S, mf, rs, i + 1, mo);
             if (t > 0) { p = 1; }
             elif (GFTP(S, mf) == 0) { t = GFRS(S, mf); }
             else {   # 6.8.0: what a generic method returns at this step's binding (`_mch_mres`: a `: *U`'s U too)
@@ -4189,8 +4277,8 @@ fn _gen_call_vsid(S, b, o, fi): i64 {
 var _gct_c0 = 0;
 var _gct_c1 = 0;
 fn _gen_call_targs(S, b, o, fi): i64 {
-    _gct_c0 = 0 - 8;
-    _gct_c1 = 0;
+    var c0 = 0 - 8;   # 6.8.6: the two are read here, for an argument may be a generic call that asks this itself
+    var c1 = 0;
     if (o != b + 1) {
         var sv = GTI(S);
         var sv_gt = _ta_pending_gt;
@@ -4198,18 +4286,20 @@ fn _gen_call_targs(S, b, o, fi): i64 {
         STI(S, b + 2);
         var sv_xq = _ta_xq;
         _ta_xq = 1;   # 6.7.16 (D5): the call's own parse reports the list
-        _gct_c0 = _parse_one_type_arg(S);
-        _gct_c1 = _ta_rest_f(S, fi);
+        c0 = _parse_one_type_arg(S);
+        c1 = _ta_rest_f(S, fi);
         _ta_xq = sv_xq;
         _ta_pending_gt = sv_gt;
         STI(S, sv);
     } else {
         var sg = _gi_sc;
         _gi_sc = 0;
-        _gct_c0 = _gen_infer_tp(S, fi, o, 0);
-        _gct_c1 = _gen_infer_tp(S, fi, o, 1);
+        c0 = _gen_infer_tp(S, fi, o, 0);
+        c1 = _gen_infer_tp(S, fi, o, 1);
         _gi_sc = sg;
     }
+    _gct_c0 = c0;
+    _gct_c1 = c1;
     return 0;
 }
 # 6.7.14 — the step word of that call's `: *T` / `: **T` return under the binding it instantiates with (`_pp_word_at`:
@@ -4220,8 +4310,12 @@ fn _gen_call_word(S, b, o, fi): i64 {
     var ann = _gen_ret_ann(S, fi);
     if (ann < 0) { return 0; }
     _gen_call_targs(S, b, o, fi);
+    return _gen_ann_word(S, fi, ann, _gct_c0, _gct_c1);
+}
+# ... of the annotation at `ann` with fi's type parameters bound to `c0` / `c1` (as `_gen_ann_bound`).
+fn _gen_ann_word(S, fi, ann, c0, c1): i64 {
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;
-    _bind_generic_call(S, fi, _gct_c0, _gct_c1);
+    _bind_generic_call(S, fi, c0, c1);
     var w = _pp_word_at(S, ann, 0 - 1, 0 - 1);
     _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;
     return w;

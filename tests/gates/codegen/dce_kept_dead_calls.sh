@@ -22,14 +22,15 @@
 #      live program still exits 0.
 #   U  --allow-undef + CYRIUS_DCE=1, a dead fn below the undefined call so the call site moves:
 #      the sentinel's bytes are intact and the call dies SIGILL (132), as without CYRIUS_DCE.
-#   G  what 6.8.6's decoder can size goes: a dead fn of a kernel with `cli`, `sti`, `hlt`, `iretq`, `in`, `out` or a raw
-#      `pushfq` in its asm. Each stayed whole through 6.8.5.
+#   G  what 6.8.6's decoder can size goes: a dead fn of a kernel with `cli`, `sti`, `hlt`, `iretq`, `in`, `out`, a raw
+#      `pushfq` or a move to or from a segment register in its asm. Each stayed whole through 6.8.5.
 # Mutants (declared since 6.8.6): the backward call shifted like any other; every fixup's call, then the tail jumps alone,
 # aimed at the callee's old start; an undefined callee's call patched as one to address 0 at the second walk.
 # mutant: dead_call_shifted src/common/ir.cyr _wp_dead_xfer "    if (_wp_post_patch != 1) { return 0; }\n" => "    return 0;\n" -> "K bwd_call"
 # mutant: old_start_called src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "_fx_patch_call(coff, L64(_fnt_offsets + idx * 8));" -> "K fwd_call"
 # mutant: old_start_jumped src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "if (load8(_codebuf_base + coff - 1) == 0xE9) { _fx_patch_call(coff, L64(_fnt_offsets + idx * 8)); } else { _fx_patch_call(coff, _dce_fn_at(idx)); }" -> "K bwd_tail"
 # mutant: word_port_unknown src/backend/x86/decode.cyr _DECODE_LEN_SLOW "    if (op >= 0xEC && op <= 0xEF) { return p - off; }\n" => "" -> "G in16"
+# mutant: segment_move_unknown src/backend/x86/decode.cyr _DECODE_LEN_SLOW "    if (op >= 0x8C && op <= 0x8E) { has_modrm = 1; }" => "    if (op == 0x8D) { has_modrm = 1; }" -> "G mov_ds16"
 # mutant: sentinel_repatched src/backend/x86/fixup.cyr _fx_patch "_fx_patch_call(coff, _dce_fn_at(idx));" => "if (_dce_gone != 0 && L64(_fnt_offsets + idx * 8) < 0) { _fx_rel32(coff, 0 - coff - 4); } else { _fx_patch_call(coff, _dce_fn_at(idx)); }" -> "U: the undefined call's ud2 sentinel"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -134,6 +135,9 @@ gone in 'in al, dx;' ec
 gone in16 'in ax, dx;' 66ed
 gone out 'out dx, al;' ee
 gone pushfq '0x9C; 0x9D;' 9c9d
+gone mov_ds '0x8E; 0xD8;' 8ed8
+gone mov_ds16 '0x66; 0x8E; 0xD8;' 668ed8
+gone mov_from_ss '0x8C; 0x55; 0x08;' 8c5508
 
 # U — FIXUP's sentinel survives the repair pass. The branch is taken, so the undefined call runs.
 cat > "$T/u.cyr" <<'EOF'
@@ -155,5 +159,5 @@ R1=0; ( ulimit -c 0; timeout 60 "$T/u1"; exit $? ) > /dev/null 2>&1 || R1=$?
 [ "$R1" = 132 ] || fail "U: under CYRIUS_DCE=1 the undefined call exits $R1, want 132 (SIGILL at FIXUP's sentinel)"
 
 if [ "$FAILS" -gt 0 ]; then echo "FAIL: dce_kept_dead_calls ($FAILS)"; exit 1; fi
-echo "PASS: dce_kept_dead_calls (a kept dead body's forward / backward call and tail call into removed code become ud2, never a live address; a dead kernel fn with cli, hlt, iretq, in or out in it goes; --allow-undef's sentinel survives compaction)"
+echo "PASS: dce_kept_dead_calls (a kept dead body's forward / backward call and tail call into removed code become ud2, never a live address; a dead kernel fn with cli, hlt, iretq, in, out or a segment register's move in it goes; --allow-undef's sentinel survives compaction)"
 exit 0

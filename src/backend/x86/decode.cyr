@@ -2,8 +2,8 @@
 # x86-64 length-only instruction decoder (v4.4.5)
 # ================================================================
 #
-# Port of Nomade040's ldisasm.cpp, scoped to the subset of x86-64
-# instructions Cyrius actually emits (no AVX/VEX/EVEX, no x87, no MMX).
+# Port of Nomade040's ldisasm.cpp: the one-byte map (x87 with it, 6.8.6) and
+# the 0F maps. VEX, EVEX and XOP are not read; `_rasl_xlen` below has VEX.
 # Foundation for byte-walking CFG construction (4.5.x), DCE
 # correctness validation, and future register allocation work.
 #
@@ -101,8 +101,7 @@ fn _dlt_init(): i64 {
     store8(_dlt + 0x82, 0x51);
     store8(_dlt + 0x83, 0x51);
     _dlt_rng(0x84, 0x8B, 0x50);   # test / xchg / mov
-    store8(_dlt + 0x8D, 0x50);    # lea
-    store8(_dlt + 0x8F, 0x50);    # pop r/m
+    _dlt_rng(0x8C, 0x8E, 0x50);   # mov r/m, sreg / lea / mov sreg, r/m
     _dlt_rng(0x90, 0x99, 0x40);   # nop / xchg eax, r / cdqe / cqo
     _dlt_rng(0x9B, 0x9F, 0x40);   # fwait / pushf / popf / sahf / lahf
     _dlt_rng(0xA4, 0xA7, 0x40);   # string ops
@@ -280,7 +279,7 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     # No-operand single bytes (RET, NOPs, prefixes-as-opcodes, push/pop reg)
     if (op == 0xC3 || op == 0xC9 || op == 0x90 || op == 0xFC || op == 0xFD) { return p - off; }
     # 6.8.6: the rest of the map but for VEX, EVEX and XOP. A kernel's `asm` holds many of them (cli, sti, hlt, iretq,
-    # in, out, pushfq), and a dead fn with one was kept whole. CHANGELOG [6.8.6]
+    # in, out, pushfq, mov ds), and a dead fn with one was kept whole. CHANGELOG [6.8.6]
     if (op == 0xF4 || op == 0xF5 || op == 0xCF || op == 0xCB || op == 0xF1 || op == 0xD7) { return p - off; }
     if (op >= 0xF8 && op <= 0xFB) { return p - off; }
     if (op >= 0xEC && op <= 0xEF) { return p - off; }
@@ -330,7 +329,7 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     # ModR/M-bearing arithmetic/move/test family (most of Cyrius's emit set):
     #   00..03 ADD,  08..0B OR,   10..13 ADC,  18..1B SBB
     #   20..23 AND,  28..2B SUB,  30..33 XOR,  38..3B CMP
-    #   84..85 TEST, 86..87 XCHG, 88..8B MOV,  8D LEA,  8F POP r/m
+    #   84..85 TEST, 86..87 XCHG, 88..8B MOV,  8C / 8E MOV of a segment register,  8D LEA,  8F /0 POP r/m
     #   D0..D3 (shifts by 1 / by CL)  — ModR/M only
     #   F6, F7 (TEST/NOT/NEG/MUL/IMUL/DIV/IDIV) — ModR/M, F6 +imm8 if reg=0/1, F7 +imm32 if reg=0/1
     #   FE, FF — ModR/M only (INC/DEC, CALL/JMP indirect)
@@ -353,7 +352,8 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
         else { imm_after_modrm = 4; }
     }
     if (op >= 0x88 && op <= 0x8B) { has_modrm = 1; }
-    if (op == 0x8D || op == 0x8F) { has_modrm = 1; }
+    if (op >= 0x8C && op <= 0x8E) { has_modrm = 1; }     # MOV r/m, sreg / LEA / MOV sreg, r/m
+    if (op == 0x8F) { if ((load8(buf + p) & 0x38) == 0) { has_modrm = 1; } }   # POP r/m; any other reg field is XOP's
     if (op >= 0xD0 && op <= 0xD3) { has_modrm = 1; }
     if (op >= 0xD8 && op <= 0xDF) { has_modrm = 1; }     # x87
     if (op == 0xFE || op == 0xFF) { has_modrm = 1; }

@@ -146,9 +146,106 @@ fn generics(): i64 {
     return 0;
 }
 
+# The value of a field's store is a generic's first call at a type (no i64: that one is compiled where the generic is
+# written). The instance is compiled there, and its body has field stores of its own: the store went by their field.
+struct S2 { a: i32; b: i32; }
+struct HP { z: Z; p: *P; s: P; }
+struct WZ { q: *Z; z: Z; p: *P; }
+var gw: WZ = WZ { 0, 0, 0, 0 };
+fn first_pt<T>(x: T): *P { gw.q = &gz; return &go; }
+fn first_i32<T>(x: T): i32 { gw.p = &go; return 5; }
+fn first_struct<T>(x: T): P { gw.q = &gz; return go; }
+fn first_field<T>(x: T): T { gw.q = &gz; return x; }
+fn first_word<T>(x: T): i64 { gw.p = &go; return 8; }
+fn first_calls(): i64 {
+    test_group("a field's value is a generic's first call");
+    var o = P { 1, 7 };
+    var h: HP;
+    h.p = first_pt(o);
+    assert_eq(h.p.b, 6, "a pointer: refused in 6.8.6 at first");
+    var s = S2 { 1, 2 };
+    s.a = first_i32(o);
+    assert_eq(s.a * 10 + s.b, 52, "an i32: the field beside it was overwritten through 6.8.5");
+    h.p = &o;
+    h.p = first_struct(o);
+    assert_eq(o.b, 6, "a struct through the pointer: the pointer was bound to the copy through 6.8.5");
+    h.s = first_field(o);
+    assert_eq(h.s.b, 6, "a struct: refused through 6.8.5");
+    h.z.y = first_word(o);
+    h.z.x = 2;
+    assert_eq(h.z.y * 10 + h.z.x, 82, "a word");
+    return 0;
+}
+
+# What a generic call gives is read before the call is compiled, a generic method's too: by the types its call binds.
+fn gidv<T>(x: T): T { return x; }
+fn gidp<T>(x: *T): *T { return x; }
+fn gidq<T>(x: *T): *T { var r: *T = gidp(x); return r; }
+fn first<T, U>(x: *T, y: *U): *T { return x; }
+fn rd<T>(p: *T): T { return *p; }
+fn width<T>(b: *Bx<T>): i64 { return sizeof(T); }
+impl P {
+    fn mb<T>(self, b: *Bx<T>): *Bx<T> { return b; }
+    fn vb<T>(self, x: T, b: *Bx<T>): *Bx<T> { return b; }
+    fn mv<T>(self, x: T): Bx<T> { var r: Bx<T>; r.v = x; r.n = 9; return r; }
+    fn mp<T>(self, p: *T): *T { return p; }
+    fn pm<T>(self, x: T): *P { return self; }
+}
+fn two_bindings(): i64 {
+    test_group("a call of two bindings");
+    var o = P { 1, 7 };
+    var z = Z { 5, 6 };
+    var l = P { 0, 0 };
+    l = *first(&o, gidq(&z));
+    assert_eq(l.b, 7, "the second is read from a first call at a type: refused in 6.8.6 at first");
+    return 0;
+}
+fn generic_methods(): i64 {
+    test_group("a generic method's : *Bx<T>, : Bx<T>");
+    var o = P { 1, 7 };
+    var b = Bx<P> { 1, 2, 6 };
+    var r: *Bx<P> = o.mb<P>(&b);
+    assert_eq(r.n, 6, "by its list: refused in 6.8.6 at first");
+    r = o.mb(gidp(&b));
+    assert_eq(r.n, 6, "by its argument, a generic call");
+    r = o.vb(gidv(o), &b);
+    assert_eq(r.n, 6, "... of a local");
+    var l: Bx<P> = *o.mb(&b);
+    assert_eq(l.n * 10 + l.v.b, 62, "copied whole: refused through 6.8.5");
+    assert_eq(width(o.mb(&b)), 16, "what an argument binds: 8 through 6.8.5");
+    assert_eq(width(o.mv(gidv(1.5))) + width(o.mv<i32>(5)), 12, "at an f64 and an i32: refused through 6.8.5");
+    return 0;
+}
+fn scalar_pointers(): i64 {
+    test_group("a generic method's : *T at an i32");
+    var o = P { 1, 7 };
+    var w: i32[2];
+    w[0] = 5;
+    w[1] = 6;
+    var p: *i32 = &w;
+    assert_eq(rd(o.mp(p)), 5, "4 bytes are read: 8 through 6.8.5");
+    return 0;
+}
+fn chains(): i64 {
+    test_group("a chain that ends in a method with its list");
+    var o = P { 1, 7 };
+    var h: HP;
+    gh.p = &o;
+    h.s = *gh.p.pm<i64>(5);
+    assert_eq(h.s.a * 10 + h.s.b, 17, "copied whole into a field: its first word through 6.8.5");
+    var l: P = *gh.p.pm(1).pm<i64>(5);
+    assert_eq(l.b, 7, "... into a local: a fault through 6.8.5");
+    return 0;
+}
+
 alloc_init();
 own_struct();
 several();
 ways_out();
 generics();
+first_calls();
+two_bindings();
+generic_methods();
+scalar_pointers();
+chains();
 var r = assert_summary();

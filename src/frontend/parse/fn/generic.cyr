@@ -689,6 +689,10 @@ fn _gs_var_sres(S, fi, i): i64 {
 # such instance. CHANGELOG [6.8.6]
 fn _gs_sopen(S, i): i64 {
     var pt = TOKTYP(S, i - 1);
+    if (pt == 14 && TOKTYP(S, i) == 8) {   # `case if (..) { 1 } else { 2 } * 1: b.n = ..`: the label's `*`, no store through one
+        var eq = _gs_dsr_eq(S, i);
+        if (eq > i) { if (_vsl_lrest(S, i, eq) != i) { return 0; } }
+    }
     if (pt == 5 || pt == 13 || pt == 14) { return 1; }
     if (pt != 49) { return 0; }
     if (_vsl_sbeg(S, i) == i) { return 1; }
@@ -2280,7 +2284,11 @@ fn _gsc_call(S, a): i64 {
     var o = _gcall_open(S, a);
     if (o < 0) { return 0; }
     if (_call_is_whole_arg(S, o - 1) == 0) { return 0; }
-    if (_gu_noinst == 1) { if (_gu_gsc(S, a) == 1) { return _gu_gsc_s; } }   # 6.7.16: the zone sweep's instance
+    if (_gu_noinst == 1) {   # 6.7.16: the zone sweep's instance
+        var gf = FINDFN(S, TOKVAL(S, a));   # 6.8.6: a `: *G<..>` call, as a chain reads it (`_gu_ircp`)
+        if (gf >= 0) { if (GFTP(S, gf) != 0) { if (_gen_ret_ann(S, gf) >= 0) { return _gen_call_psid(S, a, o, gf); } } }
+        if (_gu_gsc(S, a) == 1) { return _gu_gsc_s; }
+    }
     var fi = _gen_call_inst(S, a);
     if (fi < 0) { return 0; }
     if (_fn_rpsid != 0) {
@@ -3141,6 +3149,11 @@ fn _attr_slots_unpark(b): i64 {
 # registration only) → far simpler than the fn instance: just save/restore the cursor
 # + binding. Returns the 1-based instance sid, or 0 if `base_si` isn't a generic struct.
 var _sfg_in = 0;   # 1: asked for a struct's field, the struct's own fields half read (`_sfield_named`)
+# ⛔ 6.8.6 — a byte for each struct (REGSTRUCT's cap, 1,024): 1 while an instance of it is minted. `struct A<T> { v: B<T>; }
+# struct B<T> { w: A<T>; }` is refused, for B is declared after its use, and an `A<S>` below it was minted inside itself
+# until the stack ended (SIGSEGV). A field by value names a struct declared above, so in a right program no struct is met
+# again there. CHANGELOG [6.8.6]
+var _gsi_b = 0;
 fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
     var base_noff = L64(S + 0x1A6018 + base_si * 8);
     var mangled = _mint_generic_name(S, base_noff, conc0, conc1);
@@ -3151,6 +3164,12 @@ fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
     var ds = GSDS(S, base_si);
     if (ds == 0) { return 0; }                       # not a generic struct
     if (_sfg_in == 1) { return 0; }                  # 6.8.4: none is minted there
+    if (_gsi_b == 0) {
+        _gsi_b = alloc(1024);
+        var bi = 0;
+        while (bi < 1024) { store8(_gsi_b + bi, 0); bi = bi + 1; }
+    }
+    if (load8(_gsi_b + base_si) == 1) { return 0; }
     ds = ds - 1;
     var stp = GSTP(S, base_si);
     var sv_ti = GTI(S);
@@ -3167,7 +3186,9 @@ fn _instantiate_generic_struct(S, base_si, conc0, conc1): i64 {
     # 6.7.15: the re-parse's own type-argument reads reset the close the caller's list may owe (`P<P<R>>`'s `>>`,
     # minted here) — put back, or the enclosing list read the next `,` as its own. CHANGELOG [6.7.15]
     var sv_gt = _ta_pending_gt;
+    store8(_gsi_b + base_si, 1);
     PARSE_STRUCT_DEF(S);
+    store8(_gsi_b + base_si, 0);
     _ta_pending_gt = sv_gt;
     _inst_name = sv_in;
     _tp_n0 = sv_n0; _tp_c0 = sv_c0; _tp_n1 = sv_n1; _tp_c1 = sv_c1;

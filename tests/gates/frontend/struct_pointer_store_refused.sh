@@ -16,6 +16,7 @@
 #       6.7.21's warning, an error now where the slot points to a struct; agent default a5)
 #   T   an argument asks the same question: a branch, a `: Str` method (agent default a7)
 #   G   a generic: right at P is right; wrong at the type it is used at, or at every type, is refused, once
+#   C   what a generic call or a generic method gives (`o.m(&b)` of a `: *Bx<T>`, `h.p.m<i64>(5)`), read before it is compiled
 #   K   what is taken as before: the same struct, an untyped name, `0`, a handle as the destination (agent default a8), a
 #       payload bound to its own struct
 #
@@ -38,6 +39,7 @@
 # mutant: name_unasked src/frontend/parse/assign_copy.cyr _try_aggregate_copy_assign "    if (_ppd_asg(S, noff, term) == 1) { return 0; }" => "" -> "A1 (x86"
 # mutant: said_and_copied src/frontend/parse/assign_copy.cyr _try_aggregate_copy_assign "    if (_ppd_asg(S, noff, term) == 1) { return 0; }" => "    _ppd_asg(S, noff, term);" -> "A5 (x86"
 # mutant: field_unasked src/frontend/parse/decl/field.cyr _fst_on "    _ppd_fld(S, GTI(S), _hl_dx_end(S, GTI(S), term), GTI(S) - 1, _rlf_si, _rlf_fi);" => "" -> "F1 (x86"
+# mutant: field_of_the_instance src/frontend/parse/decl/field.cyr _fst_on "    _rlf_put(lfd);" => "" -> "F7 (x86"
 # mutant: element_unasked src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _ppd_fld(S, t0, GTI(S), 0, lsi, lfi);" => "" -> "F5 (x86"
 # mutant: element_of_the_closure src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "_ppd_fld(S, t0, GTI(S), 0, lsi, lfi);" => "_ppd_fld(S, t0, GTI(S), 0, lsi, _sfw_fi);" -> "L6 (x86"
 # mutant: first_leaf_unasked src/frontend/parse/decl/struct_lit.cyr _spi_expr "    _ppd_fld(S, st, GTI(S), 0, _spi_first_si, _spi_first_fi);" => "" -> "L3 (x86"
@@ -51,6 +53,21 @@
 # mutant: call_said_at_once src/frontend/parse/types/ptr_ann.cyr _ppd_csay "    if (d == dd) { w = _ppd_hold(S, sa, ds); }\n" => "" -> "G3 (x86"
 # mutant: last_definition_judges src/frontend/parse/decl/vector.cyr _vsc_rt_at "    if (_rdef_loser(S, _cur_fn_ix) == 1) { o = _gen_open_at(S, _rpd_ti); }" => "" -> "K7 (x86"
 # mutant: t_behind_two_stars src/frontend/parse/types/ptr_ann.cyr _ppd_ann "        if (t <= 0) { if (_fld_tp_struct(S, ann + d) == 1) { t = _tp_resolve(S, TOKVAL(S, ann + d)); } }\n" => "" -> "G4 (x86"
+# mutant: bindings_overwritten src/frontend/parse/decl/handle.cyr _gen_call_targs "        c0 = _gen_infer_tp(S, fi, o, 0);\n        c1 = _gen_infer_tp(S, fi, o, 1);\n        _gi_sc = sg;\n    }\n    _gct_c0 = c0;\n" => "        _gct_c0 = _gen_infer_tp(S, fi, o, 0);\n        c1 = _gen_infer_tp(S, fi, o, 1);\n        _gi_sc = sg;\n    }\n    if (o != b + 1) { _gct_c0 = c0; }\n" -> "C1 (x86"
+# mutant: method_of_the_template src/frontend/parse/decl/handle.cyr _hl_psteps "t = _mch_pres(S, mf, rs, i + 1, mo);" => "t = _hl_fn_psid(mf);" -> "C2 (x86"
+# mutant: step_of_the_template src/frontend/parse/decl/vector.cyr _mch_mres "return _mch_pres(S, mf, sid, nt, o);" => "return _hl_fn_psid(mf);" -> "C4 (x86"
+# mutant: argument_of_the_template src/frontend/parse/decl/vector.cyr _acv_mptr "return _mch_pres(S, mf, rs, nt, o);" => "return _hl_fn_psid(mf);" -> "C4 (x86"
+# mutant: binding_not_read_is_none src/frontend/parse/decl/vector.cyr _mch_pres "    if (c0 == 0) { c0 = 0 - 8; }   # not read: as the template has it\n" => "" -> "C2 (x86"
+# mutant: second_binding_is_none src/frontend/parse/decl/vector.cyr _mch_pres "        if (c1 == 0) { c1 = 0 - 8; }\n" => "" -> "C2 (x86"
+# mutant: scalar_binding_of_the_template src/frontend/parse/decl/vector.cyr _mch_gres "            if (s > 0) { return s; }\n" => "" -> "C5 (x86"
+# mutant: pointer_call_unread src/frontend/parse/decl/handle.cyr _gu_ircs "{ return _gu_ircp(S, fi, r); }" => "{ _gu_miss = 1; return r; }" -> "C5 (x86"
+# mutant: pointed_scalar_unread src/frontend/parse/decl/handle.cyr _gu_ircp "            if (w > 0) { return _ic_pscalar(w); }\n" => "" -> "C5 (x86"
+# mutant: carrier_call_unread src/frontend/parse/fn/generic.cyr _gsc_call "{ return _gen_call_psid(S, a, o, gf); }" => "{ }" -> "C2 (x86"
+# mutant: locals_unread src/frontend/parse/decl/handle.cyr _gu_ircs "    if (GINFN(S) == 1) { return _gu_ircf(S, fi, r); }\n" => "" -> "C2 (x86"
+# mutant: float_binding_unread src/frontend/parse/decl/handle.cyr _gu_ircf "    if (t == 0 - 9 || t == 0 - 10) { return t; }\n" => "" -> "C5 (x86"
+# mutant: scalar_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_meth "return _acv_mpsc(S, mf, rs, nt, o);" => "return 0 - 8;" -> "C6 (x86"
+# mutant: fixed_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_mpsc "return _ic_pscalar(_fn_ret_ps(mf));" => "return 0 - 8;" -> "C6 (x86"
+# mutant: chain_head_lost src/frontend/parse/decl/handle.cyr _gz_split "                i = i + 2;\n                continue;\n" => "                opd = 0;\n" -> "C7 (x86"
 # mutant: argument_asks_no_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        sa = _ppd_bad(S, a, e, sp, dw);\n" => "" -> "T1 (x86"
 # mutant: argument_said_twice src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (_tn_has(_pa_b) == 1) { return 0; }" => "" -> "T4 (x86"
 # mutant: argument_said_at_once src/frontend/parse/types/ptr_ann.cyr _pa_chk "    var w = _ppd_hold(S, sa, sp);" => "    var w = 0;" -> "T5 (x86"
@@ -232,6 +249,10 @@ row F6 "two stars, and another depth" no \
     "$(A 6:8 h.pp '**P' qq '**Z'; A 6:19 h.pp '**P' q '*Z' "$DD"; A 6:28 h.p '*P' pp '**P' "$DD"
     A 6:38 h.p '*P' '&p' '**P' "$DD")" \
     "$(m 'h.pp = qq; h.pp = q; h.p = pp; h.p = &p;')"
+row F7 "the value is a generic's first call at a type, whose body has a field of its own: right" 6 - \
+    "$(g 'fn k<T>(x: T): *P { var w: Hz; w.q = &gz; return gp; }\n' 'gp = &o; h.p = k(o); return h.p.b;')"
+row F8 "... wrong" no "$(A 8:7 h.p '*P' 'k(o)' '*Z')" \
+    "$(g 'fn k<T>(x: T): *Z { var w: Hz; w.q = &gz; return w.q; }\n' 'h.p = k(o);')"
 row L1 "a literal: by place, by name, inferred" no \
     "$(A 6:16 p '*P' q '*Z'; A 6:58 p '*P' '&z' '*Z'; A 6:76 p '*P' 'mkz()' '*Z')" \
     "$(m 'var a: H = H { q, 1, 0 }; var b: H = H { k: 1, pp: 0, p: &z }; var d = H { mkz(), 1, 0 };')"
@@ -403,6 +424,48 @@ row G12 "... right at a T that is a second argument, one inside another, one of 
 'fn k<T, U>(x: *T, y: *U, b: *D2<Bx<Z>, P>): i64 { var r: *D2<Bx<T>, U> = b; var s: *D2<U, T> = 0; return x.a; '\
 '}\n' 'return o.b;')"
 
+echo "C. what a generic call or a generic method gives, read before it is compiled"
+CG='fn idv<U>(x: U): U { return x; } fn idp<U>(x: *U): *U { return x; } fn idq<U>(x: *U): *U { var r: *U = idp(x); return r; } '\
+'fn fg<U, V>(x: *U, y: *V): *U { return x; } fn sz<U>(x: U): i64 { return sizeof(U); } fn szp<U>(p: *U): i64 { return sizeof(U); } '\
+'fn szb<U>(b: *Bx<U>): i64 { return sizeof(U); } fn rd<U>(p: *U): U { return *p; }\n'
+CM='impl P { fn mb<U>(self, b: *Bx<U>): *Bx<U> { return b; } fn vb<U>(self, x: U, b: *Bx<U>): *Bx<U> { return b; } '\
+'fn mv<U>(self, x: U): Bx<U> { var r: Bx<U>; r.v = x; r.n = 9; return r; } fn pv<U>(self, p: *U): Bx<U> { var r: Bx<U>; r.v = *p; return r; } '\
+'fn mp<U>(self, p: *U): *U { return p; } fn mi<U>(self, x: U): U { return x; } fn m2<U, V>(self, x: U, b: *Bx<V>): *Bx<V> { return b; } fn pf<U>(self, x: U, p: *i32): *i32 { return p; } fn pm<U>(self, x: U): *P { return self; } fn two(self): (i64, i64) { return (self.a, self.b); } }\n'
+BL='var b = Bx<P> { 1, 2, 6 }; var d = Bx<Z> { 3, 4, 7 }; var j = Bx<i64> { 5, 8 }; '
+# cg <statements>: the statements on line 9
+cg() { g "$CG$CM" "$1"; }
+row C1 "a call of two bindings, the second read from a first call at a type" 6 - "$(cg 'var l = P { 0, 0 }; l = *fg(&o, idq(&z)); return l.b;')"
+CK='fn k1(o: P, x: *Bx<i64>): i64 { return o.mb(x).n; } fn k2(o: P, x: *Bx<i64>): i64 { return o.m2(o, x).n; }\n'
+row C2 "a generic method's : *Bx<T>, by its list, by its argument, through a generic call: right in each place" 80 - \
+    "$(g "$CG$CM$CK" "$BL"'var r: *Bx<P> = o.mb<P>(&b); r = o.mb(&b); var h2: HB<P> = HB<P> { o.mb(idp(&b)), 1 }; h2.b = o.vb(idv(o), &b); '\
+'return r.n + h2.b.n + tk<P>(if (c) { o.mb(&b) } else { 0 }) + o.mb(&d).n + o.mb<i64>(&j).n + tk<P>(o.mb(&b)) + r.n + (*o.mb(&b)).n + o.mb(&j).n + o.m2(o, &j).n + k1(o, &j) + k2(o, &j) - 3;')"
+row C3 "... wrong" no \
+    "$(I 9:97 r '*Bx<Z>' 'o.mb<P>(&b)' '*Bx<P>'; A 9:114 r '*Bx<Z>' 'o.mb(idp(&b))' '*Bx<P>'
+    A 9:151 h2.b '*Bx<P>' 'o.mb(&d)' '*Bx<Z>'; P 9:167 'o.vb(idv(z), &d)' 'tk<P>'; I 9:204 t '*Bx<i64>' 'o.mb(&b)' '*Bx<P>')" \
+    "$(cg "$BL"'var r: *Bx<Z> = o.mb<P>(&b); r = o.mb(idp(&b)); var h2: HB<P>; h2.b = o.mb(&d); tk<P>(o.vb(idv(z), &d)); var t: *Bx<i64> = o.mb(&b);')"
+row C4 "... copied whole, and what it binds" 84 - \
+    "$(cg "$BL"'var l: Bx<P> = *o.mb(&b); var m2: Bx<P>; m2 = *o.mb<P>(&b); var a1, a2 = o.mb(&b).v.two(); '\
+'return l.n + l.v.b + m2.v.b * 10 + tv<P>(*o.mb(&b)) + szb(o.mb(&b)) + sz(o.mb(&b).v) + a2 * 10 - 2 * a1;')"
+row C5 "a generic method's : Bx<T> at an f64 and an i32" 44 - \
+    "$(cg 'var f = 1.5; var n: i32 = 5; return szb(o.mv(1.5)) + szb(o.mv(idv(1.5))) + szb(o.mv(idv(f))) + szb(o.mv<i32>(5)) + szb(o.pv(&n)) + szb(o.pv(idp(&n))) + szb(o.pv(idp(&f)));')"
+row C6 "its : *T at an i32 and an f64: what it points at is read by its size" 126 - \
+    "$(cg 'var w: i32[2]; w[0] = 5; w[1] = 6; var pw: *i32 = &w; var f = 1.5; var k = szp(o.mp(pw)) + szp(o.pf(1, pw)) + szp(o.mp(&f)); if (rd(o.mp(pw)) == 5) { k = k + 10; } '\
+'if (rd(o.mp<i32>(pw)) == 5) { k = k + 20; } if (rd(o.pf(1, pw)) == 5) { k = k + 80; } return k;')"
+HK='struct HK { kp: *P; n: P; } var gk: HK = HK { 0, 0, 0 };\n'   # kp and n: no local has the name
+row C7 "a chain that ends in a method with its list: wrong" no \
+    "$(I 10:25 r '*Z' 'gk.kp.pm<i64>(5)' '*P'; A 10:47 q '*Z' 'gk.kp.pm<i64>(5)' '*P'; A 10:72 hz.q '*Z' 'gk.kp.pm(1).pm<i64>(5)' '*P'
+    A 10:102 '*qq' '*Z' 'gk.n.pm<i64>(5)' '*P'; I 10:131 t '*Z' '(gk.kp).pm<i64>(5)' '*P')" \
+    "$(g "$HK$CG$CM" 'gk.kp = &o; var r: *Z = gk.kp.pm<i64>(5); q = gk.kp.pm<i64>(5); hz.q = gk.kp.pm(1).pm<i64>(5); *qq = gk.n.pm<i64>(5); '\
+'var t: *Z = (gk.kp).pm<i64>(5);')"
+row C8 "... right, and copied whole" 30 - \
+    "$(g "$HK$CG$CM" 'gk.kp = &o; gk.n = *gk.kp.pm<i64>(5); var l: P = *gk.kp.pm<i64>(5); var r: *P = gk.kp.pm<i64>(5); '\
+'return gk.n.b + l.b + r.b + tby(*gk.n.pm<i64>(5)) + take(gk.kp.pm(1).pm<i64>(5));')"
+
+# nst <fn> <value>: the value in 24 calls. Each is read once; read twice at every depth, the compiler ran for hours
+nst() { v=$2; i=0; while [ "$i" -lt 24 ]; do v="$1($v)"; i=$((i + 1)); done; printf '%s' "$v"; }
+row C9 "a call in a call, 24 deep" 32 - \
+    "$(cg 'var n: i32 = 5; var f = 1.5; return szp('"$(nst o.mp '&n')"') + szp(o.mp('"$(nst idp '&n')"')) + szb(o.mv('"$(nst idv f)"')) + sz('"$(nst o.mi f)"') + szb(o.mv('"$(nst idv n)"'));')"
+
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
     "$(m 'var r: *P = &o; r = p; h.p = r; h.pp = &r; *pp = *h.pp; var l: H = H { r, 1, pp }; var f: O = O { '\
@@ -433,7 +496,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=581   # 83 programs on 7 targets
+floor=658   # 94 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

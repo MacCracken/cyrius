@@ -2756,7 +2756,10 @@ global's) — in a fn, a `for` step or at top level — is *cannot assign 'w.n: 
 an operator's, `(mkp())`, a nested leaf, a generic struct's `*T` at `T = P2`) is refused too, as `var h: *P2 = mkp();`
 is (6.7.13's D14): a literal has no pointee to copy into (6.8.0; through 6.7.24 it stored the result's first word as
 the pointer, silently). In a generic, a field or literal element typed by `T` (`b.v = mkp();` with `b:
-Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A generic call in the
+Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A field that is a struct at
+every `T` is judged as in a plain fn, and leaves the generic that instance (6.8.6): `r.u = mkp();` with `struct F<T, U> { u:
+U; s: P2; b: Box<T>; p: *Box<T>; }` and `r: F<T, P2>`, a store into `r.s`, `r.b` or through `r.p`, and these elements of
+its literal; through 6.8.5 `g(5)` was refused for each. A generic call in the
 destination changes none of this (6.8.6; the user's decision D3, 2026-12-28): with `fn idp<U>(x: *U): *U`, `idp(&q).a =
 mkp();`, `*(k + ix(1)) = q;` and the like are refused in a plain fn, at top level and in a generic used at an i64, and
 so is `Box<i64> { mkp(), 1 }` in that generic; through 6.8.5 each stored the first word, silently. A struct-typed field
@@ -3336,11 +3339,10 @@ struct's word; `(t.w)` and `(x) + 1` are values, as without the parentheses). A 
 is read the same way: `((p), 1)` is refused as `(p, 1)` is, and since 6.7.13 so is a whole dereference of a `*P`
 — `(*pp, 1)`, `((*pp), 1)`, `(*gp(), 1)`, `(*w.pp, 1)`, `(*(&p), 1)` — a struct value (the user's decision D2 (a),
 2026-10-15; through 6.7.12 it stored P's first word); `(pp, 1)` and `(pp.a, 1)` are i64s. An argument with NO
-struct type stays accepted: `&p` (an address, as
-`var q: *Q = &p;` is — into a `*S` parameter since 6.7.16, and into a by-value struct since 6.7.17, a pointer to
-another struct: below), an
-untyped variable (`var u = &p; bq(u)`), a string, a call returning an
-integer or a pointer, and a fn pointer (`fncall1(&bq, &p)`); a number into a struct of 8 bytes or less, whose word it is. Before v6.7.3 only a FIELD into an
+struct type stays accepted: an untyped variable (`var u = &p; bq(u)`), a string, a call returning an
+integer or an untyped pointer, and any argument through a fn pointer in a name (`var f = &bq; fncall1(f, &p)`); a number
+into a struct of 8 bytes or less, whose word it is. `&p` has a type, a `*Pt`: `bq(&p)` is refused (6.7.17; into a `*Q`
+parameter 6.7.16), and so is `var q: *Q = &p;` (6.8.6): both below. Before v6.7.3 only a FIELD into an
 address-passed parameter was checked: every other mismatch compiled clean and the callee read the
 argument with its own layout — `bq(p)` read past the 16-byte `Pt` (0), `bs(mk1(p))` returned `b.v.y`
 where `b.n` was 8, and `q + mkp()` or `sl(p)` for `sl(s: Str)` SIGSEGV'd.
@@ -9651,7 +9653,8 @@ displacement that happened to hold one kept a dead fn alive, in the `N unreachab
 under `CYRIUS_DCE=1`, and adding an unrelated global could change which. Code the length decoder
 cannot walk exactly keeps the old byte scan, so nothing called is ever counted dead: a fn holding a
 raw `asm { 0x.. }` byte (and all top-level code once the top level has one), a fn holding a
-switch's jump table, and code holding an instruction the decoder does not know (VEX, `in` / `out`).
+switch's jump table, and code holding an instruction the decoder does not know (VEX, EVEX; through
+6.8.5 `in`, `out`, `hlt`, `iretq` and x87 too).
 The note and the elimination belong to a build that succeeds: a compile that reported an error writes
 no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
 only caller the error had cut, as in `fn m( { return d(); }`). The refusal of a reachable call to an
@@ -11018,7 +11021,10 @@ a generic method's `: U` at what its argument binds (`g(b.idv(q))`), a `Str` fie
 D2, 2026-10-22: through 6.7.16 each ran the i64 base — `sizeof(T)` 8 for a 16-byte `P2` — and a body
 reading `v.b` was refused as having no i64 instance; a program passing such a value now calls the
 struct's instance, and a 9+ byte one at the top level is refused "call it inside a fn" as `g(q)` of a
-struct global is). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
+struct global is). A generic method's `: *Box<T>`, its `: *T` at a scalar and its `: Box<T>` at a float or a narrow
+integer bind what they are at the call (6.8.6): with `fn m<T>(self, b: *Box<T>): *Box<T>`, `gx(o.m(&b))` binds what `gx(&b)`
+does, and `rd(o.mp(&n))` with `n: i32` and `fn mp<T>(self, p: *T): *T` reads 4 bytes; through 6.8.5 the first ran the i64
+base, the second read 8, and `gx(o.mk(1.5))` was refused. Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
 `T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
 it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
 or not). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or

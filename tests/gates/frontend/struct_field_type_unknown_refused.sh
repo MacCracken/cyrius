@@ -85,6 +85,7 @@
 #   MVP5 `_parse_one_type_arg` instantiating under the check -> GREEN: no shape measured shows the instance a read would
 #        mint (VPK's layouts and a minted `Box$Pt`'s are unchanged); the guard keeps the check read-only, as the
 #        field form's comment requires. (VP7 aarch64 / cx build their compilers from this tree, as V7 does.)
+# mutant: minted_inside_itself src/frontend/parse/fn/generic.cyr _instantiate_generic_struct "    if (load8(_gsi_b + base_si) == 1) { return 0; }\n" => "" -> "J: ... with rc"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 . "$ROOT/tests/gates/drivers.inc"
@@ -234,6 +235,14 @@ refused1() {   # <name> <fragment> <what>: refused, exactly one error line, hold
     elif [ "$n" -ne 1 ]; then bad "$3: $n error lines (want 1): $(grep '^error' "$T/$1.err" | head -2 | tr '\n' '|')"
     else ok "$3: refused once"; fi
 }
+# J (6.8.6): two generic structs that hold each other, used at a type: the error, and then SIGSEGV (rc 139), an instance of the
+# one inside the other for ever; the second shape's names grow
+printf 'struct S { a; b; }\nstruct A<T> { v: B<T>; }\nstruct B<T> { w: A<T>; }\nfn main(): i64 { var g: A<S>; return 0; }\nsyscall(60, main());\n' > "$T/j6.cyr"
+refused1 j6 "struct field type 'B' is declared after its use; declare it before 'A'" "J: two generic structs that hold each other"
+[ "$rc" -eq 1 ] && ok "J: ... with rc 1" || bad "J: ... with rc $rc"
+printf 'struct S { a; b; }\nstruct A<T> { v: B<B<T>>; }\nstruct B<T> { w: A<T>; }\nfn main(): i64 { var g: A<S>; return 0; }\nsyscall(60, main());\n' > "$T/j7.cyr"
+refused1 j7 "struct field type 'B' is declared after its use; declare it before 'A'" "J: ... through a longer name each time"
+[ "$rc" -eq 1 ] && ok "J: ... with rc 1" || bad "J: ... with rc $rc"
 repro4() {   # <name> <what>: the filed repro's four refusals, at their places, and nothing else
     n=$(grep -c '^error' "$T/$1.err")
     a=$(grep -c "^error:<source>:11:13: a tuple type cannot be a Vec element" "$T/$1.err")
