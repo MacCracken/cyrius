@@ -92,9 +92,11 @@
 # mutant: no_arm_uncounted src/frontend/parse/switch.cyr PARSE_MATCH "if (match_eid == 0) { match_eid = _em_eid(S, es); }" => "" -> "V2 "
 # mutant: lint_refuses_unknown_subject src/frontend/parse/match_enum.cyr _em_quiet "if (_syntax_only == 1) { return 2; }" => "" -> "N1:"
 # mutant: generic_call_arm_silent src/frontend/parse/fn/held.cyr _gth_open "    if (_gth_base(S) < 0) { return 0; }\n" => "" -> "M21 "
-# mutant: generic_base_silent src/frontend/parse/match_enum.cyr _em_quiet "== 1) { return 3; }" => "== 1) { return 2; }" -> "M22 "
+# mutant: generic_base_silent src/frontend/parse/match_enum.cyr _em_quiet "st) == 1) { return 3; }" => "st) == 1) { return 2; }" -> "M22 "
+# mutant: generic_base_name_silent src/frontend/parse/match_enum.cyr _em_quiet "he) == 1) { return 3; }" => "he) == 1) { return 2; }" -> "M23 "
 # mutant: generic_base_said_early src/frontend/parse/switch.cyr _mva_refused "g = _gth_open(S);" => "" -> "K16 "
-# mutant: generic_base_refused src/frontend/parse/match_enum.cyr _em_quiet "if (_dsr_tdep(S, st, he, st) == 1) { return 3; }" => "" -> "K16 "
+# mutant: generic_base_name_refused src/frontend/parse/match_enum.cyr _em_quiet "    if (_gth_dep(S, st, he) == 1) { return 3; }" => "" -> "K25 "
+# mutant: generic_base_refused src/frontend/parse/match_enum.cyr _em_quiet "if (_dsr_tdep(S, st, he, st) == 1) { return 3; }" => "" -> "K24 "
 # mutant: closure_captures_the_arms_name src/frontend/parse/expr/closure.cyr _cl_prescan_body "if (_em_pat(S, GTI(S)) > 0) { _cl_prescan_arm(S); t = 0 - 1; }" => "if (0 == 1) { }" -> "K14 "
 # mutant: outer_annotation_read src/frontend/parse/assign_copy.cyr _asa_back "h = _em_ann(S, noff, k);" => "" -> "M20 "
 # mutant: if_expression_header_lost src/frontend/parse/ctrl.cyr _hdr_brace "if (d > 0) { ti = _tok_skip_block(S, ti, GTCNT(S)); t = 0; }" => "" -> "K13 "
@@ -322,6 +324,7 @@ HV="a match arm names a variant, and \`V(x)\` calls its constructor - write \`V 
 ref M9 "an untyped word" "$(e 2:26 "$HV")" "$U\nfn f(e): i64 { match e { V(x) => { return x; } _ => { } } return 0; }"
 ref M21 "a generic call's integer, in a plain fn (6.8.6, D3)" "$(e 3:30 "$HV")" "$U\nfn idv<T>(x: T): T { return x; }\nfn f(): i64 { match idv(5) { V(x) => { return x; } _ => { } } return 0; }"
 ref M22 "a T in a generic's base, called at an i64 (6.8.6, D3)" "$(e 2:32 "$HV")" "$U\nfn g<T>(x: T): i64 { match x { V(x) => { return x; } _ => { } } return 0; }\nfn f(): i64 { var e: E = V(9); return g(e) + g(5); }"
+ref M23 "... an untyped name bound to one" "$(e 2:43 "$HV")" "$U\nfn g<T>(x: T): i64 { var y = x; match y { V(x) => { return x; } _ => { } } return 0; }\nfn f(): i64 { var e: E = V(9); return g(e) + g(5); }"
 ref M10 "another struct's value" "$(e 4:21 "a struct value cannot be used as an integer - 'mk' returns the struct 'A'")" "$U\nstruct A { a: i64; b: i64; }\nfn mk(): A { var a = A { 1, 2 }; return a; }\nfn f(): i64 { match mk() { V(x) => { return x; } _ => { } } return 0; }"
 ref M11 "the subject's own error" "$(e 2:21 "undefined variable 'zz' (missing include or enum?)")\n$(e 3:33 "unknown field 'nope' on struct 'E'")" "$U\nfn f(): i64 { match zz { V(x) => { return x; } _ => { } } return 0; }\nfn g(e: *E): i64 { match e.nope { V(x) => { return x; } _ => { } } return 0; }"
 printf '%b' "$U\nfn f(e: *E): i64 { match nofn(e) { V(x) => { return x; } _ => { } } return 0; }\nsyscall(60, f(0));\n" > "$T/M12.cyr"
@@ -421,7 +424,9 @@ runs K13 "an if-expression's result matched" "struct Z { }\nenum E: union { V(Z)
 runs K14 "a closure's own arm, no capture of a local of its name (lib/alloc.cyr not included)" "$U\nvar g: E[1];\nfn f(): i64 { var x = 5; var p: *E = &g; *p = V(4); var h = || { var q: *E = &g; match q { V(x) => { return x; } _ => { } } return 0; }; return callptr(h) + x; }$X"
 runs K15 "an arm's x, no i64 as the fn's x" "struct A { a: i64; b: i64; }\nenum E: union { V(*A); W(); }\nfn t(x: i64): i64 { return x; }\nfn f(): i64 { var x: i64 = 4; var s = A { 2, 5 }; var r = A { 0, 0 }; var e: E = V(&s); match e { V(x) => { r = *x; } W() => { } } return t(x) + r.b; }$X"
 runs K16 "over a T in a generic's base" "$U\nfn g<T>(x: T): i64 { match x { V(n) => { return n; } _ => { } } return 2; }\nfn f(): i64 { var e: E = V(9); return g<E>(e); }$X"
-runs K24 "... in one nothing calls, and through another call's T" "$U\nfn idv<U>(x: U): U { return x; }\nfn g<T>(x: T): i64 { match x { V(n) => { return n; } _ => { } } return 2; }\nfn h<T>(x: T): i64 { match idv(x) { V(n) => { return n; } _ => { } } return 2; }\nfn f(): i64 { var e: E = V(9); return h(e); }$X"
+runs K24 "... in one nothing calls, and through another call's T" "$U\nfn idv<U>(x: U): U { return x; }\nfn g<T>(x: T): i64 { match x { V(n) => { return n; } _ => { } } return 2; }\nfn h<T>(x: T): i64 { match idv(x) { V(n) => { return n; } _ => { } } return 2; }\nfn idp<U>(p: *U): *U { return p; }\nfn k<T>(p: *T): i64 { var q = p; match *idp(q) { V(n) => { return n; } _ => { } } return 2; }\nfn f(): i64 { var e: E = V(9); return h(e); }$X"
+runs K25 "... an untyped name bound to one" "$U\nfn idv<U>(x: U): U { return x; }\nfn g<T>(x: T): i64 { var y = x; match y { V(n) => { return n; } _ => { } } return 2; }\nfn h<T>(x: T): i64 { var y = idv(x); var z = y; match z { V(n) => { return n; } _ => { } } return 2; }\nfn f(): i64 { var e: E = V(4); var k: E = V(5); return g(e) + h(k); }$X"
+runs K26 "... one that a closure captured" "include \"lib/alloc.cyr\"\n$U\nfn g<T>(x: T): i64 { var h = |q| { match x { V(n) => { return n + q; } _ => { } } return 2; }; return callptr(h, 1); }\nfn f(): i64 { var e: E = V(8); return g(e); }$X"
 runs K17 "a global set by a constructor" "${B3}enum E: union { V(i64); L(B); }\nvar b = B { 1, 2, 4 };\nvar g: E = L(b);\nvar u = V(5);\nfn f(): i64 { return load64(&g + 24) + load64(&u + 8); }$X"
 runs K18 "... after the first statement" "$U\nvar k = 3;\nk = 4;\nvar g: E = V(k);\nvar u = V(k + 1);\nfn f(): i64 { return 0; }\nsyscall(60, load64(&g + 8) + load64(&u + 8));\n"
 runs K19 "... assigned" "$U\nvar g: E = W();\nvar k = 3;\nk = 9;\ng = V(k);\nsyscall(60, load64(&g + 8));\n"
@@ -431,7 +436,7 @@ runs K22 "... an operator's operand" "$U\nfn E_add(a: E, b: E): i64 { return loa
 warns K23 "a tag into a *E, as any integer: a warning" "warning:<source>:4:25: assigning non-pointer to typed pointer\nwarning:<source>:5:6: assigning non-pointer to typed pointer" "$U\nvar g: E = W();\nvar p: *E = &g;\nfn f(q: *E): i64 { q = W; return 9; }\np = W;\nsyscall(60, f(p));\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((615 - SKIPS))
+FLOOR=$((627 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 if [ "$SKIPS" -gt 0 ]; then echo "SKIP: $G — $SKIPS run(s) of the aarch64 leg could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: each thing an inline enum refuses is one error at its token on four compilers, and what stands beside it runs"
