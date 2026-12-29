@@ -7,8 +7,8 @@
 #
 # Each row tells the right call from a near miss. NOREPLACE onto a taken name is -EEXIST with both files whole: with the
 # `flags` argument dropped it replaces, and macOS's own flag for it is 4, so Linux's 1 handed on is another flag there.
-# EXCHANGE swaps the bytes of two names; a plain rename moves one. Windows and cx decline with -38 and touch nothing
-# (agnos does too: tests/gates/platform/agnos_peer_fake_kernel.sh axis 16).
+# EXCHANGE swaps the bytes of two names; a plain rename moves one. Windows, cx and agnos decline with -38 and touch
+# nothing (agnos has no host to run on: tests/gates/platform/agnos_peer_fake_kernel.sh axis 16).
 # CHANGELOG [6.8.7]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
@@ -30,6 +30,7 @@ fn byte_of(p): i64 {
 # The rename of `from` to `to`, both under the working directory.
 fn ren(from, to, flags): i64 { return sys_renameat2(AT_FDCWD, from, AT_FDCWD, to, flags); }
 
+#ifndef CYRIUS_TARGET_AGNOS
 fn rename_rows(a, b, c, dir): i64 {
     test_group("6.8.7 — sys_renameat2: NOREPLACE, EXCHANGE and 0");
     assert_eq(ren(a, b, RENAME_NOREPLACE), 0 - 17, "NOREPLACE onto a taken name is -EEXIST");
@@ -60,6 +61,7 @@ fn rename_rows(a, b, c, dir): i64 {
     assert_eq(xrmdir(dir), 0, "the directory is empty and goes");
     return 0;
 }
+#endif
 
 fn decline_rows(a, b): i64 {
     test_group("6.8.7 — sys_renameat2 where the target has no such call");
@@ -80,9 +82,14 @@ decline_rows(a, b);
 #ifdef CYRIUS_TARGET_CX
 decline_rows(a, b);
 #endif
+#ifdef CYRIUS_TARGET_AGNOS
+decline_rows(a, b);
+#endif
 #ifndef CYRIUS_TARGET_WIN
 #ifndef CYRIUS_TARGET_CX
+#ifndef CYRIUS_TARGET_AGNOS
 rename_rows(a, b, c, test_scratch("_ren2_d.tmp"));
+#endif
 #endif
 #endif
 xunlink(a);
