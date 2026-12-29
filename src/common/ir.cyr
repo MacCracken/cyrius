@@ -1346,8 +1346,9 @@ fn _ir_find_spill_intervals(S): i64 {
 # Conservative bail set:
 #   - IR_LOAD_ADDR_L of same lidx anywhere: pointer might survive,
 #     opaque ops downstream could deref it
-#   - IR_CALL / IR_CALL_KNOWN / IR_SYSCALL / IR_RAW_EMIT / IR_TAIL_JMP:
-#     opaque w.r.t. memory; may read any local
+#   - IR_CALL / IR_CALL_KNOWN / IR_CALL_INDIRECT / IR_SYSCALL / IR_RAW_EMIT / IR_TAIL_JMP:
+#     opaque w.r.t. memory; may read any local. IR_CALL_INDIRECT names the slot that holds its callee: stepped
+#     over, it lost that store when the slot was used again, and called what was there before. CHANGELOG [6.8.6]
 #   - IR_LOAD_LOCAL(same lidx): use found before re-store
 #
 # Returns kill count. CYRIUS_DSE_CAP=N caps kills for bisection.
@@ -1389,6 +1390,7 @@ fn ir_dead_store_capped(S, cap): i64 {
                     # Opaque memory-touching ops bail conservatively
                     if (oj == IR_CALL) { j = count; }
                     elif (oj == IR_CALL_KNOWN) { j = count; }
+                    elif (oj == IR_CALL_INDIRECT) { j = count; }   # 6.8.6: it reads its callee's slot itself
                     elif (oj == IR_SYSCALL) { j = count; }
                     elif (oj == IR_RAW_EMIT) { j = count; }
                     elif (oj == IR_TAIL_JMP) { j = count; }
@@ -1795,7 +1797,12 @@ fn _wp_shift(S, p): i64 {
     }
     if (lo == 0) { return 0; }
     var idx = lo - 1;
-    return L64(_wpnr_base + idx * 24 + 16) + L64(_wpnr_base + idx * 24 + 8);
+    # ⛔ Of the run p stands in, the part below p. Two runs that abut are one (`_wp_sort_prefix`), and a jump may aim
+    # between them: counted whole, the run sent it below what follows it, into an instruction. CHANGELOG [6.8.6]
+    var l = L64(_wpnr_base + idx * 24 + 8);
+    var o = p - L64(_wpnr_base + idx * 24);
+    if (o < l) { l = o; }
+    return L64(_wpnr_base + idx * 24 + 16) + l;
 }
 
 # Is p strictly INSIDE a deleted run? Such a position has no image after compaction, so a
@@ -2037,9 +2044,9 @@ fn wp_compact(S): i64 {
     # this pass has already moved the buffer, so leave the registries describing the NEW
     # layout and clear the run table — otherwise the second pass re-shifts positions by the
     # first pass's deletions and every repair is double-counted.
-    # A record whose bytes were removed is dropped: it has no image, and its shifted position lies
-    # in whatever stands before the run — the audit's walk of that fn met a table there that is not
-    # its own and refused the program. CHANGELOG [6.8.1]
+    # A record whose bytes were removed is dropped: it has no image, and its shifted position is the
+    # start of whatever follows the run — the audit's walk of that fn meets a table there that is not
+    # its own and refuses the program. CHANGELOG [6.8.1]
     var rj = 0;
     var jk = 0;
     while (rj < _wpjs_n) {

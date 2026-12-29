@@ -40,6 +40,8 @@
 # a name-resolution interaction.
 # mutant: addra_unrecorded src/backend/x86/emit.cyr EADDRA_IMM "    _IR_REC0(S, IR_RAW_EMIT);\n    EB(S, 0x48); EB(S, 0x05);" => "    EB(S, 0x48); EB(S, 0x05);" -> "hopm CYRIUS_IR=3"
 # mutant: reads_mem_ignored src/common/ir.cyr _ir_reads_mem "    if (op == IR_LOAD64) { return 1; }" => "    if (op == IR_LOAD64) { return 0; }" -> "dsep CYRIUS_IR=3"
+# mutant: seam_whole_run src/common/ir.cyr _wp_shift "if (o < l) { l = o; }" => "" -> "seam CYRIUS_IR=3"
+# mutant: indirect_call_reads_nothing src/common/ir.cyr ir_dead_store_capped "elif (oj == IR_CALL_INDIRECT) { j = count; }" => "" -> "cind CYRIUS_IR=3"
 # mutant: voided_fixup_patched src/backend/x86/fixup.cyr _fx_patch "        if (coff >= 0) {\n            if (ftype == 2) {" => "        if (coff >= 0 - 1) {\n            if (ftype == 2) {" -> "vfx CYRIUS_IR=3"
 # mutant: voided_fixup_relocated src/backend/pe/emit.cyr _pe_reloc_layout "        if (L64(_fixup_base + rl_fi * 16) < 0) { rl_ft = 2; }" => "        if (L64(_fixup_base + rl_fi * 16) < 0 - 1) { rl_ft = 2; }" -> "vfx PE CYRIUS_IR=3: relocations below .text"
 set -u
@@ -292,6 +294,48 @@ else
     check "vfx PE CYRIUS_IR=3 compiles" 0 "CERR"
 fi
 
+# ── AXIS 9 (6.8.6): a jump that lands between two removed runs which became one.
+# The fold of `0x100000000 ^ 17` leaves NOPs behind its 10-byte movabs, and the `mov rbx, rax` after it goes too: two
+# runs, one after the other, and the first arm's `jmp` aims at the byte between them. `_wp_sort_prefix` makes one run of
+# them. `_wp_shift` then counted the whole run below that byte, so the jump landed 3 bytes too low, inside the movabs
+# (exit 139 for 7). It counts the part below the byte. Needs a constant over 32 bits: a short one leaves no NOPs there.
+cat > "$D/seam.cyr" <<'EOF'
+fn f(x): i64 {
+    var v = if (x == 5) { 1 } else { 0x100000000 ^ 17 };
+    v += 6;
+    return v;
+}
+syscall(60, f(5));
+EOF
+echo "axis 9 — a landing pad between two removed runs moves to what follows them (7 = correct):"
+check "seam default"     7 "$(run "$D/seam.cyr" CYRIUS_X=0)"
+check "seam CYRIUS_IR=3" 7 "$(run "$D/seam.cyr" CYRIUS_IR=3)"
+check "seam CYRIUS_IR=3, compacted once more by CYRIUS_DCE=1" 7 "$(run "$D/seam.cyr" "CYRIUS_IR=3 CYRIUS_DCE=1")"
+
+# ── AXIS 10 (6.8.6): the store of an indirect call's callee is live.
+# `callptr(&id, k)` stores the callee in a slot of the frame, puts the arguments in registers and calls through the
+# slot. `ir_dead_store_capped` ended its scan at IR_CALL, IR_CALL_KNOWN and IR_SYSCALL and stepped over
+# IR_CALL_INDIRECT; when the slot was used again in the same block (here for an argument of the inlined `g<i16>`), the
+# callee's store was deleted and the call went through what the slot held before (exit 139 for 0; `fncall1` alike).
+for c in callptr fncall1; do
+    cat > "$D/cind_$c.cyr" <<EOF
+include "lib/fnptr.cyr"
+fn two<T>(x: T): i64 { return sizeof(T); }
+fn g<T>(x: T, k): i64 { return two<T>(x) + 1; }
+fn id(x): i64 { return x; }
+fn f(k): i64 {
+    var w = g<i16>(1, $c(&id, k));
+    return 0;
+}
+syscall(60, f(7));
+EOF
+done
+echo "axis 10 — the store of an indirect call's callee survives DSE (0 = correct):"
+for c in callptr fncall1; do
+    check "cind default ($c)"     0 "$(run "$D/cind_$c.cyr" CYRIUS_X=0)"
+    check "cind CYRIUS_IR=3 ($c)" 0 "$(run "$D/cind_$c.cyr" CYRIUS_IR=3)"
+done
+
 # ── AXIS 5 (opt-in): the whole corpus, default vs IR=3, exit code AND stdout.
 # Minutes (two compiles and two runs per file), so it is NOT run by default — set
 # CYRIUS_IR3_FULL=1 to include it. This is stated rather than silently skipped: the bounded
@@ -339,7 +383,7 @@ fi
 
 echo ""
 if [ "$fails" = "0" ]; then
-    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB, a hop's add, a store read through a pointer, a voided fixup"
+    echo "PASS: ir3-substrate-correctness — LASE widths, const-fold chains, field-store liveness, the first BB, a hop's add, a store read through a pointer, a voided fixup, a jump between two removed runs, an indirect call's callee"
     exit 0
 fi
 echo "FAIL: ir3-substrate-correctness — $fails assertion(s) failed"
