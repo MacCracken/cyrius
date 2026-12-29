@@ -13774,7 +13774,8 @@ compile without being routed.
 
 Every `sys_*` wrapper that `lib/syscalls.cyr` gives Linux and macOS is there on Windows (6.8.1; 46
 were undefined, so a build that reached `sys_recvmsg`, `sys_fstat` or `sys_getuid` was refused).
-`sys_clock_gettime` is real. Every other one of them answers -38 and writes nothing, never 0:
+`sys_clock_gettime` is real, and `sys_umask` answers 0, the mask of a system without mode bits
+(6.8.7). Every other one of them answers -38 and writes nothing, never 0:
 `sys_getuid()` is not 0, which is root. The `*at` family declines whole, `AT_FDCWD` included; the
 calls by path (`sys_open`, `sys_mkdir`, `sys_unlink`) are real. `sys_readlink` alone stays undefined,
 because `readlink("/proc/self/exe")` would compile and quietly find nothing. The helpers with no
