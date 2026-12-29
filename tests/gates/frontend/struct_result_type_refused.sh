@@ -230,6 +230,7 @@
 # mutant: M-SWT6 src/frontend/parse/deref_store.cyr _ssc_overl "        if (_ta_over(S, k) == 1) { return 1; }\n" => "" -> "SWTL5 "
 # mutant: M-SWT7 src/frontend/parse/deref_store.cyr _ssc_overl "fi = _meth_fn_at(S, rt, TOKVAL(S, k), k);" => "fi = 0 - 1;" -> "SWTL6 "
 # mutant: M-SWT8 src/frontend/parse/deref_store.cyr _ssc_tmeth "    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }" => "    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }" -> "SWT9 "
+# mutant: M-FE20 src/frontend/parse/deref_store.cyr _dsr_ftn "    if (IS_VEC_FIELD(S, ft) == 1) { PRSTR(\"Vec\"); return 0; }" => "" -> "FE20 "
 # mutant: M-SWTC1 src/frontend/parse/assign.cyr _asg_compound_op "    _cop_fd = fd;" => "" -> "SWTC1 "
 # mutant: M-SWTF1 src/frontend/parse/decl/handle.cyr _gs_fst_sres "    if (_gs_fst_fixed(S, fi, i, de) == 1) { return 0; }\n" => "" -> "SWTF1 "
 # mutant: M-SWTF2 src/frontend/parse/decl/handle.cyr _gs_lit_els "            if (fx == 0) {\n" => "            if (1 == 1) {\n" -> "SWTF2 "
@@ -1841,6 +1842,21 @@ refuse "FE18c Box<T> { mkp(), 1 } at i64: a stub" "generic 'gl' has no i64 (or o
 fn g(): i64 { return gl(5); }'"$FTE" one
 refuse "FE19 a plain field in a generic: at its definition" "$FM" "$FQ"'fn gw<T>(x: T): i64 { var w = W { 1, 0 }; w.n = mkp(); return 7; }
 fn g(): i64 { return 7; }'"$FTE" one
+# 6.8.6 (the check of the merged tree): a `Vec<..>` field's cell is no width. Its name was none, so the compiler died with SIGSEGV in the
+# middle of the message (6.8.5 in a plain fn, the release's tree in a generic too, called or not), and a `Vec<Q>` field was an `i8`.
+FEV="$FQ"'struct Wv { l: Vec<i64>; n; }
+struct Ws { l: Vec<Q>; n; }
+struct Wt<T> { l: Vec<T>; v: T; }
+'
+refuse "FE20 a Vec<i64> field" "cannot assign 'w\.l: Vec' from 'mkp', which returns the struct 'Q'" "$FEV"'fn g(): i64 { var w: Wv; w.l = mkp(); return 0; }'"$FTE" one
+refuse "FE20b ... a literal's element" "cannot assign 'l: Vec' from 'mkp', which returns the struct 'Q'" "$FEV"'fn g(): i64 { var w = Wv { mkp(), 3 }; return 0; }'"$FTE" one
+refuse "FE20c a Vec<Q> field" "cannot assign 'w\.l: Vec' from 'mkp', which returns the struct 'Q'" "$FEV"'fn g(): i64 { var w: Ws; w.l = mkp(); return 0; }'"$FTE" one
+refuse "FE20d a generic's Vec<T> field" "cannot assign 'r\.l: Vec' from 'mkp', which returns the struct 'Q'" "$FEV"'fn gv<T>(x: T): i64 { var r: Wt<T>; r.l = mkp(); return 0; }
+fn g(): i64 { return gv(5); }'"$FTE" one
+refuse "FE20e ... a literal's element" "cannot assign 'l: Vec' from 'mkp', which returns the struct 'Q'" "$FEV"'fn gv<T>(x: T): i64 { var r = Wt<T> { mkp(), x }; return 0; }
+fn g(): i64 { return gv(5); }'"$FTE" one
+accept "FEK8 ... in a generic nothing calls" "$FEV"'fn gv<T>(x: T): i64 { var r: Wt<T>; r.l = mkp(); return 0; }
+fn g(): i64 { return 7; }'"$FTE" 7 'syscall(60, 7);'
 accept "FEK1 w.n = mkp().a, a field of the result" "$FQ"'fn g(): i64 { var w = W { 1, 0 }; w.n = mkp().a; return w.n - 300; }'"$FTE" 33 'syscall(60, 33);'
 accept "FEK2 an 8 B result keeps its word" "$FQ"'fn g(): i64 { var w = W { 1, 0 }; w.n = mk8(); return w.n; }'"$FTE" 9 'syscall(60, 9);'
 accept "FEK3 a Q field copies" "$FQ"'fn g(): i64 { var w: WF; w.q = mkp(); return w.q.b - 400; }'"$FTE" 44 'syscall(60, 44);'
@@ -4506,7 +4522,7 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
-# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2908 with SWTF and 2909 with SWTC1, 2824.
+# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2908 with SWTF and 2909 with SWTC1, 2824; 2915 with FE20.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
 if [ $((nrefuse + naccept)) -lt 2824 ]; then
     echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2824"; exit 1
