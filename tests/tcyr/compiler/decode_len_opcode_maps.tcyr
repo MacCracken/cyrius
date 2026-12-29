@@ -105,6 +105,13 @@ assert_eq(len_of(0x060606C8, 4), 4, "enter 0x606, 6");
 assert_eq(len_of(0x9148, 2), 2, "xchg rax, rcx");
 assert_eq(len_of(0xE0D2, 2), 2, "shl al, cl");
 assert_eq(len_of(0x065DDD, 3), 3, "fstp qword [rbp + 6]");
+assert_eq(len_of(0xD88E, 2), 2, "mov ds, ax");
+assert_eq(len_of(0x065D8E, 3), 3, "mov ds, [rbp + 6]");
+assert_eq(len_of(0xD88E66, 3), 3, "mov ds, ax (66 8E D8)");
+assert_eq(len_of(0xD08C48, 3), 3, "mov rax, ss");
+assert_eq(len_of(0x24148C, 3), 3, "mov [rsp], ss");
+assert_eq(len_of(0xC08F, 2), 2, "pop rax (8F /0)");
+assert_eq(len_of(0xC0C178E98F, 5), 0, "vprotb xmm0, xmm0, 1's prefix (8F E9: XOP) is not read as a pop");
 # Controls: forms the decoder already counted right.
 assert_eq(len_of(0x3FF0BA0F48, 5), 5, "btr rax, 63 (0F BA + imm8)");
 assert_eq(len_of(0x9948, 2), 2, "cqo");

@@ -48,6 +48,7 @@
 # mutant: cli_long src/backend/x86/decode.cyr _dlt_init "_dlt_rng(0xF8, 0xFD, 0x40);" => "_dlt_rng(0xF8, 0xFD, 0x41);" -> "axis1c onebyte"
 # mutant: word_port_unknown src/backend/x86/decode.cyr _DECODE_LEN_SLOW "    if (op >= 0xEC && op <= 0xEF) { return p - off; }\n" => "" -> "axis1c onebyte"
 # mutant: enter_short src/backend/x86/decode.cyr _DECODE_LEN_SLOW "if (op == 0xC8) { return p - off + 3; }" => "if (op == 0xC8) { return p - off + 2; }" -> "axis1c onebyte"
+# mutant: segment_move_long src/backend/x86/decode.cyr _dlt_init "_dlt_rng(0x8C, 0x8E, 0x50);" => "store8(_dlt + 0x8D, 0x50); store8(_dlt + 0x8E, 0x51);" -> "axis1c onebyte"
 # mutant: port_unread src/backend/x86/decode.cyr _dlt_init "_dlt_rng(0xE4, 0xE7, 0x41);" => "_dlt_rng(0xE4, 0xE7, 0x40);" -> "axis1c onebyte"
 # mutant: extrq_short src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op2 == 0x78) { _imm8_after = _dl_sse4a_imm(buf, off, p - 2); }\n" => "" -> "axis1c map0f"
 set -u
@@ -168,6 +169,11 @@ raw onebyte <<EOF
         0xC8; 0x06; 0x06; 0x06; $M              # enter 0x606, 6
         0x6C; 0x6D; 0x6E; 0x6F; $M              # insb, insd, outsb, outsd
         0x48; 0x91; 0x92; 0x93; 0x94; 0x95; 0x96; 0x97; $M   # xchg rax, rcx .. xchg eax, edi
+        0x8E; 0xD8; $M                          # mov ds, ax
+        0x8E; 0x5D; 0x06; $M                    # mov ds, [rbp + 6]
+        0x48; 0x8C; 0xD0; $M                    # mov rax, ss
+        0x8C; 0x14; 0x24; $M                    # mov [rsp], ss
+        0x41; 0x8F; 0xC0; $M                    # pop r8, by the long form
         0x9B; 0x9E; 0x9F; 0xD7; 0xF1; $M        # fwait, sahf, lahf, xlatb, int1
         0xD0; 0xE0; 0xD2; 0xE0; $M              # shl al, 1; shl al, cl
         0xD9; 0xE8; $M                          # fld1
