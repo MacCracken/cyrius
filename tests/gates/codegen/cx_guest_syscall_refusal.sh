@@ -35,6 +35,8 @@
 #   R7  (6.7.15; issues/archived/2026-10-16-cx-crossos-mkdir-symlink-rows-fail-and-no-gate-runs-them.md) the path
 #       calls are served on both legs: mkdir, stat (S_IFDIR / S_IFREG, st_size, st_mtime at the x86
 #       offsets), symlink, readlink, rename, unlink (raw and the stdlib's sys_unlink), rmdir
+#   R7u (6.8.7) sys_umask is served on both legs, by the file it shapes: a file created 0666 under a mask of 0077 is
+#       0600, the call answers the mask before it, and the old one goes back
 #   R8  (6.7.15) on cx a path or buffer outside the guest answers -EFAULT without reaching the host:
 #       mkdir at the null page, stat's / readlink's buffer past the segment, rename's second path
 #   R9  (6.7.16; issues/archived/2026-10-18-cx-audit-walk-fifo-getdents-mknodat-refused.md) the directory, FIFO
@@ -74,6 +76,10 @@
 #   ME1 `_cx_host_linux` passing execve (59) to the host (`syscall(SYS_EXECVE, a, b, c)`) -> RED 1: R4 cx
 #       (high bits 8: the guest's pointers reached the host, -14); ME2 the same for execveat (322) -> RED 1:
 #       R4 cx (high bits 16)
+#
+# 6.8.7, R7u. Re-runnable (`cyrius run programs/dev/mutate.cyr tests/gates/codegen/cx_guest_syscall_refusal.sh`):
+# mutant: cx_umask_not_served programs/cxvm.cyr _cx_host_call "if (sn == 95) { return sys_umask(a); }" => "" -> "R7u sys_umask"
+# mutant: cx_umask_only_answers programs/cxvm.cyr _cx_host_call "if (sn == 95) { return sys_umask(a); }" => "if (sn == 95) { return a; }" -> "R7u sys_umask"
 #
 # COMPILERS. CC=${CYCC:-build/cycc} builds the native legs and — unless CYCC_CX is set — the cx
 # compiler from THIS tree's src/main_cx.cyr, and cxvm from programs/cxvm.cyr (CXVM overrides it).
@@ -257,6 +263,25 @@ syscall(60, bad);
 EOF
 bothrow r7 0 "R7 mkdir, stat (mode, size, mtime at the x86-Linux offsets), symlink, readlink, rename, unlink, rmdir work"
 
+# R7u the mask is the runner's, whose files the guest's are (6.8.7): a bitmask, 0 = all.
+cat > "$T/r7u.cyr" <<'EOF'
+include "lib/syscalls.cyr"
+var bad = 0;
+var st[144];
+sys_unlink("_cx_r7_u");
+var was = sys_umask(63);
+var fd = sys_open("_cx_r7_u", 193, 438);
+if (fd < 0) { bad = bad | 1; }
+sys_close(fd);
+if (syscall(4, "_cx_r7_u", &st) != 0) { bad = bad | 2; }
+if ((load32(&st + 24) & 511) != 384) { bad = bad | 4; }
+if (sys_umask(was) != 63) { bad = bad | 8; }
+if (sys_umask(was) != was) { bad = bad | 16; }
+if (sys_unlink("_cx_r7_u") != 0) { bad = bad | 32; }
+syscall(60, bad);
+EOF
+bothrow r7u 0 "R7u sys_umask answers the old mask and shapes the mode of a new file"
+
 # R8 a path call's path or buffer that leaves the guest segment answers -EFAULT without reaching
 # the host (a bitmask; 0 = all): mkdir at the null page, stat's 144-byte buffer and readlink's
 # buffer past the segment's end, rename's second path at the null page.
@@ -322,8 +347,8 @@ syscall(60, bad);
 EOF
 cxrow r10 0 "" "R10 wait4's status / rusage, getdents64's buffer and mknodat's path outside the guest answer -14"
 
-WANT=14
+WANT=16
 if [ "$fail" -ne 0 ]; then echo "FAIL: $G — $fail row(s) red, $pass green"; exit 1; fi
 if [ "$pass" -ne "$WANT" ]; then echo "FAIL: $G — $pass rows ran, want $WANT (a row stopped running)"; exit 1; fi
-echo "PASS: $G — $pass/$WANT rows: cxvm answers a guest syscall it neither translates nor lists as scalar-only -38 without reaching the host (the filed munmap repro lives and exits 38, fstat into cxvm's data segment 62, every pointer-taking wrapper -38), the scalar-only calls and the translated ones keep the host's answer, and getdents64 / mknodat / wait4 / poll(NULL, 0, ms) are served with their buffers checked (R9-R10)"
+echo "PASS: $G — $pass/$WANT rows: cxvm answers a guest syscall it neither translates nor lists as scalar-only -38 without reaching the host (the filed munmap repro lives and exits 38, fstat into cxvm's data segment 62, every pointer-taking wrapper -38), the scalar-only calls and the translated ones keep the host's answer, umask is the runner's own (R7u), and getdents64 / mknodat / wait4 / poll(NULL, 0, ms) are served with their buffers checked (R9-R10)"
 exit 0

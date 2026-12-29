@@ -1,0 +1,62 @@
+# syscalls_umask.tcyr — 6.8.7: `sys_umask`, the process's file mode creation mask, on every target.
+#
+# ⛔ WHY. There was no wrapper, so a program wrote each architecture's number itself, and x86_64's (95) is another call
+# on aarch64, waitid (ask 3,
+# issues/archived/2026-12-24-kriya-env-block-is-empty-on-agnos-and-linux-has-no-renameat2.md).
+# On 6.8.6 this file does not compile.
+#
+# The mask is read back by the mode a new file gets, not by the call alone: a call that only answers a number would pass
+# otherwise. Windows takes nothing from a mode: the answer is 0 whatever was set (agnos's is too:
+# tests/gates/platform/agnos_peer_fake_kernel.sh axis 16). A cx guest's mask is its runner's, so on a Windows host it is
+# 0 as well; tests/gates/codegen/cx_guest_syscall_refusal.sh reads it back by a file's mode there.
+# CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+
+#ifdef CYRIUS_TARGET_WIN
+test_group("6.8.7 — sys_umask on Windows: no mode bits, so no mask");
+assert_eq(sys_umask(0x3F), 0, "sys_umask(0077) is 0");
+assert_eq(sys_umask(0), 0, "...and nothing was kept");
+#endif
+
+#ifdef CYRIUS_TARGET_CX
+test_group("6.8.7 — sys_umask in a cx guest: its runner's mask");
+var was = sys_umask(0x3F);
+assert_eq(was >= 0 && was < 512, 1, "sys_umask answers a mask");
+var now = sys_umask(was);
+assert_eq(now == 0x3F || (now == 0 && was == 0), 1, "...and then what was set, or 0 where the host has none");
+#endif
+
+#ifndef CYRIUS_TARGET_WIN
+#ifndef CYRIUS_TARGET_CX
+# The permission bits a file created with mode 0666 gets; the file is removed. Negative: it was not created.
+fn mode_of_new(p): i64 {
+    var st[256];
+    var fd = sys_open(p, O_WRONLY | O_CREAT | O_EXCL, 0x1B6);
+    if (fd < 0) { return fd; }
+    sys_close(fd);
+    var r = xstat(p, &st);
+    xunlink(p);
+    if (r < 0) { return r; }
+    return load32(&st + STAT_MODE) & 0x1FF;
+}
+test_group("6.8.7 — sys_umask answers the old mask, and the new one is taken from a mode");
+var p = test_scratch("_umask.tmp");
+var was = sys_umask(0x1F);
+assert_eq(was >= 0 && was < 512, 1, "the mask the process had is a mask");
+assert_eq(mode_of_new(p), 0x1A0, "0666 under a mask of 0037 is 0640");
+assert_eq(sys_umask(0x3F), 0x1F, "a second call answers what the first one set: 0037");
+assert_eq(mode_of_new(p), 0x180, "0666 under a mask of 0077 is 0600");
+assert_eq(sys_umask(0), 0x3F, "a third: 0077");
+assert_eq(mode_of_new(p), 0x1B6, "0666 under a mask of 0 is 0666");
+assert_eq(sys_umask(0xFFFF), 0, "a fourth: 0, and 0177777 is set");
+assert_eq(sys_umask(was), 0x1FF, "...as 0777, on macOS too, whose own call keeps 07777");
+assert_eq(sys_umask(was), was, "...and it is the old one");
+#endif
+#endif
+var r = assert_summary();

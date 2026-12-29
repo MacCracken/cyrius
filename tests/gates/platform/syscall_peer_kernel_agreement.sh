@@ -243,6 +243,8 @@ namb=$(wc -l < "$D/amb" | tr -d ' ')
 # calls already takes the private alias band (1055, 1015, 1016). CHANGELOG [6.6.12]
 # 6.7.20 added one more the same way: x86 fchdir 81 is aarch64 sync (a NEW x86-side name, so no
 # row was deleted). sync stays native; the aarch64 side of fchdir takes the alias 1050.
+# 6.8.7 added one more, the same way: x86 umask 95 is aarch64 waitid (a NEW x86-side name). waitid stays native; the
+# aarch64 side of umask takes the alias 1166 (its native 166 is x86's umount2, whose row a native name would delete).
 cat > "$D/amb_want" <<'EOF'
 SYS_CHDIR 80 SYS_FSTAT
 SYS_CLONE 56 SYS_OPENAT
@@ -257,6 +259,7 @@ SYS_LREMOVEXATTR 198 SYS_SOCKET
 SYS_PRCTL 157 SYS_SETSID
 SYS_SCHED_YIELD 24 SYS_DUP3
 SYS_SOCKETPAIR 53 SYS_FCHMODAT
+SYS_UMASK 95 SYS_WAITID
 SYS_UNAME 63 SYS_READ
 SYS_WAIT4 61 SYS_GETDENTS64
 EOF

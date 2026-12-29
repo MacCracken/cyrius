@@ -27,8 +27,8 @@
 #   (their buffers and paths translated) and poll as poll(NULL, 0, ms), a sleep (6.7.16; each
 #   answered -38 until then — _cx_host_getdents, _cx_host_mknodat, _cx_host_wait4, _cx_host_poll),
 #   and access (its path translated, 6.7.20; -38 until then — a Windows host answers its failure through
-#   the PE errno table and every host a bad mode -EINVAL, 6.7.20's a14: _cx_host_access), so running an
-#   untrusted .cyx == running a native binary with cxvm's privileges over those calls. cxvm serves a
+#   the PE errno table and every host a bad mode -EINVAL, 6.7.20's a14: _cx_host_access), and umask (6.8.7), so running
+#   an untrusted .cyx == running a native binary with cxvm's privileges over those calls. cxvm serves a
 #   guest ITS OWN environment on every host, through two cx host calls at cyrius-private numbers
 #   (lib/io.cyr's _CX_SYS_ENVIRON 0x10000, the block, and _CX_SYS_GETENV 0x10001, one name as the
 #   host looks it up — on Windows case-insensitively), and off Linux a guest path naming /proc — read
@@ -992,6 +992,7 @@ fn _cx_host_call(sn, a, b, c): i64 {
     if (sn == 84) { return sys_rmdir(a); }
     if (sn == 87) { return sys_unlink(a); }
     if (sn == 82) { return sys_rename(a, b); }
+    if (sn == 95) { return sys_umask(a); }   # the guest's files are the runner's to create, so its mask is too (6.8.7)
     if (sn == 88) { return sys_symlink(a, b); }
     if (sn == 89) { return _cx_host_readlink(a, b, c); }
     if (sn == 4) { return _cx_host_stat(a, b); }
@@ -1052,7 +1053,8 @@ fn _cx_host_open(path, flags, mode): i64 {
     return r;
 }
 
-# readlink(path, buf, n): Windows has no readlink route (lib/io.cyr's xreadlink answers -1 there).
+# readlink(path, buf, n). On a Windows host it is not served, as stat and getdents64 are not: a guest there cannot list
+# a directory either.
 fn _cx_host_readlink(path, buf, n): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return _cx_host_enosys();

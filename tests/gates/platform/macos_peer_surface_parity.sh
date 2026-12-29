@@ -151,6 +151,7 @@ fn main(): i64 {
     t = t + SYS_FCHOWN + SYS_GETRLIMIT + SYS_STATX + SYS_SETXATTR + SYS_FREMOVEXATTR;
     t = t + sys_symlinkat("a", 0 - 1, "b") + sys_readlinkat(0 - 1, "b", &evs, 8) + sys_getcwd(&evs, 8);
     t = t + sys_fchmodat2(0 - 1, "b", 0, 0) + SYS_SYMLINKAT + SYS_READLINKAT + SYS_FCHMODAT2;
+    t = t + sys_renameat2(0 - 1, "a", 0 - 1, "b", RENAME_NOREPLACE) + SYS_RENAMEAT2 + sys_umask(63) + SYS_UMASK;
     return t & 0;
 }
 var r = main();

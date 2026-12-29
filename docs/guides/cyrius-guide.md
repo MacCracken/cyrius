@@ -12507,6 +12507,10 @@ Linux-shaped `sys_open(path, O_RDONLY, 0)` lands `O_RDONLY` in `namelen`: a sile
 miscompile, no trap, that breaks every file op off Linux. Windows reroutes through kernel32
 (`DeleteFileW`, `MoveFileExW`, `RemoveDirectoryW` since v6.6.6, `FlushFileBuffers` for `xfsync`
 since v6.6.7, `LockFileEx` / `UnlockFileEx` for `xflock` since 6.7.12, …) behind the same names.
+`xreadlink` reads a symlink or a junction there since 6.8.7, as UTF-8 with `/` for `\`: until then it
+was -1 for every path, so a program that took `xreadlink(p, b, n) > 0` for "p is a link" saw no link on
+Windows, and removed what the links in a tree name. `lib/fs.cyr`'s `is_symlink` is the test for a link:
+one whose text cannot be read is negative from `xreadlink` too.
 `xflock` on Windows locks ONE sentinel byte at offset 2^63 − 1, never the file's data: Windows
 byte locks are mandatory, so it excludes other lockers and leaves every handle's reads and writes
 alone, as flock does; a refused `LOCK_NB` is -11 (-EAGAIN on PE; Darwin's is -35), where it used
@@ -12601,8 +12605,8 @@ invalidated the allocator itself. The vtable now lives in static storage — but
 pointers are still the caller's problem.) The environment block `getenv` and `env_block` read
 survives a reset too (6.7.19): it is a private mapping, not heap — it was heap, so after a reset
 every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
-the new owner wrote there. On cx, which has no mapping, it stays heap and is read again after a
-reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
+the new owner wrote there. On cx and agnos, which have no mapping, it stays heap and is read again
+after a reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
 So does the argument blob `argc()` / `argv(n)` read (6.7.19). So do thread-local slots
 (`lib/thread_local.cyr`, 6.7.19): the slot block `thread_local_init` installs on Linux and each
 thread's Windows block are private mappings. They were heap, so after a reset a slot read whatever
@@ -13354,6 +13358,7 @@ never fired and `file_close_r` was never `Err`.
 | `xsymlink(t, dir)` over an existing directory | -17 | -1 | -1; -13 since 6.7.16 (wine -17); -17 since 6.7.20 |
 | `xfsync(fd)` of a closed fd | -9 | -1 | -1; -9 since 6.7.16 |
 | `sys_unlink` / `xunlink` of a directory | -21 (-1 macOS: `EPERM`) | -1 | -1; -21 since 6.7.16 |
+| `sys_unlink` / `xunlink` of a link to a directory (a junction too) | 0, and the directory is left alone | -1 | -1; -21 since 6.7.16; 0 since 6.8.7 |
 | `sys_truncate(dir, n)` | -21 | -1 | -1; -21 since 6.7.16 |
 | `file_open(dir, O_WRONLY, 0)` | -21 | -1 | -13; -21 since 6.7.16 |
 | `file_rename` / `sys_rename` of a directory onto an existing file | -20 (the file kept) | 0, and the file is gone | 0, and the file is gone; -20 since 6.7.17 (the file kept) |
@@ -13400,7 +13405,9 @@ retries without `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` only when a Windo
 (6.7.16's D95; macOS's unlink of a directory says `EPERM`, -1): `DeleteFileW` and `CreateFileW`
 refuse one `ERROR_ACCESS_DENIED`, so on that -13 the name is asked (`GetFileAttributesW`), and a
 refusal of anything else — a file another handle holds open without `FILE_SHARE_DELETE`, which
-`DeleteFileW` refuses where Linux unlinks it — stays -13. A file a cyrius descriptor holds open
+`DeleteFileW` refuses where Linux unlinks it — stays -13. A LINK to a directory is unlinked, as on
+Linux (6.8.7; it was -21): to Windows it is a directory, so `RemoveDirectoryW` takes it away and
+leaves what it names. A file a cyrius descriptor holds open
 renames, is replaced and unlinks as on Linux since 6.7.21 (6.7.21's a12; each was -13): every open
 passes `CreateFileW` a `dwShareMode` of 7 (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`,
 as Rust's std opens; it was 3), so a rename from the held file and its unlink answer 0 and the held
@@ -13592,14 +13599,15 @@ error, not a short directory: after `FindNextFileW` returns 0 the lister reads
   Where no landing ran (a `shared;` / `object;` image loaded by a foreign host, and a `kernel;`
   image) Linux reads `/proc/self/environ`. The
   environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
-  does not disturb it (6.7.19; cx, which has no mapping, keeps `env_block`'s block on its heap and
-  reads it again after a reset, and its `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
+  does not disturb it (6.7.19; cx and agnos, which have no mapping, keep `env_block`'s block on their
+  heap and read it again after a reset, and cx's `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
   copy: each call asks the system for the one name, so a variable the process set since
   (`SetEnvironmentVariableW`) is seen.
 - `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
-  the stdlib, since `getenv` asks per name. On Linux and macOS it answers the whole environment
-  `getenv` reads, NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a
-  program building a child's envp reads instead of `/proc/self/environ`, which macOS lacks.
+  the stdlib, since `getenv` asks per name. On Linux, macOS and agnos (6.8.7; it answered 0 on
+  agnos, where `getenv` found each name) it answers the whole environment `getenv` reads,
+  NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a program building a
+  child's envp reads instead of `/proc/self/environ`, which macOS and agnos lack.
   `lib/process.cyr`'s `exec_cmd` (and so the compiled `cyriusly`) builds its child's environment
   from it since 6.7.16: it read `/proc/self/environ` itself, once and at most 65,535 bytes, so on
   macOS the child ran with an empty environment and on Linux every variable past the cut was lost.
@@ -13773,7 +13781,8 @@ compile without being routed.
 
 Every `sys_*` wrapper that `lib/syscalls.cyr` gives Linux and macOS is there on Windows (6.8.1; 46
 were undefined, so a build that reached `sys_recvmsg`, `sys_fstat` or `sys_getuid` was refused).
-`sys_clock_gettime` is real. Every other one of them answers -38 and writes nothing, never 0:
+`sys_clock_gettime` is real, and `sys_umask` answers 0, the mask of a system without mode bits
+(6.8.7). Every other one of them answers -38 and writes nothing, never 0:
 `sys_getuid()` is not 0, which is root. The `*at` family declines whole, `AT_FDCWD` included; the
 calls by path (`sys_open`, `sys_mkdir`, `sys_unlink`) are real. `sys_readlink` alone stays undefined,
 because `readlink("/proc/self/exe")` would compile and quietly find nothing. The helpers with no
@@ -14358,6 +14367,7 @@ lib/alloc.cyr             → lib/alloc_agnos.cyr
 lib/args.cyr              → lib/args_agnos.cyr
 lib/process.cyr           → lib/process_agnos.cyr
 lib/io.cyr (getenv)       → delegates to lib/args_agnos.cyr::_agnos_getenv
+lib/io.cyr (env_block)    → copies the staged envp, through lib/args_agnos.cyr::_agnos_argv_base (6.8.7)
 ```
 
 **`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#116),
@@ -14551,6 +14561,15 @@ The rules, in order:
    restart_syscall and the native 137 statfs. The aarch64 peer spells it 128 (row 128 → 137),
    so a raw 128 is right there too; a raw 127 (sched_rr_get_interval) warns with the name to
    spell. Both Macs answer -78, Windows, agnos and cx -38.
+   ⭐ 6.8.7 added `sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags)` with `RENAME_NOREPLACE`,
+   `RENAME_EXCHANGE` and `RENAME_WHITEOUT`: 316 on x86_64, the native 276 on aarch64 and riscv64, and
+   Darwin's renameatx_np (488) on both Macs, through the private alias 1488: its flags are other numbers
+   and the wrapper maps them. Linux's 316 and 276 are not routed there and warn, since Linux's 1 is a
+   flag of Darwin's that replaces. Windows, agnos and cx answer -38. A raw 316 on ELF-aarch64 warns with
+   the name to spell.
+   `sys_umask(mask)` came with it and answers the old mask: 95 on x86_64, 1166 on aarch64 and riscv64
+   (row 1166 → 166 on aarch64, where a raw 95 is waitid and a raw 166 is taken for x86_64's umount2),
+   Darwin's 60 on both Macs, 0 on Windows and agnos, which have no mask.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);

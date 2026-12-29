@@ -473,14 +473,17 @@ check "sys_close clears the listen class and bind address of a recycled slot" 2 
 # the two standalone peers (Windows, agnos) carry copies so portable source compiles there; a copy
 # that drifts compiles everywhere and passes a different flag word on one target only. The body of
 # each `enum MountApi`, comments stripped, must be byte-identical, with all twelve names present.
-echo "axis 5b — the MountApi enum is identical on the three peer families:"
+echo "axis 5b — the MountApi and RenameFlag enums are identical on the three peer families:"
 mapi() { awk '/^enum MountApi \{/{f=1; next} f&&/^\}/{exit} f' "$1" | sed 's/#.*//; s/[[:space:]]*$//' | grep -v '^$'; }
+rfl() { grep '^enum RenameFlag ' "$1" || true; }   # sys_renameat2's flags (6.8.7), one line in each peer
+check "linux_common's RenameFlag has Linux's three values" "enum RenameFlag { RENAME_NOREPLACE = 1; RENAME_EXCHANGE = 2; RENAME_WHITEOUT = 4; }" "$(rfl lib/syscalls_linux_common.cyr)"
 mapi lib/syscalls_linux_common.cyr > "$D/mapi_lc"
 check "linux_common's MountApi names all twelve words" 12 "$(grep -cE '^    [A-Z_]+ = [0-9]+;$' "$D/mapi_lc" | tr -d ' ')"
 for pf in lib/syscalls_windows.cyr lib/syscalls_x86_64_agnos.cyr; do
     mapi "$pf" > "$D/mapi_p"
     if cmp -s "$D/mapi_lc" "$D/mapi_p"; then same=yes; else same=no; fi
     check "$pf's MountApi equals linux_common's" yes "$same"
+    check "$pf's RenameFlag equals linux_common's" "$(rfl lib/syscalls_linux_common.cyr)" "$(rfl "$pf")"
 done
 
 # ── AXIS 6: cross-target. This is the axis a host-only test cannot replace.
@@ -536,6 +539,9 @@ fn main(): i64 {
     sys_symlinkat("/a", AT_FDCWD, "/b");
     sys_readlinkat(AT_FDCWD, "/b", &rb, 64);
     sys_fchmodat2(AT_FDCWD, "/b", 420, AT_SYMLINK_NOFOLLOW);
+    # 6.8.7 — rename with flags, a -38 decline on PE and agnos, and umask, 0 there.
+    sys_umask(63);
+    sys_renameat2(AT_FDCWD, "/a", AT_FDCWD, "/b", RENAME_NOREPLACE | RENAME_EXCHANGE | RENAME_WHITEOUT);
     #ifndef CYRIUS_TARGET_AGNOS
     sys_getcwd(&rb, 64);
     #endif

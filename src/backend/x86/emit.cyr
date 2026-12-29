@@ -1709,6 +1709,9 @@ fn EMACHO_SYSXLAT(S): i64 {
     # upper word itself. __pthread_sigmask (329), not sigprocmask (48): 48 is process-wide in XNU,
     # 329 the calling thread's mask, as on Linux. CHANGELOG [6.7.12]
     _msx32(S, 1329, 0x2000149); # __pthread_sigmask   1329 → BSD 329
+    # 6.8.7 — renameatx_np, private alias. NOT a row for Linux 316: Darwin's flags are other numbers, and Linux's
+    # RENAME_NOREPLACE (1) is a flag there that replaces. sys_renameat2's macOS arm issues 1488 with Darwin's.
+    _msx32(S, 1488, 0x20001E8); # renameatx_np        1488 → BSD 488
     # ── v6.5.16: the credential family (the x86 fork of the arm64 rows landed in the
     # same release). Unrouted here since forever, so every sys_getuid/geteuid/getgid/
     # getegid on Intel-Mac reached Darwin unclassed and died with SIGSYS (rc 140). It
@@ -1747,6 +1750,7 @@ fn EMACHO_SYSXLAT(S): i64 {
     # are that chain's, and (target, dirfd, linkpath) / (dirfd, path, buf, size) match Linux's.
     _msx(S, 266, 0x20001DA);  # symlinkat  266 → 474
     _msx(S, 267, 0x20001D9);  # readlinkat 267 → 473
+    _msx(S, 95, 0x200003C);   # umask       95 → 60
     # v6.5.16: lstat. This peer's SYS_LSTAT is 6; Darwin's lstat is **190** (legacy
     # struct), not the stat64 spelling 340 — same layout argument as newfstatat above,
     # live-probed on ach (190 → mode@8=0100644, size@72=400).

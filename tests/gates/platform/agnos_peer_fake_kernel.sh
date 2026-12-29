@@ -148,6 +148,11 @@
 # mutant: close_answer_dropped lib/io.cyr _io_close_written "if (n >= 0 && c < 0) { return c; }" => "" -> "file_write_all and file_write_all_r answer it too"
 # mutant: append_negative_length lib/io.cyr _io_append_seek "if (len < 0) { return 0 - 22; }" => "" -> "an append of a negative length is -22"
 # mutant: append_close_dropped lib/io.cyr file_append_locked "return _io_close_written(fd, n);" => "file_close(fd);\n    return n;" -> "a close that fails is the answer"
+# 6.8.7: axis 28 env_block, the whole environment the kernel staged, where it answered 0
+# (issues/archived/2026-12-24-kriya-env-block-is-empty-on-agnos-and-linux-has-no-renameat2.md). On 6.8.6's lib/ three of
+# its four rows are red: with no variable at all 0 was the right answer. Re-runnable:
+# mutant: env_block_of_argv lib/io.cyr _env_load "return _env_load_vec(ab + 8 + (load64(ab) + 1) * 8);" => "return _env_load_vec(ab + 8);" -> "the length with each NUL"
+# mutant: env_block_kept_over_a_reset lib/io.cyr _env_load "if (_env_resets != _io_keep_resets())" => "if (_env_resets != _env_resets)" -> "after alloc_reset() and an alloc that takes its memory"
 # 6.7.20: axis 16 the agnos wrappers with no route answer -38 (6.7.20's a5): sys_fstat / sys_access
 # run under the fake kernel, and a census of the peer's constant-negative stubs.
 set -u
@@ -2062,6 +2067,73 @@ check "  agnos 1.58.0 appends to a FAT file itself; a close that fails is the an
 run "$T/a27c.cyr" k158
 check "  file_write_all and file_write_all_r answer it too; a close that works leaves the length" "-1 0 4" \
     "$(mark 406) $(mark 407) $(mark 408)"
+
+# ── axis 28 — env_block is the environment the kernel staged behind argv (6.8.7) ─────────────────
+echo "axis 28 — env_block is the block getenv reads, on agnos too:"
+cat > "$T/a28.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+# The entries in the n bytes at b, times 100, and 1 more for each whose value is getenv's, byte for byte.
+fn walk(b, n): i64 {
+    var k = 0;
+    var m = 0;
+    var i = 0;
+    var nm[256];
+    while (i < n) {
+        var e = b + i;
+        var q = 0;
+        while (load8(e + q) != 61) { store8(&nm + q, load8(e + q)); q += 1; }
+        store8(&nm + q, 0);
+        var v = getenv(&nm);
+        if (v != 0) { if (streq(v, e + q + 1) == 1) { m += 1; } }
+        k += 1;
+        i += strlen(e) + 1;
+    }
+    return k * 100 + m;
+}
+alloc_init();
+var n = 7;
+var b = env_block(&n);
+syscall(999, 420, n);
+syscall(999, 421, walk(b, n));
+syscall(999, 422, env_block(0) == b);
+alloc_reset();
+var junk = alloc(4096);
+memset(junk, 88, 4096);
+n = 7;
+var c = env_block(&n);
+syscall(999, 423, n * 10000 + walk(c, n));
+sys_exit(0);
+EOF
+# The filed program: a variable is there, so a block must be (exit 1 on 6.8.6).
+cat > "$T/a28f.cyr" <<'EOF'
+include "lib/alloc.cyr"
+include "lib/io.cyr"
+fn main(): i64 {
+    var n = 0;
+    var b = env_block(&n);
+    if (getenv("PATH") != 0) { if (b == 0) { return 1; } }   # agnos: 1. Linux: 0.
+    return 0;
+}
+var r = main();
+sys_exit_group(r);
+EOF
+runenv() {  # $1 = probe body file, then the whole environment of the program → $T/run.log
+    pb=$1; shift
+    printf 'include "lib/syscalls.cyr"\ninclude "lib/string.cyr"\n' > "$T/p.cyr"
+    cat "$pb" >> "$T/p.cyr"
+    CYRIUS_TARGET_AGNOS=1 "$CC" < "$T/p.cyr" > "$T/p.bin" 2>"$T/p.err" || {
+        echo "  FAIL: the agnos probe did not build"; awk '/^error/ && n < 3 { print; n++ }' "$T/p.err"; fails=$((fails + 1)); return; }
+    chmod +x "$T/p.bin"
+    env -i "$@" "$T/sct" "$T/p.bin" cli > "$T/run.log" 2>&1 < /dev/null || true
+}
+runenv "$T/a28.cyr" HOME=/ PWD=/tmp EMPTY= "TWO WORDS=a=b c"
+check "four variables: the length with each NUL, and each value is getenv's" "39 404 1" "$(mark 420) $(mark 421) $(mark 422)"
+check "  after alloc_reset() and an alloc that takes its memory: read again, and whole" "390404" "$(mark 423)"
+runenv "$T/a28.cyr"
+check "  no variable at all: 0, and a length of 0 stored" "0 0 1" "$(mark 420) $(mark 421) $(mark 422)"
+runenv "$T/a28f.cyr" PATH=/bin
+check "  the filed program: PATH is set, and env_block is not 0" "0" "$(awk '$1 == "exit" { print $2 }' "$T/run.log")"
 
 echo ""
 if [ "$fails" = "0" ]; then

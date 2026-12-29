@@ -164,6 +164,7 @@ guarantee:
   `exit_group(77)` exited 0 and `fork` ran `close` (the parent took the child branch); on arm64 macOS
   `kill` ran `lseek` and `getppid` / `dup` / `lseek` / `getuid` / `sched_yield` / `exit_group` died
   of SIGSYS; on both Macs `open`'s Linux flags read as other Darwin flags.
+  `umask` (95) is among them since 6.8.7: the guest's files are created by the runner, so the mask is the runner's own.
   **The path calls (6.7.15):** `mkdir` (83), `rmdir` (84), `unlink` (87), `rename` (82), `symlink`
   (88), `readlink` (89) and `stat` (4) translate their paths (up to the NUL) and buffers (readlink's
   `n` bytes, stat's 144) like `open`'s — -EFAULT without reaching the host when one leaves the
@@ -171,8 +172,8 @@ guarantee:
   on an x86_64 Linux host the kernel fills it; on every other host cxvm reads the host's own struct
   (the generic layout of aarch64 and riscv64 Linux, Darwin's) through its peer's `Stat` names and writes the fields
   those name — `st_mode`, `st_nlink`, `st_uid`, `st_gid`, `st_size`, `st_mtime` and its nanoseconds —
-  at the x86 offsets, every other byte 0. Windows has no `readlink` or `stat` route (-38 there; the
-  stdlib's `xreadlink` / `xstat` answer -1 natively). Until 6.7.15 each answered -38, so `xmkdir`,
+  at the x86 offsets, every other byte 0. On a Windows host cxvm serves no `readlink` and no `stat`
+  (-38; natively the stdlib's `xreadlink` reads a link there since 6.8.7, and `xstat` answers -1). Until 6.7.15 each answered -38, so `xmkdir`,
   `xsymlink`, `is_symlink` and `file_write_atomic` (its `rename`, and the `unlink` that cleans up its
   temp) failed on cx. `truncate` (76) translates its path the same way and is served through the
   host's `sys_truncate` (6.7.16; -38 until then, while `ftruncate` was served); a negative length is

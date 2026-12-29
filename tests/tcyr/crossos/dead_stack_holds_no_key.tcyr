@@ -1,0 +1,250 @@
+# dead_stack_holds_no_key.tcyr — 6.8.7: a local that its fn sets to 0 before it returns leaves its value nowhere: not in
+# the stack below the caller, not in a register.
+#
+# ⛔ WHY. `k = 0;` as the last use of a secret is a store that no code reads, so an optimizer may drop it, and a value
+# that an optimizer moves to a place of its own in the frame is wiped by nobody. A prototype of the pass that writes a
+# whole fn again did both. poly1305_mac left 13 words of its one-time key behind, enough to forge a tag, and cyrius's
+# 1,036 tests, its gates and 21,000 generated programs were green. Only sigil's own suite was red
+# (tests/tcyr/aead_dead_stack.tcyr there, whose Poly1305 part D2 and D3 are).
+#
+# HOW. `after` runs one fn from a fixed frame and then reads the 32 KB below that frame twice: as the call left it, and
+# with the registers written into it. It counts the 8-byte words that equal a secret one. The scan stands in the frame
+# that made the call, so no call of its own covers what the first one left. Before each, 48 KB of stack hold 0x5A.
+#
+# THE ROWS
+#   C1  the control: a fn that copies the words into its frame and clears nothing. The scan must see every one
+#   D1  a fn with one secret and seven locals beside it, more than there are registers for, all set to 0 at its end
+#   D2  sigil's poly1305_mac: r, 5r and s of the one-time key, as limbs and as words
+#   D3  its streaming calls, on a state of the caller's and on the one they keep
+# With the prototype: D1 1 word, D2 13. cx refuses lib/sigil.cyr by name, so there is no cx leg.
+# CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/assert.cyr"
+include "lib/sigil.cyr"
+
+alloc_init();
+
+var DS_SCAN = 32768;
+var _sw = alloc(32 * 8);     # the secret words a scan looks for, _nsw of them
+var _nsw = 0;
+var g_key = alloc(32);       # the one-time key: r, then s
+var g_msg = alloc(128);
+var g_tag = alloc(16);
+var g_st = alloc(POLY1305_STATE_SIZE);
+
+fn look_for(v): i64 {
+    store64(_sw + _nsw * 8, v);
+    _nsw += 1;
+    return 0;
+}
+
+# Fills lv x 16 KB of stack below the caller with 0x5A.
+fn fill(lv): i64 {
+    var pad[16384];
+    memset(&pad, 0x5A, 16384);
+    if (lv > 1) { fill(lv - 1); }
+    return load8(&pad);
+}
+
+# The registers a call may leave a word in, written at p: x86_64 xmm0-xmm15, rdx rcx r8-r11 rsi rdi; aarch64 q0-q7,
+# x1-x16; riscv64 t0-t2, a1-a7, t3-t6. From sigil's tests/regdump.cyr.
+fn regs_into(p): i64 {
+    #ifdef CYRIUS_ARCH_X86
+    asm {
+        param_load(rax, 0);
+        0xF3; 0x0F; 0x7F; 0x00;                      # movdqu [rax], xmm0
+        0xF3; 0x0F; 0x7F; 0x48; 0x10;                # movdqu [rax+0x10], xmm1
+        0xF3; 0x0F; 0x7F; 0x50; 0x20;                # movdqu [rax+0x20], xmm2
+        0xF3; 0x0F; 0x7F; 0x58; 0x30;                # movdqu [rax+0x30], xmm3
+        0xF3; 0x0F; 0x7F; 0x60; 0x40;                # movdqu [rax+0x40], xmm4
+        0xF3; 0x0F; 0x7F; 0x68; 0x50;                # movdqu [rax+0x50], xmm5
+        0xF3; 0x0F; 0x7F; 0x70; 0x60;                # movdqu [rax+0x60], xmm6
+        0xF3; 0x0F; 0x7F; 0x78; 0x70;                # movdqu [rax+0x70], xmm7
+        0x48; 0x8D; 0x80; 0x80; 0x00; 0x00; 0x00;    # lea rax, [rax+0x80]
+        0xF3; 0x44; 0x0F; 0x7F; 0x00;                # movdqu [rax], xmm8
+        0xF3; 0x44; 0x0F; 0x7F; 0x48; 0x10;          # movdqu [rax+0x10], xmm9
+        0xF3; 0x44; 0x0F; 0x7F; 0x50; 0x20;          # movdqu [rax+0x20], xmm10
+        0xF3; 0x44; 0x0F; 0x7F; 0x58; 0x30;          # movdqu [rax+0x30], xmm11
+        0xF3; 0x44; 0x0F; 0x7F; 0x60; 0x40;          # movdqu [rax+0x40], xmm12
+        0xF3; 0x44; 0x0F; 0x7F; 0x68; 0x50;          # movdqu [rax+0x50], xmm13
+        0xF3; 0x44; 0x0F; 0x7F; 0x70; 0x60;          # movdqu [rax+0x60], xmm14
+        0xF3; 0x44; 0x0F; 0x7F; 0x78; 0x70;          # movdqu [rax+0x70], xmm15
+        0x48; 0x8D; 0x80; 0x80; 0x00; 0x00; 0x00;    # lea rax, [rax+0x80]
+        0x48; 0x89; 0x10;                            # mov [rax], rdx
+        0x48; 0x89; 0x48; 0x08;                      # mov [rax+0x08], rcx
+        0x4C; 0x89; 0x40; 0x10;                      # mov [rax+0x10], r8
+        0x4C; 0x89; 0x48; 0x18;                      # mov [rax+0x18], r9
+        0x4C; 0x89; 0x50; 0x20;                      # mov [rax+0x20], r10
+        0x4C; 0x89; 0x58; 0x28;                      # mov [rax+0x28], r11
+        0x48; 0x89; 0x70; 0x30;                      # mov [rax+0x30], rsi
+        0x48; 0x89; 0x78; 0x38;                      # mov [rax+0x38], rdi
+    }
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm {
+        param_load(x0, 0);
+        0x00; 0x04; 0x00; 0xAD;                      # stp q0, q1, [x0]
+        0x02; 0x0C; 0x01; 0xAD;                      # stp q2, q3, [x0, #32]
+        0x04; 0x14; 0x02; 0xAD;                      # stp q4, q5, [x0, #64]
+        0x06; 0x1C; 0x03; 0xAD;                      # stp q6, q7, [x0, #96]
+        0x01; 0x08; 0x08; 0xA9;                      # stp x1, x2, [x0, #128]
+        0x03; 0x10; 0x09; 0xA9;                      # stp x3, x4, [x0, #144]
+        0x05; 0x18; 0x0A; 0xA9;                      # stp x5, x6, [x0, #160]
+        0x07; 0x20; 0x0B; 0xA9;                      # stp x7, x8, [x0, #176]
+        0x09; 0x28; 0x0C; 0xA9;                      # stp x9, x10, [x0, #192]
+        0x0B; 0x30; 0x0D; 0xA9;                      # stp x11, x12, [x0, #208]
+        0x0D; 0x38; 0x0E; 0xA9;                      # stp x13, x14, [x0, #224]
+        0x0F; 0x40; 0x0F; 0xA9;                      # stp x15, x16, [x0, #240]
+    }
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm {
+        param_load(a0, 0);
+        0x23; 0x30; 0x55; 0x00;                      # sd t0, 0(a0)
+        0x23; 0x34; 0x65; 0x00;                      # sd t1, 8(a0)
+        0x23; 0x38; 0x75; 0x00;                      # sd t2, 16(a0)
+        0x23; 0x3C; 0xB5; 0x00;                      # sd a1, 24(a0)
+        0x23; 0x30; 0xC5; 0x02;                      # sd a2, 32(a0)
+        0x23; 0x34; 0xD5; 0x02;                      # sd a3, 40(a0)
+        0x23; 0x38; 0xE5; 0x02;                      # sd a4, 48(a0)
+        0x23; 0x3C; 0xF5; 0x02;                      # sd a5, 56(a0)
+        0x23; 0x30; 0x05; 0x05;                      # sd a6, 64(a0)
+        0x23; 0x34; 0x15; 0x05;                      # sd a7, 72(a0)
+        0x23; 0x38; 0xC5; 0x05;                      # sd t3, 80(a0)
+        0x23; 0x3C; 0xD5; 0x05;                      # sd t4, 88(a0)
+        0x23; 0x30; 0xE5; 0x07;                      # sd t5, 96(a0)
+        0x23; 0x34; 0xF5; 0x07;                      # sd t6, 104(a0)
+    }
+    #endif
+    return 0;
+}
+
+# The registers into a frame that is dead stack when this returns.
+fn regs_spill(): i64 {
+    var dump: i64[64];
+    regs_into(&dump);
+    return 0;
+}
+
+# ── what is run ──────────────────────────────────────────────────────────────────────────────────
+
+var _acc = 0;
+fn step(x): i64 {
+    _acc = _acc + (x & 7);
+    return _acc;
+}
+
+# A sum over the word at p, which it holds in `k`, with seven locals beside it. The last line but one is the wipe.
+fn sum_and_wipe(p): i64 {
+    var k = load64(p);
+    var a = 1; var b = 2; var c = 3; var d = 4; var e = 5; var f = 6; var g = 7;
+    a = step(a) + b; b = step(b) + c; c = step(c) + d; d = step(d) + e;
+    e = step(e) + f; f = step(f) + g; g = step(g) + a;
+    _acc = _acc + (k ^ (a + b + c + d + e + f + g));
+    a = a + step(k & 255) + b * c + d * e + f * g;
+    k = 0; b = 0; c = 0; d = 0; e = 0; f = 0; g = 0;
+    return a;
+}
+
+# Every secret word into an array of its own frame, which nobody clears.
+fn leave_all(): i64 {
+    var copy: i64[32];
+    for (var i = 0; i < _nsw; i += 1) { store64(&copy + i * 8, load64(_sw + i * 8)); }
+    return load64(&copy);
+}
+
+# One call, then the two scans, all from this frame. The larger count.
+fn after(op): i64 {
+    var c1 = 0;
+    var c2 = 0;
+    var i = 0;
+    var j = 0;
+    var v = 0;
+    var base = 0;
+    var mark[8];
+    if (op == 0) { leave_all(); }
+    if (op == 1) { sum_and_wipe(_sw); }
+    if (op == 2) { poly1305_mac(g_key, g_msg, 100, g_tag); }
+    if (op == 3) {
+        poly1305_init_into(g_st, g_key);
+        poly1305_update_into(g_st, g_msg, 100);
+        poly1305_finalize_into(g_st, g_tag);
+    }
+    if (op == 4) {
+        poly1305_init(g_key);
+        poly1305_update(g_msg, 100);
+        poly1305_finalize(g_tag);
+    }
+    base = &mark - DS_SCAN;
+    i = 0;
+    while (i < DS_SCAN) {
+        v = load64(base + i);
+        j = 0;
+        while (j < _nsw) {
+            if (load64(_sw + j * 8) == v) { c1 = c1 + 1; }
+            j = j + 1;
+        }
+        i = i + 8;
+    }
+    regs_spill();
+    i = 0;
+    while (i < DS_SCAN) {
+        v = load64(base + i);
+        j = 0;
+        while (j < _nsw) {
+            if (load64(_sw + j * 8) == v) { c2 = c2 + 1; }
+            j = j + 1;
+        }
+        i = i + 8;
+    }
+    if (c2 > c1) { return c2; }
+    return c1;
+}
+
+# The words of the one-time key as Poly1305 holds them: the clamped 26-bit limbs of r, 5r, the four words of s, and the
+# key's own four.
+fn key_words(k): i64 {
+    var t0 = load32(k);
+    var t1 = load32(k + 4);
+    var t2 = load32(k + 8);
+    var t3 = load32(k + 12);
+    var r1 = ((t0 >> 26) | (t1 << 6)) & 0x3FFFF03;
+    var r2 = ((t1 >> 20) | (t2 << 12)) & 0x3FFC0FF;
+    var r3 = ((t2 >> 14) | (t3 << 18)) & 0x3F03FFF;
+    var r4 = (t3 >> 8) & 0x00FFFFF;
+    look_for(t0 & 0x3FFFFFF);
+    look_for(r1);
+    look_for(r2);
+    look_for(r3);
+    look_for(r4);
+    look_for(r1 * 5);
+    look_for(r2 * 5);
+    look_for(r3 * 5);
+    look_for(r4 * 5);
+    for (var i = 16; i < 32; i += 4) { look_for(load32(k + i)); }
+    for (var j = 0; j < 32; j += 8) { look_for(load64(k + j)); }
+    return 0;
+}
+
+for (var i = 0; i < 32; i += 1) { store8(g_key + i, (i * 37 + 11) & 0xFF); }
+for (var i = 0; i < 128; i += 1) { store8(g_msg + i, i); }
+
+test_group("6.8.7 — a secret set to 0 is gone from dead stack and registers");
+look_for(0x1122334455667788);
+fill(3);
+assert_eq(after(1), 0, "D1 a fn with one secret and seven locals beside it leaves none of it");
+
+_nsw = 0;
+key_words(g_key);
+assert_eq(_nsw, 17, "the one-time key has 17 words to look for");
+fill(3);
+assert_eq(after(0) >= 17, 1, "C1 the control: a fn that clears nothing leaves all 17, and the scan sees them");
+fill(3);
+assert_eq(after(2), 0, "D2 poly1305_mac leaves no word of r, 5r or s");
+fill(3);
+assert_eq(after(3), 0, "D3 poly1305_init_into, _update_into and _finalize_into leave none");
+fill(3);
+assert_eq(after(4), 0, "D3 poly1305_init, _update and _finalize leave none");
+var r = assert_summary();

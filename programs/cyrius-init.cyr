@@ -1199,8 +1199,8 @@ fn _port_file_has(path, needle): i64 {
 # 6.6.20 (the committed-symlink write bug): an O_APPEND open follows a link, so a checkout's
 # committed `.gitignore -> ~/.bashrc` had the port lines appended to it. A link is followed only
 # to a file inside the project being ported (lib/io.cyr _io_replace_target_in), and the file it
-# resolves to is opened O_NOFOLLOW. That is what holds on WINDOWS, which has no readlink route
-# (the resolver answers the named path): a symlink or junction there (git for Windows,
+# resolves to is opened O_NOFOLLOW. That is what holds on WINDOWS, where the resolver follows no
+# link and answers the named path: a symlink or junction there (git for Windows,
 # core.symlinks=true) is refused by name, never followed — CreateFileW resolves a final reparse
 # point for every disposition.
 fn _port_append(target, fname, add): i64 {
@@ -1216,8 +1216,8 @@ fn _port_append(target, fname, add): i64 {
     if (gr == 0 - 40) {
         _rw_fails = _rw_fails + 1;
         _eprint("error: refusing to append to "); _io_ew_shown(gw);
-        _eprint(": it is a symbolic link or junction, and it is not followed here (no readlink");
-        _eprint(" route on this target)\n  A checkout can commit a link to any file you can write;");
+        _eprint(": it is a symbolic link or junction, and it is not followed on this target\n");
+        _eprint("  A checkout can commit a link to any file you can write;");
         _eprint(" appending through it would change that file. Nothing was written.\n");
         _eprint("  Fix: replace the link with the file itself.\n");
         return 0 - 1;

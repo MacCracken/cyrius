@@ -1,0 +1,222 @@
+# xreadlink_reads_links.tcyr — 6.8.7: lib/io.cyr's `xreadlink` answers what a link names on every target, Windows too.
+#
+# ⛔ WHY. Through 6.8.6 it was -1 on Windows for every path, a link too. A program whose test for a link is
+# `xreadlink(p, b, n) > 0` saw none there: a recursive removal went into each junction and directory symlink it met and
+# took what lay behind it (tree_removal_keeps_link_targets.tcyr runs one).
+#
+# THE ROWS, in a directory of this run's own:
+#   L1  a symlink to a directory and one to a file: the text is what the link was made with, nothing written past it
+#   L2  a short buffer takes that many bytes, and nothing past it is written
+#   L3  a link to a name that is not there still says its text; so does one that holds `..` and characters of two, three
+#       and four UTF-8 bytes
+#   L4  what is no link: a directory and a file are -22 (EINVAL), an absent name and an empty one -2, a null one -14
+#   L5  (Windows) a junction, the link that needs no privilege: the full path it names, with `/` for `\`
+#   L6  (Windows) the forms in which Windows keeps a name, given to the function that reads them: a drive's and a
+#       share's lose the prefix, a volume's id keeps it
+#   L7  (Windows) a junction whose print name, which is for display, is not where it goes: the text is where it goes
+# A Windows account may not make a symlink without Developer Mode or elevation: L1 to L3 are named as not run then. A cx
+# guest on a Windows host is served no readlink (-38): the whole file is named as not run there.
+# ⚠ Under wine a symlink is a Unix one, and its text is read where wine keeps it.
+# CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/process.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+var ROOT = test_scratch("_xrl.tmp");
+
+# ROOT/<leaf> as a NUL-terminated name.
+fn at(leaf): i64 {
+    var rn = strlen(ROOT);
+    var ln = strlen(leaf);
+    var p = alloc(rn + ln + 2);
+    if (p == 0) { panic("at: alloc refused"); }
+    memcpy(p, ROOT, rn);
+    store8(p + rn, 47);
+    memcpy(p + rn + 1, leaf, ln + 1);
+    return p;
+}
+
+fn not_run(why): i64 {
+    println(why);
+    return 0;
+}
+
+# 1 when xreadlink of `p` into a buffer of `cap` bytes answers the first `cap` bytes of `want` (all of it when it is
+# shorter) and leaves the byte after them alone.
+fn says(p, want, cap): i64 {
+    var b[600];
+    memset(&b, 90, 600);
+    var wn = strlen(want);
+    if (wn > cap) { wn = cap; }
+    if (xreadlink(p, &b, cap) != wn) { return 0; }
+    if (memeq(&b, want, wn) == 0) { return 0; }
+    return load8(&b + wn) == 90;
+}
+
+fn symlink_rows(): i64 {
+    test_group("6.8.7 — xreadlink: a symlink's text");
+    assert_eq(says(at("to_dir"), "target_dir", 512), 1, "L1 a symlink to a directory");
+    assert_eq(xsymlink("target_file", at("to_file")), 0, "L1 a symlink to a file is made");
+    assert_eq(says(at("to_file"), "target_file", 512), 1, "L1 ...and says what it was made with");
+    assert_eq(says(at("to_dir"), "target_dir", 3), 1, "L2 a buffer of 3 takes 3 bytes");
+    assert_eq(says(at("to_dir"), "target_dir", 10), 1, "L2 a buffer of the text's own length takes it whole");
+    assert_eq(xsymlink("nowhere", at("dangling")), 0, "L3 a symlink to a name that is not there is made");
+    assert_eq(says(at("dangling"), "nowhere", 512), 1, "L3 ...and says it");
+    # é (2 bytes), € (3), U+1F600 (4: a surrogate pair to Windows)
+    var far = "../\xC3\xA9/\xE2\x82\xAC/\xF0\x9F\x98\x80";
+    assert_eq(xsymlink(far, at("far")), 0, "L3 a symlink with .. and characters past ASCII is made");
+    assert_eq(says(at("far"), far, 512), 1, "L3 ...and says them byte for byte");
+    xunlink(at("to_file"));
+    xunlink(at("dangling"));
+    xunlink(at("far"));
+    return 0;
+}
+
+fn other_rows(): i64 {
+    test_group("6.8.7 — xreadlink: what is no link");
+    var b[8];
+    store64(&b, 0x5A5A5A5A);
+    assert_eq(xreadlink(at("target_dir"), &b, 8), 0 - 22, "L4 a directory is -22 (EINVAL)");
+    assert_eq(xreadlink(at("target_file"), &b, 8), 0 - 22, "L4 a file is -22");
+    assert_eq(xreadlink(at("absent"), &b, 8), 0 - 2, "L4 a name that is not there is -2");
+    assert_eq(xreadlink("", &b, 8), 0 - 2, "L4 an empty name is -2");
+    assert_eq(xreadlink(0, &b, 8), 0 - 14, "L4 a null name is -14 (EFAULT)");
+    assert_eq(load64(&b), 0x5A5A5A5A, "L4 ...and none of them writes the buffer");
+    return 0;
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# `mklink /J` makes a junction and needs no privilege. cmd takes `/` for an option, so both names have `\`.
+fn junction_rows(): i64 {
+    test_group("6.8.7 — xreadlink: a junction (Windows)");
+    var mk = vec_new();
+    vec_push(mk, "cmd");
+    vec_push(mk, "/c");
+    vec_push(mk, "mklink");
+    vec_push(mk, "/J");
+    var jn = at("junction");
+    var td = at("target_dir");
+    store8(jn + strlen(ROOT), 92);
+    store8(td + strlen(ROOT), 92);
+    vec_push(mk, jn);
+    vec_push(mk, td);
+    vec_push(mk, ">nul");
+    assert_eq(exec_vec(mk), 0, "L5 mklink /J makes a junction");
+    var b[600];
+    var n = xreadlink(jn, &b, 599);
+    assert_gt(n, 0, "L5 xreadlink sees a link");
+    if (n <= 0) { xrmdir(jn); return 0; }
+    store8(&b + n, 0);
+    var tail = at("target_dir");
+    var tn = strlen(tail);
+    assert_eq(load8(&b + 1) == 58 && load8(&b + 2) == 47, 1, "L5 the text is a full path, C:/...");
+    assert_eq(n > tn && streq(&b + n - tn, tail) == 1, 1, "L5 ...and ends with the directory's own name");
+    assert_eq(xreadlink(jn, &b, 3), 3, "L5 a buffer of 3 takes 3 bytes");
+    assert_eq(xrmdir(jn), 0, "L5 the junction is taken away");
+    assert_eq(xreadlink(jn, &b, 8), 0 - 2, "L5 ...and then the name is -2");
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# 1 when the stored form `kept` is answered as `want`.
+fn reads_as(kept, want): i64 {
+    var w = _win_wide(kept);
+    var n = 0;
+    while (_win_wget(w, n) != 0) { n += 1; }
+    var b[128];
+    var wn = strlen(want);
+    if (_win_wtext(w, n, &b, 128) != wn) { return 0; }
+    return memeq(&b, want, wn);
+}
+
+fn form_rows(): i64 {
+    test_group("6.8.7 — xreadlink: how Windows keeps a name");
+    assert_eq(reads_as("\\\\?\\C:\\a\\b", "C:/a/b"), 1, "L6 a long name's prefix before a drive goes");
+    assert_eq(reads_as("\\??\\C:\\", "C:/"), 1, "L6 ...and a substitute name's");
+    assert_eq(reads_as("\\??\\UNC\\host\\share\\x", "//host/share/x"), 1, "L6 a share is //host/share");
+    assert_eq(reads_as("\\??\\Volume{1-2}\\", "//?/Volume{1-2}/"), 1, "L6 a volume by its id keeps it");
+    assert_eq(reads_as("..\\?\\x", "../?/x"), 1, "L6 a relative name is as it is");
+    return 0;
+}
+#endif
+
+#ifdef CYRIUS_TARGET_WIN
+# The ASCII `s` as UTF-16LE at `p`; how many bytes.
+fn wide_at(p, s): i64 {
+    var n = strlen(s);
+    for (var i = 0; i < n; i += 1) { store16(p + i * 2, load8(s + i)); }
+    return n * 2;
+}
+
+# The empty directory `name` becomes a junction that goes to `to` and displays `shown`. 1, or 0 when Windows refuses.
+fn junction_shows(name, to, shown): i64 {
+    var b[1024];
+    memset(&b, 0, 1024);
+    var tn = wide_at(&b + 16, to);
+    var sn = wide_at(&b + 18 + tn, shown);
+    store32(&b, 0xA0000003);                      # a mount point; then the bytes after this head of 8
+    store16(&b + 4, 12 + tn + sn);
+    store16(&b + 10, tn);
+    store16(&b + 12, tn + 2);
+    store16(&b + 14, sn);
+    var h = syscall(SYS_OPEN, name, 196609, 0);   # O_WRONLY | O_DIRECTORY | O_NOFOLLOW
+    if (h < 0) { return 0; }
+    var ctl = syscall(0xF014, syscall(0xF013, "kernel32.dll"), "DeviceIoControl");
+    var got[8];
+    var ok = callptr(ctl, h, 0x900A4, &b, 20 + tn + sn, 0, 0, &got, 0) & 0xFFFFFFFF;   # FSCTL_SET_REPARSE_POINT
+    syscall(SYS_CLOSE, h);
+    return ok != 0;
+}
+
+fn display_rows(): i64 {
+    test_group("6.8.7 — xreadlink: a junction that displays another name");
+    var j = at("shows");
+    assert_eq(xmkdir(j, 448), 0, "L7 a directory to make one of");
+    assert_eq(junction_shows(j, "\\??\\C:\\goes\\here", "C:\\shown"), 1, "L7 a junction with two names is made");
+    assert_eq(says(j, "C:/goes/here", 512), 1, "L7 the text is where it goes");
+    assert_eq(xrmdir(j), 0, "L7 it is taken away");
+    return 0;
+}
+#endif
+
+fn rows(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    var lb[8];
+    if (xreadlink(".", &lb, 8) == 0 - 38) { return not_run("  not run: this host's cxvm serves no readlink"); }
+    #endif
+    assert_eq(xmkdir(ROOT, 448), 0, "the directory of this run is new");
+    assert_eq(xmkdir(at("target_dir"), 448), 0, "a directory in it");
+    assert_eq(file_write_all(at("target_file"), "x", 1), 1, "a file in it");
+    var made = xsymlink("target_dir", at("to_dir"));
+    #ifdef CYRIUS_TARGET_WIN
+    if (made == 0 - 1) { not_run("  not run: this account may not make a symlink: L1, L2, L3"); }
+    else { assert_eq(made, 0, "L1 a symlink to a directory is made"); }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    assert_eq(made, 0, "L1 a symlink to a directory is made");
+    #endif
+    if (made == 0) { symlink_rows(); }
+    other_rows();
+    #ifdef CYRIUS_TARGET_WIN
+    junction_rows();
+    form_rows();
+    display_rows();
+    xrmdir(at("to_dir"));
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    xunlink(at("to_dir"));
+    #endif
+    xunlink(at("target_file"));
+    xrmdir(at("target_dir"));
+    assert_eq(xrmdir(ROOT), 0, "nothing is left in the directory of this run");
+    return 0;
+}
+rows();
+var r = assert_summary();

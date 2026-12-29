@@ -55,6 +55,8 @@
 # mutant: arm_row_off src/backend/aarch64/emit.cyr ESYSXLAT "        _esx_arm(S, 52, 124);  # fchmod" => "        # _esx_arm(S, 52, 124);  # fchmod" -> "SYS_FCHMOD routed on x86=yes arm=no"
 # mutant: unclassed src/backend/x86/emit.cyr EMACHO_SYSXLAT "_msx(S, 91, 0x200007C);" => "_msx(S, 91, 0x7C);" -> "x86 row(s) decode to an out-of-range BSD number"
 # mutant: one_sided_alias src/backend/aarch64/emit.cyr ESYSXLAT "        _esx_arm(S, 1329, 329);" => "" -> "the Darwin alias 1329 is routed on ONE Mach-O backend only"
+# mutant: linux_flags_on_x86 src/backend/x86/emit.cyr EMACHO_SYSXLAT "    _msx32(S, 1488, 0x20001E8);" => "    _msx(S, 316, 0x20001E8);\n    _msx32(S, 1488, 0x20001E8);" -> "SYS_RENAMEAT2 (x86-macOS num 316) is ROUTED"
+# mutant: linux_flags_on_arm src/backend/aarch64/emit.cyr ESYSXLAT "        _esx_arm(S, 1488, 488);" => "        _esx_arm(S, 276, 488);\n        _esx_arm(S, 1488, 488);" -> "SYS_RENAMEAT2 (arm-macOS num 276) is ROUTED"
 # mutant: mirrored_again src/backend/aarch64/emit.cyr _macho_arm_routes "if (n == 1701) { return 1; }" => "if (n == 1701) { return 1; } if (n == 41) { return 1; }" -> "unexpected literal route list in _macho_arm_routes"
 # mutant: silent_declaration lib/syscalls_macos.cyr - "    SYS_FCHMOD = 91;" => "    SYS_FCHMOD = 91;\n    SYS_MEMBARRIER = 324;" -> "SYS_MEMBARRIER = 324 is declared by"
 set -e
@@ -132,6 +134,7 @@ allow_reason() {
     # ---- a real Darwin call exists but a bare renumber would be WRONG ----
     SYS_RT_SIGPROCMASK)
                       echo "both|Darwin's per-thread mask call __pthread_sigmask(329) is not a renumber of Linux rt_sigprocmask: Linux takes a 4th sigsetsize arg and a 64-bit sigset_t, Darwin a 32-bit one. So no row for 14/135: sys_sigprocmask's macOS arm is the shim (6.7.12) — it issues the private alias 1329 (routed 1329 -> 329 on BOTH backends, which axis 2b compares), Darwin reads the low 4 bytes of the set, and the shim zeroes oldset's upper word. 329, not Darwin's sigprocmask(48): 48 is process-wide in XNU, 329 changes the calling thread's mask, as rt_sigprocmask does" ;;
+    SYS_RENAMEAT2)    echo "both|Darwin's renameatx_np(488) has other flags: EXCL is 4, and Linux's RENAME_NOREPLACE (1) is its SECLUDE, which replaces (measured on ecb and ach). So no row for 316/276: sys_renameat2's macOS arm maps the flag and issues the private alias 1488, which axis 2b compares; axis 2c holds the numbers unrouted (6.8.7)" ;;
     SYS_RT_SIGTIMEDWAIT)
                       echo "both|Darwin has no sigtimedwait (sigwait(330) has no timeout and no siginfo): sys_sigtimedwait declines with -78, so 128 is never emitted (6.8.6)" ;;
     SYS_RT_SIGPENDING)
@@ -287,6 +290,28 @@ else
     done
     fail=$((fail + 1))
 fi
+
+# ---------------------------------------------------------------- axis 2c: Linux's number for a call Darwin reads otherwise
+# 6.8.7 — a Darwin call whose arguments mean something else has its private alias and no row for Linux's number: with a
+# row, a raw syscall() by that number builds without a warning and does another thing. The first form of 6.8.7 routed
+# 316 / 276 to renameatx_np, and `syscall(316, .., 1)`, "do not replace", replaced the file on both Macs. Unrouted, the
+# compiler names the number and the call dies of SIGSYS.
+echo ""
+echo "axis 2c — Linux's number of a call whose Darwin twin reads its arguments otherwise has no row:"
+a2n=0; a2cf=0
+for name in SYS_RENAMEAT2 SYS_RT_SIGPROCMASK; do
+    xn=$(awk -v n="$name" '$1==n{print $2; exit}' "$TMP/peer_x86")
+    an=$(awk -v n="$name" '$1==n{print $2; exit}' "$TMP/peer_arm")
+    if [ -n "$xn" ] && [ -n "$an" ]; then a2n=$((a2n+1)); fi
+    for t in "x86 $xn" "arm $an"; do
+        if routed "$TMP/${t% *}_routes" "${t#* }"; then
+            printf '  FAIL: %s (%s-macOS num %s) is ROUTED: Darwin reads its arguments otherwise\n' "$name" "${t% *}" "${t#* }"; a2cf=$((a2cf+1))
+        fi
+    done
+done
+if [ "$a2n" -ne 2 ]; then bad "axis 2c found $a2n of 2 names in both peers — the scan is broken, not the table"
+elif [ "$a2cf" -eq 0 ]; then ok "neither SYS_RENAMEAT2 nor SYS_RT_SIGPROCMASK is routed by Linux's number"
+else fail=$((fail + a2cf)); fi
 
 # ---------------------------------------------------------------- axis 3: registration drift
 # _macho_arm_routes is the SINGLE SOURCE OF TRUTH parse/expr/callee.cyr queries for the

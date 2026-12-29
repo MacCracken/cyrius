@@ -1,6 +1,6 @@
 # symlink_long_path.tcyr — a symlink is created at a path longer than MAX_PATH (260 units), and
-# past 519 units, on every target; it reads back through the link, its kind is right, and on POSIX
-# readlink returns its target verbatim.
+# past 519 units, on every target; it reads back through the link, its kind is right, and
+# xreadlink returns its target verbatim (on Windows since 6.8.7).
 #
 # ⛔ 6.7.12 — THE DEFECT (issues/archived/2026-10-08-windows-symlink-no-long-path-prefix.md). Windows'
 # `sys_symlink` widened both paths ITSELF (at most 519 units, never `\\?\`-prefixed) and handed
@@ -58,13 +58,18 @@ fn _sl_reads(p, want, wn): i64 {
     return memeq(&buf, want, wn);
 }
 
-# 1 when the link at `p` holds exactly `want` — readlink on POSIX. Windows has no readlink route
-# (xreadlink is -1 there), so the read-through rows carry it.
+# 1 when the link at `p` holds exactly `want`. Windows keeps a path with `\`, and xreadlink answers it with `/` (6.8.7).
 fn _sl_target_is(p, want): i64 {
     var buf[1024];
     var n = xreadlink(p, &buf, 1024);
     var wn = strlen(want);
     if (n != wn) { return 0; }
+    #ifdef CYRIUS_TARGET_WIN
+    want = _sl_cat(want, "");
+    for (var i = 0; i < wn; i += 1) {
+        if (load8(want + i) == 92) { store8(want + i, 47); }
+    }
+    #endif
     return memeq(&buf, want, wn);
 }
 
@@ -190,9 +195,7 @@ fn main(): i64 {
           "xsymlink(\"target.txt\", <260+-unit path>) is 0 (Windows: -1 before)");
         assert_eq(is_symlink(str_from(l2)), 1, "it is a link");
         assert_eq(_sl_reads(l2, "level-two\n", 10), 1, "opened through it, it reads its target (relative to the link)");
-        #ifndef CYRIUS_TARGET_WIN
         assert_eq(_sl_target_is(l2, "target.txt"), 1, "readlink returns the target verbatim");
-        #endif
         assert_eq(xunlink(l2), 0, "the link is removed");
         assert_eq(file_exists(t2), 1, "its target is still there");
 
@@ -202,9 +205,7 @@ fn main(): i64 {
         assert_eq(xsymlink("target.txt", l4), 0, "xsymlink(\"target.txt\", <519+-unit path>) is 0");
         assert_eq(is_symlink(str_from(l4)), 1, "it is a link");
         assert_eq(_sl_reads(l4, "level-four\n", 11), 1, "opened through it, it reads its target");
-        #ifndef CYRIUS_TARGET_WIN
         assert_eq(_sl_target_is(l4, "target.txt"), 1, "readlink returns the target verbatim");
-        #endif
         assert_eq(xunlink(l4), 0, "the link is removed");
 
         test_group("a symlink to an ABSOLUTE target past 260 units (Windows: the long-path prefix at 248+ units)");
@@ -223,9 +224,7 @@ fn main(): i64 {
               "xsymlink(<260+-unit ABSOLUTE target>, <short link>) is 0 (Windows: -1 before)");
             assert_eq(is_symlink(str_from(la)), 1, "it is a link");
             assert_eq(_sl_reads(la, "level-two\n", 10), 1, "opened through it, it reads its target");
-            #ifndef CYRIUS_TARGET_WIN
             assert_eq(_sl_target_is(la, at2), 1, "readlink returns the absolute target verbatim");
-            #endif
             assert_eq(xunlink(la), 0, "the short link is removed");
             var lla = _sl_cat(d2, "/abs_link");
             assert_eq(xsymlink(at2, lla), 0,
@@ -245,9 +244,7 @@ fn main(): i64 {
         var l3 = _sl_cat(d2, "/slash_link");
         assert_eq(xsymlink("subdir/inner.txt", l3), 0, "xsymlink(\"subdir/inner.txt\", <long path>) is 0");
         assert_eq(_sl_reads(l3, "inner\n", 6), 1, "it resolves against the link's directory ('/' is a separator)");
-        #ifndef CYRIUS_TARGET_WIN
         assert_eq(_sl_target_is(l3, "subdir/inner.txt"), 1, "readlink returns it verbatim");
-        #endif
         assert_eq(xunlink(l3), 0, "the link is removed");
         var dl = _sl_cat(d2, "/dir_link");
         assert_eq(xsymlink("subdir", dl), 0, "xsymlink(\"subdir\", <long path>) is 0");

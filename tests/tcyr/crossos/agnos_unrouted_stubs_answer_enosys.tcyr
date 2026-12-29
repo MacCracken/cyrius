@@ -6,7 +6,8 @@
 # (`var r = sys_fstat(0, &st); syscall(SYS_EXIT, 0 - r);`) exited 1 on agnos; it exits 38 now. A
 # stub writes nothing: the stat buffer keeps what the caller stored. 6.8.3: lib/mmap.cyr's cyr_mprotect joins
 # them. agnos has no page protection, and through 6.8.2 it answered 0 there, "protected", for a page that anyone
-# could still write. agnos runs only in its VM, so
+# could still write. 6.8.7: so does sys_renameat2 (elsewhere: syscalls_renameat2.tcyr); sys_umask answers 0, the mask of
+# a system that takes nothing from a mode (syscalls_umask.tcyr). agnos runs only in its VM, so
 # tests/gates/platform/agnos_peer_fake_kernel.sh (axis 16) runs this file's agnos build whole
 # under the fake kernel.
 #
@@ -38,6 +39,9 @@ assert(sys_access("/dev/tpmrm0", 0) != 0, "a sigil-shaped F_OK probe reads absen
 assert(sys_access("/dev/tpm0", 0) < 0, "and absent to a `< 0` test");
 assert_eq(cyr_mprotect(&st, 256, 0), 0 - 38, "cyr_mprotect is -38: nothing was protected (was 0)");
 assert_eq(load64(&st), 0x5A5A, "and the page still reads and writes");
+assert_eq(sys_renameat2(0 - 100, "/a", 0 - 100, "/b", RENAME_NOREPLACE), 0 - 38, "sys_renameat2 is -38");
+assert_eq(sys_umask(63), 0, "sys_umask is 0");
+assert_eq(sys_umask(0), 0, "...and nothing was kept");
 #endif
 
 #ifndef CYRIUS_TARGET_AGNOS

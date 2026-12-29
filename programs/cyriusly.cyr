@@ -890,8 +890,8 @@ fn _cy_err_shown(p, n): i64 {
 # instead of the old sequence silently doing nothing and claiming success.
 
 # Remove the symlink `path` itself, never what it names. On Windows a link to a DIRECTORY is a
-# directory entry: DeleteFileW (sys_unlink) refuses it and RemoveDirectoryW (sys_rmdir) removes
-# the link alone. `_relink_atomic` removed its temp with sys_unlink only, so on Windows a failed
+# directory entry: DeleteFileW refuses it and RemoveDirectoryW removes the link alone (sys_unlink
+# asks for that itself since 6.8.7). `_relink_atomic` removed its temp with sys_unlink only, so on Windows a failed
 # switch left `bin.cyrtmp.<pid>.<n>` behind while saying "nothing was changed" (measured on cass;
 # `use --global` is refused there since 6.7.16's D84, so no verb reaches it now). CHANGELOG [6.7.16]
 fn _cy_remove_link(path): i64 {

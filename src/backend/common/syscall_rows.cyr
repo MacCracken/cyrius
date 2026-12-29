@@ -200,6 +200,7 @@ fn SYSX_ROWS(S): i64 {
     SYSX_ROW(S, 1015, 15, SXR_RENUM);         # lremovexattr
     SYSX_ROW(S, 1016, 16, SXR_RENUM);         # fremovexattr
     SYSX_ROW(S, 1055, 55, SXR_RENUM);         # fchown
+    SYSX_ROW(S, 1166, 166, SXR_RENUM);        # umask
     SYSX_ROW(S, 1291, 291, SXR_RENUM);        # statx
     return 0;
 }
