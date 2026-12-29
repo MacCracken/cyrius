@@ -38,10 +38,14 @@ fn _fae_for_agnos(targeted): i64 {
 # The compiler's entries for the compile of `src` (compile(), cbt/build.cyr): the format, and for a FAE file the
 # project's name and version and the entry file. What is not known is handed over empty, so that no value of the shell
 # stands in. An ELF is said for every target: --no-fae beats the shell's CYRIUS_FAE=1 in a Linux build too. The
-# compiler judges the texts: one place, with or without this CLI. A verb that resolves nothing (package, capacity)
-# hands over nothing, and the compiler sees what the shell has.
+# compiler judges the texts: one place, with or without this CLI. A verb that resolves nothing (package, check)
+# hands over nothing, and the compiler sees what the shell has. But lint's syntax pass keeps no program: an exported
+# CYRIUS_FAE=1 made it call a good file one that does not parse. CHANGELOG [6.8.6]
 fn _fae_inject(inj, targeted, src): i64 {
-    if (_fae_known == 0) { return 0; }
+    if (_fae_known == 0) {
+        if (_cc_syntax_only == 1) { vec_push(inj, "CYRIUS_FAE=0"); }
+        return 0;
+    }
     if (_cfg_val(_CK_FAE) == 0) { vec_push(inj, "CYRIUS_FAE=0"); return 0; }
     if (_fae_for_agnos(targeted) == 0) { return 0; }
     vec_push(inj, "CYRIUS_FAE=1");

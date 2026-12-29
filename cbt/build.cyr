@@ -3358,6 +3358,7 @@ fn _win_capacity_spawn(cc, source, errfile): i64 {
     # `capacity --win` measured an agnos program. CHANGELOG [6.8.6]
     var inj = vec_new();
     _cc_flag_inject(inj);
+    vec_push(inj, "CYRIUS_FAE=0");   # as the POSIX arm
     _cc_win_format(inj);
     var was = _cc_win_env_save(inj);
     var bad = _cc_win_env_apply(inj);

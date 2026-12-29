@@ -8,7 +8,8 @@
 #            name, and --no-fae beats the variable there too
 #   refused  a name or a version too long: named, and the output that stood there is untouched
 #   killed   a build stopped while the compiler runs leaves the old output and no file beside it
-#   verbs    package takes no key and gives the compiler what the shell has; capacity measures with either
+#   verbs    package takes no key and gives the compiler what the shell has; capacity and lint write no file, whatever the
+#            shell says
 # What the file is, is agnos_fae_file.sh's (tests/gates/platform/). The CLI on Windows: build_config_windows_arm.sh.
 # mutant: key_unread cbt/fae.cyr _cfg_fae_rungs "if (_cfg_mf_bool(_CK_FAE, \"build\", \"fae\") != 0) { return 1; }" => "" -> "rung"
 # mutant: no_off cbt/fae.cyr _cfg_fae_rungs "if (off == 1) { _cfg_put(_CK_FAE, 0, _CFG_ARG, \"--no-fae\"); }" => "" -> "rung"
@@ -21,6 +22,8 @@
 # mutant: package_stripped cbt/build.cyr _cc_env_is_target "{ return 1 - _agnos_target; }" => "{ return 1; }" -> "verbs"
 # mutant: fae_alone cbt/fae.cyr _cfg_fae_rungs "if (on == 1 && _agnos_target == 0) {" => "if (on == 2) {" -> "other"
 # mutant: win_inherits cbt/build.cyr _cc_env_is_target "{ return 1 - _agnos_target; }" => "{ return 0; }" -> "other"
+# mutant: capacity_judges_the_file cbt/commands/capacity.cyr cmd_capacity "vec_push(inj, \"CYRIUS_FAE=0\");" => "" -> "verbs: capacity of a program"
+# mutant: lint_passes_it_on cbt/fae.cyr _fae_inject "if (_cc_syntax_only == 1) { vec_push(inj, \"CYRIUS_FAE=0\"); }" => "" -> "verbs: lint of"
 # CHANGELOG [6.8.6]
 set -u
 unset CYRIUS_POISON CYRIUS_BOUNDS CYRIUS_DCE CYRIUS_PIE CYRIUS_COVERAGE CYRIUS_FAE CYRIUS_FAE_NAME CYRIUS_FAE_RELEASE CYRIUS_TARGET_AGNOS CYRIUS_WX CYRIUS_DUST
@@ -135,6 +138,15 @@ crc=0; cy "$C" capacity --agnos src/main.cyr || crc=$?; grep '[0-9]' "$T/out" > 
 frc=0; cy CYRIUS_FAE=1 "$C" capacity --agnos src/main.cyr || frc=$?; grep '[0-9]' "$T/out" > "$T/capf" || true
 eq "verbs: capacity --agnos measures the same with CYRIUS_FAE=1" "0 0 same" "$crc $frc $([ -s "$T/cap" ] && cmp -s "$T/cap" "$T/capf" && echo same || echo differ)"
 
-[ "$GATE_ROWS" -ge 31 ] || bad "only $GATE_ROWS rows were green"
+# A FAE file has a size limit, and capacity counts a program with its dead code: the meter is no file.
+printf 'include "lib/syscalls.cyr"\nvar big: u8[16800000] = { 1 };\nfn dead(): i64 { return big[3]; }\nfn main(): i64 { return 5; }\nvar r = main();\nsys_exit(r);\n' > src/big.cyr
+crc=0; cy CYRIUS_FAE=1 "$C" build --agnos src/big.cyr app || crc=$?; frc=0; rk=$(kind app)
+cy CYRIUS_FAE=1 "$C" capacity --agnos src/big.cyr || frc=$?
+eq "verbs: capacity of a program that only its dead code makes too large for a FAE file" "0 fae 0 1" "$crc $rk $frc $(grep -c '^ *code_size' "$T/out" || true)"
+( cd "$R" && "$CC" < programs/cyrlint.cyr ) > "$T/home/bin/cyrlint" 2> /dev/null && chmod +x "$T/home/bin/cyrlint" || bad "verbs: cyrlint did not build"
+frc=0; cy CYRIUS_FAE=1 "$C" lint src/util.cyr || frc=$?
+eq "verbs: lint of a good file with CYRIUS_FAE=1 in the shell" "0 0" "$frc $(grep -c 'does not parse' "$T/out" || true)"
+
+[ "$GATE_ROWS" -ge 33 ] || bad "only $GATE_ROWS rows were green"
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL build_agnos_fae: $GATE_FAILS row(s)"; exit 1; fi
 echo "PASS build_agnos_fae: $GATE_ROWS rows"

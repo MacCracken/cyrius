@@ -85,6 +85,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         # --target) read the tables of a compile for this host.
         var inj = vec_new();
         vec_push(inj, "CYRIUS_STATS=1");
+        vec_push(inj, "CYRIUS_FAE=0");   # the tables, not the file: a FAE file's size limits would count the dead code. CHANGELOG [6.8.6]
         var strip = _cc_child_inject(inj);
         var cc_argv[16];   # N BYTES per CLAUDE.md buffer contract: cmd + NULL = 16 B
         store64(&cc_argv, cc);
