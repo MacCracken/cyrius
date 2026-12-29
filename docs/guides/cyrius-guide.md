@@ -2417,6 +2417,12 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
 
 * `q = a` — a struct VALUE (an inline local or global, a by-value parameter) assigned from a
   handle — copies the struct `a` points at into `q`.
+* `q = &l` — a struct value assigned the ADDRESS of a struct — copies `l` into `q` (6.8.7; the user's decision D4,
+  2026-12-29): a name, a by-value parameter, `*p`, a field that is a struct (`w.s = &l`) and a `for` step alike. The
+  address of an array of the struct copies its first element. Through 6.8.6 the address went into the first field of `q`,
+  the others stayed, and nothing was said. Another struct's address is refused (*cannot copy '&z' into a variable of a
+  different struct/vector type: 'q'*). A handle is rebound (`a = &l`), and `var q: P3 = &l;` declares one: a second name of
+  `l`, not a copy.
 * `a = q` — a handle assigned a struct value (a variable, a by-value parameter, a field `b.v`, a
   call `mk(..)`, a method `q.dbl()`, an operator `l + r`) — copies INTO the struct `a` points at,
   as `*a = q` does in C. `a` still points where it did.
@@ -2803,7 +2809,8 @@ alike (6.8.0: `return idv(GQ);`, `return o.gv(GQ);`, and in every slot here and 
 too (6.8.6; the user's decision D3, 2026-12-28): `return idv<T>(x);` in `fn g<T>(x: T): i64` at a `Q`, `y =
 idv<Bx<Q>>(b).v;`; through 6.8.5 each used the first word) — the left operand of an operator that does not
 dispatch (`q == r`, `q % 2`; `+% -% *%` dispatch as `+ - *` do, 6.8.0's a17), a condition, an index, a range bound or a
-`match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the first word. A whole
+`match` subject (*a struct value cannot be used as an integer - …*); through 6.7.16 each passed the first word. The body of
+an expression closure is such a place, `|z| mk() & 127` as `|z| { return mk() & 127; }` (6.8.7; its first word before). A whole
 OVERLOADED-OPERATOR result over 8 bytes is
 judged there as a method's is (6.8.0; a11, an agent default): `if (h + h)`, `while`, `elif`, `switch`, an
 if-expression's or a `for` condition, `b[h * h]`, a range bound,
@@ -2825,8 +2832,11 @@ i64`) refuses `return x;` and `return mkp();` as any fn does; through 6.7.20 eac
 a struct of 8 bytes or less, a field of x, a `*T` and a `: T` return keep their meaning.
 A call of a generic is judged the same too (6.8.2; the user's decision D4, 2026-12-23): with `fn g<U>(x: U, n: i64)`,
 `g(1, q)` is refused, *… passed to parameter 'n' of 'g'*, and so is a generic method's argument, with its type arguments
-written or not. A parameter `: U` takes the struct; where the call makes `U` an `f64` or an `f32` (`g<f64>(q, 1)`), it is
-a float parameter and refuses it. Through 6.8.1 every scalar parameter of a generic took the first word, silently.
+written or not. A parameter `: U` takes the struct when the call makes `U` that struct; where the call makes `U` an `f64` or
+an `f32` (`g<f64>(q, 1)`), it is a float parameter and refuses it, and where it makes `U` an integer, an integer parameter
+(6.8.7; the user's decision D3, 2026-12-29): `g<i64>(q, 1)`, and `pick(1, q)` with `fn pick<U>(a: U, b: U)`. In a generic
+`g<T>(q, 1)` is refused when something uses it at an integer `T`. Through 6.8.1 every scalar parameter of a generic took the
+first word, silently, and through 6.8.6 one written `: U` with `U` an integer did.
 The argument rule holds wherever the call stands and however it is spelled (6.8.2; an agent default beside D4): above
 the fn's definition as below it, through a `dyn` (`d.ar(q)`, *… of 'dyn Sh.ar'*, the trait's parameter named), and for
 an operator whose fn takes an integer or a float on the right (`q + q` with `fn P3_add(a: P3, n: i64)`, refused as
@@ -3416,7 +3426,8 @@ q`), an element of a struct literal (by place, by name, a nested struct's: *cann
 store through a pointer to a pointer (`*pp = q`, `*(pp + 1) = q`), a `return` (*cannot return 'q', a '\*Z', from 'f',
 which returns '\*P' - ..*), one value of several (`return (1, q);` and `ret2(1, q)` in a fn declared `: (i64, *P)`: *..
 as value 2 of 'f', a '\*P' - ..*), such a call handed on whole, and `a, b = f();` into a `b: *Z`. The value may be `&z`,
-a name, a field, a call, a method, `*qq`, `q + n`, any of these in a branch of an `if` value, or a HANDLE of another
+the address of an array of `Z` (`&az` with `var az: Z[2]`: 6.8.7, the user's decision D3, 2026-12-29; through 6.8.6 it had no
+type and passed, here and as an argument), a name, a field, a call, a method, `*qq`, `q + n`, any of these in a branch of an `if` value, or a HANDLE of another
 struct (`var hz: Z = alloc(16);`, a `Str`: *.., a handle of 'Str' - ..*), whose word is its struct's address. A pointer
 of another depth is refused at each of these places too (through 6.8.5 only in a declaration and an assignment).
 
@@ -3633,6 +3644,37 @@ The same in the declaration zone and after the first statement. A struct carrier
 naming the operator fn (*generic 'P1_add' has no i64 (or other scalar) instance*), as the call is, and a 9-16 byte or
 larger instance result at top level needs a fn's frame, as the call's does. Through 6.7.15 the dispatch called the i64
 base: `y.v` held `p`'s address, silently, and `y.v.a` was refused.
+
+### What one spelling refuses, every spelling refuses (6.8.7)
+
+A value that is no word is refused where a word is wanted: a struct over 8 bytes, a vector, a struct of 8 bytes beside an
+integer in an if-expression, the address of one struct for a pointer to another. The refusal is about the value, not about
+the way it is written (the user's decision D3, 2026-12-29). Each line of the first column is refused as the one beside it is,
+once at each wrong value, in the same words:
+
+| written so | as | through 6.8.6 |
+|---|---|---|
+| `if (c) { fncall1(&mt, 6) } else { .. }`, `mt` returns a struct over 8 bytes or a vector | `{ mt(6) }`, `{ callptr(&mt, 6) }` | a crash, or a word |
+| `if (c) { fncall1(&mk, 6) } else { 5 }`, `mk` returns a struct of 8 bytes or a float | `{ mk(6) } else { 5 }` | the word |
+| `if (n) { v } else { w }` in a closure that captured the vectors | the same in the function | an address |
+| `if (c) { s.vv(5) } else { .. }`, a method that returns a vector | `{ mv(5) }`, a function | a lane |
+| `tk((s).vv(5))`, `o.a = (*p).vv(5);` | `tk(s.vv(5))` | a lane |
+| `idp<S, i64>(&o, 1).a = mv(5);` | `idp(&o, 1).a = mv(5);` | a lane |
+| `\|z\| mk() & 127`, `mk` returns a struct over 8 bytes | `\|z\| { return mk() & 127; }` | the first word |
+| `idv<i64>(t)`, `pick(1, t)`, `t` a struct over 8 bytes for a parameter `: U` that the call makes an integer | `w(t)` with `fn w(n: i64)` | the first word |
+| `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` | the other struct's fields |
+| `o = &z;`, `z` another struct | `o = pz;` with `pz: *Z` | the address, in the first field |
+
+What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
+takes the first word, a struct behind an integer or under a unary operator is its first word (*An integer operator's result is
+an integer*, below), and a callee held in a variable gives a word. To pass a word on purpose, name it: a field (`t.a`), or
+`load64(&t)`.
+
+The other half of the rule is older: what one spelling gives, every spelling gives. A receiver in parentheses is the receiver, and
+so is a call, a dereference or a pointer plus `n` that yields it (6.8.7): `var x = (l).f(5);` takes the f64 of `l.f(5)`, at top level
+too, a function that hands on `(*gp()).pair(3)` hands on the pair, and with `fn width<T>(p: *T)` the call `width(o.m(p) + 1)`
+binds `T` to what this call of the generic method `m` points at. Through 6.8.6 the first was an integer, the second crashed
+when its caller stood above it, and the third bound an `i64`.
 
 ### Parentheses, struct operands and `Str` fields (6.7.6)
 
@@ -10966,10 +11008,12 @@ to lane 0's word, with no diagnostic). A `u128` comparison
 (`{ b == c }`) is an integer, as everywhere. The result is a `bool` when every
 branch is boolean (6.7.3): `var b: bool = if (c) { x > 0 } else { false };`. ⚠ An untyped variable
 holding a float is an integer (ADR-002), so `if (c) { u } else { 2.5 }` with `var u = 1.5;` is a
-mix — declare it `: f64`. A branch `fncallN(&f, ..)`, the callee written `&f`, is what `f` returns, a struct of 8 bytes or
-less or a float, as `callptr(&f, ..)` is (6.8.6; through 6.8.5 it was an integer, so two of them into a struct crashed). ⚠
-Beside an integer, or beside such a call of another kind, it is its word: with a `mk` that returns a struct of 8 bytes
-`if (c) { fncall1(&mk, 6) } else { 5 }` compiles, and with `mk(6)` or `callptr(&mk, 6)` it is a mix. In a generic a branch of
+mix — declare it `: f64`. A branch `fncallN(&f, ..)` or `callptr(&f, ..)`, the callee written `&f`, is `f(..)`, wherever it stands
+(6.8.7; the user's decision D3, 2026-12-29): beside an integer a `mk` that returns a struct of 8 bytes is a mix, `if (c) {
+fncall1(&mk, 6) } else { 5 }` (write `fncall1(&mk, 6).a`), and a struct over 8 bytes or a vector is refused. Through 6.8.6
+the first gave the struct's word, 6, and two calls of a 16-byte struct crashed. A callee held in a variable is a word, for
+nobody knows its type. So is a vector refused that a closure captured, or that a method returns, `{ s.vv(5) }`
+(6.8.7; an address and a lane before). In a generic a branch of
 a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is an f64's (6.8.5,
 [Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
 `var t = 1.5;` does); write `var t: f64 = ..`.
