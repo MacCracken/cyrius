@@ -120,6 +120,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - On Windows, with a format in the shell (`CYRIUS_TARGET_AGNOS=1`, `CYRIUS_TARGET_WIN=0`, `CYRIUS_TARGET_EFI=1` or `CYRIUS_MACHO=1`),
   `cyrius build --win` writes a Windows program, `run --win` runs one and `capacity --win` measures one.
 - On Windows a program that `cyrius run`, `test` or `fuzz` starts reads the shell's `CYRIUS_BOUNDS` and `CYRIUS_POISON`, not the compiler's.
+- On aarch64 and riscv64 Linux a raw `syscall(128, ..)` is `rt_sigtimedwait`, as on x86_64. On aarch64 it ran `restart_syscall`, on riscv64 it was
+  -38, with a warning.
 - `cyrius init` copies eleven modules more, those of `lib/unicode/`.
 - patra: rows tied on every `ORDER BY` column can come in another order, and `LIMIT` can keep others of them.
 
@@ -135,6 +137,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - A program that was too large by globals that nothing uses, and a Windows program whose dead code alone filled the relocation table, in every build
   of the CLI. `cycc` without `CYRIUS_DCE=1` still refuses both.
 - `return idv<Bx<TT>>(b).v;` from a function that returns `TT`.
+- `sys_sigtimedwait`, `sys_sigpending` and their two `SYS_` names.
 - A generic that is right at the types it is used at, and wrong only at one that nothing uses it at: with a struct passed, copied, stored or returned.
   And `case 1: z = mk();` with `var z = x;` in one that is used at a struct and reads no field of its `T`.
 - A `Two<Vec<i64>, i32>` passed to a parameter, returned from a function, or declared for a call's result, of that type, which was refused as another
@@ -446,6 +449,16 @@ had both. Random programs found them.
 - **On Windows a program that `cyrius run`, `test` or `fuzz` starts no longer sees the compiler's switches.** `cyrius run --bounds p.cyr` gave the
   program `CYRIUS_BOUNDS=1`, and `fuzz --poison` gave it `CYRIUS_POISON=1`. A value of the shell's own was lost, and a variable that was set and empty
   was deleted. Each is put back once the compiler has ended. Linux and macOS never showed them.
+
+### Added: the standard library
+
+- **`sys_sigtimedwait(set, info, timeout)` takes a pending signal that is blocked, so it is never delivered, and `sys_sigpending(set)` says which are
+  pending.** They come with `SYS_RT_SIGTIMEDWAIT` and `SYS_RT_SIGPENDING`, for x86_64, aarch64 and riscv64 Linux. On aarch64 no spelling reached the
+  first ([issue](docs/development/issues/archived/2026-12-28-rt-sigtimedwait-cannot-be-reached-on-aarch64.md), filed from cylander): with SIGPIPE
+  pending, `syscall(128, ..)` ran `restart_syscall` and gave -38, the native 137 ran `statfs`, and the first said nothing. Each spelling with 128 or
+  with the name gives 13 now.
+  - ⚠ A raw 128 on aarch64 is x86_64's `rt_sigtimedwait` now. A raw 127, which is `sched_rr_get_interval` there, warns with the name to write.
+  - macOS answers -78 to both calls, and Windows, agnos and cx -38, at once.
 
 ### Folded libraries
 
