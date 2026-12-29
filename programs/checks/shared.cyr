@@ -533,15 +533,36 @@ fn _pe_bat_text(exe): i64 {
     return str_data(str_builder_build(sb));
 }
 
-# cass: remove the per-run .exe/.bat pair.
+# cass: remove the per-run .exe/.bat pair; 1, and a case-FAIL line, when one of them is still there.
+# Through `cmd /c`: cass's ssh shell is PowerShell, where `del` is Remove-Item and refuses `/f /q`, so
+# the bare line removed nothing and each run left eight files (CHANGELOG [Unreleased]). Three tries, for
+# a scanner that still holds the .exe.
 fn _pe_del(target, exe, bat): i64 {
     var sb = str_builder_new();
-    str_builder_add_cstr(sb, "del /f /q ");
+    str_builder_add_cstr(sb, "cmd /c \"del /f /q ");
     str_builder_add_cstr(sb, exe);
     str_builder_add_cstr(sb, " ");
     str_builder_add_cstr(sb, bat);
-    str_builder_add_cstr(sb, " 2>NUL");
-    return _ssh_remote_exit(target, str_data(str_builder_build(sb)));
+    str_builder_add_cstr(sb, " 2>nul & (if exist ");
+    str_builder_add_cstr(sb, exe);
+    str_builder_add_cstr(sb, " exit 1) & (if exist ");
+    str_builder_add_cstr(sb, bat);
+    str_builder_add_cstr(sb, " exit 1) & exit 0\"");
+    var line = str_data(str_builder_build(sb));
+    for (var t = 0; t < 3; t = t + 1) {
+        if (_ssh_remote_exit(target, line) == 0) { return 0; }
+    }
+    _p("    ");
+    _p(ANSI_RED);
+    _p("case-FAIL");
+    _p(ANSI_RESET);
+    _p(": left on ");
+    _p(target);
+    _p(": ");
+    _p(exe);
+    _p(" or ");
+    println(bat);
+    return 1;
 }
 
 # A scratch name on a REMOTE host (ecb/pi/cass) that no other run shares: `<base>_<tag>`,

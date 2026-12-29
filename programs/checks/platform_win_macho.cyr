@@ -574,7 +574,7 @@ fn _pe_exit_gate(): i64 {
                 sys_unlink(out1);
             } }
         sys_unlink(bin1);
-        _pe_del(target, rexe1, rbat1);
+        fail = fail + _pe_del(target, rexe1, rbat1);
     }
 
     # ---- T2: write "hello\n" then exit(42) ----
@@ -638,7 +638,7 @@ fn _pe_exit_gate(): i64 {
             fail = fail + 1;
         }
         sys_unlink(bin2);
-        _pe_del(target, rexe2, rbat2);
+        fail = fail + _pe_del(target, rexe2, rbat2);
     }
 
     # ---- T3: user fn + arithmetic + peephole ----
@@ -694,7 +694,7 @@ fn _pe_exit_gate(): i64 {
             fail = fail + 1;
         }
         sys_unlink(bin3);
-        _pe_del(target, rexe3, rbat3);
+        fail = fail + _pe_del(target, rexe3, rbat3);
     }
 
     if (fail == 0) {
@@ -845,7 +845,7 @@ fn _pe_path_apis_gate(): i64 {
     }
 
     sys_unlink(bin);
-    _pe_del(target, pexe, pbat);
+    fail = fail + _pe_del(target, pexe, pbat);
 
     if (fail == 0) {
         _p("  ");

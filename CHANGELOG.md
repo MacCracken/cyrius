@@ -4,6 +4,14 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+- **check.sh's two Windows rows remove what they copy to the test machine.** The delete went to the ssh login shell, which is PowerShell on `cass`:
+  there `del /f /q` is `Remove-Item` with switches it does not know, so it removed nothing and said nothing. Each run left four programs and four
+  `.bat` files in the home directory, 8,140 by 2026-12-29. The line goes through `cmd /c` now, and a file that is still there turns the row red and is
+  named.
+
 ## [6.8.6] — 2026-12-29
 
 **`cyrius build` leaves out what a program does not use, and a pointer to one struct is refused where a pointer to another is stored.** A new
