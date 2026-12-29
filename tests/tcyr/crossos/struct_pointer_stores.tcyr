@@ -177,10 +177,26 @@ fn first_calls(): i64 {
     return 0;
 }
 
+# What a generic call gives is read before the call is compiled, a generic method's too: by the types its call binds.
+fn gidv<T>(x: T): T { return x; }
+fn gidp<T>(x: *T): *T { return x; }
+fn gidq<T>(x: *T): *T { var r: *T = gidp(x); return r; }
+fn first<T, U>(x: *T, y: *U): *T { return x; }
+fn two_bindings(): i64 {
+    test_group("a call of two bindings");
+    var o = P { 1, 7 };
+    var z = Z { 5, 6 };
+    var l = P { 0, 0 };
+    l = *first(&o, gidq(&z));
+    assert_eq(l.b, 7, "the second is read from a first call at a type: refused in 6.8.6 at first");
+    return 0;
+}
+
 alloc_init();
 own_struct();
 several();
 ways_out();
 generics();
 first_calls();
+two_bindings();
 var r = assert_summary();

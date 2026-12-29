@@ -16,6 +16,7 @@
 #       6.7.21's warning, an error now where the slot points to a struct; agent default a5)
 #   T   an argument asks the same question: a branch, a `: Str` method (agent default a7)
 #   G   a generic: right at P is right; wrong at the type it is used at, or at every type, is refused, once
+#   C   what a generic call or a generic method gives (`o.m(&b)` of a `: *Bx<T>`, `h.p.m<i64>(5)`), read before it is compiled
 #   K   what is taken as before: the same struct, an untyped name, `0`, a handle as the destination (agent default a8), a
 #       payload bound to its own struct
 #
@@ -52,6 +53,7 @@
 # mutant: call_said_at_once src/frontend/parse/types/ptr_ann.cyr _ppd_csay "    if (d == dd) { w = _ppd_hold(S, sa, ds); }\n" => "" -> "G3 (x86"
 # mutant: last_definition_judges src/frontend/parse/decl/vector.cyr _vsc_rt_at "    if (_rdef_loser(S, _cur_fn_ix) == 1) { o = _gen_open_at(S, _rpd_ti); }" => "" -> "K7 (x86"
 # mutant: t_behind_two_stars src/frontend/parse/types/ptr_ann.cyr _ppd_ann "        if (t <= 0) { if (_fld_tp_struct(S, ann + d) == 1) { t = _tp_resolve(S, TOKVAL(S, ann + d)); } }\n" => "" -> "G4 (x86"
+# mutant: bindings_overwritten src/frontend/parse/decl/handle.cyr _gen_call_targs "        c0 = _gen_infer_tp(S, fi, o, 0);\n        c1 = _gen_infer_tp(S, fi, o, 1);\n        _gi_sc = sg;\n    }\n    _gct_c0 = c0;\n" => "        _gct_c0 = _gen_infer_tp(S, fi, o, 0);\n        c1 = _gen_infer_tp(S, fi, o, 1);\n        _gi_sc = sg;\n    }\n    if (o != b + 1) { _gct_c0 = c0; }\n" -> "C1 (x86"
 # mutant: argument_asks_no_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        sa = _ppd_bad(S, a, e, sp, dw);\n" => "" -> "T1 (x86"
 # mutant: argument_said_twice src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (_tn_has(_pa_b) == 1) { return 0; }" => "" -> "T4 (x86"
 # mutant: argument_said_at_once src/frontend/parse/types/ptr_ann.cyr _pa_chk "    var w = _ppd_hold(S, sa, sp);" => "    var w = 0;" -> "T5 (x86"
@@ -408,6 +410,18 @@ row G12 "... right at a T that is a second argument, one inside another, one of 
 'fn k<T, U>(x: *T, y: *U, b: *D2<Bx<Z>, P>): i64 { var r: *D2<Bx<T>, U> = b; var s: *D2<U, T> = 0; return x.a; '\
 '}\n' 'return o.b;')"
 
+echo "C. what a generic call or a generic method gives, read before it is compiled"
+CG='fn idv<U>(x: U): U { return x; } fn idp<U>(x: *U): *U { return x; } fn idq<U>(x: *U): *U { var r: *U = idp(x); return r; } '\
+'fn fg<U, V>(x: *U, y: *V): *U { return x; } fn sz<U>(x: U): i64 { return sizeof(U); } fn szp<U>(p: *U): i64 { return sizeof(U); } '\
+'fn szb<U>(b: *Bx<U>): i64 { return sizeof(U); } fn rd<U>(p: *U): U { return *p; }\n'
+CM='impl P { fn mb<U>(self, b: *Bx<U>): *Bx<U> { return b; } fn vb<U>(self, x: U, b: *Bx<U>): *Bx<U> { return b; } '\
+'fn mv<U>(self, x: U): Bx<U> { var r: Bx<U>; r.v = x; r.n = 9; return r; } fn pv<U>(self, p: *U): Bx<U> { var r: Bx<U>; r.v = *p; return r; } '\
+'fn mp<U>(self, p: *U): *U { return p; } fn m2<U, V>(self, x: U, b: *Bx<V>): *Bx<V> { return b; } fn pf<U>(self, x: U, p: *i32): *i32 { return p; } fn pm<U>(self, x: U): *P { return self; } fn two(self): (i64, i64) { return (self.a, self.b); } }\n'
+BL='var b = Bx<P> { 1, 2, 6 }; var d = Bx<Z> { 3, 4, 7 }; var j = Bx<i64> { 5, 8 }; '
+# cg <statements>: the statements on line 9
+cg() { g "$CG$CM" "$1"; }
+row C1 "a call of two bindings, the second read from a first call at a type" 6 - "$(cg 'var l = P { 0, 0 }; l = *fg(&o, idq(&z)); return l.b;')"
+
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
     "$(m 'var r: *P = &o; r = p; h.p = r; h.pp = &r; *pp = *h.pp; var l: H = H { r, 1, pp }; var f: O = O { '\
@@ -438,7 +452,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=595   # 85 programs on 7 targets
+floor=602   # 86 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
