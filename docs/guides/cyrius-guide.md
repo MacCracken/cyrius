@@ -3336,11 +3336,10 @@ struct's word; `(t.w)` and `(x) + 1` are values, as without the parentheses). A 
 is read the same way: `((p), 1)` is refused as `(p, 1)` is, and since 6.7.13 so is a whole dereference of a `*P`
 — `(*pp, 1)`, `((*pp), 1)`, `(*gp(), 1)`, `(*w.pp, 1)`, `(*(&p), 1)` — a struct value (the user's decision D2 (a),
 2026-10-15; through 6.7.12 it stored P's first word); `(pp, 1)` and `(pp.a, 1)` are i64s. An argument with NO
-struct type stays accepted: `&p` (an address, as
-`var q: *Q = &p;` is — into a `*S` parameter since 6.7.16, and into a by-value struct since 6.7.17, a pointer to
-another struct: below), an
-untyped variable (`var u = &p; bq(u)`), a string, a call returning an
-integer or a pointer, and a fn pointer (`fncall1(&bq, &p)`); a number into a struct of 8 bytes or less, whose word it is. Before v6.7.3 only a FIELD into an
+struct type stays accepted: an untyped variable (`var u = &p; bq(u)`), a string, a call returning an
+integer or an untyped pointer, and any argument through a fn pointer in a name (`var f = &bq; fncall1(f, &p)`); a number
+into a struct of 8 bytes or less, whose word it is. `&p` has a type, a `*Pt`: `bq(&p)` is refused (6.7.17; into a `*Q`
+parameter 6.7.16), and so is `var q: *Q = &p;` (6.8.6): both below. Before v6.7.3 only a FIELD into an
 address-passed parameter was checked: every other mismatch compiled clean and the callee read the
 argument with its own layout — `bq(p)` read past the 16-byte `Pt` (0), `bs(mk1(p))` returned `b.v.y`
 where `b.n` was 8, and `q + mkp()` or `sl(p)` for `sl(s: Str)` SIGSEGV'd.
