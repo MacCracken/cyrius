@@ -1851,7 +1851,7 @@ fn _wp_ud2(op): i64 {
 
 # 6.7.11 — the post-patch pass removes only FIXUP's dead fns, and a live caller keeps its callee,
 # so a rel32 that SURVIVES while its target is REMOVED sits in a dead body kept for a byte the
-# length decoder cannot size (`out dx, al`). Shifting it like any other lands it on whatever
+# length decoder cannot size (a data byte in an `asm`). Shifting it like any other lands it on whatever
 # moved into the hole — an unrelated live fn, or the kept body itself. A call / jmp becomes the
 # ud2 sentinel; any other opcode is refused (no repair is known for it). 1 = handled here.
 fn _wp_dead_xfer(S, src, tgt): i64 {

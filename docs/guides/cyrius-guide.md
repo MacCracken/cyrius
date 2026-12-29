@@ -9583,8 +9583,8 @@ What a program computes is the same both ways, but for five kinds of program, an
 NOP-filled them), and since 6.8.6 from an x86 `--pie` kernel. The image's `.data`, `.rodata` and `.bss`
 follow the code, so they are laid out again behind the shorter code and every address in it is written
 again; an array starts on a multiple of 16 there too. A dead fn the compiler keeps because it cannot size one of its
-instructions (an `out dx, al` in an `asm` block) keeps its body, and its calls into removed fns
-become `ud2`. So does a dead fn whose range holds a live one: a generic instance is emitted inline,
+instructions (an AVX instruction or a data byte in an `asm` block; through 6.8.5 `cli`, `hlt`, `iretq` or `out dx, al`
+too) keeps its body, and its calls into removed fns become `ud2`. So does a dead fn whose range holds a live one: a generic instance is emitted inline,
 inside the fn that first needs it, and an inline replay can leave the outer instance dead while the
 inner one is called (6.7.14; until then it was removed with the outer one, on every target).
 `CYRIUS_WX=0` executables, whose data also follows the code, compact the same way, and so does an x86_64

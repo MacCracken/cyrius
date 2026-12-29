@@ -94,6 +94,7 @@ fn _dlt_init(): i64 {
     store8(_dlt + 0x69, 0x54);    # imul r, r/m, imm32
     store8(_dlt + 0x6A, 0x41);    # push imm8
     store8(_dlt + 0x6B, 0x51);    # imul r, r/m, imm8
+    _dlt_rng(0x6C, 0x6F, 0x40);   # ins / outs
     _dlt_rng(0x70, 0x7F, 0xC1);   # jcc rel8
     store8(_dlt + 0x80, 0x51);    # group 1, imm8
     store8(_dlt + 0x81, 0x54);    # group 1, imm32
@@ -102,8 +103,8 @@ fn _dlt_init(): i64 {
     _dlt_rng(0x84, 0x8B, 0x50);   # test / xchg / mov
     store8(_dlt + 0x8D, 0x50);    # lea
     store8(_dlt + 0x8F, 0x50);    # pop r/m
-    store8(_dlt + 0x90, 0x40);    # nop
-    _dlt_rng(0x98, 0x99, 0x40);   # cdqe / cqo
+    _dlt_rng(0x90, 0x99, 0x40);   # nop / xchg eax, r / cdqe / cqo
+    _dlt_rng(0x9B, 0x9F, 0x40);   # fwait / pushf / popf / sahf / lahf
     _dlt_rng(0xA4, 0xA7, 0x40);   # string ops
     store8(_dlt + 0xA8, 0x41);    # test al, imm8 (a PE's file calls ask `test al, 3`)
     store8(_dlt + 0xA9, 0x44);    # test eax, imm32
@@ -115,15 +116,21 @@ fn _dlt_init(): i64 {
     store8(_dlt + 0xC6, 0x51);    # mov r/m8, imm8
     store8(_dlt + 0xC7, 0x54);    # mov r/m, imm32
     store8(_dlt + 0xC9, 0x40);    # leave
-    store8(_dlt + 0xCC, 0x40);    # int3
+    _dlt_rng(0xCB, 0xCC, 0x40);   # retf / int3
     store8(_dlt + 0xCD, 0x41);    # int imm8
-    store8(_dlt + 0xD1, 0x50);    # shift r/m, 1
-    store8(_dlt + 0xD3, 0x50);    # shift r/m, cl
+    store8(_dlt + 0xCF, 0x40);    # iret
+    _dlt_rng(0xD0, 0xD3, 0x50);   # shift r/m, 1 / cl
+    store8(_dlt + 0xD7, 0x40);    # xlat
+    _dlt_rng(0xD8, 0xDF, 0x50);   # x87
     _dlt_rng(0xE0, 0xE3, 0x41);   # loop / jrcxz rel8 (their targets are not jumps to the loop scan)
+    _dlt_rng(0xE4, 0xE7, 0x41);   # in / out, imm8
     store8(_dlt + 0xE8, 0x44);    # call rel32
     store8(_dlt + 0xE9, 0xC4);    # jmp rel32
     store8(_dlt + 0xEB, 0xC1);    # jmp rel8
-    _dlt_rng(0xFC, 0xFD, 0x40);   # cld / std
+    _dlt_rng(0xEC, 0xEF, 0x40);   # in / out, dx
+    store8(_dlt + 0xF1, 0x40);    # int1
+    _dlt_rng(0xF4, 0xF5, 0x40);   # hlt / cmc
+    _dlt_rng(0xF8, 0xFD, 0x40);   # clc / stc / cli / sti / cld / std
     _dlt_rng(0xFE, 0xFF, 0x50);   # inc / dec / call / jmp r/m
     return 0;
 }
@@ -272,6 +279,15 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     # ----- One-byte opcodes -----
     # No-operand single bytes (RET, NOPs, prefixes-as-opcodes, push/pop reg)
     if (op == 0xC3 || op == 0xC9 || op == 0x90 || op == 0xFC || op == 0xFD) { return p - off; }
+    # 6.8.6: the rest of the map but for VEX, EVEX and XOP. A kernel's `asm` holds many of them (cli, sti, hlt, iretq,
+    # in, out, pushfq), and a dead fn with one was kept whole. CHANGELOG [6.8.6]
+    if (op == 0xF4 || op == 0xF5 || op == 0xCF || op == 0xCB || op == 0xF1 || op == 0xD7) { return p - off; }
+    if (op >= 0xF8 && op <= 0xFB) { return p - off; }
+    if (op >= 0xEC && op <= 0xEF) { return p - off; }
+    if (op >= 0x6C && op <= 0x6F) { return p - off; }
+    if (op >= 0x91 && op <= 0x97) { return p - off; }
+    if (op >= 0x9B && op <= 0x9F) { return p - off; }
+    if (op >= 0xE4 && op <= 0xE7) { return p - off + 1; }    # IN / OUT with an imm8 port
     # 0x98 CWDE/CDQE, 0x99 CWD/CDQ/CQO — no operands (v6.5.68). `ECQO` (x86/emit.cyr) emits
     # `48 99` before EVERY integer division, and without this case DECODE_LEN returned 0 for
     # all 81 of them in cycc's own `.text`. That is fail-safe but expensive: RA_SCAN_LOOPS
@@ -285,7 +301,8 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     if (op == 0xEB) { return p - off + 1; }                  # JMP rel8
     if (op >= 0x70 && op <= 0x7F) { return p - off + 1; }   # Jcc rel8
     if (op == 0xE3 || op == 0xE0 || op == 0xE1 || op == 0xE2) { return p - off + 1; }  # JRCXZ/LOOP
-    if (op == 0xC2) { return p - off + 2; }                  # RET imm16
+    if (op == 0xC2 || op == 0xCA) { return p - off + 2; }    # RET / RETF imm16
+    if (op == 0xC8) { return p - off + 3; }                  # ENTER imm16, imm8
     if (op == 0xCC) { return p - off; }                      # INT3
     if (op == 0xCD) { return p - off + 1; }                  # INT imm8
 
@@ -314,7 +331,7 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     #   00..03 ADD,  08..0B OR,   10..13 ADC,  18..1B SBB
     #   20..23 AND,  28..2B SUB,  30..33 XOR,  38..3B CMP
     #   84..85 TEST, 86..87 XCHG, 88..8B MOV,  8D LEA,  8F POP r/m
-    #   D1, D3 (shifts by 1 / by CL)  — ModR/M only
+    #   D0..D3 (shifts by 1 / by CL)  — ModR/M only
     #   F6, F7 (TEST/NOT/NEG/MUL/IMUL/DIV/IDIV) — ModR/M, F6 +imm8 if reg=0/1, F7 +imm32 if reg=0/1
     #   FE, FF — ModR/M only (INC/DEC, CALL/JMP indirect)
     var has_modrm = 0;
@@ -337,7 +354,8 @@ fn _DECODE_LEN_SLOW(buf, off): i64 {
     }
     if (op >= 0x88 && op <= 0x8B) { has_modrm = 1; }
     if (op == 0x8D || op == 0x8F) { has_modrm = 1; }
-    if (op == 0xD1 || op == 0xD3) { has_modrm = 1; }
+    if (op >= 0xD0 && op <= 0xD3) { has_modrm = 1; }
+    if (op >= 0xD8 && op <= 0xDF) { has_modrm = 1; }     # x87
     if (op == 0xFE || op == 0xFF) { has_modrm = 1; }
 
     # Group 1: 80/81/82/83 — ModR/M then immediate (sized by opcode)

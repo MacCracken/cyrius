@@ -91,6 +91,20 @@ assert_eq(len_of(0x9EC10F0F, 4), 4, "pfadd mm0, mm1 (3DNow!: its operation is th
 assert_eq(len_of(0x0606C0780F66, 6), 6, "extrq xmm0, 6, 6");
 assert_eq(len_of(0x0606C1780FF2, 6), 6, "insertq xmm0, xmm1, 6, 6");
 assert_eq(len_of(0xC0780F, 3), 3, "vmread rax, rax");
+# 6.8.6: the rest of the one-byte map.
+assert_eq(len_of(0xFA, 1), 1, "cli");
+assert_eq(len_of(0xF4, 1), 1, "hlt");
+assert_eq(len_of(0xCF48, 2), 2, "iretq");
+assert_eq(len_of(0xCB48, 2), 2, "retfq");
+assert_eq(len_of(0xEE, 1), 1, "out dx, al");
+assert_eq(len_of(0xED66, 2), 2, "in ax, dx");
+assert_eq(len_of(0x60E4, 2), 2, "in al, 0x60");
+assert_eq(len_of(0x9C, 1), 1, "pushfq");
+assert_eq(len_of(0x0606CA, 3), 3, "retf 0x606");
+assert_eq(len_of(0x060606C8, 4), 4, "enter 0x606, 6");
+assert_eq(len_of(0x9148, 2), 2, "xchg rax, rcx");
+assert_eq(len_of(0xE0D2, 2), 2, "shl al, cl");
+assert_eq(len_of(0x065DDD, 3), 3, "fstp qword [rbp + 6]");
 # Controls: forms the decoder already counted right.
 assert_eq(len_of(0x3FF0BA0F48, 5), 5, "btr rax, 63 (0F BA + imm8)");
 assert_eq(len_of(0x9948, 2), 2, "cqo");

@@ -43,6 +43,12 @@
 # mutant: bswap_operand src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op2 >= 0xC8 && op2 <= 0xCF) { return p - off; }\n" => "" -> "axis1c map0f"
 # mutant: clts_operand src/backend/x86/decode.cyr _DECODE_LEN_SLOW "op2 == 0x06 || " => "" -> "axis1c map0f"
 # mutant: mov_cr_operand src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op2 >= 0x20 && op2 <= 0x23) { return p - off + 1; }\n" => "" -> "axis1c map0f"
+# 6.8.6: the rest of the one-byte map (axis 1c onebyte): cli, sti, hlt, iretq, in, out, pushfq .. were no instruction to it,
+# so a dead kernel fn with one stayed in the image.
+# mutant: cli_long src/backend/x86/decode.cyr _dlt_init "_dlt_rng(0xF8, 0xFD, 0x40);" => "_dlt_rng(0xF8, 0xFD, 0x41);" -> "axis1c onebyte"
+# mutant: word_port_unknown src/backend/x86/decode.cyr _DECODE_LEN_SLOW "    if (op >= 0xEC && op <= 0xEF) { return p - off; }\n" => "" -> "axis1c onebyte"
+# mutant: enter_short src/backend/x86/decode.cyr _DECODE_LEN_SLOW "if (op == 0xC8) { return p - off + 3; }" => "if (op == 0xC8) { return p - off + 2; }" -> "axis1c onebyte"
+# mutant: port_unread src/backend/x86/decode.cyr _dlt_init "_dlt_rng(0xE4, 0xE7, 0x41);" => "_dlt_rng(0xE4, 0xE7, 0x40);" -> "axis1c onebyte"
 # mutant: extrq_short src/backend/x86/decode.cyr _DECODE_LEN_SLOW "        if (op2 == 0x78) { _imm8_after = _dl_sse4a_imm(buf, off, p - 2); }\n" => "" -> "axis1c map0f"
 set -u
 R=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -141,6 +147,33 @@ raw map0f <<EOF
         0x66; 0x0F; 0x78; 0xC0; 0x06; 0x06; $M  # extrq xmm0, 6, 6
         0xF2; 0x0F; 0x78; 0xC1; 0x06; 0x06; $M  # insertq xmm0, xmm1, 6, 6
         0x0F; 0x78; 0xC0; $M                    # vmread rax, rax
+EOF
+# the one-byte map: what a kernel's asm holds, then the rest of it (VEX, EVEX and XOP are not read)
+raw onebyte <<EOF
+        0xFA; $M                                # cli
+        0xFB; 0xF4; $M                          # sti, hlt
+        0xF4; $M                                # hlt
+        0xF5; 0xF8; 0xF9; $M                    # cmc, clc, stc
+        0xEC; 0x66; 0xED; 0xED; $M              # in al / ax / eax, dx
+        0xEE; 0x66; 0xEF; 0xEF; $M              # out dx, al / ax / eax
+        0xE4; 0x06; $M                          # in al, 6
+        0xE5; 0x06; $M                          # in eax, 6
+        0xE6; 0x06; $M                          # out 6, al
+        0xE7; 0x06; $M                          # out 6, eax
+        0x9C; 0x9D; $M                          # pushfq, popfq
+        0x48; 0xCF; 0xCF; $M                    # iretq, iretd
+        0x48; 0xCB; 0xCB; $M                    # retfq, retf
+        0xCA; 0x06; 0x06; $M                    # retf 0x606
+        0xC2; 0x06; 0x06; $M                    # ret 0x606
+        0xC8; 0x06; 0x06; 0x06; $M              # enter 0x606, 6
+        0x6C; 0x6D; 0x6E; 0x6F; $M              # insb, insd, outsb, outsd
+        0x48; 0x91; 0x92; 0x93; 0x94; 0x95; 0x96; 0x97; $M   # xchg rax, rcx .. xchg eax, edi
+        0x9B; 0x9E; 0x9F; 0xD7; 0xF1; $M        # fwait, sahf, lahf, xlatb, int1
+        0xD0; 0xE0; 0xD2; 0xE0; $M              # shl al, 1; shl al, cl
+        0xD9; 0xE8; $M                          # fld1
+        0xDD; 0x5D; 0x06; $M                    # fstp qword [rbp + 6]
+        0xDF; 0x2C; 0x24; $M                    # fild qword [rsp]
+        0xDB; 0xBD; 0x06; 0x06; 0x06; 0x06; $M  # fstp tword [rbp + 0x6060606]
 EOF
 
 # ── axis 3 — the opcode classes the fix added, which cycc's own source may not exercise ──
