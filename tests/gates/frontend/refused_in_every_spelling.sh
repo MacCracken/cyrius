@@ -14,12 +14,16 @@
 #   C4        a method's vector on a receiver in parentheses, where a number is wanted: a lane, 9 for the filed program
 #   D2        a vector stored through a destination that is a call with two type arguments: a lane, 9 for the filed program
 #   E2        a struct as an operand in the body of an expression closure: its first word, 5 for the filed program
+#   ID        a struct over 8 bytes for a parameter `: U` where the call makes U an integer: its first word, 7 for the filed program
+#             (docs/development/issues/archived/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md)
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
 # mutant: receiver_moves_the_end src/frontend/parse/decl/vector.cyr _vop_call "+ 1 == pe) { r = a; }" => "+ 1 == _ie_pe) { r = a; }" -> "C4 (x86"
 # mutant: type_list_is_a_list_of_names src/frontend/parse/decl/vector.cyr _vsl_comma "        if (t == 2) { var o = _targs_copen(S, i); if (o > 0) { i = o - 1; } }" => "" -> "D2 (x86"
 # mutant: closing_bar_is_an_operator src/frontend/parse/deref_store.cyr _sop_prec "    if (ti0 == _vop_clb) { return 0; }" => "" -> "E2 (x86"
+# mutant: type_parameter_takes_the_word src/frontend/parse/deref_store.cyr _ssc_arg "        pk = u * 2;\n" => "" -> "ID (x86"
+# mutant: wrong_at_an_i64_is_wrong_everywhere src/frontend/parse/deref_store.cyr _ssc_arg "    if (u == 1) { w = _gth_open(S); }\n" => "" -> "K6 (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
 set -u
@@ -279,8 +283,51 @@ with K5 "control: a field, and a struct behind an integer, its first word (docs/
 alloc_init();
 syscall(60, m());'
 
+# ── ID ── a parameter `: U`, U an integer at this call
+PID() { echo "a struct value cannot be passed to an integer parameter - '$1' is the struct 'TT', passed to parameter '$2' of '$3'"; }
+row ID no "idv<i64>(t)" "3:52: $(PID t x idv)" <<'P'
+struct TT { a: i64; b: i64; }
+fn idv<U>(x: U): U { return x; }
+fn m(): i64 { var t = TT { 7, 8 }; return idv<i64>(t); }
+syscall(60, m());
+P
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct TT { a: i64; b: i64; }
+fn idv<U>(x: U): U { return x; }
+fn two<A, B>(n: A, x: B): B { return x; }
+fn gi<U>(x: U): i64 { return sizeof(U); }
+fn w(n: i64): i64 { return n; }
+fn pick<U>(a: U, b: U): i64 { return sizeof(U); }
+impl TT { fn m<U>(self, x: U): i64 { return sizeof(U); } }
+var g: TT = TT { 7, 8 };'
+with IDn "w(t), the spelling with no list" "$(PID t n w)" 'fn m(): i64 { var t = TT { 7, 8 }; return w(@@t); }
+syscall(60, m());'
+with ID2 "two<i64, i64>(1, t)" "$(PID t x two)" 'fn m(): i64 { var t = TT { 7, 8 }; return two<i64, i64>(1, @@t); }
+syscall(60, m());'
+with ID3 "a narrower integer: gi<i32>((g))" "$(PID g x 'gi<i32>')" 'fn m(): i64 { return gi<i32>((@@g)); }
+syscall(60, m());'
+with ID4 "a method: g.m<i64>(g)" "$(PID g x TT.m)" 'fn m(): i64 { return g.m<i64>(@@g); }
+syscall(60, m());'
+with ID5 "U an integer by the argument before it: pick(1, g)" "$(PID g b pick)" 'fn m(): i64 { return pick(1, @@g); }
+syscall(60, m());'
+with IDt "at top level" "$(PID g x idv)" 'var x = idv<i64>(@@g);
+syscall(60, x);'
+with IDl "in a closure, a captured struct" "$(PID t x gi)" 'fn m(): i64 { var t = TT { 7, 8 }; var f = |z| gi<i64>(@@t) + z; return fncall1(f, 1); }
+alloc_init();
+syscall(60, m());'
+with IDg "in a generic that nothing calls" "$(PID g x idv)" 'fn h<T>(y: T): i64 { return idv<i64>(@@g); }
+syscall(60, 3);'
+with IDu "in a generic, its own T, used at an i64" "$(PID g x gi)" 'fn h<T>(y: T): i64 { return gi<T>(@@g); }
+fn m(): i64 { return h(g) + h(1); }
+syscall(60, m());'
+with K6 "control: the generic at the struct alone, a word, and a struct where U is one" 57 'fn h<T>(y: T): i64 { return gi<T>(g); }
+fn m(): i64 { var t = idv<TT>(g); return h(g) + idv<i64>(5) + pick(g, t) + idv(g).b + gi<i64>(t.a) + idv<i64>(-1) + 5; }
+syscall(60, m());'
+
 echo
-floor=287   # 41 programs on 7 targets
+floor=364   # 52 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
