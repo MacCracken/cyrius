@@ -9,13 +9,25 @@
 # struct's first word, both with no message, where the same line behind another statement is refused (6.7.16's D100,
 # 6.7.17's D15); and a store that was refused named the label: *cannot assign 'case 1: a[1]: i64' ..*.
 #
+# AND IN A GENERIC. The scan that says whether a generic has an i64 instance read a store only behind a `;`, a `{` or a `}`: `case 1: y = mk3();`
+# with `y: T`, called at an i64, gave the struct's first word, silently, and `case 1: z = mk3();` of an untyped copy of a T
+# was refused at a struct, where it copies.
+#
 # ROWS (every error line a program gets, on every target): each store in L behind each label in B, against the same store with
-# no label. A pointer to another struct behind a label is struct_pointer_store_refused.sh's F4.
+# no label. The second list's stores are in a generic called at an i64 ("no i64 (or other scalar) instance"), and then at a
+# struct: no error, no warning (their values: V36 of tests/tcyr/crossos/generic_struct_only_lines.tcyr). A pointer to
+# another struct behind a label is struct_pointer_store_refused.sh's F4.
 #
 # mutant: label_is_the_statement src/frontend/parse/decl/vector.cyr _vsl_sbeg "return _vsl_lbl(S, k + 1, eq);" => "return k + 1;" -> "case 1: s.a = mk2(4, 7); (x86"
 # mutant: one_label_stepped src/frontend/parse/decl/vector.cyr _vsl_lbl "    while (s < eq) {" => "    if (s < eq) {" -> "case 2: case K: s.a = mk2(4, 7); (x86"
 # mutant: colon_of_a_group src/frontend/parse/decl/vector.cyr _vsl_lbl "while (t != 49 || d > 0) {" => "while (t != 49) {" -> "case kf(1, n: 2): s.a = mk2(4, 7); (x86"
 # mutant: colon_left_alone src/frontend/parse/decl/vector.cyr _vsl_lbl "        if (t != 49) {\n" => "        if (0 == 0) {\n" -> "case if (K == 3) { 1 } else { 2 }: s.a = mk2(4, 7); (x86"
+# mutant: label_opens_nothing src/frontend/parse/fn/generic.cyr _gs_sopen "    if (_vsl_sbeg(S, i) == i) { return 1; }\n" => "" -> "generic: case 1: *p = mk3(); (x86"
+# mutant: gen_assign src/frontend/parse/fn/generic.cyr _gs_asg_sres "    if (pt == 49) { if (_gs_sopen(S, i) == 0) { return 0; } }" => "    if (pt == 49) { return 0; }" -> "generic: case 1: y = mk3(); (x86"
+# mutant: gen_op_assign src/frontend/parse/decl/handle.cyr _gs_cop_asg "    if (pt == 41 || pt == 3) { return 0; }" => "    if (pt == 41 || pt == 3 || pt == 49) { return 0; }" -> "generic: case 1: y += mk3(); (x86"
+# mutant: gen_deref src/frontend/parse/fn/def.cyr _gs_dsr_stmt "    if (_gs_sopen(S, i) == 0) { return 0; }" => "    if (TOKTYP(S, i - 1) == 49) { return 0; }\n    if (_gs_sopen(S, i) == 0) { return 0; }" -> "generic: case 1: *p = mk3(); (x86"
+# mutant: gen_element src/frontend/parse/decl/handle.cyr _gs_sub_sres "    if (_gs_sopen(S, i) == 0) { return 0; }" => "    if (TOKTYP(S, i - 1) == 49) { return 0; }\n    if (_gs_sopen(S, i) == 0) { return 0; }" -> "generic: case 1: p[0] = mk3(); (x86"
+# mutant: gen_field src/frontend/parse/decl/handle.cyr _gs_fst_sres "    if (_gs_sopen(S, i) == 0) { return 0; }" => "    if (TOKTYP(S, i - 1) == 49) { return 0; }\n    if (_gs_sopen(S, i) == 0) { return 0; }" -> "generic: case 1: b.v = mk3(); (x86"
 set -u
 G=store_after_switch_label
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -36,24 +48,33 @@ PRE="$PRE"'fn mk2(a: i64, b: i64): f64v2 { var v: f64v2; store64(&v, a); store64
 PRE="$PRE"'fn mk3(): W { var w = W { 1, 2, 3 }; return w; }\n'
 PRE="$PRE"'fn main(): i64 { var s = V { 1, 2 }; var c = 1; var y = 1; var pi: *i64 = &y; var a: i64[4];\n'
 
-# prog <the statements>, compiled by $d: its errors with their places cut off, in $T/<name>
+# a generic h, its store, and h called at an i64 or at the struct
+GEN='struct W { x; y; z; }\nstruct Bx<T> { v: T; n: i64; }\nconst K = 3;\nconst fn kf(a, n) { return a + n; }\n'
+GEN="$GEN"'fn mk3(): W { var w = W { 1, 2, 3 }; return w; }\nfn idv<U>(x: U): U { return x; }\n'
+GEN="$GEN"'fn h<T>(x: T, p: *T, b: Bx<T>, t: W, c: i64): i64 { var y: T = x; var z = x;\n'
+AT_I64='\nreturn c; }\nfn main(): i64 { var t = mk3(); var x = 5; var b = Bx<i64> { 6, 7 }; return h(x, &x, b, t, 1); }\n'
+AT_W='\nreturn c; }\nfn main(): i64 { var t = mk3(); var b = Bx<W> { t, 7 }; return h(t, &t, b, t, 1); }\n'
+
+# prog <a program> <name>, compiled by $d: its rc, and its errors with their places cut off in $T/<name>
 prog() {
-    printf '%b' "$PRE$1\nreturn 0; }\n" > "$T/p.cyr"
+    printf '%b' "$1" > "$T/p.cyr"
     rc=0
     timeout 60 "$T/cc/$d.emit" < "$T/p.cyr" > "$T/bin" 2> "$T/err" || rc=$?
-    grep -a '^error:' "$T/err" | sed 's/^error:<source>:[0-9]*:[0-9]*: //' > "$T/$2"
+    sed -n 's/^error:<source>:[0-9]*:[0-9]*: //p' "$T/err" > "$T/$2"
 }
-for d in $(drv_distinct target); do
-    leg=$(drv "$d" label)
-    drv_emit "$d" "$T/cc" || { echo "FAIL: $G: $d: $DRV_WHY"; exit 1; }
+# stores <row> <what stands before the store> <what stands after it>: each store of stdin behind each label of $T/labels
+stores() {
     while IFS= read -r L; do
-        prog "$L" alone
-        if [ "$(grep -c . "$T/alone")" != 1 ] || [ "$rc" = 0 ]; then bad "$L ($leg): with no label it is one error: rc $rc, $(cat "$T/alone")"; continue; fi
+        prog "$2$L$3" alone
+        if [ "$(grep -c . "$T/alone")" != 1 ] || [ "$rc" = 0 ]; then bad "$1$L ($leg): with no label it is one error: rc $rc, $(cat "$T/alone")"; continue; fi
         while IFS= read -r B; do
-            prog "switch (c) { $B $L }" behind
-            if [ "$rc" != 0 ] && [ ! -s "$T/bin" ] && cmp -s "$T/alone" "$T/behind"; then ok "$B $L ($leg)"
-            else bad "$B $L ($leg): rc $rc, said: $(cut -c1-200 "$T/behind" | tr '\n' '|')"; fi
-        done << 'END'
+            prog "$2switch (c) { $B $L }$3" behind
+            if [ "$rc" != 0 ] && [ ! -s "$T/bin" ] && cmp -s "$T/alone" "$T/behind"; then ok "$1$B $L ($leg)"
+            else bad "$1$B $L ($leg): rc $rc, said: $(cut -c1-200 "$T/behind" | tr '\n' '|')"; fi
+        done < "$T/labels"
+    done
+}
+cat > "$T/labels" << 'END'
 case 1:
 default:
 case 2: case K:
@@ -62,7 +83,21 @@ case kf(1, n: 2):
 case if (K == 3) { 1 } else { 2 }:
 case 4: y = 2; case 1:
 END
-    done << 'END'
+cat > "$T/gen" << 'END'
+y = mk3();
+y = idv(t);
+y = t;
+y += mk3();
+z = mk3();
+x = mk3();
+*p = mk3();
+p[0] = mk3();
+b.v = mk3();
+END
+for d in $(drv_distinct target); do
+    leg=$(drv "$d" label)
+    drv_emit "$d" "$T/cc" || { echo "FAIL: $G: $d: $DRV_WHY"; exit 1; }
+    stores '' "$PRE" '\nreturn 0; }\n' << 'END'
 s.a = mk2(4, 7);
 *pi = mk2(4, 7);
 y += mk3();
@@ -71,10 +106,18 @@ s.a = mk3();
 s.a += mk3();
 a[1] = mk3();
 END
+    stores 'generic: ' "$GEN" "$AT_I64" < "$T/gen"
+    # at the struct each of them copies: no error and no warning behind a label
+    while IFS= read -r L; do
+        case $L in *+=*|p\[*) continue ;; esac   # neither is a struct's
+        prog "${GEN}switch (c) { case 1: $L default: $L }$AT_W" behind
+        if [ "$rc" = 0 ] && [ -s "$T/bin" ] && ! grep -aq '^error\|^warning' "$T/err"; then ok "generic at a struct: case 1: $L ($leg)"
+        else bad "generic at a struct: case 1: $L ($leg): rc $rc, said: $(cut -c1-200 "$T/err" | tr '\n' '|')"; fi
+    done < "$T/gen"
 done
 
 echo
-floor=343   # 7 stores behind 7 labels on 7 targets
+floor=833   # on 7 targets: 7 stores and a generic's 9 behind 7 labels, 7 at a struct
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 echo "PASS: $G — $GATE_ROWS rows: a store right behind a label says what it says behind another statement"

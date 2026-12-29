@@ -2662,7 +2662,8 @@ instance, its note *'g' stores a struct result over 8 bytes through 'p', a point
 the store copies (through 6.7.15 every instance compiled and a scalar one kept the struct's first word). Each of these
 lines reads its result as the parse does — an operator chain `a + c + a`, a receiver in parentheses `(a + c).mk()`, a
 generic call's or method's result as a receiver, a local from a generic call (`var g = mkg1(q); .. g.v.mk()`) — 6.7.16:
-those compiled at `T = i64` and kept the first word.
+those compiled at `T = i64` and kept the first word. Each counts right behind a `case` or a `default` too: `case 1: y =
+mk(9);` with `y: T` gave an `i64` the first word through 6.8.5.
 The same holds through a fn pointer whose callee is written `&f` (6.7.12; the user's decision D28,
 2026-10-15): `var x: i64 = fncall1(&mk, 9);` and `var x: i64 = callptr(&mk, 9);` carry `mk`'s struct
 result, so they are refused with the same words, naming `mk` (through 6.7.11 they read its first

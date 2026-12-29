@@ -683,10 +683,22 @@ fn _gs_var_sres(S, fi, i): i64 {
     _gsw_ti = i + 1;
     return 1;
 }
+# ⛔ 6.8.6 — 1 = token i opens a statement or a for step: it follows a `;` `{` `}`, OR A SWITCH LABEL. The scan's readers of a
+# store looked for the first three alone, so `case 1: y = mk();` in a generic (y a `T`) was no store to them: an i64
+# instance got the struct's first word, silently, where the same line behind another statement gives the generic no such
+# instance. CHANGELOG [6.8.6]
+fn _gs_sopen(S, i): i64 {
+    var pt = TOKTYP(S, i - 1);
+    if (pt == 5 || pt == 13 || pt == 14) { return 1; }
+    if (pt != 49) { return 0; }
+    if (_vsl_sbeg(S, i) == i) { return 1; }
+    return 0;
+}
 # `y = E` at token i (y's name), y declared `y: T` / `*T` / `**T`: 1 when E is a struct result over 8 B.
 fn _gs_asg_sres(S, fi, i): i64 {
     var pt = TOKTYP(S, i - 1);
-    if (pt == 41 || pt == 3 || pt == 49) { return 0; }   # a field, a `var` (`_gs_var_sres`), a label
+    if (pt == 41 || pt == 3) { return 0; }   # a field, a `var` (`_gs_var_sres`)
+    if (pt == 49) { if (_gs_sopen(S, i) == 0) { return 0; } }   # an annotation's type
     if (pt == 8) { return 0; }   # a dereference store `*p = E`: `_gs_dsr_stmt`'s (6.7.16, D99)
     if (_gs_dst_tp(S, fi, i) == 0) { return 0; }
     if (_gs_sres_big(S, fi, i + 2) == 0) { return 0; }

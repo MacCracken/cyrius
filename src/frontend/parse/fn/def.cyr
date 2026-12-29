@@ -7533,8 +7533,7 @@ fn _gso_arg(S, lt, s): i64 {
 # an i64, and what is wrong only there (`bn(c)`, `return x;` through a `: TT`) is not all held for the use, so generics
 # that are right at the struct they are used at would be refused (struct_result_type_refused.sh, TGDS).
 fn _gs_dsr_stmt(S, fi, i): i64 {
-    var pt = TOKTYP(S, i - 1);
-    if (pt != 5) { if (pt != 13) { if (pt != 14) { return 0; } } }
+    if (_gs_sopen(S, i) == 0) { return 0; }
     var a = i;
     while (TOKTYP(S, a) == 8) { a = a + 1; }
     var eq = _gs_dsr_eq(S, a);
