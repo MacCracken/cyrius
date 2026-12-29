@@ -550,7 +550,7 @@ fn _pa_amp(S, n, e): i64 {
     if (_gsr_amp(S, noff) == 1) { return 0; }   # 6.7.19: a global its refused struct value declared
     t = _pa_hamp(S, noff);   # 6.7.17 (D11): `&h` of a handle is a `**S`
     if (t > 0) { return t; }
-    t = _pa_aamp(S, n);   # 6.7.17: `&pa` of an array of `*S` is a `**S`
+    t = _pa_aamp(S, n);   # 6.7.17: `&pa` of an array of `*S` is a `**S`; 6.8.7: `&sa` of an array of S a `*S`
     if (t > 0) { return t; }
     var w = _hl_name_pw(S, noff);
     if (w <= 0) { return 0; }
@@ -569,8 +569,10 @@ fn _pa_amp(S, n, e): i64 {
 # `p: *Pt`, but `var pa: *Pt[2]; ts(&pa)` passed the array's address as the Pt and read element 0's address as its
 # field (40 where 7 was stored): nothing typed `&` of an array of pointers. The array named at token n declared
 # `var NAME: *..S[N]` (`_arr_elem_toks`, k stars to one struct name) types `&NAME` as S behind k + 1 stars, judged by
-# D11's depth rule. An array of inline structs (`var sa: Pt[2]`: `&sa` is element 0's address) and an element that is
-# no plain struct name are not typed here — unchanged. CHANGELOG [6.7.17]
+# D11's depth rule. An element that is no plain struct name is not typed here. CHANGELOG [6.7.17]
+# ⛔ 6.8.7 (the user's D3, 2026-12-29: what one spelling refuses, every spelling refuses) — AND `&sa` OF AN ARRAY OF INLINE STRUCTS
+# (`var sa: Pt[2]`, k = 0) IS A `*Pt`: element 0's address. 6.7.17 left it with no type, so `var p: *P = &az;` with `az: Z[2]` compiled
+# and read Z's fields as P's, where `&z` is refused. `&sa + 16` and an untyped name stay untyped. CHANGELOG [6.8.7]
 fn _pa_aamp(S, n): i64 {
     if (_arr_name_at(S, n, n + 1) < 0) { return 0; }
     if (_arr_elem_toks(S, n) == 0) { return 0; }
@@ -581,7 +583,6 @@ fn _pa_aamp(S, n): i64 {
         k = k + 1;
         i = i + 1;
     }
-    if (k == 0) { return 0; }
     if (i + 1 != _aet_e) { return 0; }
     if (TOKTYP(S, i) != 2) { return 0; }
     var s = FINDSTRUCT(S, TOKVAL(S, i));

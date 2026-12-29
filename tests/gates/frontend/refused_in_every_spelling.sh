@@ -16,6 +16,8 @@
 #   E2        a struct as an operand in the body of an expression closure: its first word, 5 for the filed program
 #   ID        a struct over 8 bytes for a parameter `: U` where the call makes U an integer: its first word, 7 for the filed program
 #             (docs/development/issues/archived/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md)
+#   AZ        the address of an array of structs where a pointer to another struct is wanted: Z's fields read as P's
+#             (docs/development/issues/archived/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md)
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
@@ -24,6 +26,7 @@
 # mutant: closing_bar_is_an_operator src/frontend/parse/deref_store.cyr _sop_prec "    if (ti0 == _vop_clb) { return 0; }" => "" -> "E2 (x86"
 # mutant: type_parameter_takes_the_word src/frontend/parse/deref_store.cyr _ssc_arg "        pk = u * 2;\n" => "" -> "ID (x86"
 # mutant: wrong_at_an_i64_is_wrong_everywhere src/frontend/parse/deref_store.cyr _ssc_arg "    if (u == 1) { w = _gth_open(S); }\n" => "" -> "K6 (x86"
+# mutant: array_of_structs_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "    if (i + 1 != _aet_e) { return 0; }" => "    if (k == 0 || i + 1 != _aet_e) { return 0; }" -> "AZ (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
 set -u
@@ -326,8 +329,50 @@ with K6 "control: the generic at the struct alone, a word, and a struct where U 
 fn m(): i64 { var t = idv<TT>(g); return h(g) + idv<i64>(5) + pick(g, t) + idv(g).b + gi<i64>(t.a) + idv<i64>(-1) + 5; }
 syscall(60, m());'
 
+# ── AZ ── `&az` of an array of structs is a pointer to one
+row AZ no "var p: *P = &az;, az a Z[2]" "7:17: cannot initialise 'p: *P' from '&az', a '*Z' - a pointer to a different struct type" <<'P'
+struct P { a: i64; b: i64; }
+struct Z { y: i32; x: i32; z: i64; }
+fn m(): i64 {
+    var az: Z[2];
+    var z: *Z = &az;
+    z.y = 1; z.x = 2; z.z = 7;
+    var p: *P = &az;
+    return p.a == 1;
+}
+syscall(60, m());
+P
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct P { a: i64; b: i64; }
+struct Z { y: i32; x: i32; z: i64; }
+struct H { p: *P; z: *Z; }
+fn take(p: *P): i64 { return p.a; }
+fn takez(p: *Z): i64 { p.z = 7; return p.z; }
+var gaz: Z[2];
+var gp: *P = 0;'
+DT='- a pointer to a different struct type'
+APASS() { echo "cannot pass '$1' to a parameter of a different struct type in a call to 'take'"; }
+with AZa "take(&az)" "$(APASS az)" 'fn m(): i64 { var az: Z[2]; return take(@@&az); }
+syscall(60, m());'
+with AZn "take(&z), its twin" "$(APASS z)" 'fn m(): i64 { var z = Z { 1, 2, 7 }; return take(@@&z); }
+syscall(60, m());'
+with AZf "a field, h.p = &az;" "cannot assign 'h.p: *P' from '&az', a '*Z' $DT" 'fn m(): i64 { var az: Z[2]; var h: H; h.p = @@&az; return 0; }
+syscall(60, m());'
+with AZt "at top level, a global array: gp = &gaz;" "cannot assign 'gp: *P' from '&gaz', a '*Z' $DT" 'gp = @@&gaz;
+syscall(60, 0);'
+with AZl "in a closure, a captured array" "$(APASS az)" 'fn m(): i64 { var az: Z[2]; var f = |n| take(@@&az) + n; return fncall1(f, 1); }
+alloc_init();
+syscall(60, m());'
+with AZg "in a generic" "$(APASS az)" 'fn g<T>(t: T): i64 { var az: Z[2]; return take(@@&az); }
+fn m(): i64 { return g(1); }
+syscall(60, m());'
+with K7 "control: a *Z, an untyped name and a byte array given to a *P" 63 'fn m(): i64 { var az: Z[2]; var z: *Z = &az; var h: H; h.z = &az; var w = &az; var by[16]; store64(&by, 1); z.y = 1; z.x = 0; return takez(&az) * 8 + (z == h.z) + take(&by) * 2 + take(w) * 4; }
+syscall(60, m());'
+
 echo
-floor=364   # 52 programs on 7 targets
+floor=420   # 60 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

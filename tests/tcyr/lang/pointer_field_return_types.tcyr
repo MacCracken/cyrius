@@ -101,19 +101,24 @@ fn derived(): i64 {
     return 0;
 }
 
+# Each pointer takes an array of its own struct: `&arr`, a `Pt[4]`, is a `*Pt` since 6.8.7 (the user's D3) and no `*Node`.
 fn linked(): i64 {
     var n: Node;
-    n.next = &arr;
-    assert_eq(n.next + 1 == &arr + 16, 1, "a self-referential *Node field steps sizeof(Node)");
+    var an: Node[2];
+    n.next = &an;
+    assert_eq(n.next + 1 == &an + 16, 1, "a self-referential *Node field steps sizeof(Node)");
     var t: N3;
-    t.next = &arr;
-    assert_eq(t.next + 1 == &arr + 24, 1, "*N3 declared before N3's other fields steps 24");
+    var at: N3[2];
+    t.next = &at;
+    assert_eq(t.next + 1 == &at + 24, 1, "*N3 declared before N3's other fields steps 24");
     var a: MA;
-    a.p = &arr;
-    assert_eq(a.p + 1 == &arr + 24, 1, "a *MB field, MB declared below, steps sizeof(MB)");
+    var ab: MB[2];
+    a.p = &ab;
+    assert_eq(a.p + 1 == &ab + 24, 1, "a *MB field, MB declared below, steps sizeof(MB)");
     var b: MB;
-    b.q = &arr;
-    assert_eq(b.q + 1 == &arr + 16, 1, "mutually-referencing structs: *MA steps sizeof(MA)");
+    var aa: MA[2];
+    b.q = &aa;
+    assert_eq(b.q + 1 == &aa + 16, 1, "mutually-referencing structs: *MA steps sizeof(MA)");
     return 0;
 }
 
