@@ -4539,7 +4539,8 @@ fn ERR_EXPECT(S, expected_type): i64 {
 # CHANGELOG [6.5.19].
 # 6.7.17: either name may be a struct, `_ei_sid(sid)`, printed as the source spells it (`_sn_pr`).
 fn ERR_IDENT(S, msg, noff, tail, noff2): i64 {
-    if (_err_once(S, (((msg * 31 + noff) * 31 + tail) * 31 + noff2) * 8 + 3) == 0) { return 0; }   # 6.7.14
+    var k = _ei_key(S, noff);
+    if (_err_once(S, (((msg * 31 + k) * 31 + tail) * 31 + _ei_key(S, noff2)) * 8 + 3) == 0) { return 0; }   # 6.7.14
     _unp_syn_say();   # 6.8.0: a shape's refusal, said by a never-parsed body's read
     _ew("error:", 6);
     _err_head(S);
@@ -4629,6 +4630,19 @@ fn _fsn_dm(S, nm): i64 {
 }
 # Struct `sid` (1-based) as an ERR_IDENT name (or `_psub_err`'s): below every pool offset and every "none".
 fn _ei_sid(sid): i64 { return 0 - 1000 - sid; }
+# ⛔ 6.8.6 — ... in the key of what was printed at a token (`_err_once`): a name written past the pool's end (`*p`, by
+# `_src_span_nm`) lies at another offset in each parse of a generic's body, so "cannot copy '*p' into .." was printed once
+# for each instance. Its text is its identity, any other name's its offset. CHANGELOG [6.8.6]
+fn _ei_key(S, x): i64 {
+    if (x < GNPOS(S)) { return x; }
+    var h = 7;
+    var p = S + 0xEC00000 + x;
+    while (load8(p) != 0) {
+        h = (h * 31 + load8(p)) & 0xFFFFFFFFFFFF;
+        p = p + 1;
+    }
+    return h;
+}
 # An ERR_IDENT name: a pool offset, or a struct (`_ei_sid`).
 fn _ei_pr(S, x): i64 {
     if (x <= 0 - 1000) { return _sn_pr(S, 0 - 1000 - x); }
@@ -4839,7 +4853,9 @@ fn _AGG_ASSIGN_TYPE_ERR(S, td, ts, dnoff, snoff): i64 {
     if (td >= 0) { return 0; }
     if (ts >= 0) { return 0; }
     if (td == ts) { return 0; }
+    var w = _ppd_hold(S, 0 - ts, 0 - td);   # 6.8.6: in a generic's base
     ERR_IDENT(S, "cannot copy ", snoff, " into a variable of a different struct/vector type: ", dnoff);
+    _gth_close(S, w);
     return 1;
 }
 # 6.7.3 — the passive whole-field record for the argument type check of a parameter that is not

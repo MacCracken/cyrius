@@ -1435,6 +1435,18 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_copy_source_type_refused.sh"
 # error), 9 acceptances against field-by-field controls. Mutation-proven (ledger in header). The
 # runtime half is tests/tcyr/crossos/struct_arg_type_accepted.tcyr (crossos).
 _chk_gate "$ROOT/tests/gates/frontend/struct_arg_type_refused.sh"
+
+# 6.8.6 (the user's D1): a pointer to one struct is not stored in a pointer to another. `var s: *Size = &at;` with `at` a
+# `Pos` compiled with no message and read at.y as a width, and storing it first was a way past the argument's rule above.
+# Refused at the value, once, in a declaration, an assignment, a field, a literal's element, `*pp = q`, a return and one
+# value of several; a handle and a branch of an `if` value too; a generic is judged at the types it is used at. Every
+# target compiles the rows and runs the right ones; crossos/struct_pointer_stores.tcyr has the values.
+_chk_gate "$ROOT/tests/gates/frontend/struct_pointer_store_refused.sh"
+
+# 6.8.6: the first store behind a `case` or a `default` is judged as any other. Right behind the label a vector's first
+# lane and a struct's first word were stored or added with no message, where the line below it is refused.
+_chk_gate "$ROOT/tests/gates/frontend/store_after_switch_label.sh"
+
 # 6.7.23 — the right operand of an operator on a struct: after `*` / `/` it is one factor (`a / b / c` was `a / (b / c)`),
 # parentheses count as its own only when they wrap the whole of it, another struct is refused inside any of them, and a
 # float or a constant given for a struct passed by value over 8 bytes is refused in any call.

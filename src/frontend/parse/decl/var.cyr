@@ -67,7 +67,9 @@ fn _var_srcv(S, noff, pscale, rfi): i64 {
         ERR_MSG(S, "fn does not declare a struct return type", 40);
     }
     if (csid != sid) {
+        var w = _ppd_hold(S, csid, sid);   # 6.8.6
         ERR_MSG(S, "fn return struct-id differs from declared var type", 50);
+        _gth_close(S, w);
     }
     STI(S, GTI(S) + 1);                         # consume '('
     # 6.6.6: the whole call is `_struct_call_emit`, shared with every other call site that needs a destination for

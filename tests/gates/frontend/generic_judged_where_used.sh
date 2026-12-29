@@ -13,6 +13,8 @@
 #   U  the ways to use a generic at an i64: a call below it or above it, `g<i64>`, `&g`, a method, a global's initializer,
 #      another generic, a closure, `#inline`, a fn nothing calls. Q: another generic nothing calls is none
 #   E  what is wrong at every T: refused where it is written, never called
+#   T struct-*, E struct-*, 6.8.6: a struct that is the right one at some T alone, passed by value, copied, declared from a call,
+#      stored in a field, written in a literal, returned. Each of these generics was refused, called at that T or not at all
 #   O  what an `object;` and a `shared;` build give away by the generic's plain name: a base that has an i64 instance, and none
 #      that has not (an error held, one that binds such a base, a slice's width, T used as a struct, a bound i64 misses). A
 #      caller in another object got 0, or a value computed with 0, without a word; its link says now that the name is undefined
@@ -85,6 +87,26 @@
 # mutant: binder_no_hole src/frontend/parse/fn/held.cyr _gth_holes "{ h = _gth_hole(k); }" => "{ }" -> "O object: binds"
 # mutant: binders_read_once src/frontend/parse/fn/held.cyr _gth_holes "_gth_hole_set(fi); ch = 1; }" => "_gth_hole_set(fi); }" -> "O object: two"
 # mutant: stub_no_hole src/frontend/parse/fn/def.cyr _fn_b3_stub "    _gth_hole_set(fi); " => "" -> "O object: stub"
+# mutant: struct_arg_at_once src/frontend/parse/fn/call_args.cyr _sarg_type_errf "    var w = _ppd_hold(S, asid, ps);" => "    var w = 0;" -> "T struct-pass-struct"
+# mutant: struct_field_arg_at_once src/frontend/parse/fn/call_agg.cyr _fla_addr "            var w = _ppd_hold(S, _fla_ft, ps);" => "            var w = 0;" -> "T struct-pass-field"
+# mutant: struct_copy_at_once src/common/util.cyr _AGG_ASSIGN_TYPE_ERR "    var w = _ppd_hold(S, 0 - ts, 0 - td);" => "    var w = 0;" -> "T struct-copy-declared"
+# mutant: struct_result_at_once src/frontend/parse/assign_copy.cyr _agg_sc_err "    var w = _ppd_hold(S, _sc_sid, 0 - td);" => "    var w = 0;" -> "T struct-copy-method"
+# mutant: struct_declared_at_once src/frontend/parse/fn/call_agg.cyr _sc_decl_mismatch "    var w = _ppd_hold(S, sid, 0 - pscale);" => "    var w = 0;" -> "T struct-declared-method"
+# mutant: struct_received_at_once src/frontend/parse/decl/var.cyr _var_srcv "        var w = _ppd_hold(S, csid, sid);" => "        var w = 0;" -> "T struct-declared-call"
+# mutant: struct_field_at_once src/frontend/parse/decl/field.cyr _fsc_type_errf "    var w = _ppd_hold(S, ss, ds);" => "    var w = 0;" -> "T struct-field-stored"
+# mutant: struct_short_at_once src/frontend/parse/decl/struct_lit.cyr _spi_short "    if (_gth_dep(S, _spi_open(S, e), e) == 1) { w = _gth_open(S); }" => "" -> "T struct-literal-short"
+# mutant: struct_return_of_t src/frontend/parse/fn/ret_agg.cyr _rth_at "    return _gth_val(S, st, e);" => "    return 0;" -> "T struct-return-value"
+# mutant: struct_return_of_another src/frontend/parse/fn/ret_agg.cyr _rth_at "        return _ppd_mend(S, vs, rs);" => "        return 0;" -> "T struct-return-struct"
+# mutant: struct_return_own_list src/frontend/parse/fn/ret_agg.cyr _rth_at "    if (_rth_tr(S) == 1) { return 0; }" => "" -> "E struct-returned-its-own-T"
+# mutant: struct_return_wide src/frontend/parse/fn/ret_agg.cyr _ret_err "    var w = _rth_open(S);" => "    var w = 0;" -> "T struct-return-wide"
+# mutant: struct_return_pair src/frontend/parse/fn/call_agg.cyr _pair_ret_late "        var w = _rth_open(S);" => "        var w = 0;" -> "T struct-return-call"
+# mutant: struct_return_small src/frontend/parse/fn/ret_agg.cyr _ret_sid_refuse "    var w = _rth_open(S);" => "    var w = 0;" -> "T struct-return-small"
+# mutant: struct_return_deref src/frontend/parse/fn/ret_agg.cyr _ret_sid_refuse_d "    var w = _rth_open(S);" => "    var w = 0;" -> "T struct-return-deref"
+# mutant: struct_return_pointer src/frontend/parse/fn/def.cyr _ret_ptr_refuse "    var w = _rth_open(S);" => "    var w = 0;" -> "T struct-return-pointer"
+# mutant: struct_return_loud src/frontend/parse/fn/ret_agg.cyr _rth_close "    _panic = 1;\n" => "" -> "T struct-return-stepped"
+# mutant: struct_return_cursor src/frontend/parse/fn/ret_agg.cyr _rth_end "    STI(S, _hl_dx_end(S, st, 5) + 1);\n" => "" -> "T struct-return-over-a-closure"
+# mutant: struct_return_if_held src/frontend/parse/fn/ret_agg.cyr _rth_at "    if (TOKTYP(S, _ie_unparen(S, st, e)) == 15 && STRUCTSZ(S, rs - 1) > 8) { return 0; }" => "" -> "E struct-returned-if"
+# mutant: struct_return_if_twice src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "        if (PEEKT(S) == 15) { return _ret_big_if(S); }\n" => "" -> "E struct-returned-if"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=generic_judged_where_used
@@ -161,6 +183,16 @@ said() {   # <a code of the tables> -> its words
         "CAP "*) _nm=${1#CAP }; _nm=${_nm%.*}; echo "'$_nm' is the address of the closure's copy here - write \`&$_nm\` for the address, or a field: \`${1#CAP }\`" ;;
         "UN "*) echo "undefined variable '${1#UN }' (missing include or enum?)" ;;
         "UA "*) echo "undefined variable '${1#UA }'" ;;
+        "PASS "*) _w=${1#PASS }; echo "cannot pass '${_w% *}' to a parameter of a different struct type in a call to '${_w##* }'" ;;
+        "COPY "*) _w=${1#COPY }; echo "cannot copy '${_w% *}' into a variable of a different struct/vector type: '${_w##* }'" ;;
+        "FCOPY "*) _w=${1#FCOPY }; echo "cannot copy '${_w% *}' into a struct field of a different struct type: '${_w##* }'" ;;
+        DECL) echo "fn return struct-id differs from declared var type" ;;
+        SHORT) echo "missing struct field in initializer" ;;
+        "RET9 "*) _w=${1#RET9 }; echo "a fn returning the 9-16 byte struct \`${_w%% *}\` is returned in two registers, so \`return\` takes a local, a global or a field of that struct, or a call returning it — got \`${_w#* }\`" ;;
+        "RETD "*) _w=${1#RETD }; _v=${_w#* }; echo "a fn returning the struct \`${_w%% *}\` takes a value of that struct, or a pointer to one — got \`${_v%% *}\` (a \`${_v#* }\`)" ;;
+        RETID) echo "struct-return: identifier type != fn ret_sid" ;;
+        RETNS) echo "struct-return: identifier is not struct-typed" ;;
+        RETW) echo "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it" ;;
         *) echo "no such code: $1" ;;
     esac
 }
@@ -272,6 +304,43 @@ closure-if~fn g<T>(x: T, n: i64): i64 { var c = |k| { var v: f64 = if (k) { x } 
 closure-field~fn g<T>(r: *T): i64 { var c = |k| { return idp^(r).a + k; }; return fncall1(c, 1); }~g(&t)~8~g(&w)~FLD idp
 capture~fn g<T>(t: Two<T>): i64 { var c = |k| { return (k + ^t) & 255; }; return fncall1(c, 1); }~g(t32)~2~g(ti)~CAP t.u
 capture-literal~fn g<T>(x: T): i64 { var s = Two<T> { x, x }; var c = |k| { return (k + ^s) & 255; }; return fncall1(c, 1); }~g<i32>(2)~3~g(w)~CAP s.u
+struct-pass~fn g<T>(x: T, b: Px<TT>): i64 { return pxg<T>(^b); }~g(t, pxt)~5~g(w, pxt)~PASS b pxg
+struct-pass-struct~fn g<T>(b: Px<T>): i64 { return pxt_n(^b); }~g(pxt)~5~g(pxi)~PASS b pxt_n
+struct-pass-deref~fn g<T>(p: *Px<T>): i64 { return pxt_n(^*p); }~g(&pxt)~5~g(&pxi)~PASS *p pxt_n
+struct-pass-call~fn g<T>(b: Px<T>): i64 { return pxt_n(^idv(b)) + 1; }~g(pxt)~6~g(pxi)~PASS idv pxt_n
+struct-pass-field~fn g<T>(h: *Pf<T>): i64 { return pxt_n(^h.b); }~g(&pft)~5~g(&pfi)~PASS b pxt_n
+struct-pass-method~fn g<T>(b: Px<T>): i64 { var o = O { 1 }; return o.pn(^b); }~g(pxt)~6~g(pxi)~PASS b O.pn
+struct-pass-second~fn g<T>(x: T, b: Px<T>): i64 { return pick2(1, ^b); }~g(t, pxt)~6~g(w, pxi)~PASS b pick2
+struct-copy-declared~fn g<T>(x: T, b: Px<TT>): i64 { var c: Px<T> ^= b; return c.n; }~g(t, pxt)~5~g(w, pxt)~COPY b c
+struct-copy-assigned~fn g<T>(b: Px<T>): i64 { var c: Px<TT>; c = ^b; return c.n; }~g(pxt)~5~g(pxi)~COPY b c
+struct-copy-deref~fn g<T>(p: *Px<T>): i64 { var c: Px<TT> ^= *p; return c.n; }~g(&pxt)~5~g(&pxi)~COPY *p c
+struct-copy-call~fn g<T>(x: T): i64 { var c: Px<T>; c = ^pxmk(); return c.n; }~g(t)~5~g(w)~COPY pxmk c
+struct-copy-method~fn g<T>(b: Px<T>): i64 { var o = O { 1 }; var c: Px<TT>; c = o.mv(b)^; return c.n; }~g(pxt)~5~g(pxi)~COPY O.mv<Px> c
+struct-copy-field~fn g<T>(h: *Pf<T>): i64 { var c: Px<TT>; c = h.b^; return c.n; }~g(&pft)~5~g(&pfi)~COPY b c
+struct-copy-nested~fn g<T>(b: One<Px<T>>): i64 { var c: One<Px<TT>> ^= b; return c.v.n; }~g<TT>(opt)~5~g<i64>(opi)~COPY b c
+struct-declared-call~fn g<T>(x: T): i64 { var c: Px<T> = pxmk^(); return c.n; }~g(t)~5~g(w)~DECL
+struct-declared-method~fn g<T>(b: Px<T>): i64 { var o = O { 1 }; var c: Px<TT> = o.mv(b)^; return c.n; }~g(pxt)~5~g(pxi)~DECL
+struct-field-stored~fn g<T>(b: Px<T>, h: *Pf<TT>): i64 { h.b = ^b; return h.b.n; }~g(pxt, &pft)~5~g(pxi, &pft)~FCOPY b b
+struct-field-stored-call~fn g<T>(x: T, h: *Pf<TT>): i64 { var b: Px<T>; b.n = 6; h.b = ^idv(b); return h.b.n; }~g(t, &pft)~6~g(w, &pft)~FCOPY idv b
+struct-field-stored-deref~fn g<T>(p: *Px<T>, h: *Pf<TT>): i64 { h.b = ^*p; return h.b.n; }~g(&pxt, &pft)~5~g(&pxi, &pft)~FCOPY *p b
+struct-literal-element~fn g<T>(b: Px<T>): i64 { var y = Pf<TT> { b^, 1 }; return y.b.n; }~g(pxt)~5~g(pxi)~FCOPY b b
+struct-literal-short~fn g<T>(x: T): i64 { var y = Nt { x, 3 ^}; return y.t.b + y.k; }~g(t)~11~g(w)~SHORT
+struct-literal-short-list~fn g<T>(x: T): i64 { var y = Px<TT> { x, 5 ^}; return y.v.b + y.n; }~g(t)~13~g(w)~SHORT
+struct-return-value~fn g<T>(x: T): TT { return ^x; }~g(t).b~8~g(w).b~RET9 TT x
+struct-return-pointed~fn g<T>(p: *T): TT { return ^*p; }~g(&t).b~8~g(&w).b~RET9 TT this expression
+struct-return-struct~fn g<T>(b: Px<T>): Px<TT> { return ^b; }~g(pxt).n~5~g(pxi).n~RETID
+struct-return-parentheses~fn g<T>(b: Px<T>): Px<TT> { return (^b); }~g(pxt).n~5~g(pxi).n~RETID
+struct-return-call~fn g<T>(x: T): Px<T> { return ^pxmk(); }~g(t).n~5~g(w).n~RET9 Px pxmk
+struct-return-deref~fn g<T>(p: *Px<T>): Px<TT> { return ^*p; }~g(&pxt).n~5~g(&pxi).n~RETD Px<TT> *p Px
+struct-return-pointer~fn g<T>(p: *Px<T>): Px<TT> { return ^p; }~g(&pxt).n~5~g(&pxi).n~RETD Px<TT> p *Px
+struct-return-field~fn g<T>(b: Px<T>): TT { return ^b.v; }~g(pxt).b~8~g(pxi).b~RET9 TT b
+struct-return-small~fn g<T>(b: One<T>): One<S1> { return ^b; }~g(o1).v.a~7~g(oi).v.a~RETD One<S1> b One
+struct-return-operator~fn g<T>(x: T): Tz { return x - x^; }~g(tz).a~2~g(w).a~RETW
+struct-return-wide~fn g<T>(x: T): Tz { return ^x; }~g(tz).c~3~g(w).c~RETNS
+struct-return-stepped~fn g<T>(p: *T): Tz { return ^*(p + 0); }~g(&tz).c~3~g(&w).c~RETW
+struct-return-over-a-closure~fn g<T>(p: *T): Tz { return ^*(pw(p, |k| { var u = 1; return u + k; })); }~g(&tz).c~3~g(&w).c~RETW
+struct-return-after-a-closure~fn g<T>(x: T, n: i64): TT { var c = |k| { return k + 1; }; if (fncall1(c, n) > 9) { return ^x; } var y = fncall1(c, 1); return ^x; }~g(t, 1).b~8~g(w, 1).b~RET9 TT x;RET9 TT x
+struct-return-twice~fn g<T>(x: T, n: i64): TT { if (n) { return ^x; } return ^x; }~g(t, 1).b~8~g(w, 1).b~RET9 TT x;RET9 TT x
 ROWS
 cat > "$T/pre" <<'EOF'
 include "lib/alloc.cyr"
@@ -301,7 +370,16 @@ fn twice(x: f64): i64 { return f64_to(x * 2.0); }
 fn idv<U>(z: U): U { return z; }
 fn idp<U>(z: *U): *U { return z; }
 fn zero<U>(): U { return 0; }
-impl O { fn mv<U>(self, z: U): U { return z; } }
+impl O { fn mv<U>(self, z: U): U { return z; } fn pn(self, b: Px<TT>): i64 { return b.n + self.k; } }
+struct Pf<A> { b: Px<A>; k: i64; }
+struct Nt { t: TT; k: i64; }
+fn pxmk(): Px<TT> { var r: Px<TT>; r.v.a = 7; r.v.b = 8; r.n = 5; return r; }
+fn pxt_n(b: Px<TT>): i64 { return b.n; }
+fn pxg<U>(b: Px<U>): i64 { return b.n; }
+fn pick2(k: i64, b: Px<TT>): i64 { return b.n + k; }
+fn pw<U>(z: *U, c): *U { return z; }
+struct Tz { a: i64; b: i64; c: i64; }
+fn Tz_sub(p: Tz, q: Tz): Tz { var r = Tz { p.a + q.a, 0, 0 }; return r; }
 EOF
 cat > "$T/vars" <<'EOF'
     var w = 9; var h: f32 = f32_from(2.5); var t: TT = TT { 7, 8 }; var s: S1 = S1 { 7 };
@@ -312,6 +390,9 @@ cat > "$T/vars" <<'EOF'
     var oo: One<One<f64>>; oo.v = o64; var ooi: One<One<i64>>; ooi.v = oi; var ot: One<One<TT>>; ot.v.v = t;
     var o1: One<S1>; o1.v = s; var pq: Pq<i64, One<S1>>; pq.b = o1; var pqi: Pq<i64, One<i64>>; pqi.b = oi;
     var hp = alloc(24); var pt: *TT = &t; var pw: *i64 = &w;
+    var pxt = pxmk(); var pxi: Px<i64>; pxi.v = 3; pxi.n = 4; var pft: Pf<TT>; pft.b = pxt; var pfi: Pf<i64>; pfi.b = pxi;
+    var tz = Tz { 1, 2, 3 };
+    var opt: One<Px<TT>>; opt.v = pxt; var opi: One<Px<i64>>; opi.v = pxi;
 EOF
 NL=$(($(wc -l < "$T/pre") + 1))
 nrow=0
@@ -329,7 +410,7 @@ while IFS='~' read -r row gen right code wrong codes; do
         comp "$f" "$T/wrong.cyr"; refused "T $row, at an i64 too" "$f"
     done
 done < "$T/rows"
-[ "$nrow" -ge 74 ] || bad "T: $nrow rows were read (floor 74)"
+[ "$nrow" -ge 111 ] || bad "T: $nrow rows were read (floor 111)"
 
 # ── U, Q ──
 GI='fn g<T>(x: T, n: i64): T { return if (n) { x } else { ^1.5 }; }'
@@ -371,6 +452,20 @@ EOF
 } > "$T/want"
 for f in $FEW; do comp "$f" "$T/u.cyr"; refused "U beside another error" "$f"; done
 
+# 6.8.6: ... and in the statement after a return that is held.
+cat > "$T/u.cyr" <<'EOF'
+struct Tz { a: i64; b: i64; c: i64; }
+fn g<T>(x: T, n: i64): Tz { var y = 1; if (n) { return x; y = zz9; } return x; }
+fn m(): i64 { var r = g(5, 1); return r.a; }
+syscall(60, m());
+EOF
+{
+    echo "error:<source>:2:56: $(said RETNS)"
+    echo "error:<source>:2:63: undefined variable 'zz9' (missing include or enum?)"
+    echo "error:<source>:2:77: $(said RETNS)"
+} > "$T/want"
+for f in $FEW; do comp "$f" "$T/u.cyr"; refused "U the statement after a held return" "$f"; done
+
 # A trait and a type that make no dyn are refused at the first source that is printed, which the base's was not.
 cat > "$T/u.cyr" <<'EOF'
 trait Sh { fn sh(self): i64; }
@@ -401,6 +496,7 @@ quiet "a closure of an #inline generic in another" "${IL}#inline\nfn il<U>(q: *U
 quiet "a name bound in an #inline generic in another" "${IL}#inline\nfn il<U>(x: U): i64 { var v = x * 2.0; return v.a; }\nfn g<T>(y: T): i64 { return il(y) + 1; }\nfn m(): i64 { var t = TT { 7, 8 }; return g(t); }\nsyscall(60, m());\n" 15
 quiet "a method result by its name" 'struct O { k: i64; }\nimpl O { fn mv<U>(self, z: U): U { return z; } }\nfn g<T>(x: T): i64 { var o = O { 1 }; var e = o.mv(x); return f64_to(e + 1.5); }\nsyscall(60, g(2.5));\n' 4
 
+quiet "a struct returned by an #inline generic in another" 'struct Tz { a: i64; b: i64; c: i64; }\n#inline\nfn il<U>(z: U): Tz { return z; }\nfn g<T>(x: T): Tz { return il(x); }\nfn m(): i64 { var t = Tz { 1, 2, 3 }; return g(t).c; }\nsyscall(60, m());\n' 3
 quiet "a name of an operator's result" 'fn idv<U>(z: U): U { return z; }\nfn g<T>(x: T): i64 { var e = idv(x) + x; return f64_to(e + 1.5); }\nsyscall(60, g(2.5));\n' 6
 
 # ── E ──
@@ -443,6 +539,14 @@ beside-another-statement~fn g<T>(r: *T): i64 { var q = idp(r).a; ^zz9 = 1; retur
 dyn-deref~fn g<T>(h: *T): i64 { return show(^*h); }~DX
 literal-fields~fn g<T>(x: T): i64 { var s = TT { x, 0 }; var c = |k| k + ^s; return fncall1(c, 1); }~CAP s.a
 literal-targs~fn g<T>(x: T): i64 { var s = Two<i64> { x, 0 }; var c = |k| k + ^s; return fncall1(c, 1); }~CAP s.u
+struct-of-another-name~fn g<T>(x: T, b: One<TT>): i64 { return pxg<T>(^b); }~PASS b pxg
+struct-of-another-second~fn g<T>(b: Pq<T, TT>): i64 { var c: Pq<TT, S1>; c = ^b; return 1; }~COPY b c
+struct-field-of-another~fn g<T>(b: One<T>, h: *Pf<TT>): i64 { h.b = ^b; return 1; }~FCOPY b b
+struct-declared-another~fn g<T>(x: T): i64 { var c: One<T> = pxmk^(); return 1; }~DECL
+struct-literal-short~fn g<T>(x: T): i64 { var y = Nt { 1, 3 ^}; return y.k; }~SHORT
+struct-returned-another~fn g<T>(b: One<T>): Px<TT> { return ^b; }~RETID
+struct-returned-its-own-T~fn g<T>(x: T): Px<T> { return ^x; }~RET9 Px x
+struct-returned-if~fn g<T>(x: T, n: i64): Tz { return ^if (n) { x } else { x }; }~RETW
 ROWS
 { cat "$T/pre"; printf 'fn plain(n: i64): i64 { return n; }\nfn count<U>(z: U): i64 { return 1; }\nfn pick<U>(z: U, n: i64): U { return z; }\n'; } > "$T/epre"
 NE=$(($(wc -l < "$T/epre") + 1))
@@ -454,7 +558,7 @@ while IFS='~' read -r row gen codes; do
     wants "$NE" "$gen" "$codes"
     for f in $FEW; do comp "$f" "$T/e.cyr"; refused "E $row" "$f"; done
 done < "$T/erows"
-[ "$erow" -ge 37 ] || bad "E: $erow rows were read (floor 37)"
+[ "$erow" -ge 45 ] || bad "E: $erow rows were read (floor 45)"
 
 # ── O ── (`object;` and `shared;` are x86_64 ELF's alone)
 # `one` and `two` bind each other, and `two` is written above what makes it one of these.

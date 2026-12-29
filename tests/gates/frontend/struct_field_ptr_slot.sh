@@ -134,7 +134,7 @@
 #   M-FG6 `_gs_recv_wrap` without the stepped pointer    -> G15
 #   M-FG7 `_gs_recv_pnm` reading no local                -> G14
 #   M-FG8 `_gs_recv_dot` typing an operand too           -> GK4 (withdrawn 2026-12-21: see below)
-# mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _spd_flit(S, ps, t0, _sfw_fn);" => "" -> "F9b "
+# mutant: M-FS1 src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _spd_flit(S, ps, t0, lfn);" => "" -> "F9b "
 # mutant: M-FS2 src/frontend/parse/decl/struct_copy.cyr _spd_decl "{ return _spd_fdecl(S, sid, start, ann); }" => "{ return 0; }" -> "F9a "
 # mutant: M-FS3 src/frontend/parse/decl/struct_copy.cyr _gci_init "    if (_spd_gzf(S, dgv, gps, dnoff) == 1) { return 1; }" => "" -> "F4 "
 # mutant: M-FS4 src/frontend/parse/decl/struct_copy.cyr _psv_rvn "        if (_psv_rvf(S, ti, e, sid) == 1) { return 1; }" => "" -> "F7 "
@@ -286,7 +286,7 @@ echo "=== F (a34): a struct-typed field value into a *S slot of its own S is the
 printf '%s\n' 'struct P3 { x; y; z; }' 'struct O { s: P3; k; }' 'struct W { p: *P3; n; }' 'var GO: O = O { 7, 8, 9, 1 };' \
   'fn rp(): *P3 { return GO.s; }' 'fn main(): i64 { var w: W = W { GO.s, 1 }; return rp(); }' 'syscall(60, main());' > "$T/F0.cyr"
 # the twin: rp's `return &GO;` (`&GO + offsetof(O, s)`, s the first field) — the same code, so GO's layout
-sed 's/return GO.s; }$/return \&GO; }/' "$T/F0.cyr" > "$T/F0t.cyr"
+sed 's/^fn rp(): \*P3 { return GO.s; }$/fn rp(): *O { return \&GO; }/' "$T/F0.cyr" > "$T/F0t.cyr"
 rows=$((rows + 1))
 for leg in $(legs); do
     [ "$leg" = pe ] && [ "$WINE" -eq 0 ] && continue

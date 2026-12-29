@@ -76,10 +76,10 @@ fn d0_h(): i64 { var p: *S0 = &GT0; var x = S0 { }; var h: S0 = &x; *p = h; zero
 fn d0_gq(): i64 { var p: *S0 = &GT0; *p = GQ0; zero0(&GL0); var r = c0(); set0(&GL0); return r; }
 fn d0_cq(): i64 { var p: *S0 = &GT0; *p = gq0(); zero0(&GL0); var r = c0(); set0(&GL0); return r; }
 fn d0_ut(): i64 { var p: *S0 = &GT0; fillee(&GT0, 0); var x = UW; *p = x; var r = ub(&GT0, 0, 99); zero0(&GT0); return r; }
-fn d0_loc(): i64 { var o = O0 { 99 }; var p: *S0 = &o; var l = S0 { }; *p = l; zero0(&l); return val0(p) + (o.g != 99) * 1000000000; }
-fn d0_locc(): i64 { var o = O0 { 99 }; var p: *S0 = &o; *p = mk0(); return val0(p) + (o.g != 99) * 1000000000; }
-fn d0_locd(): i64 { var o = O0 { 99 }; var p: *S0 = &o; var x = S0 { }; var q: *S0 = &x; *p = *q; zero0(&x); return val0(p) + (o.g != 99) * 1000000000; }
-fn d0_locu(): i64 { var o = O0 { 99 }; var p: *S0 = &o; fillee(p, 0); var x = UW; *p = x; return ub(p, 0, 99); }
+fn d0_loc(): i64 { var o = O0 { 99 }; var p: *S0 = &o + 0; var l = S0 { }; *p = l; zero0(&l); return val0(p) + (o.g != 99) * 1000000000; }
+fn d0_locc(): i64 { var o = O0 { 99 }; var p: *S0 = &o + 0; *p = mk0(); return val0(p) + (o.g != 99) * 1000000000; }
+fn d0_locd(): i64 { var o = O0 { 99 }; var p: *S0 = &o + 0; var x = S0 { }; var q: *S0 = &x; *p = *q; zero0(&x); return val0(p) + (o.g != 99) * 1000000000; }
+fn d0_locu(): i64 { var o = O0 { 99 }; var p: *S0 = &o + 0; fillee(p, 0); var x = UW; *p = x; return ub(p, 0, 99); }
 fn d0_P(): i64 { var l = S0 { }; *GP0 = l; zero0(&l); return c0(); }
 fn d0_ar(): i64 { var p: *S0 = &GT0; var l = S0 { }; *(p + 0) = l; zero0(&l); return c0(); }
 fn d0_cl(): i64 { var l = S0 { }; *gp0() = l; zero0(&l); return c0(); }
@@ -155,10 +155,10 @@ fn d3_h(): i64 { var p: *S3 = &GT3; var x = S3 { 1, 2, 3 }; var h: S3 = &x; *p =
 fn d3_gq(): i64 { var p: *S3 = &GT3; *p = GQ3; zero3(&GL3); var r = c3(); set3(&GL3); return r; }
 fn d3_cq(): i64 { var p: *S3 = &GT3; *p = gq3(); zero3(&GL3); var r = c3(); set3(&GL3); return r; }
 fn d3_ut(): i64 { var p: *S3 = &GT3; fillee(&GT3, 3); var x = UW; *p = x; var r = ub(&GT3, 3, 99); zero3(&GT3); return r; }
-fn d3_loc(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o; var l = S3 { 1, 2, 3 }; *p = l; zero3(&l); return val3(p) + (o.g != 99) * 1000000000; }
-fn d3_locc(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o; *p = mk3(); return val3(p) + (o.g != 99) * 1000000000; }
-fn d3_locd(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o; var x = S3 { 1, 2, 3 }; var q: *S3 = &x; *p = *q; zero3(&x); return val3(p) + (o.g != 99) * 1000000000; }
-fn d3_locu(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o; fillee(p, 3); var x = UW; *p = x; return ub(p, 3, 99); }
+fn d3_loc(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o + 0; var l = S3 { 1, 2, 3 }; *p = l; zero3(&l); return val3(p) + (o.g != 99) * 1000000000; }
+fn d3_locc(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o + 0; *p = mk3(); return val3(p) + (o.g != 99) * 1000000000; }
+fn d3_locd(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o + 0; var x = S3 { 1, 2, 3 }; var q: *S3 = &x; *p = *q; zero3(&x); return val3(p) + (o.g != 99) * 1000000000; }
+fn d3_locu(): i64 { var o = O3 { 0, 0, 0, 99 }; var p: *S3 = &o + 0; fillee(p, 3); var x = UW; *p = x; return ub(p, 3, 99); }
 fn d3_P(): i64 { var l = S3 { 1, 2, 3 }; *GP3 = l; zero3(&l); return c3(); }
 fn d3_ar(): i64 { var p: *S3 = &GT3; var l = S3 { 1, 2, 3 }; *(p + 0) = l; zero3(&l); return c3(); }
 fn d3_cl(): i64 { var l = S3 { 1, 2, 3 }; *gp3() = l; zero3(&l); return c3(); }
@@ -219,10 +219,10 @@ fn d4_h(): i64 { var p: *S4 = &GT4; var x = S4 { 1, 2 }; var h: S4 = &x; *p = h;
 fn d4_gq(): i64 { var p: *S4 = &GT4; *p = GQ4; zero4(&GL4); var r = c4(); set4(&GL4); return r; }
 fn d4_cq(): i64 { var p: *S4 = &GT4; *p = gq4(); zero4(&GL4); var r = c4(); set4(&GL4); return r; }
 fn d4_ut(): i64 { var p: *S4 = &GT4; fillee(&GT4, 4); var x = UW; *p = x; var r = ub(&GT4, 4, 99); zero4(&GT4); return r; }
-fn d4_loc(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o; var l = S4 { 1, 2 }; *p = l; zero4(&l); return val4(p) + (o.g != 99) * 1000000000; }
-fn d4_locc(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o; *p = mk4(); return val4(p) + (o.g != 99) * 1000000000; }
-fn d4_locd(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o; var x = S4 { 1, 2 }; var q: *S4 = &x; *p = *q; zero4(&x); return val4(p) + (o.g != 99) * 1000000000; }
-fn d4_locu(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o; fillee(p, 4); var x = UW; *p = x; return ub(p, 4, 99); }
+fn d4_loc(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o + 0; var l = S4 { 1, 2 }; *p = l; zero4(&l); return val4(p) + (o.g != 99) * 1000000000; }
+fn d4_locc(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o + 0; *p = mk4(); return val4(p) + (o.g != 99) * 1000000000; }
+fn d4_locd(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o + 0; var x = S4 { 1, 2 }; var q: *S4 = &x; *p = *q; zero4(&x); return val4(p) + (o.g != 99) * 1000000000; }
+fn d4_locu(): i64 { var o = O4 { 0, 0, 99 }; var p: *S4 = &o + 0; fillee(p, 4); var x = UW; *p = x; return ub(p, 4, 99); }
 fn d4_P(): i64 { var l = S4 { 1, 2 }; *GP4 = l; zero4(&l); return c4(); }
 fn d4_ar(): i64 { var p: *S4 = &GT4; var l = S4 { 1, 2 }; *(p + 0) = l; zero4(&l); return c4(); }
 fn d4_cl(): i64 { var l = S4 { 1, 2 }; *gp4() = l; zero4(&l); return c4(); }
@@ -273,10 +273,10 @@ fn d5_h(): i64 { var p: *S5 = &GT5; var x = S5 { 1, 2, 3, 4, 5 }; var h: S5 = &x
 fn d5_gq(): i64 { var p: *S5 = &GT5; *p = GQ5; zero5(&GL5); var r = c5(); set5(&GL5); return r; }
 fn d5_cq(): i64 { var p: *S5 = &GT5; *p = gq5(); zero5(&GL5); var r = c5(); set5(&GL5); return r; }
 fn d5_ut(): i64 { var p: *S5 = &GT5; fillee(&GT5, 5); var x = UW; *p = x; var r = ub(&GT5, 5, 99); zero5(&GT5); return r; }
-fn d5_loc(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o; var l = S5 { 1, 2, 3, 4, 5 }; *p = l; zero5(&l); return val5(p) + (o.g != 99) * 1000000000; }
-fn d5_locc(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o; *p = mk5(); return val5(p) + (o.g != 99) * 1000000000; }
-fn d5_locd(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o; var x = S5 { 1, 2, 3, 4, 5 }; var q: *S5 = &x; *p = *q; zero5(&x); return val5(p) + (o.g != 99) * 1000000000; }
-fn d5_locu(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o; fillee(p, 5); var x = UW; *p = x; return ub(p, 5, 99); }
+fn d5_loc(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o + 0; var l = S5 { 1, 2, 3, 4, 5 }; *p = l; zero5(&l); return val5(p) + (o.g != 99) * 1000000000; }
+fn d5_locc(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o + 0; *p = mk5(); return val5(p) + (o.g != 99) * 1000000000; }
+fn d5_locd(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o + 0; var x = S5 { 1, 2, 3, 4, 5 }; var q: *S5 = &x; *p = *q; zero5(&x); return val5(p) + (o.g != 99) * 1000000000; }
+fn d5_locu(): i64 { var o = O5 { 0, 0, 0, 0, 0, 99 }; var p: *S5 = &o + 0; fillee(p, 5); var x = UW; *p = x; return ub(p, 5, 99); }
 fn d5_P(): i64 { var l = S5 { 1, 2, 3, 4, 5 }; *GP5 = l; zero5(&l); return c5(); }
 fn d5_ar(): i64 { var p: *S5 = &GT5; var l = S5 { 1, 2, 3, 4, 5 }; *(p + 0) = l; zero5(&l); return c5(); }
 fn d5_cl(): i64 { var l = S5 { 1, 2, 3, 4, 5 }; *gp5() = l; zero5(&l); return c5(); }
@@ -327,10 +327,10 @@ fn d6_h(): i64 { var p: *S6 = &GT6; var x = S6 { 1, 2, 3 }; var h: S6 = &x; *p =
 fn d6_gq(): i64 { var p: *S6 = &GT6; *p = GQ6; zero6(&GL6); var r = c6(); set6(&GL6); return r; }
 fn d6_cq(): i64 { var p: *S6 = &GT6; *p = gq6(); zero6(&GL6); var r = c6(); set6(&GL6); return r; }
 fn d6_ut(): i64 { var p: *S6 = &GT6; fillee(&GT6, 6); var x = UW; *p = x; var r = ub(&GT6, 6, 99); zero6(&GT6); return r; }
-fn d6_loc(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o; var l = S6 { 1, 2, 3 }; *p = l; zero6(&l); return val6(p) + (o.g != 99) * 1000000000; }
-fn d6_locc(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o; *p = mk6(); return val6(p) + (o.g != 99) * 1000000000; }
-fn d6_locd(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o; var x = S6 { 1, 2, 3 }; var q: *S6 = &x; *p = *q; zero6(&x); return val6(p) + (o.g != 99) * 1000000000; }
-fn d6_locu(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o; fillee(p, 6); var x = UW; *p = x; return ub(p, 6, 99); }
+fn d6_loc(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o + 0; var l = S6 { 1, 2, 3 }; *p = l; zero6(&l); return val6(p) + (o.g != 99) * 1000000000; }
+fn d6_locc(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o + 0; *p = mk6(); return val6(p) + (o.g != 99) * 1000000000; }
+fn d6_locd(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o + 0; var x = S6 { 1, 2, 3 }; var q: *S6 = &x; *p = *q; zero6(&x); return val6(p) + (o.g != 99) * 1000000000; }
+fn d6_locu(): i64 { var o = O6 { 0, 0, 0, 99 }; var p: *S6 = &o + 0; fillee(p, 6); var x = UW; *p = x; return ub(p, 6, 99); }
 fn d6_P(): i64 { var l = S6 { 1, 2, 3 }; *GP6 = l; zero6(&l); return c6(); }
 fn d6_ar(): i64 { var p: *S6 = &GT6; var l = S6 { 1, 2, 3 }; *(p + 0) = l; zero6(&l); return c6(); }
 fn d6_cl(): i64 { var l = S6 { 1, 2, 3 }; *gp6() = l; zero6(&l); return c6(); }
@@ -381,10 +381,10 @@ fn d7_h(): i64 { var p: *S7 = &GT7; var x = S7 { 1, 2, 3, 4, 5, 6, 7 }; var h: S
 fn d7_gq(): i64 { var p: *S7 = &GT7; *p = GQ7; zero7(&GL7); var r = c7(); set7(&GL7); return r; }
 fn d7_cq(): i64 { var p: *S7 = &GT7; *p = gq7(); zero7(&GL7); var r = c7(); set7(&GL7); return r; }
 fn d7_ut(): i64 { var p: *S7 = &GT7; fillee(&GT7, 7); var x = UW; *p = x; var r = ub(&GT7, 7, 99); zero7(&GT7); return r; }
-fn d7_loc(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o; var l = S7 { 1, 2, 3, 4, 5, 6, 7 }; *p = l; zero7(&l); return val7(p) + (o.g != 99) * 1000000000; }
-fn d7_locc(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o; *p = mk7(); return val7(p) + (o.g != 99) * 1000000000; }
-fn d7_locd(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o; var x = S7 { 1, 2, 3, 4, 5, 6, 7 }; var q: *S7 = &x; *p = *q; zero7(&x); return val7(p) + (o.g != 99) * 1000000000; }
-fn d7_locu(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o; fillee(p, 7); var x = UW; *p = x; return ub(p, 7, 99); }
+fn d7_loc(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o + 0; var l = S7 { 1, 2, 3, 4, 5, 6, 7 }; *p = l; zero7(&l); return val7(p) + (o.g != 99) * 1000000000; }
+fn d7_locc(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o + 0; *p = mk7(); return val7(p) + (o.g != 99) * 1000000000; }
+fn d7_locd(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o + 0; var x = S7 { 1, 2, 3, 4, 5, 6, 7 }; var q: *S7 = &x; *p = *q; zero7(&x); return val7(p) + (o.g != 99) * 1000000000; }
+fn d7_locu(): i64 { var o = O7 { 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S7 = &o + 0; fillee(p, 7); var x = UW; *p = x; return ub(p, 7, 99); }
 fn d7_P(): i64 { var l = S7 { 1, 2, 3, 4, 5, 6, 7 }; *GP7 = l; zero7(&l); return c7(); }
 fn d7_ar(): i64 { var p: *S7 = &GT7; var l = S7 { 1, 2, 3, 4, 5, 6, 7 }; *(p + 0) = l; zero7(&l); return c7(); }
 fn d7_cl(): i64 { var l = S7 { 1, 2, 3, 4, 5, 6, 7 }; *gp7() = l; zero7(&l); return c7(); }
@@ -435,10 +435,10 @@ fn d8_h(): i64 { var p: *S8 = &GT8; var x = S8 { 1, 2 }; var h: S8 = &x; *p = h;
 fn d8_gq(): i64 { var p: *S8 = &GT8; *p = GQ8; zero8(&GL8); var r = c8(); set8(&GL8); return r; }
 fn d8_cq(): i64 { var p: *S8 = &GT8; *p = gq8(); zero8(&GL8); var r = c8(); set8(&GL8); return r; }
 fn d8_ut(): i64 { var p: *S8 = &GT8; fillee(&GT8, 8); var x = UW; *p = x; var r = ub(&GT8, 8, 99); zero8(&GT8); return r; }
-fn d8_loc(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o; var l = S8 { 1, 2 }; *p = l; zero8(&l); return val8(p) + (o.g != 99) * 1000000000; }
-fn d8_locc(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o; *p = mk8(); return val8(p) + (o.g != 99) * 1000000000; }
-fn d8_locd(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o; var x = S8 { 1, 2 }; var q: *S8 = &x; *p = *q; zero8(&x); return val8(p) + (o.g != 99) * 1000000000; }
-fn d8_locu(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o; fillee(p, 8); var x = UW; *p = x; return ub(p, 8, 99); }
+fn d8_loc(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o + 0; var l = S8 { 1, 2 }; *p = l; zero8(&l); return val8(p) + (o.g != 99) * 1000000000; }
+fn d8_locc(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o + 0; *p = mk8(); return val8(p) + (o.g != 99) * 1000000000; }
+fn d8_locd(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o + 0; var x = S8 { 1, 2 }; var q: *S8 = &x; *p = *q; zero8(&x); return val8(p) + (o.g != 99) * 1000000000; }
+fn d8_locu(): i64 { var o = O8 { 0, 0, 99 }; var p: *S8 = &o + 0; fillee(p, 8); var x = UW; *p = x; return ub(p, 8, 99); }
 fn d8_P(): i64 { var l = S8 { 1, 2 }; *GP8 = l; zero8(&l); return c8(); }
 fn d8_ar(): i64 { var p: *S8 = &GT8; var l = S8 { 1, 2 }; *(p + 0) = l; zero8(&l); return c8(); }
 fn d8_cl(): i64 { var l = S8 { 1, 2 }; *gp8() = l; zero8(&l); return c8(); }
@@ -489,10 +489,10 @@ fn d9_h(): i64 { var p: *S9 = &GT9; var x = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; va
 fn d9_gq(): i64 { var p: *S9 = &GT9; *p = GQ9; zero9(&GL9); var r = c9(); set9(&GL9); return r; }
 fn d9_cq(): i64 { var p: *S9 = &GT9; *p = gq9(); zero9(&GL9); var r = c9(); set9(&GL9); return r; }
 fn d9_ut(): i64 { var p: *S9 = &GT9; fillee(&GT9, 9); var x = UW; *p = x; var r = ub(&GT9, 9, 99); zero9(&GT9); return r; }
-fn d9_loc(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o; var l = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; *p = l; zero9(&l); return val9(p) + (o.g != 99) * 1000000000; }
-fn d9_locc(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o; *p = mk9(); return val9(p) + (o.g != 99) * 1000000000; }
-fn d9_locd(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o; var x = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; var q: *S9 = &x; *p = *q; zero9(&x); return val9(p) + (o.g != 99) * 1000000000; }
-fn d9_locu(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o; fillee(p, 9); var x = UW; *p = x; return ub(p, 9, 99); }
+fn d9_loc(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o + 0; var l = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; *p = l; zero9(&l); return val9(p) + (o.g != 99) * 1000000000; }
+fn d9_locc(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o + 0; *p = mk9(); return val9(p) + (o.g != 99) * 1000000000; }
+fn d9_locd(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o + 0; var x = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; var q: *S9 = &x; *p = *q; zero9(&x); return val9(p) + (o.g != 99) * 1000000000; }
+fn d9_locu(): i64 { var o = O9 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 99 }; var p: *S9 = &o + 0; fillee(p, 9); var x = UW; *p = x; return ub(p, 9, 99); }
 fn d9_P(): i64 { var l = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; *GP9 = l; zero9(&l); return c9(); }
 fn d9_ar(): i64 { var p: *S9 = &GT9; var l = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; *(p + 0) = l; zero9(&l); return c9(); }
 fn d9_cl(): i64 { var l = S9 { 1, 2, 3, 4, 5, 6, 7, 8, 9 }; *gp9() = l; zero9(&l); return c9(); }
@@ -555,10 +555,10 @@ fn dw_main(): i64 {
 }
 fn dw_zero(): i64 { var s = S { 1, 2 }; var p: *S = &s; *p = 0; return s.a * 10 + s.b; }
 fn dH_ut(): i64 { var p: *SH = &GTH; fillee(&GTH, 16); var x = UW; *p = x; var r = ub(&GTH, 16, 99); zeroH(&GTH); return r; }
-fn dH_loc(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o; var l = SH { 1, 2 }; *p = l; zeroH(&l); return valH(p) + (o.g != 99) * 1000000000; }
-fn dH_locc(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o; *p = mkH(); return valH(p) + (o.g != 99) * 1000000000; }
-fn dH_locd(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o; var x = SH { 1, 2 }; var q: *SH = &x; *p = *q; zeroH(&x); return valH(p) + (o.g != 99) * 1000000000; }
-fn dH_locu(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o; fillee(p, 16); var x = UW; *p = x; return ub(p, 16, 99); }
+fn dH_loc(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o + 0; var l = SH { 1, 2 }; *p = l; zeroH(&l); return valH(p) + (o.g != 99) * 1000000000; }
+fn dH_locc(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o + 0; *p = mkH(); return valH(p) + (o.g != 99) * 1000000000; }
+fn dH_locd(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o + 0; var x = SH { 1, 2 }; var q: *SH = &x; *p = *q; zeroH(&x); return valH(p) + (o.g != 99) * 1000000000; }
+fn dH_locu(): i64 { var o = OH { 0, 0, 99 }; var p: *SH = &o + 0; fillee(p, 16); var x = UW; *p = x; return ub(p, 16, 99); }
 fn dH_P(): i64 { var l = SH { 1, 2 }; *GPH = l; zeroH(&l); return cH(); }
 fn dH_ar(): i64 { var p: *SH = &GTH; var l = SH { 1, 2 }; *(p + 0) = l; zeroH(&l); return cH(); }
 fn dH_cl(): i64 { var l = SH { 1, 2 }; *gpH() = l; zeroH(&l); return cH(); }
@@ -609,10 +609,10 @@ fn dT_h(): i64 { var p: *ST = &GTT; var x = ST { 1, 2, 3 }; var h: ST = &x; *p =
 fn dT_gq(): i64 { var p: *ST = &GTT; *p = GQT; zeroT(&GLT); var r = cT(); setT(&GLT); return r; }
 fn dT_cq(): i64 { var p: *ST = &GTT; *p = gqT(); zeroT(&GLT); var r = cT(); setT(&GLT); return r; }
 fn dT_ut(): i64 { var p: *ST = &GTT; fillee(&GTT, 24); var x = UW; *p = x; var r = ub(&GTT, 24, 99); zeroT(&GTT); return r; }
-fn dT_loc(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o; var l = ST { 1, 2, 3 }; *p = l; zeroT(&l); return valT(p) + (o.g != 99) * 1000000000; }
-fn dT_locc(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o; *p = mkT(); return valT(p) + (o.g != 99) * 1000000000; }
-fn dT_locd(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o; var x = ST { 1, 2, 3 }; var q: *ST = &x; *p = *q; zeroT(&x); return valT(p) + (o.g != 99) * 1000000000; }
-fn dT_locu(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o; fillee(p, 24); var x = UW; *p = x; return ub(p, 24, 99); }
+fn dT_loc(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o + 0; var l = ST { 1, 2, 3 }; *p = l; zeroT(&l); return valT(p) + (o.g != 99) * 1000000000; }
+fn dT_locc(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o + 0; *p = mkT(); return valT(p) + (o.g != 99) * 1000000000; }
+fn dT_locd(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o + 0; var x = ST { 1, 2, 3 }; var q: *ST = &x; *p = *q; zeroT(&x); return valT(p) + (o.g != 99) * 1000000000; }
+fn dT_locu(): i64 { var o = OT { 0, 0, 0, 99 }; var p: *ST = &o + 0; fillee(p, 24); var x = UW; *p = x; return ub(p, 24, 99); }
 fn dT_P(): i64 { var l = ST { 1, 2, 3 }; *GPT = l; zeroT(&l); return cT(); }
 fn dT_ar(): i64 { var p: *ST = &GTT; var l = ST { 1, 2, 3 }; *(p + 0) = l; zeroT(&l); return cT(); }
 fn dT_cl(): i64 { var l = ST { 1, 2, 3 }; *gpT() = l; zeroT(&l); return cT(); }

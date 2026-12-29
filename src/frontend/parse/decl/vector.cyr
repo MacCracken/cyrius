@@ -1138,6 +1138,7 @@ fn _vsc_rt_at(S): i64 {
     if (GIDEP(S) != 0) { return 0 - 1; }
     if (_cur_fn_ix < 0) { return 0 - 1; }
     var o = _gen_def_open(S, _cur_fn_ix);
+    if (_rdef_loser(S, _cur_fn_ix) == 1) { o = _gen_open_at(S, _rpd_ti); }   # 6.8.6: a redefined fn's earlier one
     if (o < 0) { return 0 - 1; }
     var c = _call_close(S, o) + 1;
     if (TOKTYP(S, c) != 49) { return 0 - 1; }
@@ -1437,14 +1438,37 @@ fn _vsl_cstore(S, s, eq): i64 {
     if (tx == 41 || tx == 28) { return 1; }
     return 0;
 }
-# The first token of the statement whose `=` is token `eq` (after `;` `{` `}`, or a `for (`), else -1.
+# The first token of the statement whose `=` is token `eq` (after `;` `{` `}`, a switch label or a `for (`), else -1.
 fn _vsl_sbeg(S, eq): i64 {
     var k = _bk_open(S, eq - 1, 0);
     if (k < 0) { return 0; }
     var t = TOKTYP(S, k);
-    if (t == 5 || t == 13 || t == 14) { return k + 1; }
+    if (t == 5 || t == 13 || t == 14) { return _vsl_lbl(S, k + 1, eq); }
     if (_bk_for(S, k) == 1) { return k + 1; }
     return 0 - 1;
+}
+# ⛔ 6.8.6 — A STORE RIGHT AFTER A SWITCH LABEL STARTS AFTER THE LABEL. `case 1: s.a = mk2(4, 7);` read `case` as the
+# statement's first token, so no destination was seen and the vector's lane 0 was stored, silently, where the store
+# below the first one is refused (6.7.16's D100); `case 1: y += mk3();` added the struct's first word (6.7.17's D15),
+# and a refused field was named 'case 1: h.k'. From token s, past every `case v:` / `default:` before `eq`; a label
+# whose value ends in a brace leaves its `:` alone here. CHANGELOG [6.8.6]
+fn _vsl_lbl(S, s, eq): i64 {
+    while (s < eq) {
+        var t = TOKTYP(S, s);
+        if (t != 49) {
+            if (t != 58) { if (t != 59) { return s; } }
+            var d = 0;
+            while (t != 49 || d > 0) {   # the label's own `:`, not one in a group
+                s = s + 1;
+                if (s >= eq) { return s; }
+                t = TOKTYP(S, s);
+                if (t == 10 || t == 13 || t == 28) { d = d + 1; }
+                if (t == 11 || t == 14 || t == 29) { d = d - 1; }
+            }
+        }
+        s = s + 1;
+    }
+    return s;
 }
 # 1 = a `,` at the depth of [s, eq) (`a, b = f()`).
 fn _vsl_comma(S, s, eq): i64 {

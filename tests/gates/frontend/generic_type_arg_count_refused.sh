@@ -25,7 +25,8 @@
 #       `fn g2<A, B>` ("2 type arguments, 3 given")
 #   B   a generic body with two instances reports once
 #   X   --syntax-only says nothing (rc 0)
-#   E   `Box<i64,>` keeps its refusal of an empty argument ("a type argument is a type name, got '>'")
+#   E   `Box<i64,>` keeps its refusal of an empty argument ("a type argument is a type name, got '>'"); 6.8.6: one
+#       before a `,` says that alone (E2-E7: `Box<,Pt>` said "'Box' takes 1 type argument, 2 given" beside it)
 #   C   controls, unchanged: `Box<i64>`, `Pair<i32, Pt>`, `Box<Box<i64>>`, `Box<Box<Pt>>`, `g<i32>(5)` and
 #       `sizeof(Pair<i64, Pt>)` build and exit 38 on x86_64, aarch64 (qemu), cx (cxvm) and PE (wine)
 #   A   R1 and F1 refused with the same line by the aarch64, cx and PE compilers
@@ -33,6 +34,8 @@
 # MUTATION (2026-10-20): CYCC = the lane's previous compiler (f201704a2, before the fix) -> RED 26: every R, P,
 # F and B row and A [pe] (each builds, or P6 / P7 / F6 report the enclosing statement's errors instead); X, E,
 # C and A [a64] / [cx] green (those two cross compilers are built from the tree's src).
+# mutant: empty_argument_counted src/frontend/parse/fn/generic.cyr _ta_extra "said = 1; gk = 0;" => "said = 1;" -> "E2: "
+# mutant: second_empty_said src/frontend/parse/fn/generic.cyr _ta_extra "if (said == 0) { _parse_one_type_arg(S); }" => "_parse_one_type_arg(S);" -> "E6: "
 #
 #   M   (6.7.17, the user's D7, 2026-10-22: "Refuse it by name") AN EXPLICIT TYPE-ARGUMENT CALL UNDER
 #       CYRIUS_MONOMORPH=0: `g<i32>(3)` of a defined `fn g<T>` was "undefined function 'g'" (the explicit arm was
@@ -179,6 +182,16 @@ else bad "X: --syntax-only rc $rc: $(grep '^error' "$D/x.err" | head -1)"; fi
 # ── E: an empty argument keeps its refusal ───────────────────────────────────────────────────────────────────
 printf '%s\nfn main(): i64 { var b: Box<i64,>; b.n = 3; return b.n; }\n' "$BX" > "$D/e1.cyr"
 one e1 "2:33: a type argument is a type name, got '>'" "E1: Box<i64,>"
+emp() {   # <name> <line:col> <the token> <the list and its use>: the empty argument is the one error
+    printf 'struct Pt { x; y; }\n%s\nstruct Pair<A, B> { a: A; b: B; }\nfn g<T>(x: T): i64 { return x; }\nfn main(): i64 { %s return 3; }\n' "$BX" "$4" > "$D/$1.cyr"
+    one "$1" "$2: a type argument is a type name, got '$3'" "$(echo "$1" | tr e E): $4"
+}
+emp e2 5:29 , 'var b: Box<,Pt>;'
+emp e3 5:33 , 'var b: Pair<Pt,,Pt>;'
+emp e4 5:20 , 'g<,Pt>(1);'
+emp e5 5:33 , 'var b: Box<Box<,Pt>>;'
+emp e6 5:29 , 'var b: Box<,>;'
+emp e7 5:33 , 'var b: Pair<Pt,,>;'
 
 # ── C: controls, every leg ───────────────────────────────────────────────────────────────────────────────────
 cat > "$D/c.cyr" <<'EOF'
@@ -318,5 +331,5 @@ one m1 "2:33: $NM" "A [macho]: M1" "CYRIUS_MONOMORPH=0 CYRIUS_MACHO=1 $CC"
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: $G — a type-argument list longer than its generic declares is refused once, at the first extra argument (the user's D5): the filed repros (R), every struct position (P) and fn-call position (F), a generic body once (B), silent under --syntax-only (X), an empty argument as before (E), an explicit call under CYRIUS_MONOMORPH=0 refused by name (M, 6.7.17's D7), the controls on x86_64 / aarch64 / cx / PE (C) and the refusal from every cross compiler (A)"
+echo "PASS: $G — a type-argument list longer than its generic declares is refused once, at the first extra argument (the user's D5): the filed repros (R), every struct position (P) and fn-call position (F), a generic body once (B), silent under --syntax-only (X), an empty argument alone (E), an explicit call under CYRIUS_MONOMORPH=0 refused by name (M, 6.7.17's D7), the controls on x86_64 / aarch64 / cx / PE (C) and the refusal from every cross compiler (A)"
 exit 0

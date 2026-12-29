@@ -706,14 +706,14 @@ syscall(60, main());
 '
 accept "RR1 the filed repro: gpg<B8>() in a : P2 fn (16 B)" "$GRR
 " 5 "$GRC2"
-accept "RR2 gpg<P2>() (T the enclosing struct) in a : P2 fn" "$GR"'fn r(): P2 { var q: *B8 = gpg<P2>(); var t: P2; t.x = q.v; return t; }'"$GRE2" 5 "$GRC2"
+accept "RR2 gpg<P2>() (T the enclosing struct) in a : P2 fn" "$GR"'fn r(): P2 { var q: *P2 = gpg<P2>(); var t: P2; t.x = q.x; return t; }'"$GRE2" 5 "$GRC2"
 accept "RR3 gpg<i32>() (T a scalar) in a : P2 fn" "$GR"'fn r(): P2 { var q: *B8 = gpg<i32>(); var t: P2; t.x = q.v; return t; }'"$GRE2" 5 "$GRC2"
 accept "RR4 gpg<B8>() in a : P3 fn (24 B, retptr)" "$GR"'fn r(): P3 { var q: *B8 = gpg<B8>(); var t: P3; t.x = q.v; return t; }'"$GRE3" 5 "$GRC3"
-accept "RR5 gpg<P2>() in a : P3 fn" "$GR"'fn r(): P3 { var q: *B8 = gpg<P2>(); var t: P3; t.x = q.v; return t; }'"$GRE3" 5 "$GRC3"
+accept "RR5 gpg<P2>() in a : P3 fn" "$GR"'fn r(): P3 { var q: *P2 = gpg<P2>(); var t: P3; t.x = q.x; return t; }'"$GRE3" 5 "$GRC3"
 accept "RR6 gpg<i32>() in a : P3 fn" "$GR"'fn r(): P3 { var q: *B8 = gpg<i32>(); var t: P3; t.x = q.v; return t; }'"$GRE3" 5 "$GRC3"
 accept "RR7 control: gpg<B8>() in a : B8 fn (8 B)" "$GR"'fn r(): B8 { var q: *B8 = gpg<B8>(); var t: B8; t.v = q.v; return t; }'"$GRE1" 5 "$GRC1"
 accept "RR8 control: gpg<i32>() in a : B8 fn" "$GR"'fn r(): B8 { var q: *B8 = gpg<i32>(); var t: B8; t.v = q.v; return t; }'"$GRE1" 5 "$GRC1"
-accept "RR9 control: gpg<P2>() in an i64 fn" "$GR"'fn r(): i64 { var q: *B8 = gpg<P2>(); return q.v; }
+accept "RR9 control: gpg<P2>() in an i64 fn" "$GR"'fn r(): i64 { var q: *P2 = gpg<P2>(); return q.x; }
 fn main(): i64 { GPA = &GS16; return r(); }
 syscall(60, main());
 ' 5 "$GR"'fn main(): i64 { GPA = &GS16; return GS16.v; }

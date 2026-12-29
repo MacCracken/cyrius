@@ -226,7 +226,9 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
 fn _agg_sc_err(S, td, noff): i64 {
     if (td >= 0) { return 0; }
     if (td == 0 - _sc_sid) { return 0; }
+    var w = _ppd_hold(S, _sc_sid, 0 - td);   # 6.8.6
     _err_ident_fn(S, "cannot copy ", _sc_fn, _sc_fi, " into a variable of a different struct/vector type: ", noff);
+    _gth_close(S, w);
     return 1;
 }
 # ⛔ 6.7.17 — A STRUCT VALUE OF ANOTHER TYPE INTO A `Str` HANDLE IS REFUSED BY NAME (the user's D18, 2026-10-22), as
@@ -658,7 +660,7 @@ fn _tup_asg_known(S, noff): i64 {
     return 0;
 }
 fn _try_aggregate_copy_assign(S, noff, term): i64 {
-    _ppd_asg(S, noff, term);   # 6.7.17 (D107): `u = &h;` into a `*S` of another depth
+    if (_ppd_asg(S, noff, term) == 1) { return 0; }   # 6.7.17 (D107): `u = &h;` into a `*S`; 6.8.6 (D1): `u = q;`
     if (_dyn_asg(S, noff, term) == 1) { return 1; }   # 6.7.8 (D5): a dyn formed in a temp
     if (_tup_asg(S, noff, term) == 1) { return 1; }   # 6.7.7 (B4): a tuple literal
     if (PEEKT(S) == 10) { if (_asg_paren(S, noff, term, 0) == 1) { return 1; } return 0; }   # 6.7.6

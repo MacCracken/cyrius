@@ -1621,9 +1621,15 @@ fn _psv_rx_err(S, a, pe, ds): i64 {
     _psv_fnm(S, fi);
     PRSTR("', which returns '");
     _psv_rty(S, fi);
-    PRSTR("' - return '");
-    PRSTR(S + 0xEC00000 + _src_span_nm(S, a + 1, pe, _hl_dnm));
-    PRSTR("' itself, or bind a field\n");
+    if (_hl_fn_psid(fi) > 0 || _pps_of_pin(S, _ps_pin(_fn_ret_ps(fi))) > 0) {
+        PRSTR("' - return it from a fn returning '*");
+        _sn_pr(S, ds);
+        PRSTR("', or bind a field\n");
+    } else {
+        PRSTR("' - return '");
+        PRSTR(S + 0xEC00000 + _src_span_nm(S, a + 1, pe, _hl_dnm));
+        PRSTR("' itself, or bind a field\n");
+    }
     _err_excerpt(S);
     STI(S, sv);
     _had_error = 1;
@@ -1983,8 +1989,8 @@ fn _istr_vok(S, u): i64 {
 }
 # A `Str` field's or a literal `Str` element's refusal (`fnoff` the field): the field store's words.
 fn _istr_verr_f(S, fnoff): i64 {
-    if (_istr_vk == 2) { _fsc_type_err(S, _hl_dname(S), fnoff); return 0; }
-    _fsc_type_errf(S, _ess_nm, _ess_fi, fnoff);
+    if (_istr_vk == 2) { _fsc_type_err(S, _hl_dname(S), fnoff, 0, 0); return 0; }
+    _fsc_type_errf(S, _ess_nm, _ess_fi, fnoff, 0, 0);   # a `Str` is one struct at every T
     return 0;
 }
 # `w.s = <v>` into a `Str` field (`_fsc_src`, ending at `term`): the inline `Str` arm (`_istr_fsc`), then the value with

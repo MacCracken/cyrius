@@ -80,7 +80,8 @@
 #   R  (a32, AGENT DEFAULT, the coordinator's, 2026-12-21) `return *p;` of a `*P3` — `*q` of a P3 handle, `**pp` of a
 #      `**P3` — from a fn returning a typed pointer that is no `*P3` is refused at its `*`, in the words the literal's
 #      element (PK4) and the argument (PK5) use: *cannot return '*p', which is the struct 'P3', from 'rpo', which
-#      returns '*P2' - return 'p' itself, or bind a field*. It returned P3's first word as the pointer, silently. The
+#      returns '*P2' - return it from a fn returning '*P3', or bind a field* (6.8.6: 'p' itself would be refused, D1; it is
+#      the advice where the fn returns a pointer to no struct). It returned P3's first word as the pointer, silently. The
 #      return arm (`_istr_rdx`, decl/struct_copy.cyr) asks `_psv_rxs` once `_psv_vdx` (a24) declines. R0 the repro
 #      verbatim (exit 10 before); R1a-R1f `((*p))`, `**pp`, a handle's `*q`, an `#inline` fn's, `*n.p`, `*gx()`; R2a /
 #      R2b a generic's instance (its `*T` at T = P2, its `p: *T` at T = P3), named as written; R2c once per return (an
@@ -198,6 +199,9 @@
 #   `_rt_tdep` instrumented, it answered 1 for a struct over 8 B in no tracked source and in no generated generic that
 #   compiles (1,333 bodies through `: T` / `: *T` / `: **T`, never called, at i64, at the struct) — an earlier
 #   definition of a redefined generic is the shape that reaches it: M-PR4 -> RK5, M-VR5 -> VK10 (now that shape).
+# mutant: M-RX1 src/frontend/parse/decl/struct_copy.cyr _psv_rx_err "if (_hl_fn_psid(fi) > 0 || _pps_of_pin(S, _ps_pin(_fn_ret_ps(fi))) > 0) {" => "if (_hl_fn_psid(fi) > 0) {" -> "R3b "
+# mutant: M-RX2 src/frontend/parse/decl/struct_copy.cyr _psv_rx_err "if (_hl_fn_psid(fi) > 0 || _pps_of_pin(S, _ps_pin(_fn_ret_ps(fi))) > 0) {" => "if (0 == 1) {" -> "R0 "
+# mutant: M-RX3 src/frontend/parse/decl/struct_copy.cyr _psv_rx_err "if (_hl_fn_psid(fi) > 0 || _pps_of_pin(S, _ps_pin(_fn_ret_ps(fi))) > 0) {" => "if (0 == 0) {" -> "R3e "
 # mutant: M-HD1 src/frontend/parse/decl/handle.cyr _hl_hdl "    return _hl_hst(S, a, e);" => "    return 0;" -> "H0 "
 # mutant: M-HD2 src/frontend/parse/decl/handle.cyr _sci_star "    if (_hl_hdl(S, ti + 1, ti + 2) > 0) { return 0; }" => "    if (_hl_hstr(S, ti + 1, ti + 2) > 0) { return 0; }" -> "H0 "
 # mutant: M-HD3 src/frontend/parse/decl/handle.cyr _hl_hst_nm "            return _hl_hst_sid(S, 0 - _cl_snap_type(esl));" => "            return 0;" -> "H7 "
@@ -855,18 +859,18 @@ RX="which is the struct 'P3', from"
 printf '%s\n' 'include "lib/alloc.cyr"' 'struct P3 { x; y; z; }' 'struct P2 { a; b; }' 'fn rawq(): *P3 { return alloc(24); }' \
   'fn rpo(p: *P3): *P2 { return *p; }' 'fn main(): i64 { alloc_init(); var p: *P3 = rawq(); p.x = 10; return rpo(p); }' \
   'syscall(60, main());' > "$T/R0.cyr"
-refused R0 "5:30: cannot return '*p', which is the struct 'P3', from 'rpo', which returns '*P2' - return 'p' itself, or bind a field" "the repro verbatim: return *p; of a *P3 from a fn returning *P2 (exit 10, silent, before)"
+refused R0 "5:30: cannot return '*p', which is the struct 'P3', from 'rpo', which returns '*P2' - return it from a fn returning '*P3', or bind a field" "the repro verbatim: return *p; of a *P3 from a fn returning *P2 (exit 10, silent, before)"
 # rrow <name> <line:col> <fragment> <fns> <what>: the fns from line 17, then a `main` that calls none of them
 rrow() {
     printf '%s%s\nfn main(): i64 { alloc_init(); return 0; }\nsyscall(60, main());\n' "$PH" "$4" > "$T/$1.cyr"
     refused "$1" "$2: cannot return $3" "$5"
 }
-rrow R1a 17:32 "'*p', $RX 'rpw', which returns '*P2' - return 'p' itself" 'fn rpw(p: *P3): *P2 { return ((*p)); }' "return ((*p));"
-rrow R1b 17:32 "'**pp', $RX 'rpp', which returns '*P2' - return '*pp' itself" 'fn rpp(pp: **P3): *P2 { return **pp; }' "return **pp; of a **P3"
-rrow R1c 17:57 "'*q', $RX 'rpq', which returns '*P2' - return 'q' itself" 'fn rpq(): *P2 { var q: P3 = alloc(24); q.x = 10; return *q; }' "return *q; of a P3 handle"
+rrow R1a 17:32 "'*p', $RX 'rpw', which returns '*P2' - return it from a fn returning '*P3'" 'fn rpw(p: *P3): *P2 { return ((*p)); }' "return ((*p));"
+rrow R1b 17:32 "'**pp', $RX 'rpp', which returns '*P2' - return it from a fn returning '*P3'" 'fn rpp(pp: **P3): *P2 { return **pp; }' "return **pp; of a **P3"
+rrow R1c 17:57 "'*q', $RX 'rpq', which returns '*P2' - return it from a fn returning '*P3'" 'fn rpq(): *P2 { var q: P3 = alloc(24); q.x = 10; return *q; }' "return *q; of a P3 handle"
 rrow R1d 17:38 "'*p', $RX 'rpi', which returns '*P2'" '#inline fn rpi(p: *P3): *P2 { return *p; }' "an #inline fn's return *p; (at its definition, never called)"
-rrow R1e 17:28 "'*n.p', $RX 'rpn', which returns '*P2' - return 'n.p' itself" 'fn rpn(n: N): *P2 { return *n.p; }' "return *n.p; (a *P3 field)"
-rrow R1f 18:24 "'*gx()', $RX 'rpg', which returns '*P2' - return 'gx()' itself" 'fn gx(): *P3 { return GX; }
+rrow R1e 17:28 "'*n.p', $RX 'rpn', which returns '*P2' - return it from a fn returning '*P3'" 'fn rpn(n: N): *P2 { return *n.p; }' "return *n.p; (a *P3 field)"
+rrow R1f 18:24 "'*gx()', $RX 'rpg', which returns '*P2' - return it from a fn returning '*P3'" 'fn gx(): *P3 { return GX; }
 fn rpg(): *P2 { return *gx(); }' "return *gx(); (a call returning *P3)"
 psrc R2a 'fn rgo<T>(p: *P3): *T { return *p; }
 fn main(): i64 { alloc_init(); var p: *P3 = mkp(); return rgo<P2>(p); }'
@@ -889,16 +893,16 @@ for leg in $(legs); do
     else ok "R2c once per return: an #inline fn replayed twice, a generic's base (a concrete *P2) and its P3 instance ($leg): refused"; fi
 done
 rrow R3a 17:31 "'*p', $RX 'rps', which returns '*Str'" 'fn rps(p: *P3): *Str { return *p; }' "into a *Str"
-rrow R3b 17:31 "'*p', $RX 'rpp', which returns '**P2'" 'fn rpp(p: *P3): **P2 { return *p; }' "into a **P2"
+rrow R3b 17:31 "'*p', $RX 'rpp', which returns '**P2' - return it from a fn returning '*P3'" 'fn rpp(p: *P3): **P2 { return *p; }' "into a **P2"
 rrow R3c 17:31 "'*p', $RX 'rpp', which returns '**P3'" 'fn rpp(p: *P3): **P3 { return *p; }' "into a **P3 (its own struct, one * too many)"
 rrow R3d 17:30 "'*p', $RX 'rpu', which returns '*u8'" 'fn rpu(p: *P3): *u8 { return *p; }' "into a *u8"
-rrow R3e 17:31 "'*p', $RX 'rpi', which returns '*i64'" 'fn rpi(p: *P3): *i64 { return *p; }' "into a *i64"
+rrow R3e 17:31 "'*p', $RX 'rpi', which returns '*i64' - return 'p' itself, or bind a field" 'fn rpi(p: *P3): *i64 { return *p; }' "into a *i64"
 rrow R3f 17:30 "'*p', $RX 'rp1', which returns '*S1'" 'fn rp1(p: *P3): *S1 { return *p; }' "into a *S1 (a 1-word struct)"
 rrow R3g 17:56 "'*p', $RX 'rpe', which returns '*P2'" 'fn rpe(p: *P3): *P2 { if (p == 0) { return 0; } return *p; }' "a later return of the fn"
 rrow R3h 18:42 "'*p', $RX 'gb', which returns '*Box<T>'" 'struct Box<T> { v: T; n; }
 fn gb<T>(p: *P3, x: T): *Box<T> { return *p; }' "a generic's base into a *Box<T> (judged there, named as written)"
 psrc RK1 'fn ru(p: *P3) { return *p; }
-fn rpd(pp: **P3): *P2 { return *pp; }
+fn rpd(pp: **P3): *P3 { return *pp; }
 fn rp1(p: *S1): *P2 { return *p; }
 fn rp1u(p: *S1): *u8 { return *p; }
 fn rss(s: *Str): *P2 { return *s; }
@@ -915,7 +919,7 @@ fn main(): i64 {
     var r = (ru(p) == 10) + (rpd(&p) == p) + (rp1(p1) == 5) + (rp1u(p1) == 5) + (rss(s) == s.data);
     return r + (rc(p) == 10) + (rgo<P3>(p) == p) + 35;
 }'
-runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P2 fn is the pointer; a 1-word struct's and a *Str's *p keep their word, as the element does; a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles (a regression row)"
+runs RK1 42 "kept: an untyped return of *p is the first word; *pp of a **P3 from a *P3 fn is the pointer; a 1-word struct's and a *Str's *p keep their word, as the element does; a closure's return is its own; a generic's *T at T = P3 is p and an uncalled one compiles (a regression row)"
 psrc RK5 'fn rnd<T>(p: *P3): *T { return *p; }
 fn rnd<T>(p: *P3): *T { return p; }
 fn main(): i64 { alloc_init(); var p: *P3 = mkp(); return (rnd<P3>(p) == p) + 41; }'

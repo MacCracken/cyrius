@@ -1,0 +1,76 @@
+# generic_pointer_param_step.tcyr - 6.8.6 (no issue of its own: met beside
+# issues/archived/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md)
+#
+# A GENERIC'S `p: *Two<T, Pt>` PARAMETER, CALLED AT AN i64, STEPS ITS OWN STRUCT. Through 6.8.5 it stepped the size that
+# Two has when every argument is an i64: `p + 1` moved 24 bytes, not 32, and `take(*p)` passed the struct's first word
+# as its address (SIGSEGV on every target). At any other T, and through a local, it was right.
+# CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+struct Pt { a: i64; b: i64; }
+struct Two<A, B> { x: A; y: B; k: i64; }
+struct Box<T> { v: T; n: i64; }
+struct R { q: i64; }
+fn val(t: Two<i64, Pt>): i64 { return t.y.b * 10 + t.k; }
+fn val_g<U>(t: Two<U, Pt>): i64 { return t.y.b * 10 + t.k; }
+fn val_box(b: Box<Box<i64>>): i64 { return b.v.n * 10 + b.n; }
+impl R { fn m(self, t: Two<i64, Pt>): i64 { return t.y.b * 10 + t.k + self.q; } }
+
+fn step<T>(p: *Two<T, Pt>): i64 { var a = p; var b = p + 1; return b - a; }
+fn step_box<T>(p: *Box<Box<T>>): i64 { var a = p; var b = p + 1; return b - a; }
+fn step_i32<T>(p: *Two<T, i32>): i64 { var a = p; var b = p + 1; return b - a; }
+fn second<T>(p: *Two<T, Pt>): i64 { return val(*(p + 1)); }
+fn pass<T>(p: *Two<T, Pt>): i64 { return val(*p); }
+fn pass_g<T>(p: *Two<T, Pt>): i64 { return val_g<T>(*p) + val_g(*p); }
+fn pass_second<T>(n: T, p: *Two<T, Pt>): i64 { return val((*p)); }
+fn pass_box<T>(p: *Box<Box<T>>): i64 { return val_box(*p); }
+fn pass_method<T>(p: *Two<T, Pt>): i64 { var r = R { 1 }; return r.m(*p); }
+fn pass_closure<T>(p: *Two<T, Pt>): i64 { var k = |j| { return val(*p) + j; }; return callptr(k, 1); }
+impl Pt { fn pass<U>(self, p: *Two<U, Pt>): i64 { return val(*p) + self.a; } }
+
+fn at_an_i64(): i64 {
+    test_group("at an i64");
+    var s: Two<i64, Pt>;
+    s.y.b = 4;
+    s.k = 5;
+    assert_eq(step(&s), 32, "p + 1 of a *Two<T, Pt>");
+    var b: Box<Box<i64>>;
+    b.v.n = 4;
+    b.n = 5;
+    assert_eq(step_box(&b), 24, "... of a *Box<Box<T>>");
+    var w: Two<i64, i32>;
+    assert_eq(step_i32(&w), sizeof(Two<i64, i32>), "... of a *Two<T, i32>");
+    assert_eq(pass(&s), 45, "take(*p)");
+    assert_eq(pass_g(&s), 90, "... of a generic, its type written and not");
+    assert_eq(pass_second(7, &s), 45, "... in parentheses, a second parameter");
+    assert_eq(pass_box(&b), 45, "... of a *Box<Box<T>>");
+    assert_eq(pass_method(&s), 46, "... to a method");
+    assert_eq(pass_closure(&s), 46, "... in a closure");
+    var t = Pt { 2, 3 };
+    assert_eq(t.pass(&s), 47, "... from a method");
+    var m: i64[8];
+    var p: *Two<i64, Pt> = &m;
+    p.k = 1;
+    m[6] = 6;
+    m[7] = 7;
+    assert_eq(second(p), 67, "take(*(p + 1))");
+    return 0;
+}
+fn at_a_struct(): i64 {
+    test_group("at a struct");
+    var s: Two<Pt, Pt>;
+    s.y.b = 4;
+    s.k = 5;
+    assert_eq(step(&s), 40, "p + 1");
+    assert_eq(val_g(s), 45, "take(s)");
+    return 0;
+}
+
+alloc_init();
+at_an_i64();
+at_a_struct();
+var r = assert_summary();

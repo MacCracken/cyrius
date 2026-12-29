@@ -1,0 +1,154 @@
+# tests/tcyr/crossos/struct_pointer_stores.tcyr - 6.8.6 (D1, the user's decision, 2026-12-28;
+# issues/archived/2026-12-28-a-pointer-to-another-struct-is-stored-in-a-typed-pointer-unchecked.md)
+#
+# A pointer to one struct is refused where a pointer to another is held (the refusals:
+# tests/gates/frontend/struct_pointer_store_refused.sh). These are the values beside it, on every machine: a pointer to the
+# slot's own struct at each of those places, the ways out (an untyped name, an address moved), and a generic that is right
+# at the type it is used at. The last value was refused through 6.8.5.
+# CHANGELOG [6.8.6]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+include "lib/assert.cyr"
+
+struct P { a: i64; b: i64; }
+struct Z { y: i64; x: i64; }
+struct N { v: i32; w: u8; }
+struct H { p: *P; k: i64; pp: **P; }
+struct O { h: H; n: i64; }
+struct Bx<T> { v: T; n: i64; }
+struct D2<T, U> { t: T; u: U; }
+struct HB<T> { b: *Bx<T>; k: i64; }
+enum E: union { V(P); A(*P); W(); }
+var gz: Z = Z { 11, 12 };
+var go: P = P { 3, 6 };
+var gp: *P = &go;
+var gh: H = H { &go, 1, &gp };
+var gi: O = O { &go, 1, 0, 9 };
+
+fn pb(p: *P): i64 { return p.b; }
+fn same(p: *P): *P { return p; }
+fn far(p: *P): **P { gp = p; return &gp; }
+fn both(p: *P): (i64, *P) { return (4, p); }
+fn both2(p: *P): (*P, i64) { ret2(p, 5); }
+fn on(p: *P): (i64, *P) { return both(p); }
+impl P {
+    fn me(self): *P { return self; }
+    fn to(self, o: *P): i64 { self = o; return self.b; }
+}
+
+fn own_struct(): i64 {
+    test_group("a pointer to the slot's own struct");
+    var o = P { 1, 7 };
+    var u = P { 1, 8 };
+    var p: *P = &o;
+    assert_eq(p.b, 7, "a declaration");
+    p = &u;
+    assert_eq(p.b, 8, "an assignment");
+    for (var i = 0; i < 1; p = &o) { i = 1; }
+    assert_eq(p.b, 7, "a for step");
+    var h: H = H { &u, 1, &p };
+    assert_eq(h.p.b, 8, "an element");
+    h.p = p;
+    assert_eq(h.p.b, 7, "a field");
+    *h.pp = &u;
+    assert_eq(p.b, 8, "through a pointer to it");
+    h.pp = far(&o);
+    assert_eq((*h.pp).b, 7, "a pointer to a pointer");
+    var n: O = O { &u, 1, 0, 9 };
+    assert_eq(n.h.p.b, 8, "a nested element");
+    assert_eq(gh.p.b * 10 + gi.h.p.b, 66, "the zone's");
+    h.p = if (o.b == 7) { &o } else { 0 };
+    assert_eq(h.p.b, 7, "a branch");
+    assert_eq(pb(if (o.b == 0) { 0 } else { same(&u) }), 8, "... of an argument");
+    assert_eq(o.me().b + o.to(&u), 15, "a method's self");
+    var e: E = V(u);
+    var r = 0;
+    match e { V(x) => { var q: *P = x; p = x; r = q.b + p.b; } A(x) => { } W() => { } }
+    assert_eq(r, 16, "a payload bound to its struct");
+    e = A(&o);
+    match e { V(x) => { } A(x) => { p = x; } W() => { } }
+    assert_eq(p.b, 7, "a payload that is a pointer");
+    return 0;
+}
+
+fn several(): i64 {
+    test_group("a pointer among several values");
+    var o = P { 1, 7 };
+    var p: *P = 0;
+    var i = 0;
+    i, p = both(&o);
+    assert_eq(i * 10 + p.b, 47, "return (4, p)");
+    p, i = both2(&o);
+    assert_eq(i * 10 + p.b, 57, "ret2(p, 5)");
+    p = 0;
+    i, p = on(&o);
+    assert_eq(i * 10 + p.b, 47, "handed on");
+    return 0;
+}
+
+fn ways_out(): i64 {
+    test_group("an untyped name, an address moved, a handle");
+    var z = Z { 5, 6 };
+    var a = &z;
+    var h: H = H { a, 1, 0 };
+    assert_eq(h.p.b, 6, "an untyped name into an element");
+    h.p = &gz + 0;
+    assert_eq(h.p.b, 12, "an address moved by nothing into a field");
+    var t: P = alloc(sizeof(P));
+    t.a = 1;
+    t.b = 9;
+    var p: *P = t;
+    h.p = t;
+    assert_eq(p.b * 10 + h.p.b, 99, "a handle of the same struct");
+    var q: *Z = &z;
+    t = q;
+    assert_eq(t.b, 6, "a handle as the destination is bound to what it is given");
+    var ns: N[3];
+    var np: *N = &ns;
+    np += 1;
+    np.v = 0 - 5;
+    np.w = 250;
+    np = &ns;
+    np = np + 1;
+    assert_eq(np.v + np.w, 245, "a pointer stepped by its own records");
+    return 0;
+}
+
+fn tk<T>(b: *Bx<T>): i64 { return b.n; }
+fn tv<T>(b: Bx<T>): i64 { return b.n; }
+fn held<T>(x: *T, b: *Bx<P>): *Bx<T> {
+    var r: *Bx<T> = b;
+    r = b;
+    var h: HB<T> = HB<T> { r, 1 };
+    h.b = b;
+    return h.b;
+}
+fn held2<T>(x: *T, b: *D2<P, P>): i64 {
+    var r: *D2<T, P> = b;
+    var s: *D2<P, T> = b;
+    return r.u.b * 10 + s.t.b;
+}
+fn as_argument<T>(x: *T, b: *Bx<P>): i64 { return tk<T>(b) * 10 + tv<T>(b); }
+fn as_branch<T>(x: *T, b: *Bx<P>): i64 { return tk<T>(if (b != 0) { b } else { 0 }); }
+fn generics(): i64 {
+    test_group("a generic that is right at P, used at P");
+    var o = P { 1, 7 };
+    var b = Bx<P> { 1, 2, 6 };
+    assert_eq(held<P>(&o, &b).n, 6, "*Bx<T> from a *Bx<P>");
+    var d: D2<P, P>;
+    d.t.b = 3;
+    d.u.b = 4;
+    assert_eq(held2<P>(&o, &d), 43, "*D2<T, P> and *D2<P, T> from a *D2<P, P>");
+    assert_eq(as_branch<P>(&o, &b), 6, "a branch as an argument");
+    assert_eq(as_argument<P>(&o, &b), 66, "tk<T>(b) and tv<T>(b): refused through 6.8.5");
+    return 0;
+}
+
+alloc_init();
+own_struct();
+several();
+ways_out();
+generics();
+var r = assert_summary();

@@ -324,7 +324,7 @@ fn run_psd(): i64 {
     return 0;
 }
 fn rxu(p: *P3) { return *p; }
-fn rxd(pp: **P3): *P2 { return *pp; }
+fn rxd(pp: **P3): *P3 { return *pp; }
 fn rx1(p: *S1): *P2 { return *p; }
 fn rx1u(p: *S1): *u8 { return *p; }
 fn rxs(s: *Str): *P2 { return *s; }
@@ -333,7 +333,7 @@ fn rxg<T>(p: *T): *T { return *p; }
 fn rxo<T>(p: *P3): *T { return *p; }
 fn rxf(p: *P3): *P2 { return p.x; }
 fn rxl(p: *P3): *P2 { return load64(p); }
-fn rxp(p: *P3): *P2 { return p; }
+fn rxp(p: *P3): *P3 { return p; }
 fn run_rx(): i64 {
     var p: *P3 = mkq(10);
     var p1: *S1 = r1();

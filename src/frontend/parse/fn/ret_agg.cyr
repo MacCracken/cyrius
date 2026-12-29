@@ -55,6 +55,79 @@ fn _ret_end(S): i64 {
     _expect_step(S, 5);
     return 0;
 }
+# ⛔ 6.8.6 — A STRUCT RETURNED BY A GENERIC IS NOT JUDGED AT AN i64 THAT NOTHING CALLS IT AT (the user's D1 of 6.8.5).
+# `fn f<T>(x: T): TT { return x; }`, `fn f<T>(x: T): Bx<T> { return mbx(); }` with `mbx(): Bx<TT>` are right at a TT
+# alone, and each was refused where it is written. PARSE_RETURN asks once for the value at token st (`_rth_at`): 1 = the
+# fn returns a plain struct and the value is a T, or another struct that is the fn's at some T. The refusals below are
+# held then (`_rth_open`). The rest of the arm is quiet, and PARSE_RETURN goes on after the `;`. CHANGELOG [6.8.6]
+var _rth = 0;    # 1 = as above; 2 = one was held
+fn _rth_at(S, st): i64 {
+    if (_gth_base(S) < 0) { return 0; }
+    var rs = _cur_fn_ret_sid;
+    if (rs <= 0 || rs >= 2048) { return 0; }
+    if (_dx_plain(S, rs) == 0) { return 0; }
+    var e = _hl_dx_end(S, st, 5);
+    if (e < 0) { return 0; }
+    var cp = _hl_cp;
+    var vs = _pf_ty(S, st, e);
+    _hl_cp = cp;
+    if (vs > 0) {
+        if (vs == rs || vs >= 2048) { return 0; }
+        return _ppd_mend(S, vs, rs);
+    }
+    if (_rth_tr(S) == 1) { return 0; }
+    # an `if` value is no struct over 8 bytes at any T
+    if (TOKTYP(S, _ie_unparen(S, st, e)) == 15 && STRUCTSZ(S, rs - 1) > 8) { return 0; }
+    return _gth_val(S, st, e);
+}
+# 1 = the generic's own return type reads its T: a `: Bx<T>` is no T at any T, so `return x;` there is refused at once.
+fn _rth_tr(S): i64 {
+    var fi = _gtw_tf(_gth_base(S));
+    var o = _gen_def_open(S, fi);
+    if (o < 0) { return 0; }
+    var k = _call_close(S, o) + 1;
+    var n = GTCNT(S);
+    while (k < n) {
+        var t = TOKTYP(S, k);
+        if (t == 5 || t == 13) { return 0; }
+        if (t == 2) { if (_is_tparam_of(S, fi, TOKVAL(S, k)) == 1) { return 1; } }
+        k = k + 1;
+    }
+    return 0;
+}
+fn _rth_open(S): i64 {
+    if (_rth == 0) { return 0; }
+    return _gth_open(S);
+}
+fn _rth_close(S, w): i64 {
+    if (w == 0) { return 0; }
+    _gth_close(S, w);
+    _rth = 2;
+    _panic = 1;
+    return 0;
+}
+# ... after the return's arms: the cursor after the `;`, where the statement's end clears the latch (`_ended_at_semi`).
+fn _rth_end(S, st): i64 {
+    if (_rth != 2) { return 0; }
+    STI(S, _hl_dx_end(S, st, 5) + 1);
+    return 0;
+}
+fn _ret_err(S, msg, len): i64 {
+    var w = _rth_open(S);
+    ERR_MSG(S, msg, len);
+    return _rth_close(S, w);
+}
+fn _ret_big_err(S): i64 {
+    return _ret_err(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
+}
+# ⛔ 6.8.6 — `return if (c) { a } else { b };` IN SUCH A FN IS ONE ERROR. The arm went on past the refused `if`, so the
+# resync met the value's own `else` and said "unexpected else" too. The cursor to the value's end. CHANGELOG [6.8.6]
+fn _ret_big_if(S): i64 {
+    var e = _hl_dx_end(S, GTI(S), _ret_term);
+    _ret_big_err(S);
+    if (e >= 0) { STI(S, e); }
+    return 0;
+}
 # The retptr class (`_cur_fn_ret_stash` > 0): the value copied into our caller's buffer.
 fn _ret_struct_big(S): i64 {
     _ret_peel(S);
@@ -66,24 +139,25 @@ fn _ret_struct_big(S): i64 {
     if (srn_lli < 0) { srn_lli = _slit_ret(S); }   # 6.7.14 (D12 (a)): `return P { .. };`, by name
     # 6.8.0: the refusals name a global and a field beside a local and a call, as a35 takes them. CHANGELOG [6.8.0]
     if (srn_lli < 0) {
+        if (PEEKT(S) == 15) { return _ret_big_if(S); }
         if (PEEKT(S) != 2) {
             _deref_inl_tok(S, GTI(S), _hl_dx_end(S, GTI(S), _ret_term));   # 6.8.0 (a22): `return *t;` names its `*`
-            ERR_MSG(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
+            _ret_big_err(S);
         }
         var srn_noff = PEEKV(S);
         if (TOKTYP(S, GTI(S) + 1) != _ret_term) {
-            ERR_MSG(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
+            _ret_big_err(S);
         }
         srn_lli = FINDLOCAL(S, srn_noff);
         if (srn_lli < 0) {
-            ERR_MSG(S, "struct-return: identifier is not a local or a global of the fn's struct", 71);
+            _ret_err(S, "struct-return: identifier is not a local or a global of the fn's struct", 71);
         }
         var srn_lt = GLTYPE(S, srn_lli);
         if (srn_lt >= 0) {
-            ERR_MSG(S, "struct-return: identifier is not struct-typed", 45);
+            _ret_err(S, "struct-return: identifier is not struct-typed", 45);
         }
         if ((0 - srn_lt) != _cur_fn_ret_sid) {
-            ERR_MSG(S, "struct-return: identifier type != fn ret_sid", 44);
+            _ret_err(S, "struct-return: identifier type != fn ret_sid", 44);
         }
         STI(S, GTI(S) + 1);            # consume IDENT
     }
@@ -578,16 +652,22 @@ fn _ret_small_ptr(S, st): i64 {
 # (`Pt.dup`, `_fn_src_name`; -1: a name as written). CHANGELOG [6.7.15]
 fn _ret_sid_refuse(S, ti, nm, fi, usid, kind): i64 {
     if (_panic == 1) { return 0; }
-    if (_derr_seen(ti, "_ret_sid_refuse", ((nm * 31 + usid) * 31 + kind) * 4096 + _cur_fn_ret_sid, 0) == 1) { return 0; }
-    return _rsr_print(S, ti, _fn_src_name(S, fi, nm), usid, kind);
+    var w = _rth_open(S);   # 6.8.6
+    if (_derr_seen(ti, "_ret_sid_refuse", ((nm * 31 + usid) * 31 + kind) * 4096 + _cur_fn_ret_sid, 0) == 0) {
+        _rsr_print(S, ti, _fn_src_name(S, fi, nm), usid, kind);
+    }
+    return _rth_close(S, w);
 }
 # ⛔ 6.7.16 — kind 2 (a dereference) named as the source spells it: `*` and the operand's tokens [a + 1, e) — `return
 # *gu(pu);` is `*gu(pu)`; it was `*` and the operand's last name, `*pu` — rendered here, at the refusal (`dflt` the last
 # name when the tokens have no source spelling); once at the token, keyed by the span's start. CHANGELOG [6.7.16]
 fn _ret_sid_refuse_d(S, ti, a, e, dflt, usid): i64 {
     if (_panic == 1) { return 0; }
-    if (_derr_seen(ti, "_ret_sid_refuse", ((a * 31 + usid) * 31 + 2) * 4096 + _cur_fn_ret_sid, 0) == 1) { return 0; }
-    return _rsr_print(S, ti, _src_span_nm(S, a + 1, e, dflt), usid, 2);
+    var w = _rth_open(S);   # 6.8.6
+    if (_derr_seen(ti, "_ret_sid_refuse", ((a * 31 + usid) * 31 + 2) * 4096 + _cur_fn_ret_sid, 0) == 0) {
+        _rsr_print(S, ti, _src_span_nm(S, a + 1, e, dflt), usid, 2);
+    }
+    return _rth_close(S, w);
 }
 # The refusal's text at token `ti`, the value named `nm` (a pool offset, written as is).
 fn _rsr_print(S, ti, nm, usid, kind): i64 {

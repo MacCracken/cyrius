@@ -1636,8 +1636,8 @@ crow "CP5 p = mku(1) (a U8 value) into p: *S8 refused" "refuse:cannot copy 'mku'
   'struct S8 { v; }\nstruct U8 { u; }\nfn mku(n): U8 { var r: U8; r.u = n; return r; }\nfn f() { var x: S8; x.v = 1; var p: *S8 = &x; p = mku(1); return x.v; }\nsyscall(60, f());\n'
 crow "CP5 its 16 B twin" "refuse:cannot copy 'mku' into a variable of a different struct/vector type: 'p'" \
   'struct H { v; w; }\nstruct UH { u; x; }\nfn mku(n): UH { var r: UH; r.u = n; r.x = 0; return r; }\nfn f() { var x: H; x.v = 1; var p: *H = &x; p = mku(1); return x.v; }\nsyscall(60, f());\n'
-crow "CP6 p = pu (a *U8 into a *S8) rebinds" 17 \
-  'struct S8 { v; }\nstruct U8 { u; }\nfn f() { var a: S8; a.v = 1; var u: U8; u.u = 2; var p: *S8 = &a; var pu: *U8 = &u; p = pu; p.v = 7; return a.v * 10 + u.u; }\nsyscall(60, f());\n'
+crow "CP6 p = pu (a *S8 on a U8's word) rebinds" 17 \
+  'struct S8 { v; }\nstruct U8 { u; }\nfn f() { var a: S8; a.v = 1; var u: U8; u.u = 2; var p: *S8 = &a; var pu: *S8 = &u + 0; p = pu; p.v = 7; return a.v * 10 + u.u; }\nsyscall(60, f());\n'
 
 echo "CQ. a struct copy through a *T global / : *T call / *T field: another struct type refused by name (x86)"
 crow "CQ1 l = GU (GU: *U8 a global) refused" "refuse:cannot copy 'GU' into a variable of a different struct/vector type: 'l'" \

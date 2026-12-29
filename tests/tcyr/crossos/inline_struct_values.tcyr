@@ -755,8 +755,8 @@ fn inplace(): i64 {
     var eb: Ib; eb.a = 1; eb.b = 2; eb.c = 3;
     var dj: Jb; dj.a = 1; dj.b = 2; dj.c = 3;
     var ej: Jb; ej.a = 1; ej.b = 2; ej.c = 3;
-    var gb: *I3 = &db;
-    var gj: *I3 = &dj;
+    var gb: *I3 = &db + 0;
+    var gj: *I3 = &dj + 0;
     GW = gb;
     a1 = db - eb;
     db.a = 1;

@@ -366,6 +366,7 @@ fn _masg_stmt(S, term): i64 {
         return _masg_end(S, term);
     }
     _masg_bools(S, t0, n, fi);
+    _ppd_masg(S, t0, n, fi);   # 6.8.6 (D1)
     PCMPE(S);
     _dt_dfr_say(S, d0);
     _pw_close(S, wk);

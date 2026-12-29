@@ -428,13 +428,13 @@ fn _dsr_esub(S, eq, ti, ed): i64 {
     if (_hl_pw(S, s, lb) <= 0) { return _dsr_earr(S, s, lb, eq, ed); }
     return _dsr_judge(S, s, lb, s, s, eq);
 }
-# The array arm: refused unless a bool element or, in a generic's base parse, a base typed by its type parameter.
+# The array arm: refused unless a bool element; in a generic's base parse, a base typed by its type parameter: held.
 fn _dsr_earr(S, s, lb, eq, ed): i64 {
     if (_ek_fk(ed) == 16) { return 0; }
-    if (_dsr_tdep(S, s, lb, s) == 1) { return 0; }
+    var h = _dsr_tdep(S, s, lb, s);
     _dsr_tm = 1;
     _dsr_tk = ed;
-    return _dsr_err(S, s, eq, 0, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
+    return _dsr_errh(S, h, s, eq, 0);
 }
 # ⛔ 6.7.17 (D16) — A STRUCT RESULT OVER 8 B INTO A SCALAR OR POINTER FIELD is refused, as every sibling store is:
 # `w.n = mkp();`, `GW.n = mkp();`, through a `*W` (`pw.n`), a chain (`v.w.n`), a capture, a for step, at top level, a
@@ -442,7 +442,8 @@ fn _dsr_earr(S, s, lb, eq, ed): i64 {
 # value [ti, cursor), its field `lfd` (`(si + 1) << 16 | fi`, read before the value can re-resolve a field):
 # "cannot assign 'w.n: i64' from 'mkp', which returns the struct 'Q' - store it through a '*Q' or bind a field". A
 # struct-typed field is `_fsc_src`'s, a bool its own refusal, a `*Q` field of the result's own struct D14's copy. In a
-# generic's base parse a destination typed by its type parameter is the stub rule's (`_gs_fst_sres`). CHANGELOG [6.7.17]
+# generic's base parse a destination typed by its type parameter is the stub rule's (`_gs_fst_sres`), else held
+# (`_dsr_errh`). CHANGELOG [6.7.17]
 fn _dsr_fld(S, ti, eq, lfd): i64 {
     if (_syntax_only == 1) { return 0; }
     if (lfd <= 0) { return 0; }
@@ -454,14 +455,14 @@ fn _dsr_fld(S, ti, eq, lfd): i64 {
     if (_fld_ptr_sid(S, si, fi) == _dsr_sid) { return 0; }
     var s = _vsl_sbeg(S, eq);
     if (s < 0) { return 0; }
-    if (_dsr_tdep(S, s, eq, s) == 1) { return 0; }
+    var h = _dsr_tdep(S, s, eq, s);
     _dsr_tm = 2;
     _dsr_tk = lfd;
-    return _dsr_err(S, s, eq, 0, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
+    return _dsr_errh(S, h, s, eq, 0);
 }
 # ... a struct literal's element (`W { mkp(), 0 }`, `W { n: mkp(), .. }`, a global's), its value [ti, cursor) into
 # field `fi` of struct `si`, named by the field: 'n: i64'. In a generic fn's base parse a generic struct's element is
-# each instance's to judge. CHANGELOG [6.7.17]
+# held (`_dsr_errh`). CHANGELOG [6.7.17]
 # ⛔ 6.8.0 (met by the fval lane beside a34) — AND A RESULT INTO A `*S` ELEMENT OF ITS OWN S: `W { mkp(), 1 }` (named,
 # `(mkp())`, a nested leaf, a generic struct's `*T` at T = P3; a method's `GL.dup()`, an operator's `GL + GL`) stored
 # the result's FIRST WORD as the pointer, silently, where `var h: *P3 = mkp();` is refused (6.7.13's D14) and `return
@@ -476,11 +477,11 @@ fn _dsr_lit(S, ti, si, fi): i64 {
     if (GFBOOL(S, si, fi) == 1) { return 0; }
     if (_dsr_rec(S, ti) == 0) { return 0; }
     if (_fld_ptr_sid(S, si, fi) == _dsr_sid) { if (_dsr_isv == 1) { return 0; } }
-    if (_dsr_lit_tp(S, si) == 1) { return 0; }
+    var h = _dsr_lit_tp(S, si);
     _dsr_tm = 2;
     _dsr_tk = ((si + 1) << 16) | fi;
     _dsr_tnm = GETFNAME(S, si, fi);
-    return _dsr_err(S, ti, ti, 0, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
+    return _dsr_errh(S, h, ti, ti, 0);
 }
 # 1 = in a generic fn's base parse, struct `si` is a generic struct's base: its elements are each instance's.
 fn _dsr_lit_tp(S, si): i64 {
@@ -1127,6 +1128,7 @@ fn _ssc_tok(S, a0, e): i64 {
     if (t >= 2048) { return 0; }
     if (_dx_plain(S, t) == 0) { return 0; }
     if (_rcv_big(S, t) == 0) { return 0; }
+    if (_ssc_badl(S, a, pe) == 1) { return 0; }
     _dsr_sid = t;
     _dsr_at = a;
     _dsr_fno = _ssc_cnm(S, a, pe);
@@ -1137,6 +1139,38 @@ fn _ssc_tok(S, a0, e): i64 {
         _dsr_afi = mf;
         _dsr_fno = L64(_fnt_names + mf * 8);
     }
+    return 1;
+}
+# 1 = a type-argument list in the call [a, pe) is one its own parse refuses: more arguments than the generic declares,
+# or an empty one. This judge runs before that parse, so `return idv<TT,>(t);` said two errors for one, and `idv<TT,
+# TT>(t)` named the struct and not the list. The list's error alone is said. CHANGELOG [6.8.6]
+fn _ssc_badl(S, a, pe): i64 {
+    var i = a + 1;
+    while (i < pe) {
+        var t = TOKTYP(S, i);
+        if (t == 19 || t == 31) {
+            var n = TOKTYP(S, i + 1);
+            if (n == 31 || _targ_gt_n(n) > 0) { return 1; }
+        }
+        if (t == 19 && TOKTYP(S, i - 1) == 2) { if (_ssc_overl(S, a, i - 1) == 1) { return 1; } }
+        i = i + 1;
+    }
+    return 0;
+}
+# ... the generic struct, fn or method named at token k of the chain from a, its `<` at k + 1, is given too many.
+fn _ssc_overl(S, a, k): i64 {
+    var fi = 0 - 1;
+    if (TOKTYP(S, k - 1) == 41) {
+        var rt = _hl_pchain(S, a, k - 1);
+        if (rt > 0 && rt < 2048) { fi = _meth_fn_at(S, rt, TOKVAL(S, k), k); }
+    } else {
+        if (_ta_over(S, k) == 1) { return 1; }
+        fi = FINDFN(S, TOKVAL(S, k));
+    }
+    if (fi < 0) { return 0; }
+    if (GFTP(S, fi) == 0) { return 0; }
+    if (_ta_list_n(S, k + 1) <= _tp_np(GFTP(S, fi))) { return 0; }
+    if (_ta_x3(S, 2, fi) == 1) { return 0; }   # refused where it is declared
     return 1;
 }
 # The callee the call [a, pe) names in that refusal: a free call's fn, a known `&f`'s f, else the chain's last name (a
@@ -1156,12 +1190,13 @@ fn _ssc_cnm(S, a, pe): i64 {
 fn _ssc_tmeth(S, a, pe): i64 {
     var o = _tok_open_back(S, pe - 1);
     if (o < a + 3) { return 0 - 1; }
-    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }
-    if (TOKTYP(S, o - 2) != 41) { return 0 - 1; }
-    var rt = _hl_pchain(S, a, o - 2);
+    var d = _hl_lastdot(S, a, o);   # 6.8.6: a type-argument list stands before the `(`: `t.gm<TT>(x)` was named 'x'
+    if (d < 0) { return 0 - 1; }
+    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }
+    var rt = _hl_pchain(S, a, d);
     if (rt <= 0) { return 0 - 1; }
     if (rt >= 2048) { return 0 - 1; }
-    return _meth_fn_at(S, rt, TOKVAL(S, o - 1), o - 1);
+    return _meth_fn_at(S, rt, TOKVAL(S, d + 1), d + 1);
 }
 # `y = q;` (`_pcmpe_struct_assign`, the value [st, cursor) just parsed, `noff` no struct): refused as `y = mkp();` is
 # (`_asa_refuse`: D27 / D32 / D33's words), naming the value. 1 = refused, `term` consumed. CHANGELOG [6.7.17]
@@ -1192,15 +1227,13 @@ fn _dsr_judge(S, a, e, from, na, ne): i64 {
         if (_hl_dpsid(S, a, e) > 0) { return 0; }   # a struct pointee: `_dst_struct`'s
         if (_ps_vdesc(w) != 0) { return 0; }
     }
-    if (_dsr_tdep(S, a, e, from) == 1) { return 0; }
-    return _dsr_err(S, na, ne, w, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
+    return _dsr_errh(S, _dsr_tdep(S, a, e, from), na, ne, w);
 }
-# `_dsr_judge`'s untyped operand [a, e): refused unless its pointee is a struct or, in a generic's base parse, it may be
-# typed by the type parameter (`_dsr_tdep`). 1 = refused. CHANGELOG [6.7.17]
+# `_dsr_judge`'s untyped operand [a, e): refused unless its pointee is a struct; held where, in a generic's base parse,
+# it may be typed by the type parameter (`_dsr_tdep`). 1 = refused. CHANGELOG [6.7.17]
 fn _dsr_untyped(S, a, e, from, na, ne): i64 {
     if (_hl_dpsid(S, a, e) > 0) { return 0; }
-    if (_dsr_tdep(S, a, e, from) == 1) { return 0; }
-    return _dsr_err(S, na, ne, 0, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
+    return _dsr_errh(S, _dsr_tdep(S, a, e, from), na, ne, 0);
 }
 # The whole free call (`f(..)` / `g<..>(..)`, not dotted) the value at token ti is, inside any parentheses that wrap
 # all of it up to the cursor: its name token, else -1.
@@ -1237,6 +1270,10 @@ fn _dsr_amp(S, d, oe, ti, at, fno, afi, sid): i64 {
 }
 # 1 = in a generic's BASE parse (`_inst_name` 0) the operand [a, e) may be typed by its type parameter: a name that is
 # one, a name declared with one (`_asa_ann` back from `from`), a call of a generic fn — each instance judges it.
+# ⛔ 6.8.6 (the user's D3, 2026-12-28) — A PLAIN FN AND THE TOP LEVEL HAVE NO INSTANCES. `_inst_name` is 0 there too,
+# so a call of a generic fn anywhere in the destination let the store through: `idp(&u).a = t;`, `*ga(&u) = t;` and
+# even `*(k + ix(1)) = t;` stored a 16-byte t's first word, silently. The call counts in a base alone (`_gtw_base`,
+# a closure in one too), for an inline enum's arms over `match idv(5)` as well (`_em_quiet`). CHANGELOG [6.8.6]
 fn _dsr_tdep(S, a, e, from): i64 {
     if (_inst_name != 0) { return 0; }
     var i = a;
@@ -1244,7 +1281,7 @@ fn _dsr_tdep(S, a, e, from): i64 {
         if (TOKTYP(S, i) == 2) { if (TOKTYP(S, i - 1) != 41) {
                 if (_rcv_tp_base(S, i) == 1) { return 1; }
                 var gf = FINDFN(S, TOKVAL(S, i));
-                if (gf >= 0) { if (GFTP(S, gf) != 0) { return 1; } }
+                if (gf >= 0) { if (GFTP(S, gf) != 0) { if (_gtw_base(S) >= 0) { return 1; } } }
                 var an = _asa_ann(S, TOKVAL(S, i), from);
                 if (an > 0) { if (_dsr_ann_tp(S, an) == 1) { return 1; } }
             } }
@@ -1301,6 +1338,17 @@ fn _dsr_err(S, d, oe, w, at, fno, afi, sid): i64 {
     STI(S, sv);
     _had_error = 1;
     return 1;
+}
+# ⛔ 6.8.6 (the user's D3; agent default a4) — THE RECORD'S REFUSAL WHERE EACH INSTANCE JUDGES (`h` 1): held
+# (fn/held.cyr), no longer dropped. An i64 call has no instance, its fn is the base: `fn h<T>(b: *Bx<T>): i64 {
+# idp(b).v = mk(); .. }` at a `Bx<i64>` stored mk's first word, silently. Said when something uses the base.
+# CHANGELOG [6.8.6]
+fn _dsr_errh(S, h, d, oe, w): i64 {
+    var g = 0;
+    if (h == 1) { g = _gth_open(S); }
+    var r = _dsr_err(S, d, oe, w, _dsr_at, _dsr_fno, _dsr_afi, _dsr_sid);
+    _gth_close(S, g);
+    return r;
 }
 # `_dsr_err`'s type: mode `tm` (see `_dsr_tm`) of `tk`, else `_dsr_tn` of `w`.
 fn _dsr_ty(S, w, tm, tk): i64 {
@@ -1385,6 +1433,7 @@ fn _deref_store(S, term): i64 {
     var oe = GTI(S);   # 6.7.16 (D99): the operand's end, for `_dsr_sres`
     _deref_inl(S, d);   # 6.8.0 (a22): `*t = v` of an inline struct refused by name; the statement parses on
     if (_dst_struct(S, term, d) == 1) { return 0; }
+    _ppd_der(S, d + 1, oe, term);   # 6.8.6 (D1): `*pp = q;`, a pointer to another struct
     if (_dst_pslot(S, term, d) == 1) { return 0; }   # 6.7.17 (D14): a struct value into a `*S` slot copies through it
     if (_dst_vec(S, term, d) == 1) { return 0; }   # 6.7.17 (D23): through a `*V`, the whole vector
     _deref_u128(S, d);   # 6.7.15 (D20): `*pu = v` through a `*u128` refused by name; the statement parses on
