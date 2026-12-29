@@ -65,7 +65,7 @@ says otherwise: [`(h).e` keeps a struct's first word](issues/archived/2026-12-19
 
 ### The DCE compaction arc
 
-**Done in 6.8.6.** Dead code leaves every kind of image that a compiler here writes: x86_64 Linux ELF since 6.5.72, `kernel;` and
+**Done in 6.8.6.** Dead code leaves every kind of image but an `object;` file and cx bytecode: x86_64 Linux ELF since 6.5.72, `kernel;` and
 `CYRIUS_WX=0` on x86_64 since 6.7.11, aarch64 and riscv64 ELF and arm64 Mach-O since 6.8.4, PE, x86_64 Mach-O, x86_64 `--pie` and
 `shared;` since 6.8.6. On x86_64 the image is laid out once more behind the shorter code, and every address is written again from the
 fixup table (`_fx_relay`, `src/backend/x86/fixup.cyr`); the word backends have one pass of their own

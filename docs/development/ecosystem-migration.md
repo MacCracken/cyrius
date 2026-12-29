@@ -173,8 +173,9 @@ you meant, the program was right: write the field. A struct of 8 bytes or less, 
   `var a: T[2];`, `Bx<i64> { mk(), 5 }`. The message is the one above, at the generic's line; the call with the integer brings it. Store a `T`, or
   write a function of its own for the struct.
 - **A call `h(5, b)` of a generic that returns or stores the struct through its `T` (a4)**: *generic 'h' has no i64 (or other scalar) instance*. It is
-  for `return idv(b).v;`, `return idp(&b).v;`, `return two<T, TT>(x, t);`, `var y: T = idv(b).v;`. If the generic always gives the struct, say so in
-  its result: `fn h<T>(x: T, b: Bx<TT>): TT { return b.v; }`.
+  for `return idv(b).v;`, `return idp(&b).v;`, `return two<T, TT>(x, t);`, `var y: T = idv(b).v;`. With no other generic in it, for the field `t.b` of
+  a `t: Two<T, TT>`, and for `q`, `q.v` and `*p` of a `q: One<Bx<T>>` or a `p: *One<Bx<T>>` (`struct One<T> { v: T; }`), returned as the `T` or stored
+  in one. If the generic always gives the struct, say so in its result: `fn h<T>(x: T, b: Bx<TT>): TT { return b.v; }`.
 - **A `match` over an integer with an arm `V(n) =>` or `W() =>` of an inline enum (a4)**: `match idv(5)`, and `match x` with `x: T` in a generic that
   is called with an integer. *a match arm names a variant, and `V(n)` calls its constructor - write `V =>`; ..*. No such arm ran there. Give it the
   enum's value, `g(e)` and not its tag; to look at a tag write `V =>` and `W =>`, without the parentheses.
@@ -237,7 +238,7 @@ beside an `i64`, computes what it did, but for the last case under *Stops compil
   operand* stands where the other side is not known as one. `f64_mul(r, x)` and `f64_to(r)` give what they gave.
 
 **Compiles now:** a `Two<Vec<i64>, i32>` passed to a parameter of that type or to a generic's `Two<A, B>`, returned as one, or declared for what a
-call returns, and a struct stored in the `b` of a `Two<Vec<i64>, Pt>`. A test that expects the refusal fails.
+call returns; a struct stored in the `b` of a `Two<Vec<i64>, Pt>`; and `snd<Vec<i64>, Pt>(v, p).x`. A test that expects the refusal fails.
 
 A tool that reads the map of `CYRIUS_SYMS` or the file of `CYRIUS_COVERAGE_FILE` no longer finds a second function for `idv<Vec<i64>>(v)`, such as
 `idv$_LSTAT`: the call is `idv` itself. The report of `cyrius coverage` is the same.
@@ -268,10 +269,10 @@ A tool that reads the map of `CYRIUS_SYMS` or the file of `CYRIUS_COVERAGE_FILE`
 **Stops compiling, right behind a `case` or a `default`.** Behind another statement each was refused already. `cyrius lint` reports the vector and the
 call with no instance.
 - **`case 1: y += mk3();`, right behind the label**, where `mk3` returns a struct over 8 bytes: *cannot assign 'y' from 'mk3', which returns the
-  struct 'Q3' ..*. It added the first word; write `y += mk3().p;`. So is `*pi += mk3();`.
-- **`case 1: s.a = mk2(4, 7);`, a vector into a number's field, or `*pi = mk2(4, 7);`**: *vector return type does not match the assigned variable*. It
-  stored what the call had left in a register, which need not be a lane at all. Keep the vector in a variable of its type and take the lane from
-  there: `var v: f64v2 = mk2(4, 7); s.a = load64(&v);` for the first.
+  struct 'Q3' ..*. It added the first word; write `y += mk3().p;`. So are `*pi += mk3();` and `-=`, `*=`, `|=` and the others.
+- **`case 1: s.a = mk2(4, 7);`, a vector into a number's field, an element, `a[0] = mk2(4, 7);`, or `*pi = mk2(4, 7);`**: *vector return type does not
+  match the assigned variable*. It stored what the call had left in a register, which need not be a lane at all. Keep the vector in a variable of its
+  type and take the lane from there: `var v: f64v2 = mk2(4, 7); s.a = load64(&v);` for the first.
 - **`case 1: y = mk();` with `y: T`, in a generic that is called with an integer**: *generic 'h' has no i64 (or other scalar) instance*, at the call.
   It gave the first word.
 
@@ -320,7 +321,7 @@ generic that is used at a struct and reads no field of its `T`.
   file*, for a script that looks for the old words.
 - **A project that an older `cyrius init` made** lacks the eleven modules of `lib/unicode/`, and each build says *89 files in lib/ are outside the
   declared footprint*. `cyrius lib sync --full` brings them, and the note is gone; `cyrius lib sync` without it does not. The first build after the
-  pin moves asks for the same command, for `lib/patra.cyr` has other bytes in 6.8.6.
+  pin moves stops and asks for the same command, for `lib/patra.cyr` has other bytes in 6.8.6.
 - **On Windows, `cyrius build --win` with `CYRIUS_TARGET_AGNOS=1` or `CYRIUS_TARGET_WIN=0` in the shell** writes a Windows program. It wrote an agnos
   or a Linux ELF, exit 0, and with `CYRIUS_TARGET_EFI=1` or `CYRIUS_MACHO=1` a UEFI or a Mach-O image. A script on Windows that counted on that leaves
   `--win` out: without it the shell's format holds, as before. `cyrius capacity --win` measures the Windows program too, and `cyrius run --win` runs

@@ -57,7 +57,7 @@ library and the tools that the user placed with them (2026-12-25). Record: CHANG
 
 **6.8.6** — ✅ Windows and Intel macOS take dead code out, and then the default build does (item 5); [FAE and
 DUST](proposals/2026-12-28-agnos-fae-executable-format-and-dust.md), agnos's own program format (its items 1 – 3; the user, 2026-12-28: "can we
-get it added to this release"); and the four language repairs the user decided at the open. Record: CHANGELOG [6.8.6]. Two items of that proposal are
+get it added to this release"); and the four repairs the user decided at the open. Record: CHANGELOG [6.8.6]. Two items of that proposal are
 left: DUST's line data (item 4) comes with § *Line-level debug information* in v6.9.x, one record and two writers; signing a finished file
 (item 5) follows, unplaced.
 

@@ -27,7 +27,8 @@ Decisions, the user's of 2026-12-28 (one round, at the open; D5 the same day, af
   agnos first. An ELF stays the default for `--agnos`.
 - Of 2026-12-27, carried out here: "default build will be DCE after we include Windows and Intel macOS targets capabilities". Both halves are in this
   release, and `dce = false` turns it off.
-- Of 2026-10-15, held here: `cyrius package` stays as it is ("LEAVE IT ALONE FOR NOW"). It reads neither `[build] dce` nor `[build] fae`.
+- Of 2026-10-15, held here: `cyrius package` stays as it is ("LEAVE IT ALONE FOR NOW"). It reads neither `[build] dce` nor `[build] fae`. (The agent
+  default a10 would have changed that, and was taken back.)
 
 Agent defaults, NOT the user's decisions, each a fork that can still be turned (one with no number was taken while the work was done):
 - **Dead code:** every verb that compiles a program reads the key, `--no-dce` is `cyrius build`'s alone, as `--dce` is, and `cyrius capacity` measures
@@ -66,12 +67,13 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   (a7).
 - A struct over 8 bytes used as a number behind a call whose type argument is a type parameter or a generic struct, and one stored through a
   destination that calls a generic function (D3, a4).
-- A generic that something uses at an integer and that puts a struct over 8 bytes into a `T` behind another generic call, or in a store (a4). A
-  `match` there, or over `idv(5)`, with an arm `V(n) =>` or `W() =>` of an inline enum (a4).
-- In a generic that nothing calls: a store of such a struct when it is wrong at every type, a pointer to a wrong struct passed to `tk<T>(..)`, and
-  `case offsetof(T, a) * :`, an operator with no value behind it.
-- Right behind a `case` or a `default`: a struct over 8 bytes added to a number, a vector stored in a number's field or through a pointer to one, and
-  a struct over 8 bytes in a generic's `T`.
+- A generic that something uses at an integer and that stores a struct over 8 bytes in a number or a `T`, `a[0] = mk();`, or returns one as its `T`:
+  behind another generic call, as the field `t.b` of a `t: Two<T, TT>`, or where the `T` stands in an inner list, `q` or `q.v` of a `q: One<Bx<T>>`
+  (a4). A `match` there, or over `idv(5)`, with an arm `V(n) =>` or `W() =>` of an inline enum (a4).
+- In a generic that nothing calls: a store of such a struct when it is wrong at every type; a pointer to a wrong struct passed to another generic,
+  `tk<T>(z)`, where the body also reads a field of its `T`; and `case offsetof(T, a) * :`, an operator with no value behind it.
+- Right behind a `case` or a `default`: a struct over 8 bytes in `y += mk3();`, `*=` or another such assignment to a number; a vector stored in a
+  field, an element or through a pointer that holds no vector; and a struct over 8 bytes in a generic's `T`.
 - In a struct literal: a struct over 8 bytes for a number, where the value's call is given a closure that writes a literal of its own.
 - A plain `Two` where a function takes or returns a `Two<Vec<i64>, i32>`, or a `*Two` where it takes a pointer to one, as with `Two<i64, i32>`. So is
   `var z: Two = two<Vec<i64>, i32>(v, n);`, and a plain `Bx` for a `Bx<Bx<Vec<i64>>>`, whose `Vec` stands one list further in.
@@ -100,8 +102,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - The note on dead code has other words, is one line, and is the last thing the compiler says (a12). A build that writes no program has none.
 - The map of `CYRIUS_SYMS` lists the functions that stay, and the warning of large static data counts the globals that stay.
 - `cyrius capacity` counts the whole program with `CYRIUS_DCE=1` in the shell too (a11), and its `--json` and `--check` count the compiler's tables
-  and nothing else. The warning that a table is nearly full comes in a build without its dead code too. The meter's `code_size` is up to 7 bytes
-  lower, but not on cx.
+  and nothing else. The warning that a table is nearly full comes in a build without its dead code too. The `code_size` that `capacity` and
+  `CYRIUS_STATS=1` print is up to 7 bytes lower, but not on cx.
 - Nearly every Windows program that uses the standard library has other bytes, with its dead code too (a16). On x86_64 a function that uses `f64_exp`,
   `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan` can have other bytes.
 - A value that two `case`s name, in a `switch` of four dense values or more on x86_64 (Linux, Windows, Intel macOS): the first body, where it was the
@@ -136,7 +138,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - A generic that is right at the types it is used at, and wrong only at one that nothing uses it at: with a struct passed, copied, stored or returned.
   And `case 1: z = mk();` with `var z = x;` in one that is used at a struct and reads no field of its `T`.
 - A `Two<Vec<i64>, i32>` passed to a parameter, returned from a function, or declared for a call's result, of that type, which was refused as another
-  type. A struct stored in the `b` of a `Two<Vec<i64>, Pt>`.
+  type. A struct stored in the `b` of a `Two<Vec<i64>, Pt>`, and the field of what such a call gives, `snd<Vec<i64>, Pt>(v, p).x`.
 
 ### Changed: a program is built without its dead code
 
@@ -183,9 +185,9 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 
 ### Smaller: programs for Windows and Intel macOS, and `--pie` and `shared;` on x86_64
 
-- **Dead code is taken out of every kind of image now.** On these four `CYRIUS_DCE=1` wrote `nop`s over it, and the code kept its size; the note gave
-  a reason. It goes from a Windows program (a UEFI application and a kernel in that format too), from an Intel macOS program, and on x86_64 from
-  `--pie` and `shared;` output (a14, a15). A `shared;` object keeps every function that it exports.
+- **Dead code is taken out of every kind of image now, but an `object;` file and cx bytecode.** On these four `CYRIUS_DCE=1` wrote `nop`s over it, and
+  the code kept its size; the note gave a reason. It goes from a Windows program (a UEFI application and a kernel in that format too), from an Intel
+  macOS program, and on x86_64 from `--pie` and `shared;` output (a14, a15). A `shared;` object keeps every function that it exports.
   - In a default build `cyrfmt` has 63,488 bytes for Windows (144,896 at 6.8.5), 45,056 for Intel macOS (102,400) and 43,648 with `--pie` on Linux
     (97,360). The corpus of tests is 60.2 MB for Windows and 60.9 for Intel macOS; with its dead code it is 346.9 and 272.3.
   - Once the dead code has gone the image is laid out again, and every address in it is written a second time. On Intel macOS the reason that the note
@@ -295,8 +297,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   nothing calls is refused too, when the store is wrong at every type.
 - **A generic that something uses at an integer is judged there, stores and results too** (a4). With `b: *Bx<T>`, `idp(b).v = mk();` stored a struct's
   first word at a `Bx<i64>`; so did `a[0] = mk();` with `var a: T[2];`, and `Bx<i64> { mk(), 5 }`. At a struct the first two copy, as before. And
-  `fn h<T>(x: T, b: Bx<TT>): T { return idv(b).v; }` answered `h(5, b)` with 7. The call says *generic 'h' has no i64 (or other scalar) instance* now,
-  as it did for `return b.v;`.
+  `fn h<T>(x: T, b: Bx<TT>): T { return idv(b).v; }` answered `h(5, b)` with 7. So did `return t.b;` of a `t: Two<T, TT>`, and `return q;` of a
+  `q: One<Bx<T>>` gave the first word too. The call says *generic 'h' has no i64 (or other scalar) instance* now, as it did for `return b.v;`.
 - **A `match` that binds a payload is refused over an integer that a generic call or a `T` gives** (a4). `match idv(5) { V(n) => .. }` with `V` of an
   inline enum ran no such arm, with no message, and so did `match x { V(n) => .. }` with `x: T` in a generic called with a 5. They are refused as over
   any integer, and `W() =>` with them: *a match arm names a variant, and `V(n)` calls its constructor - write `V =>`; a match over a value of 'E', not
@@ -531,9 +533,9 @@ had both. Random programs found them.
     word](docs/development/issues/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md), `idv<i64>(t)`.
   - [The address of an array of structs has no struct
     type](docs/development/issues/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md), so a `*P` takes it.
-- [`CYRIUS_IR=3` is correct and saves under 1 % of the
-  instructions](docs/development/issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) (the user, 2026-12-28). It is placed inside
-  v6.8.x, after this release, as a release of its own.
+- [`CYRIUS_IR=3` saves under 1 % of the
+  instructions](docs/development/issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) and leaves the hot loops as they are (the
+  user, 2026-12-28). It is placed inside v6.8.x, after this release, as a release of its own.
 
 ### Metrics
 

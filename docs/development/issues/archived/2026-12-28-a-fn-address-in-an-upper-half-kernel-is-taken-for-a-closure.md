@@ -3,7 +3,8 @@
 > ✅ **RESOLVED in v6.8.6** (an agent default, a20: how a closure is marked was the open question). In a `kernel;` image a capturing closure's mark is a FLIPPED bit 63, and a value is a closure when its bits 63 and 62 differ: in an address of either half they are alike, so `&f` is never read through, and a closure whose environment is in the upper half works too. That one faulted on all three targets, in a kernel at a low base as well. `k_fncall.cyr`, unchanged, prints `S1 @ABCEF` plain, with `--pie` and without its dead code; *Acceptance* below says `S1 @ABEF`, which is `k.cyr`'s text (`fncall1(p, 66)` writes `B` and gives the `C`). x86_64 and riscv64 were booted for the first time: both faulted there before, and are right now. A call through a value is 2 bytes longer on x86_64, 4 on aarch64, 0 on riscv64; every file that is no kernel keeps its bytes. Not covered: a closure from an `object;`, a `shared;` or a PE file, which keeps the set bit, and an aarch64 address with a tag or a signature in its top byte (the guide's *Kernel Mode* says both). Rows: `kernel_upper_half_boots.sh`. CHANGELOG [6.8.6].
 
 **Status:** ✅ **RESOLVED in v6.8.6** (see the banner). Was: 🟡 **OPEN** — measured by a boot on aarch64, 2026-12-28; on x86_64 read in the image, not booted.
-**Placement:** unpinned — 6.x-line backlog, for the user to place: how a closure is marked there is a design of its own. Never 7.x.
+**Placement:** 6.8.6, by the agent default a20: the release's own a3 made such a call fault in an aarch64 kernel that ran before. Was: unpinned, for the user
+to place. Never 7.x.
 **Discovered:** 2026-12-28, by the check of 6.8.6's plan for the kernel load base (its a3 makes such an aarch64 kernel run at all)
 **Severity:** Medium: a fault at the first call through a fn's address; no user program is hit
 **Affects:** a `kernel;` image linked where bit 63 of an address is set: `CYRIUS_KERNEL_BASE` or `[sections] base` at `0xFFFF...` on
