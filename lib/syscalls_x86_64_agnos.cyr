@@ -1273,6 +1273,9 @@ fn sys_close(fd): i64 {
 # is the pre-authorized stub so consumers that chmod (agnsh history.cyr)
 # build + run without a ud2. See the agnos args+io gap issue / CHANGELOG.
 fn sys_chmod(path, mode): i64 { return 0; }
+# umask: agnos has none (a new file keeps the mode it is given, sys_open_mode), so the old mask is always 0. ⛔ Never
+# Linux's number here: 95 is sys_uptime_us. CHANGELOG [6.8.7]
+fn sys_umask(mask): i64 { return 0; }
 
 # Open `name` (length `namelen`) with agnos AO_* `flags`. Returns a
 # fd, or -1. Frozen open(7) is 2-arg (name, namelen); the flags arg

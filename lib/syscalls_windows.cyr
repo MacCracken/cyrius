@@ -726,6 +726,8 @@ var WNOHANG = 1;
 fn sys_kill(pid, sig): i64 { return 0 - 38; }
 # chmod has no Windows equivalent (ACL model differs); no-op success.
 fn sys_chmod(path, mode): i64 { return 0; }
+# umask: no mode bits, so nothing is taken from one and the old mask is always 0. CHANGELOG [6.8.7]
+fn sys_umask(mask): i64 { return 0; }
 # dup2 — Win32 has no dup2, and the PE backend has no route for it (no DuplicateHandle /
 # SetStdHandle reroute), so it fails closed with -ENOSYS (-38) for every call, as sys_fcntl does:
 # answering `newfd` read as a redirect that never happened, and a portable

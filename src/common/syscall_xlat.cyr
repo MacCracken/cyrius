@@ -289,6 +289,7 @@ fn _SYSX_A64(n): i64 {
     if (n == 138) { return "rt_sigqueueinfo"; }
     if (n == 155) { return "getpgid"; }
     if (n == 161) { return "sethostname"; }
+    if (n == 166) { return "umask"; }
     if (n == 172) { return "getpid"; }
     if (n == 198) { return "socket"; }
     if (n == 200) { return "bind"; }

@@ -164,6 +164,7 @@ guarantee:
   `exit_group(77)` exited 0 and `fork` ran `close` (the parent took the child branch); on arm64 macOS
   `kill` ran `lseek` and `getppid` / `dup` / `lseek` / `getuid` / `sched_yield` / `exit_group` died
   of SIGSYS; on both Macs `open`'s Linux flags read as other Darwin flags.
+  `umask` (95) is among them since 6.8.7: the guest's files are created by the runner, so the mask is the runner's own.
   **The path calls (6.7.15):** `mkdir` (83), `rmdir` (84), `unlink` (87), `rename` (82), `symlink`
   (88), `readlink` (89) and `stat` (4) translate their paths (up to the NUL) and buffers (readlink's
   `n` bytes, stat's 144) like `open`'s — -EFAULT without reaching the host when one leaves the

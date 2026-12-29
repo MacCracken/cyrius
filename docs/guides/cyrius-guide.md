@@ -14557,6 +14557,9 @@ The rules, in order:
    `RENAME_EXCHANGE` and `RENAME_WHITEOUT`: 316 on x86_64, the native 276 on aarch64 and riscv64, and
    Darwin's renameatx_np (488) on both Macs, whose flags are other numbers, so call the wrapper and not
    the number. Windows, agnos and cx answer -38. A raw 316 on ELF-aarch64 warns with the name to spell.
+   `sys_umask(mask)` came with it and answers the old mask: 95 on x86_64, 1166 on aarch64 and riscv64
+   (row 1166 → 166 on aarch64, where a raw 95 is waitid and a raw 166 is taken for x86_64's umount2),
+   Darwin's 60 on both Macs, 0 on Windows and agnos, which have no mask.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);

@@ -5661,6 +5661,7 @@ syscalls_linux_common::sys_sync/0
 syscalls_linux_common::sys_timerfd_create/2
 syscalls_linux_common::sys_timerfd_settime/4
 syscalls_linux_common::sys_truncate/2
+syscalls_linux_common::sys_umask/1
 syscalls_linux_common::sys_umount2/2
 syscalls_linux_common::sys_unlinkat/3
 syscalls_linux_common::sys_unshare/1
@@ -5885,6 +5886,7 @@ syscalls_windows::sys_sync/0
 syscalls_windows::sys_timerfd_create/2
 syscalls_windows::sys_timerfd_settime/4
 syscalls_windows::sys_truncate/2
+syscalls_windows::sys_umask/1
 syscalls_windows::sys_umount2/2
 syscalls_windows::sys_unlink/1
 syscalls_windows::sys_unlinkat/3
@@ -6115,6 +6117,7 @@ syscalls_x86_64_agnos::sys_udp_bind/1
 syscalls_x86_64_agnos::sys_udp_recv/4
 syscalls_x86_64_agnos::sys_udp_send/4
 syscalls_x86_64_agnos::sys_udp_unbind/1
+syscalls_x86_64_agnos::sys_umask/1
 syscalls_x86_64_agnos::sys_umount/0
 syscalls_x86_64_agnos::sys_unlink/2
 syscalls_x86_64_agnos::sys_unshare/1

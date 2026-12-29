@@ -539,7 +539,8 @@ fn main(): i64 {
     sys_symlinkat("/a", AT_FDCWD, "/b");
     sys_readlinkat(AT_FDCWD, "/b", &rb, 64);
     sys_fchmodat2(AT_FDCWD, "/b", 420, AT_SYMLINK_NOFOLLOW);
-    # 6.8.7 — rename with flags: a -38 decline on PE and agnos.
+    # 6.8.7 — rename with flags, a -38 decline on PE and agnos, and umask, 0 there.
+    sys_umask(63);
     sys_renameat2(AT_FDCWD, "/a", AT_FDCWD, "/b", RENAME_NOREPLACE | RENAME_EXCHANGE | RENAME_WHITEOUT);
     #ifndef CYRIUS_TARGET_AGNOS
     sys_getcwd(&rb, 64);
