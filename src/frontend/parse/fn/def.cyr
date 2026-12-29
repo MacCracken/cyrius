@@ -7533,8 +7533,8 @@ fn _gso_arg(S, lt, s): i64 {
 # (6.7.11). 6.7.16's review (710b98b29) had taken `*p = R` out of D1's lines. `_gsw_ti`: the name before the `=` (else
 # E's first name). CHANGELOG [6.7.16]
 # ⚠ `*b = c;` into a `b: *Bx<T>` counts too, though the plain fn copies there: with an i64 instance the body is judged
-# at an i64, and not all that is wrong only there is held for the use, so generics that are right at the struct they
-# are used at would be refused (struct_result_type_refused.sh, TGDS).
+# at an i64, and an error that is wrong only there and is not held for the use (`_gth_open`) refuses a generic that is
+# right at the struct it is used at (struct_result_type_refused.sh, TGDS).
 fn _gs_dsr_stmt(S, fi, i): i64 {
     if (_gs_sopen(S, i) == 0) { return 0; }
     var a = i;

@@ -246,7 +246,6 @@
 # mutant: M-TGD3 src/frontend/parse/deref_store.cyr _dsr_errh "    if (h == 1) { g = _gth_open(S); }\n" => "" -> "TGDK3 "
 # mutant: M-TGD4 src/frontend/parse/deref_store.cyr _dsr_lit "    var h = _dsr_lit_tp(S, si);" => "    var h = _dsr_lit_tp(S, si);\n    if (h == 1) { return 0; }" -> "TGD13 "
 # mutant: M-TGD5 src/frontend/parse/deref_store.cyr _dsr_earr "    var h = _dsr_tdep(S, s, lb, s);" => "    var h = _dsr_tdep(S, s, lb, s);\n    if (h == 1) { return 0; }" -> "TGD14 "
-# mutant: M-TGDS1 src/frontend/parse/fn/def.cyr _gs_dsr_stmt "    if (lt == 2) { nm = de - 1; }\n" => "    if (_gs_dx_sid(S, fi, i, de, 0) > 0) { return 0; }\n    if (lt == 2) { nm = de - 1; }\n" -> "TGDS2 "
 #
 # SWH (6.8.2): a struct over 8 B into a generic's integer or float parameter (its block, after SWGK3).
 # mutant: M-SWH1 src/frontend/parse/deref_store.cyr _ssc_arg "    if (pk < 2) { return 0; }" => "    if (GFTP(S, fi) != 0) { return 0; }\n    if (pk < 2) { return 0; }" -> "SWH0 the filed repro"
@@ -3144,9 +3143,9 @@ tgd_k "TGDK4 kept: *at(p, 0) = mk(); at a TT" 'fn h<T>(p: *T): i64 { *at(p, 0) =
 tgd_k "TGDK5 kept: Bx<T> { mk(), 5 } and D2<i64, T> { 1, mk(), 5 } at a TT" 'fn h<T>(n: T): i64 { var b = Bx<T> { mk(), 5 }; var d = D2<i64, T> { 1, mk(), 5 }; return b.v.b * 10 + d.y.a; }' 'return h(t);' 87
 # TGDS (6.8.6, met beside TGD) - A GENERIC WITH `*b = c;` INTO A `*Bx<T>` IS JUDGED ONLY WHERE IT IS USED. It has no i64
 # instance (the D1 stub scan: `_gs_dsr_stmt`), so its body is not parsed at an i64. At an i64 `bn(c)`, `var y: Bx<T> =
-# mbx();`, `return x;` through a `: TT` and the rest of TGDS4 are errors that a TT does not have, and most of them are
-# not held for the use. Giving such a generic its i64 instance refused each of these right programs, one that nothing
-# calls too.
+# mbx();`, `return x;` through a `: TT` and the rest of TGDS4 are errors that a TT does not have. While they were not held
+# for the use, giving such a generic its i64 instance refused each of these right programs, one that nothing calls too.
+# (They are held now: table T, struct-*, of generic_judged_where_used.sh.)
 tgd_k "TGDS1 kept: *b = c; at a Bx<TT>" 'fn h<T>(b: *Bx<T>, c: Bx<T>): i64 { *b = c; return b.n; }' 'var b = Bx<TT> { t, 2 }; b.v.b = 1; var c = Bx<TT> { t, 4 }; var n = h(&b, c); return b.v.b * 10 + n;' 84
 TGS='struct O<T> { b: Bx<T>; k: i64; }
 struct WT { t: TT; k: i64; }
