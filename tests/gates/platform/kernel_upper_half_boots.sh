@@ -316,6 +316,8 @@ arch() {
         built "loader: $n $h:" "$T/$n.$h" "$c" "$T/$n.$h.cyr" || return 0
         for m in "CYRIUS_PIE=0 CYRIUS_DCE=0" "CYRIUS_PIE=0 CYRIUS_DCE=1" "CYRIUS_PIE=1 CYRIUS_DCE=0" "CYRIUS_PIE=1 CYRIUS_DCE=1" $MORE; do
             r="$n $h ($m):"
+            # riscv64 alone has a flat image (CYRIUS_KERNEL_FLAT). The other two are ELF files loaded raw, whose section
+            # names lie over the first zero globals: the program writes each zero global before it reads it.
             # shellcheck disable=SC2086 # $m is two assignments
             built "image: $r" "$T/k" "$c" "$T/$n.cyr" $m CYRIUS_KERNEL_BASE="$b" CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_FLAT=1 || continue
             case $m in *DCE=1) grep 'bytes of dead code eliminated' "$T/e" > /dev/null || bad "image: $r no dead code went" ;; esac
