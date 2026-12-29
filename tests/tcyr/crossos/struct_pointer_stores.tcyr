@@ -146,9 +146,41 @@ fn generics(): i64 {
     return 0;
 }
 
+# The value of a field's store is a generic's first call at a type (no i64: that one is compiled where the generic is
+# written). The instance is compiled there, and its body has field stores of its own: the store went by their field.
+struct S2 { a: i32; b: i32; }
+struct HP { z: Z; p: *P; s: P; }
+struct WZ { q: *Z; z: Z; p: *P; }
+var gw: WZ = WZ { 0, 0, 0, 0 };
+fn first_pt<T>(x: T): *P { gw.q = &gz; return &go; }
+fn first_i32<T>(x: T): i32 { gw.p = &go; return 5; }
+fn first_struct<T>(x: T): P { gw.q = &gz; return go; }
+fn first_field<T>(x: T): T { gw.q = &gz; return x; }
+fn first_word<T>(x: T): i64 { gw.p = &go; return 8; }
+fn first_calls(): i64 {
+    test_group("a field's value is a generic's first call");
+    var o = P { 1, 7 };
+    var h: HP;
+    h.p = first_pt(o);
+    assert_eq(h.p.b, 6, "a pointer: refused in 6.8.6 at first");
+    var s = S2 { 1, 2 };
+    s.a = first_i32(o);
+    assert_eq(s.a * 10 + s.b, 52, "an i32: the field beside it was overwritten through 6.8.5");
+    h.p = &o;
+    h.p = first_struct(o);
+    assert_eq(o.b, 6, "a struct through the pointer: the pointer was bound to the copy through 6.8.5");
+    h.s = first_field(o);
+    assert_eq(h.s.b, 6, "a struct: refused through 6.8.5");
+    h.z.y = first_word(o);
+    h.z.x = 2;
+    assert_eq(h.z.y * 10 + h.z.x, 82, "a word");
+    return 0;
+}
+
 alloc_init();
 own_struct();
 several();
 ways_out();
 generics();
+first_calls();
 var r = assert_summary();

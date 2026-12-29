@@ -38,6 +38,7 @@
 # mutant: name_unasked src/frontend/parse/assign_copy.cyr _try_aggregate_copy_assign "    if (_ppd_asg(S, noff, term) == 1) { return 0; }" => "" -> "A1 (x86"
 # mutant: said_and_copied src/frontend/parse/assign_copy.cyr _try_aggregate_copy_assign "    if (_ppd_asg(S, noff, term) == 1) { return 0; }" => "    _ppd_asg(S, noff, term);" -> "A5 (x86"
 # mutant: field_unasked src/frontend/parse/decl/field.cyr _fst_on "    _ppd_fld(S, GTI(S), _hl_dx_end(S, GTI(S), term), GTI(S) - 1, _rlf_si, _rlf_fi);" => "" -> "F1 (x86"
+# mutant: field_of_the_instance src/frontend/parse/decl/field.cyr _fst_on "    _rlf_put(lfd);" => "" -> "F7 (x86"
 # mutant: element_unasked src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "                _ppd_fld(S, t0, GTI(S), 0, lsi, lfi);" => "" -> "F5 (x86"
 # mutant: element_of_the_closure src/frontend/parse/decl/struct_lit.cyr EMIT_STRUCT_FIELD_W "_ppd_fld(S, t0, GTI(S), 0, lsi, lfi);" => "_ppd_fld(S, t0, GTI(S), 0, lsi, _sfw_fi);" -> "L6 (x86"
 # mutant: first_leaf_unasked src/frontend/parse/decl/struct_lit.cyr _spi_expr "    _ppd_fld(S, st, GTI(S), 0, _spi_first_si, _spi_first_fi);" => "" -> "L3 (x86"
@@ -232,6 +233,10 @@ row F6 "two stars, and another depth" no \
     "$(A 6:8 h.pp '**P' qq '**Z'; A 6:19 h.pp '**P' q '*Z' "$DD"; A 6:28 h.p '*P' pp '**P' "$DD"
     A 6:38 h.p '*P' '&p' '**P' "$DD")" \
     "$(m 'h.pp = qq; h.pp = q; h.p = pp; h.p = &p;')"
+row F7 "the value is a generic's first call at a type, whose body has a field of its own: right" 6 - \
+    "$(g 'fn k<T>(x: T): *P { var w: Hz; w.q = &gz; return gp; }\n' 'gp = &o; h.p = k(o); return h.p.b;')"
+row F8 "... wrong" no "$(A 8:7 h.p '*P' 'k(o)' '*Z')" \
+    "$(g 'fn k<T>(x: T): *Z { var w: Hz; w.q = &gz; return w.q; }\n' 'h.p = k(o);')"
 row L1 "a literal: by place, by name, inferred" no \
     "$(A 6:16 p '*P' q '*Z'; A 6:58 p '*P' '&z' '*Z'; A 6:76 p '*P' 'mkz()' '*Z')" \
     "$(m 'var a: H = H { q, 1, 0 }; var b: H = H { k: 1, pp: 0, p: &z }; var d = H { mkz(), 1, 0 };')"
@@ -433,7 +438,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=581   # 83 programs on 7 targets
+floor=595   # 85 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

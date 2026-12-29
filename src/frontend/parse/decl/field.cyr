@@ -422,6 +422,14 @@ fn _agc_ld_slot(S, li, gv, boff, w): i64 {
 var _rlf_off = 0;
 var _rlf_si = 0;
 var _rlf_fi = 0;
+# ⛔ 6.8.6 — the leaf a store packed (`lfd`), put back. What its value asks for may compile a generic's instance, and the
+# field paths of that body publish leaves of their own: `h.p = g(a);` was then judged, copied through a pointer and
+# stored as `w.q`, a field g reads. CHANGELOG [6.8.6]
+fn _rlf_put(lfd): i64 {
+    _rlf_si = (lfd >> 16) - 1;
+    _rlf_fi = lfd & 0xFFFF;
+    return 0;
+}
 # 6.6.17 — a `: Str` field is ONE 8-byte slot holding the Str's ADDRESS (FIELDSZ, IS_STR_FIELD),
 # not an inline struct. The walk added `.len`'s offset to the slot's as if the Str were inline, so
 # `h.name.len` read the NEXT field (`h.n`) and `h.name.data` read the handle itself — silently,
@@ -2628,6 +2636,7 @@ fn _fst_on(S, noff, fnoff, idx, sid, term): i64 {
     if (PEEKT(S) != 4) { ERR_EXPECT(S, 4); }
     STI(S, GTI(S) + 1);
     _refuse_lossy_pair(S);   # 6.7.7 (T5b): `h.n = f();` stored the tag, into any field type
+    _rlf_put(lfd);   # 6.8.6: it parses the instance that a generic's first call needs
     _ppd_fld(S, GTI(S), _hl_dx_end(S, GTI(S), term), GTI(S) - 1, _rlf_si, _rlf_fi);   # 6.8.6 (D1)
     if (_fst_pslot(S, idx, sid, off, hop, term) == 1) { return 0; }   # 6.7.17 (D14): `w.pq = r` copies through pq
     # 6.6.10: a struct VALUE into a struct-typed field copies the whole struct. See `_fsc_src`.
