@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [6.8.6] — 2026-12-29
 
 **`cyrius build` leaves out what a program does not use, and a pointer to one struct is refused where a pointer to another is stored.** A new
 project's program is 12,792 bytes on x86_64 Linux, where it was 100,248. A `case` takes a list of values, and one with no body warns. A struct over 8
