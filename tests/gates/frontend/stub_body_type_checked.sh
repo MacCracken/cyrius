@@ -137,7 +137,7 @@
 # mutant: M-B18 src/frontend/parse/fn/stub_copy.cyr _gk_colon "if (c < 0) { c = i; }" => "" -> "B10 "
 # mutant: M-B19 src/frontend/parse/fn/const_eval.cyr _ce_eval_here "if (_ce_err == 1) { _ce_ti = _ce_past(S, GTI(S)); }" => "" -> "B12 "
 # mutant: M-B20 src/frontend/parse/fn/stub_copy.cyr _gk_sw "                _gk_cplace(S, a, z);\n" => "" -> "B11 "
-# mutant: M-B20a src/frontend/parse/fn/stub_copy.cyr _gk_sw "if (z <= a || z > _gk_i || (z < _gk_i && _gk_t(S, z) != 31)) { z = _gk_i; }" => "z = _gk_i;" -> "B11 "
+# mutant: M-B20a src/frontend/parse/fn/stub_copy.cyr _gk_sw "if (z <= a || z > _gk_i) { z = _gk_i; } elif (z < _gk_i && _gk_t(S, z) != 31) { z = _gk_i; }" => "z = _gk_i;" -> "B11 "
 # mutant: M-B20b src/frontend/parse/fn/stub_copy.cyr _gk_sw "if (_gk_ck(S, a, z - 1) == 1) { _gk_cnames(S, a, z - 1); }" => "" -> "B10b "
 # mutant: M-B21 src/frontend/parse/fn/stub_copy.cyr _gk_var "_gk_cplace(S, e + 1, x);" => "" -> "B12 "
 # mutant: M-B22 src/frontend/parse/fn/stub_copy.cyr _gk_ck "elif (r == 0) { r = 2; }" => "else { return 2; }" -> "B11 "

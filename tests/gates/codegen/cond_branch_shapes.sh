@@ -48,10 +48,9 @@ CC=${CYCC:-"$R/build/cycc"}
 "$CC" < src/main.cyr > "$T/cc" 2> "$T/cc.err" && [ -s "$T/cc" ] \
     || { echo "FAIL: cond_branch_shapes: the compiler does not build from src/"; sed -n 1,3p "$T/cc.err"; exit 1; }
 chmod +x "$T/cc"
-LINKV_CEIL=34   # 6.7.20: 29, every one a parenthesized `&&` / `||` group inside a condition (a value there).
+LINKV_CEIL=32   # 6.7.20: 29, every one a parenthesized `&&` / `||` group inside a condition (a value there).
               # 6.8.1: 28 before the generic stub's check, whose `_gk_list` holds three (`t != cl && (cl != 14 || ..)`)
               # 6.8.4: 31 before the `for` header refused mid-way (PARSE_FOR, two) and a comment in JSX (one); two of TypeScript's went
-              # 6.8.6: 32 before the values of a `case` list (`_gk_sw`, `z <= a || .. || (z < _gk_i && ..)`; `_sw_of_t`, the same)
 fails=0
 ok()  { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fails=$((fails + 1)); }

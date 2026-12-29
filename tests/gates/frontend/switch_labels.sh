@@ -50,8 +50,8 @@
 # mutant: said_after_a_refused_head src/frontend/parse/switch.cyr _sw_empty "    if (_panic == 1) { return 0; }\n" => "" -> "L32 (x86"
 # mutant: labels_latch_kept src/frontend/parse/switch.cyr PARSE_SWITCH "    _panic = pl;" => "" -> "L27 (x86"
 # mutant: replay_is_no_refusal src/frontend/parse/fn/const_eval.cyr _cst_ctx_val "if (_ew_mute == 0 || _unp_said != u) { end = 0 - end; }" => "" -> "L20 (x86"
-# mutant: name_beside_the_offset src/frontend/parse/switch.cyr _sw_of_t " || (k == 2 && _sw_cname(S, t) == 0)" => "" -> "E29 (x86"
-# mutant: string_beside_the_offset src/frontend/parse/switch.cyr _sw_of_t "k == 30 || k == 61 || " => "" -> "E31 (x86"
+# mutant: name_beside_the_offset src/frontend/parse/switch.cyr _sw_of_t "elif (k == 2 && _sw_cname(S, t) == 0) { return 0; }" => "" -> "E29 (x86"
+# mutant: string_beside_the_offset src/frontend/parse/switch.cyr _sw_of_t "elif (k == 30 || k == 61) { return 0; }" => "" -> "E31 (x86"
 # mutant: constant_is_a_bad_name src/frontend/parse/switch.cyr _sw_cname "if (GVENUMID(S, v) == 0) { return 0; }" => "return 0;" -> "E30 (x86"
 # mutant: rest_unscanned src/frontend/parse/switch.cyr PARSE_SWITCH "{ lbad = 1; }\n                if (PEEKT(S) == 31) { STI(S, GTI(S) + 1); } else { lgo = 0; }" => "{ lbad = 1; }\n                lgo = 0;" -> "T (x86"
 set -u

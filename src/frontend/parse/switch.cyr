@@ -255,7 +255,8 @@ fn _sw_of_t(S, t): i64 {
     while (t < e) {
         var k = TOKTYP(S, t);
         if (_ofs_at(S, t) == 1 && _gk_istp(S, TOKVAL(S, t + 2)) == 1) { r = 1; t = _cex_group(S, t + 1); }
-        elif (k == 30 || k == 61 || (k == 2 && _sw_cname(S, t) == 0)) { return 0; }
+        elif (k == 30 || k == 61) { return 0; }
+        elif (k == 2 && _sw_cname(S, t) == 0) { return 0; }
         else { t = t + 1; }
     }
     return r;

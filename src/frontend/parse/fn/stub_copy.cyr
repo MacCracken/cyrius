@@ -2162,7 +2162,7 @@ fn _gk_sw(S, b): i64 {
                     if (_gk_ck(S, a, z - 1) == 1) { _gk_cnames(S, a, z - 1); }
                     a = z;
                 } else {
-                    if (z <= a || z > _gk_i || (z < _gk_i && _gk_t(S, z) != 31)) { z = _gk_i; }
+                    if (z <= a || z > _gk_i) { z = _gk_i; } elif (z < _gk_i && _gk_t(S, z) != 31) { z = _gk_i; }
                     _gk_cplace(S, a, z);
                     a = z + 1;
                 }
