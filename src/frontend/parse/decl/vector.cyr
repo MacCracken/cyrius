@@ -1701,8 +1701,9 @@ fn _vop_call(S, ti0, e): i64 {
     var sc = _vcall_o;
     var sp = _ie_pe;
     var a = _ie_unparen(S, ti0, e);
+    var pe = _ie_pe;   # 6.8.7: read here: `_vcv_at` moves it at a receiver in parentheses, so `tk((s).vv(5))` passed a lane
     var r = 0 - 1;
-    if (_vcv_at(S, a) != 0) { if (_call_close(S, _vcv_o) + 1 == _ie_pe) { r = a; } }
+    if (_vcv_at(S, a) != 0) { if (_call_close(S, _vcv_o) + 1 == pe) { r = a; } }
     if (r >= 0) { _vsc_nt = _vcv_nt; }
     _vcv_a = sa;
     _vcv_nt = sn;

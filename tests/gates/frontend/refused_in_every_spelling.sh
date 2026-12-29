@@ -11,9 +11,11 @@
 #   A1 A2 A3  a branch `fncallN(&f, ..)` is what f returns: over 8 bytes (SIGSEGV), a vector, beside another kind (SIGSEGV), beside
 #             an integer (the struct's word, 6)
 #   B         a captured vector as such a branch: x was the address of the closure's copy
+#   C4        a method's vector on a receiver in parentheses, where a number is wanted: a lane, 9 for the filed program
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
+# mutant: receiver_moves_the_end src/frontend/parse/decl/vector.cyr _vop_call "+ 1 == pe) { r = a; }" => "+ 1 == _ie_pe) { r = a; }" -> "C4 (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "        if (_is_simd_any(S, rs) == 1) { return 0 - 1; }\n" => "" -> "A1v (x86"
 set -u
@@ -167,8 +169,44 @@ with K2 "control: a parameter of the name, and what a pointer to the captured ve
 alloc_init();
 syscall(60, m());'
 
+# ── C4 ── a method that returns a vector, its receiver in parentheses
+row C4 no "tk((s).vv(5))" "4:45: a vector value cannot be passed to an integer parameter - 'vv' returns a vector, passed to parameter 'n' of 'tk'" <<'P'
+struct S { a: i64; b: i64; }
+impl S { fn vv(self, k: i64): i64v2 { var v: i64v2; store64(&v, k); store64(&v + 8, 9); return v; } }
+fn tk(n: i64): i64 { return n; }
+fn m(): i64 { var s = S { 1, 2 }; return tk((s).vv(5)); }
+syscall(60, m());
+P
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct S { a: i64; b: i64; }
+impl S { fn vv(self, k: i64): i64v2 { var v: i64v2; store64(&v, k); store64(&v + 8, 9); return v; } }
+var g: S = S { 1, 2 };
+var gp: *S = &g;
+fn tk(n: i64): i64 { return n; }
+fn lane(v: i64v2): i64 { return load64(&v); }
+var gn = 0;'
+VARG="a vector value cannot be passed to an integer parameter - 'vv' returns a vector, passed to parameter 'n' of 'tk'"
+VASG='vector return type does not match the assigned variable'
+with C4n "tk(g.vv(5)), the plain spelling" "$VARG" 'fn m(): i64 { return tk(@@g.vv(5)); }
+syscall(60, m());'
+with C4p "tk((*gp).vv(5))" "$VARG" 'fn m(): i64 { return tk(@@(*gp).vv(5)); }
+syscall(60, m());'
+with C4f "a field: o.a = (g).vv(5);" "$VASG" 'fn m(): i64 { var o = S { 1, 2 }; o.a = @@(g).vv(5); return o.a; }
+syscall(60, m());'
+with C4t "at top level: gn = (g).vv(5);" "$VASG" 'gn = @@(g).vv(5);
+syscall(60, gn);'
+with C4l "in a closure: |z| tk((gp + 0).vv(z))" "$VARG" 'fn m(): i64 { var f = |z| tk(@@(gp + 0).vv(z)); return fncall1(f, 5); }
+syscall(60, m());'
+with C4g "in a generic, on its own *T" "$VARG" 'fn h<T>(p: *T): i64 { return tk(@@(*p).vv(5)); }
+fn m(): i64 { return h(&g); }
+syscall(60, m());'
+with K3 "control: where a vector is wanted it goes, whatever the receiver" 55 'fn m(): i64 { var v: i64v2 = (g).vv(5); return lane((*gp).vv(5)) * 10 + lane(v); }
+syscall(60, m());'
+
 echo
-floor=119   # 17 programs on 7 targets
+floor=175   # 25 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
