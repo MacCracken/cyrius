@@ -132,6 +132,10 @@ allow_reason() {
     # ---- a real Darwin call exists but a bare renumber would be WRONG ----
     SYS_RT_SIGPROCMASK)
                       echo "both|Darwin's per-thread mask call __pthread_sigmask(329) is not a renumber of Linux rt_sigprocmask: Linux takes a 4th sigsetsize arg and a 64-bit sigset_t, Darwin a 32-bit one. So no row for 14/135: sys_sigprocmask's macOS arm is the shim (6.7.12) — it issues the private alias 1329 (routed 1329 -> 329 on BOTH backends, which axis 2b compares), Darwin reads the low 4 bytes of the set, and the shim zeroes oldset's upper word. 329, not Darwin's sigprocmask(48): 48 is process-wide in XNU, 329 changes the calling thread's mask, as rt_sigprocmask does" ;;
+    SYS_RT_SIGTIMEDWAIT)
+                      echo "both|Darwin has no sigtimedwait (sigwait(330) has no timeout and no siginfo): sys_sigtimedwait declines with -78, so 128 is never emitted (6.8.6)" ;;
+    SYS_RT_SIGPENDING)
+                      echo "both|Darwin's sigpending(52) writes a 32-bit set and takes no size, so a renumber would leave the upper half unwritten: sys_sigpending declines with -78 (6.8.6)" ;;
     SYS_SETRESUID|SYS_SETRESGID)
                       echo "both|Darwin has no setresuid/setresgid; the closest peers (setreuid/setregid) have different semantics, so a row would silently change behaviour" ;;
     # ---- same capability, different spelling: routed under the OTHER name ----

@@ -155,6 +155,8 @@ fn SYSX_ROWS(S): i64 {
     # was reissued as accept.
     SYSX_ROW(S, 137, 43, SXR_RENUM);          # statfs
     SYSX_ROW(S, 138, 44, SXR_RENUM);          # fstatfs
+    # 6.8.6. ORDER: below statfs, whose source is the 137 this leaves. Native 128 is restart_syscall, the kernel's own.
+    SYSX_ROW(S, 128, 137, SXR_RENUM);         # rt_sigtimedwait
 
     # 6.6.8's namespaces, root, capabilities, cross-process memory, mknodat. ORDER: chroot below getsockname (51),
     # pivot_root below socket (41), mknodat below dup2 (33).

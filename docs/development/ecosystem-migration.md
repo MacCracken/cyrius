@@ -400,6 +400,13 @@ generic that is used at a struct and reads no field of its `T`.
 - **A program built with `CYRIUS_IR=3` on x86_64 that crashed or miscounted at a call through `callptr` or `fncallN`, or behind an `if` value:** build
   it again. No other image changes.
 
+#### The standard library
+
+- **To take a pending signal on every Linux target** write `sys_sigtimedwait(&set, &info, &now)`, with the set blocked before. It answers the signal's
+  number, or -11 when there is none. Drop your own number for it: 137 under `#ifdef CYRIUS_ARCH_AARCH64` runs `statfs`, as before. A `SYS_RT_SIGTIMEDWAIT`
+  or `SYS_RT_SIGPENDING` of your own with another value is warned as a duplicate.
+- **A raw `syscall(128, ..)` is `rt_sigtimedwait` on aarch64 and riscv64 too**, where it was `restart_syscall` and -38. A raw 127 on aarch64 warns.
+
 #### The folded libraries
 
 **Answers something else** (patra 1.17.8):

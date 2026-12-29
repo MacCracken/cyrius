@@ -184,6 +184,8 @@ enum SysNr {
     # exist so cross-platform source COMPILES. macho_route_parity.sh allow-lists them.
     # (6.7.16: sys_mknodat makes a FIFO over Darwin mknod — the raw x86 133, routed 133 → 14 —
     # and still never emits 259.)
+    SYS_RT_SIGPENDING = 127;      # 6.8.6
+    SYS_RT_SIGTIMEDWAIT = 128;
     SYS_UNSHARE = 272;
     SYS_CHROOT = 161;
     SYS_PIVOT_ROOT = 155;

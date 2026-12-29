@@ -36,7 +36,7 @@ The ask is a second container for bytes cyrius already makes. The code generator
 ## What is asked
 
 1. **A FAE writer for agnos**, chosen by a flag. ELF stays the default for `--agnos` until a kernel that loads FAE has shipped
-   and run on hardware; agnos will say when. That kernel is agnos 1.59.0 (the user, 2026-12-28), not released yet.
+   and run on hardware; agnos will say when. That kernel is agnos 1.59.0 (the user, 2026-12-28), released the same day.
    **agnos stays on cyrius 6.7.x until later in the 6.8 line** (the user, the same day), so nothing here is waited for before that. Both must stay available after that, since gdb and `readelf` read only ELF.
 2. **The hashes filled in.** `cycc` can write them, or the CLI can after it, as `cyrsign-efi` works on a finished image. **A file
    whose hashes were not filled in must never be left as the output**: the kernel would refuse it with a message about damage.
@@ -158,7 +158,7 @@ Size of the function table and the names, from `CYRIUS_SYMS` (6.7.24, `--agnos`,
 | aethersafha | 3,208,648 | 9,988 | 423,689 | 13.2 % |
 
 **Line data is not measured**, since nothing records it yet. When this was filed no kernel had loaded a FAE file; agnos's boot of a
-prototype's files, later the same day, is in § *cyrius's answers*.
+prototype's files, and of the shipped writer's, later the same day, is in § *cyrius's answers*.
 
 ## Questions for the open
 
@@ -175,6 +175,12 @@ prototype's files, later the same day, is in § *cyrius's answers*.
 FAE, with and without dead code, and the script below accepted every file. agnos accepted the eight points below as written and
 booted files of that prototype on its 1.59.0 kernel the same day (QEMU, not hardware): its loader test, 31 of 31 at one and at four
 processors, and a crash whose address DUST resolved to the faulting method. Its three additions are in points 1 and 2.
+
+**The shipped writer, booted (2026-12-28).** agnos repeated it with files of 6.8.6's release candidate, on the kernel that it released as 1.59.0, under
+QEMU at one and at four processors: the loader test 31 of 31, agnsh up to its prompt, ten commands with the output and exit code of their
+ELFs, and a crash resolved to `P.poke + 51 in src/crash.cyr`. The loader refused nothing that the writer wrote, and refused each damaged copy
+with the right code. Its own reader took 8 files with 4,543 entries of DUST. Not covered: hardware, a program of the writer's with more than 2 MB
+of code, signatures. ELF stays the default until a kernel that loads FAE has run on hardware (*What is asked*, item 1).
 
 **The four questions**
 

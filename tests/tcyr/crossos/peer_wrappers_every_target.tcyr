@@ -86,6 +86,8 @@ assert_eq(sys_reboot(0), 0 - 38, "sys_reboot is -38");
 
 test_group("Windows: signals, readiness, timers, watches");
 assert_eq(sys_sigprocmask(0, b, b + 8), 0 - 38, "sys_sigprocmask is -38");
+assert_eq(sys_sigpending(b), 0 - 38, "sys_sigpending is -38");
+assert_eq(sys_sigtimedwait(b, b + 8, 0), 0 - 38, "sys_sigtimedwait is -38, at once with no timeout too");
 assert_eq(sys_signalfd(0 - 1, b, 524288), 0 - 38, "sys_signalfd is -38");
 assert_eq(sys_pause(), 0 - 38, "sys_pause is -38, at once");
 assert_eq(sys_epoll_create(), 0 - 38, "sys_epoll_create is -38");

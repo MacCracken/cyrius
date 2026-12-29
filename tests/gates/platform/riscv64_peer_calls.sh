@@ -283,6 +283,8 @@ sys_inotify_init inotify_init1 0
 sys_waitpid wait4 p1 p2 p3 0
 sys_reboot reboot 4276215469 672274793 p1 0
 sys_sigprocmask rt_sigprocmask p1 p2 p3 8
+sys_sigpending rt_sigpending p1 8
+sys_sigtimedwait rt_sigtimedwait p1 p2 p3 8
 sys_signalfd signalfd4 p1 p2 8 p3
 signal_ignore rt_sigaction p1 & 0 8
 signal_default rt_sigaction p1 & 0 8

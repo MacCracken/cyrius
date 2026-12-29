@@ -1011,6 +1011,31 @@ fn sys_sigprocmask(how, set, oldset): i64 {
     #endif
 }
 
+# Write the signals that wait to be delivered to this thread, being blocked, to the 8-byte set at
+# `set`. Returns 0 or -errno. macOS: -78. CHANGELOG [6.8.6]
+fn sys_sigpending(set): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_RT_SIGPENDING, set, 8);
+    #endif
+}
+
+# Take one pending signal of the 8-byte set at `set`, or wait for one: its number, never delivered.
+# Block the set first (sys_sigprocmask). `info` takes the 128-byte siginfo_t, or is 0; `timeout`
+# points at {seconds, nanoseconds}, both 0 to ask at once, or is 0 to wait for ever. -11 (EAGAIN)
+# when the time is over, -4 (EINTR) when another signal's handler ran. macOS: -78, Darwin has no
+# such call. CHANGELOG [6.8.6]
+fn sys_sigtimedwait(set, info, timeout): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    return 0 - 78;
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    return syscall(SYS_RT_SIGTIMEDWAIT, set, info, timeout, 8);
+    #endif
+}
+
 # Create / update a signalfd: an fd that becomes readable when
 # any signal in `mask` is pending. Returns fd (or `fd` if
 # updating). `flags` accepts SFD_NONBLOCK | SFD_CLOEXEC.

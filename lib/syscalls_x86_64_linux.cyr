@@ -149,6 +149,8 @@ enum SysNr {
     # number, and on aarch64 every one of those numbers ran a different call (161 sethostname,
     # 272 kcmp, 155 getpgid, 125/126 sched_get_priority_max/min — qemu-aarch64 -strace). The
     # aarch64 peer borrows THESE numbers and ESYSXLAT renumbers them. CHANGELOG [6.6.8]
+    SYS_RT_SIGPENDING = 127;      # 6.8.6: sys_sigpending
+    SYS_RT_SIGTIMEDWAIT = 128;    # 6.8.6: sys_sigtimedwait
     SYS_UNSHARE = 272;
     SYS_CHROOT = 161;
     SYS_PIVOT_ROOT = 155;
