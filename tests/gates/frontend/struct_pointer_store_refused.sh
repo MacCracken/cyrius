@@ -65,6 +65,8 @@
 # mutant: carrier_call_unread src/frontend/parse/fn/generic.cyr _gsc_call "{ return _gen_call_psid(S, a, o, gf); }" => "{ }" -> "C2 (x86"
 # mutant: locals_unread src/frontend/parse/decl/handle.cyr _gu_ircs "    if (GINFN(S) == 1) { return _gu_ircf(S, fi, r); }\n" => "" -> "C2 (x86"
 # mutant: float_binding_unread src/frontend/parse/decl/handle.cyr _gu_ircf "    if (t == 0 - 9 || t == 0 - 10) { return t; }\n" => "" -> "C5 (x86"
+# mutant: scalar_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_meth "return _acv_mpsc(S, mf, rs, nt, o);" => "return 0 - 8;" -> "C6 (x86"
+# mutant: fixed_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_mpsc "return _ic_pscalar(_fn_ret_ps(mf));" => "return 0 - 8;" -> "C6 (x86"
 # mutant: argument_asks_no_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        sa = _ppd_bad(S, a, e, sp, dw);\n" => "" -> "T1 (x86"
 # mutant: argument_said_twice src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (_tn_has(_pa_b) == 1) { return 0; }" => "" -> "T4 (x86"
 # mutant: argument_said_at_once src/frontend/parse/types/ptr_ann.cyr _pa_chk "    var w = _ppd_hold(S, sa, sp);" => "    var w = 0;" -> "T5 (x86"
@@ -445,6 +447,9 @@ row C4 "... copied whole, and what it binds" 84 - \
 'return l.n + l.v.b + m2.v.b * 10 + tv<P>(*o.mb(&b)) + szb(o.mb(&b)) + sz(o.mb(&b).v) + a2 * 10 - 2 * a1;')"
 row C5 "a generic method's : Bx<T> at an f64 and an i32" 44 - \
     "$(cg 'var f = 1.5; var n: i32 = 5; return szb(o.mv(1.5)) + szb(o.mv(idv(1.5))) + szb(o.mv(idv(f))) + szb(o.mv<i32>(5)) + szb(o.pv(&n)) + szb(o.pv(idp(&n))) + szb(o.pv(idp(&f)));')"
+row C6 "its : *T at an i32 and an f64: what it points at is read by its size" 126 - \
+    "$(cg 'var w: i32[2]; w[0] = 5; w[1] = 6; var pw: *i32 = &w; var f = 1.5; var k = szp(o.mp(pw)) + szp(o.pf(1, pw)) + szp(o.mp(&f)); if (rd(o.mp(pw)) == 5) { k = k + 10; } '\
+'if (rd(o.mp<i32>(pw)) == 5) { k = k + 20; } if (rd(o.pf(1, pw)) == 5) { k = k + 80; } return k;')"
 
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
@@ -476,7 +481,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=630   # 90 programs on 7 targets
+floor=637   # 91 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
