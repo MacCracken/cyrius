@@ -281,7 +281,7 @@ here. All take/return raw cstrings + POSIX-shaped `0` / negative-errno.
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `xopen` | `xopen(path, flags) → fd` | Open a regular file (namelen-bridged; 0644 default create mode) |
-| `xunlink` | `xunlink(path) → 0/-errno` | Unlink. Windows routes to `DeleteFileW` (v6.4.58). A file a cyrius descriptor holds open unlinks on Windows too, as on Linux (6.7.21's a12: every open shares delete; it was -13); one held without `FILE_SHARE_DELETE` stays -13 |
+| `xunlink` | `xunlink(path) → 0/-errno` | Unlink. Windows routes to `DeleteFileW` (v6.4.58). A file a cyrius descriptor holds open unlinks on Windows too, as on Linux (6.7.21's a12: every open shares delete; it was -13); one held without `FILE_SHARE_DELETE` stays -13. A directory is -21 there, as on Linux, and a link to one (a junction too) is taken away, what it names left alone (6.8.7; it was -21) |
 | `xrmdir` | `xrmdir(path) → 0/-errno` | Remove an empty directory. Windows routes to `RemoveDirectoryW` (v6.6.6; **-1 before that**) |
 | `xmkdir` | `xmkdir(path, mode) → 0/-errno` | v6.5.7 — create a directory. Windows **does** route here |
 | `xmkdir_p` | `xmkdir_p(path, mode) → 0/-1` | v6.5.7 — `mkdir -p`. Existing directory is success; tries the full path first, walks parents only on failure; paths >1023 bytes return -1 rather than truncating |

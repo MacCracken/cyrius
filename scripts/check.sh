@@ -2399,7 +2399,8 @@ _chk_gate "$ROOT/tests/gates/diagnostics/derive_layout_backstop.sh"
 _chk_gate "$ROOT/tests/gates/platform/pe_fsync_flushes.sh"
 
 # 6.8.7: a link on Windows. xreadlink says what a symlink or a junction names (it was -1 for every path, so a program that
-# tests for a link with it saw none). The crossos test's Windows build, run under wine; the hardware is the cass leg.
+# tests for a link with it saw none and removed the files behind it), and unlink takes a link to a directory away. The
+# crossos tests' Windows builds, run under wine; the hardware is the cass leg.
 _chk_gate "$ROOT/tests/gates/platform/pe_links_read_and_removed.sh"
 
 # 6.6.7 bite 4 — every agnos syscall site hands the kernel a defined a4 (r10): its own 4th arg

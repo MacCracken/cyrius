@@ -13358,6 +13358,7 @@ never fired and `file_close_r` was never `Err`.
 | `xsymlink(t, dir)` over an existing directory | -17 | -1 | -1; -13 since 6.7.16 (wine -17); -17 since 6.7.20 |
 | `xfsync(fd)` of a closed fd | -9 | -1 | -1; -9 since 6.7.16 |
 | `sys_unlink` / `xunlink` of a directory | -21 (-1 macOS: `EPERM`) | -1 | -1; -21 since 6.7.16 |
+| `sys_unlink` / `xunlink` of a link to a directory (a junction too) | 0, and the directory is left alone | -1 | -1; -21 since 6.7.16; 0 since 6.8.7 |
 | `sys_truncate(dir, n)` | -21 | -1 | -1; -21 since 6.7.16 |
 | `file_open(dir, O_WRONLY, 0)` | -21 | -1 | -13; -21 since 6.7.16 |
 | `file_rename` / `sys_rename` of a directory onto an existing file | -20 (the file kept) | 0, and the file is gone | 0, and the file is gone; -20 since 6.7.17 (the file kept) |
@@ -13404,7 +13405,9 @@ retries without `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` only when a Windo
 (6.7.16's D95; macOS's unlink of a directory says `EPERM`, -1): `DeleteFileW` and `CreateFileW`
 refuse one `ERROR_ACCESS_DENIED`, so on that -13 the name is asked (`GetFileAttributesW`), and a
 refusal of anything else — a file another handle holds open without `FILE_SHARE_DELETE`, which
-`DeleteFileW` refuses where Linux unlinks it — stays -13. A file a cyrius descriptor holds open
+`DeleteFileW` refuses where Linux unlinks it — stays -13. A LINK to a directory is unlinked, as on
+Linux (6.8.7; it was -21): to Windows it is a directory, so `RemoveDirectoryW` takes it away and
+leaves what it names. A file a cyrius descriptor holds open
 renames, is replaced and unlinks as on Linux since 6.7.21 (6.7.21's a12; each was -13): every open
 passes `CreateFileW` a `dwShareMode` of 7 (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`,
 as Rust's std opens; it was 3), so a rename from the held file and its unlink answer 0 and the held

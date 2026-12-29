@@ -1,0 +1,257 @@
+# tree_removal_keeps_link_targets.tcyr — 6.8.7: a program that removes a tree takes a link's name away, never what the
+# link names. On every target, Windows with its junctions and directory symlinks included.
+#
+# ⛔ WHY. On Windows two answers of lib/io.cyr were wrong together. `xreadlink` was -1 for every path, so a remover whose
+# test for a link is `xreadlink(p, b, n) > 0` went into each link and took the files behind it: a test of yukti's ran
+# under wine on 2026-12-29 and did that to a home directory. And `xunlink` / `sys_unlink` of a link to a directory was
+# -21 (EISDIR), so a remover that did see the link could not take it away. unlink(2) takes one away everywhere else.
+#
+# THE ROWS
+#   U1  unlink of a link to a directory is 0, the name is gone and the directory is whole; so with sys_unlink
+#   U2  unlink of a real directory is still refused (-21; -1 on macOS), and it stays
+#   R1  a tree with links to a directory and a file beside it, removed with xreadlink as the test for a link
+#   R2  the same with is_symlink as the test
+#   On Windows the tree has a junction too, and U1 has one: it needs no privilege, a symlink may (then named as not run)
+# A cx guest on a Windows host is served no readlink and no listing (-38): named as not run there.
+#
+# ⛔ THIS PROGRAM REMOVES A TREE. What keeps it at that, whatever is wrong in the library it is built with:
+#   - all of it is in ROOT, a directory this run makes: one that is there already ends the run
+#   - what the links name is in ROOT too, beside the tree
+#   - `take` ends the run at a name that is not the tree or below it, or that has a `..` in it
+#   - `take` ends the run at its 17th name; the whole tree has 7 or 8
+# With 6.8.6's library, under wine: R1 is red (the files behind the links are gone), and so is U1 (-21).
+# CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/io.cyr"
+include "lib/vec.cyr"
+include "lib/str.cyr"
+include "lib/fs.cyr"
+include "lib/process.cyr"
+include "lib/assert.cyr"
+
+alloc_init();
+var ROOT = test_scratch("_trk.tmp");
+var TAKE_MOST = 16;
+var taken = 0;       # names `take` was given since the tree was built
+
+# <a>/<b> as a NUL-terminated name.
+fn under(a, b): i64 {
+    var an = strlen(a);
+    var bn = strlen(b);
+    var p = alloc(an + bn + 2);
+    if (p == 0) { panic("under: alloc refused"); }
+    memcpy(p, a, an);
+    store8(p + an, 47);
+    memcpy(p + an + 1, b, bn + 1);
+    return p;
+}
+var TREE = under(ROOT, "tree");
+var KEPT = under(ROOT, "kept");
+var KEEP = under(KEPT, "keep");
+var KEEP2 = under(KEPT, "sub/keep2");
+
+fn stop(why, p): i64 {
+    say_err(2, "  FAIL: the run ends here: ");
+    say_err(2, why);
+    say_err(2, ": ");
+    say_err(2, p);
+    say_err(2, "\n");
+    sys_exit_group(99);
+    return 0;
+}
+fn say_err(fd, s): i64 { return sys_write(fd, s, strlen(s)); }
+
+# 1 when `p` is TREE, or below it with no part that is `..`.
+fn in_tree(p): i64 {
+    var tn = strlen(TREE);
+    var n = strlen(p);
+    if (n < tn || memeq(p, TREE, tn) == 0) { return 0; }
+    if (n > tn && load8(p + tn) != 47) { return 0; }
+    var s = tn;                                  # where a part begins, at its `/`
+    while (s < n) {
+        var e = s + 1;
+        while (e < n && load8(p + e) != 47) { e += 1; }
+        if (e - s == 3 && load8(p + s + 1) == 46 && load8(p + s + 2) == 46) { return 0; }
+        s = e;
+    }
+    return 1;
+}
+
+# A recursive removal as a program writes it. `by_type`: is_symlink is the test for a link, else xreadlink. How many
+# names it could not take away.
+fn take(p, by_type): i64 {
+    if (in_tree(p) == 0) { stop("a name outside the tree", p); }
+    taken += 1;
+    if (taken > TAKE_MOST) { stop("more names than the tree has", p); }
+    var link = 0;
+    if (by_type == 1) {
+        link = is_symlink(str_from(p));
+    } else {
+        var b[8];
+        link = xreadlink(p, &b, 8) > 0;
+    }
+    if (link == 0 && is_dir(str_from(p)) == 1) {
+        var bad = 0;
+        var names = dir_list(str_from(p));
+        for (var i = 0; i < vec_len(names); i += 1) { bad += take(under(p, str_cstr(vec_get(names, i))), by_type); }
+        return bad + (xrmdir(p) != 0);
+    }
+    return xunlink(p) != 0;
+}
+
+# 1 when both files behind the links hold what was written.
+fn kept_whole(): i64 {
+    var b[16];
+    if (file_read_all(KEEP, &b, 16) != 6 || memeq(&b, "canary", 6) == 0) { return 0; }
+    if (file_read_all(KEEP2, &b, 16) != 6 || memeq(&b, "second", 6) == 0) { return 0; }
+    return 1;
+}
+
+# 1 when nothing has the name `p`, not a dangling link either.
+fn gone(p): i64 {
+    var b[8];
+    return xreadlink(p, &b, 8) == 0 - 2;
+}
+
+#ifdef CYRIUS_TARGET_WIN
+# `mklink /J <link> <dir>`, with `\`: cmd takes `/` for an option.
+fn junction(link, dir): i64 {
+    var a = vec_new();
+    vec_push(a, "cmd");
+    vec_push(a, "/c");
+    vec_push(a, "mklink");
+    vec_push(a, "/J");
+    vec_push(a, back(link));
+    vec_push(a, back(dir));
+    vec_push(a, ">nul");
+    return exec_vec(a);
+}
+fn back(p): i64 {
+    var c = alloc(strlen(p) + 1);
+    if (c == 0) { panic("back: alloc refused"); }
+    memcpy(c, p, strlen(p) + 1);
+    for (var i = 0; i < strlen(c); i += 1) { if (load8(c + i) == 47) { store8(c + i, 92); } }
+    return c;
+}
+#endif
+
+# A symlink, or 0 where this Windows account may not make one.
+fn link_or_not(target, name): i64 {
+    var r = xsymlink(target, name);
+    #ifdef CYRIUS_TARGET_WIN
+    if (r == 0 - 1) { return 0; }
+    #endif
+    assert_eq(r, 0, "a symlink of the tree is made");
+    return 1;
+}
+
+# TREE with a file, a directory, and links to what is beside it. How many of its links are symlinks.
+fn build(): i64 {
+    taken = 0;
+    assert_eq(xmkdir(TREE, 448), 0, "the tree is new");
+    assert_eq(xmkdir(under(TREE, "a"), 448), 0, "...with a directory");
+    assert_eq(file_write_all(under(TREE, "a/f"), "f", 1), 1, "...and a file in it");
+    var n = link_or_not("../../kept", under(TREE, "a/to_dir"));
+    if (n == 1) {
+        link_or_not("../kept/keep", under(TREE, "to_file"));
+        link_or_not("nowhere", under(TREE, "dangling"));
+    }
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(junction(under(TREE, "junction"), KEPT), 0, "...and a junction");
+    #endif
+    return n;
+}
+
+# The name `l` free again, whatever the row before did: a link that unlink left goes with rmdir on Windows.
+fn clear(l): i64 {
+    if (gone(l) == 0) { xrmdir(l); }
+    return 0;
+}
+
+# sys_unlink itself, which on agnos takes the length of the name too.
+fn raw_unlink(p): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    return sys_unlink(p, strlen(p));
+    #endif
+    #ifndef CYRIUS_TARGET_AGNOS
+    return sys_unlink(p);
+    #endif
+}
+
+fn unlink_rows(): i64 {
+    test_group("6.8.7 — unlink takes a link to a directory away, and not the directory");
+    var l = under(ROOT, "l");
+    if (link_or_not("kept", l) == 1) {
+        assert_eq(xunlink(l), 0, "U1 xunlink of a symlink to a directory");
+        assert_eq(gone(l), 1, "U1 ...and the name is gone");
+        assert_eq(kept_whole(), 1, "U1 ...and the directory is whole");
+        clear(l);
+        link_or_not("kept", l);
+        assert_eq(raw_unlink(l), 0, "U1 sys_unlink of one");
+        assert_eq(gone(l) + kept_whole(), 2, "U1 ...the same");
+        clear(l);
+    } else {
+        println("  not run: this account may not make a symlink: U1 with one");
+    }
+    #ifdef CYRIUS_TARGET_WIN
+    assert_eq(junction(l, KEPT), 0, "U1 mklink /J makes a junction");
+    assert_eq(xunlink(l), 0, "U1 xunlink of a junction");
+    assert_eq(gone(l) + kept_whole(), 2, "U1 ...the name is gone and the directory is whole");
+    clear(l);
+    assert_eq(junction(l, KEPT), 0, "U1 a second junction");
+    assert_eq(raw_unlink(l), 0, "U1 sys_unlink of one");
+    assert_eq(gone(l) + kept_whole(), 2, "U1 ...the same");
+    clear(l);
+    #endif
+    var d = under(ROOT, "d");
+    assert_eq(xmkdir(d, 448), 0, "U2 a directory with nothing in it");
+    #ifdef CYRIUS_TARGET_MACOS
+    assert_eq(xunlink(d), 0 - 1, "U2 xunlink of it is refused (EPERM)");
+    #endif
+    #ifndef CYRIUS_TARGET_MACOS
+    assert_eq(xunlink(d), 0 - 21, "U2 xunlink of it is refused (EISDIR)");
+    #endif
+    assert_eq(xrmdir(d), 0, "U2 ...and it was still there");
+    return 0;
+}
+
+fn removal_rows(): i64 {
+    test_group("6.8.7 — a tree is removed, and what its links name is not");
+    build();
+    assert_eq(take(TREE, 0), 0, "R1 with xreadlink as the test every name is taken away");
+    assert_eq(gone(TREE), 1, "R1 ...the tree is gone");
+    assert_eq(kept_whole(), 1, "R1 ...and what its links name is whole");
+    if (kept_whole() == 0) { return 0; }         # the second tree would prove nothing
+    build();
+    assert_eq(take(TREE, 1), 0, "R2 with is_symlink as the test every name is taken away");
+    assert_eq(gone(TREE), 1, "R2 ...the tree is gone");
+    assert_eq(kept_whole(), 1, "R2 ...and what its links name is whole");
+    return 0;
+}
+
+fn rows(): i64 {
+    #ifdef CYRIUS_TARGET_CX
+    var lb[8];
+    if (xreadlink(".", &lb, 8) == 0 - 38) {
+        println("  not run: this host's cxvm serves no readlink");
+        return 0;
+    }
+    #endif
+    if (xmkdir(ROOT, 448) != 0) { stop("the directory of this run is not new", ROOT); }
+    assert_eq(xmkdir(KEPT, 448), 0, "a directory beside the tree");
+    assert_eq(xmkdir(under(KEPT, "sub"), 448), 0, "...with one in it");
+    assert_eq(file_write_all(KEEP, "canary", 6), 6, "...and a file in each");
+    assert_eq(file_write_all(KEEP2, "second", 6), 6, "...the second");
+    unlink_rows();
+    removal_rows();
+    xunlink(KEEP2);
+    xunlink(KEEP);
+    xrmdir(under(KEPT, "sub"));
+    xrmdir(KEPT);
+    assert_eq(xrmdir(ROOT), 0, "nothing is left in the directory of this run");
+    return 0;
+}
+rows();
+var r = assert_summary();

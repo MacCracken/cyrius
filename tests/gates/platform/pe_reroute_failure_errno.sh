@@ -255,7 +255,8 @@
 # (GetFileAttributesW, 6.7.14's file_create_exclusive shape): sys_open's write / create / truncate
 # opens of a directory are -21 (an O_CREAT|O_EXCL one -17, Linux's EEXIST), sys_unlink's and
 # xunlink's -21, sys_truncate opens through sys_open; anything that is no directory keeps -13.
-#   axis 5 also reads those arms statically (CI has no wine).
+#   axis 5 also reads those arms statically (CI has no wine). 6.8.7: a LINK to a directory is no longer among them: it
+#   is taken away (pe_links_read_and_removed.sh runs it), so the row wants the link asked for before the -21.
 #   mutant (2026-10-20, 6.7.16 pw lane, PW1; wine 11.20)     result
 #   the pre-fix lib (2cd5ab993's syscalls_windows / io)      axis 5 FAIL; axis 4 FAIL (dirfail `-13 -13
 #                                                           -13 -13`; path_failure_errno 42 / 7)
@@ -990,8 +991,8 @@ case "$(swfn _win_is_dir)" in
     *) bad "axis 5: _win_is_dir does not read GetFileAttributesW's directory bit: $(swfn _win_is_dir | tr -s ' \n' '  ')" ;;
 esac
 case "$(swfn sys_unlink)$(swfn _win_unlink_eacces)$(swfn sys_truncate)$(warm xunlink)" in
-    *'_win_unlink_eacces(path, syscall(87, path))'*'_win_is_dir(path) == 1) { return 0 - 21; }'*'var h = sys_open(path, 1, 0);'*'_win_unlink_eacces(path, syscall(0xF035, path))'*) ok ;;
-    *) bad "axis 5: sys_unlink / xunlink do not classify DeleteFileW's -13, or sys_truncate does not open through sys_open" ;;
+    *'_win_unlink_eacces(path, syscall(87, path))'*'if (_win_is_dir(path) == 0) { return r; }'*'if (_win_is_surrogate(at) == 1) { return syscall(0xF03B, path); }'*'return 0 - 21;'*'var h = sys_open(path, 1, 0);'*'_win_unlink_eacces(path, syscall(0xF035, path))'*) ok ;;
+    *) bad "axis 5: sys_unlink / xunlink do not classify DeleteFileW's -13 (a directory -21, a link to one taken away by RemoveDirectoryW), or sys_truncate does not open through sys_open" ;;
 esac
 
 # axis 5, 6.7.16 (D94, the pw review): sys_symlink retries CreateSymbolicLinkW without

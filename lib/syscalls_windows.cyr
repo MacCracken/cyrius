@@ -308,10 +308,23 @@ fn _win_open_eacces(path, flags, h): i64 {
 
 # An unlink's answer `r` once -13 is asked about: a directory is -21 (DeleteFileW refuses one
 # ERROR_ACCESS_DENIED). Shared by sys_unlink and lib/io.cyr's xunlink. CHANGELOG [6.7.16]
+# A LINK to a directory (a junction, a directory symlink) is taken away, as unlink(2) takes it. To Windows the link is a
+# directory itself, so RemoveDirectoryW (0xF03B) is the call, and it never touches what the link names. It was -21
+# through 6.8.6: a program that unlinks every link it meets could not remove a tree with one in it.
+# ⛔ The open object is asked, not the name's listing. wine lists a link that Linux made as a link, and there
+# RemoveDirectoryW of one removes the directory behind it when that is empty: such a one is -21, as is one that cannot
+# be opened.
+# CHANGELOG [6.8.7]
 fn _win_unlink_eacces(path, r): i64 {
     if (r != 0 - 13) { return r; }
-    if (_win_is_dir(path) == 1) { return 0 - 21; }
-    return r;
+    if (_win_is_dir(path) == 0) { return r; }
+    var h = syscall(SYS_OPEN, path, 196608, 0);   # O_RDONLY | O_DIRECTORY | O_NOFOLLOW: the name itself
+    if (h < 0) { return 0 - 21; }
+    var at = _win_handle_tag(h);
+    syscall(SYS_CLOSE, h);
+    if (at == 0 - 1) { return 0 - 21; }
+    if (_win_is_surrogate(at) == 1) { return syscall(0xF03B, path); }
+    return 0 - 21;
 }
 
 # 6.7.17 — A RENAME ONTO THE OTHER KIND answers Linux's errno (6.7.17's D35 / D36, the user,
@@ -760,7 +773,8 @@ fn sys_mkdir(path, mode): i64 {
 # unlink — routed to kernel32!DeleteFileW by the PE backend's syscall(87) reroute
 # (_pe_ensure_deletef, v5.11.22). (Was a no-op `return 0` stub through v6.3.42 —
 # VR-01 surfaced the file was never deleted.)
-# A directory answers -21, as Linux, where DeleteFileW's refusal read -13 (6.7.16's D95).
+# A directory answers -21, as Linux, where DeleteFileW's refusal read -13 (6.7.16's D95); a link to one is taken away
+# (6.8.7; it was -21 too).
 fn sys_unlink(path): i64 {
     if (path == 0) { return 0 - 14; }               # -EFAULT, as sys_open (6.7.20)
     if (load8(path) == 0) { return 0 - 2; }         # -ENOENT, as sys_open (6.7.20)
@@ -1583,9 +1597,10 @@ fn sys_qpc_ns(): i64 {
 # O_NOFOLLOW: BACKUP_SEMANTICS + OPEN_REPARSE_POINT) and the HANDLE is asked, its tag and then its reparse point:
 # whatever takes the name meanwhile, one object answers. DeviceIoControl has no reroute: it is found by name
 # (GetModuleHandleA / GetProcAddress, 0xF013 / 0xF014) and called through callptr, as lib/chrono_tz.cyr's calls are.
-# ⚠ wine shows a Unix symlink that Windows code did not make by its name alone, when it names a directory: the listing
-# has a link's tag, the handle is the directory's. Its text is where that handle is (GetFinalPathNameByHandleW, 0xF04E).
-# One that names a file is no link to any call there, and an unlink of it removes the file. CHANGELOG [6.8.7]
+# ⚠ Under wine a symlink that Linux made is a link by its name alone, when it names a directory: the listing has a
+# link's tag, the handle is the directory's. The text is then the path that wine gives the handle, the link's own
+# (GetFinalPathNameByHandleW, 0xF04E): it says that there is a link, not where to. One that names a file is no link to
+# any call there, and an unlink of it removes the file. CHANGELOG [6.8.7]
 var _win_devio_p = 0;
 fn _win_readlink(path, buf, bufsize): i64 {
     if (path == 0) { return 0 - 14; }
