@@ -2559,19 +2559,49 @@ fn _targs_end(S, i): i64 {
 # Does every name in the type-argument list starting at token i resolve — a declared struct, a
 # plain scalar, or a type parameter bound right now? (A lookahead that parsed an unresolvable
 # list would report its error a second time when the call itself is parsed.)
+# ⛔ 6.8.6 — A `Vec<..>` RESOLVES, for it is the word that i64 is (`_parse_one_type_arg`). "No" here left a parameter,
+# a return and a call's result with the generic's base, where a local of the same type was bound: `var r =
+# snd<Vec<i64>, f64>(5, 1.5)` read the double as an i64, and `var r: Three = snd<Vec<i64>, Three>(5, p)` crashed.
+# `vs`: bit 0 is 1 when the list that the token is in is a `Vec`'s, bit 1 is the list around it, and so on.
+# CHANGELOG [6.8.6]
 fn _targs_resolvable(S, i): i64 {
     var n = GTCNT(S);
     var d = 1;
+    var vs = 0;
     while (i < n) {
         var t = TOKTYP(S, i);
         if (t == 12 || t == 13 || t == 5 || t == 10) { return 0; }
-        if (t == 2) { if (_targ_name_ok(S, TOKVAL(S, i)) == 0) { return 0; } }
-        if (t == 19) { d = d + 1; }
-        d = d - _targ_gt_n(t);
+        if (vs != 0) { if (_targ_vec_tok(S, i, t, vs & 1) == 0) { return 0; } }
+        elif (t == 2) {
+            if (_vec_ann_at(S, i) == 0) { if (_targ_name_ok(S, TOKVAL(S, i)) == 0) { return 0; } }
+        }
+        if (t == 19) { d = d + 1; vs = (vs << 1) | _vec_ann_at(S, i - 1); }
+        var c = _targ_gt_n(t);
+        d = d - c;
+        vs = vs >> c;
         if (d <= 0) { return 1; }
         i = i + 1;
     }
     return 0;
+}
+# ... the token `i` (`t` its type) inside a `Vec<..>` of that list: 1 when `_vec_ann_list` takes it without a word.
+# `el`: it is in the `Vec`'s own list, which holds one name of the field vocabulary (`_vec_elem_ok`: `Vec<u8>`,
+# `Vec<bool>`), and not in an element's (`Vec<Box<i32>>`). A struct declared further down is a no, as it is outside a
+# `Vec`: pass 2 reads the list at the definition.
+fn _targ_vec_tok(S, i, t, el): i64 {
+    if (t == 19 || _targ_gt_n(t) > 0) { return 1; }
+    if (t == 31) { return 1 - el; }
+    if (t != 2) { return 0; }
+    if (_ngt_tail(S, i) != 0) { return 0; }
+    if (_tp_targs_at(S, i) == 1) { return 0; }
+    if (el == 1) {
+        var c = _tn_class(_tn_resolve_at(S, i));
+        if (c == 0 || c == 5) { return 0; }
+        return 1;
+    }
+    if (_vec_ann_at(S, i) == 1) { return 1; }
+    if (_targ_name_ok(S, TOKVAL(S, i)) == 1) { return 1; }
+    return _tn_tparam(S, i, TOKVAL(S, i));
 }
 # ⛔ 6.7.17 — A REFUSED TYPE-ARGUMENT LIST IS A STATE OF ITS OWN (issues/2026-10-21-refused-source-cascades-or-names-
 # the-wrong-error.md, B1). The lookaheads (`_gcall_open`, `_gen_resolve_call`) read `stb<*Pt>(33)` and
@@ -3331,6 +3361,8 @@ fn _type_arg_leaf(S, noff): i64 {
     if (_c0 == 0) { _c0 = _classify_return_type(S, noff); }
     if (_c0 == 0) {
         if (_ta_chk == 1) { if (_targ_is_tp(S, noff) == 1) { _tck_nj = 1; return 0 - 8; } }   # 6.7.14: read unbound
+        # 6.8.6: ... and in pass 1, where no fn is current yet: `fn f<T>(t: Two<Vec<Box<T>>, i32>)`. CHANGELOG [6.8.6]
+        if (_ta_chk == 1) { if (_tn_tparam(S, GTI(S) - 1, noff) == 1) { _tck_nj = 1; return 0 - 8; } }
         if (_ta_late == 1) { if (_declared_later(S, noff, 40, 101) == 1) {   # 6.7.15 (D8)
                 _tck_nj = 1;
                 return 0 - 8;
@@ -3407,6 +3439,11 @@ fn _parse_one_type_arg(S): i64 {
         if (_c1 == 0) {   # 6.7.14
             if (_vec_ann_at(S, GTI(S) - 1) == 0) { return _targ_bad_gen(S, noff); }
             _targ_vec(S, GTI(S) - 1);
+            # ⛔ 6.8.6: a `Vec<..>` is the 8-byte word that i64 is. Left at 0, "unbound", it took the list's other argument
+            # with it (`two<Vec<i64>, i32>` read its second one as an i64), and its instance was named by whatever word lies
+            # in front of the struct names: `idv$_LSTAT`, another one in each caller, once a copy with no end (a SIGSEGV of
+            # the compiler). CHANGELOG [6.8.6]
+            _c1 = 0 - 8;
         }
         # 6.7.15 (D6): `Pt<..>`, `i64<..>` (its type is read). Not a Result / Option / Tagged / cstring, refused above as
         # a type argument at all: its list is not read too (6.7.16's D88).

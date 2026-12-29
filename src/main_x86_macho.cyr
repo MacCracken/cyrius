@@ -67,6 +67,9 @@ include "src/backend/macho/emit_x86.cyr"
 # linked so the symbols resolve (same reason main.cyr includes it).
 include "src/backend/pe/emit.cyr"
 include "src/backend/x86/fixup.cyr"
+include "src/common/sha256.cyr"
+include "src/backend/fae/dust.cyr"
+include "src/backend/fae/emit.cyr"
 
 # ================================================================
 # MAIN
@@ -165,6 +168,7 @@ if (_env_var_is_1("CYRIUS_MACHO_ARM") == 1) {
     syscall(SYS_EXIT, 1);
 }
 if (_x86_formats_exclusive(_env_var_is_1("CYRIUS_TARGET_WIN"), _env_var_is_1("CYRIUS_TARGET_EFI"), 2, _env_var_is_1("CYRIUS_TARGET_AGNOS")) == 1) { syscall(SYS_EXIT, 1); }
+if (_fae_setup(0) == 1) { syscall(SYS_EXIT, 1); }   # CYRIUS_FAE=1 (src/backend/fae/emit.cyr)
 # Dedicated x86 Mach-O compiler — always a Mach-O build. Predefine
 # CYRIUS_TARGET_MACOS so compiled programs get the macOS stdlib dispatch
 # (alloc_macos, syscalls_macos, _read_env's macOS branch). Hardcoded,

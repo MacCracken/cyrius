@@ -2400,6 +2400,10 @@ _chk_gate "$ROOT/tests/gates/platform/agnos_syscall_a4_defined.sh"
 # every flag the Linux cycc reads, its refusals named, the agnos self-host fixpoint.
 _chk_gate "$ROOT/tests/gates/platform/agnos_peer_fake_kernel.sh"
 
+# 6.8.6 — an agnos program as FAE, AGNOS's own format, with DUST: the format's rules applied by a second reader, the
+# program run beside its ELF under the fake kernel, the stack of a fault walked by the file's DUST, and each refusal.
+_chk_gate "$ROOT/tests/gates/platform/agnos_fae_file.sh"
+
 # 6.7.11 — on agnos a NEGATIVE fd is not a tagged socket fd: the filed repro (an agnos ELF run on
 # the x86_64 host) prints 0 0 -1 -1 12345 — no socket, no conn, sys_close(-1) = -1, slot 7
 # untouched. Built-in mutants put each of the three fix lines back alone and must go RED.
@@ -3311,6 +3315,10 @@ _chk_gate "$ROOT/tests/gates/toolchain/build_print_config.sh"
 # 6.8.6: `dce` is on by default and one key for every verb that compiles a program, one row a verb (capacity always off;
 # distlib, publish, package, lint and lsp what the shell has), and --no-dce.
 _chk_gate "$ROOT/tests/gates/toolchain/build_config_precedence.sh"
+
+# 6.8.6 — `cyrius build --agnos` as a FAE file: the switch at each rung, the project's name and version in the head, the
+# files as from the root, the refusals, and a build that is stopped.
+_chk_gate "$ROOT/tests/gates/toolchain/build_agnos_fae.sh"
 
 # 6.6.17 (P1) — on Windows the resolved dce / strict reach cycc.exe (CYRIUS_DCE in its
 # environment, --strict on its command line): a PE stub compiler under a private wine prefix.

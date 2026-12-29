@@ -303,6 +303,7 @@
 #              (`_rv_format_refused`), before the compile and in cycc's order; what names no format leaves its image
 #              alone; --pie / CYRIUS_PIE=1 write one ET_DYN that runs. What a fork's target has not got yet is said
 #              by name, `NOT YET` (`won` below), its diagnostics held to all the same
+# mutant: a64n_fae_unread src/main_aarch64_native.cyr - "if (_fae_needs_agnos(0) == 1) { syscall(SYS_EXIT, 1); }" => "" -> "a64fmt a64n CYRIUS_FAE=1"
 # mutant: rv_refusal_unread src/main_riscv64.cyr - "_env_var_is_1(\"CYRIUS_TARGET_AGNOS\")) == 1) { syscall(SYS_EXIT, 1); }" => "_env_var_is_1(\"CYRIUS_TARGET_AGNOS\")) == 2) { syscall(SYS_EXIT, 1); }" -> "rvfmt rv64 CYRIUS_TARGET_WIN=1"
 # mutant: rv_agnos_first src/backend/riscv64/fixup.cyr _rv_format_refused "elif (agnos == 1) {" => "if (agnos == 1) {" -> "rvfmt rv64 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1"
 # mutant: rv_kernel_unread src/main_riscv64.cyr - "if (_env_var_is_1(\"CYRIUS_KERNEL\") == 1)" => "if (_env_var_is_1(\"CYRIUS_KERNEL\") == 2)" -> "kernel rv64 CYRIUS_KERNEL=1:"
@@ -849,10 +850,12 @@ done
 # exactly the one line naming the first knob set in cycc's order (EFI over WIN, then MACHO, then AGNOS) and
 # the compiler. Before the compile: ma.cyr's raw syscall warns on every aarch64 target once it compiles
 # (anti-vacuous: checked on the plain run). The native compiler refuses CYRIUS_MACHO_ARM=1 first, as cycc
-# does. Controls: the four knobs `=0` name no format (the plain image byte for byte); `--version` and
+# does. Controls: the knobs `=0` name no format (the plain image byte for byte); `--version` and
 # `--emit-js` answer under a knob. Each compiler wrote its plain aarch64 image, rc 0, without a word.
+# CYRIUS_FAE=1, agnos's own format, is refused as well (6.8.6, src/backend/common/env.cyr _fae_needs_agnos).
 A64W=" requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64."
 NATW=" requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux."
+FAEW="error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1"
 printf 'let x: number = 1;\n' > "$T/af.ts"
 drv_emit main_aarch64_macho "$T/cc" || { echo "FAIL: fork_flag_parity: $DRV_WHY"; exit 1; }
 printf '%s\n' "$AFORKS
@@ -881,11 +884,22 @@ CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1|CYRIUS_TARGET_EFI=1
 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1|CYRIUS_MACHO=1
 CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_WIN=1|CYRIUS_TARGET_WIN=1
 XA
+    # 6.8.6: agnos's own format, without the target it belongs to; with it, the target is what is refused
+    while IFS='|' read -r ev want; do
+        rc=0; env $ev $c < "$T/ma.cyr" > "$T/af" 2> "$T/af.err" || rc=$?
+        echo x >> "$T/nrows"
+        if [ "$rc" != 1 ] || [ -s "$T/af" ] || [ "$(cat "$T/af.err")" != "$want" ]; then
+            echo "  FAIL: fork_flag_parity a64fmt $l $ev: rc $rc, $(wc -c < "$T/af" | tr -d ' ') bytes out — $(head -1 "$T/af.err") (want rc 1, no output, only '$want')"; echo x >> "$T/red"
+        fi
+    done <<XA
+CYRIUS_FAE=1|$FAEW
+CYRIUS_FAE=1 CYRIUS_TARGET_AGNOS=1|error: CYRIUS_TARGET_AGNOS=1$tl
+XA
     r0=0; $c < "$T/m.cyr" > "$T/af0" 2> /dev/null || r0=$?
-    r1=0; env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 $c < "$T/m.cyr" > "$T/af1" 2> /dev/null || r1=$?
+    r1=0; env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 CYRIUS_FAE=0 $c < "$T/m.cyr" > "$T/af1" 2> /dev/null || r1=$?
     echo x >> "$T/nrows"
     if [ "$r0" != 0 ] || [ "$r1" != 0 ] || [ ! -s "$T/af0" ] || ! cmp -s "$T/af0" "$T/af1"; then
-        echo "  FAIL: fork_flag_parity a64fmt $l the four knobs =0: rc $r1 (plain rc $r0) — the image is not the plain build's byte for byte (=0 names no format)"; echo x >> "$T/red"
+        echo "  FAIL: fork_flag_parity a64fmt $l the five knobs =0: rc $r1 (plain rc $r0) — the image is not the plain build's byte for byte (=0 names no format)"; echo x >> "$T/red"
     fi
     r0=0; env CYRIUS_TARGET_WIN=1 $c --version > "$T/afv" 2> /dev/null || r0=$?
     r1=0; env CYRIUS_TARGET_WIN=1 $c --emit-js "$T/af.ts" > "$T/afj" 2> /dev/null || r1=$?
@@ -906,7 +920,8 @@ fi
 # cycc_cx (x86_64 Linux) and cx.exe (the same driver built as a PE, under wine): each knob alone and the
 # pairs that fix the order (cycc's: CYRIUS_MACHO_ARM=1, the PE by EFI over WIN, CYRIUS_MACHO=1,
 # CYRIUS_TARGET_AGNOS=1, PIE — CYRIUS_PIE=1 named over --pie — then CYRIUS_KERNEL=1) — rc 1, no output,
-# stderr exactly the one line. Before the compile: cw.cyr's duplicate fn warns once it compiles
+# stderr exactly the one line. CYRIUS_FAE=1 comes after them all (6.8.6). Before the compile: cw.cyr's duplicate fn
+# warns once it compiles
 # (anti-vacuous: checked on the plain run); `--syntax-only` under a knob is refused as cycc refuses it
 # (a35's rule). A `kernel;` source gets CYRIUS_KERNEL=1's line. Controls: the seven knobs `=0`,
 # CYRIUS_TARGET_WIN=yes, and CYRIUS_ELF64_KERNEL=1 / CYRIUS_KERNEL_BASE / CYRIUS_KERNEL_FLAT=1 alone (they
@@ -933,6 +948,7 @@ printf '%s\n' "$FORKS" | while IFS='|' read -r l c d; do
             PIE=1) want="error: the cx bytecode output and CYRIUS_PIE=1$CXP" ;;
             --pie) want="error: the cx bytecode output and --pie$CXP" ;;
             KERNEL) want=$CXK ;;
+            FAE) want=$FAEW ;;
             *) want="error: $named$CXT" ;;
         esac
         rc=0; env $ev $c $av < "$T/cw.cyr" > "$T/cwk" 2> "$T/cwk.err" || rc=$?
@@ -960,6 +976,8 @@ CYRIUS_PIE=1 CYRIUS_KERNEL=1||PIE=1
 CYRIUS_KERNEL=1|--pie|--pie
 CYRIUS_KERNEL=1 CYRIUS_TARGET_AGNOS=1||CYRIUS_TARGET_AGNOS=1
 CYRIUS_KERNEL=1 CYRIUS_KERNEL_FLAT=1||KERNEL
+CYRIUS_FAE=1||FAE
+CYRIUS_FAE=1 CYRIUS_KERNEL=1||KERNEL
 CYRIUS_TARGET_WIN=1|--syntax-only|CYRIUS_TARGET_WIN=1
 XX
     rc=0; $c < "$T/cks.cyr" > "$T/cwk" 2> "$T/cwk.err" || rc=$?
@@ -1022,6 +1040,7 @@ while IFS='|' read -r l c d; do
         [ -n "$named" ] || continue
         case $named in
             CYRIUS_MACHO_ARM=1) want="error: $named requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64." ;;
+            FAE) want=$FAEW ;;
             *) want="error: $named$RVE" ;;
         esac
         rc=0; env $ev $c $av < "$T/rw.cyr" > "$T/rwk" 2> "$T/rwk.err" || rc=$?
@@ -1040,6 +1059,7 @@ CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1||CYRIUS_TARGET_EFI=1
 CYRIUS_MACHO=1 CYRIUS_TARGET_WIN=1||CYRIUS_TARGET_WIN=1
 CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1||CYRIUS_MACHO=1
 CYRIUS_KERNEL=1 CYRIUS_TARGET_AGNOS=1||CYRIUS_TARGET_AGNOS=1
+CYRIUS_FAE=1||FAE
 CYRIUS_TARGET_WIN=1|--syntax-only|CYRIUS_TARGET_WIN=1
 XR
     for ev in "CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_MACHO_ARM=0 CYRIUS_TARGET_AGNOS=0 CYRIUS_KERNEL=0" \

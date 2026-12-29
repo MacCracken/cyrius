@@ -64,6 +64,7 @@ fn _entry_base(S): i64 {
     # v6.3.12 (W^X): a 2nd PT_LOAD adds one 56-byte program header, pushing .text from
     # file offset 120 (64 ELF hdr + 1 PH) to 176 (+ 2nd PH). entry follows so every
     # absolute fn / var / string fixup lands on the real code. Non-W^X keeps 120.
+    if (_fae_on == 1) { return 0x400000; }     # FAE: no header in front of the code (backend/fae/emit.cyr)
     if (_wx_active(S) == 1) {
         if (_pie_mode == 1) { return 0xB0; }   # base-0 PIE entry, 176
         return 0x4000B0;                        # 0x400000 + 176
@@ -351,6 +352,7 @@ fn FIXUP(S): i64 {
     # 6.6.10: `object;`/`shared;` on PE and all three modes on Mach-O have no emitter —
     # refused by name BEFORE the object early return below (runtime.cyr). CHANGELOG [6.6.10]
     if (_mode_unsupported(S) == 1) { syscall(SYS_EXIT, 1); }
+    if (_fae_mode_refused(S) == 1) { syscall(SYS_EXIT, 1); }
     if (_k_base_refused(S) == 1) { syscall(SYS_EXIT, 1); }
     _msx_stubs_drained();   # 6.7.12: a `call .` placeholder left unpatched would recurse for ever
     _pew_stubs_drained();   # 6.7.14: the PE errno stub sites, the same `call .` placeholder
@@ -2411,6 +2413,7 @@ fn EMITELF(S): i64 {
     # relative codegen (via _IS_OBJ + the fixup rel32 branches) runs correctly
     # at any base → ASLR. Reuses the byte-proven shared-mode codegen. The
     # KASLR kernel-PIE ELF (ET_DYN multiboot) is a follow-on. CHANGELOG [6.1.6].
+    if (_fae_on == 1) { EMITFAE(S); return 0; }
     if (_pie_mode == 1) { EMITELF_USER(S, 3); return 0; }
     EMITELF_USER(S, 2);
     return 0;

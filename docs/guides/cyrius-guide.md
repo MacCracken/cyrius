@@ -393,6 +393,9 @@ not read. Everything else is refused by name, once: a tuple (`a tuple type canno
 element`), an unknown name (`unknown type 'Nope' as the Vec element of 'v'`), a vector type, a slice,
 `u128`, a token that is no type (`expected a Vec element type for 'v', got number 1`; a pointer element
 `Vec<*Pt>` too, as the field form refuses it) or a second argument (`Vec<i64, i64>`). The handle is unchanged: `Vec<T>` declares the 8-byte word it always did.
+As a type argument it is the word that `i64` is, whatever stands beside it and wherever the list is written (6.8.6: through
+6.8.5 `Two<Vec<i64>, i32>` and `two<Vec<i64>, i32>(v, n)` read the `i32` as an `i64`, a parameter or a return of such a
+type was the plain `Two`, and `var r = snd<Vec<i64>, f64>(v, x)` read the double as an `i64`).
 Through 6.7.10 these positions skipped the `<..>` unread, so `var v: Vec<(i64, i64)>`,
 `Vec<nosuchtype>` and `Vec<1 + 2>` compiled (the user's decision (a), 2026-10-13); through 6.7.13 the
 other positions and an element's own `<..>` did (the user's D4 (a) and D5 (a), 2026-10-16).
@@ -7660,6 +7663,8 @@ dce = false                  # keep what nothing uses, as --no-dce and CYRIUS_DC
                              # run / test / check and the others below too; --dce / CYRIUS_DCE=1 beat a false here
 bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
                              # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
+fae = true                   # `cyrius build --agnos` writes a FAE file, agnos's own format, and not an ELF (6.8.6);
+                             # nothing for another target; --fae / CYRIUS_FAE=1, --no-fae / CYRIUS_FAE=0
 ```
 
 They configure every `cyrius build` in the project — a bare one AND `cyrius build <other source>
@@ -7749,6 +7754,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error, and some warnings are errors (a case with no body, a field declared twice; bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
+| `[build]` | `fae` | read | — | `CYRIUS_FAE` | `--fae/--no-fae` | cyrius build --agnos: the program is a FAE file, agnos's own format, and not an ELF (bool) |
 | `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line |
 | `[build]` | `features` | dropped | — | — | — | features are [features] + --features |
 | `[coverage]` | `programs` | read | — | — | `--programs` | cyrius coverage: RUN programs in the corpus (globs) |
@@ -12929,6 +12935,10 @@ bare-metal target (6.8.4). Through 6.7.11 a combination silently kept one:
 `--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
 waited for ever).
 
+`--win`, `--agnos` and a bare-metal target beat a format that the shell names (`CYRIUS_TARGET_AGNOS=1`,
+`CYRIUS_MACHO=1`, `CYRIUS_TARGET_WIN=0`). On the Windows CLI that is so since 6.8.6: with `CYRIUS_TARGET_AGNOS=1` set
+`cyrius.exe build --win` wrote an agnos ELF, rc 0, and `cyrius.exe capacity --win` measured one.
+
 **The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2). `package`
 is the one exception:
 
@@ -13024,10 +13034,11 @@ format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI
 (it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
 its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
 ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
-environment, knobs included) with the line — unset it.
+environment, knobs included) with the line — unset it. Each refuses `CYRIUS_FAE=1` too, after those (6.8.6): it asks for
+[agnos's own format](#fae-agnoss-own-program-format-686).
 
 `cycc_riscv64` (6.8.1) writes riscv64 ELF, and refuses the same knobs before the compile, rc 1, no output, naming the
-first one set, `CYRIUS_MACHO_ARM=1` before the others:
+first one set, `CYRIUS_MACHO_ARM=1` before the others and `CYRIUS_FAE=1` (6.8.6) after them:
 
 ```text
 error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.
@@ -13054,18 +13065,19 @@ the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TA
 
 The cx compiler (`cycc_cx`) writes cx bytecode alone — a `.cyx`, which `cxvm` runs — so since 6.7.21
 (a44) it answers every output knob another compiler reads. The three that shape a kernel image only
-leave the `.cyx` alone (below); the seven that name a format or mode it cannot write are refused,
+leave the `.cyx` alone (below); the eight that name a format or mode it cannot write are refused,
 before the compile, rc 1, no output, one line naming the first set in `cycc`'s order:
 `CYRIUS_MACHO_ARM=1` (`cycc`'s line), the x86-only formats (`CYRIUS_TARGET_EFI=1` over
 `CYRIUS_TARGET_WIN=1`, then `CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`: the aarch64 compilers'
 line), PIE (`CYRIUS_PIE=1`, or `--pie`: PIE names an ELF output, as beside a PE), then
-`CYRIUS_KERNEL=1` (the line a `kernel;` source gets):
+`CYRIUS_KERNEL=1` (the line a `kernel;` source gets), and `CYRIUS_FAE=1` last (6.8.6):
 
 ```text
 error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.
 error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.
 error: the cx bytecode output and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output, and a .cyx is none); set one
 error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)
+error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1
 ```
 
 Through 6.7.20 it read none of them and wrote its plain `.cyx`, rc 0, without a word. Any `=0` names
@@ -14098,6 +14110,40 @@ naming one — `async fn requires CYRIUS_ASYNC=1` — unactionable); it opened i
 agnos `mkdir`), so every compile died; and it had no pin-drift check, so a drifted pin built
 silently whatever the two pin knobs said. It runs whole under the fake kernel of
 `tests/gates/platform/agnos_peer_fake_kernel.sh` axis 14. See CHANGELOG [6.7.16].
+
+### FAE, AGNOS's own program format (6.8.6)
+
+`--fae` writes the program as **FAE** (Formatted AGNOS Executable) and not as an ELF: a one-page head with the
+project's name, its version and a hash of each part, then the code, the data, and **DUST**, the debug information. The
+agnos kernel checks the hashes before it runs the program, and DUST names the functions that led to a crash.
+
+```sh
+cyrius build --agnos --fae src/main.cyr build/myapp
+```
+
+An agnos program is an ELF unless you ask. FAE needs agnos 1.59.0 or later, and gdb and `readelf` read only the ELF.
+
+`cyrius build` has one setting with three ways to give it, as for `dce`: `[build] fae = true`, over it `CYRIUS_FAE`
+(`1` or `0`), over both `--fae` or `--no-fae`. The key says what `--agnos` writes, so a project that has it still
+builds for Linux. The argument without `--agnos` is an error, and so is the variable in a build for another system:
+
+```text
+error: --fae needs --agnos: FAE is agnos's own format
+error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1
+```
+
+With `--win` or a bare-metal target the variable is dropped, as every format is that the shell names.
+
+The name and the version are `[package]`'s; without a manifest both are empty. What a FAE file cannot hold is an error
+by name, rc 1, and the output that stood there is left alone:
+
+- a name over 31 bytes or a version over 15, a control byte in one, or one that is not UTF-8. None is ever cut;
+- a program over 16 MB of file, or over 32 MB of data and zeros;
+- `--pie`, `CYRIUS_WX=0`, and a source with `kernel;`, `shared;` or `object;`.
+
+DUST adds about 40 bytes for each function, its name included, and is never loaded. `CYRIUS_DUST=0` leaves it out.
+The same source gives the same file on every machine: it holds no time, no host's name and no path of the machine. The
+format, and how to look up an address and walk a stack with DUST, is in [fae-format.md](../fae-format.md).
 
 ### AGNOS Syscall ABI
 

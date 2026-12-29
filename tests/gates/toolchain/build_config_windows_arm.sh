@@ -50,7 +50,23 @@
 #           the CLI set for cycc.exe (`run --bounds` gave the program CYRIUS_BOUNDS=1). A real cycc.exe: the program runs.
 #   axis 12 (6.8.6) `cyrius capacity` hands cycc.exe CYRIUS_DCE=0, whatever the shell and the manifest say: the arm has a
 #           command line of its own (`_win_capacity_spawn`).
-# mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "set CYRIUS_STATS=1& set CYRIUS_DCE=0& " => "set CYRIUS_STATS=1& " -> "axis 12"
+#   axis 13 (6.8.6) a shell with CYRIUS_TARGET_AGNOS=1 makes cycc.exe write an agnos program, though this CLI refuses
+#           --agnos: `[build] fae` makes it a FAE file with the project's name, and `src\main.cyr` is the file
+#           `src/main.cyr`. In a build for Windows the key does nothing and --no-fae beats CYRIUS_FAE=1. An entry two
+#           folders deep with includes beside it: typed with `\`, with `.\` in front, or as a whole path with the
+#           drive's letter in the other case, it is the file that `/` gives (the includes were `src\sub/bz.cyr`, the
+#           entry `e.cyr`). The same where the project's root is a drive's own.
+#   axis 14 (6.8.6) `--win` beats a format that the shell names (CYRIUS_TARGET_WIN=0, _AGNOS, _EFI, CYRIUS_MACHO,
+#           CYRIUS_MACHO_ARM, CYRIUS_FAE): with _AGNOS it wrote an agnos ELF, with _WIN=0 a Linux one, rc 0. Without
+#           --win the shell's format stands. `capacity --win` measures the same program under each of them.
+# mutant: win_shell_format cbt/build.cyr compile "    _cc_win_format(winj);" => "" -> "axis 14"
+# mutant: win_fae_silent cbt/build.cyr compile "    _fae_inject(winj, _win_target, source);" => "" -> "axis 13"
+# mutant: win_fae_backslash cbt/fae.cyr _fae_entry "p = _fae_slashes(_cat2(src, \"\"));" => "" -> "axis 13"
+# mutant: win_capacity_flag cbt/build.cyr _win_capacity_spawn "    _cc_flag_inject(inj);" => "" -> "axis 12"
+# mutant: win_capacity_format cbt/build.cyr _win_capacity_spawn "    _cc_win_format(inj);" => "" -> "axis 14: capacity"
+# mutant: win_dust_backslash src/backend/fae/dust.cyr _dust_path "if (load8(p + j) == 92) { store8(p + j, 47); }" => "" -> "axis 13: the entry with"
+# mutant: win_drive_case cbt/fae.cyr _fae_fold "return c + 32;" => "return c;" -> "axis 13: the whole path"
+# mutant: win_drive_root cbt/fae.cyr _fae_entry "if (load8(&cwd + n - 1) == 47) { n = n - 1; }" => "" -> "axis 13: the drive's own"
 # mutant: win_env_left cbt/build.cyr compile "    _cc_own_err_end(w_own, wrc);\n    _cc_win_env_back(winj, wwas);\n" => "    _cc_own_err_end(w_own, wrc);\n" -> "axis 11: run --bounds"
 # mutant: win_empty_lost cbt/build.cyr _cc_win_env_save "getenv(_cc_win_env_name(vec_get(inj, i)))" => "_win_getenv_alloc(_cc_win_env_name(vec_get(inj, i)))" -> "axis 11: run --bounds, CYRIUS_BOUNDS set and empty"
 # mutant: win_build_in_place cbt/build.cyr compile "var w_out = _cbt_out_tmp_name(output);" => "var w_out = output;" -> "axis 10"
@@ -355,6 +371,72 @@ rm -f "$W/stub.log"
 ( cd "$W/p" && CYRIUS_DCE=1 CYRIUS_HOME="$W/home" CYRIUS_RESOLVED=1 timeout 300 wine "$W/home/bin/cyrius.exe" capacity src/main.cyr ) > "$W/out" 2>&1 || true
 grep -qx 'dce=0' "$W/stub.log" 2> /dev/null || fail "axis 12: cyrius capacity with CYRIUS_DCE=1 set handed cycc.exe '$(grep '^dce=' "$W/stub.log" 2> /dev/null || echo nothing)', want dce=0: $(head -2 "$W/out" | tr '\n' ' ')"
 [ "$FAIL" = "$x" ] && echo "  ok axis 12: cyrius capacity hands cycc.exe CYRIUS_DCE=0, whatever the shell and the manifest say"
+
+# axis 13 (6.8.6): the project's FAE key and name reach cycc.exe from a shell that names agnos
+x=$FAIL
+"$CC" < tests/fixtures/fae/fae_ref.cyr > "$W/ref" 2> /dev/null && chmod +x "$W/ref" || fail "axis 13: fae_ref.cyr does not build"
+printf '[package]\nname = "p13"\nversion = "1.3"\n\n[build]\nfae = true\n' > "$W/p/cyrius.cyml"
+made() {   # made <row> <want> <NAME=value or -> <args of build...>: what the image is, and a FAE file's name, version and files
+    row=$1; want=$2; set_=$3; shift 3
+    [ "$set_" = - ] && set_=A=1
+    rm -f "$W/p/f.out"
+    ( cd "$W/p" && env -u CYRIUS_FAE -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_AGNOS -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$set_" CYRIUS_HOME="$W/real" CYRIUS_RESOLVED=1 timeout 300 wine "$W/real/bin/cyrius.exe" build "$@" ) > "$W/out" 2>&1 || true
+    case $(od -An -tx1 -N4 "$W/p/f.out" 2> /dev/null | tr -d ' ') in
+        46414500) got="fae $(dd if="$W/p/f.out" bs=1 skip=160 count=48 2> /dev/null | tr '\0' ' ' | awk '{ print $1, $2 }') $("$W/ref" dust "$W/p/f.out" | awk '!s[$5]++ { print $5 }' | tr '\n' ' ' | sed 's/ $//')" ;;
+        4d5a*) got=pe ;; 7f454c46) got=elf ;; *) got=none ;;
+    esac
+    [ "$got" = "$want" ] || fail "$row: got '$got', want '$want': $(head -3 "$W/out" | tr '\r\n' '  ')"
+}
+made "axis 13: the key, a shell that names agnos" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 'src\main.cyr' f.out
+mkdir -p "$W/p/src/sub/deep"
+printf 'include "bz.cyr"\ninclude "deep/dz.cyr"\nfn main(): i64 { return bz() + dz(); }\nvar r = main();\n' > "$W/p/src/sub/e.cyr"
+printf 'fn bz(): i64 { var a = 1; return a; }\n' > "$W/p/src/sub/bz.cyr"
+printf 'fn dz(): i64 { var a = 2; return a; }\n' > "$W/p/src/sub/deep/dz.cyr"
+wantp="fae p13 1.3 src/sub/e.cyr src/sub/bz.cyr src/sub/deep/dz.cyr"
+made "axis 13: an entry in a folder" "$wantp" CYRIUS_TARGET_AGNOS=1 src/sub/e.cyr f.out
+cp "$W/p/f.out" "$W/f.fae" 2> /dev/null || true
+for e in 'src\sub\e.cyr' '.\src\sub\e.cyr'; do
+    made "axis 13: the entry with $e" "$wantp" CYRIUS_TARGET_AGNOS=1 "$e" f.out
+    cmp -s "$W/p/f.out" "$W/f.fae" || fail "axis 13: the entry with $e: not the file that src/sub/e.cyr gives"
+done
+# A whole path: nothing beside the entry is found then (`_source_incdir`), so the entry is a file with no include.
+made "axis 13: a file with no include" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 src/main.cyr f.out
+cp "$W/p/f.out" "$W/f.fae" 2> /dev/null || true
+full=$(winepath -w "$W/p/src/main.cyr" 2> /dev/null)
+low=$(printf '%s' "$full" | cut -c1 | tr 'A-Z' 'a-z')$(printf '%s' "$full" | cut -c2-)
+[ "$full" != "$low" ] || fail "axis 13: winepath gave no capital drive letter: '$full'"
+for e in "$full" "$low"; do
+    made "axis 13: the whole path $e" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 "$e" f.out
+    cmp -s "$W/p/f.out" "$W/f.fae" || fail "axis 13: the whole path $e: not the file that src/main.cyr gives"
+done
+# A drive of its own for the project: its root ends in the separator (`P:\`).
+ln -s "$W/p" "$WP/dosdevices/p:"
+made "axis 13: the drive's own root" "fae p13 1.3 src/main.cyr" CYRIUS_TARGET_AGNOS=1 'p:\src\main.cyr' f.out
+rm -f "$WP/dosdevices/p:"
+made "axis 13: the key, a build for Windows" pe - src/main.cyr f.out
+made "axis 13: --no-fae, CYRIUS_FAE=1 in the shell" pe CYRIUS_FAE=1 --no-fae src/main.cyr f.out
+[ "$FAIL" = "$x" ] && echo "  ok axis 13: [build] fae and the project's name reach cycc.exe when the shell names agnos; a build for Windows is a PE with the key and with --no-fae over CYRIUS_FAE=1"
+
+# axis 14 (6.8.6): the argument --win beats a format of the shell, as on every other system
+x=$FAIL
+printf '[package]\nname = "p14"\n' > "$W/p/cyrius.cyml"
+made "axis 14: control: CYRIUS_TARGET_AGNOS=1 alone" elf CYRIUS_TARGET_AGNOS=1 src/main.cyr f.out
+made "axis 14: control: no --win" pe - src/main.cyr f.out
+cp "$W/p/f.out" "$W/f.pe" 2> /dev/null || true
+for v in CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1 CYRIUS_MACHO_ARM=1 CYRIUS_FAE=1 -; do
+    made "axis 14: --win, $v in the shell" pe $v --win src/main.cyr f.out
+    cmp -s "$W/p/f.out" "$W/f.pe" || fail "axis 14: --win, $v in the shell: not the program that a plain build gives"
+done
+cap() {   # cap <NAME=value>: the figures of `capacity --win` with it in the shell
+    ( cd "$W/p" && env -u CYRIUS_FAE -u CYRIUS_TARGET_WIN -u CYRIUS_TARGET_AGNOS -u CYRIUS_TARGET_EFI -u CYRIUS_MACHO -u CYRIUS_MACHO_ARM "$1" CYRIUS_HOME="$W/real" CYRIUS_RESOLVED=1 timeout 300 wine "$W/real/bin/cyrius.exe" capacity --win src/main.cyr ) 2>&1 | tr -d '\r' || true
+}
+capw=$(cap A=1)
+case $capw in *code_size*) ;; *) fail "axis 14: capacity --win gives no figures: $(printf '%s' "$capw" | head -3 | tr '\n' ' ')" ;; esac
+for v in CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_AGNOS=1 CYRIUS_TARGET_EFI=1 CYRIUS_MACHO=1 CYRIUS_FAE=1; do
+    got=$(cap $v)
+    [ "$got" = "$capw" ] || fail "axis 14: capacity --win, $v in the shell: $(printf '%s' "$got" | grep -m1 code_size), want $(printf '%s' "$capw" | grep -m1 code_size)"
+done
+[ "$FAIL" = "$x" ] && echo "  ok axis 14: --win beats each format that the shell names: a PE for Windows, and its figures from capacity"
 
 [ "$FAIL" = 0 ] || exit 1
 echo "PASS: build_config_windows_arm (dce, bounds, --strict-pin, --poison, --strict, --allow-undef, --syntax-only reach the compiler on the PE arm — cycc.exe, and cycc_cx.exe for --target=cx; --pie is refused by name; an environment rung past 512 bytes is read; the program run next sees the shell's environment; under wine)"

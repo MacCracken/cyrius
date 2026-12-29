@@ -1,0 +1,176 @@
+# ================================================================
+# FAE — AGNOS's own executable format, version 1 (docs/fae-format.md)
+# ================================================================
+# CYRIUS_FAE=1 beside CYRIUS_TARGET_AGNOS=1 writes an agnos program as FAE; without it agnos gets its ELF, byte for byte
+# what it was. The code generator does not change: this is a second container for the same code, data and zero bytes.
+#
+#   0        head, 4,096 bytes: bytes 0-511 are what is signed, the rest holds the signatures (none here)
+#   4,096    code, at 0x400000: its first byte is the program's first instruction. No header lies in front of it in
+#            memory as an ELF's does, so the text offset is 0 for every address (x86/fixup.cyr _entry_base)
+#   page     data, at `data_addr`: the address the fixups were patched against (_wx_dbase_frozen), never one derived
+#            again
+#   page     DUST (dust.cyr), never loaded
+#
+# The hashes are made HERE, in the output buffer, before a byte is written: no unfinished file can be left behind, by a
+# raw cycc on stdout, by a CLI that is killed, or by a compile that failed. CHANGELOG [6.8.6]
+
+var _fae_on = 0;        # 1 = this compile writes a FAE file
+var _fae_dust = 1;      # 0 = without DUST (CYRIUS_DUST=0)
+var _fae_name: u8[32];  # the head's `name`, 32 bytes, zero to its end
+var _fae_rel: u8[16];   # `release`, 16 of them
+
+# The switch, read once before the compile. 1 after naming why there can be no FAE file, else 0.
+fn _fae_setup(agnos): i64 {
+    if (_fae_needs_agnos(agnos) == 1) { return 1; }
+    if (_env_var_is_1("CYRIUS_FAE") == 0) { return 0; }
+    if (_pie_mode == 1) {
+        PRSTR("error: a FAE file has its code at 0x400000 and cannot be --pie (CYRIUS_PIE=1): ");
+        PRSTR("leave out one of the two\n");
+        return 1;
+    }
+    if (_env_var_is_0("CYRIUS_WX") == 1) {
+        PRSTR("error: a FAE file keeps its code and its data apart: CYRIUS_FAE=1 and CYRIUS_WX=0 cannot be both\n");
+        return 1;
+    }
+    if (_fae_text("CYRIUS_FAE_NAME", &_fae_name, 31, "the project's name") == 1) { return 1; }
+    if (_fae_text("CYRIUS_FAE_RELEASE", &_fae_rel, 15, "the project's version") == 1) { return 1; }
+    if (_env_var_is_0("CYRIUS_DUST") == 1) { _fae_dust = 0; }
+    _dust_entry();
+    _fae_on = 1;
+    _dust_on = _fae_dust;
+    return 0;
+}
+# The text of `env` into `d`, `max` + 1 zeroed bytes. Unset is empty: what is not known is not made up. 1 after the
+# refusal of one that is too long, that holds a control byte or that is not UTF-8.
+fn _fae_text(env, d, max, what): i64 {
+    _wzero(d, max + 1);
+    _env_long = 0;
+    var p = _read_env(env);
+    if (_env_long == 1) { return _fae_bad(what, " is too long for a FAE file\n"); }
+    if (p == 0) { return 0; }
+    var n = 0;
+    var bad = 0;
+    while (load8(p + n) != 0) {
+        if (load8(p + n) < 32 || load8(p + n) == 127) { bad = 1; }
+        var u = _fae_u8(p + n);
+        if (u == 0) { bad = 2; u = 1; }
+        n = n + u;
+    }
+    if (n > max) {
+        PRSTR("error: ");
+        PRSTR(what);
+        PRSTR(" is ");
+        PRNUM(n);
+        PRSTR(" bytes long: a FAE file has room for ");
+        PRNUM(max);
+        PRSTR("\n");
+        return 1;
+    }
+    if (bad == 1) { return _fae_bad(what, " holds a control byte: a FAE file holds text there\n"); }
+    if (bad == 2) { return _fae_bad(what, " is not UTF-8: a FAE file holds text there\n"); }
+    _wcopy(d, p, n);
+    return 0;
+}
+fn _fae_bad(what, why): i64 {
+    PRSTR("error: ");
+    PRSTR(what);
+    PRSTR(why);
+    return 1;
+}
+# The bytes of the UTF-8 character at p, 1 to 4, or 0 when none stands there. A zero byte ends the text, and no
+# character goes past it.
+fn _fae_u8(p): i64 {
+    var c = load8(p);
+    if (c < 0x80) { return 1; }
+    if (c < 0xC2 || c > 0xF4) { return 0; }
+    var n = 2;
+    var lo = 0x80;
+    var hi = 0xBF;
+    if (c >= 0xE0) { n = 3; }
+    if (c >= 0xF0) { n = 4; }
+    if (c == 0xE0) { lo = 0xA0; }     # shorter than it could be
+    if (c == 0xF0) { lo = 0x90; }
+    if (c == 0xED) { hi = 0x9F; }     # half of a UTF-16 pair
+    if (c == 0xF4) { hi = 0x8F; }     # past U+10FFFF
+    if (load8(p + 1) < lo || load8(p + 1) > hi) { return 0; }
+    var i = 2;
+    while (i < n) {
+        if ((load8(p + i) & 0xC0) != 0x80) { return 0; }
+        i = i + 1;
+    }
+    return n;
+}
+# 1, said by name, for a source whose `kernel;`, `shared;` or `object;` asks for what FAE is not.
+fn _fae_mode_refused(S): i64 {
+    if (_fae_on == 0) { return 0; }
+    var km = L64(S + 0x18FCA0);
+    if (km == 0) { return 0; }
+    PRSTR("error: `");
+    PRSTR(_mode_word(km));
+    PRSTR("` is not supported for FAE output: a FAE file is a program\n");
+    return 1;
+}
+
+# One limit of the format: 1 after the refusal of `v` over `lim`.
+fn _fae_over(S, what, v, lim): i64 {
+    if (v <= lim) { return 0; }
+    PRSTR("error: the program is too large for a FAE file: ");
+    PRSTR(what);
+    PRSTR(" ");
+    PRNUM(v);
+    PRSTR(", and the format allows ");
+    PRNUM(lim);
+    if (lim == 0x1000000) { _gv_largest_note(S, 1); }
+    if (lim == 0x2000000) { _gv_largest_note(S, 0); }
+    PRSTR("\n");
+    _had_error = 1;
+    return 1;
+}
+
+fn EMITFAE(S): i64 {
+    var cp = GCP(S);
+    var dfoff = (4096 + cp + 4095) & (0 - 4096);
+    # The data's file bytes and its zero bytes are EMITELF_USER's p_filesz and p_memsz - p_filesz, the 4 KB tail
+    # included.
+    var dsz = (_gv_fend + 7) & (0 - 8);
+    var zsz = ((_gv_zend + 7) & (0 - 8)) + 4096 - dsz;
+    var da = _wx_dbase_frozen;
+    S64(S + 0x1903F8, 0);
+    if (_fae_over(S, "the bytes of head, code and data are", dfoff + dsz, 0x1000000) == 1) { return 0; }
+    if (_fae_over(S, "the bytes of data and zeros are", dsz + zsz, 0x2000000) == 1) { return 0; }
+    if (_fae_over(S, "its data ends at the address", da + dsz + zsz, 0x10000000) == 1) { return 0; }
+    _check_output_cap(S, dfoff + dsz, _gv_isz);
+    _warn_large_static(L64(S + 0x18FCD0), L64(S + 0x18FCD8), L64(S + 0x18FCE0));
+    var O = _output_base;
+    _wzero(O, 4096);
+    _wcopy(O + 4096, _codebuf_base, cp);
+    _wzero_to(O, 4096 + cp, dfoff);
+    var op = _data_file_part(S, O, dfoff);
+    op = _wzero_to(O, op, dfoff + dsz);
+    var du = 0;
+    var dat = (op + 4095) & (0 - 4096);
+    if (_fae_dust == 1) {
+        du = _dust_put(S, O + dat, cp);
+        if (du == 0) { return 0; }
+        _wzero_to(O, op, dat);
+        op = dat + du;
+    }
+    store32(O, 0x00454146);          # "FAE", 0
+    store32(O + 4, 1);               # version
+    store32(O + 8, 512);             # head_len
+    store32(O + 12, 1);              # machine: x86_64
+    store32(O + 16, 1);              # kind: a program
+    store32(O + 24, 0);              # entry: the first code byte (the jump over the fns)
+    store32(O + 28, cp);
+    store32(O + 32, dsz);
+    store32(O + 36, zsz);
+    store32(O + 40, da);
+    store32(O + 44, du);
+    _lk_sum(O + 4096, cp, O + 64);
+    _lk_sum(O + dfoff, dsz, O + 96);
+    if (du != 0) { _lk_sum(O + dat, du, O + 128); }
+    _wcopy(O + 160, &_fae_name, 32);
+    _wcopy(O + 192, &_fae_rel, 16);
+    S64(S + 0x1903F8, op);
+    return 0;
+}

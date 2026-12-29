@@ -279,6 +279,7 @@ fn PARSE_ENUM_DEF(S, emit_code): i64 {
                         # CHANGELOG [6.6.9]
                         if (is_stack_enum == 1) { if (ctor_arity == 0) { SFLG(S, cfi, GFLG(S, cfi) | 512); } }
                         S64(_fnt_offsets + cfi * 8, GCP(S));
+                        _dfi_note(cfi, FM_FILEID(S, GTLINE(S, GTI(S))) + 1);
                         # v6.2.41 — register the constructor's REAL arity (was a
                         # hardcoded 1 — a dead sentinel; _fnt_params' only reader
                         # is the inline-replay path, which ctors never take). The

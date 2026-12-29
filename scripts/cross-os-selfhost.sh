@@ -967,6 +967,8 @@ case "$HOST" in
       && K=CYRIUS_TARGET_EFI=1 && _fk CYRIUS_TARGET_EFI=1 && _fk CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
       && K=CYRIUS_MACHO=1 && _fk CYRIUS_MACHO=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_MACHO=1 && _fk CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1 \
       && K=CYRIUS_TARGET_AGNOS=1 && _fk CYRIUS_TARGET_AGNOS=1 \
+      && Q=$(printf "\047") && W="error: CYRIUS_FAE=1 writes agnos${Q}s own format: it needs CYRIUS_TARGET_AGNOS=1" \
+      && (_f=0; CYRIUS_FAE=1 ./r1r < _ec.cyr > _fk.out 2> _fk.err || _f=$?; [ $_f -eq 1 ] && [ ! -s _fk.out ] && [ "$(cat _fk.err)" = "$W" ]) \
       && printf "let x: number = 1;\n" > _fk.ts \
       && CYRIUS_TARGET_WIN=1 ./r1r --emit-js _fk.ts > _fkj 2> _fk.err && grep -qx "let x = 1;" _fkj \
       && CYRIUS_TARGET_WIN=1 ./r1r --version > _fkv 2> _fk.err && grep -q "^cycc" _fkv \
@@ -986,6 +988,7 @@ case "$HOST" in
       && W="error: the cx bytecode output and CYRIUS_PIE=1$P" && _ck CYRIUS_PIE=1 \
       && W="error: the cx bytecode output and --pie$P" && A=--pie && _ck && A= \
       && W="error: \`kernel;\` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)" && _ck CYRIUS_KERNEL=1 \
+      && Q=$(printf "\047") && W="error: CYRIUS_FAE=1 writes agnos${Q}s own format: it needs CYRIUS_TARGET_AGNOS=1" && _ck CYRIUS_FAE=1 \
       && env CYRIUS_TARGET_WIN=0 CYRIUS_MACHO_ARM=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0 ./cycc_cx < _co_cx.cyr > _ck0 2> /dev/null && cmp -s _ck0 _nat.cyx' \
       || { echo "CXK_FAIL: ecb — the native cycc_cx did not refuse an output knob before the compile (rc 1, no .cyx, only its line), or the knobs at =0 changed its .cyx (~/$RD/_ck.err, _ck.out, _ck0)"; exit 1; }
     # 6.6.20 — the macOS argv scan honours --syntax-only (_ARGV_FLAG_ONE bit 8). `cyrius lint`
@@ -1111,6 +1114,7 @@ case "$HOST" in
       && W="error: the x86_64 Mach-O output, CYRIUS_TARGET_WIN=1 and CYRIUS_TARGET_AGNOS=1 select three emit targets; set one" && _fk CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_AGNOS=1 \
       && W="error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on Linux." \
       && _fk CYRIUS_MACHO_ARM=1 && _fk CYRIUS_MACHO_ARM=1 CYRIUS_TARGET_WIN=1 \
+      && Q=$(printf "\047") && W="error: CYRIUS_FAE=1 writes agnos${Q}s own format: it needs CYRIUS_TARGET_AGNOS=1" && _fk CYRIUS_FAE=1 \
       && ./r1 < _ec.cyr > _fk0 2> /dev/null && CYRIUS_TARGET_WIN=0 ./r1 < _ec.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1' \
       || { echo "FMT_FAIL: ach — a format knob CYRIUS_MACHO=1 cycc refuses was not refused before the compile by the native compiler (rc 1, no output, only the line), or CYRIUS_TARGET_WIN=0 changed its image (~/$RD/_fk.err, _fk.out)"; exit 1; }
     # 6.7.21 (a44) — the native cycc_cx (built above from src/main_cx.cyr) reads the output knobs from its own
@@ -1126,6 +1130,7 @@ case "$HOST" in
       && W="error: the cx bytecode output and CYRIUS_PIE=1$P" && _ck CYRIUS_PIE=1 \
       && W="error: the cx bytecode output and --pie$P" && A=--pie && _ck && A= \
       && W="error: \`kernel;\` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)" && _ck CYRIUS_KERNEL=1 \
+      && Q=$(printf "\047") && W="error: CYRIUS_FAE=1 writes agnos${Q}s own format: it needs CYRIUS_TARGET_AGNOS=1" && _ck CYRIUS_FAE=1 \
       && env CYRIUS_TARGET_WIN=0 CYRIUS_MACHO_ARM=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0 ./cycc_cx < _co_cx.cyr > _ck0 2> /dev/null && cmp -s _ck0 _nat.cyx' \
       || { echo "CXK_FAIL: ach — the native cycc_cx did not refuse an output knob before the compile (rc 1, no .cyx, only its line), or the knobs at =0 changed its .cyx (~/$RD/_ck.err, _ck.out, _ck0)"; exit 1; }
     # 6.7.21 (the knobs3 review) — a kernel-mode program runs its deferred gvar inits after the program, as its twin
@@ -1287,6 +1292,7 @@ case "$HOST" in
            && W="error: CYRIUS_TARGET_EFI=1$T" && _fk $c CYRIUS_TARGET_EFI=1 && _fk $c CYRIUS_TARGET_WIN=1 CYRIUS_TARGET_EFI=1 \
            && W="error: CYRIUS_MACHO=1$T" && _fk $c CYRIUS_MACHO=1 && _fk $c CYRIUS_TARGET_AGNOS=1 CYRIUS_MACHO=1 \
            && W="error: CYRIUS_TARGET_AGNOS=1$T" && _fk $c CYRIUS_TARGET_AGNOS=1 \
+           && Q=$(printf "\047") && W="error: CYRIUS_FAE=1 writes agnos${Q}s own format: it needs CYRIUS_TARGET_AGNOS=1" && _fk $c CYRIUS_FAE=1 \
            && $c < _fm.cyr > _fk0 2> /dev/null && [ -s _fk0 ] \
            && env CYRIUS_TARGET_WIN=0 CYRIUS_TARGET_EFI=0 CYRIUS_MACHO=0 CYRIUS_TARGET_AGNOS=0 $c < _fm.cyr > _fk1 2> /dev/null && cmp -s _fk0 _fk1 || exit 1; \
          done \
@@ -1306,6 +1312,7 @@ case "$HOST" in
       && W="error: the cx bytecode output and CYRIUS_PIE=1$P" && _ck CYRIUS_PIE=1 \
       && W="error: the cx bytecode output and --pie$P" && A=--pie && _ck && A= \
       && W="error: \`kernel;\` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)" && _ck CYRIUS_KERNEL=1 \
+      && Q=$(printf "\047") && W="error: CYRIUS_FAE=1 writes agnos${Q}s own format: it needs CYRIUS_TARGET_AGNOS=1" && _ck CYRIUS_FAE=1 \
       && env CYRIUS_TARGET_WIN=0 CYRIUS_MACHO_ARM=0 CYRIUS_PIE=0 CYRIUS_KERNEL=0 ./cycc_cx < _co_cx.cyr > _ck0 2> /dev/null && cmp -s _ck0 _nat.cyx' \
       || { echo "CXK_FAIL: pi — the native cycc_cx did not refuse an output knob before the compile (rc 1, no .cyx, only its line), or the knobs at =0 changed its .cyx (~/$RD/_ck.err, _ck.out, _ck0)"; exit 1; }
     # 6.7.15 (D38) — the TypeScript front end on both ARM compilers (n1, the native fork; r1,
@@ -1382,7 +1389,7 @@ case "$HOST" in
       && ./r1 --pie < _pm.cyr > _pie1 && CYRIUS_PIE=1 ./r1 < _pm.cyr > _pie2 && CYRIUS_WX=0 ./r1 < _pm.cyr > _wx0 \
       && [ "$(od -An -j16 -N2 -tx1 _pie1 | tr -d " \n")" = 0300 ] && cmp -s _pie1 _pie2 \
       && chmod +x _pie1 _wx0 && (_p=0; ./_pie1 || _p=$?; [ $_p -eq 42 ]) && (_p=0; ./_wx0 || _p=$?; [ $_p -eq 42 ]) \
-      && for k in CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_TARGET_AGNOS; do \
+      && for k in CYRIUS_TARGET_WIN CYRIUS_TARGET_EFI CYRIUS_MACHO CYRIUS_MACHO_ARM CYRIUS_TARGET_AGNOS CYRIUS_FAE; do \
            _f=0; env $k=1 ./r1 < _pm.cyr > _fk.out 2> _fk.err || _f=$?; \
            [ $_f -eq 1 ] && [ ! -s _fk.out ] && [ "$(grep -c "" _fk.err)" = 1 ] && grep -q "^error: $k=1 " _fk.err || exit 1; \
          done \

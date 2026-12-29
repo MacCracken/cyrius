@@ -134,7 +134,7 @@ CYR
 n=0
 for d in $(drivers); do
     n=$((n + 1))
-    be=$(sed -n 's|^include "src/backend/\([a-z0-9_]*\)/.*|\1|p' "src/$d.cyr" | grep -vxE 'common|js|macho|pe' | sort -u | tr '\n' ' ')
+    be=$(sed -n 's|^include "src/backend/\([a-z0-9_]*\)/.*|\1|p' "src/$d.cyr" | grep -vxE 'common|js|macho|pe|fae' | sort -u | tr '\n' ' ')
     if [ "$be" = "$(drv "$d" backend) " ]; then ok "F1 $d includes src/backend/$(drv "$d" backend)/"
     else bad "F1 $d: the table says $(drv "$d" backend), its source includes: $be"; fi
     if ! drv_emit "$d" "$T/cc" || ! "$T/cc/$d.emit" < "$T/v.cyr" > "$T/$d.v" 2> "$T/$d.err"; then

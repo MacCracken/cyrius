@@ -199,7 +199,7 @@ fn _cli_verb_compiles(verb): i64 {
 
 fn _cli_spec_a(verb): i64 {
     if (streq(verb, "build") == 1) {
-        return "--no-deps|--strict|--strict-pin|--pie|--dry-run|--print-config|--dce|--no-dce|--bounds";
+        return "--no-deps|--strict|--strict-pin|--pie|--dry-run|--print-config|--dce|--no-dce|--bounds|--fae|--no-fae";
     }
     # 6.7.6 (part T): run / test / bench / fuzz take --no-deps (no [deps] prepend — the test scope's
     # too) and --no-lock (the resolve writes no cyrius.lock), as build has; --local / --no-local /
@@ -402,6 +402,8 @@ fn _cli_help_extra(verb): i64 {
         println("                     over either");
         println("  --bounds           the bounds-checked mode (CYRIUS_BOUNDS=1; [build] bounds; a #bounds");
         println("                     line in the entry file's leading block is the lowest rung)");
+        println("  --fae              with --agnos: write a FAE file, agnos's own format, and not an ELF");
+        println("                     (also CYRIUS_FAE=1, fae = true); --no-fae: an ELF over either");
         println("  --strict           cycc --strict ([build] strict): one public fn defined in two files is");
         println("                     an error naming both (by default a warning, and the last one wins),");
         println("                     and some warnings are errors (a `case` with no body, a field declared");
