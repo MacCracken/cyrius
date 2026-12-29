@@ -501,24 +501,22 @@ fn _cf_jump_target(buf, off): i64 {
 # reached `hi` (past the edge cap it walks on for the count and still answers -1). The picker's own scan reads a byte
 # at a time, and a `movabs` immediate spelling those bytes, or an instruction's last 0x48 joined to a 32-bit move, was
 # counted and rewritten (`_ra_scan_aligned`, parse/fn/body_pass.cyr: a walk that cannot reach `hi` bars every
-# candidate). The counting walk also steps over x87 and VEX instructions (`_rasl_xlen`). The globals are this file's: a
+# candidate). The counting walk also steps over VEX instructions (`_rasl_xlen`). The globals are this file's: a
 # harness includes it alone. CHANGELOG [6.8.0]
 var _rasl_mode = 0;
 var _rasl_all = 0;
 var _rasl_ok = 0;
 var _rasl_pos = 0;
 var _rasl_cap = 0;
-# The length of the x87 or VEX instruction at `p` for the counting walk (`_rasl_mode` != 0), 0 for any other byte.
-# DECODE_LEN answers 0 for both (its subset), so every fn holding one — the `fld` / `fstp` around an x87 builtin
-# (f64_ln, f64_exp, ..), an AVX batch kernel (f64v256_*, f32v8_*) — would have every register candidate barred
-# (`_ra_scan_aligned`). x87: D8-DF, a ModR/M and its SIB / displacement, no immediate. VEX (in 64-bit mode C4 / C5
-# are never LES / LDS): C5 and one payload byte (map 0F), or C4 and two (the map in its low five bits: 1 0F, 2 0F38,
+# The length of the VEX instruction at `p` for the counting walk (`_rasl_mode` != 0), 0 for any other byte.
+# DECODE_LEN answers 0 for it (its subset), so every fn holding one — an AVX batch kernel (f64v256_*, f32v8_*) — would
+# have every register candidate barred (`_ra_scan_aligned`). x87 was here too until DECODE_LEN read it (6.8.6). VEX (in
+# 64-bit mode C4 / C5 are never LES / LDS): C5 and one payload byte (map 0F), or C4 and two (the map in its low five bits: 1 0F, 2 0F38,
 # 3 0F3A; any other answers 0); the opcode; a ModR/M and its SIB / displacement, but none for 0F 77 (vzeroupper /
 # vzeroall); an imm8 in map 0F3A, and in map 0F after 70-73, C2, C4-C6 (as `_DECODE_LEN_SLOW` reads the legacy 0F
 # map). A walk that met one answers -1 for its edges, as before. CHANGELOG [6.8.0]
 fn _rasl_xlen(base, p): i64 {
     var b = load8(base + p);
-    if (b >= 0xD8 && b <= 0xDF) { return 2 + _MODRM_FOLLOW(base, p + 1); }
     if (b == 0xC5) { return _rasl_vex_len(base, p, 2, 1); }
     if (b == 0xC4) { return _rasl_vex_len(base, p, 3, load8(base + p + 1) & 0x1F); }
     return 0;

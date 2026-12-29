@@ -46,7 +46,7 @@
 # esp, eax` — a SIGSEGV through 6.7.24 — in a plain fn, in one holding an x87 instruction, in one holding an AVX
 # instruction (run only where the CPU has AVX2; NOT RUN by name elsewhere) and in one the walk cannot read (65 switch
 # tables, past `_dw_begin`'s 64: every candidate barred). Each the oracle (the picker off) and 43. Axis 6: the walk
-# steps over x87 and VEX, which the length decoder does not read (x86/decode.cyr `_rasl_xlen`), so a fn holding one
+# steps over x87 (the length decoder's since 6.8.6) and VEX (x86/decode.cyr `_rasl_xlen`), so a fn holding one
 # keeps its locals in registers — x87 (f64_ln), and VEX in each length shape the backend emits: C5 with vzeroupper's
 # missing ModR/M (f64v256_add), map 0F's imm8 (f64v256_abs's vpsrlq), C4 map 0F38 (f64v256_scale's vbroadcastsd), C4
 # map 0F3A's imm8 (f64v256_dot's vextractf128); a wrong length desyncs the walk and bars them all (static: these are
