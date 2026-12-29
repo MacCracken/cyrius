@@ -615,8 +615,8 @@ fn sys_fchdir(fd): i64 { return 0 - 38; }
 # sys_symlink makes a link by path. Declines with -ENOSYS (-38). CHANGELOG [6.7.22]
 fn sys_symlinkat(target, dirfd, linkpath): i64 { return 0 - 38; }
 
-# readlinkat — declines with -ENOSYS (-38), writing nothing: no route reads a reparse point (lib/io.cyr's
-# xreadlink fails here too, with -1). CHANGELOG [6.7.22]
+# readlinkat — declines with -ENOSYS (-38), writing nothing, for sys_symlinkat's reason: lib/io.cyr's xreadlink reads a
+# link by its path (6.8.7). CHANGELOG [6.7.22]
 fn sys_readlinkat(dirfd, path, buf, bufsize): i64 { return 0 - 38; }
 
 # getcwd — NOT WIRED on Windows, for sys_chdir's reason (no GetCurrentDirectoryW reroute).
@@ -1573,10 +1573,100 @@ fn sys_qpc_ns(): i64 {
 # its own install root gets the wrong directory and scaffolds nothing. That is exactly the
 # half-fix `tests/gates/toolchain/cyrius_init_builds_for_pe.sh` exists to forbid, and a
 # stub here would have made it compile. The hard error is the feature: it forces the next
-# PE consumer to pick `sys_self_exe_w` (below) or `xreadlink` (lib/io.cyr, which already
-# degrades to -1 behind its own `#ifdef`), instead of getting a silent wrong answer.
-# A REAL readlink — DeviceIoControl + FSCTL_GET_REPARSE_POINT — would be welcome; a stub
-# that only makes the wrong code build is not. CHANGELOG [6.6.6].
+# PE consumer to pick `sys_self_exe_w` (below) or `xreadlink` (lib/io.cyr), instead of
+# getting a silent wrong answer. Since 6.8.7 xreadlink reads a link here (`_win_readlink`,
+# below); the raw name stays out, for the same reason. CHANGELOG [6.6.6] [6.8.7]
+
+# readlink(path, buf, bufsize) for lib/io.cyr's xreadlink: the text of a symlink or a junction as UTF-8, `\` written
+# `/` (sys_symlink writes it the other way), no NUL, cut at `bufsize`. -22 (EINVAL) for a name that is no link, -2 for
+# none, -5 (EIO) for a link of a kind not read here, never "no link". The name is opened as itself (O_DIRECTORY |
+# O_NOFOLLOW: BACKUP_SEMANTICS + OPEN_REPARSE_POINT) and the HANDLE is asked, its tag and then its reparse point:
+# whatever takes the name meanwhile, one object answers. DeviceIoControl has no reroute: it is found by name
+# (GetModuleHandleA / GetProcAddress, 0xF013 / 0xF014) and called through callptr, as lib/chrono_tz.cyr's calls are.
+# ⚠ wine shows a Unix symlink that Windows code did not make by its name alone, when it names a directory: the listing
+# has a link's tag, the handle is the directory's. Its text is where that handle is (GetFinalPathNameByHandleW, 0xF04E).
+# One that names a file is no link to any call there, and an unlink of it removes the file. CHANGELOG [6.8.7]
+var _win_devio_p = 0;
+fn _win_readlink(path, buf, bufsize): i64 {
+    if (path == 0) { return 0 - 14; }
+    if (load8(path) == 0) { return 0 - 2; }
+    if (bufsize <= 0) { return 0 - 22; }
+    var h = syscall(SYS_OPEN, path, 196608, 0);   # O_RDONLY | O_DIRECTORY | O_NOFOLLOW: the name itself
+    if (h < 0) { return h; }
+    var at = _win_handle_tag(h);
+    if (at == 0 - 1) { syscall(SYS_CLOSE, h); return 0 - 5; }
+    var rb[16384];                                # MAXIMUM_REPARSE_DATA_BUFFER_SIZE
+    if (_win_is_surrogate(at) == 0) {
+        if (_win_name_is_link(path) == 0) { syscall(SYS_CLOSE, h); return 0 - 22; }
+        var fl = syscall(0xF04E, h, &rb, 8192, 0) & 0xFFFFFFFF;
+        syscall(SYS_CLOSE, h);
+        if (fl == 0 || fl >= 8192) { return 0 - 5; }
+        return _win_wtext(&rb, fl, buf, bufsize);
+    }
+    if (_win_devio_p == 0) { _win_devio_p = syscall(0xF014, syscall(0xF013, "kernel32.dll"), "DeviceIoControl"); }
+    var got[8];
+    store64(&got, 0);
+    var ok = 0;
+    # FSCTL_GET_REPARSE_POINT. A REPARSE_DATA_BUFFER: the tag, 4 bytes, then the offset and the length in bytes of the
+    # substitute name and of the print name, 2 each; a symlink has 4 bytes of flags before the names, a junction none.
+    if (_win_devio_p != 0) { ok = callptr(_win_devio_p, h, 0x900A8, 0, 0, &rb, 16384, &got, 0) & 0xFFFFFFFF; }
+    syscall(SYS_CLOSE, h);
+    if (ok == 0 || load32(&got) < 16) { return 0 - 5; }
+    var tag = load32(&rb);
+    var base = 16;
+    if (tag == 0xA000000C) { base = 20; } elif (tag != 0xA0000003) { return 0 - 5; }
+    var off = load16(&rb + 12);
+    var n = load16(&rb + 14);
+    if (n == 0) {                                 # no print name: the substitute name
+        off = load16(&rb + 8);
+        n = load16(&rb + 10);
+    }
+    if (base + off + n > load32(&got)) { return 0 - 5; }
+    return _win_wtext(&rb + base + off, n / 2, buf, bufsize);
+}
+
+# The link text at `w` (`n` UTF-16 units, which this may change) into `buf` as UTF-8, `\` written `/`, at most `cap`
+# bytes; how many. The `\\?\` of a long name and the `\??\` of a substitute name are how Windows keeps it and no part of
+# what it names: `\\?\C:\x` is C:/x and `\??\UNC\h\s` is //h/s. A volume by its id has no other name: it keeps `\\?\`.
+fn _win_wtext(w, n, buf, cap): i64 {
+    var o = 0;
+    var j = 0;
+    if (n > 5 && _win_wget(w, 0) == 92 && _win_wget(w, 2) == 63 && _win_wget(w, 3) == 92) {
+        if (_win_wget(w, 5) == 58) { j = 4; }
+        elif (_win_wget(w, 4) == 85 && _win_wget(w, 5) == 78) { j = 6; store8(w + 12, 92); }   # UNC\: C is the 1st `\`
+        else { store8(w + 2, 92); }
+    }
+    var u[8];
+    while (j < n) {
+        var cp = _win_wget(w, j);
+        if (_win_wpair(w, j, n) == 1) {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (_win_wget(w, j + 1) - 0xDC00);
+            j += 1;
+        }
+        j += 1;
+        if (cp == 92) { cp = 47; }
+        var ul = _win_put_u8(&u, 0, cp);
+        for (var q = 0; q < ul; q += 1) {
+            if (o >= cap) { return o; }
+            store8(buf + o, load8(&u + q));
+            o += 1;
+        }
+    }
+    return o;
+}
+
+# 1 when the directory that holds `path` records it as a name surrogate (FindFirstFileW's dwReserved0): lib/fs.cyr's
+# is_symlink, for a NUL-terminated name. CHANGELOG [6.8.7]
+fn _win_name_is_link(path): i64 {
+    var at = syscall(61465, path);                # GetFileAttributesW
+    if (at == 4294967295 || (at & 1024) == 0) { return 0; }
+    var fd[592];                                  # WIN32_FIND_DATAW
+    var f = syscall(61462, path, &fd);
+    if (f == 0 - 1) { return 0; }
+    syscall(61464, f);                            # FindClose
+    if ((load32(&fd + 36) & 0x20000000) != 0) { return 1; }
+    return 0;
+}
 
 # rename(old, new) — REAL, not a degrade: 0xF034 (61492) → kernel32!MoveFileExW with
 # MOVEFILE_REPLACE_EXISTING, live since v6.4.57 and already the Windows arm of

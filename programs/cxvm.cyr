@@ -1053,7 +1053,8 @@ fn _cx_host_open(path, flags, mode): i64 {
     return r;
 }
 
-# readlink(path, buf, n): Windows has no readlink route (lib/io.cyr's xreadlink answers -1 there).
+# readlink(path, buf, n). On a Windows host it is not served, as stat and getdents64 are not: a guest there cannot list
+# a directory either.
 fn _cx_host_readlink(path, buf, n): i64 {
     #ifdef CYRIUS_TARGET_WIN
     return _cx_host_enosys();

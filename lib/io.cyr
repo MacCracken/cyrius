@@ -310,8 +310,12 @@ fn xsymlink(target, linkpath): i64 {
 # Returns the byte count written, or negative on error. NOT NUL-terminated — that
 # is readlink(2)'s contract and callers already expect it.
 #
-# AGNOS is 4-arg length-carrying; POSIX is 3-arg. Windows degrades to -1.
-# CHANGELOG [6.5.7]
+# AGNOS is 4-arg length-carrying; POSIX is 3-arg. Windows reads the reparse point of a symlink or a junction
+# (`_win_readlink`, lib/syscalls_windows.cyr) since 6.8.7: through 6.8.6 it answered -1 for every path, so a program
+# whose test for a link is `xreadlink(p, b, n) > 0` saw none there, and its recursive removal took what a link names.
+# ⚠ "No link" is -22 (or -2, nothing by that name) and no other answer: a link whose text cannot be read (an ACL, a
+# kind of link not known here) is negative too. lib/fs.cyr's `is_symlink` asks the one question.
+# CHANGELOG [6.5.7] [6.8.7]
 fn xreadlink(path, buf, bufsize): i64 {
     #ifdef CYRIUS_TARGET_AGNOS
     if (path == 0) { return 0 - 14; }   # -EFAULT, as every other target answers (6.7.20: strlen(0) read address 0)
@@ -319,7 +323,7 @@ fn xreadlink(path, buf, bufsize): i64 {
     return sys_readlink(path, rn, buf, bufsize);
     #endif
     #ifdef CYRIUS_TARGET_WIN
-    return 0 - 1;   # no reroute wired
+    return _win_readlink(path, buf, bufsize);
     #endif
     #ifndef CYRIUS_TARGET_AGNOS
     #ifndef CYRIUS_TARGET_WIN
@@ -1277,9 +1281,14 @@ fn _io_link_join(link, target, tn): i64 {
 
 # The path a REPLACE of `path` must write: `path` itself, or — when it is a symlink — the file
 # the chain finally names (40 hops, then -ELOOP (-40)). A negative errno or a NUL-terminated
-# path. Windows has no readlink route, so there it is always `path`. CHANGELOG [6.6.6]
+# path. On Windows it is always `path`: MoveFileExW replaces a link itself, and this walk takes a target that does not
+# begin with `/` for a relative one, which `C:/x` is not. CHANGELOG [6.6.6] [6.8.7]
 # A refused allocation is -ENOMEM (-12); all three were stored through unchecked. CHANGELOG [6.6.8]
 fn _io_replace_target(path): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return path;
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
     var cur = path;
     var lb = alloc(4097);
     if (lb == 0) { return 0 - 12; }
@@ -1300,6 +1309,7 @@ fn _io_replace_target(path): i64 {
         hops += 1;
     }
     return 0 - 40;
+    #endif
 }
 
 # Crash-safe write of `len` bytes from `buf` to `path`. Writes a unique sibling
@@ -1491,6 +1501,9 @@ fn _io_replace_target_in(root, rel): i64 {
         var full = _io_under(root, cur, strlen(cur));
         if (full == 0) { return 0 - 12; }
         if (hops == 0) { _io_contain_req = full; }
+        #ifdef CYRIUS_TARGET_WIN
+        return full;   # the named path, as `_io_replace_target` answers there
+        #endif
         var n = xreadlink(full, lb, 4096);
         if (n <= 0) { return full; }   # not a link (or absent: it will be created)
         if (n >= 4096) { return _io_contain_refuse(full, lb, 4095, 4, root); }

@@ -12507,6 +12507,10 @@ Linux-shaped `sys_open(path, O_RDONLY, 0)` lands `O_RDONLY` in `namelen`: a sile
 miscompile, no trap, that breaks every file op off Linux. Windows reroutes through kernel32
 (`DeleteFileW`, `MoveFileExW`, `RemoveDirectoryW` since v6.6.6, `FlushFileBuffers` for `xfsync`
 since v6.6.7, `LockFileEx` / `UnlockFileEx` for `xflock` since 6.7.12, …) behind the same names.
+`xreadlink` reads a symlink or a junction there since 6.8.7, as UTF-8 with `/` for `\`: until then it
+was -1 for every path, so a program that took `xreadlink(p, b, n) > 0` for "p is a link" saw no link on
+Windows, and removed what the links in a tree name. `lib/fs.cyr`'s `is_symlink` is the test for a link:
+one whose text cannot be read is negative from `xreadlink` too.
 `xflock` on Windows locks ONE sentinel byte at offset 2^63 − 1, never the file's data: Windows
 byte locks are mandatory, so it excludes other lockers and leaves every handle's reads and writes
 alone, as flock does; a refused `LOCK_NB` is -11 (-EAGAIN on PE; Darwin's is -35), where it used
