@@ -1699,8 +1699,9 @@ Neither warns on a `: *Q4` fn's `return u + 36;` of an untyped `u`, `&o + 40` of
 literal 0 step (`p + 0`, `&p + 0`: no offset, as the non-pointer warning exempts a literal 0); an untyped copy's
 `u + 36` stored into a `*Q4` gets the non-pointer warning below instead, as designed. Since 6.8.6 the first of the two is
 an ERROR where the destination points to another STRUCT, a field and a `return` included: a pointer to a different struct
-type is refused at any step, `p + 0` too (see *A pointer to ANOTHER struct is refused wherever a pointer is STORED*), and
-the error ends with the same line about `offsetof`. The warning stays where the destination is no struct (`*u8`, `*i32`).
+type is refused at any step, `p + 0` too (see *A pointer to ANOTHER struct is refused wherever a pointer is STORED*). The
+error ends with the same line about `offsetof`, but for a literal 0 step, which moves nothing: there it is the error of
+`p` alone. The warning stays where the destination is no struct (`*u8`, `*i32`).
 `n + p` steps like `p + n`. A narrow scalar — a `u8` / `i8` / … / `i32` local, global or parameter —
 is an integer, never a pointer: `w - q` is `n - p`, `w + q` steps `q`'s `sizeof(T)`, and
 `var r: *u32 = w;` warns. (Through 6.7.10 a narrow LOCAL was a one-byte pointer to these rules:
@@ -2759,7 +2760,8 @@ the pointer, silently). In a generic, a field or literal element typed by `T` (`
 Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A field that is a struct at
 every `T` is judged as in a plain fn, and leaves the generic that instance (6.8.6): `r.u = mkp();` with `struct F<T, U> { u:
 U; s: P2; b: Box<T>; p: *Box<T>; }` and `r: F<T, P2>`, a store into `r.s`, `r.b` or through `r.p`, and these elements of
-its literal; through 6.8.5 `g(5)` was refused for each. A generic call in the
+its literal; through 6.8.5 `g(5)` was refused for each. An element that fills a `T` further down has no scalar instance
+either: `Box<Box<T>> { mkp(), 8, 5 }` is right at a `P2`. A generic call in the
 destination changes none of this (6.8.6; the user's decision D3, 2026-12-28): with `fn idp<U>(x: *U): *U`, `idp(&q).a =
 mkp();`, `*(k + ix(1)) = q;` and the like are refused in a plain fn, at top level and in a generic used at an i64, and
 so is `Box<i64> { mkp(), 1 }` in that generic; through 6.8.5 each stored the first word, silently. A struct-typed field
@@ -10964,8 +10966,12 @@ to lane 0's word, with no diagnostic). A `u128` comparison
 (`{ b == c }`) is an integer, as everywhere. The result is a `bool` when every
 branch is boolean (6.7.3): `var b: bool = if (c) { x > 0 } else { false };`. ⚠ An untyped variable
 holding a float is an integer (ADR-002), so `if (c) { u } else { 2.5 }` with `var u = 1.5;` is a
-mix — declare it `: f64`. In a generic a branch of a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is
-an f64's (6.8.5, [Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
+mix — declare it `: f64`. A branch `fncallN(&f, ..)`, the callee written `&f`, is what `f` returns, a struct of 8 bytes or
+less or a float, as `callptr(&f, ..)` is (6.8.6; through 6.8.5 it was an integer, so two of them into a struct crashed). ⚠
+Beside an integer, or beside such a call of another kind, it is its word: with a `mk` that returns a struct of 8 bytes
+`if (c) { fncall1(&mk, 6) } else { 5 }` compiles, and with `mk(6)` or `callptr(&mk, 6)` it is a mix. In a generic a branch of
+a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is an f64's (6.8.5,
+[Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
 `var t = 1.5;` does); write `var t: f64 = ..`.
 
 It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
@@ -11024,7 +11030,9 @@ struct's instance, and a 9+ byte one at the top level is refused "call it inside
 struct global is). A generic method's `: *Box<T>`, its `: *T` at a scalar and its `: Box<T>` at a float or a narrow
 integer bind what they are at the call (6.8.6): with `fn m<T>(self, b: *Box<T>): *Box<T>`, `gx(o.m(&b))` binds what `gx(&b)`
 does, and `rd(o.mp(&n))` with `n: i32` and `fn mp<T>(self, p: *T): *T` reads 4 bytes; through 6.8.5 the first ran the i64
-base, the second read 8, and `gx(o.mk(1.5))` was refused. Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
+base, the second read 8, and `gx(o.mk(1.5))` was refused. Given to a function that is
+no generic, `o.m(&b)` is judged as `&b` is: with a `b: Box<P2>` it is refused for a `*Box<i64>` or a plain `*Box` (6.8.6; it
+was taken through 6.8.5). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
 `T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
 it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
 or not). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or
@@ -11417,7 +11425,13 @@ What waits is a refusal of a value that comes from `T`:
 - a struct that is the right one at some `T` alone (6.8.6; each was refused, also at that `T`). With `mk(): Box<P>`: passed by value
   (`take(b)` with `b: Box<T>` and `fn take(b: Box<P>)`), copied (`var c: Box<P> = b;`, `c = b;`), declared from a call
   (`var c: Box<T> = mk();`), stored in a field, an element of a literal, returned (`return b;` from a `: Box<P>`, `return x;` with
-  `x: T` from a `: P`), and `P2 { x, 1 }`, which is short of a field while `x` is one word.
+  `x: T` from a `: P`), `P2 { x, 1 }`, which is short of a field while `x` is one word, and `Box<T> { 7, 8, 5 }`, which has
+  an element too many while a `T` is one;
+- a `match` arm `V(n) =>` or `W() =>` of an [inline enum](#over-an-inline-enum--vx--binds-the-payload-6723) over a value of `T`
+  (6.8.6): `match x { V(n) => { .. } _ => { } }` with `x: T`, over an untyped name bound to one (`var y = x; match y`), and over
+  a `T` that a closure captured. Used at the enum it binds the payload; `g(5)` is *a match arm names a variant, and `V(n)`
+  calls its constructor ..*. Through 6.8.5 the first ran no such arm at an i64, with no message, and the other two were
+  refused where they are written, for the enum too.
 
 What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
 { 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name

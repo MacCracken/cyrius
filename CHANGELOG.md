@@ -54,9 +54,12 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - **On Windows** `--win` beats a format that the shell names, for every verb that takes it.
 - **Folds:** patra 1.17.8 joins the release (a1) · its index walk stops at a deleted row's entry too.
 - **Beyond a decision's text**, and each refuses programs that compiled: a pointer of another depth in a field, a literal's element, `*pp = ..`, a
-  `return` and `a, b = f();` · the first statement behind a `case` or a `default` · a literal's element whose value holds a closure with a literal of
-  its own · `tk<T>(z)` with a pointer to a wrong struct, and a store that is wrong at every type, in a generic that nothing calls · three names from a
-  function of two values behind two more kinds of label · an operator with no value behind it in a label of a generic that nothing calls.
+  `return` and `a, b = f();` · what a generic method returns, and a chain that ends in one with its type list, judged as a function's result is · the
+  first statement behind a `case` or a `default` · a literal's element whose value holds a closure with a literal of its own · `tk<T>(z)` with a
+  pointer to a wrong struct, and a store that is wrong at every type, in a generic that nothing calls · three names from a function of two values
+  behind two more kinds of label · an operator with no value behind it in a label of a generic that nothing calls · in a closure, what a captured
+  struct or pointer is refused for outside it · a method on a global `*S`, judged as on a local one · an `if` value whose branches are all
+  `fncallN(&f, ..)`, judged as what `f` returns · the `Str` of a method for a `dyn`.
 
 **⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.6 says how to migrate each.
 
@@ -69,11 +72,23 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   destination that calls a generic function (D3, a4).
 - A generic that something uses at an integer and that stores a struct over 8 bytes in a number or a `T`, `a[0] = mk();`, or returns one as its `T`:
   behind another generic call, as the field `t.b` of a `t: Two<T, TT>`, or where the `T` stands in an inner list, `q` or `q.v` of a `q: One<Bx<T>>`
-  (a4). A `match` there, or over `idv(5)`, with an arm `V(n) =>` or `W() =>` of an inline enum (a4).
+  (a4).
+- A `match` with an arm `V(n) =>` or `W() =>` of an inline enum over an integer that a `T` or a generic call gives: `match x` with `x: T` in a generic
+  that is called with an integer, and `match idv(5)` (a4).
+- What a generic method returns, where it is not what the place takes. With `fn m<T>(self, p: *B<T>): *B<T>` and a `q: B<S>`: `s.m(&q)` for a
+  `*B<i64>` or a plain `*B`, or given to a generic that is wrong at an `S`. And a chain that ends in a method with its type list, `o.p.m<i64>(5)`: as
+  an argument for another struct's pointer, and `*o.p.m<i64>(5)` as a number.
 - In a generic that nothing calls: a store of such a struct when it is wrong at every type; a pointer to a wrong struct passed to another generic,
-  `tk<T>(z)`, where the body also reads a field of its `T`; and `case offsetof(T, a) * :`, an operator with no value behind it.
-- Right behind a `case` or a `default`: a struct over 8 bytes in `y += mk3();`, `*=` or another such assignment to a number; a vector stored in a
-  field, an element or through a pointer that holds no vector; and a struct over 8 bytes in a generic's `T`.
+  `tk<T>(z)`, where the body also reads a field of its `T`; `case offsetof(T, a) * :`, an operator with no value behind it; and an undefined name
+  behind `Box<Box<T>> { mk(), 8, x }`.
+- In a closure, as outside it: an `if` value of a struct of 8 bytes or less and a captured pointer, `if (c) { q } else { p }`; and `rd(&s)` with a
+  captured struct `s`, for a generic that is wrong at the struct.
+- On a global `gp: *S`, and on `(*pp)` with a `pp: **S`: one name for what a method returns as a `: stack` enum, and a vector it returns as an i64.
+- An `if` value whose branches are all `fncallN(&f, ..)`, where `f` returns a struct of 8 bytes or less, where that struct is refused: `(..) + 1`, an
+  element of a tuple, a variable of another struct.
+- What a method returns as a `Str`, and `fncallN(&name, ..)`, for a parameter `d: dyn Sh`. It crashed.
+- Right behind a `case` or a `default`, whatever the label's value is: a struct over 8 bytes in `y += mk3();`, `*=` or another such assignment to a
+  number; a vector stored in a field, an element or through a pointer that holds no vector; and a struct over 8 bytes in a generic's `T`.
 - In a struct literal: a struct over 8 bytes for a number, where the value's call is given a closure that writes a literal of its own.
 - A plain `Two` where a function takes or returns a `Two<Vec<i64>, i32>`, or a `*Two` where it takes a pointer to one, as with `Two<i64, i32>`. So is
   `var z: Two = two<Vec<i64>, i32>(v, n);`, and a plain `Bx` for a `Bx<Bx<Vec<i64>>>`, whose `Vec` stands one list further in.
@@ -97,8 +112,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   it, and an exit code that is an address.
 - `CYRIUS_DCE=1` and `--dce` take dead code out for Windows, UEFI and Intel macOS (the user, 2026-12-27), and for x86_64 `--pie` and `shared;` (a14,
   a15); they wrote `nop`s over it.
-- An x86_64 kernel loses a dead function with `cli`, `sti`, `hlt`, `iretq`, `in` or `out` in its `asm`, which it kept whole. ⚠ One that nothing in the
-  source names, and that is reached at a fixed address, goes with them.
+- An x86_64 kernel loses a dead function with `cli`, `sti`, `hlt`, `iretq`, `in` or `out` in its `asm`, or the bytes of a move to or from a segment
+  register, which it kept whole. ⚠ One that nothing in the source names, and that is reached at a fixed address, goes with them.
 - The note on dead code has other words, is one line, and is the last thing the compiler says (a12). A build that writes no program has none.
 - The map of `CYRIUS_SYMS` lists the functions that stay, and the warning of large static data counts the globals that stay.
 - `cyrius capacity` counts the whole program with `CYRIUS_DCE=1` in the shell too (a11), and its `--json` and `--check` count the compiler's tables
@@ -110,6 +125,18 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   last (a9).
 - `println(idv<Bx<Str>>(b).v)` prints the text, `strlen(..)` of it is the text's length, and an overload takes its `Str` form.
 - In a generic that is used at an integer, `*p` and `p + 1` of a parameter `p: *Two<T, P>` have the struct's own size. The first crashed.
+- A generic that is given what a generic method returns runs for the type that this has: `width(s.m(&q))` for the `S` of a `q: B<S>`, and
+  `rd(s.pp(&n))` for the i32 `n`. It ran for an i64, with no message.
+- `s.a = g(p);`, a field that takes a generic function's first call at its type, no longer writes over the field beside it, and a struct is copied
+  through a `*P` field. `o.s = *o.p.m<i64>(5);` copies the whole struct, where it copied one word. So does `h.s = f(g(x)).s;`, a field of a call's
+  result, whatever `g` is.
+- `*o.at<i64>(1)` of a method that returns a `*i32` reads and writes four bytes, where it was eight.
+- In a closure `var v: S = p;` with a captured `p: *S` is a copy, and a write to `v` stays in it. `width(&s)` of a captured `s` runs for the type of
+  `s`, not for an i64. `Col.Blue` of a captured struct `Col` is its field, also beside an enum `Col`.
+- In `h(g.k<i64, i64>(1, 2), 5, g)`, a method with two type arguments in front of the argument that gives `T`, the `T` is the type of `g`. It was the
+  type of the argument before it.
+- An `if` value whose branches are `fncallN(&f, ..)` with an `f` that returns an `f64` is a float to `*` and `+`. It was an integer there, with a
+  warning.
 - The other argument of a list that holds a `Vec<..>` is bound: `sizeof(Two<Vec<i64>, i32>)` is 12, where it was 16, fields behind it move, and a
   value that does not fit is cut. `*b` and `b + 1` of a `b: *B` go by its width. An `f64` there is one to the operators.
 - An aarch64 kernel image whose base begins with 0xFFFF: its stack and its addresses are there, not in the lower half. ⚠ `&g` was the physical address
@@ -125,8 +152,8 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 
 *Is said now, or in other words; what compiles is the same:*
 - A `case` with no body in front of another one warns (D2).
-- One error where there were more, three errors that name what is wrong, and a whole character in a quoted source text (*Fixed: what the compiler
-  says*, below).
+- One error where there were more, six errors that name what is wrong, the error of `match sizeof(P)` with an arm `V(n) =>`, and a whole character in
+  a quoted source text (*Fixed: what the compiler says*, below).
 - The hint of `cyrius check` on an undefined name of the stdlib names `--with-deps`.
 
 *Is accepted now:*
@@ -137,6 +164,19 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - `return idv<Bx<TT>>(b).v;` from a function that returns `TT`.
 - A generic that is right at the types it is used at, and wrong only at one that nothing uses it at: with a struct passed, copied, stored or returned.
   And `case 1: z = mk();` with `var z = x;` in one that is used at a struct and reads no field of its `T`.
+- A generic that is used at an integer and puts a struct in a field that is a struct at every type, `r.u = mk();` of an `r: F<T, TT>`. And one with a
+  literal that is right only at a struct, `Box<T> { 7, 8, 5 }`, used at such a struct.
+- A `match` with an arm `V(n) =>` over an untyped copy of a `T`, `var y = x;`, or over a `T` that a closure captured, in a generic that is used at the
+  enum alone.
+- `s.m(&q)`, a generic method's `*B<S>`, for a parameter `*B<S>`; `var l: B<S> = *s.m(&q);` and `var a, b = s.m(&q).v.two();`; and a method's `B<T>`
+  at a float or a narrow integer, or its `D<T, U>` at a struct and one of these, given to a generic function. And `h.at = g<P>(o);`, which could be
+  refused where it was the first such call.
+- `(s.m<S, i64>(&q, 1))`, a method with two type arguments in parentheses, and such a call in `return ( .. );`, as a named argument, in front of a
+  default, in a tuple and, dereferenced, in a literal. `|n| pk<i64, i64>(n, 2) + b`, a closure that reads a variable behind such a list.
+- In a closure `if (c) { &g } else { p }` with a captured `p: *S`; `idp(&s).b`; and `s.b` of a captured `s` where a global is named `b`.
+- A vector, a `dyn` and two values from a method on a global `gp: *S`, `var a, b = gp.mm<i64>(5);`.
+- `fncallN(&f, ..)` as a branch of an `if` value beside a struct of 8 bytes or less, or beside a float.
+- `box(name(1))`, a generic function that is given a call of a function that returns a `cstring` or several values.
 - A `Two<Vec<i64>, i32>` passed to a parameter, returned from a function, or declared for a call's result, of that type, which was refused as another
   type. A struct stored in the `b` of a `Two<Vec<i64>, Pt>`, and the field of what such a call gives, `snd<Vec<i64>, Pt>(v, p).x`.
 
@@ -208,11 +248,12 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   - `bswap`, `clts`, `push` and `pop` of `fs` and `gs`, `femms` and `getsec` end with their opcode, and `mov` to or from a control or debug register
     one byte after it.
   - A 3DNow! operation has one byte at its end, `extrq` and `insertq` have two.
-- **A dead kernel function with `cli`, `sti`, `hlt`, `iretq`, `in` or `out` in its `asm` leaves the image too**, and one with `pushfq`, `retfq` or
-  `xchg rax, rcx` as raw bytes. The compiler could not tell where such an instruction ends, so it kept the whole function. It knows every one-byte x86
-  opcode now; AVX in an `asm` block it still does not. A live function that uses `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan` holds x87
-  code: it gets its registers with its loops in view now, and no byte of it keeps a dead function by chance. 18 of the 1,736 sources of this
-  repository are other files for it, on Linux and as Windows programs.
+- **A dead kernel function with `cli`, `sti`, `hlt`, `iretq`, `in` or `out` in its `asm` leaves the image too**, and one with the raw bytes of
+  `pushfq`, `retfq`, `xchg rax, rcx` or a move to or from a segment register, such as `mov ds, ax`. The compiler could not tell where such an
+  instruction ends, so it kept the whole function. It knows every one-byte x86 opcode now; AVX in an `asm` block it still does not. A live function
+  that uses `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan` holds x87 code: it gets its registers with its loops in view now, its `f64`
+  variables float registers too, and no byte of it keeps a dead function by chance. 18 of the 1,736 sources of this repository are other files for it,
+  on Linux and as Windows programs.
 - **Three small ones, where the dead code is taken out:**
   - A kernel and a `CYRIUS_WX=0` program on x86_64 are up to 16 bytes shorter: the data begins where the code ends.
   - A Windows program is no longer refused for the relocations of its dead code (*PE base-relocation table full*), nor warned for them that the table
@@ -302,13 +343,20 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - **A `match` that binds a payload is refused over an integer that a generic call or a `T` gives** (a4). `match idv(5) { V(n) => .. }` with `V` of an
   inline enum ran no such arm, with no message, and so did `match x { V(n) => .. }` with `x: T` in a generic called with a 5. They are refused as over
   any integer, and `W() =>` with them: *a match arm names a variant, and `V(n)` calls its constructor - write `V =>`; a match over a value of 'E', not
-  its tag, binds the payload*. Used at the enum alone the generic is right, as before.
+  its tag, binds the payload*. Used at the enum alone the generic is right, as before. So is one that matches an untyped copy of its `T`,
+  `var y = x; match y { V(n) => .. }`, or a `T` that a closure captured: 6.8.5 refused both where they are written.
 - **A generic is not refused for a struct that is wrong only at a type nothing uses it at.** `fn f<T>(x: T, b: Bx<P>): i64 { return tb<T>(b); }`, used
   at a `P` alone, was *cannot pass 'b' to a parameter of a different struct type*, for at an i64 a `Bx<T>` is no `Bx<P>`. Since 6.8.5 such an error
   waits for a use for an `if` value and a field. It waits now, too, for a struct or a pointer to one that is passed (`tk<T>(b)`), copied, declared
   from a call (`var c: Bx<T> = mkb();`), stored in a field or an element, or returned (`return x;` from a `: P`). A generic that nothing calls was
   refused, too, when the right type is a generic struct's second argument, `var r: D2<P, T>; r = b;`. What is wrong at every type is refused where it
   is written, but for some literals and stores that are quiet until the first use, as they were.
+- **A generic keeps its i64 instance when a struct goes into a field that is a struct at every type.** With `struct F<T, U> { u: U; v: T; b: Bx<T>; }`
+  the stores `r.u = mk();` of an `r: F<T, TT>` and `r.b = bx(x);`, and such an element of a literal, made a call `h(5)` *generic 'h' has no i64 (or
+  other scalar) instance*. It compiles now. A struct over 8 bytes in a field of the type `T` itself, `r.v = mk();`, is refused as before.
+- **A literal that is right at a struct alone is judged where the generic is used.** `Box<T> { 7, 8, 5 }` is `{ {7, 8}, 5 }` where `T` is a struct of
+  two words, and one element too many where it is an integer. It was *expected '}', got number 5* where it is written, whatever the generic was used
+  at. Now a use at an integer has that error.
 - **A generic's pointer to a struct of two types steps the struct's size at an integer.** `fn f<T>(p: *Two<T, P>, n: T): i64 { return tp(*p); }`,
   called with a 5, crashed on every target, and `p + 1` moved 16 bytes where the struct has 24, with no message. `*Two<T, i32>` and `*Bx<Bx<T>>` had
   the same. At any other type, and through a local, it was right.
@@ -355,9 +403,9 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   riscv64 and cx, and in a short `switch` everywhere. Nothing is said about the second one.
 - **The first statement behind a `case` or a `default` is checked as any other.** `case 1: y += mk3();` added the first word of the struct that `mk3`
   returns, and `case 1: s.a = mk2(4, 7);`, with an `mk2` that returns a vector, stored what the call had left in a register, both with no message.
-  Behind another statement each was refused, and is now here too. So is `case 1: y = mk();` with `y: T` in a generic that is called at an i64: it gave
-  the struct's first word. The other way, `case 1: z = mk();` with `var z = x;` was refused in a generic that reads no field of its `T`, though it is
-  used at a struct alone, where it copies.
+  Behind another statement each was refused, and is now here too, whatever the label's value is: `case if (..) { 1 } else { 2 }, 3:` has a brace of
+  its own. So is `case 1: y = mk();` with `y: T` in a generic that is called at an i64: it gave the struct's first word. The other way,
+  `case 1: z = mk();` with `var z = x;` was refused in a generic that reads no field of its `T`, though it is used at a struct alone, where it copies.
 - **Three names from a function of two values are refused behind two more kinds of label.** `var a, b, c = g2(1);` compiled where `g2`'s `ret2(1, 2);`
   stands behind `case kf(1, n: 0):` or `case if (..) { 1 } else { 2 }:`, and `c` was whatever the register held, 88 in the test. It is *multi-value
   destructure binds 3 names, but 'g2' returns 2 values*, as behind `case 1:`.
@@ -370,8 +418,66 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   judged by the field at which the closure's own literal had ended, the second, and that one is a struct. Where it was a number the error came, and
   named that field, or one of another struct. It is *cannot assign 'n: i64' from 'mkg', which returns the struct 'Q3' ..* now, as with any other
   closure.
+- **What a generic method returns is read at the types its call binds.** With `struct B<T> { v: T; n: i64; }`, `fn m<T>(self, p: *B<T>): *B<T>` and a
+  `q: B<S>`, where `S` has 16 bytes, `take(*s.m(&q))` died with SIGSEGV and `var l: B<S> = *s.m(&q);` was refused. A generic function that is given
+  `s.m(&q)` ran for an i64, with no message: in `width` the `sizeof(T)` was 8, and `b.n` was read inside the `S`. So it was for a method that returns
+  a `*T`: `rd(s.pp(&n))` with an `n: i32` read 8 bytes at `n`, and at an f64 its result was an integer to `* 2.0`, with a warning. And a method's
+  `B<T>` at an f64 or an i32 was refused as the argument of a generic function. So was a method's `D<T, U>` where one of the two is a struct and the
+  other is not, `w2(o.mk(p, 1.5))`, and `width(o.mk(p, f).u)` was 8 for an f32. Each is what it is for a function that is no method now.
+  - ⚠ So it is refused where a function's is: `s.m(&q)` for a `*B<i64>` or a plain `*B`, a `*B<f64>` for a `*B<i64>` too, and `val(s.m(&q))` with
+    `fn val<T>(b: *B<T>): i64 { return b.v; }`, which gave the struct's first word.
+- **A chain that ends in a generic method with its type list is read as it is without the list.** `o.s = *o.p.m<i64>(5);` copied one word and
+  `var l: S = *o.p.m<i64>(5);` died with SIGSEGV, both with no message; `*o.p.m(5)` was right. ⚠ `takez(o.p.m<i64>(5))`, where `takez` takes another
+  struct's pointer, and `return *o.p.m<i64>(5);` from a function that returns `i64` are refused now, as without the list.
+- **The comma in a generic method's list of type arguments separates no arguments.** With `fn k<A, B>(self, a: A, b: B): i64`, the call
+  `h(g.k<i64, i64>(1, 2), 5, g)` of an `fn h<T>(n: i64, z: i64, x: T)` ran for the type of the 5, with no message. `(s.m<S, i64>(&q, 1))` was read as
+  a tuple literal and refused. So were `return (s.k<i64, i64>(1, 2));`, a tuple's element, a named argument and a default behind such a call. A
+  function that is no method was right there. At two more places the comma ended what was read, for both: a literal's element that is dereferenced,
+  `W { *s.m<S, i64>(&q, 1), 5 }`, was refused, and in the closure `|n| pk<i64, i64>(n, 2) + b` the `b` was an undefined variable.
+- **`*o.at<i64>(1)` reads and writes what the method's pointer points at.** With `fn at<T>(self, k: T): *i32`, `*o.at<i64>(1) = 5;` wrote eight bytes
+  and overwrote the value behind it, and `*o.at<i64>(1)` read eight, both with no message. Without the list, and for a function that is no method, it
+  was right.
+- **A method on a global pointer to a struct is read as on a local one.** With `var gp: *S`, `var v = gp.rs(3)?;` of a method that returns a `: stack`
+  enum died with SIGSEGV, with no message. `var a, b = gp.mm<i64>(5);`, and a vector or a `dyn` from its method, were refused. `(*pp).rs(3)?` with a
+  `pp: **S` crashed in a function too.
+  - ⚠ `var v = gp.rs(5);`, one name for two values, gave the tag, and `var n: i64 = gp.vv(5);` of a vector gave one of its lanes. Both are refused
+    now, as on a local: *a `: stack` enum returns two values — bind both*, *vector return type does not match the declared type*.
+- **In a closure a captured pointer or struct is what it is outside.**
+  - `var v: S = p;` with a captured `p: *S` made `v` another name of the struct that `p` points at, so a write to `v` reached it, with no message. It
+    is a copy, as outside the closure since 6.7.0.
+  - `if (c) { &g } else { p }` was refused over 8 bytes. At 8 bytes or less `var x: Q = if (c) { p } else { r };` held an address, with no message.
+  - `width(&s)` of a captured `s`, with `fn width<T>(p: *T)`, ran for an i64, with no message, and `idp(&s).b` was refused.
+  - `|x| s.b + x` was *'s' is not an enum* where a global is named `b`, and so was a method's name, `s.k(x)`. `Col.Blue` of a captured struct `Col`
+    was the value of an enum `Col`'s `Blue` where there is one, with no message.
+  - ⚠ So a closure is refused what the function is: a struct of 8 bytes or less beside a captured pointer in an `if` value, which gave the address,
+    and `rd(&s)` with `fn rd<T>(p: *T): i64 { return *p; }`, which gave the struct's first word.
+- **A branch `fncallN(&f, ..)` of an `if` value is what `f` returns**, a struct of 8 bytes or less or a float, as `f(..)` and `callptr(&f, ..)` are.
+  Beside a struct or a float it was refused as an integer. Two of them for a struct,
+  `var b: Q = if (c) { fncall1(&mk, 6) } else { fncall1(&mk, 7) };`, died with SIGSEGV, with no message, and two that give an `f64` were integers to
+  `* 2.0`, with a warning.
+  - ⚠ An `if` value of such calls alone is that struct, and is refused where a struct is, as in `(..) + 1`. Beside an integer such a branch is its
+    word, as before.
+- **A field of a call's result is copied whole, whatever stands among the call's arguments.** With a struct of 16 bytes in the field `s`,
+  `h.s = f(g(x)).s;` copied one word, and `sum(f(g(x)).s)` and `var p: P = f(g(x)).s;` died with SIGSEGV, all with no message. That was so where `g`
+  is a generic function's first call at its type, or an `#inline` function, or where a closure is given there, and its body assigns something. At such
+  a first call `x = g(o);` with an f32 `x` kept the bits of the f64 that `g` returns, where the last assignment in its body is a `k += 4;`.
+- **A generic function takes a call that gives a `cstring`, or several values, as it takes an i64.** `box(name(1)).n` with `fn box<T>(x: T): Box<T>`
+  was refused in the body of `box`: *generic type-args must be a scalar ..*. `box(s)` with a variable `s: cstring` was right.
+- **What a method returns as a `Str` is not taken for a `dyn`.** `show(s.name())` with `fn show(d: dyn Sh)` crashed, with no message. It is *cannot
+  form dyn Sh from this expression ..* now, and a function's `Str`, `show(name(s))`, was refused already. A variable,
+  `var t: Str = s.name(); show(t)`, is right where the trait has an `impl` for `Str`.
+- **A field takes the value of a generic function's first call as it takes any other.** The store was made as if it went to the last field that the
+  body of `g` names. With `struct S { a: i32; b: i32; }`, `s.a = g(p);` wrote eight bytes and overwrote `s.b`, with no message, where that field was a
+  pointer. Where it was none, a struct that `g` returns was not copied through a `*P` field, and the program could crash. A store into a struct field
+  could be refused, or crash. The second call at the same type was right, and so was each at an i64.
 - **Many assignments between pointers to structs compile in time that grows with their number.** Each `p = q;` read back over every statement before
-  it: 8,000 in one function took 13.4 G instructions and take 0.28 G.
+  it: 8,000 in one function took 13.4 G instructions and take 0.27 G. So do calls of a generic method with one type parameter inside each other,
+  `o.id(o.id(o.id(x)))`. Each one more doubled the work: sixteen took 830 M instructions and take 3 M.
+- **Three broken programs no longer kill the compiler.** Each got its errors, and then the compiler died with SIGSEGV. One has two generic structs
+  that hold each other, `struct A<T> { v: B<T>; }` and `struct B<T> { w: A<T>; }` with a `var g: A<S>;`. Another calls a generic whose parameter list
+  has no `)`, `fn idp<U>(x: *U+: *U`, in a generic whose own list of types is broken. The third stores a struct over 8 bytes in a `Vec<i64>` field,
+  `w.l = mkp();`, and died in the middle of the message. The exit code is 1 now, and the message is whole: *cannot assign 'w.l: Vec' from 'mkp', which
+  returns the struct 'P' ..*.
 
 ### Fixed: `CYRIUS_IR=3`
 
@@ -393,11 +499,18 @@ had both. Random programs found them.
   - An empty type argument, `Bx<,P>`. It added *'Bx' takes 1 type argument, 2 given*.
   - `return if (c) { a } else { b };` from a function that returns a struct over 16 bytes. It added *unexpected else*.
   - An error that names `*p` in the body of a generic. It came again for each type the generic is used at.
-- **Three errors name what is wrong:**
+- **Six errors name what is wrong:**
   - `return t.gm<TT>(x);` from a function that returns `i64` named the argument, *'x' returns the struct 'TT'*. It names the method, *'TT.gm'*.
   - A refused store behind a label is named without it. It was *cannot assign 'case 1: a[1]: i64' from ..*.
   - *cannot return '\*p', which is the struct 'Z', from 'f', which returns '\*P'* ends with *return it from a fn returning '\*Z', or bind a field*. It
     said to return `p` itself, which is refused now.
+  - `h.k += g(t);` with a `k: i32` and a `g` that returns a struct is *cannot assign 'h.k: i32' from 'g' ..*. It could name another type, that of a
+    field in `g`'s own body.
+  - `return gk<S>(o);` of a vector, from a function that returns `i64`, is *a vector value cannot be returned as i64 - 'gk' returns a vector*, at the
+    call. It could name a word of `gk`'s own body, *'enum' returns a vector*, and stand there.
+  - A struct for a field `l: Vec<P>` is refused for a `Vec`. The message named an `i8` or an `i16`.
+- **`match sizeof(P)` with an arm `V(n) =>` is refused with a message**, and so is one over `offsetof(..)` or `mulh64(..)`. The exit code was 1 with
+  no word said. It is the arm's error, *a match arm names a variant ..*, as over any integer.
 - **A quoted source text is whole.** `Rect(' ', '#')` was written `Rect(' , ' )`. One of more than 960 bytes ends in ` ..`; it was cut there with no
   sign.
 
@@ -489,25 +602,28 @@ had both. Random programs found them.
     plain build has one line about dead code. `capacity_spawn_argv.sh` compares the tables' numbers and the warning with and without the flag, on
     every compiler that runs here.
 - **The lengths of instructions:** `decode_len_coverage.sh` walks every function of the compiler and of `cyrfmt` as Windows programs too, and has the
-  lengths above and the rest of the one-byte opcodes, with 12 mutants. `decode_len_opcode_maps.tcyr` has 40 more instructions with their true length,
-  on every host. `dce_kept_dead_calls.sh` asks that a dead kernel function with each of eight such instructions goes, and declares its mutants, five;
+  lengths above and the rest of the one-byte opcodes, with 13 mutants. `decode_len_opcode_maps.tcyr` has 47 more instructions with their true length,
+  on every host. `dce_kept_dead_calls.sh` asks that a dead kernel function with each of eleven such instructions goes, and declares its mutants, six;
   it told of them in a comment.
 - **FAE and DUST:** `agnos_fae_file.sh` (95 rows, 36 mutants) holds a FAE file to its format: the verdict of agnos's own script for 700 altered files,
   each program against its ELF, the stack of a fault walked through a method, a generic, a closure and a tail call and up to a `#naked` function, and
   each limit at its byte. `build_agnos_fae.sh` (33 rows, 13 mutants) has the switch, the head and what is refused. Every compiler is asked for its
   refusal of `CYRIUS_FAE=1`, on ecb, ach, pi and rv by `cross-os-selfhost.sh`, and here by `agnos_fae_file.sh` and `fork_flag_parity.sh`.
   `compiler_sha256.tcyr` compares the SHA-256 of the compiler and the command line, which is one file now, with sigil's, on every host.
-- **Pointers and generics:** `struct_pointer_store_refused.sh` (83 programs on seven targets, 581 rows, 38 mutants) has each place where a pointer is
-  stored, each value, and what is taken as before. `struct_result_type_refused.sh` has 119 rows more, `generic_judged_where_used.sh`,
-  `stub_body_type_checked.sh` and `inline_enum_refused.sh` have new ones, and `globals_scale_linear.sh` compares the time of 10,000 and of 20,000
-  assignments.
-  - Three `.tcyr` files are new in `crossos/`: `struct_pointer_stores.tcyr` (26 rows), `struct_behind_a_generic_call.tcyr` (23) and
+- **Pointers and generics:** `struct_pointer_store_refused.sh` (99 programs on seven targets, 693 rows, 56 mutants) has each place where a pointer is
+  stored, each value, what a generic call and a generic method give, and what is taken as before. `struct_result_type_refused.sh` has 147 rows more,
+  `generic_judged_where_used.sh`, `stub_body_type_checked.sh`, `inline_enum_refused.sh` and `struct_field_type_unknown_refused.sh` have new ones, and
+  `globals_scale_linear.sh` compares the time of 10,000 and of 20,000 assignments.
+  - Three `.tcyr` files are new in `crossos/`: `struct_pointer_stores.tcyr` (55 rows), `struct_behind_a_generic_call.tcyr` (23) and
     `generic_pointer_param_step.tcyr` (13). `generic_instance_names.tcyr` has 17 new rows for a `Vec<..>` as a type argument.
+  - A method's list of type arguments has rows in `default_named_args_checked.sh`, a captured pointer in `closure_capture_struct_copy_mismatch.sh`, a
+    method on a global pointer in `method_receiver_chain_lookaheads.sh`, and `fncallN(&f, ..)` as a branch in `if_expr_checked.sh`. Six files of
+    `crossos/` that were there have 43 rows more for these, on every host.
   - Five `.tcyr` files stored a pointer to one struct in a pointer to another and were changed, most lines from `&o` to `&o + 0`. They pass the same
     rows with 6.8.5's compiler.
 - **`switch`:** `switch_labels.sh` is new: what a `switch`'s labels say and do, on every target (519 rows, 34 mutants). `switch_value_list.tcyr` has
-  the lists, 99 rows, on every host. `store_after_switch_label.sh` is new too (945 rows, 10 mutants): it sets sixteen stores behind eight kinds of
-  label against the same store with none.
+  the lists, 99 rows, on every host. `store_after_switch_label.sh` is new too (1,358 rows, 13 mutants): it sets seventeen stores behind eleven kinds
+  of label against the same store with none.
 - **Kernel images:** `fork_flag_parity.sh` has 35 more rows, the last base that an x86_64 ELF32 takes and the first it does not among them.
   `kernel_upper_half_boots.sh` is new: it boots one program on x86_64, aarch64 and riscv64, high and low, plain, without its dead code and with
   `--pie` (139 rows, 13 mutants). No gate had booted a kernel in the upper half. `aarch64_kernel_fn_address.sh` decodes the stack address and each
@@ -517,10 +633,11 @@ had both. Random programs found them.
 - **The command line:** `scaffold_verb_discovery.sh` looks for the whole stdlib in a new project, and `build_undefined_leaf_hint.sh` has the hint of
   `cyrius check` and its second file. `build_config_windows_arm.sh` reads what a Windows program finds in its environment, and has the FAE file that
   the Windows command line builds and `--win` against five formats that a shell can name.
-- **Repairs of the gates themselves:** eight patterns for the name of an environment variable take digits, and one of them could not see its defect,
-  `unset CYRIUS_ELF64_KERNEL CYRIUS_POISON` at the top level of `check.sh`. `deps_relock_refused.sh` takes away the empty `/tmp/cyrius-<pid>` that the
-  old CLI it runs on purpose leaves behind. `cbt_self_builds_scrub_env.sh` gives the bytecode programs that it runs no stdin: with an open one, such
-  as a terminal, it waited 300 seconds.
+- **Repairs of the gates themselves:** `stub_body_type_checked.sh` took any exit code but 0 for a refusal, so a compiler that said its errors and then
+  died with SIGSEGV passed; it takes 1 alone. Eight patterns for the name of an environment variable take digits, and one of them could not see its
+  defect, `unset CYRIUS_ELF64_KERNEL CYRIUS_POISON` at the top level of `check.sh`. `deps_relock_refused.sh` takes away the empty `/tmp/cyrius-<pid>`
+  that the old CLI it runs on purpose leaves behind. `cbt_self_builds_scrub_env.sh` gives the bytecode programs that it runs no stdin: with an open
+  one, such as a terminal, it waited 300 seconds.
 - **A check in `for .. in` that 6.8.5 made redundant is gone** from the compiler: 1,574 files compile to the same bytes and messages.
 
 ### Filed
@@ -539,9 +656,10 @@ had both. Random programs found them.
 
 ### Metrics
 
-- **cycc is @CYCC@ B** (`.text` @CYCC_TEXT@), @CYCC_DELTA@ B more than 6.8.5's 3,044,160: some 21 KB of it are the writer of FAE and DUST, 16 the
-  checks of pointers and generics, 8 the `switch`. `cycc-native-aarch64` is @ARM@ B (3,740,608), @ARM_RATIO@ times cycc; `cycc_riscv64` @RV@ B on
-  x86_64 (2,870,112) and @RV_NATIVE@ B as riscv64 builds itself (5,827,424); `cycc_win` @WIN@ B (3,667,968). No heap region was added or moved.
+- **cycc is @CYCC@ B** (`.text` @CYCC_TEXT@), @CYCC_DELTA@ B more than 6.8.5's 3,044,160: some 21 KB of it are the writer of FAE and DUST, 29 the
+  checks and repairs of pointers, generics and closures, 8 the `switch`. `cycc-native-aarch64` is @ARM@ B (3,740,608), @ARM_RATIO@ times cycc;
+  `cycc_riscv64` @RV@ B on x86_64 (2,870,112) and @RV_NATIVE@ B as riscv64 builds itself (5,827,424); `cycc_win` @WIN@ B (3,667,968). No heap region
+  was added or moved.
 - **Speed:** a self-compile takes @SELF_MS@ ms in the recorded run on a quiet box (335 at 6.8.5). Head to head on one core, the least of 15 runs,
   6.8.5's source takes @H2H_OLD_OLD@ ms with 6.8.5's compiler and @H2H_OLD_NEW@ with this one, and this release's own source @H2H_NEW_NEW@ ms:
   @INSN_NEW@ M instructions, where 6.8.5's takes @INSN_OLD@ M.

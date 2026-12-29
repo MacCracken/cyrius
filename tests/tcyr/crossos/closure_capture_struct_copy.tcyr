@@ -24,6 +24,11 @@
 # (a) is fixed at 6.6.16 (C2): `q = a;` from a pointer-mode local copies, and its non-closure
 # rows live in struct_ptrmode_assign_copy.tcyr.
 #
+# 6.8.6 — a captured typed pointer (`p: *Pt`) is none of these: `var q: Pt = p;` copies the struct through it at every
+# size, as from a `*Pt` local (6.7.0). It was bound like a handle, so a write to q reached p's struct (dcp*). And as a
+# branch of an `if` value the captured p is a pointer, not the struct: `{ p } else { &g }` was refused over 8 bytes, and
+# at 8 bytes `{ p } else { p }` stored the address as the struct's word (ifp*).
+#
 # A declaration from a captured POINTER-mode local stays a pointer bind — the C semantics of
 # `P *b = a` the local form has had since 6.6.5 — and is asserted equal to its control.
 #
@@ -281,6 +286,58 @@ fn dcptrc(): i64 {
     return h.x * 10 + h.y;
 }
 # <= 8 B structs take the one-word init, which loads the right word
+# ... and from a captured `*T`: a copy through it, at every size (6.8.6)
+var dcg: Pt = Pt { 8, 2 };
+fn dcp16(): i64 {
+    var s: Pt = Pt { 1, 2 };
+    var p: *Pt = &s;
+    var g = || { var q: Pt = p; q.y = q.y + 7; return q.y * 10 + p.y; };
+    var a = callptr(g);
+    return a * 1000 + callptr(g);
+}
+fn dcp16c(): i64 {
+    var s: Pt = Pt { 1, 2 };
+    var p: *Pt = &s;
+    var q: Pt = p;
+    q.y = q.y + 7;
+    return q.y * 10 + p.y;
+}
+fn dcp24(): i64 {
+    var s: P3 = P3 { 1, 2, 3 };
+    var p: *P3 = &s;
+    var g = || { var q: P3 = (p); q.z = q.z + 3; return q.x * 1000 + q.y * 100 + p.z * 10 + q.z; };
+    return callptr(g);
+}
+fn dcp8(): i64 {
+    var s: S1 = S1 { 5 };
+    var p: *S1 = &s;
+    var g = || { var q: S1 = p; q.a = 9; return q.a * 10 + p.a; };
+    return callptr(g);
+}
+fn dcpprm(p: *Pt): i64 {
+    var g = || { var q: Pt = p; q.y = 9; return q.y * 10 + p.y; };
+    return callptr(g);
+}
+fn dcpnest(): i64 {
+    var p: *Pt = &dcg;
+    var g = || { var h = || { var q: Pt = p; q.y = 9; return q.y * 10 + p.y; }; return callptr(h); };
+    return callptr(g);
+}
+fn ptx(p: *Pt): i64 { return p.x; }
+fn ifp16(): i64 {
+    var s: Pt = Pt { 4, 2 };
+    var p: *Pt = &s;
+    var g = |k| { return ptx(if (k == 1) { &dcg } else { p }); };
+    return fncall1(g, 1) * 10 + fncall1(g, 0);
+}
+fn ifp8(): i64 {
+    var s: S1 = S1 { 5 };
+    var t: S1 = S1 { 7 };
+    var p: *S1 = &s;
+    var r: *S1 = &t;
+    var g = |k| { var q: S1 = if (k == 1) { p } else { r }; return q.a; };
+    return fncall1(g, 1) * 10 + fncall1(g, 0);
+}
 fn dc8(): i64 {
     var s = S1 { 34 };
     var g = || { var q: S1 = s; q.a = q.a + 1; return q.a; };
@@ -415,6 +472,14 @@ assert_eq(dcprmc(), 39, "decl from a by-value parameter: non-closure control");
 assert_eq(dcptr(), 74, "decl from a captured pointer-mode local is a pointer bind (writes reach h)");
 assert_eq(dcptrc(), 74, "decl from a pointer-mode local: non-closure control");
 assert_eq(dcptr(), dcptrc(), "decl from a pointer-mode capture == its non-closure form");
+assert_eq(dcp16(), 92092, "decl from a captured p: *Pt is a copy: q.y 9, p.y stays 2, on both calls");
+assert_eq(dcp16c(), 92, "decl from a *Pt local: non-closure control");
+assert_eq(dcp24(), 1236, "decl from a captured *P3, 24 B, in parentheses; p.z stays 3");
+assert_eq(dcp8(), 95, "decl from a captured *S1, 8 B; p.a stays 5");
+assert_eq(dcpprm(&dcg), 92, "decl from a captured *Pt parameter");
+assert_eq(dcpnest(), 92, "decl from a *Pt captured by a closure in a closure");
+assert_eq(ifp16(), 84, "if (k) { &dcg } else { p } with a captured p: *Pt, each branch");
+assert_eq(ifp8(), 57, "var q: S1 = if (k) { p } else { r } with captured *S1: each struct's word");
 assert_eq(dc8(), 3535, "decl from an 8 B capture: 35 on both calls");
 assert_eq(dcodd(), 34, "decl from an odd 3 B capture");
 assert_eq(dcvec(), 82341234, "decl var w: f32v4 = v is a copy: lanes 1..4, a write does not persist");

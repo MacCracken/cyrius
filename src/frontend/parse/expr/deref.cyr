@@ -24,7 +24,8 @@ fn _pk_post(S, ti0): i64 {
     var h = _sub_how(S, ti0);
     if (h == 0) { return 0; }
     if (h == 2) { if (TOKTYP(S, _sub_open(S) - 1) != 2) {   # `-(q)` / `~(q)` end in `)` too: a call is
-            if (_sub_callee(S) < 0) { if (_pk_icall(S) == 0) { return 0; } }   # `name(`, `.name(`, `name<..>(`
+            # `name(`, `.name(`, `name<..>(`; 6.8.6: `.name<..>(` too: `*o.m<i64>(1) = v` of a `: *i32` method stored 8 bytes
+            if (_sub_callee(S) < 0) { if (_pk_icall(S) == 0) { if (_gs_call_nm(S, _sub_open(S)) < 0) { return 0; } } }
         } }
     if (_sub_word(S, h) != w) { return 0; }
     return _PK_MARK(S, w);

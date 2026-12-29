@@ -655,13 +655,47 @@ fn _fnst_get_coro(b): i64 {
     _coro_entry_cp = load64(b + 224);
     return 0;
 }
+# ⛔ 6.8.6 — ... AND THE STATEMENT AROUND A NESTED BODY: what it asked of its value (a struct field of a call's result,
+# `_fla_want`), and where the value and its name start. A statement in the nested body sets its own. `p = f(g(o)).s;` copied
+# nothing, with no message, and `sum(f(g(o)).s)` passed the field's first word (SIGSEGV), when g's body, compiled or
+# replayed there, held an assignment; `f = g(o);` kept an f64's bits in an f32 f, unrounded, when its last one was a `k += 4;`.
+# CHANGELOG [6.8.6]
+fn _fnst_put_val(b): i64 {
+    store64(b, _fla_want);              _fla_want = 0 - 1;
+    store64(b + 8, _fla_hit);
+    store64(b + 16, _fla_lit);
+    store64(b + 24, _fla_arg);
+    store64(b + 32, _fla_stp);
+    store64(b + 40, _fla_opd);
+    store64(b + 48, _fla_mt);
+    store64(b + 56, _asg_ti);
+    store64(b + 64, _asg_nti);
+    store64(b + 72, _asg_tup_refd);
+    store64(b + 80, _asg_ret_sid);
+    return 0;
+}
+fn _fnst_get_val(b): i64 {
+    _fla_want = load64(b);
+    _fla_hit = load64(b + 8);
+    _fla_lit = load64(b + 16);
+    _fla_arg = load64(b + 24);
+    _fla_stp = load64(b + 32);
+    _fla_opd = load64(b + 40);
+    _fla_mt = load64(b + 48);
+    _asg_ti = load64(b + 56);
+    _asg_nti = load64(b + 64);
+    _asg_tup_refd = load64(b + 72);
+    _asg_ret_sid = load64(b + 80);
+    return 0;
+}
 # Save EVERY per-fn global into a snapshot and enter a fresh fn: in-fn, no locals, scope 0, no
 # loop, the return-patch and defer ranges starting where the enclosing fn's end. The caller then
 # sets what is specific to it (`_cur_fn_ix`, captures, locals snapshot). Returns the snapshot.
 # Words 280..303 were free (6.7.20: they carried the && condition patch list, unreachable since v6.3.36); 6.8.0's replay
 # state takes them.
 fn _fnst_save(S): i64 {
-    var b = alloc(352);
+    var b = alloc(440);
+    _fnst_put_val(b + 352);
     _lc_enter(S, b + 328);
     store64(b, GLVAR(S));
     store64(b + 8, GINFN(S));
@@ -719,6 +753,7 @@ fn _fnst_inl_lo(b): i64 { return load64(b + 232); }
 # Leave the nested fn: drop its return patches and defer entries (both already emitted and
 # patched by it), then put every enclosing global back.
 fn _fnst_restore(S, b): i64 {
+    _fnst_get_val(b + 352);
     _lc_leave(b + 328);
     vec_truncate(rp_vec, _rp_base);
     _tcp_drop(S);   # 6.7.3: its in-loop tail calls were resolved at its end (`_tcp_resolve`)

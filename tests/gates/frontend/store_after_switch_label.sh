@@ -1,8 +1,8 @@
 #!/bin/sh
 # tests/gates/frontend/store_after_switch_label.sh — 6.8.6
 #
-# THE FIRST STORE BEHIND A `case` OR A `default` IS JUDGED AS ANY OTHER (met beside docs/development/issues/2026-12-28-a-
-# pointer-to-another-struct-is-stored-in-a-typed-pointer-unchecked.md: no issue of its own).
+# THE FIRST STORE BEHIND A `case` OR A `default` IS JUDGED AS ANY OTHER (no issue of its own: met beside
+# docs/development/issues/archived/2026-12-28-a-pointer-to-another-struct-is-stored-in-a-typed-pointer-unchecked.md).
 #
 # THE DEFECT (6.8.5 and before). What a store's destination is was read from its statement's first token, and right behind
 # a label that was `case`. So `case 1: s.a = mk2(4, 7);` stored what the vector's call had left in a register (7 on

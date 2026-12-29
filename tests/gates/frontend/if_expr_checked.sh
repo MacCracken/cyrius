@@ -43,6 +43,18 @@
 # CYCC=the lane's compiler before the fix): RED 12 — D9 D12-D21 BUILD (D12 refused once, at its name branch) and D9 pe
 # (the D9 a64 / cx legs build from the tree's src and stay fixed). `_dvd_whole`'s code-pointer test is defensive (a
 # note matches only its own branch's span): no row kills it.
+# 6.8.6 (F rows): a branch `fncallN(&f, ..)` is what f returns, as `callptr(&f, ..)` is (6.7.14's D26): it was an integer, so
+# F1, beside a struct, was refused and F2, two of them into a struct, SIGSEGV'd; F3 an f64. F4: beside an integer, and beside
+# another such call of another kind, it is the word it was. F5: a mix with a struct that is one stays refused. F6: an if value of
+# such calls alone is one (the first cut refused it beside an integer). Its values on
+# every target: K9 - K13 of crossos/if_expr_values.tcyr.
+#
+# mutant: nested_value_is_no_call src/frontend/parse/ctrl.cyr _ie_finish "    if (L64(st + 168) == 1) { _ie_sb = L64(st + 56); }\n" => "" -> "F6"
+# mutant: call_through_unread src/frontend/parse/ctrl.cyr _ie_icall "            if (fi >= 0) { cl = _ie_rcl(S, GFRS(S, fi)); }" => "" -> "F1"
+# mutant: float_through_unread src/frontend/parse/ctrl.cyr _ie_rcl "    if (_gzf_rk(rs) != 0) { return 1 + _gzf_rk(rs); }" => "" -> "F3"
+# mutant: integer_before_it src/frontend/parse/ctrl.cyr _ie_icall "        if (L64(st) == 1) { return 1; } " => "" -> "F4"
+# mutant: integer_behind_it src/frontend/parse/ctrl.cyr _ie_icall " elif (soft == 1) { _wzero(st, 16); }" => "" -> "F4"
+# mutant: two_kinds_through src/frontend/parse/ctrl.cyr _ie_icall "        if (soft == 1) { if (L64(st) != cl || L64(st + 8) != _ie_ics) { cl = 1; } }" => "" -> "F4"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -245,6 +257,14 @@ exits d23 6 "D23: { pa } else { &a } (pointer words) and an integer if-expressio
 # Not one whole dereference: `*p + 1` is its operator fn's result (an i64 here, 6.7.10 decision 11), so the
 # branch is an integer beside `0`, as before.
 exits d11 16 "D11: { *p + 1 } else { 0 } with S1_add returning i64: an integer branch" 'struct S1 { v; }\nfn S1_add(a: S1, b): i64 { return a.v + b; }\nfn f(c): i64 { var t: S1; t.v = 15; var p: *S1 = &t; var x = if (c) { *p + 1 } else { 0 }; return x; }\nsyscall(60, f(1));\n'
+# A call through `fncallN(&f, ..)` (6.8.6)
+FH='include "lib/syscalls.cyr"\ninclude "lib/fnptr.cyr"\nstruct S { a: i64; }\nstruct Q { q: i64; }\nvar g: S = S { 1 };\nfn mk(x: i64): S { var s: S = S { x }; return s; }\nfn mq(x: i64): Q { var s: Q = Q { x }; return s; }\nfn mf(x: i64): f64 { return 2.5; }\n'
+exits f1 56 "F1: the filed program: { fncall1(&mk, 6) } else { g }" 'include "lib/fnptr.cyr"\nstruct S { a: i64; }\nvar g: S = S { 1 };\nfn mk(x: i64): S { var s: S = S { x }; return s; }\nfn main(): i64 {\n    var a: S = if (g.a) { mk(5) } else { g };\n    var b: S = if (g.a) { fncall1(&mk, 6) } else { g };\n    return a.a * 10 + b.a;\n}\nsyscall(60, main());\n'
+exits f2 67 "F2: { fncall1(&mk, 6) } else { fncall1(&mk, 7) } into a struct, both ways" "${FH}"'fn f(c): i64 { var b: S = if (c) { fncall1(&mk, 6) } else { fncall1(&mk, 7) }; return b.a; }\nsyscall(60, f(1) * 10 + f(0));\n'
+exits f3 53 "F3: { fncall1(&mf, 1) } else { 1.5 }, an f64" "${FH}"'fn f(c): i64 { var b: f64 = if (c) { fncall1(&mf, 1) } else { 1.5 }; return f64_to(b * 2.0); }\nsyscall(60, f(1) * 10 + f(0));\n'
+exits f4 65 "F4: control: beside an integer, on either side, and beside another kind, it is a word" "${FH}"'fn f(c): i64 { var a = if (c) { fncall1(&mk, 6) } else { 5 }; var b = if (c) { 5 } else { fncall1(&mk, 6) }; var d = if (c) { fncall1(&mk, 6) } else { fncall1(&mq, 5) }; if (a != d) { return 1; } if (a + b != 11) { return 2; } return a; }\nsyscall(60, f(1) * 10 + f(0));\n'
+refused f5 "$MIX: an integer here, struct 'S' before it" "F5: { fncall1(&mk, 6) } elif { g } else { 5 }" "${FH}"'fn f(c): i64 { var b = if (c) { fncall1(&mk, 6) } elif (c == 2) { g } else { 5 }; return 0; }\nsyscall(60, f(1));\n'
+exits f6 119 "F6: an if value of such calls is one: beside an integer, before it and behind it, the word; of one struct, that struct" "${FH}"'fn m2(x: i64): f64 { return 2.5; }\nfn w1(c, d): i64 { return if (c) { if (d) { fncall1(&mk, 6) } else { fncall1(&mk, 7) } } else { 5 }; }\nfn w2(c, d): i64 { return if (c) { 5 } else { (if (d) { fncall1(&mk, 8) } else { fncall1(&mk, 9) }) }; }\nfn w3(c, d): i64 { return if (c) { if (d) { fncall1(&mk, 3) } else { fncall1(&mk, 4) } } elif (d) { fncall1(&mk, 2) } else { fncall1(&m2, 9) }; }\nfn w4(c, d): S { var b: S = if (c) { if (d) { fncall1(&mk, 30) } else { fncall1(&mk, 31) } } else { g }; return b; }\nvar e: S = w4(1, 0);\nsyscall(60, w1(1, 1) + w1(1, 0) + w1(0, 0) + w2(1, 0) + w2(0, 1) + w2(0, 0) + w3(1, 1) + w3(1, 0) + w3(0, 1) + e.a + 39);\n'
 # The runtime half at 1 / 3 / 8 B, on every leg this box can run (aarch64 / cx compilers built from this tree).
 TI=tests/tcyr/crossos/if_expr_struct_deref.tcyr
 NI=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TI")

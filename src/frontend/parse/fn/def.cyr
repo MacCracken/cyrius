@@ -1923,8 +1923,10 @@ fn _br_unsaid(S): i64 {
     S64(S + 0x1903F8, 0);   # and the image dropped, as for any syntax error of such a body (`_gk_run`)
     return 0;
 }
+var _unp_gf = 0 - 1;   # the generic whose body is read, -1: a trait's default
 fn _unp_probe(S, b): i64 {
     var fi = vec_get(_unp_v, b + 1);
+    _unp_gf = fi;
     var st = _fnst_save(S);
     _cur_fn_ix = _unp_fn(S);
     _tp_clear(S);

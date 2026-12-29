@@ -46,6 +46,9 @@
 #   WDV (6.7.15) tests/tcyr/crossos/generic_wrapped_argument_binding.tcyr (each spelling's field read through the
 #      instance, a capture's copy written through `p: *T`, a captured parameter, an 8-byte struct, a method, a `: T`
 #      result; a pointer through `x: T` stays i64) on every leg: "N passed, 0 failed (N total)"
+#      6.8.6: its WC rows, `&` of a captured name (`gsz(&l)`, `rd(&h)`, `gpp(&p)`: each ran the i64 base, with no message;
+#      mutants: tests/data/mutants/generic_captured_address.txt); CA `|n| idp(&l).y + gb(&l)` with a captured l, which was
+#      refused: *cannot take a field of the result of 'idp'*, *generic 'gb' has no i64 .. instance* - on every leg
 #   T  tests/tcyr/crossos/generic_struct_inference.tcyr (its PB group: every source above, a capture, `wp.p` / `G.p`,
 #      a generic `: *T` call, a generic method, a forward, an 8 B struct's stub through `&t` / `&G`, an untyped impl
 #      `self`, a `: T` result) on x86_64 (default, CYRIUS_IR=3), aarch64 (qemu), cx (cxvm) and PE (wine):
@@ -119,7 +122,7 @@ if [ "$NR" -lt 26 ]; then echo "FAIL: $G: only $NR rows in $TR (floor 26) — ro
 TW=tests/tcyr/crossos/generic_wrapped_argument_binding.tcyr
 [ -f "$TW" ] || { echo "FAIL: $G: $TW is missing"; exit 1; }
 NW=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TW")
-if [ "$NW" -lt 19 ]; then echo "FAIL: $G: only $NW rows in $TW (floor 19) — rows were lost"; exit 1; fi
+if [ "$NW" -lt 25 ]; then echo "FAIL: $G: only $NW rows in $TW (floor 25) — rows were lost"; exit 1; fi
 TS=tests/tcyr/crossos/generic_scalar_pointee_binding.tcyr
 [ -f "$TS" ] || { echo "FAIL: $G: $TS is missing"; exit 1; }
 NS=$(grep -cE '^[[:space:]]*assert(_[a-z]+)?\(' "$TS")
@@ -359,6 +362,18 @@ xr WDS1 "$D/wds1.cyr" 3 "g((h)) with h: f64, the f64 instance as g(h) (it ran th
 printf '%s\n' 'fn gp<T>(p: *T): i64 { return sizeof(T); }' \
     'fn main(): i64 { var z: i32 = 5; var px: *i32 = &z; return gp((px)) + 10 * gp(px); }' > "$D/wds2.cyr"
 xr WDS2 "$D/wds2.cyr" 44 "gp((px)) with px: *i32 binds i32, as gp(px)"
+cat > "$D/ca.cyr" <<'X'
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+struct S { a: i64; b: i64; }
+fn idp<T>(p: *T): *T { return p; }
+fn gb<T>(p: *T): i64 { return p.a; }
+fn m(): i64 { var l: S = S { 3, 4 }; var f = |n| idp(&l).b * 10 + gb(&l) + n; return fncall1(f, 0); }
+alloc_init();
+sys_exit(m());
+X
+xr CA "$D/ca.cyr" 43 "idp(&l).b and gb(&l) of a captured l (both were refused)"
 
 echo "WDV. $TW ($NW rows)"
 for leg in x86 x86:CYRIUS_IR=3 $OTHER; do

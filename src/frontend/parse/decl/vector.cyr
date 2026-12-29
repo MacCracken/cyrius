@@ -224,7 +224,8 @@ fn _mch_gres(S, mf, sid, nt, o, g): i64 {
     var c1 = 0;
     var two = _gs_tp2(S, mf);
     if (two == 1) { c1 = _mch_bind(S, mf, sid, nt, o, 1); }
-    if (c0 < 0) { if (c1 < 0 || two == 0) {   # 6.8.6: at an f64 or an i32 too: `tx(s.mk(1.5))` was refused, its struct the bare `B`
+    # 6.8.6: at an f64 or an i32 too: `tx(s.mk(1.5))` was refused, its struct the bare `B`; `s.mk(p, 1.5)`, a `D<P, f64>`, a `D<P, i64>`
+    if (c0 != 0) { if (c1 != 0 || two == 0) {
             var s = _gu_inst_g(S, mf, g, c0, c1);
             if (s > 0) { return s; }
         } }
@@ -364,7 +365,10 @@ fn _tok_mch_whead(S, a, ti): i64 {
     if (_tup_lit_at(S, ti) < 0) {
         var b = _ie_unparen(S, ti + 1, c);
         var e = _ie_pe;
-        if (TOKTYP(S, b) == 8) { t = _tok_mch_deref(S, a, ti, b, e); }
+        if (TOKTYP(S, b) == 8) {
+            t = _tok_mch_deref(S, a, ti, b, e);
+            if (t <= 0) { t = _gu_okc(_tok_ta_pderef(S, a, ti, b)); }   # 6.8.6: `(*pp).m(..)`, pp a `**S`
+        }
         else { t = _mch_wty(S, b, e); }
     }
     _mch_hx = c + 1;
@@ -409,7 +413,7 @@ fn _mch_whead(S, ti): i64 {
         var a = _ie_unparen(S, ti + 1, c);
         var pe = _ie_pe;
         if (TOKTYP(S, a) == 8) { t = _mch_dsid(S, a, pe); }
-        else {
+        if (t <= 0) {
             t = _hl_psid(S, a, pe);
             if (t <= 0) { t = _mch_wty(S, a, pe); }
         }
@@ -921,8 +925,8 @@ fn _vcall_vt(S, ti, term, start): i64 {
         pe = _ie_pe;
     }
     if (start == 1) { a = _vcv_wpeel(S, a); }
-    _vcv_a = a;
     var rs = _vcv_at(S, a);
+    _vcv_a = a;   # 6.8.6: behind it, as `_vcv_nt`: an instance compiled there set its own
     if (rs == 0) { return 0; }
     if (start == 1) { return rs; }
     if (_call_close(S, _vcv_o) + 1 != pe) { return 0; }
@@ -945,7 +949,6 @@ fn _vcv_maybe(S, ti): i64 {
 # the name its refusals give.
 var _vcv_o = 0;
 fn _vcv_at(S, a): i64 {
-    _vcv_nt = a;
     _vcv_o = a + 1;
     var rs = _icall_rs_at(S, a);
     if (rs <= 0 - 2048) {
@@ -953,6 +956,7 @@ fn _vcv_at(S, a): i64 {
         return rs;
     }
     var f = _vcall_fi(S, a);
+    _vcv_nt = a;
     if (f < 0) {
         f = _vmc_vfi(S, a);
         _vcv_nt = _vmc_mt;

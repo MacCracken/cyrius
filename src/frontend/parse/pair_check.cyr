@@ -676,16 +676,19 @@ fn _tok_mx_shape(S, t): i64 {
     return 1;
 }
 # The struct id of a method call's single-name receiver, resolved in PARSE_FIELD_LOAD's order: a
-# local decides by itself, then a closure's capture of a struct, then a global (`_diag_name_sid`:
+# local decides by itself, then a closure's capture of a struct, then a global (`_glob_name_sid`:
 # GVTYPE where GVPM marks a struct, else an inferred global's GVDSID). 0 when untyped.
+# ⛔ 6.8.6 — a `*S` GLOBAL names S, as a `*S` local does: it was untyped here, so `var v = gp.rs(3)?;` took the boxed `?` and
+# dereferenced the tag (SIGSEGV), and `var a, b = gp.m<i64>(5);`, a vector and a `dyn` of its method were refused.
+# CHANGELOG [6.8.6]
 fn _recv_sid(S, noff): i64 {
     if (GINFN(S) == 1) {
-        if (FINDLOCAL(S, noff) < 0) {
-            if (_CL_CAP_FIELD_IDX(S, noff) < 0 - 1) { return _cap_fld_sid; }
-        }
+        if (FINDLOCAL(S, noff) >= 0) { return _diag_name_sid(S, noff); }
+        if (_CL_CAP_FIELD_IDX(S, noff) < 0 - 1) { return _cap_fld_sid; }
     }
-    var r = _diag_name_sid(S, noff);
-    return r;
+    var r = _glob_name_sid(S, noff);
+    if (r != 0) { return r; }
+    return _gv_ptr_sid(S, _findvar_core(S, noff));
 }
 fn _callee_returns_pair_at(S, ti): i64 {
     ti = _pair_unwrap(S, ti);

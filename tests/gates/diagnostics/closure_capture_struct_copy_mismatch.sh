@@ -18,6 +18,15 @@
 #   axis 2  the same shapes with the RIGHT type still compile and run (the refusal must not
 #           over-fire on the capture rung).
 #
+#   axis 3  (6.8.6) a captured typed pointer is a pointer, as in the fn that declares it: `var v: S = p;` copies the struct
+#           (it bound v to p's struct: the filed program's exit is 2, want 7), and `{ p }` is an `if` value's branch beside
+#           `{ &g }` (it was *cannot be a struct value over 8 bytes*). A captured `*T` of another struct is refused as before,
+#           and so is a struct value of 8 bytes or less beside a captured pointer, which passed the address for the struct.
+#
+# mutant: captured_pointer_binds src/frontend/parse/decl/struct_copy.cyr _sci_cap_src "    if (_cl_snap_ptrp(esl) == 1) { return 3; }\n" => "" -> "copy_filed"
+# mutant: captured_pointer_is_a_struct src/frontend/parse/fn/call_args.cyr _sarg_name_sid "            if (_cl_snap_ptrp(_cl_snap_find(S, nm)) == 1) { return 0; }" => "" -> "branch_filed"
+# mutant: small_struct_not_through src/frontend/parse/decl/struct_copy.cyr _try_struct_copy_init "elif (_cs == 3) { src_li = 0 - 2; _ptr_src = 1; }" => "elif (_cs == 3) { src_li = 0 - 2; }" -> "copy_8"
+#
 # Mutations (6.6.13, measured on scratch copies of src/):
 #   drop the capture rung in _fsc_name_src      -> axis 1 field-store + literal rows RED (rc 0, or
 #                                                  `unexpected '}'` for the literal), and axis 2's
@@ -91,8 +100,18 @@ runs ok_literal "${HDR}${OK}        var b = Box { q, 5 };\n        return b.v.x 
 runs ok_assign  "${HDR}${OK}        var r: Pt;\n        r = q;\n        return r.x * 10 + r.y;\n${END}${MAIN_F}" 34
 runs ok_decl    "${HDR}${OK}        var r: Pt = q;\n        r.x = r.x + 1;\n        return r.x * 10 + r.y;\n${END}${MAIN_F}" 44
 
-# Floor: 11 refusals x 3 checks + 4 runs x 2 checks. A gate that ran fewer checks is broken, not green.
+echo "axis 3 - a captured typed pointer is a pointer:"
+SH='include "lib/syscalls.cyr"\ninclude "lib/fnptr.cyr"\ninclude "lib/alloc.cyr"\nstruct S { a: i64; b: i64; }\nstruct Z { a: i64; b: i64; }\nstruct Q { a: i64; }\n'
+SM='alloc_init();\nsys_exit(main());\n'
+runs copy_filed "${SH}fn main(): i64 {\n    var s: S = S { 1, 2 };\n    var p: *S = &s;\n    var c = |n| { var v: S = p; v.b = v.b + 7; return v.b; };\n    var r = fncall1(c, 0);\n    if (r != 9) { return 1; }\n    if (s.b != 2) { return 2; }\n    return 7;\n}\n${SM}" 7
+runs branch_filed "${SH}var g: S = S { 11, 12 };\nfn f(p: *S): i64 { return p.b; }\nfn main(): i64 {\n    var s: S = S { 1, 2 };\n    var p: *S = &s;\n    var c = |n| { return f(if (n == 0) { &g } else { p }); };\n    return fncall1(c, 0) + fncall1(c, 1);\n}\n${SM}" 14
+runs copy_8 "${SH}fn main(): i64 {\n    var s: Q = Q { 5 };\n    var p: *Q = &s;\n    var c = |n| { var v: Q = p; v.a = v.a + n; return v.a; };\n    var r = fncall1(c, 4);\n    return r * 10 + s.a;\n}\n${SM}" 95
+SV="cannot copy 'p' into a variable of a different struct/vector type: 'v'"
+refused copy_other "${SH}fn main(): i64 {\n    var s: Z = Z { 1, 2 };\n    var p: *Z = &s;\n    var c = |n| { var v: S = p; return v.b; };\n    return fncall1(c, 0);\n}\n${SM}" "$SV"
+refused branch_value "${SH}fn main(): i64 {\n    var s: Q = Q { 5 };\n    var p: *Q = &s;\n    var c = |n| { var v: Q = if (n == 0) { s } else { p }; return v.a; };\n    return fncall1(c, 0);\n}\n${SM}" "if expression branches differ in type: an integer here, struct 'Q' before it"
+
+# Floor: 13 refusals x 3 checks + 7 runs x 2 checks. A gate that ran fewer checks is broken, not green.
 if [ "$fails" -ne 0 ]; then echo "FAIL: closure_capture_struct_copy_mismatch: $fails check(s) failed"; exit 1; fi
-if [ "$checks" -lt 41 ]; then echo "FAIL: closure_capture_struct_copy_mismatch: only $checks checks ran (floor 41)"; exit 1; fi
+if [ "$checks" -lt 53 ]; then echo "FAIL: closure_capture_struct_copy_mismatch: only $checks checks ran (floor 53)"; exit 1; fi
 echo "PASS: closure_capture_struct_copy_mismatch ($checks checks)"
 exit 0
