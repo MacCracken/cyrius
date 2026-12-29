@@ -440,7 +440,11 @@ fn _fo_zero(S, rs): i64 {
     }
     return 0;
 }
-fn _fo_words(S): i64 { return ((STRUCTSZ(S, _cur_fn_ret_sid - 1) + 7) & (0 - 8)) / 8; }
+# The words of the struct this fn returns; 0 for a return type that was refused, which keeps the pointer's class.
+fn _fo_words(S): i64 {
+    if (_cur_fn_ret_sid <= 0) { return 0; }
+    return ((STRUCTSZ(S, _cur_fn_ret_sid - 1) + 7) & (0 - 8)) / 8;
+}
 
 # ⛔ 6.7.13 — `ret2(a, b)` LANDS AS `return (a, b);` DOES, so it is judged where that is. Outside every
 # fn body — at top level or in a top-level block (GINFN 0) — it is refused by name, as a top-level
