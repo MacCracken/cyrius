@@ -7,12 +7,21 @@
 # not-know.md, groups C and D).
 #
 # ROWS: each program as it was filed, its exit status, on every target this box runs what it writes
+#   C1  an untyped `var` of a `: f64` method on `(l)`: an integer before, exit 0 with a warning
+#   C1+ ... and not filed: at top level, a receiver that is a generic's or a known callee's pointer, `callptr(&f)` of an f64
 #   C3  a forwarder of a `: stack` pair below its caller, on `(*gpf())`: SIGSEGV before
 #   C3+ ... and not filed: on a pointer plus or minus n that is no bare name, on `*pp` where pp is one, through `callptr(&f)`
 #
 # Each spelling beside its plain one, at top level, in a fn, in a closure and in a generic, on real machines too:
 # tests/tcyr/crossos/spelling_twins.tcyr. D3, two files: row T of struct_named_cstring.sh.
 #
+# mutant: receiver_in_parentheses_unread src/frontend/parse/decl/field.cyr _var_rhs_mch2 "    elif (TOKTYP(S, ti) == 10 || TOKTYP(S, ti) == 137) { k = _mch_hend(S, ti); }" => "" -> "C1 (x86"
+# mutant: zone_wrap_unread src/frontend/parse/decl/handle.cyr _gzf_res "        return _gzf_chain(S, b, _ie_pe);" => "        return 0;" -> "C1+a (x86"
+# mutant: zone_head_unread src/frontend/parse/decl/handle.cyr _gz_unary "    if (t != 10 && _tok_callee(S, b) == 0) { return 0; }" => "    if (t != 2) { return 0; }" -> "C1+b (x86"
+# mutant: zone_pointer_head_unread src/frontend/parse/decl/handle.cyr _gz_chain "        if (t <= 0) { t = _hl_psid(S, b + 1, i - 1); k = 6; }\n" => "" -> "C1+c (x86"
+# mutant: zone_generic_pointer_unread src/frontend/parse/decl/handle.cyr _gz_chain "            t = _hl_pchain(S, b, c + 1);" => "            t = _hl_fn_psid(FINDFN(S, TOKVAL(S, b)));" -> "C1+d (x86"
+# mutant: zone_callee_chain_unread src/frontend/parse/decl/handle.cyr _gzf_res "        if (_mchain_at(S, _call_close(S, ko) + 1) == 1) { return _gzf_chain(S, b, e); }" => "" -> "C1+e (x86"
+# mutant: zone_callptr_unnoted src/frontend/parse/decl/handle.cyr _gzf_reg " && _tok_callee(S, ti) == 0" => " && t != 2" -> "C1+f (x86"
 # mutant: dereferenced_receiver_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_arg(S, a, ti, b + 1, 1)); }   # `(*gpf()).m(..)`, `(*o.p)`, `(*(&g))`\n" => "" -> "C3 (x86"
 # mutant: operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_ta_arith "    return _tok_ta_opnd(S, a, i, b, e);" => "    return 0;" -> "C3+a (x86"
 # mutant: operand_chain_unread src/frontend/parse/pair_scan.cyr _tok_ta_opnd "        if (_acv_is == 1) { return _gu_okc(r); }\n" => "" -> "C3+a (x86"
@@ -67,7 +76,37 @@ row() {
     done
 }
 
-# ── the filed programs ──
+# ── the filed programs, each with the rest of its class behind it ──
+row C1 3 "var x = (l).f(5);" <<'P'
+struct S { a: i64; b: i64; }
+impl S { fn f(self, k: i64): f64 { return 1.5; } }
+fn m(): i64 { var l = S { 1, 2 }; var x = (l).f(5); return f64_to(x * 2.0); }
+syscall(60, m());
+P
+zone() {   # <id> <the initializer of x> <what m returns of x>: 3
+    cat > "$T/zone" <<P
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+struct S { a: i64; b: i64; }
+struct Q { v: i64; }
+impl S { fn f(self, k: i64): f64 { return 1.5; } fn q(self, k: i64): Q { var r = Q { k - 2 }; return r; } }
+var g: S = S { 1, 2 };
+var gp: *S = &g;
+fn gpf(): *S { return &g; }
+fn id<T>(p: *T): *T { return p; }
+fn mf(): f64 { return 1.5; }
+var x = $2;
+fn m(): i64 { return $3; }
+syscall(60, m());
+P
+    row "$1" 3 "at top level, var x = $2;" < "$T/zone"
+}
+zone C1+a "(g).f(5)" "f64_to(x * 2.0)"
+zone C1+b "(g).q(5)" "x.v"
+zone C1+c "(gp + 0).q(5)" "x.v"
+zone C1+d "id(&g).f(5)" "f64_to(x * 2.0)"
+zone C1+e "fncall0(&gpf).f(5)" "f64_to(x * 2.0)"
+zone C1+f "callptr(&mf)" "f64_to(x * 2.0)"
 row C3 4 "return (*gpf()).rg(3); below its caller" <<'P'
 enum R: stack { OK(v); ER(e); }
 struct S { a: i64; b: i64; }
@@ -115,7 +154,7 @@ fwd C3+c2 "(*callptr(&gppf))" "(*callptr(&gppf))"
 fwd C3+d "(*(&gp) + 0)" "(*(&gp) + 0)"
 
 echo
-floor=49   # 7 programs on 7 targets
+floor=98   # 14 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

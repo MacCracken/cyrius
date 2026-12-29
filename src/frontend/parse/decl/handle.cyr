@@ -1634,7 +1634,7 @@ fn _gz_unary(S, b, e): i64 {
     if (t == 7) { return 0; }
     if (t == 8) { return _gz_deref(S, b, e); }   # 6.7.10: `*p` — an operator dispatches on it
     if (_icall_sid_at(S, b) > 0) { return _gz_icall(S, b, e); }   # 6.7.11
-    if (t != 2) { return 0; }
+    if (t != 10 && _tok_callee(S, b) == 0) { return 0; }
     return _gz_chain(S, b, e);
 }
 # 6.7.11 — `fncallN(&f, ..)` / `callptr(&f, ..)` spanning [b, e), `f` returning a struct: that struct, a
@@ -1663,16 +1663,27 @@ fn _gz_chain(S, b, e): i64 {
     var k = 0;
     var i = b + 1;
     _gz_gb = 0;
-    var o = _gcall_open(S, b);
-    if (o >= 0) {
+    var ko = _icall_open_at(S, b);
+    var o = ko;
+    if (ko < 0) { o = _gcall_open(S, b); }
+    if (TOKTYP(S, b) == 10) {   # 6.8.7: `(g).m(..)`, `(*gp).m(..)`, `(gp + 0).m(..)`: the head by what is in it
+        i = _call_close(S, b) + 1;
+        if (i >= e) { return 0; }
+        t = _gz_ty(S, b + 1, i - 1);
+        k = _gz_k;
+        if (t <= 0) { t = _hl_psid(S, b + 1, i - 1); k = 6; }
+        _gz_k = 0;
+        _gz_gb = 0;
+    } elif (o >= 0) {
         var c = _call_close(S, o);
         if (c >= e) { return 0; }
-        t = _gz_call_rs(S, b);
+        if (ko < 0) { t = _gz_call_rs(S, b); }
         k = 1;
-        if (t == 0) { if (o == b + 1) {
-                t = _hl_fn_psid(FINDFN(S, TOKVAL(S, b)));   # `fn gp(): *T`
-                k = 6;
-            } }
+        if (t == 0) {
+            t = _hl_pchain(S, b, c + 1);   # `fn gp(): *T`; 6.8.7: a generic's `: *T` and a call through `&f` too
+            if (_hl_cp == 0) { t = 0; }
+            k = 6;
+        }
         i = c + 1;
     } else {
         var gvi = _findvar_core(S, TOKVAL(S, b));
@@ -2236,7 +2247,7 @@ fn _gzf_reg(S, gvi, typed, ti, k): i64 {
     if (ti <= 0) { return 0; }
     if (gvi < 0) { return 0; }
     var t = TOKTYP(S, ti);
-    if (t != 2) { if (t != 10) { if (t != 8) { return 0; } } }   # 6.7.23: `var G = *p;`
+    if (t != 10 && t != 8 && _tok_callee(S, ti) == 0) { return 0; }   # 6.7.23: `var G = *p;`; 6.8.7: `callptr(&f)`
     if (_gzf_v == 0) { _gzf_v = vec_new(); }
     vec_push(_gzf_v, gvi);
     vec_push(_gzf_v, ti);
@@ -2374,9 +2385,16 @@ fn _gzf_arr(S, b, o): i64 {
 fn _gzf_res(S, b, e): i64 {
     if (b >= e) { return 0; }
     var t = TOKTYP(S, b);
-    if (t == 10) { return _gzf_wrap(S, b, e); }
-    if (t != 2) { return 0; }
-    if (_icall_open_at(S, b) >= 0) {
+    if (t == 10) {
+        var w = _gzf_wrap(S, b, e);
+        if (w != 0) { return w; }
+        b = _ie_unparen(S, b, e);   # 6.8.7: `(g.f(5))`, `(g).f(5)`, as `_var_rhs_mchain` reads them
+        return _gzf_chain(S, b, _ie_pe);
+    }
+    if (_tok_callee(S, b) == 0) { return 0; }
+    var ko = _icall_open_at(S, b);
+    if (ko >= 0) {
+        if (_mchain_at(S, _call_close(S, ko) + 1) == 1) { return _gzf_chain(S, b, e); }   # 6.8.7: `fncall0(&gpf).f(5)`
         var ik = _gzf_rk(_icall_rs_at(S, b));   # 6.7.23 (D20): an f32 one too
         if (ik == 0) { return 0; }
         if (_gzf_lead(S, b, e) == 0) { return 0; }

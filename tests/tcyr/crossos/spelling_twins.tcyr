@@ -6,6 +6,8 @@
 # issues/archived/2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md; the programs as they were filed,
 # and the compile time of calls inside each other, are tests/gates/frontend/spelling_twins.sh.
 #
+#   U*  C1: an untyped `var` of a method's f64, f32, `Str` or 8-byte struct, its receiver in parentheses or a call that gives a
+#       pointer: `var x = (l).f(5);` was an integer (a wrong value with a warning), `(l).q(5)`'s `x.v` refused
 #   F*  C3: a forwarder of a `: stack` pair, below its caller, on a receiver in parentheses: `(*gpf()).rg(3)`, `(gp + 0).rg(3)`.
 #       SIGSEGV, for the caller's `?` took the call for a boxed Result
 #
@@ -14,16 +16,23 @@
 include "lib/syscalls.cyr"
 include "lib/string.cyr"
 include "lib/alloc.cyr"
+include "lib/str.cyr"
 include "lib/fnptr.cyr"
 include "lib/assert.cyr"
 
 enum TwR: stack { TwOk(v); TwEr(e); }
 struct TwS { a: i64; b: i64; }
+struct TwQ { v: i64; }
 struct TwO { k: i64; p: *TwS; s: TwS; q: *TwO; pp: **TwS; }
 impl TwS {
     fn rg<V>(self, x: V): i64 { if (x == 0) { return TwEr(9); } return TwOk(x + self.a); }
     fn rn(self, x: i64): i64 { if (x == 0) { return TwEr(9); } return TwOk(x + self.a); }
     fn me(self): *TwS { return self; }
+    fn f(self, k: i64): f64 { return 0.5 * f64_from(self.a + k); }
+    fn f3(self): f32 { return 1.5; }
+    fn gf<V>(self, x: V): f64 { return 1.5; }
+    fn qq(self, k: i64): TwQ { var q = TwQ { self.a + k }; return q; }
+    fn st(self): Str { return str_from("abcd"); }
 }
 impl TwO {   # an `rg` that is no pair: the receiver decides
     fn rg<V>(self, x: V): i64 { return x + 40; }
@@ -39,6 +48,44 @@ fn tw_gpf(): *TwS { return &tw_g; }
 fn tw_gppf(): **TwS { return &tw_gp; }
 fn tw_id<T>(p: *T): *T { return p; }
 fn tw_init(): i64 { tw_go.p = &tw_g; tw_go.q = &tw_go; tw_go.pp = &tw_gp; return 0; }
+
+# ── U ── at top level first: the zone before the first statement types its globals from their tokens
+fn tw_mf(): f64 { return 1.5; }
+var zf1 = tw_g.f(2);
+var zf2 = (tw_g).f(2);
+var zf3 = (*tw_gp).f(2);
+var zf4 = ((tw_gp + 0).f(2));
+var zf5 = (*tw_gpf()).gf<i64>(2);
+var zf6 = (*tw_gpp).gf(2);
+var zf7 = tw_id<TwS>(&tw_g).f(2);
+var zf8 = callptr(&tw_gpf).f(2);
+var zf9 = fncall0(&tw_gpf).me().f(2);
+var zf10 = callptr(&tw_mf);
+var zg1 = tw_g.f3();
+var zg2 = (*tw_gp).f3();
+var zg3 = callptr(&tw_gpf).f3();
+var zq1 = tw_g.qq(2);
+var zq2 = (tw_g).qq(2);
+var zq3 = (*tw_gp).qq(2);
+var zq4 = tw_id(&tw_g).qq(2);
+fn tw_zq(): i64 { return zq1.v * 1000 + zq2.v * 100 + zq3.v * 10 + zq4.v; }
+fn tw_h(x: f64): i64 { return f64_to(x * 2.0); }
+fn tw_h3(x: f32): i64 { return f64_to(f32_to(x) * 2.0); }
+fn u1() { var l = TwS { 1, 2 }; var x = l.f(2); return f64_to(x * 2.0); }
+fn u2() { var l = TwS { 1, 2 }; var x = (l).f(2); return f64_to(x * 2.0); }
+fn u3() { var l = TwS { 1, 2 }; var lp: *TwS = &l; var x = (*lp).f(2); return f64_to(x * 2.0); }
+fn u4() { var l = TwS { 1, 2 }; var x = ((*(&l)).gf<i64>(2)); return f64_to(x * 2.0); }
+fn u5() { var x = callptr(&tw_gpf).f(2); return f64_to(x * 2.0); }
+fn u6() { var x = (tw_id(&tw_g) + 0).me().f(2); return f64_to(x * 2.0); }
+fn u7() { var l = TwS { 1, 2 }; var x = (l).f3(); return f64_to(f32_to(x) * 2.0); }
+fn u8() { var l = TwS { 1, 2 }; var x = (*tw_gp).qq(2); return x.v; }
+fn u9() { var l = TwS { 1, 2 }; var x = (l).st(); return x.len() - 1; }
+fn u10() { var l = TwS { 1, 2 }; var x = (l).f(2) < 9.0; return x + 2; }   # a comparison stays an integer
+fn u11() { var l = TwS { 1, 2 }; var c = || { var x = (l).f(2); return f64_to(x * 2.0); }; return fncall0(c); }
+fn u12() { var c = |n| { var x = (*tw_gpf()).f(n); return f64_to(x * 2.0); }; return fncall1(c, 2); }
+fn u13<T>(t: T) { var l = TwS { 1, 2 }; var x = (l).f(2); return f64_to(x * 2.0); }
+fn u14<T>(p: *T) { var x = (*p).f(2); return f64_to(x * 2.0); }
+impl TwO { fn u15(self) { var x = (self.s).f(2); return f64_to(x * 2.0); } }
 
 # ── F ── q's `?` stands above the forwarder it reads
 fn f1q() { var v = f1()?; return TwOk(v); }
@@ -128,6 +175,25 @@ fn tw_f_rows(): i64 {
 
 alloc_init();
 tw_init();
+
+test_group("U an untyped var of a method's result, its receiver in parentheses");
+assert_eq(tw_h(zf1), 3, "U1 top level, the plain one: tw_g.f(2)");
+assert_eq(tw_h(zf2) * 100 + tw_h(zf3) * 10 + tw_h(zf4), 333, "U2 top level: (tw_g).f(2), (*tw_gp).f(2), ((tw_gp + 0).f(2))");
+assert_eq(f64_to(zf2 * 2.0) * 100 + f64_to(zf3 * 2.0) * 10 + f64_to(zf4 * 2.0), 333, "U3 ... each is an f64 where it is read");
+assert_eq(f64_to(zf5 * 2.0) * 10 + f64_to(zf6 * 2.0), 33, "U4 top level: a generic method, its list written or not");
+assert_eq(f64_to(zf7 * 2.0) * 100 + f64_to(zf8 * 2.0) * 10 + f64_to(zf9 * 2.0), 333, "U5 top level: a call that gives a pointer: tw_id<TwS>(&tw_g), callptr(&tw_gpf), fncall0(&tw_gpf).me()");
+assert_eq(f64_to(zf10 * 2.0), 3, "U6 top level: callptr(&tw_mf), as fncall0(&tw_mf)");
+assert_eq(f64_to(f32_to(zg1) * 2.0) * 100 + tw_h3(zg2) * 10 + tw_h3(zg3), 333, "U7 top level: an f32");
+assert_eq(tw_zq(), 3333, "U8 top level: a struct of 8 bytes");
+var zl1 = (tw_g).f(2);
+var zl2 = (*callptr(&tw_gpf)).qq(2);
+assert_eq(f64_to(zl1 * 2.0) * 10 + zl2.v, 33, "U9 top level, after the first statement");
+assert_eq(u1() * 100 + u2() * 10 + u3(), 333, "U10 in a fn: l.f(2), (l).f(2), (*lp).f(2)");
+assert_eq(u4() * 100 + u5() * 10 + u6(), 333, "U11 ((*(&l)).gf<i64>(2)), callptr(&tw_gpf).f(2), (tw_id(&tw_g) + 0).me().f(2)");
+assert_eq(u7() * 100 + u8() * 10 + u9(), 333, "U12 an f32, a struct of 8 bytes, a Str");
+assert_eq(u10(), 3, "U13 (l).f(2) < 9.0 is an integer");
+assert_eq(u11() * 10 + u12(), 33, "U14 in a closure, a capture and a parameter");
+assert_eq(u13(1) * 100 + u14(&tw_g) * 10 + tw_go.u15(), 333, "U15 in a generic, on its *T, and in a method");
 
 test_group("F a forwarder below its caller, its receiver in parentheses");
 tw_f_rows();

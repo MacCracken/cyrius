@@ -656,6 +656,7 @@ fn _var_rhs_mch2(S, ti, end): i64 {
     var k = ti + 1;
     var o = _gcall_open(S, ti);
     if (o >= 0) { k = _call_close(S, o) + 1; }
+    elif (TOKTYP(S, ti) == 10 || TOKTYP(S, ti) == 137) { k = _mch_hend(S, ti); }   # 6.8.7: `(l).f(5)`, `callptr(&g).f(5)`
     elif (TOKTYP(S, ti) != 2) { return 0; }
     var m = 0;
     while (k < end) {
