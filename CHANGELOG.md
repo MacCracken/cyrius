@@ -57,7 +57,9 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   `return` and `a, b = f();` · what a generic method returns, and a chain that ends in one with its type list, judged as a function's result is · the
   first statement behind a `case` or a `default` · a literal's element whose value holds a closure with a literal of its own · `tk<T>(z)` with a
   pointer to a wrong struct, and a store that is wrong at every type, in a generic that nothing calls · three names from a function of two values
-  behind two more kinds of label · an operator with no value behind it in a label of a generic that nothing calls.
+  behind two more kinds of label · an operator with no value behind it in a label of a generic that nothing calls · in a closure, what a captured
+  struct or pointer is refused for outside it · a method on a global `*S`, judged as on a local one · an `if` value whose branches are all
+  `fncallN(&f, ..)`, judged as what `f` returns · the `Str` of a method for a `dyn`.
 
 **⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.6 says how to migrate each.
 
@@ -77,7 +79,14 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   `*B<i64>` or a plain `*B`, or given to a generic that is wrong at an `S`. And a chain that ends in a method with its type list, `o.p.m<i64>(5)`: as
   an argument for another struct's pointer, and `*o.p.m<i64>(5)` as a number.
 - In a generic that nothing calls: a store of such a struct when it is wrong at every type; a pointer to a wrong struct passed to another generic,
-  `tk<T>(z)`, where the body also reads a field of its `T`; and `case offsetof(T, a) * :`, an operator with no value behind it.
+  `tk<T>(z)`, where the body also reads a field of its `T`; `case offsetof(T, a) * :`, an operator with no value behind it; and an undefined name
+  behind `Box<Box<T>> { mk(), 8, x }`.
+- In a closure, as outside it: an `if` value of a struct of 8 bytes or less and a captured pointer, `if (c) { q } else { p }`; and `rd(&s)` with a
+  captured struct `s`, for a generic that is wrong at the struct.
+- On a global `gp: *S`, and on `(*pp)` with a `pp: **S`: one name for what a method returns as a `: stack` enum, and a vector it returns as an i64.
+- An `if` value whose branches are all `fncallN(&f, ..)`, where `f` returns a struct of 8 bytes or less, where that struct is refused: `(..) + 1`, an
+  element of a tuple, a variable of another struct.
+- What a method returns as a `Str`, and `fncallN(&name, ..)`, for a parameter `d: dyn Sh`. It crashed.
 - Right behind a `case` or a `default`, whatever the label's value is: a struct over 8 bytes in `y += mk3();`, `*=` or another such assignment to a
   number; a vector stored in a field, an element or through a pointer that holds no vector; and a struct over 8 bytes in a generic's `T`.
 - In a struct literal: a struct over 8 bytes for a number, where the value's call is given a closure that writes a literal of its own.
@@ -119,7 +128,15 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - A generic that is given what a generic method returns runs for the type that this has: `width(s.m(&q))` for the `S` of a `q: B<S>`, and
   `rd(s.pp(&n))` for the i32 `n`. It ran for an i64, with no message.
 - `s.a = g(p);`, a field that takes a generic function's first call at its type, no longer writes over the field beside it, and a struct is copied
-  through a `*P` field. `o.s = *o.p.m<i64>(5);` copies the whole struct, where it copied one word.
+  through a `*P` field. `o.s = *o.p.m<i64>(5);` copies the whole struct, where it copied one word. So does `h.s = f(g(x)).s;`, a field of a call's
+  result, whatever `g` is.
+- `*o.at<i64>(1)` of a method that returns a `*i32` reads and writes four bytes, where it was eight.
+- In a closure `var v: S = p;` with a captured `p: *S` is a copy, and a write to `v` stays in it. `width(&s)` of a captured `s` runs for the type of
+  `s`, not for an i64. `Col.Blue` of a captured struct `Col` is its field, also beside an enum `Col`.
+- In `h(g.k<i64, i64>(1, 2), 5, g)`, a method with two type arguments in front of the argument that gives `T`, the `T` is the type of `g`. It was the
+  type of the argument before it.
+- An `if` value whose branches are `fncallN(&f, ..)` with an `f` that returns an `f64` is a float to `*` and `+`. It was an integer there, with a
+  warning.
 - The other argument of a list that holds a `Vec<..>` is bound: `sizeof(Two<Vec<i64>, i32>)` is 12, where it was 16, fields behind it move, and a
   value that does not fit is cut. `*b` and `b + 1` of a `b: *B` go by its width. An `f64` there is one to the operators.
 - An aarch64 kernel image whose base begins with 0xFFFF: its stack and its addresses are there, not in the lower half. ⚠ `&g` was the physical address
@@ -135,7 +152,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 
 *Is said now, or in other words; what compiles is the same:*
 - A `case` with no body in front of another one warns (D2).
-- One error where there were more, four errors that name what is wrong, the error of `match sizeof(P)` with an arm `V(n) =>`, and a whole character in
+- One error where there were more, six errors that name what is wrong, the error of `match sizeof(P)` with an arm `V(n) =>`, and a whole character in
   a quoted source text (*Fixed: what the compiler says*, below).
 - The hint of `cyrius check` on an undefined name of the stdlib names `--with-deps`.
 
@@ -147,11 +164,19 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - `return idv<Bx<TT>>(b).v;` from a function that returns `TT`.
 - A generic that is right at the types it is used at, and wrong only at one that nothing uses it at: with a struct passed, copied, stored or returned.
   And `case 1: z = mk();` with `var z = x;` in one that is used at a struct and reads no field of its `T`.
-- A generic that is used at an integer and puts a struct in a field that is a struct at every type, `r.u = mk();` of an `r: F<T, TT>`.
+- A generic that is used at an integer and puts a struct in a field that is a struct at every type, `r.u = mk();` of an `r: F<T, TT>`. And one with a
+  literal that is right only at a struct, `Box<T> { 7, 8, 5 }`, used at such a struct.
 - A `match` with an arm `V(n) =>` over an untyped copy of a `T`, `var y = x;`, or over a `T` that a closure captured, in a generic that is used at the
   enum alone.
 - `s.m(&q)`, a generic method's `*B<S>`, for a parameter `*B<S>`; `var l: B<S> = *s.m(&q);` and `var a, b = s.m(&q).v.two();`; and a method's `B<T>`
-  at a float or a narrow integer, given to a generic function. And `h.at = g<P>(o);`, which could be refused where it was the first such call.
+  at a float or a narrow integer, or its `D<T, U>` at a struct and one of these, given to a generic function. And `h.at = g<P>(o);`, which could be
+  refused where it was the first such call.
+- `(s.m<S, i64>(&q, 1))`, a method with two type arguments in parentheses, and such a call in `return ( .. );`, as a named argument, in front of a
+  default, in a tuple and in a literal. `|n| pk<i64, i64>(n, 2) + b`, a closure that reads a variable behind such a list.
+- In a closure `if (c) { &g } else { p }` with a captured `p: *S`; `idp(&s).b`; and `s.b` of a captured `s` where a global is named `b`.
+- A vector, a `dyn` and two values from a method on a global `gp: *S`, `var a, b = gp.mm<i64>(5);`.
+- `fncallN(&f, ..)` as a branch of an `if` value beside a struct of 8 bytes or less, or beside a float.
+- `box(name(1))`, a generic function that is given a call of a function that returns a `cstring` or several values.
 - A `Two<Vec<i64>, i32>` passed to a parameter, returned from a function, or declared for a call's result, of that type, which was refused as another
   type. A struct stored in the `b` of a `Two<Vec<i64>, Pt>`, and the field of what such a call gives, `snd<Vec<i64>, Pt>(v, p).x`.
 
@@ -329,6 +354,9 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - **A generic keeps its i64 instance when a struct goes into a field that is a struct at every type.** With `struct F<T, U> { u: U; v: T; b: Bx<T>; }`
   the stores `r.u = mk();` of an `r: F<T, TT>` and `r.b = bx(x);`, and such an element of a literal, made a call `h(5)` *generic 'h' has no i64 (or
   other scalar) instance*. It compiles now. A struct over 8 bytes in a field of the type `T` itself, `r.v = mk();`, is refused as before.
+- **A literal that is right at a struct alone is judged where the generic is used.** `Box<T> { 7, 8, 5 }` is `{ {7, 8}, 5 }` where `T` is a struct of
+  two words, and one element too many where it is an integer. It was *expected '}', got number 5* where it is written, whatever the generic was used
+  at. Now a use at an integer has that error.
 - **A generic's pointer to a struct of two types steps the struct's size at an integer.** `fn f<T>(p: *Two<T, P>, n: T): i64 { return tp(*p); }`,
   called with a 5, crashed on every target, and `p + 1` moved 16 bytes where the struct has 24, with no message. `*Two<T, i32>` and `*Bx<Bx<T>>` had
   the same. At any other type, and through a local, it was right.
@@ -394,12 +422,50 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   `q: B<S>`, where `S` has 16 bytes, `take(*s.m(&q))` died with SIGSEGV and `var l: B<S> = *s.m(&q);` was refused. A generic function that is given
   `s.m(&q)` ran for an i64, with no message: in `width` the `sizeof(T)` was 8, and `b.n` was read inside the `S`. So it was for a method that returns
   a `*T`: `rd(s.pp(&n))` with an `n: i32` read 8 bytes at `n`, and at an f64 its result was an integer to `* 2.0`, with a warning. And a method's
-  `B<T>` at an f64 or an i32 was refused as the argument of a generic function. Each is what it is for a function that is no method now.
+  `B<T>` at an f64 or an i32 was refused as the argument of a generic function. So was a method's `D<T, U>` where one of the two is a struct and the
+  other is not, `w2(o.mk(p, 1.5))`, and `width(o.mk(p, f).u)` was 8 for an f32. Each is what it is for a function that is no method now.
   - ⚠ So it is refused where a function's is: `s.m(&q)` for a `*B<i64>` or a plain `*B`, a `*B<f64>` for a `*B<i64>` too, and `val(s.m(&q))` with
     `fn val<T>(b: *B<T>): i64 { return b.v; }`, which gave the struct's first word.
 - **A chain that ends in a generic method with its type list is read as it is without the list.** `o.s = *o.p.m<i64>(5);` copied one word and
   `var l: S = *o.p.m<i64>(5);` died with SIGSEGV, both with no message; `*o.p.m(5)` was right. ⚠ `takez(o.p.m<i64>(5))`, where `takez` takes another
   struct's pointer, and `return *o.p.m<i64>(5);` from a function that returns `i64` are refused now, as without the list.
+- **The comma in a generic method's list of type arguments separates no arguments.** With `fn k<A, B>(self, a: A, b: B): i64`, the call
+  `h(g.k<i64, i64>(1, 2), 5, g)` of an `fn h<T>(n: i64, z: i64, x: T)` ran for the type of the 5, with no message. `(s.m<S, i64>(&q, 1))` was read as
+  a tuple literal and refused. So were `return (s.k<i64, i64>(1, 2));`, a named argument and a default behind such a call, and one as an element of a
+  literal. A function that is no method was right there. An expression closure's body ended at that comma for both: in `|n| pk<i64, i64>(n, 2) + b`
+  the `b` was an undefined variable.
+- **`*o.at<i64>(1)` reads and writes what the method's pointer points at.** With `fn at<T>(self, k: T): *i32`, `*o.at<i64>(1) = 5;` wrote eight bytes
+  and overwrote the value behind it, and `*o.at<i64>(1)` read eight, both with no message. Without the list, and for a function that is no method, it
+  was right.
+- **A method on a global pointer to a struct is read as on a local one.** With `var gp: *S`, `var v = gp.rs(3)?;` of a method that returns a `: stack`
+  enum died with SIGSEGV, with no message. `var a, b = gp.mm<i64>(5);`, and a vector or a `dyn` from its method, were refused. `(*pp).rs(3)?` with a
+  `pp: **S` crashed in a function too.
+  - ⚠ `var v = gp.rs(5);`, one name for two values, gave the tag, and `var n: i64 = gp.vv(5);` of a vector gave one of its lanes. Both are refused
+    now, as on a local: *a `: stack` enum returns two values — bind both*, *vector return type does not match the declared type*.
+- **In a closure a captured pointer or struct is what it is outside.**
+  - `var v: S = p;` with a captured `p: *S` made `v` another name of the struct that `p` points at, so a write to `v` reached it, with no message. It
+    is a copy, as outside the closure since 6.7.0.
+  - `if (c) { &g } else { p }` was refused over 8 bytes. At 8 bytes or less `var x: Q = if (c) { p } else { r };` held an address, with no message.
+  - `width(&s)` of a captured `s`, with `fn width<T>(p: *T)`, ran for an i64, with no message, and `idp(&s).b` was refused.
+  - `|x| s.b + x` was *'s' is not an enum* where a global is named `b`, and so was a method's name, `s.k(x)`. `Col.Blue` of a captured struct `Col`
+    was the value of an enum `Col`'s `Blue` where there is one, with no message.
+  - ⚠ So a closure is refused what the function is: a struct of 8 bytes or less beside a captured pointer in an `if` value, which gave the address,
+    and `rd(&s)` with `fn rd<T>(p: *T): i64 { return *p; }`, which gave the struct's first word.
+- **A branch `fncallN(&f, ..)` of an `if` value is what `f` returns**, a struct of 8 bytes or less or a float, as `f(..)` and `callptr(&f, ..)` are.
+  Beside a struct or a float it was refused as an integer. Two of them for a struct,
+  `var b: Q = if (c) { fncall1(&mk, 6) } else { fncall1(&mk, 7) };`, died with SIGSEGV, with no message, and two that give an `f64` were integers to
+  `* 2.0`, with a warning.
+  - ⚠ An `if` value of such calls alone is that struct, and is refused where a struct is, as in `(..) + 1`. Beside an integer such a branch is its
+    word, as before.
+- **A field of a call's result is copied whole, whatever stands among the call's arguments.** With a struct of 16 bytes in the field `s`,
+  `h.s = f(g(x)).s;` copied one word, and `sum(f(g(x)).s)` and `var p: P = f(g(x)).s;` died with SIGSEGV, all with no message. That was so where `g`
+  is a generic function's first call at its type, or an `#inline` function, or where a closure is given there, and its body assigns something. At such
+  a first call `x = g(o);` with an f32 `x` kept the bits of the f64 that `g` returns, where the last assignment in its body is a `k += 4;`.
+- **A generic function takes a call that gives a `cstring`, or several values, as it takes an i64.** `box(name(1)).n` with `fn box<T>(x: T): Box<T>`
+  was refused in the body of `box`: *generic type-args must be a scalar ..*. `box(s)` with a variable `s: cstring` was right.
+- **What a method returns as a `Str` is not taken for a `dyn`.** `show(s.name())` with `fn show(d: dyn Sh)` crashed, with no message. It is *cannot
+  form dyn Sh from this expression ..* now, and a function's `Str`, `show(name(s))`, was refused already. A variable,
+  `var t: Str = s.name(); show(t)`, is right where the trait has an `impl` for `Str`.
 - **A field takes the value of a generic function's first call as it takes any other.** The store was made as if it went to the last field that the
   body of `g` names. With `struct S { a: i32; b: i32; }`, `s.a = g(p);` wrote eight bytes and overwrote `s.b`, with no message, where that field was a
   pointer. Where it was none, a struct that `g` returns was not copied through a `*P` field, and the program could crash. A store into a struct field
@@ -407,9 +473,11 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
 - **Many assignments between pointers to structs compile in time that grows with their number.** Each `p = q;` read back over every statement before
   it: 8,000 in one function took 13.4 G instructions and take 0.28 G. So do calls of a generic method inside each other, `o.id(o.id(o.id(x)))`. Each
   one more doubled the work: sixteen took 830 M instructions and take 3 M.
-- **Two broken programs no longer kill the compiler.** Each got its errors, and then the compiler died with SIGSEGV. One has two generic structs that
-  hold each other, `struct A<T> { v: B<T>; }` and `struct B<T> { w: A<T>; }` with a `var g: A<S>;`. The other calls a generic whose parameter list has
-  no `)`, `fn idp<U>(x: *U+: *U`, in a generic whose own list of types is broken. The exit code is 1 now.
+- **Three broken programs no longer kill the compiler.** Each got its errors, and then the compiler died with SIGSEGV. One has two generic structs
+  that hold each other, `struct A<T> { v: B<T>; }` and `struct B<T> { w: A<T>; }` with a `var g: A<S>;`. Another calls a generic whose parameter list
+  has no `)`, `fn idp<U>(x: *U+: *U`, in a generic whose own list of types is broken. The third stores a struct over 8 bytes in a `Vec<i64>` field,
+  `w.l = mkp();`, and died in the middle of the message. The exit code is 1 now, and the message is whole: *cannot assign 'w.l: Vec' from 'mkp', which
+  returns the struct 'P' ..*.
 
 ### Fixed: `CYRIUS_IR=3`
 
@@ -431,13 +499,16 @@ had both. Random programs found them.
   - An empty type argument, `Bx<,P>`. It added *'Bx' takes 1 type argument, 2 given*.
   - `return if (c) { a } else { b };` from a function that returns a struct over 16 bytes. It added *unexpected else*.
   - An error that names `*p` in the body of a generic. It came again for each type the generic is used at.
-- **Four errors name what is wrong:**
+- **Six errors name what is wrong:**
   - `return t.gm<TT>(x);` from a function that returns `i64` named the argument, *'x' returns the struct 'TT'*. It names the method, *'TT.gm'*.
   - A refused store behind a label is named without it. It was *cannot assign 'case 1: a[1]: i64' from ..*.
   - *cannot return '\*p', which is the struct 'Z', from 'f', which returns '\*P'* ends with *return it from a fn returning '\*Z', or bind a field*. It
     said to return `p` itself, which is refused now.
   - `h.k += g(t);` with a `k: i32` and a `g` that returns a struct is *cannot assign 'h.k: i32' from 'g' ..*. It could name another type, that of a
     field in `g`'s own body.
+  - `return gk<S>(o);` of a vector, from a function that returns `i64`, is *a vector value cannot be returned as i64 - 'gk' returns a vector*, at the
+    call. It could name a word of `gk`'s own body, *'enum' returns a vector*, and stand there.
+  - A struct for a field `l: Vec<P>` is refused for a `Vec`. The message named an `i8` or an `i16`.
 - **`match sizeof(P)` with an arm `V(n) =>` is refused with a message**, and so is one over `offsetof(..)` or `mulh64(..)`. The exit code was 1 with
   no word said. It is the arm's error, *a match arm names a variant ..*, as over any integer.
 - **A quoted source text is whole.** `Rect(' ', '#')` was written `Rect(' , ' )`. One of more than 960 bytes ends in ` ..`; it was cut there with no
