@@ -13,6 +13,9 @@
 # with `y: T`, called at an i64, gave the struct's first word, silently, and `case 1: z = mk3();` of an untyped copy of a T
 # was refused at a struct, where it copies.
 #
+# AND WHERE THE LABEL'S VALUE HAS A BRACE. The walk back from the `=` stops at a `}`; in `case if (K == 3) { 1 } else { 2 }, 1:` that is the label's
+# own, and `, 1: y` was read as the statement.
+#
 # ROWS (every error line a program gets, on every target): each store in L behind each label in B, against the same store with
 # no label. The second list's stores are in a generic called at an i64 ("no i64 (or other scalar) instance"), and then at a
 # struct: no error, no warning (their values: V36 of tests/tcyr/crossos/generic_struct_only_lines.tcyr). A pointer to
@@ -22,6 +25,8 @@
 # mutant: one_label_stepped src/frontend/parse/decl/vector.cyr _vsl_lbl "    while (s < eq) {" => "    if (s < eq) {" -> "case 2: case K: s.a = mk2(4, 7); (x86"
 # mutant: colon_of_a_group src/frontend/parse/decl/vector.cyr _vsl_lbl "while (t != 49 || d > 0) {" => "while (t != 49) {" -> "case kf(1, n: 2): s.a = mk2(4, 7); (x86"
 # mutant: colon_left_alone src/frontend/parse/decl/vector.cyr _vsl_lbl "        if (t != 49) {\n" => "        if (0 == 0) {\n" -> "case if (K == 3) { 1 } else { 2 }: s.a = mk2(4, 7); (x86"
+# mutant: label_end_is_the_statement src/frontend/parse/decl/vector.cyr _vsl_sbeg "_vsl_lbl(S, _vsl_lrest(S, k + 1, eq), eq)" => "_vsl_lbl(S, k + 1, eq)" -> "case if (K == 3) { 1 } else { 2 }, 1: s.a = mk2(4, 7); (x86"
+# mutant: label_end_at_a_groups_colon src/frontend/parse/decl/vector.cyr _vsl_lrest "        if (d == 0) {\n" => "        if (0 == 0) {\n" -> "case if (K == 3) { 1 } else { 2 } + kf(1, n: 2), 1: s.a = mk2(4, 7); (x86"
 # mutant: label_opens_nothing src/frontend/parse/fn/generic.cyr _gs_sopen "    if (_vsl_sbeg(S, i) == i) { return 1; }\n" => "" -> "generic: case 1: *p = mk3(); (x86"
 # mutant: gen_assign src/frontend/parse/fn/generic.cyr _gs_asg_sres "    if (pt == 49) { if (_gs_sopen(S, i) == 0) { return 0; } }" => "    if (pt == 49) { return 0; }" -> "generic: case 1: y = mk3(); (x86"
 # mutant: gen_op_assign src/frontend/parse/decl/handle.cyr _gs_cop_asg "    if (pt == 41 || pt == 3) { return 0; }" => "    if (pt == 41 || pt == 3 || pt == 49) { return 0; }" -> "generic: case 1: y += mk3(); (x86"
@@ -81,6 +86,8 @@ case 2: case K:
 case (K):
 case kf(1, n: 2):
 case if (K == 3) { 1 } else { 2 }:
+case if (K == 3) { 1 } else { 2 }, 1:
+case if (K == 3) { 1 } else { 2 } + kf(1, n: 2), 1:
 case 4: y = 2; case 1:
 case 6, 1:
 END
@@ -118,7 +125,7 @@ END
 done
 
 echo
-floor=945   # on 7 targets: 7 stores and a generic's 9 behind 8 labels, 7 at a struct
+floor=1169   # on 7 targets: 7 stores and a generic's 9 behind 10 labels, 7 at a struct
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 echo "PASS: $G — $GATE_ROWS rows: a store right behind a label says what it says behind another statement"
