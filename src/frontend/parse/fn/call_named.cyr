@@ -267,7 +267,6 @@ fn _targs_var(S, a, e): i64 {
             var n = TOKVAL(S, a);
             if (GINFN(S) == 1) { if (FINDLOCAL(S, n) >= 0) { return 1; } }
             if (_lc_find(S, n) >= 0) { return 1; }
-            if (_cl_pre == 1) { if (_cl_shadow_find(S, n) >= 0) { return 1; } }
             if (_cl_capturing == 1) { if (_cl_snap_find(S, n) >= 0) { return 1; } }
             if (_findvar_core(S, n) >= 0) { return 1; }
         }

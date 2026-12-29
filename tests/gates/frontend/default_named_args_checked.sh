@@ -97,8 +97,8 @@
 #      free fn's too, so what it reads behind the call was not captured (undefined variable); GC14 a literal's element
 #      ended there (refused); GC15 a list of generic bodies' `T`. Controls: GC16 a field is compared, `p.n < A, B > (3)`,
 #      with A and B a struct and a variable each; GC17 in a generic, read before its names are bound
-#      GC18 - GC20: the variables may be local consts, and in an expression closure the enclosing fn's names and the closure's own
-#      parameters are read as the body will read them (the first cut bound T from `Hi > (3)`, and Lo was undefined)
+#      GC18 - GC20: the variables may be local consts, and in an expression closure the enclosing fn's names are read as the body
+#      will read them (the first cut bound T from `Hi > (3)`, and Lo was undefined)
 #   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_IR=3 and CYRIUS_DCE=1, then
 #      aarch64 (qemu), cx (cxvm) and PE (wine), each with the full assertion count (cx: less the rows
 #      under `#ifndef CYRIUS_TARGET_CX`, derived); AC the same six legs for
@@ -223,7 +223,6 @@
 # mutant: method_list_unread src/frontend/parse/fn/call_named.cyr _targs_copen "    if (TOKTYP(S, q - 1) != 41) { return _tup_gopen(S, q); }" => "    return _tup_gopen(S, q);" -> "GC9"
 # mutant: field_is_a_list src/frontend/parse/fn/call_named.cyr _targs_copen "        if (_mtargs_at(S, t, q) == 0) { return 0 - 1; }\n" => "" -> "GC16"
 # mutant: local_const_is_no_variable src/frontend/parse/fn/call_named.cyr _targs_var "            if (_lc_find(S, n) >= 0) { return 1; }\n" => "" -> "GC18"
-# mutant: closure_parameter_is_no_variable src/frontend/parse/fn/call_named.cyr _targs_var "            if (_cl_pre == 1) { if (_cl_shadow_find(S, n) >= 0) { return 1; } }\n" => "" -> "GC19"
 # mutant: enclosing_names_unread src/frontend/parse/expr/closure.cyr _cl_targs "    _cl_capturing = 1;\n" => "" -> "GC19"
 # mutant: any_words_are_types src/frontend/parse/fn/call_named.cyr _targs_copen "    if (_tylist_fl(S, q + 2, c) == 0) { return 0 - 1; }\n" => "" -> "GC17"
 # mutant: closure_body_ends_in_a_list src/frontend/parse/expr/closure.cyr _cl_prescan_body "if (o > 0) { STI(S, o - 1); }" => "" -> "GC13"

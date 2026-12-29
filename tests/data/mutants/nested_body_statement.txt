@@ -1,6 +1,6 @@
 # nested_body_statement.txt - 6.8.6: a body compiled or replayed inside a statement's value leaves the statement around it as it
 # was (`_fnst_put_val`, `_fnst_get_val`). Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
-statement_field_lost src/frontend/parse/state.cyr _fnst_get_val "    _fla_want = load64(b);\n" => "" -> crossos/struct_pointer_stores.tcyr "an assignment: nothing was copied through 6.8.5"
+statement_field_lost src/frontend/parse/state.cyr _fnst_get_val "    _fla_want = load64(b);\n" => "" -> crossos/struct_pointer_stores.tcyr "a field of a call's result: nothing was copied through 6.8.5"
 statement_value_start_lost src/frontend/parse/state.cyr _fnst_get_val "    _asg_ti = load64(b + 56);\n" => "" -> crossos/struct_pointer_stores.tcyr "an f64 into an f32 name is rounded: its bits were kept through 6.8.5"
 replayed_body_keeps_none src/frontend/parse/fn/inline.cyr _inl_replay_body "    _fnst_get_val(&vb);\n" => "" -> crossos/struct_pointer_stores.tcyr "... a replayed body"
 nested_fn_keeps_none src/frontend/parse/state.cyr _fnst_restore "    _fnst_get_val(b + 352);\n" => "" -> crossos/struct_pointer_stores.tcyr "... a global"

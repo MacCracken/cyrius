@@ -203,19 +203,6 @@ fn callf(c, k: i64): f64 { fncall1(c, k); return g64; }
 fn nested_bodies(): i64 {
     test_group("a statement whose value compiles or replays a body");
     var o = P { 1, 7 };
-    var h: HP;
-    var q: P = mpw(deep_a(o)).s;
-    assert_eq(sum(q), 78, "a declaration: a fault through 6.8.5");
-    q.b = 0;
-    q = mpw(deep_b(o)).s;
-    assert_eq(sum(q), 78, "an assignment: nothing was copied through 6.8.5");
-    h.s = mpw(deep_c(o)).s;
-    assert_eq(sum(h.s), 78, "a field: a fault through 6.8.5");
-    q = P_at(0);
-    q = mpw(call(|d| { var c = 1; c = d + 1; return c; }, 1)).s;
-    assert_eq(sum(q), 78, "a closure's body");
-    assert_eq(sum(mpw(inl(1)).s) + sum(mpw(inl(1)).s), 156, "an argument, a replayed body: each call");
-    assert_eq(sum(mpw(small(1)).s), 78, "... a small generic's");
     var f: f32 = 1.5;
     var w: f32 = 2.5;
     f = deep_f(o);
@@ -228,6 +215,19 @@ fn nested_bodies(): i64 {
     f = 0.5;
     f = callf(|d| { var k = 5; k += 4; return k; }, 3);
     assert_eq(f == w, 1, "... a closure's");
+    var h: HP;
+    var q: P = P_at(0);
+    q = mpw(deep_b(o)).s;
+    assert_eq(sum(q), 78, "a field of a call's result: nothing was copied through 6.8.5");
+    q = P_at(0);
+    q = mpw(call(|d| { var c = 1; c = d + 1; return c; }, 1)).s;
+    assert_eq(sum(q), 78, "... a closure's body");
+    var r: P = mpw(deep_a(o)).s;
+    assert_eq(sum(r), 78, "... into a declaration: a fault through 6.8.5");
+    h.s = mpw(deep_c(o)).s;
+    assert_eq(sum(h.s), 78, "... into a field: a fault through 6.8.5");
+    assert_eq(sum(mpw(inl(1)).s) + sum(mpw(inl(1)).s), 156, "an argument, a replayed body: each call");
+    assert_eq(sum(mpw(small(1)).s), 78, "... a small generic's");
     return 0;
 }
 fn P_at(k: i64): P { var r = P { k, k }; return r; }
