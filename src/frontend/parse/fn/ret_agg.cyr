@@ -116,6 +116,14 @@ fn _ret_err(S, msg, len): i64 {
     ERR_MSG(S, msg, len);
     return _rth_close(S, w);
 }
+# ⛔ 6.8.6 — `return if (c) { a } else { b };` IN SUCH A FN IS ONE ERROR. The arm went on past the refused `if`, so the resync met
+# the value's own `else` and said "unexpected else" too. The cursor to the value's end. CHANGELOG [6.8.6]
+fn _ret_big_if(S): i64 {
+    var e = _hl_dx_end(S, GTI(S), _ret_term);
+    _ret_err(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
+    if (e >= 0) { STI(S, e); }
+    return 0;
+}
 # The retptr class (`_cur_fn_ret_stash` > 0): the value copied into our caller's buffer.
 fn _ret_struct_big(S): i64 {
     _ret_peel(S);
@@ -127,6 +135,7 @@ fn _ret_struct_big(S): i64 {
     if (srn_lli < 0) { srn_lli = _slit_ret(S); }   # 6.7.14 (D12 (a)): `return P { .. };`, by name
     # 6.8.0: the refusals name a global and a field beside a local and a call, as a35 takes them. CHANGELOG [6.8.0]
     if (srn_lli < 0) {
+        if (PEEKT(S) == 15) { return _ret_big_if(S); }
         if (PEEKT(S) != 2) {
             _deref_inl_tok(S, GTI(S), _hl_dx_end(S, GTI(S), _ret_term));   # 6.8.0 (a22): `return *t;` names its `*`
             _ret_err(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);

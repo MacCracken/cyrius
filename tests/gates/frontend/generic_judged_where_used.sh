@@ -105,6 +105,8 @@
 # mutant: struct_return_pointer src/frontend/parse/fn/def.cyr _ret_ptr_refuse "    var w = _rth_open(S);" => "    var w = 0;" -> "T struct-return-pointer"
 # mutant: struct_return_loud src/frontend/parse/fn/ret_agg.cyr _rth_close "    _panic = 1;\n" => "" -> "T struct-return-stepped"
 # mutant: struct_return_cursor src/frontend/parse/fn/ret_agg.cyr _rth_end "    STI(S, _hl_dx_end(S, st, 5) + 1);\n" => "" -> "T struct-return-over-a-closure"
+# mutant: struct_return_if_held src/frontend/parse/fn/ret_agg.cyr _rth_at "    if (TOKTYP(S, _ie_unparen(S, st, e)) == 15 && STRUCTSZ(S, rs - 1) > 8) { return 0; }" => "" -> "E struct-returned-if"
+# mutant: struct_return_if_twice src/frontend/parse/fn/ret_agg.cyr _ret_struct_big "        if (PEEKT(S) == 15) { return _ret_big_if(S); }\n" => "" -> "E struct-returned-if"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=generic_judged_where_used
@@ -544,6 +546,7 @@ struct-declared-another~fn g<T>(x: T): i64 { var c: One<T> = pxmk^(); return 1; 
 struct-literal-short~fn g<T>(x: T): i64 { var y = Nt { 1, 3 ^}; return y.k; }~SHORT
 struct-returned-another~fn g<T>(b: One<T>): Px<TT> { return ^b; }~RETID
 struct-returned-its-own-T~fn g<T>(x: T): Px<T> { return ^x; }~RET9 Px x
+struct-returned-if~fn g<T>(x: T, n: i64): Tz { return ^if (n) { x } else { x }; }~RETW
 ROWS
 { cat "$T/pre"; printf 'fn plain(n: i64): i64 { return n; }\nfn count<U>(z: U): i64 { return 1; }\nfn pick<U>(z: U, n: i64): U { return z; }\n'; } > "$T/epre"
 NE=$(($(wc -l < "$T/epre") + 1))
@@ -555,7 +558,7 @@ while IFS='~' read -r row gen codes; do
     wants "$NE" "$gen" "$codes"
     for f in $FEW; do comp "$f" "$T/e.cyr"; refused "E $row" "$f"; done
 done < "$T/erows"
-[ "$erow" -ge 44 ] || bad "E: $erow rows were read (floor 44)"
+[ "$erow" -ge 45 ] || bad "E: $erow rows were read (floor 45)"
 
 # ── O ── (`object;` and `shared;` are x86_64 ELF's alone)
 # `one` and `two` bind each other, and `two` is written above what makes it one of these.
