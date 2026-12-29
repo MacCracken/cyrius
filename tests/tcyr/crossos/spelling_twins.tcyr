@@ -10,6 +10,9 @@
 #       pointer: `var x = (l).f(5);` was an integer (a wrong value with a warning), `(l).q(5)`'s `x.v` refused
 #   M*  C2: a multi-value method with its type list in a generic, on a receiver the generic's read of its own text gives no type:
 #       `var a, b = (*pp).m<i64>(5);` was refused where the generic is written, called or not
+#   D*  D4: a call whose argument is a closure with a block for its body: the reading of what the call gives ended at the first
+#       `;`, the closure's: `(*mkpq(ap(|d| { .. }, 1))).b` and `W { 1, *mkpq(..) }` were refused, and `o.s = (*mkpq(..));` stored
+#       an address
 #   F*  C3: a forwarder of a `: stack` pair, below its caller, on a receiver in parentheses: `(*gpf()).rg(3)`, `(gp + 0).rg(3)`.
 #       SIGSEGV, for the caller's `?` took the call for a boxed Result
 #
@@ -100,6 +103,25 @@ fn m6<T>(x: T) { var a, b = (*(&x)).mm<i64>(5); return a * 10 + b; }
 fn m7<T>(pp: **T) { var c = || { var a, b = (*pp).mm<i64>(5); return a * 10 + b; }; return fncall0(c); }
 fn m8<T, U>(p: *T, u: U) { var a, b = tw_id<T>(p).mm<U>(u); return a * 10 + b; }
 fn tw_mun<T>(pp: **T) { var a, b = (*pp).mm<i64>(5); return a * 10 + b; }
+
+# ── D ── the plain one gives `ap` an expression closure
+struct TwW { n: i64; s: TwS; }
+var tw_n = 0;
+var tw_h2: TwS = TwS { 5, 6 };
+fn tw_mk(k: i64): *TwS { return &tw_h2; }
+fn tw_ap(c, k: i64): i64 { return fncall1(c, k); }
+fn d1() { return (*tw_mk(tw_ap(|d| d + 3, 1))).b; }
+fn d2() { return (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).b; }
+fn d3() { var o: TwW; o.s = (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))); return o.s.b; }
+fn d4() { var v = TwW { 1, *tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1)) }; return v.s.b; }
+fn d5() { var v = TwW { (*tw_mk(tw_ap(|d| { var z = 0; for (var i = 0; i < 2; i += 1) { z += 2; } return z; }, 1))).b, tw_h2 }; return v.n; }
+fn d6() { var a, b = (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).mm(6); return b + a - 5; }
+fn d7() { var x = (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).f(7); return f64_to(x); }
+fn d8() { if ((*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).b == 6 && tw_n == 2) { return 6; } return 1; }
+fn d9() { var c = |k| { var o: TwW; o.s = (*tw_mk(tw_ap(|d| { tw_n = k; return 4; }, 1))); return (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).b * 10 + o.s.b; }; return fncall1(c, 7); }
+fn d10<T>(p: *T) { return (*tw_id2(p, tw_ap(|d| { tw_n = 2; return 4; }, 1))).b; }
+fn tw_id2<T>(p: *T, k: i64): *T { return p; }
+var zd1 = (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).b;
 
 # ── F ── q's `?` stands above the forwarder it reads
 fn f1q() { var v = f1()?; return TwOk(v); }
@@ -215,6 +237,15 @@ assert_eq(m2(&tw_gp) * 1000 + m3(&tw_gp), 15015, "M2 (*pp).mm<i64>(5), and (*(*p
 assert_eq(m4(&tw_g) * 1000 + m5(&tw_g), 15015, "M3 (*tw_id(p)).mm<i64>(5), ((p + 0).mm<i64>(5))");
 assert_eq(m6(tw_g) * 1000 + m7(&tw_gp), 15015, "M4 (*(&x)).mm<i64>(5), and in a closure of the generic");
 assert_eq(m8(&tw_g, 5), 15, "M5 tw_id<T>(p).mm<U>(u)");
+
+test_group("D a closure with a block for its body, among the arguments");
+assert_eq(d1() * 10 + d2(), 66, "D1 the plain one, and (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).b");
+assert_eq(d3(), 6, "D2 o.s = (*tw_mk(..)); copies the struct");
+assert_eq(d4() * 10 + d5(), 66, "D3 the two elements of a literal");
+assert_eq(d6() * 10 + d7(), 66, "D4 a multi-value method and an f64 method on it");
+assert_eq(d8(), 6, "D5 in a condition, and the closure ran");
+assert_eq(d9(), 66, "D6 in a closure");
+assert_eq(d10(&tw_h2) * 10 + zd1, 66, "D7 in a generic, and at top level");
 
 test_group("F a forwarder below its caller, its receiver in parentheses");
 tw_f_rows();

@@ -13,6 +13,8 @@
 #   C2+ ... and not filed: no call of the generic at all; a method behind a call's result
 #   C3  a forwarder of a `: stack` pair below its caller, on `(*gpf())`: SIGSEGV before
 #   C3+ ... and not filed: on a pointer plus or minus n that is no bare name, on `*pp` where pp is one, through `callptr(&f)`
+#   D4  a dereferenced call with a block closure among its arguments: refused before, *a field is read only from a struct value ..*
+#   D4+ ... and not filed: `o.s = (*mk(..));`, which stored the address with no message, and an element of a literal
 #
 # Each spelling beside its plain one, at top level, in a fn, in a closure and in a generic, on real machines too:
 # tests/tcyr/crossos/spelling_twins.tcyr. D3, two files: row T of struct_named_cstring.sh.
@@ -25,6 +27,8 @@
 # mutant: zone_callee_chain_unread src/frontend/parse/decl/handle.cyr _gzf_res "        if (_mchain_at(S, _call_close(S, ko) + 1) == 1) { return _gzf_chain(S, b, e); }" => "" -> "C1+e (x86"
 # mutant: zone_callptr_unnoted src/frontend/parse/decl/handle.cyr _gzf_reg " && _tok_callee(S, ti) == 0" => " && t != 2" -> "C1+f (x86"
 # mutant: type_list_hides_the_method src/frontend/parse/decl/receive.cyr _dt_chain_m "    var m = _tcb_group(S, i - 1);" => "    var m = _tok_open_back(S, i - 1) - 1;" -> "C2 (x86"
+# mutant: closure_ends_the_operand src/frontend/parse/decl/handle.cyr _hl_dx_end "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4 (x86"
+# mutant: closure_ends_the_element src/frontend/parse/decl/struct_lit.cyr _slit_eend "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4+b (x86"
 # mutant: dereferenced_receiver_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_arg(S, a, ti, b + 1, 1)); }   # `(*gpf()).m(..)`, `(*o.p)`, `(*(&g))`\n" => "" -> "C3 (x86"
 # mutant: operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_ta_arith "    return _tok_ta_opnd(S, a, i, b, e);" => "    return 0;" -> "C3+a (x86"
 # mutant: operand_chain_unread src/frontend/parse/pair_scan.cyr _tok_ta_opnd "        if (_acv_is == 1) { return _gu_okc(r); }\n" => "" -> "C3+a (x86"
@@ -178,8 +182,41 @@ fwd C3+c "(*(self.mpp() + 0))" "(*(self.mpp() + 0))"
 fwd C3+c2 "(*callptr(&gppf))" "(*callptr(&gppf))"
 fwd C3+d "(*(&gp) + 0)" "(*(&gp) + 0)"
 
+row D4 6 "(*mkpq(ap(|d| { gn = 2; return 4; }, 1))).b" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct P { a: i64; b: i64; }
+var gg: P = P { 5, 6 };
+var gn = 0;
+fn mkpq(k: i64): *P { return &gg; }
+fn ap(c, k: i64): i64 { return fncall1(c, k); }
+fn m(): i64 { return (*mkpq(ap(|d| { gn = 2; return 4; }, 1))).b; }
+alloc_init();
+syscall(60, m());
+P
+for x in 'D4+a|var o = W { 1, gg }; o.s.b = 1; o.s = (*mkpq(ap(|d| { gn = 2; return 4; }, 1))); return o.s.b;' \
+         'D4+b|var o = W { 1, *mkpq(ap(|d| { gn = 2; return 4; }, 1)) }; return o.s.b;'; do
+    cat > "$T/clo" <<P
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+struct P { a: i64; b: i64; }
+struct W { n: i64; s: P; }
+var gg: P = P { 5, 6 };
+var gn = 0;
+fn mkpq(k: i64): *P { return &gg; }
+fn ap(c, k: i64): i64 { return fncall1(c, k); }
+fn m(): i64 { ${x#*|} }
+alloc_init();
+syscall(60, m());
+P
+    row "${x%%|*}" 6 "${x#*|}" < "$T/clo"
+done
+
 echo
-floor=119   # 17 programs on 7 targets
+floor=140   # 20 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
