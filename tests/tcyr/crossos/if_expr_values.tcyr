@@ -7,6 +7,7 @@
 # statement. The refusals and the join's codegen resets are tests/gates/frontend/if_expr_checked.sh.
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
 include "lib/assert.cyr"
 
 var calls = 0;
@@ -22,6 +23,17 @@ fn mk1(n): S1 { var s: S1; s.v = n; return s; }
 fn S1_add(a: S1, b: S1): S1 { var r: S1; r.v = a.v + b.v; return r; }
 fn take1(s: S1): i64 { return s.v; }
 struct P { a; b; }
+# 6.8.6 (K9 - K13): a branch `fncallN(&f, ..)` is what f returns, a small struct or a float; it was an integer
+fn hlf(n): f64 { return f64_from(n) * 0.5; }
+var GF1 = S1 { 4 };
+var GF2: S1 = if (GF1.v == 4) { fncall1(&mk1, 6) } else { GF1 };
+fn via_fp(k): i64 {
+    var a: S1 = if (k) { fncall1(&mk1, 6) } else { fncall1(&mk1, 7) };
+    var b: S1 = if (k) { GF1 } else { (fncall1(&mk1, 8)) };
+    return a.v * 10 + b.v;
+}
+fn via_fp_f64(k): i64 { return f64_to(if (k) { fncall1(&hlf, 6) } else { 1.0 } * 2.0); }
+fn via_fp_word(k): i64 { return if (k) { fncall1(&mk1, 6) } else { 5 }; }
 const CD = 1;
 const CX = if (CD) { 10 } else { 20 };
 const CY = if (CD == 0) { 1 } elif (CD == 1) { 2 } else { 3 };
@@ -125,11 +137,21 @@ fn consts(): i64 {
     return 0;
 }
 
+fn through(): i64 {
+    assert_eq(via_fp(1), 64, "K9: { fncall1(&mk1, 6) } is a struct, beside another and beside a name");
+    assert_eq(via_fp(0), 78, "K10: ... the other branch");
+    assert_eq(via_fp_f64(1) * 10 + via_fp_f64(0), 62, "K11: { fncall1(&hlf, 6) } is an f64");
+    assert_eq(via_fp_word(1) * 10 + via_fp_word(0), 65, "K12: beside an integer it is its word, as before");
+    assert_eq(GF2.v, 6, "K13: in the declaration zone");
+    return 0;
+}
+
 fn run(): i64 {
     alloc_init();
     values();
     places();
     kinds();
+    through();
     consts();
     return 0;
 }
