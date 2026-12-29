@@ -588,9 +588,9 @@ fn _ie_struct_sid(S, bti): i64 {
             return _sarg_name_sid(S, a);
         }
     }
+    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }   # 6.8.7: a method's vector and a known callee's too, `s.vv(5)`
     var rs = _ie_icall_rs(S, a, b);
     if (rs != 0) {
-        if (_is_simd_any(S, rs) == 1) { return 0 - 1; }
         if (rs > 0 && rs < 2048) { if (_dx_plain(S, rs) == 1) { return rs; } }
         return 0;
     }

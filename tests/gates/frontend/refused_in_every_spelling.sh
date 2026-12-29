@@ -17,7 +17,7 @@
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
 # mutant: receiver_moves_the_end src/frontend/parse/decl/vector.cyr _vop_call "+ 1 == pe) { r = a; }" => "+ 1 == _ie_pe) { r = a; }" -> "C4 (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
-# mutant: vector_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "        if (_is_simd_any(S, rs) == 1) { return 0 - 1; }\n" => "" -> "A1v (x86"
+# mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -202,11 +202,15 @@ syscall(60, m());'
 with C4g "in a generic, on its own *T" "$VARG" 'fn h<T>(p: *T): i64 { return tk(@@(*p).vv(5)); }
 fn m(): i64 { return h(&g); }
 syscall(60, m());'
+with C4b "a branch: { g.vv(5) } else { (*gp).vv(5) }, which gave a lane by either spelling" "$WIDE" 'fn m(): i64 { var x = if (g.a) { @@g.vv(5) } else { @@(*gp).vv(5) }; return x; }
+syscall(60, m());'
+with C4bt "... at top level, beside an integer" "$WIDE" 'var x = if (g.a) { @@(g).vv(5) } else { 5 };
+syscall(60, x);'
 with K3 "control: where a vector is wanted it goes, whatever the receiver" 55 'fn m(): i64 { var v: i64v2 = (g).vv(5); return lane((*gp).vv(5)) * 10 + lane(v); }
 syscall(60, m());'
 
 echo
-floor=175   # 25 programs on 7 targets
+floor=189   # 27 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
