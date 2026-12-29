@@ -107,6 +107,7 @@ fn _slit_eend(S, ti): i64 {
         }
         elif (t == 31) { if (d == 0) { return i; } }
         elif (t == 5 || t == 12) { return 0 - 1; }
+        elif (t == 2 && d == 0) { var o = _targs_copen(S, i); if (o > 0) { i = o - 1; } }   # 6.8.6: a type-argument list's `,`
         i = i + 1;
     }
     return 0 - 1;
