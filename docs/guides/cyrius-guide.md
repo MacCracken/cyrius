@@ -3782,7 +3782,7 @@ is an argument like any other (`take(*p + a)`; at top level a 9-16 byte one is r
 `take(GW.s + a)` is). A `*U` of another struct is refused by name (*cannot pass '*pu' to a parameter of a
 different struct type*) at every size and into a `Str` parameter — since 6.7.11 a by-value parameter of 8
 bytes or less too (`take8(*pu)`, `take8((*pu))`, `take8(*w.pu)`, `take8(*self)` in another struct's impl:
-through 6.7.10 it compiled and passed U's bytes); the pointer `take8(pu)` still converts. The dereference is
+through 6.7.10 it compiled and passed U's bytes); the pointer `take8(pu)` is refused too (6.7.17). The dereference is
 named as the source spells it, from its `*` — `'*gu(pu)'`, `'*w.pu'`, and so in every refusal of a struct value
 dereference: a pointer of another kind (`'*gps(&s)'`), a return (`` `*gu(pu)` ``), a copy (`'*h.pu'`) — since
 6.7.16; through 6.7.15 by its operand's last name (`'pu'`, `'*s'`, `` `*pu` ``). A `*U` source that is no

@@ -5,8 +5,8 @@
 # pointer-to-another-struct-is-stored-in-a-typed-pointer-unchecked.md: no issue of its own).
 #
 # THE DEFECT (6.8.5 and before). What a store's destination is was read from its statement's first token, and right behind
-# a label that was `case`. So `case 1: s.a = mk2(4, 7);` stored a vector's first lane and `case 1: y += mk3();` added a
-# struct's first word, both with no message, where the same line behind another statement is refused (6.7.16's D100,
+# a label that was `case`. So `case 1: s.a = mk2(4, 7);` stored what the vector's call had left in a register (7 on
+# x86_64, 4 on aarch64) and `case 1: y += mk3();` added a struct's first word, both with no message, where the same line behind another statement is refused (6.7.16's D100,
 # 6.7.17's D15); and a store that was refused named the label: *cannot assign 'case 1: a[1]: i64' ..*.
 #
 # AND IN A GENERIC. The scan that says whether a generic has an i64 instance read a store only behind a `;`, a `{` or a `}`: `case 1: y = mk3();`
@@ -82,6 +82,7 @@ case (K):
 case kf(1, n: 2):
 case if (K == 3) { 1 } else { 2 }:
 case 4: y = 2; case 1:
+case 6, 1:
 END
 cat > "$T/gen" << 'END'
 y = mk3();
@@ -117,7 +118,7 @@ END
 done
 
 echo
-floor=833   # on 7 targets: 7 stores and a generic's 9 behind 7 labels, 7 at a struct
+floor=945   # on 7 targets: 7 stores and a generic's 9 behind 8 labels, 7 at a struct
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 echo "PASS: $G — $GATE_ROWS rows: a store right behind a label says what it says behind another statement"
