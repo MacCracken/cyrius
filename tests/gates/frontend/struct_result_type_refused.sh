@@ -326,7 +326,7 @@
 # mutant: M-SWA16 src/frontend/parse/decl/handle.cyr _gs_sval_hop "    if (_rbn_has(S, _gs_open, noff) == 1) { if (_gs_rebound(S, d, nm, noff) == 1) { _gsv_ud = nm; return 0; } }" => "" -> "SWAK1 kept"
 # mutant: M-SWA17 src/frontend/parse/decl/handle.cyr _gs_sval_ann "    if (_gs_ann_arr(S, at, _asa_end(S, at)) == 1) { return 0; }" => "" -> "SWAK1 kept"
 # mutant: M-SWA18 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    if (sid == 0) { return _gs_sval_sid(S, fi, r); }" => "    if (sid == 0) { return 0; }" -> "SWAB an untyped copy's field"
-# mutant: M-SWA19 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    return _gs_recv_inst(S, fi, a, r, sid);" => "    return sid;" -> "SWAE return b.v;"
+# mutant: M-SWA19 src/frontend/parse/fn/generic.cyr _gs_recv_sid "    return _gs_recv_inst(S, fi, a, r, sid);" => "    return sid;" -> "SWAB a generic struct's literal"
 # mutant: M-SWA20 src/frontend/parse/fn/generic.cyr _gs_sres_big "    if (_gs_p1end == 0) { return 0; }" => "" -> "SWAK1 kept"
 # mutant: M-SWA21 src/frontend/parse/fn/generic.cyr _gs_top_op "t == 2 || t == 1 || t == 137" => "t == 2 || t == 1" -> "SWAT return callptr(&mk);"
 # mutant: M-SWA22 src/frontend/parse/fn/generic.cyr _gs_top_op "            if (prev == 0) { if (t != 8) { return 0 - 1; } }" => "            if (prev == 0) { return 0 - 1; }" -> "SWAT return *p + *p;"
