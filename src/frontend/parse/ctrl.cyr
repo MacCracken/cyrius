@@ -647,6 +647,7 @@ fn _ie_wide_name(S, noff): i64 {
             if (lt == 0) { if (GLSPAN(S, li) >= 2) { return 1; } }   # a u128 or a slice: a 2-slot pair
             return 0;
         }
+        if (_cl_cap_vec(S, noff) != 0) { return 1; }   # 6.8.7: a closure's capture
     }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0; }

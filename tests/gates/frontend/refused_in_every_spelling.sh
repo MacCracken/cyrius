@@ -10,8 +10,10 @@
 # error and warning line of the compile, its place and its words: once at each wrong value. On every target
 #   A1 A2 A3  a branch `fncallN(&f, ..)` is what f returns: over 8 bytes (SIGSEGV), a vector, beside another kind (SIGSEGV), beside
 #             an integer (the struct's word, 6)
+#   B         a captured vector as such a branch: x was the address of the closure's copy
 #   K         what is taken as before, and what it gives
 #
+# mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "        if (_is_simd_any(S, rs) == 1) { return 0 - 1; }\n" => "" -> "A1v (x86"
 set -u
@@ -139,8 +141,34 @@ syscall(60, m());'
 with K1 "control: one struct on both sides, an integer beside an integer, and a callee held in a variable" 67 'fn m(): i64 { var p = &mi; var a: Q = if (c) { fncall1(&mk, 6) } else { mk(5) }; var x = if (c) { fncall1(&mi, 4) } else { 5 }; var y = if (c) { fncall1(p, 3) } else { 5 }; return a.a * 10 + x + y; }
 syscall(60, m());'
 
+# ── B ── a captured vector as a branch
+row B no "{ v } else { v } in a closure, v captured" "7:36: $WIDE
+7:47: $WIDE" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+fn m(): i64 {
+    var v: i64v2;
+    store64(&v, 6);
+    var f = |n| { var x = if (n) { v } else { v }; return x == 6; };
+    return fncall1(f, 1);
+}
+alloc_init();
+syscall(60, m());
+P
+with Bn "in the fn itself" "$WIDE" 'fn m(): i64 { var v: f64v2; var x = if (c) { @@v } else { @@v }; return 0; }
+syscall(60, m());'
+with Bw "beside an integer, in parentheses, two closures deep" "$WIDE" 'fn m(): i64 { var v: f64v2; var f = |n| { var h = |k| if (k) { @@(v) } else { 5 }; return fncall1(h, n); }; return fncall1(f, 1); }
+syscall(60, m());'
+with Bg "in a generic" "$WIDE" 'fn g<T>(t: T): i64 { var v: i32v4; var f = |n| if (n) { @@v } else { 5 }; return fncall1(f, 1); }
+fn m(): i64 { return g(1); }
+syscall(60, m());'
+with K2 "control: a parameter of the name, and what a pointer to the captured vector reads" 63 'fn m(): i64 { var v: i64v2; store64(&v, 6); var f = |v| if (v) { v } else { 5 }; var h = |n| { var x = if (n) { &v } else { 0 }; return load64(x); }; return fncall1(h, 1) * 10 + fncall1(f, 3); }
+alloc_init();
+syscall(60, m());'
+
 echo
-floor=84   # 12 programs on 7 targets
+floor=119   # 17 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
