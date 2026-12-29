@@ -7681,7 +7681,8 @@ the program that is tested is the one that is built. The compiler always gets it
 `cyrius build --no-dce` turns it off over the variable and the key, as `--dce` turns it on; both together are refused.
 `distlib`, `publish`, `package`, `lint` and `lsp` do not read the key: their compiler sees what the shell has. `self` and
 `pulsar` build the toolchain itself, and take neither the key nor the variable.
-`capacity` always compiles with it off: it measures the whole program, and keeps no image.
+`capacity` always compiles with it off: it measures the whole program, and keeps no image. Its note on dead code says how
+many bytes of the meter are dead (`N unreachable fns (B bytes, counted above; ..)`).
 `[build] test` (a file, a directory, or a list of either; since 6.7.6 the older spelling of
 `[test] files`, which is what `cyrius init` writes) is what a bare `cyrius test` runs FIRST,
 before every `.tcyr` under `tests/`; a file both

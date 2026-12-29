@@ -21,6 +21,9 @@
 #       same on PE. (The meter read what was left once the dead code had gone: string_data 0; D below is the compiler's half.)
 #   C6  (6.8.6) a program with a reachable undefined fn: the meter has printed before the compiler refuses it, and
 #       capacity, --check and --json exit 1 all the same, with no table in the JSON and no "ok"
+#   C7  (6.8.6) CYRIUS_DCE=1 inherited, a dead fn and a dead 200,000-byte global: capacity and --check say how many bytes
+#       are dead and give no advice on CYRIUS_DCE=1. The compiler's lines end with "set CYRIUS_DCE=1 to eliminate" and
+#       "CYRIUS_DCE=1 drops them", and this verb always compiles with it off; W3 the same on PE
 #   M   the meter (CYRIUS_STATS=1) on every other driver this host runs (tests/gates/drivers.inc; the
 #       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
 #       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
@@ -40,6 +43,8 @@
 # mutant: meter_after_fixup src/main.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   main.cyr"
 # mutant: meter_after_fixup_rv src/main_riscv64.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   main_riscv64.cyr"
 # mutant: meter_after_fixup_macho src/main_x86_macho.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   order"
+# mutant: advice_passed_on cbt/commands/capacity.cyr _cap_show "if (at > 0) {" => "if (at > n) {" -> "C7"
+# mutant: advice_of_the_hint cbt/commands/capacity.cyr _cap_advice "memeq(ln, \"  hint: \", 8) == 1" => "memeq(ln, \"  hint: \", 8) == 2" -> "C7"
 # mutant: failed_compile_counts cbt/commands/capacity.cyr cmd_capacity "if (cap_failed == 1) {" => "if (cap_failed == 2) {" -> "C6"
 # Exit 77 = could not run (the compiler is missing).
 set -u
@@ -125,6 +130,21 @@ done
 if [ -z "$c6" ]; then ok "C6  a program the compiler refuses after the meter: rc 1 for capacity, --check and --json"
 else bad "C6  a program the compiler refuses after the meter:$c6"; fi
 
+# C7: what CYRIUS_DCE=1 would do is no advice to a verb that never reads it
+{ echo 'fn user(): i64 { var big[200000]; return load8(&big + 5); }'; echo 'syscall(60, 0);'; } > "$P/big.cyr"
+said() {   # said <output>: the two lines on dead code as capacity words them, and no line of advice
+    tr -d '\r' < "$1" > "$1.l"
+    grep -q '^note: 1 unreachable fns ([0-9]* bytes, counted above; CYRIUS_DCE_VERBOSE=1 to list)$' "$1.l" \
+        && grep -qx '  hint: 200000 bytes in 1 global(s) no reachable code uses' "$1.l" && ! grep -q 'CYRIUS_DCE=1' "$1.l"
+}
+c7=""
+for f in "" --check; do for d in 0 1; do
+    rc=$(cap "$H0" "$T/c7.out" CYRIUS_DCE=$d "$H0/bin/cyrius" capacity $f big.cyr)
+    { [ "$rc" = 0 ] && stats "$rc" "$T/c7.out" && said "$T/c7.out"; } || c7="$c7 'CYRIUS_DCE=$d capacity $f' rc $rc: $(grep 'DCE\|hint' "$T/c7.out" | tr '\n' ' ')"
+done; done
+if [ -z "$c7" ]; then ok "C7  a dead fn and a dead global: counted, and no advice to set CYRIUS_DCE=1"
+else bad "C7  a dead fn and a dead global:$c7"; fi
+
 # ── M: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
 # src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
 # printed no meter, so `cyrius capacity` there said "no stats output from compiler"). ──────────
@@ -193,6 +213,12 @@ if command -v wine > /dev/null 2>&1; then
         done
         if [ "$wr" = 0 ] && [ -n "$(nums "$T/w2.0")" ] && [ "$(nums "$T/w2.1")" = "$(nums "$T/w2.0")" ]; then ok "W2  (wine) cyrius.exe capacity with CYRIUS_DCE=1: the same numbers"
         else bad "W2  (wine) cyrius.exe capacity with CYRIUS_DCE=1: '$(nums "$T/w2.1")', want '$(nums "$T/w2.0")' (rc $wr)"; fi
+        wr=0
+        ( cd "$P" && WINEPREFIX="$T/wine" HOME="$T/whm" XDG_CACHE_HOME="$T/whm/.cache" WINEDEBUG=-all CYRIUS_DCE=1 \
+            WINEDLLOVERRIDES='winemenubuilder.exe=d;mscoree=d;mshtml=d' CYRIUS_HOME="Z:$WH" CYRIUS_RESOLVED=1 \
+            timeout 300 wine "$WH/bin/cyrius.exe" capacity big.cyr ) > "$T/w3.out" 2>&1 < /dev/null || wr=$?
+        if [ "$wr" = 0 ] && said "$T/w3.out"; then ok "W3  (wine) cyrius.exe capacity with CYRIUS_DCE=1: no advice to set it"
+        else bad "W3  (wine) cyrius.exe capacity with CYRIUS_DCE=1: rc $wr: $(grep 'DCE\|hint' "$T/w3.out" | tr -d '\r' | tr '\n' ' ')"; fi
     else
         bad "W1  (wine) could not build the PE toolchain"
     fi

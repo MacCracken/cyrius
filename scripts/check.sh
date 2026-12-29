@@ -3055,7 +3055,8 @@ _chk_gate "$ROOT/tests/gates/toolchain/cli_env_one_reader.sh"
 # CYRIUS_STATS=1 injected first (`_cc_child_envp`); its `/bin/sh -c "CYRIUS_STATS=1 <cc>"` split a
 # home with a space in it ("compile failed — no capacity numbers"). Wine row W1 SKIPs without wine.
 # 6.8.6: with CYRIUS_DCE=1 the meter and the warning of a nearly full table count the whole program too, for they run
-# before FIXUP in each native driver; a program refused after the meter is still rc 1.
+# before FIXUP in each native driver; a program refused after the meter is still rc 1. And capacity does not pass on the
+# compiler's advice to set CYRIUS_DCE=1.
 _chk_gate "$ROOT/tests/gates/toolchain/capacity_spawn_argv.sh"
 # 6.6.12 (B10: S-B1) — cbt `_macho_fill_environ` returns <= cap - 1 and keeps only WHOLE entries.
 # Its per-entry NUL was stored unconditionally, so a macOS environment larger than the buffer

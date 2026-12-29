@@ -8,6 +8,42 @@
 # Compiles source under CYRIUS_STATS=1, parses stats from stderr.
 # --check: exit 1 if any table >= 85%. --json: machine-readable output.
 
+# The compiler ends its note on unreachable fns, and the static-data warning's `hint:`, with what CYRIUS_DCE=1 would do
+# about them. This verb always compiles with it off (`_cfg_dce_verb`), so `CYRIUS_DCE=1 cyrius capacity` told the user
+# to set what was set. Where that advice starts in the line `ln` (`len` bytes, no LF), or 0. CHANGELOG [6.8.6]
+fn _cap_advice(ln, len): i64 {
+    var what = 0;
+    if (len > 6 && memeq(ln, "note: ", 6) == 1) { what = " — set CYRIUS_DCE=1 "; }
+    elif (len > 8 && memeq(ln, "  hint: ", 8) == 1) { what = " — CYRIUS_DCE=1 "; }
+    if (what == 0) { return 0; }
+    var wl = strlen(what);
+    var i = 0;
+    while (i + wl <= len) {
+        if (memeq(ln + i, what, wl) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0;
+}
+# What the compiler said (`n` bytes at `b`), to stderr, without that advice: the figures stay, and the note says
+# instead that the meter has counted them.
+fn _cap_show(b, n): i64 {
+    var span = 0;   # the first byte still to write
+    var i = 0;
+    while (i < n) {
+        var e = i;
+        while (e < n && load8(b + e) != 10) { e = e + 1; }
+        var at = _cap_advice(b + i, e - i);
+        if (at > 0) {
+            sys_write(STDERR_FD, b + span, i + at - span);
+            if (load8(b + i) == 110) { _ew(", counted above; CYRIUS_DCE_VERBOSE=1 to list)"); }   # `note:`
+            span = e;
+        }
+        i = e + 1;
+    }
+    if (n > span) { sys_write(STDERR_FD, b + span, n - span); }
+    return 0;
+}
+
 fn cmd_capacity(source, check_mode, json_mode): i64 {
     var cc = current_cc();     # `--target=cx`: main() has looked for cycc_cx, or built it (`_cx_tools`)
     if (cc == 0) { _err("cycc not found"); return 1; }
@@ -136,7 +172,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     # that FIXUP refuses (a reachable undefined fn) has printed the whole block before it
     # fails. CHANGELOG [6.4.73] [6.8.6]
     if (cap_failed == 1) {
-        sys_write(STDERR_FD, errbuf, errlen);
+        _cap_show(errbuf, errlen);
         _err_ctx("compile failed — no capacity numbers to report", source);
         return 1;
     }
@@ -194,7 +230,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         println("}");
     } elif (check_mode == 1) {
         # Print stats to stderr
-        sys_write(STDERR_FD, errbuf, errlen);
+        _cap_show(errbuf, errlen);
         # Parse "  name:    used / cap" lines, check if any >= 85%
         var hits = 0;
         var seen = 0;   # v6.4.73: stats lines actually parsed (0 = no certification possible)
@@ -248,7 +284,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         # that the tables are under 85%. Reporting "ok" here is precisely the
         # vacuous green CLAUDE.md warns about, so treat it as a hard failure.
         if (seen == 0) {
-            sys_write(STDERR_FD, errbuf, errlen);
+            _cap_show(errbuf, errlen);
             _err("no capacity lines parsed from compiler output — cannot certify caps");
             return 1;
         }
@@ -261,7 +297,7 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         println("cyrius capacity --check: ok (all caps under 85%)");
     } else {
         # Default: just print stats
-        sys_write(STDERR_FD, errbuf, errlen);
+        _cap_show(errbuf, errlen);
     }
     return 0;
 }
