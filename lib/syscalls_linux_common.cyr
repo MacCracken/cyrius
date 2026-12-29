@@ -128,8 +128,8 @@ fn sys_renameat(olddirfd, oldpath, newdirfd, newpath): i64 {
 # on macOS: the caller falls back to a check and a plain sys_renameat, which can race. macOS has the call as
 # renameatx_np, whose flags are its own (4 and 2), so the names have Linux's values everywhere and are mapped here; a
 # flag it has no like of is -EINVAL. ⛔ It is issued by the private alias 1488, and Linux's own numbers have no route
-# there: Linux's 1 is a flag of Darwin's that replaces, so a raw syscall(316, .., 1) would take the file it was to spare.
-# CHANGELOG [6.8.7]
+# there: Linux's 1 is a flag of Darwin's that replaces, so a raw syscall(316, .., 1) would take the file it was to
+# spare. CHANGELOG [6.8.7]
 # An enum and no const: a program that has a RENAME_NOREPLACE of its own keeps compiling.
 enum RenameFlag { RENAME_NOREPLACE = 1; RENAME_EXCHANGE = 2; RENAME_WHITEOUT = 4; }
 fn sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags): i64 {
