@@ -216,6 +216,18 @@ fn generic_methods(): i64 {
     assert_eq(width(o.mv(gidv(1.5))) + width(o.mv<i32>(5)), 12, "at an f64 and an i32: refused through 6.8.5");
     return 0;
 }
+# A cstring, or several values, is no type argument: the call binds an i64, and what it gives is read so.
+fn cname(k: i64): cstring { return "abc"; }
+fn csev(k: i64): (i64, i64) { return (1, 2); }
+fn boxed<T>(x: T): Bx<T> { var r: Bx<T>; r.v = x; r.n = 9; return r; }
+fn no_type_argument(): i64 {
+    test_group("an argument that is no type argument");
+    var o = P { 1, 7 };
+    var s: cstring = o.mv(cname(1)).v;
+    assert_eq(load8(s) * 10 + o.mv(csev(1)).n, 979, "a generic method's: refused in 6.8.6 at first");
+    assert_eq(boxed(cname(1)).n, 9, "a generic fn's: refused through 6.8.5");
+    return 0;
+}
 fn scalar_pointers(): i64 {
     test_group("a generic method's : *T at an i32");
     var o = P { 1, 7 };
@@ -246,6 +258,7 @@ generics();
 first_calls();
 two_bindings();
 generic_methods();
+no_type_argument();
 scalar_pointers();
 chains();
 var r = assert_summary();

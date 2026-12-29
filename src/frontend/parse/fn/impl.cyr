@@ -247,6 +247,10 @@ fn _infer_conc_at(S, ptr): i64 {
                 if (ptr == 0) {
                     if (_ic_ret == 0 - 1 || _ic_ret == 0 - 2 || _ic_ret == 0 - 4) { return _ic_sc_mark(_ic_ret); }
                 }
+                # 6.8.6: a cstring, a Result, several values, a vector: no type argument, so the call runs at an i64, and
+                # this says so. `o.wr(name(1)).n` was refused ("generic type-args must be a scalar .."): the method's
+                # result was read at a cstring. A free `wr(name(1)).n` was refused through 6.8.5. CHANGELOG [6.8.6]
+                if (_ic_ret <= 0 - 16) { return 0 - 8; }
                 if (_ic_ret != 0) { return _ic_ret; }
             }
         } else {
