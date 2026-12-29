@@ -119,6 +119,24 @@ fn sys_linkat(olddirfd, oldpath, newdirfd, newpath, flags): i64 {
 fn sys_renameat(olddirfd, oldpath, newdirfd, newpath): i64 {
     return syscall(SYS_RENAMEAT, olddirfd, oldpath, newdirfd, newpath);
 }
+# renameat2(olddirfd, oldpath, newdirfd, newpath, flags) — renameat with one of these, or 0 for renameat itself:
+#   RENAME_NOREPLACE  a name that exists is not replaced: -EEXIST (-17). The file system asks inside the call, so
+#                     nothing can appear between a check and the rename (`mv -n`, setting a backup aside)
+#   RENAME_EXCHANGE   the two names swap what they name; both must exist (-ENOENT)
+#   RENAME_WHITEOUT   for Linux's overlay file systems; needs CAP_MKNOD
+# Returns 0 or -errno. ⚠ A file system that does not know the flag answers -EINVAL (-22) on Linux and -ENOTSUP (-45)
+# on macOS: the caller falls back to a check and a plain sys_renameat, which can race. macOS has the call as
+# renameatx_np, whose flags are its own (4 and 2), so the names have Linux's values everywhere and are mapped here; a
+# flag it has no like of is -EINVAL. CHANGELOG [6.8.7]
+# An enum and no const: a program that has a RENAME_NOREPLACE of its own keeps compiling.
+enum RenameFlag { RENAME_NOREPLACE = 1; RENAME_EXCHANGE = 2; RENAME_WHITEOUT = 4; }
+fn sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags): i64 {
+    #ifdef CYRIUS_TARGET_MACOS
+    if (flags == RENAME_NOREPLACE) { flags = 4; }                      # RENAME_EXCL
+    elif (flags != 0 && flags != RENAME_EXCHANGE) { return 0 - 22; }   # RENAME_SWAP is 2 too
+    #endif
+    return syscall(SYS_RENAMEAT2, olddirfd, oldpath, newdirfd, newpath, flags);
+}
 # fchmodat(dirfd, path, mode, flags) — symlink-aware chmod.
 fn sys_fchmodat(dirfd, path, mode, flags): i64 {
     return syscall(SYS_FCHMODAT, dirfd, path, mode, flags);

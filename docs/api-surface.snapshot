@@ -5635,6 +5635,7 @@ syscalls_linux_common::sys_recvfrom/6
 syscalls_linux_common::sys_recvmsg/3
 syscalls_linux_common::sys_removexattr/2
 syscalls_linux_common::sys_renameat/4
+syscalls_linux_common::sys_renameat2/5
 syscalls_linux_common::sys_sched_yield/0
 syscalls_linux_common::sys_seccomp/3
 syscalls_linux_common::sys_sendmsg/3
@@ -5854,6 +5855,7 @@ syscalls_windows::sys_recvmsg/3
 syscalls_windows::sys_removexattr/2
 syscalls_windows::sys_rename/2
 syscalls_windows::sys_renameat/4
+syscalls_windows::sys_renameat2/5
 syscalls_windows::sys_rmdir/1
 syscalls_windows::sys_sched_yield/0
 syscalls_windows::sys_seccomp/3
@@ -6055,6 +6057,7 @@ syscalls_x86_64_agnos::sys_recvfrom/6
 syscalls_x86_64_agnos::sys_recvmsg/3
 syscalls_x86_64_agnos::sys_removexattr/2
 syscalls_x86_64_agnos::sys_rename/4
+syscalls_x86_64_agnos::sys_renameat2/5
 syscalls_x86_64_agnos::sys_rmdir/2
 syscalls_x86_64_agnos::sys_sched_yield/0
 syscalls_x86_64_agnos::sys_sched_yield_to/1

@@ -71,6 +71,7 @@ fn _SYSX_MEANT(n): i64 {
     if (n == 266) { return "symlinkat"; }
     if (n == 267) { return "readlinkat"; }
     if (n == 268) { return "fchmodat"; }
+    if (n == 316) { return "renameat2"; }
     return 0;
 }
 
@@ -135,6 +136,7 @@ fn _SYSX_USE(n): i64 {
     if (n == 266) { return "SYS_SYMLINKAT"; }
     if (n == 267) { return "SYS_READLINKAT"; }
     if (n == 268) { return "SYS_FCHMODAT"; }
+    if (n == 316) { return "SYS_RENAMEAT2"; }
     return 0;
 }
 

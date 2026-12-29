@@ -14553,6 +14553,10 @@ The rules, in order:
    restart_syscall and the native 137 statfs. The aarch64 peer spells it 128 (row 128 → 137),
    so a raw 128 is right there too; a raw 127 (sched_rr_get_interval) warns with the name to
    spell. Both Macs answer -78, Windows, agnos and cx -38.
+   ⭐ 6.8.7 added `sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags)` with `RENAME_NOREPLACE`,
+   `RENAME_EXCHANGE` and `RENAME_WHITEOUT`: 316 on x86_64, the native 276 on aarch64 and riscv64, and
+   Darwin's renameatx_np (488) on both Macs, whose flags are other numbers, so call the wrapper and not
+   the number. Windows, agnos and cx answer -38. A raw 316 on ELF-aarch64 warns with the name to spell.
    ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
    (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
    `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);

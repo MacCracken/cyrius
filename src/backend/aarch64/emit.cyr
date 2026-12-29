@@ -1012,6 +1012,7 @@ fn ESYSXLAT(S): i64 {
         # cmp x8,#36 = 0xF100911F; movz x16,#474 = 0xD2803B50 (aarch64-linux-gnu-as verified).
         _esx_arm(S, 36, 474);  # symlinkat  36→474
         _esx_arm(S, 78, 473);  # readlinkat 78→473
+        _esx_arm(S, 276, 488);  # renameat2 276→renameatx_np 488 (its flags are Darwin's: sys_renameat2 maps them)
         # v6.0.84: socketpair. arm-macho pulls syscalls_aarch64_linux.cyr (see
         # lib/syscalls.cyr — there is no syscalls_aarch64_macos.cyr), so the
         # number is the aarch64-Linux 199, NOT the x86/macos 53 (which is

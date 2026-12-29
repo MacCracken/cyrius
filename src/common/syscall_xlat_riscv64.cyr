@@ -416,6 +416,7 @@ fn _SYSX_RV_USE(n): i64 {
     if (n == 267) { return "SYS_READLINKAT"; }
     if (n == 268) { return "SYS_FCHMODAT"; }
     if (n == 452) { return "SYS_FCHMODAT2"; }
+    if (n == 316) { return "SYS_RENAMEAT2"; }
     return 0;
 }
 

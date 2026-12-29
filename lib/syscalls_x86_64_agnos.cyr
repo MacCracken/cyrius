@@ -970,6 +970,9 @@ fn sys_symlinkat(target, dirfd, linkpath): i64 { return 0 - 38; }
 fn sys_readlinkat(dirfd, path, buf, bufsize): i64 { return 0 - 38; }
 # Change a mode with flags. Declines, as sys_symlinkat. CHANGELOG [6.7.22]
 fn sys_fchmodat2(dirfd, path, mode, flags): i64 { return 0 - 38; }
+# Rename with flags. Declines, as sys_symlinkat; the names have Linux's values. CHANGELOG [6.8.7]
+enum RenameFlag { RENAME_NOREPLACE = 1; RENAME_EXCHANGE = 2; RENAME_WHITEOUT = 4; }
+fn sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags): i64 { return 0 - 38; }
 
 # fchownat — NOT IMPLEMENTED on agnos. Returns -ENOSYS (-38).
 #

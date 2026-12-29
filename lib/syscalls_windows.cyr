@@ -1371,6 +1371,9 @@ fn sys_unlinkat(dirfd, path, flags): i64 { return 0 - 38; }
 fn sys_linkat(olddirfd, oldpath, newdirfd, newpath, flags): i64 { return 0 - 38; }
 # Rename between two directory descriptors. Declines, same reason as sys_openat.
 fn sys_renameat(olddirfd, oldpath, newdirfd, newpath): i64 { return 0 - 38; }
+# ... and with flags. Declines, same reason as sys_openat. The names have Linux's values. CHANGELOG [6.8.7]
+enum RenameFlag { RENAME_NOREPLACE = 1; RENAME_EXCHANGE = 2; RENAME_WHITEOUT = 4; }
+fn sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags): i64 { return 0 - 38; }
 # Change a mode relative to a directory descriptor. Declines, same reason as sys_openat.
 fn sys_fchmodat(dirfd, path, mode, flags): i64 { return 0 - 38; }
 # Set file times relative to a directory descriptor. Declines, same reason as sys_openat.
