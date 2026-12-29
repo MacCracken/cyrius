@@ -230,6 +230,12 @@
 # mutant: M-SWT6 src/frontend/parse/deref_store.cyr _ssc_overl "        if (_ta_over(S, k) == 1) { return 1; }\n" => "" -> "SWTL5 "
 # mutant: M-SWT7 src/frontend/parse/deref_store.cyr _ssc_overl "fi = _meth_fn_at(S, rt, TOKVAL(S, k), k);" => "fi = 0 - 1;" -> "SWTL6 "
 # mutant: M-SWT8 src/frontend/parse/deref_store.cyr _ssc_tmeth "    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }" => "    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }" -> "SWT9 "
+# mutant: M-SWTF1 src/frontend/parse/decl/handle.cyr _gs_fst_sres "    if (_gs_fst_fixed(S, fi, i, de) == 1) { return 0; }\n" => "" -> "SWTF1 "
+# mutant: M-SWTF2 src/frontend/parse/decl/handle.cyr _gs_lit_els "            if (fx == 0) {\n" => "            if (1 == 1) {\n" -> "SWTF2 "
+# mutant: M-SWTF3 src/frontend/parse/decl/handle.cyr _gs_lit_els "(S, TOKVAL(S, _gtf_a)) > 0) { x = 0 - 2; }" => "(S, TOKVAL(S, _gtf_a)) > 0) { }" -> "SWTF6 "
+# mutant: M-SWTF4 src/frontend/parse/decl/handle.cyr _gtf_pcar "    return 1;" => "    return 0;" -> "SWTF1 "
+# mutant: M-SWTF5 src/frontend/parse/decl/handle.cyr _gs_lit_fixed "    if (TOKTYP(S, _gtf_a + 1) == 19) { return 1; }\n" => "" -> "SWTF2 "
+# mutant: M-SWTF6 src/frontend/parse/decl/handle.cyr _gs_lit_els "{ fld = TOKVAL(S, k); k = k + 2; x = 0 - 2; }" => "{ k = k + 2; x = 0 - 2; }" -> "SWTF7 "
 # mutant: M-SWTS1 src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "        if (kt == 19) { if (_gs_p1end == 1) { return _tok_type_sid(S, k); } }\n" => "" -> "SWTS1 "
 # mutant: M-SWTS2 src/frontend/parse/fn/generic.cyr _gs_gopen "                return e + 1;" => "                return 0 - 1;" -> "SWTS2 "
 # mutant: M-SWTS4 src/frontend/parse/decl/handle.cyr _gs_dx_chain "_gs_gopen(S, fi, b) == o" => "_gcall_open(S, b) == o" -> "SWTS4 "
@@ -3051,6 +3057,34 @@ fn idv<U>(x: U): U { return x; }
 fn h<T>(x: T): T { return idv<T>(x); }
 fn m(): i64 { return h(7); }'"$XTE" 7 'syscall(60, 7);'
 
+# SWTF (6.8.6, the check of the merged tree) - A FIELD THAT IS A STRUCT AT EVERY T TAKES ONE: `struct Ft<T, U> { u: U; v: T; .. }`
+# with U a TT, a `f: TT`, a `b: Bx<T>` and a `p: *Bx<T>`. The scan counted a struct in any field and any element of a literal over T, so
+# f(5) had "no i64 instance". 6.8.5 said it for `r.u = t;`, not for `two<T, TT>(x, t)`, whose list it did not read. Of 1,200 fields,
+# values and stores compared with a plain fn's, 146 right ones were refused at an i64; none is now, and no wrong one is taken.
+XTF="$XTS"'struct Ft<T, U> { u: U; v: T; f: TT; b: Bx<T>; p: *Bx<T>; }
+'
+accept "SWTF1 a field store: a U that is a TT, a TT, a Bx<T>, through a *Bx<T>" "$XTF"'fn k<T>(x: T, t: TT, c: Bx<T>): i64 {
+    var r: Ft<T, TT>; var z = c; r.p = &z; r.u = two<T, TT>(x, t); r.f = t; r.b = bx<T>(x); r.b.n = 3; c.n = 9; r.p = c;
+    return r.u.b + r.f.a + r.b.n + z.n;
+}
+fn m(): i64 { var t = mk(); return k(5, t, bx(5)) + k(t, t, bx(t)); }'"$XTE" 54 'syscall(60, 54);'
+accept "SWTF2 the elements of a literal, by their place" "$XTF"'fn k<T>(x: T, t: TT, c: Bx<T>): i64 {
+    var r: Ft<T, TT> = Ft<T, TT> { two<T, TT>(x, t), x, mk(), idv<Bx<T>>(c), 0 };
+    return r.u.b + r.f.a + r.b.n;
+}
+fn m(): i64 { var t = mk(); return k(5, t, bx(5)) + k(t, t, bx(t)); }'"$XTE" 40 'syscall(60, 40);'
+accept "SWTF7 an element by its name, a Bx<T> into a *Bx<T>" "$XTF"'struct Np<T> { k: i64; p: *Bx<T>; }
+fn k<T>(x: T, c: Bx<T>): i64 { var r: Np<T> = Np<T> { k: 1, p: c }; return r.k + r.p.n; }
+fn m(): i64 { var t = mk(); return k(5, bx(5)) + k(t, bx(t)); }'"$XTE" 12 'syscall(60, 12);'
+swtf() {  # $1 label  $2 a body, x: T, t a TT: still no i64 instance
+    refuse "$1" "$XTG" "$XTF"'fn h<T>(x: T, t: TT): T { '"$2"' return x; }
+fn m(): i64 { return h(5, mk()); }'"$XTE" one
+}
+swtf "SWTF3 T's own field: r.v = t;" 'var r: Ft<T, TT>; r.v = t;'
+swtf "SWTF4 T's own element" 'var c: Bx<T>; var r: Ft<T, TT> = Ft<T, TT> { t, t, t, c, 0 };'
+swtf "SWTF5 ... by its name" 'var r: Bx<T> = Bx<T> { n: 3, v: t };'
+swtf "SWTF6 ... behind two that are a struct's leaves" 'var c: Bx<T>; var r: Ft<T, TT> = Ft<T, TT> { 1, 2, t, t, c, 0 };'
+
 echo "=== 6.8.6 (D3): a struct stored behind a generic call in the destination ==="
 # TGD (6.8.6, the same issue, its second repro; the user's D3 and agent default a4, 2026-12-28) - A STORE WHOSE
 # DESTINATION CALLS A GENERIC FN IS JUDGED AS ANY STORE IS. `_dsr_tdep` left one to "each instance" wherever it stood: a
@@ -4466,10 +4500,10 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
-# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815.
+# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2909 with SWTF, 2823.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 2815 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2815"; exit 1
+if [ $((nrefuse + naccept)) -lt 2823 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2823"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
