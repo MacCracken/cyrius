@@ -5679,8 +5679,9 @@ fn _PARSE_FN_DEF_IMPL(S): i64 {
     _fn_coro_dispatch(S);
     if (_gen_base == 1) { _tp_clear(S); }
     _fn_body_close(S);   # 6.7.16: its `}`, or a refused `;` body's latch released
-    if (_b3_skip == 0) { _fo_end(S, bo); }   # 6.8.7
+    _fo_end(S, bo);   # 6.8.7: read by the record of a replay too
     _inl_decide(S, fi, pc, _is_async, _inl_rec, _fn_inline_req, _async_noff_f);
+    if (_b3_skip == 1) { _fo_k = 0; }   # a stub is its own 0
     STI(S, GTI(S) + 1);
     # Defer flag init (zeroing trampoline), return landing, LIFO defer walk — the shared
     # epilogue authority (parse/state.cyr `_defer_emit_init` / `_rp_patch_here` / `_defer_emit_walk`),
