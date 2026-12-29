@@ -3,11 +3,12 @@
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
 **Status:** 🟡 **PROPOSED.** Measurements and the bites they point at; one bite was tried on a scratch copy.
 **Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: the `#inline` bite at item 1 (✅ 6.8.2, 47 fns, −14.6 % instructions for one source), dead-code
-elimination as the default build at item 5 (decided, the user, 2026-12-27), the rest with the arcs named in each row. Never 7.x.
+elimination as the default build at item 5 (✅ 6.8.6; decided, the user, 2026-12-27), the rest with the arcs named in each row. Never 7.x.
 **Decision (the user, 2026-12-23):** "yeah if we can make the language more efficient from seed to libs I'm for it, so
 long as we are taking the proper approaches". Read here as: each bite shows a measured before and after, and passes
 the proof the project already demands (the seed derivation, the fixpoint, the corpus on real hardware).
-**Affects:** per row below. Nothing here changes what a program means.
+**Affects:** per row below. Nothing here changes what a program means, but for the few programs that rest on something they do not
+name, which a default build without dead code changes (below).
 **Measured on:** anshan, the fast cores (`taskset -c 0-3,12-15`), load 3 – 5, a read-only export of `l681-int` at
 `7fed2e305` (6.8.1 before its tag) unless a row says otherwise. `perf` 7.4: `perf stat -r 5`, `perf record -e cycles:u
 -F 25000` over three runs (29,768 samples, mapped to fns through the compiler's own `CYRIUS_SYMS` dump), and
@@ -22,7 +23,7 @@ the proof the project already demands (the seed derivation, the fixpoint, the co
 | … token re-reading | 939,930 tokens added; `TOKTYP` called 28,525,408 times and `PEEKT` 7,733,696 times: 38.6 type reads a token | one reader of an expression's type | [the value-record proposal](2026-12-23-one-value-record-and-one-type-reader-for-expressions.md), its A0 gate |
 | … single fns | `_pp_code_end` 3.4 % and `FNV1A_NOFF` 3.1 % of cycles | one look each: the preprocessor's per-line code end, and a name's hash kept with the name | a bench row before and after; output byte-identical |
 | the compiler's size | 2,715,280 B for x86, 4,957,648 B for riscv64 (6.8.1's run log); 3,013,752 B native aarch64 at 6.8.0 | aarch64 and riscv64 have no integer register allocation and no IR passes | NOT measured here: it needs bench rows on pi and rv |
-| what a program carries | dead-code elimination is opt-in | the default build eliminates, once every target compacts | below |
+| what a program carries | dead-code elimination was opt-in; ✅ since 6.8.6 every build of the CLI leaves dead code out | done | below |
 | the libraries | S3 of the stdlib review is the planned pass | as planned | interleaved A/B, min of five, load stated |
 
 ## Where a self-compile's time goes
@@ -45,8 +46,8 @@ decimals. `emit` and `write` were under 1 ms, not stale.
 
 ## Dead-code elimination as the default build
 
-Elimination is asked for: `--dce`, `[build] dce = true` or `CYRIUS_DCE=1`. A default build writes every fn of every
-file it includes.
+Until 6.8.5 elimination was asked for: `--dce`, `[build] dce = true` or `CYRIUS_DCE=1`, and a default build wrote every fn
+of every file it included. Since 6.8.6 it is the default of the CLI.
 
 | Program (6.8.0, x86_64 Linux) | Default | With `--dce` |
 |---|--:|--:|
@@ -55,13 +56,14 @@ file it includes.
 | the compiler itself (`l681-int`) | 2,715,280 B | 2,702,648 B, and 5.5 % slower to build (350 → 369 ms) |
 
 Real elimination existed only for x86 ELF when this was measured. Since 6.8.4 aarch64 and riscv64 ELF and arm64 Mach-O have
-it, and PE and x86_64 Mach-O still fill dead code with no-ops
-([roadmap_6.md](../roadmap_6.md) § *The DCE compaction arc*). So the order is: compaction on every target first, then
-the default.
+it, and since 6.8.6 PE, x86_64 Mach-O, x86_64 `--pie` and `shared;`
+([roadmap_6.md](../roadmap_6.md) § *The DCE compaction arc*). Compaction on every target came first, then the default,
+both in 6.8.6.
 
 **Decided** (the user, 2026-12-27): "default build will be DCE after we include Windows and Intel macOS targets
-capabilities". So `cyrius build` eliminates by default then, with `dce = false` to turn it off. It changes what a default build writes and what its symbol dump lists, not what a program computes. The
-installer already builds the x86_64 Linux CLI this way since 6.7.20.
+capabilities". Done in 6.8.6, with `dce = false` to turn it off. It changes what a default build writes and what its symbol dump
+lists, and what a few programs compute that rest on something they do not name (the guide's *Dead code* lists them). Every
+installer and archive builds the CLI this way since 6.8.6.
 
 ## What was not measured
 
