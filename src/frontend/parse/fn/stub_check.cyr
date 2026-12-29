@@ -629,15 +629,16 @@ fn _gk_witness(c): i64 {
     return 0;
 }
 # The `fn` token generic `fi`'s instance named `mn` is parsed from, `ft` when no type of the check's is in it. At one that
-# is, it has its head and an empty body, whose errors are none's: a copy after the token stream (-1: no room). At `$U`
+# is, it has its head and an empty body, whose errors are none's: a copy after the token stream (-1: no room, or no head). At `$U`
 # there is no instance (-1), and the call's value has no type to judge.
 fn _gk_sig(S, fi, ft, mn): i64 {
     var w = _gk_wmang(S, mn);
     if (w == 0) { return ft; }
     if (w == 2) { return 0 - 1; }
     var a = _call_close(S, _gen_def_open(S, fi)) + 1;
-    while (TOKTYP(S, a) != 13 && TOKTYP(S, a) != 12) { a = a + 1; }
     var c0 = GTCNT(S);
+    while (a < c0 && TOKTYP(S, a) != 13 && TOKTYP(S, a) != 12) { a = a + 1; }
+    if (a >= c0) { return 0 - 1; }   # its list has no `)` (refused where it stands): there is no head to copy
     var n = a - ft;
     if (c0 + n + 3 >= 4194304) { return 0 - 1; }
     var i = 0;
