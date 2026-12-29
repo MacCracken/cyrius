@@ -38,11 +38,11 @@ Look first at code that rests on dead code or on a global's neighbour, for every
 into the next, a global that only a boot loader or a tool reads, a `#naked` body with no end of its own, and a script that reads a size or the
 `unreachable fns` note. Then at code that reads one struct's memory through a pointer to another: records with a common head, a struct that is one
 array, a union read through a pointer to its member, a `Str` read as a struct of the program's own. These are what most programs can meet. Then, where
-you have one: a generic that is called with an integer and handles structs, a type-argument list with a `Vec<..>` and something other than an i64
-beside it, two `case` labels in a row and a store right behind one, an `ORDER BY .. LIMIT` in patra that leaves ties, a Windows build whose bytes are
-pinned, and a kernel, on aarch64 most of all one whose base begins with 0xFFFF. A program that still compiles computes what it did, but for what the
-lists below name. FAE and DUST (D5) change nothing until a build asks for them. D1 – D5 are the user's decisions, the a-numbers agent defaults
-(CHANGELOG [6.8.6]'s head).
+you have one: a generic that is called with an integer and handles structs, a generic method that returns a pointer or a generic struct, a
+type-argument list with a `Vec<..>` and something other than an i64 beside it, two `case` labels in a row and a store right behind one, an
+`ORDER BY .. LIMIT` in patra that leaves ties, a Windows build whose bytes are pinned, and a kernel, on aarch64 most of all one whose base begins with
+0xFFFF. A program that still compiles computes what it did, but for what the lists below name. FAE and DUST (D5) change nothing until a build asks for
+them. D1 – D5 are the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.6]'s head).
 
 #### Dead code is left out by default
 
@@ -180,8 +180,19 @@ you meant, the program was right: write the field. A struct of 8 bytes or less, 
   is called with an integer. *a match arm names a variant, and `V(n)` calls its constructor - write `V =>`; ..*. No such arm ran there. Give it the
   enum's value, `g(e)` and not its tag; to look at a tag write `V =>` and `W =>`, without the parentheses.
 - **A generic that nothing calls, with a store through `idp(&u).a` that is wrong at every type.** It compiled.
+- **What a generic method returns, where it is not what the place takes.** With `struct B<T> { v: T; n: i64; }`, `fn m<T>(self, p: *B<T>): *B<T>` and
+  a `q: B<S>` it was taken for a `*B<i64>`, whatever `q` was. It is judged as the result of a function that is no method now:
+  - An argument for a `*B<i64>` or a plain `*B`, `tb(s.m(&q))`: *cannot pass 's.m(&q)' to a parameter of a different struct type in a call to 'tb'*.
+    `tb` read a word inside the `S` for `b.n`. Give its parameter the type that it is called with, `b: *B<S>`, or make it a generic. ⚠ Where `q` is a
+    `B<f64>` and `tb` reads `b.n`, the program was right: pass an untyped copy, `var a = s.m(&q); tb(a);`, which is right on every pin.
+  - An argument for a generic that is wrong at an `S`, `val(s.m(&q))` with `fn val<T>(b: *B<T>): i64 { return b.v; }`: *a struct value cannot be
+    returned as i64 - 'b.v' is the struct 'S'*. It gave the first word, and so did `var x: i64 = at(s.m(&q));` with an `at` that returns its `T`. Take
+    the field: `at(s.m(&q)).a`. For an older pin too bind the pointer first, `var p: *B<S> = s.m(&q);`, and write `at(p).a`.
+- **A chain that ends in a method with its type list, `o.p.m<i64>(5)`,** where the method returns a `*S`: as an argument for another struct's pointer,
+  and `*o.p.m<i64>(5)` where a number is wanted, returned, stored or added. The same chain without the list was refused already, with the same words.
+  Write the field: `o.p.m<i64>(5).a`.
 
-Of these `cyrius lint` reports the call that has no instance alone: build the program.
+Of these `cyrius lint` reports the call that has no instance, and a pointer to another struct as an argument, and nothing else: build the program.
 
 **Stops compiling, with no generic in it:**
 - **`R { mkg(|x| { var t = P { 1, 2 }; .. }), o }` with `struct R { n: i64; at: P; }`**, where `mkg` returns a struct over 8 bytes and the closure
@@ -195,11 +206,24 @@ Of these `cyrius lint` reports the call that has no instance alone: build the pr
 - **In a generic that is used at an integer, `p + 1` and `*p` of a parameter `p: *Two<T, P>`** have the size of the struct: 24 bytes with a `P` of 16,
   where it was 16. `*p` as an argument crashed. The same for `*Two<T, i32>` (12, where it was 16) and `*Bx<Bx<T>>`. A step that was written by hand to
   get around it, with an untyped copy, stays right.
+- **A generic that is given what a generic method returns** runs for the type that this has, and ran for an i64. With `width(s.m(&q))` and a `q: B<S>`
+  the `sizeof(T)` in `width` is the size of an `S`, and `b.n` is the field itself, not a word inside the `S`. Where the method returns a `*T`, a
+  generic that is given `s.pp(&n)` reads and writes as many bytes as `n` has: 4 for an i32, 1 for an i8. It was 8. At an f64 or an f32 its result is a
+  float to `*`, `+` and a comparison. It was an integer there, with a warning (*integer arithmetic with an f64 right operand*).
+- **`s.a = g(p);`, a field that takes the first call of a generic function at its type**, leaves the field beside it alone. With two i32 fields it
+  could write eight bytes, over the second one too. Where `g` returns a struct and the field is a `*P`, the struct is copied to where the field
+  points. It could bind the pointer to a copy, or crash. A second call of `g` at that type was right.
+- **`o.s = *o.p.m<i64>(5);`** copies the whole struct. It copied one word.
 
 **Compiles now**, so a test that expects the refusal fails: `return idv<Bx<TT>>(b).v;` from a function that returns `TT`; and a generic that is right
 at the types it is used at and was refused for an i64 that nothing calls it at. There a struct is passed (`tb<T>(b)` with a `b: Bx<P>`, `tk<T>(b)`
 with a `*Bx<P>`), copied, declared from a call, stored in a field or an element, or returned. A call with an integer brings the error, at the
-generic's line.
+generic's line. So do these compile:
+- A generic that is called with an integer and stores a struct in a field that is a struct at every type, `r.u = mk();` of an `r: F<T, TT>` with
+  `struct F<T, U> { u: U; v: T; }`, or has such an element in a literal. It was *generic 'h' has no i64 (or other scalar) instance*.
+- A `match` with an arm `V(n) =>` over `var y = x;` with `x: T`, or over a `T` that a closure captured, in a generic that is used at the enum alone.
+- `s.m(&q)` for a parameter `*B<S>`, `var l: B<S> = *s.m(&q);`, `var a, b = s.m(&q).v.two();`, and a method's `B<T>` at a float or a narrow integer as
+  the argument of a generic function.
 
 #### A `Vec<..>` in a list of type arguments
 
@@ -266,8 +290,8 @@ A tool that reads the map of `CYRIUS_SYMS` or the file of `CYRIUS_COVERAGE_FILE`
 - **`case offsetof(T, a) * :`, an operator with no value behind it, in a generic that nothing calls.** The first call refused it before. Write the
   value.
 
-**Stops compiling, right behind a `case` or a `default`.** Behind another statement each was refused already. `cyrius lint` reports the vector and the
-call with no instance.
+**Stops compiling, right behind a `case` or a `default`, whatever the label's value is.** Behind another statement each was refused already.
+`cyrius lint` reports the vector and the call with no instance.
 - **`case 1: y += mk3();`, right behind the label**, where `mk3` returns a struct over 8 bytes: *cannot assign 'y' from 'mk3', which returns the
   struct 'Q3' ..*. It added the first word; write `y += mk3().p;`. So are `*pi += mk3();` and `-=`, `*=`, `|=` and the others.
 - **`case 1: s.a = mk2(4, 7);`, a vector into a number's field, an element, `a[0] = mk2(4, 7);`, or `*pi = mk2(4, 7);`**: *vector return type does not
@@ -295,9 +319,9 @@ generic that is used at a struct and reads no field of its `T`.
   multiboot1: the loader has to know it.
 
 **Loses more dead functions, on x86_64** (the default build does it, and `CYRIUS_DCE=1`):
-- A dead function with `cli`, `sti`, `hlt`, `iretq`, `in` or `out` in its `asm` was kept whole through 6.8.5. ⚠ One that nothing in the source names,
-  and that a boot loader or a table written by hand reaches at a fixed address, goes with them: take its address in code that runs (`seen = &f;`), or
-  build with `dce = false`.
+- A dead function with `cli`, `sti`, `hlt`, `iretq`, `in` or `out` in its `asm`, or the raw bytes of a move to or from a segment register, was kept
+  whole through 6.8.5. ⚠ One that nothing in the source names, and that a boot loader or a table written by hand reaches at a fixed address, goes with
+  them: take its address in code that runs (`seen = &f;`), or build with `dce = false`.
 
 **Is another image, on aarch64 (a3):**
 - **One whose base begins with 0xFFFF** has its stack and the address of each global, string and function in the upper half, where the ELF says. They
@@ -348,7 +372,10 @@ generic that is used at a struct and reads no field of its `T`.
   ..* now, with the same advice behind it.
 - *cannot return '\*p', which is the struct 'Z', from 'f', which returns '\*P'* ends with *- return it from a fn returning '\*Z', or bind a field*.
   From a function that returns a `*i64` it still says *return 'p' itself*.
-- *'x' returns the struct 'TT'* about `t.gm<TT>(x)` names the method, *'TT.gm'*. A store behind a label is quoted without the label.
+- *'x' returns the struct 'TT'* about `t.gm<TT>(x)` names the method, *'TT.gm'*. A store behind a label is quoted without the label. A refused
+  `h.k += g(t);` names the type of `h.k`.
+- `match sizeof(P)`, or one over `offsetof(..)` or `mulh64(..)`, with an arm `V(n) =>` has the arm's error, *a match arm names a variant ..*. It was
+  refused with no message.
 - `Bx<,P>`, and `return if (c) { a } else { b };` from a function that returns a struct over 16 bytes, are one error each, where they were two. An
   error about `*p` in a generic comes once, where it came again for each type the generic is used at.
 - A `case` or a `default` with no `:` is one error, where each label or function below it was one too; a refused call with two type arguments
