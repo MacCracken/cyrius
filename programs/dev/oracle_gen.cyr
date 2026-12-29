@@ -2,7 +2,7 @@
 # program over what an optimizer touches, and what it must print. Not a program: oracle.cyr includes it.
 #
 # HOW IT WORKS. One xorshift stream makes a tree of nodes for each fn (expressions, statements,
-# loops, and the loops people write: `o_kern`). `ot_*` prints the tree as Cyrius. `om_*` runs the
+# loops, and the loops people write: `g_kern`). `ot_*` prints the tree as Cyrius. `om_*` runs the
 # same tree over an array of cells and records what the program prints. The model never reads the text,
 # so a compiler that misreads the text differs from it.
 #
@@ -10,6 +10,9 @@
 # So `om_op` divides by a variable, never by a constant, and shifts by one; and the tool's --digest over
 # fixed seeds is pinned in tests/gates/ir-opt/generated_programs.sh, which a miscompiled generator or model
 # does not reproduce.
+#
+# THE WIDE PROFILES (`o_wide` 1) take what is here and the shapes of programs/dev/oracle_wide.cyr. The other profiles'
+# streams never ask for them, so norm, loop, trap and div give the bytes they gave before the wide ones came.
 #
 # A NODE is seven words: the kind, then its fields. A fn, a local and a list are blocks of words too. All
 # of them come from one region that each program starts over (`o_mem`), so nothing is freed.
@@ -19,7 +22,9 @@ enum ONode {
     K_CON = 2;    # const index
     K_LOC = 3;    # local
     K_GLO = 4;    # global index
-    K_IDX = 5;    # base, index, type, form (0 `a[i]`, 1 `*(p + i)`, 2 `loadN(&a + i * w)`)
+    K_IDX = 5;    # base, index, type, form (0 `a[i]`, 1 `*(p + i)`, 2 `loadN(&a + i * w)`,
+    # 3 `loadN((&a * 2 + i * 2w) / two)`, 4 `loadN(if (c) { &a + i * w } else { &a + j * w })`, the index
+    # a K_IFX), of form 3 the local that holds the two, or 0
     K_FLD = 6;    # K_SL / K_SG, field, type
     K_AL = 7;     # local array or pointer
     K_AG = 8;     # global array index, 1 for an f64 array
@@ -30,9 +35,9 @@ enum ONode {
     K_BIN = 13;   # operator, left, right, 1 when it may stand without parentheses
     K_CMP = 14;   # operator, left, right
     K_BOOL = 15;  # a condition as a value
-    K_AND = 16;   # 0 and, 1 or; left, right
+    K_AND = 16;   # 0 and, 1 or; left, right, 1 when it may stand without parentheses
     K_UN = 17;    # 0 minus, 1 not of the bits, 2 not of the truth; operand
-    K_IFX = 18;   # condition, then, else
+    K_IFX = 18;   # condition, then, else, 1 when it may stand without parentheses
     K_CALL = 19;  # fn, arguments, form (0 callptr, 1 fncallN, else by name)
     K_PASS = 20;  # place, value: bp(&place, value) adds to it and answers what it held
     K_CLOC = 21;  # closure, arguments, form
@@ -71,11 +76,34 @@ enum ONode {
     S_HSET = 61;  # local, fn, 1 when it declares the local
     S_REF = 63;   # local that takes an address, place
     S_SW = 62;    # value, cases (each: labels, block), default block or 0
+    # the wide profiles' own
+    K_ULOC = 70;  # u128 local
+    K_UHALF = 71; # u128 local, 0 its low half, 1 its high one
+    K_UCMP = 72;  # operator, left, right: one of them a K_ULOC at least
+    K_SYS = 73;   # 0 a write of newlines, 1 a close of -1, 2 a pipe; the local that holds the number, or 0; how many
+    K_ATOM = 74;  # 0 fetch_add, 1 cas, 2 load; place, first, second
+    K_MKS = 75;   # struct type, two integers: a struct by value from a call
+    K_MK2 = 76;   # two integers: two results from a call
+    K_CFLD = 77;  # struct value, field
+    K_TUP = 78;   # values
+    K_WAIT = 79;  # call of an async fn, 1 `await`, 0 dr(..), which drives it to its end
+    K_HASH = 80;  # struct value, type: main prints it
+    K_MULT = 81;  # call, how many results: main prints them
+    S_UVAR = 82;  # u128 local, value
+    S_USET = 83;  # u128 local, value
+    S_UOP = 84;   # u128 local, operator (0, 1), value, 1 for the compound form
+    S_MULT = 85;  # locals, call, 1 when it declares them
+    S_SDCL = 86;  # struct local, struct value
+    S_SCPY = 87;  # K_SL / K_SG, struct value
+    S_DEFER = 88; # flag's slot, block
+    S_ASTORE = 89; # place, value
+    S_CLOSE = 90; # closes the pipe that a K_SYS 2 opened
+    S_UHIGH = 91; # u128 local, what its high half becomes
 }
 
 enum OLocal {
     V_KIND = 0;   # a letter: v integer, x f64, b array, p pointer, s struct, c closure, h fn address,
-    # r address of an integer
+    # r address of an integer, u u128
     V_TYPE = 1;
     V_LEN = 2;
     V_SLOT = 3;
@@ -89,12 +117,13 @@ enum OLocal {
     V_CAPS = 11;
     V_BODY = 12;
     V_AT = 13;    # an `r`'s place
-    V_WORDS = 14;
+    V_TOP = 14;   # 1: declared in the fn's own block, so a defer's body may name it
+    V_WORDS = 15;
 }
 
 enum OFn {
     F_IX = 0;
-    F_RT = 1;     # 'i' or 'f'
+    F_RT = 1;     # 'i', 'f', a struct 'S' 'P' 'Q', '2' or '3' results, 'A' an async fn
     F_PS = 2;     # each: kind letter * 16 + type
     F_AT = 3;     # 0, 1 #inline, 2 #regalloc
     F_PV = 4;
@@ -103,10 +132,12 @@ enum OFn {
     F_COST = 7;
     F_SLOTS = 8;
     F_WRAP = 9;   # a first argument of main's calls is below it (a recursive fn)
-    F_WORDS = 10;
+    F_DEFS = 10;  # its defers, in the order of the text
+    F_PAIR = 11;  # 1: `#inline`, and its body takes a struct of 9 to 16 bytes from a call
+    F_WORDS = 12;
 }
 
-enum OProf { P_NORM = 0; P_LOOP = 1; P_TRAP = 2; P_DIV = 3; }
+enum OProf { P_NORM = 0; P_LOOP = 1; P_TRAP = 2; P_DIV = 3; P_WIDE = 4; P_CORO = 5; P_FALL = 6; }
 
 # types: i8 u8 i16 u16 i32 u32 i64 u64 f64
 var o_tw: i64[9] = {1, 1, 2, 2, 4, 4, 8, 8, 8};
@@ -276,7 +307,13 @@ var o_fp = 0;
 var o_nar = 0;
 var o_st = 0;
 
-var o_ft: i64[5] = {6, 4, 0, 3, 6};    # the types of struct S's fields
+var o_ft: i64[5] = {6, 4, 0, 3, 6};    # the types of the structs' fields: S has all five, P the first two, Q the second
+var o_ftn: i64[3] = {5, 2, 1};
+fn o_ftype(t, k): i64 { if (t == 2) { return 4; } return o_ft[k]; }
+
+var o_wide = 0;    # the wide profiles: norm's shapes and those of g_wide
+var o_coro = 0;    # ... and coroutines
+var o_fall = 0;    # ... and fns that run off their end
 
 fn o_f16(n): i64 { var x: f64 = f64_from(n) / 16.0; return load64(&x); }
 fn o_f8(n): i64 { var x: f64 = f64_from(n) / 8.0; return load64(&x); }
@@ -291,6 +328,9 @@ fn o_globals(): i64 {
     o_fp = pct(65);
     o_nar = pct(50);
     o_st = pct(60);
+    o_wide = o_prof >= P_WIDE;
+    o_coro = o_prof == P_CORO;
+    o_fall = o_prof == P_FALL;
     var n = 3 + rnd(4);
     for i in 0..n {
         var t = 6;
@@ -365,10 +405,17 @@ var g_nf = 0;
 var g_nb = 0;
 var g_sw = 0;
 var g_rt = 0;
+var g_asy = 0;     # in an async fn
+var g_now = 0;     # in a defer's body: no await, no return
+var g_incl = 0;    # in a closure's body
+var g_defs = 0;
+var g_waits = 0;
+var g_pair = 0;    # a struct of 9 to 16 bytes came from a call
 
 fn g_open(): i64 {
     g_vis = l_new();
     g_slot = 0; g_mult = 1; g_loop = 0; g_cont = 0; g_brk = 0; g_cost = 0; g_nf = 0; g_nb = 0; g_sw = 0; g_rt = 'i';
+    g_asy = 0; g_now = 0; g_incl = 0; g_defs = l_new(); g_waits = 0; g_pair = 0;
     return 0;
 }
 
@@ -382,7 +429,8 @@ fn g_var0(kind, t, n): i64 {
     sw(v, V_NAME, kind);
     sw(v, V_NUM, g_slot);
     sw(v, V_NUM2, -1);
-    if (kind == 'b' || kind == 's') { g_slot = g_slot + n; }
+    sw(v, V_TOP, g_nf == 0);
+    if (kind == 'b' || kind == 's' || kind == 'u') { g_slot = g_slot + n; }
     elif (kind == 'c') { g_slot = g_slot + 4; }
     else { g_slot = g_slot + 1; }
     return v;
@@ -446,6 +494,7 @@ fn g_base(flt): i64 {
 
 # an index below n: of a counter when one fits, else a literal or an `&`
 fn g_idx(n, d): i64 {
+    if (o_wide == 1) { if (pct(45) == 1) { return g_widx(n, d); } }
     var r = rnd(100);
     if (r < 55) {
         var l = l_new();
@@ -493,6 +542,11 @@ fn g_elem(d, flt): i64 {
     if (w(n, 0) == K_AL) { if (w(w(n, 1), V_KIND) == 'p') { ptr = 1; } }
     if (ptr == 1 && r < 35) { form = 1; }
     elif (r < 12 && flt == 0 && (t == 1 || t == 3 || t == 5 || t == 6 || t == 7)) { form = 2; }
+    elif (o_wide == 1 && ptr == 0 && r < 40 && flt == 0 && (t == 1 || t == 3 || t == 5 || t == 6 || t == 7)) {
+        if (r < 28) { return mk(K_IDX, n, i, t, 3, g_known(2), 0); }
+        var c = g_cond(1);
+        return mk4(K_IDX, n, mk3(K_IFX, c, i, g_low(l_at(b, 2), d)), t, 4);
+    }
     return mk4(K_IDX, n, i, t, form);
 }
 
@@ -501,11 +555,30 @@ fn g_fld(): i64 {
     for i in 0..l_len(g_vis) { if (w(l_at(g_vis, i), V_KIND) == 's') { l_add(l, mk1(K_SL, l_at(g_vis, i))); } }
     for i in 0..l_len(o_str) { l_add(l, mk1(K_SG, i)); }
     if (l_len(l) == 0) { return 0; }
+    if (o_wide == 1) {
+        var q = l_at(l, rnd(l_len(l)));
+        var t = 0;
+        if (w(q, 0) == K_SL) { t = w(w(q, 1), V_TYPE); }
+        var f = rnd(o_ftn[t]);
+        return mk3(K_FLD, q, f, o_ftype(t, f));
+    }
     var k = rnd(5);
     return mk3(K_FLD, l_at(l, rnd(l_len(l))), k, o_ft[k]);
 }
 
 fn g_atom(): i64 {
+    if (o_wide == 1) {
+        if (pct(11) == 1) {
+            var k = rnd(6);
+            g_cost += 1;
+            if (k < 2) {
+                var u = g_pick('u', Q_ANY);
+                if (u != 0) { return mk2(K_UHALF, u, rnd(2)); }
+            } elif (k == 2) { return g_sysc(rnd(2), 1); }
+            elif (k == 3) { return mk2(K_ATOM, 2, g_pl64()); }
+            else { var f = g_fld(); if (f != 0) { return f; } }
+        }
+    }
     var r = rnd(100);
     g_cost += 1;
     if (r < 6) {
@@ -611,6 +684,12 @@ fn g_arith(op, d): i64 {
 var o_ops: i64[10] = {0, 0, 0, 1, 1, 2, 2, 5, 6, 7};
 fn g_int(d): i64 {
     if (d <= 0) { return g_atom(); }
+    if (o_wide == 1) {
+        if (pct(22) == 1) {
+            var x = g_wide(d);
+            if (x != 0) { return x; }
+        }
+    }
     var r = rnd(100);
     if (r < 3) { return g_const(); }
     if (r < 18) { return g_atom(); }
@@ -724,17 +803,21 @@ fn g_call(d, rt): i64 {
     var l = l_new();
     for i in 0..l_len(o_fns) {
         var h = l_at(o_fns, i);
-        if (w(h, F_RT) == rt && w(h, F_COST) * g_mult < 2500) { l_add(l, h); }
+        if (w(h, F_RT) == rt && g_okf(h)) { l_add(l, h); }
     }
     if (l_len(l) == 0) { return 0; }
-    var f = l_at(l, rnd(l_len(l)));
+    return g_mkcall(l_at(l, rnd(l_len(l))), d);
+}
+fn g_mkcall(f, d): i64 {
     var a = l_new();
+    if (w(f, F_PAIR) == 1) { g_pair = 1; }
     var ps = w(f, F_PS);
     for i in 0..l_len(ps) {
         var k = l_at(ps, i) / 16;
         var t = l_at(ps, i) & 15;
         if (k == 'v') { l_add(a, g_int(d - 1)); }
         elif (k == 'x') { l_add(a, g_flt(d - 1)); }
+        elif (k == 's') { l_add(a, g_sval(t, d - 1)); }
         else { l_add(a, g_ref(t, 1)); }
     }
     g_cost += w(f, F_COST);
@@ -758,6 +841,12 @@ fn g_ref(t, loc): i64 {
 
 var g_lt = 0;      # the type of g_lval's place
 fn g_lval(d): i64 {
+    if (o_wide == 1) {
+        if (pct(15) == 1) {
+            var f = g_fld();
+            if (f != 0) { g_lt = w(f, 3); return f; }
+        }
+    }
     var r = rnd(100);
     if (r < 9) {
         var v = g_pick('r', Q_ANY);
@@ -800,6 +889,12 @@ fn g_stmt(): i64 {
     g_nb += 1;
     g_cost += 1;
     var deep = g_nf >= 3 || g_nb > 28;
+    if (o_wide == 1) {
+        if (pct(35) == 1) {
+            var x = g_wstmt(deep);
+            if (x != 0) { return x; }
+        }
+    }
     if (r < 16) { return g_decl(); }
     if (r < 30) {
         var l = g_lval(2);
@@ -878,9 +973,7 @@ fn g_stmt(): i64 {
     }
     if (r < 94) {
         var c = g_cond(1);
-        var e = 0;
-        if (g_rt == 'i') { e = g_int(2); } else { e = g_flt(2); }
-        return mk3(S_IF, c, l_1(mk1(S_RET, e)), 0);
+        return mk3(S_IF, c, l_1(mk1(S_RET, g_ret(2))), 0);
     }
     if (r < 96) {
         var c = g_call(2, 'i');
@@ -1000,7 +1093,9 @@ fn g_closure(): i64 {
     }
     var m = g_mult;
     g_mult = 1000000;
+    g_incl = 1;
     sw(c, V_BODY, g_int(2));
+    g_incl = 0;
     g_mult = m;
     g_vis = sv;
     g_slot = ss;
@@ -1181,6 +1276,7 @@ fn f_new(i): i64 {
     sw(f, F_RT, 'i');
     sw(f, F_PS, l_new());
     sw(f, F_BODY, l_new());
+    sw(f, F_DEFS, l_new());
     return f;
 }
 
@@ -1188,11 +1284,23 @@ fn g_fun(i): i64 {
     g_open();
     var f = f_new(i);
     if (o_fp == 1) { if (pct(20) == 1) { sw(f, F_RT, 'f'); } }
+    if (o_wide == 1) { if (pct(45) == 1) { sw(f, F_RT, o_rts[rnd(5)]); } }
+    if (o_coro == 1) { if (pct(45) == 1) { sw(f, F_RT, 'A'); } }
     g_rt = w(f, F_RT);
+    g_asy = g_rt == 'A';
     var ps = w(f, F_PS);
     var np = 0;
     if (pct(92) == 1) { np = rnd(5); } else { np = 6 + rnd(3); }
     for j in 0..np {
+        if (o_wide == 1) {
+            if (pct(35) == 1) {
+                var nar = 1;
+                if (g_asy == 0) { nar = pct(30); }
+                if (nar == 1) { var t = rnd(6); g_var('v', t); l_add(ps, 'v' * 16 + t); }
+                else { var t = rnd(3); l_add(g_vis, g_var0('s', t, o_ftn[t])); l_add(ps, 's' * 16 + t); }
+                continue;
+            }
+        }
         var r = rnd(100);
         if (r < 72) { g_var('v', 6); l_add(ps, 'v' * 16 + 6); }
         elif (r < 82 && o_fp == 1) { g_var('x', 8); l_add(ps, 'x' * 16 + 8); }
@@ -1208,10 +1316,18 @@ fn g_fun(i): i64 {
     if (o_inl == 1) { small = pct(35); }
     if (small == 1) { g_nb = 27; sw(f, F_AT, 1); }
     elif (o_reg == 1) { if (pct(40) == 1) { sw(f, F_AT, 2); } }
+    if (g_asy == 1) { sw(f, F_AT, 0); }
+    var pre = l_new();
+    if (o_wide == 1) { g_writes(w(f, F_PV), pre); }
     var ns = 0;
     if (small == 1) { ns = 1 + rnd(2); } else { ns = 2 + rnd(7); }
-    sw(f, F_BODY, g_block(ns));
-    if (g_rt == 'i') { sw(f, F_RES, g_int(3)); } else { sw(f, F_RES, g_flt(3)); }
+    sw(f, F_BODY, l_join(pre, g_block(ns)));
+    var falls = 0;                  # it runs off its end, which hands back 0
+    if (g_rt == '2' || g_rt == '3' || (g_rt == 'A' && g_waits > 0)) { falls = pct(25); }
+    elif (o_fall == 1 && (g_rt == 'i' || g_rt == 'f')) { falls = pct(50); }
+    if (falls == 0) { sw(f, F_RES, g_ret(3)); }
+    sw(f, F_DEFS, g_defs);
+    sw(f, F_PAIR, g_pair == 1 && small == 1);
     sw(f, F_COST, g_cost + 2);
     sw(f, F_SLOTS, g_slot);
     return f;
@@ -1257,6 +1373,7 @@ fn g_kern(i): i64 {
     var f = f_new(i);
     if (o_reg == 1) { if (pct(40) == 1) { sw(f, F_AT, 2); } }
     var k = rnd(24);
+    if (o_wide == 1) { if (pct(50) == 1) { k = 24 + rnd(6); } }
     var a = rnd(l_len(o_arr));
     var a2 = rnd(l_len(o_arr));
     k_q = w(f, F_BODY);
@@ -1519,6 +1636,7 @@ fn g_kern(i): i64 {
         l_ins(b, 0, mk2(S_VAR, u, k_fat(1 - c, i1, mm, k1)));
         k_add(k_rng(i1, 0, 0, mm, l_1(k_rng(k1, 0, 0, mm, b))));
         e = mk1(K_BITS, k_fidx(c, n_bin(5, n_loc(x), num(7), 0)));
+    } elif (k >= 24) { e = g_wkern(k, a, a2, x, y);
     } else {                        # two counters, and a call after the loop
         var r = k_let(num(0));
         var j1 = k_let(num(n - 1));
@@ -1636,10 +1754,15 @@ fn o_make(): i64 {
                 if (k == 'v') {
                     if (w(f, F_WRAP) > 0 && q == 0) { l_add(a, num(rnd(w(f, F_WRAP)))); } else { l_add(a, num(gk())); }
                 } elif (k == 'x') { l_add(a, mk1(K_FNUM, o_f8(rnd(4096) - 2048))); }
+                elif (k == 's') { var n1 = num(gk()); l_add(a, mk3(K_MKS, l_at(ps, q) & 15, n1, num(gk()))); }
                 else { l_add(a, g_ref(l_at(ps, q) & 15, 0)); }
             }
             var e = mk3(K_CALL, f, a, 7);
-            if (w(f, F_RT) != 'i') { e = mk1(K_BITS, e); }
+            var rt = w(f, F_RT);
+            if (rt == 'f') { e = mk1(K_BITS, e); }
+            elif (rt == 'A') { e = mk2(K_WAIT, e, 0); }
+            elif (rt == '2' || rt == '3') { e = mk2(K_MULT, e, rt - '0'); }
+            elif (rt != 'i') { e = mk2(K_HASH, e, o_stype(rt)); }
             l_add(o_calls, e);
         }
     }
@@ -1726,6 +1849,10 @@ fn o_names(): i64 {
 }
 var o_prec: i64[11] = {4, 4, 5, 5, 5, 0, 0, 0, 5, 5, 5};    # 0: always in parentheses
 
+var o_stn: i64[3] = {'S', 'P', 'Q'};
+var o_pre = 0;     # what stands before each global's and each fn's name (a program among others in one file), or 0
+fn on(c): i64 { if (o_pre != 0) { os(o_pre); } return oc(c); }
+
 fn ot_name(v): i64 {
     oc(w(v, V_NAME));
     oi(w(v, V_NUM));
@@ -1734,36 +1861,60 @@ fn ot_name(v): i64 {
 }
 fn ot_base(b): i64 {
     if (w(b, 0) == K_AL || w(b, 0) == K_RL) { return ot_name(w(b, 1)); }
-    if (w(b, 2) == 1) { oc('F'); } else { oc('A'); }
+    if (w(b, 2) == 1) { on('F'); } else { on('A'); }
     return oi(w(b, 1));
 }
 fn ot_isptr(b): i64 { return (w(b, 0) == K_AL || w(b, 0) == K_RL) && w(w(b, 1), V_KIND) == 'p'; }
 fn ot_struct(b): i64 {
     if (w(b, 0) == K_SL) { return ot_name(w(b, 1)); }
-    oc('S');
+    on('S');
     return oi(w(b, 1));
 }
 # `&a + i * w` of a load or a store
-fn ot_addr(n): i64 {
+fn ot_addr1(n, i): i64 {
     if (ot_isptr(w(n, 1)) == 0) { oc('&'); }
     ot_base(w(n, 1));
     os(" + ");
-    ot(w(n, 2), 6);
+    ot(i, 6);
     var wd = o_tw[w(n, 3)];
     if (wd > 1) { os(" * "); oi(wd); }
     return 0;
+}
+fn ot_addr(n): i64 {
+    var i = w(n, 2);
+    if (w(n, 4) == 3) {             # it ends in a division by a variable
+        os("(&");
+        ot_base(w(n, 1));
+        os(" * 2 + ");
+        ot(i, 6);
+        os(" * ");
+        oi(2 * o_tw[w(n, 3)]);
+        os(") / ");
+        if (w(n, 5) != 0) { return ot_name(w(n, 5)); }
+        return os("N2");
+    }
+    if (w(n, 4) == 4 && w(i, 0) == K_IFX) {
+        os("if (");
+        ot(w(i, 1), 0);
+        os(") { ");
+        ot_addr1(n, w(i, 2));
+        os(" } else { ");
+        ot_addr1(n, w(i, 3));
+        return os(" }");
+    }
+    return ot_addr1(n, i);
 }
 # a place; `plain`: an element in the form `a[i]` whatever its own (no compound operator takes a load)
 fn ot_place(n, plain): i64 {
     var k = w(n, 0);
     if (k == K_LOC) { return ot_name(w(n, 1)); }
-    if (k == K_GLO) { oc('G'); return oi(w(n, 1)); }
+    if (k == K_GLO) { on('G'); return oi(w(n, 1)); }
     if (k == K_FLD) { ot_struct(w(n, 1)); oc('.'); return os(o_fldn[w(n, 2)]); }
     if (k == K_DEREF) { oc('*'); return ot_name(w(n, 1)); }
     var form = w(n, 4);
-    if (plain == 1 && form == 2) { form = 0; }
+    if (plain == 1 && form >= 2) { form = 0; }
     if (form == 1) { os("*("); ot_base(w(n, 1)); os(" + "); ot(w(n, 2), 6); return oc(')'); }
-    if (form == 2) { os("load"); oi(8 * o_tw[w(n, 3)]); oc('('); ot_addr(n); return oc(')'); }
+    if (form >= 2) { os("load"); oi(8 * o_tw[w(n, 3)]); oc('('); ot_addr(n); return oc(')'); }
     ot_base(w(n, 1));
     oc('[');
     ot(w(n, 2), 0);
@@ -1791,7 +1942,8 @@ fn ot(n, p): i64 {
         return oc(')');
     }
     if (k == K_LOC || k == K_GLO || k == K_FLD || k == K_IDX || k == K_DEREF) { return ot_place(n, 0); }
-    if (k == K_CON) { oc('K'); return oi(w(n, 1)); }
+    if (k == K_SL || k == K_SG) { return ot_struct(n); }
+    if (k == K_CON) { on('K'); return oi(w(n, 1)); }
     if (k == K_BIN) {
         var q = o_prec[w(n, 1)];
         var bare = w(n, 4) == 1 && q > 0 && q >= p;
@@ -1822,11 +1974,13 @@ fn ot(n, p): i64 {
         return oc(')');
     }
     if (k == K_AND) {
-        oc('(');
+        var bare = w(n, 4) == 1 && p == 0;
+        if (bare == 0) { oc('('); }
         ot(w(n, 2), 6);
         if (w(n, 1) == 0) { os(" && "); } else { os(" || "); }
         ot(w(n, 3), 6);
-        return oc(')');
+        if (bare == 0) { oc(')'); }
+        return 0;
     }
     if (k == K_UN) {
         oc('(');
@@ -1835,29 +1989,36 @@ fn ot(n, p): i64 {
         return oc(')');
     }
     if (k == K_IFX) {
-        os("(if (");
+        var bare = w(n, 4) == 1 && p == 0;
+        if (bare == 0) { oc('('); }
+        os("if (");
         ot(w(n, 1), 0);
         os(") { ");
         ot(w(n, 2), 0);
         os(" } else { ");
         ot(w(n, 3), 0);
-        return os(" })");
+        os(" }");
+        if (bare == 0) { oc(')'); }
+        return 0;
     }
+    if (k >= K_ULOC) { return ot_wide(n, p); }
     if (k == K_CALL) {
         var f = w(n, 1);
         var form = w(n, 3);
         var np = l_len(w(f, F_PS));
-        var ints = w(f, F_RT) == 'i' && o_ints(f) == 1;
-        if (ints && form == 0) { os("callptr(&f"); oi(w(f, F_IX)); ot_args(w(n, 2), 0); return oc(')'); }
+        var rt = w(f, F_RT);
+        var ints = (rt == 'i' || rt == '2' || rt == '3') && o_ints(f) == 1;
+        if (ints && form == 0) { os("callptr(&"); on('f'); oi(w(f, F_IX)); ot_args(w(n, 2), 0); return oc(')'); }
         if (ints && form == 1 && np <= 8) {
             os("fncall");
             oi(np);
-            os("(&f");
+            os("(&");
+            on('f');
             oi(w(f, F_IX));
             ot_args(w(n, 2), 0);
             return oc(')');
         }
-        oc('f');
+        on('f');
         oi(w(f, F_IX));
         oc('(');
         ot_args(w(n, 2), 1);
@@ -1902,8 +2063,10 @@ fn ot(n, p): i64 {
     if (k == K_FNEG) { os("(-"); ot(w(n, 1), 0); return oc(')'); }
     return o_die("no text for a node");
 }
+
 fn ot_cond(n): i64 {
     var k = w(n, 0);
+    if (k == K_AND && w(n, 4) == 1) { k = 0; }
     if (k == K_CMP || k == K_AND || k == K_UN || k == K_BOOL || k == K_FCMP) { return ot(n, 0); }
     oc('(');
     ot(n, 0);
@@ -1928,7 +2091,7 @@ fn ot_st(n, ind): i64 {
     }
     if (k == S_SET) {
         var p = w(n, 1);
-        if (w(p, 0) == K_IDX && w(p, 4) == 2) {
+        if (w(p, 0) == K_IDX && w(p, 4) >= 2) {
             os("store");
             oi(8 * o_tw[w(p, 3)]);
             oc('(');
@@ -2045,7 +2208,11 @@ fn ot_st(n, ind): i64 {
     if (k == S_SNEW) {
         os("var ");
         ot_name(w(n, 1));
-        os(": S = S { ");
+        os(": ");
+        oc(o_stn[w(w(n, 1), V_TYPE)]);
+        os(" = ");
+        oc(o_stn[w(w(n, 1), V_TYPE)]);
+        os(" { ");
         ot_args(w(n, 2), 1);
         return os(" };\n");
     }
@@ -2069,10 +2236,12 @@ fn ot_st(n, ind): i64 {
     if (k == S_HSET) {
         if (w(n, 3) == 1) { os("var "); }
         ot_name(w(n, 1));
-        os(" = &f");
+        os(" = &");
+        on('f');
         oi(w(w(n, 2), F_IX));
         return os(";\n");
     }
+    if (k >= S_UVAR) { return ot_wstmt(n, ind); }
     if (k == S_SW) {
         os("switch (");
         ot(w(n, 1), 0);
@@ -2094,12 +2263,16 @@ fn ot_st(n, ind): i64 {
     return o_die("no text for a statement");
 }
 
+# What every program shares, in two halves: the test file (oracle.cyr --test) has a fn of its own between them.
 fn ot_head(): i64 {
     os("include \"lib/syscalls.cyr\"\n");
     os("include \"lib/fnptr.cyr\"\n");
     os("include \"lib/alloc.cyr\"\n");
     os("struct S { a; b: i32; c: i8; d: u16; e; }\n");
     os("var PB: u8[32];\n");
+    return 0;
+}
+fn ot_pn(): i64 {
     os("fn pn(v): i64 {\n");
     os("    var i = 15;\n");
     os("    while (i >= 0) { var d = v & 15; ");
@@ -2107,12 +2280,16 @@ fn ot_head(): i64 {
     os("    PB[16] = 10;\n");
     os("    sys_write(1, &PB, 17);\n");
     os("    return 0;\n");
-    os("}\n");
+    return os("}\n");
+}
+fn ot_share(): i64 {
     os("fn g2<T>(x: T): i64 { return x + sizeof(T); }\n");
     os("fn g1<T>(x: T, k): i64 { return g2<T>(x) * 3 + k; }\n");
     os("fn bp(q, n): i64 { var o = *q; *q = o + n; return o; }\n");
     os("fn fb(x: f64): i64 { if (x != x) { return 0x7FF8000000000000; } return load64(&x); }\n");
     os("fn fi(x: f64): i64 { if (x > -1000000000000.0 && x < 1000000000000.0) { return f64_to(x); } return 7; }\n");
+    if (o_wide == 1) { ot_whead(); }
+    if (o_coro == 1) { ot_chead(); }
     return 0;
 }
 fn ot_vals(vs, flt): i64 {
@@ -2122,12 +2299,15 @@ fn ot_vals(vs, flt): i64 {
     }
     return 0;
 }
+var o_pn = "pn";   # the fn that takes each value
 # the fns, and main: its calls, then what the globals hold at the end
 fn ot_fns(): i64 {
     for i in 0..l_len(o_fns) {
         var f = l_at(o_fns, i);
         if (w(f, F_AT) == 1) { os("#inline\n"); } elif (w(f, F_AT) == 2) { os("#regalloc\n"); }
-        os("fn f");
+        if (w(f, F_RT) == 'A') { os("async "); }
+        os("fn ");
+        on('f');
         oi(w(f, F_IX));
         oc('(');
         var pv = w(f, F_PV);
@@ -2135,25 +2315,39 @@ fn ot_fns(): i64 {
             var v = l_at(pv, j);
             if (j > 0) { os(", "); }
             ot_name(v);
+            if (w(v, V_KIND) == 'v') { ot_ty(w(v, V_TYPE)); }
+            if (w(v, V_KIND) == 's') { os(": "); oc(o_stn[w(v, V_TYPE)]); }
             if (w(v, V_KIND) == 'x') { os(": f64"); }
             if (w(v, V_KIND) == 'p') { os(": *"); os(o_tyn[w(v, V_TYPE)]); }
         }
-        if (w(f, F_RT) == 'i') { os("): i64 {\n"); } else { os("): f64 {\n"); }
+        os("): ");
+        ot_rtype(w(f, F_RT));
+        os(" {\n");
         ot_block(w(f, F_BODY), 1);
-        os("    return ");
-        ot(w(f, F_RES), 0);
-        os(";\n}\n");
+        if (w(f, F_RES) != 0) { os("    return "); ot(w(f, F_RES), 0); os(";\n"); }
+        os("}\n");
     }
-    os("fn main(): i64 {\n");
-    for i in 0..l_len(o_calls) { os("    pn("); ot(l_at(o_calls, i), 0); os(");\n"); }
+    os("fn ");
+    if (o_pre != 0) { os(o_pre); }
+    os("main(): i64 {\n");
+    if (o_coro == 1) { os("    alloc_init();\n"); }
+    for i in 0..l_len(o_calls) {
+        var c = l_at(o_calls, i);
+        if (w(c, 0) == K_MULT) { ot_mult(w(c, 1), w(c, 2)); continue; }
+        os("    ");
+        os(o_pn);
+        oc('(');
+        ot(c, 0);
+        os(");\n");
+    }
     var h = 0;
     for j in 0..l_len(o_tail) {
         var c = l_at(o_tail, j) >> 8;
         var i = l_at(o_tail, j) & 255;
-        if (c == 'G') { os("    pn(G"); oi(i); os(");\n"); continue; }
+        if (c == 'G') { os("    "); os(o_pn); oc('('); on('G'); oi(i); os(");\n"); continue; }
         if (c == 'S') {
-            os("    pn(S"); oi(i); os(".a + S"); oi(i); os(".b * 3 + S"); oi(i);
-            os(".c * 5 + S"); oi(i); os(".d * 7 + S"); oi(i); os(".e * 11);\n");
+            os("    "); os(o_pn); oc('('); on('S'); oi(i); os(".a + "); on('S'); oi(i); os(".b * 3 + "); on('S'); oi(i);
+            os(".c * 5 + "); on('S'); oi(i); os(".d * 7 + "); on('S'); oi(i); os(".e * 11);\n");
             continue;
         }
         if (h == 0) { os("    var h = 0;\n"); h = 1; }
@@ -2162,12 +2356,14 @@ fn ot_fns(): i64 {
         os("    h = 7; for i in 0..");
         oi(l_at(l_at(z, i), 2));
         os(" { h = h * 31 + ");
-        if (c == 'F') { os("fb(F"); oi(i); os("[i])"); } else { oc('A'); oi(i); os("[i]"); }
-        os("; } pn(h);\n");
+        if (c == 'F') { os("fb("); on('F'); oi(i); os("[i])"); } else { on('A'); oi(i); os("[i]"); }
+        os("; } ");
+        os(o_pn);
+        os("(h);\n");
     }
     os("    return ");
     oi(o_exit);
-    os(";\n}\nvar r = main();\nsyscall(60, r);\n");
+    os(";\n}\n");
     return 0;
 }
 # A reduced program (o_slim) declares only the globals that its fns name: they are written first and searched.
@@ -2195,10 +2391,19 @@ fn ot_program(): i64 {
         ot_n = 0;
     }
     ot_head();
+    ot_pn();
+    ot_share();
+    ot_unit();
+    os("var r = main();\nsyscall(60, r);\n");
+    return 0;
+}
+# the globals, the fns and main, without what every program shares
+fn ot_unit(): i64 {
     for i in 0..l_len(o_glo) {
         if (ot_named('G', i) == 0) { continue; }
         var g = l_at(o_glo, i);
-        os("var G");
+        os("var ");
+        on('G');
         oi(i);
         ot_ty(l_at(g, 1));
         os(" = ");
@@ -2207,7 +2412,8 @@ fn ot_program(): i64 {
     }
     for i in 0..l_len(o_con) {
         if (ot_named('K', i) == 0) { continue; }
-        os("const K");
+        os("const ");
+        on('K');
         oi(i);
         os(" = ");
         o_lit(l_at(o_con, i), 0);
@@ -2222,7 +2428,7 @@ fn ot_program(): i64 {
             if (ot_named(c, i) == 0) { continue; }
             var a = l_at(z, i);
             os("var ");
-            if (flt == 1) { oc('F'); } else { oc('A'); }
+            if (flt == 1) { on('F'); } else { on('A'); }
             oi(i);
             os(": ");
             os(o_tyn[l_at(a, 1)]);
@@ -2235,7 +2441,8 @@ fn ot_program(): i64 {
     }
     for i in 0..l_len(o_str) {
         if (ot_named('S', i) == 0) { continue; }
-        os("var S");
+        os("var ");
+        on('S');
         oi(i);
         os(" = S { ");
         ot_vals(l_at(l_at(o_str, i), 1), 0);
@@ -2339,6 +2546,7 @@ fn om_adr(n): i64 {
         if (w(b, 0) == K_SL) { return om_fp + w(w(b, 1), V_SLOT) + w(n, 2); }
         return l_at(l_at(o_str, w(b, 1)), 0) + w(n, 2);
     }
+    if (k != K_IDX) { return o_die("no address for a node"); }
     var b = w(n, 1);
     var i = om(w(n, 2));
     if (om_stop != 0) { return 0; }
@@ -2361,10 +2569,26 @@ fn om_call(f, a): i64 {
     if (om_sp > OM_CELLS) { o_die("the model's stack is full"); }
     for i in om_fp..om_sp { om_set(i, 0); }
     var pv = w(f, F_PV);
-    for i in 0..l_len(pv) { om_set(om_fp + w(l_at(pv, i), V_SLOT), l_at(a, i)); }
+    for i in 0..l_len(pv) {
+        var p = l_at(pv, i);
+        var c = om_fp + w(p, V_SLOT);
+        if (w(p, V_KIND) == 's') { om_put(c, l_at(a, i), w(p, V_LEN)); }
+        elif (w(p, V_KIND) == 'v') { om_set(c, o_trunc(w(p, V_TYPE), l_at(a, i))); }
+        else { om_set(c, l_at(a, i)); }
+    }
     var r = om_block(w(f, F_BODY));
     var v = om_ret;
-    if (r != 3) { v = om(w(f, F_RES)); }
+    if (r != 3) {
+        v = 0;
+        if (w(f, F_RES) != 0) { v = om(w(f, F_RES)); }
+        elif (w(f, F_RT) == '2' || w(f, F_RT) == '3') { v = o_words(3); }
+    }
+    var ds = w(f, F_DEFS);          # after the result, the last one first
+    var di = l_len(ds) - 1;
+    while (di >= 0 && om_stop == 0) {
+        if (om_get(om_fp + w(l_at(ds, di), 1)) == 1) { om_block(w(l_at(ds, di), 2)); }
+        di -= 1;
+    }
     om_fp = q;
     om_sp = sp;
     om_dep -= 1;
@@ -2384,7 +2608,7 @@ fn om_args(l): i64 {
 }
 
 fn om_logical(k, n): i64 {
-    if (k == K_CMP || k == K_AND || k == K_FCMP) { return 1; }
+    if (k == K_CMP || k == K_AND || k == K_FCMP || k == K_UCMP) { return 1; }
     return k == K_UN && w(n, 1) == 2;
 }
 fn om(n): i64 {
@@ -2469,7 +2693,7 @@ fn om(n): i64 {
     if (k == K_FBIN) { var a = om(w(n, 2)); return om_fop(w(n, 1), a, om(w(n, 3))); }
     if (k == K_I2F) { var a: f64 = f64_from(om(w(n, 1))); return load64(&a); }
     if (k == K_FNEG) { return om(w(n, 1)) ^ o_min; }
-    return o_die("no model for a node");
+    return om_wide(n, k);
 }
 
 # what a block or a statement ends with: 0 the next statement, 1 break, 2 continue, 3 return
@@ -2586,7 +2810,9 @@ fn om_st(n): i64 {
     if (k == S_SNEW) {
         var a = om_args(w(n, 2));
         var c = om_fp + w(w(n, 1), V_SLOT);
-        for i in 0..5 { om_set(c + i, o_trunc(o_ft[i], l_at(a, i))); }
+        if (om_stop != 0) { return 3; }
+        var t = w(w(n, 1), V_TYPE);
+        for i in 0..l_len(a) { om_set(c + i, o_trunc(o_ftype(t, i), l_at(a, i))); }
         return 0;
     }
     if (k == S_CLO) {
@@ -2614,7 +2840,7 @@ fn om_st(n): i64 {
         if (r == 1) { return 0; }
         return r;
     }
-    return o_die("no model for a statement");
+    return om_wstmt(n, k);
 }
 
 # What the program prints, then `exit N`, or `exit -8` where a division stopped it: written with oc, from
@@ -2675,7 +2901,8 @@ fn o_setup(): i64 {
     ot_buf = alloc(OT_CAP);
     om_m = alloc((OM_CELLS + 512) * 8);
     if (o_mem == 0 || ot_buf == 0 || om_m == 0) { o_die("no memory"); }
-    return o_names();
+    o_names();
+    return o_wnames();
 }
 # The text and the model of the tree as it stands. 0, or om_stop's 2 or 3: no program to run.
 fn o_render(): i64 {

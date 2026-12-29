@@ -6,7 +6,10 @@
 #
 # Usage:  cyrius run programs/dev/oracle.cyr [options] <first seed> <last seed>
 #   --prof P      norm (default), loop (mostly the loops people write), trap (a division may stop the program),
-#                 div (constant divisors, each over the dividends at its edges)
+#                 div (constant divisors, each over the dividends at its edges), wide (norm's shapes and those of
+#                 oracle_wide.cyr: an index that ends in a division by a variable, u128, defers, atomics, several
+#                 results, tables, structs by value ..), coro (wide and coroutines; not on cx), fall (wide and fns that
+#                 run off their end, which hands back 0: right from 6.8.7 on)
 #   --modes L     default: x86,x86.d,x86.3,x86.3d. Each is <target>[.<flags>]; targets: x86 pie a64 (qemu) rv (qemu)
 #                 cx (cxvm) pe (wine) mx (x86_64 Mach-O, by --dxr); flags: d CYRIUS_DCE=1, 3 CYRIUS_IR=3,
 #                 b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
@@ -23,7 +26,7 @@
 #   --gen         write each seed's <letter of P><seed>.cyr and .exp (and .soft: what it prints where no division
 #                 stops a program) to --out; compile nothing
 #   --digest      print one digest over every text and expectation; compile nothing
-#   --reduce      one seed, one mode: shrink a failing program while that mode still gives a wrong result
+#   --reduce      one seed: shrink its program while the first of the modes that is wrong still is
 # Output: a line for each wrong result (`<seed> <mode> DIFF|BUILD|HANG …`), then
 #   `RAN <P> <first> <last>: <mode>:<n> … WRONG <n>`. Exit 1 when one was wrong, 2 when nothing could be judged
 #   (usage, a mode that cannot run: named), else 0.
@@ -31,6 +34,7 @@
 
 include "programs/dev/helper_common.cyr"
 include "programs/dev/oracle_gen.cyr"
+include "programs/dev/oracle_wide.cyr"
 
 var PROG = "oracle";
 var USAGE = "oracle.cyr [--prof P] [--modes L] [--cc FILE] [--env N=V] [--tree DIR] [--dxr FILE] [--jobs N]" +
@@ -76,6 +80,7 @@ fn r_mode(name): i64 {
     elif (hc_eqc(t, "pie")) { hc_env_setc(env, "CYRIUS_PIE", "1"); }
     elif (hc_eqc(t, "a64")) { cc = hc_joinc(dir, "cycc_aarch64"); vec_push(run, "qemu-aarch64"); }
     elif (hc_eqc(t, "rv")) { cc = hc_joinc(dir, "cycc_riscv64"); vec_push(run, "qemu-riscv64"); }
+    elif (hc_eqc(t, "cx") && o_prof == P_CORO) { r_die(hc_s("mode cx cannot run --prof coro: cx has no coroutines")); }
     elif (hc_eqc(t, "cx")) { cc = hc_joinc(dir, "cycc_cx"); vec_push(run, hc_cstr(hc_joinc(dir, "cxvm"))); }
     elif (hc_eqc(t, "pe")) { hc_env_setc(env, "CYRIUS_TARGET_WIN", "1"); vec_push(run, "wine"); }
     elif (hc_eqc(t, "mx")) {
@@ -92,6 +97,7 @@ fn r_mode(name): i64 {
         else { r_die(hc_ccat("no such flag: ", name)); }
     }
     if (hc_findb(fl, 'd', 0) < 0) { hc_env_setc(env, "CYRIUS_DCE", "0"); }
+    if (o_prof == P_CORO) { hc_env_setc(env, "CYRIUS_ASYNC", "1"); }
     if (hc_is_exec(hc_cstr(cc)) == 0) { r_die(hc_cat(hc_cat(name, hc_s(" cannot run: no compiler ")), cc)); }
     if (vec_len(run) > 0) {
         var tool = vec_get(run, 0);
@@ -191,6 +197,9 @@ fn r_letter(): i64 {
     if (o_prof == P_LOOP) { return hc_s("l"); }
     if (o_prof == P_TRAP) { return hc_s("t"); }
     if (o_prof == P_DIV) { return hc_s("d"); }
+    if (o_prof == P_WIDE) { return hc_s("w"); }
+    if (o_prof == P_CORO) { return hc_s("c"); }
+    if (o_prof == P_FALL) { return hc_s("f"); }
     return hc_s("n");
 }
 # the program and its expectation beside the scratch, named by the seed
@@ -203,7 +212,7 @@ fn r_keep(seed): i64 {
 }
 
 fn r_worker(k, jobs, first, last, prof): i64 {
-    var base = hc_join2(r_out, hc_ccat("w", hc_itoa(k)));
+    var base = hc_join2(r_out, hc_ccat("job", hc_itoa(k)));
     r_log = hc_sb();
     for i in 0..vec_len(r_modes) { store64(r_ran + i * 8, 0); store64(r_wrong + i * 8, 0); }
     var s = first + k;
@@ -255,7 +264,7 @@ fn r_num(s): i64 {
 fn r_all(jobs, first, last, prof): i64 {
     var pids = vec_new();
     for k in 0..jobs {
-        sys_unlink(hc_cstr(hc_join2(r_out, hc_cat3(hc_s("w"), hc_itoa(k), hc_s(".log")))));
+        sys_unlink(hc_cstr(hc_join2(r_out, hc_cat3(hc_s("job"), hc_itoa(k), hc_s(".log")))));
         var pid = sys_fork();
         if (pid == 0) { sys_exit(r_worker(k, jobs, first, last, prof)); }
         if (pid < 0) { r_die(hc_s("fork failed")); }
@@ -274,7 +283,7 @@ fn r_all(jobs, first, last, prof): i64 {
     var ls = vec_new();
     var at = vec_new();
     for k in 0..jobs {
-        var f = hc_join2(r_out, hc_cat3(hc_s("w"), hc_itoa(k), hc_s(".log")));
+        var f = hc_join2(r_out, hc_cat3(hc_s("job"), hc_itoa(k), hc_s(".log")));
         var s = hc_read(hc_cstr(f));
         if (s == 0) { r_die(hc_ccat("no ", f)); }
         vec_push(ls, hc_splitlines(s, 0));
@@ -382,9 +391,29 @@ fn x_try(p, n): i64 {
 fn x_args(l): i64 {
     for i in 0..l_len(l) {
         var k = w(l_at(l, i), 0);
-        if (k != K_RL && k != K_RG) { x_expr(w(l, 2) + i * 8); }
+        if (k != K_RL && k != K_RG) { x_value(w(l, 2) + i * 8); }
     }
     return 0;
+}
+# a value that is no single number: a struct, or several results
+fn x_whole(n): i64 {
+    var k = w(n, 0);
+    if (k == K_CALL) { var rt = w(w(n, 1), F_RT); return rt != 'i' && rt != 'f'; }
+    return k == K_SL || k == K_SG || k == K_MKS || k == K_MK2 || k == K_TUP;
+}
+# ... has only its own operands to give away
+fn x_parts(n): i64 {
+    var k = w(n, 0);
+    if (k == K_CALL) { return x_args(w(n, 2)); }
+    if (k == K_TUP) { return x_args(w(n, 1)); }
+    if (k == K_MKS) { x_expr(n + 16); return x_expr(n + 24); }
+    if (k == K_MK2) { x_expr(n + 8); return x_expr(n + 16); }
+    return 0;
+}
+fn x_value(p): i64 {
+    if (load64(p) == 0) { return 0; }
+    if (x_whole(load64(p))) { return x_parts(load64(p)); }
+    return x_expr(p);
 }
 # the fields of a node that hold expressions, as bits
 fn x_fields(k): i64 {
@@ -393,9 +422,13 @@ fn x_fields(k): i64 {
     if (k == K_BOOL || k == K_F2I || k == K_BITS || k == K_TRUNC || k == K_I2F || k == K_FNEG) { return 2; }
     if (k == K_IFX) { return 14; }
     if (k == K_PASS) { return 4; }
-    if (k == S_VAR || k == S_SET || k == S_FSET) { return 4; }
-    if (k == S_OP || k == S_FOP) { return 8; }
-    if (k == S_IF || k == S_RET || k == S_EXPR || k == S_WH || k == S_SW) { return 2; }
+    if (k == K_UCMP) { return 12; }
+    if (k == K_ATOM) { return 24; }
+    if (k == K_SYS) { return 8; }
+    if (k == S_VAR || k == S_SET || k == S_FSET || k == S_ASTORE) { return 4; }
+    if (k == S_UVAR || k == S_USET || k == S_UHIGH) { return 4; }
+    if (k == S_OP || k == S_FOP || k == S_UOP) { return 8; }
+    if (k == S_IF || k == S_EXPR || k == S_WH || k == S_SW) { return 2; }
     if (k == S_RNG || k == S_FOR) { return 12; }
     if (k == S_DO) { return 4; }
     if (k == S_FILL) { return 24; }
@@ -424,13 +457,14 @@ fn x_expr(p): i64 {
     }
     if (k != K_IDX && k != K_PASS) {
         for i in 1..5 {
-            if (((m >> i) & 1) == 1) {
+            if (((m >> i) & 1) == 1 && w(n, i) != 0) {
                 if (x_float(w(n, i)) == f) { if (x_try(p, w(n, i))) { return x_expr(p); } }
             }
         }
     }
-    for i in 1..5 { if (((m >> i) & 1) == 1) { x_expr(n + i * 8); } }
+    for i in 1..5 { if (((m >> i) & 1) == 1 && w(n, i) != 0) { x_expr(n + i * 8); } }
     if (k == K_CALL || k == K_CLOC || k == K_HCALL) { x_args(w(n, 2)); }
+    if (k == K_CFLD || k == K_WAIT || k == K_HASH || k == K_MULT) { x_parts(w(n, 1)); }
     return 0;
 }
 
@@ -440,7 +474,7 @@ fn x_blocks(k): i64 {
     if (k == S_BLK || k == S_DO || k == S_LOOP) { return 2; }
     if (k == S_RNG) { return 16; }
     if (k == S_FOR) { return 32; }
-    if (k == S_WH) { return 4; }
+    if (k == S_WH || k == S_DEFER) { return 4; }
     if (k == S_SW) { return 8; }
     return 0;
 }
@@ -481,6 +515,8 @@ fn x_block(b): i64 {
             if (w(w(s, 1), 0) == K_IDX) { x_expr(w(s, 1) + 16); }
         }
         if (k == S_SNEW) { x_args(w(s, 2)); }
+        if (k == S_RET) { x_value(s + 8); }
+        if (k == S_MULT || k == S_SDCL || k == S_SCPY) { x_parts(w(s, 2)); }
         if (k == S_CLO) { x_expr(w(s, 1) + V_BODY * 8); }
         for f in 1..6 { if (((m >> f) & 1) == 1 && w(s, f) != 0) { x_block(w(s, f)); } }
         i -= 1;
@@ -521,11 +557,15 @@ fn x_inits(z): i64 {
 fn r_reduce(seed, prof): i64 {
     x_base = hc_joinc(r_out, "reduced");
     if (r_tmo == 0) { r_tmo = 5; }
-    x_mode = vec_get(r_modes, 0);
     o_program(seed, prof);
     r_put(x_base, ".cyr", ot_buf, o_txt_n);
-    var c = r_one(x_mode, x_base);
-    if (c == 0) { r_die(hc_s("the program is right in that mode")); }
+    var c = 0;                      # the first of the modes that is wrong
+    for i in 0..vec_len(r_modes) {
+        if (c != 0) { break; }
+        x_mode = vec_get(r_modes, i);
+        c = r_one(x_mode, x_base);
+    }
+    if (c == 0) { r_die(hc_s("the program is right in every mode given")); }
     if (c == 2) { r_die(hc_ccat("the program does not compile, nothing to compare: ", r_why)); }
     x_hang = hc_pre(r_why, "HANG");
     x_ref = r_mode(hc_s("x86"));
@@ -541,7 +581,7 @@ fn r_reduce(seed, prof): i64 {
         for i in 0..l_len(o_fns) {
             var f = l_at(o_fns, i);
             x_block(w(f, F_BODY));
-            x_expr(f + F_RES * 8);
+            x_value(f + F_RES * 8);
             if (w(f, F_AT) != 0) { x_try(f + F_AT * 8, 0); }
         }
         x_pop_each(o_fns, 1);
@@ -569,6 +609,17 @@ fn r_reduce(seed, prof): i64 {
     return 1;
 }
 
+fn r_prof(s): i64 {
+    if (hc_eqc(s, "norm")) { return P_NORM; }
+    if (hc_eqc(s, "loop")) { return P_LOOP; }
+    if (hc_eqc(s, "trap")) { return P_TRAP; }
+    if (hc_eqc(s, "div")) { return P_DIV; }
+    if (hc_eqc(s, "wide")) { return P_WIDE; }
+    if (hc_eqc(s, "coro")) { return P_CORO; }
+    if (hc_eqc(s, "fall")) { return P_FALL; }
+    return r_die(hc_ccat("no such profile: ", s));
+}
+
 fn main(): i64 {
     hc_opt("prof", 1); hc_opt("modes", 1); hc_opt("cc", 1); hc_opt("tree", 1); hc_opt("dxr", 1); hc_opt("jobs", 1);
     hc_opt("out", 1); hc_opt("timeout", 1); hc_opt("stop", 1); hc_opt("env", 2);
@@ -580,13 +631,7 @@ fn main(): i64 {
     if (hc_npos() > 1) { last = r_num(hc_pos(1)); }
     if (last < first) { r_die(hc_s("the last seed is before the first")); }
     var prof = P_NORM;
-    var ps = hc_optv("prof");
-    if (ps != 0) {
-        if (hc_eqc(ps, "loop")) { prof = P_LOOP; }
-        elif (hc_eqc(ps, "trap")) { prof = P_TRAP; }
-        elif (hc_eqc(ps, "div")) { prof = P_DIV; }
-        elif (hc_eqc(ps, "norm") == 0) { r_die(hc_ccat("no such profile: ", ps)); }
-    }
+    if (hc_optv("prof") != 0) { prof = r_prof(hc_optv("prof")); }
     o_prof = prof;
     o_setup();
     if (hc_optv("digest") != 0) {
