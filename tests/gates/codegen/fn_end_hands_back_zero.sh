@@ -131,6 +131,6 @@ if cmp -s "$T/c/two" "$T/c/three" && [ -s "$T/c/two" ]; then ok "C the compiler 
 else bad "C the compiler rests on a fn's end: built with the rule loud it does not reproduce itself"; sed -n 1,3p "$T/c/one.err"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: fn_end_hands_back_zero: $GATE_FAILS row(s) red"; exit 1; fi
-echo "PASS: fn_end_hands_back_zero: $GATE_ROWS rows: a fn off its end hands back 0 on every target${unrun:+; not run:$unrun}$DRV_NOTYET_SAID"
-[ -z "$unrun" ] || exit 77
+if [ -n "$unrun" ]; then echo "SKIP: fn_end_hands_back_zero: $GATE_ROWS rows green, but this box cannot run:$unrun"; exit 77; fi
+echo "PASS: fn_end_hands_back_zero: $GATE_ROWS rows: a fn off its end hands back 0 on every target$DRV_NOTYET_SAID"
 exit 0
