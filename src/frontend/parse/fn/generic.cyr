@@ -689,6 +689,10 @@ fn _gs_var_sres(S, fi, i): i64 {
 # such instance. CHANGELOG [6.8.6]
 fn _gs_sopen(S, i): i64 {
     var pt = TOKTYP(S, i - 1);
+    if (pt == 14 && TOKTYP(S, i) == 8) {   # `case if (..) { 1 } else { 2 } * 1: b.n = ..`: the label's `*`, no store through one
+        var eq = _gs_dsr_eq(S, i);
+        if (eq > i) { if (_vsl_lrest(S, i, eq) != i) { return 0; } }
+    }
     if (pt == 5 || pt == 13 || pt == 14) { return 1; }
     if (pt != 49) { return 0; }
     if (_vsl_sbeg(S, i) == i) { return 1; }

@@ -28,6 +28,7 @@
 # mutant: label_end_is_the_statement src/frontend/parse/decl/vector.cyr _vsl_sbeg "_vsl_lbl(S, _vsl_lrest(S, k + 1, eq), eq)" => "_vsl_lbl(S, k + 1, eq)" -> "case if (K == 3) { 1 } else { 2 }, 1: s.a = mk2(4, 7); (x86"
 # mutant: label_end_at_a_groups_colon src/frontend/parse/decl/vector.cyr _vsl_lrest "        if (d == 0) {\n" => "        if (0 == 0) {\n" -> "case if (K == 3) { 1 } else { 2 } + kf(1, n: 2), 1: s.a = mk2(4, 7); (x86"
 # mutant: label_opens_nothing src/frontend/parse/fn/generic.cyr _gs_sopen "    if (_vsl_sbeg(S, i) == i) { return 1; }\n" => "" -> "generic: case 1: *p = mk3(); (x86"
+# mutant: label_star_is_a_store src/frontend/parse/fn/generic.cyr _gs_sopen "    if (pt == 14 && TOKTYP(S, i) == 8) {" => "    if (0 == 1) {" -> "generic: case if (K == 3) { 1 } else { 2 } * 1: b.n = mk3(); (x86"
 # mutant: gen_assign src/frontend/parse/fn/generic.cyr _gs_asg_sres "    if (pt == 49) { if (_gs_sopen(S, i) == 0) { return 0; } }" => "    if (pt == 49) { return 0; }" -> "generic: case 1: y = mk3(); (x86"
 # mutant: gen_op_assign src/frontend/parse/decl/handle.cyr _gs_cop_asg "    if (pt == 41 || pt == 3) { return 0; }" => "    if (pt == 41 || pt == 3 || pt == 49) { return 0; }" -> "generic: case 1: y += mk3(); (x86"
 # mutant: gen_deref src/frontend/parse/fn/def.cyr _gs_dsr_stmt "    if (_gs_sopen(S, i) == 0) { return 0; }" => "    if (TOKTYP(S, i - 1) == 49) { return 0; }\n    if (_gs_sopen(S, i) == 0) { return 0; }" -> "generic: case 1: *p = mk3(); (x86"
@@ -88,6 +89,7 @@ case kf(1, n: 2):
 case if (K == 3) { 1 } else { 2 }:
 case if (K == 3) { 1 } else { 2 }, 1:
 case if (K == 3) { 1 } else { 2 } + kf(1, n: 2), 1:
+case if (K == 3) { 1 } else { 2 } * 1:
 case 4: y = 2; case 1:
 case 6, 1:
 END
@@ -101,6 +103,7 @@ x = mk3();
 *p = mk3();
 p[0] = mk3();
 b.v = mk3();
+b.n = mk3();
 END
 for d in $(drv_distinct target); do
     leg=$(drv "$d" label)
@@ -117,7 +120,7 @@ END
     stores 'generic: ' "$GEN" "$AT_I64" < "$T/gen"
     # at the struct each of them copies: no error and no warning behind a label
     while IFS= read -r L; do
-        case $L in *+=*|p\[*) continue ;; esac   # neither is a struct's
+        case $L in *+=*|p\[*|b.n*) continue ;; esac   # none is a struct's
         prog "${GEN}switch (c) { case 1: $L default: $L }$AT_W" behind
         if [ "$rc" = 0 ] && [ -s "$T/bin" ] && ! grep -aq '^error\|^warning' "$T/err"; then ok "generic at a struct: case 1: $L ($leg)"
         else bad "generic at a struct: case 1: $L ($leg): rc $rc, said: $(cut -c1-200 "$T/err" | tr '\n' '|')"; fi
@@ -125,7 +128,7 @@ END
 done
 
 echo
-floor=1169   # on 7 targets: 7 stores and a generic's 9 behind 10 labels, 7 at a struct
+floor=1358   # on 7 targets: 7 stores and a generic's 10 behind 11 labels, 7 at a struct
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 echo "PASS: $G — $GATE_ROWS rows: a store right behind a label says what it says behind another statement"
