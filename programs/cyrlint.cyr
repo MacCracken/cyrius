@@ -12,6 +12,7 @@ include "lib/args.cyr"
 include "lib/fs.cyr"                     # is_symlink — the nearest-manifest probe (6.7.20)
 include "src/frontend/lex/attr.cyr"    # LEXATTRWORD — the lexer's own `#` attribute list
 include "programs/lint/init_order.cyr"   # the init-order rule's judgement, on the compiler's own folders (6.8.1)
+include "programs/lint/summary_lost.cyr" # an assert_summary() whose result is lost (6.8.7)
 
 var _warnings = 0;
 var _errors = 0;
@@ -2444,6 +2445,9 @@ fn lint_file(buf, total): i64 {
 
     # === Rules: bare-local-array overrun; write length vs its literal (a walk of its own) ===
     lint_mem_rules(buf, total);
+
+    # === Rule: a test's assert_summary() that reaches neither a return nor an exit (programs/lint/summary_lost.cyr) ===
+    lint_summary_lost(buf, total);
 
     return 0;
 }

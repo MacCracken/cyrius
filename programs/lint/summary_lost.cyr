@@ -1,0 +1,193 @@
+# cyrlint — an `assert_summary()` whose result is lost: the test fails and exits 0.
+# ================================================================
+# WHY. `assert_summary()` prints the counts and returns the number of failures, and the program's exit code is all
+# that a runner reads. `fn main() { ..; var r = assert_summary(); }` ended in `}`, so its exit code was whatever the
+# accumulator held: the summary's result, by accident. Since 6.8.7 a fn that reaches its `}` hands back 0, so such a
+# test is green whatever fails. Two of this repository's own were written so.
+#
+# THE RULE. Inside a fn body the result has to go somewhere: into a `return`, an exit (`syscall(60, ..)`,
+# `sys_exit(..)`, any name with `exit` in it), a condition, another call, or a name that one of these reads further
+# down in the fn. A print of it is no such place. `assert_summary();` alone is right when the fn goes on to read
+# `_assert_fail` itself, and either form is when an exit that is not given 0 is the next statement: a test that gives
+# up. At top level nothing is asked: a program that runs off the end of its top level exits with the last value.
+# It reads bytes, as the rules beside it do, with their lexical helpers (programs/cyrlint.cyr). `#skip-lint` on the
+# call's line exempts it. Gate: tests/gates/toolchain/cyrlint_summary_lost.sh. CHANGELOG [6.8.7]
+
+fn lint_summary_lost(buf, total): i64 {
+    var p = 0;
+    var line = 1;
+    var ls = 0;      # where the line being read starts
+    var ss = 0;      # ... and the statement
+    var st = 0;      # 0 outside a fn, 1 in its header, 2 in its body
+    var d = 0;       # the braces open in the body
+    while (p < total) {
+        var c = load8(buf + p);
+        var q = _lx_skip(buf, p, total);
+        if (q != p) {
+            while (p < q) {   # a string may hold newlines
+                if (load8(buf + p) == 10) { line = line + 1; ls = p + 1; }
+                p = p + 1;
+            }
+        }
+        elif (_is_id_start(c) == 1) {
+            var e = _scan_id_end(buf, p, total);
+            if (_sl_is(buf, p, e, "fn") == 1) { if (st == 0) { st = 1; } }
+            elif (st == 2 && _sl_is(buf, p, e, "assert_summary") == 1 && _call_paren(buf, e, total) >= 0) {
+                if (_sl_lost(buf, ss, p, e, total, d) == 1) {
+                    if (_line_has(buf, ls, _find_eol(buf, ls, total), "#skip-lint") == 0) {
+                        warn(line, "the result of assert_summary() is lost: the fn hands back 0 at its `}`, "
+                            + "so a test that fails exits 0 - return it, or pass it to an exit");
+                    }
+                }
+            }
+            p = e;
+        }
+        else {
+            if (c == 10) { line = line + 1; ls = p + 1; }
+            elif (c == 59) { ss = p + 1; if (st == 1) { st = 0; } }
+            elif (c == 123) {
+                ss = p + 1;
+                if (st == 1) { st = 2; d = 0; }
+                if (st == 2) { d = d + 1; }
+            }
+            elif (c == 125) {
+                ss = p + 1;
+                if (st == 2) { d = d - 1; if (d == 0) { st = 0; } }
+            }
+            p = p + 1;
+            if (_is_digit(c) == 1) { while (p < total && _is_id_cont(load8(buf + p)) == 1) { p = p + 1; } }
+        }
+    }
+    return 0;
+}
+# 1 = the name [p, e) is `w`.
+fn _sl_is(buf, p, e, w: cstring): i64 {
+    if (e - p != strlen(w)) { return 0; }
+    return memeq(buf + p, w, e - p);
+}
+# The result of the call at [p, e), in the statement that starts at `ss`, `d` braces deep in its fn: 1 = lost. It is
+# asked of a call that stands alone, or whose value a name takes; any other statement does something with it (a
+# `return`, a condition, a call that is given it).
+fn _sl_lost(buf, ss, p, e, total, d): i64 {
+    var n = _sl_name(buf, ss, p);
+    if (n < 0) { if (_sl_alone == 0) { return 0; } }
+    if (_sl_then_fails(buf, e, total) == 1) { return 0; }
+    if (n < 0) { return _sl_unread(buf, e, total, 0 - 1, 0, d); }
+    return _sl_unread(buf, e, total, n, _scan_id_end(buf, n, total), d);
+}
+# The name the statement's text [ss, p) assigns the value after it to (`var r =`, `r: i64 =`, `r +=`), or -1.
+# `_sl_alone` is 1 when that text is empty.
+var _sl_alone = 0;
+fn _sl_name(buf, ss, p): i64 {
+    _sl_alone = 1;
+    var nm = 0 - 1;     # the first name that is no `var`
+    while (ss < p) {
+        var c = load8(buf + ss);
+        var q = _lx_skip(buf, ss, p);
+        if (q != ss) { ss = q; }
+        elif (_is_id_start(c) == 1) {
+            var e = _scan_id_end(buf, ss, p);
+            if (nm < 0) { if (_sl_is(buf, ss, e, "var") == 0) { nm = ss; } }
+            _sl_alone = 0;
+            ss = e;
+        }
+        else {
+            if (c > 32) { _sl_alone = 0; }
+            if (c == 61) { if (_sl_compares(buf, ss) == 0) { return nm; } }
+            ss = ss + 1;
+        }
+    }
+    return 0 - 1;
+}
+# 1 = the `=` at p is part of `==`, `!=`, `<=` or `>=`.
+fn _sl_compares(buf, p): i64 {
+    if (load8(buf + p + 1) == 61) { return 1; }
+    var b = load8(buf + p - 1);
+    return b == 61 || b == 33 || b == 60 || b == 62;
+}
+# 1 = the statement after the call's is an exit that is not given 0: a test that gives up prints its counts and fails.
+fn _sl_then_fails(buf, p, total): i64 {
+    while (p < total && load8(buf + p) != 59) { p = p + 1; }
+    p = p + 1;
+    var ex = 0;
+    var last = 0;    # the last byte of the arguments, and the one before it
+    var prev = 0;
+    while (p < total) {
+        var c = load8(buf + p);
+        var q = _lx_skip(buf, p, total);
+        if (q != p) { p = q; }
+        elif (c == 59 || c == 123 || c == 125) { break; }
+        elif (ex == 0 && _is_id_start(c) == 1) {
+            var e = _scan_id_end(buf, p, total);
+            ex = _sl_has_exit(buf, p, e);
+            if (_sl_is(buf, p, e, "syscall") == 1) {
+                ex = _sl_sys60(buf, e, total);
+                if (ex == 0) { p = e; continue; }   # its number may be SYS_EXIT
+            }
+            if (ex == 0) { return 0; }
+            p = e;
+        }
+        else {
+            if (c > 32 && c != 41) { prev = last; last = c; }
+            p = p + 1;
+        }
+    }
+    if (ex == 0) { return 0; }
+    if (last != 48) { return 1; }
+    return _is_id_cont(prev);
+}
+# 1 = the name [p, e) holds `exit` or `EXIT`.
+fn _sl_has_exit(buf, p, e): i64 {
+    if (_line_has(buf, p, e, "exit") == 1) { return 1; }
+    return _line_has(buf, p, e, "EXIT");
+}
+# 1 = the `syscall` whose name ends at e has the number 60, Linux's exit.
+fn _sl_sys60(buf, e, lim): i64 {
+    var o = _call_paren(buf, e, lim);
+    if (o < 0) { return 0; }
+    o = o + 1;
+    while (o < lim && load8(buf + o) <= 32) { o = o + 1; }
+    if (o + 2 > lim) { return 0; }
+    if (memeq(buf + o, "60", 2) == 0) { return 0; }
+    if (o + 2 < lim) { if (_is_id_cont(load8(buf + o + 2)) == 1) { return 0; } }
+    return 1;
+}
+# From p, just past the call and `d` braces deep, to the `}` of the fn: 1 = nothing but a print reads the name [n, ne)
+# (n < 0: `_assert_fail`).
+fn _sl_unread(buf, p, total, n, ne, d): i64 {
+    var ss = p;
+    while (p < total && d > 0) {
+        var c = load8(buf + p);
+        var q = _lx_skip(buf, p, total);
+        if (q != p) { p = q; }
+        elif (_is_id_start(c) == 1) {
+            var e = _scan_id_end(buf, p, total);
+            var hit = 0;
+            if (n >= 0) { hit = _eq_substr(buf, n, ne - n, p, e - p); }
+            else { hit = _sl_is(buf, p, e, "_assert_fail"); }
+            if (hit == 1) { if (_sl_prints(buf, ss, p) == 0) { return 0; } }
+            p = e;
+        }
+        else {
+            if (c == 59 || c == 123 || c == 125) { ss = p + 1; }
+            if (c == 123) { d = d + 1; }
+            if (c == 125) { d = d - 1; }
+            p = p + 1;
+        }
+    }
+    return 1;
+}
+# 1 = the statement that starts at `ss` prints: its first name holds `print` or `fmt_int`.
+fn _sl_prints(buf, ss, p): i64 {
+    while (ss < p) {
+        var q = _lx_skip(buf, ss, p);
+        if (q != ss) { ss = q; }
+        elif (_is_id_start(load8(buf + ss)) == 1) {
+            var e = _scan_id_end(buf, ss, p);
+            if (_line_has(buf, ss, e, "print") == 1) { return 1; }
+            return _line_has(buf, ss, e, "fmt_int");
+        }
+        else { ss = ss + 1; }
+    }
+    return 0;
+}

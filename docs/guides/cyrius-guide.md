@@ -848,7 +848,7 @@ var r = add(20, 22);   # r = 42
 
   Through 6.8.6 it handed back whatever the result register held, so `f(1)` was 1 on x86_64 and riscv64 and 0 on
   aarch64. ⚠ A test's `main` that ends in `var r = assert_summary(); }` therefore exits 0 whatever fails: end it in
-  `return r;`.
+  `return r;`. `cyrlint` names one that does not ([Linter](#linter)).
   **The exception is `asm`:** a fn that holds an `asm` block and has no `return` keeps what the block leaves in the
   result register, which is how such a fn returns its value (`fn rd(): i64 { asm { .. } }`). A `bool` fn and one
   declared `: (T1, T2)` hand back `false` and zeroes all the same. A `#naked` fn has no end of its own: its `asm`
@@ -9129,6 +9129,11 @@ var R = g();
 "Emitted as data" is the compiler's own judgement: cyrlint is built from the files the compiler folds a global's
 initializer with. It reads the constants, enums and structs of the files the linted one includes, found from the current
 directory and then beside the file; an initializer that names something it finds in neither is taken to run at startup.
+
+**A test's lost summary (6.8.7).** `assert_summary()` returns the number of failures, and a runner reads only the exit
+code. `cyrlint` names a call of it in a fn whose result reaches no `return`, no exit (`syscall(60, ..)`, `sys_exit(..)`,
+any name with `exit` in it), no condition and no other call, there or through the name it is bound to: that test exits
+0 whatever fails. A print of it does not count; `assert_summary();` followed by an exit that is not given 0 does.
 
 **Bare-array overruns and write lengths (6.7.11).** A bare `var a[N]` in a function is N
 **bytes**, rounded up to 8 ([Arrays: byte vs slot sizing](#arrays-byte-vs-slot-sizing-v621)),
