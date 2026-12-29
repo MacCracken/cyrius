@@ -8,6 +8,8 @@
 #
 #   U*  C1: an untyped `var` of a method's f64, f32, `Str` or 8-byte struct, its receiver in parentheses or a call that gives a
 #       pointer: `var x = (l).f(5);` was an integer (a wrong value with a warning), `(l).q(5)`'s `x.v` refused
+#   M*  C2: a multi-value method with its type list in a generic, on a receiver the generic's read of its own text gives no type:
+#       `var a, b = (*pp).m<i64>(5);` was refused where the generic is written, called or not
 #   F*  C3: a forwarder of a `: stack` pair, below its caller, on a receiver in parentheses: `(*gpf()).rg(3)`, `(gp + 0).rg(3)`.
 #       SIGSEGV, for the caller's `?` took the call for a boxed Result
 #
@@ -32,6 +34,7 @@ impl TwS {
     fn f3(self): f32 { return 1.5; }
     fn gf<V>(self, x: V): f64 { return 1.5; }
     fn qq(self, k: i64): TwQ { var q = TwQ { self.a + k }; return q; }
+    fn mm<V>(self, x: V): (i64, i64) { return (self.a, x); }
     fn st(self): Str { return str_from("abcd"); }
 }
 impl TwO {   # an `rg` that is no pair: the receiver decides
@@ -86,6 +89,17 @@ fn u12() { var c = |n| { var x = (*tw_gpf()).f(n); return f64_to(x * 2.0); }; re
 fn u13<T>(t: T) { var l = TwS { 1, 2 }; var x = (l).f(2); return f64_to(x * 2.0); }
 fn u14<T>(p: *T) { var x = (*p).f(2); return f64_to(x * 2.0); }
 impl TwO { fn u15(self) { var x = (self.s).f(2); return f64_to(x * 2.0); } }
+
+# ── M ── each generic is called; tw_mun is not, and compiles
+fn m1<T>(pp: **T) { var a, b = (*pp).mm(5); return a * 10 + b; }
+fn m2<T>(pp: **T) { var a, b = (*pp).mm<i64>(5); return a * 10 + b; }
+fn m3<T>(pp: **T) { var a = 0; var b = 0; a, b = (*(*pp)).mm<i64>(5); return a * 10 + b; }
+fn m4<T>(p: *T) { var a, b = (*tw_id(p)).mm<i64>(5); return a * 10 + b; }
+fn m5<T>(p: *T) { var a, b = ((p + 0).mm<i64>(5)); return a * 10 + b; }
+fn m6<T>(x: T) { var a, b = (*(&x)).mm<i64>(5); return a * 10 + b; }
+fn m7<T>(pp: **T) { var c = || { var a, b = (*pp).mm<i64>(5); return a * 10 + b; }; return fncall0(c); }
+fn m8<T, U>(p: *T, u: U) { var a, b = tw_id<T>(p).mm<U>(u); return a * 10 + b; }
+fn tw_mun<T>(pp: **T) { var a, b = (*pp).mm<i64>(5); return a * 10 + b; }
 
 # ── F ── q's `?` stands above the forwarder it reads
 fn f1q() { var v = f1()?; return TwOk(v); }
@@ -194,6 +208,13 @@ assert_eq(u7() * 100 + u8() * 10 + u9(), 333, "U12 an f32, a struct of 8 bytes, 
 assert_eq(u10(), 3, "U13 (l).f(2) < 9.0 is an integer");
 assert_eq(u11() * 10 + u12(), 33, "U14 in a closure, a capture and a parameter");
 assert_eq(u13(1) * 100 + u14(&tw_g) * 10 + tw_go.u15(), 333, "U15 in a generic, on its *T, and in a method");
+
+test_group("M a multi-value method with its type list, in a generic");
+assert_eq(m1(&tw_gp), 15, "M1 the plain one: (*pp).mm(5)");
+assert_eq(m2(&tw_gp) * 1000 + m3(&tw_gp), 15015, "M2 (*pp).mm<i64>(5), and (*(*pp)) re-assigned");
+assert_eq(m4(&tw_g) * 1000 + m5(&tw_g), 15015, "M3 (*tw_id(p)).mm<i64>(5), ((p + 0).mm<i64>(5))");
+assert_eq(m6(tw_g) * 1000 + m7(&tw_gp), 15015, "M4 (*(&x)).mm<i64>(5), and in a closure of the generic");
+assert_eq(m8(&tw_g, 5), 15, "M5 tw_id<T>(p).mm<U>(u)");
 
 test_group("F a forwarder below its caller, its receiver in parentheses");
 tw_f_rows();

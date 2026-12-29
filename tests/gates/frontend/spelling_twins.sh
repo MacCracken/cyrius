@@ -9,6 +9,8 @@
 # ROWS: each program as it was filed, its exit status, on every target this box runs what it writes
 #   C1  an untyped `var` of a `: f64` method on `(l)`: an integer before, exit 0 with a warning
 #   C1+ ... and not filed: at top level, a receiver that is a generic's or a known callee's pointer, `callptr(&f)` of an f64
+#   C2  a multi-value method with its list on `(*pp)` in a generic: refused before, *multi-value destructure needs a call ..*
+#   C2+ ... and not filed: no call of the generic at all; a method behind a call's result
 #   C3  a forwarder of a `: stack` pair below its caller, on `(*gpf())`: SIGSEGV before
 #   C3+ ... and not filed: on a pointer plus or minus n that is no bare name, on `*pp` where pp is one, through `callptr(&f)`
 #
@@ -22,6 +24,7 @@
 # mutant: zone_generic_pointer_unread src/frontend/parse/decl/handle.cyr _gz_chain "            t = _hl_pchain(S, b, c + 1);" => "            t = _hl_fn_psid(FINDFN(S, TOKVAL(S, b)));" -> "C1+d (x86"
 # mutant: zone_callee_chain_unread src/frontend/parse/decl/handle.cyr _gzf_res "        if (_mchain_at(S, _call_close(S, ko) + 1) == 1) { return _gzf_chain(S, b, e); }" => "" -> "C1+e (x86"
 # mutant: zone_callptr_unnoted src/frontend/parse/decl/handle.cyr _gzf_reg " && _tok_callee(S, ti) == 0" => " && t != 2" -> "C1+f (x86"
+# mutant: type_list_hides_the_method src/frontend/parse/decl/receive.cyr _dt_chain_m "    var m = _tcb_group(S, i - 1);" => "    var m = _tok_open_back(S, i - 1) - 1;" -> "C2 (x86"
 # mutant: dereferenced_receiver_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_arg(S, a, ti, b + 1, 1)); }   # `(*gpf()).m(..)`, `(*o.p)`, `(*(&g))`\n" => "" -> "C3 (x86"
 # mutant: operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_ta_arith "    return _tok_ta_opnd(S, a, i, b, e);" => "    return 0;" -> "C3+a (x86"
 # mutant: operand_chain_unread src/frontend/parse/pair_scan.cyr _tok_ta_opnd "        if (_acv_is == 1) { return _gu_okc(r); }\n" => "" -> "C3+a (x86"
@@ -107,6 +110,28 @@ zone C1+c "(gp + 0).q(5)" "x.v"
 zone C1+d "id(&g).f(5)" "f64_to(x * 2.0)"
 zone C1+e "fncall0(&gpf).f(5)" "f64_to(x * 2.0)"
 zone C1+f "callptr(&mf)" "f64_to(x * 2.0)"
+row C2 15 "var a, b = (*pp).m<i64>(5); in a generic" <<'P'
+struct S { a: i64; b: i64; }
+impl S { fn m<A>(self, x: A): (i64, i64) { return (1, x); } }
+fn g<T>(pp: **T): i64 { var a, b = (*pp).m<i64>(5); return a * 10 + b; }
+fn m(): i64 { var l = S { 1, 2 }; var p: *S = &l; return g(&p); }
+syscall(60, m());
+P
+row C2+a 15 "... in one that nothing calls" <<'P'
+struct S { a: i64; b: i64; }
+impl S { fn m<A>(self, x: A): (i64, i64) { return (1, x); } }
+fn g<T>(pp: **T): i64 { var a, b = (*pp).m<i64>(5); return a * 10 + b; }
+fn m(): i64 { var l = S { 1, 2 }; var p: *S = &l; var a, b = (*(&p)).m<i64>(5); return a * 10 + b; }
+syscall(60, m());
+P
+row C2+b 15 "var a, b = id<T>(p).m<U>(u); in a generic" <<'P'
+struct S { a: i64; b: i64; }
+impl S { fn m<A>(self, x: A): (i64, i64) { return (1, x); } }
+fn id<T>(p: *T): *T { return p; }
+fn g<T, U>(p: *T, u: U): i64 { var a, b = id<T>(p).m<U>(u); return a * 10 + b; }
+fn m(): i64 { var l = S { 1, 2 }; return g(&l, 5); }
+syscall(60, m());
+P
 row C3 4 "return (*gpf()).rg(3); below its caller" <<'P'
 enum R: stack { OK(v); ER(e); }
 struct S { a: i64; b: i64; }
@@ -154,7 +179,7 @@ fwd C3+c2 "(*callptr(&gppf))" "(*callptr(&gppf))"
 fwd C3+d "(*(&gp) + 0)" "(*(&gp) + 0)"
 
 echo
-floor=98   # 14 programs on 7 targets
+floor=119   # 17 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
