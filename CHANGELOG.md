@@ -664,6 +664,10 @@ had both. Random programs found them.
     word](docs/development/issues/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md), `idv<i64>(t)`.
   - [The address of an array of structs has no struct
     type](docs/development/issues/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md), so a `*P` takes it.
+- [Fourteen older defects that the checks of this release
+  met](docs/development/issues/2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md) and did not repair: a receiver, a branch
+  or a list of type arguments that one of the compiler's readers does not know. Each is in 6.8.5 too, with a program that shows it. Three crash and six
+  give a wrong value with no message. Eight wait for the user's answer, and it has no place yet.
 - [`CYRIUS_IR=3` saves under 1 % of the
   instructions](docs/development/issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) and leaves the hot loops as they are (the
   user, 2026-12-28). It is placed inside v6.8.x, after this release, as a release of its own.
