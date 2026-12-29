@@ -1,0 +1,5 @@
+# generic_captured_address.txt - 6.8.6: `&x` of a captured x binds a generic's T as `&x` of the local it captures does. Format
+# and runner: lib_sample.txt, programs/dev/mutate.cyr.
+captured_address_unread src/frontend/parse/fn/impl.cyr _ic_addr "    var s = _gsc_addr_of(S, TOKVAL(S, i));\n" => "    if (_cl_cap_esl(S, TOKVAL(S, i)) >= 0) { return 0 - 8; }\n    var s = _gsc_addr_of(S, TOKVAL(S, i));\n" -> crossos/generic_wrapped_argument_binding.tcyr "WC: a captured struct's address, `gsz(&l)`, `gsz((&l))`"
+captured_scalar_unread src/frontend/parse/fn/impl.cyr _ic_ascalar "return _ic_pscalar(_amp_cew(esl) << 40);" => "return 0 - 8;" -> crossos/generic_wrapped_argument_binding.tcyr "WC: a captured i32's and i16's address bind them; a u32's binds i64"
+captured_pointer_address_unread src/frontend/parse/types/ptr_ann.cyr _ic_pp_addr "        if (_cl_snap_ptrp(esl) == 0) { return 0 - 8; }" => "        if (_cl_snap_ptrp(esl) >= 0) { return 0 - 8; }" -> crossos/generic_wrapped_argument_binding.tcyr "WC: a captured `*S`'s and `*i32`'s address into `pp: **T`"

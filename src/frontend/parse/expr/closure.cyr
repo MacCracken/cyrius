@@ -699,13 +699,35 @@ fn _cl_prescan_body(S, is_block): i64 {
                 var noff = PEEKV(S);
                 if (_em_pat(S, GTI(S)) > 0) { _cl_prescan_arm(S); t = 0 - 1; }     # 6.7.23
                 elif (prev_var == 1) { _cl_shadow_add(S, noff); prev_var = 0; }
-                else { _cl_prescan_ident(S, noff); }
+                else {
+                    _cl_prescan_ident(S, noff);
+                    if (is_block == 0 && depth == 0) { var o = _cl_targs(S); if (o > 0) { STI(S, o - 1); } }
+                }
             }
             else { prev_var = 0; }
             if (t != 0 - 1) { STI(S, GTI(S) + 1); }
         }
     }
     return 0;
+}
+# 6.8.6: the `(` of the call whose name is the cursor's, behind its type-argument list, for the `,` in it ends no body: `|n|
+# pk<i64, i64>(n, b)` did not capture b. Else -1. When a type of the list is a variable's name as well, the receiver is
+# asked (`_targs_copen`), and the enclosing fn's names are read as the body will read them: `|n| p.n < Lo, Hi > (3)` with
+# locals named as structs are is a comparison, and the next argument.
+fn _cl_targs(S): i64 {
+    var c = _cl_capturing;
+    var e = _cl_env_lidx;
+    var ni = _gu_noinst;
+    var ms = _gu_miss;
+    _cl_capturing = 1;
+    if (e < 0) { _cl_env_lidx = 0; }
+    _gu_noinst = 1;
+    var o = _targs_copen(S, GTI(S));
+    _gu_noinst = ni;
+    _gu_miss = ms;
+    _cl_env_lidx = e;
+    _cl_capturing = c;
+    return o;
 }
 # 6.8.5 — AN `asm` BLOCK NAMES NO VARIABLE. Its words are mnemonics and registers, and the walk took one for a read of
 # the enclosing local of that name: `|a| { asm { nop; } return a; }` beside a local `nop` was refused without

@@ -37,6 +37,11 @@
 # is no generic fn, through the tail divert, the overload router and the inference (a walker that
 # read the shape alone, with no lookup, broke those three).
 #
+# ⛔ 6.8.6 — the same for a generic METHOD's list, `l.mk<i64, i64>(1, 2)`: only a free fn's was read as one, so T was bound
+# from the wrong argument with no message (gm_infer), `(l.mq<Pt, i64>(&q, 1))` was a tuple literal, and an expression
+# closure's body ended at the list's comma, a free fn's too: what stands behind it was not captured. A field stays
+# compared (gm_cmp: its list names a struct and a variable each).
+#
 # ⚠ CROSS-HOST: the scanners are frontend-only, but each wrong reading changes the code emitted —
 # a refused build, a tail `jmp` with a raw literal in a Str register, a call to the wrong fn — so
 # every row runs on x86, aarch64, cx and PE.
@@ -112,6 +117,31 @@ fn gc_cmp_route(): i64 { var a = 1; var b = 2; var c = 3; var d = 4; var s = str
 fn gx2<T>(x, y, v: T): i64 { return v.x * 100 + x * 10 + y; }
 fn gc_cmp_infer(): i64 { var a = 1; var b = 2; var c = 3; var d = 4; var p = Pt { 7, 9 }; return gx2(a < b, c > (d), p); }
 
+# ── ... and a generic method's `l.mk<i64, i64>(..)` ─────────────────────────────────────────────
+struct Pw { s: Pt; n: i64; }
+struct Pn { n: i64; }
+struct Gz { y: i64; }
+var Gz = 5;
+impl Pt {
+    fn mz<A, B>(self, k: i64): i64 { return sizeof(A) + sizeof(B) + k; }
+    fn mk<A, B>(self, a: A, b: B): i64 { return a * 10 + b; }
+    fn mq<A, B>(self, p: *A, b: B): *A { return p; }
+}
+fn sz3<T>(c, n, v: T): i64 { return sizeof(T) * 10 + c + n; }
+fn gm_infer(): i64 { var l: Pt = Pt { 7, 9 }; return sz3(l.mk<i64, i64>(1, 2), 5, l); }
+fn gm_fill(): i64 { var l: Pt = Pt { 7, 9 }; return wd(l.mk<i64, i64>(1, 2)); }
+fn gm_named(): i64 { var l: Pt = Pt { 7, 9 }; return wd(b: l.mk<i64, i64>(1, 2), a: 1); }
+fn gm_paren(): i64 { var l: Pt = Pt { 7, 9 }; var q: Pt = Pt { 3, 4 }; var p: *Pt = (l.mq<Pt, i64>(&q, 1)); return p.x * 10 + p.y; }
+fn gm_tuple(): i64 { var l: Pt = Pt { 7, 9 }; var t = (l.mk<i64, i64>(1, 2), 7); return t.0 * 10 + t.1; }
+fn gm_elem(): i64 { var l: Pt = Pt { 7, 9 }; var q: Pt = Pt { 3, 4 }; var w: Pw = Pw { *l.mq<Pt, i64>(&q, 1), 5 }; return w.s.y * 10 + w.n; }
+fn gm_clos(): i64 { var l: Pt = Pt { 7, 9 }; var b = 3; var c = |n| l.mk<i64, i64>(n, 2) + b; return fncall1(c, 1); }
+fn gm_closf(): i64 { var b = 3; return fncall1(|n| pk<i64, i64>(n, 2) + b, 1); }
+fn gm_const(): i64 { const Pt = 5; const Pw = 7; var p: Pn = Pn { 3 }; return sz3(p.n < Pt, Pw > (3), p); }
+fn gm_cloc(): i64 { var Pt = 5; var Pw = 7; var p: Pn = Pn { 3 }; return apz(|n| p.n < Pt, Pw > (3)); }
+fn gm_clov(): i64 { var l: Pt = Pt { 7, 9 }; var b = 3; return apz(|n| l.mz<Gz, i64>(n) + b, 4); }
+fn apz(f, n): i64 { return fncall1(f, 2) * 10 + n; }
+fn gm_cmp(): i64 { var Pt = 5; var Pw = 7; var p: Pn = Pn { 3 }; return sz3(p.n < Pt, Pw > (3), p); }
+
 fn rows(): i64 {
     alloc_init();
     assert_eq(g_shape1(), 705, "the issue's shape 1: gx(|a, b| a + b, p) infers T = Pt (it was refused)");
@@ -147,6 +177,18 @@ fn rows(): i64 {
     assert_eq(gc_cmp_lit(), 510, "control: return slc(a < b, c > (d), \"hello\") wraps argument 2");
     assert_eq(gc_cmp_route(), 210, "control: sh3(s, a < b, c > (d)) is routed to sh3_str");
     assert_eq(gc_cmp_infer(), 710, "control: gx2(a < b, c > (d), p) infers T = Pt from argument 2");
+    assert_eq(gm_infer(), 177, "sz3(l.mk<i64, i64>(1, 2), 5, l) infers T from l");
+    assert_eq(gm_fill(), 15, "return wd(l.mk<i64, i64>(1, 2)) fills b");
+    assert_eq(gm_named(), 13, "wd(b: l.mk<i64, i64>(1, 2), a: 1) names both arguments");
+    assert_eq(gm_paren(), 34, "var p: *Pt = (l.mq<Pt, i64>(&q, 1)) is the pointer, no tuple");
+    assert_eq(gm_tuple(), 127, "(l.mk<i64, i64>(1, 2), 7) has two elements");
+    assert_eq(gm_elem(), 45, "Pw { *l.mq<Pt, i64>(&q, 1), 5 } copies q");
+    assert_eq(gm_clos(), 15, "|n| l.mk<i64, i64>(n, 2) + b captures b");
+    assert_eq(gm_closf(), 15, "|n| pk<i64, i64>(n, 2) + b captures b");
+    assert_eq(gm_const(), 82, "... with local consts of these names");
+    assert_eq(gm_cloc(), 11, "apz(|n| p.n < Pt, Pw > (3)) has two arguments");
+    assert_eq(gm_clov(), 214, "|n| l.mz<Gz, i64>(n) + b, Gz a type and a variable, is a call and captures b");
+    assert_eq(gm_cmp(), 82, "control: sz3(p.n < Pt, Pw > (3), p) compares p.n");
     return 0;
 }
 rows();

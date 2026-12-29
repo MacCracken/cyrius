@@ -78,6 +78,36 @@ fn wd_res(): i64 {
     return r.w * 10 + s.x;
 }
 fn wd_ret(): i64 { var l = WdS { 1, 7, 3 }; return wd_gv((l)); }
+# WC — `&` of a captured name binds what the captured local does (6.8.6): each ran the i64 base (8), with no message.
+fn wc_gpp<T>(x: **T): i64 { return sizeof(T); }
+fn wc_rd<T>(x: *T): T { return *x; }
+fn wc_addr(): i64 {
+    var l: WdS = WdS { 1, 9, 3 };
+    var f = || wd_gsz(&l) * 100 + wd_gsz((&l));
+    return fncall0(f);
+}
+fn wc_addrpar(q: WdS): i64 { var f = |k| wd_gsz(&q) + k; return fncall1(f, 100); }
+fn wc_nest(): i64 {
+    var l: WdS = WdS { 1, 9, 3 };
+    var f = || { var g = || wd_gsz(&l); return fncall0(g); };
+    return fncall0(f);
+}
+fn wc_scalar(): i64 {
+    var n: i32 = 7;
+    var m: i16 = 5;
+    var u: u32 = 5;
+    var f = || wd_gsz(&n) * 100 + wd_gsz(&m) * 10 + wd_gsz(&u);
+    return fncall0(f);
+}
+fn wc_f64(): i64 { var h: f64 = 1.5; var f = || f64_to(wc_rd(&h) * 2.0); return fncall0(f); }
+fn wc_pp(): i64 {
+    var l: WdS = WdS { 1, 9, 3 };
+    var p: *WdS = &l;
+    var n: i32 = 7;
+    var pn: *i32 = &n;
+    var f = || wc_gpp(&p) * 10 + wc_gpp(&pn);
+    return fncall0(f);
+}
 # WK — unchanged: a pointer through `x: T` binds no struct (i64).
 fn wk_ptr(): i64 { var p: *WdS = &WD_GS; var pp: **WdS = &p; return wd_gs((p)) * 100 + wd_gs(*pp); }
 
@@ -100,5 +130,11 @@ assert_eq(wd_addrw1(), 806, "WD: `gsz((&G))` of an 8-byte struct, `((&G))`");
 assert_eq(wd_meth(), 66, "WD: a generic method's `q: V` given `(l)` and `*p`");
 assert_eq(wd_res(), 23, "WD: a `: T` result of `id((l))` / `id(*p)` is the struct");
 assert_eq(wd_ret(), 7, "WD: a tail call `return gv((l));`");
+assert_eq(wc_addr(), 2424, "WC: a captured struct's address, `gsz(&l)`, `gsz((&l))`");
+assert_eq(wc_addrpar(WD_GS), 124, "WC: a captured by-value struct parameter's address");
+assert_eq(wc_nest(), 24, "WC: ... in a closure in a closure");
+assert_eq(wc_scalar(), 428, "WC: a captured i32's and i16's address bind them; a u32's binds i64");
+assert_eq(wc_f64(), 3, "WC: a captured f64's address: the f64 instance");
+assert_eq(wc_pp(), 244, "WC: a captured `*S`'s and `*i32`'s address into `pp: **T`");
 assert_eq(wk_ptr(), 808, "WK: `gs((p))` and `gs(*pp)` of a `**S` are pointers through `x: T` (i64, unchanged)");
 var r = assert_summary();

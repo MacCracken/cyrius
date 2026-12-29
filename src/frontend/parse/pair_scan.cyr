@@ -422,6 +422,7 @@ fn _tok_name_sid(S, a, k, noff): i64 {
     var i = _tok_name_decl(S, a, k, noff);
     if (i >= 0) { return _tok_decl_sid(S, a, i, _tok_hdr_end(S, a, k)); }
     var g = _glob_name_sid(S, noff);
+    if (g == 0 && _pbw_on == 1) { g = _gv_ptr_sid(S, _findvar_core(S, noff)); }   # 6.8.6: a `*S` global, for the pair walks
     return g;
 }
 # The token of the declaration that name reaches at token k (the walk above), or -1 (a global, or

@@ -14,13 +14,14 @@
 #
 # ROWS. A: a shape of use beside no global of the name, an inline struct, another struct, an integer, a typed array, a `Str`
 # and a generic struct: one value for all seven, the fn's own, and no message. B: T of a captured generic struct, by its name,
-# its address, a pointer to it and a handle, beside the same. C: a name nothing captured is the global. T: tests/tcyr/crossos/
+# its address, a pointer to it and a handle, beside the same. C: a name nothing captured is the global; an enum of the captured name. T: tests/tcyr/crossos/
 # closure_capture_hides_global.tcyr on every target.
 #
 # mutant: global_is_found src/frontend/parse/types/lookup.cyr _findvar_core "if (_cl_cap_esl(S, nm) >= 0) { return 0 - 1; }" => "if (_cl_cap_esl(S, nm) >= 0) { nm = nm; }" -> "A1 "
 # mutant: carrier_not_seen src/frontend/parse/fn/generic.cyr _gsc_name "    if (_cl_cap_esl(S, noff) >= 0) { return _gsc_cap(S, noff, 0); }" => "" -> "B1 "
 # mutant: carrier_address_not_seen src/frontend/parse/fn/generic.cyr _gsc_addr_of "    if (_cl_cap_esl(S, noff) >= 0) { return _gsc_cap(S, noff, 1); }" => "" -> "B3 "
 # mutant: pointer_slot_is_the_struct src/frontend/parse/fn/generic.cyr _gsc_cap "    if (amp == 1) { if (_cl_snap_span(esl) < 1) { return 0; } }" => "" -> "B8 "
+# mutant: enum_is_read src/frontend/parse/expr/factor.cyr _pf_ident "if (_cl_cap_esl(S, noff) >= 0) { _base_is_var = 1; }" => "" -> "C3 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -131,6 +132,12 @@ shape_c() { # <id> <value> <body>: `t` is a global alone, `s` a captured name be
 }
 shape_c C1 114 'return v3(t) + v3(s);'
 shape_c C2 48 'return gt(t) + gq(&t) + (s == 0);'
+# ... and an enum of the captured name: `Col.Blue` is the struct's field, as in the fn, not the enum's value (6.8.6)
+{ cat "$T/head"; printf '%s\n' 'struct Cs { a; Blue; }' 'enum Col { Red; Green; Blue; }' "fn inc(): i64 { var Col: Cs = Cs { 3, 9 }; var f = |x| Col.Blue + x; return fncall1(f, 0) * 10 + Col.Blue; }" 'alloc_init();' 'var e = inc();' 'syscall(60, e);'; } > "$T/p.cyr"
+rc=0; timeout 60 "$CC" < "$T/p.cyr" > "$T/p" 2> "$T/err" || rc=$?
+chmod +x "$T/p"
+x=0; timeout 20 "$T/p" > /dev/null 2>&1 || x=$?
+if [ "$rc" = 0 ] && [ "$x" = 99 ]; then ok "C3 Col.Blue of a captured struct Col beside an enum Col"; else bad "C3 Col.Blue of a captured struct Col beside an enum Col: rc $rc, exit $x, want 99"; fi
 
 echo "T. the corpus file"
 TC=tests/tcyr/crossos/$G.tcyr
@@ -151,7 +158,7 @@ for d in $(drv_distinct target); do
     else bad "T ($l): exit $x, '$last' (want $NTC passed): $(grep -a FAIL "$T/out" | head -2 | tr '\r\n' '  ')"; fi
 done
 
-if [ "$GATE_FAILS" = 0 ] && [ "$GATE_ROWS" -lt 32 ]; then bad "only $GATE_ROWS rows ran (floor 32)"; fi
+if [ "$GATE_FAILS" = 0 ] && [ "$GATE_ROWS" -lt 33 ]; then bad "only $GATE_ROWS rows ran (floor 33)"; fi
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G: $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G - $skips target(s) above could not run here; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G - $GATE_ROWS rows: a captured name is the enclosing variable, beside any global of the name"

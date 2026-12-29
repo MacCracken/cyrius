@@ -50,6 +50,7 @@ fn _pf_ident(S): i64 {
         var _base_is_var = 0;
         if (GINFN(S) == 1) { if (FINDLOCAL(S, noff) >= 0) { _base_is_var = 1; } }
         if (_base_is_var == 0) { if (FINDVAR(S, noff) >= 0) { _base_is_var = 1; } }
+        if (_base_is_var == 0) { if (_cl_cap_esl(S, noff) >= 0) { _base_is_var = 1; } }   # 6.8.6: a captured one, too
         # Peek: is the second ident a known global var? (enum variant)
         var dot_ti = GTI(S);
         STI(S, GTI(S) + 1);

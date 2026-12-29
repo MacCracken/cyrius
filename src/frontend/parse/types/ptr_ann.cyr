@@ -894,12 +894,11 @@ fn _ic_pp_chain(S, a): i64 {
     return _fld_ps_get(S, (l >> 32) - 1, l & 0xFFFFFFFF);
 }
 # `&p` with p (token i, the whole argument) a `*S` local, parameter or global: S — 6.7.15 (D11): a `*i32` / `*f64` one
-# its scalar (`_ic_pscalar`). A capture's `&c` is its env copy's address and binds nothing (as `_ic_addr`). 6.7.15
+# its scalar (`_ic_pscalar`). 6.8.6: a captured one too (as `_ic_addr`). 6.7.15
 # (D24 A): through `d` stars past two, `&pps` of a `**S` binds S as a `***S` does (its pointee is pps's word).
 fn _ic_pp_addr(S, i, d): i64 {
     if (_gsc_name_end(S, i) == 0) { return 0 - 8; }
     var noff = TOKVAL(S, i);
-    if (_cl_cap_esl(S, noff) >= 0) { return 0 - 8; }
     if (d > 2) { return _ic_pp_deep(S, _ic_pp_name(S, noff), d - 1); }
     var li = FINDLOCAL(S, noff);
     if (li >= 0) {
@@ -908,6 +907,13 @@ fn _ic_pp_addr(S, i, d): i64 {
         if (lt >= 0) { return _ic_pscalar(_slot_ptr_word(S, li)); }
         if (lt <= 0 - 2048) { return 0 - 8; }
         return _ic_pp_ok(S, 0 - lt);
+    }
+    var esl = _cl_cap_esl(S, noff);
+    if (esl >= 0) {
+        if (_cl_snap_ptrp(esl) == 0) { return 0 - 8; }
+        var c = _ic_cap(S, noff, 1);
+        if (c <= 0) { return c; }
+        return _ic_pp_ok(S, c);
     }
     var vi = _findvar_core(S, noff);
     if (vi < 0) { return 0 - 8; }

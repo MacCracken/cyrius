@@ -751,6 +751,8 @@ fn _ret_inl_cls(): i64 {
     return 1;
 }
 fn _inl_replay_body(S, fi, lo, ilr): i64 {
+    var vb[88];
+    _fnst_put_val(&vb);   # 6.8.6
     var cx[40];
     _inl_ctx(S, GFINL(S, fi), &cx);
     var sdst = _inl_dst;
@@ -810,6 +812,7 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     _inl_rcls = scls;
     if (pn == 1) { _panic = 1; }
     _ila_close(S, ilr);
+    _fnst_get_val(&vb);
     return tail;
 }
 

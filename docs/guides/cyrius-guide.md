@@ -2760,7 +2760,8 @@ the pointer, silently). In a generic, a field or literal element typed by `T` (`
 Box<T>`, `Box<T> { mkp(), 1 }`) has no scalar instance (D1's rule) and copies at a struct `T`. A field that is a struct at
 every `T` is judged as in a plain fn, and leaves the generic that instance (6.8.6): `r.u = mkp();` with `struct F<T, U> { u:
 U; s: P2; b: Box<T>; p: *Box<T>; }` and `r: F<T, P2>`, a store into `r.s`, `r.b` or through `r.p`, and these elements of
-its literal; through 6.8.5 `g(5)` was refused for each. A generic call in the
+its literal; through 6.8.5 `g(5)` was refused for each. An element that fills a `T` further down has no scalar instance
+either: `Box<Box<T>> { mkp(), 8, 5 }` is right at a `P2`. A generic call in the
 destination changes none of this (6.8.6; the user's decision D3, 2026-12-28): with `fn idp<U>(x: *U): *U`, `idp(&q).a =
 mkp();`, `*(k + ix(1)) = q;` and the like are refused in a plain fn, at top level and in a generic used at an i64, and
 so is `Box<i64> { mkp(), 1 }` in that generic; through 6.8.5 each stored the first word, silently. A struct-typed field
@@ -11420,7 +11421,8 @@ What waits is a refusal of a value that comes from `T`:
 - a struct that is the right one at some `T` alone (6.8.6; each was refused, also at that `T`). With `mk(): Box<P>`: passed by value
   (`take(b)` with `b: Box<T>` and `fn take(b: Box<P>)`), copied (`var c: Box<P> = b;`, `c = b;`), declared from a call
   (`var c: Box<T> = mk();`), stored in a field, an element of a literal, returned (`return b;` from a `: Box<P>`, `return x;` with
-  `x: T` from a `: P`), and `P2 { x, 1 }`, which is short of a field while `x` is one word;
+  `x: T` from a `: P`), `P2 { x, 1 }`, which is short of a field while `x` is one word, and `Box<T> { 7, 8, 5 }`, which has
+  an element too many while a `T` is one;
 - a `match` arm `V(n) =>` or `W() =>` of an [inline enum](#over-an-inline-enum--vx--binds-the-payload-6723) over a value of `T`
   (6.8.6): `match x { V(n) => { .. } _ => { } }` with `x: T`, over an untyped name bound to one (`var y = x; match y`), and over
   a `T` that a closure captured. Used at the enum it binds the payload; `g(5)` is *a match arm names a variant, and `V(n)`

@@ -65,6 +65,8 @@
 # mutant: carrier_call_unread src/frontend/parse/fn/generic.cyr _gsc_call "{ return _gen_call_psid(S, a, o, gf); }" => "{ }" -> "C2 (x86"
 # mutant: locals_unread src/frontend/parse/decl/handle.cyr _gu_ircs "    if (GINFN(S) == 1) { return _gu_ircf(S, fi, r); }\n" => "" -> "C2 (x86"
 # mutant: float_binding_unread src/frontend/parse/decl/handle.cyr _gu_ircf "    if (t == 0 - 9 || t == 0 - 10) { return t; }\n" => "" -> "C5 (x86"
+# mutant: no_type_argument_kept src/frontend/parse/fn/impl.cyr _infer_conc_at "                if (_ic_ret <= 0 - 16) { return 0 - 8; }\n" => "" -> "C10 (x86"
+# mutant: scalar_beside_a_struct_is_i64 src/frontend/parse/decl/vector.cyr _mch_gres "    if (c0 != 0) { if (c1 != 0 || two == 0) {" => "    if (c0 < 0) { if (c1 < 0 || two == 0) {" -> "C12 (x86"
 # mutant: scalar_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_meth "return _acv_mpsc(S, mf, rs, nt, o);" => "return 0 - 8;" -> "C6 (x86"
 # mutant: fixed_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_mpsc "return _ic_pscalar(_fn_ret_ps(mf));" => "return 0 - 8;" -> "C6 (x86"
 # mutant: chain_head_lost src/frontend/parse/decl/handle.cyr _gz_split "                i = i + 2;\n                continue;\n" => "                opd = 0;\n" -> "C7 (x86"
@@ -465,6 +467,22 @@ row C8 "... right, and copied whole" 30 - \
 nst() { v=$2; i=0; while [ "$i" -lt 24 ]; do v="$1($v)"; i=$((i + 1)); done; printf '%s' "$v"; }
 row C9 "a call in a call, 24 deep" 32 - \
     "$(cg 'var n: i32 = 5; var f = 1.5; return szp('"$(nst o.mp '&n')"') + szp(o.mp('"$(nst idp '&n')"')) + szb(o.mv('"$(nst idv f)"')) + sz('"$(nst o.mi f)"') + szb(o.mv('"$(nst idv n)"'));')"
+CV='fn nm(k: i64): cstring { return "abc"; } fn sv(k: i64): (i64, i64) { return (1, 2); } fn wr<U>(x: U): Bx<U> { var r: Bx<U>; r.v = x; r.n = 9; return r; } '\
+'fn pw<U>(x: U): *Bx<U> { return 0; } impl P { fn mq<U>(self, x: U): *Bx<U> { return 0; } fn md<U, V>(self, x: U, y: V): D2<U, V> { var r: D2<U, V>; r.t = x; r.u = y; return r; } } '\
+'fn tk2(d: D2<i64, P>): i64 { return d.u.b; }\n'
+row C10 "an argument that is a call of a cstring or of several values: an i64, as the call binds it" 85 - \
+    "$(g "$CG$CM$CV" 'var r: *Bx<i64> = o.mq(nm(1)); r = pw(nm(1)); r = o.mq(sv(1)); var l: Bx<i64> = wr(nm(1)); '\
+'return o.mv(nm(1)).n + wr(nm(1)).n + o.mv(sv(1)).n + l.n + szb(o.mq(nm(1))) + sz(o.mv(nm(1)).v) + tk2(o.md(nm(1), o)) + sz(o.md(sv(1), o)) + (load8(o.mv(nm(1)).v) == 97) * 3;')"
+row C11 "... into another struct's: wrong" no "$(I 10:17 r '*Bx<P>' 'o.mq(nm(1))' '*Bx<i64>')" "$(g "$CG$CM$CV" 'var r: *Bx<P> = o.mq(nm(1));')"
+CW='fn szd<U, V>(d: D2<U, V>): i64 { return sizeof(U) + sizeof(V) * 2; } fn tpf(d: D2<P, f64>): i64 { return d.t.b; } fn tpi(d: D2<P, i32>): i64 { return d.t.b; } '\
+'impl P { fn mw<U, V>(self, x: U, y: V): D2<V, U> { var r: D2<V, U>; r.t = y; r.u = x; return r; } fn me<U, V>(self, d: D2<U, V>): D2<U, V> { return d; } }\n'
+row C12 "a generic method's result of a struct and an f64, an i32 or an f32" 174 - \
+    "$(g "$CG$CM$CV$CW" 'var f: f32 = 1.5; var n: i32 = 5; var l: D2<P, f64> = o.md(o, 1.5); l = o.me(o.md(o, 1.5)); '\
+'return szd(o.md(o, 1.5)) + szd(o.md<P, i32>(o, n)) + szd(o.md<i32, P>(n, o)) + szd(o.mw(1.5, o)) + tpf(o.md(o, 1.5)) + sz(o.md(o, f).u) + sz(o.mw(f, o).u) + l.t.b + tpi(o.md<P, i32>(o, n)) + szd(o.me(l)) - 8;')"
+row C13 "... wrong" no "$(P 11:27 'P.md<P, f64>' tpi)" "$(g "$CG$CM$CV$CW" 'var l = o.md(o, 1.5); tpi(o.md(o, 1.5));')"
+row C14 "*o.mm<P, f64>(..), a dereferenced call of two type arguments, as an argument" 78 - \
+    "$(g "$CG$CM$CV"'fn szv<U>(b: Bx<U>): i64 { return sizeof(U) + b.n; } impl P { fn mm<U, V>(self, x: *Bx<U>, y: *Bx<V>): *Bx<V> { return y; } fn mk<U, V>(self, x: *U, y: *V): *V { return y; } }\n' \
+"$BL"'var f = 1.5; var bf: Bx<f64>; bf.n = 9; return szv(*o.mm<P, f64>(&b, &bf)) + szv(*o.mm<f64, P>(&bf, &b)) + szv((*o.mm<P, f64>(&b, &bf))) + sz(*o.mk<f64, P>(&f, &o)) + tv<P>(*o.mm<f64, P>(&bf, &b));')"
 
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
@@ -496,7 +514,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=658   # 94 programs on 7 targets
+floor=693   # 99 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

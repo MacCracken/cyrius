@@ -50,6 +50,8 @@ fn _sci_gptr_src(S, snoff, pscale): i64 {
 # (`P *b = a`, CHANGELOG [6.6.5]). A captured address-passed parameter is told from those by the
 # enclosing fn's parameter span (`_cl_snap_is_sptr`), as `_local_is_sptr_param` tells it outside.
 # CHANGELOG [6.6.13]
+# ⛔ 6.8.6 — 3 = a captured `*T`: copied through it at every size, as a `*T` local is (6.7.0's A4). `|n| { var v: S = p;
+# v.b = 9; }` was the pointer bind of 2, so it wrote p's struct, with no message. CHANGELOG [6.8.6]
 fn _sci_cap_src(S, snoff, dnoff, pscale): i64 {
     var t = _fsc_cap_src(S, snoff);
     if (t == 0) { return 0; }
@@ -57,6 +59,7 @@ fn _sci_cap_src(S, snoff, dnoff, pscale): i64 {
     var esl = _cl_snap_find(S, snoff);
     if (_cl_snap_span(esl) >= 1) { return 1; }
     if (_cl_snap_is_sptr(S, esl) == 1) { return 1; }
+    if (_cl_snap_ptrp(esl) == 1) { return 3; }
     return 2;
 }
 
@@ -526,6 +529,7 @@ fn _try_struct_copy_init(S, noff, pscale): i64 {
     }
     if (_cs == 2) { return 0; }
     if (_cs == 1) { src_li = 0 - 2; _ptr_src = ci_dr; }
+    elif (_cs == 3) { src_li = 0 - 2; _ptr_src = 1; }
     elif (src_li < 0) {
         var _gp = _sci_gptr_src(S, TOKVAL(S, ci_ti), pscale);   # 6.7.0: a `*T` global
         if (_gp <= 0 - 1000) { _sci_gsrc = _gp; _ptr_src = 1; }

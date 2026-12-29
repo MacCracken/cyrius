@@ -10,6 +10,7 @@ include "lib/syscalls.cyr"
 include "lib/alloc.cyr"
 include "lib/string.cyr"
 include "lib/str.cyr"
+include "lib/fnptr.cyr"
 include "lib/assert.cyr"
 
 struct P { a: i64; b: i64; }
@@ -177,6 +178,60 @@ fn first_calls(): i64 {
     return 0;
 }
 
+# ... and so is one deeper in the value, a closure there, and a body that is replayed at each call (`#inline`, a small
+# generic): its statements are not the statement around it. What that one asked of its value, a whole field of a struct
+# that a call returns, was lost, and where its value starts.
+struct PW { s: P; n: i64; }
+var gpw: PW = PW { 7, 8, 9 };
+var gn: i64 = 0;
+var g64: f64 = 2.5;
+var g32: f32 = 0.0;
+fn mpw(k: i64): PW { return gpw; }
+fn sum(p: P): i64 { return p.a * 10 + p.b; }
+fn deep_a<T>(x: T): i64 { gn = gn + 1; return 1; }
+fn deep_b<T>(x: T): i64 { gn = gn + 1; return 1; }
+fn deep_c<T>(x: T): i64 { gn = gn + 1; return 1; }
+fn deep_f<T>(x: T): f64 { var k = 5; k += 4; return g64; }
+fn deep_g<T>(x: T): f64 { var k = 5; k += 4; return g64; }
+fn small<T>(x: T): i64 { gn = 1; return 1; }
+#inline
+fn inl(k: i64): i64 { gn = 1; return k; }
+#inline
+fn inlf(k: i64): f64 { gn += 1; return 2.5; }
+fn call(c, k: i64): i64 { return fncall1(c, k); }
+fn callf(c, k: i64): f64 { fncall1(c, k); return g64; }
+fn nested_bodies(): i64 {
+    test_group("a statement whose value compiles or replays a body");
+    var o = P { 1, 7 };
+    var f: f32 = 1.5;
+    var w: f32 = 2.5;
+    f = deep_f(o);
+    assert_eq(f == w, 1, "an f64 into an f32 name is rounded: its bits were kept through 6.8.5");
+    g32 = deep_g(o);
+    assert_eq(g32 == w, 1, "... a global");
+    f = 0.5;
+    f = inlf(1);
+    assert_eq(f == w, 1, "... a replayed body");
+    f = 0.5;
+    f = callf(|d| { var k = 5; k += 4; return k; }, 3);
+    assert_eq(f == w, 1, "... a closure's");
+    var h: HP;
+    var q: P = P_at(0);
+    q = mpw(deep_b(o)).s;
+    assert_eq(sum(q), 78, "a field of a call's result: nothing was copied through 6.8.5");
+    q = P_at(0);
+    q = mpw(call(|d| { var c = 1; c = d + 1; return c; }, 1)).s;
+    assert_eq(sum(q), 78, "... a closure's body");
+    var r: P = mpw(deep_a(o)).s;
+    assert_eq(sum(r), 78, "... into a declaration: a fault through 6.8.5");
+    h.s = mpw(deep_c(o)).s;
+    assert_eq(sum(h.s), 78, "... into a field: a fault through 6.8.5");
+    assert_eq(sum(mpw(inl(1)).s) + sum(mpw(inl(1)).s), 156, "an argument, a replayed body: each call");
+    assert_eq(sum(mpw(small(1)).s), 78, "... a small generic's");
+    return 0;
+}
+fn P_at(k: i64): P { var r = P { k, k }; return r; }
+
 # What a generic call gives is read before the call is compiled, a generic method's too: by the types its call binds.
 fn gidv<T>(x: T): T { return x; }
 fn gidp<T>(x: *T): *T { return x; }
@@ -188,9 +243,11 @@ impl P {
     fn mb<T>(self, b: *Bx<T>): *Bx<T> { return b; }
     fn vb<T>(self, x: T, b: *Bx<T>): *Bx<T> { return b; }
     fn mv<T>(self, x: T): Bx<T> { var r: Bx<T>; r.v = x; r.n = 9; return r; }
+    fn md<T, U>(self, x: T, y: U): D2<T, U> { var r: D2<T, U>; r.t = x; r.u = y; return r; }
     fn mp<T>(self, p: *T): *T { return p; }
     fn pm<T>(self, x: T): *P { return self; }
 }
+fn widths<T, U>(d: D2<T, U>): i64 { return sizeof(T) * 10 + sizeof(U); }
 fn two_bindings(): i64 {
     test_group("a call of two bindings");
     var o = P { 1, 7 };
@@ -214,6 +271,21 @@ fn generic_methods(): i64 {
     assert_eq(l.n * 10 + l.v.b, 62, "copied whole: refused through 6.8.5");
     assert_eq(width(o.mb(&b)), 16, "what an argument binds: 8 through 6.8.5");
     assert_eq(width(o.mv(gidv(1.5))) + width(o.mv<i32>(5)), 12, "at an f64 and an i32: refused through 6.8.5");
+    assert_eq(widths(o.md(o, 1.5)) + widths(o.md<i32, P>(5, o)), 224, "a struct beside an f64, an i32: refused through 6.8.5");
+    var d: D2<P, f64> = o.md(o, 1.5);
+    assert_eq(d.t.b * 10 + (d.u == 1.5), 71, "... and its values");
+    return 0;
+}
+# A cstring, or several values, is no type argument: the call binds an i64, and what it gives is read so.
+fn cname(k: i64): cstring { return "abc"; }
+fn csev(k: i64): (i64, i64) { return (1, 2); }
+fn boxed<T>(x: T): Bx<T> { var r: Bx<T>; r.v = x; r.n = 9; return r; }
+fn no_type_argument(): i64 {
+    test_group("an argument that is no type argument");
+    var o = P { 1, 7 };
+    var s: cstring = o.mv(cname(1)).v;
+    assert_eq(load8(s) * 10 + o.mv(csev(1)).n, 979, "a generic method's: refused in 6.8.6 at first");
+    assert_eq(boxed(cname(1)).n, 9, "a generic fn's: refused through 6.8.5");
     return 0;
 }
 fn scalar_pointers(): i64 {
@@ -244,8 +316,10 @@ several();
 ways_out();
 generics();
 first_calls();
+nested_bodies();
 two_bindings();
 generic_methods();
+no_type_argument();
 scalar_pointers();
 chains();
 var r = assert_summary();

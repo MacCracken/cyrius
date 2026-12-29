@@ -90,6 +90,15 @@
 #      `_tup_item_end` did): GC7 `return slc(a < b, c > (d), "hello")` still wraps the literal
 #      (argument 2), GC8 `sh3(s, a < b, c > (d))` is still routed to `sh3_str` (3 arguments). The
 #      runtime half is tests/tcyr/crossos/closure_argument_commas.tcyr (AC below).
+#      6.8.6: AND OVER A METHOD'S LIST, `g.k<i64, i64>(..)` (`_targs_copen`). Only a known generic fn's was read as one. GC9
+#      the filed program: `h(g.k<i64, i64>(1, 2), 5, g)` bound h's T from the 5, with no message (8, want 16); GC10 the same
+#      with one nested argument, `.m<D<i64, i64>>(..)`; GC11 `(s.m2<S, i64>(&q, 1))` was a tuple literal, refused; GC12 a
+#      default filled, a name, a return and a tuple's element; GC13 an expression closure's body ended at the list's `,`, a
+#      free fn's too, so what it reads behind the call was not captured (undefined variable); GC14 a literal's element
+#      ended there (refused); GC15 a list of generic bodies' `T`. Controls: GC16 a field is compared, `p.n < A, B > (3)`,
+#      with A and B a struct and a variable each; GC17 in a generic, read before its names are bound
+#      GC18 - GC20: the variables may be local consts, and in an expression closure the enclosing fn's names are read as the body
+#      will read them (the first cut bound T from `Hi > (3)`, and Lo was undefined)
 #   A  ANTI-VACUOUS: the crossos tcyr built and run — x86 plain, CYRIUS_IR=3 and CYRIUS_DCE=1, then
 #      aarch64 (qemu), cx (cxvm) and PE (wine), each with the full assertion count (cx: less the rows
 #      under `#ifndef CYRIUS_TARGET_CX`, derived); AC the same six legs for
@@ -210,6 +219,14 @@
 #                                                       -> RED 7: R6c R6d (built, rc 0), R6g (refused), A1-A3 and A6
 #                                                          (the tcyr refused at f32nan's default; the aarch64 / cx
 #                                                          legs build their compilers from the tree); R6e R6f R6h green
+#
+# mutant: method_list_unread src/frontend/parse/fn/call_named.cyr _targs_copen "    if (TOKTYP(S, q - 1) != 41) { return _tup_gopen(S, q); }" => "    return _tup_gopen(S, q);" -> "GC9"
+# mutant: field_is_a_list src/frontend/parse/fn/call_named.cyr _targs_copen "        if (_mtargs_at(S, t, q) == 0) { return 0 - 1; }\n" => "" -> "GC16"
+# mutant: local_const_is_no_variable src/frontend/parse/fn/call_named.cyr _targs_var "            if (_lc_find(S, n) >= 0) { return 1; }\n" => "" -> "GC18"
+# mutant: enclosing_names_unread src/frontend/parse/expr/closure.cyr _cl_targs "    _cl_capturing = 1;\n" => "" -> "GC19"
+# mutant: any_words_are_types src/frontend/parse/fn/call_named.cyr _targs_copen "    if (_tylist_fl(S, q + 2, c) == 0) { return 0 - 1; }\n" => "" -> "GC17"
+# mutant: closure_body_ends_in_a_list src/frontend/parse/expr/closure.cyr _cl_prescan_body "if (o > 0) { STI(S, o - 1); }" => "" -> "GC13"
+# mutant: element_ends_in_a_list src/frontend/parse/decl/struct_lit.cyr _slit_eend "if (o > 0) { i = o - 1; }" => "" -> "GC14"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}
@@ -935,6 +952,23 @@ GCH='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/str.cyr"\
 exits gc7 110 "GC7: control: return slc(a < b, c > (d), \"hello\") wraps the literal, argument 2 (a is no generic fn)" "${GCH}"'fn slc(x, y, t: Str): i64 { return str_len(t) * 100 + x * 10 + y; }\nfn r(): i64 { var a = 1; var b = 2; var c = 3; var d = 4; return slc(a < b, c > (d), "hello"); }\nfn main(): i64 { alloc_init(); return r() - 400; }\nsyscall(60, main());\n'
 exits gc8 210 "GC8: control: sh3(s, a < b, c > (d)) is routed to sh3_str (three arguments)" "${GCH}"'fn sh3(x, y, z): i64 { return 1000 + y * 10 + z; }\nfn sh3_str(s: Str, y, z): i64 { return str_len(s) * 100 + y * 10 + z; }\nfn main(): i64 { alloc_init(); var a = 1; var b = 2; var c = 3; var d = 4; var s = str_from("hi"); return sh3(s, a < b, c > (d)); }\nsyscall(60, main());\n'
 
+# 6.8.6: a method's list
+GS='struct S { a: i64; b: i64; }\nstruct D<T, U> { v: T; w: U; }\nstruct W { s: S; n: i64; }\nvar g: S = S { 1, 2 };\nimpl S {\n    fn k<T, U>(self, x: T, y: U): i64 { return x * 10 + y; }\n    fn m<T>(self, x: i64): i64 { return x; }\n    fn m2<T, U>(self, p: *T, y: U): *T { return p; }\n}\nfn h<T>(n: i64, z: i64, x: T): i64 { return sizeof(T); }\nfn w(a, b = 3): i64 { return a + b; }\n'
+exits gc9 16 "GC9: the filed program: h(g.k<i64, i64>(1, 2), 5, g) binds T from g" 'struct S { a: i64; b: i64; }\nvar g: S = S { 1, 2 };\nimpl S { fn k<T, U>(self, x: T, y: U): i64 { return 5; } }\nfn h<T>(n: i64, z: i64, x: T): i64 { return sizeof(T); }\nfn main(): i64 { return h(g.k<i64, i64>(1, 2), 5, g); }\nsyscall(60, main());\n'
+exits gc10 16 "GC10: h(g.m<D<i64, i64>>(1), 5, g)" "${GS}fn main(): i64 { return h(g.m<D<i64, i64>>(1), 5, g); }\nsyscall(60, main());\n"
+exits gc11 7 "GC11: var p: *S = (s.m2<S, i64>(&q, 1)); is no tuple" "${GS}fn main(): i64 { var s: S = S { 1, 2 }; var q: S = S { 3, 7 }; var p: *S = (s.m2<S, i64>(&q, 1)); return p.b; }\nsyscall(60, main());\n"
+exits gc12 61 "GC12: a default filled, a name, return ( .. ), a tuple's element" "${GS}fn r1(s: S): i64 { return (s.k<i64, i64>(1, 2)); }\nfn r2(s: S): i64 { return w(s.k<i64, i64>(1, 2)); }\nfn main(): i64 { var s: S = S { 1, 2 }; var t = (s.k<i64, i64>(1, 2), 7); return r1(s) + r2(s) + w(b: s.k<i64, i64>(1, 2), a: 3) + t.0 + t.1; }\nsyscall(60, main());\n"
+exits gc13 30 "GC13: |n| s.k<i64, i64>(n, 2) + b captures b, and with a free fn" 'include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\n'"${GS}"'fn pk<A, B>(a: A, b: B): i64 { return a * 10 + b; }\nfn main(): i64 { alloc_init(); var s: S = S { 1, 2 }; var b = 3; var c = |n| s.k<i64, i64>(n, 2) + b; return fncall1(c, 1) + fncall1(|n| pk<i64, i64>(n, 2) + b, 1); }\nsyscall(60, main());\n'
+exits gc14 12 "GC14: W { *s.m2<S, i64>(&q, 1), 5 } copies q" "${GS}fn main(): i64 { var s: S = S { 1, 2 }; var q: S = S { 3, 7 }; var v: W = W { *s.m2<S, i64>(&q, 1), 5 }; return v.s.b + v.n; }\nsyscall(60, main());\n"
+exits gc15 28 "GC15: in a generic, h(s.k<T, i64>(x, 1), 5, s), at an i64 and at an i32" "${GS}"'fn f<T>(s: S, x: T): i64 { return h(s.k<T, i64>(x, 1), 5, s) + h(1, s.k<T, i64>(x, 1), x); }\nfn main(): i64 { var i: i32 = 4; return f(g, 4) + f<i32>(g, i) - 20; }\nsyscall(60, main());\n'
+exits gc16 27 "GC16: control: h(p.n < A, B > (3), p) and (p.n < A, B > (3)) compare p.n, A and B structs and variables" 'struct A { x: i64; }\nstruct B { y: i64; }\nstruct P { n: i64; m: i64; }\nfn h<T>(a: i64, b: i64, x: T): i64 { return a * 8 + b + sizeof(T); }\nfn main(): i64 { var A = 5; var B = 7; var p: P = P { 3, 9 }; var t = (p.n < A, B > (3)); return h(p.n < A, B > (3), p) + t.0 + t.1; }\nsyscall(60, main());\n'
+exits gc17 23 "GC17: control: in a generic, pick(p.n < a, b > (3), t) with t: T" 'struct S { a: i64; b: i64; }\nstruct P { n: i64; m: i64; }\nfn pick<T>(x, y, t: T): i64 { return t.b * 10 + x + y; }\nfn f<T>(p: P, t: T): i64 { var a = 5; var b = 7; return pick(p.n < a, b > (3), t) + 1; }\nfn main(): i64 { var p: P = P { 3, 9 }; var s: S = S { 1, 2 }; return f(p, s); }\nsyscall(60, main());\n'
+GT='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nstruct Lo { x: i64; }\nstruct Hi { y: i64; }\nstruct P { n: i64; m: i64; }\nimpl P { fn k<A, B>(self, x: i64): i64 { return sizeof(A) + sizeof(B) + x; } }\nfn h<T>(f, b, x: T): i64 { return f * 10 + b + sizeof(T); }\nfn h3(f, b): i64 { return fncall1(f, 1) * 10 + b; }\n'
+exits gc18 27 "GC18: h(p.n < Lo, Hi > (3), p) compares, Lo and Hi structs and local consts" "${GT}fn main(): i64 { const Lo = 5; const Hi = 7; var p: P = P { 3, 9 }; return h(p.n < Lo, Hi > (3), p); }\nsys_exit(main());\n"
+exits gc18b 11 "GC18b: ... (p.n < Lo, Hi > (3)) is a tuple" "${GT}fn main(): i64 { const Lo = 5; const Hi = 7; var p: P = P { 3, 9 }; var t = (p.n < Lo, Hi > (3)); return t.0 * 10 + t.1; }\nsys_exit(main());\n"
+exits gc19 44 "GC19: h3(|n| p.n < Lo, Hi > (3)) in a closure, Lo and Hi locals, consts, the closure's parameter, through a *P" "${GT}fn f1(): i64 { alloc_init(); var Lo = 5; var Hi = 7; var p: P = P { 3, 9 }; return h3(|n| p.n < Lo, Hi > (3)); }\nfn f2(): i64 { const Lo = 5; const Hi = 7; var p: P = P { 3, 9 }; return h3(|n| p.n < Lo, Hi > (3)); }\nfn f3(): i64 { var Hi = 7; var p: P = P { 0, 9 }; return h3(|Lo| p.n < Lo, Hi > (3)); }\nfn f4(p: *P, Lo, Hi): i64 { return h3(|n| p.n < Lo, Hi > (3)); }\nfn main(): i64 { var q: P = P { 3, 9 }; return f1() + f2() + f3() + f4(&q, 5, 7); }\nsys_exit(main());\n"
+exits gc20 51 "GC20: h3(|n| p.k<Lo, i64>(n) + q, 3) is a call beside a variable Lo, and captures q" "${GT}var Lo = 5;\nfn main(): i64 { alloc_init(); var p: P = P { 3, 9 }; var q = 0 - 13; return h3(|n| p.k<Lo, i64>(n) + q, 3) + 8; }\nsys_exit(main());\n"
+
 # ── A / AC: the crossos tcyrs, every leg, with their full assertion counts ──────────────────────
 tcyr_ok() {   # <label> <output file> <exit> <want>
     if [ "$3" -eq 0 ] && grep -q "^$4 passed, 0 failed" "$2"; then ok "$1: $4 passed"
@@ -989,7 +1023,7 @@ legs() {   # <tcyr> <label prefix> <floor>: x86 plain / IR=3 / DCE, aarch64, cx,
     fi
 }
 legs "$ROOT/tests/tcyr/crossos/default_named_args_values.tcyr" A 100
-legs "$ROOT/tests/tcyr/crossos/closure_argument_commas.tcyr" AC 30
+legs "$ROOT/tests/tcyr/crossos/closure_argument_commas.tcyr" AC 42
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: default_named_args_checked — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: default_named_args_checked — $skips leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
