@@ -245,11 +245,12 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   - Another system: *--fae needs --agnos: FAE is agnos's own format*. `CYRIUS_FAE=1` in the shell stops every other compile, `cyrius run` and `test`
     too: *CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1*. `--no-fae`, `--win`, `--target=js` and a bare-metal target pass
     over it. So do `cyrius capacity` and `cyrius lint`, which write no file.
-- **⚠ No agnos kernel has loaded a file of this release's compiler, and no FAE file has run on hardware.** agnos booted files of a prototype in QEMU
-  on 2026-12-28, on its 1.59.0 kernel, which was not released then: its loader test passed 31 of 31 with one processor and with four, and DUST named
-  the method that crashed. Here FAE programs ran under a fake agnos kernel on Linux beside their ELFs, with the same output, exit code and calls. A
-  second reader, written from the text of the format, took the FAE file of each of the 1,030 test programs that build for agnos, with its dead code
-  and without.
+- **FAE files of this compiler booted on agnos 1.59.0 under QEMU, with one processor and with four.** ⚠ None has run on hardware. agnos did it on
+  2026-12-28, on the kernel that it released that day: its loader test passed 31 of 31, its shell came up, ten commands gave the output and the exit
+  code of their ELFs, and DUST named the method and the file of a crash. The largest program had 708,912 bytes; one with more than 2 MB of code has
+  not been loaded.
+  - Here FAE programs ran under a fake agnos kernel on Linux beside their ELFs, with the same output, exit code and calls. A second reader, written
+    from the text of the format, took the FAE file of each of the 1,030 test programs that build for agnos, with its dead code and without.
 
 ### Changed: pointers to structs
 
@@ -549,7 +550,7 @@ had both. Random programs found them.
   rows with @SKIPS@ SKIPs, the stub sweep, and all @MUTANTS@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
   the compiler to the same bytes on real hardware and pass the @TCYR@ files of the corpus, compiled without their dead code; what a machine cannot run
   it skips by name. The commits after it change documents and the version only.
-- **Not run:** a kernel image on a board, for any target; a FAE file of this release's compiler under an agnos kernel. The release gate runs the
+- **Not run:** a kernel image on a board, for any target; a FAE file on hardware. The release gate runs the
   corpus without its dead code alone.
 
 ## [6.8.5] — 2026-12-27
