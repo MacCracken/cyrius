@@ -1443,6 +1443,12 @@ _chk_gate "$ROOT/tests/gates/frontend/struct_arg_type_refused.sh"
 # target compiles the rows and runs the right ones; crossos/struct_pointer_stores.tcyr has the values.
 _chk_gate "$ROOT/tests/gates/frontend/struct_pointer_store_refused.sh"
 
+# 6.8.7: a value is typed the same however it is written. The readers that type a receiver, a list of type arguments or a
+# right-hand side before it is parsed each knew some spellings; `(*gpf()).rg(3)` in a forwarder below its caller was a
+# SIGSEGV, `(l).f(5)` of a `: f64` method an integer. The filed programs, on every target; crossos/spelling_twins.tcyr has
+# each spelling beside its plain one.
+_chk_gate "$ROOT/tests/gates/frontend/spelling_twins.sh"
+
 # 6.8.6: the first store behind a `case` or a `default` is judged as any other. Right behind the label a vector's first
 # lane and a struct's first word were stored or added with no message, where the line below it is refused.
 _chk_gate "$ROOT/tests/gates/frontend/store_after_switch_label.sh"

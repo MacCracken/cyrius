@@ -359,6 +359,9 @@ fn _tok_mch_gret(S, a, ti, fi): i64 {
 }
 # ... a parenthesised head `( E )`: a `*name` of a name declared `*S`, else a name, a call or a chain (`_mch_ty`, its
 # head typed as above) — inside any parentheses; `_mch_hx` after the `)`.
+# ⛔ 6.8.7: `*E` of ANY E that is a `*S` to the parser, and a `*S` plus or minus n. `return (*gpf()).rg(3);`, `(*o.p)`, `(*(&g))`,
+# `(gp + 0)` in a forwarder below its caller were no method calls here, so `var v = fw()?;` took the boxed `?` (SIGSEGV).
+# CHANGELOG [6.8.7]
 fn _tok_mch_whead(S, a, ti): i64 {
     var c = _call_close(S, ti);
     var t = 0;
@@ -367,9 +370,10 @@ fn _tok_mch_whead(S, a, ti): i64 {
         var e = _ie_pe;
         if (TOKTYP(S, b) == 8) {
             t = _tok_mch_deref(S, a, ti, b, e);
-            if (t <= 0) { t = _gu_okc(_tok_ta_pderef(S, a, ti, b)); }   # 6.8.6: `(*pp).m(..)`, pp a `**S`
+            if (t <= 0) { t = _gu_okc(_tok_ta_arg(S, a, ti, b + 1, 1)); }   # `(*gpf()).m(..)`, `(*o.p)`, `(*(&g))`
         }
         else { t = _mch_wty(S, b, e); }
+        if (t <= 0) { t = _gu_okc(_tok_ta_arith(S, a, ti, b, e)); }   # a pointer: `(gp + 0).m(..)`, 6.8.6's `(*pp).m(..)` of a `**S`
     }
     _mch_hx = c + 1;
     _mch_nh = 0;
@@ -524,9 +528,10 @@ fn _acv_bind(S, at, ta, ptr): i64 {
         _mch_ta = ta;
     }
     var r = 0 - 8;
-    var is = _acv_walk(S, b);
+    var is = _acv_walk(S, b, ptr);
     if (is == 1) {
-        if (ptr >= 4) { r = _acv_pp(S, ptr - 2, ta); }
+        if (ptr == 3) { r = _acv_pleaf(S); }
+        elif (ptr >= 4) { r = _acv_pp(S, ptr - 2, ta); }
         elif (_acv_k == 1) { r = _acv_fld(S, ptr, ta); }
         else { r = _acv_meth(S, ptr, ta); }
     }
@@ -540,9 +545,9 @@ fn _acv_bind(S, at, ta, ptr): i64 {
     _hl_damp = da;
     return r;
 }
-# The head at b and its steps, every one typed, to the argument's end (a `,` or `)` after the last): 1 with the last
-# step in `_acv_*`, else 0.
-fn _acv_walk(S, b): i64 {
+# The head at b and its steps, every one typed, to the argument's end (a `,` or `)` after the last; an operand's, `ptr` 3 or
+# more, to a `+` or a `-` too): 1 with the last step in `_acv_*`, else 0.
+fn _acv_walk(S, b, ptr): i64 {
     _acv_k = 0;
     var sid = _mch_head(S, b);
     if (sid <= 0) { return 0; }
@@ -572,7 +577,15 @@ fn _acv_walk(S, b): i64 {
     var t = TOKTYP(S, i);
     if (t == 31) { return 1; }
     if (t == 11) { return 1; }
+    if (ptr >= 3) { return t == 6 || t == 7 || t == 113 || t == 116; }
     return 0;
+}
+# 6.8.7 (`ptr` 3, an operand of `+` / `-` in a token pass) — the struct a leaf that IS a pointer points at; a struct value is none (0).
+fn _acv_pleaf(S): i64 {
+    if (_acv_k == 1) { return _fld_ptr_sid(S, _acv_s - 1, _acv_f); }
+    var mf = _meth_fn_at(S, _acv_s, TOKVAL(S, _acv_f), _acv_f);
+    if (mf < 0) { return 0; }
+    return _acv_mptr(S, mf, _acv_s, _acv_f, _acv_o);
 }
 # A field leaf (`_acv_s`, `_acv_f`): an inline struct field its struct (a tuple or a dyn: none); a `*S` field S through
 # `p: *T` or a carrier only — 6.7.14's D8: through `x: T` no pointer binds — and a scalar pointee its scalar through

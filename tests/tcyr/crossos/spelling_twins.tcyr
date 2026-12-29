@@ -1,0 +1,141 @@
+# spelling_twins.tcyr — 6.8.7 — one value, several spellings: each gives what the value written with a plain name gives
+#
+# A receiver, an argument or a right-hand side is typed before it is parsed, by a reader that walks its tokens. Each of
+# these readers knew some spellings and not others, and where it knew none the value was "a word", with no message (a crash,
+# a wrong value) or refused. Every group has its spellings in one column and the plain one first.
+# issues/archived/2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md; the programs as they were filed,
+# and the compile time of calls inside each other, are tests/gates/frontend/spelling_twins.sh.
+#
+#   F*  C3: a forwarder of a `: stack` pair, below its caller, on a receiver in parentheses: `(*gpf()).rg(3)`, `(gp + 0).rg(3)`.
+#       SIGSEGV, for the caller's `?` took the call for a boxed Result
+#
+# CROSS-HOST: the readers are the front end's, but a pair's two registers, an f64's and a struct's result are each
+# backend's. Run on ecb / ach (Mach-O), cass (PE), pi (aarch64) and rv (riscv64) by the release gate. CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/assert.cyr"
+
+enum TwR: stack { TwOk(v); TwEr(e); }
+struct TwS { a: i64; b: i64; }
+struct TwO { k: i64; p: *TwS; s: TwS; q: *TwO; pp: **TwS; }
+impl TwS {
+    fn rg<V>(self, x: V): i64 { if (x == 0) { return TwEr(9); } return TwOk(x + self.a); }
+    fn rn(self, x: i64): i64 { if (x == 0) { return TwEr(9); } return TwOk(x + self.a); }
+    fn me(self): *TwS { return self; }
+}
+impl TwO {   # an `rg` that is no pair: the receiver decides
+    fn rg<V>(self, x: V): i64 { return x + 40; }
+    fn mp(self): *TwS { return self.p; }
+    fn mpp(self): **TwS { return self.pp; }
+}
+var tw_g: TwS = TwS { 1, 2 };
+var tw_gp: *TwS = &tw_g;
+var tw_gpp: **TwS = &tw_gp;
+var tw_go: TwO = TwO { 1, 0, 1, 2, 0, 0 };
+var tw_gop: *TwO = &tw_go;
+fn tw_gpf(): *TwS { return &tw_g; }
+fn tw_gppf(): **TwS { return &tw_gp; }
+fn tw_id<T>(p: *T): *T { return p; }
+fn tw_init(): i64 { tw_go.p = &tw_g; tw_go.q = &tw_go; tw_go.pp = &tw_gp; return 0; }
+
+# ── F ── q's `?` stands above the forwarder it reads
+fn f1q() { var v = f1()?; return TwOk(v); }
+fn f2q() { var v = f2()?; return TwOk(v); }
+fn f3q() { var v = f3()?; return TwOk(v); }
+fn f4q() { var v = f4()?; return TwOk(v); }
+fn f5q() { var v = f5()?; return TwOk(v); }
+fn f6q() { var v = f6()?; return TwOk(v); }
+fn f7q() { var v = f7()?; return TwOk(v); }
+fn f8q() { var v = f8()?; return TwOk(v); }
+fn f9q() { var v = f9()?; return TwOk(v); }
+fn f10q() { var v = f10()?; return TwOk(v); }
+fn f11q() { var v = f11()?; return TwOk(v); }
+fn f12q() { var v = f12()?; return TwOk(v); }
+fn f13q() { var v = f13()?; return TwOk(v); }
+fn f14q() { var v = f14()?; return TwOk(v); }
+fn f15q() { var v = f15()?; return TwOk(v); }
+fn f16q() { var v = f16()?; return TwOk(v); }
+fn f17q() { var v = f17(0)?; return TwOk(v); }
+fn f18q() { var v = f18()?; return TwOk(v); }
+fn f19q() { var v = f19<i64>(3)?; return TwOk(v); }
+fn f20q() { var v = f20(&tw_g)?; return TwOk(v); }
+fn f21q() { var v = f21(&tw_g)?; return TwOk(v); }
+fn f22q() { var v = tw_go.f22()?; return TwOk(v); }
+fn f23q() { var v = tw_go.f23()?; return TwOk(v); }
+fn f24q() { var v = tw_go.f24()?; return TwOk(v); }
+fn f25() { var c = || { var t, v = f2(); return t * 100 + v; }; return fncall0(c); }
+fn f26() { var c = || { var t, v = f12(); return t * 100 + v; }; return fncall0(c); }
+fn f27() { var t, v = f2(); return t * 100 + v; }
+fn f1() { return tw_g.rg(3); }
+fn f2() { return (*tw_gpf()).rg(3); }
+fn f3() { return ((*tw_gpf())).rn(3); }
+fn f4() { return (*tw_go.p).rg<i64>(3); }
+fn f5() { return (*(&tw_g)).rg(3); }
+fn f6() { return (tw_gp + 0).rg(3); }
+fn f7() { return (*(tw_gp + 0)).rn(3); }
+fn f8() { return (*tw_id<TwS>(&tw_g)).rg(3); }
+fn f9() { return (tw_id(&tw_g) + 0).rg(3); }
+fn f10() { return (*tw_go.mp()).rg(3); }
+fn f11() { return (tw_go.mp() + 0).rg(3); }
+fn f12() { return (*callptr(&tw_gpf)).rg(3); }
+fn f13() { return (fncall0(&tw_gpf) + 0).rg(3); }
+fn f14() { return (*tw_gppf() + 0).rg(3); }
+fn f15() { return (*callptr(&tw_gppf)).rg(3); }
+fn f16() { return (*(tw_go.mpp() + 0)).rg(3); }
+fn f17(n) { var l: TwS = tw_g; var o: TwO = tw_go; o.p = &l; return (*o.p).rg(3 + n); }
+fn f18() { var l: TwS = tw_g; var lp: *TwS = &l; return (lp.me() + 1 - 1).rg(3); }
+fn f19<T>(x: T) { return (*tw_gop.p).rg(x); }
+fn f20<T>(p: *T) { return (*tw_id(p)).rg(3); }
+fn f21<T>(p: *T) { return (0 + tw_id<T>(p)).rg(3); }
+impl TwO {
+    fn f22(self) { return (self.p + 0).rg(3); }
+    fn f23(self) { return (*self.mp()).rg(3); }
+    fn f24(self) { return (*self.pp).rg(3); }
+}
+fn f28() { return (*tw_gop).rg(3); }   # TwO's own `rg`, no pair
+fn f29() { return (tw_gop + 0).rg(3); }
+
+# one row each: a crash of one takes the rows below it along, so the group stands last in the file
+fn tw_f_rows(): i64 {
+    { var t, v = f1q(); assert_eq(t * 100 + v, 4, "F1 the plain one: tw_g.rg(3)"); }
+    { var t, v = f2q(); assert_eq(t * 100 + v, 4, "F2 (*tw_gpf()).rg(3)"); }
+    { var t, v = f3q(); assert_eq(t * 100 + v, 4, "F3 ((*tw_gpf())).rn(3)"); }
+    { var t, v = f4q(); assert_eq(t * 100 + v, 4, "F4 (*tw_go.p).rg<i64>(3)"); }
+    { var t, v = f5q(); assert_eq(t * 100 + v, 4, "F5 (*(&tw_g)).rg(3)"); }
+    { var t, v = f6q(); assert_eq(t * 100 + v, 4, "F6 (tw_gp + 0).rg(3)"); }
+    { var t, v = f7q(); assert_eq(t * 100 + v, 4, "F7 (*(tw_gp + 0)).rn(3)"); }
+    { var t, v = f8q(); assert_eq(t * 100 + v, 4, "F8 (*tw_id<TwS>(&tw_g)).rg(3)"); }
+    { var t, v = f9q(); assert_eq(t * 100 + v, 4, "F9 (tw_id(&tw_g) + 0).rg(3)"); }
+    { var t, v = f10q(); assert_eq(t * 100 + v, 4, "F10 (*tw_go.mp()).rg(3)"); }
+    { var t, v = f11q(); assert_eq(t * 100 + v, 4, "F11 (tw_go.mp() + 0).rg(3)"); }
+    { var t, v = f12q(); assert_eq(t * 100 + v, 4, "F12 (*callptr(&tw_gpf)).rg(3)"); }
+    { var t, v = f13q(); assert_eq(t * 100 + v, 4, "F13 (fncall0(&tw_gpf) + 0).rg(3)"); }
+    { var t, v = f14q(); assert_eq(t * 100 + v, 4, "F14 (*tw_gppf() + 0).rg(3)"); }
+    { var t, v = f15q(); assert_eq(t * 100 + v, 4, "F15 (*callptr(&tw_gppf)).rg(3)"); }
+    { var t, v = f16q(); assert_eq(t * 100 + v, 4, "F16 (*(tw_go.mpp() + 0)).rg(3)"); }
+    { var t, v = f17q(); assert_eq(t * 100 + v, 4, "F17 (*o.p).rg(3 + n)"); }
+    { var t, v = f18q(); assert_eq(t * 100 + v, 4, "F18 (lp.me() + 1 - 1).rg(3)"); }
+    { var t, v = f19q(); assert_eq(t * 100 + v, 4, "F19 (*tw_gop.p).rg(x)"); }
+    { var t, v = f20q(); assert_eq(t * 100 + v, 4, "F20 (*tw_id(p)).rg(3)"); }
+    { var t, v = f21q(); assert_eq(t * 100 + v, 4, "F21 (0 + tw_id<T>(p)).rg(3)"); }
+    { var t, v = f22q(); assert_eq(t * 100 + v, 4, "F22 (self.p + 0).rg(3)"); }
+    { var t, v = f23q(); assert_eq(t * 100 + v, 4, "F23 (*self.mp()).rg(3)"); }
+    { var t, v = f24q(); assert_eq(t * 100 + v, 4, "F24 (*self.pp).rg(3)"); }
+    return 0;
+}
+
+alloc_init();
+tw_init();
+
+test_group("F a forwarder below its caller, its receiver in parentheses");
+tw_f_rows();
+assert_eq(f25(), 4, "F25 the pair of f2 read in a closure");
+assert_eq(f26(), 4, "F26 ... of f12");
+assert_eq(f27(), 4, "F27 ... destructured");
+assert_eq(f28() * 100 + f29(), 4343, "F28 F29 another struct's method of the name is no pair");
+var tw_ft, tw_fv = f6();
+assert_eq(tw_ft * 100 + tw_fv, 4, "F30 at top level");
+
+var r = assert_summary();
