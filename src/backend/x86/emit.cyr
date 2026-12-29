@@ -642,6 +642,10 @@ fn ECQO(S): i64 { if (_ir_enabled == 2) { return 0; } E2(S, 0x9948); return 0; }
 # v5.6.14: EIDIV writes quotient to rax → record IR_RAX_CLOBBER.
 fn EIDIV(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0xF9F748); return 0; }
 fn EMOVDR(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_RDX) == 1) { return 0; } E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
+# The two divisions the parser asks for (6.8.7: one name each, where it named the three steps at every site): rax / rcx
+# and rax % rcx into rax, both signed. A backend answers each with what suits it.
+fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }
+fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }
 # v5.6.14: ELODC emits `mov rax, [rcx]` → record IR_RAX_CLOBBER.
 fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0; } E3(S, 0x018B48); _flags_reflect_rax = 0; return 0; }
 # v6.5.34 — `mov [rcx], rax` reads BOTH rax and rcx, and must say so. This recorded NO IR

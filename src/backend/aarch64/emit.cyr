@@ -283,6 +283,8 @@ fn EIDIV(S): i64 { EW(S, 0x9AC10C40); return 0; }     # sdiv x0, x2, x1
 fn ECQO(S): i64 { EW(S, 0xAA0003E2); return 0; }      # mov x2, x0
 # Modulo: msub x0, x0, x1, x2 (x0 = x2 - x0*x1 = remainder)
 fn EMOVDR(S): i64 { EW(S, 0x9B018800); return 0; }    # msub x0, x0, x1, x2
+fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # x0 / x1 into x0
+fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # x0 % x1 into x0
 
 # === Compare ===
 # cmp x0, x1 (subs xzr, x0, x1)

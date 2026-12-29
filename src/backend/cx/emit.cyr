@@ -221,6 +221,8 @@ fn ECQO(S): i64 { return 0; }                                 # no-op (sign exte
 # emitted adjacently (ir.cyr IR_MOD) and r13 is otherwise unused across the pair.
 fn EIDIV(S): i64 { CX_EMIT(S, 2, 13, 0, 0); CX_EMIT(S, 19, 0, 0, 1); return 0; }  # r13 = r0 (dividend); r0 = r0 / r1
 fn EMOVDR(S): i64 { CX_EMIT(S, 20, 0, 13, 1); return 0; }                          # r0 = r13 % r1 (true remainder)
+fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # r0 / r1 into r0
+fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # r0 % r1 into r0
 
 # Bitwise
 fn EANDR(S): i64 { CX_EMIT(S, 32, 0, 0, 1); return 0; }
