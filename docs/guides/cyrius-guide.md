@@ -7752,7 +7752,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `modules` | read | — | — | — | every compile: these files prepended before the entry |
 | `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool, true by default) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
-| `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error, and some warnings are errors (a case with no body, a field declared twice; bool) |
+| `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error, and some warnings are errors, such as a case with no body or a field declared twice (bool) |
 | `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
 | `[build]` | `fae` | read | — | `CYRIUS_FAE` | `--fae/--no-fae` | cyrius build --agnos: the program is a FAE file, agnos's own format, and not an ELF (bool) |
 | `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line |
@@ -14132,7 +14132,9 @@ error: --fae needs --agnos: FAE is agnos's own format
 error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1
 ```
 
-With `--win` or a bare-metal target the variable is dropped, as every format is that the shell names.
+With `--win` or a bare-metal target the variable is dropped, as every format is that the shell names. Set it for the one
+build and do not export it: `cyrius check`, `run` and `test` for this machine stop with the second error. `cyrius package`
+reads no key, so the program in an agnos package is an ELF.
 
 The name and the version are `[package]`'s; without a manifest both are empty. What a FAE file cannot hold is an error
 by name, rc 1, and the output that stood there is left alone:
