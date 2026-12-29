@@ -240,8 +240,8 @@
 # mutant: M-SWTS9 src/frontend/parse/pair_scan.cyr _tok_type_sid "    elif (_gs_sfi >= 0) {" => "    elif (_gs_sfi >= 9999999) {" -> "SWTS10 "
 #
 # TGD (6.8.6): a struct stored through a destination that calls a generic fn (its block, after SWTK6).
-# (`_dsr_tdep` outside a base: `_dsr_errh` says such an error at once; the inline enum's arms are what reads the
-# difference, M21 of inline_enum_refused.sh and its mutant)
+# (`_dsr_tdep` outside a base: `_gth_open` opens no window there, so the error is said at once; M21 of
+# inline_enum_refused.sh and its mutant hold it)
 # mutant: M-TGD2 src/frontend/parse/deref_store.cyr _dsr_errh "    var g = 0;\n" => "    var g = 0;\n    if (h == 1) { return 0; }\n" -> "TGD11 "
 # mutant: M-TGD3 src/frontend/parse/deref_store.cyr _dsr_errh "    if (h == 1) { g = _gth_open(S); }\n" => "" -> "TGDK3 "
 # mutant: M-TGD4 src/frontend/parse/deref_store.cyr _dsr_lit "    var h = _dsr_lit_tp(S, si);" => "    var h = _dsr_lit_tp(S, si);\n    if (h == 1) { return 0; }" -> "TGD13 "

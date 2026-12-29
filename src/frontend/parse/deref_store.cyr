@@ -1272,8 +1272,9 @@ fn _dsr_amp(S, d, oe, ti, at, fno, afi, sid): i64 {
 # one, a name declared with one (`_asa_ann` back from `from`), a call of a generic fn — each instance judges it.
 # ⛔ 6.8.6 (the user's D3, 2026-12-28) — A PLAIN FN AND THE TOP LEVEL HAVE NO INSTANCES. `_inst_name` is 0 there too,
 # so a call of a generic fn anywhere in the destination let the store through: `idp(&u).a = t;`, `*ga(&u) = t;` and
-# even `*(k + ix(1)) = t;` stored a 16-byte t's first word, silently. The call counts in a base alone (`_gtw_base`,
-# a closure in one too), for an inline enum's arms over `match idv(5)` as well (`_em_quiet`). CHANGELOG [6.8.6]
+# even `*(k + ix(1)) = t;` stored a 16-byte t's first word, silently. A 1 only HOLDS the refusal now, and `_gth_open`
+# opens in a base alone (a closure in one too): elsewhere it is said at once, an inline enum's arms over `match idv(5)`
+# as well (`_em_quiet`). CHANGELOG [6.8.6]
 fn _dsr_tdep(S, a, e, from): i64 {
     if (_inst_name != 0) { return 0; }
     var i = a;
@@ -1281,7 +1282,7 @@ fn _dsr_tdep(S, a, e, from): i64 {
         if (TOKTYP(S, i) == 2) { if (TOKTYP(S, i - 1) != 41) {
                 if (_rcv_tp_base(S, i) == 1) { return 1; }
                 var gf = FINDFN(S, TOKVAL(S, i));
-                if (gf >= 0) { if (GFTP(S, gf) != 0) { if (_gtw_base(S) >= 0) { return 1; } } }
+                if (gf >= 0) { if (GFTP(S, gf) != 0) { return 1; } }
                 var an = _asa_ann(S, TOKVAL(S, i), from);
                 if (an > 0) { if (_dsr_ann_tp(S, an) == 1) { return 1; } }
             } }

@@ -91,7 +91,7 @@
 # mutant: strict_for_every_enum src/frontend/parse/switch.cyr _match_cov_warn "strict = _em_is_eid(S, eid);" => "strict = 1;" -> "V5 "
 # mutant: no_arm_uncounted src/frontend/parse/switch.cyr PARSE_MATCH "if (match_eid == 0) { match_eid = _em_eid(S, es); }" => "" -> "V2 "
 # mutant: lint_refuses_unknown_subject src/frontend/parse/match_enum.cyr _em_quiet "if (_syntax_only == 1) { return 2; }" => "" -> "N1:"
-# mutant: generic_call_arm_silent src/frontend/parse/deref_store.cyr _dsr_tdep "if (_gtw_base(S) >= 0) { return 1; }" => "return 1;" -> "M21 "
+# mutant: generic_call_arm_silent src/frontend/parse/fn/held.cyr _gth_open "    if (_gth_base(S) < 0) { return 0; }\n" => "" -> "M21 "
 # mutant: generic_base_silent src/frontend/parse/match_enum.cyr _em_quiet "== 1) { return 3; }" => "== 1) { return 2; }" -> "M22 "
 # mutant: generic_base_said_early src/frontend/parse/switch.cyr _mva_refused "g = _gth_open(S);" => "" -> "K16 "
 # mutant: generic_base_refused src/frontend/parse/match_enum.cyr _em_quiet "if (_dsr_tdep(S, st, he, st) == 1) { return 3; }" => "" -> "K16 "
