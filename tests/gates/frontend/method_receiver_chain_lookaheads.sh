@@ -62,12 +62,16 @@
 #      (x86_64; the values on every leg are the GP rows of V): P1 the filed `var a, b = gp.mm<i64>(5);` ("needs a call"; a
 #      local's was right), P2 `gp.rs(3)?` and P3 `(*pp).rs(3)?`, `(*gpp).rs(3)?` (the boxed `?`: SIGSEGV), P4 / P5 a
 #      forwarder of `gp.rg<i64>(3)` and of `(*gpp).rg(3)` below its caller, beside a struct whose `rg` is no pair (SIGSEGV),
-#      P6 a vector and a dyn (refused). P7 / P8 one name for the pair and a vector into an i64 are refused as on a local
+#      P6 a vector and a dyn (refused). P7 / P8 one name for the pair and a vector into an i64 are refused as on a local.
+#      P9a - P9h a method's `: Str` into a dyn parameter, refused on every receiver: P9a's refusal was lost when the global was
+#      typed (P1 - P6), and it crashed with no message, as the others and `fncall1(&nm, 1)` did through 6.8.5
 #
 # mutant: pointer_global_unread src/frontend/parse/pair_check.cyr _recv_sid "    return _gv_ptr_sid(S, _findvar_core(S, noff));" => "    return 0;" -> "P1"
 # mutant: pointer_behind_a_star_unread src/frontend/parse/decl/vector.cyr _mch_whead "        if (t <= 0) {\n            t = _hl_psid(S, a, pe);" => "        else {\n            t = _hl_psid(S, a, pe);" -> "P3"
 # mutant: pointer_global_forwarded_unread src/frontend/parse/pair_scan.cyr _tok_name_sid "    if (g == 0 && _pbw_on == 1) { g = _gv_ptr_sid(S, _findvar_core(S, noff)); }" => "" -> "P4"
 # mutant: pointer_behind_a_star_forwarded_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_pderef(S, a, ti, b)); }" => "" -> "P5"
+# mutant: str_result_taken_for_a_dyn src/frontend/parse/types/dyn.cyr _dyn_ssfn "if (GFRS(S, fi) == _STR_SID(S)) { return _dyn_f5(S, a); }" => "" -> "P9a"
+# mutant: str_chain_taken_for_a_dyn src/frontend/parse/types/dyn.cyr _dyn_smchain "return _dyn_ssfn(" => "return _dyn_sfn(" -> "P9d"
 #
 # MUTATION LEDGER (2026-10-21; each mutant a scratch copy of the tree with the one change, its 2-stage cycc, this gate
 # run from the copy with CYCC= that cycc, so the aarch64 / cx / PE compilers are built from the mutant too; C17b came
@@ -465,6 +469,14 @@ prow P5 4 'fn q() { var v = fw()?; return OK(v); }
 fn fw() { return (*gpp).rg(3); }'
 prow P6 54 'fn sh(d: dyn Sh): i64 { return d.show(); }
 fn q() { var v: f64v2 = gp.vv(4); return OK(lanes(v) + sh(gp.me<i64>(1))); }'
+PN='struct Str { d: i64; n: i64; }
+fn nm(k: i64): Str { var s: Str = 0; return s; }
+impl P { fn nam(self): Str { return nm(1); } fn gn<V>(self, x: V): Str { return nm(1); } }
+fn sh(d: dyn Sh): i64 { return d.show(); }
+'
+for r in 'a gp.nam()' 'b g.nam()' 'c p.nam()' 'd (*p).nam()' 'e gp.me<i64>(1).nam()' 'f (gp.gn(1))' 'g p.gn<i64>(1)' 'h fncall1(&nm, 1)'; do
+    prow "P9${r%% *}" "cannot form dyn Sh from this expression" "$PN"'fn q() { var p: *P = &g; return OK(sh('"${r#* }"')); }'
+done
 prow P7 "bind both" 'fn q() { var v = gp.rs(3); return OK(v); }'
 prow P8 "vector return type does not match the declared type" 'fn q() { var v: i64 = gp.vv(3); return OK(v); }'
 

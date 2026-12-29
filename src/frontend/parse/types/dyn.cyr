@@ -754,7 +754,7 @@ fn _dyn_smchain(S, a, b): i64 {
     var mt = _mco_mt;
     if (_call_close(S, o) != b - 1) { return 0 - 1; }
     if (mf < 0) { return 0; }   # the method reports itself
-    return _dyn_sfn(S, _mco_inst(S, mf, mt, o), a);
+    return _dyn_ssfn(S, _mco_inst(S, mf, mt, o), a);
 }
 # A whole call at token `a` — `f(..)`, `g<..>(..)`, `x.m(..)` — ending at `b` (-1: not one).
 fn _dyn_scall(S, a, b): i64 {
@@ -773,7 +773,7 @@ fn _dyn_scall(S, a, b): i64 {
     var mf = _meth_fn_at(S, rs, TOKVAL(S, a + 2), a + 2);   # 6.7.8 (D6): through a dyn, its prototype
     if (mf < 0) { return 0; }   # the method reports itself
     if (o2 != a + 3) { mf = _mcall_xquiet(S, mf, a + 3); }
-    return _dyn_sfn(S, mf, a);
+    return _dyn_ssfn(S, mf, a);
 }
 # ⛔ 6.7.13 — A KNOWN `&f` CALLEE IS A DYN SOURCE AS THE DIRECT CALL IS (D15, the user, 2026-10-15). `var a: dyn Shape =
 # fncall1(&mkd, &q);` with `fn mkd(p: *Sq): dyn Shape` was refused "cannot form dyn Shape from this expression" where
@@ -791,6 +791,13 @@ fn _dyn_icall(S, a, b): i64 {
     if (fti < 0) { return 0 - 1; }
     var fi = FINDFN(S, TOKVAL(S, fti));
     if (fi < 0) { return 0 - 1; }
+    return _dyn_ssfn(S, fi, a);
+}
+# ⛔ 6.8.6 — ... A METHOD'S, OR A KNOWN `&f`'s THROUGH fncallN: `: Str` IS REFUSED HERE. The struct paths check no such result
+# against a dyn parameter, for its value is a handle: `wd(g.name())` passed its first two words as the dyn (SIGSEGV), with
+# no message, and `wd(str_from("a"))`, a call by name, is refused. CHANGELOG [6.8.6]
+fn _dyn_ssfn(S, fi, a): i64 {
+    if (fi >= 0) { if (GFRS(S, fi) > 0) { if (GFRS(S, fi) == _STR_SID(S)) { return _dyn_f5(S, a); } } }
     return _dyn_sfn(S, fi, a);
 }
 # A whole call of fn `fi`: a struct result is a copy (the struct paths check its type); a `*T`
