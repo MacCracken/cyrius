@@ -230,6 +230,7 @@
 # mutant: M-SWT6 src/frontend/parse/deref_store.cyr _ssc_overl "        if (_ta_over(S, k) == 1) { return 1; }\n" => "" -> "SWTL5 "
 # mutant: M-SWT7 src/frontend/parse/deref_store.cyr _ssc_overl "fi = _meth_fn_at(S, rt, TOKVAL(S, k), k);" => "fi = 0 - 1;" -> "SWTL6 "
 # mutant: M-SWT8 src/frontend/parse/deref_store.cyr _ssc_tmeth "    if (TOKTYP(S, d + 1) != 2) { return 0 - 1; }" => "    if (TOKTYP(S, o - 1) != 2) { return 0 - 1; }" -> "SWT9 "
+# mutant: M-SWTC1 src/frontend/parse/assign.cyr _asg_compound_op "    _cop_fd = fd;" => "" -> "SWTC1 "
 # mutant: M-SWTF1 src/frontend/parse/decl/handle.cyr _gs_fst_sres "    if (_gs_fst_fixed(S, fi, i, de) == 1) { return 0; }\n" => "" -> "SWTF1 "
 # mutant: M-SWTF2 src/frontend/parse/decl/handle.cyr _gs_lit_els "            if (fx == 0) {\n" => "            if (1 == 1) {\n" -> "SWTF2 "
 # mutant: M-SWTF3 src/frontend/parse/decl/handle.cyr _gs_lit_els "(S, TOKVAL(S, _gtf_a)) > 0) { x = 0 - 2; }" => "(S, TOKVAL(S, _gtf_a)) > 0) { }" -> "SWTF6 "
@@ -3085,6 +3086,11 @@ swtf "SWTF4 T's own element" 'var c: Bx<T>; var r: Ft<T, TT> = Ft<T, TT> { t, t,
 swtf "SWTF5 ... by its name" 'var r: Bx<T> = Bx<T> { n: 3, v: t };'
 swtf "SWTF6 ... behind two that are a struct's leaves" 'var c: Bx<T>; var r: Ft<T, TT> = Ft<T, TT> { 1, 2, t, t, c, 0 };'
 
+refuse "SWTC1 h.k += g(t); g's first call at a type, whose body has a field's += of its own" "cannot assign 'h\.k: i32' from 'g', which returns the struct 'TT'" \
+    "$XTP"'struct Hk { k: i32; j: i64; }
+fn g<T>(x: T): T { var h: Hk; h.j = 1; h.j += 2; return x; }
+fn m(): i64 { var t = TT { 7, 8 }; var h: Hk; h.k = 1; h.k += g(t); return h.k; }'"$XTE" one
+
 echo "=== 6.8.6 (D3): a struct stored behind a generic call in the destination ==="
 # TGD (6.8.6, the same issue, its second repro; the user's D3 and agent default a4, 2026-12-28) - A STORE WHOSE
 # DESTINATION CALLS A GENERIC FN IS JUDGED AS ANY STORE IS. `_dsr_tdep` left one to "each instance" wherever it stood: a
@@ -4500,10 +4506,10 @@ done
 echo "struct_result_type_refused: $pass passed, $fail failed ($nrefuse refusals, $naccept acceptances)"
 # FLOOR (the wave-4 integration, 2026-10-21: 6.7.16's D102 review 367 (f16b) and the generic-callee / D99 rows 401 (s16:
 # + DS, TA15, DSX), each over the genbind review's 300 — 300 + 67 + 101; 345 at D102, 327 at D96; 6.7.17's D13 + 25, D16 + 48, D15 + 29 (+ 11 at its review), D106 + 34, D111 + 33; D1 (genr) + 44; the genr review's WR + 8, CF + 5; the genr finish's RBN + 30; 6.7.21's SWG + 17, SW20 + 1; 6.8.0's SWP + 14, SWM + 4, SWS + 16, SWD + 6; the sret review's SWS / SWD + 31; 1105 counted at the wave-4 integration, which merged no other rows into this gate; the dstub lane's SWN / SWA / SWAO / SWB / SWV 1910; its review's SWAX + 82, SWAQ + 54, SWAR + 48): a lost row block —
-# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2909 with SWTF, 2823.
+# 6.8.4: 2782 rows with SWW. 6.8.6: 2901 with SWT and TGD, the floor 2815; 2909 with SWTF, 2823; 2910 with SWTC1, 2824.
 # a source variable emptied, a leg's loop dropped — is RED, not a shorter green.
-if [ $((nrefuse + naccept)) -lt 2823 ]; then
-    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2823"; exit 1
+if [ $((nrefuse + naccept)) -lt 2824 ]; then
+    echo "FAIL: struct_result_type_refused ran $((nrefuse + naccept)) rows, under its floor of 2824"; exit 1
 fi
 [ "$fail" -eq 0 ] || exit 1
 exit 0
