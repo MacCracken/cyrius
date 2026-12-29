@@ -1,5 +1,5 @@
 #!/bin/sh
-# check: serial — it runs a worker pool of its own (half the CPUs, at most 8): 2,900 programs compiled and run twice, 900 on two or three more targets
+# check: serial — it runs a worker pool of its own (half the CPUs, at most 8): 3,100 programs compiled and run twice, 1,000 on two or three more targets
 # tests/gates/ir-opt/generated_programs.sh — 6.8.7
 #
 # GENERATED PROGRAMS GIVE WHAT THEIR MODEL SAYS, IN THE DEFAULT BUILD AND UNDER CYRIUS_IR=3 + CYRIUS_DCE=1.
@@ -20,7 +20,7 @@
 #   X  x86_64, default and CYRIUS_IR=3 + CYRIUS_DCE=1: the profiles, no wrong result
 #   C  aarch64 and riscv64 (qemu) and cx (cxvm, which has no coroutines), built from src/: no wrong result. A target that
 #      cannot run is named, and the gate then exits 77
-#   F  only with GP_FALL=1: fns that reach their `}` without a `return` hand back 0
+#   F  fns that reach their `}` without a `return` hand back 0
 #
 # WHICH PROFILE SEES WHAT, of the defects planted by hand on 2026-12-29 (the first seed that fails). norm, CYRIUS_IR=3: a jump
 # to a seam of two removed runs 860, the store of a callee 185, a store read through a pointer 1, a fold before a
@@ -39,7 +39,7 @@
 # mutant: seam src/common/ir.cyr _wp_shift "    if (o < l) { l = o; }\n" => "" -> "X norm"
 # mutant: cind src/common/ir.cyr ir_dead_store_capped "elif (oj == IR_CALL_INDIRECT) { j = count; }" => "elif (oj == IR_CALL_INDIRECT) { j = j + 1; }" -> "X norm"
 # mutant: dseptr src/common/ir.cyr ir_dead_store_capped "elif (_ir_reads_mem(oj) == 1) { j = count; }" => "elif (_ir_reads_mem(oj) == 1) { j = j + 1; }" -> "X norm"
-# mutant: last_word src/frontend/parse/expr/subscript.cyr _arr_sub_addr "    EPTR_SCALE(S, aw);    # rax = index * sizeof(T)\n" => "    EPTR_SCALE(S, aw);\n    if (load32(_codebuf_base + GCP(S) - 4) == 0x513) { EMOVI(S, 0); }\n" -> "C wide"
+# mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "C wide"
 # mutant: byval_not_copied src/frontend/parse/fn/ret_agg.cyr _sptr_params_localize "{ if (_pending_coro == 0) {" => "{ if (_pending_coro == 5) {" -> "X wide"
 # mutant: await_order src/frontend/parse/expr/stamp.cyr _await_unspill "        EFLLOAD(S, s0 + i);" => "        EFLLOAD(S, s0 + d - 1 - i);" -> "X coro"
 set -u
@@ -153,11 +153,9 @@ if [ -n "$M" ]; then
 fi
 if [ -n "$N" ]; then _part "C coro" 100 --prof coro --modes "$N"; fi
 
-# ── F: 1 once a fn that reaches its `}` without a `return` hands back 0 ──────────────────────────
-if [ "${GP_FALL:-0}" = 1 ]; then
-    _part "F x86_64" 200 --prof fall --modes x86,x86.3d
-    if [ -n "$M" ]; then _part "F others" 100 --prof fall --modes "$M"; fi
-else echo "  note F is off (GP_FALL=1 runs it): fns that run off their end"; fi
+# ── F ────────────────────────────────────────────────────────────────────────────────────────────
+_part "F x86_64" 200 --prof fall --modes x86,x86.3d
+if [ -n "$M" ]; then _part "F others" 100 --prof fall --modes "$M"; fi
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G: $fails of $rows row(s) red"; exit 1; fi
 if [ "$skips" -ne 0 ]; then echo "SKIP: $G — $skips target(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
