@@ -58,6 +58,16 @@
 #      returning `w.p.rs(3)` and F2 with `fwd`'s only pair route `w.p.rs(3)?` are refused "bind both" (each compiled before);
 #      F3 with it `w.p.rg<i64>(3)?` (an explicit generic method) — on the single name too, which compiled through 6.7.15
 #      (`p.rg<i64>(3)?` was judged as a free call `rg<i64>(`; the review of 6.7.16's lane)
+#   P  (6.8.6) a receiver that is a `*P` is typed by the same lookaheads when it is a GLOBAL's name or a `**P` read through
+#      (x86_64; the values on every leg are the GP rows of V): P1 the filed `var a, b = gp.mm<i64>(5);` ("needs a call"; a
+#      local's was right), P2 `gp.rs(3)?` and P3 `(*pp).rs(3)?`, `(*gpp).rs(3)?` (the boxed `?`: SIGSEGV), P4 / P5 a
+#      forwarder of `gp.rg<i64>(3)` and of `(*gpp).rg(3)` below its caller, beside a struct whose `rg` is no pair (SIGSEGV),
+#      P6 a vector and a dyn (refused). P7 / P8 one name for the pair and a vector into an i64 are refused as on a local
+#
+# mutant: pointer_global_unread src/frontend/parse/pair_check.cyr _recv_sid "    return _gv_ptr_sid(S, _findvar_core(S, noff));" => "    return 0;" -> "P1"
+# mutant: pointer_behind_a_star_unread src/frontend/parse/decl/vector.cyr _mch_whead "        if (t <= 0) {\n            t = _hl_psid(S, a, pe);" => "        else {\n            t = _hl_psid(S, a, pe);" -> "P3"
+# mutant: pointer_global_forwarded_unread src/frontend/parse/pair_scan.cyr _tok_name_sid "    if (g == 0 && _pbw_on == 1) { g = _gv_ptr_sid(S, _findvar_core(S, noff)); }" => "" -> "P4"
+# mutant: pointer_behind_a_star_forwarded_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_pderef(S, a, ti, b)); }" => "" -> "P5"
 #
 # MUTATION LEDGER (2026-10-21; each mutant a scratch copy of the tree with the one change, its 2-stage cycc, this gate
 # run from the copy with CYCC= that cycc, so the aarch64 / cx / PE compilers are built from the mutant too; C17b came
@@ -126,7 +136,7 @@ TL=tests/tcyr/crossos/method_receiver_chain_lookaheads.tcyr
 [ -f "$TL" ] || { echo "FAIL: $G: $TL is missing"; exit 1; }
 # One row per `assert_eq(` call. The floor keeps a gutted file from passing.
 N=$(awk '/^[[:space:]]*#/{next} /assert_eq\(/{n++} END{print n+0}' "$TL")
-FLOOR=96
+FLOOR=104
 if [ "$N" -lt "$FLOOR" ]; then echo "FAIL: $G: only $N rows in $TL (floor $FLOOR) — rows were lost"; exit 1; fi
 
 # The legs this box can run: aarch64 under qemu, cx under the tree's own cxvm, PE under wine.
@@ -409,6 +419,54 @@ x2row x2b 'var ga, gb = GP.gq<f64>(2.5).m2();' 'syscall(60, ga * 10 + gb);' 34
 x2row x2c 'var gt: (i64, i64) = GW.p.gq<f64>(2.5).m2();' 'syscall(60, gt.0 * 10 + gt.1);' 34
 x2row x2d 'var ga, gb = (GW).p.gq<f64>(2.5).m2();' 'syscall(60, ga * 10 + gb);' 34
 x2row x2e 'var ga, gb = GW.p.gq<f64>(2.5).mm<f64>(2.5);' 'syscall(60, gb + f64_to(ga * 2.0));' 12
+
+# P: a `*P` global's name, and a `**P` read through, as the receiver (6.8.6)
+PH='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+enum R: stack { OK(v); ER(e); }
+trait Sh { fn show(self): i64; }
+struct O { k: i64; }
+struct P { k: i64; n: i64; }
+impl O { fn rg<V>(self, x: V): i64 { return x; } }
+impl Sh for P { fn show(self): i64 { return self.k * 10 + self.n; } }
+impl P {
+    fn mm<V>(self, x: V): (V, i64) { return (x, 7); }
+    fn rs(self, x): i64 { if (x == 0) { return ER(9); } return OK(x + self.k); }
+    fn rg<V>(self, x: V): i64 { if (x == 0) { return ER(9); } return OK(x + self.k); }
+    fn me<V>(self, x: V): *P { return self; }
+    fn vv<V>(self, x: V): f64v2 { var v: f64v2; store64(&v, x); store64(&v + 8, self.n); return v; }
+}
+var g: P = P { 1, 2 };
+var gp: *P = &g;
+var gpp: **P = &gp;
+fn lanes(v: f64v2): i64 { return load64(&v) * 10 + load64(&v + 8); }'
+PM='
+fn main(): i64 { var t, v = q(); return t * 100 + v; }
+syscall(60, main());'
+# prow <id> <exit, or the refusal> <fns below the header, q the one main reads>
+prow() {
+    printf '%s\n%s%s\n' "$PH" "$3" "$PM" > "$D/$1.cyr"
+    xc=0
+    "$CC" < "$D/$1.cyr" > "$D/$1" 2> "$D/$1.err" || xc=$?
+    if [ "$2" -ge 0 ] 2> /dev/null; then
+        if [ "$xc" -ne 0 ]; then bad "$1: $3 did not build: $(grep -m1 error "$D/$1.err")"; return; fi
+        chmod +x "$D/$1"; xr=0; timeout 60 "$D/$1" > /dev/null 2>&1 || xr=$?
+        if [ "$xr" -eq "$2" ]; then ok "$1: exits $2"; else bad "$1: $3 exits $xr, want $2"; fi
+    elif [ "$xc" -eq 1 ] && [ "$(grep -c '^error' "$D/$1.err")" -eq 1 ] && grep -qF -- "$2" "$D/$1.err"; then ok "$1: refused once"
+    else bad "$1: $3: rc $xc, $(grep -m2 '^error' "$D/$1.err" | tr '\n' '|') want '$2' once"; fi
+}
+echo "P. a *P global, and a **P read through, as the receiver"
+prow P1 57 'fn q() { var a, b = gp.mm<i64>(5); return OK(a * 10 + b); }'
+prow P2 4 'fn q() { var v = gp.rs(3)?; return OK(v); }'
+prow P3 44 'fn q() { var p: *P = &g; var pp: **P = &p; var v = (*pp).rs(3)?; var w = (*gpp).rs(3)?; return OK(v * 10 + w); }'
+prow P4 4 'fn q() { var v = fw()?; return OK(v); }
+fn fw() { return gp.rg<i64>(3); }'
+prow P5 4 'fn q() { var v = fw()?; return OK(v); }
+fn fw() { return (*gpp).rg(3); }'
+prow P6 54 'fn sh(d: dyn Sh): i64 { return d.show(); }
+fn q() { var v: f64v2 = gp.vv(4); return OK(lanes(v) + sh(gp.me<i64>(1))); }'
+prow P7 "bind both" 'fn q() { var v = gp.rs(3); return OK(v); }'
+prow P8 "vector return type does not match the declared type" 'fn q() { var v: i64 = gp.vv(3); return OK(v); }'
 
 if [ "$fails" -ne 0 ]; then echo "FAIL: $G — $fails row(s) red"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

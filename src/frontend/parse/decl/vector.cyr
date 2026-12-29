@@ -364,7 +364,10 @@ fn _tok_mch_whead(S, a, ti): i64 {
     if (_tup_lit_at(S, ti) < 0) {
         var b = _ie_unparen(S, ti + 1, c);
         var e = _ie_pe;
-        if (TOKTYP(S, b) == 8) { t = _tok_mch_deref(S, a, ti, b, e); }
+        if (TOKTYP(S, b) == 8) {
+            t = _tok_mch_deref(S, a, ti, b, e);
+            if (t <= 0) { t = _gu_okc(_tok_ta_pderef(S, a, ti, b)); }   # 6.8.6: `(*pp).m(..)`, pp a `**S`
+        }
         else { t = _mch_wty(S, b, e); }
     }
     _mch_hx = c + 1;
@@ -409,7 +412,7 @@ fn _mch_whead(S, ti): i64 {
         var a = _ie_unparen(S, ti + 1, c);
         var pe = _ie_pe;
         if (TOKTYP(S, a) == 8) { t = _mch_dsid(S, a, pe); }
-        else {
+        if (t <= 0) {
             t = _hl_psid(S, a, pe);
             if (t <= 0) { t = _mch_wty(S, a, pe); }
         }
