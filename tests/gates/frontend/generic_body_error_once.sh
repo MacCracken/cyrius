@@ -108,6 +108,10 @@
 #   MD3 (2026-10-18) `_CHECK_ARITY`'s identity without what it names -> RED A4 (Q.m's line swallowed)
 #   The warning bite's compiler (CYCC) -> RED A1, A1b, A2, DW1-DW19
 # mutant: repeat_not_counted src/frontend/parse/expr/postfix.cyr _pf_err "        _err_n = _err_n + 1;\n        _panic = 1;\n" => "" -> "DW20"
+#   E7-E9 (6.8.6) a message that names the source's own spelling (`*p`): once, though the name is written anew at each parse
+# mutant: M-EK src/common/util.cyr _ei_key "    if (x < GNPOS(S)) { return x; }" => "    if (1 == 1) { return x; }" -> "E7"
+# mutant: M-EK2 src/common/util.cyr _ei_key "    var h = 7;\n" => "    if (1 == 1) { return 0 - 2; }\n    var h = 7;\n" -> "E9"
+#
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -195,6 +199,19 @@ body E5 'fn g<T>(v: T): i64 { return zz.a; }' 'var x = I { 1, 2 }; return g(1) +
 erows E5 "$D/E5.cyr" 1 "return zz.a; (the .field base, 6 before)" "undefined variable 'zz'"
 body E6 'fn g<T>(v: T): i64 { return &zz; }' 'var x = I { 1, 2 }; return g(1) + g(x);'
 erows E6 "$D/E6.cyr" 1 "return &zz; (3 before)" "undefined variable 'zz'"
+
+# 6.8.6: a message that names the source's own spelling, which is written anew at each parse
+body E7 'struct K { a; b; c; }
+fn g<T>(v: T, p: *I): i64 { var y: K = *p; return y.a; }' 'var x = I { 1, 2 }; return g(1, &x) + g(x, &x);'
+erows E7 "$D/E7.cyr" 1 "var y: K = *p; (3 before)" "cannot copy '*p' into a variable of a different struct/vector type: 'y'"
+body E8 'struct K { a; b; c; }
+fn take(k: K): i64 { return k.a; }
+fn g<T>(v: T, p: *I): i64 { return take(*p); }' 'var x = I { 1, 2 }; return g(1, &x) + g(x, &x);'
+erows E8 "$D/E8.cyr" 1 "take(*p) (3 before)" "cannot pass '*p' to a parameter of a different struct type in a call to 'take'"
+body E9 'struct K { a; b; c; }
+fn take<U>(v: U, k: K): i64 { return k.a; }
+fn g<T>(v: T, p: *I): i64 { return take(v, *p); }' 'var x = I { 1, 2 }; return g(x, &x) + g(1.5, &x);'
+erows E9 "$D/E9.cyr" 3 "take(v, *p) of a generic take: each instance's name is another message" "in a call to 'take'" "in a call to 'take<I>'" "in a call to 'take<f64>'"
 
 echo "N. the block-scope note follows its error: once"
 cat > "$D/n.cyr" <<'XEOF'
