@@ -1443,7 +1443,10 @@ fn _gz_split(S, b, e): i64 {
             elif (c == 3) {
                 var mo = _gz_mxopen(S, os, i);
                 if (mo > 0) { i = mo; continue; }   # `R.m<..>(`: on to its `(`
-                opd = 0;
+                # 6.8.6: past the member's name, and `os` stays: the chain's next step asks from its head. `o.p.m<i64>(5)`
+                # asked from `p`, no receiver, so its list was a comparison and the value was judged by nobody.
+                i = i + 2;
+                continue;
             }
             elif (c == 0) { return 0 - 2; }
         }

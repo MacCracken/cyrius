@@ -67,6 +67,7 @@
 # mutant: float_binding_unread src/frontend/parse/decl/handle.cyr _gu_ircf "    if (t == 0 - 9 || t == 0 - 10) { return t; }\n" => "" -> "C5 (x86"
 # mutant: scalar_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_meth "return _acv_mpsc(S, mf, rs, nt, o);" => "return 0 - 8;" -> "C6 (x86"
 # mutant: fixed_pointer_is_i64 src/frontend/parse/decl/vector.cyr _acv_mpsc "return _ic_pscalar(_fn_ret_ps(mf));" => "return 0 - 8;" -> "C6 (x86"
+# mutant: chain_head_lost src/frontend/parse/decl/handle.cyr _gz_split "                i = i + 2;\n                continue;\n" => "                opd = 0;\n" -> "C7 (x86"
 # mutant: argument_asks_no_branch src/frontend/parse/types/ptr_ann.cyr _pa_chk "        sa = _ppd_bad(S, a, e, sp, dw);\n" => "" -> "T1 (x86"
 # mutant: argument_said_twice src/frontend/parse/types/ptr_ann.cyr _pa_chk "        if (_tn_has(_pa_b) == 1) { return 0; }" => "" -> "T4 (x86"
 # mutant: argument_said_at_once src/frontend/parse/types/ptr_ann.cyr _pa_chk "    var w = _ppd_hold(S, sa, sp);" => "    var w = 0;" -> "T5 (x86"
@@ -450,6 +451,15 @@ row C5 "a generic method's : Bx<T> at an f64 and an i32" 44 - \
 row C6 "its : *T at an i32 and an f64: what it points at is read by its size" 126 - \
     "$(cg 'var w: i32[2]; w[0] = 5; w[1] = 6; var pw: *i32 = &w; var f = 1.5; var k = szp(o.mp(pw)) + szp(o.pf(1, pw)) + szp(o.mp(&f)); if (rd(o.mp(pw)) == 5) { k = k + 10; } '\
 'if (rd(o.mp<i32>(pw)) == 5) { k = k + 20; } if (rd(o.pf(1, pw)) == 5) { k = k + 80; } return k;')"
+HK='struct HK { kp: *P; n: P; } var gk: HK = HK { 0, 0, 0 };\n'   # kp and n: no local has the name
+row C7 "a chain that ends in a method with its list: wrong" no \
+    "$(I 10:25 r '*Z' 'gk.kp.pm<i64>(5)' '*P'; A 10:47 q '*Z' 'gk.kp.pm<i64>(5)' '*P'; A 10:72 hz.q '*Z' 'gk.kp.pm(1).pm<i64>(5)' '*P'
+    A 10:102 '*qq' '*Z' 'gk.n.pm<i64>(5)' '*P'; I 10:131 t '*Z' '(gk.kp).pm<i64>(5)' '*P')" \
+    "$(g "$HK$CG$CM" 'gk.kp = &o; var r: *Z = gk.kp.pm<i64>(5); q = gk.kp.pm<i64>(5); hz.q = gk.kp.pm(1).pm<i64>(5); *qq = gk.n.pm<i64>(5); '\
+'var t: *Z = (gk.kp).pm<i64>(5);')"
+row C8 "... right, and copied whole" 30 - \
+    "$(g "$HK$CG$CM" 'gk.kp = &o; gk.n = *gk.kp.pm<i64>(5); var l: P = *gk.kp.pm<i64>(5); var r: *P = gk.kp.pm<i64>(5); '\
+'return gk.n.b + l.b + r.b + tby(*gk.n.pm<i64>(5)) + take(gk.kp.pm(1).pm<i64>(5));')"
 
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
@@ -481,7 +491,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=637   # 91 programs on 7 targets
+floor=651   # 93 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
