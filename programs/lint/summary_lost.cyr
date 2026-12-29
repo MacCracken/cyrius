@@ -1,13 +1,15 @@
 # cyrlint — an `assert_summary()` whose result is lost: the test fails and exits 0.
 # ================================================================
-# WHY. `assert_summary()` prints the counts and returns the number of failures, and the program's exit code is all
-# that a runner reads. `fn main() { ..; var r = assert_summary(); }` ended in `}`, so its exit code was whatever the
-# accumulator held: the summary's result, by accident. Since 6.8.7 a fn that reaches its `}` hands back 0, so such a
-# test is green whatever fails. Two of this repository's own were written so.
+# WHY. `assert_summary()` prints the counts and returns the number of failures. `fn main() { ..; var r =
+# assert_summary(); }` ended in `}`, so its exit code was whatever the accumulator held: the summary's result, by
+# accident. Since 6.8.7 a fn that reaches its `}` hands back 0, so such a test exits 0 whatever fails. `cyrius test`
+# reads the summary's line too and fails it; whatever reads the exit code alone (a script, a CI step, `cyrius fuzz`)
+# takes it for green. Two of this repository's own were written so.
 #
 # THE RULE. Inside a fn body the result has to go somewhere: into a `return`, an exit (`syscall(60, ..)`,
-# `sys_exit(..)`, any name with `exit` in it), a condition, another call, or a name that one of these reads further
-# down in the fn. A print of it is no such place. `assert_summary();` alone is right when the fn goes on to read
+# `sys_exit(..)`, any name with `exit` in it), a condition, another call, a place that outlives the fn (a global, a
+# field, an element, through a pointer), the value of an `if`, or a name of the fn's own that one of these reads
+# further down. A print of it is no such place. `assert_summary();` alone is right when the fn goes on to read
 # `_assert_fail` itself, and either form is when an exit that is not given 0 is the next statement: a test that gives
 # up. At top level nothing is asked: a program that runs off the end of its top level exits with the last value.
 # It reads bytes, as the rules beside it do, with their lexical helpers (programs/cyrlint.cyr). `#skip-lint` on the
@@ -17,6 +19,7 @@ fn lint_summary_lost(buf, total): i64 {
     var p = 0;
     var line = 1;
     var ls = 0;      # where the line being read starts
+    var fs = 0;      # ... the fn
     var ss = 0;      # ... and the statement
     var st = 0;      # 0 outside a fn, 1 in its header, 2 in its body
     var d = 0;       # the braces open in the body
@@ -31,9 +34,9 @@ fn lint_summary_lost(buf, total): i64 {
         }
         elif (_is_id_start(c) == 1) {
             var e = _scan_id_end(buf, p, total);
-            if (_sl_is(buf, p, e, "fn") == 1) { if (st == 0) { st = 1; } }
+            if (_sl_is(buf, p, e, "fn") == 1) { if (st == 0) { st = 1; fs = p; } }
             elif (st == 2 && _sl_is(buf, p, e, "assert_summary") == 1 && _call_paren(buf, e, total) >= 0) {
-                if (_sl_lost(buf, ss, p, e, total, d) == 1) {
+                if (_sl_lost(buf, fs, ss, p, e, total, d) == 1) {
                     if (_line_has(buf, ls, _find_eol(buf, ls, total), "#skip-lint") == 0) {
                         warn(line, "the result of assert_summary() is lost: the fn hands back 0 at its `}`, "
                             + "so a test that fails exits 0 - return it, or pass it to an exit");
@@ -65,22 +68,69 @@ fn _sl_is(buf, p, e, w: cstring): i64 {
     if (e - p != strlen(w)) { return 0; }
     return memeq(buf + p, w, e - p);
 }
-# The result of the call at [p, e), in the statement that starts at `ss`, `d` braces deep in its fn: 1 = lost. It is
-# asked of a call that stands alone, or whose value a name takes; any other statement does something with it (a
-# `return`, a condition, a call that is given it).
-fn _sl_lost(buf, ss, p, e, total, d): i64 {
+# The result of the call at [p, e), in the statement that starts at `ss`, `d` braces deep in the fn at `fs`: 1 = lost.
+# It is asked of a call that stands alone, or whose value a name of the fn's own takes; any other statement does
+# something with it (a `return`, a condition, a call that is given it, a store that outlives the fn).
+fn _sl_lost(buf, fs, ss, p, e, total, d): i64 {
     var n = _sl_name(buf, ss, p);
     if (n < 0) { if (_sl_alone == 0) { return 0; } }
+    if (n < 0) { if (_sl_ends_a_block(buf, e, total) == 1) { return 0; } }
+    if (n >= 0) { if (_sl_own(buf, fs, p, n) == 0) { return 0; } }
     if (_sl_then_fails(buf, e, total) == 1) { return 0; }
     if (n < 0) { return _sl_unread(buf, e, total, 0 - 1, 0, d); }
     return _sl_unread(buf, e, total, n, _scan_id_end(buf, n, total), d);
 }
-# The name the statement's text [ss, p) assigns the value after it to (`var r =`, `r: i64 =`, `r +=`), or -1.
-# `_sl_alone` is 1 when that text is empty.
+# 1 = the `}` of a block follows the call whose name ends at e, with no `;` between: it is the value of an `if`.
+fn _sl_ends_a_block(buf, e, total): i64 {
+    while (e < total && load8(buf + e) != 41) { e = e + 1; }
+    e = e + 1;
+    while (e < total) {
+        var q = _lx_skip(buf, e, total);
+        if (q != e) { e = q; }
+        elif (load8(buf + e) > 32) { return load8(buf + e) == 125; }
+        else { e = e + 1; }
+    }
+    return 0;
+}
+# 1 = the name at n is declared in the fn's text [fs, p): a parameter, by `var`, or between a closure's bars.
+fn _sl_own(buf, fs, p, n): i64 {
+    var ne = _scan_id_end(buf, n, p);
+    var hd = 1;      # in the header
+    var vs = 0;      # after a `var`, before its `=` or `;`
+    var bar = 0;     # between a closure's bars
+    var prev = 0;    # the last byte that is no blank
+    while (fs < p) {
+        var c = load8(buf + fs);
+        var q = _lx_skip(buf, fs, p);
+        if (q != fs) { fs = q; }
+        elif (_is_id_start(c) == 1) {
+            var e = _scan_id_end(buf, fs, p);
+            if (_sl_is(buf, fs, e, "var") == 1) { vs = 1; }
+            elif (hd + vs + bar > 0) { if (_eq_substr(buf, n, ne - n, fs, e - fs) == 1) { return 1; } }
+            fs = e;
+            prev = c;
+        }
+        else {
+            if (c == 123) { hd = 0; }
+            if (c == 59 || c == 61 || c == 123) { vs = 0; }
+            if (c == 124) {   # `|` where an operand would start opens a closure's parameters
+                if (bar == 1) { bar = 0; }
+                elif (_is_id_cont(prev) == 0) { if (prev != 41 && prev != 93 && prev != 124) { bar = 1; } }
+            }
+            if (c > 32) { prev = c; }
+            fs = fs + 1;
+        }
+    }
+    return 0;
+}
+# The name the statement's text [ss, p) assigns the value after it to (`var r =`, `r: i64 =`, `r +=`), or -1: there is
+# none, or it is no plain name (`s.rc =`, `a[0] =`, `*p =`, `var a, b =`). `_sl_alone` is 1 when that text is empty. A
+# `case` or `default` label before it is no part of it.
 var _sl_alone = 0;
 fn _sl_name(buf, ss, p): i64 {
     _sl_alone = 1;
     var nm = 0 - 1;     # the first name that is no `var`
+    var ty = 0;         # 1 past its `:`, in its type
     while (ss < p) {
         var c = load8(buf + ss);
         var q = _lx_skip(buf, ss, p);
@@ -93,17 +143,26 @@ fn _sl_name(buf, ss, p): i64 {
         }
         else {
             if (c > 32) { _sl_alone = 0; }
-            if (c == 61) { if (_sl_compares(buf, ss) == 0) { return nm; } }
+            if (c == 61) { return nm; }   # a compare's too: the name before it is a `return`, no name of the fn's own
+            elif (c == 58) {
+                ty = 1;
+                if (_sl_label(buf, nm, p) == 1) { nm = 0 - 1; ty = 0; _sl_alone = 1; }
+            }
+            elif (ty == 0) {
+                if (c == 40 || c == 44 || c == 46 || c == 91) { return 0 - 1; }   # `(` `,` `.` `[`
+                if (c == 42) { if (nm < 0) { return 0 - 1; } }
+            }
             ss = ss + 1;
         }
     }
     return 0 - 1;
 }
-# 1 = the `=` at p is part of `==`, `!=`, `<=` or `>=`.
-fn _sl_compares(buf, p): i64 {
-    if (load8(buf + p + 1) == 61) { return 1; }
-    var b = load8(buf + p - 1);
-    return b == 61 || b == 33 || b == 60 || b == 62;
+# 1 = the name at n is the word of a switch label.
+fn _sl_label(buf, n, p): i64 {
+    if (n < 0) { return 0; }
+    var e = _scan_id_end(buf, n, p);
+    if (_sl_is(buf, n, e, "case") == 1) { return 1; }
+    return _sl_is(buf, n, e, "default");
 }
 # 1 = the statement after the call's is an exit that is not given 0: a test that gives up prints its counts and fails.
 fn _sl_then_fails(buf, p, total): i64 {

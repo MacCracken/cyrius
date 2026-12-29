@@ -2,9 +2,9 @@
 # cyrlint_summary_lost.sh — 6.8.7: cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit
 # (programs/lint/summary_lost.cyr; an agent default that goes with the user's D2 of 2026-12-29).
 #
-# WHY. A test's exit code is all a runner reads. `fn main() { ..; var r = assert_summary(); }` ended in `}`: its exit code
-# was what the accumulator held, the summary's result by accident, and since 6.8.7 it is 0, so the test is green whatever
-# fails. Two of this repository's tests were written so, and two more ended in `var r = assert_summary(); return 0;`,
+# WHY. `fn main() { ..; var r = assert_summary(); }` ended in `}`: its exit code was what the accumulator held, the
+# summary's result by accident, and since 6.8.7 it is 0 whatever fails. `cyrius test` reads the summary's line too; what
+# reads the exit code alone takes the test for green. Two of this repository's tests were written so, and two more ended in `var r = assert_summary(); return 0;`,
 # green whatever failed on every compiler (derive_from_json_str_guards.tcyr, f64_json_roundtrip.tcyr).
 #
 # ROWS. cyrlint is built here from programs/cyrlint.cyr. Each fixture's warnings are its lines that end in `# LOST`, and
@@ -17,13 +17,18 @@
 # mutant: given_on_is_lost programs/lint/summary_lost.cyr _sl_lost "    if (n < 0) { if (_sl_alone == 0) { return 0; } }\n" => "" -> "found: what the rule leaves alone"
 # mutant: a_print_reads_it programs/lint/summary_lost.cyr _sl_unread "if (_sl_prints(buf, ss, p) == 0) { return 0; }" => "return 0;" -> "lost: every other shape"
 # mutant: any_exit_is_one programs/lint/summary_lost.cyr _sl_then_fails "    if (last != 48) { return 1; }\n    return _is_id_cont(prev);" => "    return 1;" -> "lost: every other shape"
-# mutant: a_compare_assigns programs/lint/summary_lost.cyr _sl_name "{ if (_sl_compares(buf, ss) == 0) { return nm; } }" => "{ return nm; }" -> "found: what the rule leaves alone"
 # mutant: number_60_is_none programs/lint/summary_lost.cyr _sl_sys60 "    return 1;\n" => "    return 0;\n" -> "found: what the rule leaves alone"
 # mutant: next_exit_unseen programs/lint/summary_lost.cyr _sl_lost "    if (_sl_then_fails(buf, e, total) == 1) { return 0; }\n" => "" -> "found: what the rule leaves alone"
 # mutant: counter_unseen programs/lint/summary_lost.cyr _sl_unread "hit = _sl_is(buf, p, e, \"_assert_fail\");" => "hit = 0;" -> "found: what the rule leaves alone"
 # mutant: only_its_block programs/lint/summary_lost.cyr _sl_unread "while (p < total && d > 0) {" => "d = 1;\n    while (p < total && d > 0) {" -> "found: what the rule leaves alone"
 # mutant: skip_unread programs/lint/summary_lost.cyr lint_summary_lost "\"#skip-lint\") == 0" => "\"#skip-lint\") >= 0" -> "found: what the rule leaves alone"
 # mutant: top_level_too programs/lint/summary_lost.cyr lint_summary_lost "st == 2 && _sl_is" => "_sl_is" -> "found: what the rule leaves alone"
+# mutant: not_its_own programs/lint/summary_lost.cyr _sl_lost "    if (n >= 0) { if (_sl_own(buf, fs, p, n) == 0) { return 0; } }\n" => "" -> "found: what the rule leaves alone"
+# mutant: never_its_own programs/lint/summary_lost.cyr _sl_own "== 1) { return 1; } }" => "== 1) { return 0; } }" -> "lost: every other shape"
+# mutant: a_field_is_a_name programs/lint/summary_lost.cyr _sl_name "                if (c == 40 || c == 44 || c == 46 || c == 91) { return 0 - 1; }   # `(` `,` `.` `[`\n" => "" -> "found: what the rule leaves alone"
+# mutant: a_pointer_is_a_name programs/lint/summary_lost.cyr _sl_name "                if (c == 42) { if (nm < 0) { return 0 - 1; } }\n" => "" -> "found: what the rule leaves alone"
+# mutant: an_ifs_value_is_lost programs/lint/summary_lost.cyr _sl_lost "    if (n < 0) { if (_sl_ends_a_block(buf, e, total) == 1) { return 0; } }\n" => "" -> "found: what the rule leaves alone"
+# mutant: a_label_is_a_name programs/lint/summary_lost.cyr _sl_name "                if (_sl_label(buf, nm, p) == 1) { nm = 0 - 1; ty = 0; _sl_alone = 1; }\n" => "" -> "lost: every other shape"
 # mutant: rule_off programs/cyrlint.cyr lint_file "    lint_summary_lost(buf, total);\n" => "" -> "lost: every other shape"
 # CHANGELOG [6.8.7]
 set -u
@@ -107,8 +112,16 @@ fn in_a_closure(): i64 {
 #inline
 fn typed(): i64 { var r: i64 = assert_summary(); return 0; }   # LOST
 fn added(rc): i64 { rc += assert_summary(); return 0; }   # LOST
+fn by_label(x): i64 {
+    var r = 0;
+    switch (x) {
+        case 1: assert_summary();   # LOST
+        default: r = assert_summary();   # LOST
+    }
+    return x;
+}
 E
-row "lost: every other shape" "$T/lost.tcyr" 12
+row "lost: every other shape" "$T/lost.tcyr" 14
 
 cat > "$T/found.tcyr" <<'E'
 include "lib/assert.cyr"
@@ -121,6 +134,7 @@ fn by_group(): i64 { sys_exit_group(assert_summary()); return 0; }
 fn by_later_exit(): i64 { var r = assert_summary(); println("done"); syscall(60, r); return 0; }
 fn by_condition(): i64 { if (assert_summary() > 0) { return 1; } return 0; }
 fn by_compare(): i64 { while (0 != assert_summary()) { return 1; } return 0; }
+fn by_returned_compare(): i64 { return 0 == assert_summary(); }
 fn by_later_condition(): i64 { var r = assert_summary(); if (r != 0) { return 1; } return 0; }
 fn by_global(): i64 { var r = assert_summary(); out = r; return 0; }
 fn by_argument(): i64 { store64(&out, assert_summary()); return 0; }
@@ -139,6 +153,29 @@ fn wrapped(): i64 {
     return r;
 }
 fn exempt(): i64 { var r = assert_summary(); return 0; }   #skip-lint
+struct Tally { failed: i64; }
+var slots: i64[4];
+fn to_a_global() { out = assert_summary(); }
+fn added_to_a_global(a, b) { if (a || b) { out += assert_summary(); } }
+fn to_a_field(t: *Tally) { t.failed = assert_summary(); }
+fn to_an_element() { slots[1] = assert_summary(); }
+fn through_a_pointer(p: *i64) { *p = assert_summary(); }
+fn in_a_defer(): i64 { defer { out = assert_summary(); } return 0; }
+fn value_of_an_if(x): i64 { return if (x > 0) { assert_summary() } else { 3 }; }
+fn behind_a_label(x): i64 {
+    var r = 0;
+    switch (x) {
+        case 1: r = assert_summary();
+        default: r = assert_summary();
+    }
+    return r;
+}
+fn from_a_closure(): i64 {
+    var r = 0;
+    var c = |x| { r = assert_summary(); };
+    callptr(c, 1);
+    return r;
+}
 fn assert_summary_text(): i64 { return 0; }
 fn not_the_call(): i64 { assert_summary_text(); return 0; }
 assert_summary();
