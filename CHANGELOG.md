@@ -471,7 +471,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   pointer. Where it was none, a struct that `g` returns was not copied through a `*P` field, and the program could crash. A store into a struct field
   could be refused, or crash. The second call at the same type was right, and so was each at an i64.
 - **Many assignments between pointers to structs compile in time that grows with their number.** Each `p = q;` read back over every statement before
-  it: 8,000 in one function took 13.4 G instructions and take 0.28 G. So do calls of a generic method inside each other, `o.id(o.id(o.id(x)))`. Each
+  it: 8,000 in one function took 13.4 G instructions and take 0.27 G. So do calls of a generic method inside each other, `o.id(o.id(o.id(x)))`. Each
   one more doubled the work: sixteen took 830 M instructions and take 3 M.
 - **Three broken programs no longer kill the compiler.** Each got its errors, and then the compiler died with SIGSEGV. One has two generic structs
   that hold each other, `struct A<T> { v: B<T>; }` and `struct B<T> { w: A<T>; }` with a `var g: A<S>;`. Another calls a generic whose parameter list
@@ -610,12 +610,15 @@ had both. Random programs found them.
   each limit at its byte. `build_agnos_fae.sh` (33 rows, 13 mutants) has the switch, the head and what is refused. Every compiler is asked for its
   refusal of `CYRIUS_FAE=1`, on ecb, ach, pi and rv by `cross-os-selfhost.sh`, and here by `agnos_fae_file.sh` and `fork_flag_parity.sh`.
   `compiler_sha256.tcyr` compares the SHA-256 of the compiler and the command line, which is one file now, with sigil's, on every host.
-- **Pointers and generics:** `struct_pointer_store_refused.sh` (94 programs on seven targets, 658 rows, 54 mutants) has each place where a pointer is
-  stored, each value, what a generic call and a generic method give, and what is taken as before. `struct_result_type_refused.sh` has 127 rows more,
+- **Pointers and generics:** `struct_pointer_store_refused.sh` (99 programs on seven targets, 693 rows, 56 mutants) has each place where a pointer is
+  stored, each value, what a generic call and a generic method give, and what is taken as before. `struct_result_type_refused.sh` has 147 rows more,
   `generic_judged_where_used.sh`, `stub_body_type_checked.sh`, `inline_enum_refused.sh` and `struct_field_type_unknown_refused.sh` have new ones, and
   `globals_scale_linear.sh` compares the time of 10,000 and of 20,000 assignments.
-  - Three `.tcyr` files are new in `crossos/`: `struct_pointer_stores.tcyr` (41 rows), `struct_behind_a_generic_call.tcyr` (23) and
+  - Three `.tcyr` files are new in `crossos/`: `struct_pointer_stores.tcyr` (55 rows), `struct_behind_a_generic_call.tcyr` (23) and
     `generic_pointer_param_step.tcyr` (13). `generic_instance_names.tcyr` has 17 new rows for a `Vec<..>` as a type argument.
+  - A method's list of type arguments has rows in `default_named_args_checked.sh`, a captured pointer in `closure_capture_struct_copy_mismatch.sh`, a
+    method on a global pointer in `method_receiver_chain_lookaheads.sh`, and `fncallN(&f, ..)` as a branch in `if_expr_checked.sh`. Six files of
+    `crossos/` that were there have 43 rows more for these, on every host.
   - Five `.tcyr` files stored a pointer to one struct in a pointer to another and were changed, most lines from `&o` to `&o + 0`. They pass the same
     rows with 6.8.5's compiler.
 - **`switch`:** `switch_labels.sh` is new: what a `switch`'s labels say and do, on every target (519 rows, 34 mutants). `switch_value_list.tcyr` has
@@ -630,10 +633,11 @@ had both. Random programs found them.
 - **The command line:** `scaffold_verb_discovery.sh` looks for the whole stdlib in a new project, and `build_undefined_leaf_hint.sh` has the hint of
   `cyrius check` and its second file. `build_config_windows_arm.sh` reads what a Windows program finds in its environment, and has the FAE file that
   the Windows command line builds and `--win` against five formats that a shell can name.
-- **Repairs of the gates themselves:** eight patterns for the name of an environment variable take digits, and one of them could not see its defect,
-  `unset CYRIUS_ELF64_KERNEL CYRIUS_POISON` at the top level of `check.sh`. `deps_relock_refused.sh` takes away the empty `/tmp/cyrius-<pid>` that the
-  old CLI it runs on purpose leaves behind. `cbt_self_builds_scrub_env.sh` gives the bytecode programs that it runs no stdin: with an open one, such
-  as a terminal, it waited 300 seconds.
+- **Repairs of the gates themselves:** `stub_body_type_checked.sh` took any exit code but 0 for a refusal, so a compiler that said its errors and then
+  died with SIGSEGV passed; it takes 1 alone. Eight patterns for the name of an environment variable take digits, and one of them could not see its
+  defect, `unset CYRIUS_ELF64_KERNEL CYRIUS_POISON` at the top level of `check.sh`. `deps_relock_refused.sh` takes away the empty `/tmp/cyrius-<pid>`
+  that the old CLI it runs on purpose leaves behind. `cbt_self_builds_scrub_env.sh` gives the bytecode programs that it runs no stdin: with an open
+  one, such as a terminal, it waited 300 seconds.
 - **A check in `for .. in` that 6.8.5 made redundant is gone** from the compiler: 1,574 files compile to the same bytes and messages.
 
 ### Filed
@@ -652,10 +656,10 @@ had both. Random programs found them.
 
 ### Metrics
 
-- **cycc is @CYCC@ B** (`.text` @CYCC_TEXT@), @CYCC_DELTA@ B more than 6.8.5's 3,044,160: some 21 KB of it are the writer of FAE and DUST, 20 the
-  checks and repairs of pointers and generics, 8 the `switch`. `cycc-native-aarch64` is @ARM@ B (3,740,608), @ARM_RATIO@ times cycc; `cycc_riscv64`
-  @RV@ B on x86_64 (2,870,112) and @RV_NATIVE@ B as riscv64 builds itself (5,827,424); `cycc_win` @WIN@ B (3,667,968). No heap region was added or
-  moved.
+- **cycc is @CYCC@ B** (`.text` @CYCC_TEXT@), @CYCC_DELTA@ B more than 6.8.5's 3,044,160: some 21 KB of it are the writer of FAE and DUST, 29 the
+  checks and repairs of pointers, generics and closures, 8 the `switch`. `cycc-native-aarch64` is @ARM@ B (3,740,608), @ARM_RATIO@ times cycc;
+  `cycc_riscv64` @RV@ B on x86_64 (2,870,112) and @RV_NATIVE@ B as riscv64 builds itself (5,827,424); `cycc_win` @WIN@ B (3,667,968). No heap region
+  was added or moved.
 - **Speed:** a self-compile takes @SELF_MS@ ms in the recorded run on a quiet box (335 at 6.8.5). Head to head on one core, the least of 15 runs,
   6.8.5's source takes @H2H_OLD_OLD@ ms with 6.8.5's compiler and @H2H_OLD_NEW@ with this one, and this release's own source @H2H_NEW_NEW@ ms:
   @INSN_NEW@ M instructions, where 6.8.5's takes @INSN_OLD@ M.
