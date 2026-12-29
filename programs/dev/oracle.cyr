@@ -1,0 +1,637 @@
+# programs/dev/oracle.cyr — generated programs whose result is known, compiled in every mode and compared.
+#
+# WHY. An optimizer pass is wrong on a shape that no test of the corpus has: 6.8.5's CYRIUS_IR=3 had two such
+# defects, with the whole corpus green under it. Each program here is made from a seed, with a model
+# (oracle_gen.cyr) that says what it prints; a mode whose output differs is a miscompile, or a defect of the model.
+#
+# Usage:  cyrius run programs/dev/oracle.cyr [options] <first seed> <last seed>
+#   --prof P      norm (default), loop (mostly the loops people write), trap (a division may stop the program),
+#                 div (constant divisors, each over the dividends at its edges)
+#   --modes L     default: x86,x86.d,x86.3,x86.3d. Each is <target>[.<flags>]; targets: x86 pie a64 (qemu) rv (qemu)
+#                 cx (cxvm) pe (wine) mx (x86_64 Mach-O, by --dxr); flags: d CYRIUS_DCE=1, 3 CYRIUS_IR=3,
+#                 b CYRIUS_BOUNDS=1, w CYRIUS_WX=0
+#   --cc FILE     the compiler (default $CYCC, else <checkout>/build/cycc); the cross compilers (cycc_aarch64,
+#                 cycc_riscv64, cycc_cx) and cxvm are taken from the directory it is in
+#   --env N=V     set for every compile, and repeats: a switch that has no flag above
+#   --tree DIR    where the programs' `include "lib/…"` resolve (default: the checkout)
+#   --dxr FILE    tests/fixtures/darwin_x86_run.cyr, built: the mx target's runner
+#   --timeout S   a program's deadline in seconds (default 10; qemu, cxvm, wine and dxr 60)
+#   --stop N      a worker ends after N wrong results (default 10): the count says how far it came
+#   --jobs N      seeds worked on at once (default 2)
+#   --out DIR     scratch, and where a failing seed's program and expectation stay (default: a directory under
+#                 CYRIUS_SCRATCH)
+#   --gen         write each seed's <letter of P><seed>.cyr and .exp (and .soft: what it prints where no division
+#                 stops a program) to --out; compile nothing
+#   --digest      print one digest over every text and expectation; compile nothing
+#   --reduce      one seed, one mode: shrink a failing program while that mode still gives a wrong result
+# Output: a line for each wrong result (`<seed> <mode> DIFF|BUILD|HANG …`), then
+#   `RAN <P> <first> <last>: <mode>:<n> … WRONG <n>`. Exit 1 when one was wrong, 2 when nothing could be judged
+#   (usage, a mode that cannot run: named), else 0.
+# CHANGELOG [6.8.7]
+
+include "programs/dev/helper_common.cyr"
+include "programs/dev/oracle_gen.cyr"
+
+var PROG = "oracle";
+var USAGE = "oracle.cyr [--prof P] [--modes L] [--cc FILE] [--env N=V] [--tree DIR] [--dxr FILE] [--jobs N]" +
+    " [--timeout S] [--stop N] [--out DIR] [--gen | --digest | --reduce] <first seed> <last seed>";
+
+var r_cc = 0;
+var r_tree = 0;
+var r_out = 0;
+var r_dxr = 0;
+var r_modes = 0;       # each: name, compiler, its environment, the runner's argv before the program, target
+var r_env = 0;
+var r_penv = 0;        # the programs' environment
+var r_wrong = 0;       # by mode, this worker's
+var r_ran = 0;
+var r_tmo = 0;
+var r_stop = 10;
+var r_log = 0;         # this worker's lines
+
+fn r_die(why): i64 { return hc_die(PROG, why, 2); }
+
+fn r_mode(name): i64 {
+    var dot = hc_findb(name, '.', 0);
+    var t = name;
+    var fl = hc_s("");
+    if (dot >= 0) { t = hc_sub(name, 0, dot); fl = hc_sub(name, dot + 1, hc_n(name)); }
+    var env = hc_env_list();
+    var drop = vec_new();
+    for i in 0..vec_len(env) {
+        if (hc_pre(hc_s(vec_get(env, i)), "CYRIUS") == 0) { vec_push(drop, vec_get(env, i)); }
+    }
+    env = drop;
+    var more = hc_optv("env");
+    for i in 0..vec_len(more) {
+        var e = vec_get(more, i);
+        var eq = hc_findb(e, '=', 0);
+        if (eq < 1) { r_die(hc_ccat("--env takes NAME=VALUE, not ", e)); }
+        hc_env_set(env, hc_cstr(hc_sub(e, 0, eq)), hc_sub(e, eq + 1, hc_n(e)));
+    }
+    var dir = hc_dirname(r_cc);
+    var cc = r_cc;
+    var run = vec_new();
+    if (hc_eqc(t, "x86")) { }
+    elif (hc_eqc(t, "pie")) { hc_env_setc(env, "CYRIUS_PIE", "1"); }
+    elif (hc_eqc(t, "a64")) { cc = hc_joinc(dir, "cycc_aarch64"); vec_push(run, "qemu-aarch64"); }
+    elif (hc_eqc(t, "rv")) { cc = hc_joinc(dir, "cycc_riscv64"); vec_push(run, "qemu-riscv64"); }
+    elif (hc_eqc(t, "cx")) { cc = hc_joinc(dir, "cycc_cx"); vec_push(run, hc_cstr(hc_joinc(dir, "cxvm"))); }
+    elif (hc_eqc(t, "pe")) { hc_env_setc(env, "CYRIUS_TARGET_WIN", "1"); vec_push(run, "wine"); }
+    elif (hc_eqc(t, "mx")) {
+        hc_env_setc(env, "CYRIUS_MACHO", "1");
+        if (r_dxr == 0) { r_die(hc_s("mode mx needs --dxr")); }
+        vec_push(run, hc_cstr(r_dxr));
+    } else { r_die(hc_ccat("no such target: ", name)); }
+    for i in 0..hc_n(fl) {
+        var c = hc_at(fl, i);
+        if (c == 'd') { hc_env_setc(env, "CYRIUS_DCE", "1"); }
+        elif (c == '3') { hc_env_setc(env, "CYRIUS_IR", "3"); }
+        elif (c == 'b') { hc_env_setc(env, "CYRIUS_BOUNDS", "1"); }
+        elif (c == 'w') { hc_env_setc(env, "CYRIUS_WX", "0"); }
+        else { r_die(hc_ccat("no such flag: ", name)); }
+    }
+    if (hc_findb(fl, 'd', 0) < 0) { hc_env_setc(env, "CYRIUS_DCE", "0"); }
+    if (hc_is_exec(hc_cstr(cc)) == 0) { r_die(hc_cat(hc_cat(name, hc_s(" cannot run: no compiler ")), cc)); }
+    if (vec_len(run) > 0) {
+        var tool = vec_get(run, 0);
+        if (hc_which(tool) == 0) { r_die(hc_cat3(name, hc_s(" cannot run: no "), hc_s(tool))); }
+    }
+    var m = vec_new();
+    vec_push(m, name);
+    vec_push(m, cc);
+    vec_push(m, env);
+    vec_push(m, run);
+    vec_push(m, t);
+    return m;
+}
+
+# the bytes at `p` against the file's, then the line `exit N`. 1 when they are the same.
+var r_got = 0;         # what the program printed and how it ended
+fn r_judge(outc, rc, p, n, target): i64 {
+    var s = hc_read(outc);
+    if (s == 0) { s = hc_s(""); }
+    var e = hc_s("exit ");
+    if (hc_last_signal != 0) { e = hc_cat(e, hc_itoa(0 - hc_last_signal)); } else { e = hc_cat(e, hc_itoa(rc)); }
+    r_got = hc_cat3(s, e, hc_s("\n"));
+    var want = hc_mk(p, n);
+    if (hc_eq(r_got, want)) { return 1; }
+    # a division that stops the program: the Mach-O runner answers 136, wine prints its debugger's lines
+    if (hc_suf(want, "exit -8\n") == 0) { return 0; }
+    var pre = hc_sub(want, 0, n - 8);
+    if (hc_eqc(target, "mx")) { return hc_eq(r_got, hc_catc(pre, "exit 136\n")); }
+    if (hc_eqc(target, "pe")) {
+        if (hc_pre_s(r_got, pre) == 0 || rc == 0) { return 0; }
+        var k = hc_n(pre);
+        var i = 0;
+        while (i < 17 && k + i < hc_n(r_got)) {
+            var c = hc_at(r_got, k + i);
+            if ((c < '0' || c > '9') && (c < 'a' || c > 'f')) { break; }
+            i += 1;
+        }
+        return i != 16;
+    }
+    return 0;
+}
+
+# Compile and run the program in <base>.cyr in mode m. 0 right, 1 wrong (r_why says how), 2 it did not compile.
+var r_why = 0;
+fn r_one(m, base): i64 {
+    var src = hc_cstr(hc_catc(base, ".cyr"));
+    var bin = hc_catc(base, ".bin");
+    if (hc_eqc(vec_get(m, 4), "pe")) { bin = hc_catc(base, ".exe"); }
+    var binc = hc_cstr(bin);
+    var errc = hc_cstr(hc_catc(base, ".err"));
+    sys_unlink(binc);
+    var cv = hc_argv(hc_cstr(vec_get(m, 1)), 0, 0, 0, 0, 0);
+    var rc = hc_run(cv, vec_get(m, 2), hc_cstr(r_tree), src, binc, errc, 120000);
+    if (rc == 0 - 2) { r_why = hc_s("HANG-CC"); return 2; }
+    var b = hc_read(errc);
+    if (rc != 0) {
+        var ls = hc_split(b, 10);
+        r_why = hc_ccat("BUILD rc ", hc_itoa(rc));
+        for i in 0..vec_len(ls) {
+            if (hc_pre(vec_get(ls, i), "error")) { r_why = hc_cat3(r_why, hc_s(" "), vec_get(ls, i)); break; }
+        }
+        return 2;
+    }
+    sys_chmod(binc, 0x1ED);
+    var av = vec_new();
+    var pre = vec_get(m, 3);
+    for i in 0..vec_len(pre) { vec_push(av, vec_get(pre, i)); }
+    vec_push(av, binc);
+    var outc = hc_cstr(hc_catc(base, ".out"));
+    var tmo = r_tmo;
+    if (tmo == 0) { tmo = 10; if (vec_len(pre) > 0) { tmo = 60; } }
+    rc = hc_run(av, r_penv, hc_cstr(r_out), "/dev/null", outc, "/dev/null", tmo * 1000);
+    if (rc == 0 - 2) { r_why = hc_s("HANG"); return 1; }
+    var p = ot_buf + o_txt_n;
+    var n = o_exp_n;
+    if (o_soft_n > 0 && (hc_eqc(vec_get(m, 4), "a64") || hc_eqc(vec_get(m, 4), "rv"))) { p = p + n; n = o_soft_n; }
+    if (r_judge(outc, rc, p, n, vec_get(m, 4))) { return 0; }
+    var g = hc_split(r_got, 10);
+    var x = hc_split(hc_mk(p, n), 10);
+    var i = 0;
+    while (i < vec_len(g) && i < vec_len(x)) {
+        if (hc_eq(vec_get(g, i), vec_get(x, i)) == 0) { break; }
+        i += 1;
+    }
+    r_why = hc_ccat("DIFF line ", hc_itoa(i + 1));
+    if (i < vec_len(g)) { r_why = hc_cat3(r_why, hc_s(" got "), hc_pyrepr(hc_sub(vec_get(g, i), 0, 60))); }
+    if (i < vec_len(x)) { r_why = hc_cat3(r_why, hc_s(" want "), hc_pyrepr(hc_sub(vec_get(x, i), 0, 60))); }
+    return 1;
+}
+
+fn r_put(base, ext, p, n): i64 {
+    var f = hc_catc(base, ext);
+    if (hc_write_new(hc_cstr(f), hc_mk(p, n)) != 0) { r_die(hc_ccat("cannot write ", f)); }
+    return 0;
+}
+fn r_letter(): i64 {
+    if (o_prof == P_LOOP) { return hc_s("l"); }
+    if (o_prof == P_TRAP) { return hc_s("t"); }
+    if (o_prof == P_DIV) { return hc_s("d"); }
+    return hc_s("n");
+}
+# the program and its expectation beside the scratch, named by the seed
+fn r_keep(seed): i64 {
+    var base = hc_join2(r_out, hc_cat(r_letter(), hc_itoa(seed)));
+    r_put(base, ".cyr", ot_buf, o_txt_n);
+    r_put(base, ".exp", ot_buf + o_txt_n, o_exp_n);
+    if (o_soft_n > 0) { r_put(base, ".soft", ot_buf + o_txt_n + o_exp_n, o_soft_n); }
+    return 0;
+}
+
+fn r_worker(k, jobs, first, last, prof): i64 {
+    var base = hc_join2(r_out, hc_ccat("w", hc_itoa(k)));
+    r_log = hc_sb();
+    for i in 0..vec_len(r_modes) { store64(r_ran + i * 8, 0); store64(r_wrong + i * 8, 0); }
+    var s = first + k;
+    var nbad = 0;
+    while (s <= last && nbad < r_stop) {
+        o_program(s, prof);
+        r_put(base, ".cyr", ot_buf, o_txt_n);
+        var kept = 0;
+        for i in 0..vec_len(r_modes) {
+            store64(r_ran + i * 8, load64(r_ran + i * 8) + 1);
+            if (r_one(vec_get(r_modes, i), base) != 0) {
+                store64(r_wrong + i * 8, load64(r_wrong + i * 8) + 1);
+                nbad += 1;
+                if (kept == 0) { r_keep(s); kept = 1; }
+                hc_sbi(r_log, s);
+                hc_sbc(r_log, " ");
+                hc_sba(r_log, vec_get(vec_get(r_modes, i), 0));
+                hc_sbc(r_log, " ");
+                hc_sba(r_log, r_why);
+                hc_sbc(r_log, "\n");
+            }
+        }
+        s += jobs;
+    }
+    hc_sbc(r_log, "done");
+    for i in 0..vec_len(r_modes) {
+        hc_sbc(r_log, " ");
+        hc_sbi(r_log, load64(r_ran + i * 8));
+        hc_sbc(r_log, " ");
+        hc_sbi(r_log, load64(r_wrong + i * 8));
+    }
+    hc_sbc(r_log, "\n");
+    if (hc_write_new(hc_cstr(hc_catc(base, ".log")), hc_sbend(r_log)) != 0) { return 1; }
+    sys_unlink(hc_cstr(hc_catc(base, ".cyr")));
+    sys_unlink(hc_cstr(hc_catc(base, ".bin")));
+    sys_unlink(hc_cstr(hc_catc(base, ".exe")));
+    sys_unlink(hc_cstr(hc_catc(base, ".err")));
+    sys_unlink(hc_cstr(hc_catc(base, ".out")));
+    return 0;
+}
+
+fn r_num(s): i64 {
+    var v: i64[1];
+    v[0] = 0;
+    if (hc_pyint(s, &v) == 0) { r_die(hc_ccat("not a number: ", s)); }
+    return v[0];
+}
+
+fn r_all(jobs, first, last, prof): i64 {
+    var pids = vec_new();
+    for k in 0..jobs {
+        sys_unlink(hc_cstr(hc_join2(r_out, hc_cat3(hc_s("w"), hc_itoa(k), hc_s(".log")))));
+        var pid = sys_fork();
+        if (pid == 0) { sys_exit(r_worker(k, jobs, first, last, prof)); }
+        if (pid < 0) { r_die(hc_s("fork failed")); }
+        vec_push(pids, pid);
+    }
+    var bad = 0;
+    for k in 0..jobs {
+        var st[16];
+        store64(&st, 0);
+        var q = sys_waitpid(vec_get(pids, k), &st, 0);
+        while (q == 0 - 4) { q = sys_waitpid(vec_get(pids, k), &st, 0); }
+        if (q < 0 || load32(&st) != 0) { bad = 1; }
+    }
+    if (bad == 1) { r_die(hc_s("a worker did not finish")); }
+    # each worker's lines are in the order of their seeds: print them in the order of all seeds
+    var ls = vec_new();
+    var at = vec_new();
+    for k in 0..jobs {
+        var f = hc_join2(r_out, hc_cat3(hc_s("w"), hc_itoa(k), hc_s(".log")));
+        var s = hc_read(hc_cstr(f));
+        if (s == 0) { r_die(hc_ccat("no ", f)); }
+        vec_push(ls, hc_splitlines(s, 0));
+        vec_push(at, 0);
+    }
+    var ran = 0;
+    var wrong = 0;
+    for i in 0..vec_len(r_modes) { store64(r_ran + i * 8, 0); store64(r_wrong + i * 8, 0); }
+    for s in first..last + 1 {
+        var k = (s - first) % jobs;
+        var l = vec_get(ls, k);
+        var pre = hc_catc(hc_itoa(s), " ");
+        loop {
+            var x = vec_get(l, vec_get(at, k));
+            if (hc_pre_s(x, pre) == 0) { break; }
+            hc_outln(x);
+            vec_set(at, k, vec_get(at, k) + 1);
+        }
+    }
+    for k in 0..jobs {
+        var x = hc_split(vec_get(vec_get(ls, k), vec_get(at, k)), 32);
+        if (vec_len(x) != 1 + 2 * vec_len(r_modes)) { r_die(hc_s("a worker's count is not readable")); }
+        for i in 0..vec_len(r_modes) {
+            store64(r_ran + i * 8, load64(r_ran + i * 8) + r_num(vec_get(x, 1 + 2 * i)));
+            store64(r_wrong + i * 8, load64(r_wrong + i * 8) + r_num(vec_get(x, 2 + 2 * i)));
+        }
+    }
+    var o = hc_sb();
+    hc_sbc(o, "RAN ");
+    hc_sba(o, r_letter());
+    hc_sbc(o, " ");
+    hc_sbi(o, first);
+    hc_sbc(o, " ");
+    hc_sbi(o, last);
+    hc_sbc(o, ":");
+    for i in 0..vec_len(r_modes) {
+        hc_sbc(o, " ");
+        hc_sba(o, vec_get(vec_get(r_modes, i), 0));
+        hc_sbc(o, ":");
+        hc_sbi(o, load64(r_ran + i * 8));
+        ran += load64(r_ran + i * 8);
+        wrong += load64(r_wrong + i * 8);
+    }
+    hc_sbc(o, " WRONG ");
+    hc_sbi(o, wrong);
+    for i in 0..vec_len(r_modes) {
+        if (load64(r_wrong + i * 8) == 0) { continue; }
+        hc_sbc(o, " ");
+        hc_sba(o, vec_get(vec_get(r_modes, i), 0));
+        hc_sbc(o, ":");
+        hc_sbi(o, load64(r_wrong + i * 8));
+    }
+    hc_sbc(o, "\n");
+    hc_out(hc_sbend(o));
+    if (ran == 0) { r_die(hc_s("no program ran")); }
+    return wrong > 0;
+}
+
+var r_dg = 0;
+fn r_digest(p, n): i64 {
+    for i in 0..n { r_dg = (r_dg ^ load8(p + i)) * 0x100000001B3; }
+    return 0;
+}
+
+# ── --reduce ─────────────────────────────────────────────────────────────────────────────
+#
+# Take away what the wrong result does not need: calls, fns, statements (or a compound one's own block in its place),
+# and an expression for one of its operands, 0 or 1. The model judges each candidate first (an endless loop or an index
+# out of its array is no candidate), then the compiler: the mode must still be wrong, and where the default mode was
+# right it must still be right, so a program that the model alone gets wrong is never kept.
+
+var x_base = 0;
+var x_mode = 0;
+var x_ref = 0;         # the default mode, when it was right
+var x_hang = 0;
+var x_tries = 0;
+var x_kept = 0;
+var x_flt = 0;         # the fn at hand returns an f64
+
+fn x_wrong(): i64 {
+    x_tries += 1;
+    if (o_render() != 0) { return 0; }
+    r_put(x_base, ".cyr", ot_buf, o_txt_n);
+    if (r_one(x_mode, x_base) != 1) { return 0; }
+    if (hc_pre(r_why, "HANG") != x_hang) { return 0; }
+    if (x_ref != 0) { if (r_one(x_ref, x_base) != 0) { return 0; } }
+    return 1;
+}
+fn x_keep(): i64 { if (x_wrong()) { x_kept += 1; return 1; } return 0; }
+
+fn x_float(n): i64 {
+    var k = w(n, 0);
+    if (k == K_LOC) { return w(w(n, 1), V_TYPE) == 8; }
+    if (k == K_IDX) { return w(n, 3) == 8; }
+    if (k == K_CALL) { return w(w(n, 1), F_RT) == 'f'; }
+    return k == K_FNUM || k == K_FBIN || k == K_I2F || k == K_FNEG;
+}
+fn x_try(p, n): i64 {
+    var old = load64(p);
+    store64(p, n);
+    if (x_keep()) { return 1; }
+    store64(p, old);
+    return 0;
+}
+fn x_args(l): i64 {
+    for i in 0..l_len(l) {
+        var k = w(l_at(l, i), 0);
+        if (k != K_RL && k != K_RG) { x_expr(w(l, 2) + i * 8); }
+    }
+    return 0;
+}
+# the fields of a node that hold expressions, as bits
+fn x_fields(k): i64 {
+    if (k == K_IDX || k == K_UN) { return 4; }
+    if (k == K_BIN || k == K_CMP || k == K_AND || k == K_FCMP || k == K_FBIN || k == K_GEN) { return 12; }
+    if (k == K_BOOL || k == K_F2I || k == K_BITS || k == K_TRUNC || k == K_I2F || k == K_FNEG) { return 2; }
+    if (k == K_IFX) { return 14; }
+    if (k == K_PASS) { return 4; }
+    if (k == S_VAR || k == S_SET || k == S_FSET) { return 4; }
+    if (k == S_OP || k == S_FOP) { return 8; }
+    if (k == S_IF || k == S_RET || k == S_EXPR || k == S_WH || k == S_SW) { return 2; }
+    if (k == S_RNG || k == S_FOR) { return 12; }
+    if (k == S_DO) { return 4; }
+    if (k == S_FILL) { return 24; }
+    return 0;
+}
+# the expression in the slot at p, then its operands
+fn x_expr(p): i64 {
+    var n = load64(p);
+    var f = x_float(n);
+    var k = w(n, 0);
+    var m = x_fields(k);
+    if (f == 1) {
+        if (k != K_FNUM) { if (x_try(p, mk1(K_FNUM, 0))) { return 0; } }
+    } elif (k != K_NUM) {
+        if (x_try(p, mk2(K_NUM, 0, 0))) { return 0; }
+        if (x_try(p, mk2(K_NUM, 1, 0))) { return 0; }
+    } else {
+        if (w(n, 2) != 0) { x_try(p, mk2(K_NUM, w(n, 1), 0)); }
+        var v = w(load64(p), 1);
+        if (v < 0 || v > 1) {
+            if (x_try(p, mk2(K_NUM, 1, 0))) { return 0; }
+            if (x_try(p, mk2(K_NUM, 0, 0))) { return 0; }
+            x_try(p, mk2(K_NUM, 5, 0));
+        }
+        return 0;
+    }
+    if (k != K_IDX && k != K_PASS) {
+        for i in 1..5 {
+            if (((m >> i) & 1) == 1) {
+                if (x_float(w(n, i)) == f) { if (x_try(p, w(n, i))) { return x_expr(p); } }
+            }
+        }
+    }
+    for i in 1..5 { if (((m >> i) & 1) == 1) { x_expr(n + i * 8); } }
+    if (k == K_CALL || k == K_CLOC || k == K_HCALL) { x_args(w(n, 2)); }
+    return 0;
+}
+
+# the blocks of a statement: fields, as bits
+fn x_blocks(k): i64 {
+    if (k == S_IF) { return 12; }
+    if (k == S_BLK || k == S_DO || k == S_LOOP) { return 2; }
+    if (k == S_RNG) { return 16; }
+    if (k == S_FOR) { return 32; }
+    if (k == S_WH) { return 4; }
+    if (k == S_SW) { return 8; }
+    return 0;
+}
+fn x_list_put(l, c): i64 { l_cut(l, 0); l_join(l, c); return 0; }
+fn x_block(b): i64 {
+    var i = l_len(b) - 1;
+    while (i >= 0) {
+        var old = l_copy(b);
+        var s = l_at(b, i);
+        l_pop(b, i);
+        if (x_keep()) { i -= 1; continue; }
+        x_list_put(b, old);
+        var k = w(s, 0);
+        var m = x_blocks(k);
+        var gone = 0;
+        for f in 1..6 {
+            if (gone == 1 || ((m >> f) & 1) == 0 || w(s, f) == 0) { continue; }
+            l_cut(b, 0);
+            for j in 0..l_len(old) { if (j == i) { l_join(b, w(s, f)); } else { l_add(b, l_at(old, j)); } }
+            if (x_keep()) { gone = 1; } else { x_list_put(b, old); }
+        }
+        if (gone == 1) { i = i + l_len(b) - l_len(old); if (i >= l_len(b)) { i = l_len(b) - 1; } continue; }
+        if (k == S_IF && w(s, 3) != 0) { x_try(s + 24, 0); }
+        if (k == S_SW) {
+            var cs = w(s, 2);
+            if (w(s, 3) != 0) { x_try(s + 24, 0); }
+            var j = l_len(cs) - 1;
+            while (j >= 0) {
+                var c = l_at(cs, j);
+                l_pop(cs, j);
+                if (x_keep() == 0) { l_ins(cs, j, c); x_block(l_at(c, 1)); }
+                j -= 1;
+            }
+        }
+        var q = x_fields(k);
+        for f in 1..5 { if (((q >> f) & 1) == 1) { x_expr(s + f * 8); } }
+        if (k == S_SET || k == S_OP || k == S_FSET || k == S_FOP) {
+            if (w(w(s, 1), 0) == K_IDX) { x_expr(w(s, 1) + 16); }
+        }
+        if (k == S_SNEW) { x_args(w(s, 2)); }
+        if (k == S_CLO) { x_expr(w(s, 1) + V_BODY * 8); }
+        for f in 1..6 { if (((m >> f) & 1) == 1 && w(s, f) != 0) { x_block(w(s, f)); } }
+        i -= 1;
+    }
+    return 0;
+}
+fn x_pop_each(l, least): i64 {
+    var i = l_len(l) - 1;
+    while (i >= 0 && l_len(l) > least) {
+        var v = l_at(l, i);
+        l_pop(l, i);
+        if (x_keep() == 0) { l_ins(l, i, v); }
+        i -= 1;
+    }
+    return 0;
+}
+
+# an array's initializers: half of them, or none
+fn x_inits(z): i64 {
+    for i in 0..l_len(z) {
+        var a = l_at(z, i);
+        var vs = l_at(a, 3);
+        for half in 0..2 {
+            var n = l_len(vs);
+            if (n == 0) { break; }
+            var keep = 0;
+            if (half == 1) { keep = n / 2; }
+            for j in keep..n { l_set(o_init, l_at(a, 0) + j, 0); }
+            l_cut(vs, keep);
+            if (x_keep()) { continue; }
+            l_cut(vs, n);
+            for j in keep..n { l_set(o_init, l_at(a, 0) + j, l_at(vs, j)); }
+        }
+    }
+    return 0;
+}
+
+fn r_reduce(seed, prof): i64 {
+    x_base = hc_joinc(r_out, "reduced");
+    if (r_tmo == 0) { r_tmo = 5; }
+    x_mode = vec_get(r_modes, 0);
+    o_program(seed, prof);
+    r_put(x_base, ".cyr", ot_buf, o_txt_n);
+    var c = r_one(x_mode, x_base);
+    if (c == 0) { r_die(hc_s("the program is right in that mode")); }
+    if (c == 2) { r_die(hc_ccat("the program does not compile, nothing to compare: ", r_why)); }
+    x_hang = hc_pre(r_why, "HANG");
+    x_ref = r_mode(hc_s("x86"));
+    if (r_one(x_ref, x_base) != 0) { x_ref = 0; }
+    var before = o_txt_n;
+    o_slim = 1;
+    if (x_wrong() == 0) { r_die(hc_s("the wrong result goes when the unused globals do")); }
+    for pass in 0..6 {
+        var had = x_kept;
+        x_pop_each(o_tail, 0);
+        x_pop_each(o_calls, 1);
+        x_pop_each(o_fns, 1);
+        for i in 0..l_len(o_fns) {
+            var f = l_at(o_fns, i);
+            x_block(w(f, F_BODY));
+            x_expr(f + F_RES * 8);
+            if (w(f, F_AT) != 0) { x_try(f + F_AT * 8, 0); }
+        }
+        x_pop_each(o_fns, 1);
+        for i in 0..l_len(o_calls) { x_expr(w(o_calls, 2) + i * 8); }
+        x_inits(o_arr);
+        x_inits(o_flt);
+        if (x_kept == had) { break; }
+    }
+    if (x_wrong() == 0) { r_die(hc_s("the reduced program is right: the result changes from run to run")); }
+    hc_out(hc_mk(ot_buf, o_txt_n));
+    r_put(x_base, ".exp", ot_buf + o_txt_n, o_exp_n);
+    var o = hc_sb();
+    hc_sbc(o, "# ");
+    hc_sba(o, r_why);
+    hc_sbc(o, "\n# reduced from ");
+    hc_sbi(o, before);
+    hc_sbc(o, " to ");
+    hc_sbi(o, o_txt_n);
+    hc_sbc(o, " bytes in ");
+    hc_sbi(o, x_tries);
+    hc_sbc(o, " tries: ");
+    hc_sba(o, x_base);
+    hc_sbc(o, ".cyr\n");
+    hc_out(hc_sbend(o));
+    return 1;
+}
+
+fn main(): i64 {
+    hc_opt("prof", 1); hc_opt("modes", 1); hc_opt("cc", 1); hc_opt("tree", 1); hc_opt("dxr", 1); hc_opt("jobs", 1);
+    hc_opt("out", 1); hc_opt("timeout", 1); hc_opt("stop", 1); hc_opt("env", 2);
+    hc_opt("gen", 0); hc_opt("digest", 0); hc_opt("reduce", 0);
+    hc_parse(PROG, USAGE, 2);
+    if (hc_npos() < 1) { _hc_usage_err(PROG, USAGE, hc_s("the first and the last seed are required")); }
+    var first = r_num(hc_pos(0));
+    var last = first;
+    if (hc_npos() > 1) { last = r_num(hc_pos(1)); }
+    if (last < first) { r_die(hc_s("the last seed is before the first")); }
+    var prof = P_NORM;
+    var ps = hc_optv("prof");
+    if (ps != 0) {
+        if (hc_eqc(ps, "loop")) { prof = P_LOOP; }
+        elif (hc_eqc(ps, "trap")) { prof = P_TRAP; }
+        elif (hc_eqc(ps, "div")) { prof = P_DIV; }
+        elif (hc_eqc(ps, "norm") == 0) { r_die(hc_ccat("no such profile: ", ps)); }
+    }
+    o_prof = prof;
+    o_setup();
+    if (hc_optv("digest") != 0) {
+        r_dg = 0xCBF29CE484222325;
+        for s in first..last + 1 { o_program(s, prof); r_digest(ot_buf, ot_n); }
+        var h = hc_sb();
+        hc_sb_hex(h, r_dg, 16);
+        hc_outln(hc_sbend(h));
+        return 0;
+    }
+    var root = hc_repo_root(0);
+    r_out = hc_optv("out");
+    if (r_out == 0) { r_out = hc_joinc(hc_scratch(), "oracle"); }
+    r_out = hc_abspath(r_out);
+    hc_mkdirs(hc_cstr(r_out));
+    if (hc_optv("gen") != 0) {
+        for s in first..last + 1 { o_program(s, prof); r_keep(s); }
+        return 0;
+    }
+    r_cc = hc_optv("cc");
+    if (r_cc == 0) { var e = hc_getenv_ne("CYCC"); if (e != 0) { r_cc = e; } }
+    if (r_cc == 0) { r_cc = hc_joinc(root, "build/cycc"); }
+    r_cc = hc_abspath(r_cc);
+    r_tree = hc_optv("tree");
+    if (r_tree == 0) { r_tree = root; }
+    r_tree = hc_abspath(r_tree);
+    r_dxr = hc_optv("dxr");
+    if (r_dxr != 0) { r_dxr = hc_abspath(r_dxr); }
+    r_penv = hc_env_list();
+    r_modes = vec_new();
+    var ml = hc_optv("modes");
+    if (ml == 0) { ml = hc_s("x86,x86.d,x86.3,x86.3d"); }
+    var mv = hc_split(ml, ',');
+    for i in 0..vec_len(mv) { vec_push(r_modes, r_mode(vec_get(mv, i))); }
+    r_ran = alloc(vec_len(r_modes) * 8);
+    r_wrong = alloc(vec_len(r_modes) * 8);
+    if (hc_optv("reduce") != 0) { return r_reduce(first, prof); }
+    if (hc_optv("timeout") != 0) { r_tmo = r_num(hc_optv("timeout")); }
+    if (hc_optv("stop") != 0) { r_stop = r_num(hc_optv("stop")); }
+    var jobs = 2;
+    if (hc_optv("jobs") != 0) { jobs = r_num(hc_optv("jobs")); }
+    if (jobs < 1) { jobs = 1; }
+    if (jobs > last - first + 1) { jobs = last - first + 1; }
+    return r_all(jobs, first, last, prof);
+}
+
+var r = main();
+sys_exit(r);
