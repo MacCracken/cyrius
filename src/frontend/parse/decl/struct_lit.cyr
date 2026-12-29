@@ -265,7 +265,8 @@ fn _spi_short(S): i64 {
     var w = 0;
     var e = GTI(S);
     if (_gth_dep(S, _spi_open(S, e), e) == 1) { w = _gth_open(S); }   # 6.8.6
-    elif (_slit_over_t(S) == 1) { if (_gth_in(_slt_o, e) == 1) { w = _gth_open(S); } }   # an element's error is held: nor is their count known
+    # ... and where an element's error is held: which field each fills is not known
+    if (w == 0 && _slit_over_t(S) == 1) { if (_gth_in(_slt_o, e) == 1) { w = _gth_open(S); } }
     ERR_MSG(S, "missing struct field in initializer", 35);
     _gth_close(S, w);
     return 0;
