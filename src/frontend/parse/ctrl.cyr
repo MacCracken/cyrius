@@ -699,7 +699,9 @@ fn _ie_kind(S, st, bti): i64 {
     var ic = _ie_icall(S, st, bti, cl);   # 6.8.6: `fncallN(&f, ..)`
     if (ic != cl) {
         cl = ic;
-        if (cl == 4) { sid = _ie_ics; } else { typed = 1; }
+        sid = 0;
+        typed = 0;
+        if (cl == 4) { sid = _ie_ics; } elif (cl != 1) { typed = 1; }
     }
     _ie_merge(S, st, bti, cl, sid, typed + isb * 2 + fbk * 4);
     # 6.7.8 (C2-3a): the pointer step words merge by step (`_ps_merge`) — two kinds of one step keep it.
@@ -712,15 +714,22 @@ fn _ie_kind(S, st, bti): i64 {
 # It was read as a call of the library's own fncallN, an integer: `{ fncall1(&mk, 6) } else { g }` was refused, and `var b: S
 # = if (c) { fncall1(&mk, 6) } else { fncall1(&mk, 7) };` bound b to the struct's word (SIGSEGV). Beside an integer it stays
 # the word it was. The class of the branch from bti, `cl` as read so far; its struct is `_ie_ics`. CHANGELOG [6.8.6]
+# An if value whose branches are all such calls (`_ie_sb`: its first token, `_ie_se` the one behind it, `_ie_ss` its struct) is
+# one itself: `if (c) { if (d) { fncall1(&mk, 6) } else { fncall1(&mk, 7) } } else { 5 }` is the integer it was.
 var _ie_ics = 0;
+var _ie_sb = 0 - 1;
+var _ie_se = 0;
+var _ie_ss = 0;
 fn _ie_icall(S, st, bti, cl): i64 {
     var soft = L64(st + 168);
     S64(st + 168, 0);
-    if (cl != 1) { return cl; }
     _ie_ics = 0;
     var a = _ie_unparen(S, bti, GTI(S));
     var o = 0 - 1;
-    if (TOKTYP(S, a) == 2) { o = _icall_open_at(S, a); }
+    if (cl != 1) {
+        if (_ie_sb != a || _ie_se != _ie_pe) { return cl; }
+        _ie_ics = _ie_ss;
+    } elif (TOKTYP(S, a) == 2) { o = _icall_open_at(S, a); }
     if (o > 0) { if (_call_close(S, o) + 1 == _ie_pe) {
             var fi = _hl_ic_fi(S, a);
             if (fi >= 0) { cl = _ie_rcl(S, GFRS(S, fi)); }
@@ -1005,6 +1014,10 @@ fn _ie_big_err(S, ti, sid): i64 {
 # pointer, which must never cross a patched jump; `_cfo` would fold a following `+ 3` into the last
 # branch. The B2 stamp goes on LAST, and only when every branch was boolean.
 fn _ie_finish(S, st): i64 {
+    _ie_sb = 0 - 1;
+    if (L64(st + 168) == 1) { _ie_sb = L64(st + 56); }
+    _ie_se = GTI(S);
+    _ie_ss = L64(st + 8);
     if (L64(st + 72) == 1) { _ie_decl_mark(S, L64(st + 56)); }
     if (L64(st + 80) != 0) { _ie_kinds(S, st); }
     _flags_reflect_rax = 0;
