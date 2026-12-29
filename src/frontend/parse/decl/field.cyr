@@ -964,12 +964,13 @@ fn _fsc_psrc(S, ft, fnoff, term): i64 {
     var e = _hl_dx_end(S, ti, term);
     if (e < 0) { return 0; }
     var a = _ie_unparen(S, ti, e);
-    var ps = _hl_psrc(S, a, _ie_pe);
+    var ps = _hl_psrc_asg(S, a, _ie_pe);
     if (ps <= 0) { return 0; }
     if (_dx_plain(S, ps) == 0) { return 0; }
     if (ps != ft) { _fsc_type_err(S, _hl_pname(S), fnoff, ps, ft); return 0; }   # 6.7.16: 'gq(&q)', as written
+    var amp = _hl_psamp;
     PCMPE(S);
-    if (_ps_is_sz(_ps_step(GPSC(S)), STRUCTSZ(S, ft - 1)) == 0) { return 2; }   # 6.7.13: a zero-size T steps 8
+    if (amp == 0) { if (_ps_is_sz(_ps_step(GPSC(S)), STRUCTSZ(S, ft - 1)) == 0) { return 2; } }   # 6.7.13: a zero-size T steps 8
     var h = _HTEMP(S);
     _HTSTORE(S, h);
     _fsc_hsrc(h);

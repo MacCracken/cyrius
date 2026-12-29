@@ -4487,3 +4487,28 @@ fn _gz_dx_late(S, dnoff, sid): i64 {
     while (PEEKT(S) != 5) { STI(S, GTI(S) + 1); }
     return 1;
 }
+# ⛔ 6.8.7 (the user's D4, 2026-12-29) — `o = &o2;` OF TWO STRUCTS OF ONE TYPE COPIES o2, as `o = o2;` and `o = p;` with `p: *TT` do. It
+# stored the address in o's first field, left the others alone and said nothing. (`var o: TT = &o2;` is another thing: it
+# declares a handle, a second name of o2, and an assignment to a handle rebinds it.) The source [a, e) of an assignment to a
+# struct (`_hl_psrc_copy`: a name, `*p`, a for step) or to a field that is one (`_fsc_psrc`): `&x` of a struct x is a `*S` too, and
+# so is `&az` of an array of S, its first element (AGENT DEFAULT: `_pa_aamp`), `_hl_psamp` 1, for the step word of `&x` says a
+# byte; anything else is `_hl_psrc`'s. Another struct's address is refused by the callers, as a `*U` is. The declaration's reader
+# (`_gz_pnu_span`) asks `_hl_psrc` itself: `var g: W = &pt;` binds a handle there. CHANGELOG [6.8.7]
+var _hl_psamp = 0;
+fn _hl_psrc_asg(S, a, e): i64 {
+    _hl_psamp = 0;
+    if (e != a + 2) { return _hl_psrc(S, a, e); }
+    if (TOKTYP(S, a) != 27 || TOKTYP(S, a + 1) != 2) { return _hl_psrc(S, a, e); }
+    var s = _hl_amp_sid(S, TOKVAL(S, a + 1));
+    if (s <= 0) {
+        s = _pa_aamp(S, a + 1);
+        if (s > 0) { if (_pa_d != 1) { return 0; } }
+    }
+    if (s <= 0) { return 0; }
+    _hl_psamp = 1;
+    _hl_dnm = TOKVAL(S, a + 1);
+    _hl_dna = 0 - 1;
+    _hl_psa = a;
+    _hl_pse = e;
+    return s;
+}

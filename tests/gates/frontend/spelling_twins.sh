@@ -16,6 +16,9 @@
 #   D1  a step on what a generic method returns, `width(o.m(pn) + 1)`: it ran at an i64 before (84), its list written or not
 #   D4  a dereferenced call with a block closure among its arguments: refused before, *a field is read only from a struct value ..*
 #   D4+ ... and not filed: `o.s = (*mk(..));`, which stored the address with no message, and an element of a literal
+#   AD  `o = &o2;` of two structs of one type copies o2, as `o = o2;` and `o = p;` do (the user's D4): it stored the address in
+#       o's first field. The filed program asks for that address, 1 before
+#   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
 #   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
 #       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
 #       readers, and an argument that is such a call asks again: 3.9 G instructions for sixteen `o.q(o.q(..))` of a method with
@@ -36,6 +39,10 @@
 # mutant: closure_ends_the_element src/frontend/parse/decl/struct_lit.cyr _slit_eend "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4+b (x86"
 # mutant: step_of_the_template src/frontend/parse/decl/handle.cyr _hl_cw "        return _mch_word(S, _meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1), t, dot + 1, mo);" => "        return _fn_ret_ps(_meth_fn_at(S, t, TOKVAL(S, dot + 1), dot + 1));" -> "D1 (x86"
 # mutant: step_behind_a_list_unread src/frontend/parse/decl/handle.cyr _hl_cw "    var mo = _mch_mopen(S, t, dot + 1);" => "    var mo = 0 - 1;\n    if (TOKTYP(S, dot + 2) == 10) { mo = dot + 2; }" -> "D1+a (x86"
+# mutant: address_is_no_source src/frontend/parse/assign.cyr _hl_psrc_copy "_hl_psrc_asg(S, a, _ie_pe)" => "_hl_psrc(S, a, _ie_pe)" -> "AD+a (x86"
+# mutant: address_steps_a_byte src/frontend/parse/assign.cyr _hl_psrc_copy "    if (_hl_psamp == 0) { if" => "    if (0 == 0) { if" -> "AD+a (x86"
+# mutant: address_is_no_fields_source src/frontend/parse/decl/field.cyr _fsc_psrc "_hl_psrc_asg(S, a, _ie_pe)" => "_hl_psrc(S, a, _ie_pe)" -> "AD+b (x86"
+# mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "        s = _pa_aamp(S, a + 1);\n" => "" -> "AD+c (x86"
 # mutant: binding_read_again src/frontend/parse/fn/generic.cyr _ibm_ask "    if (load64(r) == k && " => "    if (0 == 1 && load64(r) == k && " -> "N1"
 # mutant: every_ask_is_the_outermost src/frontend/parse/fn/generic.cyr _ibm_ask "    if (_ibm_dp == 0) { _ibm_ep = _ibm_ep + 1; }" => "    _ibm_ep = _ibm_ep + 1;" -> "N2"
 # mutant: token_pass_reads_again src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "    return _ibm_ask(S, fi, j + 1, w + 4, a, i);" => "    return _tok_gen_tp_rd(S, a, i, j, fi, w);" -> "N1"
@@ -239,6 +246,26 @@ P
     row "${x%%|*}" 6 "${x#*|}" < "$T/clo"
 done
 
+# ── AD ── the address of a struct, assigned to a struct
+row AD 0 "o = &o2; return o.a == &o2;" <<'P'
+struct TT { a: i64; b: i64; }
+fn m(): i64 {
+    var o = TT { 1, 2 };
+    var o2 = TT { 5, 6 };
+    o = &o2;
+    return o.a == &o2;
+}
+syscall(60, m());
+P
+adr() {   # <id> <the body>: 56
+    printf 'struct TT { a: i64; b: i64; }\nstruct W { n: i64; s: TT; }\nfn m(): i64 { var o = TT { 1, 2 }; var o2 = TT { 5, 6 }; %s }\nsyscall(60, m());\n' "$2" > "$T/adr"
+    row "$1" 56 "$2" < "$T/adr"
+}
+adr AD+a "o = &o2; o2.a = 9; return o.a * 10 + o.b;"
+adr AD+b "var w: W; w.s = &o2; return w.s.a * 10 + w.s.b;"
+adr AD+c "var az: TT[2]; store64(&az, 5); store64(&az + 8, 6); o = &az; return o.a * 10 + o.b;"
+adr AD+d "var h: TT = &o; h = &o2; o2.a = 5; return h.a * 10 + h.b + (o.a - 1);"
+
 # ── N ── the compiler's own work: $CC alone, for the readers are the front end's
 NMAX=300000000
 nest() {   # <file> <how many> <one call, @ its argument> <the innermost argument> <the line, @ the calls>
@@ -283,7 +310,7 @@ work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
 echo
-floor=158   # 22 programs on 7 targets, 4 compiles in seconds
+floor=193   # 27 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
