@@ -14,6 +14,8 @@
 #   M  which files keep the built-in type: a tree with a `lib/` of its own
 #   K  no such type declared: `s: cstring` is the string, with its checks
 #   D  a field of the type in a struct that derives: the JSON and the Debug text of the other name's program
+#   T  6.8.7: the program filed with a type-argument list in a literal (`W { w_two<i64, i64>(1, 2), "abc" }`), as it was filed: 19.
+#      issues/archived/2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md, D3
 # What it computes on every target: tests/tcyr/crossos/struct_named_cstring.tcyr and struct_named_cstring_8b.tcyr.
 #
 # mutant: name_first src/frontend/parse/fn/sig.cyr _classify_param_type "if (_csn_nm != 0) { if (load8(S + 0xEC00000 + tnoff + 7) == 0) { return 0; } }" => "" -> "R report"
@@ -65,6 +67,8 @@
 # mutant: field_literal_unread src/frontend/parse/types/own_cstring.cyr _csn_field "                        r = r | _csn_lit(S, i + 1);\n" => "" -> "M a literal in a field"
 # mutant: struct_literal_unread src/frontend/parse/types/own_cstring.cyr _csn_field "    return r | _csn_made(S, v, f);" => "    return r;" -> "M a literal in a literal"
 # mutant: struct_literal_first_item src/frontend/parse/types/own_cstring.cyr _csn_made "                    while (k < n && _csn_items(S, i + 1, k) < x) { k = k + 1; }\n" => "" -> "M a literal in a literal"
+# mutant: type_list_is_elements src/frontend/parse/types/own_cstring.cyr _csn_items "        elif (t == 2 && d == 1) { var o = _csn_targs(S, b); if (o > 0) { b = o - 1; } }" => "" -> "T a type list"
+# mutant: comparisons_are_a_list src/frontend/parse/types/own_cstring.cyr _csn_targs "    var k = 1;\n" => "    if (n > 0) { return o; }\n    var k = 1;\n" -> "M a literal behind two comparisons"
 # mutant: named_literal_unread src/frontend/parse/types/own_cstring.cyr _csn_field "{ r = r | 2; }" => "{ }" -> "M a literal in a named literal"
 # mutant: struct_literal_miscounted src/frontend/parse/types/own_cstring.cyr _csn_nth "if (t != 49 && t != 8) { r = r + 1; }" => "r = r + 1;" -> "M a literal in a literal"
 # mutant: field_of_another src/frontend/parse/types/own_cstring.cyr _csn_field "if (_csn_place(S, i) == 2) { return 0; }" => "" -> "M fields of one name"
@@ -587,6 +591,12 @@ cat > "$T/lits" <<'EOF'
 a literal in a variable~fn zz(): i64 { var s: cstring = "abc"; return un(s) + sizeof(cstring) - 8; }
 a literal in a field~struct ZR { s: cstring; n; }|fn zz(): i64 { var r: ZR; r.s = "abc"; return un(r.s) + sizeof(ZR) - 16; }
 a literal in a literal~struct ZR { n: i64; v: Vec<i64>; p: *i64; s: cstring; }|fn zz(): i64 { var r = ZR { id(1), 0, 0, "abc" }; return un(r.s) + sizeof(ZR) - 32; }|fn id(a, b = 2) { return a; }
+a literal behind a type list~struct ZR { n: i64; s: cstring; }|fn zt<A, B>(a: A, b: B): i64 { return a * 10 + b; }|fn zz(): i64 { var r = ZR { zt<i64, i64>(1, 2), "abc" }; return un(r.s) + sizeof(ZR) - 16; }
+a literal behind a type list and a comma of its own~struct ZR { n: i64; m: i64; s: cstring; }|fn zz(): i64 { var r = ZR { 1 + zt<i64, i64>(1, 2), zt<i64, i64>(3, zt<i64, i64>(4, 5)), "abc" }; return un(r.s) + sizeof(ZR) - 24; }|fn zt<A, B>(a: A, b: B): i64 { return a * 10 + b; }
+a literal behind a method's type list~struct ZR { n: i64; s: cstring; }|struct ZX { k; }|impl ZX { fn zt<A, B>(self, a: A, b: B): i64 { return a * 10 + b; } }|fn zz(): i64 { var x = ZX { 1 }; var r = ZR { x.zt<i64, i64>(1, 2), "abc" }; return un(r.s) + sizeof(ZR) - 16; }
+a literal behind a type list, in a generic~struct ZR { n: i64; s: cstring; }|fn zt<A, B>(a: A, b: B): i64 { return a * 10 + b; }|fn zg<T>(x: T): i64 { var r = ZR { zt<T, i64>(x, 2), "abc" }; return un(r.s) + sizeof(ZR) - 16; }|fn zz(): i64 { return zg(5); }
+a literal behind a type list, at top level~struct ZR { n: i64; s: cstring; }|fn zt<A, B>(a: A, b: B): i64 { return a * 10 + b; }|var zr = ZR { zt<i64, i64>(1, 2), "abc" };|fn zz(): i64 { return un(zr.s) + sizeof(ZR) - 16; }
+a literal behind two comparisons~struct ZR { n; m; s: cstring; }|fn zz(): i64 { var a = 1; var b = 2; var c = 3; var r = ZR { a < b, c > (3), "abc" }; return un(r.s) + sizeof(ZR) - 24 + r.n - 1 + r.m; }
 a literal in a named literal~struct ZR { n; s: cstring; }|fn zz(): i64 { var r = ZR { s: "abc", n: 0 }; return un(r.s) + sizeof(ZR) - 16; }
 a literal returned~fn mk(): cstring { return "abc"; }|fn zz(): i64 { return un(mk()) + sizeof(cstring) - 8; }
 a number returned~fn mk(p): cstring { if (p == 0) { return 0; } return id(p); }|fn id(p): cstring { return id2(p); }|fn id2(p) { return p; }|fn zz(): i64 { return un(mk("abc")); }
@@ -653,7 +663,7 @@ syscall(60, main());
 EOF
 printf 'enum ZP: union { P(Qstring); O(); }\nfn mk(): Qstring { return mq(); }\nfn zv(q: Qstring): i64 { return 1; }\n' > "$T/mine"
 tree "read by the program" lib/mine.cyr lib/mine.cyr 42
-[ "$nrow" -ge 51 ] || bad "M: $nrow rows of the tables were read (floor 51)"
+[ "$nrow" -ge 57 ] || bad "M: $nrow rows of the tables were read (floor 57)"
 # A literal in a list is the struct's: refused in the other name's words
 printf 'fn zv(q: Qstring): i64 { return 1; }\nstruct ZW { n; q: Qstring; }\nfn zz(): i64 { var r = ZW { 4, Qstring { 1, 2, 3 } }; return r.n; }\n' > "$T/mine"
 for nm in cstring cstrinx; do
@@ -664,6 +674,26 @@ for nm in cstring cstrinx; do
 done
 if [ "$(head -1 "$T/said.cstring")" -ne 0 ] && cmp -s "$T/said.cstring" "$T/said.cstrinx"; then ok
 else bad "M literal in a list: not the other name's words: $(sed -n 2p "$T/said.cstring" | cut -c1-140)"; fi
+
+# ── T ── two files, the library's in a `lib/` of its own
+cat > "$T/p/w/lib/wlib.cyr" <<'EOF'
+struct W { n: i64; q: cstring; }
+fn w_two<A, B>(a: A, b: B): i64 { return a * 10 + b; }
+fn w_mk(): i64 { var w = W { w_two<i64, i64>(1, 2), "abc" }; return sizeof(W); }
+EOF
+cat > "$T/t.cyr" <<'EOF'
+struct cstring { a: i64; b: i64; c: i64; }
+include "lib/wlib.cyr"
+fn m(): i64 { var c = cstring { 1, 2, 3 }; return w_mk() + c.c; }
+syscall(60, m());
+EOF
+for d in $ALL; do
+    RC=0; (cd "$T/p/w" && "$T/$d.emit" < "$T/t.cyr" > "$T/bin" 2> "$T/bin.err") || RC=$?
+    if [ "$RC" -ne 0 ] || [ ! -s "$T/bin" ]; then bad "T a type list [$d]: rc $RC: $(first "$T/bin.err")"; continue; fi
+    ok
+    exits "T a type list" "$d" "$T/bin" 19
+done
+rm -f "$T/p/w/lib/wlib.cyr"
 
 # ── K ──
 cat > "$T/k.cyr" <<'EOF'
