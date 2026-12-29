@@ -269,8 +269,10 @@ one K4 "a struct of two f64" "$(c1 'var p = Far { 1.5, 2.5 };' 'return 1 + p;')"
 one K5 "a by-value parameter" 'fn g(k: K3): i64 { var f = |x| 100 - k; return fncall1(f, 0); } fn go(): i64 { var s = K3 { 5, 6, 7 }; return g(s); }' "$(ref k x)"
 one K6 "a struct of 9 bytes" "$(c1 'var b: Bx<i8> = Bx<i8> { 5, 6 };' 'return 1 + b;')" "$(ref b v)"
 one K7 "a struct of 8 bytes, a handle and a Str handle are their word" "$(c1 'var a = K1 { 5 }; var h: K3 = alloc(24); var t: Str = str_from("ab");' 'return rd(a) + (rd(h) == 0) + (rd(t) == 0) - 5;')" ""
-one K8 "two in one expression: each has its line" "fn go(): i64 { $SETK var f = |x| s == o; return fncall1(f, 0); }" "$(ref s x)
+one K8 "two in one expression: each has its line" "fn go(): i64 { $SETK var f = |x| x + s + o; return fncall1(f, 0); }" "$(ref s x)
 $(ref o x)"
+# 6.8.7 (the user's D3): the first operand of an expression body is judged as behind a `return` (O3), so `s == o` has O3's one line
+one K9 "the first operand of an expression body" "fn go(): i64 { $SETK var f = |x| s == o; return fncall1(f, 0); }" "a struct value cannot be used as an integer - 's' is the struct 'K3'"
 
 echo "O. what was refused before keeps its one line"
 one O1 "an i64 parameter" "$(c1 "$SETK" 'return rdi(s);')" "a struct value cannot be passed to an integer parameter - 's' is the struct 'K3', passed to parameter 'p' of 'rdi'"
