@@ -145,9 +145,12 @@ fn sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags): i64 {
 # umask(mask) — set the process's file mode creation mask to `mask` & 0777 and return the old one: the bits taken from
 # the mode a new file or directory is given. It cannot fail, and no call reads the mask alone: set one, and set the old
 # one back. It is the process's, so every thread's. A cx guest's is its runner's. Windows and agnos take nothing from a
-# mode: 0 there. The `& 0777` is Linux's own and is done here for macOS, which keeps 07777. CHANGELOG [6.8.7]
+# mode: 0 there. CHANGELOG [6.8.7]
 fn sys_umask(mask): i64 {
-    return syscall(SYS_UMASK, mask & 511);
+    #ifdef CYRIUS_TARGET_MACOS
+    mask = mask & 511;                             # Linux's kernel does this; Darwin's keeps 07777
+    #endif
+    return syscall(SYS_UMASK, mask);
 }
 # fchmodat(dirfd, path, mode, flags) — symlink-aware chmod.
 fn sys_fchmodat(dirfd, path, mode, flags): i64 {

@@ -3,5 +3,5 @@
 renameat2_flags_dropped lib/syscalls_linux_common.cyr sys_renameat2 "SYS_RENAMEAT2, olddirfd, oldpath, newdirfd, newpath, flags);" => "SYS_RENAMEAT2, olddirfd, oldpath, newdirfd, newpath, 0);" -> crossos/syscalls_renameat2.tcyr "NOREPLACE onto a taken name is -EEXIST"
 renameat2_dirfds_crossed lib/syscalls_linux_common.cyr sys_renameat2 "SYS_RENAMEAT2, olddirfd, oldpath, newdirfd," => "SYS_RENAMEAT2, newdirfd, oldpath, olddirfd," -> crossos/syscalls_renameat2.tcyr "the new name is under its own dirfd"
 renameat2_swaps_for_noreplace lib/syscalls_linux_common.cyr - "RENAME_NOREPLACE = 1; RENAME_EXCHANGE = 2;" => "RENAME_NOREPLACE = 2; RENAME_EXCHANGE = 1;" -> crossos/syscalls_renameat2.tcyr "NOREPLACE onto a taken name is -EEXIST"
-umask_dropped lib/syscalls_linux_common.cyr sys_umask "syscall(SYS_UMASK, mask & 511)" => "syscall(SYS_UMASK, 0)" -> crossos/syscalls_umask.tcyr "0666 under a mask of 0037 is 0640"
-umask_only_answers lib/syscalls_linux_common.cyr sys_umask "return syscall(SYS_UMASK, mask & 511);" => "return mask;" -> crossos/syscalls_umask.tcyr "a second call answers what the first one set: 0037"
+umask_dropped lib/syscalls_linux_common.cyr sys_umask "syscall(SYS_UMASK, mask)" => "syscall(SYS_UMASK, 0)" -> crossos/syscalls_umask.tcyr "0666 under a mask of 0037 is 0640"
+umask_only_answers lib/syscalls_linux_common.cyr sys_umask "return syscall(SYS_UMASK, mask);" => "return mask;" -> crossos/syscalls_umask.tcyr "a second call answers what the first one set: 0037"
