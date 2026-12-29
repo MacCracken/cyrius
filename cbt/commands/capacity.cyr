@@ -44,6 +44,35 @@ fn _cap_show(b, n): i64 {
     return 0;
 }
 
+# The decimal number at `*pp` of `b` (`n` bytes), and `*pp` moved past it; -1 when no digit is there.
+fn _cap_num(b, n, pp): i64 {
+    var i = load64(pp);
+    if (i >= n || load8(b + i) < 48 || load8(b + i) > 57) { return 0 - 1; }
+    var v = 0;
+    while (i < n && load8(b + i) >= 48 && load8(b + i) <= 57) { v = v * 10 + load8(b + i) - 48; i = i + 1; }
+    store64(pp, i);
+    return v;
+}
+# 1 when the line at `b` (`n` bytes are left) is a table of the meter, `  name:   used / cap` (`_capacity_stats`,
+# src/common/util.cyr): the end of its name, its use and its cap go to `out`. The compiler's other lines that begin with
+# two spaces are not: a source line under a warning (it stands further in), `  hint:`, `  dead:`. CHANGELOG [6.8.6]
+fn _cap_table(b, n, out): i64 {
+    if (n < 3 || load8(b) != 32 || load8(b + 1) != 32) { return 0; }
+    var i = 2;
+    while (i < n && (load8(b + i) == 95 || (load8(b + i) >= 97 && load8(b + i) <= 122))) { i = i + 1; }
+    if (i >= n || load8(b + i) != 58) { return 0; }
+    store64(out, i);
+    i = i + 1;
+    while (i < n && load8(b + i) == 32) { i = i + 1; }
+    store64(out + 8, _cap_num(b, n, &i));
+    if (load64(out + 8) < 0) { return 0; }
+    if (i + 3 >= n || memeq(b + i, " / ", 3) == 0) { return 0; }
+    i = i + 3;
+    store64(out + 16, _cap_num(b, n, &i));
+    if (load64(out + 16) <= 0) { return 0; }
+    return 1;
+}
+
 fn cmd_capacity(source, check_mode, json_mode): i64 {
     var cc = current_cc();     # `--target=cx`: main() has looked for cycc_cx, or built it (`_cx_tools`)
     if (cc == 0) { _err("cycc not found"); return 1; }
@@ -177,52 +206,25 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
         return 1;
     }
 
+    var tab: i64[3];   # a table's name end, its use, its cap (`_cap_table`)
+    var pos = 0;
     if (json_mode == 1) {
-        # Parse "  name:    used / cap" lines into JSON
         println("{");
         var first = 1;
-        var pos = 0;
         while (pos < errlen) {
-            # Skip to "  " at line start
-            if (pos + 4 < errlen && load8(errbuf + pos) == 32 && load8(errbuf + pos + 1) == 32) {
-                var ns = pos + 2;
-                var ne = ns;
-                while (ne < errlen && load8(errbuf + ne) != 58) { ne = ne + 1; }
-                if (ne < errlen) {
-                    var name_len = ne - ns;
-                    # Skip to first digit
-                    var di = ne + 1;
-                    while (di < errlen && (load8(errbuf + di) < 48 || load8(errbuf + di) > 57)) { di = di + 1; }
-                    # Parse used
-                    var used = 0;
-                    while (di < errlen && load8(errbuf + di) >= 48 && load8(errbuf + di) <= 57) {
-                        used = used * 10 + load8(errbuf + di) - 48;
-                        di = di + 1;
-                    }
-                    # Skip to next digit (cap)
-                    while (di < errlen && (load8(errbuf + di) < 48 || load8(errbuf + di) > 57)) { di = di + 1; }
-                    var cap = 0;
-                    while (di < errlen && load8(errbuf + di) >= 48 && load8(errbuf + di) <= 57) {
-                        cap = cap * 10 + load8(errbuf + di) - 48;
-                        di = di + 1;
-                    }
-                    if (cap > 0) {
-                        var pct = used * 100 / cap;
-                        if (first == 0) { println(","); }
-                        _ow("  \"");
-                        sys_write(STDOUT_FD, errbuf + ns, name_len);
-                        _ow("\": {\"used\": ");
-                        fmt_int(used);
-                        _ow(", \"cap\": ");
-                        fmt_int(cap);
-                        _ow(", \"pct\": ");
-                        fmt_int(pct);
-                        _ow("}");
-                        first = 0;
-                    }
-                }
+            if (_cap_table(errbuf + pos, errlen - pos, &tab) == 1) {
+                if (first == 0) { println(","); }
+                _ow("  \"");
+                sys_write(STDOUT_FD, errbuf + pos + 2, tab[0] - 2);
+                _ow("\": {\"used\": ");
+                fmt_int(tab[1]);
+                _ow(", \"cap\": ");
+                fmt_int(tab[2]);
+                _ow(", \"pct\": ");
+                fmt_int(tab[1] * 100 / tab[2]);
+                _ow("}");
+                first = 0;
             }
-            # Skip to next line
             while (pos < errlen && load8(errbuf + pos) != 10) { pos = pos + 1; }
             pos = pos + 1;
         }
@@ -231,49 +233,13 @@ fn cmd_capacity(source, check_mode, json_mode): i64 {
     } elif (check_mode == 1) {
         # Print stats to stderr
         _cap_show(errbuf, errlen);
-        # Parse "  name:    used / cap" lines, check if any >= 85%
+        # Any table at >= 85%?
         var hits = 0;
         var seen = 0;   # v6.4.73: stats lines actually parsed (0 = no certification possible)
-        var pos = 0;
         while (pos < errlen) {
-            # Look for lines with " / " (stats format)
-            if (pos + 4 < errlen && load8(errbuf + pos) == 32 && load8(errbuf + pos + 1) == 32) {
-                # Find the / separator
-                var sl = pos;
-                var has_slash = 0;
-                var slash_pos = 0;
-                while (sl < errlen && load8(errbuf + sl) != 10) {
-                    if (load8(errbuf + sl) == 47) {
-                        if (sl > 0 && load8(errbuf + sl - 1) == 32 && sl + 1 < errlen && load8(errbuf + sl + 1) == 32) {
-                            has_slash = 1;
-                            slash_pos = sl;
-                        }
-                    }
-                    sl = sl + 1;
-                }
-                if (has_slash == 1) {
-                    # Parse used (digits before " / ")
-                    var ui = slash_pos - 2;
-                    while (ui > pos && load8(errbuf + ui) >= 48 && load8(errbuf + ui) <= 57) { ui = ui - 1; }
-                    ui = ui + 1;
-                    var used = 0;
-                    while (ui < slash_pos && load8(errbuf + ui) >= 48 && load8(errbuf + ui) <= 57) {
-                        used = used * 10 + load8(errbuf + ui) - 48;
-                        ui = ui + 1;
-                    }
-                    # Parse cap (digits after " / ")
-                    var ci2 = slash_pos + 2;
-                    var cap = 0;
-                    while (ci2 < errlen && load8(errbuf + ci2) >= 48 && load8(errbuf + ci2) <= 57) {
-                        cap = cap * 10 + load8(errbuf + ci2) - 48;
-                        ci2 = ci2 + 1;
-                    }
-                    if (cap > 0) {
-                        var pct = used * 100 / cap;
-                        seen = seen + 1;
-                        if (pct >= 85) { hits = hits + 1; }
-                    }
-                }
+            if (_cap_table(errbuf + pos, errlen - pos, &tab) == 1) {
+                seen = seen + 1;
+                if (tab[1] * 100 / tab[2] >= 85) { hits = hits + 1; }
             }
             while (pos < errlen && load8(errbuf + pos) != 10) { pos = pos + 1; }
             pos = pos + 1;

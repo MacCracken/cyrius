@@ -24,6 +24,9 @@
 #   C7  (6.8.6) CYRIUS_DCE=1 inherited, a dead fn and a dead 200,000-byte global: capacity and --check say how many bytes
 #       are dead and give no advice on CYRIUS_DCE=1. The compiler's lines end with "set CYRIUS_DCE=1 to eliminate" and
 #       "CYRIUS_DCE=1 drops them", and this verb always compiles with it off; W3 the same on PE
+#   C8  (6.8.6) a warning that shows its source line, `.. + 900 / 3`, and a dead global: --check is "ok" and --json is
+#       the seven tables. Both took any line of the output that begins with two spaces: --check failed on "1 table(s)
+#       at >=85%" for that division, and --json printed the source line, a line feed inside a string, and a table "hint"
 #   M   the meter (CYRIUS_STATS=1) on every other driver this host runs (tests/gates/drivers.inc; the
 #       code cap is 64 MiB, main_cx.cyr's 4 MiB): a named SKIP for one whose emulator is missing. 6.7.20 moved the meter into `_capacity_stats` (src/common/util.cyr); the
 #       aarch64, Mach-O and cx compilers printed none. The Mach-O drivers run only on a Mac: the
@@ -45,6 +48,7 @@
 # mutant: meter_after_fixup_macho src/main_x86_macho.cyr - "_capacity_warnings(S, 67108864, 1);\nFIXUP(S);\n" => "FIXUP(S);\n_capacity_warnings(S, 67108864, 1);\n" -> "D   order"
 # mutant: advice_passed_on cbt/commands/capacity.cyr _cap_show "if (at > 0) {" => "if (at > n) {" -> "C7"
 # mutant: advice_of_the_hint cbt/commands/capacity.cyr _cap_advice "memeq(ln, \"  hint: \", 8) == 1" => "memeq(ln, \"  hint: \", 8) == 2" -> "C7"
+# mutant: hint_a_table cbt/commands/capacity.cyr _cap_table "    if (i + 3 >= n || memeq(b + i, \" / \", 3) == 0) { return 0; }\n    i = i + 3;\n" => "    while (i < n && (load8(b + i) < 48 || load8(b + i) > 57)) { i = i + 1; }\n" -> "C8"
 # mutant: failed_compile_counts cbt/commands/capacity.cyr cmd_capacity "if (cap_failed == 1) {" => "if (cap_failed == 2) {" -> "C6"
 # Exit 77 = could not run (the compiler is missing).
 set -u
@@ -135,7 +139,8 @@ else bad "C6  a program the compiler refuses after the meter:$c6"; fi
 said() {   # said <output>: the two lines on dead code as capacity words them, and no line of advice
     tr -d '\r' < "$1" > "$1.l"
     grep -q '^note: 1 unreachable fns ([0-9]* bytes, counted above; CYRIUS_DCE_VERBOSE=1 to list)$' "$1.l" \
-        && grep -qx '  hint: 200000 bytes in 1 global(s) no reachable code uses' "$1.l" && ! grep -q 'CYRIUS_DCE=1' "$1.l"
+        && grep -qx '  hint: 200000 bytes in 1 global(s) no reachable code uses' "$1.l" \
+        && ! grep -q 'CYRIUS_DCE=1' "$1.l"
 }
 c7=""
 for f in "" --check; do for d in 0 1; do
@@ -144,6 +149,18 @@ for f in "" --check; do for d in 0 1; do
 done; done
 if [ -z "$c7" ]; then ok "C7  a dead fn and a dead global: counted, and no advice to set CYRIUS_DCE=1"
 else bad "C7  a dead fn and a dead global:$c7"; fi
+
+# C8: only the meter's lines are tables
+printf 'fn user(): i64 { var big[200000]; return load8(&big + 5) + 900 / 3; }\nsyscall(60, 0);\n' > "$P/line.cyr"
+rc=$(cap "$H0" "$T/c8a.out" "$H0/bin/cyrius" capacity --check line.cyr)
+rc2=$(cap "$H0" "$T/c8b.out" "$H0/bin/cyrius" capacity --json line.cyr)
+printf '{\n' > "$T/c8.want"
+for t in fn_table identifiers var_table fixup_table string_data code_size fn_name_hash; do echo "  \"$t\": {\"used\": N, \"cap\": N, \"pct\": N},"; done | sed '$s/,$//' >> "$T/c8.want"
+echo '}' >> "$T/c8.want"
+sed 's/: [0-9][0-9]*/: N/g' "$T/c8b.out" > "$T/c8.got"
+if ! grep -q '^    fn user(): i64 .* 900 / 3; }$' "$T/c8a.out"; then bad "C8  the premise: no warning shows the source line: $(head -2 "$T/c8a.out" | tr '\n' ' ')"
+elif [ "$rc/$rc2" = 0/0 ] && grep -q 'ok (all caps under 85%)' "$T/c8a.out" && cmp -s "$T/c8.want" "$T/c8.got"; then ok "C8  a warning's source line and a hint are no tables: --check is ok, --json is the seven tables"
+else bad "C8  a warning's source line and a hint: --check rc $rc: $(tail -1 "$T/c8a.out"); --json rc $rc2: $(tr '\n' ' ' < "$T/c8b.out")"; fi
 
 # ── M: the meter itself on every driver this host can run (6.7.20: one `_capacity_stats`,
 # src/common/util.cyr, reached through `_capacity_warnings`; the aarch64, Mach-O and cx compilers
