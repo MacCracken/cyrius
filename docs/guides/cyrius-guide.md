@@ -850,7 +850,7 @@ var r = add(20, 22);   # r = 42
   aarch64. ⚠ A test's `main` that ends in `var r = assert_summary(); }` therefore exits 0 whatever fails (`cyrius test`
   still fails it, by the summary it prints): end it in `return r;`. `cyrlint` names one that does not
   ([Linter](#linter)).
-  **The exception is `asm`:** a fn that holds an `asm` block and has no `return` keeps what the block leaves in the
+  **The exception is `asm`:** a fn that holds an `asm` block and reaches its `}` keeps what the block leaves in the
   result register, which is how such a fn returns its value (`fn rd(): i64 { asm { .. } }`). A `bool` fn and one
   declared `: (T1, T2)` hand back `false` and zeroes all the same. A `#naked` fn has no end of its own: its `asm`
   returns.
