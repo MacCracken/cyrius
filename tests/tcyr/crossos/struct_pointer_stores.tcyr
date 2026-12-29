@@ -188,9 +188,11 @@ impl P {
     fn mb<T>(self, b: *Bx<T>): *Bx<T> { return b; }
     fn vb<T>(self, x: T, b: *Bx<T>): *Bx<T> { return b; }
     fn mv<T>(self, x: T): Bx<T> { var r: Bx<T>; r.v = x; r.n = 9; return r; }
+    fn md<T, U>(self, x: T, y: U): D2<T, U> { var r: D2<T, U>; r.t = x; r.u = y; return r; }
     fn mp<T>(self, p: *T): *T { return p; }
     fn pm<T>(self, x: T): *P { return self; }
 }
+fn widths<T, U>(d: D2<T, U>): i64 { return sizeof(T) * 10 + sizeof(U); }
 fn two_bindings(): i64 {
     test_group("a call of two bindings");
     var o = P { 1, 7 };
@@ -214,6 +216,9 @@ fn generic_methods(): i64 {
     assert_eq(l.n * 10 + l.v.b, 62, "copied whole: refused through 6.8.5");
     assert_eq(width(o.mb(&b)), 16, "what an argument binds: 8 through 6.8.5");
     assert_eq(width(o.mv(gidv(1.5))) + width(o.mv<i32>(5)), 12, "at an f64 and an i32: refused through 6.8.5");
+    assert_eq(widths(o.md(o, 1.5)) + widths(o.md<i32, P>(5, o)), 224, "a struct beside an f64, an i32: refused through 6.8.5");
+    var d: D2<P, f64> = o.md(o, 1.5);
+    assert_eq(d.t.b * 10 + (d.u == 1.5), 71, "... and its values");
     return 0;
 }
 # A cstring, or several values, is no type argument: the call binds an i64, and what it gives is read so.

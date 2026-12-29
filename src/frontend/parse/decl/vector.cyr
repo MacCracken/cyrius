@@ -224,7 +224,8 @@ fn _mch_gres(S, mf, sid, nt, o, g): i64 {
     var c1 = 0;
     var two = _gs_tp2(S, mf);
     if (two == 1) { c1 = _mch_bind(S, mf, sid, nt, o, 1); }
-    if (c0 < 0) { if (c1 < 0 || two == 0) {   # 6.8.6: at an f64 or an i32 too: `tx(s.mk(1.5))` was refused, its struct the bare `B`
+    # 6.8.6: at an f64 or an i32 too: `tx(s.mk(1.5))` was refused, its struct the bare `B`; `s.mk(p, 1.5)`, a `D<P, f64>`, a `D<P, i64>`
+    if (c0 != 0) { if (c1 != 0 || two == 0) {
             var s = _gu_inst_g(S, mf, g, c0, c1);
             if (s > 0) { return s; }
         } }
