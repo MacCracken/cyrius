@@ -330,8 +330,10 @@ fn words(): i64 {
 
     ECALLIND(S, 0); r("ECALLIND slot 0"); ECALLIND(S, 256); r("ECALLIND slot 256");
     _cur_fn_ret_stash = 8; ECALLIND(S, 0); r("ECALLIND slot 0, a struct's pointer below it");
-    ECLTAG(S); r("ECLTAG"); ECLENV(S); r("ECLENV"); ECLNORM(S, 0); r("ECLNORM"); EDEFER_SAVE(S); r("EDEFER_SAVE");
-    EDEFER_RESTORE(S); r("EDEFER_RESTORE");
+    ECLTAG(S); r("ECLTAG"); ECLENV(S); r("ECLENV"); ECLNORM(S, 0); r("ECLNORM");
+    S64(S + 0x18FCA0, 1); ECLTAG(S); r("ECLTAG in a kernel"); ECLENV(S); r("ECLENV in a kernel");
+    ECLNORM(S, 0); r("ECLNORM in a kernel"); S64(S + 0x18FCA0, 0);
+    EDEFER_SAVE(S); r("EDEFER_SAVE"); EDEFER_RESTORE(S); r("EDEFER_RESTORE");
     ECALLFIX(S, 0); r("ECALLFIX"); ETAILJMP(S, 0); r("ETAILJMP");
     ELOAD_FN_ADDR(S, _fixup_base, 0, 0); r("ELOAD_FN_ADDR"); pair("a call fixed +8", 1, 8);
     pair("a call fixed +0x100000", 1, 0x100000); pair("a call fixed +0x100004", 1, 0x100004);
