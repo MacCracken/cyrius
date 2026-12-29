@@ -975,6 +975,7 @@ fn _sop_ctx(S, ti0, e): i64 {
 # prefix `*` / `&` keeps the test it had: `*p % 2` is the dereference's own value, judged where it ends. CHANGELOG [6.8.0]
 fn _sop_prec(S, ti0, n): i64 {
     if (ti0 < 2) { return 0; }
+    if (ti0 == _vop_clb) { return 0; }   # 6.8.7: `|z| mk() & 127`: the `|` before it closes the closure's parameters
     var p = TOKTYP(S, ti0 - 1);
     if (p == 37 || p == 171) { return 1; }
     if (p == 7 || p == 8 || p == 27) {
