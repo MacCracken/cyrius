@@ -480,6 +480,9 @@ row C12 "a generic method's result of a struct and an f64, an i32 or an f32" 174
     "$(g "$CG$CM$CV$CW" 'var f: f32 = 1.5; var n: i32 = 5; var l: D2<P, f64> = o.md(o, 1.5); l = o.me(o.md(o, 1.5)); '\
 'return szd(o.md(o, 1.5)) + szd(o.md<P, i32>(o, n)) + szd(o.md<i32, P>(n, o)) + szd(o.mw(1.5, o)) + tpf(o.md(o, 1.5)) + sz(o.md(o, f).u) + sz(o.mw(f, o).u) + l.t.b + tpi(o.md<P, i32>(o, n)) + szd(o.me(l)) - 8;')"
 row C13 "... wrong" no "$(P 11:27 'P.md<P, f64>' tpi)" "$(g "$CG$CM$CV$CW" 'var l = o.md(o, 1.5); tpi(o.md(o, 1.5));')"
+row C14 "*o.mm<P, f64>(..), a dereferenced call of two type arguments, as an argument" 78 - \
+    "$(g "$CG$CM$CV"'fn szv<U>(b: Bx<U>): i64 { return sizeof(U) + b.n; } impl P { fn mm<U, V>(self, x: *Bx<U>, y: *Bx<V>): *Bx<V> { return y; } fn mk<U, V>(self, x: *U, y: *V): *V { return y; } }\n' \
+"$BL"'var f = 1.5; var bf: Bx<f64>; bf.n = 9; return szv(*o.mm<P, f64>(&b, &bf)) + szv(*o.mm<f64, P>(&bf, &b)) + szv((*o.mm<P, f64>(&b, &bf))) + sz(*o.mk<f64, P>(&f, &o)) + tv<P>(*o.mm<f64, P>(&bf, &b));')"
 
 echo "K. what is taken, as before"
 row K1 "a pointer to the same struct, everywhere" 66 - \
@@ -511,7 +514,7 @@ row K10 "a handle into a pointer to a pointer, as an argument takes it" 5 - \
     "$(m 'var r: **P = hh; h.pp = s; take2(hh);' 'c + 4')"
 
 echo
-floor=686   # 98 programs on 7 targets
+floor=693   # 99 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
