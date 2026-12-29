@@ -9467,11 +9467,14 @@ of a global, a string or a fn, are there too (6.8.6). Through 6.8.5 their top 16
 the kernel faulted at its first push. The loader maps the memory and turns the MMU on before it enters the image.
 
 A call through a value (`fncall1`, `callptr`) works in a kernel in either half, with its heap in either half, on x86_64,
-aarch64 and riscv64 (6.8.6). A capturing closure is told from a fn's address by its top bit, and there that bit is flipped,
-not set: a value is a closure when its two top bits differ, as those of no address do. Through 6.8.5 an x86_64 or riscv64
-kernel in the upper half faulted at a call through `&f`, and all three at a closure whose environment was there. An `object;` or
-`shared;` file keeps the set bit, so its closures and calls are not for such a kernel. Neither is an aarch64 address that is
-signed or has a tag in its top byte.
+aarch64 and riscv64 (6.8.6). A capturing closure is told from a fn's address by its top bit, and in a kernel's ELF or flat
+image that bit is flipped, not set: a value is a closure when its two top bits differ, as those of no address do. Through
+6.8.5 an x86_64 or riscv64 kernel in the upper half faulted at a call through `&f`, and all three at a closure whose
+environment was there.
+
+An `object;` or `shared;` file keeps the set bit, and so does a PE with a `kernel;` line (a UEFI application). With code and
+heap in the lower half the two marks are the same value; in the upper half neither its closures nor its calls through a
+value work. An aarch64 address that is signed or has a tag in its top byte is not for a call through a value.
 
 ### A riscv64 kernel image (6.8.4)
 
@@ -10582,8 +10585,8 @@ closures that actually read an enclosing local build an environment object.
 
 **The handle is opaque — do not do arithmetic on it, dereference it, or print
 it as an address (v6.5.17).** It is the environment pointer with its top bit
-set (flipped in a `kernel;` image, see [Kernel Mode](#kernel-mode)), which is how any
-call site can tell a closure from a plain function
+set (flipped in a `kernel;` image that is an ELF or a flat image, see
+[Kernel Mode](#kernel-mode)), which is how any call site can tell a closure from a plain function
 pointer *at run time* rather than from the type of the variable it happens to be
 sitting in. That is what makes a capturing closure keep working after it leaves
 the `var` it was built in — passed to another function, returned, stored in a

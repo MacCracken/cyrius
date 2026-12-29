@@ -19,8 +19,8 @@
 #            global, a struct's field and memory, and one inside another
 #   lower    NOPQRS  the same with the environment in the lower half
 #   top      TU      a closure called at top level, and a method through a `dyn`
-#   program  what is no kernel keeps the set bit: an ELF, --pie, `object;`, `shared;`, a PE (one with a `kernel;` line
-#            too: Windows and UEFI load it in the lower half), an aarch64 and a riscv64 program
+#   program  what is no kernel keeps the set bit: an ELF, --pie, `object;`, `shared;`, a PE (a Windows program or a UEFI
+#            application with a `kernel;` line too: both are loaded in the lower half), an aarch64 and a riscv64 program
 # Exit 77 when one of the three emulators is missing, by name; a FAIL under CYRIUS_REQUIRE_BOOT=1.
 #
 # MUTATION (programs/dev/mutate.cyr runs these):
@@ -347,8 +347,9 @@ QARGS="-M virt"
 arch riscv64 qemu-system-riscv64 "$T/main_riscv64" 0x84200000 0xFFFFFFFF84200000 0x1004200000 0xFFFFFFFF86000000 0x1006100000 0
 
 # ---- what is no kernel ----
+# Built and read, never run. Its alloc is its own: lib/alloc.cyr asks Windows for the memory of a PE, and UEFI has no such call.
 cat > "$T/p.cyr" <<'EOK'
-include "lib/alloc.cyr"
+fn alloc(n): i64 { return 4096; }
 include "lib/fnptr.cyr"
 fn adder(n): i64 { return |x| x + n; }
 fn both(p): i64 { return fncall1(adder(40), 2) + fncall1(p, 1); }
@@ -371,7 +372,9 @@ bytes "x86_64 PE:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_TARGET_WIN=1
 bytes "aarch64 ELF:" "$T/main_aarch64" "000041b2 00f84092 09f840924000f8b6" "000041d2 00f84093 09f84093"
 bytes "riscv64 ELF:" "$T/main_riscv64" "33655500 1315150013551500 63580500" "33455500 1315150013551540 93d21240"
 for w in object shared; do HEAD="$w;"; bytes "x86_64 $w;:" "$CC" "$X_SET" "$X_FLIP"; done
-HEAD='kernel;'; bytes "x86_64 PE, kernel;:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_TARGET_WIN=1
+HEAD='kernel;'
+bytes "x86_64 PE, kernel;:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_TARGET_WIN=1
+bytes "x86_64 UEFI, kernel;:" "$CC" "$X_SET" "$X_FLIP" CYRIUS_TARGET_EFI=1
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G: $GATE_FAILS row(s) red, $GATE_ROWS green"; exit 1; fi
 if [ -n "$MISSING" ]; then
