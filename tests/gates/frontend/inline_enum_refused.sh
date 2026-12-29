@@ -82,7 +82,8 @@
 # mutant: other_enum_taken src/frontend/parse/match_enum.cyr _em_vi "if (STREQ(S, TOKVAL(S, _mva_q), n) == 0) { return 0 - 1; }" => "" -> "M6 "
 # mutant: expression_arm_said_twice src/frontend/parse/match_enum.cyr _em_noarm "if (_own_err(en, he) == 1) { return 0; }" => "" -> "M8 "
 # mutant: subject_cascade src/frontend/parse/match_enum.cyr _em_quiet "if (_own_err(en, hd) == 1) { return 1; }" => "" -> "M11 "
-# mutant: undefined_call_cascade src/frontend/parse/match_enum.cyr _em_nofn "if (fi < 0) { return 1; }" => "return 0;" -> "M12 "
+# mutant: undefined_call_cascade src/frontend/parse/match_enum.cyr _em_nofn "if (fi < 0) { return 0; }" => "return 0;" -> "M12 "
+# mutant: intrinsic_refused_unsaid src/frontend/parse/match_enum.cyr _em_nofn "if (fi < 0) { return 0; }" => "if (fi < 0) { return 1; }" -> "M24 "
 # mutant: top_level_call_unframed src/frontend/parse/match_enum.cyr _em_call "_refuse_toplevel_struct_call(S, TOKVAL(S, a));" => "" -> "M13 "
 # mutant: reserved_name_said_twice src/frontend/parse/match_enum.cyr _em_take "if (_RSV_INTRINSIC_DECL(S, nm, x, 0) == 1) { return 0; }" => "_RSV_INTRINSIC_DECL(S, nm, x, 0);" -> "M16 "
 # mutant: half_an_arm_cascade src/frontend/parse/match_enum.cyr _em_noarm "if (_em_half(S) == 1) { return 0; }" => "" -> "M17 "
@@ -325,6 +326,7 @@ ref M9 "an untyped word" "$(e 2:26 "$HV")" "$U\nfn f(e): i64 { match e { V(x) =>
 ref M21 "a generic call's integer, in a plain fn (6.8.6, D3)" "$(e 3:30 "$HV")" "$U\nfn idv<T>(x: T): T { return x; }\nfn f(): i64 { match idv(5) { V(x) => { return x; } _ => { } } return 0; }"
 ref M22 "a T in a generic's base, called at an i64 (6.8.6, D3)" "$(e 2:32 "$HV")" "$U\nfn g<T>(x: T): i64 { match x { V(x) => { return x; } _ => { } } return 0; }\nfn f(): i64 { var e: E = V(9); return g(e) + g(5); }"
 ref M23 "... an untyped name bound to one" "$(e 2:43 "$HV")" "$U\nfn g<T>(x: T): i64 { var y = x; match y { V(x) => { return x; } _ => { } } return 0; }\nfn f(): i64 { var e: E = V(9); return g(e) + g(5); }"
+ref M24 "\`sizeof\` and \`mulh64\`, no fns: refused with no word through 6.8.5" "$(e 2:35 "$HV")\n$(e 2:93 "$HV")" "$U\nfn f(): i64 { match sizeof(i64) { V(x) => { return x; } _ => { } } match mulh64(1, 2) + 1 { V(x) => { return x; } _ => { } } return 0; }"
 ref M10 "another struct's value" "$(e 4:21 "a struct value cannot be used as an integer - 'mk' returns the struct 'A'")" "$U\nstruct A { a: i64; b: i64; }\nfn mk(): A { var a = A { 1, 2 }; return a; }\nfn f(): i64 { match mk() { V(x) => { return x; } _ => { } } return 0; }"
 ref M11 "the subject's own error" "$(e 2:21 "undefined variable 'zz' (missing include or enum?)")\n$(e 3:33 "unknown field 'nope' on struct 'E'")" "$U\nfn f(): i64 { match zz { V(x) => { return x; } _ => { } } return 0; }\nfn g(e: *E): i64 { match e.nope { V(x) => { return x; } _ => { } } return 0; }"
 printf '%b' "$U\nfn f(e: *E): i64 { match nofn(e) { V(x) => { return x; } _ => { } } return 0; }\nsyscall(60, f(0));\n" > "$T/M12.cyr"
@@ -436,7 +438,7 @@ runs K22 "... an operator's operand" "$U\nfn E_add(a: E, b: E): i64 { return loa
 warns K23 "a tag into a *E, as any integer: a warning" "warning:<source>:4:25: assigning non-pointer to typed pointer\nwarning:<source>:5:6: assigning non-pointer to typed pointer" "$U\nvar g: E = W();\nvar p: *E = &g;\nfn f(q: *E): i64 { q = W; return 9; }\np = W;\nsyscall(60, f(p));\n"
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: $G — $GATE_FAILS row(s) red"; exit 1; fi
-FLOOR=$((627 - SKIPS))
+FLOOR=$((631 - SKIPS))
 [ "$GATE_ROWS" -ge "$FLOOR" ] || { echo "FAIL: $G: $GATE_ROWS rows ran (floor $FLOOR)"; exit 1; }
 if [ "$SKIPS" -gt 0 ]; then echo "SKIP: $G — $SKIPS run(s) of the aarch64 leg could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
 echo "PASS: $G — $GATE_ROWS rows: each thing an inline enum refuses is one error at its token on four compilers, and what stands beside it runs"

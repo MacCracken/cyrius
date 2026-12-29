@@ -178,7 +178,7 @@ fn _em_quiet(S, st, he, en, hd): i64 {
 }
 # 1 = fn `fi` is called and defined nowhere (no source definition, no enum's constructor).
 fn _em_nofn(S, fi): i64 {
-    if (fi < 0) { return 1; }
+    if (fi < 0) { return 0; }   # `sizeof(..)`, `mulh64(..)`: no fn, and nothing was refused
     if (GFDS(S, fi) != 0) { return 0; }
     if ((GFLG(S, fi) & 4194304) != 0) { return 0; }
     if (L64(_fnt_offsets + fi * 8) >= 0) { return 0; }
