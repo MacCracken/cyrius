@@ -1374,8 +1374,8 @@ fn file_replace_atomic(path, buf, len): i64 {
 # project, and a write there is code execution (core.fsmonitor, hooks, commondir). Anything else is refused:
 # -EXDEV (-18), with the link, the target it names and why in _io_contain_*, which
 # _io_contain_refusal prints. A chain past 40 hops is -ELOOP (-40); a refused alloc -ENOMEM.
-# Windows has no readlink route, so there the named path is always the answer (MoveFileExW
-# replaces a link at the destination; it does not write through it). CHANGELOG [6.6.20]
+# On Windows the named path is always the answer: MoveFileExW replaces a link at the
+# destination and does not write through it. CHANGELOG [6.6.20]
 var _io_contain_link = 0;     # the link whose target was refused (NUL-terminated), or 0
 var _io_contain_target = 0;   # the target bytes it names (NUL-terminated)
 var _io_contain_why = 0;      # 1 absolute · 2 climbs out with .. · 3 passes a directory link · 4 too long

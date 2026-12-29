@@ -9,7 +9,7 @@
 #     link's directory, chains are followed, a loop is -ELOOP and writes nothing).
 # Cross-OS because the mode comes back through STAT_MODE, whose offset differs on every peer
 # (24 x86-Linux, 16 aarch64-Linux, 4 macOS-arm64, 8 macOS-x86) — the class of bug that only a
-# real host shows. Windows has no POSIX mode or readlink route: there it asserts the plain
+# real host shows. Windows has no POSIX mode and a replace follows no link: there it asserts the plain
 # replace (content) only. Every name is per-process (tests run concurrently).
 include "lib/alloc.cyr"
 include "lib/string.cyr"
@@ -75,7 +75,7 @@ fn main(): i64 {
     alloc_init();
 
     #ifdef CYRIUS_TARGET_WIN
-    test_group("file_replace_atomic replaces a plain file (Windows: no mode, no readlink route)");
+    test_group("file_replace_atomic replaces a plain file (Windows: no mode, no link followed)");
     var wp = _scratch("cyr_arepl_win", ".txt") + 5;   # cwd-relative, per-process
     file_write_all(wp, "old", 3);
     assert_eq(file_replace_atomic(wp, "newer", 5), 0, "file_replace_atomic returns 0");

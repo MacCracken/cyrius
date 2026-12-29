@@ -7,7 +7,7 @@
 # `:stream`, trailing dots/spaces, 8.3 names). Anything else is -EXDEV (-18) with the link, its
 # target and why recorded, and nothing is written.
 # Cross-OS because readlink's answer is per peer (x86/aarch64 Linux, both macOS); the CLI end to
-# end is tests/gates/toolchain/project_writes_stay_in_tree.sh. Windows has no readlink route (the
+# end is tests/gates/toolchain/project_writes_stay_in_tree.sh. On Windows no link is followed (the
 # named path is always the answer there): it runs only the rows for what holds there instead —
 # the O_NOFOLLOW append `cyrius port` makes refuses a link. agnos keeps its own ABI: a named SKIP.
 include "lib/alloc.cyr"
@@ -37,7 +37,7 @@ fn _has(path, want): i64 {   # 1 iff `path` holds exactly the bytes of cstring `
 fn main(): i64 {
     alloc_init();
     #ifdef CYRIUS_TARGET_WIN
-    var _win_skip = "  SKIP (Windows): no readlink route; the named path is always the replace target\n";
+    var _win_skip = "  SKIP (Windows): no link is followed; the named path is always the replace target\n";
     sys_write(1, _win_skip, strlen(_win_skip));
     # What DOES hold on Windows: the resolver answers the named path, so `cyrius port`'s
     # .gitignore append is opened O_NOFOLLOW and a link there is refused (-ELOOP), never
