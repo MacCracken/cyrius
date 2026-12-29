@@ -1324,7 +1324,7 @@ fn g_fun(i): i64 {
     sw(f, F_BODY, l_join(pre, g_block(ns)));
     var falls = 0;                  # it runs off its end, which hands back 0
     if (g_rt == '2' || g_rt == '3' || (g_rt == 'A' && g_waits > 0)) { falls = pct(25); }
-    elif (o_fall == 1 && (g_rt == 'i' || g_rt == 'f')) { falls = pct(50); }
+    elif (o_fall == 1) { falls = pct(50); }
     if (falls == 0) { sw(f, F_RES, g_ret(3)); }
     sw(f, F_DEFS, g_defs);
     sw(f, F_PAIR, g_pair == 1 && small == 1);
@@ -2581,7 +2581,7 @@ fn om_call(f, a): i64 {
     if (r != 3) {
         v = 0;
         if (w(f, F_RES) != 0) { v = om(w(f, F_RES)); }
-        elif (w(f, F_RT) == '2' || w(f, F_RT) == '3') { v = o_words(3); }
+        elif (w(f, F_RT) != 'i' && w(f, F_RT) != 'f' && w(f, F_RT) != 'A') { v = o_words(5); }
     }
     var ds = w(f, F_DEFS);          # after the result, the last one first
     var di = l_len(ds) - 1;

@@ -14,7 +14,8 @@
 # by value beside an argument that writes it (only locals are passed, and no expression writes a local struct).
 #
 # coro is wide with async fns; cx has no coroutines. fall is wide with fns that reach their `}` without a
-# `return`: the value is 0 (CHANGELOG [6.8.7]; the several results' 0 is older and stands in wide too).
+# `return`: what they hand back is 0, as a number, a float or a struct (CHANGELOG [6.8.7]; the several results' 0
+# is older and stands in wide too).
 
 # ── the generator ────────────────────────────────────────────────────────────────────────
 
