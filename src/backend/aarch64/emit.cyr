@@ -3509,7 +3509,12 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     EW(S, 0x3800154C);                              # strb w12, [x10], #1
     EW(S, 0xF100056B);                              # subs x11, x11, #1
     EW(S, 0x54FFFFA1);                              # b.ne -3
-    EW(S, 0xF84003A0 | (off9 << 12));               # ldur x0,  [x29, #stash_disp]
+    return ERETPTR(S, stash_disp);
+}
+# x0 = the caller's result pointer, kept at `stash_disp` (the fn's first slot, so LDUR reaches it: checked above).
+# 6.8.7: for a fn that runs off its end too (`_fo_zero`, parse/fn/ret.cyr).
+fn ERETPTR(S, stash_disp): i64 {
+    EW(S, 0xF84003A0 | ((stash_disp & 0x1FF) << 12));   # ldur x0, [x29, #stash_disp]
     return 0;
 }
 

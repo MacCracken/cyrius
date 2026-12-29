@@ -833,9 +833,26 @@ var r = add(20, 22);   # r = 42
   over. Before 6.7.9 the brace silently ended the unit: everything after it was dropped, the build
   said OK, and in a multi-file build the lost definitions surfaced as "undefined" errors in other
   files.
-- All functions return a value (`return 0;` if nothing to return) — one value, or two or three
-  from a fn declared `: (T1, T2)` / `: (T1, T2, T3)` (see [Multi-Return](#multi-return) and
-  [Tuples](#tuples))
+- All functions return a value — one value, or two or three from a fn declared `: (T1, T2)` / `: (T1, T2, T3)`
+  (see [Multi-Return](#multi-return) and [Tuples](#tuples)).
+- **A fn that reaches its closing `}` without a `return` hands back 0** (6.8.7, the user's decision of 2026-12-29),
+  on every target and in the form its result has: 0 or 0.0, `false`, a struct or a vector with every byte 0, every
+  value of a multi-value return, both words of a `Result` / `Option` or a `dyn`. It holds for a method, a closure with
+  a `{ .. }` body, a generic's instances and an `#inline` copy, and at compile time for a `const fn`. The value of the
+  last statement is not the result:
+
+  ```cyrius
+  fn wrap(x) { inner(x); }                     # 0, whatever inner returns: write `return inner(x);`
+  fn f(a): i64 { if (a > 2) { return 7; } }    # f(5) is 7, f(1) is 0
+  ```
+
+  Through 6.8.6 it handed back whatever the result register held, so `f(1)` was 1 on x86_64 and riscv64 and 0 on
+  aarch64. ⚠ A test's `main` that ends in `var r = assert_summary(); }` therefore exits 0 whatever fails: end it in
+  `return r;`.
+  **The exception is `asm`:** a fn that holds an `asm` block and has no `return` keeps what the block leaves in the
+  result register, which is how such a fn returns its value (`fn rd(): i64 { asm { .. } }`). A `bool` fn and one
+  declared `: (T1, T2)` hand back `false` and zeroes all the same. A `#naked` fn has no end of its own: its `asm`
+  returns.
 - **`return` belongs to a fn body** (6.7.11). A `return` at top level, or in a top-level block (an
   `if`, a loop, a `switch` case), is refused: `return outside a fn body`, reported once, and the
   compile goes on to the next statement. A top-level `break`, `continue`, `defer` and `?` are

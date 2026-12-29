@@ -1,0 +1,361 @@
+# fn_end_hands_back_zero.tcyr — cross-host: a fn that reaches its closing `}` without a `return` hands back 0, in every
+# form a result has and on every target (6.8.7, the user's decision D2 of 2026-12-29). Through 6.8.6 it gave whatever
+# the result registers held: `fn f(a): i64 { if (a > 2) { g = 1; } }` was `a` on x86_64 and riscv64, 0 on aarch64.
+#
+# How: every body here ends in `_loud();`, whose last act leaves a word that is not 0 in each result register (three
+# integer ones, the float and vector ones), so the value handed back is 0 only when the compiler wrote it. A result that
+# comes back through memory is received in a frame `_dirt` has just filled. Each kind has a second row that takes its
+# `return`, so a rule written on the wrong path is red too. On 6.8.6 63 to 65 of its 122 rows are red.
+#
+# ⚠ The one exception is a row of its own: a fn that holds an `asm` block hands back what the block leaves (`param_load`
+# and the thread-local reads of lib/ rest on it). cx has no machine code to hold, so those rows run on the machines.
+# The bool fns' `false` is bool_values.tcyr's, the declared multi-value fns' zeroes multi_return.tcyr's, a coroutine's 0
+# tests/gates/frontend/coroutine_fnptr_and_completion.sh's.
+include "lib/string.cyr"
+include "lib/assert.cyr"
+include "lib/alloc.cyr"
+include "lib/str.cyr"
+include "lib/result.cyr"
+include "lib/fnptr.cyr"
+include "lib/simd.cyr"
+
+var LOUD = 0x5A5A5A5A5A5A5A5A;
+var _g = 0;
+var _gf: f64 = 0.0;
+fn _three(): (i64, i64, i64) { return (LOUD, LOUD + 1, LOUD + 2); }
+fn _fv(): f64v4 {
+    var v: f64v4;
+    store64(&v, LOUD);
+    store64(&v + 8, LOUD);
+    store64(&v + 16, LOUD);
+    store64(&v + 24, LOUD);
+    return v;
+}
+fn _loud(): (i64, i64, i64) {
+    var v: f64v4 = _fv();
+    _g = load64(&v + 24);
+    return _three();
+}
+fn _dirt(): i64 {
+    var a: i64[96];
+    var i = 0;
+    while (i < 96) { a[i] = LOUD; i = i + 1; }
+    return a[_g & 7];
+}
+
+struct One { a: i64; }
+struct Half { a: i32; b: i16; }
+struct Two { a: i64; b: i64; }
+struct Three { a: i64; b: i64; c: i64; }
+struct Big { a: i64[40]; }
+trait Shape { fn area(self): i64; }
+struct Held { d: dyn Shape; }
+impl Shape for Two { fn area(self): i64 { return self.a * self.b; } }
+
+# --- a word and a float
+fn w_i64(x): i64 { if (x > 2) { return 7; } _loud(); }
+fn w_untyped(x) { if (x > 2) { return 7; } _loud(); }
+fn w_i32(x): i32 { if (x > 2) { return 7; } _loud(); }
+fn w_only(x) { _g = x; _loud(); }
+fn w_empty(x) { }
+fn w_ptr(x): *Two { if (x > 2) { return &_g; } _loud(); }
+fn w_str(x): Str { if (x > 2) { return str_from("abc"); } _loud(); }
+fn w_cstr(x): cstring { if (x > 2) { return "abc"; } _loud(); }
+fn w_f64(x): f64 { if (x > 2) { return 1.5; } _loud(); }
+fn w_f32(x): f32 { if (x > 2) { return 1.5; } _loud(); }
+fn w_wrap(x) { w_i64(x); }
+# --- a struct in one register, in two, and through the hidden pointer
+fn s_one(x): One { if (x > 2) { var s: One; s.a = 3; return s; } _loud(); }
+fn s_half(x): Half { if (x > 2) { var s: Half; s.a = 3; s.b = 4; return s; } _loud(); }
+fn s_two(x): Two { if (x > 2) { var s: Two; s.a = 3; s.b = 4; return s; } _loud(); }
+fn s_three(x): Three { if (x > 2) { var s: Three; s.a = 3; s.b = 4; s.c = 5; return s; } _loud(); }
+fn s_big(x): Big { if (x > 2) { var s: Big; s.a[39] = 9; return s; } _loud(); }
+fn s_dyn(x, p: *Two): dyn Shape { if (x > 2) { return p; } _loud(); }
+# --- a vector
+fn v_f64v2(x): f64v2 { if (x > 2) { return f64v2_splat(2.5); } _loud(); }
+fn v_f32v4(x): f32v4 { if (x > 2) { return f32v4_splat(f32_from(2.5)); } _loud(); }
+fn v_i32v4(x): i32v4 { if (x > 2) { return i32v4_splat(6); } _loud(); }
+fn v_f64v4(x): f64v4 { if (x > 2) { return _fv(); } _loud(); }
+# --- several values, not declared
+fn m_res(x): Result { if (x > 2) { return Err(7); } _loud(); }
+fn m_opt(x): Option { _loud(); }
+fn m_err(x) { if (x > 2) { return Err(7); } _loud(); }
+fn m_two(x) { if (x > 2) { return (1, 2); } _loud(); }
+fn m_ret2(x) { if (x > 2) { ret2(1, 2); } _loud(); }
+fn m_three(x): i64 { if (x > 2) { return (1, 2, 3); } _loud(); }
+fn m_fwd(x) { if (x > 2) { return m_two(x); } _loud(); }
+fn m_ptr(x) { if (x > 2) { return fncall1(&m_two, x); } _loud(); }
+fn m_quest(x): Result { if (x > 2) { var v = m_res(x)?; _g = v; } _loud(); }
+fn m_none(x) { var k = x; m_two(k); }
+fn m_f64(x): f64 { if (x > 2) { return (1.5, 2.5); } _loud(); }
+# --- a method, a generic's instances
+fn Two_word(self: *Two, x): i64 { if (x > 2) { return self.a; } _loud(); }
+fn Two_dup(self: *Two, x): Two { if (x > 2) { return *self; } _loud(); }
+fn g_t<T>(v: T, x): T { if (x > 2) { return v; } _loud(); }
+# --- replayed at the call
+#inline
+fn i_word(x) { if (x > 2) { return 7; } _g = x; }
+#inline
+fn i_f64(x): f64 { if (x > 2) { return 1.5; } _g = x; }
+#inline
+fn i_two(x): Two { if (x > 2) { var s: Two; s.a = 3; s.b = 4; return s; } _g = x; }
+#inline
+fn i_three(x): Three { if (x > 2) { var s: Three; s.a = 3; s.b = 4; s.c = 5; return s; } _g = x; }
+#inline
+fn i_vec(x): f64v2 { if (x > 2) { return f64v2_splat(2.5); } _g = x; }
+#inline
+fn i_pair(x) { if (x > 2) { return (1, 2); } _g = x; }
+# --- a const fn, at compile time and at run time
+const fn c_end(x): i64 { if (x > 2) { return 7; } x = x + 5; }
+const C_END = c_end(1);
+# --- where the end is
+fn e_defer(x) { defer { _g = _g + 1; } if (x > 2) { return 7; } _loud(); }
+fn e_defer3(x): Three { defer { _loud(); } if (x > 2) { var s: Three; s.a = 3; s.b = 4; s.c = 5; return s; } _loud(); }
+fn e_secret(x) { secret var k: i64[2]; store64(&k, LOUD); if (x > 2) { return 7; } _loud(); }
+fn e_while(x) { var i = 0; while (i < 3) { if (i == x) { return 7; } i = i + 1; _loud(); } }
+fn e_for(x) { for i in 0..3 { if (i == x) { return 7; } _loud(); } }
+fn e_break(x) { while (1) { if (x == 1) { return 7; } _loud(); break; } }
+fn e_dowhile(x) { do { if (x == 1) { return 7; } _loud(); } while (x > 5); }
+fn e_switch(x) { switch (x) { case 1: return 7; case 2: _loud(); default: _loud(); } }
+fn e_swret(x) { switch (x) { case 1: return 7; case 2: return 8; } }
+fn e_elif(x) { if (x == 1) { return 7; } elif (x == 2) { return 8; } }
+fn e_else(x) { if (x == 1) { return 7; } else { _loud(); } }
+fn e_block(x) { { if (x == 1) { return 7; } _loud(); } }
+fn e_tail(n, x) { if (n > 0) { return e_tail(n - 1, x); } _loud(); }
+fn e_loop_tail(x) { var i = 0; while (i < 3) { if (i == x) { return w_i64(9); } i = i + 1; } _loud(); }
+fn e_all(x) { if (x == 1) { return 7; } elif (x == 2) { return 8; } else { return 9; } }
+fn e_ever(x) { while (1) { x = x + 1; if (x > 9) { return x; } } }
+# --- an `asm` block leaves the result; one in a closure is the closure's
+fn a_asm(x): i64 {
+    _g = x;
+    #ifdef CYRIUS_ARCH_X86
+    asm { 0xB8; 0x2A; 0x00; 0x00; 0x00; }   # mov eax, 42
+    #endif
+    #ifdef CYRIUS_ARCH_AARCH64
+    asm { 0x40; 0x05; 0x80; 0xD2; }         # mov x0, #42
+    #endif
+    #ifdef CYRIUS_ARCH_RISCV64
+    asm { 0x13; 0x05; 0xA0; 0x02; }         # li a0, 42
+    #endif
+}
+fn a_nested(x) {
+    var c = |y| {
+        #ifdef CYRIUS_ARCH_X86
+        asm { 0xB8; 0x2A; 0x00; 0x00; 0x00; }
+        #endif
+        #ifdef CYRIUS_ARCH_AARCH64
+        asm { 0x40; 0x05; 0x80; 0xD2; }
+        #endif
+        #ifdef CYRIUS_ARCH_RISCV64
+        asm { 0x13; 0x05; 0xA0; 0x02; }
+        #endif
+    };
+    _g = callptr(c, x);
+    _three();
+}
+
+# The results that come back through memory, received in a frame that is not clean.
+fn r_one(x): i64 { var s: One = s_one(x); return s.a; }
+fn r_half(x): i64 { var s: Half = s_half(x); return s.a * 10 + s.b; }
+fn r_two(x): i64 { var s: Two = s_two(x); return s.a * 10 + s.b; }
+fn r_three(x): i64 { var s: Three = s_three(x); return s.a * 100 + s.b * 10 + s.c; }
+fn r_big(x): i64 {
+    var s: Big = s_big(x);
+    if (x > 2) { return s.a[39]; }
+    var i = 0;
+    var n = 0;
+    while (i < 40) { if (s.a[i] != 0) { n = n + 1; } i = i + 1; }
+    return n;
+}
+fn r_dyn(x): i64 {
+    var t: Two;
+    t.a = 6; t.b = 7;
+    var d: dyn Shape = &t;
+    var h = Held { d };
+    h.d = s_dyn(x, &t);
+    if (x > 2) { return h.d.area(); }
+    return load64(&h) | load64(&h + 8);
+}
+fn _v2(p): i64 { return load64(p) | load64(p + 8); }
+fn r_f64v2(x): i64 { var v: f64v2 = v_f64v2(x); return _v2(&v); }
+fn r_f32v4(x): i64 { var v: f32v4 = v_f32v4(x); return _v2(&v); }
+fn r_i32v4(x): i64 { var v: i32v4 = v_i32v4(x); return _v2(&v); }
+fn r_f64v4(x): i64 { var v: f64v4 = v_f64v4(x); return _v2(&v) | _v2(&v + 16); }
+fn r_dup(x): i64 { var t: Two; t.a = 3; t.b = 4; var s: Two = t.dup(x); return s.a * 10 + s.b; }
+fn r_gen3(x): i64 {
+    var t: Three;
+    t.a = 3;
+    t.b = 4;
+    t.c = 5;
+    var s: Three = g_t<Three>(t, x);
+    return s.a * 100 + s.b * 10 + s.c;
+}
+fn r_itwo(x): i64 { var s: Two = i_two(x); return s.a * 10 + s.b; }
+fn _three_at(p): i64 { return load64(p) * 100 + load64(p + 8) * 10 + load64(p + 16); }
+fn r_ithree(x): i64 { var s: Three = i_three(x); return _three_at(&s); }   # `&s`: in memory, where _dirt was
+fn r_ivec(x): i64 { var v: f64v2 = i_vec(x); return _v2(&v); }
+fn r_defer3(x): i64 { var s: Three = e_defer3(x); return s.a * 100 + s.b * 10 + s.c; }
+
+fn end_eq(got, want, what: cstring): i64 { return assert_eq(got, want, what); }
+fn words(): i64 {
+    end_eq(w_i64(0), 0, "i64");                 end_eq(w_i64(3), 7, "i64, its return");
+    end_eq(w_untyped(0), 0, "untyped");         end_eq(w_untyped(3), 7, "untyped, its return");
+    end_eq(w_i32(0), 0, "i32");                 end_eq(w_i32(3), 7, "i32, its return");
+    end_eq(w_only(5), 0, "a fn with no return at all");
+    _loud();
+    end_eq(w_empty(5), 0, "an empty body");
+    end_eq(w_ptr(0), 0, "*T");                  end_eq(w_ptr(3), &_g, "*T, its return");
+    end_eq(w_str(0), 0, "Str");                 end_eq(str_len(w_str(3)), 3, "Str, its return");
+    end_eq(w_cstr(0), 0, "cstring");            end_eq(strlen(w_cstr(3)), 3, "cstring, its return");
+    end_eq(w_f64(0), 0, "f64");                 end_eq(w_f64(3), 1.5, "f64, its return");
+    var h: f32 = w_f32(0);
+    end_eq(load32(&h), 0, "f32");
+    h = w_f32(3);
+    end_eq(load32(&h), 0x3FC00000, "f32, its return");
+    end_eq(w_wrap(3), 0, "a call as the last statement is not the result");
+    return 0;
+}
+fn structs(): i64 {
+    _dirt(); end_eq(r_one(0), 0, "a struct of 8 bytes");      end_eq(r_one(3), 3, "a struct of 8 bytes, its return");
+    _dirt(); end_eq(r_half(0), 0, "a struct of narrow fields");
+    end_eq(r_half(3), 34, "a struct of narrow fields, its return");
+    _dirt(); end_eq(r_two(0), 0, "a struct in two registers");
+    end_eq(r_two(3), 34, "a struct in two registers, its return");
+    _dirt(); end_eq(r_three(0), 0, "a struct through the hidden pointer");
+    end_eq(r_three(3), 345, "a struct through the hidden pointer, its return");
+    _dirt(); end_eq(r_big(0), 0, "a struct of 320 bytes, the words that are not 0");
+    end_eq(r_big(3), 9, "a struct of 320 bytes, its return");
+    #ifdef CYRIUS_ARCH_X86
+    var b: Three;
+    var fp = &s_three;   # the result pointer is the first argument there, and the call's value
+    end_eq(fncall2(fp, &b, 0), &b, "the hidden pointer comes back");
+    #endif
+    _dirt(); end_eq(r_dyn(0), 0, "dyn");                       end_eq(r_dyn(3), 42, "dyn, its return");
+    return 0;
+}
+fn vectors(): i64 {
+    _dirt(); _loud(); end_eq(r_f64v2(0), 0, "f64v2"); end_eq(r_f64v2(3), 2.5, "f64v2, its return");
+    _dirt(); _loud(); end_eq(r_f32v4(0), 0, "f32v4"); end_eq(r_f32v4(3), 0x4020000040200000, "f32v4, its return");
+    _dirt(); _loud(); end_eq(r_i32v4(0), 0, "i32v4"); end_eq(r_i32v4(3), 0x600000006, "i32v4, its return");
+    _dirt(); _loud(); end_eq(r_f64v4(0), 0, "f64v4"); end_eq(r_f64v4(3), LOUD, "f64v4, its return");
+    return 0;
+}
+fn several(): i64 {
+    var t, p = m_res(0);
+    end_eq(t, 0, "Result, the tag");             end_eq(p, 0, "Result, the payload");
+    t, p = m_res(3);
+    end_eq(p, 7, "Result, its return");
+    t, p = m_opt(0);
+    end_eq(t | p, 0, "Option, a fn with no return at all");
+    t, p = m_err(0);
+    end_eq(t | p, 0, "a `: stack` value, not declared");
+    var a, b = m_two(0);
+    end_eq(a, 0, "return (a, b), the first");    end_eq(b, 0, "return (a, b), the second");
+    a, b = m_two(3);
+    end_eq(a * 10 + b, 12, "return (a, b), its return");
+    a, b = m_ret2(0);
+    end_eq(a | b, 0, "ret2");
+    var x, y, z = m_three(0);
+    end_eq(x, 0, "three values, the first");     end_eq(y | z, 0, "three values, the others");
+    x, y, z = m_three(3);
+    end_eq(x * 100 + y * 10 + z, 123, "three values, its return");
+    a, b = m_fwd(0);
+    end_eq(a | b, 0, "a forward of two values"); a, b = m_fwd(3);
+    end_eq(a * 10 + b, 12, "a forward of two values, its return");
+    a, b = m_ptr(0);
+    end_eq(a | b, 0, "a forward through a pointer");
+    t, p = m_quest(0);
+    end_eq(t | p, 0, "a `?` in the body");
+    a, b = m_none(3);
+    end_eq(a, 0, "a call as the last statement, the first"); end_eq(b, 0, "a call as the last statement, the second");
+    a, b = m_f64(0);
+    end_eq(a | b, 0, "an f64 fn, two values");
+    return 0;
+}
+fn others(): i64 {
+    var t: Two;
+    t.a = 3; t.b = 4;
+    end_eq(t.word(0), 0, "a method");           end_eq(t.word(3), 3, "a method, its return");
+    _dirt(); end_eq(r_dup(0), 0, "a method returning a struct");
+    end_eq(r_dup(3), 34, "a method returning a struct, its return");
+    end_eq(g_t<i64>(8, 0), 0, "a generic at i64"); end_eq(g_t<i64>(8, 3), 8, "a generic at i64, its return");
+    var f: f64 = g_t<f64>(2.5, 0);
+    end_eq(load64(&f), 0, "a generic at f64");
+    f = g_t<f64>(2.5, 3);
+    end_eq(load64(&f), 2.5, "a generic at f64, its return");
+    _dirt(); end_eq(r_gen3(0), 0, "a generic at a struct"); end_eq(r_gen3(3), 345, "a generic at a struct, its return");
+    var plain = |x| { if (x > 2) { return 7; } _loud(); };
+    end_eq(callptr(plain, 0), 0, "a closure");  end_eq(callptr(plain, 3), 7, "a closure, its return");
+    var k = 40;
+    var cap = |x| { if (x > 2) { return k + 2; } _loud(); };
+    end_eq(callptr(cap, 0), 0, "a closure with a capture");
+    end_eq(callptr(cap, 3), 42, "a closure with a capture, its return");
+    var ex = |x| x + 1;
+    end_eq(callptr(ex, 3), 4, "a closure's expression is its value");
+    _loud(); end_eq(i_word(1), 0, "#inline");   end_eq(i_word(3), 7, "#inline, its return");
+    _loud(); f = i_f64(1);
+    end_eq(load64(&f), 0, "#inline f64");
+    f = i_f64(3);
+    end_eq(load64(&f), 1.5, "#inline f64, its return");
+    _dirt(); end_eq(r_itwo(1), 0, "#inline, a struct in two registers");
+    end_eq(r_itwo(3), 34, "#inline, a struct in two registers, its return");
+    _dirt(); end_eq(r_ithree(1), 0, "#inline, a larger struct");
+    end_eq(r_ithree(3), 345, "#inline, a larger struct, its return");
+    _dirt(); _loud(); end_eq(r_ivec(1), 0, "#inline, a vector");
+    end_eq(r_ivec(3), 2.5, "#inline, a vector, its return");
+    _loud();
+    var a, b = i_pair(1);
+    end_eq(a | b, 0, "#inline, two values");
+    a, b = i_pair(3);
+    end_eq(a * 10 + b, 12, "#inline, two values, its return");
+    return 0;
+}
+fn ends(): i64 {
+    _g = 0;
+    end_eq(e_defer(0), 0, "a defer");           end_eq(_g, LOUD + 1, "a defer, its block ran");
+    end_eq(e_defer(3), 7, "a defer, its return");
+    _dirt(); end_eq(r_defer3(0), 0, "a defer and a struct");
+    end_eq(r_defer3(3), 345, "a defer and a struct, its return");
+    end_eq(e_secret(0), 0, "a secret var");     end_eq(e_secret(3), 7, "a secret var, its return");
+    end_eq(e_while(9), 0, "behind a while");    end_eq(e_while(1), 7, "behind a while, its return");
+    end_eq(e_for(9), 0, "behind a for");        end_eq(e_for(1), 7, "behind a for, its return");
+    end_eq(e_break(0), 0, "behind a break");    end_eq(e_break(1), 7, "behind a break, its return");
+    end_eq(e_dowhile(0), 0, "behind a do");     end_eq(e_dowhile(1), 7, "behind a do, its return");
+    end_eq(e_switch(2), 0, "behind a case");    end_eq(e_switch(5), 0, "behind a default");
+    end_eq(e_switch(1), 7, "behind a switch, its return");
+    end_eq(e_swret(LOUD), 0, "no case taken");  end_eq(e_swret(2), 8, "no case taken, its return");
+    end_eq(e_elif(LOUD), 0, "no arm taken");    end_eq(e_elif(2), 8, "no arm taken, its return");
+    end_eq(e_else(5), 0, "behind an else");     end_eq(e_else(1), 7, "behind an else, its return");
+    end_eq(e_block(5), 0, "behind a block");    end_eq(e_block(1), 7, "behind a block, its return");
+    end_eq(e_tail(4, 1), 0, "through a tail call");
+    end_eq(e_loop_tail(9), 0, "past a tail call in a loop");
+    end_eq(e_loop_tail(1), 7, "past a tail call in a loop, its return");
+    end_eq(C_END, 0, "a const fn at compile time"); end_eq(c_end(1), 0, "a const fn at run time");
+    end_eq(e_all(1) + e_all(2) * 10 + e_all(3) * 100, 987, "every arm returns");
+    end_eq(e_ever(5), 10, "a loop left only by its return");
+    return 0;
+}
+fn blocks(): i64 {
+    #ifndef CYRIUS_TARGET_CX
+    end_eq(a_asm(5), 42, "an asm block leaves the result");
+    end_eq(a_nested(5), 0, "an asm block in a closure is not the fn's");
+    end_eq(_g, 42, "... and leaves the closure's result");
+    #endif
+    return 0;
+}
+
+fn main() {
+    alloc_init();
+    test_group("the end of a body");
+    words();
+    structs();
+    vectors();
+    several();
+    others();
+    ends();
+    blocks();
+    var r = assert_summary();
+    return r;
+}
+var r = main();
+syscall(60, r);

@@ -583,8 +583,9 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 # A larger struct is returned through the caller's pointer, kept at `stash_disp` from s0: `aligned` bytes, a multiple of
 # 8, copied from `src_disp` to where it points. The pointer is the call's value, so it stays in a0. Up to eight words go
 # one after the other, more in a loop: a1 and a2 the two places, a3 the source's end. CHANGELOG [6.8.2]
+fn ERETPTR(S, stash_disp): i64 { return _rv_ld(S, 10, 8, stash_disp); }
 fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
-    _rv_ld(S, 10, 8, stash_disp);
+    ERETPTR(S, stash_disp);
     if (aligned <= 64) {
         var i = 0;
         while (i < aligned) {

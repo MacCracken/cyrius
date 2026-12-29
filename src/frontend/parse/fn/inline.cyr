@@ -10,7 +10,7 @@
 # (`_inl_bind_param`). The context names are resolved in is the fn's too (`_inl_ctx`).
 #   words: 0 flags (1 it asked: `#inline`, or a derived accessor; 2 its body makes a tail call), 1 the parameters, 2 their
 #   frame slots, 3 the frame slots and 4 the jump targets its body took, 5 `_cur_iself_sid`, 6 `_impl_tnoff`, 7 GMOD, 8 `_cur_ii`,
-#   9 `_fs_ever`;
+#   9 `_fs_ever`, 10 its end (`_fo_k`, 6.8.7);
 #   then from word 12, 8 for each parameter: 0 its name, 1 its width in slots, 2 its SLTYPE, 3 its slot's marks (GLMARKS), 4 its slice-width word
 #   (a pointer's step, a narrow integer's sign), 5 a declared scalar's name (`_dsc_tn`), 6 its slot from the first, 7 the
 #   slot its address arrives in when it is a struct the prologue copies (6.8.0), else -1.
@@ -144,7 +144,7 @@ fn _inl_ctx_end(S, b): i64 {
 # back, so it holds on every target. It is the last one when the cursor, past its `;`, is on the body's own `}`
 # (`_inl_end`) and the statement is written directly in the body (`_inl_rd`): a `return` under an `if` with no braces
 # may end there too, and keeps its jump. `_inl_tail` then says no path runs off the body's end, and the zeroes a
-# fall-through gives (`_bx_falloff_fi`, `_mret_falloff_fi`) must not follow the value. CHANGELOG [6.7.23]
+# fall-through gives (`_fo_inl`) must not follow the value. CHANGELOG [6.7.23]
 # The first token at or after `i` that is no attribute and no `#assert ..;`: neither makes code, so a body with one and
 # the body without it are replayed alike (a derived struct's layout check opens its first accessor).
 fn _ila_attrs(S, i): i64 {
@@ -717,8 +717,8 @@ fn _ila_close(S, r): i64 {
 # 6.7.21: the replayed fn is recorded (`_inl_rfi`) for the multi-value return that rounds an f32 instance's element
 # (`_mret_f32_round`); its single `return` rounds by `_cur_fn_ret_scalar`, carried in below as a vector class is.
 # 6.7.23: nor the caller's names — `lo` is the replay's first slot (`_inl_lo`, parse/state.cyr) — nor its context
-# (`_inl_ctx`). `ilr` is the record of its arguments read in place, or 0; the result is 1 when its last statement
-# returned (`_rp_jmp`).
+# (`_inl_ctx`). `ilr` is the record of its arguments read in place, or 0. A body that can run off its end hands back 0
+# there, in its own class (`_fo_inl`, 6.8.7).
 # ⛔ 6.7.23 — AND ITS FRAME'S ADDRESSES ARE ITS OWN. `&r` of the body's local, `&x` of its parameter, or a struct temp it
 # passes on set `_fn_local_addr`, which says an address in THIS frame may have escaped: every later tail call of the
 # caller became an ordinary one, so `var y = pk(acc); return loop1(n - 1, y);` overflowed the stack a million levels deep
@@ -793,7 +793,7 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
         if (GFRS(S, fi) != rs) { if (_cur_fn_ret_scalar == rs) { _cur_fn_ret_scalar = 0; } }
     }
     _cov_body(S, fi, 0 - 1);
-    var tail = _inl_tail;
+    if (_inl_tail == 0) { _fo_inl(S, fi); }   # 6.8.7: the body can run off its end, and hands back 0
     _inl_end = sie;
     _inl_rd = sir;
     _inl_tail = sit;
@@ -813,7 +813,7 @@ fn _inl_replay_body(S, fi, lo, ilr): i64 {
     if (pn == 1) { _panic = 1; }
     _ila_close(S, ilr);
     _fnst_get_val(&vb);
-    return tail;
+    return 0;
 }
 
 # ⛔ 6.7.23 — A REPLAYED `return` IS ITS OWN FN'S, WHERE THAT FN RETURNS A STRUCT OF ONE WORD. The caller's class was
@@ -1703,13 +1703,9 @@ fn _inl_body(S, fi, lo, ilr, g0, g1): i64 {
     # 6.7.21 (D8): its `return` rounds; 6.7.23 (D2): a `: f64` one's widens
     if (cfrs == 0 - 10 || cfrs == 0 - 9) { _cur_fn_ret_scalar = cfrs; }
     STI(S, GFBS(S, fi));
-    var tail = _inl_replay_body(S, fi, lo, ilr);   # 6.7.10 (P5-B): the coverage hit, then PARSE_PROG
+    _inl_replay_body(S, fi, lo, ilr);   # 6.7.10 (P5-B): the coverage hit, then PARSE_PROG
     _cur_fn_ret_scalar = rs;
     _inl_scope_end(S, dep);   # 6.7.14: + the replay's local consts
-    if (tail == 0) {   # 6.7.23: the body can run off its end
-        _bx_falloff_fi(S, fi);   # 6.7.3: an inlined bool callee off its end is `false` too
-        _mret_falloff_fi(S, fi);   # 6.7.13 (D28 C): a declared multi-value one's values 0
-    }
     var e = vec_len(rp_vec);
     var i = rpc;
     while (i < e) {
@@ -1856,6 +1852,7 @@ fn _inl_auto(S, fi, pc, is_async, rec): i64 {
 # an `async fn`'s written name.
 fn _inl_decide(S, fi, pc, is_async, rec, ask, anoff): i64 {
     if (rec == 0) { return 0; }
+    store64(rec + 80, _fo_k);   # 6.8.7
     SFBE(S, fi, GTI(S));
     SFINL(S, fi, 0);
     if (_inl_w(rec, 1) < 0) { if (pc <= 6) { if (ask == 1) { _inl_warn(S, 3, anoff); } return 0; } }

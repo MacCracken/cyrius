@@ -1054,8 +1054,12 @@ fn PARSE_STRUCT_INIT(S, noff, sid): i64 {
 fn _sl_zero_slots(S, named, nslots): i64 {
     EMOVI(S, 0);
     EFLADDR_X1(S, named);
+    return _sl_zero_words(S, nslots);
+}
+# ... `n` words of the accumulator's 0 from the address in the second register up.
+fn _sl_zero_words(S, n): i64 {
     var k = 0;
-    while (k < nslots) {
+    while (k < n) {
         if (k > 0) { EADDIMM_X1(S, 8); }
         ESTOC(S);
         k = k + 1;

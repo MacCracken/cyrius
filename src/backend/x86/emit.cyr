@@ -1135,12 +1135,21 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     EB(S, 0xF3); EB(S, 0xA4);   # rep movsb
     EB(S, 0x5F);                                    # pop rdi
     EB(S, 0x5E);                                    # pop rsi
-    # mov rax, [rbp + stash_disp]   (rep movsb advanced rdi)
+    return _retptr_load(S, stash_disp);   # rep movsb advanced rdi
+}
+# rax = the caller's result pointer, kept at `stash_disp`: mov rax, [rbp + stash_disp]. 6.8.7: for a fn that runs off
+# its end too (`_fo_zero`, parse/fn/ret.cyr).
+fn _retptr_load(S, stash_disp): i64 {
     EB(S, 0x48); EB(S, 0x8B); EB(S, 0x85);
     var a3 = _codebuf_base + GCP(S);
     S64(a3, (L64(a3) >> 32 << 32) | (stash_disp & 0xFFFFFFFF));
     SCP(S, GCP(S) + 4);
     return 0;
+}
+fn ERETPTR(S, stash_disp): i64 {
+    _IR_REC0(S, IR_RAW_EMIT);
+    _flags_reflect_rax = 0;
+    return _retptr_load(S, stash_disp);
 }
 
 # emit var addr: rax = &var (object mode: LEA rax,[rip+disp32], else: MOV rax,imm64)

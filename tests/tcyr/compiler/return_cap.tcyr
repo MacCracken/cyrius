@@ -117,4 +117,5 @@ fn main() {
     assert_eq(dispatch_100(99), 99 * 7 % 991, "last branch (>64 — pre-v5.10.6 cap)");
     assert_eq(dispatch_100(100), 0 - 1, "out-of-range fallthrough");
     var r = assert_summary();
+    return r;
 }

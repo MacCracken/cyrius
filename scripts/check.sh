@@ -3832,6 +3832,9 @@ _chk_gate "$ROOT/tests/gates/codegen/global_struct_store_width.sh"
 # filed repro, 220 rows against their 16 B twins, the compile rows, a 7 B handle ending a mapping and an
 # async body, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.
 _chk_gate "$ROOT/tests/gates/codegen/small_struct_handle_line.sh"
+# 6.8.7 — a fn that reaches its closing `}` without a `return` hands back 0 (the user's D2): every form of result, on every
+# target this box can run; nothing is written where the end cannot be reached (the clearings counted in the x86 bytes).
+_chk_gate "$ROOT/tests/gates/codegen/fn_end_hands_back_zero.sh"
 # 6.7.14 — a program's own `struct Result` / `Option` / `Tagged` is a plain struct (it was the stdlib's
 # handle by name: its by-value parameter took the first field, SIGSEGV), the stdlib's stay byte-identical:
 # the filed repro, the cmp rows and 29 rows, x86 / IR / DCE / aarch64 / riscv64 / cx / PE. Mutation ledger in the header.

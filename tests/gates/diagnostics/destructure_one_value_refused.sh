@@ -175,7 +175,8 @@
 # 6.7.13 (run 2026-10-15): `_cond_is_one` without its `true` arm -> while_true_end, dowhile_true_end,
 # while_true_top and cnt_while_true build (tuple_checked.sh R16x-true too).
 # 6.7.13 (run 2026-10-15): `_mret_falloff` answering 0 -> fall_off_2, fall_off_3, fall_off_defer, fall_off_f64
-# read the stale registers (77, 9, 9, 9); `_mret_falloff_fi` answering 0 -> fall_off_inline (117: 40 + 77).
+# read the stale registers (77, 9, 9, 9); `_mret_falloff_fi` answering 0 -> fall_off_inline (117: 40 + 77). Since 6.8.7
+# `_fo_def` and `_fo_inl` (parse/fn/ret.cyr) clear them, in every fn: tests/data/mutants/fn_end.txt.
 # 6.7.13 (run 2026-10-15): `_prescan_ret_arity` recording nothing for a scalar-declared fn -> sc_count3,
 # sc_f64_count3, sc_tup3 build (the rows pin D23 B's count, which that record carries).
 # 6.7.13 (run 2026-10-15): `_ret2_in3` answering 0 at once -> ret2_in_3, ret2_in_3_gen build, ret2_in_3_next
@@ -244,8 +245,8 @@ runs declared 'fn two(): (i64, i64) { return (4, 2); }\nvar a, b = two();\nfn f(
 runs forward_wrap 'fn w(x) { return two(x); }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\nfn two(x) { return (x, x + 5); }\n' 27
 runs result   'include "lib/result.cyr"\nfn mk(x): Result { if (x > 0) { return Ok(x); } return Err(1); }\nfn f(): i64 {\n    var t, v = mk(9);\n    return t * 10 + v;\n}\nsyscall(60, f());\n' 9
 runs stack_enum 'enum E: stack { A(v); B(v); }\nfn mk(x) { return A(x); }\nfn f(): i64 {\n    var t, v = mk(7);\n    return t * 10 + v;\n}\nsyscall(60, f());\n' 7
-# A body that falls off its end returns what its last statement left: here two()'s pair.
-runs falls_off 'fn two(x) { return (x, x + 5); }\nfn w(x) { var k = x; two(k); }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\n' 27
+# A body that falls off its end hands back (0, 0): through 6.8.6 what its last statement left, here two()'s pair.
+runs falls_off 'fn two(x) { return (x, x + 5); }\nfn w(x) { var k = x; two(k); }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b + 3;\n}\nsyscall(60, f());\n' 3
 runs pair_struct 'struct Q { a; b; }\nfn mq(x): Q { var q: Q; q.a = x; q.b = x + 1; return q; }\nfn f(): i64 {\n    var a, b = mq(3);\n    return a * 10 + b;\n}\nsyscall(60, f());\n' 34
 
 echo "axis 3 - a body ending in an infinite loop is proved one value:"
@@ -256,19 +257,19 @@ refused loop_top   "fn one(x) { loop { if (x > 2) { return x; } x = x + 1; } }\n
 refused loop_nested_brk "fn one(x) { var i = 0; loop { while (i < 3) { i = i + 1; if (i == 2) { break; } } for (var k = 0; k < 3; k = k + 1) { if (k == 1) { break; } } return i + x; } }\nfn f(): i64 {\n    var a, b = one(1);\n    return b;\n}\nsyscall(60, f());\n" "$M2"
 refused loop_switch_brk "fn one(x) { var i = 0; while (1) { switch (x) { case 1: break; default: i = 1; } return i; } }\nfn f(): i64 {\n    var a, b = one(1);\n    return b;\n}\nsyscall(60, f());\n" "$M2"
 TWO5='fn two(x) { return (x, x + 5); }\n'
-# A loop a `break` leaves, as the body's last statement: the body falls off its end with the pair
-# two() left (each loop also holds a `return`, so only the break keeps it unproved).
-runs loop_brk  "${TWO5}fn w(x) { loop { if (x > 0) { two(x); break; } return x; } }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\n" 27
-runs do_brk    "${TWO5}fn w(x) { var i = 0; do { i = i + 1; if (i > 50) { return i; } if (i > 2) { two(x); break; } } while (1); }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\n" 27
-runs while_do_brk "${TWO5}fn w(x) { var i = 0; while (1) { do { i = i + 1; } while (i < 3); if (i > x) { two(x); break; } return i; } }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\n"  27
+# A loop a `break` leaves, as the body's last statement: the body falls off its end, so it is not proved one value and
+# hands back (0, 0) (each loop also holds a `return`, so only the break keeps it unproved).
+runs loop_brk  "${TWO5}fn w(x) { loop { if (x > 0) { two(x); break; } return x; } }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b + 3;\n}\nsyscall(60, f());\n" 3
+runs do_brk    "${TWO5}fn w(x) { var i = 0; do { i = i + 1; if (i > 50) { return i; } if (i > 2) { two(x); break; } } while (1); }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b + 3;\n}\nsyscall(60, f());\n" 3
+runs while_do_brk "${TWO5}fn w(x) { var i = 0; while (1) { do { i = i + 1; } while (i < 3); if (i > x) { two(x); break; } return i; } }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b + 3;\n}\nsyscall(60, f());\n"  3
 runs loop_fwd  "${TWO5}fn w(x) { loop { return two(x); } }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\n" 27
 # 6.7.13 (D27 A): the `true` spellings — both repros verbatim (seeded: they read h's 77), top level, and a loop
-# a `break` leaves (still silent).
+# a `break` leaves (still accepted).
 refused while_true_end "fn h(): (i64, i64, i64) { return (1, 77, 88); }\nfn one(x) { while (true) { return x + 1; } }\nfn main(): i64 { var x, y, w = h(); var a, b = one(1); return b; }\nvar r = main(); syscall(60, r);\n" "3:48: multi-value destructure $M2"
 refused dowhile_true_end "fn h(): (i64, i64, i64) { return (1, 77, 88); }\nfn one(x) { do { if (x > 0) { return x + 1; } x = x + 1; } while (true); }\nfn main(): i64 { var x, y, w = h(); var a, b = one(1); return b; }\nvar r = main(); syscall(60, r);\n" "3:48: multi-value destructure $M2"
 refused while_true_top "fn one(x) { while (true) { if (x > 2) { return x; } x = x + 1; } }\nvar a, b = one(1);\nsyscall(60, a + b);\n" "$M2"
-runs while_true_brk "${TWO5}fn w(x) { while (true) { if (x > 0) { two(x); break; } return x; } }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\n" 27
-runs dowhile_true_brk "${TWO5}fn w(x) { do { if (x > 0) { two(x); break; } return x; } while (true); }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b;\n}\nsyscall(60, f());\n" 27
+runs while_true_brk "${TWO5}fn w(x) { while (true) { if (x > 0) { two(x); break; } return x; } }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b + 3;\n}\nsyscall(60, f());\n" 3
+runs dowhile_true_brk "${TWO5}fn w(x) { do { if (x > 0) { two(x); break; } return x; } while (true); }\nfn f(): i64 {\n    var a, b = w(2);\n    return a * 10 + b + 3;\n}\nsyscall(60, f());\n" 3
 
 echo "axis 4 - an undeclared fn's provable count is checked as a declared one:"
 DM='fn dm(a, b) { return (a / b, a % b); }\n'
@@ -291,7 +292,7 @@ runs cnt_three    "${H3}fn f(): i64 {\n    var q, r, s = h3(1);\n    return q * 
 runs cnt_top      "${DM}var q, r = dm(17, 5);\nsyscall(60, q * 10 + r);\n" 32
 # Mixed arities and a body that can fall off its end (here with h3's three values) record nothing.
 runs cnt_mixed    "fn mix(a) { if (a > 0) { return (a, 1); } return (a, 2, 3); }\nfn f(): i64 {\n    var q, r = mix(4);\n    return q * 10 + r;\n}\nsyscall(60, f());\n" 41
-runs cnt_falls_off "${H3}fn w(x) { if (x > 5) { return (x, 1); } h3(x); }\nfn f(): i64 {\n    var q, r, s = w(1);\n    return q * 100 + r * 10 + s;\n}\nsyscall(60, f());\n" 123
+runs cnt_falls_off "${H3}fn w(x) { if (x > 5) { return (x, 1); } h3(x); }\nfn f(): i64 {\n    var q, r, s = w(1);\n    return q * 100 + r * 10 + s + 3;\n}\nsyscall(60, f());\n" 3
 
 echo "axis 5 - a fn declared with its values returns them:"
 R2="'f' returns 2 values - return (a, b)"

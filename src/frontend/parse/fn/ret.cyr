@@ -356,28 +356,91 @@ fn _mret_land(S): i64 {
     _rp_jmp(S);
     return 0;
 }
-# ⛔ 6.7.13 — OFF THE END OF A FN DECLARED `: (T1, T2[, T3])` EVERY VALUE IS 0 (D28 C, the user's
-# decision, 2026-10-15), the multi-value twin of a bool fn's `false` (6.7.3, `_bx_falloff`): rax, rdx[,
-# r3] = 0 on the fall-through path only — every `return` jumps past it to the landing. A body that
-# reached its `}` handed the caller's `var a, b = f(0);` whatever an earlier call left in the second
-# (and third) register. The #inline replay of such a callee lands the same way (`_mret_falloff_fi`, the
-# CALLEE's fi); a #naked body is its own exit. CHANGELOG [6.7.13]
-fn _mret_falloff(S): i64 {
-    if (_cur_fn_ret_scalar != MULTIRET_SID) { return 0; }
-    if (_cur_fn_naked == 1) { return 0; }
-    return _mret_zero(S, _cur_fn_ix);
-}
-fn _mret_falloff_fi(S, fi): i64 {
-    if (GFRS(S, fi) != MULTIRET_SID) { return 0; }
-    return _mret_zero(S, fi);
-}
-fn _mret_zero(S, fi): i64 {
-    if (fi < 0) { return 0; }
-    EMOVI(S, 0);
-    if (GFRN(S, fi) == 3) { EMOVR3RAX(S); }
-    EMOVRDXRAX(S);
+# ⛔ 6.8.7 — A FN THAT REACHES ITS CLOSING `}` HANDS BACK 0, ON EVERY TARGET (D2, the user's decision, 2026-12-29).
+# `fn f(a): i64 { if (a > 2) { g = 1; } }` gave what the accumulator held: `a` on x86_64 and riscv64, 0 on aarch64, and
+# another word whenever the code before the `}` changed. A bool fn (6.7.3: `false`) and a fn declared `: (T1, T2[, T3])`
+# (6.7.13, D28 C: every value 0) had the rule; now every fn, method, closure with a block body, generic instance and
+# `#inline` copy has it, in the form its result has:
+#   - a word (an integer, a pointer, a handle, a struct of 8 bytes or less) and a float: 0; the float's is boxed at the
+#     landing (`_ret_box_f64`), so it is 0.0. A fn that returns no struct may hand back several values, declared or
+#     not (`var a, b = f(0);`), so the second and the third are 0 too: `fn w(x) { two(x); }` is (0, 0), not two's;
+#   - a struct of 9 to 16 bytes and a `dyn`: both registers;
+#   - a larger struct, and a vector on Win64: every byte behind the result pointer, which stays the call's value;
+#   - a vector: its registers.
+# Three kinds are not touched. A fn that holds an `asm` block keeps what the block leaves: `fn rd(): i64 { asm { .. } }`
+# with its result in the accumulator is the language's own way to write one (`param_load`, lib/'s thread-local reads);
+# a bool or a declared multi-value one is cleared, as before. A `#naked` fn has no end of its own. A coroutine
+# completes with 0 by its own path (`_fn_coro_dispatch`).
+# Written only where the end can be reached (`_fo_end`), before the landing, which every `return` jumps to: nearly every
+# fn ends in a `return`, and pays nothing. CHANGELOG [6.7.3], [6.7.13], [6.8.7]
+var _fo_asm = 0;       # 1 = an `asm` block was written in the fn being parsed (not in a closure inside it)
+var _fo_k = 0;         # 1 = its end can be reached (`_fo_end`)
+var _fo_rti = 0 - 1;   # the token after the last `return` parsed, and `_rdepth` there
+var _fo_rrd = 0;
+fn _fo_start(): i64 {
+    _fo_asm = 0;
+    _fo_k = 0;
+    _fo_rti = 0 - 1;
     return 0;
 }
+# At the `}` of the body whose `{` is token `o`: `_fo_k`. The end cannot be reached when the last statement written
+# directly in the body is a `return` (as `_rp_jmp` tells it for a replay), or when the body is left only through
+# exits by its tokens (`_ar_exits`: an if / elif / else whose every arm ends in one, a loop no `break` leaves). Any
+# other end is taken for reachable: some bytes that never run are the cost of a doubt.
+fn _fo_end(S, o): i64 {
+    _fo_k = 0;
+    if (_cur_fn_naked == 1) { return 0; }
+    if (_fo_rti >= 0) { if (_fo_rrd == _rdepth + 1) { if (_ila_attrs(S, _fo_rti) == GTI(S)) { return 0; } } }
+    if (_ar_exits(S, o, GTI(S)) == 1) { return 0; }
+    _fo_k = 1;
+    return 0;
+}
+# At a definition's end, before its defers and its return landing.
+fn _fo_def(S): i64 {
+    if (_fo_k == 0) { return 0; }
+    if (_cur_fn_coro == 1) { return 0; }
+    if (_fo_asm == 1) { if (_cur_fn_ret_scalar != MULTIRET_SID) { if (_bx_cur_is_bool(S) == 0) { return 0; } } }
+    return _fo_zero(S, _cur_fn_ret_scalar);
+}
+# At the end of a replay of fn `fi`, in the callee's return class (`_inl_replay_body`): its definition recorded its end.
+fn _fo_inl(S, fi): i64 {
+    if (_inl_w(GFINL(S, fi), 10) == 0) { return 0; }
+    return _fo_zero(S, GFRS(S, fi));
+}
+# 0 in the form of the return class at hand, `rs` the return scalar (a vector's type).
+fn _fo_zero(S, rs): i64 {
+    var vn = 0;
+    if (_is_simd_any(S, rs) == 1) { _vec_desc(S, rs); vn = GVEC_NSLOTS(S); }
+    var d = _ret_dst();
+    if (d >= 0) { return _sl_zero_slots(S, d, _fo_words(S)); }
+    if (_ret_stash() > 0) {
+        if (vn == 0) { vn = _fo_words(S); }
+        var p = 0 - (_cur_fn_regalloc * 8 + 8);
+        ERETPTR(S, p);
+        EMOVCA(S);
+        EMOVI(S, 0);
+        _sl_zero_words(S, vn);
+        ERETPTR(S, p);
+        return 0;
+    }
+    if (vn > 0) {
+        var t = _agg_temp_t(S, vn, rs);
+        _sl_zero_slots(S, t, vn);
+        if (vn == 4) { return EFLLOAD_F64V4_PAIR(S, t); }
+        return EFLLOAD_F64V2_PAIR(S, t);
+    }
+    EMOVI(S, 0);
+    if (_cur_fn_ret_pair == 1) {   # its second register: rdx, a1, r4, and x1 (with x2, EFLLOAD_STRUCT_INT_PAIR's)
+        if (_BACKEND_X86_CODE == 0) { EMOVCA(S); }
+        EMOVRDXRAX(S);
+    }
+    elif (_cur_fn_ret_sid <= 0) {
+        EMOVR3RAX(S);
+        EMOVRDXRAX(S);
+    }
+    return 0;
+}
+fn _fo_words(S): i64 { return ((STRUCTSZ(S, _cur_fn_ret_sid - 1) + 7) & (0 - 8)) / 8; }
 
 # ⛔ 6.7.13 — `ret2(a, b)` LANDS AS `return (a, b);` DOES, so it is judged where that is. Outside every
 # fn body — at top level or in a top-level block (GINFN 0) — it is refused by name, as a top-level
@@ -674,6 +737,8 @@ fn PARSE_RETURN(S): i64 {
     _prr_en = pn;
     _prr_k = pk;
     if (bad == 1) { _mret_ret_late(S, st, he, en); }
+    _fo_rti = GTI(S);   # 6.8.7: `_fo_end`
+    _fo_rrd = _rdepth;
     return 0;
 }
 # The return's arms, each a spelling it emits and leaves by (the 6.6.6 note below).
