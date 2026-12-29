@@ -73,7 +73,7 @@ fixup table (`_fx_relay`, `src/backend/x86/fixup.cyr`); the word backends have o
 (`_dce_compact_why`, `src/backend/common/runtime.cyr`). This page said that the x86_64 Mach-O had a stub table to repair. It has none:
 its data stayed behind when the code in front of it moved.
 
-`programs/cyrfmt.cyr`, bytes without and with elimination: PE 144,384 → 63,488 · x86_64 Mach-O 102,400 → 45,056 · x86_64 `--pie` 97,360 →
+`programs/cyrfmt.cyr`, bytes without and with elimination: PE 144,896 → 63,488 · x86_64 Mach-O 102,400 → 45,056 · x86_64 `--pie` 97,360 →
 43,648 · x86_64 ELF 97,360 → 43,648 · aarch64 ELF 134,224 → 68,232 · riscv64 ELF 191,568 → 80,520 · arm64 Mach-O 180,792 → 98,872. cx and
 `object;` have nothing that takes it out. The CLI eliminates by default since the same release ([roadmap.md](roadmap.md), item 5).
 

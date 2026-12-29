@@ -78,7 +78,7 @@ use the variable or the key: 6.8.5 does not know `--no-dce`.
   then, for both of its builds are the same.
 - **A program carries the `[embed]` files that it calls, and no other.** A tool that looks in the program for the bytes of one that is not called does
   not find them. `dce = false` or `--no-dce` keeps them all.
-- **The note on dead code** is one line, and stands last: *note: 85703 bytes of dead code eliminated (531 unreachable fns; CYRIUS_DCE_VERBOSE=1 to
+- **The note on dead code** is one line, and stands last: *note: 85826 bytes of dead code eliminated (533 unreachable fns; CYRIUS_DCE_VERBOSE=1 to
   list)*. A filter for `unreachable fns` takes it. One for `^note: [0-9]* unreachable fns` finds that line only where dead code is kept, or where a
   function that nothing calls has to stay (`0 bytes eliminated`). With `CYRIUS_DCE=1` there were two lines. A program that loses globals or literals
   alone has no note.

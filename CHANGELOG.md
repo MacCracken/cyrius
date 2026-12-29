@@ -191,7 +191,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   - The other verbs are `bench`, `fuzz`, `check`, `smoke`, `soak`, `doctest`, `audit` and `coverage --exec`. `cycc` alone, `cyrius package` and an
     `object;` or cx program keep the dead code as before.
   - This repository's programs, with the CLI, its benches and its fuzz harnesses are together 10.5 MB on x86_64 Linux and 41.6 with their dead code,
-    19.1 and 56.6 on aarch64, 17.7 and 79.4 on riscv64, 11.6 and 51.3 on Windows.
+    19.1 and 56.7 on aarch64, 17.7 and 79.5 on riscv64, 11.6 and 51.3 on Windows.
   - A compile takes more instructions for it: 2 % for a small program, 5 % for `cyrfmt`, 9 % for the CLI itself.
 - **`[build] dce = false`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keeps the dead code.** The variable beats the key, and the flag beats both. The
   key and the variable hold for each of these verbs (a11): `cyrius build` alone read the key, so the program that was tested was not the one that was
@@ -210,13 +210,13 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.6 says what to write in each case.
 - **An `[embed]` file that nothing calls is not in the program.** Each program and each test of a project carried every one: with a file of 50,000
   bytes the new project's program was 150,256 bytes. It is 12,792 now, as without the file.
-- **A build says one thing about its dead code** (a12): *note: 85703 bytes of dead code eliminated (531 unreachable fns; CYRIUS_DCE_VERBOSE=1 to
-  list)*. With `CYRIUS_DCE=1` it was two lines where the code went, *531 unreachable fns (85703 bytes NOPed)* and *85703 bytes of dead code
+- **A build says one thing about its dead code** (a12): *note: 85826 bytes of dead code eliminated (533 unreachable fns; CYRIUS_DCE_VERBOSE=1 to
+  list)*. With `CYRIUS_DCE=1` it was two lines where the code went, *533 unreachable fns (85826 bytes NOPed)* and *85826 bytes of dead code
   eliminated*, though nothing was filled. A filter for `unreachable fns` takes the new line too. A function that nothing calls and that has to stay is
   *0 bytes eliminated*, no longer *0 bytes NOPed*. A program that loses globals or literals alone gets no note.
 - **The note is said once the program is written, so a build that fails has none.** It stood above the error when the file was too large (over 1 GiB),
   when it could not be written, and for a syntax error in a body that nothing compiles, such as a trait's default that no `impl` takes.
-- **The map of `CYRIUS_SYMS` lists what is in the program**: 16 functions for a new project, where it had 545. A crash address belongs to the map of
+- **The map of `CYRIUS_SYMS` lists what is in the program**: 16 functions for a new project, where it had 547. A crash address belongs to the map of
   the same build. The warning of large static data counts the globals that stay, and stands above the note.
 - **The warning that a compiler table is nearly full counts dead code too.** With `CYRIUS_DCE=1`, which the CLI passes by default now, it was worked
   out after the dead code had gone. A program whose unused functions hold the literals had *warning: string_data at 86% (1822000/2097152 bytes)*
@@ -232,7 +232,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   the code kept its size; the note gave a reason. It goes from a Windows program (a UEFI application and a kernel in that format too), from an Intel
   macOS program, and on x86_64 from `--pie` and `shared;` output (a14, a15). A `shared;` object keeps every function that it exports.
   - In a default build `cyrfmt` has 63,488 bytes for Windows (144,896 at 6.8.5), 45,056 for Intel macOS (102,400) and 43,648 with `--pie` on Linux
-    (97,360). The corpus of tests is 60.2 MB for Windows and 60.9 for Intel macOS; with its dead code it is 346.9 and 272.3.
+    (97,360). The corpus of tests is 60.2 MB for Windows and 61.0 for Intel macOS; with its dead code it is 347.1 and 272.4.
   - Once the dead code has gone the image is laid out again, and every address in it is written a second time. On Intel macOS the reason that the note
     gave was wrong: nothing there is out of reach, and what crashed from 6.5.72 to 6.6.0 was data that stayed behind when the code in front of it
     moved.
@@ -280,7 +280,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   and saved registers (a17, a18). To learn which function an address belongs to, a program had to be built again with `CYRIUS_SYMS`. There are no line
   numbers yet. DUST is never loaded into memory, and `CYRIUS_DUST=0` leaves it out. cyrius ships no command that prints it:
   [fae-format.md](docs/fae-format.md) says how to look up an address and walk a stack.
-  - `cyrfmt` for agnos is 47,728 bytes as an ELF and 59,189 as a FAE file, 51,400 without DUST. With its dead code it is 253,712 and 299,748.
+  - `cyrfmt` for agnos is 47,728 bytes as an ELF and 59,189 as a FAE file, 51,400 without DUST. With its dead code it is 253,712 and 299,828.
 - **What a FAE file cannot be is an error, and the output that stood there is left alone:**
   - A name over 31 bytes or a version over 15: *the project's name is 36 bytes long: a FAE file has room for 31*. Neither is ever cut. The same for
     one that holds a control byte or is not UTF-8.
@@ -674,16 +674,16 @@ had both. Random programs found them.
 
 ### Metrics
 
-- **cycc is @CYCC@ B** (`.text` @CYCC_TEXT@), @CYCC_DELTA@ B more than 6.8.5's 3,044,160: some 21 KB of it are the writer of FAE and DUST, 29 the
-  checks and repairs of pointers, generics and closures, 8 the `switch`. `cycc-native-aarch64` is @ARM@ B (3,740,608), @ARM_RATIO@ times cycc;
-  `cycc_riscv64` @RV@ B on x86_64 (2,870,112) and @RV_NATIVE@ B as riscv64 builds itself (5,827,424); `cycc_win` @WIN@ B (3,667,968). No heap region
-  was added or moved.
-- **Speed:** a self-compile takes @SELF_MS@ ms in the recorded run on a quiet box (335 at 6.8.5). Head to head on one core, the least of 15 runs,
-  6.8.5's source takes @H2H_OLD_OLD@ ms with 6.8.5's compiler and @H2H_OLD_NEW@ with this one, and this release's own source @H2H_NEW_NEW@ ms:
-  @INSN_NEW@ M instructions, where 6.8.5's takes @INSN_OLD@ M.
+- **cycc is 3,102,672 B** (`.text` 2,963,392), 58,512 B more than 6.8.5's 3,044,160: some 21 KB of it are the writer of FAE and DUST, 29 the
+  checks and repairs of pointers, generics and closures, 8 the `switch`. `cycc-native-aarch64` is 3,740,928 B (3,740,608), 1.21 times cycc;
+  `cycc_riscv64` 2,907,232 B on x86_64 (2,870,112) and 5,901,408 B as riscv64 builds itself (5,827,424); `cycc_win` 3,734,016 B (3,667,968). No heap
+  region was added or moved.
+- **Speed:** a self-compile takes 349 ms in the recorded run on a quiet box (335 at 6.8.5). Head to head on one core, the least of 15 runs,
+  6.8.5's source takes 334 ms with 6.8.5's compiler and 338 with this one, and this release's own source 345 ms: 6,116 M instructions, where 6.8.5's
+  takes 6,004 M.
 - **`release-gate.sh` is GREEN on `@GATE@`**: the fixpoint, the seed derivation, check.sh's @SHELL@ of @SHELL@ shell gates and the driver's @DRIVER@
   rows with @SKIPS@ SKIPs, the stub sweep, and all @MUTANTS@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
-  the compiler to the same bytes on real hardware and pass the @TCYR@ files of the corpus, compiled without their dead code; what a machine cannot run
+  the compiler to the same bytes on real hardware and pass the 1,036 files of the corpus, compiled without their dead code; what a machine cannot run
   it skips by name. The commits after it change documents and the version only.
 - **Not run:** a kernel image on a board, for any target; a FAE file on hardware. The release gate runs the
   corpus without its dead code alone.
