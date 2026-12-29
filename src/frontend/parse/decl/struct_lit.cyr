@@ -257,8 +257,8 @@ fn _spi_short(S): i64 {
     _gth_close(S, w);
     return 0;
 }
-# ⛔ 6.8.6 — AT AN i64 `Bx<TT> { x, 1 }` WITH `x: T` IS SHORT OF A FIELD, AT A TT IT IS WHOLE. In a generic's base such an error is
-# held (6.8.5's D1). The `{` of the literal whose `}` is token e. CHANGELOG [6.8.6]
+# ⛔ 6.8.6 — AT AN i64 `Bx<TT> { x, 1 }` WITH `x: T` IS SHORT OF A FIELD, AT A TT IT IS WHOLE. In a generic's base such an
+# error is held (6.8.5's D1). The `{` of the literal whose `}` is token e. CHANGELOG [6.8.6]
 fn _spi_open(S, e): i64 {
     var d = 0;
     while (e > 0) {

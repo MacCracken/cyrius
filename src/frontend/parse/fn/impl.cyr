@@ -396,10 +396,10 @@ fn _mark_ptr_param(S): i64 {
     SSLICE_W(S, GFLC(S), 0 - 0x7E00 - _ps_pw(pw, pn));   # 6.7.13: a `**T`'s pointee
     return 0;
 }
-# ⛔ 6.8.6 — A GENERIC'S `p: *Two<T, Pt>` PARAMETER STEPS ITS OWN INSTANCE. The base's T was not bound yet, so the step was
-# that of Two's own base, all i64: called at an i64, `p + 1` moved 24 bytes, not 32, and `take(*p)` passed the struct's
-# first word as its address (SIGSEGV). A local's was right. The step of the type at the cursor under the binding the body
-# has (`_param_pin`, below). CHANGELOG [6.8.6]
+# ⛔ 6.8.6 — A GENERIC'S `p: *Two<T, Pt>` PARAMETER STEPS ITS OWN INSTANCE. The base's T was not bound yet, so the step
+# was that of Two's own base, all i64: called at an i64, `p + 1` moved 24 bytes, not 32, and `take(*p)` passed the
+# struct's first word as its address (SIGSEGV). A local's was right. The step of the type at the cursor under the
+# binding the body has (`_param_pin`, below). CHANGELOG [6.8.6]
 fn _param_step(S): i64 {
     if (_cur_fn_ix < 0) { return _ptr_step_peek(S, 0 - 1, 1); }
     var sv_n0 = _tp_n0; var sv_c0 = _tp_c0; var sv_n1 = _tp_n1; var sv_c1 = _tp_c1;

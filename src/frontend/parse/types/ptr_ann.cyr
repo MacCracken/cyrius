@@ -189,9 +189,9 @@ fn _ppd_say(S, kind, ti, e, ds, dd, dn): i64 {
     _gth_close(S, w);
     return 1;
 }
-# ... held (`_gth_open`), when some T makes the two one struct. 6.8.6 (the user's D1 of 6.8.5: a generic is not judged at an
-# i64 that nothing calls it at): and the refusal of a struct passed by value, copied, stored in a field, written in a
-# literal, declared from a call or returned (`_ppd_rhold`). A vector's descriptor is no struct.
+# ... held (`_gth_open`), when some T makes the two one struct. 6.8.6 (the user's D1 of 6.8.5: a generic is not judged
+# at an i64 that nothing calls it at): and the refusal of a struct passed by value, copied, stored in a field, written
+# in a literal, declared from a call; one returned asks `_rth_at`. A vector's descriptor is no struct.
 fn _ppd_hold(S, sa, ds): i64 {
     if (sa >= 2048 || ds >= 2048) { return 0; }
     if (_ppd_mend(S, sa, ds) == 1) { return _gth_open(S); }

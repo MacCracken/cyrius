@@ -683,10 +683,10 @@ fn _gs_var_sres(S, fi, i): i64 {
     _gsw_ti = i + 1;
     return 1;
 }
-# ⛔ 6.8.6 — 1 = token i opens a statement or a for step: it follows a `;` `{` `}`, OR A SWITCH LABEL. The scan's readers of a
-# store looked for the first three alone, so `case 1: y = mk();` in a generic (y a `T`) was no store to them: an i64
-# instance got the struct's first word, silently, where the same line behind another statement gives the generic no such
-# instance. CHANGELOG [6.8.6]
+# ⛔ 6.8.6 — 1 = token i opens a statement or a for step: it follows a `;` `{` `}`, OR A SWITCH LABEL. The scan's readers
+# of a store looked for the first three alone, so `case 1: y = mk();` in a generic (y a `T`) was no store to them: an
+# i64 instance got the struct's first word, silently, where the same line behind another statement gives the generic no
+# such instance. CHANGELOG [6.8.6]
 fn _gs_sopen(S, i): i64 {
     var pt = TOKTYP(S, i - 1);
     if (pt == 5 || pt == 13 || pt == 14) { return 1; }

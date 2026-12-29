@@ -1,9 +1,9 @@
-# generic_pointer_param_step.tcyr - 6.8.6 (met beside
-# docs/development/issues/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md; no issue of its own)
+# generic_pointer_param_step.tcyr - 6.8.6 (no issue of its own: met beside
+# issues/archived/2026-12-27-a-struct-over-8-bytes-is-its-first-word-behind-two-generic-calls.md)
 #
-# A GENERIC'S `p: *Two<T, Pt>` PARAMETER, CALLED AT AN i64, STEPS ITS OWN STRUCT. Through 6.8.5 it stepped the size that Two
-# has when every argument is an i64: `p + 1` moved 24 bytes, not 32, and `take(*p)` passed the struct's first word as its
-# address (SIGSEGV on every target). At any other T, and through a local, it was right.
+# A GENERIC'S `p: *Two<T, Pt>` PARAMETER, CALLED AT AN i64, STEPS ITS OWN STRUCT. Through 6.8.5 it stepped the size that
+# Two has when every argument is an i64: `p + 1` moved 24 bytes, not 32, and `take(*p)` passed the struct's first word
+# as its address (SIGSEGV on every target). At any other T, and through a local, it was right.
 # CHANGELOG [6.8.6]
 include "lib/syscalls.cyr"
 include "lib/alloc.cyr"

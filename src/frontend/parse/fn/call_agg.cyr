@@ -1067,7 +1067,7 @@ fn _return_struct_expr(S): i64 {
     var t = _sc_whole(S, st);
     if (t >= 0) { if (_sc_sid == _cur_fn_ret_sid) { return t; } }
     if (_err_n != en) { return 0; }
-    _ret_err(S, "struct-return fn: return must be a local, a global or a field of the fn's struct, or a call to a fn returning it", 112);
+    _ret_big_err(S);
     return 0;
 }
 
