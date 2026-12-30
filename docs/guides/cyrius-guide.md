@@ -7942,44 +7942,32 @@ cyrius lint src/main.cyr --strict-deferrals         # exit 2 on an UNTRACKED def
 cyrius lint --exit-with-count a.cyr b.cyr           # exit = TOTAL warnings over all files, clamped to 255
 ```
 
-`--exit-with-count` means the same thing through `cyrius lint` and through `cyrlint`: the
-warning count summed over every file, clamped to 255 (an exit code is 8 bits — 256 used to
-exit **0**). An unreadable file always forces a non-zero exit, even when the count is 0.
+`--exit-with-count` sums the warnings over every file, clamped to 255 (an exit code is 8 bits). With `--strict` beside it
+the exit code is the larger of the count and the strict verdict. An unreadable file always forces a non-zero exit. A bare
+`cyrius lint` (no file) prints its usage and exits 1.
 
-A bare `cyrius lint` (no file) prints usage and exits 1 — it does not lint the stdlib. Flags
-may appear **in any position**, an undeclared `-`-prefixed token is an error that names it, and
-every file you pass is linted (⚠ before v6.6.5 it linted the FIRST one and reported that verdict
-for the lot). See
-`docs/development/issues/archived/2026-09-16-mabda-lint-wrapper-drops-strict-deferrals.md`.
-
-**A file the compiler refuses is not linted (6.5.19).** Before its rules run, `cyrius lint` compiles the file alone —
+**A file the compiler refuses is not linted.** Before its rules run, `cyrius lint` compiles the file alone —
 no manifest, no stdlib, `--allow-undef --syntax-only` — and when the compiler refuses it, lint says *does not parse or
 compile, so lint checks were NOT run*, forwards the compiler's errors and exits 1. A module of a project is linted
-alone, so an error that only says another file of the unit is missing is not a refusal: a struct a sibling module
-declares (*no struct type in scope for ..*, a field's *unknown type '..'*, and — 6.7.20 — a type argument's, `f<Sq>(p)`,
-`var b: Bx<Sq>;`), a const or enum constant in a const context,
-a stdlib include the manifest supplies (*.. requires include "lib/math.cyr"*; a capturing closure's, an async fn's
-and `await`'s *.. needs include "lib/alloc.cyr"* / *"lib/async.cyr"*, 6.7.20; it was refused), and a trait a sibling
-declares — an `impl` of it, a bound naming it, and a bounded generic's type argument whose `impl` a sibling holds
-(6.7.20; each was refused). A real error beside one of them still refuses the file. The cost is the same for each: such
-a name misspelled (or an include left out) in a one-file project lints clean, and `cyrius build` refuses it.
+alone, so an error that only says another file of the unit is missing is not a refusal: a struct, a trait, a const or an
+enum constant that a sibling module declares, or a stdlib include the manifest supplies. A real error beside one of them
+still refuses the file. The cost: such a name misspelled (or an include left out) in a one-file project lints clean, and
+`cyrius build` refuses it.
 
-Rules: trailing whitespace, tabs, line length >120 chars, camelCase
-fn names, unclosed braces, **global-init forward-ref** (v5.7.32 —
-warns when a top-level `var X = expr;` reads a var declared LATER in
-source order whose initializer runs at startup; cyrius runs those in
-declaration order so the forward ref silently evaluates to 0 at runtime;
-a constant or an address draws none, below).
-`#skip-lint` on a line exempts it from all rules — for a line that is long
+**The rules:** trailing whitespace, tabs, line length >120 chars, blank-line runs, camelCase
+fn names, unclosed braces, a global's initializer that reads a later global, a bare array's overrun, a write's length, a
+test's lost summary, and the deferral markers. Each is below where it needs a word.
+
+`#skip-lint` on a line exempts it from every rule but the one about fn names. For a line that is long
 only because of a string literal, split the literal instead
-([string literals joined by `+`](#string-literals-joined-by--6719), 6.7.19),
-which keeps every other rule on. Brace tracking
-skips strings and comments. Identifier scanning is also string-
-literal-aware as of v5.7.36 — `var MSG = "FLAG_LATER not yet
-defined"; var FLAG_LATER = g();` does NOT trigger the forward-ref
-rule because `FLAG_LATER` is inside a `"..."` literal.
+([string literals joined by `+`](#string-literals-joined-by--6719)),
+which keeps every other rule on. The rules read strings and comments as such: what stands inside a string literal, over
+several lines too, is data.
 
-**The forward-ref rule warns only on a zero (6.8.1).** A later global whose initializer the compiler emits as data
+### A global that reads a later one
+
+Cyrius runs top-level initializers in declaration order, so a `var X = expr;` that reads a global declared LATER reads 0
+when that one's initializer runs at startup. A later global whose initializer the compiler emits as data
 holds its value from program start, and the address of a global is fixed at link time, so neither draws a warning:
 
 ```cyrius
@@ -7998,233 +7986,84 @@ var R = g();
 "Emitted as data" is the compiler's own judgement: cyrlint is built from the files the compiler folds a global's
 initializer with. It reads the constants, enums and structs of the files the linted one includes, found from the current
 directory and then beside the file; an initializer that names something it finds in neither is taken to run at startup.
+An initializer is read up to its `;`, however it wraps, and the order is that of the declarations, not of the lines.
 
-**A test's lost summary (6.8.7).** `assert_summary()` returns the number of failures. `cyrlint` names a call of it in a
+### A bare array's overrun, a write's length
+
+A bare `var a[N]` in a function is N
+**bytes**, rounded up to 8 ([Arrays: byte vs slot sizing](#arrays-byte-vs-slot-sizing-v621)),
+and the compiler refuses `a[i]` on it, so the overrun left to make is the explicit offset.
+`cyrlint` warns on a
+`load8/16/32/64(&a + K)` or `store8/16/32/64(&a + K, ..)` — K an integer literal, or no `+ K` at
+all — whose K plus the access width runs past those bytes: `var a[16]; store64(&a + 16, 3);`
+draws ``store64(&a + 16) reaches bytes 16..23 of local `var a[16]`, which is 16 bytes …``. A top-level bare
+`var g[N]` is N i64 slots (N * 8 bytes) and is checked in every fn that does not shadow the name. N is read as the compiler
+reads it for an integer
+literal, a `const NAME = <literal>;`, an enum constant with a literal value (bare or `E.X`), and
+`+ - *` over those; a typed local (`var a: i64[4]`), or a size it
+cannot read (`sizeof`, a `const fn` call, parentheses, a name from another file), is not checked. An intended
+offset is marked with `# lint: offset-ok` on the line of the call's name.
+
+A write of a string literal with a literal length — `syscall(SYS_WRITE, fd, "…", N)` (or
+`syscall(1, …)`), `sys_write(fd, "…", N)`, `_aw_write(fd, "…", N)` — warns when N is not the
+literal's byte length (`write length 5, but its literal is 6 bytes …`): a raw byte counts once,
+so an em dash `—` is 3, and an escape counts what the lexer stores (`\n` 1, `\xHH` 1, `\u…` its
+UTF-8 length). `# lint: offset-ok` does not silence a write.
+
+### A test's lost summary (6.8.7)
+
+`assert_summary()` returns the number of failures. `cyrlint` names a call of it in a
 fn whose result reaches no `return`, no exit (`syscall(60, ..)`, `sys_exit(..)`, any name with `exit` in it), no
 condition, no other call and no place that outlives the fn (a global, a field, an element), there or through the name
 it is bound to: that test exits 0 whatever fails. `cyrius test` reads the summary's line as well and fails it; `cyrius
 fuzz`, a script or a CI step that reads the exit code takes it for green. A print of the result does not count;
 `assert_summary();` followed by an exit that is not given 0 does.
 
-**Bare-array overruns and write lengths (6.7.11).** A bare `var a[N]` in a function is N
-**bytes**, rounded up to 8 ([Arrays: byte vs slot sizing](#arrays-byte-vs-slot-sizing-v621)),
-and the compiler refuses `a[i]` on it, so the overrun left to make is the explicit offset.
-`cyrlint` records each local of a fn body, scoped to its block, and warns on a
-`load8/16/32/64(&a + K)` or `store8/16/32/64(&a + K, ..)` — K an integer literal, or no `+ K` at
-all — whose K plus the access width runs past those bytes: `var a[16]; store64(&a + 16, 3);`
-draws ``store64(&a + 16) reaches bytes 16..23 of local `var a[16]`, which is 16 bytes …``. Since
-6.7.12 N is read as the compiler reads it for the shapes a line scanner can see: an integer
-literal, a `const NAME = <literal>;`, an enum constant with a literal value (bare or `E.X`), and
-`+ - *` over those (`*` first) — `var a[BUF]`, `var b[Sz.SMALL]`, `var c[4 + 4]` — and the
-warning names the spelling and its value (``of local `var a[BUF]` (N = 8)``). A top-level bare
-`var g[N]` is N i64 slots (N * 8 bytes) and is checked in every fn whose own local or parameter
-does not shadow the name (``of top-level `var g[2]`, which is 16 bytes``); before 6.7.12 only a
-literal N in a function was checked. A typed local (`var a: i64[4]`), a scalar or a size it
-cannot read (`sizeof`, a `const fn` call, parentheses, a name from another file, a const or
-enum constant defined twice with two values) shadows the name and is not checked. An intended
-offset is marked with `# lint: offset-ok` on the line of the call's name.
-And a write of a string literal with a literal length — `syscall(SYS_WRITE, fd, "…", N)` (or
-`syscall(1, …)`), `sys_write(fd, "…", N)`, `_aw_write(fd, "…", N)` — warns when N is not the
-literal's byte length (`write length 5, but its literal is 6 bytes …`): a raw byte counts once,
-so an em dash `—` is 3, and an escape counts what the lexer stores (`\n` 1, `\xHH` 1, `\u…` its
-UTF-8 length). `#skip-lint` exempts a line from both rules; `# lint: offset-ok` does not
-silence a write.
+### Untracked deferrals
 
-**Rules see across line breaks (v6.6.5).** A cyrius string may hold a raw newline, and the
-brace counter carries "inside a string" from one line to the next (it used to reset, which
-gave every `src/main*.cyr` a false `unclosed braces`). The forward-ref rule scans the whole
-initializer up to its `;`, so a wrapped one is checked too:
-
-```cyrius
-var A = 1 +
-    B;              # warn line 1: global var init refs 'B' declared at line 3
-var B = g();        # A is 1 at runtime, not 1 + g()
-```
-
-The untracked-deferral rule (`--strict-deferrals`) reads a **comment paragraph** — consecutive
+The rule reads a **comment paragraph** — consecutive
 comment-only lines, plus a code line's trailing comment and the comment lines continuing it —
-joined with one space, so a term wrapped by a formatter is still seen (`a later` / `bite`,
-`for` / `now`, `follow-` / `up`). The terms: `NOT_IMPLEMENTED`, `SCAFFOLD`, `TODO`, `FIXME`,
-`XXX` (exact case, and not after a letter or digit: `0x197XXX` and `\uXXXX` are placeholders,
-not markers — 6.7.19; they were reported) and `deferred`, `follow-up`, `for now`, `not yet`,
-`later bite`, `future bite`, `out of scope` (any case, any run of spaces). A **tracking pointer** —
+joined with one space, so a term wrapped by a formatter is still seen. The terms: `NOT_IMPLEMENTED`, `SCAFFOLD`, `TODO`,
+`FIXME`, `XXX` (exact case, and not after a letter or digit: `0x197XXX` is a placeholder) and `deferred`, `follow-up`,
+`for now`, `not yet`, `later bite`, `future bite`, `out of scope` (any case, any run of spaces). A **tracking pointer** —
 `CHANGELOG`, `roadmap`, `docs/`, `issue`, `See `, or a version such as `v6.6` / `v0.8.0` —
-counts only on a line the term itself touches; a pointer elsewhere in the paragraph does not
-track it. A blank `#` line, a code line or a `#skip-lint` line ends the paragraph.
+counts only on a line the term itself touches. A blank `#` line, a code line or a `#skip-lint` line ends the paragraph.
 
-The same across-the-line reading covers the other statement shapes the compiler accepts:
-a declaration header wrapped anywhere (`var` / `A = 1 + B;`, `var A:` / `i64 = …`,
-`var A` / `: i64 = …`, `var A` / `= 1 + B;`, past comment lines), a `pub var` / `public var`
-declaration, a second `var` after a `;` — on the same line, or after an initializer that
-wrapped — and a declaration after a `}` (`fn h() { … } var A = 1 + B;`) are all checked by
-the forward-ref rule, which compares declaration ORDER, so `var A = B; var B = g();` on one
-line warns too; `sys_open (p, 0, 0)` and `syscall` followed by `(` on the next
-line are calls to the sys_open/getdents notes; `pub fn`, `public fn` and `#inline fn` names get
-the snake_case check (it used to see only a line-initial `fn `), and `cyrdoc --check` counts
-them too (it also used to read only the first 64 KB of a file) — and, since 6.7.11, a
-`const fn`, an `async fn` and a `#deprecated("…") fn`: cyrdoc and `cyrius_type_audit` read a
-declaration with the same reader as `cyrius header`, `coverage` and the LSP
-(`cbt/srcscan.cyr`), so an undocumented public `const fn` now fails `cyrdoc --check`.
-`cyrius header`, `cyrius api-surface` and the LSP balance a generic type's `<` `>` in a
-parameter (`p: Pair<i64, i64>` is one parameter; after the parameter's `=` a `<` is the
-operator), and `cyrius header` writes a variadic tail as C's `...` and a fully variadic
-`fn f(...)` as `f(void)`. Since 6.7.12 `cyrius_type_audit` counts a generic fn (`fn g<T>(a: T)`,
-blanks around the `<..>` allowed as the compiler allows them; it required the `(` right after
-the name, so a public generic fn was missing from its counts), and `cyrius api-surface` writes a
-variadic fn as `name/MIN-` — `va/1-` for `fn va(n, ...)`, `zv/0-` for `fn zv(...)`: the `...`
-tail is no parameter, and the open upper bound (6.7.7's `name/MIN-MAX` form for trailing
-defaults) keeps it apart from a fixed fn of the same count (it read `va/2`, `zv/1`). Since 6.7.11 `cyrius header` also reads a fn's RETURN type (it printed
-`cyr_val f(..)` for every fn): a scalar, a pointer, `Str` and a struct of 8 bytes or less stay
-`cyr_val`; a struct of 9-16 bytes and a `dyn Tr` are `cyr_val2` (two int64 words, as cycc returns
-them in rax:rdx / AAPCS64 x0:x1) under `#ifndef _WIN64` — Win64 C returns 16 bytes through a hidden
-pointer, so there the fn gets a comment and no prototype; a two-value return `(T1, T2)` is
-`cyr_val2` on x86_64 SysV only (`#if defined(__x86_64__) && !defined(_WIN64)`: cycc lands the
-second value in x0:x2 on aarch64, where C reads x0:x1); a struct over 16 bytes is `cyr_valN` (N
-words, the size rounded up: the callee writes whole words), returned by value through the hidden
-result pointer cycc uses too (SysV rdi, AAPCS64 x8, Win64 rcx); and a return the tool cannot size
-from the file itself — another file's struct, a generic instance, a struct holding one, a struct
-declared twice or whose fields sit under `#ifdef`, three values (rax:rdx:r8) — is refused by name
-on stderr with no prototype, and the verb exits 1. Since 6.7.12 so is a SIMD vector return (D24:
-``'rv2' returns 'f64v2': a SIMD vector return, which no C11 return type carries``) — it printed
-`cyr_val`, which C reads from rax / x0, and a C vector type is a compiler extension; make such a fn
-private, or return its lanes another way, to generate a header for the rest of the file. Since
-6.7.13 a SIMD vector PARAMETER is refused the same way (``'pv' takes 'v: f64v2': a SIMD vector
-parameter, which no C11 type carries``): cycc receives it in a vector register (xmm / v), where the
-printed `cyr_val v` had a C caller pass it in rdi / x0. A pointer to a vector (`v: *f64v2`) and a
-`: Result` / `: Option` / `: Tagged` parameter (one word, the tag) stay `cyr_val`.
-Since 6.7.14 a parameter list that wraps lines (`fn f(a, b,` / `  c): i64 {`) is read to its own
-`)`: the header printed the first line's parameters alone (`tls_native_hkdf_expand_label`, nine
-parameters over two lines, came out with four), rc 0, and a vector parameter on a continuation line
-was not refused.
-Since 6.7.12 a `: stack` enum's return is the pair it is (D23): `: Result`, `: Option`, `: Tagged`
-(and a file's own `enum E: stack`) are `cyr_val2` with the tag in `w0` and the payload in `w1`, on
-x86_64 SysV only — cycc returns the pair in rax:rdx there and on Win64 (where C passes a hidden
-result pointer), and in x0:x2 on aarch64 (C reads x0:x1) — so `lib/process.cyr`'s `run`,
-`run_capture`, `spawn` and `wait_pid` are `cyr_val2`. A fn whose signature says a word (no
-annotation, or `: i64`) but whose body returns the pair — `return Ok(x);` (any payload
-constructor of the stdlib's Result / Option / Either or of the file's own stack enum; a nullary
-`None()` returns its tag alone), or `return f(..);` of a fn of the same file that returns it,
-followed to a fixpoint — is refused by name (``'mk' returns a `: stack` enum's (tag, payload)
-pair through 'Ok(..)', which its signature does not declare …``), rc 1: a source scanner cannot see
-that pair from the signature. Since 6.7.13 the same holds for a `?` on such a call
-(`var v = parse(x)?;` — its Err path returns the callee's pair, so the compiler makes the fn
-pair-returning): refused as ``… pair through 'parse(..)?' …``, followed to the same fixpoint.
-Declare such a fn `: Result`, `: Option` or `: Tagged`, or make it
-private. A closure's own `return` or `?` is not the fn's (a block or an expression body); a pair
-reached through another file's fn or a method is not seen — so cyrius's own lib declares its
-wrappers: lib/result.cyr's `ok_via` / `err_via` (6.7.13) and lib/net.cyr's `sock_send_a` /
-`sock_recv_a` (6.7.14, which return theirs) are `: Result`, `cyr_val2` in the header.
-Sizes are cycc's `sizeof`, field by field: a bare `Vec` field is the file's own `struct Vec` when
-one is declared above it, else the 8-byte handle (as `Vec<T>` always is); one whose `struct Vec` is
-declared below it is refused by name, as cycc refuses it (6.7.13).
-Whitespace at the end of a
-line INSIDE a multi-line string, and blank lines inside one, are string data — neither the
-trailing-whitespace rule nor the blank-line rule warns on them.
+### C prototypes: `cyrius header`
 
-**The preprocessor reads it the same way (v6.6.6).** A line inside a multi-line string that
-begins with `#ifdef` / `#ifndef` / `#if` / `#else` / `#elif` / `#endif` / `#ifplat` /
-`#endplat` / `#define` / `#@file` / `#@srcline` / `#ref` is string DATA. Until 6.6.6 it was
-EXECUTED: the directive line and any false branch vanished from the string data, silently and
-with no diagnostic — `"ab` / `#ifdef NOPE` / `cd` / `#endif` / `ef"` compiled to the bytes
-`ab\n\n\n\nef`. The four line-oriented passes now share one state machine (`PP_LEXST`) whose
-string state crosses newlines, so a string literal means what it says wherever it starts. The
-fourth is the `#host_only` scanner: an included file holding `var doc = "intro` / `#host_only` /
-`end";` used to be recorded as a host-only module, so every `--target=…-bare-metal-elf` build
-that pulled it was refused. A `#host_only` really at column 0 still annotates the file.
+`cyrius header f.cyr` prints a C prototype for each public fn of the file, from its signature:
 
-**And so does macro expansion (v6.6.6).** A `#define NAME(a) …` macro is expanded only where an
-IDENTIFIER STARTS and only outside a string literal. Until 6.6.6 the macro pass — the FIFTH, and
-the one the sentence above did not cover, because it is byte-oriented rather than line-oriented —
-matched the name anywhere: `myID(5)` with `#define ID(a) (a)` in scope was rewritten to `my((5))`,
-so a program with both `myID` and `my` defined silently CALLED THE WRONG ONE, and `"ID(5) literal"`
-lost two bytes of its own data. Both are fixed; a name that merely ends an identifier, and a name
-inside a string, are now left alone.
+| The fn returns | The prototype |
+|---|---|
+| a scalar, a pointer, `Str`, a struct of 8 bytes or less | `cyr_val` (an `int64_t`) |
+| a struct of 9-16 bytes, a `dyn Tr` | `cyr_val2`, two int64 words, under `#ifndef _WIN64`: Win64 C returns 16 bytes through a hidden pointer, so there the fn gets a comment and no prototype |
+| two values `(T1, T2)`; `: Result`, `: Option`, `: Tagged` or a file's own `enum E: stack` (the tag in `w0`, the payload in `w1`) | `cyr_val2` on x86_64 SysV only: elsewhere cycc's registers are not where C reads |
+| a struct over 16 bytes | `cyr_valN`, N words, through the hidden result pointer that C uses too |
 
-**A diagnostic past an expansion points into the source (6.7.17).** A macro call and a `#derive`'s generated fns
-(written onto the line of the declaration's closing `}`) are expanded in-line, and an error later on that line reports
-the column as the source has it, with the source line as its excerpt: `var x = ADD(1, 2) + zz;` is `2:21` under `zz`,
-and `struct Q { y; } var w = zz;` after `#derive(accessors)` is `2:25`. A token the expansion itself produced is
-reported at the call (or just past the declaration's `}`). Through 6.7.16 the column was the expanded line's — `2:39`
-and `2:258` — and the excerpt showed the expansion.
+A parameter is a `cyr_val`; a pointer to a vector (`v: *f64v2`) and a `: Result` / `: Option` / `: Tagged` one (one word, the
+tag) as well. A variadic tail is C's `...`, and a fully variadic `fn f(...)` is `f(void)`.
 
-**Nothing in a `#` comment is a macro call (6.8.2).** `# M(a, b) adds` above `#define M(a) a` is prose, whatever its
-brackets do. Through 6.8.1 a call in a comment that closed on its line was expanded, and that line stopped the compile
-(`takes 1 argument, given 2`); before 6.6.6 a `(` left open in a comment took the code below it, down to the next `)`,
-with exit 0 and no message. A comment inside a call's arguments is a comment too, and so is one at the end of a body:
+**Refused by name**, with no prototype and exit 1: a return the tool cannot size from the file itself (another file's
+struct, a generic instance, a struct declared twice or whose fields sit under `#ifdef`), three values, a SIMD vector as the
+result or a parameter, and a fn whose signature says a word but whose body returns a `: stack` pair (`return Ok(x);`,
+`return f(..);` or a `f(..)?` of such a fn of the file): declare it `: Result`, `: Option` or `: Tagged`, or make it
+private. A pair that comes from another file's fn or a method is not seen.
 
-```
-#define SET2(a, b) a; b   # two statements
-var x = 0;
-var y = 7;
-SET2(x = 1   # first, x
-, y = 2);
-syscall(60, y);
-```
+`cyrius api-surface` writes a
+variadic fn as `name/MIN-` (`va/1-` for `fn va(n, ...)`) and one with trailing defaults as `name/MIN-MAX`.
 
-exits with 2. Through 6.8.1 the comment's text went into the expansion: `y` kept its old value, silently. An ATTRIBUTE line
-(`#inline fn f(): i64 { return N(5); }`) is not a comment, to the preprocessor any more than to the lexer (v6.6.20), so a
-macro call there expands like anywhere else in code, one whose arguments wrap onto the next line included.
+### What `cyrdoc` reads as a fn's doc
 
-**What an expansion writes (6.8.2).** A parameter's name in the body is replaced where it is a whole word: with
-`#define M(a) (xa + a + 0xa)` only the middle one is. Through 6.8.1 the end of a longer name, of a keyword and of a number
-was replaced as well (`M(1)` read `x1` and `0x1`). A string or char literal in the body stays as it is written: with
-`#define M(a) (a + 'a')`, `M(1)` is 98 (50 through 6.8.1: the `a` in the quotes became the 1). One in an argument keeps
-its bytes, a newline or a CR in it included; through 6.8.1 each was a blank. A literal left open in a call is the lexer's
-error, at the literal: `var s = M("abc);` is `unterminated string literal` at column 11. The result is not read for macros
-again: a macro named in an argument or in another macro's body is an `undefined function`.
-
-⚠ **A `#` is not always a comment.** `#naked`, `#inline`, `#pure`, `#io`, `#alloc`,
-`#must_use`, `#regalloc`, `#deprecated`, `#assert` and `#pe_import` are attribute TOKENS, and
-the lexer keeps reading the line after them — so `#naked fn isr() {` opens a real brace.
-`cyrlint`, `cyrfmt` and `cyrdoc` read them as the lexer does (v6.6.5; before that
-`#naked fn f() {` drew false `unmatched closing brace` warnings and `cyrius fmt` rewrote the fn
-body flush left), and since v6.6.20 so does the preprocessor, from the lexer's own list. Before
-that it read the rest of an attribute line as a comment, so a string literal there that ran onto
-the next line (`#assert ok, "first` / `second"`) put it one quote out of step for the whole of
-that next line: a real `#ifdef` there was skipped, a `#define` inside the string was executed,
-and a forged `#@file` marker got past the guard that keeps `private` honest.
-
-An attribute name ENDS at a word boundary: the next byte must be whitespace or end of input.
-Anything else and the `#` opens an ordinary comment, so `#ioctl numbers`, `#allocator notes`,
-`#assertion holds`, `#naked-eye check` and `#io(fd) reads a byte` are all comments and compile
-to the same bytes as `# ioctl numbers` does. ⚠ Until v6.6.6 the lexer matched these names as
-byte PREFIXES with no boundary, so those same lines did NOT compile — `#ioctl numbers` lexed as
-`#io` + the identifier `ctl` and reported `expected '=', got identifier 'numbers'`, pointing at
-the comment's second word. That was a lexer defect written up as if it were a language rule
-("put a space after the `#`"); it is fixed, and the boundary is the rule.
-
-**Preprocessor directive names end at a word boundary too (v6.6.6).** `#endif`, `#endplat`,
-`#host_only`, `#derive(…)` and `#@srcline` are matched with the same rule, so `#endifoo note`
-and `#host_onlyish note` are comments. Until 6.6.6 they were byte prefixes, and there the
-failure was **silent rather than a diagnostic**: `#endifoo note` inside a skipped `#ifdef`
-CLOSED the conditional, so the code that should have been skipped was compiled into the binary;
-`#derive(Serialize)x note` armed the derive machinery and changed the emitted bytes (it is a comment; a `#derive(..)`
-line with an unknown word is [an error](#derive-applies-to-a-struct-or-an-enum--nothing-else), 6.7.23);
-`#host_onlyish note` in an included module refused every `--target=…-bare-metal-elf` build; and
-`#@srclinex 10` shifted every diagnostic in the file by one line. `#else` carried the rule from
-the start, which is why it was the only one that behaved.
-
-**Three attribute names also end at `(`**: `#deprecated("…")` and `#pe_import(…)`, where the parenthesis
-is part of the syntax, and `#assert(…)`, where it is NOT — the compiler rejects that form with
-`#assert: expected constant expression`, and it stays a loud error on purpose rather than
-becoming a silent comment, because a dropped compile-time assertion is worth more noise than a
-rare prose comment opening `#assert(`. For the other seven, `#pure(ly) awesome` and friends are
-comments. (v6.6.6's first cut took `(` as a boundary for all ten, which left `#io(fd) reads a
-byte` failing with `unexpected '('` — the filed defect, one input class narrower.)
-
-**What `cyrdoc` reads as a fn's doc (6.7.21).** The whole contiguous `#` comment block directly
+The whole contiguous `#` comment block directly
 above the fn. Attribute lines (`#inline`, `#must_use`, `#deprecated("…")`) and preprocessor
-directive lines (`#ifdef X`, `#endif`, `#define`, `#bounds`, `#derive(…)`, …) between the block
+directive lines (`#ifdef X`, `#endif`, `#define`, `#derive(…)`, …) between the block
 and the fn are stepped over; the block stops at a blank line, at a code, attribute or directive
 line, and at a banner — `#` plus at least one `=`, `-`, `#` or `*` and nothing else but blanks
-(`# =====`, `# ---- ----`). A bare `#` (or `#` plus blanks) is a paragraph break inside the doc
-(an empty line in the markdown, dropped at the block's ends); a titled divider such as
-`# ---- Parsing ----` is doc text. Until 6.7.21 the markdown carried only the ONE line directly
-above the fn, so a multi-line doc came out as its last line, and a directive line read as a doc
-comment (`#endif` above a fn was its whole documentation). `cyrdoc --check` counts a fn documented
+(`# =====`, `# ---- ----`). A bare `#` is a paragraph break inside the doc; a titled divider such as
+`# ---- Parsing ----` is doc text. `cyrdoc --check` counts a fn documented
 when a doc line sits directly above it, past attribute and directive lines — so a directive alone
 documents nothing, and a banner right above the fn still counts (its markdown entry has no text).
-Since 6.7.22 the block above a line is the doc of every fn that starts on it, a comment inside a body that
+The block above a line is the doc of every fn that starts on it, a comment inside a body that
 the same line closes (`} fn next(..) {`) is nobody's, and a signature that wraps is one line of markdown.
 
 ## Ref Directive
@@ -8232,38 +8071,24 @@ the same line closes (`} fn next(..) {`) is nobody's, and a signature that wraps
 ```
 #ref "config.toml"
 # Reads a TOML file and emits key/value pairs as global variables
-# Processed by the preprocessor: the entry file's in PP_REF_PASS, an included file's in PP_IFDEF_PASS
 ```
 
-A `#ref` works in an included file as in the entry file (6.7.17, the user's D100, 2026-10-22): its
+A `#ref` works in an included file as in the entry file: its
 keys become that file's top-level variables, and its file name resolves as the same file's
-`include` names do (from the entry file's directory). Through 6.7.16 only the entry file's `#ref`
-lines were expanded; in an included file the line was a comment, and a use of its keys was
-*undefined variable*. A `#ref` inside a skipped `#ifdef` arm is not read.
+`include` names do. A `#ref` inside a skipped `#ifdef` arm is not read.
 
 The quoted filename is required, and it must follow `#ref ` immediately. A line that merely
-*begins* `#ref ` and has no quote is an ordinary comment — `#ref counting is fine` is prose and
-compiles to the same bytes as `# ref counting is fine`. ⚠ Until v6.6.6 it was not: the pass
-consumed the five bytes `#ref ` the moment the line matched and only then looked for the quote,
-so the comment reached the lexer as `counting is fine` and was parsed as code. It was invisible
-unless the same file also held a real `#ref "x"` (only that triggers the pass's copy-back), and
-then the comment's neighbour failed with an error naming a word from the middle of the comment.
-`include ` had the same shape and now reports `include expects a quoted filename` instead of
-passing mangled bytes on.
+*begins* `#ref ` and has no quote is an ordinary comment.
 
 A `#ref` is a whole line, as an include is: after the file name only blanks, one `;` and a `#`
-comment may follow. Anything else is refused at its first character (6.7.17, the user's D92,
-2026-10-22):
+comment may follow. Anything else is refused at its first character:
 
 ```text
 error:<source>:1:16: expected the end of the line after a #ref's file name
 ```
 
-for `#ref "f.toml"; var y = 2; syscall(60, ka + y);` — through 6.7.16 the rest of the line was
-dropped unread (with `ka = 5` in f.toml that program exited 5, not 7). Put each statement on its
-own line. The declarations a `#ref` emits all sit on its own line, so the lines after it keep their
-numbers in diagnostics (through 6.7.16 each key took a line, and every later line was numbered off
-by the key count less one).
+The declarations a `#ref` emits all sit on its own line, so the lines after it keep their
+numbers in diagnostics.
 
 ## Inline Assembly
 
