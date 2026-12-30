@@ -2330,7 +2330,9 @@ fn pointer held in a variable included: see *Returning a struct by value*), an i
 `var q: S8 = 0;` is a NULL handle, and `var a: Num = 1;` a handle to address 1, so `a + b` is
 pointer arithmetic with no `Num_add` dispatch (declare it from a struct value, `Num { 1 }` or
 `mkn(1)`, for the operator) — and another handle, a captured one included, which **binds**: the
-new name is a second handle to the same object. A struct value of ANOTHER
+new name is a second handle to the same object. The address of ANOTHER struct is refused (6.8.7: `var q: S8 = &z;`, as `= pz`
+with `pz: *Z` is), and so is `&p` of a pointer or of a handle, which is the address of its slot; a byte buffer, a scalar and
+an array of numbers have no struct, so `var q: S8 = &buf;` lays S8 over the buffer. A struct value of ANOTHER
 type is refused by name, a dereference of a `*U` included — `*pu`, `(*pu)`, `*gu()`, `*w.pu`
 (`cannot copy '*w.pu' into a variable of a different struct/vector type: 'q'`: since 6.7.16 a dereference is named
 as the source spells it, from its `*`; through 6.7.15 by its operand's last name, `'pu'`).
@@ -3684,6 +3686,8 @@ once at each wrong value, in the same words:
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct (of a generic's `T` or of `Bx<i64>` too) | `&z` | the other struct's fields |
 | `w.p = mkq();`, `w.p` a `*P`, `mkq` returns another struct of 8 bytes | `w.p = w.mq();`, `p = mkq();` | its word, as an address |
 | `o = &z;`, `z` another struct | `o = pz;` with `pz: *Z` | the address, in the first field |
+| `var x: P = &z;`, `z` another struct (or an array of one, or `if (c) { &z } else { .. }`) | `var x: P = pz;` | the other struct's fields |
+| `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
 takes the first word, a struct behind an integer or under a unary operator is its first word (*An integer operator's result is

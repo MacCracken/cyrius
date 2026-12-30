@@ -73,17 +73,32 @@ fn _sci_star(S, ti): i64 {
 # to its `;`, one whole pointer whose pointee is itself a pointer to a struct (`_hl_pw`'s pin, `_pps_of_pin`), into
 # a struct `pscale`: "cannot copy 'pp' into a variable of a different struct/vector type: 'g'", named as spelled
 # inside any parentheses. `= *pp` (a copy) and `= ps` are unchanged. 1 = refused. CHANGELOG [6.7.17]
+# ⛔ 6.8.7 (the user's D3) — AND AN ADDRESS `&NAME`, AND EACH BRANCH OF AN IF-EXPRESSION, AS THE NAME OF SUCH A POINTER IS: `var x: P = &z;`,
+# z another struct, declared a handle that read z's fields as P's, in silence, where `= pz` and `= z` are refused; `&p` of a pointer and
+# `&h` of a handle are a `**S`. `&o2` of the declared struct (or of an array of it) stays the handle it is, and what points at no struct
+# (`&buf`, `&n`, `alloc(..)`, a `*i64`) lays the struct over it. `_ppd_bad` reads them all. CHANGELOG [6.8.7]
 fn _sci_ppsrc(S, b, dnoff, pscale): i64 {
     if (pscale >= 0) { return 0; }
     if (pscale <= 0 - 2048) { return 0; }
-    var e = _gz_end(S, b);
-    var w = _hl_pw(S, b, e);
-    if (_ps_pinned(w) == 0) { return 0; }
-    if (_pps_of_pin(S, _ps_pin(w)) <= 0) { return 0; }
-    var a = _ie_unparen(S, b, e);
-    var pe = _ie_pe;
-    ERR_IDENT(S, "cannot copy ", _src_span_nm(S, a, pe, TOKVAL(S, pe - 1)),
-      " into a variable of a different struct/vector type: ", dnoff);
+    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);
+}
+# The refusal of the value [b, e) when it points at another struct than `sid`, or stands behind another number of stars, into the struct
+# `dnoff`: the value (of an if-expression the first such branch) named as spelled. A handle's name and a call that returns one are judged
+# elsewhere. In a generic's base it is held when some T makes the two one. 1 = refused.
+fn _sdp_err(S, b, e, dnoff, sid): i64 {
+    var u = _ppd_bad(S, b, e, sid, 1);
+    if (u <= 0 || _ppd_h == 1) { return 0; }
+    b = _pa_b;
+    e = _pa_e;
+    var w = 0;
+    if (_pa_d == 1) {   # of a step, its pointer: 'pu' of `pu + 0`
+        _hl_pspan(S, b, e);
+        b = _hl_psa;
+        e = _hl_pse;
+        w = _ppd_hold(S, u, sid);
+    }
+    ERR_IDENT(S, "cannot copy ", _src_span_nm(S, b, e, TOKVAL(S, e - 1)), " into a variable of a different struct/vector type: ", dnoff);
+    _gth_close(S, w);
     return 1;
 }
 # A local source of another struct, the name at token `ti` (`dr` 1: after a `*`, `var q: T = *p;`) — refused by name

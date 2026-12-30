@@ -229,8 +229,10 @@ var gp: Pt = Pt { 2, 5 };
 # were registered as the 8 B BASE: `GW.v.x` did not parse and `w1s(GW)` read the wrong storage.
 var gws: Pt = Pt { 2, 5 };
 var gbs: P3 = P3 { 1, 2, 3 };
-var GW: W1<Pt> = &gws;
-var GB: Box<Pt> = &gbs;
+var gws_at = &gws;   # an untyped address: `= &gws`, a `Pt`'s, is refused in a `W1<Pt>` since 6.8.7, as a `*Pt` is
+var gbs_at = &gbs;
+var GW: W1<Pt> = gws_at;
+var GB: Box<Pt> = gbs_at;
 # LIT (6.6.12): generic struct literals in the leading declaration block.
 var GLP: Box<Pt> = Box<Pt> { gws, 6 };
 var GLF = Box<Pt> { 3, 4, 7 };
