@@ -5057,181 +5057,118 @@ var n = syscall(0, 0, &buf, 256);   # read(fd=0, buf, len=256)
 syscall(60, 0);                      # exit(0)
 ```
 
+The numbers are x86_64 Linux's, and these three work on every target. `lib/syscalls.cyr` has the names
+(`SYS_WRITE`) and the wrappers.
+
 ## Multi-Return
 
 ```
-# Native multi-return (v3.7.2) — return (a, b) puts values in two return registers (rax:rdx on x86_64)
+# return (a, b) hands back two values in two return registers; (a, b, c) three
 fn divmod(a, b) { return (a / b, a % b); }
-var q, r = divmod(10, 3);       # q = 3, r = 1 — destructuring bind
+var q, r = divmod(10, 3);       # q = 3, r = 1 — a destructuring bind declares both names
 q, r = divmod(20, 3);           # q = 6, r = 2 — re-assigns existing variables (6.7.7)
 
-# The bind DECLARES its names, each like a `var` (6.8.2, the user's decision of 2026-12-23): in a fn a name its own scope
-# already has — a variable, a parameter, an earlier bind's — is "duplicate variable", a const's is "'r' is already declared in
-# this scope (a const)", and one list may not name a variable twice. An inner block may use the name again. `_` is a name like
-# any other. Through 6.8.1 these compiled and the last one was read.
-#   var r = 0; var q, r = divmod(10, 3);      → error: duplicate variable   (write `var q = 0; q, r = divmod(10, 3);`)
-#   var t, a = f(); var t, b = g();           → error: duplicate variable   (`var t2, b = g();`, or `{ var t, b = g(); .. }`)
-#   var _, _ = divmod(10, 3);                 → error: duplicate variable
-# A block written outside every fn is such a scope too (6.8.4, § *A top-level block scopes its `var`s*). At top level, outside
-# every fn and block, a second declaration of a name starts a new variable, or is the one global's (*Declaring a global
-# twice*), as a second `var` does; one list naming a variable twice is refused there too.
-
-# ⚠ Parens are REQUIRED on the return and FORBIDDEN on the bind:
-#   return a, b;        → error: expected ';', got ','
-#   var (q, r) = f();   → error: expected identifier, got '('
-
-# Declared multi-value return (v6.5.21) — arity 2 or 3, types in the signature
+# With the types in the signature: 2 or 3 values
 fn two_product(a, b): (f64, f64) { return (f64_mul(a, b), f64_add(a, b)); }
 var prod, err = two_product(x, y);   # both bindings are typed f64
 fn dd_pow10(k): (i64, i64, i64) { return (hi, lo, bexp); }
 var hi, lo, bexp = dd_pow10(k);
-
-# Declaring the return type is what lets the compiler check a FORWARD call's
-# arity and type the bindings. An undeclared `return (a, b);` still works and
-# leaves the bindings untyped.
-# A call through `&f` is f's call here too (6.8.7): `var a, b = callptr(&two);` and `fncallN(&two, ..)` take two's types,
-# and a wrong count, a callee of one value and a struct over 16 bytes are refused as for `two()`. Through 6.8.6 an f64
-# element was an integer and the others read registers that nothing had set. Of a callee held in a variable,
-# `callptr(fp, ..)`, nobody knows either: its bindings are untyped, their count is yours to get right.
-
-# A fn declared `: (T1, T2[, T3])` returns its values (6.7.11). Every `return` is one of:
-#   return (a, b);                    # a literal of the declared arity
-#   return t;                         # a tuple of the declared values (see Tuples)
-#   return g(x);                      # a call returning as many values, forwarded — `(g(x))`,
-#                                     # an undeclared `g` whose returns are `(a, b)`, a method —
-#                                     # or one whose callee is unknown (`callptr(fp, ..)`)
-# Anything else is refused — `'f' returns 2 values - return (a, b)` — because it fills only
-# the first return register and the caller's `b` read whatever an earlier call left:
-#   return 5;   return p;   return;   # one value; a struct local (its first word); bare
-#   return (a, b, c);                 # another arity
-#   return one(x);   return mk();     # a one-value callee; a struct callee (a struct is
-#                                     # not multiple values)
-#   ret2(a, b);                       # two values in a fn declared with three (6.7.13): the
-#                                     # caller's third read what an earlier call left
-# In a generic it is one report, naming the generic (`'gr' returns 2 values ..`) however many
-# instances re-parse the body, and none beside an error the statement already has (`return 1, 2;`
-# is `expected ';'` alone) — 6.7.16; it was one line per instance, each naming `gr$P`.
-# Each ELEMENT of `return (a, b[, c]);` is one word, so a struct value over 8 bytes is refused there —
-# a struct local, parameter or global, a call, method or operator returning one, a by-value field,
-# `*p` — at the element, in every multi-value fn, declared or not (6.7.16, the user's D90; it handed
-# back the struct's first word, and the caller's binding passed on as the struct faulted):
-#   fn mv(): (Pt, i64) { var b: Pt; return (b, 5); }  # 'mv' returns struct 'Pt' (16 bytes) as a multi-
-#                                     # value element - return its pointer, or its fields as elements
-#   return (&b, 5);   return (b.x, b.y, 5);           # its pointer, or its fields
-# An 8-byte struct is one word and is returned whole; the declaration `(Pt, i64)` stays as it is. A
-# HANDLE named whole is its pointer and stays an element: `var q: Pt = alloc(16); return (q, 5);` (a
-# struct local initialised from an address, or a pointer-mode global) hands back the address, as before.
-# A VECTOR value is no element either (6.7.17, the user's D25) — a vector local, parameter or closure
-# capture, `*pv`, `**ppv`, `*(&w)` — refused at the element in the same shape (it handed back lane 0):
-#   fn two(): (f64v2, i64) { var v = mk2(41, 7); return (v, 3); }  # 'two' returns vector 'f64v2' (16
-#                                     # bytes) as a multi-value element - return its pointer, or its
-#                                     # lanes as elements
-#   return (load64(&v), load64(&v + 8), 3);   fn lp(pv: *f64v2): (*f64v2, i64) { return (pv, 2); }
-# The declaration `(f64v2, i64)` stays as it is; a vector CALL as the element is refused in D100's words.
-# A body that reaches its closing `}` returns 0 for every value (6.7.13, the user's decision of
-# 2026-10-15), as running off the end of a bool fn returns `false` — every `return` is untouched,
-# and nothing is refused. Through 6.7.12 the caller read whatever an earlier call left in the
-# second (and third) return register:
-#   fn f(x): (i64, i64) { if (x > 0) { return (1, 2); } }    # f(0) is (0, 0); f(1) is (1, 2)
-
-# A sync fn declared ONE type may still return several values — kept (6.7.13, the user's decision
-# of 2026-10-15) — but spell it `: (T1, T2)`: that names each value's type and checks every return.
-#   fn g2(): i64 { return (1, 2); }   # `ret2(1, 2);` likewise
-# The declared type types each value: a `: f64` fn's values are each an f64 (its bindings are f64,
-# and `var t: (i64, i64) = g(..);` is refused), and a `: bool` fn's first value is checked as its
-# bool. Pass 1 counts it as it counts an undeclared fn (every `return` `(a, b)` — or `ret2(a, b)`,
-# 6.7.14 — the body left only through them), so `var a, b, c = g2();` and a 3-tuple capture are refused. A one-name bind,
-# `var a = g2();`, keeps the first value, as for any multi-value callee (`rethi()` reads the second).
-
-# The destructure requires a CALL as the whole right-hand side (v6.5.21) — `f(..)`, `g<T>(..)`,
-# `x.m(..)`, and a call through a fn pointer, `fncallN(fp, ..)` or `callptr(fp, ..)` (6.7.13: `callptr`
-# was refused "needs a call"); a callee held in a variable is unknown, so its count is not checked.
-# A method ending a chain on any receiver is that call too (6.7.16): `var c, d = w.p.m2();`, `h.w.p.m2()`,
-# `w.gp().m2()`, `mk().p.m2()`, `(*pw).p.m2()` — through 6.7.15 "needs a call on the right-hand side". A generic
-# step in the chain is typed as the method arm types it: `w.p.idv(q).m2()` / `w.p.idv<P>(q).m2()` with
-# `fn idv<V>(self, x: V): V` continue through the struct V binds (`P`; a `: *V` return too), a `: G<V>` through
-# that instance of G. A chain ending in a method on a step that is no struct reports that step's own error, as the
-# one-name bind does (6.7.17): `var a, b = q.one().m2();` with `one` an i64 is "cannot take a field of the result of
-# 'P.one': it does not return a struct" — through 6.7.16 "needs a call on the right-hand side". So does a call whose
-# type-argument list the call refuses (6.7.20): `var t, v = g<u8>(a);` is "unknown type 'u8' as a type argument", as
-# `var v = g<u8>(a);` is (`g<*i64>`, `nf<i64>` of a fn that is not generic, an undefined `nofn<i64>` likewise) —
-# through 6.7.19 "needs a call on the right-hand side".
-# Parentheses around the whole call are transparent: `var a, b = (f(7));`, `a, b = ((f()));`, a for
-# step and both top-level zones destructure as unwrapped (6.7.14, the user's decision of 2026-10-16;
-# they were refused "needs a call"). `(f(7)) + 1` and `(f(7) + 1)` are not one call.
-# These are rejected rather than silently reading whatever rdx held:
-#   var q, r = 42;                    # not a call
-#   var q, r = dm(17, 5) + (k / 9);   # call is not the whole RHS
-#   var x, y, z = f();                # count disagrees with f's declared arity
-#   var a: i64, b: i64 = f();         # a name takes no annotation — f's declared return types them: "a multi-value
-#                                     # destructure's names take no type annotation: 'a'", once (6.7.17; it was
-#                                     # "expected '=', got ','" + "undefined variable 'b'" at each use of b)
-#   var a, b, c, d = f();             # "a multi-value destructure binds 2 or 3 names - a call returns at most 3
-#                                     # values", once, at d — a use of d stands down (6.7.20; it was "expected '=',
-#                                     # got ','" + "undefined variable 'd'" at each use of d), as `a, b, c, d =
-#                                     # f();` is refused
-#   var q, r, z = dm(17, 5);          # `dm` is undeclared, but every `return` is `(a, b)` and its
-#                                     # body is left only through them: it returns 2 values, and
-#                                     # the count is checked as a declared one is (6.7.11)
-#   var a, b, c = divmod_old(17, 5);  # ...and `ret2(a, b);` / `return ret2(a, b);` are two-value
-#                                     # exits too (6.7.14, the user's decision of 2026-10-16): a
-#                                     # body left only through them — ending in one, or in an
-#                                     # if / elif / else whose every arm ends in an exit — returns 2
-#                                     # values (the third name read a stale register). A body
-#                                     # ending in an infinite loop no `break` leaves, whose exits
-#                                     # are `ret2(..);` statements, is counted too (6.7.15). A
-#                                     # `ret2(..);` statement starts after a `;`, `{` or `}`, or
-#                                     # directly after a `case` / `default` label (6.7.16). A
-#                                     # `ret2` inside an expression is not counted
-#   var q, r = h3(5);                 # and in the other direction: `h3` undeclared, every `return`
-#                                     # `(a, b, c)` — "binds 2 names, but 'h3' returns 3 values"
-#                                     # (6.7.11, kept by the user 2026-10-15; through 6.7.10 the
-#                                     # leading two were taken)
-#   var a, b = one(1);                # `one` returns ONE value (6.6.17): every `return` is a
-#                                     # single value and the body ends in one — at fn scope and
-#                                     # at top level, a forward-declared `one` included. A body
-#                                     # ending in `loop { }`, `while (1) { }` or
-#                                     # `do { } while (1);` that no `break` leaves ends in its
-#                                     # returns too (6.7.11), and `while (true) { }` /
-#                                     # `do { } while (true);` (6.7.13)
-#   var a, b = mk(5);                 # `mk` returns a struct over 16 B: it comes back through a
-#                                     # hidden pointer, not registers, so there is no second word —
-#                                     # `cannot destructure 'mk' - it returns struct 'Q', which is
-#                                     # not in registers` (6.7.11). A 9-16 B struct's two words ARE
-#                                     # its return registers: `var a, b = mk(5);` binds them, and a
-#                                     # third name is refused; an 8 B struct is one value
-# (Before 6.6.17 the top-level destructure above the first statement checked none of these.)
-
-# Legacy builtins still work
-fn divmod_old(a, b) { ret2(a / b, a % b); }
-var q2 = divmod_old(10, 3);     # q2 = 3 (rax)
-var r2 = rethi();                # r2 = 1 (rdx)
 ```
 
-To keep a multi-value result whole, capture it in a tuple — `var t: (i64, i64) = divmod(10, 3);`,
-then `t.0` / `t.1` — see [Tuples](#tuples).
+⚠ Parentheses are REQUIRED on the return and FORBIDDEN on the bind: `return a, b;` is *expected ';', got ','*
+and `var (q, r) = f();` is *expected identifier, got '('*.
 
-**A multi-value call is not a struct value** (6.7.11). Where a named struct is expected — a by-value
-struct argument (`take(mk(3))`, `take(b.mk(3))`, a named argument), a struct-typed declaration (`var p:
-P = mk(3);`, at fn scope and at top level), a struct field (`h.p = mk(3);`) or an assignment to a struct
-variable (`p = mk(3);`, a classic-`for` step too) — a call returning several values is refused by name at
-every struct size, parentheses around it transparent: ``a multi-value call 'mk' is not a struct 'P'
-argument - bind it first: `var a, b = mk(..);` `` (and `does not initialize struct 'P'`, `is not stored
-into a struct 'P' field`, `is not assigned to struct 'P'`). It used to hand over its FIRST value as the
-struct's address (a crash) or as one field. The call through `&mk` is refused alike, `callptr(&mk, 3)` and
-`fncall1(&mk, 3)`, into a tuple's argument or field too (6.8.7; a callee held in a variable is a word). Bind the
-values and build the struct: `var a, b = mk(3); var p = P { a, b }; take(p);`. A callee declared `: P` returns a
-`P` and is accepted everywhere a `P` is (its `return (x, y);` is refused since 6.7.11: a tuple is not the struct). A `*P` (a `*Str` too) takes a word — the call's
-first value, as `var x = mk(3);` does — and is not refused. A `Str` slot is a struct slot here (6.7.17, the user's
-decision D99, 2026-10-22; through 6.7.16 it took the first value as the header's address): `var h: Str = mk(3);`, `h =
-mk(3);`, `w.s = mk(3);`, `W { mk(3), 1 }` (a nested literal's `Str` leaf too), `*ps = mk(3);` through a `*Str`, a `Str`
-argument (a generic's `x: T` at `T = Str` too) and `return mk(3);` from a fn returning `Str` are refused with the same
-words naming `Str` (``a multi-value call 'mk' does not initialize struct 'Str' - bind it first: `var a, b = mk(..);` ``).
-A `return` is the fifth such destination (6.7.13, the user's decision of 2026-10-15): in a fn returning a
-struct of 8 bytes or less, `return mk(3);` (`(mk(3))`, `b.mk(3)` too) returned the call's first value as
-the struct's word, and is refused as ``a multi-value call 'mk' is not returned as struct 'P1' - bind it
-first: `var a, b = mk(..);` ``; the 9-16 byte and over-16-byte classes already refused it by their own
-texts.
+Declare the types: then the compiler checks every `return` and a forward call's count, and types the bindings.
+An undeclared `return (a, b);` works too, and its bindings are untyped.
+
+To keep a multi-value result whole, capture it in a tuple — `var t: (i64, i64) = divmod(10, 3);`,
+then `t.0` / `t.1` — see [Tuples](#tuples). A plain `var x = f();` keeps the first value.
+
+**The bind declares its names**, each like a `var`: in a fn or a block, a name its own scope already has (a
+variable, a parameter, an earlier bind's) is *duplicate variable*, a const's is *'r' is already declared in this
+scope (a const)*, and one list may not name a variable twice. `_` is a name like any other. An inner block may
+use the name again.
+
+```
+#   var r = 0; var q, r = divmod(10, 3);      → error: duplicate variable   (write `var q = 0; q, r = divmod(10, 3);`)
+#   var t, a = f(); var t, b = g();           → error: duplicate variable   (`var t2, b = g();`, or `{ var t, b = g(); .. }`)
+#   var _, _ = divmod(10, 3);                 → error: duplicate variable
+```
+
+At top level, outside every fn and block, a second declaration of a name is what a second `var` is there
+(*Declaring a global twice*).
+
+### What the right-hand side may be
+
+One whole call: `f(..)`, `g<T>(..)`, a method `x.m(..)` or one that ends a chain (`w.p.m2()`, `mk().p.m2()`,
+`(*pw).p.m2()`), or a call through a fn pointer, `fncallN(fp, ..)` / `callptr(fp, ..)`. Parentheses around the
+whole call change nothing. Refused:
+
+```
+#   var q, r = 42;                    # not a call
+#   var q, r = dm(17, 5) + (k / 9);   # the call is not the whole right-hand side
+#   var x, y, z = f();                # the count is not f's
+#   var a: i64, b: i64 = f();         # a name takes no annotation: f's declared return types it
+#   var a, b, c, d = f();             # a call returns at most 3 values
+```
+
+The count is checked against what the callee returns:
+
+- **declared** `: (T1, T2[, T3])` — that many, above the callee's definition too;
+- **not declared, or declared one type** — two when every `return` is `(a, b)` or `ret2(a, b)` and the body is
+  left only through them, three when every one is `(a, b, c)`, one when every one is a single value. A body
+  that can end another way is not counted, and neither is a `ret2` inside an expression;
+- **a struct**: one of 9 to 16 bytes is its two return registers, so `var a, b = mk(5);` binds its two words and
+  a third name is refused. A larger one comes back through a hidden pointer and is refused (*cannot destructure
+  'mk' - it returns struct 'Q', which is not in registers*), and one of 8 bytes is one value;
+- **a vector** is refused;
+- **`&f`** — `callptr(&two)`, `fncall2(&two, a, b)` — is f's own call, with its types and count. ⚠ Of a callee
+  held in a variable (`callptr(fp, ..)`) nobody knows either: its bindings are untyped and their count is yours
+  to get right.
+
+### What a declared fn may return
+
+```
+#   return (a, b);                    # a literal of the declared count
+#   return t;                         # a tuple of the declared values (see Tuples)
+#   return g(x);                      # a call returning as many values, forwarded — `(g(x))`, an undeclared
+#                                     # `g` whose returns are `(a, b)`, a method, or one whose callee is unknown
+```
+
+Anything else is refused — *'f' returns 2 values - return (a, b)* — because it would leave the caller's second
+name unset: one value (`return 5;`, a struct local), a bare `return;`, another count, a one-value or a struct
+callee, `ret2(a, b);` in a fn declared with three.
+
+A body that reaches its closing `}` returns 0 for every value, on every target:
+`fn f(x): (i64, i64) { if (x > 0) { return (1, 2); } }` gives `(0, 0)` for `f(0)`.
+
+**Each element of `return (a, b[, c]);` is one word**, in every multi-value fn, declared or not. A struct value
+over 8 bytes is refused there (*'mv' returns struct 'Pt' (16 bytes) as a multi-value element - return its
+pointer, or its fields as elements*), and so is a vector (its pointer, or its lanes). A struct of 8 bytes or
+less is one word and is returned whole. A handle's name is its pointer: with `var q: Pt = alloc(16);`,
+`return (q, 5);` hands back the address.
+
+**A fn declared one type may still return several values**: `fn g2(): i64 { return (1, 2); }`. The declared type
+then types every value (a `: f64` fn's are each an f64), and a `: bool` fn's first value is checked as its bool.
+Write `: (T1, T2)` instead: it names each value's type and checks every return.
+
+**`ret2(a, b);` and `rethi()`** are the older spelling. `ret2` returns two values, and `rethi()`, right after a
+call bound to one name, reads the second:
+
+```
+fn divmod_old(a, b) { ret2(a / b, a % b); }
+var q2 = divmod_old(10, 3);     # q2 = 3
+var r2 = rethi();               # r2 = 1
+```
+
+### A multi-value call is not a struct value
+
+Where a struct is expected, a call returning several values is refused by name at every struct size: a by-value
+argument (`take(mk(3))`), a declaration (`var p: P = mk(3);`), a field (`h.p = mk(3);`), an assignment, a
+`return` from a fn declared `: P`, and the same with a `Str`. Parentheses around it, and the call through `&mk`,
+are refused alike: ``a multi-value call 'mk' is not a struct 'P' argument - bind it first: `var a, b = mk(..);` ``.
+Bind the values and build the struct: `var a, b = mk(3); var p = P { a, b }; take(p);`. A `*P` or a `*Str` takes a
+word, the call's first value, as `var x = mk(3);` does, with a warning.
 
 ## Tuples
 
@@ -5253,35 +5190,12 @@ fn tuples(): i64 {
 ```
 
 A tuple is an **anonymous struct**: `(i64, f64)` is a struct of two 8-byte fields named `0` and
-`1`, interned once per element list, so a struct's storage rules hold for it — it is stored
-inline, copied byte for byte, passed to a parameter by address and copied on entry — except that
-where a struct's first word would stand in for it as one value, a tuple is refused
-([A tuple is not a number](#a-tuple-is-not-a-number)). Two
-tuple types are the same type exactly when their element lists are equal: `(i64,i64)` and
-`(i64, i64)` copy into each other, and a copy between any other pair is the struct copy's type
-error. Diagnostics name a tuple by its spelling, `(i64, f64)`.
-
-A tuple parameter takes the tuple's ADDRESS, so an untyped word passed to one — `take(&t)`, a
-variable `u = &t`, a call `mk()` declared `: i64` that returns an address — is that address, as an
-untyped value is a struct parameter's (a tuple has no `*T` spelling, so this is the way to pass one
-by pointer). What can never be an address is refused (6.7.14, the user's decision of 2026-10-16): an
-integer literal, `take(5)`, and a call returning several values, `take(g2(3))` — a fn declared one
-scalar whose `return (a, b)` / `ret2` pass 1 counted too. So is an argument made only of literals and
-operators (6.7.15, the user's decision of 2026-10-18): `take(-5)`, `take((-5))`, `take(5 + 0)`,
-`take(~0)` — *cannot pass an integer to tuple parameter …* — and `take(true)` / `take(false)`, *cannot
-pass a bool …*. The words name the argument's value: a boolean value (§ bool) — a comparison, `!x`,
-`&&` / `||`, or any of these in parentheses: `take(1 == 1)`, `take(!0)`, `take((1 != 0))`,
-`take(1 < 2 && 3 > 2)` — is *a bool* (6.7.16; until then *an integer*), and an operator applied to
-one is not: `take((1 == 1) + 1)` and `take(!0 + 1)` are *an integer*. A float literal is a literal
-too (6.7.16, the user's decision of 2026-10-19; until then it compiled and the callee read through the
-double's bits): `take(1.5)`, `take(-1.5)`, `take((2.0))`, `take(1.5 + 1)` — *cannot pass an f64 to
-tuple parameter …* — an f64 being the value the compiler types f64 ([Types](#types)): `take(1 + 1.5)`
-and `take(2 * 1.5)` too (integer arithmetic on 1.5's bits, whose result keeps the f64 type), and
-`take(~1.5)`. A float comparison, `take(1.5 < 2.0)`, is *a bool*, and `take(1.5 & 1)` and `take(2 +| 1.5)`
-*an integer* (`& | ^ % << >> >>>` and the saturating / checked `+| +? -| -? *| *?` give an integer). A name (a const
-too, an `f64` one
-included), `&t` and a one-value call such as `take(one(3))` are words like any other and are passed
-as the address; it is the caller's to make it one.
+`1`, so a struct's storage rules hold for it — it is stored inline, copied byte for byte, passed to a
+parameter by address and copied on entry — except that where a struct's first word would stand in for it as
+one value, a tuple is refused ([A tuple is not a number](#a-tuple-is-not-a-number)). Two tuple types are the
+same type exactly when their element lists are equal: `(i64,i64)` and `(i64, i64)` copy into each other, and
+a copy between any other pair is the struct copy's type error. Diagnostics name a tuple by its spelling,
+`(i64, f64)`.
 
 **Where the type goes.** A `var` (a local, or a global in either zone), a parameter, a struct
 field, and a fn's multi-value return `: (T1, T2)` / `: (T1, T2, T3)`:
@@ -5319,39 +5233,42 @@ element is a constant it is baked into the image, as `var G = P { 3, 4 };` is. `
 
 **Elements are `i64`, `f64` or `bool`**, 2 to 256 of them. An `f64` element is typed (`t.1 + t.1`
 is a float add); a `bool` element is checked like a `bool` field. Everything else is refused by
-name, each open to a later release: the narrow integers and `f32`, `u64` (its identity with `i64`
-is undecided), `u128`, a pointer, a slice, a vector, a struct or union, a nested tuple. Store a
-narrow value in an `i64` element. **An un-annotated literal is `(i64, …, i64)`**: an untyped
+name: the narrow integers and `f32`, `u64`, `u128`, a pointer, a slice, a vector, a struct or union, a nested
+tuple. Store a narrow value in an `i64` element. **An un-annotated literal is `(i64, …, i64)`**: an untyped
 float is an integer bit pattern (ADR-002), so `var p = (1, 2.5);` is refused — declare the
 tuple's type, `var p: (i64, f64) = (1, 2.5);`. In an annotated literal an integer into an `f64`
 element keeps its bits and is warned, as in a struct literal.
 
-**`t.N` is a selector only when the digit touches the `.`.** `t.0.1` is two selectors; `t. 0`
-(a space) is a name, a `.` and the number 0. A selector past the arity is an unknown field
-(`unknown field '2' on struct '(i64, i64)'`), and so are `t.01` and `t.0x1`: the selector is the
-whole run of letters and digits. `p.0` on a named struct is an unknown field too. A tuple has no methods: `t.m()`, `t.0()` and `impl (i64, i64)` are refused.
+**`t.N` is a selector only when the digit touches the `.`.** `t. 0` (a space) is a name, a `.` and the
+number 0. A selector past the arity is an unknown field (`unknown field '2' on struct '(i64, i64)'`), and so
+are `t.01` and `t.0x1`: the selector is the whole run of letters and digits. `p.0` on a named struct is an
+unknown field too. A tuple has no methods: `t.m()`, `t.0()` and `impl (i64, i64)` are refused.
 
 **Where a literal goes.** A `var` initializer, an assignment to a tuple variable (`t = (..);`),
 a store into a tuple field (`h.p = (..);`), a tuple argument (`width((3, 10))`) and `return (a,
-b);`. In the var, assignment, field and argument positions, parentheses around the whole literal
-are transparent (`((1, 2))`); a multi-value return keeps its exact spelling, `return (a, b);`
-(`return ((a, b));` is refused), and only in a fn declared `: (T1, T2[, T3])` or with no return
-type — a fn returning a named struct refuses it (6.7.11). Anywhere else — an operand, an untyped or `callptr` argument, an
-if-expression branch, `(1, 2).0`, a struct literal's element — it is refused by name. At top level
-only the declaration works: `G = (3, 4);` and `take((1, 2))` build the literal in a frame temporary
-first, so they need a fn.
+b);`. Parentheses around the whole literal are transparent (`((1, 2))`), but not at a `return`, which keeps its
+exact spelling, and stands only in a fn declared `: (T1, T2[, T3])` or with no return type. Anywhere else — an
+operand, an untyped or `callptr` argument, an if-expression branch, `(1, 2).0`, a struct literal's element — it
+is refused by name. At top level only the declaration works: `G = (3, 4);` and `take((1, 2))` build the literal
+in a frame temporary first, so they need a fn.
+
+**A tuple parameter takes the tuple's address**, so an untyped word passed to one — `take(&t)`, a
+variable `u = &t`, a call declared `: i64` that returns an address — is that address, as an
+untyped value is a struct parameter's (a tuple has no `*T` spelling, so this is the way to pass one
+by pointer). It is the caller's to make it one. What can never be an address is refused: an argument made only
+of literals and operators (*cannot pass an integer to tuple parameter …*, *a bool*, *an f64*, after the
+argument's value: `take(5)`, `take(1 == 1)`, `take(1.5)`), and a call returning several values, `take(g2(3))`.
 
 ### Capture by type: `var t: T = f();`
 
 A tuple-typed destination **captures every value of a multi-value call** — `var t: (i64, f64) =
 f();` in a fn or at top level, and `t = f();` into an existing tuple. A plain `var x = f();` is
-still the call's **first** value (the documented `ret2` / `rethi()` idiom): nothing that compiled
-before tuples changed meaning.
+the call's **first** value.
 
 ```
 fn divmod(a, b): (i64, i64) { return (a / b, a % b); }
 fn halves(x): (i64, f64) { return (x, f64_div(f64_from(x), 2.0)); }
-fn pair_of(x) { return (x, x + 1); }       # undeclared: the capture does not check it
+fn pair_of(x) { return (x, x + 1); }       # undeclared: the capture does not check the types
 
 fn capture(): i64 {
     var x = divmod(20, 3);                 # 6 — one name is still the FIRST value
@@ -5364,25 +5281,17 @@ fn capture(): i64 {
 }
 ```
 
-The right-hand side is what the destructure `var a, b = f();` takes ([Multi-Return](#multi-return)):
-one whole call — `f(..)`, `g<T>(..)`, `x.m(..)` (6.7.16: or a method ending a chain on any receiver,
-`var t: (i64, i64) = w.p.m2();`, which was "not a tuple" — a re-assignment on a parenthesised head too, `t =
-(*pw).p.m2();`, `t = (p).mm(5);`), or a call through a fn pointer, `fncallN(fp, ..)` or
-`callptr(fp, ..)` (6.7.14: `var t: (i64, i64) = callptr(fp, 5);`, `t = callptr(..)` and a global's were
-refused "not a tuple"; its callee is unknown, so its count is not checked) — and nothing around it but
-parentheses around the whole call, which are transparent: `var t: (i64, i64) = (two(3));`, `t = ((two(3)));` and a
-global's capture it as unwrapped (6.7.14, the user's decision of 2026-10-16; they were refused "not a tuple"). A callee declared
-`: (T1, T2[, T3])` is checked element by element: its arity must equal the tuple's, an `f64`
-element takes an `f64` value, a `bool` element a declared `bool`, an `i64` element any other
-value. A callee that declares no values — an undeclared `return (a, b)`, `ret2`, a `: stack`
-pair, a `Result` / `Option` / `Tagged` pair — is not checked, exactly as the destructure does not
-check it (its `bool` element is refused: an unknown value is not a bool). Every value is read
-before any is stored, so `t = f(t.1, t.0);` reads the old `t`.
+The right-hand side is what the destructure `var a, b = f();` takes, with the count checked as there
+([What the right-hand side may be](#what-the-right-hand-side-may-be)). A callee declared `: (T1, T2[, T3])` is
+also checked element by element: an `f64` element takes an `f64` value, a `bool` element a declared `bool`, an
+`i64` element any other value. The values of a callee that does not declare them — an undeclared `return (a, b)`,
+`ret2`, a `: stack` pair such as `Result` — are words: only a `bool` element is refused there, since an unknown
+value is not a bool. Every value is read before any is stored, so `t = f(t.1, t.0);` reads the old `t`.
 
 **`a, b = f();` re-assigns existing variables** (two or three plain variables: locals,
-parameters, globals; a classic-`for` step too) with the destructure's contract, except that a
-struct- or vector-returning callee is refused by name, as the capture refuses it: a struct return
-is not multiple values. A loop that re-polls no longer binds a fresh pair on every pass:
+parameters, globals; a classic-`for` step too) by the destructure's rules, except that a
+struct-returning callee is refused by name: a struct return is not multiple values. So a loop that polls
+binds no fresh pair on every pass:
 
 ```
 fn reading(k): (i64, i64) {                # (status, value): status 0 = the last one
@@ -5446,25 +5355,22 @@ tuple FIELD (`h.p == 5`). Compare elements, or copy the tuple into a tuple place
 | `var p = (1, 2.5);` | `a float element needs the tuple's type declared …` |
 | `(1, 2) + 3`, `g((1, 2))` (untyped `g`) | ``a tuple `( .. )` is a value only as a `var` initializer, …`` |
 | `return ((1, 2));` | ``a multi-value return is written `return (a, b);` - drop the extra parentheses`` |
-| `return (a, b);` from a fn declared `: P` (a named struct, any size; 6.7.11) | ``a fn returning the struct `P` returns that struct — `(a, b)` is a tuple, another type`` |
-| `ret2(a, b);` in a fn declared `: P` (any size; 6.7.13) | ``a fn returning the struct `P` returns that struct — `ret2` writes two values`` |
-| `var k: i64 = (1, 2);` (an annotation that is refused itself — `var k: Nope = (1, 2);`, `var k: = (1, 2);` — is its one error, 6.7.16) | `a tuple literal cannot initialize 'k' - its declared type is not a tuple` |
+| `return (a, b);` from a fn declared `: P` (a named struct, any size) | ``a fn returning the struct `P` returns that struct — `(a, b)` is a tuple, another type`` |
+| `ret2(a, b);` in a fn declared `: P` | ``a fn returning the struct `P` returns that struct — `ret2` writes two values`` |
+| `var k: i64 = (1, 2);` | `a tuple literal cannot initialize 'k' - its declared type is not a tuple` |
 | `G = (3, 4);` at top level | `a tuple literal assigned at top level has no frame to be built in …` |
 | `var t: (i64, i64) = mk();` (`mk` returns `P`) | `cannot capture 'mk' into tuple (i64, i64) - it returns struct 'P', not a tuple` |
 | `a, b = mk();` (`mk` returns `P`) | `cannot re-assign from 'mk' - it returns struct 'P', not multiple values` |
-| `var a, b = mk();` (`mk` returns a 24 B `Q`), `var a, b, c = mk();` (a 16 B `P`; 6.7.11) | `cannot destructure 'mk' - it returns struct 'Q', which is not in registers …` / `cannot destructure 'mk' into 3 names - it returns struct 'P', whose 2 words are its return registers …` |
-| `var a, b = mkv(41, 7);` / `a, b = mkv(41, 7);` (`mkv` returns a vector: a method, an explicit instance, wrapped, `callptr(&mkv, ..)` / `fncallN(&mkv, ..)`, three names, in the declaration zone too; the declaration and the `&f` spellings 6.7.16 — they bound the integer return registers a vector return does not write: x86_64 / aarch64 0, Windows garbage) | `cannot destructure 'mkv' - it returns a vector, not multiple values` / `cannot re-assign from 'mkv' - it returns a vector, not multiple values` |
+| `var a, b = mkv(41, 7);` / `a, b = mkv(41, 7);` (`mkv` returns a vector) | `cannot destructure 'mkv' - it returns a vector, not multiple values` / `cannot re-assign from 'mkv' - …` |
 | `var t: (i64, i64) = f();` (`f` is `: (i64, f64)`) | `cannot capture 'f' into tuple (i64, i64) - it returns 2 values, (i64, f64)` |
-| `var t: (i64, i64, i64) = dm(17, 5);` (`dm` undeclared, every `return` is `(a, b)`; 6.7.11) | `cannot capture 'dm' into tuple (i64, i64, i64) - it returns 2 values` |
-| `var t: (i64, i64) = one(1)` (or `(one(1))`), `= f() + 1`, `= 5` | `cannot initialize tuple 't' with a value that is not a tuple` |
-| `var t: (i64, i64) = u;` (`u` a struct value, or a tuple of another type — `(i64, i64, i64)`; a global in the declaration zone too, 6.7.16: it also said "… not a tuple" first) | `cannot copy 'u' into a variable of a different struct/vector type: 't'` |
-| `take(f())` / `take(b.f())` into a tuple parameter (`f` declared, or undeclared with every `return` `(a, b)`; 6.7.13 — or declared one scalar, `fn f(a): i64 { return (a, a + 1); }`, with `ret2` too; 6.7.14) | ``a multi-value call 'f' is not a tuple argument - bind it first: `var t: (i64, i64) = f(..);` …`` |
-| `take(5)` into a tuple parameter (an integer literal; 6.7.14), or any argument made only of literals and operators, `take(-5)`, `take(5 + 0)` (6.7.15) | `cannot pass an integer to tuple parameter 't' (i64, i64) of 'take' - it takes a tuple` (`take(true)`, and a boolean value — `take(1 == 1)`, `take(!0)`, 6.7.16: `cannot pass a bool …`; an f64, `take(1.5)`, `take(-1.5)`, `take(1.5 + 1)`, 6.7.16: `cannot pass an f64 …`) |
-| `take(mk())` / `take(b.mk())` into a struct `P` parameter, `var p: P = mk();`, `h.p = mk();`, `p = mk();` (`mk` returns several values; 6.7.11; a `Str` slot too, 6.7.17) | ``a multi-value call 'mk' is not a struct 'P' argument - bind it first: `var a, b = mk(..);` `` (… `does not initialize struct 'P'`, `is not stored into a struct 'P' field`, `is not assigned to struct 'P'`) |
-| `h.p = f();` (wrapped, `h.p = (f());`, too: this one error, 6.7.15) | `a multi-value call 'f' is not stored into a tuple field - bind it first …` |
+| `var t: (i64, i64, i64) = dm(17, 5);` (`dm` undeclared, every `return` is `(a, b)`) | `cannot capture 'dm' into tuple (i64, i64, i64) - it returns 2 values` |
+| `var t: (i64, i64) = one(1)`, `= f() + 1`, `= 5` | `cannot initialize tuple 't' with a value that is not a tuple` |
+| `var t: (i64, i64) = u;` (`u` a struct value, or a tuple of another type) | `cannot copy 'u' into a variable of a different struct/vector type: 't'` |
+| `take(f())` into a tuple parameter (`f` returns several values) | ``a multi-value call 'f' is not a tuple argument - bind it first: `var t: (i64, i64) = f(..);` …`` |
+| `take(5)`, `take(1 == 1)`, `take(1.5)` into a tuple parameter | `cannot pass an integer to tuple parameter 't' (i64, i64) of 'take' - it takes a tuple` (`a bool`, `an f64`) |
+| `h.p = f();` | `a multi-value call 'f' is not stored into a tuple field - bind it first …` |
 | `f().0` | ``cannot take a field of the result of 'f': it returns 2 values - bind them first …`` |
 | `return t;` from a fn not declared `: (i64, i64)` | ``cannot return tuple 't' (i64, i64) - a tuple is returned by a fn declared with its values …`` |
-| `return 5;`, `return p;` (a struct), `return one(x);` from a fn declared `: (i64, i64)` (6.7.11) | `'f' returns 2 values - return (a, b)` |
 | `h.x, b = f();`, `a[i], b`, `*p, q` | ``a multi-value assignment `a, b = f();` re-assigns plain variables - a field is not one`` (…) |
 | `a, b = 5;`, `a, b = t;` | `multi-value destructure needs a call on the right-hand side` |
 | `first(t)` (`first` is generic) | `a tuple cannot bind a type parameter: 'first' is generic …` |
@@ -5473,10 +5379,13 @@ tuple FIELD (`h.p == 5`). Compare elements, or copy the tuple into a tuple place
 | `*(i64, i64)`, `[(i64, i64)]`, `(i64, i64)[4]`, `sizeof((i64, i64))`, `Box<(i64, i64)>` | `a tuple type cannot be a pointer target` (… a slice / array element, a sizeof operand, a type argument) |
 | `#derive(..)` on a struct with a tuple field, but `#derive(Debug)` alone | `#derive reads named field types; 't' is a tuple …` |
 
+What `take(mk())` of a struct `P` says, and what a declared fn refuses to return, is in
+[Multi-Return](#multi-return).
+
 ## Switch Case Blocks
 
 ```
-# case bodies can be blocks with scoped variables (v3.7.4)
+# case bodies can be blocks with scoped variables
 switch (cmd) {
     case 1: {
         var buf = alloc(1024);
@@ -5490,8 +5399,8 @@ switch (cmd) {
 
 The braces of a **case body** open a scope; the `switch`'s own do not. What an unbraced case declares belongs to what stands
 around the `switch`: the cases below it and the code after the `switch` see the name (its value is there only when that case
-ran), and two unbraced cases that declare one name declare it twice — `duplicate variable` in a fn and in a top-level block
-(6.8.4). Give each case its braces. A `match` arm always has its own.
+ran), and two unbraced cases that declare one name declare it twice — `duplicate variable` in a fn and in a top-level block.
+Give each case its braces. A `match` arm always has its own.
 
 ## Derive Accessors
 
