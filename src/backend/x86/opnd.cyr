@@ -303,6 +303,21 @@ fn _rx_kadd(S): i64 {
     _flags_set(S);
     return _ea_imm(S, c, _rx_kv) + 1;
 }
+# K times what rax held: `mov rcx, rax; mov eax, K` before a multiply, a pointer's step that is no power of two
+# (EPTR_SCALE), is `imul rax, rax, K`, which a chain may hold. 1 = the multiply is written.
+fn _rx_kmul(S): i64 {
+    var c = GCP(S);
+    if (_kmv_at(c) == 0 || _kmv_st != _last_emovca_cp) { return 0; }
+    var st = _kmv_st - 3;
+    var b = _codebuf_base + st;
+    if (load8(b) != 0x48 || load8(b + 1) != 0x89 || load8(b + 2) != 0xC1) { return 0; }
+    var v = _kmv_v;
+    if (_ir_enabled != 0) { _ir_back(S, st); }
+    SCP(S, st);
+    _IR_REC(S, IR_MUL, 1, 0, v);
+    _rx_void(S, st, c);
+    return _imul_k(S, v);
+}
 # The operator with opcode `op` (its `OP r64, r/m64`; 0xAF is imul's, after 0F), form A the last emit: when the chain
 # ends in a 64-bit load, that load becomes the operator's operand. 1 = the operation is emitted. The load has to end
 # at the cursor by its own bytes too.

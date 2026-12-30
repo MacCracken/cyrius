@@ -8,7 +8,7 @@ x86_64 fib 90414
 x86_64 matmul 61126
 x86_64 lexid 140146
 x86_64 hash 88699
-x86_64 fields 94897
+x86_64 fields 78513
 x86_64 switch 122825
 aarch64 sieve 276747
 aarch64 collatz 360723

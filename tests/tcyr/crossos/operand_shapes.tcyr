@@ -336,6 +336,32 @@ fn links_o(i): i64 {
     return h;
 }
 
+# The step of a pointer to a struct of 24 bytes, and of one of more than 127: a multiply, alone, on the right, in an
+# address, and twice in a row.
+fn steps(x, i): i64 {
+    var p: *Node = &nodes;
+    var f: *Far = 4096;
+    var a: i64 = p + i;
+    var b: i64 = f + i;
+    var c: i64 = f - i;
+    var d: i64 = p + i + i;
+    var n: *Node = p + (i & 3);
+    var h = a - &nodes + b * 3 + c * 5 + (d - &nodes) * 7;
+    h = h * 31 + (x - n.n) + load64(&nodes + (i & 3) * 24) + (x ^ load32(&nodes + (i & 3) * 24 + 8));
+    if (f + x == 4096) { h = h + 1; }
+    return h * 31 + x * (i * 1000 + x);
+}
+fn steps_o(x, i): i64 {
+    var a = o(i) * o(24);
+    var b = o(4096) + o(i) * o(sizeof(Far));
+    var c = o(4096) - o(i) * o(sizeof(Far));
+    var k = o(&nodes + o(o(i) & o(3)) * o(24));
+    var h = o(a) + o(b) * o(3) + o(c) * o(5) + o(a + a) * o(7);
+    h = o(h) * o(31) + (o(x) - load64(o(k))) + load64(o(k)) + (o(x) ^ load32(o(k + 8)));
+    if (o(x) * o(sizeof(Far)) == 0) { h = h + 1; }
+    return o(h) * o(31) + o(x) * o(o(i) * o(1000) + o(x));
+}
+
 # 72 values wait on the stack at once, more than an emitter keeps a note of (64), and the last operator takes its
 # right side without the stack all the same.
 fn pending(a, b): i64 {
@@ -458,6 +484,7 @@ fn main(): i64 {
             assert_eq(right(vs[i], vs[j]), right_o(vs[i], vs[j]), "the right side of an operator");
             assert_eq(stores(vs[i], vs[j]), stores_o(vs[i], vs[j]), "what is stored");
             assert_eq(far(vs[i], vs[j]), far_o(vs[i], vs[j]), "fields 128 bytes into a struct");
+            assert_eq(steps(vs[i], j - 4), steps_o(vs[i], j - 4), "the step of a struct pointer");
             assert_eq(pending(vs[i], vs[j]), pending_o(vs[i], vs[j]), "72 values waiting");
             assert_eq(args(i & 6, vs[j]), args_o(i & 6, vs[j]), "arguments");
             assert_eq(cmps(vs[i], vs[j]), cmps_o(vs[i], vs[j]), "compares");

@@ -12,7 +12,8 @@
 #                a sum, a product, a global, a constant past 32 bits, an address, a load of each kind; a store; a subscript.
 #   M <fn>       an operator whose right side is a slot reads it itself: no `mov` of that slot.
 #   A <fn>       a load through a sum does not make the sum: `p + 16`, `p + i * 8`, both, an element of an array of each
-#                size, a constant element, a field through a pointer, a field of a global, a field of that field.
+#                size, a constant element, a field through a pointer, a field of a global, a field of that field. And
+#                `p + i` by a struct of 24 bytes is one multiply on the right of a sum.
 #   D <fn>       a division or a remainder by a power of two is no division: a literal, a `const`, `/=`, `%=`, the difference
 #                of two pointers. Halving takes the sign from a copy, not from the 128-bit dividend.
 #   T <fn>       `x % 8 == 0`, `if (x % 1024)` and an `&&` of the two are tests of bits: no sum, no copy.
@@ -34,6 +35,7 @@
 # mutant: field_address_copied src/backend/x86/opnd.cyr _ea_field "    var c = GCP(S);\n" => "    var c = GCP(S);\n    if (c > 0) { return 0; }\n" -> "A field"
 # mutant: index_shifted_first src/backend/x86/opnd.cyr _ea_reg "    if (_rx_sh > 0) {" => "    if (_rx_sh > 9) {" -> "A elem8"
 # mutant: constant_index_shifted src/backend/x86/emit.cyr ESHLIMM "if (_kmv_at(GCP(S)) == 1) {" => "if (_kmv_at(GCP(S)) == 2) {" -> "A elem_k"
+# mutant: step_loaded_first src/backend/x86/opnd.cyr _rx_kmul "    var c = GCP(S);\n" => "    var c = GCP(S);\n    if (c > 0) { return 0; }\n" -> "A step24"
 # mutant: power_divided src/backend/x86/opnd.cyr _dv_pow "if (v < 2 || (v & (v - 1)) != 0) { return 0; }" => "return 0;" -> "D div8"
 # mutant: halved_by_cqo src/backend/x86/opnd.cyr _dv_bias "if (k == 1) {" => "if (k == 9) {" -> "D div2"
 # mutant: remainder_made_first src/backend/x86/opnd.cyr _dm_test "if (e < 1 || e != _dm_end) { return 0; }" => "return 0;" -> "T is0"
@@ -105,6 +107,7 @@ fn pdiff(p: *S, q: *S): i64 { return p - q; }
 fn is0(a, b): i64 { if (a % 8 == 0) { return 1; } return 2; }
 fn isnt0(a, b): i64 { if (a % 1024) { return 1; } return 2; }
 fn both0(a, b): i64 { if (a % 2 != 0 && b % 512 == 0) { return 1; } return 2; }
+fn step24(p: *S, i): i64 { return p + i; }
 fn loop(n): i64 {
     var s = 1;
     var k = 3;
@@ -147,6 +150,8 @@ for f in at16:1 at_i:2 at_i4:2 elem8:1 elem2:1 elem1:1 elem_k:1 elem_0:1 field:1
     m=$(grep -cE '^48 8b (85|8d|40|49|00|09) ' "$T/b" || :)
     if [ "$n" = 0 ] && [ "$m" -ge "$w" ]; then ok "A $f"; else bad "A $f: $n sums, shifts and copies of the address (want 0), $m loads"; fi
 done
+body step24 > "$T/b"; n=$(grep -cE '^48 (6b|69) c[09] ' "$T/b" || :); s=$(grep -cE '^(48 (89 c1|f7 e9)|50|b8) ?' "$T/b" || :)
+if [ "$n" = 1 ] && [ "$s" = 0 ]; then ok "A step24"; else bad "A step24: $n multiplies by a constant (want 1), $s copies, loads of it and pushes (want 0)"; fi
 for f in div8 div2 rem8 divc divin is0 isnt0 both0; do
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^48 f7 f[9ef]' "$T/b" || :)
