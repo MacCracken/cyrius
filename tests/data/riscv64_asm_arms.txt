@@ -23,6 +23,166 @@ lib/atomic.cyr:atomic_fetch_add ff043583 param_load(a1, 1)
 lib/atomic.cyr:atomic_fetch_add 06b5352f amoadd.d.aqrl a0, a1, (a0)
 lib/atomic.cyr:atomic_fetch_add fea43423 sd a0, -24(s0)
 lib/atomic.cyr:atomic_fence 0330000f fence rw, rw
+lib/bayan.cyr:bayan_u128_divmod fe843503 param_load(a0, 2)
+lib/bayan.cyr:bayan_u128_divmod fe043583 param_load(a1, 3)
+lib/bayan.cyr:bayan_u128_divmod 00053683 ld a3, 0(a0)
+lib/bayan.cyr:bayan_u128_divmod 00853703 ld a4, 8(a0)
+lib/bayan.cyr:bayan_u128_divmod 0005b603 ld a2, 0(a1)
+lib/bayan.cyr:bayan_u128_divmod 02c75533 divu a0, a4, a2
+lib/bayan.cyr:bayan_u128_divmod 02c77733 remu a4, a4, a2
+lib/bayan.cyr:bayan_u128_divmod 00000793 li a5, 0
+lib/bayan.cyr:bayan_u128_divmod 02065293 srli t0, a2, 32
+lib/bayan.cyr:bayan_u128_divmod 00029663 bnez t0, S1
+lib/bayan.cyr:bayan_u128_divmod 02061613 slli a2, a2, 32
+lib/bayan.cyr:bayan_u128_divmod 02078793 addi a5, a5, 32
+lib/bayan.cyr:bayan_u128_divmod 03065293 S1: srli t0, a2, 48
+lib/bayan.cyr:bayan_u128_divmod 00029663 bnez t0, S2
+lib/bayan.cyr:bayan_u128_divmod 01061613 slli a2, a2, 16
+lib/bayan.cyr:bayan_u128_divmod 01078793 addi a5, a5, 16
+lib/bayan.cyr:bayan_u128_divmod 03865293 S2: srli t0, a2, 56
+lib/bayan.cyr:bayan_u128_divmod 00029663 bnez t0, S3
+lib/bayan.cyr:bayan_u128_divmod 00861613 slli a2, a2, 8
+lib/bayan.cyr:bayan_u128_divmod 00878793 addi a5, a5, 8
+lib/bayan.cyr:bayan_u128_divmod 03c65293 S3: srli t0, a2, 60
+lib/bayan.cyr:bayan_u128_divmod 00029663 bnez t0, S4
+lib/bayan.cyr:bayan_u128_divmod 00461613 slli a2, a2, 4
+lib/bayan.cyr:bayan_u128_divmod 00478793 addi a5, a5, 4
+lib/bayan.cyr:bayan_u128_divmod 03e65293 S4: srli t0, a2, 62
+lib/bayan.cyr:bayan_u128_divmod 00029663 bnez t0, S5
+lib/bayan.cyr:bayan_u128_divmod 00261613 slli a2, a2, 2
+lib/bayan.cyr:bayan_u128_divmod 00278793 addi a5, a5, 2
+lib/bayan.cyr:bayan_u128_divmod 00064663 S5: bltz a2, S6
+lib/bayan.cyr:bayan_u128_divmod 00161613 slli a2, a2, 1
+lib/bayan.cyr:bayan_u128_divmod 00178793 addi a5, a5, 1
+lib/bayan.cyr:bayan_u128_divmod 02065813 S6: srli a6, a2, 32
+lib/bayan.cyr:bayan_u128_divmod 02061893 slli a7, a2, 32
+lib/bayan.cyr:bayan_u128_divmod 0208d893 srli a7, a7, 32
+lib/bayan.cyr:bayan_u128_divmod 00f71333 sll t1, a4, a5
+lib/bayan.cyr:bayan_u128_divmod 0016d393 srli t2, a3, 1
+lib/bayan.cyr:bayan_u128_divmod fff7c293 not t0, a5
+lib/bayan.cyr:bayan_u128_divmod 0053d3b3 srl t2, t2, t0
+lib/bayan.cyr:bayan_u128_divmod 00736333 or t1, t1, t2
+lib/bayan.cyr:bayan_u128_divmod 00f696b3 sll a3, a3, a5
+lib/bayan.cyr:bayan_u128_divmod 0206de13 srli t3, a3, 32
+lib/bayan.cyr:bayan_u128_divmod 02069693 slli a3, a3, 32
+lib/bayan.cyr:bayan_u128_divmod 0206d693 srli a3, a3, 32
+lib/bayan.cyr:bayan_u128_divmod 00100f93 li t6, 1
+lib/bayan.cyr:bayan_u128_divmod 020f9f93 slli t6, t6, 32
+lib/bayan.cyr:bayan_u128_divmod 03035eb3 divu t4, t1, a6
+lib/bayan.cyr:bayan_u128_divmod 03037f33 remu t5, t1, a6
+lib/bayan.cyr:bayan_u128_divmod 01fefa63 L1: bgeu t4, t6, L2
+lib/bayan.cyr:bayan_u128_divmod 031e82b3 mul t0, t4, a7
+lib/bayan.cyr:bayan_u128_divmod 020f1393 slli t2, t5, 32
+lib/bayan.cyr:bayan_u128_divmod 01c3e3b3 or t2, t2, t3
+lib/bayan.cyr:bayan_u128_divmod 0053f863 bgeu t2, t0, L3
+lib/bayan.cyr:bayan_u128_divmod fffe8e93 L2: addi t4, t4, -1
+lib/bayan.cyr:bayan_u128_divmod 010f0f33 add t5, t5, a6
+lib/bayan.cyr:bayan_u128_divmod ffff62e3 bltu t5, t6, L1
+lib/bayan.cyr:bayan_u128_divmod 02031313 L3: slli t1, t1, 32
+lib/bayan.cyr:bayan_u128_divmod 01c36333 or t1, t1, t3
+lib/bayan.cyr:bayan_u128_divmod 02ce82b3 mul t0, t4, a2
+lib/bayan.cyr:bayan_u128_divmod 40530333 sub t1, t1, t0
+lib/bayan.cyr:bayan_u128_divmod 000e8593 mv a1, t4
+lib/bayan.cyr:bayan_u128_divmod 03035eb3 divu t4, t1, a6
+lib/bayan.cyr:bayan_u128_divmod 03037f33 remu t5, t1, a6
+lib/bayan.cyr:bayan_u128_divmod 01fefa63 L4: bgeu t4, t6, L5
+lib/bayan.cyr:bayan_u128_divmod 031e82b3 mul t0, t4, a7
+lib/bayan.cyr:bayan_u128_divmod 020f1393 slli t2, t5, 32
+lib/bayan.cyr:bayan_u128_divmod 00d3e3b3 or t2, t2, a3
+lib/bayan.cyr:bayan_u128_divmod 0053f863 bgeu t2, t0, L6
+lib/bayan.cyr:bayan_u128_divmod fffe8e93 L5: addi t4, t4, -1
+lib/bayan.cyr:bayan_u128_divmod 010f0f33 add t5, t5, a6
+lib/bayan.cyr:bayan_u128_divmod ffff62e3 bltu t5, t6, L4
+lib/bayan.cyr:bayan_u128_divmod 02031313 L6: slli t1, t1, 32
+lib/bayan.cyr:bayan_u128_divmod 00d36333 or t1, t1, a3
+lib/bayan.cyr:bayan_u128_divmod 02ce82b3 mul t0, t4, a2
+lib/bayan.cyr:bayan_u128_divmod 40530333 sub t1, t1, t0
+lib/bayan.cyr:bayan_u128_divmod 00f35333 srl t1, t1, a5
+lib/bayan.cyr:bayan_u128_divmod 02059593 slli a1, a1, 32
+lib/bayan.cyr:bayan_u128_divmod 01d5e5b3 or a1, a1, t4
+lib/bayan.cyr:bayan_u128_divmod ff843283 param_load(t0, 0)
+lib/bayan.cyr:bayan_u128_divmod ff043383 param_load(t2, 1)
+lib/bayan.cyr:bayan_u128_divmod 00b2b023 sd a1, 0(t0)
+lib/bayan.cyr:bayan_u128_divmod 00a2b423 sd a0, 8(t0)
+lib/bayan.cyr:bayan_u128_divmod 0063b023 sd t1, 0(t2)
+lib/bayan.cyr:bayan_u128_divmod 0003b423 sd zero, 8(t2)
+lib/bayan.cyr:bayan_u64_mulmod ff843503 param_load(a0, 0)
+lib/bayan.cyr:bayan_u64_mulmod ff043583 param_load(a1, 1)
+lib/bayan.cyr:bayan_u64_mulmod fe843603 param_load(a2, 2)
+lib/bayan.cyr:bayan_u64_mulmod 00c56463 bltu a0, a2, R1
+lib/bayan.cyr:bayan_u64_mulmod 02c57533 remu a0, a0, a2
+lib/bayan.cyr:bayan_u64_mulmod 00c5e463 R1: bltu a1, a2, R2
+lib/bayan.cyr:bayan_u64_mulmod 02c5f5b3 remu a1, a1, a2
+lib/bayan.cyr:bayan_u64_mulmod 02b506b3 R2: mul a3, a0, a1
+lib/bayan.cyr:bayan_u64_mulmod 02b53733 mulhu a4, a0, a1
+lib/bayan.cyr:bayan_u64_mulmod 00000793 li a5, 0
+lib/bayan.cyr:bayan_u64_mulmod 02065293 srli t0, a2, 32
+lib/bayan.cyr:bayan_u64_mulmod 00029663 bnez t0, S1
+lib/bayan.cyr:bayan_u64_mulmod 02061613 slli a2, a2, 32
+lib/bayan.cyr:bayan_u64_mulmod 02078793 addi a5, a5, 32
+lib/bayan.cyr:bayan_u64_mulmod 03065293 S1: srli t0, a2, 48
+lib/bayan.cyr:bayan_u64_mulmod 00029663 bnez t0, S2
+lib/bayan.cyr:bayan_u64_mulmod 01061613 slli a2, a2, 16
+lib/bayan.cyr:bayan_u64_mulmod 01078793 addi a5, a5, 16
+lib/bayan.cyr:bayan_u64_mulmod 03865293 S2: srli t0, a2, 56
+lib/bayan.cyr:bayan_u64_mulmod 00029663 bnez t0, S3
+lib/bayan.cyr:bayan_u64_mulmod 00861613 slli a2, a2, 8
+lib/bayan.cyr:bayan_u64_mulmod 00878793 addi a5, a5, 8
+lib/bayan.cyr:bayan_u64_mulmod 03c65293 S3: srli t0, a2, 60
+lib/bayan.cyr:bayan_u64_mulmod 00029663 bnez t0, S4
+lib/bayan.cyr:bayan_u64_mulmod 00461613 slli a2, a2, 4
+lib/bayan.cyr:bayan_u64_mulmod 00478793 addi a5, a5, 4
+lib/bayan.cyr:bayan_u64_mulmod 03e65293 S4: srli t0, a2, 62
+lib/bayan.cyr:bayan_u64_mulmod 00029663 bnez t0, S5
+lib/bayan.cyr:bayan_u64_mulmod 00261613 slli a2, a2, 2
+lib/bayan.cyr:bayan_u64_mulmod 00278793 addi a5, a5, 2
+lib/bayan.cyr:bayan_u64_mulmod 00064663 S5: bltz a2, S6
+lib/bayan.cyr:bayan_u64_mulmod 00161613 slli a2, a2, 1
+lib/bayan.cyr:bayan_u64_mulmod 00178793 addi a5, a5, 1
+lib/bayan.cyr:bayan_u64_mulmod 02065813 S6: srli a6, a2, 32
+lib/bayan.cyr:bayan_u64_mulmod 02061893 slli a7, a2, 32
+lib/bayan.cyr:bayan_u64_mulmod 0208d893 srli a7, a7, 32
+lib/bayan.cyr:bayan_u64_mulmod 00f71333 sll t1, a4, a5
+lib/bayan.cyr:bayan_u64_mulmod 0016d393 srli t2, a3, 1
+lib/bayan.cyr:bayan_u64_mulmod fff7c293 not t0, a5
+lib/bayan.cyr:bayan_u64_mulmod 0053d3b3 srl t2, t2, t0
+lib/bayan.cyr:bayan_u64_mulmod 00736333 or t1, t1, t2
+lib/bayan.cyr:bayan_u64_mulmod 00f696b3 sll a3, a3, a5
+lib/bayan.cyr:bayan_u64_mulmod 0206de13 srli t3, a3, 32
+lib/bayan.cyr:bayan_u64_mulmod 02069693 slli a3, a3, 32
+lib/bayan.cyr:bayan_u64_mulmod 0206d693 srli a3, a3, 32
+lib/bayan.cyr:bayan_u64_mulmod 00100f93 li t6, 1
+lib/bayan.cyr:bayan_u64_mulmod 020f9f93 slli t6, t6, 32
+lib/bayan.cyr:bayan_u64_mulmod 03035eb3 divu t4, t1, a6
+lib/bayan.cyr:bayan_u64_mulmod 03037f33 remu t5, t1, a6
+lib/bayan.cyr:bayan_u64_mulmod 01fefa63 L1: bgeu t4, t6, L2
+lib/bayan.cyr:bayan_u64_mulmod 031e82b3 mul t0, t4, a7
+lib/bayan.cyr:bayan_u64_mulmod 020f1393 slli t2, t5, 32
+lib/bayan.cyr:bayan_u64_mulmod 01c3e3b3 or t2, t2, t3
+lib/bayan.cyr:bayan_u64_mulmod 0053f863 bgeu t2, t0, L3
+lib/bayan.cyr:bayan_u64_mulmod fffe8e93 L2: addi t4, t4, -1
+lib/bayan.cyr:bayan_u64_mulmod 010f0f33 add t5, t5, a6
+lib/bayan.cyr:bayan_u64_mulmod ffff62e3 bltu t5, t6, L1
+lib/bayan.cyr:bayan_u64_mulmod 02031313 L3: slli t1, t1, 32
+lib/bayan.cyr:bayan_u64_mulmod 01c36333 or t1, t1, t3
+lib/bayan.cyr:bayan_u64_mulmod 02ce82b3 mul t0, t4, a2
+lib/bayan.cyr:bayan_u64_mulmod 40530333 sub t1, t1, t0
+lib/bayan.cyr:bayan_u64_mulmod 03035eb3 divu t4, t1, a6
+lib/bayan.cyr:bayan_u64_mulmod 03037f33 remu t5, t1, a6
+lib/bayan.cyr:bayan_u64_mulmod 01fefa63 L4: bgeu t4, t6, L5
+lib/bayan.cyr:bayan_u64_mulmod 031e82b3 mul t0, t4, a7
+lib/bayan.cyr:bayan_u64_mulmod 020f1393 slli t2, t5, 32
+lib/bayan.cyr:bayan_u64_mulmod 00d3e3b3 or t2, t2, a3
+lib/bayan.cyr:bayan_u64_mulmod 0053f863 bgeu t2, t0, L6
+lib/bayan.cyr:bayan_u64_mulmod fffe8e93 L5: addi t4, t4, -1
+lib/bayan.cyr:bayan_u64_mulmod 010f0f33 add t5, t5, a6
+lib/bayan.cyr:bayan_u64_mulmod ffff62e3 bltu t5, t6, L4
+lib/bayan.cyr:bayan_u64_mulmod 02031313 L6: slli t1, t1, 32
+lib/bayan.cyr:bayan_u64_mulmod 00d36333 or t1, t1, a3
+lib/bayan.cyr:bayan_u64_mulmod 02ce82b3 mul t0, t4, a2
+lib/bayan.cyr:bayan_u64_mulmod 40530333 sub t1, t1, t0
+lib/bayan.cyr:bayan_u64_mulmod 00f35333 srl t1, t1, a5
+lib/bayan.cyr:bayan_u64_mulmod fe643023 sd t1, -32(s0)
 lib/fdlopen.cyr:dl_setjmp 00953023 sd s1, 0(a0)
 lib/fdlopen.cyr:dl_setjmp 01253423 sd s2, 8(a0)
 lib/fdlopen.cyr:dl_setjmp 01353823 sd s3, 16(a0)

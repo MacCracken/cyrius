@@ -3,7 +3,8 @@
 #
 # EVERY riscv64 `asm { }` BLOCK OF lib/ IS THE INSTRUCTIONS ITS COMMENTS NAME.
 #
-# WHY. The blocks are raw bytes: the atomics, the two thread starts, the thread pointer, setjmp / longjmp, f64_fma. A
+# WHY. The blocks are raw bytes: the atomics, the two thread starts, the thread pointer, setjmp / longjmp, f64_fma, and
+# bayan's two divisions (6.8.8). A
 # wrong byte in one is a lost update, a thread that starts nowhere or a register that comes back changed, and most of
 # them pass a test on an emulator, which reorders nothing. So the bytes are held to a table an assembler wrote.
 #
@@ -15,7 +16,7 @@
 # Rows:
 #   bytes   each instruction of each block is the table's word, and its comment the table's text; both ways round, so a
 #           block the table does not have and a table line no block has are red
-#   slots   a block that stores to a frame slot stores to `ret` (f64_fma's is the f64 `r`), the first local after its
+#   slots   a block that stores to a frame slot stores to `ret` (f64_fma's is the f64 `r`, bayan's `result`), the first local after its
 #           fn's parameters, and no param_load is past them: a parameter added to one of these fns moves the slot
 #   table   llvm-mc writes the table's words for the table's texts (without llvm-mc this row alone is skipped, by name)
 #
@@ -37,7 +38,9 @@
 # mutant: param_moves_ret lib/thread.cyr _thread_spawn "fn _thread_spawn(flags, child_stack, t, tls): i64 {" => "fn _thread_spawn(flags, child_stack, t, tls, more): i64 {" -> "slots: lib/thread.cyr:_thread_spawn"
 # mutant: fma_toward_zero lib/math.cyr f64_fma "0x43; 0x70; 0x10; 0x12;" => "0x43; 0x10; 0x10; 0x12;" -> "bytes: lib/math.cyr:f64_fma"
 # mutant: table_word_wrong tests/data/riscv64_asm_arms.txt - "lib/thread.cyr:_thread_spawn 01010113 addi" => "lib/thread.cyr:_thread_spawn 01010193 addi" -> "table: lib/thread.cyr:_thread_spawn"
-# CHANGELOG [6.8.1]
+# mutant: remainder_is_quotient lib/bayan.cyr bayan_u128_divmod "0x33; 0x77; 0xC7; 0x02;" => "0x33; 0x57; 0xC7; 0x02;" -> "bytes: lib/bayan.cyr:bayan_u128_divmod"
+# mutant: branch_to_another_label lib/bayan.cyr bayan_u64_mulmod "# S4:  srli  t0, a2, 62" => "# S5:  srli  t0, a2, 62" -> "bytes: lib/bayan.cyr:bayan_u64_mulmod"
+# CHANGELOG [6.8.1] [6.8.8]
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 G=riscv64_asm_arms
@@ -49,7 +52,7 @@ trap 'rm -rf "$T"' EXIT
 
 # `<file>:<fn> <parameters> <ret: 1 or 0> <word | -> <text>`, one line an instruction, of every asm block that stands
 # under `#ifdef CYRIUS_ARCH_RISCV64` (or `#ifplat riscv64`). A line that is neither a param_load nor four bytes with
-# a comment is `?`.
+# a comment is `?`. Spaces that line a comment up are one space here: `#      divu  a0, a4, a2     ; q.hi` is `divu a0, a4, a2`.
 find lib -name '*.cyr' | sort | xargs awk '
     function on_rv(   i) { for (i = 1; i <= d; i++) if (st[i] == 1) return 1; return 0 }
     function hexv(h,   i, v) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789ABCDEF", substr(h, i, 1)) - 1; return v }
@@ -60,7 +63,7 @@ find lib -name '*.cyr' | sort | xargs awk '
         sub(/^[^(]*\(/, "", a); sub(/\).*/, "", a); gsub(/[ \t]/, "", a)
         np = (a == "") ? 0 : split(a, x, ","); ret = 0
     }
-    /^ *var (ret = 0|r: f64 = 0\.0);/ { ret = 1 }
+    /^ *var (ret = 0|result = 0|r: f64 = 0\.0);/ { ret = 1 }
     /^ *#if/ { d++; st[d] = ($0 ~ /^ *#(ifdef +CYRIUS_ARCH_RISCV64|ifplat +riscv64) *$/) ? 1 : 0; next }
     /^ *#else/ { st[d] = 0; next }
     /^ *#end(if|plat)/ { d--; next }
@@ -70,21 +73,25 @@ find lib -name '*.cyr' | sort | xargs awk '
     inb {
         l = $0; sub(/^ */, "", l)
         if (l == "" || l ~ /^#/) next
-        if (l ~ /^param_load\(a[0-5], [0-9]+\);/) { sub(/;.*/, "", l); print FILENAME ":" fn, np, ret, "-", l; next }
-        if (l !~ /^0x[0-9A-F][0-9A-F]; 0x[0-9A-F][0-9A-F]; 0x[0-9A-F][0-9A-F]; 0x[0-9A-F][0-9A-F]; +# [^ ]/) { print FILENAME ":" fn, np, ret, "?", l; next }
+        if (l ~ /^param_load\([at][0-7], [0-9]+\);/) { sub(/;.*/, "", l); print FILENAME ":" fn, np, ret, "-", l; next }
+        if (l !~ /^0x[0-9A-F][0-9A-F]; 0x[0-9A-F][0-9A-F]; 0x[0-9A-F][0-9A-F]; 0x[0-9A-F][0-9A-F]; +# +[^ ]/) { print FILENAME ":" fn, np, ret, "?", l; next }
         w = tolower(substr(l, 21, 2) substr(l, 15, 2) substr(l, 9, 2) substr(l, 3, 2))
-        sub(/^[^#]*# /, "", l); sub(/ *;.*/, "", l)
+        sub(/^[^#]*# +/, "", l); sub(/ *;.*/, "", l); gsub(/ +/, " ", l)
         print FILENAME ":" fn, np, ret, w, l
     }
 ' > "$T/src"
 
 # The words llvm-mc gives the texts of `<file>:<fn> .. <text>` lines ($1; the text is from field $2 on), one a line.
-# Each instruction is a word (no compressed form), and a block uses each label number for itself.
+# Each instruction is a word (no compressed form), and a block uses each label number for itself. So does it a label with a
+# name, S1 or L2: the block's number goes before it.
 words() {
-    awk -v k="$2" '{ s = $0; for (i = 1; i < k; i++) sub(/^[^ ]+ /, "", s)
+    awk -v k="$2" '$1 != fn { fn = $1; b++ }
+      { s = $0; for (i = 1; i < k; i++) sub(/^[^ ]+ /, "", s)
         if (s ~ /^param_load\(/) { r = s; sub(/^param_load\(/, "", r); n = r; sub(/,.*/, "", r); sub(/^[^,]*, /, "", n); sub(/\).*/, "", n)
             s = "ld " r ", " (-8 * (n + 1)) "(s0)" }
-        print s }' "$1" > "$T/s.s"
+        o = ""
+        while (match(s, /[A-Z][0-9]+/)) { o = o substr(s, 1, RSTART - 1) ".L" b "_" substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH) }
+        print o s }' "$1" > "$T/s.s"
     llvm-mc --triple=riscv64 -mattr=+m,+a,+f,+d -filetype=obj -o "$T/s.o" "$T/s.s" 2> "$T/mc.err" || return 1
     llvm-objdump -d --triple=riscv64 "$T/s.o" 2>/dev/null | awk '/^ *[0-9a-f]+: [0-9a-f]+/ { print $2 }'
 }
