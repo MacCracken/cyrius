@@ -56,7 +56,9 @@
 #   Q  a frame of more than 4 KiB: behind a 5,600-byte array that is filled and read back, a local of
 #      every width, a struct that a call returns, a fn pointer called, `&local` and an f64, against a
 #      plain fn with the same body                                                         6.8.4
-#   PE (wine) G H I1 J3 J4 K N1 N2 O, aarch64 and riscv64 (qemu) all but M, cx (cxvm) K + L + the refusal.
+#   R  an `#inline` fn, a method, an operator and a small generic whose body takes a struct of 9 to 16 bytes out of a
+#      call, called in a coroutine: each stays a call (it was refused by name)               6.8.7
+#   PE (wine) G H I1 J3 J4 K N1 N2 O R, aarch64 and riscv64 (qemu) all but M, cx (cxvm) K + L + the refusal.
 #
 # Mutations: remove the coroutine branch of ECALLIND -> A, B, C RED (139). Remove
 # `_coro_mark_done` -> D, E, F RED (the tail and the defer re-run). Remove `_coro_done_check` ->
@@ -71,6 +73,8 @@
 # RED; its SLDEP -> N3 RED (a pointer reason); its SLTYPE -> N3 RED (a struct reason).
 # mutant: param_load_stack src/backend/x86/emit.cyr ASM_PARAM_LOAD "var coro = _ECORO_SLOT(S, idx);" => "var coro = 0;" -> "O: param_load"
 # mutant: param_load_no_sib src/backend/x86/emit.cyr ASM_PARAM_LOAD "if (rl == 4) { EB(S, 0x24); }" => "" -> "O: param_load"
+# mutant: pair_taken_unnoted src/backend/common/runtime.cyr _ECORO_NO_PAIR "    if (_cur_fn_ix >= 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 16777216); }\n" => "" -> "R: an #inline fn"
+# mutant: note_unread src/frontend/parse/fn/inline.cyr _inl_coro_pair "if ((GFLG(S, fi) & 16777216) != 0) { return 1; }" => "" -> "R: an #inline fn"
 # mutant: a64_indirect_from_stack src/backend/aarch64/emit.cyr ECALLIND "if (_ECORO_SLOT(S, idx) == 1) {" => "if (0 == 1) {" -> "aarch64 A:"
 # mutant: a64_param_load_stack src/backend/aarch64/emit.cyr ASM_PARAM_LOAD "if (_ECORO_SLOT(S, slot) == 1) {" => "if (0 == 1) {" -> "aarch64 O:"
 # mutant: a64_param_load_through_x9 src/backend/aarch64/emit.cyr ASM_PARAM_LOAD "var lo = _a64_coro(S, reg, _ECORO_OFF(S, slot));\n        EW(S, 0xF9400000 | ((lo / 8) << 10) | (reg << 5) | reg);" => "var lo = _a64_coro(S, 9, _ECORO_OFF(S, slot));\n        EW(S, 0xF9400000 | ((lo / 8) << 10) | (9 << 5) | reg);" -> "aarch64 O:"
@@ -747,6 +751,95 @@ EOF
 } > "$T/q.cyr"
 run q '1 1' "Q: locals past 4 KiB of a coroutine's frame"
 
+# R (6.8.7) — a fn whose body takes a struct of 9 to 16 bytes out of a call is no copy in a coroutine, whose frame does
+# not keep one: it stays the call it is without its `#inline`, by whatever road the body gets the struct. Each such call
+# was refused there, "a 9 to 16 byte struct from a call in an `async fn` is not supported yet", at the call of a fn that
+# returns an integer. The same body in a plain fn, where every one of them is a copy, is the control.
+RBODY='    var u: U; u.v = k; var q: P2; q.a = k; q.b = 3; var s = 1;
+    @
+    s = s * 31 + r_field(k); s = s * 31 + r_init(k); s = s * 31 + r_assign(k); s = s * 31 + r_arg(k);
+    s = s * 31 + r_method(k); s = s * 31 + r_operator(k); s = s * 31 + r_pointer(k); s = s * 31 + r_generic(k);
+    s = s * 31 + r_enum(k); s = s * 31 + r_copy(k); s = s * 31 + r_outer(k); s = s * 31 + r_float(k);
+    @
+    s = s * 31 + r_struct(q); s = s * 31 + small(k); s = s * 31 + u.dig(4); s = s * 31 + r_wide(k).c;
+    s = s * 31 + r_field(r_init(k)) + r_later(k); var z: U = u + u; if (r_bool(k)) { s = s * 31 + z.v; }
+    return s;'
+{
+    printf '%s\n' "$PRE"
+    cat <<'EOF'
+struct P2 { a: i64; b: i64; }
+struct F2 { a: f64; b: f64; }
+struct W4 { a: i64; b: i64; c: i64; d: i64; }
+struct U { v: i64; }
+enum E: union { Num(i64); Pt(i64); }
+fn mk(a, b): P2 { var r: P2; r.a = a; r.b = b; return r; }
+fn mkf(a: f64, b: f64): F2 { var r: F2; r.a = a; r.b = b; return r; }
+#inline
+fn copied(a, b): P2 { var r: P2; r.a = a; r.b = b; return r; }
+fn gen<T>(x: T): P2 { var r: P2; r.a = x; r.b = x + 1; return r; }
+fn sum(p: P2): i64 { return p.a * 10 + p.b; }
+impl P2 { fn flip(self): P2 { var r: P2; r.a = self.b; r.b = self.a; return r; } }
+fn P2_add(x: P2, y: P2): P2 { var r: P2; r.a = x.a + y.a; r.b = x.b + y.b; return r; }
+#inline
+fn r_field(x): i64 { return mk(x, x + 2).b; }
+#inline
+fn r_init(x): i64 { var p: P2 = mk(x, x + 2); return p.a * p.b; }
+#inline
+fn r_assign(x): i64 { var p: P2; p = mk(x, 5); return p.a + p.b; }
+#inline
+fn r_arg(x): i64 { return sum(mk(x, 3)); }
+#inline
+fn r_method(x): i64 { var p: P2; p.a = x; p.b = 4; return p.flip().a; }
+#inline
+fn r_operator(x): i64 { var p: P2; p.a = x; p.b = 4; return (p + p).a; }
+#inline
+fn r_pointer(x): i64 { return callptr(&mk, x, 6).b; }
+#inline
+fn r_generic(x): i64 { return gen<i64>(x).b; }
+#inline
+fn r_enum(x): i64 { var e: E = Num(x); match (e) { Num => { return 5; } Pt => { return 6; } } return 0; }
+#inline
+fn r_copy(x): i64 { return copied(x, 8).b + copied(9, x).a; }
+#inline
+fn r_outer(x): i64 { return r_field(x) + 1; }
+#inline
+fn r_float(x): i64 { return f64_to(mkf(f64_from(x), 2.5).b * 4.0); }
+#inline
+fn r_struct(p: P2): i64 { return mk(p.b, p.a).b * 10 + p.b; }
+#inline
+fn r_wide(x): W4 { var r: W4; r.a = 1; r.b = 2; r.c = mk(x, 7).b; r.d = x; return r; }
+#inline
+fn r_bool(x): bool { return mk(x, 5).b > 4; }
+#inline
+fn r_later(x): i64 { return below(x, 11).b; }
+fn below(a, b): P2 { var r: P2; r.a = a; r.b = b; return r; }
+fn small<T>(x: T): i64 { return mk(x, 9).b; }
+#inline
+fn U_add(x: U, y: U): U { var r: U; r.v = mk(x.v, y.v).b + 1; return r; }
+impl U {
+    #inline
+    fn dig(self, k): i64 { return mk(self.v, k).b + self.v; }
+}
+EOF
+    printf 'async fn co(k): i64 {\n%s\n}\n' "$RBODY" \
+        | awk '/^    @$/ { n++; print "    var z" n " = await nopark();"; next } { print }'
+    printf 'fn pl(k): i64 {\n%s\n}\n' "$RBODY" | sed '/^    @$/d'
+    cat <<'EOF'
+fn trash(n) { var t[512]; store64(&t, 123456789); if (n > 0) { trash(n - 1); } return load64(&t); }
+fn main(): i64 {
+    alloc_init();
+    var A = co(7);
+    future_force(A); trash(20); future_force(A); trash(20);
+    var ra = future_force(A);
+    if (ra == pl(7)) { fmt_int(1); } else { fmt_int(0); }
+    return 0;
+}
+var e = main();
+syscall(60, 0);
+EOF
+} > "$T/r.cyr"
+run r 1 "R: an #inline fn that takes a 9 to 16 byte struct out of a call stays a call"
+
 # ── the same rows on PE (wine), aarch64 and riscv64 (qemu) ─────────────────────────────────────
 # CYRIUS_ASYNC is a compiler env knob, so async rows exist only as shell gates; these legs are what
 # exercises the lockstep lib/async.cyr + constructor off the x86_64-Linux path.
@@ -774,6 +867,7 @@ if command -v wine > /dev/null 2>&1; then
     xrun "$WRUN" "$WCC" n1 '5 42 6 6 5 ' "PE N1: a global named like the previous fn's local 0, in a coroutine"
     xrun "$WRUN" "$WCC" n2 '3 42' "PE N2: a coroutine local named like the previous fn's parameter 0"
     xrun "$WRUN" "$WCC" o '42 43 85' "PE O: param_load in a coroutine"
+    xrun "$WRUN" "$WCC" r 1 "PE R: an #inline fn that takes a pair out of a call stays a call"
 else echo "  SKIP: PE leg (wine not installed)"; GATE_SKIPS=$((${GATE_SKIPS:-0} + 1)); fi
 word_leg() {    # <driver>: every row `run` took, named by its backend
     b=$(drv "$1" backend); q=$(drv "$1" runs)
@@ -811,4 +905,4 @@ else bad "cx leg: could not build src/main_cx.cyr / programs/cxvm.cyr"; fi
 if [ "$fails" -ne 0 ]; then echo "FAIL: coroutine_fnptr_and_completion — $fails axis(es) red"; exit 1; fi
 # 6.6.11 (K1): an axis that could not run makes the gate a SKIP (77), never a PASS.
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: coroutine_fnptr_and_completion — $GATE_SKIPS axis/leg(s) above could not run; every one that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
-echo "PASS: coroutine_fnptr_and_completion — fncallN / callptr / closure calls inside a coroutine reach their callee (A-C); a completed coroutine answers with its value and runs nothing again (D-F); 0- and 9-parameter coroutines (G-H); a fall-off completes (I1-I4); await yields its value and forces Futures, inside any expression, a float one too (J1-J6); a plain Future runs once (K); 9+ plain parameters refused (L); no dead jmp after the resume dispatch (M); slot 0 (SELF) keeps no previous fn's local name, flags or type (N1-N3); param_load reads a coroutine parameter from the heap frame, near and far (O, O2); a frame past 4 KiB (Q); PE / aarch64 / riscv64 / cx legs"
+echo "PASS: coroutine_fnptr_and_completion — fncallN / callptr / closure calls inside a coroutine reach their callee (A-C); a completed coroutine answers with its value and runs nothing again (D-F); 0- and 9-parameter coroutines (G-H); a fall-off completes (I1-I4); await yields its value and forces Futures, inside any expression, a float one too (J1-J6); a plain Future runs once (K); 9+ plain parameters refused (L); no dead jmp after the resume dispatch (M); slot 0 (SELF) keeps no previous fn's local name, flags or type (N1-N3); param_load reads a coroutine parameter from the heap frame, near and far (O, O2); a frame past 4 KiB (Q); an #inline fn that takes a 9 to 16 byte struct out of a call stays a call (R); PE / aarch64 / riscv64 / cx legs"

@@ -1668,7 +1668,10 @@ fn _ECORO_NO_VEC(S): i64 {
     return _ECORO_REFUSE(S,
       "a vector from a call, or one passed to a fn compiled in place, in an `async fn` is not supported yet (its locals live in the coroutine frame)", 141);
 }
+# 6.8.7: it marks the fn being parsed as well, whose own code asks here wherever a copy of its body would: such a fn is
+# no copy in a coroutine (parse/fn/inline.cyr `_inl_coro_pair`). CHANGELOG [6.8.7]
 fn _ECORO_NO_PAIR(S): i64 {
+    if (_cur_fn_ix >= 0) { SFLG(S, _cur_fn_ix, GFLG(S, _cur_fn_ix) | 16777216); }
     return _ECORO_REFUSE(S,
       "a 9 to 16 byte struct from a call in an `async fn` is not supported yet (its locals live in the coroutine frame)", 112);
 }

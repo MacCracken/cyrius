@@ -7473,7 +7473,8 @@ argument that writes the struct is not seen, and the body's writes never reach t
 into what receives the call — `var d: V3 = sub(a, b);`, `d = sub(a, b);`, an argument, a field `sub(a, b).x`, an
 operator's operand, `return sub(a, b);` — from any `return` the fn may write (a local, a parameter, a `*S` and its
 dereference, `&s`, a call or an operator giving the struct). On every target, PE included. In an `async fn` that
-awaits (a coroutine body), a fn returning 9 to 16 bytes stays a call.
+awaits (a coroutine body), a fn returning 9 to 16 bytes stays a call, and since 6.8.7 so does one whose own body takes
+such a struct from a call (it was refused there, below *Async / Await*).
 
 **Operators and methods (6.8.0; both were calls):** an operator whose fn asked is copied where the operator is written,
 as its fn's call is — `var d: V3 = a - b;` with `#inline fn V3_sub(a: V3, b: V3): V3` replays V3_sub, its result left
@@ -12055,9 +12056,10 @@ operator's result, a `: union` enum's constructor) cannot be kept in a coroutine
 `var p: P2 = mk(k);`, `mk(k).y` and `take(mk(k))` are refused by name on every target that has
 coroutines ("a 9 to 16 byte struct from a call in an `async fn` is not supported yet"); have the
 fn return a pointer, or fill the struct field by field. One of 8 bytes or less or of more than 16
-can be kept. A **value-form vector RETURN** (`async fn f(): f64v2`) is refused for the
-same reason and in the same words — a vector travels in XMM/V, or by pointer on
-Win64, never in rax — so it too yielded 0 with no diagnostic before v6.6.6. Every
+can be kept. A fn that takes such a struct in its own body and returns something else is called there
+as anywhere, with `#inline` too (6.8.7; through 6.8.6 its `#inline` made the call an error). A
+**value-form vector RETURN** (`async fn f(): f64v2`) is refused for the same reason and in the same
+words — a vector travels in XMM/V, or by pointer on Win64, never in rax — so it too yielded 0 with no diagnostic before v6.6.6. Every
 16-byte and 32-byte class is covered, `f64v2`/`f32v4`/`f64v4`/`i32v4` alike;
 return a pointer to the vector. A **tuple** parameter (6.7.7: pass its elements as separate
 parameters) and a tuple return (`return t;` from an `async fn`) are refused by name, and so is
