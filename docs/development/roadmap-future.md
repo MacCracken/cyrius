@@ -15,7 +15,7 @@ Check a row against the code again before taking it up.
 
 | Feature | Effort | Status / notes |
 |---|---|---|
-| **Hardware 128-bit division** | Medium | `/` and `%` on `u128` are refused by the compiler, and `bayan_u128_divmod` does the work. For a divisor below 2^64 it is fast on x86_64 (two `div`) and on aarch64 (four `udiv`), each as machine code in an `asm { }` block; riscv64 and cx take the bit-by-bit loop of 128 rounds, and so does every target for a larger divisor. |
+| **Hardware 128-bit division** | Medium | `/` and `%` on `u128` are refused by the compiler, and `bayan_u128_divmod` does the work. For a divisor below 2^64 it is fast on x86_64 (two `div`), on aarch64 (four `udiv`) and on riscv64 (`divu` and `remu`, since bayan 1.11.11), each as machine code in an `asm { }` block; cx takes the bit-by-bit loop of 128 rounds, and so does every target for a larger divisor. |
 | **Reading a variadic tail** (`va_arg`, by-value structs in it) | Medium | `fn f(n, ...)` compiles and is called with more arguments on every target; nothing in the language reads them. Little code asks for it: an array of arguments does the same. |
 | **Incremental compilation** | High | Worth a look when cycc needs about 2 s to compile itself. It takes 294 ms on anshan at 6.8.7. |
 | **`#phf` — a compile-time perfect-hash table** | Medium | Option 3 of [the const-eval proposal](proposals/archived/2026-07-05-const-eval-comptime.md), whose other half shipped as `const fn`: a lookup without collisions, made from a checked-in set of keys. Only if a need is filed that `const fn` and a generated `.cyr` file do not cover. |

@@ -19,16 +19,16 @@ a *fold*.
 | Lib | First in Cyrius; this version in (commit, date, its own Cyrius) | Source tag | What it is |
 |-----|-----------|------------|--------|
 | `lib/sandhi.cyr` | 5.7.0; 6.8.7 (`fdf8dbd`, 2026-12-29, pin 6.8.6) | sandhi 1.14.16 | HTTP and services: a client for HTTP/1.1 and HTTP/2 with a connection pool, a server for HTTP/1.1, JSON-RPC, service discovery, and a policy for TLS. |
-| `lib/vani.cyr` | 5.8.0; 6.8.7 (`dbda981`, 2026-12-29, pin 6.8.6) | vani 1.3.5 | Audio: playback, capture and the mixer, straight to ALSA on Linux, and on AGNOS. On Windows every open is refused. |
+| `lib/vani.cyr` | 5.8.0; 6.8.8 (`befdaf2`, 2026-12-30, pin 6.8.7) | vani 1.3.6 | Audio: playback, capture and the mixer, straight to ALSA on Linux, and on AGNOS. On Windows every open is refused. |
 | `lib/sakshi.cyr` | 5.8.65; 6.8.7 (`a2908ad`, 2026-12-29, pin 6.8.6) | sakshi 2.7.4 | Logs and traces: levels, spans with their times, output to stderr, a file, a ring in memory or a Chrome trace, and over UDP on Linux. |
 | `lib/patra.cyr` | 5.8.65; 6.8.7 (`94aaabc`, 2026-12-29, pin 6.8.6) | patra 1.17.9 | A database in one file, with a part of SQL, indexes and transactions, and JSON Lines files. |
-| `lib/sigil.cyr` | 5.8.65; 6.8.7 (`b83698a`, 2026-12-29, pin 6.8.6) | sigil 3.16.3 | Cryptography and trust: hashes, encryption, Ed25519, ECDSA, RSA and ML-DSA signatures, key exchange, X.509 and CMS, signing for UEFI Secure Boot. The library's TLS and the release signatures use it. |
+| `lib/sigil.cyr` | 5.8.65; 6.8.8 (`19944f0`, 2026-12-30, pin 6.8.7) | sigil 3.16.4 | Cryptography and trust: hashes, encryption, Ed25519, ECDSA, RSA and ML-DSA signatures, key exchange, X.509 and CMS, signing for UEFI Secure Boot. The library's TLS and the release signatures use it. |
 | `lib/yukti.cyr` | 5.8.65; 6.8.7 (`03adfbe`, 2026-12-29, pin 6.8.6) | yukti 2.5.4 | The hardware in a Linux machine: disks, optical drives, USB, GPUs and sound cards, mounting and ejecting, and news of what is plugged in. |
 | `lib/sankoch.cyr` | 5.8.65; 6.8.7 (`73d7a05`, 2026-12-29, pin 6.8.6) | sankoch 2.10.7 | Compression: DEFLATE, zlib, gzip, zstd, LZ4, Brotli, bzip2, xz, and tar and zip archives. |
 | `lib/niyama.cyr` | 5.9.0; 6.8.7 (`fa2fb3d`, 2026-12-29, pin 6.8.6) | niyama 1.2.6 | Regular expressions, five engines: `bre` (as `grep` and `sed`), `re2` (linear time, for patterns you do not trust), `pcre`, `fuzzy` and `vim`. |
 | `lib/mabda.cyr` | 6.0.45; 6.8.7 (`9f6979f`, 2026-12-29, pin 6.8.6) | mabda 4.5.7 | GPU: drawing and compute, through wgpu-native, and without it on AMD and NVIDIA cards under Linux. |
-| `lib/bayan.cyr` | 6.1.25; 6.8.7 (`6ab4ae8`, 2026-12-29, pin 6.8.6) | bayan 1.11.10 | Data formats and large numbers: JSON, TOML, CYML, YAML, CSV, base64, Markdown, time zones, 128-bit and 256-bit integers. |
-| `lib/bayan-pdf.cyr` | 6.7.22; 6.8.7 (`6ab4ae8`, 2026-12-29, pin 6.8.6) | bayan-pdf 1.11.10 | bayan's second file: writing and reading PDF, text extraction, page layout, TrueType fonts. It needs nothing of the first. |
+| `lib/bayan.cyr` | 6.1.25; 6.8.8 (`adedf35`, 2026-12-30, pin 6.8.7) | bayan 1.11.11 | Data formats and large numbers: JSON, TOML, CYML, YAML, CSV, base64, Markdown, time zones, 128-bit and 256-bit integers. |
+| `lib/bayan-pdf.cyr` | 6.7.22; 6.8.8 (`adedf35`, 2026-12-30, pin 6.8.7) | bayan-pdf 1.11.11 | bayan's second file: writing and reading PDF, text extraction, page layout, TrueType fonts. It needs nothing of the first. |
 | `lib/ganita.cyr` | 6.1.26; 6.8.7 (`4d12bc4`, 2026-12-29, pin 6.8.6) | ganita 1.6.0 | Mathematics: matrices, solvers and decompositions, elementary functions, most of them in a correctly rounded form too, exact sums. |
 | `lib/yantra.cyr` | 6.2.26; 6.8.7 (`1ef2fca`, 2026-12-29, pin 6.8.6) | yantra 1.3.6 | Tests of user interfaces: browsers over WebDriver and Chrome's protocol, phones over Appium. |
 
