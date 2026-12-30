@@ -6353,25 +6353,18 @@ include "lib/string.cyr"
 ```
 
 An include is a whole line: after the file name only blanks, one `;` and a `#` comment may
-follow (`include "x.cyr"`, `include "x.cyr";`, `include "x.cyr"  # note`). Anything else is
-refused at its first character (6.7.17, the user's D29, 2026-10-22):
+follow (`include "x.cyr"`, `include "x.cyr";`, `include "x.cyr"  # note`). Anything else — a statement, a second
+include — is refused at its first character:
 
 ```text
 error:<source>:1:29: expected the end of the line after an include's file name
 ```
 
-for `include "lib/syscalls.cyr"; var x = 42; syscall(60, x);` — through 6.7.16 the rest of
-the line was dropped unread (that program exited 0), and a second include on the line
-(`include "a.cyr"; include "b.cyr";`) was never read. Put each include, and each statement,
-on its own line.
-
 Includes are **include-once by spelling**: a second `include` of the same spelling is skipped, so a
 file's top-level statements run once and its fns are defined once. The key is the spelling as
-written, whole, at any length (`"./a.cyr"` and `"a.cyr"` are two spellings). A compilation unit
+written (`"./a.cyr"` and `"a.cyr"` are two spellings). A compilation unit
 holds at most 256 distinct includes; the 257th is refused (`include-once table full (256
-files)`). Until 6.7.15 only the first 127 bytes of a spelling were kept, so a spelling of 128+
-characters — easy to reach through directories — was included again at its second `include`,
-with no message.
+files)`).
 
 ### Where an include is looked for
 
@@ -6385,9 +6378,8 @@ with no message.
 3. `<path>` beside the file you build (`#@incdir`, below).
 
 With none of them, `error: cannot open include file: lib/string.cyr`. Rule 2 holds on Linux, macOS and
-Windows; on Windows the home directory is `%USERPROFILE%`, either slash will do, and a name outside ASCII is
-read as it is. Through 6.8.4 only the Linux compilers had it: on macOS and Windows `cyrius run hello.cyr` in
-a directory of its own failed with the line above.
+Windows (the last two since 6.8.5); on Windows the home directory is `%USERPROFILE%`, either slash will do, and a name
+outside ASCII is read as it is.
 
 - A `CYRIUS_HOME` that is set is the only place looked in. One that names the wrong directory, or whose
   library lacks the file, is an error: the library of `~/.cyrius` is not mixed in.
@@ -6399,14 +6391,12 @@ a directory of its own failed with the line above.
 In a project the file rule 2 finds is one that neither `lib/` nor `cyrius.lock` covers, so the build names it:
 see *An include of a module `[deps] stdlib` does not list*.
 
-### File-relative resolution — `#@incdir` (v6.5.7)
+### File-relative resolution — `#@incdir`
 
 cycc reads its source from **stdin**, so it never learns where that source lives, and an
-`include` resolves against the process CWD. Building `src/sub/a.cyr` from the project root
-therefore could not resolve its `include "b.cyr"` — a file sitting right next to it.
-
-`cyrius build` now passes the entry file's directory in-band, as a `#@incdir <dir>` marker
-written as the **very first bytes** of the materialised source:
+`include` resolves against the current directory. For a file such as `src/sub/a.cyr` whose `include "b.cyr"` names a
+file right next to it, `cyrius build` passes the entry file's directory in-band, as a marker written as the
+**very first bytes** of the materialised source:
 
 ```
 #@incdir src/sub
@@ -6414,84 +6404,51 @@ written as the **very first bytes** of the materialised source:
 
 You do not write this yourself — the CLI emits it. What matters for using the language:
 
-- Resolution is **CWD-first**. The `#@incdir` retry sits *after* every existing step, so no
-  include that resolves today can change meaning; it can only turn an error into a success.
-- `#` opens a comment in cyrius, so the marker is inert in every compiler that does not look
-  for it — older cycc, cybs, and the cx/JS forks all skip the line.
-- ⛔ **The marker is in-band, so a hostile `.cyr` can write one.** Two rules close that: the
-  directory must be **relative and `..`-free** (an absolute one would rebuild the
-  read-anything primitive the absolute-include path bug removed), and it is read **only at byte 0** — a second
-  marker further down the file stays an ordinary comment. A rejected marker is simply unset,
-  so the include fails exactly where it fails today.
-- `cyrius build /abs/dir/x.cyr` gets no marker when the CLI cannot relativise the path
-  against CWD, and keeps the old behaviour. No reach was bought with a hole.
+- Resolution is **current directory first**: the marker is asked last, so it can only turn an error into a
+  success. It is a comment to a compiler that does not look for it.
+- **It takes a relative directory without `..`**, and only at byte 0: a hostile `.cyr` can write one too, and must not
+  reach a file outside the project with it. A rejected marker is unset, so the include fails as without it.
+- ⚠ So `cyrius build /abs/dir/x.cyr`, or a source reached through `..`, gets no marker, and its includes are looked for
+  from the current directory alone. Build with a path relative to it.
 
-### Entry-file line attribution — `#@srcline` (v6.5.24)
+### Line numbers in the entry file and the modules
 
 `cyrius build` prepends lines in front of your entry file: `#@incdir`, `#@pkgver`, one
 `include` per `[deps].stdlib` module, one `#define` per `-D`, and the **entire text** of
-every `[build].modules` file. Until v6.5.24 only `#@incdir` was compensated, so every
-`<source>` diagnostic was reported one line late **per prepended line** — with an 18-module
-manifest that is +17, and on a short file the reported line can be **past EOF**, which looks
-like a compiler fault rather than a defect in your source.
+every `[build].modules` file. Two more markers keep the diagnostics right, and you never write either:
 
-The CLI now writes `#@srcline` as the last thing before your file, and cycc re-anchors
-`<source>` to line 1 there. Diagnostics match your editor's line numbers regardless of how
-many modules you declare.
+- **`#@srcline`** is the last thing before your file: `<source>` is line 1 there, so a diagnostic matches your
+  editor's line numbers however much stands above it. It is honoured once.
+- **`#@module "<path>" <lines>`** stands before each `[build]` / `[test]` module's text, so **each module is its own
+  file** (6.7.19): a diagnostic in it names the module and its own line, `private` in a module covers that module alone,
+  and `--strict` refuses one public fn defined in two modules, or in a module and the entry, naming both. The marker is
+  honoured only in the prelude that the CLI writes, so a module's text, the entry and an included file cannot re-point
+  a file span with it.
 
-- **You never write this marker.** It is emitted by `cyrius build`; it exists in the guide
-  only so an unexpected `#@srcline` in a preprocessed dump is recognisable.
-- It carries **no line count** — cycc derives the shift from the marker's own position — so
-  the accounting cannot drift, and `[build].modules` files of unknown length are handled.
-- Raw `cat file.cyr | cycc` gets no marker and keeps the old numbering, which is one more
-  reason to build through `cyrius build` rather than piping by hand.
-- `#` opens a comment, so the marker is inert to older compilers, cybs and the cx/JS forks.
-- Honoured **once**, and it carries no filename, so unlike the `#@file` marker it cannot be
-  used to re-point a file span (the hole v6.5.21 began closing for `private` and v6.6.6
-  finished — see *Visibility*). The worst a forged `#@srcline` can do is misreport line
-  numbers. One that is not honoured (a second, or one inside a module's lines) keeps its line
-  as a comment (6.7.19; through 6.7.18 it was dropped, and every later line of its file was
-  reported one line early).
-- **Each `[build]` / `[test]` module is its own file (6.7.19).** cbt writes
-  `#@module "<path>" <lines>` before each module's text, so a diagnostic in it names the
-  module and its own line (it named `<source>:N`, N counted in the materialized file),
-  `private` in a module covers that module alone, and `--strict` refuses one public fn
-  defined in two modules, or in a module and the entry, naming both. ⚠ Through 6.7.18 a
-  module's text was `<source>`'s: `private` in one module covered the entry and every other
-  module (so the entry could call that module's non-`public` fns, which is now refused as a
-  call into another file's private fn), and two modules' same-named private fns were one
-  file's duplicate (the last answered both modules' calls). The marker names a file, so it
-  is honoured only in the prelude cbt writes — above an honoured `#@srcline`, at column 0,
-  never inside an earlier module's own `<lines>` (nor is a `#@srcline` there): a module's
-  text, the entry and an included file cannot re-point a file span with it. You never write
-  it either.
+Raw `cat file.cyr | cycc` gets neither marker.
 
-### Kernel-mode module restriction — `#host_only` (v6.5.24)
+### Kernel-mode module restriction — `#host_only`
 
 A stdlib module that depends on a host OS marks itself with `#host_only` in column 0. A
 bare-metal build — a bare-metal `--target` (which sets `CYRIUS_KERNEL=1`) or a
-source `kernel;` declaration — that **includes** such a module now fails with a message
-naming it, instead of compiling silently and faulting at runtime inside the kernel:
+source `kernel;` declaration — that **includes** such a module fails with a message
+naming it, instead of compiling and faulting at runtime inside the kernel:
 
-```
+```text
 error: bare-metal build includes host-only module: lib/fs.cyr (marked #host_only; not available under CYRIUS_KERNEL)
 ```
 
-Currently annotated: `lib/fs.cyr`, `lib/process.cyr`, `lib/net.cyr`.
+Annotated: `lib/fs.cyr`, `lib/process.cyr`, `lib/net.cyr`.
 
 - Only **your own** includes are checked. Modules `cyrius build` prepends from your
-  manifest's `[deps].stdlib` are not your kernel's choice and do not fail the build — so an
-  existing manifest that lists `fs` keeps working for a kernel target.
-- Unannotated modules are always allowed, so adding the marker to a module is opt-in and
-  nothing breaks by default.
-- `#` opens a comment, so an annotated module compiles normally for every host target.
-- Add `#host_only` to your own modules to get the same protection; remove it if a module is
-  ever made freestanding.
+  manifest's `[deps].stdlib` are not your kernel's choice and do not fail the build.
+- Unannotated modules are always allowed, and an annotated one compiles normally for every host target.
+- Add `#host_only` to your own modules to get the same protection.
 
 ## Visibility — `private` / `public` (v6.5.0; scoped at insertion since v6.5.38)
 
-By default every fn and global var is visible everywhere, exactly as it always
-has been. A file opts IN to encapsulation by declaring `private` at the top:
+By default every fn and global var is visible everywhere. A file opts IN to encapsulation by declaring
+`private`:
 
 ```
 private                        # this FILE is private-by-default
@@ -6509,162 +6466,75 @@ Rules:
 
 - `private` is a bare top-level declaration. It applies to the **file it appears
   in**, not to the files that file includes, and not to the file that includes it —
-  and to the WHOLE file, wherever in it the marker sits (6.6.5; before that a
-  definition written above the marker was stamped as if the file were public).
-  That includes a line after the file's first top-level statement (6.7.17, the user's
-  D31, 2026-10-22): it compiles and the file is private, exactly as with the line on
-  top. Through 6.7.16 it was *unexpected private*, and with no `;` the next statement's
-  own error was never reported. Inside a fn body or a block the line is still *unexpected
-  private* (it is no file-level marker there), and the next statement's error is
-  reported after it (through 6.7.16 it was skipped).
+  and to the WHOLE file, wherever in it the marker sits. Inside a fn body or a block it is *unexpected private*.
 - There is **no per-item `private`**. `private fn h()` on one line is a hard error naming
-  the file-level form (v6.5.56) — `private` alone on its own line, or `private;`, which
-  closes the statement and lets an item follow on the same line. ⚠ Until 6.6.5 that
-  rejection still flipped the file private and printed itself twice, so a *legitimate* fn
-  in the same file was then reported "private to its file" at its caller.
-  In a fn body, a block or after the first top-level statement the per-item form is that
-  one error too (6.7.16; it added "unexpected private", and `private fn g` in a fn body
-  "fn 'g' is defined inside fn 'f'"): a `var` / `const` after it still declares, a `fn`
-  where a fn may be defined is defined, and a `fn` in a fn body or a declaration refused
-  there is stepped with the one error standing for it.
+  the file-level form — `private` alone on its own line, or `private;`, which
+  closes the statement and lets an item follow on the same line.
 - `public` marks one item. It is meaningful only inside a `private` file; in an
   ordinary file everything is public already, so it is a no-op you may write for
-  documentation.
-- A file with **no** `private` declaration is unchanged from pre-6.5.0. Adoption is
-  per-file and never forced.
-- Referencing a private item from another file is a **hard error**, not a warning:
+  documentation. `pub` is the same word.
+- Referencing a private item from another file is a **hard error**, and one compile lists every violation:
 
-```
-error:main.cyr:12:9: 'helper' is private to lib/thing.cyr
+```text
+error:src/use.cyr:12:19: 'helper' is private to its file
         var x = helper();
-            ^
+                      ^
 ```
 
-- Errors are reported through the multi-error path (v6.4.62), so one compile lists
-  every violation instead of stopping at the first.
-- `public`/`private` control **visibility, not linkage**: private fns are also
-  omitted from the exported symbol table, so they no longer appear in `.dynstr` /
-  `nm` output or in `cyrius api-surface`. That is the point — the API surface a
-  consumer sees becomes the API surface you declared.
-- `pub` is accepted as a synonym for `public` (it is the same lexer token).
-- **A source file cannot forge its own identity (v6.6.6, the file-marker forge (private visibility) bug).** Visibility is decided from
-  the preprocessor's `#@file` markers, and `FM_BUILD` accepts one at any offset, so a line
-  spelling `#@file "other.cyr" 1` used to make the code after it belong to `other.cyr` — which
-  is exactly a way to reach that file's private items. v6.5.21 closed that for the main source;
-  until v6.6.6 an **included file**, a **`#define` macro body** and a **`#derive` line's tail**
-  each still got through (measured: a forged include called a private fn and the program built
-  and ran). Such a line is now rewritten to an inert comment wherever source enters the
-  preprocessor, in every fork. ⚠ `#@file` inside a **string literal** is data and is left
-  alone. This is not a sandbox — whoever writes the forged line already controls the source
-  being compiled — but `private` is meant to be checkable, and now is.
-- **A private fn cannot be replaced by another file's same-named fn (v6.5.38).** Two files
-  may each define a private `_helper`; each file's calls bind to its own, and neither can
-  capture the other's. A public fn of the same name stays reachable from everywhere else:
-
-  ```
-  # a.cyr                          # b.cyr
-  private                          fn _helper(x) { return 7; }   # public
-  fn _helper(x) { return 1; }      fn b_entry() { return _helper(0); }  # -> 7
-  public fn a_entry() {
-      return _helper(0);           # -> 1, always a.cyr's own
-  }
-  ```
-
-  ⚠ Before 6.5.38 this was **not** true, and it is the reason to pin forward if you rely on
-  `private`: the compiler kept one entry per NAME, so `b.cyr`'s definition silently replaced
-  `a.cyr`'s — *including for `a.cyr`'s own internal calls* — under a `duplicate fn ... last
-  definition wins` warning that read as benign shadowing. Declaring `private` on both sides
-  did not help, because visibility was checked only where a name was USED, on top of an
-  unchanged global symbol table. Two libraries that each wrote a private `_stream_grow`
-  disagreeing about return polarity would silently report every success as a failure.
-- Duplicate definitions between two **non-private** files are, by default, still a
-  `duplicate fn ... last definition wins` warning (a hard error if the two disagree about
-  arity, since v6.5.37, or about the rest of the call signature, since 6.6.20) — and the last
-  definition answers every call, the first file's own included. **Under `--strict`**
-  (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`; 6.7.19, the user's D6)
-  one public fn defined in two files is an **error** naming both, and nothing is written:
-
-  ```text
-  error:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' is defined in src/a.cyr and src/b.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)
-  ```
-
-  A pair that disagrees about arity or signature gets that error alone. One file is one
-  file however an include spells or resolves it: the file is the path the include OPENS —
-  from the current directory first, then the store's `lib/`, then beside the entry file
-  (`#@incdir`) — with `./`, doubled `/` and `dir/..` folded, so `a.cyr`, `./a.cyr` and,
-  from `src/b.cyr` built as `cyrius build src/main.cyr`, `include "a.cyr"` reaching
-  `src/a.cyr` are one file, warned (a current-directory `a.cyr`, which that include opens
-  first, is another file). The main source is `<source>`, and each `[build]` / `[test]`
-  module is its own file (6.7.19 — see *Entry-file line attribution*: through 6.7.18 its
-  text was `<source>`'s, so two modules defining one public fn passed `--strict`). Through 6.7.18 `--strict` was accepted and did nothing
-  (issues/archived/2026-11-11-duplicate-fn-across-bundles-last-wins.md: bundle A's own call reached
-  bundle B's same-signature fn). Two definitions **in one file** are still only a
-  duplicate, strict or not — that is a redefinition of one symbol, not a collision between
-  two files. Every call reaches the last definition (6.6.20), and an earlier one keeps
-  nothing alive: a fn only a losing body calls is unreachable and removed (6.7.14). A call is
-  typed by the last definition's return too, wherever it sits: with `fn gp(): *H` then
-  `fn gp(): i64`, `gp() + 1` adds 1 and `gp().n = 5;` is refused as for one `fn gp(): i64`
-  (6.7.16; the first definition's `*H` was kept — `gp() + 1` stepped sizeof(H), the field
-  store wrote through the integer). A call is checked against the last definition's `bool`
-  return and parameters as well, a call compiled between the two included (6.7.16; it was
-  checked against the earlier one), while each earlier body's own `return`s are still checked
-  against its own declaration.
-- **The boundary covers every way of reaching a fn, not just a direct call (v6.6.4).**
-  `&_helper` (address-of, then `callptr` / `fncallN`), `s.method()`, a struct-returning
-  call bound with `var s: T = _mk()` or `var s = _mk()`, and the Win64 SIMD receive/return
-  forms all report `'_helper' is private to its file` exactly like a direct call — before
-  6.6.4 every one of them compiled and ran (hisab found `&_helper` while writing a
-  reachability gate). So does a `const fn` called in a const context — a `const`, an array
-  size, an enum value, `#assert`, a `case` label (6.7.11; it ran silently before). Top-level **arrays** are covered too: `var _buf[N]` in a private file
-  is file-private like any other global (it was never stamped before 6.6.4). A `public fn
-  f<T>` in a private file is reachable at every instantiation (`f<i32>(x)` from another file
-  used to be refused while `f(x)` was accepted — the instance inherited the file default).
-  Enum constants and type names carry no visibility; they are always public.
-- **`public` marks exactly one item, and only an item that can carry visibility (v6.6.4).**
-  On a `struct`, `union`, `enum`, `impl` or `use` it is accepted as documentation and
-  consumed by that item — it never carries over to the declaration after it. Before 6.6.4 it
-  did: `public enum E { … }` in a private file silently re-exposed the NEXT fn or var (hisab
-  found a private `_ad_pow` reachable this way), and so did a bare `public struct`, `public
-  union`, `public impl`, `public use` and `public var a[N]`. Consequences worth knowing:
-  `public impl Tr for T { … }` marks **no** method — put `public fn` on each method you
-  export (its first method used to be public by the leak); one `public var a, b = f();`
-  exposes **every** bound name (it used to expose `a` only); and a `public struct` /
-  `public enum` with `#derive(Serialize)` gets **public codecs** (`T_to_json`, `T_from_json`
-  and `T_from_json_str` for a struct, since 6.7.21 `T_to_json_a` and the scanner's body
-  `_T_from_json_ks`, and since 6.7.23, with `validate`, `T_try_from_json_str`; `E_to_json`, `E_from_json_str` and since 6.7.21 `E_to_json_a` and the field
-  reader `_E_from_json_val` for an enum; for an inline enum, 6.7.23, the scanner's body instead), exactly as its `#derive(accessors)` getters already did.
-  The codecs' shared helpers (`_cy_enum_name_eq`, `_cy_vecdec_int`, `_cy_vecdec_f64`,
-  `_cy_json_skipval`, and since 6.7.19 `_cy_json_key`, `_cy_json_arr`, `_cy_vecfill`, `_cy_vecpush`,
-  `_cy_vecs_open` / `_step` / `_next`, `_cy_venc_more`, `_cy_jdec_int` / `_num` / `_bool` / `_str` /
-  `_cstr`, `_cy_pdec_str` / `_cstr` / `_isobj` and `_cy_nestcp`; since 6.7.21 `_cy_venc_more_a`,
-  `_cy_vecdec_enum`, the key set's `_cy_jkhex`, `_cy_jku8`, `_cy_jkstrict`, `_cy_jkcp`,
-  `_cy_jkinit`, `_cy_jkadd`, `_cy_jkcmp`, `_cy_jksort` and `_cy_jkdone`, the object reader's
-  `_cy_jvstr`, `_cy_jvcolon`, `_cy_jvspan` and `_cy_jvval`, and the `Vec<struct>` loop's
-  `_cy_vecs_at` / `_ok`; since 6.7.22 the inline arrays' `_cy_arr_*`; since 6.7.23 `_cy_enc_u64` /
-  `_u64_a`, the arrays' `_cy_arr_eu64` / `_esflt` and their `_a` twins, the matrices' `_cy_mat_*`, the array
-  form's `_cy_row_open` / `_at` / `_past`, and the inline enums' `_cy_tag_at` / `_ws`) are written ONCE per
-  compilation, into the file of the first derive that needs each, and are always public, whatever
-  that file and that struct declare — so every `private` file's derived codecs reach them (the enum
-  helper since 6.6.4; the struct helpers since 6.7.19 — through 6.7.18 a second `private` file
-  deriving a struct was refused with `'_cy_json_skipval' is private to its file`). A global declared
-  after the first top-level statement is file-private like any other (it used to be unstamped on
-  that path).
-- **Where the `private` marker sits in the file does not matter, and a FORWARD reference is
-  checked like any other (6.6.5).** The marker applies to the whole file it appears in —
-  including definitions written *above* it, and including globals. And a reference that
-  comes EARLIER in the concatenated stream than the definition it names is enforced exactly
-  like one that comes after: `q.m()` / `Q_m(&q)` on an impl method, `a + b` through an
-  operator `impl`, a `mod`-scoped fn, and a fn defined after the first top-level statement
-  all report `'…' is private to its file`.
-  ⚠ Before 6.6.5 every one of those was **reachable** from any file purely because the call
-  was parsed first, and the same root produced the mirror-image defects: two files each with
-  a private helper of the same name got false `is private to its file` and false
-  `expects N arguments` errors, the two-file `_helper` example above was REFUSED when `b.cyr`
-  was included first, and a forward call passing a `>8`-byte struct by value SIGSEGV'd.
-  See `docs/development/issues/archived/2026-09-13-private-impl-method-forward-call-fail-open.md`.
+- **It covers fns, consts and global variables, arrays included, and every way of reaching them**: a call,
+  `&helper`, a method `s.m()` or `S_m(&s)`, an operator's fn, a `const fn` in a const context, and a reference that
+  stands EARLIER in the unit than the definition. A `public fn f<T>` is reachable at every instantiation.
+- **Enum constants and type names carry no visibility**: they are always public.
+- **`public` marks exactly one item, and only one that can carry visibility.** On a `struct`, `union`, `enum`, `impl` or
+  `use` it is accepted as documentation and never carries over to the declaration after it. So `public impl Tr for T
+  { … }` marks **no** method: put `public fn` on each method you export. One `public var a, b = f();` exposes **every**
+  bound name.
+- **A `#derive` follows its type**: a `public struct` / `public enum` gets public codecs and accessors, any other type in a
+  private file private ones. The codecs' shared helpers (`_cy_*`) are written once per compilation and are always
+  public, so every `private` file's derived codecs reach them.
+- `public`/`private` control **visibility, not linkage**. A private fn is left out of a `shared;` object's exported
+  symbols and of `cyrius api-surface`; an `object;` file's symbol table still lists it.
+- **A source file cannot forge its own identity.** Visibility is decided from the preprocessor's `#@file` markers, and
+  a line of source that spells one is rewritten to an inert comment, wherever source enters the preprocessor.
+  `#@file` inside a **string literal** is data and is left alone. This is not a sandbox — whoever writes the line
+  already controls the source being compiled — but `private` is meant to be checkable.
 
 Both names are reserved words — see the reserved-word note under *Functions*; you
 cannot use `public`, `pub`, or `private` as identifiers.
+
+### One fn name in two files
+
+**A private fn cannot be replaced by another file's same-named fn.** Two files
+may each define a private `_helper`; each file's calls bind to its own, in whichever order they are included. A public
+fn of the same name stays reachable from everywhere else:
+
+```text
+# a.cyr                          # b.cyr
+private                          fn _helper(x) { return 7; }   # public
+fn _helper(x) { return 1; }      fn b_entry() { return _helper(0); }  # -> 7
+public fn a_entry() {
+    return _helper(0);           # -> 1, always a.cyr's own
+}
+```
+
+**Two definitions that are not private** are, by default, a `duplicate fn ... last definition wins` warning, and the last
+one answers every call, the first file's own included. It is a hard error when the two disagree about arity or about
+the rest of the call signature. **Under `--strict`**
+(`cycc --strict`, `cyrius build --strict`, `[build] strict = true`; 6.7.19)
+one public fn defined in two files is an **error** naming both, and nothing is written:
+
+```text
+error:src/b.cyr:2:1: duplicate fn 'ideal_gas_pressure' is defined in src/a.cyr and src/b.cyr: under --strict two files may not define one public fn (rename one, or make it private to its file)
+```
+
+One file is one file however an include spells or resolves it: `a.cyr`, `./a.cyr` and a path that the entry's own
+directory resolves to the same file. The main source is `<source>`, and each `[build]` / `[test]`
+module is its own file. Two definitions **in one file** are only a warning, strict or not: that is a redefinition of one
+symbol, not a collision between two files.
+
+A call is typed and checked by the last definition, wherever it sits: with `fn gp(): *H` then
+`fn gp(): i64`, `gp() + 1` adds 1. An earlier definition's body is still checked against its own declaration, and keeps
+nothing alive: a fn only a losing body calls is dead code.
 
 ## Preprocessor
 
