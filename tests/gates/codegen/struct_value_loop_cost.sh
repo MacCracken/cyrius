@@ -36,7 +36,8 @@
 # pair (the f64 form hoists them by hand, 11), the replay's result copied into `d` (3: a3's copy), the left operand's
 # first-word load and `_sc_post`'s (4, dead in the call path too). A straight-line fn now pays for a struct word in a
 # callee-saved register what it pays for a local there (a save and a restore: `iadd` 24 -> 28, its locals' twin 28;
-# `opair` 38 -> 46, its four words).
+# `opair` 38 -> 46, its four words). 6.8.7: the x86 ceilings are lower, for an operator reads its right side where it lies and a
+# load takes its own address (x86/opnd.cyr): the f64 loop 78 -> 65 a pair, the operator loop 96 -> 77.
 # riscv64 has no row: no local lives in a register there and a field's address and its load or store are not folded, so
 # there is no count to hold.
 #
@@ -211,7 +212,7 @@ if CYRIUS_SYMS="$T/syms" "$T/cc" < "$T/shape.cyr" > "$T/shape" 2> "$T/shape.err"
         else bad "(1) $f: $1 instructions (want 1..$ceil), $2 lea (want $leas)"; fi
     done <<'WANT'
 cadd 19 0
-iadd 28 0
+iadd 22 0
 fcpy 22 0
 narrow 0 +
 packed 0 +
@@ -327,11 +328,11 @@ while read -r l ceil; do
     if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(3) $l: $n instructions a pair"
     else bad "(3) $l: $n instructions a pair (want 1..$ceil)"; fi
 done <<'WANT'
-f64 78
-fields 89
-values 161
-named 92
-opinl 96
+f64 65
+fields 71
+values 137
+named 74
+opinl 77
 WANT
 # 6.8.0 (B6): the issue's acceptance — the struct-value loop (its operator and len2 marked, a2) at most 1.25x the f64 one
 if [ "$N_f64" -gt 0 ] && [ "$N_opinl" -gt 0 ] && awk -v a="$N_opinl" -v b="$N_f64" 'BEGIN { exit !(a * 100 <= b * 125) }'; then
@@ -392,9 +393,9 @@ if CYRIUS_SYMS="$T/opsh.syms" "$T/cc" < "$T/opsh.cyr" > "$T/opsh" 2> "$T/opsh.er
         else bad "(9) $f: $n instructions (want 1..$ceil), $l lea (want $leas), $c call (want 0)"; fi
     done <<'WANT'
 osub 32 0
-optr 54 0
+optr 40 0
 odot 28 0
-opair 46 0
+opair 37 0
 mlen 34 1
 mneg 38 1
 WANT
@@ -674,11 +675,11 @@ if CYRIUS_SYMS="$T/ips.syms" "$T/cc" < "$T/ips.cyr" > "$T/ips" 2> "$T/ips.err" &
     done <<'WANT'
 ploc 21
 pfld 23
-pptr 25
-pgptr 27
-pglob1 20
-pglob 34
-pmany 39
+pptr 19
+pgptr 21
+pglob1 18
+pglob 29
+pmany 34
 WANT
     chmod +x "$T/ips"
     rc=0; timeout 20 "$T/ips" || rc=$?

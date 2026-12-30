@@ -32,11 +32,11 @@
 #       backends.
 #   (8) 6.8.0 — the float register class (x86: float locals in xmm6-xmm15; parse/fn/body_pass.cyr
 #       `_fr_pick`, backend/x86/float.cyr EFREG_*). (8a) the issue's f64-locals pair kernel: its inner loop, which a
-#       pair executes whole, is at most 78 instructions (106 through 6.7.24; the issue's acceptance is 100), and holds
+#       pair executes whole, is at most 65 instructions (106 through 6.7.24, 78 through 6.8.6; the issue's acceptance is 100), and holds
 #       its floats in xmm6-xmm15. (8b) tests/tcyr/crossos/float_locals_in_registers.tcyr, whose values row (3) runs:
 #       the fns the class must engage on name xmm6-xmm15, a fn with a defer or a closure names none, and two f64
 #       parameters homed before the 7th and 8th vector arguments' xmm6 / xmm7 are never moved there. (8c) its loop
-#       of twelve float locals and an accumulator is at most 128 instructions (6.7.24: 158; spilling the interval that
+#       of twelve float locals and an accumulator is at most 124 instructions (6.7.24: 158; spilling the interval that
 #       ends last rather than the one used least: 130).
 #   (9) CYRIUS_IR=2's node dump: each slot reference the class rewrote is a raw emit (`ir_retag_raw`), so no IR pass
 #       reads it as a slot access; the fn still exits 48.
@@ -60,7 +60,7 @@
 #  (13) 6.8.0 (the perf issue's B8) — 16-byte vectors in the class (x86: parse/fn/body_pass.cyr `_fr_vec_ok`, x86/float.cyr
 #       `_fr_vrw`): a slot pair whose every reference is one whole 16-byte move at its base is held in one of
 #       xmm6-xmm15. (13a) the f32v4 column product (float_locals_in_registers.tcyr `vprod_r`: four splats, four
-#       multiplies, three adds a column) is at most 91 instructions a column (104 through the lane's B6 / B9 tree), names
+#       multiplies, three adds a column) is at most 84 instructions a column (91 through 6.8.6; 104 through the lane's B6 / B9 tree), names
 #       the class's registers, and an operation reads one in place (V1). (13b) each `_r` fn of its `vec_row` names them
 #       and moves fewer vectors through the frame than its twin `_m` (the same code, its vectors' addresses taken).
 #       (13c) a vector no move reads is stored nowhere (`vunread`); a word-by-word copy (`vcopy`) names none of them,
@@ -104,7 +104,7 @@
 # mutant: a64_load_before_a_label src/backend/aarch64/emit.cyr _fx_ld "c == _fx_lbl || c < 4" => "c < 4" -> "(5)"
 # mutant: a64_operands_swapped src/backend/aarch64/emit.cyr _fx_binop "(_fx_s << 16) | (_fx_d << 5)" => "(_fx_d << 16) | (_fx_s << 5)" -> "(5)"
 # mutant: a64_nested_register_reused src/backend/aarch64/emit.cyr _fx_scan "if (_fx_mx == 1) { return 2; }" => "if (_fx_mx > 0) { return 2; }" -> "(5)"
-# mutant: a64_fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "S64(fa, q);" -> "(5)"
+# mutant: a64_fixup_not_moved src/backend/common/runtime.cyr _fx_shift "S64(fa, q + d);" => "if (_BACKEND_X86_CODE == 1) { S64(fa, q + d); }" -> "(5)"
 # mutant: a64_scan_refuses src/backend/aarch64/emit.cyr _fx_scan "if (hi <= p || hi - p > 1024)" => "if (hi > 0)" -> "(4)"
 # mutant: a64_stamps_kept src/backend/aarch64/emit.cyr _fx_opnds "    _cg_stamps_void((tk >> 4) - 12, c);\n" => "" -> "(6)"
 # mutant: stamps_kept src/backend/x86/float.cyr _fx_opnds "    _cg_stamps_void((tk >> 6) - 9, GCP(S));\n" => "" -> "(3)"
@@ -207,7 +207,7 @@ dot3s 20 0
 nest 21 0
 less 16 0
 lesss 16 0
-pair 83 0
+pair 80 0
 WANT
 else
     bad "(1) the shapes do not compile: $(grep -m1 '^error' "$T/shape.err")"
@@ -390,8 +390,8 @@ if CYRIUS_SYMS="$T/ksyms" "$T/cc" < "$T/kern.cyr" > "$T/kern" 2> "$T/kern.err" &
     dis "$T/kern" > "$T/kern.dis"
     n=$(inner "$T/kern.dis" "$T/ksyms" kern)
     x=$(fcount "$T/kern.dis" "$T/ksyms" kern "$X6")
-    if [ "$n" -gt 0 ] && [ "$n" -le 78 ] && [ "$x" -gt 0 ]; then ok "(8a) the f64-locals pair kernel: $n instructions a pair, $x naming xmm6-xmm15"
-    else bad "(8a) the f64-locals pair kernel: $n instructions a pair (want 1..78), $x naming xmm6-xmm15 (want > 0)"; fi
+    if [ "$n" -gt 0 ] && [ "$n" -le 65 ] && [ "$x" -gt 0 ]; then ok "(8a) the f64-locals pair kernel: $n instructions a pair, $x naming xmm6-xmm15"
+    else bad "(8a) the f64-locals pair kernel: $n instructions a pair (want 1..65), $x naming xmm6-xmm15 (want > 0)"; fi
 else
     bad "(8a) the pair kernel does not compile: $(grep -m1 '^error' "$T/kern.err")"
 fi
@@ -415,8 +415,8 @@ if CYRIUS_SYMS="$T/fsyms" "$T/cc" < "$flr" > "$T/flr" 2> "$T/flr.err" && [ -s "$
     # (8c) more float locals than registers: the use-count spill keeps the accumulator in its register (6.7.24: 158;
     # spilling the interval that ends last: 130)
     x=$(fcount "$T/flr.dis" "$T/fsyms" many '.')
-    if [ "$x" -gt 0 ] && [ "$x" -le 128 ]; then ok "(8c) many: $x instructions (6.7.24: 158)"
-    else bad "(8c) many: $x instructions (want 1..128)"; fi
+    if [ "$x" -gt 0 ] && [ "$x" -le 124 ]; then ok "(8c) many: $x instructions (6.7.24: 158)"
+    else bad "(8c) many: $x instructions (want 1..124)"; fi
 else
     bad "(8b) $flr does not compile: $(grep -m1 '^error' "$T/flr.err")"
 fi
@@ -575,8 +575,8 @@ if CYRIUS_SYMS="$T/vsyms" "$T/cc" < "$flr" > "$T/vec" 2> "$T/vec.err" && [ -s "$
     n=$(inner "$T/vec.dis" "$T/vsyms" vprod_r)
     x=$(fcount "$T/vec.dis" "$T/vsyms" vprod_r "$X6")
     v1=$(fcount "$T/vec.dis" "$T/vsyms" vprod_r '(mul|add)ps[ \t]+xmm[0-5], *xmm([6-9]|1[0-5])$')
-    if [ "$n" -gt 0 ] && [ "$n" -le 91 ] && [ "$x" -ge 8 ] && [ "$v1" -ge 4 ]; then ok "(13a) vprod_r: $n instructions a column, $x naming xmm6-xmm15, $v1 operations reading one in place"
-    else bad "(13a) vprod_r: $n instructions a column (want 1..91), $x naming xmm6-xmm15 (want >= 8), $v1 operations reading one in place (want >= 4)"; fi
+    if [ "$n" -gt 0 ] && [ "$n" -le 84 ] && [ "$x" -ge 8 ] && [ "$v1" -ge 4 ]; then ok "(13a) vprod_r: $n instructions a column, $x naming xmm6-xmm15, $v1 operations reading one in place"
+    else bad "(13a) vprod_r: $n instructions a column (want 1..84), $x naming xmm6-xmm15 (want >= 8), $v1 operations reading one in place (want >= 4)"; fi
     # (13b) each shape against its twin
     for f in vprod vacc vpar vcall vbr vint vnan vmany vwide vmix; do
         x=$(fcount "$T/vec.dis" "$T/vsyms" "${f}_r" "$X6")
