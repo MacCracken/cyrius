@@ -1,29 +1,35 @@
 # Standard Library Reference
 
-> **Every first-party module includes what it calls (6.6.9; `log`, `ws` and `ws_server`, which
-> call into folds, since 6.6.19).** `include "lib/<m>.cyr"` on its own compiles clean on every
-> target — a module never lists requirements for the CALLER to include first. The "Includes:"
-> line on an entry names the definers the module pulls in itself; include-once makes a repeat
-> include free. The cx bytecode target refuses `lib/tls.cyr`, `lib/tls_native.cyr` and the
-> `lib/sigil.cyr` fold by name (too large for a `.cyx`). Pinned per target by
-> `tests/gates/toolchain/stdlib_modules_self_sufficient.sh`.
+How to call what is in `lib/`: one section a module, with its functions, their answers and their limits.
+[`stdlib-modules.md`](stdlib-modules.md) says what there is. The tables are a selection: every public function is in
+[`api-surface.snapshot`](api-surface.snapshot), and its source, or `cyrdoc <file.cyr>`, says what it does.
+
+**A release in parentheses**, `(6.7.21)`, is the first that has the function, or the rule before it. What has no mark was
+there before 6.6.0. What a program meets when it moves from an older release is in
+[`ecosystem-migration.md`](development/ecosystem-migration.md).
+
+**Each module includes what it calls.** `include "lib/<m>.cyr"` on its own compiles on every target; an "Includes:" line
+names what a module brings in, and to include a file twice costs nothing. The cx bytecode target alone does not take them
+all: it refuses `tls`, `tls_native` and the sigil fold by name (too large for a `.cyx`), so `ws_server` and the sandhi and
+yantra folds, which include them, and it cannot compile the ganita fold, which calls float builtins cx lacks. Held per
+target by `tests/gates/toolchain/stdlib_modules_self_sufficient.sh`.
 
 ## Core Libraries
 
 ### string.cyr
 
-Memory and string operations on null-terminated C strings.
+Memory and string operations on null-terminated C strings. Includes: alloc.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `strlen` | `strlen(s) → len` | Length of null-terminated string. Reads whole 8-aligned words, the one holding `s` first (its bytes before `s` masked), so the cost does not depend on `s`'s offset mod 8; every word read holds a byte of the string, so it never crosses a page (6.7.21) |
-| `streq` | `streq(a, b) → 0/1` | Compare two strings for equality. One pass, eight bytes a step, stopping at the first difference or NUL (6.7.21; was strlen twice then memeq); no read crosses into a page past either string |
-| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). The first bytes alone, then eight bytes a compare (6.7.21); like the byte loop it replaced it reads no page beyond the first differing byte's: `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe (aarch64 and riscv64: aligned loads only, so it runs with aarch64's MMU off) |
+| `strlen` | `strlen(s) → len` | Length of a null-terminated string. It reads whole 8-aligned words that each hold a byte of the string, so it never crosses into another page |
+| `streq` | `streq(a, b) → 0/1` | Compare two strings for equality. No read crosses into a page past either string |
+| `memeq` | `memeq(a, b, n) → 0/1` | Compare n bytes (1 for n <= 0). It reads no page past the one that holds the first differing byte, so `memeq(p, "true", 4)` with a shorter NUL-terminated buffer at `p` is safe. On aarch64 and riscv64 every load is aligned, so it runs with aarch64's MMU off |
 | `memcpy` | `memcpy(dst, src, n) → dst` | Copy n bytes; the ranges must not overlap |
 | `memmove` | `memmove(dst, src, n) → dst` | Copy n bytes, correct for any overlap (6.7.19) |
 | `memset` | `memset(dst, val, n) → dst` | Fill n bytes with the low byte of val |
-| `memchr` | `memchr(s, c, n) → idx/-1` | Find byte in buffer. Aligned words from the one holding `s` (6.7.21), each holding a byte below `s + n`: no page past the range is read, but bytes beside it in those words are; c outside 0..255 is -1 without a scan |
-| `strchr` | `strchr(s, c) → idx/-1` | Find byte in string; -1 for c 0 (the NUL is never a match) and c outside 0..255. Aligned words, the NUL and c tested together (6.7.21) |
+| `memchr` | `memchr(s, c, n) → idx/-1` | Find a byte in a buffer. It reads no page past the range, but it does read bytes beside the range in the words that hold its ends. c outside 0..255 is -1 |
+| `strchr` | `strchr(s, c) → idx/-1` | Find a byte in a string; -1 for c 0 (the NUL is never a match) and c outside 0..255 |
 | `print_num` | `print_num(n) → 0/-errno` | Print decimal integer to stdout |
 | `println` | `println(s) → 0/-errno` | Print string + newline to stdout |
 
@@ -31,30 +37,28 @@ Memory and string operations on null-terminated C strings.
 every `fmt_*` below that prints write all of their text, however many calls that takes, and answer 0; `fmt_printf` answers
 the length. A failure is a negative errno: -28 on a full disk, -9 on a closed fd, -32 on a pipe nobody reads (SIGPIPE ends
 the program first unless it ignores it: `signal_ignore(SIGPIPE)`), -11 (macOS -35) when a non-blocking fd takes no more.
-The agnos kernel gives no reason: a write that fails is -1 there. Part of the text may be out by then. Through 6.8.2 each
-made one write and answered 0 whatever came back.
+The agnos kernel gives no reason: a write that fails is -1 there. Part of the text may be out by then.
 
 ### alloc.cyr
 
-Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switched so glibc's `brk` arena can't collide with the fdlopen/libssl bridge). `alloc_init()` is idempotent (v6.1.23). Call it before any allocation. On Linux the chunk grain is 256 MB of lazily-committed address space, mapped `MAP_NORESERVE`; if the kernel still refuses it (strict overcommit, an `RLIMIT_AS`, a board smaller than the grain) the heap drops to 16 MB chunks and grows from there (v6.6.8 — before that a sub-256 MB board failed `alloc_init`, a kernel panic as PID 1). macOS and Windows bump a fixed reserve (256 MB / 16 MB) and then spill chunks of the same grain past it — a request larger than a grain keeps a mapping of its own — and `alloc_used()` counts every chunk (6.7.21: until then each request past the reserve was its own mapping and `alloc_used()` stopped at the reserve's size).
+Bump allocator over chunks of anonymous memory. Call `alloc_init()` before any allocation; to call it again does nothing. On Linux a chunk is 256 MB of address space, whose pages are taken when they are written to; where the kernel refuses that much (strict overcommit, an `RLIMIT_AS`, a small board) the heap goes on in chunks of 16 MB. macOS starts with a reserve of 256 MB and Windows with one of 16 MB, and each goes on in further chunks of that size. A request larger than a chunk has a mapping of its own. `alloc_used()` counts them all.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `alloc_init` | `alloc_init() → base` | Initialize heap (must call first) |
-| `alloc` | `alloc(size) → ptr` | Allocate size bytes (8-byte aligned) |
+| `alloc_init` | `alloc_init() → base` | Initialize the heap; the same base again when it is there already |
+| `alloc` | `alloc(size) → ptr/0` | Allocate size bytes (rounded up to 8, 8-byte aligned); 0 when it is refused |
 | `alloc_reset` | `alloc_reset()` | Free all allocations (batch reset) |
 | `alloc_used` | `alloc_used() → bytes` | Current allocation total |
-| `default_alloc` | `default_alloc() → Allocator` | Process-wide default `Allocator` (static storage since v6.5.7 — see the reset warning) |
-| `alloc_fork_prepare` / `alloc_fork_release` | `() → 0` | 6.7.19 — for a fork made by hand in a threaded program WITHOUT `freelist.cyr`: take `alloc()`'s lock (and the poison core's under `CYRIUS_POISON`) before the fork, release it after the fork on both sides. A program with `freelist.cyr` uses `fork_safe()` / `fl_fork_prepare()` (below), which take this lock too — never both pairs |
-| `alloc_push` | `alloc_push(al) → 0/-1` | 6.7.19 — open an allocation scope: every `alloc()` (library code, and containers growing through `default_alloc()`) is served by Allocator `al` until the matching `alloc_pop()`. Scopes nest 16 deep. -1, nothing redirected, when `al` is 0, 16 are open, or a thread has started (once threads exist nothing routes, an open scope included — 6.7.19's D7) |
-| `alloc_pop` | `alloc_pop() → 0/-1` | 6.7.19 — close the innermost scope (back to the one it covered; the global heap at the bottom). -1 when none is open |
-| `alloc_scope_used` | `alloc_scope_used() → bytes` | 6.7.19 — bytes the innermost open scope served through `alloc()` since its push, each rounded up to 8 (0 with none open) |
+| `default_alloc` | `default_alloc() → Allocator` | Process-wide default `Allocator`; in static storage, so `alloc_reset()` leaves it |
+| `alloc_fork_prepare` / `alloc_fork_release` | `() → 0` | For a fork made by hand in a threaded program WITHOUT `freelist.cyr`: take `alloc()`'s lock (and the poison core's under `CYRIUS_POISON`) before the fork, release it after the fork on both sides. A program with `freelist.cyr` uses `fork_safe()` / `fl_fork_prepare()` (below), which take this lock too — never both pairs (6.7.19) |
+| `alloc_push` | `alloc_push(al) → 0/-1` | Open an allocation scope: every `alloc()` (library code, and containers growing through `default_alloc()`) is served by Allocator `al` until the matching `alloc_pop()`. Scopes nest 16 deep. -1, nothing redirected, when `al` is 0, 16 are open, or a thread has started (once threads exist nothing goes to a scope, an open one included) (6.7.19) |
+| `alloc_pop` | `alloc_pop() → 0/-1` | Close the innermost scope (back to the one it covered; the global heap at the bottom). -1 when none is open (6.7.19) |
+| `alloc_scope_used` | `alloc_scope_used() → bytes` | Bytes the innermost open scope served through `alloc()` since its push, each rounded up to 8 (0 with none open) (6.7.19) |
 
-> **Failure injection through a scope** (6.7.21): push a `test_allocator()` set with
-> `test_allocator_fail_after(t, n)` and every `alloc()` — library code and every container
-> growing on the default allocator — is refused after `n` served requests, until the
-> `alloc_pop()`. The recipe and its row are under *vec.cyr*; `fl_alloc` has its own hook,
-> `fl_fail_after` (*freelist.cyr*).
+> **Failure injection through a scope**: push a `test_allocator()` set with `test_allocator_fail_after(t, n)` and every
+> `alloc()` — library code and every container growing on the default allocator — is refused after `n` served requests,
+> until the `alloc_pop()`. The recipe is under [vec.cyr](#veccyr); `fl_alloc` has a hook of its own, `fl_fail_after`
+> ([freelist.cyr](#freelistcyr)).
 
 > ⚠ **A scope owns everything `alloc()` returns inside it**, and that memory
 > dies with the scope allocator's reset: a `Vec` / `HashMap` / `str_builder` on
@@ -63,51 +67,46 @@ Bump allocator over anonymous-mmap chunks (v6.1.19; was `brk`-backed — switche
 > lazily on a first call inside a scope is the scope's. Grow long-lived
 > containers outside the scope (or push `default_alloc()` around them).
 > `alloc_used()` does not count scoped bytes; `alloc_reset()` still means the
-> global heap. See the guide's *Allocation scopes*.
+> global heap. See the guide's
+> [*Allocation scopes*](guides/cyrius-guide.md).
 
 > ⚠ **`alloc_reset()` invalidates every pointer the allocator has ever handed
-> out**, including ones the stdlib itself is holding — any `Str`, `vec`,
-> hashmap, arena or struct built before the reset is dangling afterwards, and
-> the reused span is zeroed *and* re-issuable, so a stale read returns zeros
-> until something else is allocated over it. Reset only when nothing from the
-> previous epoch will be read again. (v6.5.7 moved the default-`Allocator`
-> vtable to static storage so the stdlib's own memo survives; consumer-held
-> pointers remain the caller's problem.)
+> out**: any `Str`, `vec`, hashmap, arena or struct built before the reset is
+> dangling afterwards, and the reused span is zeroed *and* handed out again, so a
+> stale read returns zeros until something else is allocated over it. Reset only
+> when nothing from before the reset will be read again.
 
 **Arenas** — independent bump pools. Freeing or resetting one arena doesn't
 touch other arenas or the global allocator. The backing chunks come from the
-global bump, and since 6.7.22 a freed arena's chunks go to later arenas.
+global bump, and a freed arena's chunks go to later arenas (6.7.22).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `arena_new` | `arena_new(capacity) → arena` | Fixed-size arena; `arena_alloc` returns 0 once exhausted; a negative capacity returns 0 (6.7.19) |
-| `arena_new_growable` | `arena_new_growable(initial) → arena` | v6.5.9 — chains another chunk instead of failing: the first chunk ahead with room, else one appended at `initial` doubled until the request fits (6.7.19) |
-| `arena_set_on_full` | `arena_set_on_full(a, policy) → 0/-1` | v6.5.9 — set the exhaustion policy (`ARENA_FULL_*`) |
-| `arena_on_full` | `arena_on_full(a) → policy/-1` | v6.5.9 — read the policy back (-1 on a null handle) |
+| `arena_new` | `arena_new(capacity) → arena` | Fixed-size arena; `arena_alloc` returns 0 once exhausted; a negative capacity returns 0 |
+| `arena_new_growable` | `arena_new_growable(initial) → arena` | Takes another chunk instead of failing: the first chunk ahead with room, else one appended at `initial` doubled until the request fits |
+| `arena_set_on_full` | `arena_set_on_full(a, policy) → 0/-1` | Set the exhaustion policy (`ARENA_FULL_*`) |
+| `arena_on_full` | `arena_on_full(a) → policy/-1` | Read the policy back (-1 on a null handle) |
 | `arena_alloc` | `arena_alloc(a, size) → ptr` | Allocate from the arena (8-byte aligned); on exhaustion follows the policy |
-| `arena_reset` | `arena_reset(a) → 0` | Rewind. For a GROW arena this rewinds to the FIRST chunk and **keeps** the chain, so a request loop converges on its high-water mark |
-| `arena_capacity_total` | `arena_capacity_total(a) → bytes` | v6.5.9 — bytes across **every** chunk (what `arena_used`/`arena_remaining`, which see only the current chunk, cannot show once grown) |
+| `arena_reset` | `arena_reset(a) → 0` | Rewind. For a GROW arena this rewinds to the FIRST chunk and **keeps** the chain, so a loop that resets it stops growing once it has met its largest round |
+| `arena_capacity_total` | `arena_capacity_total(a) → bytes` | Bytes across **every** chunk (what `arena_used`/`arena_remaining`, which see only the current chunk, cannot show once grown) |
 | `arena_used` | `arena_used(a) → bytes` | Bytes used in the current chunk |
 | `arena_remaining` | `arena_remaining(a) → bytes` | Bytes left in the current chunk |
-| `arena_free` | `arena_free(a) → 0` | Invalidate the handle — zeroes bounds, policy **and** the chunk chain so later `arena_alloc` fails. Its chunks go to the next arenas that need one of exactly the same capacity, zeroed (6.7.22; until then they stayed on the heap until `alloc_reset` / exit), so a make / free loop keeps 56 bytes a cycle (96 through `arena_allocator`). ⚠ A pointer into the freed arena may then reach another arena's bytes. An arena holding a chunk an `alloc_push` scope served gives nothing back |
+| `arena_free` | `arena_free(a) → 0` | Make the handle unusable: every later `arena_alloc` on it fails. Its chunks go, zeroed, to the next arenas that need one of exactly the same capacity (6.7.22), so a make / free loop keeps 56 bytes a cycle (96 through `arena_allocator`). ⚠ A pointer into the freed arena may then reach another arena's bytes. An arena holding a chunk that an `alloc_push` scope served gives nothing back |
 
-Exhaustion policy constants (v6.5.9). Default is `ARENA_FULL_NULL`, so every
-pre-existing arena behaves exactly as before:
+Exhaustion policy constants:
 
 | Constant | Value | Behaviour when the current chunk can't serve the request |
 |----------|-------|---------------------------------------------------------|
-| `ARENA_FULL_NULL` | `0` | Return 0 (the historical behaviour, still the default) |
-| `ARENA_FULL_GROW` | `1` | Chain another chunk |
+| `ARENA_FULL_NULL` | `0` | Return 0 (the default) |
+| `ARENA_FULL_GROW` | `1` | Take another chunk |
 | `ARENA_FULL_SPILL` | `2` | Serve from the global allocator — spilled bytes are **never** reclaimed by `arena_reset` |
-| `ARENA_FULL_ABORT` | `3` | Write a diagnostic to stderr and exit 70 at the allocation site, on every target (6.8.0: on agnos it printed and returned 0) |
+| `ARENA_FULL_ABORT` | `3` | Write a diagnostic to stderr and exit 70 at the allocation site |
 
-**Allocator interface** (v5.8.33) — a 40-byte vtable `{alloc_fn, realloc_fn,
-free_fn, reset_fn, state}` threaded as a parameter (the `_a` convention).
-A constructor that takes more than one block through `a` (`vec_new_a`, `map_new_a` / `map_new_str_a` /
-`map_u64_new_a`, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`, `str_split_a`,
-`tls_native_transcript_init_in`, `tls_native_keysched_new_in`) answers 0 when any of its requests is
-refused and first gives back, through `free_via`, every block it was granted — the caller, holding
-0, has no pointer to free them by (6.7.21; it kept them).
+**Allocator interface** — a 40-byte vtable `{alloc_fn, realloc_fn, free_fn, reset_fn, state}` that a function takes as a
+parameter (the `_a` functions). A constructor that takes more than one block through `a` (`vec_new_a`, `map_new_a` /
+`map_new_str_a` / `map_u64_new_a`, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`, `str_split_a`,
+`tls_native_transcript_init_in`, `tls_native_keysched_new_in`) answers 0 when any of its requests is refused, and first gives
+back, through `free_via`, every block it was granted (6.7.21).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -118,16 +117,12 @@ refused and first gives back, through `free_via`, every block it was granted —
 | `reset_via` | `reset_via(a) → 0` | Reset through the vtable |
 | `allocator_alloc_fn` / `allocator_realloc_fn` / `allocator_free_fn` / `allocator_reset_fn` / `allocator_state` | `(a) → slot` | Vtable slot accessors (+0/+8/+16/+24/+32) |
 | `bump_allocator` | `bump_allocator() → Allocator` | Wraps the global bump — `reset_via` clears **every** global allocation |
-| `arena_allocator` | `arena_allocator(capacity) → Allocator` | Wraps a fresh fixed arena |
-| `arena_allocator_growable` | `arena_allocator_growable(initial) → Allocator` | v6.5.9 — wraps a fresh growable arena |
-| `arena_allocator_set_on_full` | `arena_allocator_set_on_full(al, policy) → 0/-1` | v6.5.9 — set the policy through the allocator handle |
-| `test_allocator` | `test_allocator() → Allocator` | Counting allocator for failing-allocator tests (pushed as an `alloc_push` scope, it refuses default-allocator growth too — the recipe under *vec.cyr*, 6.7.21) |
+| `arena_allocator` | `arena_allocator(capacity) → Allocator/0` | Wraps a fresh fixed arena; 0 when it is refused |
+| `arena_allocator_growable` | `arena_allocator_growable(initial) → Allocator/0` | Wraps a fresh growable arena; 0 when it is refused |
+| `arena_allocator_set_on_full` | `arena_allocator_set_on_full(al, policy) → 0/-1` | Set the policy through the allocator handle |
+| `test_allocator` | `test_allocator() → Allocator` | Counting allocator for failing-allocator tests; as an `alloc_push` scope it refuses the growth of containers on the default allocator too |
 | `test_allocator_fail_after` | `test_allocator_fail_after(a, n) → 0` | Fail every alloc after the nth (-1 disables) |
-| `test_allocator_alloc_count` / `test_allocator_bytes_total` | `(a) → n` | Read the counters |
-
-v6.5.10 inlined the two accessor loads inside `alloc_via` / `realloc_via` /
-`free_via` / `reset_via` (cyrius does not inline, so each accessor was a real
-call): `alloc_via` went 15.1 ns → 11 ns. The accessors remain public API.
+| `test_allocator_alloc_count` / `test_allocator_bytes_total` | `(a) → n` | The requests made, the refused ones among them, and the bytes they asked for |
 
 ### str.cyr
 
@@ -137,9 +132,9 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 |----------|-----------|-------------|
 | `str_from` | `str_from(cstr) → Str` | Wrap C string as Str |
 | `str_new` | `str_new(data, len) → Str` | Create from buffer + length |
-| `str_len` | `str_len(s) → len` | Get length (also available as `s.len` on `: Str` typed locals — v5.8.17) |
-| `str_data` | `str_data(s) → ptr` | Get raw data pointer (also available as `s.data` on `: Str` typed locals — v5.8.17) |
-| `str_print` | `str_print(s) → 0/-errno` | Print to stdout (`println`'s answers, above; -22 for a negative length) |
+| `str_len` | `str_len(s) → len` | Get length (`s.len` on a local typed `: Str`) |
+| `str_data` | `str_data(s) → ptr` | Get raw data pointer (`s.data` on a local typed `: Str`) |
+| `str_print` | `str_print(s) → 0/-errno` | Print to stdout (`println`'s answers; -22 for a negative length) |
 | `str_println` | `str_println(s) → 0/-errno` | Print + newline |
 | `str_eq` | `str_eq(a, b) → 0/1` | Compare two Str |
 | `str_cat` | `str_cat(a, b) → Str` | Concatenate (allocates new) |
@@ -148,10 +143,10 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 | `str_clone` | `str_clone(s) → Str` | Deep copy |
 | `str_from_buf` | `str_from_buf(ptr, len) → Str` | A fresh Str holding a copy of the `len` bytes at `ptr` (NUL-terminated); 0 if alloc fails |
 | `str_cstr_from_buf` | `str_cstr_from_buf(ptr, len) → cstr` | A fresh NUL-terminated C string holding a copy of the `len` bytes at `ptr`; 0 if alloc fails (6.7.19) |
-| `str_contains` | `str_contains(s, needle) → 0/1` | Substring search (an empty needle: 1). memchr finds the candidates for the needle's first byte, memeq tests the rest (6.7.21) |
+| `str_contains` | `str_contains(s, needle) → 0/1` | Substring search (an empty needle: 1) |
 | `str_starts_with` | `str_starts_with(s, prefix) → 0/1` | Prefix check |
 | `str_ends_with` | `str_ends_with(s, suffix) → 0/1` | Suffix check |
-| `str_index_of` | `str_index_of(s, byte) → idx/-1` | Find byte |
+| `str_index_of` | `str_index_of(s, ch) → idx/-1` | Find byte |
 | `str_from_int` | `str_from_int(n) → Str` | Integer to string |
 | `str_to_int` | `str_to_int(s) → n` | The decimal digits of `s` as an integer, a first `-` negating it. Never fails: any other byte is skipped (`1a2` is 12) and a number past 64 bits wraps |
 | `str_to_int_ok` | `str_to_int_ok(s, out) → 0/1` | 1 with the i64 in `*out` when all of `s` is a decimal integer that fits (an optional `-`, then digits; no blank, no `+`), else 0 with `*out` unchanged (6.8.3) |
@@ -159,34 +154,31 @@ Fat string type: `{data: ptr, len: i64}`. Includes: alloc, string, fmt, vec, fat
 | `str_to_hex_ok` | `str_to_hex_ok(s, out) → 0/1` | 1 with the value in `*out` when all of `s` is 1 to 16 hex digits (no `0x`), else 0 with `*out` unchanged (6.8.3) |
 | `str_trim` | `str_trim(s) → Str` | Strip whitespace |
 | `str_split` | `str_split(s, sep) → vec` | Split by byte separator |
-| `str_join` | `str_join(parts, sep) → Str` | Join vec of Str: the result sized first, its bytes + NUL and header the only allocations; 0 if either is refused (6.7.21) |
-| `str_builder_new` | `str_builder_new() → sb` | Create string builder: one 96-byte block (header, 64-byte inline buffer, owner); `str_builder_new_a(a)` records `a` as the owner: the plain appenders grow through the owner, an `_a` appender through the `a` it passes (which then becomes the owner), and every grow gives the outgrown buffer back to the Allocator that owned it, never the inline one (6.7.21) |
-| `str_builder_add` | `str_builder_add(sb, str)` | Append Str |
+| `str_join` | `str_join(parts, sep) → Str` | Join a vec of Str; it allocates the result alone, and is 0 when that is refused |
+| `str_builder_new` | `str_builder_new() → sb` | Create a string builder: one block of 96 bytes, 64 of them its first buffer. `str_builder_new_a(a)` records `a` as the owner: the plain appenders grow through the owner, an `_a` appender through the `a` it passes (which then becomes the owner), and an outgrown buffer goes back to the Allocator that owned it (6.7.21) |
+| `str_builder_add` | `str_builder_add(sb, s)` | Append Str |
 | `str_builder_add_cstr` | `str_builder_add_cstr(sb, cstr)` | Append C string |
 | `str_builder_add_int` | `str_builder_add_int(sb, n)` | Append integer |
 | `str_builder_add_json_str` | `str_builder_add_json_str(sb, s: Str)` | Append a Str as a quoted JSON string (`"`, `\` and U+0000..U+001F escaped; other bytes verbatim); `null` for 0 (6.7.19) |
-| `str_builder_add_json_cstr` | `str_builder_add_json_cstr(sb, cstr)` | Append a C string as a JSON value: `null` for 0, else the same escaped string (6.7.10) |
+| `str_builder_add_json_cstr` | `str_builder_add_json_cstr(sb, p)` | Append a C string as a JSON value: `null` for 0, else the same escaped string (6.7.10) |
 | `str_builder_putc_a` | `str_builder_putc_a(a, sb, ch) → 0/-1` | Append the byte `ch & 0xFF` growing through `a`; -1 with the builder unchanged when the grow is refused (`str_builder_putc` exits there) (6.7.21) |
 | `str_builder_add_byte_a` | `str_builder_add_byte_a(a, sb, byte) → 0/-1` | `str_builder_add_byte` through `a`: -1 with the builder unchanged on a refused grow (6.7.21) |
 | `str_builder_add_json_str_a` | `str_builder_add_json_str_a(a, sb, s) → 0/-1` | `str_builder_add_json_str` through `a`, the same bytes; the room is taken in one grow, so -1 leaves the builder unchanged (no half-written string) (6.7.21) |
-| `str_builder_add_json_cstr_a` | `str_builder_add_json_cstr_a(a, sb, cstr) → 0/-1` | `str_builder_add_json_cstr` through `a`: -1 with the builder unchanged on a refused grow (6.7.21) |
+| `str_builder_add_json_cstr_a` | `str_builder_add_json_cstr_a(a, sb, p) → 0/-1` | `str_builder_add_json_cstr` through `a`: -1 with the builder unchanged on a refused grow (6.7.21) |
 | `str_json_unescape` | `str_json_unescape(p, n) → Str` | Decode the `n` bytes between a JSON string's quotes (RFC 8259: `\uHHHH` as UTF-8, a surrogate pair joined, a lone surrogate U+FFFD) into a fresh Str; 0 if alloc fails (6.7.10) |
 | `str_json_unescape_cstr` | `str_json_unescape_cstr(p, n) → cstr` | The same decode into a fresh NUL-terminated C string (a decoded U+0000 ends it); 0 if alloc fails (6.7.10) |
 | `str_builder_build` | `str_builder_build(sb) → Str` | Finalize to Str |
 
 ### slice.cyr
 
-Stack-allocated 16-byte fat pointer (`{ptr@0, len@8}`). The `slice<T>`
-/ `[T]` type annotation reserves the slot at PARSE_VAR time; the
-helper API populates / inspects it. Byte-identical layout to the
-first 16 bytes of `Str` and `vec` (zero-cost interop).
+A 16-byte fat pointer (`{ptr@0, len@8}`), declared `var s: [T] = 0;` or `slice<T>`; the functions below fill and read it. Its
+layout is that of the first 16 bytes of a `Str` and of a `vec`. Includes: syscalls, string.
 
-Subscript (`s[i]` reads v5.8.15; `s[i] = v`, `s[i] OP= v` and the `for` step 6.7.8) and
-dot-syntax (`s.ptr` / `s.len`, v5.8.16) work on **fn-local** slices only; every subscript is
-bounds-checked (`slice bounds violation`, exit 134), and an `[i8]` / `[i16]` / `[i32]` element
-reads sign-extended (6.7.8). A slice is not a parameter, a return type, a field or a
-declaration-zone global — each is refused by name (6.7.8): pass `&s`. A top-level slice declared
-after the first statement uses the helper API.
+A subscript (`s[i]`, `s[i] = v`, `s[i] OP= v`, and the `for` step) and the fields `s.ptr` / `s.len` work on **fn-local** slices
+only. Every subscript is bounds-checked (`slice bounds violation`, exit 134), and an `[i8]` / `[i16]` / `[i32]` element reads
+sign-extended. A slice is no parameter, return type, field or global before the first statement — each is refused by name
+(6.7.8): pass `&s`. A top-level slice declared after the first statement goes through the functions below. The rules are in the
+guide's [*Slices*](guides/cyrius-guide.md#slices).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -203,12 +195,12 @@ after the first statement uses the helper API.
 | `slice_from_buf` | `slice_from_buf(&dst, buf, len) → 0` | Init from `(buf, len)` pair |
 | `vec_as_slice` | `vec_as_slice(&dst, v) → 0` | Snapshot vec's first 16 bytes |
 | `slice_get_be` | `slice_get_be(&s, i, w) → value` | The `w`-byte (1..8) big-endian unsigned field at element `i` of a `[u8]` slice, every byte checked (`slice bounds violation`, exit 134) — the network parsers' multi-byte reads (6.7.18) |
-| `_slice_idx_get_W(&s, i)` | width 1/2/4/8/16 | Bounds-checked sized load, zero-extended, for a slice reached through its address; `s[i]` on a slice local is compiled in place and calls none of them (6.8.5) |
-| `_slice_idx_addr(&s, i, w)` | any width | Bounds-checked element address, the same way (6.7.8) |
+| `_slice_idx_get_W(&s, i)` | width 1/2/4/8/16 | Bounds-checked sized load, zero-extended, for a slice reached through its address |
+| `_slice_idx_addr(&s, i, w)` | any width | Bounds-checked element address, the same way |
 | `slice_unchecked_get_W(&s, i)` | width 1/2/4/8/16 | Same as above, no bounds check |
-| `sys_read_slice` | `sys_read_slice(fd, &s) → n/-errno` | `sys_read` taking a slice (v5.8.18); -22 for a negative length (6.8.3). On Windows a slice of 4 GiB or more reads at most 1 GiB a call (6.8.3; it answered 0, or read too little) |
-| `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with min-length cap (v5.8.18); 0 and nothing copied for a negative length (6.8.3) |
-| `slice_eq_bytes` | `slice_eq_bytes(&a, &b) → 0/1` | Content equality, length-mismatch is unequal (v5.8.18), and so is a negative length (6.8.3) |
+| `sys_read_slice` | `sys_read_slice(fd, &s) → n/-errno` | `sys_read` taking a slice ; -22 for a negative length (6.8.3). On Windows a slice of 4 GiB or more reads at most 1 GiB a call |
+| `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with the shorter length as its limit; 0 and nothing copied for a negative length (6.8.3) |
+| `slice_eq_bytes` | `slice_eq_bytes(&a, &b) → 0/1` | Content equality, two lengths that differ are unequal, and so is a negative length (6.8.3) |
 
 ### vec.cyr
 
@@ -216,28 +208,28 @@ Dynamic array. Elements are i64. Includes: alloc, fnptr, fatal.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `vec_new` | `vec_new() → vec` | Create empty vec (cap=16) |
+| `vec_new` | `vec_new() → vec` | Create empty vec (cap=16); 0 when refused |
 | `vec_len` | `vec_len(v) → len` | Current length |
 | `vec_cap` | `vec_cap(v) → cap` | Current capacity |
 | `vec_push` | `vec_push(v, val)` | Append (auto-grows) |
-| `vec_pop` | `vec_pop(v) → val` | Remove + return last |
-| `vec_get` | `vec_get(v, idx) → val` | Read at index (bounds-checked) |
-| `vec_set` | `vec_set(v, idx, val)` | Write at index (bounds-checked) |
+| `vec_pop` | `vec_pop(v) → val` | Remove + return last; 0 when empty |
+| `vec_get` | `vec_get(v, idx) → val` | Read at index (an index outside the vec ends the program) |
+| `vec_set` | `vec_set(v, idx, val)` | Write at index (an index outside the vec ends the program) |
 | `vec_find` | `vec_find(v, val) → idx/-1` | Linear search |
-| `vec_remove` | `vec_remove(v, idx)` | Remove + shift left |
-| `vec_truncate` | `vec_truncate(v, new_len) → 0` | Shrink to `new_len` (no-op if already shorter); keeps capacity + buffer, so it's the bounded-memory save/restore primitive under a bump allocator |
-| `vec_sort_by` | `vec_sort_by(v, cmp) → 0` | In-place sort by comparator (introsort: **not stable** — equal keys come out in the algorithm's order; a stable sort is `vec_sort_stable_by` in [sort.cyr](#sortcyr-6721)). **Not** named `vec_sort` — that name is occupied in cyrius's flat namespace and last-definition-wins would displace it. O(n) pre-scan returns immediately on already-ordered input |
-| `vec_select_nth` | `vec_select_nth(v, k, cmp) → val` | Element that would sit at index `k` if sorted, partitioning in place (Hoare quickselect, median-of-3; O(n) expected). Aborts on out-of-range `k` |
-| `vec_new_a` / `vec_push_a` | `vec_new_a(a)` / `vec_push_a(a, v, val)` | Allocator-threaded variants (v5.8.35). `vec_new_a` returns 0 when either block is refused, a refused buffer giving the header back to `a` (6.7.21). `vec_push_a` returns -1, the vec unchanged, on grow OOM and one element past `VEC_CAP_MAX` (6.7.21's a6; it ended the process there), where `vec_push` aborts the process (`vec: alloc failed` / `vec: capacity overflow`). A full vec doubles (16 from no buffer, held at `VEC_CAP_MAX`); 6.7.21: through the bump allocator by `realloc_via` (the heap's top block grows where it stands), through any other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (none when `alloc_via` returns the buffer the vec holds) — so a vec grown through a freeing Allocator takes all its buffers from it |
-| `vec_try_get` / `vec_try_set` | `vec_try_get(v, i, &out) → 1/0` / `vec_try_set(v, i, val) → 1/0` | Checked access for library code (6.7.21): 1, or 0 with `out` / the vec untouched when `i` is outside `[0, len)`. `vec_get` / `vec_set` keep their abort |
-| `vec_try_select_nth` | `vec_try_select_nth(v, k, cmp, &out) → 1/0` | `vec_select_nth`'s checked form (6.7.21): 0, the vec untouched, for `k` outside `[0, len)` |
+| `vec_remove` | `vec_remove(v, idx) → 0/-1` | Remove + shift left; -1 when there is no such index |
+| `vec_truncate` | `vec_truncate(v, new_len) → 0` | Shrink to `new_len` (no-op if already shorter); keeps the capacity and the buffer, so a program on the bump allocator can go back to an earlier length and grow again in the same memory |
+| `vec_sort_by` | `vec_sort_by(v, cmp) → 0` | In-place sort by comparator (introsort: **not stable** — equal keys come out in the algorithm's order; a stable sort is `vec_sort_stable_by` in [sort.cyr](#sortcyr-6721)). An input that is in order already is done after one pass |
+| `vec_select_nth` | `vec_select_nth(v, k, cmp) → val` | Element that would sit at index `k` if sorted, partitioning in place (quickselect, median-of-3; O(n) expected). A `k` out of range ends the program |
+| `vec_new_a` / `vec_push_a` | `vec_new_a(a) → vec/0` / `vec_push_a(a, v, val) → 0/-1` | The same through an Allocator. `vec_push_a` returns -1, the vec unchanged, when the growth is refused or would pass `VEC_CAP_MAX`, where `vec_push` ends the program (`vec: alloc failed` / `vec: capacity overflow`). A full vec doubles (16 from no buffer, held at `VEC_CAP_MAX`), and the outgrown buffer goes back to an Allocator that frees, so a vec has to be grown through the Allocator that made it (6.7.21) |
+| `vec_try_get` / `vec_try_set` | `vec_try_get(v, idx, &out) → 1/0` / `vec_try_set(v, idx, val) → 1/0` | Checked access: 1, or 0 with `out` / the vec untouched when `idx` is outside `[0, len)` (6.7.21) |
+| `vec_try_select_nth` | `vec_try_select_nth(v, k, cmp, &out) → 1/0` | `vec_select_nth`'s checked form: 0, the vec untouched, for `k` outside `[0, len)` (6.7.21) |
 | `vec_with_capacity` / `_a` | `vec_with_capacity(n)` / `vec_with_capacity_a(a, n) → vec/0` | A vec whose first buffer holds `n` elements, any `n` (0: no buffer; the first push makes 16); 0 for `n < 0`, `n > VEC_CAP_MAX` or a refused block (a refused buffer frees the header) (6.7.21) |
-| `vec_reserve_a` | `vec_reserve_a(a, v, n) → 0/-1` | Room for `n` more elements: grows to exactly `len + n` when the vec has fewer slots (the growth rule above); -1, the vec unchanged, for `n < 0`, `len + n > VEC_CAP_MAX`, a `len + n` that wraps past the i64 range, or a refused buffer (6.7.21) |
+| `vec_reserve_a` | `vec_reserve_a(a, v, n) → 0/-1` | Room for `n` more elements: grows to exactly `len + n` when the vec has fewer slots (`vec_push_a`'s rule); -1, the vec unchanged, for `n < 0`, `len + n > VEC_CAP_MAX`, a `len + n` that wraps past the i64 range, or a refused buffer (6.7.21) |
 | `vec_from_buf` / `_a` | `vec_from_buf(buf, len, cap)` / `vec_from_buf_a(a, buf, len, cap) → vec/0` | A vec over the caller's buffer (`cap` slots, the first `len` elements), no copy; the header through `a`. The vec owns `buf` from then on (a growth leaves it, `vec_free_a` frees it), so through a freeing `a` it must come from `a`. 0 for `len < 0`, `cap < len`, `cap > VEC_CAP_MAX`, no buffer with `cap > 0`, or a refused header (6.7.21) |
 | `vec_free_a` | `vec_free_a(a, v) → 0` | Give the buffer, then the header, back to `a` (a no-op on bump / arena memory); 0 does nothing (6.7.21) |
 
-**Testing a refused growth** (6.7.21). Growth on the default allocator (`vec_push`, `vec_push_a(default_alloc(), ..)`)
-draws from `alloc()`, so an allocation scope makes it fail on demand — no hook needed:
+**Testing a refused growth.** Growth on the default allocator (`vec_push`, `vec_push_a(default_alloc(), ..)`)
+draws from `alloc()`, so an allocation scope makes it fail on demand:
 
 ```
 var t = test_allocator();
@@ -248,68 +240,63 @@ alloc_pop();                                 # the same push now grows on the gl
 ```
 
 A push that needs no growth still succeeds inside the scope, and `vec_new()` there returns 0.
-`vec_push` (no `_a`) aborts the process on the refusal (`vec: alloc failed`), so test the `_a`
-form. The same scope refuses every container growing through `default_alloc()` (`HashMap`,
-`str_builder`, …); for `fl_alloc` use `fl_fail_after` (`freelist.cyr`).
-(Row: `tests/tcyr/memory/vec_growth_refused_in_scope.tcyr`.)
+`vec_push` (no `_a`) ends the program on the refusal, so test the `_a` form. The same scope refuses every container that
+grows through `default_alloc()` (`HashMap`, `str_builder`, …); for `fl_alloc` use `fl_fail_after`.
+(`tests/tcyr/memory/vec_growth_refused_in_scope.tcyr` does this.)
 
 ### io.cyr
 
-File I/O wrappers around Linux syscalls.
+File I/O: thin calls over the system's own, helpers that read or write a whole file, and one spelling for every target.
+Includes: syscalls, result, fmt, string, mmap, atomic. A failure is a negative errno unless a row says otherwise.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `file_open` | `file_open(path, flags, mode) → fd` | Open file (legacy int-return). `mode` is the mode an `O_CREAT` gives a new file, & ~umask; on agnos, which has no umask, as given since 6.7.22 (it was dropped there, and every create was 0644) |
-| `file_close` | `file_close(fd)` | Close file |
-| `file_read` | `file_read(fd, buf, len) → n` | Read bytes: ONE request, as asked — on macOS a `len` over INT_MAX is -22, on Windows one of 4 GiB or more is cut mod 2^32 (the `*_all` helpers split it) |
-| `file_write` | `file_write(fd, buf, len) → n` | Write bytes: one request, as `file_read` |
-| `file_read_all` | `file_read_all(path, buf, max) → n` | Read entire file. Each request is at most 1 GiB, so any `max` works on every target (6.7.19: over INT_MAX it was -22 on macOS, and a `max` of 2^32 read as an empty file on Windows); the same for `file_read_all_r` and `file_read_whole*` |
-| `file_write_all` | `file_write_all(path, buf, len) → n` | Write entire file, at most 1 GiB per request (6.7.19: over INT_MAX it was -22 on macOS); the same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked`. A failure is a negative errno (`Err` from `_r`), a failed close included (6.8.1: `file_write_all`, `_r` and the append dropped that one), and a negative `len` is -22 (6.8.3: it was answered as itself, so -1 read as "not permitted"). `file_write_all` and `_r` have emptied the file by then; the others leave it as it was. A write that a signal the program handles interrupts is made again (6.8.3: it was a failure, -4) |
-| `file_exists` | `file_exists(path) → 0/1` | Check if file exists: a read-only open, closed again. A directory is 1 on every target — on Windows, whose read-only open of a directory is -13 (only `O_DIRECTORY` opens one), a -13 is asked once more with `O_DIRECTORY` (6.7.21's a13; it answered 0 there, natively and for a cx guest on a Windows host). A name the program may not open reads as absent (0) |
+| `file_open` | `file_open(path, flags, mode) → fd/-errno` | Open a file. `mode` is the mode an `O_CREAT` gives a new file, & ~umask; on agnos, which has no umask, as given (6.7.22) |
+| `file_close` | `file_close(fd) → 0/-errno` | Close file |
+| `file_read` | `file_read(fd, buf, len) → n/-errno` | Read bytes: ONE request, as asked — on macOS a `len` over INT_MAX is -22, on Windows one of 4 GiB or more is cut mod 2^32 (the `*_all` helpers split it) |
+| `file_write` | `file_write(fd, buf, len) → n/-errno` | Write bytes: one request, as `file_read` |
+| `file_read_all` | `file_read_all(path, buf, maxlen) → n/-errno` | Read entire file. Any `maxlen` works on every target, as for `file_read_all_r` and `file_read_whole*` |
+| `file_write_all` | `file_write_all(path, buf, len) → n/-errno` | Write entire file, of any length on every target. A failed close counts as a failure (6.8.1), a negative `len` is -22 (6.8.3), and a write that a signal interrupts is made again (6.8.3). The same for `file_write_all_r`, `file_write_atomic`, `file_replace_atomic` and `file_append_locked`. After a failure `file_write_all` and `_r` have emptied the file; the others leave it as it was |
+| `file_exists` | `file_exists(path) → 0/1` | Check if file exists: a read-only open, closed again. A directory is 1 on every target (6.7.21 on Windows). A name the program may not open reads as absent (0) |
 | `getenv` | `getenv(name) → cstr/0` | Look up an environment variable |
-| `print` | `print(msg, len) → 0/-errno` | Write all `len` bytes to stdout: 0 when every byte went out, else the errno (-28 on a full disk, -9 on a closed stdout, -22 for a negative `len`), with part of the text perhaps written. A signal the program handles does not end it (6.8.3: one write, and 0 whatever came back) |
+| `print` | `print(msg, len) → 0/-errno` | Write all `len` bytes to stdout: 0 when every byte went out, else the errno (-28 on a full disk, -9 on a closed stdout, -22 for a negative `len`), with part of the text perhaps written. A signal the program handles does not end it (6.8.3) |
 | `eprint` | `eprint(msg, len) → 0/-errno` | `print`, to stderr |
 
-**Portable syscall bridges — the `x*` family.** These exist because the raw
-`sys_*` wrappers do **not** share one signature across targets: agnos's are
-length-carrying (`sys_mkdir(path, pathlen)`, no mode) where POSIX takes
-`(path, mode)`, so a consumer calling `sys_*` directly is correct on Linux and
-silently wrong on agnos, with the surplus argument binding to garbage. Call
-these instead of the raw wrappers — the cyrlint `xsys` rule nudges raw sites
-here. All take/return raw cstrings + POSIX-shaped `0` / negative-errno.
+**One spelling for every target — the `x*` functions.** The raw `sys_*` wrappers do **not** share one signature: agnos's take
+the length of a path (`sys_mkdir(path, pathlen)`, no mode) where the others take `(path, mode)`, so a program that calls them
+directly is right on Linux and silently wrong on agnos. Call these instead; `cyrius lint` notes a raw `sys_open` with literal flags.
+Paths are C strings, and a failure is a negative errno.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `xopen` | `xopen(path, flags) → fd` | Open a regular file (namelen-bridged; 0644 default create mode) |
-| `xunlink` | `xunlink(path) → 0/-errno` | Unlink. Windows routes to `DeleteFileW` (v6.4.58). A file a cyrius descriptor holds open unlinks on Windows too, as on Linux (6.7.21's a12: every open shares delete; it was -13); one held without `FILE_SHARE_DELETE` stays -13. A directory is -21 there, as on Linux, and a link to one (a junction too) is taken away, what it names left alone (6.8.7; it was -21) |
-| `xrmdir` | `xrmdir(path) → 0/-errno` | Remove an empty directory. Windows routes to `RemoveDirectoryW` (v6.6.6; **-1 before that**) |
-| `xmkdir` | `xmkdir(path, mode) → 0/-errno` | v6.5.7 — create a directory. Windows **does** route here |
-| `xmkdir_p` | `xmkdir_p(path, mode) → 0/-1` | v6.5.7 — `mkdir -p`. Existing directory is success; tries the full path first, walks parents only on failure; paths >1023 bytes return -1 rather than truncating |
-| `xsymlink` | `xsymlink(target, linkpath) → 0/-errno` | v6.5.7 — symlink. Windows routes to `CreateSymbolicLinkW` since v6.6.9 (a directory target gets a directory link); it needs Developer Mode or an elevated process, else -1 (**-1 always before 6.6.9**). Since 6.7.12 a link path of any length (`\\?\` at 248+ units; it failed -1 past 260 units); the target is stored as written, except an absolute (drive or UNC) target whose full form is 248+ units, which is passed `\\?\`-prefixed and normalized |
-| `xreadlink` | `xreadlink(path, buf, bufsize) → n/-errno` | v6.5.7 — read a symlink target. **NOT NUL-terminated** (readlink(2)'s contract). On Windows since 6.8.7 (it was -1 for every path): the text of a symlink or a junction as UTF-8, with `/` for `\`. No link is -22 and no such name -2; any other negative answer is a link, or a name, that could not be read, so `is_symlink` is the test for a link |
-| `xlink` | `xlink(oldpath, newpath) → 0/-errno` | v6.5.7 — hard link. **-1 on Windows** |
-| `file_rename` | `file_rename(oldpath, newpath) → 0/-errno` | Rename/replace. Windows routes to `MoveFileExW(REPLACE_EXISTING\|WRITE_THROUGH)` — the rename is on disk when it returns (write-through since v6.6.7; before that the Windows rename was atomic but not durable), except through the by-handle retry below. A directory onto an existing file is -20 and the file is kept, a file onto a directory -21, as Linux (6.7.17's D35 / D36: Windows replaced the file with the directory, and answered -13). A rename to another volume is -18 (EXDEV) and the source is kept, on Windows too (6.7.17's D96: `ERROR_NOT_SAME_DEVICE` answered -1). A rename from or onto a file another descriptor holds open answers 0 on Windows 10 1709+ NTFS, as on Linux (6.7.21's a12; it was -13): `MoveFileExW`'s -13 onto a held file is retried by handle with POSIX semantics (`FileRenameInfoEx`), and the held descriptor keeps reading the old bytes — that retry is atomic but NOT write-through (`SetFileInformationByHandle` has no such flag); a target held without `FILE_SHARE_DELETE`, FAT / exFAT / SMB and wine stay -13 |
-| `xfsync` | `xfsync(fd) → 0/-errno` | Flush to stable storage. agnos syncs that one file (`fsync`#115) on its kernel 1.57.18 and later, where an fd that is no file is -1 (6.7.22); an older kernel gets the whole-system `sync`, always 0. Windows routes to `FlushFileBuffers` (v6.6.7; **before that it returned 0 without flushing, for any fd**) and answers a failure's errno through the Win32 table since 6.7.16's D94 (it was -1): a closed fd -9, an `O_RDONLY` handle -13 — Linux flushes one, Windows refuses it |
+| `xopen` | `xopen(path, flags) → fd/-errno` | Open a regular file (0644 for a new one) |
+| `xunlink` | `xunlink(path) → 0/-errno` | Unlink. A file that a cyrius descriptor holds open unlinks on Windows too (6.7.21); one that another program holds without `FILE_SHARE_DELETE` is -13. A directory is -21, and on Windows a link to one (a junction too) is taken away and what it names left alone (6.8.7) |
+| `xrmdir` | `xrmdir(path) → 0/-errno` | Remove an empty directory (6.6.6 on Windows) |
+| `xmkdir` | `xmkdir(path, mode) → 0/-errno` | Create a directory |
+| `xmkdir_p` | `xmkdir_p(path, mode) → 0/-1` | `mkdir -p`. A directory that is there already is success; a path over 1023 bytes is -1, never cut short |
+| `xsymlink` | `xsymlink(target, linkpath) → 0/-errno` | Symlink. On Windows (6.6.9) it needs Developer Mode or an elevated process, else -1; a directory target gets a directory link, and the link path may have any length. There the target is stored as written, except an absolute one whose full form is 248 units or more, which is stored `\\?\`-prefixed and normalized |
+| `xreadlink` | `xreadlink(path, buf, bufsize) → n/-errno` | Read a symlink's target. **Not NUL-terminated.** On Windows (6.8.7) the text of a symlink or a junction as UTF-8, with `/` for `\`. No link is -22 and no such name -2; any other negative answer is a link, or a name, that could not be read, so `is_symlink` is the test for a link |
+| `xlink` | `xlink(oldpath, newpath) → 0/-errno` | Hard link. **-1 on Windows** |
+| `file_rename` | `file_rename(oldpath, newpath) → 0/-errno` | Rename, in place of a file that has the new name. A directory onto a file is -20 and the file is kept, a file onto a directory -21, another volume -18 with the source kept, on every target (6.7.17 on Windows). On Windows the rename is on disk when it returns, but for one: a rename from or onto a file that another descriptor holds open works on Windows 10 1709 and later on NTFS (6.7.21; the descriptor goes on reading the old bytes), and is atomic but not written through. A target held without `FILE_SHARE_DELETE`, and an open one on FAT, exFAT, SMB or wine, is -13 |
+| `xfsync` | `xfsync(fd) → 0/-errno` | Flush to stable storage. agnos syncs that one file on its kernel 1.57.18 and later, where an fd that is no file is -1 (6.7.22); an older kernel gets the whole-system `sync`, always 0. On Windows (6.6.7) a closed fd is -9 and an `O_RDONLY` one -13: Linux flushes such a file, Windows refuses it |
 | `xstat` | `xstat(path, buf) → 0/-errno` | stat into `buf`. **-1 on Windows.** Read fields via `STAT_MODE` etc. — the offsets differ per arch (st_mode @24 x86-Linux, @16 aarch64 and riscv64 Linux, @4 macOS-arm64) |
-| `xgetdents` | `xgetdents(fd, buf, n) → n/-errno` | Raw directory entries (caller parses the per-target record): the whole records that fit in `n`, then -22 when the next does not, on macOS too since 6.7.16 (`n` under 64 is -22 there). **-1 on Windows** — use `dir_list` |
+| `xgetdents` | `xgetdents(fd, buf, n) → n/-errno` | Raw directory entries (caller parses the per-target record): the whole records that fit in `n`, then -22 when the next does not (on macOS an `n` under 64 is -22). **-1 on Windows** — use `dir_list` |
 | `xlseek` | `xlseek(fd, off, whence) → off/-errno` | Reposition (whence 0=SET / 1=CUR / 2=END) |
-| `xflock` | `xflock(fd, op) → 0/-errno` | Advisory whole-file lock (LOCK_SH=1 / LOCK_EX=2 / LOCK_UN=8, +LOCK_NB=4). Windows (6.7.12): `LockFileEx` on one sentinel byte at 2^63 − 1 (Windows locks are mandatory; the data bytes stay readable and writable through other handles), a held `LOCK_NB` is -11; it was -1 for every lock. A re-lock to the mode the handle holds is a no-op that keeps the lock (6.7.13; it was dropped and re-taken, letting a waiting handle in). Every other Windows failure answers its errno through the Win32 table — a closed or a negative fd -9 (6.7.17's D37; it was -1). A bad op (not LOCK_SH, LOCK_EX or LOCK_UN, +LOCK_NB, the op read whole) is -22 whatever the fd and changes no lock, on Linux, macOS and Windows (a cx guest on a Linux or Darwin host too; agnos's arm hands the op to its kernel): each arm checks it first (macOS since 6.7.17's D97 — Darwin's flock answered a non-descriptor -9 whatever the op, and on an open fd took an op naming LOCK_UN as an unlock, else LOCK_EX, else LOCK_SH, whatever other bits it carried: 3, LOCK_SH\|LOCK_EX, locked exclusive and answered 0; one naming none -9; Linux since 6.7.17's D104 — flock(2) answered an op carrying LOCK_MAND (32) 0 with nothing locked, whatever the fd, and read only the low 32 bits: 0x100000002 locked exclusive) |
+| `xflock` | `xflock(fd, op) → 0/-errno` | Advisory whole-file lock (LOCK_SH=1 / LOCK_EX=2 / LOCK_UN=8, +LOCK_NB=4). A lock another holder has is -11 with `LOCK_NB` (Darwin -35, agnos -1). A bad op (not one of the three, +LOCK_NB, the op read whole) is -22 whatever the fd and changes no lock (6.7.17; agnos hands the op to its kernel), and a closed fd is -9. On Windows (6.7.12) the lock is one byte at 2^63 − 1, so the data stays readable and writable through other handles, and a second lock in the mode the handle holds does nothing |
 
-**Crash-safe write + locking helpers (v6.4.57–.58):**
+**Crash-safe write + locking helpers:**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `file_write_atomic` | `file_write_atomic(path, buf, len) → 0/-errno` | Write a unique sibling temp → fsync → close → rename over `path`. On any failure the temp is unlinked, `path` is left intact and the errno is the answer; a failed fsync counts since 6.7.22 (it was renamed over `path` and answered 0). An fsync the filesystem or fd REFUSES, having nothing to flush, is no failure and the write still succeeds: -EINVAL, -ENOTSUP / -EOPNOTSUPP or -ENOSYS, and on Windows `ERROR_INVALID_FUNCTION` or `ERROR_NOT_SUPPORTED`. One a signal interrupts (-EINTR) is asked again. The same for `file_replace_atomic`, which is built on it |
-| `file_create_exclusive` | `file_create_exclusive(path, mode) → fd/-17` | No-clobber create, kernel-atomic on every target: `O_CREAT\|O_EXCL` on Linux/macOS, `CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT` on Windows, `AO_CREAT\|AO_EXCL` on agnos (v6.6.9 — it was a non-atomic `file_exists` pre-check there). A name that exists as a file, a directory or a symlink — **even a dangling one** — is -17 everywhere (before 6.6.9 Windows followed a dangling link and created its target) |
-| `file_lock` / `file_unlock` | `(fd) → 0/-errno` | Exclusive lock / release: a contended lock waits (on agnos since kernel 1.57.7; -1 at once before it). On agnos the lock is the process's, not the handle's |
+| `file_write_atomic` | `file_write_atomic(path, buf, len) → 0/-errno` | Write a unique temporary file beside `path`, fsync it, close it and rename it over `path`. On any failure the temporary file is unlinked, `path` is left as it was and the errno is the answer, a failed fsync's too (6.7.22). An fsync that the filesystem or the fd REFUSES, having nothing to flush, is no failure: -EINVAL, -ENOTSUP / -EOPNOTSUPP or -ENOSYS, and on Windows `ERROR_INVALID_FUNCTION` or `ERROR_NOT_SUPPORTED`. A file that is there keeps its permission bits; a symlink at `path` is replaced by the file, where `file_replace_atomic`, the same in all else, writes the file the link names |
+| `file_create_exclusive` | `file_create_exclusive(path, mode) → fd/-errno` | Create a file only where there is none, refused by the kernel itself on every target. A name that exists as a file, a directory or a symlink — **even a dangling one** — is -17 (6.6.9 on Windows and agnos) |
+| `file_lock` / `file_unlock` | `(fd) → 0/-errno` | Exclusive lock / release: it waits while another has it (an agnos kernel before 1.57.7 answers -1 at once). On agnos the lock is the process's, not the handle's |
 | `file_trylock` | `file_trylock(fd) → 0/-errno` | Non-blocking exclusive lock: -11 when another holder has it (Linux and Windows; Darwin -35, agnos -1) |
 | `file_lock_shared` | `file_lock_shared(fd) → 0/-errno` | Shared (read) lock |
-| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock, in an `O_APPEND` open: the kernel puts each write at the end of the file (6.8.1 on agnos too, from kernel 1.58.0; an older one is sought to the end under the lock, and a FAT file there, which does not seek, takes up to 4096 bytes, then -27; on a kernel before 1.58.0 a FAT / exFAT file has no lock, so only one process may append to it at a time) |
+| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock, in an `O_APPEND` open: the kernel puts each write at the end of the file . On an agnos kernel before 1.58.0 the file is sought to its end under the lock; a FAT or exFAT file there has no lock, so only one process may append to it at a time, and FAT takes up to 4096 bytes, then -27 |
 
-**Result-returning variants (v5.8.30):** Each `*_r` returns
-`Result<T, IoError>`. The `IoError` enum has variants
-`IoNotFound` (ENOENT), `IoAccessDenied` (EACCES), `IoBadFd`
-(EBADF), `IoFailed` (EIO), `IoOther` (catch-all).
+**`Result`-returning forms:** each `*_r` answers `Result<T, IoError>`. The variants of `IoError` are
+`IoNotFound` (ENOENT), `IoAccessDenied` (EACCES), `IoBadFd` (EBADF), `IoFailed` (EIO) and `IoOther` (every other).
 
 | Function | Signature |
 |----------|-----------|
@@ -317,17 +304,14 @@ here. All take/return raw cstrings + POSIX-shaped `0` / negative-errno.
 | `file_close_r` | `file_close_r(fd) → Result<0, IoError>` |
 | `file_read_r` | `file_read_r(fd, buf, len) → Result<n, IoError>` |
 | `file_write_r` | `file_write_r(fd, buf, len) → Result<n, IoError>` |
-| `file_read_all_r` | `file_read_all_r(path, buf, max) → Result<n, IoError>` |
+| `file_read_all_r` | `file_read_all_r(path, buf, maxlen) → Result<n, IoError>` |
 | `file_write_all_r` | `file_write_all_r(path, buf, len) → Result<n, IoError>` |
 
-Pair the `_r` variants with the `?` operator (v5.8.29) for clean
-chaining: `var fd = file_open_r(path, 0, 0)?; ...`. The legacy
-int-returning fns (`file_open`, `file_close`, `file_read`,
-`file_write`, `file_read_all`) remain callable as of v6.0.x.
+They go with the `?` operator: `var fd = file_open_r(path, 0, 0)?; ...`.
 
 ### fmt.cyr
 
-Formatting and printing utilities. Includes: string, vec. The ones that print answer 0 when all of their text went out,
+Formatting and printing. Includes: string, vec. The ones that print answer 0 when all of their text went out,
 else a negative errno, as [`println`](#stringcyr) does (6.8.3).
 
 | Function | Signature | Description |
@@ -343,14 +327,13 @@ else a negative errno, as [`println`](#stringcyr) does (6.8.3).
 | `fmt_int_buf` | `fmt_int_buf(n, buf) → len` | Integer to buffer |
 | `fmt_hex_buf` | `fmt_hex_buf(n, buf) → len` | Hex to buffer |
 | `fmt_float` | `fmt_float(val, decimals)` | Print an f64 to stdout, `fmt_float_buf`'s text |
-| `fmt_float_buf` | `fmt_float_buf(val, buf, decimals) → len` | An f64 to buffer with `decimals` digits after the point: its exact value rounded half to even (since 6.7.23). Touches at most max(43, decimals + 24) bytes |
-| `fmt_sprintf` | `fmt_sprintf(buf, bufsz, fmt, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded. A `bufsz` of 0 or less is 0, with nothing written (6.8.3: a NUL went to `buf[0]`) |
-| `fmt_printf` | `fmt_printf(fmt, args) → len/-errno` | Format + print to stdout, a text of any length (6.8.3: it was cut at 511 bytes) |
+| `fmt_float_buf` | `fmt_float_buf(val, buf, decimals) → len` | An f64 to buffer with `decimals` digits after the point: its exact value rounded half to even (6.7.23). Touches at most max(43, decimals + 24) bytes |
+| `fmt_sprintf` | `fmt_sprintf(buf, bufsz, format, args) → len` | Printf-like (`%d %x %s %%`) into `buf`, at most `bufsz` bytes including the NUL; `args` is a vec of i64 values; returns the bytes written, NUL excluded. A `bufsz` of 0 or less is 0, with nothing written (6.8.3) |
+| `fmt_printf` | `fmt_printf(format, args) → len/-errno` | Format + print to stdout, a text of any length (6.8.3) |
 
 `fmt_float` and `fmt_float_buf` write the digits of C's `%.*f` and Rust's `{:.N}`: 0.15 at 1 decimal is `0.1` (the
-f64 is just below 0.15), 0.45 is `0.5`, 0.125 at 2 is `0.12`. Through 6.7.22 the last digit could be off by one
-(`0.2`, `0.4`), and a tie at 0 decimals did not go to the even number (3.5 was `3.0`, now `4.0`). The layout is their
-own and did not change; it differs from `{:.N}` (`fmt_float_fixed`, below) in four places:
+f64 is just below 0.15), 0.45 is `0.5`, 0.125 at 2 is `0.12`, 3.5 at 0 is `4.0`. The layout is their own; it differs from
+`{:.N}` (`fmt_float_fixed`, below) in four places:
 
 - there is always a point and a digit after it: 2.5 at 0 decimals is `2.0`, not `2`;
 - from 1e20 up the form is `1.0e+20`, not every integer digit;
@@ -361,8 +344,7 @@ own and did not change; it differs from `{:.N}` (`fmt_float_fixed`, below) in fo
 
 The decimal text of an f64 / f32, as Rust and serde_json write it: the value rounded ONCE, half to even, at any number
 of decimals, or the shortest digits that read back to it. Opt-in: `include "lib/float_text.cyr"`. Includes: str (which
-brings alloc, string, fmt, vec). `fmt_float_buf` (lib/fmt.cyr) stays the short printer, with a layout of its own: at
-most 18 decimals computed and zeros past them, `N.0` at 0 decimals, `nan` with its sign, and an exponent form from 1e20.
+brings alloc, string, fmt, vec). `fmt_float_buf` ([fmt.cyr](#fmtcyr)) is the small printer, with the layout told there.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -380,13 +362,19 @@ most 18 decimals computed and zeros past them, `N.0` at 0 decimals, `nan` with i
 
 ### args.cyr
 
-CLI argument parsing. On Linux `args_init()` copies the arguments from the process's initial stack through the `_args_sp0` anchor the landing stores (6.7.21: no `/proc`, no fd — a cyrld-linked `object;` program too, whose `_start` stores the anchor; `/proc/self/cmdline` only where no landing ran — a `shared;` / `object;` image loaded by a foreign host, and a `kernel;` image). Includes: syscalls + alloc + mmap on Linux, alloc + string on agnos, alloc + mmap in the Windows peer, and the per-OS `args_*` peer elsewhere (mmap since 6.7.19: the argument blob is a private mapping, so it survives `alloc_reset()`). On cx the arm includes nothing: cxvm puts the arguments it was given (`cxvm prog.cyx a b`, `cyrius run prog.cyx a b`) into the guest's memory, outside its heap, so `args_init()` is 0 and `argc()` / `argv(n)` ask cxvm (6.8.2); a program cxvm reads from its standard input has none (`argc()` 0), as every guest had through 6.8.1.
+The command line's arguments. Call `args_init()` once, before `argc()` and `argv()`. The text outlives `alloc_reset()`. Includes:
+syscalls, alloc and mmap on Linux, and the target's `args_*` peer elsewhere.
+
+On Linux it is read from the process's initial stack, so neither `/proc` nor a free fd is needed (6.7.21); where cyrius did not start the
+process (a `shared;` or `object;` image that another program loads, a `kernel;` image) it is `/proc/self/cmdline`. A program under cxvm
+has the arguments cxvm was given (`cxvm prog.cyx a b`, `cyrius run prog.cyx a b`) (6.8.2), and none when cxvm reads the program from its
+standard input.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `args_init` | `args_init() → bytes` | Parse cmdline (call once); a negative errno when it cannot be read (6.7.12); on Linux from the initial stack, so a chroot without `/proc` or a process with no free fd reads it whole (6.7.21) |
-| `argc` | `argc() → count` | Number of arguments (on cx 0 for a program cxvm read from its stdin) |
-| `argv` | `argv(n) → cstr` | Get argument n (0-based); 0 for every n not below `argc()` and every negative n, on every target (6.7.19: Linux and Windows answered "" at n == `argc()`, a pointer one past the blob) |
+| `args_init` | `args_init() → bytes` | Read the arguments; a negative errno when they cannot be read (6.7.12) |
+| `argc` | `argc() → count` | Number of arguments |
+| `argv` | `argv(n) → cstr/0` | Get argument n (0-based); 0 for every n not below `argc()` and every negative n, on every target |
 
 ### fnptr.cyr
 
@@ -396,10 +384,9 @@ Indirect function calls — an inline-assembly body on x86_64 and aarch64, `call
 |----------|-----------|-------------|
 | `fncall0` … `fncall8` | `fncallN(fp, a1, …, aN) → ret` | Call a function pointer with N arguments, **N = 0 through 8**. A callee that returns a pair is received whole on every target, cx included: `var t, v = fncall1(&f, x);` (6.7.9) |
 
-Cyrius-to-cyrius calls are safe at every N. Calling a **C** function is safe up to 6 arguments
-on aarch64 and up to 7 on x86_64 SysV (cyrius passes stack arguments last-first, `fncall8`
-included since 6.7.6); past that, and for float, struct-by-value or variadic C parameters,
-route through a C shim — [`docs/ffi/fncall-abi.md`](ffi/fncall-abi.md) has the rules.
+Calls of cyrius functions are safe at every N. A **C** function takes up to 6 arguments on aarch64 and up to 7 on x86_64 SysV;
+past that, and for float, struct-by-value or variadic C parameters, go through a C shim:
+[`docs/ffi/fncall-abi.md`](ffi/fncall-abi.md) has the rules.
 
 ---
 
@@ -407,23 +394,16 @@ route through a C shim — [`docs/ffi/fncall-abi.md`](ffi/fncall-abi.md) has the
 
 ### tagged.cyr
 
-Tagged-union primitives + `Option` / `Either` (`Result` carved out
-into its own module — see `result.cyr` below). Includes: result, boxed,
-fmt (for `option_print`), fatal — so callers that include only `tagged.cyr`
-keep getting the `Result` and box symbols.
+`Option` and `Either`, and the check of a tag. Includes: result, boxed, fmt, fatal, so a program that includes only
+`tagged.cyr` has `Result` and the boxes too.
 
-⭐ **`Option` and `Either` are the VALUE FORM** (`: stack`, since v6.6.0). A payload variant
-returns a `(tag, payload)` REGISTER PAIR and allocates nothing; there is no heap box, so there
-is no `tag at +0 / value at +8` layout to read. Bind both halves: `var t, v = Some(42);`. The
-predicates take the TAG (argument 1 receives the first register, which IS the tag), so
-`is_some(t)` and `is_some(f())` are both correct; the readers take both halves. Before 6.6.0
-the variants were 16-byte boxes and `unwrap` / `unwrap_or` / `option_print` took one argument
-fewer — `docs/development/ecosystem-migration.md` § 6.6.0 – 6.6.2 has the migration.
+⭐ **`Option` and `Either` are values, not boxes.** A variant with a payload returns a `(tag, payload)` REGISTER PAIR and
+allocates nothing. Bind both halves: `var t, v = Some(42);`. The predicates take the TAG (argument 1 receives the first
+register, which is the tag), so `is_some(t)` and `is_some(f())` are both right; the readers take both halves. A value that
+has to live in a field or a vec is a box: [boxed.cyr](#boxedcyr-662).
 
-⛔ **`payload()` and `tag()` are deleted** (6.6.0 / 6.6.2) and stay deleted: a value-form
-payload never reaches a one-argument fn, and a same-named reader that silently returned a
-box's POINTER would be worse than the compile error. For a box use `boxed_payload` /
-`boxed_tag` (next section).
+⛔ **There is no `payload()` and no `tag()`**: a payload never reaches a function of one argument. For a box use
+`boxed_payload` / `boxed_tag`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -431,7 +411,7 @@ box's POINTER would be worse than the compile error. For a box use `boxed_payloa
 | `Some` | `Some(val) → (tag, val)` | Create Some(val) |
 | `is_none` | `is_none(t) → 0/1` | Check if None (takes the TAG) |
 | `is_some` | `is_some(t) → 0/1` | Check if Some (takes the TAG) |
-| `unwrap` | `unwrap(t, v) → val` | Get value or abort |
+| `unwrap` | `unwrap(t, v) → val` | The value; on `None` a message on stderr and exit 1 |
 | `unwrap_or` | `unwrap_or(t, v, fallback) → val` | Get value or fallback |
 | `Left` | `Left(val) → (tag, val)` | Create Left variant |
 | `Right` | `Right(val) → (tag, val)` | Create Right variant |
@@ -440,72 +420,63 @@ box's POINTER would be worse than the compile error. For a box use `boxed_payloa
 | `option_print` | `option_print(t, v)` | Print "Some(N)" or "None". 0, or a negative errno when it did not go out (6.8.3) |
 | `is_tag` | `is_tag(t, expected) → 0/1` | Tag-equals check. ⚠ Takes a value-form TAG. On a BOX it compares a pointer to a small integer and is therefore ALWAYS 0 — use `boxed_is` |
 
-### `boxed.cyr` — runtime-tagged BOX primitives (v6.6.2)
+### boxed.cyr (6.6.2)
 
-The general tagged-union representation, for hand-rolled unions with more than two variants — the
-shape `Result` cannot model. Unlike the value form, a box **can** live in a struct field, be a vec
-element, and survive a one-argument boundary, because it is one pointer. Includes: alloc.
+A tagged value in memory, for a union of your own with more than two variants. A box is one pointer, so it can live in a
+struct field, be a vec element, and pass through one argument. Includes: alloc.
 
-**Layout is a published contract:** tag at `+0`, payload at `+8`, 16 bytes. It matches what a
-plain (non-`: stack`) `enum Foo { A(v); }` still emits, so a box built either way is readable by
-`boxed_tag`. Hand-rolled `load64(p)` / `load64(p + 8)` reads against this layout stay correct.
+**The layout is fixed:** tag at `+0`, payload at `+8`, 16 bytes. It is the one a plain (not `: stack`) `enum Foo { A(v); }`
+makes, so `boxed_tag` reads a box built either way, and so does a `load64(p)` / `load64(p + 8)` of your own.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `boxed_new` | `boxed_new(t, value) → box` | 16-byte box; tag at +0, payload at +8 |
-| `tagged_new` | `tagged_new(t, value) → box` | The pre-v6.6.0 spelling, retained. Same constructor — its meaning never changed, so every existing call site is correct as written |
+| `tagged_new` | `tagged_new(t, value) → box` | The older name of `boxed_new` |
 | `boxed_tag` | `boxed_tag(b) → tag` | Read the discriminant. ⚠ Takes a BOX POINTER, never a value-form tag |
 | `boxed_payload` | `boxed_payload(b) → value` | Read the payload |
 | `boxed_is` | `boxed_is(b, expected) → 0/1` | The boxed counterpart of `is_tag` |
 
-### result.cyr (v5.8.28)
+### result.cyr
 
-`Result<T, E>` typed sum type plus the Result-specific helpers,
-carved out of `lib/tagged.cyr` so consumers that only need
-`Result` can include just this module. `Ok = 0`, `Err = 1`.
-Includes: fmt (which brings string + vec), fatal.
+`Result`: `Ok(v)` or `Err(e)`, and its functions. `Ok = 0`, `Err = 1`. Includes: fmt (which brings string and vec), fatal.
 
-⭐ **v6.6.0 — the VALUE FORM.** `Ok(v)` / `Err(e)` return a `(tag, payload)` register pair and
-allocate **zero bytes** (previously a 16-byte box per construction from the global bump
-allocator, whose only reclaim invalidates every live pointer). Receive with
-`var t, v = f();` — a single-variable bind, an assignment, or a `store64` of one is a compile
-error naming the fix, because each would keep the tag and drop the payload.
-
-⚠ The `is_*` predicates keep their one-argument signatures: argument 1 receives rax, which IS the
-tag, so `is_ok(t)` and even `is_ok(f())` are both correct.
+⭐ **A `Result` is a value, not a box.** `Ok(v)` / `Err(e)` return a `(tag, payload)` register pair and allocate nothing.
+Receive with `var t, v = f();` — a bind of one variable, an assignment, or a `store64` of one is a compile error that names
+the fix, because each would keep the tag and drop the payload. The `is_*` predicates take the tag, so `is_ok(t)` and
+`is_ok(f())` are both right.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `Ok` | `Ok(val) → (tag, val)` | Create Ok(val) (compiler-generated) |
-| `Err` | `Err(code) → (tag, code)` | Create Err(code) (compiler-generated) |
+| `Ok` | `Ok(val) → (tag, val)` | Create Ok(val); the compiler makes it |
+| `Err` | `Err(code) → (tag, code)` | Create Err(code); the compiler makes it |
 | `is_ok` | `is_ok(t) → 0/1` | Check if Ok (takes the TAG) |
 | `is_err_result` | `is_err_result(t) → 0/1` | Check if Err (takes the TAG) |
-| `result_unwrap` | `result_unwrap(t, v) → val` | Get value or abort (one argument before 6.6.0) |
-| `result_unwrap_or` | `result_unwrap_or(t, v, fb) → val` | Get value or fallback (two arguments before 6.6.0) |
-| `err_code_of` | `err_code_of(t, v) → code` | 0 if Ok, payload if Err (one argument before 6.6.0) |
-| `result_print` | `result_print(t, v)` | Print "Ok(N)" or "Err(N)" (one argument before 6.6.0). 0, or a negative errno when it did not go out (6.8.3) |
-| `ok_via` / `err_via` | `ok_via(a, v) → (tag, val)` | Unchanged signature; allocates nothing now, and the allocator argument is ignored |
+| `result_unwrap` | `result_unwrap(t, v) → val` | The value; on `Err` a message on stderr and exit 1 |
+| `result_unwrap_or` | `result_unwrap_or(t, v, fallback) → val` | Get value or fallback |
+| `err_code_of` | `err_code_of(t, v) → code` | 0 if Ok, payload if Err |
+| `result_print` | `result_print(t, v)` | Print "Ok(N)" or "Err(N)". 0, or a negative errno when it did not go out (6.8.3) |
+| `ok_via` / `err_via` | `ok_via(a, v)` / `err_via(a, e) → (tag, val)` | `Ok` / `Err` for code written with an allocator argument, which is ignored |
 
-The `?` propagation operator (v5.8.29 / v5.8.31) is the language-
-level companion: `expr?` short-circuits the enclosing fn on `Err`
-and unwraps `Ok` to the payload value. See `cyrius-guide.md` for
-the operator's parse + emit shape.
+The operator `?` belongs to it: `expr?` leaves the function on `Err` and is the payload on `Ok`. See the
+[guide](guides/cyrius-guide.md).
 
 ### hashmap.cyr
 
-Hash table with string keys and i64 values. FNV-1a hash, seeded per process and finalized (`hashseed.cyr`, below — iteration order differs between runs), open addressing. Includes: alloc, string, str, vec, fmt, fnptr, hashseed, fatal.
+Hash table with i64 values. `map_new()` makes one keyed by C strings, `map_new_str()` by `Str`, `map_u64_new()` by u64: use the maker that fits the keys, since a `Str` handed to a C-string map is hashed as the wrong bytes. The hash is seeded anew in each process ([hashseed.cyr](#hashseedcyr)), so the order of the entries differs from run to run. Includes: alloc, string, str, vec, fmt, fnptr, hashseed, fatal.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `map_new` | `map_new() → map` | Create empty map (cap=16) |
-| `map_set` | `map_set(m, key, val)` | Set key=value (overwrites). A new key rebuilds the table when live entries + tombstones reach 70%: it doubles only when the live load is past 35%, otherwise it rebuilds in place at the same capacity, allocating nothing. An overwrite never rebuilds. Aborts when a doubling's allocation is refused (`map: alloc failed`) or the doubling would pass `MAP_CAP_MAX` (`map: capacity overflow`); `map_set_a(a, m, key, val)` and `map_u64_set_a` return -1 for both instead, map unchanged (6.7.21's a6: the cap ended the process), and `map_u64_set` returns -1 for the refused allocation and exits on the cap (`map_u64: capacity overflow`). A rehash into a fresh table hands the outgrown one to `free_via` of the Allocator it grows through (6.7.21: it kept every one — 9 for 5,000 inserts), so a map grown through a freeing Allocator (`fl_allocator()`, `poison_allocator()`) takes every table from it (`map_new_a(a)`, then `map_set_a(a, …)` with the same `a`); a no-op on the bump heap and arenas |
+| `map_new` | `map_new() → map` | Create an empty map with C-string keys (cap=16) |
+| `map_new_str` | `map_new_str() → map` | The same with `Str` keys. Every `map_*` function below takes it |
+| `map_u64_new` | `map_u64_new() → map` | The same with u64 keys. It has functions of its own: `map_u64_set`, `map_u64_get`, `map_u64_has`, `map_u64_delete`. The keys 0 and -1 are reserved: `map_u64_set` answers -2 for them |
+| `map_set` | `map_set(m, key, value) → 0` | Set key=value (overwrites). A new key makes the table anew when live entries and tombstones reach 70 %: twice as large when the live ones alone are past 35 %, else in place, allocating nothing. An overwrite never does. A refused allocation (`map: alloc failed`) and a table past `MAP_CAP_MAX` (`map: capacity overflow`) end the program; `map_set_a(a, m, key, value)` and `map_u64_set_a` return -1 for both instead, the map unchanged, and `map_u64_set` returns -1 for the refused allocation and ends the program at the cap. The outgrown table goes back to an Allocator that frees, so grow a map through the Allocator that made it: `map_new_a(a)`, then `map_set_a(a, …)` (6.7.21) |
 | `map_get` | `map_get(m, key) → val` | Get value (0 if missing) |
 | `map_has` | `map_has(m, key) → 0/1` | Check if key exists |
 | `map_get_key` | `map_get_key(m, key) → key/0` | The key the map stores for `key` — the pointer the latest `map_set` of an equal key stored, which need not be `key` — or 0 when absent (Rust's `get_key_value`): look up with any equal key, store again under the answer. cstr and Str maps; a u64 map answers 0 (6.7.21) |
 | `map_delete` | `map_delete(m, key) → 0/1` | Remove key (leaves a counted tombstone; never moves an entry, so a `map_entries`/`map_cap` walk may delete as it goes) |
 | `map_count` | `map_count(m) → n` | Number of entries |
-| `map_keys` / `map_values` | `map_keys(m) → vec/0` | All keys / all values as a vec, both in one order; 0 when the vec, or its growth, is refused (6.8.3) |
-| `map_iter` / `map_iter_ctx` | `map_iter(m, fp)` / `map_iter_ctx(m, fp, ctx) → 0` | Call `fp(key, value)` / `fp(ctx, key, value)` once for each live entry (a deleted one is skipped). cstr and Str maps; `map_iter_ctx` walks a u64 map over nothing (6.7.21). The slot layout `map_entries` points at is not a contract: walk with `map_iter_ctx`, read a stored key with `map_get_key` |
+| `map_keys` / `map_values` | `map_keys(m) → vec/0` | All keys / all values as a vec, both in one order; 0 when it is refused (6.8.3) |
+| `map_iter` / `map_iter_ctx` | `map_iter(m, fp)` / `map_iter_ctx(m, fp, ctx) → 0` | Call `fp(key, value)` / `fp(ctx, key, value)` once for each live entry (a deleted one is skipped). cstr and Str maps; `map_iter_ctx` walks a u64 map over nothing (6.7.21). The layout behind `map_entries` may change: walk with `map_iter_ctx`, read a stored key with `map_get_key` |
 | `map_print` | `map_print(m)` | Print {key: val, ...}. 0, or a negative errno when it did not go out (6.8.3) |
 
 ### assert.cyr
@@ -518,65 +489,48 @@ Test assertions. Includes: alloc, string, fmt, vec, syscalls.
 | `assert_eq` | `assert_eq(a, b, name)` | Pass if a == b (shows got/expected) |
 | `assert_neq` | `assert_neq(a, b, name)` | Pass if a != b |
 | `assert_gt` | `assert_gt(a, b, name)` | Pass if a > b |
-| `assert_skip` | `assert_skip(why)` | A row that cannot run on this host: prints `  not run: why`, tallied as skipped, never passed (6.7.21) |
-| `assert_summary` | `assert_summary() → fails` | Print `N passed, M failed (T total)` — `N passed, M failed, K skipped (T total)` when K > 0, N real passes only — and return the fail count. A file whose every row is a skip is graded SKIP by every `.tcyr` reader, never PASS |
+| `assert_skip` | `assert_skip(name)` | A row that cannot run on this host: it prints `  not run: ` and the name, and counts as skipped, never as passed (6.7.21) |
+| `assert_summary` | `assert_summary() → fails` | Print `N passed, M failed (T total)` — `N passed, M failed, K skipped (T total)` when K > 0, N real passes only — and return the fail count. `cyrius test` calls a file whose every row is a skip SKIP, never PASS |
+| `panic` / `assert_fatal` | `panic(msg)` / `assert_fatal(cond, msg)` | For a program, not a test: print `panic: ` and the message to stderr and exit 1 (`assert_fatal`: when `cond` is 0) |
 
 ### callback.cyr
 
-Functional patterns via function pointers. Includes: fnptr, vec, syscalls.
+Functional patterns via function pointers. Includes: fnptr, vec, syscalls, freelist.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `for_each` | `for_each(vec, &fn)` | Apply fn(item) to each |
-| `vec_filter` | `vec_filter(vec, &fn) → vec` | Keep items where fn(item)==1 |
-| `vec_map` | `vec_map(vec, &fn) → vec` | Transform each with fn(item) |
-| `vec_fold` | `vec_fold(vec, init, &fn) → val` | Accumulate with fn(acc, item) |
-| `vec_any` | `vec_any(vec, &fn) → 0/1` | True if any fn(item)==1 |
-| `vec_all` | `vec_all(vec, &fn) → 0/1` | True if all fn(item)==1 |
-| `vec_find_by` | `vec_find_by(vec, &fn) → item` | First match (0 if none) |
-| `fork_with_pre_exec` | `fork_with_pre_exec(cmd, argv, envp, &cb, data) → pid` | Fork + callback + exec; the callback may allocate, with other threads running (6.8.1) |
+| `for_each` | `for_each(v, &fn)` | Apply fn(item) to each |
+| `vec_filter` | `vec_filter(v, &fn) → vec` | Keep items where fn(item)==1 |
+| `vec_map` | `vec_map(v, &fn) → vec` | Transform each with fn(item) |
+| `vec_fold` | `vec_fold(v, init, &fn) → val` | Accumulate with fn(acc, item) |
+| `vec_any` | `vec_any(v, &fn) → 0/1` | True if any fn(item)==1 |
+| `vec_all` | `vec_all(v, &fn) → 0/1` | True if all fn(item)==1 |
+| `vec_find_by` | `vec_find_by(v, &fn) → item` | First match (0 if none) |
+| `fork_with_pre_exec` | `fork_with_pre_exec(cmd, argv, envp, &cb, data) → pid/-errno` | Fork, `cb(data)` in the child, exec. The callback may allocate, with other threads running (6.8.1). Not defined on agnos, which has no exec |
 
 ### bench.cyr
 
 Benchmarking. Includes: alloc, string, fmt, vec, fnptr, syscalls.
 
-The clock is **measured, not declared**: one `now_ns()` read costs ~15 ns on an M-series
-Mac and ~3,550 ns on a Raspberry Pi, and `bench_clock_overhead_ns()` finds out which at
-first use. `bench_clock_tick_ns()` is the separate question of how finely the counter
-steps. Every reported figure is net of the floor. `now_ns()` is 0 where the host's clock cannot be read
-(6.8.3).
+The clock is **measured, not declared**: a `now_ns()` read costs from about 15 ns to several microseconds, depending on the
+machine. `bench_clock_overhead_ns()` finds out which at first use, and every figure in a report is net of it.
+`bench_clock_tick_ns()` is how finely the clock steps. `now_ns()` is 0 where the host's clock cannot be read (6.8.3).
 
-⚠ **A minimum is only reported when the row's windows can support one (v6.6.5, decided
-per ROW since v6.6.9).** Every window whose size the caller chose — each `bench_run_batch*`,
-`bench_batch_*` and `bench_stop` window, and each `bench_run` chunk sized for the bar — is
-*eligible* and feeds min/max. `bench_run`'s 16-op pilot and geometric-growth chunks are
-never eligible on their own: they are booked together with the sized chunk after them, as
-one window of several clock pairs. The row resolves iff **every op is in an eligible
-window** and its **smallest eligible window per clock pair, at the row's mean per-op
-cost**, is at least 100 × (floor + tick) — i.e. the clock can be wrong by at most 1 % of it.
-Otherwise `bench_min_ns`/`bench_max_ns` return the **mean** and `bench_min_resolved(b)`
-returns 0. No window is ever admitted or refused on its OWN duration: 6.6.5–6.6.8 did
-that, and on a row whose typical window sits under the bar it kept only the windows
-something slow had landed in, printing a min **above** the mean (hisab, 2026-09-21).
-Before 6.6.5, a minimum over windows net of a *mean* floor read low by the clock's own
-jitter and reached **0 for real work**. Size explicit batches so `batch_size × per_op`
-clears 100 × (`bench_clock_overhead_ns()` + `bench_clock_tick_ns()`), or let `bench_run`
-size them for you (it sizes for 4× that).
+⚠ **A minimum is reported only when the row's windows can support one** (6.6.5). A *window* is what two clock reads
+enclose. The row *resolves* when every op is in a window of a size that was chosen for it — by the caller
+(`bench_run_batch`, `bench_batch_*`, `bench_stop`) or by `bench_run` for the clock's sake — and the smallest of them takes at
+least 100 × (clock read + tick), so the clock can be wrong by 1 % of it at most. Otherwise `bench_min_ns` / `bench_max_ns`
+return the **mean**, and `bench_min_resolved(b)` is 0. Size your batches so that `batch_size × per_op` clears
+100 × (`bench_clock_overhead_ns()` + `bench_clock_tick_ns()`), or let `bench_run` size them, for 4 times that. The first few
+calls `bench_run` makes, to find that size, are counted with the window after them.
 
-⛔ **0 is still reachable in exactly one case, and it is named.** If a row's windows do not
-in total outlast the clock reads that bracketed them (`raw_total <= windows × floor`), the
-netted total clamps at 0 and the mean, min and max are all 0 — `bench_run(noop, 16)`, or
-`acc = acc + 1` timed one op per window. `bench_sub_floor(b)` returns 1 exactly there, and
-the report's supplementary line says `SUB-FLOOR`. Read it as **below the instrument**, not
-as instantaneous, and batch the op or raise `n` to measure it. (Reporting the raw mean
-instead would report the *clock* as the op — the 256× inflation v6.5.19 removed.)
+⛔ **0 means below the instrument, not instantaneous.** When a row's windows together take no longer than the clock reads around
+them, the mean, min and max are all 0: a cheap op timed once a window on a machine with a slow clock. `bench_sub_floor(b)` is 1
+exactly there, and the report says `SUB-FLOOR`. Batch the op, or raise `n`, to measure it.
 
-⭐ **`min <= avg` holds exactly, to the picosecond, on every row** — batch, `bench_batch_*`,
-`bench_stop` and `bench_run`: a row reports extremes only when every op is in an eligible
-window, so the mean is a weighted mean of exactly the values min and max range over.
-**`avg <= max` is exact until a re-measured LOWER floor is adopted** (`bench_report` always
-re-checks at its first report): that raises the mean, which is netted at read time, while
-a stored max keeps the floor it was computed with — by about 1 % at most on a resolved row.
+⭐ **`min <= avg` holds exactly, to the picosecond, on every row.** `avg <= max` does too, until a later measurement finds a
+cheaper clock read (`bench_report` measures again at its first report): that raises the mean by about 1 % at most, and a
+stored max keeps what it was computed with.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -584,45 +538,36 @@ a stored max keeps the floor it was computed with — by about 1 % at most on a 
 | `bench_start` | `bench_start(b)` | Start timer |
 | `bench_stop` | `bench_stop(b) → ns` | Stop timer, return elapsed net of one clock read |
 | `bench_run` | `bench_run(b, &fn, n)` | Run fn n times, sizing its own windows |
-| `bench_run_batch` | `bench_run_batch(b, &fn, batch, rounds)` | Fixed windows of `batch` calls |
+| `bench_run_batch` | `bench_run_batch(b, &fn, batch_size, rounds)` | Fixed windows of `batch_size` calls |
 | `bench_batch_start` | `bench_batch_start(b)` | Start an inline batch window |
-| `bench_batch_stop` | `bench_batch_stop(b, batch) → ns` | Close it; returns per-op ns |
+| `bench_batch_stop` | `bench_batch_stop(b, batch_size) → ns` | Close it; returns per-op ns |
 | `bench_iterations` | `bench_iterations(b) → n` | Iterations recorded |
-| `bench_windows` | `bench_windows(b) → n` | Timed windows consumed — one clock PAIR each |
-| `bench_windows_eligible` | `bench_windows_eligible(b) → n` | Clock pairs inside the windows min/max range over (every caller-sized window; `bench_run`'s pilot and growth chunks ride in the sized chunk after them) — the row can resolve only when this equals `bench_windows(b)` |
-| `bench_total_ns` | `bench_total_ns(b) → ns` | Total, netted at read time |
+| `bench_windows` | `bench_windows(b) → n` | Timed windows, each between two clock reads (6.6.5) |
+| `bench_windows_eligible` | `bench_windows_eligible(b) → n` | The windows of a chosen size: the row can resolve only when this equals `bench_windows(b)` (6.6.9) |
+| `bench_total_ns` | `bench_total_ns(b) → ns` | Total, net of the clock |
 | `bench_avg_ns` | `bench_avg_ns(b) → ns` | Average nanoseconds (rounded half up) |
-| `bench_min_ns` | `bench_min_ns(b) → ns` | Minimum over eligible windows if the row resolves, else the mean |
-| `bench_max_ns` | `bench_max_ns(b) → ns` | Maximum over eligible windows if the row resolves, else the mean |
-| `bench_avg_ps` | `bench_avg_ps(b) → ps` | Average in picoseconds |
-| `bench_min_ps` | `bench_min_ps(b) → ps` | Minimum in picoseconds |
-| `bench_max_ps` | `bench_max_ps(b) → ps` | Maximum in picoseconds |
-| `bench_min_resolved` | `bench_min_resolved(b) → 0/1` | 1 if every op is in an eligible window and the smallest one per clock pair, at the mean cost, is ≥ 100 × clock error |
-| `bench_sub_floor` | `bench_sub_floor(b) → 0/1` | 1 if every window was at or under one clock read (the only case that reports 0) |
+| `bench_min_ns` | `bench_min_ns(b) → ns` | Minimum over the windows if the row resolves, else the mean |
+| `bench_max_ns` | `bench_max_ns(b) → ns` | Maximum over the windows if the row resolves, else the mean |
+| `bench_avg_ps` | `bench_avg_ps(b) → ps` | Average in picoseconds (6.6.5) |
+| `bench_min_ps` | `bench_min_ps(b) → ps` | Minimum in picoseconds (6.6.5) |
+| `bench_max_ps` | `bench_max_ps(b) → ps` | Maximum in picoseconds (6.6.5) |
+| `bench_min_resolved` | `bench_min_resolved(b) → 0/1` | 1 if the minimum is one, not the mean (above) (6.6.5) |
+| `bench_sub_floor` | `bench_sub_floor(b) → 0/1` | 1 if every window was at or under one clock read (the only case that reports 0) (6.6.5) |
 | `bench_clock_overhead_ns` | `bench_clock_overhead_ns() → ns` | Measured cost of one clock read |
-| `bench_clock_tick_ns` | `bench_clock_tick_ns() → ns` | Measured step of the clock |
-| `bench_clock_recheck` | `bench_clock_recheck() → -1/0/1` | Re-measure; adopts a LOWER floor only |
+| `bench_clock_tick_ns` | `bench_clock_tick_ns() → ns` | Measured step of the clock (6.6.5) |
+| `bench_clock_recheck` | `bench_clock_recheck() → -1/0/1` | Measure the clock read again, and take a LOWER cost only (6.6.5) |
 | `bench_report` | `bench_report(b)` | Print formatted report |
-| `bench_report_all` | `bench_report_all(vec)` | Print all benchmarks |
+| `bench_report_all` | `bench_report_all(benches)` | Print a vec of benchmarks |
 
-Report row shape (a consumer-facing grammar — goonj, hisab, mabda, chitra, vani, libro and
-szal parse it; integer nanoseconds, and every added line starts with `[` and never contains
-` avg`):
+The report's lines can be read by a program: whole nanoseconds, and each added line starts with `[` and never contains ` avg`:
 
 ```
   name: 250ns avg (min=250ns max=250ns) [100 iters]
-    [per op in ps: mean 250000 min 250000; 100 of 100 windows eligible; min UNRESOLVED, shows the mean: ...]
+    [per op in ps: mean 250000 min 250000; 100 of 100 windows eligible]
 ```
 
-A sub-floor row, which is the one that reports 0:
-
-```
-  noop: 0ns avg (min=0ns max=0ns) [100 iters]
-    [per op in ps: mean 0 min 0; 100 of 100 windows eligible; min UNRESOLVED, shows the
-     mean: clock error 2.000us exceeds 1 % of the smallest eligible window at the mean
-     cost; SUB-FLOOR: the whole window is at or under one clock
-     read (1.000us), so 0 means below the instrument — batch the op or raise n]
-```
+A row that does not resolve says why in that line: `min UNRESOLVED, shows the mean: clock error 106ns exceeds 1 % of the smallest
+eligible window at the mean cost`, and one that reports 0 has `SUB-FLOOR` after it.
 
 ### bounds.cyr
 
@@ -638,107 +583,54 @@ checks every subscript and exits 134 — the guide's
 | `checked_store64` | `checked_store64(buf, len, idx, val)` | Bounds-checked 64-bit write |
 | `checked_load8` | `checked_load8(buf, len, idx) → val` | Bounds-checked byte read |
 | `checked_store8` | `checked_store8(buf, len, idx, val)` | Bounds-checked byte write |
-| `checked_memcpy` | `checked_memcpy(dst, dlen, src, slen, n)` | Bounds-checked copy |
+| `checked_memcpy` | `checked_memcpy(dst, dst_len, src, src_len, count)` | Bounds-checked copy |
 
 ### trait.cyr
 
-Vtable-based trait objects for run-time polymorphic dispatch — a library pattern with no
-compiler checking. It is not the language's `trait` / `impl Trait for Type` (6.7.0), which
-dispatch statically ([ADR-007](adr/007-traits.md) §7), nor the language's checked trait objects,
-`dyn` (6.7.8 — the guide's [*Trait objects: `dyn`*](guides/cyrius-guide.md#trait-objects-dyn-678)),
-whose vtable the compiler builds and verifies; this file stays as the unchecked pattern, its
-`{ vtable, data }` order the reverse of a dyn's. Includes: alloc, fmt, fnptr, str. An object, and a
-vtable `display_vtable` / `default_vtable` / `eq_vtable` / `from_vtable` made, is `alloc()` memory, so
-`alloc_reset()` takes it back; `int_as_display` and `str_as_display` work after one (their vtables are
-static since 6.8.3: the next `display()` called a garbage address before).
+Trait objects made by hand: a vtable of function pointers and a datum, with no check by the compiler. The language's own
+are `trait` / `impl Trait for Type`, which dispatch at compile time ([ADR-007](adr/007-traits.md) §7), and `dyn`, whose
+vtable the compiler builds and checks (the guide's
+[*Trait objects: `dyn`*](guides/cyrius-guide.md#trait-objects-dyn-678)); an object here is `{ vtable, data }`, a dyn the other
+way round. Includes: alloc, fmt, fnptr, str. An object, and a vtable that `display_vtable` / `default_vtable` / `eq_vtable` /
+`from_vtable` made, is `alloc()` memory, so `alloc_reset()` takes it back; `int_as_display` and `str_as_display` work after
+one (6.8.3).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `trait_obj_new` | `trait_obj_new(vtable, data) → obj` | Create trait object |
 | `trait_call0` | `trait_call0(obj, slot) → ret` | Call method (0 extra args) |
-| `trait_call1` | `trait_call1(obj, slot, arg) → ret` | Call method (1 extra arg) |
-| `display` | `display(obj)` | Print via Display trait; answers what the object's print fn does (an int, a Str: 0, or a negative errno, 6.8.3) |
+| `trait_call1` | `trait_call1(obj, slot, arg1) → ret` | Call method (1 extra arg) |
+| `display` | `display(obj)` | Print via Display trait; answers what the object's print fn does (an int, a Str: 0, or a negative errno) (6.8.3) |
 | `to_string` | `to_string(obj) → Str` | String via Display trait |
 | `int_as_display` | `int_as_display(n) → obj/0` | Wrap int as Display (16 bytes of the heap; 0 when refused) |
 | `str_as_display` | `str_as_display(s) → obj/0` | Wrap Str as Display (16 bytes of the heap; 0 when refused) |
 
-### json.cyr
-
-> **Carved into `lib/bayan.cyr` (bayan 1.0.0, v6.1.25).** JSON / TOML /
-> CYML / CSV / base64 / bigint / u128 now live in the `bayan` fold
-> (canonical `bayan_*` names; the names below are kept as legacy
-> aliases). No longer stdlib — `include "lib/bayan.cyr"`.
-
-Minimal JSON parser and builder.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `json_parse` | `json_parse(str) → vec` | Parse JSON object |
-| `json_get` | `json_get(pairs, key) → Str/0` | Find value by key |
-| `json_get_int` | `json_get_int(pairs, key) → int` | Get as integer |
-| `json_build` | `json_build(pairs) → Str` | Build JSON string |
-| `json_parse_file` | `json_parse_file(path) → vec` | Parse JSON file (legacy: returns empty vec on file error) |
-| `json_parse_file_r` | `json_parse_file_r(path) → Result<vec, JsonError>` | Result variant — file errors surface as `Err(JsonIoErr)` (v5.8.30) |
-
-`enum JsonError { JsonIoErr; JsonParseErr; JsonOther; }` —
-file-read failures land as `JsonIoErr`; `JsonParseErr` is reserved
-for a future slot when the parser tracks structural errors.
-The streaming + tagged-tree + JSON Pointer surfaces (v5.7.20–v5.7.42)
-remain best-effort and don't have `_r` variants yet.
-
-### toml.cyr
-
-> **Carved into `lib/bayan.cyr` (bayan 1.0.0, v6.1.25).** No longer
-> stdlib — `include "lib/bayan.cyr"` (legacy aliases retained).
-
-Minimal TOML parser for vidya-style content files.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `toml_parse` | `toml_parse(str) → vec` | Parse TOML string |
-| `toml_parse_file` | `toml_parse_file(path) → vec` | Parse TOML file (legacy) |
-| `toml_parse_file_r` | `toml_parse_file_r(path) → Result<vec, TomlError>` | Result variant (v5.8.30) |
-| `toml_get` | `toml_get(pairs, key) → Str/0` | Find value by key |
-| `toml_get_sections` | `toml_get_sections(secs, name) → vec` | Filter `[[section]]` by name |
-
-`enum TomlError { TomlIoErr; TomlParseErr; TomlOther; }`.
-
-### cyml.cyr
-
-> **Carved into `lib/bayan.cyr` (bayan 1.0.0, v6.1.25).** No longer
-> stdlib — `include "lib/bayan.cyr"` (legacy aliases retained).
-
-CYML parser (TOML header + markdown body) used by vidya for
-content files.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `cyml_parse` | `cyml_parse(data, len) → CymlDoc` | Parse buffer (always returns a doc; entry_count >= 0) |
-| `cyml_parse_file_r` | `cyml_parse_file_r(path) → Result<CymlDoc, CymlError>` | Open + read + parse; file errors → `Err(CymlIoErr)` (v5.8.30) |
-
-`enum CymlError { CymlIoErr; CymlOther; }`. There's no
-`cyml_parse_file` legacy fn — cyml previously required consumers
-to open + read manually; v5.8.30 added the file-loading helper
-in Result-returning form only.
 
 ### process.cyr
 
-Process management with Result returns.
+Run a program, wait for it, read what it writes. Includes: syscalls, alloc, atomic, string, result, vec, str, io, mmap. The `exec_*`
+functions take a vec of C strings, `args[0]` the program's path; `run`, `run_capture` and `spawn` take the path and up to two
+arguments.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `run` | `run(cmd, a1, a2) → Result(exit)` | Run + wait |
-| `run_capture` | `run_capture(cmd, a1, a2, buf, len) → Result(n)` | Capture stdout |
-| `spawn` | `spawn(cmd, a1, a2) → Result(pid)` | Background run |
-| `wait_pid` | `wait_pid(pid) → Result(exit)` | Wait for pid |
-| `exec_capture` | `exec_capture(args, buf, len) → n` | Capture stdout (cstr argv vec); the exit status is discarded |
-| `exec_capture_status` | `exec_capture_status(args, buf, len, st) → n` | Capture stdout AND report the end: `st[0]` = exit code / 128+sig / -2 deadline kill / -1 nothing ran or the end was never observed (e.g. an inherited SIGCHLD = SIG_IGN), `st[1]` = 1 on a signal death (6.6.7). Use it whenever a failed run must not read as short output |
-| `exec_feed` | `exec_feed(args, data, n, err_buf, err_cap, err_len_out, st) → fed/-1` | Run `args` with `data[0..n)` on its stdin, stdout dropped, stderr kept up to `err_cap` bytes (6.7.22). `args[0]` with no `/` is looked up on `PATH`; `st` is filled as `exec_capture_status` fills it |
+| `run` | `run(cmd, arg1, arg2) → Result(exit)` | Run and wait. `Ok` holds the exit code, 128 + the signal when one ended it, 127 when `cmd` cannot be run (on Windows and agnos that is an `Err`). `Err`: nothing was started, its end was not seen, or its time ran out. An argument of 0 is left out |
+| `run_capture` | `run_capture(cmd, arg1, arg2, buf, buflen) → Result(n)` | Capture stdout |
+| `spawn` | `spawn(cmd, arg1, arg2) → Result(pid)` | Background run |
+| `wait_pid` | `wait_pid(pid) → Result(exit)` | Wait for `pid`; answers as `run` |
+| `exec_vec` | `exec_vec(args) → exit/-1` | Run and wait |
+| `exec_env` | `exec_env(args, env) → exit/-1` | The same with an environment of your own, a vec of `"KEY=VALUE"` strings |
+| `exec_cmd` | `exec_cmd(cmdline) → exit/-1` | Run a shell's line: `/bin/sh -c`, on Windows `cmd.exe`. agnos has no shell: the line is cut at its spaces, and its first word is the path |
+| `exec_capture` | `exec_capture(args, buf, buflen) → n` | Capture stdout (cstr argv vec); the exit status is discarded |
+| `exec_capture_status` | `exec_capture_status(args, buf, buflen, status_out) → n` | Capture stdout AND report the end: `status_out[0]` = exit code / 128+sig / -2 deadline kill / -1 nothing ran or the end was never observed (e.g. an inherited SIGCHLD = SIG_IGN), `status_out[1]` = 1 on a signal death (6.6.7). Use it whenever a failed run must not read as short output |
+| `exec_feed` | `exec_feed(args, data, n, err_buf, err_cap, err_len_out, status_out) → fed/-1` | Run `args` with `data[0..n)` on its stdin, stdout dropped, stderr kept up to `err_cap` bytes (6.7.22). `args[0]` with no `/` is looked up on `PATH`; `status_out` is filled as `exec_capture_status` fills it |
 | `path_which` | `path_which(name) → cstr/0` | The first runnable file named `name` on `$PATH`, as a fresh absolute path, or 0 (6.7.20). The answer feeds `exec_vec` / `exec_capture` / `exec_env`, which do no PATH lookup themselves |
 | `path_which_in` | `path_which_in(path_env, name) → cstr/0` | The same search over a PATH-shaped string (`:`-separated; `;` on Windows) the caller holds; 0 for a 0 list (6.7.20) |
+| `proc_set_timeout_ms` | `proc_set_timeout_ms(ms) → previous` | A time limit for every child these functions wait for; 0: none (the default). At the limit the child is ended with what it started, below (6.6.6). Not defined on agnos |
+| `proc_kill_tree` | `proc_kill_tree(pid, stbuf) → 0/-1` | End your child `pid` and what it started, and reap it into the 4 bytes at `stbuf` (6.6.10). Not defined on Windows |
 
-**`exec_feed` — bytes into a child's stdin (6.7.22).** For a tool that reads its input on stdin (`wl-copy`, `gpg`,
-`zstd`, a formatter). On every target but cx, whose cxvm starts no process (the answer is -1 and `st[0]` is -1):
+**`exec_feed` — bytes into a child's stdin.** For a tool that reads its input on stdin (`wl-copy`, `gpg`,
+`zstd`, a formatter). On every target but cx, whose cxvm starts no process (the answer is -1 and `status_out[0]` is -1):
 - **It cannot deadlock**: input and stderr move together, and stderr past `err_cap` is read and dropped. `err_len_out`
   gets the bytes kept (0 for either when not wanted).
 - **A child that exits without reading does not end the caller**: no SIGPIPE is raised, and the caller's signal mask
@@ -746,25 +638,23 @@ Process management with Result returns.
 - **The child's exit ends it**, not the end of its stderr: a process it leaves behind holding the pipes (`wl-copy`
   serving the selection) is neither waited for nor ended.
 - **-1 when nothing ran**: an empty argv, a name `PATH` does not have, a negative `n`. `n` = 0 is an empty stdin. A
-  path `execve` cannot run is the child's exit 127, as for the other verbs; on Windows and agnos it is -1.
+  path `execve` cannot run is the child's exit 127, as for the other functions; on Windows and agnos it is -1.
 - The child gets this process's environment. On Windows and agnos it sees the path found as its own name.
-- **The deadline** (`proc_set_timeout_ms`) is an idle one, as the captures': a child that for that long neither takes
-  input, nor writes stderr that is kept, nor exits, is ended with its tree: `st[0]` = -2. agnos has no deadline, and
+- **The deadline** (`proc_set_timeout_ms`) is an idle one, as for a capture: a child that for that long neither takes
+  input, nor writes stderr that is kept, nor exits, is ended with its tree: `status_out[0]` = -2. agnos has no deadline, and
   needs kernel 1.57.9.
 
-**Ending a command with everything it started (6.8.1).** A time limit (`proc_set_timeout_ms`) and
-`proc_kill_tree(pid, stbuf)` first list the processes below the child (Linux, from `/proc`). Each kill keeps its list in a
-mapping of its own, so it takes nothing from the heap, `alloc_reset()` and the end of an `alloc_push` scope between two
-kills are safe, and so are two threads whose limits run out together. Through 6.8.0 one heap block served every kill.
-What the command and the processes below it start after the SIGTERM is listed before the SIGKILL and ended with them. A
-process whose parent has exited is on no such list. Under a time limit the command leads a process group of its own, and
-whoever is still in it gets the SIGKILL, so a process the command left behind, before the SIGTERM or in its trap, is ended
-as well (on Linux without a SIGTERM of its own). There two kinds stay out of reach once their parent has exited: a
-process that called `setsid()` itself, and one left by a command that leads no group — the children of
-`async_run_process` and of `lib/regression.cyr`'s verbs, and a `pid` you forked without `setsid()`. A `pid` of 1 or
-below, or past 0x7FFFFFFF, is no child: `proc_kill_tree` returns -1 and signals nothing.
+**Ending a command with everything it started.** A time limit and `proc_kill_tree` send a SIGTERM, give the processes up to
+5 seconds, and then a SIGKILL.
+- **Linux**: the processes below the child are found in `/proc`, those they start after the SIGTERM too (6.8.1). Under a time
+  limit the command also leads a process group of its own, and whoever is still in it gets the SIGKILL. Two kinds stay out of
+  reach once their parent has exited: a process that called `setsid()` itself, and one left by a command that leads no group
+  (the children of `async_run_process` and of `regression.cyr`, and a `pid` you forked without `setsid()`).
+- **macOS**: the child's process group is ended; a child that leads none is ended alone.
+- **Windows**: a time limit ends the child's job, all that it started.
+- A `pid` of 1 or below, or past 0x7FFFFFFF, is no child: `proc_kill_tree` returns -1 and signals nothing.
 
-**`path_which` — a bare name looked up on `$PATH` (6.7.20).** `execve(2)` does no PATH lookup, so a program that runs
+**`path_which` — a bare name looked up on `$PATH`.** `execve(2)` does no PATH lookup, so a program that runs
 a tool by name without a shell asks `path_which` for its path first. Its rules, on every target:
 - **Only absolute entries are searched.** An empty entry, `.` and any relative entry are skipped — what they name is
   chosen by the current directory (POSIX searches the cwd for an empty entry; this does not).
@@ -782,48 +672,39 @@ a tool by name without a shell asks `path_which` for its path first. Its rules, 
   directory and are skipped. A hit is a file that is not a directory (a symlink is followed; an App Execution Alias
   counts).
 - **One allocation per hit — the answer — and none per miss**: the candidate is built in a frame buffer and PATH is
-  read where it lies (`env_block`: on Linux and macOS the entry envp — Linux since 6.7.21, so without `/proc` PATH
-  is still read (it read as unset); agnos: the staged envp; Windows: `GetEnvironmentVariableW` into the frame). A refused
-  allocation is 0. On cx the hit test needs cxvm's `access` route (6.7.20); a Windows host's cxvm serves no `stat`, so
-  there it finds nothing, and on a macOS host's cxvm a guest has no environment (no `/proc`), so `path_which` answers 0
-  there, while `path_which_in` works.
+  read where it lies (on Linux and macOS in the environment the process started with, so it needs no
+  `/proc`). A refused allocation is 0. Under cxvm on Windows or macOS it finds nothing; on macOS `path_which_in` works.
 
-**Any capture length (6.7.19).** The capture reads ask for at most 1 GiB each, so `len` may be any size. Before,
-a `len` over INT_MAX captured nothing on macOS (Darwin refuses the one read, and the child then died of the SIGPIPE
-that caused) and a `len` of 2^32 captured nothing on Windows (ReadFile's DWORD count wrapped to 0). lib/regression.cyr's
-`regression_exec_capture_status` / `regression_pipe_read_all` / `regression_pipe_write_all` are the same.
+**A capture may have any length** (6.7.19), for these functions as for `regression_exec_capture_status`,
+`regression_pipe_read_all` and `regression_pipe_write_all`.
 
-**One element, one argument — on Windows too (6.7.19).** Every element of the argv these verbs take (`exec_*`'s
-vec, `run` / `run_capture` / `spawn`'s `cmd, a1, a2`, lib/async.cyr's `async_spawn_process` / `async_run_process`)
-reaches the child as exactly one argument, byte for byte. Windows has one command line that the child splits
-(CommandLineToArgvW), and the elements were joined with spaces, unquoted, so `"a b"` arrived as two arguments and
-`""` as none; each element is now quoted by the split's rules (6.7.19's a12). Windows refuses by name, nothing run
-(-1 / `Err(1)`): a program path (element 0) holding a `"`, a command line past 32,767 characters, and a line the
-heap cannot hold (`error: out of memory for a Windows command line`). A well-formed UTF-8 sequence reaches a
-Windows child as its character (every byte was zero-extended, so `café` arrived as `cafÃ©`), in `exec_cmd`'s line
-too; a byte that begins no well-formed sequence arrives as its Latin-1 character.
-`cmd.exe` does not read `\"` escapes: pass it a line through `exec_cmd`, or words none of which holds a `"`.
+**One element, one argument — on Windows too (6.7.19).** Every element of the arguments these functions take, and those of
+`async_spawn_process` / `async_run_process`, reaches the child as exactly one argument, byte for byte. Windows has one command
+line, which the child splits (CommandLineToArgvW), so each element is quoted by the split's rules. Windows refuses, with nothing
+run (-1 / `Err(1)`): a program path (element 0) holding a `"`, a command line past 32,767 characters, and a line the heap cannot
+hold. A well-formed UTF-8 sequence reaches a Windows child as its character, in `exec_cmd`'s line too; any other byte arrives as
+its Latin-1 character. `cmd.exe` does not read `\"` escapes: pass it a line through `exec_cmd`, or words none of which holds a `"`.
 
-**The child's signal state (6.7.9).** Every child these verbs start on Linux and macOS (`run`, `run_capture`,
+**The child's signal state (6.7.9).** Every child these functions start on Linux and macOS (`run`, `run_capture`,
 `spawn`, `exec_*`, `exec_cmd`) begins with SIGPIPE and SIGXFSZ at `SIG_DFL` and, on Linux, an empty signal mask —
 not its parent's ignores and blocked set, which would otherwise survive fork and `execve`. Every other ignore (a
 `nohup` SIGHUP) is inherited. A child that wants SIGPIPE ignored asks for it itself.
 
 ### fs.cyr
 
-Filesystem: paths, directories, tree walking.
+Paths, directories, tree walks. Paths and names are `Str`. Includes: syscalls, alloc, string, str, vec.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `path_join` | `path_join(dir, name) → Str` | Join paths |
 | `path_basename` | `path_basename(path) → Str` | Last component |
 | `path_dirname` | `path_dirname(path) → Str` | Directory part |
-| `dir_list` | `dir_list(path) → vec` | List directory |
-| `dir_walk` | `dir_walk(path, results)` | Recursive walk |
+| `dir_list` | `dir_list(path) → vec` | The names in a directory, `.` and `..` left out. ⚠ A directory that cannot be read lists as empty: `dir_list_checked(path, entries)` answers a negative errno then (6.6.10) |
+| `dir_walk` | `dir_walk(path, results) → n` | Push the path of every file below `path` to the vec `results`, and answer how many it holds. `dir_walk_checked(path, results, failed)` names every directory it could not read (6.6.10) |
 | `find_files` | `find_files(path, ext) → vec` | Find by extension |
 | `is_dir` | `is_dir(path) → 0/1` | Check if directory |
-| `is_symlink` | `is_symlink(path) → 0/1` | Is `path` itself a symlink (not followed; a dangling link is 1)? `dir_walk` lists a linked directory but never descends it. On Windows (v6.6.9; **0 for everything before**) a symlink or junction is 1 — a name-surrogate reparse point — and a cloud placeholder or dedup file is 0 |
-| `win_handle_under` | `win_handle_under(h, root_h) → 1/0/-1` | **Windows only** (6.7.12, `fs_win`): is the object behind open handle `h` strictly inside the directory behind open handle `root_h`? Both handles' final paths (`GetFinalPathNameByHandleW`) compared without ASCII case, the root's a prefix that ends at a separator; -1 when a final path cannot be had (never 1). What a name check cannot see: a directory swapped for a junction after the name was checked. cbt's `[embed]` / `${file:}` open refuses a file that is not under the project root |
+| `is_symlink` | `is_symlink(path) → 0/1` | Is `path` itself a symlink (not followed; a dangling link is 1)? `dir_walk` lists a linked directory but never descends it. On Windows (6.6.9) a symlink or a junction is 1, and a cloud placeholder or a dedup file 0 |
+| `win_handle_under` | `win_handle_under(h, root_h) → 1/0/-1` | **Windows only** (6.7.12): is the object behind open handle `h` strictly inside the directory behind open handle `root_h`? It compares the handles' final paths, without ASCII case; -1 when one cannot be had. It sees what a check of the name cannot: a directory swapped for a junction after the check |
 
 ### net.cyr
 
