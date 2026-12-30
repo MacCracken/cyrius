@@ -2140,12 +2140,11 @@ on.
 
 ## The execution-coverage mode (6.7.10)
 
-Off by default, the **execution-coverage mode** gives every fn body a hit counter and, when the
-program exits, appends the fns it entered — and how many times — to a file. It answers what a
-reference count cannot: whether a fn a test names was ever actually run. `cyrius coverage --exec`
-(*Build Tool & Dependencies*, below) builds and runs a project's tests and programs this way and
-reports the executed figure; the mode itself is a compiler switch, so any compile can use it. A
-program built without it carries not a byte of it.
+Off by default, the **execution-coverage mode** gives every fn body a hit counter and, when the program exits, appends
+the fns it entered — and how many times — to a file. It answers what a reference count cannot: whether a fn that a test
+names was ever run. `cyrius coverage --exec` ([Build Tool & Dependencies](#build-tool--dependencies)) builds and runs a
+project's tests and programs this way and reports the executed figure; the mode itself is a compiler switch, so any
+compile can use it. A program built without it carries not a byte of it.
 
 ```
 fn sq(x): i64 { return x * x; }
@@ -2176,8 +2175,8 @@ cat build/demo.cov
 
 `never` was not entered, so it has no line; `nk` is `#naked`, so it is listed but not counted.
 
-**Switching it on.** Two environment variables, read by every compile — `cycc` itself, and so every
-`cyrius` verb that compiles:
+**Switching it on.** Two environment variables, read by every compile — `cycc` itself, and so every `cyrius` verb that
+compiles:
 
 | Variable | Value | Effect |
 |---|---|---|
@@ -2186,24 +2185,20 @@ cat build/demo.cov
 | | anything else | refused by name: `CYRIUS_COVERAGE must be 0 or 1 (or unset): <v>` |
 | `CYRIUS_COVERAGE_FILE` | a path | **required** with the mode: the file the program appends to when it exits |
 
-There is no default file: a predictable name would let an instrumented program run in a shared
-directory append into whatever a planted symlink there names. A missing or empty
-`CYRIUS_COVERAGE_FILE` is refused by name (`CYRIUS_COVERAGE=1 needs CYRIUS_COVERAGE_FILE=<path> …`),
-and so is one over 255 bytes (`ignoring CYRIUS_COVERAGE_FILE: its value is longer than 255 bytes`,
-then the same refusal). The path is fixed into the binary when it is compiled, and the program opens
-it when it exits — a relative path against its working directory at that moment — so give an
-absolute one. The file is created (mode 0644) when missing and opened for append, so each run adds a
-block. The compiler never writes it.
+There is no default file: with a predictable name, a program run in a shared directory would append to whatever a
+planted symlink there names. A missing or empty `CYRIUS_COVERAGE_FILE` is refused by name
+(`CYRIUS_COVERAGE=1 needs CYRIUS_COVERAGE_FILE=<path> …`), and so is one over 255 bytes
+(`ignoring CYRIUS_COVERAGE_FILE: its value is longer than 255 bytes`, then the same refusal). The path is fixed into the
+binary when it is compiled, and the program opens it when it exits, a relative path against its working directory at
+that moment: give an absolute one. The file is created (mode 0644) when missing and opened for append, so each run adds
+a block. The compiler never writes it.
 
-There is no source spelling and no `--coverage` flag on `build` / `run` / `test`:
-`cyrius coverage --exec` sets both variables for each entry it builds, with a file of its own. With
-the mode on the compiler predefines `CYRIUS_COVERAGE` for `#ifdef`; a plain `#define
-CYRIUS_COVERAGE` is an ordinary define and switches nothing. The mode is refused by name for a kernel
-or EFI image (`kernel;`, `CYRIUS_KERNEL=1`, `CYRIUS_TARGET_EFI=1`: no process exit to dump at) and for a
-`shared;` / `object;` build (no process exit of its own; the counters and the dump would be defined in
-every object). It combines with the [bounds-checked mode](#the-bounds-checked-mode-678). Every hosted
-target carries it: x86-64, aarch64 and (6.8.1) riscv64 Linux, macOS (arm64, x86-64), Windows, agnos
-and cx.
+There is no source spelling and no `--coverage` flag on `build` / `run` / `test`: `cyrius coverage --exec` sets both
+variables for each entry that it builds. With the mode on, the compiler predefines `CYRIUS_COVERAGE` for `#ifdef`; a
+plain `#define CYRIUS_COVERAGE` switches nothing. The mode is refused by name for a kernel or EFI image (no process exit
+to dump at) and for a `shared;` / `object;` build (no exit of its own, and the counters would be defined in every
+object). It combines with the [bounds-checked mode](#the-bounds-checked-mode-678). Every hosted target carries it: Linux
+on x86-64, aarch64 and riscv64, macOS (arm64, x86-64), Windows, agnos and cx.
 
 **The dump.** Each process that dumps appends one block of whole lines:
 
@@ -2213,35 +2208,30 @@ and cx.
 - <file>:<line> <name>                <- a #naked fn: not instrumented, ran or not
 ```
 
-A fn never entered has no line. `<file>` is named as every compiler diagnostic names it — an included
-file by its include path as written (`lib/assert.cyr`, `src/parse.cyr`), `<source>` for the entry
-file (through `cyrius build` / `run` too). `<line>` is the line of the `fn` keyword; a closure's is its
-closing `|` (or its `||`); a fn a `#derive` writes has no `fn` of its own and is named at its struct's closing `}`.
-`<name>` is the name the compiler registers: `P_sum` for a method,
-`gen$i32` for `gen<i32>` and `gen$f64` for `gen<f64>` (an `i64` instance is `gen` itself; a struct
-type argument is its name, `gen$Pt`, and one named exactly like a scalar is marked, `gen$.f64` for a
-`struct f64`), `f$impl` for an `async fn f`'s body,
-`__clNNNNN` for a closure (the number is an index, so it moves as fns are added). The counts are
-this process's. A dump that cannot open its file — an open the program's own sandbox denies, a path
-that cannot be created — writes nothing and says nothing.
+- A fn never entered has no line.
+- `<file>` is named as every compiler diagnostic names it: `<source>` for the entry file, an included file by its
+  include path.
+- `<line>` is the line of the `fn` keyword; a closure's is its closing `|` (or its `||`).
+- For `<line>`, a fn a `#derive` writes has no `fn` of its own and is named at its struct's closing `}`.
+- `<name>` is the name the compiler registers: `P_sum` for a method, `gen$i32` for `gen<i32>` (an `i64` instance is
+  `gen` itself; a struct type argument is its name, `gen$Pt`, and one named exactly like a scalar is marked, `gen$.f64`
+  for a `struct f64`), `f$impl` for an `async fn f`'s body, `__clNNNNN` for a closure (the number is an index, so it
+  moves as fns are added).
+- The counts are this process's. A dump that cannot open its file writes nothing and says nothing.
 
-**What is counted.** Every fn body the program compiles: fns, methods, generic instances, the fns a
-`#derive` writes, closures, and an `async fn`'s body — once per future, when it first runs, never per
-resume. An `#inline` fn's body is copied into each caller with no call, so each copy counts as an
-entry. Every entry counts, a self tail call's included. Not counted: the async and enum-variant
-constructors (no source fn to name), the compiler's own `__cyrius_` fns, and `#naked` fns — they have
-no frame and a raw-`asm` body, so they get no counter and are listed with `-`. A fn's counter is
-bumped at the first byte of its body: after the frame, the parameters and the by-value struct copies,
-before its first statement.
+**What is counted.** Every fn body the program compiles: fns, methods, generic instances, the fns a `#derive` writes,
+closures, and an `async fn`'s body — once per future, when it first runs, never per resume. An `#inline` fn's body is
+copied into each caller, so each copy counts as an entry. A self tail call counts. Not counted: the async and
+enum-variant constructors, the compiler's own `__cyrius_` fns, and `#naked` fns, which are listed with `-`. A fn's
+counter is bumped after the frame, the parameters and the by-value struct copies, before its first statement.
 
 **When it dumps.**
 
-- the program falls off the end of its top level, or the `main` it defines returns (the auto-call,
-  on every target — cx's since 6.7.11);
-- the program makes an exit syscall whose NUMBER is a compile-time constant — a literal, a `const` or
-  an `enum` value: `sys_exit`, `sys_exit_group`, `panic`, the stdlib's aborts, a bounds violation's
-  exit 134, `syscall(SYS_EXIT, main())`. The dump runs after the syscall's arguments are evaluated, so
-  `syscall(60, f())` counts `f`.
+- when the program falls off the end of its top level, or the `main` it defines returns;
+- when the program makes an exit syscall whose NUMBER is a compile-time constant — a literal, a `const` or an `enum`
+  value: `sys_exit`, `sys_exit_group`, `panic`, the stdlib's aborts, a bounds violation's exit 134,
+  `syscall(SYS_EXIT, main())`. The dump runs after the syscall's arguments are evaluated, so `syscall(60, f())` counts
+  `f`.
 
 The exit numbers are the target's own:
 
@@ -2253,47 +2243,40 @@ The exit numbers are the target's own:
 | Windows | 60 — a raw 231 is not rerouted there (it returns -38 and the program goes on); `sys_exit_group` issues 60 |
 | agnos | 0 |
 
-**What it cannot see.** These end a run without writing a block: an exit through `asm`, an exit
-syscall whose number is a run-time value (`var n = 60; syscall(n, 0);`), an exit inside a `#naked` fn
-(no call can be made there), a successful `execve`, a signal, a crash and a kill.
-`cyrius coverage --exec` fails such a run by name: it `exited 0 but left no coverage record`.
+**What it cannot see.** These end a run without writing a block: an exit through `asm`, an exit syscall whose number is
+a run-time value (`var n = 60; syscall(n, 0);`), an exit inside a `#naked` fn, a successful `execve`, a signal, a crash
+and a kill. `cyrius coverage --exec` fails such a run by name: it `exited 0 but left no coverage record`.
 
-**Threads and fork.** The counters belong to the process. `lib/thread.cyr` workers leave through raw
-`asm`, so the process's own exit writes one block that holds every worker's entries. The increment is
-not atomic: two threads entering one fn at once can lose a count, but an entered fn never reads 0. A
-thread that ends itself with `sys_exit` (on Linux, the exit of that thread alone) writes a block of its
-own. A forked child starts with its parent's counts and appends its own block when it exits, so the
-counts from before the fork appear in both; the file is opened for append, so neither block
-overwrites the other. Only whether a fn was entered is stable from run to run, and that is all
-`cyrius coverage --exec` reads.
+**Threads and fork.** The counters belong to the process. `lib/thread.cyr` workers leave through raw `asm`, so the
+process's own exit writes one block that holds every worker's entries. The increment is not atomic: two threads entering
+one fn at once can lose a count, but an entered fn never reads 0. A thread that ends itself with `sys_exit` (on Linux,
+the exit of that thread alone) writes a block of its own. A forked child starts with its parent's counts and appends its
+own block when it exits, so the counts from before the fork appear in both. Only whether a fn was entered is stable from
+run to run, and that is all that `cyrius coverage --exec` reads.
 
-**Per target.** The dump opens its file through the routes every target already has — no new OS
-call: `O_WRONLY | O_CREAT | O_APPEND` on Linux, Windows and cx, the Darwin flags (0x209) on macOS, and
-on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a seek to the end (a kernel before 1.58.0 ignores
-`AO_APPEND`). cx takes no `#naked`, so such a fn is an ordinary counted one there.
-`cyrius coverage --exec` runs host binaries only, so it never runs cx bytecode.
+**Per target.** The dump opens its file through the routes every target already has: `O_WRONLY | O_CREAT | O_APPEND` on
+Linux, Windows and cx, the Darwin flags (0x209) on macOS, and on agnos `AO_WRONLY | AO_CREAT | AO_APPEND` followed by a
+seek to the end (a kernel before 1.58.0 ignores `AO_APPEND`). cx takes no `#naked`, so such a fn is an ordinary counted
+one there. `cyrius coverage --exec` runs host binaries only.
 
-**The compiler itself.** `cyrius coverage` measures what a project's programs enter, never the compiler.
-In the cyrius checkout, `cyrius run programs/dev/cccov.cyr --jobs 4` (6.7.22) builds the compiler in this
-mode, has it compile the `.tcyr` corpus and itself, and lists the `src/` fns no compile entered.
+**The compiler itself.** `cyrius coverage` measures what a project's programs enter, never the compiler. In the cyrius
+checkout, `cyrius run programs/dev/cccov.cyr --jobs 4` builds the compiler in this mode, has it compile the `.tcyr`
+corpus and itself, and lists the `src/` fns that no compile entered.
 
-**Reserved names.** The dump is four fns the compiler appends to the program —
-`__cyrius_cov_cp`, `__cyrius_cov_num`, `__cyrius_cov_w` and `__cyrius_cov_dump`; the `__cyrius_`
-prefix is the compiler's, as for the bounds checker. Under the mode a program's own fn whose name
-starts `__cyrius_` gets no counter and no line, and one that reuses a `__cyrius_cov_` name is replaced
-by the compiler's (the `duplicate fn` warning names it).
+**Reserved names.** The dump is four fns the compiler appends to the program — `__cyrius_cov_cp`, `__cyrius_cov_num`,
+`__cyrius_cov_w` and `__cyrius_cov_dump`; the `__cyrius_` prefix is the compiler's, as for the bounds checker. Under the
+mode a program's own fn whose name starts `__cyrius_` gets no counter and no line, and one that reuses a `__cyrius_cov_`
+name is replaced by the compiler's (the `duplicate fn` warning names it).
 
-**Cost.** Each fn body gains its counter bump (30 bytes of code on x86-64) and the image 8 bytes of
-counter per fn plus the fn map — the dump path and one `<file>:<line> <name>` line per fn, which the
-dump reads at exit. The counters and the map are left out of the `large static data` warning. Built
-under the mode, `cycc` itself is about 13 % larger and compiles itself about 12 % slower (measured at
-6.7.10).
+**Cost.** Each fn body gains its counter bump (31 bytes of code on x86-64) and the image 8 bytes of counter per fn plus
+the fn map — the dump path and one `<file>:<line> <name>` line per fn. Built under the mode, `cycc` itself is about 38 %
+larger and compiles itself about 20 % slower (measured at 6.8.7).
 
 ## Traits and impl blocks (6.7.0)
 
-A **trait** declares a method set; an **impl** gives a type those methods. Dispatch is static — a
-method call is a direct call to a mangled name, as [ADR-004](../adr/004-convention-based-dispatch.md)
-set out; [ADR-007](../adr/007-traits.md) records the trait design.
+A **trait** declares a method set; an **impl** gives a type those methods. Dispatch is static — a method call is a
+direct call to a mangled name, as [ADR-004](../adr/004-convention-based-dispatch.md) set out;
+[ADR-007](../adr/007-traits.md) records the trait design.
 
 ```cyrius
 struct Point { x; y; }
@@ -2321,88 +2304,40 @@ fn demo(): i64 {
 }
 ```
 
-- **`impl X for T` is checked.** An undeclared trait, a method `X` does not declare, a different
-  parameter count, a different return type, and a required method left out are compile errors naming
-  the trait. The return type is compared as forming a dyn compares it — a name by the type it resolves to,
-  no annotation an `i64` — with each side read as an annotation is (a `>>` closes two lists, and a generic
-  struct's all-`i64` list is its base struct, so `Box<i64>` and `Box`, or `Box<Box<i64>>` and
-  `Box<Box<i64> >`, are one type) — and refused at the impl: `fn c(self): i64` implementing `fn c(self): f64;` is
-  *'P.c' returns i64, trait 'T' declares f64* (6.7.15, the user's D4; through 6.7.14 it compiled, and a
-  bounded generic caller declared `: f64` received the integer bits). A return refusal does not end the check: a
-  second method's mismatch and a required method left out report in the same compile (6.7.16). Parameter types are
-  not compared. A trait may
-  be declared above or below its impls. Traits and impls go in the declaration section (before the
-  first top-level statement), like `struct` and `enum` — unlike a `fn`, which may also follow
-  statements. One after it is one error by name (6.7.14; see *Functions*).
-- **An impl body holds only `fn` definitions** (and the directives and `pub` / `public` before one), as a
-  trait body holds only `fn` declarations. Anything else there — a `struct`, an `enum`, a `var`, a stray
-  token — is one error at it, *an impl body holds only `fn` definitions - in impl 'A'* (`... in impl 'Tr'
-  for 'A'`), and the body reads on: the methods after it are defined (6.7.16; through 6.7.15 it was
-  "expected '}', got struct" and the rest of the body was read as top-level code, two or three invented
-  errors, the methods after it lost).
-- **An impl header is `impl Type {` or `impl Trait for Type {`.** Anything else where a name, `for` or the
-  `{` belongs — `impl<T: Show> Bx<T> {` (a generic method takes its own list: `fn m<T: Show>(self, v: T)`),
-  `impl P Q {`, `impl Tr for P<i64> {`, `impl P;` — is one error at that token; the header is stepped to
-  its `{` and the block through its `}`, a call of a method it would have defined adds nothing, and the
-  program after it reads on (6.7.17; through 6.7.16 the program after it was read as the impl's body —
-  "an impl body holds only `fn` definitions - in impl 'trait'" per line — or, for `impl Tr for {`,
-  "unmatched '}' at module scope" with the header's own error never printed).
-- **A member's signature is parsed (6.7.8)** where the trait declares it, with a `fn` definition's
-  grammar and messages, whether or not an impl uses it: the parameters (`name`, `name: Type`, `...`),
-  their types, the return type, then `;` or the body. Junk (`fn sh(self, n + foo bar): i64;`), a type
-  name that names nothing, a parameter named twice (6.8.4), or a stray token before the `;` is an error — in a
-  required member and in a default every impl overrides alike (a default an impl inherits is parsed as that impl's
-  method; the body of one no impl inherits is read for its syntax, 6.7.17 — see *Generic Functions*).
-  ⚠ Before 6.7.8 only the parameter count was read; the rest compiled unread. The impl's own check
-  compares its parameter count and its return type (above). A member's return is held to a fn's return set: `fn a(self):
-  Vec<i64>;` (or a bare `: Vec`) is *type 'Vec' cannot be a fn return type* and `fn n(self): u128;` is *`u128` is
-  not supported as a fn return type yet*, at the member, once — no impl could define either (6.7.15, the user's D9
-  and D3; through 6.7.14 both compiled, and an impl spelled `: i64` satisfied the `u128` one). So is the rest of the
-  set since 6.7.16 (the user's D9): `: u8`..`: u64` and an enum are *type 'u8' cannot be a fn return type*,
-  and `: *fn(i64): i64` is *a fn-pointer type `*fn( .. )` cannot be a fn return type* (that one under `cyrius lint`
-  too, as a fn's `: *fn( .. )` is — the same line, a bare `: *fn` too); through 6.7.15 each compiled. So is a member's
-  multi-value element `fn e(self): (*fn(i64): i64, i64);` since 6.7.17 (the user's D9, 2026-10-22), at the element's
-  `*`, once per member; through 6.7.16 it compiled, though no impl could define it. Declare `: i64` or a pointer
-  instead. `: *Vec<i64>`, `: *u128`, `: *Color` and a parameter `v: Vec<i64>` or `cb: *fn(i64): u128` are unchanged.
-  The impl's line is left out beside a member's refusal — the member's error is the one report — and beside a
-  method's own refused return (a `*fn( .. )`, a multi-value element `(*fn( .. ), T)` too; 6.7.16; a member's
-  multi-value element too, 6.7.17). Under `cyrius lint`,
-  which does not report a member's `: u8`..`: u64` or enum return, or a `Pt<i64>` / `i64<u8>` on either side, an impl
-  whose return differs keeps its own line (*'P.sh' returns i64, trait 'T2' declares u8*), as in 6.7.15. A member's own
-  type parameters are a fn's too: their bounds are looked up as a fn's are — `fn i<U, V: Nope>(self): i64;` is
-  *unknown trait 'Nope' in the bound on type parameter 'V'* at `Nope`, a malformed bound its fn line — once, in source
-  order (6.7.17, the user's D4; through 6.7.16 a member's bound was never read).
-- **Parameter defaults (6.7.7).** A trait's methods take none, in a required signature or a
-  default body, and neither does a method of `impl X for T`: the trait's signature is the
-  contract. An inherent `impl T` method may declare them (see *Default and named arguments*
-  under **Functions**). ⚠ A default in a required signature compiled and was ignored before
-  6.7.7; it is refused now.
-- **Defaults** (a member with a body) are instantiated for every impl that does not define its own —
-  each impl type gets its own copy, so `self.show()` inside one calls that type's `show`.
-- **Names.** A method is `T_m`; every trait method is also `T_Trait_m`. If **two traits** give `T`
-  an `m`, the plain `T_m` / `p.m()` is ambiguous and refused (the error names a qualified spelling)
-  — call `T_A_m(p)` or `T_B_m(p)`. Inside an impl or default of one of those traits, `self.m()`
-  means that trait's own. An inherent `m` keeps the plain name: `p.m()` picks it, the trait's is
-  `T_Trait_m`. A **diagnostic at a call** names a method `T.m` (either spelling of the call, the
-  trait-qualified one too) and a generic call `g<i32>` (6.7.14; through 6.7.13 they printed the
-  mangled `T_m` / `g$i32`): `'Point.norm1' expects 0 arguments, got 1` for `p.norm1(5)` — a method
-  call's count is the arguments in its parentheses, without `self`; `Point_norm1(&p, 5)` counts the
-  `&p` it writes ("expects 1 argument, got 2"). A method's RESULT passed as an argument is named the
-  same way (6.7.14): `cannot pass 'Point.dup' to a parameter of a different struct type in a call to 'f'`.
-- **`self`.** Untyped, it is a `*T`: fields read and write through it (`self.x = 1` changes the
-  receiver). Arithmetic on it is refused, because a `*T` steps `sizeof(T)` and `load64(self + 8)`
-  would otherwise silently mean something new — write `self.field`, or declare `self: *T` when you
-  do want element steps. `self: T` (typed by value) is a copy, as for any struct parameter.
+- **Where they stand.** Traits and impls go in the declaration section, before the first top-level statement, like
+  `struct` and `enum`. A trait may be declared above or below its impls, and an impl above or below its struct.
+- **`impl X for T` is checked.** An undeclared trait, a method that `X` does not declare, a different parameter count, a
+  different return type and a required method left out are errors that name the trait: *'P.c' returns i64, trait 'T'
+  declares f64*. Return types are compared by the type that a name resolves to, and no annotation is an `i64`. Parameter
+  types are not compared.
+- **An impl header is `impl Type {` or `impl Trait for Type {`**, and the body holds only `fn` definitions, with the
+  directives and `pub` / `public` before one. Anything else is one error at it (*an impl body holds only `fn`
+  definitions - in impl 'A'*), and the rest is read on. A generic method takes its own list:
+  `fn m<T: Show>(self, v: T)`.
+- **A member's signature is parsed where the trait declares it**, with a `fn` definition's grammar and messages, whether
+  or not an impl uses it: the parameters, their types, the bounds of its own type parameters, and the return type, which
+  is held to a fn's return set (`fn a(self): u8;` is *type 'u8' cannot be a fn return type*). The body of a default that
+  no impl inherits is read for its syntax only.
+- **Parameter defaults.** A trait's methods take none, and neither does a method of `impl X for T`. An inherent `impl T`
+  method may declare them (see [Default and named arguments](#default-and-named-arguments-677)).
+- **Defaults** (a member with a body) are instantiated for every impl that does not define its own: each impl type gets
+  its own copy, so `self.show()` inside one calls that type's `show`.
+- **Names.** A method is `T_m`; every trait method is also `T_Trait_m`. If **two traits** give `T` an `m`, the plain
+  `T_m` / `p.m()` is ambiguous and refused (the error names a qualified spelling): call `T_A_m(p)` or `T_B_m(p)`. Inside
+  an impl or default of one of those traits, `self.m()` means that trait's own. An inherent `m` keeps the plain name:
+  `p.m()` picks it, the trait's is `T_Trait_m`. A **diagnostic** names a method `T.m` and a generic call `g<i32>`. A
+  method call's argument count is that of its parentheses, without `self`: `'Point.norm1' expects 0 arguments, got 1`
+  for `p.norm1(5)`.
+- **`self`.** Untyped, it is a `*T`: fields read and write through it (`self.x = 1` changes the receiver). Arithmetic on
+  it is refused: write `self.field`, or declare `self: *T` when you do want element steps. `self: T`, typed by value, is
+  a copy, as for any struct parameter.
 - **`var q: T = p;` with `p: *T` copies `*p`** at every size; write `var q: *T = p;` to alias.
-- **Methods on nested fields and chains**: `b.v.sum()`, `p.v.sum()` through a pointer,
-  `mk(3).v.sum()` on a call result, `c.w.v.scale(2);` as a statement — the field's address is the
-  method's `self`, so a write through it lands in the outer struct. A `: Str` field is a handle (one
-  pointer slot), so its method takes the field's VALUE, the header, as `h.len()` takes a handle's and
-  `str_len(w.s)` takes the field: `w.s.len()`, `w.s.clone()`, `w.s.eq(x)`, `p.s.len()` through a `*W`,
-  `mk().s.len()`, `w.s.print();` as a statement — a write through `self` lands in the string `w.s`
-  names (6.7.15; through 6.7.14 each was `expected ';', got '.'`).
-- **Trait objects** — run-time dispatch through a vtable the compiler builds and checks — are
-  `dyn Tr` (6.7.8), the next section. `lib/trait.cyr` stays as an unchecked library pattern.
+- **Methods on nested fields and chains**: `b.v.sum()`, `p.v.sum()` through a pointer, `mk(3).v.sum()` on a call result,
+  `c.w.v.scale(2);` as a statement. The field's address is the method's `self`, so a write through it lands in the outer
+  struct. A `: Str` field is a handle, so its method takes the field's VALUE, the header: `w.s.len()`, `mk().s.len()`,
+  `w.s.print();`.
+- **Trait objects** — run-time dispatch through a vtable that the compiler builds and checks — are `dyn Tr`, the next
+  section. `lib/trait.cyr` stays as an unchecked library pattern.
 
 ## Trait objects: `dyn` (6.7.8)
 
