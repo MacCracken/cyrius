@@ -13,6 +13,9 @@
 #   M <fn>       an operator whose right side is a slot reads it itself: no `mov` of that slot.
 #   A <fn>       a load through a sum does not make the sum: `p + 16`, `p + i * 8`, both, an element of an array of each
 #                size, a constant element, a field through a pointer, a field of a global, a field of that field.
+#   D <fn>       a division or a remainder by a power of two is no division: a literal, a `const`, `/=`, `%=`, the difference
+#                of two pointers. Halving takes the sign from a copy, not from the 128-bit dividend.
+#   T <fn>       `x % 8 == 0`, `if (x % 1024)` and an `&&` of the two are tests of bits: no sum, no copy.
 #   R            in a loop over locals every one of them is in a register, the operators' operands too: no operator, load or
 #                store of rax or rcx names the frame.
 #   C            the compiler's own code: no push round one load, and at most 1 push in 7 instructions.
@@ -31,6 +34,9 @@
 # mutant: field_address_copied src/backend/x86/opnd.cyr _ea_field "    var c = GCP(S);\n" => "    var c = GCP(S);\n    if (c > 0) { return 0; }\n" -> "A field"
 # mutant: index_shifted_first src/backend/x86/opnd.cyr _ea_reg "    if (_rx_sh > 0) {" => "    if (_rx_sh > 9) {" -> "A elem8"
 # mutant: constant_index_shifted src/backend/x86/emit.cyr ESHLIMM "if (_kmv_at(GCP(S)) == 1) {" => "if (_kmv_at(GCP(S)) == 2) {" -> "A elem_k"
+# mutant: power_divided src/backend/x86/opnd.cyr _dv_pow "if (v < 2 || (v & (v - 1)) != 0) { return 0; }" => "return 0;" -> "D div8"
+# mutant: halved_by_cqo src/backend/x86/opnd.cyr _dv_bias "if (k == 1) {" => "if (k == 9) {" -> "D div2"
+# mutant: remainder_made_first src/backend/x86/opnd.cyr _dm_test "if (e < 1 || e != _dm_end) { return 0; }" => "return 0;" -> "T is0"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0
@@ -89,6 +95,16 @@ fn field(p: *S, b): i64 { return p.b; }
 fn field0(p: *S, b): i64 { return p.a; }
 fn gfield(a, b): i64 { return gs.b; }
 fn field2(p: *S, b): i64 { return p.n.b; }
+const C64 = 64;
+fn div8(a, b): i64 { return a / 8; }
+fn div2(a, b): i64 { return a / 2; }
+fn rem8(a, b): i64 { return a % 8; }
+fn divc(a, b): i64 { return a / C64 + a % C64; }
+fn divin(a, b): i64 { a /= 16; b %= 4096; return a + b; }
+fn pdiff(p: *S, q: *S): i64 { return p - q; }
+fn is0(a, b): i64 { if (a % 8 == 0) { return 1; } return 2; }
+fn isnt0(a, b): i64 { if (a % 1024) { return 1; } return 2; }
+fn both0(a, b): i64 { if (a % 2 != 0 && b % 512 == 0) { return 1; } return 2; }
 fn loop(n): i64 {
     var s = 1;
     var k = 3;
@@ -130,6 +146,19 @@ for f in at16:1 at_i:2 at_i4:2 elem8:1 elem2:1 elem1:1 elem_k:1 elem_0:1 field:1
     n=$(grep -cE '^48 (01 c8|05 |0[13] |83 c[01] |81 c[01] |c1 e[01] |89 c1)' "$T/b" || :)
     m=$(grep -cE '^48 8b (85|8d|40|49|00|09) ' "$T/b" || :)
     if [ "$n" = 0 ] && [ "$m" -ge "$w" ]; then ok "A $f"; else bad "A $f: $n sums, shifts and copies of the address (want 0), $m loads"; fi
+done
+for f in div8 div2 rem8 divc divin is0 isnt0 both0; do
+    body "$f" > "$T/b"
+    n=$(wc -l < "$T/b"); s=$(grep -cE '^48 f7 f[9ef]' "$T/b" || :)
+    if [ "$n" -gt 5 ] && [ "$s" = 0 ]; then ok "D $f"; else bad "D $f: $s divisions in $n instructions"; fi
+done
+body pdiff > "$T/b"; s=$(grep -cE '^48 f7 f[9ef]' "$T/b" || :)
+if [ "$s" = 1 ]; then ok "D pdiff by 24 divides: a division is seen"; else bad "D pdiff: $s divisions by 24 (want 1)"; fi
+body div2 > "$T/b"; if grep -qE '^48 99' "$T/b"; then bad "D div2: a cqo"; else ok "D div2 copies the sign"; fi
+for f in is0 isnt0 both0; do
+    body "$f" > "$T/b"
+    n=$(grep -cE '^(a8|a9|48 85) ' "$T/b" || :); s=$(grep -cE '^48 (99|01|29|c1|83|89 c2)' "$T/b" || :)
+    if [ "$n" -ge 1 ] && [ "$s" = 0 ]; then ok "T $f"; else bad "T $f: $s instructions that work the remainder out (want 0), $n tests"; fi
 done
 body loop > "$T/b"
 n=$(wc -l < "$T/b"); s=$(grep -cE '^48 (0f af|[0-9a-f][13b]|8b|89) (85|8d) ' "$T/b" || :)

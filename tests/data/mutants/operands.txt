@@ -14,3 +14,9 @@ far_offset_in_a_byte src/backend/x86/opnd.cyr _ea_load "if (_ea_d >= 128) {" => 
 sum_forgets_its_first_part src/backend/x86/opnd.cyr _ea_imm "{ k = k + _ea_d; }" => "{ }" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
 load_unseen_by_the_ir src/backend/x86/opnd.cyr _ea_rec "    _IR_REC0(S, IR_RAW_EMIT);\n    IR_SNODE_CP(S, IR_NCNT(S) - 1, st);\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
 landing_goes_with_the_code src/backend/x86/opnd.cyr _ir_back " || IR_NODE_OP(S, i) == IR_NOP" => "" -> tests/gates/codegen/operands_without_the_stack.sh "E "
+# ... and a division by 2^k is a shift, a remainder that is compared with 0 a test
+earlier_remainder_tested src/backend/x86/emit.cyr ESETCC_FUSE "_dm_test(S, GCP(S))" => "_dm_test(S, _dm_end)" -> crossos/operand_shapes.tcyr "a value tested after an earlier %"
+remainder_kept_across_a_landing src/common/util.cyr _kfold_reset " _dm_end = 0 - 1;" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+negative_rounds_down src/backend/x86/opnd.cyr _dv_bias "    E3(S, 0xD00148);" => "" -> crossos/divide_by_constant.tcyr "by 8"
+remainder_keeps_the_bias src/backend/x86/opnd.cyr EMODR "    E3(S, 0xD02948);" => "" -> crossos/divide_by_constant.tcyr "by 8"
+sign_test_of_a_remainder src/backend/x86/opnd.cyr _dm_cmp0 "    if (op != 17 && op != 18) { return 0; }\n" => "" -> crossos/divide_by_constant.tcyr "by 8"

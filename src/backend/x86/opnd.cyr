@@ -473,3 +473,76 @@ fn _ea_field(S, w): i64 {
     _ea_load(S, w, r);
     return 1;
 }
+
+# ================================================================
+# A DIVISION AND A REMAINDER BY 2^k (6.8.7)
+# ================================================================
+# Every constant divisor reaches EDIVR and EMODR as `_kfold_pop`'s `mov ecx, K`, whatever it was written as: a
+# literal, a `const`, an enum's member, a folded expression, the size a pointer difference is divided by. A power of
+# two (2^1 to 2^30, for `_kfold_pop` takes no larger constant) is a shift, not an `idiv` of 10 to 40 cycles. `/`
+# rounds toward zero, so a negative x takes 2^k - 1 first; `%` has the sign of x, so it gives them back. The language
+# has one division: a `u64` is divided as signed too. Nothing traps that did not (K is no 0 and no -1). ⚠ rcx does not
+# hold K afterwards, nor rdx the remainder: nothing reads them.
+
+# k when the last emit is the constant right side 2^k, taken back now with its node; else 0.
+fn _dv_pow(S): i64 {
+    var v = _kfold_v;
+    if (v < 2 || (v & (v - 1)) != 0) { return 0; }
+    if (_kfold_take(S, IR_RAW_EMIT) == 0) { return 0; }
+    var k = 0;
+    while (v > 1) { v = v >> 1; k = k + 1; }
+    return k;
+}
+# rdx = 2^k - 1 when rax is negative, else 0; rax += rdx. For k = 1 that is the sign bit alone, taken from a copy.
+fn _dv_bias(S, k): i64 {
+    if (k == 1) { E3(S, 0xC28948); }                                  # mov rdx, rax
+    else { E2(S, 0x9948); }                                           # cqo
+    E3(S, 0xEAC148);                                                  # shr rdx, 64 - k
+    EB(S, 64 - k);
+    E3(S, 0xD00148);                                                  # add rax, rdx
+    return 0;
+}
+fn EDIVR(S): i64 {
+    var k = _dv_pow(S);
+    if (k == 0) { ECQO(S); EIDIV(S); return 0; }
+    _dv_bias(S, k);
+    E3(S, 0xF8C148);                                                  # sar rax, k
+    EB(S, k);
+    _flags_set(S);
+    return 0;
+}
+fn EMODR(S): i64 {
+    var k = _dv_pow(S);
+    if (k == 0) { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }
+    var st = GCP(S);
+    var m = (1 << k) - 1;
+    _dv_bias(S, k);
+    if (m < 128) { E3(S, 0xE08348); EB(S, m); }                       # and rax, 2^k - 1
+    else { E2(S, 0x2548); _kimm32(S, m); }
+    E3(S, 0xD02948);                                                  # sub rax, rdx
+    _flags_set(S);
+    _dm_at = st;
+    _dm_k = k;
+    _dm_end = GCP(S);
+    return 0;
+}
+# x % 2^k ends at `e` and only whether it is 0 is asked: the low bits of x are tested in its place. 1 = done, ZF
+# tells.
+fn _dm_test(S, e): i64 {
+    if (e < 1 || e != _dm_end) { return 0; }
+    var hi = GCP(S);
+    var m = (1 << _dm_k) - 1;
+    if (_ir_enabled != 0) { _ea_rec(S, _dm_at); }
+    SCP(S, _dm_at);
+    if (m < 256) { EB(S, 0xA8); EB(S, m); }                           # test al, m
+    else { EB(S, 0xA9); _kimm32(S, m); }                              # test eax, m
+    _rx_void(S, _dm_at, hi);
+    return 1;
+}
+# ESETCC's compare, for `x % 2^k == 0` and `!= 0` (`op` 17, 18). 1 = done.
+fn _dm_cmp0(S, op): i64 {
+    if (op != 17 && op != 18) { return 0; }
+    if (_kfold_v != 0 || _kfold_st < 1 || _kfold_st != _dm_end) { return 0; }
+    if (GCP(S) != _kfold_st + 2 || _kfold_shape(_kfold_st, 0) == 0) { return 0; }   # xor ecx, ecx
+    return _dm_test(S, _dm_end);
+}

@@ -26,6 +26,12 @@ fn late2(x, y): i64 {
     return 7;
 }
 
+# A remainder at the end of one branch of an `if` value, tested behind it.
+fn joined(c, x, y): i64 {
+    if (if (c) { x % 8 } else { y % 8 }) { return 1; }
+    return 0;
+}
+
 # `x = x OP y`, every operator, the local in a register and out of one (`many`), read right after.
 fn ops(a, b): i64 {
     var x = a;
@@ -442,6 +448,8 @@ fn main(): i64 {
     assert_eq(late(9, 0), 100, "a value tested after an earlier %");
     assert_eq(late(9, 4), 1, "and another");
     assert_eq(late2(1025, 3), 2, "a value in && after an earlier %");
+    var j4 = joined(1, 8, 7) * 8 + joined(1, 7, 8) * 4 + joined(0, 8, 7) * 2 + joined(0, 7, 8);
+    assert_eq(j4, 6, "a remainder in a branch");
     assert_eq(many(3, 4), 0 - 51, "nine locals");
     for i in 0..10 {
         for j in 0..10 {

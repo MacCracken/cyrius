@@ -693,8 +693,8 @@ var _fx_len = 5;
 var _fx_mr = 0;
 var _fx_lbl = 0 - 1;   # aarch64 only: the CP of the last landing (EPATCH); no float operand is moved across one
 # 6.8.7 a remainder by a power of two (shared home for the same reason): just past it, where it starts, and the power. A
-# test of it against 0 right after may take it back, for the sign of the dividend does not matter there. No backend sets
-# them yet. A landing clears the first with those above. CHANGELOG [6.8.7]
+# test of it against 0 right after may take it back, for the sign of the dividend does not matter there. x86_64
+# sets them (x86/opnd.cyr EMODR). A landing clears the first with those above. CHANGELOG [6.8.7]
 var _dm_end = 0 - 1;
 var _dm_at = 0;
 var _dm_k = 0;
