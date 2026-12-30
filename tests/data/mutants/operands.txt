@@ -20,6 +20,11 @@ remainder_kept_across_a_landing src/common/util.cyr _opnd_reset " _dm_end = 0 - 
 negative_rounds_down src/backend/x86/opnd.cyr _dv_bias "    E3(S, 0xD00148);" => "" -> crossos/divide_by_constant.tcyr "by 8"
 remainder_keeps_the_bias src/backend/x86/opnd.cyr EMODR "    E3(S, 0xD02948);" => "" -> crossos/divide_by_constant.tcyr "by 8"
 sign_test_of_a_remainder src/backend/x86/opnd.cyr _dm_cmp0 "    if (op != 17 && op != 18) { return 0; }\n" => "" -> crossos/divide_by_constant.tcyr "by 8"
+# ... and a division by another constant is a product
+wide_factor_too_small src/backend/x86/opnd.cyr _dv_magic "    _dv_m = q * 2 + 1;" => "    _dv_m = q * 2;" -> crossos/divide_by_constant.tcyr "by 60"
+one_factor_for_all src/backend/x86/opnd.cyr _dv_magic "if (d - r <= (1 << L)) { return 1; }" => "if (d - r <= (2 << L)) { return 1; }" -> crossos/divide_by_constant.tcyr "by 60"
+product_forgets_the_sign src/backend/x86/opnd.cyr _dv_rec "        E3(S, 0xE9C148); " => "        E3(S, 0xE1C148); " -> crossos/divide_by_constant.tcyr "by 3"
+remainder_added_twice src/backend/x86/opnd.cyr _dv_rec "    _kimm32(S, 0 - d);" => "    _kimm32(S, d);" -> crossos/divide_by_constant.tcyr "by 3"
 # ... and a call's last arguments are made in their registers (tests/tcyr/crossos/argument_shapes.tcyr)
 argument_in_the_next_register src/backend/x86/opnd.cyr _ag_reg "    return i + 4;" => "    return 13 - i;" -> crossos/argument_shapes.tcyr "values in every place of a call"
 last_two_overwrite_rcx src/backend/x86/opnd.cyr _ag_put "        r = 0;\n" => "        r = 1;\n" -> crossos/argument_shapes.tcyr "values in every place of a call"

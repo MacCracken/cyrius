@@ -504,7 +504,7 @@ fn _ea_field(S, w): i64 {
 # two (2^1 to 2^30, for `_kfold_pop` takes no larger constant) is a shift, not an `idiv` of 10 to 40 cycles. `/`
 # rounds toward zero, so a negative x takes 2^k - 1 first; `%` has the sign of x, so it gives them back. The language
 # has one division: a `u64` is divided as signed too. Nothing traps that did not (K is no 0 and no -1). ⚠ rcx does not
-# hold K afterwards, nor rdx the remainder: nothing reads them.
+# hold K afterwards, nor rdx the remainder: nothing reads them. Another constant is below.
 
 # k when the last emit is the constant right side 2^k, taken back now with its node; else 0.
 fn _dv_pow(S): i64 {
@@ -524,9 +524,72 @@ fn _dv_bias(S, k): i64 {
     E3(S, 0xD00148);                                                  # add rax, rdx
     return 0;
 }
+# ⭐ ANOTHER CONSTANT d, 3 to 2^31 - 1: the quotient is the high half of a product. With 2^L < d < 2^(L+1),
+#   M = floor(2^(63+L) / d) + 1          x / d = (the high half of x * M) >> (L - 1), and 1 more for a negative x
+# is right for every 64-bit x when M * d is at most 2^L above 2^(63+L). When it is not (15, 21, 100: about one d in
+# three), M takes one more bit, and M * d is within 2^(L+1) of 2^(64+L) for every d; read as signed that M is M - 2^64,
+# so x is added to the high half, and the shift is L. More instructions than an `idiv` and its load, and less than half
+# of the time. The multiplier is worked out bit by bit: the compiler that builds this one (cybs) has no wider division,
+# and its compares are signed. 0 = d takes the wider M; `_dv_m` is M, `_dv_s` the shift.
+var _dv_m = 0;
+var _dv_s = 0;
+fn _dv_magic(d): i64 {
+    var L = 1;
+    while ((d >> (L + 1)) > 0) { L = L + 1; }
+    var r = 1;                                                        # 2^i mod d, and 2^i / d
+    var q = 0;
+    var i = 0;
+    while (i < 63 + L) {
+        r = r * 2;
+        q = q * 2;
+        if (r >= d) { r = r - d; q = q + 1; }
+        i = i + 1;
+    }
+    _dv_s = L - 1;
+    _dv_m = q + 1;
+    if (d - r <= (1 << L)) { return 1; }
+    _dv_s = L;
+    _dv_m = q * 2 + 1;                                                # r is below d - 2^L, so 2r is below d
+    return 0;
+}
+# x / d, or (`rem` 1) x % d, x in rax and d the constant right side that is the last emit. 1 = done.
+fn _dv_rec(S, rem): i64 {
+    var d = _kfold_v;
+    if (d < 3) { return 0; }
+    if (_kfold_take(S, IR_RAW_EMIT) == 0) { return 0; }
+    var near = _dv_magic(d);
+    E3(S, 0xC18948);                                                  # mov rcx, rax
+    E2(S, 0xBA48);                                                    # movabs rdx, M
+    E8(S, _dv_m);
+    E3(S, 0xEAF748);                                                  # imul rdx
+    if (near == 0) { E3(S, 0xCA0148); }                               # add rdx, rcx
+    if (_dv_s > 0) { E3(S, 0xFAC148); EB(S, _dv_s); }                 # sar rdx, s
+    if (rem == 0) {
+        E3(S, 0xE9C148);                                              # shr rcx, 63
+        EB(S, 63);
+        E2(S, 0x8D48);                                                # lea rax, [rcx + rdx]
+        E2(S, 0x1104);
+        _flags_reflect_rax = 0;
+        return 1;
+    }
+    E3(S, 0xC88948);                                                  # mov rax, rcx
+    E3(S, 0xE8C148);                                                  # shr rax, 63
+    EB(S, 63);
+    E3(S, 0xD00148);                                                  # add rax, rdx
+    E3(S, 0xC06948);                                                  # imul rax, rax, -d
+    _kimm32(S, 0 - d);
+    E3(S, 0xC80148);                                                  # add rax, rcx
+    _flags_set(S);
+    return 1;
+}
 fn EDIVR(S): i64 {
     var k = _dv_pow(S);
-    if (k == 0) { ECQO(S); EIDIV(S); return 0; }
+    if (k == 0) {
+        if (_dv_rec(S, 0) == 1) { return 0; }
+        ECQO(S);
+        EIDIV(S);
+        return 0;
+    }
     _dv_bias(S, k);
     E3(S, 0xF8C148);                                                  # sar rax, k
     EB(S, k);
@@ -535,7 +598,13 @@ fn EDIVR(S): i64 {
 }
 fn EMODR(S): i64 {
     var k = _dv_pow(S);
-    if (k == 0) { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }
+    if (k == 0) {
+        if (_dv_rec(S, 1) == 1) { return 0; }
+        ECQO(S);
+        EIDIV(S);
+        EMOVDR(S);
+        return 0;
+    }
     var st = GCP(S);
     var m = (1 << k) - 1;
     _dv_bias(S, k);

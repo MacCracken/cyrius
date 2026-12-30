@@ -1,12 +1,13 @@
 # divide_by_constant.tcyr — 6.8.7: `/` and `%` by a constant give what the same division by a value does.
 #
 # WHY. x86_64 divides by 2^1 to 2^30 with shifts (src/backend/x86/opnd.cyr): a negative x takes 2^k - 1 first, for `/`
-# rounds toward zero, and a remainder that is only compared with 0 is a test of x's low bits. The edge of each step is
-# another x.
+# rounds toward zero, and a remainder that is only compared with 0 is a test of x's low bits. By any other constant below
+# 2^31 it multiplies, by one of two kinds of factor. The edge of each step is another x.
 #
 # HOW. Each divisor stands in the text (a macro writes it into each form), against the division by `o(K)`, whose value
-# no emitter knows. The x are 0, the multiples of K and their neighbours on both sides of 0, and both ends of an i64.
-# 2^0 and 2^31 are there beside the powers, and 15 other divisors.
+# no emitter knows. The x are 0, the multiples of K and their neighbours on both sides of 0, both ends of an i64, and the
+# last multiple of K before each end with its neighbours, where a factor that is a little too large shows first.
+# 2^0 and 2^31 are there beside the powers, and 31 other divisors: of each kind of factor, small and near 2^30.
 include "lib/assert.cyr"
 
 #define S(K) x = edge(o(K), i); q = x / o(K); r = x % o(K);
@@ -38,6 +39,14 @@ fn edge(k, i): i64 {
     if (i == 31) { return 0x8000000000000000 + k; }
     if (i == 32) { return 0x7FFFFFFFFFFFFFFF - k; }
     if (i == 33) { return 0xFEDCBA9876543210; }
+    if (i >= 35) {
+        var m = 0x7FFFFFFFFFFFFFFF / k * k;
+        if (i == 35) { return m; }
+        if (i == 36) { return m - 1; }
+        if (i == 37) { return 0 - m; }
+        if (i == 38) { return 1 - m; }
+        return 0 - m - 1;
+    }
     return 0x123456789ABCDEF0;
 }
 # What the three branches of `B` must have added up to.
@@ -63,22 +72,22 @@ fn group0(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 { S(1) V(1) U(1) X(1) C(1) D(1) B(1) W(1) A(1) M(1) N(1) }
+    for i in 0..40 { S(1) V(1) U(1) X(1) C(1) D(1) B(1) W(1) A(1) M(1) N(1) }
     assert_eq(bad, 0, "by 1");
     bad = 0;
-    for i in 0..35 { S(2) V(2) U(2) X(2) C(2) D(2) B(2) W(2) A(2) M(2) N(2) }
+    for i in 0..40 { S(2) V(2) U(2) X(2) C(2) D(2) B(2) W(2) A(2) M(2) N(2) }
     assert_eq(bad, 0, "by 2");
     bad = 0;
-    for i in 0..35 { S(4) V(4) U(4) X(4) C(4) D(4) B(4) W(4) A(4) M(4) N(4) }
+    for i in 0..40 { S(4) V(4) U(4) X(4) C(4) D(4) B(4) W(4) A(4) M(4) N(4) }
     assert_eq(bad, 0, "by 4");
     bad = 0;
-    for i in 0..35 { S(8) V(8) U(8) X(8) C(8) D(8) B(8) W(8) A(8) M(8) N(8) }
+    for i in 0..40 { S(8) V(8) U(8) X(8) C(8) D(8) B(8) W(8) A(8) M(8) N(8) }
     assert_eq(bad, 0, "by 8");
     bad = 0;
-    for i in 0..35 { S(16) V(16) U(16) X(16) C(16) D(16) B(16) W(16) A(16) M(16) N(16) }
+    for i in 0..40 { S(16) V(16) U(16) X(16) C(16) D(16) B(16) W(16) A(16) M(16) N(16) }
     assert_eq(bad, 0, "by 16");
     bad = 0;
-    for i in 0..35 { S(32) V(32) U(32) X(32) C(32) D(32) B(32) W(32) A(32) M(32) N(32) }
+    for i in 0..40 { S(32) V(32) U(32) X(32) C(32) D(32) B(32) W(32) A(32) M(32) N(32) }
     assert_eq(bad, 0, "by 32");
     bad = 0;
     return 0;
@@ -87,22 +96,22 @@ fn group1(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 { S(64) V(64) U(64) X(64) C(64) D(64) B(64) W(64) A(64) M(64) N(64) }
+    for i in 0..40 { S(64) V(64) U(64) X(64) C(64) D(64) B(64) W(64) A(64) M(64) N(64) }
     assert_eq(bad, 0, "by 64");
     bad = 0;
-    for i in 0..35 { S(128) V(128) U(128) X(128) C(128) D(128) B(128) W(128) A(128) M(128) N(128) }
+    for i in 0..40 { S(128) V(128) U(128) X(128) C(128) D(128) B(128) W(128) A(128) M(128) N(128) }
     assert_eq(bad, 0, "by 128");
     bad = 0;
-    for i in 0..35 { S(256) V(256) U(256) X(256) C(256) D(256) B(256) W(256) A(256) M(256) N(256) }
+    for i in 0..40 { S(256) V(256) U(256) X(256) C(256) D(256) B(256) W(256) A(256) M(256) N(256) }
     assert_eq(bad, 0, "by 256");
     bad = 0;
-    for i in 0..35 { S(512) V(512) U(512) X(512) C(512) D(512) B(512) W(512) A(512) M(512) N(512) }
+    for i in 0..40 { S(512) V(512) U(512) X(512) C(512) D(512) B(512) W(512) A(512) M(512) N(512) }
     assert_eq(bad, 0, "by 512");
     bad = 0;
-    for i in 0..35 { S(1024) V(1024) U(1024) X(1024) C(1024) D(1024) B(1024) W(1024) A(1024) M(1024) N(1024) }
+    for i in 0..40 { S(1024) V(1024) U(1024) X(1024) C(1024) D(1024) B(1024) W(1024) A(1024) M(1024) N(1024) }
     assert_eq(bad, 0, "by 1024");
     bad = 0;
-    for i in 0..35 { S(2048) V(2048) U(2048) X(2048) C(2048) D(2048) B(2048) W(2048) A(2048) M(2048) N(2048) }
+    for i in 0..40 { S(2048) V(2048) U(2048) X(2048) C(2048) D(2048) B(2048) W(2048) A(2048) M(2048) N(2048) }
     assert_eq(bad, 0, "by 2048");
     bad = 0;
     return 0;
@@ -111,31 +120,31 @@ fn group2(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 { S(4096) V(4096) U(4096) X(4096) C(4096) D(4096) B(4096) W(4096) A(4096) M(4096) N(4096) }
+    for i in 0..40 { S(4096) V(4096) U(4096) X(4096) C(4096) D(4096) B(4096) W(4096) A(4096) M(4096) N(4096) }
     assert_eq(bad, 0, "by 4096");
     bad = 0;
-    for i in 0..35 { S(8192) V(8192) U(8192) X(8192) C(8192) D(8192) B(8192) W(8192) A(8192) M(8192) N(8192) }
+    for i in 0..40 { S(8192) V(8192) U(8192) X(8192) C(8192) D(8192) B(8192) W(8192) A(8192) M(8192) N(8192) }
     assert_eq(bad, 0, "by 8192");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(16384) V(16384) U(16384) X(16384) C(16384) D(16384)
         B(16384) W(16384) A(16384) M(16384) N(16384)
     }
     assert_eq(bad, 0, "by 16384");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(32768) V(32768) U(32768) X(32768) C(32768) D(32768)
         B(32768) W(32768) A(32768) M(32768) N(32768)
     }
     assert_eq(bad, 0, "by 32768");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(65536) V(65536) U(65536) X(65536) C(65536) D(65536)
         B(65536) W(65536) A(65536) M(65536) N(65536)
     }
     assert_eq(bad, 0, "by 65536");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x20000) V(0x20000) U(0x20000) X(0x20000) C(0x20000) D(0x20000)
         B(0x20000) W(0x20000) A(0x20000) M(0x20000) N(0x20000)
     }
@@ -147,37 +156,37 @@ fn group3(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x40000) V(0x40000) U(0x40000) X(0x40000) C(0x40000) D(0x40000)
         B(0x40000) W(0x40000) A(0x40000) M(0x40000) N(0x40000)
     }
     assert_eq(bad, 0, "by 0x40000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x80000) V(0x80000) U(0x80000) X(0x80000) C(0x80000) D(0x80000)
         B(0x80000) W(0x80000) A(0x80000) M(0x80000) N(0x80000)
     }
     assert_eq(bad, 0, "by 0x80000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x100000) V(0x100000) U(0x100000) X(0x100000) C(0x100000) D(0x100000)
         B(0x100000) W(0x100000) A(0x100000) M(0x100000) N(0x100000)
     }
     assert_eq(bad, 0, "by 0x100000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x200000) V(0x200000) U(0x200000) X(0x200000) C(0x200000) D(0x200000)
         B(0x200000) W(0x200000) A(0x200000) M(0x200000) N(0x200000)
     }
     assert_eq(bad, 0, "by 0x200000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x400000) V(0x400000) U(0x400000) X(0x400000) C(0x400000) D(0x400000)
         B(0x400000) W(0x400000) A(0x400000) M(0x400000) N(0x400000)
     }
     assert_eq(bad, 0, "by 0x400000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x800000) V(0x800000) U(0x800000) X(0x800000) C(0x800000) D(0x800000)
         B(0x800000) W(0x800000) A(0x800000) M(0x800000) N(0x800000)
     }
@@ -189,37 +198,37 @@ fn group4(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x1000000) V(0x1000000) U(0x1000000) X(0x1000000) C(0x1000000) D(0x1000000)
         B(0x1000000) W(0x1000000) A(0x1000000) M(0x1000000) N(0x1000000)
     }
     assert_eq(bad, 0, "by 0x1000000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x2000000) V(0x2000000) U(0x2000000) X(0x2000000) C(0x2000000) D(0x2000000)
         B(0x2000000) W(0x2000000) A(0x2000000) M(0x2000000) N(0x2000000)
     }
     assert_eq(bad, 0, "by 0x2000000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x4000000) V(0x4000000) U(0x4000000) X(0x4000000) C(0x4000000) D(0x4000000)
         B(0x4000000) W(0x4000000) A(0x4000000) M(0x4000000) N(0x4000000)
     }
     assert_eq(bad, 0, "by 0x4000000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x8000000) V(0x8000000) U(0x8000000) X(0x8000000) C(0x8000000) D(0x8000000)
         B(0x8000000) W(0x8000000) A(0x8000000) M(0x8000000) N(0x8000000)
     }
     assert_eq(bad, 0, "by 0x8000000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x10000000) V(0x10000000) U(0x10000000) X(0x10000000) C(0x10000000) D(0x10000000)
         B(0x10000000) W(0x10000000) A(0x10000000) M(0x10000000) N(0x10000000)
     }
     assert_eq(bad, 0, "by 0x10000000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x20000000) V(0x20000000) U(0x20000000) X(0x20000000) C(0x20000000) D(0x20000000)
         B(0x20000000) W(0x20000000) A(0x20000000) M(0x20000000) N(0x20000000)
     }
@@ -231,28 +240,28 @@ fn group5(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x40000000) V(0x40000000) U(0x40000000) X(0x40000000) C(0x40000000) D(0x40000000)
         B(0x40000000) W(0x40000000) A(0x40000000) M(0x40000000) N(0x40000000)
     }
     assert_eq(bad, 0, "by 0x40000000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x80000000) V(0x80000000) U(0x80000000) X(0x80000000) C(0x80000000) D(0x80000000)
         B(0x80000000) W(0x80000000) A(0x80000000) M(0x80000000) N(0x80000000)
     }
     assert_eq(bad, 0, "by 0x80000000");
     bad = 0;
-    for i in 0..35 { S(3) V(3) U(3) X(3) C(3) D(3) B(3) W(3) A(3) M(3) N(3) }
+    for i in 0..40 { S(3) V(3) U(3) X(3) C(3) D(3) B(3) W(3) A(3) M(3) N(3) }
     assert_eq(bad, 0, "by 3");
     bad = 0;
-    for i in 0..35 { S(5) V(5) U(5) X(5) C(5) D(5) B(5) W(5) A(5) M(5) N(5) }
+    for i in 0..40 { S(5) V(5) U(5) X(5) C(5) D(5) B(5) W(5) A(5) M(5) N(5) }
     assert_eq(bad, 0, "by 5");
     bad = 0;
-    for i in 0..35 { S(6) V(6) U(6) X(6) C(6) D(6) B(6) W(6) A(6) M(6) N(6) }
+    for i in 0..40 { S(6) V(6) U(6) X(6) C(6) D(6) B(6) W(6) A(6) M(6) N(6) }
     assert_eq(bad, 0, "by 6");
     bad = 0;
-    for i in 0..35 { S(7) V(7) U(7) X(7) C(7) D(7) B(7) W(7) A(7) M(7) N(7) }
+    for i in 0..40 { S(7) V(7) U(7) X(7) C(7) D(7) B(7) W(7) A(7) M(7) N(7) }
     assert_eq(bad, 0, "by 7");
     bad = 0;
     return 0;
@@ -261,22 +270,22 @@ fn group6(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 { S(10) V(10) U(10) X(10) C(10) D(10) B(10) W(10) A(10) M(10) N(10) }
+    for i in 0..40 { S(10) V(10) U(10) X(10) C(10) D(10) B(10) W(10) A(10) M(10) N(10) }
     assert_eq(bad, 0, "by 10");
     bad = 0;
-    for i in 0..35 { S(12) V(12) U(12) X(12) C(12) D(12) B(12) W(12) A(12) M(12) N(12) }
+    for i in 0..40 { S(12) V(12) U(12) X(12) C(12) D(12) B(12) W(12) A(12) M(12) N(12) }
     assert_eq(bad, 0, "by 12");
     bad = 0;
-    for i in 0..35 { S(24) V(24) U(24) X(24) C(24) D(24) B(24) W(24) A(24) M(24) N(24) }
+    for i in 0..40 { S(24) V(24) U(24) X(24) C(24) D(24) B(24) W(24) A(24) M(24) N(24) }
     assert_eq(bad, 0, "by 24");
     bad = 0;
-    for i in 0..35 { S(60) V(60) U(60) X(60) C(60) D(60) B(60) W(60) A(60) M(60) N(60) }
+    for i in 0..40 { S(60) V(60) U(60) X(60) C(60) D(60) B(60) W(60) A(60) M(60) N(60) }
     assert_eq(bad, 0, "by 60");
     bad = 0;
-    for i in 0..35 { S(100) V(100) U(100) X(100) C(100) D(100) B(100) W(100) A(100) M(100) N(100) }
+    for i in 0..40 { S(100) V(100) U(100) X(100) C(100) D(100) B(100) W(100) A(100) M(100) N(100) }
     assert_eq(bad, 0, "by 100");
     bad = 0;
-    for i in 0..35 { S(127) V(127) U(127) X(127) C(127) D(127) B(127) W(127) A(127) M(127) N(127) }
+    for i in 0..40 { S(127) V(127) U(127) X(127) C(127) D(127) B(127) W(127) A(127) M(127) N(127) }
     assert_eq(bad, 0, "by 127");
     bad = 0;
     return 0;
@@ -285,25 +294,25 @@ fn group7(): i64 {
     var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
     var t: i64[3];
     var h = H { 0, 0, 0, 0 };
-    for i in 0..35 { S(641) V(641) U(641) X(641) C(641) D(641) B(641) W(641) A(641) M(641) N(641) }
+    for i in 0..40 { S(641) V(641) U(641) X(641) C(641) D(641) B(641) W(641) A(641) M(641) N(641) }
     assert_eq(bad, 0, "by 641");
     bad = 0;
-    for i in 0..35 { S(1000) V(1000) U(1000) X(1000) C(1000) D(1000) B(1000) W(1000) A(1000) M(1000) N(1000) }
+    for i in 0..40 { S(1000) V(1000) U(1000) X(1000) C(1000) D(1000) B(1000) W(1000) A(1000) M(1000) N(1000) }
     assert_eq(bad, 0, "by 1000");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(65535) V(65535) U(65535) X(65535) C(65535) D(65535)
         B(65535) W(65535) A(65535) M(65535) N(65535)
     }
     assert_eq(bad, 0, "by 65535");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0xF4240) V(0xF4240) U(0xF4240) X(0xF4240) C(0xF4240) D(0xF4240)
         B(0xF4240) W(0xF4240) A(0xF4240) M(0xF4240) N(0xF4240)
     }
     assert_eq(bad, 0, "by 0xF4240");
     bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         S(0x7FFFFFFF) V(0x7FFFFFFF) U(0x7FFFFFFF) X(0x7FFFFFFF) C(0x7FFFFFFF) D(0x7FFFFFFF)
         B(0x7FFFFFFF) W(0x7FFFFFFF) A(0x7FFFFFFF) M(0x7FFFFFFF) N(0x7FFFFFFF)
     }
@@ -317,7 +326,7 @@ enum E { E4 = 4; E1024 = 1024; }
 struct P { a: i64; b: i64; c: i64; d: i64; }
 fn names(): i64 {
     var bad = 0;
-    for i in 0..35 {
+    for i in 0..40 {
         var x = edge(o(16), i);
         if (x / C16 != x / o(16) || x % C16 != x % o(16)) { bad = bad | 1; }
         if (x / E4 != x / o(4) || x % E.E1024 != x % o(1024) || (x % E4 == 0) != (x % o(4) == 0)) { bad = bad | 2; }
@@ -329,6 +338,58 @@ fn names(): i64 {
     }
     return bad;
 }
+fn group8(): i64 {
+    var x = 0; var q = 0; var r = 0; var y = 0; var n = 0; var bad = 0;
+    for i in 0..40 { n = 0; S(9) V(9) U(9) A(9) }
+    assert_eq(bad, 0, "by 9");
+    bad = 0;
+    for i in 0..40 { n = 0; S(11) V(11) U(11) A(11) }
+    assert_eq(bad, 0, "by 11");
+    bad = 0;
+    for i in 0..40 { n = 0; S(15) V(15) U(15) A(15) }
+    assert_eq(bad, 0, "by 15");
+    bad = 0;
+    for i in 0..40 { n = 0; S(21) V(21) U(21) A(21) }
+    assert_eq(bad, 0, "by 21");
+    bad = 0;
+    for i in 0..40 { n = 0; S(25) V(25) U(25) A(25) }
+    assert_eq(bad, 0, "by 25");
+    bad = 0;
+    for i in 0..40 { n = 0; S(33) V(33) U(33) A(33) }
+    assert_eq(bad, 0, "by 33");
+    bad = 0;
+    for i in 0..40 { n = 0; S(49) V(49) U(49) A(49) }
+    assert_eq(bad, 0, "by 49");
+    bad = 0;
+    for i in 0..40 { n = 0; S(63) V(63) U(63) A(63) }
+    assert_eq(bad, 0, "by 63");
+    bad = 0;
+    for i in 0..40 { n = 0; S(86400) V(86400) U(86400) A(86400) }
+    assert_eq(bad, 0, "by 86400");
+    bad = 0;
+    for i in 0..40 { n = 0; S(32767) V(32767) U(32767) A(32767) }
+    assert_eq(bad, 0, "by 32767");
+    bad = 0;
+    for i in 0..40 { n = 0; S(32769) V(32769) U(32769) A(32769) }
+    assert_eq(bad, 0, "by 32769");
+    bad = 0;
+    for i in 0..40 { n = 0; S(0x1FFFFF) V(0x1FFFFF) U(0x1FFFFF) A(0x1FFFFF) }
+    assert_eq(bad, 0, "by 0x1FFFFF");
+    bad = 0;
+    for i in 0..40 { n = 0; S(0x200001) V(0x200001) U(0x200001) A(0x200001) }
+    assert_eq(bad, 0, "by 0x200001");
+    bad = 0;
+    for i in 0..40 { n = 0; S(0x3FFFFFFF) V(0x3FFFFFFF) U(0x3FFFFFFF) A(0x3FFFFFFF) }
+    assert_eq(bad, 0, "by 0x3FFFFFFF");
+    bad = 0;
+    for i in 0..40 { n = 0; S(0x40000001) V(0x40000001) U(0x40000001) A(0x40000001) }
+    assert_eq(bad, 0, "by 0x40000001");
+    bad = 0;
+    for i in 0..40 { n = 0; S(0x7FFFFFFE) V(0x7FFFFFFE) U(0x7FFFFFFE) A(0x7FFFFFFE) }
+    assert_eq(bad, 0, "by 0x7FFFFFFE");
+    bad = 0;
+    return 0;
+}
 fn main(): i64 {
     group0();
     group1();
@@ -338,6 +399,7 @@ fn main(): i64 {
     group5();
     group6();
     group7();
+    group8();
     assert_eq(names(), 0, "a constant by another name");
     return assert_summary();
 }

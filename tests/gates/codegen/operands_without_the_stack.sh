@@ -19,8 +19,9 @@
 #                it is one (platform/kernel_upper_half_boots.sh runs what is copied elsewhere there): it is seen.
 #   F            a global further than 2 GiB from the code that reads it is refused, by a compiler built here without the cap on
 #                all globals that comes before (`_check_mem_cap`).
-#   D <fn>       a division or a remainder by a power of two is no division: a literal, a `const`, `/=`, `%=`, the difference
-#                of two pointers. Halving takes the sign from a copy, not from the 128-bit dividend.
+#   D <fn>       a division or a remainder by a constant is no division: a power of two, a literal, a `const`, `/=`, `%=`; any
+#                other, of either kind of factor (10, 100), the difference of two pointers. Halving takes the sign from a
+#                copy, not from the 128-bit dividend. One by a variable divides: it is seen.
 #   T <fn>       `x % 8 == 0`, `if (x % 1024)` and an `&&` of the two are tests of bits: no sum, no copy.
 #   N <fn>       a call: no push and no pop, and no more copies of rax than named: arguments that are slots, sums, loads and
 #                constants, one that is a call and stands first, six of them (the last two are made in rax), a tail call. One
@@ -46,7 +47,8 @@
 # mutant: index_shifted_first src/backend/x86/opnd.cyr _ea_reg "    if (_rx_sh > 0) {" => "    if (_rx_sh > 9) {" -> "A elem8"
 # mutant: constant_index_shifted src/backend/x86/emit.cyr ESHLIMM "if (_kmv_at(GCP(S)) == 1) {" => "if (_kmv_at(GCP(S)) == 2) {" -> "A elem_k"
 # mutant: step_loaded_first src/backend/x86/opnd.cyr _rx_kmul "    var c = GCP(S);\n" => "    var c = GCP(S);\n    if (c > 0) { return 0; }\n" -> "A step24"
-# mutant: power_divided src/backend/x86/opnd.cyr _dv_pow "if (v < 2 || (v & (v - 1)) != 0) { return 0; }" => "return 0;" -> "D div8"
+# mutant: power_divided src/backend/x86/opnd.cyr _dv_pow "if (v < 2 || (v & (v - 1)) != 0) { return 0; }" => "return 0;" -> "T is0"
+# mutant: constant_divided src/backend/x86/opnd.cyr _dv_rec "    if (d < 3) { return 0; }" => "    if (d > 2) { return 0; }" -> "D div10"
 # mutant: halved_by_cqo src/backend/x86/opnd.cyr _dv_bias "if (k == 1) {" => "if (k == 9) {" -> "D div2"
 # mutant: arguments_on_the_stack src/backend/x86/opnd.cyr _ag_fold "    if (p != c) { return n; }" => "    return n;" -> "N slots"
 # mutant: first_argument_copied src/backend/x86/opnd.cyr _ag_fold "if (j == 0 && lo > 0) {" => "if (j == 9 && lo > 0) {" -> "N slots"
@@ -121,6 +123,8 @@ fn rem8(a, b): i64 { return a % 8; }
 fn divc(a, b): i64 { return a / C64 + a % C64; }
 fn divin(a, b): i64 { a /= 16; b %= 4096; return a + b; }
 fn pdiff(p: *S, q: *S): i64 { return p - q; }
+fn div10(a, b): i64 { return a / 10; }
+fn rem100(a, b): i64 { b /= 100; return a % 1000 + b; }
 fn is0(a, b): i64 { if (a % 8 == 0) { return 1; } return 2; }
 fn isnt0(a, b): i64 { if (a % 1024) { return 1; } return 2; }
 fn both0(a, b): i64 { if (a % 2 != 0 && b % 512 == 0) { return 1; } return 2; }
@@ -200,13 +204,13 @@ done
 "$CC" < "$T/k.cyr" > "$T/k" 2> "$T/err"
 s=$(od -An -v -tx1 "$T/k" | tr -d ' \n' | grep -o '48b9[0-9a-f]\{16\}488b01' | wc -l)
 if [ "$s" -ge 1 ]; then ok "G kernel: by its address"; else bad "G kernel: no global is read by its address: $(grep -m1 '^error' "$T/err")"; fi
-for f in div8 div2 rem8 divc divin is0 isnt0 both0; do
+for f in div8 div2 rem8 divc divin is0 isnt0 both0 pdiff div10 rem100; do
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^48 f7 f[9ef]' "$T/b" || :)
     if [ "$n" -gt 5 ] && [ "$s" = 0 ]; then ok "D $f"; else bad "D $f: $s divisions in $n instructions"; fi
 done
-body pdiff > "$T/b"; s=$(grep -cE '^48 f7 f[9ef]' "$T/b" || :)
-if [ "$s" = 1 ]; then ok "D pdiff by 24 divides: a division is seen"; else bad "D pdiff: $s divisions by 24 (want 1)"; fi
+body div > "$T/b"; s=$(grep -cE '^48 f7 f[9ef]' "$T/b" || :)
+if [ "$s" = 1 ]; then ok "D div by a variable divides: a division is seen"; else bad "D div: $s divisions by a variable (want 1)"; fi
 body div2 > "$T/b"; if grep -qE '^48 99' "$T/b"; then bad "D div2: a cqo"; else ok "D div2 copies the sign"; fi
 for f in is0 isnt0 both0; do
     body "$f" > "$T/b"
