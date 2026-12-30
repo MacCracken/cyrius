@@ -29,6 +29,8 @@
 #   GP  ... by `callptr(&f)` through a `**T`, an i64 before, and through a `Bx<T>`, refused before
 #   GF  ... and the forwarders of a pair below their callers on such calls: SIGSEGV for `gq(mk()).rg(3)`, mk declared `: *Bq<S>`; the
 #       others were refused
+#   FS  a method or a field on `*b.pp`, pp a `**T` of a generic struct, in a generic: refused where it is written, called or not, and
+#       `(*q).m()` with `q: **T` is right
 #   DT  the element types of `var a, b = callptr(&two);`, two declared `: (i64, f64)`: b was an integer, with a warning
 #   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
 #       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
@@ -56,6 +58,8 @@
 # mutant: carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, TOKVAL(S, at)); }" => "" -> "GF (x86"
 # mutant: known_callee_is_unknown src/frontend/parse/decl/receive.cyr _dt_call_fn "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "DT (x86"
 # mutant: known_callee_is_unknown_in_the_zone src/frontend/parse/decl/handle.cyr _gzf_elem "    } elif (_icall_open_at(S, a) >= 0) {" => "    } elif (0 == 1) {" -> "DT+z (x86"
+# mutant: star_on_a_field_unread src/frontend/parse/fn/generic.cyr _gs_cfield "        if (TOKTYP(S, j) == 8) { k = k + 1; }\n" => "" -> "FS (x86"
+# mutant: two_stars_end_the_wrap src/frontend/parse/fn/generic.cyr _gw_open " && TOKTYP(S, k - 1) != 8" => "" -> "FS+a (x86"
 # mutant: type_list_hides_the_method src/frontend/parse/decl/receive.cyr _dt_chain_m "    var m = _tcb_group(S, i - 1);" => "    var m = _tok_open_back(S, i - 1) - 1;" -> "C2 (x86"
 # mutant: closure_ends_the_operand src/frontend/parse/decl/handle.cyr _hl_dx_end "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4 (x86"
 # mutant: closure_ends_the_element src/frontend/parse/decl/struct_lit.cyr _slit_eend "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4+b (x86"
@@ -336,6 +340,21 @@ syscall(60, m());
 P
     row "${x%%|*}" 4 "return ${x#*|}.rg(3); below its caller" < "$T/gf"
 done
+for x in 'FS|(*b.pp).mm()' 'FS+a|(**b.pp).b' 'FS+b|(*(b.pp)).mt<T>(*b.p) - 16'; do
+    cat > "$T/fs" <<P
+include "lib/syscalls.cyr"
+struct S { a: i64; b: i64; }
+struct Bp<T> { k: i64; pp: **T; p: *T; }
+impl S { fn mm(self): i64 { return self.b; } fn mt<U>(self, x: U): i64 { return self.b + sizeof(U); } }
+var g: S = S { 1, 7 };
+var gp: *S = &g;
+fn h<T>(b: *Bp<T>): i64 { return ${x#*|}; }
+fn v<T>(b: Bp<T>): i64 { return ${x#*|}; }
+fn m(): i64 { var b = Bp<S> { 0, &gp, gp }; return h(&b) + v<S>(b); }
+syscall(60, m());
+P
+    row "${x%%|*}" 14 "${x#*|} in a generic, pp a field declared **T" < "$T/fs"
+done
 for x in 'DT|fn m(): i64 { var a, b = callptr(&two); var c, d = (fncall0(&two)); return (a + c) * 10 + f64_to(b * 2.0) + f64_to(d * 2.0) - 33; }' \
          'DT+z|fn m(): i64 { return a * 10 + f64_to(b * 2.0); }'; do
     cat > "$T/dt" <<P
@@ -476,7 +495,7 @@ work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
 echo
-floor=319   # 45 programs on 7 targets, 4 compiles in seconds
+floor=340   # 48 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

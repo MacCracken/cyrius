@@ -156,6 +156,8 @@ fn _gcr_note(S, fi, nd, ti, pp): i64 {
 # declared with G's own type parameter in a slot the carrier gives T (`f: T` / `f: *T`) — a struct use of T, as `t.g`
 # on a `t: T` is. One hop: `b.inner.v.y` through a field typed `Box<T>` is not followed (bind `var t: T = b.inner.v;`).
 # 6.8.0 (a12): read through a wrap, `(b).v.y`, `(b.v).y`. CHANGELOG [6.8.0]
+# 6.8.7: and through the `*`s in it, a field declared with as many stars or one more: `(*b.pp).m()` with `pp: **T` was refused in the
+# base, whose T is an i64, where `(*q).m()` of a `q: **T` makes it the stub. CHANGELOG [6.8.7]
 fn _gs_cfield(S, i, d1, d2): i64 {
     if (_gcr_n == 0) { return 0; }
     if (d2 < 0) { return 0; }
@@ -163,11 +165,17 @@ fn _gs_cfield(S, i, d1, d2): i64 {
     if (_gcr_live(S, i) == 0) { return 0; }   # 6.7.17 (D1): a carrier's name rebound where it sits is not one
     var noff = TOKVAL(S, i);
     var u = _gsd_of(S, i);
+    var k = 0;
+    var j = i - 1;
+    while (TOKTYP(S, j) == 8 || TOKTYP(S, j) == 10) {
+        if (TOKTYP(S, j) == 8) { k = k + 1; }
+        j = j - 1;
+    }
     var e = 0;
     while (e < _gcr_n) {
         if (_gcr_is(S, e, noff, u) == 1) {
             if (load64(_gcr + e * 24 + 16) < 256) {   # 6.7.16: a `**G<..>` carrier has no fields (`_gs_pparam`)
-                if (_gs_gfield_tp(S, load64(_gcr + e * 24 + 8), load64(_gcr + e * 24 + 16), TOKVAL(S, d1 + 1)) == 1) { return 1; }
+                if (_gs_gfield_tp(S, load64(_gcr + e * 24 + 8), load64(_gcr + e * 24 + 16), TOKVAL(S, d1 + 1), k) == 1) { return 1; }
             }
         }
         e = e + 1;
@@ -176,9 +184,12 @@ fn _gs_cfield(S, i, d1, d2): i64 {
 }
 # 1 = generic struct G's field `fnoff` is declared `fnoff: P` / `fnoff: *P`, P G's type parameter in
 # `slot`. G's definition is read from the tokens: pass 1 records a generic before a struct declared
-# below it is registered (`_gs_gdef`).
-fn _gs_gfield_tp(S, gnoff, slot, fnoff): i64 {
+# below it is registered (`_gs_gdef`). 6.8.7: under `k` `*`s also with k or k + 1 stars.
+fn _gs_gfield_tp(S, gnoff, slot, fnoff, k): i64 {
     if (_gs_gfield_at(S, gnoff, slot, fnoff) >= 0) { return 1; }
+    if (k == 0) { return 0; }
+    if (_gs_cfv_ft(S, gnoff, slot, fnoff, k + 2) >= 0) { return 1; }
+    if (k > 1) { if (_gs_cfv_ft(S, gnoff, slot, fnoff, k + 1) >= 0) { return 1; } }
     return 0;
 }
 # ... the token of that field's type (its `*` for `fnoff: *P`), or -1 (6.7.14, `_bnd_fslot`).
@@ -256,7 +267,7 @@ fn _gw_open(S, i): i64 {
     while (k > 0) {
         var t = TOKTYP(S, k);
         if (t == 8) {
-            if (TOKTYP(S, k - 1) != 10) { return po; }
+            if (TOKTYP(S, k - 1) != 10 && TOKTYP(S, k - 1) != 8) { return po; }   # 6.8.7: `(**pp)`
         } elif (t == 10) {
             if (_grp_open(S, k) == 0) { return po; }
             po = po + 1;

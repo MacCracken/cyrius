@@ -200,6 +200,10 @@ fn m5<T>(p: *T) { var a, b = ((p + 0).mm<i64>(5)); return a * 10 + b; }
 fn m6<T>(x: T) { var a, b = (*(&x)).mm<i64>(5); return a * 10 + b; }
 fn m7<T>(pp: **T) { var c = || { var a, b = (*pp).mm<i64>(5); return a * 10 + b; }; return fncall0(c); }
 fn m8<T, U>(p: *T, u: U) { var a, b = tw_id<T>(p).mm<U>(u); return a * 10 + b; }
+struct TwD<T> { n: i64; pp: **T; }
+var tw_gd: TwD<TwS> = TwD<TwS> { 1, &tw_gp };
+fn m9<T>(b: TwD<T>): i64 { var x, y = (*b.pp).mm<i64>(5); return x * 10 + y; }
+fn m10<T>(b: *TwD<T>): i64 { var x, y = (**b.pp).mm(5); return x * 10 + y; }
 fn tw_mun<T>(pp: **T) { var a, b = (*pp).mm<i64>(5); return a * 10 + b; }
 
 # ── D ── the plain one gives `ap` an expression closure
@@ -385,6 +389,7 @@ assert_eq(m2(&tw_gp) * 1000 + m3(&tw_gp), 15015, "M2 (*pp).mm<i64>(5), and (*(*p
 assert_eq(m4(&tw_g) * 1000 + m5(&tw_g), 15015, "M3 (*tw_id(p)).mm<i64>(5), ((p + 0).mm<i64>(5))");
 assert_eq(m6(tw_g) * 1000 + m7(&tw_gp), 15015, "M4 (*(&x)).mm<i64>(5), and in a closure of the generic");
 assert_eq(m8(&tw_g, 5), 15, "M5 tw_id<T>(p).mm<U>(u)");
+assert_eq(m9(tw_gd) * 1000 + m10(&tw_gd), 15015, "M6 (*b.pp).mm<i64>(5) and (**b.pp).mm(5), pp a field");
 
 test_group("D a closure with a block for its body, among the arguments");
 assert_eq(d1() * 10 + d2(), 66, "D1 the plain one, and (*tw_mk(tw_ap(|d| { tw_n = 2; return 4; }, 1))).b");
