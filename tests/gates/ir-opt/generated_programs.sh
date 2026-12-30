@@ -16,6 +16,7 @@
 #   G  tests/tcyr/crossos/generated_programs.tcyr is what `--test` writes for the list in its own header: nobody edited
 #      it, and it did not fall behind the generator
 #   A  anti-vacuous: a planted compiler that turns one `* 31` of the program into `* 33` is wrong in every program
+#   R  --reduce shrinks a program that the planted compiler gets wrong to its last lines, and it reads --timeout
 #   X  x86_64, default and CYRIUS_IR=3 + CYRIUS_DCE=1: the profiles, no wrong result
 #   C  aarch64 and riscv64 (qemu) and cx (cxvm, which has no coroutines), built from src/: no wrong result. A target that
 #      cannot run is named, and the gate then exits 77
@@ -100,6 +101,15 @@ arc=0; a=$(CYRIUS_REPO="$ROOT" "$T/oracle" --cc "$T/planted/cycc" --out "$T/w" -
 al=$(echo "$a" | tail -n 1)
 if [ "$arc" = 1 ] && [ "$al" = "RAN d 1 8: x86:8 WRONG 8 x86:8" ]; then ok "A a planted compiler is wrong in 8 of 8 programs"
 else bad "A a planted compiler: exit $arc, '$al' (want exit 1, 8 of 8 wrong)"; fi
+
+# ── R ────────────────────────────────────────────────────────────────────────────────────────────
+rrc=0; r=$(CYRIUS_REPO="$ROOT" "$T/oracle" --cc "$T/planted/cycc" --out "$T/w" --prof wide --modes x86 --reduce 1 2>&1) || rrc=$?
+rn=$(grep -c '' "$T/w/reduced.cyr" 2>/dev/null) || rn=0
+if [ "$rrc" = 1 ] && [ "$rn" -gt 0 ] && [ "$rn" -le 70 ] && grep -q 'h = h \* 31' "$T/w/reduced.cyr"; then ok "R --reduce leaves the planted defect and $rn lines"
+else bad "R --reduce: exit $rrc, $rn lines (want exit 1, at most 70 with the planted line): $(echo "$r" | tail -n 1)"; fi
+rrc=0; r=$(CYRIUS_REPO="$ROOT" "$T/oracle" --cc "$T/planted/cycc" --out "$T/w" --modes x86 --timeout x --reduce 1 2>&1) || rrc=$?
+if [ "$rrc" = 2 ] && [ "$r" = "oracle: not a number: x" ]; then ok "R --reduce reads --timeout"
+else bad "R --reduce with --timeout x: exit $rrc, $(echo "$r" | tail -n 1) (want exit 2: not a number)"; fi
 
 # ── X / C: _part <row> <seeds> <option>... ───────────────────────────────────────────────────────
 _part() {

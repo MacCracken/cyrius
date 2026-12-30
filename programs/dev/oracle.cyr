@@ -18,7 +18,7 @@
 #   --env N=V     set for every compile, and repeats: a switch that has no flag above
 #   --tree DIR    where the programs' `include "lib/…"` resolve (default: the checkout)
 #   --dxr FILE    tests/fixtures/darwin_x86_run.cyr, built: the mx target's runner
-#   --timeout S   a program's deadline in seconds (default 10; qemu, cxvm, wine and dxr 60)
+#   --timeout S   a program's deadline in seconds (default 10; qemu, cxvm, wine and dxr 60; with --reduce 5)
 #   --stop N      a worker ends after N wrong results (default 10): the count says how far it came
 #   --jobs N      seeds worked on at once (default 2)
 #   --out DIR     scratch, and where a failing seed's program and expectation stay (default: a directory under
@@ -779,8 +779,8 @@ fn main(): i64 {
     for i in 0..vec_len(mv) { vec_push(r_modes, r_mode(vec_get(mv, i))); }
     r_ran = alloc(vec_len(r_modes) * 8);
     r_wrong = alloc(vec_len(r_modes) * 8);
-    if (hc_optv("reduce") != 0) { return r_reduce(first, prof); }
     if (hc_optv("timeout") != 0) { r_tmo = r_num(hc_optv("timeout")); }
+    if (hc_optv("reduce") != 0) { return r_reduce(first, prof); }
     if (hc_optv("stop") != 0) { r_stop = r_num(hc_optv("stop")); }
     var jobs = 2;
     if (hc_optv("jobs") != 0) { jobs = r_num(hc_optv("jobs")); }
