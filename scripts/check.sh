@@ -3592,6 +3592,10 @@ _chk_gate "$ROOT/tests/gates/memory/coverage_floors_reader.sh"
 # (empty) that can only shrink, the floor from tests/tcyr/CORPUS_FLOOR; a planted pair-only exit and
 # a stale pin are caught. `# check: serial` (its own workers, alone after the pool). Ledger in the header.
 _chk_gate "$ROOT/tests/gates/ir-opt/ir3_dce_corpus.sh"
+# 6.8.7 — generated programs give what their model says, in the default build and under CYRIUS_IR=3 + CYRIUS_DCE=1, and
+# on aarch64, riscv64 (qemu) and cx: 2,260 seeds of programs/dev/oracle.cyr (900 on those), 1,100 pinned by a digest. The
+# corpus above has the shapes somebody thought of. `# check: serial` (its own workers, alone after the pool).
+_chk_gate "$ROOT/tests/gates/ir-opt/generated_programs.sh"
 # 6.7.8 — an inherited CYRIUS_POISON never reaches a self-build (the compiler includes
 # lib/alloc.cyr, which reads it; seed-derive went RED under it): seed-derive, release-gate,
 # version-bump and bootstrap unset it; check.sh keeps it for its suite and scrubs only its own

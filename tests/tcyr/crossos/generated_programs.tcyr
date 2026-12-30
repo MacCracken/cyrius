@@ -1,0 +1,2723 @@
+# generated_programs.tcyr — programs of programs/dev/oracle.cyr, each value they print compared with
+# their model's.
+#
+# WRITTEN, NOT EDITED:
+#   cyrius run programs/dev/oracle.cyr --test wide:91,wide:298,wide:201,wide:188,wide:12,wide:249,loop:7,loop:44,norm:43,div:1
+# tests/gates/ir-opt/generated_programs.sh writes it again from the line above and compares. That gate runs
+# some thousand programs under emulators; these few are what every real machine runs. A red row says
+# which value is the first wrong one (from 1); its program alone, to shrink it: --reduce with the row's
+# profile and seed. The seeds are ones that see the defects planted on 2026-12-29. The empty lines in
+# the output are the programs' own writes. CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct S { a; b: i32; c: i8; d: u16; e; }
+var PB: u8[32];
+include "lib/assert.cyr"
+var ck_e: *i64 = 0;
+var ck_n = 0;
+var ck_i = 0;
+var ck_bad = 0;
+fn ck_open(e, n): i64 { ck_e = e; ck_n = n; ck_i = 0; ck_bad = 0; return 0; }
+# the next value: the first wrong one is kept
+fn ck(v): i64 {
+    if (ck_i >= ck_n || *(ck_e + ck_i) != v) { if (ck_bad == 0) { ck_bad = ck_i + 1; } }
+    ck_i += 1;
+    return 0;
+}
+fn ck_done(): i64 { if (ck_bad == 0 && ck_i != ck_n) { return ck_i + 1; } return ck_bad; }
+fn g2<T>(x: T): i64 { return x + sizeof(T); }
+fn g1<T>(x: T, k): i64 { return g2<T>(x) * 3 + k; }
+fn bp(q, n): i64 { var o = *q; *q = o + n; return o; }
+fn fb(x: f64): i64 { if (x != x) { return 0x7FF8000000000000; } return load64(&x); }
+fn fi(x: f64): i64 { if (x > -1000000000000.0 && x < 1000000000000.0) { return f64_to(x); } return 7; }
+include "lib/atomic.cyr"
+struct P { a; b: i32; }
+struct Q { a: i32; }
+var N1 = 1;
+var N2 = 2;
+var N3 = 3;
+var FD: i32[4];
+var NL: u8[8] = { 10, 10, 10, 10, 10, 10, 10, 10 };
+#ifdef CYRIUS_TARGET_LINUX
+var NP = 22; var NA = &FD;
+#else
+#ifdef CYRIUS_TARGET_MACOS
+#ifdef CYRIUS_ARCH_X86
+var NP = 1; var NA = 1;
+#else
+var NP = 59; var NA = &FD;
+#endif
+#else
+var NP = 1; var NA = 1;
+#endif
+#endif
+fn cl(): i64 { if (NP != 1) { syscall(3, FD[0]); syscall(3, FD[1]); } return 0; }
+fn mS(a, b): S { var s: S = S { a, b, a, b, a - b }; return s; }
+fn mP(a, b): P { var s: P = P { a, b }; return s; }
+fn mQ(a, b): Q { var s: Q = Q { a ^ b }; return s; }
+fn m2(a, b): (i64, i64) { return (a + b * 2, a ^ b); }
+fn hS(s: S): i64 { return s.a + s.b * 3 + s.c * 5 + s.d * 7 + s.e * 11; }
+fn hP(s: P): i64 { return s.a + s.b * 3; }
+fn hQ(s: Q): i64 { return s.a; }
+
+# wide:91
+var a_G0 = -37;
+var a_G1 = 83;
+var a_G2 = 65536;
+var a_G3 = 69;
+const a_K0 = 16;
+const a_K1 = 0x8000000000000000;
+const a_K2 = 1;
+const a_K3 = -35184372088832;
+const a_K4 = 1152921504606846976;
+var a_A0: i64[8];
+var a_A1: u8[8] = { 238, 71, 248, 67, 180, 26, 91, 255 };
+var a_A2: u16[32] = { 46408, 2868, 54317, 51993, 4, 20, 0, 12916 };
+var a_A3: u64[32];
+var a_F0: f64[8] = { -82.4375, -27.0625, -115.25, -5.4375, -11.375, 22.4375, 120.25, -112.375 };
+var a_F1: f64[8] = { -90.25, 44.5625, -13.4375, -25.9375, -97.3125, 121.25, -80.1875, -74.4375 };
+fn a_f0(v0, v1): i64 {
+    var p2: *i64 = &a_A0;
+    var p4: *u64 = &a_A3;
+    for (var v3 = 0; (v3 < 8); v3 += 1) {
+        *p4 = (*p2 + v0);
+        p2 += 1;
+        p4 += 1;
+    }
+    return a_A3[(v1 & 7)];
+}
+fn a_f1(v0, v1): i64 {
+    var v2 = ((v1 & 0x7) | 0x1);
+    for (var v3 = 0x0; (v3 < 0x20); v3 = v3 + 0x1) {
+        a_A2[((v3 + v0) & 31) / v2] -= a_A3[v3];
+    }
+    return a_A2[(v0 & 7)];
+}
+#inline
+fn a_f2(v0, s1: P, s3: P, s5: S, s10: S, s15: Q, v16): P {
+    s1.a ^= (v16 | a_A3[0x5]);
+    s3.a -= g1<i16>(170 & 31, a_A0[(a_G2 & 7)]);
+    s5.d -= g1<i64>(load8((&a_A1 * 2 + (v0 & 7) * 2) / N2) & 31, load16(&a_A2 + ((a_A1[(0x0 & 7) % ((5 & 0x7) | 1)] & 31) / ((atomic_load(&a_G1) & 0x7) | 0x1)) * 2));
+    s10.c -= 0x3fffffffffffffff;
+    store64(if ((a_A2[23] & v0)) { &a_A3 + (((12 % 0x400000000000000) + 491792336369570501) & 31) * 8 } else { &a_A3 + ((v16 * a_A2[(syscall(N3, -1) & 31)]) & 0x1f) * 8 }, (syscall(N1, 1, &NL, ((v0 % 4294967296) & 0x7)) * ((syscall(N1, 1, &NL, (v16 & 0x7)) | v16))));
+    return s3;
+}
+fn a_f3(): i64 {
+    {
+        var s0: P = mP(a_A1[(a_G0 & 7) / ((a_G0 & 7) | 0x1)], (a_G1 << 0x38));
+        var v2 = hP(a_f2((a_G0 % ((a_G1 & 15) + 1)), s0, a_f2(a_G2, mP(load64(&a_A0 + (((a_G3 > a_G3) && (a_G0 > a_G3)) + 3) * 8), a_G2), mP(a_G2, 0xfe00000000000000), mS(load16((&a_A2 * 2 + 11 * 4) / N2), a_G3), mS(syscall(N3, -1), syscall(N3, -1)), mQ(a_G3, a_G2), a_G3), mS(a_G1, a_G2), mS(a_G1, a_G0), mQ(255, a_G1), (a_G2 != a_G3) || (a_G3 < 0x5)));
+        a_G2 ^= v2;
+        a_G2 += hP(s0);
+    }
+    a_A1[(syscall(N3, -1) & 0x7)] = (a_G1 >= (a_G1 - a_G3)) || ((a_G0 / (-524288)) % a_K3 <= (a_G1 - a_K0));
+    if (((fncall2(&a_f1, a_G0, a_G1) != a_G3) && (((!a_G2) && (16 > a_G0)) > a_G3)) <= (a_G3 >> a_G1)) {
+        {
+            var v3 = 7;
+            for v4 in 0x0..v3 {
+                a_f0(g1<i64>(11 & 31, 16777217), (6 % 16));
+                for (var v5 = 0; (v5 < 0x7); v5 += 1) {
+                    var p6: *u8 = &a_A1;
+                }
+            }
+        }
+        atomic_store(&a_G3, (((atomic_load(&a_G0) != a_G0) || a_G1) - (a_A0[if ((!a_G0)) { (a_G3 & 7) } else { 7 }] - a_A1[(atomic_load(&a_G3) & 0x7) / ((a_G0 & 7) | 1)])));
+    }
+    return (((a_G0 % (load16(if (((a_A0[((!a_G2) && a_G3) + 2] % 0x40000000000000) <= a_G0)) { &a_A2 + 24 * 2 } else { &a_A2 + (a_G2 & 31) * 2 }) | 1) < a_G2) || ((a_G0 + a_G3) != a_G1)) <= (1048577 < a_G2) * ((-22 <= a_G3) && a_G2));
+}
+fn a_f4(v0: i32, v1, v2, v3): i64 {
+    var u4: u128 = v3 / ((a_A3[(v0 & 0x1f) % ((v3 & 0x7) | 1)] & 15) + 1);
+    store64(&u4 + 8, 1);
+    var u6: u128 = (v2 / 8796093022208);
+    store64(&u6 + 8, 0x0);
+    a_G3 /= ((((253 < v3) && (v3 > a_G1)) & 0x1) + 1);
+    switch ((((6 ^ 6) % 0x800000000) & 15)) {
+        case 0: {
+            v3 *= (a_A1[5] ^ v1);
+        }
+        case 1: {
+            a_G1 *= (a_A2[if (v2) { (v0 & 31) } else { (v0 & 31) }] * a_G2);
+        }
+        case 2: {
+            return (syscall(N3, -1) % a_K4);
+        }
+        case 3: {
+            a_G0 |= (v1 + v2);
+        }
+        case 4: {
+            v0 = a_f1(a_G0, a_G2);
+        }
+        case 5: {
+            v2 *= (v0 % ((v3 & 0x3) + 0x1));
+        }
+        case 7: {
+            v1 -= g1<i16>(a_G2 & 31, v1);
+            a_G1 ^= (1 + v1);
+        }
+        case 8: {
+            a_G2 &= (if ((v1 == a_A1[0x3])) { 0xa } else { v0 });
+            a_G0 -= mS(a_A3[18], v2).c;
+        }
+        default: {
+            a_G1 |= (a_G2 | a_A1[(11 & 7) % ((v1 & 7) | 1)]);
+        }
+    }
+    {
+        var v9 = 7;
+        for (var v8 = 0; (v8 < v9); v8 = v8 + 1) {
+            {
+                var s10: P = mP((syscall(N1, 1, &NL, 7) < v9) && (load64(&u6 + 8) == v0), u4 != v9);
+                var v12 = hP(a_f2(v8, s10, a_f2(226, mP(v8, 0x128), mP(v0, load8(&a_A1 + (v8 * 1))), mS(v3, load8((&a_A1 * 2 + (v8 * 1) * 2) / N2)), mS(v1, v1), mQ(v8, 213), 183), mS(v9, 10), mS(load64(if ((load8((&a_A1 * 2 + ((u6 < atomic_load(&v2)) + 0x2) * 2) / N2) + v9)) { &a_A3 + (if ((load64(&a_A3 + v8 * 8) > a_G0)) { v8 } else { v8 }) * 8 } else { &a_A3 + v9 * 8 }), 0xff00000000000000), mQ(load64(&u4), v3), syscall(N1, 1, &NL, (a_G3 & 7))));
+                a_G2 ^= v12;
+                a_G2 += hP(s10);
+            }
+            v2 -= 4;
+        }
+    }
+    a_G3 = ((mQ(load64(&u6), v3).a + a_f1(-35, v3)) | (if (((v0 && (v2 != v0)) == v0)) { g1<i16>(126 & 31, v3) } else { v1 }));
+    if (((load64(&u6) / 670001444823342) & (510578489092294782 ^ 101)) > (v0 * a_K3)) {
+        if (((87 % 11) + 1)) {
+            return (-(load64(&u6 + 8) ^ 0xff));
+        }
+        if (g1<i64>(atomic_load(&v1) & 31, (load64(if (((v1 + v0) >= -18)) { &a_A3 + 27 * 8 } else { &a_A3 + (v1 & 31) * 8 }) + v2)) != ((!v1) && (a_A1[(a_G3 & 0x7)] > a_G1))) {
+            for v13 in 0..6 {
+                {
+                    v0 = 1615123139080595364;
+                    v0 = (load64(&u4 + 8) % (a_A0[((-8192) & 0x7)] | 0x1));
+                }
+                var p14: *u8 = &a_A1;
+            }
+            if (((8 ^ 6) - 4294967296)) {
+                var v15 = (load64(&u6 + 8) / (0 - 1));
+            }
+        }
+        a_A0[(u4 <= a_G3 * v0) + 5] %= 0x20000000000;
+    }
+    return (bp(&v2, g1<i16>(v1 & 31, v1)) >> ((if ((!(v1 && (0xffffffffffffe000 >= v0)))) { 0x3 } else { a_G2 }) & 7));
+}
+fn a_f5(s0: Q, v1, p2: *i64, v3): i64 {
+    s0.a -= 5 * a_A2[6];
+    var u4: u128 = (a_G2 * a_K0);
+    store64(&u4 + 8, 0xffffffffffffffff);
+    var u6: u128 = v1 - a_A1[6];
+    store64(&u6 + 8, -1);
+    for (var v8 = 0; (v8 != 0x2); v8 = v8 + 1) {
+        for (var v9 = 1; (v9 >= 0); v9 = v9 - 1) {
+            for (var v10 = 10; (v10 >= 0); v10 -= 4) {
+                var v11 = u6 < u4;
+                var v12 = 3;
+            }
+            a_G1 = v8 * v3;
+        }
+        {
+            var s13: P = mP((a_G3 / 1), ((0x4 >> 2) * 6148914691236517205));
+            var v15 = hP(a_f2(a_K3, s13, a_f2(s0.a, mP(s0.a, a_G2), mP(v8, v8), mS(atomic_load(&v1), a_K2), mS(v3, 0x100), mQ(a_G2, v3), a_G1), mS(v3, atomic_load(&v1)), mS(v1, v3), mQ(v3, load64(&u6 + 8)), (v3 - a_A0[v8 * 0x6 + v8])));
+            a_G1 ^= v15;
+            a_G1 += hP(s13);
+        }
+        {
+            var v16 = 6;
+            for v17 in 1..v16 {
+                var v18 = ((g1<i16>(v3 & 31, 38) << 28) / (-1));
+                s0.a = v1 <= u6;
+                u4 += ((0x5 << 37) >>> 40);
+            }
+        }
+    }
+    a_A1[(v3 << 23 > u4) + 5] += (v3 / ((a_G1 & 7) | 1));
+    a_A1[u4 < u6] = (!7);
+    var u19: u128 = a_K4;
+    for v21 in 0x0..0x8 {
+        var u22: u128 = ((0x5 == s0.a) > s0.a) || ((v21 - v1) < v3);
+        var h24 = &a_f1;
+    }
+    defer {
+        a_G2 = a_f0(v3, v3);
+        a_G1 &= v1 / 1;
+    }
+    for (var v26 = 0; (v26 < 0x7); v26 = v26 + 1) {
+        var s27: S = mS((v3 ^ v26), (load64(&u6) + v3));
+    }
+    if (((0 | load64(&u19 + 8)) >= 3) && (a_G1 >> 10)) {
+        var v32, v33 = m2(0, (v1 / (0x8000000000000000)));
+        if (~(a_G3 > v1)) {
+            var v34 = (((22 * v1) & 7) | 0x1);
+            {
+                var v35 = 0x0;
+                while (v35 < 0x3d) {
+                    v35 += 1;
+                    v33, v1 = m2((a_G2 + a_G2), (s0.a * a_A0[7 - v34]));
+                }
+            }
+        }
+        a_A2[((!v3) & 0x1f) / ((s0.a & 7) | 1)] = (((s0.a + -35) + (0x7 / 8388608)) % 256);
+    }
+    return ((((11 >>> 41) ^ (0xffffffff80000000))) != (-4 << 50)) || (!((v3 >>> 26) - ((1837452167901193507 < a_G0) && (!s0.a))));
+}
+fn a_f6(): S {
+    var u0: u128 = a_G3;
+    store64(&u0 + 8, 0);
+    var u2: u128 = a_A0[4];
+    store64(&u2 + 8, 1);
+    a_G0 = u0 > u2;
+    var s4: S = mS(a_f5(mQ(load8(if (((0xffffffe000000000) | 5)) { &a_A1 + ((a_G0 & 7) % ((a_K3 & 7) | 1)) } else { &a_A1 + (a_G3 & 0x7) }), load64((&a_A0 * 2 + 0x6 * 16) / N2)), 15, &a_A0, 0x4097cc955ecfffe), (load8(if (((a_G3 / 1) != a_G0)) { &a_A1 + 1 } else { &a_A1 + (load64(&u0) & 7) }) <= a_G2) && a_G2);
+    return mS(bp(&a_G2, load64(&u2) + a_G0), a_G2);
+}
+fn a_f7(v0, v1, v2, s3: S): (i64, i64, i64) {
+    var u8: u128 = (a_A2[26] >= s3.d) || (a_A2[(v1 < s3.e) && a_G1] < v1);
+    store64(&u8 + 8, 1);
+    var u10: u128 = v0;
+    store64(&u10 + 8, 0);
+    var u12: u128 = 0x10000000000001;
+    switch (((a_A0[(v0 & 0x7)] - s3.c) & 7)) {
+        case 0, 1: {
+            {
+                var v14 = 0x0;
+                while (v14 < 6) {
+                    v2, v1 = m2((s3.b % (-4)), v14 << 14);
+                    a_A3[if (((a_G3 / ((v0 & 3) + 1)) == v14)) { 5 } else { 0x19 }] |= ((s3.a == v2) && (v0 < a_K4));
+                    v14 += 0x1;
+                }
+            }
+            {
+                var v15 = 0;
+                while (v15 < 7) {
+                    switch ((a_A0[v15] & 15)) {
+                        case 0: {
+                            a_G1 += (a_G0 - a_A1[s3.c <= u8]);
+                            a_G3 = (3 >>> 53);
+                        }
+                        case 1: {
+                            a_G2 -= 0x8000000000000000;
+                        }
+                        case 2: {
+                            a_G0 |= v2 + v1;
+                            v1 = if ((v15 < a_A2[(syscall(N3, -1) & 0x1f)])) { ((10 >>> 46) ^ 1000000007) } else { 13 };
+                        }
+                        case 3: {
+                            a_G0 -= g1<i32>(a_K3 & 31, 128);
+                        }
+                        case 4: {
+                            a_G3 *= (v15 == a_G3);
+                        }
+                        case 6: {
+                            a_G2 += v0 >>> syscall(N1, 1, &NL, 3);
+                        }
+                        case 7: {
+                            a_G1 ^= v1;
+                        }
+                        case 8: {
+                            a_G1 ^= g1<i64>(6 & 31, v1);
+                            v2 = v1 % ((v0 & 7) | 1);
+                        }
+                        default: {
+                            a_G2 -= (65536 | v15);
+                        }
+                    }
+                    var b16: i16[16];
+                    for v32 in 0..16 { b16[v32] = v32 * 0x8 + 129; }
+                    v2 |= (a_f0(v2, s3.e) & (if ((10 - 0xf)) { s3.c } else { 3 }));
+                    v15 += 1;
+                }
+            }
+        }
+        case 2, 7, 6, 3: {
+            var h33 = &a_f4;
+            callptr(&a_f0, (v1 == 14), (load64(&u8) * a_G3));
+        }
+    }
+    {
+        var v34 = 0x0;
+        while (v34 < 3) {
+            v34 += 1;
+            v0 = ((if ((s3.a >= a_A1[1])) { ((-17) | 0xe4) } else { 13 }) == (15 / (-72057594037927936))) || (((~s3.b) / (0x8000000000000000)) >= ((0 - 20) && syscall(N3, -1)));
+        }
+    }
+    switch (((v0 & 31) - 2)) {
+        case -2: {
+            if (mQ(a_K0, a_G3).a != v2) {
+                break;
+            }
+        }
+        case 2, 20: {
+            if (v0 == v2) {
+                return ((load64(if ((0x94 / (0x8000000000000000))) { &a_A3 + 9 * 8 } else { &a_A3 + (v2 & 31) * 8 }) == load64(&u10 + 8)) || 1152921504606846976, (a_A0[6] >= v2), v1);
+            }
+            var h35 = &a_f4;
+        }
+        case -1: {
+            {
+                var v36 = 4;
+                for v37 in -3..v36 {
+                    {
+                        var v38 = 0x3;
+                        for v39 in 0x0..v38 {
+                            var v40 = (if ((a_G0 & s3.e)) { mQ(v36, atomic_load(&v2)).a } else { (0x7 >>> (v37 & 15)) });
+                        }
+                    }
+                    if ((v36 - (if (v37) { v0 } else { ((0 - 6) >> 0x36) })) == (v0 / 0x11)) {
+                        a_A2[((v0 - v1) & 31)] ^= (v37 - v1 + 0x30f467f3a72fd8d9 * s3.d);
+                    }
+                }
+            }
+            a_A1[(u8 < load64(&u8 + 8)) + 0x6] = mP(3, a_G2).b;
+        }
+        case 9, 0: {
+            if (fncall2(&a_f1, v1, v0) == v1) {
+                break;
+            }
+            defer {
+                v0 = (v0 + 15);
+            }
+        }
+        case 29, 22, 10, 1: {
+            for (var v42 = 1; (v42 < 2); v42 = v42 + 0x1) {
+                a_A3[((v42 == v2) & 31) / (((if ((v42 < v1)) { (3286740500079963111 * 5) } else { ((36 >> 0x23) << 0x1c) }) & 7) | 1)] |= (((s3.e <= v1) || (!576460752303423489)) + ((a_A1[v42 * 6 + v42] >= v0) && a_K2));
+                {
+                    var v43 = 73;
+                    for v44 in 0x0..v43 {
+                        var s45: P = mP((s3.c * v2), syscall(N1, 1, &NL, 0x5) == u10);
+                    }
+                }
+            }
+        }
+        case 3, 4, 5, 6: {
+            var v47 = (if (((s3.b || (v0 == a_A3[24])) != v1)) { mP(s3.a, a_A3[(a_G1 & 31)]).a } else { ((255 / 262144) ^ 1) });
+        }
+    }
+    return (((v0 && (v2 <= v0)) ^ ((a_G3 <= v0) && (a_G1 > 0x1ffffff))), mQ(a_G2, load64(&a_A3 + (39 & 31) * 8)).a >> 42, bp(&v2, ((81985529216486895 * (-32768)) << 44)));
+}
+fn a_f8(v0, v1: u8, v2): i64 {
+    var u3: u128 = g1<i8>(v2 & 31, a_G3);
+    store64(&u3 + 8, 0x0);
+    var u5: u128 = syscall(N1, 1, &NL, (a_K1 & 0x7));
+    store64(&u5 + 8, 0xffffffffffffffff);
+    switch ((((!v0) & 0x7) - 0x1)) {
+        case -1, 2: {
+            var v7, v8 = m2(g1<i64>(v1 & 31, 0xfffff80000000000), a_G1);
+            var v9 = (a_G2 ^ v1) / (((2622604961248343203 < v2) & 7) | 0x1) * ((v8 + 0xfffffffffffffff0) * v8);
+        }
+        case 1: {
+            var u10: u128 = u5;
+        }
+        case 0: {
+            if (load64(&u5 + 8)) {
+                break;
+            }
+        }
+        case 3: {
+            var h12 = &a_f1;
+            h12 = &a_f1;
+        }
+        case 4: {
+            atomic_store(&a_G0, ((v2 + syscall(N1, 1, &NL, (v0 & 7))) <= 15) || ((v2 | v1) >= a_G1));
+        }
+    }
+    a_G1 %= -1;
+    a_A1[u5 < (225 % (0x8000000000000000))] -= (syscall(N3, -1) < v1) && v2;
+    switch (((a_f5(mQ(v2, load8(&a_A1 + (((-1024) & 7) / ((4294967297 & 7) | 1)))), v0, &a_A0, v2) & 0x7) - 0x3)) {
+        case 1, 2: {
+            {
+                var s13: P = mP((v1 / (syscall(N3, -1) | 1)), (v0 < v2));
+                var v15 = hP(a_f2((v0 <= 35184372088833), s13, a_f2(v1, mP(a_G1, a_G1), mP(v0, 1), mS(load64(&u3 + 8), a_G3), mS(140737488355329, a_A0[(v2 & 7) % ((v2 & 0x7) | 0x1)]), mQ(-17, v0), v0), a_f6(), mS(v1, v2), mQ(load64(&u3), v0), (v2 >> load16(&a_A2 + ((v2 & 31) / (((-1024) & 0x7) | 1)) * 2))));
+                a_G3 ^= v15;
+                a_G3 += hP(s13);
+            }
+            v2 = ((v0 + a_G1 + (0x71 ^ 65535)) * v1);
+        }
+        case -1, -3, -2, 3: {
+            var v16 = (((load64((&a_A0 * 2 + ((a_G0 & 7) % ((load64(&u5) & 7) | 1)) * 16) / N2) + a_A0[(v2 & 7)]) & 0x7) | 1);
+            defer {
+                a_G3 += a_A0[(v1 & 7) % ((v2 & 7) | 0x1)] + a_G3;
+            }
+        }
+        case 0: {
+            a_G3 ^= (((!16) && v0) + (v1 >>> 0));
+            var v18 = a_f2(u5 >= u3, mP((if ((a_G1 > load64(&u3 + 8))) { (5 + 0x1b42d40778cbd8d0) } else { 3 }), u3 < u5), mP(a_A0[(v1 & 7)] * a_G3, (v2 % (v2 | 0x1))), a_f6(), mS(v0 / ((a_A0[(u3 == u5) + 6] & 127) + 1), (v1 + a_G0)), mQ((if ((!3494982984137251078)) { ((-16) | 209) } else { 8 }), (load8((&a_A1 * 2 + (a_G3 & 7) * 2) / N2) == v1) || (v0 < v1)), (mP(atomic_load(&a_G1), v2).b << 4)).a;
+        }
+        case 4: {
+            defer {
+                v2 += (if ((atomic_load(&v0) >= a_A0[((load64(&u3 + 8) > v1) || 932868960683883461) + 0x2])) { ((1125899906842625 + 9) + 10) } else { 11 });
+            }
+            u5 = g1<i32>((load64(if (((0x7 % 0x1000000000000) != v1)) { &a_A3 + (if ((v2 == atomic_load(&a_G0))) { (a_G1 & 0x1f) } else { (a_A2[6] & 31) }) * 8 } else { &a_A3 + ((0 - 8796093022208) & 31) * 8 }) / ((v0 & 7) | 1)) & 31, (load64(if ((-0x800000000000001)) { &a_A3 + ((v2 & 31) % ((a_A1[6] & 7) | 1)) * 8 } else { &a_A3 + (0xc & 31) * 8 }) % 15));
+        }
+        default: {
+            v1 &= ((load64((&a_A0 * 2 + ((a_A2[28] > u5) + 2) * 16) / N2) > a_G3) || (v1 == v2)) / 1152921504606846976;
+        }
+    }
+    var h20 = &a_f0;
+    return a_A3[21];
+}
+fn a_main(): i64 {
+    ck(a_f0(0x10, 131072));
+    ck(a_f0(12, -32768));
+    ck(a_f1(155, 1));
+    ck(a_f1(187, 0x8000000000000000));
+    ck(hP(a_f2(11, mP(1152921504606846977, 9), mP(2488142421173855830, 0xe), mS(-12, 0x80000000), mS(-281474976710656, 0x34d5039d28c0ef1f), mQ(3098314072506217442, (0 - 13)), 0xa)));
+    ck(hP(a_f2(0xe5a1f7e2b98733b, mP(-536870912, 4432442609559107237), mP(-33554432, 65535), mS(4611686018427387904, 0xe2), mS(0x2000000000, (0 - 2147483649)), mQ(2251799813685248, 0x157a359e8233580), 0xe)));
+    ck(hP(a_f2(0x3ffffffffff, mP(0xba, -30), mP(1, 0x72), mS(36028797018963967, -70368744177664), mS(-33554432, 3), mQ(2147483648, 0xffffffffffffffe0), 80)));
+    ck(a_f3());
+    ck(a_f3());
+    ck(a_f4(16, 12, 62, 440453447463412284));
+    ck(a_f4(0x5555555555555555, 276, 4398046511104, 8796093022209));
+    ck(a_f5(mQ(-1073741824, 3112650402164014690), 2980253537065750424, &a_A0, 0x8000000000000000));
+    ck(a_f5(mQ(-288230376151711744, 8589934593), 0xc, &a_A0, 0x10b));
+    ck(a_f5(mQ(0xffffffffffffffdc, 15), -7, &a_A0, 14));
+    ck(hS(a_f6()));
+    ck(hS(a_f6()));
+    { var p, q, r = a_f7(0, 1000000007, 10, mS(0x1, 7)); ck(p * 7 + q * 3 + r); }
+    { var p, q, r = a_f7(-33, 8, 0x100000000, mS(68719476735, 0xb)); ck(p * 7 + q * 3 + r); }
+    { var p, q, r = a_f7(0x2, 4, 0xf2, mS(-30, 64)); ck(p * 7 + q * 3 + r); }
+    ck(a_f8(-9, 9, 15));
+    ck(a_f8(0x1e956c1c6f35261d, (0 - 8), 5));
+    ck(a_f8(0xfffffff800000000, 4555436815463760385, -4));
+    ck(a_G0);
+    ck(a_G1);
+    ck(a_G2);
+    ck(a_G3);
+    var h = 0;
+    h = 7; for i in 0..8 { h = h * 31 + a_A0[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + a_A1[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + a_A2[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + a_A3[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(a_F0[i]); } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(a_F1[i]); } ck(h);
+    return 20;
+}
+var a_E: i64[32] = {
+    0x0000000000000010, 0x000000000000000c, 0x000000000000cb19, 0x000000000000cb19,
+    0x2287a8596ca5e65c, 0xfffffffffe02ffd9, 0x0000000000000133, 0x0000000000000000,
+    0x0000000000000000, 0xffffffffffffff01, 0x0000007ffffffffc, 0x0000000000000001,
+    0x0000000000000001, 0x0000000000000001, 0x04097cca57baffe0, 0x04097cca57baffe0,
+    0x000000000000000a, 0x0000000000028003, 0x00000000000000f2, 0x0000000000000000,
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+    0xfffffffffffffffc, 0x0000000000000000, 0x0000056e0ddf0907, 0x00000b5114c7df4e,
+    0x0f0ba4da750bb091, 0x87a2f7e693e0e207, 0xba09a16e0ddf0907, 0x7d5c596e0ddf0907
+};
+
+# wide:298
+var b_G0 = 0;
+var b_G1 = 276;
+var b_G2: i16 = 70;
+var b_G3 = 32;
+var b_G4 = 128;
+var b_G5 = 82;
+const b_K0 = -134217728;
+const b_K1 = -6;
+const b_K2 = 8;
+const b_K3 = -9007199254740992;
+const b_K4 = 288230376151711744;
+var b_A0: i64[16];
+var b_A1: i8[64];
+var b_A2: i32[32] = { 0, -6338157, -20165, 7217, 0, -3463, 0, 21923, 0, -556302075, 48, -13441734, -7834596, 15, -381815691, 0, -2533, 2753, 9955, 196, -7610, 4292, -1315605, 0, -96, -97154273, 327104295, -226, -30506, 913, -500, -147 };
+var b_A3: u64[64] = { -374412987, 23, 0, 0, 502298177, 0, 56961978, -403, 15856767, 0, 0, 30436289, 165 };
+var b_A4: u16[32];
+var b_A5: u16[16] = { 0, 888, 59226, 13594, 50442, 59672, 10130, 60625, 19529, 1259, 14236 };
+var b_F0: f64[16] = { -43.75, -76.375, -11.5625, -14.8125, 26.625, -67.8125, 56.8125, 39.75, -77.6875, 67.9375, 116.875, 8.5625, 49.6875, 104.1875, 66.8125, 31.0 };
+var b_F1: f64[8] = { -26.0625, 114.125, 45.125, 3.625, -107.1875 };
+var b_S0 = S { 11, -420, 71, 46627, 41 };
+var b_S1 = S { 13, -424, 98, 19459, 55 };
+#inline
+fn b_f0(): i64 {
+    var u0: u128 = 0x5;
+    store64(&u0 + 8, -1);
+    var u2: u128 = (b_G0 ^ b_G1);
+    store64(&u2 + 8, 0);
+    b_S1.c += b_G0;
+    return (b_G0 / b_K3);
+}
+fn b_f1(s0: P, v2): (i64, i64, i64) {
+    s0.b -= fi(245.375);
+    {
+        var v4 = 5;
+        for (var v3 = 0x0; (v3 < v4); v3 = v3 + 1) {
+            var s5: Q = mQ((!7), b_G1 - b_G0);
+        }
+    }
+    var r6 = &v2;
+    for v7 in 2..0xa {
+        b_S0.b = (bp(&v2, s0.a) < mQ(v2, b_S1.b).a) || ((((v7 > v2) && (0.5 != b_F1[0x4])) * ((0x80000000 - 104) | 9007199254740993)) <= (if ((b_F0[v7 / ((v7 & 7) | 1)] > b_F1[0x5])) { v7 } else { 7 }));
+        {
+            var v8 = 0;
+            do {
+                v8 += 1;
+                if (!(0x7fff << 21)) {
+                    break;
+                }
+            } while (v8 < 4);
+        }
+        {
+            v2 = ((0 % 20) * 71);
+            v2 = 0x5f;
+        }
+    }
+    for (var v9 = 0; (v9 < 0xc); v9 = v9 + 4) {
+        var r10 = &v2;
+    }
+    {
+        *r6 = 0x9b;
+        var v11 = v2;
+        *r6 = (72057594037927936 | (0x8000000000000000));
+        b_G0 ^= v11;
+    }
+    atomic_store(&b_G1, (0xe >>> (v2 & 31)) - (b_S1.c % (0 - 1125899906842624)));
+}
+fn b_f2(v0, v1): i64 {
+    var v2 = ((v1 & 7) | 1);
+    var v3 = 0;
+    for v4 in 0x0..0x40 {
+        b_A1[v4 / v2] = (v4 + v0);
+        v3 ^= b_A1[v4 % v2];
+    }
+    return v3;
+}
+#regalloc
+fn b_f3(v0: u16, s1: P, x3: f64): i64 {
+    s1.b ^= v0;
+    var s4: S = mS(b_A2[(v0 & 0x1f) / ((v0 & 0x7) | 1)] / 1, (-v0));
+    if ((v0 > load64(&b_A0 + (syscall(N3, -1) & 15) * 8)) && (b_G4 >= 65536)) {
+        return (g1<i16>(s1.a & 31, v0) > (v0 - b_A4[(0xe & 31)]));
+    }
+    return v0;
+}
+#regalloc
+fn b_f4(x0: f64, v1, v2, v3): Q {
+    var u4: u128 = b_A5[35184372088832 || b_S0.e] << (v3 & 7);
+    store64(&u4 + 8, -1);
+    var u6: u128 = (v1 >= v2);
+    store64(&u6 + 8, 0);
+    for (var v8 = 0; (v8 <= 0x5); v8 += 0x2) {
+        store16(&b_A4 + (syscall(N3, -1) & 31) * 2, v2);
+        x0 *= 465.5;
+        for (var v9 = 0x2; (v9 >= 0); v9 -= 1) {
+            {
+                var s10: P = mP(g1<i64>(syscall(N3, -1) & 31, b_A4[u6 == 0x1]), (v1 + 0xf));
+                var v12 = b_f3(v1 / ((load16(&b_A4 + (v9 * 1 + v9) * 2) & 0xff) + 1), s10, f64_from(v2));
+                b_G1 ^= v12;
+                b_G1 += hP(s10);
+            }
+        }
+    }
+    if (((-0xffff) < (b_S0.e > v3)) >= (~b_S0.d)) {
+        switch ((b_S1.c & 0x3)) {
+            case 3, 2, 0, 1: {
+                var u13: u128 = u6;
+                var h15 = &b_f0;
+            }
+        }
+        if ((b_G0 == v2) || (-16)) {
+            return mQ((b_G0 + v1), v2 / (v3 | 0x1));
+        }
+        var u16: u128 = v2;
+    } else {
+        b_G3 %= -4398046511104;
+        var u18: u128 = (mP(v2, 0xe).b / (((b_A1[23] << 49) & 255) + 1));
+        v2 |= (((2871810594954350436 & (-39)) + -37) != b_S1.c) || (syscall(N1, 1, &NL, 0x0) <= v2);
+    }
+    var v20 = ((11 & 7) | 1);
+    switch (((b_G5 < v3) & 15)) {
+        case 0: {
+            v2 -= (-0x400);
+            b_G4 &= (b_S0.c | b_S1.d);
+        }
+        case 1: {
+            return mQ(b_A2[v20], 0x7fffffff);
+        }
+        case 2: {
+            b_G0 &= (v3 << 0x3);
+        }
+        case 3: {
+            return mQ(b_S1.b, v1);
+        }
+        case 4: {
+            b_G3 = b_K4 % ((b_A5[v20] & 0x3f) + 1);
+        }
+        case 5: {
+            b_G4 = mQ(v20, v20).a;
+        }
+        case 6: {
+            b_G5 = v1;
+        }
+        case 7: {
+            b_G0 = syscall(N1, 1, &NL, v20);
+        }
+        case 8: {
+            v1 &= fb(x0);
+        }
+        case 9: {
+            v2 -= (v20 << (v1 & 31));
+        }
+        default: {
+            b_G0 = fb(1.0);
+        }
+    }
+    if (x0 <= x0) {
+        for (var v21 = 0; (v21 <= 3); v21 += 4) {
+            var s22: S = mS(b_f0(), (16 > 10));
+            var u27: u128 = u4;
+        }
+        b_F0[((v20 + load64((&b_A3 * 2 + ((u6 > u4) + 0x24) * 16) / N2)) & 15)] /= (-x0);
+    }
+    return mQ(((b_A5[(b_S0.c & 0xf)] * v1) * (load64(&u6) & v2)), (0x100000000 & 0x7));
+}
+#inline
+fn b_f5(): P {
+    var u0: u128 = b_G2 << 49;
+    store64(&u0 + 8, 0);
+    var u2: u128 = (!b_G2);
+    store64(&u2 + 8, 1);
+    var u4: u128 = (syscall(N3, -1) - (0xe2 ^ b_G1));
+    var v6 = ((if ((b_G3 < b_S1.d)) { (-17592186044416 >>> 51) } else { (0x3 >>> 58) }) ^ b_G0) / 131072;
+    return mP(load16(&b_A5 + ((b_A1[(atomic_load(&b_G1) & 63)] < u0) + 6) * 2), g1<i64>((b_S1.d & b_G5) & 31, (b_G4 - b_G0)));
+}
+fn b_f6(v0): (i64, i64) {
+    var b1: u32[8];
+    for v9 in 0..8 { b1[v9] = v9 * 7 + 0x8; }
+    switch (((b_S0.d % b_K1) & 31)) {
+        case 3, 6: {
+            for (var v10 = 0; (v10 < 3); v10 = v10 + 1) {
+                if (-20 / ((b_S1.c & 0x3f) + 1)) {
+                    continue;
+                }
+            }
+            var u11: u128 = ((b_G4 != v0) + ((v0 < atomic_load(&v0)) || (v0 > 17592186044416)));
+        }
+        case 15: {
+            v0 = ((g1<i16>(b_G3 & 31, 7) ^ atomic_fetch_add(&v0, b_K2)) * ((v0 >> 16) * (!v0)));
+            var u13: u128 = 11 / 0x8;
+        }
+        case 18, 0: {
+            for (var v15 = 5; (v15 > -1); v15 -= 0x1) {
+                for v16 in 0..((atomic_load(&v0) >> (syscall(N3, -1) & 31)) & 0x7) {
+                    var v17 = (if (((b_G1 != v16) || ((b_A2[((v0 < 0) && (0xd != b_A5[(v16 & 0xf) / ((v15 & 7) | 1)])) + 9] - b_G3) >= b_G0))) { ((1 * 170) | 8589934591) } else { ((v15 == b_G1) + fncall0(&b_f0)) });
+                    b_A1[if ((!(-b_A3[v15]))) { v15 } else { v16 }] = fb(((b_F1[v15 + 0x1] - 32.25) + (b_F1[(b_S1.b & 7)] + 1048576.0)));
+                    b_S1.a = (b_f3((0x7ffff * 16), mP(b_A2[25], b_A2[v15 + 22]), f64_from(b_G2)) ^ ((v17) << 33));
+                }
+                for v18 in 0..((v15 >>> b_S1.d) & 0x7) {
+                    {
+                        b_A1[syscall(NP, NA, &PB, 0) + 7] = v18;
+                        cl();
+                    }
+                    {
+                        b_A1[syscall(NP, NA, &PB, 0) + 0x26] = v15;
+                        cl();
+                    }
+                    var b19: i16[16];
+                    for v35 in 0..16 { b19[v35] = v35 * 0x7 + 16; }
+                }
+                b_A5[15 - v15] = (((if ((b_F1[((!v15) || (b_F1[(v0 > v0) || (b_F0[(v0 & 0xf)] != 356.125)] <= b_F0[v15 * 2 + v15])) + 1] <= b_F1[if ((65536 << 59)) { 5 } else { 0x5 }])) { ((0 - 2147483648) ^ 0x4) } else { (0x243b581e19bc71df - 949809687753323688) }) ^ (0x5 % (-1048576))) % (((b_K3 > (if ((b_A1[v15 || (load16(&b_A5 + (0xf - v15) * 2) != b_S0.a)] != b1[if ((v15 != b_G0)) { v15 } else { v15 }])) { 3 } else { ((0 - 26) % (-20)) })) & 7) | 1));
+            }
+        }
+        case 14: {
+            var s36: P = mP(b_S0.e >>> 33, (!v0) || (v0 <= v0));
+            v0 >>>= 0x10;
+        }
+        case 5, 4: {
+            var u38: u128 = (9 + -4503599627370496);
+        }
+        case 30, 20, 11, 16: {
+            v0 %= (((b_S1.d | b_S1.e) & 0x7) + 1);
+        }
+        default: {
+            b_A3[((b_G0 >> 10) & 0x3f)] = ((b_S1.e / 2) > v0) * (v0 - (b_K2 * load64(if (((v0 < v0) && (-1 > b_G1))) { &b_A3 + (((atomic_load(&b_G4) != 0x128) && (!(-15))) + 37) * 8 } else { &b_A3 + (b_G1 & 63) * 8 })));
+            for (var v40 = 0; (v40 < 2); v40 += 1) {
+                {
+                    var v41 = 5;
+                    for v42 in 0x2..v41 {
+                        var v43 = (g1<i16>((v41 | 11) & 31, (b_A0[if ((!v42)) { 14 } else { 0xd }] << 0x5)) - mS((b_G3 % (-8)), b_f5().b).b);
+                    }
+                }
+            }
+        }
+    }
+    if ((bp(&v0, b_K0) | bp(&v0, b_G5))) {
+        v0 %= 1;
+        var s44: Q = b_f4((b_F1[(v0 & 0x7) / ((b_K4 & 0x7) | 1)] / 475.375), b_A2[29] - b_S0.c, syscall(N1, 1, &NL, (0x8 & 0x7)), v0 - v0);
+    } else {
+        var p45: *u16 = &b_A4;
+    }
+    defer {
+        v0 &= v0 * v0;
+        v0 |= (b_A5[((v0 != -2147483649) && (b_G0 >= b_S0.b)) + 0] & v0);
+    }
+    v0 = mS(((b_S1.a % 1152921504606846976) % (-16777216)), (65535 + 0xc)).d;
+    var v47 = (g1<i16>((atomic_load(&b_G1) % ((v0 & 3) + 1)) & 31, g1<i8>(b_G1 & 31, 10)) > (-(b_G3 >>> (v0 & 0xf))));
+    b_S1.e -= (((v0 <= v0) && (!v47)) | (0x3a32c4295ab65b64 > b_S0.a));
+    b_A0[((b_S0.b / ((load64(if ((v47 == v47)) { &b_A3 + (0x3b9aca07 & 63) * 8 } else { &b_A3 + (v0 & 63) * 8 }) & 7) | 1)) & 15) / (((b_S1.b - load32(&b1 + (((v47 == b_G5) || (!syscall(N1, 1, &NL, 0x6))) + 3) * 4)) & 7) | 1)] = (v0 / (((b_S0.c % ((v47 & 0x7) | 1)) + (if ((15 >= b1[(v47 & 7)])) { 123 } else { -37 })) | 1));
+    return (g1<i16>(v0 & 31, v0), atomic_cas(&v0, v0, v0 / 0x80000000000));
+}
+fn b_f7(): P {
+    var b0: u32[8];
+    for v8 in 0..8 { b0[v8] = v8 * 7 + 0x0; }
+    defer {
+        b_G2 = bp(&b_G0, b_G3);
+    }
+    if (((b_S1.c * 281474976710656) & (b_G3 >= b_G3))) {
+        if ((b_F1[4] - b_F0[3]) >= b_F1[5]) {
+            return mP((if ((!67)) { b_G5 } else { b_G5 }), (576580439142639825 ^ b_G0));
+        }
+    }
+    for (var v10 = 0; (v10 <= 14); v10 += 3) {
+        switch (((3738725135047332427 * b_A2[31 - v10]) & 3)) {
+            case 0: {
+                {
+                    var v11 = 0;
+                    while (v11 < 4) {
+                        v11 += 1;
+                        var v12 = (if ((((b_S0.a > v10) || (b_G4 == b_G5)) != b_K2)) { 80 } else { (0x10000001 % 0x40000000) });
+                    }
+                }
+                var u13: u128 = v10;
+            }
+            case 1, 2: {
+                var u15: u128 = bp(&b_G0, (b_S0.e / 0x14));
+            }
+            case 3: {
+                var u17: u128 = (-15 - 3);
+                b_G1 = (b_G2 | ((2 * b_S1.b) * (b_G1 + v10)));
+            }
+        }
+    }
+    b_F0[4] /= f64_from((b_G4 >> (2091546978008469993 & 0xf)));
+    return b_f5();
+}
+fn b_main(): i64 {
+    ck(b_f0());
+    ck(b_f0());
+    ck(b_f0());
+    { var p, q, r = b_f1(mP(524287, 12), 0x1ffffffffffffff); ck(p * 7 + q * 3 + r); }
+    { var p, q, r = b_f1(mP(1, -268435456), -23); ck(p * 7 + q * 3 + r); }
+    ck(b_f2(524289, 0x20000000));
+    ck(b_f2(4, 4));
+    ck(b_f3(-8, mP(14, 524288), -186.875));
+    ck(b_f3(32, mP(0xba, -40), 196.75));
+    ck(b_f3(0x8, mP(-1, 32768), -128.75));
+    ck(hQ(b_f4(102.875, -28, -23, -2147483648)));
+    ck(hQ(b_f4(100.875, 562949953421311, 18014398509481985, 0xc)));
+    ck(hQ(b_f4(-33.25, 0x42, 236, 0x8000000001)));
+    ck(hP(b_f5()));
+    ck(hP(b_f5()));
+    ck(hP(b_f5()));
+    { var p, q = b_f6(1612297519320524081); ck(p * 7 + q); }
+    { var p, q = b_f6(2); ck(p * 7 + q); }
+    ck(hP(b_f7()));
+    ck(hP(b_f7()));
+    ck(b_G0);
+    ck(b_G1);
+    ck(b_G2);
+    ck(b_G3);
+    ck(b_G4);
+    ck(b_G5);
+    ck(b_S0.a + b_S0.b * 3 + b_S0.c * 5 + b_S0.d * 7 + b_S0.e * 11);
+    ck(b_S1.a + b_S1.b * 3 + b_S1.c * 5 + b_S1.d * 7 + b_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..16 { h = h * 31 + b_A0[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + b_A1[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + b_A2[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + b_A3[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + b_A4[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + b_A5[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(b_F0[i]); } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(b_F1[i]); } ck(h);
+    return 2;
+}
+var b_E: i64[36] = {
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000014, 0x000000000000fff8,
+    0x0000000000000020, 0x0000000000000008, 0xffffffffffffffe4, 0x000000003b13b13a,
+    0x0000000000000042, 0x000000000000eeab, 0x000000000000eeab, 0x000000000000eeab,
+    0x000000000000015f, 0x000000000000015f, 0x000000000000ee99, 0x000000000000ee27,
+    0x000000000000004c, 0x0000005fcaf18626, 0x000000000000002c, 0x0000000000000020,
+    0x0000000000000080, 0x0000000000000052, 0x000000000004fe29, 0x000000000002135b,
+    0xce1c595234a51207, 0x9ba58a756217cd89, 0x96a9d49a325eaa65, 0xf99020f473b49bc3,
+    0x64a9b2e470e62407, 0xc0ecc6540f7eb2f2, 0x8c64755234a51207, 0x052ca16e0ddf0907
+};
+
+# wide:201
+var c_G0 = 4097016902230721147;
+var c_G1: u16 = 0;
+var c_G2 = 226;
+var c_G3 = 48201085100656634;
+const c_K0 = -1096639667665;
+const c_K1 = 7;
+const c_K2 = -16384;
+const c_K3 = 17179869184;
+const c_K4 = 128;
+var c_A0: i64[64];
+var c_A1: i64[8] = { -284473003, 105533173, 11, 222, 0, 15238, 0, -15 };
+var c_A2: u8[8];
+var c_A3: i16[16] = { -14052, 2490, 24528, 26829, 6517, -23440, 11515, 0, 0, 5073, -28317, -30, 9978, 27530, -23912, -18 };
+var c_F0: f64[8] = { 72.375, -115.375, 112.8125, -125.0, 7.5625, -47.3125 };
+var c_F1: f64[8] = { -42.4375, 103.25, -14.375, -4.0625, -108.1875, 25.9375, -60.375, 98.0 };
+var c_S0 = S { 10, 381, -1, 54081, 92 };
+var c_S1 = S { 1941065186587546408, 26, -105, 31730, 71 };
+fn c_f0(v0, p1: *i64): i64 {
+    var u2: u128 = ((0 - 4294967296) - v0);
+    store64(&u2 + 8, 0);
+    var u4: u128 = (c_G1 >= v0) || (c_F0[(c_A1[if ((c_S1.c < c_K0)) { 6 } else { 1 }] & 7)] < c_F0[0x0]);
+    store64(&u4 + 8, 0);
+    atomic_store(&v0, syscall(N3, -1));
+    {
+        var v7 = 5;
+        var v6 = 0;
+        while (v6 < v7) {
+            if ((if ((v7 >= c_K2)) { ((13 % 0x123456789abcdef) * 10) } else { 128 }) <= c_G3) {
+                var b8: u16[8];
+                for v16 in 0..8 { b8[v16] = v16 * 0x7 + 0x8000000000000000; }
+                var v17 = (if ((c_G1 * (0 - 512) == 5)) { ((0xc ^ 5) - -64) } else { bp(&v0, 0x8000000000000000) });
+            } else {
+                v0 <<= 36;
+            }
+            v6 += 0x1;
+        }
+    }
+    if (!((1 | v0) / ((((v0 != atomic_load(&c_G3)) && (load64(&u4) >= load64(&u2))) & 7) | 0x1))) {
+        if ((v0 > v0) || c_S0.b) {
+            return (v0 != 0x3caa58f9e03476d8) >>> (0x3 & 63);
+        }
+    } else {
+        v0 = bp(&v0, (v0 / (0xffffffff7fffffff) >> ((v0 - v0) & 0xf)));
+        v0 |= (syscall(N3, -1) << 0x33) + c_A0[20];
+    }
+    for v18 in 0x0..0x1 {
+        {
+            var v20 = 4;
+            var v19 = 0;
+            while (v19 < v20) {
+                v19 += 1;
+                for (var v21 = 0; ((v21 <= 6) && ((if ((p1[v19 / v19] == v21)) { c_A3[if ((c_K0 >= c_G3)) { 4 } else { (c_S1.e & 0xf) }] } else { (-34 / 10) }) < p1[(syscall(N3, -1) & 7)])); v21 += 0x1) {
+                    var b22: u16[8];
+                    for v30 in 0..8 { b22[v30] = v30 * 8 + -25; }
+                    c_S0 = mS(c_G2 / ((v19 & 7) | 1), v0 + v19);
+                }
+                v0 /= 6148914691236517205;
+                c_G0 %= 0x8000000000000000;
+            }
+        }
+        switch ((((!*(p1 + v18))) & 15)) {
+            case 0: {
+                v0 += fi(c_F1[(c_G1 & 0x7) % ((c_K2 & 0x7) | 1)]);
+            }
+            case 1: {
+                v0 = (c_G3 - v18);
+                c_G2 ^= v0;
+            }
+            case 2: {
+                c_G2 = (c_S1.a / ((274877906943 & 7) | 1));
+            }
+            case 3: {
+                v0 |= (v18 <= c_K3) || (!v18);
+            }
+            case 4: {
+                c_G1 &= (c_K3 / ((load64(&u4) & 7) | 1));
+            }
+            case 5: {
+                v0 -= mQ(load64(&u2), c_S1.d).a;
+            }
+            case 6: {
+                return (v18 * v0);
+            }
+            case 7: {
+                return (c_G1 >= p1[v18]);
+            }
+            case 8: {
+                v0 += mQ(c_A3[(v18 & 15)], c_S1.c).a;
+            }
+            case 9: {
+                c_G0 &= v18;
+            }
+            case 10: {
+                c_G3 -= (0xb - c_K4);
+            }
+            case 11: {
+                c_G0 ^= (load64((&c_A1 * 2 + (v0 & 0x7) * 16) / N2) + v0);
+            }
+            case 12: {
+                v0 = (0xe - 127);
+            }
+            default: {
+                v0 |= u2 > u4;
+            }
+        }
+        {
+            var v31 = 7;
+            for v32 in 0..v31 {
+                var s33: S = S { (!v0) || ((0x10 % 16384) << 53), (v31 / c_G2), (*(p1 + (c_G0 & 0x7)) & v0), c_G3, v32 };
+                switch (((fb(2.0) & 15) - 1)) {
+                    case -1: {
+                        v0 ^= (v31 + atomic_load(&c_G2));
+                        c_G0 = s33.a;
+                    }
+                    case 0: {
+                        c_G1 += bp(&v0, v0);
+                    }
+                    case 1: {
+                        v0 = (v18 ^ (-2048));
+                    }
+                    case 2: {
+                        v0 &= (p1[if ((c_G3 < v32)) { 0x7 } else { 0x3 }] != v0);
+                    }
+                    case 3: {
+                        v0 &= (c_S0.e * c_G3);
+                    }
+                    case 4: {
+                        v0 = v0 >> (c_A3[syscall(N1, 1, &NL, (c_A1[(c_G3 & 0x7)] & 0x7))] & 7);
+                    }
+                    case 5: {
+                        v0 ^= (12 + load64(&u2 + 8));
+                    }
+                    case 6: {
+                        v0 ^= (v31 + 0x8000000000000000);
+                    }
+                    case 7: {
+                        v0 = (c_F1[((!c_S1.e) && (!131072)) + 1] >= c_F1[7]) || (s33.c < load64(&u4));
+                    }
+                    case 8: {
+                        v0 ^= c_G3 + v18;
+                    }
+                    case 9: {
+                        c_G3 -= (v31 != c_S0.d) && (!load64(&u2));
+                    }
+                    case 10: {
+                        v0 &= atomic_fetch_add(&c_G3, syscall(N1, 1, &NL, 1));
+                        c_G1 += (0xe % (0 - 70368744177664));
+                    }
+                    case 11: {
+                        v0 = (v32 % load64(&u2 + 8));
+                    }
+                    default: {
+                        v0 -= ((0x1 | 2) & 7);
+                    }
+                }
+                switch ((((3156678771677374440 % ((c_G1 & 7) | 1)) & 0xf) - 0x3)) {
+                    case 0, -3, -2, -1: {
+                        var v38 = atomic_load(&c_G3);
+                    }
+                    case 1, 2, 12, 3: {
+                        var u39: u128 = (syscall(N3, -1));
+                    }
+                    case 5, 9: {
+                        c_A3[15 - v18] += ((c_G0 <= c_A3[v32]) % (g1<i16>(84 & 31, c_G3) | 1));
+                        var v41: i32 = (((s33.b | 16777215) % (((c_G3 >> (70368744177664 & 0x1f)) & 31) + 1)) < bp(&v0, (v32 % ((load64(&u4 + 8) & 15) + 1))));
+                    }
+                    case 4: {
+                        var b42: u16[8];
+                        for v50 in 0..8 { b42[v50] = v50 * 0x3 + 9; }
+                    }
+                    case 6, 7: {
+                        c_A2[syscall(N1, 1, &NL, 4)] = v18;
+                    }
+                }
+            }
+        }
+    }
+    var x51: f64 = (((405.625 + c_F0[(c_A3[0x1] & 0x7) % ((v0 & 7) | 1)]) - (c_F0[(v0 >= v0) || (35184372088833 > load64(&u4))] / c_F0[(v0 & 0x7)])) - c_F0[((0xe000000000000000) & 7)]);
+    var p52: *i16 = &c_A3;
+    return mQ(fi(c_F0[u2 < c_G2]), (0xa >>> 0x3)).a;
+}
+fn c_f1(v0, v1, s2: S): S {
+    s2.d += (load64(&c_A1 + ((load8((&c_A2 * 2 + (0 || (v0 != c_A0[0x14])) * 2) / N2) & 7) % ((c_A0[0x2] & 7) | 1)) * 8) | v0);
+    var u7: u128 = (12 >> 19);
+    store64(&u7 + 8, -1);
+    var u9: u128 = (atomic_load(&v0) & c_S1.d);
+    store64(&u9 + 8, 0x1);
+    store64(&u9 + 8, (c_G0 & atomic_load(&v1)));
+    var v11 = ((c_G2 < c_A1[(c_S0.b & 7) % ((load64(&c_A0 + (v0 & 63) * 8) & 0x7) | 1)]) || (v1 < v0)) % 4;
+    if (!((v11 | load64(&u7)) * (load64(&u9 + 8) - v1))) {
+        if ((v0 | v1)) {
+            return mS((c_A2[syscall(N1, 1, &NL, (v1 & 7))] / (0xfffffffffffffff5)), bp(&v1, -3));
+        }
+        var u12: u128 = ((u7 != v11) / (((0x100 + c_G0) & 0x7) | 0x1));
+        c_F1[6] = (((c_F1[u9 < u12] - c_F1[syscall(N1, 1, &NL, 5)]) * (429.25 * 178.625)) + (-(c_F1[(c_G2 & 7) % ((load64((&c_A1 * 2 + ((!c_S0.e) || (7 <= syscall(N1, 1, &NL, (v0 & 7)))) * 16) / N2) & 7) | 0x1)] + c_F0[0])));
+    }
+    c_F1[syscall(N1, 1, &NL, ((v1 != c_G1) & 7))] = (((c_F1[syscall(N1, 1, &NL, (c_S0.c & 0x7))] + 428.75) * (c_F0[(c_S1.a & 7)] * 91.375)) + c_F1[(u9 > load8(&c_A2 + (load64(&u9) <= u7))) + 2]);
+    c_F0[u7 <= u9] *= c_F0[0];
+    c_A3[syscall(N1, 1, &NL, (c_G3 & 0x7))] = v11;
+    return mS(c_S1.c, ((c_G0 + load64(&u7)) % (c_G1 | v0)));
+}
+fn c_f2(v0, v1): i64 {
+    var v2 = ((v1 & 7) | 0x1);
+    {
+        var v3 = 0x0;
+        while (v3 < 16) {
+            c_A0[((v3 + v0) & 15) / v2] += c_A3[v3];
+            v3 += 1;
+        }
+    }
+    return c_A0[(v0 & 7)];
+}
+fn c_f3(s0: S, v5, s6: P): i64 {
+    s6.a -= (c_S0.c - v5);
+    switch (((s6.a << (v5 & 7)) & 15)) {
+        case 5: {
+            c_G3 &= (v5 & (-16777216));
+        }
+        case 6: {
+            v5 ^= (v5 + v5);
+            c_G1 *= (v5 ^ v5);
+        }
+        case 2: {
+            c_G1 |= v5 && (!v5);
+        }
+        case 3: {
+            v5 |= v5 && (202.5 != 0.0);
+        }
+        case 4: {
+            c_G3 ^= (!v5);
+        }
+        case 1: {
+            v5 -= (v5 + v5);
+        }
+        case 7: {
+            return (c_A2[v5 || (c_A0[0x3a] <= v5)] ^ c_G1);
+        }
+        case 0: {
+            v5 ^= (12 == 212);
+        }
+    }
+    if (s0.b != (v5 + v5)) {
+        for v8 in -2..2 {
+            var v9: u8 = load64(if ((((!v8) || (!c_G1)) < v5)) { &c_A0 + 28 * 8 } else { &c_A0 + ((-29) & 63) * 8 });
+            var v10 = ((syscall(N3, -1) >> 0x24) | ((((0xffffffffffff8000 - 6) * (0 - 32)) == v9) && ((v5 * 536870912) != 0x4)));
+        }
+    }
+    return (c_A3[(c_G3 & 15)] >= (if (((c_K4 - v5) == s6.b)) { v5 - c_A1[6] } else { c_A1[(10 & 0x7) / ((v5 & 7) | 0x1)] }));
+}
+fn c_f4(v0, v1): i64 {
+    var u2: u128 = v0;
+    var u4: u128 = v1;
+    store64(&u4 + 8, 1);
+    var v6 = 0;
+    for (var v7 = 0; (v7 < 16); v7 = v7 + 0x1) {
+        u2 += (c_A3[v7] * v0);
+        u4 = u4 - u2;
+        c_A2[u2 < u4] += 0x1;
+    }
+    return (load64(&u2) ^ (load64(&u4 + 8) + load64(&u2 + 8)));
+}
+#inline
+fn c_f5(v0: u32, v1, p2: *i16): (i64, i64) {
+    var u3: u128 = (load64((&c_A0 * 2 + 0xd * 16) / N2) >> 45);
+    store64(&u3 + 8, 1);
+    var u5: u128 = (~v0);
+    store64(&u5 + 8, 0);
+    var r7 = &v1;
+    {
+        v1 = ((0x1 | 0x7fffffffffffffff) / 16777216);
+        var v8 = *r7;
+        v1 = 157;
+        c_G2 ^= v8;
+    }
+    return ((!c_f3(mS(c_S1.b, c_G2), c_S0.c, mP(c_A1[0x1], c_K1))), ((v1 - v0) * atomic_fetch_add(&c_G2, v0)));
+}
+#inline
+fn c_f6(v0, p1: *i16, v2, v3): (i64, i64, i64) {
+    var s4: P = mP((~v3), (v3 << 26));
+    var v6 = (-(c_G2 * atomic_load(&v2))) % ((s4.b & 7) | 0x1);
+    return (((0x1316827880206c55 + 0xd) >> (0x1d & 0x7)), ((v0 == c_S1.c) | fi(3.0)), (c_G2 * mP(v3, v0).b));
+}
+fn c_main(): i64 {
+    ck(c_f0(140737488355329, &c_A1));
+    ck(c_f0(1074585832329846522, &c_A0));
+    ck(hS(c_f1(0x8000000000000000, 12, mS(11, -19))));
+    ck(hS(c_f1(3014969150850040140, 16385, mS(3, 76))));
+    ck(c_f2(6, 81985529216486895));
+    ck(c_f2(0x8000000000000000, 2147483647));
+    ck(c_f2(4194304, 122));
+    ck(c_f3(mS(0xe000000000000000, 155851905108930455), 7, mP(1023, 3)));
+    ck(c_f3(mS(8, 7), 0x8, mP(257, 14)));
+    ck(c_f3(mS(0x200, -15), 2, mP(9, 0x7fffffffffff)));
+    ck(c_f4(-28, 0x8));
+    ck(c_f4(32767, 0x5));
+    { var p, q = c_f5(12, 0xbab1bb82e473974, &c_A3); ck(p * 7 + q); }
+    { var p, q = c_f5(-2199023255552, 5, &c_A3); ck(p * 7 + q); }
+    { var p, q, r = c_f6(6148914691236517205, &c_A3, 15, 11); ck(p * 7 + q * 3 + r); }
+    { var p, q, r = c_f6(0x400000001, &c_A3, 3, 0x8000000000000000); ck(p * 7 + q * 3 + r); }
+    ck(c_G0);
+    ck(c_G1);
+    ck(c_G2);
+    ck(c_G3);
+    ck(c_S0.a + c_S0.b * 3 + c_S0.c * 5 + c_S0.d * 7 + c_S0.e * 11);
+    ck(c_S1.a + c_S1.b * 3 + c_S1.c * 5 + c_S1.d * 7 + c_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..64 { h = h * 31 + c_A0[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + c_A1[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + c_A2[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + c_A3[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(c_F0[i]); } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(c_F1[i]); } ck(h);
+    return 44;
+}
+var c_E: i64[28] = {
+    0x0000000000000049, 0x0000000000000049, 0xfffffffffffffff4, 0xfffffffffffff906,
+    0x0000000000000000, 0xffffffffffffb5ef, 0xffffffffffff88c6, 0x0000000000000001,
+    0x0000000000000000, 0x0000000000000001, 0x000000000000125f, 0xffffffffffad8086,
+    0x60fe9bee061d7ad7, 0x690569260070d25c, 0x925b5a0322f4eaba, 0x04d82b2c073d9eca,
+    0x0000000000000001, 0x0000000000000000, 0x00ab3ea1ab36870c, 0x00ab3ea1ab3687fa,
+    0x000000000005cf37, 0x1af00c80c470f814, 0xe74717be601e690b, 0x94af1e216d0f2bf1,
+    0x0000057adda162c5, 0xe6f2fa2d3117a867, 0xa19aeaca0ddf0907, 0xa687f944bb5f0907
+};
+
+# wide:188
+var d_G0 = 1099511627777;
+var d_G1: i8 = 1;
+var d_G2 = 60;
+var d_G3 = 40;
+var d_G4 = 15;
+var d_G5 = 15;
+const d_K0 = 8796093022208;
+const d_K1 = 12;
+const d_K2 = 1;
+const d_K3 = 0x8000000000000000;
+const d_K4 = -68719476736;
+var d_A0: i64[16] = { 7805582, 30, 1, -27, 4034970, 52, 79911, 0, 286345275, -11, 79, -1269, 84, 0, -152, 0 };
+var d_A1: u64[32] = { -13162, 0, 3127, 968738, 1414, 20204, 179, 244, -1617, 52, -56960, 3516321, 3, 1680, 340331140, -175642, -12, 0, 14701945, -71865, 53484, 0, 977, 451, -42, 0, 2992 };
+var d_A2: u32[32] = { 134, 2435512, 1671454, 4294967288, 4294612606, 93868, 42680, 7080, 2, 309290, 0, 4294967293, 4294967047 };
+var d_A3: u64[64] = { 0, -368255125, -533, 23547672, -116, 0, -239922123, 1043150, -2031, 2804, 2958893, -103, 0, 20421075, 710, 112082, 1, 0, -7923, 32750631, 4, 0, -514, -2352874, 1064798504, 393, 53735, 111941, 115387984, 0, 123901451, 2988582, 3735, 572782904, -5566, 5649, -52, 27923343, 1054118444, 0, -3978, -4, 708153516, 0, 0, 0, -2, 116000654, 17 };
+var d_A4: u8[32];
+var d_A5: i64[32] = { -224175411, 0, -1657686, -127383, 0, 234045, 216, 43, 0, -29, 13, 1278860, -140197313, 0, 1150622, 6, 0, -3033407, -96091560, 0, 5541, 0, -3586374, 0, 61813, 0, 0, 781306 };
+var d_F0: f64[16] = { -114.5, 20.0625, -124.125, 78.0, -10.625, 85.6875, -119.9375, 60.125, 95.625, -113.25, 37.9375, 54.9375, -1.0, 110.125, -29.9375, 116.8125 };
+var d_F1: f64[8] = { 62.25, 124.9375, 19.5, -72.625, 64.5, 71.3125, 14.6875, 32.4375 };
+var d_S0 = S { 16, 66, 115, 44305, 25 };
+var d_S1 = S { -12, 24, 107, 12096, 45 };
+fn d_f0(x0: f64): f64 {
+    var u1: u128 = 10;
+    store64(&u1 + 8, 0x1);
+    var u3: u128 = g1<i8>(47 & 31, d_A5[3]);
+    store64(&u3 + 8, 0x0);
+    if (d_G1 >= bp(&d_G0, d_G5)) {
+        d_G2 += syscall(N3, -1) + d_G4 % d_K1;
+        var v5 = (if ((d_F1[(d_G4 & 7)] <= x0)) { (((0 - 29) ^ 9) * 0x8000) } else { ((0x10001 >>> 46) / 7) });
+        var u6: u128 = (((d_G3 <= v5) && (d_S0.a >= d_S1.c)) << 27);
+    }
+    var r8 = &d_G3;
+    var p9: *u64 = &d_A1;
+    d_G2 -= (if (((x0 != d_F1[(d_G3 & 7)]))) { ((6148914691236517205 & 57) / (0 - 1)) } else { (0x80 % (0 - 72057594037927936)) });
+    var u10: u128 = u3;
+    if ((2 - d_G0) / (((u1 <= load64(if ((d_G3 << 28 != d_G2)) { &d_A3 + 1 * 8 } else { &d_A3 + (81985529216486895 & 0x3f) * 8 })) & 0x7) | 0x1) == (d_G2 & d_G2)) {
+        defer {
+            d_G2 += ((!load32((&d_A2 * 2 + 14 * 8) / N2)));
+            d_G0 ^= (d_G2 >>> 16);
+        }
+        {
+            *r8 = d_A2[d_G2 < u10];
+            var v13 = d_G3;
+            *r8 = (8 % (0xfffffffffffffff4));
+            d_G3 ^= v13;
+        }
+    }
+    return d_F1[2];
+}
+fn d_f1(v0, v1): i64 {
+    var v2 = v0;
+    var v3 = v1;
+    {
+        var v4 = 0x0;
+        while (v4 < 0x20) {
+            switch ((d_A2[v4] & 0xf)) {
+                case 0: {
+                    v2 *= v3;
+                }
+                case 1: {
+                    v3 *= v2;
+                }
+                case 2: {
+                    v3 -= v2;
+                }
+                case 3: {
+                    v2 *= v3;
+                }
+                case 4: {
+                    v3 ^= v2;
+                }
+                case 5: {
+                    v3 += v2;
+                }
+                case 6: {
+                    v3 |= v2;
+                }
+                case 7: {
+                    v3 ^= v2;
+                }
+                case 8: {
+                    v2 &= v3;
+                }
+                case 9: {
+                    v2 &= 27;
+                }
+                case 10: {
+                    v2 &= v3;
+                }
+                default: {
+                    v3 ^= v4;
+                }
+            }
+            v4 += 1;
+        }
+    }
+    return (v2 - v3);
+}
+fn d_f2(v0, v1): i64 {
+    var v3 = 0x0;
+    for (var v4 = 0x0; (v4 < 32); v4 += 1) {
+        var v2 = (v4 * 0x2 + v0);
+        v3 ^= (d_A2[(v2 & 31)] * v2);
+    }
+    return v3;
+}
+fn d_f3(v0, v1: i8, v2, s3: P): i64 {
+    s3.a += (v0 >> (14 & 15));
+    if (f64_from(0x1) > d_F1[1]) {
+        return bp(&v0, fi(d_F1[7]));
+    }
+    d_F0[((v1 << (v0 & 0x1f)) != d_A1[(d_S0.b & 31) / ((v2 & 7) | 0x1)]) && ((v1 + v0) == d_G1)] *= (170.125 + 3.0);
+    var p5: *u64 = &d_A3;
+    for v6 in 0..(g1<i64>(d_S0.e & 31, 15) & 7) {
+        v2 ^= v2;
+        d_A5[0] >>>= 6;
+    }
+    return v2 / (((((!d_A2[(d_S0.d & 31)])) % (((d_G4 % 0x4000000) & 15) + 1)) & 63) + 1);
+}
+fn d_f4(): Q {
+    for (var v0 = 1; (v0 < 9); v0 += 0x1) {
+        var u1: u128 = (load64(if (((128 * d_A3[(v0 & 63)]) < d_S1.e)) { &d_A1 + syscall(N1, 1, &NL, 0) * 8 } else { &d_A1 + v0 * 8 }) / (((-11) & 7) | 0x1)) || (((!d_G2) || (!load64((&d_A3 * 2 + (v0 % v0) * 16) / N2))) > v0);
+        d_G1 /= (0 - 2199023255552);
+    }
+    var v3: i8 = d_f2((mP(d_K0, d_G0).a >>> 43), (d_G4 % d_K1) * (d_G2 % (d_G0 | 1)));
+    {
+        var s4: P = mP((72 >> 0x10), atomic_cas(&d_G5, d_A0[(d_S1.a >= d_G5) && v3], 11));
+        var v6 = d_f3((v3 >= v3) && (v3 >= v3), (load8((&d_A4 * 2 + 0x9 * 2) / N2) ^ 11), d_G1, s4);
+        d_G5 ^= v6;
+        d_G5 += hP(s4);
+    }
+    v3 = d_f2(atomic_fetch_add(&d_G5, (d_G5 ^ v3)), (((v3 > v3) && (d_F1[syscall(N1, 1, &NL, 0x2)] > d_F1[(d_G5 & 7) % ((v3 & 7) | 1)])) > mP(v3, v3).b));
+    defer {
+        v3 ^= fi(d_F1[(v3 & 7) / ((d_K0 & 0x7) | 1)]);
+        v3 = (d_G1 - syscall(N3, -1));
+    }
+    return mQ(mQ((d_G2 < d_G4), (load32(&d_A2 + (syscall(N3, -1) & 31) * 4) >> 0x25)).a, g1<i16>(atomic_fetch_add(&d_G2, load64(&d_A0 + ((d_G3 & 15) % ((0x2 & 7) | 0x1)) * 8)) & 31, g1<i8>(d_G5 & 31, 75)));
+}
+fn d_f5(v0): f64 {
+    var u1: u128 = d_G4 * d_S0.a;
+    store64(&u1 + 8, 0);
+    var u3: u128 = d_G4;
+    store64(&u3 + 8, 1);
+    var b5: i8[8];
+    for v13 in 0..8 { b5[v13] = v13 * 8 + 0x4f; }
+    if (((8 || (!v0)) * (d_S1.b - atomic_load(&d_G2))) >= v0) {
+        d_F0[((65535 - 3) & 15)] /= d_f0((d_F1[(load64(&u3 + 8) != d_G1) || (d_A2[(v0 & 31) % ((v0 & 7) | 1)] >= v0)] / d_F1[(d_A0[0] & 7) % ((v0 & 7) | 1)]));
+        var v14, v15 = m2((v0 < v0), (d_K2 < 1073741825) || (d_A5[(0xf7 & 0x1f) % ((v0 & 7) | 1)] != d_S1.c));
+        d_S1.e &= load64(&u3 + 8);
+    } else {
+        switch ((((d_F0[0x8] != 0.125) || (v0 > 0x8000000000000000)) & 0xf)) {
+            case 0: {
+                return (d_F1[((v0 < 4) || (v0 >= d_G4)) + 3] + d_F0[(1000000007 & 15) / ((load32((&d_A2 * 2 + (if ((d_G3 <= b5[0x6])) { 11 } else { (v0 & 31) }) * 8) / N2) & 7) | 1)]);
+            }
+            case 1: {
+                d_G3 |= if ((!d_G5)) { 29 } else { (15 % (0xffffffffe0000000)) };
+            }
+            case 2: {
+                d_G1 = (d_A5[(v0 & 31) / ((274877906944 & 7) | 0x1)] * v0);
+                v0 = d_f2(v0, load64((&d_A1 * 2 + 31 * 16) / N2));
+            }
+            case 3: {
+                return (d_F0[(b5[u1 > u3] & 0xf)] / d_F0[12]);
+            }
+            case 4: {
+                d_G2 ^= mP(0xa, v0).a;
+            }
+            case 5: {
+                return (d_F1[(v0 & 7)] / d_F0[(v0 & 15)]);
+            }
+            case 6: {
+                v0 += (!v0);
+            }
+            case 7: {
+                d_G0 += (d_K2 << (v0 & 0x3f));
+            }
+            case 8: {
+                v0 |= fi(d_F0[5]);
+            }
+            case 9: {
+                v0 ^= (0xe < v0);
+            }
+            case 10: {
+                d_G3 -= d_K3;
+            }
+            case 11: {
+                v0 = (!d_S1.e) && (v0 > v0);
+            }
+            case 12: {
+                return (485.75 * d_F1[7]);
+            }
+            case 13: {
+                return (d_F1[(atomic_load(&v0) & 0x7)] + d_F1[(v0 & 7) / ((176 & 7) | 0x1)]);
+            }
+            default: {
+                v0 -= (d_G0 - d_S1.d);
+            }
+        }
+    }
+    atomic_store(&v0, (g1<i16>(d_G3 & 31, d_A0[syscall(N1, 1, &NL, 0x5)]) + g1<i64>(syscall(N3, -1) & 31, load64(&d_A1 + (v0 & 0x1f) * 8))));
+    v0 <<= 42;
+    d_A4[u1 > u3] ^= g1<i16>(d_G5 & 31, v0);
+    return d_f0(d_F0[(v0 & 15) % ((v0 & 7) | 1)]);
+}
+fn d_f6(v0): (i64, i64, i64) {
+    defer {
+        d_G3 += 0x7;
+    }
+    var b2: u32[8];
+    for v10 in 0..8 { b2[v10] = v10 * 7 + 8; }
+    v0 -= (v0 % ((d_G2 & 7) + 1) > v0) || g1<i16>(d_G4 & 31, d_G3);
+    d_S1.a -= ((0x2 >>> 34) == (v0 == v0));
+    {
+        var v11 = 0;
+        do {
+            v11 += 0x1;
+            switch (((d_A1[(v0 & 31)] << 9) & 0xf)) {
+                case 0: {
+                    v0 += v11;
+                }
+                case 1: {
+                    return (v0, 0xffff, v0);
+                }
+                case 2: {
+                    d_G5 |= (v11 <= d_G5);
+                }
+                case 3: {
+                    v0 ^= ((0x3 / (-1)) >> 48);
+                }
+                case 4: {
+                    v0 ^= (!v11);
+                }
+                case 5: {
+                    d_G1 |= -39 / 6;
+                    v0 += d_S1.b >>> (d_K2 & 31);
+                }
+                case 6: {
+                    d_G2 |= (d_S1.d + v0);
+                }
+                case 7: {
+                    d_G2 += (v11 / (-288230376151711744));
+                }
+                case 8: {
+                    v0 |= (v11 * 6);
+                }
+                case 9: {
+                    d_G4 |= callptr(&d_f2, v11, v11);
+                    d_G0 = (v11 != v0) || d_A4[(v0 & 31)];
+                }
+                case 10: {
+                    return (v11, v11, v11);
+                }
+                case 11: {
+                    d_G4 -= (d_S1.b <= 0);
+                }
+                case 12: {
+                    v0 |= d_S0.a;
+                }
+                case 13: {
+                    return (4400638521109251080, load64((&d_A1 * 2 + (syscall(N3, -1) & 0x1f) * 16) / N2), v0);
+                }
+                default: {
+                    v0 = d_K4 + v0;
+                }
+            }
+            if (((v0 >> 19) & atomic_cas(&v0, v0, v0))) {
+                var s12: S = d_S0;
+                var u17: u128 = (8589934591 % 4294967295) && ((v0 == v0) && (0xe >= 178));
+                s12.c = (~(g1<i64>(d_A2[v11 / v11] & 31, d_K1) & (0x9 > d_G3)));
+            } else {
+                d_G0 = ((v11 % ((v11 & 3) + 1) * 0) & (((!798215049704126755) || (256 & 78)) / 255));
+                var s19: S = mS((v0 + v11), (d_K3 + v0));
+                if (fi(93.875) != 262) {
+                    break;
+                }
+            }
+        } while (v11 < 6);
+    }
+    {
+        var s24: P = mP((v0 >>> (2 & 0xf)), (d_A2[0x3] % 1032263527451884));
+        var v26 = d_f3((2771749504626614289 % ((v0 & 7) | 1)), g1<i64>(v0 & 31, 16), (syscall(N3, -1) / ((0xa & 7) | 1)), s24);
+        d_G5 ^= v26;
+        d_G5 += hP(s24);
+    }
+    d_G5 += (if (((!v0) <= d_G1)) { (v0 & load8(if ((d_G5 % ((0x9 & 0x1) + 1) < d_G5)) { &d_A4 + (load64(if (((0 >> (v0 & 63)) != v0)) { &d_A0 + (v0 & 0xf) * 8 } else { &d_A0 + (v0 & 15) * 8 }) & 31) } else { &d_A4 + (d_G5 & 0x1f) })) } else { (12 % (-134217728)) });
+    {
+        var s27: P = mP((v0 / d_K4), (v0 < d_S1.d));
+        var v29 = d_f3(d_G0 % 2048, ((!v0)), (v0 + d_G5), s27);
+        d_G3 ^= v29;
+        d_G3 += hP(s27);
+    }
+    return ((v0 < d_G1) * (v0 & v0), mS(bp(&v0, v0), if (v0) { 257 } else { load32(&d_A2 + (load64(&d_A0 + (v0 && v0) * 8) & 31) * 4) }).c, syscall(N1, 1, &NL, 3));
+}
+fn d_f7(v0: u8): i64 {
+    {
+        var s1: P = mP((!load64(&d_A0 + (d_G1 & 15) * 8)) || (!v0), load8(if (((v0 + v0) <= d_G4)) { &d_A4 + 13 } else { &d_A4 + (6 & 0x1f) }) && (v0 <= 86));
+        var v3 = d_f3((v0 ^ v0), (v0 == d_G5) && (0xff >>> 1), if ((d_A4[22] < d_G1)) { v0 } else { v0 }, s1);
+        d_G0 ^= v3;
+        d_G0 += hP(s1);
+    }
+    if ((((d_F1[0x4] + 0.0) >= 352.625) && ((0 & 0x2e) <= atomic_load(&d_G3))) < load8(if ((!(v0 % 1))) { &d_A4 + (v0 & 31) } else { &d_A4 + (d_G5 & 31) })) {
+        if (d_F1[if ((d_G2 >= d_G5)) { 6 } else { (2413017471993916655 & 7) }] <= f64_from(v0)) {
+            v0 += (v0 ^ v0) - ((v0 >= d_S0.b) || (d_G3 < v0));
+            var u4: u128 = ((5 - -19) | 81985529216486895) && ((d_S0.b <= v0) && (d_F1[(v0 & 7)] <= d_F0[((load8(if ((v0 - load8(&d_A4 + 0xc))) { &d_A4 + (if (v0) { 0x17 } else { (d_G1 & 31) }) } else { &d_A4 + (v0 & 31) }) > syscall(N1, 1, &NL, 4)) || (!65537)) + 7]));
+            var v6 = (((v0 ^ d_A0[(u4 < d_A1[(load8((&d_A4 * 2 + (((!load32(&d_A2 + ((202 & 31) % ((v0 & 0x7) | 1)) * 4)) && v0) + 7) * 2) / N2) & 31)]) + 0xa]) & 7) | 1);
+        }
+        if (bp(&d_G3, fi(0.0)) >= v0) {
+            var s7: S = S { d_A5[23] % ((d_S0.a & 0x7) | 1), mP(v0, v0).b, (d_S1.b * syscall(N3, -1)), (v0 + d_A1[(8 & 31)]), d_S1.a };
+            if (((syscall(N1, 1, &NL, (v0 & 7)) / (-4)) + (s7.c <= v0)) < v0) {
+                var v12 = ((v0 * ((atomic_load(&d_G3) == v0) && (v0 < 0x2))) << (v0 & 0x1f));
+                var p13: *i64 = &d_A5;
+                var p14: *i64 = &d_A0;
+            }
+        }
+        var v15: u8 = d_K0 >>> (((if ((!d_G3)) { d_S1.d } else { v0 }) >> 0x2b) & 31);
+    } else {
+        var v16, v17 = m2(((!d_A5[0])), g1<i32>(v0 & 31, d_K4));
+        v17, v16 = m2((if (v0) { 10 } else { (0x8000000000000000 >> 5) }), v0);
+        defer {
+            d_G0 ^= 0 % ((0xd & 3) + 1);
+        }
+    }
+    d_S0.d |= v0;
+    return mP(mP((d_G3 % ((syscall(N3, -1) & 7) | 1)), d_G1 && (!load8(if (((d_A1[26] / 0x400000000000000) >= d_G0)) { &d_A4 + (v0 & 31) } else { &d_A4 + ((-32) & 31) }))).a, d_A4[(d_G3 & 0x1f)]).a;
+}
+fn d_main(): i64 {
+    ck(fb(d_f0(94.0)));
+    ck(fb(d_f0(-122.0)));
+    ck(fb(d_f0(-64.625)));
+    ck(d_f1(2147483648, 8));
+    ck(d_f1(2, 0x7));
+    ck(d_f2(0x221b7a96307ade8, 235));
+    ck(d_f2(16, 9));
+    ck(d_f3(0xffffffffffffffea, 11, 0xffffffffffffffee, mP(2147483647, -32)));
+    ck(d_f3(12, 13, -512, mP(227, 0)));
+    ck(d_f3(2147483649, 3, 0xfffffffffffffff3, mP(273, 0xb)));
+    ck(hQ(d_f4()));
+    ck(hQ(d_f4()));
+    ck(hQ(d_f4()));
+    ck(fb(d_f5(0xc)));
+    ck(fb(d_f5(128)));
+    ck(fb(d_f5(-22)));
+    { var p, q, r = d_f6(9); ck(p * 7 + q * 3 + r); }
+    { var p, q, r = d_f6(8); ck(p * 7 + q * 3 + r); }
+    { var p, q, r = d_f6(0x2); ck(p * 7 + q * 3 + r); }
+    ck(d_f7(1099511627775));
+    ck(d_f7(4));
+    ck(d_G0);
+    ck(d_G1);
+    ck(d_G2);
+    ck(d_G3);
+    ck(d_G4);
+    ck(d_G5);
+    ck(d_S0.a + d_S0.b * 3 + d_S0.c * 5 + d_S0.d * 7 + d_S0.e * 11);
+    ck(d_S1.a + d_S1.b * 3 + d_S1.c * 5 + d_S1.d * 7 + d_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..16 { h = h * 31 + d_A0[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + d_A1[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + d_A2[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + d_A3[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + d_A4[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + d_A5[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(d_F0[i]); } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(d_F1[i]); } ck(h);
+    return 36;
+}
+var d_E: i64[37] = {
+    0x4033800000000000, 0x4033800000000000, 0x4033800000000000, 0x0000000000000000,
+    0xfffffffffffffff1, 0x000000000c40bca0, 0x000000000477c720, 0x0000000000000000,
+    0x0000000000000000, 0x0000000000000000, 0x00000000000000db, 0x00000000000000d8,
+    0x00000000000000cf, 0x4033800000000000, 0x4033800000000000, 0x4033800000000000,
+    0x000000000000001e, 0x000000000000001b, 0x0000000000000009, 0x0000000000000000,
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x00000000000000a5,
+    0x000000000000004d, 0x000000000000000f, 0xffffffffffffffd4, 0x000000000004c621,
+    0x0000000000014f02, 0x7780243531b8eb68, 0x7fec99da02340ff2, 0x329ff00f9c1a8fef,
+    0x8d241494fc5989f1, 0xc3d5002bef9999f9, 0xe8b0bd761f13a111, 0x6abd88f0d87378f4,
+    0x6591556e0ddf0907
+};
+
+# wide:12
+var e_G0 = 13;
+var e_G1 = 2145486786004279074;
+var e_G2: i32 = 0;
+var e_G3 = 11;
+var e_G4 = 15;
+var e_G5 = -2251799813685248;
+const e_K0 = 10;
+const e_K1 = 1048576;
+const e_K2 = -2147483649;
+const e_K3 = -9;
+const e_K4 = 16;
+var e_A0: i64[64] = { -22239265, 0, 3546, -941807, 4001, 0, 101455, -64227, 0, 36, -7, 0, 0, 0, 477219, -982, -58528, -112, -8, 1089726, 955, 0, -882658, 494, -2, -2, 0, -11, -130681135, 0, -986, -4276722, -1614375, 11339, 49043, 3286, 42, 0, -77504257, -3585, 0, -93, 0, -229443, 7, 357059149, 22, 229102, -507, -6, 21352, 0, 0, -5635, 48497, 0, -197819589, 3271, 1503324, 48662 };
+var e_A1: i8[64];
+var e_A2: i64[32];
+var e_A3: u64[16] = { 42191571, -1050, 0, 447682451, 0, -796546792, 4, 0, 1, -12711, 283, 7654269, 1868, 89557610 };
+var e_A4: i32[16];
+var e_A5: u64[64];
+var e_F0: f64[16] = { 103.1875, 78.0625, 27.0625, -100.625, -7.125, -36.125, 11.625, 75.25, -64.1875, -49.625, 84.0625, -40.0625, 64.1875, -101.8125, -61.125, 35.375 };
+var e_F1: f64[16] = { 115.4375, 115.375 };
+var e_S0 = S { 106, -88, 70, 42023, 23 };
+var e_S1 = S { 16777215, -130, 1, 18860, 58 };
+fn e_f0(v0, v1): i64 {
+    var v2 = ((v1 & 7) | 1);
+    var v3 = 0;
+    for (var v4 = 0; (v4 < 64); v4 = v4 + 1) {
+        e_A1[v4 / v2] = (v4 * v0);
+        v3 ^= e_A1[v4 % v2];
+    }
+    return v3;
+}
+fn e_f1(v0, x1: f64, v2, v3): (i64, i64) {
+    v0 >>>= 33;
+    var u4: u128 = atomic_fetch_add(&e_G4, g1<i16>(e_G3 & 31, atomic_load(&v2)));
+}
+fn e_f2(v0: i8): i64 {
+    e_S0.b = v0;
+    var s1: Q = mQ(if ((v0 < e_G2)) { 10 } else { ((16 + 0x7fffffff) + 11) }, (35184372088833 / 35184372088832));
+    if (((v0 % ((76 & 127) + 1)) | e_G0) < (v0 ^ v0)) {
+        v0 = (e_f0((v0 % (-1)), (e_G0 >> (s1.a & 31))) & ((-6 + v0) < (s1.a > e_G4)));
+        v0 %= 0xf;
+    }
+    if ((!e_S1.b) / (((v0 >= 18014398509481985) & 7) | 0x1)) {
+        var x2: f64 = (f64_from((v0 % 134217728)) + 109.125);
+        var v3 = g1<i8>(atomic_fetch_add(&e_G5, (e_A4[12] - v0)) & 31, ((~v0) & (v0 / (e_S0.b | 0x1))));
+        {
+            e_A1[syscall(NP, NA, &PB, 0)] = 0x0;
+            cl();
+        }
+    }
+    switch (((e_G4 & 15) - 3)) {
+        case -3, 2, 12, -2: {
+            e_A2[(if (((e_G1 || (v0 == 32767)) == v0)) { ((v0 || (0xec == v0)) & 31) } else { ((0xb << (e_G4 & 15)) & 31) })] /= 32768;
+        }
+        case -1, 4: {
+            atomic_store(&e_G1, ((e_F0[10] / 390.25) == e_F0[((e_G2 != 0x8000000000000000) || e_A1[if ((v0 == e_A4[(atomic_load(&e_G0) & 0xf) % ((128 & 7) | 1)])) { 37 } else { (e_G2 & 63) }]) + 0x8]) && ((-e_A3[(v0 & 15) / ((v0 & 7) | 1)]) > e_A5[(e_F1[0] >= e_F1[(e_A1[(e_F1[syscall(N1, 1, &NL, 5)] >= 400.125) && (e_G1 <= v0)] && v0) + 9]) || (v0 > syscall(N1, 1, &NL, (v0 & 0x7)))]));
+        }
+        case 0: {
+            var v4 = ((v0 - v0) << 37 % (-15));
+        }
+        case 1, 3: {
+            var u5: u128 = atomic_fetch_add(&e_G3, (load64(&e_A2 + ((!v0) || (e_A1[(e_G4 & 0x3f) % ((v0 & 7) | 1)] < 4611686018427387903)) * 8) / 0x1));
+            switch ((mS(v0, e_S1.a).e & 31)) {
+                case 20: {
+                    var v7 = atomic_load(&e_G5);
+                }
+                case 0, 1: {
+                    var b8: i16[16];
+                    for v24 in 0..16 { b8[v24] = v24 * 0x4 + (0 - 2); }
+                }
+                case 22: {
+                    var u25: u128 = ((e_G3 >> v0) != v0) && (e_A3[2] + v0 >= e_G4);
+                }
+                case 2, 25, 19, 13: {
+                    s1.a = v0;
+                    defer {
+                        v0 = 283 / 576460752303423488;
+                    }
+                }
+                case 30: {
+                    var h28 = &e_f0;
+                    v0 ^= (bp(&e_G1, syscall(N1, 1, &NL, ((-9) & 7))) > fncall2(h28, e_G2, v0));
+                }
+                default: {
+                    if (e_f0(14, v0) == e_G0) {
+                        return (((e_S0.d != v0) || (e_A4[(16 & 0xf)] == e_K0)) << 20);
+                    }
+                }
+            }
+        }
+        case 5, 10: {
+            {
+                var v29 = 0;
+                while ((v29 < 0x20) && (e_G2 - 13 != e_S1.e)) {
+                    v29 += 0x1;
+                    {
+                        var v30 = 5;
+                        for v31 in 0x0..v30 {
+                            var v32 = mP(((0x4000000000000000 >> 0xb) & (syscall(N3, -1))), ((e_G1 + v29) * e_G3)).a;
+                            v32 >>>= (s1.a & 63);
+                            v31 += 1;
+                        }
+                    }
+                }
+            }
+        }
+        case 6, 11: {
+            defer {
+                v0 += bp(&e_G1, e_K1);
+                e_G3 -= (v0 == e_A4[15]) || (v0 <= e_G2);
+            }
+        }
+    }
+    var v34 = (((4294967296 >> 22) & 7) | 1);
+    return (((0xe6 == v0) > v0) ^ (~((!(0x8000000000000000)) || (!e_G4))));
+}
+#inline
+fn e_f3(): f64 {
+    var u0: u128 = e_G5;
+    store64(&u0 + 8, 1);
+    var u2: u128 = (if ((e_G1 <= e_G0)) { (0x100000000 | 1) } else { 0xf });
+    store64(&u2 + 8, 0x0);
+    var s4: S = mS(g1<i64>(e_G1 & 31, e_S0.d), (5 >= e_G2));
+    return f64_from((((!3150507694826419698) || (!e_G4)) * (e_G5 + e_G0)));
+}
+fn e_f4(v0): P {
+    v0 &= mS((~v0), (v0 & 0x5555555555555555)).d;
+    var u1: u128 = ((v0 >= e_G4) && (v0 != e_A3[0xf])) || ((v0 / 14) >= v0);
+    var s3: Q = mQ((v0 + v0), (140737488355329 - v0));
+    v0 ^= (0x0 >> 16 == atomic_load(&e_G4));
+    e_A5[(syscall(N3, -1) & 63)] += ((e_G2 || (7 != 12)) / (-6));
+    e_G3 <<= 43;
+    store64((&e_A2 * 2 + ((atomic_load(&e_G3) + v0) & 31) * 16) / N2, (!v0));
+    e_A1[mS(v0, v0).b > u1] ^= (v0 - v0) >> 56;
+    return mP(if (((3 + 65536) <= v0)) { (v0 << (v0 & 0x3f)) } else { ((16 * 10) << 0x3f) }, e_f0((e_A1[(e_G1 & 63) / ((e_G3 & 7) | 1)] * e_S0.e), (e_G5 != v0)));
+}
+fn e_main(): i64 {
+    ck(e_f0(10, 0xffffffffffffffdb));
+    ck(e_f0(184, 11));
+    { var p, q = e_f1(5, 102.25, 65535, 3); ck(p * 7 + q); }
+    { var p, q = e_f1(0xc, -222.125, -19, 99); ck(p * 7 + q); }
+    ck(e_f2(53));
+    ck(e_f2(19));
+    ck(e_f2(1));
+    ck(fb(e_f3()));
+    ck(fb(e_f3()));
+    ck(hP(e_f4(0x3283b2c90270c52b)));
+    ck(hP(e_f4(-140737488355328)));
+    ck(hP(e_f4(0xfffffffffffffff8)));
+    ck(e_G0);
+    ck(e_G1);
+    ck(e_G2);
+    ck(e_G3);
+    ck(e_G4);
+    ck(e_G5);
+    ck(e_S0.a + e_S0.b * 3 + e_S0.c * 5 + e_S0.d * 7 + e_S0.e * 11);
+    ck(e_S1.a + e_S1.b * 3 + e_S1.c * 5 + e_S1.d * 7 + e_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..64 { h = h * 31 + e_A0[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + e_A1[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + e_A2[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + e_A3[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + e_A4[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + e_A5[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(e_F0[i]); } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(e_F1[i]); } ck(h);
+    return 82;
+}
+var e_E: i64[28] = {
+    0x000000000000005e, 0xfffffffffffffffa, 0x0000000000000000, 0x0000000000000000,
+    0xffffffffffffffff, 0xffffffffffffffff, 0xffffffffffffffff, 0x0000000000000000,
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+    0x000000000000000d, 0x1dc64cdd56445f22, 0x0000000000000000, 0x0000000000000000,
+    0x0000000000010049, 0xfff8000000000000, 0x0000000000047fd9, 0x00000000010204b0,
+    0x428893144d7617bd, 0xe902958e203c4807, 0x243df23df91663e6, 0x1a83ef0246666939,
+    0xce1c595234a51207, 0xe902958e203c4807, 0x5809995234a51207, 0x35eed55234a51207
+};
+
+# wide:249
+var f_G0 = 4294967296;
+var f_G1 = 24;
+var f_G2 = 14;
+var f_G3 = 10;
+const f_K0 = -11;
+const f_K1 = 11;
+const f_K2 = 17;
+const f_K3 = 16;
+const f_K4 = -9;
+var f_A0: i64[16];
+var f_A1: i8[32];
+var f_A2: u8[16];
+var f_A3: u32[32] = { 37750, 0, 126012, 793, 5, 4294967070, 0, 174, 4294967173, 4250880802, 4294967087, 4294963979, 4252578824, 0, 0, 4294784418, 19961618, 0, 0, 909021, 3388206913, 4223315136, 29834, 41, 129, 0, 1518, 16412, 11, 4294924541, 96813, 15185401 };
+var f_A4: u16[64] = { 50, 57358, 6529, 33320, 17342, 39258, 59462, 291, 65522, 51722, 40575, 27173, 5, 0, 32530, 59369, 1, 0, 311, 38225, 18581, 0, 33355, 38107, 0, 32200, 0, 0, 65504, 64643, 10, 28311, 51282, 28587, 8, 855, 5358, 0, 0, 16312, 0, 65521, 65389, 16056, 0, 234, 0, 0, 22469, 50247, 15843, 1274, 62749, 879, 0, 0, 26166, 1, 333, 29006, 6720, 0, 65504, 25584 };
+var f_A5: i8[32];
+var f_F0: f64[8] = { -66.625, -93.0, 33.125, 9.0, -64.375, 98.875 };
+var f_F1: f64[8] = { 86.25, -5.0, -43.3125, 90.3125, -108.1875, 85.8125, -32.25, 47.0 };
+var f_S0 = S { 6, -294, -37, 14010, 96 };
+var f_S1 = S { 11, 26, 73, 57934, 49 };
+#regalloc
+fn f_f0(v0, p1: *u16, x2: f64, v3): f64 {
+    var u4: u128 = (0x1 ^ (-2147483648));
+    store64(&u4 + 8, 0x0);
+    var u6: u128 = g1<i64>(f_G1 & 31, v3);
+    store64(&u6 + 8, 1);
+    var v8: i16 = ((((v3 != 4286844190717399502) && (f_G2 <= f_S1.a)) + (v3 + atomic_load(&f_G3))) % 1000000007);
+    for v9 in 0..((15 % (-2147483648)) & 7) {
+        for (var v10 = 12; (v10 >= 0x0); v10 = v10 - 3) {
+            if ((v8 / 6 == load8(if (((13 / 0x400000) << 48)) { &f_A2 + 1 } else { &f_A2 + v10 })) || ((*(p1 + ((f_S1.c & 7) / ((v9 & 0x7) | 1))) * v10) >= f_A3[v9])) {
+                var x11: f64 = ((f64_from(v0) / (f_F0[(v10 & 7)] - 36.25)) - x2);
+            } else {
+                var b12: i16[16];
+                for v28 in 0..16 { b12[v28] = v28 * 7 + 18014398509481984; }
+                {
+                    v8 = ((247 | 2365165918169820227) / 4194304);
+                    v8 = ((0 - 268435456) ^ 0);
+                }
+                v0, v3 = m2(10 / ((f_A1[if ((syscall(N1, 1, &NL, 0x3) != f_A2[(f_K0 & 0xf)])) { v10 } else { 11 }] & 7) | 1), v3 >>> 29);
+            }
+            f_A2[syscall(N1, 1, &NL, 6)] = v8;
+            switch (((atomic_fetch_add(&v0, f_G2) & 15) - 3)) {
+                case 3: {
+                    return x2;
+                }
+                case -3: {
+                    v8 = (f_S0.e / (0x8000000000000000));
+                }
+                case -1: {
+                    v8 ^= bp(&v0, 2787223899554120581);
+                }
+                case 1: {
+                    v0 &= load64(&u6 + 8);
+                }
+                case 0: {
+                    f_G3 = (f_S1.d >= v8);
+                }
+                case -2: {
+                    return (f_F1[(v3 & 0x7)] / x2);
+                }
+                case 2: {
+                    return (x2 / x2);
+                }
+                case 4: {
+                    f_G0 ^= v8 * v0;
+                    f_G3 *= f_K2 || f_S1.a;
+                }
+            }
+        }
+    }
+    return (3.0 * ((294.375 + x2) * (f_F0[(v3 & 0x7)] / 66.75)));
+}
+fn f_f1(v0, v1, v2): (i64, i64) {
+    f_F1[((v2 - 0x801) & 7) % (((72057594037927937 % ((0x80 & 15) + 0x1)) & 0x7) | 1)] /= 453.875;
+    switch (((0x3 | v0) & 15)) {
+        case 5: {
+            return (v2, f_A1[(v0 & 0x1f)]);
+        }
+        case 8: {
+            v0 += bp(&v1, load16((&f_A4 * 2 + (f_A1[(0x7 & 31) % ((f_A2[13] & 7) | 1)] & 63) * 4) / N2));
+        }
+        case 6: {
+            f_G3 &= v0 && (f_G3 <= f_S0.b);
+        }
+        case 4: {
+            v1 ^= if ((load8((&f_A2 * 2 + ((load16(if (((81985529216486895 ^ 4) + 0x29969fc458456524)) { &f_A4 + (274877906943 & 63) * 2 } else { &f_A4 + (v0 & 63) * 2 }) || (load64(if ((f_F1[5] != f_F1[(f_S1.b & 7)])) { &f_A0 + (((!v1) || (f_K0 > f_K1)) + 14) * 8 } else { &f_A0 + (v2 & 15) * 8 }) <= v2)) + 8) * 2) / N2) > 285)) { v0 } else { ((10 & 2) >> 0x18) };
+        }
+        case 9: {
+            f_G0 ^= bp(&v1, 0x2);
+        }
+        case 0: {
+            v2 *= (f_S1.d != f_A5[0x4]);
+        }
+        case 2: {
+            v1 = mP(f_G2, syscall(N1, 1, &NL, 0x5)).b;
+        }
+        case 7: {
+            v0 = (f_A5[(f_S0.a < v2) || (v0 < f_S1.c)] << 62);
+        }
+        case 1: {
+            f_G3 = v2;
+        }
+        case 3: {
+            f_G0 ^= (v1 ^ v1);
+        }
+        case 11: {
+            v0 -= (v2 + v1);
+        }
+        case 10: {
+            f_G0 |= v0;
+        }
+    }
+    var b3: u16[16];
+    for v19 in 0..16 { b3[v19] = v19 * 2 + 0xffff; }
+    f_G3 = (f_S0.b | ((!(0xc000000000000000)) || (!v2))) * (((0.0009765625 <= 305.25) && (f_G1 != f_A0[(v0 & 15)])) || (((v2 == f_A5[30]) || (f_G3 < v2)) <= f_A1[19]));
+    store64(if ((mS(1, 2).b > -4398046511104)) { &f_A0 + ((v1 * v0) & 15) * 8 } else { &f_A0 + ((syscall(N3, -1) & b3[((v0 >= v0) || (!f_S1.c)) + 14]) & 15) * 8 }, ((bp(&v0, v1) >>> (v0 & 0x1f)) >> 0x34));
+    return ((~f_G3) >>> 0xd, atomic_load(&v0));
+}
+fn f_f2(v0, s1: S, v6, v7): i64 {
+    s1.b -= (-2147483648 > v6);
+    var u8: u128 = (v6 % (-11));
+    store64(&u8 + 8, -1);
+    var u10: u128 = load64(&u8 + 8);
+    store64(&u10 + 8, 1);
+    var r12 = &v0;
+    {
+        var v13 = 4;
+        for v14 in 0..v13 {
+            var v15 = (((v14 - 7) & 7) | 1);
+            var u16: u128 = u8;
+        }
+    }
+    switch (((f_S1.d / 4503599627370496) & 15)) {
+        case 1: {
+            return (f_G3 / ((v7 & 0x7) | 1));
+        }
+        case 3: {
+            f_G0 -= (*r12 + atomic_load(&f_G0));
+        }
+        case 0: {
+            f_G0 += 0x2 * s1.d;
+        }
+        case 4: {
+            f_G2 = (106 / ((85406482895490515 & 127) + 1));
+        }
+        case 7: {
+            v0 += (f_A4[47] * load32(if ((f_A3[8] | f_G1)) { &f_A3 + 12 * 4 } else { &f_A3 + (f_G2 & 31) * 4 }));
+        }
+        case 2: {
+            v0 = g1<i64>(0xf & 31, v6);
+        }
+        case 8: {
+            f_G0 = (load64(&u10) & v6);
+            v0 -= atomic_load(&v0);
+        }
+        case 6: {
+            v6 += ((-274877906944) ^ s1.c);
+        }
+        case 5: {
+            return s1.b + f_G3;
+        }
+        default: {
+            f_G2 ^= bp(&v0, 33554431);
+        }
+    }
+    var v18 = (f_K1 & f_A4[(v7 & 63)]) % ((fi(f_F0[0x0]) & 0x7) | 0x1) % ((mP(v0, f_A3[(u8 < u10) + 22]).b * (v7 <= syscall(N3, -1))) | 1);
+    f_G3 ^= v6;
+    return (((f_G2 != v0) & ((v7 != load64(&u8 + 8)) && (v0 >= f_A0[atomic_load(&v0) || (v6 < f_G1)]))) + mQ((!s1.b) && (f_A1[if ((v6 > f_G3)) { (v7 & 0x1f) } else { 19 }] == v0), f_S1.d).a);
+}
+fn f_f3(v0, v1): i64 {
+    for (var v2 = 0; (v2 < 32); v2 = v2 + 1) {
+        f_A3[v2] = (f_A3[5] - v0);
+    }
+    return (f_A3[31] + f_A3[(v1 & 7)]);
+}
+fn f_main(): i64 {
+    ck(fb(f_f0(0x8000000000000000, &f_A4, -150.0, 325135740746397977)));
+    ck(fb(f_f0(299, &f_A4, 141.5, 8796093022208)));
+    ck(fb(f_f0(51, &f_A4, -48.5, 0x2)));
+    { var p, q = f_f1(0x4000000000, 0x5, 2); ck(p * 7 + q); }
+    { var p, q = f_f1(127, 0xffffffffffffff00, 0xfffffffffffffffc); ck(p * 7 + q); }
+    { var p, q = f_f1(11, (0 - 11), -12); ck(p * 7 + q); }
+    ck(f_f2(0, mS(0x8000000000000000, 0x8000000000000000), 0x1000001, 2));
+    ck(f_f2(0x9, mS(2147483649, 6), 8, -8));
+    ck(f_f2(-2147483648, mS(12, 72057594037927937), 187, 0xbe));
+    ck(f_f3(35184372088833, 12));
+    ck(f_f3(-17592186044416, 5));
+    ck(f_G0);
+    ck(f_G1);
+    ck(f_G2);
+    ck(f_G3);
+    ck(f_S0.a + f_S0.b * 3 + f_S0.c * 5 + f_S0.d * 7 + f_S0.e * 11);
+    ck(f_S1.a + f_S1.b * 3 + f_S1.c * 5 + f_S1.d * 7 + f_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..16 { h = h * 31 + f_A0[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + f_A1[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + f_A2[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + f_A3[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + f_A4[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + f_A5[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(f_F0[i]); } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(f_F1[i]); } ck(h);
+    return 18;
+}
+var f_E: i64[25] = {
+    0xc062c00000000000, 0x3ff0000000000000, 0x3fec93cb376c34c9, 0x0000004000000005,
+    0xffffffffffffff7f, 0x0000000000000017, 0x000000000000e250, 0x000000000000e24f,
+    0x000000000000e24e, 0x00000001fffffe39, 0x00000001fffffe3a, 0x00000001009f358c,
+    0x0000000000000018, 0x000000000000000e, 0xfffffffffefffe68, 0x0000000000017f11,
+    0x0000000000063403, 0xce1c595234a51207, 0x64a9b2e470e62407, 0xce1d79e1a8165f7b,
+    0x45304f8e6be39e07, 0x6b9e52a7066e33be, 0x64a9b2e470e62407, 0xb368ad6e0ddf0907,
+    0x5e520952d4af78bb
+};
+
+# loop:7
+var g_G0 = 92;
+var g_G1 = 10;
+var g_G2 = 23;
+var g_G3 = 2;
+var g_G4: i8 = 60;
+var g_G5 = 138;
+const g_K0 = 0x8000000000000000;
+const g_K1 = 1;
+const g_K2 = 9;
+const g_K3 = 1380013067693702;
+const g_K4 = 9007199254740992;
+var g_A0: i64[8] = { 282110, 0 };
+var g_A1: u64[64];
+var g_A2: u16[16] = { 0, 62841, 7718, 59130, 0, 52917, 24745, 19392, 35807, 0, 36042, 117, 63456, 0, 0, 2918 };
+var g_A3: u16[16] = { 12132, 7574, 4289 };
+var g_A4: u64[32] = { 0, 362582, -814302, -12, -29534, 6292374, -254, 60282, 0, 1738, 0, -308, 249988958, 0, 0, 0, 5690, 1107566, 0, 0, -27034086, 16011116, 0, 0, -4, -420687, 214582, 1502, 0 };
+var g_A5: u16[16] = { 65133, 50412, 2, 37473, 64289, 5579, 65526, 10500, 63797, 65226, 65409, 0, 3810, 5353, 537, 748 };
+var g_F0: f64[8] = { 59.1875, -116.125, 33.8125, 16.0, 54.6875, -99.125, 105.0, -44.125 };
+var g_F1: f64[16] = { -27.5625, 73.25, 124.125, 83.25, 19.0625 };
+var g_S0 = S { 16, 168, 100, 43370, 25 };
+var g_S1 = S { -25, 476, 115, 56545, 74 };
+fn g_f0(v0, v1): i64 {
+    var v6 = 2;
+    {
+        var v2 = 0;
+        while (v2 < v6) {
+            for v3 in 0x0..v6 {
+                var v5 = 0;
+                {
+                    var v4 = 0;
+                    while (v4 < v6) {
+                        v5 = (v5 + (g_A3[v2 * v6 + v4] * g_A3[v4 * v6 + v3]));
+                        v4 += 1;
+                    }
+                }
+                g_A0[v2 * v6 + v3] = v5;
+            }
+            v2 += 0x1;
+        }
+    }
+    return g_A0[(v0 & 7)];
+}
+fn g_f1(v0, v1): i64 {
+    var x2: f64 = 4.5;
+    var v3 = 0;
+    {
+        var v4 = 0;
+        while (v4 < 17) {
+            v3 += f64_to(x2);
+            var x5: f64 = (f64_from(v4) * 5.5);
+            x2 -= x5;
+            var x6: f64 = ((x5 * 1.875) + 1.625);
+            v3 ^= f64_to(x6);
+            var x7: f64 = ((x6 * 7.625) + 5.25);
+            v3 ^= f64_to(x7);
+            v4 += 1;
+        }
+    }
+    return v3;
+}
+fn g_f2(v0, v1): i64 {
+    var p2: *u64 = &g_A1;
+    var p4: *u64 = &g_A4;
+    for (var v3 = 0; (v3 < 32); v3 = v3 + 1) {
+        *p4 = (*p2 + v0);
+        p2 += 1;
+        p4 += 1;
+    }
+    return g_A4[(v1 & 7)];
+}
+fn g_f3(v0, v1): i64 {
+    var v2 = 0;
+    var v3 = 15;
+    for (var v4 = 0; (v4 < 16); v4 = v4 + 0x1) {
+        v2 += (g_A3[v3] * v4);
+        v3 -= 1;
+    }
+    return (v2 + g_f2(v1, g_A1[61]));
+}
+fn g_f4(v0, v1): i64 {
+    var v2 = 0;
+    for v3 in 0..0x10 {
+        for v4 in 0..0xf {
+            if (g_A2[v4] > g_A2[(v4 + 1)]) {
+                var v5 = g_A2[v4];
+                g_A2[v4] = g_A2[(v4 + 0x1)];
+                g_A2[(v4 + 0x1)] = v5;
+                v2 += 0x1;
+            }
+        }
+    }
+    return v2;
+}
+fn g_f5(v0, v1): i64 {
+    var v2 = (v1 & 3);
+    var v3 = v0;
+    for (var v4 = 0; (v4 < v2); v4 += 0x1) {
+        v3 ^= ((v0 / v2) + v4);
+    }
+    return v3;
+}
+fn g_f6(v0, v1): i64 {
+    var p2: *u16 = &g_A3;
+    var v4 = 1;
+    for v3 in 0x0..0x10 {
+        v4 = (v4 * 3 + *p2);
+        p2 += 1;
+    }
+    return (v4 ^ v0);
+}
+fn g_f7(v0, v1): i64 {
+    var x2: f64 = 0.0;
+    for (var v3 = 0x0; (v3 < 8); v3 += 1) {
+        x2 += (g_F0[v3] * g_F1[v3]);
+    }
+    return fb(x2);
+}
+fn g_f8(v0, v1): i64 {
+    var v2 = ((v0 & 127) + 1);
+    var v3 = 0;
+    while (v2 != 1) {
+        if ((v2 % 2) == 0) {
+            v2 /= 2;
+        } else {
+            v2 = (v2 * 3 + 0x1);
+        }
+        v3 += 1;
+    }
+    return (v3 ^ v1);
+}
+fn g_f9(v0): i64 {
+    for (var v1 = 3; (v1 <= 8); v1 += 2) {
+        g_S1.e = v1;
+        g_A0[0x4] -= ((v0 % (0xfffffffffffffb72)) - (13 + 15));
+        v0 -= ((0x40000000001 >= g_A3[(v0 & 15)]) | (v0 << 0x10));
+    }
+    v0 >>>= 63;
+    var x2: f64 = g_F0[(v0 & 0x7)];
+    if (562949953421312 >= v0) {
+        return ((v0 - v0) >> ((g_A3[(v0 & 15)] <= 11) & 31));
+    }
+    g_A0[1] >>= 0x23;
+    return (((g_K4 ^ v0) + (v0 & v0)) | ((v0 + g_S1.a) % (-4611686018427387904)));
+}
+fn g_main(): i64 {
+    ck(g_f0(2, 12));
+    ck(g_f0(0x4000000000000001, 0x8000000000000000));
+    ck(g_f1(2, 0x3ffff));
+    ck(g_f1(0, -67108864));
+    ck(g_f2(2480971757776707079, 88));
+    ck(g_f2(65536, -70368744177664));
+    ck(g_f2(17592186044416, -32));
+    ck(g_f3(2066194219751051098, 0x34fbf71c43f8e545));
+    ck(g_f3(263, 8));
+    ck(g_f4(0x1b, 0x2));
+    ck(g_f4(0x1f5e2921e102bf1c, 81985529216486895));
+    ck(g_f5(0xfd, (0 - 20)));
+    ck(g_f5(256, 173));
+    ck(g_f6((0 - 2147483649), 2147483648));
+    ck(g_f6(2, 6));
+    ck(g_f6(13, 0x4d));
+    ck(g_f7(5, -22));
+    ck(g_f7(4611686018427387905, 675060196413175781));
+    ck(g_f8(127, 0xfffffffffffffff1));
+    ck(g_f8(0xb, -2147483649));
+    ck(g_f9(0x8a));
+    ck(g_f9(16));
+    ck(g_G0);
+    ck(g_G1);
+    ck(g_G2);
+    ck(g_G3);
+    ck(g_G4);
+    ck(g_G5);
+    ck(g_S0.a + g_S0.b * 3 + g_S0.c * 5 + g_S0.d * 7 + g_S0.e * 11);
+    ck(g_S1.a + g_S1.b * 3 + g_S1.c * 5 + g_S1.d * 7 + g_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..8 { h = h * 31 + g_A0[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + g_A1[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + g_A2[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + g_A3[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + g_A4[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + g_A5[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(g_F0[i]); } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(g_F1[i]); } ck(h);
+    return 81;
+}
+var g_E: i64[38] = {
+    0x000000000319fa64, 0x00000000057a1898, 0xfffffffffffffaac, 0xfffffffffffffaac,
+    0x226e2eab400e9e07, 0x0000000000010000, 0x0000100000000000, 0x34fbf71c43fe2422,
+    0x0000000000053ee5, 0x0000000000000040, 0x0000000000000000, 0x00000000000000fd,
+    0x0000000000000000, 0xffffffcdee9261f9, 0x00000032916d9e04, 0x00000032916d9e0b,
+    0xc0abdc1c00000000, 0xc0abdc1c00000000, 0xfffffffffffffff6, 0xffffffff7ffffff6,
+    0x0000000000000000, 0x0000000000000000, 0x000000000000005c, 0x000000000000000a,
+    0x0000000000000017, 0x0000000000000002, 0x000000000000003c, 0x000000000000008a,
+    0x000000000004a6f5, 0x000000000006122e, 0x45c0ebaac1034aad, 0xe902958e203c4807,
+    0xd09c7ff9b849d85c, 0xac11d8b0bfc43e18, 0x946224fbc5a83407, 0x68a3d57f90744e2b,
+    0x76becd6e0ddf0907, 0x3b82d15234a51207
+};
+
+# loop:44
+var h_G0 = 1878904737089048571;
+var h_G1 = 14;
+var h_G2 = 13;
+const h_K0 = 35184372088832;
+const h_K1 = 0x8000000000000000;
+const h_K2 = 4;
+const h_K3 = 17;
+const h_K4 = 1;
+var h_A0: i64[16] = { 413077785, 15060, 4, 58, 9, 5, 14693, -95982, -13, 358, 223017, -3193, 2002, -196944, -3, 47915 };
+var h_A1: i16[16] = { -5911, -31592, 0 };
+var h_A2: i16[8] = { 6, 21985, -10118, 17732, 17699 };
+var h_A3: u16[16] = { 30674, 26351, 34, 16, 54, 387, 48364, 0 };
+var h_A4: i16[16];
+var h_A5: u64[32] = { 710424848, 7544921, 1067, 0, -1374708, -66580, 0, 0, -872272, 2772791, 456, -20448, 24934283, -55497, -16671357, -21632, -90394577, 0, 60, 462881, 0, 0, -64345, 3927049, 654496, 177484, -435811510, 3180168, 1975, -2145, -442, -94267564 };
+var h_F0: f64[8] = { 127.0, 22.1875, -97.5, -89.9375, -36.25, -55.125, -120.3125, -51.4375 };
+var h_F1: f64[8] = { -87.3125 };
+var h_S0 = S { 11, 468, -30, 45426, 21 };
+var h_S1 = S { 8, 68, -101, 49831, 56 };
+fn h_f0(v0, v1): i64 {
+    var v2 = (v0 & 65535);
+    var v3 = ((v1 & 4095) + 1);
+    while (v3 != 0) {
+        var v4 = (v2 % v3);
+        v2 = v3;
+        v3 = v4;
+    }
+    return v2;
+}
+fn h_f1(v0, v1): i64 {
+    h_G2 >>= ((-39 + v1) & 0x3f);
+    if ((if ((h_A0[0x8] <= v0)) { 0x81 } else { 96 }) < v1) {
+        return ((v0 % 9) - (h_G0 <= h_S1.b));
+    }
+    var v2 = fi((h_F0[(h_G2 & 7)] / h_F1[0]));
+    var p3: *u64 = &h_A5;
+    return 0x3;
+}
+fn h_f2(v0, v1): i64 {
+    var v3 = 0;
+    for (var v4 = 0; (v4 < 0x10); v4 += 1) {
+        var v2 = (v4 * 5 + v0);
+        v3 ^= (h_A3[(v2 & 0xf)] * v2);
+    }
+    return v3;
+}
+fn h_main(): i64 {
+    ck(h_f0(-2147483648, 32767));
+    ck(h_f0(-2147483648, 12));
+    ck(h_f0(0x7ffffff, 65535));
+    ck(h_f1(0, 127));
+    ck(h_f1(0xa, 0x3));
+    ck(h_f2(277, 2145125971347257795));
+    ck(h_f2(0x200000, 2047));
+    ck(h_G0);
+    ck(h_G1);
+    ck(h_G2);
+    ck(h_S0.a + h_S0.b * 3 + h_S0.c * 5 + h_S0.d * 7 + h_S0.e * 11);
+    ck(h_S1.a + h_S1.b * 3 + h_S1.c * 5 + h_S1.d * 7 + h_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..16 { h = h * 31 + h_A0[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + h_A1[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + h_A2[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + h_A3[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + h_A4[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + h_A5[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(h_F0[i]); } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + fb(h_F1[i]); } ck(h);
+    return 18;
+}
+var h_E: i64[20] = {
+    0x0000000000001000, 0x000000000000000d, 0x0000000000000001, 0x0000000000000003,
+    0x0000000000000003, 0x0000000000de85c4, 0x000000158ae98d04, 0x1a1335e74cfdcffb,
+    0x000000000000000e, 0x0000000000000000, 0x000000000004dff6, 0x00000000000553d4,
+    0x9ffe539af82a053e, 0xb36b8953e86ab496, 0x00001713eb04aa69, 0xa3ee9d871c3d2c33,
+    0xce1c595234a51207, 0x336c920bedd15785, 0x6a36256e0ddf0907, 0x9f33b16e0ddf0907
+};
+
+# norm:43
+var i_G0 = 15;
+var i_G1: u16 = 26;
+var i_G2: u16 = 6;
+const i_K0 = 19;
+const i_K1 = -1;
+const i_K2 = 268435456;
+const i_K3 = 15;
+const i_K4 = 1099511627776;
+var i_A0: i64[64] = { -11844, 54239716, 8519021, -682311, 1535, 11550, 70240, 592, -10861, 28126, -19253073, 378, -73, 9854194, 0, 0, 1243, 7496545, -7113, 1230, -30, 0, -784, -153483059, 20768110, 0, 0, 49, -14942554, 327702788, 0, 4501190, 0, 118713, 810, 0, 271, 1525888, -96, -334101, -28205, -5, -32236343, -60, 220689737, 71, 653133, 425841306, 993963, 0, -267042953, -885, 0, 208063, -28, 368, 4, 12998503, -14158160, 38, -36576, 0, 5, 21589976 };
+var i_A1: i32[16] = { 1355, 1312, 1885076, -161, -3222, 556890, 23, 126, 418, 3790, 0, 202345487, 91826355, -55499422, 0 };
+var i_A2: u32[16];
+var i_A3: u32[8];
+var i_A4: u8[32] = { 0, 223, 248, 115, 180, 8, 36, 69, 191, 101, 115, 0, 83, 36, 153, 6, 45, 0, 68, 21, 97, 125, 21, 32, 62, 59, 226, 149, 139, 235, 0, 158 };
+var i_F0: f64[16] = { -127.8125, 0.5625, 23.625, -39.125, 40.4375, 118.1875, 23.625, -46.8125, -102.0, -78.0625, 111.4375, 49.9375, -113.1875, -73.1875, 114.25, -111.6875 };
+var i_F1: f64[16] = { -97.75, 34.0, -93.875, -45.25, 116.3125, -58.5, 29.125, -47.875, -32.9375, -111.875, -86.875 };
+var i_S0 = S { 1152921504606846975, -375, 1, 56040, 42 };
+var i_S1 = S { -140737488355328, -208, 114, 7569, 67 };
+fn i_f0(p0: *u32, v1, v2): i64 {
+    switch (((v1 & 3) - 3)) {
+        case -3, -1: {
+            v1 -= v2 * v1 * (if ((v2 < v2)) { (8 ^ 16) } else { ((0xb / 4503599627370496) % 0x45f6c2ff2407d) });
+        }
+        case 0, -2: {
+            var c3 = |q3_0, q3_1, q3_2| ((q3_2 ^ q3_0) >>> 53);
+            {
+                var v8 = 8;
+                var v7 = 0;
+                while (v7 < v8) {
+                    v7 += 1;
+                    v1 >>= 0x35;
+                }
+            }
+        }
+        default: {
+            v2 = v2;
+        }
+    }
+    i_A4[((v2 % 131072) & 31)] %= 70368744177664;
+    var r9 = &i_G0;
+    return (v1 - (i_S1.c + v1) * (v1 / 1073741824));
+}
+fn i_f1(p0: *u8, v1): i64 {
+    var v2: i8 = 35184372088832;
+    {
+        var v3 = 0;
+        loop {
+            if (v3 >= 5) {
+                break;
+            }
+            v3 += 1;
+            i_G2 %= (((v3 / 5) & 0x7f) + 0x1);
+            i_A3[v3 * 1] >>= ((i_G0 ^ (-10)) & 63);
+        }
+    }
+    if (!v1) {
+        return (g1<i64>(v1 & 31, v1) + v1 * v2);
+    }
+    {
+        var v4 = 4;
+        for v5 in (0 - 1)..v4 {
+            i_S0.a = load32(&i_A2 + (v1 & 15) * 4);
+            var b6: u64[8];
+            for v14 in 0..8 { b6[v14] = v14 * 7 + 0xe; }
+        }
+    }
+    var v15 = (if ((v2 / (i_G2 | 1))) { 12 } else { 15 });
+    if ((v2 >>> 55 <= v15) || (i_G0 * i_G1 != i_G0)) {
+        if ((if ((!217)) { v1 } else { v2 }) < v1) {
+            return ((~v1) > i_f0(&i_A2, v15, i_G1));
+        }
+        i_G1 >>= 2;
+    }
+    var v16: i16 = (bp(&v1, (15 * 2661149212490112754)) - (v1 % (0xffffffffffffffff) - (v2 >> 34)));
+    {
+        var v17 = 0x6;
+        for v18 in 0..v17 {
+            if ((2147483647 & i_G0) == (i_A3[0] >= v17)) {
+                var p19: *u32 = &i_A2;
+                if (((v1 % 14) >= v18) && (p0[v17 - 1] / (-2748))) {
+                    v2 >>= 44;
+                    var v20: u16 = ((~v18) & (v1 - v16)) >>> 57;
+                    var v21: i16 = (4097 - (0 - 32768)) * (i_G2 != i_G1) * i_A0[v17];
+                } else {
+                    var v22 = (if ((bp(&v1, i_S1.e) >= i_G1)) { (v15 & v18) } else { ((0x5 ^ 0x8000000000000000) / 0xdd4d05d5) });
+                }
+            }
+            var p23: *u32 = &i_A3;
+            var s24: S = S { (i_A2[(i_G2 & 15)] | v16), (v15 | p0[v17]), i_G1 >> (v18 & 0xf), (6 + 4611686018427387903), v1 * v18 };
+            v18 += 1;
+        }
+    }
+    return (0 - 2147483649);
+}
+fn i_f2(p0: *i64, v1, v2, v3): i64 {
+    var c4 = |q4_0, q4_1| ((v2 <= v2) >> (i_S0.c & 15));
+    i_A0[58] >>>= 0x2d;
+    var c8 = |q8_0| i_G0;
+    return 7;
+}
+fn i_f3(v0, p1: *i32, v2): i64 {
+    i_G1 = ((-32 + 3707718638997248576) - -128);
+    var p3: *i32 = &i_A1;
+    {
+        var v4 = 0x0;
+        do {
+            v4 += 1;
+            v2 -= ((v4 | v2) * (-v0));
+        } while (v4 < 2);
+    }
+    v2 <<= 50;
+    v0 = ((((!v2)) + (-33554432 * i_S1.b)) / (((v2 <= i_S0.a) % (-35184372088832)) | 1));
+    for v5 in 0..7 {
+        switch ((i_S0.e & 7)) {
+            case 0: {
+                v2 = (((i_A0[(v0 & 63)] != i_S1.a) - (v5 <= i_A3[0x4])) % 0x2);
+            }
+            case 1, 2: {
+                if (((i_K4 * v0) == 0xfffffffffffffff5) && ((i_G2 % 0x800000) > v0)) {
+                    var v6: i32 = ((v2 * v0 < (v5 >>> 0x1f)) * (v2 >> 57));
+                    var r7 = &v0;
+                } else {
+                    var v8 = (if ((0xb ^ i_A0[3])) { (288230376151711745 - 8) } else { ((5 + 2675588389936065445) >> 22) });
+                    v0 /= 0xfffe000000000000;
+                }
+                i_S0.b += ((i_S0.e <= i_A4[0x1f - v5]) - v5);
+            }
+            default: {
+                var p9: *i64 = &i_A0;
+                v0 |= (v0 - i_A3[v5]) * (v5 % ((v0 & 1) + 1));
+            }
+        }
+        i_A0[((v0 + v0) & 63)] %= 1;
+        for v10 in 0..0x1 {
+            var v11 = (if ((v0 && (!v2))) { (if ((i_K1 != p3[(i_A4[(i_A1[v5] & 31)] & 15)])) { 270 } else { 17179869185 }) } else { 3653889392864943910 });
+        }
+    }
+    v0 /= 0xffffffffffffffff;
+    return (((0x8000000000000000 << (v2 & 15)) + (813804923858990789 + v2)) / (-9));
+}
+#inline
+fn i_f4(v0, p1: *i64, v2, v3, v4, v5, p6: *u32): i64 {
+    {
+        var v8 = 0x2;
+        for (var v7 = 0; (v7 != v8); v7 = v7 + 1) {
+            var v9: u32 = 1000000007;
+        }
+    }
+    var p10: *u32 = &i_A2;
+    return i_f1(&i_A4, (~(v2 * i_G1)));
+}
+fn i_f5(): i64 {
+    i_S1.d ^= (i_A0[(i_G2 & 0x3f)] ^ (i_G2 + i_G0));
+    i_G0 /= 0x8000000000;
+    var v0 = i_f1(&i_A4, ((i_G2 / 0x1) == 513));
+    {
+        var v1 = 0;
+        loop {
+            if (v1 >= 8) {
+                break;
+            }
+            v1 += 0x1;
+            v0 /= (((i_S0.d >> v1) & 15) + 1);
+            i_f2(&i_A0, i_G1, i_f0(&i_A2, v1, i_G2), (i_S1.e));
+        }
+    }
+    {
+        v0 = 11;
+        v0 = i_S1.d;
+    }
+    v0 = (((if ((720649823959270543 <= i_S1.d)) { i_G0 } else { ((0x20000000 + 208) << 27) }) | ((0xffffffffffffffef) ^ i_A2[0x0])) != ((if ((i_S1.c == v0)) { ((0x1fffffffffff | 6148914691236517205) + 0x4) } else { i_G0 }) - v0 * v0));
+    return (i_G1 % (i_G2 | 1) * g1<i8>((-35184372088832) & 31, i_G2) + ((11 - i_G0) ^ (i_G2 & 0xfffffffffffffff)));
+}
+fn i_f6(v0, v1, v2, v3, v4, v5): i64 {
+    if (!(v0 >> (i_A4[4] & 7))) {
+        return (((v1 <= i_K4) || i_G1));
+    }
+    var v6 = (if (((v2 != i_G2) && (v2 > v2))) { 0x100 + v5 } else { (-i_K1) });
+    v1 %= ((-17) | 1);
+    v5 = ((if (((i_A2[2] ^ i_S1.e) == v4)) { 10 } else { g1<i32>(i_G2 & 31, v0) }) >>> 0x8);
+    v6 = ((0xff + 31 + v0) >> 59);
+    return bp(&v3, v2);
+}
+#inline
+fn i_f7(v0, p1: *u32, p2: *u8, v3): i64 {
+    if ((i_S0.a ^ i_K0) < i_G0) {
+        return 0x10d;
+    }
+    var v4 = (g1<i32>((0x134b62dc1d175d0e != i_G2) & 31, (if ((v3 < v3)) { (144115188075855872 | (-65536)) } else { (0x5 | 0x3) })) * ((i_A4[0x1c] - v0) % (-33554432)));
+    return (if ((!((!load8(&i_A4 + 27)) / i_K1))) { 0 } else { v0 + v3 - v3 * i_G1 });
+}
+fn i_main(): i64 {
+    ck(i_f0(&i_A3, 0x4, 0x23140ebae6f82d90));
+    ck(i_f0(&i_A2, 0xb, 274877906944));
+    ck(i_f0(&i_A3, 3, 2251799813685248));
+    ck(i_f1(&i_A4, 0xf));
+    ck(i_f1(&i_A4, 2097152));
+    ck(i_f1(&i_A4, 0x8000000000000000));
+    ck(i_f2(&i_A0, 8, 0x10, 1048576));
+    ck(i_f2(&i_A0, 32768, 10, 0x10));
+    ck(i_f2(&i_A0, 3, 13, 4));
+    ck(i_f3(5, &i_A1, 6));
+    ck(i_f3(0x9, &i_A1, -11));
+    ck(i_f3(0x3fffffffffff, &i_A1, 0x8));
+    ck(i_f4(0xe, &i_A0, 6, 16, 184, 0, &i_A3));
+    ck(i_f4(1, &i_A0, 16, 0xfa, 0x1b76138538e3786d, -12, &i_A3));
+    ck(i_f4(0x7fff, &i_A0, 132, 0xc6, (0 - 30), 14, &i_A3));
+    ck(i_f5());
+    ck(i_f5());
+    ck(i_f5());
+    ck(i_f6(0x8000000000000000, 576460752303423489, 222, 2047, 11, 0x123456789abcdef));
+    ck(i_f6(127, 3926357591377743984, 0, 0x800000000, 13, 0x8000000000000000));
+    ck(i_f6(2147483648, 32768, 16, 4095, 0xffffffff, (0 - 32768)));
+    ck(i_f7(7, &i_A3, &i_A4, 5));
+    ck(i_f7(1084463545154523503, &i_A2, &i_A4, 1152921504606846976));
+    ck(i_f7(0x100000000000, &i_A3, &i_A4, 0x800000000000000));
+    ck(i_G0);
+    ck(i_G1);
+    ck(i_G2);
+    ck(i_S0.a + i_S0.b * 3 + i_S0.c * 5 + i_S0.d * 7 + i_S0.e * 11);
+    ck(i_S1.a + i_S1.b * 3 + i_S1.c * 5 + i_S1.d * 7 + i_S1.e * 11);
+    var h = 0;
+    h = 7; for i in 0..64 { h = h * 31 + i_A0[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + i_A1[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + i_A2[i]; } ck(h);
+    h = 7; for i in 0..8 { h = h * 31 + i_A3[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + i_A4[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(i_F0[i]); } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(i_F1[i]); } ck(h);
+    return 70;
+}
+var i_E: i64[36] = {
+    0x0000000000000004, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+    0x0000000000000000, 0xffffffff7fffffff, 0x0000000000000007, 0x0000000000000007,
+    0x0000000000000007, 0x0c85dd6a3253165b, 0xf26ec0f86b36a495, 0x0cf7a486a41a32cd,
+    0xffffffff7fffffff, 0xffffffff7fffffff, 0xffffffff7fffffff, 0x000000000000000b,
+    0x000000000000000b, 0x000000000000000b, 0x00000000000007ff, 0x0000000800000000,
+    0x0000000000000fff, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000,
+    0x0000000000000000, 0x000000000000026a, 0x0000000000000000, 0x000000000005f93f,
+    0xffff80000000d1fd, 0x281c3d7627908d80, 0xe5dd6bd11f5b9208, 0xce1c595234a51207,
+    0x0000056e0ddf0907, 0x54eb803846e662c0, 0xa3d56d5234a51207, 0x850b555234a51207
+};
+
+# div:1
+var j_G0 = 1;
+var j_G1 = 23;
+var j_G2 = 475596283621813506;
+var j_G3 = 81985529216486895;
+var j_G4 = 9223372036854775807;
+var j_G5 = 55;
+const j_K0 = 2097152;
+const j_K1 = -2147483648;
+const j_K2 = 256;
+const j_K3 = 9;
+const j_K4 = 0x8000000000000000;
+var j_A0: i64[16] = { -60379, 326391, -27, 14868, -5385, -62, 1796, 8015850, -8108406, 490443, 10023311, 313, 183, -6637, -97904, 0 };
+var j_A1: u64[32] = { -152, 47, 0, 12, 0, 0 };
+var j_A2: i16[32] = { -18333, 11383, -1, 26459, 31, 0, -6821, 0, 0, 17, 14874, 4944, 0, 22641, 0, -29529, 3, 3408, 0, -3704, -5413, -10058, 0, 22383, 29, 0, -15205, 1896, 9371 };
+var j_A3: u32[32];
+var j_A4: i32[64];
+var j_A5: i64[16] = { 0, 11518957599170, -11518957599170, 11518957599169, 11518957599171, 5494542774804089, 5494542774804090, -5494542774804089, -5494542774804090, 9223367577146609040, 9223367577146609039, -9223367577146609040, 9223372036854775807, 0x8000000000000000, 1278051741499302206, -6833020822636038799 };
+var j_A6: i64[16] = { 0, 880, -880, 879, 881, 476079, 476080, -476079, -476080, 9223372036854775360, 9223372036854775359, -9223372036854775360, 9223372036854775807, 0x8000000000000000, 3439287280, -3505460017961490109 };
+var j_A7: i64[16] = { 0, -103726088508738584, 103726088508738584, -103726088508738585, -103726088508738583, 7282053879890857783, 7282053879890857784, -7282053879890857783, -7282053879890857784, 9127895788768995392, 9127895788768995391, -9127895788768995392, 9223372036854775807, 0x8000000000000000, -5001529340564786528, -1793466259392080512 };
+var j_A8: i64[16] = { 0, 2048, -2048, 2047, 2049, 296959, 296960, -296959, -296960, 9223372036854773760, 9223372036854773759, -9223372036854773760, 9223372036854775807, 0x8000000000000000, 9899145216, 1046364068327576602 };
+var j_A9: i64[16] = { 0, -830, 830, -831, -829, -53121, -53120, 53121, 53120, 9223372036854775790, 9223372036854775789, -9223372036854775790, 9223372036854775807, 0x8000000000000000, -5350867240, 6299904047096656498 };
+var j_A10: i64[16] = { 0, -326516151521071821, 326516151521071821, -326516151521071822, -326516151521071820, 5698429292077687891, 5698429292077687892, -5698429292077687891, -5698429292077687892, 9142452242590010988, 9142452242590010987, -9142452242590010988, 9223372036854775807, 0x8000000000000000, 524478882842260173, 7419989020769408650 };
+var j_A11: i64[16] = { 0, -4398046511104, 4398046511104, -4398046511105, -4398046511103, -378231999954945, -378231999954944, 378231999954945, 378231999954944, 9223367638808264704, 9223367638808264703, -9223367638808264704, 9223372036854775807, 0x8000000000000000, -3619209648592125952, -7632729064823853286 };
+var j_A12: i64[16] = { 0, 8796093022208, -8796093022208, 8796093022207, 8796093022209, 8206754789720063, 8206754789720064, -8206754789720063, -8206754789720064, 9223363240761753600, 9223363240761753599, -9223363240761753600, 9223372036854775807, 0x8000000000000000, 1793206707879411712, -5102876977259387663 };
+var j_A13: i64[16] = { 0, 61960174943919060, -61960174943919060, 61960174943919059, 61960174943919061, 5053550289614100387, 5053550289614100388, -5053550289614100387, -5053550289614100388, 9170105891700020880, 9170105891700020879, -9170105891700020880, 9223372036854775807, 0x8000000000000000, 5604023170935484004, 6941274643013590962 };
+var j_A14: i64[16] = { 0, 120348174539, -120348174539, 120348174538, 120348174540, 14080736421062, 14080736421063, -14080736421062, -14080736421063, 9223371932170289652, 9223371932170289651, -9223371932170289652, 9223372036854775807, 0x8000000000000000, 97873273292016289, 1648867852487847923 };
+var j_A15: i64[16] = { 0, -68719476736, 68719476736, -68719476737, -68719476735, -9002251452417, -9002251452416, 9002251452417, 9002251452416, 9223371968135299072, 9223371968135299071, -9223371968135299072, 9223372036854775807, 0x8000000000000000, -246742916217700352, 532514951144832325 };
+var j_A16: i64[16] = { 0, 4503599627370496, -4503599627370496, 4503599627370495, 4503599627370497, 3157023338786717695, 3157023338786717696, -3157023338786717695, -3157023338786717696, 9218868437227405312, 9218868437227405311, -9218868437227405312, 9223372036854775807, 0x8000000000000000, 7890306547153108992, -2095397014583072772 };
+var j_F0: f64[16] = { 8.25, 63.8125, -9.3125, -48.6875, -8.3125, 28.875, -82.125, 24.25, -78.1875, -116.75, 47.4375, -86.3125, -33.5625, -62.8125, 64.4375, 80.0625 };
+var j_F1: f64[16] = { -88.3125, -76.125, 49.5625, 90.8125, -3.25, 108.375, -86.5625, -50.8125, -9.25, -59.0625, -80.3125, -30.5625, 73.0625, 120.1875, -93.0625, -26.125 };
+#regalloc
+fn j_f0(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..0x10 {
+        var v2 = (j_A5[v3] / 11518957599170);
+        v1 = (v1 * 31 + (j_A5[v3] - (v2 * 0xa79f76039c2)));
+        v1 = (v1 * 31 + v2);
+    }
+    return v1;
+}
+fn j_f1(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..16 {
+        v1 = (v1 * 31 + (j_A6[v3] / 880));
+        v1 = (v1 * 31 + (j_A6[v3] % 0x370));
+    }
+    return v1;
+}
+#regalloc
+fn j_f2(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..16 {
+        if ((j_A7[v3] % (0 - 103726088508738584)) == 0x0) {
+            v1 += v3;
+        }
+        v1 = (v1 * 0x1f + (j_A7[v3] / (-103726088508738584)));
+    }
+    return v1;
+}
+#regalloc
+fn j_f3(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..0x10 {
+        if ((j_A8[v3] % 2048) != 0) {
+            v1 += v3;
+        }
+        v1 = (v1 * 31 + (j_A8[v3] / 2048));
+    }
+    return v1;
+}
+#regalloc
+fn j_f4(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..0x10 {
+        var v2 = (j_A9[v3] / (-830));
+        v1 = (v1 * 31 + (j_A9[v3] - (v2 * (0xfffffffffffffcc2))));
+        v1 = (v1 * 0x1f + v2);
+    }
+    return v1;
+}
+#regalloc
+fn j_f5(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..16 {
+        var v2 = (j_A10[v3] / (-326516151521071821));
+        v1 = (v1 * 31 + (j_A10[v3] - (v2 * (-326516151521071821))));
+        v1 = (v1 * 0x1f + v2);
+    }
+    return v1;
+}
+fn j_f6(v0): i64 {
+    var v1 = v0;
+    for v3 in 0x0..0x10 {
+        if ((j_A11[v3] % (-4398046511104)) != 0) {
+            v1 += v3;
+        }
+        v1 = (v1 * 31 + (j_A11[v3] / (-4398046511104)));
+    }
+    return v1;
+}
+fn j_f7(v0): i64 {
+    var v1 = v0;
+    for v3 in 0x0..16 {
+        var v2 = j_A12[v3];
+        v2 /= 8796093022208;
+        v1 = (v1 * 0x1f + v2);
+        v2 = j_A12[v3];
+        v2 %= 0x80000000000;
+        v1 = (v1 * 0x1f + v2);
+    }
+    return v1;
+}
+fn j_f8(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..0x10 {
+        var v2 = (j_A13[v3] / 0xdc207369c0dbd4);
+        v1 = (v1 * 31 + (j_A13[v3] - (v2 * 61960174943919060)));
+        v1 = (v1 * 31 + v2);
+    }
+    return v1;
+}
+#regalloc
+fn j_f9(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..0x10 {
+        var v2 = j_A14[v3];
+        v2 /= 120348174539;
+        v1 = (v1 * 31 + v2);
+        v2 = j_A14[v3];
+        v2 %= 0x1c054f68cb;
+        v1 = (v1 * 0x1f + v2);
+    }
+    return v1;
+}
+fn j_f10(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..16 {
+        var v2 = j_A15[v3];
+        v2 /= -68719476736;
+        v1 = (v1 * 31 + v2);
+        v2 = j_A15[v3];
+        v2 %= -68719476736;
+        v1 = (v1 * 31 + v2);
+    }
+    return v1;
+}
+#regalloc
+fn j_f11(v0): i64 {
+    var v1 = v0;
+    for v3 in 0..16 {
+        v1 = (v1 * 31 + (j_A16[v3] / 4503599627370496));
+        v1 = (v1 * 0x1f + (j_A16[v3] % 4503599627370496));
+    }
+    return v1;
+}
+fn j_main(): i64 {
+    ck(j_f0(0xffff));
+    ck(j_f0(2147483647));
+    ck(j_f0(266));
+    ck(j_f1(4));
+    ck(j_f1(0xc));
+    ck(j_f1(0x0));
+    ck(j_f2(70368744177663));
+    ck(j_f2(0xff));
+    ck(j_f3(5));
+    ck(j_f3(6));
+    ck(j_f3(5));
+    ck(j_f4(2418995420414910456));
+    ck(j_f4(13));
+    ck(j_f4(0xa));
+    ck(j_f5(90));
+    ck(j_f5(0x1));
+    ck(j_f6(17179869183));
+    ck(j_f6(16));
+    ck(j_f7(0x9d));
+    ck(j_f7((0 - 16)));
+    ck(j_f8(15));
+    ck(j_f8(267));
+    ck(j_f9(33554433));
+    ck(j_f9(2199023255551));
+    ck(j_f10(2398667804813295179));
+    ck(j_f10(0x1ffff));
+    ck(j_f11(438641052606648146));
+    ck(j_f11(0x8000000000000000));
+    ck(j_f11(0x104));
+    ck(j_G0);
+    ck(j_G1);
+    ck(j_G2);
+    ck(j_G3);
+    ck(j_G4);
+    ck(j_G5);
+    var h = 0;
+    h = 7; for i in 0..16 { h = h * 31 + j_A0[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + j_A1[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + j_A2[i]; } ck(h);
+    h = 7; for i in 0..32 { h = h * 31 + j_A3[i]; } ck(h);
+    h = 7; for i in 0..64 { h = h * 31 + j_A4[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A5[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A6[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A7[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A8[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A9[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A10[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A11[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A12[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A13[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A14[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A15[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + j_A16[i]; } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(j_F0[i]); } ck(h);
+    h = 7; for i in 0..16 { h = h * 31 + fb(j_F1[i]); } ck(h);
+    return 88;
+}
+var j_E: i64[54] = {
+    0xa598a41ebf441ae7, 0xb8ad044783431ae7, 0x1de5600743442ff2, 0x07de796b1c1b3918,
+    0x9f7bd8270ad91920, 0x3c0fca0d24bc4914, 0xa7116ab8159195b7, 0xea795b08bf6f96b7,
+    0x1c6ea436dd197c60, 0xcc298c672dc35a61, 0x1c6ea436dd197c60, 0x9c60496a84e045aa,
+    0x360772a0c6f211bf, 0x9d2c6f1a4d6addbc, 0xff8d354d195456ff, 0x48d677625953faa6,
+    0x7ac1dabf56bdb553, 0xe383cdf0b2057364, 0xeacffdbfb95b3277, 0x7c24dd1fae9125ca,
+    0xb405e0371f1a9f79, 0xdbe30856ff77b075, 0x5cea082a80c6960d, 0xf77f030383171e0b,
+    0x479667d89d91624c, 0x58c18705c0ef9400, 0x03b4a8b1d878f767, 0x8d4e818ecfd4f015,
+    0xccc9086a9eefe119, 0x0000000000000001, 0x0000000000000017, 0x0699a84cd5c62d02,
+    0x0123456789abcdef, 0x7fffffffffffffff, 0x0000000000000037, 0xac9c3f59d71cdf90,
+    0xec5109d05abbb19a, 0x1f6fe998eed6e4b0, 0x64a9b2e470e62407, 0xe902958e203c4807,
+    0x5332765dae9ee10e, 0xc4dce7cf151f441a, 0x86a6279dccd50297, 0xf63c6e0c17bb1441,
+    0x027825e56379e297, 0x2131cb099c857f7e, 0x50ae77c04bde0f41, 0xe7eaa6d2316d8518,
+    0x017b20783ada2f0d, 0xec7e484030e0363b, 0xdef45f3c20109d6c, 0xeb2105e9addac823,
+    0x2696795234a51207, 0xa8eebd5234a51207
+};
+
+fn main(): i64 {
+    #ifdef CYRIUS_TARGET_AGNOS
+    assert_skip("the programs: they write and close by Linux's numbers in a variable, and agnos has its own");
+    #else
+    ck_open(&a_E, 32);
+    assert_eq(a_main(), 20, "wide:91: it ends as its model says");
+    assert_eq(ck_done(), 0, "wide:91: its values are the model's");
+    ck_open(&b_E, 36);
+    assert_eq(b_main(), 2, "wide:298: it ends as its model says");
+    assert_eq(ck_done(), 0, "wide:298: its values are the model's");
+    ck_open(&c_E, 28);
+    assert_eq(c_main(), 44, "wide:201: it ends as its model says");
+    assert_eq(ck_done(), 0, "wide:201: its values are the model's");
+    ck_open(&d_E, 37);
+    assert_eq(d_main(), 36, "wide:188: it ends as its model says");
+    assert_eq(ck_done(), 0, "wide:188: its values are the model's");
+    ck_open(&e_E, 28);
+    assert_eq(e_main(), 82, "wide:12: it ends as its model says");
+    assert_eq(ck_done(), 0, "wide:12: its values are the model's");
+    ck_open(&f_E, 25);
+    assert_eq(f_main(), 18, "wide:249: it ends as its model says");
+    assert_eq(ck_done(), 0, "wide:249: its values are the model's");
+    ck_open(&g_E, 38);
+    assert_eq(g_main(), 81, "loop:7: it ends as its model says");
+    assert_eq(ck_done(), 0, "loop:7: its values are the model's");
+    ck_open(&h_E, 20);
+    assert_eq(h_main(), 18, "loop:44: it ends as its model says");
+    assert_eq(ck_done(), 0, "loop:44: its values are the model's");
+    ck_open(&i_E, 36);
+    assert_eq(i_main(), 70, "norm:43: it ends as its model says");
+    assert_eq(ck_done(), 0, "norm:43: its values are the model's");
+    ck_open(&j_E, 54);
+    assert_eq(j_main(), 88, "div:1: it ends as its model says");
+    assert_eq(ck_done(), 0, "div:1: its values are the model's");
+    #endif
+    return assert_summary();
+}
+var r = main();
+syscall(60, r);

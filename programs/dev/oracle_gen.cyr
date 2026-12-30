@@ -1,0 +1,2936 @@
+# programs/dev/oracle_gen.cyr — the generator and the model of programs/dev/oracle.cyr: a random
+# program over what an optimizer touches, and what it must print. Not a program: oracle.cyr includes it.
+#
+# HOW IT WORKS. One xorshift stream makes a tree of nodes for each fn (expressions, statements,
+# loops, and the loops people write: `g_kern`). `ot_*` prints the tree as Cyrius. `om_*` runs the
+# same tree over an array of cells and records what the program prints. The model never reads the text,
+# so a compiler that misreads the text differs from it.
+#
+# WHAT THE MODEL MUST NOT SHARE with the compiler it judges: this file is compiled by that compiler.
+# So `om_op` divides by a variable, never by a constant, and shifts by one; and the tool's --digest over
+# fixed seeds is pinned in tests/gates/ir-opt/generated_programs.sh, which a miscompiled generator or model
+# does not reproduce.
+#
+# THE WIDE PROFILES (`o_wide` 1) take what is here and the shapes of programs/dev/oracle_wide.cyr. The other profiles'
+# streams never ask for them, so norm, loop, trap and div give the bytes they gave before the wide ones came.
+#
+# A NODE is seven words: the kind, then its fields. A fn, a local and a list are blocks of words too. All
+# of them come from one region that each program starts over (`o_mem`), so nothing is freed.
+
+enum ONode {
+    K_NUM = 1;    # value, form (0 decimal, 1 hex, 2 `(0 - n)`)
+    K_CON = 2;    # const index
+    K_LOC = 3;    # local
+    K_GLO = 4;    # global index
+    K_IDX = 5;    # base, index, type, form (0 `a[i]`, 1 `*(p + i)`, 2 `loadN(&a + i * w)`,
+    # 3 `loadN((&a * 2 + i * 2w) / two)`, 4 `loadN(if (c) { &a + i * w } else { &a + j * w })`, the index
+    # a K_IFX), of form 3 the local that holds the two, or 0
+    K_FLD = 6;    # K_SL / K_SG, field, type
+    K_AL = 7;     # local array or pointer
+    K_AG = 8;     # global array index, 1 for an f64 array
+    K_RL = 9;     # as K_AL, an argument
+    K_RG = 10;    # as K_AG, an argument
+    K_SL = 11;    # local struct
+    K_SG = 12;    # global struct index
+    K_BIN = 13;   # operator, left, right, 1 when it may stand without parentheses
+    K_CMP = 14;   # operator, left, right
+    K_BOOL = 15;  # a condition as a value
+    K_AND = 16;   # 0 and, 1 or; left, right, 1 when it may stand without parentheses
+    K_UN = 17;    # 0 minus, 1 not of the bits, 2 not of the truth; operand
+    K_IFX = 18;   # condition, then, else, 1 when it may stand without parentheses
+    K_CALL = 19;  # fn, arguments, form (0 callptr, 1 fncallN, else by name)
+    K_PASS = 20;  # place, value: bp(&place, value) adds to it and answers what it held
+    K_CLOC = 21;  # closure, arguments, form
+    K_HCALL = 22; # local that holds a fn's address, arguments, form
+    K_DEREF = 23; # pointer local (or an `r`), type
+    K_F2I = 24;   # f64
+    K_BITS = 25;  # f64
+    K_FCMP = 26;  # operator, left, right
+    K_FNUM = 27;  # bits
+    K_FBIN = 28;  # operator, left, right
+    K_I2F = 29;   # integer
+    K_FNEG = 30;  # f64
+    K_TRUNC = 32; # f64, small: f64_to, which is no call (a call may end a float register)
+    K_GEN = 31;   # type, first, second: a call of the generic g1<T>
+    S_VAR = 40;   # local, value
+    S_SET = 41;   # place, value, type
+    S_OP = 42;    # place, operator, value, type
+    S_FSET = 43;  # place, value
+    S_FOP = 44;   # place, operator, value
+    S_IF = 45;    # condition, block, else block or 0
+    S_BRK = 46;
+    S_CNT = 47;
+    S_RET = 48;   # value
+    S_EXPR = 49;  # value
+    S_BLK = 50;   # block
+    S_RNG = 51;   # local, low, high, block
+    S_FOR = 52;   # local, first, condition, step, block, form of the step
+    S_WH = 53;    # condition, block
+    S_DO = 54;    # block, condition
+    S_LOOP = 55;  # block
+    S_FILL = 56;  # array local, counter local, factor, addend
+    S_PTR = 57;   # pointer local, base
+    S_PADD = 58;  # pointer local, step, form
+    S_SNEW = 59;  # struct local, values
+    S_CLO = 60;   # closure
+    S_HSET = 61;  # local, fn, 1 when it declares the local
+    S_REF = 63;   # local that takes an address, place
+    S_SW = 62;    # value, cases (each: labels, block), default block or 0
+    # the wide profiles' own
+    K_ULOC = 70;  # u128 local
+    K_UHALF = 71; # u128 local, 0 its low half, 1 its high one
+    K_UCMP = 72;  # operator, left, right: one of them a K_ULOC at least
+    K_SYS = 73;   # 0 a write of newlines, 1 a close of -1, 2 a pipe; the local that holds the number, or 0; how many
+    K_ATOM = 74;  # 0 fetch_add, 1 cas, 2 load; place, first, second
+    K_MKS = 75;   # struct type, two integers: a struct by value from a call
+    K_MK2 = 76;   # two integers: two results from a call
+    K_CFLD = 77;  # struct value, field
+    K_TUP = 78;   # values
+    K_WAIT = 79;  # call of an async fn, 1 `await`, 0 dr(..), which drives it to its end
+    K_HASH = 80;  # struct value, type: main prints it
+    K_MULT = 81;  # call, how many results: main prints them
+    S_UVAR = 82;  # u128 local, value
+    S_USET = 83;  # u128 local, value
+    S_UOP = 84;   # u128 local, operator (0, 1), value, 1 for the compound form
+    S_MULT = 85;  # locals, call, 1 when it declares them
+    S_SDCL = 86;  # struct local, struct value
+    S_SCPY = 87;  # K_SL / K_SG, struct value
+    S_DEFER = 88; # flag's slot, block
+    S_ASTORE = 89; # place, value
+    S_CLOSE = 90; # closes the pipe that a K_SYS 2 opened
+    S_UHIGH = 91; # u128 local, what its high half becomes
+}
+
+enum OLocal {
+    V_KIND = 0;   # a letter: v integer, x f64, b array, p pointer, s struct, c closure, h fn address,
+    # r address of an integer, u u128
+    V_TYPE = 1;
+    V_LEN = 2;
+    V_SLOT = 3;
+    V_RO = 4;     # 1: no statement may write it
+    V_LO = 5;     # a counter's range (an index may be made of it); V_LO of an `h`: its dearest fn
+    V_HI = 6;
+    V_NAME = 7;   # the name's letter and its one or two numbers
+    V_NUM = 8;
+    V_NUM2 = 9;
+    V_ARGS = 10;
+    V_CAPS = 11;
+    V_BODY = 12;
+    V_AT = 13;    # an `r`'s place
+    V_TOP = 14;   # 1: declared in the fn's own block, so a defer's body may name it
+    V_WORDS = 15;
+}
+
+enum OFn {
+    F_IX = 0;
+    F_RT = 1;     # 'i', 'f', a struct 'S' 'P' 'Q', '2' or '3' results, 'A' an async fn
+    F_PS = 2;     # each: kind letter * 16 + type
+    F_AT = 3;     # 0, 1 #inline, 2 #regalloc
+    F_PV = 4;
+    F_BODY = 5;
+    F_RES = 6;
+    F_COST = 7;
+    F_SLOTS = 8;
+    F_WRAP = 9;   # a first argument of main's calls is below it (a recursive fn)
+    F_DEFS = 10;  # its defers, in the order of the text
+    F_PAIR = 11;  # 1: `#inline`, and its body takes a struct of 9 to 16 bytes from a call
+    F_WORDS = 12;
+}
+
+enum OProf { P_NORM = 0; P_LOOP = 1; P_TRAP = 2; P_DIV = 3; P_WIDE = 4; P_CORO = 5; P_FALL = 6; }
+
+# types: i8 u8 i16 u16 i32 u32 i64 u64 f64
+var o_tw: i64[9] = {1, 1, 2, 2, 4, 4, 8, 8, 8};
+var o_min = 0x8000000000000000;
+
+fn o_die(why): i64 {
+    hc_errc("oracle: seed ");
+    hc_err(hc_itoa(o_seed));
+    hc_errc(": ");
+    hc_errc(why);
+    hc_errc("\n");
+    sys_exit(2);
+    return 0;
+}
+
+# ── memory: one region, started over for each program ────────────────────────────────────
+
+var o_mem = 0;
+var o_mem_n = 0;
+var O_MEM_CAP = 100663296;
+
+fn o_words(n): i64 {
+    var p = o_mem + o_mem_n;
+    o_mem_n = o_mem_n + n * 8;
+    if (o_mem_n > O_MEM_CAP) { o_die("the node region is full"); }
+    for i in 0..n { store64(p + i * 8, 0); }
+    return p;
+}
+fn w(p, i): i64 { return load64(p + i * 8); }
+fn sw(p, i, v): i64 { store64(p + i * 8, v); return 0; }
+
+fn mk(k, a, b, c, d, e, f): i64 {
+    var p = o_words(7);
+    sw(p, 0, k); sw(p, 1, a); sw(p, 2, b); sw(p, 3, c); sw(p, 4, d); sw(p, 5, e); sw(p, 6, f);
+    return p;
+}
+fn mk1(k, a): i64 { return mk(k, a, 0, 0, 0, 0, 0); }
+fn mk2(k, a, b): i64 { return mk(k, a, b, 0, 0, 0, 0); }
+fn mk3(k, a, b, c): i64 { return mk(k, a, b, c, 0, 0, 0); }
+fn mk4(k, a, b, c, d): i64 { return mk(k, a, b, c, d, 0, 0); }
+
+# a list: length, capacity, words
+fn l_new(): i64 {
+    var l = o_words(3);
+    sw(l, 1, 4);
+    sw(l, 2, o_words(4));
+    return l;
+}
+fn l_len(l): i64 { return load64(l); }
+fn l_at(l, i): i64 { return w(w(l, 2), i); }
+fn l_set(l, i, v): i64 { return sw(w(l, 2), i, v); }
+fn l_add(l, v): i64 {
+    var n = w(l, 0);
+    if (n == w(l, 1)) {
+        var q = o_words(n * 2);
+        for i in 0..n { sw(q, i, l_at(l, i)); }
+        sw(l, 1, n * 2);
+        sw(l, 2, q);
+    }
+    sw(w(l, 2), n, v);
+    sw(l, 0, n + 1);
+    return l;
+}
+fn l_cut(l, n): i64 { sw(l, 0, n); return 0; }
+fn l_pop(l, i): i64 {
+    var v = l_at(l, i);
+    var n = l_len(l) - 1;
+    for j in i..n { l_set(l, j, l_at(l, j + 1)); }
+    l_cut(l, n);
+    return v;
+}
+fn l_ins(l, i, v): i64 {
+    l_add(l, 0);
+    var j = l_len(l) - 1;
+    while (j > i) { l_set(l, j, l_at(l, j - 1)); j = j - 1; }
+    return l_set(l, i, v);
+}
+fn l_copy(l): i64 {
+    var q = l_new();
+    for i in 0..l_len(l) { l_add(q, l_at(l, i)); }
+    return q;
+}
+fn l_1(a): i64 { return l_add(l_new(), a); }
+fn l_2(a, b): i64 { return l_add(l_1(a), b); }
+fn l_3(a, b, c): i64 { return l_add(l_2(a, b), c); }
+fn l_join(a, b): i64 {
+    for i in 0..l_len(b) { l_add(a, l_at(b, i)); }
+    return a;
+}
+
+# ── the random stream (xorshift64) and the values it picks ───────────────────────────────
+
+var o_seed = 0;
+var o_prof = 0;
+var o_x = 0;
+
+fn nxt(): i64 {
+    o_x = o_x ^ (o_x << 13);
+    o_x = o_x ^ (o_x >> 7);
+    o_x = o_x ^ (o_x << 17);
+    return o_x;
+}
+fn rnd(n): i64 { return (nxt() >> 20) % n; }
+fn pct(n): i64 { if (rnd(100) < n) { return 1; } return 0; }
+
+fn o_trunc(t, v): i64 {
+    if (t >= 6) { return v; }
+    var b = 64 - 8 * o_tw[t];
+    if ((t & 1) == 0) { return (v << b) >>> b; }
+    return (v << b) >> b;
+}
+
+var o_spc: i64[20] = {127, 128, 255, 256, 32767, 32768, 65535, 65536, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0x100000000,
+    0x7FFFFFFFFFFFFFFF, 0x5555555555555555, -0x8000, -0x80000000, -0x80000001, 0x123456789ABCDEF, 1000000007, 10};
+
+# a literal
+fn gk(): i64 {
+    var r = rnd(100);
+    if (r < 38) { return rnd(17); }
+    if (r < 50) { return rnd(300); }
+    if (r < 64) { var p = 1 << rnd(63); return p + rnd(3) - 1; }
+    if (r < 76) { return o_spc[rnd(20)]; }
+    if (r < 84) { return nxt() >> 2; }
+    if (r < 92) { return -1 - rnd(40); }
+    if (r < 97) { return 0 - (1 << rnd(63)); }
+    return o_min;
+}
+# a divisor; 0 only when `zero`
+fn gdiv(zero): i64 {
+    var r = rnd(100);
+    if (zero != 0 && r < 20) { return 0; }
+    if (r < 34) { return 1 << rnd(63); }
+    if (r < 40) { return o_min; }
+    if (r < 56) { return 0 - (1 << rnd(63)); }
+    if (r < 76) { return 2 + rnd(19); }
+    if (r < 82) { return -2 - rnd(19); }
+    if (r < 88) { return -1; }
+    if (r < 92) { return 1; }
+    var v = 0;
+    if (pct(50) == 1) { v = o_spc[rnd(20)]; }
+    else {
+        v = nxt();
+        v = v >> (1 + rnd(60));
+        if (pct(50) == 0) { v = 0 - v; }
+    }
+    if (v == 0) { return 3; }
+    return v;
+}
+
+# ── the program's globals ────────────────────────────────────────────────────────────────
+
+var o_glo = 0;     # each: cell, type, value
+var o_con = 0;
+var o_arr = 0;     # each: cell, type, length, initializers
+var o_flt = 0;     # the f64 arrays
+var o_str = 0;     # each: cell, initializers
+var o_fns = 0;
+var o_calls = 0;
+var o_init = 0;    # the cells' first values
+var o_exit = 0;
+var o_tail = 0;    # what main prints after its calls: a letter (G S A F) * 256 + an index
+var o_inl = 0;
+var o_reg = 0;
+var o_trap = 0;
+var o_clo = 0;
+var o_fp = 0;
+var o_nar = 0;
+var o_st = 0;
+
+var o_ft: i64[5] = {6, 4, 0, 3, 6};    # the types of the structs' fields: S has all five, P the first two, Q the second
+var o_ftn: i64[3] = {5, 2, 1};
+fn o_ftype(t, k): i64 { if (t == 2) { return 4; } return o_ft[k]; }
+
+var o_wide = 0;    # the wide profiles: norm's shapes and those of g_wide
+var o_coro = 0;    # ... and coroutines
+var o_fall = 0;    # ... and fns that run off their end
+
+fn o_f16(n): i64 { var x: f64 = f64_from(n) / 16.0; return load64(&x); }
+fn o_f8(n): i64 { var x: f64 = f64_from(n) / 8.0; return load64(&x); }
+
+fn o_globals(): i64 {
+    o_glo = l_new(); o_con = l_new(); o_arr = l_new(); o_flt = l_new(); o_str = l_new(); o_fns = l_new();
+    o_init = l_new(); o_calls = l_new();
+    o_inl = pct(50);
+    o_reg = pct(40);
+    if (o_prof == P_TRAP) { o_trap = 1; } else { o_trap = pct(12); }
+    o_clo = pct(50);
+    o_fp = pct(65);
+    o_nar = pct(50);
+    o_st = pct(60);
+    o_wide = o_prof >= P_WIDE;
+    o_coro = o_prof == P_CORO;
+    o_fall = o_prof == P_FALL;
+    var n = 3 + rnd(4);
+    for i in 0..n {
+        var t = 6;
+        if (i > 0) { if (pct(70) == 0) { t = rnd(6); } }
+        var v = 0;
+        if (pct(60) == 1) { v = gk(); } else { v = rnd(100); }
+        v = o_trunc(t, v);
+        l_add(o_glo, l_3(l_len(o_init), t, v));
+        l_add(o_init, v);
+    }
+    for i in 0..5 { l_add(o_con, gdiv(0)); }
+    n = 4 + rnd(3);
+    for i in 0..n {
+        var t = 6;
+        if (i > 0) { t = rnd(8); }
+        var len = 8 << rnd(4);
+        var vs = l_new();
+        if (pct(60) == 1) {
+            var m = len;
+            if (pct(50) == 0) { m = 1 + rnd(len); }
+            for j in 0..m {
+                var v = 0;
+                if (pct(80) == 1) {
+                    v = rnd(1 << 30);
+                    if (pct(60) == 0) { v = 0 - v; }
+                    v = o_trunc(t, v >>> rnd(28));
+                }
+                l_add(vs, v);
+            }
+        }
+        var a = l_3(l_len(o_init), t, len);
+        l_add(a, vs);
+        l_add(o_arr, a);
+        for j in 0..len { if (j < l_len(vs)) { l_add(o_init, l_at(vs, j)); } else { l_add(o_init, 0); } }
+    }
+    for i in 0..2 {
+        var len = 8 << rnd(2);
+        var vs = l_new();
+        var m = len;
+        if (pct(50) == 0) { m = 1 + rnd(len); }
+        for j in 0..m { l_add(vs, o_f16(rnd(4096) - 2048)); }
+        var a = l_3(l_len(o_init), 8, len);
+        l_add(a, vs);
+        l_add(o_flt, a);
+        for j in 0..len { if (j < l_len(vs)) { l_add(o_init, l_at(vs, j)); } else { l_add(o_init, 0); } }
+    }
+    if (o_st == 1) {
+        for i in 0..2 {
+            var vs = l_new();
+            l_add(vs, gk());
+            l_add(vs, o_trunc(4, rnd(1000) - 500));
+            l_add(vs, o_trunc(0, rnd(256)));
+            l_add(vs, rnd(65536));
+            l_add(vs, rnd(100));
+            l_add(o_str, l_2(l_len(o_init), vs));
+            l_join(o_init, vs);
+        }
+    }
+    return 0;
+}
+
+# ── one fn: the state its generator carries ──────────────────────────────────────────────
+
+var g_vis = 0;     # the locals in scope
+var g_slot = 0;
+var g_mult = 1;    # how often the current place runs
+var g_loop = 0;
+var g_cont = 0;
+var g_brk = 0;
+var g_cost = 0;
+var g_nf = 0;
+var g_nb = 0;
+var g_sw = 0;
+var g_rt = 0;
+var g_asy = 0;     # in an async fn
+var g_now = 0;     # in a defer's body: no await, no return
+var g_incl = 0;    # in a closure's body
+var g_defs = 0;
+var g_waits = 0;
+var g_pair = 0;    # a struct of 9 to 16 bytes came from a call
+
+fn g_open(): i64 {
+    g_vis = l_new();
+    g_slot = 0; g_mult = 1; g_loop = 0; g_cont = 0; g_brk = 0; g_cost = 0; g_nf = 0; g_nb = 0; g_sw = 0; g_rt = 'i';
+    g_asy = 0; g_now = 0; g_incl = 0; g_defs = l_new(); g_waits = 0; g_pair = 0;
+    return 0;
+}
+
+# a local, not in scope yet; the slot count of its kind is taken
+fn g_var0(kind, t, n): i64 {
+    var v = o_words(V_WORDS);
+    sw(v, V_KIND, kind);
+    sw(v, V_TYPE, t);
+    sw(v, V_LEN, n);
+    sw(v, V_SLOT, g_slot);
+    sw(v, V_NAME, kind);
+    sw(v, V_NUM, g_slot);
+    sw(v, V_NUM2, -1);
+    sw(v, V_TOP, g_nf == 0);
+    if (kind == 'b' || kind == 's' || kind == 'u') { g_slot = g_slot + n; }
+    elif (kind == 'c') { g_slot = g_slot + 4; }
+    else { g_slot = g_slot + 1; }
+    return v;
+}
+fn g_var(kind, t): i64 { var v = g_var0(kind, t, 1); l_add(g_vis, v); return v; }
+# a counter: nothing may write it, and it stays in lo..hi
+fn g_ctr(lo, hi): i64 {
+    var v = g_var('v', 6);
+    sw(v, V_RO, 1);
+    sw(v, V_LO, lo);
+    sw(v, V_HI, hi);
+    return v;
+}
+
+fn n_loc(v): i64 { return mk1(K_LOC, v); }
+fn n_bin(op, a, b, bare): i64 { return mk4(K_BIN, op, a, b, bare); }
+fn num(v): i64 {
+    var form = 0;
+    if (pct(70) == 0) { form = 1; if (v < 0) { form = 1 + rnd(2); } }
+    return mk2(K_NUM, v, form);
+}
+
+enum OPick { Q_ANY = 0; Q_RW = 1; Q_RW64 = 2; Q_CHEAP = 3; }
+fn g_picks(v, kind, q): i64 {
+    if (w(v, V_KIND) != kind) { return 0; }
+    if (q == Q_RW) { return w(v, V_RO) == 0; }
+    if (q == Q_RW64) { return w(v, V_RO) == 0 && w(v, V_TYPE) == 6; }
+    if (q == Q_CHEAP) { return w(v, V_LO) * g_mult < 2500; }
+    return 1;
+}
+fn g_pick(kind, q): i64 {
+    var n = 0;
+    for i in 0..l_len(g_vis) { if (g_picks(l_at(g_vis, i), kind, q)) { n += 1; } }
+    if (n == 0) { return 0; }
+    var k = rnd(n);
+    for i in 0..l_len(g_vis) {
+        if (g_picks(l_at(g_vis, i), kind, q)) { if (k == 0) { return l_at(g_vis, i); } k -= 1; }
+    }
+    return 0;
+}
+
+# the arrays and pointers in reach: a list of (base node, type, length)
+fn g_bases(flt): i64 {
+    var l = l_new();
+    for i in 0..l_len(g_vis) {
+        var v = l_at(g_vis, i);
+        var k = w(v, V_KIND);
+        if (k == 'b' || k == 'p') {
+            if ((w(v, V_TYPE) == 8) == flt) { l_add(l, l_3(mk1(K_AL, v), w(v, V_TYPE), w(v, V_LEN))); }
+        }
+    }
+    var z = o_arr;
+    if (flt == 1) { z = o_flt; }
+    for i in 0..l_len(z) { l_add(l, l_3(mk2(K_AG, i, flt), l_at(l_at(z, i), 1), l_at(l_at(z, i), 2))); }
+    return l;
+}
+fn g_base(flt): i64 {
+    var l = g_bases(flt);
+    return l_at(l, rnd(l_len(l)));
+}
+
+# an index below n: of a counter when one fits, else a literal or an `&`
+fn g_idx(n, d): i64 {
+    if (o_wide == 1) { if (pct(45) == 1) { return g_widx(n, d); } }
+    var r = rnd(100);
+    if (r < 55) {
+        var l = l_new();
+        for i in 0..l_len(g_vis) {
+            var v = l_at(g_vis, i);
+            if (w(v, V_KIND) == 'v' && w(v, V_RO) == 1 && w(v, V_LO) >= 0 && w(v, V_HI) < n) { l_add(l, v); }
+        }
+        if (l_len(l) > 0) {
+            var v = l_at(l, rnd(l_len(l)));
+            var e = n_loc(v);
+            var hi = w(v, V_HI);
+            var q = rnd(10);
+            if (q < 4) { return e; }
+            if (q < 6 && hi + 1 < n) { return n_bin(0, e, num(1 + rnd(n - 1 - hi)), 1); }
+            if (q == 6) { return n_bin(1, num(n - 1), e, 1); }
+            if (q == 7 && w(v, V_LO) > 0) { return n_bin(1, e, num(1), 1); }
+            var h1 = hi;
+            if (h1 < 1) { h1 = 1; }
+            var top = (n - 1) / h1;
+            if (top < 1) { top = 1; }
+            var c = 1 + rnd(top);
+            if (c * hi < n) {
+                var m = n_bin(2, e, num(c), 1);
+                var ws = l_new();
+                for i in 0..l_len(l) { if (c * hi + w(l_at(l, i), V_HI) < n) { l_add(ws, l_at(l, i)); } }
+                if (l_len(ws) > 0) { if (pct(70) == 1) { return n_bin(0, m, n_loc(l_at(ws, rnd(l_len(ws)))), 1); } }
+                return m;
+            }
+            return e;
+        }
+    }
+    if (r < 70) { return num(rnd(n)); }
+    var x = g_int(d - 1);
+    return n_bin(5, x, num(n - 1), 0);
+}
+
+fn g_elem(d, flt): i64 {
+    var b = g_base(flt);
+    var i = g_idx(l_at(b, 2), d);
+    var t = l_at(b, 1);
+    var n = l_at(b, 0);
+    var form = 0;
+    var r = rnd(100);
+    var ptr = 0;
+    if (w(n, 0) == K_AL) { if (w(w(n, 1), V_KIND) == 'p') { ptr = 1; } }
+    if (ptr == 1 && r < 35) { form = 1; }
+    elif (r < 12 && flt == 0 && (t == 1 || t == 3 || t == 5 || t == 6 || t == 7)) { form = 2; }
+    elif (o_wide == 1 && ptr == 0 && r < 40 && flt == 0 && (t == 1 || t == 3 || t == 5 || t == 6 || t == 7)) {
+        if (r < 28) { return mk(K_IDX, n, i, t, 3, g_known(2), 0); }
+        var c = g_cond(1);
+        return mk4(K_IDX, n, mk3(K_IFX, c, i, g_low(l_at(b, 2), d)), t, 4);
+    }
+    return mk4(K_IDX, n, i, t, form);
+}
+
+fn g_fld(): i64 {
+    var l = l_new();
+    for i in 0..l_len(g_vis) { if (w(l_at(g_vis, i), V_KIND) == 's') { l_add(l, mk1(K_SL, l_at(g_vis, i))); } }
+    for i in 0..l_len(o_str) { l_add(l, mk1(K_SG, i)); }
+    if (l_len(l) == 0) { return 0; }
+    if (o_wide == 1) {
+        var q = l_at(l, rnd(l_len(l)));
+        var t = 0;
+        if (w(q, 0) == K_SL) { t = w(w(q, 1), V_TYPE); }
+        var f = rnd(o_ftn[t]);
+        return mk3(K_FLD, q, f, o_ftype(t, f));
+    }
+    var k = rnd(5);
+    return mk3(K_FLD, l_at(l, rnd(l_len(l))), k, o_ft[k]);
+}
+
+fn g_atom(): i64 {
+    if (o_wide == 1) {
+        if (pct(11) == 1) {
+            var k = rnd(6);
+            g_cost += 1;
+            if (k < 2) {
+                var u = g_pick('u', Q_ANY);
+                if (u != 0) { return mk2(K_UHALF, u, rnd(2)); }
+            } elif (k == 2) { return g_sysc(rnd(2), 1); }
+            elif (k == 3) { return mk2(K_ATOM, 2, g_pl64()); }
+            else { var f = g_fld(); if (f != 0) { return f; } }
+        }
+    }
+    var r = rnd(100);
+    g_cost += 1;
+    if (r < 6) {
+        var v = g_pick('r', Q_ANY);
+        if (v != 0) { return mk2(K_DEREF, v, 6); }
+    }
+    if (r < 48) {
+        var v = g_pick('v', Q_ANY);
+        if (v != 0) { return n_loc(v); }
+    }
+    if (r < 62) { return mk1(K_GLO, rnd(l_len(o_glo))); }
+    if (r < 66) { return mk1(K_CON, rnd(l_len(o_con))); }
+    if (r < 78) { return g_elem(1, 0); }
+    if (r < 84) {
+        var f = g_fld();
+        if (f != 0) { return f; }
+    }
+    return num(gk());
+}
+
+var o_kx: i64[12] = {0, 1, 2, 5, 6, 7, 8, 9, 10, 3, 4, 7};
+# an expression of literals
+fn g_const(): i64 {
+    var n = num(gk());
+    var c = 1 + rnd(2);
+    for i in 0..c {
+        var o = o_kx[rnd(12)];
+        var b = 0;
+        if (o == 3 || o == 4) { b = num(gdiv(0)); }
+        elif (o >= 8) { b = num(rnd(64)); }
+        else { b = num(gk()); }
+        n = n_bin(o, n, b, 0);
+    }
+    return n;
+}
+# one arm of an if-expression
+fn g_arm(d): i64 {
+    var r = rnd(100);
+    if (r < 20) { return num(gk()); }
+    if (r < 55) { return g_const(); }
+    return g_int(d - 1);
+}
+
+# the fns whose address a local may hold: integers in, an integer out; np < 0 any number of them
+fn g_hfns(np): i64 {
+    var l = l_new();
+    for i in 0..l_len(o_fns) {
+        var f = l_at(o_fns, i);
+        var n = l_len(w(f, F_PS));
+        if (w(f, F_RT) != 'i' || n > 8 || o_ints(f) == 0) { continue; }
+        if (np >= 0 && n != np) { continue; }
+        if (w(f, F_COST) * g_mult < 2500) { l_add(l, f); }
+    }
+    return l;
+}
+fn o_ints(f): i64 {
+    var ps = w(f, F_PS);
+    for i in 0..l_len(ps) { if (l_at(ps, i) / 16 != 'v') { return 0; } }
+    return 1;
+}
+fn g_hcall(d): i64 {
+    var v = g_pick('h', Q_CHEAP);
+    if (v == 0) { return 0; }
+    var a = l_new();
+    for i in 0..w(v, V_ARGS) { l_add(a, g_int(d - 1)); }
+    g_cost += w(v, V_LO);
+    return mk3(K_HCALL, v, a, rnd(2));
+}
+
+fn g_divisor(d): i64 {
+    var r = rnd(100);
+    if (r < 62) { return num(gdiv(o_trap)); }
+    if (r < 70) { return mk1(K_CON, rnd(l_len(o_con))); }
+    var e = g_int(d - 1);
+    if (o_trap == 1) { if (pct(50) == 1) { return e; } }
+    if (pct(60) == 1) {
+        var m = n_bin(5, e, num((2 << rnd(8)) - 1), 0);
+        return n_bin(0, m, num(1), 0);
+    }
+    return n_bin(6, e, num(1), 0);
+}
+
+var o_masks: i64[4] = {7, 15, 31, 63};
+fn g_arith(op, d): i64 {
+    var a = g_int(d - 1);
+    var bare = pct(35);
+    g_cost += 1;
+    var b = 0;
+    if (op == 3 || op == 4) { b = g_divisor(d); }
+    elif (op >= 8) {
+        if (pct(65) == 1) {
+            var c = 0;
+            if (pct(95) == 1) { c = rnd(64); } else { c = rnd(200); }
+            b = num(c);
+        } elif (pct(80) == 1) {
+            var e = g_int(d - 1);
+            b = n_bin(5, e, num(o_masks[rnd(4)]), 0);
+        } else { b = g_int(d - 1); }
+    } else { b = g_int(d - 1); }
+    return n_bin(op, a, b, bare);
+}
+
+var o_ops: i64[10] = {0, 0, 0, 1, 1, 2, 2, 5, 6, 7};
+fn g_int(d): i64 {
+    if (d <= 0) { return g_atom(); }
+    if (o_wide == 1) {
+        if (pct(22) == 1) {
+            var x = g_wide(d);
+            if (x != 0) { return x; }
+        }
+    }
+    var r = rnd(100);
+    if (r < 3) { return g_const(); }
+    if (r < 18) { return g_atom(); }
+    if (r < 48) { return g_arith(o_ops[rnd(10)], d); }
+    if (r < 61) { return g_arith(3 + rnd(2), d); }
+    if (r < 69) { return g_arith(8 + rnd(3), d); }
+    if (r < 75) {
+        g_cost += 1;
+        var o = rnd(6);
+        var a = g_int(d - 1);
+        return mk3(K_CMP, o, a, g_int(d - 1));
+    }
+    if (r < 78) { return mk1(K_BOOL, g_cond(d - 1)); }
+    if (r < 82) { var u = rnd(3); return mk2(K_UN, u, g_int(d - 1)); }
+    if (r < 85) {
+        var c = g_cond(d - 1);
+        var a = g_arm(d);
+        return mk3(K_IFX, c, a, g_arm(d));
+    }
+    if (r < 88) {
+        var c = g_hcall(d);
+        if (c != 0) { return c; }
+    }
+    if (r < 90) {
+        g_cost += 2;
+        var t = rnd(4) * 2;
+        var a = g_int(d - 1);
+        return mk3(K_GEN, t, a, g_int(d - 1));
+    }
+    if (r < 94) {
+        var c = g_call(d, 'i');
+        if (c != 0) { return c; }
+    }
+    if (r < 96) {
+        var v = g_pick('v', Q_RW64);
+        if (v != 0) { return mk2(K_PASS, n_loc(v), g_int(d - 1)); }
+        var g = mk1(K_GLO, g_glo64());
+        return mk2(K_PASS, g, g_int(d - 1));
+    }
+    if (r < 98 && o_fp == 1) {
+        if (pct(60) == 1) { return mk1(K_F2I, g_flt(d - 1)); }
+        return mk1(K_BITS, g_flt(d - 1));
+    }
+    var c = g_pick('c', Q_ANY);
+    if (c != 0) {
+        var a = l_new();
+        for i in 0..w(c, V_ARGS) { l_add(a, g_int(d - 1)); }
+        return mk3(K_CLOC, c, a, rnd(2));
+    }
+    return g_arith(rnd(3), d);
+}
+fn g_glo64(): i64 {
+    var l = l_new();
+    for i in 0..l_len(o_glo) { if (l_at(l_at(o_glo, i), 1) == 6) { l_add(l, i); } }
+    return l_at(l, rnd(l_len(l)));
+}
+
+fn g_cond(d): i64 {
+    var r = rnd(100);
+    if (r < 4) { return g_const(); }
+    if (r < 62) {
+        g_cost += 1;
+        var o = rnd(6);
+        var a = g_int(d);
+        return mk3(K_CMP, o, a, g_int(d - 1));
+    }
+    if (r < 72 && d > 0) {
+        var o = rnd(2);
+        var a = g_cond(d - 1);
+        return mk3(K_AND, o, a, g_cond(d - 1));
+    }
+    if (r < 78) { return mk2(K_UN, 2, g_int(d)); }
+    if (r < 86 && o_fp == 1) {
+        var o = rnd(6);
+        var a = g_flt(d);
+        return mk3(K_FCMP, o, a, g_flt(d - 1));
+    }
+    return g_int(d);
+}
+
+var o_fk: f64[7] = {0.5, 2.0, 1.0, 0.0, 3.0, 1048576.0, 0.0009765625};
+fn g_fatom(): i64 {
+    var r = rnd(100);
+    g_cost += 1;
+    if (r < 50) {
+        var v = g_pick('x', Q_ANY);
+        if (v != 0) { return n_loc(v); }
+    }
+    if (r < 75) { return g_elem(1, 1); }
+    if (pct(70) == 1) { return mk1(K_FNUM, o_f8(rnd(4096))); }
+    return mk1(K_FNUM, load64(&o_fk + rnd(7) * 8));
+}
+fn g_flt(d): i64 {
+    if (d <= 0) { return g_fatom(); }
+    var r = rnd(100);
+    if (r < 25) { return g_fatom(); }
+    if (r < 75) {
+        g_cost += 1;
+        var a = g_flt(d - 1);
+        var o = rnd(4);
+        return mk3(K_FBIN, o, a, g_flt(d - 1));
+    }
+    if (r < 85) { return mk1(K_I2F, g_int(d - 1)); }
+    if (r < 90) { return mk1(K_FNEG, g_flt(d - 1)); }
+    var c = g_call(d, 'f');
+    if (c != 0) { return c; }
+    return g_fatom();
+}
+
+fn g_call(d, rt): i64 {
+    var l = l_new();
+    for i in 0..l_len(o_fns) {
+        var h = l_at(o_fns, i);
+        if (w(h, F_RT) == rt && g_okf(h)) { l_add(l, h); }
+    }
+    if (l_len(l) == 0) { return 0; }
+    return g_mkcall(l_at(l, rnd(l_len(l))), d);
+}
+fn g_mkcall(f, d): i64 {
+    var a = l_new();
+    if (w(f, F_PAIR) == 1) { g_pair = 1; }
+    var ps = w(f, F_PS);
+    for i in 0..l_len(ps) {
+        var k = l_at(ps, i) / 16;
+        var t = l_at(ps, i) & 15;
+        if (k == 'v') { l_add(a, g_int(d - 1)); }
+        elif (k == 'x') { l_add(a, g_flt(d - 1)); }
+        elif (k == 's') { l_add(a, g_sval(t, d - 1)); }
+        else { l_add(a, g_ref(t, 1)); }
+    }
+    g_cost += w(f, F_COST);
+    return mk3(K_CALL, f, a, rnd(8));
+}
+# the address of an array of type t, a local one too when `loc`
+fn g_ref(t, loc): i64 {
+    var z = l_new();
+    if (loc == 1) {
+        for i in 0..l_len(g_vis) {
+            var v = l_at(g_vis, i);
+            if ((w(v, V_KIND) == 'b' || w(v, V_KIND) == 'p') && w(v, V_TYPE) == t) { l_add(z, mk1(K_RL, v)); }
+        }
+    }
+    for i in 0..l_len(o_arr) { if (l_at(l_at(o_arr, i), 1) == t) { l_add(z, mk2(K_RG, i, 0)); } }
+    for i in 0..l_len(o_flt) { if (l_at(l_at(o_flt, i), 1) == t) { l_add(z, mk2(K_RG, i, 1)); } }
+    return l_at(z, rnd(l_len(z)));
+}
+
+# ── statements ───────────────────────────────────────────────────────────────────────────
+
+var g_lt = 0;      # the type of g_lval's place
+fn g_lval(d): i64 {
+    if (o_wide == 1) {
+        if (pct(15) == 1) {
+            var f = g_fld();
+            if (f != 0) { g_lt = w(f, 3); return f; }
+        }
+    }
+    var r = rnd(100);
+    if (r < 9) {
+        var v = g_pick('r', Q_ANY);
+        if (v != 0) { g_lt = 6; return mk2(K_DEREF, v, 6); }
+    }
+    if (r < 45) {
+        var v = g_pick('v', Q_RW);
+        if (v != 0) { g_lt = w(v, V_TYPE); return n_loc(v); }
+    }
+    var e = 0;
+    if (r >= 60) {
+        if (r < 90) { e = g_elem(d, 0); g_lt = w(e, 3); return e; }
+        e = g_fld();
+        if (e != 0) { g_lt = w(e, 3); return e; }
+    }
+    var i = rnd(l_len(o_glo));
+    g_lt = l_at(l_at(o_glo, i), 1);
+    return mk1(K_GLO, i);
+}
+
+fn o_ends(b): i64 {
+    var n = l_len(b);
+    if (n == 0) { return 0; }
+    var k = w(l_at(b, n - 1), 0);
+    return k == S_BRK || k == S_CNT || k == S_RET;
+}
+fn g_block(n): i64 {
+    var k = l_len(g_vis);
+    var b = l_new();
+    for i in 0..n {
+        l_add(b, g_stmt());
+        if (o_ends(b)) { break; }
+    }
+    l_cut(g_vis, k);
+    return b;
+}
+
+fn g_stmt(): i64 {
+    var r = rnd(100);
+    g_nb += 1;
+    g_cost += 1;
+    var deep = g_nf >= 3 || g_nb > 28;
+    if (o_wide == 1) {
+        if (pct(35) == 1) {
+            var x = g_wstmt(deep);
+            if (x != 0) { return x; }
+        }
+    }
+    if (r < 16) { return g_decl(); }
+    if (r < 30) {
+        var l = g_lval(2);
+        var t = g_lt;
+        if (w(l, 0) == K_LOC) {
+            if (pct(20) == 1) {     # a dead store
+                var a = g_arm(1);
+                var c = g_arm(2);
+                return mk1(S_BLK, l_2(mk3(S_SET, l, a, t), mk3(S_SET, l, c, t)));
+            }
+        }
+        return mk3(S_SET, l, g_int(3), t);
+    }
+    if (r < 48) {
+        var l = g_lval(2);
+        var t = g_lt;
+        var o = rnd(11);
+        var e = 0;
+        if (o == 3 || o == 4) { e = g_divisor(2); }
+        elif (o >= 8) {
+            if (pct(70) == 1) { e = num(rnd(64)); }
+            else { var x = g_int(1); e = n_bin(5, x, num(63), 0); }
+        } else { e = g_int(2); }
+        return mk4(S_OP, l, o, e, t);
+    }
+    if (r < 53 && o_fp == 1) {
+        var v = g_pick('x', Q_RW);
+        var l = 0;
+        if (v != 0) { if (pct(60) == 1) { l = n_loc(v); } }
+        if (l == 0) { l = g_elem(2, 1); }
+        if (pct(50) == 1) { return mk2(S_FSET, l, g_flt(3)); }
+        var o = rnd(4);
+        return mk3(S_FOP, l, o, g_flt(2));
+    }
+    if (r < 56) {
+        var v = g_pick('h', Q_ANY);
+        if (v != 0) {
+            var l = g_hfns(w(v, V_ARGS));
+            var c = l_new();
+            for i in 0..l_len(l) { if (w(l_at(l, i), F_COST) <= w(v, V_LO)) { l_add(c, l_at(l, i)); } }
+            if (l_len(c) == 0) { return g_decl(); }
+            return mk3(S_HSET, v, l_at(c, rnd(l_len(c))), 0);
+        }
+    }
+    if (r < 59) {                   # two stores to one place and a read of it by its other name
+        var v = g_pick('r', Q_ANY);
+        if (v != 0) {
+            var p = w(v, V_AT);
+            var q = mk2(K_DEREF, v, 6);
+            if (rnd(2) == 1) { q = p; p = mk2(K_DEREF, v, 6); }
+            var x = g_var0('v', 6, 1);
+            var a = g_arm(1);
+            var c = g_arm(1);
+            var b = l_2(mk3(S_SET, p, a, 6), mk2(S_VAR, x, q));
+            l_add(b, mk3(S_SET, p, c, 6));
+            return mk1(S_BLK, l_add(b, mk4(S_OP, mk1(K_GLO, g_glo64()), 7, n_loc(x), 6)));
+        }
+    }
+    if (deep) { return g_decl(); }
+    if (r < 65) {
+        var c = g_cond(2);
+        g_nf += 1;
+        var a = g_block(1 + rnd(3));
+        var b = 0;
+        if (pct(45) == 1) { b = g_block(1 + rnd(3)); }
+        g_nf -= 1;
+        return mk3(S_IF, c, a, b);
+    }
+    if (r < 83 && g_mult < 200) { return g_loopst(); }
+    if (r < 88 && g_sw < 2) { return g_switch(); }
+    if (r < 92 && (g_brk || g_cont)) {
+        var c = g_cond(1);
+        var k = S_CNT;
+        if (g_brk == 1) { if (pct(50) == 1) { k = S_BRK; } elif (g_cont == 0) { k = S_BRK; } }
+        return mk3(S_IF, c, l_1(mk1(k, 0)), 0);
+    }
+    if (r < 94) {
+        var c = g_cond(1);
+        return mk3(S_IF, c, l_1(mk1(S_RET, g_ret(2))), 0);
+    }
+    if (r < 96) {
+        var c = g_call(2, 'i');
+        if (c != 0) { return mk1(S_EXPR, c); }
+    }
+    return g_decl();
+}
+
+fn g_decl(): i64 {
+    var r = rnd(100);
+    if (r < 10 && g_slot < 60) {
+        var t = rnd(8);
+        var n = 8;
+        if (pct(70) == 0) { n = 16; }
+        var k = num(gk());
+        var m = num(rnd(9));
+        var v = g_var0('b', t, n);
+        var i = g_var0('v', 6, 1);
+        l_add(g_vis, v);
+        g_cost += n * 3;
+        return mk4(S_FILL, v, i, m, k);
+    }
+    if (r < 20) {
+        var b = g_base(0);
+        var n = l_at(b, 0);
+        var ok = 1;
+        if (w(n, 0) == K_AL) { if (w(w(n, 1), V_KIND) != 'b') { ok = 0; } }
+        if (ok == 1) {
+            var v = g_var0('p', l_at(b, 1), 1);
+            sw(v, V_LEN, l_at(b, 2));
+            l_add(g_vis, v);
+            return mk2(S_PTR, v, n);
+        }
+    }
+    if (r < 27 && o_st == 1) {
+        var v = g_var0('s', 0, 5);
+        var a = l_new();
+        for i in 0..5 { l_add(a, g_int(1)); }
+        l_add(g_vis, v);
+        return mk2(S_SNEW, v, a);
+    }
+    if (r < 34 && o_clo == 1 && g_loop == 0) { return g_closure(); }
+    if (r < 41) {
+        var l = g_hfns(-1);
+        if (l_len(l) > 0) {
+            var f = l_at(l, rnd(l_len(l)));
+            var v = g_var('h', 6);
+            var np = l_len(w(f, F_PS));
+            sw(v, V_ARGS, np);
+            var top = 0;
+            for i in 0..l_len(l) {
+                var h = l_at(l, i);
+                if (l_len(w(h, F_PS)) == np && w(h, F_COST) > top) { top = w(h, F_COST); }
+            }
+            sw(v, V_LO, top);
+            return mk3(S_HSET, v, f, 1);
+        }
+    }
+    if (r < 47) {
+        var x = g_pick('v', Q_RW64);
+        var at = 0;
+        if (x != 0) { if (pct(75) == 1) { at = n_loc(x); } }
+        if (at == 0) { at = mk1(K_GLO, g_glo64()); }
+        var v = g_var('r', 6);
+        sw(v, V_AT, at);
+        return mk2(S_REF, v, at);
+    }
+    if (r < 58 && o_fp == 1) {
+        var e = g_flt(3);
+        return mk2(S_VAR, g_var('x', 8), e);
+    }
+    if (r < 65) {
+        var c = g_cond(1);
+        var a = g_arm(2);
+        var e = mk3(K_IFX, c, a, g_arm(2));
+        return mk2(S_VAR, g_var('v', 6), e);
+    }
+    var e = g_int(3);
+    var t = 6;
+    if (o_nar == 1) { if (pct(25) == 1) { t = rnd(6); } }
+    return mk2(S_VAR, g_var('v', t), e);
+}
+
+fn g_closure(): i64 {
+    var caps = l_new();
+    for i in 0..l_len(g_vis) { if (w(l_at(g_vis, i), V_KIND) == 'v') { l_add(caps, l_at(g_vis, i)); } }
+    var q = l_new();
+    while (l_len(caps) > 0 && l_len(q) < 3) {
+        if (pct(60) == 0) { break; }
+        l_add(q, l_pop(caps, rnd(l_len(caps))));
+    }
+    var c = g_var0('c', 0, 1);
+    var np = 1 + rnd(3);
+    sw(c, V_ARGS, np);
+    sw(c, V_CAPS, q);
+    var sv = g_vis;
+    var ss = g_slot;
+    var sc = g_cost;
+    g_vis = l_new();
+    g_slot = 0;
+    for i in 0..np {
+        var v = g_var('v', 6);
+        sw(v, V_NAME, 'q');
+        sw(v, V_NUM, w(c, V_SLOT));
+        sw(v, V_NUM2, i);
+        sw(v, V_RO, 1);
+        sw(v, V_LO, -1);
+    }
+    for i in 0..l_len(q) {
+        var o = l_at(q, i);
+        var v = g_var('v', 6);
+        sw(v, V_NAME, w(o, V_NAME));
+        sw(v, V_NUM, w(o, V_NUM));
+        sw(v, V_NUM2, w(o, V_NUM2));
+        sw(v, V_RO, 1);
+        sw(v, V_LO, -1);
+    }
+    var m = g_mult;
+    g_mult = 1000000;
+    g_incl = 1;
+    sw(c, V_BODY, g_int(2));
+    g_incl = 0;
+    g_mult = m;
+    g_vis = sv;
+    g_slot = ss;
+    g_cost = sc + 3;
+    l_add(g_vis, c);
+    return mk1(S_CLO, c);
+}
+
+# the bound of a loop: a literal, or a local that holds it (its declaration goes to `pre`)
+fn g_lim(v, pre): i64 {
+    if (pct(70) == 1) { return num(v); }
+    var x = g_ctr(v, v);
+    l_add(pre, mk2(S_VAR, x, num(v)));
+    return n_loc(x);
+}
+
+fn g_loopst(): i64 {
+    var r = rnd(100);
+    var big = 0;
+    if (pct(12) == 1 && g_mult <= 2) { big = 1; }
+    var n = 0;
+    if (big == 0) { n = 1 + rnd(8); } else { n = 20 + rnd(60); }
+    var om = g_mult;
+    var ob = g_brk;
+    var oc = g_cont;
+    var on = g_nf;
+    var osw = g_sw;
+    g_mult = g_mult * n;
+    g_brk = 1;
+    g_cont = 1;
+    g_nf += 1;
+    g_loop += 1;
+    var k = l_len(g_vis);
+    var c0 = g_cost;
+    var pre = l_new();
+    var z = 0;
+    var nst = 1;
+    if (big == 0) { nst = 1 + rnd(3); }
+    if (r < 34) {
+        var lo = 0;
+        if (pct(70) == 0) { lo = rnd(6) - 3; }
+        var ro = pct(88);
+        var h = 0;
+        var hi = 0;
+        if (pct(20) == 1) { var x = g_int(1); h = n_bin(5, x, num(7), 0); hi = 8; lo = 0; }
+        elif (pct(25) == 1) {
+            hi = lo + n;
+            var x = g_var('v', 6);
+            l_add(pre, mk2(S_VAR, x, num(hi)));
+            h = n_loc(x);
+        } else { hi = lo + n; h = g_lim(hi, pre); }
+        var v = g_ctr(lo, hi - 1);
+        sw(v, V_RO, ro);
+        var b = g_block(nst);
+        if (ro == 0) { l_add(b, mk4(S_OP, n_loc(v), 0, num(1 + rnd(3)), 6)); }
+        z = mk4(S_RNG, v, num(lo), h, b);
+    } elif (r < 62) {
+        var st = 1;
+        if (pct(60) == 0) { st = 1 + rnd(4); }
+        var dn = pct(30);
+        var v = 0;
+        var c = 0;
+        var o = 0;
+        var init = 0;
+        if (dn == 1) {
+            var a = (n - 1) * st + rnd(3);
+            v = g_ctr(0, a);
+            if (pct(60) == 1) { c = mk3(K_CMP, 3, n_loc(v), num(0)); } else { c = mk3(K_CMP, 2, n_loc(v), num(-1)); }
+            o = 1;
+            init = num(a);
+        } else {
+            var lo = 0;
+            if (pct(30) == 1) { lo = rnd(4); }
+            var hi = lo + n * st;
+            v = g_ctr(lo, hi - 1);
+            var q = rnd(3);
+            init = num(lo);
+            if (q < 2) { c = mk3(K_CMP, 0, n_loc(v), g_lim(hi, pre)); }
+            elif (st > 1) { c = mk3(K_CMP, 1, n_loc(v), g_lim(hi - 1, pre)); }
+            elif (pct(50) == 1) { c = mk3(K_CMP, 1, n_loc(v), g_lim(hi - 1, pre)); }
+            else { c = mk3(K_CMP, 5, n_loc(v), g_lim(hi, pre)); }
+        }
+        if (pct(15) == 1) { c = mk3(K_AND, 0, c, g_cond(1)); }
+        var form = rnd(2);
+        var b = g_block(nst);
+        z = mk(S_FOR, v, init, c, mk4(S_OP, n_loc(v), o, num(st), 6), b, form);
+    } elif (r < 86) {
+        var top = pct(60);
+        var v = 0;
+        if (top == 1) { v = g_ctr(1, n); } else { v = g_ctr(0, n - 1); }
+        var c = mk3(K_CMP, 0, n_loc(v), g_lim(n, pre));
+        if (pct(20) == 1) {
+            var qlo = w(v, V_LO);
+            var qhi = w(v, V_HI);
+            sw(v, V_LO, 0);
+            sw(v, V_HI, n - 1);
+            c = mk3(K_AND, 0, c, g_cond(1));
+            sw(v, V_LO, qlo);
+            sw(v, V_HI, qhi);
+        }
+        l_add(pre, mk2(S_VAR, v, num(0)));
+        var inc = mk4(S_OP, n_loc(v), 0, num(1), 6);
+        var b = 0;
+        if (top == 1) { b = l_join(l_1(inc), g_block(nst)); }
+        else {
+            g_cont = 0;
+            b = g_block(nst);
+            if (o_ends(b) == 0) { l_add(b, inc); }
+        }
+        z = mk2(S_WH, c, b);
+    } elif (r < 93) {
+        var v = g_ctr(1, n);
+        l_add(pre, mk2(S_VAR, v, num(0)));
+        var b = l_1(mk4(S_OP, n_loc(v), 0, num(1), 6));
+        l_join(b, g_block(nst));
+        z = mk2(S_DO, b, mk3(K_CMP, 0, n_loc(v), num(n)));
+    } else {
+        var v = g_ctr(1, n);
+        l_add(pre, mk2(S_VAR, v, num(0)));
+        var b = l_1(mk3(S_IF, mk3(K_CMP, 3, n_loc(v), num(n)), l_1(mk1(S_BRK, 0)), 0));
+        l_add(b, mk4(S_OP, n_loc(v), 0, num(1), 6));
+        l_join(b, g_block(nst));
+        z = mk1(S_LOOP, b);
+    }
+    g_mult = om;
+    g_brk = ob;
+    g_cont = oc;
+    g_nf = on;
+    g_sw = osw;
+    g_loop -= 1;
+    l_cut(g_vis, k);
+    g_cost = c0 + (g_cost - c0 + 2) * n;
+    if (l_len(pre) == 0) { return z; }
+    return mk1(S_BLK, l_add(pre, z));
+}
+
+var o_sw: i64[4] = {3, 7, 15, 31};
+fn g_switch(): i64 {
+    var m = o_sw[rnd(4)];
+    var x = g_int(1);
+    var e = n_bin(5, x, num(m), 0);
+    var off = rnd(4);
+    if (pct(50) == 0) { off = 0; }
+    if (off > 0) { e = n_bin(1, e, num(off), 0); }
+    var ob = g_brk;
+    g_brk = 1;
+    g_nf += 1;
+    g_sw += 1;
+    var cs = l_new();
+    var vals = l_new();
+    for i in 0..m + 1 { l_add(vals, i - off); }
+    var top = 3;
+    if (m > 3) { top = 6; }
+    var nc = 1 + rnd(top);
+    for i in 0..nc {
+        var q = l_new();
+        var nl = 4;
+        if (pct(80) == 1) { nl = 1 + rnd(2); }
+        for j in 0..nl {
+            if (l_len(vals) == 0) { continue; }
+            if (pct(50) == 1) { l_add(q, l_pop(vals, rnd(l_len(vals)))); } else { l_add(q, l_pop(vals, 0)); }
+        }
+        if (l_len(q) > 0) { l_add(cs, l_2(q, g_block(1 + rnd(2)))); }
+    }
+    var df = 0;
+    if (pct(65) == 1) { df = g_block(1 + rnd(2)); }
+    g_brk = ob;
+    g_nf -= 1;
+    g_sw -= 1;
+    return mk3(S_SW, e, cs, df);
+}
+
+# ── fns ──────────────────────────────────────────────────────────────────────────────────
+
+fn f_new(i): i64 {
+    var f = o_words(F_WORDS);
+    sw(f, F_IX, i);
+    sw(f, F_RT, 'i');
+    sw(f, F_PS, l_new());
+    sw(f, F_BODY, l_new());
+    sw(f, F_DEFS, l_new());
+    return f;
+}
+
+fn g_fun(i): i64 {
+    g_open();
+    var f = f_new(i);
+    if (o_fp == 1) { if (pct(20) == 1) { sw(f, F_RT, 'f'); } }
+    if (o_wide == 1) { if (pct(45) == 1) { sw(f, F_RT, o_rts[rnd(5)]); } }
+    if (o_coro == 1) { if (pct(45) == 1) { sw(f, F_RT, 'A'); } }
+    g_rt = w(f, F_RT);
+    g_asy = g_rt == 'A';
+    var ps = w(f, F_PS);
+    var np = 0;
+    if (pct(92) == 1) { np = rnd(5); } else { np = 6 + rnd(3); }
+    for j in 0..np {
+        if (o_wide == 1) {
+            if (pct(35) == 1) {
+                var nar = 1;
+                if (g_asy == 0) { nar = pct(30); }
+                if (nar == 1) { var t = rnd(6); g_var('v', t); l_add(ps, 'v' * 16 + t); }
+                else { var t = rnd(3); l_add(g_vis, g_var0('s', t, o_ftn[t])); l_add(ps, 's' * 16 + t); }
+                continue;
+            }
+        }
+        var r = rnd(100);
+        if (r < 72) { g_var('v', 6); l_add(ps, 'v' * 16 + 6); }
+        elif (r < 82 && o_fp == 1) { g_var('x', 8); l_add(ps, 'x' * 16 + 8); }
+        else {
+            var t = l_at(l_at(o_arr, rnd(l_len(o_arr))), 1);
+            var v = g_var('p', t);
+            sw(v, V_LEN, 8);
+            l_add(ps, 'p' * 16 + t);
+        }
+    }
+    sw(f, F_PV, l_copy(g_vis));
+    var small = 0;
+    if (o_inl == 1) { small = pct(35); }
+    if (small == 1) { g_nb = 27; sw(f, F_AT, 1); }
+    elif (o_reg == 1) { if (pct(40) == 1) { sw(f, F_AT, 2); } }
+    if (g_asy == 1) { sw(f, F_AT, 0); }
+    var pre = l_new();
+    if (o_wide == 1) { g_writes(w(f, F_PV), pre); }
+    var ns = 0;
+    if (small == 1) { ns = 1 + rnd(2); } else { ns = 2 + rnd(7); }
+    sw(f, F_BODY, l_join(pre, g_block(ns)));
+    var falls = 0;                  # it runs off its end, which hands back 0
+    if (g_rt == '2' || g_rt == '3' || (g_rt == 'A' && g_waits > 0)) { falls = pct(25); }
+    elif (o_fall == 1) { falls = pct(50); }
+    if (falls == 0) { sw(f, F_RES, g_ret(3)); }
+    sw(f, F_DEFS, g_defs);
+    sw(f, F_PAIR, g_pair == 1 && small == 1);
+    sw(f, F_COST, g_cost + 2);
+    sw(f, F_SLOTS, g_slot);
+    return f;
+}
+
+# the loops people write
+var k_q = 0;       # the body
+fn k_t(j): i64 { return l_at(l_at(o_arr, j), 1); }
+fn k_n(j): i64 { return l_at(l_at(o_arr, j), 2); }
+fn k_idx(j, e): i64 { return mk4(K_IDX, mk2(K_AG, j, 0), e, k_t(j), 0); }
+fn k_fidx(j, e): i64 { return mk4(K_IDX, mk2(K_AG, j, 1), e, 8, 0); }
+fn k_let(e): i64 { var v = g_var('v', 6); l_add(k_q, mk2(S_VAR, v, e)); return v; }
+fn k_set(p, e, t): i64 { return mk3(S_SET, p, e, t); }
+fn k_op(p, o, e, t): i64 { return mk4(S_OP, p, o, e, t); }
+fn k_if(c, b): i64 { return mk3(S_IF, c, b, 0); }
+fn k_step(v): i64 { return k_op(n_loc(v), 0, num(1), 6); }
+# a counted loop in one of its forms, the bound a literal (`node` 0) or a node
+fn k_rng(v, lo, hi, node, b): i64 {
+    var q = rnd(4);
+    if (node == 0) { node = num(hi); }
+    if (q == 0) { return mk4(S_RNG, v, num(lo), node, b); }
+    if (q == 3) {
+        var d = mk2(S_VAR, v, num(lo));
+        var c = mk3(K_CMP, 0, n_loc(v), node);
+        return mk1(S_BLK, l_2(d, mk2(S_WH, c, l_add(l_copy(b), k_step(v)))));
+    }
+    var i = num(lo);
+    var c = mk3(K_CMP, 0, n_loc(v), node);
+    return mk(S_FOR, v, i, c, k_step(v), b, q - 1);
+}
+fn k_add(s): i64 { return l_add(k_q, s); }
+fn k_at(j, u, m, x): i64 { return k_idx(j, n_bin(0, n_bin(2, n_loc(u), m, 1), n_loc(x), 1)); }
+
+fn k_fat(j, u, m, x): i64 { return k_fidx(j, n_bin(0, n_bin(2, n_loc(u), m, 1), n_loc(x), 1)); }
+fn k_f8(): i64 { return mk1(K_FNUM, o_f8(rnd(64))); }
+
+var k_red: i64[5] = {0, 1, 7, 6, 5};
+var k_ten: i64[5] = {10, 16, 8, 7, 100};
+var k_fib: i64[3] = {0, 1, 7};
+
+fn g_kern(i): i64 {
+    g_open();
+    var f = f_new(i);
+    if (o_reg == 1) { if (pct(40) == 1) { sw(f, F_AT, 2); } }
+    var k = rnd(24);
+    if (o_wide == 1) { if (pct(50) == 1) { k = 24 + rnd(6); } }
+    var a = rnd(l_len(o_arr));
+    var a2 = rnd(l_len(o_arr));
+    k_q = w(f, F_BODY);
+    var n = k_n(a);
+    var n2 = n;
+    if (k_n(a2) < n2) { n2 = k_n(a2); }
+    var t = k_t(a);
+    var t2 = k_t(a2);
+    var x = g_var('v', 6);
+    var y = g_var('v', 6);
+    l_add(w(f, F_PS), 'v' * 16 + 6);
+    l_add(w(f, F_PS), 'v' * 16 + 6);
+    var cost = 300;
+    var e = 0;
+    if (k == 0) {
+        var r = k_let(num(rnd(3)));
+        var i1 = g_var('v', 6);
+        var o = k_red[rnd(5)];
+        var s = k_op(n_loc(r), o, n_bin(rnd(3), k_idx(a, n_loc(i1)), n_loc(x), 0), 6);
+        k_add(k_rng(i1, 0, n, 0, l_1(s)));
+        e = n_loc(r);
+    } elif (k == 1) {
+        var i1 = g_var('v', 6);
+        var v = n_bin(0, n_bin(2, n_loc(i1), n_loc(x), 0), n_loc(y), 0);
+        k_add(k_rng(i1, 0, n, 0, l_1(k_set(k_idx(a, n_loc(i1)), v, t))));
+        e = k_idx(a, n_bin(5, n_loc(y), num(n - 1), 0));
+    } elif (k == 2 || k == 3) {
+        var m = 4;
+        if (n2 == 8) { m = 2; }
+        if (n2 == 64) { m = 2 + rnd(7); }
+        var i1 = g_var('v', 6);
+        var j1 = g_var('v', 6);
+        var k1 = g_var('v', 6);
+        var a3 = rnd(l_len(o_arr));
+        var n3 = k_n(a3);
+        var t3 = k_t(a3);
+        var cap = 2;
+        if (n3 == 16) { cap = 4; }
+        if (n3 == 32) { cap = 5; }
+        if (n3 == 64) { cap = 8; }
+        if (cap < m) { m = cap; }
+        var r = g_var('v', 6);
+        var mm = 0;
+        if (pct(60) == 1) { mm = num(m); } else { mm = n_loc(k_let(num(m))); }
+        var p = n_bin(2, k_at(a, i1, mm, k1), k_at(a2, k1, mm, j1), 0);
+        var b = l_new();
+        if (k == 2) {
+            l_add(b, k_set(k_at(a3, i1, mm, j1), num(0), t3));
+            l_add(b, k_rng(k1, 0, 0, mm, l_1(k_op(k_at(a3, i1, mm, j1), 0, p, t3))));
+        } else {
+            l_add(b, mk2(S_VAR, r, num(0)));
+            l_add(b, k_rng(k1, 0, 0, mm, l_1(k_set(n_loc(r), n_bin(0, n_loc(r), p, 0), 6))));
+            l_add(b, k_set(k_at(a3, i1, mm, j1), n_loc(r), t3));
+        }
+        k_add(k_rng(i1, 0, 0, mm, l_1(k_rng(j1, 0, 0, mm, b))));
+        e = k_idx(a3, n_bin(5, n_loc(x), num(n3 - 1), 0));
+        cost = 3000;
+    } elif (k == 4) {
+        var i1 = g_var('v', 6);
+        var j1 = g_var('v', 6);
+        var c = k_let(num(0));
+        k_add(k_rng(i1, 0, n, 0, l_1(k_set(k_idx(a, n_loc(i1)), num(1), t))));
+        var two = num(2);
+        var hc = mk3(K_CMP, 1, n_bin(2, n_loc(i1), n_loc(i1), 0), num(n - 1));
+        var hs = k_step(i1);
+        var tst = 0;
+        if (pct(50) == 1) { tst = k_idx(a, n_loc(i1)); } else { tst = mk3(K_CMP, 5, k_idx(a, n_loc(i1)), num(0)); }
+        var ic = mk3(K_CMP, 0, n_loc(j1), num(n));
+        var ib = l_1(k_set(k_idx(a, n_loc(j1)), num(0), t));
+        var inner = mk(S_FOR, j1, n_bin(2, n_loc(i1), n_loc(i1), 0), ic, k_op(n_loc(j1), 0, n_loc(i1), 6), ib, 0);
+        k_add(mk(S_FOR, i1, two, hc, hs, l_1(k_if(tst, l_1(inner))), 1));
+        var i2 = g_var('v', 6);
+        k_add(k_rng(i2, 2, n, 0, l_1(k_if(k_idx(a, n_loc(i2)), l_1(k_step(c))))));
+        e = n_bin(0, n_loc(c), n_loc(x), 0);
+        cost = 900;
+    } elif (k == 5) {
+        var m = n_bin(5, n_loc(x), num(127), 0);
+        var v = k_let(n_bin(0, m, num(1), 0));
+        var c = k_let(num(0));
+        var h = n_bin(3, n_loc(v), num(2), 0);
+        var wc = mk3(K_CMP, 5, n_loc(v), num(1));
+        var md = n_bin(4, n_loc(v), num(2), 0);
+        var ev = mk3(K_CMP, 4, md, num(0));
+        var half = 0;
+        if (pct(50) == 1) { half = k_set(n_loc(v), h, 6); } else { half = k_op(n_loc(v), 3, num(2), 6); }
+        var tr = n_bin(2, n_loc(v), num(3), 1);
+        var up = k_set(n_loc(v), n_bin(0, tr, num(1), 0), 6);
+        var br = mk3(S_IF, ev, l_1(half), l_1(up));
+        k_add(mk2(S_WH, wc, l_2(br, k_step(c))));
+        e = n_bin(7, n_loc(c), n_loc(y), 0);
+        cost = 2000;
+    } elif (k == 6) {
+        var lim = 1 + rnd(2);
+        k_add(k_if(mk3(K_CMP, 1, n_loc(x), num(lim)), l_1(mk1(S_RET, n_bin(0, n_loc(x), n_loc(y), 0)))));
+        var r1 = mk3(K_CALL, f, l_2(n_bin(1, n_loc(x), num(1), 0), n_loc(y)), 7);
+        var n21 = n_bin(1, n_loc(x), num(2), 0);
+        var y2 = 0;
+        if (pct(50) == 1) { y2 = n_bin(0, n_loc(y), num(1), 0); } else { y2 = n_loc(y); }
+        e = n_bin(k_fib[rnd(3)], r1, mk3(K_CALL, f, l_2(n21, y2), 7), 0);
+        sw(f, F_WRAP, 11);
+        cost = 5000;
+    } elif (k == 7) {
+        var r = k_let(num(0));
+        var i1 = g_var('v', 6);
+        var j1 = g_var('v', 6);
+        var tmp = g_var('v', 6);
+        var top = n;
+        if (top > 32) { top = 32; }
+        rnd(2);
+        var c = mk3(K_CMP, 2, k_idx(a, n_loc(j1)), k_idx(a, n_bin(0, n_loc(j1), num(1), 0)));
+        var b = l_1(mk2(S_VAR, tmp, k_idx(a, n_loc(j1))));
+        l_add(b, k_set(k_idx(a, n_loc(j1)), k_idx(a, n_bin(0, n_loc(j1), num(1), 0)), t));
+        l_add(b, k_set(k_idx(a, n_bin(0, n_loc(j1), num(1), 0)), n_loc(tmp), t));
+        l_add(b, k_step(r));
+        k_add(k_rng(i1, 0, top, 0, l_1(k_rng(j1, 0, top - 1, 0, l_1(k_if(c, b))))));
+        e = n_loc(r);
+        cost = 6000;
+    } elif (k == 8) {
+        var i1 = g_var('v', 6);
+        var h = k_idx(a2, n_bin(5, k_idx(a, n_loc(i1)), num(k_n(a2) - 1), 0));
+        k_add(k_rng(i1, 0, n, 0, l_1(k_op(h, 0, num(1 + rnd(3)), t2))));
+        e = k_idx(a2, n_bin(5, n_loc(x), num(7), 0));
+    } elif (k == 9) {
+        var i1 = g_var('v', 6);
+        var d = k_idx(a2, n_bin(1, num(n2 - 1), n_loc(i1), 0));
+        k_add(k_rng(i1, 0, n2, 0, l_1(k_set(d, k_idx(a, n_loc(i1)), t2))));
+        e = n_bin(0, k_idx(a2, num(0)), n_loc(x), 0);
+    } elif (k == 10) {
+        var i1 = g_var('v', 6);
+        k_add(k_rng(i1, 1, n, 0, l_1(k_op(k_idx(a, n_loc(i1)), 0, k_idx(a, n_bin(1, n_loc(i1), num(1), 0)), t))));
+        e = k_idx(a, num(n - 1));
+    } elif (k == 11) {
+        var u = k_let(n_bin(5, n_loc(x), num(0xFFFF), 0));
+        var m = n_bin(5, n_loc(y), num(0xFFF), 0);
+        var v = k_let(n_bin(0, m, num(1), 0));
+        var z = g_var('v', 6);
+        var c = 0;
+        if (pct(50) == 1) { c = mk3(K_CMP, 5, n_loc(v), num(0)); } else { c = n_loc(v); }
+        var b = l_2(mk2(S_VAR, z, n_bin(4, n_loc(u), n_loc(v), 0)), k_set(n_loc(u), n_loc(v), 6));
+        k_add(mk2(S_WH, c, l_add(b, k_set(n_loc(v), n_loc(z), 6))));
+        e = n_loc(u);
+    } elif (k == 12) {
+        var u = k_let(n_bin(9, n_loc(x), num(1), 0));
+        var c = k_let(num(0));
+        var ten = k_ten[rnd(5)];
+        var b = l_1(k_op(n_loc(c), 0, n_bin(4, n_loc(u), num(ten), 0), 6));
+        l_add(b, k_op(n_loc(u), 3, num(ten), 6));
+        k_add(mk2(S_DO, b, mk3(K_CMP, 2, n_loc(u), num(0))));
+        e = n_bin(0, n_loc(c), n_loc(y), 0);
+        cost = 500;
+    } elif (k == 13) {
+        var fi = rnd(2);
+        var m = l_at(l_at(o_flt, 0), 2);
+        if (l_at(l_at(o_flt, 1), 2) < m) { m = l_at(l_at(o_flt, 1), 2); }
+        var z = g_var('x', 8);
+        k_add(mk2(S_VAR, z, mk1(K_FNUM, 0)));
+        var i1 = g_var('v', 6);
+        var b = l_1(mk3(S_FOP, n_loc(z), 0, mk3(K_FBIN, 2, k_fidx(0, n_loc(i1)), k_fidx(1, n_loc(i1)))));
+        if (pct(50) == 1) { l_add(b, mk3(S_FOP, k_fidx(fi, n_loc(i1)), rnd(3), mk1(K_I2F, n_loc(i1)))); }
+        k_add(k_rng(i1, 0, m, 0, b));
+        e = mk1(K_BITS, n_loc(z));
+    } elif (k == 14 || k == 15) {
+        var p = g_var('p', t);
+        k_add(mk2(S_PTR, p, mk2(K_AG, a, 0)));
+        var i1 = g_var('v', 6);
+        if (k == 14) {
+            var r = k_let(num(rnd(3)));
+            var h = n_bin(2, n_loc(r), num(3), 1);
+            var b = l_1(k_set(n_loc(r), n_bin(0, h, mk2(K_DEREF, p, t), 0), 6));
+            l_add(b, mk3(S_PADD, p, 1, rnd(2)));
+            k_add(k_rng(i1, 0, n, 0, b));
+            e = n_bin(7, n_loc(r), n_loc(x), 0);
+        } else {
+            var q = g_var('p', t2);
+            k_add(mk2(S_PTR, q, mk2(K_AG, a2, 0)));
+            var b = l_1(k_set(mk2(K_DEREF, q, t2), n_bin(0, mk2(K_DEREF, p, t), n_loc(x), 0), t2));
+            l_add(b, mk3(S_PADD, p, 1, rnd(2)));
+            l_add(b, mk3(S_PADD, q, 1, rnd(2)));
+            k_add(k_rng(i1, 0, n2, 0, b));
+            e = k_idx(a2, n_bin(5, n_loc(y), num(7), 0));
+        }
+    } elif (k == 16) {              # a division that must stay under its test
+        var z = k_let(n_bin(5, n_loc(y), num(3), 0));
+        var r = k_let(num(0));
+        var i1 = g_var('v', 6);
+        var c = 0;
+        if (pct(50) == 1) { c = mk3(K_CMP, 5, n_loc(z), num(0)); } else { c = n_loc(z); }
+        var o = 3 + rnd(2);
+        var d = 0;
+        if (pct(50) == 1) { d = k_idx(a, n_loc(i1)); } else { d = n_loc(x); }
+        k_add(k_rng(i1, 0, n, 0, l_1(k_if(c, l_1(k_op(n_loc(r), 0, n_bin(o, d, n_loc(z), 0), 6))))));
+        e = n_loc(r);
+    } elif (k == 17) {              # a loop that runs 0 times when its divisor is 0
+        var z = k_let(n_bin(5, n_loc(y), num(3), 0));
+        var r = k_let(n_loc(x));
+        var i1 = g_var('v', 6);
+        var d = n_bin(3 + rnd(2), n_loc(x), n_loc(z), 0);
+        k_add(k_rng(i1, 0, 0, n_loc(z), l_1(k_op(n_loc(r), 7, n_bin(0, d, n_loc(i1), 0), 6))));
+        e = n_loc(r);
+    } elif (k == 18) {              # a load that the loop's own store changes
+        var c = rnd(8);
+        var i1 = g_var('v', 6);
+        var o = rnd(2);
+        k_add(k_rng(i1, 0, n, 0, l_1(k_set(k_idx(a, n_loc(i1)), n_bin(o, k_idx(a, num(c)), n_loc(x), 0), t))));
+        var last = k_idx(a, num(n - 1));
+        e = n_bin(0, last, k_idx(a, n_bin(5, n_loc(y), num(7), 0)), 0);
+    } elif (k == 19) {              # an index that is a multiple of the counter
+        var j1 = g_var('v', 6);
+        var r = k_let(num(0));
+        var i1 = g_var('v', 6);
+        var c = num(1 + rnd(9));
+        var b = l_1(mk2(S_VAR, j1, n_bin(0, n_bin(2, n_loc(i1), c, 1), n_loc(x), 0)));
+        var o = 0;
+        if (rnd(2) == 1) { o = 7; }
+        l_add(b, k_op(n_loc(r), o, n_bin(2, k_idx(a, n_bin(5, n_loc(j1), num(n - 1), 0)), n_loc(j1), 0), 6));
+        k_add(k_rng(i1, 0, n, 0, b));
+        e = n_loc(r);
+    } elif (k == 20) {              # a global counts
+        var r = k_let(num(0));
+        var g0 = mk1(K_GLO, 0);
+        k_add(k_set(g0, num(0), 6));
+        var c = mk3(K_CMP, 0, g0, num(n));
+        var b = l_1(k_op(n_loc(r), 0, n_bin(2, k_idx(a, g0), n_loc(x), 0), 6));
+        k_add(mk2(S_WH, c, l_add(b, k_op(g0, 0, num(1), 6))));
+        e = n_bin(0, n_loc(r), n_loc(y), 0);
+    } elif (k == 22) {              # a float that lives across a loop, beside floats that do not
+        var z = g_var('x', 8);
+        k_add(mk2(S_VAR, z, k_f8()));
+        var r = k_let(num(0));
+        var i1 = g_var('v', 6);
+        var u = g_var('x', 8);
+        var b = l_1(k_op(n_loc(r), 0, mk1(K_TRUNC, n_loc(z)), 6));
+        l_add(b, mk2(S_VAR, u, mk3(K_FBIN, 2, mk1(K_I2F, n_loc(i1)), k_f8())));
+        l_add(b, mk3(S_FOP, n_loc(z), rnd(2), n_loc(u)));
+        var m = 1 + rnd(4);
+        for q in 0..m {
+            var v = g_var('x', 8);
+            var o = rnd(2);
+            var l = mk3(K_FBIN, 2, n_loc(u), k_f8());
+            l_add(b, mk2(S_VAR, v, mk3(K_FBIN, o, l, k_f8())));
+            l_add(b, k_op(n_loc(r), 7, mk1(K_TRUNC, n_loc(v)), 6));
+            u = v;
+        }
+        var top = 4 + rnd(24);
+        k_add(k_rng(i1, 0, top, 0, b));
+        e = n_loc(r);               # half the time its last read is inside the loop
+        if (pct(50) == 1) { e = n_bin(7, n_loc(r), mk1(K_BITS, n_loc(z)), 0); }
+    } elif (k == 23) {              # c[i * m + j] += x * b[k * m + j]
+        var c = rnd(2);
+        var m = 2;
+        if (l_at(l_at(o_flt, 0), 2) > 8 && l_at(l_at(o_flt, 1), 2) > 8) { m = 4; }
+        var i1 = g_var('v', 6);
+        var k1 = g_var('v', 6);
+        var j1 = g_var('v', 6);
+        var u = g_var('x', 8);
+        var mm = 0;
+        if (pct(60) == 1) { mm = num(m); } else { mm = n_loc(k_let(num(m))); }
+        var p = mk3(K_FBIN, 2, n_loc(u), k_fat(1 - c, k1, mm, j1));
+        var b = l_1(k_rng(j1, 0, 0, mm, l_1(mk3(S_FOP, k_fat(c, i1, mm, j1), 0, p))));
+        l_ins(b, 0, mk2(S_VAR, u, k_fat(1 - c, i1, mm, k1)));
+        k_add(k_rng(i1, 0, 0, mm, l_1(k_rng(k1, 0, 0, mm, b))));
+        e = mk1(K_BITS, k_fidx(c, n_bin(5, n_loc(x), num(7), 0)));
+    } elif (k >= 24) { e = g_wkern(k, a, a2, x, y);
+    } else {                        # two counters, and a call after the loop
+        var r = k_let(num(0));
+        var j1 = k_let(num(n - 1));
+        var h = 0;
+        if (pct(60) == 1) { h = g_call(1, 'i'); }
+        var i1 = g_var('v', 6);
+        var b = l_1(k_op(n_loc(r), 0, n_bin(2, k_idx(a, n_loc(j1)), n_loc(i1), 0), 6));
+        l_add(b, k_op(n_loc(j1), 1, num(1), 6));
+        k_add(k_rng(i1, 0, n, 0, b));
+        if (h != 0) { e = n_bin(0, n_loc(r), h, 0); } else { e = n_loc(r); }
+        cost = cost + g_cost;
+    }
+    sw(f, F_RES, e);
+    sw(f, F_COST, cost);
+    var pv = l_new();
+    l_add(pv, x);
+    l_add(pv, y);
+    sw(f, F_PV, pv);
+    sw(f, F_SLOTS, g_slot);
+    return f;
+}
+
+# the div profile: each fn has one divisor, and an array of the dividends at its edges
+fn g_divw(): i64 {
+    var r = rnd(100);
+    var v = 0;
+    if (r < 35) { v = 2 + rnd(999); }
+    elif (r < 60) { v = 1 << (1 + rnd(62)); v = v + rnd(3) - 1; }
+    elif (r < 75) { v = nxt(); v = v >> (1 + rnd(60)); }
+    else { return gdiv(0); }
+    if (v == 0) { v = 7; }
+    if (pct(60) == 1) { return v; }
+    return 0 - v;
+}
+fn k_hash(r, e): i64 { return mk3(S_SET, n_loc(r), n_bin(0, n_bin(2, n_loc(r), num(31), 1), e, 0), 6); }
+fn g_divk(i): i64 {
+    var d = g_divw();
+    var top = 0x7FFFFFFFFFFFFFFF;
+    top = (top / d) * d;
+    var k = d * rnd(1000);
+    var q = nxt();
+    q = d * (q >> 40);
+    var z = nxt();
+    if (z == o_min) { z = 5; }
+    var vs = l_new();
+    l_add(vs, 0); l_add(vs, d); l_add(vs, 0 - d); l_add(vs, d - 1); l_add(vs, d + 1);
+    l_add(vs, k - 1); l_add(vs, k); l_add(vs, 1 - k); l_add(vs, 0 - k);
+    l_add(vs, top); l_add(vs, top - 1); l_add(vs, 0 - top); l_add(vs, 0x7FFFFFFFFFFFFFFF);
+    if (d == -1) { l_add(vs, o_min + 1); } else { l_add(vs, o_min); }
+    l_add(vs, q); l_add(vs, z);
+    var j = l_len(o_arr);
+    var a = l_3(l_len(o_init), 6, 16);
+    l_add(a, vs);
+    l_add(o_arr, a);
+    l_join(o_init, vs);
+    g_open();
+    var f = f_new(i);
+    if (pct(40) == 1) { sw(f, F_AT, 2); }
+    l_add(w(f, F_PS), 'v' * 16 + 6);
+    k_q = w(f, F_BODY);
+    var x = g_var('v', 6);
+    var r = k_let(n_loc(x));
+    var u = g_var('v', 6);
+    var i1 = g_var('v', 6);
+    var m = rnd(5);
+    var b = l_new();
+    if (m == 0) {
+        l_add(b, k_hash(r, n_bin(3, k_idx(j, n_loc(i1)), num(d), 0)));
+        l_add(b, k_hash(r, n_bin(4, k_idx(j, n_loc(i1)), num(d), 0)));
+    } elif (m == 1) {
+        l_add(b, mk2(S_VAR, u, k_idx(j, n_loc(i1))));
+        l_add(b, k_op(n_loc(u), 3, num(d), 6));
+        l_add(b, k_hash(r, n_loc(u)));
+        l_add(b, k_set(n_loc(u), k_idx(j, n_loc(i1)), 6));
+        l_add(b, k_op(n_loc(u), 4, num(d), 6));
+        l_add(b, k_hash(r, n_loc(u)));
+    } elif (m == 2) {
+        var o = 4 + rnd(2);
+        var md = n_bin(4, k_idx(j, n_loc(i1)), num(d), 0);
+        l_add(b, k_if(mk3(K_CMP, o, md, num(0)), l_1(k_op(n_loc(r), 0, n_loc(i1), 6))));
+        l_add(b, k_hash(r, n_bin(3, k_idx(j, n_loc(i1)), num(d), 0)));
+    } elif (m == 3) {
+        l_add(b, k_hash(r, n_bin(4, n_bin(1, k_idx(j, n_loc(i1)), n_loc(i1), 0), num(d), 0)));
+        l_add(b, k_op(k_idx(j, n_loc(i1)), 3, num(d), 6));
+        l_add(b, k_hash(r, k_idx(j, n_loc(i1))));
+    } else {
+        l_add(b, mk2(S_VAR, u, n_bin(3, k_idx(j, n_loc(i1)), num(d), 0)));
+        l_add(b, k_hash(r, n_bin(1, k_idx(j, n_loc(i1)), n_bin(2, n_loc(u), num(d), 0), 0)));
+        l_add(b, k_hash(r, n_loc(u)));
+    }
+    k_add(mk4(S_RNG, i1, num(0), num(16), b));
+    sw(f, F_RES, n_loc(r));
+    sw(f, F_COST, 300);
+    sw(f, F_PV, l_1(x));
+    sw(f, F_SLOTS, g_slot);
+    return f;
+}
+
+fn o_make(): i64 {
+    o_mem_n = 0;
+    o_globals();
+    var nf = 3 + rnd(8);
+    var p = 25;
+    if (o_prof == P_LOOP) { p = 70; }
+    if (o_prof == P_DIV) { nf = 0; for i in 0..12 { l_add(o_fns, g_divk(i)); } }
+    for i in 0..nf { if (pct(p) == 1) { l_add(o_fns, g_kern(i)); } else { l_add(o_fns, g_fun(i)); } }
+    for i in 0..l_len(o_fns) {
+        var f = l_at(o_fns, i);
+        var nc = 2 + rnd(2);
+        for j in 0..nc {
+            var a = l_new();
+            var ps = w(f, F_PS);
+            for q in 0..l_len(ps) {
+                var k = l_at(ps, q) / 16;
+                if (k == 'v') {
+                    if (w(f, F_WRAP) > 0 && q == 0) { l_add(a, num(rnd(w(f, F_WRAP)))); } else { l_add(a, num(gk())); }
+                } elif (k == 'x') { l_add(a, mk1(K_FNUM, o_f8(rnd(4096) - 2048))); }
+                elif (k == 's') { var n1 = num(gk()); l_add(a, mk3(K_MKS, l_at(ps, q) & 15, n1, num(gk()))); }
+                else { l_add(a, g_ref(l_at(ps, q) & 15, 0)); }
+            }
+            var e = mk3(K_CALL, f, a, 7);
+            var rt = w(f, F_RT);
+            if (rt == 'f') { e = mk1(K_BITS, e); }
+            elif (rt == 'A') { e = mk2(K_WAIT, e, 0); }
+            elif (rt == '2' || rt == '3') { e = mk2(K_MULT, e, rt - '0'); }
+            elif (rt != 'i') { e = mk2(K_HASH, e, o_stype(rt)); }
+            l_add(o_calls, e);
+        }
+    }
+    o_exit = rnd(120);
+    o_tail = l_new();
+    for i in 0..l_len(o_glo) { l_add(o_tail, 'G' * 256 + i); }
+    for i in 0..l_len(o_str) { l_add(o_tail, 'S' * 256 + i); }
+    for i in 0..l_len(o_arr) { l_add(o_tail, 'A' * 256 + i); }
+    for i in 0..l_len(o_flt) { l_add(o_tail, 'F' * 256 + i); }
+    return 0;
+}
+
+# ── the text ─────────────────────────────────────────────────────────────────────────────
+
+var ot_buf = 0;
+var ot_n = 0;
+var OT_CAP = 4194304;
+
+fn oc(c): i64 {
+    if (ot_n >= OT_CAP) { o_die("the text buffer is full"); }
+    store8(ot_buf + ot_n, c);
+    ot_n += 1;
+    return 0;
+}
+fn os(s): i64 {
+    var c = load8(s);
+    while (c != 0) { oc(c); s += 1; c = load8(s); }
+    return 0;
+}
+# decimal, by a divisor in a local (the header's rule)
+fn oi(v): i64 {
+    if (v == o_min) { os("-9223372036854775808"); return 0; }
+    if (v < 0) { oc('-'); v = 0 - v; }
+    var ten = 10;
+    var p = 1;
+    while (v / p >= ten) { p = p * ten; }
+    while (p > 0) { oc('0' + v / p); v = v % p; p = p / ten; }
+    return 0;
+}
+fn o_hexd(d): i64 { if (d < 10) { return '0' + d; } return 'a' + d - 10; }
+fn oh(v): i64 {
+    os("0x");
+    var s = 60;
+    while (s > 0 && (v >> s) == 0) { s -= 4; }
+    while (s >= 0) { oc(o_hexd((v >> s) & 15)); s -= 4; }
+    return 0;
+}
+# a float whose decimal expansion ends (every one here is a small multiple of a power of two)
+fn of(bits): i64 {
+    var x: f64 = bits;
+    if (x < 0.0) { oc('-'); x = -x; }
+    var k = f64_to(x);
+    oi(k);
+    oc('.');
+    var r: f64 = x - f64_from(k);
+    loop {
+        r = r * 10.0;
+        k = f64_to(r);
+        oc('0' + k);
+        r = r - f64_from(k);
+        if (r == 0.0) { break; }
+    }
+    return 0;
+}
+fn o_lit(v, form): i64 {
+    if (form == 1 || v == o_min) { oh(v); return 0; }
+    if (v < 0 && form == 2) { os("(0 - "); oi(0 - v); oc(')'); return 0; }
+    oi(v);
+    return 0;
+}
+
+var o_opn: i64[11];
+var o_cmpn: i64[6];
+var o_tyn: i64[9];
+var o_fldn: i64[5];
+fn o_names(): i64 {
+    o_opn[0] = "+"; o_opn[1] = "-"; o_opn[2] = "*"; o_opn[3] = "/"; o_opn[4] = "%"; o_opn[5] = "&";
+    o_opn[6] = "|"; o_opn[7] = "^"; o_opn[8] = "<<"; o_opn[9] = ">>"; o_opn[10] = ">>>";
+    o_cmpn[0] = "<"; o_cmpn[1] = "<="; o_cmpn[2] = ">"; o_cmpn[3] = ">="; o_cmpn[4] = "=="; o_cmpn[5] = "!=";
+    o_tyn[0] = "i8"; o_tyn[1] = "u8"; o_tyn[2] = "i16"; o_tyn[3] = "u16"; o_tyn[4] = "i32"; o_tyn[5] = "u32";
+    o_tyn[6] = "i64"; o_tyn[7] = "u64"; o_tyn[8] = "f64";
+    o_fldn[0] = "a"; o_fldn[1] = "b"; o_fldn[2] = "c"; o_fldn[3] = "d"; o_fldn[4] = "e";
+    return 0;
+}
+var o_prec: i64[11] = {4, 4, 5, 5, 5, 0, 0, 0, 5, 5, 5};    # 0: always in parentheses
+
+var o_stn: i64[3] = {'S', 'P', 'Q'};
+var o_pre = 0;     # what stands before each global's and each fn's name (a program among others in one file), or 0
+fn on(c): i64 { if (o_pre != 0) { os(o_pre); } return oc(c); }
+
+fn ot_name(v): i64 {
+    oc(w(v, V_NAME));
+    oi(w(v, V_NUM));
+    if (w(v, V_NUM2) >= 0) { oc('_'); oi(w(v, V_NUM2)); }
+    return 0;
+}
+fn ot_base(b): i64 {
+    if (w(b, 0) == K_AL || w(b, 0) == K_RL) { return ot_name(w(b, 1)); }
+    if (w(b, 2) == 1) { on('F'); } else { on('A'); }
+    return oi(w(b, 1));
+}
+fn ot_isptr(b): i64 { return (w(b, 0) == K_AL || w(b, 0) == K_RL) && w(w(b, 1), V_KIND) == 'p'; }
+fn ot_struct(b): i64 {
+    if (w(b, 0) == K_SL) { return ot_name(w(b, 1)); }
+    on('S');
+    return oi(w(b, 1));
+}
+# `&a + i * w` of a load or a store
+fn ot_addr1(n, i): i64 {
+    if (ot_isptr(w(n, 1)) == 0) { oc('&'); }
+    ot_base(w(n, 1));
+    os(" + ");
+    ot(i, 6);
+    var wd = o_tw[w(n, 3)];
+    if (wd > 1) { os(" * "); oi(wd); }
+    return 0;
+}
+fn ot_addr(n): i64 {
+    var i = w(n, 2);
+    if (w(n, 4) == 3) {             # it ends in a division by a variable
+        os("(&");
+        ot_base(w(n, 1));
+        os(" * 2 + ");
+        ot(i, 6);
+        os(" * ");
+        oi(2 * o_tw[w(n, 3)]);
+        os(") / ");
+        if (w(n, 5) != 0) { return ot_name(w(n, 5)); }
+        return os("N2");
+    }
+    if (w(n, 4) == 4 && w(i, 0) == K_IFX) {
+        os("if (");
+        ot(w(i, 1), 0);
+        os(") { ");
+        ot_addr1(n, w(i, 2));
+        os(" } else { ");
+        ot_addr1(n, w(i, 3));
+        return os(" }");
+    }
+    return ot_addr1(n, i);
+}
+# a place; `plain`: an element in the form `a[i]` whatever its own (no compound operator takes a load)
+fn ot_place(n, plain): i64 {
+    var k = w(n, 0);
+    if (k == K_LOC) { return ot_name(w(n, 1)); }
+    if (k == K_GLO) { on('G'); return oi(w(n, 1)); }
+    if (k == K_FLD) { ot_struct(w(n, 1)); oc('.'); return os(o_fldn[w(n, 2)]); }
+    if (k == K_DEREF) { oc('*'); return ot_name(w(n, 1)); }
+    var form = w(n, 4);
+    if (plain == 1 && form >= 2) { form = 0; }
+    if (form == 1) { os("*("); ot_base(w(n, 1)); os(" + "); ot(w(n, 2), 6); return oc(')'); }
+    if (form >= 2) { os("load"); oi(8 * o_tw[w(n, 3)]); oc('('); ot_addr(n); return oc(')'); }
+    ot_base(w(n, 1));
+    oc('[');
+    ot(w(n, 2), 0);
+    return oc(']');
+}
+fn ot_args(l, first): i64 {
+    for i in 0..l_len(l) {
+        if (first == 0) { os(", "); }
+        first = 0;
+        var a = l_at(l, i);
+        if (w(a, 0) == K_RL || w(a, 0) == K_RG) { if (ot_isptr(a) == 0) { oc('&'); } ot_base(a); }
+        else { ot(a, 0); }
+    }
+    return 0;
+}
+
+# an expression; p: the precedence around it (6: an operand that needs parentheses of its own)
+fn ot(n, p): i64 {
+    var k = w(n, 0);
+    if (k == K_NUM) {
+        var v = w(n, 1);
+        if (v >= 0 || p < 6 || w(n, 2) == 2) { return o_lit(v, w(n, 2)); }
+        oc('(');
+        o_lit(v, w(n, 2));
+        return oc(')');
+    }
+    if (k == K_LOC || k == K_GLO || k == K_FLD || k == K_IDX || k == K_DEREF) { return ot_place(n, 0); }
+    if (k == K_SL || k == K_SG) { return ot_struct(n); }
+    if (k == K_CON) { on('K'); return oi(w(n, 1)); }
+    if (k == K_BIN) {
+        var q = o_prec[w(n, 1)];
+        var bare = w(n, 4) == 1 && q > 0 && q >= p;
+        if (bare == 0) { oc('('); }
+        if (q > 0) { ot(w(n, 2), q); } else { ot(w(n, 2), 6); }
+        oc(' ');
+        os(o_opn[w(n, 1)]);
+        oc(' ');
+        if (q > 0) { ot(w(n, 3), q + 1); } else { ot(w(n, 3), 6); }
+        if (bare == 0) { oc(')'); }
+        return 0;
+    }
+    if (k == K_CMP || k == K_FCMP) {
+        var q = 1;
+        if (k == K_FCMP) { q = 0; }
+        oc('(');
+        ot(w(n, 2), q);
+        oc(' ');
+        os(o_cmpn[w(n, 1)]);
+        oc(' ');
+        ot(w(n, 3), q);
+        return oc(')');
+    }
+    if (k == K_BOOL) {
+        if (w(w(n, 1), 0) == K_CMP) { return ot(w(n, 1), 0); }
+        oc('(');
+        ot(w(n, 1), 0);
+        return oc(')');
+    }
+    if (k == K_AND) {
+        var bare = w(n, 4) == 1 && p == 0;
+        if (bare == 0) { oc('('); }
+        ot(w(n, 2), 6);
+        if (w(n, 1) == 0) { os(" && "); } else { os(" || "); }
+        ot(w(n, 3), 6);
+        if (bare == 0) { oc(')'); }
+        return 0;
+    }
+    if (k == K_UN) {
+        oc('(');
+        if (w(n, 1) == 0) { oc('-'); } elif (w(n, 1) == 1) { oc('~'); } else { oc('!'); }
+        ot(w(n, 2), 6);
+        return oc(')');
+    }
+    if (k == K_IFX) {
+        var bare = w(n, 4) == 1 && p == 0;
+        if (bare == 0) { oc('('); }
+        os("if (");
+        ot(w(n, 1), 0);
+        os(") { ");
+        ot(w(n, 2), 0);
+        os(" } else { ");
+        ot(w(n, 3), 0);
+        os(" }");
+        if (bare == 0) { oc(')'); }
+        return 0;
+    }
+    if (k >= K_ULOC) { return ot_wide(n, p); }
+    if (k == K_CALL) {
+        var f = w(n, 1);
+        var form = w(n, 3);
+        var np = l_len(w(f, F_PS));
+        var rt = w(f, F_RT);
+        var ints = (rt == 'i' || rt == '2' || rt == '3') && o_ints(f) == 1;
+        if (ints && form == 0) { os("callptr(&"); on('f'); oi(w(f, F_IX)); ot_args(w(n, 2), 0); return oc(')'); }
+        if (ints && form == 1 && np <= 8) {
+            os("fncall");
+            oi(np);
+            os("(&");
+            on('f');
+            oi(w(f, F_IX));
+            ot_args(w(n, 2), 0);
+            return oc(')');
+        }
+        on('f');
+        oi(w(f, F_IX));
+        oc('(');
+        ot_args(w(n, 2), 1);
+        return oc(')');
+    }
+    if (k == K_PASS) {
+        os("bp(&");
+        ot_place(w(n, 1), 0);
+        os(", ");
+        ot(w(n, 2), 0);
+        return oc(')');
+    }
+    if (k == K_CLOC || k == K_HCALL) {
+        if (w(n, 3) == 1) { os("callptr("); } else { os("fncall"); oi(l_len(w(n, 2))); oc('('); }
+        ot_name(w(n, 1));
+        ot_args(w(n, 2), 0);
+        return oc(')');
+    }
+    if (k == K_GEN) {
+        os("g1<");
+        os(o_tyn[w(n, 1)]);
+        os(">(");
+        ot(w(n, 2), 6);
+        os(" & 31, ");
+        ot(w(n, 3), 0);
+        return oc(')');
+    }
+    if (k == K_F2I) { os("fi("); ot(w(n, 1), 0); return oc(')'); }
+    if (k == K_TRUNC) { os("f64_to("); ot(w(n, 1), 0); return oc(')'); }
+    if (k == K_BITS) { os("fb("); ot(w(n, 1), 0); return oc(')'); }
+    if (k == K_FNUM) { return of(w(n, 1)); }
+    if (k == K_FBIN) {
+        oc('(');
+        ot(w(n, 2), 0);
+        oc(' ');
+        os(o_opn[w(n, 1)]);
+        oc(' ');
+        ot(w(n, 3), 0);
+        return oc(')');
+    }
+    if (k == K_I2F) { os("f64_from("); ot(w(n, 1), 0); return oc(')'); }
+    if (k == K_FNEG) { os("(-"); ot(w(n, 1), 0); return oc(')'); }
+    return o_die("no text for a node");
+}
+
+fn ot_cond(n): i64 {
+    var k = w(n, 0);
+    if (k == K_AND && w(n, 4) == 1) { k = 0; }
+    if (k == K_CMP || k == K_AND || k == K_UN || k == K_BOOL || k == K_FCMP) { return ot(n, 0); }
+    oc('(');
+    ot(n, 0);
+    return oc(')');
+}
+
+fn ot_in(ind): i64 { for i in 0..ind { os("    "); } return 0; }
+fn ot_block(b, ind): i64 { for i in 0..l_len(b) { ot_st(l_at(b, i), ind); } return 0; }
+fn ot_body(b, ind): i64 { os(" {\n"); ot_block(b, ind + 1); ot_in(ind); return os("}"); }
+fn ot_ty(t): i64 { if (t != 6) { os(": "); os(o_tyn[t]); } return 0; }
+
+fn ot_st(n, ind): i64 {
+    var k = w(n, 0);
+    ot_in(ind);
+    if (k == S_VAR) {
+        os("var ");
+        ot_name(w(n, 1));
+        ot_ty(w(w(n, 1), V_TYPE));
+        os(" = ");
+        ot(w(n, 2), 0);
+        return os(";\n");
+    }
+    if (k == S_SET) {
+        var p = w(n, 1);
+        if (w(p, 0) == K_IDX && w(p, 4) >= 2) {
+            os("store");
+            oi(8 * o_tw[w(p, 3)]);
+            oc('(');
+            ot_addr(p);
+            os(", ");
+            ot(w(n, 2), 0);
+            return os(");\n");
+        }
+        ot_place(p, 0);
+        os(" = ");
+        ot(w(n, 2), 0);
+        return os(";\n");
+    }
+    if (k == S_OP || k == S_FOP) {
+        ot_place(w(n, 1), 1);
+        oc(' ');
+        os(o_opn[w(n, 2)]);
+        os("= ");
+        ot(w(n, 3), 0);
+        return os(";\n");
+    }
+    if (k == S_FSET) {
+        ot_place(w(n, 1), 0);
+        os(" = ");
+        ot(w(n, 2), 0);
+        return os(";\n");
+    }
+    if (k == S_IF) {
+        os("if ");
+        ot_cond(w(n, 1));
+        ot_body(w(n, 2), ind);
+        if (w(n, 3) != 0) { os(" else"); ot_body(w(n, 3), ind); }
+        return oc(10);
+    }
+    if (k == S_BRK) { return os("break;\n"); }
+    if (k == S_CNT) { return os("continue;\n"); }
+    if (k == S_RET) { os("return "); ot(w(n, 1), 0); return os(";\n"); }
+    if (k == S_EXPR) { ot(w(n, 1), 0); return os(";\n"); }
+    if (k == S_BLK) { os("{\n"); ot_block(w(n, 1), ind + 1); ot_in(ind); return os("}\n"); }
+    if (k == S_RNG) {
+        os("for ");
+        ot_name(w(n, 1));
+        os(" in ");
+        ot(w(n, 2), 0);
+        os("..");
+        ot(w(n, 3), 0);
+        ot_body(w(n, 4), ind);
+        return oc(10);
+    }
+    if (k == S_FOR) {
+        var v = w(n, 1);
+        var s = w(n, 4);
+        os("for (var ");
+        ot_name(v);
+        os(" = ");
+        ot(w(n, 2), 0);
+        os("; ");
+        ot(w(n, 3), 0);
+        os("; ");
+        ot_name(v);
+        if (w(n, 6) == 0) { oc(' '); os(o_opn[w(s, 2)]); os("= "); }
+        else { os(" = "); ot_name(v); oc(' '); os(o_opn[w(s, 2)]); oc(' '); }
+        ot(w(s, 3), 0);
+        oc(')');
+        ot_body(w(n, 5), ind);
+        return oc(10);
+    }
+    if (k == S_WH) { os("while "); ot_cond(w(n, 1)); ot_body(w(n, 2), ind); return oc(10); }
+    if (k == S_DO) { os("do"); ot_body(w(n, 1), ind); os(" while "); ot_cond(w(n, 2)); return os(";\n"); }
+    if (k == S_LOOP) { os("loop"); ot_body(w(n, 1), ind); return oc(10); }
+    if (k == S_FILL) {
+        var v = w(n, 1);
+        var i = w(n, 2);
+        os("var ");
+        ot_name(v);
+        os(": ");
+        os(o_tyn[w(v, V_TYPE)]);
+        oc('[');
+        oi(w(v, V_LEN));
+        os("];\n");
+        ot_in(ind);
+        os("for ");
+        ot_name(i);
+        os(" in 0..");
+        oi(w(v, V_LEN));
+        os(" { ");
+        ot_name(v);
+        oc('[');
+        ot_name(i);
+        os("] = ");
+        ot_name(i);
+        os(" * ");
+        ot(w(n, 3), 0);
+        os(" + ");
+        ot(w(n, 4), 5);
+        return os("; }\n");
+    }
+    if (k == S_PTR) {
+        var v = w(n, 1);
+        os("var ");
+        ot_name(v);
+        os(": *");
+        os(o_tyn[w(v, V_TYPE)]);
+        os(" = &");
+        ot_base(w(n, 2));
+        return os(";\n");
+    }
+    if (k == S_PADD) {
+        ot_name(w(n, 1));
+        if (w(n, 3) == 1) { os(" += "); } else { os(" = "); ot_name(w(n, 1)); os(" + "); }
+        oi(w(n, 2));
+        return os(";\n");
+    }
+    if (k == S_SNEW) {
+        os("var ");
+        ot_name(w(n, 1));
+        os(": ");
+        oc(o_stn[w(w(n, 1), V_TYPE)]);
+        os(" = ");
+        oc(o_stn[w(w(n, 1), V_TYPE)]);
+        os(" { ");
+        ot_args(w(n, 2), 1);
+        return os(" };\n");
+    }
+    if (k == S_CLO) {
+        var c = w(n, 1);
+        os("var ");
+        ot_name(c);
+        os(" = |");
+        for i in 0..w(c, V_ARGS) {
+            if (i > 0) { os(", "); }
+            oc('q');
+            oi(w(c, V_SLOT));
+            oc('_');
+            oi(i);
+        }
+        os("| ");
+        ot(w(c, V_BODY), 0);
+        return os(";\n");
+    }
+    if (k == S_REF) { os("var "); ot_name(w(n, 1)); os(" = &"); ot_place(w(n, 2), 0); return os(";\n"); }
+    if (k == S_HSET) {
+        if (w(n, 3) == 1) { os("var "); }
+        ot_name(w(n, 1));
+        os(" = &");
+        on('f');
+        oi(w(w(n, 2), F_IX));
+        return os(";\n");
+    }
+    if (k >= S_UVAR) { return ot_wstmt(n, ind); }
+    if (k == S_SW) {
+        os("switch (");
+        ot(w(n, 1), 0);
+        os(") {\n");
+        var cs = w(n, 2);
+        for i in 0..l_len(cs) {
+            var q = l_at(l_at(cs, i), 0);
+            ot_in(ind + 1);
+            os("case ");
+            for j in 0..l_len(q) { if (j > 0) { os(", "); } oi(l_at(q, j)); }
+            oc(':');
+            ot_body(l_at(l_at(cs, i), 1), ind + 1);
+            oc(10);
+        }
+        if (w(n, 3) != 0) { ot_in(ind + 1); os("default:"); ot_body(w(n, 3), ind + 1); oc(10); }
+        ot_in(ind);
+        return os("}\n");
+    }
+    return o_die("no text for a statement");
+}
+
+# What every program shares, in two halves: the test file (oracle.cyr --test) has a fn of its own between them.
+fn ot_head(): i64 {
+    os("include \"lib/syscalls.cyr\"\n");
+    os("include \"lib/fnptr.cyr\"\n");
+    os("include \"lib/alloc.cyr\"\n");
+    os("struct S { a; b: i32; c: i8; d: u16; e; }\n");
+    os("var PB: u8[32];\n");
+    return 0;
+}
+fn ot_pn(): i64 {
+    os("fn pn(v): i64 {\n");
+    os("    var i = 15;\n");
+    os("    while (i >= 0) { var d = v & 15; ");
+    os("if (d < 10) { PB[i] = 48 + d; } else { PB[i] = 87 + d; } v = v >> 4; i = i - 1; }\n");
+    os("    PB[16] = 10;\n");
+    os("    sys_write(1, &PB, 17);\n");
+    os("    return 0;\n");
+    return os("}\n");
+}
+fn ot_share(): i64 {
+    os("fn g2<T>(x: T): i64 { return x + sizeof(T); }\n");
+    os("fn g1<T>(x: T, k): i64 { return g2<T>(x) * 3 + k; }\n");
+    os("fn bp(q, n): i64 { var o = *q; *q = o + n; return o; }\n");
+    os("fn fb(x: f64): i64 { if (x != x) { return 0x7FF8000000000000; } return load64(&x); }\n");
+    os("fn fi(x: f64): i64 { if (x > -1000000000000.0 && x < 1000000000000.0) { return f64_to(x); } return 7; }\n");
+    if (o_wide == 1) { ot_whead(); }
+    if (o_coro == 1) { ot_chead(); }
+    return 0;
+}
+fn ot_vals(vs, flt): i64 {
+    for i in 0..l_len(vs) {
+        if (i > 0) { os(", "); }
+        if (flt == 1) { of(l_at(vs, i)); } else { o_lit(l_at(vs, i), 0); }
+    }
+    return 0;
+}
+var o_pn = "pn";   # the fn that takes each value
+# the fns, and main: its calls, then what the globals hold at the end
+fn ot_fns(): i64 {
+    for i in 0..l_len(o_fns) {
+        var f = l_at(o_fns, i);
+        if (w(f, F_AT) == 1) { os("#inline\n"); } elif (w(f, F_AT) == 2) { os("#regalloc\n"); }
+        if (w(f, F_RT) == 'A') { os("async "); }
+        os("fn ");
+        on('f');
+        oi(w(f, F_IX));
+        oc('(');
+        var pv = w(f, F_PV);
+        for j in 0..l_len(pv) {
+            var v = l_at(pv, j);
+            if (j > 0) { os(", "); }
+            ot_name(v);
+            if (w(v, V_KIND) == 'v') { ot_ty(w(v, V_TYPE)); }
+            if (w(v, V_KIND) == 's') { os(": "); oc(o_stn[w(v, V_TYPE)]); }
+            if (w(v, V_KIND) == 'x') { os(": f64"); }
+            if (w(v, V_KIND) == 'p') { os(": *"); os(o_tyn[w(v, V_TYPE)]); }
+        }
+        os("): ");
+        ot_rtype(w(f, F_RT));
+        os(" {\n");
+        ot_block(w(f, F_BODY), 1);
+        if (w(f, F_RES) != 0) { os("    return "); ot(w(f, F_RES), 0); os(";\n"); }
+        os("}\n");
+    }
+    os("fn ");
+    if (o_pre != 0) { os(o_pre); }
+    os("main(): i64 {\n");
+    if (o_coro == 1) { os("    alloc_init();\n"); }
+    for i in 0..l_len(o_calls) {
+        var c = l_at(o_calls, i);
+        if (w(c, 0) == K_MULT) { ot_mult(w(c, 1), w(c, 2)); continue; }
+        os("    ");
+        os(o_pn);
+        oc('(');
+        ot(c, 0);
+        os(");\n");
+    }
+    var h = 0;
+    for j in 0..l_len(o_tail) {
+        var c = l_at(o_tail, j) >> 8;
+        var i = l_at(o_tail, j) & 255;
+        if (c == 'G') { os("    "); os(o_pn); oc('('); on('G'); oi(i); os(");\n"); continue; }
+        if (c == 'S') {
+            os("    "); os(o_pn); oc('('); on('S'); oi(i); os(".a + "); on('S'); oi(i); os(".b * 3 + "); on('S'); oi(i);
+            os(".c * 5 + "); on('S'); oi(i); os(".d * 7 + "); on('S'); oi(i); os(".e * 11);\n");
+            continue;
+        }
+        if (h == 0) { os("    var h = 0;\n"); h = 1; }
+        var z = o_arr;
+        if (c == 'F') { z = o_flt; }
+        os("    h = 7; for i in 0..");
+        oi(l_at(l_at(z, i), 2));
+        os(" { h = h * 31 + ");
+        if (c == 'F') { os("fb("); on('F'); oi(i); os("[i])"); } else { on('A'); oi(i); os("[i]"); }
+        os("; } ");
+        os(o_pn);
+        os("(h);\n");
+    }
+    os("    return ");
+    oi(o_exit);
+    os(";\n}\n");
+    return 0;
+}
+# A reduced program (o_slim) declares only the globals that its fns name: they are written first and searched.
+var o_slim = 0;
+var ot_from = 0;
+fn ot_named(c, i): i64 {
+    if (o_slim == 0) { return 1; }
+    var b = ot_buf + OT_CAP / 2;
+    for p in 0..ot_from {
+        if (load8(b + p) != c) { continue; }
+        var q = p + 1;
+        var n = 0;
+        while (load8(b + q) >= '0' && load8(b + q) <= '9') { n = n * 10 + load8(b + q) - '0'; q += 1; }
+        if (q > p + 1 && n == i) { return 1; }
+    }
+    return 0;
+}
+fn ot_program(): i64 {
+    ot_n = 0;
+    if (o_slim == 1) {
+        ot_fns();
+        ot_from = ot_n;
+        for i in 0..ot_n { store8(ot_buf + OT_CAP / 2 + i, load8(ot_buf + i)); }
+        store8(ot_buf + OT_CAP / 2 + ot_n, 0);
+        ot_n = 0;
+    }
+    ot_head();
+    ot_pn();
+    ot_share();
+    ot_unit();
+    os("var r = main();\nsyscall(60, r);\n");
+    return 0;
+}
+# the globals, the fns and main, without what every program shares
+fn ot_unit(): i64 {
+    for i in 0..l_len(o_glo) {
+        if (ot_named('G', i) == 0) { continue; }
+        var g = l_at(o_glo, i);
+        os("var ");
+        on('G');
+        oi(i);
+        ot_ty(l_at(g, 1));
+        os(" = ");
+        o_lit(l_at(g, 2), 0);
+        os(";\n");
+    }
+    for i in 0..l_len(o_con) {
+        if (ot_named('K', i) == 0) { continue; }
+        os("const ");
+        on('K');
+        oi(i);
+        os(" = ");
+        o_lit(l_at(o_con, i), 0);
+        os(";\n");
+    }
+    for flt in 0..2 {
+        var z = o_arr;
+        if (flt == 1) { z = o_flt; }
+        for i in 0..l_len(z) {
+            var c = 'A';
+            if (flt == 1) { c = 'F'; }
+            if (ot_named(c, i) == 0) { continue; }
+            var a = l_at(z, i);
+            os("var ");
+            if (flt == 1) { on('F'); } else { on('A'); }
+            oi(i);
+            os(": ");
+            os(o_tyn[l_at(a, 1)]);
+            oc('[');
+            oi(l_at(a, 2));
+            oc(']');
+            if (l_len(l_at(a, 3)) > 0) { os(" = { "); ot_vals(l_at(a, 3), flt); os(" }"); }
+            os(";\n");
+        }
+    }
+    for i in 0..l_len(o_str) {
+        if (ot_named('S', i) == 0) { continue; }
+        os("var ");
+        on('S');
+        oi(i);
+        os(" = S { ");
+        ot_vals(l_at(l_at(o_str, i), 1), 0);
+        os(" };\n");
+    }
+    ot_fns();
+    return 0;
+}
+
+# ── the model ────────────────────────────────────────────────────────────────────────────
+
+var om_m = 0;      # the cells: the globals', then a stack of frames
+var OM_CELLS = 400000;
+var om_sp = 0;
+var om_fp = 0;
+var om_fuel = 0;
+var om_dep = 0;
+var om_soft = 0;   # 1: a division that stops x86 answers as aarch64 and riscv64 do
+var om_stop = 0;   # 1 a division stopped the program, 2 out of fuel, 3 an index out of its array
+var om_ret = 0;
+var OM_FUEL = 120000;
+
+fn om_get(c): i64 { return load64(om_m + c * 8); }
+fn om_set(c, v): i64 { store64(om_m + c * 8, v); return 0; }
+
+fn om_op(o, a, b): i64 {
+    if (o == 0) { return a + b; }
+    if (o == 1) { return a - b; }
+    if (o == 2) { return a * b; }
+    if (o == 3 || o == 4) {
+        if (b == 0 || (b == -1 && a == o_min)) {
+            if (om_soft == 0) { om_stop = 1; return 0; }
+            if (b == 0) { if (o == 3) { return 0; } return a; }
+            if (o == 3) { return a; }
+            return 0;
+        }
+        if (o == 3) { return a / b; }
+        return a - (a / b) * b;
+    }
+    if (o == 5) { return a & b; }
+    if (o == 6) { return a | b; }
+    if (o == 7) { return a ^ b; }
+    var n = b & 63;
+    var i = 0;
+    if (o == 8) { while (i < n) { a = a + a; i += 1; } return a; }
+    if (o == 9) { while (i < n) { a = a >> 1; i += 1; } return a; }
+    while (i < n) { a = a >>> 1; i += 1; }
+    return a;
+}
+fn om_cmp(o, a, b): i64 {
+    if (o == 0) { return a < b; }
+    if (o == 1) { return a <= b; }
+    if (o == 2) { return a > b; }
+    if (o == 3) { return a >= b; }
+    if (o == 4) { return a == b; }
+    return a != b;
+}
+fn om_fcmp(o, x, y): i64 {
+    var a: f64 = x;
+    var b: f64 = y;
+    if (o == 0) { return a < b; }
+    if (o == 1) { return a <= b; }
+    if (o == 2) { return a > b; }
+    if (o == 3) { return a >= b; }
+    if (o == 4) { return a == b; }
+    return a != b;
+}
+fn om_fop(o, x, y): i64 {
+    var a: f64 = x;
+    var b: f64 = y;
+    var r: f64 = 0.0;
+    if (o == 0) { r = a + b; }
+    elif (o == 1) { r = a - b; }
+    elif (o == 2) { r = a * b; }
+    else { r = a / b; }
+    return load64(&r);
+}
+fn om_bits(x): i64 {
+    var a: f64 = x;
+    if (a != a) { return 0x7FF8000000000000; }
+    return x;
+}
+
+fn om_bas(b): i64 {
+    if (w(b, 0) == K_AL || w(b, 0) == K_RL) {
+        var c = om_fp + w(w(b, 1), V_SLOT);
+        if (w(w(b, 1), V_KIND) == 'p') { return om_get(c); }
+        return c;
+    }
+    var z = o_arr;
+    if (w(b, 2) == 1) { z = o_flt; }
+    return l_at(l_at(z, w(b, 1)), 0);
+}
+fn om_adr(n): i64 {
+    var k = w(n, 0);
+    if (k == K_LOC) { return om_fp + w(w(n, 1), V_SLOT); }
+    if (k == K_GLO) { return l_at(l_at(o_glo, w(n, 1)), 0); }
+    if (k == K_DEREF) { return om_get(om_fp + w(w(n, 1), V_SLOT)); }
+    if (k == K_FLD) {
+        var b = w(n, 1);
+        if (w(b, 0) == K_SL) { return om_fp + w(w(b, 1), V_SLOT) + w(n, 2); }
+        return l_at(l_at(o_str, w(b, 1)), 0) + w(n, 2);
+    }
+    if (k != K_IDX) { return o_die("no address for a node"); }
+    var b = w(n, 1);
+    var i = om(w(n, 2));
+    if (om_stop != 0) { return 0; }
+    var m = 0;
+    if (w(b, 0) == K_AL) { m = w(w(b, 1), V_LEN); }
+    elif (w(b, 2) == 1) { m = l_at(l_at(o_flt, w(b, 1)), 2); }
+    else { m = l_at(l_at(o_arr, w(b, 1)), 2); }
+    if (i < 0 || i >= m) { om_stop = 3; return 0; }
+    return om_bas(b) + i;
+}
+
+fn om_call(f, a): i64 {
+    var q = om_fp;
+    var sp = om_sp;
+    if (om_stop != 0) { return 0; }
+    om_fp = om_sp;
+    om_sp = om_sp + w(f, F_SLOTS) + 4;
+    om_dep += 1;
+    if (om_dep > 1500) { om_stop = 2; return 0; }
+    if (om_sp > OM_CELLS) { o_die("the model's stack is full"); }
+    for i in om_fp..om_sp { om_set(i, 0); }
+    var pv = w(f, F_PV);
+    for i in 0..l_len(pv) {
+        var p = l_at(pv, i);
+        var c = om_fp + w(p, V_SLOT);
+        if (w(p, V_KIND) == 's') { om_put(c, l_at(a, i), w(p, V_LEN)); }
+        elif (w(p, V_KIND) == 'v') { om_set(c, o_trunc(w(p, V_TYPE), l_at(a, i))); }
+        else { om_set(c, l_at(a, i)); }
+    }
+    var r = om_block(w(f, F_BODY));
+    var v = om_ret;
+    if (r != 3) {
+        v = 0;
+        if (w(f, F_RES) != 0) { v = om(w(f, F_RES)); }
+        elif (w(f, F_RT) != 'i' && w(f, F_RT) != 'f' && w(f, F_RT) != 'A') { v = o_words(5); }
+    }
+    var ds = w(f, F_DEFS);          # after the result, the last one first
+    var di = l_len(ds) - 1;
+    while (di >= 0 && om_stop == 0) {
+        if (om_get(om_fp + w(l_at(ds, di), 1)) == 1) { om_block(w(l_at(ds, di), 2)); }
+        di -= 1;
+    }
+    om_fp = q;
+    om_sp = sp;
+    om_dep -= 1;
+    return v;
+}
+fn om_args(l): i64 {
+    var a = o_words(l_len(l) + 3);
+    sw(a, 0, l_len(l));
+    sw(a, 2, a + 24);
+    for i in 0..l_len(l) {
+        var x = l_at(l, i);
+        var v = 0;
+        if (w(x, 0) == K_RL || w(x, 0) == K_RG) { v = om_bas(x); } else { v = om(x); }
+        sw(a + 24, i, v);
+    }
+    return a;
+}
+
+fn om_logical(k, n): i64 {
+    if (k == K_CMP || k == K_AND || k == K_FCMP || k == K_UCMP) { return 1; }
+    return k == K_UN && w(n, 1) == 2;
+}
+fn om(n): i64 {
+    if (om_stop != 0) { return 0; }
+    om_fuel -= 1;
+    if (om_fuel < 0) { om_stop = 2; return 0; }
+    var k = w(n, 0);
+    if (k == K_NUM || k == K_FNUM) { return w(n, 1); }
+    if (k == K_LOC || k == K_GLO || k == K_FLD || k == K_IDX || k == K_DEREF) {
+        var c = om_adr(n);
+        if (om_stop != 0) { return 0; }
+        return om_get(c);
+    }
+    if (k == K_BIN) {
+        var a = om(w(n, 2));
+        var b = om(w(n, 3));
+        if (om_stop != 0) { return 0; }
+        return om_op(w(n, 1), a, b);
+    }
+    if (k == K_CON) { return l_at(o_con, w(n, 1)); }
+    if (k == K_CMP) { var a = om(w(n, 2)); return om_cmp(w(n, 1), a, om(w(n, 3))); }
+    if (k == K_FCMP) { var a = om(w(n, 2)); return om_fcmp(w(n, 1), a, om(w(n, 3))); }
+    if (k == K_BOOL) {
+        var a = om(w(n, 1));
+        if (om_logical(w(w(n, 1), 0), w(n, 1))) { return a != 0; }
+        return a;
+    }
+    if (k == K_AND) {
+        var a = om(w(n, 2));
+        if (w(n, 1) == 0) { if (a == 0) { return 0; } } elif (a != 0) { return 1; }
+        a = om(w(n, 3));
+        return a != 0;
+    }
+    if (k == K_UN) {
+        var a = om(w(n, 2));
+        if (w(n, 1) == 0) { return 0 - a; }
+        if (w(n, 1) == 1) { return -1 - a; }
+        return a == 0;
+    }
+    if (k == K_IFX) { if (om(w(n, 1)) != 0) { return om(w(n, 2)); } return om(w(n, 3)); }
+    if (k == K_CALL) { return om_call(w(n, 1), om_args(w(n, 2))); }
+    if (k == K_PASS) {
+        var c = om_adr(w(n, 1));
+        var v = om(w(n, 2));
+        if (om_stop != 0) { return 0; }
+        var o = om_get(c);
+        om_set(c, o + v);
+        return o;
+    }
+    if (k == K_CLOC) {
+        var c = w(n, 1);
+        var a = om_args(w(n, 2));
+        if (om_stop != 0) { return 0; }
+        var cb = om_fp + w(c, V_SLOT);
+        var q = om_fp;
+        om_fp = om_sp;
+        om_sp += 8;
+        for i in 0..l_len(a) { om_set(om_fp + i, l_at(a, i)); }
+        for i in 0..l_len(w(c, V_CAPS)) { om_set(om_fp + w(c, V_ARGS) + i, om_get(cb + i)); }
+        var r = om(w(c, V_BODY));
+        om_sp = om_fp;
+        om_fp = q;
+        return r;
+    }
+    if (k == K_HCALL) {
+        var f = l_at(o_fns, om_get(om_fp + w(w(n, 1), V_SLOT)));
+        return om_call(f, om_args(w(n, 2)));
+    }
+    if (k == K_GEN) {
+        var a = om(w(n, 2));
+        var b = om(w(n, 3));
+        a = (a & 31) + o_tw[w(n, 1)];
+        return a + a + a + b;
+    }
+    if (k == K_F2I) {
+        var a: f64 = om(w(n, 1));
+        if (a > -1000000000000.0 && a < 1000000000000.0) { return f64_to(a); }
+        return 7;
+    }
+    if (k == K_BITS) { return om_bits(om(w(n, 1))); }
+    if (k == K_TRUNC) { var a: f64 = om(w(n, 1)); return f64_to(a); }
+    if (k == K_FBIN) { var a = om(w(n, 2)); return om_fop(w(n, 1), a, om(w(n, 3))); }
+    if (k == K_I2F) { var a: f64 = f64_from(om(w(n, 1))); return load64(&a); }
+    if (k == K_FNEG) { return om(w(n, 1)) ^ o_min; }
+    return om_wide(n, k);
+}
+
+# what a block or a statement ends with: 0 the next statement, 1 break, 2 continue, 3 return
+fn om_block(b): i64 {
+    for i in 0..l_len(b) {
+        var r = om_st(l_at(b, i));
+        if (om_stop != 0) { return 3; }
+        if (r != 0) { return r; }
+    }
+    return 0;
+}
+fn om_st(n): i64 {
+    om_fuel -= 1;
+    if (om_fuel < 0) { om_stop = 2; return 3; }
+    var k = w(n, 0);
+    if (k == S_VAR) {
+        var v = w(n, 1);
+        var x = om(w(n, 2));
+        return om_set(om_fp + w(v, V_SLOT), o_trunc(w(v, V_TYPE), x));
+    }
+    if (k == S_SET) {
+        var c = om_adr(w(n, 1));
+        var x = om(w(n, 2));
+        if (om_stop != 0) { return 3; }
+        return om_set(c, o_trunc(w(n, 3), x));
+    }
+    if (k == S_OP) {
+        var c = om_adr(w(n, 1));
+        if (om_stop != 0) { return 3; }
+        var o = om_get(c);
+        var x = om(w(n, 3));
+        if (om_stop != 0) { return 3; }
+        x = om_op(w(n, 2), o, x);
+        if (om_stop != 0) { return 3; }
+        return om_set(c, o_trunc(w(n, 4), x));
+    }
+    if (k == S_FSET || k == S_FOP) {
+        var c = om_adr(w(n, 1));
+        if (om_stop != 0) { return 3; }
+        var x = 0;
+        if (k == S_FSET) { x = om(w(n, 2)); }
+        else { var o = om_get(c); x = om_fop(w(n, 2), o, om(w(n, 3))); }
+        if (om_stop != 0) { return 3; }
+        return om_set(c, x);
+    }
+    if (k == S_IF) {
+        if (om(w(n, 1)) != 0) { return om_block(w(n, 2)); }
+        if (w(n, 3) != 0) { return om_block(w(n, 3)); }
+        return 0;
+    }
+    if (k == S_BRK) { return 1; }
+    if (k == S_CNT) { return 2; }
+    if (k == S_RET) { om_ret = om(w(n, 1)); return 3; }
+    if (k == S_EXPR) { om(w(n, 1)); return 0; }
+    if (k == S_BLK) { return om_block(w(n, 1)); }
+    if (k == S_RNG) {
+        var i = om(w(n, 2));
+        var h = om(w(n, 3));
+        var c = om_fp + w(w(n, 1), V_SLOT);
+        om_set(c, i);
+        while (om_get(c) < h) {
+            var r = om_block(w(n, 4));
+            om_fuel -= 1;
+            if (r == 1) { break; }
+            if (r == 3) { return 3; }
+            om_set(c, om_get(c) + 1);
+        }
+        return 0;
+    }
+    if (k == S_FOR) {
+        om_set(om_fp + w(w(n, 1), V_SLOT), om(w(n, 2)));
+        while (om(w(n, 3)) != 0) {
+            var r = om_block(w(n, 5));
+            if (r == 1) { break; }
+            if (r == 3) { return 3; }
+            om_st(w(n, 4));
+        }
+        return 0;
+    }
+    if (k == S_WH) {
+        while (om(w(n, 1)) != 0) {
+            var r = om_block(w(n, 2));
+            if (r == 1) { break; }
+            if (r == 3) { return 3; }
+        }
+        return 0;
+    }
+    if (k == S_DO) {
+        loop {
+            var r = om_block(w(n, 1));
+            if (r == 1) { break; }
+            if (r == 3) { return 3; }
+            if (om(w(n, 2)) == 0) { break; }
+        }
+        return 0;
+    }
+    if (k == S_LOOP) {
+        loop {
+            var r = om_block(w(n, 1));
+            if (r == 1) { break; }
+            if (r == 3) { return 3; }
+        }
+        return 0;
+    }
+    if (k == S_FILL) {
+        var v = w(n, 1);
+        var a = om(w(n, 3));
+        var b = om(w(n, 4));
+        for i in 0..w(v, V_LEN) { om_set(om_fp + w(v, V_SLOT) + i, o_trunc(w(v, V_TYPE), i * a + b)); }
+        return 0;
+    }
+    if (k == S_PTR) { return om_set(om_fp + w(w(n, 1), V_SLOT), om_bas(w(n, 2))); }
+    if (k == S_PADD) { var c = om_fp + w(w(n, 1), V_SLOT); return om_set(c, om_get(c) + w(n, 2)); }
+    if (k == S_SNEW) {
+        var a = om_args(w(n, 2));
+        var c = om_fp + w(w(n, 1), V_SLOT);
+        if (om_stop != 0) { return 3; }
+        var t = w(w(n, 1), V_TYPE);
+        for i in 0..l_len(a) { om_set(c + i, o_trunc(o_ftype(t, i), l_at(a, i))); }
+        return 0;
+    }
+    if (k == S_CLO) {
+        var q = w(w(n, 1), V_CAPS);
+        var c = om_fp + w(w(n, 1), V_SLOT);
+        for i in 0..l_len(q) { om_set(c + i, om_get(om_fp + w(l_at(q, i), V_SLOT))); }
+        return 0;
+    }
+    if (k == S_REF) { return om_set(om_fp + w(w(n, 1), V_SLOT), om_adr(w(n, 2))); }
+    if (k == S_HSET) {
+        for i in 0..l_len(o_fns) { if (l_at(o_fns, i) == w(n, 2)) { return om_set(om_fp + w(w(n, 1), V_SLOT), i); } }
+        om_stop = 3;                # only the reducer takes a fn away
+        return 3;
+    }
+    if (k == S_SW) {
+        var v = om(w(n, 1));
+        var b = w(n, 3);
+        var cs = w(n, 2);
+        for i in 0..l_len(cs) {
+            var q = l_at(l_at(cs, i), 0);
+            for j in 0..l_len(q) { if (l_at(q, j) == v) { b = l_at(l_at(cs, i), 1); } }
+        }
+        if (b == 0) { return 0; }
+        var r = om_block(b);
+        if (r == 1) { return 0; }
+        return r;
+    }
+    return om_wstmt(n, k);
+}
+
+# What the program prints, then `exit N`, or `exit -8` where a division stopped it: written with oc, from
+# where the text stands. Answers om_stop.
+fn om_pn(v): i64 {
+    var s = 60;
+    while (s >= 0) { oc(o_hexd((v >> s) & 15)); s -= 4; }
+    return oc(10);
+}
+fn om_program(soft): i64 {
+    om_soft = soft;
+    om_stop = 0;
+    om_fuel = OM_FUEL;
+    om_dep = 0;
+    om_fp = 0;
+    om_sp = l_len(o_init);
+    for i in 0..om_sp { om_set(i, l_at(o_init, i)); }
+    for i in 0..l_len(o_calls) {
+        var v = om(l_at(o_calls, i));
+        if (om_stop == 1) { os("exit -8\n"); return 1; }
+        if (om_stop != 0) { return om_stop; }
+        om_pn(v);
+    }
+    for j in 0..l_len(o_tail) {
+        var k = l_at(o_tail, j) >> 8;
+        var i = l_at(o_tail, j) & 255;
+        if (k == 'G') { om_pn(om_get(l_at(l_at(o_glo, i), 0))); continue; }
+        if (k == 'S') {
+            var c = l_at(l_at(o_str, i), 0);
+            om_pn(om_get(c) + om_get(c + 1) * 3 + om_get(c + 2) * 5 + om_get(c + 3) * 7 + om_get(c + 4) * 11);
+            continue;
+        }
+        var z = o_arr;
+        if (k == 'F') { z = o_flt; }
+        var h = 7;
+        var c = l_at(l_at(z, i), 0);
+        for q in 0..l_at(l_at(z, i), 2) {
+            var x = om_get(c + q);
+            if (k == 'F') { x = om_bits(x); }
+            h = h * 31 + x;
+        }
+        om_pn(h);
+    }
+    os("exit ");
+    oi(o_exit);
+    oc(10);
+    return 0;
+}
+
+# ── one seed ─────────────────────────────────────────────────────────────────────────────
+
+var o_txt_n = 0;   # ot_buf holds the text, then what it prints, then (o_soft_n > 0) what it prints where
+var o_exp_n = 0;   # no division stops a program
+var o_soft_n = 0;
+
+fn o_setup(): i64 {
+    o_mem = alloc(O_MEM_CAP);
+    ot_buf = alloc(OT_CAP);
+    om_m = alloc((OM_CELLS + 512) * 8);
+    if (o_mem == 0 || ot_buf == 0 || om_m == 0) { o_die("no memory"); }
+    o_names();
+    return o_wnames();
+}
+# The text and the model of the tree as it stands. 0, or om_stop's 2 or 3: no program to run.
+fn o_render(): i64 {
+    ot_program();
+    o_txt_n = ot_n;
+    var m0 = o_mem_n;
+    var r = om_program(0);
+    if (r > 1) { return r; }
+    o_exp_n = ot_n - o_txt_n;
+    o_soft_n = 0;
+    if (r == 1) {
+        r = om_program(1);
+        if (r > 1) { return r; }
+        o_soft_n = ot_n - o_txt_n - o_exp_n;
+    }
+    o_mem_n = m0;
+    return 0;
+}
+fn o_program(seed, prof): i64 {
+    o_seed = seed;
+    o_prof = prof;
+    o_x = (seed * 0x9E3779B97F4A7C15 + 0x1234567) | 1;
+    for i in 0..8 { nxt(); }
+    for i in 0..60 {
+        o_make();
+        var r = o_render();
+        if (r == 0) { return 0; }
+        if (r == 3) { o_die("the generator made an index out of its array"); }
+    }
+    return o_die("no program within the fuel");
+}

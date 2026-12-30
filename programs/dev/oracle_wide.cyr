@@ -1,0 +1,880 @@
+# programs/dev/oracle_wide.cyr — the wide profiles of programs/dev/oracle.cyr (wide, coro, fall): their shapes,
+# how they are written and what they answer. Not a program: oracle.cyr includes it beside oracle_gen.cyr, which
+# holds what every profile shares and calls in here where `o_wide` is 1.
+#
+# WHAT norm HAS NO SHAPE FOR: an index or an address whose LAST operation is a division by a variable, a
+# comparison of two u128, a system call whose number is a variable, an `if` or an `&&` as a value; then defers,
+# coroutines, atomics, several results, a switch of 8 to 14 labels in a row, structs by value of each class (over
+# 16 bytes, two registers, one). The defect that asked for them: a backend that writes the last word before a push
+# again, for another register, where a branch of the emitter's own skips that word. `bytes[a / b] = v` then stored
+# at a wrong address, and 3,500 programs of norm, loop, trap and div did not say so.
+#
+# WHAT IT LEAVES OUT, because the language refuses it by name: a struct of 9 to 16 bytes from a call in a
+# coroutine (g_okf), an `await` in a defer or a closure (g_now, g_incl). And what no rule decides: a struct passed
+# by value beside an argument that writes it (only locals are passed, and no expression writes a local struct).
+#
+# coro is wide with async fns; cx has no coroutines. fall is wide with fns that reach their `}` without a
+# `return`: what they hand back is 0, as a number, a float or a struct (CHANGELOG [6.8.7]; the several results' 0
+# is older and stands in wide too).
+
+# ── the generator ────────────────────────────────────────────────────────────────────────
+
+var o_rts: i64[5] = {'S', 'P', 'Q', '2', '3'};
+fn o_stype(rt): i64 { if (rt == 'S') { return 0; } if (rt == 'P') { return 1; } return 2; }
+
+fn g_one(l): i64 { if (l_len(l) == 0) { return 0; } return l_at(l, rnd(l_len(l))); }
+# the locals that nothing may write and that stay in lo..hi
+fn g_ros(lo, hi): i64 {
+    var l = l_new();
+    for i in 0..l_len(g_vis) {
+        var v = l_at(g_vis, i);
+        if (w(v, V_KIND) == 'v' && w(v, V_RO) == 1 && w(v, V_LO) >= lo && w(v, V_HI) <= hi) { l_add(l, v); }
+    }
+    return l;
+}
+# a local that holds k, or 0: the global that does
+fn g_known(k): i64 { if (pct(50) == 0) { return 0; } return g_one(g_ros(k, k)); }
+# an array: half the time one of single bytes, where nothing scales the index
+fn g_wbase(): i64 {
+    var l = g_bases(0);
+    var b = l_new();
+    for i in 0..l_len(l) { if (l_at(l_at(l, i), 1) < 2) { l_add(b, l_at(l, i)); } }
+    if (l_len(b) > 0) { if (pct(50) == 1) { return l_at(b, rnd(l_len(b))); } }
+    return l_at(l, rnd(l_len(l)));
+}
+# 0 .. n - 1
+fn g_low(n, d): i64 {
+    if (pct(50) == 1) { var v = g_one(g_ros(0, n - 1)); if (v != 0) { return n_loc(v); } }
+    var x = g_int(d - 1);
+    return n_bin(5, x, num(n - 1), 0);
+}
+# a divisor that no compiler knows, never 0
+fn g_odd(d): i64 {
+    var x = g_int(d - 1);
+    var m = n_bin(5, x, num(7), 0);
+    return n_bin(6, m, num(1), 0);
+}
+fn g_dvar(d): i64 {
+    if (pct(65) == 1) { var v = g_one(g_ros(1, 1 << 62)); if (v != 0) { return n_loc(v); } }
+    return g_odd(d);
+}
+# a call through a number in a variable: 0 a write of n newlines, which answers n; 1 a close of -1
+fn g_sysc(k, d): i64 {
+    g_cost += 3;
+    var v = g_known(1 + 2 * k);
+    var n = 0;
+    if (k == 0) { if (pct(50) == 1) { n = num(rnd(8)); } else { n = g_low(8, d); } }
+    return mk3(K_SYS, k, v, n);
+}
+# as an index (ix) mostly `<` and `>`, whose last word may be one that a branch of the emitter's skips
+var o_ixc: i64[6] = {0, 2, 0, 2, 1, 4};
+fn g_ucmp(d, ix): i64 {
+    var u = g_pick('u', Q_ANY);
+    if (u == 0) { return 0; }
+    var o = rnd(6);
+    if (ix == 1) { o = o_ixc[o]; }
+    var q = rnd(3);
+    var x = mk1(K_ULOC, u);
+    var y = 0;
+    if (q == 0) {                   # another one, when there is one
+        var l = l_new();
+        for i in 0..l_len(g_vis) {
+            var v = l_at(g_vis, i);
+            if (w(v, V_KIND) == 'u' && v != u) { l_add(l, v); }
+        }
+        var v = g_one(l);
+        if (v == 0) { v = u; }
+        y = mk1(K_ULOC, v);
+    } else { y = g_int(d - 1); }
+    if (q < 2) { return mk3(K_UCMP, o, x, y); }
+    return mk3(K_UCMP, o, y, x);
+}
+fn g_both(d): i64 {
+    var o = rnd(2);
+    var a = g_cond(d - 1);
+    return mk4(K_AND, o, a, g_cond(d - 1), 1);
+}
+fn g_lowarm(n, d): i64 { if (pct(50) == 1) { return num(rnd(n)); } return g_low(n, d); }
+fn g_widx(n, d): i64 {
+    var r = rnd(100);
+    if (r < 30) {
+        var a = g_low(n, d);
+        var o = 3 + rnd(2);
+        return n_bin(o, a, g_dvar(d), 1);
+    }
+    if (r < 42) {
+        var c = g_cond(d - 1);
+        var a = g_lowarm(n, d);
+        return mk4(K_IFX, c, a, g_lowarm(n, d), 1);
+    }
+    if (r < 74) {
+        var t = 0;
+        if (r < 65) { t = g_ucmp(d, 1); }
+        if (t == 0) { t = g_both(d); }
+        if (pct(50) == 1) { return t; }
+        return n_bin(0, t, num(rnd(n - 1)), 1);
+    }
+    if (r < 84) {
+        if (pct(50) == 1) { return g_sysc(0, d); }
+        var s = g_sysc(1, d);
+        return n_bin(5, s, num(n - 1), 0);
+    }
+    return g_low(n, d);
+}
+fn g_pl64(): i64 {
+    var v = g_pick('v', Q_RW64);
+    if (v != 0) { if (pct(60) == 1) { return n_loc(v); } }
+    return mk1(K_GLO, g_glo64());
+}
+fn g_atomic(d): i64 {
+    var k = rnd(3);
+    var p = g_pl64();
+    g_cost += 3;
+    if (k == 0) { return mk3(K_ATOM, 0, p, g_int(d - 1)); }
+    if (k == 1) {
+        var a = p;
+        if (pct(60) == 0) { a = g_int(d - 1); }
+        return mk4(K_ATOM, 1, p, a, g_int(d - 1));
+    }
+    return mk2(K_ATOM, 2, p);
+}
+
+# May this fn be called here? By its cost; and a coroutine takes no struct of 9 to 16 bytes from a call, one in a body
+# that is compiled in its place included.
+fn g_okf(f): i64 {
+    if (w(f, F_COST) * g_mult >= 2500) { return 0; }
+    if (g_asy == 0) { return 1; }
+    if (w(f, F_PAIR) == 1 || w(f, F_RT) == 'P') { return 0; }
+    var ps = w(f, F_PS);
+    for i in 0..l_len(ps) { if (l_at(ps, i) == 's' * 16 + 1) { return 0; } }
+    return 1;
+}
+# a fn of that result (0: of two or three) that may be called here, or 0
+fn g_fnof(rt): i64 {
+    var l = l_new();
+    for i in 0..l_len(o_fns) {
+        var f = l_at(o_fns, i);
+        var x = w(f, F_RT);
+        if ((x == rt || (rt == 0 && (x == '2' || x == '3'))) && g_okf(f)) { l_add(l, f); }
+    }
+    return g_one(l);
+}
+fn g_stype(): i64 {
+    var t = rnd(3);
+    if (g_asy == 1 && t == 1) { return 0; }
+    return t;
+}
+fn g_slocs(t): i64 {
+    var l = l_new();
+    for i in 0..l_len(g_vis) {
+        var v = l_at(g_vis, i);
+        if (w(v, V_KIND) == 's' && w(v, V_TYPE) == t) { l_add(l, v); }
+    }
+    return l;
+}
+# a struct of type t: a local, a call, or one made on the spot
+fn g_sval(t, d): i64 {
+    if (pct(70) == 1) { var v = g_one(g_slocs(t)); if (v != 0) { return mk1(K_SL, v); } }
+    if (t == 1) { g_pair = 1; }
+    if (d > 0) {
+        if (pct(60) == 1) { var f = g_fnof(o_stn[t]); if (f != 0) { return g_mkcall(f, d); } }
+    }
+    var a = g_int(d - 1);
+    return mk3(K_MKS, t, a, g_int(d - 1));
+}
+# a call of an async fn: awaited in one, driven to its end elsewhere
+fn g_wait(d): i64 {
+    if (g_incl == 1) { return 0; }
+    var f = g_fnof('A');
+    if (f == 0) { return 0; }
+    var c = g_mkcall(f, d);
+    g_cost += 5;
+    var a = g_asy == 1 && g_now == 0;
+    g_waits += a;
+    return mk2(K_WAIT, c, a);
+}
+fn g_wide(d): i64 {
+    var r = rnd(100);
+    if (o_coro == 1 && r < 40) { return g_wait(d); }
+    if (r < 34) { return g_both(d); }
+    if (r < 44) {
+        var c = g_cond(d - 1);
+        var a = g_arm(d);
+        return mk4(K_IFX, c, a, g_arm(d), 1);
+    }
+    if (r < 58) { return g_ucmp(d, 0); }
+    if (r < 63) {
+        var u = g_pick('u', Q_ANY);
+        if (u == 0) { return 0; }
+        return mk2(K_UHALF, u, rnd(2));
+    }
+    if (r < 68) { return g_atomic(d); }
+    if (r < 71) { return g_sysc(rnd(2), d); }
+    if (r < 81) {
+        var a = g_int(d - 1);
+        var o = 3 + rnd(2);
+        var bare = pct(35);
+        return n_bin(o, a, g_dvar(d), bare);
+    }
+    var t = g_stype();
+    var v = g_sval(t, d);
+    g_cost += 2;
+    var k = rnd(o_ftn[t]);
+    if (w(v, 0) == K_SL) { return mk3(K_FLD, v, k, o_ftype(t, k)); }
+    return mk2(K_CFLD, v, k);
+}
+
+# a small statement: a local or a global
+fn g_simple(): i64 {
+    var v = g_pick('v', Q_RW);
+    var l = 0;
+    var t = 6;
+    if (v != 0) { if (pct(55) == 1) { l = n_loc(v); t = w(v, V_TYPE); } }
+    if (l == 0) {
+        var i = rnd(l_len(o_glo));
+        l = mk1(K_GLO, i);
+        t = l_at(l_at(o_glo, i), 1);
+    }
+    if (pct(35) == 1) { return mk3(S_SET, l, g_int(1), t); }
+    var o = o_six[rnd(6)];
+    return mk4(S_OP, l, o, g_int(1), t);
+}
+var o_six: i64[6] = {0, 1, 2, 5, 6, 7};
+# what a u128 takes: another one, or an integer
+fn g_usrc(): i64 {
+    if (pct(30) == 1) {
+        if (g_pick('u', Q_ANY) != 0) { return mk1(K_ULOC, g_pick('u', Q_ANY)); }
+    }
+    return g_int(2);
+}
+# the value of a `return`
+fn g_ret(d): i64 {
+    if (g_rt == 'i' || g_rt == 'A') { return g_int(d); }
+    if (g_rt == 'f') { return g_flt(d); }
+    if (g_rt == '2' || g_rt == '3') {
+        if (pct(25) == 1) { var f = g_fnof(g_rt); if (f != 0) { return g_mkcall(f, d); } }
+        var l = l_new();
+        for i in 0..g_rt - '0' { l_add(l, g_int(d - 1)); }
+        return mk1(K_TUP, l);
+    }
+    return g_sval(o_stype(g_rt), d);
+}
+# A defer: never in a loop, where its flag says only that it was reached, and its body names only locals of the
+# fn's own block, which are still there at the end.
+fn g_defer(): i64 {
+    if (g_loop > 0 || l_len(g_defs) >= 3 || g_now == 1) { return 0; }
+    var vis = g_vis;
+    g_vis = l_new();
+    for i in 0..l_len(vis) { if (w(l_at(vis, i), V_TOP) == 1) { l_add(g_vis, l_at(vis, i)); } }
+    g_now = 1;
+    var b = l_new();
+    var n = 1 + rnd(2);
+    for i in 0..n { l_add(b, g_simple()); }
+    g_vis = vis;
+    g_now = 0;
+    var z = mk2(S_DEFER, g_slot, b);
+    g_slot += 1;
+    l_add(g_defs, z);
+    return z;
+}
+fn g_several(): i64 {
+    var f = g_fnof(0);
+    var n = 2;
+    var c = 0;
+    if (f != 0) { n = w(f, F_RT) - '0'; c = g_mkcall(f, 2); }
+    else { var a = g_int(1); c = mk2(K_MK2, a, g_int(1)); }
+    var l = l_new();
+    for i in 0..l_len(g_vis) { if (g_picks(l_at(g_vis, i), 'v', Q_RW64)) { l_add(l, l_at(g_vis, i)); } }
+    var vs = l_new();
+    if (l_len(l) >= n) {
+        if (pct(50) == 1) {
+            for i in 0..n { l_add(vs, l_pop(l, rnd(l_len(l)))); }
+            return mk3(S_MULT, vs, c, 0);
+        }
+    }
+    for i in 0..n { l_add(vs, g_var('v', 6)); }
+    return mk3(S_MULT, vs, c, 1);
+}
+fn g_svar(t): i64 { var v = g_var0('s', t, o_ftn[t]); l_add(g_vis, v); return v; }
+# a struct passed by value, and read again after the call; the callee writes its copy (g_writes)
+fn g_again(): i64 {
+    var l = l_new();
+    for i in 0..l_len(o_fns) {
+        var f = l_at(o_fns, i);
+        var rt = w(f, F_RT);
+        if ((rt == 'i' || rt == 'S' || rt == 'P' || rt == 'Q') && g_ordinal(f) >= 0 && g_okf(f)) { l_add(l, f); }
+    }
+    var f = g_one(l);
+    if (f == 0) { return 0; }
+    var j = g_ordinal(f);
+    var t = l_at(w(f, F_PS), j) & 15;
+    var v = g_one(g_slocs(t));
+    var b = l_new();
+    if (v == 0) {
+        var a = g_int(1);
+        var e = mk3(K_MKS, t, a, g_int(1));
+        v = g_var0('s', t, o_ftn[t]);
+        l_add(b, mk2(S_SDCL, v, e));
+    }
+    var c = g_mkcall(f, 2);
+    l_set(w(c, 2), j, mk1(K_SL, v));
+    if (w(f, F_RT) != 'i') { c = mk2(K_HASH, c, o_stype(w(f, F_RT))); }
+    var x = g_var0('v', 6, 1);
+    var g = mk1(K_GLO, g_glo64());
+    l_add(b, mk2(S_VAR, x, c));
+    l_add(b, mk4(S_OP, g, 7, n_loc(x), 6));
+    return mk1(S_BLK, l_add(b, mk4(S_OP, g, 0, mk2(K_HASH, mk1(K_SL, v), t), 6)));
+}
+# which parameter of f is the first struct, or -1
+fn g_ordinal(f): i64 {
+    var ps = w(f, F_PS);
+    for i in 0..l_len(ps) { if (l_at(ps, i) / 16 == 's') { return i; } }
+    return -1;
+}
+fn g_writes(pv, b): i64 {
+    for i in 0..l_len(pv) {
+        var v = l_at(pv, i);
+        if (w(v, V_KIND) != 's') { continue; }
+        if (pct(60) == 0) { continue; }
+        var t = w(v, V_TYPE);
+        var k = rnd(o_ftn[t]);
+        var ft = o_ftype(t, k);
+        var o = k_red[rnd(3)];
+        l_add(b, mk4(S_OP, mk3(K_FLD, mk1(K_SL, v), k, ft), o, g_int(1), ft));
+    }
+    if (pct(45) == 0) { return b; }
+    for i in 0..2 {                 # two u128 whose high halves differ, mostly
+        var e = g_int(1);
+        var v = g_var0('u', 0, 2);
+        l_add(g_vis, v);
+        l_add(b, mk2(S_UVAR, v, e));
+        l_add(b, mk2(S_UHIGH, v, num(rnd(3) - 1)));
+    }
+    return b;
+}
+fn g_wcopy(): i64 {
+    var t = g_stype();
+    var q = rnd(100);
+    if (t == 0 && l_len(o_str) > 0 && q < 25) {
+        var g = mk1(K_SG, rnd(l_len(o_str)));
+        if (q < 12) { return mk2(S_SCPY, g, g_sval(0, 2)); }
+        return mk2(S_SDCL, g_svar(0), g);
+    }
+    if (q < 60) {
+        var v = g_one(g_slocs(t));
+        if (v != 0) { return mk2(S_SCPY, mk1(K_SL, v), g_sval(t, 2)); }
+    }
+    var e = g_sval(t, 2);
+    return mk2(S_SDCL, g_svar(t), e);
+}
+# 8 to 14 labels in a row, one of them perhaps left out: a table
+fn g_dense(): i64 {
+    var n = 8 + rnd(7);
+    var off = 0;
+    if (pct(50) == 1) { off = rnd(4); }
+    var x = g_int(1);
+    var e = n_bin(5, x, num(15), 0);
+    if (off > 0) { e = n_bin(1, e, num(off), 0); }
+    var vals = l_new();
+    for i in 0..n + 1 { l_add(vals, i - off); }
+    var gone = n;
+    if (pct(30) == 1) { gone = rnd(n); }
+    l_pop(vals, gone);
+    var mix = pct(30);
+    g_nf += 1;
+    g_sw += 1;
+    var ob = g_brk;
+    g_brk = 1;
+    var cs = l_new();
+    while (l_len(vals) > 0) {
+        var at = 0;
+        if (mix == 1) { at = rnd(l_len(vals)); }
+        var v = l_pop(vals, at);
+        var r = rnd(100);
+        var b = 0;
+        if (r < 70 || g_now == 1) { b = l_1(g_simple()); }
+        elif (r < 85) { b = l_1(mk1(S_RET, g_ret(1))); }
+        else { var s = g_simple(); b = l_2(s, g_simple()); }
+        l_add(cs, l_2(l_1(v), b));
+    }
+    var df = 0;
+    if (pct(65) == 1) { df = l_1(g_simple()); }
+    g_nf -= 1;
+    g_sw -= 1;
+    g_brk = ob;
+    return mk3(S_SW, e, cs, df);
+}
+# a counter that holds k, or 1 to 7: a divisor
+fn g_hold(lo, hi, e): i64 { return mk2(S_VAR, g_ctr(lo, hi), e); }
+fn g_wstmt(deep): i64 {
+    var r = rnd(100);
+    if (r < 12) { return g_defer(); }
+    if (r < 24) {
+        var u = g_pick('u', Q_ANY);
+        if (u != 0) {
+            var q = rnd(8);
+            if (q == 7) { return mk2(S_UHIGH, u, g_int(1)); }
+            if (q >= 4) {           # a store at a comparison
+                var b = g_wbase();
+                var c = g_ucmp(2, 1);
+                if (pct(75) == 0) { c = n_bin(0, c, num(rnd(l_at(b, 2) - 1)), 1); }
+                c = mk4(K_IDX, l_at(b, 0), c, l_at(b, 1), 0);
+                if (pct(60) == 1) { return mk3(S_SET, c, g_int(1), l_at(b, 1)); }
+                var o = k_red[rnd(3)];
+                return mk4(S_OP, c, o, g_int(1), l_at(b, 1));
+            }
+            var e = g_usrc();
+            if (q == 0) { return mk2(S_USET, u, e); }
+            var o = rnd(2);
+            return mk4(S_UOP, u, o, e, rnd(2));
+        }
+    }
+    if (r < 37) {
+        var e = g_usrc();
+        var v = g_var0('u', 0, 2);
+        l_add(g_vis, v);
+        return mk2(S_UVAR, v, e);
+    }
+    if (r < 47) { return g_several(); }
+    if (r < 62) { return g_wcopy(); }
+    if (r < 72) { return g_again(); }
+    if (r < 81) { if (deep || g_sw >= 2) { return 0; } return g_dense(); }
+    if (r < 85) { var p = g_pl64(); return mk2(S_ASTORE, p, g_int(2)); }
+    if (r < 91) { return g_hold(1, 7, g_odd(2)); }
+    if (r < 95) { var k = 1 + rnd(3); return g_hold(k, k, num(k)); }
+    # a store at what a call through a number in a variable answers: a write, or a pipe (0)
+    var b = g_wbase();
+    var wr = pct(50);
+    var i = 0;
+    if (wr == 1) { i = g_sysc(0, 1); }
+    else { i = mk2(K_SYS, 2, 0); if (pct(50) == 1) { i = n_bin(0, i, num(rnd(l_at(b, 2))), 1); } }
+    var v = g_pick('v', Q_ANY);
+    var e = 0;
+    if (v != 0) { if (pct(50) == 1) { e = n_loc(v); } }
+    if (e == 0) { e = num(gk()); }
+    var s = mk3(S_SET, mk4(K_IDX, l_at(b, 0), i, l_at(b, 1), 0), e, l_at(b, 1));
+    if (wr == 1) { return s; }
+    return mk1(S_BLK, l_2(s, mk1(S_CLOSE, 0)));
+}
+
+# their loops; the result's node
+fn k_uv(): i64 { var v = g_var0('u', 0, 2); l_add(g_vis, v); return v; }
+fn g_wkern(k, a, a2, x, y): i64 {
+    var n = k_n(a);
+    var n2 = k_n(a2);
+    if (n < n2) { n2 = n; }
+    var t = k_t(a);
+    var t2 = k_t(a2);
+    if (k == 24 || k == 25) {
+        var m = n_bin(5, n_loc(y), num(7), 0);
+        var z = k_let(n_bin(6, m, num(1), 0));
+        if (k == 24) {              # a count by a division
+            var i1 = g_var('v', 6);
+            var o = 3 + rnd(2);
+            var j = n_bin(5, n_bin(0, n_loc(i1), n_loc(x), 0), num(n2 - 1), 0);
+            var p = k_idx(a2, n_bin(o, j, n_loc(z), 1));
+            var q = k_red[rnd(3)];
+            var e = 0;
+            if (pct(50) == 1) { e = k_idx(a, n_loc(i1)); } else { e = num(1); }
+            k_add(k_rng(i1, 0, n, 0, l_1(k_op(p, q, e, t2))));
+            return k_idx(a2, n_bin(5, n_loc(x), num(7), 0));
+        }                           # a store and a load at i / z
+        var r = k_let(num(0));
+        var i1 = g_var('v', 6);
+        var s = k_set(k_idx(a, n_bin(3, n_loc(i1), n_loc(z), 1)), n_bin(rnd(3), n_loc(i1), n_loc(x), 0), t);
+        var b = l_2(s, k_op(n_loc(r), 7, k_idx(a, n_bin(4, n_loc(i1), n_loc(z), 1)), 6));
+        k_add(k_rng(i1, 0, n, 0, b));
+        return n_loc(r);
+    }
+    if (k == 26) {                  # 128 bits in a loop
+        var u = k_uv();
+        k_add(mk2(S_UVAR, u, n_loc(x)));
+        var v = k_uv();
+        k_add(mk2(S_UVAR, v, n_loc(y)));
+        k_add(mk2(S_UHIGH, v, num(rnd(3) - 1)));
+        var r = k_let(num(0));
+        var i1 = g_var('v', 6);
+        var o = rnd(6);
+        var q = rnd(2);
+        var b = l_1(mk4(S_UOP, u, 0, n_bin(2, k_idx(a, n_loc(i1)), n_loc(x), 0), q));
+        var p = rnd(2);
+        var e = 0;
+        if (pct(50) == 1) { e = mk1(K_ULOC, u); } else { e = n_loc(y); }
+        l_add(b, mk4(S_UOP, v, p, e, 1 - q));
+        l_add(b, k_op(k_idx(a2, mk3(K_UCMP, o, mk1(K_ULOC, u), mk1(K_ULOC, v))), 0, num(1), t2));
+        k_add(k_rng(i1, 0, n, 0, b));
+        return n_bin(7, mk2(K_UHALF, u, 0), n_bin(0, mk2(K_UHALF, v, 1), mk2(K_UHALF, u, 1), 0), 0);
+    }
+    if (k == 27) {                  # structs that go round
+        var q = rnd(3);
+        var p = g_svar(q);
+        k_add(mk2(S_SDCL, p, mk3(K_MKS, q, n_loc(x), n_loc(y))));
+        var i1 = g_var('v', 6);
+        var j = rnd(o_ftn[q]);
+        var fj = mk3(K_FLD, mk1(K_SL, p), j, o_ftype(q, j));
+        var f0 = mk3(K_FLD, mk1(K_SL, p), 0, o_ftype(q, 0));
+        var o = rnd(2);
+        var b = l_1(mk2(S_SCPY, mk1(K_SL, p), mk3(K_MKS, q, n_bin(o, fj, k_idx(a, n_loc(i1)), 0), f0)));
+        l_add(b, k_op(fj, 7, n_loc(i1), o_ftype(q, j)));
+        k_add(k_rng(i1, 0, n, 0, b));
+        return n_bin(0, f0, mk2(K_CFLD, mk3(K_MKS, q, fj, n_loc(x)), j), 0);
+    }
+    var u = k_let(n_loc(x));
+    var v = k_let(n_loc(y));
+    var i1 = g_var('v', 6);
+    if (k == 28) {                  # two results that go round
+        var vs = 0;
+        if (pct(50) == 1) { vs = l_2(u, v); } else { vs = l_2(v, u); }
+        var c = mk2(K_MK2, n_loc(v), n_bin(0, n_loc(u), k_idx(a, n_loc(i1)), 0));
+        k_add(k_rng(i1, 0, n, 0, l_1(mk3(S_MULT, vs, c, 0))));
+        return n_bin(7, n_loc(u), n_loc(v), 0);
+    }
+    var m = 8 + rnd(7);             # an interpreter: a table in a loop
+    var cs = l_new();
+    for j in 0..m {
+        var d = u;
+        var e = v;
+        if (pct(50) == 0) { d = v; e = u; }
+        var o = o_six[rnd(6)];
+        var s = 0;
+        if (pct(50) == 1) { s = n_loc(e); } else { s = num(1 + rnd(99)); }
+        l_add(cs, l_2(l_1(j), l_1(k_op(n_loc(d), o, s, 6))));
+    }
+    var sel = n_bin(5, k_idx(a, n_loc(i1)), num(15), 0);
+    var df = 0;
+    if (pct(60) == 1) { df = l_1(k_op(n_loc(v), 7, n_loc(i1), 6)); }
+    k_add(k_rng(i1, 0, n, 0, l_1(mk3(S_SW, sel, cs, df))));
+    return n_bin(1, n_loc(u), n_loc(v), 0);
+}
+
+# ── the text ─────────────────────────────────────────────────────────────────────────────
+
+var o_atn: i64[3];
+var o_syn: i64[3];
+var o_syv: i64[3];
+fn o_wnames(): i64 {
+    o_atn[0] = "atomic_fetch_add(&"; o_atn[1] = "atomic_cas(&"; o_atn[2] = "atomic_load(&";
+    o_syn[0] = ", 1, &NL, "; o_syn[1] = ", -1"; o_syn[2] = ", NA, &PB, 0";
+    o_syv[0] = "N1"; o_syv[1] = "N3"; o_syv[2] = "NP";
+    return 0;
+}
+fn ot_two(a, b): i64 { ot(a, 0); os(", "); ot(b, 0); return oc(')'); }
+# the wide profiles' expressions
+fn ot_wide(n, p): i64 {
+    var k = w(n, 0);
+    if (k == K_ULOC) { return ot_name(w(n, 1)); }
+    if (k == K_UHALF) {
+        os("load64(&");
+        ot_name(w(n, 1));
+        if (w(n, 2) == 1) { os(" + 8"); }
+        return oc(')');
+    }
+    if (k == K_UCMP) {
+        if (p != 0) { oc('('); }
+        ot(w(n, 2), 1);
+        oc(' ');
+        os(o_cmpn[w(n, 1)]);
+        oc(' ');
+        ot(w(n, 3), 1);
+        if (p != 0) { oc(')'); }
+        return 0;
+    }
+    if (k == K_SYS) {
+        os("syscall(");
+        if (w(n, 2) != 0) { ot_name(w(n, 2)); } else { os(o_syv[w(n, 1)]); }
+        os(o_syn[w(n, 1)]);
+        if (w(n, 1) == 0) { ot(w(n, 3), 0); }
+        return oc(')');
+    }
+    if (k == K_ATOM) {
+        os(o_atn[w(n, 1)]);
+        ot_place(w(n, 2), 0);
+        if (w(n, 1) < 2) { os(", "); ot(w(n, 3), 0); }
+        if (w(n, 1) == 1) { os(", "); ot(w(n, 4), 0); }
+        return oc(')');
+    }
+    if (k == K_MKS) { oc('m'); oc(o_stn[w(n, 1)]); oc('('); return ot_two(w(n, 2), w(n, 3)); }
+    if (k == K_MK2) { os("m2("); return ot_two(w(n, 1), w(n, 2)); }
+    if (k == K_CFLD) { ot(w(n, 1), 0); oc('.'); return os(o_fldn[w(n, 2)]); }
+    if (k == K_TUP) { oc('('); ot_args(w(n, 1), 1); return oc(')'); }
+    if (k == K_HASH) { oc('h'); oc(o_stn[w(n, 2)]); oc('('); ot(w(n, 1), 0); return oc(')'); }
+    if (k == K_WAIT) {
+        if (w(n, 2) == 0) { os("dr("); ot(w(n, 1), 0); return oc(')'); }
+        if (p != 0) { oc('('); }
+        os("await ");
+        ot(w(n, 1), 0);
+        if (p != 0) { oc(')'); }
+        return 0;
+    }
+    return o_die("no text for a node");
+}
+# ... and their statements, the indentation written
+fn ot_wstmt(n, ind): i64 {
+    var k = w(n, 0);
+    if (k == S_UVAR || k == S_SDCL) {
+        os("var ");
+        ot_name(w(n, 1));
+        if (k == S_UVAR) { os(": u128"); } else { os(": "); oc(o_stn[w(w(n, 1), V_TYPE)]); }
+        os(" = ");
+        ot(w(n, 2), 0);
+        return os(";\n");
+    }
+    if (k == S_USET || k == S_SCPY) {
+        if (k == S_USET) { ot_name(w(n, 1)); } else { ot_struct(w(n, 1)); }
+        os(" = ");
+        ot(w(n, 2), 0);
+        return os(";\n");
+    }
+    if (k == S_UOP) {
+        ot_name(w(n, 1));
+        if (w(n, 4) == 1) { oc(' '); os(o_opn[w(n, 2)]); os("= "); ot(w(n, 3), 0); return os(";\n"); }
+        os(" = ");
+        ot_name(w(n, 1));
+        oc(' ');
+        os(o_opn[w(n, 2)]);
+        oc(' ');
+        ot(w(n, 3), 6);
+        return os(";\n");
+    }
+    if (k == S_MULT) {
+        if (w(n, 3) == 1) { os("var "); }
+        var vs = w(n, 1);
+        for i in 0..l_len(vs) { if (i > 0) { os(", "); } ot_name(l_at(vs, i)); }
+        os(" = ");
+        ot(w(n, 2), 0);
+        return os(";\n");
+    }
+    if (k == S_DEFER) { os("defer"); ot_body(w(n, 2), ind); return oc(10); }
+    if (k == S_ASTORE) {
+        os("atomic_store(&");
+        ot_place(w(n, 1), 0);
+        os(", ");
+        ot(w(n, 2), 0);
+        return os(");\n");
+    }
+    if (k == S_UHIGH) { os("store64(&"); ot_name(w(n, 1)); os(" + 8, "); ot(w(n, 2), 0); return os(");\n"); }
+    if (k == S_CLOSE) { return os("cl();\n"); }
+    return o_die("no text for a statement");
+}
+fn ot_rtype(rt): i64 {
+    if (rt == 'i' || rt == 'A') { return os("i64"); }
+    if (rt == 'f') { return os("f64"); }
+    if (rt == '2') { return os("(i64, i64)"); }
+    if (rt == '3') { return os("(i64, i64, i64)"); }
+    return oc(rt);
+}
+# main's lines for a call of two or three results
+fn ot_mult(c, n): i64 {
+    os("    { var p, q");
+    if (n == 3) { os(", r"); }
+    os(" = ");
+    ot(c, 0);
+    os("; ");
+    os(o_pn);
+    os("(p * 7 + q");
+    if (n == 3) { os(" * 3 + r"); }
+    return os("); }\n");
+}
+# What the wide profiles' programs share. NP is a pipe's number where a number in a variable reaches one: x86_64's 22 on
+# Linux, aarch64's 59 on an arm64 Mac, the two of the machines whose emitter ends such a call in a branch round its last
+# word. Elsewhere it is a write of no bytes. Both answer 0. (An x86_64 Mac has a pipe too, but the runner of the gates,
+# tests/fixtures/darwin_x86_run.cyr, does not.)
+fn ot_pipe(nr): i64 {
+    os("var NP = ");
+    oi(nr);
+    if (nr == 1) { return os("; var NA = 1;\n"); }
+    return os("; var NA = &FD;\n");
+}
+fn ot_pipes(): i64 {
+    os("#ifdef CYRIUS_TARGET_LINUX\n");
+    ot_pipe(22);
+    os("#else\n#ifdef CYRIUS_TARGET_MACOS\n#ifdef CYRIUS_ARCH_X86\n");
+    ot_pipe(1);
+    os("#else\n");
+    ot_pipe(59);
+    os("#endif\n#else\n");
+    ot_pipe(1);
+    return os("#endif\n#endif\n");
+}
+fn ot_whead(): i64 {
+    os("include \"lib/atomic.cyr\"\n");
+    os("struct P { a; b: i32; }\n");
+    os("struct Q { a: i32; }\n");
+    os("var N1 = 1;\nvar N2 = 2;\nvar N3 = 3;\nvar FD: i32[4];\n");
+    os("var NL: u8[8] = { 10, 10, 10, 10, 10, 10, 10, 10 };\n");
+    ot_pipes();
+    os("fn cl(): i64 { if (NP != 1) { syscall(3, FD[0]); syscall(3, FD[1]); } return 0; }\n");
+    os("fn mS(a, b): S { var s: S = S { a, b, a, b, a - b }; return s; }\n");
+    os("fn mP(a, b): P { var s: P = P { a, b }; return s; }\n");
+    os("fn mQ(a, b): Q { var s: Q = Q { a ^ b }; return s; }\n");
+    os("fn m2(a, b): (i64, i64) { return (a + b * 2, a ^ b); }\n");
+    os("fn hS(s: S): i64 { return s.a + s.b * 3 + s.c * 5 + s.d * 7 + s.e * 11; }\n");
+    os("fn hP(s: P): i64 { return s.a + s.b * 3; }\n");
+    os("fn hQ(s: Q): i64 { return s.a; }\n");
+    return 0;
+}
+fn ot_chead(): i64 {
+    os("include \"lib/async.cyr\"\n");
+    os("fn dr(f): i64 { var v = future_force(f); ");
+    os("while (future_pending(f) == 1) { v = future_force(f); } return v; }\n");
+    return 0;
+}
+
+# ── the model of the wide profiles ───────────────────────────────────────────────────────
+#
+# A struct's value and several results are a block of words, made where they are evaluated: nothing that happens later
+# changes it. A u128 is two cells, the low one first; its sums and comparisons are made of 64-bit halves here, never of
+# the type under test.
+
+var om_lo = 0;
+var om_hi = 0;
+fn om_below(a, b): i64 { return (a ^ o_min) < (b ^ o_min); }    # unsigned
+# a u128, or an integer whose 64 bits are taken as they are
+fn om_u(n): i64 {
+    if (w(n, 0) == K_ULOC) {
+        om_fuel -= 1;
+        if (om_fuel < 0) { om_stop = 2; }
+        var c = om_fp + w(w(n, 1), V_SLOT);
+        om_lo = om_get(c);
+        om_hi = om_get(c + 1);
+        return 0;
+    }
+    om_lo = om(n);
+    om_hi = 0;
+    return 0;
+}
+fn om_uset(v): i64 { var c = om_fp + w(v, V_SLOT); om_set(c, om_lo); return om_set(c + 1, om_hi); }
+fn om_ucmp(o, a, b): i64 {
+    om_u(a);
+    var lo = om_lo;
+    var hi = om_hi;
+    om_u(b);
+    var eq = lo == om_lo && hi == om_hi;
+    var lt = om_below(hi, om_hi) || (hi == om_hi && om_below(lo, om_lo));
+    if (o == 0) { return lt; }
+    if (o == 1) { return lt || eq; }
+    if (o == 2) { return lt == 0 && eq == 0; }
+    if (o == 3) { return lt == 0; }
+    if (o == 4) { return eq; }
+    return eq == 0;
+}
+# n words of the block q into the cells from c
+fn om_put(c, q, n): i64 {
+    if (om_stop != 0) { return 0; }
+    for i in 0..n { om_set(c + i, w(q, i)); }
+    return 0;
+}
+fn om_take(c, n): i64 {
+    var q = o_words(n);
+    for i in 0..n { sw(q, i, om_get(c + i)); }
+    return q;
+}
+fn om_wide(n, k): i64 {
+    if (k == K_SL) { return om_take(om_fp + w(w(n, 1), V_SLOT), w(w(n, 1), V_LEN)); }
+    if (k == K_SG) { return om_take(l_at(l_at(o_str, w(n, 1)), 0), 5); }
+    if (k == K_ULOC) { om_u(n); return om_lo; }
+    if (k == K_UHALF) { return om_get(om_fp + w(w(n, 1), V_SLOT) + w(n, 2)); }
+    if (k == K_UCMP) { return om_ucmp(w(n, 1), w(n, 2), w(n, 3)); }
+    if (k == K_SYS) {
+        if (w(n, 1) == 1) { return -9; }                            # EBADF, on every target
+        if (w(n, 1) == 2) { return 0; }
+        var v = om(w(n, 3));
+        if (om_stop != 0) { return 0; }
+        if (v < 0 || v > 8) { om_stop = 3; return 0; }
+        for i in 0..v { oc(10); }
+        return v;
+    }
+    if (k == K_ATOM) {
+        var c = om_adr(w(n, 2));
+        if (w(n, 1) == 2) { return om_get(c); }
+        var a = om(w(n, 3));
+        if (w(n, 1) == 0) {
+            if (om_stop != 0) { return 0; }
+            var o = om_get(c);
+            om_set(c, o + a);
+            return o;
+        }
+        var b = om(w(n, 4));
+        if (om_stop != 0 || om_get(c) != a) { return 0; }
+        om_set(c, b);
+        return 1;
+    }
+    if (k == K_MKS) {
+        var a = om(w(n, 2));
+        var b = om(w(n, 3));
+        var q = o_words(5);
+        if (w(n, 1) == 2) { sw(q, 0, o_trunc(4, a ^ b)); return q; }
+        sw(q, 0, a);
+        sw(q, 1, o_trunc(4, b));
+        if (w(n, 1) == 0) { sw(q, 2, o_trunc(0, a)); sw(q, 3, o_trunc(3, b)); sw(q, 4, a - b); }
+        return q;
+    }
+    if (k == K_MK2) {
+        var a = om(w(n, 1));
+        var b = om(w(n, 2));
+        var q = o_words(2);
+        sw(q, 0, a + b + b);
+        sw(q, 1, a ^ b);
+        return q;
+    }
+    if (k == K_TUP) { return om_args(w(n, 1)) + 24; }
+    if (k == K_WAIT) { return om(w(n, 1)); }
+    var q = om(w(n, 1));
+    if (om_stop != 0) { return 0; }
+    if (k == K_CFLD) { return w(q, w(n, 2)); }
+    if (k == K_HASH) {
+        if (w(n, 2) == 0) { return w(q, 0) + w(q, 1) * 3 + w(q, 2) * 5 + w(q, 3) * 7 + w(q, 4) * 11; }
+        if (w(n, 2) == 1) { return w(q, 0) + w(q, 1) * 3; }
+        return w(q, 0);
+    }
+    if (k == K_MULT) {
+        if (w(n, 2) == 3) { return w(q, 0) * 7 + w(q, 1) * 3 + w(q, 2); }
+        return w(q, 0) * 7 + w(q, 1);
+    }
+    return o_die("no model for a node");
+}
+fn om_wstmt(n, k): i64 {
+    if (k == S_UVAR || k == S_USET) { om_u(w(n, 2)); if (om_stop != 0) { return 3; } return om_uset(w(n, 1)); }
+    if (k == S_UOP) {
+        var c = om_fp + w(w(n, 1), V_SLOT);
+        om_u(w(n, 3));
+        if (om_stop != 0) { return 3; }
+        var lo = om_get(c);
+        var hi = om_get(c + 1);
+        if (w(n, 2) == 0) {
+            om_lo = lo + om_lo;
+            om_hi = hi + om_hi + om_below(om_lo, lo);
+        } else {
+            om_hi = hi - om_hi - om_below(lo, om_lo);
+            om_lo = lo - om_lo;
+        }
+        return om_uset(w(n, 1));
+    }
+    if (k == S_UHIGH) {
+        var x = om(w(n, 2));
+        if (om_stop != 0) { return 3; }
+        return om_set(om_fp + w(w(n, 1), V_SLOT) + 1, x);
+    }
+    if (k == S_MULT) {
+        var q = om(w(n, 2));
+        if (om_stop != 0) { return 3; }
+        var vs = w(n, 1);
+        for i in 0..l_len(vs) { om_set(om_fp + w(l_at(vs, i), V_SLOT), w(q, i)); }
+        return 0;
+    }
+    if (k == S_SDCL) { return om_put(om_fp + w(w(n, 1), V_SLOT), om(w(n, 2)), w(w(n, 1), V_LEN)); }
+    if (k == S_SCPY) {
+        var p = w(n, 1);
+        if (w(p, 0) == K_SG) { return om_put(l_at(l_at(o_str, w(p, 1)), 0), om(w(n, 2)), 5); }
+        return om_put(om_fp + w(w(p, 1), V_SLOT), om(w(n, 2)), w(w(p, 1), V_LEN));
+    }
+    if (k == S_DEFER) { return om_set(om_fp + w(n, 1), 1); }
+    if (k == S_ASTORE) {
+        var c = om_adr(w(n, 1));
+        var x = om(w(n, 2));
+        if (om_stop != 0) { return 3; }
+        return om_set(c, x);
+    }
+    if (k == S_CLOSE) { return 0; }
+    return o_die("no model for a statement");
+}
