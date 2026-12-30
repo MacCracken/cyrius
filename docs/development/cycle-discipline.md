@@ -65,8 +65,8 @@ every release gate red.
 
 **Documents**
 
-- [ ] CHANGELOG, roadmap and `state.md` are current · [`doc-health.md`](../doc-health.md) says what is stale · dead links · vidya
-      (CLAUDE.md item 11)
+- [ ] CHANGELOG, roadmap and `state.md` are current · [`doc-health.md`](../doc-health.md) says what is stale · no dead link
+      (`cyrius run programs/dev/doc_links.cyr`) · vidya (CLAUDE.md item 11)
 - [ ] the backlog: check every open file of `issues/` and `proposals/` against **live code**, never against its own text; archive
       what is resolved; place the rest in order (what finishes something first, big arcs once the queue is clean). Every technical
       item is an issue file placed in the 6.x line, never at 7.x ([roadmap_6.md](roadmap_6.md)'s placement rule)

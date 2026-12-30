@@ -1,0 +1,331 @@
+# programs/dev/doc_links.cyr — the dead links of the documents: every relative link and #anchor of the tracked *.md
+# files.
+#
+# Usage:  cyrius run programs/dev/doc_links.cyr [--all] [--repo DIR]
+#   --all        the archives too (a path with a directory `archive` or `archived`), which are frozen
+#   --repo DIR   the checkout (default: $CYRIUS_REPO, or the one around the cwd)
+#
+# Input:  the files that `git ls-files` names, read from the work tree. A file that git does not track is no target: a
+#         reader of the repository would not find it.
+# Output: `<file>:<line>: <link>: <why>` for each dead one, then `<N> links, <M> dead`. Exit 1 when one is dead, 2 on a
+#         usage error or when git gives no list.
+#
+# WHAT IS A LINK. `](target)`, with or without a title; `[name]: target` at the start of a line; `href="…"` and
+# `src="…"`. Text in a fenced block or in a code span is none. A target with a scheme (`https:`, `mailto:`) or `//` in
+# front is not looked at.
+# WHAT IS AN ANCHOR. GitHub's name of a heading: its text without markup, in lower case; letters, digits, `-` and `_`
+# stay, a space becomes `-`, everything else goes; the second of one name ends in `-1`. An `id="…"` or `name="…"`
+# counts too. An anchor of a file that is no *.md is not looked at.
+#
+# Two folders are not read: programs/cyrius-init-templates, whose files `cyrius init` copies to another place, where
+# their links are right, and tests/fixtures, where a dead link can be the fixture.
+
+include "programs/dev/helper_common.cyr"
+include "lib/hashmap.cyr"
+include "lib/unicode/casefold.cyr"
+
+var PROG = "doc_links";
+var _files = 0;      # map: a tracked file -> 1
+var _dirs = 0;       # map: a directory that holds one -> 1
+var _heads = 0;      # map: a file -> the map of its anchors
+var _root = 0;
+var _n = 0;
+var _dead = 0;
+
+# The end of the code span that opens at `i` (a run of backticks), or `i` when nothing closes it.
+fn _span_end(s, i): i64 {
+    var k = i;
+    while (k < hc_n(s) && hc_at(s, k) == 96) { k = k + 1; }
+    var run = k - i;
+    while (k < hc_n(s)) {
+        if (hc_at(s, k) != 96) { k = k + 1; continue; }
+        var e = k;
+        while (e < hc_n(s) && hc_at(s, e) == 96) { e = e + 1; }
+        if (e - k == run) { return e; }
+        k = e;
+    }
+    return i;
+}
+
+# `l` with its code spans blanked.
+fn _no_code(l): i64 {
+    if (hc_findb(l, 96, 0) < 0) { return l; }
+    var sb = hc_sb();
+    var i = 0;
+    while (i < hc_n(l)) {
+        if (hc_at(l, i) == 96) {
+            var e = _span_end(l, i);
+            if (e > i) {
+                while (i < e) { hc_sbb(sb, 32); i = i + 1; }
+                continue;
+            }
+            while (i < hc_n(l) && hc_at(l, i) == 96) { hc_sbb(sb, 96); i = i + 1; }
+            continue;
+        }
+        hc_sbb(sb, hc_at(l, i));
+        i = i + 1;
+    }
+    return hc_sbend(sb);
+}
+
+# The byte of a fence that opens or closes on this line (96 or 126), or 0. A quote's `> ` may stand before it.
+fn _fence(l): i64 {
+    var t = hc_lstrip_set(l, " \t>");
+    if (hc_pre(t, "```") == 1) { return 96; }
+    if (hc_pre(t, "~~~") == 1) { return 126; }
+    return 0;
+}
+
+# The lines of a file, those of its fenced blocks empty.
+fn _lines(path): i64 {
+    var t = hc_read_text(hc_cstr(hc_join2(_root, path)));
+    if (t == 0) { return vec_new(); }
+    var ls = hc_split(t, 10);
+    var open = 0;
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var f = _fence(vec_get(ls, i));
+        if (f != 0 && (open == 0 || open == f)) {
+            open = if (open == 0) { f } else { 0 };
+            vec_set(ls, i, hc_s(""));
+        } elif (open != 0) { vec_set(ls, i, hc_s("")); }
+        i = i + 1;
+    }
+    return ls;
+}
+
+# 1 for what GitHub keeps of a heading: a letter, a digit, a mark, `-` and `_`.
+fn _kept(cp): i64 {
+    if (cp == 45 || cp == 95) { return 1; }
+    if (cp < 128) {
+        if ((cp >= 48 && cp <= 57) || (cp >= 97 && cp <= 122)) { return 1; }
+        return 0;
+    }
+    var c = unicode_category(cp);
+    if (c <= GC_MC || (c >= GC_ND && c <= GC_PC)) { return 1; }      # letters and marks; digits and connectors
+    return 0;
+}
+
+# A heading's text with each `[text](target)` as its text.
+fn _no_links(h): i64 {
+    var sb = hc_sb();
+    var pos = 0;
+    loop {
+        var m = hc_findc(h, "](", pos);
+        if (m < 0) { break; }
+        var o = hc_rfind(h, hc_s("["), m);
+        var c = hc_findb(h, 41, m);
+        if (o < pos || c < 0) { break; }
+        hc_sba(sb, hc_sub(h, pos, o));
+        hc_sba(sb, hc_sub(h, o + 1, m));
+        pos = c + 1;
+    }
+    hc_sba(sb, hc_sub(h, pos, hc_n(h)));
+    return hc_sbend(sb);
+}
+
+fn _slug(h): i64 {
+    var s = str_lower_unicode(hc_strip(_no_links(h)));
+    var sb = hc_sb();
+    var i = 0;
+    while (i < hc_n(s)) {
+        var n = 1;
+        var cp = hc_u8(s, i, &n);
+        if (cp == 32) { hc_sbb(sb, 45); }
+        elif (_kept(cp) == 1) { hc_sba(sb, hc_sub(s, i, i + n)); }
+        i = i + n;
+    }
+    return hc_sbend(sb);
+}
+
+# Every `key="value"` of a line, its value given to `f(value, line)`.
+fn _attrs(l, keyc, f, line): i64 {
+    var p = 0;
+    loop {
+        var k = hc_findc(l, keyc, p);
+        if (k < 0) { return 0; }
+        var a = k + strlen(keyc);
+        var e = hc_findb(l, 34, a);
+        if (e < 0) { return 0; }
+        callptr(f, hc_sub(l, a, e), line);
+        p = e + 1;
+    }
+    return 0;
+}
+
+var _cur = 0;        # the anchors of the file being read
+fn _put_anchor(v, line): i64 { map_set(_cur, hc_cstr(v), 1); return 0; }
+
+# The anchors of a *.md file.
+fn _anchors(path): i64 {
+    var c = hc_cstr(path);
+    if (map_has(_heads, c) == 1) { return map_get(_heads, c); }
+    var m = map_new();
+    var seen = map_new();
+    _cur = m;
+    var ls = _lines(path);
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = vec_get(ls, i);
+        i = i + 1;
+        _attrs(l, "id=\"", &_put_anchor, 0);
+        _attrs(l, "name=\"", &_put_anchor, 0);
+        var t = hc_lstrip_set(l, " ");
+        if (hc_n(l) - hc_n(t) > 3 || hc_pre(t, "#") == 0) { continue; }
+        var k = 0;
+        while (k < hc_n(t) && hc_at(t, k) == 35) { k = k + 1; }
+        if (k > 6 || k >= hc_n(t) || hc_at(t, k) != 32) { continue; }
+        var g = _slug(hc_rstrip_set(hc_rstrip_set(hc_sub(t, k, hc_n(t)), " "), "#"));
+        var gc = hc_cstr(g);
+        var n = map_get_or(seen, gc, 0);
+        map_set(seen, gc, n + 1);
+        if (n > 0) { g = hc_cat3(g, hc_s("-"), hc_itoa(n)); }
+        map_set(m, hc_cstr(g), 1);
+    }
+    map_set(_heads, c, m);
+    return m;
+}
+
+# 1 when the target begins with a scheme, or with `//`.
+fn _outside(u): i64 {
+    if (hc_pre(u, "//") == 1) { return 1; }
+    var i = 0;
+    while (i < hc_n(u)) {
+        var c = hc_at(u, i);
+        if (c == 58) { return if (i > 0) { 1 } else { 0 }; }
+        var low = c | 32;
+        if ((low < 97 || low > 122) && (c < 48 || c > 57) && c != 43 && c != 45 && c != 46) { return 0; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# %20 and the like as their bytes.
+fn _unquote(u): i64 {
+    if (hc_findb(u, 37, 0) < 0) { return u; }
+    var sb = hc_sb();
+    var i = 0;
+    while (i < hc_n(u)) {
+        if (hc_at(u, i) == 37 && i + 2 < hc_n(u)) {
+            var v = 0;
+            var k = 1;
+            while (k < 3) {
+                var c = hc_at(u, i + k) | 32;
+                v = v * 16 + if (c >= 97) { c - 87 } else { c - 48 };
+                k = k + 1;
+            }
+            hc_sbb(sb, v);
+            i = i + 3;
+            continue;
+        }
+        hc_sbb(sb, hc_at(u, i));
+        i = i + 1;
+    }
+    return hc_sbend(sb);
+}
+
+var _file = 0;       # the file whose links are read
+
+fn _link(u, line): i64 {
+    if (hc_n(u) == 0 || _outside(u) == 1) { return 0; }
+    _n = _n + 1;
+    var h = hc_findb(u, 35, 0);
+    var p = _unquote(if (h < 0) { u } else { hc_sub(u, 0, h) });
+    var a = if (h < 0) { hc_s("") } else { str_lower_unicode(_unquote(hc_sub(u, h + 1, hc_n(u)))) };
+    var to = _file;
+    if (hc_n(p) > 0) {
+        if (hc_at(p, 0) == 47) { to = hc_normpath(hc_sub(p, 1, hc_n(p))); }
+        else { to = hc_normpath(hc_join2(hc_dirname(_file), p)); }
+    }
+    var why = 0;
+    var c = hc_cstr(to);
+    if (hc_eqc(to, "..") == 1 || hc_pre(to, "../") == 1) { why = "it leaves the repository"; }
+    elif (map_has(_files, c) == 0 && map_has(_dirs, c) == 0 && hc_eqc(to, ".") == 0) {
+        why = if (hc_exists(hc_cstr(hc_join2(_root, to))) == 1) { "git does not track it" } else { "no such file" };
+    }
+    elif (hc_n(a) > 0 && hc_suf(to, ".md") == 1) {
+        if (map_has(_anchors(to), hc_cstr(a)) == 0) { why = "no such heading"; }
+    }
+    if (why == 0) { return 0; }
+    _dead = _dead + 1;
+    hc_out(_file);
+    hc_outc(":");
+    hc_out(hc_itoa(line));
+    hc_outc(": ");
+    hc_out(u);
+    hc_outc(": ");
+    hc_outc(why);
+    hc_outc("\n");
+    return 0;
+}
+
+# The target that starts at `i`: up to a space, a `)` or the end, without the `<` and `>` around it.
+fn _target(l, i): i64 {
+    while (i < hc_n(l) && (hc_at(l, i) == 32 || hc_at(l, i) == 60)) { i = i + 1; }
+    var e = i;
+    while (e < hc_n(l) && hc_at(l, e) != 32 && hc_at(l, e) != 41 && hc_at(l, e) != 62) { e = e + 1; }
+    return hc_sub(l, i, e);
+}
+
+fn _read(path): i64 {
+    _file = path;
+    var ls = _lines(path);
+    var i = 0;
+    while (i < vec_len(ls)) {
+        var l = _no_code(vec_get(ls, i));
+        i = i + 1;
+        var p = hc_findc(l, "](", 0);
+        while (p >= 0) {
+            _link(_target(l, p + 2), i);
+            p = hc_findc(l, "](", p + 2);
+        }
+        var t = hc_lstrip_set(l, " ");
+        if (hc_pre(t, "[") == 1) {
+            var q = hc_findc(t, "]:", 0);
+            if (q > 1 && hc_findb(t, 93, 0) == q) { _link(_target(t, q + 2), i); }
+        }
+        _attrs(l, "href=\"", &_link, i);
+        _attrs(l, "src=\"", &_link, i);
+    }
+    return 0;
+}
+
+fn main(): i64 {
+    hc_opt("all", 0);
+    hc_opt("repo", 1);
+    hc_parse(PROG, "doc_links [-h] [--all] [--repo DIR]", 0);
+    _root = hc_repo_root(hc_optv("repo"));
+    if (_root == 0) { hc_die(PROG, hc_s("no cyrius checkout here: pass --repo DIR"), 2); }
+    var out = hc_capture(hc_argv("git", "-C", hc_cstr(_root), "ls-files", "-z", 0), 0, 0, 0, 0);
+    if (hc_last_rc != 0 || hc_n(out) == 0) { hc_die(PROG, hc_cat(hc_s("git ls-files gives no list in "), _root), 2); }
+    _files = map_new();
+    _dirs = map_new();
+    _heads = map_new();
+    var fs = hc_split(out, 0);
+    var i = 0;
+    while (i < vec_len(fs)) {
+        var f = vec_get(fs, i);
+        i = i + 1;
+        if (hc_n(f) == 0) { continue; }
+        map_set(_files, hc_cstr(f), 1);
+        var s = hc_findb(f, 47, 0);
+        while (s > 0) {
+            map_set(_dirs, hc_cstr(hc_sub(f, 0, s)), 1);
+            s = hc_findb(f, 47, s + 1);
+        }
+    }
+    i = 0;
+    while (i < vec_len(fs)) {
+        var f = vec_get(fs, i);
+        i = i + 1;
+        if (hc_suf(f, ".md") == 0) { continue; }
+        if (hc_pre(f, "programs/cyrius-init-templates/") == 1 || hc_pre(f, "tests/fixtures/") == 1) { continue; }
+        if (hc_optv("all") == 0 && (hc_has(f, "/archive/") == 1 || hc_has(f, "/archived/") == 1)) { continue; }
+        _read(f);
+    }
+    hc_out(hc_commas(_n));
+    hc_outc(" links, ");
+    hc_out(hc_itoa(_dead));
+    hc_outc(" dead\n");
+    return if (_dead > 0) { 1 } else { 0 };
+}

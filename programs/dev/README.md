@@ -13,6 +13,7 @@ it with `./build/cycc`. The header of each file says what it reads and writes, w
 | Helper | Usage |
 |---|---|
 | `regen_issue_index.cyr` | `cyrius run programs/dev/regen_issue_index.cyr` — writes `docs/development/issues/README.md` § *Open queue* again, from each issue's `**Placement:**` |
+| `doc_links.cyr` | `cyrius run programs/dev/doc_links.cyr [--all]` — every relative link and `#anchor` of the tracked `*.md` files that leads nowhere; `--all` reads the archives too |
 | `xb.cyr` | `cyrius run programs/dev/xb.cyr <file.cyr\|file.tcyr>` — builds and runs one program on x86_64, aarch64 (qemu-aarch64), riscv64 (qemu-riscv64), cx (cxvm) and PE (wine); prints the five exit codes. `XB_REBUILD=1` builds the cross compilers again first |
 | `probe.cyr` | `cyrius run programs/dev/probe.cyr split <dir> <file>` — splits a file of `== name` blocks into `<dir>/<name>.cyr` |
 | `probe.cyr` | `[OLD_CC=<compiler>] cyrius run programs/dev/probe.cyr run <dir>` — compiles and runs every `<dir>/*.cyr`; with `OLD_CC`, before and after side by side |
