@@ -3771,6 +3771,10 @@ var _xdepth = 0;
 # call started from to size its frame identically in both halves.
 var _xcall_pad = 0;
 var _xcall_d = 0;
+# 6.8.7: what a direct call tells the ECALLPOPS right behind it, which takes it (`_call_lo`, parse/fn/sig.cyr): the code
+# position where its first argument begins, 0 = not said, -1 = its callee is `#naked`. x86_64 alone reads it
+# (x86/opnd.cyr `_ag_fold`).
+var _ag_lo = 0;
 var _xd_bad = 0;
 # 6.7.3 — the in-loop tail calls still waiting for their verdict (one record per site, see
 # `_tcp_site`, parse/fn/ret.cyr) and the first index that belongs to the fn being emitted. Beside

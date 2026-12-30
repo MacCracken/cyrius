@@ -371,7 +371,8 @@
 #                                                   parse/types/enum.cyr)
 #                                        bit23 (8388608) #naked, noted by pass 1 for a
 #                                                   generic's instances (6.8.4,
-#                                                   _prescan_eff_take)
+#                                                   _prescan_eff_take) and a call (6.8.7,
+#                                                   _call_lo)
 #   0x1EC000 gvar_initval  [65536]       8192 × 8B — per-gvar static-init
 #                                        literal value (v5.11.64). Written
 #                                        by PARSE_GVAR_REG when RHS matches

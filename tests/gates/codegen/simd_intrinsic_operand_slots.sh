@@ -24,7 +24,7 @@
 # about which frame references it can rewrite. The use scan counted `48 8B 85` / `48 89 85`
 # (rax moves) only; the unsafe scan exempted any `48 8B` / `48 89` WITHOUT reading the ModRM reg
 # field; the patch pass rewrote exact 0x85 only. Every batch kernel reads its operands with
-# `mov rdx,[rbp+disp32]` (48 8B 95, `_EMIT_LOAD_RDX_FROM_LOCAL`, 19 emitters) — a form the unsafe
+# `mov rdx,[rbp+disp32]` (`_EMIT_LOAD_RDX_FROM_LOCAL`, 19 emitters; 48 8B 95 then) — a form the unsafe
 # scan waved through and the patch pass never touched. So an operand slot with two rax
 # references was promoted, its stash became `mov r13,rax`, and the kernel read a slot nothing
 # wrote. The second rax reference comes from LEGITIMATE slot reuse: a nested inline replay
@@ -33,7 +33,8 @@
 # object is needed; a `var` declared between the two statements hides it. Filed repro (column 3
 # of M lost): stock printed `1 4 3`, exit 1 — SILENT; a stdlib-free copy and hisab's tree
 # SIGSEGV. Every x86 target that runs the picker (ELF, PE, x86 Mach-O, agnos). The fix gives the
-# three stages ONE predicate, `_ra_plain_slot_mov` (since 6.8.7 `_ra_ref`, which knows more forms).
+# three stages ONE predicate, `_ra_plain_slot_mov` (since 6.8.7 `_ra_ref`, which knows more forms: a call's third argument is
+# a plain `mov rdx,[slot]`, 48 8B 95, that it may rewrite; a kernel's read is 4A 8B 95, which it may not).
 #
 # ⭐ AXIS 0 IS A REPAIR OF THIS GATE. The 6.6.2 `_run` set CYRIUS_REGALLOC_PICKER_CAP=0 on the
 # PROBE BINARY, which never reads it — the knob is read by cycc at COMPILE time (main.cyr). Axes
@@ -63,8 +64,8 @@
 #      setter-of-getter, so that documented breadth rested on the fix being shape-agnostic
 #   B  the filed repro, verbatim — the spec
 #   C  byte-level oracle, INDEPENDENT of the picker's own byte scan: objdump decodes both builds,
-#      and every frame slot with any reference other than a plain `mov %rax <-> slot` in the OFF
-#      build must keep EVERY reference in the ON build (i.e. was never promoted)
+#      and every frame slot with any reference in the OFF build that the picker cannot rewrite (`refs.awk`) must keep
+#      EVERY reference in the ON build (i.e. was never promoted)
 #   D  anti-vacuous: the OFF build really has a slot with >= 2 rax moves AND a kernel rdx read (the
 #      shared slot), and the picker really engaged in that function (ON has fewer frame refs).
 #      Without it, a change that stopped releasing the replay's slot would make A and C pass while
@@ -90,7 +91,8 @@
 #                                                      C x69 (ELF + PE + Mach-O) red; D green
 #   M2 exemption reads the reg field on STORES only  -> identical to M1 (a load-side hole is the bug)
 #   M3 `_ra_ref` accepts any reg field                 -> 1, 2a, 3a, 4, A x22, B, C x69 red (the patch
-#                                                      pass rewrites the kernel's rdx read into rax)
+#                                                      pass rewrites the kernel's rdx read into rax); since 6.8.7 it
+#                                                      does, and the mutant is the kernel's read spelled like any other
 #   M4 the replay slot is never released (parse/fn/call.cyr `SFLC(S, saved_flc + _ptot)` made
 #      raise-only)                                   -> ONLY D red (x69); A, B, C all green — the
 #                                                      reason D exists
@@ -113,6 +115,7 @@
 #  M14 cx answers `_BACKEND_X86_CODE` 1              -> G red
 #  M15 the picker's enable test without `_BACKEND_X86_CODE == 1` -> G red
 # 6.8.1, re-run by programs/dev/mutate.cyr:
+# mutant: kernel_reads_like_a_call src/backend/x86/float.cyr _EMIT_LOAD_RDX_FROM_LOCAL "EB(S, 0x4A);" => "EB(S, 0x48);" -> "axis"
 # mutant: two_backends_by_hand tests/gates/codegen/simd_intrinsic_operand_slots.sh x86_code_answers "for F in \"$1\"/src/backend/*/emit.cyr; do" => "for F in \"$1/src/backend/x86/emit.cyr\" \"$1/src/backend/cx/emit.cyr\" \"$1/src/backend/aarch64/emit.cyr\"; do" -> "axis G: a planted third backend that answers"
 set -eu
 
@@ -161,15 +164,16 @@ function hexval(s,   i, c, v) { v = 0; for (i = 1; i <= length(s); i++) { c = in
 /\tpush +%rbp *$/ { fn++; next }
 fn > 0 {
   n = split($0, f, "\t"); ins = f[n]; gsub(/ +/, " ", ins); sub(/ $/, "", ins)
+  kr = sub(/^rex\.WX /, "", ins)   # a kernel's own read says that it stays (x86/float.cyr `_EMIT_LOAD_RDX_FROM_LOCAL`)
   s = ins
   while (match(s, /-0x[0-9a-f]+\(%rbp\)/)) {
     d = substr(s, RSTART, RLENGTH - 6)
     if (hexval(substr(d, 4)) >= lo) {
       k = fn " " d; tot[k]++
       op = ins; sub(/ .*/, "", op); arg = substr(ins, length(op) + 2)
-      if (ins == "mov %rax," d "(%rbp)") pl[k]++
-      else if (op ~ /^(mov|add|or|and|sub|xor|cmp|imul)$/ && (arg == d "(%rbp),%rax" || arg == d "(%rbp),%rcx")) pl[k]++
-      else if (ins == "mov " d "(%rbp),%rdx") rx[k]++
+      if (kr == 1) { if (ins == "mov " d "(%rbp),%rdx") rx[k]++ }
+      else if (ins == "mov %rax," d "(%rbp)") pl[k]++
+      else if (op ~ /^(mov|add|or|and|sub|xor|cmp|imul)$/ && arg ~ /^-0x[0-9a-f]+\(%rbp\),%r(ax|cx|dx|si|di)$/) pl[k]++
     }
     s = substr(s, RSTART + RLENGTH)
   }
@@ -201,20 +205,22 @@ fn > 0 {
 END { print nra + 0, chk + 0, bad + 0, fn + 0 }
 AWK
 cat > "$WORK/norm_macho.awk" <<'AWK'
-# llvm-objdump -d --no-show-raw-insn (x86 Mach-O) -> the GNU objdump shape the scripts above read
+# llvm-objdump -d (x86 Mach-O) -> the GNU objdump shape the scripts above read. LLVM prints no `rex.WX`: the bytes tell it
 /^ *[0-9a-f]+:/ {
   addr = $1; rest = $0
   sub(/^ *[0-9a-f]+:[ \t]*/, "", rest); sub(/[ \t]*##.*$/, "", rest)
+  wx = ""; if (rest ~ /^4a 8b /) wx = "rex.WX "
+  sub(/^([0-9a-f][0-9a-f] )+[ \t]*/, "", rest)
   t = index(rest, "\t")
   if (t > 0) { mn = substr(rest, 1, t - 1); ops = substr(rest, t + 1) } else { mn = rest; ops = "" }
   if (mn ~ /^(mov|push|pop|lea|sub|add|cmp|and|or|xor|test|imul)q$/) mn = substr(mn, 1, length(mn) - 1)
   gsub(/, /, ",", ops)
-  if (ops == "") print addr "\t\t" mn; else print addr "\t\t" mn " " ops
+  if (ops == "") print addr "\t\t" mn; else print addr "\t\t" wx mn " " ops
 }
 AWK
 
 _dis() {   # _dis FORMAT BIN
-    if [ "$1" = "macho" ]; then llvm-objdump -d --no-show-raw-insn "$2" | awk -f "$WORK/norm_macho.awk"
+    if [ "$1" = "macho" ]; then llvm-objdump -d "$2" | awk -f "$WORK/norm_macho.awk"
     else objdump -d --insn-width=16 "$2"; fi
 }
 # Local slots start below the regalloc save area: 5 callee-saved words on ELF/PE, 4 on x86 Mach-O.

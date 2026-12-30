@@ -27,7 +27,7 @@
 #   _rx_k   1 writes rax from nothing it held; 2 works on rax (or loads through it); 4 rcx = an address; 5 rcx += an
 #           offset; 6 writes rax from [rcx]
 #   _rx_m   which byte of it names the register: `_rx_a` added to that byte makes the instruction write rcx, `_rx_b`
-#           makes an address (4, 5, 6) rax's
+#           makes an address (4, 5, 6) rax's (`_rx_ren` works out any other register from the two)
 #   _rx_g   1 = `OP rax, imm32` in its short form, a byte longer on rcx
 var _rx_k = 0;
 var _rx_m = 0;
@@ -149,37 +149,27 @@ fn _rx_chain(S, p, e): i64 {
     if (q != e || live == 0 || ad == 1) { return 0; }
     return 1;
 }
-# Move the chain [p, cursor) to rcx where it stands; `OP rax, imm32` grows by a byte. `_rx_l`: where its last
-# instruction starts.
+# Move the chain [p, e) to register `r` where it stands: 0 rax, 1 rcx, 2 rdx, 6 rsi, 7 rdi. An address it loads through
+# goes to the same register, so the chain uses no other: to rax, for form B, and for an argument, whose neighbours are
+# in rcx. `OP rax, imm32` grows by a byte. Its new end; `_rx_l`: where its last instruction starts.
 var _rx_l = 0;
-fn _rx_to_rcx(S, p): i64 {
+fn _rx_ren(S, p, e, r): i64 {
     var q = p;
-    while (q < GCP(S)) {
+    while (q < e) {
         var n = _rx_ins(S, q);
         var b = _codebuf_base + q;
         _rx_l = q;
-        if (_rx_g == 1) {                                             # 48 05 id -> 48 81 C1 id
+        if (_rx_g == 0) { store8(b + _rx_m, load8(b + _rx_m) + _rx_b + (_rx_a - _rx_b) * r); }
+        elif (r != 0) {                                               # 48 05 id -> 48 81 C0+r id
             _fx_shift(S, q + 2, 1);
-            store8(b + 2, 0xC1 | (load8(b + 1) & 0x38));
+            store8(b + 2, 0xC0 | (load8(b + 1) & 0x38) | r);
             store8(b + 1, 0x81);
             n = 7;
-        } else { store8(b + _rx_m, load8(b + _rx_m) + _rx_a); }
-        q = q + n;
-    }
-    return 0;
-}
-# The chain [p, cursor) loads through rax where it loaded through rcx, which form B needs.
-fn _rx_off_rcx(S, p): i64 {
-    var q = p;
-    while (q < GCP(S)) {
-        var n = _rx_ins(S, q);
-        if (_rx_k >= 4) {
-            var b = _codebuf_base + q;
-            store8(b + _rx_m, load8(b + _rx_m) + _rx_b);
+            e = e + 1;
         }
         q = q + n;
     }
-    return 0;
+    return e;
 }
 
 # The pushes still open, by their depth (`_xdepth`, 64 of them, deeper ones take the places again): the code position
@@ -256,7 +246,7 @@ fn _rx_pop(S, p): i64 {
     SCP(S, cp - 3);
     _fx_shift(S, p, 0 - 1);
     _rx_void(S, p - 1, cp);
-    _rx_to_rcx(S, p - 1);
+    _rx_ren(S, p - 1, GCP(S), 1);
     _rx_end = GCP(S);
     return 1;
 }
@@ -272,7 +262,7 @@ fn _rx_popc(S, p): i64 {
     store8(b + 1, 0x89);
     store8(b + 2, 0xC1);                                              # mov rcx, rax
     _rx_void(S, p - 1, GCP(S));
-    _rx_off_rcx(S, p + 2);
+    _rx_ren(S, p + 2, GCP(S), 0);
     _rb_end = GCP(S);
     return 1;
 }
@@ -282,7 +272,7 @@ fn _rx_b2a(S): i64 {
     if (_rx_is_b(S, cp) == 0) { return 0; }
     _fx_shift(S, _rx_st + 3, 0 - 3);
     _rx_void(S, _rx_st, cp);
-    _rx_to_rcx(S, _rx_st);
+    _rx_ren(S, _rx_st, GCP(S), 1);
     _rx_end = GCP(S);
     return 0;
 }
@@ -568,4 +558,84 @@ fn _dm_cmp0(S, op): i64 {
     if (_kfold_v != 0 || _kfold_st < 1 || _kfold_st != _dm_end) { return 0; }
     if (GCP(S) != _kfold_st + 2 || _kfold_shape(_kfold_st, 0) == 0) { return 0; }   # xor ecx, ecx
     return _dm_test(S, _dm_end);
+}
+
+# ================================================================
+# A CALL'S LAST ARGUMENTS IN THEIR REGISTERS (6.8.7)
+# ================================================================
+# The parser gives every call one shape too: each argument into rax, left to right, and a push; then ECALLPOPS pops them
+# into the ABI's registers. From the last argument back, each whose code is a chain (`_rx_chain`) works in its own
+# register from the start, with no push and no pop. The one before those is in rax when they begin: it goes to its
+# register by a move where it was pushed, or, the first argument of all, is made there when it is a chain as well. The
+# rest wait on the stack and are popped as before: `f(g(a), b, c + 1)` pops nothing, `f(a, g(b), c)` pops one.
+#   ⭐ No argument reaches another's register: a chain moved to r uses r alone (`_rx_ren`), and one for r8 or r9, whose
+#   forms need a REX bit more, stays in rax and is moved from there at its end.
+# ⛔ rax HOLDS THE LAST ARGUMENT AT THE CALL NO MORE, which no ABI promises. A direct call to a `#naked` fn keeps it: its
+# `asm` is all there is, and a filed program reads it (`_call_lo`, parse/fn/sig.cyr).
+#
+# The register of argument `i`.
+fn _ag_reg(i): i64 {
+    if (_TARGET_PE == 1) {
+        if (i < 2) { return i + 1; }                                  # rcx, rdx
+        return i + 6;                                                 # r8, r9
+    }
+    if (i < 2) { return 7 - i; }                                      # rdi, rsi
+    if (i < 4) { return 4 - i; }                                      # rdx, rcx
+    return i + 4;                                                     # r8, r9
+}
+# The code position after the push of argument `i` of `n`, all of them open; 0 for none.
+fn _ag_at(i, n): i64 {
+    var p = load64(_ps_tb + ((_xdepth - n + 1 + i) & 63) * 8);
+    if (p < 1) { return 0; }
+    if (load8(_codebuf_base + p - 1) != 0x50) { return 0; }
+    return p;
+}
+# mov <r>, rax in place of the push that ends at `p`: two bytes longer.
+fn _ag_mov(S, p, r): i64 {
+    _fx_shift(S, p, 2);
+    var b = _codebuf_base + p - 1;
+    store8(b, 0x48 | (r >> 3));
+    store8(b + 1, 0x89);
+    store8(b + 2, 0xC0 | (r & 7));
+    return 0;
+}
+# The chain [a, p - 1) is argument code and its push ends at `p`: made in register `r`.
+fn _ag_put(S, a, p, r): i64 {
+    if (r > 7) {
+        _ag_mov(S, p, r);
+        r = 0;
+    } else { _fx_shift(S, p, 0 - 1); }
+    return _rx_ren(S, a, p - 1, r);
+}
+# ECALLPOPS for `n` arguments, all in registers and all pushed: how many are left to pop. `lo`: where the first one's
+# code begins, 0 = not known. From the last one back, so that the positions before it stand.
+fn _ag_fold(S, n, lo): i64 {
+    if (n < 1 || _ps_tb == 0) { return n; }
+    var c = GCP(S);
+    var p = _ag_at(n - 1, n);
+    if (p != c) { return n; }
+    var j = n - 1;                     # the first argument that need not be a chain
+    while (j > 0) {
+        var q = _ag_at(j - 1, n);
+        if (q == 0 || _rx_chain(S, q, p - 1) == 0) { break; }
+        p = q;
+        j = j - 1;
+    }
+    var st = p - 1;
+    if (j == 0 && lo > 0) { if (_rx_chain(S, lo, st) == 1) { st = lo; } }
+    if (_ir_enabled != 0) { _ea_rec(S, st); }
+    var k = n - 1;
+    while (k > j) {
+        _ag_put(S, _ag_at(k - 1, n), _ag_at(k, n), _ag_reg(k));
+        k = k - 1;
+    }
+    if (st < p - 1) { _ag_put(S, st, p, _ag_reg(0)); } else { _ag_mov(S, p, _ag_reg(j)); }
+    if (c < GCP(S)) { c = GCP(S); }
+    _rx_void(S, st, c);
+    while (k < n) {
+        store64(_ps_tb + ((_xdepth - n + 1 + k) & 63) * 8, 0);
+        k = k + 1;
+    }
+    _xdepth = _xdepth - (n - j);
+    return j;
 }

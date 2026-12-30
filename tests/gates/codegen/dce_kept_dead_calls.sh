@@ -142,7 +142,7 @@ gone mov_from_ss '0x8C; 0x55; 0x08;' 8c5508
 # U — FIXUP's sentinel survives the repair pass. The branch is taken, so the undefined call runs.
 cat > "$T/u.cyr" <<'EOF'
 fn dead_a(x): i64 { var q = x * 3; return q + 1; }
-fn main(): i64 { if (load8("a") == 97) { nosuch(1); } return 0; }
+fn main(): i64 { if (load8("a") == 97) { nosuch(0x5A5B5C); } return 0; }
 var rc = main();
 syscall(60, rc);
 EOF
@@ -151,7 +151,8 @@ for D in 0 1; do
 done
 grep -q 'bytes of dead code eliminated' "$T/u1.err" || fail "U: the CYRIUS_DCE=1 build eliminated nothing, so the call site never moved: $(cat "$T/u1.err")"
 UH=$(hex_text "$T/u1" || true)
-[ "$(count_of "$UH" "505f$UD")" -ge 1 ] || fail "U: the undefined call's ud2 sentinel is not intact after compaction (push rax; pop rdi; $UD absent)"
+# The call's argument stands right in front of it: `mov edi, 0x5A5B5C` (6.8.7; it went over the stack before).
+[ "$(count_of "$UH" "5c5b5a00$UD")" -ge 1 ] || fail "U: the undefined call's ud2 sentinel is not intact after compaction (its argument 0x5A5B5C, then $UD: absent)"
 chmod +x "$T/u0" "$T/u1"
 R0=0; ( ulimit -c 0; timeout 60 "$T/u0"; exit $? ) > /dev/null 2>&1 || R0=$?
 R1=0; ( ulimit -c 0; timeout 60 "$T/u1"; exit $? ) > /dev/null 2>&1 || R1=$?

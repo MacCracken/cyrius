@@ -1390,7 +1390,7 @@ fn ECALLPTR_PE(S, n): i64 {
     # instruction.
     var _xd_after = _xdepth - n - 1;
     if (n <= 4) {
-        var i = n - 1;
+        var i = _ag_fold(S, n, 0) - 1;                      # 6.8.7: the last ones made in their registers (x86/opnd.cyr)
         while (i >= 0) { EPOPARG(S, i); i = i - 1; }       # a1→rcx, a2→rdx, a3→r8, a4→r9 (args were on top)
         EB(S, 0x58);                                        # pop rax (callee — now top, pushed first/below args)
         _pe_align_frame(S, 0x20);                           # push rbx; mov rbx,rsp; and rsp,-16; sub rsp, 0x20 (shadow)
@@ -5915,6 +5915,9 @@ fn _eadd_rsp_imm(S, imm): i64 {
 # For >6: the top (n-6) items are stack args that must stay on the stack.
 #   Pop them to temp (r11), pop 6 register args, push them back.
 fn ECALLPOPS(S, n): i64 {
+    var left = n;   # the arguments to pop: 6.8.7, the last ones are made in their registers (x86/opnd.cyr)
+    if (_ag_lo >= 0 && n <= _ARG_REG_COUNT()) { left = _ag_fold(S, n, _ag_lo); }
+    _ag_lo = 0;
     if (_IR_REC1(S, IR_CALL_POPS, n) == 1) { return 0; }
     # Win64 path (v5.5.7 strict-compliance): always allocate 32 B
     # shadow home area at cyrius-to-cyrius call sites. v5.5.4
@@ -5932,7 +5935,7 @@ fn ECALLPOPS(S, n): i64 {
     # the same way.
     if (_TARGET_PE == 1) {
         if (n <= 4) {
-            var i = n - 1;
+            var i = left - 1;
             while (i >= 0) { EPOPARG(S, i); i = i - 1; }
             # 6.6.5: fold the alignment pad into the shadow allocation — 0 extra bytes.
             _xcall_pad = _xdepth & 1;
@@ -6005,7 +6008,7 @@ fn ECALLPOPS(S, n): i64 {
         return 0;
     }
     if (n <= 6) {
-        var i = n - 1;
+        var i = left - 1;
         while (i >= 0) { EPOPARG(S, i); i = i - 1; }
         # 6.6.5 — THE SysV PARITY PAD, and the fix for the whole filed bug on this path.
         # All n args are in registers now, so rsp is back at base - 8*_xdepth: odd depth

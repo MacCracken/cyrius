@@ -526,7 +526,7 @@ fn EF32_TO(S): i64 {
 # never to silently regress again.
 #
 # `_F64V_DISP` mirrors EFLSTORE's adjustment formula. The disp32
-# `mov rdx, [rbp + disp32]` form (`48 8B 95 disp32`) is used
+# `mov rdx, [rbp + disp32]` form (`4A 8B 95 disp32`) is used
 # unconditionally so adjusted disps below -128 don't truncate
 # silently; the +3 bytes per load is amortized across the loop.
 
@@ -548,9 +548,11 @@ fn _EMIT_LOAD_RDX_FROM_LOCAL(S, idx): i64 {
         EDISP32(S, _ECORO_OFF(S, idx));
         return 0;
     }
-    # mov rdx, [rbp + disp32]: 48 8B 95 disp32
+    # mov rdx, [rbp + disp32]: 4A 8B 95 disp32. ⛔ 4A, not 48: REX.X, which says nothing without an index register, tells
+    # the register picker to leave this slot in memory (`_ra_ref`, x86/decode.cyr): the kernel's own short jumps span
+    # the load. CHANGELOG [6.8.7]
     var disp = _F64V_DISP(idx);
-    EB(S, 0x48); EB(S, 0x8B); EB(S, 0x95);
+    EB(S, 0x4A); EB(S, 0x8B); EB(S, 0x95);
     EB(S, disp & 0xFF);
     EB(S, (disp >> 8) & 0xFF);
     EB(S, (disp >> 16) & 0xFF);

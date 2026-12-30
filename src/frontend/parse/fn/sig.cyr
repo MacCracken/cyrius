@@ -519,6 +519,13 @@ fn _prescan_maybe_naked(S, ti): i64 {
     }
     return 0;
 }
+# `_ag_lo` for a direct call of fn `fi` whose first argument's code begins at `lo` (0 = something was pushed before it). A
+# `#naked` fn finds the last argument in rax as well as in its register, on x86_64: the pushes left it there and a
+# filed program reads it (`asm { nop; ret }` hands its argument back). CHANGELOG [6.8.7]
+fn _call_lo(S, fi, lo): i64 {
+    if (fi >= 0) { if ((GFLG(S, fi) & 8388608) != 0) { return 0 - 1; } }
+    return lo;
+}
 # ⛔ 6.6.20 — THIS FN PUSHES AN ADDRESS IN ITS OWN FRAME as argument `argc` of `fi`. It escapes
 # (`_fn_local_addr`, which costs every later tail call in the fn) unless nothing can hold it once
 # the call returns: an ordinary call whose callee copies that parameter (`_pm_copies`). A tail
@@ -1472,8 +1479,9 @@ fn _prescan_dep_take(S, fi): i64 {
 # 6.7.14 — the same hand-over for `#io` / `#alloc` (bits 16 / 32, armed by `_tl_arm1`), which
 # PARSE_FN_DEF ORs again: #pure's check read them at the call, so a callee defined BELOW its
 # `#pure` caller (a plain call, a tail call, an impl method) warned nothing. CHANGELOG [6.7.14]
-# 6.8.4: and for `#naked` (fn flag 8388608), which only a generic's instances read (`_inst_parse`). An instance is made
-# from the name's LAST definition, so a later one without the attribute clears it. CHANGELOG [6.8.4]
+# 6.8.4: and for `#naked` (fn flag 8388608), which a generic's instances read (`_inst_parse`) and, since 6.8.7, a call
+# (`_call_lo`). An instance is made from the name's LAST definition, so a later one without the attribute clears it.
+# CHANGELOG [6.8.4]
 fn _prescan_eff_take(S, fi): i64 {
     var fl = GFLG(S, fi) & (0 - 8388609);
     if (_pre_naked_pending == 1) { fl = fl | 8388608; }

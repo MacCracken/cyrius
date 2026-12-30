@@ -1,8 +1,8 @@
 # operands.txt: 6.8.7: x86_64's emitters write an operator's operands shorter (src/backend/x86/opnd.cyr) and every value is what
 # it was. Format and runner: lib_sample.txt, programs/dev/mutate.cyr. The shapes themselves are held by
 # tests/gates/codegen/operands_without_the_stack.sh, which has mutants of its own.
-short_form_loses_its_digit src/backend/x86/opnd.cyr _rx_to_rcx "store8(b + 2, 0xC1 | (load8(b + 1) & 0x38));" => "store8(b + 2, 0xC1);" -> crossos/operand_shapes.tcyr "the right side of an operator"
-address_left_in_rcx src/backend/x86/opnd.cyr _rx_off_rcx "        if (_rx_k >= 4) {" => "        if (_rx_k >= 9) {" -> crossos/operand_shapes.tcyr "what is stored"
+short_form_loses_its_digit src/backend/x86/opnd.cyr _rx_ren "store8(b + 2, 0xC0 | (load8(b + 1) & 0x38) | r);" => "store8(b + 2, 0xC0 | r);" -> crossos/operand_shapes.tcyr "the right side of an operator"
+address_left_in_rcx src/backend/x86/opnd.cyr _rx_ren " + _rx_b + (_rx_a - _rx_b) * r" => " + _rx_a * r" -> crossos/operand_shapes.tcyr "what is stored"
 narrow_load_read_whole src/backend/x86/opnd.cyr _rx_op "load8(b + 1) != 0x8B ||" => "(load8(b + 1) != 0x8B && load8(b + 1) != 0x63) ||" -> crossos/operand_shapes.tcyr "the right side of an operator"
 picker_takes_imul_for_a_move src/backend/x86/decode.cyr _ra_ref "        return 4;" => "        return 3;" -> tests/gates/codegen/operands_without_the_stack.sh "R loop"
 operand_unseen_by_the_ir src/backend/x86/opnd.cyr _rx_ir "_ir_pack_op(IR_RAW_EMIT, 0)" => "_ir_pack_op(IR_NOP, 0)" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
@@ -20,3 +20,9 @@ remainder_kept_across_a_landing src/common/util.cyr _opnd_reset " _dm_end = 0 - 
 negative_rounds_down src/backend/x86/opnd.cyr _dv_bias "    E3(S, 0xD00148);" => "" -> crossos/divide_by_constant.tcyr "by 8"
 remainder_keeps_the_bias src/backend/x86/opnd.cyr EMODR "    E3(S, 0xD02948);" => "" -> crossos/divide_by_constant.tcyr "by 8"
 sign_test_of_a_remainder src/backend/x86/opnd.cyr _dm_cmp0 "    if (op != 17 && op != 18) { return 0; }\n" => "" -> crossos/divide_by_constant.tcyr "by 8"
+# ... and a call's last arguments are made in their registers (tests/tcyr/crossos/argument_shapes.tcyr)
+argument_in_the_next_register src/backend/x86/opnd.cyr _ag_reg "    return i + 4;" => "    return 13 - i;" -> crossos/argument_shapes.tcyr "values in every place of a call"
+last_two_overwrite_rcx src/backend/x86/opnd.cyr _ag_put "        r = 0;\n" => "        r = 1;\n" -> crossos/argument_shapes.tcyr "values in every place of a call"
+arguments_unseen_by_the_ir src/backend/x86/opnd.cyr _ag_fold "    if (_ir_enabled != 0) { _ea_rec(S, st); }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+naked_callee_unsaid src/frontend/parse/fn/sig.cyr _call_lo "    if (fi >= 0) { if ((GFLG(S, fi) & 8388608) != 0) { return 0 - 1; } }\n" => "" -> crossos/argument_shapes.tcyr "the last argument in rax for a #naked fn"
+naked_instance_unsaid src/frontend/parse/fn/call.cyr _gen_inst_record "    SFLG(S, spec, GFLG(S, spec) | (GFLG(S, base_fi) & 8388608));" => "" -> crossos/argument_shapes.tcyr "the last argument in rax for a #naked fn"

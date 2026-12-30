@@ -1,10 +1,11 @@
 #!/bin/sh
-# operands_without_the_stack.sh — 6.8.7, x86_64: an operator's operands do not go round the stack, nor a load's address
-# through a sum of its own.
+# operands_without_the_stack.sh — 6.8.7, x86_64: an operator's operands do not go round the stack, nor a call's last
+# arguments, nor a load's address through a sum of its own.
 #
 # WHY. The parser gives every operator one shape: the left side, a push, the right side, a pop. On x86_64 that was 121,616
 # pushes in the compiler itself, 10,829 of them round a single load. The emitters read back what was just written
-# (src/backend/x86/opnd.cyr): a right side made in rax alone is made in rcx, and its last load is the operator's own operand.
+# (src/backend/x86/opnd.cyr): a right side made in rax alone is made in rcx, and its last load is the operator's own operand;
+# an argument is made in the register it is passed in.
 #
 # ROWS. Built by $CYCC, read by objdump (GNU or LLVM; named and red without one). What is held is what is gone, not which
 # instruction stands in its place.
@@ -17,10 +18,13 @@
 #   D <fn>       a division or a remainder by a power of two is no division: a literal, a `const`, `/=`, `%=`, the difference
 #                of two pointers. Halving takes the sign from a copy, not from the 128-bit dividend.
 #   T <fn>       `x % 8 == 0`, `if (x % 1024)` and an `&&` of the two are tests of bits: no sum, no copy.
-#   R            in a loop over locals every one of them is in a register, the operators' operands too: no operator, load or
-#                store of rax or rcx names the frame.
-#   C            the compiler's own code: no push round one load, and at most 1 push in 7 instructions.
-#   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr: default, CYRIUS_DCE=1, CYRIUS_IR=3, both.
+#   N <fn>       a call: no push and no pop, and no more copies of rax than named: arguments that are slots, sums, loads and
+#                constants, one that is a call and stands first, six of them (the last two are made in rax), a tail call. One
+#                that is a call and stands second leaves the first on the stack, and the pad for it: they are seen.
+#   R <fn>       in a loop over locals every one of them is in a register, the operators' operands and the arguments too: no
+#                operator, load or store names the frame but the one that brings the parameter there.
+#   C            the compiler's own code: no push round one load, and at most 1 push in 40 instructions.
+#   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr and argument_shapes.tcyr: default, CYRIUS_DCE=1, CYRIUS_IR=3, both.
 #   E            CYRIUS_IR=3 keeps the landing in front of code that is taken back: a program that reads `a[3]` right behind
 #                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
 #                twenty times slower, with every value right.)
@@ -38,6 +42,9 @@
 # mutant: step_loaded_first src/backend/x86/opnd.cyr _rx_kmul "    var c = GCP(S);\n" => "    var c = GCP(S);\n    if (c > 0) { return 0; }\n" -> "A step24"
 # mutant: power_divided src/backend/x86/opnd.cyr _dv_pow "if (v < 2 || (v & (v - 1)) != 0) { return 0; }" => "return 0;" -> "D div8"
 # mutant: halved_by_cqo src/backend/x86/opnd.cyr _dv_bias "if (k == 1) {" => "if (k == 9) {" -> "D div2"
+# mutant: arguments_on_the_stack src/backend/x86/opnd.cyr _ag_fold "    if (p != c) { return n; }" => "    return n;" -> "N slots"
+# mutant: first_argument_copied src/backend/x86/opnd.cyr _ag_fold "if (j == 0 && lo > 0) {" => "if (j == 9 && lo > 0) {" -> "N slots"
+# mutant: picker_knows_two_registers src/backend/x86/decode.cyr _ra_ref "    if ((m & 0xC7) != 0x85) { return 0; }" => "    if ((m & 0xF7) != 0x85) { return 0; }" -> "R calls"
 # mutant: remainder_made_first src/backend/x86/opnd.cyr _dm_test "if (e < 1 || e != _dm_end) { return 0; }" => "return 0;" -> "T is0"
 # CHANGELOG [6.8.7]
 set -u
@@ -115,6 +122,23 @@ fn loop(n): i64 {
     while (i != 50) { s = s + k; s = s ^ i; s = s * k; k = k - i; if (s < k) { s = s | i; } i = i + 1; }
     return s;
 }
+fn id1(a): i64 { return a; }
+fn id2(a, b): i64 { return a ^ b; }
+fn id3(a, b, c): i64 { return a ^ b ^ c; }
+fn id6(a, b, c, d, e, f): i64 { return a ^ b ^ c ^ d ^ e ^ f; }
+fn slots(a, b): i64 { return id2(b, a) + 1; }
+fn sums(a, b): i64 { return id3(a + 1, load64(b + 8), a - b + 70000) + 1; }
+fn six(a, b): i64 { return id6(a, b, a - b, g, b * 5, &g) + 1; }
+fn first(a, b): i64 { return id3(id1(a), b, 7) + 1; }
+fn tail(a, b): i64 { return id3(b, 9, a + 1); }
+fn second(a, b): i64 { return id3(a, id1(b), a) + 1; }
+fn calls(n): i64 {
+    var s = 1;
+    var k = 3;
+    var i = 0;
+    while (i != 50) { s = s + id3(k, i + 1, s); k = id2(s - k, i); i = i + 1; }
+    return s;
+}
 fn last(): i64 { return 0; }
 syscall(60, 0);
 PROBE
@@ -165,10 +189,19 @@ for f in is0 isnt0 both0; do
     n=$(grep -cE '^(a8|a9|48 85) ' "$T/b" || :); s=$(grep -cE '^48 (99|01|29|c1|83|89 c2)' "$T/b" || :)
     if [ "$n" -ge 1 ] && [ "$s" = 0 ]; then ok "T $f"; else bad "T $f: $s instructions that work the remainder out (want 0), $n tests"; fi
 done
-body loop > "$T/b"
-n=$(wc -l < "$T/b"); s=$(grep -cE '^48 (0f af|[0-9a-f][13b]|8b|89) (85|8d) ' "$T/b" || :)
-if [ "$n" -gt 20 ] && [ "$s" = 0 ]; then ok "R loop: $n instructions, its locals in registers"
-else bad "R loop: $s references to the frame in $n instructions (want 0)"; fi
+for f in slots:0:0 sums:0:0 six:0:2 first:0:1 tail:0:0 second:4:1; do
+    w=${f#*:}; f=${f%%:*}; c=${w#*:}; w=${w%:*}
+    body "$f" > "$T/b"
+    n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); m=$(grep -cE '^4[89] 89 c[0-9a-f] ' "$T/b" || :)
+    if [ "$n" -gt 7 ] && [ "$s" = "$w" ] && [ "$m" -le "$c" ]; then ok "N $f"
+    else bad "N $f: $s pushes and pops in $n instructions (want $w), $m copies of rax (want at most $c)"; fi
+done
+for f in loop calls; do
+    body "$f" > "$T/b"
+    n=$(wc -l < "$T/b"); s=$(grep -cE '^48 ((0f af|[0-9a-f][3b]) (85|8d|95|b5|bd)|[0-9a-f][19] (85|8d)) ' "$T/b" || :)
+    if [ "$n" -gt 20 ] && [ "$s" = 0 ]; then ok "R $f: $n instructions, its locals in registers"
+    else bad "R $f: $s references to the frame in $n instructions (want 0)"; fi
+done
 
 # C: the compiler, by itself
 "$CC" < src/main.cyr > "$T/cc" 2> "$T/err" && [ -s "$T/cc" ] || { echo "FAIL: operands_without_the_stack: the compiler does not build: $(grep -m1 '^error' "$T/err")"; exit 1; }
@@ -184,16 +217,18 @@ set -- $("$OD" -d "$T/cc2" 2> /dev/null | awk '
         d = c; c = b; b = s
     }
     END { print n + 0, p + 0, r + 0 }')
-if [ "$1" -gt 300000 ] && [ "$3" = 0 ] && [ $(($2 * 7)) -lt "$1" ]; then ok "C the compiler: $2 pushes in $1 instructions, none round one load"
-else bad "C the compiler: $2 pushes in $1 instructions (want under a seventh of more than 300,000), $3 round one load (want 0)"; fi
+if [ "$1" -gt 300000 ] && [ "$3" = 0 ] && [ $(($2 * 40)) -lt "$1" ]; then ok "C the compiler: $2 pushes in $1 instructions, none round one load"
+else bad "C the compiler: $2 pushes in $1 instructions (want under a fortieth of more than 300,000), $3 round one load (want 0)"; fi
 
 run() {   # <row> [VAR=value]...
     row=$1; shift
-    rc=0; env "$@" "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/p" 2> "$T/p.err" || rc=$?
-    if [ $rc -ne 0 ] || [ ! -s "$T/p" ]; then bad "V $row: does not compile"; return 0; fi
-    chmod +x "$T/p"; "$T/p" > "$T/p.out" 2>&1 || rc=$?
-    if [ $rc -eq 0 ] && grep -qE '^[1-9][0-9]+ passed, 0 failed' "$T/p.out"; then ok "V $row"
-    else bad "V $row: exit $rc"; { grep 'FAIL' "$T/p.out" || :; } | sed -n 1,5p; fi
+    for p in operand argument; do
+        rc=0; env "$@" "$CC" < tests/tcyr/crossos/${p}_shapes.tcyr > "$T/p" 2> "$T/p.err" || rc=$?
+        if [ $rc -ne 0 ] || [ ! -s "$T/p" ]; then bad "V $row: ${p}_shapes does not compile"; continue; fi
+        chmod +x "$T/p"; "$T/p" > "$T/p.out" 2>&1 || rc=$?
+        if [ $rc -eq 0 ] && grep -qE '^[1-9][0-9]+ passed, 0 failed' "$T/p.out"; then ok "V $row: ${p}_shapes"
+        else bad "V $row: ${p}_shapes: exit $rc"; { grep 'FAIL' "$T/p.out" || :; } | sed -n 1,5p; fi
+    done
 }
 run default CYRIUS_DCE=0
 run CYRIUS_DCE=1 CYRIUS_DCE=1
@@ -214,5 +249,5 @@ if [ -s "$T/p" ] && cmp -s "$T/p" "$T/q" && cmp -s "$T/cc2" "$T/cci"; then ok "I
 else bad "I the CYRIUS_IR=1 build differs from the default build"; fi
 
 if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: operands_without_the_stack: $GATE_FAILS row(s) red"; exit 1; fi
-echo "PASS: operands_without_the_stack: $GATE_ROWS rows: an operator's operands are in registers or in its own address"
+echo "PASS: operands_without_the_stack: $GATE_ROWS rows: operands and arguments are made in their registers or in an address"
 exit 0

@@ -760,6 +760,7 @@ fn EMIT_OP_DISPATCH(S, stype, op_str, op_len, beg): i64 {
     _OP_OPERAND_ADDR(S, rsvar, ofp, 1);
     EPUSHR(S);
     var opnoff = BUILD_OP_NAME(S, stype, op_str, op_len);
+    _ag_lo = _call_lo(S, ofp, 0);
     ECALLPOPS(S, 2);
     var ofi = FINDFN(S, opnoff);
     if (ofi < 0) { ofi = REGFN(S, opnoff); }
@@ -910,6 +911,7 @@ fn _EMIT_OP_DISPATCH_AGG(S, stype, op_str, op_len, beg, gfi): i64 {
     _sop_rtx = srx;
     _OP_OPERAND_ADDR(S, rsvar, ofi, 1);
     EPUSHR(S);
+    _ag_lo = _call_lo(S, ofi, 0);
     ECALLPOPS(S, n);
     _sc_x8(S, ofi, t);
     _callee_site_checks(S, ofi, opnoff, opti);
