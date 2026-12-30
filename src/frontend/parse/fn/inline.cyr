@@ -1943,14 +1943,17 @@ fn _inl_can_asked(S, fi, rec): i64 {
     return 1;
 }
 
-# 1 = fn `fi` returns a struct of 9 to 16 bytes (rax:rdx) and the fn being parsed is a coroutine body: its replay's
-# `return` loads the pair from a frame slot, which a coroutine's heap frame refuses (EFLLOAD_STRUCT_INT_PAIR's
-# `_ECORO_REFUSE`), so a statement `mk2(4, 5);` that compiled as a call there would have been refused at the callee's
-# line. It stays the call. CHANGELOG [6.8.0]
+# 1 = the fn being parsed is a coroutine body, and a replay of fn `fi` would keep a struct of 9 to 16 bytes (rax:rdx) in
+# a frame slot between its two registers and its bytes, which a coroutine's heap frame refuses (`_ECORO_NO_PAIR`). So
+# `fi` stays the call, which has a frame of its own:
+# - it returns one, and a statement `mk2(4, 5);` was refused at the callee's line. CHANGELOG [6.8.0]
+# - its body takes one out of a call (GFLG bit 16777216, set by the pair emitters): the call of
+#   `#inline fn f(x) { return mk2(x, 2).b; }` was refused, and compiled without the `#inline`. CHANGELOG [6.8.7]
 fn _inl_coro_pair(S, fi): i64 {
     if (_cur_fn_coro != 1) { return 0; }
-    if (_ret_agg_class(S, fi) != 1) { return 0; }
-    return 1;
+    if (_ret_agg_class(S, fi) == 1) { return 1; }
+    if ((GFLG(S, fi) & 16777216) != 0) { return 1; }
+    return 0;
 }
 
 # The jump targets of the replays in the fn being parsed, as code ranges [start, end] of the outermost ones, and of its

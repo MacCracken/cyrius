@@ -3288,8 +3288,10 @@ fn _async_emit_constructor(S, noff_f, fi_impl, pc): i64 {
         EPOPC(S);
         ESTORE64(S);
     }
-    # return obj
+    # return obj, in the register a call of `f` reads too: xmm0 when `f` is declared to give a float. The table says
+    # so to every caller (`_call_ret_flt`, a tail call's `jmp`), and `await` needs the type. CHANGELOG [6.8.7]
     EFLLOAD(S, obj_slot);
+    _ret_box_f64(S, GFRS(S, fi_f));
     EFNEPI(S);
     var fsz = (GFLC(S) * 8 + 15) & (0 - 16);
     EPATCHFRAME(S, frame_patch, fsz);
