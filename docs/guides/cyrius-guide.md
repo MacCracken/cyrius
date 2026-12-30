@@ -10521,14 +10521,16 @@ no stderr and no exit: its core halts. A UEFI application returns 70 to the firm
 **A capturing closure has at most five parameters, and three on Windows.** Its handle takes one register more. More is an
 error at the literal.
 
-## Constants and `const fn` (6.7.2)
+<a id="constants-and-const-fn-672"></a>
+
+## Constants and `const fn`
 
 ```
 const LIMIT = 7;                  # an integer
 const PI = 3.14159;               # an f64
 const GAIN: f32 = 0.99;           # an f32 (6.7.23): the one annotation a const takes
 const NAME = "cyrius";            # a string
-const BUF = LIMIT * 64;           # from other consts (in any order)
+const BUF = LIMIT * 64;           # from other consts, in any order
 
 const fn fib(n) {                 # runs at compile time in a const context
     var a = 0;
@@ -10544,75 +10546,54 @@ enum Op { ADD = 1; MUL = fib(7); }
 fn f(v): i64 {
     const SCALE = 3;              # a local const: visible to the rest of its block
     switch (v) { case fib(5): return 1; default: return 0; }
-    return v * SCALE + fib(3);    # fib(3) here is an ordinary RUNTIME call
+    return v * SCALE + fib(3);    # fib(3) here is an ordinary call at run time
 }
 ```
 
-- **A `const` has no storage.** Every use is its value — an integer folds like an enum
-  constant, on either side of an operator (6.7.14: `2 * N`, `1 + N` and `2 + N * 3` were a
-  run-time multiply / add where `N * 2` folded; the values never differed), an f64 is its float literal, a string is its literal (passed where a `Str` is
-  expected it is wrapped like the literal). `N = ..`, `N += ..` and `&N` are refused by name
-  (a `for` step included, 6.7.3), and so is a field of it, `N.x = ..` or `N.x`, in code and in a
-  const context alike (6.7.14: it was blamed on a missing struct declaration), a method call
-  on it, `N.m(..)` / `N.m<T>(..)` ("const 'N' has no methods", 6.7.15), and a subscript, `N[i]` /
-  `N[i] = ..` ("cannot subscript const 'N' - a const has no storage", 6.7.16: a local const said
-  "undefined variable", a const context "expected ';'"). A statement that
-  only names it (`N;`, `N + 1;`, a `for` step `N`) assigns nothing: it is the syntax error any
-  name gets there, `expected '='` (6.7.14; it said "cannot assign to const 'N'").
-  Its type is its value's (`const H = 1.5;` is an f64), and it takes one annotation, **`: f32` (6.7.23, the user's
-  decision, 2026-12-19)**: `const K: f32 = 0.99;` is an f32 wherever it is read, its literal rounded once from its
-  digits, an f64 value rounded, an integer keeping its bits with the warning a `var` gives. So is a const computed from
-  f32s, `const K2 = K * 2.0;`. Any other annotation is refused (`const N: i32 = 5;`, `const D: f64 = 0.5;`).
-- **Top level and inside fns.** Top-level consts are found by one pre-scan, so they may be used
-  above their declaration and in any order (a const defined in terms of itself is refused);
-  `pub` / `private` apply as to any declaration, and one top-level name is a const or a global,
-  never both, on either side of the first top-level statement, for each name of a destructure too, and whichever file
-  has the const, a `private` one included (6.8.2: `const y = 7; q = 2; var y = 2;` compiled, and a `case y:` still
-  matched 7). A const and an **enum constant** of one name are allowed, and the last definition wins
-  (§ *Declaring a global twice*, 6.8.2).
-- **A local const** is visible to the rest of its block like a `var`, and a closure reads it by name. A const and a
-  variable of one name in one scope are refused, in either order: a `var`, a parameter and, since 6.8.2, a `stack var`,
-  a destructure's names and a `var` above the const in a top-level block. In an inner block a `var`, a destructure's name
-  or a loop variable hides the const, and so does any name a closure declares; a const context there says *'y' is a
-  variable* (6.8.2: in a top-level block the inner `var` was ignored and `y` read the const, and a `case y:` in a
-  closure, or under a block's `var y`, read the const the variable hides).
-- **Const contexts** take any integer const expression — literals, consts, enum constants,
-  `sizeof`, `const fn` calls, arithmetic: a const's value, an array size (top level and in a fn,
-  bare or element-typed), `#assert` (any expression since 6.7.2, `&&` / `||` included), a
-  `case` label, an enum value. Anything else — a variable, an ordinary fn's call — is refused
-  by name. A `const fn` call there is a call like any other (6.7.11): another file's `private`
-  const fn is refused at the call (`'pk' is private to its file`), and a `#deprecated` one warns
-  once per call site — before 6.7.11 every const context ran both silently. That holds where the
-  evaluator never runs the call too (6.7.14): `1 || pk()`, `0 && pk()` and an if-expression's
-  untaken arm are refused (they built), as the run-time `var X = 1 || pk();` always was. ⚠ An enum value, a top-level array size and the array size of a struct's or a union's field are read in pass 1, in
-  source order: a `const fn` they call must be declared above them (a top-level const need not be), and a name that is a
-  const and, further down, an enum constant still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E {
-  ZQ = 3; }`, `DD` is 7 and `ZQ` 3, and `struct S { a: i64[ZQ]; }` in `D`'s place has 7 elements. So does a const such a
-  value reads (`const Y = ZQ;` named in `D` is 7).
-- **A `const fn` runs at compile time only in a const context**; everywhere else it is an
-  ordinary runtime call, so the disassembly shows the call you wrote (user decision,
-  2026-10-07). Its body is the pure subset, **checked at the definition, called or not**:
-  integer, f64 and (6.7.23) f32 arithmetic, comparisons, `&&` / `||`, shifts with the runtime's semantics
-  (`>>` logical, `>>>` arithmetic), locals (`var x = ..;`, typed `i64` / `i32` / `i16` / `i8` /
-  `f64` / `f32` (6.7.23), a narrow one narrowing as at run time), local consts, assignment and `OP=`, if / elif
-  / else, while, `loop` and `do … while` (6.7.5), `for (..; ..; ..)`, `for i in a..b`, return,
-  break, continue, calls of const fns (recursion included), the exact f64 builtins
-  (`f64_add`..`f64_div`, `f64_from`,
-  `f64_to`, `f64_eq` / `lt` / `gt` / `le` / `ge`, `f64_neg`, `f64_abs`, `f64_floor`,
-  `f64_ceil`, `f64_trunc`). Not: memory (`load64`, arrays, `&x`, fields — `a.x` is refused
-  naming the rule, 6.7.14, and a subscript `a[i]` too, 6.7.15), syscalls, globals, an ordinary
-  fn's call or a method call (`a.m(..)`, refused naming the rule, 6.7.15; `a.m<T>(..)` too, 6.7.16), a transcendental
-  builtin, a generic const fn.
-- **The same answer as run time.** Typing is the runtime's: an operator takes its f64 form when
-  its LEFT operand is f64 (its f32 form when it is f32, a literal beside an f32 being one, 6.7.23), and an integer
-  right operand contributes its bits. Such a mix warns as the same line in a fn does (6.7.23: `const A = 1.5 * 2;` was 1.5e-323,
-  the bits 3, in silence). f64 is computed
-  by an integer-only IEEE-754 implementation (the bootstrap compiler has no float), bit-exact
-  with x86-64, AArch64 and RISC-V — round to nearest even, subnormals, infinities, signed zeros. A NaN
-  is refused (its bits differ between targets), as are division by zero, an f64 out of the
-  i64 range in `f64_to`, more than 10,000,000 steps, and calls nested deeper than 2,000.
+- **A `const` has no storage.** Every use is its value: an integer folds as an enum constant does, an f64 is its float
+  literal, a string is its literal (passed where a `Str` is expected, it is wrapped as the literal is). `N = ..`, `N += ..`,
+  `&N`, `N.x`, `N.m(..)` and `N[i]` are refused by name.
+- **Its type is its value's**: `const H = 1.5;` is an f64. `: f32` is the one annotation: `const K: f32 = 0.99;` is an f32
+  wherever it is read, its literal rounded once from its digits, an f64 value rounded, an integer keeping its bits with the
+  warning that a `var` gives. A const computed from f32s is one too, `const K2 = K * 2.0;`.
+- **At top level** a const may be used above its declaration. One defined in terms of itself is refused. `private` and
+  `public` apply as to any declaration. One name is a const or a global, never both, on either side of the first top-level
+  statement, for each name of a destructure too, and in whichever file the const stands, a `private` one included. A const
+  and an enum constant may share a name: the last definition wins (*Declaring a global twice*, below).
+- **In a fn** a const is visible to the rest of its block, as a `var` is, and a closure reads it by name. A const and a
+  variable of one name in one scope are refused, in either order. In an inner block a `var`, a destructure's name or a loop
+  variable hides the const, and so does any name that a closure declares; a const context there says *'y' is a variable*.
 
-## Booleans: `bool`, `true`, `false`, `!` (6.7.3)
+**A const context** takes any integer const expression: literals, consts, enum constants, `sizeof`, `offsetof`, calls of
+`const fn`s, arithmetic. The const contexts are a const's value, an array size, `#assert`, a `case` label, an enum value and
+an element of a global array's list. Anything else there, a variable or an ordinary fn's call, is refused by name, also where
+the evaluator would never reach it (`1 || ord(1)`). Another file's `private` const fn is refused at the call, and a
+`#deprecated` one warns once for each call.
+
+⚠ An enum value, a top-level array size and the array size of a struct's or a union's field are read in the order of the
+source: a `const fn` that they call stands above them (a top-level const need not). A name that is a const, and further down
+an enum constant, still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E { ZQ = 3; }`, `DD` is 7 and
+`ZQ` is 3.
+
+**A `const fn` runs at compile time only in a const context.** Everywhere else it is an ordinary call. Its body is checked at
+the definition, called or not, and may hold:
+
+- integer, f64 and f32 arithmetic, comparisons, `&&` / `||`, shifts (`>>` logical, `>>>` arithmetic, as at run time);
+- locals (`var x = ..;`, typed `i64` / `i32` / `i16` / `i8` / `f64` / `f32`, a narrow one narrowing as at run time), local
+  consts, assignment and `OP=`;
+- `if` / `elif` / `else`, `while`, `loop`, `do … while`, `for (..; ..; ..)`, `for i in a..b`, `return`, `break`, `continue`;
+- calls of const fns, recursion included, and the f64 builtins with an exact result: `f64_add` .. `f64_div`, `f64_from`,
+  `f64_to`, `f64_eq` / `lt` / `gt` / `le` / `ge`, `f64_neg`, `f64_abs`, `f64_floor`, `f64_ceil`, `f64_trunc`.
+
+Not: memory (`load64`, arrays, `&x`, a field, a subscript), a system call, a global, a call of an ordinary fn or a method,
+any other float builtin, and type parameters.
+
+**The answer is the one of run time.** An operator takes its f64 form when its left operand is f64, and an integer on the
+right gives its bits, with the warning that the same line gets in a fn. f64 is computed bit for bit as every target computes
+it. Refused, because the targets differ or because there is no answer: a NaN, a division by zero, an f64 outside the i64
+range in `f64_to`, more than 10,000,000 steps, and calls nested deeper than 2,000.
+
+## Booleans
 
 ```
 var ready: bool = false;          # true is 1, false is 0
@@ -10621,19 +10602,15 @@ var ok: bool = !failed && big;    # so are !, && and ||
 fn even(n): bool { return n % 2 == 0; }
 fn set(on: bool) { .. }
 
-var count = 10 + ready;           # a bool READS as the integer 0 or 1
+var count = 10 + ready;           # a bool reads as the integer 0 or 1
 ```
 
-`bool` is an 8-byte word (ADR-002 keeps `i64` the core: `sizeof(bool) == 8`) holding 0 or 1.
-`true` and `false` are reserved words.
+`bool` is an 8-byte word that holds 0 or 1. `true` and `false` are reserved words.
 
-**A write into a bool is checked** (the user's decision, 2026-10-07). A bool variable (local or
-global), field, parameter, fn return, multi-value-return element or const takes only a
-**boolean value**: `true` / `false`, a comparison (`==` `!=` `<` `>` `<=` `>=`, and the
-`f64_eq` / `f64_lt` / `f64_gt` / `f64_le` / `f64_ge` builtins), `!x`, `&&` / `||`, another bool
-(a bool variable, field, parameter, capture or const, a call to a `: bool` fn — directly or through
-`fncallN(&f, ..)` / `callptr(&f, ..)` with the callee written `&f`, 6.7.15), or any of these
-in parentheses. Everything else is refused by name — the literals `0` and `1` included:
+**A write into a bool is checked.** A bool variable, field, parameter, fn return, element of a multi-value return or const
+takes only a **boolean value**: `true` / `false`, a comparison (`==` `!=` `<` `>` `<=` `>=`, `f64_eq` / `f64_lt` / `f64_gt` /
+`f64_le` / `f64_ge`), `!x`, `&&` / `||`, another bool (a variable, a field, a call of a `: bool` fn, also through
+`callptr(&f, ..)`), or one of these in parentheses. The literals `0` and `1` are none:
 
 ```
 var b: bool = 1;      # error: cannot initialize bool 'b' with a value that is not a bool
@@ -10644,102 +10621,66 @@ set(1);               # error: cannot pass a value that is not a bool to bool pa
 fn g(): bool { return 1; }   # error: cannot return a value that is not a bool from bool fn 'g'
 ```
 
-Write `x != 0` to make a bool of an integer. Arithmetic over a bool is an integer, not a bool:
-`ok + 0`, `-ok`, `~ok` and `(a < b) + 1` are refused into a bool. An untyped variable stays an
-integer whatever initialised it (`var x = a < b;` then `var c: bool = x;` is refused) — inference
-would change what existing programs do. Raw memory is not checked: `store64(p, 7)` and `*p = 7`
-through a `*bool`, and `ret2`, write what they are given; a `*p` read is an integer. (`*(&b)` of a bool variable is
-b itself, read and checked as b is — 6.7.16, D70.)
+- Write `x != 0` to make a bool of an integer. Arithmetic over a bool is an integer: `ok + 0`, `-ok`, `~ok` and
+  `(a < b) + 1` are refused into a bool.
+- A variable with no type stays an integer whatever it was given: after `var x = a < b;`, `var c: bool = x;` is refused.
+- Raw memory is not checked: `store64(p, 7)`, and `*p = 7` through a `*bool`, write what they are given.
+- A condition (`if`, `while`, `&&`) takes any integer.
+- `CYRIUS_TYPE_CHECK=0` does not turn the check off.
 
-**A bool reads as the integer 0 or 1 everywhere** — `n + ok`, `ok * 4`, a bool passed to an
-`i64` parameter — and a condition (`if`, `while`, `&&`) still takes any integer.
+**`!e`** is 1 when `e`'s word is 0, else 0. It binds as the unary minus does: `!x + 1` is `(!x) + 1`. A float is tested by
+its bits, so `!(-0.0)` is 0, and the compiler warns: write `x == 0.0`.
 
-**`!e`** is 1 when `e`'s word is 0, else 0. It binds like unary minus — its operand is a factor,
-so `!x + 1` is `(!x) + 1` — and an `f64` operand is tested by its raw bits, as `if (x)` tests it
-(`!(-0.0)` is 0; since 6.7.20 a float operand warns, as a float condition does — write `x == 0.0`). ⚠ Until 6.7.3 the lexer silently DROPPED a lone `!`, so `!x` compiled as `x`
-(the dropped-bang lexer bug).
+**In a `fn g(): bool`** a bare `return;` is refused, running off the end returns `false`, and `return h(..);` must call a
+bool fn. **A const** is a bool when its value is (`const DEBUG = true;`, `const ON = !OFF;`), and every const context takes
+it as an integer, 0 or 1. The list of a `bool[N]` takes boolean elements. **`#derive(Serialize)`** writes JSON `true` /
+`false` and reads `true` as 1 and any other value as 0; `#derive(accessors)` gives a getter `: bool` and a setter that takes
+a `bool`.
 
-**`fn g(): bool`**: a bare `return;` in it is refused (it returns 0); running off the end
-returns `false`; a tail call `return h(..);` must call a bool fn. **Consts**: a const is a bool
-when its value is (`const DEBUG = true;`, `const ON = !OFF;`, a `: bool` const fn's result), and
-every const context takes it as 0 / 1 (`#assert`, case labels, enum values, array sizes). A
-`bool[N]` initializer list takes boolean elements — `true`, `false`, bool consts and, since 6.7.4
-(a list element is a const context), comparisons and `!`. **`#derive`**: Serialize writes
-JSON `true` / `false`; both decoders store 1 for `true` and 0 for any other value;
-`#derive(accessors)` gives a typed getter `: bool` and a setter `v: bool`.
-
-The checks are skipped under `cyrius lint`'s `--syntax-only` (a sibling file's names are unknown
-there) and are not switched off by `CYRIUS_TYPE_CHECK=0`. The refusals are pinned by
-`tests/gates/frontend/bool_checked.sh`; the runtime half by `tests/tcyr/crossos/bool_values.tcyr`.
-
-## The if-expression (6.7.4)
+## The if-expression
 
 ```
 var v = if (n > 0) { 1 } elif (n < 0) { 0 - 1 } else { 0 };
 var s = f(if (debug) { 2 } else { 1 }, x);
 return if (ok) { a } else { b };
-const MODE = if (DEBUG) { 3 } else { 1 };      # const contexts too
+const MODE = if (DEBUG) { 3 } else { 1 };      # in const contexts too
 var lim: i64[if (BIG) { 4096 } else { 64 }];
 ```
 
-An `if` that appears where an EXPRESSION is parsed is an if-expression: each branch holds **one
-expression** in braces — no statements, no `;` — and **`else` is required** (without it there is no
-value). Only the taken branch runs. At the **start of a statement** `if` is still the if statement,
-and a closure's `{ block }` body is statements as before.
-
-A branch that holds anything but its one expression is refused in a generic too, where the generic is written, called or
-not (6.8.4, the user's D7 of 2026-12-25): a `;`, more after the expression, an assignment, a statement, or nothing.
+An `if` where a value is expected is an if-expression. Each branch holds **one expression** in braces, with no statement and
+no `;`, and **`else` is required**. Only the branch that is taken runs. At the **start of a statement** `if` is the if
+statement. A branch that holds anything else is refused, in a generic where it is written, called or not:
 
 ```
 fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; return v; }
 # error: an if expression branch holds one expression, without ';' - an if statement runs statements
 ```
 
-Through 6.8.3 this compiled until something called `m` with a struct.
+**Every branch is of one kind**: an integer (pointers and bools included), an `f64`, an `f32`, or one struct type of 8 bytes
+or less, which the result keeps. Two kinds are refused by name: *if expression branches differ in type: an f64 here, an
+integer before it*. Also refused, whatever gives the value:
 
-**Every branch is the same kind** — an integer (pointers and bools included), an `f64`, an `f32`, or
-one struct type of 8 bytes or less, whose type the result keeps (so `var z: S = if ..`, struct
-arguments and operator overloads see it). Mixing kinds is refused by name (`if expression branches
-differ in type: an integer here, an f64 before it`), and so is a struct value over 8 bytes, a vector,
-a `u128` (a `u128` name, and since 6.7.6 a `u128` `+` / `-` result such as `{ b - 1 }`, which compiled
-and lost its high word) or a `: stack` pair — branch on a pointer (`&x`) instead. A whole dereference
-of a `*S` — `{ *p }`, `{ (*p) }`, `{ *gp() }`, `{ *(&t) }` — is a struct value of S like `{ t }` (6.7.13,
-6.7.10 decision 6): of 8 bytes or less it joins `{ *q }`, `{ s }` or a call returning S, the
-destination copying it, and over 8 bytes it is refused as `{ t }` is — branch on the pointer, `if (c)
-{ p } else { q }` (the user's decision D1 (a), 2026-10-15). Through 6.7.12 it was an integer: `var v: S
-= if (c) { *p } else { *q };` bound a handle to the word `*p` read (a crash at every size) and `{ *p }
-else { s }` was refused as two kinds. A whole dereference of a `*V` — `{ *pv }`, `{ (*pv) }`, `{ *gpv() }`, `{ *&v }`,
-`{ **ppv }` — is that vector (6.7.13's D34), so it is refused as `{ v }` is (since 6.7.14; through 6.7.13 it compiled
-to lane 0's word, with no diagnostic). A `u128` comparison
-(`{ b == c }`) is an integer, as everywhere. The result is a `bool` when every
-branch is boolean (6.7.3): `var b: bool = if (c) { x > 0 } else { false };`. ⚠ An untyped variable
-holding a float is an integer (ADR-002), so `if (c) { u } else { 2.5 }` with `var u = 1.5;` is a
-mix — declare it `: f64`. A branch `fncallN(&f, ..)` or `callptr(&f, ..)`, the callee written `&f`, is `f(..)`, wherever it stands
-(6.8.7; the user's decision D3, 2026-12-29): beside an integer a `mk` that returns a struct of 8 bytes is a mix, `if (c) {
-fncall1(&mk, 6) } else { 5 }` (write `fncall1(&mk, 6).a`), and a struct over 8 bytes or a vector is refused. Through 6.8.6
-the first gave the struct's word, 6, and two calls of a 16-byte struct crashed. A callee held in a variable is a word, for
-nobody knows its type. So is a vector refused that a closure captured, or that a method returns, `{ s.vv(5) }`
-(6.8.7; an address and a lane before). In a generic a branch of
-a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is an f64's (6.8.5,
-[Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
-`var t = 1.5;` does); write `var t: f64 = ..`.
+- a struct over 8 bytes, a vector, a `u128` and a slice: branch on a pointer, `if (c) { &a } else { &b }`;
+- a `: stack` pair: bind it first.
 
-It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
-inside a branch is never a tail call, so deep recursion written as `return if (n == 0) {acc} else
-{loop(..)};` grows the stack where `if (n == 0) { return acc; } return loop(..);` does not.
+Some cases that are easy to miss:
 
-**In const contexts** (a const's value, a local const, an array size, `#assert`, a `case` label, an
-enum value, a `const fn` body, and — since 6.7.4 — every element of a global array initializer list)
-the compile-time evaluator runs the taken branch and only walks the others, so `if (N > 0) { 100 / N }
-else { 0 }` never divides by zero. There a string is its own kind: `const B = if (DEBUG) {"dbg"} else
-{"rel"};` is a string const, and a string mixed with an integer is refused. At run time a string
-literal is a pointer word, so `if (c) {"a"} else {0}` compiles. Every array-list element now goes
-through that evaluator: comparisons, `&&` / `||`, `!`, const fn calls and f64 const arithmetic are
-legal elements (a `bool[N]` list takes `{1 < 2, !false}`), and a non-constant one is refused in the
-const context's words. A kernel build bakes a constant-condition if-expression global.
+- A variable with no type that holds a float is an integer to the compiler, so `if (c) { u } else { 2.5 }` with
+  `var u = 1.5;` is a mix. Declare it `: f64`. And `var t = if (c) { 1.5 } else { 2.5 };` has no type either, as
+  `var t = 1.5;` has none.
+- `callptr(&f, ..)` in a branch has f's type: beside an integer, a struct that it returns is a mix. Write
+  `callptr(&mk, 6).a`. A callee held in a variable gives a word.
+- The result is a `bool` when every branch is boolean: `var b: bool = if (c) { x > 0 } else { false };`.
+- In a generic, a branch of type `T` has the kind that `T` gives it ([Generic Functions](#generic-functions)).
 
-The refusals are pinned by `tests/gates/frontend/if_expr_checked.sh`; the runtime half by
-`tests/tcyr/crossos/if_expr_values.tcyr`.
+It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call inside a branch is never a
+tail call: `return if (n == 0) {acc} else {loop(..)};` needs stack for each level, and
+`if (n == 0) { return acc; } return loop(..);` does not.
+
+**In a const context** the evaluator runs the branch that is taken and only checks the other, so
+`if (N > 0) { 100 / N } else { 0 }` never divides by zero. A string is a kind of its own there:
+`const B = if (DEBUG) {"dbg"} else {"rel"};` is a string const, and `if (c) {"a"} else {0}` is refused. At run time a string
+literal is a pointer, so the same line compiles.
 
 ## Generic Functions
 
