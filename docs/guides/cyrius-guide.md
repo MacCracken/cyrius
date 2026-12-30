@@ -2,6 +2,114 @@
 
 > The complete reference for writing Cyrius programs and kernels.
 
+## Contents
+
+**The basics**
+
+- [Quick Start](#quick-start)
+- [Types](#types)
+- [Number Literals](#number-literals)
+- [Booleans](#booleans)
+- [Variables](#variables)
+- [Constants and `const fn`](#constants-and-const-fn)
+- [Global Initializers](#global-initializers): what runs at the start, a name declared twice, top-level blocks
+- [Known Limitations](#known-limitations)
+- [Gotchas](#gotchas)
+
+**Expressions and control flow**
+
+- [Operators](#operators)
+- [Math Builtins](#math-builtins)
+- [SIMD Vectors](#simd-vectors)
+- [Control Flow](#control-flow)
+- [The if-expression](#the-if-expression)
+- [Switch](#switch)
+- [Switch Case Blocks](#switch-case-blocks)
+- [Match](#match)
+- [Defer](#defer)
+
+**Functions**
+
+- [Functions](#functions)
+- [Multi-Return](#multi-return)
+- [Tuples](#tuples)
+- [Function Pointers](#function-pointers)
+- [Closures](#closures)
+- [Generic Functions](#generic-functions): generic structs and trait bounds too
+- [Async / Await](#async--await)
+
+**Data**
+
+- [Memory](#memory)
+- [Pointers](#pointers)
+- [Structs](#structs)
+- [Pointer-to-struct dot syntax](#pointer-to-struct-dot-syntax-v5817)
+- [Strings](#strings)
+- [Slices](#slices)
+- [Enums](#enums)
+- [Sum Types & Tagged Unions](#sum-types--tagged-unions): `Result`, `Option`, boxes, inline enums
+
+**Errors**
+
+- [`?` Propagation Operator](#-propagation-operator)
+- [No try / catch: a design decision](#no-try--catch-a-design-decision)
+- [Typed errors in the stdlib](#typed-errors-in-the-stdlib)
+
+**Traits and derived code**
+
+- [Traits and impl blocks](#traits-and-impl-blocks-670)
+- [Trait objects: `dyn`](#trait-objects-dyn-678)
+- [Derive Accessors](#derive-accessors)
+- [Derive Debug](#derive-debug-6723)
+- [Derive Serialize on a struct](#derive-serialize-on-a-struct)
+- [Derive Serialize on an enum](#derive-serialize-on-an-enum-v6531)
+
+**Files, projects and tools**
+
+- [Includes](#includes)
+- [Visibility: `private` / `public`](#visibility--private--public-v650-scoped-at-insertion-since-v6538)
+- [Preprocessor](#preprocessor)
+- [Attributes](#attributes)
+- [Ref Directive](#ref-directive)
+- [Project Structure](#project-structure)
+- [Manifest keys](#manifest-keys-cyriuscyml)
+- [Embedding data files](#embedding-data-files-embed)
+- [Build Tool & Dependencies](#build-tool--dependencies)
+- [Building](#building): a checkout, the size of an executable
+- [Tests](#tests-test-scope--test-testcyml-676)
+- [The bounds-checked mode](#the-bounds-checked-mode-678)
+- [The execution-coverage mode](#the-execution-coverage-mode-6710)
+- [Fuzzing with `--poison`](#fuzzing-with---poison)
+- [Linter](#linter)
+
+**The library**
+
+- [String Standard Library](#string-standard-library)
+- [Standard Libraries](#standard-libraries)
+- [Allocators & Arenas](#allocators--arenas)
+- [Protobuf](#protobuf-proto3-wire-codec)
+- [AGNOS System Libraries](#agnos-system-libraries)
+
+**The machine**
+
+- [Syscalls](#syscalls)
+- [Raw System Call Numbers](#raw-system-call-numbers)
+- [How a Program Starts](#how-a-program-starts-arguments-environment-stack): arguments, environment, stack
+- [Inline Assembly](#inline-assembly)
+- [Where an `asm` Block Finds the Variables](#where-an-asm-block-finds-the-variables)
+- [Kernel Mode](#kernel-mode)
+
+**Targets**
+
+- [Choosing a Target](#choosing-a-target)
+- [Targeting Windows (PE)](#targeting-windows-pe): UEFI too
+- [Targeting AGNOS](#targeting-agnos-ring-3-userspace)
+- [Targeting riscv64 Linux](#targeting-riscv64-linux)
+- [Position-Independent Executables (PIE)](#position-independent-executables-pie)
+- [TypeScript / TSX → JavaScript](#typescript--tsx--javascript-cycc---emit-js)
+- [Example Programs](#example-programs)
+- [Architecture](#architecture)
+
 ## Quick Start
 
 ```cyrius
@@ -6016,45 +6124,52 @@ that writes one and `&Ctor` of a payload variant. A local `var RED`, a closure's
 capture of one, or a later top-level `var RED` is its own variable and stays assignable. A
 statement that only names one (`RED;`, `Color.RED + 1;`) is the syntax error any name gets there, `expected '='`.
 
-## Sum Types & Tagged Unions (v5.8.21+)
+## Sum Types & Tagged Unions
 
-Variants with payload data — first-class sum types built on the existing enum infrastructure.
+A variant of an enum may carry data. Such an enum is a sum type, and it has three forms:
 
-⭐ **As of v6.6.0 the stdlib types `Result`, `Option` and `Either` are the VALUE FORM** (`: stack`,
-below) — they return a `(tag, payload)` register pair and **allocate nothing**. A plain `enum`
-you declare yourself still boxes; the value form is opt-in per declaration.
+| Declared as | A value is | Allocates | Use it for |
+|---|---|---|---|
+| `enum E { .. }` | a box: a pointer to a record with the tag at +0 and the fields from +8 | yes | a recursive type, a variant with several fields |
+| `enum E: stack { .. }` | two registers: the tag and the payload | no | a result that is returned and taken apart at once |
+| `enum E: union { .. }` | the tag and the payload side by side, as a struct | no | a value that is stored, copied or laid out for other code |
+
+`Result`, `Option` and `Either` of the standard library are `: stack` enums:
 
 ```
-# The stdlib shape (lib/result.cyr) — this is what Result IS now:
+# lib/result.cyr declares this one:
 enum Result<T, E>: stack {
     Ok(v);
     Err(e);
 }
 
-var tag, val = Ok(42);   # ZERO allocation — tag in the first register, payload in the second
+var tag, val = Ok(42);   # tag == 0, val == 42; nothing is allocated
 var et, ev  = Err(7);    # et == 1, ev == 7
 
-# A plain `enum` (no `: stack`) still boxes:
+# A plain `enum` boxes:
 enum Tri<T, U, V> {
     Triple(a, b, c),
     Pair(x, y),
     Single(s),
-    Bare                # no parens → auto-incremented int (3 here)
+    Bare                # no parentheses: a plain integer, 3 here
 }
 
-var t = Triple(11, 22, 33);   # 32-byte alloc; tag at +0, [11, 22, 33] at +8/+16/+24
+var t = Triple(11, 22, 33);   # 32 bytes from alloc: the tag at +0, then 11, 22, 33 at +8, +16, +24
 ```
 
-Boxing is still the right (and only) representation for a variant carrying **two or more**
-fields: a register pair holds one tag and one value, so `Pair(a, b)` cannot be a value-form
-variant and the compiler says so rather than dropping a field.
+- A variant's name without parentheses is its tag, an integer. A variant declared without parentheses (`Bare`) is that
+  integer and nothing else. In an enum that you match against, give every variant parentheses:
+  `enum Opt { None(); Some(v); }`.
+- Variants are separated by `;` or `,`, also mixed, and one of the two is required ([Enums](#enums)).
+- Type parameters (`<T, E>`) are read and checked, and have no effect: a payload is a word. A use takes as many type
+  arguments as the enum declares: `Tri<..>` with four is *'Tri' takes 3 type arguments, 4 given*
+  ([Generic Functions](#generic-functions)). A bound names a declared trait: `enum E<T: Nope> { A }` is *unknown trait
+  'Nope' in the bound on type parameter 'T'*.
 
-### The value form — `enum Name: stack` (v6.5.55, the stdlib default since v6.6.0)
+### The value form: `enum Name: stack`
 
-A boxed payload variant **allocates**, from the global bump allocator, whose only reclaim is
-`alloc_reset()` — and that invalidates every pointer the allocator has ever handed out, so a
-long-running server cannot call it. Through v6.5.x a hundred `sock_send` calls grew the heap by
-exactly 1600 bytes and never gave them back. **That is 0 bytes as of v6.6.0.**
+A boxed value comes from the bump heap, whose memory comes back only with `alloc_reset()`, and that takes every other
+pointer with it. A program that runs for long cannot return a box for each call. The value form allocates nothing:
 
 ```
 enum Res: stack { Ok(v); Err(e); }
@@ -6065,241 +6180,127 @@ fn parse(x): i64 {
 }
 
 fn use_res(): i64 {
-    var tag, val = parse(21);   # ZERO allocation
+    var tag, val = parse(21);   # nothing is allocated
     if (tag == 0) { return val; }
     return 0 - val;
 }
 ```
 
-- **Zero allocation.** Constructing in a loop grows the allocator by nothing.
-- **Zero or one field per payload variant.** The pair carries a tag and one value; `Pair(a, b)`
-  in a `: stack` enum is a compile error rather than a silently dropped field. A **nullary**
-  variant — `None()` — has no payload to carry, so it returns its tag alone and binds to a
-  single variable. (v6.5.67; the rule read "exactly 1" before that, which refused
-  `enum Option: stack { None(); Some(v); }` — the shape sum types are actually written in.)
-- **Bare (payload-less) variants are unchanged** — still plain integer constants, still sharing
-  the same discriminant numbering.
-- **The destructuring bind works anywhere**, including at top level (v6.6.0). It was refused
-  outside a function before that, which left a top-level Result bind with no legal spelling.
-- **A single argument receives the TAG.** `is_ok(t)`, `is_err_result(t)`, `is_none(t)`,
-  `is_tag(t, x)` keep their one-argument shape and can even take the call directly —
-  `is_ok(f())` reads the tag straight out of the first return register.
-- **`?` propagates the pair, with the payload intact** (v6.6.0). It works in expression position
-  (`var v = f()?;`) and as a bare statement (`f()?;`). Propagating out of the enclosing function
-  means *returning* a pair, so the Err path re-emits **both** halves — a version that restored
-  only the tag would hand the caller a stale payload.
-- **The payload is one word, so a struct VALUE is no payload — at every size** (6.7.21; the user's
-  decision D6, 2026-12-14). `Ok(n)`, `Err(n)`, `Some(n)` or a program's own variant `V(n)` with `n`
-  a struct value — a local, a by-value parameter, a captured copy, a global, a struct-typed field,
-  `*p` of a `*T`, a struct-returning call, method or operator result, wrapped or not, in a fn, a
-  generic's instance or at top level — is refused at the argument: *a struct value cannot be a
-  variant's payload - 'n' is the struct 'Nuc', passed to 'Ok' - carry a pointer to a record that
-  outlives the call, or pack its bytes into an integer*. Through 6.7.20 it compiled and carried
-  one word — an 8-byte record's bytes (`Nuc { z: u32; a: u32 }` as `0x380000001a`), a 16 or 24-byte
-  record's FIRST FIELD alone — and binding the payload back to a struct (`var n: Nuc = v;`,
-  `var n: Nuc = f()?;`) declares a handle, which read that word as the record's address (a
-  SIGSEGV, or another record's fields). Carry the record as a pointer to storage that outlives
-  the call — a handle (`var h: Nuc = alloc(8); .. return Ok(h);`, read back with `var n: Nuc =
-  v;` or `f()?`), a `*T`, a `Str` — or as its bytes in an integer (`Ok(load64(&n))` for 8 bytes,
-  `Ok(z | (a << 32))`), or carry a field (`Ok(n.a)`). A BOXED variant's constructor (`enum B {
-  V(x); }`, no `: stack`; each argument of `V2(x, y)`) is refused a struct value the same way, in
-  the same words (6.7.21, a19, the agent default the user can turn): its heap record stored the same
-  one word, and `var p: S16 = load64(b + 8);` read it as the address. The same carriers fill its
-  slots (`V(h)`, `V2(load64(&n), &rec)`, `V(n.a)`). An ordinary fn's untyped parameter still takes
-  the word (6.7.13's D5 (a)): `ok_via(0, n)` compiles as before.
+- **A variant has one field or none.** `Pair(a, b)` in a `: stack` enum is an error. A variant with no field, `None()`,
+  returns its tag alone and goes into one variable.
+- **`var tag, val = f();` works everywhere**, at top level too.
+- **An argument receives the tag.** So the helpers of one argument take the tag or the call itself: `is_ok(t)`,
+  `is_ok(f())`, `is_none(f())`.
+- **[`?`](#-propagation-operator) hands on both halves**, the payload included.
+- **A struct value is no payload, of any size**, for a payload is one word. `Ok(n)` with `n` a struct value, whatever
+  gives it (a variable, a field, `*p`, a call), is refused, and so is a boxed variant's argument. Pass a pointer to a
+  record that lives longer than the call, the struct's bytes in an integer (`Ok(load64(&n))` for 8 bytes), or a field
+  (`Ok(n.a)`):
 
 ```
 struct S16 { a; b; }
 enum B { V(x); }
 fn mk(): i64 { var n: S16; n.a = 26; n.b = 56; return V(n); }
 # error: a struct value cannot be a variant's payload - 'n' is the struct 'S16', passed to 'V' - carry a pointer to a record that outlives the call, or pack its bytes into an integer
-fn mk2(): i64 { var h: S16 = alloc(16); h.a = 26; h.b = 56; return V(h); }   # a handle: the record outlives the call
+fn mk2(): i64 { var h: S16 = alloc(16); h.a = 26; h.b = 56; return V(h); }   # h is a pointer to the record
 ```
 
-#### Bind the pair as a pair — the refusals
+⚠ An ordinary fn's parameter without a type takes a struct's first word, so `ok_via(0, n)` compiles.
 
-A value-form Result is two values. Any context that keeps only one would silently discard the
-payload, which for an `Err` is the error code, so each is a compile error naming the fix:
-*"a `: stack` enum returns two values — bind both: `var tag, val = f();`"*.
+#### Bind the pair as a pair
 
-```
-var r = f();             # ✗ single-variable bind      (v6.5.67)
-r = f();                 # ✗ assignment                (v6.6.0)
-store64(&slot, f());     # ✗ storing into a slot       (v6.6.0)
-h.n = f();               # ✗ a field, any field type   (6.7.7)
-a[i] = f();              # ✗ an element                (6.7.7)
-*p = f();                # ✗ through a pointer         (6.7.7)
-x += f();                # ✗ any compound `OP=`        (6.7.7)
-var p = P { f(), 3 };    # ✗ a struct-literal element  (6.7.11) — named, a global's, a nested leaf too
-var t, v, w = f();       # ✗ three names (6.7.17): "binds 3 names, but 'f' returns 2 values" — a
-                         #   variant holds one payload; `callptr(&f, ..)` / `fncallN(&f, ..)` too
-
-var t, v = f();          # ✓ bind both halves
-t, v = f();              # ✓ re-assign both halves     (6.7.7)
-var v = f()?;            # ✓ `?` consumes the pair and yields one value
-h.n = f()?;              # ✓ ... at any store: a field, an element, `*p`, `x += f()?`, `P { f()?, 3 }`
-return f();              # ✓ forwarding the pair onward
-is_ok(f());              # ✓ a single ARGUMENT receives the tag (above) — and so does an operand
-```
-
-A store is judged by the call it starts with, so `h.n = f() + 1;` and `P { f() + 1, 3 }` are refused
-too; an argument (`g(f())`) and an operand anywhere else (`f() == 0`, `return f() + 1;`) read the tag,
-by the single-argument rule above (the user's decision, 2026-10-13). Parentheses around the whole value
-change nothing (6.7.14, the user's decision of 2026-10-16): `var v = (f() + 1);`, `h.n = ((f() * 2));`
-and `P { (f() + 1), 3 }` are refused as their unwrapped spelling is — through 6.7.13 they kept the tag in
-silence — while `x = (3 + f());` keeps the tag as `x = 3 + f();` does, `x = (f()? + 1);` propagates, and
-`(f() + 1) * 2` is not a wrap around the whole value.
-
-The requirement follows the value through `return`, so forwarding it out of a wrapper and
-binding it one-wide there is caught too — and through `?`: a fn whose body propagates a pair with
-`f(..)?` returns one, wherever it is defined (a closure's `?` in it, `|a| parse(a)?`, is the closure's
-own) (6.7.14 — a fn whose ONLY pair route was a `?`, defined
-below its caller, was read there as one value: `qb(x)?` crashed and `var v = qb(x);` kept the tag).
-
-`f` is any call spelling: an explicit generic `g<T>(..)` and a method `p.m(..)` are refused,
-destructured and propagated with `?` exactly like `f(..)` (v6.6.16 — before that, `?` on them
-crashed and a single bind dropped the payload silently). The method's `impl` may sit above or below
-the call (6.7.11 — with the `impl` below its caller, `p.m(..)?` crashed and `var v = p.m(..);`
-kept the tag in silence), and so may the `trait` whose DEFAULT body the impl inherits (6.7.13 — an
-inherited default below its caller crashed the same way). So is a method ending a chain on any receiver
-the method arm takes (6.7.16): a field chain `w.p.m(..)` — through a `*P` field, at any depth, from a `*W`
-parameter, `self`, a global or a closure's capture — a method's result `w.gp().m(..)`, a call's `mk().p.m(..)` /
-`callptr(&gw, &w).p.m(..)`, a parenthesised head `(*pw).m(..)`, wrapped or not. Through 6.7.15 every check read a
-single-name receiver only: `w.p.rs(3)?` crashed (the boxed `?`), `var v = w.p.rs(3);` kept the tag in silence, a
-forwarder `return w.p.rs(3);` defined below its caller was one value there, and `return w.p.rs(3);` beside
-`return Ok(..);` drew the dropped-tag warning below. So is a call through a fn pointer whose callee is written `&f`
-— `callptr(&f, ..)`, `fncallN(&f, ..)`, `callptr((&f), ..)` (6.7.17, the user's decision D26 of 2026-10-22): through
-6.7.16 `callptr(&f, 4)?` crashed, `var v = callptr(&f, 4);` kept the tag in silence, and a forwarder `return
-callptr(&f, x);` was one value above its definition and drew the dropped-tag warning beside `return Ok(..);`. A
-callee held in a variable (`callptr(fp, 4)`) is unknown: its result is one word.
-
-**Parentheses around a whole pair call are transparent** (6.7.13, the user's decision of 2026-10-15),
-as around a whole struct source: `var v = (f());`, `x = ((f()));`, `h.n = (f());`, `P { (f()), 3 }`
-and every other store above are refused as their unwrapped spelling is, `(f())?` propagates like
-`f()?`, `return (f());` forwards the pair as `return f();` does, and `g((f()))` receives the tag as
-`g(f())` does. Before, the wrap hid the call from every check: `(f())?` crashed (it took the boxed
-`?` lowering) and each wrapped store kept the tag in silence. `x = (3) + (f());` is an operand, as
-`x = 3 + f();` is.
-
-The single-variable bind is refused for a **global** too (6.7.6): `var r = f();` at top level —
-before the first top-level statement or after it — kept the tag and dropped the payload, silently
-(`Ok(42)` read as 0). Bind both with `var t, v = f();`, which works at top level.
-
-**Every path of a pair-returning fn returns a variant.** In a fn that returns `Ok(x)` /
-`Some(v)` on one path, a `return rv;`, `return 0;` or `return wrapper();` on another hands the
-caller that value AS ITS TAG and a stale payload, so it is warned (*"returns a `: stack` pair on
-another path but a SINGLE value here"*, v6.6.0). Any constructor of the enum is a whole value,
-including a **nullary** one: `return None();` (or `return None;`) beside `return Some(v);` is
-correct and silent (v6.6.9; it used to warn and suggest `Err`). An `impl` method and a trait default it inherits are
-judged as a fn is (6.7.15), named as written (*"`Pt.qm` returns ..."*; a default inherited by several impls warns
-once, named as its trait's member, *"`Dv.qd` returns ..."* — 6.7.16; it named the first impl that inherits it, `Pt.qd`;
-an override keeps its impl's name): through 6.7.14 only a top-level fn or a closure was, so `impl Pt { fn qm(self) { if (..) { return Ok(self.x); }
-return 5; } }` built silent and `var t, v = p.qm();` read 5 as the tag. A fn that returns a raw status on
-one path still sees the warning even when its callers only sign-test that path, and it is still a
-defect: vani's `vani_drain` / `vani_state` were kept that way through vani 1.2.7, and a two-value
-bind read a device in state SETUP as `Err` (fixed in vani 1.2.8). Read the callers before acting
-on it: they change with the return.
-
-⚠ **A COLLECTION of Results is two parallel slots, not one.** `store64(&arr + i * 8, f())` was
-the shape that silently half-stored, and it is how every array of Results was written. Store the
-tag and the payload separately (or use a struct).
-
-📎 `stack` is reused rather than a new keyword: it has meant "lives on the stack instead of
-being hoisted" since v5.5.36's `stack var buf[N]`, which is the same idea one level up.
-
-Generic params (`<T, E>`) are syntactically accepted but not yet semantically bound (mono-only erasure today); a use's list is held to them (6.7.16, the user's D88): `Result<i64, Pt>` reads its two, `Tri<..>` with four is *'Tri' takes 3 type arguments, 4 given*, and an enum declared without `<..>` given one is *'Color' takes no type arguments* ([Generic Functions](#generic-functions)). A bound on one of its parameters is looked up as a fn's or a struct's is: `enum E<T: Nope> { A }` is *unknown trait 'Nope' in the bound on type parameter 'T'* at `Nope`, a malformed bound (`T: 5`, `T: Show<i64>`) the fn's line — once, in source order; `CYRIUS_MONOMORPH=0` reads no bound, an enum's as a fn's (6.7.17, the user's D101; it compiled). Variant separators are `;` or `,` — mixed in same decl works — and one is required between variants ([Enums](#enums)). In mixed enums, bare names stay as int constants and paren'd names heap-allocate; convention is paren-consistent (`enum Option { None(); Some(v); }`) for sum types you'll match against.
-
-Helper API:
-
-- `lib/tagged.cyr` — `Option` / `Either` + the shared `tag(t)` /
-  `is_tag(t, expected)` primitives.
-- `lib/result.cyr` — `Result<T, E>` + Result-specific helpers. Carved
-  out of `lib/tagged.cyr` at v5.8.28 so consumers that only want
-  `Result` can include just the dedicated module; `lib/tagged.cyr`
-  transitively includes it.
-
-⛔ **v6.6.0 changed the ARITY of these helpers**, because rdx does not reach a parameter — no
-function can receive a Result in one argument and read its payload:
-
-| helper | v6.6.x | note |
-|---|---|---|
-| `is_ok` / `is_err_result` / `is_none` / `is_some` / `is_left` / `is_right` | `(t)` | arity unchanged — argument 1 receives the tag. ⚠ **NOT "unchanged"** — see the warning below |
-| `is_tag` | `(t, expected)` | arity unchanged; body rewritten. Same warning |
-| `tag` | **DELETED (v6.6.2)** | v6.6.0 kept the name and made it the identity; on a BOX that silently returned the pointer. Retired rather than redefined — boxed reads use `boxed_tag` |
-| `result_unwrap` / `err_code_of` / `result_print` / `unwrap` | `(t, v)` | **was 1 argument** |
-| `result_unwrap_or` / `unwrap_or` | `(t, v, fallback)` | **was 2 arguments** |
-| `ok_via` / `err_via` | `(a, v)` | unchanged signature; allocates nothing now, and the allocator argument is ignored |
-| `payload` | **DELETED** | stays deleted deliberately — see below |
-| `tagged_new` | **RESTORED (v6.6.2)** | in `lib/boxed.cyr`; it builds the same 16-byte box it always did, so every call site is correct as written |
-
-⛔ **THE `is_*` ROW SAYS "ARITY UNCHANGED", NOT "SAFE", AND THE DIFFERENCE COSTS REAL BUGS.**
-Their bodies were rewritten from `load64(box)` to a direct register compare. On a value-form tag that is correct; on
-a **raw box** every one of them answers wrongly, compiling clean and exiting 0:
-
-```text
-tag(box)           = 140399372926976   # the POINTER, not the tag (fn now deleted)
-is_tag(box, MSome) = 0                 # the value IS MSome
-is_some(box) = 0   is_none(box) = 0    # simultaneously not-Some and not-None
-is_ok(box)   = 0                       # `if (is_ok(r))` takes the error branch, always
-```
-
-**An arity change is loud** — `'f' expects 2 arguments, got 1` is a hard error. A same-arity
-redefinition is **silent**, and it is the one class no consumer build can catch. If you hold a box
-built by `tagged_new`, read it with `boxed_tag` / `boxed_payload` / `boxed_is` and nothing else.
-
-⛔ **`payload()` is not coming back, and that is a choice rather than an impossibility.** For the
-value form it is forced: rdx never reaches a parameter. The v6.6.0 note generalised that to "no
-1-argument replacement", which is **false for a box** — `load64(p + 8)` works and is exactly what
-`boxed_payload` is. It stays deleted because consumers use that one spelling on *both* classes, so
-restoring it would make stale `Result` reads compile and dereference a tag (0 or 1) as a pointer:
-a named compile error traded for a SIGSEGV.
-
-The example below is the value-form spelling; `tests/gates/toolchain/guide_examples_compile.sh`
-compiles the fenced blocks in this file and fails on a stale-API error, so it cannot rot back.
+A value of a `: stack` enum is two values. Where only one would be kept, the payload would be lost, and for an `Err` that is
+the error code. So each of these is an error: *a `: stack` enum returns two values — bind both: `var tag, val = f();`*.
 
 ```
-include "lib/tagged.cyr"          # Option / Either (+ lib/boxed.cyr transitively)
-# or:
-include "lib/result.cyr"          # Result alone
+var r = f();             # refused: one name, in a fn or at top level
+r = f();                 # refused: an assignment
+store64(&slot, f());     # refused: a store
+h.n = f();               # refused: a field, an element `a[i]`, `*p`
+x += f();                # refused: any compound assignment
+var p = P { f(), 3 };    # refused: an element of a struct literal
+var t, v, w = f();       # refused: three names
 
-# ⭐ BIND BOTH HALVES. A single-var bind of a pair is a hard error naming the fix.
+var t, v = f();          # both halves
+t, v = f();              # both halves, assigned again
+var v = f()?;            # `?` takes the pair apart and gives one value
+h.n = f()?;              # ... at any store
+return f();              # the pair is handed on
+is_ok(f());              # an argument receives the tag
+```
+
+- A store is judged by the call that its value begins with: `h.n = f() + 1;` and `P { f() + 1, 3 }` are refused. A call
+  that stands later is an operand and gives its tag, as an argument does: `x = 3 + f();`, `return f() + 1;`, `f() == 0`.
+- Parentheses around the whole value change nothing: `var v = (f() + 1);` is refused, and `(f())?` propagates.
+  `(f() + 1) * 2` has no parentheses around the whole of it, and gives the tag.
+- A fn that returns such a call returns the pair, and so does one with a `?` on it. Where the fn stands in the file does not
+  matter.
+- `f` is any call whose callee the compiler knows: `g<T>(..)`, a method `p.m(..)` on any receiver (`w.p.m(..)`,
+  `mk().p.m(..)`, `(*pw).m(..)`), a method that a trait's default gives, and `callptr(&f, ..)` / `fncallN(&f, ..)`. A
+  callee held in a variable (`callptr(fp, 4)`) is unknown, and its result is one word: the tag.
+
+**Return a variant on every path.** In a fn that returns `Ok(x)` or `Some(v)` on one path, `return 0;`, `return rv;` or
+`return wrapper();` on another gives the caller that value as its tag, with a payload that nobody set. The compiler warns:
+*`f` returns a `: stack` pair on another path but a SINGLE value here*. `return None();` beside `return Some(v);` is right.
+When you repair one, read its callers too: they may test the old value.
+
+⚠ An array of Results needs two words for each: store the tag and the payload separately, or use a struct.
+
+#### The helpers
+
+`lib/result.cyr` has `Result` and its helpers. `lib/tagged.cyr` has `Option` and `Either`, and includes `lib/result.cyr` and
+`lib/boxed.cyr`.
+
+| Helper | Arguments |
+|---|---|
+| `is_ok`, `is_err_result`, `is_none`, `is_some`, `is_left`, `is_right` | the tag (or the call) |
+| `is_tag` | the tag, the expected tag |
+| `result_unwrap`, `err_code_of`, `result_print`, `unwrap`, `option_print` | the tag, the payload |
+| `result_unwrap_or`, `unwrap_or` | the tag, the payload, the value to use instead |
+| `ok_via`, `err_via` | an allocator, which is not used, and the payload |
+
+```
+include "lib/tagged.cyr"          # or include "lib/result.cyr" for Result alone
+
 var opt_t, opt_v = Some(42);
 if (is_some(opt_t) == 1) {
-    var v = unwrap(opt_t, opt_v);            # = 42
+    var v = unwrap(opt_t, opt_v);            # 42
 }
-var v2 = unwrap_or(opt_t, opt_v, 0);         # 42 if Some, the fallback if None
+var v2 = unwrap_or(opt_t, opt_v, 0);         # 42; the fallback when it is None
 
 var r_t, r_v = Ok(99);
 if (is_ok(r_t) == 1) {
-    var got = result_unwrap(r_t, r_v);       # = 99
+    var got = result_unwrap(r_t, r_v);       # 99
 }
 ```
 
-For a hand-rolled tagged union with more than two variants — the shape `Result` cannot model, and
-what `tagged_new` is actually for — use the boxed primitives, which survive a struct field, a vec
-element and a one-argument boundary:
+⛔ **These helpers do not read a box.** A box is a pointer, so for one that holds `MSome` they all answer 0, and nothing
+warns: `is_tag(box, MSome)`, `is_some(box)`, `is_none(box)` and `is_ok(box)`. Read a box with the helpers below.
+
+### Boxes with a tag you choose: `lib/boxed.cyr`
+
+A box fits where a pair does not: in one argument, a field, an element of a `Vec`.
 
 ```
 include "lib/boxed.cyr"
 
 enum Kind { KText(); KBin(); KImage(); }
 
-fn block_kind(b) { return boxed_tag(b); }    # a box fits in ONE argument; a pair does not
+fn block_kind(b) { return boxed_tag(b); }
 
-var b = tagged_new(KImage, 4242);            # or boxed_new — same constructor
+var b = tagged_new(KImage, 4242);            # 16 bytes: the tag and one word. boxed_new is the same
 var k = block_kind(b);                       # KImage
 var p = boxed_payload(b);                    # 4242
 ```
 
-`Option`, `Result`, `Either` are compiler-generated since v5.8.23;
-helpers (`is_none` / `is_some` / `unwrap` / `unwrap_or` / `is_ok` /
-`is_err_result` / `result_unwrap` / `err_code_of` / `is_left` /
-`is_right`) wrap them.
+`boxed_is(b, KImage)` is 1 when the tag is that one.
 
-### The inline form — `enum Name: union` (6.7.23)
+<a id="the-inline-form--enum-name-union-6723"></a>
 
-A variant whose payload is a struct, or a value that must live in a field, an array or a file, has neither form above: a box
-allocates and holds untyped words, and a pair is two registers. `: union` stores the tag and the payload side by side:
+### The inline form: `enum Name: union`
+
+A variant whose payload is a struct, or a value that has to stand in a field, an array or a file, fits neither form above.
+`: union` (6.7.23) keeps the tag and the payload side by side:
 
 ```
 struct Lif { v: f64; tau: f64; }
@@ -6311,57 +6312,35 @@ enum Neuron: union {
     Silent();
 }
 
-var n: Neuron = LeakyFire(lif);      # no allocation: the tag 1 at +0, lif's 16 bytes at +8, 8 bytes of 0
+var n: Neuron = LeakyFire(lif);      # in a fn, with a `lif: Lif`: the tag 1 at +0, lif's 16 bytes at +8, 8 bytes of 0
 n.tag;                               # 1
 n = Silent();                        # the whole value again: tag 2, 24 bytes of 0
 ```
 
-- **The layout is a contract**, C's `struct { int64_t tag; union { .. } u; }`: the tag is an i64 at +0, the payload is at +8,
-  `sizeof(E)` is 8 + the largest payload, packed as a struct is. Every byte of a constructed value is defined: what the
+- **The layout is a contract**, that of C's `struct { int64_t tag; union { .. } u; }`: the tag is an i64 at +0, the payload
+  is at +8, and `sizeof(E)` is 8 + the largest payload, packed as a struct is. Every byte of a value is defined: what the
   payload does not fill is 0.
 - **A value of E is a struct value.** A local, a parameter, a return, a field (`e: E`), an array (`E[4]`, reached through a
   `*E`), a copy, `alloc(sizeof(E))` and methods (`impl E { .. }`) all work as a struct's do. A copy copies every byte; a
   `Str`, a `Vec` or a `*T` inside is a shared handle.
-- **One payload type per variant** (the user's decision D19, 2026-12-19): any type a union's field takes - an integer, `f64`,
-  `f32`, `bool`, `cstring`, `Str`, `Vec<T>`, an enum, `*T`, a struct or union declared above, a generic's instance, another
-  inline enum. [`#derive(Serialize)`](#derive-serialize-on-an-inline-enum-6723) writes and reads it as JSON. A variant with
-  several fields names a struct that holds them, and so does one that carries an array
-  (`struct Key { b: u8[16]; }`). A variant that carries nothing is written `W()`.
-- **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer: `e.tag == V` compares, and
-  wherever a value of E belongs it is refused, with the call to write - `var e: E = W;`, `g = W;`, `f(W)`, `return W;`,
-  `h.e = W;`, `e + W`, in a fn and at top level, and as a branch of an if-expression there.
+- **A variant has one payload type**: an integer, `f64`, `f32`, `bool`, `cstring`, `Str`, `Vec<T>`, an enum, `*T`, a struct
+  or union declared above, a generic's instance, or another inline enum. A variant with several fields names a struct that
+  holds them, and so does one that carries an array (`struct Key { b: u8[16]; }`). A variant that carries nothing is written
+  `W()`. [`#derive(Serialize)`](#derive-serialize-on-an-inline-enum-6723) writes and reads it as JSON.
+- **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer: `e.tag == V` compares. Where a
+  value of E belongs, `W` alone is refused, with the call to write: *'W' alone is a tag, not a value of 'E' - write
+  `W()`*.
 - **`tag` is the one field, and it is read only.** Assign a whole value. A literal `E { .. }` and `?` on a value are refused.
-- **At top level** a constructor initialises a global, `var g: E = V(5);` or `var g = V(5);`, and `g = V(6);` assigns one.
-  Any other call that returns a struct is refused there, as ever, and so is a constructor's call as an argument or a field's
-  value: such a result needs a fn's frame.
+- **At top level** a constructor initialises a global, `var g: E = V(5);` or `var g = V(5);`, and `g = V(6);` assigns one. As
+  an argument or a field's value it is refused there, as every call that returns a struct is: such a result needs a fn's
+  frame.
 - **Refused in the declaration, each by name:** no variant with a payload (it is a plain enum), type parameters, E inside
   itself by value (carry a `*E`), two variants with one tag, and a tuple, slice, u128, dyn, vector or inline array payload.
 
-Which form: `: stack` for a result that is returned and taken apart at once; a plain boxed `enum` for a recursive type;
-`: union` for a value that is stored, copied or laid out for other code.
+## `?` Propagation Operator
 
-## `?` Propagation Operator (v5.8.29+)
-
-Postfix `?` on a `Result`-shaped expression desugars at the call
-site to: check the tag → if `Err`, return that same Result from the
-enclosing fn → if `Ok`, yield the payload in rax. Highest precedence
-(binds tighter than `*` / `/`), so `foo()? * bar` parses as
-`(foo()?) * bar`, `3 * foo()?` as `3 * (foo()?)` (the right operand
-of `* / % << >> >>> *| *?` too) and `-foo()?` as `-(foo()?)` (`~`
-and `!` alike). Through 6.7.19 only a term's first factor took it:
-`3 * foo()?` was *expected ';', got '?'* and `-foo()?` compiled as
-`(-foo())?`, which crashed (6.7.20). `*p?` and `&x?` still read
-`(*p)?` / `(&x)?` — the dereference / address-of takes its operand
-first (pending the user's decision): `var v = *rp?;` loads the Result
-pointer `rp` points at, then propagates it. It works in expression
-position (`var v = f()?;`) and as a bare statement (`f()?;`).
-
-⭐ **On the value form (v6.6.0) the Err path re-emits BOTH halves.**
-Propagating a Result *out of* the enclosing function means returning
-a pair, so the payload register is restored alongside the tag —
-restoring only the tag would hand the caller a correct verdict with a
-stale error code. On a boxed enum the Err path returns the pointer,
-as it always did.
+`expr?` takes a `Result` apart. If it is `Ok`, the expression is the payload. If it is `Err`, the enclosing fn returns that
+same `Err`, its payload included. An enum of your own works the same way: the variant with tag 0 goes on, any other returns.
 
 ```
 include "lib/alloc.cyr"
@@ -6373,92 +6352,56 @@ fn safe_div(a, b) {
 }
 
 fn chain(a, b, c) {
-    var x = safe_div(a, b)?;     # Err short-circuits the chain
+    var x = safe_div(a, b)?;     # an Err ends chain here
     var y = safe_div(x, c)?;
     return Ok(y);
 }
 
 alloc_init();
-chain(100, 4, 5);                # Ok(5)
-chain(100, 0, 5);                # Err(1) from first ?
+var t, v = chain(100, 4, 5);     # Ok(5)
+t, v = chain(100, 0, 5);         # Err(1), from the first ?
 ```
 
-`?` is also valid as a bare statement (`expr?;`) — the unwrapped
-`Ok` value is dropped, but the `Err` early-return still fires
-(v5.8.31 closed the parse-statement gap; v5.8.29 only handled the
-`var x = expr?;` form).
+- **It binds tighter than any other operator**: `foo()? * bar` is `(foo()?) * bar`, `3 * foo()?` is `3 * (foo()?)` and
+  `-foo()?` is `-(foo()?)`. One exception: `*p?` is `(*p)?` and `&x?` is `(&x)?`.
+- **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
+- ⚠ **Not on an `Option` or an `Either`.** Tag 0 is `None` there, so `?` goes on with a `None`, whose payload nobody set, and
+  returns a `Some`. Test it: `if (is_none(t)) { return None(); }`.
+- **`expr?;` is a statement**, and drops the payload. Its operand ends in a call: `f(x)?;`, `s.m(x)?;`, `mk().chk(x)?;`. One
+  that ends in a field is refused, as a field read is no statement: `s.a?;` (*expected '=', got '?'*), `mk().a?;` (*expected
+  ';', got '?'*). As a value it may be a field: `var y = s.a?;`.
+- **Outside a fn it is an error**: `?: '?' propagation operator only valid inside a fn body`.
+- **The enclosing fn returns the pair.** One that otherwise returns one value draws the warning of
+  [Bind the pair as a pair](#bind-the-pair-as-a-pair), `return g(x)?;` included. Declare it `: Result` and return a variant
+  on every path.
+- **In an `async fn`** a `?` on a `: stack` value is an error: a Future carries one word
+  ([Async / Await](#async--await), *Other limits*).
 
-The statement's operand is a CALL — the chain ENDS at it: `f(x)?;`,
-`g<i64>(x)?;`, `s.m(x)?;`, `s.me().m(x)?;`, `(s).m(x)?;`. A chain
-that ends at a field read is a field read, and a field read alone is
-no statement (6.7.15, the user's D60): `s.me().a?;`, `p.me().t.b?;`,
-`s.cp().a?;`, `mk().a?;`, `(s).a?;`, `(*p).a?;`, `(s).me().a?;` are
-refused *expected ';', got '?'* at the `?`, and the call-free
-`s.a?;` / `s.t.b?;` *expected '=', got '?'* (a statement beginning
-`name.field` is a store). Through 6.7.19 `s.me().a?;` compiled, read
-the field's word as a Result pointer and crashed (6.7.20, the user's
-D12, 2026-12-13); `cyrius lint` (`--syntax-only`)
-judges the shape the same way, a sibling file's struct included. The
-EXPRESSION is unchanged: `var y = s.a?;` and `var y = s.me().a?;`
-propagate the Result the field holds. A method ending a free call's
-result chain is such a call too: `mk().chk(x)?;`, `mk().me().chk(x)?;`,
-`gp().chk(x)?;`, `g<i64>(1).chk(x)?;`, `callptr(&gp).chk(x)?;`
-propagate (6.7.20; through 6.7.19 *expected ';', got '?'*, while the
-expression `var y = mk().chk(x)?;` propagated).
+## No try / catch: a design decision
 
-`?` outside any fn body is a parse-time error
-(`?: '?' propagation operator only valid inside a fn body`). Inside a
-fn that otherwise returns one value (`fn f(x): i64 { var v = g(x)?; … }`),
-`?` makes its `Err` path return a `: stack` pair, so the compiler WARNS
-with the every-path rule (*"returns a `: stack` pair on another path but
-a SINGLE value here"*, see *Bind the pair as a pair*) — a warning, not an
-error: declare the fn `: Result` and return a variant on every path.
-`return g(x)?;` is such a single value too (6.7.17; through 6.7.16 it
-was read as forwarding g's pair and said nothing, in a fn, an impl
-method and a closure, for `(g(x))?` and `callptr(&g, x)?` alike).
-In an `async fn` such a `?` is an error (6.8.4): a Future carries one
-value (*Async / Await*, *Other limits*).
+Cyrius has no exceptions that unwind, and will have none: no `try`, `catch`, `throw` or `finally`. `Result<T, E>` with `?` is
+the way to hand an error on or to handle it. A path that cannot go on ends the process at once, with no handler and no walk
+of the stack: a checked operator that overflows (`+?`, `-?`, `*?`, exit code 57), `result_unwrap` of an `Err` (exit code 1).
 
-## No try / catch — design decision
+The reasons:
 
-Cyrius **does not and will not** have unwinding exceptions. There
-is no `try` / `catch` / `throw` / `finally`, and none is planned.
-`Result<T, E>` + postfix `?` is the only sanctioned propagate-or-
-handle mechanism. A "panic"-shaped path — a checked-arithmetic overflow
-(`+?` / `-?` / `*?`, exit code 57), `result_unwrap` of an `Err` (exit
-code 1) — ends the process unconditionally: no unwinder, no handlers,
-no stack walk.
+- **Kernels.** Cyrius compiles the AGNOS kernel. An interrupt's frame cannot be unwound, so kernel code would have to forbid
+  `catch`, and the language would have a feature that its main user cannot use.
+- **A clean ABI.** Every call would become a place to unwind from. That needs `.eh_frame`, `.gcc_except_table` or SEH tables,
+  landing pads and a protocol for exception objects. It breaks the rule that every value is an i64
+  ([ADR-002](../adr/002-everything-is-i64.md)) and makes the compiler larger.
+- **What is there works.** A `Result` travels in registers, `?` hands it on with one character, and each module has an enum
+  of its errors (next section).
+- **More context comes from richer errors**, not from unwinding: `Result<T, ErrorChain>`, or a helper that adds context,
+  stays in the model.
 
-The reasoning, so this question doesn't recur:
+So where you want `try` / `catch`: return a richer `Result`, hand it on with `?`, and handle the `Err` where you would have
+written `catch`.
 
-- **Bare-metal target hostility** — Cyrius compiles the AGNOS
-  kernel (v6.2.x bare-metal target, gnoboot, kernel proper). You
-  cannot unwind through an ISR frame; kernel code would have to
-  ban `catch` anyway, leaving the language with a userland-only
-  feature that can't be used where Cyrius's primary consumer lives.
-- **ABI cleanliness** — every call site would become a potential
-  unwind point, requiring `.eh_frame` / `.gcc_except_table` /
-  SEH tables, landing pads, and a polymorphic exception-object
-  protocol. That breaks the i64-everywhere tenet (ADR-002) and
-  bloats the self-hosting compiler's emit surface.
-- **The pattern already works** — `Result<T, E>` returns in
-  registers, propagates via `?` in a single byte of source per
-  call site, and pairs with per-module typed error enums (next
-  section). Rust + Go-with-errors both converged here for systems
-  work; the costs of unwinding don't pay back.
-- **Cross-frame context, if pressure surfaces, is solved with
-  richer error types**, not with unwinding — `Result<T, ErrorChain>`
-  or `result_with_context()` helpers stay in the existing model.
+## Typed errors in the stdlib
 
-If you find yourself wanting `try` / `catch`, the Cyrius answer
-is: return a richer `Result`, propagate with `?`, and match the
-`Err` variant where you'd have written `catch`.
-
-## Typed errors in the stdlib (v5.8.30+)
-
-Every Result-returning stdlib fn pairs with a per-module error
-enum. Variant names are module-prefixed to coexist in the global
-enum-variant namespace.
+The fns of these modules that return a `Result` give a named error, a variant of the module's enum. Each name begins with the
+module's, because all variants share one namespace.
 
 | Module | Enum | Variants |
 |--------|------|----------|
@@ -6466,6 +6409,7 @@ enum-variant namespace.
 | `lib/bayan.cyr` (json) | `JsonError` | `JsonIoErr` `JsonParseErr` `JsonOther` |
 | `lib/bayan.cyr` (toml) | `TomlError` | `TomlIoErr` `TomlParseErr` `TomlOther` |
 | `lib/bayan.cyr` (cyml) | `CymlError` | `CymlIoErr` `CymlOther` |
+| `lib/bayan-pdf.cyr` | `PdfError` | `PdfIoErr` `PdfParseErr` `PdfFlateErr` `PdfXrefErr` `PdfEncryptErr` `PdfOther` |
 | `lib/http.cyr` | `HttpError` | `HttpBadUrl` `HttpNetErr` `HttpNon2xx` `HttpOther` |
 | `lib/dynlib.cyr` | `DynlibError` | `DynlibNotFound` `DynlibBadElf` `DynlibSymMissing` `DynlibOther` |
 | `lib/pwd.cyr` | `PwdError` | `PwdNotFound` `PwdLoadFailed` `PwdBufTooSmall` `PwdOther` |
@@ -6473,15 +6417,17 @@ enum-variant namespace.
 | `lib/shadow.cyr` | `ShadowError` | `ShadowNotFound` `ShadowLoadFailed` `ShadowBufTooSmall` `ShadowOther` |
 | `lib/pam.cyr` | `PamError` | `PamAuthFail` `PamHelperMissing` `PamPipeFailed` `PamForkFailed` `PamExecFailed` `PamOther` |
 
-Result-returning fns use the `_r` suffix:
+`lib/net.cyr` and `lib/process.cyr` give the system's error number in `Err` instead, as a positive number.
+
+The fns end in `_r`:
 
 ```
-var t, fd = file_open_r("/etc/hostname", 0, 0);   # bind both: the tag, then the fd or the error
+var t, fd = file_open_r("/etc/hostname", 0, 0);   # the tag, then the fd or the error
 if (is_err_result(t) == 1) {
-    if (fd == IoNotFound) { ... }
+    if (fd == IoNotFound) { println("no such file"); }
 }
 
-# With ? propagation:
+# With ?:
 fn read_line(path) {
     var fd  = file_open_r(path, 0, 0)?;
     var buf[256];
@@ -6491,10 +6437,7 @@ fn read_line(path) {
 }
 ```
 
-The legacy int-returning fns (`file_open` / `json_parse_file` /
-etc.) remain callable for back-compat alongside the `_r` Result-returning
-variants — they were not removed at the v6.0.0 closeout and have no current
-removal date. Prefer the `_r` shape in new code.
+The fns without the `_r` (`file_open`, `json_parse_file`, ..) return an integer and stay. Prefer the `_r` form in new code.
 
 ## Switch
 
@@ -6509,9 +6452,10 @@ fn classify(n) {
 }
 ```
 
-Note: a case value is any integer const expression — a literal, a `const`, an enum constant, `sizeof`, `offsetof`, a `const fn` call, arithmetic (6.7.2; before it, an integer literal only). No fallthrough — each case is independent.
+A case value is any integer const expression: a literal, a `const`, an enum constant, `sizeof`, `offsetof`, a call of a
+`const fn`, arithmetic on these. No case falls through into the next.
 
-**Several values, one body (6.8.6).** A case takes a list of values, each as above:
+**One body for several values** (6.8.6): a case takes a list.
 
 ```
 fn is_weekend(day): i64 {
@@ -6523,48 +6467,43 @@ fn is_weekend(day): i64 {
 }
 ```
 
-Through 6.8.5 the list was refused (`expected ':', got ','`). A value that two cases name, or that a list names twice, runs
-the first body that names it, on every target; nothing is said. (Through 6.8.5 it was the last one on x86-64 and Windows
-when the `switch` had four dense values or more.)
+A value that two cases name, or that a list names twice, runs the first body that names it, and nothing is said.
 
-⚠ **`case 6: case 7: return 1;` is not that list.** The first case has no body, and none falls through: a 6 does nothing.
-C gives both values the one body. Since 6.8.6 it is a warning at the first of the cases that stand together, with the line to
-write, and an error under `--strict` (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`):
+⚠ **`case 6: case 7: return 1;` is not that list.** The first case has no body, and none falls through: a 6 does nothing,
+where C gives both values the one body. It is a warning at the first of the two, with the line to write, and an error under
+`--strict` (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`):
 
-```
+```text
 warning:src/main.cyr:4:9: 'case 6' has no body and does not fall through - write `case 6, 7:` for one body, or `case 6: { }` if it does nothing
 ```
 
-In front of `default:` it says to remove the label. A case that does nothing on purpose is written `case 6: { }` (or
-`case 6: break;`), and the last one before the `switch`'s `}` may be left empty: neither is warned.
+In front of `default:` it says to remove the label. A case that does nothing on purpose is written `case 6: { }` or
+`case 6: break;`, and the last one before the `switch`'s `}` may be left empty: neither is warned.
 
-### Leaving a case (v6.5.20)
+### Leaving a case
 
-A case body may be left by **any** of `return`, running off the end of the body, or
-`break;` — all three are correct, in both dispatch regimes (`switch` compiles to an
-if-chain under 4 values and to a jump table at 4 or more dense values; each value of a list counts).
+A case body ends at its end, at a `return`, or at a `break;`:
 
 ```
 fn pick(x) {
     var r = 0;
     switch (x) {
-        case 0: { r = 10; }          # falls out of the body
-        case 1: { r = 11; break; }   # break leaves the SWITCH
-        case 2: { return 12; }       # return leaves the FUNCTION
+        case 0: { r = 10; }          # the end of the body
+        case 1: { r = 11; break; }   # break leaves the switch
+        case 2: { return 12; }       # return leaves the fn
         default: { r = 99; }
     }
     return r;
 }
 ```
 
-`break` inside a `switch` or `match` leaves **that construct**, exactly as in C — not
-the enclosing loop. `continue` is unaffected: it belongs to the nearest enclosing loop
-and treats an intervening switch/match as transparent.
+`break` inside a `switch` or a `match` leaves that construct, as in C, and not the loop around it. `continue` belongs to the
+nearest loop:
 
 ```
 while (i < 3) {
     switch (x) {
-        case 1: { n = n + 1; break; }   # breaks the SWITCH; the while keeps running
+        case 1: { n = n + 1; break; }   # leaves the switch; the while goes on
         default: { n = n + 100; }
     }
     n = n + 10;
@@ -6572,17 +6511,10 @@ while (i < 3) {
 }
 ```
 
-> ⚠ **Before v6.5.20 none of this was true, and it failed silently.** Falling out of a
-> case body in the table regime jumped into the middle of an instruction (SIGSEGV with a
-> `default:` present, the WRONG ANSWER with no `default:` and no diagnostic at all), and
-> `break` in a case either broke the enclosing loop or, with no loop to attach to, left
-> an unpatched jump — also a SIGSEGV. Only `return` bodies were safe, which is why the
-> corpus did not catch it. If you are reading code written against an older compiler,
-> case bodies phrased entirely as `case N: { return …; }` are likely a workaround.
-> `break` leaving the switch / match (C semantics) is settled language, confirmed by the
-> maintainer at v6.5.20 (CHANGELOG [6.5.20]).
+On x86-64 a `switch` with four or more values that lie close together is a jump table; every other one compares the values in
+turn. Both do the same.
 
-## Match (Pattern Match, v5.8.22+)
+## Match
 
 ```
 enum Status { PENDING; ACTIVE; DONE; }
@@ -6598,43 +6530,30 @@ fn label(s) {
 }
 ```
 
-A `match` arm body is left the same three ways a `switch` case is — `return`, running
-off the end, or `break;` — and `break` leaves the `match`, not an enclosing loop
-(v6.5.20; `match` shared the pre-v6.5.20 miscompile described under *Leaving a case*).
+An arm's value is an expression, and `_` takes the rest. The first arm that fits runs. A body ends as a `switch` case's does:
+at its end, at a `return`, or at a `break;`, which leaves the `match`.
 
-The compiler verifies coverage when at least one arm is a variant of an enum. Missing variants emit a warning; opt out with `_ =>`:
-
-```
-match s {
-    PENDING => { ... }
-    ACTIVE  => { ... }
-}
-# warning:<file>:<line>:<col>: non-exhaustive match over enum 'Status'
-#   — covers 2 of 3 variants; add `_ =>` to opt out
-
-match s {
-    PENDING => { ... }
-    _       => { ... }    # explicit catch-all — no warning
-}
-```
-
-An arm counts for the variant it names, written `B`, `(B)` or `E.B` (6.7.23; through 6.7.22 only a bare `B` did, so a match
-written with `E.B` arms was never checked, and one that mixed the two was reported incomplete with every variant there). An
-expression that begins with a variant (`B + 1 =>`) and a local variable that hides one name none.
-
-Duplicate arms (v5.8.25):
+**A missing variant is a warning** when at least one arm names a variant of an enum. `_ =>` turns it off:
 
 ```
 match s {
-    PENDING => { ... }
-    PENDING => { ... }   # warning: duplicate match arm 'PENDING'
+    PENDING => { r = 1; }
+    ACTIVE  => { r = 2; }
+}
+# warning:<file>:<line>: non-exhaustive match over enum 'Status' — covers 2 of 3 variants; add `_ =>` to opt out
+
+match s {
+    PENDING => { r = 1; }
+    _       => { r = 2; }    # everything else: no warning
 }
 ```
 
-The runtime `cmp/jcc-skip` cascade picks the FIRST matching arm — duplicate arms are dead at runtime (first wins). The check is metadata-only; codegen unchanged.
+An arm counts for the variant that it names, written `B`, `(B)` or `E.B`. An expression that begins with a variant
+(`B + 1 =>`), and a local variable of a variant's name, count for none. A second arm for one variant never runs, and is
+*warning: duplicate match arm 'PENDING'*.
 
-**An arm names its variant, it does not call it** (6.7.23, the user's decision D14, 2026-12-19). `Rect(w, h) =>` is refused
-with the arm to write, and so is a boxed enum's `None() =>`:
+**An arm names its variant and does not call it.** `Rect(w, h) =>` is refused, with the arm to write, and so is a boxed
+enum's `None() =>`:
 
 ```text
 error:<source>:6:9: a match arm names a variant, and `Rect(w, h)` calls its constructor - write `Rect =>`; a box b has its tag at load64(b) and its payload from load64(b + 8)
@@ -6642,39 +6561,36 @@ error:<source>:6:9: a match arm names a variant, and `Rect(w, h)` calls its cons
             ^
 ```
 
-Through 6.7.22 the arm was an expression: over a boxed enum it built a new box at each test and never matched, and over a
-`: stack` one it matched on the tag and left `w` unset. `E.Rect(w, h) =>` and `(Rect(w, h)) =>` are the same arm. A
-`: stack` enum's payload-less variant returns its tag alone, so `None() =>` there matches and stays valid, as `None =>` does.
-A call of a plain fn is an arm's value as any expression is.
+`E.Rect(w, h) =>` and `(Rect(w, h)) =>` are the same arm. A `: stack` enum's variant with no field returns its tag alone, so
+`None() =>` is right there, as `None =>` is. A call of an ordinary fn is an arm's value like any other.
 
-Match on a tagged value compares against the heap pointer (always unequal), not the tag. Extract the tag explicitly:
+**Match on the tag, not on the value** of a `: stack` or a boxed enum:
 
 ```
-# Value form (Option is `: stack` since v6.6.0) — bind both halves, match on the tag:
+# A boxed enum: the tag is at +0, the fields are from +8.
+enum Shape { Circle(r); Rect(w, h); }
+fn area(sh): i64 {
+    match load64(sh) {
+        Circle => { var r = load64(sh + 8); return 3 * r * r; }
+        Rect   => { var w = load64(sh + 8); var h = load64(sh + 16); return w * h; }
+    }
+    return 0;
+}
+
+# A `: stack` enum: bind both halves, match the tag.
 var t, v = Some(42);
 match t {
-    Some => { ... v is the payload ... }
-    None => { ... }
-}
-
-# A BOXED payload enum you declared yourself — tag at +0, fields from +8:
-enum Shape { Circle(r); Rect(w, h); }
-var sh = Rect(3, 4);
-match load64(sh) {          # extract tag at +0
-    Circle => { var r = load64(sh + 8); ... }
-    Rect   => { var w = load64(sh + 8); var h = load64(sh + 16); ... }
+    Some => { println_int(v); }
+    None => { println("none"); }
 }
 ```
 
-⚠ `match load64(x)` is the **boxed** shape. Applying it to a value-form enum dereferences the
-tag (0 or 1) as a pointer and faults — on the value form the tag is already a plain value, so
-`match t` is the form.
+⚠ `match load64(x)` is for a box alone. The tag of a `: stack` enum is a plain integer, and `load64` of it reads address 0 or
+1: a crash.
 
-Or use the helper API (`is_some` / `unwrap_or` / etc.) which encapsulates this.
+### Over an inline enum: `V(x) =>` binds the payload
 
-### Over an inline enum — `V(x) =>` binds the payload (6.7.23)
-
-A `match` over a value of an `enum E: union`, or over a `*E`, tests the tag, and an arm `V(x) =>` names the payload:
+A `match` over a value of an `enum E: union` (6.7.23), or over a `*E`, tests the tag, and an arm `V(x) =>` names the payload:
 
 ```
 fn tick(n: *Neuron, input: f64): i64 {
@@ -6697,70 +6613,50 @@ fn describe(e: JointError): i64 {
 }
 ```
 
-- **A payload of one word is the value itself** (the user's decision D17, 2026-12-19): a number, a `bool`, a `cstring`, a
-  `Str`, a `Vec`, an enum or a pointer. Assigning to `x` changes the copy. **A struct or union payload is a pointer into the
-  subject**: `z.u = ..` updates it. x has the type a declaration would give it, and lives until the arm ends.
-- **The subject** is a local, a parameter, `self`, a global, a closure's capture, a field, `*p`, a `*E`, `&e`, or (in a fn) the
-  result of a call or a method, kept in the frame until the fn returns. An if-expression gives no struct over 8 bytes:
+- **A payload of one word is the value itself**: a number, a `bool`, a `cstring`, a `Str`, a `Vec`, an enum or a pointer.
+  Assigning to `x` changes the copy. **A struct or union payload is a pointer into the subject**: `z.u = ..` updates it. x
+  has the type that a declaration would give it, and lives until the arm ends.
+- **The subject** is a local, a parameter, `self`, a global, a closure's capture, a field, `*p`, a `*E`, `&e`, or (in a fn)
+  the result of a call or a method, kept in the frame until the fn returns. An if-expression gives no struct over 8 bytes:
   bind a pointer first, `var p: *E = if (c) { &a } else { &b };`, and match `p`. The subject is read once: an arm that
   assigns it leaves its binding pointing at the new variant's bytes, as a pointer into any union would.
 - **The arms** are E's variants, and each may be written `E.V(x)` or `(V(x))`. `V =>` and `W() =>` test the tag alone, and
   so does `V(_) =>`. Anything else is refused at the arm: another enum's variant, an integer, `V()`, `V(a, b)`, `W(x)`.
   A variant's name is looked up in E, whatever local or enum shares it.
-- **Coverage** is judged as any match's, a missing variant a warning - and under `--strict` an error (the user's decision D18,
-  2026-12-19), over the value or over its tag. A plain, boxed or `: stack` enum's match stays a warning there.
+- **A missing variant** is a warning as in any match, and an error under `--strict`, over the value or over its tag. A plain,
+  boxed or `: stack` enum's match stays a warning there.
 
 `match e.tag { V => { .. } }` compares the integer, and binds nothing.
 
 ## Function Pointers
 
+`&f` is the address of a fn, and `callptr` calls through it:
+
 ```
 fn add(a, b) { return a + b; }
-var fp = &add;                       # Get function address
-```
 
-Call through a pointer with the `callptr` builtin (v6.0.70+) — a
-compiler-emitted indirect call (`IR_CALL_INDIRECT`: x86 `call [rbp-disp]`,
-aarch64 `blr`, riscv64 `jalr`), no library needed:
-
-```
-fn run() {                           # callptr needs a function frame
+fn run() {
     var fp = &add;
-    var result = callptr(fp, 20, 22);   # result = 42 — callptr(callee, args...)
+    return callptr(fp, 20, 22);   # 42: callptr(callee, args...)
 }
 ```
 
-`callptr(callee, arg1, …, argN)` evaluates the callee, then calls it with
-the given args (any count); the result lands in the usual return register.
-It works on every backend (x86_64, aarch64, riscv64, Windows PE, cx) and is the basis
-for COM-vtable dispatch (`callptr(load64(load64(obj) + slot*8), obj, …)`).
-The callee is spilled to a frame slot; at top level (since 6.6.16) the compiler gives the
-call its own micro-frame, so `callptr` works there too.
+`callptr(callee, arg1, .., argN)` works on every target, in a fn and at top level, takes any number of arguments, and needs
+no library. It also calls a COM method: `callptr(load64(load64(obj) + slot * 8), obj, ..)`.
 
-A call through a pointer passes exactly the arguments written: parameter defaults and named
-arguments belong to direct calls (6.7.7, see *Default and named arguments*). So
-`callptr(&f, 1)` or `fncall1(&f, 1)` with fewer arguments than `f`'s parameters is refused by
-name when `f` declares defaults, and so is a `name:` argument; any other count `f(..)` refuses is refused
-in its words (6.8.0: `callptr(&iw, 3)` into two parameters, *'iw' expects 2 arguments, got 1*). A struct result comes back only
-when the callee is written `&f` (6.7.11): a callee held in a variable returns one word (see
-*Returning a struct by value*).
+**Where the callee is written `&f`**, the compiler knows the fn, and the call is checked as `f(..)` is:
 
-**Arguments (6.7.23, 6.8.0).** Where the callee is written `&f`, every argument is the one `f(..)` passes, checked and
-converted as `f(..)` does, in its words (6.8.0; the user's decision D2, 2026-12-20: "every argument, as f(..)"): an f64
-into an `f32` parameter rounds (`callptr(&f, 1.5)`), an `f32` into an `f64` widens, a `bool` parameter takes only a
-bool, a `*S` / `**S` refuses a pointer to another struct or of another depth, a struct given to a `*S` parameter passes
-its address, a struct over 8 bytes into an integer parameter is refused, so is an integer literal into a `cstring`, a
-value-form vector goes in its register (an integer there is refused), and the argument count is `f`'s. A parameter that
-takes a struct by value gives f its own copy, of any size and from any source — a variable, a field, `*p`, a call's
-result, an inline enum's value — and refuses what `f(2, e)` refuses (another struct, an inline enum's bare tag); so does
-a tuple, a `dyn` and a `Str` parameter, a string literal into a `Str` included (6.7.23). Through 6.7.22 a struct's
-first word was passed and one over 8 bytes crashed; through 6.7.24 every argument but a by-value struct was pushed as a
-word: `callptr(&f, 1.5)` passed the f64's bits to an `f32` (0 where `f(1.5)` gives 42), and `callptr(&walk, a)` into
-`n: *N` read through a's first word (42 where `walk(a)` gives 7). A callee held in a variable is unknown: a struct is
-passed as its first word, with a warning at the argument, and so is an inline `Str` (6.8.0; the user's D3: its first
-word is its data pointer — pass `&s`). One that a closure captured is refused by its name there (6.8.5, *Closures*). To
-pass a struct through one, have the callee take a pointer, and pass the address the warning names — `&a`, or
-`&h + offsetof(H, e)` for a field:
+- Every argument is converted and refused as `f(..)` does it, in the same words: an f64 for an `f32` parameter is rounded, a
+  `bool` parameter takes only a bool, a `*S` refuses a pointer to another struct, a struct for a `*S` parameter passes its
+  address (`callptr(&norm, a)` is `norm(a)`), a struct by value gives f its own copy, a string literal becomes a `Str`.
+- The count is f's: *'iw' expects 2 arguments, got 1*. Defaults and named arguments belong to direct calls, so
+  `callptr(&f, 1)` with fewer arguments than parameters is refused where f has defaults, and so is a `name:` argument
+  (*Default and named arguments*).
+- The result is f's, a struct too: `var r: Pt = callptr(&mk);`.
+
+**A callee held in a variable is unknown.** The arguments are passed as words, and the result is one word. A struct is passed
+as its first word, with a warning, and so is an inline `Str`. To pass a struct through one, let the callee take a pointer,
+and pass the address: `&a`, or `&h + offsetof(H, e)` for a field.
 
 ```
 struct Pt { x: i64; y: i64; }
@@ -6768,151 +6664,71 @@ fn norm(p: *Pt): i64 { return p.x * p.x + p.y * p.y; }
 fn run(fp): i64 { var a: Pt = Pt { 3, 4 }; return callptr(fp, &a); }   # run(&norm) is 25; callptr(fp, a) warns
 ```
 
-A known callee's `p: *Pt` parameter takes `a` as `norm(a)` does: `callptr(&norm, a)` passes `&a` (6.8.0).
-
-**The address of a fn that nothing defines is 0 (6.8.4).** `--allow-undef` builds a program that calls a fn no file
-defines. The call is a trap, and `&f` is 0 on x86_64, aarch64 and riscv64, `--pie` and `shared;` included, so
-`if (p != 0) { callptr(p, 1); }` leaves it alone. Through 6.8.3 it was the address of the program's first instruction
-minus 1 on x86_64 and aarch64: not 0, and no fn. An `object;` leaves the name to the linker, with the flag and without.
-cx refuses the program.
-
-A parameter that holds a fn pointer can say so (6.7.11): `fn ap(cb: *fn(i64): i64, x: i64)`, or a
-bare `cb: *fn`. It is one word; `fncall1(cb, x)` / `callptr(cb, x)` call through it, and the
-signature is not checked against the fn a caller passes (see *Type names*). So can a local, a global, a
-struct or union field and a slice element since 6.7.17 (the user's D8): `var c: *fn(i64): i64 = &dbl;`,
-`struct H { cb: *fn(i64): i64; k; }` — each one word, called through as the parameter is (`fncall1(c, 5)`,
-`callptr(h.cb, 5)`). A fn's address `&f` and a closure literal are pointers to the typed-pointer check, as a
-variable's `&x` is: into a `*fn( .. )` (or any `*T`) they say nothing (6.7.17; through 6.7.16 `var c: *fn(i64): i64 =
-&dbl;`, `cb = &inc;` into a parameter and `= |x| x + 1` warned *assigning non-pointer to typed pointer*). `&f + 1` and
-an untyped variable holding `&f` still warn.
-
-The older `lib/fnptr.cyr` helper API (`fncall0`..`fncall8`) still works for
-existing code:
+**A type for a fn pointer** (6.7.11): `*fn(i64): i64`, or a bare `*fn`, on a parameter, a local, a global, a field or a
+slice's element. It is one word, called as above. The signature is not checked against the fn that you store.
 
 ```
-include "lib/fnptr.cyr"
-var result = fncall2(&add, 20, 22);  # result = 42
+fn dbl(x: i64): i64 { return x * 2; }
+fn ap(cb: *fn(i64): i64, x: i64): i64 { return callptr(cb, x); }
+struct Hook { cb: *fn(i64): i64; k; }
 ```
 
-Since v6.5.17 a `fncallN(…)` call written **inside a function** compiles to the
-same indirect-call sequence as `callptr` rather than to a call into
-`lib/fnptr.cyr` — the include is still required (it is what makes the name
-resolve), but the marshalling is the compiler's, which is the better one for
-more than four arguments on Windows and more than six elsewhere. Since 6.6.16 a
-top-level call is lowered the same way, in its own micro-frame.
+`&f` and a closure literal go into it without a word. `&f + 1`, and an untyped variable that holds `&f`, warn *assigning
+non-pointer to typed pointer*.
 
-The library body runs only when `fncallN` itself is called through a pointer —
-`fncall2(&fncall1, &add1, 41)`, or `&fncall3` handed to code that calls it. On the
-cx bytecode target each `fncallN` is `callptr(fp, …)` (there is no asm on cx). ⚠
-**Before 6.7.6 `lib/fnptr.cyr` had no cx arm**, so an address-taken `&fncallN`
-returned 0 there for every callee (`fncall2(&fncall1, &add1, 41)` gave 0, 42
-everywhere else). Pinned by `tests/tcyr/codegen/cx_backend_parity.tcyr`.
-⚠ **Before 6.7.6 the x86_64 SysV `fncall8` body (Linux, macOS, agnos) passed arguments 7
-and 8 in C's order**, while a cyrius callee reads its LAST argument at `[rsp]`: an
-address-taken `&fncall8` handed a cyrius callee 7 and 8 swapped (`12345687` for `1..8`;
-a direct `fncall8(..)` was right, the compiler marshals it). It now passes them in
-cyrius's order, as a direct call does; an 8-argument C function on x86_64 therefore needs a
-shim, as one with 7+ arguments on aarch64 always has (`docs/ffi/fncall-abi.md`). Pinned by
-`tests/tcyr/crossos/fncall_stack_args.tcyr`.
+**The address of a fn that nothing defines is 0.** `--allow-undef` builds a program that calls a fn no file defines. The call
+stops the program, and `&f` below that call is 0 on x86_64, aarch64 and riscv64, `--pie` and `shared;` included. So
+`if (p != 0) { callptr(p, 1); }` leaves it alone. An `object;` leaves the name to the linker, with the option and without. cx
+refuses the program.
+
+**`fncall0` .. `fncall8`** of `lib/fnptr.cyr` are the older spelling, `fncall2(&add, 20, 22)`. The call compiles to what
+`callptr` compiles to, but the include is still required. The library's own code runs only when `fncallN` itself is called
+through a pointer, `fncall2(&fncall1, &add1, 41)`. For a C callee with seven or more arguments see
+[fncall-abi.md](../ffi/fncall-abi.md).
 
 ## Closures
 
-A closure literal `|params| body` is an anonymous function; its value is a
-function pointer, so you call it the same way — `callptr` or `fncallN`:
+A closure literal `|params| body` is a fn without a name. Its value is called as a fn pointer is, with `callptr` or
+`fncallN`:
 
 ```
-fn run() {                           # inside a function …
-    var add = |a, b| a + b;          # body is an expression …
-    var dbl = |x| { var y = x * 2; return y; };   # … or a { block }
-    var ans = || 42;                 # zero-param thunk (`||`)
-    var r = callptr(add, 40, 2);     # 42  (or fncall2(add, 40, 2))
+fn run() {
+    var add = |a, b| a + b;          # the body is an expression ..
+    var dbl = |x| { var y = x * 2; return y; };   # .. or a { block } with a `return`
+    var ans = || 42;                 # no parameters
+    var r = callptr(add, 40, 2);     # 42
 }
 
-var g_dbl = |x| { var y = x * 2; return y; };     # … or as a top-level `var`
+var g_dbl = |x| { var y = x * 2; return y; };     # at top level too
 ```
 
-The body may be a single expression or a `{ … }` block (with `return`).
+- **The parameters are untyped words.** A type is refused at its `:` (``a closure's parameters are untyped — drop `: T` ``),
+  and so are a default (`a closure's parameters take no defaults`) and one name twice, `_` included
+  (`parameter 'y' is declared twice`).
+- **What the body declares is its own**: a parameter, a `var`, a local `const`, a loop variable, each name of
+  `var a, b = f();`. It may have the name of a variable or a const of the enclosing fn. A name is bound after its
+  initializer, so `var a = a + n;` reads the enclosing `a`, and so do `for (var a = a; ..)`, the start of `for i in i..5` and
+  the collection of `for x in x`. The end of a range reads the loop variable.
 
-A closure's parameters are untyped words (it is called through `fncallN` / `callptr`): a
-type on one is refused at its `:`, once per parameter — `|m: i64| m + 1` is ``a closure's
-parameters are untyped — drop `: T` ``, as `|a, b = 1|` is `a closure's parameters take no
-defaults`. Through 6.7.13 a type there was `expected unknown, got ':'`, then the type parsed as
-the body (`undefined variable 'i64'`), and a nested literal beside an enclosing `m` was
-refused for a capture of it as well (6.7.14). Two parameters of one name (`|y, y|`, `|_, _|`) are
-`parameter 'y' is declared twice` (6.8.4; see *Functions*).
+### Capture by value
 
-A closure literal is also a legal top-level initializer, including the `{ block }`
-form. Call it with `fncallN` or `callptr`, inside a function or at top level: since
-6.6.16 an indirect call in top-level code brings its own small stack frame, so it
-dispatches a capturing closure exactly as it does inside a function. ⚠ **Before 6.6.16
-a top-level `fncallN` on a capturing closure that a function had built and returned
-(or stored in a global, or passed through memory) crashed** (SIGSEGV; 0xC0000005 on
-Windows; on the cx target every top-level `fncallN` returned 0), and a top-level
-`callptr` did not compile. The usual workaround, calling it from inside a function,
-is no longer needed. Pinned by `tests/tcyr/crossos/closure_escape_dispatch.tcyr` and
-`tests/gates/codegen/toplevel_indirect_call.sh`. ⚠ **Before 6.6.6 a block-bodied closure in
-a top-level `var` declared before the first top-level statement silently dropped the
-rest of the program**: the declaration was skipped to its first `;`, which the
-closure body contains, so both parser passes stopped inside the body and nothing
-below it was compiled. Nothing warned, and the program exited with the closure's
-address. Fixed in 6.6.6; pinned by `tests/tcyr/crossos/toplevel_block_closure.tcyr`.
-
-Parameters and any locals declared inside the closure are its own; the
-enclosing function's locals are untouched (so a closure declared after a local
-doesn't clobber it). That holds for every name the body declares: a `var`, a local
-`const`, a `for … in` variable (for the loop only) and each name of a destructure
-`var a, b = f();`. Each may have the name of a const of the enclosing function (6.8.2: with
-`const y = 7; var g = |y| y + 1;` in an inner block the parameter read 7, a `var y` in the closure
-was "already declared in this scope", and the closure's own `const` stayed declared after it). A range's start bound and a collection are read before the loop
-variable is bound, so `for i in i..5` and `for x in x` read (and capture) the enclosing
-`i` / `x`; a range's end bound reads the loop variable. A `var` binds its name after its
-initializer, and a destructure its names after its right-hand side, so `var a = a + n;`,
-`var a: i64 = a + n;`, a classic `for (var a = a; ..)` header and `var a, b = f(a);` read (and
-capture) the enclosing `a`; after the declaration `a` is the closure's own.
-⚠ Before 6.7.11 a `for … in` variable, a local `const` and a destructure's second or
-third name were taken for a read of the enclosing local of that name: the closure was
-refused without lib/alloc.cyr, or carried a heap copy it never read. ⚠ Through 6.7.12 the
-opposite held for a `var` and a destructure's first name: the initializer's read of the
-enclosing name was dropped, so it read a GLOBAL of that name silently (`var a = a + 1;` gave
-the global's value + 1) or was refused `undefined variable 'a'`; now it is a capture (which
-needs lib/alloc.cyr, as any capture does). A nested closure literal's parameters are its own
-too: in `|n| { var g = |m| m + 1; .. }` the `m` is `g`'s parameter, never a read of an
-enclosing `m` (a nested body's other names are still captured through every level). ⚠ Through
-6.7.12 the outer closure captured the enclosing `m` there: refused without lib/alloc.cyr, or a
-heap copy it never read. Pinned by
-`tests/gates/frontend/closure_declared_names_not_captured.sh`.
-
-**Lexical capture by value (v6.3.8).** A closure body may reference a variable
-from the enclosing scope (a *free variable*). Each such variable is captured
-**by value** at the point the closure is constructed — copied into a small
-heap environment object `[fn_ptr, cap0, cap1, …]`. The closure value is an
-**opaque handle** to that object, and `callptr` / `fncallN` recognise it and
-dispatch it (load the real code address from the object, pass the object itself
-as a hidden trailing argument), so call sites look identical to the
-non-capturing case:
+A closure's body may read a variable of the enclosing fn. The closure takes a copy of its value where the literal stands:
 
 ```
 fn run(): i64 {
     var base = 40;
-    var f = |x| base + x;            # captures `base` by value
+    var f = |x| base + x;            # takes base's value, 40
+    base = 0;
     return callptr(f, 2);            # 42
 }
 ```
 
-A non-capturing closure stays a bare function pointer (no allocation); only
-closures that actually read an enclosing local build an environment object.
-
-**The handle is opaque — do not do arithmetic on it, dereference it, or print
-it as an address (v6.5.17).** It is the environment pointer with its top bit
-set (flipped in a `kernel;` image that is an ELF or a flat image, see
-[Kernel Mode](#kernel-mode)), which is how any call site can tell a closure from a plain function
-pointer *at run time* rather than from the type of the variable it happens to be
-sitting in. That is what makes a capturing closure keep working after it leaves
-the `var` it was built in — passed to another function, returned, stored in a
-global, or round-tripped through `store64`/`load64`:
+- **A copy, not the variable.** A later change of the variable does not reach the closure, and the closure cannot write to
+  it. Two closures from one literal have two copies.
+- **It lives as long as you like.** Pass it on, return it, store it in a global or a `Vec`: every call site finds the copies.
 
 ```
-fn apply(f): i64 { return callptr(f, 1); }   # or fncall1(f, 1)
+fn apply(f): i64 { return callptr(f, 1); }
 fn make(n): i64 { var f = |x| n + x; return f; }
 
 fn run(): i64 {
@@ -6922,45 +6738,32 @@ fn run(): i64 {
 }
 ```
 
-Before v6.5.17 every one of those escapes segfaulted: the "is this a closure"
-decision was made at compile time from the declaring variable's type, and the
-value outlived that fact.
+- **The value is a handle.** A closure that captures nothing is a plain fn pointer and allocates nothing. One that captures
+  is a pointer to a heap object `[fn, copy0, copy1, ..]` with its top bit changed, which is how a call tells the two apart
+  ([Kernel Mode](#kernel-mode)). Do not do arithmetic on it, read through it, or print it as an address.
+- **Closures nest.** An inner closure reads what the outer one has: its parameters, its locals, and what the outer one takes
+  from the fn, at any depth.
 
-Capture is **by value**: the closure sees the value the variable held at
-construction. Mutating the original afterward does not change what the closure
-returns, and the closure cannot write back to the enclosing variable. Two
-closures built from the same literal have independent environments.
-In the body a captured name is the enclosing variable wherever it stands, whatever global has the same name, and a generic
-takes `T` from it as from the variable (6.8.5). ⚠ Through 6.8.4 an argument could be taken for the global: `|x| v3(s)` with
-an enclosing `var s = alloc(24);` and a `var s = K3 { 9, 9, 9 };` at top level passed the global struct's address, with no
-message; and `gx(b)` with `fn gx<T>(b: Bx<T>)` and a captured `b: Bx<i32>` was refused as of another struct type. A static
-array (one over the frame's budget) that the body declares over a captured name is the array until its block closes (6.8.5;
-through 6.8.4 `&s` there was the captured word, and a write through it ran past that). Pinned by
-`tests/gates/frontend/closure_capture_hides_global.sh` and `tests/gates/frontend/closure_declared_names_not_captured.sh`.
-A narrow scalar local (`i8` .. `i32`, `u8` .. `u32`) is captured as its value — sign-extended for a signed type,
-zero-extended for an unsigned one — exactly as reading it in its own fn gives it, in a nested closure too. ⚠ Through
-6.7.12 the copy took the local's whole 8-byte slot: a captured `i8` holding -3 read 253 (65533 / 4294967293 at 16 /
-32 bits) on every target, and a positive one could read stale upper bytes (on aarch64 / cx: -249 for 7). A narrow
-parameter is captured as its value too (6.7.16, D72; through 6.7.15 it held the caller's whole word, which the capture
-copied: `y: u8` given `0x1FF` captured 511). The closure's copy is read at the variable's width, so a write at that width
-through its address — `*(&n) = 300` (a byte: n reads 44), `*(&w) += 5`, `&n` into a `*i8` — is what the copy then
-holds, as in the fn (6.7.19; through 6.7.18 `*(&n) = 300` stored 300 and a byte store through `&n` kept the old upper
-bytes). Pinned by `tests/gates/frontend/closure_capture_narrow_scalar.sh`.
-A captured `f64` / `f32` local or parameter is that float in the closure body, as the variable is in its own fn:
-with `k: f64` captured, `k * x`, `x * k`, `k + x`, `k - x`, `k / x` are float operations, `k < x` a float comparison,
-`var y = k;` declares an f64, `-k` a float negation, `var h: f32 = k;` rounds, and `*(&k)` is k (6.7.16's D70); a
-nested closure's capture of it as well, and the same at f32. A closure's parameters are untyped words, so `k * x` with
-`x` one of them warns *f64 arithmetic with a non-f64 right operand*, as `k * x` does in a fn with `x` untyped: bind
-`var xf: f64 = x;` first. ⚠ Through 6.7.18 the capture read as an untyped word: `k * x` multiplied the two bit
-patterns (3.0 × 0.25 gave 0x0, under *integer arithmetic with an f64 right operand*), `k < x` compared them as
-integers, and at f32 every form was silent (`k + x` of 3.0 and 0.1 gave about 4.7 × 10^37). Pinned by
-`tests/tcyr/crossos/closure_captured_float_operands.tcyr` and `tests/gates/diagnostics/f64_int_mix_warn.sh` (axis 21).
+```
+fn adder(a): i64 {
+    var f = |x| |y| a + x + y;
+    return callptr(callptr(f, 10), 2);   # a + 12
+}
+```
 
-**A captured struct over 8 bytes, an inline `Str` or a slice, named where a word is wanted, is refused** (6.8.5; the user's
-decision D4, 2026-12-25, and for the `Str` and the slice an agent default, a3): *'s' is the address of the closure's copy
-here - write `&s` for the address, or a field: `s.x`*. In the fn that declared `s` the name is its first word there, in the
-closure it was the address of the closure's copy: `100 - s` with `var s = K3 { 5, 6, 7 };` was 95 in the fn and 100 minus
-an address in the closure, with no message. `&s` and `s.x` mean the same in both, before 6.8.5 too.
+- **A copy has the variable's type.** An `i8` .. `u32` keeps its width and sign, also when the body writes through its
+  address. A captured `f64` or `f32` is a float: `k * x`, `k < x` and `-k` are float operations. A closure's parameter is an
+  untyped word, so `k * x` with a parameter `x` warns *f64 arithmetic with a non-f64 right operand*: bind `var xf: f64 = x;`
+  first. A field, a field store and a method work on a captured struct, and a bounded generic's captured value calls its
+  bound's method.
+- **The captured name hides a global of that name**, in the body and wherever it is passed.
+- **At top level there is nothing to capture.** A closure written there reads the program's globals themselves, and sees a
+  later change.
+
+**A struct over 8 bytes, an inline `Str` and a slice need a `&` or a field** (6.8.5). In the fn that declares `s`, its bare
+name where a word is wanted is its first word. In a closure it would be the address of the copy, so it is refused: *'s' is
+the address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. `&s` and `s.x` mean the same in
+both.
 
 ```
 struct K3 { x; y; z; }
@@ -6972,78 +6775,31 @@ fn run(): i64 {
 }
 ```
 
-A word is wanted by an operator (`100 - s`, `5 == s`, `load64(8 + s)`), a condition, a parameter with no type (`rd(s)`,
-`vec_push(v, s)`, a closure's) and a callee held in a variable (`callptr(fp, s)`). A `Str` and a slice also go into a
-variable (`n = s;`, `var n: i64 = s;`, a slice's `var q = s;`), a global, a field, an array's element, `store64(&b, s)`, a
-tuple's element, a variant's payload (`Ok(s)`) and a branch of an `if` value, and are refused there. Where the struct is
-wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`, `var p: *S = s;`, an inline `Str` where a
-`Str` is, a slice into a slice, an operator fn's operand, a method, `match`. A captured array, a `u128` and a struct of 8
-bytes or less are their word, as in the fn. A closure returns one word, and for such a struct `return s;` and `|x| s` give
-the address of the closure's copy, which lives as long as the closure (in a fn with no return type `return s;` gives the
-first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call; one that has more than 8
-bytes at every `T`, `Bx<T>` with a `T` and an i64 in it, is refused where the generic is written, called or not. Pinned by
-`tests/gates/frontend/closure_captured_struct_word.sh` and `tests/tcyr/crossos/closure_captured_struct_word.tcyr`.
+A word is wanted by an operator, a condition, a parameter with no type and a callee held in a variable; for a `Str` and a
+slice also by an untyped or an integer variable, a global, a field, an element, a tuple's element, a variant's payload and a
+branch of an if-expression. Where the struct is wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`,
+an operator fn, a method, `match`. A captured array, a `u128` and a struct of 8 bytes or less are their word, as in the fn. A
+closure returns one word: for such a struct `return s;` gives the address of the copy, which lives as long as the closure. In
+a generic fn a struct with a `T` in it is judged at the `T` of each call.
 
-Because the environment is heap-allocated, a translation unit that constructs a
-capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
-the closure is built. (A non-capturing closure needs neither.)
+**Memory.** A program that makes a capturing closure includes `lib/alloc.cyr`; the first one starts the heap. Where `alloc`
+has no memory the program stops: *out of memory: a closure's environment* on stderr, exit code 70 (6.8.5). A Future of an
+`async fn` stops it the same way (*out of memory: a Future's object*). So there is nothing to test for. A kernel image has
+no stderr and no exit: its core halts. A UEFI application returns 70 to the firmware.
 
-**Where `alloc` has no memory for the environment the program stops** (6.8.5; the user's decision D5, 2026-12-25): it
-writes `out of memory: a closure's environment` to stderr and exits with code 70, as an arena that is full does under
-`ARENA_FULL_ABORT`. A Future an `async fn` makes stops it the same way (`out of memory: a Future's object`). ⚠ Through
-6.8.4 the first store went through `alloc`'s 0: a crash with nothing said, and a kernel image wrote to address 0 and went
-on. Neither value is ever 0, so there is nothing to test for in the program. A kernel image has no stderr and no exit: its
-core halts there; a UEFI application returns 70 to the firmware. The compiler brings the message and the exit itself, and
-only into a program that makes a capturing closure or a Future. Pinned by
-`tests/gates/frontend/future_closure_no_memory_stops.sh` and `tests/tcyr/crossos/closure_no_memory_stops.tcyr`.
+**A capturing closure has at most five parameters, and three on Windows.** Its handle takes one register more. More is an
+error at the literal.
 
-**Limitations.** A capturing closure takes at most **five** parameters on
-Linux/macOS (x86_64, aarch64, riscv64) and **three** on Windows — the hidden
-environment argument occupies the next argument register, and it is a compile
-error to declare more. A capturing closure with eight arguments cannot be
-called through `fncall8` (there is no `fncall9` for the environment to ride in);
-use `callptr`, which has no arity ladder. `fncallN` and `callptr` dispatch
-closures the same way at **top level** as inside a function (since 6.6.16; before
-that a top-level `fncallN` on a capturing closure crashed).
+<a id="constants-and-const-fn-672"></a>
 
-**Nested closures capture through every enclosing level (6.6.17).** A closure written inside
-another closure may read the inner closure's own locals, the outer closure's params and
-locals, and the enclosing function's locals and params — at any depth. Each level captures by
-value at its own construction: the outer closure captures what any closure nested in it reads,
-and the inner closure copies that captured value out of the outer one's environment when it is
-built.
-
-```
-fn adder(a): i64 {
-    var f = |x| |y| a + x + y;       # curried: the inner closure reads `a` and `x`
-    return callptr(callptr(f, 10), 2);   # a + 12
-}
-```
-
-⚠ Before 6.6.17 this did not compile: the inner closure's reference to an enclosing
-function's variable was refused `undefined variable`, and an outer capturing closure that merely
-contained a nested closure lost its own captures after it (refused the same way). Pinned by
-`tests/tcyr/crossos/closure_nested_capture.tcyr`.
-
-A captured name is the variable it captures for `.field`, a field store and `.m()` too (6.7.16): on an
-untyped capture each is refused as on the untyped local — *no struct type in scope for 'x'* in the field,
-assignment or method wording, *SIMD vector has no named fields* for a captured vector, nothing more after
-a refused annotation — and a bounded generic's captured receiver calls its bound's impl at a scalar `T`
-(`fn g<T: Show>(v: T) { var f = || v.show(); .. }` at `T = i64`, and `self` captured in a trait default
-instantiated for `i64`). Through 6.7.15 each was *undefined variable 'x'*, valid or not. A global of the
-same name does not reach past the capture (6.7.16, the user's D96, 2026-10-20): `var x = 5; |k| x.a + k`
-beside a struct global `var x = Q { 7, 8 };` is refused *no struct type in scope for 'x'*, as the same
-line is outside the closure — through 6.7.15 it read the GLOBAL's `x.a` (and a field store or `x.m()` the
-global), while `x` alone in the same closure was the capture.
-
-## Constants and `const fn` (6.7.2)
+## Constants and `const fn`
 
 ```
 const LIMIT = 7;                  # an integer
 const PI = 3.14159;               # an f64
 const GAIN: f32 = 0.99;           # an f32 (6.7.23): the one annotation a const takes
 const NAME = "cyrius";            # a string
-const BUF = LIMIT * 64;           # from other consts (in any order)
+const BUF = LIMIT * 64;           # from other consts, in any order
 
 const fn fib(n) {                 # runs at compile time in a const context
     var a = 0;
@@ -7059,75 +6815,54 @@ enum Op { ADD = 1; MUL = fib(7); }
 fn f(v): i64 {
     const SCALE = 3;              # a local const: visible to the rest of its block
     switch (v) { case fib(5): return 1; default: return 0; }
-    return v * SCALE + fib(3);    # fib(3) here is an ordinary RUNTIME call
+    return v * SCALE + fib(3);    # fib(3) here is an ordinary call at run time
 }
 ```
 
-- **A `const` has no storage.** Every use is its value — an integer folds like an enum
-  constant, on either side of an operator (6.7.14: `2 * N`, `1 + N` and `2 + N * 3` were a
-  run-time multiply / add where `N * 2` folded; the values never differed), an f64 is its float literal, a string is its literal (passed where a `Str` is
-  expected it is wrapped like the literal). `N = ..`, `N += ..` and `&N` are refused by name
-  (a `for` step included, 6.7.3), and so is a field of it, `N.x = ..` or `N.x`, in code and in a
-  const context alike (6.7.14: it was blamed on a missing struct declaration), a method call
-  on it, `N.m(..)` / `N.m<T>(..)` ("const 'N' has no methods", 6.7.15), and a subscript, `N[i]` /
-  `N[i] = ..` ("cannot subscript const 'N' - a const has no storage", 6.7.16: a local const said
-  "undefined variable", a const context "expected ';'"). A statement that
-  only names it (`N;`, `N + 1;`, a `for` step `N`) assigns nothing: it is the syntax error any
-  name gets there, `expected '='` (6.7.14; it said "cannot assign to const 'N'").
-  Its type is its value's (`const H = 1.5;` is an f64), and it takes one annotation, **`: f32` (6.7.23, the user's
-  decision, 2026-12-19)**: `const K: f32 = 0.99;` is an f32 wherever it is read, its literal rounded once from its
-  digits, an f64 value rounded, an integer keeping its bits with the warning a `var` gives. So is a const computed from
-  f32s, `const K2 = K * 2.0;`. Any other annotation is refused (`const N: i32 = 5;`, `const D: f64 = 0.5;`).
-- **Top level and inside fns.** Top-level consts are found by one pre-scan, so they may be used
-  above their declaration and in any order (a const defined in terms of itself is refused);
-  `pub` / `private` apply as to any declaration, and one top-level name is a const or a global,
-  never both, on either side of the first top-level statement, for each name of a destructure too, and whichever file
-  has the const, a `private` one included (6.8.2: `const y = 7; q = 2; var y = 2;` compiled, and a `case y:` still
-  matched 7). A const and an **enum constant** of one name are allowed, and the last definition wins
-  (§ *Declaring a global twice*, 6.8.2).
-- **A local const** is visible to the rest of its block like a `var`, and a closure reads it by name. A const and a
-  variable of one name in one scope are refused, in either order: a `var`, a parameter and, since 6.8.2, a `stack var`,
-  a destructure's names and a `var` above the const in a top-level block. In an inner block a `var`, a destructure's name
-  or a loop variable hides the const, and so does any name a closure declares; a const context there says *'y' is a
-  variable* (6.8.2: in a top-level block the inner `var` was ignored and `y` read the const, and a `case y:` in a
-  closure, or under a block's `var y`, read the const the variable hides).
-- **Const contexts** take any integer const expression — literals, consts, enum constants,
-  `sizeof`, `const fn` calls, arithmetic: a const's value, an array size (top level and in a fn,
-  bare or element-typed), `#assert` (any expression since 6.7.2, `&&` / `||` included), a
-  `case` label, an enum value. Anything else — a variable, an ordinary fn's call — is refused
-  by name. A `const fn` call there is a call like any other (6.7.11): another file's `private`
-  const fn is refused at the call (`'pk' is private to its file`), and a `#deprecated` one warns
-  once per call site — before 6.7.11 every const context ran both silently. That holds where the
-  evaluator never runs the call too (6.7.14): `1 || pk()`, `0 && pk()` and an if-expression's
-  untaken arm are refused (they built), as the run-time `var X = 1 || pk();` always was. ⚠ An enum value, a top-level array size and the array size of a struct's or a union's field are read in pass 1, in
-  source order: a `const fn` they call must be declared above them (a top-level const need not be), and a name that is a
-  const and, further down, an enum constant still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E {
-  ZQ = 3; }`, `DD` is 7 and `ZQ` 3, and `struct S { a: i64[ZQ]; }` in `D`'s place has 7 elements. So does a const such a
-  value reads (`const Y = ZQ;` named in `D` is 7).
-- **A `const fn` runs at compile time only in a const context**; everywhere else it is an
-  ordinary runtime call, so the disassembly shows the call you wrote (user decision,
-  2026-10-07). Its body is the pure subset, **checked at the definition, called or not**:
-  integer, f64 and (6.7.23) f32 arithmetic, comparisons, `&&` / `||`, shifts with the runtime's semantics
-  (`>>` logical, `>>>` arithmetic), locals (`var x = ..;`, typed `i64` / `i32` / `i16` / `i8` /
-  `f64` / `f32` (6.7.23), a narrow one narrowing as at run time), local consts, assignment and `OP=`, if / elif
-  / else, while, `loop` and `do … while` (6.7.5), `for (..; ..; ..)`, `for i in a..b`, return,
-  break, continue, calls of const fns (recursion included), the exact f64 builtins
-  (`f64_add`..`f64_div`, `f64_from`,
-  `f64_to`, `f64_eq` / `lt` / `gt` / `le` / `ge`, `f64_neg`, `f64_abs`, `f64_floor`,
-  `f64_ceil`, `f64_trunc`). Not: memory (`load64`, arrays, `&x`, fields — `a.x` is refused
-  naming the rule, 6.7.14, and a subscript `a[i]` too, 6.7.15), syscalls, globals, an ordinary
-  fn's call or a method call (`a.m(..)`, refused naming the rule, 6.7.15; `a.m<T>(..)` too, 6.7.16), a transcendental
-  builtin, a generic const fn.
-- **The same answer as run time.** Typing is the runtime's: an operator takes its f64 form when
-  its LEFT operand is f64 (its f32 form when it is f32, a literal beside an f32 being one, 6.7.23), and an integer
-  right operand contributes its bits. Such a mix warns as the same line in a fn does (6.7.23: `const A = 1.5 * 2;` was 1.5e-323,
-  the bits 3, in silence). f64 is computed
-  by an integer-only IEEE-754 implementation (the bootstrap compiler has no float), bit-exact
-  with x86-64, AArch64 and RISC-V — round to nearest even, subnormals, infinities, signed zeros. A NaN
-  is refused (its bits differ between targets), as are division by zero, an f64 out of the
-  i64 range in `f64_to`, more than 10,000,000 steps, and calls nested deeper than 2,000.
+- **A `const` has no storage.** Every use is its value: an integer folds as an enum constant does, an f64 is its float
+  literal, a string is its literal (passed where a `Str` is expected, it is wrapped as the literal is). `N = ..`, `N += ..`,
+  `&N`, `N.x`, `N.m(..)` and `N[i]` are refused by name.
+- **Its type is its value's**: `const H = 1.5;` is an f64. `: f32` is the one annotation: `const K: f32 = 0.99;` is an f32
+  wherever it is read, its literal rounded once from its digits, an f64 value rounded, an integer keeping its bits with the
+  warning that a `var` gives. A const computed from f32s is one too, `const K2 = K * 2.0;`.
+- **At top level** a const may be used above its declaration. One defined in terms of itself is refused. `private` and
+  `public` apply as to any declaration. One name is a const or a global, never both, on either side of the first top-level
+  statement, for each name of a destructure too, and in whichever file the const stands, a `private` one included. A const
+  and an enum constant may share a name: the last definition wins (*Declaring a global twice*, below).
+- **In a fn** a const is visible to the rest of its block, as a `var` is, and a closure reads it by name. A const and a
+  variable of one name in one scope are refused, in either order. In an inner block a `var`, a destructure's name or a loop
+  variable hides the const, and so does any name that a closure declares; a const context there says *'y' is a variable*.
 
-## Booleans: `bool`, `true`, `false`, `!` (6.7.3)
+**A const context** takes any integer const expression: literals, consts, enum constants, `sizeof`, `offsetof`, calls of
+`const fn`s, arithmetic. The const contexts are a const's value, an array size, `#assert`, a `case` label, an enum value and
+an element of a global array's list. Anything else there, a variable or an ordinary fn's call, is refused by name, also where
+the evaluator would never reach it (`1 || ord(1)`). Another file's `private` const fn is refused at the call, and a
+`#deprecated` one warns once for each call.
+
+⚠ An enum value, a top-level array size and the array size of a struct's or a union's field are read in the order of the
+source: a `const fn` that they call stands above them (a top-level const need not). A name that is a const, and further down
+an enum constant, still reads as the const there: with `const ZQ = 7; enum D { DD = ZQ; } enum E { ZQ = 3; }`, `DD` is 7 and
+`ZQ` is 3.
+
+**A `const fn` runs at compile time only in a const context.** Everywhere else it is an ordinary call. Its body is checked at
+the definition, called or not, and may hold:
+
+- integer, f64 and f32 arithmetic, comparisons, `&&` / `||`, shifts (`>>` logical, `>>>` arithmetic, as at run time);
+- locals (`var x = ..;`, typed `i64` / `i32` / `i16` / `i8` / `f64` / `f32`, a narrow one narrowing as at run time), local
+  consts, assignment and `OP=`;
+- `if` / `elif` / `else`, `while`, `loop`, `do … while`, `for (..; ..; ..)`, `for i in a..b`, `return`, `break`, `continue`;
+- calls of const fns, recursion included, and the f64 builtins with an exact result: `f64_add` .. `f64_div`, `f64_from`,
+  `f64_to`, `f64_eq` / `lt` / `gt` / `le` / `ge`, `f64_neg`, `f64_abs`, `f64_floor`, `f64_ceil`, `f64_trunc`.
+
+Not: memory (`load64`, arrays, `&x`, a field, a subscript), a system call, a global, a call of an ordinary fn or a method,
+any other float builtin, and type parameters.
+
+**The answer is the one of run time.** An operator takes its f64 form when its left operand is f64, and an integer on the
+right gives its bits, with the warning that the same line gets in a fn. f64 is computed bit for bit as every target computes
+it. Refused, because the targets differ or because there is no answer: a NaN, a division by zero, an f64 outside the i64
+range in `f64_to`, more than 10,000,000 steps, and calls nested deeper than 2,000.
+
+## Booleans
 
 ```
 var ready: bool = false;          # true is 1, false is 0
@@ -7136,19 +6871,15 @@ var ok: bool = !failed && big;    # so are !, && and ||
 fn even(n): bool { return n % 2 == 0; }
 fn set(on: bool) { .. }
 
-var count = 10 + ready;           # a bool READS as the integer 0 or 1
+var count = 10 + ready;           # a bool reads as the integer 0 or 1
 ```
 
-`bool` is an 8-byte word (ADR-002 keeps `i64` the core: `sizeof(bool) == 8`) holding 0 or 1.
-`true` and `false` are reserved words.
+`bool` is an 8-byte word that holds 0 or 1. `true` and `false` are reserved words.
 
-**A write into a bool is checked** (the user's decision, 2026-10-07). A bool variable (local or
-global), field, parameter, fn return, multi-value-return element or const takes only a
-**boolean value**: `true` / `false`, a comparison (`==` `!=` `<` `>` `<=` `>=`, and the
-`f64_eq` / `f64_lt` / `f64_gt` / `f64_le` / `f64_ge` builtins), `!x`, `&&` / `||`, another bool
-(a bool variable, field, parameter, capture or const, a call to a `: bool` fn — directly or through
-`fncallN(&f, ..)` / `callptr(&f, ..)` with the callee written `&f`, 6.7.15), or any of these
-in parentheses. Everything else is refused by name — the literals `0` and `1` included:
+**A write into a bool is checked.** A bool variable, field, parameter, fn return, element of a multi-value return or const
+takes only a **boolean value**: `true` / `false`, a comparison (`==` `!=` `<` `>` `<=` `>=`, `f64_eq` / `f64_lt` / `f64_gt` /
+`f64_le` / `f64_ge`), `!x`, `&&` / `||`, another bool (a variable, a field, a call of a `: bool` fn, also through
+`callptr(&f, ..)`), or one of these in parentheses. The literals `0` and `1` are none:
 
 ```
 var b: bool = 1;      # error: cannot initialize bool 'b' with a value that is not a bool
@@ -7159,106 +6890,70 @@ set(1);               # error: cannot pass a value that is not a bool to bool pa
 fn g(): bool { return 1; }   # error: cannot return a value that is not a bool from bool fn 'g'
 ```
 
-Write `x != 0` to make a bool of an integer. Arithmetic over a bool is an integer, not a bool:
-`ok + 0`, `-ok`, `~ok` and `(a < b) + 1` are refused into a bool. An untyped variable stays an
-integer whatever initialised it (`var x = a < b;` then `var c: bool = x;` is refused) — inference
-would change what existing programs do. Raw memory is not checked: `store64(p, 7)` and `*p = 7`
-through a `*bool`, and `ret2`, write what they are given; a `*p` read is an integer. (`*(&b)` of a bool variable is
-b itself, read and checked as b is — 6.7.16, D70.)
+- Write `x != 0` to make a bool of an integer. Arithmetic over a bool is an integer: `ok + 0`, `-ok`, `~ok` and
+  `(a < b) + 1` are refused into a bool.
+- A variable with no type stays an integer whatever it was given: after `var x = a < b;`, `var c: bool = x;` is refused.
+- Raw memory is not checked: `store64(p, 7)`, and `*p = 7` through a `*bool`, write what they are given.
+- A condition (`if`, `while`, `&&`) takes any integer.
+- `CYRIUS_TYPE_CHECK=0` does not turn the check off.
 
-**A bool reads as the integer 0 or 1 everywhere** — `n + ok`, `ok * 4`, a bool passed to an
-`i64` parameter — and a condition (`if`, `while`, `&&`) still takes any integer.
+**`!e`** is 1 when `e`'s word is 0, else 0. It binds as the unary minus does: `!x + 1` is `(!x) + 1`. A float is tested by
+its bits, so `!(-0.0)` is 0, and the compiler warns: write `x == 0.0`.
 
-**`!e`** is 1 when `e`'s word is 0, else 0. It binds like unary minus — its operand is a factor,
-so `!x + 1` is `(!x) + 1` — and an `f64` operand is tested by its raw bits, as `if (x)` tests it
-(`!(-0.0)` is 0; since 6.7.20 a float operand warns, as a float condition does — write `x == 0.0`). ⚠ Until 6.7.3 the lexer silently DROPPED a lone `!`, so `!x` compiled as `x`
-(the dropped-bang lexer bug).
+**In a `fn g(): bool`** a bare `return;` is refused, running off the end returns `false`, and `return h(..);` must call a
+bool fn. **A const** is a bool when its value is (`const DEBUG = true;`, `const ON = !OFF;`), and every const context takes
+it as an integer, 0 or 1. The list of a `bool[N]` takes boolean elements. **`#derive(Serialize)`** writes JSON `true` /
+`false` and reads `true` as 1 and any other value as 0; `#derive(accessors)` gives a getter `: bool` and a setter that takes
+a `bool`.
 
-**`fn g(): bool`**: a bare `return;` in it is refused (it returns 0); running off the end
-returns `false`; a tail call `return h(..);` must call a bool fn. **Consts**: a const is a bool
-when its value is (`const DEBUG = true;`, `const ON = !OFF;`, a `: bool` const fn's result), and
-every const context takes it as 0 / 1 (`#assert`, case labels, enum values, array sizes). A
-`bool[N]` initializer list takes boolean elements — `true`, `false`, bool consts and, since 6.7.4
-(a list element is a const context), comparisons and `!`. **`#derive`**: Serialize writes
-JSON `true` / `false`; both decoders store 1 for `true` and 0 for any other value;
-`#derive(accessors)` gives a typed getter `: bool` and a setter `v: bool`.
-
-The checks are skipped under `cyrius lint`'s `--syntax-only` (a sibling file's names are unknown
-there) and are not switched off by `CYRIUS_TYPE_CHECK=0`. The refusals are pinned by
-`tests/gates/frontend/bool_checked.sh`; the runtime half by `tests/tcyr/crossos/bool_values.tcyr`.
-
-## The if-expression (6.7.4)
+## The if-expression
 
 ```
 var v = if (n > 0) { 1 } elif (n < 0) { 0 - 1 } else { 0 };
 var s = f(if (debug) { 2 } else { 1 }, x);
 return if (ok) { a } else { b };
-const MODE = if (DEBUG) { 3 } else { 1 };      # const contexts too
+const MODE = if (DEBUG) { 3 } else { 1 };      # in const contexts too
 var lim: i64[if (BIG) { 4096 } else { 64 }];
 ```
 
-An `if` that appears where an EXPRESSION is parsed is an if-expression: each branch holds **one
-expression** in braces — no statements, no `;` — and **`else` is required** (without it there is no
-value). Only the taken branch runs. At the **start of a statement** `if` is still the if statement,
-and a closure's `{ block }` body is statements as before.
-
-A branch that holds anything but its one expression is refused in a generic too, where the generic is written, called or
-not (6.8.4, the user's D7 of 2026-12-25): a `;`, more after the expression, an assignment, a statement, or nothing.
+An `if` where a value is expected is an if-expression. Each branch holds **one expression** in braces, with no statement and
+no `;`, and **`else` is required**. Only the branch that is taken runs. At the **start of a statement** `if` is the if
+statement. A branch that holds anything else is refused, in a generic where it is written, called or not:
 
 ```
 fn m<X>(x: X): i64 { var v = if (x.a == 1) { x.b ; } else { 2 }; return v; }
 # error: an if expression branch holds one expression, without ';' - an if statement runs statements
 ```
 
-Through 6.8.3 this compiled until something called `m` with a struct.
+**Every branch is of one kind**: an integer (pointers and bools included), an `f64`, an `f32`, or one struct type of 8 bytes
+or less, which the result keeps. Two kinds are refused by name: *if expression branches differ in type: an f64 here, an
+integer before it*. Also refused, whatever gives the value:
 
-**Every branch is the same kind** — an integer (pointers and bools included), an `f64`, an `f32`, or
-one struct type of 8 bytes or less, whose type the result keeps (so `var z: S = if ..`, struct
-arguments and operator overloads see it). Mixing kinds is refused by name (`if expression branches
-differ in type: an integer here, an f64 before it`), and so is a struct value over 8 bytes, a vector,
-a `u128` (a `u128` name, and since 6.7.6 a `u128` `+` / `-` result such as `{ b - 1 }`, which compiled
-and lost its high word) or a `: stack` pair — branch on a pointer (`&x`) instead. A whole dereference
-of a `*S` — `{ *p }`, `{ (*p) }`, `{ *gp() }`, `{ *(&t) }` — is a struct value of S like `{ t }` (6.7.13,
-6.7.10 decision 6): of 8 bytes or less it joins `{ *q }`, `{ s }` or a call returning S, the
-destination copying it, and over 8 bytes it is refused as `{ t }` is — branch on the pointer, `if (c)
-{ p } else { q }` (the user's decision D1 (a), 2026-10-15). Through 6.7.12 it was an integer: `var v: S
-= if (c) { *p } else { *q };` bound a handle to the word `*p` read (a crash at every size) and `{ *p }
-else { s }` was refused as two kinds. A whole dereference of a `*V` — `{ *pv }`, `{ (*pv) }`, `{ *gpv() }`, `{ *&v }`,
-`{ **ppv }` — is that vector (6.7.13's D34), so it is refused as `{ v }` is (since 6.7.14; through 6.7.13 it compiled
-to lane 0's word, with no diagnostic). A `u128` comparison
-(`{ b == c }`) is an integer, as everywhere. The result is a `bool` when every
-branch is boolean (6.7.3): `var b: bool = if (c) { x > 0 } else { false };`. ⚠ An untyped variable
-holding a float is an integer (ADR-002), so `if (c) { u } else { 2.5 }` with `var u = 1.5;` is a
-mix — declare it `: f64`. A branch `fncallN(&f, ..)` or `callptr(&f, ..)`, the callee written `&f`, is `f(..)`, wherever it stands
-(6.8.7; the user's decision D3, 2026-12-29): beside an integer a `mk` that returns a struct of 8 bytes is a mix, `if (c) {
-fncall1(&mk, 6) } else { 5 }` (write `fncall1(&mk, 6).a`), and a struct over 8 bytes or a vector is refused. Through 6.8.6
-the first gave the struct's word, 6, and two calls of a 16-byte struct crashed. A callee held in a variable is a word, for
-nobody knows its type. So is a vector refused that a closure captured, or that a method returns, `{ s.vv(5) }`
-(6.8.7; an address and a lane before). In a generic a branch of
-a `T` has the kind `T` gives it: `if (n) { x } else { 1.5 }` with `x: T` is an f64's (6.8.5,
-[Generic Functions](#generic-functions)). And an untyped `var t = if (c) { 1.5 } else { 2.5 };` stays untyped (as
-`var t = 1.5;` does); write `var t: f64 = ..`.
+- a struct over 8 bytes, a vector, a `u128` and a slice: branch on a pointer, `if (c) { &a } else { &b }`;
+- a `: stack` pair: bind it first.
 
-It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call
-inside a branch is never a tail call, so deep recursion written as `return if (n == 0) {acc} else
-{loop(..)};` grows the stack where `if (n == 0) { return acc; } return loop(..);` does not.
+Some cases that are easy to miss:
 
-**In const contexts** (a const's value, a local const, an array size, `#assert`, a `case` label, an
-enum value, a `const fn` body, and — since 6.7.4 — every element of a global array initializer list)
-the compile-time evaluator runs the taken branch and only walks the others, so `if (N > 0) { 100 / N }
-else { 0 }` never divides by zero. There a string is its own kind: `const B = if (DEBUG) {"dbg"} else
-{"rel"};` is a string const, and a string mixed with an integer is refused. At run time a string
-literal is a pointer word, so `if (c) {"a"} else {0}` compiles. Every array-list element now goes
-through that evaluator: comparisons, `&&` / `||`, `!`, const fn calls and f64 const arithmetic are
-legal elements (a `bool[N]` list takes `{1 < 2, !false}`), and a non-constant one is refused in the
-const context's words. A kernel build bakes a constant-condition if-expression global.
+- A variable with no type that holds a float is an integer to the compiler, so `if (c) { u } else { 2.5 }` with
+  `var u = 1.5;` is a mix. Declare it `: f64`. And `var t = if (c) { 1.5 } else { 2.5 };` has no type either, as
+  `var t = 1.5;` has none.
+- `callptr(&f, ..)` in a branch has f's type: beside an integer, a struct that it returns is a mix. Write
+  `callptr(&mk, 6).a`. A callee held in a variable gives a word.
+- The result is a `bool` when every branch is boolean: `var b: bool = if (c) { x > 0 } else { false };`.
+- In a generic, a branch of type `T` has the kind that `T` gives it ([Generic Functions](#generic-functions)).
 
-The refusals are pinned by `tests/gates/frontend/if_expr_checked.sh`; the runtime half by
-`tests/tcyr/crossos/if_expr_values.tcyr`.
+It is a **factor**: `if (c) {a} else {b} + 1` is `(if ..) + 1`, and `-if ..` negates it. A call inside a branch is never a
+tail call: `return if (n == 0) {acc} else {loop(..)};` needs stack for each level, and
+`if (n == 0) { return acc; } return loop(..);` does not.
+
+**In a const context** the evaluator runs the branch that is taken and only checks the other, so
+`if (N > 0) { 100 / N } else { 0 }` never divides by zero. A string is a kind of its own there:
+`const B = if (DEBUG) {"dbg"} else {"rel"};` is a string const, and `if (c) {"a"} else {0}` is refused. At run time a string
+literal is a pointer, so the same line compiles.
 
 ## Generic Functions
 
-A function may be parameterized over a type with `<T>`:
+A fn may take a type as a parameter, `<T>`:
 
 ```
 fn id<T>(x: T): T { return x; }
@@ -7268,95 +6963,11 @@ fn run(): i64 {
 }
 ```
 
-The type parameter `T` may appear in parameter types (`x: T`), the return type
-(`: T`), and inside the body (`var y: T`, `sizeof(T)`, `slice<T>`). In the whole declaration it hides a
-struct, union or enum of its name, so a program's own `struct T` changes no library's `fn id<T>` (6.7.23;
-through 6.7.22 the signature read the struct, and a call crashed or was refused). A type parameter may shadow a builtin
-type's name too (`fn g<i32>(x: i32)`, `<u8>`, `<f64>`, `<cstring>`, `<Result>`, a vector): inside the generic the name
-means the parameter, signature included, and an `#inline` body replayed there keeps the builtin (6.8.0; through 6.7.24
-the signature read the builtin: a struct bound to it crashed or was refused, and a wider scalar bound was cut to the
-builtin's width — `fn g<u8>(x: u8)` at `g<i64>(300)` read 44, a `*u8` parameter stepped bytes). At a call,
-the concrete type is **inferred** from the argument in the parameter `T` types —
-the first such parameter, wherever it sits (`fn g<T>(n, p: T)` infers `T` from
-`g(2, p)`'s `p`). A struct argument — a struct local or by-value struct
-parameter, a struct global, a call returning a struct (a generic call at the instance
-it reaches, 6.7.11: `g(id(p))`, `g(mk1(p))` bind `Pt` and `Box<Pt>`) — binds `T` to that struct
-on every call path (an expression, `var r = g(p)`, `r = g(p);`, `b.v = g(p);`,
-`return g(p);`, an argument, a struct receive), exactly as the explicit
-`g<Pt>(p)` does (6.6.10; before that only an inlined body inferred a struct, and
-every other path ran the i64 base). A struct-typed **field** and a **method** declared to return
-a struct are whole struct values too, and bind `T` as a struct local or a free call does — on every
-receiver head the method arm takes and every call path: `g(w.p)` (`p: P2`), a nested `g(w.v.p)`, one
-through a pointer `g(pw.p)`, `g(mk().p)`, `g((*pw).p)`, `g(b.mp2())`, a chain's method `g(w.gp().m())`,
-a generic method's `: U` at what its argument binds (`g(b.idv(q))`), a `Str` field (6.7.17, the user's
-D2, 2026-10-22: through 6.7.16 each ran the i64 base — `sizeof(T)` 8 for a 16-byte `P2` — and a body
-reading `v.b` was refused as having no i64 instance; a program passing such a value now calls the
-struct's instance, and a 9+ byte one at the top level is refused "call it inside a fn" as `g(q)` of a
-struct global is). A generic method's `: *Box<T>`, its `: *T` at a scalar and its `: Box<T>` at a float or a narrow
-integer bind what they are at the call (6.8.6): with `fn m<T>(self, b: *Box<T>): *Box<T>`, `gx(o.m(&b))` binds what `gx(&b)`
-does, and `rd(o.mp(&n))` with `n: i32` and `fn mp<T>(self, p: *T): *T` reads 4 bytes; through 6.8.5 the first ran the i64
-base, the second read 8, and `gx(o.mk(1.5))` was refused. Given to a function that is
-no generic, `o.m(&b)` is judged as `&b` is: with a `b: Box<P2>` it is refused for a `*Box<i64>` or a plain `*Box` (6.8.6; it
-was taken through 6.8.5). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
-`T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
-it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
-or not). A call through `&f` binds what the call by name does, through an `x: T`, a `p: *T`, a `pp: **T` and a struct that
-carries `T`: `g(callptr(&mk))` and `g(fncall1(&mk2, 5))` are `g(mk())` and `g(mk2(5))` (6.8.7; through 6.8.6 each ran the
-i64 base, or was refused where a struct carries `T`). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no
-type, `i64`, an unsigned type or `bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
-`g(p.x + p.y)` and `g(p + 1)` infer `i64` (through a `p: *T`, a typed pointer plus or
-minus `n` is still that pointer — below; and where the operator gives a struct over 8 bytes, `g(p + q)` is refused since
-6.8.7, for its parameter is an integer: write `g<Pt>(p + q)`), and through an `x: T` parameter so does
-every POINTER — a `pp: *Pt` parameter, a `var q: *Pt` local, `&p`, a `*Pt` global,
-field, call or method (6.7.14; through 6.7.13 a `var q: *Pt` local bound `Pt` here, against
-this rule). Parentheses around the WHOLE argument carry what they wrap — a scalar's type too:
-`g((h))` with `h: f64` is the `f64` instance, as `g(h)` is — and through an
-`x: T` a whole dereference of a `*Pt` is the struct value `Pt` — `g((p))`, `g(*q)`,
-`g((*q))` and, through a `p: *T`, `gsz((q))` / `gsz((&G))` call the `Pt` instance as the
-plain spelling does — and a closure's captured struct binds as the struct local it
-captures: `|| g(p)`, and `|| gsz(p)` through a `p: *T` (which passes the address of the
-capture's copy). The user's decision D12 (a), 2026-10-18: through 6.7.14 each ran the i64
-base (`sizeof(T)` 8; `g((h))` on the double's bits) and the captured `gsz(p)` was refused as not a pointer. A wrap
-carries what it wraps in a generic's own body too: `vb((x))` and `gx((b))` forward `T` as `vb(x)` / `gx(b)` do, and
-`var r = idp((&x));` types `r` as `idp(&x)` does (6.7.17; until then each was refused at the definition). A tuple literal
-(`g((p, 3))`) binds nothing. An **f64** argument — an `f64`
-local or parameter, an `f64` global, a float literal, a call returning `f64` (a
-generic one at its `f64` instance), and (6.7.16) a closure's captured `f64`, as the local it
-captures: `|| gid(h) * 2.0` (the user's D3, 2026-10-19; through 6.7.15 the capture ran the i64
-base on the double's bits), and (6.8.0, an agent default (a31)) a **field** declared `f64` — `g(v.x)` with
-`struct V { x: f64; }`, on every chain spelling: `p.x` through a `*V`, `G.x` of a global, `w.v.x` nested, `(v.x)`,
-`mk().x`, a carrier's `b.v` of a `Box<f64>`, a union's or tuple's `f64` — as `var t: f64 = v.x; g(t)` does, and a
-**method** declared `: f64` (or a generic method's `: T` at its `f64` instance) as its free call `P_m(&o)` does
-(through 6.7.24 each ran the i64 base: `ad(v.x, v.x)` with `x + x` added the doubles' bits, and a bound met
-`impl .. for i64`) — binds `T = f64` and calls the `f64` instance,
-exactly as `g<f64>(h)` does, and a `: T` return there is an `f64`: `gid(h) * 2.0`
-is a float multiply and `var v = gid(h);` declares an `f64` (6.7.9; before it the
-call ran the i64 base — `dbl(h)` with `x + x` added the double's bits — and its
-result was an untyped word, so `gid(h) * 2.0` multiplied the bits as integers with
-a warning; so did `gg<f64>(&q) * 2.0`, a `T` named only in the return). The same
-WHOLE-argument rule holds — `g(h * 2.0)` infers `i64`. An **f32** argument binds `T = f32`
-the same way (6.7.21, the user's decision D8, 2026-12-14) — an `f32` local, parameter or
-global, a closure's captured `f32`, a call at an `f32` instance (`g(g(f))`), and through a
-`p: *T` a `*f32` / `&f` — and calls the `f32` instance, exactly as `g<f32>(f)` does: its
-`x: T` / `var r: T` are `f32` slots (an `f64` value written into one rounds once, as into
-any `f32`; an integer constant warns), `x + x` is a single-precision add, `sizeof(T)` is 4,
-`Box<f32>`'s `T` field is 4 packed bytes, and a `: T` return carries binary32 in the
-register an `f64` return uses, typed `f32` at every call spelling — `var v = g(f);`, a
-destructure's `(T, i64)` element, an untyped global, and an if-expression branch's kind (an
-untyped `var` that receives the whole if-expression stays an integer, as with f64 branches).
-An `f64` value the instance returns as its `T` rounds once too, in every spelling:
-`return h;`, a tail-shaped `return fd(..);` into a `: f64` fn (never a tail call there), and a
-`(.., T, ..)` element of `return (a, b);`, of `ret2(a, b)` or of a forwarded multi-value call
-`return pairf(..);` whose callee returns an `f64` in that place. A float
-literal stays `f64`; a field declared `f32` (and a `: f32` method) binds `f32` as an `f64` one binds `f64` (6.8.0,
-a31; through 6.7.24 it inferred `i64`: `sizeof(T)` 8). Through
-6.7.20 `g<f32>(f)` was refused (*unknown type 'f32' as a type argument*) and `g(f)` ran
-the `i64` instance on the bits: **an existing `g(f)` with `f: f32` now runs the `f32`
-instance** — float math where it was integer math on the bit pattern. Since 6.7.23 a fn
-may be declared `: f32` itself (the user's D20), and returns it the same way.
-There is no per-type specialization syntax (the agent default a7, 6.7.21): a body that
-needs a different formula at each precision branches on `sizeof(T)`, which is a constant
-in each instance, each arm typed by `T` —
+`T` may stand in the parameters (`x: T`, `p: *T`, `b: Box<T>`), in the return type and in the body (`var y: T`, `sizeof(T)`,
+`slice<T>`). In the whole declaration it hides a struct, an enum or a builtin type of its name. A generic takes at most two
+type parameters. A method may be generic too, and is called as a method: `p.pick(q)`, `p.id<f64>(h)`.
+
+A body that needs another formula for another type asks for its size, which is a constant in each instance:
 
 ```
 fn scale<T>(x: T): T {
@@ -7367,489 +6978,119 @@ fn scale<T>(x: T): T {
 }
 ```
 
-A **generic method** binds its
-type parameters from its arguments exactly as its free spelling does: a struct
-argument (`p.pick(q)` calls `P_pick$Q`, as `P_pick(p, q)` does), an `f64` one
-(`p.id(h)` calls the `f64` instance, 6.7.9), a struct carrier (`p.cm(b)` with
-`b: Box<Pt>`), and a type parameter on `self` binds the receiver's struct
-(`fn me<V>(self: V)`: `p.me()` calls `P_me$P`) — on every call path, a chain
-`mk().pick(q)` and `var w = p.pick(q);` included (6.7.11; before it every binding
-but `f64` called the i64 base — the dead stub when the body uses the parameter as a
-struct, so `p.pick(q)` returned 0, and a carrier was refused as a different struct
-type). It takes explicit type arguments as its free spelling does: `p.id<f64>(h)`
-calls the `f64` instance, as `P_id<f64>(&p, h)` does, and `var a = p.id<f64>(h);`
-declares an `f64` — on a chain (`w.v.id<f64>(h)`), a `*P` receiver, as a statement, a
-struct receive or a struct `return`, and `p.pick<T>(t)` forwards `T` inside a generic
-(6.7.14, the user's decision D7 (a), 2026-10-16; before it the `<` was read as
-less-than: "unknown field 'id'" and "undefined variable 'f64'"). Wherever `x.m(..)` is
-a call, so is `x.m<..>(..)` (6.7.15): a multi-value destructure or re-assignment
-(`var a, b = p.mm<i64>(3);`), a tuple capture, a `: stack` pair's `?`, destructure and
-forward, the refusals of a pair bound to one name and of a multi-value call stored as a
-struct, a method declared to return a vector, a `*T` result forming a `dyn`, a top-level
-zone — through 6.7.14 those read the explicit spelling as no call ("multi-value
-destructure needs a call on the right-hand side"; `var v = p.rs<i64>(3)?;` crashed) — and through
-6.7.15 a fn whose only pair route was `p.rg<i64>(5)?` was one value to a caller above it (its `?` was read
-as a free call `rg<i64>(`), so `var v = fwd(w);` there kept the tag in silence; since 6.7.16 it is refused
-"bind both". And (6.7.16) wherever `x.m(..)` is a call, so is a method ending a chain on any receiver the method
-arm takes — `w.p.m(..)`, `w.p.m<..>(..)`, `w.gp().m(..)`, `mk().p.m(..)`, `(*pw).m(..)` — at
-every one of those lookaheads, each refusal worded as the single name's with the receiver as
-written (``bind it first: `var a, b = w.p.m2(..);` ``; it named `P_m2` with no hint). A method of an
-operator's result is one too (6.7.23): `(a + b).m(d)?` propagates a pair, `var t, v = (a + b).m(d);` binds both and
-one name is refused. And the order of the definitions decides none of it: a fn that forwards a pair through a generic
-(`return gen<Q>(q, d);`), a copied name or a generic struct's field is a pair to the callers above it as to those
-below, where through 6.7.22 their `?` crashed when another struct's method of the name returns one value. The
-explicit spelling's shape is `.m<..>(` where `m` is a generic method of the receiver's struct and **no field** of
-it: a field of that name still wins, so `p.n < k` (and `p.n < k >> (j)`) is a comparison. A bound is then met at `f64`: `gb(h)` with
-`fn gb<T: Show>` calls `impl Show for f64`'s method, and is refused without one, as
-`gb<f64>(h)` is — and it needs no `impl Show for i64` (6.7.11: without one, `gb(h)`,
-`gb<f64>(h)` and `p.bm(h)` were refused naming `i64`, or ran the dead stub). Any other
-argument infers `i64`, or the width a scalar-returning call declares (on every call path since 6.8.0, a31: through
-6.7.24 a generic whose body was not inlined ran the i64 base for it — `sz2(fi())` with `fn fi(): i32` 8 where the
-one-statement `szt(fi())` was 4 — and through a `p: *T` such a call binds `i64`) — and (6.8.0, a31) the width a
-field declares `i8` / `i16` / `i32` (or a method declared with one) binds: `sizeof(T)` of `g(v.y)` with `y: i32` is 4
-(8 through 6.7.24), and a `var r: T` there narrows as in `g<i32>(..)`. A bound is met at that width too: `gb(v.y)`
-(or `gb(o.mi())`, `gb(fi())` with `: i32`) needs `impl Show for i32` and calls it — through 6.7.24 `gb(v.y)`,
-`gb(o.mi())` and a `gb(fi())` whose body was not inlined ran `impl Show for i64` (which `gb<i64>(v.y)` keeps), while an
-inlined `gb(fi())` already called i32's impl, or was refused without one ("no struct type in scope"). A local of a
-narrow type still binds `i64` (6.3.9): `gb(t)` with `var t: i32` meets the bound at `i64`.
+### How a call finds `T`
 
-**Through a pointer parameter** (6.7.14). A `p: *T` parameter binds `T` to what its
-argument POINTS AT: a `*S` local, parameter (an untyped impl `self` included), closure
-capture or global, a field declared `*S` reached through a chain (`w.p`, `wp.p`,
-`G.p`, and since 6.7.17 through a method or a call head: `o.gw().p`), a call returning `*S` (a generic one at the instance it reaches: `gsz(gpi(gp))`
-with `fn gpi<T>(x: *T): *T`; since 6.7.17 a method `b.mpp()` too), and `&G` / `&l` of a struct, or of an array of structs,
-whose first element it points at (6.8.7; an `i64` before) — as a struct value already
-does (its address is passed, 6.6.20; since 6.7.17, D2, a struct field `gsz(w.s)` or method result `gsz(b.ms())` as well,
-which were refused "a struct value is no address") and as a `*Box<T>` carrier does. With
-`fn gsz<T>(x: *T): i64 { return sizeof(T); }`, `gsz(&gs)`, `gsz(gp)`, `gsz(w.p)` and
-`gsz(mkp())` call `gsz$S` (24 for a 24-byte `S`), exactly as `gsz<S>(&gs)` does, and a
-generic that uses `T` as a struct through the pointer (`return x.a;`) is called at the
-struct instead of being refused as its stub — inferred or forwarded (`fn fw<T>(x: *T) {
-return gsz(x); }`), and on a generic method (`o.pk(gp)`). The user's decision D8 (a),
-2026-10-16: through 6.7.13 only a `*S` LOCAL bound `S` — through `x: *T` and `x: T`
-alike — and every other spelling ran the i64 base (`sizeof(T)` 8, a `var y: T` one
-word, a `: *T` result an untyped pointer). `&p` of a pointer is a `**` and binds
-nothing here; any other argument infers as above. A pointer to a **scalar** binds that
-scalar the same way (6.7.15, the user's decision D11 (a), 2026-10-18): a `*i32` — a local,
-parameter, capture or global, a `: *i32` call, a field declared `*i32` — binds `i32`, a
-`*i8` / `*i16` theirs, a `*f64` `f64`, and `&x` of a signed narrow or `f64` local or global
-its own type, so `second(pa)` with `fn second<T>(p: *T): i64 { return *(p + 1); }` and
-`pa: *i32` calls `second$i32` and reads `pa[1]`, and `gd(&h)` with `h: f64` calls the `f64`
-instance (an `f64` result), exactly as `second<i32>(pa)` / `gd<f64>(&h)` do. Through 6.7.14
-they ran the i64 base: `sizeof(T)` 8, `p + 1` stepping 8 bytes and `*p` reading 8. A `*f32`
-binds `f32` (6.7.21, with D8 above). A pointee that is no type argument — `*u8` .. `*u64`,
-`*bool` — and `*i64` bind `i64`; through `x: T` no pointer binds. A typed pointer plus or minus `n` is still
-that pointer (6.7.15, the user's decision D23 A, 2026-10-18): through `p: *T`, `g(ps + 1)`,
-`g(1 + ps)`, `g((ps) - 1)`, `g(w.p + 1)` bind what `ps` / `w.p` point at, and a `*i32`'s
-`pa + 1` binds `i32` — through 6.7.14 each ran the i64 base (`p + 1` stepping 8 for a 24-byte
-`S`). `&s + n` is a byte pointer (6.7.11's D15) and binds nothing, nor does a distance
-`ps - qs` or a bitwise result (`ps + 1 & 3`). A whole dereference binds as the pointer it reads
-(6.8.0, an agent default (a23)): with `pp: **S`, `g(*pp)` binds what `var q: *S = *pp; g(q)`
-binds — `gsz(*pp)` is 24 for a 24-byte `S` (through 6.7.24 the i64 instance, 8), `*pp` of a
-`**i32` binds `i32` — wrapped (`g((*pp))`, `g(*(pp))`), `g(**ppp)` of a `***S`, a `**S` field
-(`g(*b.v)`), a `: **S` call, `*&p` and `*(pp + 1)`, on a free call, a method and a named
-argument; and the same through `pp: **T` (`s2(*ppp)`) and into a `*Box<T>` / `Box<T>` carrier
-(`gx(*ppb)` with `ppb: **Box<Pt>`, refused *a different struct type* through 6.7.24). In a
-generic, `*pp` of its own `pp: **T` (or `*b.v` of a carrier's `v: **T` field) passed to a
-`p: *U` or a carrier forwards `T`: a forwarder into a stub is a stub (refused at its
-definition through 6.7.24), and `var r = gd(*pp);` types `r`. A VALUE is still no pointer here:
-`g(*p)` with `p: *S` is refused *a struct value is no address*, `*ppp` of a `***S` (a `**S`)
-binds nothing, and through `x: T` `*pp` binds nothing (`**pp` binds `S`).
+A call may write the type, `add<i32>(3, 4)`, or leave it to the compiler, which reads it from an argument. Which one:
 
-**Through a pointer-to-pointer parameter** (6.7.14). A `T` that no `x: T` / `p: *T`
-parameter and no generic struct carries is carried by the first parameter declared
-`pp: **T` (or deeper, below): a `**S` argument binds `T` to `S`, the struct it points through to — a `**S`
-local, parameter, closure capture or global, a field declared `**S` reached through a chain
-(`w.pp`, `pw.pp`, `h.w.pp`, and since 6.7.17 through a method or a call head: `o.mw().pp`), a call
-returning `**S` (a generic one at the instance it reaches; since 6.7.17 a method `o.mpp()` too, and
-a generic method's `: **U` — through 6.7.16 a method result ran the i64 base, `sizeof(T)` 8, beside the
-user's D2 of 2026-10-22), and `&p` / `&G` of a `*S` local, parameter or global. With
-`fn st<T>(pp: **T): i64 { var a = *pp + 1; var b = *pp; return a - b; }` and a 24-byte
-`P3`, `st(pps)` calls `st$P3` and steps 24, exactly as `st<P3>(pps)` does, and
-`fn tg<T>(pp: **T): i64 { return take(**pp); }` hands `take(p: *P3)` the struct — on a free
-call and a generic method alike, so a `: T` result is the struct (`var v = gd(pps);`). The
-user's decision D40 (A), 2026-10-16: through 6.7.13 every such call ran the i64 base —
-`*pp + 1` stepped 8 and `take(**pp)` passed the first field as the address (a fault). A
-scalar pointee binds as through `p: *T` (6.7.15, D11 (a)): a `**i32` — the same sources, and
-`&p` of a `*i32` — binds `i32` (`*pp + 1` steps 4), a `**f64` `f64`. Parentheses around the
-whole argument are transparent and a `**S` plus or minus `n` is still that `**S` (6.7.15, the
-user's decisions D22 A / D23 A, 2026-10-18): `tg((pps))`, `tg((&ps))`, `tg(pps + 0)`,
-`tg(0 + pps)` hand `take` the struct, as `tg(pps)` does — through 6.7.14 they ran the i64 base
-and faulted; `&ps + n` is a byte pointer and binds nothing. A `ppp: ***T` — and any deeper
-`*..*T` — binds `T` the same way, one pointee down per star (6.7.15, the user's decision D24 A,
-2026-10-18): `fn s3<T>(ppp: ***T)` called `s3(ppps)` with `ppps: ***P3` steps `**ppp + 1` 24
-and `t3(ppps)` hands `take(***ppp)` the struct, exactly as `s3<P3>(ppps)` / `t3<P3>(ppps)` do,
-from every source above and from `&pps` of a `**P3` (through 6.7.14 the i64 base: 8, and a
-fault). A `*S` (one star) into `**T`, a `**S` into `***T`, a `**u8` bind nothing (`i64`), and a
-direct or struct carrier wins over `**T`: `fn mix<T>(pp: **T, x: T)` binds from `x` (and since 6.7.16, the
-user's D97, a `**P3` where a `*Bx<Q2>` carrier made the parameter `**Q2` is a pointer to another struct, refused).
-A `pp: **Box<T>` parameter (T the generic's own) compiles since 6.7.15, its pointee read
-as the body reads `Box<T>` — at the base `Box<i64>`, in an instance its own `Box<..>`, so `**pp`
-is that struct: `nb<i64>(&p)` / `nb(&p)` with `p: *Box<i64>`, `nb<Pt>(&q)` with `q: *Box<Pt>`
-(through 6.7.14 the definition was refused *unknown type 'T' as a type argument*). It
-carries `T` as `p: *Box<T>` does (6.7.16): a call reads its whole argument through its pointers,
-as a `pp: **T` reads its own — `&q` of a `*Box<Pt>`, a `**Box<Pt>` local, parameter, global,
-field or `: **Box<Pt>` call, wrapped, and since 6.7.17 a `: **Box<Pt>` method or a field after one
-(`nb(o.mbb())`, `nb(o.mw().bb)`, refused "a different struct type" before) — and the `Box<Pt>` there binds `Pt`, so `nb(&q)` calls
-`nb$Pt` as `nb<Pt>(&q)` does; a `ppp: ***Box<T>` reads one pointee down per extra star, a
-`Pair<i64, T>` its slot, a `Box<i32>` its scalar, on a free call and a generic method alike.
-Through 6.7.15 `nb(&q)` ran the `i64` base and read `Box<Pt>.n` at `Box<i64>`'s offset. Anything
-else (`&ps` of a `*Pt`, a `*Box<Pt>` into `**Box<T>`) binds nothing.
-A generic passing its own `T` into a stub's `pp: **U` (`s2(pp)` with `pp: **T`, `s2(&p)` with `p: *T`, `s2(*ppp)`
-with `ppp: ***T`, a `***U` from a `***T`, a method's) is a stub, as a forward into an `x: T` / `p: *T` makes it (6.8.0):
-its scalar calls are refused naming it, its struct calls run — through 6.7.24 it was refused at its definition, called
-or not (*generic 's2' has no i64 (or other scalar) instance*).
+1. the first parameter declared `x: T` or `p: *T`, wherever it stands;
+2. else a parameter whose struct names `T`: `b: Box<T>`, `b: *Box<T>`, `pp: **Box<T>`, `p: Pair<i64, T>`;
+3. else the first one declared `pp: **T`, or with more stars.
 
-**Through a generic struct parameter** (6.7.8). A `T` that no `x: T` parameter
-carries is inferred through a parameter whose generic struct names it as a whole
-type argument — `fn gx<T>(b: Box<T>)`, `fn g2<T>(p: Pair<i64, T>)`: the argument's
-instance binds `T` to its type argument in `T`'s slot, so `gx(b)` with
-`b: Box<Pt>` calls `gx$Pt` and `b: Box<i32>` calls `gx$i32`, as `gx<Pt>(b)` /
-`gx<i32>(b)` do (before 6.7.8 the call reached the `Box` base and was refused). The
-WHOLE argument must be the instance: a local or by-value parameter, a struct
-global, or a call returning it — or a pointer to one, which binds what it POINTS AT:
-`&b`, a `bp: *Box<Pt>` name or a call returning one, a field declared
-`bp: *Box<Pt>` reached through a chain (`h.bp`, `hp.bp`, `self.bp`, `G.h.bp`). An
-inline `b: Box<Pt>` field and a method returning `Box<Pt>` or `*Box<Pt>` bind it too, on
-every receiver head and call path a struct-typed field binds `x: T` (6.7.17, the user's D2,
-2026-10-22): `gx(h.b)`, `gx(hw.h.b)`, `gx(pw.b)`, `gx(mkh().b)`, `gx(o.mh().b)`, `gx(o.mkb())`,
-`gpx(o.mpb())` call `gx$Pt` / `gpx$Pt` — through 6.7.16 they reached the base, refused as a
-different struct type. That
-holds through a `*Box<T>` parameter, which also takes a `Box<Pt>` value (the call
-passes its address), and through a by-value `b: Box<T>` — address-passed when the
-instance is over 8 B, so `gx(&b)` / `gx(bp)` hand `gx$Pt` the same address, as
-`gx<Pt>(&b)` does. Before
-6.7.8 (6.7.9 for the by-value parameter) these pointer calls compiled, ran the `i64`
-base and read `b.n` at `Box<i64>`'s offset — `b.v.y`, silently. Parentheses around the
-WHOLE argument and a whole dereference of such a pointer bind `T` as the plain spelling
-does (6.7.11): `gx((b))`, a wrapped call returning the instance, `gx(*bp)` and `gx((*bp))` call `gx$Pt`, and
-`gw((w))` / `gw(*wp)` with `w: W1<i32>` call `gw$i32` — they reached the base, refused
-as a different struct type (through 6.7.10 a carrier of 8 bytes or less compiled there and
-read `W1<i32>` with `W1<i64>`'s layout). A tuple literal (`gx((b, 3))`) binds nothing. A plain `p: *T` binds by
-the pointer rule above. A **generic** call's own result binds `T` as the instance that call
-reaches (6.7.11): `gx(mk1(p))` with `fn mk1<T>(x: T): Box<T>` calls `gx$Pt`, as
-`gx<Pt>(mk1(p))` does — inferred or explicit (`gx(mk1<Pt>(p))`), nested
-(`gx(mk1(mk1(p)))`), and through a `: T` generic (`gx(id(b))`); before 6.7.11 the call
-was typed by `mk1`'s base return, the generic `Box`, and refused as a different struct
-type. An `x: T` parameter wins over a struct one; `T` nested deeper (`Box<Pair<T>>`)
-is not inferred — write `gx<Pt>(..)`.
+A `T` nested deeper than that, `Box<Pair<i64, T>>`, is not read: write `gx<Pt>(..)`.
 
-Type arguments may be **inferred** from the call (`add(1, 2)`) or written
-**explicitly** (`add<i64>(x)`, `add<i32>(x)`). A nested argument's closes may run
-together: in `g2<P<P<R>>, i16>` the `>>` closes both `P` lists, and `, i16` is `g2`'s
-second argument (6.7.15; through 6.7.14 it was read as `P`'s, binding `B` to i64 with no
-diagnostic, and `fn f(a: Box<Box<Pt>>, b: i64)` was refused naming `b`). Inside a generic body a type
-parameter may be **forwarded** — `fn outer<T>(p: T) { return inner<T>(p); }` calls
-`inner`'s instance for whatever `T` is bound to (v6.6.8; before that `T` read as
-"no type" and the call silently hit the i64 base, returning 0 for a struct `T`). A
-type argument is a struct, `i8`/`i16`/`i32`/`i64`, `f32`/`f64`, or a type parameter in
-scope (`f32` since 6.7.21, D8); anything else (an
-undeclared name, a variable, `u8`..`u64`, `bool`, `ptr`, an enum name) is a compile error naming it (v6.6.8; an enum's values are i64, so write `i64`) — with type arguments of its own too:
-`g<Nonexist<u8>>(0)` is *unknown type 'Nonexist' as a type argument*, and a type parameter
-written with arguments (`h<T<u8>>`) is *a type parameter takes no type arguments* (6.7.14;
-both ran the i64 base). So is one written with arguments in any annotation — `fn g<U>(u: U<Nope>)`, `var l: U<i8>`,
-`*U<i8>`, `[U<i8>]`, `sizeof(U<i8>)`, a `: U<i64>` or `: *U<i64>` return, a field `a: T<i64>`, a trait member's
-signature — refused once at the name, *a type parameter takes no type arguments: 'U'*, with the list stepped, under
-`CYRIUS_MONOMORPH=0` too (6.7.17, the user's D6; the list was ignored, and a return or a field was a parse error with
-a cascade). Only a generic struct takes type arguments (and, by declaration, `Result` or an enum
-that declares its own `<..>` — below): a non-generic struct or
-a scalar written with them — `var c: Pt<i64>;`, `g<Pt<i32>>(0)`, `g<i64<u8>>(0)`,
-`Box<Pt<nosuch>>`, `fn f(p: Pt<i64>)`, a `: Pt<i64>` return, `Vec<Pt<i64>>` — is refused
-once, at the name: *'Pt' is not a generic struct: it takes no type arguments* (*'i64' takes
-no type arguments*) (6.7.15, the user's D6; through 6.7.14 the list was skipped unread, so a
-name inside it was never checked). Since 6.7.16 (the user's D7) these positions say so too: a
-pointer field `p: *Pt<i64>`, a by-value field `f: Pt<i64>` / `g: i64<u8>` (a struct's or a
-union's), a trait member's type, a multi-value element `(Pt<i64>, i64)`, a `*fn(Pt<i64>): i64`
-type, a `**Pt<i64>` parameter, a slice element `[Pt<i64>]` / `[*Pt<i64>]` (a generic struct's own list is read there:
-`[Box<i64>]` declares, 6.7.16's D89), a scalar return
-`: i64<u8>`, and `*i32<u8>` as a local, a global, a return or a field — once, at the name, with
-the list stepped (a scalar return, a by-value field and a slice element were parse errors; the
-rest compiled with the list ignored). A tuple element is too — `(i64<u8>, i64)`, `(f64<i32>, ..)`, `(bool<u8>, ..)` in a
-local, a global, a parameter or a field is *'i64' takes no type arguments* at the element's name (6.7.16, the user's
-D93; it compiled with the list ignored). Each of these refusals holds under `CYRIUS_MONOMORPH=0` as well — every
-position, a name inside a generic's own list (`Box<Pt<i64>>`) included, the same line at the same name (6.7.17, the
-user's D102; the flag stepped every list unread, so they compiled there). An enum, `Result`, `Option`, `Tagged` and `cstring` take a list by what they
-declare (6.7.16, the user's D88): one that declares no type parameters — an enum written without `<..>` (declared above
-or below the use), `Option` and `Tagged` (lib/tagged.cyr declares `enum Option: stack`), `cstring`, a program's own
-`enum Result` written without one — given a list (`var e: Color<i64>`, `fn f(p: Option<i64>)`, `s: cstring<i64>`) is
-*'Color' takes no type arguments*, once, at the name, in every position above (where the bare name is refused already —
-an enum return, a type argument — that one line stands alone); `Result` (lib/result.cyr's `enum Result<T, E>`, two
-when no enum declares it) and an enum declaring its own `<..>` have the list READ as a type-argument list — `Result<Nope>`
-is *unknown type 'Nope' as a type argument*, `Result<i64, Pt, Pt>` D5's *'Result' takes 2 type arguments, 3 given*, a
-struct declared further down a name — and name the 8-byte handle whatever the list holds: `fn g(): Result<i64, Pt>`
-compiles. Through 6.7.15 every such list was stepped unread (a name in it was never checked; a trait member's
-`: Result<Nope>` against an impl's `: i64` compiled), and a fn's own `: Option<i64>` / `: Result<..>` return was *expected
-'{', got '<'* with a cascade. Under `--syntax-only` each is silent, as D6's are. A list longer than its generic declares — `var b: Box<i64,
-i64>;` with `struct Box<T>`, `g<i32, Pt>(5)` on `fn g<T>`, in any position — is refused once, at
-the first extra argument: *'Box' takes 1 type argument, 2 given* (6.7.16, the user's D5; through
-6.7.15 the extra argument was read and dropped). A fn or method that is not generic takes none: `nf<i64>(6)`,
-`p.m<i64>(1)` (on any receiver or chain, a bounded `T`'s member that is not generic included) is refused once, at the
-name — *'nf' is not a generic fn: it takes no type arguments*, *'Pt.m' is not a generic method: it takes no type
-arguments* — and the call parses as `nf(6)` / `p.m(1)` (6.7.16; the `<` was read as less-than: *undefined variable
-'nf'* or *unknown field 'm'*, then *undefined variable 'i64'*); an intrinsic or a builtin the same (`mulh64<i64>(2, 3)`,
-`load64<i64>(p)`: *'mulh64' is not a generic fn: ...*). Only a list of type names is read so: `p.n < a, b >
-(c)` stays two comparisons. An address takes no list either: `&nf<i64>` is that line, the address `&nf`'s; a generic
-fn's instance has none to take — `&g<i32>` (a local's or a global's initializer, a `callptr` argument) is refused once
-at the name, *cannot take the address of a generic instance: 'g' - wrap the call in a fn that is not generic and take its
-address* (6.7.17; both were *undefined variable 'i32'* + *expected ';', got '>'*); `&g` is the base's address. On a receiver with no struct — an untyped variable or parameter, a const, a variable whose
-annotation was refused, an undefined name, an enum's name — `x.m<i64>(1)` is refused as `x.m(1)` is, the list stepped
-(6.7.16; a const said *has no fields*, and each went on to *undefined variable 'i64'*). A token that is no name at all
-(`Box<1 + 2>`, `id<"s">(3)`, `id<*Pt>(p)`, `Box<>`) is refused once, at the token, by what
-it is — *a type argument is a type name, got number 1* — and `u128` by its text (*u128
-cannot be a type argument*); the rest of that argument is skipped, so the statement parses
-on (6.7.14; before, the token's value was read as a name — *unknown type 'truct'* — and a
-call's `+ 2>(3)` cascaded). An explicit call whose type argument is refused — any of the
-above, a vector or `Option` (*generic type-args must be a scalar … or a struct*), a tuple, a
-slice — reports that one error: no instance is minted and its arguments are not judged
-(6.7.14; `g<f64v2>(b)` with `fn g<T>(p: *T)` also refused `b` against a minted `g$i`'s
-`p: *i64`).
+**Through `x: T`** the argument's own type is bound:
 
-**Monomorphization.** Cyrius is i64-everywhere (ADR-002), so a generic
-definition's base *is* its i64 instantiation: the body is emitted once with
-`T → i64`, and i64-typed calls are ordinary direct calls to it. A non-i64 type
-argument (`add<i32>`, `Box<Point>`) is **monomorphized on demand**: the
-specialized instance `add$i32` / `Box$Point` is emitted **once** (deduped — a
-second `add<i32>` call reuses it) and called normally. There is no runtime type
-dispatch — `T` is resolved entirely at compile time. With monomorphization turned off
-(`CYRIUS_MONOMORPH=0`) an explicit call — `g<i32>(3)`, `p.m<i32>(1)`, in any position — is refused by name at its
-`<`: *explicit type arguments need monomorphization (CYRIUS_MONOMORPH=0 turns it off)*, once, and read as the base
-call, so nothing cascades (6.7.17, the user's D7; it was *undefined function 'g'*, or *'Pt.m' is not a generic
-method*). An instance is named by its
-type argument — `i8` / `i16` / `i32` / `f32` / `f64` for a scalar (`f32` is `g$f32`, never the
-`i32` instance), the struct's own name
-for a struct — and a struct named exactly like a scalar (`struct f64`, which
-`add<f64>` then binds) is marked `.f64`, so a scalar type argument never shares an
-instance with a struct one (6.7.11: `add<f64>` was `add$i`, the instance of a `struct i`
-too, and the second call ran the first's body). A two-parameter instance is
-`g2$i32$P`, and a type argument that is itself a generic struct's instance is
-bracketed: `g2<P<R>, i32>` is `g2$<P$R>$i32` and `g2<P, R<i32>>` is `g2$P$<R$i32>`
-(6.7.14: both were `g2$P$R$i32`, so the second call ran the first's body and
-`Two<P, R<i32>>` took `Two<P<R>, i32>`'s layout). A one-parameter name needs no
-bracket (`Box$P$R`). These names are what a diagnostic and a coverage dump show. The base
-and every instance parse the same body, but an error in it is reported once, at its token,
-with its notes once (6.7.14; through 6.7.13 it was printed once per instance — `i += 1 2;` in a
-generic called at three types printed its *expected ';'* three times — and a note after it with
-each). A generic struct's fields are parsed again per instance the same way: `b: nosuch` in
-`struct W<T>` used at three types is one error and one note. A warning is printed once per token
-and message too (6.7.15; through 6.7.14 `var p: *i64 = q;` in a generic called at three types
-printed *assigning non-pointer to typed pointer* three times, and a warning in an `#inline` fn's
-body once more per call); a different warning at the same token — `x.m()` discarding `P.m`'s
-`#must_use` result in one instance and `Q.m`'s in another — still prints each. So are the errors
-the parser's own checks print beside the emitters (6.7.15): `h(1, 2)` to a one-parameter `h` in a
-generic called at two types printed *'h' expects 1 argument, got 2* three times, a second
-subscript `a[0][1]` twice, and an argument or a return of the wrong shape once per instance.
+| Argument | `T` |
+|---|---|
+| a struct value: a variable, a field, `*q` of a `*Pt`, what a call or a method returns, a closure's copy | that struct |
+| an `f64` or an `f32`: a variable, a field, what a call or a method returns; a float literal | `f64` or `f32` (a literal: `f64`) |
+| a field declared `i8`, `i16` or `i32`, a call or a method that returns one | that type |
+| a local, a parameter or a global declared `i8` .. `i32` | `i64` |
+| a pointer of any kind: `&p`, a `*Pt`, a fn's address | `i64` |
+| anything else: an unsigned type, `bool`, an enum, an untyped value, an expression (`p.x + p.y`, `h * 2.0`) | `i64` |
 
-**A float mix on a value of `T` warns where the base is bound** (6.8.0, an agent default (a30)). The base — the `T` =
-i64 instance — is parsed at the definition whether or not a call binds it, every `T`-typed value an i64 there. A mix
-whose integer operand is typed by `T` — `return a + half(d) * 2.0;` in `fn blend<T>(a: T, b: T): T` with `fn half(x:
-f64): f64`, `a * half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` `h`,
-and their f32 forms — warns (*integer arithmetic with an f64 right operand* and its kin) only where the base is bound:
-`blend(3, 5)`, `blend<i64>(..)`, `&blend`, a method or an operator at i64, a global's initializer, or a generic whose
-own base is bound so (`ou(3, 5)` with `ou<T>` calling `blend(x, y)`). A closure literal in the body is the base's too:
-`|x| { var s: f64 = a + half(1.0); .. }` with a captured `a: T` warns only where the generic's base is bound, and a base
-bound inside one is held on the generic. Called only at `f64`, or never, `blend` warns nothing, and each instance judges
-its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a non-f32 right operand*: `half(d)`
-is an f64 there). An operand typed without `T` warns at the definition, called or not, though its tokens name a
-`T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
-half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`; from 6.8.5 the `n: i64` of a `b: Box<T>` too), a call
-whose callee declares its return without `T` (`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with
-`fn szt<U>(x: U): i64`, an untyped return, `mkp(p)` with a `: *U` return, read as the pointer), a builtin's call
-(`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
-a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose result is an integer at every `T` (`(a <
-2)`, `a % 2`, `a << 1`, `(a & 1)`, `&a`, `!a`). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p,
-0)` with `fn gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`, and a dereference (`*p`,
-`*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
-of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
-were right). An untyped name bound to one value of `T` is one too, whatever gives it: a method's result, a carrier's
-field declared with `T`, a dereference, an `if` value, an operator whose first operand is one (`var e = o.mv(x);`
-`var e = idv(x) + x;`, then `e + 1.5`; 6.8.5, it warned at the definition). Pinned by
-`tests/gates/frontend/generic_base_float_mix_warn.sh`.
+**Only a whole argument binds.** `g(h * 2.0)` with an f64 `h` binds `i64`, and `g(p + q)` whose operator gives a struct over
+8 bytes is refused for it: write `g<Pt>(p + q)`. Parentheses around the whole argument change nothing, and `callptr(&f, ..)`
+binds what `f(..)` does.
 
-**A generic is not refused for an i64 that nothing calls it at** (6.8.5, the user's D1 of 2026-12-25). What a body means at
-some other type alone is no error of the generic. It waits on the base, and is printed, once and at its place in the body,
-when something uses the generic at an i64: the uses are those of the float mix above, a call from a fn nothing calls too.
+**Through `p: *T`** it is what the argument points at:
+
+- a `*S`, whatever gives it, `&s` of a struct or of an array of structs, and a struct value itself, whose address is passed:
+  `S`. A struct value written `*p` is no address and is refused;
+- a `*i8` .. `*i32`, `*f64` or `*f32`, and `&x` of a variable of such a type: that type, so `p + 1` steps by it. A pointer to
+  an unsigned type or a `bool` binds `i64`;
+- a pointer plus or minus `n` is still that pointer. `&s + n` is a byte pointer and binds `i64`;
+- `*pp` of a `**S`: `S`.
+
+**Through `pp: **T`** a `**S` or `&p` of a `*S` binds `S`, and `***T` reads one star more. A pointer with fewer stars than
+the parameter binds `i64`.
+
+**Through a generic struct** the argument's instance binds: a `Box<Pt>`, or a pointer to one, binds `Pt` through `b: Box<T>`
+and through `b: *Box<T>`.
+
+### Type arguments
+
+A type argument is a struct, `i8` / `i16` / `i32` / `i64`, `f32` / `f64`, a `Vec<..>`, or a type parameter in scope. Anything
+else is an error that names it: *unknown type 'Nope' as a type argument (a type argument is a struct, i8/i16/i32/i64,
+f32/f64, or a type parameter in scope)*. For an enum write `i64`.
+
+- **They nest**: `Vec<Box<i64>>`, `g2<P<P<R>>, i16>`, in every place where a type is written. `sizeof(Box<i32>)` is the size
+  of that instance, and `sizeof(Vec<i64>)` is 8, a handle.
+- **What takes a list takes the right one.** Too many is *'Box' takes 1 type argument, 2 given*. What is no generic takes
+  none: *'Pt' is not a generic struct: it takes no type arguments*, *'nf' is not a generic fn: it takes no type arguments*.
+  `Result` and an enum that declares type parameters read their list and stay the word that they are; `Option`, `cstring` and
+  an enum without them take none.
+- **A generic hands its `T` on**: `fn outer<T>(p: T) { return inner<T>(p); }` calls the instance of `inner` for each `T`.
+- **An address has no list**: `&g<i32>` is refused, and `&g` is the i64 instance. Wrap the call in a fn that is not generic
+  and take that one's address.
+- `a.n < k` and `p.n < k >> (j)` stay comparisons where the struct has a field `n`.
+
+Names in a signature are looked up at the definition, called or not: `fn gm(m: Mp<K, V>)` with `K` no type and no parameter
+of `gm` is *unknown type 'K' as a type argument*.
+
+### How a generic is compiled
+
+The body is compiled once with `T` = i64, and that is the instance every i64 call uses. Another type gets its own instance
+the first time it is needed, and every later call with that type uses it. `T` is resolved at compile time; nothing is
+dispatched when the program runs. A diagnostic, a coverage dump and an object's symbol table show an instance as `add$i32`,
+`Box$Pt`, `g2$i32$P`. An error or a warning in the body is printed once, however many instances there are.
+
+A small body with no branch is compiled in place of its call.
+
+`CYRIUS_MONOMORPH=0` turns the instances off, and then a call with written type arguments is refused by name.
+
+**An `object;` and a `shared;` build** export a generic by its plain name, and that is its i64 instance: C calls `idv(7)`.
+One that has none is not exported (next section). The object's symbol table lists it as the weak symbol `g<T>`.
+
+### A generic without an i64 instance
+
+A generic that uses `T` as a struct has no i64 instance:
 
 ```
-fn g<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }   # an f64's
+struct Pt { x; y; }
+fn sum<T>(p: T): i64 { return p.x + p.y; }
+fn run(): i64 {
+    var p: Pt; p.x = 40; p.y = 2;
+    return sum(p);               # 42: T is Pt
+    # sum(5), sum<i64>(5) and &sum are refused
+}
+```
+
+Every use that would need one is an error that names the generic, *generic 'sum' has no i64 (or other scalar) instance*, with
+a note at the line that needs a struct. That holds for a field, for `offsetof(T, f)`, for `return &n;` from a fn that returns
+a struct, for a struct over 8 bytes stored in a `T`, and for a generic that hands its `T` on to such a one:
+`fn outer<T>(p: T) { return sum(p); }` refuses `outer(5)` too. A `T` that lies two fields deep (`o.inner.v` with `o: Out<T>`)
+is not handed on: bind it first, `var t: T = o.inner.v;`.
+
+**An error that depends on `T` waits for a use.** What is wrong at an i64 alone is no error of the generic. It is printed,
+once and at its place in the body, when something uses the generic at an i64:
+
+```
+fn g<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }   # right for an f64
 fn idv<U>(x: U): U { return x; }
-fn a<T>(r: *T): i64 { return idv(*r).a; }                         # a struct's with a field `a`
+fn a<T>(r: *T): i64 { return idv(*r).a; }                        # right for a struct with a field `a`
 
 g(2.5, 1);    # 2.5
-g(2, 1);      # error, at the 1.5 above: if expression branches differ in type: an f64 here, an integer before it
+g(2, 1);      # an error, at the 1.5 above: if expression branches differ in type: an f64 here, an integer before it
 ```
 
-What waits is a refusal of a value that comes from `T`:
+That goes for the kinds of an if-expression's branches, a field or a method of a value whose type comes from `T`, a `match`
+arm `V(n) =>` over a value of `T`, a `dyn` made from one, a struct of `T` that is passed, copied, stored or returned as
+another one, and a slice of `T`. The warning for a mix of an f64 and an integer waits in the same way:
+`return a + half(d) * 2.0;` with `a: T` warns where `blend(3, 5)` is called, and says nothing where every call is at f64.
 
-- an `if` value with a branch of `T` beside an f64, an f32 or a small struct, and one whose struct is over 8 bytes at an
-  i64 alone (`Two<T>` with two `T` fields is 8 at an i32);
-- a field, a method or a store on the result of a generic call or method (`idv(*r).a`, `idp(r).a = 5;`, `o.mv(x).m()`),
-  on a value in parentheses (`(*(h + 1)).a` with `h: *T`, `(**p).a` with `p: **T`), and on a `T` field of such a result
-  (`idv(t).u.a` with `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`), or to an
-  operator's result whose first operand is one, where some struct has that operator (`var v = x + y; v.a`);
-- a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
-  (`take(x * 2.0)`);
-- the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
-  the closure's copy at an i64. A struct with more than 8 bytes at every `T` is refused where it is written (*Closures*);
-- the width of a slice's elements, where one side's is that of `T` (`var u: [i32] = s;` with `s: [T]`; *Slices*);
-- a struct that is the right one at some `T` alone (6.8.6; each was refused, also at that `T`). With `mk(): Box<P>`: passed by value
-  (`take(b)` with `b: Box<T>` and `fn take(b: Box<P>)`), copied (`var c: Box<P> = b;`, `c = b;`), declared from a call
-  (`var c: Box<T> = mk();`), stored in a field, an element of a literal, returned (`return b;` from a `: Box<P>`, `return x;` with
-  `x: T` from a `: P`), `P2 { x, 1 }`, which is short of a field while `x` is one word, and `Box<T> { 7, 8, 5 }`, which has
-  an element too many while a `T` is one;
-- a `match` arm `V(n) =>` or `W() =>` of an [inline enum](#over-an-inline-enum--vx--binds-the-payload-6723) over a value of `T`
-  (6.8.6): `match x { V(n) => { .. } _ => { } }` with `x: T`, over an untyped name bound to one (`var y = x; match y`), and over
-  a `T` that a closure captured. Used at the enum it binds the payload; `g(5)` is *a match arm names a variant, and `V(n)`
-  calls its constructor ..*. Through 6.8.5 the first ran no such arm at an i64, with no message, and the other two were
-  refused where they are written, for the enum too.
-
-What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
-{ 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name
-beside any of these. (An `if` value inside an operator or a call in another one's branch, `2.0 * (if ..)`, is said only when
-something uses the generic.) Through 6.8.4 each of them was refused there, though every call was at the type that takes it. Pinned
-by `tests/gates/frontend/generic_judged_where_used.sh`.
-
-**An object gives away a generic only where it has an i64 instance** (6.8.5). An `object;` and a `shared;` build export a
-generic by its plain name, and that is its i64 instance: C calls `idv(7)`. A generic that has none is not exported: one an
-error waits on, as above, one that uses `T` as a struct, one whose bound i64 misses, and one that calls such a generic with
-its `T`. A caller in another object gets the linker's *undefined reference*, and `dlsym` finds nothing. The object's symbol
-table lists it as `g<T>`. Through 6.8.4 the last three were exported, and answered 0 or a value computed with it.
-
-**A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
-value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`
-with `b: Box<T>` / `b: *Box<T>` or a `var x: Box<T>` local, where `Box` declares
-`v: T`; 6.7.11, before it such a definition failed to parse, called or not) — is
-used as a struct (`p.y`), there is
-no valid i64 form, so the base is a dead stub, and any use that would reach it is
-a compile error naming the fn: a scalar call (`g(5)`, `g<i64>(5)`, `g<i32>(5)`,
-in any position, tail included), `&g`, and a generic that FORWARDS its own `T` to
-such a generic (`fn outer<T>(p: T) { return g(p); }` makes `outer(5)` an error
-too, whichever order the two are defined in). Call it with a struct argument or a
-struct type argument (6.6.10; before that each of these compiled and returned 0).
-A use written after parentheses is the same use, the wrap transparent as everywhere (6.7.14's D24 (a); 6.8.0, an agent
-default (a12)): `(h).z`, `((h)).z`, `(x).z` for a `var x: T`, `(*p).z` and `(p).z` for `p: *T`, `(b).v.z`, `(b.v).z`
-and `((b).v).z` for `b: Box<T>` make the base the stub as `h.z` does, and run at a struct `T`; `(h).show()` and
-`(b.v).show()` under `T: Show` are bounded calls, a scalar `T`'s too, and `(h).other()` is refused by the bound as
-`h.other()` is; `rdb((b).v)` forwards `T` as `rdb(b.v)` does. Through 6.7.24 each was refused at the definition,
-called or not (*no struct type in scope for 'h'*), and `gg(5)` met that error instead of the stub's refusal.
-A dereference of a pointer to `T` is a value of `T` there too (6.8.0, an agent default (a19)): `rdb(*p)` with `p: *T`
-forwards `T` as `rdb(y)` with `var y: T = *p;` does — so do `rdb((*p))`, `rdb(*(p))`, `rdb(**pp)` with `pp: **T`,
-`rdb(*b.v)`, `rdb(*(b.v))` and `rdb(*pb.v)` for a carrier's `v: *T` field, `k.pick(*p)`, `gx(*p)` and `gx(mk1(*p))`
-into a stub carrier, and `gx(*pb)` with `pb: *Box<T>` (the carrier's value) — and `var r = idt(*p);` types `r` by
-`T`: such a forwarder is a stub, so `gg(&h)` with an `H` runs and `gg(&v)` with an `i64` is refused naming `gg`, its
-note at the forward. Through 6.7.24 each was refused at the definition, called or not (*generic 'rdb' has no i64 (or
-other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`: it forwards `T` into a pointer parameter
-only, *Through a pointer parameter*), `*b.v` of a `v: T` field and `*h + 0` are no value of `T` and keep that refusal.
-`offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
-(6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
-it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic
-struct's arguments — `offsetof(Box<T>, v.z)` with `Box` declaring `v: T`, `offsetof(Pair<i64, T>, b.z)`, and through
-nested generics at any depth (`offsetof(Box<Box<T>>, v.v.z)`, `offsetof(Out<T>, w.v.z)` with `w: In<T>`): the note
-is *'g' takes `offsetof` through a field typed by its type parameter 'T', which names a field of it*, pointing at
-the `T` in the list. A path that never steps past such a field keeps its i64 instance — `offsetof(Box<T>, n)` is 8
-there, and `offsetof(Pair<T, Q4>, b.z)`, which steps through Q4, is 16.
-The carrier rule looks one field deep: a field typed `Box<T>` inside another carrier
-(`o.inner.v.y` with `o: Out<T>`) is not followed — bind the value to a `T`-typed
-local first (`var t: T = o.inner.v; return t.y;`), which makes the base the stub.
-Only the name a chain starts with is read: a field of a field — `g.v.v = v` with `g: G1<Box<T>>`,
-`q.a.k` beside a parameter `a: T` — is no use of the parameter its field shares a spelling with
-(6.7.16; through 6.7.15 it was, so `mkn<i32>(33)` was refused *generic 'mkn' has no i64 (or other
-scalar) instance*).
-A generic method's scalar call is refused the same way, naming the method as the call
-spells it: `p.pick(9)` and `p.pick(h)` (an `f64`) are refused *generic 'P.pick' has no
-i64 ... instance*, as `P_pick(p, 9)` is naming `P_pick` (6.7.11; before it they compiled
-and returned 0; through 6.7.14 the method spelling was named `P_pick` too, and so was a
-bound's refusal of `p.bm(3)`, now *generic 'P.bm'*), and a generic that forwards a `T`-typed
-name into such a method — `fn o<T>(p: P, t: T) { return p.pick(t); }`, or a
-generic method's `self.pick(w)` — is a stub too: `o(p, 5)` is refused, `o(p, q)`
-calls `o$Q`. The receiver may be a name, a field chain (`h.p.pick(t)`, `x.hp.p.pick(t)`
-through a `*H` field) or a call's result (`mk().pick(t)`, `mkh().p.pick(t)`, a method
-call's `h.gp().pick(t)`, a generic's plain `: P` return). A local typed by a generic call is
-typed as the parser binds the call: `var r = gd2(&GPP); return r.pick(t);` with
-`fn gd2<T>(pp: **T): T` and `GPP: *P`, and `var r = gd(gpi(&GP0));` with `fn gpi<T>(x: *T): *T`,
-forward `t` into `P.pick` as `gd2<P>(&GPP)` does — every `**T` source (a `**P` local,
-parameter, global or field, `&pl`, a `: **P` call, a generic `: **U` one, wrapped, `+ 0`, a
-`***T`), a generic `: *U` call at any depth, and a `pp: **Box<T>` carrier (6.7.16; through
-6.7.15 such a forwarder was refused naming `P.pick`, its i64 base reaching the stub method).
-A `T` forwarded inside a struct carrier counts the same: a struct carrier's name (`gx(b)`
-with `b: Box<T>`; 6.7.16: a `pp: **Box<T>` parameter or local into a stub's `**Box<U>`) or a generic call carrying `T` (`gx(mk1(x))`, `gx(mk1<T>(x))`, nested
-`gx(wrap(b))`) passed to a stub `fn gx<T>(b: Box<T>)` — or to a stub generic method — makes the
-forwarder a stub: `outer(p)` and `outer<Pt>(p)` call `outer$Pt`, `outer(5)` is refused naming
-`outer` (6.7.14; through 6.7.13 the forwarder's definition was refused, called or not,
-naming `gx`). So does the forwarder's `T`-typed value itself, whole in the carrier position
-(`fn outer<T>(x: T) { return gx(x); }`, or a `p: *T` / `var y: T` name): `outer(b)` with
-`b: Box<Pt>` calls outer's `Box<Pt>` instance, whose `gx(x)` binds gx's `T` to `Pt`, and `outer(5)` is refused
-naming `outer` (6.7.15; through 6.7.14 the definition was refused naming `gx`).
-Two more lines need `T` to be a struct (6.7.16, the user's D1 of 2026-10-19): `return &n;` with `n` typed by `T` in a fn
-returning a struct (`&n` is that struct only when `T` is it), and a struct result over 8 bytes stored in a name typed
-by `T` (`var y: T = mk();`, `y = mk();`, `p = mk();` into a `*T`, and — 6.7.16, D99 — `*p = mk();` through one) — at `T = i64` they returned a dead slot's address and
-kept the struct's first word. A generic callee's result is the one its call makes at its binding (6.7.16): `var y: T =
-mkg1(q);` with `q` a 16-byte `Q` stores a `G1<Q>`, as do `b.mkg(q)` and `b + q` (a generic operator fn binds as its
-call does, D85 (a)), and a `: U` method or operator fn returning `q` stores the `Q` — each needs a struct, where they
-were read as the base's `G1` (8 bytes) or as no struct. The refusal's note names the line that needs a struct (for a forwarder, the forward and
-then that line): *note: <source>:4:42: 'h' returns \`&n\` as a struct, and n is typed by its type parameter*.
-An untyped local holding a value of `T` takes `T`'s type in each instance (6.7.16, the user's D102 of 2026-10-20):
-`fn g<T>(x: T): i64 { var y = x; return y.b; }` returns `q.b` from `g(q)`, as `var y: T = x;` does, and at a scalar `T`
-its `y.b` makes the generic a stub as `x.b` does — so do `y.m()`, a field store, `y = mk();` (a struct result over 8
-bytes stored in it), a forward of `y` into a stub and a closure reading `y.b` — while a bounded `T`'s `y.show()` calls
-the bound's impl, a scalar's included. The value is the whole initializer: `x` itself, wrapped (`(x)`), another such
-untyped local, a struct carrier `b: Box<T>` by value (the local is then a carrier, as `var c: Box<T>` is), or a generic
-call whose `: U` / `: G<..U..>` return binds `U` to such a value (`id(x)`, `id<T>(x)`, `idp(&x)`, `mkbox(x)`) — through
-a chain of such locals of any length and calls nested to any depth, as the instance types them. A `*T`
-value (`var y = p;`), `*p`, `x.f` and `x + 1` leave the local untyped, as the instance does, and so does a name a
-closure's own parameter (`|x| { var y = x; .. }`), a `for x in` loop or a destructure's name in an inner block (`{ var q, x = f(); .. }`)
-rebinds, where it rebinds it: there `y.b` is refused at the definition. Through 6.7.15 each such
-use was refused at the definition, called or not: *no struct type in scope for 'y'* (`y = mk();` with 6.7.15's D33
-words).
-The rebound name itself is the rebinding's own untyped word too (6.7.17, the user's D1 of 2026-10-22): in
-`fn g<T: Show>(x: T)`, the `x` of a closure's `|x| { return x.show(); }`, of `for x in 0..2 { .. x.show() .. }` and of
-`{ var q, x = two(); x.show(); }` is no `T` value, so each `x.show()` / `x.b` there — a field store, `x = mk();`,
-`return &x;`, `x[0] = mk();`, a forward of `x` into a stub, a carrier's `|b| b.v.b` and `b.v.show()` alike — is what
-a plain fn makes of it, at the definition (*no struct type in scope for 'x'; a method call needs its struct
-declaration* for `x.show()`, *a '.field' access* for `x.b`), as `fn h(x: Pt)` refuses the same body. Through 6.7.16 they were read as `g`'s own `x: T`: a bounded `x.show()` called
-the bound's impl on the closure's word (SIGSEGV at `T = Pt`; `g(7)` ran it through `impl Show for i64`), and `x.b` made
-the generic a stub, compiled when never called. The rebinding reaches where the parser binds it: a range's end bound
-reads the loop variable (`for x in 0..x.b`), its start bound and a collection the enclosing `x` (`for x in x.a..5`), and
-a destructure's right-hand side the enclosing `x` (`{ var q, x = pr(x.b); .. }`; in `g`'s own scope the second `x` is a
-*duplicate variable*, 6.8.2). `g`'s own `x` read after the closure, the
-loop or the destructure's block closes — or captured by a closure that does not rebind it — is unchanged. A generic
-whose `i64` base is not parsed — a bounded one with no `impl` of its bound for `i64`, or a stub — refuses its first
-such use at the definition all the same, never called included, with the same words at the same place (its other
-lines are judged in each instance), once for its statement. Written after parentheses it is the same use — `|x| (x).b`,
-`((x)).b`, `(x).show()`, `(x).b;` — and `(*x).b` is refused in the parenthesised value's words, as an instance refuses
-it (6.8.0; through 6.7.24 a never-called stub compiled them, and `|x| { x.b; .. }` there said a second *expected '='*
-beside the refusal). A base no call ever instantiates — like a trait default no impl inherits, or every
-impl overrides — is still read once for its syntax (6.7.17; every fn body is parsed, called or not): a syntax error in
-it is refused at its token in a plain fn's words (`return 1 +;` is *unexpected ';'*), so is a statement its shape
-alone refuses — `(s).a = 1;`, `(n) = 7;`, `(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a
-defer body, a destructure with no call (`var a, b = 5;`), a typed or defaulted closure parameter (`|a: i64|`,
-`|a = 1|`), an if expression with no else or with a branch that is not one expression (6.8.4), `a[i][j]`, `a[i].x`,
-`&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
-and a subscript of a local the body declares (or a closure's parameter) that is no typed array, `*T` or slice — each
-refused under `--syntax-only` too (6.8.0; through 6.7.24 they compiled there; a parameter's subscript is judged in each
-instance, its type being `T`'s) — and so is a name undefined in
-every instance, one that does not depend on `T` (`return zz;` is *undefined variable 'zz'*, as in a plain fn nothing
-calls; not under `--syntax-only`, where a name is a sibling file's — the agent default D110, 2026-10-22). A global
-declared after the first top-level statement, below the generic, is in scope there, as it is in an instance a call
-below that declaration mints (a plain fn above it refuses the name). Through 6.7.16 such a body compiled unread, and through 6.8.0 nothing else in it
-was judged.
-
-**A body no call instantiates is judged as a plain fn's is, for what is wrong whatever `T` is** (6.8.1, the user's D4,
-2026-12-22): a type error (`var l: P3 = GL; l += GL;` is *compound assignment to struct 'l' is refused*), a call's argument
-count, an unknown field of a struct the body names, a `bool` given a number, a mismatched `return` — in a plain fn's words,
-at a plain fn's place, once. Beside a value of `T` the rest of the statement is still judged: `x.show(two(1))`, `if (x.a >
-two(1))`, `var y: T = two(1);`, `P3 { x.a, 1 }`, `n = if (n) { x.a } else { GL };`, `x.o[GL]` and `x.a = [1, 2];` each
-report. A struct that carries `T` is judged as a struct: with `b: Box<T>`, `b.nope`, a wrong value for a field declared
-without `T`, `if (b)`, `b = GL;` and `var i: i64 = b;` are refused, `b.v` is `T`'s. What an instance could satisfy is not
-refused — any use of a `T` value itself (`x.a`, `x.m(..)`, `x + 1`, `*p` of a `p: *T`), passing one anywhere, a bound on
-it: each instance judges those.
-
-Four things of such a body wait for an instance though they may be wrong at every `T`. The value of a generic's call whose
-type argument is read from a `T` value that is no plain name (`var c: P2 = mkb(x.a, 1);`: which `Box` it is, is not known;
-its arguments are counted). An `if` value both of whose branches follow `T`. A rule about the value of a `const` that
-follows `T` (`const Q = "a" + sizeof(T);`; the names in it are judged). And after a token the parse cannot take, the rest
-of that statement: one of the errors a plain fn's would add may be missing.
-The same goes for a generic method, and for a trait default no impl inherits (there `self` is what is not known). Such a
-body needs its includes like any other: a closure with captures in it wants `lib/alloc.cyr`.
+**What is wrong at every `T` is refused where the generic is written**, called or not: a syntax error, an undefined name, a
+wrong number of arguments, an unknown field of a struct that the body names, a `break` outside a loop, a mismatched `return`.
 
 ```
 struct P3 { x; y; z; }
@@ -7865,242 +7106,89 @@ fn g<T>(x: T): i64 {
 # error: unknown field 'nope' on struct 'P3'
 ```
 
-```
-struct Pt { x; y; }
-fn sum<T>(p: T): i64 { return p.x + p.y; }
-fn run(): i64 {
-    var p: Pt; p.x = 40; p.y = 2;
-    return sum(p);               # 42 — T inferred as Pt
-    # sum(5) / sum<i64>(5) / &sum — error: 'sum' has no i64 (or other scalar) instance
-}
-```
+The same holds for a generic method, and for a trait's default body that no impl inherits.
 
-A signature may name a generic struct instance: `fn mk<T>(x: T): Box<T>` returns
-`Box<Pt>` from its `Pt` instance, and a plain `fn f(r: Box<Pt>): Box<Pt>` takes and
-returns the instance — `return mk(p);` and `return mk<Pt>(p);` included, in the
-register-pair (9-16 byte) and retptr classes alike (6.6.10; before that such a
-type was sized as the base `Box`, where `v: T` is an i64 — `r.v.x` failed to
-parse). As for a `var`, an all-`i64` argument list names the base struct itself.
-A generic's base — its i64 instance — reads its signature's list with `T` bound to i64, as its
-body reads the same annotation: `fn mkn<T>(v: T): G1<Box<T>>` returns a `G1<Box<i64>>` from its base
-(`mkn(33).v.v`) and a `G1<Box<Pt>>` from its `Pt` instance, a bare `: G1<T>` is still the base `G1`,
-and a generic's `b: Box<Pt>`, `b: *Box<Pt>`, `g: G1<Box<T>>` or `: Box<i32>` names the instance in every
-instance, its base included (6.7.16; through 6.7.15 the base read every such list as the base struct,
-so `var g: G1<Box<T>>; .. return g;` was refused at the definition, *a fn returning the struct `G1`
-takes a value of that struct .. got `g` (a `G1$Box`)*, and `b.v.y` did not parse).
-A pointer to one is a return type too: `fn mkp<T>(x: T): *Box<T>` returns a `*Box<Pt>` from
-its `Pt` instance (`mkp<Pt>(p).n`, `var q: *Box<Pt> = mkp(p);`, and a `*Box<T>` carrier
-infers from the call: `gp(mkp(p))`) and a `*Box` from its base (6.7.14; through 6.7.13
-the definition was refused, *unknown type 'T' as a type argument*, twice).
-A signature's type arguments are read at the definition as a `var`'s are, whether or not the fn is
-called: `fn gm(m: Mp<K, V>, b)` with `K` / `V` neither types nor the fn's own type parameters is
-*unknown type 'K' as a type argument*, and so are `m: *Mp<K, V>`, `: Mp<K, V>` and `m: Box<Zork>`
-(6.7.14; each compiled as the base struct, and `m: Box<Zork>` took a `Box<i64>`). So, since 6.7.15, are a
-multi-value return element `fn mv(): (Box<Zork>, i64)`, a trait member's `fn a(self, b: Box<nosuch>): i64;` and a
-fn-pointer parameter's `cb: *fn(Box<Zork>): i64` — each refused once, used or not (the user's D7 (a), 2026-10-18;
-through 6.7.14 they compiled as the base `Box`). A generic's own `fn gm<K, V>(m: Mp<K, V>)`, a trait member's own
-`fn g<U>(self, b: Box<U>): U;` and a struct declared below the fn are type arguments as before.
-A `: T` return in an instance whose `T` is a struct returns that struct by value,
-as a `: Pt` fn does (`fn id<T>(x: T): T` — `var q: Pt = id(p)`; 6.6.10, it used to
-return the struct's address); `Str` keeps its heap-handle return.
-A multi-value return's element typed by a type parameter is the instance's binding the same way:
-`fn mm2<V>(x: V): (V, i64)` returns `(f64, i64)` at `V = f64`, so `var a, b = mm2<f64>(h);` binds `a` as an
-`f64` — in every spelling: the inferred `mm2(h)`, a method's `p.mm<f64>(h)` / inferred `p.mm(h)`, a tuple capture
-`var t: (f64, i64) = mm2<f64>(h);`, a multi-value assignment (6.7.16; through 6.7.15 every instance's `V` element
-was an `i64` word: `a * 2.0` was integer arithmetic on the double's bits, and the `(f64, i64)` capture was refused).
-The checks read the instance's values too: `var t: (i64, i64) = mm2<f64>(h);` is refused (it returns `(f64, i64)`),
-as for a fn written `(f64, i64)`. A narrower integer (`V = i32`) stays an `i64` slot, as `(i32, i64)` does. An element
-may be a pointer to a struct of `V`'s, `fn at<V>(p: *Box<V>): (*Box<V>, i64)`, an `i64` slot as every pointer element is
-(6.8.1; it was refused *unknown type 'V' as a type argument*, where `: *Box<V>` alone compiled).
+### Values of type `T` in the body
+
+- Parentheses and a dereference keep the type: `(h).z`, `(*p).z`, `rd(*p)` with `p: *T`.
+- **An untyped local that is given a value of `T` has `T`'s type in each instance**:
+  `fn g<T>(x: T): i64 { var y = x; return y.b; }` works for a struct. The value is `x`, another such local, a `Box<T>`, or a
+  generic's call that returns the `T`. `var y = p;` of a `*T`, `x.f` and `x + 1` leave it untyped.
+- **A name that hides the parameter is a word**: the `x` of `|x| x.b`, or of `for x in 0..2 { x.b }`, is not the generic's
+  `x`, and its field is refused at the definition.
+
+### Generic types in a signature
+
+`fn mk<T>(x: T): Box<T>` returns a `Box<Pt>` from its `Pt` instance, and a `: T` return gives a struct by value where `T` is
+one. A plain fn may name an instance, `fn f(r: Box<Pt>): Box<Pt>`. A pointer to one (`: *Box<T>`) and an element of a
+multi-value return (`: (T, i64)`) work the same way: `var a, b = mm2<f64>(h);` gives `a` as an f64. As in a `var`, a list of
+nothing but `i64` names the base struct.
 
 ### Generic structs
-
-A struct may be parameterized too:
 
 ```
 struct Pair<T> { a: T; b: T; }
 struct Box<T>  { value: T; }
 fn run(): i64 {
-    var p: Pair<i32>;            # instance with i32 fields
+    var p: Pair<i32>;            # its fields are i32
     p.a = 40; p.b = 2;
     return p.a + p.b;            # 42
 }
 ```
 
-A union takes no type parameters: `union U<T> { a; }` is refused at its `<` — *a union takes no type parameters* —
-once, and a use's list (`var u: U<i64>`) says nothing more (6.7.17, the user's D5; it was pass 2's parse error *expected
-'{', got '<'*).
+- **The instance has the layout of its types**, packed: `Pair<i32>` is 8 bytes, and in a `Box<Point>` the next field stands
+  behind the whole `Point`. `Box` alone, and `Box<i64>`, are the struct with every `T` an i64.
+- **A literal names its type arguments**: `Box<Point> { p, 5 }`, `Pair<i32> { 40, 2 }`. So does a global:
+  `var G: Box<Point> = alloc(16);`.
+- **A field may be an instance**: `struct H { a: i64; b: Box<i32>; }`, and `w: Box<T>` inside a generic struct follows its
+  `T`. A struct cannot hold itself this way either: hold a pointer, `b: *A`.
+- A union takes no type parameters.
+- ⚠ A struct with a `#derive(Serialize)` cannot hold an instance inline: no instance has a codec.
 
-The type argument may itself be a struct (`Box<Point>`) — the instance's field
-is laid out at the concrete type's size, so a following field lands at the right
-offset. Each distinct `Struct<type-args>` mints one deduped instance.
+### Trait bounds
 
-A **literal** of a generic struct names its type arguments the same way — `Box<Point> { p, 5 }`,
-`Box<Point> { 1, 2, 5 }`, `Pair<i32> { 40, 2 }` — in a fn, in the leading declaration block and
-after the first top-level statement (6.6.12; before it every one was
-`undefined variable 'Box'`). It is the same instance an annotation names, so
-`var b: Box<Point> = Box<i64> { 1, 2 };` is a compile error, and `Box { .. }` with no
-arguments is the base (all-i64) struct. So is `Box<i64>` written out, as an annotation and as a
-type argument alike: `gx<Box<i64>>(bx)` with `bx: Box<i64>` calls the instance `gx(bx)` calls
-(6.7.15; the type argument minted a second `Box$i64`, and the call was refused as a different
-struct type).
-
-A **global** takes the instance too, wherever it is declared: `var G: W1<Pt> =
-alloc(16);` ahead of the first top-level statement reads and writes `G.v.x` and passes
-`G` where a `W1<Pt>` is expected (6.6.11; before it a global declared in that leading
-block was typed as the base `W1`, where `v: T` is an i64 — `G.v.x` failed to parse and
-`w1s(G)` read the wrong storage). A global declared after a statement already did.
-
-**A field may name a generic struct instance (6.7.1)** — `struct H { a: i64; b: Box<i32>; c: i64; }`,
-`p: Box<Pt>`, `q: Pair<i32, Pt>`, `nb: Box<Box<i32>>`, in a struct or a union — laid out at the
-instance's size (packed: `Box<i32>` is 4 + 8 = 12 B, so `H` is 28). Inside a generic struct, `w: Box<T>`
-follows the instance (`W<Pt>`'s field is a `Box<Pt>`) and is the base `Box` in the base `W`. A field
-naming the struct being defined — `b: W<i32>` in `W<T>`, or `b: Box<A>` in `A` — is refused: the struct
-would contain itself (hold it by pointer, `b: *A`). Before 6.7.1 such a field was `expected identifier,
-got '<'`. `#derive` reads nested type arguments too (`xs: Vec<Box<i64>>`, `ps: Vec<Pair<i64, i64>>`;
-before 6.7.1 they stopped its field walk, and every field after one had no derived code). ⚠ A
-`#derive`d struct cannot hold a generic instance INLINE: the derive computes its layout before
-types exist and refuses it at its layout check, as it refuses any inline struct that is not itself
-derived.
-
-**Type arguments nest (6.6.17)** wherever a type is written — `var x: Vec<Box<i64>>`,
-`var b: Box<Vec<i64>>`, `var z: Box<Box<i32>>`, a parameter, a global, a `Vec<Box<i64>>`
-field, `idv<Vec<i64>>(x)`, and a multi-value return element `(Box<i64>, i64)` — with the
-lexer's `>>` closing two lists. `sizeof(T<..>)` is the size of the instance the same
-annotation declares — what `var b: Box<i32>` occupies (4 for the `Box` above, 16 for
-`Pair<i64>`); `sizeof(Vec<i64>)` is a handle's 8. Before 6.6.17 `Vec<Box<i64>>` ran to the end of the file
-(`expected '=', got end of file`), `Box<Vec<i64>>` and a `Vec<Box<..>>` field were refused,
-and `sizeof(Box<i64>)` and `(Box<i64>, i64)` were `expected ')', got '<'`.
-
-**Status & limits.** Generic functions and structs are supported over
-i64, `f64` (inferred from a whole f64 argument since 6.7.9), narrow scalars
-(`i32`/`i16`/`i8`), and struct type arguments, inferred or explicit, with any body (a small straight-line body is inlined at its call sites;
-anything else is an ordinary call). An inlined body's `return` is its own: inside a fn that returns a
-struct by value it is never judged by that fn's struct (6.7.14; through 6.7.13 `fn gpg<T>(): *T { return
-GPA; }` called in a fn returning a 9-16 or 24 byte struct was refused, naming the enclosing fn's struct;
-an `#inline` fn the same). A generic takes at most two type parameters: a third (`fn g3<A, B, C>`,
-`struct Three<A, B, C>`, bounded or not) is refused at the declaration, once, by name — *a third
-type parameter 'C': a generic takes at most two type parameters* — and its uses say nothing more
-(6.7.16, the user's D8; through 6.7.15 it was accepted and bound nothing: `g3(1, 2, s)` read
-`sizeof(C)` as 8 for a 24-byte struct). So is a trait member's own third, `trait T { fn g<A, B, C>(self, c: C):
-i64; }`, at the member — with or without a default body, whatever its impls declare (6.7.16, the user's D92; a
-bodiless member's compiled, and so did an impl declaring `<A, B>` for it). Each entry of a
-type-parameter list is a name (with its bound): one that is not — `struct P<5>`, `struct R<T, 5>`, `enum E<5>`,
-`fn f<5>()`, a trait member's `fn g<5>(self)`, `<T<i64>>`, an empty entry `<,T>` / `<T,,U>` / `<T,>` — is refused at
-that token, once per list, under `--syntax-only` too: *a type parameter is a name, got number 5* (6.7.17, the user's
-D3; through 6.7.16 the token was stepped unread). A list closed by a `>>` that closes more than it is the header's
-error at that closer — `fn f<T>>(x)` *expected '(', got '>>'*, `struct B<T>> {` / `enum E<T>> {` *expected '{', got
-'>>'* (6.7.17; the extra level was dropped). A
-struct type argument works in either slot of a two-parameter generic — explicit
-(`g<Pt, i64>`, `g<i64, Pt>`) or inferred (`g(p, 2)`, `g(5, p)`, `g(p, q)` with two
-structs) — on every call path, struct receives and assignments included (6.7.1;
-from 6.6.10 to 6.7.0 it was a compile error, and before 6.6.10 the inferred form
-ran the i64 base). Enum generic params (`<T, E>`) remain syntactically accepted
-but type-erased.
-
-### Trait bounds (6.7.1)
-
-A type parameter may be **bounded** by one or more traits ([Traits and impl blocks](#traits-and-impl-blocks-670)):
+A type parameter may be bound to one or more traits ([Traits and impl blocks](#traits-and-impl-blocks-670)):
 
 ```
 trait Show { fn show(self): i64; fn twice(self): i64 { return self.show() * 2; } }
 trait Eq   { fn eq(self, o: Pt): i64; }
+struct Pt { x; y; }
 impl Show for Pt  { fn show(self): i64 { return self.x * 10 + self.y; } }
+impl Eq   for Pt  { fn eq(self, o: Pt): i64 { return self.x == o.x; } }
 impl Show for i64 { fn show(self): i64 { return self + 1000; } }
 
 fn describe<T: Show>(v: T): i64 { return v.show(); }
 fn same<T: Show + Eq>(a: T, b: T): i64 { if (a.eq(b) == 1) { return a.show(); } return 0; }
 struct Shown<T: Show> { v: T; n; }
 
-describe(p);        # Pt's show
-describe(5);        # the i64 base: impl Show for i64
-describe<i32>(7);   # needs impl Show for i32
+# describe(p) with p: Pt    Pt's show
+# describe(5)               needs `impl Show for i64`: 1005
+# describe<i32>(7)          is refused: there is no `impl Show for i32`
 ```
 
-- **A bound is a contract.** On a bounded `T`-typed parameter or local (`v: T`, `p: *T`,
-  `var q: T`), `v.m()` must be a method of one of the bound's traits — a method no bound declares,
-  or one two bounds both declare, is a compile error at the generic's **definition**, whether or not
-  it is ever called — each one reported, every generic's and every call's of a body (6.7.16; through 6.7.15 the
-  first of a compile hid the rest) — and that is its one error: on a by-value receiver the refused call is no struct
-  use, so a scalar call (`g(5)`) adds no *generic 'g' has no i64 (or other scalar) instance* (6.7.20; through 6.7.19
-  it did, its note calling the method "a field"; a `*T` receiver's call is a struct use under any bound and keeps
-  it). The call is that trait's method for `T`'s impl: when `T` has two traits giving it
-  an `m` (`Pt_Size_size`, `Pt_Other_size`), `<T: Size>` calls `Size`'s. The explicit spelling (6.7.14) is the same
-  call: `v.other<i64>(1)` is refused as `v.other(1)` is, and a bound's own generic member called with its list —
-  `v.show<i32>(1)` with `trait Show { fn show<V>(self, k: V): i64; }` — calls `T`'s impl's `show` at `V = i32`, a
-  scalar `T` too (6.7.16, the user's D4; through 6.7.15 the explicit spelling escaped the contract and called the
-  instance's own method, and a scalar `T` refused it). A list is read so when every name in it is a type; `v.y < a,
-  b > (c)` stays two comparisons. Fields are not part of a
-  trait — `v.x` on a bounded `T` resolves per instance, as on an unbounded one. An **unbounded** `T`
-  keeps per-instance resolution: `fn f<T>(v: T) { return v.show(); }` compiles and works for any `T`
-  that has a `show`.
-- **A struct carrier's `T` field calls the bound too**: with `b: Box<T>` (or `*Box<T>`, or a
-  `var c: Box<T>`) whose `Box` declares `v: T`, `b.v.show()` under `T: Show` is the bound's call — not
-  a struct use of `T` — so `gs(bi)` with `bi: Box<i64>` calls `impl Show for i64`'s method with the
-  field's value, as `t.show()` on a `t: T` does, and `gs(b)` with a `Box<Pt>` calls Pt's (6.7.14;
-  before it the base was the struct stub, and `gs(bi)` was refused "uses its type parameter as a
-  struct"). The contract holds there as on a `T`-typed name: `b.v.other()` (or `b.v.other<i64>(1)`, 6.7.16) with a
-  method no trait of the bound declares, or one two bounds both declare, is a compile error at the generic's definition,
-  called or not (6.7.15, the user's D5; through 6.7.14 it compiled and called the instance's own
-  method). A `*T` field (`p: *T`), and a field whose type parameter has no bound, keep resolving per
-  instance.
-- **`T: A + B`** requires every impl. A bound names a declared trait (an undeclared one is refused,
-  *unknown trait 'Shw' in the bound on type parameter 'T'*, and that is its one error: a method call on that
-  parameter no resolved trait of its bound declares is read as the unknown trait's, so it is neither *method 'show'
-  is not in the bound* nor a struct use that makes the generic's scalar call, `&g` and `g<i64>(..)` *generic 'g' has
-  no i64 (or other scalar) instance* — 6.7.20; through 6.7.19 both were added. An error of its own still prints: a
-  `.field` of that parameter beside it is the stub's, a `*T` receiver's call is a struct use under any bound, and a
-  grammar error in the calling statement is reported), takes no type arguments, and goes on a generic's one or two
-  type parameters (a third is refused itself, 6.7.16); up to 8 per parameter.
-- **Every instantiation is checked**, and is refused when its type has no impl — naming the trait
-  and the `impl` it needs: an inferred or explicit type argument, the **i64 base** an i64 call
-  reaches (`describe(5)` needs `impl Show for i64`; without one, `describe`'s base is not emitted and
-  every path to it — a call, a tail call, `&describe`, a generic method's `p.bm(7)` (6.7.11: it
-  returned 0) — is refused), and a generic struct's instance,
-  its i64 base included (a bare `Shown`, a written `Shown<i64>`) — a `Vec<..>` element too, though no instance is
-  minted for it: `var w: Vec<Box<Pt>> = 0;` (a local, a field, a parameter, a global, nested) is refused as `var b:
-  Box<Pt>;` is when `Pt` has no impl (6.7.15, the user's D10; through 6.7.14 only the element's names were checked),
-  and an element whose argument is itself an instance — `Vec<Box<Box<R>>>`, `Vec<SB<UB<R>>>` — as `var b: Box<Box<R>>;`
-  is, its note naming `impl Show for Box<R>` (the instance as written, 6.7.17): no impl can name an instance, so a bound on one never holds (6.7.16, the
-  user's D10; through 6.7.15 that element compiled).
-  An instance is judged at its own type
-  alone: `describe(h)` with `h: f64` needs `impl Show for f64` and nothing for `i64`, and a refused
-  instance's one note names the type the call binds (6.7.11).
-- **Any type satisfies a bound through its impl**, a scalar too: `impl Show for i64` defines
-  `i64_show`, a bounded call on an i64 `T` calls it with the value, and a trait default instantiated
-  for a scalar calls `self.show()` (6.7.1; before it, `self.m()` in a scalar impl was "no struct type
-  in scope for 'self'").
-- **A generic that instantiates a bounded struct with its own `T`** (`fn mk<T>(x: T): Shown<T>`, or
-  `struct W<T> { s: Shown<T>; }`) is fine for every `T` that satisfies the struct's bound; its i64
-  base is refused where it is used (`mk(5)`, a bare `W`) when i64 does not — not at its definition.
-- **A generic that forwards its `T` to one whose i64 base is refused** — `fn o<T>(x: T) { return
-  describe(x); }` with no `impl Show for i64`, through any number of forwards (`describe<T>(x)`, a
-  generic method, a struct carrier) — has no i64 instance either, and only that: `o(h)` with
-  `h: f64` calls `o`'s f64 instance, and `o(5)` / `&o` are refused *generic 'o' has no i64 instance:
-  it forwards its type parameter to 'describe'* with a note naming the impl the chain's end needs
-  (6.7.14; through 6.7.13 such a forwarder was a struct stub, refused at every scalar call, `f64`
-  included, "uses its type parameter as a struct"; 6.7.14 judged a chain only 64 forwards deep, so a
-  65th forwarder's base was refused at its definition — 6.7.15 judges each generic once, at any depth). A
-  generic method, as the forward target or in the note, is named as the source spells it, `P.bk` (6.7.16; it
-  printed the fn table's `P_bk`). The call that instantiates such a chain at another type parses each link's instance
-  inside the call that reaches it, so the chain is bounded by the compiler's stack, not by the parser's 256 nesting
-  levels (an instance's body counts its own): about 2,300 links compile with the x86_64 compiler (1,900 with the
-  Windows one, 2,900 with the aarch64 and riscv64 ones; about 300 at 6.7.16), and a longer chain is refused
-  *nesting too deep (N generic instances, each parsed inside the call that reaches it, used over 6 MB of the
-  compiler's stack)*, a chain without a bound alike. Until 6.7.16 it was about 120 links (*over 256 levels*), and on
-  x86 about 190 (*function exceeds 1023 jump targets*, which also refused one fn calling ~210 distinct generics: an
-  instance's jump targets now stay its own).
+- **A bound is a contract.** On a `v: T`, a `p: *T`, a `var q: T` and the `T` field of a `Box<T>`, `v.m()` must be a method
+  of one of the bound's traits. A method that none of them declares, or that two of them declare, is an error at the
+  generic's definition, called or not. Where `T` has the method from two traits, the bound's is called. Fields are no part of
+  a trait: `v.x` is looked up in each instance. A type parameter with no bound looks a method up in each instance too.
+- **`T: A + B`** needs every impl, up to 8 traits for each parameter. A bound names a declared trait and takes no type
+  arguments.
+- **Every use is checked** at its own type, and refused where the impl is missing, with the `impl` to write: a call,
+  `&describe`, a generic struct's instance (`var s: Shown<Pt>;`), an element of a `Vec`. `describe(h)` with an f64 `h` needs
+  `impl Show for f64`, and nothing for i64. A local declared `i32` binds `i64`, so `describe(i)` calls i64's.
+- **A scalar has impls too**: `impl Show for i64` gives an i64 its `show`.
+- **A generic that hands its `T` to a bounded one** has the instances that the other one has.
+  `fn o<T>(x: T) { return describe(x); }` without an `impl Show for i64` refuses `o(5)`, and its note names the impl at the
+  end of the chain.
+- A bounded call is a direct call, as `p.show()` is.
 
-Before 6.7.1 `<T: Show>` minted a SECOND type parameter named `Show`, so `describe(p)` with a struct
-was refused as "a struct beside a second type argument", and no bound was checked. Dispatch is
-static throughout: a bounded call is a direct call to the impl's method, as `p.show()` is.
+**The length of a chain.** A call that goes through generics, each of which calls the next with its `T`, compiles for about
+1,900 of them or more. A longer chain is refused: *nesting too deep (N generic instances, each parsed inside the call that
+reaches it, used over 6 MB of the compiler's stack)*.
 
 ## Async / Await
 
-`async fn` and `await` are sugar over the cooperative epoll runtime
-(`lib/async.cyr`). Calling an `async fn` builds a **Future** — a deferred
-computation — rather than running the body immediately; `await` forces the
-Future to its value.
+A call of an `async fn` does not run its body. It gives a **Future**, and `await` runs the Future and gives its value. The
+runtime is `lib/async.cyr`: cooperative, on one thread, waiting on file descriptors and timers.
 
 ```
 include "lib/alloc.cyr"
@@ -8110,223 +7198,85 @@ include "lib/async.cyr"
 async fn add(a, b): i64 { return a + b; }
 
 fn main(): i64 {
-    alloc_init();
-    var f = add(40, 2);        # builds a Future — the body has NOT run yet
-    return await f;            # forces it → 40 + 2 = 42
+    var f = add(40, 2);        # a Future: the body has not run yet
+    return await f;            # 42
 }
 ```
 
-`await` can also be applied directly to a call (`await add(40, 2)`), and Futures
-can be scheduled on a runtime and forced cooperatively:
+**Turn it on**: the compiler takes `async` and `await` only with `CYRIUS_ASYNC=1` in its environment
+(`CYRIUS_ASYNC=1 cyrius build ..`). There is no option for it. Without it they are refused by name.
+
+`await` stands in an expression: `await add(40, 2)`, `total = total + await f`. It is no statement of its own: write
+`var r = await f;`.
+
+- **A Future runs once.** The first `await` runs the body and keeps the value; a later one gives the value again and runs
+  nothing.
+- **A Future is a heap object** `[ &f$impl, argc|256, args.., done, value ]`, so the program includes `lib/alloc.cyr`,
+  `lib/fnptr.cyr` and `lib/async.cyr`. Where there is no memory for it the program stops, exit code 70
+  ([Closures](#closures)). Compiler and `lib/async.cyr` belong together: use the ones of one release. One that you build by
+  hand, `[ fp, argc, args.. ]`, runs at each `await`.
+- **`: f64` and `: f32`**: `await half(9)` is a float, and so is the `await` of an untyped `var fu = half(9);`. Kept in an
+  `i64`, a field or a `Vec`, its `await` is an untyped word: `var d: f64 = await fu;`. ⚠ Do not keep the Future of an `f32`
+  in a variable declared `: f64`, nor the reverse: the store converts the pointer as if it were the float, and it is lost.
+- **An `async fn` that awaits nothing** takes up to 8 parameters. A coroutine (below) takes any number.
+- `#inline` on an `async fn` has no effect, and warns.
+
+### Coroutines
+
+An `async fn` that has an `await` in its own body is a coroutine: it stops at the `await`, and goes on there the next time it
+is forced. It works on x86_64, aarch64 and riscv64, on every system. cx refuses it by name.
+
+- Each force runs it to its next `await`, and answers 0, or to its end, and answers its value. After its end a force gives
+  the value again and runs nothing, no `defer` either. A body that runs off its end gives 0.
+- Its locals live in a heap object, so they keep their value across an `await`, and so does what an expression had already
+  worked out: `b + await f`, `add(1000, await g())`, `store64(p + 8, await g())`.
+- **What `await e` gives in a coroutine depends on how `e` is written.** A call of an `async fn` and a bare variable are a
+  Future: it is forced until it is done, and `await` gives its value. Anything else, a call of an ordinary fn, a field,
+  `vec_get(..)`, is worked out, the coroutine stops once, and `await` gives that value. So bind a Future that you keep
+  elsewhere first: `var F = vec_get(futs, i); var v = await F;`. Parentheses change nothing.
+
+### The runtime
 
 ```
-var rt = async_new();
-async_spawn_future(rt, fetch(url));   # schedule a Future as a task
-async_run(rt);                        # drives spawned Futures to completion
+var rt = async_new();                 # 0 when there is no memory, or no fd left for its epoll set
+async_spawn_future(rt, fetch(url));   # a Future as a task
+async_run(rt);                        # runs all tasks to their end
 ```
 
-`async_new()` is 0 when no runtime can be made: no memory, or no fd left for its
-epoll set (6.8.3). Test it before you schedule anything on it.
+`task_join(rt, h)` runs until the task `h` is done, and gives its value.
 
-**Lowering.** An `async fn f(args)` compiles to a constructor that allocates a
-heap Future and returns its pointer; the body is emitted as a hidden `f$impl`.
-The Future reuses the same heap construction as a closure env. Requires
-`include "lib/alloc.cyr"` (the Future is heap-allocated), `lib/fnptr.cyr` and
-`lib/async.cyr` (for `future_force`); `alloc_init()` must run before the first
-`async`-fn call. Where there is no memory for the Future the program stops with a
-message and exit code 70 (6.8.5, as for a closure's environment, see *Closures*). The constructor and `lib/async.cyr` ship in lockstep: a program
-built by one release needs that release's `lib/async.cyr`. No call names `f$impl`,
-so `#inline` on an `async fn` cannot take effect: it is warned
-`#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent). A diagnostic about
-the definition names it `f` as written — a duplicate's warning and errors (`duplicate fn 'f'`),
-`#regalloc`'s skip (6.7.19; each said `'f$impl'`).
+A coroutine that waits for an fd, `await async_wait_fd(rt, fd)` or `async_wait_writable`, sleeps until the fd is ready, while
+the others run. One whose `await` waits for no fd stays ready, and goes on at the next step. The forms with a deadline,
+`async_wait_fd_ms(rt, fd, ms)`, `async_wait_writable_ms` and `async_wait_rw_ms`, wake when the fd is ready or `ms`
+milliseconds have passed, and `async_timed_out(rt)` is 1 when it was the time (6.7.21). They cost no task and no memory, so
+an idle timer is the same wait made again with the time that is left.
 
-**Force-once.** An `async fn` whose body has no `await` builds a plain Future
-`[ &f$impl, argc|256, args…, done, value ]`. `await fut` lowers to
-`future_force(fut)`: the first force calls the impl with the bundled args (via
-`fncallN`) and keeps the value; every later force returns that value and runs
-nothing (6.6.10 — before, every `await` of the same Future re-ran the body). A
-Future you build by hand, `[ fp, argc, args… ]` with no marker, is re-run on each
-force.
+**`async_relay_once(rt, rfd, wfd, buf, len)`** is one direction of a relay: it reads once from `rfd`, at most `len`, and
+writes what it read to `wfd`.
 
-**A float.** An `async fn` declared `: f64` or `: f32` gives a Future too, and `await` of it is a float:
-`var d: f64 = await half(9);`, `1.0 + await half(9)`. A Future that is kept in an untyped `var` keeps that
-type for its `await` (`var fu = half(9);` then `await fu + 1.0` adds floats); kept in an `i64`, a field or
-a `vec`, its `await` is an untyped word, so bind it: `var d: f64 = await fu;`. Do not keep the Future of an
-`f32` in a variable declared `: f64`, nor the reverse: the store converts it as it would the float, the address
-is lost, and `await` crashes or gives 0.0; an untyped `var` or an `i64` keeps it. ⚠ Through 6.8.6 the call
-itself was wrong on x86_64 (Linux, Windows and Intel macOS): `await` gave 0.0, and a kept Future crashed.
+- It answers the count relayed, 0 at the end of the input, or a negative errno: that of the read (`-EAGAIN` when a
+  non-blocking `rfd` has nothing) or of the write. Every count is exactly what the source gave up: nothing that was read is
+  dropped.
+- A non-blocking `wfd` that is full stops it when the source is a file. The file is moved back, and the answer is what `wfd`
+  took, or `-EAGAIN` (Windows `-WSAEWOULDBLOCK`, -10035) when it took nothing. Wait for `wfd` with
+  `fd_wait_ready(wfd, 1, ms)`, and relay again.
+- A pipe, a socket or a terminal cannot be moved back. There it waits until `wfd` takes everything, and the whole thread
+  waits with it: bound that with a blocking socket and a send timeout (`sock_set_send_timeout`), whose end is the answer
+  (`-EAGAIN`, on Windows `-WSAETIMEDOUT`).
+- After a partial write an error is the errno alone: an unknown part of what was read has reached `wfd`.
+- One request reads at most 1 GiB, on Windows 16 MiB.
 
-**Enabling it.** `async`/`await` are opt-in: set `CYRIUS_ASYNC=1` in the
-compiler's environment (`CYRIUS_ASYNC=1 cyrius build …` passes it on). There is
-no command-line flag. A default build rejects them with a clear error, so
-default codegen, which has no async, stays byte-identical.
+### Other limits
 
-**Arity.** A plain `async fn` takes 0–8 parameters. One with 9 or more is refused
-at its declaration, naming the fn (6.6.10; it used to compile and exit 70 at its
-first force). A coroutine (below) takes any number.
+A Future carries one word, and takes each argument as one word. These are refused by name, with what to write instead:
 
-**Coroutines.** An `async fn` that `await`s in its own body is a **coroutine**
-(v6.5.69) — on x86_64 (Linux, macOS, Windows and agnos), and since 6.8.4 on aarch64
-(Linux and macOS) and riscv64 with the same answers. The cx backend refuses it at
-compile time by name ("`async fn` mid-body suspend is not supported here"), as aarch64
-and riscv64 did through 6.8.3. It is a stackless
-state machine: its locals live in a heap frame, each force resumes it at the
-`await` where it last stopped and runs to the next `await` (answering 0) or to
-its end. Once its body has returned — by `return`, or by falling off its end,
-which completes it with 0 and runs its defers (6.6.10; it used to hang) —
-forcing it again returns the same value and runs nothing, neither body nor
-`defer` (v6.6.8). A `return f(x);` in its body is an ordinary call, never a tail
-call.
-
-**What `await e` yields inside a coroutine** (6.6.10; it used to be the suspend
-index — `var s = await five();` three times returned 123 for 555). `e` is
-evaluated, the coroutine suspends, and at the next force:
-
-- if `e` is a call to an `async fn`, or a bare variable (a Future, as `await`'s
-  operand is everywhere else), it is forced and `await` yields its value. While
-  it is a coroutine Future that has not finished, the outer coroutine suspends
-  again at the same point, so each force of the outer one drives the inner one a
-  step until it completes;
-- anything else — a call to an ordinary fn, such as the park idiom
-  `await async_wait_fd(rt, fd)` — yields that value.
-
-The test is on the operand's **shape**, and parentheses do not change it:
-`await (inner(a))` forces like `await inner(a)`. A Future reached any other way
-— a field (`await s.fut`), `vec_get` (`await vec_get(futs, i)`), an index — is
-"anything else" and yields the Future's pointer; bind it to a variable first
-(`var F = vec_get(futs, i); var v = await F;`).
-
-`await` may sit anywhere in an expression: `total = total + await f`,
-`add(1000, await g())`, `s += await g()`, `store64(p + 8, await g())`. Whatever
-the expression had already evaluated before the `await` — a left operand,
-earlier call arguments, an address — is kept in the coroutine frame across the
-suspend (6.6.10; it used to be lost, so `b + await five()` gave 5 and the
-`store64` form crashed).
-
-**Under the reactor.** `async_spawn_future(rt, co(..))` + `async_run(rt)` (or
-`task_join(rt, h)`) drives a coroutine to its value. A coroutine that PARKS
-before it suspends (`await async_wait_fd(rt, fd)` / `async_wait_writable`)
-sleeps until its fd is ready and resumes where it stopped, interleaved with the
-others. `async_wait_fd_ms(rt, fd, ms)` / `async_wait_writable_ms` /
-`async_wait_rw_ms` park with a deadline: the task is woken when the fd is ready
-or `ms` milliseconds pass, and `async_timed_out(rt)` (1 at the deadline, else 0)
-tells it which (6.7.21). The deadline costs no task and no allocation, so an idle
-timer is the same park made again with the time left. Every socket park parks on
-Windows too (6.7.21; until then the Windows `async_wait_*` returned 0 without
-parking). A coroutine whose `await` did not park — an `await` of a Future, or of a
-call that does not park — stays runnable and is resumed on the reactor's next
-step; while one does, the reactor still polls (without blocking) for the fds,
-timers and deadline sentinels other tasks are parked on, so neither side starves.
-(Until 6.6.11 every backend finished such a coroutine with the 0 its suspend
-returned, and this guide told you to force it yourself with `future_force`.)
-
-**Relaying bytes: `async_relay_once(rt, rfd, wfd, buf, len)`.** One direction of a
-relay: it reads ONCE from `rfd` (at most `len`; at most 1 GiB a request, and on
-Windows at most 16 MiB — one send) and writes what it read to `wfd`. Every count it
-answers is exactly what the source gave up — nothing read is dropped. A short write
-resumes at the remainder. A would-block write (`-EAGAIN` on a non-blocking `wfd`,
-Windows' `WSAEWOULDBLOCK`) stops the relay as `sendfile(2)` does when the source can be
-moved back — a regular file (or a block device), whose position is put back by what was
-read and not written: the answer is the bytes `wfd` took, or `-EAGAIN` (Windows
-`-WSAEWOULDBLOCK`, -10035) when it took none, the file then where it was. Wait for `wfd`
-(`fd_wait_ready(wfd, 1, ms)`, POLLOUT) and relay again. A source that cannot be moved back
-— a pipe, a socket, a terminal, a character device — waits instead until `wfd` is
-writable (`fd_wait_ready`: poll, or WSAPoll; a cx guest, whose cxvm has no poll on an fd,
-sleeps 1 ms between tries) and writes everything it read; on agnos no write would-block —
-the blocking write is the wait. It answers the count relayed, 0 at a clean EOF, or a
-negative errno: the read's (a non-blocking `rfd` with nothing waiting answers `-EAGAIN`
-at once, nothing consumed) or the write side's. After a partial write an error is the
-errno ONLY: the bytes read were consumed and an unknown prefix of them reached `wfd`
-(`sock_send_all`'s contract). A send timeout ends the relay with its errno on every
-target: on a blocking `wfd` the expiry of `SO_SNDTIMEO` (`sock_set_send_timeout`) is
-the answer — `-EAGAIN` on Linux and macOS (a blocking fd never would-block, so its
-`-EAGAIN` is the timeout's), `-WSAETIMEDOUT` (-10060) on Windows, `-EAGAIN` (-11) on agnos
-(6.7.21's a23: agnos's `sys_write` answered -1 there, a dead connection's answer). It is
-not cooperative: a source that cannot be moved back, into a full non-blocking `wfd`,
-blocks the thread and the runtime with it until the peer reads — bound it with a
-blocking socket and a send timeout. (6.7.21's D3 — 6.7.20 waited at every would-block,
-so a file relayed into a non-blocking socket whose peer never reads never returned;
-through 6.7.19 it wrote once and answered the bytes WRITTEN, so whatever a short or
-would-block write left was lost: a 32 MiB file relayed into a full non-blocking socket
-answered 2,633,835 with the file read to its end.)
-
-**Narrow locals and parameters.** A coroutine's `i8` .. `i32` / `u8` .. `u32` local or parameter lives
-in its heap frame at its width, as it does on the stack (6.7.17, D27): `var y: i16 = 5;` before an `await`
-reads 5 after it, a store wraps (`y += 1` of an `i16` 32767 is -32768), and `*(&y)` and a closure's capture
-read its value. ⚠ Through 6.7.16 a narrow local in a coroutine was refused ("a sub-word local in an `async fn`
-is not supported yet") and a narrow parameter held the caller's whole word. The same message also refused every
-read or assignment of a typed-pointer local whose pointee is a word — `*i64` / `*u64` / `*f64` / `*bool` / an
-enum's `*E`, and every pointer to a pointer (`**T`, `***T`) — in a coroutine (a `*i8` .. `*u32`, `*f32`, `*u128`
-or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) those compile too, and `p += 1` /
-`q = q + 2` step by the pointee as they do in any fn.
-
-**A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
-the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (In a closure that
-captured it the bare name of a struct over 8 bytes, an inline `Str` or a slice is refused there: [Closures](#closures).) A
-word assigned by the name (a `*i64` to a struct) goes into that word too, and into that word alone. What a slice takes
-writes both words of it (6.8.5), as in any fn: [Slices](#slices).
-⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
-`var s = K3 { 5, 6, 7 };` gave 93, a slice declared with a pointer kept its pointer word unset, and `s = 0;` cleared the
-length alone. A field, an element and `&s` were right.
-
-**Vectors.** A vector verb in a coroutine works on pointers (`f64v_add(d, a, b, n)`, and every other
-`f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals
-(`f64v_add(&r, &a, &b, 2)`), before an `await` and after it, and a vector local can be passed to a fn. ⚠ Through
-6.8.3, on x86_64, the pointer form crashed, `r` kept its old value, and everywhere but on Windows the callee was passed
-whatever the stack held. Everywhere but on Windows a call's vector result (`var v: f64v2 = f64v2_make(..)`), and a vector
-passed to a fn short enough to be compiled in place of its call, are still refused by name: "a vector from a call, or
-one passed to a fn compiled in place, in an `async fn` is not supported yet" (through 6.8.3 it read "a SIMD local in an
-`async fn`"). Fill the local lane by lane (`store64(&v + 8, x)`), or keep the vector in an
-array and pass pointers.
-
-**Other limits.** `async` generic fns are not yet supported, nor is a value-form vector
-PARAMETER (`async fn f(v: f64v2)`) — an `async fn` captures each argument as one
-8-byte value, so since v6.6.6 that is a compile error naming the parameter; pass
-a pointer to the vector instead (before v6.6.6 it compiled and computed with the
-wrong vector). Nor is a **struct over 8 bytes passed by value**
-(`async fn f(p: P3)`): its body runs when the Future is forced, so the copy a
-by-value parameter makes on entry would read the caller's struct LATE. Before
-v6.6.16 the body read and wrote the caller's struct itself at force time —
-`f(p)` with `p.x == 3`, then `p.x = 10`, then `await` gave 11 and left `p.x` 11.
-Since v6.6.16 it is a compile error naming the parameter and the spelling to
-use, `p: *P3`; a struct of 8 bytes or less and a `p: *P3` parameter still work.
-A **by-value struct RETURN** over 8 bytes is likewise unsupported and, since
-v6.6.6, a compile error naming the fn: a Future carries one i64, so a
->16 B return (hidden retptr) came back as garbage and a 9–16 B one (rax:rdx) lost
-its high half — both silently, exit 0, before v6.6.6. A struct of 8 bytes or less
-IS one i64 and works, as does `Str` (a heap handle); for anything wider, return a
-pointer. A **struct of 9 to 16 bytes that a call gives back** (a fn's, a method's or an
-operator's result, a `: union` enum's constructor) cannot be kept in a coroutine:
-`var p: P2 = mk(k);`, `mk(k).y` and `take(mk(k))` are refused by name on every target that has
-coroutines ("a 9 to 16 byte struct from a call in an `async fn` is not supported yet"); have the
-fn return a pointer, or fill the struct field by field. One of 8 bytes or less or of more than 16
-can be kept. A fn that takes such a struct in its own body and returns something else is called there
-as anywhere, with `#inline` too (6.8.7; through 6.8.6 its `#inline` made the call an error). A
-**value-form vector RETURN** (`async fn f(): f64v2`) is refused for the same reason and in the same
-words — a vector travels in XMM/V, or by pointer on Win64, never in rax — so it too yielded 0 with no diagnostic before v6.6.6. Every
-16-byte and 32-byte class is covered, `f64v2`/`f32v4`/`f64v4`/`i32v4` alike;
-return a pointer to the vector. A **tuple** parameter (6.7.7: pass its elements as separate
-parameters) and a tuple return (`return t;` from an `async fn`) are refused by name, and so is
-any `dyn` type in an `async fn` (6.7.8). A **multi-value return** is refused for the same
-reason (6.7.11): `async fn g(): (i64, i64)` at its declaration, and `return (a, b);`,
-`return (a, b, c);` or `ret2(a, b)` in an `async fn` declared with no return type —
-"`` `async fn g` returns 2 values, and a Future carries one i64 - return a pointer to a struct
-holding them ``". Before 6.7.11 it compiled, `await g()` gave the first value, and the second
-was gone: `rethi()` after the `await` read it only on the force that ran the body, and a
-memoised (`await f` again) or reactor-driven force read whatever the last call left there.
-`return h(..);` that forwards a multi-value call — `h` declared `: (T1, T2[, T3])`, an
-undeclared fn whose every `return` is `(a, b)`, a method or a generic instance, parentheses
-around the call transparent — is the same loss and is refused the same way, at the call (6.7.13,
-the user's decision of 2026-10-15); `return callptr(fp, ..);` (its callee unknown) is not judged.
-A callee written `&f` is known, so `return callptr(&f, ..);` and `return fncallN(&f, ..);` are f's own
-call and are refused as it is (6.8.4; through 6.8.3 the Future kept the first value in silence).
-A **`: stack` enum's value** is two words as well, its tag and its payload, and is refused in the
-same words (6.8.4): `return Ok(x);`, `Err(x)`, `Some(x)` or a program's own variant with a payload,
-and `return h(..);` of a fn, a method or a generic instance that returns one, declared `: Result` or
-not. Through 6.8.3 the Future kept the tag, so `await` of a `return Err(7);` gave 1 and the 7 was gone
-with no message. A variant without a payload (`return None();`) is one word and is returned as before.
-Bind both halves and return what the caller needs, through a pointer when that is both:
+- a generic `async fn`;
+- a parameter that is a vector, a tuple, or a struct over 8 bytes by value: take a pointer, `p: *P3`; and a `dyn` anywhere in
+  it;
+- a return of a struct over 8 bytes, a vector, a tuple or several values, `return h(..);` of a fn that returns
+  several included: return a pointer to a struct;
+- a `: stack` value: `return Ok(x);`, `return h(..);` of a fn that returns one, and a `?` on one, whose error path would
+  return it. (`return None();` is one word and works.) Bind both halves, and return a pointer when the caller needs both:
 
 ```
 struct Res { tag; val; }
@@ -8339,265 +7289,111 @@ async fn fetch(a, b) {
 }
 ```
 
-`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`. A `?` on such a call is refused too, because its
-error path returns the call's two values: "`` `?` returns 2 values from `async fn g`, and a Future carries
-one i64 - bind both: `var tag, val = f();` ``". Through 6.8.3 `var v = safe_div(10, 0)?;` left the
-`async fn` with the tag, 1, which the caller took for the value. A `?` on a boxed value, whose error path
-returns the box's address, works there, and so does one in a closure, which is a fn of its own.
+`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`. A callee held in a variable (`return callptr(fp, ..);`) is
+not judged.
+
+In a coroutine:
+
+- **A struct of 9 to 16 bytes that a call gives back** cannot be kept: `var p: P2 = mk(k);`, `mk(k).y` and `take(mk(k))` are
+  refused. Let the fn return a pointer, or fill the struct field by field. One of 8 bytes or less, or of more than 16, works,
+  and so does a call of an ordinary fn that uses such a struct inside.
+- **A vector that a call gives back**, and one passed to a fn short enough to be compiled in place, are refused, except on
+  Windows. The vector verbs work: `f64v_add(&r, &a, &b, 2)` on the coroutine's own vectors, and with pointers. Fill a vector
+  lane by lane (`store64(&v + 8, x)`), or keep it in an array and pass pointers.
+- **The bare name of a struct, an array, a `u128` or a slice** where a word is wanted is its first word, as in any fn. (In a
+  closure that captured it, it is refused: [Closures](#closures).)
 
 ## Global Initializers
 
-**A compile's diagnostics print in source order (6.7.17).** The compiler reads a file in several walks — pass 1
-registers the declarations, pass 2 compiles the fn bodies, and a deferred initializer (below) is parsed only when the
-startup code is emitted, after both (in a `kernel;` build after the program) — but the errors and warnings of those
-walks print sorted by the place each one points at, once the last of them ends: `var p = g(1 2);` above `const X;`
-reports line 2, then line 3 (through 6.7.16 line 3 came first, pass 1's). A note or hint stays under the line it
-belongs to; a line naming no place stays after everything printed before it. A compile that stops early — a cap, an
-unmatched `}` — and, on Linux, a compiler fault print what was found first. `CYRIUS_DIAG_UNBUFFERED=1` prints each
-diagnostic as it is found instead, in the walks' order (what to set when chasing a compiler fault on macOS or Windows).
-
-Variables can be declared among function definitions:
+Globals may stand among the fns, and every fn sees every global of the leading part of the file:
 
 ```
 fn get_value() { return global_var; }
-var global_var = 42;             # Visible to functions above
-var r = get_value();             # r = 42
+var global_var = 42;             # visible to the fn above it
+var r = get_value();             # 42
 ```
 
-**Deferred initializers — no count cap (6.6.9).** A top-level `var` is baked into
-the image when its initializer folds to a **nonzero** integer constant (`var x = 42;`,
-`var m = 1 << 4;`, `var n = -1;`), and so is every array initializer
-`var b: T[N] = { … };` (6.6.16 — see *Array initializers* above; it was a run of byte
-stores at startup). Every other top-level `var` — a call
-(`var t = alloc(1024);`), an identifier or other non-constant expression, `= 0`, a
-string literal, a top-level destructure
-`var a, b = f();` — is a *deferred initializer*: its right-hand side runs once at
-startup, in declaration order. (`= 0` is deferred only
-because the static path reserves 0 for "no value"; since 6.7.14 it emits no startup code — see
-below.) An uninitialized top-level `var x;` is an error — write `var x = 0;`. So is `var c: S;` of a struct or vector
-type at top level (only a fn's frame holds one uninitialized): after the first top-level statement it is refused once,
-*uninitialized struct locals only allowed inside a function*, and its uses add nothing (6.7.16; through 6.7.15 the
-statement after it was skipped and each use of `c` added *undefined variable 'c'*). In the declaration zone it is
-*uninitialized variable not allowed*, and its uses are typed as the inline struct it declares (6.7.19; through 6.7.18
-each `&c` into a `*S` parameter, declaration or assignment added *a pointer of another depth*: `c` was typed a handle).
+A top-level `var` needs a value: write `var x = 0;`. So does one of a struct or vector type; only a fn's frame holds one that
+is not set.
 
-**An initializer that names an enum constant is a constant too (6.6.16).** `var x = A;`,
-`var x = E.A;`, `var x = A + 1;`, `var x: u8 = A;` — any initializer that folds once enum
-constants are known, the enum declared above or below — is baked into the image like
-`var x = 42;`. The name resolves exactly as a read of it does: if a later global hides the
-enum constant (`enum E { A = 3; } var x = A; var A = 9;`), `x` is 9. So is a struct literal
-whose every field is a constant (`var p = Pt { A, 0x66 };`, nested struct fields included, a
-float literal in a float field — in an `f32` field its binary32 bits since 6.7.10; through 6.7.9
-the image held its binary64 bits, which a `kernel;` build, whose replay runs after the program,
-read as 0.0); a field that is a call, a name, a string or a `Str` leaves
-the whole literal to the startup store. An initializer that runs earlier — `var y = g();` above
-`var x = A;`, `g` reading `x` — sees the value, as it already saw a literal.
+### A constant is there from the start; the rest runs in order
 
-**A constant initializer runs nothing at startup (6.7.14).** A scalar whose initializer folds to
-an integer — a const or enum name, an expression of them, `= 0` — is its value **from program
-start**, exactly as `var x = 42;` is: the startup code that stored it again is gone (on x86_64,
-`var X = C;` was `mov eax, 5; movabs rcx, X; mov [rcx], rax`), and the expression is never
-evaluated at run time, so `var R = INT_MIN % -1;` (folding to 0) and `var Q = (0 - E_MAX - 1) /
-(0 - 1);` (through an enum constant) start as 0 and INT_MIN on every target — through 6.7.13 they
-ran the division at startup and trapped on x86_64 and cx (SIGFPE, exit 136; on PE the divide
-exception) while aarch64 ran (the user's decision D11 (b), 2026-10-16). One consequence, what a
-literal already did: a call in an **earlier** initializer that writes the global (`var r = setg();`
-above `var G = C;` or `var G = 0;`, `setg` storing 9) keeps its write — `G` is 9, where the startup
-store reset it to `C` / 0. A *redeclared* name follows the same rule however its earlier
-declaration is spelled (6.7.15, the user's decision D2 (a), 2026-10-18): a constant redeclaration
-— a literal, `= 0`, a const or enum name — is the global's value from program start, and an
-earlier constant declaration of it leaves no startup store. So `var a = D; var b = a; var a = C;`
-gives `b == C`, `var G = 0; var b = G; var G = C;` gives `b == C`, `var a = E.A; var b = a;
-var a = E.B;` gives `b == E.B`, and `var G = D; var r = setg(); var G = C;` ends at 9; an earlier
-computed initializer still runs, its result discarded (`var a = f(); var b = a; var a = C;` gives
-`b == C`). Through 6.7.14 an earlier `= 0` or const- / enum-named declaration (or a computed one,
-before a named constant) kept its startup store, in order — `b` read `D`, 0, `E.A`, `f()`, and
-the `setg` rows ended at `C` — while an earlier nonzero literal did not. A `bool` global keeps its
-startup store (its value is judged there), and so does an initializer naming another file's
-`private` const (refused there).
+**A constant initializer is part of the program's image.** Nothing runs for it, and every read sees it, one in an earlier
+initializer too. Constant are:
 
-**So does a struct or tuple literal of constants (6.7.15).** `var p = P { 1, 2 };`, its named form
-`P { b: 2, a: 1 }` and a tuple literal `var t = (1, 2);` — every element a constant, as above — were
-baked into the image and stored again at startup, element by element (on x86_64 `mov eax, 1; push rax;
-movabs rcx, p; pop rax; mov [rcx], rax` per field). The stores are gone, by the same rule: the global
-holds the literal from program start, so a call in an earlier initializer that writes it keeps its
-write (`var r = setp(); var p = P { 1, 2 };`, `setp` storing 9 into `p.a`, ends with `p.a == 9`;
-through 6.7.14 the startup store reset it to 1). A *redeclared* literal of constants follows the
-constant redeclaration rule above (6.7.16, the user's decision D14 (a), 2026-10-19): it is the
-global's value from program start, and an earlier literal of the name leaves no startup store —
-`var p = P { 1, 2 }; var b = p.a; var p = P { 3, 4 };` gives `b == 3`, and a call between the two
-that writes `p.a = 9` keeps its write (`p` ends as `{ 9, 4 }`), in every spelling (a tuple, the named
-form, a generic struct's literal, a wrap). An earlier *computed* initializer of the name still runs,
-its result discarded (`var p = P { f(), 2 };` or `var q: Q = mk();` before the literal), and a later
-computed literal (`P { f(), 4 }`) runs in declaration order. Through 6.7.15 a redeclared literal kept
-its place: `b` read 1, and the call's write was overwritten by the later literal's stores. Every
-diagnostic the literal's elements get is still given (an integer into a float field, a `bool` field).
+- an integer, a const, an enum constant, and any expression of them: `42`, `1 << 4`, `-1`, `0`, `A`, `E.A + 1`;
+- a float literal, an f64 const and f64 arithmetic of them: `1.5`, `-CF`, `CF * 2.0` (an `f32` global gets it rounded);
+- a struct or tuple literal, and a list `{ .. }` of an array, whose every element is constant: `P { 1, 2 }`, `(1, 2)`.
 
-**So does a float literal (6.7.14).** A float scalar whose initializer is a float literal,
-optionally negated — `var G: f64 = 1.5;`, `var F: f32 = 2.5;`, an untyped `var K = -1.5;` — is
-baked the same way: the image holds the literal's binary64 bits (an `f32` global: its binary32
-bits, rounded to nearest, in the low 4 bytes — what the startup store wrote) and nothing runs at
-startup, so the global is its value from program start, as above. Through 6.7.13 it was a startup
-store: an x86 `kernel;` build's program read 0 and was warned, and an earlier initializer's read
-saw 0. So is a **constant f64 expression** (6.7.15): an f64 const, a parenthesized literal and
-f64 arithmetic of them — `var G: f64 = CF;` (`const CF = 1.5;`), `= (1.5)`, `= 1.5 + 1.0`,
-`= -CF`, `= CF * 2.0`, an `f32` global's `= CF` (its binary32 rounding) — computed by the const
-evaluator, IEEE 754 binary64 as the target computes it. Through 6.7.14 those stayed startup
-stores: an x86 `kernel;` build's program read 0 (warned "use a constant", which an f64 const did
-not satisfy), an earlier initializer's read saw 0, and a call in an earlier initializer that
-wrote the global was reset by the store (its write is now kept, as over a literal). Still a
-deferred initializer: a call, a result that is a NaN (its bits are the target's: `0.0 / 0.0`), and
-an integer **left** operand (`1 + 1.5` is integer arithmetic on the float's bits, warned). An integer
-or enum operand on the **right** of f64 arithmetic — `var M: f64 = 1.5 + 1;`, `= 1.5 * E.A`, `= 1.5 *
-A`, `= 1.5 + C` with `C` an integer const — is baked too (6.7.16, the user's decision D15 (a),
-2026-10-19), computed as the run-time arithmetic computes it: the integer is its raw bits (`1` is the
-least subnormal, so `1.5 + 1` is 1.5, and `1.5 * 3` is 4.5 x 2^-1074, which rounds to the bits 4), and
-"f64 arithmetic with a non-f64 right operand" is still warned, once. Through 6.7.15 it was a startup
-store: an x86 `kernel;` build's program read 0 (and the initializer was named late), an earlier
-initializer's read saw 0, and an earlier call's write was reset. A *redeclared* float global follows the
-constant redeclaration rule above (6.7.16, the user's decision D13 (a), 2026-10-19): a float
-constant redeclaration is the global's value from program start and an earlier float constant
-declaration of it leaves no startup store — `var G: f64 = 1.5; var b = load64(&G); var G: f64 =
-2.5;` gives `b` 2.5's bits, and `var G: f64 = 1.5;`, then `var r = setg();` (`setg` storing 0.5),
-then `var G: f64 = 2.5;` ends at 0.5. Through 6.7.15 a float redeclaration kept declaration
-order: `b` read 1.5, and the later literal's startup store reset `setg`'s write to 2.5. A computed
-float redeclaration (`var G: f64 = fx();`) still runs in order.
+**Everything else is a deferred initializer**: a call, another global, a string literal, a float result that is a NaN,
+`var a, b = f();`. It runs once when the program starts, in the order of the source, before the first statement. There is no
+limit on their number.
 
-**Kernel builds.** An x86 `kernel;` (or `CYRIUS_KERNEL=1`) build runs the deferred
-initializers **after** the top-level program — its top-level asm (the multiboot shim) must run
-first. A kernel whose program never returns never runs them, and the program reads what the
-image holds: the value, for everything baked above; 0 for the rest. The compiler names each
-declaration it leaves to that late replay, once:
+```
+const C = 5;
+fn setg() { G = 9; return 0; }
+var r = setg();        # runs at the start
+var G = C;             # 9: G was 5 before setg ran, and nothing stores the 5 again
+```
+
+An enum constant that a later global hides is the global: after `enum E { A = 3; } var x = A; var A = 9;`, `x` is 9.
+
+⚠ An integer beside a float is its bits. `var M: f64 = 1.5 + 1;` is 1.5, with the warning *f64 arithmetic with a non-f64
+right operand*.
+
+**In an x86 kernel** (`kernel;` or `CYRIUS_KERNEL=1`) the deferred initializers run **after** the top-level program, for its
+assembly has to run first. A kernel whose program never returns never runs them. The compiler names each one:
 
 ```
 # in a `kernel;` build:
 fn hostname() { return "agnos"; }
-var host = hostname();     # warning: in a kernel build the initializer of 'host' runs after
-                           # the top-level program: the program does not see its value, ...
+var host = hostname();     # warning: in a kernel build the initializer of 'host' runs after the top-level program: the
+                           # program does not see its value, and a kernel that never returns never runs it ...
 ```
 
-It is a warning, not an error, and it is only issued where it is true: not by a host build,
-not by an aarch64 or riscv64 kernel build (they run the initializers before the program), and not by an
-EFI application that defines `efi_main` (`CYRIUS_TARGET_EFI=1`: they run before `efi_main` is
-called). The fix is a constant, an assignment in the program, or a function that returns the
-value (a string literal inside a fn is an address baked into its code).
+Use a constant, assign it in the program, or write a fn that returns the value. An aarch64 or riscv64 kernel, and an EFI
+application with an `efi_main`, run them first and are not warned.
 
-Until 6.6.8 deferred initializers were capped at **4096 per compilation unit**
-(`too many initialized globals (max 4096)`). Since 6.6.9 there is no cap; the table grows. Enum members (`enum E { A = 0; B = 1; }`) are
-const-folded at parse time and never were deferred. The limit that remains is the var
-table itself — 1,048,576 globals, enum members and top-level arrays together.
+**How many.** A compile holds 262,144 different names (*identifier dedup table full*), and 1,048,576 globals, enum members
+and top-level arrays together.
 
-Compile time is linear in the number of globals (6.6.9): 20,000 globals compile in a
-fraction of a second, where they took about five seconds before.
+### Declaring a global twice
 
-**Declaring a global twice (6.6.6).** Before the first top-level statement — where
-modules declare their globals — a name declared twice is **one global, and the last
-definition wins**, exactly as a duplicate `fn` resolves:
+Before the first top-level statement, where modules declare their globals, a name declared twice is **one global, and the
+last definition wins**, as with a fn declared twice:
 
 ```
 var a = 5;
-var b = a;        # b == 7: every read sees the last definition, even one written earlier
+var b = a;        # b == 7: every read sees the last definition
 var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting value (last definition wins)
 ```
 
-- A redeclaration whose initializer is a compile-time **constant** (an integer
-  literal or a foldable integer expression, zero included, or a const or enum name —
-  6.7.15, see *Global Initializers* — or a float constant: a float literal or a constant
-  f64 expression, 6.7.16 — or a struct or tuple literal of constants, 6.7.16) is the
-  global's value **from program start**,
-  and an earlier constant declaration of it leaves no startup store. An earlier
-  *computed* initializer of the same name (`var a = f();`) still runs — its side
-  effects happen — but its result is discarded.
-- A **computed** redeclaration runs in declaration order like any deferred
-  initializer: `var a = 5; var b = a; var a = f();` gives `b == 5` and `a == f()`.
-- Two `= { .. }` lists for one array both apply, in order: the later list's
-  elements overwrite the earlier one's, and the bytes it does not list keep the
-  earlier values. A constant **scalar** redeclaration after an array list wins
-  whole, as above.
-- A list is a constant initializer, so the first rule covers it too (6.6.16): over
-  an earlier `= 0` or computed initializer of the name it is the value from
-  program start — `var a = f(); var a[1] = {0, 4};` runs `f()` and reads `0x400`
-  — and over an earlier scalar **constant** it keeps the bytes it does not list
-  (`var a = 0x0506; var a[1] = {9};` reads `0x0509`). The constant may be named
-  (6.7.16): `const C = 0x0506; var a = C; var a[1] = {9};` reads `0x0509` too —
-  through 6.7.15 a const or enum name's bytes were dropped (`0x0009`). The bytes kept
-  are the slot's **last scalar** constant before the list, however each is spelled
-  (`var a = 0x0506; var a = D; var a[1] = {9};` with `D = 0x0708` reads `0x0709`;
-  through 6.7.15 the stale literal's `0x0509`); a computed initializer in between is no
-  constant and is passed over, and a constant between two lists reaches the earlier
-  one (`var a[1] = {7}; var a = C; var a[1] = {9};` reads `0x0509`, as with a literal).
-  A **float** constant (a float literal or a constant f64 expression of an untyped
-  global) is such a constant too (6.7.16, the user's decision D86 (a) of 2026-10-20):
-  `var K = 1.5; var K[1] = {9};` reads `0x3FF8000000000009` — 1.5's bytes under the
-  listed 9, as the integer spelling of those bits, `var K = 0x3FF8000000000000;`, does
-  — and the float supersedes a constant before it, so `var a = 0x0506; var a = 1.5;
-  var a[1] = {9};` and `var a = C; var a = 1.5; var a[1] = {9};` read 1.5's bytes
-  too. Through 6.7.15 the float's bytes were dropped (`0x0009`; over a literal before
-  the float, the literal's `0x0509` read through). A constant after the float is the
-  seed as ever (`var a = 1.5; var a = C; var a[1] = {9};` reads `0x0509`). An
-  annotated `var K: f64 = 1.5;` cannot be redeclared as a list (a type change, below).
-- A redeclaration that changes the **type or size** (`var a = 5;` then
-  `var a: i32 = 7;`, `var q[8];` then `var q[16];`) is an error naming the global —
-  one of the two would read the other's storage in the wrong shape. Same rule as a
-  duplicate `fn` that disagrees about arity. It is the one error: an initializer
-  between the two declarations reads the first (6.7.15 — it was refused again for
-  reading the refused one, `var X: bool = G;` "cannot initialize bool 'X'"), and the
-  code after the refused declaration reads it, as before. `bool` is part of the type (6.7.14, the
-  user's decision D9 (a) of 2026-10-16): `var g = 5;` then `var g: bool = true;` (or
-  `= g`), and `var g: bool = true;` then `var g = 1;`, are refused the same way —
-  through 6.7.13 the bool mark was the last declaration's, so `var g = 5; var g: bool
-  = g;` built a bool holding 5. Two `bool` declarations of one global are fine.
-- A global typed by its initialising call — an untyped `var g = mk1();` (a struct, 6.7.14), `= mkf(1.5);` (an
-  f64, 6.7.16), `= str_from("x");` (a `Str`, 6.7.17) — takes its LAST declaration's type, as after the first
-  statement: `var g = mk1(); var g = 5;` is an integer and `var g = 5; var g = mk1();` the struct (6.7.17; through
-  6.7.16 the declaration zone read the first initialiser — `g + 1` dispatched `P1_add`, *undefined function*, and
-  `var g = mkf(1.5); var g = 7;` made `g * 2` f64 arithmetic on 7).
-- A same-value redeclaration is silent; that is the usual way two files, or an
-  `#ifdef` arm, end up declaring one global. A later constant that **differs**
-  from the earlier constant warns, whatever that constant was — `var a = 0;` then
-  `var a = 5;` included (6.7.12, the user's decision of 2026-10-15: through 6.7.11 an
-  earlier constant zero read as "no value" and the pair compiled silently, so two
-  files' `var _shared = 0;` / `= 5;` became one cell unseen). The later constant is
-  any initializer that folds — `= -5`, `= 2 + 1`, `= (7)`, `true` / `false` (1 / 0) —
-  as the earlier one is (6.7.14: through 6.7.13 only an exact `= NUM ;` was compared,
-  so `var a = 5; var a = 2 + 1;` was silent), and a const or enum name, on either side
-  (6.7.15: `var a = 3; var a = C;`, `var a = C; var a = 3;`, `= E.B` and `var a = D;
-  var a = C;` were silent), and a float constant, bit for bit (6.7.16: `var G: f64 = 1.5;
-  var G: f64 = 2.5;` was silent; a same-bits pair is still silent). Each later constant is
-  compared with the last constant declared before it. An earlier *computed* initializer has no value to compare, and
-  stays silent.
-- A `var` over an **enum constant** of the same name (only an integer literal is
-  allowed there: a computed value, an array and a destructure's name are refused, *variable 'K' shadows an enum
-  constant* — the last two compiled through 6.8.1) is the last definition too: `enum E { K = 5; } var b = K; var K = 7;`
-  gives `b == 7`, and every later `K` is the var.
-- An **enum constant** and a top-level **`const`** of one name are the same (6.8.2, the user's decision of
-  2026-12-23): the last definition is the name's value for every read — an expression, a `case` label, an array
-  size, a parameter default, `#assert`, another const — above the definitions or below them (an enum value, a
-  top-level array size and the array size of a struct's or a union's field are the exception, § *Constants*). `enum E { ZQ = 3; } const ZQ = 7;` is 7, `const ZQ = 7; enum E { ZQ = 3; }` is 3, and `E.ZQ` is 3 in both. Another value warns once, at the later of
-  the two names, whatever the const holds (a string, a float); the same value is silent. In a `private` file the
-  later const is that file's own, so an earlier file's read of the bare name is refused (*'ZQ' is private to its
-  file*), as with a `var`: write `E.ZQ`. Through 6.8.1 one name had two values, in either order: an expression read
-  the enum constant and a const context the const.
-- In a `private` file, a `public var x` and a later private `var x` are two globals
-  (visibility is part of a global's identity), but a read between them still sees
-  the later, constant definition — never 0.
+- **A constant that comes last is the value from the start.** An earlier computed initializer still runs, and its result is
+  dropped: `var a = f(); var b = a; var a = C;` gives `b == C`.
+- **A computed one that comes last runs in its place**: `var a = 5; var b = a; var a = f();` gives `b == 5` and `a == f()`.
+- **Lists of one array apply in order**: the later list's elements go over the earlier one's, and the bytes that it does not
+  list keep what they had. A list over a scalar constant keeps that constant's other bytes: `var a = 0x0506; var a[1] = {9};`
+  is 0x0509.
+- **Another type or size is an error** that names the global: `var a = 5;` then `var a: i32 = 7;`, `var q[8];` then
+  `var q[16];`, a number then a `bool`.
+- **The same value again says nothing**, so two files may declare one global. A different constant warns, 0 and floats
+  included. A computed value has nothing to compare, and is silent.
+- **An untyped global with a call as its value** (`var g = mk1();`) has the type of its last declaration.
+- **A `var` over an enum constant** of its name takes an integer constant alone, and wins for every read: after
+  `enum E { K = 5; } var K = 7;` every `K` is 7, and `E.K` is 5.
+- **An enum constant and a top-level `const`** of one name: the last definition is the value for every read, above it or
+  below it. `E.ZQ` stays the enum's. Another value warns once. (An enum value, a top-level array size and a field's array
+  size are read in the order of the source: [Constants](#constants-and-const-fn).)
+- **In a `private` file** a `public var x` and a later `var x` are two globals, and the file itself reads the later one.
 
-After the first top-level statement a `var` is a statement, and redeclaring a name
-there, outside every block, starts a **new** variable for the code after it (a fresh
-buffer of the new size, for an array); code before it — including fns defined earlier —
-keeps the earlier one. A top-level const's name is not free for it (§ *Constants*). In a
-block the second declaration is refused (6.8.4, the section below).
+After the first top-level statement a `var` is a statement. A name declared again there, outside every block, starts a
+**new** variable for the code below it; the code above, fns included, keeps the earlier one. A top-level const's name is not
+free for it.
 
-⚠ Before 6.6.6 the redeclaration was given a second storage slot, and the first
-declaration's value landed in the slot nothing read: `var a = 5; var b = a; var a = 5;`
-set `b` to **0**, silently, and with `var a = 7` it was still 0 under the warning above.
+### A top-level block scopes its `var`s
 
-### A top-level block scopes its `var`s (6.6.6)
-
-A `var` declared inside a **top-level block** — the body of an `if` / `elif` / `else` /
-`while` / `loop` / `do` / `for`, a `match` arm, a braced `case` body or a plain `{ }` written
-outside every function — belongs to that block and is gone at its `}`, exactly like a `var` in
-a function body:
+A `var` inside a block at top level (the body of an `if`, a loop, a `match` arm, a braced `case` body, a plain `{ }`) belongs
+to that block, as in a fn, and ends at its `}`:
 
 ```
 var limit = 1;
@@ -8605,27 +7401,16 @@ var go = 0;
 go = 1;
 
 if (go == 1) {
-    var limit = 2;      # a NEW variable, scoped to this block
-    var t = 5;          # ...and so is this one
+    var limit = 2;      # another variable, of this block
+    var t = 5;
 }                       # both end here
 
-# syscall(60, t);       # error: undefined variable 't'
-syscall(60, limit);     # 1 — the outer global was never touched
+syscall(60, limit);     # 1
 ```
 
-Assigning to an **outer** global from inside a block is unchanged; only *declarations*
-are scoped. To use a value after the block, declare it above the block and assign inside:
+To use a value after the block, declare it before the block and assign it inside. A later use of `t` is an error with a note:
 
-```
-var t = 0;
-if (go == 1) { t = 5; }   # assignment, not a declaration
-syscall(60, t);           # 5
-```
-
-Reading, writing or taking the address of a block-scoped name after its block is a
-compile error that names the variable and says where to declare it instead:
-
-```
+```text
 error:<source>:5:13: undefined variable 't' (missing include or enum?)
     syscall(60, t);
                 ^
@@ -8634,451 +7419,222 @@ note: 't' was declared inside a top-level block and goes out of scope at its '}'
       declare it at top level, before the block, to use it after the block
 ```
 
-The line and column are the name's own, and the caret sits under it (6.7.17, the user's D34; through 6.7.16 an
-undefined name was reported at the token after it — here the `)` at 5:14, in `return zq + 1;` the `+`).
-
-The note accompanies **every** form of the reference — a plain read, an assignment,
-`&t`, an index `t[0]`, and a struct-field read or write (`t.a`, `t.a = 1`).
-
-**Such a block declares a name once** (6.8.4, the user's decision of 2026-12-25), as a function body does. A second `var` of a
-name the block has already is *duplicate variable*, reported at the name; so is a name of a destructure, and a `var` in a
-`for` body over its header's. Assign to the first one (`y = 3;`), or rename the second:
+**Such a block declares a name once**, as a fn's body does. A second `var` of the name is *duplicate variable*, and so are a
+name of a destructure and a `var` in a `for` body over its header's. A block inside may use the name again:
 
 ```
 var q = 1;
 q = 2;
 if (q == 2) {
     var y = 7;
-    # var y = 3;          # error: duplicate variable
-    { var y = 3; q = y; } # a block inside may use the name again
+    { var y = 3; q = y; }
     q = q + y;            # 10
 }
 ```
 
-A **`switch`** and an **`@unsafe { }`** open no scope, in a function or outside one: what an unbraced `case` or an `@unsafe`
-block declares belongs to the block around it. So two unbraced `case` bodies that declare one name, in a `switch` inside such
-a block, are refused; a `case` body in braces has its own scope. Outside every block nothing changed: there a second `var`
-starts a new variable, in a `switch` or an `@unsafe { }` too. Through 6.8.3 each of these compiled, and every later read was
-the second variable's.
+A `switch` and an `@unsafe { }` open no scope, in a fn or outside one: what a `case` without braces declares belongs to the
+block around it, so two of them cannot declare one name. A `case` body in braces has its own scope.
 
-⚠ **This is a deliberate language change, made by the maintainer on 2026-09-19.** Before
-6.6.6 a top-level block's `var` registered a *global*: the name stayed visible after the
-block, and an inner declaration of an outer name **overwrote the outer global** (measured
-2 where 1 is correct in the example above). One spelling had two scoping rules depending
-on whether it sat inside a `fn`. The compile error above is the intended, loud outcome for
-code that relied on the leak — a survey of ~12,600 `.cyr` sources across the ecosystem at
-the time of the change found no file that did. Pinned by
-`tests/tcyr/crossos/toplevel_block_var_scope.tcyr` and
-`tests/gates/frontend/toplevel_block_var_scope.sh`.
+### `for x in ..` at top level
 
-### A top-level `for x in …` (6.6.8)
+`for i in a..b { }` and `for x in v { }` work at top level. The loop variable ends with the loop; for a value after it,
+assign to a variable that you declared before.
 
-`for i in a..b { }` and `for x in v { }` work at top level. The loop variable is scoped to
-the loop, like a block `var`; using it after the loop is an error with its own note:
-
-```
-note: 'i' is a `for ... in` loop variable and goes out of scope at the end of its loop
-      to use a value after the loop, assign it to a variable declared before the loop
-```
-
-Before 6.6.8 every top-level for-in was broken — the loop variable was given a function
-frame slot, and top-level code has no frame: it segfaulted on Linux (x86_64 and aarch64),
-page-faulted on Windows, wrote into the loader's frame on arm64 macOS, and any read of the
-variable was `undefined variable`.
-
-⚠ **A closure made inside a top-level loop reads the loop variable's current value**, not
-the value when the closure was made — the same rule as a closure over a top-level block
-`var`. Inside a function the closure captures by value:
+⚠ **A closure made in a top-level loop reads the loop variable's current value**, for a closure at top level captures
+nothing. In a fn it keeps the value of its turn:
 
 ```
 var f0 = 0;
 for i in 0..3 { if (i == 0) { f0 = |x| x + i; } }
-fncall1(f0, 10);   # 13 at top level (i is 3 by now); 10 for the same code in a fn
+fncall1(f0, 10);   # 13 at top level: i is 3 by now. In a fn it is 10
 ```
 
-Pinned by `tests/tcyr/crossos/toplevel_for_in.tcyr` and `tests/gates/frontend/toplevel_for_in.sh`.
+### The order of diagnostics
+
+Errors and warnings are printed in the order of the source, a note under the line that it belongs to. The compiler reads a
+file several times, so it holds them back until the last time. `CYRIUS_DIAG_UNBUFFERED=1` prints each one when it is found:
+set it to see how far a compile came that crashes on macOS or Windows.
 
 ## String Standard Library
 
 ```
 include "lib/string.cyr"
 
-strlen(s)              # Length of null-terminated string
-streq(a, b)            # Compare strings (1=equal, 0=not)
-memeq(a, b, n)         # Compare n bytes
-memcpy(dst, src, n)    # Copy n bytes (the ranges must not overlap)
-memmove(dst, src, n)   # Copy n bytes, any overlap (6.7.19)
-memset(dst, val, n)    # Fill n bytes
-memchr(s, c, n)        # Find byte in buffer (-1 if not found)
-strchr(s, c)           # Find byte in string (-1 if not found)
-print_num(n)           # Print decimal to stdout
-println(s)             # Print string + newline
+strlen(s)              # the length of a NUL-terminated string
+streq(a, b)            # 1 when equal, else 0
+memeq(a, b, n)         # the same for n bytes
+memcpy(dst, src, n)    # copy n bytes (the ranges must not overlap)
+memmove(dst, src, n)   # copy n bytes, any overlap (6.7.19)
+memset(dst, val, n)    # fill n bytes
+memchr(s, c, n)        # where the byte stands in a buffer, -1 when it does not
+strchr(s, c)           # where the byte stands in a string, -1 when it does not
+print_num(n)           # a decimal on stdout
+println(s)             # a string and a newline
 ```
 
-`memcpy`, `memmove` and `memset` move 8-byte chunks (6.7.19), every chunk store 8-aligned, and run
-anywhere — incl. an aarch64 image with the MMU off (a bare-metal image before it enables it) or a
-Device mapping, where an unaligned access takes an alignment fault. On aarch64 no access is wider
-than its own alignment: a copy whose src and dst differ mod 8 loads aligned words and merges each
-chunk from two of them by shifts. x86 and cx, which never fault on alignment, load such a copy's
-chunks unaligned (faster there).
+`memcpy`, `memmove` and `memset` run anywhere, in an aarch64 image with the MMU off or on Device memory too: on aarch64 no
+access is wider than its own alignment.
 
-`println(x)` routes by its argument: a `Str` to `println_str`, a NUMBER to `println_int`. A number
-is a call declared to return `: i64`, or (6.7.6) a NAME declared an integer — a local, parameter,
-closure capture or global annotated `i8`..`i64` / `u8`..`u64` — as the whole argument
-(`var n: i64 = 42; println(n);` prints 42; until 6.7.6 it ran the cstring body over 42 and crashed).
-An untyped name is passed as a cstring (it may hold one); write `println_int(x)` or annotate it.
-Any base with a `: cstring` parameter 0, an `: i64` return and a `<base>_int` sibling routes the same way.
-A sibling takes the call only when it is DEFINED: one that is merely named somewhere — undefined under
-`--allow-undef`, or defined in another object of an `object;` build — never does, and the call reaches
-the base it names (6.7.11; it reached the undefined sibling, which trapped under `--allow-undef`).
+**`println(x)` goes by its argument**: a `Str` to `println_str`, a number to `println_int`. A number is a call declared
+`: i64`, or a name declared `i8` .. `u64`, as the whole argument (`var n: i64 = 42; println(n);`). ⚠ An untyped name is taken
+for a string, for it may hold one: write `println_int(x)`, or give it a type. A fn of your own gets the same treatment when
+its first parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
 
 ## Standard Libraries
 
-```
-include "lib/string.cyr"  # strlen, streq, memcpy, memmove, memset, memchr, strchr, print_num, println
-include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump allocator)
-                          # + arenas (arena_new/_growable, arena_alloc, arena_reset, arena_free)
-                          # + the allocator vtable (allocator_new, alloc_via/realloc_via/free_via/reset_via)
-                          # + allocation scopes (alloc_push / alloc_pop: route alloc() to an Allocator, 6.7.19)
-include "lib/str.cyr"     # Str type: str_from, str_len, str_eq, str_cat, str_sub, str_print
-include "lib/vec.cyr"     # Dynamic array: vec_new, vec_push, vec_pop, vec_get, vec_set, vec_len
-                          # + presizing: vec_with_capacity(_a), vec_reserve_a, vec_from_buf(_a) (6.7.21)
-                          # + checked access: vec_try_get / vec_try_set / vec_try_select_nth; vec_free_a (6.7.21)
-include "lib/heap.cyr"    # Binary heap / priority queue, min-first, Rust BinaryHeap's sift order
-                          # (6.7.21): heap_new(cmp, ctx), heap_push / heap_pop / heap_peek /
-                          # heap_replace_top; struct elements: heap_new_sized, heap_push_at, heap_pop_into
-include "lib/sort.cyr"    # Stable sorts, one fixed bottom-up merge order (6.7.21): vec_sort_stable_by(v, cmp),
-                          # sort_stable_words(ptr, n, tmp, cmp, ctx), sort_stable_sized (records), f64_sort_stable
-include "lib/chrono_tz.cyr" # Local time (6.7.23; lib/chrono.cyr is UTC): tz_load() reads TZ or /etc/localtime (0 = UTC),
-                          # tz_offset_at (offset, isdst, abbreviation), tz_date_at, tz_epoch_from_local
-include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
-                          # + the portable x* wrapper set (see below)
-include "lib/fmt.cyr"     # Formatting: fmt_int, fmt_hex, fmt_hex0x, fmt_bool, fmt_byte
-include "lib/float_text.cyr" # A float's exact text, Rust's `{:.N}` and `{:.Ne}` (6.7.23): fmt_float_fixed(sb, x, 2),
-                          # fmt_float_exp(sb, x, 3), and its shortest, `{:?}`, `{}` and serde_json's: fmt_float_debug(sb, x),
-                          # _display, _serde; fmt_f32_* for a binary32; each with an _a and a _buf form
-include "lib/args.cyr"    # CLI args: args_init, argc, argv
-include "lib/fnptr.cyr"   # Function pointers: fncall0 .. fncall8
-include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / thread_is_done,
-                          # mutex (three-state futex), MPMC channels (chan_send/recv + try_ variants; blocking where `CHAN_BLOCKING == 1`)
-include "lib/async.cyr"   # Async primitives
-include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
-                          # + fl_allocator(): the freeing Allocator for any `_a` API (6.7.21)
-                          # + fl_fail_after(n): refuse fl_alloc after n calls, for tests (6.7.21)
-                          # + fork_safe(): sys_fork with every allocator lock held across it, so the
-                          #   child of a threaded program can allocate (6.7.19; a bare sys_fork can
-                          #   hand it a lock another thread held, and its first alloc spins for ever)
-include "lib/math.cyr"    # Math functions: f64_atan and extended math ops
-include "lib/protobuf.cyr"# proto3 wire codec: pb_write_*/pb_read_* (needs string.cyr + str.cyr)
-include "lib/bayan.cyr"   # Data formats + big-int (bayan_*): json, toml, cyml, csv, base64, yaml, markdown, u128, u256
-include "lib/bayan-pdf.cyr" # PDF (bayan_pdf_*), and only here since 6.7.22: lib/bayan.cyr no longer carries it. The
-                          # two share no name: include either alone, or both in either order
-```
+The modules that most programs meet. [stdlib-modules.md](../stdlib-modules.md) lists them all, and
+[stdlib-reference.md](../stdlib-reference.md) describes their fns.
 
-### The portable `x*` wrapper set — never hand-roll `sys_*`
+| Module | What it has |
+|---|---|
+| `lib/string.cyr` | NUL-terminated strings and memory, above |
+| `lib/alloc.cyr` | the bump heap (`alloc`, `alloc_reset`, `alloc_used`), arenas, the allocator vtable, allocation scopes |
+| `lib/str.cyr` | the type `Str`: `str_from`, `str_len`, `str_eq`, `str_cat`, `str_sub`, `str_print`, and `str_builder` |
+| `lib/vec.cyr` | a growing array: `vec_new`, `vec_push`, `vec_pop`, `vec_get`, `vec_set`, `vec_len`; `vec_with_capacity`, `vec_from_buf`; `vec_try_get` and `vec_try_set` check the index |
+| `lib/heap.cyr` | a priority queue, smallest first: `heap_new(cmp, ctx)`, `heap_push`, `heap_pop`, `heap_peek`, `heap_replace_top`; `heap_new_sized` for structs |
+| `lib/sort.cyr` | stable sorts: `vec_sort_stable_by(v, cmp)`, `sort_stable_words`, `sort_stable_sized`, `f64_sort_stable` |
+| `lib/io.cyr` | files: `file_open`, `file_read`, `file_write`, `file_close`, `file_read_all`, and the portable `x*` set (below) |
+| `lib/fmt.cyr` | numbers as text: `fmt_int`, `fmt_hex`, `fmt_hex0x`, `fmt_bool`, `fmt_byte` |
+| `lib/float_text.cyr` | the exact text of a float: `fmt_float_fixed(sb, x, 2)`, `fmt_float_exp(sb, x, 3)`; the shortest: `fmt_float_debug`, `fmt_float_display`, `fmt_float_serde`; `fmt_f32_*` |
+| `lib/args.cyr` | the command line: `args_init`, `argc`, `argv` |
+| `lib/chrono.cyr`, `lib/chrono_tz.cyr` | time in UTC; local time: `tz_load`, `tz_offset_at`, `tz_date_at`, `tz_epoch_from_local` |
+| `lib/fnptr.cyr` | `fncall0` .. `fncall8` ([Function Pointers](#function-pointers)) |
+| `lib/thread.cyr` | threads, mutexes, channels (they block where `CHAN_BLOCKING == 1`) |
+| `lib/async.cyr` | the runtime of [Async / Await](#async--await) |
+| `lib/freelist.cyr` | an allocator that frees: `fl_alloc`, `fl_free`, `fl_allocator()`. `fork_safe()` is a `sys_fork` after which the child of a program with threads may allocate |
+| `lib/math.cyr` | what the float builtins need on some targets ([Math Builtins](#math-builtins)) |
+| `lib/protobuf.cyr` | the proto3 wire format, below |
+| `lib/bayan.cyr` | data formats and large integers: json, toml, cyml, csv, base64, yaml, markdown, u128, u256 |
+| `lib/bayan-pdf.cyr` | PDF, `bayan_pdf_*` |
 
-`lib/io.cyr` exports a length-carrying, per-target-bridged wrapper for each filesystem
-primitive: `xopen`, `xunlink`, `xrmdir`, `xmkdir`, `xmkdir_p`, `xsymlink`, `xreadlink`,
-`xlink`, `xfsync`, `xstat`, `xgetdents`, `xlseek`, `xflock`. Call these instead of the raw
-`sys_*` — agnos's syscalls carry an **explicit byte length** and reorder flags, so a
-Linux-shaped `sys_open(path, O_RDONLY, 0)` lands `O_RDONLY` in `namelen`: a silent ABI
-miscompile, no trap, that breaks every file op off Linux. Windows reroutes through kernel32
-(`DeleteFileW`, `MoveFileExW`, `RemoveDirectoryW` since v6.6.6, `FlushFileBuffers` for `xfsync`
-since v6.6.7, `LockFileEx` / `UnlockFileEx` for `xflock` since 6.7.12, …) behind the same names.
-`xreadlink` reads a symlink or a junction there since 6.8.7, as UTF-8 with `/` for `\`: until then it
-was -1 for every path, so a program that took `xreadlink(p, b, n) > 0` for "p is a link" saw no link on
-Windows, and removed what the links in a tree name. `lib/fs.cyr`'s `is_symlink` is the test for a link:
-one whose text cannot be read is negative from `xreadlink` too.
-`xflock` on Windows locks ONE sentinel byte at offset 2^63 − 1, never the file's data: Windows
-byte locks are mandatory, so it excludes other lockers and leaves every handle's reads and writes
-alone, as flock does; a refused `LOCK_NB` is -11 (-EAGAIN on PE; Darwin's is -35), where it used
-to answer -1 for every lock. Every other failure answers its errno through the Win32 table the fd
-reroutes use — a closed fd -9 (`ERROR_INVALID_HANDLE`), a code with no row -1 — and a negative fd
-is -9 before any Win32 call, as on Linux (6.7.17's D37; each answered -1). A bad op — one that is
-not `LOCK_SH`, `LOCK_EX` or `LOCK_UN`, with or without `LOCK_NB`, the op read whole — is -22 whatever
-the fd and takes, drops or changes no lock, on Linux, macOS and Windows (6.7.17's D37 / D97 / D104): each
-arm checks the op before the fd, and cxvm does for a cx guest on a Linux or a Darwin host (a Windows
-host's cxvm routes no flock: -38 for every op; agnos's arm hands the op to its kernel). Through
-6.7.16 Linux and macOS passed the op to the kernel. Linux's flock(2) answers an op carrying
-`LOCK_MAND` (32) 0 with nothing locked, whatever the fd, and reads only the op's low 32 bits —
-0x100000002 took the exclusive lock and 0x100000008 let it go, each answering 0 (D104). Darwin's
-flock answers an fd that is no descriptor -9 whatever the op, and on an open fd reads an op naming
-`LOCK_UN` as an unlock, else one naming `LOCK_EX` as the exclusive lock, else one naming `LOCK_SH`
-as the shared one, whatever other bits it carries — 3 (`LOCK_SH | LOCK_EX`) took the exclusive lock
-and answered 0, 9 (`LOCK_UN | LOCK_SH`) let the lock go — and an op naming none of the three -9
-(D97). The Windows arm reads the code with `syscall(0xF04F)`, the last error as -errno through that
-table. As under flock,
-re-taking the mode a handle already holds is a no-op that never lets go of the lock (6.7.13 —
-6.7.12 dropped and re-took it, and a handle waiting for the lock got in between); the held mode
-is recorded as a lock on one more byte beside the sentinel (2^63 − 2 for `LOCK_EX`, 2^63 − 3 for
-`LOCK_SH`), so it dies with the handle. Changing the mode (SH ↔ EX) drops the old lock first, as
-flock's conversion does.
-`cyrlint` flags a raw `sys_open` with literal flags for exactly this reason and points at the
-wrappers.
-`xgetdents(fd, buf, n)` answers as Linux's getdents64 does on every target that has one: the whole
-records that fit in `n`, then -22 (-EINVAL) when the next does not — on macOS too since 6.7.16
-(6.7.16's D77), where `n` under 64 is -22 and Darwin's `getdirentries64` is never handed a buffer
-under 1048 bytes (macOS 13 spun forever in the kernel on one no record fits; macOS 27 answered 0, a
-false end). A `/dev` (devfs) listing under 1048 bytes may end early with -22 there, never with an
-entry repeated; list with 1048 bytes or more to be sure of every entry.
+### The portable `x*` set: use it instead of `sys_*`
 
-The set was **completed at v6.5.7** (`xmkdir`, `xmkdir_p`, `xsymlink`, `xreadlink`, `xlink`,
-plus `sys_chdir` and `signal_default`, which had no counterpart to `signal_ignore` even
-though `SIG_IGN` is inherited across `execve`). ⚠ That release is also the cautionary tale
-for this whole family: `xrmdir` had been **broken on macOS-arm64 since the day it shipped**,
-because the Mach-O branch mapped `unlinkat` to Darwin's `unlink` with an arg-shift that
-dropped the dirfd and the flag — right for `unlink`, fatal for `rmdir`, which is the same
-syscall distinguished only by `AT_REMOVEDIR`. Five of the seven defects found there were
-half-fixes that stopped at the first symptom. If you add a wrapper, add a test for it under
-`tests/tcyr/crossos/`, the directory that every cross-OS run covers. The release gate runs the
-whole corpus on all five hosts (four of them since 6.7.14, riscv64 since 6.8.2), but
-`CYRIUS_CROSS_OS_FULL=0` runs that directory alone. (The old `vr01_` filename prefix, retired at
-v6.5.11, selects nothing.)
+`lib/io.cyr` has a wrapper for each file system call that means the same on every target: `xopen`, `xunlink`, `xrmdir`,
+`xmkdir`, `xmkdir_p`, `xsymlink`, `xreadlink`, `xlink`, `xfsync`, `xstat`, `xgetdents`, `xlseek`, `xflock`.
 
-**The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
-wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
-`sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), `sys_power_source` (#114) and
-`sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97), `sys_open_mode` (#7),
-`sys_epoll_set` (#20; its `EP_KEYS` target 6.8.1) and `sys_sock_connect_dl` (#47) (6.7.22), and
-`sys_boot_kernel` (#116) (6.7.23).
-No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
-`CYRIUS_TARGET_AGNOS` and skip on all five hosts, a pass that covers nothing. They have no crossos file.
-Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23, 25 and 26, which run
-each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
-answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
-a real machine's power word, a terminal's stored size and its SIGWINCH, a created file's mode, a byte off
-the wire ending an epoll wait, a real connect's deadline, a kernel installed and tried at the next boot.
-Those legs are named as not run; they are not counted as coverage.
+⚠ A raw `sys_*` call is not portable. agnos takes the length of each path and has other flags, so a call written for Linux,
+`sys_open(path, O_RDONLY, 0)`, puts `O_RDONLY` where the length belongs: nothing stops it, and no file opens. `cyrlint` flags
+a raw `sys_open` with literal flags.
+
+- **`xreadlink` answers a negative number for what is no link and for a link that it cannot read.** To ask whether a path is
+  a link, use `is_symlink` of `lib/fs.cyr`.
+- **`xflock(fd, op)`** locks a whole file, as flock does: `LOCK_SH`, `LOCK_EX` or `LOCK_UN`, with or without `LOCK_NB`. Any
+  other `op` is -22, whatever the fd, and changes no lock. Taking the mode that you hold again changes nothing and lets
+  nobody in between; changing it lets the old lock go first. On Windows the lock is on one byte far behind the data, so other
+  handles still read and write the file, and a lock that is held answers -11 to `LOCK_NB` (Linux -11, macOS -35).
+- **`xgetdents(fd, buf, n)`** gives whole records, then -22 when the next one does not fit. On macOS an `n` under 64 is -22,
+  and a `/dev` listing with less than 1048 bytes may end early with -22. Windows has no such call and answers -1: use
+  `dir_list`.
 
 ## Allocators & Arenas
 
-`lib/alloc.cyr` ships four layers: the process-wide bump allocator (`alloc`), independent
-**arenas**, an **allocator vtable** so a library can take its memory source as a parameter, and
-**allocation scopes** that route `alloc()` itself to an Allocator for a library that takes none.
+`lib/alloc.cyr` has four layers: the bump heap of the process (`alloc`), **arenas** of your own, an **allocator vtable** for
+a library that takes its memory from its caller, and **allocation scopes**, which give a library's `alloc()` another source.
 
-**How the bump heap grows.** Every target bumps a first region, then chunks past it, and
-`alloc_used()` counts every block wherever it lands. Linux maps 256 MB chunks (16 MB on a board
-that refuses one) and agnos 2 MB ones, the bump pointer moving into each new chunk (a request larger
-than the grain gets a chunk rounded up to it). macOS and Windows bump a fixed reserve first (256 MB /
-16 MB) and, past it, spill chunks of a grain (256 MB / 16 MB): a request goes to the reserve while it
-fits, else to the current spill chunk, else to a fresh one; a request larger than a grain gets a
-mapping of its own and the current chunk stays (6.7.21 — until then every request past the reserve
-took its own VirtualAlloc / mmap, 24 bytes too, and `alloc_used()` stopped at the reserve's size).
-cx grows its one region, the guest break. `alloc_reset()` rewinds the first region and forgets the
-chunks past it — never unmapped, never re-issued — and a later spill maps a fresh, zeroed one.
+The bump heap starts with the first `alloc`; `alloc_init()` starts it earlier. It grows by chunks of the system's memory, and
+`alloc_used()` counts every block. It cannot free one block: only `alloc_reset()` gives everything back.
 
 ### `alloc_reset()` invalidates everything
 
-```
-alloc_reset();     # rewinds the global bump arena to its first chunk
-```
+⚠ `alloc_reset()` rewinds the heap, and **every pointer that `alloc` ever gave out is dead**, those that the standard library
+gave you included: a `Str`, a `Vec`, a map, an arena, a compiled regular expression, a value that `getenv` returned. The
+memory is zeroed and given out again, so an old pointer reads zeros first and another owner's data later. Reset only when
+nothing from before it will be read.
 
-⚠ **This invalidates every pointer the allocator has ever handed out**, including ones the
-stdlib itself is holding. Any `Str`, `Vec`, `HashMap`, arena or struct built before the reset
-is dangling afterwards — the span is zeroed *and re-issuable*, so a stale pointer reads zeros
-until something else is allocated over it, then reads that. Reset only when nothing from the
-previous epoch will be read again. (v6.5.7 fixed one instance of this biting the stdlib: the
-memoized default allocator cached its vtable *inside the arena it describes*, so `alloc_reset`
-invalidated the allocator itself. The vtable now lives in static storage — but consumer-held
-pointers are still the caller's problem.) The environment block `getenv` and `env_block` read
-survives a reset too (6.7.19): it is a private mapping, not heap — it was heap, so after a reset
-every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
-the new owner wrote there. On cx and agnos, which have no mapping, it stays heap and is read again
-after a reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
-So does the argument blob `argc()` / `argv(n)` read (6.7.19). So do thread-local slots
-(`lib/thread_local.cyr`, 6.7.19): the slot block `thread_local_init` installs on Linux and each
-thread's Windows block are private mappings. They were heap, so after a reset a slot read whatever
-the program allocated over it, and a store to the slot wrote into the program's memory. So does
-each live thread's own memory (6.7.19): a `thread_create` worker's slot block, its handle on
-Linux, its control block on macOS and the arm64-macOS thread registry. On the heap, a reset with
-workers running handed them to the program: a worker's slots read the program's bytes, its exit
-wrote into the program's memory, and a join after the reset could unmap a range the program's
-bytes named. A handle taken before a reset can be joined after it. A program `regex_compile`
-returned is the caller's heap and dies with the reset like any other allocation, with the
-buffers its matches work in: `lib/regex.cyr` keeps nothing for the process (6.7.22). A library
-`dynlib_open` loaded stays loaded, and its handle good (6.8.1): what `lib/dynlib.cyr` keeps is in
-mappings of its own. So does the text of `/etc/passwd`, `/etc/group` and `/etc/shadow` that
-`lib/pwd.cyr`, `lib/grp.cyr` and `lib/shadow.cyr` read once and keep (6.8.1; cx and agnos read the
-file again after a reset): it was heap, so a lookup parsed whatever the program had stored there.
+What the library keeps for itself lives elsewhere and survives: the environment, the command line, thread-local slots and the
+memory of running threads, a library that `dynlib_open` loaded, the text of `/etc/passwd`. (cx and agnos read the environment
+and `/etc/passwd` again.)
 
-### Arenas and the exhaustion policy (v6.5.9)
+### Arenas
 
 ```
-var a = arena_new(65536);              # fixed-size
-var b = arena_new_growable(65536);     # chains another chunk instead of failing
+var a = arena_new(65536);              # a fixed size
+var b = arena_new_growable(65536);     # takes another chunk when it is full
 arena_set_on_full(a, ARENA_FULL_ABORT);
 
 var p = arena_alloc(a, 128);
-arena_reset(a);                        # rewind; the chunk chain is RETAINED
+arena_reset(a);                        # empty again; it keeps its chunks
 arena_free(a);
 ```
 
-`arena_free` ends the arena: the handle refuses every later `arena_alloc`, and its chunks go to the
-next arenas that need one of the same capacity, zeroed (6.7.22). So an arena per request, made and
-freed, holds one chunk rather than one a request; only the 56-byte handle (96 bytes with an
-`arena_allocator`) stays until `alloc_reset()`. Never keep a pointer into a freed arena: another
-arena may own those bytes.
+`arena_free` ends the arena. Its chunks go, zeroed, to the next arenas of the same capacity, so an arena for each request
+costs one chunk in all, and 56 bytes for each handle (96 with an `arena_allocator`). Do not use a pointer into a freed arena.
+A negative capacity gives 0, no arena; 0 is a valid one.
 
-A negative capacity is refused: `arena_new` / `arena_new_growable` / `arena_allocator` return 0
-(before 6.7.19 the chunk was shorter than its own header, and the arena's end was read from
-the next block on the heap). `0` is a valid capacity.
-
-| policy | behaviour |
+| When it is full | |
 |---|---|
-| `ARENA_FULL_NULL` (0) | return 0 — **the default**, unchanged from every prior release |
-| `ARENA_FULL_GROW` (1) | chain another chunk (`arena_new_growable` / `arena_allocator_growable`) |
-| `ARENA_FULL_SPILL` (2) | serve overflow from the global allocator — spilled bytes are never reclaimed by reset |
-| `ARENA_FULL_ABORT` (3) | die loudly at the allocation (its line on stderr, exit 70, on every target — until 6.8.0 agnos printed and returned 0) instead of faulting three layers away |
+| `ARENA_FULL_NULL` (0) | `arena_alloc` returns 0. The default |
+| `ARENA_FULL_GROW` (1) | another chunk (`arena_new_growable`, `arena_allocator_growable`) |
+| `ARENA_FULL_SPILL` (2) | the bump heap serves the request, and a reset does not give it back |
+| `ARENA_FULL_ABORT` (3) | the program stops at the allocation, with a line on stderr and exit code 70 |
 
-Why the policy matters: a returned 0 is **indistinguishable from a valid `Str`** — there is
-no option type and no error channel through the `_a` families — so it flows on and the first
-thing that touches it dereferences it. "Arena too small" was observable as a SIGSEGV several
-layers away, with no indication which allocator ran out.
+⚠ A returned 0 looks like a valid `Str`: it goes on until something reads it, and the crash is far from the cause. Test for
+it, or use another policy.
 
-⚠ **GROW retains its chunks across `arena_reset`.** The bump allocator underneath has no
-`free()`, so releasing them is not expressible — and it is not what an arena wants: reset
-rewinds to the first chunk and re-uses the chain, so a request loop converges on its
-high-water mark and then allocates nothing. Use `arena_capacity_total(a)` for the whole
-chain (`arena_used` cannot show it once the arena has grown).
-
-When the current chunk is full, a GROW arena moves to the **first chunk ahead with room** for
-the request (a smaller one is skipped for this cycle only). Only when none has room does it
-**append** a chunk at the end of the chain, sized the arena's chunk size (`initial`) doubled
-until the request fits. So a request a little larger than the last re-uses the chunk the
-last one made, and a rising need adds one chunk per power of two: what the chain keeps is
-bounded by the largest request, never by how many requests ran. (Before 6.7.19 a new chunk
-was sized to exactly its request and linked after the full one, so a client sending each
-message slightly larger than the last added a chunk per message, for the life of the
-process.) The cost is accounting only: an oversized request's chunk is rounded up to
-`initial × 2^k`, so `arena_capacity_total` / `arena_remaining` can read up to about twice
-the request.
+**A growing arena keeps its chunks across `arena_reset`**, so a loop comes to rest at the most it ever needed, and then takes
+nothing. `arena_capacity_total(a)` is all of them together. A new chunk is the arena's first size, doubled until the request
+fits, so the total can be up to about twice what the largest request asks for.
 
 ### The allocator vtable
 
 ```
-var al = arena_allocator(65536);       # or bump_allocator() / arena_allocator_growable(n)
+var al = arena_allocator(65536);       # or bump_allocator(), arena_allocator_growable(n), fl_allocator()
 var p = alloc_via(al, 128);
 reset_via(al);
 ```
 
-`alloc_via` / `realloc_via` / `free_via` / `reset_via` read the vtable inline (v6.5.10 — the
-dispatch was previously five call frames deep, ~15 ns, and cyrius does not inline, so each was
-real; it is now ~11 ns). `allocator_alloc_fn` / `allocator_state` and friends remain as public
-accessors — the hot path simply stopped calling them.
+`alloc_via`, `realloc_via`, `free_via` and `reset_via` call whatever allocator they are given. The library's fns whose names
+end in `_a` take one.
 
-`realloc_via` on the bump heap (`default_alloc()`, `bump_allocator()`) **grows the top block in
-place** (6.7.19): when the block is the newest allocation (its end is the bump pointer) and the
-current chunk has room (macOS / Windows: the reserve, or the spill chunk past it; cx: the guest
-break, which moves), the same pointer comes back with its bytes kept, and every byte past
-`old_size` reads 0, as a fresh block's would. Anything else still allocates a new block and copies
-`min(old_size, new_size)` bytes, and the old block stays until `alloc_reset()` (the bump heap
-cannot free): a block that is not the top, a shrink or same-size call, a growth past the chunk's
-end, and any call inside an `alloc_push` scope (the block moves into the scope, as before). So a
-buffer that doubles with nothing allocated in between costs its final size, not every size it
-passed through — `file_read_whole*` grows a pipe's buffer this way on the bump heap (through any
-other Allocator, `file_read_whole_a` allocates the larger buffer, copies, and hands the old one to
-`free_via`, so a stub realloc is never called and a poison allocator quarantines what it outgrew).
-`alloc_used()` counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone
-moves to its new end; a block whose redzone was already written is copied instead, so the report
-keeps its evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved
-away from — the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test
-allocator's until its own — and `poison_allocator()` follows the same contract: the outgrown block
-stays listed live, so a write through the old pointer is not a poison report. `fl_allocator()`
-(`lib/freelist.cyr`, 6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy +
-`fl_free` of the old block, so — as over any freeing Allocator of your own — never use the old
-pointer after a moving realloc.
+- **`realloc_via` on the bump heap** lets the newest block grow where it stands. Any other block is copied, and the old one
+  stays until `alloc_reset()`. So a buffer that doubles with nothing allocated in between costs its last size alone.
+- **After a `realloc_via` never use the old pointer.** Of the built-in allocators only `fl_allocator()` frees the block that
+  it moved away from; one of your own may too.
+- **A `Vec`, a map and a `str_builder` grow by the same rule** and hand the old buffer to `free_via`. So let one container
+  take all its memory from one allocator: build it with `vec_new_a(a)` / `map_new_a(a)`, and grow it with the same `a`. A
+  pointer to its data dies when it grows. A `str_builder` remembers its allocator.
+- **A constructor that is refused memory** (`vec_new_a`, `map_new_a`, `str_cat_a`, `str_builder_build_a`, ..) returns 0 and
+  gives back what it had. An appender with `_a` (`str_builder_add_a`, `vec_push_a`, ..) returns -1 and changes nothing, where
+  the plain one ends the program.
 
-A `Vec` grows by the same rule (6.7.21): on the bump heap through `realloc_via` (a vec pushed
-with nothing allocated in between keeps its final buffer only — it kept twice that), through any
-other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (skipped when
-`alloc_via` hands back the buffer the vec already holds). So every buffer of a vec grown through a
-freeing Allocator (`fl_allocator()`, `poison_allocator()`, your own) must come from that
-Allocator, and a pointer to its old data (`vec_as_slice`'s snapshot included) dies at the growth.
-A map's rehash does the same with the table it outgrows (6.7.21): once every live entry is in the
-new table, `map_set_a` / `map_u64_set_a` hand the old one to `free_via` (a map grown to 5,000
-entries through a freeing Allocator kept its 9 outgrown tables). So a map grown through a freeing
-Allocator takes every table from it — build it with `map_new_a(a)` and grow it with the same `a` —
-and a pointer into `map_entries` dies at a new-key insert.
+### Allocation scopes: `alloc_push` / `alloc_pop`
 
-A `str_builder` grows by the same rule, and records the Allocator it was made with (6.7.21): the
-builder is one 96-byte block (the `{ buf, len, cap }` header, the 64-byte inline buffer at
-`sb + 24`, the owner at `sb + 88`), and every grow — the plain appenders' included, which grew
-through `default_alloc()` whatever made the builder — draws from the recorded Allocator, or from
-the `a` an `_a` appender passes, which then becomes the owner. The buffer it outgrows goes back to
-its owner (the inline buffer never), so 1 MB of `str_builder_putc` + build keeps about 2x its
-result on the bump heap (it kept 3.1x). A builder made in a full fixed arena now ends with
-`str_builder: alloc failed` at the grow its plain appender cannot get, where it spilled to the
-global heap. Never free a builder's old buffer yourself after a grow (a double free through a
-freeing Allocator), and never keep a pointer into it across one. Every appender has a form that
-returns -1 with the builder unchanged where the plain one ends the process with that message:
-`str_builder_add_a`, `_add_cstr_a`, `_add_int_a`, and since 6.7.21 `str_builder_putc_a`,
-`_add_byte_a`, `_add_json_str_a` and `_add_json_cstr_a` (a JSON string's escaped length is counted
-first and taken in one grow, so a refusal leaves no half-written string).
-
-A constructor that takes two or more blocks through its Allocator — `vec_new_a`, `map_new_a` and
-its Str / u64 forms, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`,
-`str_split_a`, `tls_native_transcript_init_in`, `tls_native_keysched_new_in` — answers 0 when any
-request is refused, and first gives back through `free_via` every block it was granted (6.7.21: it
-kept them, and the caller, holding 0, had no pointer to free them by). On the bump heap and an
-arena that free is a no-op.
-
-### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
-
-A library that returns a fresh block per call allocates with `alloc()`, not `alloc_via`. A scope
-routes those calls to an Allocator of yours, so the library needs no allocator parameter:
+A library that calls `alloc()` takes no allocator. A scope gives those calls one (6.7.19):
 
 ```
 var step = arena_allocator_growable(65536);
 while (running) {
-    reset_via(step);              # reclaims exactly what the last step's calls allocated
+    reset_via(step);              # takes back exactly what the last step allocated
     alloc_push(step);             # every alloc() below is served by `step`
-    simulate(world);              # unchanged library code, containers, str_* ...
-    alloc_pop();                  # back to the scope underneath (the global heap at the bottom)
+    simulate(world);              # library code, containers, str_* ...
+    alloc_pop();                  # back to the scope below, at last the bump heap
 }
 ```
 
-- `alloc_push(al)` returns 0, or -1 (nothing redirected) when `al` is 0, 16 scopes are already
-  open, or **a thread has started**. The scope is one process-wide word, so once threads exist
-  nothing routes: a scope open when the first thread starts stops routing, and every thread,
-  main included, gets the global heap again (the user's decision, 6.7.19's D7). Single-threaded
-  step loops are fully contained.
-- `alloc_pop()` returns to the scope it covered; -1 when none is open. Pop only a push that
-  returned 0.
-- `alloc_scope_used()` is the bytes the innermost scope served through `alloc()` since its push
-  (rounded up to 8, as `alloc_used()` counts); a nested scope's bytes are that scope's.
-- The scope's own allocator reaches the global heap: an arena's next chunk, `bump_allocator()`,
-  `test_allocator()` never recurse into the scope. A request the scope's allocator refuses is
-  `alloc()`'s 0. `alloc_reset()` still means the global heap.
-- A scope is also the failure injection for code that allocates through `alloc()` or grows a
-  container on the default allocator (6.7.21): push a `test_allocator()` set with
-  `test_allocator_fail_after(t, n)` and every request after the n-th is refused — a full `Vec`'s
-  `vec_push_a(default_alloc(), v, x)` then returns -1 with the `Vec` unchanged. `fl_alloc` has its
-  own hook, `fl_fail_after(n)`.
+- `alloc_push(al)` returns 0. It returns -1 and changes nothing when `al` is 0, when 16 scopes are open, or when **a thread
+  has started**: the scope is one word of the process, so with threads nothing is redirected, and an open scope stops
+  redirecting.
+- `alloc_pop()` returns -1 when none is open. Pop only a push that returned 0.
+- `alloc_scope_used()` is what the innermost scope has served. `alloc_used()` does not count it.
+- A request that the scope's allocator refuses is `alloc()`'s 0. So a scope also tests how code takes a refusal: push a
+  `test_allocator()` after `test_allocator_fail_after(t, n)`, and every request after the n-th is refused. `fl_fail_after(n)`
+  does it for `fl_alloc`.
 
-⚠ **Everything `alloc()` returns inside the scope belongs to the scope's allocator** and dies at
-its reset:
-- a `Vec`, `HashMap` or `str_builder` on the default allocator, made **before** the push and
-  **grown inside** it, moves its buffer into the scope and dangles after the reset — grow
-  long-lived containers outside the scope (growth through an explicit allocator,
-  `vec_push_a(a, ..)`, draws from `a`);
-- an arena made before the push that grows a chunk inside it keeps that chunk in the scope;
-- library state created lazily on its first call (a table, a cache) is the scope's if that first
-  call happens inside one. The folded sankoch, sandhi, niyama and yantra keep their own such state
-  outside your scope (sankoch, sandhi and yantra since 6.8.1), so `crc32()` or an `https://` request
-  through sandhi may first run inside a step. To allocate something that must outlive the scope from
-  inside it, push `default_alloc()` (the global heap) around that allocation.
+⚠ **What `alloc()` returns inside the scope belongs to the scope's allocator**, and dies at its reset:
 
-`alloc_used()` does not count what a scope served (`alloc_scope_used()` does); it counts the
-scope allocator's own chunks. `poison_alloc`'s blocks always come from the global heap (they stay
-on the poison live list); to fuzz a scope, push `poison_allocator_over(<your allocator>)`. An arena
-made in a scope has its redzones without that (*Fuzzing with `--poison`*, 6.8.5).
+- A `Vec`, a map or a `str_builder` made **before** the push that **grows inside** it moves its buffer into the scope. Grow
+  what lives long outside, or through an allocator of its own (`vec_push_a(a, ..)`).
+- An arena made before the push takes a new chunk from the scope.
+- A table that a library builds at its first call is the scope's if that call is inside one. The folded sankoch, sandhi,
+  niyama and yantra keep theirs outside. To keep something else, push `default_alloc()`, the bump heap, around that
+  allocation.
+
+To look for overruns in a scope, push `poison_allocator_over(<your allocator>)` (*Fuzzing with `--poison`*).
 
 ## Protobuf (proto3 wire codec)
 
-`lib/protobuf.cyr` is a minimal, hand-driven **proto3 wire-format** encoder/decoder
-— no `.proto` compiler, no codegen. You build and parse messages field-by-field.
-Pure Cyrius, no syscalls; encode appends to a `str_builder`, decode is `load8` +
-pointer math over a raw buffer. It covers the wire subset OTLP / gRPC / proto3 use:
+`lib/protobuf.cyr` writes and reads the wire format of proto3, field by field. There is no `.proto` compiler. Writing appends
+to a `str_builder`; reading walks over a buffer. It has what OTLP, gRPC and proto3 use:
 
 | Wire | Types | Write | Read |
 |---|---|---|---|
@@ -9087,1164 +7643,134 @@ pointer math over a raw buffer. It covers the wire subset OTLP / gRPC / proto3 u
 | 2 LEN | string, bytes, embedded message, packed | `pb_write_string` / `pb_write_bytes` / `pb_write_message` | `pb_read_bytes` |
 | 5 I32 | fixed32, sfixed32, **float** | `pb_write_fixed32` / `pb_write_float` | `pb_read_fixed` / `pb_read_float` |
 
-`pb_read_tag` splits a tag into (field number, wire type); `pb_skip` advances past
-an unknown field for forward-compatible parsing. Nested messages are just a
-length-delimited field whose bytes are another encoded message (`pb_write_message`).
-
-**double / float** take and return a Cyrius `f64` directly — an f64 value *is* its
-8-byte IEEE-754 bit pattern, so `pb_write_double` is fixed64 of those bits;
-`pb_write_float` narrows to 32-bit via the `f32_from` builtin, and `pb_read_float`
-widens back via `f32_to` (both native since 6.2.18 — no `math.cyr` include needed).
+`pb_read_tag` splits a tag into the field's number and its wire type, and `pb_skip` steps over a field that you do not know.
+A message inside a message is a field whose bytes are another message (`pb_write_message`). A double and a float are an `f64`
+in the program; `pb_write_float` rounds it to 32 bits.
 
 ```
 include "lib/string.cyr"
 include "lib/str.cyr"
 include "lib/protobuf.cyr"
 
-# Encode a message: field 1 = int 150, field 2 = "hi", field 3 = double 3.5
+# A message: field 1 = 150, field 2 = "hi", field 3 = 3.5
 var sb = str_builder_new();
 pb_write_int(sb, 1, 150);
 pb_write_string(sb, 2, "hi");
-pb_write_double(sb, 3, f64_div(f64_from(7), f64_from(2)));
-var msg = str_builder_build(sb);          # str_data(msg), str_len(msg) = the wire bytes
+pb_write_double(sb, 3, 3.5);
+var msg = str_builder_build(sb);          # str_data(msg), str_len(msg): the bytes
 
-# Decode: read field 1
+# Read field 1
 var buf = str_data(msg); var len = str_len(msg);
 var field = 0; var wire = 0;
-var pos = pb_read_tag(buf, 0, len, &field, &wire);   # field=1, wire=0
-var v = 0; pos = pb_read_varint(buf, pos, len, &v);  # v = 150
+var pos = pb_read_tag(buf, 0, len, &field, &wire);   # field 1, wire 0
+var v = 0; pos = pb_read_varint(buf, pos, len, &v);  # v is 150
 ```
 
 ## AGNOS System Libraries
 
-The AGNOS components (agnostik, agnosys, …) are **downstream sibling
-repos**, not bundled in cyrius's `lib/`. Consume them as named deps in
-`cyrius.cyml` — the build tool resolves each picked module to a flat,
-namespaced file `lib/{depname}_{basename}.cyr` (a file whose name already starts with the
-dependency's name keeps it; see *Build Tool & Dependencies* above;
-there is no `lib/{depname}/` subdirectory form):
+The libraries of AGNOS (agnostik, agnosys, ..) are repositories of their own and not part of `lib/`. A project takes one as a
+named dependency ([Build Tool & Dependencies](#build-tool--dependencies)):
 
-```
+```toml
 # cyrius.cyml
-[deps.agnostik]
-path = "../agnostik"
-modules = ["src/error.cyr", "src/types.cyr", "src/security.cyr",
-           "src/agent.cyr", "src/audit.cyr", "src/config.cyr"]
-
 [deps.agnosys]
 path = "../agnosys"
 modules = ["src/syscall.cyr"]
 ```
 
-Resolution produces, e.g., `lib/agnostik_error.cyr` (error codes,
-`err_is_retriable`, `err_print`), `lib/agnostik_types.cyr` (agent/status
-enums), `lib/agnostik_security.cyr` (Permission bitmask, Role,
-SecurityContext), plus the agent/audit/config structs, and
-`lib/agnosys_syscall.cyr` (syscall numbers + wrappers). The build tool
-auto-prepends the resolved includes; source files only reference their own
-project includes.
+Each module becomes one file, `lib/agnosys_syscall.cyr`, and the build tool adds its include. A file whose name already
+begins with the dependency's name keeps it.
 
-<!-- STALE: the former kybernet init-system block here (console / signals /
-     reaper / privdrop / mount / cgroup / eventloop) referenced modules that
-     no longer exist in ../kybernet/src (now only bench/main/test.cyr).
-     Removed pending a human decision on whether kybernet still exposes an
-     includable init-system surface to re-document. -->
+## Where an `asm` Block Finds the Variables
 
-## Inline Assembly
+The mnemonics are under [Inline Assembly](#inline-assembly). On x86_64 a fn's parameters and locals stand below `rbp`, eight
+bytes each, in the order of their declaration:
 
-```cyrius
-fn io_outb(port, val) {
-    var p = port;
-    var v = val;
-    asm { 0xBA; 0xF8; 0x03; }    # raw bytes: mov dx, 0x3F8
-    asm { out dx, al; }            # mnemonic
-}
-```
-
-**Stack layout** (critical for inline asm):
 ```
 fn foo(a, b) {         # a at [rbp-0x08], b at [rbp-0x10]
     var x = 1;         # x at [rbp-0x18]
     var y = 2;         # y at [rbp-0x20]
-    asm { ... }        # rax/rcx may hold temp values
+    asm { nop; }       # rax, rcx and the other scratch registers hold whatever the code before left there
 }
 ```
 
-**Warning**: `asm` writing to `[rbp-0x08]` clobbers param `a`. If you need
-asm access to specific memory, use globals or declare dummy locals to push
-offsets past the params.
+`param_load(rax, 1)` loads a parameter without counting bytes, here `b`. A write to `[rbp-0x08]` changes the parameter `a`.
+For memory of its own a block uses a global, or a local that is declared for it.
 
 ## Known Limitations
 
-- A classic `for` step is ONE assignment — any assignment a statement takes, `=` or a compound
-  operator (6.7.5) — ending at its `)` (6.7.8): not a call, not `i++`, not a comma list. Its
-  destination resolves as the statement's does: `for (i = 0; i < 5; j = i + 1)` with `j` declared
-  nowhere (or a fn's name) is `undefined variable 'j'`, and a closure's captured name is the
-  capture refusal (`'j' is captured by value; ...`, 6.7.11) — before 6.7.9 it compiled and stored
-  nothing, so the loop never advanced
-- Exit codes truncated to 0-255 (Linux limitation)
-- At most 1,048,576 globals, enum members and top-level arrays per compilation unit
-  (the var table). The separate 4096 cap on deferred initializers is gone since 6.6.9
-  — see **Global Initializers**
-- Every builtin/intrinsic name plus the statement keywords is reserved and cannot be used
-  as an identifier — `TOKNAME_BUILTIN` in `src/common/util.cyr` is the list (count it from
-  there); see the reserved-word note under **Functions**. So, since 6.6.20, are the 11
-  identifier-spelled intrinsics `sizeof`, `mulh64` and `fncall0`..`fncall8`, which that table
-  does not hold.
-- Closures (`|x| body`) support lexical capture by value (v6.3.8) — a body may
-  reference enclosing locals, captured by value at construction, on every target (Windows PE
-  since v6.4.26). A capturing closure is capped at five parameters (three on Windows) and its
-  value is an opaque handle rather than an address. Capture by value is of an enclosing fn's
-  locals: a closure written at top level captures nothing and reads top-level variables live
-  (it sees a later assignment). See the **Closures** section.
+- **The step of a classic `for` is one assignment**, `=` or a compound operator: no call, no `i++`, no list with commas.
+- **An exit code is 0 to 255** on Linux and macOS: `syscall(60, 300)` ends with 44.
+- **A compile holds 262,144 different names**, and 1,048,576 globals, enum members and top-level arrays together.
+- **The names of the builtins and of the statement keywords are reserved**, and so are `sizeof`, `mulh64` and `fncall0` ..
+  `fncall8`: see the note on reserved words under *Functions*.
+- **A closure takes copies** of the enclosing fn's variables, and one that captures has at most five parameters, three on
+  Windows ([Closures](#closures)).
 
 ## Gotchas
 
-- **Dynamic loop bounds**: `for (i = 0; i < GLOBAL; ...)` re-evaluates each iteration
-- **Operator overloading**: a struct operand over 8 bytes is passed by address (and copied on
-  entry when the parameter is by value); one of 8 bytes or less is passed by value. An operand that is more than
-  the struct's name is its own value: `q - rd(q)` passes what `rd` returns. ⚠ Through 6.8.4 it passed the address of
-  `q`, the last name the operand reads, where the operator fn's second parameter is no struct, with no message
-  (`tests/tcyr/crossos/struct_operator_operand_inner_name.tcyr`)
-- **Enum constructors**: a BOXED payload variant (an `enum` without `: stack`) calls `alloc()` —
-  init the heap first. The stdlib's `Ok` / `Err` / `Some` / `None` are `: stack` since v6.6.0 and
-  allocate nothing
+- **A loop's bound is read again at each turn**: `for (i = 0; i < GLOBAL; ..)` sees a change of `GLOBAL`.
+- **An operator on structs passes a struct over 8 bytes by address**, copied on entry when the parameter is by value, and one
+  of 8 bytes or less by value.
+- **A constructor of a plain `enum` allocates**, one of a `: stack` or a `: union` enum does not
+  ([Sum Types & Tagged Unions](#sum-types--tagged-unions)).
 
 ## Building
 
 ```sh
-# Bootstrap from seed
-sh bootstrap/bootstrap.sh
-
-# Build a program
+# A program
 cyrius build src/main.cyr build/myapp
 
-# Cross-compile for aarch64 or riscv64 Linux
+# For aarch64 or riscv64 Linux
 cyrius build --aarch64 src/main.cyr build/myapp_arm
 cyrius build --riscv64 src/main.cyr build/myapp_riscv
 
-# Run tests
-sh scripts/check.sh              # Full audit: self-host + heap + tests + lint
-sh tests/gates/memory/heapmap.sh              # Heap map overlap detection
-
-# Boot kernel
-qemu-system-x86_64 -kernel build/kernel -serial stdio -display none
+# In a checkout of cyrius: the toolchain from the seed, and all its tests
+sh bootstrap/bootstrap.sh
+sh scripts/check.sh
 ```
 
-The seed, and everything that is built from it, is an x86_64 Linux program. On a machine that cannot start one,
-`bootstrap/bootstrap.sh`, `cyriusly setup` and `scripts/install.sh --refresh-only` refuse in one line, build nothing and
-name what works there: install a release (6.8.4; they ended in `Exec format error`, bootstrap.sh with an empty
-`build/cybs` left). They start the seed to find out, so a machine with an x86_64 emulator builds as an x86_64 one does. The
-installed compiler builds the checkout's own compiler for that machine:
+Windows, AGNOS and riscv64 have sections of their own below. A kernel image is under [Kernel Mode](#kernel-mode).
+
+**A checkout on another machine.** The seed, and everything that is built from it, is an x86_64 Linux program. On a machine
+that cannot start one, `bootstrap/bootstrap.sh`, `cyriusly setup` and `scripts/install.sh --refresh-only` say so in one line,
+build nothing, and name what works: install a release. They start the seed to find out, so a machine with an x86_64 emulator
+is fine. The installed compiler builds the checkout's own compiler for that machine:
 
 ```sh
-~/.cyrius/bin/cycc < src/main_riscv64.cyr > cycc.new      # riscv64 Linux; which source is whose: see `self` and `soak` above
+~/.cyrius/bin/cycc < src/main_riscv64.cyr > cycc.new      # on riscv64 Linux; which source is whose: see `self` and `soak` above
 ```
+
+### Switches for finding a compiler bug
+
+A program that behaves in another way than its source says may be the compiler's fault. These variables of its environment
+turn a part of it off. If one of them repairs the program, name it in the bug report:
+
+| Variable | What it does |
+|---|---|
+| `CYRIUS_REGALLOC_PICKER_CAP=0` | every local stays in memory. A number N lets the first N fns have registers: halve it to find the fn. x86_64, and floats on aarch64 |
+| `CYRIUS_REGALLOC_AUTO_CAP=0` | registers only in a fn with `#regalloc`; N as above. x86_64 |
+| `CYRIUS_FRAMETRIM=0`, `CYRIUS_RELOADELIM=0` | one small optimisation each. x86_64 |
+| `CYRIUS_REGALLOC_DUMP=1` | prints which local got a register |
+| `CYRIUS_SYMS=<file>` | writes the address of each fn: [Crash localization](../development/crash-localization.md) |
 
 ### Executable size and W^X
 
-A Linux executable is W^X by default (v6.3.12): the code is one `R E` `PT_LOAD` and the data
-another, `RW `, at a fresh 2 MB-aligned address; `CYRIUS_WX=0` opts out (one `RWE` segment). The
-data segment's file offset is aligned to the target's `p_align`, and the bytes between the end of
-the code and it are zeros outside both segments' file sizes. On x86_64 and riscv64 (`p_align` 4 KB)
-that is under 4 KB: `syscall(60, 7);` builds to 4,520 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
-executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 752 B with `CYRIUS_WX=0`) and its size
-moves in 64 KB steps — a small code change that crosses a 64 KB boundary adds 64 KB to the file.
-That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels: the loader maps whole pages,
-and only a 64 KB-aligned data offset keeps the code's last page and the data's first apart on all
-three. It is kept (6.7.13's D45). To read how much code an aarch64 build gained, read the code
-`LOAD`'s `FileSiz` (`readelf -l -W <bin> | grep LOAD`), not the file size.
+A Linux executable has two segments: the code, which can be read and run, and the data, which can be read and written, at the
+next address that is a multiple of 2 MB. `CYRIUS_WX=0` makes it one segment with all three rights.
 
-The data segment's file part is the globals with a value and the strings; its `MemSiz` adds the
-zero globals and a 4 KB tail (6.7.20: through 6.7.19 every global was in the file, so a
-`var buf: u8[65536];` added 64 KiB to it — see *Where globals land* above). The section table names the three:
-`.data`, `.rodata`, and `.bss` (NOBITS, past the file).
+The data starts in the file at a page of the target, and the bytes in front of it are zeros. On x86_64 and riscv64 a page is
+4 KB: `syscall(60, 7);` builds to 4,520 bytes. **On aarch64 it is 64 KB**, so an executable has at least about 64 KB (65,960
+for that program; 752 with `CYRIUS_WX=0`), and grows in steps of 64 KB. That keeps code and data apart on kernels with pages
+of 4, 16 and 64 KB. To see how much code an aarch64 build gained, read the `FileSiz` of the first `LOAD`
+(`readelf -l -W <bin> | grep LOAD`), not the size of the file.
 
-## Targeting Windows (PE) (v6.1.16+)
+The file holds the globals that have a value, and the strings. Globals that are zero take no room in it: they are in `.bss`,
+beside `.data` and `.rodata` in the section table (*Where globals land*, above).
 
-Cyrius compiles to Windows PE32+ (x86_64, win_amd64) from x86_64 Linux via the `--win`
-cross-compilation flag (on Windows `--win` is the native target). `cyrius build --win` sets
-`CYRIUS_TARGET_WIN=1` in the compiler's environment, routing platform-specific code paths
-through Windows syscall reroutes (kernel32, ws2_32, shell32, dxgi and bcryptprimitives imports)
-instead of POSIX syscalls; `#pe_import` adds an import from any DLL (below).
-
-### Cross-Building for Windows
-
-```sh
-# Cross-compile a Windows PE32+ executable from x86_64 Linux
-cyrius build --win src/main.cyr build/myapp.exe
-
-# Or via the environment variable (useful in build scripts)
-CYRIUS_TARGET_WIN=1 cycc < src/main.cyr > build/myapp.exe
-```
-
-The output is a valid PE32+ executable that runs on Windows x86_64; `--win` implies the
-x86_64 instruction set. A CLI whose compiler has no PE emitter **refuses** `--win` by name, rc 1,
-before anything compiles or is written: the aarch64 Linux CLI (6.7.13; through 6.7.12 it wrote an
-aarch64 ELF named `.exe` and said OK at rc 0) and both macOS CLIs (6.7.14; through 6.7.13 they
-wrote a Mach-O named `.exe` at rc 0 — neither Mach-O compiler read `CYRIUS_TARGET_WIN` then), and the
-riscv64 Linux CLI (6.8.2):
+## How a Program Starts: Arguments, Environment, Stack
 
 ```
-error: --win is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build PE images on x86_64 Linux or Windows)
-error: --win is not available from the macOS CLI: cycc emits Mach-O only (build PE images on x86_64 Linux or Windows)
-```
-
-ONE target selector per run: `--win`, `--agnos` (the agnos ring-3
-userspace target), `--aarch64` (ARM64 cross-compile), `--riscv64` (riscv64 Linux, 6.8.2) and `--target=<v>` (`js`, `cx`, a bare-metal
-triple) each select a different emit target, and since 6.7.12 two of them are refused by name
-before anything resolves or compiles — `error: --win and --aarch64 select two emit targets; pass
-one`, rc 1, no output — on every verb that takes the target block (`build`, `run`, `test`, …). The
-consistent pairs are accepted and build exactly what the `--target` alone does:
-`--aarch64 --target=aarch64-bare-metal-elf` (decision D20), and `--riscv64` with either riscv64
-bare-metal target (6.8.4). Through 6.7.11 a combination silently kept one:
-`--win --aarch64` built the aarch64 ELF, `--win --agnos` a PE matching neither, and
-`--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
-waited for ever).
-
-`--win`, `--agnos` and a bare-metal target beat a format that the shell names (`CYRIUS_TARGET_AGNOS=1`,
-`CYRIUS_MACHO=1`, `CYRIUS_TARGET_WIN=0`). On the Windows CLI that is so since 6.8.6: with `CYRIUS_TARGET_AGNOS=1` set
-`cyrius.exe build --win` wrote an agnos ELF, rc 0, and `cyrius.exe capacity --win` measured one.
-
-**The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2). `package`
-is the one exception:
-
-| verb | with a target |
-|---|---|
-| `build` | makes its output, for every target |
-| `check` | gives the verdict of the target's own compiler: `cycc_cx`'s for `--target=cx`, the TypeScript front end's for `--target=js` |
-| `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` | runs what it builds: `--aarch64` and `--riscv64` under qemu, `--win` through the system's wine entry, `--target=cx` in `cxvm`. Arguments, stdin, the exit code, the deadline and the report are the verb's own. cyrius has nothing that runs `--target=js`, `--agnos` or a bare-metal image, so there the verb is refused, with the `cyrius build` line that makes one |
-| `capacity`, `distlib`, `publish`, `deps` | works for the target; `--target=js` compiles no cyrius and is refused |
-| `soak`, `audit --internal` | is about this host: only a selector that names the host itself |
-| `package` | takes `--aarch64`, `--riscv64`, `--win`, `--agnos` and a bare-metal `--target`, and builds for that target; it reads neither `--target=cx` nor `--target=js`, and builds for this host |
-| every other verb | takes no target: `unknown option` |
-
-```text
-error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
-error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
-error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
-error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
-```
-
-Through 6.8.1 only `build` read `--target=cx` and `--target=js`: `cyrius run --target=cx a.cyr` ran a program of this
-host, and `cyrius check --target=cx` gave `cycc`'s verdict. `run --agnos` and a bare-metal `run` started the image on
-Linux, whose system calls have other numbers; `capacity` measured a compile for this host with `--win`, `--agnos` or a
-bare-metal target too. `--target=cx` needs `cycc_cx` and `cxvm`: every release has both beside the CLI, a cyrius checkout
-builds them on first use, and a missing one is named before anything is compiled.
-
-A name that is no target stops the command and lists the ones there are; another word for one is told the option that is
-meant (`--target=aarch64`, `--target=win`, `--target=CX`, `--cx`):
-
-```text
-error: cyrius build: unknown --target 'aarch64'
-  for that target pass --aarch64
-  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf, --target=aarch64-bare-metal-elf, --target=riscv64-bare-metal-elf and --target=riscv64-bare-metal-bin
-```
-
-The compiler takes ONE output format from its own environment by the same rule. `CYRIUS_TARGET_WIN=1`
-(and `CYRIUS_TARGET_EFI=1`: the two together are one UEFI PE), `CYRIUS_MACHO=1` and
-`CYRIUS_TARGET_AGNOS=1` name three formats, and since 6.7.21 two of them named at once are refused
-before the compile, by `cycc` and `cycc.exe` alike — rc 1, no output, one line naming them:
-
-```
-error: CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1 select two emit targets; set one
-error: CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1 select two emit targets; set one
-```
-
-`CYRIUS_TARGET_WIN=0` names no format (on `cycc.exe` it selects the ELF), so it pairs with any of
-them. Through 6.7.20 a pair built rc 0 from three precedences — the target predefine PE first, the
-writer Mach-O first, each codegen flag on its own: `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` wrote a
-Mach-O compiled from the stdlib's Windows arms with Win64 codegen (it faulted on macOS), and
-`CYRIUS_TARGET_AGNOS=1` beside a PE or Mach-O format put the agnos codegen arms into that image.
-
-The macOS compilers, run directly, have one format each — fixed: the x86_64 Mach-O on an Intel
-Mac, the arm64 Mach-O on Apple Silicon — and each answers a foreign format knob as its cross twin
-answers it. The x86_64 one is `CYRIUS_MACHO=1 cycc`, so since 6.7.21 (a42) it refuses what that
-refuses, before the compile, rc 1, no output: a PE or agnos knob is the second format beside its
-own, named as `the x86_64 Mach-O output` (never a `CYRIUS_MACHO=1` nobody set), and
-`CYRIUS_MACHO_ARM=1` asks for an arm64 emitter the x86 backend does not have:
-
-```text
-error: the x86_64 Mach-O output and CYRIUS_TARGET_WIN=1 select two emit targets; set one
-error: the x86_64 Mach-O output, CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1 select three emit targets; set one
-error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on Linux.
-```
-
-Through 6.7.20 it read none of them and wrote its plain x86_64 Mach-O, rc 0, without a word. The
-arm64 one is `CYRIUS_MACHO_ARM=1 cycc_aarch64`, so it refuses what an aarch64 compiler refuses (the
-next paragraph), naming itself. On either Mac, `CYRIUS_TARGET_WIN=0` (and any `=0`) names no
-format, and the knob that selects the compiler's own format (`CYRIUS_MACHO`, `CYRIUS_MACHO_ARM`)
-changes nothing. The macOS CLIs never set these (they refuse `--win` and `--agnos` themselves), but
-`cyrius build` hands its compiler the shell's environment: a foreign format knob exported there now
-stops a build on either Mac with the line, rc 1 — unset it.
-
-The aarch64 compilers — `cycc_aarch64` (the cross compiler on x86_64 Linux), the native aarch64
-Linux `cycc` and the arm64 macOS `cycc` — have no emitter for a PE (`CYRIUS_TARGET_WIN=1`,
-`CYRIUS_TARGET_EFI=1`), an x86_64 Mach-O (`CYRIUS_MACHO=1`) or an agnos image
-(`CYRIUS_TARGET_AGNOS=1`), so since 6.7.21 (a43) each refuses those knobs before the compile, rc 1,
-no output — the mirror of `cycc`'s `CYRIUS_MACHO_ARM=1` refusal. One line, naming the first knob set
-in the order `cycc` names them (`CYRIUS_TARGET_EFI=1` over `CYRIUS_TARGET_WIN=1`, then
-`CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`) and, on the native compilers, the compiler:
-
-```text
-error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.
-error: CYRIUS_TARGET_EFI=1 requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux.
-error: CYRIUS_MACHO=1 requires the x86_64 backend; this is the arm64 macOS cycc (arm64 Mach-O only). Use cycc on x86_64 Linux.
-```
-
-Through 6.7.20 each read none of them and wrote its plain aarch64 image (an ELF, or the arm64
-Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format; the native
-aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter. That compiler is the
-`cycc` of an aarch64 Linux install since 6.8.5. Through 6.8.4 the release held `cycc_aarch64`'s own
-source built for ARM, which wrote the Mach-O: build one on x86_64 Linux or on a Mac. Any `=0` names no
-format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI never sets these
-(it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
-its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
-ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
-environment, knobs included) with the line — unset it. Each refuses `CYRIUS_FAE=1` too, after those (6.8.6): it asks for
-[agnos's own format](#fae-agnoss-own-program-format-686).
-
-`cycc_riscv64` (6.8.1) writes riscv64 ELF, and refuses the same knobs before the compile, rc 1, no output, naming the
-first one set, `CYRIUS_MACHO_ARM=1` before the others and `CYRIUS_FAE=1` (6.8.6) after them:
-
-```text
-error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.
-error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.
-```
-
-`CYRIUS_KERNEL=1` gives a kernel image since 6.8.4 ([A riscv64 kernel image](#a-riscv64-kernel-image-684)); through 6.8.3
-it was refused by name.
-
-PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
-`CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
-with no format named, its default PE — stops before the compile, rc 1, no output, one line naming
-both (a `kernel;` source and `CYRIUS_KERNEL=1` are no exception):
-
-```
-error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
-error: the default PE output and --pie select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
-```
-
-Through 6.7.20 `CYRIUS_TARGET_WIN=1 cycc` with PIE wrote, rc 0, a PE from the position-independent
-codegen that faulted at load, writing into its own image (0xC0000005 on Windows). `cycc.exe` ignored
-the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TARGET_AGNOS=1`, and
-`cycc.exe`'s ELF mode (`CYRIUS_TARGET_WIN=0`), still build.
-
-The cx compiler (`cycc_cx`) writes cx bytecode alone — a `.cyx`, which `cxvm` runs — so since 6.7.21
-(a44) it answers every output knob another compiler reads. The three that shape a kernel image only
-leave the `.cyx` alone (below); the eight that name a format or mode it cannot write are refused,
-before the compile, rc 1, no output, one line naming the first set in `cycc`'s order:
-`CYRIUS_MACHO_ARM=1` (`cycc`'s line), the x86-only formats (`CYRIUS_TARGET_EFI=1` over
-`CYRIUS_TARGET_WIN=1`, then `CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`: the aarch64 compilers'
-line), PIE (`CYRIUS_PIE=1`, or `--pie`: PIE names an ELF output, as beside a PE), then
-`CYRIUS_KERNEL=1` (the line a `kernel;` source gets), and `CYRIUS_FAE=1` last (6.8.6):
-
-```text
-error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.
-error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.
-error: the cx bytecode output and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output, and a .cyx is none); set one
-error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)
-error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1
-```
-
-Through 6.7.20 it read none of them and wrote its plain `.cyx`, rc 0, without a word. Any `=0` names
-nothing; `CYRIUS_ELF64_KERNEL`, `CYRIUS_KERNEL_BASE` and `CYRIUS_KERNEL_FLAT` shape a kernel image only, which cx refuses,
-so alone they leave the `.cyx` as `cycc` leaves its image; `--version` still answers
-(`--syntax-only` does not escape the refusal, as on `cycc`). Every build of `cycc_cx` answers alike
-— on Linux, as a PE (`CYRIUS_TARGET_WIN=1 cycc < src/main_cx.cyr`), on a Mac, for agnos: the knobs
-are the running compiler's environment, never the `CYRIUS_TARGET_*` that chose how it was built.
-`cyrius build --target=cx` hands it the shell's environment, so a knob exported there now stops the
-build with the line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused,
-above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, and `dce` (on by default since
-6.8.6; it does nothing on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
-It compiles the program `cyrius build` compiles for this host (6.8.2): includes beside the source file, `-D` and
-`[build] defines`, `[build] modules`, `[embed]`, `CYRIUS_PKG_VERSION` and the `[deps]` includes. Through 6.8.1
-`cycc_cx` got the bare file, so a `-D` was dropped and the rest was undefined. A project whose `[deps] stdlib` names a
-module cx cannot compile (`tls`, `sigil` and `sandhi`, `ws_server` and `yantra`, which include them, and `ganita`, whose float functions cx does not
-have) builds for cx with `--no-deps`, and its source includes what it uses.
-Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
-`tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
-fixed format, a kernel-image knob where kernel images are refused or ELF64 always, or `CYRIUS_KERNEL_FLAT`, which takes
-the ELF off a riscv64 kernel image: an x86_64 or aarch64 one has no such form and stays an ELF.
-
-### Conditional Compilation
-
-Use the `#ifdef CYRIUS_TARGET_WIN` preprocessor guard to write cross-platform
-code. The compiler defines exactly one of `CYRIUS_TARGET_LINUX`, `CYRIUS_TARGET_WIN`,
-`CYRIUS_TARGET_MACOS`, `CYRIUS_TARGET_AGNOS` or `CYRIUS_TARGET_CX` per build (a UEFI
-image, `CYRIUS_TARGET_EFI=1`, is a PE build: it gets `CYRIUS_TARGET_WIN` plus
-`CYRIUS_TARGET_EFI`). The target named is the one the image is for, whichever host compiles it:
-the Windows-hosted compiler (`cycc.exe`, PE by default) run with `CYRIUS_TARGET_WIN=0` writes a
-Linux ELF and defines `CYRIUS_TARGET_LINUX`, with `CYRIUS_MACHO=1` an x86_64 Mach-O with
-`CYRIUS_TARGET_MACOS`, and with `CYRIUS_TARGET_AGNOS=1` an agnos ELF with `CYRIUS_TARGET_AGNOS` (a
-format named alone picks it, as on `cycc`; two named at once are refused, above) — the image
-`cycc` writes for that target, byte for byte (6.7.21; through 6.7.20 it defined `CYRIUS_TARGET_WIN`
-in every mode, so its ELF took the stdlib's Windows arms, where `getenv` answered unset, and its
-Mach-O faulted; it ignored `CYRIUS_TARGET_AGNOS` and wrote a Linux ELF).
-⚠ Before v6.6.6 the cx driver predefined none of them, so every
-per-target `#ifdef` arm in the stdlib matched nothing on cx (`include "lib/assert.cyr"` did
-not compile for cx at all).
-
-```cyrius
-#ifdef CYRIUS_TARGET_WIN
-    # Windows-only code: use lib/args_win.cyr, lib/process_win.cyr, etc.
-    include "lib/process.cyr"  # dispatches to process_win.cyr internally
-#else
-    # POSIX code (Linux / macOS)
-    include "lib/process.cyr"  # dispatches to posix process.cyr
-#endif
-```
-
-The build tool auto-resolves Windows-specific variants from `lib/`:
-- `lib/fs_win.cyr` — directory enumeration (replaces getdents64)
-- `lib/args_win.cyr` — command-line parsing (GetCommandLineW + CommandLineToArgvW)
-- `lib/process_win.cyr` — process creation (CreateProcessW)
-- `lib/thread_win.cyr` — preemptive threading (CreateThread; the channel's lock is an SRWLOCK)
-- `lib/sync_windows.cyr` — the mutex: the 3-state cell parked on kernelbase's WaitOnAddress (6.7.21)
-- `lib/syscalls_windows.cyr` — kernel32 syscall numbers (0xF0xx reroutes)
-
-Consumer code includes `lib/io.cyr`, `lib/args.cyr`, `lib/process.cyr`, and
-`lib/thread.cyr` normally — the dispatcher (the parent module) selects the
-platform variant at compile time, so sources stay target-agnostic.
-
-### What Works on Windows PE (v6.1.16–v6.1.18)
-
-**Process Control**
-- `run(cmd, arg1, arg2)` — spawn a process and wait for exit → `Result(exit_code)`
-- `run_capture(cmd, arg1, arg2, buf, buflen)` — capture stdout/stderr → `Result(bytes)`
-- `spawn(cmd, arg1, arg2)` → `Result(handle)` — background process
-- `wait_pid(handle)` → `Result(exit_code)` — join spawned process
-- `exec_vec(args)`, `exec_capture(args, buf, buflen)`, `exec_env(args, env)` — vec-based forms
-- `exec_capture_status(args, buf, buflen, st)` — capture plus the child's exit code in `st[0]` (6.6.7)
-- `exec_feed(args, data, n, err_buf, err_cap, err_len_out, st)` — `data[0..n)` on the child's stdin, its stderr kept
-  (6.7.22; every target but cx, where it is -1)
-- `exec_vec_str(args)`, `exec_capture_str(args, buf, buflen)`, `exec_env_str(args, env)` — Str fat-pointer forms
-- `path_which(name)` / `path_which_in(path_env, name)` — the program a bare name runs, looked up on `PATH` (6.7.20;
-  every target): `<dir>\<name>.exe` in each absolute `;` entry, or `<name>` as given when it ends in `.exe`; never a
-  `.bat` / `.cmd`. Hand that path to the exec verbs rather than a bare name, which CreateProcessW searches for in
-  this program's directory and the current directory before PATH
-
-All reroute to `CreateProcessW`, which takes ONE UTF-16LE command line that the child
-splits again (a cyrius child with the real `CommandLineToArgvW`, `lib/args_win.cyr`). Each
-argv element — of a vec verb, of `run` / `run_capture` / `spawn`'s `cmd, arg1, arg2`, and of
-`async_spawn_process` / `async_run_process`'s argv — is written so that split gives it back
-as ONE argument, byte for byte, as `execve` passes it on every other target (6.7.19's a12;
-until then the elements were joined with spaces and quoted none, so `"a b"` reached the child
-as two arguments and `""` as none). An element that is non-empty and holds no space, tab, LF,
-VT or `"` goes as is; any other is quoted, each `"` escaped as `\"` and a run of backslashes
-before a `"` or before the closing quote doubled. Argument 0 (the program) is quoted when it
-is empty or holds whitespace and is never escaped: a `"` in it cannot be written (no Windows
-file name holds one), so the verb refuses it by name and reports that nothing ran (-1,
-`Err(1)`), as it does a line past Windows' 32,767 characters, its NUL included, and a line
-the heap cannot hold (`error: out of memory for a Windows command line`). The line is
-UTF-16 and an element is UTF-8: a well-formed UTF-8 sequence is written as its character (a
-surrogate pair past U+FFFF), as the path reroutes write a path (6.6.11), so `café` reaches the
-child as `café`; a byte that begins no well-formed sequence (a stray continuation byte, an
-overlong or surrogate form) has no UTF-16 form and is written as its Latin-1 character, so the
-child reads it as that character's UTF-8 (6.7.19 — every byte was zero-extended that way, so any
-non-ASCII argument arrived re-encoded). A `cmd /s /c` line (`exec_cmd`) carries UTF-8 the same
-way, and so does the environment block `exec_env`, `exec_env_str`, `async_spawn_process` and
-`async_run_process` hand the child, name and value (6.7.19's a13 — it zero-extended every byte, so
-`café 日` reached a cyrius child's `getenv` as 9 bytes): the child's `getenv` reads a well-formed
-value back byte for byte.
-⚠ `cmd.exe` does not split its line that way — `\"` is no escape to it — so an element
-holding a `"` reaches `cmd.exe /c` escaped. Hand cmd a line with `exec_cmd(line)`, or pass
-its words as elements none of which holds a `"`.
-
-**Threading & Synchronization**
-- `thread_create(fp, arg)` → thread handle (CreateThread)
-- `thread_join(handle)` → 0 once the thread has ended; -1 for a null handle, and for one that cannot be
-  waited on (closed already): the thread may still run, and the handle is left open (6.8.3)
-- `thread_create_detached(fp, arg)` → fire-and-forget; no handle to join or leak (v6.5.8)
-- `thread_is_done(handle)` → 1 once the worker has exited. ⚠ Valid only **before**
-  `thread_join` — join consumes the handle, and on Windows `CloseHandle()`s it
-- `gettid()` → current thread id (GetCurrentThreadId)
-- `mutex_new()`, `mutex_lock(m)`, `mutex_trylock(m)`, `mutex_timedlock(m, deadline_ns)`,
-  `mutex_unlock(m)` — the 8-byte 3-state cell of lib/sync.cyr, parked on kernelbase's
-  WaitOnAddress (6.7.21; an SRWLOCK through 6.7.20, which could not wait with a deadline).
-  `mutex_trylock` answers 1 when it took the lock and 0 when it is held; `mutex_timedlock`
-  answers 1 when taken and 0 when `deadline_ns` (absolute, on `clock_now_ns`) passed first — the
-  same contract on every target
-- `chan_new(cap)`, `chan_send(ch, val)`, `chan_recv(ch)`, `chan_try_recv(ch)`,
-  `chan_try_send(ch, val)`, `chan_close(ch)` — thread-safe FIFO ring
-- `chan_free(ch)` — release a channel no thread is using any more: join its threads first
-  (6.7.22, every target). `alloc_reset()` and `alloc_pop()` do not release one
-
-Mutexes are preemptive-safe (block contending threads). Since 6.6.16 the channel
-blocks exactly as on Linux (`CHAN_BLOCKING = 1`): `chan_recv` waits for a value and
-`chan_send` waits for room, each waiter parked on an I/O completion port taken from a
-small process-wide pool (no kernel handle is held per channel).
-
-**Command-Line Arguments & Environment**
-- `args_init()` — parse GetCommandLineW via the real CommandLineToArgvW; the blob's
-  length, or -5 / -12 when the command line cannot be read (6.7.12)
-- `argc()`, `argv(n)` — access parsed arguments (byte-identical to POSIX form)
-- Environment variables (`getenv`) read the parent's block on entry
-
-Full Unicode paths are supported; see *Limitations* below.
-
-**File I/O**
-- `file_open(path, flags, mode)` → fd
-- `file_read(fd, buf, len)` → bytes read
-- `file_write(fd, buf, len)` → bytes written
-- `file_close(fd)` — handle must be closed
-- `file_read_all(path, buf, buflen)` → bytes (wrapper)
-
-Opening files routes to Windows' `CreateFileW`; reading/writing use the real
-`ReadFile`/`WriteFile` (via 0xF001/0xF002 PE reroutes and the POSIX syscall
-interface dispatching them). Paths are widened from UTF-8 to UTF-16LE at call time.
-
-A failure answers a **negative errno**, as on Linux (6.7.14): when `CreateFileW`, `ReadFile`,
-`WriteFile` or `SetFilePointerEx` fails, the reroute reads `GetLastError` and maps it through one
-table — `ERROR_FILE_NOT_FOUND` / `ERROR_PATH_NOT_FOUND` -2 (so `file_open_r` says `IoNotFound`),
-`ERROR_ACCESS_DENIED` / sharing and lock violations -13, `ERROR_INVALID_HANDLE` -9,
-`ERROR_FILE_EXISTS` -17, `ERROR_INVALID_PARAMETER` / `ERROR_NEGATIVE_SEEK` -22, a closed pipe -32,
-a full disk -28, a name too long -36, a move to another volume -18 (`ERROR_NOT_SAME_DEVICE`, 6.7.17),
-a symlink loop on the path or a chain past 63 links -40 (`ERROR_CANT_RESOLVE_FILENAME`, 6.7.20: an
-open, mkdir, unlink, rmdir or rename through one answered -1; Linux answers -40 past 40 links);
-a code with no POSIX peer is -1. A read that reaches the
-end is 0, and so is a read from a pipe whose writer closed (`ERROR_BROKEN_PIPE`), which is how a
-piped stdin ends. Before 6.7.14 a failed read answered 0 — end of file — a failed write 0 bytes
-written, a failed seek 0 (a seek to the start, while the file pointer did not move), and every
-failed open -1. A close (`CloseHandle`) answers 0, or -errno through the same table (6.7.15);
-before 6.7.15 it answered CloseHandle's BOOL — 1 closed, 0 failed — so a `sys_close(..) < 0` test
-never fired and `file_close_r` was never `Err`.
-
-| Call that fails | Linux | Windows before 6.7.14 | Windows 6.7.14+ |
-|---|---|---|---|
-| `file_read(-999, buf, 16)` | -9 | 0 (end of file) | -9 |
-| `file_write(-999, "abcd", 4)` | -9 | 0 | -9 |
-| `file_open("missing", O_RDONLY, 0)` | -2 | -1 | -2 |
-| `xlseek(fd, -1, SEEK_SET)` | -22 | 0 | -22 |
-| `sys_close(-999)` | -9 | 0 (a good close: 1) | 0 (a good close: 1); -9 since 6.7.15 (a good close: 0) |
-| `sys_close(-1)`, `sys_close(-2)` | -9 | 0 | 0; -9 since 6.7.16 |
-| `sys_close(h + 3)` (an fd never opened, beside the open `h`) | -9 | 0, and `h` is closed | 0, and `h` is closed; -9 since 6.7.16 |
-| `sys_write` / `sys_read` / `xlseek` / `xfsync` / `sys_ftruncate` of `h + 1` … `h + 3` | -9 | acts on `h` | acts on `h`; -9 since 6.7.16 |
-| `sys_mkdir(dir)` of an existing directory | -17 | -1 | -1; -17 since 6.7.16 |
-| `sys_rmdir(dir)` of a non-empty directory | -39 (-66 macOS) | -1 | -1; -39 since 6.7.16 |
-| `sys_unlink` / `sys_rmdir` of a missing path | -2 | -1 | -1; -2 since 6.7.16 |
-| `sys_ftruncate` of a pipe, the null device (`NUL`) or a read-only fd | -22 (macOS: 0 for `/dev/null`) | -1 | -1; -22 since 6.7.16 |
-| `sys_ftruncate(-999, n)` (not a descriptor) | -9 | -1 | -1; -9 since 6.7.16 |
-| `sys_truncate("missing", n)` | -2 | -1 | -1; -2 since 6.7.16 |
-| `file_rename("missing", "x")`, or into a missing directory | -2 | -1 | -1; -2 since 6.7.16 |
-| `xsymlink(t, "missing_dir/l")` | -2 | -1 | -1; -2 since 6.7.16 |
-| `xsymlink(t, l)` over an existing `l` | -17 | -1 | -1; -17 since 6.7.16 |
-| a NULL path to `sys_open` / `sys_truncate` / `sys_mkdir` / `sys_unlink` / `sys_rmdir` / `sys_rename` / `xsymlink` / `xunlink` / `xrmdir` | -14 | -1 (`xsymlink`: a fault) | -1 (`xsymlink`: a fault); -14 since 6.7.20 |
-| `xsymlink("", l)` (an empty target) | -2 (macOS: 0, the link is made) | -1 (wine: 0, the link is made) | -1 (wine: 0); -2 since 6.7.20 |
-| an empty path to `sys_open` / `sys_truncate` / `sys_mkdir` / `sys_unlink` / `sys_rmdir` / `sys_rename` (either name) / `xunlink` / `xrmdir`, or as `xsymlink`'s link name | -2 | -1 | -1; -2 since 6.7.20 |
-| `sys_rename("", NULL)`, `xsymlink("", NULL)` (the first name's error answers first, as Linux reads them) | -2 (macOS `xsymlink`: -14 — Darwin takes the empty target and reads the link name) | -1 (`xsymlink`: a fault) | -1 (`xsymlink`: a fault); -2 since 6.7.20 |
-| `xsymlink(t, dir)` over an existing directory | -17 | -1 | -1; -13 since 6.7.16 (wine -17); -17 since 6.7.20 |
-| `xfsync(fd)` of a closed fd | -9 | -1 | -1; -9 since 6.7.16 |
-| `sys_unlink` / `xunlink` of a directory | -21 (-1 macOS: `EPERM`) | -1 | -1; -21 since 6.7.16 |
-| `sys_unlink` / `xunlink` of a link to a directory (a junction too) | 0, and the directory is left alone | -1 | -1; -21 since 6.7.16; 0 since 6.8.7 |
-| `sys_truncate(dir, n)` | -21 | -1 | -1; -21 since 6.7.16 |
-| `file_open(dir, O_WRONLY, 0)` | -21 | -1 | -13; -21 since 6.7.16 |
-| `file_rename` / `sys_rename` of a directory onto an existing file | -20 (the file kept) | 0, and the file is gone | 0, and the file is gone; -20 since 6.7.17 (the file kept) |
-| `file_rename` / `sys_rename` of a file onto a directory | -21 | -1 | -1; -13 since 6.7.16; -21 since 6.7.17 |
-| `file_rename` / `sys_rename` to another volume (the source kept) | -18 | -1 | -1; -18 since 6.7.17 |
-| `file_open` / `xmkdir` / `xunlink` / `xrmdir` / `file_rename` through a symlink loop (`s -> s`, `s/x`) | -40 (-62 macOS) | -1 | -1; -40 since 6.7.20 |
-| `xflock(fd, LOCK_EX)` of a closed fd, `xflock(-4, LOCK_EX)` | -9 | -1 | -1; -9 since 6.7.17 |
-| `xflock(h + 1, 3)` (a bad op on an fd never opened, beside the open `h`) | -22 (macOS: -9; -22 since 6.7.17) | -1; -22 since 6.7.12 | -22; -9 since 6.7.16; -22 since 6.7.17 |
-| `xflock(fd, 32)`, `xflock(-1, 32)` (`LOCK_MAND`); `xflock(fd, 0x100000002)` | -22 (0 before 6.7.17: ignored, or the low 32 bits locked) | -1; -22 since 6.7.12 | -22 |
-
-A close of a NEGATIVE fd answers -9 without reaching `CloseHandle` (6.7.16): -1 and -2 are the
-current-process and current-thread pseudo-handles, which `CloseHandle` "closes" with TRUE, so a
-`sys_close(fd)` of a failed open's -1 read as a good close; `file_close_r(-1)` is `Err(IoBadFd)`.
-
-An fd whose two low bits are set — `h + 1`, `h + 2`, `h + 3` beside an open `h` — answers -9 in a
-close, read, write, seek, fsync / fdatasync and ftruncate, before any Win32 call (6.7.16), as Linux
-answers an fd it never handed out. On Windows an fd above 2 IS the handle, and the NT kernel ignores
-a handle value's two low bits, so until 6.7.16 such a value reached the Win32 call as the live `h`:
-`sys_close(h + 3)` answered 0 and closed `h` (its own write and close then failed -9), a write to
-`h + 1` landed in `h`'s file, a `sys_ftruncate(h + 2, n)` truncated it. Every handle cyrius hands
-out as an fd above 2 — a file, a pipe, a socket, a console — is a multiple of 4, so no open
-descriptor is refused; the negative values with a low bit set (-1 / -2 are the current-process /
--thread pseudo-handles) take the same -9. The socket and lock calls answer -9 for such an fd too
-(Winsock resolves a `SOCKET` the same way — `sock_close(s + 3)` closed the socket `s`): every
-`sock_*` verb, `sys_getsockname` / `sys_getpeername` / `sys_listen`, `fd_wait_ready`, `xflock`, the
-native TLS transport and the async reactor's socket tasks; `win_handle_under` answers -1 for it,
-its "cannot say" answer.
-
-`mkdir`, `unlink` and `rmdir` (`sys_*` and `xmkdir` / `xunlink` / `xrmdir`: `CreateDirectoryW`,
-`DeleteFileW`, `RemoveDirectoryW`), `sys_ftruncate` and `sys_truncate` answer a failure's errno
-through the same table since 6.7.16 — an existing name -17 (`ERROR_ALREADY_EXISTS`), a non-empty
-directory -39 (`ERROR_DIR_NOT_EMPTY`; macOS answers its own 66), a missing path -2, access denied
--13 — where each answered -1 for every failure. So do `file_rename` / `sys_rename` (`MoveFileExW`),
-`xsymlink` / `sys_symlink` (`CreateSymbolicLinkW`) and `xfsync` / `sys_fsync` / `sys_fdatasync`
-(`FlushFileBuffers`) since the same release (6.7.16's D94): a missing source or directory -2, an
-existing link name -17 (an existing DIRECTORY too, since 6.7.20: real Windows refuses that link
-`ERROR_ACCESS_DENIED`, so on its -13 the name is asked), a closed fd -9; a link refused by Windows
-policy (no Developer Mode, not
-elevated: `ERROR_PRIVILEGE_NOT_HELD`, which the table leaves -1) is still -1. A link's path errors
-come before that policy check, so a non-elevated process reads the same -2 / -17 (`sys_symlink`
-retries without `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` only when a Windows older than 10
-1703 refuses the flag, -22). A DIRECTORY answers
--21 (`EISDIR`) to `sys_unlink` / `xunlink`, `sys_truncate` and an open for writing, as on Linux
-(6.7.16's D95; macOS's unlink of a directory says `EPERM`, -1): `DeleteFileW` and `CreateFileW`
-refuse one `ERROR_ACCESS_DENIED`, so on that -13 the name is asked (`GetFileAttributesW`), and a
-refusal of anything else — a file another handle holds open without `FILE_SHARE_DELETE`, which
-`DeleteFileW` refuses where Linux unlinks it — stays -13. A LINK to a directory is unlinked, as on
-Linux (6.8.7; it was -21): to Windows it is a directory, so `RemoveDirectoryW` takes it away and
-leaves what it names. A file a cyrius descriptor holds open
-renames, is replaced and unlinks as on Linux since 6.7.21 (6.7.21's a12; each was -13): every open
-passes `CreateFileW` a `dwShareMode` of 7 (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`,
-as Rust's std opens; it was 3), so a rename from the held file and its unlink answer 0 and the held
-descriptor keeps reading the bytes it opened — real Windows removes the name at once (NTFS's POSIX
-delete), wine keeps it until the last handle closes. Another process may now rename or delete a
-file a cyrius program holds open, as on Linux. A rename onto a held file (`file_rename`,
-`sys_rename`, `file_write_atomic`'s last step) is refused by `MoveFileExW` even then, so that -13
-is retried once by handle with POSIX semantics (reroute 0xF051: `SetFileInformationByHandle`,
-`FileRenameInfoEx`, `REPLACE_IF_EXISTS | POSIX_SEMANTICS`): Windows 10 1709+ on NTFS replaces the
-name; a target held by a program that did not share delete, an older Windows, FAT / exFAT / SMB
-and wine keep -13. A rename onto the other kind answers as Linux and macOS do since
-6.7.17 (6.7.17's D35 / D36): a directory onto an existing file is -20 (`ENOTDIR`) and the file
-keeps its bytes — `MoveFileExW`'s `MOVEFILE_REPLACE_EXISTING` let the directory replace it, and the
-rename answered 0 — and a file onto a directory is -21 (`EISDIR`; it was -13). The target is asked
-(`GetFileAttributesW`) just before a directory's move, so unlike Linux's refusal it is not atomic: a
-file made at the target in that instant can still be replaced. A directory onto a directory stays
--13 (Windows cannot replace one; Linux answers 0 for an empty target, -39 for a full one), and so
-does a file onto a file held open without share-delete (Linux replaces it). A rename to another volume
-is -18 (`EXDEV`) and the source stays, as rename(2) answers (6.7.17's D96; it was -1): `MoveFileExW`
-is not given `MOVEFILE_COPY_ALLOWED` and fails `ERROR_NOT_SAME_DEVICE`, which the table maps to -18 —
-a caller that copies and deletes on -18 takes that branch on Windows too. `sys_ftruncate`
-answers -22 for a descriptor it cannot truncate, as Linux does: a pipe or a console (the seek is
--29 there), a device such as `NUL` (`SetEndOfFile` fails it `ERROR_INVALID_FUNCTION`, which the table leaves -1; macOS truncates its
-`/dev/null` as a no-op and answers 0), and one without write access — a read-only descriptor and,
-on Windows only, an `O_APPEND` one (its handle has `FILE_APPEND_DATA` without `FILE_WRITE_DATA`;
-Linux truncates it). `sys_truncate("NUL", n)` is -22 too, as `truncate` of `/dev/null` is on Linux
-and macOS. A path Windows cannot store answers Darwin's errno, with no Win32 call made for it
-(6.7.21's D4, the user, 2026-12-14; it answered -1, `EPERM`, until then): a name that is not valid
-UTF-8 is -2 (`ENOENT`) to a lookup — `sys_open` without `O_CREAT`, `sys_access`, `sys_unlink` /
-`xunlink`, `sys_rmdir` / `xrmdir`, `sys_truncate`, a rename's source — and -84 (`EILSEQ`) to a
-create — `sys_mkdir`, an `O_CREAT` open, a rename's target, `xsymlink`'s link name and its target
-(Linux makes such a name; Darwin refuses the creates with its own 92 and makes a link whose target
-is invalid); a path whose full form passes 32,767 UTF-16 units is -36 (`ENAMETOOLONG`) to every
-call — for a relative link target, its full form against the link's directory. A Windows host's
-cxvm answers a cx guest the same values.
-
-A close of fd 0 / 1 / 2 closes the std stream, as on Linux (6.7.16): `sys_close(2)` answers 0, the
-std handle is closed and its slot cleared (`SetStdHandle(.., INVALID_HANDLE_VALUE)`), so a later
-`file_write(2, ..)` answers -9 and a second `sys_close(2)` -9 — nothing written to fd 2 can land
-in a file opened after the close. When another std slot holds the same handle (`run_capture` /
-`exec_capture` start a child with ONE pipe as its stdout and stderr), the handle stays open for
-that slot, as Linux keeps a file open while another descriptor refers to it: the child's
-`sys_close(2)` leaves its stdout writing. Before 6.7.16 the fd went to `CloseHandle` as the handle
-value 0 / 1 / 2: the close answered -9 (0 before 6.7.15) and the stream stayed open.
-`sys_ftruncate(1, n)` of a redirected stdout truncates its file since the same release (it
-answered -1).
-
-A seek on fd 0 / 1 / 2 reaches the std stream, as `file_read` / `file_write` / `xfsync` on them
-do (6.7.15 — the fd went to `SetFilePointerEx` as the handle value 0 / 1 / 2 and failed -9): with
-stdin redirected from a file, `xlseek(0, 3, SEEK_SET)` is 3 and the next read starts there. A seek
-on a PIPE or a console answers -29 (`ESPIPE`), as on Linux (6.7.16's D31; macOS answers it for a
-pipe), so `xlseek(0, 0, SEEK_CUR) < 0` tells a piped stdin from a file on every target: the reroute
-asks `GetFileType` first — `FILE_TYPE_PIPE` (a socket too), or `FILE_TYPE_CHAR` whose
-`GetConsoleMode` succeeds — and never calls `SetFilePointerEx` for those. `NUL` is a character
-device without a console mode and still seeks, as `/dev/null` does. Before 6.7.16 real Windows let
-the seek succeed (it answered the asked offset and the stream did not move) and wine answered -1.
-
-The POSIX flag word is decoded into CreateFileW's `dwDesiredAccess` /
-`dwCreationDisposition` pair (v6.6.6 — before that only `O_CREAT` and `O_EXCL`
-were read, so `O_TRUNC` silently did not truncate and `O_APPEND` silently
-overwrote from offset 0):
-
-| flags | Win32 |
-|---|---|
-| `O_RDONLY` / `O_WRONLY` / `O_RDWR` | `GENERIC_READ` / `GENERIC_WRITE` / both |
-| `O_APPEND` | the write bit becomes `FILE_APPEND_DATA` — a real per-write append |
-| `O_CREAT｜O_EXCL` | `CREATE_NEW` (fails if the file exists) |
-| `O_CREAT｜O_TRUNC` | `CREATE_ALWAYS` |
-| `O_TRUNC` alone | `TRUNCATE_EXISTING` |
-| `O_CREAT` alone | `OPEN_ALWAYS` |
-| neither | `OPEN_EXISTING` |
-
-The two words are not independent: Win32 **refuses** `TRUNCATE_EXISTING` unless
-`dwDesiredAccess` carries `GENERIC_WRITE` (`ERROR_INVALID_PARAMETER` — `FILE_WRITE_DATA`
-and `FILE_APPEND_DATA` do *not* satisfy it), so the translation adds that bit whenever it
-selects that disposition. Two residual divergences follow, both harmless in practice but
-worth knowing: on Windows a handle from `O_RDONLY|O_TRUNC` can also be written (Linux
-gives `EBADF`), and `O_TRUNC|O_APPEND` *without* `O_CREAT` writes at the file pointer
-rather than at EOF (with `O_CREAT` the disposition is `CREATE_ALWAYS`, which needs no
-extra access, so the real append survives).
-
-`O_NOFOLLOW`, `O_DIRECTORY` and `O_CREAT|O_EXCL` have their POSIX meaning on Windows since
-v6.6.9 — asserted by the same `tests/tcyr/crossos/open_flags_per_target.tcyr` rows on real
-Windows, macOS and Linux (x86_64, aarch64 and riscv64):
-
-| Flags | Linux | Windows (v6.6.9) |
-|---|---|---|
-| `O_CREAT\|O_EXCL` on a name that exists — even a **dangling** symlink | -17 | -17 (`file_open` was -1 before 6.7.14); the link's target is never created. A name that is a **directory**: -17 (`file_open` said -13 before 6.7.16 — `CreateFileW` says `ERROR_ACCESS_DENIED` there; `file_create_exclusive` -17 since 6.7.14) |
-| write access, `O_CREAT` or `O_TRUNC` (no `O_NOFOLLOW` / `O_DIRECTORY`) on a directory | -21 | -21 (-13 before 6.7.16) |
-| `O_NOFOLLOW` on a symlink or junction (to a file or a directory) | -40 (-62 macOS) | -40; the target is never opened or truncated |
-| `O_NOFOLLOW` with write access, `O_CREAT` or `O_TRUNC`, on a directory | -21 | -21 |
-| `O_NOFOLLOW` on any other reparse point (cloud placeholder, dedup) | — | opens the file normally (the reopen must be the same file) |
-| `O_DIRECTORY` on a directory / a file | fd / -20 | handle / -20 |
-| `O_DIRECTORY` with write access, `O_CREAT` or `O_TRUNC`, on a directory | -21 | -21 |
-| `O_DIRECTORY\|O_NOFOLLOW` on a link to a directory | -20 | -20 (macOS too — the unfollowed link is not a directory) |
-
-How: CreateFileW resolves a final reparse point for **every** disposition, so the attribute
-word carries `FILE_FLAG_OPEN_REPARSE_POINT` for `O_NOFOLLOW` and for `CREATE_NEW` (which never
-opens an existing object, so the flag only stops it following one), and
-`FILE_FLAG_BACKUP_SEMANTICS` for `O_DIRECTORY`. `sys_open` then asks the **opened handle**
-(`GetFileInformationByHandleEx`) what it is — no check-then-open window — and an
-`O_NOFOLLOW|O_TRUNC` open is truncated only after that check. A junction or a link to a
-directory is a directory object, which CreateFileW refuses before there is a handle to ask; a
-failed `O_NOFOLLOW` open therefore asks the name why, with a read-only probe that never follows,
-truncates or creates, and only the errno comes from it. The one reopen by name (a non-surrogate
-reparse point, opened normally so its filter presents the file) is compared with the verified
-handle by file id and refused if the name changed in between. The refusals live in `sys_open`,
-which every stdlib open goes through; a raw `syscall(2, p, O_NOFOLLOW, 0)` still never follows
-a link, but hands back the link's own handle instead of -40.
-
-⚠ One divergence remains, fail-closed: a plain read-only `open()` of a directory (no `O_DIRECTORY`)
-is -13 (-EACCES; -1 before 6.7.14) on Windows, where Linux returns a read fd.
-`FILE_FLAG_BACKUP_SEMANTICS` is set **only** for `O_DIRECTORY` — set always, it would let `O_WRONLY`
-open a directory. Under write access, `O_CREAT` or `O_TRUNC` a directory is -21 (`EISDIR`), as on
-Linux, since 6.7.16 (6.7.16's D95): `CreateFileW` refuses it `ERROR_ACCESS_DENIED`, and on that -13
-`sys_open` asks the name (`GetFileAttributesW`) — a directory is -21 (-17 under `O_CREAT|O_EXCL`),
-anything else keeps -13. `file_exists`, a read-only open, asks a -13 once more with `O_DIRECTORY`, so
-a directory exists on Windows as on Linux and macOS (6.7.21's a13; it answered 0 there, natively and
-for a cx guest on a Windows host); a name the program may not open still reads as absent.
-
-Before v6.6.9 all three flags were accepted and ignored: `O_CREAT|O_EXCL` over a dangling
-symlink **created the symlink's target** (with or without `O_NOFOLLOW` — sigil's keyfile,
-`file_create_exclusive`, the CLI's temp creates), `O_NOFOLLOW|O_TRUNC` on a link truncated the
-file it named, and `O_DIRECTORY` refused a directory while opening a file. `is_symlink` was 0 for
-everything, so `dir_walk` descended junctions. `xsymlink` (`CreateSymbolicLinkW`, needing
-Developer Mode or an elevated process), `sys_ftruncate` and `sys_truncate` (`SetEndOfFile`) are
-real on Windows since the same release.
-
-**Durability** (v6.6.7)
-
-`fsync` and `fdatasync` — `xfsync(fd)`, or a raw `syscall(74, fd)` / `syscall(75, fd)` — call
-`FlushFileBuffers` on Windows; there is one flush for data and metadata, so both numbers do the
-same thing. A number held in a `var` flushes too since v6.6.9 (before it, the runtime switch a
-`var` number goes through did not carry 74/75 and returned -38 with no warning). A failure is its
-negative errno through the Win32 table since 6.7.16 (a bad fd -9, a read-only one -13; -1 before).
-`file_rename` passes
-`MOVEFILE_WRITE_THROUGH`, so `file_write_atomic`'s write → flush → rename is durable as well as
-atomic — except a rename onto a file another descriptor holds open: `MoveFileExW` refuses it, and
-the by-handle retry that replaces the name (6.7.21's a12, above) has no write-through flag, so that
-rename is atomic but not flushed when it returns.
-
-`file_write_atomic` and `file_replace_atomic` read the flush's answer since 6.7.22: one that FAILED
-(-EIO, -ENOSPC, a bad fd, any other error; agnos' -1) unlinks the temp, leaves the old file and is
-the answer, where it was renamed over the good file and answered 0. One that is REFUSED, because the
-filesystem has no flush, still writes: -EINVAL, -ENOTSUP / -EOPNOTSUPP, -ENOSYS, and on Windows
-`ERROR_INVALID_FUNCTION` / `ERROR_NOT_SUPPORTED`, which `xfsync` itself answers -1.
-
-Before v6.6.7 `xfsync` returned 0 on Windows **without flushing, for any fd** (even one that did not
-exist), a raw 74/75 returned -38, and the rename was not write-through. Code that checked for
-durability on Windows was told it had it.
-
-> ⚠ One divergence from POSIX: Windows will not flush a handle opened **without write access**.
-> `xfsync` of an `O_RDONLY` fd is 0 on Linux and macOS and **-13 on Windows** (`ERROR_ACCESS_DENIED`;
-> -1 before 6.7.16). An `O_APPEND` handle
-> (whose Windows access is `FILE_APPEND_DATA`, not `GENERIC_WRITE`) is expected to flush — the NT
-> flush accepts either write right — and `tests/tcyr/crossos/fsync_flushes.tcyr` checks exactly
-> that, and the `O_RDONLY` refusal, on real Windows at every release.
-
-**Directory Enumeration** (v6.1.18+)
-- `dir_list(path)` → `vec` of `Str` filenames
-- `is_dir(path)` → 1 (directory) or 0 (not found / file)
-- `dir_walk(path, results)` — recursive enumeration (appends file paths to the `results` vec). Each
-  entry's type comes from the listing itself on every target (6.7.22; it was asked of the filesystem
-  again, up to three calls an entry). A directory the walk cannot open, one under a parent that may be
-  read but not searched included, is never listed as a file: `dir_walk_checked` names it
-
-These reroute to `FindFirstFileW`, `FindNextFileW`, `FindClose` (0xF016–0xF018),
-and `GetFileAttributesW` (0xF019) on Windows. Since 6.6.12 the path goes to the
-reroute as UTF-8 and is widened the way `open`/`mkdir` widen theirs: invalid UTF-8
-is refused, and a path of 248 units or more is made absolute and `\\?\`-prefixed,
-so `is_dir`, `dir_list`, `is_symlink`, `sys_access` and `xmkdir_p` work on long
-paths too. Results come back as UTF-8 Str. A listing that fails part-way is an
-error, not a short directory: after `FindNextFileW` returns 0 the lister reads
-`GetLastError` (0xF04B) and only `ERROR_NO_MORE_FILES` ends it. `dir_list_into`
-(the caller-owned-buffer lister) has a Windows arm as well, with the same
--1/-2/-3/-4 contract.
-
-**Environment**
-- `getenv(name)` → pointer to a heap copy of the value, or 0 when `name` is not set (or the copy
-  could not be allocated). A set and empty variable answers `""` (a pointer to a NUL) on every
-  target, and a value is read whole whatever its length (6.7.19: on Windows the empty value
-  answered 0, as an unset name does, and a value of 4,096 bytes or more was refused as unset). On
-  Linux and macOS the environment is the `envp` the kernel placed on the process's initial stack
-  (Linux since 6.7.21, through the anchor described under *Example: Cross-Platform Argument
-  Parsing*: no `/proc`, no descriptor, so a chroot without `/proc` and a process with no free fd see
-  their environment — before, every name read as unset there), every entry of it: macOS's reader
-  stopped after 4,097 entries before 6.7.21, so in a larger environment every later variable read as
-  unset. An `object;` program linked by cyrld reads it there too (its `_start` stores the anchor).
-  Where no landing ran (a `shared;` / `object;` image loaded by a foreign host, and a `kernel;`
-  image) Linux reads `/proc/self/environ`. The
-  environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
-  does not disturb it (6.7.19; cx and agnos, which have no mapping, keep `env_block`'s block on their
-  heap and read it again after a reset, and cx's `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
-  copy: each call asks the system for the one name, so a variable the process set since
-  (`SetEnvironmentVariableW`) is seen.
-- `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
-  the stdlib, since `getenv` asks per name. On Linux, macOS and agnos (6.8.7; it answered 0 on
-  agnos, where `getenv` found each name) it answers the whole environment `getenv` reads,
-  NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a program building a
-  child's envp reads instead of `/proc/self/environ`, which macOS and agnos lack.
-  `lib/process.cyr`'s `exec_cmd` (and so the compiled `cyriusly`) builds its child's environment
-  from it since 6.7.16: it read `/proc/self/environ` itself, once and at most 65,535 bytes, so on
-  macOS the child ran with an empty environment and on Linux every variable past the cut was lost.
-- A **cx** guest sees the environment cxvm serves: cxvm's own, on every host (6.7.20's D16).
-  `env_block` answers it as the host holds it — on a Windows host as UTF-8, without the `=C:`
-  entries that record each drive's working directory — and `getenv` looks a name up as the host
-  does, so on Windows `getenv("PATH")` finds `Path` (the block holds it as `Path=`). Until 6.7.20 a
-  guest read `/proc/self/environ` through cxvm, so on a macOS or Windows host every variable read as
-  unset, and a Windows host opened `\proc\self\environ` on the current drive, which any local user
-  can create. cxvm now answers a guest path naming `/proc` -2 on every host but Linux — read as Linux
-  reads it, and on a Windows host also as Windows resolves it, so `/PROC/…`, `\proc\…`,
-  `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `\\?\C:\proc\…` are refused there too
-  (`docs/platform-status.md` has the rule). A `.cyx` built by the 6.7.20 `cycc_cx` needs a 6.7.20
-  cxvm to see its environment: an older one has no such call, and `env_block` and `getenv` answer 0
-  there. Its `path_which` keeps the guest's Linux `PATH` rules on every host (6.7.20's a6: the entry
-  named `PATH` exactly, split on `:`, only `/`-absolute entries searched, a hit `stat` + `access(X_OK)`),
-  so on a Windows host it answers 0: the guest is x86_64-Linux code, the host's `Path` holds `;`-separated
-  drive paths (`C:\Windows;…`, no `/`-absolute entry — and the block spells it `Path`), and cxvm there
-  serves the environment and `access` but no `stat` and no exec (`fork`, `execve` and `execveat` answer
-  -38; the exec calls have no route on any host), so nothing a guest found could be run there either.
-- A **cx** guest on a **Windows host** reaches no Linux system root (6.7.20's a11): cxvm answers a
-  path under `/bin`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/run`, `/sbin`, `/sys`, `/tmp` or
-  `/usr` -2 (`ENOENT`) there, read as Linux reads it and as Windows resolves it (`/ETC/…`, `\etc\…`,
-  `/x/../etc/…`, `C:/etc/…`, `\\?\C:\etc\…` alike). Windows roots a `/` path on the current drive,
-  where any local user can create `C:\etc` — until 6.7.20 a planted `C:\etc\passwd` was a guest's
-  passwd on cass. So on a Windows host a guest's `pwd_getpwnam` / `grp_getgrnam` find no database; its
-  `/dev/urandom` open is refused — its entropy is `getrandom`, which cxvm serves through ProcessPrng,
-  and lib/net.cyr's DNS id, which opens `/dev/urandom` only when `getrandom` fails, then fails the
-  lookup closed; and a file it would make under `/tmp` (lib/regression.cyr's capture file, with no
-  absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path reaches
-  the host from any working directory (`C:\dev\proj` included), and so does a root's name deeper in a
-  path; an absolute path into a drive-root directory bearing a root's name (`C:\dev\proj\x`,
-  `\tmp\x`) is refused as the root itself is. A `symlink` whose **target** names a root, read the same
-  two ways, answers -2 there too and makes nothing (6.7.20's a13): Windows resolves a stored target
-  when the link is followed, so `symlink("/etc/passwd", "pw")` then `open("pw")` read a planted
-  `C:\etc\passwd` — a link cannot reach what an open cannot. A relative target, or a rooted one
-  outside the roots (`C:\work\x`, `/`), is stored as before. A Linux or macOS host's guest reaches
-  the host's own roots, and its links to them are made.
-- A **cx** guest's `access` answers x86_64 Linux's errno on every host (6.7.20's a14): a mode past
-  `R_OK | W_OK | X_OK` is -22 before the path is read (a Mac's cxvm answered Darwin's 0 / -2, which
-  ignores such a bit), and on a **Windows host** a missing file or directory is -2 and a refusal -13,
-  through the PE errno table its `open` answers through (a guest read `EPERM` there until 6.7.20); a
-  name that is not valid UTF-8 is -2 and one whose full form passes 32,767 units -36, as natively
-  (6.7.21's D4). The native `sys_access` answers through the same table since 6.7.21 (6.7.21's a11;
-  -1 for every failure before). The mode is
-  existence on Windows, as natively: `W_OK` of a read-only file and `X_OK` of any file are 0 there
-  (a POSIX host answers -13 for a file without the permission). A symlink is followed there, as Linux
-  follows it — natively too since 6.7.21 (6.7.21's D5, the user, 2026-12-14: "Follow the link"; the
-  native `sys_access` answered 0 for a dangling link, and cxvm, which serves a guest through it, has
-  followed one since 6.7.20): a dangling link is -2, a loop -40, and a link to a file or a directory
-  0. `GetFileAttributesW` reads the link itself, so a symlink or junction is opened following it and
-  that open answers; a target it reached but would not open exists, and is 0 — a file another
-  program holds without sharing (-13 under wine), and on real Windows, which does not follow a link
-  to the other kind, a directory behind a FILE link (-13; 6.7.20's cxvm answered that) and a file
-  behind a DIRECTORY link or junction (-20, `ERROR_DIRECTORY`; the 6.7.21 peer answered that until
-  its review). An open THROUGH such a link stays refused on real Windows (-13), so `file_exists` of
-  one is 0 there. `file_create_exclusive` still reads a dangling link as a name that exists (-17): it
-  asks the link itself.
-
-Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
-6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
-comes back as UTF-8: a well-formed UTF-8 value a cyrius parent set comes back byte for byte, a
-character Windows holds as an unpaired surrogate comes back as its 3-byte form (as `argv` gives
-one), and a byte a parent's value held that begins no well-formed UTF-8 sequence comes back as its
-Latin-1 character's UTF-8 (0x97 as C2 97 — the block writes it as that character, 6.7.19's a13). The
-A call answered in the ANSI code page, where a character with no form there was lost. The compiler
-reads its own `CYRIUS_*` knobs the same way — `CYRIUS_STATS`, `CYRIUS_DCE`, `CYRIUS_SYMS` and the
-rest all work against `cycc.exe` from v6.6.6 (before that `cycc.exe` saw none of them), and a path
-in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names since 6.7.19. Since
-6.7.21 every knob that shapes `cycc`'s image is read by `cycc.exe` as `cycc` reads it —
-`CYRIUS_TARGET_AGNOS`, `CYRIUS_PIE` and `--pie`, `CYRIUS_KERNEL` / `CYRIUS_KERNEL_BASE`,
-`CYRIUS_ELF64_KERNEL`, `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, `CYRIUS_REGALLOC_PICKER_CAP` /
-`_AUTO_CAP` / `_DUMP`, and `CYRIUS_IR` with its passes and bisection knobs — so for the same source
-and environment it writes `cycc`'s image byte for byte; with no output format named it writes PE,
-and there `CYRIUS_KERNEL` means what it means to `CYRIUS_TARGET_WIN=1 cycc` and `CYRIUS_PIE` /
-`--pie` is refused as `cycc` refuses it beside a PE (6.7.21's a39, § *Cross-Building for Windows*)
-(through 6.7.20 it read none of them and wrote the plain image, rc 0, without a word). The count
-knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
-on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; no sign is read, so `-1` is 0 — unset
-keeps the uncapped default; through 6.7.20 a byte above `9` — a letter or `:`, after the digits or in
-their place — faulted `cycc`). Since 6.8.0 the aarch64 compilers (`cycc_aarch64`, the arm64 macOS
-and the native ARM compiler) read `CYRIUS_REGALLOC_PICKER_CAP` and `CYRIUS_REGALLOC_DUMP` the same way,
-for their float register class (float locals in v16-v31, and 16-byte vectors since 6.8.2): `=0` keeps every
-local in its slot, `DUMP=1` prints an `fr:` line per local given a register. The CLI reads its home and `TEMP`, and sets the variables it hands the
-compiler and a test (`CYRIUS_TEST_DIR`, …), through the same W calls.
-
-> ⚠ Setting one from `cmd.exe`: write `set CYRIUS_STATS=1&& cycc.exe …` with **no
-> space before the `&&`**. `set VAR=1 & prog` puts a trailing space *in the value*,
-> and the compiler's knobs test for exactly `"1"`, so the variable silently fails
-> to match and the run looks like an unfixed compiler.
-
-**Accounts and the other Linux system files (6.7.20, CYRIUS-2026-0056)**
-- `pwd_getpwnam` / `pwd_getpwuid`, `grp_getgrnam` / `grp_getgrgid` / `grp_getgrouplist` and
-  `shadow_getspnam` answer -1 — `PwdLoadFailed` / `GrpLoadFailed` / `ShadowLoadFailed` from the
-  `_r` forms — what a missing file answers on Linux. Windows has no `/etc/passwd`, `/etc/group` or
-  `/etc/shadow` (accounts are SIDs), and a `/`-rooted path there is rooted on the CURRENT drive:
-  until 6.7.20 the readers opened `C:\etc\passwd`, a directory any local user may create, so another
-  user's plant was the program's user database (measured on cass: the filed repro's
-  `pwd_getpwnam("root")` printed the plant's home, `/planted`). A PE build opens nothing now, under
-  wine too (whose `Z:` shows the Linux host's own `/etc`, which the readers used to read).
-- The stdlib holds that rule for every Linux system path a Windows program could reach, the folds
-  included since 6.7.22: yukti answers a path in `/proc`, `/sys`, `/run` or `/dev` as a missing file
-  and never starts `/usr/bin/udevadm` (a root the caller passes is still read), and mabda's DRM node
-  opens answer -ENOENT (until then a planted `C:\proc\self\mountinfo` was `find_mount_point`'s answer
-  and a planted `C:\dev\dri\renderD128` the GPU's render node; both measured on cass). The resolver
-  never reads `/etc/hosts` or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to
-  `/dev/urandom` (6.6.11), the trust store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv`
-  never reads `/proc/self/environ` (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
-  (CYRIUS-2026-0048) — nor, since 6.7.20, `cyriusly`'s: with no `CYRIUS_HOME`, `USERPROFILE` or
-  `HOME` it refuses by name (`cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set, …`, exit 1)
-  where it read `C:\root\.cyrius` (measured on cass: a planted `current` was `cyriusly version`'s
-  answer). Since 6.7.20 `dynlib_read_auxv` answers -1 there, the open-failed answer (Windows has no
-  auxv; it read `C:\proc\self\auxv`, page size and the `AT_RANDOM` / `AT_SYSINFO_EHDR` pointers
-  included, out of whatever another user put there), and `regression_pipe_to_bin_capture` /
-  `regression_exec_in_dir3` with no capture file no longer open `/dev/null` for writing before their
-  fork answers -38 (they answer -1, as before).
-- The CLI's POSIX-shell verbs, `cyrius audit --internal` and `cyrius repl`, answer `error: tool not
-  found: /bin/sh`, exit 1, on Windows without looking: they checked for `/bin/sh` — `C:\bin\sh` —
-  and started whatever stood there, so a program another local user put at `C:\bin\sh` ran as you
-  (measured on cass, 6.7.20).
-
-### Syscall Routing Model
-
-On Windows, syscalls do not map to a single kernel boundary. Instead, the compiler
-dispatches to kernel32 (or shell32) *reroutes* — compiler-emitted sequences that
-call imported DLL functions. Each reroute has a PE-internal syscall number
-(0xF0xx) that the compiler recognizes:
-
-```cyrius
-include "lib/syscalls.cyr"    # imports the reroute constants
-
-var h = syscall(3, handle);           # CloseHandle → syscall(3)
-var ec = syscall(60, 0);              # ExitProcess → syscall(60)
-var tid = syscall(61451);             # GetCurrentThreadId → 0xF00B
-```
-
-The dispatcher (`EPE_SYSCALL_DYNAMIC` in `src/backend/x86/emit.cyr`) interprets
-the syscall arity (number of arguments) and compares against a routing table:
-
-- **Arity 4** (read, write, open, seek): if syscall == 0 → read, == 1 → write, == 2 → open, == 8 → seek
-- **Arity 3** (mkdir, getticks, nanosleep): if syscall == 83 → mkdir, == 228 → getticks, == 35 → nanosleep
-- **Arity 2** (close, unlink, fsync, exit): if syscall == 3 → close, == 87 → unlink, == 74/75 → fsync/fdatasync (v6.6.9), == 60 → exit
-- **Arity 5** (getdents64, unsupported): returns -38 (-ENOSYS) — directory listing uses the arity-3 `FindFirstFileW` etc. instead
-- **Unknown arity**: returns -38
-
-⚠ A number held in a `var` is known only at run time, so the compiler warns about it only for an
-arity with **no** routable member. At an arity that has members, a number outside them returns
--38 with no compile-time diagnostic — which is why the runtime switch and the literal routes
-must carry the same Linux numbers.
-
-Each routable pair emits the kernel32 call inline. Unknown syscalls return -38
-(ENOSYS), matching POSIX semantics, so a path that is genuinely dead on Windows can
-compile without being routed.
-
-> ⛔ **A POSIX fork path is NOT dead on Windows.** `fork`/`execve`/`waitpid`
-> are **wrappers** (`lib/syscalls_windows.cyr`) that decline with -38, a value the caller
-> must test, not a stop. So a POSIX fork/wait on PE does not
-> fail; it **succeeds wrongly**: `pid` is `-38`, the parent takes the `pid != 0` branch,
-> `sys_waitpid` also answers -38 without touching the buffer, and the caller then decodes
-> an **uninitialised stack slot** as the child's exit status. Whenever that garbage reads
-> as `WIFEXITED` with status 0, the code reports success for a child that never existed —
-> measured on real cass, `cyrius self` printed its header and exited 0 without compiling
-> anything. **A fork path on Windows needs an `#ifdef CYRIUS_TARGET_WIN` arm that spawns
-> (`_win_compile_spawn`, `exec_cmd`, …) or refuses by name; "it is dead there" is not a
-> property the stub gives you.** Pinned by
-> `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`. See CHANGELOG [6.6.6]. The nine
-> PE wrappers with no route — `sys_chdir`, `sys_fchownat`, `sys_fork`, `sys_execve`,
-> `sys_waitpid`, `sys_kill`, `sys_pipe`, `sys_getppid`, `sys_socketpair` — answered -1
-> (EPERM) through 6.7.19; they answer -38 since 6.7.20 (6.7.20's D17), as the peer's
-> other declines do (`tests/tcyr/crossos/pe_unrouted_stubs_answer_enosys.tcyr`).
-
-Every `sys_*` wrapper that `lib/syscalls.cyr` gives Linux and macOS is there on Windows (6.8.1; 46
-were undefined, so a build that reached `sys_recvmsg`, `sys_fstat` or `sys_getuid` was refused).
-`sys_clock_gettime` is real, and `sys_umask` answers 0, the mask of a system without mode bits
-(6.8.7). Every other one of them answers -38 and writes nothing, never 0:
-`sys_getuid()` is not 0, which is root. The `*at` family declines whole, `AT_FDCWD` included; the
-calls by path (`sys_open`, `sys_mkdir`, `sys_unlink`) are real. `sys_readlink` alone stays undefined,
-because `readlink("/proc/self/exe")` would compile and quietly find nothing. The helpers with no
-`sys_` prefix (`is_err`, `sigset_new`, `epoll_event_new`, ...) and the constants those calls take
-(`SIG_BLOCK`, `EPOLLIN`, ...) are not defined on Windows.
-`tests/gates/platform/peer_wrapper_census.sh` compares the targets' lists.
-
-### Win64 MS-x64 ABI Details
-
-Cyrius PE code follows the Microsoft x86_64 ABI precisely:
-
-- **Calling convention**: Arguments in RCX, RDX, R8, R9; excess on stack
-- **Return values**: RAX (64-bit), RDX:RAX (128-bit pair via multi-return)
-- **Shadow space**: 32 bytes (0x20) reserved by the caller above RSP
-- **Stack alignment**: RSP must be 16-byte aligned **at the `call` instruction**, so the
-  callee is entered with RSP ≡ 8 (mod 16) — the return address the CALL pushed is what
-  makes the difference. This is the same rule SysV states the other way round ("rsp+8 is
-  16-aligned at entry"); it is NOT `RSP % 16 == 0` at entry.
-- **Registers**: RAX, RCX, RDX, R8, R9, R10, R11 are volatile; RBX, RBP, RSI, RDI, R12–R15 preserved
-
-Since 6.6.5 the entry landing emits `sub rsp, 8`, which puts the PE base on the same
-footing as every other target: with nothing pending on the expression stack, RSP is
-16-aligned, and the call emitters pad for an odd number of pending values. Cyrius function
-prologues, the kernel32 reroutes and `callptr` all maintain that invariant.
-
-> ⚠ Before 6.6.5 the PE landing had no `sub rsp, 8`, so the whole PE base ran one parity off:
-> every statement-level call entered its callee at RSP ≡ 0, and `f(0, open(path))` crashed
-> inside kernelbase's own `movaps` in CreateFileW. See CHANGELOG [6.6.5].
-
-**UEFI (`CYRIUS_TARGET_EFI=1`) shares that entry convention and adds one rule of its own.**
-A UEFI Application's entry point IS an MS-x64 function and firmware reads `rax` as the
-`EFI_STATUS`, so the image exits with a `ret` rather than a syscall — and `ret` pops `[rsp]`
-itself, so it is correct only where RSP is exactly the RSP firmware entered with. Since
-6.6.5 the landing parks that value (`lea r13, [rsp]`, immediately before the seed) and every
-exit emits `mov rsp, r13; ret`, so `syscall(60, status)` terminates the image correctly from
-any call depth — including from inside a fn, which is how `lib/alloc.cyr` and
-`lib/bounds.cyr` abort. **If you hand-write an asm block in a UEFI image that returns to
-firmware through its own `ret`, it must undo its own frame AND the 8-byte landing seed** —
-see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `add rsp,0x28`
-is the worked example. **R13 is reserved from the register allocator in UEFI builds**
-(`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
-The registers the firmware keeps values in (RBX, RBP, RDI, RSI, R12–R15, XMM6–XMM15) are given back to it on each of these
-ways out, an asm block's own `ret` too (6.8.5): the landing puts them on the stack first, and the return address the image
-finds is that of the code that restores them. ⚠ Through 6.8.4 R13, R14 and R15 came back changed from every image, and
-after a `syscall(60, status)` inside a fn the others as well: under OVMF the firmware then faulted (#GP) on its own RBX.
-Pinned by `tests/gates/platform/efi_exit_keeps_registers.sh`.
-The Windows-hosted compiler (`cycc.exe`) writes the UEFI image `cycc` writes, byte for byte,
-since 6.7.21; through 6.7.20 its landing did not save ImageHandle / SystemTable, a defined
-`efi_main` was never called, and a `kernel;` image (PE, UEFI or ELF) ran its global initializers
-before the program instead of after it.
-
-**A UEFI image imports nothing, so no syscall reroute reaches it.** Firmware resolves no DLL —
-the image has no import directory — so under `CYRIUS_TARGET_EFI=1` every syscall the PE backend
-reroutes to a Win32 function is refused at the call, naming the function and its DLL (rc 1):
-kernel32's (stdio, files, clocks, threads, `syscall(<a var>, …)`'s runtime switch), shell32's
-`CommandLineToArgvW` (0xF010), dxgi's `CreateDXGIFactory1` (0xF012), bcryptprimitives'
-`ProcessPrng` (0xF01A) and ws2_32's socket calls (0xF01E, 0xF022, …). It is said once per
-compile — the first such call the compile meets, then a note that every one is refused (a program
-that includes the stdlib reroutes from dozens of sites, most in fns it never calls) — and the
-compile goes on, so the program's other errors are still reported:
-
-```text
-error:<source>:2:9: ProcessPrng (bcryptprimitives.dll): UEFI resolves no DLL imports; this call has no EFI route (CYRIUS_TARGET_EFI=1)
-    var r = syscall(0xF01A, &b, 16);
-            ^
-  note: every syscall the PE backend reroutes to a DLL is refused in a UEFI image; this is the first this compile met
-```
-
-`syscall(60, status)` is not a reroute there (it returns to firmware); firmware services are reached
-through the system table, as `programs/efi_probe.cyr` does. ⚠ Through 6.7.19 only a kernel32
-reroute was refused (the compile stopped at the first one, naming no position); a shell32, dxgi,
-bcryptprimitives or ws2_32 reroute built at rc 0 and called through an IAT slot the image does not
-have (the user's decision D14, 2026-12-13; CHANGELOG [6.7.20]).
-
-### macOS x86_64 (Mach-O) entry alignment
-
-**Darwin does not hand a static Mach-O executable a 16-byte-aligned RSP, and the parity is
-not even fixed per binary — it varies with the byte count of the argv/env string area.**
-Measured on real Intel-Mac hardware at 6.6.5: the same executable, renamed, reports both
-parities (`./_l` misaligned, `./_ltxx` aligned; `PADVAR=x` misaligned, `PADVAR=xxxxxxx`
-aligned), and a 20-argv0-length × 16-env-pad sweep splits 160/160. This is a per-KERNEL
-fact, not something to infer from the SysV ABI: Linux ELF *does* guarantee `RSP % 16 == 0`
-at `_start`, Darwin does not.
-
-Since 6.6.5 the Mach-O landing emits `and rsp, -16` immediately after the `mov r15, rsp`
-argv park, so the base is 16-aligned whatever the kernel handed over (it rounds DOWN, and
-is free when the entry was already aligned). **R15 stays reserved and still holds the
-kernel's init RSP** — that is what `argc()` / `argv()` / `_read_env` read, and it is parked
-*before* the alignment for exactly that reason. If you hand-write asm in a Mach-O image,
-read argv through R15, not through RSP.
-
-⚠ **Re-running a test under one name is not a verification on Darwin.** Any check of entry
-alignment there has to sweep argv0 length and environment size; the recipe is in the header
-of `tests/gates/codegen/call_site_stack_alignment.sh`.
-
-### Importing from a DLL: `#pe_import`
-
-`#pe_import("<dll>", "<name>")` puts `<name>` from `<dll>` in a PE image's import table: the
-Windows loader loads the DLL and binds the import before the program's first line runs.
-
-```cyrius
-#pe_import("user32.dll", "CharUpperA")
-#pe_import("ws2_32.dll", "htons")
-```
-
-- **Each DLL a program names gets its own import descriptor** (its own IAT / ILT run) — any DLL,
-  not only the five the syscall reroutes use. The DLL is matched as Windows matches one: ASCII
-  case is ignored, and a name with no `.` is that name + `.dll`. So `KERNEL32.DLL` and `kernel32`
-  are kernel32.dll's descriptor, `WS2_32` is the ws2_32.dll one a socket reroute uses, and
-  `USER32`, `user32.dll` and `User32.DLL` are one descriptor, named as first written.
-  `foo.bar` and `foo.bar.dll` are two DLLs.
-- **A name imported twice from one DLL is one entry** — two `#pe_import` lines, or a `#pe_import`
-  of a name a reroute imports too (`WriteFile`, `GetCurrentProcessId`, …), which then share one
-  slot, whichever comes first.
-- **Refused at compile time, by name (rc 1):** one name from two DLLs — two `#pe_import` lines,
-  or a `#pe_import` and a reroute's import (refused at the call); export names are
-  case-sensitive, so `writefile` is another name — an empty DLL or import name, a NUL byte in
-  either, a DLL past 59 beside the five (64 descriptors), and any `#pe_import` under
-  `CYRIUS_TARGET_EFI=1` (UEFI resolves no DLL imports):
-
-```text
-error:<source>:2:28: #pe_import("kernel32.dll", "WriteFile"): already imported from user32.dll; a name is imported from one DLL
-error:<source>:2:1: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL
-error:<source>:1:12: #pe_import("user32.dll", "MessageBoxA"): UEFI resolves no DLL imports (CYRIUS_TARGET_EFI=1)
-```
-
-- **Off a PE** (Linux, macOS, aarch64, agnos, cx) the line is read and ignored.
-- **Its `;` is optional**, after the first top-level statement too (6.8.0): through 6.7.24 a
-  `;`-less line there hid the fn below it from the compiler's first pass, as a `;`-less `#assert`
-  did (see `#assert`).
-
-An import gives the program no name to call: reach the function through the slot the loader bound
-(walk this image's import directory from `GetModuleHandleA(NULL)`, `syscall(0xF013, 0)`) or through
-`GetProcAddress` (`syscall(0xF014, hmod, name)`), and call it with `callptr` —
-`tests/tcyr/crossos/pe_import_dll_honoured.tcyr` does both. ⚠ Through 6.7.19 the DLL argument was
-ignored: every name went under kernel32.dll at rc 0, so a user32 import kept the program from
-loading on Windows (exit 0xC0000139, STATUS_ENTRYPOINT_NOT_FOUND), and a name imported twice took
-two slots (the user's decision D13, 2026-12-13; CHANGELOG [6.7.20]).
-
-### Limitations
-
-**Paths: UTF-8, widened at the kernel32 boundary (6.6.11)**
-
-A path is UTF-8 in the cyrius API and is widened to UTF-16LE where it meets kernel32 —
-`MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)`, surrogate pairs included. Invalid UTF-8,
-or a path with no room, is REFUSED — never guessed or cut: the call answers -2 for a lookup and -84
-for a create of an invalid name, -36 past 32,767 units (6.7.21's D4; -1 until then) — and a path
-whose full form is 248 units or more is passed as `\\?\<full>` (`\\?\UNC\…` for a share). That
-holds for open / create / mkdir / unlink / rename / rmdir since 6.6.11, for the directory
-calls (`is_dir`, `dir_list`, `is_symlink`, `sys_access`, `xmkdir_p`) since 6.6.12, and for
-the link path of `xsymlink` since 6.7.12 (it was widened in the stdlib, capped at 519 units and
-never prefixed, so a link path over 260 units failed -1). A link's TARGET is stored verbatim, so a
-relative one is widened as written — never made absolute, `/` becoming `\` — and resolves against
-the link's directory; an ABSOLUTE target (`X:\…`, `\\server\…`) whose full form is 248 units or
-more takes the same `\\?\` prefix (6.7.12 — it failed -1 past MAX_PATH). ⚠ Before 6.6.11 a
-path was copied one byte per UTF-16 unit and cut at 260 units: a non-ASCII name failed, and a long
-relative `O_CREAT` open returned a handle for the name cut short.
-
-**Sockets**
-
-`lib/net.cyr` reaches Winsock (ws2_32) since 6.6.11: `tcp_socket` / `udp_socket`, bind,
-connect, listen, accept, send / recv, shutdown, the socket options and the non-blocking forms
-work as on Linux — the SOCKET is the fd, and a failure is `-WSAGetLastError`, with
-WSAEWOULDBLOCK (and, for send / recv, WSAETIMEDOUT) reported as -EAGAIN. `sock_set_nodelay`
-sets TCP_NODELAY there too (6.7.9). The raw `sys_*` socket wrappers keep the PE peer's -38
-decline: go through `lib/net.cyr`'s verbs.
-
-**COM and Advanced Windows APIs**
-
-Direct COM object access (IDispatch, dual interfaces, type libraries) and DXGI
-graphics are not in scope. Cyrius compiles to a portable x64 binary, not a Windows
-.NET or UWP app. Advanced Windows features (WMI, registry, services, network
-authentication) require hand-coded interop layers or external helper binaries.
-
-The `callptr` builtin (v6.0.70+) enables COM vtable dispatch (`callptr(load64(load64(obj) + slot*8), obj, …)`),
-and `callptr` itself is Win64-ABI–correct — it force-aligns with an rbx-anchored
-`and rsp, -16` at the call site, which is why it was correct even while the PE base was
-inverted (see the alignment note above) and remains correct now that the base is seeded.
-So careful consumers can implement COM wrappers. See the `Function Pointers` section of
-this guide.
-
-### Example: Cross-Platform Argument Parsing
-
-```cyrius
 include "lib/string.cyr"
 include "lib/args.cyr"
 
@@ -10267,225 +7793,403 @@ fn main() {
         println("arg2:");
         println(arg2);
     }
-
     return 0;
 }
 ```
 
-Compiling with `cyrius build --win main.cyr main.exe` on Linux produces a
-Windows PE that calls `GetCommandLineW` and `CommandLineToArgvW`, parsing the
-full Windows quoting rules (`\"`, backslash escaping, etc.) and converting back
-to UTF-8 to match the POSIX API exactly. On Linux the same source reads the arguments from the
-process's initial stack (below).
+The same source works on every target.
 
-**Linux reads argv and envp from the initial stack (6.7.21).** The kernel lays out `[sp] = argc`,
-`argv[0..argc)`, a NULL, `envp[]` and a NULL at exec. A Linux executable's landing — x86_64, aarch64
-and (6.8.1) riscv64, the cross and the native compiler alike, static and `--pie` — stores that stack pointer
-into the stdlib global `_args_sp0` (`lib/syscalls_linux_common.cyr`) as its first code, before
-any global initializer runs, so a `var r = main();` initializer sees it too. `args_init()` copies
-the arguments from there and `getenv` / `env_block` take the environment from there: no open, no
-descriptor, no `/proc`. Before 6.7.21 both read only `/proc/self/cmdline` / `/proc/self/environ`,
-so in a chroot or container without `/proc`, or with no free fd (an inherited `ulimit -n`), a
-program saw `args_init()` -2 / -24, `argc()` 0 and every variable unset
-(issues/archived/2026-10-31-cyrius-linux-argv-needs-proc.md). ⚠ **A compiler-to-stdlib contract on a
-NAME:** the compiler finds the global `_args_sp0` by name (as it finds `main`) and emits the
-store only when the program declares it, so a program without the stdlib emits nothing (the
-compiler's own source declares it, for its flags and knobs — see *Platform & Build Support*). It
-is stdlib-private: never declare a global of that name, and never write it (a test may zero it to
-drive the fallback). An `object;` program linked into an executable by cyrld (`programs/cyrld.cyr`)
-gets the same store from cyrld's `_start`: an `object;` unit names its anchor in its symbol table
-(`_args_sp0`, an 8-byte LOCAL `STT_OBJECT` in `.data` or `.bss` — local because every module that
-includes the stdlib has its own copy), and the stub stores the entry stack pointer into every
-linked module's copy before the first `_cyrius_init` (6.7.21; before, it stored none, and a
-cyrld-linked program needed `/proc` and a free descriptor for its command line). The anchor stays
-0 where no landing ran — a `shared;` / `object;` image loaded by a foreign host (a C program's own
-startup stores nothing), and a `kernel;` image — and there `args_init()` reads
-`/proc/self/cmdline` and getenv `/proc/self/environ`, as before. macOS and
-agnos read the same stack through a parked register (below); Windows asks `GetCommandLineW`.
+- **`args_init()`** reads the command line, whole, whatever its length. It returns the number of bytes on Linux and Windows
+  and 0 on macOS, agnos and cx, or a **negative errno** when it cannot be read. So test `< 0`, never `== 0`.
+- **`argv(n)`** is 0 for every n that is negative or not below `argc()`, on every target. `while (argv(i) != 0)` and
+  `i < argc()` see the same arguments. Both survive `alloc_reset()`.
+- **`getenv(name)`** (in `lib/io.cyr`) is a copy of the value on the heap, or 0 when the name is not set. A name that is set
+  to nothing gives `""`. The environment is read once, except on Windows, which is asked for each name and so sees a later
+  change.
+- **`env_block(&len)`** is the whole environment, `NAME=value` entries that each end in a NUL: what you hand to a child.
+  Windows has none: it returns 0.
+- A **cx** guest has the arguments after the program's name (`cxvm prog.cyx a b`), and none when cxvm reads the program from
+  its standard input. Its environment is cxvm's own:
+  [the cx guest contract](../platform-status.md#cyrius-x-guest-contract-cxvm).
 
-**The auxiliary vector comes from the same stack (6.7.21).** The kernel lays the auxv — (tag,
-value) pairs ending in AT_NULL — right above envp's NULL, and `lib/syscalls.cyr` reads it there
-through the same anchor: `auxv_get(tag)` answers one value (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE
-23, AT_HWCAP2 26, ...; 0 for a tag the vector lacks), and `dynlib_read_auxv(buf, max)` copies the
-pairs (whole pairs up to and including AT_NULL, within `max` rounded down to 16 — the `/proc` read
-used to fill `max`, a partial pair included). Before 6.7.21 both read only `/proc/self/auxv`, so in
-a chroot without `/proc`, with no free fd, or in a non-dumpable process (whose `/proc/self/auxv` is
-root-owned 0400) `dynlib_read_auxv` answered -1 and every tag 0. Where no landing ran the reader
-takes `/proc/self/auxv` as before; macOS answers -1 / 0 (no such file), Windows -1 / 0 without
-opening anything (CYRIUS-2026-0056), agnos 0 bytes, and a cx guest reads cxvm's own vector.
-`lib/fdlopen.cyr`'s secure-exec test reads AT_SECURE from that copy — the kernel's own answer for a
-setuid / setgid exec, file capabilities or an LSM transition, the value glibc's
-`__libc_enable_secure` reads — beside its uid / gid checks: a non-dumpable process that is no
-secure exec is no longer taken for one (it was, because its `/proc/self/auxv` read failed), and a
-process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed and takes
-the trusted helper.
+**On Linux** the arguments, the environment and the auxiliary vector come from the stack that the kernel sets up. So they are
+there in a chroot without `/proc`, and with no free file descriptor. The compiler's start-up code stores the stack pointer in
+the global `_args_sp0` of `lib/syscalls_linux_common.cyr`, before any initializer runs. ⚠ That name belongs to the library:
+do not declare or write it. A `shared;` or `object;` image that a foreign program loads, and a kernel image, have no such
+start: they read `/proc/self/cmdline` and `/proc/self/environ`. An `object;` program that cyrld links has it.
 
-**A set-id start reopens a closed fd 0, 1 or 2 (Linux, 6.7.22).** When the kernel marks the start
-secure (AT_SECURE: a setuid / setgid exec, file capabilities, an LSM transition), the same start-up
-code runs `fcntl(F_GETFD)` on fds 0, 1 and 2 and opens `/dev/null` on each one that is closed, before
-any global initializer: write-only for 0 and read-only for 1 and 2, as glibc does, so a stray read or
-write still fails with -9 and only the number is taken. If that open fails the program exits 127
-without running. Until 6.7.22 a set-id program run with `2>&-` got fd 2 from its first open, and its
-diagnostics went into that file with its privileges. An ordinary start is unchanged: no syscall, and a
-closed std fd stays closed, as under libc. It needs no stdlib, on x86_64, aarch64 and (6.8.1) riscv64,
-static, `--pie` and (x86_64) cyrld-linked; a `shared;` or `object;` image in a foreign host, and a
-`kernel;` image, carry none of it (the host process owns its fds). The check is Linux's: a set-id program
-on macOS gets none from cyrius.
+**The auxiliary vector.** `auxv_get(tag)` gives one value (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE 23, ..), 0 for a tag that is
+not there, and `dynlib_read_auxv(buf, max)` of `lib/dynlib.cyr` copies the pairs. macOS and Windows have none: 0, and -1.
 
-`args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
-bytes `/proc/self/cmdline` holds — (0 on macOS and agnos, which read the entry stack in place),
-and a **negative errno** when the command line cannot be read: -12 when a buffer cannot be
-mapped, on Linux's `/proc` fallback the open's or the read's, -5 / -12 on Windows. Test `< 0`,
-never `== 0` — 0 is macOS's success (6.7.12, D7). ARG_MAX follows `ulimit -s` (up to 6 MiB), and
-a command line past 2 MiB is read whole on both Linux paths (the `/proc` one cut it at 2,097,152
-bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
-`alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
-reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
-A **cx** guest has the arguments cxvm was given (6.8.2): after `cxvm prog.cyx a b`, or `cyrius run
-prog.cyx a b`, `argc()` is 3 and `argv(0)` is the path. cxvm puts them into the guest's memory before the
-program starts, outside its heap, so `args_init()` has nothing to copy (0) and `alloc_reset()` leaves them.
-A program that cxvm reads from its standard input (`cxvm < prog.cyx`) has none: `argc()` is 0. Through
-6.8.1 that was the only way, so a guest had no arguments and its stdin was always at end of file; a
-`.cyx` calling the three needs a 6.8.2 cxvm to see any, and a `.cyx` built by an older cycc_cx answers
-`argc()` 0 as it did. `argv(n)` is 0 for every n that is negative or not below
-`argc()`, on every target — `argv(argc())` included, so a `while (argv(i) != 0)` walk and an
-`i < argc()` loop see the same arguments (6.7.19's a10: on Linux and Windows `argv(argc())`
-answered a pointer one past the argument blob, an empty string, so the walk counted one argument
-more there than on macOS, agnos and cx, and an empty blob's `argv(0)` answered the blob).
+**A set-id program on Linux** (a setuid or setgid file, or one with file capabilities) gets `/dev/null` on each of the fds 0,
+1 and 2 that is closed when it starts, as glibc does it (6.7.22). Without that its first open would get fd 2, and its
+diagnostics would go into that file with its rights. When `/dev/null` cannot be opened, it exits with 127. An ordinary start
+does nothing of the kind, and macOS gets no such check.
 
-### Example: Directory Listing and File I/O
+**On an Intel Mac the stack is not aligned at the start.** macOS starts a program with a stack pointer that is a multiple of
+16 for some lengths of name, arguments and environment, and not for others. The compiler's start-up code aligns it. In
+assembly of your own read the arguments through R15, which holds the original value and is reserved for it, and not through
+RSP. A test of the alignment has to try several lengths: one name proves nothing.
+
+## Raw System Call Numbers
+
+⛔ **A raw system call number looks portable and is not**, and the build may not tell you. Every target gives other meanings
+to the same number. The compiler takes x86_64 Linux's numbers and translates the ones that it knows for the target. On
+aarch64 Linux a number that it does not know goes through as it is, and is another, valid call there: x86_64's 294
+(`inotify_init1`) runs `kexec_file_load`.
+
+The rules, in order:
+
+1. **Use the wrapper, or spell the `SYS_*` name** of `lib/syscalls.cyr`. Each target's file defines the name as the right
+   number, and the wrapper (`sys_ftruncate`, `sys_sendmsg`, `sys_nanosleep`, ..) also has an answer where the call does not
+   exist. For six of x86_64's numbers it is the only way, because aarch64 uses them for calls of its own: 24 (`sched_yield`),
+   53 (`socketpair`), 52 (`getpeername`), 21 (`access`), 90 (`chmod`) and 17 (`pread64`).
+2. **If you must write a number, write the x86_64 one.** On aarch64 one that is not translated is reported, *raw syscall 294
+   is x86_64 `inotify_init1`; on ELF-aarch64 that number is `kexec_file_load`. Use SYS_INOTIFY_INIT1 ..*, if the library has
+   a name for it. ⚠ A number with no name there is not reported.
+3. **Never write aarch64's own number**, not under `#ifdef CYRIUS_ARCH_AARCH64` either. The translation sees a number, not
+   where it came from: a native 9 becomes 222 (mmap). A number in a variable is translated in the same way. The compiler
+   warns for a literal and for a constant that is declared in such a region: *raw syscall 9 inside a native-aarch64 region is
+   renumbered → 222 (mmap); write 1009 for native lgetxattr*. **Numbers from 1000 are cyrius's own**,
+   `1000 + the native number`, for the calls that have no other spelling.
+4. **`dup2(fd, fd)` differs on aarch64.** The kernel there has only `dup3`, which refuses two equal fds with -22. `sys_dup2`
+   answers as dup2 does on every Linux and macOS; a raw 33 does not. On Windows `sys_dup2` answers -38.
+5. **The number is half of it: the struct that the call fills differs too**, in the width of its fields and in where they
+   stand. Read a field through the target's own offsets (`STAT_*`, `STATFS_*`), and through an accessor where there is one:
+   `statfs_bsize(buf)` and `statfs_frsize(buf)`, for macOS's block size is 32 bits wide.
+6. **On macOS a number that is not translated fails**: the process ends with SIGSYS, or the call answers -78 where SIGSYS is
+   ignored. The compiler warns: *syscall N not routed by the Mach-O .. translation*. Some numbers need their full list of
+   arguments: 228 (the clock) two, 1700 (pthread_create) four. Portable code calls `clock_now_ns()`,
+   `sys_clock_monotonic_ns()`, `sleep_ms()`, `thread_create()` and `sys_fork()`. The macOS wrappers keep Linux's contract
+   where they can: `sys_clock_gettime` takes Linux's clock ids, and `sys_mknodat(AT_FDCWD, path, S_IFIFO | mode, 0)` makes a
+   FIFO and nothing else.
+7. **Make an fd non-blocking with `fd_set_nonblocking(fd)`** and undo it with `fd_restore_flags(fd, saved)`; for any other
+   fcntl use `sys_fcntl(fd, cmd, arg)`. Linux's bit for it, 2048, is another flag on macOS: the call says yes, and the fd
+   still blocks. Send a whole buffer with `sock_send_all(fd, buf, len)`: a plain send may take less.
+8. **On riscv64 a number says which table it is from.** Under 1000 it is x86_64's, and is translated; `1000 + N` is riscv64's
+   own N. One that has no translation answers -38, and a literal is reported with what to write. The `SYS_*` of the riscv64
+   file are `1000 + the kernel's`, except `SYS_RENAMEAT`, `SYS_POLL` and `SYS_EPOLL_WAIT`, which keep x86_64's number, for
+   the kernel has another call in their place. ⚠ **Where the kernel reads the number, take the 1000 off.** A seccomp filter
+   compares the kernel's own number, so a filter on `SYS_IOCTL` would match nothing there, and allow what it was to refuse:
+
+   ```
+   var nr = SYS_IOCTL;
+   #ifdef CYRIUS_ARCH_RISCV64
+   nr = SYS_IOCTL - 1000;
+   #endif
+   ```
+
+   The structs are the generic kernel's: `STAT_*` and `epoll_event` as on aarch64, the `O_*` flags as on x86_64 (aarch64's
+   `O_DIRECTORY` is `O_DIRECT` here), and `struct sigaction` has no restorer, so its mask stands at +16.
+
+⚠ **Do not define a `SYS_*` name yourself.** The last definition wins, so your number replaces the library's on every target,
+also for the library's own calls. The compiler warns: *duplicate symbol 'SYS_READ' redefined with conflicting value*, with a
+note on what it means.
+
+A `syscall` takes at most six arguments after the number. A wrapper for a call that the system does not have answers *no such
+call* in that system's own number: -78 on macOS, -38 everywhere else.
+
+## Choosing a Target
+
+A program is built for this machine unless you name another target: `cyrius build --riscv64 src/main.cyr build/myapp`.
+
+**One target for a run.** `--win`, `--agnos`, `--aarch64`, `--riscv64` and `--target=<v>` (`js`, `cx` or a bare-metal triple)
+name one each. Two of them are refused before anything is compiled:
+`error: --win and --aarch64 select two emit targets; pass one`. Two pairs that agree are taken: `--aarch64` with
+`--target=aarch64-bare-metal-elf`, and `--riscv64` with either riscv64 bare-metal target.
+
+**A verb compiles for the target that you name, and runs there, or says why not.** `package` is the one exception:
+
+| verb | with a target |
+|---|---|
+| `build` | makes its output, for every target |
+| `check` | gives the verdict of the target's own compiler: `cycc_cx`'s for `--target=cx`, the TypeScript front end's for `--target=js` |
+| `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` | runs what it builds: `--aarch64` and `--riscv64` under qemu, `--win` through the system's wine entry, `--target=cx` in `cxvm`. Arguments, stdin, the exit code, the deadline and the report are the verb's own. cyrius has nothing that runs `--target=js`, `--agnos` or a bare-metal image, so there the verb is refused, with the `cyrius build` line that makes one |
+| `capacity`, `distlib`, `publish`, `deps` | works for the target; `--target=js` compiles no cyrius and is refused |
+| `soak`, `audit --internal` | is about this host: only a selector that names the host itself |
+| `package` | takes `--aarch64`, `--riscv64`, `--win`, `--agnos` and a bare-metal `--target`, and builds for that target; it reads neither `--target=cx` nor `--target=js`, and builds for this host |
+| every other verb | takes no target: `unknown option` |
+
+```text
+error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
+error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
+error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
+error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
+```
+
+A name that is no target stops the command, lists the ones there are, and names the option that you probably meant:
+
+```text
+error: cyrius build: unknown --target 'aarch64'
+  for that target pass --aarch64
+  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf, --target=aarch64-bare-metal-elf, --target=riscv64-bare-metal-elf and --target=riscv64-bare-metal-bin
+```
+
+**`--target=cx`** needs `cycc_cx` and `cxvm`. A release has both beside the CLI, and a cyrius checkout builds them on first
+use. The bytecode is compiled from what `cyrius build` compiles for this host: the manifest's defines, modules, `[embed]` and
+dependencies. cx cannot compile some modules of the library (`tls`, `sigil`, `sandhi`, `ws_server`, `yantra`, `ganita`): a
+project whose `[deps] stdlib` names one builds for cx with `--no-deps`, and its source includes what it uses.
+
+### Which compiler writes which format
+
+A compiler takes one output format from its environment. A format that it cannot write, and two at once, are refused before
+the compile: exit code 1, no output, one line that names the variable. `=0` names nothing, but for `CYRIUS_TARGET_WIN=0`,
+which makes `cycc.exe` write an ELF.
+
+| Compiler | Writes | With this in the environment |
+|---|---|---|
+| `cycc` on x86_64 Linux | an x86_64 Linux ELF | — |
+| | a PE; a UEFI image | `CYRIUS_TARGET_WIN=1`; `CYRIUS_TARGET_EFI=1` |
+| | an x86_64 Mach-O | `CYRIUS_MACHO=1` |
+| | an agnos ELF; FAE | `CYRIUS_TARGET_AGNOS=1`; and `CYRIUS_FAE=1` too |
+| `cycc.exe` | what `cycc` writes, byte for byte | the same, with a PE as the default |
+| `cycc_aarch64` | an aarch64 Linux ELF; an arm64 Mach-O | —; `CYRIUS_MACHO_ARM=1` |
+| `cycc` on aarch64 Linux, on riscv64 Linux, on a Mac; `cycc_riscv64`; `cycc_cx` | its own format alone | — |
+
+```text
+error: CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1 select two emit targets; set one
+error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.
+error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.
+error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
+```
+
+⚠ `cyrius build` hands the compiler the shell's environment. A variable of these that is exported for one build stops the
+next one: set it for the one command. `--win`, `--agnos` and a bare-metal target beat a format that the shell names.
+
+### Conditional Compilation
+
+The compiler defines one of `CYRIUS_TARGET_LINUX`, `CYRIUS_TARGET_WIN`, `CYRIUS_TARGET_MACOS`, `CYRIUS_TARGET_AGNOS` and
+`CYRIUS_TARGET_CX`: the system that the image is for, whichever host compiles it. A UEFI image gets `CYRIUS_TARGET_WIN` and
+`CYRIUS_TARGET_EFI`.
+
+```cyrius
+#ifdef CYRIUS_TARGET_WIN
+    var sep = "\\";
+#else
+    var sep = "/";
+#endif
+```
+
+You rarely need it: include `lib/io.cyr`, `lib/args.cyr`, `lib/process.cyr` and `lib/thread.cyr` as everywhere, and each
+takes the Windows file it needs (`lib/process_win.cyr`, `lib/fs_win.cyr`, ..) by itself.
+
+## Targeting Windows (PE)
+
+```sh
+cyrius build --win src/main.cyr build/myapp.exe
+```
+
+The output is a PE32+ program for Windows on x86_64. `--win` works on x86_64 Linux, and on Windows, where it is the default.
+The other CLIs refuse it by name: their compilers write no PE. In a script the compiler itself takes the target from its
+environment: `CYRIUS_TARGET_WIN=1 cycc < src/main.cyr > build/myapp.exe`.
+
+### Processes
+
+The verbs of `lib/process.cyr` work as on Linux: `run`, `run_capture`, `spawn`, `wait_pid`, `exec_vec`, `exec_capture`,
+`exec_capture_status`, `exec_env`, `exec_feed`, `exec_cmd`, and the `_str` forms. What is different:
+
+- **Each argument arrives as one argument, byte for byte.** Windows gives a program one command line, which the library
+  writes so that the child splits it back the same way. A `"` in the program's own name is refused, and so is a line over
+  32,767 characters.
+- ⚠ **`cmd.exe` splits its line in another way**, and `\"` is no escape to it. Hand it a line with `exec_cmd(line)`, or
+  arguments without a `"`.
+- **Look a bare name up first**: `path_which(name)` finds `<dir>\<name>.exe` in the absolute entries of `PATH`, never a
+  `.bat` or a `.cmd`. A bare name in an exec verb is searched for in the program's own directory and the current one before
+  `PATH`.
+
+⛔ **A fork path is not dead code on Windows.** `sys_fork`, `sys_execve` and `sys_waitpid` compile and answer -38. A program
+that does not test for it takes `pid = -38` for a child, waits for nothing, and reads a status that nobody wrote, which may
+look like success. Write an `#ifdef CYRIUS_TARGET_WIN` arm that uses the verbs above.
+
+### Threads
+
+`thread_create(fp, arg)`, `thread_join(h)`, `thread_create_detached(fp, arg)`, `gettid()`, the mutexes (`mutex_new`,
+`mutex_lock`, `mutex_trylock`, `mutex_timedlock(m, deadline_ns)`, `mutex_unlock`) and the channels (`chan_new`, `chan_send`,
+`chan_recv`, `chan_try_send`, `chan_try_recv`, `chan_close`, `chan_free`) have the same contract as on Linux.
+
+- `thread_join` answers 0 once the thread has ended, and -1 for a handle that cannot be waited on: then the thread may still
+  run.
+- ⚠ Ask `thread_is_done(h)` before the join. The join closes the handle.
+- `chan_free(ch)` releases a channel that no thread uses any more: join its threads first. `alloc_reset()` does not release
+  one.
+
+### Files
+
+A path is UTF-8 with `/` or `\`, and is handed to Windows as UTF-16, also over 260 characters. One that Windows cannot store
+answers -2 to a lookup and -84 to a create when it is not valid UTF-8, and -36 when it is over 32,767 units.
+
+**A failure is a negative errno, as on Linux.** The library reads Windows' last error and maps it: not found -2, access
+denied or a sharing violation -13, a bad handle -9, a name that exists -17, a bad parameter -22, a closed pipe -32, a full
+disk -28, another volume -18, a directory that is not empty -39, a loop of links -40. A code with no counterpart is -1. The
+end of a file, and a pipe whose writer closed, read 0.
+
+| Call that fails | Linux | Windows |
+|---|---|---|
+| `file_read`, `file_write`, `sys_close`, `xfsync`, `sys_ftruncate`, `xflock` of an fd that is not open, or negative | -9 | -9 |
+| the same with `h + 1` .. `h + 3` beside an open `h` | -9 | -9: a handle is a multiple of 4 |
+| `file_open`, `sys_unlink`, `sys_rmdir`, `sys_truncate`, `file_rename` of a path that is missing | -2 | -2 |
+| `xsymlink(t, l)` in a missing directory; an empty path or link target | -2 (macOS makes a link with an empty target) | -2 |
+| a NULL path | -14 | -14 |
+| `sys_mkdir` of a name that exists; `xsymlink(t, l)` over one | -17 | -17 |
+| `xsymlink` where Windows' policy forbids it (no Developer Mode, not elevated) | — | -1 |
+| `sys_rmdir` of a directory that is not empty | -39 (-66 macOS) | -39 |
+| `sys_unlink` of a directory | -21 (-1 macOS) | -21 |
+| `sys_unlink` of a link to a directory, a junction too | 0, and the directory stays | 0, and the directory stays |
+| `sys_truncate` of a directory; an open of one for writing | -21 | -21 |
+| `file_rename` of a directory onto a file; of a file onto a directory | -20; -21 | -20; -21 |
+| `file_rename` to another volume | -18 | -18 |
+| `file_rename` of a directory onto a directory | 0 when it is empty, else -39 | -13 |
+| a path through a loop of links | -40 (-62 macOS) | -40 |
+| `xlseek(fd, -1, SEEK_SET)` | -22 | -22 |
+| `xlseek` of a pipe or a console | -29 | -29 |
+| `sys_ftruncate` of a pipe, `NUL` or a read-only fd | -22 (macOS: 0 for `/dev/null`) | -22, and of an `O_APPEND` fd too |
+| `xfsync` of an `O_RDONLY` fd | 0 | -13 |
+| `file_open(dir, O_RDONLY, 0)` | an fd | -13: add `O_DIRECTORY` |
+| `sys_access(path, mode)` | the permission | whether it exists, whatever the mode |
+
+**An open's flags** mean what they mean on Linux: `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NOFOLLOW`, `O_DIRECTORY`.
+
+- `O_CREAT|O_EXCL` on a name that exists is -17, a link that leads nowhere included, and its target is never made.
+- `O_NOFOLLOW` on a link or a junction is -40 (macOS -62), and its target is neither opened nor cut. A raw `syscall(2, ..)`
+  gives the link's own handle instead.
+- `O_DIRECTORY` on a file is -20. A directory with write access, `O_CREAT` or `O_TRUNC` is -21.
+- Two small differences: a handle from `O_RDONLY|O_TRUNC` may also be written, and `O_TRUNC|O_APPEND` without `O_CREAT`
+  writes at the file's position and not at its end.
+
+**An open file may be renamed, replaced and unlinked**, by another process too, as on Linux: the descriptor keeps the bytes
+that it opened. A rename onto a file that is open needs Windows 10 1709 and NTFS; elsewhere, or when another program holds
+the file without sharing it, it is -13.
+
+**`xfsync(fd)`** flushes to the disk, and so does `file_write_atomic` before its rename. When the flush fails,
+`file_write_atomic` and `file_replace_atomic` keep the old file and return the error; a file system that has no flush does
+not stop them.
+
+**The standard streams.** `sys_close(2)` closes the stream, and a later write to fd 2 is -9. A seek on fd 0, 1 or 2 reaches a
+redirected file. `xlseek(0, 0, SEEK_CUR) < 0` tells a pipe from a file on every target.
+
+**Directories.** `dir_list(path)`, `is_dir(path)` and `dir_walk(path, results)` of `lib/fs.cyr` work as on Linux. A listing
+that fails in the middle is an error and not a short list: `dir_list_checked(path, entries)` returns it, and
+`dir_walk_checked` names a directory that it could not open.
 
 ```cyrius
 include "lib/string.cyr"
-include "lib/io.cyr"
-include "lib/vec.cyr"
 include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/fs.cyr"
 
 fn main() {
-    var entries = dir_list(str_from("tests/tcyr"));
-
-    var i = 0;
-    while (i < vec_len(entries)) {
+    var dir = str_from("tests");
+    var entries = dir_list(dir);
+    for (var i = 0; i < vec_len(entries); i += 1) {
         var name: Str = vec_get(entries, i);
-        var is_directory = is_dir(name);
-
-        if (is_directory == 1) {
-            print_str("DIR:  ");
-        } else {
-            print_str("FILE: ");
-        }
-        println(str_data(name));
-
-        i = i + 1;
+        var path: Str = path_join(dir, name);
+        if (is_dir(path) == 1) { print("DIR:  ", 6); } else { print("FILE: ", 6); }
+        println_str(name);
     }
-
     return 0;
 }
-
-fn print_str(s) {
-    syscall(1, 1, s, strlen(s));
-}
 ```
 
-On Windows PE, `dir_list("tests\\tcyr")` internally converts the path to
-UTF-16LE, calls `FindFirstFileW` and `FindNextFileW`, and returns UTF-8 Str
-entries. On Linux, it calls `getdents64`. The consumer code is identical.
+### Sockets
 
-On Linux and macOS the listers open the path with `O_DIRECTORY` (6.7.11), so a path that is not
-a directory fails at the open: `dir_list_checked` returns -20 (`-ENOTDIR`) for a regular file or a
-FIFO and -2 for a dangling link, `dir_list_into` returns -1, and `dir_list` an empty vec. Before
-6.7.11 they opened with `O_RDONLY` alone, and a FIFO at the path blocked the call in `open(2)`
-until a writer came — for good, in a server. A regular file read -20 on Linux and -22 on macOS.
+`lib/net.cyr` works as on Linux, over Winsock: `tcp_socket`, `udp_socket`, bind, connect, listen, accept, send, receive, the
+socket options and the non-blocking forms. A failure is `-WSAGetLastError`, and a call that would block is -11. The raw
+`sys_*` socket calls answer -38: use the verbs of `lib/net.cyr`.
 
-## Targeting AGNOS (ring-3 userspace) (v6.0.48)
+### Linux's system files
 
-AGNOS is a ring-3 operating system kernel designed for secure, minimal userspace
-execution. Cyrius cross-compiles to AGNOS from an x86_64 Linux host,
-producing x86_64 ELF64 binaries that run as agnos ring-3 processes. Unlike hosted targets
-(Linux, macOS, Windows), agnos uses a distinct syscall ABI, explicit-length path arguments
-(no NUL-termination), and agnos-native open flags; the `#ifdef CYRIUS_TARGET_AGNOS`
-preprocessor guard exposes port-specific code paths in `lib/`.
+Windows has no `/etc/passwd`, `/proc` or `/dev`, and a path that begins with `/` starts at the current drive, where any local
+user may make a `C:\etc`. So the library never opens such a path on Windows: `pwd_getpwnam`, `grp_getgrnam` and
+`shadow_getspnam` answer as for a missing file (`PwdLoadFailed`, ..), and so do the queries of the folded libraries. The
+CLI's verbs that need a POSIX shell, `cyrius audit --internal` and `cyrius repl`, say `error: tool not found: /bin/sh`. Keep
+to the same rule in your own code.
 
-### Building for AGNOS
+### Importing from a DLL: `#pe_import`
+
+`#pe_import("<dll>", "<name>")` puts a name into the program's import table. Windows loads the DLL before the first line
+runs:
+
+```cyrius
+#pe_import("user32.dll", "CharUpperA")
+#pe_import("ws2_32.dll", "htons")
+```
+
+- The DLL's name is read as Windows reads it: case does not matter, and one with no `.` gets `.dll`. A name imported twice
+  from one DLL is one import.
+- Refused by name: one name from two DLLs, one that the compiler itself imports from another DLL included; an empty name;
+  more than 59 DLLs; and any `#pe_import` in a UEFI image, which imports nothing.
+- On every other target the line does nothing. Its `;` is optional.
+
+An import gives the program nothing to call by name. Reach the function through its slot in the import table, or with
+`GetProcAddress` (`syscall(0xF014, hmod, name)`, after `syscall(0xF013, 0)` for the module), and call it with `callptr`.
+`tests/tcyr/crossos/pe_import_dll_honoured.tcyr` shows both.
+
+**COM.** `callptr(load64(load64(obj) + slot * 8), obj, ..)` calls a method through its table, with Windows' own calling
+convention. There is no more support for COM than that: no type libraries, no `IDispatch`.
+
+### System calls on Windows
+
+Windows has no system calls to write by number. The compiler turns a `syscall` with one of Linux's numbers that it knows into
+a call of a Windows function: 0 read, 1 write, 2 open, 3 close, 8 seek, 9 mmap, 11 munmap, 35 nanosleep, 60 exit, 74 and 75
+flush, 83 mkdir, 87 unlink, 228 the clock (it returns milliseconds). Numbers from 0xF000 are the library's own, for the other
+Windows functions that it uses. Every other number answers -38. A number in a variable is looked up at run time in the same
+way; the compiler warns where no call with that many arguments exists.
+
+Every `sys_*` wrapper that Linux and macOS have exists on Windows too, so a program that names one compiles. One that Windows
+has no call for answers -38 and writes nothing, never 0. `sys_umask` answers 0. `sys_readlink` alone is not defined: use
+`xreadlink`.
+
+⚠ When you set a compiler variable in `cmd.exe`, write `set CYRIUS_STATS=1&& cycc.exe ..` with **no space before the `&&`**.
+A space becomes part of the value, and the variable is not recognised.
+
+### The Windows ABI and UEFI
+
+A program follows the Microsoft x64 convention: arguments in RCX, RDX, R8, R9 and then on the stack, 32 bytes of shadow space
+above them, a result in RAX (two in RDX:RAX), RBX, RBP, RSI, RDI and R12 to R15 kept. RSP is a multiple of 16 **at the
+`call`**, so the callee starts with RSP + 8.
+
+**A UEFI image** (`CYRIUS_TARGET_EFI=1`) follows it too, with rules of its own:
+
+- `syscall(60, status)` returns to the firmware with that status, from any depth. The registers that the firmware keeps
+  values in are given back to it, also when an assembly block returns by itself.
+- **R13 belongs to the exit path**: assembly that changes it breaks the exit. A block that returns to the firmware with its
+  own `ret` undoes its own frame and the 8 bytes of the start-up code; `programs/efi_probe.cyr` shows it.
+- **It imports nothing**, so every call that Windows' DLLs would serve is refused at its place, the first one by name:
+
+```text
+error:<source>:2:9: ProcessPrng (bcryptprimitives.dll): UEFI resolves no DLL imports; this call has no EFI route (CYRIUS_TARGET_EFI=1)
+    var r = syscall(0xF01A, &b, 16);
+            ^
+  note: every syscall the PE backend reroutes to a DLL is refused in a UEFI image; this is the first this compile met
+```
+
+Use the firmware's own services instead, through the system table that `efi_main` gets.
+
+## Targeting AGNOS (ring-3 userspace)
+
+AGNOS is an operating system written in Cyrius. `--agnos` builds a program for it on x86_64 Linux:
 
 ```sh
-# Cross-compile to agnos (from an x86_64 Linux host)
 cyrius build --agnos src/main.cyr build/myapp
-
-# Equivalent: set the environment variable directly
-CYRIUS_TARGET_AGNOS=1 cycc < ...
+CYRIUS_TARGET_AGNOS=1 cycc < src/main.cyr > build/myapp     # the compiler alone
 ```
 
-The Windows and macOS CLIs **refuse** `--agnos` and every bare-metal target
-(`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's `-elf` and
-`-bin`) by name, rc 1, before anything compiles: their compilers emit PE or Mach-O only. The
-aarch64 Linux CLI refuses `--agnos`, `--target=x86_64-bare-metal-elf` (6.7.12) and the two
-riscv64 ones (6.8.4) the same way: its compiler emits aarch64 only (since 6.7.21's a43 it refuses `CYRIUS_TARGET_AGNOS=1` itself: *Cross-Building for Windows*)
-— through 6.7.11 it wrote a plain aarch64 binary (or an aarch64 image under an x86_64 kernel line)
-at rc 0 — while `--target=aarch64-bare-metal-elf` stays allowed
-there. Build agnos and x86_64 kernel images on an x86_64 Linux host. On the aarch64 Linux CLI
-`--target=aarch64-bare-metal-elf` and `--aarch64` run the host's own cycc, which emits aarch64 and
-honours `CYRIUS_KERNEL` (6.7.13): `--aarch64` is a no-op there, and the bare-metal target writes the
-aarch64 kernel image. Through 6.7.12 both looked for `cycc_aarch64` — the x86_64-hosted cross
-compiler, which no aarch64 host can run — and failed with `compiler not found`.
+The output is an x86_64 ELF. Its system calls are not Linux's: other numbers, and a length beside each path. The CLIs on
+Windows, macOS, aarch64 and riscv64 Linux refuse `--agnos` by name, because their compilers do not write it. They refuse the
+bare-metal targets in the same way, but for `--target=aarch64-bare-metal-elf` on aarch64 Linux and riscv64's two on riscv64
+Linux:
 
-The riscv64 Linux CLI refuses `--agnos`, `--win`, `--aarch64` and the x86_64 and aarch64 bare-metal targets the same
-way (6.8.2): its compiler emits riscv64 only, and `--riscv64` is a no-op there. It builds both riscv64 kernel images
-(6.8.4). `--riscv64` runs `cycc_riscv64`, a program for x86_64 Linux, so the Windows, macOS and aarch64 Linux CLIs
-refuse it, and those two images with it.
-
-```
+```text
 error: --agnos is not available from the Windows CLI: cycc.exe emits PE only (build agnos / bare-metal images on Linux)
-error: --agnos is not available from the macOS CLI: cycc emits Mach-O only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build agnos / x86_64 bare-metal images on x86_64 Linux)
-error: --target=riscv64-bare-metal-elf is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 bare-metal images on x86_64 or riscv64 Linux)
-error: --aarch64 is not available from the riscv64 Linux CLI: its cycc emits riscv64 only (build aarch64 programs on x86_64 or aarch64 Linux)
-error: --riscv64 is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 programs on x86_64 or riscv64 Linux)
 ```
 
-⚠ Before 6.7.11 they accepted the flag, built the host format, printed `OK` and exited 0
-(a bare-metal build also printed a `kernel: entry …` line for an ELF that was never written).
+<a id="fae-agnoss-own-program-format-686"></a>
 
-The macOS compilers run directly read `CYRIUS_KERNEL` and `CYRIUS_KERNEL_BASE` (the x86_64 one
-`CYRIUS_ELF64_KERNEL` too) as their cross twins `CYRIUS_MACHO=1 cycc` and `CYRIUS_MACHO_ARM=1
-cycc_aarch64` read them (6.7.21, a40), so `CYRIUS_KERNEL=1` gets the answer a `kernel;` source gets:
-rc 1, no output, ``error: `kernel;` is not supported for x86_64 Mach-O output (no emitter for it on
-this target: …)`` (`arm64 Mach-O` on Apple Silicon) — or, first, the kernel-mode refusal of a
-`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. On an Intel Mac the line follows, as
-on the twin, the warning an x86 kernel build prints for each initializer it runs after the program
-(*Kernel builds*); a `kernel;` source's refusal there came without them through 6.7.20. Through
-6.7.20 both ignored `CYRIUS_KERNEL` and wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE`
-and `CYRIUS_ELF64_KERNEL` act only in kernel mode: alone, they leave the Mach-O as it was.
+### FAE, AGNOS's own program format
 
-The `--agnos` flag sets the `CYRIUS_TARGET_AGNOS` predefine, which gates the
-compiler's emit codegen: the program-exit epilogue emits `syscall(0)` (agnos `exit`,
-code in `rdi`), not Linux `syscall(60)`. The binary is a valid x86_64 ELF64 at entry
-`≥ 0x200000` (agnos user-range floor).
-
-**The cx compiler on agnos.** `CYRIUS_TARGET_AGNOS=1 cycc < src/main_cx.cyr` builds `cycc_cx` as an
-agnos program — the knob is a prefix on that ONE command, for the host `cycc`; it is not an export.
-The built `cycc_cx` reads its own environment, and since 6.7.21 (a44) refuses `CYRIUS_TARGET_AGNOS=1`
-there as every cx build refuses a knob naming a format it cannot write (*Cross-Building for
-Windows*): a shell that exported the knob for the build and then runs the agnos `cycc_cx` gets the
-line, exit 1 — unset it. It reads `--version`, `--syntax-only`, `--strict` (6.7.19) and `--pie`
-(6.7.21), and its environment (every `CYRIUS_*` knob; the first 256 entries, as `getenv` there), off
-the init stack agnos builds at exec (agnos has no `/proc`); maps its 246 MiB arena and the
-preprocessor's 24 MiB source buffer with agnos `mmap` (#27) — a buffer that cannot be mapped is
-named (`error: cannot map the preprocessor's 24 MiB source buffer`, exit 1, on every target); opens
-each include with agnos `open` (#7: the name and its length); and checks the working directory's
-`cyrius.cyml` pin against its own version as every host's compiler does (6.7.12's D5: a warning, a
-failure under `CYRIUS_STRICT_PIN=1`, silent under `CYRIUS_NO_WARN_PIN_DRIFT=1`). Before 6.7.16 it
-opened `/proc/self/cmdline` with Linux `openat`'s argument shape, so `cycc_cx --version` compiled
-stdin and `--syntax-only` was ignored; it read no environment, so every knob was dead (and a refusal
-naming one — `async fn requires CYRIUS_ASYNC=1` — unactionable); it opened includes with the
-`openat` shape too, so none was found; it mapped the preprocessor's buffer with Linux `mmap` (#9 —
-agnos `mkdir`), so every compile died; and it had no pin-drift check, so a drifted pin built
-silently whatever the two pin knobs said. It runs whole under the fake kernel of
-`tests/gates/platform/agnos_peer_fake_kernel.sh` axis 14. See CHANGELOG [6.7.16].
-
-### FAE, AGNOS's own program format (6.8.6)
-
-`--fae` writes the program as **FAE** (Formatted AGNOS Executable) and not as an ELF: a one-page head with the
+`--fae` writes the program as **FAE** (Formatted AGNOS Executable, 6.8.6) and not as an ELF: a one-page head with the
 project's name, its version and a hash of each part, then the code, the data, and **DUST**, the debug information. The
 agnos kernel checks the hashes before it runs the program, and DUST names the functions that led to a crash.
 
@@ -10519,184 +8223,21 @@ DUST adds about 40 bytes for each function, its name included, and is never load
 The same source gives the same file on every machine: it holds no time, no host's name and no path of the machine. The
 format, and how to look up an address and walk a stack with DUST, is in [fae-format.md](../fae-format.md).
 
-### AGNOS Syscall ABI
+### Writing a portable program
 
-agnos defines an append-only syscall surface: **#0–#104 and #106–#116**
-(`lib/syscalls_x86_64_agnos.cyr`; #105 was withdrawn and is never re-added). Beyond the
-GPU-compute band #82–#91 it carries `gpu_shader_op` (#92), `gpu_modeset_op` (#93),
-`gpu_recover_op` (#94), `uptime_us` (#95), **`fork` (#96, minted at v6.5.37 / agnos 1.56.55 —
-its arm is in the ring-3 entry stub)**, the local-IPC **channel band** `chan_op` (#97, v6.5.8),
-and on up to `sched_yield_to` (#108, agnos 1.57.9), then `sock_send_dl` (#109), `console_mode` (#110) and
-`fd_kind` (#111) (agnos 1.57.13; peers since v6.7.11), `chdir` (#112), `getcwd` (#113),
-`power_source` (#114) and `fsync` (#115) (agnos 1.57.18; peers since v6.7.22), and `boot_kernel`
-(#116) (agnos 1.57.20; peer since v6.7.23). ⚠ A number
-is minted only once its kernel arm exists — on agnos an unknown number falls *through* the
-dispatch chain and the caller reads the fall-through value as data, so a
-minted-but-unimplemented constant is strictly worse than an absent one. The register
-convention is x86_64 SysV (rax=number, rdi/rsi/rdx/r10=args 1–4, rax returns
-result ≥0 on success, -1 on error). Key differences from Linux:
-
-```
-# agnos syscall numbers — append-only, #0–#104 + #106–#116 (lib/syscalls_x86_64_agnos.cyr)
-SYS_EXIT = 0       (not Linux 60)
-SYS_WRITE = 1
-SYS_READ = 5
-SYS_OPEN = 7
-SYS_SPAWN = 3      (legacy: spawn an in-memory ELF ≤ 16 KB; from disk use #43 spawn_path)
-SYS_WAITPID = 4    (NON-blocking poll: a WAIT STATUS, -2 while the child lives, -1 not ours;
-                    0x100|pid blocks (WAIT_BLOCK, 1.57.7) — decode with WIFEXITED/WEXITSTATUS/…)
-SYS_MMAP = 27      (anonymous, 2 MB-granular, no hint support)
-SYS_FORK = 96      (fork: the child's pid / 0 in the child / -1; NO execve — start a program with #43)
-```
-
-**Explicit lengths, no NUL assumption**: every path argument carries its length.
-`sys_open(name, namelen, flags)` — length is required, not derived from NUL.
-
-**The working directory** (agnos 1.57.18; peers since v6.7.22): `sys_chdir(path)` takes the
-NUL-terminated path every target's does (the wrapper counts its length), answering 0, the kernel's -1
-for a name that is no directory, or -14 for a NULL path. `sys_getcwd(buf, size)` answers the path's
-length **without** its NUL, where Linux's getcwd(2) counts it, or -1 when it does not fit. On a kernel
-before 1.57.18 both answer -38, as `sys_chdir` always did through 6.7.21; `sys_fchdir` still does.
-
-**Waiting for readiness** (agnos 1.57.17 / 1.57.18; peers since v6.7.22):
-`sys_epoll_wait(epfd, events, max, timeout)` takes Linux's four arguments and waits in the kernel
-(through 6.7.21 the agnos wrapper took three and only polled; a kernel before 1.57.18 is still polled,
-asleep in between). A watch is made with `sys_epoll_set(epfd, target, events)`: `target` is a signalfd,
-timerfd or channel fd, a pipe end (agnos 1.58.0), `EP_TCP | id` for a TCP conn or listener — a kernel id,
-not the tagged fd `tcp_socket` gives — or `EP_KEYS` for the keyboard (6.8.1; agnos 1.58.0); 0 events
-deletes it. Three things differ from Linux: a record's `data` is the target, not a value of the caller's;
-`sys_epoll_ctl`'s op 2 clears every watch; and a kernel before 1.57.20 never frees an instance's watch
-list, so keep one instance per process and make a new one after `sys_fork`.
-For one fd, `fd_wait_ready(fd, want_write, ms)` does all of that and takes the tagged fd: it works on
-agnos since v6.7.22 on sockets, channel ends, signalfds and timerfds, and from kernel 1.58.0 on pipe
-ends. It answers -9 for a file, the console and an older kernel's pipe (their reads block), and -38 on a
-kernel before 1.57.18. `net_connect_nb` and `ws_recv_frame_timeout` wait through the same call, so both
-keep their bound there.
-
-The console's fd cannot be watched, because its line is put together by the read that asks for it. Watch
-`EP_KEYS` instead: `EPOLLIN` says a scancode is waiting. A game then calls `sys_kbscan`; a program that
-wants whole lines beside its other events calls the non-blocking read and gets -2 or -3 until the line is
-complete:
-```
-sys_epoll_set(ep, EP_KEYS, EPOLLIN);            # -1 on a kernel before 1.58.0
-var n = sys_epoll_wait(ep, &recs, 8, 0 - 1);    # a record's target (load64 at +4) is EP_KEYS for a key
-var got = sys_read_nb(0, &line, 128);           # the line's length once Enter was pressed
-```
-
-**Installing a kernel** (agnos 1.57.20; peer since v6.7.23): `sys_boot_kernel(BKO_INSTALL, fd)` writes the
-kernel in the open regular file `fd` to the boot partition the running kernel was started from, reads it
-back, compares it, and answers 0 or the negative of a `BKE_*`. The next boot tries that kernel once, and it
-becomes the default only if it comes up; otherwise the boot after it is the previous kernel again.
-`sys_boot_kernel(BKO_STATE, 0)` answers a word of `BKS_*` bits: test a bit, never the whole word. It is
-negative only on a kernel before 1.57.20, and with `BKS_CAPABLE` clear the loader does no trials, so an
-install is `-BKE_LOADER`. The kernel confirms itself once the system has come up; there is no call for it.
-```
-var st = sys_boot_kernel(BKO_STATE, 0);
-if (st >= 0 && (st & BKS_CAPABLE) != 0) {
-    var r = sys_boot_kernel(BKO_INSTALL, fd);       # 0, or e.g. 0 - BKE_SPACE
-}
-```
-
-**agnos-native open flags** (`AO_*`, NOT Linux `O_*`):
-```
-AO_RDONLY = 0x0
-AO_WRONLY = 0x1
-AO_RDWR = 0x2
-AO_CREAT = 0x100
-AO_TRUNC = 0x200
-AO_APPEND = 0x400     (every write goes to the end of the file; agnos 1.58.0, ignored before it)
-AO_DIRECTORY = 0x800
-AO_NOFOLLOW = 0x1000  (refuse a final symlink)
-AO_EXCL = 0x2000      (with AO_CREAT: refuse a name that exists)
-AO_MODE = 0x4000      (bits 32..63 are a create's mode, 0..07777; agnos 1.57.18)
-```
-
-A create takes its mode through `sys_open_mode(name, namelen, flags, mode)` (6.7.22), or through
-`file_open(path, O_CREAT | …, mode)`, which dropped it on agnos through 6.7.21: a file created at 0600
-was 0644. agnos has no umask, so the mode is stored as given. ext2 and ZFS keep it; FAT and exFAT have
-none to keep, and a kernel before 1.57.18 ignores it (0644).
-
-An append takes `file_append_locked(path, buf, len)`, on every target: on agnos it opens `AO_APPEND` on a
-kernel that has it, so the threads of one program lose none of each other's records (6.8.1), and seeks to
-the end under the lock on an older one. A FAT or exFAT file does not seek on that older kernel and holds at
-most 4096 bytes from one open: an append there writes back what the file has first, and one that would pass
-the 4096 answers -27 and changes nothing. Such a file has no lock on that kernel either, so only one process
-may append to it at a time: the others' records are lost and no call says so. A raw `AO_APPEND` open on a
-kernel before 1.58.0 writes from the start of the file and answers the full count.
-
-**4-argument convention** (for `rename`, `link`): argument 4 rides in r10 (not on
-the stack), following the FASTCALL variant of the SysV ABI. The compiler handles
-this automatically for `syscall(SYS_RENAME, a1, a2, a3, a4)`.
-
-**Return values**: ≥ 0 = success, -1 = error. agnos does NOT return -errno; instead,
-syscalls either fail with -1 or succeed. The `is_err(ret)` function checks this:
-```
-fn is_err(ret) { return ret < 0; }
-```
-
-### Ported Libraries
-
-Cyrius provides agnos-specific peers for core libraries, selected via
-`#ifdef CYRIUS_TARGET_AGNOS` in the dispatch files:
-
-```
-lib/syscalls.cyr          → lib/syscalls_x86_64_agnos.cyr
-lib/alloc.cyr             → lib/alloc_agnos.cyr
-lib/args.cyr              → lib/args_agnos.cyr
-lib/process.cyr           → lib/process_agnos.cyr
-lib/io.cyr (getenv)       → delegates to lib/args_agnos.cyr::_agnos_getenv
-lib/io.cyr (env_block)    → copies the staged envp, through lib/args_agnos.cyr::_agnos_argv_base (6.8.7)
-```
-
-**`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#116),
-with wrappers (`sys_write`, `sys_read`, `sys_open`, `sys_spawn`, `sys_waitpid`,
-`sys_mmap`, `sys_stat`, the socket/UDP/ICMP networking band, framebuffer/blit/keyboard,
-the GPU-compute band `sys_gpu_dispatch`..`sys_gpu_blit_bb` (#82–#91), the
-`sys_gpu_shader_op` / `sys_gpu_modeset_op` / `sys_gpu_recover_op` / `sys_uptime_us`
-tail (#92–#95), and the `sys_chan_*` channel band over #97) and the
-agnos `stat` / `getdents` record layouts. ⚠ The **agnos kernel dispatch**
-(`agnos/kernel/core/syscall.cyr`) is the single canonical source for every number and
-signature — `agnos-userland-abi.md` is a secondary reference, and where the two disagree
-the kernel wins.
-
-**`lib/alloc_agnos.cyr`**: bump allocator over agnos's `sys_mmap(27)` chunks
-(2 MB-granular, kernel-picked base, no hints). Successive mmaps are discontiguous;
-agnos reclaims all at process exit (no individual free). Mirrors the `alloc_*`
-API: `alloc_init`, `alloc(size)`, `alloc_reset`, `alloc_used`.
-
-**`lib/args_agnos.cyr`**: command-line argument + environment access via the
-agnos ring-3 init stack (ABI §4.6). The kernel stages `[rsp]=argc`, argv pointers,
-a NULL, envp, AT_NULL-only auxv. The cycc entry captures the init-rsp, so `argc()`,
-`argv(n)`, and `getenv(name)` read the cached rsp.
-
-**`lib/process_agnos.cyr`**: process spawn and wait (rewritten 6.6.8; agnos ≥ 1.57.6).
-agnos has fork (#96) but no execve, so a program is started from disk by the parent:
-`spawn_path` #43 with a real argv (`SPAWN_F_ARGV`, arguments may hold spaces) and a clean fd
-table (`SPAWN_F_CLEANFD`), waited for with WAIT_BLOCK (1.57.7), and captured through a pipe
-armed on the child's fd 1 by `exec_redirect` #62. The wrappers are `run`, `spawn`, `wait_pid`,
-`exec_vec`, `exec_capture` / `exec_capture_status`, `exec_env`, `exec_cmd` and `exec_feed` (6.7.22; agnos ≥ 1.57.9).
-argv[0] is an absolute path — there is no PATH search (but `exec_feed`'s) and no shell; `path_which(name)` (6.7.20) looks a bare name up on the
-staged `PATH`, a regular file being a hit (agnos has no `access(2)`). `lib/regression.cyr`'s spawn and capture
-verbs and `lib/async.cyr`'s `async_timeout` / `async_run_process` run real processes on agnos
-too (6.6.10).
-
-### Conditional Compilation Pattern
-
-Guard agnos-specific or agnos-incompatible code with the preprocessor:
+Use the modules that work everywhere, `lib/io.cyr`, `lib/alloc.cyr`, `lib/args.cyr`, `lib/process.cyr`, `lib/thread.cyr` and
+`lib/net.cyr`, and leave the rest to them. Where the difference shows, guard it:
 
 ```
 include "lib/syscalls.cyr"
-include "lib/args.cyr"
 
 fn main() {
     #ifdef CYRIUS_TARGET_AGNOS
-        # agnos: explicit-length paths, AO_* flags
-        var fd = sys_open("/tmp/file", 10, AO_CREAT | AO_WRONLY);
+        var fd = sys_open("/tmp/file", 9, AO_CREAT | AO_WRONLY);     # the path's length, and agnos's flags
     #else
-        # Linux/macOS: NUL-terminated, O_* flags
-        var fd = sys_open("/tmp/file", 0, O_CREAT | O_WRONLY);
+        var fd = sys_open("/tmp/file", O_CREAT | O_WRONLY, 420);     # the flags, and the mode (0644)
     #endif
-    
+
     if (is_err(fd)) { return 1; }
     sys_write(fd, "hello\n", 6);
     sys_close(fd);
@@ -10704,338 +8245,106 @@ fn main() {
 }
 ```
 
-Portable patterns to support all targets: use the dispatch files (`lib/syscalls.cyr`,
-`lib/alloc.cyr`, `lib/args.cyr`, `lib/process.cyr`), which handle the `#ifdef`
-branching internally. Avoid platform-specific syscall numbers, flags, or struct layouts.
+(`file_open` of `lib/io.cyr` is one line for both.)
 
-⛔ **A RAW SYSCALL NUMBER IS THE SINGLE MOST PORTABLE-LOOKING THING THAT IS NOT PORTABLE, and
-ELF-aarch64 will not tell you.** The aarch64 backend rewrites the x86_64 numbers it knows
-(`ESYSXLAT`; its rows are a table, `src/backend/common/syscall_rows.cyr`, in the order the chain
-runs them) and passes everything else through to the `svc` verbatim — by design,
-because a native aarch64 number must survive. So an unrecognised number is not an error, it is
-a *different, valid syscall*. Measured under `qemu-aarch64 -strace` before v6.6.5: raw 77
-(x86 `ftruncate`) ran **tee**, raw 46 (`sendmsg`) ran **ftruncate**, raw 44 (`sendto`) ran
-fstatfs, raw 35 (`nanosleep`) ran `unlinkat(0, NULL, 0)`, raw 87 (`unlink`) ran
-timerfd_gettime and raw 83 (`mkdir`) ran fdatasync. The build succeeded and printed nothing.
+### The system calls
 
-Since 6.6.18 a literal (compile-time-constant) syscall number is translated at compile time, by
-simulating the `ESYSXLAT` chain in its own order — so every ordering rule below still applies, and
-the site carries only the row bodies that would run; a number held in a variable calls one shared
-stub that runs the chain at run time. Neither changes WHICH syscall a number reaches.
-A generic `syscall()` with more than six arguments after the number is refused by name
-(PE's Winsock reroutes, which take more, are unaffected).
+agnos has the calls **#0 to #104 and #106 to #120**; #105 was withdrawn. `lib/syscalls_x86_64_agnos.cyr` has a name, a
+wrapper and a comment for each, with the kernel release that brought it. The kernel's own `kernel/core/syscall.cyr` decides
+where the two differ. Numbers are only added. An older kernel does not refuse a number that it does not know, so test for the
+kernel where the wrapper's comment names one.
 
-The rules, in order:
+```text
+SYS_EXIT = 0       (not Linux's 60)
+SYS_WRITE = 1
+SYS_SPAWN = 3      (an ELF in memory, at most 16 KB; from disk use #43, spawn_path)
+SYS_WAITPID = 4    (does not wait: a wait status, -2 while the child lives, -1 when it is not yours)
+SYS_READ = 5
+SYS_OPEN = 7
+SYS_MMAP = 27      (anonymous, in units of 2 MB)
+SYS_FORK = 96      (there is no execve: start a program with #43)
+```
 
-1. **Spell the `SYS_*` name from `lib/syscalls.cyr`.** Each peer defines it as the right
-   number for that target, and the wrapper (`sys_ftruncate`, `sys_sendmsg`, `sys_nanosleep`,
-   `sys_statfs`, …)
-   also carries the macOS/Windows/agnos arm where the call does not exist. This is the answer
-   for the six x86 numbers cyrius deliberately does NOT route, because aarch64's native
-   meaning for each is a call somebody uses: **24** (`sched_yield` on x86, **dup3** on
-   aarch64), **53** (`socketpair` / fchmodat), **52** (`getpeername` / fchmod), **21**
-   (`access` / epoll_ctl), **90** (`chmod` / capget) and **17** (`pread64` / getcwd).
-2. **If you must write a number, write the x86_64 one.** That is the supported convention —
-   cyrius's own `enum Sys` does it — and `ESYSXLAT` renumbers it. A number the chain routes is
-   silent; a number it does not is reported by name (`raw syscall 294 is x86_64
-   \`inotify_init1\`; on ELF-aarch64 that number is …`), *provided both Linux peers declare a
-   `SYS_*` for it*. An UNNAMED number gets no diagnostic at all — that is the gap v6.6.5
-   closed, and it is why rule 1 comes first.
-   Since v6.6.12 the report is **not** made for a call inside a region compiled only for
-   aarch64 — the taken side of `#ifdef CYRIUS_ARCH_AARCH64` / `#ifplat aarch64`, of
-   `#ifndef CYRIUS_ARCH_X86`, or the `#else` of their opposites — because a number there is
-   the native one by construction (`syscall(8, ..)` IS getxattr), whether spelled as a
-   literal or through an `enum` constant. That silences a wrong "use SYS_LSEEK"; it does not
-   make such a number safe — rule 3 still applies.
-3. **Never write the aarch64-native number under an `#ifdef CYRIUS_ARCH_AARCH64`.** It looks
-   like the careful thing to do and it is the fragile one: a compat row matches a NUMBER and
-   cannot tell your native number from the x86 number it is chasing, so a routing row added
-   later silently steals it. Since 6.7.12 a **raw literal** in such a region that a compat row
-   renumbers is warned at compile time — `raw syscall 9 inside a native-aarch64 region is
-   renumbered → 222 (mmap); write 1009 for native lgetxattr`, or `no 1000+N alias exists for
-   native …` when the private band (below) has no row for it. The number is still translated
-   (the user's decision, 2026-10-15: warn only — no program changes behaviour). The warning
-   judges a number spelled as one token:
-   - **an integer literal inside a region at the call — and the region carries through
-     `include`** (since 6.7.14, the user's decision, 2026-10-16). A per-arch file `include`d
-     from inside `#ifdef CYRIUS_ARCH_AARCH64` is under that guard, so its raw `syscall(9, …)`
-     is warned, naming the included file — the rule the 6.6.12 x86-name report above already
-     used. (Until 6.7.14 only a region opened in the call's own file counted, and such a file
-     ran mmap silently.) The stdlib's shared syscall files sit inside `lib/syscalls.cyr`'s
-     aarch64 region, so they spell their deliberate x86 numbers through `SYS_*` names (rule 2:
-     `SYS_POLL` 7, `SYS_EPOLL_WAIT` 232), never raw — a program that includes the stdlib
-     prints none of these warnings;
-   - **an `enum` constant or a top-level `const`** (bare, or `Enum.NAME`) **DECLARED inside a
-     region** (since 6.7.14): it is the author's native number, as much as a literal is —
-     `syscall constant NR_UMOUNT2 = 39, declared inside a native-aarch64 region, is renumbered
-     → 172 (getpid); write 1039 for native umount2`. A constant is judged where it is
-     DECLARED, not where it is used. **In a file outside `lib/` the region carries through
-     `include`** (since 6.7.15, the user's decision, 2026-10-18), as it does for a literal: an
-     `enum ArchNr { NR_UMOUNT2 = 39; }` at the top of your own `src/arch_aarch64.cyr`, included
-     from inside `#ifdef CYRIUS_ARCH_AARCH64`, is warned at each `syscall(NR_UMOUNT2, …)`. **In
-     a file under `lib/`** (an include name starting `lib/` or with a `/lib/` component — the
-     stdlib and a project's vendored deps) only a region opened in that file itself counts:
-     the stdlib peers' `SYS_*` sit at their file's top level, renumber by design (`SYS_FSYNC
-     = 74` → 82) and are included from inside `lib/syscalls.cyr`'s region, so a program that
-     includes the stdlib stays silent;
-   - **a fn-local `const` declared inside a region** (since 6.7.15), by the same rule —
-     `const NR_UMOUNT2 = 39;` under the guard in a fn body is warned at each
-     `syscall(NR_UMOUNT2, …)`, and one declared outside a region and used inside one is not. An
-     `#inline` fn's local const is judged by its declaration in the inline body, never by the
-     call site it is expanded at.
+Beside the kinds of call that Linux has there are some for the screen and the keyboard (#38 to #42), the GPU (#82 to #94),
+sound (#64 to #69), disks as blocks (#75 to #80), channels (#97) and the state of the machine (`sys_power_source`,
+`sys_console_mode`, `sys_fd_kind`).
 
-   ⚠ This applies to a **variable** syscall number too — the chain
-   runs on the value in `x8` at run time, so `var n = 83; syscall(n, fd);` is rewritten
-   exactly as a literal would be. ⚠ It also applies to a `SYS_*` you declare in your OWN
-   `enum` — measured at v6.6.5, `lib/yukti.cyr` declares `SYS_STATFS = 43` under exactly this
-   guard and the `43 → 202` socket row makes every call `accept()` (since 6.7.14 each
-   `syscall(SYS_STATFS, …)` against such a declaration is warned, by the declared-constant
-   rule above). ⭐ v6.6.6 gave that call
-   the name it was missing: both Linux peers now declare `SYS_STATFS = 137` / `SYS_FSTATFS =
-   138` (the x86 numbers, per rule 2) with `ESYSXLAT` rows `137→43` and `138→44`, plus
-   `sys_statfs` / `sys_fstatfs` wrappers and Darwin routes `137→345` / `138→346`. A consumer
-   that deletes its own declaration and calls the wrapper is correct on every target; one
-   that keeps `SYS_STATFS = 43` under the aarch64 guard still runs `accept()`, and now gets
-   a `duplicate symbol 'SYS_STATFS' redefined with conflicting value` warning saying so.
-   ⭐ v6.6.8 did the same for eight more: `SYS_UNSHARE` 272, `SYS_CHROOT` 161,
-   `SYS_PIVOT_ROOT` 155, `SYS_CAPGET` 125, `SYS_CAPSET` 126, `SYS_PROCESS_VM_READV` /
-   `_WRITEV` 310 / 311 and `SYS_MKNODAT` 259, each with a `sys_*` wrapper (Darwin -78, PE and
-   agnos -38) and a row to the aarch64 call. Before it, the native chroot (51) and pivot_root
-   (41) were unreachable behind the socket compat rows, and the x86 numbers ran sethostname,
-   getpgid, kcmp and the scheduler priority queries. The seccomp arch tag is
-   `AUDIT_ARCH_NATIVE` in the Linux (and x86-macOS) peers.
-   ⭐ 6.6.12 named the extended-attribute family, `fchown`, `statx` and `getrlimit`:
-   `sys_{,l,f}setxattr`, `sys_{,l,f}getxattr`, `sys_{,l,f}listxattr`, `sys_{,l,f}removexattr`,
-   `sys_fchown`, `sys_statx` and `sys_getrlimit`. Neither the native nor the x86 number was
-   usable for most of them — native 5/6/7/9/10/11/12/16 and 55 are compat-row SOURCES (raw
-   lgetxattr 9 ran mmap, fchown 55 getsockopt) and x86 198/199 are aarch64's own socket /
-   socketpair — so the aarch64 peer spells them through the **private alias band**: a source
-   number **≥ 1000** that no OS will ever mint, written `1000 + the native number`
-   (`SYS_SETXATTR` 1005 … `SYS_FREMOVEXATTR` 1016, `SYS_FCHOWN` 1055, `SYS_STATX` 1291) and
-   renumbered by rows at the very END of `ESYSXLAT`'s chain, below every compat row whose
-   source their product would match (`tests/gates/platform/esysxlat_row_order.sh` checks the
-   order, and that every alias the peer declares has its row). `getrlimit` needed no alias:
-   its native 163 is neither a row source nor a row product. On macOS `sys_fchown` and
-   `sys_getrlimit` are real (Darwin 123 / 194 — but `RLIMIT_NOFILE` is 8 there, not 7), and the
-   xattr calls and `sys_statx` return -78: Darwin's xattr calls take two extra arguments and
-   Darwin has no statx. PE and agnos decline all fifteen with -38.
-   ⭐ 6.7.20 added `sys_fchdir(fd)` — enter the directory an fd holds, never re-resolving a path
-   (`find -execdir`'s model) — through the same band: native fchdir 50 is the listen compat row's
-   source (raw 50 ran listen, -ENOTSOCK) and x86 81 is native sync, so the aarch64 peer spells
-   `SYS_FCHDIR` 1050 (row 1050 → 50, and → Darwin 13 on arm64-macOS); x86-Linux and x86-macOS
-   issue 81 (→ Darwin 13). A raw 50 in a native-aarch64 region is still listen, and its warning
-   now says `write 1050 for native fchdir`. `sys_dup(fd)` joined it in the shared Linux / macOS
-   peer (it was agnos-only). PE declines both with -38; agnos declines `sys_fchdir` with -38.
-   ⭐ 6.7.22 added `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` to the shared
-   Linux / macOS peer, with the names x86_64 lacked (`SYS_SYMLINKAT` 266, `SYS_READLINKAT` 267) and
-   `SYS_FCHMODAT2` (452 on every arch). Both Macs reach Darwin's symlinkat 474 / readlinkat 473;
-   Darwin has no getcwd syscall, so `sys_getcwd` there asks the `.` descriptor (`F_GETPATH`) and keeps
-   Linux's answer, the length with its NUL; `sys_fchmodat2` is -78. A raw 266 or 267 on
-   ELF-aarch64 (clock_adjtime, syncfs there) now warns with the name to spell.
-   ⭐ 6.8.6 added `sys_sigpending(set)` and `sys_sigtimedwait(set, info, timeout)`, with
-   `SYS_RT_SIGPENDING` and `SYS_RT_SIGTIMEDWAIT` in both Linux peers. The second takes a pending
-   signal that is blocked, so it is never delivered: the signal's number, or -11 when the time is
-   over (`timeout` 0 waits for ever). Until then no spelling reached it on aarch64: raw 128 ran
-   restart_syscall and the native 137 statfs. The aarch64 peer spells it 128 (row 128 → 137),
-   so a raw 128 is right there too; a raw 127 (sched_rr_get_interval) warns with the name to
-   spell. Both Macs answer -78, Windows, agnos and cx -38.
-   ⭐ 6.8.7 added `sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags)` with `RENAME_NOREPLACE`,
-   `RENAME_EXCHANGE` and `RENAME_WHITEOUT`: 316 on x86_64, the native 276 on aarch64 and riscv64, and
-   Darwin's renameatx_np (488) on both Macs, through the private alias 1488: its flags are other numbers
-   and the wrapper maps them. Linux's 316 and 276 are not routed there and warn, since Linux's 1 is a
-   flag of Darwin's that replaces. Windows, agnos and cx answer -38. A raw 316 on ELF-aarch64 warns with
-   the name to spell.
-   `sys_umask(mask)` came with it and answers the old mask: 95 on x86_64, 1166 on aarch64 and riscv64
-   (row 1166 → 166 on aarch64, where a raw 95 is waitid and a raw 166 is taken for x86_64's umount2),
-   Darwin's 60 on both Macs, 0 on Windows and agnos, which have no mask.
-   ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
-   (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
-   `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);
-   `tests/gates/platform/macos_declines_answer_darwin_enosys.sh` is the census of every decline a
-   macOS build reaches.
-   In-tree all three shapes — a `SYS_*` declaration, any identifier assigned a literal that is
-   then a syscall's first argument, and a bare `syscall(<literal>)` — are enforced by
-   `tests/gates/platform/aarch64_syscall_shadow.sh` (axes 2 and 3), across `src/`, `lib/`,
-   `cbt/`, `programs/`, `tests/`, `benches/` and `fuzz/`. cyrius's own compiler source was
-   breaking this rule when the rule was written: `src/backend/common/runtime.cyr` issued
-   `syscall(113, …)` for aarch64 `clock_gettime` until review round 2 of that same release.
-4. **One routed call is not an exact synonym: `dup2`.** Raw x86 `33` is renumbered to
-   aarch64 `dup3(oldfd, newfd, 0)` because aarch64-Linux dropped `dup2`. Every case agrees
-   except the self-dup idiom: `dup2(fd, fd)` returns `fd`, while `dup3(fd, fd, 0)` returns
-   `-EINVAL`. If your fd-shuffling loop leans on the self-dup, branch on `old == new` — or call
-   the wrapper `sys_dup2`, which does: since 6.7.15 the aarch64 peer answers `sys_dup2(fd, fd)`
-   as dup2 does, `fd` when it is open and -EBADF (-9) when it is not (it asks
-   `fcntl(F_GETFD)`), where through 6.7.14 it issued the same dup3 and answered -22. The raw
-   `33` still reaches dup3. It is still far better than the alternative — untranslated,
-   aarch64 33 is `mknodat`, which would read your fds as `(path, mode)`. On **Windows**
-   `sys_dup2` answers -ENOSYS (-38) for every call since 6.7.15: Win32 has no dup2 and the PE
-   backend no route for it, so it fails closed like `sys_fcntl`; through 6.7.14 it answered
-   `newfd` without redirecting anything, so a failed redirect read as a success.
-5. **Routing the number is only half of portability — the STRUCT the call fills is the other
-   half, and it differs in WIDTH as well as offset.** Read every field through the peer's own
-   offset enum (`STAT_*`, `STATFS_*`), never a number you counted on x86. Two live examples:
-   `st_mode` is at +24 on x86_64-Linux, +16 on aarch64-Linux and riscv64-Linux and +4 on Darwin arm64; and
-   Darwin's `struct statfs` starts with a **32-bit** `f_bsize` immediately followed by
-   `f_iosize`, where Linux's is a full 8 bytes — so `load64(&buf + STATFS_BSIZE)` on macOS
-   returns `f_bsize | (f_iosize << 32)`, i.e. 4503599627374592 for a 4096-byte block on a
-   1 MiB-iosize volume, which then multiplies straight into a capacity figure. That is why
-   `statfs_bsize(buf)` exists: an accessor, not a convenience. When a peer publishes one, use
-   it instead of a raw `load64`. The same holds for `statfs_frsize(buf)`, the fragment size `df`
-   counts blocks in (6.7.20): Darwin has no `f_frsize`, so there it is the 32-bit `f_bsize`, and
-   on Linux a 0 `f_frsize` falls back to `f_bsize`. The inode pair `df -i` prints is
-   `STATFS_FILES` / `STATFS_FFREE` (u64 on every peer; 0 on agnos, whose record keeps none).
-6. **On macOS an unrouted number FAILS — it never runs something else.** Both Mach-O backends
-   renumber Linux syscalls to Darwin's (`EMACHO_SYSXLAT` on x86_64, `ESYSXLAT`'s Mach-O arm on
-   arm64), and since 6.6.8 a number no row handles kills the process with **SIGSYS** on both
-   Macs, or returns **-ENOSYS (-78)** if SIGSYS is ignored. Before 6.6.8 arm64-macOS left
-   Darwin's syscall register holding its previous value, so an unrouted call silently re-ran
-   the PREVIOUS syscall with the new arguments and returned a plausible answer. cycc reports
-   every such number at compile time — `warning: syscall N not routed by the Mach-O …
-   translation` — and in this repo `tests/gates/platform/darwin_syscall_literals_routed.sh`
-   fails on one. Five numbers are rerouted at PARSE time rather than by a table row, and
-   only at one arity: **228** (the clock; ns in the return register, the buffer argument
-   unspecified — x86-macOS happens to fill a timeval, arm64-macOS never touches it; PE
-   returns ms) and **35** (nanosleep, x86-macOS) need the number plus exactly 2 arguments,
-   **1700** (pthread_create, arm64-macOS) the number plus 4, **1701** (libSystem
-   `fork()`, arm64-macOS, v6.6.13 — the child runs the atfork handlers, so it can create
-   threads) the number alone, and **1702** (pthread_detach, arm64-macOS, 6.7.22) the number
-   plus 1. Any other arity is reported by name (`syscall 228 not routed at this arity`).
-   Portable code calls `clock_now_ns()` / `sleep_ms()` / `thread_create()` / `sys_fork()`
-   instead — or, for the clock alone, `sys_clock_monotonic_ns()`,
-   which `lib/syscalls.cyr` has on every target since 6.7.22 and which `clock_now_ns` is.
-   `sys_clock_gettime(clk, ts)` (Linux, macOS, cx; Windows since 6.8.1) keeps Linux's contract on both Macs: Linux's
-   clock ids (Darwin's `CLOCK_MONOTONIC` is 6, and its 1 is no clock) and a filled timespec.
-   ⭐ 6.7.12: `sys_sigprocmask(how, set, oldset)` is real on both Macs (it returned -78, so code
-   that relied on that now gets 0). It changes the calling thread's mask, as on Linux: it is
-   Darwin's `__pthread_sigmask` (329) through the private alias 1329 — not Darwin's
-   sigprocmask (48), which is process-wide — a shim rather than a renumber: Darwin's set is 32
-   bits, so it reads the low half of the 8-byte set and the shim writes 0 over `oldset`'s upper
-   word. `how` is the peer's own `SIG_BLOCK` / `SIG_UNBLOCK` / `SIG_SETMASK` (1 / 2 / 3 on
-   Darwin). The exec family (`run`, `exec_vec`, …) now empties a mask inherited from a launcher
-   on macOS too.
-   ⭐ 6.7.16: `sys_mknodat(AT_FDCWD, path, S_IFIFO | mode, 0)` makes a FIFO on both Macs (it
-   returned -78), over Darwin's `mknod` (BSD 14, through the x86 number 133 both Mach-O backends
-   route; XNU makes a FIFO without privilege). `mknod` takes no dirfd, so a relative path under
-   another dirfd still declines with -78, as does any other node type (Linux makes a regular
-   file through mknodat; Darwin refuses one unprivileged).
-7. **Set O_NONBLOCK with `fd_set_nonblocking(fd)` / `fd_restore_flags(fd, saved)`, and every
-   other fcntl with `sys_fcntl(fd, cmd, arg)` (v6.6.8) — never a raw `syscall(SYS_FCNTL, …)`
-   and never `fl | 2048`.** 2048 is Linux's O_NONBLOCK and Darwin's O_EXCL, which F_SETFL
-   ignores, so the fd silently stays blocking on macOS. The wrapper's bit is PRIVATE and
-   per-target for a reason worth knowing: enum constants are global and the LAST definition
-   wins retroactively, program-wide, so one included module that declares its own
-   `O_NONBLOCK = 2048` (yukti <= 2.3.12 did) changes the public name for every user in a macOS
-   build. PE and agnos have no fcntl; the three decline with -38 there. `lib/net.cyr`'s
-   `sock_set_nonblocking` is the same call under a socket name. A socket that must deliver a
-   whole buffer uses `sock_send_all(fd, buf, len)`, which completes or reports a short write
-   (`len` or -errno) — a bare `sock_send` / `sys_write` can return fewer bytes under
-   SO_SNDTIMEO or a signal, past 1 GiB a call, and on Windows past 16 MiB a call (6.7.20:
-   Windows copies a send whole into kernel memory and refuses a large one `WSAENOBUFS`).
-8. **On riscv64 Linux a number says which table it is from (6.8.1).** Under 1000 it is x86_64's, and
-   the compiler translates it; `1000 + N` is riscv64's own N. No number means two things, so rule 3's
-   trap does not exist there. Every `SYS_*` of the riscv64 peer is `1000 + the kernel's`, except
-   three that keep x86_64's because the call was replaced by one with other arguments: `SYS_RENAMEAT`
-   (renameat2), `SYS_POLL` (ppoll) and `SYS_EPOLL_WAIT` (epoll_pwait). An x86_64 number riscv64 has no
-   row for (`syscall(13, ..)`, rt_sigaction) answers -38 and, written as a literal, is reported by
-   name: spell it `SYS_*`, or `1134`.
-   ⚠ **Where the KERNEL reads the number, take the 1000 off.** A seccomp filter compares
-   `seccomp_data.nr`, the kernel's own number, so a filter on `SYS_IOCTL` matches nothing there and
-   allows what it was to refuse:
+- **The registers** are x86_64 Linux's: the number in rax, arguments in rdi, rsi, rdx, r10. A result of 0 or more is success.
+  A failed call answers -1 and not an errno; a wrapper that has no call behind it answers -38. `is_err(ret)` tests for both.
+- **A path carries its length**: `sys_open(name, namelen, flags)`. `sys_chdir(path)` counts for you, and
+  `sys_getcwd(buf, size)` answers the length without the NUL, where Linux counts it.
+- **The flags are its own**:
 
-   ```
-   var nr = SYS_IOCTL;
-   #ifdef CYRIUS_ARCH_RISCV64
-   nr = SYS_IOCTL - 1000;
-   #endif
-   ```
+  ```text
+  AO_RDONLY = 0x0      AO_CREAT = 0x100      AO_DIRECTORY = 0x800
+  AO_WRONLY = 0x1      AO_TRUNC = 0x200      AO_NOFOLLOW = 0x1000   (refuse a final link)
+  AO_RDWR = 0x2        AO_APPEND = 0x400     AO_EXCL = 0x2000       (with AO_CREAT: refuse a name that exists)
+  AO_MODE = 0x4000     (bits 32 to 63 are the mode of a new file)
+  ```
 
-   The peer's structs are the generic kernel's: `STAT_*` and `epoll_event` as on aarch64, the `O_*`
-   flags as on x86_64 (aarch64's `O_DIRECTORY` is `O_DIRECT` here), and `struct sigaction` has no
-   restorer, so its mask is the third word, at +16.
+- **A new file's mode** goes through `sys_open_mode(name, namelen, flags, mode)` or `file_open(path, O_CREAT | .., mode)`.
+  There is no umask. ext2 and ZFS keep the mode; FAT and exFAT have none.
+- **To append**, use `file_append_locked(path, buf, len)`, as on every target. ⚠ `AO_APPEND` needs agnos 1.58.0: an older
+  kernel writes from the start of the file and answers the full count. On such a kernel only one process may append to a file
+  on FAT or exFAT, and at most up to 4096 bytes, then the call answers -27.
 
-Same trap on the other side: `var SYS_FOO = <x86 number>` in your own source SHADOWS the
-stdlib's arch-aware definition (last definition wins), so it is right on x86 and wrong
-everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
+**Waiting.** `fd_wait_ready(fd, want_write, ms)` waits for one fd: a socket, a channel's end, a signalfd, a timerfd, and from
+agnos 1.58.0 a pipe's end. It answers -9 for a file and the console, whose reads block, and -38 on a kernel before 1.57.18.
+For several, make an epoll set: `sys_epoll_set(epfd, target, events)` adds a target and
+`sys_epoll_wait(epfd, events, max, timeout)` waits. A target is an fd of the kinds above, `EP_TCP | id` for a TCP connection
+(the kernel's id, not the fd that `tcp_socket` gives), or `EP_KEYS` for the keyboard (1.58.0). Three things differ from
+Linux: a record holds the target and not a value of yours, `sys_epoll_ctl`'s operation 2 clears every watch, and a program
+makes a new set after `sys_fork`. The console's fd cannot be watched, because its line is put together by the read that asks
+for it. Watch the keys, and ask for the line without waiting:
 
-### Capabilities and Limitations
+```
+sys_epoll_set(ep, EP_KEYS, EPOLLIN);            # -1 on a kernel before 1.58.0
+var n = sys_epoll_wait(ep, &recs, 8, 0 - 1);    # a record's target is EP_KEYS when a key was pressed
+var got = sys_read_nb(0, &line, 128);           # the line's length once Enter was pressed, -2 or -3 before
+```
 
-**Works on agnos**:
-- Syscall wrappers (all of #0–#104 and #106–#116; #105 was withdrawn)
-- Heap allocation (bump, 2 MB chunks)
-- File I/O (read, write, open, close, stat, getdents/readdir)
-- Process spawn, wait and capture from disk (`sys_spawn_argv` / #43, WAIT_BLOCK, #62 redirects),
-  and `fork` (#96) — but no execve
-- Arguments and environment variables
-- **Passing an environment to a spawned child** — `sys_spawn_path_env(path, len, env, envlen)`
-  (v6.5.9). The blob is packed `KEY=VALUE\0…`, ≤1024 B, ≤16 entries. ⛔ The kernel treats a
-  garbage `a3`/`a4` as *fallback to the default env*, **never an error**, so a mis-shaped call
-  degrades silently — which is why the named wrapper exists rather than a raw 4-arg `syscall()`.
-- **Local-IPC channels** — the `sys_chan_*` band over #97 (`caps` / `mint` / `send` / `recv` /
-  `close` / `endow`). A channel is minted as a **pair** and has no name, which deletes the
-  unlink-before-bind race class AF_UNIX carries. ⛔ Negotiate on the CAPS mask, do not assume:
-  one bit per *implemented* op, and a merely-reserved op reads 0. ⚠ `sys_chan_endow` returns an
-  **fd, not 0** — the one op in the band that does; the parent passes it to the child as
-  `AGNOS_CHAN=<fd>` in the `sys_spawn_path_env` blob. ⚠ The `sys_chan_` prefix is deliberate:
-  bare `chan_send`/`chan_recv`/`chan_close` are already the in-process MPMC thread channel, and
-  cyrius resolves duplicate fns last-definition-wins.
-- Pipes, epoll, signalfd, timerfd (the event loop primitives). ⭐ v6.6.7: `sys_read` / `sys_write`
-  (and every short raw `syscall`, which cycc now emits with a4 = 0) BLOCK on an empty / full pipe
-  or channel on agnos 1.57.8+ — the kernel reads a4 = r10 as O_NONBLOCK, and it used to be left
-  undefined; `sys_read_nb` / `sys_write_nb` are the non-blocking forms
-- Blocking waits and a real wait status (v6.6.7, agnos 1.57.7): `sys_waitpid_block`, W* per ABI §4.9
-- Threads (6.8.1, agnos 1.58.0): `lib/thread.cyr`, `lib/sync.cyr`, the blocking channel and
-  `lib/thread_local.cyr` as on Linux. The same binary runs on an older kernel, where a thread's body
-  runs inline and nothing blocks: ask `THREADS_CONCURRENT` / `CHAN_BLOCKING`, which hold the kernel's
-  answer. The machine has 48 slots for processes and threads together, a stack is 512 KB
-  (`THREAD_STACK_SIZE`), and `sys_exit` in any thread ends the process
-- Socket reads bounded by a real clock: a timeout is -11 (EAGAIN), per-socket via
-  `sock_set_recv_timeout`; a server bound to 127.0.0.1 listens on loopback only (CYRIUS-2026-0008 —
-  it refuses to start on agnos < 1.57.7 rather than listen on the network)
-- Signals (sigprocmask, kill, pause)
-- Filesystem (mkdir, rmdir, unlink, rename, link on ext2)
-- Networking (sockets, UDP, ICMP; #47–#61). Since 6.6.17 the BSD verbs link too: `sys_socket`
-  (AF_INET + SOCK_STREAM only), `sys_bind`, `sys_listen`, `sys_connect` and `sys_accept4` are built
-  on the same tagged-fd adapter as `lib/net.cyr` (#47 / #56 / #57); `sys_accept4` is
-  non-blocking (-11 when nothing is pending) and every other shape declines -38
-- Framebuffer, blit, keyboard (#38–#42), the GPU-compute band (`sys_gpu_dispatch`..`sys_gpu_blit_bb`, #82–#91) and the #92–#95 tail
-- SIMD, function pointers, inline asm (same as Linux/macOS)
+**Installing a kernel** (1.57.20): `sys_boot_kernel(BKO_INSTALL, fd)` writes the kernel in the open file `fd` to the boot
+partition, reads it back, and answers 0 or the negative of a `BKE_*`. The next boot tries it once, and it becomes the default
+only if it comes up. `sys_boot_kernel(BKO_STATE, 0)` answers `BKS_*` bits: test a bit and never the whole word. With
+`BKS_CAPABLE` clear an install is `-BKE_LOADER`.
 
-**Does NOT work on agnos** (either absent from the surface or stubbed):
-- Process **arguments** to an in-memory `sys_spawn` (elf_addr, elf_size only). From disk,
-  `sys_spawn_argv` (v6.6.7, agnos 1.57.6) passes a real argv — arguments may contain spaces —
-  where the line-form `sys_spawn_path` splits on spaces
-- `dup2`-style redirection in the CURRENT process (`sys_dup` is a stub returning `fd` unchanged).
-  A CHILD's fds are redirected at spawn time instead (`sys_exec_redirect`, #62), which is how
-  `run_capture` / `exec_capture` capture stdout since 6.6.8
-- `getppid` (no getppid in the surface; returns 0)
-- `getuid` (always 0 / root)
-- `chmod` (no permission model; `sys_chmod` is a no-op stub returning 0)
-- Dynamic linking (`dlopen`, auxv machinery), only static binaries
-- Socket options: `sys_setsockopt` is a -38 decline stub (6.6.16), and `sock_set_nodelay`
-  declines -38 (6.7.9: agnos has no TCP options); deadlines go through
-  `sock_set_recv_timeout` / `sock_set_send_timeout`
-- `sys_ppoll`, `sys_ioctl` and `sys_fstatat` link but decline -38 (6.7.9 — no agnos number is
-  minted for them), so portable source that names them compiles without an `#ifdef`
-- `fstat` by fd and `access(2)`: agnos has neither, so `sys_fstat` and `sys_access` link and
-  decline -38 for every fd, path and mode (they answered -1 — EPERM — through 6.7.19; 6.7.20's
-  a5). A caller testing `< 0` / `!= 0` reads "absent" either way; stat a PATH with `sys_stat` /
-  `sys_lstat` (`tests/tcyr/crossos/agnos_unrouted_stubs_answer_enosys.tcyr`)
-- The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
-  run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
+```
+var st = sys_boot_kernel(BKO_STATE, 0);
+if (st >= 0 && (st & BKS_CAPABLE) != 0) {
+    var r = sys_boot_kernel(BKO_INSTALL, fd);       # 0, or e.g. 0 - BKE_SPACE
+}
+```
 
-The agnos syscall surface is **append-only, currently #0–#104 + #106–#120 (#109–#111 since agnos 1.57.13, #112–#115 since 1.57.18, #116 since 1.57.20, #117–#120 since 1.58.0; #105 withdrawn)**. The
-re-freeze rule (§5) names the agnos **kernel dispatch** — `agnos/kernel/core/syscall.cyr` —
-as canonical: any number / signature / struct-layout change there must land in this guide and
-`lib/syscalls_x86_64_agnos.cyr` in the same change. `agnos/docs/development/agnos-userland-abi.md`
-is a *secondary* reference and where it disagrees with the kernel, the doc is the bug. Follow-up arcs are tracked in
-`docs/development/issues/`; the spawn-argv gap's original filing
-("2026-06-03-agnos-followup-after-boot.md") has since moved to `issues/archived/`.
+### What works, and what does not
+
+- **Processes** are started from disk: `run`, `spawn`, `wait_pid`, `exec_vec`, `exec_capture`, `exec_env`, `exec_cmd` and
+  `exec_feed` of `lib/process.cyr`. The program's name is an absolute path, for there is no search of `PATH` and no shell:
+  `path_which(name)` looks a bare name up. There is a `sys_fork` and no execve. `sys_dup` answers its fd unchanged, so a
+  program cannot redirect itself: a child is redirected when it is started (`sys_exec_redirect`).
+- **A child's environment** goes through `sys_spawn_path_env(path, len, env, envlen)`: `KEY=VALUE\0..`, at most 1024 bytes
+  and 16 entries. ⛔ The kernel takes one that is wrong for *use the default*, and says nothing.
+- **Channels** (#97): `sys_chan_mint` makes a pair of ends, `sys_chan_send`, `sys_chan_recv` and `sys_chan_close` use one,
+  and `sys_chan_endow(fd)` hands one to the next child; it answers the fd and not 0. Ask `sys_chan_caps` which operations the
+  kernel has. They are not the thread channels `chan_send` and `chan_recv`.
+- **Threads** (1.58.0) work as on Linux. On an older kernel a thread's body runs inside `thread_create`, and nothing blocks:
+  `THREADS_CONCURRENT` and `CHAN_BLOCKING` say which it is. The machine has 48 places for processes and threads together, a
+  stack is 512 KB (`THREAD_STACK_SIZE`), and `sys_exit` in any thread ends the process.
+- **Sockets**: use `lib/net.cyr`. A server on 127.0.0.1 is reachable from the machine alone, and does not start on a kernel
+  before 1.57.7. There are no TCP options: `sys_setsockopt` and `sock_set_nodelay` answer -38. The time limits work:
+  `sock_set_recv_timeout`, `sock_set_send_timeout`. `sys_socket` takes TCP over IPv4 alone, and `sys_accept4` does not wait:
+  -11 when nobody is there.
+- **Reads and writes** of an empty or a full pipe wait, as on Linux; `sys_read_nb` and `sys_write_nb` do not.
+- **What agnos has no call for** answers -38: `sys_fstat`, `sys_access`, `sys_fchdir`, `sys_ftruncate`, `sys_fcntl`,
+  `sys_ioctl`, `sys_ppoll`, the `*at` family. Ask a path with `sys_stat`. `sys_chmod` does nothing and answers 0,
+  `sys_getuid` is 0, and `getppid()` of `lib/process.cyr` is 0.
+- Programs are static: there is no `dlopen`.
+- **The `cyrius` CLI** answers `version` and `help` there, for its other verbs start the compiler with an execve. Use `cycc`
+  itself. It reads its options and its environment as everywhere.
 
 ## Targeting riscv64 Linux
 
-`cyrius build --riscv64` compiles a program for 64-bit RISC-V Linux on x86_64 Linux (6.8.2). The x86_64 Linux release has
-the compiler for it, `cycc_riscv64`. A riscv64 machine has a release of its own (6.8.4, below), and a program for a machine
-without Linux is [a riscv64 kernel image](#a-riscv64-kernel-image-684).
+`cyrius build --riscv64` compiles a program for 64-bit RISC-V Linux on x86_64 Linux. A riscv64 machine has a release of its
+own (below), and a program for a machine without Linux is [a riscv64 kernel image](#a-riscv64-kernel-image-684).
 
 ```sh
 cyrius build --riscv64 src/main.cyr build/myapp     # copy build/myapp to the riscv64 machine and run it there
@@ -11043,15 +8352,16 @@ cyrius run --riscv64 src/main.cyr one two           # build it and run it here, 
 cyrius test --riscv64                               # every test of the project, the same way
 ```
 
-`build` needs no emulator. The verbs that run a program (`run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`) start it
-with `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there, from the package `qemu-user`. Without one they fail and say so:
+`build` needs no emulator. The verbs that run a program (`run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`) start
+it with `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there, from the package `qemu-user`. Without one they fail and say
+so:
 
 ```text
 error: --riscv64 runs the program under qemu-riscv64, and it is not installed (package qemu-user)
 ```
 
-What every other verb does with a target is the table in *Cross-Building for Windows*, above. The Windows, macOS and aarch64
-Linux CLIs have no compiler for riscv64 and refuse `--riscv64` by name.
+What every other verb does with a target is the table in [Choosing a Target](#choosing-a-target). The Windows, macOS and
+aarch64 Linux CLIs have no compiler for riscv64 and refuse `--riscv64` by name.
 
 This program prints `riscv64` and `1.750` under `cyrius run --riscv64`, and `another architecture` and `1.750` without the
 option:
@@ -11085,7 +8395,7 @@ x86_64.
 
 **What is different there.** The language and the standard library are the ones this guide describes, and float and vector
 arithmetic gives x86_64's bits, a NaN's too. Where the guide says "on every target", it means the targets a release ships,
-and riscv64 is one since 6.8.2. These are the exceptions:
+and riscv64 is one. These are the exceptions:
 
 | A program with | on riscv64 |
 |---|---|
@@ -11095,9 +8405,9 @@ and riscv64 is one since 6.8.2. These are the exceptions:
 | one of those five, with the include | the last bit can differ from x86_64's, which computes them on its x87 unit; riscv64 gives aarch64's bits. Both are within 1 ulp. `_f64_exp_polyfill` and its four kin give the same bits on every target ([Math Builtins](#math-builtins)) |
 | `lib/dynlib.cyr`, `lib/fdlopen.cyr`, the libssl backend of `lib/tls.cyr` | decline at run time, as on aarch64: they are for x86_64 Linux. The native TLS of `lib/tls.cyr` works |
 
-In code of your own, an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above). A raw system-call
-number is x86_64's, or 1000 more than riscv64's own (rule 8 of the rules above). And a division by zero does not stop the
-program: `a / 0` is 0, as on aarch64.
+In code of your own, an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above). A raw system call
+number is x86_64's, or 1000 more than riscv64's own ([rule 8](#raw-system-call-numbers)). And a division by zero does not
+stop the program: `a / 0` is 0, as on aarch64.
 
 **On a riscv64 machine** (6.8.4) the release installs as on any other Linux, and `cyrius` works with no option:
 
@@ -11109,94 +8419,27 @@ cyrius build src/main.cyr build/hello      # a riscv64 program
 ./build/hello
 ```
 
-The archive, `cyrius-<version>-riscv64-linux.tar.gz`, has every program the aarch64 one has. The installer needs `curl` and one
-of `sha256sum`, `shasum` and `gsha256sum`; a git dependency of a project needs `git`. The first release for riscv64 is 6.8.4,
-and `install.sh` refuses an older one by name.
+The installer needs `curl` and one of `sha256sum`, `shasum` and `gsha256sum`; a git dependency of a project needs `git`. The
+first release for riscv64 is 6.8.4, and `install.sh` refuses an older one by name.
 
-`--riscv64` changes nothing there. `--target=cx` and riscv64's own two bare-metal targets build there too; `--aarch64`, `--win`,
-`--agnos` and the x86_64 and aarch64 bare-metal targets are refused by name, for the compiler writes riscv64 alone. In a
-cyrius checkout of its own version the installed compiler rebuilds itself byte for byte. The command, and what a checkout
-cannot do on that machine, are under [Building](#building).
+`--riscv64` changes nothing there. `--target=cx` and riscv64's own two bare-metal targets build there too; `--aarch64`,
+`--win`, `--agnos` and the x86_64 and aarch64 bare-metal targets are refused by name, for the compiler writes riscv64 alone.
+In a cyrius checkout of its own version the installed compiler rebuilds itself byte for byte. The command, and what a
+checkout cannot do on that machine, are under [Building](#building).
 
-In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
-or a `dyn`. Through 6.8.3 no release ran on a riscv64 machine, and the compiler refused `kernel;`.
+## Position-Independent Executables (PIE)
 
-## Position-Independent Executables (PIE) (v6.1.6)
-
-A position-independent executable (PIE) uses RIP-relative code and relocatable
-base addresses, allowing the kernel to load it at a random address under ASLR
-(Address Space Layout Randomization). Cyrius supports PIE on x86_64 (v6.1.6),
-aarch64 (v6.1.8) and riscv64 (6.8.1), producing ET_DYN binaries with `p_vaddr=0` and
-base-relative entry points. The full tcyr test corpus runs correctly as
-ASLR-loaded PIE binaries on x86_64 and aarch64.
-
-Enable PIE via the `--pie` flag or `CYRIUS_PIE=1` environment variable (`--pie` sets
-`CYRIUS_PIE=1` in the compiler's environment; ⚠ before v6.6.5 the CLI refused the flag as
-`unknown flag '--pie'` and only the environment variable worked):
+The kernel may load a position-independent executable at a random address (ASLR). `--pie` makes one on x86_64, aarch64 and
+riscv64 Linux:
 
 ```sh
-cyrius build --pie src/main.cyr build/myapp       # x86_64; with --aarch64 or --riscv64, that target
-# or
+cyrius build --pie src/main.cyr build/myapp       # with --aarch64 or --riscv64, that target
 CYRIUS_PIE=1 cyrius build src/main.cyr build/myapp
 ```
 
-PIE is a Linux ELF mode. The Windows CLI refuses `--pie` by name — `error: --pie is not available
-from the Windows CLI: cycc.exe emits PE only, which has no --pie mode …`, rc 1, nothing written —
-since 6.7.12; before, cycc.exe ignored it and wrote the same image as a plain build. (`cycc.exe`
-run directly reads `--pie` and `CYRIUS_PIE=1` as `cycc` does since 6.7.21: with
-`CYRIUS_TARGET_WIN=0` it writes `cycc`'s ET_DYN.) Beside a PE output — `CYRIUS_TARGET_WIN=1` or
-`CYRIUS_TARGET_EFI=1` on `cycc`, or `cycc.exe`'s default — both compilers refuse it before the
-compile since 6.7.21 (a39): rc 1, no output, `error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two
-emit targets (PIE names an ELF output; a PE has no position-independent mode); set one` (the PE it
-wrote faulted at load; a PE is relocated through its `.reloc` section instead). On macOS
-(6.7.13, decision D43) the arm64 CLI accepts `--pie` as already met: every arm64 Mach-O cycc writes
-is position-independent (`MH_PIE` set, mach_header flags `0x00200084`), so the image is the plain
-build's. The x86_64 macOS CLI refuses it by name, rc 1, nothing written — `error: --pie is not
-available from the macOS x86_64 CLI: its cycc writes a fixed-address Mach-O (no MH_PIE mode)`.
-Through 6.7.12 both Macs passed `CYRIUS_PIE=1` to a compiler that reads none and said OK at rc 0.
-The x86_64 macOS compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO=1 cycc` does
-since 6.7.21 — rip-relative code in the same fixed-address image (no `MH_PIE`) — and so the other
-knobs that shape `cycc`'s code: `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, the `CYRIUS_REGALLOC_*`
-knobs and `CYRIUS_IR` with its passes (through 6.7.20 it read none of them). The arm64 macOS
-compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO_ARM=1 cycc_aarch64` does
-since 6.7.21 — the image is the plain build's, already position-independent.
-
-Non-PIE output is **byte-identical** across all corpus inputs — the feature
-is fully opt-in and inert when disabled (v6.1.5 vs v6.1.6 differential = zero
-drift across 338 corpus programs).
-
-### Architecture & Code Generation
-
-On **x86_64**, PIE uses `lea [rip+disp32]` for address calculations and rel32
-call-site fixups. The machinery reuses ~80% of the proven shared-object codegen
-path (`_IS_OBJ` in `src/backend/x86/emit.cyr`); only the ELF wrapper differs
-(ET_DYN + p_vaddr=0 instead of ET_EXEC). The resulting `.text` has **zero
-absolute `movabs`** instructions — all globals, strings, function pointers, and
-function calls resolve via RIP-relative offsets that adjust correctly at each ASLR load.
-
-On **aarch64** an address is an `adrp`+`add` pair, relative to the program counter.
-A program has it without `--pie` too since 6.8.7, so its code is the same either way;
-a `kernel;` image without `--pie` keeps the linked address, in three words
-(`movz`/`movk`/`movk`). The machinery is inherited from the
-byte-proven Mach-O PC-relative code (`FIXUP_ADRP_ADD` and `FIXUP_ADRP_LDR`),
-but the base computation is generalized: where Mach-O hardcoded `0x100004000`,
-ELF PIE uses `_entry_base(S)` (the load-bias-relative instruction VA), making
-the page-aligned base cancel in the adrp page-diff. The result is load-bias
-correct and ASLR-safe on every load.
-
-On **riscv64** the code is the same with and without `--pie`: every address is an `auipc` pair, relative
-to the program counter, so the two files differ in their headers alone.
-
-### Capabilities & Patterns
-
-PIE binaries safely handle:
-- Global variable access and address-taken globals (`&var`)
-- Function pointers, callbacks, and indirect dispatch (`fncallN`)
-- Interface/trait method dispatch via vtables stored in globals
-- Address-valued global initializers (`var gp = &foo;`)
-- Static string literals and global arrays
-
-Example:
+The file is an ET_DYN whose addresses begin at 0. No address in its code is absolute, so globals, strings, fn pointers and
+calls work wherever it is loaded: `lea [rip+disp32]` on x86_64, an `adrp` pair on aarch64, an `auipc` pair on riscv64. On
+aarch64 and riscv64 the code is the same without `--pie`, and the two files differ in their headers alone.
 
 ```cyrius
 var global_int = 42;
@@ -11206,66 +8449,37 @@ fn fn_target() { return 1; }
 
 fn main() {
     global_ptr = &fn_target;
-    var x = global_int;    # a global read: RIP-relative under an ASLR load
-    var r = callptr(global_ptr);   # an indirect call at the randomized base
-    return x + r - 1;      # 42 — correct under any ASLR offset
+    var x = global_int;
+    var r = callptr(global_ptr);
+    return x + r - 1;      # 42 at any address
 }
 syscall(60, main());
 ```
 
-### Relationship to `shared` & Object Mode
-
-PIE reuses the `_IS_OBJ` codegen gate, which gates both shared-object emission
-(`kmode==2`) and PIE (`_pie_mode`). The distinction is:
-- **Shared-object mode** (`shared;`): emits an ET_DYN `.so` whose exported fns are in `.dynsym`, loaded with
-  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld`,
-  `ld.lld` or, for several cyrius modules, `cyrld`). In the `.o` a fn the source names is a GLOBAL symbol, a `private`
-  one too unless another file of the unit has a fn of that name; what the compiler makes for the unit is LOCAL (6.8.5):
-  a closure's fn, the stop of a closure or a Future that gets no memory, the helpers a derive writes once per unit. So
-  modules that are linked together may each have closures, `async fn`s and derived codecs; a fn's name is defined in
-  one of them. A generic that has no i64 instance is the weak symbol `g<T>`, which no caller can name (*Generic
-  Functions*)
-- **PIE mode** (`--pie`): emits standalone ET_DYN executables that fix up all relocations internally
-
-For `.so` emission, v6.1.9 additionally migrates from SysV `.hash` to `.gnu.hash`
-(the loader's O(1) Bloom-filter path), improving symbol resolution speed in
-dlopen'd libraries.
-
-### Kernel PIE (v6.1.7)
-
-On x86_64 the `kernel; --pie` form produces an ET_DYN kernel with RIP-relative `.text`
-and base-relative `e_entry` (`0xA8`), allowing a KASLR boot loader (AGNOS
-gnoboot) to slide the kernel to a random address. The kernel-PIE ELF wrapper
-is structurally validated (ET_DYN header, zero absolute `movabs`, RIP-relative
-code); non-PIE kernels remain **byte-identical to v6.1.6**. Live boot at a slid
-base awaits an AGNOS `--pie` harness (AGNOS is not yet pulling on it).
-An aarch64 or riscv64 kernel image stays ET_EXEC under `--pie`. riscv64's is the
-same file with and without it, for no address in its code is absolute
-([A riscv64 kernel image](#a-riscv64-kernel-image-684)).
-
-### Limitations & Non-Support
-
-- PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8, riscv64 6.8.1)
-- Kernel PIE (x86_64) is structurally complete but awaits AGNOS boot harness integration
-- Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target: a
-  `shared;` object's code is already position-independent (the same RIP-relative codegen)
-- Non-PIE output is always available and carries no performance cost
+- **Without `--pie`** a program has a fixed address. That costs nothing and gains nothing in speed.
+- **On Windows** `--pie` is refused by name: a PE moves by its own table. **On macOS** every arm64 program is
+  position-independent already, so `--pie` changes nothing there; the x86_64 CLI refuses it.
+- **`shared;`** makes a library for `dlopen`, an ET_DYN too, whose fns are in its symbol table (found through `.gnu.hash`).
+  Its code is position-independent without an option.
+- **`object;`** makes a relocatable `.o` for `ld`, `ld.lld` or, for several cyrius modules, `cyrld`. A fn that the source
+  names is a global symbol in it, a `private` one too unless another file of the unit has a fn of that name. What the
+  compiler makes for the unit is local, so modules that are linked together may each have closures, `async fn`s and derived
+  codecs. A generic that has no i64 instance is the weak symbol `g<T>` ([Generic Functions](#generic-functions)).
+- **A kernel image**: on x86_64 `kernel;` with `--pie` gives an ET_DYN whose entry is 0xA8, for a boot loader that moves the
+  kernel. On aarch64 and riscv64 it stays an ET_EXEC with its address.
 
 ## TypeScript / TSX → JavaScript (`cycc --emit-js`)
 
-The `--emit-js` flag (v6.1.11+) emits browser-runnable JavaScript from TypeScript
-and TSX source, stripping types and lowering JSX to hyperscript calls. Single-file
-emission; no bundler. Run directly via `cycc --emit-js <file.tsx>` or surface
-through the CLI: `cyrius build --target=js <in.tsx> <out.js>`.
+The compiler turns a TypeScript or TSX file into JavaScript that a browser runs: it takes the types out and turns JSX into
+calls. It does one file at a time. It does not check types and does not bundle.
 
 ```sh
-# Direct invocation
-cycc --emit-js app.tsx                  # JS → stdout
-
-# Via the build CLI
-cyrius build --target=js app.tsx app.js # every POSIX host; refused BY NAME on Windows (6.7.15)
-cyrius check --target=js app.tsx        # the same front end's verdict, no file written (6.8.2)
+cyrius build --target=js app.tsx app.js
+cyrius check --target=js app.tsx        # the same verdict, and no file
+cycc --emit-js app.tsx                  # the compiler alone: the JavaScript on stdout
 ```
+
+`cyrius build --target=js` works on Linux and macOS. On Windows it is refused; run `cycc.exe --emit-js app.tsx > app.js`.
 
 ### Type Stripping
 
@@ -11289,10 +8503,10 @@ function process(c: Config, f: Handler<number>): number {
 ```javascript
 // Emitted JavaScript
 function process(c, f) {
-    const x = c.port;
-    const y = f(x);
-    const z = y.toString();
-    return z.length;
+  const x = c.port;
+  const y = f(x);
+  const z = y.toString();
+  return z.length;
 }
 ```
 
@@ -11313,7 +8527,7 @@ optional chaining, the assignments `??=`, `||=`, `&&=`, and import attributes.
 
 ### Enums
 
-An enum is written as the object TypeScript builds (since 6.8.4):
+An enum is written as the object TypeScript builds:
 
 ```typescript
 // Input TypeScript
@@ -11344,8 +8558,7 @@ var Mode;
 
 ### Parameter Properties
 
-A constructor's parameter with `public`, `private`, `protected`, `readonly` or `override` declares a field and sets it
-(since 6.8.4):
+A constructor's parameter with `public`, `private`, `protected`, `readonly` or `override` declares a field and sets it:
 
 ```typescript
 // Input TypeScript
@@ -11421,8 +8634,8 @@ $ printf '%s\n' 'let a;' '@dec class C {}' | cycc --emit-js
 error: --emit-js: line 2: a decorator is not supported; nothing written
 ```
 
-Anything else the front end does not read is refused by the token it stops at: `cannot parse ','
-here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
+Anything else the front end does not read is refused by the token it stops at: `cannot parse ',' here`,
+`expected ';' before 'x'`. These are valid TypeScript, and not read yet:
 
 - the comma operator (`a = 1, b = 2;`, also in `for (…; …; i++, j--)`), two variables in a `for`'s first
   clause, an empty place in an array literal (`[1, , 2]`), a default in an assignment's object pattern
@@ -11435,8 +8648,7 @@ here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
 - type arguments on a JSX tag (`<List<T> />`)
 - a constraint on an inferred type (`A extends (infer U extends string)[] ? U : never`)
 
-A few of them, and `f<T> / b` alone, end in the lexer, which names the line and a number (`line 1: ts lex error, code
-11`).
+A few of them, and `f<T> / b` alone, end in the lexer, which names the line and a number (`line 1: ts lex error, code 11`).
 
 Also refused by the token, for no JavaScript engine would load them: a reserved word as a variable's name
 (`function f(delete)`, and in a class `static`, `let` and the others strict code reserves), a value given to what holds
@@ -11444,14 +8656,9 @@ none (`f() = 1`, `f()++`), a rest parameter that is not the last, `-a ** b`, and
 operand has to stand (`a || () => {}`, `() => {} as T`; put it in parentheses). The emitter does not look for every
 such error: `let a, a;` and `get a(b) {}` are written as they stand.
 
-Before 6.8.4 the emitter left out what it had no text for and exited 0: `static foo() {}` came out
-as `foo() {}`, a getter as a method, `class D extends B` with no base, an enum as nothing. Pinned by
-`tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
-
 ### JSX Lowering
 
-JSX syntax is lowered to hyperscript pragma calls. The pragma defaults to `h`
-and is configurable via the `CYRIUS_JSX_PRAGMA` environment variable.
+A JSX element becomes a call of a function, `h` unless the environment variable `CYRIUS_JSX_PRAGMA` names another.
 
 ```typescript
 // Input TSX
@@ -11467,27 +8674,25 @@ function NoteRow({ id, body }: Note): JSX.Element {
 ```javascript
 // Emitted JavaScript (default pragma `h`)
 function NoteRow({ id, body }) {
-    return h("li", { className: "note", "data-id": id }, h("span", null, body));
+  return (h("li", { className: "note", "data-id": id }, h("span", null, body)));
 }
 ```
 
 Tag lowering follows TypeScript: a name that begins with a–z or holds a `-` is an element's, a string
 (`<div />` → `"div"`, `<my-tag />` → `"my-tag"`), and so is `<svg:a />`; any other name is a value
 (`<MyComp />` → `h(MyComp, null)`), and so are a member and `this`, whatever they begin with
-(`<menu.Item />` → `h(menu.Item, null)`; a string before 6.8.4).
+(`<menu.Item />` → `h(menu.Item, null)`).
 
-Attributes become object keys — valid JS identifiers bare, others quoted (`className` bare, `data-id`
-quoted). `{expr}` values inlined, spreads
-(`{...obj}`) passed through; an attribute's value may be an element (`icon=<b />`). `{expr}` children
-inlined, `{...list}` spread. Self-closing handled.
+Attributes become the keys of an object, in quotes where the name is no identifier (`className`, `"data-id"`). A value
+`{expr}` and a spread `{...obj}` are written as they stand, and a value may be an element (`icon=<b />`). A child `{expr}` is
+an argument, and `{...list}` is spread.
 
 A fragment is a call whose tag and props are null: `<>a<b/></>` is `h(null, null, "a", h("b", null))`. With the
-built-in `h` that is a `DocumentFragment` (since 6.8.5): its children, and no element around them. Appended, it
+built-in `h` that is a `DocumentFragment`: its children, and no element around them. Appended, it
 moves its children into the parent and is empty then, so a second append adds nothing; and it has no `remove()`,
 `replaceWith()` or `setAttribute()`. A page that wants to move or take out what it shows writes an element there.
-Before 6.8.5 a fragment was an element named `<null>`, which stood between `ul` and `li`. See CHANGELOG [6.8.5].
 
-Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
+Text follows JSX's own rule, so it shows what the source shows:
 
 | Source | Child |
 |---|---|
@@ -11497,16 +8702,11 @@ Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
 | `&foo;` | the file is refused: ``the character reference `&foo;` is not supported`` |
 
 An attribute's string has the same character references. It has no escapes (`title="a\n"` holds a
-backslash) and may hold a line break. A `&` that begins no reference is itself. Before 6.8.4 both ends of
-every text were trimmed (`Hi {name}` read "HiAnn"), the lines of a text kept their indentation, and a
-reference was written as its source, at exit 0. See CHANGELOG [6.8.4].
+backslash) and may hold a line break. A `&` that begins no reference is itself.
 
 ### Standalone Hyperscript Runtime
 
-When JSX is present and using the default `h` pragma, the emitter prepends
-a ~12-line standalone `h` function so the output runs in a browser with zero
-dependencies. A custom `CYRIUS_JSX_PRAGMA` suppresses the prelude (consumer
-brings the runtime):
+A file with JSX gets this `h` in front of its own code, so the output runs in a browser as it is:
 
 ```javascript
 function h(t, p, ...c) {
@@ -11525,20 +8725,17 @@ function h(t, p, ...c) {
 }
 ```
 
-Custom pragma (e.g., `React.createElement`):
+With another function it is left out, and the module imports its own:
 
 ```sh
 CYRIUS_JSX_PRAGMA=React.createElement cycc --emit-js app.tsx
-# Prelude is suppressed; consumer imports React
 ```
 
-The pragma is used whole, up to 255 bytes (a longer value is ignored with a warning naming
-the variable, as for every `CYRIUS_*` knob). Before 6.7.20 it was cut at 63 bytes, and the
-JSX called the cut name. See CHANGELOG [6.7.20].
+The name may have up to 255 bytes. A longer one is ignored, with a warning.
 
 ### ESM Import/Export Pass-Through
 
-Named imports and exports pass through verbatim; type-only names are pruned:
+Imports and exports are written as they stand, without the names of types:
 
 ```typescript
 // Input
@@ -11554,16 +8751,10 @@ export { renderNote, printNote };
 import { setup } from "./util";
 ```
 
-`export type` declarations and `import type` statements are dropped entirely
-since they have no runtime meaning. Every interface and type alias the module declares is
-pruned, however many there are — before 6.7.20 only the first 512 were recorded, so a 513th
-named in `export { … }` reached the JS and the module failed to load. See CHANGELOG [6.7.20].
-A specifier marked `type` is dropped alone: `import { type Config, setup }` gives
-`import { setup }`, and a list of nothing else gives `import "./config";`. `{ type }`,
-`{ type as q }` and `{ type as as }` name a value called `type`. Before 6.8.4 the `type` was
-dropped and the name kept.
-Import attributes (`with { type: "json" }`) stay, on an import and on a re-export (`export { a }
-from "m" with { … }`, since 6.8.4).
+`export type` and `import type` are dropped whole. A specifier marked `type` is dropped alone:
+`import { type Config, setup }` gives `import { setup }`, and a list of nothing else gives `import "./config";`. `{ type }`,
+`{ type as q }` and `{ type as as }` name a value called `type`. Import attributes (`with { type: "json" }`) stay, on an
+import and on a re-export (`export { a } from "m" with { … }`).
 
 A name the file knows only as a type — an interface, an alias, a namespace of types, or a name
 imported with `type` — is dropped from `export { … }` and from `export default` too. An import that
@@ -11585,32 +8776,12 @@ import { delete as remove } from "./store.js";
 Such a word may also name a function, a class, a parameter, a type or an interface. Where a line
 break follows it, it is the name and not the keyword (`type` + line break + `from = 1` is two
 statements), as in TypeScript. A reserved word binds nothing: `import { delete }` with no `as` is
-refused. Before 6.8.4 the emitter wrote nothing where the name was, at exit 0: `p.finally(1)` came
-out as `p.(1)`. Pinned by `tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
+refused.
 
-### String / Template Literals
+### Literals and Layout
 
-String literals (single/double/backtick), number literals, and regex are
-re-emitted verbatim. Template literals preserve interpolations:
-
-```typescript
-const msg = `Hello, ${name}!`;
-const pattern = /foo(bar|baz)/g;
-```
-
-```javascript
-const msg = `Hello, ${name}!`;
-const pattern = /foo(bar|baz)/g;
-```
-
-Template literal `${}` expressions are recursively emitted, preserving nesting.
-
-### Indented Output
-
-(v6.1.12+) Structural indentation (2 spaces per level) is applied to block
-bodies (class, function, switch, control flow). Indentation is applied only
-at structural newlines, never inside verbatim strings or template content,
-so template literals carrying their own newlines are never re-indented:
+Strings, numbers and regular expressions are written as they stand. A template keeps its text, line breaks included, and what
+stands in its `${}` is written as any expression is. Everything else is indented by two spaces for each level:
 
 ```javascript
 function outer() {
@@ -11629,113 +8800,57 @@ unchanged`;
 }
 ```
 
-### Validation
+### How far to trust it
 
-The emitter keeps a walk-verification gate from v6.1.10: it exits non-zero
-if any node is reached twice (indicating a corrupted AST) or a list entry
-is out of range. Since 6.8.4 it also takes the source's tokens one by one as it writes them,
-and refuses the file at the first one that is neither a type's nor written (see *What Is
-Refused*). That check does not see what is written in another form than the source has: the text of
-enums, parameter properties and JSX. It is held by fixtures, whose JavaScript is compared byte for byte
-(`tests/gates/toolchain/emit_js_rows.sh`) and run (`emit_js_runs_under_node.sh`, which needs node).
+The emitter takes the source's tokens one by one as it writes, and refuses the file at the first one that is neither a type's
+nor written. So nothing is left out in silence. What it writes in another form than the source has, enums, parameter
+properties and JSX, that check does not see: tests compare that JavaScript byte for byte, and run it. There are no source
+maps.
 
 ### Size Limits
 
-The JavaScript is built in the compiler's output buffer (1 GiB) and written whole. Output that
-would pass the buffer is refused by name — `error: --emit-js: output exceeds 1073741824 bytes;
-nothing written`, exit 1, nothing on stdout. Before 6.7.20 the emitter stopped storing at
-2 MiB and exited 0, so a module of more than 2,097,152 bytes of JS came out cut.
+Each is refused by name, exit code 1, nothing on stdout:
 
-The source `--emit-js` reads is at most 16,777,215 bytes: the emitter decodes each token's span
-(a 24-bit offset and a 24-bit length), so a longer source is refused by name — `error:
---emit-js: the source is N bytes, over the 16777215 that 24-bit token spans address; nothing
-written`, exit 1. Before 6.7.20 a span past 16 MiB wrapped: text came from the wrong offset and a
-plain function read as `async`, at exit 0. `--lex-ts` and `--parse-ts` decode no span and keep
-the 24 MiB source cap. See CHANGELOG [6.7.20].
+- the source: 16,777,215 bytes;
+- its tokens: 262,143 (`ts lex error, code 2`); names, literals, operators and the like: 87,381
+  (`a file with more syntax than the front end's tables hold is not supported`);
+- nesting: about 8,000 elements of JSX in one another (`ts lex error, code 21`), some 8,000 brackets or 2,500 templates
+  (`syntax nested this deep is not supported`);
+- the JavaScript: 1 GiB.
 
-A file has at most 262,143 tokens (`line N: ts lex error, code 2`), and 87,381 names, literals, operators and other
-nodes, 131,072 places in lists and 8,192 items in the lists open at one time (`line N: a file with more syntax than the
-front end's tables hold is not supported`). Before 6.8.4 the tokens past the first cap were left out, and a file whose
-statement ended there was written without the rest, exit 0. What is nested has a bound too: about 8,000 elements of JSX
-in one another (`line N: ts lex error, code 21`), and otherwise what 7 MB of stack hold, on x86_64 some 8,000 brackets
-or 2,500 templates (`line N: syntax nested this deep is not supported`); it was a crash. Pinned by
-`tests/gates/toolchain/emit_js_size_caps.sh`.
+### Which compilers have it
 
-### Platform & Build Support
-
-`cycc --lex-ts`, `--parse-ts` and `--emit-js` run the TypeScript front end on **every
-compiler** — x86_64 and aarch64 Linux, both macOS compilers, Windows `cycc.exe`, the
-`cycc_aarch64` / `cycc_win` cross compilers and `cycc_riscv64` (6.8.1) — with the same exit codes, diagnostics and JS
-bytes as x86_64 Linux (6.7.15). Each reads stdin, or the file named after the flag
-(`cycc --emit-js app.tsx`; on Windows a quoted path and a non-ASCII name work, the command
-line split as `CommandLineToArgvW` splits it). `ts_test_runner` therefore works on every
-POSIX install. The cx compiler (`cycc_cx`) has no TS front end.
-
-The compilers that run on Linux (`cycc`, `cycc_aarch64`, the aarch64 native `cycc`, `cycc_riscv64`, the
-Linux-hosted `cycc_win` and `cycc_cx`) read their flags and that path whole: a command line of up
-to 2,097,151 bytes is read in full, and a longer one is refused by name (`error: the command line
-is longer than 2097151 bytes`, exit 1), never scanned cut. Since 6.7.21 they copy it — and read
-their `CYRIUS_*` knobs and their `CYRIUS_HOME` / `HOME` — off the process's initial stack through
-the same `_args_sp0` anchor a program's landing stores (see *Example: Cross-Platform Argument
-Parsing*), so a compiler in a chroot without `/proc`, or with no free descriptor, still sees them:
-there it read none (`cycc --version` compiled stdin into an ELF, `CYRIUS_PIE=1` and the CLI's
-`--win` were ignored, and no stdlib include resolved). Only the seed's first compiler, which cybs
-builds without the landing store, reads `/proc/self/cmdline` and `/proc/self/environ`.
-Before 6.7.16 they read its first 255 bytes, so a path that ended past them was cut and the
-cut name opened (`error: cannot open '<prefix>'` for a file that exists), and a flag past them
-(`--version`, `--syntax-only`, `--allow-undef`, `--pie`) was ignored. Pinned by
-`tests/gates/toolchain/emit_js_per_host_fork.sh` axis 5. See CHANGELOG [6.7.16].
-The macOS compilers, and `cycc_cx` built for agnos, read their flags off the entry stack instead
-(neither system has a `/proc`; see *The cx compiler on agnos*).
-
-`cyrius build --target=js` runs on every POSIX host — arm64 macOS included since 6.7.16, where
-the CLI refused it (rc 1, "runs this host's cycc, not the compiler another target selector
-chose") because its default compiler is `cycc_aarch64`, not `cycc`. On Windows it **refuses by name**:
-`cycc.exe` has `--emit-js`, but the CLI has no Windows spawn that writes the compiler's output
-to a file — run `cycc.exe --emit-js app.tsx > app.js` directly.
-
-> ⛔ Before 6.7.15 every compiler but x86_64 Linux's IGNORED the three flags and compiled the
-> TypeScript as cyrius: `--parse-ts` on `let x: number = 1;` failed with a cyrius parse error,
-> on `var x = 42;` it wrote an ELF to stdout with exit 0, and `ts_test_runner` reported every
-> file as failed. Before v6.6.6 the CLI then renamed that binary over the `.js` and printed
-> `OK`; 6.6.6 refused `--target=js` by name off x86_64 Linux. Pinned by
-> `tests/gates/platform/ts_flags_every_driver.sh` and
-> `tests/gates/toolchain/emit_js_per_host_fork.sh`. See CHANGELOG [6.6.6], [6.7.15].
-
-### Limitations
-
-- Single-file emission; no module bundling or tree-shaking
-- No JSX component props typing validation (TS type-checking is lost)
-- The TS parser is self-hosted (in every compiler but `cycc_cx`, since 6.7.15)
-- No source maps
+Every compiler but `cycc_cx`: on Linux, macOS and Windows, the cross compilers too, with the same output byte for byte.
+`--emit-js` and its relatives `--lex-ts` (tokens alone) and `--parse-ts` (syntax alone) read stdin or the file that is named
+after them.
 
 ## Example Programs
 
-See `programs/` for example programs (beside the toolchain's own tools and target probes):
-- **CLI tools**: cat, echo, head, wc, grep, hexdump, tail, tr, uniq, sort, basename, cols, count, toupper, rot13, rev, nl, seq, tee, yes, true, false
-- **Algorithms**: fizzbuzz, primes, sieve, collatz, ackermann, gcd, brainfuck, life, xor
-- **Data structures**: struct_list (linked list), alloctest (heap), strtype (fat strings)
-- **Systems**: bitfield (PTE/GDT/IDT), asmtest (18 mnemonics), points (nested structs + typed ptrs)
-- **Kernel**: kernel_hello (VGA), isr_stub (interrupt patterns), boot_serial and
-  boot_sbi (the x86_64 and the riscv64 `kernel;` program `scripts/qemu-boot-gate.sh` really boots
-  under QEMU)
+`programs/` has example programs beside the toolchain's own tools. Some of them:
 
-The AGNOS kernel itself is **not** in this repo — it lives in the separate `agnos` repo and
-is built with this toolchain.
+- **Command line tools**: cat, echo, head, wc, grep, hexdump, tail, tr, uniq, sort, basename, cols, count, toupper, rot13,
+  rev, nl, seq, tee, yes, true, false
+- **Algorithms**: fizzbuzz, primes, sieve, collatz, ackermann, gcd, brainfuck, life, xor
+- **Data structures**: struct_list (a linked list), alloctest (the heap), strtype (`Str`), points (nested structs and typed
+  pointers)
+- **Close to the machine**: bitfield (page table and descriptor entries), asmtest (assembly mnemonics), kernel_hello (VGA
+  text), isr_stub (interrupt handlers), boot_serial and boot_sbi (kernels for x86_64 and riscv64 that
+  `scripts/qemu-boot-gate.sh` boots under QEMU), efi_probe (a UEFI application)
+
+The AGNOS kernel is in a repository of its own, `agnos`, and is built with this toolchain.
 
 ## Architecture
 
-```
-bootstrap/asm (29KB seed)
-  → cybs (~24 KB bootstrap compiler)
-    → cycc (modular compiler + IR)
-      → cycc_aarch64 (Linux + macOS Mach-O cross-compiler)
-      → cycc_win    (Windows PE32+ cross-compiler)
-      → cycc_cx     (cyrius-x bytecode; run by programs/cxvm.cyr)
-      → cycc_riscv64 (riscv64 Linux cross-compiler; in the release since 6.8.2)
-      → the AGNOS kernel (separate `agnos` repo)
+```text
+bootstrap/asm            the seed, 29 KB
+  → cybs                 the bootstrap compiler, about 24 KB
+    → cycc               the compiler
+      → cycc_aarch64     for aarch64 Linux and arm64 macOS
+      → cycc_riscv64     for riscv64 Linux
+      → cycc_win         the compiler as a Windows program
+      → cycc_cx          for cx bytecode, which cxvm runs
 ```
 
-Current cycc size, IR pipeline state, and cross-compiler stats live in
-[`docs/development/state.md`](../development/state.md). Per-release narrative
-is in [`docs/development/completed-phases.md`](../development/completed-phases.md).
+`cycc` itself writes x86_64 programs for Linux, Windows, macOS, AGNOS and UEFI. The compiler from the inside is in
+[architecture/cyrius.md](../architecture/cyrius.md), its size now in [state.md](../development/state.md), and what each
+release brought in [completed-phases.md](../development/completed-phases.md).
