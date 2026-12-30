@@ -1588,12 +1588,17 @@ fn _fx_shift(S, p, d): i64 {
     }
     return 0;
 }
+# From the last record back. They are noted at the cursor, but for a left operand's, which is noted behind at most 1 KB
+# of the right one's code (`_fx_run`): when one lies more than 2 KB before `p`, so does each one noted before it. 6.8.7:
+# each move walked them all, and a call's arguments and a stored float move code too, so a fn of 4,000 float statements
+# took 24.8 G instructions to compile (6.8.6: 12.8 G; now 1.1 G). tests/gates/frontend/globals_scale_linear.sh.
 fn _fx_shift_frk(p, d): i64 {
     if (_frk_vec == 0) { return 0; }
     var w = vec_len(_frk_vec) - 1;
     while (w >= 0) {
         var e = vec_get(_frk_vec, w);
         if ((e >> 2) >= p) { vec_set(_frk_vec, w, e + d * 4); }
+        elif ((e >> 2) + 2048 < p) { w = 0; }
         w = w - 1;
     }
     _frk_sorted = 0;
