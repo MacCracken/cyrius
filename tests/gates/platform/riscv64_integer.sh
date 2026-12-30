@@ -20,8 +20,8 @@
 # tests/gates/toolchain/tcyr_corpus_cross_compiles.sh and runs on the board (scripts/cross-os-selfhost.sh rv) and, on
 # this box, by scripts/qemu-corpus.sh riscv64. CHANGELOG [6.8.2]
 #
-# mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr EIDIV "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "divzero"
-# mutant: remainder_of_the_quotient src/backend/riscv64/emit.cyr ECQO "EW(S, 0x00050613);   # mv a2, a0" => "EW(S, 0x00050693);   # mv a3, a0" -> "run: arith"
+# mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr _bow_div "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "divzero"
+# mutant: remainder_unsigned src/backend/riscv64/emit.cyr _bow_mod "EW(S, 0x02B56533);" => "EW(S, 0x02B57533);" -> "run: arith"
 # mutant: shift_right_signed src/backend/riscv64/emit.cyr ESHRCL "EW(S, 0x00B55533);" => "EW(S, 0x40B55533);" -> "run: arith"
 # mutant: high_product_signed src/backend/riscv64/emit.cyr EMULH "EW(S, 0x02A5B533);" => "EW(S, 0x02A59533);" -> "run: arith"
 # mutant: compare_fused_over_a_label src/backend/riscv64/jump.cyr EPATCH "_setcc_end = 0 - 1;" => "" -> "run: control"

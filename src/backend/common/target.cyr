@@ -43,9 +43,10 @@
 #                          emitter here writes and `_backend_rel_set` cannot
 #   _backend_rel_set(at, rel)    makes the word or pair at `at` go `rel` bytes from where it will stand
 #   _backend_rel_trap(at)        makes it stop the program: its target is no more, and nothing reaches it
-#   _backend_fn_addr(S, coff, idx)  makes the address load at `coff` fn `idx`'s (`_dce_fn_at`), 0 for one with no body
+#   _backend_fn_addr(S, coff, idx, entry)  makes the address load at `coff` fn `idx`'s (`_dce_fn_at`), 0 for one with no
+#                          body; `entry` is `_entry_base`'s, asked once for all of them
 #   _backend_code_moved(S)       the code moves: the offsets this backend keeps outside the tables follow it
-#                          (`_wp_shift`). An emitter that keeps one for after FIXUP adds it here
+#                          (`_dcw_shift`). An emitter that keeps one for after FIXUP adds it here
 #
 # tests/gates/platform/backend_questions_answered.sh. CHANGELOG [6.8.1] [6.8.4]
 

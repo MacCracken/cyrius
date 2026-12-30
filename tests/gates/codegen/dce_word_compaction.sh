@@ -14,8 +14,12 @@
 #             that goes into a dead body or out of the code; an asm block's raw bytes are listed, and code taken back
 #             takes its own along
 #   sites     tests/fixtures/dce_word_compaction/sites.cyr, one place of each kind, writes with CYRIUS_DCE=1 what it
-#             writes on x86_64, with W^X, --pie and CYRIUS_WX=0; the code is shorter by the bytes the note names; and
+#             writes on x86_64, with W^X, --pie and CYRIUS_WX=0; the code is shorter by the bytes the note names, and
+#             beside them by no more than the nops that are gone; and
 #             without the flag it is the program it was, dead bodies and all
+#   nops      a fn that stays loses its nops (6.8.7): the frame's second instruction, a riscv64 branch's second word, the
+#             word in front of its near call. One that a loop comes back to stays, all of a fn with an asm block do, a nop
+#             that the block itself has among them, and so do those of the code outside every fn
 #   raw       data words in an asm block that read as a jump, a call, a branch or an address are what they were
 #   kept      a dead fn that stays, for a live one lies inside it, has a trap where it called a fn that went, and 0
 #             where it took its address
@@ -38,10 +42,11 @@
 # mutant: a64_jump_unread src/backend/aarch64/fixup.cyr _backend_rel_at "return _a64fr_target(w, at);" => "if ((w & 0xFC000000) == 0x14000000) { return 0 - 1; }\n    return _a64fr_target(w, at);" -> "sites: aarch64"
 # mutant: a64_test_field src/backend/aarch64/fixup.cyr _backend_rel_set "((d & 0x3FFF) << 5)" => "((d & 0x7FFFF) << 5)" -> "forms: aarch64"
 # mutant: a64_address_unsaid src/backend/aarch64/fixup.cyr _backend_rel_at "{ return 0 - 2; }" => "{ return 0 - 1; }" -> "forms: aarch64"
-# mutant: a64_gone_address src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off < 0) { return FIXUP_MOV(S, coff, 0); }" => "" -> "kept: aarch64"
-# mutant: a64_undefined_address src/backend/aarch64/fixup.cyr FIXUP "_backend_fn_addr(S, coff, idx);" => "FIXUP_MOV(S, coff, _entry_base(S) + L64(_fnt_offsets + idx * 8));" -> "undefined: aarch64 (CYRIUS_PIE=0) CYRIUS_DCE=0"
-# mutant: a64_undefined_pie src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off >= 0) { return FIXUP_ADRP_ADD(" => "if (off >= 0 - 1) { return FIXUP_ADRP_ADD(" -> "undefined: aarch64 (CYRIUS_PIE=1)"
-# mutant: a64_pie_address src/backend/aarch64/fixup.cyr _backend_fn_addr "_entry_base(S) + off); }\n    store32" => "_entry_base(S)); }\n    store32" -> "sites: aarch64 (CYRIUS_PIE=1)"
+# mutant: a64_gone_address src/backend/aarch64/fixup.cyr _backend_fn_addr "    store32(_codebuf_base + coff, 0xD2800000 | (w & 31));           # movz xN, #0\n" => "" -> "kept: aarch64"
+# mutant: a64_gone_address_kernel src/backend/aarch64/fixup.cyr _backend_fn_addr "    if (_a64_pcrel(S) == 0) { return FIXUP_MOV(S, coff, 0); }\n" => "" -> "undefined: a kernel"
+# mutant: a64_undefined_address src/backend/aarch64/fixup.cyr FIXUP "_backend_fn_addr(S, coff, idx, entry);" => "_a64_addr_patch(S, coff, entry, entry + L64(_fnt_offsets + idx * 8));" -> "undefined: aarch64 (CYRIUS_PIE=0) CYRIUS_DCE=0"
+# mutant: a64_undefined_pie src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off >= 0) { return _a64_addr_patch(" => "if (off >= 0 - 1) { return _a64_addr_patch(" -> "undefined: aarch64 (CYRIUS_PIE=1)"
+# mutant: a64_fn_address src/backend/aarch64/fixup.cyr _backend_fn_addr "entry + off); }" => "entry); }" -> "sites: aarch64"
 # mutant: a64_data_left src/backend/aarch64/fixup.cyr _a64_data "        acp = _a64_acp(S, entry);\n" => "" -> "sites: aarch64 (CYRIUS_WX=0)"
 # mutant: a64_raw_unlisted src/backend/aarch64/emit.cyr EB "    _dcw_raw_add(cp);" => "" -> "raw: aarch64"
 # mutant: rv_branch_unread src/backend/riscv64/fixup.cyr _backend_rel_at "if ((w & 0x7F) == 0x63) {" => "if ((w & 0x7F) == 0x63) { return 0 - 1; }\n    if ((w & 0x7F) == 0x63) {" -> "forms: riscv64"
@@ -51,13 +56,23 @@
 # mutant: rv_trap_half src/backend/riscv64/fixup.cyr _backend_rel_trap "    store32(_codebuf_base + at, 0);\n" => "" -> "kept: riscv64"
 # mutant: addresses_left src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_addrs(S);\n" => "" -> "sites: "
 # mutant: moved_unwritten src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_write(S);\n" => "" -> "sites: "
-# mutant: words_unread_again src/backend/common/dce_words.cyr _dcw_check "if (_backend_rel_at(at - _wp_shift(S, at), end) != want) { bad = bad + 1; }" => "" -> "check: "
+# mutant: words_unread_again src/backend/common/dce_words.cyr _dcw_check "if (_backend_rel_at(at - _dcw_shift(at), end) != want) { bad = bad + 1; }" => "" -> "check: "
 # mutant: table_not_asked src/backend/common/dce_words.cyr _dcw_check "if (_backend_rel_at(coff, end) != to) { bad = bad + 1; }" => "" -> "check: "
 # mutant: live_into_dead src/backend/common/dce_words.cyr _dcw_placed "if ((load8(live + (h >> 3)) & (1 << (h & 7))) != 0) { return 0; }" => "" -> "forms: "
 # mutant: first_body_refused src/backend/common/dce_words.cyr _dcw_placed "if (h < 0) { return _dce_in_loser(at); }" => "if (h < 0) { return 0; }" -> "sites: "
 # mutant: rewind_unseen src/backend/common/dce_words.cyr _dcw_raw_add "        if (s < cp) { S64(a, (s << 32) | (cp + 1)); return 0; }\n" => "" -> "forms: "
 # mutant: declined_unsaid src/backend/common/runtime.cyr _dce_compact_why "if (_dce_raw_ovf == 1) { return \"the list" => "if (_dce_raw_ovf == 9) { return \"the list" -> "declines: "
-# mutant: got_left src/backend/aarch64/fixup.cyr _a64_data "elif (ftype == 5) { _a64_got_patch(S, coff, idx, m_got); }" => "elif (ftype == 5) { }" -> "macho: "
+# mutant: nops_stay src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_nops(S, live, fnc, tab, nop);\n" => "" -> "nops: "
+# mutant: landing_not_kept src/backend/common/dce_words.cyr _dcw_nops "    while (i < _dcw_n) { _bm_set(tab, (L64(_dcw_rec + i * 8) & 0xFFFFFFFF) >> 2); i = i + 1; }\n" => "" -> "forms: "
+# mutant: first_nop_goes src/backend/common/dce_words.cyr _dcw_nops "        if (fo >= 0) { _bm_set(tab, fo >> 2); }\n" => "" -> "forms: "
+# mutant: first_word_of_an_address_goes src/backend/common/dce_words.cyr _dcw_held "_bm_set(tab, coff >> 2); " => "" -> "forms: "
+# mutant: second_word_of_an_address_goes src/backend/common/dce_words.cyr _dcw_held " _bm_set(tab, (coff >> 2) + 1);" => "" -> "forms: "
+# mutant: asm_block_not_asked src/backend/common/dce_words.cyr _dcw_nops_fn "    if (_dcw_raw_in(at, end) == 1) { return 0; }\n" => "" -> "nops: "
+# mutant: a64_written_nop_unlisted src/backend/aarch64/emit.cyr _asm_a64_put "    while (cp < GCP(S)) { _dcw_raw_add(cp); cp = cp + 1; }\n" => "" -> "nops: aarch64"
+# mutant: near_call_dropped src/backend/common/dce_words.cyr _dcw_tables "if (_dcw_gone(coff) == 1)" => "if (_dcw_gone(coff) != 0)" -> "forms: "
+# mutant: dead_inside_a_live_one src/backend/common/dce_words.cyr _dcw_nops_fn "if (load32(_dcw_sh + at) == 0) { store32(_dcw_sh + at, 2); }" => "store32(_dcw_sh + at, 2);" -> "forms: "
+# mutant: nops_in_the_note src/backend/common/dce_words.cyr _dce_word_note "if (_dcw_out > 0) { out = nbytes; }" => "out = _dcw_out;" -> "nops: "
+# mutant: got_left src/backend/aarch64/fixup.cyr _a64_data "elif (ftype == 5) { _a64_got_patch(coff, idx, entry, m_got); }" => "elif (ftype == 5) { }" -> "macho: "
 # CHANGELOG [6.8.4]
 #
 # Exit 77 = no qemu-user for one of the two, named: the rows that run nothing are green then.
@@ -79,11 +94,13 @@ CANT=""
 u() { od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '; }   # u <file> <offset> <size>
 text() { u "$1" $(($(u "$1" 40 8) + 96)) 8; }                # the size of an ELF's .text, its first section
 gone() { sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$1"; }
-# shorter <row> <plain size> <compacted size> <stderr>: by the bytes the note names; each end is padded to 8
+nn() { od -An -v -tx4 -w4 "$1" | grep -c "^ $NOP\$" || true; }   # the nops of an image
+# shorter <row> <plain size> <compacted size> <stderr> <plain image> <compacted image>: by the bytes the note names, and by
+# no more than the nops that are gone; each end is padded to 8
 shorter() {
-    b=$(gone "$4"); b=${b:-0}; d=$(($2 - $3 - b))
-    [ "$b" -gt 0 ] && [ "$d" -ge -4 ] && [ "$d" -le 4 ] && return 0
-    bad "$1: the code is $2 bytes without the flag and $3 with it, and the note says that $b went"; return 1
+    b=$(gone "$4"); b=${b:-0}; d=$(($2 - $3 - b)); x=$((($(nn "$5") - $(nn "$6")) * 4))
+    [ "$b" -gt 0 ] && [ "$d" -ge -4 ] && [ "$d" -le $((x + 4)) ] && return 0
+    bad "$1: the code is $2 bytes without the flag and $3 with it, the note says that $b went, and $x bytes of nops did"; return 1
 }
 
 "$CC" < $F/sites.cyr > "$T/sites.x86" 2> "$T/e" || { echo "FAIL: $G: sites.cyr does not compile for x86_64: $(grep -m1 '^error' "$T/e")"; exit 1; }
@@ -99,6 +116,22 @@ fn kept(x): i64 { var a = gone(x) + outer<i8>(x); var p = &gone; return a + fnca
 fn live(x): i64 { return inner<i8>(x); }
 syscall(60, live(20));
 EOS
+cat > "$T/nops.cyr" <<'EOS'
+var g = 6;
+fn plain(a, b): i64 { var r = 0; while (a < b) { if (a % 3 == 0) { r = r + less(); } else { r = r + 1; } a = a + 1; } return r; }
+fn land(): i64 { while (less() > 0) { g = g - 1; } return g; }
+fn block(a): i64 { var r = a; if (a > 2) { r = r + less(); } asm { nop; nop; nop; } return r; }
+fn dead(x): i64 { var y = x * 3; return y + less(); }
+fn less(): i64 { g = g - 1; return g; }
+fn last(): i64 { asm { nop; nop; } return 0; }
+last();
+var x = plain(0, 6);
+if (x != 0) { x = x + land(); }
+if (x != 0) { g = 9; x = x + block(4); }
+syscall(60, x & 127);
+EOS
+"$CC" < "$T/nops.cyr" > "$T/nops.x86" 2> "$T/e" || { echo "FAIL: $G: nops.cyr does not compile for x86_64: $(grep -m1 '^error' "$T/e")"; exit 1; }
+chmod +x "$T/nops.x86"; NRC=0; "$T/nops.x86" || NRC=$?
 cat > "$T/undefined.cyr" <<'EOS'
 fn dead1(x): i64 { var y = x * 3; return y + nosuch(y); }
 fn dead2(x): i64 { var y = x * 5; return y - dead1(y); }
@@ -173,7 +206,7 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
             chmod +x "$T/s$d"; rc=0; timeout 60 "$Q" "$T/s$d" > "$T/o" 2>&1 < /dev/null || rc=$?
             [ "$rc" = "$WRC" ] && cmp -s "$T/o" "$T/want" || bad "sites: $a ($m) CYRIUS_DCE=$d exits $rc, want $WRC, and writes: $(tr '\n' ' ' < "$T/o" | cut -c1-200)"
         done
-        shorter "sites: $a ($m)" "$(text "$T/s0")" "$(text "$T/s1")" "$T/e1"
+        shorter "sites: $a ($m)" "$(text "$T/s0")" "$(text "$T/s1")" "$T/e1" "$T/s0" "$T/s1"
         grep -q '^note: 21 unreachable fns ([0-9]* bytes — set CYRIUS_DCE=1 to eliminate, ' "$T/e0" || bad "sites: $a ($m) without the flag the note says: $(grep '^note' "$T/e0")"
         [ "$GATE_FAILS" = "$r0" ] && ok "sites: $a ($m) $(gone "$T/e1") bytes of code went, and it writes what x86_64's does"
     done
@@ -188,19 +221,47 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
             chmod +x "$T/s$d"; rc=0; timeout 60 "$Q" "$T/s$d" > "$T/o" 2>&1 < /dev/null || rc=$?
             [ "$rc" = "$want" ] || bad "$r: $a CYRIUS_DCE=$d exits $rc, want $want"
         done
-        shorter "$r: $a" "$(text "$T/s0")" "$(text "$T/s1")" "$T/e1"
+        shorter "$r: $a" "$(text "$T/s0")" "$(text "$T/s1")" "$T/e1" "$T/s0" "$T/s1"
         [ "$r" = raw ] && [ "$GATE_FAILS" = "$r0" ] && ok "raw: $a: the data words are what they were"
     done
-    # `kept` up to `live`, side by side: the words that differ, plain and compacted.
+    # `kept` up to `live`, plain and compacted: the words that differ, but for the nops and how far a jump or a branch goes.
     for d in 0 1; do
         lo=$(sed -n 's/ kept$//p' "$T/syms$d"); hi=$(sed -n 's/ live$//p' "$T/syms$d"); va=$(u "$T/s$d" 80 8)
-        : > "$T/w$d"; [ -z "$lo" ] || od -An -v -tx4 -w4 -j$((0x$lo - va)) -N$((0x$hi - 0x$lo)) "$T/s$d" | tr -d ' ' > "$T/w$d"
+        : > "$T/w$d"; [ -z "$lo" ] || od -An -v -tx4 -w4 -j$((0x$lo - va)) -N$((0x$hi - 0x$lo)) "$T/s$d" | tr -d ' ' | grep -v "^$NOP\$" > "$T/w$d"
+        if [ "$a" = aarch64 ]; then sed 's/^1[4-7]......$/b/; s/^9[4-7]......$/bl/; s/^54.....\(.\)$/b.\1/; s/^b[67]..../tb/' "$T/w$d" > "$T/k$d"
+        else sed 's/^......[6e]f$/jal/; s/^......[6e]3$/branch/' "$T/w$d" > "$T/k$d"; fi
     done
-    got=$(paste -d' ' "$T/w0" "$T/w1" | awk '$1 != $2 { print $2 }' | tr '\n' ' ')
-    if [ "$a" = aarch64 ]; then want="00000000 d2800000 f2a00000 "; else want="00000000 00000013 00000513 "; fi
-    [ "$(wc -l < "$T/w0")" -ge 40 ] && [ "$(wc -l < "$T/w0")" = "$(wc -l < "$T/w1")" ] && [ "$got" = "$want" ] \
+    got=$({ diff "$T/k0" "$T/k1" || true; } | sed -n 's/^> //p' | tr '\n' ' ')
+    if [ "$a" = aarch64 ]; then want="00000000 d2800000 "; else want="00000000 00000513 "; fi
+    [ "$(wc -l < "$T/w0")" -ge 40 ] && [ "$(wc -l < "$T/w0")" = "$(($(wc -l < "$T/w1") + 1))" ] && [ "$got" = "$want" ] \
         && ok "kept: $a: a trap for the call of a fn that went, 0 for its address, and no other word" \
         || bad "kept: $a: $(wc -l < "$T/w0") and $(wc -l < "$T/w1") words, and those that differ are now '$got', want '$want'"
+
+    # ── nops ── the count of each fn's, from the map, without the flag and with it
+    r0=$GATE_FAILS; b=
+    for d in 0 1; do
+        rc=0; CYRIUS_DCE=$d CYRIUS_SYMS="$T/syms$d" "$X" < "$T/nops.cyr" > "$T/s$d" 2> "$T/e$d" || rc=$?
+        [ "$rc" = 0 ] && [ -s "$T/s$d" ] || { bad "nops: $a CYRIUS_DCE=$d does not compile, rc $rc: $(grep -m1 '^error' "$T/e$d")"; break; }
+        va=$(u "$T/s$d" 80 8); end=$(printf '%x' $((va + 176 + $(text "$T/s$d"))))
+        { sed 's/ .* / /' "$T/syms$d"; echo "$end end"; } | LC_ALL=C sort | while read -r at n; do
+            [ -z "${p:-}" ] || echo "$p $(od -An -v -tx4 -w4 -j$((0x$q - va)) -N$((0x$at - 0x$q)) "$T/s$d" | grep -c "^ $NOP\$" || true)"
+            p=$n; q=$at
+        done > "$T/n$d"
+        b="$b $(sed -n 's/^note: \([0-9]*\) bytes of dead code .*/\1/p; s/^note: 1 unreachable fns (\([0-9]*\) bytes .*/\1/p' "$T/e$d" | tail -1)"
+        [ "$RUNS" = 1 ] || continue
+        chmod +x "$T/s$d"; rc=0; timeout 60 "$Q" "$T/s$d" > /dev/null 2>&1 < /dev/null || rc=$?
+        [ "$rc" = "$NRC" ] || bad "nops: $a CYRIUS_DCE=$d exits $rc, want x86_64's $NRC"
+    done
+    c() { sed -n "s/^$2 //p" "$T/n$1"; }   # c <flag> <fn>
+    if [ "$a" = aarch64 ]; then w0=1; wl=0; else w0=4; wl=1; fi
+    [ "$(c 0 plain)" -ge "$w0" ] && [ "$(c 1 plain)" = 0 ] || bad "nops: $a: a fn that stays has $(c 1 plain) nops of $(c 0 plain), want none of $w0 or more"
+    [ "$(c 1 land)" = "$wl" ] || bad "nops: $a: a loop that comes back to a near call has $(c 1 land) nops of $(c 0 land), want $wl"
+    [ "$(c 0 block)" -ge 4 ] && [ "$(c 0 block)" = "$(c 1 block)" ] || bad "nops: $a: a fn with an asm block has $(c 1 block) nops of $(c 0 block), want them all"
+    d=$(($(c 0 last) - $(c 1 last)))   # `last` has two, and the code outside every fn follows it, with the pad
+    [ "$(c 0 last)" -ge 2 ] && [ "$d" -ge -1 ] && [ "$d" -le 1 ] || bad "nops: $a: behind the last fn are $(c 1 last) nops of $(c 0 last), want the same"
+    # shellcheck disable=SC2086 # two numbers
+    set -- $b; [ "${1:-0}" -gt 0 ] && [ "$1" = "${2:-}" ] || bad "nops: $a: the note says '$b' bytes without the flag and with it, want one number: the dead fn's"
+    [ "$GATE_FAILS" = "$r0" ] && ok "nops: $a: $(c 0 plain) nops of a fn went, and those that are asked for stayed"
 
     # ── undefined ──
     r0=$GATE_FAILS
@@ -213,7 +274,11 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
         chmod +x "$T/s$d"; rc=0; timeout 60 "$Q" "$T/s$d" > "$T/o" 2>&1 < /dev/null || rc=$?
         [ "$rc" = 5 ] && [ "$(cat "$T/o")" = 0 ] || bad "$r exits $rc, want 5, and the address is '$(head -c 80 "$T/o")', want 0"
     done; done
-    if [ "$a" = aarch64 ]; then for d in 0 1; do   # the Mach-O is read: `movz xN, #0; nop` for the pair that is the address
+    if [ "$a" = aarch64 ]; then for d in 0 1; do   # a kernel is read: the three words of the one address 0
+        CYRIUS_KERNEL=1 CYRIUS_DCE=$d "$X" --allow-undef < "$T/undefined.cyr" > "$T/s$d" 2> "$T/e$d" || true
+        n=$(od -An -v -tx4 -w4 "$T/s$d" | awk 'q ~ /^ d280000[01]/ && p ~ /^ f2a0000[01]/ && $1 ~ /^f2c0000[01]/ { n++ } { q = p; p = $0 } END { print n + 0 }')
+        [ "$n" = 1 ] || bad "undefined: a kernel CYRIUS_DCE=$d: $n loads of the address 0, want 1: $(grep -m1 '^error' "$T/e$d")"
+        # the Mach-O is read: `movz xN, #0; nop` for the pair that is the address
         CYRIUS_MACHO_ARM=1 CYRIUS_DCE=$d "$X" --allow-undef < "$T/undefined.cyr" > "$T/s$d" 2> "$T/e$d" || true
         n=$(od -An -v -tx4 -w4 "$T/s$d" | awk 'p ~ /^ d28000[01]/ && $1 == "d503201f" { n++ } { p = $0 } END { print n + 0 }')
         [ "$n" = 1 ] || bad "undefined: arm64 Mach-O CYRIUS_DCE=$d: $n loads of the address 0, want 1: $(grep -m1 '^error' "$T/e$d")"
@@ -222,7 +287,7 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
 
     # ── check, declines ──
     for w in "src/backend/$a/fixup.cyr|$WRONG|writes a branch wrong" \
-             "src/backend/common/dce_words.cyr|s/S64(_fnt_offsets + fi \* 8, fo - _wp_shift(S, fo));/S64(_fnt_offsets + fi * 8, fo);/|leaves the fns' starts where they were"; do
+             "src/backend/common/dce_words.cyr|s/S64(_fnt_offsets + fi \* 8, fo - _dcw_shift(fo));/S64(_fnt_offsets + fi * 8, fo);/|leaves the fns' starts where they were"; do
         r=${w#*|}
         other check "$a" "${w%%|*}" "${r%|*}" || continue
         rc=0; CYRIUS_DCE=1 "$T/check.$a" < $F/sites.cyr > "$T/o" 2> "$T/e" || rc=$?
@@ -257,7 +322,8 @@ done
 read -r _ z0 _ g0 _ < "$T/sec0"; read -r a1 z1 o1 ga gz < "$T/sec1"
 r0=$GATE_FAILS
 [ "${g0:-0}" -gt "${ga:-0}" ] && [ "${ga:-0}" -gt 0 ] || bad "macho: __got is at ${g0:-0} without the flag and at ${ga:-0} with it, and it was to move"
-shorter macho "${z0:-0}" "${z1:-0}" "$T/e1"
+NOP=d503201f
+shorter macho "${z0:-0}" "${z1:-0}" "$T/e1" "$T/m0" "$T/m1"
 od -An -v -tu4 -w4 -j"${o1:-0}" -N"${z1:-0}" "$T/m1" | awk -v base="${a1:-0}" -v map="$T/syms1" -v ga="${ga:-0}" -v gz="${gz:-0}" '
     function hex(h,   i, v) { v = 0; for (i = 1; i <= length(h); i++) v = v * 16 + index("0123456789abcdef", substr(h, i, 1)) - 1; return v }
     BEGIN { while ((getline line < map) > 0) { split(line, f, " "); v = hex(f[1]); at[v] = f[2]; if (v > top) top = v } }
@@ -297,7 +363,7 @@ if drv_runs main_aarch64; then
     chmod +x "$T/small"
     [ "$GATE_FAILS" -ne 0 ] || { timeout 300 qemu-aarch64 "$T/small" < $N > "$T/again" 2> "$T/e" || rc=$?; }
     r0=$GATE_FAILS
-    shorter itself "$(text "$T/own")" "$(text "$T/small")" "$T/e1"
+    shorter itself "$(text "$T/own")" "$(text "$T/small")" "$T/e1" "$T/own" "$T/small"
     if [ "$GATE_FAILS" -ne 0 ]; then echo "  (itself and corpus were not run: a row above is red)"
     else
         [ "$rc" = 0 ] && [ -s "$T/own" ] && cmp -s "$T/own" "$T/again" && ok "itself: the compacted aarch64 compiler writes the same $(wc -c < "$T/own" | tr -d ' ') bytes" \

@@ -96,8 +96,8 @@ SZ0=$(wc -c < "$T/tiny0")
 _run "$T/tiny0" 7 axis2
 
 # ── axis 3 — the 64 KB step: code past 64 KB puts the data at 0x20000 ────────────────────────
-awk 'BEGIN { for (i = 0; i < 550; i++) printf "fn f%d(x): i64 { var a = x + %d; var b = a * 3; return b - a; }\n", i, i
-             print "var t = 0;"; for (i = 0; i < 550; i++) printf "t = t + f%d(0);\n", i
+awk 'BEGIN { for (i = 0; i < 800; i++) printf "fn f%d(x): i64 { var a = x + %d; var b = a * 3; return b - a; }\n", i, i
+             print "var t = 0;"; for (i = 0; i < 800; i++) printf "t = t + f%d(0);\n", i
              print "syscall(60, 7);" }' > "$T/big.cyr"
 "$T/cc_a64" < "$T/big.cyr" > "$T/big" 2> "$T/big.err" && [ -s "$T/big" ] || fail "axis3: big.cyr did not compile: $(grep -m1 error "$T/big.err")"
 _loads "$T/big" | sed -n 1p > "$T/bl"; set -- $(cat "$T/bl")

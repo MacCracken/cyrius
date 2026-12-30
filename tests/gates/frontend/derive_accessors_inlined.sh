@@ -50,7 +50,7 @@
 # The compiler's own accessors are `#inline` since 6.8.2 and it derives none, so this defect is confined to a program that
 # derives accessors (`_pp_inl_n`): applied to every program it breaks stage1, and axis 1 fails before it has an answer.
 # mutant: parameter_names_seen src/frontend/parse/fn/inline.cyr _ila_read "_ila_names(S, r, 0);" => "if (_pp_inl_n == 0) { _ila_names(S, r, 0); }" -> "axis1: probe gave"
-# mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_body "if (tail == 0) {" => "if (0 == 0) {" -> "axis4 x86_64 get_bool"
+# mutant: falls_off_its_end src/frontend/parse/fn/inline.cyr _inl_replay_body "if (_inl_tail == 0) { _fo_inl(S, fi); }" => "_fo_zero(S, GFRS(S, fi));" -> "axis1: probe"
 # mutant: tail_call_kept src/frontend/parse/fn/ret.cyr _tc_must_divert "if (_tc_inl_divert(S, cfi, ti_after) == 1) { return 1; }" => "" -> "axis4 x86_64 return_get"
 # mutant: tail_through_calls src/frontend/parse/fn/inline.cyr _tc_inl_divert "return _ila_body(S, fi);" => "return 1;" -> "axis5 inline_keeps_tail_calls"
 # mutant: asked_tail_through src/frontend/parse/fn/inline.cyr _tc_inl_divert "if ((_inl_w(rec, 0) & 2) != 0) { return 0; }" => "" -> "axis5 derive_accessor_argument_values"
@@ -189,14 +189,14 @@ set_call|Rec_set_b(r, hh(i));|store64(r + 8, hh(i));
 set_global|Rec_set_b(gp, gv);|store64(gp + 8, gv);
 set_value|s = s + Rec_set_b(r, i);|s = s + store64(r + 8, i);
 set_i16|Rec_set_n(r, i);|store16(r + 24, i);
-set_f32|Rec_set_h(r, i);|store32(r + 28, i);
+set_f32|Rec_set_h(r, i);|store32(r + 26, i);
 get_local|s = s + Rec_b(r);|s = s + load64(r + 8);
 get_address|s = s + Rec_b(&rec);|s = s + load64(&rec + 8);
 get_global|s = s + Rec_b(gp);|s = s + load64(gp + 8);
 get_expr|s = s + Rec_b(r + i * 8);|s = s + load64(r + i * 8 + 8);
 get_nested|s = s + Rec_b(Rec_c(r));|s = s + load64(load64(r + 16) + 8);
 get_i16|s = s + Rec_n(r);|s = s + ((load16(r + 24) << 48) >>> 48);
-get_bool|if (Rec_ok(r)) { s = s + 1; }|if (load64(r + 32) != 0) { s = s + 1; }
+get_bool|if (Rec_ok(r)) { s = s + 1; }|if (load64(r + 30) != 0) { s = s + 1; }
 get_element|s = s + Rec_w(r, i);|s = s + ((load16(r + i * 2 + 40) << 48) >>> 48);
 set_element|Rec_set_w(r, i, s);|store16(r + i * 2 + 40, s);
 set_element_expr|Rec_set_w(r, i + 1, hh(s));|store16(r + (i + 1) * 2 + 40, hh(s));

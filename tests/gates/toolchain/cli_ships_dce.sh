@@ -92,12 +92,15 @@ cli() {
     done
 }
 # shrinks <tag> <elf|macho|pe> [slack]: the code got shorter by the bytes that the note names; each end is padded to 8. An
-# x86_64 Mach-O's __text holds the data too, so what the flag drops of the data comes on top: at most [slack] bytes
+# x86_64 Mach-O's __text holds the data too, so what the flag drops of the data comes on top: at most [slack] bytes. On
+# aarch64 and riscv64 the nops of the fns that stay go beside them (6.8.7): at most as many as the image has fewer
+nn() { od -An -v -tx4 -w4 "$1" | grep -c '^ d503201f$\|^ 00000013$' || true; }
 shrinks() {
     _p=$("code_$2" "$T/$1.plain"); _c=$("code_$2" "$T/$1.dce")
     _g=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/$1.dce.err"); _g=${_g:-0}
     _off=$((${_p:-0} - ${_c:-0} - _g))
-    if [ "$_g" -ge 20000 ] && [ "${_c:-0}" -gt 100000 ] && [ "$_off" -ge -8 ] && [ "$_off" -le "${3:-8}" ]; then
+    _x=$((${3:-8} + ($(nn "$T/$1.plain") - $(nn "$T/$1.dce")) * 4))
+    if [ "$_g" -ge 20000 ] && [ "${_c:-0}" -gt 100000 ] && [ "$_off" -ge -8 ] && [ "$_off" -le "$_x" ]; then
         ok "D1 $1: the CLI's code is $_p -> $_c B with CYRIUS_DCE=1 (the file $(size "$T/$1.plain") -> $(size "$T/$1.dce"))"
     else bad "D1 $1: the CLI's code is ${_p:-0} B plain and ${_c:-0} B with CYRIUS_DCE=1, and the note says that $_g went (at least 20,000)"; fi
 }

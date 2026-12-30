@@ -50,7 +50,7 @@
 # mutant: hart_dropped src/backend/riscv64/fixup.cyr FIXUP "        _rv_k_park(S, _rv_k_regs, \"_sbi_a0\", 7);\n" => "" -> "E1"
 # mutant: flat_behind_a_gap src/backend/riscv64/fixup.cyr EMITELF_KERNEL "    if (_rv_k_flat == 1) { at = 0; }\n" => "" -> "E2"
 # mutant: swept_data_not_laid_out src/backend/riscv64/fixup.cyr FIXUP "        totvar = _rv_layout(S, data);\n    }\n" => "    }\n" -> "E3"
-# mutant: entry_addresses_left src/backend/riscv64/fixup.cyr _backend_code_moved "_rv_k_la = _rv_k_la - _wp_shift(S, _rv_k_la);" => "" -> "E3"
+# mutant: entry_addresses_left src/backend/riscv64/fixup.cyr _backend_code_moved "_rv_k_la = _rv_k_la - _dcw_shift(_rv_k_la);" => "" -> "E3"
 # mutant: registers_named_too_early src/backend/riscv64/emit.cyr EKERNEL_START "    _rv_k_regs = GCP(S);\n" => "    if (_find_gvar_by_name(S, \"_sbi_a0\", 7) >= 0) { _rv_k_regs = GCP(S); }\n" -> "I1"
 # mutant: bss_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x0002B023);   # sd zero, 0(t0)\n" => "    EW(S, 0x00000013);   # nop\n" -> "L1"
 # mutant: tp_left src/backend/riscv64/emit.cyr EKERNEL_START "    EW(S, 0x00000213);   # li tp, 0\n" => "" -> "L1"
@@ -483,7 +483,9 @@ boot hello.bin; is "E2 the image alone boots" "$HELLO 0 end [0]" "$OUT"
 image hello.cyr dce.elf CYRIUS_DCE=1
 GONE=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' cc.err)
 code() { u "$1" $(($(u "$1" 40 8 u) + 96)) 8 u; }     # the size of .text, its first section
-went=$(($(code hello.elf) - $(code dce.elf) - ${GONE:-0})); [ "${GONE:-0}" -gt 0 ] && [ "$went" -ge -4 ] && [ "$went" -le 4 ] && went=yes
+nn() { od -An -v -tx4 -w4 "$1" | grep -c '^ 00000013$' || true; }   # the nops of an image: a fn that stays loses its own
+x=$((($(nn hello.elf) - $(nn dce.elf)) * 4 + 4))
+went=$(($(code hello.elf) - $(code dce.elf) - ${GONE:-0})); [ "${GONE:-0}" -gt 0 ] && [ "$went" -ge -4 ] && [ "$went" -le "$x" ] && went=yes
 boot dce.elf; is "E3 with CYRIUS_DCE=1, its code shorter by the $GONE bytes the note names" "$HELLO 0 end [0] yes" "$OUT $went"
 boot low.elf; is "I1 lib/sbi.cyr below the first statement" "low 3 edfe0dd0 0 end [0]" "$OUT"
 AT84="-device loader,file=$T/payload.bin,addr=0x84200000,force-raw=on"

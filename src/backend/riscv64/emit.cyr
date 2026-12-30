@@ -42,8 +42,9 @@ fn _backend_exit_nr(n): i64 {    # its own exit and exit_group; x86_64's 231 has
     return 0;
 }
 
-# The code positions the peepholes of the other backends rewind to. No emitter here rewinds, so none is ever set;
-# shared code clears and saves them.
+# `_flags_*` are x86's: shared code clears and saves them, and none is ever set here. The others are the code positions
+# just past the last push, the last EMOVCA and the last pop right after one, which the pops and the operators rewind to
+# (common/operand_words.cyr); every landing clears them. CHANGELOG [6.8.7]
 var _flags_reflect_rax = 0;
 var _flags_cp = 0 - 1;
 var _last_push_cp = 0 - 1;
@@ -219,13 +220,135 @@ fn _rv_swidth(width): i64 {
 # Every push and pop of an expression's value counts in `_xdepth` (common/util.cyr), one whatever its 16 bytes: an
 # `await` in the middle of an expression saves what is pending in the coroutine's frame. CHANGELOG [6.8.4]
 # addi sp, sp, -16; sd a0, 0(sp)
-fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; _rv_addi(S, 2, 2, 0 - 16); return _rv_sd(S, 10, 2, 0); }
-# ld a0, 0(sp); addi sp, sp, 16
-fn EPOPR(S): i64 { _xdepth = _xdepth - 1; _rv_ld(S, 10, 2, 0); return _rv_addi(S, 2, 2, 16); }
-fn EPOPC(S): i64 { _xdepth = _xdepth - 1; _rv_ld(S, 11, 2, 0); return _rv_addi(S, 2, 2, 16); }     # into a1
+fn EPUSHR(S): i64 {
+    _xdepth = _xdepth + 1;
+    _rv_addi(S, 2, 2, 0 - 16);
+    _rv_sd(S, 10, 2, 0);
+    _last_push_cp = GCP(S);
+    return 0;
+}
+# ld a0, 0(sp); addi sp, sp, 16 - or nothing, where nothing followed the push, and where what followed can be made in a1
+# (common/operand_words.cyr).
+fn EPOPR(S): i64 {
+    _xdepth = _xdepth - 1;
+    if (_ow_pushed(S) == 1) { return _ow_unpush(S); }
+    var after_movca = 0;
+    if (GCP(S) == _last_emovca_cp) {
+        if (_ow_pop(S) == 1) { return 0; }
+        after_movca = 1;
+    } elif (_ow_pop_at(S) == 1) { return 0; }
+    _rv_pop(S, 10);
+    if (after_movca == 1) { _last_movca_popr_cp = GCP(S); }
+    return 0;
+}
+fn EPOPC(S): i64 {     # into a1
+    _xdepth = _xdepth - 1;
+    if (_ow_popc(S) == 1) { return 0; }
+    return _rv_pop(S, 11);
+}
+fn _rv_pop(S, rd): i64 { _rv_ld(S, rd, 2, 0); return _rv_addi(S, 2, 2, 16); }
+# `mv a1, a0; pop a0` before an operator that commutes is `pop a1`.
+fn _rv_swap(S): i64 {
+    var c = GCP(S);
+    if (c != _last_movca_popr_cp) { return 0; }
+    _last_movca_popr_cp = 0 - 1;
+    if (load32(_codebuf_base + c - 12) != _BOW_MOV1) { return 0; }
+    if (load32(_codebuf_base + c - 8) != 0x00013503) { return 0; }    # ld a0, 0(sp)
+    SCP(S, c - 12);
+    return _rv_pop(S, 11);
+}
+
+# What common/operand_words.cyr asks. CHANGELOG [6.8.7]
+var _BOW_PUSH = 8;
+var _BOW_MOV1 = 0x00050593;      # mv a1, a0
+var _BOW_R1 = 11;
+fn _bow_rd(w): i64 { return (w >> 7) & 31; }
+fn _bow_step(w): i64 { if ((w & 0xFFFFF) == 0x58593) { return 1; } return 0; }        # addi a1, a1, k
+fn _bow_push_at(at): i64 {
+    if (at < 0) { return 0; }
+    if (load32(_codebuf_base + at) != 0xFF010113) { return 0; }       # addi sp, sp, -16
+    if (load32(_codebuf_base + at + 4) != 0x00A13023) { return 0; }   # sd a0, 0(sp)
+    return 1;
+}
+# A leaf's words: lui, auipc (its fixup moves with it), an operation with an immediate, a load, and the sum of a base
+# and an offset made in t0. Each starts from s0, from x0, from nothing, or from what the leaf has written: a0, t0, t1 (a
+# coroutine's frame), or a1 (a global's address), which is not read any more once a0 holds a value. t0 takes a1's place
+# where the push is popped into a1 (`_bow_scr`), so a leaf that uses both is none.
+fn _bow_leaf(p, c): i64 {
+    var have = 0x101;
+    var k = 1;
+    var rd = 0;
+    while (p < c) {
+        var w = load32(_codebuf_base + p);
+        var op = w & 0x7F;
+        var rs = (w >> 15) & 31;
+        rd = (w >> 7) & 31;
+        if (rd != 10 && rd != 11 && rd != 5 && rd != 6) { return 0; }
+        if (op == 0x37 || op == 0x17) { rs = 0; }
+        elif (op == 0x33) {
+            if (rd != 5) { return 0; }
+            if (((have >> ((w >> 20) & 31)) & 1) == 0) { return 0; }
+        }
+        elif (op != 0x13 && op != 0x1B && op != 0x03) { return 0; }
+        if (((have >> rs) & 1) == 0) { return 0; }
+        if (rd == 11) {
+            if ((have & 0x420) != 0) { return 0; }                    # a0 or t0 holds a value
+            k = 2;
+        }
+        if (rd == 5 && k == 2) { return 0; }
+        have = have | (1 << rd);
+        if (rd == 10) { have = have & 0xFFFFF7FF; }
+        p = p + 4;
+    }
+    if (rd == 10) { return k; }
+    if (rd == 11) { return 3; }      # a0 is not written: rd 11 above
+    return 0;
+}
+# Those words with register b in place of a.
+fn _bow_ren(p, c, a, b): i64 {
+    while (p < c) {
+        var w = load32(_codebuf_base + p);
+        var op = w & 0x7F;
+        if (((w >> 7) & 31) == a) { w = w - (a << 7) + (b << 7); }
+        if (op != 0x37 && op != 0x17) { if (((w >> 15) & 31) == a) { w = w - (a << 15) + (b << 15); } }
+        store32(_codebuf_base + p, w);
+        p = p + 4;
+    }
+    return 0;
+}
+fn _bow_to1(p, c): i64 { return _bow_ren(p, c, 10, 11); }
+fn _bow_scr(p, c): i64 { return _bow_ren(p, c, 11, 5); }
+fn _bow_ret(at): i64 {
+    var w = load32(_codebuf_base + at);
+    if (((w >> 7) & 31) != 10) { return 0; }
+    var op = w & 0x7F;
+    if (op != 0x03 && op != 0x13 && op != 0x1B && op != 0x33 && op != 0x3B && op != 0x37) { return 0; }
+    store32(_codebuf_base + at, w + 128);
+    return 1;
+}
+fn _bow_keval(w): i64 {
+    var v = _rv_sext(w >> 20, 12);
+    if ((w & 0xFFFFF) == 0x00593) { _kfold_v = v; return 1; }                                # li a1, K
+    if ((w & 0xFFF) == 0x5B7) { _kfold_v = _rv_sext(w & 0xFFFFF000, 32); return 1; }         # lui a1, K >> 12
+    if ((w & 0xFFFFF) == 0x58593) { _kfold_v = _kfold_v + v; return 1; }                     # addi a1, a1, k
+    if ((w & 0xFFFFF) == 0x5859B) { _kfold_v = _rv_sext(_kfold_v + v, 32); return 1; }       # addiw
+    if ((w & 0xFC0FFFFF) == 0x59593) { _kfold_v = _kfold_v << ((w >> 20) & 63); return 1; }  # slli
+    return 0;
+}
+# `op a0, a0, K` where the right operand is such a constant and an instruction holds it; `f3` is the operation. 1 =
+# emitted. `neg` 1: K's negative, for there is no subtraction of a constant.
+fn _rv_kop(S, f3, neg): i64 {
+    if (_ow_k(S) == 0) { return 0; }
+    var v = _kfold_v;
+    if (neg == 1) { v = 0 - v; }
+    if (_rv_imm12(v) == 0) { return 0; }
+    _ow_ktake(S);
+    EW(S, _rv_i(0x13, f3, 10, 10, v));
+    return 1;
+}
 fn ESPILL(S): i64 { return EPUSHR(S); }
 fn EUNSPILL(S): i64 { return EPOPR(S); }
-fn EMOVCA(S): i64 { return _rv_mv(S, 11, 10); }       # a1 = a0
+fn EMOVCA(S): i64 { _rv_mv(S, 11, 10); _last_emovca_cp = GCP(S); return 0; }       # a1 = a0
 # The second and the third value of a multi-value return: a2 and a3, for a0:a1 is a 16-byte struct's pair.
 fn EMOVRDXRAX(S): i64 { return _rv_mv(S, 12, 10); }
 fn EMOVRA_RDX(S): i64 { return _rv_mv(S, 10, 12); }
@@ -236,14 +359,22 @@ fn EMOVRA_R3(S): i64 { return _rv_mv(S, 10, 13); }
 # Integer arithmetic: a0 = a0 <op> a1
 # ================================================================
 fn EADDR(S): i64 {
+    if (_rv_kop(S, 0, 0) == 1) { return 0; }
+    var w = _ow_w(S);
+    if ((w & 0xFFFFF) == 0x00593) {      # a1 is a constant, li a1, k: `a[3]`
+        if (_ow_drop(S) == 1) { return _rv_addi(S, 10, 10, _rv_sext(w >> 20, 12)); }
+    }
+    _rv_swap(S);
     EW(S, 0x00B50533);   # add a0, a0, a1
     return 0;
 }
 fn ESUBR(S): i64 {
+    if (_rv_kop(S, 0, 1) == 1) { return 0; }
     EW(S, 0x40B50533);   # sub a0, a0, a1
     return 0;
 }
 fn EIMUL(S): i64 {
+    _rv_swap(S);
     EW(S, 0x02B50533);   # mul a0, a0, a1
     return 0;
 }
@@ -252,36 +383,68 @@ fn EMULH(S): i64 {
     EW(S, 0x02A5B533);   # mulhu a0, a1, a0
     return 0;
 }
-# A division (EDIVR, EMODR) is ECQO, EIDIV and, for `%`, EMOVDR: the dividend is kept in a2, and the remainder is what the quotient
-# leaves of it. RISC-V's `div` never traps. By zero it answers -1, which no other target does: the quotient is made
-# aarch64's 0 here, so the remainder is the dividend on both. (x86_64 and cx trap.) The least i64 by -1 is itself, with
-# remainder 0, as on aarch64. CHANGELOG [6.8.1]
-fn ECQO(S): i64 {
-    EW(S, 0x00050613);   # mv a2, a0
-    return 0;
-}
-fn EIDIV(S): i64 {
+# A division (EDIVR and EMODR, common/operand_words.cyr). RISC-V's never trap. By zero `div` answers -1, which no other
+# target does: the quotient is made aarch64's 0 here, unless the divisor is a constant; `rem` answers the dividend, as
+# aarch64's remainder is. (x86_64 and cx trap.) The least i64 by -1 is itself, with remainder 0, as on aarch64.
+# CHANGELOG [6.8.1] [6.8.7]
+fn _bow_div(S): i64 {
+    var k = _ow_k(S);
     EW(S, 0x02B54533);   # div a0, a0, a1
+    if (k == 1) { if (_kfold_v != 0) { return 0; } }
     EW(S, 0x00059463);   # bnez a1, 8
     EW(S, 0x00000513);   # li a0, 0
+    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)
     return 0;
 }
-fn EMOVDR(S): i64 {
-    EW(S, 0x02B50533);   # mul a0, a0, a1
-    EW(S, 0x40A60533);   # sub a0, a2, a0
+fn _bow_mod(S): i64 {
+    EW(S, 0x02B56533);   # rem a0, a0, a1
     return 0;
 }
-fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # a0 / a1 into a0
-fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # a0 % a1 into a0
+# By 2^k, 1 <= k <= 62: a1 is 2^k - 1 for a negative dividend and 0 for another, and is added first.
+fn _rv_pow2_bias(S, k): i64 {
+    if (k == 1) {
+        EW(S, 0x03F55593);   # srli a1, a0, 63
+    } else {
+        EW(S, 0x43F55593);   # srai a1, a0, 63
+        EW(S, _rv_i(0x13, 5, 11, 11, 64 - k));                           # srli a1, a1, 64 - k
+    }
+    EW(S, 0x00B50533);   # add a0, a0, a1
+    return 0;
+}
+fn EDIVPOW2(S, k): i64 {
+    _rv_pow2_bias(S, k);
+    EW(S, _rv_i(0x13, 5, 10, 10, 0x400 | k));                            # srai a0, a0, k
+    return 0;
+}
+var _BOW_MODEND = 0x40B50533;
+fn _bow_modbeg(w): i64 { if ((w & 0xBFFFFFFF) == 0x03F55593) { return 1; } return 0; }    # srli / srai a1, a0, 63
+fn EMODPOW2(S, k): i64 {
+    _rv_pow2_bias(S, k);
+    EANDPOW2(S, k);
+    EW(S, 0x40B50533);   # sub a0, a0, a1
+    return 0;
+}
+fn EANDPOW2(S, k): i64 {
+    if (k <= 11) { EW(S, _rv_i(0x13, 7, 10, 10, (1 << k) - 1)); return 0; }   # andi a0, a0, 2^k - 1
+    EW(S, _rv_i(0x13, 1, 10, 10, 64 - k));                               # slli a0, a0, 64 - k
+    EW(S, _rv_i(0x13, 5, 10, 10, 64 - k));                               # srli a0, a0, 64 - k
+    return 0;
+}
 fn EANDR(S): i64 {
+    if (_rv_kop(S, 7, 0) == 1) { return 0; }
+    _rv_swap(S);
     EW(S, 0x00B57533);   # and a0, a0, a1
     return 0;
 }
 fn EORR(S): i64 {
+    if (_rv_kop(S, 6, 0) == 1) { return 0; }
+    _rv_swap(S);
     EW(S, 0x00B56533);   # or a0, a0, a1
     return 0;
 }
 fn EXORR(S): i64 {
+    if (_rv_kop(S, 4, 0) == 1) { return 0; }
+    _rv_swap(S);
     EW(S, 0x00B54533);   # xor a0, a0, a1
     return 0;
 }
@@ -289,20 +452,37 @@ fn ENOTR(S): i64 {
     EW(S, 0xFFF54513);   # not a0, a0
     return 0;
 }
-# The count is a1's low six bits, so it wraps at 64 as the language says it does.
+# The count is a1's low six bits, or the constant's, so it wraps at 64 as the language says it does.
 fn ESHLCL(S): i64 {
+    if (_ow_k(S) == 1) { _ow_ktake(S); return ESHLIMM(S, _kfold_v); }
     EW(S, 0x00B51533);   # sll a0, a0, a1
     return 0;
 }
 fn ESHRCL(S): i64 {
+    if (_ow_k(S) == 1) { _ow_ktake(S); return EW(S, _rv_i(0x13, 5, 10, 10, _kfold_v & 63)); }   # srli
     EW(S, 0x00B55533);   # srl a0, a0, a1
     return 0;
 }
 fn EASHRCL(S): i64 {     # `>>>`
+    if (_ow_k(S) == 1) { _ow_ktake(S); return EW(S, _rv_i(0x13, 5, 10, 10, 0x400 | (_kfold_v & 63))); }   # srai
     EW(S, 0x40B55533);   # sra a0, a0, a1
     return 0;
 }
-fn ESHLIMM(S, n): i64 { return EW(S, _rv_i(0x13, 1, 10, 10, n & 63)); }   # slli a0, a0, n
+# slli a0, a0, n; a constant that the last word put in a0 is made shifted: `a[3]` is an index of 3 times the size.
+fn ESHLIMM(S, n): i64 {
+    n = n & 63;
+    var c = GCP(S);
+    if (c >= 4 && c != _fx_lbl && n < 48) {
+        var w = load32(_codebuf_base + c - 4);
+        var v = _rv_sext(w >> 20, 12) << n;
+        if ((w & 0xFFFFF) == 0x00513 && _rv_imm12(v) == 1) {               # li a0, k
+            store32(_codebuf_base + c - 4, _rv_i(0x13, 0, 10, 0, v));
+            _cg_stamps_void(c - 4, c);
+            return 0;
+        }
+    }
+    return EW(S, _rv_i(0x13, 1, 10, 10, n));
+}
 
 # ================================================================
 # u128: two words, the low one first, through their address
@@ -377,6 +557,7 @@ fn EW128_CMP(S, op): i64 {
     EW(S, 0x01D3B533);   # sltu a0, t2, t4
     EW(S, 0x01D39463);   # bne t2, t4, 8
     EW(S, 0x01C33533);   # sltu a0, t1, t3
+    _fx_lbl = GCP(S);    # the bne lands here (common/operand_words.cyr)
     if (op == 21 || op == 22) {
         EW(S, 0x00154513);   # xori a0, a0, 1
     }
@@ -402,20 +583,83 @@ fn _rv_w128_zero(S, op): i64 {
 # Through an address in a register
 # ================================================================
 # Loaded from [a0].
-fn ELOAD8(S): i64 { return _rv_load(S, 4, 10, 10, 0); }
-fn ELOAD16(S): i64 { return _rv_load(S, 5, 10, 10, 0); }
-fn ELOAD32(S): i64 { return _rv_load(S, 6, 10, 10, 0); }
-fn ELOAD64(S): i64 { return _rv_load(S, 3, 10, 10, 0); }
+fn ELOAD8(S): i64 { return _rv_from(S, 4, 10); }
+fn ELOAD16(S): i64 { return _rv_from(S, 5, 10); }
+fn ELOAD32(S): i64 { return _rv_from(S, 6, 10); }
+fn ELOAD64(S): i64 { return _rv_from(S, 3, 10); }
 # Stored at [a1], or loaded from it.
-fn ESTORE8(S): i64 { return _rv_store(S, 0, 10, 11, 0); }
-fn ESTORE16(S): i64 { return _rv_store(S, 1, 10, 11, 0); }
-fn ESTORE32(S): i64 { return _rv_store(S, 2, 10, 11, 0); }
-fn ESTORE64(S): i64 { return _rv_store(S, 3, 10, 11, 0); }
-fn ELODC(S): i64 { return _rv_load(S, 3, 10, 11, 0); }
-fn ESTOC(S): i64 { return _rv_store(S, 3, 10, 11, 0); }
-fn EFIELD_LOAD_W(S, width): i64 { return _rv_load(S, _rv_width(width), 10, 11, 0); }
+fn ESTORE8(S): i64 { return _rv_to(S, 0); }
+fn ESTORE16(S): i64 { return _rv_to(S, 1); }
+fn ESTORE32(S): i64 { return _rv_to(S, 2); }
+fn ESTORE64(S): i64 { return _rv_to(S, 3); }
+fn ELODC(S): i64 { return _rv_from(S, 3, 11); }
+fn ESTOC(S): i64 { return _rv_to(S, 3); }
+fn EFIELD_LOAD_W(S, width): i64 { return _rv_from(S, _rv_width(width), 11); }
+# a0 = what register `r` points at. The words that made r by adding a constant to a register (`mv` adds 0), or that are
+# the low half of a global's address, are taken back while they are the last ones and nothing landed behind them: the
+# load adds it itself. No caller reads a1 after a load. CHANGELOG [6.8.7]
+fn _rv_from(S, f3, r): i64 {
+    var off = 0;
+    var go = 1;
+    while (go == 1) {
+        go = 0;
+        var c = GCP(S);
+        if (c < 8 || c == _fx_lbl) { break; }
+        var w = load32(_codebuf_base + c - 4);
+        if ((w & 0x707F) != 0x13 || _bow_rd(w) != r) { break; }            # addi r, rs, k
+        var k = _rv_sext(w >> 20, 12);
+        var h = _rv_half(S, c - 4);
+        if (_rv_imm12(off + k) == 0 || (h != 0 && off != 0) || h == 3) { break; }
+        SCP(S, c - 4);
+        _cg_stamps_void(c - 4, c);
+        off = off + k;
+        r = (w >> 15) & 31;
+        if (h == 0 && (r == 10 || r == 11)) { go = 1; }                    # no word that makes another register goes
+    }
+    return EW(S, _rv_i(0x03, f3, 10, r, off));
+}
+# What the `addi` at `at` is: 0 a step of its own, 1 the low half of an address FIXUP fills in, a global's or a string's
+# (a load or a store may stand there, `_rv_patch_la`), 3 that of a fn's (it is made 0 where no fn defines it).
+fn _rv_half(S, at): i64 {
+    if (at < 4) { return 0; }
+    if ((load32(_codebuf_base + at - 4) & 0x7F) != 0x17) { return 0; }     # auipc
+    var f = GFCNT(S) - 1;
+    if (f < 0) { return 3; }
+    if (L64(_fixup_base + f * 16) != at - 4 || (L64(_fixup_base + f * 16 + 8) >> 56) > 1) { return 3; }
+    return 1;
+}
+# a0, or its low bytes, to where a1 points; a constant that a1 was made by adding, by the last word or before the value
+# (`_ow_lift`, common/operand_words.cyr), is the store's own.
+fn _rv_to(S, f3): i64 {
+    var off = 0;
+    var c = GCP(S);
+    var w = 0;
+    if (c >= 8 && c != _fx_lbl) { w = load32(_codebuf_base + c - 4); }
+    if ((w & 0xFFFFF) == 0x58593) {                                        # addi a1, a1, k
+        if (_rv_half(S, c - 4) == 0) {
+            SCP(S, c - 4);
+            _cg_stamps_void(c - 4, c);
+            return EW(S, _rv_s(f3, 10, 11, _rv_sext(w >> 20, 12)));
+        }
+    }
+    w = _ow_w(S);
+    if ((w & 0xFFFFF) == 0x50593) {      # addi a1, a0, k (behind an auipc nothing is lifted: `_bow_ret`)
+        if (_ow_lift(S) == 1) { off = _rv_sext(w >> 20, 12); }
+    }
+    return EW(S, _rv_s(f3, 10, 11, off));
+}
 fn EADDRA_IMM(S, n): i64 { return _rv_add(S, 10, 10, n); }
-fn EADDIMM_X1(S, val): i64 { return _rv_add(S, 11, 11, val); }
+fn EADDIMM_X1(S, val): i64 { return _rv_add(S, 11, 11, val + _rv_behind(S)); }
+# ⛔ A store that took a1's step over (`_rv_to`) left a1 behind by that much, and `secret var`'s wipe, among others,
+# stores a word, adds 8 to a1 and stores the next one (aarch64/emit.cyr's `_a64_behind` has the why): what is to be
+# added.
+fn _rv_behind(S): i64 {
+    var c = GCP(S);
+    if (c < 4) { return 0; }
+    var w = load32(_codebuf_base + c - 4);
+    if ((w & 0x1FF807F) != 0xA58023) { return 0; }                         # sb, sh, sw, sd a0, k(a1)
+    return _rv_sext(((w >> 25) << 5) | ((w >> 7) & 31), 12);
+}
 
 # ================================================================
 # Addresses, and the globals
@@ -486,8 +730,26 @@ fn _rv_abase(S, idx): i64 {
     if (b == 6) { _rv_so = _ECORO_AGG_OFF(S, idx); }
     return b;
 }
-fn EFLLOAD(S, idx): i64 { _prov_read(idx); var b = _rv_sbase(S, idx); return _rv_ld(S, 10, b, _rv_so); }
-fn EFLSTORE(S, idx): i64 { _prov_kill(idx); var b = _rv_sbase(S, idx); return _rv_sd(S, 10, b, _rv_so); }
+# A slot one word reaches is in a0 still right after its store, and is not loaded (common/operand_words.cyr).
+fn EFLLOAD(S, idx): i64 {
+    _prov_read(idx);
+    if (_rv_near_slot(S, idx) == 1) {
+        if (_ow_stored(S, _rv_s(3, 10, 8, _rv_slot(idx))) == 1) { return 0; }
+    }
+    var b = _rv_sbase(S, idx);
+    return _rv_ld(S, 10, b, _rv_so);
+}
+fn EFLSTORE(S, idx): i64 {
+    _prov_kill(idx);
+    var b = _rv_sbase(S, idx);
+    _rv_sd(S, 10, b, _rv_so);
+    if (_rv_near_slot(S, idx) == 1) { _efl_store_cp = GCP(S); }
+    return 0;
+}
+fn _rv_near_slot(S, idx): i64 {
+    if (_ECORO_SLOT(S, idx) == 1) { return 0; }
+    return _rv_imm12(_rv_slot(idx));
+}
 fn EFLLOAD_W(S, idx, width): i64 {
     _prov_read(idx);
     var b = _rv_sbase(S, idx);
@@ -657,8 +919,18 @@ fn ESTOREPARM(S, pidx, lidx, pc): i64 {
 }
 # The `n` pushed arguments, the last at sp, into their registers. Past six, the first six are read out from under the
 # others and those move up over the room they leave, from the highest down, so none is overwritten before it is read.
+# Up to six, the last one is in a0 still when its push is the last thing written, and does not go round the stack.
 fn ECALLPOPS(S, n): i64 {
     if (n == 0) { return 0; }
+    if (n <= 6 && _ow_pushed(S) == 1) {
+        _xdepth = _xdepth - n;
+        _ow_unpush(S);
+        if (n == 1) { return 0; }
+        _rv_mv(S, 9 + n, 10);
+        var j = n - 2;
+        while (j >= 0) { _rv_ld(S, 10 + j, 2, (n - 2 - j) * 16); j = j - 1; }
+        return _rv_add(S, 2, 2, (n - 1) * 16);
+    }
     var regs = n;
     if (n > 6) { regs = 6; }
     _xdepth = _xdepth - regs;
@@ -732,12 +1004,14 @@ fn ECLNORM(S, idx): i64 {
         EW(S, 0x4012D293);   # srai t0, t0, 1   (the environment)
         EW(S, 0x00A28463);   # beq t0, a0, 8    (a fn's address: skip the load)
         EW(S, 0x0002B503);   # ld a0, 0(t0)
+        _fx_lbl = GCP(S);    # the beq lands here (common/operand_words.cyr)
         return 0;
     }
     EW(S, 0x00055863);   # bgez a0, 16
     EW(S, 0x00151293);   # slli t0, a0, 1
     EW(S, 0x0012D293);   # srli t0, t0, 1
     EW(S, 0x0002B503);   # ld a0, 0(t0)
+    _fx_lbl = GCP(S);    # the bgez lands here (common/operand_words.cyr)
     return 0;
 }
 # A redefined fn: its earlier body's entry becomes a jump to the new one, so what was compiled against that entry

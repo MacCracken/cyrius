@@ -1,7 +1,7 @@
 # ================================================================
 # AARCH64 FIXUP + ELF EMISSION
 # ================================================================
-# Patches MOVZ/MOVK sequences for variable/string/function addresses.
+# Patches the addresses of globals, strings and fns: ADRP/ADD pairs, and a kernel's MOVZ/MOVK sequences.
 # Emits aarch64 ELF64 binary (e_machine=0xB7=183).
 
 # _env_scratch, _read_env, _prof_clock_ns moved to
@@ -126,16 +126,23 @@ fn _backend_rel_set(at, rel): i64 {
     return store32(a, (w & 0xFF00001F) | ((d & 0x7FFFF) << 5));
 }
 fn _backend_rel_trap(at): i64 { return store32(_codebuf_base + at, 0); }   # udf #0
-# A fn's address in FIXUP's two forms. An adrp does not reach address 0 from an arm64 Mach-O, so a movz makes it.
-fn _backend_fn_addr(S, coff, idx): i64 {
+# The address `v` in the words at `coff`, in the form they were written in (emit.cyr _a64_pcrel). `entry` is
+# _entry_base's, taken once: it reads the environment.
+fn _a64_addr_patch(S, coff, entry, v): i64 {
+    if (_a64_pcrel(S) == 1) { return FIXUP_ADRP_ADD(coff, entry, v); }
+    return FIXUP_MOV(S, coff, v);
+}
+# A fn's address, 0 for one that is gone or that nothing defines. An adrp does not reach address 0 from an arm64 Mach-O
+# or a PIE, so a movz makes it, in the register the pair's second word names (common/operand_words.cyr); a pair written
+# so before the code moved is right.
+fn _backend_fn_addr(S, coff, idx, entry): i64 {
     var off = _dce_fn_at(idx);
-    if (_TARGET_MACHO != 2 && _pie_mode == 0) {
-        if (off < 0) { return FIXUP_MOV(S, coff, 0); }
-        return FIXUP_MOV(S, coff, _entry_base(S) + off);
-    }
-    if (off >= 0) { return FIXUP_ADRP_ADD(S, coff, _entry_base(S) + off); }
-    store32(_codebuf_base + coff, 0xD2800000 | (load32(_codebuf_base + coff) & 31));   # movz xN, #0
-    return store32(_codebuf_base + coff + 4, 0xD503201F);                              # nop
+    if (off >= 0) { return _a64_addr_patch(S, coff, entry, entry + off); }
+    if (_a64_pcrel(S) == 0) { return FIXUP_MOV(S, coff, 0); }
+    var w = load32(_codebuf_base + coff + 4);
+    if (w == 0xD503201F) { return 0; }
+    store32(_codebuf_base + coff, 0xD2800000 | (w & 31));           # movz xN, #0
+    return store32(_codebuf_base + coff + 4, 0xD503201F);           # nop
 }
 fn _backend_code_moved(S): i64 { return 0; }   # none is kept: ESYSX_STUBS's sites are patched before FIXUP
 
@@ -173,9 +180,10 @@ fn FIXUP(S): i64 {
     # address even where plain access is permitted. x86 fixup.cyr already
     # rounds code to 8 for the same reason. SCP stores it so EMITELF /
     # EMITELF_KERNEL / EMITMACHO_ARM64 and the dbase fixups all read one
-    # consistent size via GCP; the <=4 extra .text pad bytes are zero and
-    # never executed (entry + branches stay within the real code). See CHANGELOG [6.0.64].
+    # consistent size via GCP. The word added is a nop, as the dead-code pass and riscv64 pad: what stood there
+    # was code taken back, and a reader of the image took it for an instruction. CHANGELOG [6.0.64] [6.8.7]
     _dcw_end = cp;
+    if ((cp & 7) != 0) { EW(S, 0xD503201F); }
     cp = (cp + 7) & (0 - 8);
     SCP(S, cp);
     # v6.0.89: entry VA via _entry_base / _emit_fmt (was a raw-flag ladder
@@ -252,27 +260,21 @@ fn FIXUP(S): i64 {
                 # Function address (the `&fn_name` and closure-literal
                 # paths in parse/expr/). ftype 3 is the function-
                 # pointer counterpart to ftype 0 (var address).
-                #   Linux aarch64 → 3-instruction MOVZ/MOVK chain (12 B),
-                #     patched absolute by FIXUP_MOV.
-                #   Mach-O ARM     → 2-instruction ADRP+ADD pair (8 B),
-                #     patched PC-relative by FIXUP_ADRP_ADD. Required
-                #     for PIE/ASLR — Apple Silicon enforces MH_PIE,
-                #     dyld slides the whole image at load and absolute
-                #     addresses (MOVZ-chain) point past `__text` at
-                #     runtime. (v5.9.39 Bug B fix; v5.9.38 shipped the
-                #     `lib/fnptr.cyr` macOS-branch companion as Fix A.)
+                # Its words are emit.cyr _a64_addr's, as a global's and a string's. Apple Silicon
+                # enforces MH_PIE and dyld slides the whole image, so an absolute address
+                # points past `__text` there. CHANGELOG [5.9.39]
                 # A fn nothing defines (--allow-undef) has the address 0. Its offset is -1, and this arm wrote the
                 # entry's address minus 1, but 0 with CYRIUS_DCE=1: the rule stood here too. CHANGELOG [6.8.4]
-                _backend_fn_addr(S, coff, idx);
+                _backend_fn_addr(S, coff, idx, entry);
             }
             else { if (ftype == 1) {
                     _a64_str_patch(S, coff, idx, dbase, entry, acp);
                 }
                 else { if (ftype == 5) {
-                        _a64_got_patch(S, coff, idx, m_got);
+                        _a64_got_patch(coff, idx, entry, m_got);
                     }
                     else {
-                        _a64_var_patch(S, coff, idx, dbase, m_data);
+                        _a64_var_patch(S, coff, idx, entry, dbase, m_data);
                     } } } }
         fi = fi + 1;
     }
@@ -335,10 +337,10 @@ fn FIXUP(S): i64 {
 # coincides with the LDR's imm12 at rest. Non-zero slots need FIXUP_ADRP_LDR because the LDR encodes imm12 scaled by 8
 # (offset = imm12 * 8 for the 64-bit LDR variant); feeding an ADD-style low12 in would multiply the intended offset by
 # 8 at load time. FIXUP's patch loop and its CYRIUS_DCE=1 re-patch (_a64_data) call it. CHANGELOG [6.7.21]
-fn _a64_got_patch(S, coff, idx, m_got): i64 {
+fn _a64_got_patch(coff, idx, entry, m_got): i64 {
     var got_addr = m_got + idx * 8;
-    if (idx == 0) { FIXUP_ADRP_ADD(S, coff, got_addr); }
-    else { FIXUP_ADRP_LDR(S, coff, got_addr); }
+    if (idx == 0) { FIXUP_ADRP_ADD(coff, entry, got_addr); }
+    else { FIXUP_ADRP_LDR(coff, entry, got_addr); }
     return 0;
 }
 # The patch of a string's address at coff: the Linux flat layout's (after the globals with a value, 6.7.20) or the
@@ -346,20 +348,16 @@ fn _a64_got_patch(S, coff, idx, m_got): i64 {
 fn _a64_str_patch(S, coff, idx, dbase, entry, acp): i64 {
     var saddr = dbase + _gv_isz + idx;
     if (_TARGET_MACHO == 2) { saddr = entry + acp + idx; }
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, saddr); }
-    else { FIXUP_MOV(S, coff, saddr); }
-    return 0;
+    return _a64_addr_patch(S, coff, entry, saddr);
 }
 # The patch of global idx's address at coff: the Linux flat layout's or the Mach-O ARM __DATA segment's. Mach-O
 # arm64 layout (v5.5.12+): page 0 headers; pages 1..n __TEXT content (code + __cstring); page 1+n __DATA_CONST
 # (__got, 1 page; added v5.5.12); pages 2+n.. __DATA (globals) — m_data (FIXUP).
-fn _a64_var_patch(S, coff, idx, dbase, m_data): i64 {
+fn _a64_var_patch(S, coff, idx, entry, dbase, m_data): i64 {
     var cumul = GVOFF(S, idx);   # 6.6.13: the aligned offset, never a re-sum
     var vaddr = dbase + cumul;
     if (_TARGET_MACHO == 2) { vaddr = m_data + cumul; }
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) { FIXUP_ADRP_ADD(S, coff, vaddr); }
-    else { FIXUP_MOV(S, coff, vaddr); }
-    return 0;
+    return _a64_addr_patch(S, coff, entry, vaddr);
 }
 # The data's offset from the first instruction: the code's end, and with W^X the page of its own (`_wx_data_vaddr`).
 fn _a64_acp(S, entry): i64 {
@@ -416,9 +414,9 @@ fn _a64_data(S, live, sw, fnc, dce_enabled, entry, acp, totvar): i64 {
         if (coff >= 0) {
             if (_dce_in_swept(coff) == 0) {
                 if (ftype == 1) { _a64_str_patch(S, coff, idx, dbase, entry, acp); }
-                elif (ftype == 5) { _a64_got_patch(S, coff, idx, m_got); }
+                elif (ftype == 5) { _a64_got_patch(coff, idx, entry, m_got); }
                 elif (_backend_ft_var(ftype) == 1) {
-                    if (idx < vcnt) { _a64_var_patch(S, coff, idx, dbase, m_data); }
+                    if (idx < vcnt) { _a64_var_patch(S, coff, idx, entry, dbase, m_data); }
                 }
             }
         }
@@ -427,18 +425,17 @@ fn _a64_data(S, live, sw, fnc, dce_enabled, entry, acp, totvar): i64 {
     return totvar;
 }
 
-# PIE-safe ADRP+ADD patch (Mach-O ARM). Pair at coff:
+# The ADRP+ADD patch. Pair at coff:
 #   ADRP xN, <page>   (offset +0)  — immhi/immlo hold target-page diff (4KB units)
 #   ADD  xN, xN, #lo  (offset +4)  — imm12 holds target address low 12 bits
-# Apple Silicon enforces MH_PIE, so absolute addressing (MOVZ/MOVK) is unsafe.
-# This pair is PC-relative and survives the ASLR slide.
-fn FIXUP_ADRP_ADD(S, coff, addr): i64 {
+# The pair is relative to the page of the ADRP itself, so it survives an ASLR slide.
+fn FIXUP_ADRP_ADD(coff, entry, addr): i64 {
     # v6.1.8: pc base = _entry_base (the adrp instruction's VA base) so this
     # serves ELF PIE too, not just Mach-O. For Mach-O _entry_base==0x100004000
     # (byte-identical); for ELF PIE it's the ELF text VA, and since both `addr`
     # and `pc` use the same page-aligned base, the base cancels in the page-diff
     # → the patched offset is load-bias-correct (ASLR-safe). See CHANGELOG [6.1.8].
-    var pc = _entry_base(S) + coff;
+    var pc = entry + coff;
     var pc_page = pc >> 12;
     var target_page = addr >> 12;
     var page_diff = target_page - pc_page;
@@ -463,10 +460,10 @@ fn FIXUP_ADRP_ADD(S, coff, addr): i64 {
 # v5.5.14 uses this for non-zero __got slots; slot 0 still reuses
 # FIXUP_ADRP_ADD because its low 12 bits are 0, and 0 in the ADD's
 # imm12 field coincides with 0 in the LDR's imm12 field.
-fn FIXUP_ADRP_LDR(S, coff, addr): i64 {
+fn FIXUP_ADRP_LDR(coff, entry, addr): i64 {
     # v6.1.8: pc base via _entry_base (see FIXUP_ADRP_ADD). Mach-O-only path
     # today (__got, ftype 5) so byte-identical there.
-    var pc = _entry_base(S) + coff;
+    var pc = entry + coff;
     var pc_page = pc >> 12;
     var target_page = addr >> 12;
     var page_diff = target_page - pc_page;

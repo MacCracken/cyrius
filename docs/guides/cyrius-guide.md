@@ -9775,6 +9775,9 @@ code kept its size. The data moves up behind the code that stays. A dead fn that
 has a word of zeros where it called a fn that went, which no core executes. An aarch64 executable's data begins
 on a multiple of 64 KiB in the file, so that file gets smaller in steps of 64 KiB, or not at all: read the change from
 `.text`. So no image keeps `nop`s for its dead code any more; `object;` and cx have no dead-code pass.
+The `nop`s of the functions that stay go too on these two (6.8.7): a branch's spare word, the word in front of a near call,
+a frame's second instruction. The note does not count them. A function with an `asm` block keeps every word, its own
+`nop`s among them, and so does top-level code.
 
 ⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
 so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` can take out.
@@ -14998,8 +15001,10 @@ path (`_IS_OBJ` in `src/backend/x86/emit.cyr`); only the ELF wrapper differs
 absolute `movabs`** instructions — all globals, strings, function pointers, and
 function calls resolve via RIP-relative offsets that adjust correctly at each ASLR load.
 
-On **aarch64**, PIE emits `adrp`+`add` pairs (2 instructions) instead of the
-3-instruction `movz`/`movk` absolute chain. The machinery is inherited from the
+On **aarch64** an address is an `adrp`+`add` pair, relative to the program counter.
+A program has it without `--pie` too since 6.8.7, so its code is the same either way;
+a `kernel;` image without `--pie` keeps the linked address, in three words
+(`movz`/`movk`/`movk`). The machinery is inherited from the
 byte-proven Mach-O PC-relative code (`FIXUP_ADRP_ADD` and `FIXUP_ADRP_LDR`),
 but the base computation is generalized: where Mach-O hardcoded `0x100004000`,
 ELF PIE uses `_entry_base(S)` (the load-bias-relative instruction VA), making

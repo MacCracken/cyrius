@@ -86,7 +86,7 @@
 # mutant: rv64_indirect_from_stack src/backend/riscv64/emit.cyr ECALLIND "var b = _rv_sbase(S, idx);" => "var b = 8; _rv_so = _rv_slot(idx);" -> "riscv64 A:"
 # mutant: rv64_param_load_stack src/backend/riscv64/emit.cyr _asm_rv_param_load "if (_ECORO_SLOT(S, slot) == 1) {" => "if (0 == 1) {" -> "riscv64 O:"
 # mutant: rv64_far_param_load_cut src/backend/riscv64/emit.cyr _asm_rv_param_load "off = off - 2047;" => "off = 0;" -> "riscv64 O2:"
-# mutant: rv64_push_uncounted src/backend/riscv64/emit.cyr EPUSHR "_xdepth = _xdepth + 1; " => "" -> "riscv64 J4:"
+# mutant: rv64_push_uncounted src/backend/riscv64/emit.cyr EPUSHR "    _xdepth = _xdepth + 1;\n" => "" -> "riscv64 J4:"
 # mutant: rv64_arguments_uncounted src/backend/riscv64/emit.cyr ECALLPOPS "    _xdepth = _xdepth - regs;\n" => "" -> "riscv64 J4:"
 # mutant: rv64_stack_arguments_uncounted src/backend/riscv64/emit.cyr ECALLCLEAN "    _xdepth = _xdepth - (n - 6);\n" => "" -> "riscv64 J4:"
 # mutant: rv64_float_operand_uncounted src/backend/riscv64/float.cyr _rv_fopnds "    _xdepth = _xdepth - 1;\n" => "" -> "riscv64 J6:"

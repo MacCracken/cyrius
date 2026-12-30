@@ -117,9 +117,13 @@ fn _rv_patch_fn(coff, ft, idx): i64 {
     var a = _codebuf_base + coff;
     var target = _dce_fn_at(idx);
     if (target < 0) {
+        if (ft == 3) {   # nop; li rd, 0: the register the pair's second word names (common/operand_words.cyr)
+            store32(a, 0x00000013);
+            store32(a + 4, (load32(a + 4) & 0xF80) | 0x13);
+            return 0;
+        }
         store32(a, 0);
         store32(a + 4, 0);
-        if (ft == 3) { store32(a, 0x00000013); store32(a + 4, 0x00000513); }   # nop; li a0, 0
         return 0;
     }
     if (ft == 3) { return _rv_patch_la(coff, target - coff); }
@@ -166,10 +170,10 @@ fn _backend_rel_trap(at): i64 {
     store32(_codebuf_base + at, 0);
     return 0;
 }
-fn _backend_fn_addr(S, coff, idx): i64 { return _rv_patch_fn(coff, 3, idx); }
+fn _backend_fn_addr(S, coff, idx, entry): i64 { return _rv_patch_fn(coff, 3, idx); }
 # A kernel image's entry has three addresses that are no fixup's (`_rv_k_patch`).
 fn _backend_code_moved(S): i64 {
-    if (L64(S + 0x18FCA0) == 1) { _rv_k_la = _rv_k_la - _wp_shift(S, _rv_k_la); }
+    if (L64(S + 0x18FCA0) == 1) { _rv_k_la = _rv_k_la - _dcw_shift(_rv_k_la); }
     return 0;
 }
 # The low `n` bits of v as a signed number, and the distance a jal's word holds (`_rv_j` writes it).

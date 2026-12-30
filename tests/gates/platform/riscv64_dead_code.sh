@@ -12,7 +12,8 @@
 # Rows:
 #   calls    fns reached by one call each, forwards and backwards, from inside a fn and from the top level, near and over
 #            more than 1 MiB: only the three nothing calls are dead, and with CYRIUS_DCE=1 the program exits as on x86_64
-#   gone     with CYRIUS_DCE=1 the code is shorter by the bytes the note names and the map has none of the three, with
+#   gone     with CYRIUS_DCE=1 the code is shorter by the bytes the note names, and by the nops of the fns that stay
+#            (6.8.7), which it does not name, and the map has none of the three, with
 #            --pie and CYRIUS_WX=0 too; without the flag the note says that the flag eliminates them
 #   fill     where nothing can be moved (a copy of the compiler whose list of raw bytes cannot grow) every word of a dead
 #            body is a nop; without the flag none is
@@ -64,6 +65,7 @@ chmod +x "$T/fills"
 QEMU=0; drv_runs main_riscv64 && QEMU=1
 u() { od -An -v -tu"$3" -j"$2" -N"$3" "$1" | tr -d ' '; }   # u <file> <offset> <size>
 dead() { sed -n 's/^  dead: //p' "$1"; }
+nn() { od -An -v -tx4 -w4 "$1" | grep -c '^ 00000013$' || true; }   # the nops of an image
 
 # ── calls ────────────────────────────────────────────────────────────────────────────────────
 # Each fn below but the three dead ones has one caller, and over `far_apart` no jal reaches. The four fns of each side
@@ -120,7 +122,8 @@ for m in CYRIUS_WX=1 CYRIUS_PIE=1 CYRIUS_WX=0; do
     b=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/e")
     z=$(($(u "$T/plain" $(($(u "$T/plain" 40 8) + 96)) 8) - $(u "$T/calls" $(($(u "$T/calls" 40 8) + 96)) 8)))   # .text's
     n=$(grep -c ' dead_top$\| dead_under$\| far_apart$' "$T/syms" || true)
-    [ "${b:-0}" -gt 1048576 ] && [ $((z - b)) -ge -4 ] && [ $((z - b)) -le 4 ] && [ "$n" = 0 ] && [ -s "$T/syms" ] \
+    x=$((($(nn "$T/plain") - $(nn "$T/calls")) * 4))
+    [ "${b:-0}" -gt 1048576 ] && [ $((z - b)) -ge -4 ] && [ $((z - b)) -le $((x + 4)) ] && [ "$n" = 0 ] && [ -s "$T/syms" ] \
         && ok "gone: ($m) $b bytes of code, and the three from the map" || bad "gone: ($m) the code is $z bytes shorter, the note says ${b:-nothing}, and the map has $n of the three"
 
     # ── fill ─────────────────────────────────────────────────────────────────────────────────

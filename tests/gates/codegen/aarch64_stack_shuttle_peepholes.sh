@@ -5,18 +5,21 @@
 # [sp, #-16]!` (a pushed), b into x0, `mov x1, x0`, `ldr x0, [sp], #16` (a back), OP. 6.7.20 folds:
 #   (a) a ONE-WORD right operand — `movz x0, #imm16`, `ldur x0, [x29, #simm9]` — is emitted with x1
 #       as its target and the push / mov / pop go (16 B -> 4 B): x0 never left a, x1 is b, so every
-#       operator after it, commutative or not, reads the same registers.
+#       operator after it, commutative or not, reads the same registers. 6.8.7: any straight code that makes
+#       its value from the frame, a global or a constant (src/backend/common/operand_words.cyr; riscv64 too,
+#       tests/gates/codegen/operands_off_the_stack.sh).
+#       A constant that the operator can hold itself is not loaded at all: `sub x0, x0, #K`.
 #   (b) a comparison used as a condition — `cmp x0, x1; cset x0, c; cmp x0, #0; b.eq` — branches on the
-#       comparison's own flags: `cmp; cset; b.<!c>` (JE; JNE takes b.<c>). x0 still holds the boolean.
+#       comparison's own flags: `cmp; cset; b.<!c>`; since 6.8.7 `cmp; b.<!c>`, the cset gone (no caller reads x0
+#       after the branch).
 #   (c) the last argument of a 2..6-argument call, pushed and popped back to back (`str x0, [sp,
 #       #-16]!; ldr xN, [sp], #16`), is `mov xN, x0`.
 #
-# riscv64 has no row: its emitters fold no push with the pop behind it, so there is no such fold to hold (the one it has,
-# a comparison with its branch, is ESETCC_FUSE's).
+# riscv64's rows are that gate's.
 #
-#   A1  static, derived here from the encodings: `a - K` for K in $KS is `movz x1, #K; sub x0, x0,
-#       x1`, `b - a` of two parameters is `ldur x1, [x29, #-8]; sub`, and a two-word operand (65536)
-#       keeps the whole shuttle (the fold reads ONE word, never more)
+#   A1  static, derived here from the encodings: `a - K` for K in $KS is `ldur x0, [x29, #-8]; sub x0, x0, #K` up
+#       to 4095 and `movz x1, #K; sub x0, x0, x1` past it, `b - a` of two parameters is `ldur x1, [x29, #-8]; sub`, and a two-word operand (65537)
+#       is made in x1 by both its words, never by one
 #   A2  census over the probe, every operator in $OPS against a literal and against a parameter: no
 #       push / one-word operand / `mov x1, x0` / pop is left in front of an operator, nor the 5.6.11
 #       `ldr x1, [sp], #16` combine in front of a commutative op. (A 2-argument call whose last
@@ -32,12 +35,11 @@
 #       every frontend global that is assigned `= GCP(S)` — a stamp added later and missed there is the
 #       A4 bug again — and both backends call it. Not a stamp:
 #       `_coro_entry_cp` (a jump target at a coroutine's entry, never compared to GCP).
-#   B1  static: `if (a OP b)` for each comparison operator is `cmp x0, x1; cset x0, c; b.<!c>`, the
-#       cset word and the branch's condition derived here from the encodings (cset x0, c is csinc
-#       x0, xzr, xzr, !c; JE branches on !c)
+#   B1  static: `if (a OP b)` for each comparison operator is `cmp x0, x1; b.<!c>`, the branch's condition derived
+#       here from the encodings (JE branches on !c)
 #   B2  census over the probe: no `cmp x0, x1; cset; cmp x0, #0; b.eq / b.ne` is left — but exactly ONE
 #       kept test: the join of `if (if (c) { a < b } else { a > b })`, a label whose other path
-#       arrives with its own flags (EPATCH clears `_flags_cp`)
+#       arrives with its own flags (EPATCH clears `_setcc_end`)
 #   B3  run, qemu-aarch64: the probe exits 42 (the join rows included) and tests/tcyr/crossos/
 #       branch_on_comparison.tcyr prints `N passed, 0 failed`
 #   C1  static: the call `wK(1, .., K)` of a K-argument fn (K = 2..6) is `movz x0, #K; mov x(K-1), x0;
@@ -46,16 +48,23 @@
 #       prints `N passed, 0 failed`
 #
 # MUTATIONS (6.7.20, each in a scratch copy of src/, cycc_aarch64 built from it by build/cycc):
-#   M1 EPOPR's `_a64_opnd_fold` call removed               -> A1 RED (no `movz x1`), A2 RED
-#   M2 the fold's `_cg_stamps_void(c - 8, c)` removed        -> A4 RED (all five shapes compile)
+#   M1 EPOPR's fold call removed                           -> A1 RED (no `movz x1`), A2 RED
+#   M2 the fold's `_cg_stamps_void` removed                  -> A4 RED (all five shapes compile)
 #   M3 the `_bxr_cp` line of `_cg_stamps_void` removed       -> A5 RED, A4 RED
 #   M4 the fold emits the word unchanged (Rd x0, not x1)     -> A1 RED, A3 RED
-#   M5 EJCC's `_a64_cset_branch` call removed                -> B1 RED, B2 RED (30 tests left)
-#   M6 EPATCH no longer clears `_flags_cp`                   -> B2 RED (0 tests kept), B3 RED (the join)
-#   M7 JE branches on c, not !c (`nc ^ 1` for both)          -> B1 RED, B3 RED
+#   M5 a condition tests its boolean again                 -> B1 RED, B2 RED (30 tests left)
+#   M6 EPATCH no longer clears the comparison's position    -> B2 RED (0 tests kept), B3 RED (the join)
+#   M7 JE branches on c, not !c                             -> B1 RED, B3 RED
 #   M8 EPOPARG emits `mov x0, xN` (operands swapped)          -> C1, C2, A3, B3 RED (every call)
 #   M9 EPOPARG back to the n == 0 cancel only                 -> C1 RED (5 pairs left)
 #   M10 (6.7.23) x86 `_fx_opnds` without its `_cg_stamps_void` call -> A5 RED
+# M1, M2, M4, M5 and M6 of the folds as they are since 6.8.7:
+# mutant: boolean_tested src/backend/aarch64/emit.cyr ESETCC_FUSE "if (_setcc_end < 8 || GCP(S) != _setcc_end) { return 0; }" => "return 0;" -> "B1"
+# mutant: join_forgotten src/backend/aarch64/jump.cyr EPATCH "    _setcc_end = 0 - 1;\n" => "" -> "B2"
+# mutant: operand_not_folded src/backend/aarch64/emit.cyr EPOPR "        if (_ow_pop(S) == 1) { return 0; }\n" => "" -> "A2"
+# mutant: stamps_kept src/backend/common/operand_words.cyr _ow_done "    _cg_stamps_void(lo, hi);\n" => "" -> "A4"
+# mutant: register_kept src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return 0;" -> "A1"
+# mutant: last_word_alone src/backend/aarch64/emit.cyr _bow_to1 "return _bow_ren(p, c, 0, 1);" => "return _bow_ren(c - 4, c, 0, 1);" -> "A1"
 set -euf   # -f: the operator list holds `*`
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -101,7 +110,7 @@ row() {   # row CALL EXPECTED
 }
 : > "$T/fns"; : > "$T/main"
 for k in $KS; do echo "fn s$k(a): i64 { return a - $k; }" >> "$T/fns"; row "s$k($A)" "$((A - k))"; done
-echo 'fn s65536(a): i64 { return a - 65536; }' >> "$T/fns"; row "s65536($A)" "$((A - 65536))"
+echo 'fn s65537(a): i64 { return a - 65537; }' >> "$T/fns"; row "s65537($A)" "$((A - 65537))"
 echo 'fn lsub(a, b): i64 { return b - a; }' >> "$T/fns"; row "lsub($B, $A)" "$((A - B))"
 i=0
 for op in $OPS; do
@@ -129,12 +138,13 @@ if [ "$rc" = 0 ] && [ -s "$T/p" ]; then
     _words "$T/p" > "$T/pw"
     SUB=cb010000
     for k in $KS; do
-        if has_seq "$T/pw" "$(hx $(( 0xD2800001 | (k << 5) ))) $SUB"; then NA1=$((NA1 + 1)); else bad "A1: no \`movz x1, #$k; sub x0, x0, x1\` for \`a - $k\`"; fi
+        if [ "$k" -le 4095 ]; then sq="$(hx $(( 0xF84003A0 | ((-8 & 0x1FF) << 12) ))) $(hx $(( 0xD1000000 | (k << 10) )))"; else sq="$(hx $(( 0xD2800001 | (k << 5) ))) $SUB"; fi
+        if has_seq "$T/pw" "$sq"; then NA1=$((NA1 + 1)); else bad "A1: no \`$sq\` for \`a - $k\`"; fi
     done
     # b - a: a is parameter 0 at x29 - 8 -> ldur x1, [x29, #-8]
     if has_seq "$T/pw" "$(hx $(( 0xF84003A1 | ((-8 & 0x1FF) << 12) ))) $SUB"; then NA1=$((NA1 + 1)); else bad "A1: no \`ldur x1, [x29, #-8]; sub\` for \`b - a\`"; fi
-    # 65536 is movz + movk: two words, the shuttle stays
-    if has_seq "$T/pw" "f81f0fe0 d2800000 f2a00020 aa0003e1 f84107e0 $SUB"; then NA1=$((NA1 + 1)); else bad "A1: \`a - 65536\` (a two-word operand) lost its shuttle"; fi
+    # 65537 is movz + movk, and no immediate: both make x1
+    if has_seq "$T/pw" "d2800021 f2a00021 $SUB"; then NA1=$((NA1 + 1)); else bad "A1: no \`movz x1, #1; movk x1, #1, lsl #16; sub\` for \`a - 65537\` (a two-word operand)"; fi
     set -- $(awk '
         { w[NR] = strtonum("0x" $1) }
         function one(x) { return and(x, 0xFFE0001F) == 0xD2800000 || and(x, 0xFFE00FFF) == 0xF84003A0 }
@@ -157,8 +167,8 @@ else
 fi
 [ "$NA1" = $((NK + 2)) ] || fail=1
 [ "$NLEFT" = 0 ] || bad "A2: $NLEFT push / one-word operand / pop shuttles left in the probe"
-NWANT=$((NK + 1 + 2 * NOPS))
-[ "$NFOLD" -ge "$NWANT" ] || bad "A2: $NFOLD one-word operands in x1, want at least $NWANT (the K rows, b - a, both operand kinds of $NOPS operators)"
+NWANT=$((2 + NOPS + 3))
+[ "$NFOLD" -ge "$NWANT" ] || bad "A2: $NFOLD one-word operands in x1, want at least $NWANT (65535, b - a, $NOPS operators on a parameter, * / % on a literal)"
 
 NA3=0
 NT=$(grep -c 'assert_eq(' "$TC")
@@ -179,7 +189,7 @@ fi
 # ---- B1 / B2 / B3: a comparison as a condition ----
 TB=tests/tcyr/crossos/branch_on_comparison.tcyr
 [ -f "$TB" ] || { echo "FAIL: $G: $TB missing"; exit 1; }
-# op token, cset word (csinc x0, xzr, xzr, !c), !c — ESETCC's table, derived from the condition codes
+# op token, !c, the condition its branch past the body takes
 CMPS='== 1 != 0 < 10 > 13 <= 12 >= 11'
 NCMP=6
 : > "$T/bf"; : > "$T/bm"
@@ -215,10 +225,9 @@ if [ "$rc" = 0 ] && [ -s "$T/b" ]; then
     _words "$T/b" > "$T/bw"
     set -- $CMPS
     while [ $# -ge 2 ]; do
-        cs=$(( 0x9A9F07E0 | ($2 << 12) ))
-        if awk -v cs="$cs" -v nc="$2" '{ w[NR] = strtonum("0x" $1) }
-            END { for (i = 1; i + 2 <= NR; i++) if (w[i] == 0xEB01001F && w[i + 1] == cs + 0 && and(w[i + 2], 0xFF00001F) == 0x54000000 + nc) exit 0; exit 1 }' "$T/bw"
-        then NB1=$((NB1 + 1)); else bad "B1: no \`cmp x0, x1; $(hx $cs); b.<cond $2>\` for \`if (a $1 b)\`"; fi
+        if awk -v nc="$2" '{ w[NR] = strtonum("0x" $1) }
+            END { for (i = 1; i + 1 <= NR; i++) if (w[i] == 0xEB01001F && and(w[i + 1], 0xFF00001F) == 0x54000000 + nc) exit 0; exit 1 }' "$T/bw"
+        then NB1=$((NB1 + 1)); else bad "B1: no \`cmp x0, x1; b.<cond $2>\` for \`if (a $1 b)\`"; fi
         shift 2
     done
     NB2=$(awk '{ w[NR] = strtonum("0x" $1) }
@@ -316,7 +325,7 @@ done
 # ---- A5: the stamp list is whole ----
 SV=src/backend/common/runtime.cyr
 grep -q '^fn _cg_stamps_void(lo, hi)' "$SV" || { echo "FAIL: $G: _cg_stamps_void not found in $SV"; exit 1; }
-for b in aarch64/emit.cyr x86/float.cyr; do
+for b in aarch64/emit.cyr common/operand_words.cyr x86/float.cyr; do
     grep -qE '^ +_cg_stamps_void\(' "src/backend/$b" || bad "A5: src/backend/$b takes code back and never calls _cg_stamps_void"
 done
 # a global's assignment, never a `var` (a local capture of the position)
@@ -331,7 +340,7 @@ while read -r s; do
     if grep -q "_cg_in($s, lo, hi)" "$SV"; then NA5=$((NA5 + 1)); else bad "A5: frontend stamp $s is not voided by _cg_stamps_void"; fi
 done < "$T/stamps"
 
-echo "  A1: $NA1 of $((NK + 2)) derived word sequences (one-word literals, a local, the two-word control)"
+echo "  A1: $NA1 of $((NK + 2)) derived word sequences (one-word literals, a local, a two-word literal)"
 echo "  A2: $NLEFT one-word shuttles left, $NFOLD one-word operands in x1 ($NROW probe rows)"
 if [ -n "$QBIN" ]; then echo "  A3: $NA3 of 2 runs under $QBIN"; [ "$NA3" = 2 ] || fail=1
 else echo "  A3: NOT RUN (no qemu-aarch64 / qemu-aarch64-static) - pi and ecb run $TC"; fi

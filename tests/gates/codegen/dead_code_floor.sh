@@ -52,7 +52,7 @@
 # mutant: new_dead_fn src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "fn _dce_mut_dead(): i64 { return 0; }\nfn _dce_target_word(S): i64 {" -> "src/ fn(s) newly unreachable"
 # mutant: live_on_the_floor tests/fixtures/dead_code_floor.txt - "EADD_RSP_IMM8 x86m\n" => "EADD_RSP_IMM8 x86m\n_dce_target_word x86\n" -> "no longer dead"
 # mutant: unread_global src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_unread = 1;\nfn _dce_target_word(S): i64 {" -> "axis2: top-level globals in src/ that nothing reads"
-# mutant: allowed_and_read src/common/util.cyr _kfold_reset "    return 0;\n" => "    return _dm_k;\n" -> "a name in ALLOW needs it no longer"
+# mutant: allowed_and_read src/common/util.cyr _kfold_reset "    return 0;\n" => "    return FUTURE_TYID;\n" -> "a name in ALLOW needs it no longer"
 # mutant: marks_unread tests/gates/codegen/dead_code_floor.sh _marked "{ p = $0 }" => "{ p = 0 }" -> "src/ fn(s) newly unreachable"
 # mutant: marked_and_unused src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "var _dce_mut_s = \"_dce_mut_mk\";   # _dce_mut_mk(S)\n#inline\nfn _dce_mut_mk(S): i64 { return S; }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
 # mutant: marked_calls_itself src/backend/common/runtime.cyr - "fn _dce_target_word(S): i64 {" => "#inline\nfn _dce_mut_rec(S): i64 { if (S == 0) { return 0; } return _dce_mut_rec(S - 1); }\nfn _dce_target_word(S): i64 {" -> "axis1b: `#inline` fn(s) that nothing under src/ names"
@@ -181,12 +181,11 @@ fi
 
 # ── axis 2 — no never-read top-level globals in src/ ──────────────────────────────────────────
 # Named constants that document a band (TS lexer/AST enum members and offsets, the future type id) — read nowhere by
-# design. And (6.8.7) the record of a remainder by a power of two, `_dm_*`, declared once in src/common/util.cyr for the
-# backends that will set and read it: the first reader makes this gate name the entry to take out.
+# design.
 ALLOW="FUTURE_TYID TS_AST_DECL_TYPE_PARAM TS_AST_DECORATOR TS_AST_ERROR TS_AST_EXPORT_NAMED
 TS_AST_JSX_CLOSING TS_AST_JSX_NAME TS_AST_JSX_OPENING TS_AST_PATTERN_DEFAULT
 TS_LS_NAME_BUF_USED TS_LS_STR_POOL_USED TS_NAMES_OFF TS_NAME_IDX_OFF TS_STR_POOL_OFF
-TS_TOK_BACKTICK TS_TOK_NEWLINE _dm_end _dm_at _dm_k"
+TS_TOK_BACKTICK TS_TOK_NEWLINE"
 grep -hoE '^var [A-Za-z_][A-Za-z0-9_]*' $(cat "$T/files") | awk '{print $2}' | sort -u > "$T/gnames"
 [ -s "$T/gnames" ] || { echo "FAIL dead_code_floor axis2: found no top-level var under src/"; exit 1; }
 : > "$T/stale"

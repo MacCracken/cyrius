@@ -36,16 +36,12 @@ _IR_REC1 a64 a64m a64n cx rv64
 _arg_is_strict win
 _asm_is_param_load cx
 _asm_param_slot cx
-_cg_in rv64
-_cg_stamps_void rv64
 _codebuf_grow cx
 _dce_drift_check a64 a64m a64n rv64
 _dl_dshared a64 a64m a64n cx rv64
 _eb_fault a64m win x86m
 _find_gvar_by_name a64m cx
 _fx_fixed rv64
-_fx_shift rv64
-_fx_shift_frk rv64
 _gth_hole a64 a64m a64n cx rv64
 _gth_holes a64 a64m a64n cx rv64
 _gvk_arm a64 a64m a64n cx rv64
@@ -81,15 +77,15 @@ _wp_dead_xfer a64 a64m a64n cx rv64
 _wp_fnr_shift a64 a64m a64n cx rv64
 _wp_inside a64 a64m a64n cx rv64
 _wp_pad_to a64 a64m a64n cx rv64
-_wp_removed_at cx
-_wp_shift cx
-_wp_sort_prefix cx
+_wp_removed_at a64 a64m a64n cx rv64
+_wp_shift a64 a64m a64n cx rv64
+_wp_sort_prefix a64 a64m a64n cx rv64
 _wp_ud2 a64 a64m a64n cx rv64
 _wpjs_add a64 a64m a64n cx rv64
 _wpjs_add_raw a64 a64m a64n cx rv64
 _wpjs_grow a64 a64m a64n cx rv64
-_wpnr_add cx
-_wpnr_grow cx
+_wpnr_add a64 a64m a64n cx rv64
+_wpnr_grow a64 a64m a64n cx rv64
 _x86_efi_main_call x86m
 _x86_pe_pie_refused x86m
 ir_apply_lase a64 a64m a64n cx rv64

@@ -47,7 +47,7 @@
 # mutant: far_condition_cut src/backend/riscv64/jump.cyr _rv_patch_cond "_rv_far_pair(_codebuf_base + off, 0, cp + 4 - off);" => "" -> "words: je a0, 0 lands +0x100004"
 # mutant: far_condition_not_stepped_over src/backend/riscv64/jump.cyr _rv_patch_cond "EW(S, _rv_j(0, 16));" => "EW(S, _rv_j(0, 4));" -> "run: far"
 # mutant: far_pair_dropped src/backend/riscv64/jump.cyr _rv_pcrel_far "    _had_error = 1;\n" => "" -> "refused: data out of reach"
-# mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr EIDIV "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "words: EIDIV"
+# mutant: division_by_zero_minus_one src/backend/riscv64/emit.cyr _bow_div "    EW(S, 0x00059463);   # bnez a1, 8\n    EW(S, 0x00000513);   # li a0, 0\n" => "" -> "words: EDIVR"
 # mutant: compare_fused_over_a_label src/backend/riscv64/jump.cyr EPATCH "_setcc_end = 0 - 1;" => "" -> "words: a comparison a jump lands behind"
 # mutant: compare_fused_from_afar src/backend/riscv64/jump.cyr ESETCC_FUSE " || GCP(S) != _setcc_end" => "" -> "words: a comparison with more behind it"
 # mutant: compare_fused_unread src/backend/riscv64/jump.cyr ESETCC_FUSE "{ if (load32(_codebuf_base + at + 4) != _rv_set2(op)) { return 0; } }" => "{ }" -> "words: a comparison written over"
@@ -130,7 +130,7 @@ awk -F' [|] ' 'NR == FNR { w[$1] = $2; a[$1] = $3; o[++n] = $1; next }
        s[$1] = 1 }
      END { for (i = 1; i <= n; i++) if (!(o[i] in s)) print o[i] ": the harness has no such row" }' "$T/table" "$T/got" > "$T/diff"
 while IFS= read -r l; do bad "words: $l"; done < "$T/diff"
-[ "$NR_" -ge 426 ] || bad "words: only $NR_ rows in $TABLE (floor 426)"
+[ "$NR_" -ge 434 ] || bad "words: only $NR_ rows in $TABLE (floor 434)"
 [ "$GATE_FAILS" = "$r0" ] && ok "words: $NR_ rows, each the table's"
 if command -v llvm-mc > /dev/null 2>&1; then
     { echo '.option norelax'; cut -d'|' -f3 "$T/table" | sed 's/^ //' | grep -vx -- '-' | tr ';' '\n' | sed 's/^ *//'; } > "$T/t.s"

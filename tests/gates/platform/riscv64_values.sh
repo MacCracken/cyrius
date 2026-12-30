@@ -24,9 +24,9 @@
 #                          an inlined fn's vector parameter read before and after a write, single lanes read, and vectors
 #                          built lane by lane
 #   base     no instruction of the last three programs is a vector one or a compressed one: every riscv64 Linux runs them
-#   direct   a turn of two products through value forms runs no loop: 1,000 turns execute at most 105,000 instructions,
-#            two thirds of the 157,287 they took through the batch verbs' loops. And lib/simd.cyr's splats are inlined:
-#            1,000 turns of two of them, each a factor, at most 95,000, where calling them took 129,195. qemu counts, in
+#   direct   a turn of two products through value forms runs no loop: 1,000 turns execute at most 95,000 instructions
+#            (105,000 before 6.8.7; 157,287 through the batch verbs' loops). And lib/simd.cyr's splats are inlined:
+#            1,000 turns of two of them, each a factor, at most 78,000, and more where they are called. qemu counts, in
 #            an empty environment, for a program's start walks its own: 3 instructions a variable
 #   fused    f64_fma is `fmadd.d`: tests/tcyr/crossos/f64_fma.tcyr passes (glibc's bits, a NaN always
 #            0xFFF8000000000000), and with an integer path that answers a marker f64_fma answers still
@@ -73,7 +73,7 @@
 # mutant: byte_dot_unsigned src/backend/riscv64/vector.cyr EMIT_IVEC_DP8 "EW(S, 0x0005051B);" => "EW(S, 0x00000013);" -> "run: lanes"
 # mutant: shift_count_unwrapped src/backend/riscv64/vector.cyr EMIT_IVEC_SHIFT "EW(S, _rv_i(0x13, 7, 13, 13, 8 * w - 1));" => "" -> "run: lanes"
 # mutant: a_vector_instruction src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "    _rv_mv(S, 12, 13);\n" => "    _rv_mv(S, 12, 13);\n    EW(S, 0x02A00057);   # vadd.vv v0, v10, v0\n" -> "base:"
-# mutant: written_parameter_read_stale src/backend/riscv64/emit.cyr EFLSTORE "_prov_kill(idx); " => "" -> "run: forms"
+# mutant: written_parameter_read_stale src/backend/riscv64/emit.cyr EFLSTORE "    _prov_kill(idx);\n" => "" -> "run: forms"
 # mutant: second_half_from_the_first src/backend/riscv64/vector.cyr _rv_vdirect "_rv_vfld(S, k, i, ra, da + o + i * w);" => "_rv_vfld(S, k, i, ra, da + i * w);" -> "run: forms"
 # mutant: one_lane_asked_for_a_nan src/backend/riscv64/vector.cyr _rv_vside "EW(S, (l << 20) | (_rv_vtest(i) << 15)" => "EW(S, (l << 20) | (_rv_vtest(0) << 15)" -> "run: forms"
 # mutant: right_nan_of_a_lane_first src/backend/riscv64/vector.cyr _rv_vside "_rv_vanew(S, k, k, 13 + i, i, b + i);" => "_rv_vanew(S, k, k, 13 + i, b + i, i);" -> "run: forms"
@@ -184,7 +184,7 @@ turns() {   # turns <what> <exit> <ceiling>: the program on stdin, for riscv64, 
     else bad "direct: $1: compile $rc, exit $rq, $n instructions, want exit $2 and at most $3: $(grep -m1 '^error' "$T/m.err" || true)"; fi
     rm -f "$T/turns.log"
 }
-turns "1,000 turns of two products" 50 105000 <<'CYR'
+turns "1,000 turns of two products" 50 95000 <<'CYR'
 include "lib/simd.cyr"
 fn vm(a: f32v4, b: f32v4): f32v4 { var c: f32v4 = f32v4_mul(a, b); return c; }
 fn vd(a: f64v2, b: f64v2): f64v2 { var c: f64v2 = f64v2_mul(a, b); return c; }
@@ -198,7 +198,7 @@ fn main(): i64 {
 syscall(60, main());
 CYR
 
-turns "1,000 turns of two splats" 63 95000 <<'CYR'
+turns "1,000 turns of two splats" 63 78000 <<'CYR'
 include "lib/simd.cyr"
 fn main(): i64 {
     var x: f32v4 = f32v4_splat(0x3F800000);
