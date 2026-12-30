@@ -4935,18 +4935,9 @@ fn slen(s: Str): i64 { return str_len(s); }
 var n = slen("abcde");        # = 5 — the compiler emits str_from("abcde")
 ```
 
-The wrap is driven by the CALLEE's `: Str` annotation, so it happens
-wherever the call is written — and *wherever* means on every target as well
-as in every call syntax: a direct call, a method `obj.m("lit")`, a tail call
-`return f("lit")`, a named argument, and a vector-returning receive
-(`var v: f64v2 = f("lit", k)`, which on Windows writes through a hidden
-pointer). ⚠ Before v6.6.5 the method, tail-call and Windows vector-receive
-paths skipped the wrap: the callee received a raw cstring pointer and every
-`Str` accessor read the wrong shape, silently (`var r = f("abcde")` and
-`return f("abcde")` returned 5 and 0 in the same program).
-
-If you would rather not depend on the wrap at all, `f(str_from("abcde"))` is
-always correct and always has been.
+The CALLEE's `: Str` annotation decides, so the wrap happens on every target and in every call
+syntax: a direct call, a method `obj.m("lit")`, a tail call `return f("lit")`, a named argument, a
+vector-returning receive (`var v: f64v2 = f("lit", k)`). `f(str_from("abcde"))` is always correct too.
 
 ### A `Str` passed to a `: cstring` parameter warns
 
@@ -4959,7 +4950,7 @@ sibling (*call 'f_str', which takes a Str*) when one exists. An integer literal 
 is an ERROR there: *passing integer literal 42 to 'f' which expects a cstring (a POINTER, not a number)*.
 
 A callee that takes the length beside the pointer never looks for a NUL, so a data pointer is right
-there and does not warn (6.7.21, a16): a parameter AFTER the `: cstring` one named `n`, `len` or
+there and does not warn (6.7.21): a parameter AFTER the `: cstring` one named `n`, `len` or
 `<x>_len`, untyped or declared an integer, is its length — `memchr(s: cstring, c, n)`, so
 `memchr(str_data(s), c, str_len(s))` is quiet. It is read from the callee's own declaration, defined
 before the call or after it; a `Str` itself still warns there, and an integer literal is still the error.
@@ -4967,10 +4958,9 @@ before the call or after it; a `Str` itself still warns there, and an integer li
 ### An inline `Str` passes its header (6.7.13)
 
 A `Str` is a heap handle by name: a `Str` variable holds the ADDRESS of a 16-byte `{ data; len; }`
-header (`str_new`, `str_from`). A `Str { p, n }` literal — or a `var t: Str;` declared with no
-initialiser (since 6.7.14) — is an INLINE header, in the frame or, at top level, in the data section.
-Wherever a `Str` VALUE is taken, its bare name is that header's address (the user's decision D7 (1),
-2026-10-15), with no allocation:
+header (`str_new`, `str_from`). A `Str { p, n }` literal, or a `var t: Str;` with no initialiser, is an
+INLINE header, in the frame or, at top level, in the data section. Wherever a `Str` VALUE is taken, its
+bare name is that header's address, with no allocation:
 
 ```cyrius
 fn slen(s: Str): i64 { return str_len(s); }
@@ -4983,151 +4973,81 @@ fn demo(): i64 {
 }
 ```
 
-So do `h = t` into a `Str` handle (a rebind), a method's or a generic's `Str` parameter — the stdlib's
-`h.eq(t)`, `h.cat(t)`, `h.contains(t)`, `h.starts_with(t)` and `h.ends_with(t)` among them, whose operand
-`lib/str.cyr` types `Str` since 6.7.14 (so a string literal there is passed as a `Str`: `h.eq("abc")` is 1;
-through 6.7.13 the untyped operand read an inline `Str`'s data word, or a literal's bytes, as the header) — a
-`p: *Str` parameter (`&t`, as `fp(&t)` passes) and, since 6.7.14, a
-`var p: *Str = t;` declaration — since 6.7.15 an assignment into a `*Str` too (`p = t`, `GP = gt`, a for step;
-the user's decision D16, 2026-10-18 — through 6.7.14 it stored the data word), and since 6.7.16 into a `*Str` field
-and through a `**Str` (`w.p = gt`, `GW.p = gt`, `pw.p = gt`, `mkw().p = gt`, `*pp = gt`, a for step; the user's
-decision D19, 2026-10-19 — through 6.7.15 they stored the data word), and a struct literal's `*Str` element (`W { gt,
-1 }`, `W { p: gt, n: 1 }`, a nested struct's leaf, in a fn and at top level; since 6.7.16 — through 6.7.15 the data
-word) — and an inline `Str` global (its
-static address) anywhere. ⛔ A
-frame's inline `Str` cannot outlive the frame, so these are refused by name: `return t;` from a fn returning `Str` (*cannot return the inline Str 't' from a fn
-returning Str - its header lives in this frame and would dangle (return a handle: str_new(data, len))*) or, since 6.7.16,
-`*Str` (*... from a fn returning \*Str ...*; it compiled, and `return gt;` from such a fn returned gt's data word where
-it returns gt's address now),
-and a store into a `Str` or `*Str` global, a `Str` field (a struct literal's too) or a `*Str` field (a struct
-literal's too, since 6.7.16: `W { t, 1 }` compiled) — a local struct's too (D19, as `v.s = t` into a local's `Str`
-field is refused) — or through a `*Str` or a `**Str` (*cannot
-store the inline Str 't' into a global* / *into a field* / *through a pointer*). The refusals are by NAME: a
-handle bound to the frame's `t` (`var h: Str = t;`, `var h = t;`, `h = t`, `var p: *Str = t;`) holds t's
-header address — `&t` — and dangles when the frame dies exactly as `var p = &t; return p;` does, so `return
-h;` and `G = h` compile with no diagnostic (the user's decision D23 (b), 2026-10-16). Build a `Str` that
-outlives its fn with `str_new(p, n)`. An inline `Str` global is never refused, and a closure that captures `t` holds a
-copy of the header in its environment, which lives as long as the closure. A position that takes no `Str`
-value — an untyped parameter or variable (`fncall1(&f, t)`, `callptr(&f, t)`, `vec_push(v, t)`), a tuple
-element, an untyped if-expression branch, an untyped fn's `return` — still takes the header's first word:
-only where a type says `Str` (the user's decision D18 (c), 2026-10-16).
-Through 6.7.12 every `Str` position took that word: `slen(t)` read the length from the bytes after the
-string (0 for this `t`) on every target, and `var h: Str = t;` was a copy whose own first word was passed.
+That holds for a `Str` or a `*Str` parameter (a method's or a generic's too: `h.eq(t)`, `h.cat(t)`), for
+`h = t` into a handle, and for a `*Str` variable, field or literal element (`var p: *Str = t;`, `w.p = gt`).
 
-An inline `Str` cannot be rebound, so `t = a` with `a` a `Str` HANDLE — a handle local, parameter or
-global, a call or method declared `: Str` (`t = str_from("abc");`, `t = h.clone();`), a `Str` field —
-copies the 16-byte header `a` points at into `t` (the user's decision D20 (a), 2026-10-16), as `t = u`
-between two inline `Str`s does and as an inline struct takes a copy through any handle (6.6.16): a later
-`a.len = 2` leaves `t.len`. Since 6.7.15 a `*Str` source copies too — `t = p` and `t = *p` with `p: *Str` (a
-local, parameter or global; `*p` of any `*Str`-typed expression: `**pp`, `*w.p`, `*gp()`) copy the header p points at
-(the user's decision D14, 2026-10-18; through 6.7.14 `t.data` took p, or the header's data word, and `t.len` stayed
-stale). Since 6.7.16 `t = *pp` with `pp: **Str` copies too — `*pp` is the `*Str` it reads (6.7.13's D9 (a)), copied
-through as `t = p` is (a local, parameter, global, field or `: **Str` call's `*pp`, `(*pp)`, a for step, at top
-level); through 6.7.15 `t.data` took the header's address and `t.len` stayed stale. So does the declaration: `var u:
-Str = *pp;` (`(*pp)`, a `pp: **Str` parameter's, `*GPPS`, `*gpps()`, `*w.pp`, `**ppp`) is u's own copy, as `var u: Str =
-p;` is (the user's D74, 2026-10-20; through 6.7.15 u was a handle on the header, so a later `a.len = 1` was seen
-through u), and at top level — in the declaration zone and after the first statement — `var U: Str = *GPP;` and `var
-V: Str = GP;` (GP a `*Str` global) copy, as `var W: Str = *GP;` does (D74, D18 (a); through 6.7.15 both bound a
-handle). Into a `*Str` or a handle, `q = *pp` (and `var q: *Str = *pp;`) stays the rebind `q = p` is. A `Str` HANDLE is rebound by every assignment that is not refused (a struct value of another type
-is, and since 6.8.7 a pointer to one: `h = pq;` with `pq: *Q`, as `var h: Str = pq;`), so `h = *p` with `p: *Str` (h a
-handle local, parameter or global; `*p` of any `*Str`-typed expression, wrapped, a for step, at top level) rebinds h
-to the header p points at — `h == p` afterwards, as after `h = p`, and a later `h.len = 2` is seen through p (the
-user's decision D20, 2026-10-19; through 6.7.15 h took the header's data word, with the warning *assigning
-non-pointer to typed pointer*). A `Str` FIELD is such a handle, and so is a fn's `Str` result: `w.s = *p` (a local's,
-a global's, through a `*W`, nested, a for step, at top level; `**pp` too), a literal's `W { *p, 1 }` and `return *p;`
-from a fn returning `Str` store or return p (since 6.7.16; through 6.7.15 the header's data word), and so does a
-NESTED literal's `Str` leaf — `O { *p, 1, 2 }` with O's first field a `WS { s: Str; n; }` stores p in `o.v.s` (since
-6.7.17, the user's decision D19, 2026-10-22; through 6.7.16 the data word) — and so does a `Str` NAME there, as the
-direct literal `WS { a, 1 }` does (since 6.7.17, the user's decision D98, 2026-10-22; through 6.7.16 *cannot copy 'a'
-into a struct field of a different struct type: 'v'*): `O { a, 1, 2 }` stores the handle a (a local, a parameter, a
-capture, a global), `O { gt, 1, 2 }` and `O { *(&gt), 1, 2 }` gt's header address, and a frame's inline `Str` there
-(`O { t, 1, 2 }`, `O { *(&t), 1, 2 }`) is refused as would-dangle, as `WS { t, 1 }` is (through 6.7.16 `*(&t)` carried t's
-data word into the first leaf). A `Str` value — a name, `*p` — whose nested field opens with no `Str` leaf is refused by
-name (`O2 { a, 1, 2 }` with `O2 { v: WI; k; }`); a `*Str` NAME p there keeps its refusal (*cannot copy 'p' into a
-struct field of a different struct type: 'v'*). `*(&t)` of an inline `Str` is `t` in each of these positions (6.7.16, D71: see *A dereference of an address-of is the struct it names*). An
-untyped source keeps the one-word store into `t.data` — an if-expression too, even when both branches
-are `Str` handles: `t = if (c) { a } else { b };` stores the chosen handle's address into `t.data` and leaves `t.len`
-(with the warning *assigning non-pointer to typed pointer*), since an if-expression's value is untyped, as for every
-inline struct (the user's decision D15, 2026-10-18) — assign in each branch instead (`if (c) { t = a; } else { t = b;
-}`). Through 6.7.13 the
-handle's address was stored into `t.data` and `t.len` left stale, and a bare `var t: Str;` stayed outside
-D7 (1) — its bare name its first word, so `str_len(t)` read the handle's string through that pun and `return
-t;` from a fn returning `Str` compiled.
+**A frame's inline `Str` cannot outlive the frame**, so these are refused by name: `return t;` from a fn
+returning `Str` or `*Str` (*cannot return the inline Str 't' from a fn returning Str - its header lives in
+this frame and would dangle (return a handle: str_new(data, len))*), and a store into a `Str` or `*Str`
+global or field (a local struct's and a struct literal's too) or through a pointer (*cannot store the
+inline Str 't' into a global* / *into a field* / *through a pointer*). Build a `Str` that outlives its fn
+with `str_new(p, n)`. An inline `Str` global is static and is never refused, and a closure that captures
+`t` holds a copy of the header in its environment. ⚠ The refusals are by NAME: a handle bound to the
+frame's `t` (`var h: Str = t;`, `h = t`, `var p: *Str = t;`) dangles as `var p = &t; return p;` does, and
+`return h;` compiles with no diagnostic.
 
-Through a `p: *Str`, `*p` is the header p points at (a dereference of a struct pointer is the struct, 6.7.10), so a
-`Str` parameter given a whole dereference of a `*Str` — `str_len(*p)`, `f(**pp)` with `pp: **Str`, `str_len(*w.p)`,
-`h.eq(*p)`, `f(*gp())` — is passed the pointer, the header's address, as `str_len(p)` passes it (since 6.7.15; through
-6.7.14 the dereference read the header's first word, the data pointer, and passed that as the header: `str_len(*p)`
-was 0). A `p: *Str` parameter given `*p` is passed p too (since 6.7.16, D73 below), given `*pp` the `*Str` `*pp`
-reads; an untyped parameter takes the word `*p` reads, as before.
+**Only where a type says `Str`.** A position that takes no `Str` value — an untyped parameter or variable
+(`fncall1(&f, t)`, `vec_push(v, t)`), a tuple element, an untyped if-expression branch, an untyped fn's
+`return` — takes the header's first word, the data pointer.
 
-**`*p` into a `*Str` slot is p, the header's address** (since 6.7.16, the user's decision D73, 2026-10-20). A `Str`
-value stored where a `*Str` is held is its header's address (6.7.13's D7 (1), `*ps = gt`), and `*p` is the header p
-points at, so `*q = *p` (q, p `*Str`) makes q's first word p — as `*q = *pp` and `*q = gt` store an address; the header
-q points at then has another header's address as its data word, and keeps its own length (D7 (1)'s model). The same
-holds through a `**Str` (`**qq = *p`, `*pp = *p`), into a `*Str` local, parameter or global (`x = *p`, `GX = *p`), a
-`*Str` declaration (`var y: *Str = *p;`, in a fn, in the declaration zone and after a statement), a `*Str` field (`w.p
-= *p`) or a struct literal's `*Str` element, a `p: *Str` argument and `return *p;` from a fn returning `*Str` — `**pp`
-and every `*Str`-typed spelling of the operand too. Through 6.7.15 each took the word `*p` reads, the header's data
-pointer, as the address (`str_len(q)` the string's bytes read as a header), the names and the declaration with the
-warning *assigning non-pointer to typed pointer*. To copy the header instead, copy its fields (`q.data = p.data; q.len
-= p.len;`). A generic's `x: T` at `T = Str` is passed the header the same way — `gg<Str>(*p)`, the inferred `gg(*p)`
-(which binds `T = Str`), `gg<Str>(**pp)`, a generic method's `o.gm(*p)` (since 6.7.16; through 6.7.15 the instance,
-whose `x` is address-passed, was given the data word: `str_len(x)` 0).
+### Assigning a `Str`: a copy or a second handle
 
-**`*p` into a `*S` slot is p, the record's address, for every struct** (6.8.0; an agent default, a24, of 2026-12-21: D73
-applied to its class). A struct value declared into a `*S` or passed to an `s: *S` is its address (`var h: *P3 = l;` and
-`ida(l)` take `&l`, 6.7.17's D17; a literal's `*S` element and a `: *S` return too since 6.8.0's a33, a frame's return
-refused as would-dangle; a struct-typed field's value `GO.s` is its address there too, 6.8.0's a34), and `*p` of a `p:
-*P3` is the record p points at, so `var h: *P3 = *p;` binds p — in a fn, in the declaration zone and after a statement —
-as do a struct literal's `*P3` element (`W { *p, 1 }`, `W { n: 2, p: (*p) }`) and `return *p;` from a fn returning `*P3`
-(a generic's at `T = P3`, an `#inline` fn's), and an `s: *P3` argument is passed p. `*q` of a P3 handle is q there,
-`**pp` of a `**P3` is `*pp`, at every size (a 1-word struct, a 4-byte one, one with a `Str` field). Through 6.7.24 the
-declaration, the element and the return took the record's first word as the address (`h.x` read through it: 139), the
-declaration with the false warning *assigning non-pointer to typed pointer*. An ASSIGNMENT into a `*P3` — `h = *p`, `x =
-*p` into a parameter, `GX = *p`, `w.p = *p` into a `*P3` field, `*pp = *p` through a `**P3` — still copies the record
-into the struct the destination points at, as `h = l` does (6.7.11: *An ASSIGNMENT from a dereference copies the
-struct*; into a `*P3` field and through a `**P3`, 6.7.17's D14, the user's: the slot is not rebound); only `*Str`
-rebinds there (D73). `*p` of another struct into a `*Q` declaration keeps the first word and the warning, and an untyped
-`var x = *p;` the first word. `return *p;` of another struct from a fn returning a typed pointer — a `*P2`, a `*Str`, a
-`**P2`, a `**P3`, a `*u8`, a `*i64` — is refused at its `*` (6.8.0; an agent default, a32, of 2026-12-21), in the words
-a literal's element (`W2 { *p, 1 }`) and an argument (`idb(*p)`) are refused there: *cannot return '\*p', which is the
-struct 'P3', from 'rpo', which returns '\*P2' - return it from a fn returning '\*P3', or bind a field* (from a fn that
-returns a pointer to no struct, such as `*i64`: *return 'p' itself, or bind a field*; p itself is refused from `rpo`
-since 6.8.6). `((*p))`, `*q` of a P3 handle and `**pp` of a `**P3` alike, in an `#inline` fn and in a generic's instance
-(`rgo<P2>`); through 6.7.24 it returned the record's first word as the pointer, silently. To return the first field
-write `p.x` (or `load64(p)`), to hand the record on as a pointer to no struct return `p` itself, as one to another
-struct an untyped copy of it (6.8.6). A struct of 8 B or less and a `Str` keep their word there, as in the element; an
-untyped return of `*p` is the first word, and an `i64` return of one over 8 B is 6.7.17's D111 refusal.
+What the destination is decides. An **inline** `Str` cannot be rebound, so it takes a copy of the 16-byte
+header; a **handle** (a `Str` variable that is not inline, a `Str` field, a fn's `Str` result) and a
+**`*Str`** place take the header's address. In the table `t` and `u` are inline, `a` is a handle, `p` is a
+`*Str` and `pp` a `**Str`:
 
-**`*u` of a `Str` HANDLE is the header u points at**, as `*p` of a `*Str` is (6.8.0; an agent default, a13, of
-2026-12-20): a handle's word is the header's address. A handle here is a `Str` local or parameter that is no inline
-header — `var u = str_from(..)`, `var u: Str = str_from(..)`, `fn f(u: Str)` — a `Str` handle global (in the
-declaration zone an untyped `var U = str_from(..)` too), a closure's capture of one, a `Str` field (`*o.s`), and a
-call or method declared `: Str` (`*str_from(..)`, `*u.clone()`). So `var w: Str = *u;` is w's own copy of the header
-(a later `u.len = 1` leaves w), `w = *u` into an inline `Str` copies it, `f(*u)` / `str_len(*u)` pass u, `o.s = *u`,
-`h = *u`, `var q: *Str = *u;`, `W { *u, 1 }` and `return *u;` store or return u, `gg<Str>(*u)` and `e.eq(*u)` pass
-it, `(*u).len` reads it, and through a callee held in a variable `*u` is warned about as `*p` is (D3) — wrapped
-(`(*u)`, `*(u)`), in a for step and at top level alike; into another struct it is refused by name (*cannot copy '*u'
-into a variable of a different struct/vector type: 'l'*). Through 6.7.24 each read the header's first word, the data
-pointer, as the header: `var w: Str = *u; str_len(w)` was 0 (or a crash), `w = *u` warned *assigning non-pointer to
-typed pointer*, and `(*u).len` was refused. In the declaration zone, `var W: Str = *U;` with U an untyped global the
-zone types `Str` only after that line (`var U = V.clone();` of another untyped global, a fn declared below) is
-refused by name — *cannot copy-init 'W' from a dereference of a Str global the zone types only after this line
-(annotate it `: Str`)* — since W was laid out before U's type was known. Kept: an untyped word is no handle (`var v =
-load64(x); var w: Str = *v;` binds the word `*v` reads), an untyped position takes the data word (`var x = *u;`, an
-untyped parameter; 6.7.13's D18 (c)). A store THROUGH a handle (`*u = t`, `*u = gt`, `*u = *p`) is the store through a
-`*Str` since 6.8.0's a21 (*Under `*` a struct handle is the `*S` its word is*, the handle line above).
+| Source | into an inline `t` (`t = ..`, `var t: Str = ..`) | into a handle or a `*Str` place |
+|---|---|---|
+| an inline `u` | a copy; ⚠ `var h: Str = u;` declares a handle | u's address (a frame's `u` only into a local) |
+| a handle `a`, a call or method declared `: Str` | a copy; `var h: Str = a;` declares a handle | `a` |
+| `p` or `*p`, of any `*Str`-typed expression (`**pp`, `*w.p`, `*gp()`) | a copy, in the declaration too | `p` |
+| `*pp` | a copy, in the declaration too | the `*Str` that `*pp` reads |
+| `*a` of a handle | a copy, in the declaration too | `a` |
+| an untyped word, an if-expression among them | stored in `t.data`, `t.len` kept, with a warning | the word, with the same warning |
 
-At top level, `var H: Str = gt;` with `gt` an inline `Str` global binds a handle global to gt's static
-header, as the same line in a fn does — in the declaration zone and after the first statement alike (the
-user's decision D21 (a), 2026-10-16): `H.len = 3` writes `gt.len`, `H = str_from("xy")` rebinds H and leaves
-gt. Through 6.7.13 H was a 16-byte copy of gt. `var P: *Str = gt;` takes the same address. A `gt` declared
-below H binds too, in the declaration zone — its address is static (the user's decision D17, 2026-10-18; through
-6.7.14 it was refused *cannot copy-init 'H' from a global declared below it*). The untyped `var H = gt;`
-keeps gt's first word at top level, as every untyped top-level global keeps a struct's (the user's decision
-D22 (b), 2026-10-16, with 6.7.13's D6 (b)) — so `f(H)` reads the string's bytes as a header; annotate it
-`var H: Str = gt;`. In a fn, `var h = gt;` is the handle.
+So after `t = a` a later `a.len = 2` leaves `t.len`, while after `h = *p` a later `h.len = 2` is seen
+through `p`. The same holds at top level, in the declaration zone and after the first statement. Notes:
+
+- **An if-expression is untyped** even when both branches are `Str` handles: `t = if (c) { a } else { b };`
+  stores the chosen handle's address in `t.data` (*assigning non-pointer to typed pointer*). Assign in each
+  branch: `if (c) { t = a; } else { t = b; }`.
+- **Through a pointer** the slot is a `*Str` place: `*q = *p` with both `*Str` writes `p` over q's first
+  word, the header's data word. To copy a header into another, copy its fields:
+  `q.data = p.data; q.len = p.len;`.
+- **An argument** follows the parameter: a `Str`, a `*Str` or a generic's `x: T` at `T = Str` is passed the
+  address for `*p`, `**pp`, `*w.p` and `*a` (`str_len(*p)`, `h.eq(*p)`, `gg<Str>(*p)`), an untyped one the
+  first word. Through a callee held in a variable, `fncall1(g, *p)` passes the first word and warns.
+- **A nested struct literal's `Str` leaf** takes the handle: `O { a, 1, 2 }` with O's first field a
+  `WS { s: Str; n; }` stores `a` in `o.v.s`. A frame's inline `t` is refused there, and so is a `Str` for a
+  nested struct whose first leaf is no `Str`.
+- **Another struct** is refused: a struct value into a handle, and a pointer to one (`h = pq;` with
+  `pq: *Q`). A `Str` dereference into another struct's declaration is refused too (*cannot copy '\*u' into a
+  variable of a different struct/vector type: 'l'*); ⚠ the assignment `l = *u` only warns, and stores the
+  first word.
+- **At top level** `var H: Str = gt;`, with `gt` an inline `Str` global above or below it, is a handle to
+  gt's header. The untyped `var H = gt;` takes gt's first word there, so `f(H)` would read the string's
+  bytes as a header: write the annotation. (In a fn, `var h = gt;` is the handle.)
+- **In the declaration zone** `var W: Str = *U;` is refused when U is an untyped global that the zone types
+  `Str` only after that line, as `var U = V.clone();` of another untyped global: annotate it, `var U: Str = ..`.
+
+### `*p` where a `*S` is expected is `p`
+
+A struct value declared into a `*S`, passed to an `s: *S`, written as a literal's `*S` element or returned
+from a fn declared `: *S` is its address: `var h: *P3 = l;` takes `&l`. `*p` of a `p: *P3` is the record p
+points at, so in each of these places it is `p` itself, for a struct of any size: `var h: *P3 = *p;`,
+`W { *p, 1 }`, `return *p;`, `ida(*p)`; `*q` of a P3 handle is `q`. `return l;` of a frame's struct is refused as would-dangle.
+
+An ASSIGNMENT into a `*P3` — `h = *p`, `GX = *p`, `w.p = *p`, `*pp = *p` — copies the record into the
+struct the destination points at, as `h = l` does; only a `*Str` rebinds.
+
+`*p` of **another** struct is refused as an argument and, when it is over 8 bytes, as a literal's element and
+at a `return` of a typed pointer: *cannot return '\*p', which is the struct 'P3', from 'rpo', which returns
+'\*P2' - return it from a fn returning '\*P3', or bind a field*. ⚠ `*p` of a `*Str` is refused in none of the
+three: it gives the header's first word. A declaration `var h: *P2 = *p;` keeps the record's first word and
+warns (*assigning non-pointer to typed pointer*), and an untyped `var x = *p;` or an untyped fn's `return
+*p;` is the first word. To return the first field write `p.x`; to hand the record on as a pointer to no
+struct return `p`.
 
 ## Syscalls
 
