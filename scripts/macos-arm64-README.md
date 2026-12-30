@@ -1,97 +1,62 @@
-# Cyrius — Apple Silicon (arm64 Mach-O)
+# Cyrius for macOS on Apple silicon
 
-This tarball ships the full Apple Silicon toolchain as arm64 Mach-O:
-the compiler (`cycc` / `cycc_aarch64`), the `cyrius` build-tool
-wrapper, the quality tools (`cyrfmt`, `cyrlint`, `cyrdoc`), the
-version manager (`cyriusly`), and the stdlib. The binaries are
-cross-built on Linux and **unsigned**; `install.sh` ad-hoc codesigns
-each at install time (an unsigned arm64 binary is AMFI-SIGKILL'd on
-first exec), and `cyrius build` ad-hoc-signs its own output.
+This archive holds the whole Cyrius toolchain for Apple silicon (arm64, Mach-O): the compiler (`cycc`, and the same
+program under the name `cycc_aarch64`), the `cyrius` command and every tool it starts, the language server
+(`cyrius-lsp`), the version manager (`cyriusly`), the compiler and the virtual machine for portable bytecode (`cycc_cx`,
+`cxvm`), and the standard library.
 
-After install, `cyrius build foo.cyr foo && ./foo` works directly.
+After the install, `cyrius build foo.cyr foo && ./foo` works.
+
+## Signatures
+
+macOS kills an arm64 program that has no code signature as soon as it starts (exit code 137). The programs in this
+archive are built on Linux and have none. `install.sh` signs each one on your machine, ad hoc, and `cyrius build` and
+`cyrius run` sign what they write.
+
+`cycc` started by hand does not sign its output. Sign it yourself: `codesign -s - ./foo`.
 
 ## Status
 
-macOS on Apple Silicon is a shipped target. At every release the compiler
-reproduces itself byte for byte on such a machine, and the whole test corpus
-runs there. What each target can do: `docs/platform-status.md` in the
-repository.
+At every release the compiler reproduces itself byte for byte on an Apple silicon Mac, and the whole test corpus runs
+there. What each target can do is in
+[docs/platform-status.md](https://github.com/MacCracken/cyrius/blob/main/docs/platform-status.md).
 
-Cyrius binaries run through `libSystem` via classic dyld binds, use an
-mmap-based heap, read command-line args from the Darwin ABI entry
-registers, and call out to `_exit` / `_write` / `_read` through a bound
-`__got`.
+- `apple[]`, the fourth thing macOS hands a program at its start, cannot be read. The arguments can (`argc()` and
+  `argv(n)`, `lib/args.cyr`), and so can the environment (`getenv` and `env_block`, `lib/io.cyr`).
+- `_malloc` and `_fopen` are bound when a program loads, but nothing calls them.
 
-## How it works
+## How a program runs
 
-### libSystem import layer (v5.5.11–14)
+**System calls go through `libSystem`.** Every program has a table of ten addresses (`__got`) that `dyld` fills in when
+the program loads. These calls use it; every other one is a direct system call.
 
-`EMITMACHO_ARM64` embeds a `__DATA_CONST` segment with a `__got`
-section holding ten slots — bound by dyld at load time to:
+| Slot | `libSystem` function | Used by |
+|------|----------------------|---------|
+| 0 | `_exit` | `syscall(60, code)` |
+| 1 | `_write` | `syscall(1, fd, buf, len)` |
+| 2 | `_read` | `syscall(0, fd, buf, len)` |
+| 3 | `_malloc` | nothing |
+| 4 | `_fopen` | nothing |
+| 5 | `_pthread_create` | `thread_create` |
+| 6 | `_clock_gettime_nsec_np` | `syscall(228, id, buf)` |
+| 7 | `_fork` | `sys_fork` |
+| 8 | `___error` | `sys_fork`, for the reason when it fails |
+| 9 | `_pthread_detach` | `thread_create` |
 
-| slot | libSystem symbol          | use                                          |
-|------|---------------------------|----------------------------------------------|
-| 0    | `_exit`                   | `syscall(60, code)` tail-call                |
-| 1    | `_write`                  | `syscall(1, fd, buf, len)` reroute           |
-| 2    | `_read`                   | `syscall(0, fd, buf, len)` reroute           |
-| 3    | `_malloc`                 | imports-only (reserved for C FFI)            |
-| 4    | `_fopen`                  | imports-only                                 |
-| 5    | `_pthread_create`         | `syscall(1700, ...)` — `thread_create`       |
-| 6    | `_clock_gettime_nsec_np`  | `syscall(228, id, buf)` reroute              |
-| 7    | `_fork`                   | `syscall(1701)` — `sys_fork` (6.6.13)        |
-| 8    | `___error`                | errno for a failed `_fork` (6.6.13)          |
-| 9    | `_pthread_detach`         | `syscall(1702, t)` — `thread_create` (6.7.22) |
+**The library knows the system.** The compiler defines `CYRIUS_TARGET_MACOS`, and a module takes its macOS part by it:
+`lib/alloc.cyr` takes `lib/alloc_macos.cyr`, whose heap comes from `mmap`, and `lib/args.cyr` takes
+`lib/args_macos.cyr`.
 
-Reroutes compile to `adrp x16, __got@PAGE; ldr x16, [x16, #slot*8]; br/blr x16`.
-`FIXUP_ADRP_LDR` (v5.5.14) scales the LDR imm12 field by /8 for
-non-zero slots.
+**Arguments.** macOS has no `/proc`. It starts a program with `argc` in x0 and `argv` in x1. The program's first
+instructions store both on the stack and keep that address in x28, which compiled code never writes. `argc()`, `argv(n)`
+and `getenv` read them there.
 
-### Per-OS stdlib dispatch (v5.5.16)
+## Building for this target on Linux
 
-When `CYRIUS_MACHO_ARM=1` is set, `cycc_aarch64` predefines
-`CYRIUS_TARGET_MACOS` (instead of `CYRIUS_TARGET_LINUX`). Stdlib
-modules dispatch per-OS:
+With the x86_64 Linux install:
 
-- `lib/alloc.cyr` → `lib/alloc_macos.cyr` (mmap-based, no brk).
-- `lib/args.cyr` → `lib/args_macos.cyr` (see argv plumbing below).
-- `lib/io.cyr`'s `xflock` calls Darwin's `flock`, whose number and
-  operation bits differ from Linux's.
-
-### argv plumbing (v5.5.17)
-
-At LC_MAIN entry the Darwin ABI hands `argc` in x0, `argv` in x1,
-`envp` in x2, and `apple[]` in x3. `main_aarch64.cyr` emits an
-entry prologue BEFORE any other code runs:
-
-    stp x0, x1, [sp, #-16]!    ; push argc/argv
-    mov x28, sp                 ; x28 = base pointer
-
-x28 is callee-saved per AAPCS64 and the cyrius aarch64 backend
-doesn't touch it, so the pointer stays durable for the program's
-lifetime. `lib/args_macos.cyr` reads x28 via inline asm to expose
-`argc()` and `argv(n)` with the same API as the Linux peer — no
-`/proc/self/cmdline` reach-around (XNU has no procfs).
-
-## Cross-compiling
-
-Install the Linux x86_64 tarball on a Linux host and run:
-
-    CYRIUS_MACHO_ARM=1 build/cycc_aarch64 < my.cyr > my.macho
-    chmod +x my.macho
-    scp my.macho apple-silicon-host:/tmp/
-    ssh apple-silicon-host 'codesign -s - /tmp/my.macho && /tmp/my.macho'
-
-Tool binaries ship pre-built in this tarball:
-
-    ./cyrfmt file.cyr               # format to stdout
-    ./cyrfmt --check file.cyr       # exit 1 if formatting differs
-    ./cyrlint file.cyr              # lint warnings
-    ./cyrdoc file.cyr               # generate markdown API reference
-    ./cyrius vet file.cyr           # scan dependencies
-
-## Known limitations
-
-- `apple[]` is not exposed. The environment is: `getenv` and
-  `env_block` (`lib/io.cyr`) read it from the entry stack.
-- `_malloc` / `_fopen` are bound at load but have no
-  `syscall()`-shape reroute. Reserved for future C-FFI calls.
+```sh
+CYRIUS_MACHO_ARM=1 cyrius build --aarch64 my.cyr my.macho
+scp my.macho mac:/tmp/
+ssh mac 'codesign -s - /tmp/my.macho && /tmp/my.macho'
+```
