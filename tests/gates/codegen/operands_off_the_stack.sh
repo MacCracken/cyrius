@@ -24,6 +24,7 @@
 #                        a load through it stops the program
 #   R <target> <mode>    tests/tcyr/crossos/operands_off_the_stack.tcyr
 #   D <target>           tests/tcyr/crossos/divide_by_constant_power_of_two.tcyr
+#   P <target>           the word that pads the code to 8 bytes is a nop: a word of the code that a fold took back stood there
 #   C <target>           a coroutine's locals as operands (the test cannot hold them: they need CYRIUS_ASYNC=1)
 #
 # mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "K riscv64"
@@ -90,6 +91,8 @@
 # mutant: sign_ignored_for_any_constant src/backend/common/operand_words.cyr _ow_modz "_kfold_v != 0 || " => "" -> "R aarch64 DCE=0"
 # mutant: sign_ignored_for_any_operator src/backend/aarch64/emit.cyr ESETCC "if (op == 17 || op == 18) { _ow_modz(S); }" => "_ow_modz(S);" -> "R aarch64 DCE=0"
 # mutant: flags_of_another_word src/backend/aarch64/emit.cyr ETESTAZ "c >= 4 && c != _fx_lbl" => "c >= 4" -> "R aarch64 DCE=0"
+# mutant: pad_left src/backend/aarch64/fixup.cyr FIXUP "    if ((cp & 7) != 0) { EW(S, 0xD503201F); }\n" => "" -> "P aarch64"
+# mutant: rv_pad_left src/backend/riscv64/fixup.cyr FIXUP "    if ((GCP(S) & 7) != 0) { EW(S, 0x00000013); }   # nop\n" => "" -> "P riscv64"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0
@@ -295,6 +298,22 @@ for d in $(drv_distinct backend); do
             else bad "W $t $row: $got instructions, at most $want"; fi
         done < "$T/table"
     else bad "W $t: the shapes do not compile: $(grep -m1 -a '^error' "$T/shapes.err")"; fi
+
+    # The code ends in the exit's system call. One with an even number of words has no pad.
+    why=""; pads=0
+    for x in '' 'h(1);' 'h(70000);' 'h(1); h(70000);' 'h(0x100010001);'; do
+        printf '%s\n' 'fn f(a, b): i64 { return a + b; }' 'fn h(a): i64 { return 7; }' "$x" 'syscall(60, f(1, 3));' > "$T/pad.cyr"
+        "$T/$d" < "$T/pad.cyr" > "$T/p" 2> "$T/p.err" || { why="$why does not compile"; break; }
+        sh=$(od -An -v -tu8 -j40 -N8 "$T/p" | tr -d ' ')   # .text is the first section: its offset, its size
+        end=$(($(od -An -v -tu8 -j$((sh + 88)) -N8 "$T/p") + $(od -An -v -tu8 -j$((sh + 96)) -N8 "$T/p")))
+        w=$(od -An -v -tx4 -j$((end - 8)) -N8 "$T/p" | tr -s ' ')
+        case $w in
+            *" d503201f" | *" 00000013") pads=$((pads + 1)) ;;
+            *" d4000001" | *" 00000073") ;;
+            *) why="$why$w" ;;
+        esac
+    done
+    if [ -z "$why" ] && [ $pads -gt 0 ]; then ok "P $t: $pads programs with a pad"; else bad "P $t: the code ends in:$why ($pads programs with a pad)"; fi
 
     if audited "$d" "$T/loud" && audited "$d" "$T/blind" blind; then
         modes="X_=1 CYRIUS_BOUNDS=1 CYRIUS_PIE=1 CYRIUS_COVERAGE=1"
