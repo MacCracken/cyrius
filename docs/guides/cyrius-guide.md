@@ -5405,7 +5405,7 @@ Give each case its braces. A `match` arm always has its own.
 ## Derive Accessors
 
 ```
-# Auto-generate getters/setters (v3.7.1)
+# Auto-generate getters/setters
 #derive(accessors)
 struct Config { host: Str; port; timeout; }
 # Generates: Config_host(p), Config_set_host(p, v),
@@ -5413,63 +5413,46 @@ struct Config { host: Str; port; timeout; }
 ```
 
 `#derive(accessors)` applies to a **struct** only. On an `enum` it is a compile error, by
-name, whether it is the first directive or stacked under `#derive(Serialize)` /
-`#derive(Deserialize)` (v6.6.10; before that an enum's members were emitted as 8-byte
-"fields" — `col_RED(p)` read `p + 0`, and the members' values were never involved). Derive an
-enum's name codec with `#derive(Serialize)` / `#derive(Deserialize)` instead (below).
+name, alone or stacked under another derive: derive an enum's name codec with
+[`#derive(Serialize)`](#derive-serialize-on-an-enum-v6531) instead. Stacked derives emit the same fns in
+**any order**.
 
-Stacked derives emit the same fns in **any order**: `#derive(accessors)` above or below
-`#derive(Serialize)` or `#derive(Deserialize)` gives the accessors AND both JSON codecs
-(v6.6.10; before that, accessors directly above Deserialize emitted no codecs, and the first
-call to `X_from_json_str` failed as an undefined function).
+An accessor reads and writes at the field's own width, by the rules `p.field` has:
 
-An accessor reads and writes at the field's own width: an `i8` / `i16` / `i32` field gets
-`load8/16/32` and `store8/16/32`, and so (6.7.10) does a `u8` / `u16` / `u32` field and an `f32`
-one (4 bytes); everything else (untyped, `i64`, `u64`, `Str`, `Vec<T>`, `f64`, a nested
-`#derive`d struct) an 8-byte slot (v6.6.7; before that every accessor was `load64` /
-`store64`, so a narrow field's setter wrote into its neighbours). An `i8` / `i16` / `i32` getter
-**sign-extends**, exactly as `p.field` reads one: after `P_set_x(p, -1)` on an `i8` field, both
-`P_x(p)` and `p.x` are `-1` (a bare `load8` would give 255). A `u8` / `u16` / `u32` getter
-**zero-extends**, as `p.field` reads one: after `P_set_a(p, -1)` on a `u8` field, `P_a(p)` is
-255. An `f32` getter returns the field's binary32 bits, untyped, as an `f64` getter returns
-binary64 bits (see *f64 fields are typed* above). Every `#derive` reads the body the way the
-parser does — comments, blank lines, `a : T` spacing, `;`-less fields and `,`-separated enum
-members are all fine — and the build FAILS if its field offsets disagree
-with the struct's real layout, which today means a field typed with a struct that is not itself
-`#derive`d: derive the inner struct too. A struct NAME `#derive`d twice is checked too
-(v6.6.11): the parser keeps the FIRST layout, so a second definition whose field names, order or
-size differ is a compile error (`#derive: struct 'A' is defined again with different field names,
-order or size`) — its accessors would read and write the first layout's bytes. Before v6.6.11
-that second definition built with only warnings: a larger one's setters wrote past the first's
-`sizeof`, and `{ x; y; }` redefined as `{ y; x; }` had every setter write the other field. The
-same field names at the same offsets still build — an identical copy (one struct vendored by two
-libraries), or one whose field TYPES differ at the same width (`f64` in one, `i64` in the other).
+- an `i8` / `i16` / `i32` getter **sign-extends**: after `P_set_x(p, -1)` on an `i8` field, `P_x(p)` is `-1`;
+- a `u8` / `u16` / `u32` getter **zero-extends**: after `P_set_a(p, -1)` on a `u8` field, `P_a(p)` is 255;
+- an `f32` getter returns the field's binary32 bits, untyped, as an `f64` getter returns
+  binary64 bits (see *f64 fields are typed* above);
+- everything else (untyped, `i64`, `u64`, `Str`, `Vec<T>`, a nested `#derive`d struct) is an 8-byte slot.
 
 **An array field's accessors take an index (6.7.22).** `w: i16[4]` in `struct P` gives `P_w(p, i)` and
-`P_set_w(p, i, v)`, which read and write element `i` at the element's width by the rules above: an `i16` element
-sign-extended, an `f32` one its untyped bits, a `bool` one typed. An array of structs has no accessor, and the derive
+`P_set_w(p, i, v)`, which read and write element `i` at the element's width by the rules above; a `bool`
+element is typed. An array of structs has no accessor, and the derive
 refuses it by name. The index is not checked, under the
 [bounds-checked mode](#the-bounds-checked-mode-678) either, as no raw `load` / `store` is: `p.w[i]` on a `*P` is the
 checked spelling.
 
 **An accessor costs what the load or store it stands for costs (6.7.23).** Inside a fn, a getter or setter of one field
-or of an array field's element compiles to the same instructions as the `loadW(p + OFF)` / `storeW(p + OFF, v)` written
-out, whatever the arguments are, so a hot loop gains nothing from `const` offsets. The arguments still run once each, in
-the order written. At top level an accessor is a call.
+or of an array field's element is compiled in place, with no call, whatever the arguments are, so a hot loop gains
+nothing from `const` offsets. The arguments run once each, in the order written. At top level an accessor is a call.
 
-Every `#derive` takes an array whose `N` is a **written number** (`f32[12]`, `u8[0x40]`): the preprocessor computes the
-field offsets before any constant has a value, so a name or an expression there is refused (`#derive needs a written
-number as an array's size; 'w' states a name or an expression (in the declaration of P)`). The struct itself may use
-either; only the derive needs the number.
+### What every `#derive` asks of the declaration
 
-A preprocessor directive (`#ifdef`, `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`,
-`#endplat`, `#define`) **inside** a `#derive`d declaration, or between the `#derive(...)` line
-and the declaration, is a compile error naming the directive (v6.6.8). The derived code is
-generated from every line of the body, so a conditional field cannot follow the branch the
-parser compiles; put the conditional around the whole `#derive` + declaration instead. A `#`
-comment in the body is fine. `#derive(Serialize)` writes a negative `i8` / `i16` / `i32`
-field as the negative number it holds (v6.6.8; it was zero-extended — `-1` in an `i8` wrote
-`255`).
+- **The layout must be the parser's.** A derive reads the body as the parser does — comments, blank lines, `a : T`
+  spacing, a last field without its `;` and `,`-separated enum members are all fine — and the build FAILS if its field
+  offsets disagree with the struct's real layout. That happens for a field typed with a struct that is not itself
+  `#derive`d: derive the inner struct too.
+- **One layout for one name.** The parser keeps the FIRST definition of a struct, so a second `#derive`d one whose field
+  names, order or size differ is a compile error (`#derive: struct 'A' is defined again with different field names,
+  order or size`). The same field names at the same offsets build, with warnings — an identical copy (one struct
+  vendored by two libraries), or one whose field TYPES differ at the same width (`f64` in one, `i64` in the other).
+- **An array's `N` is a written number** (`f32[12]`, `u8[0x40]`): the preprocessor computes the
+  field offsets before any constant has a value, so a name or an expression there is refused (`#derive needs a written
+  number as an array's size; 'w' states a name or an expression (in the declaration of P)`).
+- **No conditional inside.** A preprocessor directive (`#ifdef`, `#ifndef`, `#if`, `#elif`, `#else`, `#endif`, `#ifplat`,
+  `#endplat`, `#define`) in a `#derive`d declaration, or between the `#derive(...)` line
+  and the declaration, is a compile error naming the directive: put the conditional around the whole `#derive` +
+  declaration instead. A `#` comment in the body is fine.
 
 ## Derive Debug (6.7.23)
 
