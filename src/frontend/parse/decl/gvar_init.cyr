@@ -964,6 +964,7 @@ fn _tp_br(S, a, e): i64 {
     var t = TOKTYP(S, a);
     if (t == 15) { return _tp_br_all(S, a, e); }
     if (t == 35 || t == 54) { return 1; }
+    if (_gz_split(S, a, e) == 0 - 2) { return 0; }   # a comparison, whatever it compares: `&l + 8 == p`
     if (t == 1) { if (e == a + 1) { if (TOKVAL(S, a) == 0) { return 1; } } }
     if (t == 30) { if (e == a + 1 || _hl_addop(S, a, e) > a) { return 1; } }
     if (t == 27) { if (e == a + 2 || _hl_addop(S, a, e) > a) { return 1; } }
