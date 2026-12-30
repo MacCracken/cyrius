@@ -1,7 +1,7 @@
 # `k = 0;` does not take a key out of memory: a callee has saved the register it was in
 
 **Status:** 🟡 **OPEN** — run with 6.7.15, 6.8.6 and 6.8.7, 2026-12-30: each leaves the word.
-**Placement:** unplaced; the user's. It fits beside the optimizer pass of 6.8.8, whose wipe rules repair the same thing for `--release` builds.
+**Placement:** 6.8.8 (the user, 2026-12-30: "Put it in 6.8.8"), beside the optimizer pass, whose wipe rules repair the same thing for `--release` builds.
 **Discovered:** 2026-12-30, by the work on sigil 3.16.4
 **Severity:** Medium for code that handles keys: a wipe that the source asks for is not whole, and nothing is said. A weakness, no vulnerability by the
 ledger's rule: nobody outside the program reads its dead stack.
