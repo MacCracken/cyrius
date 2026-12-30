@@ -3841,6 +3841,9 @@ _chk_gate "$ROOT/tests/gates/codegen/pointer_step_is_a_shift.sh"
 # 6.8.7 — eight hot loops (benches/loops.cyr) run no more instructions than tests/data/loop_instructions.txt says, on
 # x86_64, aarch64, riscv64 and cx: exact counts from qemu, not times. A gain has to be written down there.
 _chk_gate "$ROOT/tests/gates/codegen/loop_instruction_counts.sh"
+# 6.8.7 — x86_64: an operator's operands are in registers or in its own address, not on the stack (src/backend/x86/opnd.cyr).
+# What is gone is counted in the bytes of small fns and of the compiler; the values are crossos/operand_shapes.tcyr's.
+_chk_gate "$ROOT/tests/gates/codegen/operands_without_the_stack.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"

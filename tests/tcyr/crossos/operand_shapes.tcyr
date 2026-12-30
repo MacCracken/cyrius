@@ -1,0 +1,365 @@
+# operand_shapes.tcyr — 6.8.7: an operator, a store, a subscript, a compare and a call with each shape of operand.
+#
+# WHY. x86_64's emitters look at the bytes just written and write them shorter: a right side made in rax alone is made
+# in rcx, its last load becomes the operator's own operand, a sum is the address of the load after it, a remainder by
+# a power of two is a test of bits (src/backend/x86/opnd.cyr). A record used one time too often gives a wrong value
+# and no message: `late` below was wrong in a prototype with the whole corpus green.
+#
+# HOW. Each expression stands twice: as written, and with every operand behind a call of `o`, whose value no emitter
+# knows. The two must agree over ten values each. The second form is made as it always was: a push, a call, a pop.
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+fn o(v): i64 { return v; }
+var vs: i64[10] = { 0, 1, -1, 7, -77, 70000, -70000, 0x7FFFFFFF, 0x123456789ABCDEF, -0x7FFFFFFFFFFFFFFF };
+
+# A value tested after an earlier `%`, nothing landing between them.
+fn late(x, y): i64 {
+    var r = x % 8;
+    if (y) { return r; }
+    return 100;
+}
+fn late2(x, y): i64 {
+    var r = x % 1024;
+    var q = (y && x);
+    while (y) { return r + q; }
+    return 7;
+}
+
+# `x = x OP y`, every operator, the local in a register and out of one (`many`), read right after.
+fn ops(a, b): i64 {
+    var x = a;
+    var h = 0;
+    x = x + b; h = h * 31 + x; x += 5; h = h * 31 + x; x = x - b; h = h * 31 + x; x -= 300; h = h * 31 + x;
+    x = x & 0xFFFFFF; h = h * 31 + x; x = x | b; h = h * 31 + x; x = x ^ b; h = h * 31 + x;
+    x ^= 0x12345; h = h * 31 + x;
+    x = x << 3; h = h * 31 + x; x = x >> 2; h = h * 31 + x; x = 0 - x; x = x >>> 1; h = h * 31 + x;
+    x = x * b; h = h * 31 + x; x = b - x; h = h * 31 + x; x = x + x; h = h * 31 + x; x = b + x; h = h * 31 + x;
+    x = x ^ a; x = x * x; h = h - x; h = h - h * h;   # read twice right after it was stored
+    x = x + 1; h = x * x + o(x) - h;                 # and once more after that
+    return h;
+}
+fn ops_o(a, b): i64 {
+    var x = a;
+    var h = 0;
+    x = o(x) + o(b); h = o(h) * o(31) + o(x); x = o(x) + o(5); h = o(h) * o(31) + o(x);
+    x = o(x) - o(b); h = o(h) * o(31) + o(x); x = o(x) - o(300); h = o(h) * o(31) + o(x);
+    x = o(x) & o(0xFFFFFF); h = o(h) * o(31) + o(x); x = o(x) | o(b); h = o(h) * o(31) + o(x);
+    x = o(x) ^ o(b); h = o(h) * o(31) + o(x); x = o(x) ^ o(0x12345); h = o(h) * o(31) + o(x);
+    x = o(x) << o(3); h = o(h) * o(31) + o(x); x = o(x) >> o(2); h = o(h) * o(31) + o(x);
+    x = o(0) - o(x); x = o(x) >>> o(1); h = o(h) * o(31) + o(x); x = o(x) * o(b); h = o(h) * o(31) + o(x);
+    x = o(b) - o(x); h = o(h) * o(31) + o(x); x = o(x) + o(x); h = o(h) * o(31) + o(x);
+    x = o(b) + o(x); h = o(h) * o(31) + o(x);
+    x = o(x) ^ o(a); x = o(x) * o(x); h = o(h) - o(x); h = o(h) - o(h) * o(h);
+    x = o(x) + o(1); h = o(x) * o(x) + o(x) - o(h);
+    return h;
+}
+# Both sides a local of a loop, so both in registers: every operator, the bound included.
+fn regs(a, b): i64 {
+    var x = a; var y = b; var z = 3; var n = 0;
+    while (n < 6) {
+        x = x + y; y = y - z; z = z ^ x; x = x & y; y = y | z; z = z * x; x = x - z; y = y * y;
+        if (x < y) { x = x + n; }
+        if (z == n) { z = z - y; }
+        if (y != 0) { x = x + z / y - z % y; }
+        z = z + (x << n) - (y >> n) + (x >>> z);
+        n = n + 1;
+    }
+    return x + y * 3 + z * 5;
+}
+fn regs_o(a, b): i64 {
+    var x = a; var y = b; var z = 3; var n = 0;
+    while (o(n) < o(6)) {
+        x = o(x) + o(y); y = o(y) - o(z); z = o(z) ^ o(x); x = o(x) & o(y); y = o(y) | o(z); z = o(z) * o(x);
+        x = o(x) - o(z); y = o(y) * o(y);
+        if (o(x) < o(y)) { x = o(x) + o(n); }
+        if (o(z) == o(n)) { z = o(z) - o(y); }
+        if (o(y) != 0) { x = o(x) + o(o(z) / o(y)) - o(o(z) % o(y)); }
+        z = o(z) + o(o(x) << o(n)) - o(o(y) >> o(n)) + o(o(x) >>> o(z));
+        n = o(n) + o(1);
+    }
+    return x + y * 3 + z * 5;
+}
+fn many(a, b): i64 {
+    var c = a; var d = b; var e = a; var f = b; var g = a; var i = b; var j = a; var k = b;
+    var n = 0;
+    while (n < 5) {
+        c = c + d; d = d - e; e += f; f ^= g; g = g + i; i = i | 1; j = j + n; k = k - j; n = n + 1;
+        if (c > d) { c = c - 1; }
+        if (f == g) { g += 2; }
+    }
+    return c * 3 + d * 5 + e * 7 + f * 11 + g * 13 + i * 17 + j * 19 + k * 23;
+}
+
+# The right side of each operator: a slot, a slot of each narrow width, a global, a constant past 32 bits, a sum with
+# a constant past 8 bits (its short form is rax's alone), a complement, a product, a shift, a load through an address.
+var gg = 77;
+var gn: i32 = -5;
+var ga: i64[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+fn right(x, y): i64 {
+    var a: i8 = y; var b: u8 = y; var c: i16 = y; var d: u16 = y; var e: i32 = y; var f: u32 = y;
+    var h = x - y;
+    h = h * 31 + (x - a) + (x ^ b) + (x & c) + (x | d) + (x - e) + (x + f);
+    h = h * 31 + (x - gg) + (x * gg) + (x ^ gn) + (x - 0x123456789A) + (x + -0x80000001);
+    h = h * 31 + (x - (y + 70000)) + (x * (y - 70000)) + (x ^ (y & 0xFFFFF));
+    h = h + (x - (y | 0x10000)) + (x + (y ^ 0x7FFF0));
+    h = h * 31 + (x - ((y + 70000) & 0x7FFFF) * 3) + (x - (y * 1000 + 70000 - 300));
+    h = h * 31 + (x - ~y) + (x - -y) + (x * (y * 5)) + (x - (y << 3)) + (x ^ (y >> 3)) + (x - (y >>> 9));
+    h = h * 31 + (x - load64(&ga + 16)) + (x * ga[3]) + (x - load8(&ga + 8));
+    h = h + (x + load32(&ga + 24)) + (x - load16(&ga));
+    h = h * 31 + (x << (y & 31)) + (x >> (y & 63)) + (x >>> (y & 15)) + mulh64(x, y);
+    if (y != 0) { h = h * 31 + x / y + x % y; }
+    return h;
+}
+fn right_o(x, y): i64 {
+    var a: i8 = y; var b: u8 = y; var c: i16 = y; var d: u16 = y; var e: i32 = y; var f: u32 = y;
+    var h = o(x) - o(y);
+    h = o(h) * o(31) + (o(x) - o(a)) + (o(x) ^ o(b)) + (o(x) & o(c)) + (o(x) | o(d)) + (o(x) - o(e)) + (o(x) + o(f));
+    h = o(h) * o(31) + (o(x) - o(gg)) + (o(x) * o(gg)) + (o(x) ^ o(gn));
+    h = o(h) + (o(x) - o(0x123456789A)) + (o(x) + o(-0x80000001));
+    h = o(h) * o(31) + (o(x) - o(o(y) + o(70000))) + (o(x) * o(o(y) - o(70000))) + (o(x) ^ o(o(y) & o(0xFFFFF)));
+    h = o(h) + (o(x) - o(o(y) | o(0x10000))) + (o(x) + o(o(y) ^ o(0x7FFF0)));
+    h = o(h) * o(31) + (o(x) - o(o(o(o(y) + o(70000)) & o(0x7FFFF)) * o(3)));
+    h = o(h) + (o(x) - o(o(o(o(y) * o(1000)) + o(70000)) - o(300)));
+    h = o(h) * o(31) + (o(x) - o(~o(y))) + (o(x) - o(o(0) - o(y))) + (o(x) * o(o(y) * o(5))) + (o(x) - o(o(y) << o(3)));
+    h = o(h) + (o(x) ^ o(o(y) >> o(3))) + (o(x) - o(o(y) >>> o(9)));
+    h = o(h) * o(31) + (o(x) - o(3)) + (o(x) * o(4)) + (o(x) - o(2)) + (o(x) + o(4)) + (o(x) - o(1));
+    h = o(h) * o(31) + (o(x) << o(o(y) & o(31))) + (o(x) >> o(o(y) & o(63))) + (o(x) >>> o(o(y) & o(15)));
+    h = o(h) + mulh64(o(x), o(y));
+    if (y != 0) { h = o(h) * o(31) + o(x) / o(y) + o(x) % o(y); }
+    return h;
+}
+# The right side is an address: of a slot, a global, a fn, a string. Each less itself is known.
+fn addresses(x): i64 {
+    var t = x;
+    var p = &t;
+    var q = &ga;
+    var f = &o;
+    var s = "abc";
+    var h = (x + p) - &t;
+    h = h * 31 + ((x + q) - &ga);
+    h = h * 31 + ((x + f) - &o);
+    h = h * 31 + load8(s + 1) + (x ^ load8("abc" + 2));
+    h = h * 31 + (p == &t) + (q == &ga) * 2 + (f == &o) * 4;
+    t = t + 1;
+    return h + load64(p);
+}
+fn addresses_o(x): i64 {
+    var h = o(x);
+    h = o(h) * o(31) + o(x);
+    h = o(h) * o(31) + o(x);
+    h = o(h) * o(31) + o(98) + (o(x) ^ o(99));
+    h = o(h) * o(31) + o(7);
+    return o(h) + o(o(x) + o(1));
+}
+# What is stored is a chain while its address waits; both read what the store before them wrote.
+fn stores(x, y): i64 {
+    var t: i64[6];
+    var u: i32[6];
+    var p = &t;
+    for i in 0..6 { t[i] = i; u[i] = i; }
+    t[x & 3] = y + 70000;
+    t[(x & 3) + 1] = t[x & 3] - y;
+    store64(p + 40, x ^ y);
+    store32(&u + (y & 3) * 4, x + 1);
+    u[5] = u[y & 3] + x;
+    t[2] = gg; store64(p + 24, gn); t[(x & 1) + 4] = ga[y & 7]; store32(&u + 8, ga[2] - gg);
+    t[0] += x; t[y & 3] -= 70000; u[1] ^= y;
+    var h = 0;
+    for i in 0..6 { h = h * 31 + t[i]; h = h * 31 + u[i]; }
+    return h;
+}
+fn stores_o(x, y): i64 {
+    var t: i64[6];
+    var u: i32[6];
+    var p = &t;
+    for i in 0..6 { t[i] = o(i); u[i] = o(i); }
+    t[o(x & 3)] = o(o(y) + o(70000));
+    t[o(o(x & 3) + 1)] = o(o(t[o(x & 3)]) - o(y));
+    store64(o(p + 40), o(o(x) ^ o(y)));
+    store32(o(&u + o(y & 3) * 4), o(o(x) + o(1)));
+    u[o(5)] = o(o(u[o(y & 3)]) + o(x));
+    t[2] = o(77); t[3] = o(-5); t[o(x & 1) + 4] = o(o(y & 7) + 1); u[2] = o(3) - o(77);
+    t[0] = o(o(t[0]) + o(x)); t[o(y & 3)] = o(o(t[o(y & 3)]) - o(70000)); u[1] = o(o(u[1]) ^ o(y));
+    var h = 0;
+    for i in 0..6 { h = o(h) * o(31) + o(t[i]); h = o(h) * o(31) + o(u[i]); }
+    return h;
+}
+fn s8(a, b, c, d, e, f, g, h): i64 { return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8; }
+fn s6(a, b, c, d, e, f): i64 { return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6; }
+fn s4(a, b, c, d): i64 { return a + b * 10 + c * 100 + d * 1000; }
+fn s3(a, b, c): i64 { return a + b * 10 + c * 100; }
+
+# Fields 128 bytes and more into a struct, whose offset takes four bytes: as a right side, an index, an address.
+struct Far {
+    a: i64; b: i64; c: i64; d: i64; e: i64; f: i64; g: i64; h: i64; i: i64; l: i64; m: i64; o: i64; p: i64; q: i64;
+    r: i64; s: i64; n: i64; k: i32; j: u8;
+}
+struct Arr { z: i64; t: i64[8]; }
+var fg = Far { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+fn far_set(p: *Far, x): i64 {
+    p.n = x;
+    p.k = x;
+    p.j = x & 7;
+    return 0;
+}
+fn far(x, y): i64 {
+    var w = Far { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    var v: Arr;
+    var p: *Far = &w;
+    var q: *Arr = &v;
+    for i in 0..8 { q.t[i] = i * 3 + 1; }
+    far_set(&fg, x);
+    far_set(p, y);
+    var h = x - fg.n;
+    h = h * 31 + (y ^ fg.k) + (y - w.n) + (x + w.k) + (x - p.n) + (x * p.k);
+    h = h * 31 + q.t[fg.j] + v.t[w.j] + q.t[p.j] + ga[fg.j] + ga[p.j] + ga[(p.j + 1) & 7];
+    v.t[p.j] = x - p.k;
+    q.t[fg.j] += fg.n;
+    return h * 31 + q.t[p.j] + v.t[fg.j];
+}
+fn far_o(x, y): i64 {
+    var a: i32 = x;
+    var b: i32 = y;
+    var i = o(x) & o(7);
+    var k = o(y) & o(7);
+    var h = o(0);
+    h = o(h) * o(31) + (o(y) ^ o(a)) + (o(y) - o(y)) + (o(x) + o(b)) + (o(x) - o(y)) + (o(x) * o(b));
+    h = o(h) * o(31) + o(i * 3 + 1) + o(k * 3 + 1) + o(k * 3 + 1) + o(i + 1) + o(k + 1) + o(((k + 1) & 7) + 1);
+    var tk = o(x) - o(b);
+    var ti = o(i * 3 + 1) + o(x);
+    if (i == k) { tk = o(tk) + o(x); ti = o(tk); }
+    return o(h) * o(31) + o(tk) + o(ti);
+}
+
+# 72 values wait on the stack at once, more than an emitter keeps a note of (64), and the last operator takes its
+# right side without the stack all the same.
+fn pending(a, b): i64 {
+    return a - (b ^ s8(a, b, a, b, a, b, a,
+        s8(b, a, b, a, b, a, b,
+          s8(a, b, a, b, a, b, a,
+            s8(b, a, b, a, b, a, b,
+              s8(a, b, a, b, a, b, a,
+                s8(b, a, b, a, b, a, b,
+                  s8(a, b, a, b, a, b, a,
+                    s8(b, a, b, a, b, a, b,
+                      s8(a, b, a, b, a, b, a,
+                        s8(b, a, b, a, b, a, b,
+                          o(a) - (b + 70000))))))))))));
+}
+fn pending_o(a, b): i64 {
+    var v = o(a) - o(o(b) + o(70000));
+    for i in 0..5 {
+        v = s8(o(b), o(a), o(b), o(a), o(b), o(a), o(b), o(v));
+        v = s8(o(a), o(b), o(a), o(b), o(a), o(b), o(a), o(v));
+    }
+    return o(a) - o(o(b) ^ o(v));
+}
+
+# Arguments: constants, slots, chains, loads, a call among them, one to eight of them.
+fn args(p, q): i64 {
+    var t = s6(p, p + 1, q - 2, 70000 + p, gg, load64(&ga + 16));
+    t = t * 7 + s6(q * 3, 1, p & 0xFFFF0, q, p - 0x12345, 9);
+    t = t * 7 + s4(s3(p, q, 1), q, s3(1, p, q), 4);
+    t = t * 7 + s8(p, q, p, q, 5, gg, p + q, load64(&ga + p * 8));
+    t = t * 7 + s3(p + 1, s4(1, 2, 3, q), q) + fncall3(&s3, q, p + 2, gg);
+    t = t * 7 + s3(1, p, q) + (p + s3(q, 2, p)) * s3(q, p, 3);
+    return t;
+}
+fn args_o(p, q): i64 {
+    var t = s6(o(p), o(p + 1), o(q - 2), o(70000 + p), o(gg), o(3));
+    t = t * 7 + s6(o(q * 3), o(1), o(p & 0xFFFF0), o(q), o(p - 0x12345), o(9));
+    t = t * 7 + s4(s3(o(p), o(q), o(1)), o(q), s3(o(1), o(p), o(q)), o(4));
+    t = t * 7 + s8(o(p), o(q), o(p), o(q), o(5), o(gg), o(p + q), o(p + 1));
+    t = t * 7 + s3(o(p + 1), s4(o(1), o(2), o(3), o(q)), o(q)) + s3(o(q), o(p + 2), o(gg));
+    t = t * 7 + s3(o(1), o(p), o(q)) + (p + s3(o(q), o(2), o(p))) * s3(o(q), o(p), o(3));
+    return t;
+}
+
+# Fields through a pointer, of every width, and compares with a slot, a global and a constant.
+struct W { a: i8; b: u8; c: i16; d: u16; e: i32; f: u32; g: i64; }
+fn wid(x): i64 {
+    var w = W { x, x, x, x, x, x, x };
+    var p: *W = &w;
+    var h = p.a + p.b * 3 + p.c * 5 + p.d * 7 + p.e * 11 + p.f * 13 + p.g * 17;
+    p.c += 1; p.e = p.e + p.b; p.g = p.g - p.a;
+    if (p.c > p.a) { h += 1; }
+    if (p.f == p.e) { h += 2; }
+    if (p.b) { h += 4; }
+    return h + p.c + p.e * 3 + p.g * 5;
+}
+fn wid_o(x): i64 {
+    var w = W { x, x, x, x, x, x, x };
+    var a = o(w.a); var b = o(w.b); var c = o(w.c); var d = o(w.d); var e = o(w.e); var f = o(w.f); var g = o(w.g);
+    var h = a + b * 3 + c * 5 + d * 7 + e * 11 + f * 13 + g * 17;
+    w.c = o(c + 1); c = o(w.c); w.e = o(e + b); e = o(w.e); g = o(g - a);
+    if (o(c) > o(a)) { h += 1; }
+    if (o(f) == o(e)) { h += 2; }
+    if (o(b) != 0) { h += 4; }
+    return h + c + e * 3 + g * 5;
+}
+fn cmps(x, y): i64 {
+    var v = x;
+    var h = 0;
+    if (v < 5) { h += 1; }
+    if (v == 0) { h += 2; }
+    if (v) { h += 4; }
+    if (v >= 70000) { h += 8; }
+    if (v > y) { h += 16; }
+    if (v < gg) { h += 32; }
+    if (y != v) { h += 64; }
+    if (v <= -1) { h += 128; }
+    if (v == 0x7FFFFFFF) { h += 256; }
+    if (v < 0x80000000) { h += 512; }
+    var b = (v && y);
+    var c = (v || y);
+    if (!v) { h += 1024; }
+    while (v > 3 && h < 5000) { h += 2048; }
+    return h * 4 + b * 2 + c;
+}
+fn cmps_o(x, y): i64 {
+    var v = x;
+    var h = 0;
+    if (o(v) < o(5)) { h += 1; }
+    if (o(v) == o(0)) { h += 2; }
+    if (o(v) != o(0)) { h += 4; }
+    if (o(v) >= o(70000)) { h += 8; }
+    if (o(v) > o(y)) { h += 16; }
+    if (o(v) < o(gg)) { h += 32; }
+    if (o(y) != o(v)) { h += 64; }
+    if (o(v) <= o(-1)) { h += 128; }
+    if (o(v) == o(0x7FFFFFFF)) { h += 256; }
+    if (o(v) < o(0x80000000)) { h += 512; }
+    var b = 0;
+    if (o(v) != 0) { if (o(y) != 0) { b = 1; } }
+    var c = 0;
+    if (o(v) != 0) { c = 1; }
+    if (o(y) != 0) { c = 1; }
+    if (o(v) == o(0)) { h += 1024; }
+    while (o(v) > o(3) && o(h) < o(5000)) { h += 2048; }
+    return h * 4 + b * 2 + c;
+}
+
+fn main(): i64 {
+    assert_eq(late(9, 0), 100, "a value tested after an earlier %");
+    assert_eq(late(9, 4), 1, "and another");
+    assert_eq(late2(1025, 3), 2, "a value in && after an earlier %");
+    assert_eq(many(3, 4), 0 - 51, "nine locals");
+    for i in 0..10 {
+        for j in 0..10 {
+            assert_eq(ops(vs[i], vs[j]), ops_o(vs[i], vs[j]), "x = x OP y");
+            assert_eq(regs(vs[i], vs[j]), regs_o(vs[i], vs[j]), "two locals in registers");
+            assert_eq(right(vs[i], vs[j]), right_o(vs[i], vs[j]), "the right side of an operator");
+            assert_eq(stores(vs[i], vs[j]), stores_o(vs[i], vs[j]), "what is stored");
+            assert_eq(far(vs[i], vs[j]), far_o(vs[i], vs[j]), "fields 128 bytes into a struct");
+            assert_eq(pending(vs[i], vs[j]), pending_o(vs[i], vs[j]), "72 values waiting");
+            assert_eq(args(i & 6, vs[j]), args_o(i & 6, vs[j]), "arguments");
+            assert_eq(cmps(vs[i], vs[j]), cmps_o(vs[i], vs[j]), "compares");
+        }
+        assert_eq(wid(vs[i]), wid_o(vs[i]), "fields through a pointer");
+        assert_eq(addresses(vs[i]), addresses_o(vs[i]), "an address on the right");
+    }
+    return assert_summary();
+}
+var r = main();
+syscall(60, r);

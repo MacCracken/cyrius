@@ -1,15 +1,15 @@
 # tests/data/loop_instructions.txt — the instructions each loop of benches/loops.cyr runs, held by
 # tests/gates/codegen/loop_instruction_counts.sh. `<target> <loop> <count>`, as `sh benches/loop_instructions.sh` writes
 # them. A count above its line is red; so is one more than 2 % under it, so that a gain is written down here by the
-# change that made it. Taken on 2026-12-29, before 6.8.7's speed work.
-x86_64 sieve 284025
-x86_64 collatz 295244
+# change that made it. Taken on 2026-12-29, before 6.8.7's speed work, and written down again by each part of it.
+x86_64 sieve 179032
+x86_64 collatz 278853
 x86_64 fib 90414
-x86_64 matmul 97666
-x86_64 lexid 185292
-x86_64 hash 145565
-x86_64 fields 132153
-x86_64 switch 169791
+x86_64 matmul 64870
+x86_64 lexid 140146
+x86_64 hash 88699
+x86_64 fields 113329
+x86_64 switch 122825
 aarch64 sieve 276747
 aarch64 collatz 360723
 aarch64 fib 103329

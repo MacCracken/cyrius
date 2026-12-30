@@ -633,45 +633,19 @@ fn _ra_uns_pair(uns, li): i64 {
     return 0;
 }
 
-# THE ONE DEFINITION OF "A FRAME REFERENCE THE REGISTER PICKER CAN REWRITE".
-#
-# Returns the opcode (0x8B = load, 0x89 = store) when the bytes at codebuf offset `p` are
-# `48 8B 85 d32` / `48 89 85 d32` — a 64-bit move between RAX and [rbp+disp32] — and 0 for
-# anything else. All three picker stages ask this one function: the use scan counts only what
-# it accepts, the unsafe scan disqualifies a slot for ANY [rbp+disp32] reference it rejects,
-# and the patch pass rewrites only what it accepts. So a promoted slot keeps no reference to
-# its stack home, by construction.
-#
-# ⛔ The stages used to spell this test separately, and disagreed: the unsafe scan exempted
-# every `48 8B` / `48 89` without reading the ModRM REG field, so a SIMD kernel's operand read
-# `mov rdx,[rbp+disp32]` (48 8B 95, `_EMIT_LOAD_RDX_FROM_LOCAL`) passed as a rewritable move
-# that the patch pass (exact 0x85) never rewrote. The slot was promoted, its rax store became a
-# register move, and the kernel read a slot nothing wrote — silent wrong code or a SIGSEGV
-# through every batch intrinsic. A byte pattern the pass cannot rewrite must DISQUALIFY; it may
-# never be waved through by opcode alone. CHANGELOG [6.6.5]
-fn _ra_plain_slot_mov(p): i64 {
-    var b = _codebuf_base + p;
-    if (load8(b) != 0x48) { return 0; }
-    if (load8(b + 2) != 0x85) { return 0; }
-    var op = load8(b + 1);
-    if (op == 0x8B) { return 0x8B; }
-    if (op == 0x89) { return 0x89; }
-    return 0;
-}
-
 # The register picker's reference scan: ONE walk over the fn's bytes [lo, hi) fills both the use counts and
 # live intervals (`cnt` / `fst` / `lst`, i64 per local) and the unsafe map (`uns`, a byte per local). It was two
 # walks over the same range, with the same `p + 7 <= hi` bound and the same slot formula, and nothing between them
-# wrote the code; every position the use count accepts (`_ra_plain_slot_mov`'s `48 8B|89 85`) also passes the
+# wrote the code; every position the use count accepts (`_ra_ref`'s forms, x86/decode.cyr) also passes the
 # unsafe trigger below, so one decode serves both. CHANGELOG [6.7.20]
 #
-# USE COUNTS (alpha8 + v5.6.19 O4a): a reference `_ra_plain_slot_mov` accepts counts for its local, whose first and
+# USE COUNTS (alpha8 + v5.6.19 O4a): a reference `_ra_ref` accepts counts for its local, whose first and
 # last such CP bound its interval — exactly the forms the patch pass rewrites. Only [rbp+neg] slots are user
 # locals (positive disps are stack args above rbp), and params (idx < pc) are skipped: their prologue stores are
 # ESTOREREGPARM, and the later moves must not steal a register from a hotter user local.
 #
 # THE UNSAFE MAP (v6.5.35): a local is barred from the picker by a `[rbp+disp32]` reference, with ANY reg field,
-# that `_ra_plain_slot_mov` rejects — a `lea` of the slot, any dest (a <=8-byte struct field store emits
+# that `_ra_ref` rejects — a `lea` of the slot, any dest (a <=8-byte struct field store emits
 # `lea rcx,[rbp+disp]; mov [rcx],rax`, so the slot is address-taken; the v6.3.39 bug was a non-rax lea slipping
 # past an exact-0x85 test), a narrower move, an SSE move, the non-rax halves `EFLLOAD_F64V4_PAIR` and
 # `EFL{LOAD,STORE}_STRUCT_INT_PAIR` reference (`66 0F 10 8D`, `48 8B/89 95`).
@@ -705,16 +679,18 @@ fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
                 # retptr-returning fn mapped one slot high, past the param exclusion. CHANGELOG [6.4.31]
                 var q = 0 - d - _cur_fn_ret_stash;
                 var li = q / 8 - 1 - _cur_fn_regalloc;
-                # (the `0x48` test is a fast reject of the predicate's own first check, not a second definition)
+                # (the opcode tests are a fast reject of the predicate's own first checks, not a second definition)
                 var k = 0;
-                if (load8(_codebuf_base + p) == 0x48) { k = _ra_plain_slot_mov(p); }
+                var r = p;   # where the instruction starts: a byte before the match for imul's 48 0F AF
+                if (load8(_codebuf_base + p) == 0x48) { k = _ra_ref(_codebuf_base + p); }
+                elif (load8(_codebuf_base + p) == 0x0F) { if (p > lo) { r = p - 1; k = _ra_ref(_codebuf_base + r); } }
                 if (k != 0) {
                     _ra_plain_all = _ra_plain_all + 1;   # 6.8.0: the total `_ra_scan_aligned` compares
                     if ((q & 7) != 0) { _ra_uns_pair(uns, li); }
                     elif (li >= pc) { if (li < flc) {
                             store64(cnt + li * 8, load64(cnt + li * 8) + 1);
-                            if (load64(fst + li * 8) == (0 - 1)) { store64(fst + li * 8, p); }
-                            store64(lst + li * 8, p);
+                            if (load64(fst + li * 8) == (0 - 1)) { store64(fst + li * 8, r); }
+                            store64(lst + li * 8, r);
                         } }
                 } else {
                     if ((q & 7) != 0) { _ra_uns_pair(uns, li); }
@@ -741,7 +717,7 @@ fn _ra_scan_refs(lo, hi, pc, flc, cnt, fst, lst, uns): i64 {
 # tables, an instruction neither reads) bars EVERY candidate: there a match cannot be told from a constant's bytes or
 # an instruction's tail. tests/tcyr/crossos/regalloc_literal_bytes.tcyr. CHANGELOG [6.8.0]
 var _ra_acnt = 0;
-var _ra_plain_all = 0;   # the byte scan's plain moves with a negative displacement, every local's (`_ra_scan_refs`)
+var _ra_plain_all = 0;   # the byte scan's `_ra_ref`s with a negative displacement, every local's (`_ra_scan_refs`)
 var _ra_posb = 0;        # the positions RA_SCAN_LOOPS writes in mode 2 (`_rasl_pos`), `_ra_posc` of them
 var _ra_posc = 0;
 # RA_SCAN_LOOPS over the fn counting in `mode` (x86/decode.cyr: 1 the total, 2 the positions too); its answer (the
@@ -794,7 +770,7 @@ fn _ra_count_slots(flc): i64 {
     var i = 0;
     while (i < n) {
         var p = load64(_rasl_pos + i * 8);
-        var s = _fr_slot(load32(_codebuf_base + p + 3), 1);
+        var s = _fr_slot(load32(_codebuf_base + p + _ra_ref(_codebuf_base + p)), 1);
         if (s >= 0 && s < flc) { store64(_ra_acnt + s * 8, load64(_ra_acnt + s * 8) + 1); }
         i = i + 1;
     }
@@ -817,9 +793,10 @@ fn _ra_candidates_ge1(cnt, lo, hi): i64 {
 # ONE WALK FOR EVERY INTERVAL (6.7.20; it was a walk per interval, 1.65x the fn's bytes on a self-compile). Each
 # local has at most one interval, so per-local tables answer "which register, from where to where" at each
 # matching position, and every match is rewritten exactly as the per-interval walks rewrote it. The order does not
-# matter: in a match `48 8B|89 85 d32` the disp's top two bytes are FF FF (a slot lies at most 2,096 bytes below rbp:
-# 256 locals, 5 saved registers, the 8-byte retptr stash), so no match can start at p+1..p+6 of another, and a
-# rewritten window (`rex 89 modrm 0F 1F 40 00`) can neither start one nor complete one that overlaps it. Only the
+# matter: in a match (`_ra_ref`) the disp's top two bytes are FF FF (a slot lies at most 2,096 bytes below rbp:
+# 256 locals, 5 saved registers, the 8-byte retptr stash) and its second is F7 to FF, so no match can start at a later
+# byte of another, and a rewritten window (`rex op modrm 0F 1F 40 00`) can neither start one nor complete one that
+# overlaps it. Only the
 # NOP-run records come in another order, and the compactor sorts them by CP first (`_nop_sort_prefix`); past the
 # table's 1024 runs it compacts nothing either way. CHANGELOG [6.7.20]
 fn _ra_patch_pass(S, ivn, iv_lidx, iv_first, iv_last, iv_reg, lo_li, hi_li, ra_end): i64 {
@@ -840,8 +817,8 @@ fn _ra_patch_pass(S, ivn, iv_lidx, iv_first, iv_last, iv_reg, lo_li, hi_li, ra_e
             store64(&preg + l * 8, r + 1);
             store64(&pfirst + l * 8, f);
             store64(&plast + l * 8, e);
-            # the walk's reach: the last reference's 7 bytes, inside the fn
-            e = e + 7;
+            # the walk's reach: the last reference's bytes (8 for an imul), inside the fn
+            e = e + 8;
             if (e > ra_end) { e = ra_end; }
             if (f < lo) { lo = f; }
             if (e > hi) { hi = e; }
@@ -851,9 +828,9 @@ fn _ra_patch_pass(S, ivn, iv_lidx, iv_first, iv_last, iv_reg, lo_li, hi_li, ra_e
     var p = lo;
     while (p + 7 <= hi) {
         if (load8(_codebuf_base + p) == 0x48) {
-            var op = _ra_plain_slot_mov(p);
-            if (op != 0) {
-                var d = load32(_codebuf_base + p + 3);
+            var k8 = _ra_ref(_codebuf_base + p);
+            if (k8 != 0) {
+                var d = load32(_codebuf_base + p + k8);
                 if (d >= 0x80000000) { d = d - 0x100000000; }
                 if (d < 0) {
                     var m = (0 - d - _cur_fn_ret_stash) / 8 - 1 - _cur_fn_regalloc;   # the slot formula, as the scan
@@ -864,8 +841,8 @@ fn _ra_patch_pass(S, ivn, iv_lidx, iv_first, iv_last, iv_reg, lo_li, hi_li, ra_e
                                         # exactly this local's disp (v6.4.31: with the retptr stash), not one that
                                         # only rounds to its slot
                                         var hd = 0 - ((m + 1 + _cur_fn_regalloc) * 8) - _cur_fn_ret_stash;
-                                        if (load32(_codebuf_base + p + 3) == (hd & 0xFFFFFFFF)) {
-                                            _ra_rewrite(S, p, op, r1 - 1);
+                                        if (load32(_codebuf_base + p + k8) == (hd & 0xFFFFFFFF)) {
+                                            _ra_rewrite(S, p, k8, r1 - 1);
                                         }
                                     } }
                             }
@@ -878,31 +855,22 @@ fn _ra_patch_pass(S, ivn, iv_lidx, iv_first, iv_last, iv_reg, lo_li, hi_li, ra_e
     return 0;
 }
 
-# Rewrites the plain slot move at p (`op` from `_ra_plain_slot_mov`) into a move between rax and register `reg`, then
-# a 4-byte NOP (`0F 1F 40 00`), and records the NOP run (v5.6.27) while the run table has room. The encodings:
-#   reg 0 (rbx): load = 48 89 D8, store = 48 89 C3
-#   reg 1 (r12): load = 4C 89 E0, store = 49 89 C4
-#   reg 2 (r13): load = 4C 89 E8, store = 49 89 C5
-#   reg 3 (r14): load = 4C 89 F0, store = 49 89 C6
-#   reg 4 (r15): load = 4C 89 F8, store = 49 89 C7
-# "load" (op 0x8B) = mov rax, reg; "store" (op 0x89) = mov reg, rax. CHANGELOG [6.7.20]
-fn _ra_rewrite(S, p, op, reg): i64 {
+# Rewrites the slot reference at p (`k` its displacement's offset, `_ra_ref`'s answer) to name register `reg` (0 rbx, 1-4
+# r12-r15): the same instruction with a register where it had [rbp+disp32], then a 4-byte NOP (`0F 1F 40 00`) in the
+# displacement's place, recorded as a NOP run (v5.6.27) while the run table has room. A load keeps its opcode: `mov rax,
+# [s]` is `49 8B C4` for r12 (through 6.8.6 the store form, `4C 89 E0`; the same instruction). CHANGELOG [6.7.20] [6.8.7]
+fn _ra_rewrite(S, p, k, reg): i64 {
     var b = _codebuf_base + p;
-    if (op == 0x8B) {
-        if (reg == 0) { store8(b, 0x48); store8(b + 2, 0xD8); }
-        else { store8(b, 0x4C); store8(b + 2, 0xE0 + (reg - 1) * 8); }
-    } else {
-        if (reg == 0) { store8(b, 0x48); store8(b + 2, 0xC3); }
-        else { store8(b, 0x49); store8(b + 2, 0xC4 + reg - 1); }
+    var r = 3;
+    if (reg > 0) {
+        r = 4 + reg - 1;
+        store8(b, 0x49);                                              # REX.W + REX.B
     }
-    store8(b + 1, 0x89);
-    store8(b + 3, 0x0F);
-    store8(b + 4, 0x1F);
-    store8(b + 5, 0x40);
-    store8(b + 6, 0x00);
+    store8(b + k - 1, 0xC0 | (load8(b + k - 1) & 0x38) | r);
+    store32(b + k, 0x00401F0F);
     var n = L64(S + 0x1A2008);
     if (n < 1024) {
-        S64(S + 0x1A2010 + n * 16, p + 3);
+        S64(S + 0x1A2010 + n * 16, p + k);
         S64(S + 0x1A2010 + n * 16 + 8, 4);
         S64(S + 0x1A2008, n + 1);
     }

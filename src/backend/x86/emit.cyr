@@ -162,11 +162,27 @@ fn E3(S, v): i64 {   # 6.7.20: as E2 (above)
 # so the model is the same whether or not IR recording is on, and before the v5.6.9
 # push+pop rewind, which removes BOTH halves and so is depth-neutral either way.
 # CHANGELOG [6.6.5]
-fn EPUSHR(S): i64 { _xdepth = _xdepth + 1; if (_IR_REC0(S, IR_PUSH) == 1) { return 0; } EB(S, 0x50); _last_push_cp = GCP(S); _push_jtc = L64(S + 0x19E000); return 0; }
-fn EPOPC(S): i64 { _xdepth = _xdepth - 1; if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; } EB(S, 0x59); return 0; }
+fn EPUSHR(S): i64 {
+    _xdepth = _xdepth + 1;
+    if (_IR_REC0(S, IR_PUSH) == 1) { return 0; }
+    EB(S, 0x50);
+    _last_push_cp = GCP(S);
+    _push_jtc = L64(S + 0x19E000);
+    _rx_note(S);
+    return 0;
+}
+fn EPOPC(S): i64 {
+    _xdepth = _xdepth - 1;
+    if (_rx_popc(S, _rx_take(S)) == 1) { return 0; }
+    if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; }
+    EB(S, 0x59);
+    return 0;
+}
 fn EPOPR(S): i64 {
     _xdepth = _xdepth - 1;
+    var pp = _rx_take(S);
     if (_kfold_pop(S) == 1) { return 0; }   # 6.7.20: `push; mov eax, K; mov rcx, rax; pop rax` -> `mov ecx, K`
+    if (_rx_pop(S, pp) == 1) { return 0; }  # 6.8.7: the same for any right side made in rax alone (x86/opnd.cyr)
     if (_IR_REC0(S, IR_POP_RAX) == 1) { return 0; }
     if (GCP(S) == _last_push_cp) {
         # v5.6.9: adjacent push+pop = no-op. Rewind past the push.
@@ -366,7 +382,19 @@ fn _kfold_ir_take(S, st, v): i64 {
     while (n >= k) { ir_drop(S, n); n = n - 1; }
     return 1;
 }
-fn EADDR(S): i64 { if (_kfold_op(S, IR_ADD, 0) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_ADD) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80148); _flags_set(S); return 0; }
+fn EADDR(S): i64 { return _alu_rr(S, IR_ADD, 0); }
+# rax = rax OP rcx for row `d` of the ALU opcodes (add 0, or 1, and 4, sub 5, xor 6): OP rax, K when rcx is the constant just
+# folded, OP rax, [m] when it is a load just written (6.8.7, x86/opnd.cyr), else the registers.
+fn _alu_rr(S, op, d): i64 {
+    if (_kfold_op(S, op, d) == 1) { _flags_set(S); return 0; }
+    if (d != 5) { _rx_b2a(S); }
+    if (_rx_op(S, (d << 3) | 3) == 1) { _flags_set(S); return 0; }
+    if (_IR_REC0(S, op) == 1) { return 0; }
+    if (d != 5) { _TRY_COMBINE_SHUTTLE(S); }
+    E3(S, 0xC80148 | (d << 11));
+    _flags_set(S);
+    return 0;
+}
 # v5.11.51: rax += imm32 (sign-extended to 64). Used by the byte-array
 # literal `var foo[N] = { 0x.., ... };` parser path to compute &var + i
 # without going through a full expression evaluation. Encoding:
@@ -631,8 +659,17 @@ fn _x86_efi_main_call(S): i64 {
     EADD_RSP_IMM8(S, 0x20);
     return 0;
 }
-fn ESUBR(S): i64 { if (_kfold_op(S, IR_SUB, 5) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_SUB) == 1) { return 0; } E3(S, 0xC82948); _flags_set(S); return 0; }
-fn EIMUL(S): i64 { if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_MUL) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xE9F748); _flags_reflect_rax = 0; return 0; }
+fn ESUBR(S): i64 { return _alu_rr(S, IR_SUB, 5); }
+fn EIMUL(S): i64 {
+    if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; }
+    _rx_b2a(S);
+    if (_rx_op(S, 0xAF) == 1) { return 0; }
+    if (_IR_REC0(S, IR_MUL) == 1) { return 0; }
+    _TRY_COMBINE_SHUTTLE(S);
+    E3(S, 0xE9F748);
+    _flags_reflect_rax = 0;
+    return 0;
+}
 # EMULH: high 64 bits of unsigned rcx * rax. MUL rcx → rdx:rax; then rax = rdx.
 # Used by the mulh64(a, b) builtin.
 # v5.6.14: record IR_RAX_CLOBBER so LASE sees the rax overwrite.
@@ -656,7 +693,14 @@ fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0
 # stores. Its sibling ELODC (`mov rax, [rcx]`) already recorded IR_RAX_CLOBBER; this was the
 # store half of that pair, never brought along.
 fn ESTOC(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
-fn ECMPR(S): i64 { if (_kfold_op(S, IR_CMP, 7) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_CMP) == 1) { return 0; } E3(S, 0xC83948); _flags_reflect_rax = 0; return 0; }
+fn ECMPR(S): i64 {
+    if (_kfold_op(S, IR_CMP, 7) == 1) { _flags_reflect_rax = 0; return 0; }
+    if (_rx_op(S, 0x3B) == 1) { return 0; }
+    if (_IR_REC0(S, IR_CMP) == 1) { return 0; }
+    E3(S, 0xC83948);
+    _flags_reflect_rax = 0;
+    return 0;
+}
 fn ETESTAZ(S): i64 { if (_IR_REC0(S, IR_TEST_AZ) == 1) { return 0; } E3(S, 0xC08548); _flags_set(S); return 0; }
 fn EMOVRDXRAX(S): i64 { if (_IR_REC0(S, IR_MOV_RDX_RAX) == 1) { return 0; } E3(S, 0xC28948); return 0; }
 fn EMOVRA_RDX(S): i64 { if (_IR_REC0(S, IR_MOV_RAX_RDX) == 1) { return 0; } E3(S, 0xD08948); _flags_reflect_rax = 0; return 0; }
@@ -862,9 +906,9 @@ fn ESTORE32(S): i64 { if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x01
 fn ESTORE64(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
 fn EXORAA(S): i64 { if (_IR_REC0(S, IR_XOR_AA) == 1) { return 0; } E3(S, 0xC03148); _flags_set(S); return 0; }
 # Bitwise
-fn EANDR(S): i64 { if (_kfold_op(S, IR_AND, 4) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_AND) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC82148); _flags_set(S); return 0; }
-fn EORR(S): i64 { if (_kfold_op(S, IR_OR, 1) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_OR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC80948); _flags_set(S); return 0; }
-fn EXORR(S): i64 { if (_kfold_op(S, IR_XOR, 6) == 1) { _flags_set(S); return 0; } if (_IR_REC0(S, IR_XOR) == 1) { return 0; } _TRY_COMBINE_SHUTTLE(S); E3(S, 0xC83148); _flags_set(S); return 0; }
+fn EANDR(S): i64 { return _alu_rr(S, IR_AND, 4); }
+fn EORR(S): i64 { return _alu_rr(S, IR_OR, 1); }
+fn EXORR(S): i64 { return _alu_rr(S, IR_XOR, 6); }
 fn ENOTR(S): i64 { if (_IR_REC0(S, IR_NOT) == 1) { return 0; } E3(S, 0xD0F748); return 0; }
 fn ESHLCL(S): i64 { if (_kfold_sh(S, IR_SHL, 4) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
 fn ESHRCL(S): i64 { if (_kfold_sh(S, IR_SHR, 5) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }

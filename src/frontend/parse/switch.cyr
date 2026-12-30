@@ -630,7 +630,7 @@ fn PARSE_SWITCH(S): i64 {
         # v6.5.20: hand the table to the compaction repair. The `lea rcx,[rip+d32]`
         # inside ESWITCH_DISPATCH_TABLE needs no repair — the nine bytes between its
         # disp32 and table_cp are raw (`movsxd`/`add`/`jmp rax`) and can never match
-        # the picker's `48 8B|89 85` probe, so no NOP run can be harvested between
+        # the picker's probe (`_ra_ref`, x86/decode.cyr), so no NOP run can be harvested between
         # them and the disp is shift-invariant.
         _sw_tbl_reg(S, table_cp, range + 1);
         var ti = 0;

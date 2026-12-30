@@ -698,6 +698,10 @@ var _fx_lbl = 0 - 1;   # aarch64 only: the CP of the last landing (EPATCH); no f
 var _dm_end = 0 - 1;
 var _dm_at = 0;
 var _dm_k = 0;
+# 6.8.7 the right-operand trackers (shared home for the same reason), x86 only: just past the last right side that was moved
+# to rcx (`_rx_end`), or that rcx kept the left side for (`_rb_end`), in place of a push and a pop (x86/opnd.cyr).
+var _rx_end = 0 - 1;
+var _rb_end = 0 - 1;
 var _fx_box = 0 - 1;   # 6.8.0, x86 only: the CP of a `: f64` box left out after `movq rax, xmm0` (x86/float.cyr EMOVQ_X0_A)
 # 6.8.2 the vector-result tracker (shared home for the same reason), aarch64 only: just past a store of v0 (v0:v1 where
 # `_vr_n` is 2) into the vector local `_vr_li`, `_vr_cp` is the CP. While nothing follows it but the copies of an
@@ -709,6 +713,7 @@ var _vr_li = 0 - 1;
 var _vr_n = 0;
 fn _kfold_reset(): i64 {
     _kmv_st = 0 - 1; _kfold_st = 0 - 1; _fx_cp = 0 - 1; _fx_box = 0 - 1; _vr_cp = 0 - 1; _dm_end = 0 - 1;
+    _rx_end = 0 - 1; _rb_end = 0 - 1;
     return 0;
 }
 # Copy an 8 B/slot table's live oc entries into a fresh nc-slot buffer. The tail

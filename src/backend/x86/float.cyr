@@ -1797,14 +1797,18 @@ fn _fx_wrax(at): i64 {
     var o = load8(b);
     if (o == 0xB8) { return 1; }                                          # mov eax, imm32
     if (o == 0x31) { if (load8(b + 1) == 0xC0) { return 1; } return 0; }  # xor eax, eax
-    if (o != 0x48 && o != 0x4C) { return 0; }
+    if (o != 0x48 && o != 0x49 && o != 0x4C) { return 0; }
     var o1 = load8(b + 1);
     var m = load8(b + 2);
+    if (o1 == 0x8B && (m & 0xF8) == 0xC0) {                               # mov rax, r (the picker's `_ra_rewrite`)
+        if (o == 0x49) { return 1; }
+        if (o == 0x48) { if (m != 0xC0) { return 1; } }
+    }
     if (o == 0x48) {
         if (o1 == 0xB8) { return 1; }                                     # movabs rax, imm64
         if (o1 == 0x8B || o1 == 0x8D) { if (m == 0x85) { return 1; } }    # mov / lea rax, [rbp+disp32]
     }
-    if (o1 == 0x89) { if ((m & 0xC7) == 0xC0) { if (m != 0xC0 || o == 0x4C) { return 1; } } }   # mov rax, r
+    if (o1 == 0x89 && o != 0x49) { if ((m & 0xC7) == 0xC0) { if (m != 0xC0 || o == 0x4C) { return 1; } } }   # mov rax, r
     return 0;
 }
 

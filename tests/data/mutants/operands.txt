@@ -1,0 +1,8 @@
+# operands.txt: 6.8.7: x86_64's emitters write an operator's operands shorter (src/backend/x86/opnd.cyr) and every value is what
+# it was. Format and runner: lib_sample.txt, programs/dev/mutate.cyr. The shapes themselves are held by
+# tests/gates/codegen/operands_without_the_stack.sh, which has mutants of its own.
+short_form_loses_its_digit src/backend/x86/opnd.cyr _rx_to_rcx "store8(b + 2, 0xC1 | (load8(b + 1) & 0x38));" => "store8(b + 2, 0xC1);" -> crossos/operand_shapes.tcyr "the right side of an operator"
+address_left_in_rcx src/backend/x86/opnd.cyr _rx_off_rcx "        if (_rx_k >= 4) {" => "        if (_rx_k >= 9) {" -> crossos/operand_shapes.tcyr "what is stored"
+narrow_load_read_whole src/backend/x86/opnd.cyr _rx_op "load8(b + 1) != 0x8B ||" => "(load8(b + 1) != 0x8B && load8(b + 1) != 0x63) ||" -> crossos/operand_shapes.tcyr "the right side of an operator"
+picker_takes_imul_for_a_move src/backend/x86/decode.cyr _ra_ref "        return 4;" => "        return 3;" -> tests/gates/codegen/operands_without_the_stack.sh "R loop"
+operand_unseen_by_the_ir src/backend/x86/opnd.cyr _rx_ir "_ir_pack_op(IR_RAW_EMIT, 0)" => "_ir_pack_op(IR_NOP, 0)" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"

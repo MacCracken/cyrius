@@ -495,8 +495,8 @@ fn _cf_jump_target(buf, off): i64 {
 # whole-function extent** — a partial edge list is worse than none, because the
 # picker would time-share across the loop this function failed to see.
 #
-# 6.8.0 — THE SAME WALK COUNTS THE PICKER'S PLAIN MOVES WHERE AN INSTRUCTION STARTS: with `_rasl_mode` 1 or 2 it
-# counts in `_rasl_all` every `48 8B|89 85 <disp32>` with a negative displacement at an instruction start, and with 2
+# 6.8.0 — THE SAME WALK COUNTS THE PICKER'S SLOT REFERENCES WHERE AN INSTRUCTION STARTS: with `_rasl_mode` 1 or 2 it
+# counts in `_rasl_all` every one (`_ra_ref`) with a negative displacement at an instruction start, and with 2
 # also writes each one's position into `_rasl_pos` (`_rasl_cap` of them at most); `_rasl_ok` says whether the walk
 # reached `hi` (past the edge cap it walks on for the count and still answers -1). The picker's own scan reads a byte
 # at a time, and a `movabs` immediate spelling those bytes, or an instruction's last 0x48 joined to a 32-bit move, was
@@ -534,6 +534,40 @@ fn _rasl_vex_len(base, p, pl, map): i64 {
     }
     return n;
 }
+# THE ONE DEFINITION OF "A FRAME REFERENCE THE REGISTER PICKER CAN REWRITE". The instruction at address `b` names a whole
+# slot as its ModR/M operand [rbp+disp32], in a form that takes a register there: `mov rax | rcx, [s]`, `mov [s], rax`, and
+# (6.8.7, x86/opnd.cyr) `add / or / and / sub / xor / cmp / imul rax | rcx, [s]`. Its displacement's offset in the
+# instruction (3; 4 for imul), else 0.
+#
+# Every stage of the picker asks this one function: the use scan counts only what it accepts, the unsafe scan bars a slot
+# for ANY [rbp+disp32] reference it rejects, the walk below counts it at instruction starts, and the patch pass rewrites
+# only what it accepts (`_ra_rewrite`, parse/fn/body_pass.cyr). So a promoted slot keeps no reference to its stack home, by
+# construction.
+#
+# ⛔ The stages used to spell this test separately, and disagreed: the unsafe scan exempted every `48 8B` / `48 89` without
+# reading the ModR/M reg field, so a SIMD kernel's operand read `mov rdx, [rbp+disp32]` (48 8B 95,
+# `_EMIT_LOAD_RDX_FROM_LOCAL`) passed as a rewritable move that the patch pass never rewrote. The slot was promoted, its rax
+# store became a register move, and the kernel read a slot nothing wrote - silent wrong code or a SIGSEGV through every batch
+# intrinsic. A byte pattern the pass cannot rewrite must BAR its slot; it may never be waved through by opcode alone. (That
+# form stays out for a second reason: a batch kernel jumps over it with a distance nobody repairs.) CHANGELOG [6.6.5] [6.8.7]
+fn _ra_ref(b): i64 {
+    if (load8(b) != 0x48) { return 0; }
+    var o = load8(b + 1);
+    var m = load8(b + 2);
+    if (o == 0x0F) {                                # imul r64, [s]: 48 0F AF /r
+        if (m != 0xAF || (load8(b + 3) & 0xF7) != 0x85) { return 0; }
+        return 4;
+    }
+    if (o == 0x89) {
+        if (m == 0x85) { return 3; }
+        return 0;
+    }
+    if ((m & 0xF7) != 0x85) { return 0; }           # rax or rcx, [rbp+disp32]
+    if (o == 0x8B) { return 3; }
+    if ((o & 0xC7) != 0x03) { return 0; }           # OP r64, r/m64: the rows 03 0B 13 1B 23 2B 33 3B
+    if (o == 0x13 || o == 0x1B) { return 0; }       # adc, sbb: nothing emits them on a slot
+    return 3;
+}
 fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
     _rasl_ok = 0;
     _dw_tbl = tbl;   # 6.7.20: the fn's switch tables (`_dw_begin`)
@@ -568,14 +602,12 @@ fn RA_SCAN_LOOPS(base, lo, hi, out_t, out_s, cap, tbl, tn): i64 {
                 }
             }
         }
-        if (ilen == 7) { if (_rasl_mode != 0) {
-                if (load8(base + p) == 0x48 && load8(base + p + 2) == 0x85 && load8(base + p + 6) >= 0x80) {
-                    var mo = load8(base + p + 1);
-                    if (mo == 0x8B || mo == 0x89) {
+        if (ilen == 7 || ilen == 8) { if (_rasl_mode != 0) {
+                var rk = _ra_ref(base + p);
+                if (rk != 0) { if (load8(base + p + rk + 3) >= 0x80) {
                         if (_rasl_mode == 2) { if (_rasl_all < _rasl_cap) { store64(_rasl_pos + _rasl_all * 8, p); } }
                         _rasl_all = _rasl_all + 1;
-                    }
-                }
+                    } }
             } }
         p = p + ilen;
     }

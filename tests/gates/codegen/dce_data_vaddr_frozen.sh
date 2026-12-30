@@ -31,8 +31,8 @@
 #     saturated registry declined the whole pass.
 # Rows 1-4 pin the mechanism structurally, which beats a behavioural-looking check that cannot
 # fail — the same call `deps_family_expansion_ordered.sh` documents for its own case.
-# 6.7.14 — ROW 10 IS THE BEHAVIOURAL ONE. The run registry grows (util.cyr _wpnr_grow), so 10,500
-# dead fns (9,000 until 6.7.20) of over 200 B each (over 2 MB of code, data at 0x800000) compact to a
+# 6.7.14 — ROW 10 IS THE BEHAVIOURAL ONE. The run registry grows (util.cyr _wpnr_grow), so 10,500 dead fns or
+# more (as many as their code takes to pass 2 MB, which puts the data at 0x800000) compact to a
 # few hundred bytes of code whose re-derived data base would be 0x600000: the binary must keep its
 # data at 0x800000 and run. issues/archived/2026-10-15-kybernet-dce-compaction-cap-agnos-init.md
 #
@@ -270,30 +270,34 @@ for SN in .data .rodata; do
     [ "$H1" = "$H2" ] || fail "row 9: $SN differs between load bases 0x100000 and 0x200000 — a data word holds an address, which the compaction does not move"
 done
 
-# 10. 6.7.14 — the bucket crossing itself, run. 10,500 dead fns put the code past 0x600000, so the
+# 10. 6.7.14 — the bucket crossing itself, run. Dead fns put the code past 0x600000, so the
 #     plain build's data lands at 0x800000; compacted, the code is a few hundred bytes and a
 #     re-derived data base would be 0x600000 while the code addresses 0x8000xx. The frozen base
-#     keeps the RW segment at 0x800000 and the program runs. (6.7.20: 9,000 until the constant-operand
-#     fold shrank each dead fn and left their plain code under 2 MB — the row's own anti-vacuous
-#     check named it.)
-awk 'BEGIN { for (i = 0; i < 10500; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; var d = c - a; var e = d * 3 + b; var f = e - c + a; var g = f * f - e; var h = g + d - c; return h - a + %d; }\n", i, i + 3, i * 1000 + 7;
+#     keeps the RW segment at 0x800000 and the program runs. How many fns that takes is found, from 10,500 on: each
+#     release that made their code shorter (6.7.20, 6.8.7) had left a fixed number under 2 MB.
+XN=7500
+X0=""
+while [ "$X0" != 0x0000000000800000 ]; do
+XN=$((XN + 3000))
+[ "$XN" -le 60000 ] || fail "row 10: the plain build's data is at $X0 with $XN dead fns, not 0x800000 — the probe no longer crosses a 2 MB bucket"
+awk -v n="$XN" 'BEGIN { for (i = 0; i < n; i++) printf "fn dead%d(x): i64 { var a = x * %d; var b = a + 7; var c = b * b; var d = c - a; var e = d * 3 + b; var f = e - c + a; var g = f * f - e; var h = g + d - c; return h - a + %d; }\n", i, i + 3, i * 1000 + 7;
              print "var G = 40;"; print "var H = 2;";
              print "fn main(): i64 { syscall(1, 1, \"data-ok\\n\", 8); G = G + H; return G; }";
              print "var rc = main();"; print "syscall(60, rc);" }' > "$WORK/x.cyr"
 "$CC" < "$WORK/x.cyr" > "$WORK/x0.bin" 2> /dev/null || fail "row 10: the plain build failed"
-CYRIUS_DCE=1 "$CC" < "$WORK/x.cyr" > "$WORK/x1.bin" 2> "$WORK/x1.err" || fail "row 10: the DCE build failed"
-if grep -q 'compaction declined' "$WORK/x1.err"; then fail "row 10: 10,500 dead fns decline compaction: $(cat "$WORK/x1.err")"; fi
-grep -q 'dead code eliminated' "$WORK/x1.err" || fail "row 10: 10,500 dead fns do not compact: $(cat "$WORK/x1.err")"
 X0=$(readelf -lW "$WORK/x0.bin" 2>/dev/null | awk '/LOAD/ && /RW/ {print $3}')
+done
+CYRIUS_DCE=1 "$CC" < "$WORK/x.cyr" > "$WORK/x1.bin" 2> "$WORK/x1.err" || fail "row 10: the DCE build failed"
+if grep -q 'compaction declined' "$WORK/x1.err"; then fail "row 10: $XN dead fns decline compaction: $(cat "$WORK/x1.err")"; fi
+grep -q 'dead code eliminated' "$WORK/x1.err" || fail "row 10: $XN dead fns do not compact: $(cat "$WORK/x1.err")"
 X1=$(readelf -lW "$WORK/x1.bin" 2>/dev/null | awk '/LOAD/ && /RW/ {print $3}')
 XC=$(readelf -lW "$WORK/x1.bin" 2>/dev/null | awk '/LOAD/ && /R E/ {print $5}')
-[ "$X0" = 0x0000000000800000 ] || fail "row 10: the plain build's data is at $X0, not 0x800000 — the probe no longer crosses a 2 MB bucket"
 [ $((XC)) -lt 1048576 ] || fail "row 10: the compacted code is $XC B — it no longer falls below the bucket"
 [ "$X1" = "$X0" ] || fail "row 10: the compacted build's data moved $X0 -> $X1"
 chmod +x "$WORK/x1.bin"
 XRC=0
 "$WORK/x1.bin" > "$WORK/x1.out" || XRC=$?
 [ "$XRC" = 42 ] && [ "$(cat "$WORK/x1.out")" = "data-ok" ] \
-    || fail "row 10: the compacted 10,500-dead-fn binary exits $XRC with output '$(cat "$WORK/x1.out")' (want 42, 'data-ok')"
+    || fail "row 10: the compacted $XN-dead-fn binary exits $XRC with output '$(cat "$WORK/x1.out")' (want 42, 'data-ok')"
 
-echo "PASS: dce_data_vaddr_frozen ($NB backends record+consume in order; DCE build runs, RW vaddr $VD stable; CYRIUS_WX=0 and kernel; compact and move their data with the code: 16-aligned, padded, no data -> data address; 10,500 dead fns compact across a 2 MB bucket and run)"
+echo "PASS: dce_data_vaddr_frozen ($NB backends record+consume in order; DCE build runs, RW vaddr $VD stable; CYRIUS_WX=0 and kernel; compact and move their data with the code: 16-aligned, padded, no data -> data address; $XN dead fns compact across a 2 MB bucket and run)"

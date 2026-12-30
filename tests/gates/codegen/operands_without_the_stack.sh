@@ -1,0 +1,143 @@
+#!/bin/sh
+# operands_without_the_stack.sh — 6.8.7, x86_64: an operator's operands do not go round the stack.
+#
+# WHY. The parser gives every operator one shape: the left side, a push, the right side, a pop. On x86_64 that was 121,616
+# pushes in the compiler itself, 10,829 of them round a single load. The emitters read back what was just written
+# (src/backend/x86/opnd.cyr): a right side made in rax alone is made in rcx, and its last load is the operator's own operand.
+#
+# ROWS. Built by $CYCC, read by objdump (GNU or LLVM; named and red without one). What is held is what is gone, not which
+# instruction stands in its place.
+#   P <fn>       a fn of one expression has no push and no pop: each operator with a slot on its right; a right side that is
+#                a sum, a product, a global, a constant past 32 bits, an address, a load of each kind; a store; a subscript.
+#   M <fn>       an operator whose right side is a slot reads it itself: no `mov` of that slot.
+#   R            in a loop over locals every one of them is in a register, the operators' operands too: no operator, load or
+#                store of rax or rcx names the frame.
+#   C            the compiler's own code: no push round one load, and at most 1 push in 8 instructions.
+#   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr: default, CYRIUS_DCE=1, CYRIUS_IR=3, both.
+#   I            CYRIUS_IR=1 records and changes nothing: the default build's bytes, for the shapes test and the compiler.
+#
+# Mutants: tests/data/mutants/operands.txt and here:
+# mutant: right_side_on_the_stack src/backend/x86/opnd.cyr _rx_pop "if (p < 0 || cp != _last_emovca_cp) { return 0; }" => "return 0;" -> "P sub"
+# mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "P store"
+# mutant: operand_loaded_first src/backend/x86/opnd.cyr _rx_op "if (hi != _rx_end) { return 0; }" => "return 0;" -> "M sub"
+# mutant: picker_knows_two_moves src/backend/x86/decode.cyr _ra_ref "    if (o == 0x8B) { return 3; }\n" => "    if (o == 0x8B) { if (m == 0x85) { return 3; } }\n    if (o != 0x89) { return 0; }\n" -> "R "
+# CHANGELOG [6.8.7]
+set -u
+ulimit -c 0
+ROOT=$(cd "$(dirname "$0")/../../.." && pwd) || { echo "FAIL: operands_without_the_stack: no root"; exit 1; }
+CC=${CYCC:-"$ROOT/build/cycc"}
+case $CC in /*) ;; *) CC=$PWD/$CC ;; esac
+cd "$ROOT" || { echo "FAIL: operands_without_the_stack: cannot cd to $ROOT"; exit 1; }
+[ -x "$CC" ] || { echo "FAIL: operands_without_the_stack: no compiler at $CC"; exit 1; }
+OD=""
+for o in objdump llvm-objdump; do command -v "$o" > /dev/null 2>&1 && { OD=$o; break; }; done
+[ -n "$OD" ] || { echo "FAIL: operands_without_the_stack: neither objdump nor llvm-objdump is installed: no instruction can be counted"; exit 1; }
+. "$ROOT/tests/gates/gate.inc"
+T=$(mktemp -d) && [ -d "$T" ] || { echo "FAIL: operands_without_the_stack: mktemp -d failed (TMPDIR=${TMPDIR:-/tmp})"; exit 1; }
+trap 'rm -rf "$T"' EXIT
+unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_TARGET_WIN CYRIUS_MACHO 2> /dev/null || :
+
+cat > "$T/shape.cyr" <<'PROBE'
+var g = 5;
+var arr: i64[8];
+struct S { a: i64; b: i32; }
+fn add(a, b): i64 { return a + b; }
+fn sub(a, b): i64 { return a - b; }
+fn mul(a, b): i64 { return a * b; }
+fn and_(a, b): i64 { return a & b; }
+fn or_(a, b): i64 { return a | b; }
+fn xor_(a, b): i64 { return a ^ b; }
+fn less(a, b): i64 { if (a < b) { return 1; } return 2; }
+fn shl_(a, b): i64 { return a << b; }
+fn div(a, b): i64 { return a / b; }
+fn rem(a, b): i64 { return a % b; }
+fn sum(a, b): i64 { return a - (b + 70000); }
+fn product(a, b): i64 { return a - b * 5; }
+fn global(a, b): i64 { return a - g; }
+fn far(a, b): i64 { return a - 0x123456789A; }
+fn address(a, b): i64 { return a - &g; }
+fn func(a, b): i64 { return a - &sub; }
+fn load1(a, b): i64 { return a - load8(b); }
+fn load4(a, b): i64 { return a - load32(b); }
+fn load8_(a, b): i64 { return a - load64(b); }
+fn not_(a, b): i64 { return a - ~b; }
+fn store(a, b): i64 { store64(a, b + 1); return 0; }
+fn index(a, b): i64 { arr[a] = b; return 0; }
+fn two(a, b): i64 { return (a ^ b) - (a & 255); }
+fn loop(n): i64 {
+    var s = 1;
+    var k = 3;
+    var i = 0;
+    while (i != 50) { s = s + k; s = s ^ i; s = s * k; k = k - i; if (s < k) { s = s | i; } i = i + 1; }
+    return s;
+}
+fn last(): i64 { return 0; }
+syscall(60, 0);
+PROBE
+CYRIUS_SYMS="$T/syms" "$CC" < "$T/shape.cyr" > "$T/shape" 2> "$T/err" && [ -s "$T/shape" ] && [ -s "$T/syms" ] \
+    || { echo "FAIL: operands_without_the_stack: the shapes do not compile: $(grep -m1 '^error' "$T/err")"; exit 1; }
+"$OD" -d "$T/shape" 2> /dev/null | grep -E '^ *[0-9a-f]+:' > "$T/dis"
+# body <fn>: its instructions, the bytes in front
+body() {
+    set -- $(awk -v f="$1" 'on { print a, $1; exit } $2 == f { a = $1; on = 1 }' "$T/syms")
+    [ $# = 2 ] || return 0
+    awk -v lo="$1" -v hi="$2" 'function pad(h) { while (length(h) < 16) h = "0" h; return h }
+        { a = $1; sub(/:$/, "", a); a = pad(a) } a >= pad(lo) && a < pad(hi) { sub(/^ *[0-9a-f]+:[ \t]*/, ""); print }' "$T/dis"
+}
+FNS="add sub mul and_ or_ xor_ less shl_ div rem sum product global far address func load1 load4 load8_ not_ store index two"
+for f in $FNS; do
+    body "$f" > "$T/b"
+    n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); t=$(grep -cE '^55 ' "$T/b" || :)
+    # the frame's own push of rbp is 55, which the pattern above leaves out: 1 of them shows that the fn was found
+    if [ "$n" -gt 5 ] && [ "$t" = 1 ] && [ "$s" = 0 ]; then ok "P $f: $n instructions"
+    else bad "P $f: $s pushes and pops in $n instructions (want 0)"; fi
+done
+# M: b lies one slot below a; `mov rcx, [b]` or `mov rax, [b]` is a load of its own
+for f in add sub mul and_ or_ xor_ less; do
+    body "$f" > "$T/b"
+    n=$(grep -cE '^48 8b (85|8d) ' "$T/b" || :)
+    if [ "$n" = 1 ]; then ok "M $f"; else bad "M $f: $n loads of a slot (want 1, the left side's)"; fi
+done
+body loop > "$T/b"
+n=$(wc -l < "$T/b"); s=$(grep -cE '^48 (0f af|[0-9a-f][13b]|8b|89) (85|8d) ' "$T/b" || :)
+if [ "$n" -gt 20 ] && [ "$s" = 0 ]; then ok "R loop: $n instructions, its locals in registers"
+else bad "R loop: $s references to the frame in $n instructions (want 0)"; fi
+
+# C: the compiler, by itself
+"$CC" < src/main.cyr > "$T/cc" 2> "$T/err" && [ -s "$T/cc" ] || { echo "FAIL: operands_without_the_stack: the compiler does not build: $(grep -m1 '^error' "$T/err")"; exit 1; }
+chmod +x "$T/cc"
+"$T/cc" < src/main.cyr > "$T/cc2" 2> /dev/null && chmod +x "$T/cc2"
+set -- $("$OD" -d "$T/cc2" 2> /dev/null | awk '
+    /^ *[0-9a-f]+:/ {
+        sub(/^ *[0-9a-f]+:[ \t]*/, ""); k = split($0, t, /[ \t]+/); s = "";
+        for (j = 1; j <= k; j++) { if (t[j] ~ /^[0-9a-f][0-9a-f]$/) { s = s (s == "" ? "" : " ") t[j] } else { break } }
+        n++; if (s == "50") p++
+        if (d == "50" && (c ~ /^48 8b (85|00|40|80)/ || c ~ /^b8 / || c == "31 c0") && b == "48 89 c1" && s == "58") r++
+        if (c == "50" && (b ~ /^48 8b (85|00|40|80)/ || b ~ /^b8 / || b == "31 c0") && s == "59") r++
+        d = c; c = b; b = s
+    }
+    END { print n + 0, p + 0, r + 0 }')
+if [ "$1" -gt 300000 ] && [ "$3" = 0 ] && [ $(($2 * 8)) -lt "$1" ]; then ok "C the compiler: $2 pushes in $1 instructions, none round one load"
+else bad "C the compiler: $2 pushes in $1 instructions (want under an eighth of more than 300,000), $3 round one load (want 0)"; fi
+
+run() {   # <row> [VAR=value]...
+    row=$1; shift
+    rc=0; env "$@" "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/p" 2> "$T/p.err" || rc=$?
+    if [ $rc -ne 0 ] || [ ! -s "$T/p" ]; then bad "V $row: does not compile"; return 0; fi
+    chmod +x "$T/p"; "$T/p" > "$T/p.out" 2>&1 || rc=$?
+    if [ $rc -eq 0 ] && grep -qE '^[1-9][0-9]+ passed, 0 failed' "$T/p.out"; then ok "V $row"
+    else bad "V $row: exit $rc"; { grep 'FAIL' "$T/p.out" || :; } | sed -n 1,5p; fi
+}
+run default CYRIUS_DCE=0
+run CYRIUS_DCE=1 CYRIUS_DCE=1
+run CYRIUS_IR=3 CYRIUS_IR=3
+run "CYRIUS_IR=3 CYRIUS_DCE=1" CYRIUS_IR=3 CYRIUS_DCE=1
+"$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/p" 2> /dev/null
+CYRIUS_IR=1 "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/q" 2> /dev/null
+CYRIUS_IR=1 "$T/cc" < src/main.cyr > "$T/cci" 2> /dev/null
+if [ -s "$T/p" ] && cmp -s "$T/p" "$T/q" && cmp -s "$T/cc2" "$T/cci"; then ok "I CYRIUS_IR=1 writes the default build's bytes"
+else bad "I the CYRIUS_IR=1 build differs from the default build"; fi
+
+if [ "$GATE_FAILS" -ne 0 ]; then echo "FAIL: operands_without_the_stack: $GATE_FAILS row(s) red"; exit 1; fi
+echo "PASS: operands_without_the_stack: $GATE_ROWS rows: an operator's operands are in registers or in its own address"
+exit 0

@@ -9,7 +9,8 @@
 # Rows, each with CYRIUS_DCE=1 and without:
 #   report    the filed program, as it was written, prints 0: ELF, --pie, CYRIUS_WX=0, CYRIUS_IR=3, and PE under wine
 #   held      so does each place that holds the address: a global's initialiser, a local, a struct's field, an argument, a
-#             returned value, a closure, a condition, a sum; and a fn that is defined keeps its address
+#             returned value, a closure, a condition, a sum, the right side of a difference and what is stored (6.8.7:
+#             there the lea names rcx, x86/opnd.cyr); and a fn that is defined keeps its address
 #   call      a call of such a fn is a trap (SIGILL)
 #   read      the images this box does not run hold a load of 0: `shared;`, `kernel;` in its three forms, agnos, x86_64
 #             Mach-O, and UEFI, where the load has no relocation and the one of a defined fn has
@@ -18,7 +19,9 @@
 #
 # mutant: address_of_none src/backend/x86/fixup.cyr _fx_fn_is_zero "if (L64(_fnt_offsets + idx * 8) < 0) { return 1; }" => "" -> "report: main CYRIUS_PIE=0 CYRIUS_DCE=0"
 # mutant: one_mark_known src/backend/x86/fixup.cyr _fx_fn_is_zero "if (L64(_fnt_offsets + idx * 8) < 0) { return 1; }" => "if (L64(_fnt_offsets + idx * 8) == 0 - 1) { return 1; }" -> "held: main_win CYRIUS_PIE=0 CYRIUS_DCE=1"
-# mutant: lea_kept src/backend/x86/fixup.cyr _fx_patch_fn "        store8(_codebuf_base + coff - 2, 0xC7);\n        store8(_codebuf_base + coff - 1, 0xC0);\n" => "" -> "report: main CYRIUS_PIE=1 CYRIUS_DCE=0"
+# mutant: lea_kept src/backend/x86/fixup.cyr _fx_patch_fn "            store8(pl, 0xC7);\n            store8(pl + 1, 0xC0 | ((load8(pl + 1) >> 3) & 7));\n" => "" -> "report: main CYRIUS_PIE=1 CYRIUS_DCE=0"
+# mutant: register_lost src/backend/x86/fixup.cyr _fx_patch_fn "store8(pl + 1, 0xC0 | ((load8(pl + 1) >> 3) & 7));" => "store8(pl + 1, 0xC0);" -> "held: main CYRIUS_PIE=1 CYRIUS_DCE=0"
+# mutant: patched_twice src/backend/x86/fixup.cyr _fx_patch_fn "        if (load8(pl) == 0x8D) {" => "        if (load8(pl) != 0) {" -> "held: main CYRIUS_PIE=1 CYRIUS_DCE=1"
 # mutant: shared_as_fixed src/backend/x86/fixup.cyr _fx_patch_fn "if (kmode != 2 && _pie_mode == 0) {" => "if (_pie_mode == 0) {" -> "read: shared;"
 # mutant: zero_relocated src/backend/pe/emit.cyr _pe_reloc_layout "if (_fx_fn_is_zero(rl_raw & 0x00FFFFFFFFFFFFFF) == 1) { rl_ft = 2; }" => "" -> "read: UEFI"
 # mutant: call_goes_on src/backend/x86/fixup.cyr _fx_patch_call "if (target < 0) {" => "if (target < 0 - 9) {" -> "call: CYRIUS_PIE=0"
@@ -85,6 +88,14 @@ fn held(): i64 {
     if (&real == 0) { bad = bad | 512; }
     if (fncall1(&real, 4) != 5) { bad = bad | 1024; }
     if (x == 9) { both(1); }
+    var n = never + 6;
+    if (n - &nosuch != 6) { bad = bad | 2048; }
+    if ((n ^ &both) != 6) { bad = bad | 4096; }
+    if (n - &real == 6) { bad = bad | 8192; }
+    var m: i64[2];
+    m[never] = &nosuch;
+    m[never + 1] = &real;
+    if (m[0] != 0 || m[1] != &real) { bad = bad | 16384; }
     return bad;
 }
 EOS

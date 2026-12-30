@@ -33,7 +33,7 @@
 # object is needed; a `var` declared between the two statements hides it. Filed repro (column 3
 # of M lost): stock printed `1 4 3`, exit 1 — SILENT; a stdlib-free copy and hisab's tree
 # SIGSEGV. Every x86 target that runs the picker (ELF, PE, x86 Mach-O, agnos). The fix gives the
-# three stages ONE predicate, `_ra_plain_slot_mov`.
+# three stages ONE predicate, `_ra_plain_slot_mov` (since 6.8.7 `_ra_ref`, which knows more forms).
 #
 # ⭐ AXIS 0 IS A REPAIR OF THIS GATE. The 6.6.2 `_run` set CYRIUS_REGALLOC_PICKER_CAP=0 on the
 # PROBE BINARY, which never reads it — the knob is read by cycc at COMPILE time (main.cyr). Axes
@@ -89,7 +89,7 @@
 #   M1 the pre-fix compiler (6.6.4 build/cycc)      -> A x22 (rc 139), B x2 (`1 4 3`, rc 1),
 #                                                      C x69 (ELF + PE + Mach-O) red; D green
 #   M2 exemption reads the reg field on STORES only  -> identical to M1 (a load-side hole is the bug)
-#   M3 `_ra_plain_slot_mov` accepts any reg field     -> 1, 2a, 3a, 4, A x22, B, C x69 red (the patch
+#   M3 `_ra_ref` accepts any reg field                 -> 1, 2a, 3a, 4, A x22, B, C x69 red (the patch
 #                                                      pass rewrites the kernel's rdx read into rax)
 #   M4 the replay slot is never released (parse/fn/call.cyr `SFLC(S, saved_flc + _ptot)` made
 #      raise-only)                                   -> ONLY D red (x69); A, B, C all green — the
@@ -155,7 +155,8 @@ _run() {
 
 # ── the decoders (portable awk: no gawk-only strtonum, so mawk runners get the same answer) ──
 cat > "$WORK/refs.awk" <<'AWK'
-# per (function ordinal, rbp disp): total refs, plain rax moves, kernel rdx reads, non-plain refs
+# per (function ordinal, rbp disp): total refs, refs the picker rewrites (`_ra_ref`, src/backend/x86/decode.cyr: a move of
+# rax or a load of rcx, and since 6.8.7 an operator of rax or rcx on the slot), kernel rdx reads, the others
 function hexval(s,   i, c, v) { v = 0; for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1)); if (c == 0) return -1; v = v * 16 + c - 1 } return v }
 /\tpush +%rbp *$/ { fn++; next }
 fn > 0 {
@@ -165,7 +166,9 @@ fn > 0 {
     d = substr(s, RSTART, RLENGTH - 6)
     if (hexval(substr(d, 4)) >= lo) {
       k = fn " " d; tot[k]++
-      if (ins == "mov %rax," d "(%rbp)" || ins == "mov " d "(%rbp),%rax") pl[k]++
+      op = ins; sub(/ .*/, "", op); arg = substr(ins, length(op) + 2)
+      if (ins == "mov %rax," d "(%rbp)") pl[k]++
+      else if (op ~ /^(mov|add|or|and|sub|xor|cmp|imul)$/ && (arg == d "(%rbp),%rax" || arg == d "(%rbp),%rcx")) pl[k]++
       else if (ins == "mov " d "(%rbp),%rdx") rx[k]++
     }
     s = substr(s, RSTART + RLENGTH)
@@ -204,7 +207,7 @@ cat > "$WORK/norm_macho.awk" <<'AWK'
   sub(/^ *[0-9a-f]+:[ \t]*/, "", rest); sub(/[ \t]*##.*$/, "", rest)
   t = index(rest, "\t")
   if (t > 0) { mn = substr(rest, 1, t - 1); ops = substr(rest, t + 1) } else { mn = rest; ops = "" }
-  if (mn ~ /^(mov|push|pop|lea|sub|add|cmp|and|or|xor|test)q$/) mn = substr(mn, 1, length(mn) - 1)
+  if (mn ~ /^(mov|push|pop|lea|sub|add|cmp|and|or|xor|test|imul)q$/) mn = substr(mn, 1, length(mn) - 1)
   gsub(/, /, ",", ops)
   if (ops == "") print addr "\t\t" mn; else print addr "\t\t" mn " " ops
 }

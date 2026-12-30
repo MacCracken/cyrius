@@ -1,0 +1,297 @@
+# ================================================================
+# x86-64: AN OPERATOR'S OPERANDS WITHOUT THE STACK (6.8.7)
+# ================================================================
+# The parser gives every operator the same shape, for every backend: the left side into rax, a push, the right side
+# into rax, then `mov rcx, rax; pop rax` (EMOVCA; EPOPR) or `pop rcx` (EPOPC), then the operation on rax and rcx. The
+# emitters here look at the bytes just written and write them shorter, as `_kfold_pop` (x86/emit.cyr) does for a
+# constant and x86/float.cyr's `_fx_opnds` for a float: the parser does not know what a right side becomes (a field, a
+# fold, an inlined call), the bytes do. One place then serves `+ - * / % & | ^`, the shifts, the compares, the stores
+# and the subscripts.
+#
+# ⛔ THE RULE FOR EVERY RECORD HERE. A record says where a shape was written, by its start and its end. It counts only
+# while its end is the cursor NOW: a value tested after an earlier `x % 8` was once taken for that remainder, and all
+# 1,036 tests of the corpus were green. A landing clears them (`_kfold_reset`), so does code taken back (`_rx_void`,
+# `_gvs_undo`).
+#
+# ⭐ THE RIGHT OPERAND. When its code is a CHAIN - a straight run of instructions in rax alone, the first of which
+# writes rax from nothing it held (`_rx_chain`) - the push and the pop go:
+#   form A (`_rx_pop`, EPOPR)     push rax; chain in rax; mov rcx, rax; pop rax    ->   chain in rcx
+#   form B (`_rx_popc`, EPOPC)    push rax; chain in rax; pop rcx                  ->   mov rcx, rax; chain in rax
+# A commutative operator after form B makes form A of it (`_rx_b2a`). When the chain ends in a 64-bit load, the
+# operator after form A takes that load as its own operand (`_rx_op`): `add rax, [rbp-0x20]`. rax and rcx hold what
+# they held at the pop, the stack too. ⚠ AFTER THE OPERATOR rcx MAY HOLD ANYTHING, as it has after a constant right
+# side since 6.7.20: no caller of EADDR, ESUBR, EIMUL, EANDR, EORR, EXORR or ECMPR reads it.
+
+# One instruction of a chain, at code offset `q`: its length, 0 for one that no chain holds. Besides rax a chain uses
+# rcx for one thing, the address of a load.
+#   _rx_k   1 writes rax from nothing it held; 2 works on rax (or loads through it); 4 rcx = an address; 5 rcx += an
+#           offset; 6 writes rax from [rcx]
+#   _rx_m   which byte of it names the register: `_rx_a` added to that byte makes the instruction write rcx, `_rx_b`
+#           makes an address (4, 5, 6) rax's
+#   _rx_g   1 = `OP rax, imm32` in its short form, a byte longer on rcx
+var _rx_k = 0;
+var _rx_m = 0;
+var _rx_a = 0;
+var _rx_b = 0;
+var _rx_g = 0;
+fn _rx_set(k, m, a, b, n): i64 {
+    _rx_k = k;
+    _rx_m = m;
+    _rx_a = a;
+    _rx_b = b;
+    return n;
+}
+# A load whose ModR/M `m` is at byte `o`, `n` bytes long with it: [rbp+d32], [rax], [rax+d8], [rax+d32], [rcx].
+fn _rx_mem(m, o, n): i64 {
+    if (m == 0x85) { return _rx_set(1, o, 8, 0, n + 4); }
+    if (m == 0x00) { return _rx_set(2, o, 9, 0, n); }
+    if (m == 0x40) { return _rx_set(2, o, 9, 0, n + 1); }
+    if (m == 0x80) { return _rx_set(2, o, 9, 0, n + 4); }
+    if (m == 0x01) { return _rx_set(6, o, 8, 0 - 1, n); }
+    return 0;
+}
+fn _rx_ins(S, q): i64 {
+    var b = _codebuf_base + q;
+    var o = load8(b);
+    var p = load8(b + 1);
+    var m = load8(b + 2);
+    _rx_g = 0;
+    if (o == 0x48) { return _rx_ins_w(S, q, p, m); }
+    if (o == 0x8B) { return _rx_mem(p, 1, 2); }                       # mov eax, [m]
+    if (o == 0xB8) { return _rx_set(1, 0, 1, 0, 5); }                 # mov eax, imm32
+    if (o == 0x31) {
+        if (p == 0xC0) { return _rx_set(1, 1, 9, 0, 2); }             # xor eax, eax
+        return 0;
+    }
+    if (o == 0x0F) { if ((p & 0xFE) == 0xB6) { return _rx_mem(m, 2, 3); } }   # movzx eax, byte / word [m]
+    return 0;
+}
+# ... one that starts with REX.W: opcode `p`, then `m`.
+fn _rx_ins_w(S, q, p, m): i64 {
+    var b = _codebuf_base + q;
+    if (p == 0x8B || p == 0x63) { return _rx_mem(m, 2, 3); }          # mov rax, [m]; movsxd rax, dword [m]
+    if (p == 0x83 || p == 0x81) {
+        var n = 4;                                                    # with an imm8
+        if (p == 0x81) { n = 7; }                                     # with an imm32
+        if (m == 0xC1) { return _rx_set(5, 2, 0, 0 - 1, n); }         # add rcx, imm
+        if ((m & 0xC7) != 0xC0 || _rx_alu((m >> 3) & 7) == 0) { return 0; }
+        return _rx_set(2, 2, 1, 0, n);                                # OP rax, imm (imm32: a form B's address)
+    }
+    if (p == 0xC1) {                                                  # shl / shr / sar rax, imm8
+        if (m == 0xE0 || m == 0xE8 || m == 0xF8) { return _rx_set(2, 2, 1, 0, 4); }
+        return 0;
+    }
+    if (p == 0x8D) { return _rx_lea(S, q, m); }
+    if (p == 0xB8) { return _rx_set(1, 1, 1, 0, 10); }                # movabs rax, imm64
+    if (p == 0xB9) { return _rx_set(4, 1, 0, 0 - 1, 10); }            # movabs rcx, imm64
+    if (p == 0x6B) { if (m == 0xC0) { return _rx_set(2, 2, 9, 0, 4); } return 0; }   # imul rax, rax, imm8
+    if (p == 0x69) { if (m == 0xC0) { return _rx_set(2, 2, 9, 0, 7); } return 0; }   # imul rax, rax, imm32
+    if ((p & 7) == 5) {                                               # OP rax, imm32, no cmp, adc or sbb
+        if (_rx_alu(p >> 3) == 1) { _rx_g = 1; return _rx_set(2, 1, 0, 0, 6); }
+        return 0;
+    }
+    if ((p & 7) == 3) {                                               # OP rax, [rbp+d32]
+        if (m == 0x85) { if (_rx_alu(p >> 3) == 1) { return _rx_set(2, 2, 8, 0, 7); } }
+        return 0;
+    }
+    if (p == 0xF7) {                                                  # not rax, neg rax
+        if (m == 0xD0 || m == 0xD8) { return _rx_set(2, 2, 1, 0, 3); }
+        return 0;
+    }
+    if (p == 0x0F) {
+        if ((m & 0xF6) == 0xB6) { return _rx_mem(load8(b + 3), 3, 4); }              # movzx / movsx rax, [m]
+        if (m == 0xAF) { if (load8(b + 3) == 0x85) { return _rx_set(2, 3, 8, 0, 8); } }   # imul rax, [rbp+d32]
+    }
+    return 0;
+}
+# 1 when row `r` of the ALU opcodes is one that leaves its result in the register and reads no flag: add 0, or 1, and
+# 4, sub 5, xor 6.
+fn _rx_alu(r): i64 {
+    if (r == 2 || r == 3 || r > 6) { return 0; }
+    return 1;
+}
+# lea: a frame address, or one from rip, whose displacement is written last (a fixup at it), so it may move.
+fn _rx_lea(S, q, m): i64 {
+    if (m == 0x85) { return _rx_set(1, 2, 8, 0, 7); }                 # lea rax, [rbp+d32]
+    if (m == 0x8D) { return _rx_set(4, 2, 0, 0 - 8, 7); }             # lea rcx, [rbp+d32]
+    if ((m & 0xF7) != 0x05) { return 0; }
+    if (_fx_fixed(S, q + 3) == 0) { return 0; }
+    if (m == 0x05) { return _rx_set(1, 2, 8, 0, 7); }                 # lea rax, [rip+d32]
+    return _rx_set(4, 2, 0, 0 - 8, 7);                                # lea rcx, [rip+d32]
+}
+# 1 when [p, e) is a chain of at most 64 bytes. No jump, no call and no push is in it, so nothing lands in it either
+# (a jump from outside would arrive with another stack), and nothing but what `_fx_shift` moves holds a position
+# there.
+fn _rx_chain(S, p, e): i64 {
+    if (p >= e || e - p > 64) { return 0; }
+    var live = 0;   # the chain has made its value
+    var ad = 0;     # rcx holds the address the value is loaded through
+    var q = p;
+    while (q < e) {
+        var n = _rx_ins(S, q);
+        if (n == 0) { return 0; }
+        var k = _rx_k;
+        if (k == 1) {
+            if (ad == 1) { return 0; }
+            live = 1;
+        }
+        elif (k == 2) { if (live == 0) { return 0; } }
+        elif (k == 4) {
+            if (live == 1) { return 0; }
+            ad = 1;
+        }
+        elif (ad == 0) { return 0; }
+        elif (k == 6) { live = 1; ad = 0; }
+        q = q + n;
+    }
+    if (q != e || live == 0 || ad == 1) { return 0; }
+    return 1;
+}
+# Move the chain [p, cursor) to rcx where it stands; `OP rax, imm32` grows by a byte. `_rx_l`: where its last
+# instruction starts.
+var _rx_l = 0;
+fn _rx_to_rcx(S, p): i64 {
+    var q = p;
+    while (q < GCP(S)) {
+        var n = _rx_ins(S, q);
+        var b = _codebuf_base + q;
+        _rx_l = q;
+        if (_rx_g == 1) {                                             # 48 05 id -> 48 81 C1 id
+            _fx_shift(S, q + 2, 1);
+            store8(b + 2, 0xC1 | (load8(b + 1) & 0x38));
+            store8(b + 1, 0x81);
+            n = 7;
+        } else { store8(b + _rx_m, load8(b + _rx_m) + _rx_a); }
+        q = q + n;
+    }
+    return 0;
+}
+# The chain [p, cursor) loads through rax where it loaded through rcx, which form B needs.
+fn _rx_off_rcx(S, p): i64 {
+    var q = p;
+    while (q < GCP(S)) {
+        var n = _rx_ins(S, q);
+        if (_rx_k >= 4) {
+            var b = _codebuf_base + q;
+            store8(b + _rx_m, load8(b + _rx_m) + _rx_b);
+        }
+        q = q + n;
+    }
+    return 0;
+}
+
+# The pushes still open, by their depth (`_xdepth`, 64 of them, deeper ones take the places again): the code position
+# after each, 0 for none. EPUSHR notes one, a pop takes it. Allocated at the first push: an array of static data would
+# bring the compiler nearer to its own 128 KB warning.
+var _ps_tb = 0;
+fn _rx_note(S): i64 {
+    if (_ps_tb == 0) {
+        _ps_tb = alloc(512);
+        var q = 0;
+        while (q < 512) { store64(_ps_tb + q, 0); q = q + 8; }
+    }
+    store64(_ps_tb + (_xdepth & 63) * 8, GCP(S));
+    return 0;
+}
+# The push being popped (`_xdepth` is what is left after it): the position after it, its note taken; -1 when there is
+# none or its byte is not there.
+fn _rx_take(S): i64 {
+    if (_ps_tb == 0) { return 0 - 1; }
+    var d = _ps_tb + ((_xdepth + 1) & 63) * 8;
+    var p = load64(d);
+    store64(d, 0);
+    if (p < 1 || p > GCP(S)) { return 0 - 1; }
+    if (load8(_codebuf_base + p - 1) != 0x50) { return 0 - 1; }
+    return p;
+}
+# The code [lo, hi] was taken back, moved or changed: every record of a position in it goes.
+fn _rx_void(S, lo, hi): i64 {
+    _last_push_cp = 0 - 1;
+    _last_emovca_cp = 0 - 1;
+    _last_movca_popr_cp = 0 - 1;
+    _efl_store_cp = 0 - 1;
+    _setcc_end = 0 - 1;
+    _kfold_reset();
+    _flags_reflect_rax = 0;
+    _flags_cp = 0 - 1;
+    _cg_stamps_void(lo, hi);
+    return 0;
+}
+# Under CYRIUS_IR the operand's nodes and its push's become one raw emit, where the push was: no pass reads them for
+# what they were (a load that is the operator's operand now, a push that is gone). 0 = the push has no node: change
+# nothing. None of them is a landing's, which would have to stay for the edges of the flow graph: nothing lands in a
+# chain.
+fn _rx_ir(S, p): i64 {
+    if (_ir_enabled == 0) { return 1; }
+    var k = _fx_ir_push(S, p);
+    if (k < 0) { return 0; }
+    var i = IR_NCNT(S) - 1;
+    while (i > k) { ir_drop(S, i); i = i - 1; }
+    _ir_set_node(S, k, _ir_pack_op(IR_RAW_EMIT, 0), 0, 0);
+    return 1;
+}
+# EPOPR, its `mov rcx, rax` the last emit, `p` the position after its push: form A. 1 = done.
+var _rx_st = 0;   # where the last form A or B starts
+fn _rx_pop(S, p): i64 {
+    var cp = GCP(S);
+    if (p < 0 || cp != _last_emovca_cp) { return 0; }
+    if (_rx_chain(S, p, cp - 3) == 0) { return 0; }
+    if (_rx_ir(S, p) == 0) { return 0; }
+    SCP(S, cp - 3);
+    _fx_shift(S, p, 0 - 1);
+    _rx_void(S, p - 1, cp);
+    _rx_to_rcx(S, p - 1);
+    _rx_st = p - 1;
+    _rx_end = GCP(S);
+    return 1;
+}
+# EPOPC: form B. 1 = done.
+fn _rx_popc(S, p): i64 {
+    if (p < 0) { return 0; }
+    if (_rx_chain(S, p, GCP(S)) == 0) { return 0; }
+    if (_rx_ir(S, p) == 0) { return 0; }
+    _fx_shift(S, p, 2);
+    var b = _codebuf_base + p - 1;
+    store8(b, 0x48);
+    store8(b + 1, 0x89);
+    store8(b + 2, 0xC1);                                              # mov rcx, rax
+    _rx_void(S, p - 1, GCP(S));
+    _rx_off_rcx(S, p + 2);
+    _rx_st = p - 1;
+    _rb_end = GCP(S);
+    return 1;
+}
+# Form B is the last emit and a commutative operator follows: make form A of it.
+fn _rx_b2a(S): i64 {
+    var cp = GCP(S);
+    if (cp != _rb_end) { return 0; }
+    if (_rx_chain(S, _rx_st + 3, cp) == 0) { return 0; }
+    _fx_shift(S, _rx_st + 3, 0 - 3);
+    _rx_void(S, _rx_st, cp);
+    _rx_to_rcx(S, _rx_st);
+    _rx_end = GCP(S);
+    return 0;
+}
+# The operator with opcode `op` (its `OP r64, r/m64`; 0xAF is imul's, after 0F), form A the last emit: when the chain
+# ends in a 64-bit load, that load becomes the operator's operand. 1 = the operation is emitted. The load has to end
+# at the cursor by its own bytes too.
+fn _rx_op(S, op): i64 {
+    var hi = GCP(S);
+    if (hi != _rx_end) { return 0; }
+    var b = _codebuf_base + _rx_l;
+    var m = load8(b + 2);
+    if (load8(b) != 0x48 || load8(b + 1) != 0x8B || (m & 0x38) != 8) { return 0; }   # mov rcx, [m]
+    if (_rx_l + 3 + _MODRM_FOLLOW(_codebuf_base, _rx_l + 2) != hi) { return 0; }
+    m = m - 8;
+    if (op == 0xAF) {
+        _fx_shift(S, _rx_l + 2, 1);
+        store8(b + 1, 0x0F);
+        store8(b + 2, 0xAF);
+        store8(b + 3, m);
+    } else {
+        store8(b + 1, op);
+        store8(b + 2, m);
+    }
+    _rx_void(S, _rx_st, hi);
+    return 1;
+}

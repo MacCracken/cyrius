@@ -15,7 +15,8 @@
 # ROWS. Built by the compiler from src/ (GNU or LLVM objdump reads them: FAIL by name without one).
 #   (1) the instruction count of whole fns, f64 and f32: `a * b + c`, a sum of three products, a nest five deep, a
 #       comparison, a pair loop's body. The counts are exact ceilings — a ratchet: lower one when the code shrinks.
-#       No fn among them pushes a float operand: the pair loop's eight pushes and pops are its element addresses'.
+#       No fn among them pushes a float operand, and since 6.8.7 (x86/opnd.cyr) nothing else either: the pair loop had
+#       eight pushes and pops for the addresses of its elements.
 #   (2) CYRIUS_IR=1 is analysis only: on every crossos file named for a float it builds the default build's
 #       bytes (jmp_to_next.sh and const_rhs_fold.sh check that on the compiler's own source, which has no float).
 #   (3) float_expression_shapes passes whole in the default build, under CYRIUS_DCE=1 and under CYRIUS_IR=3, whose
@@ -206,7 +207,7 @@ dot3s 20 0
 nest 21 0
 less 16 0
 lesss 16 0
-pair 102 8
+pair 83 0
 WANT
 else
     bad "(1) the shapes do not compile: $(grep -m1 '^error' "$T/shape.err")"
