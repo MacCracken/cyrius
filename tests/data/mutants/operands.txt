@@ -6,3 +6,11 @@ address_left_in_rcx src/backend/x86/opnd.cyr _rx_off_rcx "        if (_rx_k >= 4
 narrow_load_read_whole src/backend/x86/opnd.cyr _rx_op "load8(b + 1) != 0x8B ||" => "(load8(b + 1) != 0x8B && load8(b + 1) != 0x63) ||" -> crossos/operand_shapes.tcyr "the right side of an operator"
 picker_takes_imul_for_a_move src/backend/x86/decode.cyr _ra_ref "        return 4;" => "        return 3;" -> tests/gates/codegen/operands_without_the_stack.sh "R loop"
 operand_unseen_by_the_ir src/backend/x86/opnd.cyr _rx_ir "_ir_pack_op(IR_RAW_EMIT, 0)" => "_ir_pack_op(IR_NOP, 0)" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+# ... and a load's address is the sum before it
+sum_kept_across_a_landing src/common/util.cyr _kfold_reset " _ea_end = 0 - 1;" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+shift_kept_across_a_landing src/common/util.cyr _kfold_reset " _sh_end = 0 - 1;" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+far_sum_wraps src/backend/x86/opnd.cyr _ea_imm "    if (k >= 0x80000000) { return 0; }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+far_offset_in_a_byte src/backend/x86/opnd.cyr _ea_load "if (_ea_d >= 128) {" => "if (_ea_d >= 256) {" -> crossos/operand_shapes.tcyr "fields 128 bytes into a struct"
+sum_forgets_its_first_part src/backend/x86/opnd.cyr _ea_imm "{ k = k + _ea_d; }" => "{ }" -> tests/gates/codegen/operands_without_the_stack.sh "V default"
+load_unseen_by_the_ir src/backend/x86/opnd.cyr _ea_rec "    _IR_REC0(S, IR_RAW_EMIT);\n    IR_SNODE_CP(S, IR_NCNT(S) - 1, st);\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
+landing_goes_with_the_code src/backend/x86/opnd.cyr _ir_back " || IR_NODE_OP(S, i) == IR_NOP" => "" -> tests/gates/codegen/operands_without_the_stack.sh "E "

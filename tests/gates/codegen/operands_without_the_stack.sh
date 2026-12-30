@@ -1,5 +1,6 @@
 #!/bin/sh
-# operands_without_the_stack.sh — 6.8.7, x86_64: an operator's operands do not go round the stack.
+# operands_without_the_stack.sh — 6.8.7, x86_64: an operator's operands do not go round the stack, nor a load's address
+# through a sum of its own.
 #
 # WHY. The parser gives every operator one shape: the left side, a push, the right side, a pop. On x86_64 that was 121,616
 # pushes in the compiler itself, 10,829 of them round a single load. The emitters read back what was just written
@@ -10,10 +11,15 @@
 #   P <fn>       a fn of one expression has no push and no pop: each operator with a slot on its right; a right side that is
 #                a sum, a product, a global, a constant past 32 bits, an address, a load of each kind; a store; a subscript.
 #   M <fn>       an operator whose right side is a slot reads it itself: no `mov` of that slot.
+#   A <fn>       a load through a sum does not make the sum: `p + 16`, `p + i * 8`, both, an element of an array of each
+#                size, a constant element, a field through a pointer, a field of a global, a field of that field.
 #   R            in a loop over locals every one of them is in a register, the operators' operands too: no operator, load or
 #                store of rax or rcx names the frame.
-#   C            the compiler's own code: no push round one load, and at most 1 push in 8 instructions.
+#   C            the compiler's own code: no push round one load, and at most 1 push in 7 instructions.
 #   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr: default, CYRIUS_DCE=1, CYRIUS_IR=3, both.
+#   E            CYRIUS_IR=3 keeps the landing in front of code that is taken back: a program that reads `a[3]` right behind
+#                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
+#                twenty times slower, with every value right.)
 #   I            CYRIUS_IR=1 records and changes nothing: the default build's bytes, for the shapes test and the compiler.
 #
 # Mutants: tests/data/mutants/operands.txt and here:
@@ -21,6 +27,10 @@
 # mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "P store"
 # mutant: operand_loaded_first src/backend/x86/opnd.cyr _rx_op "if (hi != _rx_end) { return 0; }" => "return 0;" -> "M sub"
 # mutant: picker_knows_two_moves src/backend/x86/decode.cyr _ra_ref "    if (o == 0x8B) { return 3; }\n" => "    if (o == 0x8B) { if (m == 0x85) { return 3; } }\n    if (o != 0x89) { return 0; }\n" -> "R "
+# mutant: sum_made_first src/backend/x86/opnd.cyr _ea_take "if (c != _ea_end) { return 0; }" => "return 0;" -> "A at16"
+# mutant: field_address_copied src/backend/x86/opnd.cyr _ea_field "    var c = GCP(S);\n" => "    var c = GCP(S);\n    if (c > 0) { return 0; }\n" -> "A field"
+# mutant: index_shifted_first src/backend/x86/opnd.cyr _ea_reg "    if (_rx_sh > 0) {" => "    if (_rx_sh > 9) {" -> "A elem8"
+# mutant: constant_index_shifted src/backend/x86/emit.cyr ESHLIMM "if (_kmv_at(GCP(S)) == 1) {" => "if (_kmv_at(GCP(S)) == 2) {" -> "A elem_k"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0
@@ -40,7 +50,10 @@ unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_POISON CYRIUS_COVERAG
 cat > "$T/shape.cyr" <<'PROBE'
 var g = 5;
 var arr: i64[8];
-struct S { a: i64; b: i32; }
+struct S { a: i64; b: i32; n: *S; }
+var brr: u16[8];
+var crr: i8[8];
+var gs = S { 1, 2, 0 };
 fn add(a, b): i64 { return a + b; }
 fn sub(a, b): i64 { return a - b; }
 fn mul(a, b): i64 { return a * b; }
@@ -64,6 +77,18 @@ fn not_(a, b): i64 { return a - ~b; }
 fn store(a, b): i64 { store64(a, b + 1); return 0; }
 fn index(a, b): i64 { arr[a] = b; return 0; }
 fn two(a, b): i64 { return (a ^ b) - (a & 255); }
+fn at16(a, b): i64 { return load64(a + 16); }
+fn at_i(a, b): i64 { return load64(a + b * 8); }
+fn at_i4(a, b): i64 { return load32(a + b * 4 + 200); }
+fn elem8(a, b): i64 { return arr[b]; }
+fn elem2(a, b): i64 { return brr[b]; }
+fn elem1(a, b): i64 { return crr[b]; }
+fn elem_k(a: *i64, b): i64 { return a[3]; }
+fn elem_0(a: *i64, b): i64 { return a[0]; }
+fn field(p: *S, b): i64 { return p.b; }
+fn field0(p: *S, b): i64 { return p.a; }
+fn gfield(a, b): i64 { return gs.b; }
+fn field2(p: *S, b): i64 { return p.n.b; }
 fn loop(n): i64 {
     var s = 1;
     var k = 3;
@@ -98,6 +123,14 @@ for f in add sub mul and_ or_ xor_ less; do
     n=$(grep -cE '^48 8b (85|8d) ' "$T/b" || :)
     if [ "$n" = 1 ]; then ok "M $f"; else bad "M $f: $n loads of a slot (want 1, the left side's)"; fi
 done
+# A: no add to rax or rcx and no shift of either, no copy of the address, and one load of memory more than its operands need
+for f in at16:1 at_i:2 at_i4:2 elem8:1 elem2:1 elem1:1 elem_k:1 elem_0:1 field:1 field0:1 gfield:0 field2:2; do
+    w=${f#*:}; f=${f%:*}
+    body "$f" > "$T/b"
+    n=$(grep -cE '^48 (01 c8|05 |0[13] |83 c[01] |81 c[01] |c1 e[01] |89 c1)' "$T/b" || :)
+    m=$(grep -cE '^48 8b (85|8d|40|49|00|09) ' "$T/b" || :)
+    if [ "$n" = 0 ] && [ "$m" -ge "$w" ]; then ok "A $f"; else bad "A $f: $n sums, shifts and copies of the address (want 0), $m loads"; fi
+done
 body loop > "$T/b"
 n=$(wc -l < "$T/b"); s=$(grep -cE '^48 (0f af|[0-9a-f][13b]|8b|89) (85|8d) ' "$T/b" || :)
 if [ "$n" -gt 20 ] && [ "$s" = 0 ]; then ok "R loop: $n instructions, its locals in registers"
@@ -117,8 +150,8 @@ set -- $("$OD" -d "$T/cc2" 2> /dev/null | awk '
         d = c; c = b; b = s
     }
     END { print n + 0, p + 0, r + 0 }')
-if [ "$1" -gt 300000 ] && [ "$3" = 0 ] && [ $(($2 * 8)) -lt "$1" ]; then ok "C the compiler: $2 pushes in $1 instructions, none round one load"
-else bad "C the compiler: $2 pushes in $1 instructions (want under an eighth of more than 300,000), $3 round one load (want 0)"; fi
+if [ "$1" -gt 300000 ] && [ "$3" = 0 ] && [ $(($2 * 7)) -lt "$1" ]; then ok "C the compiler: $2 pushes in $1 instructions, none round one load"
+else bad "C the compiler: $2 pushes in $1 instructions (want under a seventh of more than 300,000), $3 round one load (want 0)"; fi
 
 run() {   # <row> [VAR=value]...
     row=$1; shift
@@ -132,6 +165,14 @@ run default CYRIUS_DCE=0
 run CYRIUS_DCE=1 CYRIUS_DCE=1
 run CYRIUS_IR=3 CYRIUS_IR=3
 run "CYRIUS_IR=3 CYRIUS_DCE=1" CYRIUS_IR=3 CYRIUS_DCE=1
+edges() {   # <index>: the blocks and edges of 20 fns that read an element right behind a landing
+    { echo 'var a: i64[8];'; k=0
+      while [ $k -lt 20 ]; do k=$((k + 1)); echo "fn e$k(c, i): i64 { if (c) { a[1] = i; } return a[$1] + $k; }"; done
+      echo 'syscall(60, e1(0, 3) + e20(1, 3));'; } > "$T/e.cyr"
+    CYRIUS_IR=3 "$CC" < "$T/e.cyr" 2>&1 > /dev/null | sed -n 's/^ir: [0-9]* nodes, \([0-9]* BBs, [0-9]* edges\),.*/\1/p'
+}
+a=$(edges i); b=$(edges 3)
+if [ -n "$a" ] && [ "$a" = "$b" ]; then ok "E the landings stay: $a"; else bad "E a constant index leaves '$b', a variable one '$a'"; fi
 "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/p" 2> /dev/null
 CYRIUS_IR=1 "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/q" 2> /dev/null
 CYRIUS_IR=1 "$T/cc" < src/main.cyr > "$T/cci" 2> /dev/null

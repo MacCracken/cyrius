@@ -232,6 +232,104 @@ fn far_o(x, y): i64 {
     return o(h) * o(31) + o(tk) + o(ti);
 }
 
+# The address of a load is a sum: a constant, an index of each size, both; near and far; the index scaled by the
+# language and by hand; the sum behind a branch; and one that is stored as well as read through.
+struct Node { n: i64; w: i32; h: i16; b: i8; u: u8; next: *Node; }
+var bytes: u8[64];
+var halves: i16[32];
+var ints: i32[16];
+var words: i64[8];
+var nodes: Node[4];
+fn fill(x): i64 {
+    for i in 0..64 { bytes[i] = i * 7 + x; }
+    for i in 0..32 { halves[i] = i * 1009 - x; }
+    for i in 0..16 { ints[i] = i * 70001 - x; }
+    for i in 0..8 { words[i] = i * 0x100000001 + x; }
+    for i in 0..4 {
+        var p: *Node = &nodes + i * sizeof(Node);
+        p.n = i * 11 + x; p.w = i * 13 - x; p.h = i * 17 - 40; p.b = i - 3; p.u = 250 + i;
+        p.next = &nodes + ((i + 1) & 3) * sizeof(Node);
+    }
+    return 0;
+}
+fn loads(i, j, c): i64 {
+    var p = &words;
+    var q: *i64 = &words;
+    var s: *i16 = &halves;
+    var h = load64(p + 8) + load32(p + 16) + load16(p + 24) + load8(p + 32) + load64(p) + q[3] + s[5] + q[0];
+    h = h * 31 + load64(p + i * 8) + load64(p + (j << 3)) + load32(p + i * 4) + load16(p + j * 2) + load8(p + i);
+    h = h * 31 + load64(p + i * 8 + 8) + load32(p + j * 8 + 4) + load64(p + 8 + i * 8);
+    h = h + load8(p + 3 + (i << 3) + 2);
+    h = h * 31 + bytes[i] + halves[j] + ints[i] + words[j] + bytes[i + 1] + halves[j * 2] + ints[i * 2 + j] + words[7];
+    h = h * 31 + s[i] + q[j] + s[i + j] + *(q + i) + *(q + 1) + *(s + j + 1);
+    h = h * 31 + (i - words[j]) + (j ^ ints[i]) + (i * q[j]) + (j - s[i]) + (i - load64(p + 16));
+    h = h + (j & load8(p + i * 8));
+    var far = p - 0x7FFFFFF0;
+    h = h * 31 + load64(far + 0x7FFFFFF0) + load64(far + 0x7FFFFFF8 + i * 8 - 8);
+    var out = far - 16;
+    h = h * 31 + load64(out + 0x7FFFFFF0 + 16) + load64(p + 200 - 192) + load64(p - 8 + 16);
+    h = h * 31 + load64(if (c) { p + 8 } else { p + i * 8 }) + bytes[if (c) { i << 1 } else { j << 2 }];
+    var t = p + 24;
+    h = h * 31 + load64(t) + (t - p) + load64(t + i * 8);
+    var u = p + 8;
+    u = load64(u + 8 + 16);   # read right after it was stored, and two constants
+    h = h * 31 + u;
+    if (words[i]) { h = h + 5; }
+    if (load8(p + 1)) { h = h + 7; }
+    return h;
+}
+fn loads_o(i, j, c): i64 {
+    var p = &words;
+    var s = &halves;
+    var h = load64(o(p + 8)) + load32(o(p + 16)) + load16(o(p + 24)) + load8(o(p + 32)) + load64(o(p));
+    h = h + words[o(3)] + halves[o(5)] + words[o(0)];
+    h = o(h) * o(31) + load64(o(p + o(i * 8))) + load64(o(p + o(j * 8))) + load32(o(p + o(i * 4)));
+    h = h + load16(o(p + o(j * 2))) + load8(o(p + i));
+    h = o(h) * o(31) + load64(o(p + o(i * 8 + 8))) + load32(o(p + o(j * 8 + 4))) + load64(o(p + o(8 + i * 8)));
+    h = h + load8(o(p + o(i * 8 + 5)));
+    h = o(h) * o(31) + bytes[o(i)] + halves[o(j)] + ints[o(i)] + words[o(j)] + bytes[o(i + 1)] + halves[o(j * 2)];
+    h = h + ints[o(i * 2 + j)] + words[o(7)];
+    h = o(h) * o(31) + halves[o(i)] + words[o(j)] + halves[o(i + j)] + words[o(i)] + words[o(1)] + halves[o(j + 1)];
+    h = o(h) * o(31) + (o(i) - o(words[o(j)])) + (o(j) ^ o(ints[o(i)])) + (o(i) * o(words[o(j)]));
+    h = h + (o(j) - o(halves[o(i)])) + (o(i) - o(words[o(2)])) + (o(j) & o(load8(o(p + o(i * 8)))));
+    h = o(h) * o(31) + words[o(0)] + words[o(i)];
+    h = o(h) * o(31) + words[o(0)] + words[o(1)] + words[o(1)];
+    var k = o(i);
+    if (o(c) != 0) { k = o(1); }
+    var m = o(j * 4);
+    if (o(c) != 0) { m = o(i * 2); }
+    h = o(h) * o(31) + words[o(k)] + bytes[o(m)];
+    h = o(h) * o(31) + words[o(3)] + o(24) + words[o(3 + i)];
+    h = o(h) * o(31) + words[o(4)];
+    if (o(words[o(i)]) != 0) { h = h + 5; }
+    if (o(load8(o(p + 1))) != 0) { h = h + 7; }
+    return h;
+}
+fn links(i): i64 {
+    var p: *Node = &nodes + i * sizeof(Node);
+    var q: *Node = &nodes + ((i + 1) & 3) * sizeof(Node);
+    var h = p.n + p.w * 3 + p.h * 5 + p.b * 7 + p.u * 11;
+    h = h * 31 + p.next.n + p.next.next.w + p.next.b - p.next.next.next.u;
+    h = h * 31 + (i - p.w) + (i ^ p.next.h) + (i * p.b) + p.n + q.w - p.b;
+    if (p.b) { h = h + 1; }
+    if (p.next.n > p.n) { h = h + 2; }
+    return h;
+}
+fn links_o(i): i64 {
+    var n: i64[4]; var w: i64[4]; var t: i64[4]; var b: i64[4]; var u: i64[4];
+    for k in 0..4 {
+        var p: *Node = &nodes + k * sizeof(Node);
+        n[k] = o(p.n); w[k] = o(p.w); t[k] = o(p.h); b[k] = o(p.b); u[k] = o(p.u);
+    }
+    var a = o(i + 1) & 3; var c = o(i + 2) & 3; var d = o(i + 3) & 3;
+    var h = o(n[i]) + o(w[i]) * 3 + o(t[i]) * 5 + o(b[i]) * 7 + o(u[i]) * 11;
+    h = o(h) * o(31) + o(n[a]) + o(w[c]) + o(b[a]) - o(u[d]);
+    h = o(h) * o(31) + (o(i) - o(w[i])) + (o(i) ^ o(t[a])) + (o(i) * o(b[i])) + o(n[i]) + o(w[a]) - o(b[i]);
+    if (o(b[i]) != 0) { h = h + 1; }
+    if (o(n[a]) > o(n[i])) { h = h + 2; }
+    return h;
+}
+
 # 72 values wait on the stack at once, more than an emitter keeps a note of (64), and the last operator takes its
 # right side without the stack all the same.
 fn pending(a, b): i64 {
@@ -355,6 +453,11 @@ fn main(): i64 {
             assert_eq(pending(vs[i], vs[j]), pending_o(vs[i], vs[j]), "72 values waiting");
             assert_eq(args(i & 6, vs[j]), args_o(i & 6, vs[j]), "arguments");
             assert_eq(cmps(vs[i], vs[j]), cmps_o(vs[i], vs[j]), "compares");
+        }
+        fill(vs[i]);
+        for j in 0..4 {
+            assert_eq(loads(j, 3 - j, i & 1), loads_o(j, 3 - j, i & 1), "a load through a sum");
+            assert_eq(links(j), links_o(j), "a field through a pointer, a chain of them");
         }
         assert_eq(wid(vs[i]), wid_o(vs[i]), "fields through a pointer");
         assert_eq(addresses(vs[i]), addresses_o(vs[i]), "an address on the right");

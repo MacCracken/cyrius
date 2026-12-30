@@ -290,7 +290,13 @@ fn _kfold_op(S, op, d): i64 {
 fn _kfold_sh(S, op, r): i64 {
     if (_kfold_take(S, op) == 0) { return 0; }
     EB(S, 0x48); EB(S, 0xC1); EB(S, 0xC0 | (r << 3)); EB(S, _kfold_v & 0xFF);
+    if (r == 4) { _sh_note(S, _kfold_v); }
     return 1;
+}
+# `shl rax, n` was just written: an index scaled by 2, 4 or 8, maybe (6.8.7, x86/opnd.cyr `_ea_reg`).
+fn _sh_note(S, n): i64 {
+    if (n > 0 && n < 4) { _sh_end = GCP(S); _sh_n = n; }
+    return 0;
 }
 # A multiply by K: `imul rax, rax, imm8 / imm32` (48 6B C0 ib / 48 69 C0 id), rax's low 64 bits as
 # `imul rcx` left them. The one-operand form also wrote rdx (the high half), which no caller reads.
@@ -382,18 +388,31 @@ fn _kfold_ir_take(S, st, v): i64 {
     while (n >= k) { ir_drop(S, n); n = n - 1; }
     return 1;
 }
-fn EADDR(S): i64 { return _alu_rr(S, IR_ADD, 0); }
-# rax = rax OP rcx for row `d` of the ALU opcodes (add 0, or 1, and 4, sub 5, xor 6): OP rax, K when rcx is the constant just
-# folded, OP rax, [m] when it is a load just written (6.8.7, x86/opnd.cyr), else the registers.
-fn _alu_rr(S, op, d): i64 {
-    if (_kfold_op(S, op, d) == 1) { _flags_set(S); return 0; }
-    if (d != 5) { _rx_b2a(S); }
-    if (_rx_op(S, (d << 3) | 3) == 1) { _flags_set(S); return 0; }
-    if (_IR_REC0(S, op) == 1) { return 0; }
-    if (d != 5) { _TRY_COMBINE_SHUTTLE(S); }
-    E3(S, 0xC80148 | (d << 11));
-    _flags_set(S);
+# A sum is noted: a load right after it takes it for its address (6.8.7, x86/opnd.cyr).
+fn EADDR(S): i64 {
+    if (_rx_kadd(S) == 1) { return 0; }
+    var st = _kfold_st;
+    var how = _alu_rr(S, IR_ADD, 0);
+    if (how == 1) { return _ea_imm(S, st, _kfold_v); }
+    if (how == 0) { return _ea_reg(S, GCP(S) - 3); }
     return 0;
+}
+# rax = rax OP rcx for row `d` of the ALU opcodes (add 0, or 1, and 4, sub 5, xor 6). Returns how: 1 OP rax, K when rcx is the
+# constant just folded; 2 OP rax, [m] when it is a load just written (6.8.7, x86/opnd.cyr); 0 the registers.
+fn _alu_rr(S, op, d): i64 {
+    var how = 0;
+    if (_kfold_op(S, op, d) == 1) { how = 1; }
+    else {
+        if (d != 5) { _rx_b2a(S); }
+        if (_rx_op(S, (d << 3) | 3) == 1) { how = 2; }
+        else {
+            if (_IR_REC0(S, op) == 1) { return 2; }
+            if (d != 5) { _TRY_COMBINE_SHUTTLE(S); }
+            E3(S, 0xC80148 | (d << 11));
+        }
+    }
+    _flags_set(S);
+    return how;
 }
 # v5.11.51: rax += imm32 (sign-extended to 64). Used by the byte-array
 # literal `var foo[N] = { 0x.., ... };` parser path to compute &var + i
@@ -410,6 +429,7 @@ fn EADDRA_IMM(S, n): i64 {
     EB(S, (n >> 8) & 0xFF);
     EB(S, (n >> 16) & 0xFF);
     EB(S, (n >> 24) & 0xFF);
+    _ea_imm(S, GCP(S) - 6, n);
     _flags_set(S);
     return 0;
 }
@@ -659,7 +679,7 @@ fn _x86_efi_main_call(S): i64 {
     EADD_RSP_IMM8(S, 0x20);
     return 0;
 }
-fn ESUBR(S): i64 { return _alu_rr(S, IR_SUB, 5); }
+fn ESUBR(S): i64 { _alu_rr(S, IR_SUB, 5); return 0; }
 fn EIMUL(S): i64 {
     if (_kfold_mul(S) == 1) { _flags_reflect_rax = 0; return 0; }
     _rx_b2a(S);
@@ -896,19 +916,19 @@ fn _msx_pipe_fix(S): i64 {
     EB(S, 0x48); EB(S, 0x31); EB(S, 0xC0);               # xor rax, rax (success → 0)
     return 0;
 }
-fn ELOAD8(S): i64 { if (_IR_REC0(S, IR_LOAD8) == 1) { return 0; } EB(S, 0x48); EB(S, 0x0F); EB(S, 0xB6); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD16(S): i64 { if (_IR_REC0(S, IR_LOAD16) == 1) { return 0; } EB(S, 0x0F); EB(S, 0xB7); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD32(S): i64 { if (_IR_REC0(S, IR_LOAD32) == 1) { return 0; } EB(S, 0x8B); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
-fn ELOAD64(S): i64 { if (_IR_REC0(S, IR_LOAD64) == 1) { return 0; } E3(S, 0x008B48); _flags_reflect_rax = 0; return 0; }
+fn ELOAD8(S): i64 { if (_ea_eload(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD8) == 1) { return 0; } EB(S, 0x48); EB(S, 0x0F); EB(S, 0xB6); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
+fn ELOAD16(S): i64 { if (_ea_eload(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD16) == 1) { return 0; } EB(S, 0x0F); EB(S, 0xB7); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
+fn ELOAD32(S): i64 { if (_ea_eload(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD32) == 1) { return 0; } EB(S, 0x8B); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
+fn ELOAD64(S): i64 { if (_ea_eload(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD64) == 1) { return 0; } E3(S, 0x008B48); _flags_reflect_rax = 0; return 0; }
 fn ESTORE8(S): i64 { if (_IR_REC0(S, IR_STORE8) == 1) { return 0; } E2(S, 0x0188); return 0; }
 fn ESTORE16(S): i64 { if (_IR_REC0(S, IR_STORE16) == 1) { return 0; } EB(S, 0x66); E2(S, 0x0189); return 0; }
 fn ESTORE32(S): i64 { if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x0189); return 0; }
 fn ESTORE64(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
 fn EXORAA(S): i64 { if (_IR_REC0(S, IR_XOR_AA) == 1) { return 0; } E3(S, 0xC03148); _flags_set(S); return 0; }
 # Bitwise
-fn EANDR(S): i64 { return _alu_rr(S, IR_AND, 4); }
-fn EORR(S): i64 { return _alu_rr(S, IR_OR, 1); }
-fn EXORR(S): i64 { return _alu_rr(S, IR_XOR, 6); }
+fn EANDR(S): i64 { _alu_rr(S, IR_AND, 4); return 0; }
+fn EORR(S): i64 { _alu_rr(S, IR_OR, 1); return 0; }
+fn EXORR(S): i64 { _alu_rr(S, IR_XOR, 6); return 0; }
 fn ENOTR(S): i64 { if (_IR_REC0(S, IR_NOT) == 1) { return 0; } E3(S, 0xD0F748); return 0; }
 fn ESHLCL(S): i64 { if (_kfold_sh(S, IR_SHL, 4) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHL) == 1) { return 0; } E3(S, 0xE0D348); _flags_reflect_rax = 0; return 0; }
 fn ESHRCL(S): i64 { if (_kfold_sh(S, IR_SHR, 5) == 1) { _flags_reflect_rax = 0; return 0; } if (_IR_REC0(S, IR_SHR) == 1) { return 0; } E3(S, 0xE8D348); _flags_reflect_rax = 0; return 0; }
@@ -924,11 +944,31 @@ fn EASHRCL(S): i64 { if (_kfold_sh(S, IR_ASHR, 7) == 1) { _flags_reflect_rax = 0
 # 6.8.7: recorded for CYRIUS_IR=3, in the form a shift by a constant has (`_kfold_sh`: flags 1, a2 = n). Unrecorded, its bytes
 # were the node's before it, and a constant fold that rewrites up to the next node took them: `F[(2147483647 & 1)]`
 # read 1 byte past F, not 8. CHANGELOG [6.8.7]
+# A constant in rax is shifted here, not there: `p[3]` is `[p + 24]`, not `mov eax, 3; shl rax, 3` and a sum.
 fn ESHLIMM(S, n): i64 {
+    if (_kmv_at(GCP(S)) == 1) { if ((_kmv_v << n) < 0x80000000) {
+            var v = _kmv_v << n;
+            SCP(S, _kmv_st);
+            if (_ir_enabled != 0) { _ir_back(S, _kmv_st); }
+            EMOVI(S, v);
+            return 0;
+        } }
     _IR_REC(S, IR_SHL, 1, 0, n);
     EB(S, 0x48); EB(S, 0xC1); EB(S, 0xE0); EB(S, n & 0x3F);
     if (n > 0) { _flags_set(S); }
+    _sh_note(S, n);
     return 0;
+}
+# 1 when EMOVI's `mov eax, imm32` / `xor eax, eax` (`_kmv_v`, at `_kmv_st`) is the last emit before `c`.
+fn _kmv_at(c): i64 {
+    if (_kmv_st < 1 || _kmv_st + _kimm_len(_kmv_v) != c) { return 0; }
+    var p = _codebuf_base + _kmv_st;
+    if (_kmv_v == 0) {
+        if (load8(p) != 0x31 || load8(p + 1) != 0xC0) { return 0; }
+        return 1;
+    }
+    if (load8(p) != 0xB8 || load32(p + 1) != _kmv_v) { return 0; }
+    return 1;
 }
 # v5.8.56: ESHRIMM removed — sibling of ESHLIMM (heavily used at
 # parse/expr/intrin.cyr) that never got a call site. Re-add when a
@@ -1141,6 +1181,7 @@ fn EFLSTORE_W(S, idx, width): i64 {
 # width. Pulled out of an inline emit block in parse/decl/field.cyr
 # so the aarch64 + cx backends can sit alongside as peers.
 fn EFIELD_LOAD_W(S, width): i64 {
+    if (_ea_field(S, width) == 1) { return 0; }   # 6.8.7: through its own address (x86/opnd.cyr)
     # Every width the narrow ladder emits is recorded, the signed ones (-1 / -2 / -4) too. Unrecorded,
     # the movsx counted as the bytes of the node before it, the `mov rcx, rax` whose rcx it reads, so
     # CYRIUS_IR=3's DCE saw that rcx unread and removed both: `s.a + s.b` over i8 fields through `*S`
@@ -6777,10 +6818,15 @@ fn EFLADDR(S, lli): i64 {
 # slot a few words in. No caller patches the immediate afterwards. CHANGELOG [6.7.20]
 fn EADDIMM_X1(S, val): i64 {
     if (_IR_REC(S, IR_ADD_IMM_X1, 0, 0, val) == 1) { return 0; }
-    if (val >= 0 - 128 && val < 128) { E3(S, 0xC18348); EB(S, val & 0xFF); return 0; }
-    E3(S, 0xC18148);
-    EB(S, val & 0xFF); EB(S, val >> 8 & 0xFF);
-    EB(S, val >> 16 & 0xFF); EB(S, val >> 24 & 0xFF);
+    _x1_st = GCP(S);
+    _x1_k = val;
+    if (val >= 0 - 128 && val < 128) { E3(S, 0xC18348); EB(S, val & 0xFF); }
+    else {
+        E3(S, 0xC18148);
+        EB(S, val & 0xFF); EB(S, val >> 8 & 0xFF);
+        EB(S, val >> 16 & 0xFF); EB(S, val >> 24 & 0xFF);
+    }
+    if (val >= 0 && val < 0x80000000) { _x1_end = GCP(S); }   # 6.8.7: a load right after it takes it (x86/opnd.cyr)
     return 0;
 }
 
