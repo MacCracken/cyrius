@@ -12,7 +12,8 @@ keyword, `PARSE_IMPL` skipped the trait name unread (so `impl NoSuchTrait for P`
 method no trait declared compiled, and two impls giving `Point` a `size` both became `Point_size`
 (a duplicate-fn warning; the last definition bound). An untyped `self` was a bare address, so
 methods read `load64(self)` and `self.x` was "no struct type in scope". There was no inherent
-`impl T { … }`. The language-minor plan (roadmap.md, arc A) asked for real, checked traits that
+`impl T { … }`. The plan of 6.7.x
+([arc A](../development/archive/2026-12-23-roadmap-v6.7.x.md)) asked for real, checked traits that
 keep ADR-004's zero-overhead static dispatch.
 
 ## Decision
@@ -60,7 +61,7 @@ keep ADR-004's zero-overhead static dispatch.
    through it (`ECALLIND`) on every target, PE included — proven on ecb / ach / cass / pi before it
    was written. The guide's *Trait objects: `dyn`* is the reference.
 
-8. **Trait bounds (6.7.1, roadmap.md § C3).** `fn f<T: Show + Eq>` and `struct Box<T: Show>`.
+8. **Trait bounds (6.7.1).** `fn f<T: Show + Eq>` and `struct Box<T: Show>`.
    User decisions (2026-10-07): a bound is a **contract** — on a bounded `T`-typed parameter or
    local, `v.m()` must be a method of a bound's trait (checked at the generic's definition) and
    calls that trait's `m` for `T`'s impl, so the bound chooses on a collision exactly as an impl's
@@ -86,6 +87,20 @@ keep ADR-004's zero-overhead static dispatch.
   the base, each instance and each inline replay re-parse those same tokens, so the call resolves to
   the impl's own method (`_tr_prefix`) in all of them. A base whose bounds i64 fails is the dead stub,
   as a struct-using generic's is.
+
+## What changed since
+
+*Read against the tree on 2026-12-30, 6.8.7; each decision above was compiled and run on x86_64, aarch64,
+riscv64, cx and Windows (under wine).*
+
+- **The return type is checked too** (6.7.15, a decision of the user's). `fn c(self): i64` in an impl of a
+  trait that declares `fn c(self): f64;` is refused at the impl. So decisions 2 and 7 (4) read: every impl is
+  checked for its parameter count and its return type, and one that is formed into a `dyn` for its parameter
+  types as well.
+- **A member's signature is parsed where the trait declares it** (6.7.8), whether an impl uses it or not. Until
+  then only its parameters were counted.
+- **`sizeof(dyn Show)` is refused**: no layout of the two words is promised. In a struct a `dyn` field takes 16
+  bytes.
 
 ## Consequences
 
