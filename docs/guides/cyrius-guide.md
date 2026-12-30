@@ -4,257 +4,185 @@
 
 ## Quick Start
 
+```cyrius
+# hello.cyr
+fn main(): i64 { return 42; }
+```
+
 ```sh
 cyrius build hello.cyr build/hello           # Compile (resolves deps from cyrius.cyml)
 ./build/hello; echo $?                       # Run → 42
 ```
 
+A version in parentheses, `(6.7.8)`, is the release that brought the feature: a project that pins an older one does not
+have it. What changed for code that compiled before is in the [CHANGELOG](../../CHANGELOG.md) and in
+[`ecosystem-migration.md`](../development/ecosystem-migration.md), release by release.
+
 ## Types
 
-The core type is the 64-bit integer (`i64`) — no separate pointer type at
-the value level (see ADR-002). Type annotations are optional, and an `i64`
-one changes no code — it only marks the name a declared scalar, which forming a
-[`dyn`](#trait-objects-dyn-678) from it needs:
+The core type is the 64-bit integer (`i64`). There is no separate pointer type at the value level
+([ADR-002](../adr/002-everything-is-i64.md)). A type annotation is optional, and an `i64` one changes no code: it only
+marks the name as a declared scalar, which forming a [`dyn`](#trait-objects-dyn-678) from it needs.
 
 ```
 var x = 42;
 var y: i64 = 42;      # Same thing — an i64 annotation is documentation
 ```
 
-Other annotations do carry meaning: a narrow integer variable (`i8`..`i32`, `u8`..`u32`) is stored
-at its width and read sign-extended (`iN`) or zero-extended (`uN`) — a global declared after the first
-top-level statement too (6.7.16; a signed one there read zero-extended, `var G: i16 = 0 - 2;` 65534)
-(a struct field's widths are in [Field types](#field-types-v6610)), an `f64` / `f32`
-makes arithmetic on it float, a `*T` steps `sizeof(T)` and takes `p[i]`,
-a `bool` checks every write into it, and a struct type is checked on copies and arguments — see
-[Type names](#type-names-6616) and the sections each one points to.
+The other annotations carry meaning:
 
-`i64` is the core tenet, not the only type. A deliberate, narrow exception
-exists for math hot paths: scalar `f64` floats and the SIMD vector types
-(`f64v2` / `f64v4`, `f32v4` / `f32v8`, and the integer vectors), backed by
-builtins (SSE2 / AVX2 / NEON, and lane by lane on riscv64 and cx:
-`lib/math.cyr`, `lib/simd.cyr`). These are
-reinterpreted bit patterns — float ops use explicit `f64_from` / `f64_to`
-(and `f32_from` / `f32_to` for 32-bit lanes) conversions, not a full float
-type system. See [SIMD Vectors](#simd-vectors) for the full type set,
-packed-op builtins, and runtime capability gating.
+- A **narrow integer** variable (`i8`..`i32`, `u8`..`u32`) is stored at its width and read sign-extended (`iN`) or
+  zero-extended (`uN`), in a fn and at top level. (The widths of a struct's fields are in
+  [Field types](#field-types-v6610).)
+- An **`f64` / `f32`** makes arithmetic on the name float.
+- A **`*T`** steps `sizeof(T)` and takes `p[i]`.
+- A **`bool`** checks every write into it.
+- A **struct type** is checked on copies and arguments.
+
+See [Type names](#type-names-6616) and the sections that it points to.
+
+`i64` is the core, not the only type. Math code has the scalar floats `f64` / `f32` and the SIMD vector types (`f64v2` /
+`f64v4`, `f32v4` / `f32v8` and the integer vectors), backed by builtins: SSE2 / AVX2 / NEON, and lane by lane on riscv64
+and cx (`lib/math.cyr`, `lib/simd.cyr`). They are bit patterns: an integer becomes a float with `f64_from` and comes
+back with `f64_to` (`f32_from` / `f32_to` for `f32`), never by itself. See [SIMD Vectors](#simd-vectors) for the types,
+the builtins and how a program asks what the CPU has.
 
 ## Number Literals
 
-Integer literals may be written in three bases. Underscore separators
-(`_`) are allowed in any base and are ignored:
+An integer literal is written in one of three bases. Underscores (`_`) may stand between digits in any base and are
+ignored:
 
 ```
-var dec = 1_000_000;   # decimal
+var dec = 1_000_000;    # decimal
 var hex = 0x1ED;        # hexadecimal (0x prefix)        → 493
-var oct = 0o755;        # octal (0o prefix, base-8)       → 493
-var perms = 0o644;      # common Unix file-mode form      → 420
+var oct = 0o755;        # octal (0o prefix, base-8)      → 493
+var perms = 0o644;      # common Unix file-mode form     → 420
 ```
 
-Octal uses digits `0`–`7`; a `8` or `9` ends the literal. (There is no
-`0b` binary literal form.) A decimal literal with a fractional part
-(`3.14`) is lexed as an `f64` float, and its value is the **correctly rounded** binary64 of
-the digits as written (round-half-even, any number of digits, subnormals, +inf past
-~1.8e308) — the compiler converts it exactly and emits the bits as one immediate. There is
-no exponent form (`1e-9`): spell small constants out (`0.000000001`). A decimal literal that
-runs on into one — `1e-14`, `1.5e3`, `2E+3`, `1.e5` — is one error at the literal, `exponent
-notation is not supported in literals - write the value positionally (1e-14 is
-0.00000000000001)` (through 6.7.19 it was an integer-into-f64 warning and `expected ';', got
-identifier 'e'`). A hex `e` digit (`0x1e5`) and a name after a dot (`p.e5`) are untouched.
-Until 6.6.10 a literal with more than 18 fraction digits or a digit string ≥ 2^63 was silent
-garbage (often negative), and 16–18 digit literals were 1 ulp off on some values.
+An octal literal has the digits `0`–`7`; an `8` or a `9` ends it. There is no binary form (`0b`).
 
-An integer literal must fit in 64 bits: anything ≥ 2^64 — decimal, hex or octal — is a
-compile error (`integer literal does not fit in 64 bits`; until 6.6.10 it wrapped silently).
-2^63 … 2^64 − 1 is accepted and reads as the negative i64 with those bits
-(`0xFFFFFFFFFFFFFFFF` is -1).
+An integer literal must fit in 64 bits: one of 2^64 or more, in any base, is a compile error
+(`integer literal does not fit in 64 bits`; before 6.6.10 it wrapped silently). 2^63 … 2^64 − 1 is accepted and reads as
+the negative i64 with those bits: `0xFFFFFFFFFFFFFFFF` is -1.
 
-Unary minus flips the **sign bit** of a float the compiler can see is a float: a float
-literal, a value typed `f64` / `f32`, or the result of a float-returning builtin — directly
-or in parentheses (`-f64_sqrt(v)`, `-(f64_exp(v))`, `-f32_from(v)`, …). So `-1.5` is -1.5,
-`-0.0` is negative zero and `-x` negates an `f64` exactly (6.6.8; before it, `-1.0`
-evaluated to -4.0 and `-0.0` to +0, silently; the parenthesised builtin form was integer
-negation until 6.6.10). A struct or union field declared `f64` / `f32` counts as typed too
-(6.6.10 — see [Field types](#field-types-v6610)), and since 6.6.11 so does a `var` with no
-annotation that is a pure **copy** of a declared float: `var t = p.y;` (an `f64` field, or a
-chain `o.i.x`), `var u = y;` (an `f64` / `f32` local or parameter) and `var g = G;` (a typed
-global) type `t`, `u` and `g` the same way, so `t + t` is a float add and `-t` a float
-negation. Before 6.6.11 the copy stayed `i64` and `t + t` added the bit patterns. **Since 6.7.23 a copy of a float
-ELEMENT is typed too** (the user's decision, 2026-12-18): `var x = a[i];` is an `f64` (or an `f32`) when the element is
-one, over an array, a `*T` name, a `*T` field and an array field, in a fn and at top level — through 6.7.22 `x` was an
-integer, so `x * 2.0` was integer arithmetic on the element's bits. The same copy may be written `*p` (it is `p[0]`),
-end a chain through a call (`f()[i]`, `s.m().y`) or stand in parentheses. Only such a copy counts — a name, a field, an
-element or `*p`, no operator — the same rule as `var x = f();` with `fn f(): f64`
-(v6.5.21), which types `x` from the declared return, as it does (6.7.9) a whole method call
-ending the initialiser: `var a = p.area();`, `w.v.area()`, `p.me().area()`, `mk(1).area()`
-with `fn area(self): f64`. A leading `: f64` call types the binding only while the whole
-initialiser is still an f64 (6.7.13): `var x = f() * 2.0;` is an f64, `var c = f() < 1.0;` and
-`var c = f() > 0.1 && k == 1;` are the integer 0 / 1 a comparison is (through 6.7.12 `c` was typed
-f64, so `-c` flipped its sign bit and `0 - c` warned). The leading call may be in parentheses (6.7.14):
-`var x = (f()) * 2.0;` is an f64 and `var c = (f()) < 1.0;` an integer, as without them (`x` was an untyped
-word holding the product's bits). An untyped GLOBAL takes the same type at top level — after the first statement, and
-in the declaration zone above it, whose initialiser is read from its tokens at the end of pass 1 so that every fn body
-and later global sees it (6.7.16, the user's decision D98, 2026-10-20: `var Y = mkf(1.5);` was an untyped word at top
-level, so `Y * 2.0` warned and computed on the bits) — and a zone destructure binds its `f64` elements as a fn's
-does: `var ZA, ZB = mm3(1.5);` with `fn mm3(x: f64): (f64, i64)`, a generic's `(V, i64)` at V = f64, a method's.
-It does NOT cover an **untyped**
-variable, an untyped field holding float bits, or an untyped expression (`-(a + b)` over
-untyped vars, `var z = 0.0;`, `var t = p.y * 2.0;`) — those are `i64` as far as the compiler
-knows, and `-v` is integer negation of the bits. Negate them with `f64_neg(v)`, or declare
-the variable `: f64`. Since 6.6.10 an untyped variable initialised from a float (`var c = 1.5;`,
-`var z = 0.0;`, `var x = f64_sqrt(u);`, or a copy of such a variable) WARNS when negated:
-`unary minus on an untyped variable holding a float is integer negation (declare it f64)`
-(`.. (declare it f32)` for one that holds an `f32`, 6.7.23).
-`-c` of 1.5 is -3.0, `-z` of 0.0 is +0 and `-n` of -2.5 is 1.75. A closure's capture of such a variable warns
-too (`var c = 1.5;` then `|z| -c`, in a nested closure as well; through 6.7.18 it was silent). Since 6.6.11 every plain
-assignment re-judges it: `var g = 0; g = 1.5; -g` warns and `var h = 1.5; h = 7; -h` does not
-(a compound assignment such as `h += 1` leaves the judgement as it was). The judgement is not
-flow-sensitive: it is whatever the last assignment the compiler READ said — source order
-inside a fn, and for a global, source order across fns — not what happens to run last.
+A decimal literal with a fraction (`3.14`) is an `f64`. Its value is the **correctly rounded** binary64 of the digits as
+written: round-half-even, any number of digits, subnormals, +inf past about 1.8e308. (Before 6.6.10 a literal with more
+than 18 fraction digits was silent garbage, and one with 16 to 18 could be 1 ulp off.) There is no exponent form: spell
+a small constant out (`0.000000001`). `1e-14`, `1.5e3`, `2E+3` and `1.e5` are one error each, at the literal:
+`exponent notation is not supported in literals - write the value positionally (1e-14 is 0.00000000000001)`.
 
-**Float builtin results in arithmetic (6.6.10).** The result of a float-returning builtin
-(`f64_sqrt`, `f64_add`, `f64_sin`, `f64_exp`, `f32_from`, … — every `f64_*` / `f32_*` that
-returns a float) is a float operand of `+ - * /`, on either side, directly, in parentheses
-or after unary minus: `f64_sqrt(u) * 2.0`, `f64_sin(z) - f64_cos(z)`, `2.0 * f64_sqrt(u)`,
-`f64_mul(u, v) / v` and `-f64_sqrt(u) * 2.0` are all float arithmetic now, whatever the
-builtin's arguments were typed. Until 6.6.10 they were INTEGER operations over the bit
-patterns — `f64_sqrt(u) * f64_sqrt(u)` was 0 and `f64_sin(0) - f64_cos(0)` -4.0 — and the
-answer depended on the ORDER of the arguments (`f64_add(p, u)` took the last argument's
-type). The result is still not a typed *value*: it keeps the type its LAST argument left only
-when that is the builtin's own float type. So, as a comparison's left operand (a comparison is
-typed by its left operand), a float builtin's result is an IEEE compare only when its last
-argument is a float of the builtin's result type — a typed one or a float literal:
-`f64_floor(w) < e` with `w: f64`, `f64_neg(a) < f64_neg(b)` with `a, b: f64`,
-`f64_neg(1.0) < f64_neg(2.0)` — and always for `f64_from` and `f32_to`. Otherwise it compares
-the bit patterns as integers: with untyped `z`, `a` and `b`, `f64_neg(z) == z` is 0 for z = 0.0
-and `f64_neg(a) < f64_neg(b)` is wrong for negative values, and `f32_from(c) < x` (`x: f32`) is
-always an integer compare (`f32_from(0.5) < x` is 1 for x = -1.0). Bind the result to a `: f64`
-or `: f32` local first (`var n: f64 = f64_neg(z);`), or compare with `f64_lt` / `f64_gt` /
-`f64_eq` / `f64_le` / `f64_ge`. (Through 6.7.19 this note said every such compare was an integer
-one, which a typed argument's is not; tests/tcyr/crossos/f64_builtin_result_typing.tcyr pins both
-halves.) Likewise `var x = f64_sqrt(u);` declares an untyped `x` (declare it `: f64` to make
-later arithmetic on it float). Code that wants the integer ulp distance of two results goes
-through an untyped variable first: `var a = f64_atan(x); d = a - b;`.
+### What the compiler sees as a float
 
-An integer CONSTANT stored into an `f64` / `f32` slot keeps its integer bits — `var t: f64 =
-1;`, `t = 1;`, `p.x = 1;` (an `f64` field) and `P { 1, 2 }` store `0x1`, a subnormal — and
-since 6.6.10 each WARNS: `an integer stored into an f64/f32 slot keeps its integer bits`. An
-ARGUMENT for an `f64` / `f32` parameter is such a slot too (6.7.11): `f(3)`, `p.m(3)`, `return
-f(3);`, a call to a fn defined below, an `#inline` fn and an operator fn's right operand (`p + 3`
-into `fn P_add(a: P, b: f64)`) warn the same way, and still pass `0x3` (through 6.7.10 silently).
-And so is a float builtin's argument (6.7.23): `f64_sqrt(4)` takes the root of 4's bits, 2^-536, and warns the same way
-(not `f64_from(7)`, whose parameter is an integer, nor `f32_to`, which takes a binary32 pattern).
-So does a returned value (6.7.23): `return 1;` from a `: f64` or `: f32` fn, and such an element of `return (a, b);` or
-`ret2(a, b)` in a `(f64, i64)` fn, hand back the integer's bits, silently through 6.7.22.
-Write `1.0`, or `f64_from(n)` for a runtime integer. `0` is exempt (its bits are 0.0), and
-so is a hex bit pattern at or above 2^52 (`0x3FF0000000000000` is 1.0 on purpose), one with the sign bit set included
-(`0xFFF8000000000000`, a negative NaN, warned through 6.7.22); a runtime
-untyped value (`var x: f64 = load64(p);`) is the legal boxed-float idiom and is not judged.
-An `f32` slot reads only the low 32 bits, so it judges binary32's own patterns (6.7.21): an
-infinity or NaN pattern (`0x7F800000`, `0x7FC00000`, `0xFF800000` — no float literal spells
-one; `lib/math.cyr`'s `F32_NAN` is written so) is exempt, and every other nonzero integer
-constant warns, one at or above 2^52 included — `var x: f32 = 0x3FF0000000000000;` stores bits
-that read 0.0, and through 6.7.20 it was silent there, in every slot above and in an `f32[N]`
-list element. A finite f32 pattern in hex (`0x3F800000`) still warns: write `1.0`.
+The compiler knows that a value is a float when it is
 
-**An f64 value initializing an `f32` rounds to f32 (6.7.6).** `var x: f32 = 1.5;` — a local, a
-global (before or after the first top-level statement) or a `for` init — stores 1.5 rounded to the
-nearest `f32`, ties to even: what `f32_from(1.5)` gives, and what an `f32[N]` list element takes.
-The value is an f64 when the compiler sees one: a float literal, f64 const arithmetic, an `f64`
-variable, field or `: f64` fn, or a float builtin's result. An `f32` value is stored as it is, an
-integer constant keeps its bits (with the warning above) and an untyped word (`load32(p)`) is the
-boxed idiom, not converted. Until 6.7.6 the initializer stored the f64 bits, so `x` read as 0.0,
-silently. **Every other write into an `f32` rounds the same way (6.7.6)**: an assignment `x = 1.5`
-(a local or a global, a statement or a classic-`for` step), a field store `p.x = 1.5` (through a
-`*T` too), a struct-literal field `P { 1.5 }` and an argument to an `f32` parameter (`f(1.5)`, a
-method, a fn defined below the call, and the right operand of an operator overload: `r + 1.5` with
-`fn R_add(self, b: f32)`). Each stored the f64 bits as well.
+- a float literal, or arithmetic on f64 constants;
+- a name, a parameter, a struct or union field, or an element declared `f64` / `f32`;
+- a call of a fn or method declared `: f64` / `: f32`;
+- the result of a float builtin (`f64_sqrt`, `f64_add`, `f64_sin`, `f32_from`, …), as an operand of `+ - * /` and of
+  unary minus, on either side, in parentheses or not, whatever its arguments were typed (before 6.6.10 it was an integer
+  there).
 
-**A decimal literal stored into an `f32` is the `f32` nearest that decimal (6.7.23, the user's decision, 2026-12-19)**,
-rounded once, in every slot above, in an `f32[N]` list, a `return` and a parameter default: `var x: f32 =
-1.0000000596046448;` is `0x3F800001`. Through 6.7.22 the literal was first rounded to an f64, which here lies exactly
-halfway between two f32s, and the second rounding went to the even one, `0x3F800000`. Only such a literal changes; `0.1`
-and `0.99` keep their bits. It may be negated, in parentheses, the name of an f64 `const` that is one literal, or a
-branch of an if-expression. Arithmetic is an f64 (`0.1 * 0.1`), rounded once from its result, and `f32_from(v)` rounds
-the f64 it is given, whatever digits that came from.
+**An untyped `var` takes a float's type from a copy or a call, and from nothing else:**
 
-**An `f32` value stored into an `f64` is widened exactly (6.7.23, the user's decision, 2026-12-19)**, at every place
-the other direction rounds: `var e: f64 = x;` with `x: f32`, `e = x`, a field, an element, `*p = x` through a `*f64`, a
-struct or tuple literal, an argument (a method's, an operator's right operand, a default beside it), `return x;` and
-`return (x, 7);` from a fn that returns an `f64` there. A float builtin's binary64 argument is one as well: `f64_sqrt(x)`
-is the root of x. Nothing is lost, so nothing warns. Through 6.7.22 each stored x's 32 bits in the low word: 0.5 became
-about 5.2e-315, in silence. `var n: i64 = x;` and an untyped word still take the bits. `f32_to` rounds a typed `f64`
-into its `f32` parameter, so a value kept in an `f64` variable reads back unchanged. An operator does not widen:
-`d + x` with `d: f64` mixes the two and warns — write `d + f32_to(x)`.
+| Declaration | `x` is |
+|---|---|
+| `var x = y;` with `y` a declared float: a name, a field or a chain (`p.y`, `o.i.x`), an element `a[i]` or `*p` through a `*f64` (6.7.23) | that float type |
+| `var x = f();`, `var x = p.area();`, `var x = mk(1).area();`, with a declared float result | that float type |
+| `var x = f() * 2.0;`, a float-returning call first and a float result | `f64` |
+| `var c = f() < 1.0;`, `var c = f() > 0.1 && k == 1;` | an integer, 0 or 1 |
+| `var c = 1.5;`, `var z = 0.0;`, `var x = f64_sqrt(u);`, `var t = p.y * 2.0;` | an untyped word that holds the bits |
 
-**`f32` is a return type everywhere `f64` is (6.7.23, the user's decision, 2026-12-19):** `fn half(x: f32): f32` — a fn,
-a method, a trait member, an element of `: (f32, i64)`, a `const fn`. The call is an `f32`: `half(x) * x` is
-single-precision arithmetic and `var r = half(x);` declares an f32, at top level too. `return 1.5;` and `return d;` of an
-`f64` round, and a `: f64` fn's `return half(x);` widens. The value travels in an f64's return register (`xmm0` on the x86
-family, `x0` on aarch64, which is not the C ABI's `s0`, and `a0` on riscv64, not C's `fa0`). Through 6.7.22
-`: f32` was refused, and `: (f32, i64)` handed its first value back as an untyped word, so `a * a` on it was integer arithmetic. `a, b = f();` takes an `f32` variable as a
-target, as it takes an `f64` one.
+Parentheses around the call change nothing. An untyped global takes its type the same way, wherever at top level it
+stands, and so does each name of a destructure (`var a, b = mm3(1.5);` with `fn mm3(x: f64): (f64, i64)`).
 
-**A float literal beside an `f32` is an `f32` (6.7.23, the user's decision, 2026-12-19).** With `x: f32`, `x * 2.0`,
-`2.0 * x`, `x < 0.5` and `0.5 < x` are f32 operations on the literal rounded to the nearest `f32`, on either side of
-`+ - * /` and of a comparison, and so is `x *= 2.0` (`+= -= *= /=` on a variable, a field, an element or through a
-`*f32`, and a `for` step). The literal may be negated, in parentheses or the name of an `f64` `const`: `x - -0.5`,
-`(2.0) * x`, `x * K`. Through 6.7.22 each read the literal's low 32 bits, so `x * 2.0` was 0 under a warning and
-`x < 0.5` compared `x` with 0.0 in silence. Only ONE literal is converted: arithmetic on literals alone is an `f64`, so
-`x * (0.5 + 0.25)` still mixes the two and warns — name it (`const C = 0.5 + 0.25;`, then `x * C`). An `f64` variable
-beside an `f32` is not converted either (the next paragraph): write `x * f32_from(d)`.
+⚠ The last row is the one to remember: declare such a variable `: f64`, or its arithmetic is integer arithmetic on the
+bits.
 
-⚠ Binary operators are typed by their LEFT operand. `0 - 1.5` is an INTEGER subtraction
-of 1.5's bit pattern (it is -3.0), and `2 * x` with `x: f64` multiplies x's bits. Write
-the left operand as a float — `0.0 - x`, `2.0 * x`, or just `-x`. Both directions warn:
-an f64 left with a non-f64 right (`f64 arithmetic with a non-f64 right operand`) and,
-since 6.6.8, an integer left with an f64 right (`integer arithmetic with an f64 right
-operand`). An **f32** left takes the LOW 32 BITS of its right operand, so an `f64` variable
-or an integer there is reinterpreted, not converted — with `x: f32` and `d: f64` holding 2.0, `x * d` is 0.
-Since 6.6.11 it warns too (`f32 arithmetic with a non-f32 right operand`);
-write `x * f32_from(d)`. Since 6.7.23 every other mix with an `f32` warns as well, naming the two types: an f32 on the
-right of an integer (`0 - x`, `n * x`, `n += x`: `integer arithmetic with an f32 right operand`) or of an `f64` (`d + x`:
-`f64 arithmetic with an f32 right operand`), and a comparison either way round (`x < 1`, `n < x`: `comparison mixes f32
-and integer operands`; `x < d`, `d < x`: `comparison mixes f64 and f32 operands`, where `d < x` said "integer"). `x < 0`
-is exact and silent. `%` and `%=` have no float form: with a float operand they give the integer remainder of the bits
-(`7.5 % 2.0` is not 1.5) and since 6.7.23 they warn, naming `f64_fmod` / `f32_fmod` (`lib/math.cyr`). They are warnings, not errors (ADR-002: the untyped `i64`-boxed
-float idiom stays legal); `CYRIUS_TYPE_CHECK=0` silences them. One integer + f64 mix warns once,
-however far its result is carried (6.7.11): `x = x + (x + 1.5)`, `2 * (x + 1.5)` and `x += x + 1.5`
-warned twice, `x - (x * (x + 1.5))` three times — the mix's result keeps the f64 type, so each
-enclosing integer operator saw an f64 right operand again. Two mixes still warn twice, and `x + 1.5
-+ 2` still warns kind 1 for the `+ 2`.
-A comparison, an `&&` / `||` link and `& | ^ % << >> >>>` give an INTEGER whatever their right
-operand (6.7.13; `& | ^ % << >> >>>` the user's decision D12, 2026-10-15): with `n` an integer and `x:
-f64`, `(n < x) * 3` is 3 (the comparison still warns `comparison mixes f64 and integer operands`),
-and `(n & x) * 3` multiplies integers. Through 6.7.12 the result kept the f64 type of its right operand,
-so the next operator took the f64 arm (`(n < x) * 3` was 0, with a kind-1 warning naming the wrong mix).
-So do the saturating / checked `+| +? -| -? *| *?` (6.7.16, the user's decision D104, 2026-10-20): `(n +| x) * 3`
-multiplies integers and `(n +| x) < 3` compares them, with no warning. Through 6.7.15 their result kept an f64 right
-operand's type, so `* 3` took the f64 arm (*f64 arithmetic with a non-f64 right operand*). An operand's own mix still
-warns (`n +| x * 3`: the `x * 3`). Only `+ - * /` keep an f64 right operand's type (they have f64 forms).
+### Unary minus
 
-**A truth test of a float tests its bits.** A bare condition (`if (x)`, `elif`, `while`, `do .. while`, a `for`
-condition, an if-expression's condition), an operand of `&&` / `||` and `!x` test the value's 64-bit word for zero,
-not the number: `-0.0` (`0x8000000000000000`) is true and `!(-0.0)` is 0, where `x != 0.0` says both zeros are zero
-(an `f32`'s whole 8-byte slot is tested, not its binary32). Since 6.7.20 each warns when the value tested is a float —
-a typed `f64` / `f32` (a variable, parameter, field, global or `: f64` call), an expression of one (`if (a * b)`,
-`while (a - b)`, `n > 0 && -x`, `d * e || n`) or a float builtin's result: `a truth test of a float tests its bits
-(-0.0 is true) - compare with 0.0`. The value is unchanged; write `x != 0.0` (`x == 0.0` for `!x`). A comparison's
-result is an integer, so `x != 0.0` and `a * b == f32_from(0.0)` are silent, as are integer, `bool` and `u128`
-tests; `CYRIUS_TYPE_CHECK=0` silences it with the other float warnings.
+`-x` on a float flips its **sign bit**: `-1.5` is -1.5, `-0.0` is negative zero, and `-f64_sqrt(v)`, `-(f64_exp(v))` and
+`-p.x` negate exactly. On any other value `-` is integer negation, so negating an untyped variable that holds a float is
+wrong, and warns: `unary minus on an untyped variable holding a float is integer negation (declare it f64)`
+(`(declare it f32)` for one that holds an `f32`). `-c` of 1.5 is -3.0, `-z` of 0.0 is +0. Declare the variable `: f64`,
+or write `f64_neg(v)`. The warning covers a closure's capture too.
 
-**Compound assignment on a float (6.6.11).** `x += y`, `-=`, `*=` and `/=` on an `f64` /
-`f32` variable are float operations — for a local, a **global**, a top-level statement and a
-`for` step alike — and the right operand is checked exactly as in `x = x + y` (`t += 1` on
-an `f64` warns: 1's bits are a subnormal, write `t += 1.0`). Until 6.6.11 only a local got
-the float arithmetic: `G += 1.0` on an `f64` global added the two bit patterns as integers,
-and `for (var x: f64 = 0.0; x < 1.0; x += 0.25)` ran twice instead of four times, silently.
-`%=`, `&=`, `|=`, `^=`, `<<=`, `>>=` and `>>>=` are integer operations on any variable. On an
-INTEGER place, `x += 1.5` (and `-=`, `*=`, `/=`, on a variable, a field, an element or `*p`) warns
-`integer arithmetic with an f64 right operand`, as `x = x + 1.5` does (6.7.7). A
-`for` step accepts all eleven compound operators (it used to accept five; `>>>=` since 6.7.5).
-Since 6.7.5 the same float rules hold on an `f64` / `f32` **field** (`p.x *= 2.0`) — see
-[Compound assignment](#compound-assignment-every-lvalue-675).
+The judgement follows the last plain assignment that the compiler READ, in source order, not the one that runs last:
+after `var g = 0; g = 1.5;` a `-g` warns, after `var h = 1.5; h = 7;` a `-h` does not. A compound assignment (`h += 1`)
+does not change it.
+
+### Binary operators and floats
+
+**`+ - * /` are typed by their LEFT operand.** `0 - 1.5` is an INTEGER subtraction of 1.5's bits (it is -3.0), and
+`2 * x` with `x: f64` multiplies x's bits. Write a float on the left: `0.0 - x`, `2.0 * x`, or just `-x`.
+
+A mix of kinds compiles, for an untyped word that holds a float is legal (ADR-002), and **warns**:
+
+| Left | Right | Warning |
+|---|---|---|
+| `f64` | not an `f64` | `f64 arithmetic with a non-f64 right operand` |
+| `f64` | `f32` | `f64 arithmetic with an f32 right operand` |
+| `f32` | not an `f32` | `f32 arithmetic with a non-f32 right operand` |
+| integer | `f64` / `f32` | `integer arithmetic with an f64 right operand` / `.. an f32 ..` |
+| a comparison of two kinds | | `comparison mixes f64 and integer operands` (`f32 and integer`, `f64 and f32`) |
+
+- One mix warns once, however far its result is carried. A comparison `x < 0` of a float with 0 is exact and silent.
+- An `f32` operator takes the LOW 32 BITS of its right operand: with `x: f32` and `d: f64` holding 2.0, `x * d` is 0.
+  Write `x * f32_from(d)`, or `d + f32_to(x)` for an f64 result.
+- `%` and `%=` have no float form: they give the integer remainder of the bits, and warn naming `f64_fmod` / `f32_fmod`
+  (`lib/math.cyr`).
+- A comparison, `&&` / `||`, `& | ^ % << >> >>>` and the saturating and checked operators (`+| +? -| -? *| *?`) give an
+  INTEGER, whatever their operands: `(n < x) * 3` is 3. Only `+ - * /` keep a float right operand's type.
+
+`CYRIUS_TYPE_CHECK=0` silences these warnings and those of the next sections.
+
+**A float builtin's result in a comparison.** A comparison is typed by its left operand, and there a float builtin's
+result counts as a float only when its LAST argument is a float of the result's type, a typed one or a literal
+(`f64_floor(w) < e` with `w: f64`, `f64_neg(1.0) < f64_neg(2.0)`), and always for `f64_from` and `f32_to`. Otherwise the
+bits are compared as integers: with untyped `a` and `b`, `f64_neg(a) < f64_neg(b)` is wrong for negative values, and
+`f32_from(0.5) < x` with `x: f32` is an integer compare (it warns). Bind the result first (`var n: f64 = f64_neg(z);`),
+or compare with `f64_lt` / `f64_gt` / `f64_eq` / `f64_le` / `f64_ge`. For the integer ulp distance of two results, go
+through an untyped variable: `var a = f64_atan(x); d = a - b;`. (Pinned by
+`tests/tcyr/crossos/f64_builtin_result_typing.tcyr`.)
+
+**Compound assignment** follows the same rules: `x += y`, `-=`, `*=`, `/=` on a float variable, field or element are
+float operations and warn as `x = x + y` does (`t += 1` on an `f64` warns: write `t += 1.0`). The other compound
+operators are integer operations on any place. See [Compound assignment](#compound-assignment-every-lvalue-675).
+
+**A truth test of a float tests its bits.** A bare condition (`if (x)`, `while`, a `for` condition, an if-expression's),
+an operand of `&&` / `||` and `!x` test the value's 64-bit word for zero. `-0.0` is therefore true, and it warns:
+`a truth test of a float tests its bits (-0.0 is true) - compare with 0.0`. Write `x != 0.0`, or `x == 0.0` for `!x`.
+
+### An integer in a float slot
+
+An integer CONSTANT stored into an `f64` / `f32` keeps its integer bits, a tiny subnormal, and **warns**:
+`an integer stored into an f64/f32 slot keeps its integer bits`. It is the same in a declaration (`var t: f64 = 1;`), an
+assignment, a field, a struct literal, an array list, an argument (`f(3)`, a method's, an operator fn's right operand, a
+float builtin's: `f64_sqrt(4)` takes the root of 4's bits) and a returned value. Write `1.0`, or `f64_from(n)` for a
+run-time integer. Not judged:
+
+- `0`, whose bits are 0.0;
+- for an `f64`, a hex bit pattern of 2^52 or more (`0x3FF0000000000000` is 1.0 on purpose), one with the sign bit set
+  too;
+- for an `f32`, a binary32 infinity or NaN pattern (`0x7F800000`, `0x7FC00000`, `0xFF800000`), which no literal spells.
+  Every other integer constant warns there, `0x3F800000` too: write `1.0`;
+- a run-time untyped value (`var x: f64 = load64(p);`), the usual way to read a stored float.
+
+### `f64` into `f32` and back
+
+- **An f64 stored into an `f32` rounds** to the nearest `f32`, ties to even, as `f32_from` does (6.7.6): in a
+  declaration, an assignment, a `for` init or step, a field, an element, a struct literal, an argument and a `return`.
+- **A decimal literal stored into an `f32` is the `f32` nearest that decimal**, rounded once (6.7.23):
+  `var x: f32 = 1.0000000596046448;` is `0x3F800001`, where rounding through an f64 gives `0x3F800000`. The literal may
+  be negated, in parentheses, the name of a `const` that is one literal, or a branch of an if-expression. Arithmetic on
+  literals and `f32_from(v)` round the f64 that they have.
+- **An `f32` stored into an `f64` is widened exactly** (6.7.23), at the same places and as an f64 builtin's argument:
+  `f64_sqrt(x)` is the root of x. `var n: i64 = x;` and an untyped word take the bits. An operator does not widen:
+  `d + x` mixes the two and warns.
+- **A float literal beside an `f32` is an `f32`** (6.7.23): `x * 2.0`, `2.0 * x`, `x < 0.5`, `x *= 2.0`, `x - -0.5` and
+  `x * K` with an f64 `const K` are f32 operations. Only ONE literal is converted: arithmetic on literals alone is an
+  f64, so `x * (0.5 + 0.25)` mixes and warns. Name it: `const C = 0.5 + 0.25;`, then `x * C`.
+- **`: f32` is a return type** wherever `: f64` is (6.7.23). The value travels in an f64's return register: `xmm0` on
+  the x86 family, `x0` on aarch64 and `a0` on riscv64, which is not the C convention on those two.
 
 ## Variables
 
@@ -266,11 +194,12 @@ slots[3] = 7;          # Subscript: an element-typed array, a *T or a slice (see
 x = x + 1;             # Reassignment
 ```
 
-**A `var` in a fn binds its name after its initializer.** A use of the declared name inside its own initializer
-reads the binding around it — an enclosing block's local, a parameter, a global, a closure's capture — whatever the
-initializer is: a word, a copy, a literal, an operator, a method, a call, a destructure's right-hand side.
+**A `var` in a fn binds its name after its initializer.** A use of the name inside its own initializer reads the binding
+around it: an enclosing block's local, a parameter, a global, a closure's capture (6.8.1).
 
 ```
+struct P3 { x; y; z; }
+fn mk2(l: P3): P3 { var r: P3 = P3 { l.x + 5, l.y, l.z }; return r; }
 fn f(c: i64): i64 {
     var l: P3 = P3 { 1, 2, 3 };
     if (c) { var l: P3 = mk2(l); return l.x; }    # mk2 is passed the outer l; the return reads the new one
@@ -278,12 +207,9 @@ fn f(c: i64): i64 {
 }
 ```
 
-With no binding around it the use is refused, *undefined variable 'l'*. A declaration in a loop's body is a new one on
-each pass, so `while (..) { var l: P3 = step(l); .. }` steps the outer `l` every time, never the last pass's: to carry
-a value from pass to pass, declare it before the loop and assign it (`l = step(l);`). (6.8.1, the user's decision D3,
-2026-12-22. Through 6.8.0 one form read the NEW, not yet written variable, silently: a call whose result is written
-straight into it — a struct over 8 bytes, a vector, an inline enum, a `dyn` — typed or not. Pinned by
-`tests/gates/frontend/own_initialiser_reads_outer.sh`.)
+With no binding around it the use is refused, *undefined variable 'l'*. A declaration in a loop's body is a new variable
+on each pass, so `while (..) { var l: P3 = step(l); .. }` steps the outer `l` every time, never the last pass's. To
+carry a value from pass to pass, declare it before the loop and assign it (`l = step(l);`).
 
 ### Type names (6.6.16)
 
