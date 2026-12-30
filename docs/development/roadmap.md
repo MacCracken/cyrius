@@ -76,6 +76,11 @@ three library asks, and all twelve folds on pin 6.8.6. Record: CHANGELOG [6.8.7]
 writes it again with values in registers. The prototype compiles cycc in a third less time than 6.8.6, but it removes a store that is meant to wipe a key: that
 design comes first. With it: the end of `CYRIUS_IR=1` to `3`, the numbers that an optimized build is held to, and the place of each source line, which
 § *Line-level debug information* needs. Then loop work, and the other targets.
+It takes the four issues of 2026-12-30 with it (the user, 2026-12-30: "Next release picksup the issues"), repairs of the front end that come before the pass:
+[an if of addresses copies](issues/2026-12-30-an-if-of-addresses-assigned-to-a-struct-stores-an-address.md) (the user: "Yes Copy"), [a handle takes no handle of
+another struct](issues/2026-12-30-a-handle-takes-a-handle-of-another-struct.md) (the user: "Yes"), [four places that take what their twin
+refuses](issues/2026-12-30-four-places-that-take-what-their-twin-refuses.md), and [the address of an array of
+pointers](issues/2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md). sigil's next release, on pin 6.8.7, takes its census table again.
 
 The rest of S3 waits for a size from the user
 (neither was chosen for 6.8.5, 2026-12-25).

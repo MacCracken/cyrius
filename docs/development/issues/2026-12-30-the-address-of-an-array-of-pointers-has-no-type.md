@@ -1,7 +1,7 @@
 # `**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type
 
-**Status:** 🟡 **OPEN** — each program below was run with 6.8.6 and with the tree of 6.8.7, 2026-12-30: both have each defect.
-**Placement:** unplaced; the user's.
+**Status:** 🟡 **OPEN** — each program below was run with 6.8.6 and with 6.8.7, 2026-12-30: both have each defect.
+**Placement:** 6.8.8 (the user, 2026-12-30: "Next release picksup the issues").
 **Discovered:** 2026-12-29, by the reviews of 6.8.7's lanes U and V
 **Severity:** Medium: a crash with no message and compile rc 0 (A), a generic that runs at the wrong type (B); C and D refuse or warn at a right program
 **Affects:** cycc 6.8.6 and 6.8.7 on x86_64; A and B were run on aarch64 and riscv64 too, under qemu. The cause is in the front end
