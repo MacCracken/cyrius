@@ -34,7 +34,7 @@ generation" is qualified:
    `f32_from`/`f32_to`/`cvt` conversion hub; scalar float math funnels through `f64`.
 2. **SIMD vector types** (the v6.4.x arc) — packed vectors are carried as **negative
    `SLTYPE` sentinels** and live in XMM/YMM registers with distinct per-type emit paths:
-   - `f64v2`/`f64v4` (128-bit) keep the legacy `-20`/`-21` sentinels.
+   - `f64v2` (128-bit) and `f64v4` (256-bit, a pair of them) keep the legacy `-20`/`-21` sentinels.
    - `f32v4` (128-bit, v6.4.4), integer vectors `i8v16`/`i16v8`/`i32v4`/`i64v2` + unsigned
      (v6.4.6/.7), and `f32v8` (256-bit AVX2/VEX, v6.4.8/.9) use **structured descriptors**
      in the reserved band `<= -2048`, decoded by one `_vec_desc()`.
