@@ -630,11 +630,15 @@ fn _decl_float_copy(S, ti, end): i64 {
     return t;
 }
 # 1 = [a, e) is a name, then `.field`, `[..]`, `(..)` / `<..>(..)` steps, the last one a field or an element (a call's
-# own result is its declared return's, `_var_rhs_csid`).
+# own result is its declared return's, `_var_rhs_csid`). 6.8.7: or a head in parentheses or `callptr(&f)`, then such steps:
+# `var x = (w).f;` of an f64 field left x an integer where `w.f` is an f64.
 fn _flt_chain(S, a, e): i64 {
-    if (TOKTYP(S, a) != 2) { return 0; }
     var i = a + 1;
     var ok = 1;
+    if (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 137) {
+        i = _mch_hend(S, a);
+        ok = 0;
+    } elif (TOKTYP(S, a) != 2) { return 0; }
     while (i < e) {
         var t = TOKTYP(S, i);
         if (t == 41) { i = i + 2; ok = 1; }

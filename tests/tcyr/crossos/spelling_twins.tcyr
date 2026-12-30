@@ -8,6 +8,7 @@
 #
 #   U*  C1: an untyped `var` of a method's f64, f32, `Str` or 8-byte struct, its receiver in parentheses or a call that gives a
 #       pointer: `var x = (l).f(5);` was an integer (a wrong value with a warning), `(l).q(5)`'s `x.v` refused
+#   V*  ... of an f64 / f32 field or element of such a receiver, `var x = (l).d;`: an integer too
 #   M*  C2: a multi-value method with its type list in a generic, on a receiver the generic's read of its own text gives no type:
 #       `var a, b = (*pp).m<i64>(5);` was refused where the generic is written, called or not
 #   D*  D4: a call whose argument is a closure with a block for its body: the reading of what the call gives ended at the first
@@ -31,6 +32,7 @@ enum TwR: stack { TwOk(v); TwEr(e); }
 struct TwS { a: i64; b: i64; }
 struct TwQ { v: i64; }
 struct TwB<T> { v: T; n: i64; }
+struct TwN { n: i64; d: f64; e: f32; }
 var tw_i: i32 = 7;
 struct TwO { k: i64; p: *TwS; s: TwS; q: *TwO; pp: **TwS; }
 impl TwS {
@@ -61,6 +63,9 @@ var tw_gop: *TwO = &tw_go;
 fn tw_gpf(): *TwS { return &tw_g; }
 fn tw_gppf(): **TwS { return &tw_gp; }
 fn tw_id<T>(p: *T): *T { return p; }
+var tw_n1: TwN = TwN { 1, 1.5, 0 };
+var tw_np: *TwN = &tw_n1;
+fn tw_npf(): *TwN { return &tw_n1; }
 fn tw_init(): i64 { tw_go.p = &tw_g; tw_go.q = &tw_go; tw_go.pp = &tw_gp; return 0; }
 
 # ── U ── at top level first: the zone before the first statement types its globals from their tokens
@@ -82,6 +87,11 @@ var zq1 = tw_g.qq(2);
 var zq2 = (tw_g).qq(2);
 var zq3 = (*tw_gp).qq(2);
 var zq4 = tw_id(&tw_g).qq(2);
+var zv1 = tw_n1.d;
+var zv2 = (tw_n1).d;
+var zv3 = (*tw_np).d;
+var zv4 = callptr(&tw_npf).d;
+var zv5 = ((tw_np + 0).d);
 fn tw_zq(): i64 { return zq1.v * 1000 + zq2.v * 100 + zq3.v * 10 + zq4.v; }
 fn tw_h(x: f64): i64 { return f64_to(x * 2.0); }
 fn tw_h3(x: f32): i64 { return f64_to(f32_to(x) * 2.0); }
@@ -100,6 +110,16 @@ fn u12() { var c = |n| { var x = (*tw_gpf()).f(n); return f64_to(x * 2.0); }; re
 fn u13<T>(t: T) { var l = TwS { 1, 2 }; var x = (l).f(2); return f64_to(x * 2.0); }
 fn u14<T>(p: *T) { var x = (*p).f(2); return f64_to(x * 2.0); }
 impl TwO { fn u15(self) { var x = (self.s).f(2); return f64_to(x * 2.0); } }
+
+# ── V ──
+fn v1() { var x = tw_n1.d; return f64_to(x * 2.0); }
+fn v2() { var l: TwN = tw_n1; var x = (l).d; return f64_to(x * 2.0); }
+fn v3() { var x = (*tw_np).d; return f64_to(x * 2.0); }
+fn v4() { var x = (callptr(&tw_npf).d); return f64_to(x * 2.0); }
+fn v5() { tw_n1.e = 1.5; var x = (*tw_npf()).e; return f64_to(f32_to(x) * 2.0); }
+fn v6() { var l: TwN = tw_n1; var c = |n| { var x = (l).d; var y = (*tw_np).n; return f64_to(x * 2.0) + y - n; }; return fncall1(c, 1); }
+fn v7<T>(p: *T) { var x = (*p).d; return f64_to(x * 2.0); }
+fn v8() { var x = (tw_n1).d + 1.0; var y = (tw_n1).n; return y + 2; }   # an operator's result and an i64 field stay what they were
 
 # ── M ── each generic is called; tw_mun is not, and compiles
 fn m1<T>(pp: **T) { var a, b = (*pp).mm(5); return a * 10 + b; }
@@ -254,6 +274,15 @@ assert_eq(u7() * 100 + u8() * 10 + u9(), 333, "U12 an f32, a struct of 8 bytes, 
 assert_eq(u10(), 3, "U13 (l).f(2) < 9.0 is an integer");
 assert_eq(u11() * 10 + u12(), 33, "U14 in a closure, a capture and a parameter");
 assert_eq(u13(1) * 100 + u14(&tw_g) * 10 + tw_go.u15(), 333, "U15 in a generic, on its *T, and in a method");
+
+test_group("V an untyped var of a float field, its receiver in parentheses");
+assert_eq(f64_to(zv1 * 2.0) * 1000 + f64_to(zv2 * 2.0) * 100 + f64_to(zv3 * 2.0) * 10 + f64_to(zv4 * 2.0), 3333, "V1 top level: tw_n1.d, (tw_n1).d, (*tw_np).d, callptr(&tw_npf).d");
+assert_eq(f64_to(zv5 * 2.0), 3, "V2 top level: ((tw_np + 0).d)");
+var zv6 = (*tw_npf()).d;
+assert_eq(f64_to(zv6 * 2.0), 3, "V3 top level, after the first statement");
+assert_eq(v1() * 1000 + v2() * 100 + v3() * 10 + v4(), 3333, "V4 in a fn: tw_n1.d, (l).d, (*tw_np).d, (callptr(&tw_npf).d)");
+assert_eq(v5() * 100 + v6() * 10 + v7(&tw_n1), 333, "V5 an f32, in a closure, on a generic's *T");
+assert_eq(v8(), 3, "V6 an i64 field");
 
 test_group("M a multi-value method with its type list, in a generic");
 assert_eq(m1(&tw_gp), 15, "M1 the plain one: (*pp).mm(5)");
