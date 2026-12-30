@@ -1,0 +1,237 @@
+# Fixture for tests/gates/codegen/async_float_values.sh (6.8.7): an `async fn` that is declared `: f64` or `: f32`.
+#
+# A call of it gives a Future, an address, and `await` gives the float. On x86_64 (Linux, Windows, Intel macOS) the
+# caller read the address where a float result comes back, in xmm0, and the constructor of the Future left it in rax
+# alone: `var d: f64 = await half(9);` was 0.0, and a kept Future crashed. First group: every road to such a call.
+# Second: the same roads in a coroutine. Third: what a body hands back, each kind of `return` and of end.
+#
+# Compiles under CYRIUS_ASYNC=1 alone, so it is no .tcyr: the corpus does not set it. cx has no coroutine frame, and
+# runs the rest. MUST exit 0.
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/alloc.cyr"
+include "lib/fmt.cyr"
+include "lib/vec.cyr"
+include "lib/fnptr.cyr"
+include "lib/async.cyr"
+include "lib/assert.cyr"
+
+struct Kept { fut; word: i64; }
+struct Unit { v: i64; }
+var G: i64 = 0;
+var H = 0;
+var dummy: f64 = 0.0;
+var ends = 0;
+
+# leaves another float in the float result register, and another word in the integer one
+fn noise(): f64 { dummy = dummy + 9.25; return dummy * 3.0; }
+fn park(): i64 { noise(); return 0; }
+
+async fn d(x): f64 { return 3.5; }
+async fn s(x): f32 { var r: f32 = 2.5; return r; }
+async fn none(): f64 { return 8.5; }
+async fn six(a, b, c, e, f, g): f64 { return f64_from(a + b * 10 + c * 100 + e * 1000 + f * 10000 + g * 100000); }
+async fn eight(a, b, c, e, f, g, h, i): f64 { return f64_from(a * 10 + i); }
+async fn halve(x: f64): f64 { return x * 0.5; }
+async fn Unit_area(self, x): f64 { return f64_from(x) + 0.25; }
+async fn word(x): i64 { return x + 1; }
+
+fn fwd(x): f64 { return d(x); }                 # its last act is the call: a jump on x86_64
+fn fwd32(x): f32 { return s(x); }
+fn plain(x) { return d(x); }
+fn typed(x): i64 { return d(x); }
+fn awaits(f): f64 { return await f; }
+fn awaits32(f: i64): f32 { return await f; }
+fn is_address(f): i64 { return f > 65536; }
+fn second(a, f, b): i64 { if (a + b == 3) { return f > 65536; } return 0; }
+#inline
+fn small(x) { return d(x); }
+fn above(): f64 { return await below(1); }      # defined further down
+fn made<T>(x: T): f64 { return await d(1); }
+
+fn roads(): i64 {
+    test_group("a call: the value is the Future's address");
+    var a: f64 = await d(9); assert_eq(a == 3.5, 1, "an initializer, f64");
+    var b: f32 = await s(9); assert_eq(b == 2.5, 1, "an initializer, f32");
+    a = 0.0; a = await d(9); assert_eq(a == 3.5, 1, "an assignment");
+    a += await d(9); assert_eq(a == 7.0, 1, "a compound assignment");
+    assert_eq(1.0 + await d(9) == 4.5, 1, "a right operand");
+    assert_eq(await d(9) * 2.0 == 7.0, 1, "a left operand");
+    assert_eq(await d(9) - await halve(5.0) == 1.0, 1, "both operands");
+    assert_eq(await s(9) < 2.75, 1, "a comparison, f32");
+    if (await d(9) == 3.5) { assert_eq(1, 1, "a condition"); } else { assert_eq(0, 1, "a condition"); }
+    assert_eq(await none() == 8.5, 1, "no parameter");
+    assert_eq(await six(1, 2, 3, 4, 5, 6) == 654321.0, 1, "six parameters");
+    assert_eq(await eight(4, 0, 0, 0, 0, 0, 0, 2) == 42.0, 1, "eight parameters");
+    assert_eq(await word(4), 5, "an i64 one, as ever");
+    assert_eq(above() == 6.5, 1, "a fn defined later");
+    var wide: f64 = await s(1); assert_eq(wide == 2.5, 1, "an f32 awaited into an f64 widens");
+    var cut: f32 = await d(1); assert_eq(cut == 3.5, 1, "an f64 awaited into an f32 rounds");
+
+    a = await fncall1(&d, 1); assert_eq(a == 3.5, 1, "fncall1(&f, ..)");
+    a = await callptr(&d, 1); assert_eq(a == 3.5, 1, "callptr(&f, ..)");
+    b = await fncall1(&s, 1); assert_eq(b == 2.5, 1, "fncall1(&f, ..), f32");
+    var p = &d; var q = &s;
+    a = await fncall1(p, 1); assert_eq(a == 3.5, 1, "fncall1 through a variable");
+    b = await callptr(q, 1); assert_eq(b == 2.5, 1, "callptr through a variable, f32");
+    var u = Unit { 1 };
+    assert_eq(await u.area(7) == 7.25, 1, "a method");
+    var c = |x| await d(x); a = callptr(c, 1); assert_eq(a == 3.5, 1, "a closure that awaits it");
+    var k = |x| d(x); var kf = callptr(k, 1);
+    a = await kf; assert_eq(a == 3.5, 1, "a closure that hands the Future back");
+    var sm = small(1); a = await sm; assert_eq(a == 3.5, 1, "an #inline fn that hands it back");
+    a = await fwd(1); assert_eq(a == 3.5, 1, "a fn : f64 whose last act is the call");
+    b = await fwd32(1); assert_eq(b == 2.5, 1, "a fn : f32 whose last act is the call");
+    var pl = plain(1); a = await pl; assert_eq(a == 3.5, 1, "a fn of no type that hands it back");
+    var ty = typed(1); a = await ty; assert_eq(a == 3.5, 1, "a fn : i64 that hands it back");
+    assert_eq(made(7) == 3.5, 1, "a generic fn that awaits it");
+
+    test_group("a Future that is kept");
+    var fu = d(2);
+    assert_eq(is_address(fu), 1, "it is an address");
+    a = await fu; assert_eq(a == 3.5, 1, "awaited");
+    a = await fu; assert_eq(a == 3.5, 1, "awaited again");
+    assert_eq(await fu + 1.0 == 4.5, 1, "it has the float's type for an operator");
+    var fs = s(2); b = await fs; assert_eq(b == 2.5, 1, "f32");
+    var fi: i64 = d(2); a = await fi; assert_eq(a == 3.5, 1, "var fu: i64");
+    var ff: f64 = d(2); assert_eq(await ff == 3.5, 1, "var fu: f64");
+    var fc = if (u.v == 1) { d(1) } else { halve(1.0) }; a = await fc; assert_eq(a == 3.5, 1, "an `if` value");
+    assert_eq(awaits(d(1)) == 3.5, 1, "an argument");
+    assert_eq(awaits32(s(1)) == 2.5, 1, "an i64 argument, f32");
+    assert_eq(second(1, d(1), 2), 1, "an argument between two others");
+    var h = Kept { d(1), 7 }; var hf = h.fut; a = await hf; assert_eq(a == 3.5, 1, "a field, by the literal");
+    h.word = halve(1.0); hf = h.word; a = await hf; assert_eq(a == 0.5, 1, "an i64 field, stored");
+    var v = vec_new(); vec_push(v, d(1)); vec_push(v, s(1));
+    var v0 = vec_get(v, 0); var v1 = vec_get(v, 1); a = await v0; b = await v1;
+    assert_eq(a == 3.5 && b == 2.5, 1, "in a vec");
+    var arr: i64[2]; arr[1] = d(1); var ar = arr[1]; a = await ar; assert_eq(a == 3.5, 1, "in an array");
+    G = d(1); H = s(1); a = await G; b = await H; assert_eq(a == 3.5 && b == 2.5, 1, "in a global");
+    var rt = async_new();
+    var t0 = async_spawn_future(rt, d(1)); var t1 = async_spawn_future(rt, s(1));
+    async_run(rt);
+    a = task_join(rt, t0); b = task_join(rt, t1); assert_eq(a == 3.5 && b == 2.5, 1, "async_spawn_future(rt, f(1))");
+    return 0;
+}
+async fn below(x): f64 { return 6.5; }
+
+# --- what a body hands back, by a plain Future
+async fn r_noise(x: f64): f64 { var r = x * 2.0; noise(); return r; }
+async fn r_defer(x: f64): f64 { defer { ends = ends + 1; noise(); } return x + 0.5; }
+async fn r_defer32(x: f32): f32 { defer { ends = ends + 1; noise(); } return x + x; }
+async fn r_secret(x: f64): f64 { secret var k = 77; noise(); return x + f64_from(k); }
+async fn r_if(c): f64 { return if (c) { 1.25 } else { 2.75 }; }
+async fn r_call(x): f64 { return noise() * 0.0 + 4.25; }
+async fn r_widen(x): f64 { var r: f32 = 1.5; return r; }
+async fn r_round(x): f32 { return 0.1; }
+async fn r_bare(x): f64 { noise(); return; }
+async fn r_end(x): f64 { if (x > 2) { return 7.5; } noise(); }
+async fn r_end32(x): f32 { if (x > 2) { return 7.5; } noise(); }
+async fn r_end_defer(x): f64 { defer { ends = ends + 1; noise(); } if (x > 2) { return 7.5; } noise(); }
+
+fn bodies(): i64 {
+    test_group("what a body with no await hands back");
+    var tenth: f32 = 0.1;
+    assert_eq(await r_noise(1.5) == 3.0, 1, "a value worked out before a call");
+    assert_eq(await r_defer(1.5) == 2.0, 1, "behind a defer that works with floats");
+    assert_eq(await r_defer32(1.5) == 3.0, 1, "the same, f32");
+    assert_eq(await r_secret(1.5) == 78.5, 1, "beside a secret var");
+    assert_eq(await r_if(1) + await r_if(0) == 4.0, 1, "an `if` value");
+    assert_eq(await r_call(1) == 4.25, 1, "behind a call");
+    assert_eq(await r_widen(1) == 1.5, 1, "an f32 out of a fn : f64");
+    assert_eq(await r_round(1) == tenth, 1, "an f64 out of a fn : f32");
+    assert_eq(await r_bare(1) == 0.0, 1, "a bare return");
+    assert_eq(await r_end(1) == 0.0, 1, "an end without a return");
+    assert_eq(await r_end32(1) == 0.0, 1, "the same, f32");
+    assert_eq(await r_end_defer(1) == 0.0, 1, "the same, behind a defer");
+    assert_eq(await r_end(3) + await r_end_defer(3) == 15.0, 1, "... and their returns");
+    assert_eq(ends, 4, "each defer ran once");
+    return 0;
+}
+
+#ifndef CYRIUS_TARGET_CX
+# --- in a coroutine
+async fn c_ret(x: f64): f64 { var a: f64 = x * 2.0; var w = await park(); return a + 0.25; }
+async fn c_ret32(x: f32): f32 { var a: f32 = x + x; var w = await park(); return a; }
+async fn c_defer(x: f64): f64 {
+    defer { ends = ends + 1; noise(); }
+    var a: f64 = x + 1.0;
+    var w0 = await park(); var w1 = await park();
+    return a;
+}
+async fn c_if(c): f64 { var w = await park(); return if (c) { 1.25 } else { 2.75 }; }
+async fn c_ifawait(c): f64 { return if (c) { await d(1) } else { await c_ret(1.0) }; }
+async fn c_return_await(x): f64 { return await d(x); }
+async fn c_nested(x): f64 { return await c_ret(1.5) + await c_defer(1.0); }
+async fn c_end(x): f64 { var w = await park(); if (x > 2) { return 7.5; } noise(); }
+async fn c_end32(x): f32 { var w = await park(); if (x > 2) { return 7.5; } noise(); }
+async fn c_bare(x): f64 { var w = await park(); noise(); return; }
+async fn c_loop(n): f64 {
+    var t: f64 = 0.0;
+    for (var i = 0; i < n; i += 1) { t = t + await d(i); if (t > 9.0) { return t; } }
+    return t;
+}
+async fn suite(): i64 {
+    test_group("in a coroutine: the roads");
+    var a: f64 = await d(9); assert_eq(a == 3.5, 1, "an initializer, f64");
+    var b: f32 = await s(9); assert_eq(b == 2.5, 1, "an initializer, f32");
+    a += await d(9); assert_eq(a == 7.0, 1, "a compound assignment");
+    assert_eq(1.0 + await d(9) == 4.5, 1, "a right operand");
+    assert_eq(await d(9) - await halve(5.0) == 1.0, 1, "both operands");
+    assert_eq(await s(9) == 2.5, 1, "a comparison, f32");
+    var fu = d(2); assert_eq(is_address(fu), 1, "a kept Future is an address");
+    a = await fu; assert_eq(a == 3.5, 1, "awaited");
+    assert_eq(await fu + 1.0 == 4.5, 1, "awaited again, an operand");
+    var fs = s(2); var fi: i64 = d(2); b = await fs; a = await fi;
+    assert_eq(a == 3.5 && b == 2.5, 1, "f32, and var fu: i64");
+    var g = fncall1(&d, 1); a = await g; assert_eq(a == 3.5, 1, "fncall1(&f, ..)");
+    var c = |x| d(x); var cf = callptr(c, 1);
+    a = await cf; assert_eq(a == 3.5, 1, "a closure that hands the Future back");
+    a = await below(1); assert_eq(a == 6.5, 1, "a fn defined before its caller");
+    test_group("in a coroutine: what a body hands back");
+    ends = 0;
+    a = await c_ret(1.5); assert_eq(a == 3.25, 1, "over a suspension");
+    b = await c_ret32(1.5); assert_eq(b == 3.0, 1, "the same, f32");
+    a = await c_defer(1.5); assert_eq(a == 2.5, 1, "behind a defer, over two suspensions");
+    assert_eq(ends, 1, "... which ran once");
+    assert_eq(await c_if(1) + await c_if(0) == 4.0, 1, "an `if` value");
+    assert_eq(await c_ifawait(1) == 3.5, 1, "an `if` value that awaits");
+    assert_eq(await c_ifawait(0) == 2.25, 1, "... in its other arm, a coroutine");
+    assert_eq(await c_return_await(1) == 3.5, 1, "return await");
+    assert_eq(await c_nested(1) == 5.25, 1, "the sum of two coroutines");
+    assert_eq(await c_end(1) == 0.0, 1, "an end without a return");
+    assert_eq(await c_end32(1) == 0.0, 1, "the same, f32");
+    assert_eq(await c_bare(1) == 0.0, 1, "a bare return");
+    assert_eq(await c_end(3) == 7.5, 1, "... and its return");
+    assert_eq(await c_loop(2) == 7.0, 1, "a loop that awaits");
+    assert_eq(await c_loop(9) == 10.5, 1, "... left by its return");
+    return 0;
+}
+fn coroutines(): i64 {
+    var rt = async_new();
+    async_spawn_future(rt, suite());
+    async_run(rt);
+    test_group("a coroutine that is forced by hand, and spawned");
+    var f = c_ret(1.5);
+    future_force(f); assert_eq(future_pending(f), 1, "it waits at its await");
+    var a: f64 = future_force(f); assert_eq(a == 3.25, 1, "its value at the second force");
+    a = future_force(f); assert_eq(a == 3.25, 1, "and at each one after it");
+    var t0 = async_spawn_future(rt, c_ret(2.0)); var t1 = async_spawn_future(rt, c_ret32(2.0));
+    async_run(rt);
+    a = task_join(rt, t0); var b: f32 = task_join(rt, t1);
+    assert_eq(a == 4.25 && b == 4.0, 1, "spawned: f64 and f32");
+    return 0;
+}
+#endif
+
+fn main(): i64 {
+    alloc_init();
+    roads();
+    bodies();
+    #ifndef CYRIUS_TARGET_CX
+    coroutines();
+    #endif
+    var r = assert_summary();
+    return r;
+}
+var e = main();
+syscall(60, e);

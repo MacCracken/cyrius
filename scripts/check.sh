@@ -1754,6 +1754,10 @@ _chk_gate "$ROOT/tests/gates/frontend/coroutine_midbody_suspend.sh"
 # name, which PE compiles.
 # Its mutants are its `# mutant:` lines.
 _chk_gate "$ROOT/tests/gates/codegen/coroutine_vector_operands.sh"
+# 6.8.7 — an `async fn` declared `: f64` / `: f32` gives its float: on x86_64 its caller took the Future's address out of
+# xmm0, where nothing had put it, and `await` was 0.0 or a crash. Every road to a call and every kind of return, plain
+# and in a coroutine, on every target this box can run and in five modes. Its mutants are its `# mutant:` lines.
+_chk_gate "$ROOT/tests/gates/codegen/async_float_values.sh"
 # 6.7.11 (returns) — an `async fn` returning several values (declared `: (T1, T2[, T3])`, or
 # `return (a, b)` / `ret2` in its body) is refused by name: a Future carries one i64, and the second
 # value was dropped (`rethi()` after a memoised force read a stale register). Mutation ledger in
