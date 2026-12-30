@@ -176,7 +176,8 @@ p.x = 42;                         # field assignment
 Methods live in `impl` blocks, and a `trait` names methods that a type must have.
 
 **Declarations come first.** A `struct`, `enum`, `trait` or `impl`, and an `include` of a file that holds one, has to stand
-above the first statement that is outside every function. The compiler refuses a later one and names the line.
+above the first statement that is outside every function (a `var` does not count as one). The compiler refuses a later
+one and names the line.
 
 ```
 struct Point { x; y; }
