@@ -47,7 +47,7 @@
 #
 # Mutants: tests/data/mutants/operands.txt and here:
 # mutant: right_side_on_the_stack src/backend/x86/opnd.cyr _rx_pop "if (p < 0 || cp != _last_emovca_cp) { return 0; }" => "return 0;" -> "P sub"
-# mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "P store"
+# mutant: left_side_on_the_stack src/backend/x86/opnd.cyr _rx_popc "if (p < 0) { return 0; }" => "return 0;" -> "A elem8"
 # mutant: operand_loaded_first src/backend/x86/opnd.cyr _rx_op "if (hi != _rx_end) { return 0; }" => "return 0;" -> "M sub"
 # mutant: picker_knows_two_moves src/backend/x86/decode.cyr _ra_ref "    if (o == 0x8B) { return 3; }\n" => "    if (o == 0x8B) { if (m == 0x85) { return 3; } }\n    if (o != 0x89) { return 0; }\n" -> "R "
 # mutant: sum_made_first src/backend/x86/opnd.cyr _ea_take "if (c != _ea_end) { return 0; }" => "return 0;" -> "A at16"
@@ -62,7 +62,7 @@
 # mutant: first_argument_copied src/backend/x86/opnd.cyr _ag_fold "if (j == 0 && lo > 0) {" => "if (j == 9 && lo > 0) {" -> "N slots"
 # mutant: picker_knows_two_registers src/backend/x86/decode.cyr _ra_ref "    if ((m & 0xC7) != 0x85) { return 0; }" => "    if ((m & 0xF7) != 0x85) { return 0; }" -> "R calls"
 # mutant: address_on_the_stack src/backend/x86/opnd.cyr _rx_park "    if (p < 0 || p == c) { return 0; }" => "    return 0;" -> "S isum"
-# mutant: address_copied_back src/backend/x86/opnd.cyr _rx_store "c != _pk_end" => "c != 0 - 1" -> "S isum"
+# mutant: address_copied_back src/backend/x86/opnd.cyr _rx_store "if (c == _pk_end) {" => "if (c == 0 - 1) {" -> "S isum"
 # mutant: element_through_rax src/backend/x86/float.cyr _fm_at "    if (c != _ml_end) { return 0 - 1; }" => "    return 0 - 1;" -> "L fmul"
 # mutant: result_through_rax src/backend/x86/opnd.cyr _rx_store "if (e == _fx_cp) {" => "if (e == 0 - 1) {" -> "L fset"
 # mutant: left_element_through_rax src/backend/x86/float.cyr _fx_left_m "if (_rx_fresh(S, p) == 0) { return 0; }" => "return 0;" -> "L fmul"

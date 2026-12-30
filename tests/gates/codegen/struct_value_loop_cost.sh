@@ -37,7 +37,8 @@
 # first-word load and `_sc_post`'s (4, dead in the call path too). A straight-line fn now pays for a struct word in a
 # callee-saved register what it pays for a local there (a save and a restore: `iadd` 24 -> 28, its locals' twin 28;
 # `opair` 38 -> 46, its four words). 6.8.7: the x86 ceilings are lower, for an operator reads its right side where it lies and a
-# load takes its own address (x86/opnd.cyr): the f64 loop 78 -> 65 a pair, the operator loop 96 -> 77.
+# load takes its own address (x86/opnd.cyr), and a call's arguments and a float element need no way round: the f64 loop 78 -> 58
+# a pair, the operator loop 96 -> 67.
 # riscv64 has no row: no local lives in a register there and a field's address and its load or store are not folded, so
 # there is no count to hold.
 #
@@ -70,6 +71,8 @@
 #   (9) (6.8.0, B4) operators and methods replayed: x86 instruction ceilings with no call and no lea for an operator on
 #       local operands (a struct and a word result, a pair) and through pointers, one lea (the receiver's address, which
 #       goes unused) for a method reading a by-value `self` in place and one returning 24 bytes; aarch64 ceilings.
+#       6.8.7: `mmix` reads two of three fields through a pointer: a `self` that is copied costs it 5 more. `mlen` tells
+#       that no longer, for the copy's fields may have float registers and the frame's may not.
 #  (10) (6.8.0, B6) x86: a struct local of i64 words and one of f64 words, whose addresses never escape, hold their
 #       words in registers through a loop (no frame reference in it); one whose address is taken (`&a`), one passed by
 #       value to a call and one received as a 16-byte pair (rdx) keep theirs in the frame; the probe's value.
@@ -129,7 +132,7 @@
 # mutant: op_rhs_copied src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (TOKTYP(S, rb) != 2) { return 0 - 1; }" => "    return 0 - 1;" -> "(3) opinl"
 # mutant: op_lhs_calm src/frontend/parse/fn/inline.cyr _ilsp_plan_op "    if (_ilsp_calm(S, rb, e) == 1) { m = m | _ilsp_one(S, fi, rec, 0, q0); }" => "    m = m | _ilsp_one(S, fi, rec, 0, q0);" -> "(5) default inline_struct_values"
 # mutant: op_term_rhs src/frontend/parse/fn/inline.cyr _ilsp_chain_end "    if (_op_opd_cont(S, rb, TOKTYP(S, j)) == 1) { return 0 - 1; }\n" => "" -> "(5) default: tests/tcyr/crossos/inline_struct_values.tcyr does not compile"
-# mutant: self_copied src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (p0 == 1) { if (load64(_ilsp_q(sp, 0) + 40) > 0) { s0 = 1; } }" => "" -> "(9) mlen"
+# mutant: self_copied src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (p0 == 1) { if (load64(_ilsp_q(sp, 0) + 40) > 0) { s0 = 1; } }" => "" -> "(9) mmix"
 # mutant: self_calm src/frontend/parse/fn/inline.cyr _ilsp_plan "    if (s0 == 1) { if (calm == 1) { m = m | _ilsp_one(S, fi, rec, 0, _ilsp_q(sp, 0)); } }" => "    if (s0 == 1) { m = m | _ilsp_one(S, fi, rec, 0, _ilsp_q(sp, 0)); }" -> "(5) default inline_struct_values"
 # The aggregate bar (B6): re-imposed on every aggregate (3, 10); a span not tainted by the flags it is judged on (the
 # float class's: a word reached through `&a` given a register, 5); the spans a replay's window registered ignored (the
@@ -328,11 +331,11 @@ while read -r l ceil; do
     if [ "$n" -gt 0 ] && [ "$n" -le "$ceil" ]; then ok "(3) $l: $n instructions a pair"
     else bad "(3) $l: $n instructions a pair (want 1..$ceil)"; fi
 done <<'WANT'
-f64 65
-fields 71
-values 137
-named 74
-opinl 77
+f64 58
+fields 61
+values 124
+named 64
+opinl 67
 WANT
 # 6.8.0 (B6): the issue's acceptance — the struct-value loop (its operator and len2 marked, a2) at most 1.25x the f64 one
 if [ "$N_f64" -gt 0 ] && [ "$N_opinl" -gt 0 ] && awk -v a="$N_opinl" -v b="$N_f64" 'BEGIN { exit !(a * 100 <= b * 125) }'; then
@@ -359,6 +362,8 @@ impl V3 {
     #inline
     fn len2(self: V3): f64 { return self.x * self.x + self.y * self.y + self.z * self.z; }
     #inline
+    fn mix(self: V3, k: f64): f64 { return self.x * k - self.z; }
+    #inline
     fn neg(self: V3): V3 { var r: V3; r.x = 0.0 - self.x; r.y = 0.0 - self.y; r.z = 0.0 - self.z; return r; }
 }
 fn osub(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var b: V3; b.x = 1.0; b.y = 2.0; b.z = 3.0; var d: V3 = a - b; return d.y; }
@@ -366,12 +371,13 @@ fn optr(p: *H, q: *H): f64 { var d: V3 = p.v - q.v; return d.z; }
 fn odot(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var b: V3; b.x = 1.0; b.y = 2.0; b.z = 3.0; return a * b; }
 fn opair(k: i64): i64 { var a: P2; a.a = k; a.b = 2; var b: P2; b.a = 3; b.b = 4; var c: P2 = a + b; return c.a * 10 + c.b; }
 fn mlen(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; return a.len2(); }
+fn mmix(p: *H, k: f64): f64 { return p.v.mix(k); }
 fn mneg(h: f64): f64 { var a: V3; a.x = h; a.y = h; a.z = h; var n: V3 = a.neg(); return n.z; }
 fn after(): i64 { return 0; }
 fn main(): i64 {
     var w: H; w.k = 1; w.v.x = 1.0; w.v.y = 2.0; w.v.z = 3.0;
     var u: H; u.k = 2; u.v.x = 0.5; u.v.y = 0.5; u.v.z = 1.0;
-    var s: f64 = osub(2.0) + optr(&w, &u) + odot(1.0) + mlen(1.0) + mneg(2.0);
+    var s: f64 = osub(2.0) + optr(&w, &u) + odot(1.0) + mlen(1.0) + mneg(2.0) + mmix(&w, 2.0) + 1.0;
     return f64_to(s) + opair(5);
 }
 syscall(60, main());
@@ -393,10 +399,11 @@ if CYRIUS_SYMS="$T/opsh.syms" "$T/cc" < "$T/opsh.cyr" > "$T/opsh" 2> "$T/opsh.er
         else bad "(9) $f: $n instructions (want 1..$ceil), $l lea (want $leas), $c call (want 0)"; fi
     done <<'WANT'
 osub 32 0
-optr 40 0
+optr 31 0
 odot 28 0
 opair 37 0
 mlen 34 1
+mmix 23 0
 mneg 38 1
 WANT
     chmod +x "$T/opsh"
@@ -675,11 +682,11 @@ if CYRIUS_SYMS="$T/ips.syms" "$T/cc" < "$T/ips.cyr" > "$T/ips" 2> "$T/ips.err" &
     done <<'WANT'
 ploc 21
 pfld 23
-pptr 19
-pgptr 21
-pglob1 18
-pglob 29
-pmany 34
+pptr 14
+pgptr 13
+pglob1 13
+pglob 26
+pmany 31
 WANT
     chmod +x "$T/ips"
     rc=0; timeout 20 "$T/ips" || rc=$?

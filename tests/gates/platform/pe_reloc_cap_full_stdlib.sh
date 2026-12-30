@@ -30,10 +30,11 @@
 # in hex or in decimal (an address computed some other way is not seen).
 # And a fold absent from lib/ was a note, with the axis green. CHANGELOG [6.7.22]
 #
-# MUTATION (programs/dev/mutate.cyr runs these): the old 8,192 cap; the table back in the fixed window, its
+# MUTATION (programs/dev/mutate.cyr runs these): a cap of 4,096 (the old one, 8,192, would do for the largest fold since
+# 6.8.7: about 6,580 relocations, for a global's load and store take none); the table back in the fixed window, its
 # address in hex, then in decimal; the heap map calling the window live; a function-table ceiling the Linux
 # build needs more than.
-# mutant: cap_8192 src/backend/pe/emit.cyr - "var _PE_RELOC_CAP        = 65536;" => "var _PE_RELOC_CAP        = 8192;" -> "axis 1 [mabda]: PE build hit the base-relocation ceiling"
+# mutant: cap_4096 src/backend/pe/emit.cyr - "var _PE_RELOC_CAP        = 65536;" => "var _PE_RELOC_CAP        = 4096;" -> "axis 1 [mabda]: PE build hit the base-relocation ceiling"
 # mutant: window_back src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 0x1DC000;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
 # mutant: window_decimal src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 1949696;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
 # mutant: map_live src/main.cyr - "#   0x1DC000  (FREED v6.5.26" => "#   0x1DC000  (v6.5.26" -> "axis 4: heap map still describes 0x1DC000"

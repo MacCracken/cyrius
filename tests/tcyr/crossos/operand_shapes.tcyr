@@ -171,6 +171,7 @@ fn stores(x, y): i64 {
     u[5] = u[y & 3] + x;
     t[2] = gg; store64(p + 24, gn); t[(x & 1) + 4] = ga[y & 7]; store32(&u + 8, ga[2] - gg);
     t[0] += x; t[y & 3] -= 70000; u[1] ^= y;
+    store64(p + 40, fg.n); t[4] = fg.k;   # a field of a global: its address is made in a register of its own
     var h = 0;
     for i in 0..6 { h = h * 31 + t[i]; h = h * 31 + u[i]; }
     return h;
@@ -187,6 +188,7 @@ fn stores_o(x, y): i64 {
     u[o(5)] = o(o(u[o(y & 3)]) + o(x));
     t[2] = o(77); t[3] = o(-5); t[o(x & 1) + 4] = o(o(y & 7) + 1); u[2] = o(3) - o(77);
     t[0] = o(o(t[0]) + o(x)); t[o(y & 3)] = o(o(t[o(y & 3)]) - o(70000)); u[1] = o(o(u[1]) ^ o(y));
+    t[5] = o(fg.n); t[4] = o(fg.k);
     var h = 0;
     for i in 0..6 { h = o(h) * o(31) + o(t[i]); h = o(h) * o(31) + o(u[i]); }
     return h;

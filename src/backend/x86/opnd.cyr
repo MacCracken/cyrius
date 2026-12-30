@@ -173,6 +173,7 @@ fn _rx_ren(S, p, e, r): i64 {
     var q = p;
     while (q < e) {
         var n = _rx_ins(S, q);
+        if (n == 0) { return e; }                                     # a chain has none; never a loop without an end
         var b = _codebuf_base + q;
         _rx_l = q;
         if (_rx_g == 0) { store8(b + _rx_m, load8(b + _rx_m) + _rx_b + (_rx_a - _rx_b) * r); }
