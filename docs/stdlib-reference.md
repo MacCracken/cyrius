@@ -198,7 +198,7 @@ guide's [*Slices*](guides/cyrius-guide.md#slices).
 | `_slice_idx_get_W(&s, i)` | width 1/2/4/8/16 | Bounds-checked sized load, zero-extended, for a slice reached through its address |
 | `_slice_idx_addr(&s, i, w)` | any width | Bounds-checked element address, the same way |
 | `slice_unchecked_get_W(&s, i)` | width 1/2/4/8/16 | Same as above, no bounds check |
-| `sys_read_slice` | `sys_read_slice(fd, &s) → n/-errno` | `sys_read` taking a slice ; -22 for a negative length (6.8.3). On Windows a slice of 4 GiB or more reads at most 1 GiB a call |
+| `sys_read_slice` | `sys_read_slice(fd, &s) → n/-errno` | `sys_read` taking a slice; -22 for a negative length (6.8.3). On Windows a slice of 4 GiB or more reads at most 1 GiB a call |
 | `slice_copy_bytes` | `slice_copy_bytes(&dst, &src) → n` | `memcpy` with the shorter length as its limit; 0 and nothing copied for a negative length (6.8.3) |
 | `slice_eq_bytes` | `slice_eq_bytes(&a, &b) → 0/1` | Content equality, two lengths that differ are unequal, and so is a negative length (6.8.3) |
 
@@ -293,7 +293,7 @@ Paths are C strings, and a failure is a negative errno.
 | `file_lock` / `file_unlock` | `(fd) → 0/-errno` | Exclusive lock / release: it waits while another has it (an agnos kernel before 1.57.7 answers -1 at once). On agnos the lock is the process's, not the handle's |
 | `file_trylock` | `file_trylock(fd) → 0/-errno` | Non-blocking exclusive lock: -11 when another holder has it (Linux and Windows; Darwin -35, agnos -1) |
 | `file_lock_shared` | `file_lock_shared(fd) → 0/-errno` | Shared (read) lock |
-| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock, in an `O_APPEND` open: the kernel puts each write at the end of the file . On an agnos kernel before 1.58.0 the file is sought to its end under the lock; a FAT or exFAT file there has no lock, so only one process may append to it at a time, and FAT takes up to 4096 bytes, then -27 |
+| `file_append_locked` | `file_append_locked(path, buf, len) → n/-errno` | Append under an exclusive lock, in an `O_APPEND` open: the kernel puts each write at the end of the file. On an agnos kernel before 1.58.0 the file is sought to its end under the lock; a FAT or exFAT file there has no lock, so only one process may append to it at a time, and FAT takes up to 4096 bytes, then -27 |
 
 **`Result`-returning forms:** each `*_r` answers `Result<T, IoError>`. The variants of `IoError` are
 `IoNotFound` (ENOENT), `IoAccessDenied` (EACCES), `IoBadFd` (EBADF), `IoFailed` (EIO) and `IoOther` (every other).
@@ -724,7 +724,7 @@ Includes: syscalls, alloc, string, result, io, slice, chrono, tls_hostid.
 | `sock_send_all` | `sock_send_all(fd, buf, len) → len/-errno` | Send all of `len`, in as many calls as it takes. After a failure an unknown part of it is out, so the connection cannot carry frames any more |
 | `sock_sendto` / `sock_sendto6` / `sock_sendto6_scoped` | `(fd, buf, len, addr, port)` · `(fd, buf, len, addr16, port)` · `(fd, buf, len, addr16, port, scope) → n/-errno` | Send ONE datagram to an address, on a socket that need not be connected; a `udp_socket` that was never bound gets a port at its first send (6.7.21). `addr16` points to the 16-byte IPv6 address (an AF_INET6 socket); `_scoped` adds the index of the interface a link-local peer or multicast group is on (6.7.22). Answers all of `len` — a datagram is never split — or a negative errno: `-EMSGSIZE` (Linux 90, Darwin 40, Windows 10040, `_NET_EMSGSIZE`) for one the socket cannot carry; `-EAGAIN` for a full non-blocking socket or an expired send timeout. It never raises SIGPIPE and allocates nothing. -38 on agnos (no datagram socket) and cx; on Windows call this and not the raw `sys_sendto`, which is -38 there |
 | `sock_close` / `sock_shutdown` | `(fd, [how]) → 0/-errno` | Close / shut down one or both directions; a plain number, not a `Result` |
-| `net_parse_ipv4` | `net_parse_ipv4(s) → addr \| -1` | Strict dotted-quad literal → packed network-byte-order address . Leading zeros are refused (6.6.9) |
+| `net_parse_ipv4` | `net_parse_ipv4(s) → addr \| -1` | Strict dotted-quad literal → packed network-byte-order address. Leading zeros are refused (6.6.9) |
 | `net_parse_ipv6` | `net_parse_ipv6(text, out16) → 0 \| -1` | Strict RFC 4291 §2.2 literal (`2001:db8::1`, `::ffff:1.2.3.4`) → the 16 network-order bytes at `out16`, written only on success. Brackets and a zone (`%eth0`) are refused. The parser the TLS host check uses (6.7.22) |
 | `sockaddr_in6` / `sockaddr_in6_scoped` | `(addr16, port)` · `(addr16, port, scope) → ptr \| 0` | A 28-byte `sockaddr_in6` in the target's layout, from the heap; 0 when the allocation is refused. `scope` (6.7.22) is the index of the interface a link-local address is on (0: none); one that is not a 32-bit unsigned value, `net_if_index`'s -1 included, gives 0 |
 | `net_if_index` | `net_if_index(name) → 1..4294967295 \| -1` | The index of the interface a zone names: by name on Linux and macOS, else a decimal index (not looked up) on every target. Windows and agnos: a name is -1 (6.7.22) |
@@ -959,7 +959,7 @@ and command words are defined on every target: `FSOPEN_CLOEXEC`, `FSMOUNT_CLOEXE
 |----------|-----------|-------------|
 | `sys_chan_endow` | `sys_chan_endow(fd) → child_fd / -CH_E_*` | Arm a channel endpoint for placement into the next `sys_spawn_path*` child. ⚠ The return is an **fd**, not a status — the parent must announce it to the child itself (canonically `AGNOS_CHAN=<fd>` in the env blob) |
 | `sys_spawn_path_env` | `sys_spawn_path_env(path, len, env, envlen) → pid` | `sys_spawn_path` (non-blocking from-disk spawn, returns the pid immediately) with a per-process env blob (packed `KEY=VALUE\0…`, ≤1024 B, ≤16 entries). ⛔ The kernel treats a mis-shaped `env`/`envlen` as *fall back to the default environment*, **never** as an error — a bad call degrades silently, so check what you pass |
-| `sys_spawn_argv` | `sys_spawn_argv(blob, len, env, envlen, flags) → pid / -SPAWN_E_*` | (6.6.7, agnos 1.57.6) Spawn with a REAL argv: `blob` is `argv0\0argv1\0…` (argv[0] is the path; arguments may contain spaces), `flags` 0 or `SPAWN_F_CLEANFD` (the child gets only 0/1/2 + redirects + the endowment). ⛔ len/flags are range-checked here: #43 packs them into one register, so an oversized len would silently set flag bits |
+| `sys_spawn_argv` | `sys_spawn_argv(blob, len, env, envlen, flags) → pid / -SPAWN_E_*` | (6.6.7, agnos 1.57.6) Spawn with a REAL argv: `blob` is `argv0\0argv1\0…` (argv[0] is the path; arguments may contain spaces), `flags` 0 or `SPAWN_F_CLEANFD` (the child gets only 0/1/2 + redirects + the endowment). ⛔ len/flags are checked before the call: the kernel takes them in one word |
 | `sys_exec_redirect_add` / `sys_exec_redirect_clear` | `(src_fd, dst_fd) → 0/-1` · `() → 0` | (6.6.7) Add a pair to (or empty) the caller's one-shot redirect set; `sys_exec_redirect(1, w)` + `sys_exec_redirect_add(2, 1)` is `2>&1`. An fd outside [0, 32) is refused |
 | `sys_chan_endow_stdio` / `sys_chan_endow_disarm` | `(fd) → child_fd` · `() → 0` | (6.6.7) Arm the channel to become the child's fds 0, 1 and 2 / take an armed one back. `sys_chan_endow(-1)` is refused (-5) |
 | `sys_chan_winsz_set` | `sys_chan_winsz_set(fd, cols, rows, xpix, ypix) → 0/-CH_E_*` | (6.7.22, agnos 1.57.17) The emulator's end sizes the terminal it endowed, or is about to; pixels 0 = unknown. A field outside 0..65535 is -6 before the kernel call (the four share one word), cols or rows 0 the kernel's -6. A changed size raises SIGWINCH in the terminal's watchers |
@@ -972,7 +972,7 @@ and command words are defined on every target: `FSOPEN_CLOEXEC`, `FSMOUNT_CLOEXE
 | `sys_spawn_limits` | `sys_spawn_limits(mem_pages, cpu_ms) → 0/-1` | (6.6.7) Limits for the next child, in 4 KiB pages and milliseconds of CPU time; 0: none. `(0, 0)` takes an earlier call back |
 | `sys_sock_peer` | `sys_sock_peer(conn_id) → word/-1` | (6.6.7) The far address of a connection: `(ip << 16) \| port` |
 | `sys_sched_yield_to` | `sys_sched_yield_to(pid) → 0/-1` | (6.6.7) Give the CPU to a child or the parent, by its pid |
-| `sys_read_nb` / `sys_write_nb` | `(fd, buf, n)` | (6.6.7) A read / write that does not wait: read → -2 "nothing yet", write → 0 when a full pipe takes nothing. `sys_read` / `sys_write` BLOCK on pipes and channels (agnos 1.57.8 / 1.57.9). A socket is -1: receive with `sys_sock_recv` |
+| `sys_read_nb` / `sys_write_nb` | `(fd, buf, count)` | (6.6.7) A read / write that does not wait: read → -2 "nothing yet", write → 0 when a full pipe takes nothing. `sys_read` / `sys_write` BLOCK on pipes and channels (agnos 1.57.8 / 1.57.9). A socket is -1: receive with `sys_sock_recv` |
 | `sys_getcwd` | `sys_getcwd(buf, size) → n/-1/-38` | (6.7.22, agnos 1.57.18) The working directory and its NUL into `buf`; the length does NOT count the NUL (Linux's getcwd(2) counts it). -1 when it does not fit, with nothing written; -38 on an older kernel. `sys_chdir` answers 0 / -1 there, and -38 on an older kernel |
 | `sys_open_mode` | `sys_open_mode(name, namelen, flags, mode) → fd/-1` | (6.7.22, agnos 1.57.18) `sys_open` whose create stores `mode` (0..07777) as given; agnos has no umask. A mode outside that range is -1 with nothing created. FAT / exFAT and an older kernel ignore the mode. `file_open` takes it on every target |
 | `sys_epoll_set` | `sys_epoll_set(epfd, target, events) → 0/-1` | (6.7.22, agnos 1.57.17) Watch `target` for `events` (`EPOLLIN`, `EPOLLOUT`, `EPOLLRDHUP`; `EPOLLERR` / `EPOLLHUP` always come), replacing its watch; 0 events deletes it. `target` is a signalfd, timerfd, kernel-socket, (1.57.18) channel or (1.58.0) pipe fd, `EP_TCP \| id` for a TCP conn or listener the caller owns, or `EP_KEYS` (agnos 1.58.0) for the keys: `EPOLLIN` when `sys_kbscan` would return a scancode. -1: not watchable. `sys_epoll_ctl(epfd, op, fd)` keeps agnos's own ops, 1 (watch for input) and 2 (clear ALL, not Linux's DEL) |
@@ -1284,7 +1284,7 @@ the cell records the hold. Not recursive: a thread that locks a mutex it holds w
 |----------|-----------|-------------|
 | `mutex_new` | `mutex_new() → ptr` | Create mutex (8-byte cell = `MUTEX_SIZE`, 0=unlocked) |
 | `mutex_lock` | `mutex_lock(m) → 0` | Acquire (blocking; acquire barrier). Uncontended = one CAS, no syscall |
-| `mutex_trylock` | `mutex_trylock(m) → 1/0` | Acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held (6.7.21). One CAS, never a syscall.  |
+| `mutex_trylock` | `mutex_trylock(m) → 1/0` | Acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held (6.7.21). One CAS, never a syscall. |
 | `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | Acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first (6.7.21). A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. On cx and an agnos kernel before 1.58.0 the answer is `mutex_trylock`'s, at once: no other thread could release it meanwhile |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release (release barrier). Syscalls **only** when the cell says a waiter may be parked |
 
@@ -2036,7 +2036,7 @@ TLS for a client and a server, over one of two backends: cyrius's own stack in `
 | `tls_connect_with_ctx_hook` | `tls_connect_with_ctx_hook(sock, host, hook_fp, hook_ctx) → ctx/0` | The same with a function `hook_fp(hook_ctx, handle)` that sets ALPN, verification or roots before the handshake |
 | `tls_connect_alloc_in` | `tls_connect_alloc_in(a, sock, host, hook_fp, hook_ctx) → ctx/0` | The first half of a connect, the handshake left for `tls_connect_complete(ctx)`, with all its memory from Allocator `a` (an `arena_allocator`), so that `tls_close` and `reset_via(a)` give a connection back (6.6.13). `a` = 0 is `tls_connect_alloc`; libssl ignores `a` |
 | `tls_set_deadline` | `tls_set_deadline(ctx, abs_ns) → 0/err` | Bound the handshake and every later `tls_read`/`tls_write` by an absolute `clock_now_ns()` deadline (0 clears): set it between `tls_connect_alloc` and `tls_connect_complete`; past it, reads/writes return `TLS_ERR_TIMEOUT` (-22) and `*_complete` 0 (6.6.13) |
-| `tls_set_idle_timeout` | `tls_set_idle_timeout(ctx, ms) → 0/err` | An inactivity timeout beside the deadline, or alone: the handshake or a `tls_read` / `tls_write` that waits `ms` milliseconds with no byte moving ends `TLS_ERR_TIMEOUT` (-22; `*_complete` 0). It starts again whenever bytes move, so a slow live transfer goes on; 0 clears it. A write counts the bytes that leave the send queue, so a peer that keeps reading is never cut for a full buffer, and a silent one ends it within two timeouts (6.7.22; 6.8.1) |
+| `tls_set_idle_timeout` | `tls_set_idle_timeout(ctx, ms) → 0/err` | An inactivity timeout beside the deadline, or alone: the handshake or a `tls_read` / `tls_write` that waits `ms` milliseconds with no byte moving ends `TLS_ERR_TIMEOUT` (-22; `*_complete` 0). It starts again whenever bytes move, so a slow live transfer goes on; 0 clears it. A write counts the bytes that leave the send queue, so a peer that keeps reading is never cut for a full buffer, and a silent one ends it within two timeouts (6.7.22) |
 | `tls_pending` | `tls_pending(ctx) → bytes/err` | Plaintext already held, which the next `tls_read` returns without touching the socket; 0 when none is (wait for the socket first, or return the connection to a pool) and on a failed connection. Bytes still in the socket's queue are not counted. (6.7.22) |
 | `tls_write` | `tls_write(ctx, buf, len) → n/TLS_ERR_*` | Write plaintext through TLS: `len` on success (on libssl past 1 GiB it may be fewer), 0 only for `len == 0`, else a negative `TLS_ERR_*` (-1 for ctx 0; a negative `len` is `TLS_ERR_INVALID_PARAM` and leaves the connection as it was). The socket's own send timeout (`sock_set_send_timeout`) is `TLS_ERR_TIMEOUT` too (6.7.21) |
 | `tls_read` | `tls_read(ctx, buf, maxlen) → n/0/TLS_ERR_*` | Read plaintext from TLS: bytes, 0 at the peer's close_notify (sticky), or a negative `TLS_ERR_*` (-1 for ctx 0; `maxlen <= 0` is `TLS_ERR_INVALID_PARAM` and leaves the connection as it was). The socket's own receive timeout (`sock_set_recv_timeout`) is `TLS_ERR_TIMEOUT` too (6.7.21) |
@@ -2061,7 +2061,7 @@ An alert that a peer sent before it reset the connection is the answer of a writ
 | `tls_native_available` | `tls_native_available() → 1` | Always 1 |
 | `tls_native_new_client` | `tls_native_new_client(host, host_len) → ctx/0` | Client context (SNI + hostname verification) |
 | `tls_native_new_client_in` | `tls_native_new_client_in(a, host, host_len) → ctx/0` | Client context with all its memory from Allocator `a` (an `arena_allocator`; 0 = the global heap), given back with `reset_via(a)` (6.6.13) |
-| `tls_native_new_server` | `tls_native_new_server(cert_chain, cert_len, key, key_len) → ctx/0` | Server context (cert chain + private key) |
+| `tls_native_new_server` | `tls_native_new_server(cert_chain, cert_len, key, key_len) → ctx/0` | Server context: one certificate (DER) and its private key. ⚠ Only that certificate is sent, no intermediate |
 | `tls_native_connect` | `tls_native_connect(ctx, sock_fd) → TLS_OK/err` | The client's handshake, TLS 1.3 unless `tls_native_set_version_range` says 1.2 |
 | `tls_native_connect_12` | `tls_native_connect_12(ctx, sock_fd) → TLS_OK/err` | The client's TLS 1.2 handshake |
 | `tls_native_accept` | `tls_native_accept(ctx, sock_fd) → TLS_OK/err` | The server's handshake, TLS 1.3 or 1.2 as the client asks. A ClientHello may come in several records (6.8.3), so set a deadline for a peer that stops inside one |
@@ -2075,7 +2075,7 @@ An alert that a peer sent before it reset the connection is the answer of a writ
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `tls_native_set_alpn` | `tls_native_set_alpn(ctx, protos, protos_len) → TLS_OK/err` | The ALPN list to offer, each name with its length in front. A server that answers with a name not on it is refused |
-| `tls_native_set_verify` | `tls_native_set_verify(ctx, mode) → TLS_OK/err` | Peer-verification mode (`TLS_VERIFY_NONE`/`PEER`) |
+| `tls_native_set_verify` | `tls_native_set_verify(ctx, mode) → TLS_OK/err` | Peer-verification mode (`TLS_VERIFY_NONE` / `_PEER` / `_FAIL_IF_NO_PEER_CERT`) |
 | `tls_native_set_ca_bundle` | `tls_native_set_ca_bundle(ctx, pem_bundle, bundle_len, is_der) → TLS_OK/err` | Install a custom CA bundle (PEM or DER) |
 | `tls_native_set_ca_system` | `tls_native_set_ca_system(ctx) → TLS_OK/err` | Trust the system's roots, read once per process and shared |
 | `tls_native_ca_skipped` | `tls_native_ca_skipped(ctx) → count/err` | Certificate blocks the last trust-root install could not use (6.6.13); 0 before any install |
@@ -2106,7 +2106,7 @@ name or handshake signature is one WARN line in sakshi's log with its reason, a 
 clock, memory) is an ERROR. A private key that does not belong to the certificate beside it is a WARN too. The libssl backend logs
 nothing.
 
-**Record layer.** These and the tables after them are the parts the handshake is made of, for a program that drives one itself.**
+**Record layer.** This table and those after it are the parts the handshake is made of, for a program that drives one itself.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -2224,7 +2224,7 @@ nothing.
 | `tls_native_server_recv_client_certverify` | `tls_native_server_recv_client_certverify(ctx, msg, msg_len) → TLS_OK/err` | Verify CertificateVerify signature (P-256, P-384, Ed25519) |
 | `tls_native_server_recv_client_finished` | `tls_native_server_recv_client_finished(ctx, msg, msg_len) → TLS_OK/err` | Verify client Finished constant-time, transition to CONNECTED |
 | `tls_native_server_derive_master` | `tls_native_server_derive_master(ctx) → TLS_OK/err` | Derive the application-traffic, exporter and resumption secrets, after the client's Finished |
-| `tls_native_server_install_handshake_keys` | `tls_native_server_install_handshake_keys(ctx) → TLS_OK/err` | Install derived server/client hs-traffic keys  |
+| `tls_native_server_install_handshake_keys` | `tls_native_server_install_handshake_keys(ctx) → TLS_OK/err` | Install derived server/client hs-traffic keys |
 | `tls_native_server_seal_handshake` | `tls_native_server_seal_handshake(ctx, inner, inner_len, out, out_max) → len/err` | Encrypt server handshake message with handshake key |
 | `tls_native_server_open_handshake` | `tls_native_server_open_handshake(ctx, record, record_len, out, out_max, out_ct) → len/err` | Decrypt client handshake flight with handshake key |
 | `tls_native_server_open_ticket` | `tls_native_server_open_ticket(ctx, blob, blob_len, out) → len/-1` | Decrypt session ticket, recover resumption secret |
