@@ -202,9 +202,10 @@ table.
 
 ## Accept
 
-`creds` is a pointer to four words, `[cert, cert_len, key, key_len]`: one DER certificate and its private key. The key
-is DER; native also takes PEM (PKCS#8 or SEC1) of Ed25519, P-256 and P-384. libssl takes DER of any kind OpenSSL knows.
-The buffers are read until the handshake is over: keep them until `tls_accept_complete` has answered.
+`creds` is a pointer to four words, `[cert, cert_len, key, key_len]`: one DER certificate and its private key. **Only that
+certificate is sent, no intermediate**, so a client needs its issuer among its own roots. The key is DER; native also
+takes PEM (PKCS#8 or SEC1) of Ed25519, P-256 and P-384. libssl takes DER of any kind OpenSSL knows. The buffers are read
+until the handshake is over: keep them until `tls_accept_complete` has answered.
 
 | Function | Answers | Contract |
 |---|---|---|
