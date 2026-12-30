@@ -3659,10 +3659,12 @@ once at each wrong value, in the same words:
 | `if (n) { v } else { w }` in a closure that captured the vectors | the same in the function | an address |
 | `if (c) { s.vv(5) } else { .. }`, a method that returns a vector | `{ mv(5) }`, a function | a lane |
 | `tk((s).vv(5))`, `o.a = (*p).vv(5);` | `tk(s.vv(5))` | a lane |
+| `o.s = (mv(5));`, `*p = (mv(5));`, a struct's place and the value in parentheses | `o.s = mv(5);` | a lane |
 | `idp<S, i64>(&o, 1).a = mv(5);` | `idp(&o, 1).a = mv(5);` | a lane |
 | `\|z\| mk() & 127`, `mk` returns a struct over 8 bytes | `\|z\| { return mk() & 127; }` | the first word |
 | `idv<i64>(t)`, `pick(1, t)`, `t` a struct over 8 bytes for a parameter `: U` that the call makes an integer | `w(t)` with `fn w(n: i64)` | the first word |
-| `var p: *P = &az;`, `take(&az)`, `az` an array of another struct | `&z` | the other struct's fields |
+| `var p: *P = &az;`, `take(&az)`, `az` an array of another struct (of a generic's `T` or of `Bx<i64>` too) | `&z` | the other struct's fields |
+| `w.p = mkq();`, `w.p` a `*P`, `mkq` returns another struct of 8 bytes | `w.p = w.mq();`, `p = mkq();` | its word, as an address |
 | `o = &z;`, `z` another struct | `o = pz;` with `pz: *Z` | the address, in the first field |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
@@ -3670,11 +3672,12 @@ takes the first word, a struct behind an integer or under a unary operator is it
 an integer*, below), and a callee held in a variable gives a word. To pass a word on purpose, name it: a field (`t.a`), or
 `load64(&t)`.
 
-The other half of the rule is older: what one spelling gives, every spelling gives. A receiver in parentheses is the receiver, and
-so is a call, a dereference or a pointer plus `n` that yields it (6.8.7): `var x = (l).f(5);` takes the f64 of `l.f(5)`, at top level
-too, a function that hands on `(*gp()).pair(3)` hands on the pair, and with `fn width<T>(p: *T)` the call `width(o.m(p) + 1)`
-binds `T` to what this call of the generic method `m` points at. Through 6.8.6 the first was an integer, the second crashed
-when its caller stood above it, and the third bound an `i64`.
+The other half of the rule is older: what one spelling gives, every spelling gives. A receiver in parentheses is the
+receiver, and so is a call, a dereference or a pointer plus `n` that yields it (6.8.7): `var x = (l).f(5);` takes the f64 of
+`l.f(5)`, and `var x = (l).h;` that of the field `l.h`, at top level too, a function that hands on `(*gp()).pair(3)` hands
+on the pair, and with `fn width<T>(p: *T)` the call `width(o.m(p) + 1)` binds `T` to what this call of the generic method
+`m` points at. Through 6.8.6 the first was an integer, the second crashed when its caller stood above it, and the third
+bound an `i64`.
 
 ### Parentheses, struct operands and `Str` fields (6.7.6)
 
@@ -11079,10 +11082,12 @@ no generic, `o.m(&b)` is judged as `&b` is: with a `b: Box<P2>` it is refused fo
 was taken through 6.8.5). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
 `T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
 it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
-or not). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or
+or not). A call through `&f` binds what the call by name does, through an `x: T` and a `p: *T`: `g(callptr(&mk))` and
+`g(fncall1(&mk2, 5))` are `g(mk())` and `g(mk2(5))` (6.8.7; through 6.8.6 each ran the i64 base). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or
 `bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
 `g(p.x + p.y)` and `g(p + 1)` infer `i64` (through a `p: *T`, a typed pointer plus or
-minus `n` is still that pointer — below), and through an `x: T` parameter so does
+minus `n` is still that pointer — below; and where the operator gives a struct over 8 bytes, `g(p + q)` is refused since
+6.8.7, for its parameter is an integer: write `g<Pt>(p + q)`), and through an `x: T` parameter so does
 every POINTER — a `pp: *Pt` parameter, a `var q: *Pt` local, `&p`, a `*Pt` global,
 field, call or method (6.7.14; through 6.7.13 a `var q: *Pt` local bound `Pt` here, against
 this rule). Parentheses around the WHOLE argument carry what they wrap — a scalar's type too:
