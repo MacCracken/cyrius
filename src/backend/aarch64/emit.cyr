@@ -5601,8 +5601,8 @@ fn _a64fr_xuse(w, t): i64 {
         if (rd == t) { return 2; }
         return 0;
     }
-    if ((w & 0x7F800000) == 0x52800000 || (w & 0x7F800000) == 0x12800000) {   # movz / movn
-        if (rd == t) { return 2; }
+    if ((w & 0x7F800000) == 0x52800000 || (w & 0x7F800000) == 0x12800000 || (w & 0x9F000000) == 0x90000000) {
+        if (rd == t) { return 2; }                                         # movz / movn, adrp: no register read
         return 0;
     }
     if ((w & 0x1F000000) == 0x11000000 || (w & 0x1F800000) == 0x12000000 || (w & 0x1F800000) == 0x13000000) {

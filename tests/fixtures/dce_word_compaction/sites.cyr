@@ -23,9 +23,27 @@ fn dead2(x): i64 { var y = x * 7; g = g - y; return y + dead1(y); }
 # Defined twice. The call in `through` was compiled against this one, whose first word becomes a jump to the last. The
 # rest of this body stays and nothing runs it: its call of a fn that goes becomes a trap.
 fn twice(x): i64 { return dead2(x) * 2; }
+# The same for a fn that is an `asm` block alone: the jump stands where a byte of the block was listed as raw.
+#ifdef CYRIUS_ARCH_X86
+#naked
+fn bare(): i64 { asm { 0xC3; 0x90; 0x90; 0x90; 0x90; 0x90; 0x90; 0x90; } }   # ret, and room for a jump
+#endif
+#ifndef CYRIUS_ARCH_X86
+#naked
+fn bare(): i64 { asm { ret; } }
+#endif
 fn dead3(x): i64 { var y = x * 9; return y + twice(y); }
 fn through(x): i64 { var a = twice(x); return a + early(a); }
 fn dead4(x): i64 { var y = x * 11; return y - dead3(y); }
+fn bared(x): i64 { bare(); return x + 2; }
+#ifdef CYRIUS_ARCH_X86
+#naked
+fn bare(): i64 { asm { 0xC3; 0x90; 0x90; 0x90; 0x90; 0x90; 0x90; 0x90; } }   # ret, and room for a jump
+#endif
+#ifndef CYRIUS_ARCH_X86
+#naked
+fn bare(): i64 { asm { ret; } }
+#endif
 fn twice(x): i64 { return x * 3; }
 # A call of a fn compiled later, and a tail call of one.
 fn ahead(x): i64 { var a = later(x); return a - 1; }
@@ -57,6 +75,7 @@ fn dead8(x): i64 { var y = x * 19; return y + ahead(y); }
 
 num(early(1) + first(2));
 num(through(4));
+num(bared(4));
 num(ahead(6));
 num(hands_on(6));
 num(over(6));

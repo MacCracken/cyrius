@@ -327,7 +327,7 @@ fn _dcw_read(S, live, tab): i64 {
         if (load32(_dcw_sh + at) != 0) { at = at + 4; continue; }
         var tgt = 0 - 1;
         if ((load8(tab + (at >> 5)) & (1 << ((at >> 2) & 7))) == 0) { tgt = _backend_rel_at(at, _dcw_end); }
-        if (tgt != 0 - 1) { if (_dcw_raw_at(at) == 1) { tgt = 0 - 1; } }
+        if (tgt != 0 - 1) { if (_dcw_raw_at(at) == 1 && _dcw_redirect(at) == 0) { tgt = 0 - 1; } }
         if (tgt != 0 - 1) {
             if (_dcw_placed(S, live, at, tgt) == 0) { return _dcw_refuse(at, tgt); }
             S64(_dcw_rec + _dcw_n * 8, (at << 32) | tgt);
@@ -337,6 +337,9 @@ fn _dcw_read(S, live, tab): i64 {
     }
     return 1;
 }
+# 1 for the first word of a redefined fn's first body: the jump to its last one (EFNREDIRECT), written over what stood
+# there. In a `#naked` fn that is its `asm` block, whose bytes are listed. CHANGELOG [6.8.7]
+fn _dcw_redirect(at): i64 { return _dce_in_loser(at + 1) - _dce_in_loser(at); }
 # 1 when the word at `at` may go to `tgt`: into the code, and into a body that goes only from code nothing reaches, a
 # dead body the sweep kept or a redefined fn's first one.
 fn _dcw_placed(S, live, at, tgt): i64 {

@@ -8,15 +8,18 @@
 # linked and means the linked address (platform/aarch64_kernel_fn_address.sh, row `copied`, runs that).
 #
 # ROWS (without qemu-aarch64 the rows that run a program are not run, and the gate ends in SKIP, exit 77)
-#   form <mode>     each of the seven ways to an address, read in the image: in a program all pairs and no three words, in a
-#                   kernel (`kernel;` on the first line, behind every fn, CYRIUS_KERNEL=1) as many threes and no pair, in
-#                   a --pie kernel pairs
+#   form <mode>     each of the seven ways to an address, and one that is an operand (`x - &g`), read in the image: in a
+#                   program all pairs and no three words, in a kernel (`kernel;` on the first line, behind every fn,
+#                   CYRIUS_KERNEL=1) as many threes and no pair, in a --pie kernel pairs. The three words hold 0 until
+#                   FIXUP writes them, and as an operand they were once read as that constant
 #   same            the code of a program is the same with --pie and without
 #   edges <mode>    a program with 700 globals, 1,500 strings of three bytes, 300 fns and 1,100 reads in a row reads each
 #                   of them right. In the image: an adrp on the last and on the last but one word of a page and on the
 #                   first one, a global at the last 8 bytes of a page and at the first, a string around that edge, and
 #                   an address in front of the adrp and one behind it. CYRIUS_DCE=1 takes dead fns out between them.
 #   far <mode>      a global behind 1.9 GB of zero ones, and one in the middle: read, stored and by its address
+#   float <mode>    a float that is loaded goes straight into its register when an address comes next: the reader of what a
+#                   word does with x0 (`_a64fr_xuse`) knows the adrp, as it knew the movz. The load went through x0
 #   base            CYRIUS_KERNEL_BASE is a kernel's: a program is the same bytes with it
 #   refused         `object;` and `shared;` have no aarch64 image: no output, exit 1
 #
@@ -29,6 +32,8 @@
 # mutant: pages_cut src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var immhi = (page_diff >> 2) & 0x7FFFF;" => "var immhi = (page_diff >> 2) & 0xFFFF;" -> "far CYRIUS_DCE=0"
 # mutant: moved_addresses_left src/backend/aarch64/fixup.cyr _a64_data "        sc = 1;\n" => "" -> "edges CYRIUS_DCE=1"
 # mutant: moved_fns_left src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_addrs(S);\n" => "" -> "edges CYRIUS_DCE=1"
+# mutant: address_is_0 src/backend/common/operand_words.cyr _ow_k "    if (f >= 0) { if (L64(_fixup_base + f * 16) >= _ow_ks) { return 0; } }\n" => "" -> "form kernel first"
+# mutant: adrp_unread src/backend/aarch64/emit.cyr _a64fr_xuse " || (w & 0x9F000000) == 0x90000000" => "" -> "float CYRIUS_DCE=0"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0
@@ -100,7 +105,8 @@ struct P { x: i64; y: i64; }
 var g = 5; var gs: P = P { 1, 2 }; var e: i64[4]; var h = 0;
 fn f(x): i64 { return x; }
 fn all(v): i64 { h = v + g; gs.y = v; e[2] = v; var p = &f; var q = &g; var s = "ab"; return p + q + s + gs.y; }
-all(3);
+fn from(x): i64 { return x - &g; }
+all(3); from(&h);
 EOT
 { echo 'kernel;'; cat "$T/body"; } > "$T/first.cyr"
 { sed '$d' "$T/body"; echo 'kernel;'; tail -1 "$T/body"; } > "$T/last.cyr"
@@ -112,8 +118,8 @@ for m in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_WX=0 CYRIUS_PIE=1; do
 $(addrs "$T/p")
 EOR
     [ "$m" = CYRIUS_DCE=0 ] && NP=$n
-    if [ "$n" -ge 8 ] && [ "$k" = 0 ] && [ "$n" = "$NP" ]; then ok "form $m: $n addresses, each adrp; add"
-    else bad "form $m: $n addresses of two words (want $NP, 8 or more) and $k of three (want 0)"; fi
+    if [ "$n" -ge 10 ] && [ "$k" = 0 ] && [ "$n" = "$NP" ]; then ok "form $m: $n addresses, each adrp; add"
+    else bad "form $m: $n addresses of two words (want $NP, 10 or more) and $k of three (want 0)"; fi
 done
 for m in "first X_=1 first" "last X_=1 last" "env CYRIUS_KERNEL=1 body" "dce CYRIUS_DCE=1 first" "pie CYRIUS_PIE=1 first"; do
     # shellcheck disable=SC2086 # three words
@@ -181,6 +187,20 @@ $(addrs "$T/p")
 EOR
     case " $facts " in *" far "*) ;; *) bad "far $m: no address is more than 1.7 GB from its adrp ($n addresses)"; continue ;; esac
     runs "far $m" "$T/p" "$n addresses"
+done
+
+# ── float ──
+cat > "$T/float.cyr" <<'EOT'
+var F: f64[4]; var P: f64[4] = {1.0, 2.0, 3.0, 4.0};
+fn k(p: *f64, n): i64 { var s: f64 = 0.0; var i = 0; while (i < n) { var x: f64 = p[i]; F[i] = x; s = s + x; i = i + 1; } return f64_to(s); }
+var r = k(&P, 4); if (r == 10 && load64(&F + 24) == load64(&P + 24)) { r = 0; } else { r = 1; } syscall(60, r);
+EOT
+for m in CYRIUS_DCE=0 CYRIUS_PIE=1; do
+    build "float $m" "$T/float.cyr" "$T/p" "$m" || continue
+    # ldr d16 to d31, [x0, x1, lsl #3], and the same load into x0
+    w=$(od -An -v -tx4 -w4 "$T/p" | awk '/^ fc6178[1-3][0-9a-f]$/ { d++ } /^ f86178[01][0-9a-f]$/ { x++ } END { print d + 0, x + 0 }')
+    [ "$w" = "1 0" ] || { bad "float $m: '$w' loads into the float register and through x0, want '1 0'"; continue; }
+    runs "float $m" "$T/p" "the element goes straight into its register"
 done
 
 # ── base, refused ──
