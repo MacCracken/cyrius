@@ -764,7 +764,28 @@ fn _esx_pipe_post(S): i64 {
     return 0;
 }
 
-# === PIE-safe PC-relative addressing (Mach-O ARM) ===
+# === An address: a global's, a string's, a fn's ===
+# 1 = it is `adrp; add`, relative to the instruction and within 4 GiB of it: --pie, arm64 Mach-O, and since 6.8.7 every
+# program for Linux, whose image is under 2 GiB (common/util.cyr _check_mem_cap). 0 = the three words `movz; movk;
+# movk`, the address that was linked, wherever the code runs: a `kernel;` image, whose start may run elsewhere (before
+# its map is on, or copied for a second core) and means that address. FIXUP asks the same (aarch64/fixup.cyr
+# _a64_addr_patch): the mode is known before any code is written (parse/fn/def.cyr _tl_kmode, pass 1). CHANGELOG [6.8.7]
+fn _a64_pcrel(S): i64 {
+    if (L64(S + 0x18FCA0) == 0 || _pie_mode == 1) { return 1; }
+    return 0;
+}
+# The words of an address in x<r>, for the fixup entry that the caller has recorded here.
+fn _a64_addr(S, r): i64 {
+    if (_a64_pcrel(S) == 1) {
+        EADRP(S, r);            # adrp xR, <page>
+        EADD_IMM12(S, r);       # add  xR, xR, #<lo12>
+        return 0;
+    }
+    EW(S, 0xD2800000 | r);      # movz xR, #0
+    EW(S, 0xF2A00000 | r);      # movk xR, #0, lsl 16
+    EW(S, 0xF2C00000 | r);      # movk xR, #0, lsl 32
+    return 0;
+}
 # ADRP xN, #0 — placeholder, page-diff patched by FIXUP_ADRP_ADD.
 # Encoding: 0x90000000 | Rd (bits 4:0). immlo/immhi fields start at 0.
 fn EADRP(S, reg): i64 {
@@ -786,15 +807,7 @@ fn EADD_IMM12(S, reg): i64 {
 # Load variable address into x1 (for struct field access)
 fn EVADDR_X1(S, idx): i64 {
     RECFIX(S, idx);
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) {
-        EADRP(S, 1);          # adrp x1, <page>
-        EADD_IMM12(S, 1);     # add  x1, x1, #<lo12>
-        return 0;
-    }
-    EW(S, 0xD2800001);  # movz x1, #0
-    EW(S, 0xF2A00001);  # movk x1, #0, lsl 16
-    EW(S, 0xF2C00001);  # movk x1, #0, lsl 32
-    return 0;
+    return _a64_addr(S, 1);
 }
 
 # Add immediate to x1. ADD-immediate carries only a 12-bit imm (optionally
@@ -823,14 +836,7 @@ fn EADDIMM_X1(S, val): i64 {
 fn EVSTORE(S, idx): i64 {
     # RECFIX before the address sequence so fixup patches the right instructions
     RECFIX(S, idx);
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) {
-        EADRP(S, 1); EADD_IMM12(S, 1);
-        EW(S, 0xF9000020);  # str x0, [x1]
-        return 0;
-    }
-    EW(S, 0xD2800001);  # movz x1, #0
-    EW(S, 0xF2A00001);  # movk x1, #0, lsl 16
-    EW(S, 0xF2C00001);  # movk x1, #0, lsl 32
+    _a64_addr(S, 1);
     EW(S, 0xF9000020);  # str x0, [x1]
     return 0;
 }
@@ -908,14 +914,7 @@ fn ESECURE_STD_FDS(S): i64 {
 # Load: mov x1, <addr>; ldr x0, [x1]
 fn EVLOAD(S, idx): i64 {
     RECFIX(S, idx);
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) {
-        EADRP(S, 1); EADD_IMM12(S, 1);
-        EW(S, 0xF9400020);  # ldr x0, [x1]
-        return 0;
-    }
-    EW(S, 0xD2800001);  # movz x1, #0
-    EW(S, 0xF2A00001);  # movk x1, #0, lsl 16
-    EW(S, 0xF2C00001);  # movk x1, #0, lsl 32
+    _a64_addr(S, 1);
     EW(S, 0xF9400020);  # ldr x0, [x1]
     return 0;
 }
@@ -923,14 +922,7 @@ fn EVLOAD(S, idx): i64 {
 # Address: mov x0, <addr>
 fn EVADDR(S, idx): i64 {
     RECFIX(S, idx);
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) {
-        EADRP(S, 0); EADD_IMM12(S, 0);
-        return 0;
-    }
-    EW(S, 0xD2800000);  # movz x0, #0
-    EW(S, 0xF2A00000);  # movk x0, #0, lsl 16
-    EW(S, 0xF2C00000);  # movk x0, #0, lsl 32
-    return 0;
+    return _a64_addr(S, 0);
 }
 
 # String address
@@ -940,14 +932,7 @@ fn ESADDR(S, soff): i64 {
     S64(faddr, GCP(S));
     S64(faddr + 8, (1 << 56) | soff);
     SFCNT(S, fc + 1);
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) {
-        EADRP(S, 0); EADD_IMM12(S, 0);
-        return 0;
-    }
-    EW(S, 0xD2800000);  # movz x0, #0
-    EW(S, 0xF2A00000);  # movk x0, #0, lsl 16
-    EW(S, 0xF2C00000);  # movk x0, #0, lsl 32
-    return 0;
+    return _a64_addr(S, 0);
 }
 
 # Pop syscall args then SVC
@@ -2655,11 +2640,8 @@ fn EDROPI64(S): i64 {
 }
 
 # v5.11.36 path-A named ops — Class B refactor (PIC-vs-direct
-# address loads). aarch64 has two emit shapes depending on
-# `_TARGET_MACHO`: ELF uses MOVZ+MOVK chain (12 bytes, FIXUP_MOV
-# patched at link time); Mach-O uses ADRP+ADD (8 bytes,
-# FIXUP_ADRP_ADD — PC-relative, required for PIE/ASLR per
-# v5.9.39 Bug B fix). Records fixup-type-3 entry at `fnaddr`.
+# address loads). aarch64's two shapes are `_a64_addr`'s (above).
+# Records fixup-type-3 entry at `fnaddr`.
 
 # ELOAD_FN_ADDR — load fn-address into x0. See x86/emit.cyr
 # for full semantics; aarch64 differs only in emit shape.
@@ -2668,14 +2650,7 @@ fn ELOAD_FN_ADDR(S, fnaddr, fc, fni): i64 {
     S64(fnaddr, GCP(S));
     S64(fnaddr + 8, (3 << 56) | fni);
     SFCNT(S, fc + 1);
-    if (_TARGET_MACHO == 2 || _pie_mode == 1) {
-        EADRP(S, 0); EADD_IMM12(S, 0);
-    } else {
-        EW(S, 0xD2800000);  # movz x0, #0
-        EW(S, 0xF2A00000);  # movk x0, #0, lsl 16
-        EW(S, 0xF2C00000);  # movk x0, #0, lsl 32
-    }
-    return 0;
+    return _a64_addr(S, 0);
 }
 
 # ELOAD_LOCAL_ADDR — load address of local at fp-relative

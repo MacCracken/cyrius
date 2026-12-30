@@ -126,7 +126,7 @@ body() {   # body <statements a body> <source>
 # 1.4 MB and more a body where 1 MiB is the reach. The others' branches hold 32 and 24 bits, and a PE has a table with a
 # row for each use of a global, cx 4 MiB for all its code: 10,000 statements there.
 for p in truth compare; do
-    body 45000 "$T/$p.src" > "$T/$p.far.word"
+    body 52000 "$T/$p.src" > "$T/$p.far.word"
     body 10000 "$T/$p.src" > "$T/$p.far"
     body 1 "$T/$p.src" > "$T/$p.near"
 done

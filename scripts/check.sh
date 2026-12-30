@@ -3844,6 +3844,9 @@ _chk_gate "$ROOT/tests/gates/codegen/loop_instruction_counts.sh"
 # 6.8.7: on aarch64 and riscv64 an operand that is a slot, a global or a constant does not go round the stack (each shape
 # counted in instructions), and no word that a branch skips is made to write another register: `bytes[a / b] = v` did.
 _chk_gate "$ROOT/tests/gates/codegen/operands_off_the_stack.sh"
+# 6.8.7: an aarch64 program makes an address with `adrp; add`, right at every edge of a 4 KiB page and 1.9 GB away; a
+# kernel keeps the linked address in three words, for its start may run elsewhere.
+_chk_gate "$ROOT/tests/gates/codegen/aarch64_short_addresses.sh"
 # 6.8.7 — cyrlint names an `assert_summary()` whose result reaches neither a `return` nor an exit: with the rule above
 # such a test exits 0 whatever fails. No file of the tree has one.
 _chk_gate "$ROOT/tests/gates/toolchain/cyrlint_summary_lost.sh"

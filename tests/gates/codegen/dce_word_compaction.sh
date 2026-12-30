@@ -38,10 +38,11 @@
 # mutant: a64_jump_unread src/backend/aarch64/fixup.cyr _backend_rel_at "return _a64fr_target(w, at);" => "if ((w & 0xFC000000) == 0x14000000) { return 0 - 1; }\n    return _a64fr_target(w, at);" -> "sites: aarch64"
 # mutant: a64_test_field src/backend/aarch64/fixup.cyr _backend_rel_set "((d & 0x3FFF) << 5)" => "((d & 0x7FFFF) << 5)" -> "forms: aarch64"
 # mutant: a64_address_unsaid src/backend/aarch64/fixup.cyr _backend_rel_at "{ return 0 - 2; }" => "{ return 0 - 1; }" -> "forms: aarch64"
-# mutant: a64_gone_address src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off < 0) { return FIXUP_MOV(S, coff, 0); }" => "" -> "kept: aarch64"
-# mutant: a64_undefined_address src/backend/aarch64/fixup.cyr FIXUP "_backend_fn_addr(S, coff, idx);" => "FIXUP_MOV(S, coff, _entry_base(S) + L64(_fnt_offsets + idx * 8));" -> "undefined: aarch64 (CYRIUS_PIE=0) CYRIUS_DCE=0"
-# mutant: a64_undefined_pie src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off >= 0) { return FIXUP_ADRP_ADD(" => "if (off >= 0 - 1) { return FIXUP_ADRP_ADD(" -> "undefined: aarch64 (CYRIUS_PIE=1)"
-# mutant: a64_pie_address src/backend/aarch64/fixup.cyr _backend_fn_addr "_entry_base(S) + off); }\n    var w" => "_entry_base(S)); }\n    var w" -> "sites: aarch64 (CYRIUS_PIE=1)"
+# mutant: a64_gone_address src/backend/aarch64/fixup.cyr _backend_fn_addr "    store32(_codebuf_base + coff, 0xD2800000 | (w & 31));           # movz xN, #0\n" => "" -> "kept: aarch64"
+# mutant: a64_gone_address_kernel src/backend/aarch64/fixup.cyr _backend_fn_addr "    if (_a64_pcrel(S) == 0) { return FIXUP_MOV(S, coff, 0); }\n" => "" -> "undefined: a kernel"
+# mutant: a64_undefined_address src/backend/aarch64/fixup.cyr FIXUP "_backend_fn_addr(S, coff, idx, entry);" => "_a64_addr_patch(S, coff, entry, entry + L64(_fnt_offsets + idx * 8));" -> "undefined: aarch64 (CYRIUS_PIE=0) CYRIUS_DCE=0"
+# mutant: a64_undefined_pie src/backend/aarch64/fixup.cyr _backend_fn_addr "if (off >= 0) { return _a64_addr_patch(" => "if (off >= 0 - 1) { return _a64_addr_patch(" -> "undefined: aarch64 (CYRIUS_PIE=1)"
+# mutant: a64_fn_address src/backend/aarch64/fixup.cyr _backend_fn_addr "entry + off); }" => "entry); }" -> "sites: aarch64"
 # mutant: a64_data_left src/backend/aarch64/fixup.cyr _a64_data "        acp = _a64_acp(S, entry);\n" => "" -> "sites: aarch64 (CYRIUS_WX=0)"
 # mutant: a64_raw_unlisted src/backend/aarch64/emit.cyr EB "    _dcw_raw_add(cp);" => "" -> "raw: aarch64"
 # mutant: rv_branch_unread src/backend/riscv64/fixup.cyr _backend_rel_at "if ((w & 0x7F) == 0x63) {" => "if ((w & 0x7F) == 0x63) { return 0 - 1; }\n    if ((w & 0x7F) == 0x63) {" -> "forms: riscv64"
@@ -57,7 +58,7 @@
 # mutant: first_body_refused src/backend/common/dce_words.cyr _dcw_placed "if (h < 0) { return _dce_in_loser(at); }" => "if (h < 0) { return 0; }" -> "sites: "
 # mutant: rewind_unseen src/backend/common/dce_words.cyr _dcw_raw_add "        if (s < cp) { S64(a, (s << 32) | (cp + 1)); return 0; }\n" => "" -> "forms: "
 # mutant: declined_unsaid src/backend/common/runtime.cyr _dce_compact_why "if (_dce_raw_ovf == 1) { return \"the list" => "if (_dce_raw_ovf == 9) { return \"the list" -> "declines: "
-# mutant: got_left src/backend/aarch64/fixup.cyr _a64_data "elif (ftype == 5) { _a64_got_patch(S, coff, idx, m_got); }" => "elif (ftype == 5) { }" -> "macho: "
+# mutant: got_left src/backend/aarch64/fixup.cyr _a64_data "elif (ftype == 5) { _a64_got_patch(coff, idx, entry, m_got); }" => "elif (ftype == 5) { }" -> "macho: "
 # CHANGELOG [6.8.4]
 #
 # Exit 77 = no qemu-user for one of the two, named: the rows that run nothing are green then.
@@ -197,7 +198,7 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
         : > "$T/w$d"; [ -z "$lo" ] || od -An -v -tx4 -w4 -j$((0x$lo - va)) -N$((0x$hi - 0x$lo)) "$T/s$d" | tr -d ' ' > "$T/w$d"
     done
     got=$(paste -d' ' "$T/w0" "$T/w1" | awk '$1 != $2 { print $2 }' | tr '\n' ' ')
-    if [ "$a" = aarch64 ]; then want="00000000 d2800000 f2a00000 "; else want="00000000 00000013 00000513 "; fi
+    if [ "$a" = aarch64 ]; then want="00000000 d2800000 d503201f "; else want="00000000 00000013 00000513 "; fi
     [ "$(wc -l < "$T/w0")" -ge 40 ] && [ "$(wc -l < "$T/w0")" = "$(wc -l < "$T/w1")" ] && [ "$got" = "$want" ] \
         && ok "kept: $a: a trap for the call of a fn that went, 0 for its address, and no other word" \
         || bad "kept: $a: $(wc -l < "$T/w0") and $(wc -l < "$T/w1") words, and those that differ are now '$got', want '$want'"
@@ -213,7 +214,11 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
         chmod +x "$T/s$d"; rc=0; timeout 60 "$Q" "$T/s$d" > "$T/o" 2>&1 < /dev/null || rc=$?
         [ "$rc" = 5 ] && [ "$(cat "$T/o")" = 0 ] || bad "$r exits $rc, want 5, and the address is '$(head -c 80 "$T/o")', want 0"
     done; done
-    if [ "$a" = aarch64 ]; then for d in 0 1; do   # the Mach-O is read: `movz xN, #0; nop` for the pair that is the address
+    if [ "$a" = aarch64 ]; then for d in 0 1; do   # a kernel is read: the three words of the one address 0
+        CYRIUS_KERNEL=1 CYRIUS_DCE=$d "$X" --allow-undef < "$T/undefined.cyr" > "$T/s$d" 2> "$T/e$d" || true
+        n=$(od -An -v -tx4 -w4 "$T/s$d" | awk 'q ~ /^ d280000[01]/ && p ~ /^ f2a0000[01]/ && $1 ~ /^f2c0000[01]/ { n++ } { q = p; p = $0 } END { print n + 0 }')
+        [ "$n" = 1 ] || bad "undefined: a kernel CYRIUS_DCE=$d: $n loads of the address 0, want 1: $(grep -m1 '^error' "$T/e$d")"
+        # the Mach-O is read: `movz xN, #0; nop` for the pair that is the address
         CYRIUS_MACHO_ARM=1 CYRIUS_DCE=$d "$X" --allow-undef < "$T/undefined.cyr" > "$T/s$d" 2> "$T/e$d" || true
         n=$(od -An -v -tx4 -w4 "$T/s$d" | awk 'p ~ /^ d28000[01]/ && $1 == "d503201f" { n++ } { p = $0 } END { print n + 0 }')
         [ "$n" = 1 ] || bad "undefined: arm64 Mach-O CYRIUS_DCE=$d: $n loads of the address 0, want 1: $(grep -m1 '^error' "$T/e$d")"

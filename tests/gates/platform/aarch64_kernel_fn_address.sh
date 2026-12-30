@@ -16,6 +16,9 @@
 #          from the reading instruction's own; counted 16 bytes low, an `adrp` in the first 16 bytes of a page read 4096
 #          bytes too high. 1,500 reads a program, over a dozen pages, at four places of the code: 16 bytes apart, so that
 #          at two of them each page begins with one
+#   copied (CYRIUS_PIE=0) a fn whose code is copied 64 MiB up and called there reads its global, its string and the address
+#          of another fn as it does where it was linked: the start of a second core, or what runs before the map is on.
+#          With `adrp`, as a program for Linux has it since 6.8.7, it would count from where it runs
 #   stack  those 16 bytes set sp to the end of the image's segment, down to a multiple of 16. A processor refuses a load
 #          or store through any other sp and QEMU does not, so no boot row can see it: half the kernels had one (6.8.6)
 #   code   each address the code holds - a global's, a string's, a fn's - is in the image, at a low base, past 4 GiB and in
@@ -25,12 +28,13 @@
 # mutant: map_not_written_again src/backend/common/dce_words.cyr _dce_word_compact "    _emit_sym_dump(S, _entry_base(S), sw);" => "" -> "map: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: strings_left_behind src/backend/aarch64/fixup.cyr _a64_data "        sc = 1;\n" => "" -> "boots: (CYRIUS_PIE=0 CYRIUS_DCE=1)"
 # mutant: pie_entry_first src/backend/aarch64/fixup.cyr _entry_base "    if (L64(S + 0x18FCA0) == 1) {" => "    if (_pie_mode == 1) { return 0x78; }\n    if (L64(S + 0x18FCA0) == 1) {" -> "boots: (CYRIUS_PIE=1"
-# mutant: page_of_a_global_16_low src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc = _entry_base(S) + coff;" => "var pc = _entry_base(S) + coff - 16;" -> "globals: (CYRIUS_PIE=1"
+# mutant: page_of_a_global_16_low src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var pc = entry + coff;" => "var pc = entry + coff - 16;" -> "globals: (CYRIUS_PIE=1"
 # mutant: stack_not_a_multiple_of_16 src/backend/aarch64/fixup.cyr EMITELF_KERNEL "(base + memsz) & (0 - 16)" => "base + memsz" -> "stack: 0x40000000 0"
 # mutant: upper_half_address_cut src/backend/aarch64/fixup.cyr _a64_adr0 "(v >> 48) == 0xFFFF" => "(v >> 48) == 0xFFFE" -> "code: 0xFFFF000040080000 0"
 # mutant: low_address_set_high src/backend/aarch64/fixup.cyr _a64_adr0 "(v >> 48) == 0xFFFF" => "(v >> 32) != 0" -> "code: 0x140300000 0"
 # mutant: upper_half_stack_cut src/backend/aarch64/fixup.cyr EMITELF_KERNEL "_a64_adr0(9, stack_top)" => "0xD2800009 | ((stack_top & 0xFFFF) << 5)" -> "stack: 0xFFFF000040080000 0"
-# CHANGELOG [6.8.4]
+# mutant: kernel_counts_from_where_it_runs src/backend/aarch64/emit.cyr _a64_pcrel "if (L64(S + 0x18FCA0) == 0 || _pie_mode == 1) { return 1; }\n    return 0;" => "return 1;" -> "copied: CYRIUS_DCE=0"
+# CHANGELOG [6.8.4] [6.8.7]
 #
 # Exit 77 without qemu-system-aarch64, once the map rows are green; a FAIL under CYRIUS_REQUIRE_BOOT=1.
 set -u
@@ -127,6 +131,30 @@ for m in "0x40000000 0" "0x140300000 0" "0xFFFF000040080000 0" "0xFFFF0000400800
     # With CYRIUS_DCE=1 the 8 bytes go, for no code names them: that image is here for its addresses, patched twice.
     case "${m#* }$ends" in "0 0 8" | "0 8 0" | 1*) ;; *) bad "stack: $m the two images end at$ends past a multiple of 16: want 0 and 8, else nothing here is measured" ;; esac
 done
+cat > "$T/c.cyr" <<'EOK'
+kernel;
+include "lib/fnptr.cyr"
+fn putc(c): i64 { store32(0x09000000, c); return 0; }
+fn dead(x): i64 { var y = x * 3; putc(y); return y + 1; }
+fn power_off(): i64 { asm { 0x00; 0x01; 0x80; 0xD2; 0x00; 0x80; 0xB0; 0xF2; 0x02; 0x00; 0x00; 0xD4; } return 0; }
+var g = 71; var seen = 0;
+fn there(x): i64 { return x + 2; }
+fn look(p): i64 { seen = g + load8("\x01"); store64(p, &there); return g; }
+fn behind(x): i64 { return x; }
+var at = 0x44000000; var got = 0;
+fn move(): i64 { var i = 0; while (&look + i < &behind) { store32(at + i, load32(&look + i)); i = i + 4; } return i; }
+if (move() > 40) { putc(fncall1(at, &got)); putc(seen); putc(fncall1(got, 71)); }
+power_off();
+EOK
+[ -z "$QEMU" ] || for m in CYRIUS_DCE=0 CYRIUS_DCE=1; do
+    rc=0; env "$m" "$T/main_aarch64" < "$T/c.cyr" > "$T/c" 2> "$T/e" || rc=$?
+    if [ "$rc" != 0 ] || [ ! -s "$T/c" ]; then bad "copied: $m the image does not build, rc $rc: $(grep -m1 '^error' "$T/e" || true)"; continue; fi
+    rc=0; : > "$T/serial"; timeout 30 "$QEMU" -M virt -cpu cortex-a72 -m 128M -display none -monitor none -no-reboot \
+        -serial "file:$T/serial" -kernel "$T/c" > "$T/o" 2>&1 < /dev/null || rc=$?
+    out=$(cat "$T/serial" 2> /dev/null || true)
+    [ "$rc" = 0 ] && [ "$out" = GHI ] && ok "copied: $m the fn reads its global, its string and a fn's address from where it was copied to" \
+        || bad "copied: $m the image wrote '$out' (QEMU exit $rc), want 'GHI'"
+done
 if [ -n "$QEMU" ]; then
     reads=$(i=0; while [ "$i" -lt 1500 ]; do echo 'n = n + g;'; i=$((i + 1)); done)
     for k in 0 4 8 12; do
@@ -149,5 +177,5 @@ if [ -z "$QEMU" ]; then
     [ "${CYRIUS_REQUIRE_BOOT:-0}" != 1 ] || { echo "FAIL: $G: qemu-system-aarch64 absent but CYRIUS_REQUIRE_BOOT=1"; exit 1; }
     echo "SKIP: $G: no qemu-system-aarch64, so no image was started; the $GATE_ROWS map rows are green (exit 77: a SKIP, not a PASS)"; exit 77
 fi
-echo "PASS: $G: $GATE_ROWS rows: the address of a fn in an aarch64 kernel image is where the fn is, a call through it runs the fn, a --pie image reads its globals and no other word, sp starts at a multiple of 16, and at a base in the upper half each address is there"
+echo "PASS: $G: $GATE_ROWS rows: the address of a fn in an aarch64 kernel image is where the fn is, a call through it runs the fn, a --pie image reads its globals and no other word, code that was copied elsewhere reads its own, sp starts at a multiple of 16, and at a base in the upper half each address is there"
 exit 0

@@ -370,12 +370,13 @@ fn _dcw_move(S, nop): i64 {
 }
 # The fn addresses, from the moved starts.
 fn _dcw_addrs(S): i64 {
+    var entry = _entry_base(S);
     var n = GFCNT(S);
     var i = 0;
     while (i < n) {
         var coff = L64(_fixup_base + i * 16);
         var raw = L64(_fixup_base + i * 16 + 8);
-        if (coff >= 0 && (raw >> 56) == 3) { _backend_fn_addr(S, coff, raw & 0x00FFFFFFFFFFFFFF); }
+        if (coff >= 0 && (raw >> 56) == 3) { _backend_fn_addr(S, coff, raw & 0x00FFFFFFFFFFFFFF, entry); }
         i = i + 1;
     }
     return 0;
