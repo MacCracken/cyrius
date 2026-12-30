@@ -14,8 +14,8 @@
 # A red row prints the line to write when the change is meant. A target without its qemu-<arch> is named: exit 77.
 #
 # mutant: a_step_multiplies src/frontend/parse/expr/term.cyr EPTR_SCALE "if ((st & (st - 1)) == 0) {" => "if (st == 1) {" -> "x86_64 matmul"
-# mutant: a64_dividend_twice src/backend/aarch64/emit.cyr EMODR "ECQO(S); EIDIV(S);" => "ECQO(S); ECQO(S); EIDIV(S);" -> "aarch64 collatz"
-# mutant: rv_dividend_twice src/backend/riscv64/emit.cyr EMODR "ECQO(S); EIDIV(S);" => "ECQO(S); ECQO(S); EIDIV(S);" -> "riscv64 collatz"
+# mutant: a64_one_step_more src/backend/aarch64/emit.cyr EDIVPOW2 "    if (k == 1) {" => "    EW(S, 0xAA0003E0);\n    if (k == 1) {" -> "aarch64 collatz"
+# mutant: rv_one_step_more src/backend/riscv64/emit.cyr EDIVPOW2 "    _rv_pow2_bias(S, k);" => "    _rv_mv(S, 10, 10);\n    _rv_pow2_bias(S, k);" -> "riscv64 collatz"
 # mutant: cx_dividend_copied src/backend/cx/emit.cyr EMODR "CX_EMIT(S, 20, 0, 0, 1);" => "CX_EMIT(S, 2, 13, 0, 0); CX_EMIT(S, 20, 0, 0, 1);" -> "cx collatz"
 # mutant: wrong_loop benches/loops.cyr loop_fib_of "return loop_fib_of(n - 1) + loop_fib_of(n - 2);" => "return loop_fib_of(n - 2) + loop_fib_of(n - 2);" -> "the counter"
 # mutant: half_the_loops benches/loop_instructions.sh - "fib matmul lexid hash fields switch\"" => "fib\"" -> "lines"

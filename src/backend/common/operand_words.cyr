@@ -23,6 +23,9 @@
 #   _bow_rd(w)           the register that the word `w` writes, if it writes one
 #   _bow_step(w)         1 when the word `w` adds a constant to the second register
 #   _BOW_R1              the number of the second register
+#   _bow_div(S), _bow_mod(S)       acc = acc / second and acc % second, toward zero; by 0 they are 0 and acc
+#   EDIVPOW2(S, k), EMODPOW2(S, k) the same by 2^k, 1 <= k <= 62, and EANDPOW2(S, k) acc & (2^k - 1)
+#   _BOW_MODEND, _bow_modbeg(w)    the last word of EMODPOW2's, and 1 for its first
 #
 # ⛔ A WORD THAT A BRANCH OF THE EMITTER'S OWN SKIPS MAY NOT BE CHANGED ALONE. riscv64's quotient ends in `bnez a1, 8;
 # li a0, 0`: with the li made to write a1, the way past it kept the old a1, and `bytes[a / b] = v` stored at a wrong
@@ -181,4 +184,50 @@ fn _ow_stored(S, w): i64 {
     if (GCP(S) != _efl_store_cp) { return 0; }
     if (load32(_codebuf_base + _efl_store_cp - 4) == w) { return 1; }
     return 0;
+}
+
+# A DIVISION AND A REMAINDER, the parser's `/`, `%`, `/=`, `%=` and a pointer difference. By a constant power of two no
+# divide instruction is needed: a negative dividend gets 2^k - 1 first, so that the shift rounds toward zero as it does.
+fn EDIVR(S): i64 {
+    var k = _ow_kpow2(S);
+    if (k == 0) { return _bow_div(S); }
+    _ow_ktake(S);
+    return EDIVPOW2(S, k);
+}
+fn EMODR(S): i64 {
+    var k = _ow_kpow2(S);
+    if (k == 0) { return _bow_mod(S); }
+    _ow_ktake(S);
+    _dm_at = GCP(S);
+    _dm_k = k;
+    EMODPOW2(S, k);
+    _dm_end = GCP(S);
+    return 0;
+}
+# The k of a right operand that is the constant 2^k, 1 <= k <= 62; else 0.
+fn _ow_kpow2(S): i64 {
+    if (_ow_k(S) == 0) { return 0; }
+    if (_kfold_v < 2 || (_kfold_v & (_kfold_v - 1)) != 0) { return 0; }
+    var k = 0;
+    while ((_kfold_v >> k) > 1) { k = k + 1; }
+    return k;
+}
+# `x % 2^k == 0` and `!= 0`, the 0 just put in the second register: whether the low bits are 0 does not depend on the
+# sign of x, so the remainder becomes an `and` (`_dm_end`, common/util.cyr). ESETCC's, before its compare, for those two
+# operators alone. The 0 is put back, for the compare to take.
+fn _ow_modz(S): i64 {
+    if (_dm_end < 4 || _ow_ks != _dm_end || _ow_k(S) == 0) { return 0; }
+    if (_kfold_v != 0 || _kfold_st - _ow_ks != 4) { return 0; }
+    if (load32(_codebuf_base + _dm_end - 4) != _BOW_MODEND) { return 0; }
+    if (_bow_modbeg(load32(_codebuf_base + _dm_at)) == 0) { return 0; }
+    var z = load32(_codebuf_base + _ow_ks);
+    var c = GCP(S);
+    SCP(S, _dm_at);
+    _cg_stamps_void(_dm_at, c);
+    EANDPOW2(S, _dm_k);
+    _ow_ks = GCP(S);
+    EW(S, z);
+    _kfold_st = GCP(S);
+    _dm_end = 0 - 1;
+    return 1;
 }

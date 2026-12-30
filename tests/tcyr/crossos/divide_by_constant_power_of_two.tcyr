@@ -1,0 +1,836 @@
+# divide_by_constant_power_of_two.tcyr — cross-host: a division and a remainder by a constant 2^k are what a division
+# is, for every k from 1 to 62, in each form a program writes: `/`, `%`, `/=`, `%=`, `% == 0` as a condition and `% != 0`
+# as a value.
+#
+# WHY. aarch64 and riscv64 divide by no such constant since 6.8.7 (src/backend/common/operand_words.cyr EDIVR, EMODR): a
+# shift rounds down where a division rounds toward zero, so a negative dividend gets 2^k - 1 first, and `x % 2^k == 0`
+# is an `and`, whatever the sign of x. An error shows on one side of zero, at the least i64, or for one k alone.
+#
+# Each row is one form and one k over 32 dividends: the ends of an i64 and their neighbours, both sides of zero, and
+# 2^k - 1, 2^k, 2^k + 1 with their negatives. What it compares is h = h * 31 + result over all of them, from 7 on; the
+# expected ones were worked out in Python's integers. The last rows are other divisors, as a constant and in a variable.
+# (No row divides the least i64 by -1: x86_64 traps.) The instructions are counted by
+# tests/gates/codegen/operands_off_the_stack.sh. CHANGELOG [6.8.7]
+include "lib/syscalls.cyr"
+include "lib/string.cyr"
+include "lib/assert.cyr"
+include "lib/fnptr.cyr"
+
+var D: i64[26] = {
+    0x8000000000000000, 0x8000000000000001, 0x8000000000000002, 0xbfffffffffffffff, 0xc000000000000000,
+    0xc000000000000001, 0xfffffffffff0bdbd, 0xffffffffffffefff, 0xfffffffffffff000, 0xfffffffffffff001,
+    0xfffffffffffffff7, 0xfffffffffffffff8, 0xfffffffffffffff9, 0xfffffffffffffffd, 0xfffffffffffffffe,
+    0xffffffffffffffff, 0x0, 0x1, 0x2, 0x3,
+    0x7, 0x8, 0x9, 0xf4243, 0x4000000000000000,
+    0x7fffffffffffffff
+};
+fn over(f, k): i64 {
+    var h = 7;
+    for i in 0..26 { h = h * 31 + fncall1(f, D[i]); }
+    var c = 1 << k;
+    h = h * 31 + fncall1(f, c - 1);
+    h = h * 31 + fncall1(f, c);
+    h = h * 31 + fncall1(f, c + 1);
+    h = h * 31 + fncall1(f, 1 - c);
+    h = h * 31 + fncall1(f, 0 - c);
+    return h * 31 + fncall1(f, 0 - c - 1);
+}
+
+fn q1(x): i64 { return x / 2; }
+fn r1(x): i64 { return x % 2; }
+fn a1(x): i64 { x /= 2; return x; }
+fn b1(x): i64 { x %= 2; return x; }
+fn z1(x): i64 { if (x % 2 == 0) { return 1; } return 0; }
+fn n1(x): i64 { return x % 2 != 0; }
+fn q2(x): i64 { return x / 4; }
+fn r2(x): i64 { return x % 4; }
+fn a2(x): i64 { x /= 4; return x; }
+fn b2(x): i64 { x %= 4; return x; }
+fn z2(x): i64 { if (x % 4 == 0) { return 1; } return 0; }
+fn n2(x): i64 { return x % 4 != 0; }
+fn q3(x): i64 { return x / 8; }
+fn r3(x): i64 { return x % 8; }
+fn a3(x): i64 { x /= 8; return x; }
+fn b3(x): i64 { x %= 8; return x; }
+fn z3(x): i64 { if (x % 8 == 0) { return 1; } return 0; }
+fn n3(x): i64 { return x % 8 != 0; }
+fn q4(x): i64 { return x / 16; }
+fn r4(x): i64 { return x % 16; }
+fn a4(x): i64 { x /= 16; return x; }
+fn b4(x): i64 { x %= 16; return x; }
+fn z4(x): i64 { if (x % 16 == 0) { return 1; } return 0; }
+fn n4(x): i64 { return x % 16 != 0; }
+fn q5(x): i64 { return x / 32; }
+fn r5(x): i64 { return x % 32; }
+fn a5(x): i64 { x /= 32; return x; }
+fn b5(x): i64 { x %= 32; return x; }
+fn z5(x): i64 { if (x % 32 == 0) { return 1; } return 0; }
+fn n5(x): i64 { return x % 32 != 0; }
+fn q6(x): i64 { return x / 64; }
+fn r6(x): i64 { return x % 64; }
+fn a6(x): i64 { x /= 64; return x; }
+fn b6(x): i64 { x %= 64; return x; }
+fn z6(x): i64 { if (x % 64 == 0) { return 1; } return 0; }
+fn n6(x): i64 { return x % 64 != 0; }
+fn q7(x): i64 { return x / 128; }
+fn r7(x): i64 { return x % 128; }
+fn a7(x): i64 { x /= 128; return x; }
+fn b7(x): i64 { x %= 128; return x; }
+fn z7(x): i64 { if (x % 128 == 0) { return 1; } return 0; }
+fn n7(x): i64 { return x % 128 != 0; }
+fn q8(x): i64 { return x / 256; }
+fn r8(x): i64 { return x % 256; }
+fn a8(x): i64 { x /= 256; return x; }
+fn b8(x): i64 { x %= 256; return x; }
+fn z8(x): i64 { if (x % 256 == 0) { return 1; } return 0; }
+fn n8(x): i64 { return x % 256 != 0; }
+fn q9(x): i64 { return x / 512; }
+fn r9(x): i64 { return x % 512; }
+fn a9(x): i64 { x /= 512; return x; }
+fn b9(x): i64 { x %= 512; return x; }
+fn z9(x): i64 { if (x % 512 == 0) { return 1; } return 0; }
+fn n9(x): i64 { return x % 512 != 0; }
+fn q10(x): i64 { return x / 1024; }
+fn r10(x): i64 { return x % 1024; }
+fn a10(x): i64 { x /= 1024; return x; }
+fn b10(x): i64 { x %= 1024; return x; }
+fn z10(x): i64 { if (x % 1024 == 0) { return 1; } return 0; }
+fn n10(x): i64 { return x % 1024 != 0; }
+fn q11(x): i64 { return x / 2048; }
+fn r11(x): i64 { return x % 2048; }
+fn a11(x): i64 { x /= 2048; return x; }
+fn b11(x): i64 { x %= 2048; return x; }
+fn z11(x): i64 { if (x % 2048 == 0) { return 1; } return 0; }
+fn n11(x): i64 { return x % 2048 != 0; }
+fn q12(x): i64 { return x / 4096; }
+fn r12(x): i64 { return x % 4096; }
+fn a12(x): i64 { x /= 4096; return x; }
+fn b12(x): i64 { x %= 4096; return x; }
+fn z12(x): i64 { if (x % 4096 == 0) { return 1; } return 0; }
+fn n12(x): i64 { return x % 4096 != 0; }
+fn q13(x): i64 { return x / 8192; }
+fn r13(x): i64 { return x % 8192; }
+fn a13(x): i64 { x /= 8192; return x; }
+fn b13(x): i64 { x %= 8192; return x; }
+fn z13(x): i64 { if (x % 8192 == 0) { return 1; } return 0; }
+fn n13(x): i64 { return x % 8192 != 0; }
+fn q14(x): i64 { return x / 16384; }
+fn r14(x): i64 { return x % 16384; }
+fn a14(x): i64 { x /= 16384; return x; }
+fn b14(x): i64 { x %= 16384; return x; }
+fn z14(x): i64 { if (x % 16384 == 0) { return 1; } return 0; }
+fn n14(x): i64 { return x % 16384 != 0; }
+fn q15(x): i64 { return x / 32768; }
+fn r15(x): i64 { return x % 32768; }
+fn a15(x): i64 { x /= 32768; return x; }
+fn b15(x): i64 { x %= 32768; return x; }
+fn z15(x): i64 { if (x % 32768 == 0) { return 1; } return 0; }
+fn n15(x): i64 { return x % 32768 != 0; }
+fn q16(x): i64 { return x / 65536; }
+fn r16(x): i64 { return x % 65536; }
+fn a16(x): i64 { x /= 65536; return x; }
+fn b16(x): i64 { x %= 65536; return x; }
+fn z16(x): i64 { if (x % 65536 == 0) { return 1; } return 0; }
+fn n16(x): i64 { return x % 65536 != 0; }
+fn q17(x): i64 { return x / 131072; }
+fn r17(x): i64 { return x % 131072; }
+fn a17(x): i64 { x /= 131072; return x; }
+fn b17(x): i64 { x %= 131072; return x; }
+fn z17(x): i64 { if (x % 131072 == 0) { return 1; } return 0; }
+fn n17(x): i64 { return x % 131072 != 0; }
+fn q18(x): i64 { return x / 262144; }
+fn r18(x): i64 { return x % 262144; }
+fn a18(x): i64 { x /= 262144; return x; }
+fn b18(x): i64 { x %= 262144; return x; }
+fn z18(x): i64 { if (x % 262144 == 0) { return 1; } return 0; }
+fn n18(x): i64 { return x % 262144 != 0; }
+fn q19(x): i64 { return x / 524288; }
+fn r19(x): i64 { return x % 524288; }
+fn a19(x): i64 { x /= 524288; return x; }
+fn b19(x): i64 { x %= 524288; return x; }
+fn z19(x): i64 { if (x % 524288 == 0) { return 1; } return 0; }
+fn n19(x): i64 { return x % 524288 != 0; }
+fn q20(x): i64 { return x / 1048576; }
+fn r20(x): i64 { return x % 1048576; }
+fn a20(x): i64 { x /= 1048576; return x; }
+fn b20(x): i64 { x %= 1048576; return x; }
+fn z20(x): i64 { if (x % 1048576 == 0) { return 1; } return 0; }
+fn n20(x): i64 { return x % 1048576 != 0; }
+fn q21(x): i64 { return x / 2097152; }
+fn r21(x): i64 { return x % 2097152; }
+fn a21(x): i64 { x /= 2097152; return x; }
+fn b21(x): i64 { x %= 2097152; return x; }
+fn z21(x): i64 { if (x % 2097152 == 0) { return 1; } return 0; }
+fn n21(x): i64 { return x % 2097152 != 0; }
+fn q22(x): i64 { return x / 4194304; }
+fn r22(x): i64 { return x % 4194304; }
+fn a22(x): i64 { x /= 4194304; return x; }
+fn b22(x): i64 { x %= 4194304; return x; }
+fn z22(x): i64 { if (x % 4194304 == 0) { return 1; } return 0; }
+fn n22(x): i64 { return x % 4194304 != 0; }
+fn q23(x): i64 { return x / 8388608; }
+fn r23(x): i64 { return x % 8388608; }
+fn a23(x): i64 { x /= 8388608; return x; }
+fn b23(x): i64 { x %= 8388608; return x; }
+fn z23(x): i64 { if (x % 8388608 == 0) { return 1; } return 0; }
+fn n23(x): i64 { return x % 8388608 != 0; }
+fn q24(x): i64 { return x / 16777216; }
+fn r24(x): i64 { return x % 16777216; }
+fn a24(x): i64 { x /= 16777216; return x; }
+fn b24(x): i64 { x %= 16777216; return x; }
+fn z24(x): i64 { if (x % 16777216 == 0) { return 1; } return 0; }
+fn n24(x): i64 { return x % 16777216 != 0; }
+fn q25(x): i64 { return x / 33554432; }
+fn r25(x): i64 { return x % 33554432; }
+fn a25(x): i64 { x /= 33554432; return x; }
+fn b25(x): i64 { x %= 33554432; return x; }
+fn z25(x): i64 { if (x % 33554432 == 0) { return 1; } return 0; }
+fn n25(x): i64 { return x % 33554432 != 0; }
+fn q26(x): i64 { return x / 67108864; }
+fn r26(x): i64 { return x % 67108864; }
+fn a26(x): i64 { x /= 67108864; return x; }
+fn b26(x): i64 { x %= 67108864; return x; }
+fn z26(x): i64 { if (x % 67108864 == 0) { return 1; } return 0; }
+fn n26(x): i64 { return x % 67108864 != 0; }
+fn q27(x): i64 { return x / 134217728; }
+fn r27(x): i64 { return x % 134217728; }
+fn a27(x): i64 { x /= 134217728; return x; }
+fn b27(x): i64 { x %= 134217728; return x; }
+fn z27(x): i64 { if (x % 134217728 == 0) { return 1; } return 0; }
+fn n27(x): i64 { return x % 134217728 != 0; }
+fn q28(x): i64 { return x / 268435456; }
+fn r28(x): i64 { return x % 268435456; }
+fn a28(x): i64 { x /= 268435456; return x; }
+fn b28(x): i64 { x %= 268435456; return x; }
+fn z28(x): i64 { if (x % 268435456 == 0) { return 1; } return 0; }
+fn n28(x): i64 { return x % 268435456 != 0; }
+fn q29(x): i64 { return x / 536870912; }
+fn r29(x): i64 { return x % 536870912; }
+fn a29(x): i64 { x /= 536870912; return x; }
+fn b29(x): i64 { x %= 536870912; return x; }
+fn z29(x): i64 { if (x % 536870912 == 0) { return 1; } return 0; }
+fn n29(x): i64 { return x % 536870912 != 0; }
+fn q30(x): i64 { return x / 1073741824; }
+fn r30(x): i64 { return x % 1073741824; }
+fn a30(x): i64 { x /= 1073741824; return x; }
+fn b30(x): i64 { x %= 1073741824; return x; }
+fn z30(x): i64 { if (x % 1073741824 == 0) { return 1; } return 0; }
+fn n30(x): i64 { return x % 1073741824 != 0; }
+fn q31(x): i64 { return x / 0x80000000; }
+fn r31(x): i64 { return x % 0x80000000; }
+fn a31(x): i64 { x /= 0x80000000; return x; }
+fn b31(x): i64 { x %= 0x80000000; return x; }
+fn z31(x): i64 { if (x % 0x80000000 == 0) { return 1; } return 0; }
+fn n31(x): i64 { return x % 0x80000000 != 0; }
+fn q32(x): i64 { return x / 0x100000000; }
+fn r32(x): i64 { return x % 0x100000000; }
+fn a32(x): i64 { x /= 0x100000000; return x; }
+fn b32(x): i64 { x %= 0x100000000; return x; }
+fn z32(x): i64 { if (x % 0x100000000 == 0) { return 1; } return 0; }
+fn n32(x): i64 { return x % 0x100000000 != 0; }
+fn q33(x): i64 { return x / 0x200000000; }
+fn r33(x): i64 { return x % 0x200000000; }
+fn a33(x): i64 { x /= 0x200000000; return x; }
+fn b33(x): i64 { x %= 0x200000000; return x; }
+fn z33(x): i64 { if (x % 0x200000000 == 0) { return 1; } return 0; }
+fn n33(x): i64 { return x % 0x200000000 != 0; }
+fn q34(x): i64 { return x / 0x400000000; }
+fn r34(x): i64 { return x % 0x400000000; }
+fn a34(x): i64 { x /= 0x400000000; return x; }
+fn b34(x): i64 { x %= 0x400000000; return x; }
+fn z34(x): i64 { if (x % 0x400000000 == 0) { return 1; } return 0; }
+fn n34(x): i64 { return x % 0x400000000 != 0; }
+fn q35(x): i64 { return x / 0x800000000; }
+fn r35(x): i64 { return x % 0x800000000; }
+fn a35(x): i64 { x /= 0x800000000; return x; }
+fn b35(x): i64 { x %= 0x800000000; return x; }
+fn z35(x): i64 { if (x % 0x800000000 == 0) { return 1; } return 0; }
+fn n35(x): i64 { return x % 0x800000000 != 0; }
+fn q36(x): i64 { return x / 0x1000000000; }
+fn r36(x): i64 { return x % 0x1000000000; }
+fn a36(x): i64 { x /= 0x1000000000; return x; }
+fn b36(x): i64 { x %= 0x1000000000; return x; }
+fn z36(x): i64 { if (x % 0x1000000000 == 0) { return 1; } return 0; }
+fn n36(x): i64 { return x % 0x1000000000 != 0; }
+fn q37(x): i64 { return x / 0x2000000000; }
+fn r37(x): i64 { return x % 0x2000000000; }
+fn a37(x): i64 { x /= 0x2000000000; return x; }
+fn b37(x): i64 { x %= 0x2000000000; return x; }
+fn z37(x): i64 { if (x % 0x2000000000 == 0) { return 1; } return 0; }
+fn n37(x): i64 { return x % 0x2000000000 != 0; }
+fn q38(x): i64 { return x / 0x4000000000; }
+fn r38(x): i64 { return x % 0x4000000000; }
+fn a38(x): i64 { x /= 0x4000000000; return x; }
+fn b38(x): i64 { x %= 0x4000000000; return x; }
+fn z38(x): i64 { if (x % 0x4000000000 == 0) { return 1; } return 0; }
+fn n38(x): i64 { return x % 0x4000000000 != 0; }
+fn q39(x): i64 { return x / 0x8000000000; }
+fn r39(x): i64 { return x % 0x8000000000; }
+fn a39(x): i64 { x /= 0x8000000000; return x; }
+fn b39(x): i64 { x %= 0x8000000000; return x; }
+fn z39(x): i64 { if (x % 0x8000000000 == 0) { return 1; } return 0; }
+fn n39(x): i64 { return x % 0x8000000000 != 0; }
+fn q40(x): i64 { return x / 0x10000000000; }
+fn r40(x): i64 { return x % 0x10000000000; }
+fn a40(x): i64 { x /= 0x10000000000; return x; }
+fn b40(x): i64 { x %= 0x10000000000; return x; }
+fn z40(x): i64 { if (x % 0x10000000000 == 0) { return 1; } return 0; }
+fn n40(x): i64 { return x % 0x10000000000 != 0; }
+fn q41(x): i64 { return x / 0x20000000000; }
+fn r41(x): i64 { return x % 0x20000000000; }
+fn a41(x): i64 { x /= 0x20000000000; return x; }
+fn b41(x): i64 { x %= 0x20000000000; return x; }
+fn z41(x): i64 { if (x % 0x20000000000 == 0) { return 1; } return 0; }
+fn n41(x): i64 { return x % 0x20000000000 != 0; }
+fn q42(x): i64 { return x / 0x40000000000; }
+fn r42(x): i64 { return x % 0x40000000000; }
+fn a42(x): i64 { x /= 0x40000000000; return x; }
+fn b42(x): i64 { x %= 0x40000000000; return x; }
+fn z42(x): i64 { if (x % 0x40000000000 == 0) { return 1; } return 0; }
+fn n42(x): i64 { return x % 0x40000000000 != 0; }
+fn q43(x): i64 { return x / 0x80000000000; }
+fn r43(x): i64 { return x % 0x80000000000; }
+fn a43(x): i64 { x /= 0x80000000000; return x; }
+fn b43(x): i64 { x %= 0x80000000000; return x; }
+fn z43(x): i64 { if (x % 0x80000000000 == 0) { return 1; } return 0; }
+fn n43(x): i64 { return x % 0x80000000000 != 0; }
+fn q44(x): i64 { return x / 0x100000000000; }
+fn r44(x): i64 { return x % 0x100000000000; }
+fn a44(x): i64 { x /= 0x100000000000; return x; }
+fn b44(x): i64 { x %= 0x100000000000; return x; }
+fn z44(x): i64 { if (x % 0x100000000000 == 0) { return 1; } return 0; }
+fn n44(x): i64 { return x % 0x100000000000 != 0; }
+fn q45(x): i64 { return x / 0x200000000000; }
+fn r45(x): i64 { return x % 0x200000000000; }
+fn a45(x): i64 { x /= 0x200000000000; return x; }
+fn b45(x): i64 { x %= 0x200000000000; return x; }
+fn z45(x): i64 { if (x % 0x200000000000 == 0) { return 1; } return 0; }
+fn n45(x): i64 { return x % 0x200000000000 != 0; }
+fn q46(x): i64 { return x / 0x400000000000; }
+fn r46(x): i64 { return x % 0x400000000000; }
+fn a46(x): i64 { x /= 0x400000000000; return x; }
+fn b46(x): i64 { x %= 0x400000000000; return x; }
+fn z46(x): i64 { if (x % 0x400000000000 == 0) { return 1; } return 0; }
+fn n46(x): i64 { return x % 0x400000000000 != 0; }
+fn q47(x): i64 { return x / 0x800000000000; }
+fn r47(x): i64 { return x % 0x800000000000; }
+fn a47(x): i64 { x /= 0x800000000000; return x; }
+fn b47(x): i64 { x %= 0x800000000000; return x; }
+fn z47(x): i64 { if (x % 0x800000000000 == 0) { return 1; } return 0; }
+fn n47(x): i64 { return x % 0x800000000000 != 0; }
+fn q48(x): i64 { return x / 0x1000000000000; }
+fn r48(x): i64 { return x % 0x1000000000000; }
+fn a48(x): i64 { x /= 0x1000000000000; return x; }
+fn b48(x): i64 { x %= 0x1000000000000; return x; }
+fn z48(x): i64 { if (x % 0x1000000000000 == 0) { return 1; } return 0; }
+fn n48(x): i64 { return x % 0x1000000000000 != 0; }
+fn q49(x): i64 { return x / 0x2000000000000; }
+fn r49(x): i64 { return x % 0x2000000000000; }
+fn a49(x): i64 { x /= 0x2000000000000; return x; }
+fn b49(x): i64 { x %= 0x2000000000000; return x; }
+fn z49(x): i64 { if (x % 0x2000000000000 == 0) { return 1; } return 0; }
+fn n49(x): i64 { return x % 0x2000000000000 != 0; }
+fn q50(x): i64 { return x / 0x4000000000000; }
+fn r50(x): i64 { return x % 0x4000000000000; }
+fn a50(x): i64 { x /= 0x4000000000000; return x; }
+fn b50(x): i64 { x %= 0x4000000000000; return x; }
+fn z50(x): i64 { if (x % 0x4000000000000 == 0) { return 1; } return 0; }
+fn n50(x): i64 { return x % 0x4000000000000 != 0; }
+fn q51(x): i64 { return x / 0x8000000000000; }
+fn r51(x): i64 { return x % 0x8000000000000; }
+fn a51(x): i64 { x /= 0x8000000000000; return x; }
+fn b51(x): i64 { x %= 0x8000000000000; return x; }
+fn z51(x): i64 { if (x % 0x8000000000000 == 0) { return 1; } return 0; }
+fn n51(x): i64 { return x % 0x8000000000000 != 0; }
+fn q52(x): i64 { return x / 0x10000000000000; }
+fn r52(x): i64 { return x % 0x10000000000000; }
+fn a52(x): i64 { x /= 0x10000000000000; return x; }
+fn b52(x): i64 { x %= 0x10000000000000; return x; }
+fn z52(x): i64 { if (x % 0x10000000000000 == 0) { return 1; } return 0; }
+fn n52(x): i64 { return x % 0x10000000000000 != 0; }
+fn q53(x): i64 { return x / 0x20000000000000; }
+fn r53(x): i64 { return x % 0x20000000000000; }
+fn a53(x): i64 { x /= 0x20000000000000; return x; }
+fn b53(x): i64 { x %= 0x20000000000000; return x; }
+fn z53(x): i64 { if (x % 0x20000000000000 == 0) { return 1; } return 0; }
+fn n53(x): i64 { return x % 0x20000000000000 != 0; }
+fn q54(x): i64 { return x / 0x40000000000000; }
+fn r54(x): i64 { return x % 0x40000000000000; }
+fn a54(x): i64 { x /= 0x40000000000000; return x; }
+fn b54(x): i64 { x %= 0x40000000000000; return x; }
+fn z54(x): i64 { if (x % 0x40000000000000 == 0) { return 1; } return 0; }
+fn n54(x): i64 { return x % 0x40000000000000 != 0; }
+fn q55(x): i64 { return x / 0x80000000000000; }
+fn r55(x): i64 { return x % 0x80000000000000; }
+fn a55(x): i64 { x /= 0x80000000000000; return x; }
+fn b55(x): i64 { x %= 0x80000000000000; return x; }
+fn z55(x): i64 { if (x % 0x80000000000000 == 0) { return 1; } return 0; }
+fn n55(x): i64 { return x % 0x80000000000000 != 0; }
+fn q56(x): i64 { return x / 0x100000000000000; }
+fn r56(x): i64 { return x % 0x100000000000000; }
+fn a56(x): i64 { x /= 0x100000000000000; return x; }
+fn b56(x): i64 { x %= 0x100000000000000; return x; }
+fn z56(x): i64 { if (x % 0x100000000000000 == 0) { return 1; } return 0; }
+fn n56(x): i64 { return x % 0x100000000000000 != 0; }
+fn q57(x): i64 { return x / 0x200000000000000; }
+fn r57(x): i64 { return x % 0x200000000000000; }
+fn a57(x): i64 { x /= 0x200000000000000; return x; }
+fn b57(x): i64 { x %= 0x200000000000000; return x; }
+fn z57(x): i64 { if (x % 0x200000000000000 == 0) { return 1; } return 0; }
+fn n57(x): i64 { return x % 0x200000000000000 != 0; }
+fn q58(x): i64 { return x / 0x400000000000000; }
+fn r58(x): i64 { return x % 0x400000000000000; }
+fn a58(x): i64 { x /= 0x400000000000000; return x; }
+fn b58(x): i64 { x %= 0x400000000000000; return x; }
+fn z58(x): i64 { if (x % 0x400000000000000 == 0) { return 1; } return 0; }
+fn n58(x): i64 { return x % 0x400000000000000 != 0; }
+fn q59(x): i64 { return x / 0x800000000000000; }
+fn r59(x): i64 { return x % 0x800000000000000; }
+fn a59(x): i64 { x /= 0x800000000000000; return x; }
+fn b59(x): i64 { x %= 0x800000000000000; return x; }
+fn z59(x): i64 { if (x % 0x800000000000000 == 0) { return 1; } return 0; }
+fn n59(x): i64 { return x % 0x800000000000000 != 0; }
+fn q60(x): i64 { return x / 0x1000000000000000; }
+fn r60(x): i64 { return x % 0x1000000000000000; }
+fn a60(x): i64 { x /= 0x1000000000000000; return x; }
+fn b60(x): i64 { x %= 0x1000000000000000; return x; }
+fn z60(x): i64 { if (x % 0x1000000000000000 == 0) { return 1; } return 0; }
+fn n60(x): i64 { return x % 0x1000000000000000 != 0; }
+fn q61(x): i64 { return x / 0x2000000000000000; }
+fn r61(x): i64 { return x % 0x2000000000000000; }
+fn a61(x): i64 { x /= 0x2000000000000000; return x; }
+fn b61(x): i64 { x %= 0x2000000000000000; return x; }
+fn z61(x): i64 { if (x % 0x2000000000000000 == 0) { return 1; } return 0; }
+fn n61(x): i64 { return x % 0x2000000000000000 != 0; }
+fn q62(x): i64 { return x / 0x4000000000000000; }
+fn r62(x): i64 { return x % 0x4000000000000000; }
+fn a62(x): i64 { x /= 0x4000000000000000; return x; }
+fn b62(x): i64 { x %= 0x4000000000000000; return x; }
+fn z62(x): i64 { if (x % 0x4000000000000000 == 0) { return 1; } return 0; }
+fn n62(x): i64 { return x % 0x4000000000000000 != 0; }
+fn o0(x): i64 { return (x / 3) * 1000003 + x % 3; }
+fn v0(x): i64 { var k = 3; return (x / k) * 1000003 + x % k; }
+fn o1(x): i64 { return (x / 7) * 1000003 + x % 7; }
+fn v1(x): i64 { var k = 7; return (x / k) * 1000003 + x % k; }
+fn o2(x): i64 { return (x / 10) * 1000003 + x % 10; }
+fn v2(x): i64 { var k = 10; return (x / k) * 1000003 + x % k; }
+fn o3(x): i64 { return (x / 1) * 1000003 + x % 1; }
+fn v3(x): i64 { var k = 1; return (x / k) * 1000003 + x % k; }
+fn o4(x): i64 { return (x / 1000) * 1000003 + x % 1000; }
+fn v4(x): i64 { var k = 1000; return (x / k) * 1000003 + x % k; }
+fn o5(x): i64 { return (x / (0 - 2)) * 1000003 + x % (0 - 2); }
+fn v5(x): i64 { var k = (0 - 2); return (x / k) * 1000003 + x % k; }
+fn o6(x): i64 { return (x / (0 - 8)) * 1000003 + x % (0 - 8); }
+fn v6(x): i64 { var k = (0 - 8); return (x / k) * 1000003 + x % k; }
+fn o7(x): i64 { return (x / (0 - 7)) * 1000003 + x % (0 - 7); }
+fn v7(x): i64 { var k = (0 - 7); return (x / k) * 1000003 + x % k; }
+fn o8(x): i64 { return (x / (0 - 4096)) * 1000003 + x % (0 - 4096); }
+fn v8(x): i64 { var k = (0 - 4096); return (x / k) * 1000003 + x % k; }
+fn o9(x): i64 { return (x / (1 << 63)) * 1000003 + x % (1 << 63); }
+fn v9(x): i64 { var k = (1 << 63); return (x / k) * 1000003 + x % k; }
+fn o10(x): i64 { return (x / 0x7fffffffffffffff) * 1000003 + x % 0x7fffffffffffffff; }
+fn v10(x): i64 { var k = 0x7fffffffffffffff; return (x / k) * 1000003 + x % k; }
+fn o11(x): i64 { return (x / 0x4000000000000001) * 1000003 + x % 0x4000000000000001; }
+fn v11(x): i64 { var k = 0x4000000000000001; return (x / k) * 1000003 + x % k; }
+
+fn main(): i64 {
+    assert_eq(over(&q1, 1), 0xf8d19d952f950cca, "/ 2^1");
+    assert_eq(over(&r1, 1), 0xd30e715dabded721, "% 2^1");
+    assert_eq(over(&a1, 1), 0xf8d19d952f950cca, "/= 2^1");
+    assert_eq(over(&b1, 1), 0xd30e715dabded721, "%= 2^1");
+    assert_eq(over(&z1, 1), 0xf109f0ba78041c21, "if (x % 2^1 == 0)");
+    assert_eq(over(&n1, 1), 0x1e40835154606ded, "x % 2^1 != 0");
+    assert_eq(over(&q2, 2), 0x4269ca7d0a0e1408, "/ 2^2");
+    assert_eq(over(&r2, 2), 0x845de85cc823a9df, "% 2^2");
+    assert_eq(over(&a2, 2), 0x4269ca7d0a0e1408, "/= 2^2");
+    assert_eq(over(&b2, 2), 0x845de85cc823a9df, "%= 2^2");
+    assert_eq(over(&z2, 2), 0x21111cccd0e7c4c4, "if (x % 2^2 == 0)");
+    assert_eq(over(&n2, 2), 0xee39573efb7cc54a, "x % 2^2 != 0");
+    assert_eq(over(&q3, 3), 0x6486f8025f926bb8, "/ 2^3");
+    assert_eq(over(&r3, 3), 0xfc741dcfbe6eaed3, "% 2^3");
+    assert_eq(over(&a3, 3), 0x6486f8025f926bb8, "/= 2^3");
+    assert_eq(over(&b3, 3), 0xfc741dcfbe6eaed3, "%= 2^3");
+    assert_eq(over(&z3, 3), 0x21111cccd0e7c4c4, "if (x % 2^3 == 0)");
+    assert_eq(over(&n3, 3), 0xee39573efb7cc54a, "x % 2^3 != 0");
+    assert_eq(over(&q4, 4), 0x2cf437591f54c530, "/ 2^4");
+    assert_eq(over(&r4, 4), 0x76b5ff745b01debb, "% 2^4");
+    assert_eq(over(&a4, 4), 0x2cf437591f54c530, "/= 2^4");
+    assert_eq(over(&b4, 4), 0x76b5ff745b01debb, "%= 2^4");
+    assert_eq(over(&z4, 4), 0x165e72782f6a1c82, "if (x % 2^4 == 0)");
+    assert_eq(over(&n4, 4), 0xf8ec01939cfa6d8c, "x % 2^4 != 0");
+    assert_eq(over(&q5, 5), 0x663049a2fa3dabcc, "/ 2^5");
+    assert_eq(over(&r5, 5), 0xca8b6eee3331028b, "% 2^5");
+    assert_eq(over(&a5, 5), 0x663049a2fa3dabcc, "/= 2^5");
+    assert_eq(over(&b5, 5), 0xca8b6eee3331028b, "%= 2^5");
+    assert_eq(over(&z5, 5), 0x165e72782f6a1c82, "if (x % 2^5 == 0)");
+    assert_eq(over(&n5, 5), 0xf8ec01939cfa6d8c, "x % 2^5 != 0");
+    assert_eq(over(&q6, 6), 0x2ce52c7e7b21f1a, "/ 2^6");
+    assert_eq(over(&r6, 6), 0x72364de1e38f4a2b, "% 2^6");
+    assert_eq(over(&a6, 6), 0x2ce52c7e7b21f1a, "/= 2^6");
+    assert_eq(over(&b6, 6), 0x72364de1e38f4a2b, "%= 2^6");
+    assert_eq(over(&z6, 6), 0x165e72782f6a1c82, "if (x % 2^6 == 0)");
+    assert_eq(over(&n6, 6), 0xf8ec01939cfa6d8c, "x % 2^6 != 0");
+    assert_eq(over(&q7, 7), 0x88fd4bb9536cad0, "/ 2^7");
+    assert_eq(over(&r7, 7), 0x84d5b2ddf12d1eb, "% 2^7");
+    assert_eq(over(&a7, 7), 0x88fd4bb9536cad0, "/= 2^7");
+    assert_eq(over(&b7, 7), 0x84d5b2ddf12d1eb, "%= 2^7");
+    assert_eq(over(&z7, 7), 0x165e72782f6a1c82, "if (x % 2^7 == 0)");
+    assert_eq(over(&n7, 7), 0xf8ec01939cfa6d8c, "x % 2^7 != 0");
+    assert_eq(over(&q8, 8), 0x53fe1854352eae9c, "/ 2^8");
+    assert_eq(over(&r8, 8), 0xa6f8d6fca08bf06b, "% 2^8");
+    assert_eq(over(&a8, 8), 0x53fe1854352eae9c, "/= 2^8");
+    assert_eq(over(&b8, 8), 0xa6f8d6fca08bf06b, "%= 2^8");
+    assert_eq(over(&z8, 8), 0x165e72782f6a1c82, "if (x % 2^8 == 0)");
+    assert_eq(over(&n8, 8), 0xf8ec01939cfa6d8c, "x % 2^8 != 0");
+    assert_eq(over(&q9, 9), 0xf9b53a20852aa082, "/ 2^9");
+    assert_eq(over(&r9, 9), 0xe44fce9a237e2d6b, "% 2^9");
+    assert_eq(over(&a9, 9), 0xf9b53a20852aa082, "/= 2^9");
+    assert_eq(over(&b9, 9), 0xe44fce9a237e2d6b, "%= 2^9");
+    assert_eq(over(&z9, 9), 0x165e72782f6a1c82, "if (x % 2^9 == 0)");
+    assert_eq(over(&n9, 9), 0xf8ec01939cfa6d8c, "x % 2^9 != 0");
+    assert_eq(over(&q10, 10), 0x4034867e3f30b84, "/ 2^10");
+    assert_eq(over(&r10, 10), 0x950838f9ff9a6b6b, "% 2^10");
+    assert_eq(over(&a10, 10), 0x4034867e3f30b84, "/= 2^10");
+    assert_eq(over(&b10, 10), 0x950838f9ff9a6b6b, "%= 2^10");
+    assert_eq(over(&z10, 10), 0x165e72782f6a1c82, "if (x % 2^10 == 0)");
+    assert_eq(over(&n10, 10), 0xf8ec01939cfa6d8c, "x % 2^10 != 0");
+    assert_eq(over(&q11, 11), 0x51b7d22a5c8ccef6, "/ 2^11");
+    assert_eq(over(&r11, 11), 0x8a6417700b635f6b, "% 2^11");
+    assert_eq(over(&a11, 11), 0x51b7d22a5c8ccef6, "/= 2^11");
+    assert_eq(over(&b11, 11), 0x8a6417700b635f6b, "%= 2^11");
+    assert_eq(over(&z11, 11), 0x165e72782f6a1c82, "if (x % 2^11 == 0)");
+    assert_eq(over(&n11, 11), 0xf8ec01939cfa6d8c, "x % 2^11 != 0");
+    assert_eq(over(&q12, 12), 0x7892170b98d9b0af, "/ 2^12");
+    assert_eq(over(&r12, 12), 0x751bd45c22f5476b, "% 2^12");
+    assert_eq(over(&a12, 12), 0x7892170b98d9b0af, "/= 2^12");
+    assert_eq(over(&b12, 12), 0x751bd45c22f5476b, "%= 2^12");
+    assert_eq(over(&z12, 12), 0x165e72782f6a1c82, "if (x % 2^12 == 0)");
+    assert_eq(over(&n12, 12), 0xf8ec01939cfa6d8c, "x % 2^12 != 0");
+    assert_eq(over(&q13, 13), 0x270dcab3520042db, "/ 2^13");
+    assert_eq(over(&r13, 13), 0x78646ad44def276b, "% 2^13");
+    assert_eq(over(&a13, 13), 0x270dcab3520042db, "/= 2^13");
+    assert_eq(over(&b13, 13), 0x78646ad44def276b, "%= 2^13");
+    assert_eq(over(&z13, 13), 0x7bbf70e033688da3, "if (x % 2^13 == 0)");
+    assert_eq(over(&n13, 13), 0x938b032b98fbfc6b, "x % 2^13 != 0");
+    assert_eq(over(&q14, 14), 0x545b8b076e7a9e01, "/ 2^14");
+    assert_eq(over(&r14, 14), 0x855587cadf5ee76b, "% 2^14");
+    assert_eq(over(&a14, 14), 0x545b8b076e7a9e01, "/= 2^14");
+    assert_eq(over(&b14, 14), 0x855587cadf5ee76b, "%= 2^14");
+    assert_eq(over(&z14, 14), 0x7bbf70e033688da3, "if (x % 2^14 == 0)");
+    assert_eq(over(&n14, 14), 0x938b032b98fbfc6b, "x % 2^14 != 0");
+    assert_eq(over(&q15, 15), 0xa274e892b3823da3, "/ 2^15");
+    assert_eq(over(&r15, 15), 0x60872652c936e76b, "% 2^15");
+    assert_eq(over(&a15, 15), 0xa274e892b3823da3, "/= 2^15");
+    assert_eq(over(&b15, 15), 0x60872652c936e76b, "%= 2^15");
+    assert_eq(over(&z15, 15), 0x7bbf70e033688da3, "if (x % 2^15 == 0)");
+    assert_eq(over(&n15, 15), 0x938b032b98fbfc6b, "x % 2^15 != 0");
+    assert_eq(over(&q16, 16), 0x120f19f71f3b9b65, "/ 2^16");
+    assert_eq(over(&r16, 16), 0x944b9a2d0ef5e76b, "% 2^16");
+    assert_eq(over(&a16, 16), 0x120f19f71f3b9b65, "/= 2^16");
+    assert_eq(over(&b16, 16), 0x944b9a2d0ef5e76b, "%= 2^16");
+    assert_eq(over(&z16, 16), 0x7bbf70e033688da3, "if (x % 2^16 == 0)");
+    assert_eq(over(&n16, 16), 0x938b032b98fbfc6b, "x % 2^16 != 0");
+    assert_eq(over(&q17, 17), 0x814eb00a8be2bc55, "/ 2^17");
+    assert_eq(over(&r17, 17), 0x112144cb655e76b, "% 2^17");
+    assert_eq(over(&a17, 17), 0x814eb00a8be2bc55, "/= 2^17");
+    assert_eq(over(&b17, 17), 0x112144cb655e76b, "%= 2^17");
+    assert_eq(over(&z17, 17), 0x7bbf70e033688da3, "if (x % 2^17 == 0)");
+    assert_eq(over(&n17, 17), 0x938b032b98fbfc6b, "x % 2^17 != 0");
+    assert_eq(over(&q18, 18), 0x38ee7b1442364ccd, "/ 2^18");
+    assert_eq(over(&r18, 18), 0xda9f088c0515e76b, "% 2^18");
+    assert_eq(over(&a18, 18), 0x38ee7b1442364ccd, "/= 2^18");
+    assert_eq(over(&b18, 18), 0xda9f088c0515e76b, "%= 2^18");
+    assert_eq(over(&z18, 18), 0x7bbf70e033688da3, "if (x % 2^18 == 0)");
+    assert_eq(over(&n18, 18), 0x938b032b98fbfc6b, "x % 2^18 != 0");
+    assert_eq(over(&q19, 19), 0x94be60991d601509, "/ 2^19");
+    assert_eq(over(&r19, 19), 0x8db8f10aa295e76b, "% 2^19");
+    assert_eq(over(&a19, 19), 0x94be60991d601509, "/= 2^19");
+    assert_eq(over(&b19, 19), 0x8db8f10aa295e76b, "%= 2^19");
+    assert_eq(over(&z19, 19), 0x7bbf70e033688da3, "if (x % 2^19 == 0)");
+    assert_eq(over(&n19, 19), 0x938b032b98fbfc6b, "x % 2^19 != 0");
+    assert_eq(over(&q20, 20), 0x42a6535b8af4f927, "/ 2^20");
+    assert_eq(over(&r20, 20), 0xf3ecc207dd95e76b, "% 2^20");
+    assert_eq(over(&a20, 20), 0x42a6535b8af4f927, "/= 2^20");
+    assert_eq(over(&b20, 20), 0xf3ecc207dd95e76b, "%= 2^20");
+    assert_eq(over(&z20, 20), 0x7bbf70e033688da3, "if (x % 2^20 == 0)");
+    assert_eq(over(&n20, 20), 0x938b032b98fbfc6b, "x % 2^20 != 0");
+    assert_eq(over(&q21, 21), 0xe227cf5b8af4f927, "/ 2^21");
+    assert_eq(over(&r21, 21), 0x6c7b3d509575e76b, "% 2^21");
+    assert_eq(over(&a21, 21), 0xe227cf5b8af4f927, "/= 2^21");
+    assert_eq(over(&b21, 21), 0x6c7b3d509575e76b, "%= 2^21");
+    assert_eq(over(&z21, 21), 0x7bbf70e033688da3, "if (x % 2^21 == 0)");
+    assert_eq(over(&n21, 21), 0x938b032b98fbfc6b, "x % 2^21 != 0");
+    assert_eq(over(&q22, 22), 0x31e88d5b8af4f927, "/ 2^22");
+    assert_eq(over(&r22, 22), 0x5d9833e20535e76b, "% 2^22");
+    assert_eq(over(&a22, 22), 0x31e88d5b8af4f927, "/= 2^22");
+    assert_eq(over(&b22, 22), 0x5d9833e20535e76b, "%= 2^22");
+    assert_eq(over(&z22, 22), 0x7bbf70e033688da3, "if (x % 2^22 == 0)");
+    assert_eq(over(&n22, 22), 0x938b032b98fbfc6b, "x % 2^22 != 0");
+    assert_eq(over(&q23, 23), 0xd9c8ec5b8af4f927, "/ 2^23");
+    assert_eq(over(&r23, 23), 0x3fd22104e4b5e76b, "% 2^23");
+    assert_eq(over(&a23, 23), 0xd9c8ec5b8af4f927, "/= 2^23");
+    assert_eq(over(&b23, 23), 0x3fd22104e4b5e76b, "%= 2^23");
+    assert_eq(over(&z23, 23), 0x7bbf70e033688da3, "if (x % 2^23 == 0)");
+    assert_eq(over(&n23, 23), 0x938b032b98fbfc6b, "x % 2^23 != 0");
+    assert_eq(over(&q24, 24), 0x2db91bdb8af4f927, "/ 2^24");
+    assert_eq(over(&r24, 24), 0x445fb4aa3b5e76b, "% 2^24");
+    assert_eq(over(&a24, 24), 0x2db91bdb8af4f927, "/= 2^24");
+    assert_eq(over(&b24, 24), 0x445fb4aa3b5e76b, "%= 2^24");
+    assert_eq(over(&z24, 24), 0x7bbf70e033688da3, "if (x % 2^24 == 0)");
+    assert_eq(over(&n24, 24), 0x938b032b98fbfc6b, "x % 2^24 != 0");
+    assert_eq(over(&q25, 25), 0xd7b1339b8af4f927, "/ 2^25");
+    assert_eq(over(&r25, 25), 0x8d2dafd621b5e76b, "% 2^25");
+    assert_eq(over(&a25, 25), 0xd7b1339b8af4f927, "/= 2^25");
+    assert_eq(over(&b25, 25), 0x8d2dafd621b5e76b, "%= 2^25");
+    assert_eq(over(&z25, 25), 0x7bbf70e033688da3, "if (x % 2^25 == 0)");
+    assert_eq(over(&n25, 25), 0x938b032b98fbfc6b, "x % 2^25 != 0");
+    assert_eq(over(&q26, 26), 0xacad3f7b8af4f927, "/ 2^26");
+    assert_eq(over(&r26, 26), 0x9efd18ed1db5e76b, "% 2^26");
+    assert_eq(over(&a26, 26), 0xacad3f7b8af4f927, "/= 2^26");
+    assert_eq(over(&b26, 26), 0x9efd18ed1db5e76b, "%= 2^26");
+    assert_eq(over(&z26, 26), 0x7bbf70e033688da3, "if (x % 2^26 == 0)");
+    assert_eq(over(&n26, 26), 0x938b032b98fbfc6b, "x % 2^26 != 0");
+    assert_eq(over(&q27, 27), 0x972b456b8af4f927, "/ 2^27");
+    assert_eq(over(&r27, 27), 0xc29beb1b15b5e76b, "% 2^27");
+    assert_eq(over(&a27, 27), 0x972b456b8af4f927, "/= 2^27");
+    assert_eq(over(&b27, 27), 0xc29beb1b15b5e76b, "%= 2^27");
+    assert_eq(over(&z27, 27), 0x7bbf70e033688da3, "if (x % 2^27 == 0)");
+    assert_eq(over(&n27, 27), 0x938b032b98fbfc6b, "x % 2^27 != 0");
+    assert_eq(over(&q28, 28), 0x8c6a48638af4f927, "/ 2^28");
+    assert_eq(over(&r28, 28), 0x9d98f7705b5e76b, "% 2^28");
+    assert_eq(over(&a28, 28), 0x8c6a48638af4f927, "/= 2^28");
+    assert_eq(over(&b28, 28), 0x9d98f7705b5e76b, "%= 2^28");
+    assert_eq(over(&z28, 28), 0x7bbf70e033688da3, "if (x % 2^28 == 0)");
+    assert_eq(over(&n28, 28), 0x938b032b98fbfc6b, "x % 2^28 != 0");
+    assert_eq(over(&q29, 29), 0x709c9df8af4f927, "/ 2^29");
+    assert_eq(over(&r29, 29), 0x9854d82ee5b5e76b, "% 2^29");
+    assert_eq(over(&a29, 29), 0x709c9df8af4f927, "/= 2^29");
+    assert_eq(over(&b29, 29), 0x9854d82ee5b5e76b, "%= 2^29");
+    assert_eq(over(&z29, 29), 0x7bbf70e033688da3, "if (x % 2^29 == 0)");
+    assert_eq(over(&n29, 29), 0x938b032b98fbfc6b, "x % 2^29 != 0");
+    assert_eq(over(&q30, 30), 0xc4598a9d8af4f927, "/ 2^30");
+    assert_eq(over(&r30, 30), 0xb54b699ea5b5e76b, "% 2^30");
+    assert_eq(over(&a30, 30), 0xc4598a9d8af4f927, "/= 2^30");
+    assert_eq(over(&b30, 30), 0xb54b699ea5b5e76b, "%= 2^30");
+    assert_eq(over(&z30, 30), 0x7bbf70e033688da3, "if (x % 2^30 == 0)");
+    assert_eq(over(&n30, 30), 0x938b032b98fbfc6b, "x % 2^30 != 0");
+    assert_eq(over(&q31, 31), 0xa3016afc8af4f927, "/ 2^31");
+    assert_eq(over(&r31, 31), 0xef388c7e25b5e76b, "% 2^31");
+    assert_eq(over(&a31, 31), 0xa3016afc8af4f927, "/= 2^31");
+    assert_eq(over(&b31, 31), 0xef388c7e25b5e76b, "%= 2^31");
+    assert_eq(over(&z31, 31), 0x7bbf70e033688da3, "if (x % 2^31 == 0)");
+    assert_eq(over(&n31, 31), 0x938b032b98fbfc6b, "x % 2^31 != 0");
+    assert_eq(over(&q32, 32), 0x12555b2c0af4f927, "/ 2^32");
+    assert_eq(over(&r32, 32), 0x6312d23d25b5e76b, "% 2^32");
+    assert_eq(over(&a32, 32), 0x12555b2c0af4f927, "/= 2^32");
+    assert_eq(over(&b32, 32), 0x6312d23d25b5e76b, "%= 2^32");
+    assert_eq(over(&z32, 32), 0x7bbf70e033688da3, "if (x % 2^32 == 0)");
+    assert_eq(over(&n32, 32), 0x938b032b98fbfc6b, "x % 2^32 != 0");
+    assert_eq(over(&q33, 33), 0x49ff5343caf4f927, "/ 2^33");
+    assert_eq(over(&r33, 33), 0x4ac75dbb25b5e76b, "% 2^33");
+    assert_eq(over(&a33, 33), 0x49ff5343caf4f927, "/= 2^33");
+    assert_eq(over(&b33, 33), 0x4ac75dbb25b5e76b, "%= 2^33");
+    assert_eq(over(&z33, 33), 0x7bbf70e033688da3, "if (x % 2^33 == 0)");
+    assert_eq(over(&n33, 33), 0x938b032b98fbfc6b, "x % 2^33 != 0");
+    assert_eq(over(&q34, 34), 0x65d44f4faaf4f927, "/ 2^34");
+    assert_eq(over(&r34, 34), 0x1a3074b725b5e76b, "% 2^34");
+    assert_eq(over(&a34, 34), 0x65d44f4faaf4f927, "/= 2^34");
+    assert_eq(over(&b34, 34), 0x1a3074b725b5e76b, "%= 2^34");
+    assert_eq(over(&z34, 34), 0x7bbf70e033688da3, "if (x % 2^34 == 0)");
+    assert_eq(over(&n34, 34), 0x938b032b98fbfc6b, "x % 2^34 != 0");
+    assert_eq(over(&q35, 35), 0x73becd559af4f927, "/ 2^35");
+    assert_eq(over(&r35, 35), 0xb902a2af25b5e76b, "% 2^35");
+    assert_eq(over(&a35, 35), 0x73becd559af4f927, "/= 2^35");
+    assert_eq(over(&b35, 35), 0xb902a2af25b5e76b, "%= 2^35");
+    assert_eq(over(&z35, 35), 0x7bbf70e033688da3, "if (x % 2^35 == 0)");
+    assert_eq(over(&n35, 35), 0x938b032b98fbfc6b, "x % 2^35 != 0");
+    assert_eq(over(&q36, 36), 0x7ab40c5892f4f927, "/ 2^36");
+    assert_eq(over(&r36, 36), 0xf6a6fe9f25b5e76b, "% 2^36");
+    assert_eq(over(&a36, 36), 0x7ab40c5892f4f927, "/= 2^36");
+    assert_eq(over(&b36, 36), 0xf6a6fe9f25b5e76b, "%= 2^36");
+    assert_eq(over(&z36, 36), 0x7bbf70e033688da3, "if (x % 2^36 == 0)");
+    assert_eq(over(&n36, 36), 0x938b032b98fbfc6b, "x % 2^36 != 0");
+    assert_eq(over(&q37, 37), 0x7e2eabda0ef4f927, "/ 2^37");
+    assert_eq(over(&r37, 37), 0x71efb67f25b5e76b, "% 2^37");
+    assert_eq(over(&a37, 37), 0x7e2eabda0ef4f927, "/= 2^37");
+    assert_eq(over(&b37, 37), 0x71efb67f25b5e76b, "%= 2^37");
+    assert_eq(over(&z37, 37), 0x7bbf70e033688da3, "if (x % 2^37 == 0)");
+    assert_eq(over(&n37, 37), 0x938b032b98fbfc6b, "x % 2^37 != 0");
+    assert_eq(over(&q38, 38), 0x7febfb9accf4f927, "/ 2^38");
+    assert_eq(over(&r38, 38), 0x6881263f25b5e76b, "% 2^38");
+    assert_eq(over(&a38, 38), 0x7febfb9accf4f927, "/= 2^38");
+    assert_eq(over(&b38, 38), 0x6881263f25b5e76b, "%= 2^38");
+    assert_eq(over(&z38, 38), 0x7bbf70e033688da3, "if (x % 2^38 == 0)");
+    assert_eq(over(&n38, 38), 0x938b032b98fbfc6b, "x % 2^38 != 0");
+    assert_eq(over(&q39, 39), 0x80caa37b2bf4f927, "/ 2^39");
+    assert_eq(over(&r39, 39), 0x55a405bf25b5e76b, "% 2^39");
+    assert_eq(over(&a39, 39), 0x80caa37b2bf4f927, "/= 2^39");
+    assert_eq(over(&b39, 39), 0x55a405bf25b5e76b, "%= 2^39");
+    assert_eq(over(&z39, 39), 0x7bbf70e033688da3, "if (x % 2^39 == 0)");
+    assert_eq(over(&n39, 39), 0x938b032b98fbfc6b, "x % 2^39 != 0");
+    assert_eq(over(&q40, 40), 0x8139f76b5b74f927, "/ 2^40");
+    assert_eq(over(&r40, 40), 0x2fe9c4bf25b5e76b, "% 2^40");
+    assert_eq(over(&a40, 40), 0x8139f76b5b74f927, "/= 2^40");
+    assert_eq(over(&b40, 40), 0x2fe9c4bf25b5e76b, "%= 2^40");
+    assert_eq(over(&z40, 40), 0x7bbf70e033688da3, "if (x % 2^40 == 0)");
+    assert_eq(over(&n40, 40), 0x938b032b98fbfc6b, "x % 2^40 != 0");
+    assert_eq(over(&q41, 41), 0x171a1637334f927, "/ 2^41");
+    assert_eq(over(&r41, 41), 0xe47542bf25b5e76b, "% 2^41");
+    assert_eq(over(&a41, 41), 0x171a1637334f927, "/= 2^41");
+    assert_eq(over(&b41, 41), 0xe47542bf25b5e76b, "%= 2^41");
+    assert_eq(over(&z41, 41), 0x7bbf70e033688da3, "if (x % 2^41 == 0)");
+    assert_eq(over(&n41, 41), 0x938b032b98fbfc6b, "x % 2^41 != 0");
+    assert_eq(over(&q42, 42), 0x418d765f7f14f927, "/ 2^42");
+    assert_eq(over(&r42, 42), 0x4d8c3ebf25b5e76b, "% 2^42");
+    assert_eq(over(&a42, 42), 0x418d765f7f14f927, "/= 2^42");
+    assert_eq(over(&b42, 42), 0x4d8c3ebf25b5e76b, "%= 2^42");
+    assert_eq(over(&z42, 42), 0x7bbf70e033688da3, "if (x % 2^42 == 0)");
+    assert_eq(over(&n42, 42), 0x938b032b98fbfc6b, "x % 2^42 != 0");
+    assert_eq(over(&q43, 43), 0x619b60dd8504f927, "/ 2^43");
+    assert_eq(over(&r43, 43), 0x1fba36bf25b5e76b, "% 2^43");
+    assert_eq(over(&a43, 43), 0x619b60dd8504f927, "/= 2^43");
+    assert_eq(over(&b43, 43), 0x1fba36bf25b5e76b, "%= 2^43");
+    assert_eq(over(&z43, 43), 0x7bbf70e033688da3, "if (x % 2^43 == 0)");
+    assert_eq(over(&n43, 43), 0x938b032b98fbfc6b, "x % 2^43 != 0");
+    assert_eq(over(&q44, 44), 0xf1a2561c87fcf927, "/ 2^44");
+    assert_eq(over(&r44, 44), 0xc41626bf25b5e76b, "% 2^44");
+    assert_eq(over(&a44, 44), 0xf1a2561c87fcf927, "/= 2^44");
+    assert_eq(over(&b44, 44), 0xc41626bf25b5e76b, "%= 2^44");
+    assert_eq(over(&z44, 44), 0x7bbf70e033688da3, "if (x % 2^44 == 0)");
+    assert_eq(over(&n44, 44), 0x938b032b98fbfc6b, "x % 2^44 != 0");
+    assert_eq(over(&q45, 45), 0xb9a5d0bc0978f927, "/ 2^45");
+    assert_eq(over(&r45, 45), 0xcce06bf25b5e76b, "% 2^45");
+    assert_eq(over(&a45, 45), 0xb9a5d0bc0978f927, "/= 2^45");
+    assert_eq(over(&b45, 45), 0xcce06bf25b5e76b, "%= 2^45");
+    assert_eq(over(&z45, 45), 0x7bbf70e033688da3, "if (x % 2^45 == 0)");
+    assert_eq(over(&n45, 45), 0x938b032b98fbfc6b, "x % 2^45 != 0");
+    assert_eq(over(&q46, 46), 0x9da78e0bca36f927, "/ 2^46");
+    assert_eq(over(&r46, 46), 0x9e3dc6bf25b5e76b, "% 2^46");
+    assert_eq(over(&a46, 46), 0x9da78e0bca36f927, "/= 2^46");
+    assert_eq(over(&b46, 46), 0x9e3dc6bf25b5e76b, "%= 2^46");
+    assert_eq(over(&z46, 46), 0x7bbf70e033688da3, "if (x % 2^46 == 0)");
+    assert_eq(over(&n46, 46), 0x938b032b98fbfc6b, "x % 2^46 != 0");
+    assert_eq(over(&q47, 47), 0xfa86cb3aa95f927, "/ 2^47");
+    assert_eq(over(&r47, 47), 0xc11d46bf25b5e76b, "% 2^47");
+    assert_eq(over(&a47, 47), 0xfa86cb3aa95f927, "/= 2^47");
+    assert_eq(over(&b47, 47), 0xc11d46bf25b5e76b, "%= 2^47");
+    assert_eq(over(&z47, 47), 0x7bbf70e033688da3, "if (x % 2^47 == 0)");
+    assert_eq(over(&n47, 47), 0x938b032b98fbfc6b, "x % 2^47 != 0");
+    assert_eq(over(&q48, 48), 0x48a8dc079ac57927, "/ 2^48");
+    assert_eq(over(&r48, 48), 0x6dc46bf25b5e76b, "% 2^48");
+    assert_eq(over(&a48, 48), 0x48a8dc079ac57927, "/= 2^48");
+    assert_eq(over(&b48, 48), 0x6dc46bf25b5e76b, "%= 2^48");
+    assert_eq(over(&z48, 48), 0x7bbf70e033688da3, "if (x % 2^48 == 0)");
+    assert_eq(over(&n48, 48), 0x938b032b98fbfc6b, "x % 2^48 != 0");
+    assert_eq(over(&q49, 49), 0xe52913b192dd3927, "/ 2^49");
+    assert_eq(over(&r49, 49), 0x925a46bf25b5e76b, "% 2^49");
+    assert_eq(over(&a49, 49), 0xe52913b192dd3927, "/= 2^49");
+    assert_eq(over(&b49, 49), 0x925a46bf25b5e76b, "%= 2^49");
+    assert_eq(over(&z49, 49), 0x7bbf70e033688da3, "if (x % 2^49 == 0)");
+    assert_eq(over(&n49, 49), 0x938b032b98fbfc6b, "x % 2^49 != 0");
+    assert_eq(over(&q50, 50), 0x33692f868ee91927, "/ 2^50");
+    assert_eq(over(&r50, 50), 0xa95646bf25b5e76b, "% 2^50");
+    assert_eq(over(&a50, 50), 0x33692f868ee91927, "/= 2^50");
+    assert_eq(over(&b50, 50), 0xa95646bf25b5e76b, "%= 2^50");
+    assert_eq(over(&z50, 50), 0x7bbf70e033688da3, "if (x % 2^50 == 0)");
+    assert_eq(over(&n50, 50), 0x938b032b98fbfc6b, "x % 2^50 != 0");
+    assert_eq(over(&q51, 51), 0xda893d710cef0927, "/ 2^51");
+    assert_eq(over(&r51, 51), 0xd74e46bf25b5e76b, "% 2^51");
+    assert_eq(over(&a51, 51), 0xda893d710cef0927, "/= 2^51");
+    assert_eq(over(&b51, 51), 0xd74e46bf25b5e76b, "%= 2^51");
+    assert_eq(over(&z51, 51), 0x7bbf70e033688da3, "if (x % 2^51 == 0)");
+    assert_eq(over(&n51, 51), 0x938b032b98fbfc6b, "x % 2^51 != 0");
+    assert_eq(over(&q52, 52), 0xae1944664bf20127, "/ 2^52");
+    assert_eq(over(&r52, 52), 0x333e46bf25b5e76b, "% 2^52");
+    assert_eq(over(&a52, 52), 0xae1944664bf20127, "/= 2^52");
+    assert_eq(over(&b52, 52), 0x333e46bf25b5e76b, "%= 2^52");
+    assert_eq(over(&z52, 52), 0x7bbf70e033688da3, "if (x % 2^52 == 0)");
+    assert_eq(over(&n52, 52), 0x938b032b98fbfc6b, "x % 2^52 != 0");
+    assert_eq(over(&q53, 53), 0x97e147e0eb737d27, "/ 2^53");
+    assert_eq(over(&r53, 53), 0xeb1e46bf25b5e76b, "% 2^53");
+    assert_eq(over(&a53, 53), 0x97e147e0eb737d27, "/= 2^53");
+    assert_eq(over(&b53, 53), 0xeb1e46bf25b5e76b, "%= 2^53");
+    assert_eq(over(&z53, 53), 0x7bbf70e033688da3, "if (x % 2^53 == 0)");
+    assert_eq(over(&n53, 53), 0x938b032b98fbfc6b, "x % 2^53 != 0");
+    assert_eq(over(&q54, 54), 0x8cc5499e3b343b27, "/ 2^54");
+    assert_eq(over(&r54, 54), 0x5ade46bf25b5e76b, "% 2^54");
+    assert_eq(over(&a54, 54), 0x8cc5499e3b343b27, "/= 2^54");
+    assert_eq(over(&b54, 54), 0x5ade46bf25b5e76b, "%= 2^54");
+    assert_eq(over(&z54, 54), 0x7bbf70e033688da3, "if (x % 2^54 == 0)");
+    assert_eq(over(&n54, 54), 0x938b032b98fbfc6b, "x % 2^54 != 0");
+    assert_eq(over(&q55, 55), 0x87374a7ce3149a27, "/ 2^55");
+    assert_eq(over(&r55, 55), 0x3a5e46bf25b5e76b, "% 2^55");
+    assert_eq(over(&a55, 55), 0x87374a7ce3149a27, "/= 2^55");
+    assert_eq(over(&b55, 55), 0x3a5e46bf25b5e76b, "%= 2^55");
+    assert_eq(over(&z55, 55), 0x7bbf70e033688da3, "if (x % 2^55 == 0)");
+    assert_eq(over(&n55, 55), 0x938b032b98fbfc6b, "x % 2^55 != 0");
+    assert_eq(over(&q56, 56), 0x4704aec3704c9a7, "/ 2^56");
+    assert_eq(over(&r56, 56), 0xf95e46bf25b5e76b, "% 2^56");
+    assert_eq(over(&a56, 56), 0x4704aec3704c9a7, "/= 2^56");
+    assert_eq(over(&b56, 56), 0xf95e46bf25b5e76b, "%= 2^56");
+    assert_eq(over(&z56, 56), 0x7bbf70e033688da3, "if (x % 2^56 == 0)");
+    assert_eq(over(&n56, 56), 0x938b032b98fbfc6b, "x % 2^56 != 0");
+    assert_eq(over(&q57, 57), 0xc30ccb23e0fce167, "/ 2^57");
+    assert_eq(over(&r57, 57), 0x775e46bf25b5e76b, "% 2^57");
+    assert_eq(over(&a57, 57), 0xc30ccb23e0fce167, "/= 2^57");
+    assert_eq(over(&b57, 57), 0x775e46bf25b5e76b, "%= 2^57");
+    assert_eq(over(&z57, 57), 0x7bbf70e033688da3, "if (x % 2^57 == 0)");
+    assert_eq(over(&n57, 57), 0x938b032b98fbfc6b, "x % 2^57 != 0");
+    assert_eq(over(&q58, 58), 0xa25b0b3fb5f8ed47, "/ 2^58");
+    assert_eq(over(&r58, 58), 0x735e46bf25b5e76b, "% 2^58");
+    assert_eq(over(&a58, 58), 0xa25b0b3fb5f8ed47, "/= 2^58");
+    assert_eq(over(&b58, 58), 0x735e46bf25b5e76b, "%= 2^58");
+    assert_eq(over(&z58, 58), 0x7bbf70e033688da3, "if (x % 2^58 == 0)");
+    assert_eq(over(&n58, 58), 0x938b032b98fbfc6b, "x % 2^58 != 0");
+    assert_eq(over(&q59, 59), 0x92022b4da076f337, "/ 2^59");
+    assert_eq(over(&r59, 59), 0x6b5e46bf25b5e76b, "% 2^59");
+    assert_eq(over(&a59, 59), 0x92022b4da076f337, "/= 2^59");
+    assert_eq(over(&b59, 59), 0x6b5e46bf25b5e76b, "%= 2^59");
+    assert_eq(over(&z59, 59), 0x7bbf70e033688da3, "if (x % 2^59 == 0)");
+    assert_eq(over(&n59, 59), 0x938b032b98fbfc6b, "x % 2^59 != 0");
+    assert_eq(over(&q60, 60), 0x89d5bb5495b5f62f, "/ 2^60");
+    assert_eq(over(&r60, 60), 0x5b5e46bf25b5e76b, "% 2^60");
+    assert_eq(over(&a60, 60), 0x89d5bb5495b5f62f, "/= 2^60");
+    assert_eq(over(&b60, 60), 0x5b5e46bf25b5e76b, "%= 2^60");
+    assert_eq(over(&z60, 60), 0x7bbf70e033688da3, "if (x % 2^60 == 0)");
+    assert_eq(over(&n60, 60), 0x938b032b98fbfc6b, "x % 2^60 != 0");
+    assert_eq(over(&q61, 61), 0x85bf8358105577ab, "/ 2^61");
+    assert_eq(over(&r61, 61), 0x3b5e46bf25b5e76b, "% 2^61");
+    assert_eq(over(&a61, 61), 0x85bf8358105577ab, "/= 2^61");
+    assert_eq(over(&b61, 61), 0x3b5e46bf25b5e76b, "%= 2^61");
+    assert_eq(over(&z61, 61), 0x7bbf70e033688da3, "if (x % 2^61 == 0)");
+    assert_eq(over(&n61, 61), 0x938b032b98fbfc6b, "x % 2^61 != 0");
+    assert_eq(over(&q62, 62), 0x3b46759cda53869, "/ 2^62");
+    assert_eq(over(&r62, 62), 0xfb5e46bf25b5e76b, "% 2^62");
+    assert_eq(over(&a62, 62), 0x3b46759cda53869, "/= 2^62");
+    assert_eq(over(&b62, 62), 0xfb5e46bf25b5e76b, "%= 2^62");
+    assert_eq(over(&z62, 62), 0x7bbf70e033688da3, "if (x % 2^62 == 0)");
+    assert_eq(over(&n62, 62), 0x938b032b98fbfc6b, "x % 2^62 != 0");
+    assert_eq(over(&o0, 3), 0x42114c67065a911b, "x / K and x % K, K = 3");
+    assert_eq(over(&v0, 3), 0x42114c67065a911b, "x / k and x % k, k = 3 in a variable");
+    assert_eq(over(&o1, 3), 0xf6b49f9e1582af1b, "x / K and x % K, K = 7");
+    assert_eq(over(&v1, 3), 0xf6b49f9e1582af1b, "x / k and x % k, k = 7 in a variable");
+    assert_eq(over(&o2, 3), 0xa45954f2fd5ea056, "x / K and x % K, K = 10");
+    assert_eq(over(&v2, 3), 0xa45954f2fd5ea056, "x / k and x % k, k = 10 in a variable");
+    assert_eq(over(&o3, 3), 0xddc3727b8ea3a03, "x / K and x % K, K = 1");
+    assert_eq(over(&v3, 3), 0xddc3727b8ea3a03, "x / k and x % k, k = 1 in a variable");
+    assert_eq(over(&o4, 3), 0xe0fc3b86ab03ea47, "x / K and x % K, K = 1000");
+    assert_eq(over(&v4, 3), 0xe0fc3b86ab03ea47, "x / k and x % k, k = 1000 in a variable");
+    assert_eq(over(&o5, 3), 0x1bef6fc8dc1960a, "x / K and x % K, K = -2");
+    assert_eq(over(&v5, 3), 0x1bef6fc8dc1960a, "x / k and x % k, k = -2 in a variable");
+    assert_eq(over(&o6, 3), 0xecf85359a97d4980, "x / K and x % K, K = -8");
+    assert_eq(over(&v6, 3), 0xecf85359a97d4980, "x / k and x % k, k = -8 in a variable");
+    assert_eq(over(&o7, 3), 0x19fe80a7164c5d3b, "x / K and x % K, K = -7");
+    assert_eq(over(&v7, 3), 0x19fe80a7164c5d3b, "x / k and x % k, k = -7 in a variable");
+    assert_eq(over(&o8, 3), 0x772c2f4d5aff5fa3, "x / K and x % K, K = -4096");
+    assert_eq(over(&v8, 3), 0x772c2f4d5aff5fa3, "x / k and x % k, k = -4096 in a variable");
+    assert_eq(over(&o9, 3), 0x8dbeeb1e06fa21b8, "x / K and x % K, K = -9223372036854775808");
+    assert_eq(over(&v9, 3), 0x8dbeeb1e06fa21b8, "x / k and x % k, k = -9223372036854775808 in a variable");
+    assert_eq(over(&o10, 3), 0x58541fc46c70031f, "x / K and x % K, K = 9223372036854775807");
+    assert_eq(over(&v10, 3), 0x58541fc46c70031f, "x / k and x % k, k = 9223372036854775807 in a variable");
+    assert_eq(over(&o11, 3), 0x2ba7aa94dab0349d, "x / K and x % K, K = 4611686018427387905");
+    assert_eq(over(&v11, 3), 0x2ba7aa94dab0349d, "x / k and x % k, k = 4611686018427387905 in a variable");
+    return assert_summary();
+}
+var r = main();
+syscall(60, r);

@@ -21,9 +21,9 @@
 # QEMU 11 raises SIGBUS for a misaligned load on a CPU without Zicclsm. Linux promises every program such loads, slow on
 # some cores (its Documentation/arch/riscv/uabi.rst), so the RV64GC CPU has Zicclsm where qemu knows the name.
 #
-# mutant: remainder_is_the_dividend src/backend/riscv64/emit.cyr EMOVDR "EW(S, 0x40A60533);" => "EW(S, 0x00060513);" -> "stages: "
+# mutant: remainder_is_the_dividend src/backend/riscv64/emit.cyr _bow_mod "EW(S, 0x02B56533);" => "EW(S, 0x00050513);" -> "hosted: main: "
 # mutant: seventh_argument src/backend/riscv64/emit.cyr ECALLPOPS "96 + i * 16" => "80 + i * 16" -> "stages: "
-# mutant: zbb_instruction src/backend/riscv64/emit.cyr ECQO "EW(S, 0x00050613);" => "EW(S, 0x40057633);" -> "stages: r2, by r1 on RV64GC alone"
+# mutant: zbb_instruction src/backend/riscv64/emit.cyr _bow_mod "    EW(S, 0x02B56533);" => "    EW(S, 0x02B56533);\n    EW(S, 0x40057633);" -> "stages: r2, by r1 on RV64GC alone"
 # mutant: word_signed src/backend/riscv64/emit.cyr ELOAD32 "_rv_from(S, 6, 10)" => "_rv_from(S, 2, 10)" -> "hosted: main: "
 # mutant: constant_no_own_source_has src/backend/riscv64/emit.cyr _rv_li "if (lo != 0) { _rv_addi(S, rd, rd, lo); }" => "if (lo != 0 && sh != 24) { _rv_addi(S, rd, rd, lo); }" -> "hosted: main_aarch64: "
 # mutant: far_call_unread src/backend/riscv64/fixup.cyr _backend_jump_at "if ((w & 0x7F) != 0x17 || coff + 8 > end)" => "if (coff >= 0)" -> "compacted: "

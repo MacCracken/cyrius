@@ -93,6 +93,7 @@ fn _rv_set2(op): i64 {
 }
 fn ESETCC(S, op): i64 {
     if (op < 17 || op > 22) { _rv_field(op, 0, "a comparison's operator, 17 to 22"); }
+    if (op == 17 || op == 18) { _ow_modz(S); }
     EW(S, _rv_set1(op));
     if (_rv_set2(op) != 0) { EW(S, _rv_set2(op)); }
     _setcc_end = GCP(S);

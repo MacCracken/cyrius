@@ -396,15 +396,29 @@ fn ESUBR(S): i64 {
 fn EIMUL(S): i64 { _TRY_COMBINE_SHUTTLE(S); EW(S, 0x9B017C00); return 0; }
 # EMULH: high 64 bits of unsigned x1 * x0 into x0. Used by mulh64(a, b).
 fn EMULH(S): i64 { EW(S, 0x9BC07C20); return 0; }     # umulh x0, x1, x0
-# sdiv x0, x0, x1
-# Division: sdiv x0, x2, x1 (uses saved dividend from ECQO)
-fn EIDIV(S): i64 { EW(S, 0x9AC10C40); return 0; }     # sdiv x0, x2, x1
-# Save dividend before division: mov x2, x0
-fn ECQO(S): i64 { EW(S, 0xAA0003E2); return 0; }      # mov x2, x0
-# Modulo: msub x0, x0, x1, x2 (x0 = x2 - x0*x1 = remainder)
-fn EMOVDR(S): i64 { EW(S, 0x9B018800); return 0; }    # msub x0, x0, x1, x2
-fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # x0 / x1 into x0
-fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # x0 % x1 into x0
+# x0 / x1 and x0 % x1 (EDIVR and EMODR, common/operand_words.cyr): sdiv answers 0 by zero, so the remainder is x0 then.
+fn _bow_div(S): i64 { EW(S, 0x9AC10C00); return 0; }                     # sdiv x0, x0, x1
+fn _bow_mod(S): i64 { EW(S, 0x9AC10C02); EW(S, 0x9B018040); return 0; }   # sdiv x2, x0, x1; msub x0, x2, x1, x0
+fn EDIVPOW2(S, k): i64 {
+    if (k == 1) { EW(S, 0x8B40FC00); }                                   # add x0, x0, x0, lsr #63
+    else {
+        EW(S, 0x937FFC01);                                               # asr x1, x0, #63
+        EW(S, 0x8B410000 | ((64 - k) << 10));                            # add x0, x0, x1, lsr #(64 - k)
+    }
+    EW(S, 0x9340FC00 | (k << 16));                                       # asr x0, x0, #k
+    return 0;
+}
+# The low bits of |x0|, with x0's sign. (The least i64 is its own negative: its low bits are 0.)
+var _BOW_MODEND = 0xDA814400;
+fn _bow_modbeg(w): i64 { if (w == 0xEB0003E1) { return 1; } return 0; }
+fn EMODPOW2(S, k): i64 {
+    EW(S, 0xEB0003E1);                                                   # negs x1, x0
+    EANDPOW2(S, k);
+    EW(S, 0x92400021 | ((k - 1) << 10));                                 # and x1, x1, #2^k - 1
+    EW(S, _BOW_MODEND);                                                  # csneg x0, x0, x1, mi
+    return 0;
+}
+fn EANDPOW2(S, k): i64 { EW(S, 0x92400000 | ((k - 1) << 10)); return 0; }   # and x0, x0, #2^k - 1
 
 # === Compare ===
 # cmp x0, x1 (subs xzr, x0, x1)
@@ -4001,6 +4015,7 @@ fn ETAILJMP(S, fnidx): i64 {
 # cmp x0, x1 (or a constant); cset x0, <cond>
 # op: 17=EQ, 18=NE, 19=LT, 20=GT, 21=LE, 22=GE
 fn ESETCC(S, op): i64 {
+    if (op == 17 || op == 18) { _ow_modz(S); }
     ECMPR(S);
     # cset x0, <cond>
     if (op == 17) { EW(S, 0x9A9F17E0); }

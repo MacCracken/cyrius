@@ -7,9 +7,10 @@
 # the push away where the other side is a leaf, and makes one of the two values in the second register. The load of a
 # local that the last instruction stored is left out. A constant on the right is the operator's own immediate, and a
 # condition branches on its comparison without a 0 or 1 made of it. The last step of an address, a constant or an
-# index, is the load's or the store's own. The first form of it wrote wrong code: the word before the push may be one
-# that a branch of the emitter's own skips (riscv64's quotient ends in `bnez a1, 8; li a0, 0`), and then the way past
-# it left the other register as it was. No file of the corpus and no generated program had the shape.
+# index, is the load's or the store's own. By a constant power of two nothing is divided. The first form of it wrote
+# wrong code: the word before the push may be one that a branch of the emitter's own skips (riscv64's quotient ends in
+# `bnez a1, 8; li a0, 0`), and then the way past it left the other register as it was. No file of the corpus and no
+# generated program had the shape.
 #
 # ROWS (a target that cannot run here is named, and the gate then ends in SKIP, exit 77)
 #   W <target> <shape>   the instructions of one expression or statement, without the fn's frame: no more than the
@@ -22,9 +23,10 @@
 #   U <target> <mode>    the address of a fn that has no body (--allow-undef) is 0 in the register the operand is in, and
 #                        a load through it stops the program
 #   R <target> <mode>    tests/tcyr/crossos/operands_off_the_stack.tcyr
+#   D <target>           tests/tcyr/crossos/divide_by_constant_power_of_two.tcyr
 #   C <target>           a coroutine's locals as operands (the test cannot hold them: they need CYRIUS_ASYNC=1)
 #
-# mutant: quotient_landing src/backend/riscv64/emit.cyr EIDIV "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "K riscv64"
+# mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "K riscv64"
 # mutant: u128_landing src/backend/riscv64/emit.cyr EW128_CMP "    _fx_lbl = GCP(S);    # the bne lands here (common/operand_words.cyr)\n" => "" -> "K riscv64"
 # mutant: fork_landing src/backend/aarch64/emit.cyr _esx_fork_post "    _fx_lbl = GCP(S);       # both branches land here (common/operand_words.cyr)\n" => "" -> "K aarch64"
 # mutant: pipe_landing src/backend/aarch64/emit.cyr _esx_pipe_post "    _fx_lbl = GCP(S);       # both branches land here (common/operand_words.cyr)\n" => "" -> "K aarch64"
@@ -76,6 +78,13 @@
 # mutant: rv_offset_too_far src/backend/riscv64/emit.cyr _rv_from "_rv_imm12(off + k) == 0 || " => "" -> "R riscv64 DCE=0"
 # mutant: rv_label_before_load src/backend/riscv64/emit.cyr _rv_from "if (c < 8 || c == _fx_lbl) { break; }" => "if (c < 8) { break; }" -> "R riscv64 DCE=0"
 # mutant: rv_half_of_a_fn src/backend/riscv64/emit.cyr _rv_from " || h == 3) { break; }" => ") { break; }" -> "U riscv64 read through"
+# mutant: rounds_down src/backend/aarch64/emit.cyr EDIVPOW2 "((64 - k) << 10)" => "((63 - k) << 10)" -> "D aarch64"
+# mutant: remainder_of_the_other_sign src/backend/aarch64/emit.cyr - "var _BOW_MODEND = 0xDA814400;" => "var _BOW_MODEND = 0xDA815400;" -> "D aarch64"
+# mutant: rv_rounds_down src/backend/riscv64/emit.cyr _rv_pow2_bias "5, 11, 11, 64 - k)" => "5, 11, 11, 63 - k)" -> "D riscv64"
+# mutant: rv_eleven_bits src/backend/riscv64/emit.cyr EANDPOW2 "10, 10, 64 - k));                               # srli" => "10, 10, 63 - k));                               # srli" -> "D riscv64"
+# mutant: any_even_is_a_power src/backend/common/operand_words.cyr _ow_kpow2 "(_kfold_v & (_kfold_v - 1)) != 0" => "(_kfold_v & 1) != 0" -> "D aarch64"
+# mutant: sign_ignored_for_any_constant src/backend/common/operand_words.cyr _ow_modz "_kfold_v != 0 || " => "" -> "R aarch64 DCE=0"
+# mutant: sign_ignored_for_any_operator src/backend/aarch64/emit.cyr ESETCC "if (op == 17 || op == 18) { _ow_modz(S); }" => "_ow_modz(S);" -> "R aarch64 DCE=0"
 # mutant: flags_of_another_word src/backend/aarch64/emit.cyr ETESTAZ "c >= 4 && c != _fx_lbl" => "c >= 4" -> "R aarch64 DCE=0"
 # CHANGELOG [6.8.7]
 set -u
@@ -94,7 +103,8 @@ trap '_wine_down "$WINEPREFIX"; rm -rf "$T"' EXIT
 unset CYRIUS_DCE CYRIUS_IR CYRIUS_BOUNDS CYRIUS_PIE CYRIUS_MACHO_ARM CYRIUS_POISON CYRIUS_COVERAGE CYRIUS_ASYNC 2>/dev/null || :
 export CYRIUS_COVERAGE_FILE="$T/cov"   # where a program built with CYRIUS_COVERAGE=1 writes what it ran
 TEST=tests/tcyr/crossos/$G.tcyr
-[ -f "$TEST" ] || { echo "FAIL: $G: no $TEST"; exit 1; }
+DIV=tests/tcyr/crossos/divide_by_constant_power_of_two.tcyr
+[ -f "$TEST" ] && [ -f "$DIV" ] || { echo "FAIL: $G: no $TEST, or no $DIV"; exit 1; }
 skips=0
 skip() { skips=$((skips + 1)); echo "  SKIP: $1"; }
 
@@ -140,14 +150,14 @@ if (a < 100) { return 1; }|5|7
 if (a == 0) { return 1; }|5|6
 if (a == 0 - 1) { return 1; }|5|7
 if (a < 8192) { return 1; }|5|7
-return a / b;|4|6
-return a % b;|5|8
-return a / 8;|4|6
-return a % 8;|5|8
-return a / 0x100000;|5|6
-return a % 7;|5|8
-return a / 7;|4|6
-if (a % 8 == 0) { return 1; }|9|13
+return a / b;|3|5
+return a % b;|4|3
+return a / 8;|4|5
+return a % 8;|5|6
+return a / 0x100000;|4|5
+return a % 7;|4|3
+return a / 7;|3|3
+if (a % 8 == 0) { return 1; }|5|7
 var x = a + b; return x - i;|6|6
 EOT
 {
@@ -299,7 +309,7 @@ for d in $(drv_distinct backend); do
     else bad "K $t: the compiler with the check does not build: $(grep -m1 -a '^error' "$T/au.err" 2>/dev/null)"; fi
 
     rc=0; drv_runs "$d" || rc=$?
-    if [ $rc -ne 0 ]; then skip "U R C $t: $DRV_WHY"; continue; fi
+    if [ $rc -ne 0 ]; then skip "U R D C $t: $DRV_WHY"; continue; fi
     for e in "DCE=0 PIE=0" "DCE=1 PIE=0" "DCE=0 PIE=1" "DCE=1 PIE=1"; do
         rc=0; env $(echo "$e" | sed 's/\([A-Z]*=\)/CYRIUS_\1/g') "$T/$d" --allow-undef < "$T/undef.cyr" > "$T/u" 2> "$T/u.err" || rc=$?
         if [ $rc -ne 0 ] || [ ! -s "$T/u" ]; then bad "U $t $e: does not compile"; continue; fi
@@ -319,6 +329,12 @@ for d in $(drv_distinct backend); do
         if [ $rc -eq 0 ] && grep -aqE '^[1-9][0-9]+ passed, 0 failed' "$T/r.out"; then ok "R $t $e"
         else bad "R $t $e: exit $rc"; { grep -a 'FAIL' "$T/r.out" || :; } | sed -n 1,5p; fi
     done
+    rc=0; "$T/$d" < "$DIV" > "$T/d" 2> "$T/d.err" || rc=$?
+    if [ $rc -ne 0 ] || [ ! -s "$T/d" ]; then bad "D $t: does not compile"; else
+        chmod +x "$T/d"; drv_run "$d" "$T" "$T/d" > "$T/d.out" 2>&1 || rc=$?
+        if [ $rc -eq 0 ] && grep -aqE '^[1-9][0-9]+ passed, 0 failed' "$T/d.out"; then ok "D $t"
+        else bad "D $t: exit $rc"; { grep -a 'FAIL' "$T/d.out" || :; } | sed -n 1,5p; fi
+    fi
     rc=0; CYRIUS_ASYNC=1 "$T/$d" < "$T/coro.cyr" > "$T/c" 2> "$T/c.err" || rc=$?
     if [ $rc -ne 0 ] || [ ! -s "$T/c" ]; then bad "C $t: does not compile: $(grep -m1 -a '^error' "$T/c.err")"; else
         chmod +x "$T/c"; drv_run "$d" "$T" "$T/c" > /dev/null 2>&1 || rc=$?

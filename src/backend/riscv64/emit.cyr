@@ -379,28 +379,53 @@ fn EMULH(S): i64 {
     EW(S, 0x02A5B533);   # mulhu a0, a1, a0
     return 0;
 }
-# A division (EDIVR, EMODR) is ECQO, EIDIV and, for `%`, EMOVDR: the dividend is kept in a2, and the remainder is what the quotient
-# leaves of it. RISC-V's `div` never traps. By zero it answers -1, which no other target does: the quotient is made
-# aarch64's 0 here, so the remainder is the dividend on both. (x86_64 and cx trap.) The least i64 by -1 is itself, with
-# remainder 0, as on aarch64. CHANGELOG [6.8.1]
-fn ECQO(S): i64 {
-    EW(S, 0x00050613);   # mv a2, a0
-    return 0;
-}
-fn EIDIV(S): i64 {
+# A division (EDIVR and EMODR, common/operand_words.cyr). RISC-V's never trap. By zero `div` answers -1, which no other
+# target does: the quotient is made aarch64's 0 here, unless the divisor is a constant; `rem` answers the dividend, as
+# aarch64's remainder is. (x86_64 and cx trap.) The least i64 by -1 is itself, with remainder 0, as on aarch64.
+# CHANGELOG [6.8.1] [6.8.7]
+fn _bow_div(S): i64 {
+    var k = _ow_k(S);
     EW(S, 0x02B54533);   # div a0, a0, a1
+    if (k == 1) { if (_kfold_v != 0) { return 0; } }
     EW(S, 0x00059463);   # bnez a1, 8
     EW(S, 0x00000513);   # li a0, 0
     _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)
     return 0;
 }
-fn EMOVDR(S): i64 {
-    EW(S, 0x02B50533);   # mul a0, a0, a1
-    EW(S, 0x40A60533);   # sub a0, a2, a0
+fn _bow_mod(S): i64 {
+    EW(S, 0x02B56533);   # rem a0, a0, a1
     return 0;
 }
-fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # a0 / a1 into a0
-fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # a0 % a1 into a0
+# By 2^k, 1 <= k <= 62: a1 is 2^k - 1 for a negative dividend and 0 for another, and is added first.
+fn _rv_pow2_bias(S, k): i64 {
+    if (k == 1) {
+        EW(S, 0x03F55593);   # srli a1, a0, 63
+    } else {
+        EW(S, 0x43F55593);   # srai a1, a0, 63
+        EW(S, _rv_i(0x13, 5, 11, 11, 64 - k));                           # srli a1, a1, 64 - k
+    }
+    EW(S, 0x00B50533);   # add a0, a0, a1
+    return 0;
+}
+fn EDIVPOW2(S, k): i64 {
+    _rv_pow2_bias(S, k);
+    EW(S, _rv_i(0x13, 5, 10, 10, 0x400 | k));                            # srai a0, a0, k
+    return 0;
+}
+var _BOW_MODEND = 0x40B50533;
+fn _bow_modbeg(w): i64 { if ((w & 0xBFFFFFFF) == 0x03F55593) { return 1; } return 0; }    # srli / srai a1, a0, 63
+fn EMODPOW2(S, k): i64 {
+    _rv_pow2_bias(S, k);
+    EANDPOW2(S, k);
+    EW(S, 0x40B50533);   # sub a0, a0, a1
+    return 0;
+}
+fn EANDPOW2(S, k): i64 {
+    if (k <= 11) { EW(S, _rv_i(0x13, 7, 10, 10, (1 << k) - 1)); return 0; }   # andi a0, a0, 2^k - 1
+    EW(S, _rv_i(0x13, 1, 10, 10, 64 - k));                               # slli a0, a0, 64 - k
+    EW(S, _rv_i(0x13, 5, 10, 10, 64 - k));                               # srli a0, a0, 64 - k
+    return 0;
+}
 fn EANDR(S): i64 {
     if (_rv_kop(S, 7, 0) == 1) { return 0; }
     _rv_swap(S);
