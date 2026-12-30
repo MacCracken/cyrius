@@ -291,8 +291,9 @@ fn _hl_small_copy(S, noff, src_noff, dt): i64 {
 # CHANGELOG [6.7.10]
 fn _hl_psrc_copy(S, noff, st, term): i64 {
     var a = _ie_unparen(S, st, GTI(S));
-    var ps = _hl_psrc_asg(S, a, _ie_pe);
-    if (ps <= 0) { return 0; }
+    var e = _ie_pe;
+    var ps = _hl_psrc_asg(S, a, e);
+    if (ps <= 0) { return _hl_psrc_bad(S, noff, a, e); }
     var n = _agc_operand(S, noff);
     if (n == 0) { return 0; }
     if (_agc_hdl() == 1) { return 0; }
@@ -315,6 +316,21 @@ fn _hl_psrc_copy(S, noff, st, term): i64 {
     if (dgv >= 0) { SLVAR(S, dgv); }
     _expect_step(S, term);   # consume the terminator
     return 1;
+}
+# ⛔ 6.8.7 (the user's D4: the address of another struct type is refused) — ... AND A SOURCE [a, e) THAT POINTS AT A STRUCT THROUGH ANOTHER
+# NUMBER OF STARS IS REFUSED: `o = &p;` with `p: *P`, `o = &h;` of a handle, `o = pp;` with `pp: **P` (6.7.17's D12 refuses `var o: P = pp;`),
+# and a branch of an if-expression that points at another struct. Each put its word into o's first field, in silence. Into a struct value
+# alone: a handle and a pointer rebind. What points at no struct (`&n`, `&buf`, a `*i64`) is stored as before. 0. CHANGELOG [6.8.7]
+fn _hl_psrc_bad(S, noff, a, e): i64 {
+    if (_agc_operand(S, noff) == 0 || _agc_hdl() == 1) { return 0; }
+    var dt = _agc_t;
+    if (dt >= 0 || dt <= 0 - 2048) { return 0; }
+    if (_dx_plain(S, 0 - dt) == 0) { return 0; }
+    var sv = GTI(S);
+    STI(S, a);
+    if (_sdp_err(S, a, e, noff, 0 - dt) == 1) { _asg_tup_refd = 1; }   # and no typed-pointer warning beside it
+    STI(S, sv);
+    return 0;
 }
 # ⛔ 6.7.11 — AN ASSIGNMENT FROM A STRUCT DEREFERENCE COPIES THE STRUCT (6.7.10 decision 6: `*p` is a struct
 # value, and the declaration `var d: S = *p;` copies it). `l = *p`, `G = *p` and `q = *p` (q a `*S` or a

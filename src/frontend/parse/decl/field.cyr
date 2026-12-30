@@ -964,8 +964,9 @@ fn _fsc_psrc(S, ft, fnoff, term): i64 {
     var e = _hl_dx_end(S, ti, term);
     if (e < 0) { return 0; }
     var a = _ie_unparen(S, ti, e);
-    var ps = _hl_psrc_asg(S, a, _ie_pe);
-    if (ps <= 0) { return 0; }
+    var pe = _ie_pe;
+    var ps = _hl_psrc_asg(S, a, pe);
+    if (ps <= 0) { return _fsc_pbad(S, ft, fnoff, a, pe); }
     if (_dx_plain(S, ps) == 0) { return 0; }
     if (ps != ft) { _fsc_type_err(S, _hl_pname(S), fnoff, ps, ft); return 0; }   # 6.7.16: 'gq(&q)', as written
     var amp = _hl_psamp;
@@ -975,6 +976,15 @@ fn _fsc_psrc(S, ft, fnoff, term): i64 {
     _HTSTORE(S, h);
     _fsc_hsrc(h);
     return 1;
+}
+# 6.8.7 (the user's D4) — ... a value [a, e) that points at a struct through another number of stars (`o.s = &p;`, `= pp`), or a branch of an
+# if-expression that points at another struct: refused, as into a name (`_hl_psrc_bad`). 0.
+fn _fsc_pbad(S, ft, fnoff, a, e): i64 {
+    if (_dx_plain(S, ft) == 0) { return 0; }
+    var u = _ppd_bad(S, a, e, ft, 1);
+    if (u <= 0 || _ppd_h == 1) { return 0; }
+    _fsc_type_err(S, _src_span_nm(S, _pa_b, _pa_e, TOKVAL(S, _pa_e - 1)), fnoff, u, ft);
+    return 0;
 }
 # Record as the copy's source the struct whose ADDRESS hidden temp `h` (`_HTEMP`) holds: a frame slot
 # (the deref band), or at top level a hidden global (pointer-mode).

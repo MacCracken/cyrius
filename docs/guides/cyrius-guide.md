@@ -2441,7 +2441,9 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   2026-12-29): a name, a by-value parameter, `*p`, a field that is a struct (`w.s = &l`) and a `for` step alike. The
   address of an array of the struct copies its first element. Through 6.8.6 the address went into the first field of `q`,
   the others stayed, and nothing was said. Another struct's address is refused (*cannot copy '&z' into a variable of a
-  different struct/vector type: 'q'*). A handle is rebound (`a = &l`), and `var q: P3 = &l;` declares one: a second name of
+  different struct/vector type: 'q'*), and so is a pointer of another depth: `&p` of a pointer or of a handle, and a `**P3`.
+  The address of a scalar, a tuple, a vector or an array of numbers, a `*i64` and an untyped word point at no struct: they are
+  one word, stored in the first field. A handle is rebound (`a = &l`), and `var q: P3 = &l;` declares one: a second name of
   `l`, not a copy.
 * `a = q` — a handle assigned a struct value (a variable, a by-value parameter, a field `b.v`, a
   call `mk(..)`, a method `q.dbl()`, an operator `l + r`) — copies INTO the struct `a` points at,
@@ -3686,6 +3688,7 @@ once at each wrong value, in the same words:
 | `var p: *P = &az;`, `take(&az)`, `az` an array of another struct (of a generic's `T` or of `Bx<i64>` too) | `&z` | the other struct's fields |
 | `w.p = mkq();`, `w.p` a `*P`, `mkq` returns another struct of 8 bytes | `w.p = w.mq();`, `p = mkq();` | its word, as an address |
 | `o = &z;`, `z` another struct | `o = pz;` with `pz: *Z` | the address, in the first field |
+| `o = &p;` with `p: *P`, or `p` a handle; `o = pp;` with `pp: **P` | `var o: P = pp;` | the word, in the first field |
 | `var x: P = &z;`, `z` another struct (or an array of one, or `if (c) { &z } else { .. }`) | `var x: P = pz;` | the other struct's fields |
 | `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
 

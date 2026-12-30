@@ -88,6 +88,8 @@ fn _sci_ppsrc(S, b, dnoff, pscale): i64 {
 fn _sdp_err(S, b, e, dnoff, sid): i64 {
     var u = _ppd_bad(S, b, e, sid, 1);
     if (u <= 0 || _ppd_h == 1) { return 0; }
+    var sv = GTI(S);
+    if (sv == b && TOKTYP(S, b) == 15) { STI(S, _pa_b); }   # at the branch
     b = _pa_b;
     e = _pa_e;
     var w = 0;
@@ -99,6 +101,7 @@ fn _sdp_err(S, b, e, dnoff, sid): i64 {
     }
     ERR_IDENT(S, "cannot copy ", _src_span_nm(S, b, e, TOKVAL(S, e - 1)), " into a variable of a different struct/vector type: ", dnoff);
     _gth_close(S, w);
+    STI(S, sv);
     return 1;
 }
 # A local source of another struct, the name at token `ti` (`dr` 1: after a `*`, `var q: T = *p;`) — refused by name
