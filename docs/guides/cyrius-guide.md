@@ -4745,26 +4745,19 @@ a `return` in a fn declared `: dyn Tr` — the compiler forms a dyn from a sourc
 | `&p` — an inline struct local, a by-value struct parameter, an inline struct global | p's struct | `&p` |
 | a `*T` local, parameter or global; an untyped impl `self`; a pointer-mode handle (`var h: Sq = alloc(8);`) | `T` | the pointer |
 | a `*T` field (`h.pp`); a call or a method returning `*T` | `T` | the pointer |
-| a **declared** scalar — a local, global or parameter annotated with an integer type, `f64`, `f32`, `bool`, an enum or `cstring`; `*(&x)` / `*&x` of a narrow integer, `f64`, `f32` or `bool` one (6.7.16, D70) | the annotation | the **value** |
+| a **declared** scalar — a local, global or parameter annotated with an integer type, `f64`, `f32`, `bool`, an enum or `cstring`; `*(&x)` / `*&x` of a narrow integer, `f64`, `f32` or `bool` one | the annotation | the **value** |
 | a literal: `5`, `-5`, `'A'` (`i64`), `2.5` (`f64`), `true` / `false` (`bool`) | as listed | the value |
 | another dyn of the same trait (a name, a field, a call returning one) | — | a copy |
 
-Parentheses around the whole source change nothing. At a `return` the copy is the same: `return p.o;` of a dyn field
-— through a pointer-mode handle, a `*H`, a by-value parameter, an inline local or global, a chain `w.h.o` or `w.hp.o`,
-`self.o` — and `return G;` of a dyn global return its two words (6.7.21; through 6.7.20 both were refused, the field
-*dyn Tr 'o' (a field) used as a value* and the global *dyn Tr 'G' used as a value*; the local copy
-`var t: dyn Tr = p.o; return t;` was the way). A dyn of ANOTHER trait is refused by name — *cannot return dyn Tr2 'o2'
-(a field) from a fn returning dyn Tr - a dyn is copied only into a dyn of its own trait* (a name: through 6.7.20,
-*used as a value*). A field is read through any head, as through a name (6.7.21): `mk().o` (a call's struct result),
-`gp().o` (a `: *H` call), `w.m().o`, `fncall1(&mk, q).o`, `(*pw).o`, `(mk()).o` copy a dyn field and form from a `*T`
-field, at every destination — through 6.7.20 each was *cannot form dyn Tr from this expression*. At top level a head
-whose struct result needs a frame (`mk().o`) is that call's one
-refusal. A call through a fn pointer whose callee is
-written `&f` — `fncall1(&mkd, &q)`, `callptr((&mkd), &q)` — is the call `mkd(&q)`: a dyn result is a
-copy, a `*T` result forms (6.7.13; the user's decision D15, 2026-10-15 — through 6.7.12 it was refused
-as *any other expression*); a callee held in a variable is unknown and stays refused. `T` must
-implement `Tr`; otherwise the forming is refused, naming the missing `impl Tr for T`. A scalar impl (`impl Num for i64`) receives the
-value as `self`:
+Parentheses around the whole source change nothing. A field is read through any head: `p.o`, `w.hp.o`,
+`mk().o` (a call's struct result), `gp().o` (a `: *H` call), `w.m().o`, `(*pw).o`. At top level a head
+whose struct result needs a frame (`mk().o`) is refused as that call is anywhere there. A call through
+a fn pointer written `&f` — `fncall1(&mkd, &q)`, `callptr(&mkd, &q)` — is the call `mkd(&q)`; a callee
+held in a variable is unknown, and its result is refused.
+
+`T` must implement `Tr`: otherwise the forming is refused, naming the missing `impl Tr for T`. A dyn of
+another trait is refused by name (*a dyn is copied only into a dyn of its own trait*). A scalar impl
+(`impl Num for i64`) receives the value as `self`:
 
 ```cyrius
 trait Num { fn num(self): i64; }
@@ -4791,12 +4784,12 @@ Every other source is refused by name, at the source:
 - a **bare struct** `p` — there is no implicit `&`: write `&p`;
 - `&q` of a pointer (write `q`), `&n` of a scalar (write `n`: a scalar's dyn holds its value), `&o`
   of a dyn (copy it), and a pointer to a scalar such as `q: *i64` (bind the value: `var n: i64 = *q;`);
-- a closure's captured name (bind it to a declared local of its type first: the refusal names it — `var n: f64 =
-  k;` for a captured f64, `var n: P = k;` then `&n` for a captured struct; through 6.7.18 it said `var n: i64 = k;`
-  whatever k was, and a captured f64 bound so took i64's impl);
+- a closure's captured name: bind it to a declared local of its type first. The refusal names it —
+  `var n: f64 = k;` for a captured f64, `var n: P = k;` then `&n` for a captured struct;
 - any other expression — `alloc(..)`, arithmetic, a string literal, an enum constant, `&a + i *
   sizeof(T)`, a call returning an `i64`: bind it to a declared variable first (`&a[i]` and `&h.f` are
   not expressions at all — refused by name);
+- a value in a struct literal, `H { &q }`: form the dyn first (`var d: dyn Tr = &q;`) and write `H { d }`;
 - at top level, forming into an assignment, a field or an argument — there is no frame to build the
   dyn in (a top-level `var G: dyn Tr = ..;` is fine, in the declaration section or after it).
 
@@ -4804,28 +4797,25 @@ Every other source is refused by name, at the source:
 so does every copy of `o`. A dyn formed from `&local` and returned outlives the local exactly as
 `return &local;` does — it dangles.
 
-**The check, once per pair.** The first forming of a (trait, type) pair checks `impl Tr for T`
-against the trait in full: each parameter after `self` and the return by its resolved type (an
-untyped parameter, or an omitted return, is `i64`; each type read as an annotation is, so `*Box<i64>` and `*Box`,
-or `Box<Box<i64>>` and `Box<Box<i64> >`, are one type — 6.7.16; since 6.7.15 a return that differs is the impl's own
-error, formed or not — see *Traits*; since 6.7.16 a parameter or return type its own reader refuses — a member's
-`: u8`, `p: *Pt<i64>`, `b: *Box<i64, Pt>`, `n: Nope` — is that refusal alone, the rest of the signature still
-compared, and so is a parameter count the impl's own check refuses, or one that differs only by the defaults an impl
-method may not declare; a count the impl's check never reached, after a method it stopped at, is the site's),
-generic-ness and `...`; the value class — a method returning a `: stack` pair (`return Ok(..);`)
-fills a slot only when the trait member declares that enum (`: Result`), so the call through the dyn returns
-what the trait declares; and the `self` a dyn can feed. For a struct `T` that is an untyped `self`, `self: *T`,
-or a `self: T` over 8 bytes (passed by
-address and copied on entry). **A `self: T` of 8 bytes or less is refused**, naming the method: it
-arrives in a register, and the data word is a pointer — declare `self` untyped or `self: *T`. (A
-struct with `u8` / `u16` / `u32` / `f32` fields can shrink into it: since 6.7.10 `struct C4 { r:
-u8; g: u8; b: u8; a: u8; }` is 4 bytes, so `dyn Show` from a `C4` whose `show` takes `self: C4` is
-refused, where at 32 bytes it formed one — see [Field types](#field-types-v6610).) For a
-scalar `T`, `self` is untyped or `self: T`; `self: *T` is refused. A `#naked` method cannot fill a
-slot. A pair is reported once; a pair never formed keeps the parameter-count check of
-*Traits and impl blocks* — nothing about static traits changes. Every forming site also applies the
-`&f` rule to each method in the table: one private to another file is refused, a `#deprecated` one
-warns.
+**The check, once per pair.** The first forming of a (trait, type) pair checks `impl Tr for T` against
+the trait in full. A pair is reported once, and a pair never formed keeps only the checks of
+*Traits and impl blocks*: the parameter count and the return type. The full check compares:
+
+- each parameter after `self`, and the return, by its resolved type. An untyped parameter, or an
+  omitted return, is `i64`; `*Box<i64>` and `*Box`, or `Box<Box<i64>>` and `Box<Box<i64> >`, are one type;
+- generic-ness and `...`;
+- the value class: a method returning a `: stack` pair (`return Ok(..);`) fills a slot only when the
+  trait member declares that enum (`: Result`), so the call through the dyn returns what the trait declares;
+- the `self` a dyn can feed. For a struct `T` that is an untyped `self`, `self: *T`, or a `self: T` over
+  8 bytes (passed by address and copied on entry). **A `self: T` of 8 bytes or less is refused**, naming
+  the method: it arrives in a register, and the data word is a pointer — declare `self` untyped or
+  `self: *T`. A struct of narrow fields can be that small: `struct C4 { r: u8; g: u8; b: u8; a: u8; }` is
+  4 bytes ([Field types](#field-types-v6610)). For a scalar `T`, `self` is untyped or `self: T`; `self: *T`
+  is refused;
+- `#naked`: such a method cannot fill a slot.
+
+Every forming site also applies the `&f` rule to each method in the table: one private to another file is
+refused, a `#deprecated` one warns.
 
 **Defaults and names.** A member with a default body fills its slot with `T`'s own instance of it,
 so `self.area()` inside `twice` is `T`'s `area`, a static call. When a name collides, the slot holds
@@ -4833,13 +4823,11 @@ so `self.area()` inside `twice` is `T`'s `area`, a static call. When a name coll
 
 **The call.** `o.m(args)` is an indirect call through `m`'s slot with the data word as `self`, from
 every receiver a method call takes: a local, a parameter, a global, a capture, `h.o.m()`, `hp.o.m()`
-through a pointer, `self.o.m()`, a call's result, a chain, and at top level. The arguments and the
+through a pointer, `self.o.m()`, a chain, and a call's result (at top level that one has no frame, and is refused). The arguments and the
 result follow the **trait member's** signature exactly as a direct call follows a fn's: by-value
 structs, a dyn formed in place, `: Str` literals, `f64` / `f32` / `bool`, vectors, any number of
-arguments, each converted or refused as the direct call's is, the refusal naming the trait's parameter (6.8.2: through
-6.8.1 the rules for a parameter that is a pointer or takes a word were not applied - a struct or a vector into an `i64`
-or a `*i64` passed its first word, silently, a vector into a `*f64v2` crashed, and a `0` into a `*P` and an `f32v8`
-argument were refused); a struct result of any size, a dyn, a `*T`, an `f64` (typed: `o.rf() + 1.0` is a float
+arguments, each converted or refused as the direct call's is, the refusal naming the trait's parameter; a
+struct result of any size, a dyn, a `*T`, an `f64` (typed: `o.rf() + 1.0` is a float
 add). A member declared `: Result` (a `: stack` enum) returns its pair, as a direct call does:
 `o.div(d)?` propagates, a destructure binds both, and a one-name bind is refused (`bind both`); any
 other member returns one value, so a destructure of it is refused. The callee and `self` are read
@@ -4851,17 +4839,18 @@ before the arguments run. Refused by name:
 - a member the trait declares without an untyped `self` first (no parameter, or `self: T`);
 - a variadic member, and one returning multiple values or a vector;
 - **named arguments** — a call through a dyn passes them by position;
-- the wrong count, in every method call's words (`'dyn Shape.area' expects 0 arguments, got 1` for
-  `o.area(5)` — the arguments as written, without `self`, since 6.7.14; it counted `self` before).
+- the wrong count (`'dyn Shape.area' expects 0 arguments, got 1` for `o.area(5)`: the arguments as
+  written, without `self`).
 
 **The two words are opaque.** A dyn is not a value and has no fields: a dyn used as a value (an
 operator, `if (o)`, `print(o)`, an untyped argument, `var x = o;`), `&o`, `o.data` / `o.vtable`, a
 multi-value destructure, `return (a, b)` in a fn returning a dyn, and a struct literal writing a dyn
 field's words (`H { 1, 2, 3, 4 }`) are all refused. So is a dyn RESULT anywhere but a dyn: `x = mk();`
 into an untyped, `i64` or `*T` variable (a `for` step too), `var y: i64 = mk();` (any annotation that is
-no struct), a top-level `var G = mk();`, and `return mk();` from a fn that does not return that dyn. Copy a dyn whole or call its methods. Raw memory
-stays raw: `load64(&w)` of a record holding a dyn, or `rethi()` after a call returning one, reads the
-words as it reads any bytes — unchecked, as `load64` always is.
+no struct), a top-level `var G = mk();`, and `return mk();` from a fn that does not return that dyn. Copy
+a dyn whole or call its methods. Raw memory stays raw: `load64(&w)` of a record holding a dyn, or
+`rethi()` after a call returning one, reads the words as it reads any bytes — unchecked, as `load64`
+always is.
 
 **Where a dyn may not go.** `dyn Tr` is written after a `:`. It is not a type argument
 (`Vec<dyn Shape>`, `Box<dyn Shape>`, `f<dyn Shape>(..)`), a pointer (`*dyn Shape`), an array,
@@ -4910,11 +4899,9 @@ until a dyn is stored.
 
 **How it is built.** The vtable is a hidden global, one per (trait, type) pair formed, filled where
 each dyn is formed: no target relocates a word in data (PIE, Mach-O arm64, PE). A method in a vtable
-is address-taken, as `&f` makes a fn: dead-code elimination keeps it when a live site forms the dyn
-(6.7.21; until then it kept every vtable method, a dyn formed only in a dead fn included). The call is
-`call [rbp+disp32]` on x86 (PE included), `blr` on aarch64, `jalr` on riscv64. Each trait member a
-dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build lists as one undefined symbol
-(GNU ld links it, and cyrld since 6.8.5). [ADR-007](../adr/007-traits.md) records the design.
+is address-taken, as `&f` makes a fn: dead-code elimination keeps it when a live site forms the dyn.
+Each trait member a dyn calls is a bodiless fn named `dyn Tr.m`, which an `object;` build lists as one
+undefined symbol (GNU ld and cyrld link it). [ADR-007](../adr/007-traits.md) records the design.
 
 `lib/trait.cyr` keeps its run-time vtables as an unchecked library pattern; its `{ vtable, data }`
 order is the reverse of a dyn's, and the two do not interconvert.
