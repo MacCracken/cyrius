@@ -576,6 +576,7 @@ fn _try_push_struct_addr_arg(S, fi, argc, tail): i64 {
     if (_icall_sid_at(S, GTI(S)) > 0) { return _push_struct_expr_arg(S, fi, argc, tail); }
     if (_icall_dotted(S, GTI(S)) == 1) { return _push_struct_expr_arg(S, fi, argc, tail); }   # 6.7.16
     _tup_arg_lit(S, fi, argc);   # 6.7.14's D44 `take(5)`, 6.7.15's D36 `take(-5)`: refused, pushed as before
+    if (PEEKT(S) == 137) { if (_tup_arg_call(S, fi, argc) == 0) { _mv_arg_call(S, fi, argc); } }   # 6.8.7: `g(callptr(&f))`, as `g(f())`
     if (PEEKT(S) != 2) { return 0; }
     var nx = TOKTYP(S, GTI(S) + 1);
     # 6.7.3: a whole free call's struct, checked here — where `_arg_call_class` resolves it anyway.
@@ -1250,12 +1251,11 @@ fn _tup_arg_call(S, fi, argc): i64 {
     var ps = GFPSID(S, fi, argc);
     if (_tup_is(S, ps) == 0) { return 0; }
     var ti = GTI(S);
-    var o = _gcall_open(S, ti);
+    var o = _mv_open(S, ti);
     if (o < 0) { return 0; }
     if (_call_dotted(S, ti) == 1) { return 0; }
     if (_call_is_whole_arg(S, o - 1) == 0) { return 0; }
-    var cfi = _gen_resolve_call(S, ti);
-    if (_mv_callee_any(S, cfi) == 0) { return 0; }   # declared or counted (6.7.13); a counted `: i64` too (6.7.14)
+    if (_mv_callee_any(S, _mv_open_fi(S, ti)) == 0) { return 0; }   # declared or counted (6.7.13); a counted `: i64` too (6.7.14)
     return _tup_arg_mv_err(S, ti, ps, TOKVAL(S, ti), "(..)");
 }
 # ⛔ 6.7.14 — AN INTEGER LITERAL IS NO TUPLE (D44, the user's decision, 2026-10-16). `take(5)` pushed 5 as the
@@ -1657,6 +1657,7 @@ fn _tup_arg_mv_err(S, ti, ps, noff, tail): i64 {
     if (_panic == 1) { return 1; }
     _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, ti) == 0) { return 1; }
+    if (tail != 0) { noff = _mv_nm(S, ti, noff); }
     var sv = GTI(S);
     STI(S, ti);
     _ew("error:", 6);
@@ -1735,6 +1736,7 @@ fn _mv_struct_err(S, ti, sid, noff, fi, kind, free): i64 {
     if (_panic == 1) { return 1; }
     _err_n = _err_n + 1;   # 6.7.23: a report or a repeat (`_err_n`)
     if (_tn_once(S, ti) == 0) { return 1; }
+    if (free == 1) { noff = _mv_nm(S, ti, noff); }
     var sv = GTI(S);
     STI(S, ti);
     _ew("error:", 6);
@@ -1772,6 +1774,26 @@ fn _mv_count(S, fi): i64 {
     if (GFRS(S, fi) == MULTIRET_SID) { return GFRN(S, fi); }
     return _fn_ret_arity(S, fi);
 }
+# ⛔ 6.8.7 (the user's D3) — A CALL THROUGH `&f` IS f's CALL HERE TOO. `var x: P = callptr(&two);` and `take(fncall0(&two))` with a struct or a
+# tuple parameter crashed, `o = callptr(&two);` and `w.s = callptr(&two);` stored the first value, with no message, where `two()` is refused:
+# the readers below asked for a call by its name. A callee held in a variable stays unknown, a word. CHANGELOG [6.8.7]
+#
+# The `(` of the free call at token ti, `name(..)`, `name<..>(..)`, `callptr(..)` or `fncallN(..)`; else -1.
+fn _mv_open(S, ti): i64 {
+    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }
+    return _gcall_open(S, ti);
+}
+# The fn that call reaches: the f of `callptr(&f, ..)`, a generic's instance. Asked last, for it makes the instance.
+fn _mv_open_fi(S, ti): i64 {
+    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }
+    return _gen_resolve_call(S, ti);
+}
+# The name a report gives that call, and its hint: f's.
+fn _mv_nm(S, ti, noff): i64 {
+    var f = _icall_fti(S, ti);
+    if (f < 0) { return noff; }
+    return TOKVAL(S, f);
+}
 # The source [a, b) just parsed, wrapping parentheses peeled: a whole method call (`_mrc_note`'s record)
 # or a whole free call `name(..)` / `name<..>(..)` to a multi-value fn — reported as `kind` into struct
 # `sid`. 1 = refused.
@@ -1782,10 +1804,10 @@ fn _mv_span(S, a, b, sid, kind): i64 {
                 if (_mcall_open(S, a, 0 - 1) >= 0) { return _mv_struct_err(S, a, sid, TOKVAL(S, _mco_mt), _mrc_fi, kind, 2); }
                 return _mv_struct_err(S, a, sid, _mrc_fn, _mrc_fi, kind, 0);   # a longer chain: the method's fn
             } } }
-    var o = _gcall_open(S, a);
+    var o = _mv_open(S, a);
     if (o < 0) { return 0; }
     if (_call_close(S, o) + 1 != b) { return 0; }
-    var cfi = _gen_resolve_call(S, a);
+    var cfi = _mv_open_fi(S, a);
     if (_mv_callee(S, cfi) == 0) { return 0; }
     return _mv_struct_err(S, a, sid, TOKVAL(S, a), cfi, kind, 1);
 }
@@ -1797,11 +1819,11 @@ fn _mv_arg_call(S, fi, argc): i64 {
     if (_mv_named(S, ps) == 0) { return 0; }
     if (_pm_copies(fi, argc) == 0) { if (_mv_sarg(S, fi, argc) == 0) { return 0; } }   # 6.7.17 (D99): a `Str` too
     var ti = GTI(S);
-    var o = _gcall_open(S, ti);
+    var o = _mv_open(S, ti);
     if (o < 0) { return 0; }
     if (_call_dotted(S, ti) == 1) { return 0; }
     if (_call_is_whole_arg(S, o - 1) == 0) { return 0; }
-    var cfi = _gen_resolve_call(S, ti);
+    var cfi = _mv_open_fi(S, ti);
     if (_mv_callee(S, cfi) == 0) { return 0; }
     return _mv_struct_err(S, ti, ps, TOKVAL(S, ti), cfi, 0, 1);
 }
@@ -1872,7 +1894,7 @@ fn _mv_asg_src(S, noff, st): i64 {
 # beside R17's `_tup_fsc_call`): a whole call ending at `term`, by its tokens. 1 = refused.
 fn _mv_fsc_call(S, ft, term): i64 {
     if (_mv_named(S, ft) == 0) { return 0; }
-    var o = _dt_call_open(S);
+    var o = _dt_call_open_cp(S);
     if (o < 0) { return 0; }
     if (TOKTYP(S, _call_close(S, o) + 1) != term) { return 0; }
     var fi = _dt_call_fn(S);

@@ -1756,7 +1756,10 @@ decision D59, 2026-10-18 — `var s: *i64 = "abcdefgh";`, `*f64`, `*i32`, a one-
 6.7.14). So is the literal plus or minus one integer operand (an integer or char literal, or a single name), and the
 literal under parentheses that wrap it whole (6.7.15): `"abc" + 1`, `"abc" - n`, `("xyz")`, `(("x"))`, `("abc") + 1`
 — through 6.7.14 each warned. Any other expression with a string in it (`"abc" + x * 2`) is judged as any value
-is. A call declared `: Str` (a fn, or a method on a name) into a `*Str` is the header's address, the whole value
+is. An if-expression is a pointer when each of its branches is one of these or any other pointer, into a `*T` and into a
+handle (6.8.7): `q = if (c) { p } else { &l };` warned through 6.8.6, for `p` steps by its struct and `&l` by a byte. Into a
+struct that holds its bytes it keeps the warning, for the address is stored in the first field there. A call declared `: Str`
+(a fn, or a method on a name) into a `*Str` is the header's address, the whole value
 up to the `;`, and never warns (6.7.16): `var p: *Str = str_from("ab");`, `GP = h.clone();` into a `*Str` global, a
 zone `var G: *Str = str_from("x");` — through 6.7.15 each warned, where `q = str_from("ab");` into a `*Str` local did
 not. So is every other value whose declared type is `Str`: a `: Str` field (`h.name`, nested `w.h.name`), a `Str`-typed
@@ -2446,12 +2449,16 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   one word, stored in the first field. An if-expression keeps one word too, though each branch points at a `P3` (at another
   struct, it is refused): bind the pointer first, `var p: *P3 = if (c) { &l } else { &m }; q = p;`. A handle is rebound
   (`a = &l`), and `var q: P3 = &l;` declares one: a second name of `l`, not a copy.
+* `a = &z`, `a = pz` — a handle assigned the address of another struct, or a pointer to one — is refused, as `var a: P3 = &z;`
+  is (6.8.7, D3), and so is a pointer of another depth (`a = pp` with `pp: **P3`). Through 6.8.6 `a` was bound to it, and read
+  its fields as a P3's. A `Str` handle takes neither (`s = &z`, `s = pz`), as `var s: Str = &z;` does not. To lay a P3 over that
+  memory, go through an untyped name: `var w = &z; a = w;`.
 * `a = q` — a handle assigned a struct value (a variable, a by-value parameter, a field `b.v`, a
   call `mk(..)`, a method `q.dbl()`, an operator `l + r`) — copies INTO the struct `a` points at,
   as `*a = q` does in C. `a` still points where it did.
 * `a = b` between two handles is a pointer **rebind**, at any pair of struct types, as it always
-  was. So is a handle assigned something that is not a struct value: an untyped pointer
-  (`a = alloc(24)`, `a = p`) or a call returning `Str`. Between two `*P3` parameters `a = b`
+  was. So is a handle assigned something that points at no other struct: an untyped pointer
+  (`a = alloc(24)`, `a = p`), a `*P3`, or a call returning `Str`. Between two `*P3` parameters `a = b`
   rebinds too; before v6.6.16 it copied `*b` into `*a`.
 * `*ppq = r` / `w.pq = r` — a struct value stored into a `*Q` SLOT reached through a dereference (`ppq` a `**Q`, a
   global's too) or a field (`pq: *Q`) — copies into the Q the slot points at, as `pq = r` does; the slot is not
@@ -3458,7 +3465,8 @@ What is taken is as before: a pointer to the slot's own struct, a handle of it, 
 address moved (`&z + n` is a plain address, 6.7.11), a word's `&i`, a `*i64`. The payload `x` of a `match` arm `V(x)`
 is V's own struct. **To read one struct's memory as another on purpose, go through an untyped name:** `var a = &at; var
 s: *Size = a;`. The second line warns *assigning non-pointer to typed pointer*: it says that a type is given up. A
-handle as the DESTINATION (`var hp: P = ..; hp = q;`) is still a rebind at any pair of types (6.6.16). In a generic, what
+handle as the DESTINATION (`var hp: P = ..; hp = q;`, a `Str` handle too) takes no pointer to another struct either (6.8.7); a HANDLE of another
+struct still rebinds it (`hp = hz;`, 6.6.16). In a generic, what
 is wrong at one type is said when the generic is used at that type: `fn f<T>(x: *T, b: *Bx<P>): i64 { var r: *Bx<T> = b;
 .. }` is right for `f<P>(..)` and refused for `f<Z>(..)`; so is an argument `tk<T>(b)`, which through 6.8.5 was refused
 for every use, `f<P>(..)` too.
@@ -3694,6 +3702,8 @@ once at each wrong value, in the same words:
 | `var a, b, c = callptr(&two);`, `two` returns two values; `var a, b = callptr(&one);`; `var t: (i64, i64) = callptr(&tf);`, `tf` returns `(i64, f64)` | `= two()`, `= one()`, `= tf()` | what a register held |
 | `return callptr(&one);` in a fn declared `: (i64, i64)`, `one` returns one value (`fncall0(&one)` too) | `return one();` | what a register held |
 | `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
+| `h = pz;`, `h = &z;`, `h = pp;` into a handle `var h: P = ..`, z another struct and pp a `**P`; `s = pz;` into a `Str` handle | `var h: P = pz;`, `h = z;`, `var s: Str = pz;` | the other struct's fields |
+| `var x: P = callptr(&two);`, `take(fncall0(&two))`, `o = ..`, `w.s = ..`, `return ..`, `two` returns two values and one struct (or, in an argument or a field, one tuple) is wanted | `= two()`, `take(two())` | a crash, or the first value in the struct |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
 takes the first word, a struct behind an integer or under a unary operator is its first word (*An integer operator's result is
@@ -5031,7 +5041,8 @@ Str = *pp;` (`(*pp)`, a `pp: **Str` parameter's, `*GPPS`, `*gpps()`, `*w.pp`, `*
 p;` is (the user's D74, 2026-10-20; through 6.7.15 u was a handle on the header, so a later `a.len = 1` was seen
 through u), and at top level — in the declaration zone and after the first statement — `var U: Str = *GPP;` and `var
 V: Str = GP;` (GP a `*Str` global) copy, as `var W: Str = *GP;` does (D74, D18 (a); through 6.7.15 both bound a
-handle). Into a `*Str` or a handle, `q = *pp` (and `var q: *Str = *pp;`) stays the rebind `q = p` is. A `Str` HANDLE is rebound by every assignment, so `h = *p` with `p: *Str` (h a
+handle). Into a `*Str` or a handle, `q = *pp` (and `var q: *Str = *pp;`) stays the rebind `q = p` is. A `Str` HANDLE is rebound by every assignment that is not refused (a struct value of another type
+is, and since 6.8.7 a pointer to one: `h = pq;` with `pq: *Q`, as `var h: Str = pq;`), so `h = *p` with `p: *Str` (h a
 handle local, parameter or global; `*p` of any `*Str`-typed expression, wrapped, a for step, at top level) rebinds h
 to the header p points at — `h == p` afterwards, as after `h = p`, and a later `h.len = 2` is seen through p (the
 user's decision D20, 2026-10-19; through 6.7.15 h took the header's data word, with the warning *assigning
@@ -5300,9 +5311,10 @@ variable (`p = mk(3);`, a classic-`for` step too) — a call returning several v
 every struct size, parentheses around it transparent: ``a multi-value call 'mk' is not a struct 'P'
 argument - bind it first: `var a, b = mk(..);` `` (and `does not initialize struct 'P'`, `is not stored
 into a struct 'P' field`, `is not assigned to struct 'P'`). It used to hand over its FIRST value as the
-struct's address (a crash) or as one field. Bind the values and build the struct: `var a, b = mk(3);
-var p = P { a, b }; take(p);`. A callee declared `: P` returns a `P` and is accepted everywhere a `P` is (its
-`return (x, y);` is refused since 6.7.11: a tuple is not the struct). A `*P` (a `*Str` too) takes a word — the call's
+struct's address (a crash) or as one field. The call through `&mk` is refused alike, `callptr(&mk, 3)` and
+`fncall1(&mk, 3)`, into a tuple's argument or field too (6.8.7; a callee held in a variable is a word). Bind the
+values and build the struct: `var a, b = mk(3); var p = P { a, b }; take(p);`. A callee declared `: P` returns a
+`P` and is accepted everywhere a `P` is (its `return (x, y);` is refused since 6.7.11: a tuple is not the struct). A `*P` (a `*Str` too) takes a word — the call's
 first value, as `var x = mk(3);` does — and is not refused. A `Str` slot is a struct slot here (6.7.17, the user's
 decision D99, 2026-10-22; through 6.7.16 it took the first value as the header's address): `var h: Str = mk(3);`, `h =
 mk(3);`, `w.s = mk(3);`, `W { mk(3), 1 }` (a nested literal's `Str` leaf too), `*ps = mk(3);` through a `*Str`, a `Str`

@@ -21,7 +21,12 @@
 # a genuine typed pointer, which is also the case that never worked before this fix.
 #
 # Axis 19 (6.8.5): a struct handle's name into a pointer to its struct.
+# Axis 20 (6.8.7): an if-expression whose branches are pointers of two steps.
 # mutant: handle_is_no_pointer src/frontend/parse/decl/gvar_init.cyr _tp_call_pointee "        if (_hl_hst(S, st, GTI(S)) == psid) { return 1; }" => "" -> "axis 19 TH4"
+# mutant: branches_of_two_steps_are_no_pointer src/frontend/parse/decl/gvar_init.cyr _tp_ie_ptr "    return _tp_br_all(S, a, _ie_pe);" => "    return 0;" -> "axis 20 TH6"
+# mutant: a_branch_of_no_type_is_a_pointer src/frontend/parse/decl/gvar_init.cyr _tp_br "    if (_hl_pw(S, a, e) > 0) { return 1; }\n    return 0;" => "    return 1;" -> "axis 20 TH7"
+# mutant: a_comparison_is_a_pointer src/frontend/parse/decl/gvar_init.cyr _tp_br "    if (_gz_split(S, a, e) == 0 - 2) { return 0; }" => "" -> "axis 20 TH8"
+# mutant: a_structs_own_bytes_are_a_pointer src/frontend/parse/decl/gvar_init.cyr _tp_warn_asg "        if (GLAGG(S, li) == 0) {" => "        if (0 == 0) {" -> "axis 20 TH7"
 # mutant: handle_into_a_double_pointer src/frontend/parse/types/ptr_ann.cyr _ppd_bad "        if (dd > 1) { return 0; }" => "" -> "axis 16 SC3"
 set -eu
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -557,6 +562,17 @@ AX=19
 HK='include "lib/syscalls.cyr"\ninclude "lib/alloc.cyr"\ninclude "lib/fnptr.cyr"\nstruct K3 { x; y; z; }\nstruct Q1 { a; }\nstruct Bx<T> { v: T; n; }\nvar GH: K3 = 0;\nvar GQ: *K3 = 0;\n'
 tpx TH4 0 0 15 "a struct handle global / a captured handle into a pointer to its struct: in a fn, a closure, after a statement, the zone (8 warnings before)" "${HK}var GZ: *K3 = GH;\nvar GZ2: *K3 = (GH);\nvar _a = alloc_init();\nGH = alloc(24);\nvar LQ: *K3 = GH;\nGQ = (GH);\nfn f(): i64 {\n    var p: *K3 = GH;\n    GQ = GH;\n    var h: K3 = alloc(24);\n    var b: Bx<i64> = alloc(16);\n    var c = |x| { var q: *K3 = h; var r: *Bx<i64> = (b); return (q == h) + (r == b) * 2; };\n    return (p == GH) * 4 + (GQ == GH) * 8 + fncall1(c, 0);\n}\nsyscall(60, f());\n"
 tpx TH5 3 2 - "controls: into another struct's pointer (refused, 6.8.6), a sum, an untyped global, an integer" "${HK}var GU = 0;\nvar _a = alloc_init();\nGH = alloc(24);\nfn f(): i64 {\n    var p: *Q1 = GH;\n    var h: K3 = alloc(24);\n    var c = |x| { var q: *Q1 = h; return 0; };\n    var r: *K3 = GH + 0;\n    var s: *K3 = GU;\n    var t: *K3 = 7;\n    return 0;\n}\nsyscall(60, f());\n"
+
+# --- axis 20 (6.8.7) ---
+# An if-expression whose every branch is a pointer is one. `q = if (c) { p } else { &l };` warned: p steps by its struct's size, `&l` by one
+# byte, so the value kept neither step, and a value with no step was "no pointer". Each branch is what it is alone: an address, a typed
+# pointer, a string, the literal 0, such an if-expression. Into a struct that holds its bytes the word is stored in the first field (guide,
+# "Struct copies"), so there the warning stays, as it does for an untyped branch.
+AX=20
+IE='include "lib/syscalls.cyr"\ninclude "lib/fnptr.cyr"\nstruct P { a; b; }\nvar g: P = P { 1, 2 };\nvar gp: *P = &g;\nvar gh: P = &g;\nvar gc = 1;\nfn mkp(): *P { return &g; }\nfn dbl(x: i64): i64 { return x * 2; }\n'
+tp5 TH6 "each of these is a pointer: into a *P, a p: *P parameter, a *P global, a handle, a for step, a *u8; elif, a branch in a branch, a call, a step, the literal 0, a string moved, a fn (16 warnings before)" "${IE}var z: *P = if (gc) { gp } else { &g };\ngc = 1;\nvar y: *P = if (gc) { gp } else { &g };\nfn f(p: *P, c): i64 {\n    var l = P { 1, 5 };\n    var q: *P = if (c) { p } else { &l };\n    q = if (c) { p } else { &l };\n    q = (if (c) { (&l) } else { p });\n    q = if (c == 2) { p } elif (c) { &l } else { mkp() };\n    q = if (c) { if (c) { &l } else { p } } else { p + 0 };\n    q = if (c) { &l } else { 0 };\n    q = if (c) { &l + 0 } else { callptr(&mkp) };\n    p = if (c) { p } else { &l };\n    gp = if (c) { p } else { &l };\n    var h: P = &g;\n    h = if (c) { &l } else { p };\n    for (var i = 0; i < 1; q = if (c) { &l } else { gp }) { i += 1; }\n    var b: *u8 = \"abc\";\n    var s: *u8 = \"x\";\n    s = if (c) { b } else { \"y\" };\n    s = if (c) { \"zya\" + 2 } else { b };\n    var k: *fn(i64): i64 = &dbl;\n    k = if (c) { &dbl } else { |x| x + 1 };\n    return q.b * 10 + h.b + load8(s) - 97 + z.b + y.b;\n}\nsyscall(60, f(&g, 1));\n" "" 59
+tp5 TH7 "controls: an untyped branch, a number, a comparison; and a struct that holds its bytes, a local and a by-value parameter" "${IE}fn v(x: P, p: *P, c): i64 {\n    x = if (c) { p } else { &g };\n    return x.b;\n}\nfn f(p: *P, u, c): i64 {\n    var q: *P = if (c) { p } else { u };\n    q = if (c) { u } else { p };\n    q = if (c) { p } else { 7 };\n    q = if (c) { p } else { p == u };\n    var o = P { 3, 4 };\n    o = if (c) { p } else { &g };\n    return o.b + v(g, p, c);\n}\nsyscall(60, f(&g, 5, 1));\n" "11:33 15:40 16:32 17:32 18:37 20:33" 6
+tp5 TH8 "a comparison is no pointer, whatever it compares: an address, a string or a pointer moved, on its left" "${IE}fn f(p: *P, c): i64 {\n    var q: *P = if (c) { p } else { &g + 8 == p };\n    q = if (c) { p } else { \"ab\" + 1 == p };\n    q = if (c) { p + 1 > p } else { p };\n    q = if (c) { p } else { &g + 1 > 5 && c };\n    return q == 0;\n}\nsyscall(60, f(&g, 0));\n" "11:50 12:44 13:40 14:46" 1
 
 [ "$fail" -eq 0 ] || { echo "FAIL: typed-pointer-warn-sign"; exit 1; }
 if [ "${GATE_SKIPS:-0}" -gt 0 ]; then echo "SKIP: typed-pointer-warn-sign — $GATE_SKIPS leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

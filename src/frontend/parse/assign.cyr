@@ -296,7 +296,10 @@ fn _hl_psrc_copy(S, noff, st, term): i64 {
     if (ps <= 0) { return _hl_psrc_bad(S, noff, a, e); }
     var n = _agc_operand(S, noff);
     if (n == 0) { return 0; }
-    if (_agc_hdl() == 1) { return 0; }
+    if (_agc_hdl() == 1) {   # a rebind; 6.8.7: of a handle, to its own struct
+        if (_agc_t == 0 - ps) { return 0; }
+        return _hl_psrc_bad(S, noff, a, e);
+    }
     var dt = _agc_t;
     if (dt >= 0) { return 0; }
     if (dt <= 0 - 2048) { return 0; }
@@ -319,16 +322,32 @@ fn _hl_psrc_copy(S, noff, st, term): i64 {
 }
 # ⛔ 6.8.7 (the user's D4: the address of another struct type is refused) — ... AND A SOURCE [a, e) THAT POINTS AT A STRUCT THROUGH ANOTHER
 # NUMBER OF STARS IS REFUSED: `o = &p;` with `p: *P`, `o = &h;` of a handle, `o = pp;` with `pp: **P` (6.7.17's D12 refuses `var o: P = pp;`),
-# and a branch of an if-expression that points at another struct. Each put its word into o's first field, in silence. Into a struct value
-# alone: a handle and a pointer rebind. What points at no struct (`&n`, `&buf`, a `*i64`) is stored as before. 0. CHANGELOG [6.8.7]
+# and a branch of an if-expression that points at another struct. Each put its word into o's first field, in silence. What points at no
+# struct (`&n`, `&buf`, a `*i64`) is stored as before.
+# Into a HANDLE too (D3): `h = pz;`, `h = &z;`, `h = pp;` bound h to another struct and read its fields as h's own, where `var h: P = pz;` is
+# refused. A pointer to its own struct, and what points at no struct, rebind it; so does a handle of any struct (`h = hz;`, 6.6.16's C2:
+# `_ppd_h`). A `*P` and the slot of one are not judged here: `_ppd_asg`, `_ppd_der` and `_ppd_fld` have spoken. 0. CHANGELOG [6.8.7]
 fn _hl_psrc_bad(S, noff, a, e): i64 {
-    if (_agc_operand(S, noff) == 0 || _agc_hdl() == 1) { return 0; }
+    if (_agc_operand(S, noff) == 0) { return 0; }
+    if (_agc_hdl() == 1) { if (_agc_ovr_is(noff) == 1 || _mv_dst_sid(S, noff) == 0) { return 0; } }
     var dt = _agc_t;
     if (dt >= 0 || dt <= 0 - 2048) { return 0; }
     if (_dx_plain(S, 0 - dt) == 0) { return 0; }
     var sv = GTI(S);
     STI(S, a);
     if (_sdp_err(S, a, e, noff, 0 - dt) == 1) { _asg_tup_refd = 1; }   # and no typed-pointer warning beside it
+    STI(S, sv);
+    return 0;
+}
+# ... into a `Str` HANDLE alike (D3): `s = p;` with `p: *P`, `s = &o;`, `s = &s2;` made s read the other struct as its
+# header, where `var s: Str = p;` is refused. A `Str` handle is no operand of `_agc_operand`, so it is asked here (`ss`
+# the Str, the value at `st`, the cursor past it). A `*Str`, an untyped address and a handle rebind it. 0. CHANGELOG [6.8.7]
+fn _istr_pbad(S, noff, st, ss): i64 {
+    var sv = GTI(S);
+    var a = _ie_unparen(S, st, sv);
+    var e = _ie_pe;
+    STI(S, a);
+    if (_sdp_err(S, a, e, noff, ss) == 1) { _asg_tup_refd = 1; }
     STI(S, sv);
     return 0;
 }

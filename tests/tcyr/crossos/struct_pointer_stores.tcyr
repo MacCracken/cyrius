@@ -103,9 +103,9 @@ fn ways_out(): i64 {
     var p: *P = t;
     h.p = t;
     assert_eq(p.b * 10 + h.p.b, 99, "a handle of the same struct");
-    var q: *Z = &z;
-    t = q;
-    assert_eq(t.b, 6, "a handle as the destination is bound to what it is given");
+    var q: Z = &z;
+    t = q;   # a pointer to a Z is refused here since 6.8.7
+    assert_eq(t.b, 6, "a handle is bound to a handle of another struct");
     var ns: N[3];
     var np: *N = &ns;
     np += 1;
@@ -114,6 +114,38 @@ fn ways_out(): i64 {
     np = &ns;
     np = np + 1;
     assert_eq(np.v + np.w, 245, "a pointer stepped by its own records");
+    return 0;
+}
+
+fn pick(c, p: *P): i64 {
+    var l = P { 1, 8 };
+    var h: P = &go;
+    h = if (c) { p } else { &l };
+    return h.b;
+}
+fn handles(): i64 {
+    test_group("what a handle is bound to (6.8.7: a pointer to another struct is refused)");
+    var o = P { 3, 5 };
+    var p: *P = &o;
+    var pp: **P = &p;
+    var buf[16];
+    store64(&buf + 8, 7);
+    var by: *i64 = &buf;
+    var h: P = &go;
+    h = &o;
+    assert_eq(h.b, 5, "its own struct's address");
+    h = &go;
+    assert_eq(h.b + o.b * 10, 56, "another of that struct, and the first is as it was");
+    h = p;
+    h.b = 9;
+    assert_eq(o.b, 9, "a pointer to it: a second name, not a copy");
+    h = &buf;
+    assert_eq(h.b, 7, "a byte buffer");
+    h = *pp;
+    assert_eq(h.b, 9, "a pointer read through a pointer");
+    h = by;
+    assert_eq(h.b, 7, "a pointer to no struct");
+    assert_eq(pick(1, &o) * 10 + pick(0, &o), 98, "each branch of an if-expression");
     return 0;
 }
 
@@ -314,6 +346,7 @@ alloc_init();
 own_struct();
 several();
 ways_out();
+handles();
 generics();
 first_calls();
 nested_bodies();

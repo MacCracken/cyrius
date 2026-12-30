@@ -181,7 +181,8 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
     if (_eu_mk != 0) { _eu_taga(S, noff); }   # 6.7.23: `e = W;`
     _agc_operand(S, noff);
     var dt = _agc_t;
-    _fla_arm(st, _istr_hdt(S, noff, dt));   # 6.7.17 (D18): a struct field into a `Str` handle is recorded, refused
+    var hd = _istr_hdt(S, noff, dt);
+    _fla_arm(st, hd);   # 6.7.17 (D18): a struct field into a `Str` handle is recorded, refused
     var fs = _fla_stp;
     if (term == 11) { _fla_stp = st; }   # 6.6.20: a for step's field source ends at `)`
     var w = _sc_arm(S);
@@ -199,6 +200,7 @@ fn _pcmpe_struct_assign(S, noff, term): i64 {
     var t = _sc_whole(S, st);
     if (t == 0 - 2) {
         if (dt < 0) { if (_hl_psrc_copy(S, noff, st, term) == 1) { return 1; } }   # 6.7.10: a `*T` global / call / field
+        elif (hd < 0) { _istr_pbad(S, noff, st, 0 - hd); }   # 6.8.7: a pointer to another struct into a `Str` handle
         if (_istr_hcp(S, noff, st, term) == 1) { return 1; }   # 6.7.14 (D20 (a)): a `Str` method result / field
         _fls_asg_check(S, noff, st);   # 6.7.6: a `Str` field
         if (_err_n + _tsc_n == en) { _tup_asg_chk(S, noff, st); }   # 6.7.7 (R12): a value is never a tuple; 6.7.21: once
@@ -237,9 +239,9 @@ fn _agg_sc_err(S, td, noff): i64 {
 # level — stored the struct's first word as the header's address, silently (SIGSEGV at the next `str_len(h)`). `Str` is
 # kept out of the aggregate operand (`_agc_plain_big`, 6.6.16's C2) because it is a heap handle every assignment
 # rebinds, not because it takes other structs: `var h: Str = mkq();` was already refused. The type checks ask this for
-# the destination's struct type: `dt` as `_agc_operand` left it, or for a `Str` handle `0 - _STR_SID` (a handle or
-# `*T` source stays the rebind, `Str` itself the same type). A `*Str` name is no `Str` handle: it keeps 6.7.16's
-# "assigning non-pointer to typed pointer" (typed_pointer_warn_sign.sh SC1 / SC6). CHANGELOG [6.7.17]
+# the destination's struct type: `dt` as `_agc_operand` left it, or for a `Str` handle `0 - _STR_SID` (a handle source
+# stays the rebind, `Str` itself the same type; a `*P` source did until 6.8.7, `_istr_pbad`). A `*Str` name is no `Str`
+# handle: it keeps 6.7.16's "assigning non-pointer to typed pointer" (typed_pointer_warn_sign.sh SC1 / SC6). CHANGELOG [6.7.17]
 fn _istr_hdt(S, noff, dt): i64 {
     if (dt != 0) { return dt; }
     var ss = _STR_SID(S);

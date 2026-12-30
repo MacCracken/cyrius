@@ -519,7 +519,7 @@ fn _spi_mvc(S, a, pe): i64 {
     var sv = GTI(S);
     STI(S, a);
     var fi = 0 - 1;
-    var o = _dt_call_open(S);
+    var o = _dt_call_open_cp(S);
     if (o >= 0) { fi = _dt_call_fn(S); }
     STI(S, sv);
     if (o < 0) { return 0; }
