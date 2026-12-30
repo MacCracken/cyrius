@@ -1384,13 +1384,11 @@ jobs:
         run: |
           # v5.5.7: every cyrius-to-cyrius call site under _TARGET_PE
           # allocates 32 B shadow (plus stack-arg space for N>4).
-          # Byte-level: the `sub rsp, 0x20` pattern (48 83 EC 20)
-          # must appear immediately after every call-site arg-pop
-          # sequence. We check the 4-arg test — its emitted code
-          # should end pops with `pop rcx` (59) immediately followed
-          # by `sub rsp, 0x20` (48 83 EC 20).
-          # Also the w_arg4 fn body's fn-call path before the
-          # outer syscall exit should have the same pattern.
+          # Byte-level, in the 4-arg test: `sub rsp, 0x20` (48 83 EC 20)
+          # stands right in front of the call, and the matching
+          # `add rsp` right behind it. 6.8.7: what stands before the
+          # `sub` is not asked. It was `pop rcx` (59); the arguments are
+          # made in their registers now, so nothing is popped.
           #
           # 6.6.5: the frame is `0x20 + 8*pad`, and the call's `add rsp` must
           # match its `sub`. w_arg4's call `f(10,20,3,9)` sits inside
@@ -1398,8 +1396,8 @@ jobs:
           # the frame is 0x28 (32 B shadow + an 8 B pad that puts rsp on a
           # 16-byte boundary at the call). This line hard-coded 0x20, i.e. it
           # pinned the pre-6.6.5 misaligned frame; see CHANGELOG [6.6.5] bite 2.
-          if ! xxd -p /tmp/win_out/w_arg4.exe | tr -d '\n' | grep -qE '594883ec20e8[0-9a-f]{8}4883c420|594883ec28e8[0-9a-f]{8}4883c428'; then
-            echo "FAIL: w_arg4.exe missing shadow-space pattern (pop rcx + sub rsp, 0x20|0x28 + call + matching add)"
+          if ! xxd -p /tmp/win_out/w_arg4.exe | tr -d '\n' | grep -qE '4883ec20e8[0-9a-f]{8}4883c420|4883ec28e8[0-9a-f]{8}4883c428'; then
+            echo "FAIL: w_arg4.exe missing shadow-space pattern (sub rsp, 0x20|0x28 + call + matching add)"
             exit 1
           fi
           # fnptr path: w_fnptr0 (no-args fnptr) should have sub rsp, 0x20
