@@ -4,7 +4,7 @@ All notable changes to Cyrius are documented here.
 This is the **source of truth** for all work done.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [6.8.7] — 2026-12-30
 
 **Compiled programs take fewer instructions on every processor, a function that ends without a `return` gives 0, and what one spelling refuses, every
 spelling refuses.** With no switch and no change to a program, the compiler compiles the same source in 20 % less time on x86_64 Linux,
