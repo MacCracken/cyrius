@@ -35,9 +35,10 @@
 # order 3, the awaited value lost 2.
 # And a real one, 6.7.23's to 6.8.6's: a defer that was not reached ran after an inlined call, wide 363 and 673 (repaired in
 # 6.8.7; crossos/defer_every_return_path.tcyr has its rows).
-# The first three mutants are CYRIUS_IR=3's defects of 6.8.0 and 6.8.6, put back.
+# The first two mutants are CYRIUS_IR=3's defects of 6.8.0 and 6.8.6, put back. A third of that kind, the store of an
+# indirect call's callee taken for dead, is seen by no generated program since 6.8.7's shorter calls (39,000 tried):
+# axis 10 of ir3_substrate_correctness.sh holds it.
 # mutant: seam src/common/ir.cyr _wp_shift "    if (o < l) { l = o; }\n" => "" -> "X norm"
-# mutant: cind src/common/ir.cyr ir_dead_store_capped "elif (oj == IR_CALL_INDIRECT) { j = count; }" => "elif (oj == IR_CALL_INDIRECT) { j = j + 1; }" -> "X norm"
 # mutant: dseptr src/common/ir.cyr ir_dead_store_capped "elif (_ir_reads_mem(oj) == 1) { j = count; }" => "elif (_ir_reads_mem(oj) == 1) { j = j + 1; }" -> "X norm"
 # mutant: quotient_landing src/backend/riscv64/emit.cyr _bow_div "    _fx_lbl = GCP(S);    # the bnez lands here (common/operand_words.cyr)\n" => "" -> "C wide"
 # mutant: byval_not_copied src/frontend/parse/fn/ret_agg.cyr _sptr_params_localize "{ if (_pending_coro == 0) {" => "{ if (_pending_coro == 5) {" -> "X wide"

@@ -811,11 +811,11 @@ WANT
         done <<'WANT'
 ploc 27
 pfld 29
-pptr 24
-pgptr 32
-pglob1 25
-pglob 38
-pmany 41
+pptr 18
+pgptr 23
+pglob1 20
+pglob 31
+pmany 35
 WANT
     else
         bad "(8) the in-place shapes do not compile for aarch64: $(grep -m1 '^error' "$T/ipsa.err")"

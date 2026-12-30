@@ -49,7 +49,7 @@
 #   M8 `_ret_mv_fwd` answering 0 at once                    -> RED F1 F2 F3 F4 F6 F7 F8 FD (BUILT)
 #   M9 `_ret_mv_fwd` without the wrap step (k = 0)          -> RED F4 F7 (BUILT)
 # mutant: declared_and_told_to_return_both src/frontend/parse/fn/ret.cyr _mret_ret_err "    if (_fn_async_impl(S, _cur_fn_ix) == 1) { return 0; }\n" => "" -> "DO "
-# mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "" -> "F9 "
+# mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "        if (_icall_open_at(S, st + k) >= 0) { fi = 0 - 1; }\n" -> "F9 "
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 CC=${CYCC:-"$ROOT/build/cycc"}

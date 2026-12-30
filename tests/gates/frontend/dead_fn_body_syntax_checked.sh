@@ -35,7 +35,7 @@
 # mutant: M-NS3 src/frontend/parse/stmt.cyr _PARSE_BREAK "        _unp_syn = 1;" => "" -> "NS28 "
 # mutant: M-NS4 src/frontend/parse/fn/def.cyr _unp_local "    if (ix < _unp_np) { return 0; }" => "" -> "NSK1 "
 # mutant: M-NS5 src/frontend/parse/fn/call_named.cyr _pd_eo "    _unp_syn_say();" => "" -> "NS28 "
-# mutant: M-NS6 src/frontend/parse/decl/receive.cyr _dt_rhs_check_t "        if (_unp_on == 1) { if (_dt_mlist_m(S, term) == 1) { return 0; } }" => "" -> "NSK3 "
+# mutant: M-NS6 src/frontend/parse/decl/receive.cyr _dt_rhs_check_t "        if (_dt_chain_m(S, term) == 1) { return _dt_dfr_push(S); }   # 6.7.17: the chain's own error first\n        if (_dt_tlist_m(S, term) == 1) { return _dt_dfr_push(S); }   # 6.7.20: `g<u8>(a)`, the list's own error\n        if (_unp_on == 1) { if (_dt_mlist_m(S, term) == 1) { return 0; } }" => "        if (_dt_tlist_m(S, term) == 1) { return _dt_dfr_push(S); }   # 6.7.20: `g<u8>(a)`, the list's own error\n" -> "NSK3 "
 # mutant: M-NS7 src/common/util.cyr _die "    if (_ew_mute == 1 && _ew_hn > 0) { _ew_mute = 0; _ew(_ew_hp, _ew_hn); }" => "" -> "NS27 "
 # mutant: M-NS8 src/frontend/parse/fn/def.cyr _fn_b3_stub "_gen_open_at(S, _defstart_ti)" => "_gen_def_open(S, fi)" -> "NSK4 "
 

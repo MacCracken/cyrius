@@ -39,7 +39,7 @@
 # mutant: closure_sees_loop src/frontend/parse/state.cyr _fnst_save "    _loop_depth = 0;\n" => "" -> "continue inside a closure targeting the enclosing loop COMPILED"
 # mutant: fn_sees_loop src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _loop_depth = 0;\n" => "" -> "continue in a fn inside a top-level loop COMPILED"
 # mutant: fn_sees_target src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = 0;\n" => "" -> "break in a fn inside a top-level loop was refused without naming the reason"
-# mutant: fn_sees_arm src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = 0;\n" => "" -> "break in a fn inside a top-level switch COMPILED"
+# mutant: fn_sees_arm src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = 0;\n" => "" -> "break in a fn inside a match arm in a loop COMPILED"
 # mutant: fn_keeps_target src/frontend/parse/fn/def.cyr PARSE_FN_DEF "    _brk_depth = _bd_sv;\n" => "" -> "a fn inside a top-level loop with its own loop"
 # mutant: closure_is_coroutine src/frontend/parse/state.cyr _fnst_put_coro "_cur_fn_coro = 0;" => "" -> "a closure inside a coroutine body keeps the coroutine's locals"
 # mutant: coroutine_defer_lost src/frontend/parse/fn/def.cyr - "    _defer_emit_walk(S);\n" => "    var mu_c = _cur_fn_coro; _cur_fn_coro = 0; _defer_emit_walk(S); _cur_fn_coro = mu_c;\n" -> "coroutine defer registered after the first await runs once, at completion exited 0"

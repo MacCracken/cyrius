@@ -200,7 +200,7 @@ All twelve are vendored byte for byte from their tags, each on pin 6.8.6. In eig
 ### Tests and gates
 
 - **`generated_programs.sh`** runs 3,100 programs made from seeds on x86_64, 1,000 of them on aarch64 and riscv64 and 900 on cx, and
-  `crossos/generated_programs.tcyr` ten on every host. Six defects planted in the compiler are seen by the rows they name.
+  `crossos/generated_programs.tcyr` ten on every host. Five defects planted in the compiler are seen by the rows they name.
 - **`spelling_twins.sh`** (what is right in one spelling is right in each) and **`refused_in_every_spelling.sh`** (what is refused in one is refused
   in each, once at each wrong value) are new, on seven targets.
 - **`fn_end_hands_back_zero.sh`** asks each kind of result on every compiler, and builds the compiler with a loud value in place of the 0: it

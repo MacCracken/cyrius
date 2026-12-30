@@ -28,7 +28,7 @@
 # mutant: branches_unread src/frontend/parse/types/ptr_ann.cyr _ppd_bad "    if (TOKTYP(S, b) == 15) { return _ppd_ie(S, b, be, ds, dd); }\n" => "" -> "A2 (x86"
 # mutant: first_branch_alone src/frontend/parse/types/ptr_ann.cyr _ppd_ie "if (t > 0) { return t; }" => "return t;" -> "S2 (x86"
 # mutant: payload_judged src/frontend/parse/types/ptr_ann.cyr _ppd_val "    if (_eu_hold != 0) { return 0; }" => "" -> "K5 (x86"
-# mutant: warned_too src/frontend/parse/types/ptr_ann.cyr _ppd_say "    _tp_refd_at = b;" => "" -> "I1 (x86"
+# mutant: warned_too src/frontend/parse/types/ptr_ann.cyr _ppd_say "    _tp_refd_at = b;" => "" -> "I2 (x86"
 # mutant: step_warned_too src/frontend/parse/decl/gvar_init.cyr _tps_warn "    if (_tp_refd_at >= st) { if (_tp_refd_at < e) { return 0; } }" => "" -> "N1 (x86"
 # mutant: step_unadvised src/frontend/parse/types/ptr_ann.cyr _ppd_say "    if (d + h == dd) { _tps_adv_at(S, b, pe); }\n" => "" -> "F2 (x86"
 # mutant: no_step_advised src/frontend/parse/decl/gvar_init.cyr _tps_adv_at "    if (_tps_step0(S, a, k, pe) == 1) { return 0; }\n" => "" -> "D5 (x86"

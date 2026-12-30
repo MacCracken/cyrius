@@ -29,7 +29,7 @@
 #      callee written `&f` that gives one word
 #
 # mutant: enum_not_asked src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "    if (asy == 1) { if (_ret_stk_pair(S, fi) == 1) { return st + k; } }\n" => "" -> "V1 "
-# mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "" -> "F5 "
+# mutant: callee_of_callptr_unknown src/frontend/parse/fn/call_agg.cyr _ret_mv_fwd "        if (ic >= 0) { fi = ic; }\n" => "        if (_icall_open_at(S, st + k) >= 0) { fi = 0 - 1; }\n" -> "F5 "
 # mutant: callee_of_part_of_the_value src/frontend/parse/fn/call_agg.cyr _ret_ic_fn "    if (TOKTYP(S, e + k) != 5) { return 0 - 1; }\n" => "" -> "K6 "
 # mutant: flags_not_ready src/frontend/parse/fn/call_agg.cyr _ret_stk_pair "    _ensure_pair_flags(S);\n" => "" -> "F2 "
 # mutant: refused_before_the_value src/frontend/parse/fn/ret.cyr PARSE_RETURN "    if (_err_n == en) {" => "    if (1 == 1) {" -> "O1 "

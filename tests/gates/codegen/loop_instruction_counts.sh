@@ -13,7 +13,7 @@
 #   lines             8 counts for each target, and every held line was counted, but those of a target named as not run.
 # A red row prints the line to write when the change is meant. A target without its qemu-<arch> is named: exit 77.
 #
-# mutant: a_step_multiplies src/frontend/parse/expr/term.cyr EPTR_SCALE "if ((st & (st - 1)) == 0) {" => "if (st == 1) {" -> "x86_64 matmul"
+# mutant: a_step_multiplies src/frontend/parse/expr/term.cyr EPTR_SCALE "if ((st & (st - 1)) == 0) {" => "if (st == 1) {" -> "aarch64 matmul"
 # mutant: a64_one_step_more src/backend/aarch64/emit.cyr EDIVPOW2 "    if (k == 1) {" => "    EW(S, 0xAA0003E0);\n    if (k == 1) {" -> "aarch64 collatz"
 # mutant: rv_one_step_more src/backend/riscv64/emit.cyr EDIVPOW2 "    _rv_pow2_bias(S, k);" => "    _rv_mv(S, 10, 10);\n    _rv_pow2_bias(S, k);" -> "riscv64 collatz"
 # mutant: cx_dividend_copied src/backend/cx/emit.cyr EMODR "CX_EMIT(S, 20, 0, 0, 1);" => "CX_EMIT(S, 2, 13, 0, 0); CX_EMIT(S, 20, 0, 0, 1);" -> "cx collatz"
