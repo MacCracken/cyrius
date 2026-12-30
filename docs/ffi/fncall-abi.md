@@ -106,11 +106,13 @@ COM object) and under UEFI (the firmware's tables). `object;` and `shared;` are 
 
 **Written `&f`** (`fncall1(&f, x)`, `callptr(&f, x)`), the callee is known. Every argument is passed, converted and
 checked as in `f(x)`, and the result has f's type: a struct, a tuple, a vector and a float are what they are in a direct
-call. Only default values and `name:` arguments belong to direct calls: a call that is short of them is refused (`a call
-through a fn pointer passes every argument: 'f' takes 2 (defaults fill only direct calls)`).
+call. Only default values and `name:` arguments belong to direct calls. A call without an argument that has a default is
+refused (`a call through a fn pointer passes every argument: 'f' takes 2 (defaults fill only direct calls)`), and so is
+`b: 3`.
 
 **Held in a variable** (`var fp = &f; fncall1(fp, x)`), the callee is unknown. Every argument is one word in an integer
-place and is not checked against f, and neither is their number. What the word has to be depends on f's parameter:
+place and is not checked against f. Neither is their number: `fncallN` holds it to its N alone. What the word has to be
+depends on f's parameter:
 
 | f's parameter | Pass |
 |---|---|
