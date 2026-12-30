@@ -10183,9 +10183,10 @@ fn classify(n) {
 }
 ```
 
-Note: a case value is any integer const expression — a literal, a `const`, an enum constant, `sizeof`, `offsetof`, a `const fn` call, arithmetic (6.7.2; before it, an integer literal only). No fallthrough — each case is independent.
+A case value is any integer const expression: a literal, a `const`, an enum constant, `sizeof`, `offsetof`, a call of a
+`const fn`, arithmetic on these. No case falls through into the next.
 
-**Several values, one body (6.8.6).** A case takes a list of values, each as above:
+**One body for several values** (6.8.6): a case takes a list.
 
 ```
 fn is_weekend(day): i64 {
@@ -10197,48 +10198,43 @@ fn is_weekend(day): i64 {
 }
 ```
 
-Through 6.8.5 the list was refused (`expected ':', got ','`). A value that two cases name, or that a list names twice, runs
-the first body that names it, on every target; nothing is said. (Through 6.8.5 it was the last one on x86-64 and Windows
-when the `switch` had four dense values or more.)
+A value that two cases name, or that a list names twice, runs the first body that names it, and nothing is said.
 
-⚠ **`case 6: case 7: return 1;` is not that list.** The first case has no body, and none falls through: a 6 does nothing.
-C gives both values the one body. Since 6.8.6 it is a warning at the first of the cases that stand together, with the line to
-write, and an error under `--strict` (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`):
+⚠ **`case 6: case 7: return 1;` is not that list.** The first case has no body, and none falls through: a 6 does nothing,
+where C gives both values the one body. It is a warning at the first of the two, with the line to write, and an error under
+`--strict` (`cycc --strict`, `cyrius build --strict`, `[build] strict = true`):
 
-```
+```text
 warning:src/main.cyr:4:9: 'case 6' has no body and does not fall through - write `case 6, 7:` for one body, or `case 6: { }` if it does nothing
 ```
 
-In front of `default:` it says to remove the label. A case that does nothing on purpose is written `case 6: { }` (or
-`case 6: break;`), and the last one before the `switch`'s `}` may be left empty: neither is warned.
+In front of `default:` it says to remove the label. A case that does nothing on purpose is written `case 6: { }` or
+`case 6: break;`, and the last one before the `switch`'s `}` may be left empty: neither is warned.
 
-### Leaving a case (v6.5.20)
+### Leaving a case
 
-A case body may be left by **any** of `return`, running off the end of the body, or
-`break;` — all three are correct, in both dispatch regimes (`switch` compiles to an
-if-chain under 4 values and to a jump table at 4 or more dense values; each value of a list counts).
+A case body ends at its end, at a `return`, or at a `break;`:
 
 ```
 fn pick(x) {
     var r = 0;
     switch (x) {
-        case 0: { r = 10; }          # falls out of the body
-        case 1: { r = 11; break; }   # break leaves the SWITCH
-        case 2: { return 12; }       # return leaves the FUNCTION
+        case 0: { r = 10; }          # the end of the body
+        case 1: { r = 11; break; }   # break leaves the switch
+        case 2: { return 12; }       # return leaves the fn
         default: { r = 99; }
     }
     return r;
 }
 ```
 
-`break` inside a `switch` or `match` leaves **that construct**, exactly as in C — not
-the enclosing loop. `continue` is unaffected: it belongs to the nearest enclosing loop
-and treats an intervening switch/match as transparent.
+`break` inside a `switch` or a `match` leaves that construct, as in C, and not the loop around it. `continue` belongs to the
+nearest loop:
 
 ```
 while (i < 3) {
     switch (x) {
-        case 1: { n = n + 1; break; }   # breaks the SWITCH; the while keeps running
+        case 1: { n = n + 1; break; }   # leaves the switch; the while goes on
         default: { n = n + 100; }
     }
     n = n + 10;
@@ -10246,17 +10242,10 @@ while (i < 3) {
 }
 ```
 
-> ⚠ **Before v6.5.20 none of this was true, and it failed silently.** Falling out of a
-> case body in the table regime jumped into the middle of an instruction (SIGSEGV with a
-> `default:` present, the WRONG ANSWER with no `default:` and no diagnostic at all), and
-> `break` in a case either broke the enclosing loop or, with no loop to attach to, left
-> an unpatched jump — also a SIGSEGV. Only `return` bodies were safe, which is why the
-> corpus did not catch it. If you are reading code written against an older compiler,
-> case bodies phrased entirely as `case N: { return …; }` are likely a workaround.
-> `break` leaving the switch / match (C semantics) is settled language, confirmed by the
-> maintainer at v6.5.20 (CHANGELOG [6.5.20]).
+On x86-64 a `switch` with four or more values that lie close together is a jump table; every other one compares the values in
+turn. Both do the same.
 
-## Match (Pattern Match, v5.8.22+)
+## Match
 
 ```
 enum Status { PENDING; ACTIVE; DONE; }
@@ -10272,43 +10261,30 @@ fn label(s) {
 }
 ```
 
-A `match` arm body is left the same three ways a `switch` case is — `return`, running
-off the end, or `break;` — and `break` leaves the `match`, not an enclosing loop
-(v6.5.20; `match` shared the pre-v6.5.20 miscompile described under *Leaving a case*).
+An arm's value is an expression, and `_` takes the rest. The first arm that fits runs. A body ends as a `switch` case's does:
+at its end, at a `return`, or at a `break;`, which leaves the `match`.
 
-The compiler verifies coverage when at least one arm is a variant of an enum. Missing variants emit a warning; opt out with `_ =>`:
-
-```
-match s {
-    PENDING => { ... }
-    ACTIVE  => { ... }
-}
-# warning:<file>:<line>:<col>: non-exhaustive match over enum 'Status'
-#   — covers 2 of 3 variants; add `_ =>` to opt out
-
-match s {
-    PENDING => { ... }
-    _       => { ... }    # explicit catch-all — no warning
-}
-```
-
-An arm counts for the variant it names, written `B`, `(B)` or `E.B` (6.7.23; through 6.7.22 only a bare `B` did, so a match
-written with `E.B` arms was never checked, and one that mixed the two was reported incomplete with every variant there). An
-expression that begins with a variant (`B + 1 =>`) and a local variable that hides one name none.
-
-Duplicate arms (v5.8.25):
+**A missing variant is a warning** when at least one arm names a variant of an enum. `_ =>` turns it off:
 
 ```
 match s {
-    PENDING => { ... }
-    PENDING => { ... }   # warning: duplicate match arm 'PENDING'
+    PENDING => { r = 1; }
+    ACTIVE  => { r = 2; }
+}
+# warning:<file>:<line>: non-exhaustive match over enum 'Status' — covers 2 of 3 variants; add `_ =>` to opt out
+
+match s {
+    PENDING => { r = 1; }
+    _       => { r = 2; }    # everything else: no warning
 }
 ```
 
-The runtime `cmp/jcc-skip` cascade picks the FIRST matching arm — duplicate arms are dead at runtime (first wins). The check is metadata-only; codegen unchanged.
+An arm counts for the variant that it names, written `B`, `(B)` or `E.B`. An expression that begins with a variant
+(`B + 1 =>`), and a local variable of a variant's name, count for none. A second arm for one variant never runs, and is
+*warning: duplicate match arm 'PENDING'*.
 
-**An arm names its variant, it does not call it** (6.7.23, the user's decision D14, 2026-12-19). `Rect(w, h) =>` is refused
-with the arm to write, and so is a boxed enum's `None() =>`:
+**An arm names its variant and does not call it.** `Rect(w, h) =>` is refused, with the arm to write, and so is a boxed
+enum's `None() =>`:
 
 ```text
 error:<source>:6:9: a match arm names a variant, and `Rect(w, h)` calls its constructor - write `Rect =>`; a box b has its tag at load64(b) and its payload from load64(b + 8)
@@ -10316,39 +10292,36 @@ error:<source>:6:9: a match arm names a variant, and `Rect(w, h)` calls its cons
             ^
 ```
 
-Through 6.7.22 the arm was an expression: over a boxed enum it built a new box at each test and never matched, and over a
-`: stack` one it matched on the tag and left `w` unset. `E.Rect(w, h) =>` and `(Rect(w, h)) =>` are the same arm. A
-`: stack` enum's payload-less variant returns its tag alone, so `None() =>` there matches and stays valid, as `None =>` does.
-A call of a plain fn is an arm's value as any expression is.
+`E.Rect(w, h) =>` and `(Rect(w, h)) =>` are the same arm. A `: stack` enum's variant with no field returns its tag alone, so
+`None() =>` is right there, as `None =>` is. A call of an ordinary fn is an arm's value like any other.
 
-Match on a tagged value compares against the heap pointer (always unequal), not the tag. Extract the tag explicitly:
+**Match on the tag, not on the value** of a `: stack` or a boxed enum:
 
 ```
-# Value form (Option is `: stack` since v6.6.0) — bind both halves, match on the tag:
+# A boxed enum: the tag is at +0, the fields are from +8.
+enum Shape { Circle(r); Rect(w, h); }
+fn area(sh): i64 {
+    match load64(sh) {
+        Circle => { var r = load64(sh + 8); return 3 * r * r; }
+        Rect   => { var w = load64(sh + 8); var h = load64(sh + 16); return w * h; }
+    }
+    return 0;
+}
+
+# A `: stack` enum: bind both halves, match the tag.
 var t, v = Some(42);
 match t {
-    Some => { ... v is the payload ... }
-    None => { ... }
-}
-
-# A BOXED payload enum you declared yourself — tag at +0, fields from +8:
-enum Shape { Circle(r); Rect(w, h); }
-var sh = Rect(3, 4);
-match load64(sh) {          # extract tag at +0
-    Circle => { var r = load64(sh + 8); ... }
-    Rect   => { var w = load64(sh + 8); var h = load64(sh + 16); ... }
+    Some => { println_int(v); }
+    None => { println("none"); }
 }
 ```
 
-⚠ `match load64(x)` is the **boxed** shape. Applying it to a value-form enum dereferences the
-tag (0 or 1) as a pointer and faults — on the value form the tag is already a plain value, so
-`match t` is the form.
+⚠ `match load64(x)` is for a box alone. The tag of a `: stack` enum is a plain integer, and `load64` of it reads address 0 or
+1: a crash.
 
-Or use the helper API (`is_some` / `unwrap_or` / etc.) which encapsulates this.
+### Over an inline enum: `V(x) =>` binds the payload
 
-### Over an inline enum — `V(x) =>` binds the payload (6.7.23)
-
-A `match` over a value of an `enum E: union`, or over a `*E`, tests the tag, and an arm `V(x) =>` names the payload:
+A `match` over a value of an `enum E: union` (6.7.23), or over a `*E`, tests the tag, and an arm `V(x) =>` names the payload:
 
 ```
 fn tick(n: *Neuron, input: f64): i64 {
@@ -10371,70 +10344,50 @@ fn describe(e: JointError): i64 {
 }
 ```
 
-- **A payload of one word is the value itself** (the user's decision D17, 2026-12-19): a number, a `bool`, a `cstring`, a
-  `Str`, a `Vec`, an enum or a pointer. Assigning to `x` changes the copy. **A struct or union payload is a pointer into the
-  subject**: `z.u = ..` updates it. x has the type a declaration would give it, and lives until the arm ends.
-- **The subject** is a local, a parameter, `self`, a global, a closure's capture, a field, `*p`, a `*E`, `&e`, or (in a fn) the
-  result of a call or a method, kept in the frame until the fn returns. An if-expression gives no struct over 8 bytes:
+- **A payload of one word is the value itself**: a number, a `bool`, a `cstring`, a `Str`, a `Vec`, an enum or a pointer.
+  Assigning to `x` changes the copy. **A struct or union payload is a pointer into the subject**: `z.u = ..` updates it. x
+  has the type that a declaration would give it, and lives until the arm ends.
+- **The subject** is a local, a parameter, `self`, a global, a closure's capture, a field, `*p`, a `*E`, `&e`, or (in a fn)
+  the result of a call or a method, kept in the frame until the fn returns. An if-expression gives no struct over 8 bytes:
   bind a pointer first, `var p: *E = if (c) { &a } else { &b };`, and match `p`. The subject is read once: an arm that
   assigns it leaves its binding pointing at the new variant's bytes, as a pointer into any union would.
 - **The arms** are E's variants, and each may be written `E.V(x)` or `(V(x))`. `V =>` and `W() =>` test the tag alone, and
   so does `V(_) =>`. Anything else is refused at the arm: another enum's variant, an integer, `V()`, `V(a, b)`, `W(x)`.
   A variant's name is looked up in E, whatever local or enum shares it.
-- **Coverage** is judged as any match's, a missing variant a warning - and under `--strict` an error (the user's decision D18,
-  2026-12-19), over the value or over its tag. A plain, boxed or `: stack` enum's match stays a warning there.
+- **A missing variant** is a warning as in any match, and an error under `--strict`, over the value or over its tag. A plain,
+  boxed or `: stack` enum's match stays a warning there.
 
 `match e.tag { V => { .. } }` compares the integer, and binds nothing.
 
 ## Function Pointers
 
+`&f` is the address of a fn, and `callptr` calls through it:
+
 ```
 fn add(a, b) { return a + b; }
-var fp = &add;                       # Get function address
-```
 
-Call through a pointer with the `callptr` builtin (v6.0.70+) — a
-compiler-emitted indirect call (`IR_CALL_INDIRECT`: x86 `call [rbp-disp]`,
-aarch64 `blr`, riscv64 `jalr`), no library needed:
-
-```
-fn run() {                           # callptr needs a function frame
+fn run() {
     var fp = &add;
-    var result = callptr(fp, 20, 22);   # result = 42 — callptr(callee, args...)
+    return callptr(fp, 20, 22);   # 42: callptr(callee, args...)
 }
 ```
 
-`callptr(callee, arg1, …, argN)` evaluates the callee, then calls it with
-the given args (any count); the result lands in the usual return register.
-It works on every backend (x86_64, aarch64, riscv64, Windows PE, cx) and is the basis
-for COM-vtable dispatch (`callptr(load64(load64(obj) + slot*8), obj, …)`).
-The callee is spilled to a frame slot; at top level (since 6.6.16) the compiler gives the
-call its own micro-frame, so `callptr` works there too.
+`callptr(callee, arg1, .., argN)` works on every target, in a fn and at top level, takes any number of arguments, and needs
+no library. It also calls a COM method: `callptr(load64(load64(obj) + slot * 8), obj, ..)`.
 
-A call through a pointer passes exactly the arguments written: parameter defaults and named
-arguments belong to direct calls (6.7.7, see *Default and named arguments*). So
-`callptr(&f, 1)` or `fncall1(&f, 1)` with fewer arguments than `f`'s parameters is refused by
-name when `f` declares defaults, and so is a `name:` argument; any other count `f(..)` refuses is refused
-in its words (6.8.0: `callptr(&iw, 3)` into two parameters, *'iw' expects 2 arguments, got 1*). A struct result comes back only
-when the callee is written `&f` (6.7.11): a callee held in a variable returns one word (see
-*Returning a struct by value*).
+**Where the callee is written `&f`**, the compiler knows the fn, and the call is checked as `f(..)` is:
 
-**Arguments (6.7.23, 6.8.0).** Where the callee is written `&f`, every argument is the one `f(..)` passes, checked and
-converted as `f(..)` does, in its words (6.8.0; the user's decision D2, 2026-12-20: "every argument, as f(..)"): an f64
-into an `f32` parameter rounds (`callptr(&f, 1.5)`), an `f32` into an `f64` widens, a `bool` parameter takes only a
-bool, a `*S` / `**S` refuses a pointer to another struct or of another depth, a struct given to a `*S` parameter passes
-its address, a struct over 8 bytes into an integer parameter is refused, so is an integer literal into a `cstring`, a
-value-form vector goes in its register (an integer there is refused), and the argument count is `f`'s. A parameter that
-takes a struct by value gives f its own copy, of any size and from any source — a variable, a field, `*p`, a call's
-result, an inline enum's value — and refuses what `f(2, e)` refuses (another struct, an inline enum's bare tag); so does
-a tuple, a `dyn` and a `Str` parameter, a string literal into a `Str` included (6.7.23). Through 6.7.22 a struct's
-first word was passed and one over 8 bytes crashed; through 6.7.24 every argument but a by-value struct was pushed as a
-word: `callptr(&f, 1.5)` passed the f64's bits to an `f32` (0 where `f(1.5)` gives 42), and `callptr(&walk, a)` into
-`n: *N` read through a's first word (42 where `walk(a)` gives 7). A callee held in a variable is unknown: a struct is
-passed as its first word, with a warning at the argument, and so is an inline `Str` (6.8.0; the user's D3: its first
-word is its data pointer — pass `&s`). One that a closure captured is refused by its name there (6.8.5, *Closures*). To
-pass a struct through one, have the callee take a pointer, and pass the address the warning names — `&a`, or
-`&h + offsetof(H, e)` for a field:
+- Every argument is converted and refused as `f(..)` does it, in the same words: an f64 for an `f32` parameter is rounded, a
+  `bool` parameter takes only a bool, a `*S` refuses a pointer to another struct, a struct for a `*S` parameter passes its
+  address (`callptr(&norm, a)` is `norm(a)`), a struct by value gives f its own copy, a string literal becomes a `Str`.
+- The count is f's: *'iw' expects 2 arguments, got 1*. Defaults and named arguments belong to direct calls, so
+  `callptr(&f, 1)` with fewer arguments than parameters is refused where f has defaults, and so is a `name:` argument
+  (*Default and named arguments*).
+- The result is f's, a struct too: `var r: Pt = callptr(&mk);`.
+
+**A callee held in a variable is unknown.** The arguments are passed as words, and the result is one word. A struct is passed
+as its first word, with a warning, and so is an inline `Str`. To pass a struct through one, let the callee take a pointer,
+and pass the address: `&a`, or `&h + offsetof(H, e)` for a field.
 
 ```
 struct Pt { x: i64; y: i64; }
@@ -10442,151 +10395,71 @@ fn norm(p: *Pt): i64 { return p.x * p.x + p.y * p.y; }
 fn run(fp): i64 { var a: Pt = Pt { 3, 4 }; return callptr(fp, &a); }   # run(&norm) is 25; callptr(fp, a) warns
 ```
 
-A known callee's `p: *Pt` parameter takes `a` as `norm(a)` does: `callptr(&norm, a)` passes `&a` (6.8.0).
-
-**The address of a fn that nothing defines is 0 (6.8.4).** `--allow-undef` builds a program that calls a fn no file
-defines. The call is a trap, and `&f` is 0 on x86_64, aarch64 and riscv64, `--pie` and `shared;` included, so
-`if (p != 0) { callptr(p, 1); }` leaves it alone. Through 6.8.3 it was the address of the program's first instruction
-minus 1 on x86_64 and aarch64: not 0, and no fn. An `object;` leaves the name to the linker, with the flag and without.
-cx refuses the program.
-
-A parameter that holds a fn pointer can say so (6.7.11): `fn ap(cb: *fn(i64): i64, x: i64)`, or a
-bare `cb: *fn`. It is one word; `fncall1(cb, x)` / `callptr(cb, x)` call through it, and the
-signature is not checked against the fn a caller passes (see *Type names*). So can a local, a global, a
-struct or union field and a slice element since 6.7.17 (the user's D8): `var c: *fn(i64): i64 = &dbl;`,
-`struct H { cb: *fn(i64): i64; k; }` — each one word, called through as the parameter is (`fncall1(c, 5)`,
-`callptr(h.cb, 5)`). A fn's address `&f` and a closure literal are pointers to the typed-pointer check, as a
-variable's `&x` is: into a `*fn( .. )` (or any `*T`) they say nothing (6.7.17; through 6.7.16 `var c: *fn(i64): i64 =
-&dbl;`, `cb = &inc;` into a parameter and `= |x| x + 1` warned *assigning non-pointer to typed pointer*). `&f + 1` and
-an untyped variable holding `&f` still warn.
-
-The older `lib/fnptr.cyr` helper API (`fncall0`..`fncall8`) still works for
-existing code:
+**A type for a fn pointer** (6.7.11): `*fn(i64): i64`, or a bare `*fn`, on a parameter, a local, a global, a field or a
+slice's element. It is one word, called as above. The signature is not checked against the fn that you store.
 
 ```
-include "lib/fnptr.cyr"
-var result = fncall2(&add, 20, 22);  # result = 42
+fn dbl(x: i64): i64 { return x * 2; }
+fn ap(cb: *fn(i64): i64, x: i64): i64 { return callptr(cb, x); }
+struct Hook { cb: *fn(i64): i64; k; }
 ```
 
-Since v6.5.17 a `fncallN(…)` call written **inside a function** compiles to the
-same indirect-call sequence as `callptr` rather than to a call into
-`lib/fnptr.cyr` — the include is still required (it is what makes the name
-resolve), but the marshalling is the compiler's, which is the better one for
-more than four arguments on Windows and more than six elsewhere. Since 6.6.16 a
-top-level call is lowered the same way, in its own micro-frame.
+`&f` and a closure literal go into it without a word. `&f + 1`, and an untyped variable that holds `&f`, warn *assigning
+non-pointer to typed pointer*.
 
-The library body runs only when `fncallN` itself is called through a pointer —
-`fncall2(&fncall1, &add1, 41)`, or `&fncall3` handed to code that calls it. On the
-cx bytecode target each `fncallN` is `callptr(fp, …)` (there is no asm on cx). ⚠
-**Before 6.7.6 `lib/fnptr.cyr` had no cx arm**, so an address-taken `&fncallN`
-returned 0 there for every callee (`fncall2(&fncall1, &add1, 41)` gave 0, 42
-everywhere else). Pinned by `tests/tcyr/codegen/cx_backend_parity.tcyr`.
-⚠ **Before 6.7.6 the x86_64 SysV `fncall8` body (Linux, macOS, agnos) passed arguments 7
-and 8 in C's order**, while a cyrius callee reads its LAST argument at `[rsp]`: an
-address-taken `&fncall8` handed a cyrius callee 7 and 8 swapped (`12345687` for `1..8`;
-a direct `fncall8(..)` was right, the compiler marshals it). It now passes them in
-cyrius's order, as a direct call does; an 8-argument C function on x86_64 therefore needs a
-shim, as one with 7+ arguments on aarch64 always has (`docs/ffi/fncall-abi.md`). Pinned by
-`tests/tcyr/crossos/fncall_stack_args.tcyr`.
+**The address of a fn that nothing defines is 0.** `--allow-undef` builds a program that calls a fn no file defines. The call
+stops the program, and `&f` below that call is 0 on x86_64, aarch64 and riscv64, `--pie` and `shared;` included. So
+`if (p != 0) { callptr(p, 1); }` leaves it alone. An `object;` leaves the name to the linker, with the option and without. cx
+refuses the program.
+
+**`fncall0` .. `fncall8`** of `lib/fnptr.cyr` are the older spelling, `fncall2(&add, 20, 22)`. The call compiles to what
+`callptr` compiles to, but the include is still required. The library's own code runs only when `fncallN` itself is called
+through a pointer, `fncall2(&fncall1, &add1, 41)`. For a C callee with seven or more arguments see
+[fncall-abi.md](../ffi/fncall-abi.md).
 
 ## Closures
 
-A closure literal `|params| body` is an anonymous function; its value is a
-function pointer, so you call it the same way — `callptr` or `fncallN`:
+A closure literal `|params| body` is a fn without a name. Its value is called as a fn pointer is, with `callptr` or
+`fncallN`:
 
 ```
-fn run() {                           # inside a function …
-    var add = |a, b| a + b;          # body is an expression …
-    var dbl = |x| { var y = x * 2; return y; };   # … or a { block }
-    var ans = || 42;                 # zero-param thunk (`||`)
-    var r = callptr(add, 40, 2);     # 42  (or fncall2(add, 40, 2))
+fn run() {
+    var add = |a, b| a + b;          # the body is an expression ..
+    var dbl = |x| { var y = x * 2; return y; };   # .. or a { block } with a `return`
+    var ans = || 42;                 # no parameters
+    var r = callptr(add, 40, 2);     # 42
 }
 
-var g_dbl = |x| { var y = x * 2; return y; };     # … or as a top-level `var`
+var g_dbl = |x| { var y = x * 2; return y; };     # at top level too
 ```
 
-The body may be a single expression or a `{ … }` block (with `return`).
+- **The parameters are untyped words.** A type is refused at its `:` (``a closure's parameters are untyped — drop `: T` ``),
+  and so are a default (`a closure's parameters take no defaults`) and one name twice, `_` included
+  (`parameter 'y' is declared twice`).
+- **What the body declares is its own**: a parameter, a `var`, a local `const`, a loop variable, each name of
+  `var a, b = f();`. It may have the name of a variable or a const of the enclosing fn. A name is bound after its
+  initializer, so `var a = a + n;` reads the enclosing `a`, and so do `for (var a = a; ..)`, the start of `for i in i..5` and
+  the collection of `for x in x`. The end of a range reads the loop variable.
 
-A closure's parameters are untyped words (it is called through `fncallN` / `callptr`): a
-type on one is refused at its `:`, once per parameter — `|m: i64| m + 1` is ``a closure's
-parameters are untyped — drop `: T` ``, as `|a, b = 1|` is `a closure's parameters take no
-defaults`. Through 6.7.13 a type there was `expected unknown, got ':'`, then the type parsed as
-the body (`undefined variable 'i64'`), and a nested literal beside an enclosing `m` was
-refused for a capture of it as well (6.7.14). Two parameters of one name (`|y, y|`, `|_, _|`) are
-`parameter 'y' is declared twice` (6.8.4; see *Functions*).
+### Capture by value
 
-A closure literal is also a legal top-level initializer, including the `{ block }`
-form. Call it with `fncallN` or `callptr`, inside a function or at top level: since
-6.6.16 an indirect call in top-level code brings its own small stack frame, so it
-dispatches a capturing closure exactly as it does inside a function. ⚠ **Before 6.6.16
-a top-level `fncallN` on a capturing closure that a function had built and returned
-(or stored in a global, or passed through memory) crashed** (SIGSEGV; 0xC0000005 on
-Windows; on the cx target every top-level `fncallN` returned 0), and a top-level
-`callptr` did not compile. The usual workaround, calling it from inside a function,
-is no longer needed. Pinned by `tests/tcyr/crossos/closure_escape_dispatch.tcyr` and
-`tests/gates/codegen/toplevel_indirect_call.sh`. ⚠ **Before 6.6.6 a block-bodied closure in
-a top-level `var` declared before the first top-level statement silently dropped the
-rest of the program**: the declaration was skipped to its first `;`, which the
-closure body contains, so both parser passes stopped inside the body and nothing
-below it was compiled. Nothing warned, and the program exited with the closure's
-address. Fixed in 6.6.6; pinned by `tests/tcyr/crossos/toplevel_block_closure.tcyr`.
-
-Parameters and any locals declared inside the closure are its own; the
-enclosing function's locals are untouched (so a closure declared after a local
-doesn't clobber it). That holds for every name the body declares: a `var`, a local
-`const`, a `for … in` variable (for the loop only) and each name of a destructure
-`var a, b = f();`. Each may have the name of a const of the enclosing function (6.8.2: with
-`const y = 7; var g = |y| y + 1;` in an inner block the parameter read 7, a `var y` in the closure
-was "already declared in this scope", and the closure's own `const` stayed declared after it). A range's start bound and a collection are read before the loop
-variable is bound, so `for i in i..5` and `for x in x` read (and capture) the enclosing
-`i` / `x`; a range's end bound reads the loop variable. A `var` binds its name after its
-initializer, and a destructure its names after its right-hand side, so `var a = a + n;`,
-`var a: i64 = a + n;`, a classic `for (var a = a; ..)` header and `var a, b = f(a);` read (and
-capture) the enclosing `a`; after the declaration `a` is the closure's own.
-⚠ Before 6.7.11 a `for … in` variable, a local `const` and a destructure's second or
-third name were taken for a read of the enclosing local of that name: the closure was
-refused without lib/alloc.cyr, or carried a heap copy it never read. ⚠ Through 6.7.12 the
-opposite held for a `var` and a destructure's first name: the initializer's read of the
-enclosing name was dropped, so it read a GLOBAL of that name silently (`var a = a + 1;` gave
-the global's value + 1) or was refused `undefined variable 'a'`; now it is a capture (which
-needs lib/alloc.cyr, as any capture does). A nested closure literal's parameters are its own
-too: in `|n| { var g = |m| m + 1; .. }` the `m` is `g`'s parameter, never a read of an
-enclosing `m` (a nested body's other names are still captured through every level). ⚠ Through
-6.7.12 the outer closure captured the enclosing `m` there: refused without lib/alloc.cyr, or a
-heap copy it never read. Pinned by
-`tests/gates/frontend/closure_declared_names_not_captured.sh`.
-
-**Lexical capture by value (v6.3.8).** A closure body may reference a variable
-from the enclosing scope (a *free variable*). Each such variable is captured
-**by value** at the point the closure is constructed — copied into a small
-heap environment object `[fn_ptr, cap0, cap1, …]`. The closure value is an
-**opaque handle** to that object, and `callptr` / `fncallN` recognise it and
-dispatch it (load the real code address from the object, pass the object itself
-as a hidden trailing argument), so call sites look identical to the
-non-capturing case:
+A closure's body may read a variable of the enclosing fn. The closure takes a copy of its value where the literal stands:
 
 ```
 fn run(): i64 {
     var base = 40;
-    var f = |x| base + x;            # captures `base` by value
+    var f = |x| base + x;            # takes base's value, 40
+    base = 0;
     return callptr(f, 2);            # 42
 }
 ```
 
-A non-capturing closure stays a bare function pointer (no allocation); only
-closures that actually read an enclosing local build an environment object.
-
-**The handle is opaque — do not do arithmetic on it, dereference it, or print
-it as an address (v6.5.17).** It is the environment pointer with its top bit
-set (flipped in a `kernel;` image that is an ELF or a flat image, see
-[Kernel Mode](#kernel-mode)), which is how any call site can tell a closure from a plain function
-pointer *at run time* rather than from the type of the variable it happens to be
-sitting in. That is what makes a capturing closure keep working after it leaves
-the `var` it was built in — passed to another function, returned, stored in a
-global, or round-tripped through `store64`/`load64`:
+- **A copy, not the variable.** A later change of the variable does not reach the closure, and the closure cannot write to
+  it. Two closures from one literal have two copies.
+- **It lives as long as you like.** Pass it on, return it, store it in a global or a `Vec`: every call site finds the copies.
 
 ```
-fn apply(f): i64 { return callptr(f, 1); }   # or fncall1(f, 1)
+fn apply(f): i64 { return callptr(f, 1); }
 fn make(n): i64 { var f = |x| n + x; return f; }
 
 fn run(): i64 {
@@ -10596,45 +10469,32 @@ fn run(): i64 {
 }
 ```
 
-Before v6.5.17 every one of those escapes segfaulted: the "is this a closure"
-decision was made at compile time from the declaring variable's type, and the
-value outlived that fact.
+- **The value is a handle.** A closure that captures nothing is a plain fn pointer and allocates nothing. One that captures
+  is a pointer to a heap object `[fn, copy0, copy1, ..]` with its top bit changed, which is how a call tells the two apart
+  ([Kernel Mode](#kernel-mode)). Do not do arithmetic on it, read through it, or print it as an address.
+- **Closures nest.** An inner closure reads what the outer one has: its parameters, its locals, and what the outer one takes
+  from the fn, at any depth.
 
-Capture is **by value**: the closure sees the value the variable held at
-construction. Mutating the original afterward does not change what the closure
-returns, and the closure cannot write back to the enclosing variable. Two
-closures built from the same literal have independent environments.
-In the body a captured name is the enclosing variable wherever it stands, whatever global has the same name, and a generic
-takes `T` from it as from the variable (6.8.5). ⚠ Through 6.8.4 an argument could be taken for the global: `|x| v3(s)` with
-an enclosing `var s = alloc(24);` and a `var s = K3 { 9, 9, 9 };` at top level passed the global struct's address, with no
-message; and `gx(b)` with `fn gx<T>(b: Bx<T>)` and a captured `b: Bx<i32>` was refused as of another struct type. A static
-array (one over the frame's budget) that the body declares over a captured name is the array until its block closes (6.8.5;
-through 6.8.4 `&s` there was the captured word, and a write through it ran past that). Pinned by
-`tests/gates/frontend/closure_capture_hides_global.sh` and `tests/gates/frontend/closure_declared_names_not_captured.sh`.
-A narrow scalar local (`i8` .. `i32`, `u8` .. `u32`) is captured as its value — sign-extended for a signed type,
-zero-extended for an unsigned one — exactly as reading it in its own fn gives it, in a nested closure too. ⚠ Through
-6.7.12 the copy took the local's whole 8-byte slot: a captured `i8` holding -3 read 253 (65533 / 4294967293 at 16 /
-32 bits) on every target, and a positive one could read stale upper bytes (on aarch64 / cx: -249 for 7). A narrow
-parameter is captured as its value too (6.7.16, D72; through 6.7.15 it held the caller's whole word, which the capture
-copied: `y: u8` given `0x1FF` captured 511). The closure's copy is read at the variable's width, so a write at that width
-through its address — `*(&n) = 300` (a byte: n reads 44), `*(&w) += 5`, `&n` into a `*i8` — is what the copy then
-holds, as in the fn (6.7.19; through 6.7.18 `*(&n) = 300` stored 300 and a byte store through `&n` kept the old upper
-bytes). Pinned by `tests/gates/frontend/closure_capture_narrow_scalar.sh`.
-A captured `f64` / `f32` local or parameter is that float in the closure body, as the variable is in its own fn:
-with `k: f64` captured, `k * x`, `x * k`, `k + x`, `k - x`, `k / x` are float operations, `k < x` a float comparison,
-`var y = k;` declares an f64, `-k` a float negation, `var h: f32 = k;` rounds, and `*(&k)` is k (6.7.16's D70); a
-nested closure's capture of it as well, and the same at f32. A closure's parameters are untyped words, so `k * x` with
-`x` one of them warns *f64 arithmetic with a non-f64 right operand*, as `k * x` does in a fn with `x` untyped: bind
-`var xf: f64 = x;` first. ⚠ Through 6.7.18 the capture read as an untyped word: `k * x` multiplied the two bit
-patterns (3.0 × 0.25 gave 0x0, under *integer arithmetic with an f64 right operand*), `k < x` compared them as
-integers, and at f32 every form was silent (`k + x` of 3.0 and 0.1 gave about 4.7 × 10^37). Pinned by
-`tests/tcyr/crossos/closure_captured_float_operands.tcyr` and `tests/gates/diagnostics/f64_int_mix_warn.sh` (axis 21).
+```
+fn adder(a): i64 {
+    var f = |x| |y| a + x + y;
+    return callptr(callptr(f, 10), 2);   # a + 12
+}
+```
 
-**A captured struct over 8 bytes, an inline `Str` or a slice, named where a word is wanted, is refused** (6.8.5; the user's
-decision D4, 2026-12-25, and for the `Str` and the slice an agent default, a3): *'s' is the address of the closure's copy
-here - write `&s` for the address, or a field: `s.x`*. In the fn that declared `s` the name is its first word there, in the
-closure it was the address of the closure's copy: `100 - s` with `var s = K3 { 5, 6, 7 };` was 95 in the fn and 100 minus
-an address in the closure, with no message. `&s` and `s.x` mean the same in both, before 6.8.5 too.
+- **A copy has the variable's type.** An `i8` .. `u32` keeps its width and sign, also when the body writes through its
+  address. A captured `f64` or `f32` is a float: `k * x`, `k < x` and `-k` are float operations. A closure's parameter is an
+  untyped word, so `k * x` with a parameter `x` warns *f64 arithmetic with a non-f64 right operand*: bind `var xf: f64 = x;`
+  first. A field, a field store and a method work on a captured struct, and a bounded generic's captured value calls its
+  bound's method.
+- **The captured name hides a global of that name**, in the body and wherever it is passed.
+- **At top level there is nothing to capture.** A closure written there reads the program's globals themselves, and sees a
+  later change.
+
+**A struct over 8 bytes, an inline `Str` and a slice need a `&` or a field** (6.8.5). In the fn that declares `s`, its bare
+name where a word is wanted is its first word. In a closure it would be the address of the copy, so it is refused: *'s' is
+the address of the closure's copy here - write `&s` for the address, or a field: `s.x`*. `&s` and `s.x` mean the same in
+both.
 
 ```
 struct K3 { x; y; z; }
@@ -10646,69 +10506,20 @@ fn run(): i64 {
 }
 ```
 
-A word is wanted by an operator (`100 - s`, `5 == s`, `load64(8 + s)`), a condition, a parameter with no type (`rd(s)`,
-`vec_push(v, s)`, a closure's) and a callee held in a variable (`callptr(fp, s)`). A `Str` and a slice also go into a
-variable (`n = s;`, `var n: i64 = s;`, a slice's `var q = s;`), a global, a field, an array's element, `store64(&b, s)`, a
-tuple's element, a variant's payload (`Ok(s)`) and a branch of an `if` value, and are refused there. Where the struct is
-wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`, `var p: *S = s;`, an inline `Str` where a
-`Str` is, a slice into a slice, an operator fn's operand, a method, `match`. A captured array, a `u128` and a struct of 8
-bytes or less are their word, as in the fn. A closure returns one word, and for such a struct `return s;` and `|x| s` give
-the address of the closure's copy, which lives as long as the closure (in a fn with no return type `return s;` gives the
-first word). In a generic fn a struct whose type names `T` is judged at the `T` of each call; one that has more than 8
-bytes at every `T`, `Bx<T>` with a `T` and an i64 in it, is refused where the generic is written, called or not. Pinned by
-`tests/gates/frontend/closure_captured_struct_word.sh` and `tests/tcyr/crossos/closure_captured_struct_word.tcyr`.
+A word is wanted by an operator, a condition, a parameter with no type and a callee held in a variable; for a `Str` and a
+slice also by an untyped or an integer variable, a global, a field, an element, a tuple's element, a variant's payload and a
+branch of an if-expression. Where the struct is wanted nothing changes: a parameter of its type or a `*S`, `var q: S = s;`,
+an operator fn, a method, `match`. A captured array, a `u128` and a struct of 8 bytes or less are their word, as in the fn. A
+closure returns one word: for such a struct `return s;` gives the address of the copy, which lives as long as the closure. In
+a generic fn a struct with a `T` in it is judged at the `T` of each call.
 
-Because the environment is heap-allocated, a translation unit that constructs a
-capturing closure must `include "lib/alloc.cyr"` and call `alloc_init()` before
-the closure is built. (A non-capturing closure needs neither.)
+**Memory.** A program that makes a capturing closure includes `lib/alloc.cyr`; the first one starts the heap. Where `alloc`
+has no memory the program stops: *out of memory: a closure's environment* on stderr, exit code 70 (6.8.5). A Future of an
+`async fn` stops it the same way (*out of memory: a Future's object*). So there is nothing to test for. A kernel image has
+no stderr and no exit: its core halts. A UEFI application returns 70 to the firmware.
 
-**Where `alloc` has no memory for the environment the program stops** (6.8.5; the user's decision D5, 2026-12-25): it
-writes `out of memory: a closure's environment` to stderr and exits with code 70, as an arena that is full does under
-`ARENA_FULL_ABORT`. A Future an `async fn` makes stops it the same way (`out of memory: a Future's object`). ⚠ Through
-6.8.4 the first store went through `alloc`'s 0: a crash with nothing said, and a kernel image wrote to address 0 and went
-on. Neither value is ever 0, so there is nothing to test for in the program. A kernel image has no stderr and no exit: its
-core halts there; a UEFI application returns 70 to the firmware. The compiler brings the message and the exit itself, and
-only into a program that makes a capturing closure or a Future. Pinned by
-`tests/gates/frontend/future_closure_no_memory_stops.sh` and `tests/tcyr/crossos/closure_no_memory_stops.tcyr`.
-
-**Limitations.** A capturing closure takes at most **five** parameters on
-Linux/macOS (x86_64, aarch64, riscv64) and **three** on Windows — the hidden
-environment argument occupies the next argument register, and it is a compile
-error to declare more. A capturing closure with eight arguments cannot be
-called through `fncall8` (there is no `fncall9` for the environment to ride in);
-use `callptr`, which has no arity ladder. `fncallN` and `callptr` dispatch
-closures the same way at **top level** as inside a function (since 6.6.16; before
-that a top-level `fncallN` on a capturing closure crashed).
-
-**Nested closures capture through every enclosing level (6.6.17).** A closure written inside
-another closure may read the inner closure's own locals, the outer closure's params and
-locals, and the enclosing function's locals and params — at any depth. Each level captures by
-value at its own construction: the outer closure captures what any closure nested in it reads,
-and the inner closure copies that captured value out of the outer one's environment when it is
-built.
-
-```
-fn adder(a): i64 {
-    var f = |x| |y| a + x + y;       # curried: the inner closure reads `a` and `x`
-    return callptr(callptr(f, 10), 2);   # a + 12
-}
-```
-
-⚠ Before 6.6.17 this did not compile: the inner closure's reference to an enclosing
-function's variable was refused `undefined variable`, and an outer capturing closure that merely
-contained a nested closure lost its own captures after it (refused the same way). Pinned by
-`tests/tcyr/crossos/closure_nested_capture.tcyr`.
-
-A captured name is the variable it captures for `.field`, a field store and `.m()` too (6.7.16): on an
-untyped capture each is refused as on the untyped local — *no struct type in scope for 'x'* in the field,
-assignment or method wording, *SIMD vector has no named fields* for a captured vector, nothing more after
-a refused annotation — and a bounded generic's captured receiver calls its bound's impl at a scalar `T`
-(`fn g<T: Show>(v: T) { var f = || v.show(); .. }` at `T = i64`, and `self` captured in a trait default
-instantiated for `i64`). Through 6.7.15 each was *undefined variable 'x'*, valid or not. A global of the
-same name does not reach past the capture (6.7.16, the user's D96, 2026-10-20): `var x = 5; |k| x.a + k`
-beside a struct global `var x = Q { 7, 8 };` is refused *no struct type in scope for 'x'*, as the same
-line is outside the closure — through 6.7.15 it read the GLOBAL's `x.a` (and a field store or `x.m()` the
-global), while `x` alone in the same closure was the capture.
+**A capturing closure has at most five parameters, and three on Windows.** Its handle takes one register more. More is an
+error at the literal.
 
 ## Constants and `const fn` (6.7.2)
 
