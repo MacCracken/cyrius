@@ -231,7 +231,7 @@ for d0 in $(drivers host=linux-x86_64 backend!=x86 backend!=cx); do
         if [ "$a" = aarch64 ]; then sed 's/^1[4-7]......$/b/; s/^9[4-7]......$/bl/; s/^54.....\(.\)$/b.\1/; s/^b[67]..../tb/' "$T/w$d" > "$T/k$d"
         else sed 's/^......[6e]f$/jal/; s/^......[6e]3$/branch/' "$T/w$d" > "$T/k$d"; fi
     done
-    got=$(diff "$T/k0" "$T/k1" | sed -n 's/^> //p' | tr '\n' ' ')
+    got=$({ diff "$T/k0" "$T/k1" || true; } | sed -n 's/^> //p' | tr '\n' ' ')
     if [ "$a" = aarch64 ]; then want="00000000 d2800000 "; else want="00000000 00000513 "; fi
     [ "$(wc -l < "$T/w0")" -ge 40 ] && [ "$(wc -l < "$T/w0")" = "$(($(wc -l < "$T/w1") + 1))" ] && [ "$got" = "$want" ] \
         && ok "kept: $a: a trap for the call of a fn that went, 0 for its address, and no other word" \
