@@ -99,7 +99,8 @@ shrinks() {
     _p=$("code_$2" "$T/$1.plain"); _c=$("code_$2" "$T/$1.dce")
     _g=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/$1.dce.err"); _g=${_g:-0}
     _off=$((${_p:-0} - ${_c:-0} - _g))
-    _x=$((${3:-8} + ($(nn "$T/$1.plain") - $(nn "$T/$1.dce")) * 4))
+    _x=${3:-8}
+    case "$1" in aarch64|arm64-macOS|riscv64) _x=$((_x + ($(nn "$T/$1.plain") - $(nn "$T/$1.dce")) * 4)) ;; esac   # x86 code has such words by chance
     if [ "$_g" -ge 20000 ] && [ "${_c:-0}" -gt 100000 ] && [ "$_off" -ge -8 ] && [ "$_off" -le "$_x" ]; then
         ok "D1 $1: the CLI's code is $_p -> $_c B with CYRIUS_DCE=1 (the file $(size "$T/$1.plain") -> $(size "$T/$1.dce"))"
     else bad "D1 $1: the CLI's code is ${_p:-0} B plain and ${_c:-0} B with CYRIUS_DCE=1, and the note says that $_g went (at least 20,000)"; fi
