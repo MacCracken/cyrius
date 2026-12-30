@@ -284,9 +284,6 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.7** (0)
-
-
 **7.0.0** (2)
 
 - [The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked](2026-10-08-seed-asm-silent-caps-input-labels-code.md)
@@ -302,9 +299,11 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 - [The TypeScript front end is measured against one project's files (secureyeoman's corpus), not the language — it needs true, in-tree language support](2026-10-19-typescript-support-measured-against-one-projects-files.md)
 - [`CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade](2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md)
 
-**Unplaced** (1)
+**Unplaced** (3)
 
 - [`cyrius package` compiles the entry without `[build] defines`, `strict`, `bounds`, `dce` or `fae`](2026-12-23-cyrius-package-compiles-without-the-build-keys.md)
+- [Four places that still take what their twin refuses: a `Str` field, a handle from a destructure, a `: Str` call through `&f`, an operator's operand](2026-12-30-four-places-that-take-what-their-twin-refuses.md)
+- [`**(&pa)` with `pa: *S[2]` crashes: the address of an array of pointers has no type](2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md)
 
 ## Recommended security floor
 
