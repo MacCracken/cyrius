@@ -1,10 +1,8 @@
 # Security Policy
 
-## Reporting Vulnerabilities
+## Reporting a vulnerability
 
-Report security issues to: security@agnosticos.org
-
-Do **not** open public issues for security vulnerabilities.
+Write to security@agnosticos.org. Do **not** open a public issue.
 
 ## What counts as a vulnerability
 
@@ -34,68 +32,61 @@ The boundaries, and what holds each, are in [the threat model](docs/development/
 
 ## The bootstrap chain
 
-The ~29 KB `bootstrap/asm` binary is the committed root of trust. **Two distinct checks** back it:
+Everything starts from the seed, `bootstrap/asm`: a 29 KB assembler that the repository holds as a binary. **Two checks**
+back it:
 
-1. **The asm root, derived again independently** (`bootstrap/verify.sh`): rebuilds `bootstrap/asm` from the archived
-   **Rust seed** (`archive/seed/`) with a different toolchain and compares the bytes, so the binary does not attest
-   itself. It needs rustc and cargo, so it is run by hand on a clean machine and is **not** in CI.
-2. **The closure from that root** (`scripts/seed-derive-cycc.sh`): asm assembles `cybs` (`bootstrap/cybs.cyr`), `cybs`
-   reproduces the asm binary and compiles `src/main.cyr` to gen1, and gen1's output gen2 equals `build/cycc` and
-   reproduces itself. CI's `trust-root-attest` job runs it, with `build-cycc-verify.sh` beside it, and it runs before
-   every release.
+1. **The seed, built again with another toolchain** (`bootstrap/verify.sh`). It builds the first version of the seed,
+   which was written in Rust (`archive/seed/`), makes `bootstrap/asm` with it and compares the bytes. So the binary does
+   not vouch for itself. This needs `rustc` and `cargo`: it is run by hand and is **not** in CI.
+2. **The compiler, derived from the seed** (`scripts/seed-derive-cycc.sh`). The seed assembles `cybs`
+   (`bootstrap/cybs.cyr`). `cybs` reproduces the seed and compiles `src/main.cyr`. The compiler that comes out compiles
+   it again, and that result has to equal `build/cycc` and to reproduce itself. CI's `trust-root-attest` job runs this,
+   and so does every release before it goes out.
 
-Resistance to a trusting-trust attack needs **both**: a backdoor in `build/cycc` would have to live in the committed asm
-binary, which the first check catches, or in the source of `cybs.cyr` and `main.cyr`, which can be read.
+A backdoor that a compiler hides in what it compiles, itself included, is caught only by **both**. In `build/cycc` it
+would have to come from the seed, which the first check rebuilds, or from the source of `cybs.cyr` and `main.cyr`, which
+can be read.
 
-## Supported Versions
+## Supported versions
 
-Cyrius releases follow semver. Security fixes land on the latest minor and
-the prior minor; older lines are best-effort. **v5.0.0+ is
-the recommended minimum** (cycc IR + cyrius.cyml manifest). v5.0.1+ adds
-alloc/vec overflow guards. v5.1.0+ adds macOS Mach-O.
+A security fix goes into the latest minor version and the one before it. For older ones it is best effort.
 
-| Version | Supported |
+| Version | Security fixes |
 |---------|-----------|
 | 6.8.x | Yes (current) |
 | 6.7.x | Yes |
-| 6.0.x – 6.6.x | Best-effort |
-| 5.x.x (5.0.0+) | Best-effort |
+| 5.0.0 – 6.6.x | Best effort |
 | < 5.0.0 | No |
 
-## Release Integrity & Signing (v6.2.31, the release-signing hardening item)
+## How a release is protected
 
-Releases are protected by a **sovereign** signing chain — cyrius's own crypto,
-no external `minisign` / `gpg`:
+Cyrius signs and checks its releases with its own cryptography. Neither `minisign` nor `gpg` takes part.
 
-1. **Per-artifact checksums.** Every release tarball ships a `.sha256` sidecar.
-   The installers ([`scripts/install.sh`](scripts/install.sh),
-   [`scripts/ci.sh`](scripts/ci.sh), [`scripts/install.ps1`](scripts/install.ps1))
-   verify it **fail-closed** before extracting (the release-integrity hardening item, v6.2.30) — HTTPS +
-   checksum is the first-install floor.
-2. **Detached Ed25519 signature.** When the signing key (`CYRIUS_RELEASE_SK`) is
-   configured, the release also publishes `SHA256SUMS` (the aggregate of all
-   per-tarball hashes) and `SHA256SUMS.sig`, an **Ed25519** signature produced by
-   [`cyrsign`](programs/cyrsign.cyr) over sigil's in-tree curve. (A release built
-   without the key publishes `SHA256SUMS` only; installers fall back to the
-   checksum floor.) The public key is committed at
-   [`keys/cyrius-release.ed25519.pub`](keys/cyrius-release.ed25519.pub) and
-   embedded in the installers as the trust anchor; the secret key lives only as
-   the CI secret `CYRIUS_RELEASE_SK` and never touches the repo.
+1. **A checksum for every archive.** Each `.tar.gz` has a `.sha256` beside it. The installers
+   ([`install.sh`](scripts/install.sh), [`ci.sh`](scripts/ci.sh), [`install.ps1`](scripts/install.ps1)) check it before
+   they unpack an archive from the release page, and refuse one that has no checksum or does not match. A file that you
+   name yourself is yours to check: `CYRIUS_INSTALL_TARBALL` uses a `.sha256` that lies beside the archive and does
+   without one, and `install.ps1 -Stage <folder>` checks nothing.
+2. **A signature for every release since 6.2.31.** `SHA256SUMS` lists the checksum of every archive, and
+   `SHA256SUMS.sig` is an Ed25519 signature over that file, made by [`cyrsign`](programs/cyrsign.cyr) with the library's
+   own Ed25519. The release workflow refuses to publish without it.
+3. **The keys.** The public key is [`keys/cyrius-release.ed25519.pub`](keys/cyrius-release.ed25519.pub), and the
+   installers carry it too. The secret key is held by the release workflow alone and is never in the repository. See
+   [`keys/README.md`](keys/README.md).
 
-**Verify a release manually** (the always-available, fully-sovereign path):
+**What an installer checks.** With a Cyrius already on the machine, its `cyrsign` checks the signature of the new
+release. A release from 6.2.31 on whose signature is missing is then refused, because somebody has taken it away.
+`CYRIUS_ALLOW_UNSIGNED=1` (or `install.ps1 -AllowUnsigned`) overrides that. A first install has no earlier `cyrsign` to
+trust, so it rests on HTTPS and the checksum. The signature counts from the next upgrade on.
+
+**Check a release by hand.** Download `SHA256SUMS`, `SHA256SUMS.sig` and the archive into one folder, and take the
+public key from a checkout of this repository, not from the release. With a `cyrsign` that you trust:
 
 ```sh
-cyrsign verify SHA256SUMS SHA256SUMS.sig keys/cyrius-release.ed25519.pub   # exit 0 = authentic
-sha256sum -c SHA256SUMS                                                    # then check the tarball
+cyrsign verify SHA256SUMS SHA256SUMS.sig <checkout>/keys/cyrius-release.ed25519.pub   # "signature OK", exit code 0
+sha256sum -c --ignore-missing SHA256SUMS                                              # then the archive
 ```
-
-**Trust model.** The signature guards every **signed upgrade** (`cyriusly`/CI verify the
-new download with a trusted prior `cyrsign` before installing) and all **manual**
-verification. A very first `curl | sh` has no prior verifier, so its floor is
-HTTPS + the `.sha256` (trust-on-first-use); the signature applies from the next
-upgrade on. Key rotation: `cyrsign keygen` → replace `CYRIUS_RELEASE_SK` + commit
-the new `.pub` (see [`keys/README.md`](keys/README.md)).
 
 ## Response
 
-We aim to respond to security reports within 48 hours and provide fixes within 7 days for critical issues.
+We aim to answer a security report within 48 hours, and to fix a critical problem within 7 days.
