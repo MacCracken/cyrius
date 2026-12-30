@@ -78,6 +78,18 @@ Of the list under *What "release grade" could mean*, these are met without `CYRI
 self-compile at 20 % less, the generated programs (`programs/dev/oracle.cyr`, `tests/gates/ir-opt/generated_programs.sh`) and the rows in `benches/`
 (`benches/loops.cyr`). Collatz is at 2.2 times and `fib` at 4.0.
 
+**The pass of 6.8.8, tried on 6.8.7** (2026-12-30: the prototype, five hunks placed by hand). It reproduces itself, and none of 15,200 generated programs was wrong.
+
+| | 6.8.7 | with the pass |
+|---|--:|--:|
+| cycc compiles its own source | 290 ms, 4,475 M instructions | 245 ms, 3,165 M (271 ms when it also optimizes what it compiles) |
+| cycc, bytes | 2,705,496 | 2,165,056 |
+| sieve, Collatz, `fib(38)`, matrix product | 44, 159, 113, 36 ms | 42, 152, 111, 36 ms |
+
+So the loops have most of their gain already. What the pass adds is about 15 % on ordinary code, a fifth less code, and the form that loop work needs. Two things
+stand before it can ship: a key that a function wipes, or that its caller burns, may stay in dead stack (sigil's `ghash_clmul` sees one word), and a direct call of
+a `#naked` function has to keep its last argument in rax.
+
 **What the emitters still leave**, found by 6.8.7's work, for whoever comes next:
 - a store through a sum, `p.f = v`, makes its address first: 6 to 8 instructions where 2 would do, the largest loss left in code with structs;
 - an argument that needs rcx sends those before it to the stack; an indirect call and a system call fold no argument;
