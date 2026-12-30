@@ -2446,12 +2446,15 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   one word, stored in the first field. An if-expression keeps one word too, though each branch points at a `P3` (at another
   struct, it is refused): bind the pointer first, `var p: *P3 = if (c) { &l } else { &m }; q = p;`. A handle is rebound
   (`a = &l`), and `var q: P3 = &l;` declares one: a second name of `l`, not a copy.
+* `a = &z`, `a = pz` — a handle assigned the address of another struct, or a pointer to one — is refused, as `var a: P3 = &z;`
+  is (6.8.7, D3), and so is a pointer of another depth (`a = pp` with `pp: **P3`). Through 6.8.6 `a` was bound to it, and read
+  its fields as a P3's. To lay a P3 over that memory, go through an untyped name: `var w = &z; a = w;`.
 * `a = q` — a handle assigned a struct value (a variable, a by-value parameter, a field `b.v`, a
   call `mk(..)`, a method `q.dbl()`, an operator `l + r`) — copies INTO the struct `a` points at,
   as `*a = q` does in C. `a` still points where it did.
 * `a = b` between two handles is a pointer **rebind**, at any pair of struct types, as it always
-  was. So is a handle assigned something that is not a struct value: an untyped pointer
-  (`a = alloc(24)`, `a = p`) or a call returning `Str`. Between two `*P3` parameters `a = b`
+  was. So is a handle assigned something that points at no other struct: an untyped pointer
+  (`a = alloc(24)`, `a = p`), a `*P3`, or a call returning `Str`. Between two `*P3` parameters `a = b`
   rebinds too; before v6.6.16 it copied `*b` into `*a`.
 * `*ppq = r` / `w.pq = r` — a struct value stored into a `*Q` SLOT reached through a dereference (`ppq` a `**Q`, a
   global's too) or a field (`pq: *Q`) — copies into the Q the slot points at, as `pq = r` does; the slot is not
@@ -3458,7 +3461,8 @@ What is taken is as before: a pointer to the slot's own struct, a handle of it, 
 address moved (`&z + n` is a plain address, 6.7.11), a word's `&i`, a `*i64`. The payload `x` of a `match` arm `V(x)`
 is V's own struct. **To read one struct's memory as another on purpose, go through an untyped name:** `var a = &at; var
 s: *Size = a;`. The second line warns *assigning non-pointer to typed pointer*: it says that a type is given up. A
-handle as the DESTINATION (`var hp: P = ..; hp = q;`) is still a rebind at any pair of types (6.6.16). In a generic, what
+handle as the DESTINATION (`var hp: P = ..; hp = q;`) takes no pointer to another struct either (6.8.7); a HANDLE of another
+struct still rebinds it (`hp = hz;`, 6.6.16). In a generic, what
 is wrong at one type is said when the generic is used at that type: `fn f<T>(x: *T, b: *Bx<P>): i64 { var r: *Bx<T> = b;
 .. }` is right for `f<P>(..)` and refused for `f<Z>(..)`; so is an argument `tk<T>(b)`, which through 6.8.5 was refused
 for every use, `f<P>(..)` too.
@@ -3694,6 +3698,7 @@ once at each wrong value, in the same words:
 | `var a, b, c = callptr(&two);`, `two` returns two values; `var a, b = callptr(&one);`; `var t: (i64, i64) = callptr(&tf);`, `tf` returns `(i64, f64)` | `= two()`, `= one()`, `= tf()` | what a register held |
 | `return callptr(&one);` in a fn declared `: (i64, i64)`, `one` returns one value (`fncall0(&one)` too) | `return one();` | what a register held |
 | `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
+| `h = pz;`, `h = &z;`, `h = pp;` into a handle `var h: P = ..`, z another struct and pp a `**P` | `var h: P = pz;`, `h = z;` | the other struct's fields |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `o = ..`, `w.s = ..`, `return ..`, `two` returns two values and one struct (or, in an argument or a field, one tuple) is wanted | `= two()`, `take(two())` | a crash, or the first value in the struct |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter

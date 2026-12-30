@@ -34,6 +34,8 @@
 #   DC        the count and the types of `var a, b, c = callptr(&f);`: three names over two values, two over one or over a struct of more
 #             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
 #             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
+#   HR        a handle bound to a pointer to another struct, or of another depth: `h = pz;`, `h = &z;`, `h = pp;`, whose fields it then read as
+#             its own. `var h: P = pz;` and `h = z;` are refused. (A handle of another struct is a rebind by the guide: K14)
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
@@ -54,9 +56,13 @@
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
 # mutant: declared_from_an_address_is_a_handle src/frontend/parse/decl/handle.cyr _sci_ppsrc "    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);" => "    var a = _ie_unparen(S, b, _gz_end(S, b));\n    if (TOKTYP(S, a) == 27) { return 0; }\n    return _sdp_err(S, b, _gz_end(S, b), dnoff, 0 - pscale);" -> "DA (x86"
 # mutant: another_struct_at_an_i64_is_wrong_everywhere src/frontend/parse/decl/handle.cyr _sdp_err "        w = _ppd_hold(S, u, sid);\n" => "" -> "K10 (x86"
-# mutant: deeper_pointer_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "return _hl_psrc_bad(S, noff, a, e);" => "return 0;" -> "OD (x86"
+# mutant: deeper_pointer_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "if (ps <= 0) { return _hl_psrc_bad(S, noff, a, e); }" => "if (ps <= 0) { return 0; }" -> "OD (x86"
 # mutant: deeper_pointer_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_psrc "return _fsc_pbad(S, ft, fnoff, a, pe);" => "return 0;" -> "ODf (x86"
 # mutant: forwarded_known_callee_is_unknown src/frontend/parse/fn/ret.cyr _ret_whole_call "    if (o >= 0) { fi = _dt_call_fn(S); }" => "    if (o >= 0) { if (PEEKT(S) != 137) { fi = _dt_call_fn(S); } }" -> "DCr (x86"
+# mutant: handle_takes_any_pointer src/frontend/parse/assign.cyr _hl_psrc_bad "if (_agc_hdl() == 1) { if (_agc_ovr_is(noff) == 1 || _mv_dst_sid(S, noff) == 0) { return 0; } }" => "if (_agc_hdl() == 1) { return 0; }" -> "HR (x86"
+# mutant: handle_takes_any_address src/frontend/parse/assign.cyr _hl_psrc_copy "        return _hl_psrc_bad(S, noff, a, e);" => "        return 0;" -> "HRa (x86"
+# mutant: pointer_is_judged_twice src/frontend/parse/assign.cyr _hl_psrc_bad " || _mv_dst_sid(S, noff) == 0" => "" -> "HRq (x86"
+# mutant: pointer_field_is_judged_twice src/frontend/parse/assign.cyr _hl_psrc_bad "_agc_ovr_is(noff) == 1 || " => "" -> "HRw (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
 # mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
 # mutant: known_callee_has_no_name src/frontend/parse/fn/call_args.cyr _mv_nm "    return TOKVAL(S, f);" => "    return noff;" -> "MVr (x86"
@@ -723,8 +729,62 @@ fn m(): i64 {
 }
 syscall(60, m());'
 
+# ── HR ── a handle bound to a pointer to another struct
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct P { a: i64; b: i64; }
+struct Z { y: i32; x: i32; z: i64; }
+struct Q { a: i64; }
+struct W { n: i64; p: *P; }
+var g: P = P { 1, 2 };
+var gz: Z = Z { 1, 2, 7 };
+var gq: Q = Q { 4 };
+var gh: P = &g;
+fn mkz(): *Z { return &gz; }
+fn mkp(): *P { return &g; }'
+QHR() { echo "cannot copy '$1' into a variable of a different struct/vector type: '$2'"; }
+with HR "h = pz;" "$(QHR pz h)" 'fn m(pz: *Z, p: *P, c): i64 {
+    var h: P @@= pz; h = @@pz; h = (@@pz); h = @@pz + 0; h = if (c) { p } else { @@pz };
+    for (var i = 0; i < 1; h = @@pz) { i += 1; }
+    return h.b;
+}
+syscall(60, m(&gz, &g, 1));'
+with HRa "h = &z;" "$(QHR '&z' h)" 'fn m(): i64 { var z = Z { 1, 2, 7 }; var h: P @@= &z; h = @@&z; h = ((@@&z)); h = if (h.a) { @@&z } else { &g }; return h.b; }
+syscall(60, m());'
+with HRd "of another depth: h = pp;" "$(QHR pp h)" 'fn m(pp: **P): i64 { var h: P @@= pp; h = @@pp; return h.b; }
+var gp: *P = &g;
+syscall(60, m(&gp));'
+with HRe "h = &p; and h = &h2;, their words" "$(QHR '&p' h)" 'fn m(): i64 { var p: *P = &g; var h: P @@= &p; h = @@&p; if (h.b) { var p: P = &g; h = @@&p; } return h.b; }
+syscall(60, m());'
+with HRc "a call: h = mkz(); of 8 bytes" "$(QHR 'mkz()' h)" 'fn m(): i64 { var h: Q @@= mkz(); h = @@mkz(); h = (@@mkz()); return h.a; }
+syscall(60, m());'
+with HRg "a global handle, in a fn and at top level" "$(QHR '&gz' gh)" 'fn m(): i64 { gh = @@&gz; return gh.b; }
+gh = @@&gz;
+syscall(60, m());'
+with HRl "in a closure" "$(QHR '&gz' h)" 'fn m(): i64 { var f = |n| { var h: P = &g; h = @@&gz; return h.b + n; }; return fncall1(f, 1); }
+syscall(60, m());'
+with HRt "in a generic" "$(QHR '&gz' h)" 'fn k<T>(t: T): i64 { var h: P = &g; h = @@&gz; return h.b; }
+fn m(): i64 { return k(1); }
+syscall(60, m());'
+with HRm "in a method" "$(QHR pz h)" 'impl P { fn mm(self, pz: *Z): i64 { var h: P = &g; h = @@pz; return h.b; } }
+syscall(60, g.mm(&gz));'
+with HRq "a *P has its own words, once" "cannot assign 'p: *P' from '&gz', a '*Z' - a pointer to a different struct type" 'fn m(): i64 { var p: *P = &g; p = @@&gz; p = (@@&gz); return p.b; }
+syscall(60, m());'
+with HRw "and so has a pointer field" "cannot assign 'w.p: *P' from '&gz', a '*Z' - a pointer to a different struct type" 'fn m(): i64 { var w = W { 0, &g }; w.p = @@&gz; w.p = (@@&gz); w.p = if (w.n) { &g } else { @@&gz }; return w.p.b; }
+syscall(60, m());'
+with K14 "control: what a handle is bound to: its own struct, memory of no struct, a handle of another struct" 78 'fn m(): i64 {
+    var o = P { 3, 5 }; var p: *P = &o; var pp: **P = &p; var buf[16]; store64(&buf + 8, 7); var by: *i64 = &buf; var hz: Z = &gz;
+    var h: P = &g; var r = h.b;
+    h = &o; r += h.b; h = p; r += h.b; h = *pp; r += h.b; h = mkp(); r += h.b; h = (p); r += h.b;
+    h = &buf; r += h.b; h = by; r += h.b; h = hz; r += h.b; h = p + 0; r += h.b;
+    gh = &o; r += gh.b; gh = &g; gh = o; r += g.b * 5 - (o.b == 5) - 1;
+    return r;
+}
+syscall(60, m());'
+
 echo
-floor=994   # 142 programs on 7 targets
+floor=1078   # 154 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

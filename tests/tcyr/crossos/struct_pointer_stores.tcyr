@@ -103,9 +103,9 @@ fn ways_out(): i64 {
     var p: *P = t;
     h.p = t;
     assert_eq(p.b * 10 + h.p.b, 99, "a handle of the same struct");
-    var q: *Z = &z;
-    t = q;
-    assert_eq(t.b, 6, "a handle as the destination is bound to what it is given");
+    var q: Z = &z;
+    t = q;   # a pointer to a Z is refused here since 6.8.7
+    assert_eq(t.b, 6, "a handle is bound to a handle of another struct");
     var ns: N[3];
     var np: *N = &ns;
     np += 1;

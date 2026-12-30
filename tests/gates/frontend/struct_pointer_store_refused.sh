@@ -17,8 +17,8 @@
 #   T   an argument asks the same question: a branch, a `: Str` method (agent default a7)
 #   G   a generic: right at P is right; wrong at the type it is used at, or at every type, is refused, once
 #   C   what a generic call or a generic method gives (`o.m(&b)` of a `: *Bx<T>`, `h.p.m<i64>(5)`), read before it is compiled
-#   K   what is taken as before: the same struct, an untyped name, `0`, a handle as the destination (agent default a8), a
-#       payload bound to its own struct
+#   K   what is taken as before: the same struct, an untyped name, `0`, a handle of any struct into a handle (agent default a8;
+#       a pointer to another struct is refused there since 6.8.7: refused_in_every_spelling.sh, HR), a payload bound to its own struct
 #
 # The values the right programs compute, on real machines too: tests/tcyr/crossos/struct_pointer_stores.tcyr.
 #
@@ -494,8 +494,8 @@ row K2 "an untyped name, an address moved, 0" 11 - \
 'a, 1, 0 };' 'r.b + h.p.b + p.b + l.p.b + take(a) + take(&z + 0) - 1')"
 row K3 "... in a declaration and an assignment it is said that a type is given up" 4 "$(N 6:25; N 6:32)" \
     "$(m 'var a = q; var r: *P = a; p = a;' 'r.b + p.b')"
-row K4 "a handle of the same struct, and one as the destination" 14 - \
-    "$(m 'var t: P = &o; var r: *P = t; p = t; h.p = t; t = q;' 'r.b + p.b + t.b' 'struct T2 { a; b; }\n')"
+row K4 "a handle of the same struct; and a handle as the destination takes one of another (a pointer to another it refuses since 6.8.7)" 14 - \
+    "$(m 'var t: P = &o; var r: *P = t; p = t; h.p = t; var qh: Z = &z; t = qh;' 'r.b + p.b + t.b' 'struct T2 { a; b; }\n')"
 row K5 "a payload bound to its own struct" 18 - \
     "$(m 'e = V(o); var n = 0; match e { V(x) => { var r: *P = x; p = x; n = r.b + p.b + take(x); } A(x) => { } '\
 'N(x) => { } }' 'n')"
