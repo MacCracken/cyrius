@@ -1038,15 +1038,15 @@ var x = 42;
 var p = &x;            # Address of x
 var v = *p;            # Dereference → 42
 *p = 99;               # Write through pointer
-*p += 1;               # 100: a word load, add and store (6.7.5)
+*p += 1;               # 100: a word load, add and store
 
 # Typed pointers (auto-scale arithmetic)
 var buf[64];
 store64(&buf, 10);
 store64(&buf + 8, 20);
-var p: *i64 = &buf;
-var a = *p;            # 10
-var b = *(p + 1);      # 20 (adds 8 bytes, not 1)
+var pi: *i64 = &buf;
+var a = *pi;           # 10
+var b = *(pi + 1);     # 20 (adds 8 bytes, not 1)
 
 # A narrow pointee is read and written at its width (6.7.8)
 var e: i32[2];
@@ -1057,238 +1057,95 @@ var q: *i32 = &e;
 var c = *q;            # -5: an i32 element is sign-extended
 ```
 
-A `*T` variable is an 8-byte address whatever `T` is. **Through a narrow `*T` — `*u8` / `*i8`,
-`*u16` / `*i16`, `*u32` / `*i32`, `*f32` — `*p` is the ELEMENT** (6.7.8), exactly as `p[0]` is
-([Subscripts](#subscripts-ai-6612-pi-678)): a read loads T's bytes, an iN sign-extended, a uN
-zero-extended, an `f32` its 4 bytes typed f32 (`*p + x` with `x: f32` is an f32 add, `-*p`
-flips its sign bit); `*p = v` stores T's bytes (an `f64` into a `*f32` rounds to f32, an integer constant
-into one warns, a wider integer into a narrow one warns "narrowing"); `*p OP= v` (6.7.5) loads,
-combines and stores at that width, so it wraps there (an `f32` combines in single precision). The
-pointer is narrow wherever the compiler knows it is one: a name declared `*T` (a local, a parameter,
-a global, a closure capture, a generic instance's at its `T`), a field declared `*T` (`*h.p`,
-`*self.p`, `*mk(4).p`), a call declared `: *T` (`*f()`, `*g<i16>(k)`, `*o.m()`, and since 6.7.15 — the user's
-decision D31, 2026-10-18 — `*fncall0(&f)` / `*callptr(&f)` with the callee written `&f`), `p + n`, `p - n`,
-`n + p`, parenthesised, an if-expression whose branches all are, or the dereference of a pointer to
-one (`*pp` of a `pp: **T`, below). **Every other operand is a WORD
-address, read and written 8 bytes as before**: an untyped name (`var w = p;` is the spelling for a
-word through a typed pointer), a `*i64` / `*u64` / `*f64` / `*bool` (`*p` through a `*f64` is the
-untyped word as an operand, `*p * 2.0` — `p[0]` is the typed spelling — but `var x = *p;` makes `x` an `f64`, 6.7.23),
-and a value that is no longer that pointer: a
-bitwise or comparison result (`*(m & p)`), a negation, a call result's untyped field (`*mk(p).n`).
-**Through a `*u128`, `*pu` is refused by name** (6.7.15, the user's decision D20, 2026-10-18), as `pu[0]` is — a
-`u128` element does not fit one register: read or stored (`var x: u128 = *pu;`, `*pu == a`, an if-expression branch,
-`*pu = b`, `*pu += 1`), through any operand the compiler knows is a `*u128` (the list above, `**pp` of a `**u128`
-too) it is *cannot dereference 'pu': a u128 element does not fit one register - use load64/store64 on its two
-halves*. Through 6.7.14 it read and wrote the low 8 bytes, silently (the high word dropped, or left as it was). An
-untyped pointer (`var p = &b;`) is a word address as above, and `*pp` of a `**u128` is the `*u128`.
-**`*pp` of a `pp: **T` is a `*T`** (6.7.13, the user's decision D9 (a), 2026-10-15) — through a `**T`
-local, parameter, global, closure capture, field, `: **T` call, generic instance or `pp + n`: `*pp + n`
-steps `n` elements of `T` and `*pp += n` steps them too, `*pp - *qq` is an element count (refused, as for
-any two pointers, when the element sizes differ), `var q: *T = *pp;` / `q = *pp;` are silent, and `**pp`
-through a narrow `T` (`**u8`, `**i32`, `**f32`) is the element, read and written at its width. A
-`***T`'s `*ppp` is a `**T` (it steps a pointer's 8) and `**ppp` a `*T`. A generic's `pp: **T` called
-with no `<..>` takes `T` from a `**S` argument (6.7.14, D40 — *Generic Functions*), and a `ppp: ***T` from a `***S`
-(6.7.15, D24). Through 6.7.12 `*pp` was the
-untyped word: `*pp + 1` stepped one BYTE, `**pp` read and wrote 8 bytes whatever `T`, and the
-declaration warned *assigning non-pointer to typed pointer*. A program may name at most 16383 distinct
-pointees of a pointer to a pointer (*too many pointer-to-pointer pointee types (max 16383)*; 126 in 6.7.13). **`**pps` of a `pps: **S` is the
-struct S as an argument (6.7.13):** `take(**pps)` into `p: *S` (or a by-value `S` over 8 B) passes `*pps`, as
-`take(*ps)` passes `ps` — a `**S` local, parameter, field, global or capture, inside parentheses or written `*(*pps)`
-— and a `**Q` of another struct is refused by name (*cannot pass '\*\*ppq' to a parameter of a different struct type*). ⚠
-Through 6.7.12 (and 6.7.13 before this) the word `**pps` read — S's first field — was passed as the address: 139 on
-x86_64 and aarch64, a cx guest fault, exit 5 on Windows. **Since 6.7.14 `**pp` is the struct value `*p` is at every
-use** (6.7.10's decision 6): `var t: S = **pp;` copies, a by-value argument passes the struct (a 1..7-byte one read
-byte-exact), `**pp + a` dispatches `S_add`, `return **pp;`, an if-expression branch of 8 bytes or less (over 8 it
-is refused, as `{ *p }` is), `l = **pp` — through a `**S` local, parameter, field, global, capture, `: **S` call,
-`**(pp + n)` or `***ppp` of a `***S`; and `*pp` reads as the `*S` 6.7.13's D9 (a) made it as a returned value, an
-operator's operand and a by-value argument (`return *pp;` from a `: S` fn returns the struct it points at,
-`l = *pp + 0` copies it, `bs(*pp)` passes it). **Since 6.7.15 `*pp` is that `*S` as the whole source of a copy
-too**, copied through as `l = p` is: `l = *pp`, `G = *pp` (in a fn and at top level), `*q = *pp`, `**qq = *pp`, a for
-step, and in a fn `var t: S = *pp;` / `(*pp)` copy the struct `*pp` points at — **and since 6.7.16 a top-level `var G:
-S = *GPP;` too** (`(*GPP)`, `*gpp()`, `*W.pp`; in the declaration zone and after the first statement, at every size: the
-user's D17 (a), 2026-10-19 — through 6.7.15 G was a handle on the struct, and a `**Q`'s `*GQQ` into an `S` global
-compiled; it is refused by name now, and so is a `**S` global declared below G, as `*P` is — at 8 bytes or less when a
-declaration below stores it at run time, 6.7.16); into a `*S` or a handle
-`q = *pp` stays the rebind `q = p` is; a `**Q`'s `*qq` into an `S` is refused by name (*cannot copy '\*qq' into a
-variable of a different struct/vector type*). **Since 6.7.16 a struct-typed FIELD destination copies too:** `o.s =
-*pp`, `G.s = *pp`, `w.s = *pp` through a `*W`, `o.s = (*pp)`, a for step and a top-level `G.s = *GPP` copy the struct
-`*pp` points at, as `o.s = p` does; a `**Q`'s `*qq` into an `S` field is refused by name (*cannot copy '\*qq' into a
-struct field of a different struct type: 's'*), and a `*S` field (`o.ps = *pp`) takes the pointer. ⚠ Through 6.7.14
-the first four stored the pointer word into the first field (the rest stale), the field destination through 6.7.15,
-and the declaration bound `t` to the struct as a handle. `**pp = u` copies the struct and `**pp OP= v` is refused, as
-through a `*S` (*A store through a `*S` copies the struct*). ⚠ Through 6.7.13 `var t: S = **pp;` bound a handle to S's
-first field (139 on x86_64 and aarch64, cx 0, Windows 5), a 3-byte `**ppc` read 8 bytes, `**pp = u` stored one word
-and `**pp += 10` added to S's first field.
-Through a pointer to a STRUCT (`p: *S`) `*p` is the struct value (6.7.10) and `*p = v` copies the struct
-(6.7.11 — see *A store through a `*S` copies the struct*).
-`n + p` on a `*u8` / `*i8` is that pointer, as `p + n` is (6.7.9): `*(1 + p)` is the element,
-`var q: *u8 = 1 + p;` is silent and `(1 + p) - q` is a pointer difference, refused when `q` points
-at another size (before 6.7.9 a one-byte `n + p` was no typed pointer: that declaration warned and
-the difference was a byte count). A pointer to a one-byte STRUCT (`pb: *B1`) is such a pointer too
-(6.7.11, the user's decision of 2026-10-13): `m + pb` and `0 + pb` are that pointer, `var r: *B1 = 1 +
-pb;` is silent and `(1 + pb) - q32` is refused as `(pb + 1) - q32` is (through 6.7.10 the
-difference was a byte count and the declaration warned). So is `&x`, a byte address, on either side
-of `+` (6.7.11, the user's decision of 2026-10-13): `n + &x` is the pointer `&x + n` is, so
-`var r: *u32 = 4 + &B;` is silent and `(4 + &B) - q32` is refused (through 6.7.10 the first warned
-and the second was a byte difference). `load8` / `store16` / … stay valid for an
-explicit width. **`&x` takes the address of a NAME** — a local, a parameter, a global, a closure
-capture or a fn — never of a field or an element: `&x.f` (6.7.13, the user's decision D3 (b),
-2026-10-15) and `&a[i]` are refused by name. An element is `&a + i * sizeof(T)` (or `p + i`); a field is its
-base's address plus [`offsetof(T, f)`](#field-offsets-offsetoft-f-6721), and since 6.7.21 (with the user's D7)
-the refusal says which base x is: a struct value *write `&o + offsetof(Bone, rot.y)`*; a `*T` *'p' is a
-'\*Bone': `p + n` steps n records and `&p` is the pointer's own address; add `offsetof(Bone, rot.y)` to an untyped
-copy (`var a = p; a + offsetof(Bone, rot.y)`)*; a handle (its slot holds the address) *write `h +
-offsetof(Bone, rot.y)`*; anything else both readings. Through 6.7.20 it said *write `&x + offset` or reach it
-through a `*T`*, right for a value only: read for a `p: *Bone`, `p + 40` steps 40 records and `&p + 40` is 40
-bytes past p's own slot (since 6.7.21 `&p + 40` warns, and `p + 40` does when it is stored into a `*U` of another
-record — below; handed to `store32` it stays silent). A field is also reached through a pointer (`var p: *S =
-&x; p.f`). Through 6.7.12 `&x.f` failed to parse at its `.` (`expected ')', got '.'`). ⚠ Before
-6.7.8 every `*p` loaded 8 bytes and every `*p = v` / `*p OP= v` stored 8, whatever `T`: `*q = 5`
-through a `*i32` zeroed the next element, `*p = 1.5` through a `*f32` stored 1.5's f64 bits as a
-word, `*s` on a `*u8` string read eight characters. `T` must name a type
-([Type names](#type-names-6616)). **`p + n`, `p - n`, `p += n` and `p -= n` step
-`sizeof(T)` elements, wherever `p` is declared** — a local, a parameter, a global, a
-closure capture, a struct field or a fn result: `*u8` / `*i8` step 1, `*i16` 2, `*i32` /
-`*u32` / `*f32` 4, `*i64` 8, `*Pt` `sizeof(Pt)`, a pointer to a pointer 8. A `*T` value
-is a pointer, not a `T`: `p + 1` on a `p: *f32` parameter is address arithmetic (not a
-float add), and on a `p: *Pt` parameter it is not `Pt`'s `+` overload — `p.x` still reads
-through it. To step in bytes, use an untyped address (`&buf + i * 4`, or `var q = p;`).
-Two spellings that step records or a slot where bytes were meant warn (6.7.21, the issue's warnings with the user's
-D7; text only, nothing compiles differently): a `*T` with T a struct plus or minus an integer, stored into a `*U` of
-another struct or of another element size — `var q: *Q4 = p + 36;` with `p: *Bone` is 36 Bones on (*'\*Bone' + n
-steps n whole records (52 bytes each), stored into a '\*Q4' - for a field's address add `offsetof(Bone, f)` to an
-untyped copy (`var a = p; a + offsetof(Bone, f)`)*, the copy named after the `*T` operand) — at every site the
-non-pointer warning below covers (a declaration, a declaration-zone global, an assignment to a local, parameter or
-global, a `for` step); and `&p + n` / `&p - n` / `n + &p` with `p` a typed pointer or a struct handle, which is n
-bytes from p's own slot (*'&p' is the address of the pointer 'p' itself, not of the 'Bone' it points at - ...*).
-Neither warns on a `: *Q4` fn's `return u + 36;` of an untyped `u`, `&o + 40` of a struct value, a same-struct `p +
-1`, `p - q`, a step of a scalar pointer (`p + 4` of a `*i32` or a `*i64`, stored into a `*Q4` or a `*u8`), or a
-literal 0 step (`p + 0`, `&p + 0`: no offset, as the non-pointer warning exempts a literal 0); an untyped copy's
-`u + 36` stored into a `*Q4` gets the non-pointer warning below instead, as designed. Since 6.8.6 the first of the two is
-an ERROR where the destination points to another STRUCT, a field and a `return` included: a pointer to a different struct
-type is refused at any step, `p + 0` too (see *A pointer to ANOTHER struct is refused wherever a pointer is STORED*). The
-error ends with the same line about `offsetof`, but for a literal 0 step, which moves nothing: there it is the error of
-`p` alone. The warning stays where the destination is no struct (`*u8`, `*i32`).
-`n + p` steps like `p + n`. A narrow scalar — a `u8` / `i8` / … / `i32` local, global or parameter —
-is an integer, never a pointer: `w - q` is `n - p`, `w + q` steps `q`'s `sizeof(T)`, and
-`var r: *u32 = w;` warns. (Through 6.7.10 a narrow LOCAL was a one-byte pointer to these rules:
-`w - q32` was refused as a pointer difference, `var r: *u32 = w;` was silent, and with `q: *i32`
-`w + q` added `w` unscaled — `q` + 1 for `w = 1`.) `q - p` of two pointers with the same element size is the number
-of elements between them (`(q - p) / sizeof(T)`, a plain integer); two pointers with
-different element sizes (`*i64 - *u8`, `*Pt - &buf`) are a compile error — there is no
-honest unit — so subtract plain addresses for a byte count. A call's result is a pointer
-only when the fn declares `: *T`; `f(p) + 1` adds 1 whatever `p` is — and through a fn pointer only
-when the callee is written `&f` (6.7.14: `fncall0(&gp) + 1` steps one `T`, as `gp() + 1`). So is every other value
-computed FROM a pointer a plain integer: a comparison, `&&` / `||`, `* / % << >> >>>`, `& | ^`,
-the saturating / checked `+| +? -| -?` (integer operators: `q +| 1` adds one byte, and the sum is
-no pointer), unary `-` / `~`, `p?`, `await f`, an operator fn's result (unless the operator fn declares `: *T`:
-then, as its free call `V_add(v, p)` does, it steps by `T`) and a field that is no `*T` — `(x == p) + 1`,
-`(k * p) + 1`, `(m & p) + 1`, `(-p) + 1` and `mk(p).n + 1` add 1, and such a value assigned to a
-`*T` warns "assigning non-pointer to typed pointer". (Before 6.7.9 the pointer's step leaked
-through them: with `p: *i32`, `(x == p) + 100` was 401; before 6.7.11 through `await f` too, in a
-coroutine or not: with `f: *i32`, `(await f) + 1` added 4, and `+| +? -| -?` handed their sum the
-left operand's step: with `q: *i32`, `(q +| 1) + 1` was `q` + 5 bytes, now + 2 — the user's decision
-of 2026-10-13.) (Before 6.6.17,
-`q - p` scaled `q`'s partner and read garbage, `n + p` stepped 1, and a call's result kept
-its last argument's step.)
-That warning fires at every `*T` site (6.7.13, the user's decision D18 (a), 2026-10-15): a declaration in a fn,
-after the first top-level statement and in the declaration zone, and an assignment to a `*T` local, parameter or
-global — a classic-for step's too (6.7.16: `for (..; ..; p = 7)` into a `*T` said nothing through 6.7.15; a compound
-step `p += 1` is never warned, as the statement is not). Through 6.7.12 a declaration-zone `*T` global (`var p: *i64 = x;` before the first statement) and an
-assignment to a `*T` local or `p: *T` parameter of a scalar `T` (`p = x;`, `p = 3;`) were silent. The literal `0`
-alone is a null pointer and never warns: `var p: *T = 0;`, `p = 0;`, `G = 0;` (through 6.7.12 the declaration in a
-fn and the assignment to a `*Struct` local or a `*T` global warned on it) — under parentheses that wrap it whole
-too, `(0)`, `((0))` (6.7.16; through 6.7.15 each warned), while `(0) + 1` is judged as any value is. A string literal alone is its literal's
-address and never warns either, into any `*T` (6.7.14 for a byte pointer — `var s: *u8 = "abc";`, `t = "xyz";`, a `*i8`,
-a parameter, a global, in the declaration zone, each warned through 6.7.13; 6.7.15 for every other `*T`, the user's
-decision D59, 2026-10-18 — `var s: *i64 = "abcdefgh";`, `*f64`, `*i32`, a one-byte struct's `*B` warned through
-6.7.14). So is the literal plus or minus one integer operand (an integer or char literal, or a single name), and the
-literal under parentheses that wrap it whole (6.7.15): `"abc" + 1`, `"abc" - n`, `("xyz")`, `(("x"))`, `("abc") + 1`
-— through 6.7.14 each warned. Any other expression with a string in it (`"abc" + x * 2`) is judged as any value
-is. An if-expression is a pointer when each of its branches is one of these or any other pointer, into a `*T` and into a
-handle (6.8.7): `q = if (c) { p } else { &l };` warned through 6.8.6, for `p` steps by its struct and `&l` by a byte. Into a
-struct that holds its bytes it keeps the warning, for the address is stored in the first field there. A call declared `: Str`
-(a fn, or a method on a name) into a `*Str` is the header's address, the whole value
-up to the `;`, and never warns (6.7.16): `var p: *Str = str_from("ab");`, `GP = h.clone();` into a `*Str` global, a
-zone `var G: *Str = str_from("x");` — through 6.7.15 each warned, where `q = str_from("ab");` into a `*Str` local did
-not. So is every other value whose declared type is `Str`: a `: Str` field (`h.name`, nested `w.h.name`), a `Str`-typed
-name (`var a: *Str = GS;`), a field or a method of a call's result (`mkh().name`, `mkh().nm()`), and each of them under
-parentheses that wrap the value whole (`(h.name)`, `((str_from("x")))`) — `var f: *Str = h.name;`, `GZ = h.name;` and the
-zone's `var G: *Str = GW.h.name;` warned through 6.7.15 (the local's `l = h.name;` did not), and a wrapped value warned
-into the local and into a handle too (6.7.16).
-A `Str` handle's name is quiet too (6.7.16): `var p: *Str = GA;`, `GQ = (GA);` with `GA` a `Str` handle global — in a
-fn, after the first statement, in the declaration zone — and a closure's captured handle warned through 6.7.15, where a
-handle local did not. Since 6.8.5 so is any struct's handle into a pointer to that struct: `var p: *P3 = GH;`, `GP = h;`.
-A field of any other type (`h.n`) and a value its parentheses do not wrap
-whole (`(h.name) + 0`) are judged as any value is. Any other struct's call keeps the warning (a struct of 8 B or less is
-returned as its word) — into a `*T` local or a `p: *T` parameter as well (6.7.16: `p = str_from(..);` into a `*i64` or a
-`*u8`, `h = mkq();` into a `*Str`, `h = mkh().n;` and `h = str_from(..) + 0;` were silent there through 6.7.15, while
-the declaration and the global warned) — but a handle of one struct into a pointer to ANOTHER, `var p: *P =
-str_from("x");`, `p = GH;`, is refused since 6.8.6 (*cannot assign 'p: \*P' from 'GH', a handle of 'P3' - a pointer to a
-different struct type*); a struct call into a handle (`var a: P3 = ..`, no `*`) is a rebind at any type and never warns.
-A value refused by name — `p = &a[1];` (*&a[i] is not supported*), a struct result over 8 bytes (D14) — is
-not warned about as well.
-⚠ Before 6.6.17 the step depended on where `p` was declared: a local `*i8` / `*i16` /
-`*i32` stepped 1 and every other local `*T` 8 (`*u8` too), a parameter or a captured
-`*T` 1, a global 8 in the leading declaration block and 1 / 2 / 4 / 8 by `T` after the
-first statement, and `p += n` 1 everywhere. No source in the ecosystem declared a `*T`,
-so the rule changed without a transition error.
-⛔ Before 6.6.16 a **local** `var p: *i8` / `*i16` / `*i32` was stored in 1 / 2 / 4
-bytes, truncating the address: `p == &buf` was false and `load8(p + 1)` crashed.
+A `*T` variable is an 8-byte address, whatever `T` is.
 
-**`&p` of a pointer is the slot that holds it** — a `*T` local, global or parameter, an untyped
-impl `self` — so `load64(&p)` is `p` and `store64(&p, o)` re-points `p` (6.7.9). ⚠ From 6.6.6 to
-6.7.8 a `*T` PARAMETER whose `T` is a struct over 8 bytes was the exception: its `&p` was `p`
-itself, the pointee, so `load64(&p)` read the struct's first field and `store64(&p, o)` wrote `o`
-into the caller's struct. (A by-value struct parameter is its own copy, so its `&q` is the copy's
-address — see [Returning a struct by value](#returning-a-struct-by-value-v666).)
+### What `*p` reads and writes
 
-`*T` is also a struct or union **field** type and a fn **return** type (and a multi-value
-return element) — `struct PH { name: *Str; }`, `fn first(q: *Q): *Pt`. Either is an 8-byte
-pointer whose value steps `sizeof(T)` like any other, so it binds to a `*T` local without a
-warning. A field may point at the struct being declared or at one declared below it
-(`struct Node { val; next: *Node; }`, two structs pointing at each other); it steps the
-complete struct's size. A pointer to a generic instance (`*Box<i32>`) steps the instance's
-size, `sizeof(Box<i32>)`. Before 6.6.17 both positions were the parse error
-`expected identifier, got '*'`. Such a field's type arguments are checked AT THE FIELD, once,
-whether or not the field is used, as a `b: Box<Zork>` field's are: `p: *Box<Zork>` is "unknown type
-'Zork' as a type argument" and `p: *Box<1>` "a type argument is a type name, got number 1" — a
-struct declared further down is a name there, so `*Box<B>` / `*Box<A>` still point
-two structs at each other (6.7.15, the user's decision D8 (a), 2026-10-18; through 6.7.14 the list was
-read only at a use, so an unused field compiled). A `**G<..>` field (two stars or more) mints its instance after
-the struct's closing `}`, under the struct's own type arguments: `qq: **Box<Pt>`, `p: **Box<A>` inside `A`,
-`struct HG<T> { qq: **Box<T>; }` and `struct LL<T> { next: **LL<T>; }` compile, and `*h.qq + 1` steps the
-instance's size. (Through 6.7.15 such a field minted the instance in the middle of the struct's own fields: one it
-named first lost its fields — *unknown field 'v' on struct 'Box$Pt'* — and a generic struct's own-T field was
-*unknown type 'T' as a type argument*.) A field of two stars or more points at a struct declared below it as the
-one-star field does (6.7.16, the user's D103, 2026-10-20): `struct A { k; p: **B; } struct B { x; }`, `p: **Box<B>`,
-`***B`, and two structs pointing at each other through `**B` / `**A` compile, `*a.p + 1` steps `sizeof(B)` and
-`var q: *B = *a.p;` / `**a.p` read through it; a by-value `B` field below is still refused. (Through 6.7.15 the field
-was refused at its struct, *type 'B' is declared after its use* / *unknown type 'B' as a type argument*.)
+| `p` is | `*p` is |
+|---|---|
+| a narrow `*T`: `*u8` / `*i8`, `*u16` / `*i16`, `*u32` / `*i32`, `*f32` | the **element**, exactly as `p[0]`: T's bytes, an `iN` sign-extended, a `uN` zero-extended, an `f32` typed. `*p = v` and `*p OP= v` store T's bytes |
+| `*i64`, `*u64`, `*bool`, an untyped address | the 8-byte word |
+| `*f64` | as an operand, the untyped word: `p[0] * 2.0` is the float multiply, `*p * 2.0` is not. `var x = *p;` makes `x` an `f64` |
+| `*S`, S a struct | the struct value: [below](#where-a-struct-lives-v665) |
+| `**T` | a `*T`: `*pp + n` steps `n` elements of `T`, and `**pp` through a narrow `T` is the element |
+| `*V`, V a vector | the vector: [Vector values](#vector-values-what-carries-one) |
+| `*u128` | refused, as `pu[0]` is: *cannot dereference 'pu': a u128 element does not fit one register - use load64/store64 on its two halves* |
 
-A `*Struct` variable — a local, a global or a parameter — takes **dot syntax**: `p.val`,
-`p.val = 3`, `p.next.val`, `p.m(..)` read and write through the pointer, and `p = q` rebinds
-the pointer (it never copies the struct). So does the result of a fn declared `: *Struct`
-(`first(h).next.val`, `first(h).m(..)`), and since 6.7.11 that of a METHOD declared `: *Struct`
-(`h.get().b`, `h.get().m(..)`, through a `dyn` too). Before 6.6.17 only a parameter did; a `*Node`
-local or global was "no struct type in scope", and such a call's result "does not return a struct"
-(a method's until 6.7.11). In a generic instance a `var t: *T` local is a `*S` wherever T is bound to
-the struct `S`, as the `p: *T` parameter is: `t.y`, `t.y = 4` and `t.m()` reach the pointee (6.7.15;
-it was "no struct type in scope for 't'"). At a scalar T it stays a plain pointer stepping `sizeof(T)`.
-A struct VALUE assigned to a `*Struct` local or parameter copies INTO the pointee (`p = l`,
-`p = mk(..)`), and `l = p` copies the pointee into the struct value `l`, at every size (6.7.10 —
-see [Where a struct lives](#where-a-struct-lives-v665)).
+The pointer is typed wherever the compiler knows that it is one: a name declared `*T`, a field declared `*T` (`*h.p`,
+`*self.p`, `*mk(4).p`), a call declared `: *T` (`*f()`, `*g<i16>(k)`, `*o.m()`, and `*fncall0(&f)` / `*callptr(&f)` with
+the callee written `&f`), `p + n`, `p - n`, `n + p`, any of them in parentheses, an if-expression whose branches all
+are, and `*pp`. Every other operand is a WORD address: an untyped name (`var w = p;` is the spelling for a word through
+a typed pointer), a bitwise result (`*(m & p)`), a negation. `load8` / `store16` / … stay valid for an explicit width.
 
-A field chain goes **through** a pointer field to a struct the way `p.val` does: `a.next.val`, `a.next.next.val = 3`, `a.next.twice()`, from a local, a global, a
-parameter, a closure capture, a call result (`mk().first.next.val`) or a longer chain, in a fn
-and at top level. (Before 6.6.17 it was `expected ';', got '.'`.) A generic struct's `p: *T` field
-does too wherever its instance binds T to a struct: `b.p.y`, `b.p.y = 3` and `b.p.m()` with
-`b: Pb<Pt>` (`struct Pb<T> { p: *T; n; }`), and `b.p.y` inside `fn g<T>(b: Pb<T>)` at `g<Pt>` (6.7.15;
-the chain stopped at `b.p`: `expected ';', got '.'`). A `.name` past a field that is no struct — `w.n.b` with `n` an
-i64, an `f64`, a narrow integer or a `bool` — is refused once, at the name, *field 'n' is not a struct: it has no field
-'b'*, a read, a store and a compound store alike (6.7.16; a read was *expected ';', got '.'*, a store added *undefined
-variable 'b'*), and a call there, `w.n.m()`, *.. it has no method 'm'* (6.8.5); past a field whose type its own declaration refused (`p: Later`, `Later` declared below), that
-declaration's error is the one.
+A program may name at most 16383 distinct pointees of a pointer to a pointer (*too many pointer-to-pointer pointee types
+(max 16383)*).
+
+### Pointer arithmetic
+
+**`p + n`, `n + p`, `p - n`, `p += n` and `p -= n` step `sizeof(T)` elements, wherever `p` is declared**: `*u8` steps 1,
+`*i32` and `*f32` 4, `*i64` 8, `*Pt` `sizeof(Pt)`, a pointer to a pointer 8. To step in bytes, use an untyped address:
+`&buf + i * 4`, or `var q = p;`.
+
+- **`q - p`** of two pointers with the same element size is the number of elements between them. Different element sizes
+  (`*i64 - *u8`, `*Pt - &buf`) are an error: subtract plain addresses for a byte count.
+- **`&x` is a byte address**, on either side of `+`.
+- **A narrow scalar** (a `u8` … `i32` local, global or parameter) is an integer, never a pointer.
+- **A value computed FROM a pointer is a plain integer**: a comparison, `&&` / `||`, `* / % << >> >>>`, `& | ^`,
+  `+| +? -| -?`, unary `-` / `~`, a call of a fn not declared `: *T`, a field that is no `*T`. So `(q == p) + 1` adds 1.
+- A `*T` value is a pointer, not a `T`: `p + 1` on a `p: *f32` is address arithmetic, and on a `p: *Pt` it is not `Pt`'s
+  `+` overload.
+
+⚠ **`p + 36` with `p: *Bone` is 36 Bones on, not 36 bytes.** Two spellings that step records, or the pointer's own slot,
+where bytes were meant are caught:
+
+- a `*T` with T a struct plus or minus an integer, stored into a pointer of another element size, warns: *'\*Bone' + n
+  steps n whole records (32 bytes each), stored into a pointer to 1-byte elements - for a field's address add
+  `offsetof(Bone, f)` to an untyped copy (`var a = p; a + offsetof(Bone, f)`)*. Into a pointer to another STRUCT it is
+  an error ([Pointers to structs](#pointers-to-structs-the-type-and-the-depth));
+- `&p + n` with `p` a typed pointer or a struct handle warns: *'&p' is the address of the pointer 'p' itself, not of the
+  'Bone' it points at*.
+
+### Addresses
+
+**`&x` takes the address of a NAME**: a local, a parameter, a global, a closure's capture or a fn.
+
+- `&a[i]` is refused: write `&a + i * sizeof(T)`, or `p + i`.
+- `&x.f` is refused, and the message names the spelling for what x is, built on
+  [`offsetof(T, f)`](#field-offsets-offsetoft-f-6721): `&o + offsetof(Bone, rot.y)` for a struct value,
+  `h + offsetof(Bone, rot.y)` for a handle, and for a `*T` an untyped copy, `var a = p; a + offsetof(Bone, rot.y)`. A
+  field is also reached through a pointer: `var p: *S = &x; p.f`.
+- **`&p` of a pointer is the slot that holds it**, so `load64(&p)` is `p` and `store64(&p, o)` re-points `p`. `&q` of a
+  by-value struct parameter is the address of the callee's copy.
+
+### What a `*T` takes without a warning
+
+*Assigning non-pointer to typed pointer* fires wherever a value that is no pointer is stored in a `*T`: a declaration,
+an assignment, a `for` step, in a fn and at top level. Never warned are
+
+- the literal `0`, a null pointer, in parentheses or not;
+- a string literal, alone, in parentheses, or plus or minus one integer operand (`"abc" + 1`);
+- `&x`, and a pointer;
+- an if-expression each of whose branches is one of these;
+- into a `*Str`, every value whose declared type is `Str`: a call, a method, a field, a name;
+- into a `*S`, a handle of the struct `S`.
+
+An untyped name that holds an address warns: declare it, or take the warning as what it says, that a type is given up.
+
+### Pointers as fields and results
+
+`*T` is a struct or union **field** type and a fn **return** type: `struct PH { name: *Str; }`, `fn first(q: *Q): *Pt`.
+A field may point at the struct being declared or at one declared below it, through any number of stars, so two structs
+may point at each other. A pointer to a generic instance (`*Box<i32>`) steps the instance's size. Its type arguments are
+checked at the field, whether or not the field is used.
+
+A `*Struct` value takes **dot syntax** — a local, a global, a parameter, a `*S` field, and the result of a fn or method
+declared `: *Struct`: `p.val`, `p.val = 3`, `p.next.val`, `p.m(..)`, `first(h).next.val`, `h.get().b`. A chain goes
+through a pointer field as through an inline one, to any depth. `p = q` rebinds the pointer; it never copies the struct.
+A struct VALUE assigned to a `*S` copies INTO the pointee, and `l = p` copies the pointee into the struct value `l`
+([Where a struct lives](#where-a-struct-lives-v665)).
+
+A `.name` past a field that is no struct is refused at the name: *field 'n' is not a struct: it has no field 'b'* (*..
+it has no method 'm'*).
 
 ```
 struct Node { val; next: *Node; }
