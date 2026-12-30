@@ -2,334 +2,177 @@
 
 > Sovereign, self-hosting systems language. Assembly up.
 
-> **Doc currency** (reviewed at 6.7.9): the principles, the self-hosting
-> framing and the source layout below are durable across releases.
-> Historical version anchors (the cc3 era, the Phase list) are retained for
-> narrative continuity — they refer to the pre-rename compiler binary
-> (`cc3` → `cc5` at v5.0.0; `cc5` → `cycc` at v6.0.0, alongside `cyrc` →
-> `cybs` — the final, permanent binary names). For current per-release
-> state, see [`../development/state.md`](../development/state.md);
-> for shipped work, [`../../CHANGELOG.md`](../../CHANGELOG.md).
+How the language and its compiler are built, and why. Versions, sizes and what is in work are in
+[state.md](../development/state.md), what shipped is in the [CHANGELOG](../../CHANGELOG.md), and single decisions are in
+[`docs/adr/`](../adr/).
 
-## What It Is
+## What it is
 
-Cyrius is the language. It started as a rustc fork to understand the compiler and strip ecosystem dependencies. What emerged is a self-hosting systems language that owns its entire toolchain — from a 29KB bootstrap binary to a compiler to an assembler — all built from assembly, all ours. Cyrius writes the AGNOS kernel.
+Cyrius is a compiled systems language that owns its whole toolchain, from a 29 KB bootstrap binary to an assembler to
+the compiler. It began as a fork of rustc, to understand the compiler and to strip its ecosystem's dependencies. What
+came out is a language of its own, built from assembly. The AGNOS kernel is written in it.
 
-The cornerstone is assembly. Cyrius doesn't abstract away the machine — it starts from the primitives and builds upward. You touch the registers, the memory layout, the calling conventions. The language gives you safety on top of that, not instead of it.
+The cornerstone is assembly. Cyrius does not hide the machine: it starts from the primitives and builds upward. You
+touch the registers, the memory layout and the calling conventions. What the language adds for safety stands on top of
+that, not in its place.
 
-## Core Principles
+## Core principles
 
-1. **Assembly is the cornerstone** — The language is grounded in machine primitives. Inline assembly, raw memory, register control are first-class, not escape hatches. Safety is layered on top, not in place of understanding.
-2. **Self-hosting** — Cyrius compiles Cyrius. No Rust. No Python. No external compiler dependency. The bootstrap requires only a 29KB binary and a shell script.
-3. **Sovereignty** — No crates.io. No external governance. The language, compiler, stdlib, and package backend (Ark) are all owned.
-4. **Kernel-native** — Cyrius is designed to write operating system kernels. AGNOS will be written in Cyrius. The language understands bare metal, interrupts, page tables — not as afterthoughts but as core use cases.
-5. **No external build dependencies** — The bootstrap chain is: committed binary → assembler → compiler. No Python, no cmake, no ninja, no Rust, no LLVM.
+1. **Assembly is the cornerstone.** Inline assembly, raw memory and register control are first-class, not escape
+   hatches. Safety is a layer on top of understanding, not a substitute for it.
+2. **Self-hosting.** Cyrius compiles Cyrius. The bootstrap needs the 29 KB binary and a shell with a few standard tools
+   on a machine that starts x86_64 Linux programs, and nothing else.
+3. **Sovereignty.** No crates.io, no external governance. The language, the compiler, the library and the package
+   tools are the project's own.
+4. **Kernel-native.** Bare metal, interrupts and page tables are core uses, not afterthoughts.
+5. **No external build dependency.** Committed binary, assembler, compiler: no Python, no cmake, no Rust, no LLVM. The
+   compiler writes machine code and the ELF, Mach-O and PE files itself.
+
+## The bootstrap: from metal to language
+
+```
+bootstrap/asm (the seed: a committed binary of 29,024 bytes)
+  → assembles bootstrap/cybs.cyr → cybs (the bootstrap compiler, 23.5 KB)
+    → compiles bootstrap/asm.cyr → the seed again, byte for byte
+    → compiles src/main.cyr → gen1 (a working cycc)
+      → gen1 compiles src/main.cyr → gen2 == build/cycc
+```
+
+`bootstrap/bootstrap.sh` builds the first half. `scripts/seed-derive-cycc.sh` checks the whole chain, and the release
+gate runs it before every release. The seed itself was first made with an assembler in Rust, which is kept in
+`archive/seed/` and is no part of any build. If you have a Rust compiler, `bootstrap/verify.sh` makes the seed from it
+once more and compares. `bootstrap/SHA256SUMS` has the seed's hash.
+
+The seed is small enough to audit, and it is the only binary that has to be trusted. To build Rust from source you need
+Python for `x.py`, cmake and ninja for LLVM, nested git submodules, and a beta `rustc` that someone else built. Cyrius
+closes that loop: the language builds itself from one binary. That binary is an x86_64 Linux program, so the chain runs
+only where one can start; another machine installs a release.
 
 ## Self-hosting: two scopes of byte-identity
 
-"Self-hosting byte-identical" is a loaded claim. It means different
-things depending on what you're measuring, and conflating them
-produces overconfident status reports. Cyrius tracks **two distinct
-scopes** and holds them to different standards.
+"Self-hosting byte-identical" can mean two things, and a status that mixes them up says too much. Cyrius holds itself
+to both, separately.
 
-### Narrow scope — cross-build byte-identity (the daily invariant)
+### Narrow scope: the same source and compiler give the same bytes
 
-> Given the same source `S` and the same compiler binary `cc`, the
-> output `cc(S) = B` is byte-identical across runs. Moreover,
-> `cc(cc.source) = cc'`, and `cc'(cc.source) = cc''` where
-> `cc' == cc''` byte-for-byte.
+> For a source `S` and a compiler `cc`, `cc(S)` is the same bytes in every run. And `cc` compiles the compiler's own
+> source to `cc'`, which compiles it to `cc''`, and `cc' == cc''`.
 
-This is the **3-step fixpoint** (`a → b → c`, `b == c`, from v5.6.7
-onward), and beside it the **seed derive** — the committed seed assembles
-`cybs`, `cybs` compiles `src/main.cyr` into a first-generation `cycc`, and
-that one compiles `src/main.cyr` into a `cycc` byte-identical to
-`build/cycc` (the bootstrap block below). It verifies:
+This is the **fixpoint**. Beside it stands the **seed derive**, the chain above. Together they show that
 
-- The compiler is deterministic (no timestamps, random UUIDs,
-  iteration-order dependencies).
-- An optimizer change that modifies generated bytes converges on a
-  stable shape rather than oscillating.
-- Any environmental non-determinism (heap addresses, hashmap
-  ordering, memory-address-derived state) has been squeezed out of
-  codegen.
+- the compiler is deterministic: no time stamps, no random numbers, no order that depends on addresses or hash tables;
+- an optimization that changes the generated bytes settles, and does not swing between two forms;
+- a program is reproducible, bit for bit, by anyone who has the same compiler and the same source.
 
-**Status: green on every target**, verified by `scripts/check.sh` and
-steps 1–2 of `scripts/release-gate.sh` before every release. This is the load-bearing invariant — if this
-breaks, cyrius is broken. If this holds, a cyrius-emitted binary
-on any target is bit-for-bit reproducible by anyone else who runs
-the same source through the same compiler.
+It is checked by `scripts/check.sh` and by steps 1 and 2 of `scripts/release-gate.sh`. A break here is a fault of
+cyrius, and no release ships with one.
 
-### Broad scope — target binary runs + self-hosts on native hardware
+### Broad scope: the output runs on its own machine and compiles itself there
 
-> The output binary `B`, when run on its target OS and hardware,
-> (a) successfully executes, and (b) can compile its own source to
-> produce another `B` byte-identical to itself.
+> The compiler that was built for a target starts on that system and hardware, and compiles its own source to the bytes
+> that it is made of.
 
-This is a stricter claim, and it depends on two things cyrius does
-not control:
+This asks for more, and part of it is out of cyrius's hands:
 
-1. **Our aarch64 / riscv64 / Mach-O / PE binary's native-runtime
-   capabilities** — startup path, envvar reading, include
-   resolution on the target platform. If the cross-compiler's
-   startup path uses features the native binary path doesn't
-   implement, the native binary can fail even though its bytes are
-   byte-identical to a previous known-working version.
-2. **The host OS's tolerance for our output shape** — dyld's
-   acceptance of our Mach-O `LC_DYLD_INFO` bind opcodes, the
-   Windows loader's enforcement of CET / CFG / ASLR, the Linux
-   kernel's ABI expectations. These MOVE over time. A binary that
-   ran exit=42 cleanly on macOS Sonoma may exit=1 on Sequoia not
-   because our bytes changed but because dyld's posture did.
+1. **What the compiler needs from its host**: how it starts, how it reads the environment, how it finds an include. A
+   compiler that is right byte for byte can fail on its own machine where one of these is missing.
+2. **What the host accepts**: dyld's reading of a Mach-O file, the Windows loader's rules, the kernel's. These change.
+   A program that ran on one macOS can be refused by the next one though none of its bytes changed.
 
-**Status per platform (as of 6.7.24 — the release gate re-verifies every self-host row on real hardware):**
+So it is tested on the machines themselves. Before every release, step 4 of the release gate compiles the compiler on
+five machines and runs the whole `tests/tcyr` corpus on each (`scripts/cross-os-selfhost.sh`). A break is repaired
+before the release.
 
-| Target | Narrow scope | Broad scope | Notes |
-|--------|--------------|-------------|-------|
-| Linux x86_64 | ✅ | ✅ | Daily-driver host. Byte-identical 3-step fixpoint by default and under `CYRIUS_IR=3` (`tests/gates/ir-opt/ir3_fold_jump_span.sh`); the self-compile time of each release is in its CHANGELOG bench line. |
-| Linux aarch64 (cross) | ✅ | ✅ (cross-built binary runs on Pi) | `programs/checks/platform_aarch64.cyr` (via `scripts/check.sh`) gates the runtime path. |
-| Linux aarch64 (native self-host on Pi) | ✅ | ✅ | Closed at **v5.6.32** (1-line fix: missing `include "src/common/ir.cyr"` in `main_aarch64_native.cyr`). Re-verified on real `pi` by every release gate (step 4); the tracked `build/cycc-native-aarch64` is held in lockstep by step 1b. |
-| macOS arm64 Mach-O | ✅ | ✅ | Closed at **v5.6.33** (gate fixture rewrite — no compiler regression existed; `fn main()` fixture never ran main() per cyrius's no-auto-main rule). `cycc` self-hosts byte-identical on real `ecb` since v6.0.45, re-verified by every release gate (step 4); `programs/checks/platform_win_macho.cyr` is the local cross-build gate. |
-| macOS x86_64 Mach-O (Intel) | ✅ | ✅ | Revived at **v6.4.59** (Intel-Mac x86_64 Mach-O revival — wrapper arch/env, cycc `_read_env` un-stub, `_lint_macho_buf` lint, x86 release tarball). The full toolchain self-hosts byte-identical on real Intel hardware (`ach`), now a first-class release-gate host. Apple Intel is EOL upstream so arm64 stays primary, but x86-macho is release-gated, not parity-only. |
-| Windows 11 PE32+ | ✅ | ✅ | Substantially complete as of **v6.1.18** — process creation, threading, env, file I/O, and **directory enumeration** (`lib/fs_win.cyr` + FindFirstFileW/FindNextFileW/FindClose/GetFileAttributesW) all work; `EPE_SYSCALL_DYNAMIC` var-syscall dispatch + portable mutex + `cycc_win` in the release tarball (v6.1.16); `nanosleep(35)`→`Sleep` (v6.1.17). Self-host gate fixture closed at v5.6.36; `cycc` self-hosts byte-identical on real `cass` in every release gate (step 4); `programs/checks/platform_win_macho.cyr` is the local cross-build gate. |
-| Linux riscv64 (cross and native, one driver) | ✅ | ✅ | Self-hosts since **6.8.1**: the compiler reproduces itself byte for byte under qemu-riscv64 and on an Orange Pi RV2 (`rv`, the fifth host). The whole `tests/tcyr` corpus runs on that board since **6.8.2**, the first release with the cross compiler. A release runs on a riscv64 machine since **6.8.4**, and the board installs its archive before every tag. What is refused, and the corpus figures, are in [platform-status.md](../platform-status.md), the decisions in [ADR-008](../adr/008-riscv64-target.md). |
-| cyrius-x portable (`.cyx`) | ✅ | ✅ (runs on `pi`, `cass`, `ecb`, `ach` and, since 6.8.2, `rv`) | Portable bytecode target closed at **v6.4.20** — a single `.cyx` doing I/O runs byte-for-byte on x86_64 Linux, aarch64 (pi), Windows (cass), and macOS (ecb) via the `cxvm` runner. A guest names x86-Linux syscall numbers; `cxvm` translates the pointer arguments of the calls it serves and issues them through its own host build's routing, so no per-host table lives in the bytecode ([platform-status.md](../platform-status.md) § *cyrius-x guest contract*). SIMD lowers to per-lane scalar loops (v6.4.32). |
+| Compiler for | Narrow | Broad: the machine | In every release gate since |
+|---|---|---|---|
+| Linux x86_64 | ✅ | ✅ the development machine | there is one |
+| Linux aarch64 | ✅ | ✅ `pi`, a Raspberry Pi 4 | 6.0.45 |
+| macOS arm64 | ✅ | ✅ `ecb`, Apple silicon | 6.0.45 |
+| macOS x86_64 | ✅ | ✅ `ach`, an Intel Mac | 6.4.59 |
+| Windows 11 x86_64 | ✅ | ✅ `cass` | 6.0.45 |
+| Linux riscv64 | ✅ | ✅ `rv`, an Orange Pi RV2 | 6.8.1 |
 
-The emit-only targets — AGNOS ring-3 userspace, the UEFI application and the bare-metal kernel
-image — are not self-host targets; their status is in [platform-status.md](../platform-status.md).
-
-### Why the distinction matters
-
-Without this split, two very different kinds of failure get
-conflated:
-
-- A **narrow-scope break** is cyrius's fault and must block a
-  release. Codegen non-determinism, a broken optimizer, heap-order
-  dependencies — these get caught by the 3-step fixpoint and by
-  `cycc == cycc` self-host checks and never ship.
-- A **broad-scope break** may be cyrius's fault (capability gap
-  in our runtime, missing syscall wrapper, bad Mach-O shape) OR
-  may be external (OS loader hardening, deprecated API). Either
-  way, the fix is scoped work — a repair slot in the current
-  minor — not a release blocker on codegen.
-
-Every slot in the v5.6.26–v5.6.28 repair cluster (later resolved
-v5.6.32 / v5.6.33 / v5.6.36) explicitly tagged which scope it
-was fixing. The per-target gates in `programs/checks/`
-(`platform_aarch64.cyr`, `platform_win_macho.cyr`, run via
-`scripts/check.sh`) are **broad-scope gates** that shipped as
-skip-stubs pre-fix (so check.sh
-stayed green while the investigation was queued) and flipped
-to active PASS as the slot closed. Narrow-scope gates never
-skip; they always run and must pass. As of v5.6.43, all three
-broad-scope gates are active. Today the broad scope is proven on real
-hardware by step 4 of `scripts/release-gate.sh`: `ecb`, `ach`, `cass`
-and `pi` each self-host `cycc` byte-identical and run the whole
-`tests/tcyr` corpus before every release (`scripts/cross-os-selfhost.sh`'s
-`CO_FULL_HOSTS`: those four since 6.7.14). `rv`, the riscv64 host, joined in 6.8.1 with the
-self-host and the tests that compiled for it, and in 6.8.2 with the whole corpus.
+Two more compilers are no hosts of themselves. `cycc_cx` writes bytecode: one `.cyx` file runs through `cxvm` on
+x86_64 Linux and on each of the five machines. And `cycc` writes programs for AGNOS, UEFI applications and bare-metal
+kernels, which the gates run under a stand-in for the AGNOS kernel or boot under QEMU. What each target has and lacks:
+[platform-status.md](../platform-status.md).
 
 ## Source layout
 
-One shared front end, a backend per instruction set or container, and a small driver ("fork")
-per compiler binary. Every fork includes the same `frontend/` files (the TypeScript front end is in
-every one but `cycc_cx`) and the shared `backend/common/` code, and differs in which backends it pulls in —
-shared code is never re-forked into a driver.
+One shared front end, a backend for each instruction set or file format, and a small driver for each compiler binary.
+Every driver includes the same `src/frontend/` and `src/backend/common/` files and differs in the backends that it pulls
+in. Shared code is never copied into a driver.
 
 | Path | What it is |
 |------|------------|
-| `src/main.cyr` | `cycc`, the x86_64 compiler — ELF by default, x86_64 Mach-O under `CYRIUS_MACHO=1`, PE32+ under `CYRIUS_TARGET_WIN=1`, and the TypeScript front end; the binary the self-host fixpoint and the seed derive are about |
-| `src/main_aarch64.cyr` | The aarch64 cross compiler, `cycc_aarch64` (an x86_64 binary that emits aarch64 ELF) |
-| `src/main_aarch64_native.cyr` | The native aarch64 compiler, `cycc-native-aarch64` (built by `cycc_aarch64`; runs on ARM, where the release installs it as `cycc`) |
-| `src/main_aarch64_macho.cyr` / `src/main_x86_macho.cyr` | The compilers that run on macOS — arm64 (built by `cycc_aarch64` with `CYRIUS_MACHO_ARM=1`) and x86_64 (built by `cycc` with `CYRIUS_MACHO=1`) |
-| `src/main_win.cyr` | `cycc_win`, the compiler that runs on Windows (built by `cycc` with `CYRIUS_TARGET_WIN=1`) |
-| `src/main_riscv64.cyr` | The riscv64 Linux compiler, `cycc_riscv64` (RV64GC, the double-float ABI) — one driver for both hosts: built by `cycc` it is the cross compiler, and compiled by that one it runs on riscv64. The x86_64 Linux release has the cross compiler since 6.8.2, and the riscv64 one the native compiler since 6.8.4 |
-| `src/main_cx.cyr` | The cyrius-x bytecode compiler, `cycc_cx` (its output runs under `programs/cxvm.cyr`) |
-| `src/version_str.cyr` | The version string — generated from `VERSION` by `scripts/version-bump.sh`, never hand-edited |
-| `src/frontend/` | `lex/` — `lex`, `pp/` (the preprocessor, by seam: `directive`, `include`, `derive`, `serialize`, `matrix`, `tagged`, `debug`, `accessor`, `macro`, `pass`, `preprocess`), `attr` (the `#` attribute words), `derive_line` (the one reader of a `#derive(..)` line, shared with the tools); `parse/` — `parse` (the entry; its own body by seam: `pair_scan`, `pair_check`, `state`, `vis`, `switch`, `builtin`, `assign*`, `deref_store`, `stmt` the statement dispatch, `prog` the program walk) and its `types/` (by seam: `type`, `tuple`, `dyn*`, `ptr*`, `slice_type`, `struct*`, `enum`, `lookup`) / `expr/` (by seam: `closure`, `callee`, `stamp`, `subscript`, `factor`, `term`, `pexpr`, …) / `decl/` (by seam: `field`, `gvar*`, `var`, `vector`, …) / `fn/` (by seam: `def` the definition and the top-level scans, `call*`, `ret*`, `traits`, `generic`, `const_eval`, …) / `ctrl` / `cov` split; `ts/` is the TypeScript front end (every compiler but `cycc_cx`) |
-| `src/backend/x86/` | `emit`, `jump`, `fixup`, `decode`, `float` (SSE / AVX and all SIMD), `opnd` (an operator's operands without the stack), `secure_start` (a set-id start reopens a closed fd 0 to 2) |
+| `src/main.cyr` | `cycc`, the x86_64 compiler: ELF by default, Mach-O with `CYRIUS_MACHO=1`, PE32+ with `CYRIUS_TARGET_WIN=1`, a UEFI application with `CYRIUS_TARGET_EFI=1`, an AGNOS program with `CYRIUS_TARGET_AGNOS=1`. The self-host fixpoint and the seed derive are about this one |
+| `src/main_aarch64.cyr` | The aarch64 cross compiler, `cycc_aarch64`: an x86_64 program that writes aarch64 ELF, and arm64 Mach-O with `CYRIUS_MACHO_ARM=1` |
+| `src/main_aarch64_native.cyr` | The native aarch64 Linux compiler, `cycc-native-aarch64`, built by `cycc_aarch64`. The aarch64 release installs it as `cycc` |
+| `src/main_aarch64_macho.cyr` / `src/main_x86_macho.cyr` | The compilers that run on macOS: arm64, built by `cycc_aarch64` with `CYRIUS_MACHO_ARM=1`, and x86_64, built by `cycc` with `CYRIUS_MACHO=1` |
+| `src/main_win.cyr` | `cycc_win`, the compiler that runs on Windows, built by `cycc` with `CYRIUS_TARGET_WIN=1` |
+| `src/main_riscv64.cyr` | The riscv64 Linux compiler, `cycc_riscv64` (RV64GC, the double-float ABI). One driver for both hosts: built by `cycc` it is the cross compiler, and compiled by that one it runs on riscv64 |
+| `src/main_cx.cyr` | The compiler for cyrius-x bytecode, `cycc_cx`. What it writes runs under `programs/cxvm.cyr` |
+| `src/version_str.cyr` | The version string, written from `VERSION` by `scripts/version-bump.sh`, never by hand |
+| `src/frontend/lex/` | `lex` (the entry), `number`, `string`, `attr` (the `#` attribute words), `derive_line` (the one reader of a `#derive(..)` line, shared with the tools), `readfile`, `filemap` (which line of which file), and `pp/`, the preprocessor: `pass`, `preprocess`, `directive`, `include`, `macro`, `matrix`, `derive`, `serialize`, `tagged`, `debug`, `accessor` |
+| `src/frontend/parse/` | `parse` (the entry), `prog` (the walk over the program), `stmt` (the statement dispatch), `assign*`, `deref_store`, `switch`, `match_enum`, `ctrl`, `builtin` (builtins, intrinsics, `#assert`), `state` (what the parser knows of the current function), `vis` (visibility), `pair_*` (functions that return a tag and its payload), `cov` (execution coverage), and four directories: `types/` (type names, structs, enums, tuples, pointers, `dyn`), `expr/` (from `factor` and `term` to `pexpr`, closures, subscripts, indirect calls), `decl/` (variables, fields, arrays, struct literals), `fn/` (definitions, calls, results, inlining, generics, traits) |
+| `src/frontend/ts/` | The TypeScript front end, in every compiler but `cycc_cx` |
+| `src/backend/x86/` | `emit`, `jump`, `fixup`, `decode`, `float` (SSE, AVX and all SIMD), `opnd` (an operator's operands and a call's last arguments without the stack), `secure_start` (a set-id program reopens a closed fd 0 to 2 when it starts) |
 | `src/backend/aarch64/` | `emit`, `jump`, `fixup` |
-| `src/backend/riscv64/` | `emit`, `jump`, `fixup`, `syscalls` (the system call routing), `float` (the scalar floats) and `vector` (lane by lane: the RV64GC base has no vector instruction) |
+| `src/backend/riscv64/` | `emit`, `jump`, `fixup`, `syscalls` (the system call routing), `float` (the scalar floats) and `vector` (lane by lane: RV64GC has no vector instruction) |
 | `src/backend/macho/` | The Mach-O writers: `emit_x86`, `emit_arm64`, and `emit`, the byte writers they and the PE one share |
 | `src/backend/pe/` | The PE32+ writer (`emit`) |
 | `src/backend/fae/` | The writer of FAE, AGNOS's own program format (`emit`), and of DUST, its debug information (`dust`): [fae-format.md](../fae-format.md) |
 | `src/backend/cx/` | The bytecode emitter (`emit`) |
 | `src/backend/js/` | TS / TSX → JS (`emit`; `cycc --emit-js`) |
-| `src/backend/common/` | `tokens`, `env`, `target` (what each backend answers about itself) and `foreign_shims` (stand-ins for the PE and Mach-O emitters a backend does not have) in every fork; `runtime` in every native fork (the cx driver keeps its own fixup recording); `dce_words` (the dead-code pass of the backends whose instructions are all 4 bytes, aarch64 and riscv64); `operand_words` (6.8.7: the operands that stay off the stack, for the same two); `syscall_rows` (the one x86_64 → Linux system call table, read by the aarch64 and riscv64 backends) |
-| `src/common/` | `util`, `ir`, `heap_regions` (the heap bases and caps, one copy for the drivers), `syscall_xlat` and `syscall_xlat_riscv64` (generated by `programs/gen_syscall_xlat.cyr` from the Linux syscall peers, the kernel tables in `tests/data/syscalls/` and the shared rows), `sha256` (one copy for the CLI's lock and the FAE writer) |
+| `src/backend/common/` | `tokens`, `env`, `target` (what each backend answers about itself) and `foreign_shims` (stand-ins for the PE and Mach-O emitters that a backend does not have) in every driver; `runtime` in every one but cx's; and for aarch64 and riscv64, whose instructions are all 4 bytes, `dce_words` (the dead-code pass), `operand_words` (the operands that stay off the stack) and `syscall_rows` (the table from x86_64's system call numbers to theirs) |
+| `src/common/` | `util`, `ir` (the intermediate representation), `heap_regions` (the heap bases and caps, one copy for the native drivers), `syscall_xlat` and `syscall_xlat_riscv64` (generated by `programs/gen_syscall_xlat.cyr` from the Linux syscall peers, the kernel tables in `tests/data/syscalls/` and the shared rows), `sha256` (one copy for the CLI's lock and the FAE writer) |
 
-The CLI (`cbt/cyrius.cyr` and its `cbt/*.cyr` modules), the stdlib (`lib/`) and the tools
-(`programs/`) are compiled by `cycc` like any other project; `bootstrap/` holds the seed and the
-two sources it builds from (below).
+The CLI (`cbt/cyrius.cyr` and its modules in `cbt/`), the library (`lib/`) and the tools (`programs/`) are compiled by
+`cycc` like any other project. `bootstrap/` has the seed and the two sources that it builds from.
 
-## Why Not Just Fork Rust
-
-Rust's compiler bootstrap depends on:
-- Python (`x.py`) for build orchestration
-- cmake/ninja for LLVM
-- A pre-built beta `rustc` downloaded from Rust CI
-- Nested git submodules (cargo, LLVM, gcc, etc.)
-
-This means "building Rust from source" actually means "downloading a binary compiler someone else built and using it." That's not sovereignty. Cyrius closes this loop — the language builds itself from a single auditable binary.
-
-## Reference Library: Vidya
-
-[vidya](../../../vidya) (`../vidya`) is the multi-language programming reference library. It contains tested implementations across Rust, C, Python, Go, TypeScript, and Shell — including `compiler_bootstrapping`, `instruction_encoding`, `kernel_topics`, `memory_management`, `concurrency`, and `type_systems`.
-
-Cyrius learns from all of them. Every mistake documented in vidya's gotchas, every cross-language comparison, every performance note — these inform the language design. Vidya is the corpus of what existing languages got right and wrong. Cyrius is the response.
+**What the compiler does to the code.** It writes machine code while it parses, and shortens common sequences as it
+writes them. On x86_64, aarch64 and riscv64 an operator's operands stay in registers where they can. On x86_64 the busy
+locals of a function do as well, and a call's last arguments are made in the registers they are passed in.
+`CYRIUS_DCE=1` takes out the functions, globals and literals that nothing uses. The CLI sets it for every build that is
+not told otherwise (`dce = false`, `--no-dce`). On x86_64 `CYRIUS_IR=3` runs more passes over an intermediate
+representation, for repeated loads, constants, dead code and dead stores.
 
 ## Lineage
 
 ```
-Assembly (the cornerstone)
-  → cyrius-seed (Rust, archived — used to prove bootstrap correctness)
-    → stage1a → stage1b → stage1c → stage1d → stage1e → cybs
-      → asm.cyr (self-hosting assembler, 43 mnemonics)
-        → bootstrap closure ✓ (byte-identical output)
-          → bootstrap/asm (29KB committed binary — root of trust)
-            → cybs (compiler) + asm (assembler)
-              → cc.cyr → cc3 (modular, 7 modules, 181 fns)
-                → 38 programs, 137 tests (Phase 5) ✓
-                  → kernel prerequisites (Phase 6) ✓
-                    → boot_serial.cyr: "AGNOS" on QEMU  ✓ (boot-to-prompt v6.0.55–.56)
-                      → AGNOS kernel (Phase 7+)  ← WE ARE HERE (many iron / bare-metal boot phases done)
+Assembly
+  → cyrius-seed, an assembler in Rust (archived)
+    → five stages, from expressions to functions → cybs
+      → asm.cyr, an assembler that assembles itself
+        → bootstrap/asm, the committed seed
+          → cybs + asm
+            → cc3 → cc5 (v5.0.0) → cycc (v6.0.0)
+              → the AGNOS kernel, the library, the tools
 ```
 
-## Current State
+`cybs` and `cycc` are the names for good: no binary has a version in its name. What each phase of the early work did is in
+[completed-phases.md](../development/completed-phases.md), and what comes next in the
+[roadmap](../development/roadmap.md).
 
-> Volatile state lives in [`docs/development/state.md`](../development/state.md) —
-> current version, compiler sizes, in-flight slots, recent shipped releases,
-> consumers, verification hosts. Refreshed every release. Historical narrative
-> in [`docs/development/completed-phases.md`](../development/completed-phases.md).
+## The reference library: vidya
 
-This file (architecture) is the **durable how / why** — design decisions
-that change rarely. Per-release facts (sizes, dates, recent ships) belong
-in `state.md` so this file doesn't rot.
+[vidya](https://github.com/MacCracken/vidya) is a library of programming topics (bootstrapping, instruction encoding,
+kernels, memory management, concurrency, type systems and more), each with tested implementations in up to twelve
+languages, Cyrius among them, and with its known mistakes and its measurements. Cyrius learns from them: vidya holds what
+existing languages got right and wrong, and Cyrius is the answer. Its `content/cyrius/` has the language's own entries
+and field notes.
 
-## Phases
+## From Rust: what is here and what is not
 
-### Phase 0 (Done) — Learn from Rust
-- Forked rustc, built it, understood the compiler internals
-- Mapped cargo's registry validation codepaths
-- Studied vidya's cross-language corpus
-- Identified what to keep vs. replace
+| | |
+|---|---|
+| Generics, traits with checked `impl` blocks and bounds | here ([ADR-007](../adr/007-traits.md)) |
+| Trait objects | here, as `dyn` |
+| `unsafe` | `@unsafe { }`; under the bounds-checked mode it turns a subscript's check off |
+| Ownership and a borrow checker, lifetimes | not in the language |
+| Python, cmake, LLVM, a downloaded compiler | in no build path |
+| crates.io | no registry: a dependency is a git repository or a path ([package-format.md](package-format.md)) |
 
-### Phase 1 (Done) — Registry Sovereignty
-- Stripped crates.io from cargo (Ark patches)
-- Ark as native package backend
-- Git/path deps first-class
-- ADR documented
-
-### Phase 2 (Done) — Assembly Foundation
-- cyrius-seed: stage 0 assembler (Rust, 69 mnemonics, 195 tests)
-- stage1a through cybs: progressive compiler chain (expressions → control flow → syscalls → functions → bitwise ops → token scaling)
-- 378 tests across 6 stages, all passing
-
-### Phase 3 (Done) — Self-Hosting Bootstrap
-- asm.cyr: self-hosting assembler (43 mnemonics, 1128 lines, 11 byte-exact matches)
-- Bootstrap closure: asm assembles cybs.cyr, output matches seed
-- Committed binary seed (bootstrap/asm, 29KB)
-- Rust archived, upstream submodule deinited
-- Zero external language dependencies
-
-### Phase 4 (Done) — Language Extensions
-Language features added FROM WITHIN — no Rust, no upstream fork.
-
-- cc.cyr → cc3 modular self-hosting compiler (7 modules, 150 functions)
-- Structs, pointers (*deref, *store), >6 params, load/store 16/32/64
-- Include directive, inline asm (raw bytes), progressive type annotations
-- elif, break/continue, duplicate var detection, error messages with token position
-- Self-hosting: cc3==cc3 byte-identical, 94 tests
-
-### Phase 5 (Done) — Prove the Language
-- 38 programs (CLI tools + proof programs), 137 tests
-- &&/||, for loops, typed pointers, nested structs, global initializers
-- String stdlib, bootstrap repair, capacity expansions
-- Buffered I/O (wc 2.4x faster than GNU), 10-233x smaller binaries
-
-### Phase 6 (Done) — Kernel Prerequisites
-All 9 items complete:
-- Inline asm with 18 kernel mnemonics (cli, sti, mov crN, lgdt, lidt, iretq, etc.)
-- Bare metal ELF: `kernel;` directive, multiboot1 header, 32-bit ELF, base 0x100000
-- Typed pointers, nested structs, global initializers, for loops
-- Bitfield access (PTE/GDT/IDT), linker control, ISR save/restore pattern
-
-### Phase 7 — AGNOS kernel (x86_64)
-- Boot the AGNOS kernel — hello from Cyrius
-- Multiboot2, serial console, GDT/IDT, page tables, timer/keyboard interrupts
-- Physical + virtual memory managers, process/task abstraction
-- Syscall interface, agent/capability enforcement
-- Initial kernel boot — full-featured AGNOS continues beyond Phase 11
-
-### Phase 8 — Audit, Refactor, Stabilize
-- Kernel audit round (memory safety, interrupt correctness, edge cases)
-- Compiler refactor (apply lessons from kernel development)
-- Performance pass, test suite expansion
-
-### Phase 9 (Done) — Multi-Architecture (aarch64)
-- Factor codegen into backend interface (shared lexer/parser, per-arch
-  emission) — `src/backend/x86/`, `src/backend/aarch64/` (v5.3.x)
-- aarch64 cross-compiler + native self-host byte-identical on real Pi (v5.3.15+)
-- 102/102 `regression.tcyr` PASS on aarch64 (v5.3.18)
-- Apple Silicon Mach-O target self-hosts byte-identical on M-series (v5.3.13+)
-- Win64 PE32+ cross-compile + native self-host (v5.5.0–v5.5.10)
-- Per-arch `#ifplat` directive (v5.4.19) for multi-arch codepath dispatch
-
-### Phase 10 — Prove at Scale (in progress)
-- Migrate Ark package manager to Cyrius
-- AGNOS userland tools (cyrfmt/cyrlint/cyrdoc/cybs all self-hosting)
-- Benchmark suite vs C/Rust (`docs/benchmarks.md`)
-- Compiler optimization arc (v5.6.x), shipped. By default the x86_64 compiler
-  keeps busy locals in registers and shortens common instruction sequences as
-  it writes them. `CYRIUS_IR=3` adds the passes over the intermediate
-  representation: repeated loads, constant folding, dead code and dead stores.
-  `CYRIUS_DCE=1` removes the functions, globals and literals that nothing uses:
-  the CLI's default since 6.8.6 (`dce = false`, `--no-dce` keep them)
-- Documentation + tutorials (`docs/guides/cyrius-guide.md` ongoing)
-
-### Phase 11 — Full Sovereignty
-- AGNOS builds entirely with Cyrius on x86_64 + aarch64 + RISC-V
-- Full cross-bootstrap (x86_64 ↔ aarch64 ↔ rv64) — the riscv64 compiler self-hosts since 6.8.1 and compiles the whole
-  corpus since 6.8.2, and a release runs on a riscv64 machine since 6.8.4. The seed is an x86_64 program, so the chain
-  from it runs only where one starts
-- Bare-metal target — **shipped**: the `--target=<arch>-bare-metal-elf` triple and the kernel
-  deliverables (v6.2.27 – v6.3.4), the forbidden-module check (v6.5.24), riscv64 as an ELF and as a flat image (6.8.4)
-- Pure-cyrius TLS stack — **shipped**: native TLS 1.2 + 1.3 (`lib/tls_native.cyr`, v6.0.x), the
-  default backend since v6.1.21; the `libssl.so.3` bridge remains as an opt-in
-  (`-D CYRIUS_TLS_LIBSSL`)
-- No external toolchain in any path — the entire stack is owned
-
-## What Stays from Rust (Eventually)
-
-- Ownership + borrow checker (the core safety model) — not in the language today
-- Type system concepts (traits, generics, lifetimes) — generics, and traits with `impl` blocks
-  (6.7.0) and checked `dyn` trait objects (6.7.8), have shipped; lifetimes have not
-- Zero-cost abstractions
-- `unsafe` as an explicit opt-in — `@unsafe { }` exists (v5.6.3); under the bounds-checked mode
-  (6.7.8) it is what turns a subscript's check off
-
-## What's Already Gone
-
-- ~~Python bootstrap (`x.py`)~~ — never needed
-- ~~crates.io as default registry~~ — Ark
-- ~~Dependency on external governance~~ — sovereign
-- ~~Nested submodule build complexity~~ — upstream archived
-- ~~Requirement to download a pre-built compiler~~ — bootstrap/asm is the only binary
-- ~~Rust as a build dependency~~ — archived, not in any build path
-- ~~LLVM~~ — direct x86_64 codegen, no intermediate
-
-## The Bootstrap — From Metal to Language
-
-```
-bootstrap/asm (29KB committed binary — the seed)
-  → assembles bootstrap/cybs.cyr → cybs (~24 KB bootstrap compiler)
-    → compiles bootstrap/asm.cyr → asm_v2 (byte-identical to the seed ✓)
-    → compiles src/main.cyr → gen1 (a working cycc)
-      → gen1 compiles src/main.cyr → gen2 == build/cycc ✓ (scripts/seed-derive-cycc.sh)
-
-Archive: archive/seed/ (Rust, 2254 lines) — independent re-derivation of the seed
-Trust: bootstrap/SHA256SUMS + bootstrap/verify.sh (rebuilds the seed from the Rust archive)
-```
-
-The seed is small, auditable, and ours. No downloaded binaries. No trust in someone else's CI. The primitives — integers, pointers, registers, memory — are real. They correspond to hardware. The safety system (borrow checker, lifetimes, ownership) will be built *on top of* this reality, not as a replacement for understanding it.
-
-This is what "assembly up" means: the language doesn't hide the machine. It gives you the machine, then helps you not shoot yourself in the foot.
+The primitives are real: integers, pointers, registers and memory correspond to hardware. A safety system, ownership,
+borrowing and lifetimes, is meant to stand on top of that reality and not to replace understanding it. That is what
+"assembly up" means: the language gives you the machine, then helps you not to shoot yourself in the foot.

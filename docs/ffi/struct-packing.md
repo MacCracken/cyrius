@@ -1,38 +1,25 @@
 # Struct-packing pattern for C FFI
 
-When `fncallN` can't call a C function directly (struct-by-value
-args, float args, variadic, >6 args on aarch64, 8 args on x86_64
-SysV — see [`fncall-abi.md`](fncall-abi.md)), the canonical fix is a C shim
-that accepts a packed-args struct by pointer. This doc shows the
-pattern with examples from mabda's `deps/wgpu_main.c` (mabda's cyrius
-side is the folded `lib/mabda.cyr`). Examples 1 and 2 are those shims
-as first written; the note under each says what mabda does today.
-
-**Landed:** v5.4.13 (alongside `fncall7` / `fncall8`).
-
----
+A C function that takes a struct by value, a float, a variable number of arguments, or more arguments than the two
+conventions agree on cannot be called with `fncallN` or `callptr` ([fncall-abi.md](fncall-abi.md) has the exact
+conditions). The way around it is a small C function, a **shim**, that takes the address of a flat struct with the
+arguments in it. This page shows the pattern. Its examples are from mabda, the GPU library: the C side is its
+`deps/wgpu_main.c`, the cyrius side the folded `lib/mabda.cyr`.
 
 ## The pattern
 
 ```
-Cyrius side                   C shim side                   Real C API
-───────────                   ───────────                   ──────────
-build Args struct       →     accept Args*            →     call real fn with
-call fncall2(                 unpack into locals            ABI-correct layout
-    shim_fp,                  fill descriptor(s)
-    subject,                  invoke the wgpu call
-    &args)                    return any result
+cyrius                        the shim, in C                the C API
+──────                        ──────────────                ─────────
+fill an Args struct     →     take an Args*           →     the real function,
+fncall2(shim_fp,              build its descriptors         called as C calls it
+        handle,               call the function
+        &args)                return the result
 ```
 
-Cyrius always calls the shim via `fncall2(shim_fp, subject_handle,
-&args)` — a two-argument call that's always in the safe zone
-(scalars only, ≤ 6 args, no floats, no struct-by-value).
+The cyrius side is always one call with two arguments, a handle and an address, which is right on every target.
 
----
-
-## Example 1 — `wgpu_shim_buffer_map` (5 args)
-
-Original C API:
+## Example 1: a struct by value
 
 ```c
 void wgpuBufferMapAsync(
@@ -40,11 +27,11 @@ void wgpuBufferMapAsync(
     WGPUMapMode mode,
     size_t offset,
     size_t size,
-    WGPUBufferMapCallbackInfo cb   // struct-by-value → needs shim
+    WGPUBufferMapCallbackInfo cb   // a struct by value: needs a shim
 );
 ```
 
-Shim (as first written in `mabda/deps/wgpu_main.c`):
+The shim makes that struct itself:
 
 ```c
 typedef struct {
@@ -53,9 +40,9 @@ typedef struct {
     size_t     offset;
     size_t     size;
     long*      status_ptr;
-} WgpuMapArgs;
+} MapArgs;
 
-void wgpu_shim_buffer_map(WGPUDevice device, WgpuMapArgs* args) {
+void shim_buffer_map(WGPUDevice device, MapArgs* args) {
     WGPUBufferMapCallbackInfo cb = {
         .mode = WGPUCallbackMode_AllowSpontaneous,
         .callback = c_on_buffer_mapped,
@@ -67,73 +54,37 @@ void wgpu_shim_buffer_map(WGPUDevice device, WgpuMapArgs* args) {
 }
 ```
 
-Cyrius caller:
+The cyrius side, with a struct:
 
 ```cyrius
-var args = alloc(40);                  # sizeof(WgpuMapArgs)
-store64(args + 0,  buffer_handle);
-store64(args + 8,  mode);
-store64(args + 16, offset);
-store64(args + 24, size);
-store64(args + 32, &status);
-fncall2(_fp(buffer_map_shim), device, args);
-```
+struct MapArgs { buffer; mode; offset; size; status_ptr; }   # sizeof 40
 
-The same args as a cyrius struct — five 8-byte fields, so the same
-offsets and size (see *Layout* below):
-
-```cyrius
-struct WgpuMapArgs { buffer; mode; offset; size; status_ptr; }   # sizeof 40
-
-var args = WgpuMapArgs { buffer_handle, mode, offset, size, &status };
-fncall2(_fp(buffer_map_shim), device, &args);
-```
-
-**mabda today** (`wgpu_buffer_map_sync` in `lib/mabda.cyr`): the
-shim takes `(device, buffer, mode, offset, size,
-status_ptr)` as six scalars and is called with `fncall6`. It is still
-a shim — it builds the by-value `WGPUBufferMapCallbackInfo` and polls —
-but six scalars meet every direct-call condition in
-[`fncall-abi.md`](fncall-abi.md), so nothing needs packing. Pack only
-past those conditions.
-
----
-
-## Example 2 — `wgpu_shim_copy_buffer_to_buffer` (6 args)
-
-Original C API takes 6 scalars. As first written, the shim packed
-them into `WgpuCopyArgs` for consistency with Example 1:
-
-```c
-typedef struct {
-    WGPUBuffer src;
-    uint64_t   src_off;
-    WGPUBuffer dst;
-    uint64_t   dst_off;
-    uint64_t   size;
-} WgpuCopyArgs;
-
-void wgpu_shim_copy_buffer_to_buffer(
-    WGPUCommandEncoder encoder, WgpuCopyArgs* args
-) {
-    wgpuCommandEncoderCopyBufferToBuffer(
-        encoder, args->src, args->src_off,
-        args->dst, args->dst_off, args->size
-    );
+fn map_sync(shim_fp, device, buffer, mode, offset, size): i64 {
+    var status = 0;
+    var args = MapArgs { buffer, mode, offset, size, &status };
+    fncall2(shim_fp, device, &args);
+    return status;
 }
 ```
 
-**mabda today** (`wgpu_command_encoder_copy_buffer_to_buffer` in
-`lib/mabda.cyr`): this shim is gone — six scalars need none, so mabda
-calls `wgpuCommandEncoderCopyBufferToBuffer` directly with `fncall6`.
-The packed form above is the shape such a shim takes; a
-direct-callable API does not need one.
+or with an address and offsets, which is the same to C:
 
----
+```cyrius
+var args = alloc(40);
+store64(args, buffer);
+store64(args + 8, mode);
+store64(args + 16, offset);
+store64(args + 24, size);
+store64(args + 32, &status);
+fncall2(shim_fp, device, args);
+```
 
-## Example 3 — nested-struct descriptor (the render-pass case)
+**A shim need not pack.** mabda's own (`wgpu_shim_buffer_map`) takes `(device, buffer, mode, offset, size, status_ptr)`,
+six plain words, and `wgpu_buffer_map_sync` calls it with `fncall6`. And a C function that takes six plain words needs
+no shim: `wgpuCommandEncoderCopyBufferToBuffer` is called directly. Pack when the words are too many, or when a
+descriptor has to be built, as in the next example.
 
-Original C API:
+## Example 2: a descriptor with structs in it
 
 ```c
 WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(
@@ -142,99 +93,84 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(
 );
 ```
 
-The descriptor nests a `colorAttachments` array, a
-`depthStencilAttachment` sub-struct, and a `timestampWrites`
-sub-struct. Building that layout from cyrius would require nested
-`alloc` + `store64` sequences that duplicate the C struct layout
-and silently break on any wgpu version bump. The shim owns the
-layout instead:
+The descriptor goes by address, so the call itself would be right. But it holds an array, two pointers to structs and a
+string view, and its layout changes with wgpu's version. Written with `store64` from cyrius it would break without a
+word. The shim owns it:
 
 ```c
 typedef struct {
-    void*       color_attachments;      // pointer to packed array
-    long        color_attachment_count; // i64
-    void*       depth_stencil;          // pointer or NULL
-    void*       timestamp_writes;       // pointer or NULL
-    const char* label;                  // cstr or NULL
+    const WGPURenderPassColorAttachment*        color_attachments;
+    uint64_t                                    color_attachment_count;
+    const WGPURenderPassDepthStencilAttachment* depth_stencil;     // or NULL
+    const WGPUPassTimestampWrites*              timestamp_writes;  // or NULL
+    const char*                                 label;             // or NULL
 } WgpuBeginPassArgs;
 
 WGPURenderPassEncoder wgpu_shim_command_encoder_begin_render_pass(
-    WGPUCommandEncoder enc, const WgpuBeginPassArgs* args
-) {
-    WGPURenderPassDescriptor desc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
-    desc.colorAttachmentCount = args->color_attachment_count;
+    WGPUCommandEncoder encoder, const WgpuBeginPassArgs* args) {
+    WGPURenderPassDescriptor desc = {0};
+    if (args->label) {
+        desc.label.data = args->label;
+        desc.label.length = mabda_label_len(args->label);
+    }
+    desc.colorAttachmentCount = (size_t)args->color_attachment_count;
     desc.colorAttachments = args->color_attachments;
     desc.depthStencilAttachment = args->depth_stencil;
     desc.timestampWrites = args->timestamp_writes;
-    if (args->label) {
-        desc.label.data = args->label;
-        desc.label.length = strlen(args->label);
-    }
-    return wgpuCommandEncoderBeginRenderPass(enc, &desc);
+    return wgpuCommandEncoderBeginRenderPass(encoder, &desc);
 }
 ```
 
-Cyrius builds the flat `WgpuBeginPassArgs` and passes `&args` via
-`fncall2`. The shim owns all wgpu descriptor layout details.
-
----
+cyrius fills the five words and calls `fncall2(shim_fp, encoder, args)`.
 
 ## Design notes
 
 ### Layout
 
-Keep the `SomethingArgs` struct layout **flat and stable**. Each
-field is one 8-byte slot (pointer or i64 widened from smaller
-types). Match cyrius's `store64(args + offset, value)` write
-pattern. Don't mix widths or embed sub-structs — the shim unpacks
-into the real descriptor.
+Keep the struct flat. The simplest rule is that every field is 8 bytes: a pointer, or an integer made wide. Then the
+cyrius struct, the C struct and `store64(args + 8 * n, v)` agree.
 
-A cyrius `struct` follows the same rule only when every field is
-8 bytes (an untyped field, `i64`, a `*T`, `cstring`, …). Cyrius lays
-fields out in declaration order with **no alignment padding** — a
-narrow field (`i8` / `i16` / `i32`) is packed against the next one
-(`struct { a: i32; b: i64; }` is 12 bytes, `b` at offset 4) where C
-pads to 16 with `b` at 8 — so a narrow cyrius field does not line up
-with the C struct. ⚠ `u8` / `u16` / `u32` and `f32` fields are full
-8-byte words, so they do not match a narrow C field either. The width
-of each field type is in the *Field types* table of
-[`cyrius-guide.md`](../guides/cyrius-guide.md#field-types-v6610).
+Narrow fields work too, with one rule: **a cyrius struct has no padding**. Its fields lie one behind the other in the
+order of their declaration, and it ends with the last one. So it is the C struct when C needs no padding either: every
+field at a multiple of its own size, and the whole a multiple of the largest. Where C pads, write the padding as a field:
+
+```cyrius
+# C: struct Info { bool flag; enum Kind kind; float gain; double time; const char* name; };
+struct Info { flag: u8; pad0: u8[3]; kind: i32; gain: f32; pad1: u32; time: f64; name: cstring; }   # 32 bytes too
+```
+
+| C | cyrius field |
+|---|---|
+| `int8_t` to `int32_t`, `uint8_t` to `uint32_t` | `i8` to `i32`, `u8` to `u32` |
+| `int`, an `enum` | `i32` |
+| `float`, `double` | `f32`, `f64` |
+| `bool` | `u8` |
+| `size_t`, `int64_t`, a pointer | no type, `i64`, `*T`, `cstring` |
+
+⚠ A cyrius field of type `bool` or of an enum's type is 8 bytes. `struct { kind: i32; time: f64; }` is 12 bytes with
+`time` at 4; C's has 16, with `time` at 8. (`u8`, `u16`, `u32` and `f32` fields are narrow since 6.7.10.) The widths of
+all field types: [guide](../guides/cyrius-guide.md#field-types-v6610).
 
 ### Lifetime
 
-The `args` pointer is valid **only for the duration of the
-`fncall2`**. If the real C API captures the pointer (e.g. async
-callback that reads args later), the shim must copy data out of
-`*args` before returning. All three examples above satisfy this:
-`buffer_map` submits immediately, `copy_buffer_to_buffer` dispatches
-synchronously, `begin_render_pass` builds the descriptor locally.
+The args struct has to live until the call returns, and no longer. A C API that keeps the address, for a callback that
+reads it later, needs a copy that the shim makes. ⚠ A pointer inside the struct has its own lifetime: in example 1 the
+callback writes through `status_ptr`, so the shim waits for it with `wgpuDevicePoll` before it returns.
 
-### Error handling
+### Errors
 
-Shims should return an `int64_t` or pointer so cyrius can detect
-failure. `void`-returning real APIs become `int wgpu_shim_X(…)`
-returning 0 on success and negative on failure (matching cyrius's
-syscall return convention). Callers then `assert_eq(r, 0, "…")`.
+Give a shim an `int64_t` or a pointer as its result: 0 for success and a negative number for an error, as cyrius's system
+calls have it. ⚠ Not an `int`: C leaves the upper half of the register undefined, so on x86_64 and aarch64 a -1 arrives
+as 4294967295 and `r < 0` is false.
 
-### Build integration
+### Build
 
-`cyrius build` compiles cyrius only: no `cyrius.cyml` key names C
-sources (`cyrius help manifest` lists every key) and the build
-never runs a C compiler. The shims are built with the C toolchain
-as part of the C side the program already has — mabda keeps them in
-`deps/wgpu_main.c`, its C launcher (see "Satisfying it" in
-[`fncall-abi.md`](fncall-abi.md)) — and their addresses reach cyrius
-as function pointers. No changes are needed at the cyrius-stdlib
-level.
-
----
+`cyrius build` compiles cyrius alone. No key of `cyrius.cyml` names a C source (`cyrius help manifest` lists the keys).
+The shims are built by the C compiler with the rest of the C side, which gives cyrius their addresses: in mabda that
+is the launcher, `deps/wgpu_main.c` ([fncall-abi.md](fncall-abi.md#c-code-of-glibc-needs-glibcs-fs) says what a launcher
+is for). `object;` as the first line of the entry file makes cyrius's side an object for the C linker.
 
 ## See also
 
-- [`fncall-abi.md`](fncall-abi.md) — direct-vs-shim decision table.
-- `lib/fnptr.cyr` — `fncallN` implementations + header comment.
-- mabda `docs/issues/2026-04-19-fncall6-wgpu-crash-resolution.md`
-  — the case study that surfaced this pattern as a policy (its
-  crash's root cause was the `%fs` prerequisite in `fncall-abi.md`,
-  not the argument count).
-- mabda `deps/wgpu_main.c` — reference implementation of 5+ shims.
+- [fncall-abi.md](fncall-abi.md): the calling conventions, and when a call can be direct.
+- `lib/fnptr.cyr`: `fncall0` to `fncall8`.
