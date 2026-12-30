@@ -12201,19 +12201,16 @@ syscall(60, main());
 
 ## TypeScript / TSX → JavaScript (`cycc --emit-js`)
 
-The `--emit-js` flag (v6.1.11+) emits browser-runnable JavaScript from TypeScript
-and TSX source, stripping types and lowering JSX to hyperscript calls. Single-file
-emission; no bundler. Run directly via `cycc --emit-js <file.tsx>` or surface
-through the CLI: `cyrius build --target=js <in.tsx> <out.js>`.
+The compiler turns a TypeScript or TSX file into JavaScript that a browser runs: it takes the types out and turns JSX into
+calls. It does one file at a time. It does not check types and does not bundle.
 
 ```sh
-# Direct invocation
-cycc --emit-js app.tsx                  # JS → stdout
-
-# Via the build CLI
-cyrius build --target=js app.tsx app.js # every POSIX host; refused BY NAME on Windows (6.7.15)
-cyrius check --target=js app.tsx        # the same front end's verdict, no file written (6.8.2)
+cyrius build --target=js app.tsx app.js
+cyrius check --target=js app.tsx        # the same verdict, and no file
+cycc --emit-js app.tsx                  # the compiler alone: the JavaScript on stdout
 ```
+
+`cyrius build --target=js` works on Linux and macOS. On Windows it is refused; run `cycc.exe --emit-js app.tsx > app.js`.
 
 ### Type Stripping
 
@@ -12237,10 +12234,10 @@ function process(c: Config, f: Handler<number>): number {
 ```javascript
 // Emitted JavaScript
 function process(c, f) {
-    const x = c.port;
-    const y = f(x);
-    const z = y.toString();
-    return z.length;
+  const x = c.port;
+  const y = f(x);
+  const z = y.toString();
+  return z.length;
 }
 ```
 
@@ -12261,7 +12258,7 @@ optional chaining, the assignments `??=`, `||=`, `&&=`, and import attributes.
 
 ### Enums
 
-An enum is written as the object TypeScript builds (since 6.8.4):
+An enum is written as the object TypeScript builds:
 
 ```typescript
 // Input TypeScript
@@ -12292,8 +12289,7 @@ var Mode;
 
 ### Parameter Properties
 
-A constructor's parameter with `public`, `private`, `protected`, `readonly` or `override` declares a field and sets it
-(since 6.8.4):
+A constructor's parameter with `public`, `private`, `protected`, `readonly` or `override` declares a field and sets it:
 
 ```typescript
 // Input TypeScript
@@ -12369,8 +12365,8 @@ $ printf '%s\n' 'let a;' '@dec class C {}' | cycc --emit-js
 error: --emit-js: line 2: a decorator is not supported; nothing written
 ```
 
-Anything else the front end does not read is refused by the token it stops at: `cannot parse ','
-here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
+Anything else the front end does not read is refused by the token it stops at: `cannot parse ',' here`,
+`expected ';' before 'x'`. These are valid TypeScript, and not read yet:
 
 - the comma operator (`a = 1, b = 2;`, also in `for (…; …; i++, j--)`), two variables in a `for`'s first
   clause, an empty place in an array literal (`[1, , 2]`), a default in an assignment's object pattern
@@ -12383,8 +12379,7 @@ here`, `expected ';' before 'x'`. These are valid TypeScript, and not read yet:
 - type arguments on a JSX tag (`<List<T> />`)
 - a constraint on an inferred type (`A extends (infer U extends string)[] ? U : never`)
 
-A few of them, and `f<T> / b` alone, end in the lexer, which names the line and a number (`line 1: ts lex error, code
-11`).
+A few of them, and `f<T> / b` alone, end in the lexer, which names the line and a number (`line 1: ts lex error, code 11`).
 
 Also refused by the token, for no JavaScript engine would load them: a reserved word as a variable's name
 (`function f(delete)`, and in a class `static`, `let` and the others strict code reserves), a value given to what holds
@@ -12392,14 +12387,9 @@ none (`f() = 1`, `f()++`), a rest parameter that is not the last, `-a ** b`, and
 operand has to stand (`a || () => {}`, `() => {} as T`; put it in parentheses). The emitter does not look for every
 such error: `let a, a;` and `get a(b) {}` are written as they stand.
 
-Before 6.8.4 the emitter left out what it had no text for and exited 0: `static foo() {}` came out
-as `foo() {}`, a getter as a method, `class D extends B` with no base, an enum as nothing. Pinned by
-`tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
-
 ### JSX Lowering
 
-JSX syntax is lowered to hyperscript pragma calls. The pragma defaults to `h`
-and is configurable via the `CYRIUS_JSX_PRAGMA` environment variable.
+A JSX element becomes a call of a function, `h` unless the environment variable `CYRIUS_JSX_PRAGMA` names another.
 
 ```typescript
 // Input TSX
@@ -12415,27 +12405,25 @@ function NoteRow({ id, body }: Note): JSX.Element {
 ```javascript
 // Emitted JavaScript (default pragma `h`)
 function NoteRow({ id, body }) {
-    return h("li", { className: "note", "data-id": id }, h("span", null, body));
+  return (h("li", { className: "note", "data-id": id }, h("span", null, body)));
 }
 ```
 
 Tag lowering follows TypeScript: a name that begins with a–z or holds a `-` is an element's, a string
 (`<div />` → `"div"`, `<my-tag />` → `"my-tag"`), and so is `<svg:a />`; any other name is a value
 (`<MyComp />` → `h(MyComp, null)`), and so are a member and `this`, whatever they begin with
-(`<menu.Item />` → `h(menu.Item, null)`; a string before 6.8.4).
+(`<menu.Item />` → `h(menu.Item, null)`).
 
-Attributes become object keys — valid JS identifiers bare, others quoted (`className` bare, `data-id`
-quoted). `{expr}` values inlined, spreads
-(`{...obj}`) passed through; an attribute's value may be an element (`icon=<b />`). `{expr}` children
-inlined, `{...list}` spread. Self-closing handled.
+Attributes become the keys of an object, in quotes where the name is no identifier (`className`, `"data-id"`). A value
+`{expr}` and a spread `{...obj}` are written as they stand, and a value may be an element (`icon=<b />`). A child `{expr}` is
+an argument, and `{...list}` is spread.
 
 A fragment is a call whose tag and props are null: `<>a<b/></>` is `h(null, null, "a", h("b", null))`. With the
-built-in `h` that is a `DocumentFragment` (since 6.8.5): its children, and no element around them. Appended, it
+built-in `h` that is a `DocumentFragment`: its children, and no element around them. Appended, it
 moves its children into the parent and is empty then, so a second append adds nothing; and it has no `remove()`,
 `replaceWith()` or `setAttribute()`. A page that wants to move or take out what it shows writes an element there.
-Before 6.8.5 a fragment was an element named `<null>`, which stood between `ul` and `li`. See CHANGELOG [6.8.5].
 
-Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
+Text follows JSX's own rule, so it shows what the source shows:
 
 | Source | Child |
 |---|---|
@@ -12445,16 +12433,11 @@ Text follows JSX's own rule (since 6.8.4), so it shows what the source shows:
 | `&foo;` | the file is refused: ``the character reference `&foo;` is not supported`` |
 
 An attribute's string has the same character references. It has no escapes (`title="a\n"` holds a
-backslash) and may hold a line break. A `&` that begins no reference is itself. Before 6.8.4 both ends of
-every text were trimmed (`Hi {name}` read "HiAnn"), the lines of a text kept their indentation, and a
-reference was written as its source, at exit 0. See CHANGELOG [6.8.4].
+backslash) and may hold a line break. A `&` that begins no reference is itself.
 
 ### Standalone Hyperscript Runtime
 
-When JSX is present and using the default `h` pragma, the emitter prepends
-a ~12-line standalone `h` function so the output runs in a browser with zero
-dependencies. A custom `CYRIUS_JSX_PRAGMA` suppresses the prelude (consumer
-brings the runtime):
+A file with JSX gets this `h` in front of its own code, so the output runs in a browser as it is:
 
 ```javascript
 function h(t, p, ...c) {
@@ -12473,20 +12456,17 @@ function h(t, p, ...c) {
 }
 ```
 
-Custom pragma (e.g., `React.createElement`):
+With another function it is left out, and the module imports its own:
 
 ```sh
 CYRIUS_JSX_PRAGMA=React.createElement cycc --emit-js app.tsx
-# Prelude is suppressed; consumer imports React
 ```
 
-The pragma is used whole, up to 255 bytes (a longer value is ignored with a warning naming
-the variable, as for every `CYRIUS_*` knob). Before 6.7.20 it was cut at 63 bytes, and the
-JSX called the cut name. See CHANGELOG [6.7.20].
+The name may have up to 255 bytes. A longer one is ignored, with a warning.
 
 ### ESM Import/Export Pass-Through
 
-Named imports and exports pass through verbatim; type-only names are pruned:
+Imports and exports are written as they stand, without the names of types:
 
 ```typescript
 // Input
@@ -12502,16 +12482,10 @@ export { renderNote, printNote };
 import { setup } from "./util";
 ```
 
-`export type` declarations and `import type` statements are dropped entirely
-since they have no runtime meaning. Every interface and type alias the module declares is
-pruned, however many there are — before 6.7.20 only the first 512 were recorded, so a 513th
-named in `export { … }` reached the JS and the module failed to load. See CHANGELOG [6.7.20].
-A specifier marked `type` is dropped alone: `import { type Config, setup }` gives
-`import { setup }`, and a list of nothing else gives `import "./config";`. `{ type }`,
-`{ type as q }` and `{ type as as }` name a value called `type`. Before 6.8.4 the `type` was
-dropped and the name kept.
-Import attributes (`with { type: "json" }`) stay, on an import and on a re-export (`export { a }
-from "m" with { … }`, since 6.8.4).
+`export type` and `import type` are dropped whole. A specifier marked `type` is dropped alone:
+`import { type Config, setup }` gives `import { setup }`, and a list of nothing else gives `import "./config";`. `{ type }`,
+`{ type as q }` and `{ type as as }` name a value called `type`. Import attributes (`with { type: "json" }`) stay, on an
+import and on a re-export (`export { a } from "m" with { … }`).
 
 A name the file knows only as a type — an interface, an alias, a namespace of types, or a name
 imported with `type` — is dropped from `export { … }` and from `export default` too. An import that
@@ -12533,32 +12507,12 @@ import { delete as remove } from "./store.js";
 Such a word may also name a function, a class, a parameter, a type or an interface. Where a line
 break follows it, it is the name and not the keyword (`type` + line break + `from = 1` is two
 statements), as in TypeScript. A reserved word binds nothing: `import { delete }` with no `as` is
-refused. Before 6.8.4 the emitter wrote nothing where the name was, at exit 0: `p.finally(1)` came
-out as `p.(1)`. Pinned by `tests/gates/toolchain/emit_js_rows.sh`. See CHANGELOG [6.8.4].
+refused.
 
-### String / Template Literals
+### Literals and Layout
 
-String literals (single/double/backtick), number literals, and regex are
-re-emitted verbatim. Template literals preserve interpolations:
-
-```typescript
-const msg = `Hello, ${name}!`;
-const pattern = /foo(bar|baz)/g;
-```
-
-```javascript
-const msg = `Hello, ${name}!`;
-const pattern = /foo(bar|baz)/g;
-```
-
-Template literal `${}` expressions are recursively emitted, preserving nesting.
-
-### Indented Output
-
-(v6.1.12+) Structural indentation (2 spaces per level) is applied to block
-bodies (class, function, switch, control flow). Indentation is applied only
-at structural newlines, never inside verbatim strings or template content,
-so template literals carrying their own newlines are never re-indented:
+Strings, numbers and regular expressions are written as they stand. A template keeps its text, line breaks included, and what
+stands in its `${}` is written as any expression is. Everything else is indented by two spaces for each level:
 
 ```javascript
 function outer() {
@@ -12577,113 +12531,57 @@ unchanged`;
 }
 ```
 
-### Validation
+### How far to trust it
 
-The emitter keeps a walk-verification gate from v6.1.10: it exits non-zero
-if any node is reached twice (indicating a corrupted AST) or a list entry
-is out of range. Since 6.8.4 it also takes the source's tokens one by one as it writes them,
-and refuses the file at the first one that is neither a type's nor written (see *What Is
-Refused*). That check does not see what is written in another form than the source has: the text of
-enums, parameter properties and JSX. It is held by fixtures, whose JavaScript is compared byte for byte
-(`tests/gates/toolchain/emit_js_rows.sh`) and run (`emit_js_runs_under_node.sh`, which needs node).
+The emitter takes the source's tokens one by one as it writes, and refuses the file at the first one that is neither a type's
+nor written. So nothing is left out in silence. What it writes in another form than the source has, enums, parameter
+properties and JSX, that check does not see: tests compare that JavaScript byte for byte, and run it. There are no source
+maps.
 
 ### Size Limits
 
-The JavaScript is built in the compiler's output buffer (1 GiB) and written whole. Output that
-would pass the buffer is refused by name — `error: --emit-js: output exceeds 1073741824 bytes;
-nothing written`, exit 1, nothing on stdout. Before 6.7.20 the emitter stopped storing at
-2 MiB and exited 0, so a module of more than 2,097,152 bytes of JS came out cut.
+Each is refused by name, exit code 1, nothing on stdout:
 
-The source `--emit-js` reads is at most 16,777,215 bytes: the emitter decodes each token's span
-(a 24-bit offset and a 24-bit length), so a longer source is refused by name — `error:
---emit-js: the source is N bytes, over the 16777215 that 24-bit token spans address; nothing
-written`, exit 1. Before 6.7.20 a span past 16 MiB wrapped: text came from the wrong offset and a
-plain function read as `async`, at exit 0. `--lex-ts` and `--parse-ts` decode no span and keep
-the 24 MiB source cap. See CHANGELOG [6.7.20].
+- the source: 16,777,215 bytes;
+- its tokens: 262,143 (`ts lex error, code 2`); names, literals, operators and the like: 87,381
+  (`a file with more syntax than the front end's tables hold is not supported`);
+- nesting: about 8,000 elements of JSX in one another (`ts lex error, code 21`), some 8,000 brackets or 2,500 templates
+  (`syntax nested this deep is not supported`);
+- the JavaScript: 1 GiB.
 
-A file has at most 262,143 tokens (`line N: ts lex error, code 2`), and 87,381 names, literals, operators and other
-nodes, 131,072 places in lists and 8,192 items in the lists open at one time (`line N: a file with more syntax than the
-front end's tables hold is not supported`). Before 6.8.4 the tokens past the first cap were left out, and a file whose
-statement ended there was written without the rest, exit 0. What is nested has a bound too: about 8,000 elements of JSX
-in one another (`line N: ts lex error, code 21`), and otherwise what 7 MB of stack hold, on x86_64 some 8,000 brackets
-or 2,500 templates (`line N: syntax nested this deep is not supported`); it was a crash. Pinned by
-`tests/gates/toolchain/emit_js_size_caps.sh`.
+### Which compilers have it
 
-### Platform & Build Support
-
-`cycc --lex-ts`, `--parse-ts` and `--emit-js` run the TypeScript front end on **every
-compiler** — x86_64 and aarch64 Linux, both macOS compilers, Windows `cycc.exe`, the
-`cycc_aarch64` / `cycc_win` cross compilers and `cycc_riscv64` (6.8.1) — with the same exit codes, diagnostics and JS
-bytes as x86_64 Linux (6.7.15). Each reads stdin, or the file named after the flag
-(`cycc --emit-js app.tsx`; on Windows a quoted path and a non-ASCII name work, the command
-line split as `CommandLineToArgvW` splits it). `ts_test_runner` therefore works on every
-POSIX install. The cx compiler (`cycc_cx`) has no TS front end.
-
-The compilers that run on Linux (`cycc`, `cycc_aarch64`, the aarch64 native `cycc`, `cycc_riscv64`, the
-Linux-hosted `cycc_win` and `cycc_cx`) read their flags and that path whole: a command line of up
-to 2,097,151 bytes is read in full, and a longer one is refused by name (`error: the command line
-is longer than 2097151 bytes`, exit 1), never scanned cut. Since 6.7.21 they copy it — and read
-their `CYRIUS_*` knobs and their `CYRIUS_HOME` / `HOME` — off the process's initial stack through
-the same `_args_sp0` anchor a program's landing stores (see *Example: Cross-Platform Argument
-Parsing*), so a compiler in a chroot without `/proc`, or with no free descriptor, still sees them:
-there it read none (`cycc --version` compiled stdin into an ELF, `CYRIUS_PIE=1` and the CLI's
-`--win` were ignored, and no stdlib include resolved). Only the seed's first compiler, which cybs
-builds without the landing store, reads `/proc/self/cmdline` and `/proc/self/environ`.
-Before 6.7.16 they read its first 255 bytes, so a path that ended past them was cut and the
-cut name opened (`error: cannot open '<prefix>'` for a file that exists), and a flag past them
-(`--version`, `--syntax-only`, `--allow-undef`, `--pie`) was ignored. Pinned by
-`tests/gates/toolchain/emit_js_per_host_fork.sh` axis 5. See CHANGELOG [6.7.16].
-The macOS compilers, and `cycc_cx` built for agnos, read their flags off the entry stack instead
-(neither system has a `/proc`; see *The cx compiler on agnos*).
-
-`cyrius build --target=js` runs on every POSIX host — arm64 macOS included since 6.7.16, where
-the CLI refused it (rc 1, "runs this host's cycc, not the compiler another target selector
-chose") because its default compiler is `cycc_aarch64`, not `cycc`. On Windows it **refuses by name**:
-`cycc.exe` has `--emit-js`, but the CLI has no Windows spawn that writes the compiler's output
-to a file — run `cycc.exe --emit-js app.tsx > app.js` directly.
-
-> ⛔ Before 6.7.15 every compiler but x86_64 Linux's IGNORED the three flags and compiled the
-> TypeScript as cyrius: `--parse-ts` on `let x: number = 1;` failed with a cyrius parse error,
-> on `var x = 42;` it wrote an ELF to stdout with exit 0, and `ts_test_runner` reported every
-> file as failed. Before v6.6.6 the CLI then renamed that binary over the `.js` and printed
-> `OK`; 6.6.6 refused `--target=js` by name off x86_64 Linux. Pinned by
-> `tests/gates/platform/ts_flags_every_driver.sh` and
-> `tests/gates/toolchain/emit_js_per_host_fork.sh`. See CHANGELOG [6.6.6], [6.7.15].
-
-### Limitations
-
-- Single-file emission; no module bundling or tree-shaking
-- No JSX component props typing validation (TS type-checking is lost)
-- The TS parser is self-hosted (in every compiler but `cycc_cx`, since 6.7.15)
-- No source maps
+Every compiler but `cycc_cx`: on Linux, macOS and Windows, the cross compilers too, with the same output byte for byte.
+`--emit-js` and its relatives `--lex-ts` (tokens alone) and `--parse-ts` (syntax alone) read stdin or the file that is named
+after them.
 
 ## Example Programs
 
-See `programs/` for example programs (beside the toolchain's own tools and target probes):
-- **CLI tools**: cat, echo, head, wc, grep, hexdump, tail, tr, uniq, sort, basename, cols, count, toupper, rot13, rev, nl, seq, tee, yes, true, false
-- **Algorithms**: fizzbuzz, primes, sieve, collatz, ackermann, gcd, brainfuck, life, xor
-- **Data structures**: struct_list (linked list), alloctest (heap), strtype (fat strings)
-- **Systems**: bitfield (PTE/GDT/IDT), asmtest (18 mnemonics), points (nested structs + typed ptrs)
-- **Kernel**: kernel_hello (VGA), isr_stub (interrupt patterns), boot_serial and
-  boot_sbi (the x86_64 and the riscv64 `kernel;` program `scripts/qemu-boot-gate.sh` really boots
-  under QEMU)
+`programs/` has example programs beside the toolchain's own tools. Some of them:
 
-The AGNOS kernel itself is **not** in this repo — it lives in the separate `agnos` repo and
-is built with this toolchain.
+- **Command line tools**: cat, echo, head, wc, grep, hexdump, tail, tr, uniq, sort, basename, cols, count, toupper, rot13,
+  rev, nl, seq, tee, yes, true, false
+- **Algorithms**: fizzbuzz, primes, sieve, collatz, ackermann, gcd, brainfuck, life, xor
+- **Data structures**: struct_list (a linked list), alloctest (the heap), strtype (`Str`), points (nested structs and typed
+  pointers)
+- **Close to the machine**: bitfield (page table and descriptor entries), asmtest (assembly mnemonics), kernel_hello (VGA
+  text), isr_stub (interrupt handlers), boot_serial and boot_sbi (kernels for x86_64 and riscv64 that
+  `scripts/qemu-boot-gate.sh` boots under QEMU), efi_probe (a UEFI application)
+
+The AGNOS kernel is in a repository of its own, `agnos`, and is built with this toolchain.
 
 ## Architecture
 
-```
-bootstrap/asm (29KB seed)
-  → cybs (~24 KB bootstrap compiler)
-    → cycc (modular compiler + IR)
-      → cycc_aarch64 (Linux + macOS Mach-O cross-compiler)
-      → cycc_win    (Windows PE32+ cross-compiler)
-      → cycc_cx     (cyrius-x bytecode; run by programs/cxvm.cyr)
-      → cycc_riscv64 (riscv64 Linux cross-compiler; in the release since 6.8.2)
-      → the AGNOS kernel (separate `agnos` repo)
+```text
+bootstrap/asm            the seed, 29 KB
+  → cybs                 the bootstrap compiler, about 24 KB
+    → cycc               the compiler
+      → cycc_aarch64     for aarch64 Linux and arm64 macOS
+      → cycc_riscv64     for riscv64 Linux
+      → cycc_win         the compiler as a Windows program
+      → cycc_cx          for cx bytecode, which cxvm runs
 ```
 
-Current cycc size, IR pipeline state, and cross-compiler stats live in
-[`docs/development/state.md`](../development/state.md). Per-release narrative
-is in [`docs/development/completed-phases.md`](../development/completed-phases.md).
+`cycc` itself writes x86_64 programs for Linux, Windows, macOS, AGNOS and UEFI. The compiler from the inside is in
+[architecture/cyrius.md](../architecture/cyrius.md), its size now in [state.md](../development/state.md), and what each
+release brought in [completed-phases.md](../development/completed-phases.md).
