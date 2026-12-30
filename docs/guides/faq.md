@@ -168,3 +168,6 @@ A string that you build yourself needs a 0 after its last byte: `store8(buf + le
    `Option`, `Either` and every `enum Name: stack` come back in two registers, and an `enum Name: union` is stored in
    place.
 5. **`>>` fills with zeros.** The shift that keeps the sign is `>>>`.
+6. **`println` prints a number for a value whose type is `i64`.** A function that is declared `: i64` can still return a
+   pointer to text, and `println(getenv("HOME"))` prints its address. Say what it is:
+   `var home: cstring = getenv("HOME");`, then `println(home)`.
