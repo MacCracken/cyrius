@@ -14,7 +14,7 @@ release's record, with the user's decisions, is its [CHANGELOG.md](../../CHANGEL
 
 ## Where we are
 
-**Current head: v6.8.6** (2026-12-29) — every program that the CLI builds is without its dead code, on Windows and Intel macOS too; a pointer to another struct is refused where it is stored; a list of values in a `case`; FAE and DUST for agnos; kernels in the upper half; D1 – D5; patra 1.17.8 refolded; no ledger id spent · cycc **3,102,672 B** · `cycc-native-aarch64` **3,740,928 B** · **1,036** `.tcyr`, **676** in `crossos/`, all compile for riscv64 · **33** fuzz harnesses · **118** `lib/*.cyr` · **798** shell gates under `tests/gates/<bucket>/` · api-surface **7,009** · `release-gate.sh` GREEN on `5f82cf71e`: check.sh 802 / 802 shell gates, the driver 128 / 128, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
+**Current head: v6.8.6** (2026-12-29) — every build is faster with no switch: operands, arguments and addresses in registers, divisions by a constant without a divide; a function that ends without a `return` gives 0; what one spelling refuses, every spelling refuses; `o = &o2;` copies; programs made from seeds together with what they must print; D1 – D4; all twelve folds refolded; no ledger id spent · cycc **2,705,496 B** · `cycc-native-aarch64` **2,954,632 B** · **1,053** `.tcyr`, **693** in `crossos/`, all compile for riscv64 · **33** fuzz harnesses · **118** `lib/*.cyr` · **810** shell gates under `tests/gates/<bucket>/` · api-surface **7,034** · `release-gate.sh` GREEN on `@GATE@`: check.sh @CHK@ shell gates, the driver @DRV@, 0 SKIPs, ecb · ach · cass · pi · rv on the whole corpus
 
 > Every figure above is DERIVED (2026-10-08), never carried. `version-bump.sh` rewrites only the stamp's version and
 > the `(…)` after it — re-derive the rest at each release (`find tests/gates -name '*.sh' | wc -l`, …). Keep the stamp
@@ -66,11 +66,11 @@ left: DUST's line data (item 4) comes with § *Line-level debug information* in 
 "it can be a release of its own just keep it in the 6.8.x workloads"): [the issue](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md).
 It is two releases (the user, 2026-12-29, after the scoping built both parts):
 
-**6.8.7** — in work. What needs no IR and helps every build, on x86_64, aarch64, riscv64 and cx: operands off the stack, a division by a
-constant (a shift for a power of two, a multiplication for others on x86_64), a load through its own address, short addresses. Before it a tool that writes
-programs with a known result and a gate that runs them, for the corpus does not see what such work breaks. Beside it: a function that reaches
-its closing brace without a `return` gives 0 on every target, one that holds `asm` keeps what its asm leaves; what one spelling of a wrong value refuses, every spelling
-refuses; `o = &o2;` copies; the readers' repairs; three library asks; and all twelve folds on pin 6.8.6.
+**6.8.7** — ✅ what needs no IR and helps every build, on x86_64, aarch64 and riscv64: operands, arguments and addresses in registers, a division by a constant
+without a divide. Eight counted loops run 11 to 52 % fewer instructions on x86_64, 20 to 40 % on aarch64 and 45 to 70 % on riscv64, and the compiler compiles the
+same source in 15 to 46 % less time on four of the five machines (5 % on Windows). `programs/dev/oracle.cyr` writes programs together with what they must print, and
+a gate runs them. Beside it: a function that ends without a `return` gives 0, what one spelling of a wrong value refuses every spelling refuses, `o = &o2;` copies,
+three library asks, and all twelve folds on pin 6.8.6. Record: CHANGELOG [6.8.7].
 
 **6.8.8** — the pass that rewrites whole functions, asked for by a switch, x86_64 Linux and Intel macOS first. It reads a function back from its own code and
 writes it again with values in registers. The prototype compiles cycc in a third less time than 6.8.6, but it removes a store that is meant to wipe a key: that
@@ -153,6 +153,8 @@ the register picker the rv64 emitters are written against, so the port starts af
   cannot be read is refused on x86_64 and aarch64 as on riscv64. Record: CHANGELOG [6.8.5].
 - **6.8.6** — ✅ nothing of the port. riscv64 programs are built without their dead code by default as all others are, and a riscv64
   kernel linked in the upper half calls through a function's address (booted under QEMU). Record: CHANGELOG [6.8.6].
+- **6.8.7** — ✅ nothing of the port. riscv64 gains the most from the speed work: the compiler compiles itself in 46 % less time on the board. Record:
+  CHANGELOG [6.8.7].
 
 ## v6.8.x — the stdlib review arc, beside the RISC-V releases (the user, 2026-12-20)
 
@@ -186,7 +188,7 @@ release's open against what the port's lanes touch (a family the port is editing
 - [Constant `if` arms](issues/2026-10-08-constant-if-arms-not-folded.md) → roadmap_6, beside the DCE compaction arc.
 - [The public-constants `const` migration](issues/2026-10-08-lib-public-constants-const-migration.md) → roadmap_6:
   a stdlib arc that changes what compiles, with sandhi's patch planned at its open, in v6.9.x.
-- [The optimizer and its IR](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) → 6.8.7 and 6.8.8 (§ *The line after 6.8.1*).
+- [The optimizer and its IR](issues/2026-12-28-ir3-is-correct-but-leaves-the-hot-loops-as-they-are.md) → 6.8.8 (§ *The line after 6.8.1*); what needs no IR came in 6.8.7.
 - [Build profiles and `[build] target`](issues/2026-10-08-manifest-build-profiles-and-target-unread.md) →
   roadmap-future: a CLI feature with two forks.
 - [Poison guard pages](issues/2026-10-08-poison-guard-pages-unbuilt.md) → roadmap-future: P6's unbuilt step, which

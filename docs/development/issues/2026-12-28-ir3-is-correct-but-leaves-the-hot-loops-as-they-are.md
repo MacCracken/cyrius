@@ -1,7 +1,7 @@
 # `CYRIUS_IR=3` is correct and saves under 1 % of the instructions: re-review the IR, and make optimized builds release grade
 
 **Status:** 🟡 **OPEN** — measured on 6.8.5, 2026-12-28: no wrong result found then (two since, repaired in 6.8.6: *Correctness*), and four of four hot loops come out unchanged.
-**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*. What needs no IR is 6.8.7; the pass that rewrites whole functions is 6.8.8, a release of its own (the user, 2026-12-29) — never 7.x.
+**Placement:** open by design — a feature / arc, not a bug: roadmap.md § *The line after 6.8.1*. What needs no IR came in 6.8.7 (*After 6.8.7*, below); the pass that rewrites whole functions is 6.8.8, a release of its own (the user, 2026-12-29) — never 7.x.
 **Asked by:** the user, 2026-12-28: "re-review IR and make improvements and attempt release grade performance".
 **Discovered:** 2026-12-28 during vidya's comparison of Blood, Rust, Cyrius and C
 **Severity:** Medium: the four programs take 2.6 to 10 times as long as `gcc -O2`'s; nothing is wrong or refused
@@ -61,6 +61,29 @@ of the programs were wrong under `CYRIUS_IR=3`: six died with SIGSEGV, one print
 Both are repaired in 6.8.6; axes 9 and 10 of `tests/gates/ir-opt/ir3_substrate_correctness.sh` hold them. No source of this
 repository has either shape, so a corpus without a difference is not enough for "release grade": generated programs belong in its
 list below.
+
+## After 6.8.7
+
+6.8.7 did step 1 of the *Proposed fix*, at emit and with no IR, for x86_64, aarch64 and riscv64. Items 1, 2 and 3 of *Where the instructions go* are done, and
+of item 4 the constant end of a range `for`. The same four programs on the same machine, the default build, the median of 11 rounds in turns on one fast core:
+
+| Program | 6.8.6 | 6.8.7 | gcc 16.2 `-O2` | 6.8.7 ÷ gcc | instructions, 6.8.6 → 6.8.7 |
+|---|--:|--:|--:|--:|--:|
+| prime sieve to 20 M | 76.2 ms | 49.7 ms | 31.0 ms | 1.6 | 1,342 M → 835 M |
+| Collatz below 1 M | 452.0 ms | 159.4 ms | 71.5 ms | 2.2 | 2,697 M → 2,121 M |
+| `fib(38)` | 119.2 ms | 111.6 ms | 28.1 ms | 4.0 | 2,214 M → 1,961 M |
+| 400 × 400 `f64` matrix product | 89.7 ms | 36.0 ms | 9.0 ms | 4.0 | 3,284 M → 1,484 M |
+
+Of the list under *What "release grade" could mean*, these are met without `CYRIUS_IR`: the sieve, the matrix product at under half of its time, the
+self-compile at 20 % less, the generated programs (`programs/dev/oracle.cyr`, `tests/gates/ir-opt/generated_programs.sh`) and the rows in `benches/`
+(`benches/loops.cyr`). Collatz is at 2.2 times and `fib` at 4.0.
+
+**What the emitters still leave**, found by 6.8.7's work, for whoever comes next:
+- a store through a sum, `p.f = v`, makes its address first: 6 to 8 instructions where 2 would do, the largest loss left in code with structs;
+- an argument that needs rcx sends those before it to the stack; an indirect call and a system call fold no argument;
+- a base and an index that are both in registers are added before the load, for only the register picker knows them;
+- `x == -1` loads a 64-bit constant; `0 - 5` and `70000 * 3` are worked out at run time;
+- aarch64 and riscv64: a nested expression, `a - (b - i)`, and every argument but the last still go over the stack.
 
 ## Reproduction
 

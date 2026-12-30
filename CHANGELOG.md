@@ -6,15 +6,249 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Fixed
-- **check.sh's two Windows rows remove what they copy to the test machine.** The delete went to the ssh login shell, which is PowerShell on `cass`:
-  there `del /f /q` is `Remove-Item` with switches it does not know, so it removed nothing and said nothing. Each run left four programs and four
-  `.bat` files in the home directory, 8,140 by 2026-12-29. The line goes through `cmd /c` now, and a file that is still there turns the row red and is
-  named.
+**Compiled programs take fewer instructions on every processor, a function that ends without a `return` gives 0, and what one spelling refuses, every
+spelling refuses.** With no switch and no change to a program, the compiler compiles the same source in 20 % less time on x86_64 Linux,
+29 % on an Apple-silicon Mac, 15 % on an Intel Mac, 24 % on aarch64 Linux, 46 % on riscv64 and 5 % on Windows. A `defer` that was not reached no longer runs, and one that was reached in a loop is no longer lost, so a
+`secret var` in such a place is wiped. Programs are made from seeds together with what they must print, and run on every target, to find what no
+hand-written test does. All twelve folded libraries are at their latest release.
 
-### Changed
+Decisions, the user's of 2026-12-29 (one round, at the open):
+- **D1** 6.8.7 holds the speed work that every normal build gets, on x86_64, aarch64 and riscv64, the repairs and the folds. The pass that rewrites
+  whole functions (`CYRIUS_IR`) is 6.8.8, a release of its own.
+- **D2** a function that reaches its closing brace without a `return` gives 0 on every target. One that holds an `asm` block keeps what its `asm`
+  leaves.
+- **D3** what one spelling refuses, every spelling refuses, also where the refused one gave a right number by luck.
+- **D4** `o = &o2;` with two structs of one type copies o2. The address of another struct is refused there. A handle and a pointer field rebind.
+
+Agent defaults, NOT the user's decisions, each a fork that can still be turned:
+- A direct call of a `#naked` function keeps the last argument in rax on x86_64 (a1) · an x86_64 kernel keeps absolute addresses for its globals, as
+  an aarch64 kernel does (a2) · `fib` is not held to a ratio against `gcc -O2` (a6) · a comparison with a local in memory and `x = x + y` done in
+  place are left as they were on x86_64, for they gained no time on two machines (a9).
+- `sys_unlink` and `xunlink` of a link to a directory take the link away on Windows (a5) · `cyrius lint` names an `assert_summary()` whose result is
+  lost (a8) · unary `~t`, `!t` and `1 + t` on a struct stay as the guide has them (a10).
+- `o = &az;`, with az an array of o's struct, copies its first element, and `idv<i64>(t)` with a struct over 8 bytes is refused: 6.8.2's agent default
+  a8 took its first word.
+- **Beyond the nine spellings that D3 was asked with.** Each of these refuses programs that compiled: a method's vector as a branch, `{ s.vv(5) }` ·
+  `pick(1, t)`, where the argument before makes the type an integer, and `g(p + q)` with an operator that gives a struct over 8 bytes · a vector in
+  parentheses in a struct's or a pointer's place, `o.s = (mkv());` · the address of an array of a generic's `T` or of `Bx<i64>` · another struct of 8
+  bytes from a call by name in a pointer's place, `o.p = mkq();`.
+- **A step beyond D3 and D4:** `o = pp;` with a `**P` is refused, as `var o: P = pp;` was · `return fncall0(&mk);` from a function `: (i64, i64)`,
+  where mk returns a struct of 16 bytes, is refused as `return mk();` is, though the two words were the right ones · an if-expression of addresses,
+  `o = if (c) { &o2 } else { &o3 };`, still stores an address: 6.7.15's D15 gave the if-expression of pointers that meaning.
+- **6.8.6's agent default a8 is taken back for pointers.** It left a handle as the destination a plain rebind. `h = pz;` and `h = &z;` of another
+  struct are refused now, for a `Str` handle too, as the handle's declaration refuses them. A handle still takes another HANDLE of another struct,
+  `h = hz;`.
+- **Folds and tests:** sigil takes 3.16.3, so its two planned releases move up (a3) · niyama's GNU anchors are an option flag, in a patch release (a4)
+  · before the tag 40,000 programs made from seeds run on x86_64 in two builds, and 500 of each kind on every other target (a7).
+
+**⚠ Behaviour changes.** [ecosystem-migration.md](docs/development/ecosystem-migration.md) § 6.8.7 says how to migrate each.
+
+*Look at this one first.* **A test whose `main` ends in `var r = assert_summary(); }` exits 0 whatever fails (D2).** `cyrius test` still fails it, for
+it reads the summary's line. Whatever reads the exit code alone takes it for green: `cyrius fuzz`, a script, a CI step, a program started by hand.
+Write `return r;`. `cyrius lint` names each one.
+
+*Is refused now (D3), with a message at the wrong value:*
+- A struct over 8 bytes, a vector, or a struct of 8 bytes or a float beside an integer, where a number is wanted: `fncall1(&f, 6)` in a branch · a
+  captured vector in a branch · a method's vector in a branch, or behind a receiver in parentheses, `tk((s).vv(5))` · a vector stored through
+  `idp<S, i64>(&o, 1).a` · the first operand of a closure, `|z| mk() & 127`. One of these gave a right number: `if (c) { fncall1(&mk, 6) } else { 5 }`
+  with a struct of 8 bytes. Write `fncall1(&mk, 6).a`.
+- A struct over 8 bytes for a parameter `: U` that the call makes an integer: `idv<i64>(t)`, `o.m<i64>(t)`, `pick(1, t)`, and `g(p + q)`; write
+  `g<P>(p + q)` for the last.
+- The address of an array of structs for a pointer to another struct, `var p: *P = &az;` and `take(&az)`.
+- A vector in parentheses stored in a struct's or a pointer's place, `o.s = (mkv());` and `*p = (mkv());`.
+- `o.p = mkr();`, where `o.p` is a `*P` and `mkr` returns another struct of 8 bytes. It was right by luck where that struct wraps the pointer: write
+  `mkr().p`.
+- `o = &z;` with z of another struct (D4).
+- `var x: P = &z;` with z of another struct, a union, an enum with a union's payload or a `Str`, as `= pz` is, and `var x: P = &p;` with a pointer or
+  a handle p. x read the other bytes as P's fields. An address without a struct is still laid over: `var a = &z; var x: P = a;`.
+- `o = &p;` with a pointer p, `o = &h;` with a handle h, and `o = pp;` into a struct, a field or `*q`: a pointer of another depth. Its word went into
+  the first field.
+- `*(&a)` with an array of structs where a number is wanted, `n = *(&a);` or `if (*(&a))`, as `*(&l)` is. It was the first word; write `load64(&a)`.
+- `var a, b, c = callptr(&two);`, where two gives another number of values, one value, or a struct over 16 bytes; a tuple of other types from
+  `callptr(&f)`; and `return callptr(&f);` with another count. They read registers that nothing had set. `a, p = callptr(&f);` is refused where p
+  points to another struct than f's value.
+- A call of several values through `&f` where one struct or one tuple is wanted, `var x: P = callptr(&two);`, `take(fncall0(&two))`, `o.s = ..`, or
+  `return ..` for a struct of 8 bytes, as `= two()` is. It crashed, or left the first value in the struct.
+- `h = pz;`, `h = &z;` and `h = pp;` into a handle of another struct or a `Str` handle. The handle read the other struct's fields as its own.
+
+*Answers something else:*
+- **A function that reaches its closing brace without a `return` gives 0 (D2)**, in the form that its result has: 0, 0.0, `false`, both words of a
+  struct of 9 to 16 bytes, every byte of a larger one, each lane of a vector, and each value where a caller takes several. It gave what the register
+  held: `fn f(a): i64 { if (a > 2) { g = 1; } }` called as `f(1)` was 1 on x86_64 and riscv64 and 0 on aarch64. So `fn wrap(x) { inner(x); }` gives 0
+  now, not inner's value.
+- **`o = &o2;` copies o2 (D4)** into a local, a global, a parameter, `*p` or a field, at every size. It put the address of o2 in o's first field, left
+  the others alone and said nothing. Who meant the address writes `o.a = &o2;`.
+- An untyped `var` takes the type of a float field or of a method's result behind a receiver in parentheses: `var x = (l).h;` and `var x = (l).f(5);`
+  are an `f64` where they were an integer, with a warning. At top level `var x = callptr(&f);` takes f's type as well.
+- **A generic's `T` is bound by two more kinds of argument;** it was an `i64` for each. `callptr(&f, ..)` and `fncallN(&f, ..)` bind what f returns,
+  as `f(..)` does. The address of an array of structs binds the struct: `sum(&az, 4)` with `fn sum<T>(p: *T, n)` added four words and steps over four
+  structs now. An array of `Str` binds `Str`. Write `sum<i64>(&az, 4)` where words are meant.
+- **On Windows `xreadlink` answers a length for a link**, -22 for what is no link and -2 for no such name; it was -1 for each. And `sys_unlink` and
+  `xunlink` of a link to a directory take it away and answer 0 (a5); it was -21. A directory is still -21.
+
+### Fixed
+
+- **A `defer` that was not reached ran, and a reached one was lost** (since 6.7.23, on every target). In a function that calls an `#inline` function
+  before a `defer` in a branch, the block could run though the branch was not taken. In a loop with such a call a `defer` that was reached could be
+  left out, and **a `secret var` declared in such a branch was then not wiped** at the end of the function: its key stayed in memory. The mark that
+  says "this one was reached" shared a place on the stack with the inlined body. The programs made from seeds, below, found it.
+- **A `#naked` function that is defined twice is reached with `CYRIUS_DCE=1`** on aarch64 and riscv64 (since 6.8.4; `cyrius build` sets it). A call
+  compiled before the second definition went to the wrong place when code between the two was taken out. It crashed or gave a wrong value.
+- **`await` of an `async fn` that gives an `f64` or an `f32` gives it on x86_64** (Linux, Windows, Intel macOS; `CYRIUS_ASYNC=1`).
+  `var d: f64 = await half(9);` was 0.0, and a Future kept in a variable could crash. The caller took the Future's address out of the float register,
+  where nothing had put it.
+- **In an `async fn` that awaits, a call of an `#inline` function compiles** when its body takes a struct of 9 to 16 bytes out of another call. It was
+  refused at a call that gives an integer.
+- **What one spelling gives, every spelling gives.**
+  - `fn fw() { return (*gp()).pair(3); }` hands on the pair of a `: stack` enum also where it stands below its caller; it crashed there. So do
+    `(self.p + 0).pair(3)`, and `gq(mk()).pair(3)` with a generic gq and `fn mk(): *Bq<S>`.
+  - `o.s = (*mkpq(ap(|d| { gn = 2; return 4; }, 1)));` copies the struct. It stored the first word alone, with no message: a `;` in a closure's body
+    ended the reading of the expression around it. Two other shapes of it were refused.
+  - A method that returns several values can be destructured in a generic with its type list, `var a, b = (*pp).m<i64>(5);`.
+  - `width(o.m(pn) + 1)`, with generics width and m and `pn: *i32`, runs at an `i32`. It ran at an `i64`.
+  - `W { w_two<i64, i64>(1, 2), "abc" }` in a library compiles beside a program's own `struct cstring`; the list's comma counted as an element's.
+  - `*(&a)` of an array of structs is its first element, as `*p` of `var p: *S = &a;` is. A declaration from it crashed, an assignment to it stored 8
+    bytes, and `(*(&a)).m()` was refused.
+  - `var a, b = callptr(&f);` takes the types of f's values. An `f64` was an integer.
+  - A generic may call a method on `*b.pp`, where the field pp is a `**T`, and may pass `callptr(&f)` where a struct that carries `T` is wanted.
+  - An array of a module has its struct type by the name that other files write, `us_tab`.
+  - `var x = (o).name();`, a method that returns a `Str`, is a `Str`; `x.len` was refused.
+  - `q = if (c) { p } else { &l };` into a `*P` or a handle has no warning: each branch is a pointer.
+- **The address of a global byte array costs no walk through the program** where a pointer to a struct or a generic's pointer takes it. 2,000
+  functions with four such uses each compile in 0.5 G instructions; it was 7.4 G.
+- **Nested calls of a generic with two type parameters compile in time that grows with their number.** Each level doubled it: sixteen nested calls of
+  a method took 3.9 G instructions and take 17 M, and seventeen of a function were refused, *identifier buffer full*.
+- **A function with thousands of float operations compiles in time that grows with its length** on x86_64, not with its square: 4,000 statements took
+  12.8 G instructions and take 1.1 G.
+- **`xreadlink` reads a link on Windows.** A program that took `xreadlink(..) > 0` for "this is a link" saw none, and a recursive removal emptied the
+  directories that its links name. The text of a symlink or a junction comes back as UTF-8 with `/`, and it is where the link goes, not what it
+  displays. `is_symlink` stays the test for a link.
+- **`env_block` answers the environment on agnos** (kriya's
+  [report](docs/development/issues/archived/2026-12-24-kriya-env-block-is-empty-on-agnos-and-linux-has-no-renameat2.md)). It was 0 there, though
+  `getenv` found each name.
+
+### Added
+
+- **`sys_renameat2`, a rename that does not replace** (kriya's report). `RENAME_NOREPLACE` answers -17 for a name that is taken and moves nothing,
+  `RENAME_EXCHANGE` swaps two names. Linux and macOS have the call; Windows, agnos and cx answer -38, and a file system without the flag -22 (Linux)
+  or -45 (macOS). On macOS the wrapper is the only way to it, for the flags are other numbers there.
+- **`sys_umask`** (kriya's report) sets the file mode creation mask and answers the old one, on every target; on Windows and agnos it is 0.
+- **`programs/dev/oracle.cyr` makes programs from seeds together with what they must print**, compiles each in every mode and compares. `--reduce`
+  shrinks a failing one. It has integer arithmetic of each width, traps, divisions, loops, structs by value, `u128`, atomics, `defer` with several
+  results, long `switch`es and coroutines; no vectors, `f32`, slices, `Str`, methods, unions, threads or inline `asm`.
+- **`cyrius lint` names an `assert_summary()` whose result reaches no `return` and no exit (a8).**
+
+### Changed: speed
+
+Eight loops (`benches/loops.cyr`; `sh benches/loop_instructions.sh` counts them), in instructions, 6.8.6 and 6.8.7:
+
+| | x86_64 | aarch64 | riscv64 |
+|---|--:|--:|--:|
+| sieve | 284,025 → 174,968, −38 % | 276,747 → 189,413, −32 % | 486,592 → 187,860, −61 % |
+| collatz | 295,244 → 231,737, −22 % | 360,723 → 218,018, −40 % | 747,452 → 226,907, −70 % |
+| fib | 90,414 → 80,083, −11 % | 103,329 → 82,663, −20 % | 196,328 → 108,498, −45 % |
+| matmul | 106,018 → 50,879, −52 % | 92,402 → 60,852, −34 % | 192,383 → 97,550, −49 % |
+| lexid | 185,292 → 157,251, −15 % | 195,062 → 147,134, −25 % | 386,590 → 154,951, −60 % |
+| hash | 145,565 → 87,896, −40 % | 139,954 → 109,655, −22 % | 254,196 → 126,289, −50 % |
+| fields | 132,153 → 78,446, −41 % | 140,461 → 100,462, −28 % | 220,963 → 104,909, −53 % |
+| switch | 169,791 → 122,250, −28 % | 222,061 → 165,180, −26 % | 433,715 → 163,201, −62 % |
+
+- **x86_64: an operator's right side is made in a register**, not carried over the stack. A load through `p + 16`, `p[i]`, `a[i]` or `p.f` takes the
+  sum as its own address, and a pointer steps over a struct by one multiply.
+- **x86_64: a call's last arguments are made in the registers they are passed in.** They were pushed and popped.
+- **x86_64: a global is loaded and stored by one instruction of 7 bytes.** It was two of 13. A Windows program needs no base relocation for it. A
+  `kernel;` image without `--pie` keeps the absolute address (a2).
+- **x86_64: a division by a constant below 2^31 has no divide instruction.** `/` and `%` by a power of two are shifts, and a remainder that is only
+  compared with 0 is a test of bits. Any other such constant is a multiply: more instructions, but less time. `lexid` above has such a division.
+  Printing a number's digits takes 40 % of the cycles that it took.
+- **x86_64: a float comes straight from memory and goes straight to it**, `f64` and `f32`, and `a[i] += v` keeps the element's address in a register.
+  With all of the above the matrix product takes half the time that it took in 6.8.6.
+- **x86_64: `for i in 0..N` with a constant N** keeps N in the compare, so one more local of the loop has a register.
+- **aarch64 and riscv64: an operator's operands stay in registers.** The right side went over the stack; now it is made beside the left one. A local
+  that was just stored is not loaded again, a constant is the instruction's own operand where it fits, the last step of an address belongs to the load
+  or the store, a constant index is part of the offset, and a condition branches on its comparison.
+- **aarch64 and riscv64: `/` and `%` by a constant power of two are shifts and masks.**
+- **aarch64 Linux: an address is two instructions, `adrp; add`**, relative to the program counter. It was three. A program's code is the same with
+  `--pie` and without. A `kernel;` image keeps the linked address (a2).
+- **aarch64 and riscv64: `CYRIUS_DCE=1`, which `cyrius build` sets, also takes out the no-ops of the functions that stay.** A function with an `asm`
+  block keeps every word.
+- **A pointer's step by a power of two is one shift** on every target. It was a copy, a constant and a multiply.
+- **cx:** a division and a remainder are one bytecode each.
+
+### Changed: folds
+
+All twelve are vendored byte for byte from their tags, each on pin 6.8.6. In eight nothing changes for a program: sakshi 2.7.4, sankoch 2.10.7, bayan
+1.11.10, patra 1.17.9, sigil 3.16.3, sandhi 1.14.16, vani 1.3.5 and mabda 4.5.7. sakshi, bayan, sigil and vani run their tests for riscv64 in CI now.
+- **niyama 1.2.6:** `RE2_FLAG_GNU_ANCHORS` makes `\<`, `\>`, `` \` `` and `\'` anchors in re2, as in GNU's `grep -E`; without the flag they stay the
+  characters they were. A basic pattern may have more than nine groups (the first nine are captured), a count above 1,000 as long as the compiled
+  pattern fits in 4,096 instructions (`a\{4000\}`), and `x\{0\}*`. A backreference is charged for the bytes it compares, so fewer searches give up.
+  kriya's three filings.
+- **ganita 1.6.0:** running sums that lose nothing (`GanitaSum32`, `GanitaSumProducts`, `GanitaSum64`). `ganita_f32_tanh_fast` takes an `f32`,
+  `ganita_mat_is_symmetric` returns a `bool`, and `ganita_f64_hypot_cr` of an infinity and a signalling NaN is that NaN. It announces that
+  `ganita_f64_tanh` changes its last bits in 1.7.0.
+- **yukti 2.5.4:** its tests no longer walk through a link when they clean up as a Windows program. ⚠ Do not run `yukti.tcyr` of 2.5.3 or older under
+  wine or on Windows: it removes files outside its folder.
+- **yantra 1.3.6:** one command for the live browser tests of a Linux machine.
+
+### Changed: the documents
+
 - **The entries for 0.1.0 – 5.11.69 are in their own file**, [docs/development/archive/CHANGELOG-v1-5.md](docs/development/archive/CHANGELOG-v1-5.md).
   This one holds 6.0.0 on, and says at its end where the others are.
+- **The guide** has *What one spelling refuses, every spelling refuses*, with a table; what a function gives that ends without a `return`; `o = &o2;`;
+  and what a kept Future of a float is.
+
+### Tests and gates
+
+- **`generated_programs.sh`** runs 3,100 programs made from seeds on x86_64, 1,000 of them on aarch64 and riscv64 and 900 on cx, and
+  `crossos/generated_programs.tcyr` ten on every host. Six defects planted in the compiler are seen by the rows they name.
+- **`spelling_twins.sh`** (what is right in one spelling is right in each) and **`refused_in_every_spelling.sh`** (what is refused in one is refused
+  in each, once at each wrong value) are new, on seven targets.
+- **`fn_end_hands_back_zero.sh`** asks each kind of result on every compiler, and builds the compiler with a loud value in place of the 0: it
+  reproduces itself. `async_float_values.sh` has 96 ways to a float out of an `async fn`. `pe_links_read_and_removed.sh` runs the link calls of a
+  Windows program under wine.
+- **`crossos/dead_stack_holds_no_key.tcyr`** looks for a key that a wiped function left in dead stack or in a register, on every host. An optimizer
+  that keeps a key in a new place turns it red.
+- **What the speed work holds.** `operands_without_the_stack.sh` (x86_64) and `operands_off_the_stack.sh` (aarch64, riscv64) count the instructions of
+  each shape, `aarch64_short_addresses.sh` puts an address at every edge of a page and 1.9 GB away, `pointer_step_is_a_shift.sh` counts multiplies,
+  and `loop_instruction_counts.sh` holds each count of the eight loops from both sides, on cx too. Beside them six tests of values, run on every host:
+  `operand_shapes`, `argument_shapes`, `memory_operand_shapes`, `divide_by_constant`, `divide_by_constant_power_of_two` and `operands_off_the_stack`
+  (`tests/tcyr/crossos/`).
+- **No code of `lib/` or the tests reads a register that the new x86_64 code no longer keeps.** A compiler that puts a wrong value in each of them
+  compiles itself to the same bytes, and the corpus passes with it.
+- Two tests that exited 0 whatever failed return their summary: `derive/derive_from_json_str_guards` and `crossos/f64_json_roundtrip`. The new lint
+  found them.
+- **check.sh's two Windows rows remove what they copy to the test machine.** The delete went to PowerShell there, where `del /f /q` is another
+  command: it removed nothing and said nothing, and 8,140 files had come together by 2026-12-29. It goes through `cmd /c` now, and a file that is
+  still there turns the row red and is named.
+- 12 new gates (810) and 17 new tests (1,053).
+
+### Filed
+
+Two issues, each with older faults that the last reviews met; the programs behave in 6.8.6 as they do here. Neither has a place yet.
+- [The address of an array of pointers has no type](docs/development/issues/2026-12-30-the-address-of-an-array-of-pointers-has-no-type.md): `**(&pa)`
+  with `pa: *S[2]` crashes.
+- [Four places that still take what their twin refuses](docs/development/issues/2026-12-30-four-places-that-take-what-their-twin-refuses.md): a `Str`
+  field, a handle from a destructure, a `: Str` call through `&f`, and an operator's operand.
+
+Closed: kriya's three library asks of 2026-12-24, and the four files of 2026-12-28 and 2026-12-29 that D3 and D4 settle.
+
+### Metrics
+
+- **cycc is 2,705,496 B** (`.text` 2,565,952), 397,176 B or 13 % less than 6.8.6's 3,102,672. `cycc-native-aarch64` is 2,954,632 B (3,740,928), 1.09 times
+  cycc; `cycc_riscv64` 2,534,632 B on x86_64 (2,907,232) and 3,611,880 B as riscv64 builds itself (5,901,408); `cycc_win` 3,335,168 B (3,734,016). No
+  heap region was added or moved.
+- **Speed:** a self-compile takes 294 ms in the recorded run on a quiet box (349 at 6.8.6). 6.8.6's own source, compiled by 6.8.6's compiler and by this
+  one in turns, the median of 9 or 15 runs: 351 → 280 ms on x86_64 Linux (one core), 319 → 228 on `ecb` (Apple silicon), 850 → 724 on `ach` (Intel Mac),
+  4,927 → 3,744 on `pi` (aarch64), 9,993 → 5,443 on `rv` (riscv64) and 3,057 → 2,912 on `cass` (Windows). In instructions on x86_64: 6,116 M → 4,416 M.
+- **Of 151 benchmarks half are at least 14 % faster.** Whole programs, beside `gcc -O2`: the sieve 76 → 50 ms (gcc 31), Collatz 452 → 159 (72), `fib(38)` 119 → 112
+  (28), a matrix product 90 → 36 (9).
+- **Generated programs before the tag:** 40,000 of the first four kinds and 16,250 of the three newer ones on x86_64, in two to four builds each, and
+  500 to 2,500 of each kind on aarch64, riscv64, cx, x86_64 Mach-O and PE: none wrong.
+- **`release-gate.sh` is GREEN on `@GATE@`**: the fixpoint, the seed derivation, check.sh's @CHK@ shell gates and the driver's @DRV@
+  rows with 0 SKIPs, the stub sweep, and all @MUT@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+  the compiler to the same bytes on real hardware and pass the 1,053 files of the corpus, compiled without their dead code; what a machine cannot run
+  it skips by name. The commits after it change documents and the version only.
+- **Not run:** a kernel image on a board, for any target.
 
 ## [6.8.6] — 2026-12-29
 

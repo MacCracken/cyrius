@@ -3715,7 +3715,7 @@ receiver, and so is a call, a dereference or a pointer plus `n` that yields it (
 `l.f(5)`, and `var x = (l).h;` that of the field `l.h`, at top level too, a function that hands on `(*gp()).pair(3)` hands
 on the pair, and with `fn width<T>(p: *T)` the call `width(o.m(p) + 1)` binds `T` to what this call of the generic method
 `m` points at. Through 6.8.6 the first was an integer, the second crashed when its caller stood above it, and the third
-bound an `i64`.
+bound an `i64` for a pointer to a narrow type, a `*i32`.
 
 ### Parentheses, struct operands and `Str` fields (6.7.6)
 

@@ -32,6 +32,101 @@ does or builds; never a per-repo worklist.*
 
 ## 6.8.x — the RISC-V minor
 
+### 6.8.7
+
+Look first at your tests: one whose `main` ends in `var r = assert_summary(); }` exits 0 now whatever fails. Then at a function that hands on what
+another gives without a `return`. Then at code that writes a struct over 8 bytes, a vector or another struct's address where a number or a pointer is
+wanted, in a way that an older pin let pass. On Windows, at a program that asks `xreadlink` what is a link or unlinks a link to a directory. Any other
+program computes what it did, in fewer instructions. D2 – D4 are the user's decisions, the a-numbers agent defaults (CHANGELOG [6.8.7]'s head).
+
+#### A function that ends without a `return` gives 0 (D2)
+
+- **A test's `main` has to return its summary.** `fn main(): i64 { .. var r = assert_summary(); }` handed back the summary because the register still
+  held it. It gives 0 now, so the program exits 0 with failures. `cyrius test` still fails it, for it reads the line *N failed*. `cyrius fuzz`, a
+  script, a CI step and a program started by hand read the exit code alone. Write `return r;`, or `return assert_summary();`. `cyrius lint` names each
+  one, *the result of assert_summary() is lost*: run it over your test files after the pin moves, `cyrius lint tests/*.tcyr` (it takes files, not a
+  directory; with `--strict` it exits with an error).
+- **A function that hands on another's value needs its `return`.** `fn wrap(x) { inner(x); }` gave inner's value by accident and gives 0 now. Write
+  `return inner(x);`, which is right on every pin.
+- **A function whose value comes from its `asm` block needs no change:** one that holds an `asm` keeps what the block leaves. For a closure it is its
+  own `asm` that counts. A `bool` function and one that is declared to return several values give `false` and zeroes all the same, as before.
+
+#### Stops compiling (D3, D4)
+
+What one spelling refuses, every spelling refuses. Each left side compiled with no message, and gave a crash, an address, one lane, a struct's first
+word or another struct's bytes. Those marked ⚠ could give what was meant. Each right side compiles on 6.8.6 too and gives the same there, so the
+source can change before the pin does.
+
+| Written so | Write |
+|---|---|
+| ⚠ `if (c) { fncall1(&mk, 6) } else { 5 }`, mk returns a struct of 8 bytes | `{ fncall1(&mk, 6).a }` |
+| `if (c) { fncall0(&mf) } else { 5 }`, mf returns an `f64` | `{ fncall0(&mf) } else { 5.0 }` |
+| ⚠ `w.p = mkr();`, w.p a `*P`, mkr returns another struct of 8 bytes that wraps the pointer | `w.p = mkr().p;` |
+| `if (c) { fncall1(&mt, 6) } ..`, mt returns a struct over 8 bytes or a vector; `{ v }` in a closure that captured the vector v; `{ s.vv(5) }`, a method that returns a vector | the field or the lane that is meant |
+| `tk((s).vv(5))`, `o.a = (*p).vv(5);`, `idp<S, i64>(&o, 1).a = mv(5);` | the lane that is meant |
+| `o.s = (mkv());`, `*p = (mkv());`, a vector in parentheses in a struct's or a pointer's place | the struct that is meant |
+| ⚠ `\|z\| mk() & 127`, mk returns a struct over 8 bytes | `\|z\| mk().a & 127` |
+| ⚠ `idv<i64>(t)`, `o.m<i64>(t)`, `pick(1, t)` with `fn pick<U>(a: U, b: U)`, t a struct over 8 bytes | `idv(t)`, or `idv<i64>(t.a)` |
+| `g(p + q)`, the operator gives a struct over 8 bytes and g is `fn g<T>(x: T)` | `g<P>(p + q)` |
+| ⚠ `var p: *P = &az;`, `take(&az)`, az an array of another struct | an untyped name, `var a = &az;`, when it is meant (`var p: *P = a;` warns, `take(a)` does not) |
+| ⚠ `o = &z;`, z another struct (D4) | `o.a = &z;` to keep the address in a field |
+| ⚠ `var x: P = &z;`, z another struct, a union or a `Str` | `var a = &z; var x: P = a;` when P is meant to lie over z |
+| ⚠ `o = &p;` with a pointer or a handle p, `o = pp;` with a `**P`; `var o: P = &p;` | `o.a = &p;` for the word, `o = p;` for a copy |
+| ⚠ `n = *(&a);`, `if (*(&a))`, a an array of structs | `n = load64(&a);` |
+| `var a, b, c = callptr(&two);`, `return callptr(&two);` with another number of values | as many names, or declared values, as two gives |
+| `a, p = callptr(&f);`, p a pointer to another struct than f's value | a name of the right type |
+| ⚠ `return fncall0(&mk);` from a function `: (i64, i64)`, mk returns a struct of 16 bytes | `var s = mk(); return (s.a, s.b);` |
+| `var x: P = callptr(&two);`, `take(fncall0(&two))`, two gives several values | `var a, b = callptr(&two); var x = P { a, b };` |
+| ⚠ `h = pz;`, `h = &z;` into a handle of another struct, `s = p;` into a `Str` handle | `var a = &z; h = a;` when that is meant (it warns) |
+
+#### Computes something else, with no message
+
+- **`o = &o2;` with two structs of one type copies o2 (D4).** It put o2's address in o's first field. A program that kept an address there writes
+  `o.a = &o2;`, which is right on every pin. `o = &az;` with an array of o's struct copies its first element. `var o: T = &o2;` is still a handle, a
+  second name for o2, and `h = &o2;` of a handle and `o.p = &o2;` still rebind.
+- **`var x = (l).h;` and `var x = (l).f(5);` are an `f64`** where the field or the method's result is one, and so is `var x = callptr(&f);` at top
+  level. x was an integer, and its first use as a float warned. A program that wrote `var x: f64 = ..` is as it was.
+- **A generic's `T` for an argument `callptr(&f, ..)` or `fncallN(&f, ..)` is what f returns.** It was an `i64`: `sz(callptr(&mk))` with
+  `fn sz<T>(x: T)` runs at mk's struct.
+- **A generic's `T` for the address of an array of structs is the struct.** `sum(&az, 4)` with `fn sum<T>(p: *T, n)` added four words and steps over
+  four structs now, and `first(&names)` with an array of `Str` reads a header. Write `sum<i64>(&az, 4)` where the words are meant; it is right on
+  6.8.6 too.
+
+#### The library
+
+- **`xreadlink` on Windows** answers a length for a link, -22 for what is no link and -2 for no such name; it was -1 for each. A program that took
+  `xreadlink(..) > 0` for "this is a link" is right there now. `is_symlink` stays the test for a link: `xreadlink` of a link whose text cannot be read
+  is negative too.
+- **`sys_unlink` and `xunlink` on Windows** take a link to a directory away and answer 0; it was -21. What the link names is left alone. A directory
+  answers -21 as before, and a program that tries `xrmdir` when `xunlink` fails goes on working.
+- **New, and there on every target:** `sys_renameat2` with `RENAME_NOREPLACE`, `RENAME_EXCHANGE` and `RENAME_WHITEOUT`, and `sys_umask`. Windows,
+  agnos and cx answer -38 to the first. A program that has a function of one of these names keeps its own, with the warning *duplicate fn*. One that
+  made the rename by number can use the wrapper; on macOS the number never worked.
+- **`env_block` on agnos** answers the environment. It was 0.
+
+#### The folds
+
+- **niyama 1.2.6.** `grep -E` with `\<` and `\>` passes `RE2_FLAG_LONGEST + RE2_FLAG_GNU_ANCHORS`; without the flag they stay the characters behind
+  the `\`. `BRE_MAX_QSPLITS` is 4,096; it was 1,000. `niyama_bre_last_step_count` and `niyama_pcre_last_step_count` are lower where a comparison
+  stopped early.
+- **ganita 1.6.0.** `ganita_f32_tanh_fast` takes an `f32`: a typed `f64` is narrowed, where its low 32 bits were read, and an integer literal in the
+  call warns. `ganita_f64_hypot_cr` of an infinity and a signalling NaN is that NaN; it was the infinity. ⚠ In ganita 1.7.0 `ganita_f64_tanh` changes
+  its last bits: who compares bits with another program takes that one together with it.
+- **yukti 2.5.4.** `device_db` works after `alloc_reset()`; the repair is patra's, and is there since cyrius 6.8.1. ⚠ Do not run the `yukti.tcyr` of
+  2.5.3 or older as a Windows program, not under wine either: its clean-up walks through a link to `/` and removes what it can.
+- The other nine change nothing for a program.
+
+#### Code around `asm`, and kernels
+
+- **x86_64: what a register holds around compiled code has changed.** rax does not hold a call's last argument at the entry of a function: name the
+  parameter. A direct call of a `#naked` function keeps it there (a1). rcx is not an operator's right side afterwards, and not the address of a global
+  after its load or store. rax does not hold a float that was just stored.
+- **A program that copies its own machine code to another place and runs it there** has to pass in the addresses of its globals: on x86_64 and aarch64
+  a global is named by its distance from the code now, as it was on riscv64. A `kernel;` image without `--pie` keeps the linked addresses on x86_64
+  and aarch64 (a2).
+- **aarch64 and riscv64: `CYRIUS_DCE=1` takes out the no-ops of the functions that stay.** A function with an `asm` block keeps every word, so padding
+  that you wrote there stays.
+
 ### 6.8.6
 
 Look first at code that rests on dead code or on a global's neighbour, for every program is built without what it does not use: a walk from one global
