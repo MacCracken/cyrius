@@ -7346,352 +7346,184 @@ both.)
 ```sh
 # cyrius.cyml declares deps — build auto-resolves them
 cyrius build src/main.cyr build/myapp   # resolves deps + compiles
+cyrius build -v src/main.cyr build/myapp # verbose (shows compiler, binary size)
 cyrius deps                              # manually resolve deps
-cyrius deps -v                           # ...and list where each dependency came from (6.7.6)
+cyrius deps -v                           # ...and list where each dependency came from
 cyrius deps --dry-run                    # each dependency and where it WOULD come from; writes nothing
 cyrius deps --locked                     # CI: resolve the tags, compare with lib/ + cyrius.lock, write nothing
 CYRIUS_LOCAL=1 cyrius build              # build each [deps.X] `path` override (sibling checkouts); lib/ + lock untouched
 cyrius update                            # lib sync from the pin, re-fetch untagged deps, list newer tags, re-resolve (never edits cyrius.cyml)
 cyrius update --full                     # ...with the whole pinned snapshot in lib/ (as lib sync --full)
-cyrius build -v src/main.cyr build/myapp # verbose (shows compiler, binary size)
+
 cyrius test tests/test.tcyr             # resolve deps + compile + run
-cyrius test                              # [test] files first (6.6.17; [build] test is the older spelling), then every .tcyr under tests/, each once
-cyrius test --timeout 60 --no-deps       # 6.7.6: a deadline per test; no [deps] / test-scope prepend
-cyrius test a.tcyr b.tcyr -D FEATURE     # 1..N files; -D/-DNAME reaches test/run/bench/fuzz/check too (v6.6.5)
-cyrius test tests/tcyr/crossos           # a directory: every .tcyr under it, recursive (6.7.6)
-cyrius run src/main.cyr host 443         # compile + run; everything AFTER the source is the program's argv (v6.6.5)
-cyrius run --riscv64 src/main.cyr        # for riscv64 (6.8.2) or --aarch64, under /usr/bin/qemu-<arch> (or qemu-<arch>-static); test, bench, fuzz, smoke, doctest too
-cyrius run --target=cx src/main.cyr host 443   # compiled to cx bytecode and run in cxvm (6.8.2); test, bench, fuzz, smoke, doctest, check too
-cyrius run prog.cyx host 443             # run cx bytecode in cxvm: its arguments and stdin are the program's (6.8.2)
-cyrius lint|fmt|doc a.cyr b.cyr          # 1..N files, every one processed (v6.6.5)
-cyrius bench [path|dir]                  # discover + run *.bcyr (recursive; v6.5.7)
-cyrius fuzz [path|dir]                   # discover + run *.fcyr harnesses (recursive; v6.5.7)
-cyrius fuzz --poison [path|dir]          # poisoning allocators + redzones; an overwrite exits 86 (6.6.18)
-cyrius fuzz --poison=ab [path|dir]       # also run each harness at fill 0xA5 and 0x5A; outputs must match (6.6.18)
-cyrius self                              # self-host check: compile THIS HOST's compiler fork twice, cmp (v6.6.6)
-cyrius soak [N]                          # N-iter built-in self-host + tests/scyr/*.scyr (v5.7.38)
-cyrius smoke                             # tests/smcyr/*.smcyr fail-fast (v5.7.38)
+cyrius test                              # [test] files first, then every .tcyr under tests/, each once
+cyrius test --timeout 60 --no-deps       # a deadline per test; no [deps] / test-scope prepend
+cyrius test a.tcyr b.tcyr -D FEATURE     # 1..N files; -D/-DNAME reaches test/run/bench/fuzz/check too
+cyrius test tests/tcyr/crossos           # a directory: every .tcyr under it, recursive
+cyrius run src/main.cyr host 443         # compile + run; everything AFTER the source is the program's argv
+cyrius run --riscv64 src/main.cyr        # for riscv64 or --aarch64, under /usr/bin/qemu-<arch> (or qemu-<arch>-static); test, bench, fuzz, smoke, doctest too
+cyrius run --target=cx src/main.cyr host 443   # compiled to cx bytecode and run in cxvm; test, bench, fuzz, smoke, doctest, check too
+cyrius run prog.cyx host 443             # run cx bytecode in cxvm: its arguments and stdin are the program's
+cyrius lint|fmt|doc a.cyr b.cyr          # 1..N files, every one processed
+cyrius bench [path|dir]                  # discover + run *.bcyr (recursive)
+cyrius fuzz [path|dir]                   # discover + run *.fcyr harnesses (recursive)
+cyrius fuzz --poison [path|dir]          # poisoning allocators + redzones; an overwrite exits 86
+cyrius fuzz --poison=ab [path|dir]       # also run each harness at fill 0xA5 and 0x5A; outputs must match
+cyrius smoke                             # tests/smcyr/*.smcyr fail-fast
+
 cyrius distlib [profile]                 # bundle src/ modules into dist/{name}.cyr
-cyrius distlib --all                     # regenerate the base bundle AND every [lib.X] profile (v6.5.8)
-cyrius distlib --check                   # verify bundles are current — compares BYTES, writes nothing (v6.5.8)
-cyrius coverage [--full] [--min <pct>]   # reference coverage of src/ (--min 0..100 gates CI; -v or a failed --min names the misses, 6.6.8; `main` is not counted, 6.6.11)
-cyrius coverage --programs 'programs/*_test.cyr' --per-entry   # RUN programs join the corpus (6.6.17); which entry references which fn
-cyrius coverage --exec='programs/*_test.cyr' [--min <pct>]     # EXECUTION coverage (6.7.10): every .tcyr + these programs built instrumented and run; --min gates the executed %
-cyrius capacity [--check] [src]          # report compiler capacity / CI gate; no arg = THIS HOST's fork (v6.6.6)
+cyrius distlib --all                     # regenerate the base bundle AND every [lib.X] profile
+cyrius distlib --check                   # verify bundles are current — compares BYTES, writes nothing
+cyrius coverage [--full] [--min <pct>]   # reference coverage of src/ (--min 0..100 gates CI; -v or a failed --min names the misses)
+cyrius coverage --programs 'programs/*_test.cyr' --per-entry   # RUN programs join the corpus; which entry references which fn
+cyrius coverage --exec='programs/*_test.cyr' [--min <pct>]     # EXECUTION coverage: every .tcyr + these programs built instrumented and run
+cyrius capacity [--check] [src]          # report compiler capacity / CI gate
+cyrius self                              # self-host check: compile THIS HOST's compiler fork twice, cmp
+cyrius soak [N]                          # N-iter built-in self-host + tests/scyr/*.scyr
 cyrius pulsar                            # x86-64 LINUX ONLY: rebuild cycc + cross bins + tools, then install
 cyrius lsp                               # build + install cyrius-lsp into ~/.cyrius/bin/
 ```
 
-> ⚠ **`self` and `soak` compile the fork that belongs to the host they run on** — not
-> `src/main.cyr`. That file is the x86-64 **Linux** fork; it is valid cyrius everywhere, so on
-> aarch64 or macOS it compiles into a host-native binary carrying the x86 backend, and the
-> self-host verdict is then about a compiler nobody ships (measured at 6.6.6: `FAIL: cycc!=cycc`
-> on pi for a compiler that self-hosts, `Killed: 9` on ecb). `_self_host_src()` (`cbt/build.cyr`)
-> owns the host → fork mapping — `main.cyr` / `main_aarch64_native.cyr` / `main_riscv64.cyr` (6.8.2) /
-> `main_aarch64_macho.cyr` / `main_x86_macho.cyr` / `main_win.cyr` — and a missing fork is
-> refused by name rather than substituted. `soak` RUNS the compiler it builds, so a selector of another
-> target (`cyrius soak --aarch64` on x86_64, `--target=cx` on every host) is refused by name before anything
-> compiles (6.8.2; it failed every iteration, naming the self-host, or looped over this host's compiler). Pinned by
-> `tests/gates/toolchain/self_host_src_per_target.sh`. See CHANGELOG [6.6.6] [6.8.2].
->
-> ⚠ **`capacity` with no argument asks the same question** (v6.6.6). It used to default to
-> the bare literal `src/main.cyr`, so inside a cyrius checkout on ARM or macOS it metered a
-> compiler that host does not build and reported its table occupancy as the local one's —
-> and `capacity --check`'s whole job is to warn before a cap bites. It now takes the host's
-> fork first (`_capacity_default_src`, `cbt/build.cyr`) and falls back to `src/main.cyr` /
-> `src/lib.cyr`, which is what a *non*-cyrius project — no per-target fork — has. Pinned by
-> `tests/gates/toolchain/capacity_meters_host_fork.sh`.
->
-> ⚠ **`capacity` reports on every host** (6.7.20). The meter it reads (`CYRIUS_STATS=1`: each
-> table's use against the cap that refuses it, and code size against this target's code region)
-> was printed by the x86-64 Linux and Windows compilers only, so on macOS, aarch64 Linux and cx
-> `cyrius capacity` said `no stats output from compiler`; every compiler prints it now. The meter, and the warning
-> a compile gives when a table nears its cap (`warning: string_data at 86%`), count what the program filled, with
-> `CYRIUS_DCE=1` too (6.8.6; both read the tables after the dead code had gone, so no warning came). And the
-> CLI runs the compiler by its path, so a toolchain home with a space in it
-> (`/Users/Jane Doe/.cyrius`) no longer fails with "compile failed — no capacity numbers".
->
-> ⚠ **`pulsar` is an x86-64-Linux-HOST verb and now says so** (v6.6.6). It rebuilds the
-> *tracked* x86-64 Linux `build/cycc` from `src/main.cyr` and then the x86-hosted cross
-> compilers from it, so every stage execs an x86-64 Linux ELF. On ecb / ach / pi it used to
-> die on that exec with `error: cycc compile failed` — a message about the compiler for a
-> problem that is about the verb; it now refuses by name, before printing any progress, and
-> names the fork this host's compiler IS built from. Since 6.8.4 it also names the command that builds
-> it, the installed compiler over that fork (it was `./build/cycc`, which does not start there), and
-> `self` and `soak` refuse the same way in a cyrius checkout whose `build/cycc` is the tracked x86-64
-> one: `"/home/you/.cyrius/bin/cycc" < src/main_riscv64.cyr > cycc.new` (the line for Apple Silicon signs
-> the file too, for an unsigned program is killed there). With that file, executable, in the place of
-> `build/cycc` (on Windows beside it, as `build/cycc.exe`), both check this machine's compiler. Pinned by
-> `tests/gates/toolchain/pulsar_is_x86_linux_host_verb.sh`.
->
-> ⚠ **The CLI's self-builds ignore the compile-mode switches** (6.7.11). `pulsar` (every stage,
-> the tool builds and the install step) and the cx arc's on-demand `build/cycc_cx` / `build/cxvm`
-> builds run without `CYRIUS_POISON`, `CYRIUS_BOUNDS`, `CYRIUS_COVERAGE` and
-> `CYRIUS_COVERAGE_FILE`, as the self-build scripts do: an exported `CYRIUS_POISON=1` used to make
-> `pulsar` rebuild — and install — a poison-mode `build/cycc`. Since 6.7.12 the self-host
-> verifiers do too: both steps of `cyrius self` and of each `cyrius soak` iteration build the
-> default compiler, so an exported `CYRIUS_POISON=1` no longer turns their verdict into one about
-> two poison-mode compilers. Your own compiles still see them (`cyrius build --target=cx x.cyr`
-> hands them to `cycc_cx` for `x.cyr`, and `soak`'s test suite and `.scyr` harnesses compile
-> with them). Since 6.7.20 the list is six: `CYRIUS_DCE` and `CYRIUS_PIE` too (an exported one
-> rebuilt and installed a compacted or position-independent `build/cycc`), here and in every
-> self-build script. Pinned by `tests/gates/toolchain/cbt_self_builds_scrub_env.sh` and
-> `tests/gates/frontend/bounds_mode_checked.sh` (row E4).
->
-> ⚠ **The `cyrius` CLI ships DCE-compacted on every system** (x86_64 Linux since 6.7.20; aarch64 Linux,
-> riscv64 Linux and arm64 macOS since 6.8.4; Intel macOS and Windows since 6.8.6). The release archives,
-> `scripts/install.sh` (a source install and `--refresh-only`), `cyrius pulsar` and `cyriusly setup` build
-> `cbt/cyrius.cyr` with `CYRIUS_DCE=1`, which drops the about 380 stdlib fns that the CLI never reaches: 64 KB of code on
-> x86_64 (95 KB on Windows), 80 KB on aarch64, 136 KB on riscv64. Every other tool is built without it. Pinned by
-> `tests/gates/toolchain/cli_ships_dce.sh`.
-
-> ⚠ **`fmt`: a continuation line is canonical at 2, accepted at 4** (the 2026-08-18 contract).
-> Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the
-> statement's. `cyrius fmt <file>` (and `cyrfmt <file>`, `--write`) always writes the canonical
-> 2, so it rewrites an accepted 4 as 2; `cyrius fmt --check` passes 2 or 4 and rejects anything
-> deeper, naming the first differing line. Since 6.7.12 `cyrius audit`'s fmt stage asks
-> `cyrfmt --check` (D26), so it agrees with it: it used to compare the file with cyrfmt's
-> canonical output and so flagged the 4-step file `--check` passed. Pinned by
-> `tests/gates/toolchain/fmt_continuation_contract.sh` axis 5. Since 6.7.19 a line continuing
-> [string literals joined by `+`](#string-literals-joined-by--6719) at paren depth 0 is canonical
-> one step (+4) past its statement, and `--check`'s hint on such a line names that step; no other
-> line ending in `+` changes form (`tests/gates/toolchain/cyrfmt_string_continuation.sh` axis 8).
-
-> ⚠ **`coverage` does not count the entry point `main`** (v6.6.11). Coverage counts a public
-> fn as covered only when a test NAMES it, and a program's depth-0 `main` is invoked by its own
-> file's `syscall(60, main())` (or the epilogue's auto-call), never by a test — so it could never
-> count, and a project with an entry point could not reach 100 % (ganita read 139/141 and bayan
-> 501/503 with `main` the only misses). It is excluded by the same rule `cyrius header` uses
-> (`_src_is_entry_fn`, `cbt/srcscan.cyr`); only the exact name — `mainx` and `domain` still
-> count. A `src/` whose only public fn is `main` has nothing to measure and gets the
-> "no public functions found … not a pass" error. Pinned by
-> `tests/gates/toolchain/coverage_corpus_and_failopen.sh` axis 20.
->
-> ⚠ **A fn below `mod net;` is `net_<fn>` to `coverage` and `cyrius header`** (6.7.22), the name the
-> compiler registers, wherever on its line the `mod` stands. `coverage` counts `fn dial` there when a test writes `net_dial(..)`, or `dial`
-> after `use net.dial;`, and lists a miss as `net_dial`; `cyrius header` declares `net_dial`. Through
-> 6.7.21 both used the bare name: such a file read 0 % executed, and a C host that included the header
-> did not link. Pinned by `coverage_exec_by_declaration.sh` M1 - M3 and
-> `header_spellings_and_size.sh` H14. `cyrius api-surface` (`m::net_dial/1`, and `m::net_P_x/1` for what a
-> `#derive` below the `mod` generates), `cyrius doc` and `cyrius_type_audit` name it so too; a method goes by
-> its own name. Pinned by `declarations_read_by_every_tool.sh` W11. The LSP finds the definition of
-> `net_dial`, and of `dial` after the `use` (`lsp_indexes_every_decl_spelling.sh` axis 6). Inside the file that says
-> `mod net;` it takes a short name to the module's own function or global first, as the compiler does (6.7.23, axis 7).
->
-> ⚠ **Every declaration of a file counts, wherever it stands** (6.7.22). `fn z(a) { .. } fn two(a) { .. }`
-> is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius_type_audit` and the
-> LSP, as it is to the compiler; so are a fn after `object;`, a var or the `}` of a longer fn, one whose
-> `pub` or `fn` is on a line of its own, and one in a top-level block. Through 6.7.21 each tool read the
-> declaration a line opens with and said nothing of the rest. An `impl` method or a trait's fn is no fn
-> of the file to the first three and the LSP. They read every arm of an `#ifdef` .. `#else` .. `#endif`, whichever
-> the target compiles, each from where the conditional starts, so two arms may open a brace and share its
-> `}`. Pinned by `declarations_read_by_every_tool.sh`.
->
-> ⚠ **`coverage` takes RUN programs as a corpus** (6.6.17). A project that tests with
-> self-checking programs (`programs/*_test.cyr`, no `tests/`) read ~0 %: the corpus was
-> `tests/**/*.tcyr` only. `[coverage] programs = ["programs/*_test.cyr"]` in cyrius.cyml, or
-> `--programs <glob>` (repeatable; it replaces the manifest list), adds each matched file to the
-> corpus, counted exactly as a `.tcyr` is — whole identifiers in code, comments and strings
-> blanked. `*` / `?` stay inside one path segment (`programs/*_test.cyr` does not reach
-> `programs/sub/`); a glob that matches nothing, or a program that does not exist, is a named
-> failure; a corpus program is a test, so it is never counted as measured surface. `--per-entry`
-> lists, for every corpus entry, the public fns it references. ⚠ This is TEXT coverage — a
-> reference count, the same measure `.tcyr` corpora get — not execution coverage, which is
-> `--exec` (below). `[coverage] programs` stays text in both modes.
-> Pinned by `tests/gates/toolchain/coverage_run_programs.sh`.
->
-> ⚠ **`coverage --exec` measures what RUNS** (6.7.10). `cyrius coverage --exec[=<glob>]`
-> (repeatable), or `[coverage] exec = ["programs/*_test.cyr"]` in cyrius.cyml (which alone turns
-> the mode on; `--exec=<glob>` replaces its list), builds every `tests/**/*.tcyr` — exactly as
-> `cyrius test` builds and grades it — and every program the globs name (as `cyrius run` builds
-> it) with the [execution-coverage mode](#the-execution-coverage-mode-6710) on (`CYRIUS_COVERAGE=1`,
-> a dump file of its own), runs each one, and counts a public fn as executed once a run's dump
-> records entering it. The report
-> keeps every reference figure as text mode prints it and adds `E/T executed` per file and
-> `Functions executed: E/T (p%)`; `--min` gates the executed percentage, and `-v` (or a failed
-> `--min`) lists the unexecuted fns (`#naked` ones say they are not instrumented). A fn counts for
-> the DECLARATION that ran, its file and line (6.7.22), however the include spells the path, a symlink to
-> it too (not on Windows: there a symlinked source counts under the path the include opened), and a fn
-> entered in the project's own `dist/` bundle counts for the module that declares it, by the module's
-> path in the `modules` list the bundle is made from (a bundle older than its list counts for nothing,
-> and a warning names it). So a platform's
-> file, or the `#ifdef` arm, this host did not compile stays unexecuted: when another declaration of
-> its name ran, `-v` marks it `(a twin: another declaration of this name ran)` and the report adds
-> `Platform twins not run on this host (x86_64 Linux): N`. ⚠ Through 6.7.21 the count was by NAME, as
-> the reference count still is, and one run marked every fn of that name executed, in every file: a
-> `--min` floor set on such a figure can need lowering, with no coverage lost. The entry file's own
-> fns (`<source>`) never count. A run that fails — a
-> nonzero exit, a signal, a timeout, or an exit 0 that left no coverage record (an `asm` exit,
-> a runtime-variable exit number, an exec) — is named (`FAIL: <path> (exit N)`); every entry
-> still runs, the report is still printed, and the run exits 1. A dump path over 255 bytes (a
-> very long `TMPDIR`) is refused by name before anything is built. Pinned by
-> `tests/gates/toolchain/coverage_exec_cli.sh` and `coverage_exec_by_declaration.sh`.
->
-> ⚠ **`distlib` regenerates and `--check`s sidecars on an x86-64 Linux host only** (v6.6.11).
-> The `.deps` sidecar is compile-verified against EVERY target — x86-64 Linux, Windows, macOS
-> and agnos (6.6.18), aarch64 Linux and macOS, riscv64 Linux (6.8.2) — and records every leaf any of them needs, so it no
-> longer depends on the host that ran it (it used to be the host's `#ifdef` arms only, and `--check` drifted between a Mac
-> and Linux CI). Only an x86-64 Linux CLI has a compiler per target (`cycc` by environment, plus
-> `cycc_aarch64` and `cycc_riscv64`; a missing one is a refusal that names it), so on any other host
-> `distlib` refuses by name instead of publishing a host-shaped sidecar. agnos and riscv64 are checked, not required:
-> a bundle that does not compile there for a reason other than an undefined name is one warning a bundle, and
-> `distlib` goes on; on any other target it is a refusal. A verify that does not converge in 6 rounds is a refusal,
-> not a "compile-verified" sidecar. `-v` prints each leaf a round adds and why.
->
-> ⚠ **`cyrius test` / `tests` grade the assert summary, not the exit code alone** (v6.6.11).
-> When a `.tcyr` calls `assert_summary(`, the LAST stdout line starting `N passed, M failed`
-> must exist with N >= 1 and M == 0, on top of exit 0 — the rule every `.tcyr` reader applies.
-> A test that dies before its summary with exit 0, runs its body twice (a defined `main` plus a
-> top-level `main();` — the epilogue calls it again) or asserts nothing now FAILS, by name. The
-> test's stdout is captured and echoed back. A test with a `main` returns `assert_summary()`
-> from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. A test
-> whose source does not call `assert_summary(` needs no summary: it is graded on its exit code and
-> on any `N passed, M failed` line it prints — `M > 0` fails it, `0 passed, 0 failed, K skipped` is
-> a SKIP — and a summary line of another shape (a program's own `parity summary`) is not read.
-> Since 6.7.21 the capture is a pipe on Linux and macOS (`--aarch64` under qemu and `--win` under
-> wine included; the Windows CLI keeps cmd.exe's file redirect): it was a file in the temp
-> directory, and a test writing into a full temp (a quota, a size limit) lost the rest of its
-> output — `print` / `println` ignored a failed write then — exited 0 and was graded on what was left.
-> A run whose output could not be captured, held or echoed whole (a write to the runner's stdout
-> that fails, say) FAILS, by name: `FAIL: t.tcyr (its output could not be echoed whole: …)`.
->
-> ⭐ **A row that cannot run on this host is `assert_skip("why")`, and a skip is a SKIP** (6.7.21).
-> It prints `  not run: why` (6.7.16's "not run" rows, now counted) and is tallied apart: the summary
-> reads `N passed, M failed, K skipped (T total)` when K > 0 — N counts REAL passes only — and is
-> byte-for-byte the old `N passed, M failed (T total)` when K = 0. A test whose summary reads
-> `0 passed, 0 failed, K skipped` (every row a skip) and exits 0 is graded **SKIP** by every `.tcyr`
-> reader — `cyrius test` prints `  SKIP: t.tcyr (no real assertion on this host)`, exits 0 for it and
-> counts it apart (a suite ends `P passed, F failed` and then `K skipped: …`), never as a pass and
-> never as a failure; one real row beside the skips is a pass. A file that skips on EVERY host
-> asserted nothing anywhere: the release gate's union (`scripts/release-gate.sh --union-verdict`)
-> needs a real assertion for each `.tcyr` on at least one of x86_64 Linux, both Macs, Windows,
-> aarch64 Linux and riscv64 Linux. Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
-> pass on a host that ran nothing; write `assert_skip("not on this platform: …")`. Nor a
-> "reached here" / "probe completed" marker (`assert(1, ..)`, `assert(1 == 1, ..)`): reaching a
-> line is not a result — assert the value the line was guarding (a call's return, a flag the branch
-> set), or drop the marker where real rows already cover the path; a crash before the summary is
-> already a failure to every reader. The corpus holds none of these shapes (6.7.21), and
-> `tests/gates/toolchain/tcyr_no_tautological_asserts.sh` keeps it at none: in every `.tcyr` (and
-> the soak, smoke and fuzz harnesses and the test `cyrius init` writes) it refuses, by file and line,
-> a counted assertion that passes whatever the code does — the literal 1 or `true` as assert's
-> condition, a literal compared with the same literal (`1 == 1`, `assert_eq(0, 0, ..)`), two
-> literals of one spelling class by a relation that holds (`assert(0 < 1, ..)`, `assert(1 != 0,
-> ..)`, `assert('b' > 'a', ..)`, `assert(-1 < 0, ..)`, `assert_neq(0, 1, ..)`, `assert_gt(2, 1,
-> ..)`), any value compared with itself (`assert_eq(v, v, ..)`, `assert_streq(s, s, ..)`), a
-> literal to `assert_nonnull` — in any `#ifdef` arm. Two spelling classes or two spellings of one
-> value (`assert_eq(0x10, 16, ..)`, `assert(0x20 > 15, ..)`, `assert(1_000 == 1000, ..)`: lexer
-> tests), `assert(f == f, ..)` (the f64 NaN check), two string literals by pointer (`"a" == "a"`,
-> an interning test) and a verdict fixed at FAIL (`assert(0, "unreachable")`, `assert(1 < 0, ..)`)
-> stay legal.
-
-**The argument rule (v6.6.5), for every verb.** Flags may appear in any position
+**The argument rule, for every verb.** Flags may appear in any position
 (`cyrius lint f.cyr --strict` == `cyrius lint --strict f.cyr`); a `-`-prefixed token the verb
 does not declare is an **error that names it**; operand counts are enforced — an extra
 operand is processed or rejected, never silently dropped; and a global `-q`/`-v` never shifts
 the operands. `cyrius <verb> --help` (or `-h`) prints exactly the flags the parser accepts, on
-every verb — since 6.7.12 the raw-tail verbs `init`, `port` and `sign-efi` too, whose helpers
-(`cyrius-init`, `cyrsign-efi`) print their usage on stdout and exit 0 (`cyrsign-efi` takes the
-help only as its lone argument and still refuses every other `-` token). `sign-efi` runs the
-`cyrsign-efi` installed beside the CLI — on Windows as a child whose exit code it returns
-(6.7.16: cyrius.exe could not reach the `cyrsign-efi.exe` the tarball ships) — and a missing
-helper is named with the path it looked for, rc 127. `run` is the
+every verb. A value flag given twice
+is an error that names it, except the two that accumulate: `-D NAME` and `--features`, where `--features a --features b` ==
+`--features a,b`. `run` is the
 one stop-at-first-positional verb: a flag written after the source belongs to the program
-(`cyrius run -- prog.cyr a` is the same as `cyrius run prog.cyr a`). A value flag given twice
-is an error that names it (`--target=js --target=cx` used to mean cx, silently) — except the
-two that accumulate: `-D NAME` and `--features`, where `--features a --features b` ==
-`--features a,b`. The delegated tools (cyrlint, cyrfmt, cyrdoc, cyaudit, cyrsign, cyrsign-efi,
-cyrld, ark, cyriusly, cyrius-init) follow the same rule, and `cyrlint --exit-with-count` no
-longer switches `--strict`/`--strict-deferrals` off: the exit code is the larger of the count
-and the strict verdict (2).
-Before 6.6.5 each verb hand-rolled its own loop, and several spellings were silent *and*
-mutating — `cyrius clean --dryrun` deleted `build/`, `cyrius fmt f --chekc` rewrote the file,
-`cyrius build s --strict` wrote the binary to a file named `--strict`.
+(`cyrius run -- prog.cyr a` is the same as `cyrius run prog.cyr a`). The delegated tools (cyrlint, cyrfmt, cyrdoc,
+cyaudit, cyrsign, cyrsign-efi, cyrld, ark, cyriusly, cyrius-init) follow the same rule. A helper that is not installed is
+named with the path it was looked for at, rc 127.
 
-⚠ `distlib --check` compares **bytes**, not version strings — a sub-profile can carry a stale
-encoder under a fresh version string, which is exactly how sankoch 2.7.6's gzip fix nearly
-shipped with all nine sub-bundles still buggy. `--all` replaces the N+1 per-profile ritual.
+### Notes on single verbs
 
-Each bundle also emits a `dist/<lib>.deps` sidecar naming the stdlib leaves the fold needs in
-scope. **Since 6.6.18 the compile-verify is the only authority for it** (P4 option 2): the sidecar
-starts from the `lib/` includes the bundled modules keep, and the verify fixpoint adds exactly the
-leaves the bundle needs to compile on every target. The producer's `[deps] stdlib` declaration, its
-umbrella includes and its test-only leaves (`assert`, `bench` — since 6.7.6 declared in `[test]
-stdlib`, out of the production prepend too) do not reach it — from v6.5.10 to
-6.6.17 the whole declaration was merged in, which published every producer's test leaves to every
-consumer and hid real gaps behind a declaration. `[deps] stdlib` still drives auto-prepend and
-`cyrius deps` for the package's OWN builds. A family directory (`lib/unicode/`) is one leaf, named
-by the family; a profile's sidecar is verified the same way as the base bundle's.
-The leaf a round adds for an undefined name follows one rule whether every target or only some
-left it undefined (since 6.7.11; the every-target path took the first declarer by file name
-before): a declarer already in the unit is skipped (it demonstrably does not define the name
-there); a fold bundle counts only when nothing else declares the name; then the one dispatcher
-whose peer declares it (`syscalls` for `O_RDWR`, never a per-arch peer); else the one other
-declarer. Two or more candidates is a refusal that names them all — `'X' is undefined on every
-target, and more than one stdlib leaf could own it (a, b)` — and no sidecar is written: `include`
-the right leaf from a bundled module. A leaf declares a fn the compiler makes of its source too
-(6.7.22): a method `S_m` of `impl S`, a trait's default body, a `#derive`'s accessor or codec.
-A construct whose calls the compiler makes itself — `f64_sin`, a slice subscript, a capturing closure,
-an `async` fn, `await` — leaves no name undefined, and its leaf is found all the same (6.8.2; through
-6.8.1 such a bundle was refused, or its sidecar lacked the leaf).
-A leaf a NAMED DEP brings is that dep's, not the bundle's: one its sidecar lists, and (6.7.12) one
-of those leaves brings by its own include — `tagged` lists `boxed` in for `tagged_new`, as
-`cyrius deps` vendors it for the dep — so a bundle that calls nothing gets no sidecar (until 6.7.12
-it published `boxed`). The bundle's OWN call into such a leaf is recorded, listed or not. So is
-(6.7.13) a fold `cyrius deps` keeps in place of a named dep's thin profile (`note: [deps.sigil]
-dist/sigil-mldsa.cyr not vendored — 'sigil' is a stdlib leaf here …`, a `modules` file or a
-`modular` sub-module; since 6.7.22, when the stdlib itself ships that profile, as it does
-`lib/bayan-pdf.cyr`, the note says so and that file is included in the module's place): the fold,
-and what it includes, stand in for that dep's module, so they are its need — until 6.7.13 a named
-dep with no sidecar of its own got them written into the bundle's (bote-core: `sigil ct`).
+**`self` and `soak` compile the fork that belongs to the host they run on**, not
+`src/main.cyr`: that file is the x86-64 **Linux** fork. The forks are `main.cyr` / `main_aarch64_native.cyr` /
+`main_riscv64.cyr` / `main_aarch64_macho.cyr` / `main_x86_macho.cyr` / `main_win.cyr`, and a missing one is
+refused by name rather than substituted. `soak` RUNS the compiler it builds, so a selector of another
+target (`cyrius soak --aarch64` on x86_64, `--target=cx` on every host) is refused.
 
-The bundle carries the same leaves, in the same order, as a compile-verified **requires block**
-(`# Requires (compile-verified; the leaves of dist/<pkg>.deps):` and one `include
-"lib/<leaf>.cyr"` per leaf), so `include "dist/<pkg>.cyr"` alone compiles. `--check` against an
-older bundle says `the committed bundle predates cyrius 6.6.18's requires block — run cyrius
-distlib --all`. A name the converged verify could attribute to no leaf, named dep or bundled module
-is printed as a warning with the targets it fails on (a deliberate consumer hook shows up there).
-A failure on agnos or riscv64 alone that names no symbol is a warning too.
-**A profile on its base bundle** (6.8.0). A consumer lists `dist/<pkg>.cyr` before
+**`capacity`** compiles the source it is given, or with no argument the host's compiler fork, or else `src/main.cyr` /
+`src/lib.cyr`, and prints the compiler's own meter: each table's use against the cap that refuses it, and code size against
+this target's code region. `--check` fails when one is near its cap. The meter, and the warning
+a compile gives when a table nears its cap (`warning: string_data at 86%`), count what the program filled, dead code
+included.
+
+**`pulsar` is an x86-64-Linux-HOST verb.** It rebuilds the
+*tracked* x86-64 Linux `build/cycc` from `src/main.cyr` and then the x86-hosted cross
+compilers from it, so every stage execs an x86-64 Linux ELF. On another host it refuses by name, says which fork this
+host's compiler is built from, and names the command that builds it with the installed compiler:
+`"/home/you/.cyrius/bin/cycc" < src/main_riscv64.cyr > cycc.new` (the line for Apple Silicon signs
+the file too, for an unsigned program is killed there). `self` and `soak` refuse the same way in a cyrius checkout whose
+`build/cycc` is the tracked x86-64 one. With that file, executable, in the place of
+`build/cycc` (on Windows beside it, as `build/cycc.exe`), both check this machine's compiler.
+
+**The CLI's self-builds ignore the compile-mode switches.** `pulsar`, `self`, each `soak` iteration and the on-demand
+`build/cycc_cx` / `build/cxvm` builds run without `CYRIUS_POISON`, `CYRIUS_BOUNDS`, `CYRIUS_COVERAGE`,
+`CYRIUS_COVERAGE_FILE`, `CYRIUS_DCE` and `CYRIUS_PIE`, so an exported one never ends up in a toolchain binary. Your own
+compiles still see them. The `cyrius` CLI itself is built with `CYRIUS_DCE=1` on every system; the other tools are not.
+
+**`fmt`: a continuation line is canonical at 2, accepted at 4.**
+Inside an open `(`, a wrapped line's indent is 2 spaces per open paren level beyond the
+statement's. `cyrius fmt <file>` (and `cyrfmt <file>`, `--write`) always writes the canonical
+2, so it rewrites an accepted 4 as 2; `cyrius fmt --check` passes 2 or 4 and rejects anything
+deeper, naming the first differing line. A line continuing
+[string literals joined by `+`](#string-literals-joined-by--6719) at paren depth 0 is canonical
+one step (+4) past its statement.
+
+**`sign-efi`** runs the `cyrsign-efi` installed beside the CLI.
+
+**Every declaration of a file counts, wherever it stands.** `fn z(a) { .. } fn two(a) { .. }`
+is two fns to `coverage`, `cyrius header`, `cyrius api-surface`, `cyrius doc`, `cyrius_type_audit` and the
+LSP, as it is to the compiler; so are one whose
+`pub` or `fn` is on a line of its own, and one in a top-level block. An `impl` method or a trait's fn is no fn
+of the file to the first three and the LSP. They read every arm of an `#ifdef` .. `#else` .. `#endif`, whichever
+the target compiles. A fn below `mod net;` is `net_<fn>` to all of them, the name the compiler registers: `coverage` counts
+`fn dial` there when a test writes `net_dial(..)`, or `dial` after `use net.dial;`, and `cyrius header` declares `net_dial`.
+The LSP finds the definition of `net_dial`, and of `dial` after the `use`.
+
+### Coverage
+
+**Reference coverage** is the default: a public fn of `src/` counts as covered when a corpus file NAMES it in code
+(whole identifiers, comments and strings blanked). It is a text measure, a floor. The corpus is `tests/**/*.tcyr`, and the
+programs that `[coverage] programs = ["programs/*_test.cyr"]` or
+`--programs <glob>` (repeatable; it replaces the manifest list) adds, for a project that tests with
+self-checking programs. `*` / `?` stay inside one path segment (`programs/*_test.cyr` does not reach
+`programs/sub/`); a glob that matches nothing is a named
+failure; a corpus program is never counted as measured surface. `--per-entry`
+lists, for every corpus entry, the public fns it references. The entry point `main` is not counted: a test cannot name it.
+
+**`coverage --exec` measures what RUNS.** `cyrius coverage --exec[=<glob>]`
+(repeatable), or `[coverage] exec = ["programs/*_test.cyr"]` in cyrius.cyml (which alone turns
+the mode on; `--exec=<glob>` replaces its list), builds every `tests/**/*.tcyr` — exactly as
+`cyrius test` builds and grades it — and every program the globs name (as `cyrius run` builds
+it) with the [execution-coverage mode](#the-execution-coverage-mode-6710) on, runs each one, and counts a public fn as
+executed once a run entered it. The report
+keeps every reference figure and adds `E/T executed` per file and
+`Functions executed: E/T (p%)`; `--min` gates the executed percentage, and `-v` (or a failed
+`--min`) lists the unexecuted fns (`#naked` ones say they are not instrumented).
+
+- A fn counts for the DECLARATION that ran, its file and line, however the include spells the path. A symlinked source
+  counts too, but on Windows under the path the include opened. A fn
+  entered in the project's own `dist/` bundle counts for the module that declares it (a bundle older than its list counts
+  for nothing, and a warning names it).
+- A platform's file, or the `#ifdef` arm, that this host did not compile stays unexecuted: when another declaration of
+  its name ran, `-v` marks it `(a twin: another declaration of this name ran)` and the report adds
+  `Platform twins not run on this host (x86_64 Linux): N`.
+- The entry file's own fns (`<source>`) never count.
+- A run that fails — a nonzero exit, a signal, a timeout, or an exit 0 that left no coverage record (an `asm` exit,
+  a runtime-variable exit number, an exec) — is named (`FAIL: <path> (exit N)`); every entry
+  still runs, the report is still printed, and the run exits 1.
+
+### Bundles: `cyrius distlib`
+
+`cyrius distlib` writes the `[lib] modules` as one file, `dist/<pkg>.cyr`, and each `[lib.P]` profile as
+`dist/<pkg>-<P>.cyr`. `--check` compares **bytes**, not version strings, and `--all` and `--check` cover the base and every
+profile.
+
+**The `.deps` sidecar.** Each bundle also emits `dist/<lib>.deps`, the stdlib leaves the fold needs in
+scope. A compile decides it: the sidecar starts from the `lib/` includes the bundled modules keep, and the verify adds
+exactly the leaves the bundle needs to compile on every target — x86-64 Linux, Windows, macOS
+and agnos, aarch64 Linux and macOS, riscv64 Linux. The producer's `[deps] stdlib` and its test leaves do not reach it. The
+bundle carries the same leaves, in the same order, as a **requires block** of includes, so `include "dist/<pkg>.cyr"` alone
+compiles. `-v` prints each leaf a round adds and why.
+
+- **Which leaf defines an undefined name**: a declarer already in the unit is skipped; a fold bundle counts only when
+  nothing else declares the name; then the one dispatcher
+  whose peer declares it (`syscalls` for `O_RDWR`, never a per-arch peer); else the one other
+  declarer. Two or more candidates is a refusal that names them all: `include`
+  the right leaf from a bundled module. A construct whose calls the compiler makes itself (`f64_sin`, a slice subscript, a
+  capturing closure, `await`) brings its leaf too.
+- **A leaf a NAMED DEP brings is that dep's**, not the bundle's: one its sidecar lists, one that such a leaf includes, and
+  the fold that stands in for the dep's thin profile. The bundle's OWN call into such a leaf is recorded.
+- **A name that no leaf, named dep or bundled module defines** is a warning with the targets it fails on (a deliberate
+  consumer hook shows up there). agnos and riscv64 are checked, not required:
+  a bundle that does not compile there for another reason is one warning; on any other target it is a refusal. So is a
+  verify that does not converge in 6 rounds.
+- **Only an x86-64 Linux CLI has a compiler for every target**, so on any other host `distlib` refuses by name instead of
+  publishing a host-shaped sidecar.
+- **Both checks read the stdlib the manifest pins**, but for the files the project's own `./lib` holds.
+
+**A profile on its base bundle (6.8.0).** A consumer lists `dist/<pkg>.cyr` before
 `dist/<pkg>-<P>.cyr` (`[deps.X] modules`), so a `[lib.P]` module may use the base's types, constants
-and fns. Such a profile does not compile alone — an unknown type or an undefined variable stops the
-parse — and through 6.7.24 `distlib` failed it: `the generated bundle does not compile ... a REAL
-defect in the bundle`, exit 1 (or, for a qualified `Err.E_BAD` of the base's enum, which stops the
-compile without naming a symbol, the sidecar verify's `... and no symbol is missing — sidecar NOT
-written`). Now a profile that compiles alone is checked exactly as before (its bundle, sidecar,
-output and verdict unchanged — save a call of an `[embed]` accessor its base bundle carries, noted
-rather than refused; see *Bundles*). One whose verify or self-check fails alone — a verify that
-stops on a compile naming no symbol, or one that leaves names undefined with a bundle that does not
-compile alone — is checked again behind the base bundle, the way a consumer compiles it: the verify
-with `dist/<pkg>.cyr` and its sidecar's leaves in the unit, then the self-check with
-`include "dist/<pkg>.cyr"` first. If that compiles it passes, its sidecar and requires block naming
-only the leaves it adds beyond `dist/<pkg>.deps`, and one line, indented two spaces, says so:
+and fns. A profile that does not compile alone is checked again behind the base bundle, the way a consumer compiles it.
+If that compiles it passes, its sidecar and requires block naming
+only the leaves it adds beyond `dist/<pkg>.deps`, and one line says so:
 `dist/<pkg>-<P>.cyr does not compile alone: checked behind the base bundle dist/<pkg>.cyr (written by
 this run), as a consumer lists them — its sidecar names only the leaves it adds`. `--all` uses the
-base bundle it wrote first, `--check` the committed one (`(committed)`), and `cyrius distlib <P>` the
-one on disk (`(on disk)`), or builds it first (`(built by this run: it was not on disk)`).
-Behind the base its warnings and refusals name only what its own code uses: a name only the base
-bundle uses (a consumer hook of the base's, an `[embed]` accessor the base calls) is the base's, said
-when the base is checked.
-If it compiles neither way, the alone check stands — the same bundle, sidecar, words and exit 1.
-A name only a `[build]` module defines still fails (6.6.19's E3): with `[build] modules` declared,
-the base bundle is made of them and no profile is checked behind it.
-**Both checks read the stdlib the manifest pins** (6.7.14): the sidecar verify and the bundle
-self-check compile with `lib/` read first from a copy of `versions/<pin>/lib` in
-`dist/.dlverify-<pid>/` (the compiler's lib/ overlay), minus the files the project's own `./lib`
-holds — a leaf the project vendors still resolves from `./lib`, as in its own build — and with an
-overlay the run already set (`--locked` with no vendored `lib/`) laid over it. Until 6.7.14 a leaf
-`./lib` lacked resolved from the CLI's OWN version slot (`versions/<cycc's version>/lib`), so under
-`CYRIUS_RESOLVED=1` (no re-exec into the pinned CLI) a bundle was verified against a stdlib it does
-not pin, and with only the pinned slot installed the self-check failed `cannot open include file:
-lib/vec.cyr`. A consumer whose build fails on a leaf it
-never declared gets the remedy under the error — `hint: '<name>' is defined by stdlib leaf
-'<leaf>' — add it to [deps] stdlib in cyrius.cyml`; see
-[ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18. The remedy follows where
-the failing compile's stdlib came from (6.7.20): a test / bench / fuzz unit's hint says `add it to
-[test] stdlib in cyrius.cyml (or to [deps] stdlib if the program calls it too)`, and a compile that
-prepends no stdlib (`[build] test_standalone`, `--no-deps`) says `include it in the file`; a `cyrius check` without
-`--with-deps`, which prepends none either, names that option (6.8.6); a leaf
-the compile already prepends (its `[test]` leaves included) gets no hint.
+base bundle it wrote first, `--check` the committed one, and `cyrius distlib <P>` the
+one on disk, or builds it first. A name only the base
+uses is said when the base is checked. If it compiles neither way, it fails as it did alone (`the generated bundle does not
+compile`). With `[build] modules` declared no profile is checked behind the base.
+
+**A consumer whose build fails on a leaf it never declared** gets the remedy under the error — `hint: '<name>' is defined
+by stdlib leaf '<leaf>' — add it to [deps] stdlib in cyrius.cyml`. For a test, bench or fuzz unit it names `[test]
+stdlib` too, and for a compile that prepends no stdlib it says `include it in the file`. See
+[ecosystem-migration.md](../development/ecosystem-migration.md) § 6.6.18.
+
+### Declaring a dependency
 
 ```toml
 # cyrius.cyml
@@ -7707,12 +7539,42 @@ modules = ["src/types.cyr", "src/error.cyr"]
 A module is vendored as `lib/<file>` when its file name starts with the dependency's name (`dist/mylib.cyr` of
 `[deps.mylib]` is `lib/mylib.cyr`), and as `lib/<depname>_<file>` otherwise (`src/util.cyr` is `lib/mylib_util.cyr`).
 Stdlib is unprefixed.
-A `path` is relative to the manifest's directory; an absolute one is taken as given — `/…`, and on
-Windows a drive-rooted `C:/…` / `C:\\…` or a rooted `\…` (6.7.13: cyrius.exe used to join a
-drive-rooted path onto the manifest's directory and report the module missing).
+A `path` is relative to the manifest's directory; an absolute one is taken as given (`/…`, and on
+Windows `C:/…`, `C:\\…` or a rooted `\…`).
 Includes are auto-prepended by the build tool — source files only need project includes.
 
-**Git first; local development is a switch (6.7.6).** The committed manifest means the TAGS. A
+**A `[deps.X]` with no `modules`** (and no `modular`) means `modules = ["dist/X.cyr"]` when the tag (or `path`) ships that
+file, as every `cyrius distlib` bundle does. When it does not,
+`cyrius deps` warns by name (`[deps.X] declares no modules and … ships no
+dist/X.cyr — nothing vendored; a transitive [deps.X] will resolve instead`), and the exit status stays 0. Write
+`modules = []` for a dep that is **declared but not linked** (a binary, say): it is cloned
+and pinned, nothing is vendored, and nothing is printed. A
+`[deps.NAME]` whose NAME contains `/` or `..` is refused — it would make the clone directory a
+path outside the dep cache.
+
+**A fold wins over a thin profile of the same package.** `[deps.sigil] modules = ["dist/sigil-mldsa.cyr"]`
+pins a part of a package the stdlib ships whole. When a resolve also brings the leaf `sigil` in, from
+`[deps] stdlib`, a dependency's `.deps` file, a `requires`, or another leaf's own `include`, the fold
+`lib/sigil.cyr` is the package, in every compile and whatever the order of the tables: the profile (a `dist/<name>-*.cyr`, a
+`src/` file, a `modular`
+sub-module) is not vendored, and `note: [deps.sigil] dist/sigil-mldsa.cyr not vendored — 'sigil' is a
+stdlib leaf here, and its fold lib/sigil.cyr is the package` says so.
+
+- **In the test scope**: a leaf of `[test] stdlib`, of a `test.cyml`, or one a `scope = "test"` dependency brings is in some
+  tests and not in `cyrius build`. Those tests get the fold in the profile's place, every other compile keeps the profile,
+  `lib/` and `cyrius.lock` hold both, and `note: [deps.sigil] dist/sigil-mldsa.cyr is left out of the tests that compile
+  with the stdlib's lib/sigil.cyr …` says so. The tests then run on another copy of the package than the build:
+  name the leaf in `[deps] stdlib` to have the fold in both.
+- **A table that pins the whole bundle** (`dist/sigil.cyr`, vendored as `lib/sigil.cyr`) beside the leaf of that
+  name gets the stdlib's file: one name, one file. `cyrius deps` says so: `refusing to overwrite stdlib leaf 'sigil'`, or,
+  when a later table brings the leaf, `note: [deps.sigil] dist/sigil.cyr replaced — …` (nothing when the bytes are the
+  same).
+
+A key nothing reads in your own `[deps]` / `[deps.NAME]` is warned by name, as `[build]`'s unknown keys are.
+
+### Git first; local development is a switch (6.7.6)
+
+The committed manifest means the TAGS. A
 `[deps.X]` with `git` + `tag` resolves that tag — its commit pin checked — on every machine, a
 developer's included, and `lib/` + `cyrius.lock` record that resolution. A `path` beside `git` /
 `tag` is a **dev override**, read only in **local mode**:
@@ -7738,147 +7600,79 @@ off. The manifest can never switch it on, so no commit flips what CI builds.
 - **No switch** — CI and a dev box alike — builds the tag. When a declared checkout exists but was
   not used, ONE line says so:
   `hint: 1 dep has a local checkout not in use (sigil); CYRIUS_LOCAL=1 builds it (this run built the tag)`.
-  It is said only where the switch works — never under `--locked` or a release verb (`publish`,
-  `package`, `distlib`, `update`), which resolve the tags whatever `CYRIUS_LOCAL` says.
 - **Local mode**, per selected override whose `path` is a directory: the working tree is used, no
   clone, and one line names it:
   `local: sigil <- ../sigil @1a2b3c4, 118 commits past 3.9.9, dirty — CI builds 3.9.9`.
-  The state is the checkout's own: git's discovery stops at the parent of the directory's
-  physical path, so a `path` reached through a symlink into another repository's subdirectory
-  says `(not a git checkout)`, as its physical spelling does (6.7.12).
-  A selected `path` that is not a directory is named and the tag builds instead.
+  A selected `path` that is not a directory is named and the tag builds instead, and a selected name no manifest declares a
+  `path` for is warned.
 - **Local mode writes no tracked file.** The whole resolution goes to `build/local-deps/lib/` and
-  `cyrius.lock` is not written, so `lib/` and the lock stay what the tag resolution wrote and
-  switching modes churns nothing (keep `build/` in `.gitignore` — local mode warns when it is not).
-  Every include string stays `lib/<file>`: the compiler reads `lib/` through the local resolve first
-  (`CYRIUS_LIB_OVERLAY=build/local-deps/lib`, set by `cyrius` for its compiles — never set it by
-  hand; an inherited value is removed), so a source's own `include "lib/sigil.cyr"` reads the
-  override too. Local mode with no override actually in use resolves exactly as the default.
-- **A path-only dep** (no `git`) has no tag to prefer: it resolves from its path in every mode, as
-  before. `--locked` refuses it by name — a release cannot resolve a path.
+  `cyrius.lock` is not written, so switching modes churns nothing (keep `build/` in `.gitignore` — local mode warns when it
+  is not). A source's own `include "lib/sigil.cyr"` reads the override too: `cyrius` sets `CYRIUS_LIB_OVERLAY` for its
+  compiles (never set it by hand).
+- **A path-only dep** (no `git`) has no tag to prefer: it resolves from its path in every mode. `--locked` refuses it by
+  name — a release cannot resolve a path.
 - **A dependency's own manifest.** A dependency resolved from its tag has its own `path` entries
   IGNORED (its developers' override, never its published meaning), and a path-only, local-`git`
-  (`git = "../x"`) or absolute entry is REFUSED by name: `error: mid's manifest names [deps.leaf]
-  path = "../leaf" with no git / tag — a published dependency must name git + tag; refused`.
-  Before 6.7.6 such an entry resolved on its author's box and failed in CI. A dependency that is
-  itself a local checkout has its overrides followed for the SELECTED names (`CYRIUS_LOCAL=1`
-  selects all; `local: leaf <- ../leaf (via mid) …`), so a sibling stack builds from working trees.
-  A selected name no manifest declares a `path` for is warned (a typo must not read as "no override").
+  (`git = "../x"`) or absolute entry is REFUSED by name: a published dependency must name git + tag. A dependency that is
+  itself a local checkout has its overrides followed for the SELECTED names (`local: leaf <- ../leaf (via mid) …`), so a
+  sibling stack builds from working trees.
 - `--locked`, `cyrius publish`, `package`, `distlib` and `update` resolve what a release ships: the
   switch is off there, `--local` is refused by name, and a set `CYRIUS_LOCAL` gets one `note:` line.
-- Adoption rides the pin: a repo pinned below 6.7.6 keeps the old resolution (a present `path`
-  wins) until it bumps `[package].cyrius`. The `# path =` lines kept commented out, the "never
-  commit `path`" policies and the CI guards against a committed path are no longer needed.
-- `cyrius build --print-config` shows the switch as `deps.local` and `deps.locked`.
 
 **Where each dependency came from.** `cyrius deps -v` (and any resolving verb with `-v`) ends with
 one line per dependency, and `cyrius deps --dry-run` prints the same without resolving — no clone,
 no `lib/`, no lock; a transitive dep is listed as far as a local checkout or the cache shows it,
 and the dry run fails where the real run fails:
 
-```
+```text
 dependency sources:
   sigil  tag 3.9.9 @1a2b3c4 (cache)
   libro  local ../libro @9f8e7d6, 3 commits past 2.1.0
   leaf   tag 1.0 @5e6f7a8 (fetched) via mid
 ```
 
-A **diamond** — a dependency already resolved, wanted again at another tag — still resolves
-closest-first, and now says so: `note: leaf 2.0 (wanted by p2) not used; 1.0 (p1) resolved first`.
-Only an entry the run would resolve is "wanted": one gated out (`optional` with no active feature,
-another `target`) is not named.
-A key nothing reads in your own `[deps]` / `[deps.NAME]`, and a table nothing reads
-(`[dev-dependencies]`, `[[bin]]`), is warned by name, as `[build]`'s unknown keys are.
+A **diamond** — a dependency already resolved, wanted again at another tag — resolves
+closest-first, and says so: `note: leaf 2.0 (wanted by p2) not used; 1.0 (p1) resolved first`.
 
-**A `[deps.X]` with no `modules` (6.6.13).** A block that lists neither `modules` nor
-`modular` means `modules = ["dist/X.cyr"]` when the tag (or `path`) ships that file — which
-every `cyrius distlib` bundle does — so it is cloned, vendored as `lib/X.cyr` and
-commit-pinned like any other, and the closest declaration wins. When the file is absent,
-`cyrius deps` warns by name (`warning: [deps.X] declares no modules and tag '…' ships no
-dist/X.cyr — nothing vendored; a transitive [deps.X] will resolve instead …`) and counts it
-in the summary (`0 deps resolved, 1 vendored nothing`); the exit status stays 0. Write
-`modules = []` for a dep that is **declared but not linked** (a binary, say): it is cloned
-and pinned, nothing is vendored, and nothing is printed. Before 6.6.13 a modules-less block
-was silently dropped and a transitive declaration of the same name resolved in its place. A
-`[deps.NAME]` whose NAME contains `/` or `..` is refused — it would make the clone directory a
-path outside the dep cache.
+### `cyrius.lock` is a contract, not a cache
 
-**A fold wins over a thin profile of the same package.** `[deps.sigil] modules = ["dist/sigil-mldsa.cyr"]`
-pins a part of a package the stdlib ships whole. When a resolve also brings the leaf `sigil` in, from
-`[deps] stdlib`, a dependency's `.deps` file, a `requires`, or another leaf's own `include`, the fold
-`lib/sigil.cyr` is the package: the profile (a `dist/<name>-*.cyr`, a `src/` file, a `modular`
-sub-module) is not vendored, and `note: [deps.sigil] dist/sigil-mldsa.cyr not vendored — 'sigil' is a
-stdlib leaf here, and its fold lib/sigil.cyr is the package` says so. The order of the tables does not
-matter (6.8.5): the modules are judged when every table is read, and the fold then takes the place of the
-profile among the includes. Through 6.8.4 a profile whose table came before the one that brought the fold
-stayed, both were compiled, and the build failed or warned `duplicate fn`. A `lib/` an older version left
-with both loses the profile at the next resolve. The fold is in the compile on every target, also where the
-leaf that brought it includes it under an `#if` this target does not take: it then stands ahead of that leaf,
-with the leaves it needs. A leaf's piece for one target (`thread_win`) is not: `thread` includes it where it
-belongs.
-
-The test scope has the same rule, by the compile (6.8.5; through 6.8.4 such a test compiled both). A leaf of
-`[test] stdlib`, of a `test.cyml`, or one a `scope = "test"` dependency brings is in some tests and not in
-`cyrius build`. Those tests get the fold in the profile's place, every other compile keeps the profile, `lib/`
-and `cyrius.lock` hold both, and `note: [deps.sigil] dist/sigil-mldsa.cyr is left out of the tests that compile
-with the stdlib's lib/sigil.cyr …` says so. The tests then run on another copy of the package than the build:
-name the leaf in `[deps] stdlib` to have the fold in both.
-
-A table that pins the whole bundle (`dist/sigil.cyr`, vendored as `lib/sigil.cyr`) beside the leaf of that
-name gets the stdlib's file too: one name, one file. With the leaf first `cyrius deps` warns `refusing to
-overwrite stdlib leaf 'sigil'`; with the table first it says (6.8.5; nothing through 6.8.4) `note:
-[deps.sigil] dist/sigil.cyr replaced — 'sigil' is a stdlib leaf here, and lib/sigil.cyr is the stdlib's
-file, with other bytes`, or nothing when the bytes are the same. Either way it takes the place the table had, with the
-leaves it needs ahead of it.
-
-**`cyrius.lock` is a contract, not a cache (v6.6.4).** The resolver writes `cyrius.lock`:
-one `commit	…` line per git dep (a repointed tag is refused against it), one
+Commit it. The resolver writes one `commit	…` line per git dep (a repointed tag is refused against it), one
 `<sha256>  lib/<file>` line per vendored file (sorted), and a `cyrius	<pin>` trailer naming
-the stdlib pin. It is written whenever `lib/` gains a file the lock does not cover — since
-6.6.9 that includes the **first** lock of a stdlib-only project and a stdlib leaf newly added
-to `[deps] stdlib` (both used to be left out), so commit it — and since 6.7.13 whenever the lock
-has a row for a file that is no longer in `lib/`, so `rm lib/<file> && cyrius deps` drops that row
-(a stdlib-only resolve kept it, and `deps --verify` and `--locked` stayed red). `cyrius deps --verify`
-checks every locked hash **and** that every `.cyr` under `lib/` has a line: an unlocked file fails by
-name (`not in cyrius.lock — run cyrius deps --relock`), a locked file that is gone fails as
-`missing from lib/` (6.7.13; it read `cannot hash: the hasher could not read it`), and an empty lock
-is reported as empty, not missing. On every resolve — including the implicit one `cyrius build`
-runs — a stdlib leaf whose bytes in `~/.cyrius/versions/<pin>/lib` disagree with the locked
-hash **under an unchanged `[package].cyrius`** is refused by name, with both hashes, and
+the stdlib pin.
+
+- **`cyrius deps --verify`** checks every locked hash **and** that every `.cyr` under `lib/` has a line. It fails by name: a
+  hash mismatch, a file `not in cyrius.lock`, one `missing from lib/`.
+- **A resolve re-hashes only the files it vendored.** Every other `lib/` file — the module of an optional dependency this
+  build left off, a leaf dropped from `[deps] stdlib` — keeps its row, so a hand edit to it stays an edit that
+  `--verify` and `--locked` name. The resolve deletes nothing, but names each such file: `` `rm <file> && cyrius deps
+  --lock` drops one from lib/ and cyrius.lock ``.
+- **`cyrius deps --relock`** accepts what is there: it re-hashes every file, and takes a stdlib snapshot that moved.
+  **`cyrius deps --lock`** re-hashes `lib/` without resolving, and keeps the commit pins.
+- **A `commit` line is never dropped by a resolve**, so a repointed old tag stays refused. After a `[deps.NAME] tag` moves,
+  the lock keeps the old tag's line beside the new one, and each resolve names it: `note: cyrius.lock keeps
+  darshana@1.2.1's pin (the manifest declares darshana at 1.3.0), fail-closed; delete cyrius.lock to
+  re-pin`.
+- **A vendored file that cannot be written** (a full disk) is named, keeps its old
+  copy, and fails the verb with `cyrius.lock` unchanged.
+
+On every resolve — the implicit one of `cyrius build` too — a stdlib leaf whose bytes in
+`~/.cyrius/versions/<pin>/lib` disagree with the locked
+hash **under an unchanged `[package].cyrius`** is refused by name, and
 neither `lib/` nor the lock is written:
 
-```
+```text
 error: lib/math.cyr: cyrius.lock and the pinned stdlib snapshot DISAGREE under an unchanged pin 6.6.4
   cyrius.lock records  a765…
-  snapshot now hashes  e3e1…
+  snapshot hashes      e3e1…
   source: /home/you/.cyrius/versions/6.6.4/lib/math.cyr
-  refusing to vendor or re-lock this leaf. Either bump [package].cyrius, or run `cyrius deps --relock` …
+  refusing to vendor or re-lock this leaf. Either change the pin (…), or run `cyrius deps --relock` to accept the new content explicitly.
 ```
 
-Bumping the pin re-locks silently (that is a dependency-spec change); `cyrius deps --relock`
-is the explicit accept when the snapshot legitimately moved (e.g. after
-`scripts/verify-store.sh --restore`). Before 6.6.4 the resolver re-vendored and re-locked the
-mutated file silently and `deps --verify` then passed on it. A lock written before 6.6.4 has
-no trailer: it fails open for one resolve and comes back stamped. `cyrius deps --lock`
-re-hashes `lib/` **keeping** the commit pins (it used to drop them). A resolve never drops a
-`commit` line it did not re-verify (6.6.20, fail-closed — a repointed old tag stays refused), so
-after a `[deps.NAME] tag` moves the lock keeps the old tag's line beside the new one; since 6.7.12
-every resolve, and `--locked` (which still passes), names it: `note: cyrius.lock keeps
-darshana@1.2.1's pin (the manifest declares darshana at 1.3.0), fail-closed; delete cyrius.lock to
-re-pin`. A line a manifest the resolve read still declares (a diamond's transitive `x@v1`) is live,
-and not named.
+**A pin bump re-locks silently** when `lib/` holds only the declared closure. In a project that vendors the whole snapshot
+it does not: the lock records ONE pin for every row, so while `lib/` holds stdlib files the resolve does not vendor and the
+new pin's snapshot ships with other bytes, every resolving verb exits 1, writes nothing, and gives the two ways on:
 
-**A pin bump in a project that vendors the whole snapshot (6.7.12).** The lock records ONE pin
-for every row, so a resolve at a moved `[package].cyrius` does **not** re-lock while `lib/` holds
-stdlib files it did not vendor (outside the declared closure — a `cyrius lib sync --full` project's)
-that the new pin's snapshot ships with other bytes: re-locking stamped the new pin over the old
-pin's rows, `deps --verify` and `--locked` agreed, and the next `lib sync --full` refused as if the
-snapshot had moved under an unchanged pin. `cyrius deps` — and `cyrius build`, every resolving
-verb — exits 1 naming each file, leaves `cyrius.lock` **and `lib/`** unchanged (6.7.13, D41: the
-refusal comes before anything is written, so `deps --verify` stays green; until then the closure's
-own files were already re-vendored at the new pin), and gives the two ways on:
-
-```
+```text
 error: cyrius.lock not re-locked: [package].cyrius moved from 6.6.6 to 6.6.7, and lib/ holds 1 file this resolve did not vendor that the 6.6.7 snapshot ships with other bytes:
   lib/chrono.cyr
   cyrius.lock records ONE pin for every row; re-locking would stamp 6.6.7 over these rows. Either:
@@ -7887,214 +7681,87 @@ error: cyrius.lock not re-locked: [package].cyrius moved from 6.6.6 to 6.6.7, an
 ```
 
 So after a pin bump a full-vendored project runs `cyrius lib sync --full` first. `cyrius deps
---locked` (CI) at such a bump names the same files and gives the same two ways instead of its usual
-"run `cyrius deps` and commit the result" (6.7.13; it sent CI to the `deps` that refuses):
-`… nothing was written — [package].cyrius moved from 6.6.6 to 6.6.7, and lib/ holds 1 file the
-resolve does not vendor that the 6.6.7 snapshot ships with other bytes, so `cyrius deps` will not
-re-lock:`, the files, `Either, then commit the result:` and the two lines above. A file the new
-snapshot does not ship, or ships with the same bytes, does not depend on the pin and is re-locked
-as before; a project whose `lib/` is only its closure re-locks silently, as it always did. To know
-the closure before it writes, a resolve at a moved pin (when some `lib/` file differs from the new
-snapshot at all) runs once first into a private scratch, silently — one extra resolve at such a
-bump, its named dependencies from the clone cache; whatever that pass printed, the real resolve
-prints once.
+--locked` names the same files and ways, and the bare `cyrius deps --lock` and a scoped `cyrius lib sync` (the declared
+`[deps] stdlib` subset) refuse at such a bump too, each with its own.
 
-The two other lock writers are held to the same rule (6.7.13, D42). The bare `cyrius deps --lock`
-(and `cyrius publish`'s lock step) resolves nothing, so at a moved pin it refuses while `lib/` holds
-any file the new snapshot ships with other bytes — the closure's own files included — and its first
-way is the resolve that re-vendors them:
+### `--locked`: the CI check (6.7.6)
 
-```
-error: cyrius.lock not re-locked: [package].cyrius moved from 6.6.6 to 6.6.7, and lib/ holds 2 files that the 6.6.7 snapshot ships with other bytes (a bare re-lock vendors nothing):
-  lib/chrono.cyr
-  lib/string.cyr
-  cyrius.lock records ONE pin for every row; re-locking would stamp 6.6.7 over these rows. Either:
-    cyrius deps                re-vendors the declared closure at 6.6.7 and re-locks
-    cyrius lib sync --full     moves them to 6.6.7 and re-locks (a project that vendors the whole snapshot)
-  cyrius.lock is unchanged (it records 6.6.6).
-```
-
-A scoped `cyrius lib sync` (the declared `[deps] stdlib` subset; `cyrius update` refreshes `lib/`
-the same way) refuses **before it copies anything** while `lib/` holds files outside that subset
-which the new snapshot ships with other bytes: `error: lib sync: nothing was copied: … lib/ holds 1
-file outside the declared [deps].stdlib subset that the 6.6.7 snapshot ships with other bytes:`, the
-files, and `cyrius lib sync --full` as the way on (`--dry-run` refuses too). `--full` vendors them;
-`--no-lock` re-locks nothing, stamps no pin, and is not refused. Until 6.7.13 both writers stamped
-the new pin over the old pin's rows, as `deps` did before D19.
-
-A resolve never deletes a file, so since 6.7.12 it **names** each `lib/` file it did not vendor —
-a leaf dropped from `[deps] stdlib`, the module of a dep dropped from the manifest — which `lib/`
-and the lock still hold (`note: 1 file in lib/ is outside the declared footprint …`, the file,
-then `` `rm <file> && cyrius deps --lock` drops one from lib/ and cyrius.lock ``). Nothing is
-written or deleted for it; a `lib/` that holds the whole pinned snapshot (`cyrius lib sync
---full`) is not told, and neither is `-q`.
-
-A vendored file that cannot be written — a full disk, a flush that fails — is named, keeps its old
-copy, and fails `cyrius deps`, `cyrius build` and `cyrius lib sync` with `cyrius.lock` unchanged
-(6.7.22). Through 6.7.21 `deps` deleted a named dependency's old copy first, so none was left, and
-`lib sync` — and `deps` for a stdlib leaf reached through another one — exited 0 and locked the
-hash of the old file.
-
-**A resolve keeps the lock row of every file outside its footprint (6.7.20).** When a resolve
-writes `cyrius.lock` — `cyrius deps`, `cyrius build`, any resolving verb — it re-hashes only the
-files it vendored; every other `lib/` file keeps the row the lock already had, as `cyrius lib sync`
-keeps the rows of the files it did not write (6.6.17). So a hand edit to such a file — the module
-of an optional dependency whose feature this build left off, a leaf dropped from `[deps] stdlib` —
-stays an edit: `deps --verify` fails naming it (`FAIL: lib/bb.cyr (hash mismatch)`) and `--locked`
-names it with its remedy, until you restore the file, accept it with `cyrius deps --relock`, or
-drop it (`rm <file> && cyrius deps --lock`). Through 6.7.19 a resolve that owed a lock write
-re-hashed all of `lib/`, so the edit became its row in the same run that printed "lib/ and
-cyrius.lock keep it", and both checks passed. A file outside the footprint that the lock has no
-row for is hashed, as before; `cyrius deps --relock` and the bare `cyrius deps --lock` re-hash
-every file.
-
-**`--locked`: the CI check (6.7.6).** `cyrius deps --locked` — and `cyrius build --locked`, every
+`cyrius deps --locked` — and `cyrius build --locked`, every
 resolving verb, or `CYRIUS_LOCKED=1` — resolves the TAGS into a private scratch, verifies every
 commit pin against its clone, compares the would-be `lib/` and `cyrius.lock` with the committed
 ones, **writes nothing**, and fails naming each difference:
 
-```
+```text
   differs: lib/sigil.cyr: lib/ holds other bytes than the tags resolve (stale)
   differs: cyrius.lock has no commit pin for sigil tag 3.9.9 (the tag resolves to 1a2b3c4…)
 error: --locked: 2 difference(s) between what the tags resolve and the committed lib/ + cyrius.lock (named above); nothing was written — run `cyrius deps` and commit the result
 ```
 
 It also names a lock hash the tag disagrees with, a `lib/` file the lock does not cover, a lock
-line for a file that exists nowhere, a file the tags resolve that `lib/` lacks, and a lock that
-records another stdlib pin; with no `cyrius.lock` at all it refuses by name. A `lib/` file the tags
-do not produce whose bytes differ from its row is an edit `cyrius deps` keeps (6.7.20), so its line
-says so — `` differs: lib/bb.cyr: its bytes do not match cyrius.lock — the tags do not produce it, so
-`cyrius deps` keeps its row: restore it, or `cyrius deps --relock` locks the edit `` — and when
-every difference is one, the remedy is that, not "run `cyrius deps`"; when the rest are CRLF
-checkouts (below), it is that once the checkout is fixed, the CRLF note following. A clean tree says
+line for a file that exists nowhere, a file the tags resolve that `lib/` lacks, a lock that
+records another stdlib pin, and an edit to a file the tags do not produce; the remedy at the end fits what was found. With
+no `cyrius.lock` at all it refuses. A clean tree says
 `--locked: lib/ and cyrius.lock are exactly what the tags resolve`.
 
-**A CRLF checkout of `lib/` (6.7.12).** The lock records the exact bytes `cyrius deps` wrote (LF),
-and git's `core.autocrlf` (Git for Windows' default) rewrites a committed `lib/` to CRLF on
-checkout. Exact bytes stay the proof, so such a checkout still fails `deps --verify` and `--locked`
-(rc 1) — normalising would let a CRLF-only rewrite of a locked file pass — but a file whose bytes,
-read with every CRLF as LF, hash to the locked value is named for what it is:
+It does not combine with `--local`, `--relock`, `--verify` or `--lock`, and under `CYRIUS_LOCKED=1` a verb whose job is a
+write — `cyrius update`, `deps --lock`, `deps --relock`, `lib sync` — is refused by name; `deps --verify` and `lib sync
+--dry-run` still run.
 
-```
-  FAIL: lib/alpha.cyr (hash mismatch — CRLF checkout: add `lib/** -text` to .gitattributes)
-0 verified, 2 failed
-note: 2 files in lib/ differ only by CRLF line endings: git converted lib/ on checkout (core.autocrlf), and cyrius.lock holds the exact bytes. Commit `lib/** -text` in .gitattributes and check lib/ out again (before any `cyrius deps --lock` or `--relock`, which would lock the converted bytes)
-```
-
-`--locked` names the same files (`… — CRLF checkout: add …`), and when every difference is one its
-remedy is the `.gitattributes` line, not "run `cyrius deps`" (through 6.7.19 that re-locked the
-CRLF bytes and churned the lock between a Windows and a Linux checkout; since 6.7.20 it re-vendors
-the files it resolves and keeps the other rows, so the converted files stay named). `cyrius init` writes that `.gitattributes`
-(`lib/** -text`), and `cyrius port` creates it or appends the line to an existing one. Through
-6.7.11 every such file was a bare `hash mismatch`.
-
-**A project that does not commit `lib/`** (it is in `.gitignore`, so a fresh CI checkout has none —
-the lock is the committed artifact there): with no vendored `lib/` (absent, or holding no `.cyr`)
-`--locked` checks the resolve against `cyrius.lock` alone and says so in one line —
-`note: --locked: no vendored lib/ here — the resolve is checked against cyrius.lock alone` — naming
-every lock hash, lock line and pin that differs, and ending
-`--locked: cyrius.lock is exactly what the tags resolve (no vendored lib/ to compare)`. A compiling
+**A project that does not commit `lib/`** (it is in `.gitignore`, so a fresh CI checkout has none):
+`--locked` checks the resolve against `cyrius.lock` alone and says so —
+`note: --locked: no vendored lib/ here — the resolve is checked against cyrius.lock alone`. A compiling
 verb (`cyrius build --locked`, `test --locked`, …) then compiles that proven resolution from
-`build/locked-deps/lib/` (read through the compiler's `lib/` overlay, as local mode reads
-`build/local-deps/lib/`); `lib/` and the lock are still not written. When `lib/` IS there, every
-difference with it is named as above. It replaces the hand-rolled CI
-guards (`git diff --exit-code -- cyrius.lock`, `lock-check.sh`, `verify-lock.sh`) and the
-`cyrius deps && cyrius deps --verify` sequence, whose first step rewrote the lock the second then
-checked. `--locked` does not combine with `--local`, `--relock`, `--verify` or `--lock`.
-Locked means nothing is written in ANY verb: under `CYRIUS_LOCKED=1` a verb whose job is a write —
-`cyrius update`, `deps --lock`, `deps --relock`, `lib sync` — is refused by name
-(`error: cyrius update writes lib/ and cyrius.lock, and CYRIUS_LOCKED=1 means nothing is written —
-refused …`); `deps --verify` and `lib sync --dry-run`, which write nothing, still run.
+`build/locked-deps/lib/`.
 
-**An include of a module `[deps] stdlib` does not list (6.7.20).** `include "lib/X.cyr"` resolves
-CWD-first; when the project's `lib/` has no such file, the compiler reads the
-toolchain's own copy from its store slot (`$CYRIUS_HOME/versions/<cycc's version>/lib/`; see *Where an
-include is looked for*). That file is in neither `lib/` nor `cyrius.lock` — `deps --locked` and
-`--verify` pass over it, and a
-toolchain change changes it unseen — so for a project whose dependencies it resolves (in every mode,
-`--locked` and local included) a compiling verb names it, where the compiler's diagnostics go:
+**A CRLF checkout of `lib/`.** The lock records the exact bytes `cyrius deps` wrote (LF),
+and git's `core.autocrlf` (Git for Windows' default) rewrites a committed `lib/` to CRLF on
+checkout. Such a checkout fails `deps --verify` and `--locked`, and each file is named for what it is:
 
+```text
+  FAIL: lib/alpha.cyr (hash mismatch — CRLF checkout: add `lib/** -text` to .gitattributes)
 ```
+
+Commit that line and check `lib/` out again, before any `cyrius deps --lock` or `--relock`, which would lock the converted
+bytes. `cyrius init` writes that `.gitattributes`, and `cyrius port` creates it or appends the line.
+
+### An include of a module `[deps] stdlib` does not list
+
+`include "lib/X.cyr"` resolves from the current directory first; when the project's `lib/` has no such file, the compiler
+reads the toolchain's own copy ([Where an include is looked for](#where-an-include-is-looked-for)). That file is in neither
+`lib/` nor `cyrius.lock` — `deps --locked` and `--verify` pass over it, and a
+toolchain change changes it unseen — so in a project a compiling verb names it:
+
+```text
 hint: include "lib/sakshi.cyr" compiled the toolchain's copy — lib/ and cyrius.lock do not cover it; add "sakshi" to [deps] stdlib in cyrius.cyml
 ```
 
-Once per file per run (a test compile says `[deps] stdlib (or [test] stdlib)`); not for a file such
-a file includes (listing it vendors its includes too — `-v` shows their notes), and not under `-q`.
-The build itself is unchanged. Underneath is a compiler switch, `CYRIUS_NOTE_STORE_INCLUDES=1`:
+Once per file per run, and not for a file such a file includes (listing it vendors its includes too), nor under `-q`.
+Underneath is a compiler switch, `CYRIUS_NOTE_STORE_INCLUDES=1`:
 with it cycc writes `note: "lib/X.cyr" read from the toolchain store (<file>), included by
-"<includer>"` (`"<source>"` for the entry) for each such file; the CLI sets it for its compiles,
-and without it a raw `cycc` prints nothing new. The macOS and Windows compilers do the same since
-6.8.5: through 6.8.4 they read no store slot, and such a build stopped with `cannot open include file`.
-Through 6.7.19 the build on Linux said nothing.
+"<includer>"` for each such file.
 
-**`cyrius update` (6.7.6).** `update` first refreshes `lib/` exactly as `cyrius lib sync` does
-(6.7.12, D18): the declared `[deps] stdlib` set, its per-OS peers and the test scope's leaves, from
-the snapshot of the manifest's `[package].cyrius` pin (the CLI's own version when the manifest pins
-none) — `cyrius update --full` takes the whole snapshot — with lib sync's lock guard and re-lock,
-and it writes that version into an existing `.cyrius-toolchain`. (Until 6.7.12 it copied every
-file of `$CYRIUS_HOME/current`'s snapshot, whatever the manifest declared or pinned.) A manifest
-the read refuses by name — a value that never closes, a `[test] stdlib` leaf that is not a leaf
-name — stops `lib sync` and `update` there, rc 1, nothing copied (6.7.20; through 6.7.19 each
-printed its error, synced as if nothing were declared — the whole snapshot — and exited 0). Then `update`
-re-fetches each UNTAGGED dependency — it floats by design, and the cache froze it at its first
-fetch — re-resolves the manifest (`lib/` + `cyrius.lock`), and lists each root dependency's newer
-version tags, newest first: `sigil: 3.9.9 pinned; newer tags: 3.10.0, 3.9.10 (cyrius.cyml is not
+### `cyrius update`
+
+`update` first refreshes `lib/` exactly as `cyrius lib sync` does: the declared `[deps] stdlib` set and the test scope's
+leaves (the whole snapshot when the manifest declares no `[deps] stdlib`, or with `--full`), from
+the snapshot of the manifest's `[package].cyrius` pin, with lib sync's lock guard and re-lock. It writes that version into
+an existing `.cyrius-toolchain`. Then it
+re-fetches each UNTAGGED dependency (it floats by design), re-resolves the manifest (`lib/` + `cyrius.lock`), and lists each
+root dependency's newer version tags, newest first: `sigil: 3.9.9 pinned; newer tags: 3.10.0, 3.9.10 (cyrius.cyml is not
 edited)`. It never edits `cyrius.cyml`: moving a tag is a decision made in the file.
 
-**The git-dep CACHE is verified too (v6.6.5, the dep-cache tamper-check hardening item).** A git dep is cloned once into
-`$CYRIUS_HOME/deps/<name>/<tag>` (an untagged dep into `<name>/.untagged`, so it never shares
-a clone with a `tag = "main"` dep — 6.6.17) and reused by every project on the machine, so on every
-resolve the resolver checks that the checkout is still consistent with the tag it claims:
+### The git-dep cache is verified
+
+A git dep is cloned once into
+`$CYRIUS_HOME/deps/<name>/<tag>` (an untagged dep into `<name>/.untagged`) and reused by every project on the machine, so on
+every resolve the resolver checks that the checkout is still consistent with the tag it claims:
 `.git` is a real directory, `HEAD == refs/tags/<tag>^{commit}`, `remote.origin.url` is the url
-your manifest declares (compared with a trailing `/` and `.git` normalised away — `…/x` and
-`…/x.git` are one repository), `git fsck` passes, and the working tree hashes back to HEAD's
-tree with no extra files, both as git compares it and as RAW BYTES — a `.gitattributes` carried
-by the tag would otherwise let a line-ending-only edit through. A raw difference is only
-accepted if re-running the tag's blob through the same conversion reproduces your working tree
-exactly, so a legitimately CRLF checkout (`core.autocrlf=true`) still resolves. It is computed in a private throwaway index, so nothing inside the shared cache
-is written and the cache's own index, `assume-unchanged` bits and config get no vote — the
-config keys that cannot be overridden on the command line (a `filter.*` driver, an `include.*`
-that hides one, `core.autocrlf`, `core.worktree`, `extensions.worktreeConfig`) are refused
-outright, as is a `.git/info/attributes`. Untagged git deps get the content half as well.
+your manifest declares (a trailing `/` and `.git` aside), `git fsck` passes, and the working tree hashes back to HEAD's
+tree with no extra files, as git compares it and as raw bytes. Nothing inside the shared cache is written, and its own
+index, config and attributes get no vote. A metadata-only change (`touch`, `cp -a`) is fine; an edit, a local commit, an
+untracked file, a missing `.git` or a checkout of another repository is refused, with an **offline** recovery:
 
-**Two resolves at once share the cache safely (6.8.0).** Every project on the machine resolves
-into the one cache, so two `cyrius` commands in two trees — CI lanes in copies of one tree, two
-checkouts on one box — may resolve the same dep at once. A clone is built in a private directory
-beside its entry (`<name>/.<tag>.tmp-<n>`, locked while it runs) and renamed into place only when
-whole: the resolve that loses the race drops its copy and verifies the winner's like any cached
-entry, so `refusing tampered cache` means a complete checkout that is damaged, never one still
-being cloned (through 6.7.24 the second resolve on a cold cache failed with `git clone failed` or
-`its .git is missing`). A private directory a killed resolve left is removed by the next resolve
-of that dep and is never read as an entry. `cyrius update`'s re-fetch of an untagged dep builds
-the new clone beside the old one and swaps it in while no resolve is reading the entry: a resolve
-already inside it finishes on the checkout it began with, and one that starts meanwhile waits for
-the swap (through 6.7.24 the update removed the entry first and cloned in its place). An update
-whose old entry cannot be moved aside (a mount on it, or a pre-warmed cache in an overlayfs lower
-layer) fails by name — `cannot move the fresh clone of dep '<name>' into the cache: <path> (errno
-N)` — vendors nothing and keeps the entry. On a filesystem without `flock` the clone is still
-built aside and renamed in, without the locks, and a killed resolve's leftover `.<tag>.tmp-<n>`
-is never removed (nothing there can tell it from a live clone): remove it by hand.
-
-⚠ This is not a proof that the objects came from the remote: everything it reads lives inside
-the cache, so someone who can write it can also make it self-consistent. The `cyrius.lock`
-commit pin is what holds that line, and it is trust-on-first-use — pinned on the first resolve,
-enforced on every later one. Keep `cyrius.lock` committed.
-
-What changed for you: **metadata-only changes are now fine** — `touch`, `cp -a`, `rsync -a`,
-or running git in the cache under `unshare -r` no longer produce "refusing tampered cache"
-(through 6.6.4 a single `cp -a` of `~/.cyrius/deps` made every checkout fail). **Real changes
-are refused in more shapes**: an edit whose mtime is restored, an edit hidden by
-`assume-unchanged`/`skip-worktree`, a local commit in the cache, an untracked file the tag
-does not carry (even one `.gitignore` hides), a cache with `.git` removed, a populated
-submodule directory, a checkout of a different repository parked at that name and tag, and an
-edit laundered by the cache's own git config. Hand-staging a cache directory is refused rather
-than silently trusted unless you make it a faithful clone of the declared url at that tag —
-for local development declare `path = "../sibling"` beside `git` / `tag` and switch local mode
-on (`CYRIUS_LOCAL=1` or `--local`), which is the supported route (6.7.6, above).
-
-The refusal names the cache and an **offline** recovery:
-
-```
+```text
 error: cached checkout for dep 'foo' tag '1.0.0' does not match its source — refusing tampered
 cache: a tracked file's content, mode or type differs from the tag.
   cache: /home/you/.cyrius/deps/foo/1.0.0
@@ -8103,22 +7770,25 @@ cache: a tracked file's content, mode or type differs from the tag.
   or: rm -rf …   (re-clones from the remote on the next resolve).
 ```
 
-Four reasons have no local repair and say so instead of pretending: an unreadable `.git`, a
-damaged object store, hostile configuration inside `.git`, and a cache of the wrong repository
-— for those the message says to remove the cache and re-resolve. A damaged-object-store refusal
-also quotes git's own first line, so you can see what git actually objected to. A dep whose tag
-commit only trips an fsck *policy* check (an author line with no email, a bad date) still
-resolves: those are not integrity failures, and reading them as such would make a legitimate old
-dependency unresolvable for ever. Cost is a full `git fsck` plus two tree hashes — about
-50-200 ms per dep on a warm cache, measured on real ones (585 files: 48 ms; 274 files with a
-larger object store: 195 ms).
+- **No local repair** for an unreadable `.git`, a damaged object store (git's own first line is quoted) and a cache of the
+  wrong repository: remove the cache and re-resolve. A config setting or an attributes file inside `.git` that decides what
+  git compares is named, to be removed. A tag commit that only trips an fsck *policy* check (an author line with no email)
+  still resolves.
+- ⚠ **This is not a proof that the objects came from the remote**: someone who can write the cache can also make it
+  self-consistent. The `cyrius.lock` commit pin is what holds that line, and it is trust-on-first-use. Keep `cyrius.lock`
+  committed.
+- **Do not stage a cache directory by hand.** For local development declare `path = "../sibling"` beside `git` / `tag` and
+  switch local mode on.
+- **Two resolves at once share the cache safely (6.8.0).** A clone is built in a private directory
+  beside its entry (`<name>/.<tag>.tmp-<n>`) and renamed into place only when whole. On a filesystem without `flock` a killed
+  resolve's leftover is never removed: remove it by hand.
+- **Native Windows verifies nothing**: no git command can run there, so a git dep needs a pre-populated cache, which
+  resolves with a one-line warning that it was NOT verified.
 
-**A temp dir the check cannot write is not a verdict (v6.6.9).** The verify writes its
-captures into the CLI's private temp dir. When that dir is full, at quota or out of inodes, the
-dep is still refused — nothing unchecked is vendored — but the message says so and tells you
-not to delete the cache:
+**A temp dir the check cannot write is not a verdict.** When it is full, at quota or out of inodes, the
+dep is refused, but the message says that the cache was NOT judged and names the temp dir:
 
-```
+```text
 error: cached checkout for dep 'foo' tag '1.0.0' could NOT be verified — refusing to vendor it
 unchecked: the check could not write its temp files, so the cache was NOT judged.
   temp dir: /tmp/cyrius-4242 (errno 122 — full, at quota, or out of inodes)
@@ -8126,55 +7796,17 @@ unchecked: the check could not write its temp files, so the cache was NOT judged
   fix: free space under that temp dir, or set TMPDIR to an absolute path elsewhere, and re-run.
 ```
 
-(Through 6.6.8 this read as "refusing tampered cache … rm -rf", for every dep at once.) The CLI's
-temp base is an **absolute** `$TMPDIR` when one is set, else `/tmp` (`%TEMP%` on Windows); a
-relative `TMPDIR` is ignored, and one that does not exist or cannot be written is an error
-that names it (`TMPDIR=… does not exist or is not writable`). The hashes behind `cyrius.lock`
-are computed by the CLI itself (6.7.12) — SHA-256, byte for byte what `sha256sum` prints — so no
-external hasher runs, a full temp dir cannot touch the lock, and the lock is written on every host,
-wine included (through 6.7.11 they came from `sha256sum`, `shasum -a 256` or `certutil`).
+The CLI's temp base is an **absolute** `$TMPDIR` when one is set, else `/tmp` (`%TEMP%` on Windows); a
+relative `TMPDIR` is ignored, and one that does not exist or cannot be written is an error that names it.
 
-**A CLI stopped mid-compile leaves nothing in its temp dir (6.7.12).** SIGTERM, SIGINT (Ctrl-C)
-or SIGHUP while a compile runs stops the compiler the CLI started (a distlib verify passes the
-signal to its per-target children, which clean up their own), unlinks the compile's scratch —
-the preprocessed `cpp_<pid>`, the `cc_err` capture, the child's `<out>.tmp.<pid>` (beside the
-output for `cyrius build`), a check's own output — removes the then-empty temp dir and then dies
-by that same signal, as a CLI with no handler does: a shell's `$?` reads 128+N (143, 130, 129),
-and a parent's wait sees a signal death (`exec_capture_status`: `st[1]` = 1), so a Ctrl-C'd
-`cyrius` stops a shell loop (6.7.13; 6.7.12 exited 128+N, which a parent read as an exit). A
-file in that dir that is not compile scratch, such as a `cyrius test` binary, stays, and so does
-the dir. `cyrius capacity` (its `cap_err` capture and the compiler it
-forks) and the git queries of a local-mode resolve or `cyrius update` (their `wt_err` / `wt_out` /
-`ls_remote` captures and the git they run) are
-stopped and cleaned the same way (6.7.13; before, a kill left the capture and that child running),
-and a distlib verify's (since 6.7.14 also the bundle self-check's) copy of the pinned stdlib in the
-project, `dist/.dlverify-<pid>/` (with the round's `entry.cyr`), is removed too (6.7.13; before, a
-kill left the ~114-file mirror there).
-`cyrius deps`'s own git — the cached checkout's verify (rev-parse, fsck, read-tree, …, with its
-`git_err`, `git_rev_out` and `dep_verify_*` captures and private index) and `git clone` — is sent
-the signal and given 2 s to exit on it, so git runs its own cleanup: a killed clone leaves nothing
-in the dep cache — git empties its private directory and the CLI removes it (6.8.0; 6.7.14's git
-removed the partial entry it was cloning in place; before 6.7.14, a kill left the captures and git running,
-and a clone went on to create the cache after the CLI had died). A git still running when the 2 s
-are up — a wrapper first on `PATH` that ignores the signal; real git exits on it — is SIGKILLed
-(6.7.15; 6.7.14 waited for as long as it ran, and a second Ctrl-C was held until then). The scratch resolve of `cyrius deps
---locked` (`<tmp>/locked-deps/`) and of the dry pass a resolve at a moved pin runs first
-(`<tmp>/pin-move-deps/`) is removed too, a copy's half-written sibling temp included (6.7.14;
-before, a kill left the whole scratch, so the temp dir stayed). The temp removed is the one the
-copy created: a file another process put at a temp name the copy then skipped stays, with the
-directory holding it (6.7.15; 6.7.14 recorded the name it predicted, and the kill unlinked that
-file).
-A signal that arrives while the CLI is starting one of these children is held until the child is
-tracked, then handled (6.7.13; before, a signal in that window left the child running).
-A signal that was IGNORED when the CLI started (`nohup`, a background job of a non-interactive
-shell) stays ignored. Through 6.7.11 a kill left all three
-names until `scripts/check.sh`'s reaper removed the dead pid's dir. SIGKILL cannot be caught, so
-its leftovers are still the reaper's; on Windows, which has no POSIX signals, nothing is caught.
+### A CLI stopped mid-run leaves nothing behind
 
-⚠ **Native Windows is out of scope for all of this**, as the git-dep flow always has been:
-`sys_fork` does not exist there, so no git command can run. A pre-populated cache resolves with
-a one-line warning that it was NOT verified, rather than failing with a reason that would be
-untrue.
+SIGTERM, SIGINT (Ctrl-C) or SIGHUP while a compile, a resolve or a distlib verify runs stops the children the CLI started,
+removes its scratch — in the temp dir, the half-written output beside `<out>`, a mirror under `dist/.dlverify-<pid>/`, a
+partial clone — and then dies by that same signal: a shell's `$?` reads 128+N (143, 130, 129), so a Ctrl-C'd
+`cyrius` stops a shell loop. A `git` that ignores the signal is killed after 2 s. A signal that was IGNORED when the CLI
+started (`nohup`, a background job of a non-interactive shell) stays ignored. SIGKILL cannot be caught, and on Windows,
+which has no POSIX signals, nothing is.
 
 ## Fuzzing with `--poison`
 
