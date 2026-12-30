@@ -7151,7 +7151,7 @@ cyrius build configuration (argument > environment > manifest > default)
 
 ## Embedding data files: `[embed]`
 
-`[embed]` (6.6.19) puts a file's bytes into the program, so a binary can answer from data baked
+`[embed]` puts a file's bytes into the program, so a binary can answer from data baked
 into it — presets, a font, a dictionary, a web page — with no generator script and no generated
 `.cyr` to keep in sync:
 
@@ -7168,51 +7168,33 @@ syscall(1, 1, PRESET_LEAN(), PRESET_LEAN_len());   # the bytes, then their count
 Each entry `NAME = "path"` gives every compile two functions: `NAME()` returns a pointer to the
 file's bytes and `NAME_len()` their count. The bytes are exact — binary is fine, NULs included —
 and are followed by one NUL, so a text file can be used as a C string as long as it holds no NUL
-of its own. The file is read when the build runs, so an edited data file is in the next build;
-there is nothing to regenerate and nothing to go stale.
-
-**How it works.** cbt generates, ahead of your entry file, one module per entry —
-`fn NAME(): i64 { return "…"; }` and `fn NAME_len(): i64 { return N; }` — with the bytes escaped
-(printable ASCII as itself except `"` and `\`, every other byte as `\xHH`), so each literal is one
-pure-ASCII source line that no preprocessor rule can see into. The module is line-neutral: an
-error on line 3 of your entry still reports `<source>:3`. It is a **function, not a `var`**: a
-top-level `var X = "…";` is a store that runs when the top-level code does (after the program, in
-an x86 `kernel;` build), while a function's literal is a static address from the first
-instruction.
+of its own. The file is read when the build runs, so an edited data file is in the next build.
+It is a **function, not a `var`**: a top-level `var X = "…";` is a store that runs when the top-level code does (after
+the program, in an x86 `kernel;` build), while a function's literal is a static address from the first
+instruction. An error in your entry still reports the entry's own line.
 
 **The rules** — every refusal names `cyrius.cyml [embed] NAME` and the reason:
 
 - `NAME` is an identifier (`[A-Za-z_][A-Za-z0-9_]*`, at most 64 characters) and not a reserved
   word (`match`, `syscall`, `sizeof`, `load8`, …): it becomes `fn NAME()`. `X` and `X_len` cannot
-  both be declared, and a name may appear once. A `NAME` or `NAME_len` that is already declared —
-  by `[build] entry` or `[build] modules`, by a `.cyr` under `src/` or `lib/`, or by any leaf of the
-  pinned stdlib snapshot, whether the program includes it or not — is refused (`[embed] vec` is,
-  because of `vec_len`): left to "the last definition wins", the stdlib would silently win in your
-  build, and the embed would silently replace the stdlib function in every consumer of a bundle that
-  carries it. A function, a variable and an enum member count, and so do a `const` and the name of a
-  `struct`, `union` or `enum`: the accessor would replace neither, but the name would mean two things
-  (a leaf's since 6.7.23, the user's decision D16, 2026-12-19). The names compared
-  are the ones the compiler registers (6.7.22, the user's decision f4, 2026-12-18): below
+  both be declared, and a name may appear once.
+- **A `NAME` or `NAME_len` that is already declared is refused** — a function, a variable, a constant, an enum member or
+  a type, in `[build] entry` or `[build] modules`, in a `.cyr` under `src/` or `lib/`, or in any leaf of the
+  pinned stdlib snapshot, whether the program includes it or not (`[embed] vec` is,
+  because of `vec_len`). Left to "the last definition wins", one would silently replace the other. The names compared
+  are the ones the compiler registers: below
   `mod net;`, `fn blob` is `net_blob`, so `blob` is free and `net_blob` is refused; a method is
-  `S_m` (`S_Tr_m` too when it is trait `Tr`'s, a default body the same), and a `#derive` declares
+  `S_m` (`S_Tr_m` too when it is trait `Tr`'s), and a `#derive` declares
   `S_x`, `S_set_x`, `S_to_json` and its other functions. The bare name a `use net.blob;` binds is
-  compared too, so `blob` is refused beside it: a function of that name takes it from the alias.
-  The one leaf not counted is the project's own fold — the snapshot leaf named for its `[package]
-  name`, which declares `NAME` because this `[embed]` generated it (sankoch building sankoch, 6.7.6).
-- The path is relative to the project and stays inside it: no leading `/`, no `\`, no `:` (a
-  drive, or an NTFS stream such as `.git::$INDEX_ALLOCATION`), no `..`, no control character, no
+  compared too. The one leaf not counted is the project's own fold — the snapshot leaf named for its `[package]
+  name`.
+- The path is relative to the project and stays inside it: no leading `/`, no `\`, no `:`, no `..`, no control character, no
   8.3 short-name component (`~` and a digit, as in `GIT~1`), no code point HFS+ ignores (U+200C–200F,
   U+202A–202E, U+206A–206F, U+FEFF), no `.git` component (in any case), and the file has a single
-  hard link. **No symlink anywhere
-  on the path** — `[embed]` is the one key that copies a file into a built artifact, and a link
+  hard link. **No symlink anywhere on the path**: `[embed]` copies a file into a built artifact, and a link
   committed into an untrusted checkout could ship any file on the build machine inside a release
-  binary. The file must exist and be a regular file; it is opened once and the bytes the build
-  embeds are the bytes that were checked. The open itself refuses a link too, so a directory
-  swapped for one after the check (a second writer racing the build) is not followed: on Linux
-  and macOS it walks the path from a handle on the project root, never following a link; on
-  Windows, which has no such walk, the opened file's final path must lie inside the project
-  root's, so a junction or directory link leading outside is refused (6.7.12 — Windows and Apple
-  Silicon followed one). `${file:}` reads through the same open.
+  binary. The file must be a regular file; it is opened once, without following a link, and the bytes the build
+  embeds are the bytes that were checked.
 - One path string per entry. A `{ dir, glob, prefix }` set, an array or an `[embed.X]` section is
   refused: list each file (an order that depends on a directory listing is a trap).
 - **Size.** Every string literal lives in cycc's string pool, 2 MiB (2,097,152 bytes, NUL
@@ -7223,24 +7205,18 @@ instruction.
   embed: read it at run time.
 
 **What it costs.** A program that the CLI builds carries the embeds that it calls, and no other: an embed
-nothing calls goes with the rest of the dead code (6.8.6, by default; with `CYRIUS_DCE=1` since 6.7.21).
-With `dce = false` or `--no-dce`, and in what `cyrius package` or `cycc` alone compiles, every program and
-every test binary of the project carries every embed. The 2 MiB of the string pool count all of them
-either way.
+nothing calls goes with the rest of the dead code. With `dce = false` or `--no-dce`, and in what `cyrius package` or
+`cycc` alone compiles, every program and every test binary of the project carries every embed. The 2 MiB of the string
+pool count all of them either way.
 
 **Bundles.** `cyrius distlib` carries only the embeds a bundle names: `[lib] embed = ["NAME"]`
 for the base bundle, `[lib.PROFILE] embed` for a profile, nothing by default. A profile may be
 embed-only (`[lib.face]` with `embed = ["FACE"]` and no modules is a bundle of the bytes). A
-bundle module that calls an embed the bundle does not carry is refused by name — unless a profile
-calls an embed its base bundle carries (6.8.0): `[lib] embed` puts it in `dist/<pkg>.cyr`, which a
-consumer lists first, so the profile passes and one line, indented two spaces, names the carrier:
-`dist/<pkg>-<P>.cyr calls D_len(), the accessor of [embed] D: the base bundle dist/<pkg>.cyr carries it
-([lib] embed), as a consumer lists them`. Through 6.7.24 it was refused, advising `[lib.P] embed`;
-listing it there as well puts the bytes in both bundles, and a consumer of both warns `duplicate fn
-'D'`. A profile that does not compile alone is checked behind its base bundle, where the base's
-accessors are defined (see *A profile on its base bundle* below).
-`cyrius distlib --check` names a bundle STALE once its data file changes — so a committed bundle
-gets the freshness check a generator script never had. `--modular` writes each carried embed as
+bundle module that calls an embed the bundle does not carry is refused by name — unless it is a profile's, and the base
+bundle carries the embed: a consumer lists the base first, so the profile passes, and one line names the carrier.
+(Listed in the profile as well, the bytes are in both bundles, and a consumer of both warns `duplicate fn
+'D'`.)
+`cyrius distlib --check` names a bundle STALE once its data file changes. `--modular` writes each carried embed as
 its own `embed_<NAME>` sub-module.
 
 `cyrius-lsp` checks a project file with `cyrius check --with-deps`, which prepends the `[embed]`
@@ -7250,8 +7226,7 @@ modules as every compile does, so its diagnostics know `NAME()`.
 
 Test-only configuration has its own section, and it reaches the **test scope** — the compiles of
 `cyrius test`, `cyrius bench` and `cyrius fuzz` (and `cyrius audit`'s test / bench sweep) — and
-nothing else: `cyrius build`, `run`, `distlib` and `package` never see it. A manifest without it
-behaves exactly as before.
+nothing else: `cyrius build`, `run`, `distlib` and `package` never see it.
 
 ```toml
 [test]
@@ -7276,30 +7251,21 @@ scope   = "test"                           # resolved and pinned like any dep; t
   when `[test] files` is absent; with both, `[test] files` is read and `[build] test` is warned
   by name.
 - **`stdlib`** leaves are vendored into `lib/` and locked by EVERY resolve, whichever verb ran it,
-  so `lib/` and `cyrius.lock` are one function of the manifest — a build and a test never take
-  turns rewriting the lock. Only the test scope prepends them (after the `[deps]` prepend). So a
-  production binary no longer carries `assert` / `bench` (a hello world, measured at 6.7.6:
-  111,456 B with them in `[deps] stdlib`, 98,280 B with them here), and a published `dist/<pkg>.deps` sidecar never
-  names them (the sidecar is compile-verified from the bundle alone since 6.6.18; measured on the
-  12 fold repos' bundles, their sidecars are byte-identical either way). `cyrius init` writes
-  `assert` / `bench` here. A manifest whose only dependency is a test leaf still resolves.
+  so `lib/` and `cyrius.lock` are one function of the manifest. Only the test scope prepends them (after the `[deps]`
+  prepend), and a published `dist/<pkg>.deps` sidecar never names them. `cyrius init` writes `assert` / `bench` here.
 - **`modules`** are prepended after `[build] modules`; one that cannot be read is named and the
   unit fails, not compiled.
 - **`defines`**: `-D` beats `CYRIUS_DEFINES`, which beats `[test] defines` — each REPLACES the
-  list, as on `cyrius build`. `cyrius fuzz` harnesses still get `[build] defines` too (since
-  6.6.18), ahead of `[test] defines`; `[build] defines` do not reach `test` or `bench`.
+  list, as on `cyrius build`. `cyrius fuzz` harnesses get `[build] defines` too, ahead of
+  `[test] defines`; `[build] defines` do not reach `test` or `bench`.
 - **`timeout`**: `--timeout N` > `CYRIUS_TEST_TIMEOUT` > `[test] timeout` > 300 s; `0` turns the
   deadline off. A unit past it is killed with its whole process tree and named.
-- **`[test.embed]`** follows every `[embed]` rule (below). Its NAMEs must differ from
-  `[embed]`'s (and from an enclosing level's `[test.embed]`), and a clash names the table that
-  has the NAME: `cyrius.cyml [test.embed] PROD: is declared twice — cyrius.cyml [embed] declares
-  it too (a test unit compiles both)`. The check against the stdlib and the project's sources
-  runs after the dependency resolve, as `[embed]`'s does.
+- **`[test.embed]`** follows every [`[embed]`](#embedding-data-files-embed) rule. Its NAMEs must differ from
+  `[embed]`'s (and from an enclosing level's `[test.embed]`): a clash names the table that has the NAME.
 - **`scope = "test"`** on a `[deps.NAME]` is the one scope there is (any other value is refused
   by name). The dep is cloned, vendored and commit-pinned by every resolve, but resolved AFTER every
-  production dependency — so a name both sides reach is the production one (a production dep's
-  `leaf@v1` beats the root's test-scope `leaf@v2`, and the diamond notice names the v2 not used)
-  — and its modules and their own dependencies are prepended to the test scope only. A
+  production dependency, so a name both sides reach is the production one, and the diamond notice names the version not
+  used. Its modules and their own dependencies are prepended to the test scope only. A
   dependency's own `scope = "test"` entries are its own test business: a consumer never walks
   them. `deps -v` and `deps --dry-run` mark the project's `[test scope]`; `--locked` covers them.
 - `--no-deps` and `[build] test_standalone = true` drop the test scope's `stdlib` and
@@ -7323,40 +7289,57 @@ CAPTURE = "capture.bin"        # tests/net/capture.bin — paths are relative to
 - Each level APPENDS to the lists above it — `cyrius.cyml`'s `[test]`, then `./test.cyml`,
   `tests/test.cyml`, `tests/net/test.cyml` — and an inner `timeout` REPLACES the outer one.
 - It carries **no pin and no dependencies**: `[package]`, `[deps]`, `[build]` or any other table
-  is refused by name, and so is `[test] files` (what a bare `cyrius test` runs is the project's).
-  So there is nothing in it to drift from the project — the job per-test sub-manifests with their
-  own pins (kept equal to the root's by a script) used to do. A `[test]` key nothing reads is
-  warned by name.
+  is refused by name, and so is `[test] files` (what a bare `cyrius test` runs is the project's). A `[test]` key nothing
+  reads is warned by name.
 - `cyrius deps` (every resolve) vendors the `stdlib` leaves of the `test.cyml` beside
   `cyrius.cyml`, of every one under `tests/`, `benches/` and `fuzz/`, and of those on the way to
   `[test] files`. A `test.cyml` elsewhere still applies when its unit runs; a leaf it names that
-  the resolve did not vendor is named. A directory the resolve cannot list is warned by name, and so
-  is a `test.cyml` it cannot read (6.7.20); a unit under an unreadable `test.cyml` fails by name
-  (`error: cannot read tests/net/test.cyml: <why>`) instead of running without its `[test]`.
+  the resolve did not vendor is named. A directory the resolve cannot list, or a `test.cyml` it cannot read, is
+  warned by name, and a unit under an unreadable `test.cyml` fails by name.
 - However the unit is spelt, it is one directory and one chain: `tests/net/x.tcyr`,
   `./tests/./net/x.tcyr`, the absolute `<project>/tests/net/x.tcyr` and, on Windows,
-  `tests\net\x.tcyr` all read `tests/net/test.cyml` and the levels above it, each once. An absolute
-  path is matched to the working directory by identity (6.7.12), so under a symlinked working
-  directory the logical `$PWD/tests/net/x.tcyr` and the physical spelling are the same unit.
+  `tests\net\x.tcyr` all read `tests/net/test.cyml` and the levels above it, each once.
 - A unit outside the project (an absolute path elsewhere, a `..`; on Windows a drive-relative
-  `C:x…` or a rooted `\…` path) gets `cyrius.cyml`'s `[test]` only. On Windows a drive-rooted
-  `C:\proj\tests\net\x.tcyr` (or `c:/proj/…`) inside the working directory is the project's own
-  unit (6.7.12; until then every drive-qualified path counted as outside).
+  `C:x…` or a rooted `\…` path) gets `cyrius.cyml`'s `[test]` only.
 
 **At run time** each unit gets `CYRIUS_TEST_FILE` (the unit) and `CYRIUS_TEST_DIR` (its
-directory) in its environment — absolute, Windows included since 6.7.12 — so a test finds data
+directory) in its environment, both absolute, so a test finds data
 beside itself whatever the cwd. Compile-time fixtures are `[test] modules` and `[test.embed]`.
 
 **The exit code is the contract.** `cyrius test` — a file, a directory, several operands, or bare
 — exits non-zero on any failing test (an assertion, a signal, a timeout, an assert summary that
 reports a failure, an output that could not be captured or echoed whole), any compile failure
 (of a test, of a refused `[test]` value, of the dependency resolve), and when it finds no tests
-at all; 0 exactly when every test it found passed or was a SKIP (6.7.21). A CI step is one line,
+at all; 0 exactly when every test it found passed or was a [SKIP](#how-cyrius-test-grades-a-test). A CI step is one line,
 `cyrius test` or `cyrius test tests/net`, under `set -e`: no loop over files, no grep of the
 summary. An operand that does not exist — any of them, `cyrius test a.tcyr missing.tcyr` too — is
 refused by name BEFORE the dependency resolve (no clone, no `lib/`, no lock written), as for `run`,
 `bench`, `fuzz` and `build`. `test`, `run`, `bench` and `fuzz` take `--no-deps`, `--no-lock`,
 `--locked` and `--local` as `cyrius build` does; `test`, `bench` and `fuzz` take `--timeout N`.
+
+### How `cyrius test` grades a test
+
+When a `.tcyr` calls `assert_summary(`, the LAST stdout line starting `N passed, M failed`
+must exist with N >= 1 and M == 0, on top of exit 0. So a test that dies before its summary with exit 0, runs its body
+twice (a defined `main` plus a
+top-level `main();` — the epilogue calls it again) or asserts nothing FAILS, by name. A test with a `main` returns
+`assert_summary()` from it and ends `syscall(60, main());`; one without ends `var r = assert_summary();`. A test
+whose source does not call `assert_summary(` needs no summary: it is graded on its exit code and
+on any `N passed, M failed` line it prints. A summary line of another shape (a program's own `parity summary`) is not
+read. The test's stdout is captured and echoed back, and a run whose output could not be captured or echoed whole FAILS.
+
+**A row that cannot run on this host is `assert_skip("why")`** (6.7.21).
+It prints `  not run: why` and is tallied apart: the summary
+reads `N passed, M failed, K skipped (T total)` when K > 0, and N counts REAL passes only. A test whose summary reads
+`0 passed, 0 failed, K skipped` and exits 0 is a **SKIP**: `cyrius test` prints
+`  SKIP: t.tcyr (no real assertion on this host)`, exits 0 for it and
+counts it apart, never as a pass and never as a failure. One real row beside the skips is a pass.
+
+⚠ Never write `assert_eq(1, 1, "not on this platform")` — that reads as one real
+pass on a host that ran nothing — nor a "reached here" marker (`assert(1, ..)`): assert the value the line was
+guarding, or drop it where real rows already cover the path. A crash before the summary is
+a failure already. (`tests/gates/toolchain/tcyr_no_tautological_asserts.sh` keeps this repository's own corpus free of
+both.)
 
 ## Build Tool & Dependencies
 
