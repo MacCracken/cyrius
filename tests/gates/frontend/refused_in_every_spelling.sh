@@ -32,7 +32,8 @@
 #   EL        `*(&az)`, the first element of an array of structs, where a number or another struct is wanted: its first word, and one word
 #             of the other struct stored. `*(&l)` is refused
 #   DC        the count and the types of `var a, b, c = callptr(&f);`: three names over two values, two over one or over a struct of more
-#             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused
+#             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
+#             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
@@ -53,6 +54,7 @@
 # mutant: another_struct_at_an_i64_is_wrong_everywhere src/frontend/parse/decl/handle.cyr _sdp_err "        w = _ppd_hold(S, u, sid);\n" => "" -> "K10 (x86"
 # mutant: deeper_pointer_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "return _hl_psrc_bad(S, noff, a, e);" => "return 0;" -> "OD (x86"
 # mutant: deeper_pointer_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_psrc "return _fsc_pbad(S, ft, fnoff, a, pe);" => "return 0;" -> "ODf (x86"
+# mutant: forwarded_known_callee_is_unknown src/frontend/parse/fn/ret.cyr _ret_whole_call "    if (o >= 0) { fi = _dt_call_fn(S); }" => "    if (o >= 0) { if (PEEKT(S) != 137) { fi = _dt_call_fn(S); } }" -> "DCr (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -606,6 +608,12 @@ with DCz "in the declaration zone" "$DC1" 'var a, b = @@callptr(&one);
 syscall(60, a);'
 with DCt "a tuple of other types" "cannot capture 'two' into tuple (i64, i64) - it returns 2 values, (i64, f64)" 'fn m(): i64 { var t: (i64, i64) = @@callptr(&two); return t.0; }
 syscall(60, m());'
+with DCr "forwarded: return callptr(&one); from a fn of two" "'fw' returns 2 values - return (a, b)" 'fn fw(): (i64, i64) { return @@callptr(&one); }
+fn m(): i64 { var a, b = fw(); return a; }
+syscall(60, m());'
+with DCq "return one();, its twin" "'fw' returns 2 values - return (a, b)" 'fn fw(): (i64, i64) { return @@one(); }
+fn m(): i64 { var a, b = fw(); return a; }
+syscall(60, m());'
 with K12 "control: the right count, a struct of two words, the right tuple, and a callee in a variable" 48 'fn m(): i64 {
     var a, b = callptr(&und);
     var c, d = callptr(&mk);
@@ -617,7 +625,7 @@ with K12 "control: the right count, a struct of two words, the right tuple, and 
 syscall(60, m());'
 
 echo
-floor=861   # 123 programs on 7 targets
+floor=875   # 125 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

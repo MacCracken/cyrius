@@ -3692,6 +3692,7 @@ once at each wrong value, in the same words:
 | `o = &p;` with `p: *P`, or `p` a handle; `o = pp;` with `pp: **P` | `var o: P = pp;` | the word, in the first field |
 | `var x: P = &z;`, `z` another struct (or an array of one, or `if (c) { &z } else { .. }`) | `var x: P = pz;` | the other struct's fields |
 | `var a, b, c = callptr(&two);`, `two` returns two values; `var a, b = callptr(&one);`; `var t: (i64, i64) = callptr(&tf);`, `tf` returns `(i64, f64)` | `= two()`, `= one()`, `= tf()` | what a register held |
+| `return callptr(&one);` in a fn declared `: (i64, i64)`, `one` returns one value (`fncall0(&one)` too) | `return one();` | what a register held |
 | `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter

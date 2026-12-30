@@ -666,17 +666,14 @@ fn _mret_call_ok(S, st, k, want): i64 {
     if (fi == 0 - 2) { return 0; }
     return _mret_fwd_ok(S, fi, want);
 }
-# ... that whole call's fn (-1: unresolved, `callptr(..)` included); -2 = no such call. The cursor is
+# ... that whole call's fn (-1: unresolved, a callee held in a variable included); -2 = no such call. The cursor is
 # kept. Shared with `_ret_mv_fwd` (6.7.13). A generic callee is instantiated here, as the arms would.
 fn _ret_whole_call(S, st, k): i64 {
     var sv = GTI(S);
     STI(S, st + k);
     var fi = 0 - 1;
-    var o = _dt_call_open(S);   # 6.7.16: first, for a chain on a `callptr(..)` head's result
+    var o = _dt_call_open_cp(S);
     if (o >= 0) { fi = _dt_call_fn(S); }
-    elif (PEEKT(S) == 137) {
-        if (TOKTYP(S, st + k + 1) == 10) { o = st + k + 1; }
-    }
     STI(S, sv);
     if (o < 0) { return 0 - 2; }
     var e = _call_close(S, o) + 1;
