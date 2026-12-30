@@ -11499,991 +11499,9 @@ of 4, 16 and 64 KB. To see how much code an aarch64 build gained, read the `File
 The file holds the globals that have a value, and the strings. Globals that are zero take no room in it: they are in `.bss`,
 beside `.data` and `.rodata` in the section table (*Where globals land*, above).
 
-## Targeting Windows (PE) (v6.1.16+)
-
-Cyrius compiles to Windows PE32+ (x86_64, win_amd64) from x86_64 Linux via the `--win`
-cross-compilation flag (on Windows `--win` is the native target). `cyrius build --win` sets
-`CYRIUS_TARGET_WIN=1` in the compiler's environment, routing platform-specific code paths
-through Windows syscall reroutes (kernel32, ws2_32, shell32, dxgi and bcryptprimitives imports)
-instead of POSIX syscalls; `#pe_import` adds an import from any DLL (below).
-
-### Cross-Building for Windows
-
-```sh
-# Cross-compile a Windows PE32+ executable from x86_64 Linux
-cyrius build --win src/main.cyr build/myapp.exe
-
-# Or via the environment variable (useful in build scripts)
-CYRIUS_TARGET_WIN=1 cycc < src/main.cyr > build/myapp.exe
-```
-
-The output is a valid PE32+ executable that runs on Windows x86_64; `--win` implies the
-x86_64 instruction set. A CLI whose compiler has no PE emitter **refuses** `--win` by name, rc 1,
-before anything compiles or is written: the aarch64 Linux CLI (6.7.13; through 6.7.12 it wrote an
-aarch64 ELF named `.exe` and said OK at rc 0) and both macOS CLIs (6.7.14; through 6.7.13 they
-wrote a Mach-O named `.exe` at rc 0 — neither Mach-O compiler read `CYRIUS_TARGET_WIN` then), and the
-riscv64 Linux CLI (6.8.2):
+## How a Program Starts: Arguments, Environment, Stack
 
 ```
-error: --win is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build PE images on x86_64 Linux or Windows)
-error: --win is not available from the macOS CLI: cycc emits Mach-O only (build PE images on x86_64 Linux or Windows)
-```
-
-ONE target selector per run: `--win`, `--agnos` (the agnos ring-3
-userspace target), `--aarch64` (ARM64 cross-compile), `--riscv64` (riscv64 Linux, 6.8.2) and `--target=<v>` (`js`, `cx`, a bare-metal
-triple) each select a different emit target, and since 6.7.12 two of them are refused by name
-before anything resolves or compiles — `error: --win and --aarch64 select two emit targets; pass
-one`, rc 1, no output — on every verb that takes the target block (`build`, `run`, `test`, …). The
-consistent pairs are accepted and build exactly what the `--target` alone does:
-`--aarch64 --target=aarch64-bare-metal-elf` (decision D20), and `--riscv64` with either riscv64
-bare-metal target (6.8.4). Through 6.7.11 a combination silently kept one:
-`--win --aarch64` built the aarch64 ELF, `--win --agnos` a PE matching neither, and
-`--aarch64 --target=js` an aarch64 ELF named `.js` (its compiler read stdin, so on a terminal it
-waited for ever).
-
-`--win`, `--agnos` and a bare-metal target beat a format that the shell names (`CYRIUS_TARGET_AGNOS=1`,
-`CYRIUS_MACHO=1`, `CYRIUS_TARGET_WIN=0`). On the Windows CLI that is so since 6.8.6: with `CYRIUS_TARGET_AGNOS=1` set
-`cyrius.exe build --win` wrote an agnos ELF, rc 0, and `cyrius.exe capacity --win` measured one.
-
-**The target you name is the one a verb compiles for and runs, or the verb says by name why not** (6.8.2). `package`
-is the one exception:
-
-| verb | with a target |
-|---|---|
-| `build` | makes its output, for every target |
-| `check` | gives the verdict of the target's own compiler: `cycc_cx`'s for `--target=cx`, the TypeScript front end's for `--target=js` |
-| `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` | runs what it builds: `--aarch64` and `--riscv64` under qemu, `--win` through the system's wine entry, `--target=cx` in `cxvm`. Arguments, stdin, the exit code, the deadline and the report are the verb's own. cyrius has nothing that runs `--target=js`, `--agnos` or a bare-metal image, so there the verb is refused, with the `cyrius build` line that makes one |
-| `capacity`, `distlib`, `publish`, `deps` | works for the target; `--target=js` compiles no cyrius and is refused |
-| `soak`, `audit --internal` | is about this host: only a selector that names the host itself |
-| `package` | takes `--aarch64`, `--riscv64`, `--win`, `--agnos` and a bare-metal `--target`, and builds for that target; it reads neither `--target=cx` nor `--target=js`, and builds for this host |
-| every other verb | takes no target: `unknown option` |
-
-```text
-error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
-error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
-error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
-error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
-```
-
-Through 6.8.1 only `build` read `--target=cx` and `--target=js`: `cyrius run --target=cx a.cyr` ran a program of this
-host, and `cyrius check --target=cx` gave `cycc`'s verdict. `run --agnos` and a bare-metal `run` started the image on
-Linux, whose system calls have other numbers; `capacity` measured a compile for this host with `--win`, `--agnos` or a
-bare-metal target too. `--target=cx` needs `cycc_cx` and `cxvm`: every release has both beside the CLI, a cyrius checkout
-builds them on first use, and a missing one is named before anything is compiled.
-
-A name that is no target stops the command and lists the ones there are; another word for one is told the option that is
-meant (`--target=aarch64`, `--target=win`, `--target=CX`, `--cx`):
-
-```text
-error: cyrius build: unknown --target 'aarch64'
-  for that target pass --aarch64
-  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf, --target=aarch64-bare-metal-elf, --target=riscv64-bare-metal-elf and --target=riscv64-bare-metal-bin
-```
-
-The compiler takes ONE output format from its own environment by the same rule. `CYRIUS_TARGET_WIN=1`
-(and `CYRIUS_TARGET_EFI=1`: the two together are one UEFI PE), `CYRIUS_MACHO=1` and
-`CYRIUS_TARGET_AGNOS=1` name three formats, and since 6.7.21 two of them named at once are refused
-before the compile, by `cycc` and `cycc.exe` alike — rc 1, no output, one line naming them:
-
-```
-error: CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1 select two emit targets; set one
-error: CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1 select two emit targets; set one
-```
-
-`CYRIUS_TARGET_WIN=0` names no format (on `cycc.exe` it selects the ELF), so it pairs with any of
-them. Through 6.7.20 a pair built rc 0 from three precedences — the target predefine PE first, the
-writer Mach-O first, each codegen flag on its own: `CYRIUS_TARGET_WIN=1 CYRIUS_MACHO=1` wrote a
-Mach-O compiled from the stdlib's Windows arms with Win64 codegen (it faulted on macOS), and
-`CYRIUS_TARGET_AGNOS=1` beside a PE or Mach-O format put the agnos codegen arms into that image.
-
-The macOS compilers, run directly, have one format each — fixed: the x86_64 Mach-O on an Intel
-Mac, the arm64 Mach-O on Apple Silicon — and each answers a foreign format knob as its cross twin
-answers it. The x86_64 one is `CYRIUS_MACHO=1 cycc`, so since 6.7.21 (a42) it refuses what that
-refuses, before the compile, rc 1, no output: a PE or agnos knob is the second format beside its
-own, named as `the x86_64 Mach-O output` (never a `CYRIUS_MACHO=1` nobody set), and
-`CYRIUS_MACHO_ARM=1` asks for an arm64 emitter the x86 backend does not have:
-
-```text
-error: the x86_64 Mach-O output and CYRIUS_TARGET_WIN=1 select two emit targets; set one
-error: the x86_64 Mach-O output, CYRIUS_TARGET_EFI=1 and CYRIUS_TARGET_AGNOS=1 select three emit targets; set one
-error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this is the x86_64 macOS cycc (x86_64 Mach-O only). Use cycc on an Apple Silicon Mac, or cycc_aarch64 on Linux.
-```
-
-Through 6.7.20 it read none of them and wrote its plain x86_64 Mach-O, rc 0, without a word. The
-arm64 one is `CYRIUS_MACHO_ARM=1 cycc_aarch64`, so it refuses what an aarch64 compiler refuses (the
-next paragraph), naming itself. On either Mac, `CYRIUS_TARGET_WIN=0` (and any `=0`) names no
-format, and the knob that selects the compiler's own format (`CYRIUS_MACHO`, `CYRIUS_MACHO_ARM`)
-changes nothing. The macOS CLIs never set these (they refuse `--win` and `--agnos` themselves), but
-`cyrius build` hands its compiler the shell's environment: a foreign format knob exported there now
-stops a build on either Mac with the line, rc 1 — unset it.
-
-The aarch64 compilers — `cycc_aarch64` (the cross compiler on x86_64 Linux), the native aarch64
-Linux `cycc` and the arm64 macOS `cycc` — have no emitter for a PE (`CYRIUS_TARGET_WIN=1`,
-`CYRIUS_TARGET_EFI=1`), an x86_64 Mach-O (`CYRIUS_MACHO=1`) or an agnos image
-(`CYRIUS_TARGET_AGNOS=1`), so since 6.7.21 (a43) each refuses those knobs before the compile, rc 1,
-no output — the mirror of `cycc`'s `CYRIUS_MACHO_ARM=1` refusal. One line, naming the first knob set
-in the order `cycc` names them (`CYRIUS_TARGET_EFI=1` over `CYRIUS_TARGET_WIN=1`, then
-`CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`) and, on the native compilers, the compiler:
-
-```text
-error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.
-error: CYRIUS_TARGET_EFI=1 requires the x86_64 backend; this is the native aarch64-Linux cycc (aarch64 ELF only). Use cycc on x86_64 Linux.
-error: CYRIUS_MACHO=1 requires the x86_64 backend; this is the arm64 macOS cycc (arm64 Mach-O only). Use cycc on x86_64 Linux.
-```
-
-Through 6.7.20 each read none of them and wrote its plain aarch64 image (an ELF, or the arm64
-Mach-O), rc 0, without a word. `CYRIUS_MACHO_ARM=1` stays `cycc_aarch64`'s own format; the native
-aarch64 Linux compiler refuses it first, by name: it has no Mach-O emitter. That compiler is the
-`cycc` of an aarch64 Linux install since 6.8.5. Through 6.8.4 the release held `cycc_aarch64`'s own
-source built for ARM, which wrote the Mach-O: build one on x86_64 Linux or on a Mac. Any `=0` names no
-format; `--version` and the TypeScript modes still answer. The aarch64 Linux CLI never sets these
-(it refuses `--win` and `--agnos` itself), and `cyrius distlib` drops them from the environment of
-its per-target compiles; a knob exported in the shell now stops a direct run, a `cyrius build` on
-ARM, or a `cyrius build --aarch64` on x86_64 Linux (that CLI hands `cycc_aarch64` the shell's
-environment, knobs included) with the line — unset it. Each refuses `CYRIUS_FAE=1` too, after those (6.8.6): it asks for
-[agnos's own format](#fae-agnoss-own-program-format-686).
-
-`cycc_riscv64` (6.8.1) writes riscv64 ELF, and refuses the same knobs before the compile, rc 1, no output, naming the
-first one set, `CYRIUS_MACHO_ARM=1` before the others and `CYRIUS_FAE=1` (6.8.6) after them:
-
-```text
-error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend; this compiler writes riscv64 ELF only. Use cycc.
-error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.
-```
-
-`CYRIUS_KERNEL=1` gives a kernel image since 6.8.4 ([A riscv64 kernel image](#a-riscv64-kernel-image-684)); through 6.8.3
-it was refused by name.
-
-PIE names an ELF output, so it is refused beside a PE by the same rule (6.7.21's a39):
-`CYRIUS_PIE=1` or `--pie` with `CYRIUS_TARGET_WIN=1` or `CYRIUS_TARGET_EFI=1` — or on `cycc.exe`
-with no format named, its default PE — stops before the compile, rc 1, no output, one line naming
-both (a `kernel;` source and `CYRIUS_KERNEL=1` are no exception):
-
-```
-error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
-error: the default PE output and --pie select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
-```
-
-Through 6.7.20 `CYRIUS_TARGET_WIN=1 cycc` with PIE wrote, rc 0, a PE from the position-independent
-codegen that faulted at load, writing into its own image (0xC0000005 on Windows). `cycc.exe` ignored
-the knob there and wrote the plain PE. PIE beside `CYRIUS_MACHO=1` or `CYRIUS_TARGET_AGNOS=1`, and
-`cycc.exe`'s ELF mode (`CYRIUS_TARGET_WIN=0`), still build.
-
-The cx compiler (`cycc_cx`) writes cx bytecode alone — a `.cyx`, which `cxvm` runs — so since 6.7.21
-(a44) it answers every output knob another compiler reads. The three that shape a kernel image only
-leave the `.cyx` alone (below); the eight that name a format or mode it cannot write are refused,
-before the compile, rc 1, no output, one line naming the first set in `cycc`'s order:
-`CYRIUS_MACHO_ARM=1` (`cycc`'s line), the x86-only formats (`CYRIUS_TARGET_EFI=1` over
-`CYRIUS_TARGET_WIN=1`, then `CYRIUS_MACHO=1`, then `CYRIUS_TARGET_AGNOS=1`: the aarch64 compilers'
-line), PIE (`CYRIUS_PIE=1`, or `--pie`: PIE names an ELF output, as beside a PE), then
-`CYRIUS_KERNEL=1` (the line a `kernel;` source gets), and `CYRIUS_FAE=1` last (6.8.6):
-
-```text
-error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend. Use ./build/cycc_aarch64, not ./build/cycc_cx.
-error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_cx.
-error: the cx bytecode output and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output, and a .cyx is none); set one
-error: `kernel;` is not supported by the cx bytecode backend (a .cyx is a cxvm program; there is no kernel image or shared object to emit)
-error: CYRIUS_FAE=1 writes agnos's own format: it needs CYRIUS_TARGET_AGNOS=1
-```
-
-Through 6.7.20 it read none of them and wrote its plain `.cyx`, rc 0, without a word. Any `=0` names
-nothing; `CYRIUS_ELF64_KERNEL`, `CYRIUS_KERNEL_BASE` and `CYRIUS_KERNEL_FLAT` shape a kernel image only, which cx refuses,
-so alone they leave the `.cyx` as `cycc` leaves its image; `--version` still answers
-(`--syntax-only` does not escape the refusal, as on `cycc`). Every build of `cycc_cx` answers alike
-— on Linux, as a PE (`CYRIUS_TARGET_WIN=1 cycc < src/main_cx.cyr`), on a Mac, for agnos: the knobs
-are the running compiler's environment, never the `CYRIUS_TARGET_*` that chose how it was built.
-`cyrius build --target=cx` hands it the shell's environment, so a knob exported there now stops the
-build with the line — unset it — and, since 6.7.21, the flags it hands `cycc`: `--pie` (refused,
-above), `--bounds` / `[build] bounds`, `--strict` / `[build] strict`, `--strict-pin`, and `dce` (on by default since
-6.8.6; it does nothing on cx). Through 6.7.20 the cx compile passed none of them: each built the plain `.cyx`, rc 0.
-It compiles the program `cyrius build` compiles for this host (6.8.2): includes beside the source file, `-D` and
-`[build] defines`, `[build] modules`, `[embed]`, `CYRIUS_PKG_VERSION` and the `[deps]` includes. Through 6.8.1
-`cycc_cx` got the bare file, so a `-D` was dropped and the rest was undefined. A project whose `[deps] stdlib` names a
-module cx cannot compile (`tls`, `sigil` and `sandhi`, `ws_server` and `yantra`, which include them, and `ganita`, whose float functions cx does not
-have) builds for cx with `--no-deps`, and its source includes what it uses.
-Since 6.7.21 every compiler reads every output knob any of them reads (the census row of
-`tests/gates/toolchain/fork_flag_parity.sh`), exempt only where its answer needs no read: its own
-fixed format, a kernel-image knob where kernel images are refused or ELF64 always, or `CYRIUS_KERNEL_FLAT`, which takes
-the ELF off a riscv64 kernel image: an x86_64 or aarch64 one has no such form and stays an ELF.
-
-### Conditional Compilation
-
-Use the `#ifdef CYRIUS_TARGET_WIN` preprocessor guard to write cross-platform
-code. The compiler defines exactly one of `CYRIUS_TARGET_LINUX`, `CYRIUS_TARGET_WIN`,
-`CYRIUS_TARGET_MACOS`, `CYRIUS_TARGET_AGNOS` or `CYRIUS_TARGET_CX` per build (a UEFI
-image, `CYRIUS_TARGET_EFI=1`, is a PE build: it gets `CYRIUS_TARGET_WIN` plus
-`CYRIUS_TARGET_EFI`). The target named is the one the image is for, whichever host compiles it:
-the Windows-hosted compiler (`cycc.exe`, PE by default) run with `CYRIUS_TARGET_WIN=0` writes a
-Linux ELF and defines `CYRIUS_TARGET_LINUX`, with `CYRIUS_MACHO=1` an x86_64 Mach-O with
-`CYRIUS_TARGET_MACOS`, and with `CYRIUS_TARGET_AGNOS=1` an agnos ELF with `CYRIUS_TARGET_AGNOS` (a
-format named alone picks it, as on `cycc`; two named at once are refused, above) — the image
-`cycc` writes for that target, byte for byte (6.7.21; through 6.7.20 it defined `CYRIUS_TARGET_WIN`
-in every mode, so its ELF took the stdlib's Windows arms, where `getenv` answered unset, and its
-Mach-O faulted; it ignored `CYRIUS_TARGET_AGNOS` and wrote a Linux ELF).
-⚠ Before v6.6.6 the cx driver predefined none of them, so every
-per-target `#ifdef` arm in the stdlib matched nothing on cx (`include "lib/assert.cyr"` did
-not compile for cx at all).
-
-```cyrius
-#ifdef CYRIUS_TARGET_WIN
-    # Windows-only code: use lib/args_win.cyr, lib/process_win.cyr, etc.
-    include "lib/process.cyr"  # dispatches to process_win.cyr internally
-#else
-    # POSIX code (Linux / macOS)
-    include "lib/process.cyr"  # dispatches to posix process.cyr
-#endif
-```
-
-The build tool auto-resolves Windows-specific variants from `lib/`:
-- `lib/fs_win.cyr` — directory enumeration (replaces getdents64)
-- `lib/args_win.cyr` — command-line parsing (GetCommandLineW + CommandLineToArgvW)
-- `lib/process_win.cyr` — process creation (CreateProcessW)
-- `lib/thread_win.cyr` — preemptive threading (CreateThread; the channel's lock is an SRWLOCK)
-- `lib/sync_windows.cyr` — the mutex: the 3-state cell parked on kernelbase's WaitOnAddress (6.7.21)
-- `lib/syscalls_windows.cyr` — kernel32 syscall numbers (0xF0xx reroutes)
-
-Consumer code includes `lib/io.cyr`, `lib/args.cyr`, `lib/process.cyr`, and
-`lib/thread.cyr` normally — the dispatcher (the parent module) selects the
-platform variant at compile time, so sources stay target-agnostic.
-
-### What Works on Windows PE (v6.1.16–v6.1.18)
-
-**Process Control**
-- `run(cmd, arg1, arg2)` — spawn a process and wait for exit → `Result(exit_code)`
-- `run_capture(cmd, arg1, arg2, buf, buflen)` — capture stdout/stderr → `Result(bytes)`
-- `spawn(cmd, arg1, arg2)` → `Result(handle)` — background process
-- `wait_pid(handle)` → `Result(exit_code)` — join spawned process
-- `exec_vec(args)`, `exec_capture(args, buf, buflen)`, `exec_env(args, env)` — vec-based forms
-- `exec_capture_status(args, buf, buflen, st)` — capture plus the child's exit code in `st[0]` (6.6.7)
-- `exec_feed(args, data, n, err_buf, err_cap, err_len_out, st)` — `data[0..n)` on the child's stdin, its stderr kept
-  (6.7.22; every target but cx, where it is -1)
-- `exec_vec_str(args)`, `exec_capture_str(args, buf, buflen)`, `exec_env_str(args, env)` — Str fat-pointer forms
-- `path_which(name)` / `path_which_in(path_env, name)` — the program a bare name runs, looked up on `PATH` (6.7.20;
-  every target): `<dir>\<name>.exe` in each absolute `;` entry, or `<name>` as given when it ends in `.exe`; never a
-  `.bat` / `.cmd`. Hand that path to the exec verbs rather than a bare name, which CreateProcessW searches for in
-  this program's directory and the current directory before PATH
-
-All reroute to `CreateProcessW`, which takes ONE UTF-16LE command line that the child
-splits again (a cyrius child with the real `CommandLineToArgvW`, `lib/args_win.cyr`). Each
-argv element — of a vec verb, of `run` / `run_capture` / `spawn`'s `cmd, arg1, arg2`, and of
-`async_spawn_process` / `async_run_process`'s argv — is written so that split gives it back
-as ONE argument, byte for byte, as `execve` passes it on every other target (6.7.19's a12;
-until then the elements were joined with spaces and quoted none, so `"a b"` reached the child
-as two arguments and `""` as none). An element that is non-empty and holds no space, tab, LF,
-VT or `"` goes as is; any other is quoted, each `"` escaped as `\"` and a run of backslashes
-before a `"` or before the closing quote doubled. Argument 0 (the program) is quoted when it
-is empty or holds whitespace and is never escaped: a `"` in it cannot be written (no Windows
-file name holds one), so the verb refuses it by name and reports that nothing ran (-1,
-`Err(1)`), as it does a line past Windows' 32,767 characters, its NUL included, and a line
-the heap cannot hold (`error: out of memory for a Windows command line`). The line is
-UTF-16 and an element is UTF-8: a well-formed UTF-8 sequence is written as its character (a
-surrogate pair past U+FFFF), as the path reroutes write a path (6.6.11), so `café` reaches the
-child as `café`; a byte that begins no well-formed sequence (a stray continuation byte, an
-overlong or surrogate form) has no UTF-16 form and is written as its Latin-1 character, so the
-child reads it as that character's UTF-8 (6.7.19 — every byte was zero-extended that way, so any
-non-ASCII argument arrived re-encoded). A `cmd /s /c` line (`exec_cmd`) carries UTF-8 the same
-way, and so does the environment block `exec_env`, `exec_env_str`, `async_spawn_process` and
-`async_run_process` hand the child, name and value (6.7.19's a13 — it zero-extended every byte, so
-`café 日` reached a cyrius child's `getenv` as 9 bytes): the child's `getenv` reads a well-formed
-value back byte for byte.
-⚠ `cmd.exe` does not split its line that way — `\"` is no escape to it — so an element
-holding a `"` reaches `cmd.exe /c` escaped. Hand cmd a line with `exec_cmd(line)`, or pass
-its words as elements none of which holds a `"`.
-
-**Threading & Synchronization**
-- `thread_create(fp, arg)` → thread handle (CreateThread)
-- `thread_join(handle)` → 0 once the thread has ended; -1 for a null handle, and for one that cannot be
-  waited on (closed already): the thread may still run, and the handle is left open (6.8.3)
-- `thread_create_detached(fp, arg)` → fire-and-forget; no handle to join or leak (v6.5.8)
-- `thread_is_done(handle)` → 1 once the worker has exited. ⚠ Valid only **before**
-  `thread_join` — join consumes the handle, and on Windows `CloseHandle()`s it
-- `gettid()` → current thread id (GetCurrentThreadId)
-- `mutex_new()`, `mutex_lock(m)`, `mutex_trylock(m)`, `mutex_timedlock(m, deadline_ns)`,
-  `mutex_unlock(m)` — the 8-byte 3-state cell of lib/sync.cyr, parked on kernelbase's
-  WaitOnAddress (6.7.21; an SRWLOCK through 6.7.20, which could not wait with a deadline).
-  `mutex_trylock` answers 1 when it took the lock and 0 when it is held; `mutex_timedlock`
-  answers 1 when taken and 0 when `deadline_ns` (absolute, on `clock_now_ns`) passed first — the
-  same contract on every target
-- `chan_new(cap)`, `chan_send(ch, val)`, `chan_recv(ch)`, `chan_try_recv(ch)`,
-  `chan_try_send(ch, val)`, `chan_close(ch)` — thread-safe FIFO ring
-- `chan_free(ch)` — release a channel no thread is using any more: join its threads first
-  (6.7.22, every target). `alloc_reset()` and `alloc_pop()` do not release one
-
-Mutexes are preemptive-safe (block contending threads). Since 6.6.16 the channel
-blocks exactly as on Linux (`CHAN_BLOCKING = 1`): `chan_recv` waits for a value and
-`chan_send` waits for room, each waiter parked on an I/O completion port taken from a
-small process-wide pool (no kernel handle is held per channel).
-
-**Command-Line Arguments & Environment**
-- `args_init()` — parse GetCommandLineW via the real CommandLineToArgvW; the blob's
-  length, or -5 / -12 when the command line cannot be read (6.7.12)
-- `argc()`, `argv(n)` — access parsed arguments (byte-identical to POSIX form)
-- Environment variables (`getenv`) read the parent's block on entry
-
-Full Unicode paths are supported; see *Limitations* below.
-
-**File I/O**
-- `file_open(path, flags, mode)` → fd
-- `file_read(fd, buf, len)` → bytes read
-- `file_write(fd, buf, len)` → bytes written
-- `file_close(fd)` — handle must be closed
-- `file_read_all(path, buf, buflen)` → bytes (wrapper)
-
-Opening files routes to Windows' `CreateFileW`; reading/writing use the real
-`ReadFile`/`WriteFile` (via 0xF001/0xF002 PE reroutes and the POSIX syscall
-interface dispatching them). Paths are widened from UTF-8 to UTF-16LE at call time.
-
-A failure answers a **negative errno**, as on Linux (6.7.14): when `CreateFileW`, `ReadFile`,
-`WriteFile` or `SetFilePointerEx` fails, the reroute reads `GetLastError` and maps it through one
-table — `ERROR_FILE_NOT_FOUND` / `ERROR_PATH_NOT_FOUND` -2 (so `file_open_r` says `IoNotFound`),
-`ERROR_ACCESS_DENIED` / sharing and lock violations -13, `ERROR_INVALID_HANDLE` -9,
-`ERROR_FILE_EXISTS` -17, `ERROR_INVALID_PARAMETER` / `ERROR_NEGATIVE_SEEK` -22, a closed pipe -32,
-a full disk -28, a name too long -36, a move to another volume -18 (`ERROR_NOT_SAME_DEVICE`, 6.7.17),
-a symlink loop on the path or a chain past 63 links -40 (`ERROR_CANT_RESOLVE_FILENAME`, 6.7.20: an
-open, mkdir, unlink, rmdir or rename through one answered -1; Linux answers -40 past 40 links);
-a code with no POSIX peer is -1. A read that reaches the
-end is 0, and so is a read from a pipe whose writer closed (`ERROR_BROKEN_PIPE`), which is how a
-piped stdin ends. Before 6.7.14 a failed read answered 0 — end of file — a failed write 0 bytes
-written, a failed seek 0 (a seek to the start, while the file pointer did not move), and every
-failed open -1. A close (`CloseHandle`) answers 0, or -errno through the same table (6.7.15);
-before 6.7.15 it answered CloseHandle's BOOL — 1 closed, 0 failed — so a `sys_close(..) < 0` test
-never fired and `file_close_r` was never `Err`.
-
-| Call that fails | Linux | Windows before 6.7.14 | Windows 6.7.14+ |
-|---|---|---|---|
-| `file_read(-999, buf, 16)` | -9 | 0 (end of file) | -9 |
-| `file_write(-999, "abcd", 4)` | -9 | 0 | -9 |
-| `file_open("missing", O_RDONLY, 0)` | -2 | -1 | -2 |
-| `xlseek(fd, -1, SEEK_SET)` | -22 | 0 | -22 |
-| `sys_close(-999)` | -9 | 0 (a good close: 1) | 0 (a good close: 1); -9 since 6.7.15 (a good close: 0) |
-| `sys_close(-1)`, `sys_close(-2)` | -9 | 0 | 0; -9 since 6.7.16 |
-| `sys_close(h + 3)` (an fd never opened, beside the open `h`) | -9 | 0, and `h` is closed | 0, and `h` is closed; -9 since 6.7.16 |
-| `sys_write` / `sys_read` / `xlseek` / `xfsync` / `sys_ftruncate` of `h + 1` … `h + 3` | -9 | acts on `h` | acts on `h`; -9 since 6.7.16 |
-| `sys_mkdir(dir)` of an existing directory | -17 | -1 | -1; -17 since 6.7.16 |
-| `sys_rmdir(dir)` of a non-empty directory | -39 (-66 macOS) | -1 | -1; -39 since 6.7.16 |
-| `sys_unlink` / `sys_rmdir` of a missing path | -2 | -1 | -1; -2 since 6.7.16 |
-| `sys_ftruncate` of a pipe, the null device (`NUL`) or a read-only fd | -22 (macOS: 0 for `/dev/null`) | -1 | -1; -22 since 6.7.16 |
-| `sys_ftruncate(-999, n)` (not a descriptor) | -9 | -1 | -1; -9 since 6.7.16 |
-| `sys_truncate("missing", n)` | -2 | -1 | -1; -2 since 6.7.16 |
-| `file_rename("missing", "x")`, or into a missing directory | -2 | -1 | -1; -2 since 6.7.16 |
-| `xsymlink(t, "missing_dir/l")` | -2 | -1 | -1; -2 since 6.7.16 |
-| `xsymlink(t, l)` over an existing `l` | -17 | -1 | -1; -17 since 6.7.16 |
-| a NULL path to `sys_open` / `sys_truncate` / `sys_mkdir` / `sys_unlink` / `sys_rmdir` / `sys_rename` / `xsymlink` / `xunlink` / `xrmdir` | -14 | -1 (`xsymlink`: a fault) | -1 (`xsymlink`: a fault); -14 since 6.7.20 |
-| `xsymlink("", l)` (an empty target) | -2 (macOS: 0, the link is made) | -1 (wine: 0, the link is made) | -1 (wine: 0); -2 since 6.7.20 |
-| an empty path to `sys_open` / `sys_truncate` / `sys_mkdir` / `sys_unlink` / `sys_rmdir` / `sys_rename` (either name) / `xunlink` / `xrmdir`, or as `xsymlink`'s link name | -2 | -1 | -1; -2 since 6.7.20 |
-| `sys_rename("", NULL)`, `xsymlink("", NULL)` (the first name's error answers first, as Linux reads them) | -2 (macOS `xsymlink`: -14 — Darwin takes the empty target and reads the link name) | -1 (`xsymlink`: a fault) | -1 (`xsymlink`: a fault); -2 since 6.7.20 |
-| `xsymlink(t, dir)` over an existing directory | -17 | -1 | -1; -13 since 6.7.16 (wine -17); -17 since 6.7.20 |
-| `xfsync(fd)` of a closed fd | -9 | -1 | -1; -9 since 6.7.16 |
-| `sys_unlink` / `xunlink` of a directory | -21 (-1 macOS: `EPERM`) | -1 | -1; -21 since 6.7.16 |
-| `sys_unlink` / `xunlink` of a link to a directory (a junction too) | 0, and the directory is left alone | -1 | -1; -21 since 6.7.16; 0 since 6.8.7 |
-| `sys_truncate(dir, n)` | -21 | -1 | -1; -21 since 6.7.16 |
-| `file_open(dir, O_WRONLY, 0)` | -21 | -1 | -13; -21 since 6.7.16 |
-| `file_rename` / `sys_rename` of a directory onto an existing file | -20 (the file kept) | 0, and the file is gone | 0, and the file is gone; -20 since 6.7.17 (the file kept) |
-| `file_rename` / `sys_rename` of a file onto a directory | -21 | -1 | -1; -13 since 6.7.16; -21 since 6.7.17 |
-| `file_rename` / `sys_rename` to another volume (the source kept) | -18 | -1 | -1; -18 since 6.7.17 |
-| `file_open` / `xmkdir` / `xunlink` / `xrmdir` / `file_rename` through a symlink loop (`s -> s`, `s/x`) | -40 (-62 macOS) | -1 | -1; -40 since 6.7.20 |
-| `xflock(fd, LOCK_EX)` of a closed fd, `xflock(-4, LOCK_EX)` | -9 | -1 | -1; -9 since 6.7.17 |
-| `xflock(h + 1, 3)` (a bad op on an fd never opened, beside the open `h`) | -22 (macOS: -9; -22 since 6.7.17) | -1; -22 since 6.7.12 | -22; -9 since 6.7.16; -22 since 6.7.17 |
-| `xflock(fd, 32)`, `xflock(-1, 32)` (`LOCK_MAND`); `xflock(fd, 0x100000002)` | -22 (0 before 6.7.17: ignored, or the low 32 bits locked) | -1; -22 since 6.7.12 | -22 |
-
-A close of a NEGATIVE fd answers -9 without reaching `CloseHandle` (6.7.16): -1 and -2 are the
-current-process and current-thread pseudo-handles, which `CloseHandle` "closes" with TRUE, so a
-`sys_close(fd)` of a failed open's -1 read as a good close; `file_close_r(-1)` is `Err(IoBadFd)`.
-
-An fd whose two low bits are set — `h + 1`, `h + 2`, `h + 3` beside an open `h` — answers -9 in a
-close, read, write, seek, fsync / fdatasync and ftruncate, before any Win32 call (6.7.16), as Linux
-answers an fd it never handed out. On Windows an fd above 2 IS the handle, and the NT kernel ignores
-a handle value's two low bits, so until 6.7.16 such a value reached the Win32 call as the live `h`:
-`sys_close(h + 3)` answered 0 and closed `h` (its own write and close then failed -9), a write to
-`h + 1` landed in `h`'s file, a `sys_ftruncate(h + 2, n)` truncated it. Every handle cyrius hands
-out as an fd above 2 — a file, a pipe, a socket, a console — is a multiple of 4, so no open
-descriptor is refused; the negative values with a low bit set (-1 / -2 are the current-process /
--thread pseudo-handles) take the same -9. The socket and lock calls answer -9 for such an fd too
-(Winsock resolves a `SOCKET` the same way — `sock_close(s + 3)` closed the socket `s`): every
-`sock_*` verb, `sys_getsockname` / `sys_getpeername` / `sys_listen`, `fd_wait_ready`, `xflock`, the
-native TLS transport and the async reactor's socket tasks; `win_handle_under` answers -1 for it,
-its "cannot say" answer.
-
-`mkdir`, `unlink` and `rmdir` (`sys_*` and `xmkdir` / `xunlink` / `xrmdir`: `CreateDirectoryW`,
-`DeleteFileW`, `RemoveDirectoryW`), `sys_ftruncate` and `sys_truncate` answer a failure's errno
-through the same table since 6.7.16 — an existing name -17 (`ERROR_ALREADY_EXISTS`), a non-empty
-directory -39 (`ERROR_DIR_NOT_EMPTY`; macOS answers its own 66), a missing path -2, access denied
--13 — where each answered -1 for every failure. So do `file_rename` / `sys_rename` (`MoveFileExW`),
-`xsymlink` / `sys_symlink` (`CreateSymbolicLinkW`) and `xfsync` / `sys_fsync` / `sys_fdatasync`
-(`FlushFileBuffers`) since the same release (6.7.16's D94): a missing source or directory -2, an
-existing link name -17 (an existing DIRECTORY too, since 6.7.20: real Windows refuses that link
-`ERROR_ACCESS_DENIED`, so on its -13 the name is asked), a closed fd -9; a link refused by Windows
-policy (no Developer Mode, not
-elevated: `ERROR_PRIVILEGE_NOT_HELD`, which the table leaves -1) is still -1. A link's path errors
-come before that policy check, so a non-elevated process reads the same -2 / -17 (`sys_symlink`
-retries without `SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE` only when a Windows older than 10
-1703 refuses the flag, -22). A DIRECTORY answers
--21 (`EISDIR`) to `sys_unlink` / `xunlink`, `sys_truncate` and an open for writing, as on Linux
-(6.7.16's D95; macOS's unlink of a directory says `EPERM`, -1): `DeleteFileW` and `CreateFileW`
-refuse one `ERROR_ACCESS_DENIED`, so on that -13 the name is asked (`GetFileAttributesW`), and a
-refusal of anything else — a file another handle holds open without `FILE_SHARE_DELETE`, which
-`DeleteFileW` refuses where Linux unlinks it — stays -13. A LINK to a directory is unlinked, as on
-Linux (6.8.7; it was -21): to Windows it is a directory, so `RemoveDirectoryW` takes it away and
-leaves what it names. A file a cyrius descriptor holds open
-renames, is replaced and unlinks as on Linux since 6.7.21 (6.7.21's a12; each was -13): every open
-passes `CreateFileW` a `dwShareMode` of 7 (`FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE`,
-as Rust's std opens; it was 3), so a rename from the held file and its unlink answer 0 and the held
-descriptor keeps reading the bytes it opened — real Windows removes the name at once (NTFS's POSIX
-delete), wine keeps it until the last handle closes. Another process may now rename or delete a
-file a cyrius program holds open, as on Linux. A rename onto a held file (`file_rename`,
-`sys_rename`, `file_write_atomic`'s last step) is refused by `MoveFileExW` even then, so that -13
-is retried once by handle with POSIX semantics (reroute 0xF051: `SetFileInformationByHandle`,
-`FileRenameInfoEx`, `REPLACE_IF_EXISTS | POSIX_SEMANTICS`): Windows 10 1709+ on NTFS replaces the
-name; a target held by a program that did not share delete, an older Windows, FAT / exFAT / SMB
-and wine keep -13. A rename onto the other kind answers as Linux and macOS do since
-6.7.17 (6.7.17's D35 / D36): a directory onto an existing file is -20 (`ENOTDIR`) and the file
-keeps its bytes — `MoveFileExW`'s `MOVEFILE_REPLACE_EXISTING` let the directory replace it, and the
-rename answered 0 — and a file onto a directory is -21 (`EISDIR`; it was -13). The target is asked
-(`GetFileAttributesW`) just before a directory's move, so unlike Linux's refusal it is not atomic: a
-file made at the target in that instant can still be replaced. A directory onto a directory stays
--13 (Windows cannot replace one; Linux answers 0 for an empty target, -39 for a full one), and so
-does a file onto a file held open without share-delete (Linux replaces it). A rename to another volume
-is -18 (`EXDEV`) and the source stays, as rename(2) answers (6.7.17's D96; it was -1): `MoveFileExW`
-is not given `MOVEFILE_COPY_ALLOWED` and fails `ERROR_NOT_SAME_DEVICE`, which the table maps to -18 —
-a caller that copies and deletes on -18 takes that branch on Windows too. `sys_ftruncate`
-answers -22 for a descriptor it cannot truncate, as Linux does: a pipe or a console (the seek is
--29 there), a device such as `NUL` (`SetEndOfFile` fails it `ERROR_INVALID_FUNCTION`, which the table leaves -1; macOS truncates its
-`/dev/null` as a no-op and answers 0), and one without write access — a read-only descriptor and,
-on Windows only, an `O_APPEND` one (its handle has `FILE_APPEND_DATA` without `FILE_WRITE_DATA`;
-Linux truncates it). `sys_truncate("NUL", n)` is -22 too, as `truncate` of `/dev/null` is on Linux
-and macOS. A path Windows cannot store answers Darwin's errno, with no Win32 call made for it
-(6.7.21's D4, the user, 2026-12-14; it answered -1, `EPERM`, until then): a name that is not valid
-UTF-8 is -2 (`ENOENT`) to a lookup — `sys_open` without `O_CREAT`, `sys_access`, `sys_unlink` /
-`xunlink`, `sys_rmdir` / `xrmdir`, `sys_truncate`, a rename's source — and -84 (`EILSEQ`) to a
-create — `sys_mkdir`, an `O_CREAT` open, a rename's target, `xsymlink`'s link name and its target
-(Linux makes such a name; Darwin refuses the creates with its own 92 and makes a link whose target
-is invalid); a path whose full form passes 32,767 UTF-16 units is -36 (`ENAMETOOLONG`) to every
-call — for a relative link target, its full form against the link's directory. A Windows host's
-cxvm answers a cx guest the same values.
-
-A close of fd 0 / 1 / 2 closes the std stream, as on Linux (6.7.16): `sys_close(2)` answers 0, the
-std handle is closed and its slot cleared (`SetStdHandle(.., INVALID_HANDLE_VALUE)`), so a later
-`file_write(2, ..)` answers -9 and a second `sys_close(2)` -9 — nothing written to fd 2 can land
-in a file opened after the close. When another std slot holds the same handle (`run_capture` /
-`exec_capture` start a child with ONE pipe as its stdout and stderr), the handle stays open for
-that slot, as Linux keeps a file open while another descriptor refers to it: the child's
-`sys_close(2)` leaves its stdout writing. Before 6.7.16 the fd went to `CloseHandle` as the handle
-value 0 / 1 / 2: the close answered -9 (0 before 6.7.15) and the stream stayed open.
-`sys_ftruncate(1, n)` of a redirected stdout truncates its file since the same release (it
-answered -1).
-
-A seek on fd 0 / 1 / 2 reaches the std stream, as `file_read` / `file_write` / `xfsync` on them
-do (6.7.15 — the fd went to `SetFilePointerEx` as the handle value 0 / 1 / 2 and failed -9): with
-stdin redirected from a file, `xlseek(0, 3, SEEK_SET)` is 3 and the next read starts there. A seek
-on a PIPE or a console answers -29 (`ESPIPE`), as on Linux (6.7.16's D31; macOS answers it for a
-pipe), so `xlseek(0, 0, SEEK_CUR) < 0` tells a piped stdin from a file on every target: the reroute
-asks `GetFileType` first — `FILE_TYPE_PIPE` (a socket too), or `FILE_TYPE_CHAR` whose
-`GetConsoleMode` succeeds — and never calls `SetFilePointerEx` for those. `NUL` is a character
-device without a console mode and still seeks, as `/dev/null` does. Before 6.7.16 real Windows let
-the seek succeed (it answered the asked offset and the stream did not move) and wine answered -1.
-
-The POSIX flag word is decoded into CreateFileW's `dwDesiredAccess` /
-`dwCreationDisposition` pair (v6.6.6 — before that only `O_CREAT` and `O_EXCL`
-were read, so `O_TRUNC` silently did not truncate and `O_APPEND` silently
-overwrote from offset 0):
-
-| flags | Win32 |
-|---|---|
-| `O_RDONLY` / `O_WRONLY` / `O_RDWR` | `GENERIC_READ` / `GENERIC_WRITE` / both |
-| `O_APPEND` | the write bit becomes `FILE_APPEND_DATA` — a real per-write append |
-| `O_CREAT｜O_EXCL` | `CREATE_NEW` (fails if the file exists) |
-| `O_CREAT｜O_TRUNC` | `CREATE_ALWAYS` |
-| `O_TRUNC` alone | `TRUNCATE_EXISTING` |
-| `O_CREAT` alone | `OPEN_ALWAYS` |
-| neither | `OPEN_EXISTING` |
-
-The two words are not independent: Win32 **refuses** `TRUNCATE_EXISTING` unless
-`dwDesiredAccess` carries `GENERIC_WRITE` (`ERROR_INVALID_PARAMETER` — `FILE_WRITE_DATA`
-and `FILE_APPEND_DATA` do *not* satisfy it), so the translation adds that bit whenever it
-selects that disposition. Two residual divergences follow, both harmless in practice but
-worth knowing: on Windows a handle from `O_RDONLY|O_TRUNC` can also be written (Linux
-gives `EBADF`), and `O_TRUNC|O_APPEND` *without* `O_CREAT` writes at the file pointer
-rather than at EOF (with `O_CREAT` the disposition is `CREATE_ALWAYS`, which needs no
-extra access, so the real append survives).
-
-`O_NOFOLLOW`, `O_DIRECTORY` and `O_CREAT|O_EXCL` have their POSIX meaning on Windows since
-v6.6.9 — asserted by the same `tests/tcyr/crossos/open_flags_per_target.tcyr` rows on real
-Windows, macOS and Linux (x86_64, aarch64 and riscv64):
-
-| Flags | Linux | Windows (v6.6.9) |
-|---|---|---|
-| `O_CREAT\|O_EXCL` on a name that exists — even a **dangling** symlink | -17 | -17 (`file_open` was -1 before 6.7.14); the link's target is never created. A name that is a **directory**: -17 (`file_open` said -13 before 6.7.16 — `CreateFileW` says `ERROR_ACCESS_DENIED` there; `file_create_exclusive` -17 since 6.7.14) |
-| write access, `O_CREAT` or `O_TRUNC` (no `O_NOFOLLOW` / `O_DIRECTORY`) on a directory | -21 | -21 (-13 before 6.7.16) |
-| `O_NOFOLLOW` on a symlink or junction (to a file or a directory) | -40 (-62 macOS) | -40; the target is never opened or truncated |
-| `O_NOFOLLOW` with write access, `O_CREAT` or `O_TRUNC`, on a directory | -21 | -21 |
-| `O_NOFOLLOW` on any other reparse point (cloud placeholder, dedup) | — | opens the file normally (the reopen must be the same file) |
-| `O_DIRECTORY` on a directory / a file | fd / -20 | handle / -20 |
-| `O_DIRECTORY` with write access, `O_CREAT` or `O_TRUNC`, on a directory | -21 | -21 |
-| `O_DIRECTORY\|O_NOFOLLOW` on a link to a directory | -20 | -20 (macOS too — the unfollowed link is not a directory) |
-
-How: CreateFileW resolves a final reparse point for **every** disposition, so the attribute
-word carries `FILE_FLAG_OPEN_REPARSE_POINT` for `O_NOFOLLOW` and for `CREATE_NEW` (which never
-opens an existing object, so the flag only stops it following one), and
-`FILE_FLAG_BACKUP_SEMANTICS` for `O_DIRECTORY`. `sys_open` then asks the **opened handle**
-(`GetFileInformationByHandleEx`) what it is — no check-then-open window — and an
-`O_NOFOLLOW|O_TRUNC` open is truncated only after that check. A junction or a link to a
-directory is a directory object, which CreateFileW refuses before there is a handle to ask; a
-failed `O_NOFOLLOW` open therefore asks the name why, with a read-only probe that never follows,
-truncates or creates, and only the errno comes from it. The one reopen by name (a non-surrogate
-reparse point, opened normally so its filter presents the file) is compared with the verified
-handle by file id and refused if the name changed in between. The refusals live in `sys_open`,
-which every stdlib open goes through; a raw `syscall(2, p, O_NOFOLLOW, 0)` still never follows
-a link, but hands back the link's own handle instead of -40.
-
-⚠ One divergence remains, fail-closed: a plain read-only `open()` of a directory (no `O_DIRECTORY`)
-is -13 (-EACCES; -1 before 6.7.14) on Windows, where Linux returns a read fd.
-`FILE_FLAG_BACKUP_SEMANTICS` is set **only** for `O_DIRECTORY` — set always, it would let `O_WRONLY`
-open a directory. Under write access, `O_CREAT` or `O_TRUNC` a directory is -21 (`EISDIR`), as on
-Linux, since 6.7.16 (6.7.16's D95): `CreateFileW` refuses it `ERROR_ACCESS_DENIED`, and on that -13
-`sys_open` asks the name (`GetFileAttributesW`) — a directory is -21 (-17 under `O_CREAT|O_EXCL`),
-anything else keeps -13. `file_exists`, a read-only open, asks a -13 once more with `O_DIRECTORY`, so
-a directory exists on Windows as on Linux and macOS (6.7.21's a13; it answered 0 there, natively and
-for a cx guest on a Windows host); a name the program may not open still reads as absent.
-
-Before v6.6.9 all three flags were accepted and ignored: `O_CREAT|O_EXCL` over a dangling
-symlink **created the symlink's target** (with or without `O_NOFOLLOW` — sigil's keyfile,
-`file_create_exclusive`, the CLI's temp creates), `O_NOFOLLOW|O_TRUNC` on a link truncated the
-file it named, and `O_DIRECTORY` refused a directory while opening a file. `is_symlink` was 0 for
-everything, so `dir_walk` descended junctions. `xsymlink` (`CreateSymbolicLinkW`, needing
-Developer Mode or an elevated process), `sys_ftruncate` and `sys_truncate` (`SetEndOfFile`) are
-real on Windows since the same release.
-
-**Durability** (v6.6.7)
-
-`fsync` and `fdatasync` — `xfsync(fd)`, or a raw `syscall(74, fd)` / `syscall(75, fd)` — call
-`FlushFileBuffers` on Windows; there is one flush for data and metadata, so both numbers do the
-same thing. A number held in a `var` flushes too since v6.6.9 (before it, the runtime switch a
-`var` number goes through did not carry 74/75 and returned -38 with no warning). A failure is its
-negative errno through the Win32 table since 6.7.16 (a bad fd -9, a read-only one -13; -1 before).
-`file_rename` passes
-`MOVEFILE_WRITE_THROUGH`, so `file_write_atomic`'s write → flush → rename is durable as well as
-atomic — except a rename onto a file another descriptor holds open: `MoveFileExW` refuses it, and
-the by-handle retry that replaces the name (6.7.21's a12, above) has no write-through flag, so that
-rename is atomic but not flushed when it returns.
-
-`file_write_atomic` and `file_replace_atomic` read the flush's answer since 6.7.22: one that FAILED
-(-EIO, -ENOSPC, a bad fd, any other error; agnos' -1) unlinks the temp, leaves the old file and is
-the answer, where it was renamed over the good file and answered 0. One that is REFUSED, because the
-filesystem has no flush, still writes: -EINVAL, -ENOTSUP / -EOPNOTSUPP, -ENOSYS, and on Windows
-`ERROR_INVALID_FUNCTION` / `ERROR_NOT_SUPPORTED`, which `xfsync` itself answers -1.
-
-Before v6.6.7 `xfsync` returned 0 on Windows **without flushing, for any fd** (even one that did not
-exist), a raw 74/75 returned -38, and the rename was not write-through. Code that checked for
-durability on Windows was told it had it.
-
-> ⚠ One divergence from POSIX: Windows will not flush a handle opened **without write access**.
-> `xfsync` of an `O_RDONLY` fd is 0 on Linux and macOS and **-13 on Windows** (`ERROR_ACCESS_DENIED`;
-> -1 before 6.7.16). An `O_APPEND` handle
-> (whose Windows access is `FILE_APPEND_DATA`, not `GENERIC_WRITE`) is expected to flush — the NT
-> flush accepts either write right — and `tests/tcyr/crossos/fsync_flushes.tcyr` checks exactly
-> that, and the `O_RDONLY` refusal, on real Windows at every release.
-
-**Directory Enumeration** (v6.1.18+)
-- `dir_list(path)` → `vec` of `Str` filenames
-- `is_dir(path)` → 1 (directory) or 0 (not found / file)
-- `dir_walk(path, results)` — recursive enumeration (appends file paths to the `results` vec). Each
-  entry's type comes from the listing itself on every target (6.7.22; it was asked of the filesystem
-  again, up to three calls an entry). A directory the walk cannot open, one under a parent that may be
-  read but not searched included, is never listed as a file: `dir_walk_checked` names it
-
-These reroute to `FindFirstFileW`, `FindNextFileW`, `FindClose` (0xF016–0xF018),
-and `GetFileAttributesW` (0xF019) on Windows. Since 6.6.12 the path goes to the
-reroute as UTF-8 and is widened the way `open`/`mkdir` widen theirs: invalid UTF-8
-is refused, and a path of 248 units or more is made absolute and `\\?\`-prefixed,
-so `is_dir`, `dir_list`, `is_symlink`, `sys_access` and `xmkdir_p` work on long
-paths too. Results come back as UTF-8 Str. A listing that fails part-way is an
-error, not a short directory: after `FindNextFileW` returns 0 the lister reads
-`GetLastError` (0xF04B) and only `ERROR_NO_MORE_FILES` ends it. `dir_list_into`
-(the caller-owned-buffer lister) has a Windows arm as well, with the same
--1/-2/-3/-4 contract.
-
-**Environment**
-- `getenv(name)` → pointer to a heap copy of the value, or 0 when `name` is not set (or the copy
-  could not be allocated). A set and empty variable answers `""` (a pointer to a NUL) on every
-  target, and a value is read whole whatever its length (6.7.19: on Windows the empty value
-  answered 0, as an unset name does, and a value of 4,096 bytes or more was refused as unset). On
-  Linux and macOS the environment is the `envp` the kernel placed on the process's initial stack
-  (Linux since 6.7.21, through the anchor described under *Example: Cross-Platform Argument
-  Parsing*: no `/proc`, no descriptor, so a chroot without `/proc` and a process with no free fd see
-  their environment — before, every name read as unset there), every entry of it: macOS's reader
-  stopped after 4,097 entries before 6.7.21, so in a larger environment every later variable read as
-  unset. An `object;` program linked by cyrld reads it there too (its `_start` stores the anchor).
-  Where no landing ran (a `shared;` / `object;` image loaded by a foreign host, and a `kernel;`
-  image) Linux reads `/proc/self/environ`. The
-  environment is read once and kept for the life of the process, off the heap: `alloc_reset()`
-  does not disturb it (6.7.19; cx and agnos, which have no mapping, keep `env_block`'s block on their
-  heap and read it again after a reset, and cx's `getenv` asks cxvm for each name, 6.7.20). Windows keeps no
-  copy: each call asks the system for the one name, so a variable the process set since
-  (`SetEnvironmentVariableW`) is seen.
-- `env_block(lenp)` → 0, storing a length of 0 (6.7.16): Windows has no environment block in
-  the stdlib, since `getenv` asks per name. On Linux, macOS and agnos (6.8.7; it answered 0 on
-  agnos, where `getenv` found each name) it answers the whole environment `getenv` reads,
-  NUL-terminated `NAME=value` entries, its length stored at `lenp` — what a program building a
-  child's envp reads instead of `/proc/self/environ`, which macOS and agnos lack.
-  `lib/process.cyr`'s `exec_cmd` (and so the compiled `cyriusly`) builds its child's environment
-  from it since 6.7.16: it read `/proc/self/environ` itself, once and at most 65,535 bytes, so on
-  macOS the child ran with an empty environment and on Linux every variable past the cut was lost.
-- A **cx** guest sees the environment cxvm serves: cxvm's own, on every host (6.7.20's D16).
-  `env_block` answers it as the host holds it — on a Windows host as UTF-8, without the `=C:`
-  entries that record each drive's working directory — and `getenv` looks a name up as the host
-  does, so on Windows `getenv("PATH")` finds `Path` (the block holds it as `Path=`). Until 6.7.20 a
-  guest read `/proc/self/environ` through cxvm, so on a macOS or Windows host every variable read as
-  unset, and a Windows host opened `\proc\self\environ` on the current drive, which any local user
-  can create. cxvm now answers a guest path naming `/proc` -2 on every host but Linux — read as Linux
-  reads it, and on a Windows host also as Windows resolves it, so `/PROC/…`, `\proc\…`,
-  `/x/../proc/…`, `/proc./…`, `C:/proc/…` and `\\?\C:\proc\…` are refused there too
-  (`docs/platform-status.md` has the rule). A `.cyx` built by the 6.7.20 `cycc_cx` needs a 6.7.20
-  cxvm to see its environment: an older one has no such call, and `env_block` and `getenv` answer 0
-  there. Its `path_which` keeps the guest's Linux `PATH` rules on every host (6.7.20's a6: the entry
-  named `PATH` exactly, split on `:`, only `/`-absolute entries searched, a hit `stat` + `access(X_OK)`),
-  so on a Windows host it answers 0: the guest is x86_64-Linux code, the host's `Path` holds `;`-separated
-  drive paths (`C:\Windows;…`, no `/`-absolute entry — and the block spells it `Path`), and cxvm there
-  serves the environment and `access` but no `stat` and no exec (`fork`, `execve` and `execveat` answer
-  -38; the exec calls have no route on any host), so nothing a guest found could be run there either.
-- A **cx** guest on a **Windows host** reaches no Linux system root (6.7.20's a11): cxvm answers a
-  path under `/bin`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/run`, `/sbin`, `/sys`, `/tmp` or
-  `/usr` -2 (`ENOENT`) there, read as Linux reads it and as Windows resolves it (`/ETC/…`, `\etc\…`,
-  `/x/../etc/…`, `C:/etc/…`, `\\?\C:\etc\…` alike). Windows roots a `/` path on the current drive,
-  where any local user can create `C:\etc` — until 6.7.20 a planted `C:\etc\passwd` was a guest's
-  passwd on cass. So on a Windows host a guest's `pwd_getpwnam` / `grp_getgrnam` find no database; its
-  `/dev/urandom` open is refused — its entropy is `getrandom`, which cxvm serves through ProcessPrng,
-  and lib/net.cyr's DNS id, which opens `/dev/urandom` only when `getrandom` fails, then fails the
-  lookup closed; and a file it would make under `/tmp` (lib/regression.cyr's capture file, with no
-  absolute `TMPDIR`) fails closed: the verb names the file and runs nothing. A relative path reaches
-  the host from any working directory (`C:\dev\proj` included), and so does a root's name deeper in a
-  path; an absolute path into a drive-root directory bearing a root's name (`C:\dev\proj\x`,
-  `\tmp\x`) is refused as the root itself is. A `symlink` whose **target** names a root, read the same
-  two ways, answers -2 there too and makes nothing (6.7.20's a13): Windows resolves a stored target
-  when the link is followed, so `symlink("/etc/passwd", "pw")` then `open("pw")` read a planted
-  `C:\etc\passwd` — a link cannot reach what an open cannot. A relative target, or a rooted one
-  outside the roots (`C:\work\x`, `/`), is stored as before. A Linux or macOS host's guest reaches
-  the host's own roots, and its links to them are made.
-- A **cx** guest's `access` answers x86_64 Linux's errno on every host (6.7.20's a14): a mode past
-  `R_OK | W_OK | X_OK` is -22 before the path is read (a Mac's cxvm answered Darwin's 0 / -2, which
-  ignores such a bit), and on a **Windows host** a missing file or directory is -2 and a refusal -13,
-  through the PE errno table its `open` answers through (a guest read `EPERM` there until 6.7.20); a
-  name that is not valid UTF-8 is -2 and one whose full form passes 32,767 units -36, as natively
-  (6.7.21's D4). The native `sys_access` answers through the same table since 6.7.21 (6.7.21's a11;
-  -1 for every failure before). The mode is
-  existence on Windows, as natively: `W_OK` of a read-only file and `X_OK` of any file are 0 there
-  (a POSIX host answers -13 for a file without the permission). A symlink is followed there, as Linux
-  follows it — natively too since 6.7.21 (6.7.21's D5, the user, 2026-12-14: "Follow the link"; the
-  native `sys_access` answered 0 for a dangling link, and cxvm, which serves a guest through it, has
-  followed one since 6.7.20): a dangling link is -2, a loop -40, and a link to a file or a directory
-  0. `GetFileAttributesW` reads the link itself, so a symlink or junction is opened following it and
-  that open answers; a target it reached but would not open exists, and is 0 — a file another
-  program holds without sharing (-13 under wine), and on real Windows, which does not follow a link
-  to the other kind, a directory behind a FILE link (-13; 6.7.20's cxvm answered that) and a file
-  behind a DIRECTORY link or junction (-20, `ERROR_DIRECTORY`; the 6.7.21 peer answered that until
-  its review). An open THROUGH such a link stays refused on real Windows (-13), so `file_exists` of
-  one is 0 there. `file_create_exclusive` still reads a dangling link as a name that exists (-17): it
-  asks the link itself.
-
-Windows has no `/proc/self/environ`; the lookup routes to `GetEnvironmentVariableW` (0xF050, since
-6.7.19 — `GetEnvironmentVariableA`, 0xF015, before). The name is written as UTF-16 and the value
-comes back as UTF-8: a well-formed UTF-8 value a cyrius parent set comes back byte for byte, a
-character Windows holds as an unpaired surrogate comes back as its 3-byte form (as `argv` gives
-one), and a byte a parent's value held that begins no well-formed UTF-8 sequence comes back as its
-Latin-1 character's UTF-8 (0x97 as C2 97 — the block writes it as that character, 6.7.19's a13). The
-A call answered in the ANSI code page, where a character with no form there was lost. The compiler
-reads its own `CYRIUS_*` knobs the same way — `CYRIUS_STATS`, `CYRIUS_DCE`, `CYRIUS_SYMS` and the
-rest all work against `cycc.exe` from v6.6.6 (before that `cycc.exe` saw none of them), and a path
-in one (`CYRIUS_LIB_OVERLAY`, `CYRIUS_COVERAGE_FILE`) is the UTF-8 it names since 6.7.19. Since
-6.7.21 every knob that shapes `cycc`'s image is read by `cycc.exe` as `cycc` reads it —
-`CYRIUS_TARGET_AGNOS`, `CYRIUS_PIE` and `--pie`, `CYRIUS_KERNEL` / `CYRIUS_KERNEL_BASE`,
-`CYRIUS_ELF64_KERNEL`, `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, `CYRIUS_REGALLOC_PICKER_CAP` /
-`_AUTO_CAP` / `_DUMP`, and `CYRIUS_IR` with its passes and bisection knobs — so for the same source
-and environment it writes `cycc`'s image byte for byte; with no output format named it writes PE,
-and there `CYRIUS_KERNEL` means what it means to `CYRIUS_TARGET_WIN=1 cycc` and `CYRIUS_PIE` /
-`--pie` is refused as `cycc` refuses it beside a PE (6.7.21's a39, § *Cross-Building for Windows*)
-(through 6.7.20 it read none of them and wrote the plain image, rc 0, without a word). The count
-knobs (`CYRIUS_REGALLOC_*_CAP`, `CYRIUS_DCE_CAP`, `CYRIUS_DSE_CAP`) read the value's leading digits
-on `cycc`, `cycc.exe` and the x86_64 macOS compiler (`2x` is 2; no sign is read, so `-1` is 0 — unset
-keeps the uncapped default; through 6.7.20 a byte above `9` — a letter or `:`, after the digits or in
-their place — faulted `cycc`). Since 6.8.0 the aarch64 compilers (`cycc_aarch64`, the arm64 macOS
-and the native ARM compiler) read `CYRIUS_REGALLOC_PICKER_CAP` and `CYRIUS_REGALLOC_DUMP` the same way,
-for their float register class (float locals in v16-v31, and 16-byte vectors since 6.8.2): `=0` keeps every
-local in its slot, `DUMP=1` prints an `fr:` line per local given a register. The CLI reads its home and `TEMP`, and sets the variables it hands the
-compiler and a test (`CYRIUS_TEST_DIR`, …), through the same W calls.
-
-> ⚠ Setting one from `cmd.exe`: write `set CYRIUS_STATS=1&& cycc.exe …` with **no
-> space before the `&&`**. `set VAR=1 & prog` puts a trailing space *in the value*,
-> and the compiler's knobs test for exactly `"1"`, so the variable silently fails
-> to match and the run looks like an unfixed compiler.
-
-**Accounts and the other Linux system files (6.7.20, CYRIUS-2026-0056)**
-- `pwd_getpwnam` / `pwd_getpwuid`, `grp_getgrnam` / `grp_getgrgid` / `grp_getgrouplist` and
-  `shadow_getspnam` answer -1 — `PwdLoadFailed` / `GrpLoadFailed` / `ShadowLoadFailed` from the
-  `_r` forms — what a missing file answers on Linux. Windows has no `/etc/passwd`, `/etc/group` or
-  `/etc/shadow` (accounts are SIDs), and a `/`-rooted path there is rooted on the CURRENT drive:
-  until 6.7.20 the readers opened `C:\etc\passwd`, a directory any local user may create, so another
-  user's plant was the program's user database (measured on cass: the filed repro's
-  `pwd_getpwnam("root")` printed the plant's home, `/planted`). A PE build opens nothing now, under
-  wine too (whose `Z:` shows the Linux host's own `/etc`, which the readers used to read).
-- The stdlib holds that rule for every Linux system path a Windows program could reach, the folds
-  included since 6.7.22: yukti answers a path in `/proc`, `/sys`, `/run` or `/dev` as a missing file
-  and never starts `/usr/bin/udevadm` (a root the caller passes is still read), and mabda's DRM node
-  opens answer -ENOENT (until then a planted `C:\proc\self\mountinfo` was `find_mount_point`'s answer
-  and a planted `C:\dev\dri\renderD128` the GPU's render node; both measured on cass). The resolver
-  never reads `/etc/hosts` or `/etc/resolv.conf` (6.6.11), the DNS id never falls back to
-  `/dev/urandom` (6.6.11), the trust store never reads `/etc/ssl/…` (CYRIUS-2026-0020), `getenv`
-  never reads `/proc/self/environ` (6.5.45), and neither does the CLI, whose home is never the POSIX default `/root`
-  (CYRIUS-2026-0048) — nor, since 6.7.20, `cyriusly`'s: with no `CYRIUS_HOME`, `USERPROFILE` or
-  `HOME` it refuses by name (`cyriusly: none of CYRIUS_HOME, USERPROFILE or HOME is set, …`, exit 1)
-  where it read `C:\root\.cyrius` (measured on cass: a planted `current` was `cyriusly version`'s
-  answer). Since 6.7.20 `dynlib_read_auxv` answers -1 there, the open-failed answer (Windows has no
-  auxv; it read `C:\proc\self\auxv`, page size and the `AT_RANDOM` / `AT_SYSINFO_EHDR` pointers
-  included, out of whatever another user put there), and `regression_pipe_to_bin_capture` /
-  `regression_exec_in_dir3` with no capture file no longer open `/dev/null` for writing before their
-  fork answers -38 (they answer -1, as before).
-- The CLI's POSIX-shell verbs, `cyrius audit --internal` and `cyrius repl`, answer `error: tool not
-  found: /bin/sh`, exit 1, on Windows without looking: they checked for `/bin/sh` — `C:\bin\sh` —
-  and started whatever stood there, so a program another local user put at `C:\bin\sh` ran as you
-  (measured on cass, 6.7.20).
-
-### Syscall Routing Model
-
-On Windows, syscalls do not map to a single kernel boundary. Instead, the compiler
-dispatches to kernel32 (or shell32) *reroutes* — compiler-emitted sequences that
-call imported DLL functions. Each reroute has a PE-internal syscall number
-(0xF0xx) that the compiler recognizes:
-
-```cyrius
-include "lib/syscalls.cyr"    # imports the reroute constants
-
-var h = syscall(3, handle);           # CloseHandle → syscall(3)
-var ec = syscall(60, 0);              # ExitProcess → syscall(60)
-var tid = syscall(61451);             # GetCurrentThreadId → 0xF00B
-```
-
-The dispatcher (`EPE_SYSCALL_DYNAMIC` in `src/backend/x86/emit.cyr`) interprets
-the syscall arity (number of arguments) and compares against a routing table:
-
-- **Arity 4** (read, write, open, seek): if syscall == 0 → read, == 1 → write, == 2 → open, == 8 → seek
-- **Arity 3** (mkdir, getticks, nanosleep): if syscall == 83 → mkdir, == 228 → getticks, == 35 → nanosleep
-- **Arity 2** (close, unlink, fsync, exit): if syscall == 3 → close, == 87 → unlink, == 74/75 → fsync/fdatasync (v6.6.9), == 60 → exit
-- **Arity 5** (getdents64, unsupported): returns -38 (-ENOSYS) — directory listing uses the arity-3 `FindFirstFileW` etc. instead
-- **Unknown arity**: returns -38
-
-⚠ A number held in a `var` is known only at run time, so the compiler warns about it only for an
-arity with **no** routable member. At an arity that has members, a number outside them returns
--38 with no compile-time diagnostic — which is why the runtime switch and the literal routes
-must carry the same Linux numbers.
-
-Each routable pair emits the kernel32 call inline. Unknown syscalls return -38
-(ENOSYS), matching POSIX semantics, so a path that is genuinely dead on Windows can
-compile without being routed.
-
-> ⛔ **A POSIX fork path is NOT dead on Windows.** `fork`/`execve`/`waitpid`
-> are **wrappers** (`lib/syscalls_windows.cyr`) that decline with -38, a value the caller
-> must test, not a stop. So a POSIX fork/wait on PE does not
-> fail; it **succeeds wrongly**: `pid` is `-38`, the parent takes the `pid != 0` branch,
-> `sys_waitpid` also answers -38 without touching the buffer, and the caller then decodes
-> an **uninitialised stack slot** as the child's exit status. Whenever that garbage reads
-> as `WIFEXITED` with status 0, the code reports success for a child that never existed —
-> measured on real cass, `cyrius self` printed its header and exited 0 without compiling
-> anything. **A fork path on Windows needs an `#ifdef CYRIUS_TARGET_WIN` arm that spawns
-> (`_win_compile_spawn`, `exec_cmd`, …) or refuses by name; "it is dead there" is not a
-> property the stub gives you.** Pinned by
-> `tests/gates/platform/cbt_fork_sites_have_pe_arm.sh`. See CHANGELOG [6.6.6]. The nine
-> PE wrappers with no route — `sys_chdir`, `sys_fchownat`, `sys_fork`, `sys_execve`,
-> `sys_waitpid`, `sys_kill`, `sys_pipe`, `sys_getppid`, `sys_socketpair` — answered -1
-> (EPERM) through 6.7.19; they answer -38 since 6.7.20 (6.7.20's D17), as the peer's
-> other declines do (`tests/tcyr/crossos/pe_unrouted_stubs_answer_enosys.tcyr`).
-
-Every `sys_*` wrapper that `lib/syscalls.cyr` gives Linux and macOS is there on Windows (6.8.1; 46
-were undefined, so a build that reached `sys_recvmsg`, `sys_fstat` or `sys_getuid` was refused).
-`sys_clock_gettime` is real, and `sys_umask` answers 0, the mask of a system without mode bits
-(6.8.7). Every other one of them answers -38 and writes nothing, never 0:
-`sys_getuid()` is not 0, which is root. The `*at` family declines whole, `AT_FDCWD` included; the
-calls by path (`sys_open`, `sys_mkdir`, `sys_unlink`) are real. `sys_readlink` alone stays undefined,
-because `readlink("/proc/self/exe")` would compile and quietly find nothing. The helpers with no
-`sys_` prefix (`is_err`, `sigset_new`, `epoll_event_new`, ...) and the constants those calls take
-(`SIG_BLOCK`, `EPOLLIN`, ...) are not defined on Windows.
-`tests/gates/platform/peer_wrapper_census.sh` compares the targets' lists.
-
-### Win64 MS-x64 ABI Details
-
-Cyrius PE code follows the Microsoft x86_64 ABI precisely:
-
-- **Calling convention**: Arguments in RCX, RDX, R8, R9; excess on stack
-- **Return values**: RAX (64-bit), RDX:RAX (128-bit pair via multi-return)
-- **Shadow space**: 32 bytes (0x20) reserved by the caller above RSP
-- **Stack alignment**: RSP must be 16-byte aligned **at the `call` instruction**, so the
-  callee is entered with RSP ≡ 8 (mod 16) — the return address the CALL pushed is what
-  makes the difference. This is the same rule SysV states the other way round ("rsp+8 is
-  16-aligned at entry"); it is NOT `RSP % 16 == 0` at entry.
-- **Registers**: RAX, RCX, RDX, R8, R9, R10, R11 are volatile; RBX, RBP, RSI, RDI, R12–R15 preserved
-
-Since 6.6.5 the entry landing emits `sub rsp, 8`, which puts the PE base on the same
-footing as every other target: with nothing pending on the expression stack, RSP is
-16-aligned, and the call emitters pad for an odd number of pending values. Cyrius function
-prologues, the kernel32 reroutes and `callptr` all maintain that invariant.
-
-> ⚠ Before 6.6.5 the PE landing had no `sub rsp, 8`, so the whole PE base ran one parity off:
-> every statement-level call entered its callee at RSP ≡ 0, and `f(0, open(path))` crashed
-> inside kernelbase's own `movaps` in CreateFileW. See CHANGELOG [6.6.5].
-
-**UEFI (`CYRIUS_TARGET_EFI=1`) shares that entry convention and adds one rule of its own.**
-A UEFI Application's entry point IS an MS-x64 function and firmware reads `rax` as the
-`EFI_STATUS`, so the image exits with a `ret` rather than a syscall — and `ret` pops `[rsp]`
-itself, so it is correct only where RSP is exactly the RSP firmware entered with. Since
-6.6.5 the landing parks that value (`lea r13, [rsp]`, immediately before the seed) and every
-exit emits `mov rsp, r13; ret`, so `syscall(60, status)` terminates the image correctly from
-any call depth — including from inside a fn, which is how `lib/alloc.cyr` and
-`lib/bounds.cyr` abort. **If you hand-write an asm block in a UEFI image that returns to
-firmware through its own `ret`, it must undo its own frame AND the 8-byte landing seed** —
-see `programs/efi_probe.cyr`, whose deliberately asymmetric `sub rsp,0x20` / `add rsp,0x28`
-is the worked example. **R13 is reserved from the register allocator in UEFI builds**
-(`#regalloc` caps at rbx + r12 there); inline asm that clobbers R13 breaks the exit path.
-The registers the firmware keeps values in (RBX, RBP, RDI, RSI, R12–R15, XMM6–XMM15) are given back to it on each of these
-ways out, an asm block's own `ret` too (6.8.5): the landing puts them on the stack first, and the return address the image
-finds is that of the code that restores them. ⚠ Through 6.8.4 R13, R14 and R15 came back changed from every image, and
-after a `syscall(60, status)` inside a fn the others as well: under OVMF the firmware then faulted (#GP) on its own RBX.
-Pinned by `tests/gates/platform/efi_exit_keeps_registers.sh`.
-The Windows-hosted compiler (`cycc.exe`) writes the UEFI image `cycc` writes, byte for byte,
-since 6.7.21; through 6.7.20 its landing did not save ImageHandle / SystemTable, a defined
-`efi_main` was never called, and a `kernel;` image (PE, UEFI or ELF) ran its global initializers
-before the program instead of after it.
-
-**A UEFI image imports nothing, so no syscall reroute reaches it.** Firmware resolves no DLL —
-the image has no import directory — so under `CYRIUS_TARGET_EFI=1` every syscall the PE backend
-reroutes to a Win32 function is refused at the call, naming the function and its DLL (rc 1):
-kernel32's (stdio, files, clocks, threads, `syscall(<a var>, …)`'s runtime switch), shell32's
-`CommandLineToArgvW` (0xF010), dxgi's `CreateDXGIFactory1` (0xF012), bcryptprimitives'
-`ProcessPrng` (0xF01A) and ws2_32's socket calls (0xF01E, 0xF022, …). It is said once per
-compile — the first such call the compile meets, then a note that every one is refused (a program
-that includes the stdlib reroutes from dozens of sites, most in fns it never calls) — and the
-compile goes on, so the program's other errors are still reported:
-
-```text
-error:<source>:2:9: ProcessPrng (bcryptprimitives.dll): UEFI resolves no DLL imports; this call has no EFI route (CYRIUS_TARGET_EFI=1)
-    var r = syscall(0xF01A, &b, 16);
-            ^
-  note: every syscall the PE backend reroutes to a DLL is refused in a UEFI image; this is the first this compile met
-```
-
-`syscall(60, status)` is not a reroute there (it returns to firmware); firmware services are reached
-through the system table, as `programs/efi_probe.cyr` does. ⚠ Through 6.7.19 only a kernel32
-reroute was refused (the compile stopped at the first one, naming no position); a shell32, dxgi,
-bcryptprimitives or ws2_32 reroute built at rc 0 and called through an IAT slot the image does not
-have (the user's decision D14, 2026-12-13; CHANGELOG [6.7.20]).
-
-### macOS x86_64 (Mach-O) entry alignment
-
-**Darwin does not hand a static Mach-O executable a 16-byte-aligned RSP, and the parity is
-not even fixed per binary — it varies with the byte count of the argv/env string area.**
-Measured on real Intel-Mac hardware at 6.6.5: the same executable, renamed, reports both
-parities (`./_l` misaligned, `./_ltxx` aligned; `PADVAR=x` misaligned, `PADVAR=xxxxxxx`
-aligned), and a 20-argv0-length × 16-env-pad sweep splits 160/160. This is a per-KERNEL
-fact, not something to infer from the SysV ABI: Linux ELF *does* guarantee `RSP % 16 == 0`
-at `_start`, Darwin does not.
-
-Since 6.6.5 the Mach-O landing emits `and rsp, -16` immediately after the `mov r15, rsp`
-argv park, so the base is 16-aligned whatever the kernel handed over (it rounds DOWN, and
-is free when the entry was already aligned). **R15 stays reserved and still holds the
-kernel's init RSP** — that is what `argc()` / `argv()` / `_read_env` read, and it is parked
-*before* the alignment for exactly that reason. If you hand-write asm in a Mach-O image,
-read argv through R15, not through RSP.
-
-⚠ **Re-running a test under one name is not a verification on Darwin.** Any check of entry
-alignment there has to sweep argv0 length and environment size; the recipe is in the header
-of `tests/gates/codegen/call_site_stack_alignment.sh`.
-
-### Importing from a DLL: `#pe_import`
-
-`#pe_import("<dll>", "<name>")` puts `<name>` from `<dll>` in a PE image's import table: the
-Windows loader loads the DLL and binds the import before the program's first line runs.
-
-```cyrius
-#pe_import("user32.dll", "CharUpperA")
-#pe_import("ws2_32.dll", "htons")
-```
-
-- **Each DLL a program names gets its own import descriptor** (its own IAT / ILT run) — any DLL,
-  not only the five the syscall reroutes use. The DLL is matched as Windows matches one: ASCII
-  case is ignored, and a name with no `.` is that name + `.dll`. So `KERNEL32.DLL` and `kernel32`
-  are kernel32.dll's descriptor, `WS2_32` is the ws2_32.dll one a socket reroute uses, and
-  `USER32`, `user32.dll` and `User32.DLL` are one descriptor, named as first written.
-  `foo.bar` and `foo.bar.dll` are two DLLs.
-- **A name imported twice from one DLL is one entry** — two `#pe_import` lines, or a `#pe_import`
-  of a name a reroute imports too (`WriteFile`, `GetCurrentProcessId`, …), which then share one
-  slot, whichever comes first.
-- **Refused at compile time, by name (rc 1):** one name from two DLLs — two `#pe_import` lines,
-  or a `#pe_import` and a reroute's import (refused at the call); export names are
-  case-sensitive, so `writefile` is another name — an empty DLL or import name, a NUL byte in
-  either, a DLL past 59 beside the five (64 descriptors), and any `#pe_import` under
-  `CYRIUS_TARGET_EFI=1` (UEFI resolves no DLL imports):
-
-```text
-error:<source>:2:28: #pe_import("kernel32.dll", "WriteFile"): already imported from user32.dll; a name is imported from one DLL
-error:<source>:2:1: this call imports WriteFile from kernel32.dll, which #pe_import imports from user32.dll; a name is imported from one DLL
-error:<source>:1:12: #pe_import("user32.dll", "MessageBoxA"): UEFI resolves no DLL imports (CYRIUS_TARGET_EFI=1)
-```
-
-- **Off a PE** (Linux, macOS, aarch64, agnos, cx) the line is read and ignored.
-- **Its `;` is optional**, after the first top-level statement too (6.8.0): through 6.7.24 a
-  `;`-less line there hid the fn below it from the compiler's first pass, as a `;`-less `#assert`
-  did (see `#assert`).
-
-An import gives the program no name to call: reach the function through the slot the loader bound
-(walk this image's import directory from `GetModuleHandleA(NULL)`, `syscall(0xF013, 0)`) or through
-`GetProcAddress` (`syscall(0xF014, hmod, name)`), and call it with `callptr` —
-`tests/tcyr/crossos/pe_import_dll_honoured.tcyr` does both. ⚠ Through 6.7.19 the DLL argument was
-ignored: every name went under kernel32.dll at rc 0, so a user32 import kept the program from
-loading on Windows (exit 0xC0000139, STATUS_ENTRYPOINT_NOT_FOUND), and a name imported twice took
-two slots (the user's decision D13, 2026-12-13; CHANGELOG [6.7.20]).
-
-### Limitations
-
-**Paths: UTF-8, widened at the kernel32 boundary (6.6.11)**
-
-A path is UTF-8 in the cyrius API and is widened to UTF-16LE where it meets kernel32 —
-`MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS)`, surrogate pairs included. Invalid UTF-8,
-or a path with no room, is REFUSED — never guessed or cut: the call answers -2 for a lookup and -84
-for a create of an invalid name, -36 past 32,767 units (6.7.21's D4; -1 until then) — and a path
-whose full form is 248 units or more is passed as `\\?\<full>` (`\\?\UNC\…` for a share). That
-holds for open / create / mkdir / unlink / rename / rmdir since 6.6.11, for the directory
-calls (`is_dir`, `dir_list`, `is_symlink`, `sys_access`, `xmkdir_p`) since 6.6.12, and for
-the link path of `xsymlink` since 6.7.12 (it was widened in the stdlib, capped at 519 units and
-never prefixed, so a link path over 260 units failed -1). A link's TARGET is stored verbatim, so a
-relative one is widened as written — never made absolute, `/` becoming `\` — and resolves against
-the link's directory; an ABSOLUTE target (`X:\…`, `\\server\…`) whose full form is 248 units or
-more takes the same `\\?\` prefix (6.7.12 — it failed -1 past MAX_PATH). ⚠ Before 6.6.11 a
-path was copied one byte per UTF-16 unit and cut at 260 units: a non-ASCII name failed, and a long
-relative `O_CREAT` open returned a handle for the name cut short.
-
-**Sockets**
-
-`lib/net.cyr` reaches Winsock (ws2_32) since 6.6.11: `tcp_socket` / `udp_socket`, bind,
-connect, listen, accept, send / recv, shutdown, the socket options and the non-blocking forms
-work as on Linux — the SOCKET is the fd, and a failure is `-WSAGetLastError`, with
-WSAEWOULDBLOCK (and, for send / recv, WSAETIMEDOUT) reported as -EAGAIN. `sock_set_nodelay`
-sets TCP_NODELAY there too (6.7.9). The raw `sys_*` socket wrappers keep the PE peer's -38
-decline: go through `lib/net.cyr`'s verbs.
-
-**COM and Advanced Windows APIs**
-
-Direct COM object access (IDispatch, dual interfaces, type libraries) and DXGI
-graphics are not in scope. Cyrius compiles to a portable x64 binary, not a Windows
-.NET or UWP app. Advanced Windows features (WMI, registry, services, network
-authentication) require hand-coded interop layers or external helper binaries.
-
-The `callptr` builtin (v6.0.70+) enables COM vtable dispatch (`callptr(load64(load64(obj) + slot*8), obj, …)`),
-and `callptr` itself is Win64-ABI–correct — it force-aligns with an rbx-anchored
-`and rsp, -16` at the call site, which is why it was correct even while the PE base was
-inverted (see the alignment note above) and remains correct now that the base is seeded.
-So careful consumers can implement COM wrappers. See the `Function Pointers` section of
-this guide.
-
-### Example: Cross-Platform Argument Parsing
-
-```cyrius
 include "lib/string.cyr"
 include "lib/args.cyr"
 
@@ -12506,225 +11524,403 @@ fn main() {
         println("arg2:");
         println(arg2);
     }
-
     return 0;
 }
 ```
 
-Compiling with `cyrius build --win main.cyr main.exe` on Linux produces a
-Windows PE that calls `GetCommandLineW` and `CommandLineToArgvW`, parsing the
-full Windows quoting rules (`\"`, backslash escaping, etc.) and converting back
-to UTF-8 to match the POSIX API exactly. On Linux the same source reads the arguments from the
-process's initial stack (below).
+The same source works on every target.
 
-**Linux reads argv and envp from the initial stack (6.7.21).** The kernel lays out `[sp] = argc`,
-`argv[0..argc)`, a NULL, `envp[]` and a NULL at exec. A Linux executable's landing — x86_64, aarch64
-and (6.8.1) riscv64, the cross and the native compiler alike, static and `--pie` — stores that stack pointer
-into the stdlib global `_args_sp0` (`lib/syscalls_linux_common.cyr`) as its first code, before
-any global initializer runs, so a `var r = main();` initializer sees it too. `args_init()` copies
-the arguments from there and `getenv` / `env_block` take the environment from there: no open, no
-descriptor, no `/proc`. Before 6.7.21 both read only `/proc/self/cmdline` / `/proc/self/environ`,
-so in a chroot or container without `/proc`, or with no free fd (an inherited `ulimit -n`), a
-program saw `args_init()` -2 / -24, `argc()` 0 and every variable unset
-(issues/archived/2026-10-31-cyrius-linux-argv-needs-proc.md). ⚠ **A compiler-to-stdlib contract on a
-NAME:** the compiler finds the global `_args_sp0` by name (as it finds `main`) and emits the
-store only when the program declares it, so a program without the stdlib emits nothing (the
-compiler's own source declares it, for its flags and knobs — see *Platform & Build Support*). It
-is stdlib-private: never declare a global of that name, and never write it (a test may zero it to
-drive the fallback). An `object;` program linked into an executable by cyrld (`programs/cyrld.cyr`)
-gets the same store from cyrld's `_start`: an `object;` unit names its anchor in its symbol table
-(`_args_sp0`, an 8-byte LOCAL `STT_OBJECT` in `.data` or `.bss` — local because every module that
-includes the stdlib has its own copy), and the stub stores the entry stack pointer into every
-linked module's copy before the first `_cyrius_init` (6.7.21; before, it stored none, and a
-cyrld-linked program needed `/proc` and a free descriptor for its command line). The anchor stays
-0 where no landing ran — a `shared;` / `object;` image loaded by a foreign host (a C program's own
-startup stores nothing), and a `kernel;` image — and there `args_init()` reads
-`/proc/self/cmdline` and getenv `/proc/self/environ`, as before. macOS and
-agnos read the same stack through a parked register (below); Windows asks `GetCommandLineW`.
+- **`args_init()`** reads the command line, whole, whatever its length. It returns the number of bytes on Linux and Windows
+  and 0 on macOS, agnos and cx, or a **negative errno** when it cannot be read. So test `< 0`, never `== 0`.
+- **`argv(n)`** is 0 for every n that is negative or not below `argc()`, on every target. `while (argv(i) != 0)` and
+  `i < argc()` see the same arguments. Both survive `alloc_reset()`.
+- **`getenv(name)`** (in `lib/io.cyr`) is a copy of the value on the heap, or 0 when the name is not set. A name that is set
+  to nothing gives `""`. The environment is read once, except on Windows, which is asked for each name and so sees a later
+  change.
+- **`env_block(&len)`** is the whole environment, `NAME=value` entries that each end in a NUL: what you hand to a child.
+  Windows has none: it returns 0.
+- A **cx** guest has the arguments after the program's name (`cxvm prog.cyx a b`), and none when cxvm reads the program from
+  its standard input. Its environment is cxvm's own:
+  [the cx guest contract](../platform-status.md#cyrius-x-guest-contract-cxvm).
 
-**The auxiliary vector comes from the same stack (6.7.21).** The kernel lays the auxv — (tag,
-value) pairs ending in AT_NULL — right above envp's NULL, and `lib/syscalls.cyr` reads it there
-through the same anchor: `auxv_get(tag)` answers one value (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE
-23, AT_HWCAP2 26, ...; 0 for a tag the vector lacks), and `dynlib_read_auxv(buf, max)` copies the
-pairs (whole pairs up to and including AT_NULL, within `max` rounded down to 16 — the `/proc` read
-used to fill `max`, a partial pair included). Before 6.7.21 both read only `/proc/self/auxv`, so in
-a chroot without `/proc`, with no free fd, or in a non-dumpable process (whose `/proc/self/auxv` is
-root-owned 0400) `dynlib_read_auxv` answered -1 and every tag 0. Where no landing ran the reader
-takes `/proc/self/auxv` as before; macOS answers -1 / 0 (no such file), Windows -1 / 0 without
-opening anything (CYRIUS-2026-0056), agnos 0 bytes, and a cx guest reads cxvm's own vector.
-`lib/fdlopen.cyr`'s secure-exec test reads AT_SECURE from that copy — the kernel's own answer for a
-setuid / setgid exec, file capabilities or an LSM transition, the value glibc's
-`__libc_enable_secure` reads — beside its uid / gid checks: a non-dumpable process that is no
-secure exec is no longer taken for one (it was, because its `/proc/self/auxv` read failed), and a
-process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed and takes
-the trusted helper.
+**On Linux** the arguments, the environment and the auxiliary vector come from the stack that the kernel sets up. So they are
+there in a chroot without `/proc`, and with no free file descriptor. The compiler's start-up code stores the stack pointer in
+the global `_args_sp0` of `lib/syscalls_linux_common.cyr`, before any initializer runs. ⚠ That name belongs to the library:
+do not declare or write it. A `shared;` or `object;` image that a foreign program loads, and a kernel image, have no such
+start: they read `/proc/self/cmdline` and `/proc/self/environ`. An `object;` program that cyrld links has it.
 
-**A set-id start reopens a closed fd 0, 1 or 2 (Linux, 6.7.22).** When the kernel marks the start
-secure (AT_SECURE: a setuid / setgid exec, file capabilities, an LSM transition), the same start-up
-code runs `fcntl(F_GETFD)` on fds 0, 1 and 2 and opens `/dev/null` on each one that is closed, before
-any global initializer: write-only for 0 and read-only for 1 and 2, as glibc does, so a stray read or
-write still fails with -9 and only the number is taken. If that open fails the program exits 127
-without running. Until 6.7.22 a set-id program run with `2>&-` got fd 2 from its first open, and its
-diagnostics went into that file with its privileges. An ordinary start is unchanged: no syscall, and a
-closed std fd stays closed, as under libc. It needs no stdlib, on x86_64, aarch64 and (6.8.1) riscv64,
-static, `--pie` and (x86_64) cyrld-linked; a `shared;` or `object;` image in a foreign host, and a
-`kernel;` image, carry none of it (the host process owns its fds). The check is Linux's: a set-id program
-on macOS gets none from cyrius.
+**The auxiliary vector.** `auxv_get(tag)` gives one value (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE 23, ..), 0 for a tag that is
+not there, and `dynlib_read_auxv(buf, max)` of `lib/dynlib.cyr` copies the pairs. macOS and Windows have none: 0, and -1.
 
-`args_init()` returns the bytes it read on Linux and Windows — each argument's length + 1, the
-bytes `/proc/self/cmdline` holds — (0 on macOS and agnos, which read the entry stack in place),
-and a **negative errno** when the command line cannot be read: -12 when a buffer cannot be
-mapped, on Linux's `/proc` fallback the open's or the read's, -5 / -12 on Windows. Test `< 0`,
-never `== 0` — 0 is macOS's success (6.7.12, D7). ARG_MAX follows `ulimit -s` (up to 6 MiB), and
-a command line past 2 MiB is read whole on both Linux paths (the `/proc` one cut it at 2,097,152
-bytes with no error before 6.7.12). The blob `argc()` / `argv(n)` read survives
-`alloc_reset()` (6.7.19): on Linux and Windows it is a private mapping — it was heap, so after a
-reset `argc()` counted the zeroed bytes and `argv(n)` read whatever the heap's next owner wrote.
-A **cx** guest has the arguments cxvm was given (6.8.2): after `cxvm prog.cyx a b`, or `cyrius run
-prog.cyx a b`, `argc()` is 3 and `argv(0)` is the path. cxvm puts them into the guest's memory before the
-program starts, outside its heap, so `args_init()` has nothing to copy (0) and `alloc_reset()` leaves them.
-A program that cxvm reads from its standard input (`cxvm < prog.cyx`) has none: `argc()` is 0. Through
-6.8.1 that was the only way, so a guest had no arguments and its stdin was always at end of file; a
-`.cyx` calling the three needs a 6.8.2 cxvm to see any, and a `.cyx` built by an older cycc_cx answers
-`argc()` 0 as it did. `argv(n)` is 0 for every n that is negative or not below
-`argc()`, on every target — `argv(argc())` included, so a `while (argv(i) != 0)` walk and an
-`i < argc()` loop see the same arguments (6.7.19's a10: on Linux and Windows `argv(argc())`
-answered a pointer one past the argument blob, an empty string, so the walk counted one argument
-more there than on macOS, agnos and cx, and an empty blob's `argv(0)` answered the blob).
+**A set-id program on Linux** (a setuid or setgid file, or one with file capabilities) gets `/dev/null` on each of the fds 0,
+1 and 2 that is closed when it starts, as glibc does it (6.7.22). Without that its first open would get fd 2, and its
+diagnostics would go into that file with its rights. When `/dev/null` cannot be opened, it exits with 127. An ordinary start
+does nothing of the kind, and macOS gets no such check.
 
-### Example: Directory Listing and File I/O
+**On an Intel Mac the stack is not aligned at the start.** macOS starts a program with a stack pointer that is a multiple of
+16 for some lengths of name, arguments and environment, and not for others. The compiler's start-up code aligns it. In
+assembly of your own read the arguments through R15, which holds the original value and is reserved for it, and not through
+RSP. A test of the alignment has to try several lengths: one name proves nothing.
+
+## Raw System Call Numbers
+
+⛔ **A raw system call number looks portable and is not**, and the build may not tell you. Every target gives other meanings
+to the same number. The compiler takes x86_64 Linux's numbers and translates the ones that it knows for the target. On
+aarch64 Linux a number that it does not know goes through as it is, and is another, valid call there: x86_64's 294
+(`inotify_init1`) runs `kexec_file_load`.
+
+The rules, in order:
+
+1. **Use the wrapper, or spell the `SYS_*` name** of `lib/syscalls.cyr`. Each target's file defines the name as the right
+   number, and the wrapper (`sys_ftruncate`, `sys_sendmsg`, `sys_nanosleep`, ..) also has an answer where the call does not
+   exist. For six of x86_64's numbers it is the only way, because aarch64 uses them for calls of its own: 24 (`sched_yield`),
+   53 (`socketpair`), 52 (`getpeername`), 21 (`access`), 90 (`chmod`) and 17 (`pread64`).
+2. **If you must write a number, write the x86_64 one.** On aarch64 one that is not translated is reported, *raw syscall 294
+   is x86_64 `inotify_init1`; on ELF-aarch64 that number is `kexec_file_load`. Use SYS_INOTIFY_INIT1 ..*, if the library has
+   a name for it. ⚠ A number with no name there is not reported.
+3. **Never write aarch64's own number**, not under `#ifdef CYRIUS_ARCH_AARCH64` either. The translation sees a number, not
+   where it came from: a native 9 becomes 222 (mmap). A number in a variable is translated in the same way. The compiler
+   warns for a literal and for a constant that is declared in such a region: *raw syscall 9 inside a native-aarch64 region is
+   renumbered → 222 (mmap); write 1009 for native lgetxattr*. **Numbers from 1000 are cyrius's own**,
+   `1000 + the native number`, for the calls that have no other spelling.
+4. **`dup2(fd, fd)` differs on aarch64.** The kernel there has only `dup3`, which refuses two equal fds with -22. `sys_dup2`
+   answers as dup2 does on every Linux and macOS; a raw 33 does not. On Windows `sys_dup2` answers -38.
+5. **The number is half of it: the struct that the call fills differs too**, in the width of its fields and in where they
+   stand. Read a field through the target's own offsets (`STAT_*`, `STATFS_*`), and through an accessor where there is one:
+   `statfs_bsize(buf)` and `statfs_frsize(buf)`, for macOS's block size is 32 bits wide.
+6. **On macOS a number that is not translated fails**: the process ends with SIGSYS, or the call answers -78 where SIGSYS is
+   ignored. The compiler warns: *syscall N not routed by the Mach-O .. translation*. Some numbers need their full list of
+   arguments: 228 (the clock) two, 1700 (pthread_create) four. Portable code calls `clock_now_ns()`,
+   `sys_clock_monotonic_ns()`, `sleep_ms()`, `thread_create()` and `sys_fork()`. The macOS wrappers keep Linux's contract
+   where they can: `sys_clock_gettime` takes Linux's clock ids, and `sys_mknodat(AT_FDCWD, path, S_IFIFO | mode, 0)` makes a
+   FIFO and nothing else.
+7. **Make an fd non-blocking with `fd_set_nonblocking(fd)`** and undo it with `fd_restore_flags(fd, saved)`; for any other
+   fcntl use `sys_fcntl(fd, cmd, arg)`. Linux's bit for it, 2048, is another flag on macOS: the call says yes, and the fd
+   still blocks. Send a whole buffer with `sock_send_all(fd, buf, len)`: a plain send may take less.
+8. **On riscv64 a number says which table it is from.** Under 1000 it is x86_64's, and is translated; `1000 + N` is riscv64's
+   own N. One that has no translation answers -38, and a literal is reported with what to write. The `SYS_*` of the riscv64
+   file are `1000 + the kernel's`, except `SYS_RENAMEAT`, `SYS_POLL` and `SYS_EPOLL_WAIT`, which keep x86_64's number, for
+   the kernel has another call in their place. ⚠ **Where the kernel reads the number, take the 1000 off.** A seccomp filter
+   compares the kernel's own number, so a filter on `SYS_IOCTL` would match nothing there, and allow what it was to refuse:
+
+   ```
+   var nr = SYS_IOCTL;
+   #ifdef CYRIUS_ARCH_RISCV64
+   nr = SYS_IOCTL - 1000;
+   #endif
+   ```
+
+   The structs are the generic kernel's: `STAT_*` and `epoll_event` as on aarch64, the `O_*` flags as on x86_64 (aarch64's
+   `O_DIRECTORY` is `O_DIRECT` here), and `struct sigaction` has no restorer, so its mask stands at +16.
+
+⚠ **Do not define a `SYS_*` name yourself.** The last definition wins, so your number replaces the library's on every target,
+also for the library's own calls. The compiler warns: *duplicate symbol 'SYS_READ' redefined with conflicting value*, with a
+note on what it means.
+
+A `syscall` takes at most six arguments after the number. A wrapper for a call that the system does not have answers *no such
+call* in that system's own number: -78 on macOS, -38 everywhere else.
+
+## Choosing a Target
+
+A program is built for this machine unless you name another target: `cyrius build --riscv64 src/main.cyr build/myapp`.
+
+**One target for a run.** `--win`, `--agnos`, `--aarch64`, `--riscv64` and `--target=<v>` (`js`, `cx` or a bare-metal triple)
+name one each. Two of them are refused before anything is compiled:
+`error: --win and --aarch64 select two emit targets; pass one`. Two pairs that agree are taken: `--aarch64` with
+`--target=aarch64-bare-metal-elf`, and `--riscv64` with either riscv64 bare-metal target.
+
+**A verb compiles for the target that you name, and runs there, or says why not.** `package` is the one exception:
+
+| verb | with a target |
+|---|---|
+| `build` | makes its output, for every target |
+| `check` | gives the verdict of the target's own compiler: `cycc_cx`'s for `--target=cx`, the TypeScript front end's for `--target=js` |
+| `run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit` | runs what it builds: `--aarch64` and `--riscv64` under qemu, `--win` through the system's wine entry, `--target=cx` in `cxvm`. Arguments, stdin, the exit code, the deadline and the report are the verb's own. cyrius has nothing that runs `--target=js`, `--agnos` or a bare-metal image, so there the verb is refused, with the `cyrius build` line that makes one |
+| `capacity`, `distlib`, `publish`, `deps` | works for the target; `--target=js` compiles no cyrius and is refused |
+| `soak`, `audit --internal` | is about this host: only a selector that names the host itself |
+| `package` | takes `--aarch64`, `--riscv64`, `--win`, `--agnos` and a bare-metal `--target`, and builds for that target; it reads neither `--target=cx` nor `--target=js`, and builds for this host |
+| every other verb | takes no target: `unknown option` |
+
+```text
+error: run: cyrius has nothing that runs what --target=js builds. To build it: cyrius build --target=js <file.ts> <out.js>
+error: soak runs the compiler it builds, on this host, and --target=cx builds one for another target: run soak without it
+error: run: prog.cyx is cx bytecode, and --aarch64 names another target: run it without that
+error: fuzz: --poison has no redzones in a cx program (lib/poison.cyr): run fuzz without it, or for this host
+```
+
+A name that is no target stops the command, lists the ones there are, and names the option that you probably meant:
+
+```text
+error: cyrius build: unknown --target 'aarch64'
+  for that target pass --aarch64
+  the targets are --aarch64, --riscv64, --win, --agnos, --target=cx, --target=js, --target=x86_64-bare-metal-elf, --target=aarch64-bare-metal-elf, --target=riscv64-bare-metal-elf and --target=riscv64-bare-metal-bin
+```
+
+**`--target=cx`** needs `cycc_cx` and `cxvm`. A release has both beside the CLI, and a cyrius checkout builds them on first
+use. The bytecode is compiled from what `cyrius build` compiles for this host: the manifest's defines, modules, `[embed]` and
+dependencies. cx cannot compile some modules of the library (`tls`, `sigil`, `sandhi`, `ws_server`, `yantra`, `ganita`): a
+project whose `[deps] stdlib` names one builds for cx with `--no-deps`, and its source includes what it uses.
+
+### Which compiler writes which format
+
+A compiler takes one output format from its environment. A format that it cannot write, and two at once, are refused before
+the compile: exit code 1, no output, one line that names the variable. `=0` names nothing, but for `CYRIUS_TARGET_WIN=0`,
+which makes `cycc.exe` write an ELF.
+
+| Compiler | Writes | With this in the environment |
+|---|---|---|
+| `cycc` on x86_64 Linux | an x86_64 Linux ELF | — |
+| | a PE; a UEFI image | `CYRIUS_TARGET_WIN=1`; `CYRIUS_TARGET_EFI=1` |
+| | an x86_64 Mach-O | `CYRIUS_MACHO=1` |
+| | an agnos ELF; FAE | `CYRIUS_TARGET_AGNOS=1`; and `CYRIUS_FAE=1` too |
+| `cycc.exe` | what `cycc` writes, byte for byte | the same, with a PE as the default |
+| `cycc_aarch64` | an aarch64 Linux ELF; an arm64 Mach-O | —; `CYRIUS_MACHO_ARM=1` |
+| `cycc` on aarch64 Linux, on riscv64 Linux, on a Mac; `cycc_riscv64`; `cycc_cx` | its own format alone | — |
+
+```text
+error: CYRIUS_TARGET_WIN=1 and CYRIUS_MACHO=1 select two emit targets; set one
+error: CYRIUS_TARGET_WIN=1 requires the x86_64 backend. Use ./build/cycc, not ./build/cycc_aarch64.
+error: CYRIUS_MACHO_ARM=1 requires the aarch64 backend; this compiler writes riscv64 ELF only. Use cycc_aarch64.
+error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two emit targets (PIE names an ELF output; a PE has no position-independent mode); set one
+```
+
+⚠ `cyrius build` hands the compiler the shell's environment. A variable of these that is exported for one build stops the
+next one: set it for the one command. `--win`, `--agnos` and a bare-metal target beat a format that the shell names.
+
+### Conditional Compilation
+
+The compiler defines one of `CYRIUS_TARGET_LINUX`, `CYRIUS_TARGET_WIN`, `CYRIUS_TARGET_MACOS`, `CYRIUS_TARGET_AGNOS` and
+`CYRIUS_TARGET_CX`: the system that the image is for, whichever host compiles it. A UEFI image gets `CYRIUS_TARGET_WIN` and
+`CYRIUS_TARGET_EFI`.
+
+```cyrius
+#ifdef CYRIUS_TARGET_WIN
+    var sep = "\\";
+#else
+    var sep = "/";
+#endif
+```
+
+You rarely need it: include `lib/io.cyr`, `lib/args.cyr`, `lib/process.cyr` and `lib/thread.cyr` as everywhere, and each
+takes the Windows file it needs (`lib/process_win.cyr`, `lib/fs_win.cyr`, ..) by itself.
+
+## Targeting Windows (PE)
+
+```sh
+cyrius build --win src/main.cyr build/myapp.exe
+```
+
+The output is a PE32+ program for Windows on x86_64. `--win` works on x86_64 Linux, and on Windows, where it is the default.
+The other CLIs refuse it by name: their compilers write no PE. In a script the compiler itself takes the target from its
+environment: `CYRIUS_TARGET_WIN=1 cycc < src/main.cyr > build/myapp.exe`.
+
+### Processes
+
+The verbs of `lib/process.cyr` work as on Linux: `run`, `run_capture`, `spawn`, `wait_pid`, `exec_vec`, `exec_capture`,
+`exec_capture_status`, `exec_env`, `exec_feed`, `exec_cmd`, and the `_str` forms. What is different:
+
+- **Each argument arrives as one argument, byte for byte.** Windows gives a program one command line, which the library
+  writes so that the child splits it back the same way. A `"` in the program's own name is refused, and so is a line over
+  32,767 characters.
+- ⚠ **`cmd.exe` splits its line in another way**, and `\"` is no escape to it. Hand it a line with `exec_cmd(line)`, or
+  arguments without a `"`.
+- **Look a bare name up first**: `path_which(name)` finds `<dir>\<name>.exe` in the absolute entries of `PATH`, never a
+  `.bat` or a `.cmd`. A bare name in an exec verb is searched for in the program's own directory and the current one before
+  `PATH`.
+
+⛔ **A fork path is not dead code on Windows.** `sys_fork`, `sys_execve` and `sys_waitpid` compile and answer -38. A program
+that does not test for it takes `pid = -38` for a child, waits for nothing, and reads a status that nobody wrote, which may
+look like success. Write an `#ifdef CYRIUS_TARGET_WIN` arm that uses the verbs above.
+
+### Threads
+
+`thread_create(fp, arg)`, `thread_join(h)`, `thread_create_detached(fp, arg)`, `gettid()`, the mutexes (`mutex_new`,
+`mutex_lock`, `mutex_trylock`, `mutex_timedlock(m, deadline_ns)`, `mutex_unlock`) and the channels (`chan_new`, `chan_send`,
+`chan_recv`, `chan_try_send`, `chan_try_recv`, `chan_close`, `chan_free`) have the same contract as on Linux.
+
+- `thread_join` answers 0 once the thread has ended, and -1 for a handle that cannot be waited on: then the thread may still
+  run.
+- ⚠ Ask `thread_is_done(h)` before the join. The join closes the handle.
+- `chan_free(ch)` releases a channel that no thread uses any more: join its threads first. `alloc_reset()` does not release
+  one.
+
+### Files
+
+A path is UTF-8 with `/` or `\`, and is handed to Windows as UTF-16, also over 260 characters. One that Windows cannot store
+answers -2 to a lookup and -84 to a create when it is not valid UTF-8, and -36 when it is over 32,767 units.
+
+**A failure is a negative errno, as on Linux.** The library reads Windows' last error and maps it: not found -2, access
+denied or a sharing violation -13, a bad handle -9, a name that exists -17, a bad parameter -22, a closed pipe -32, a full
+disk -28, another volume -18, a directory that is not empty -39, a loop of links -40. A code with no counterpart is -1. The
+end of a file, and a pipe whose writer closed, read 0.
+
+| Call that fails | Linux | Windows |
+|---|---|---|
+| `file_read`, `file_write`, `sys_close`, `xfsync`, `sys_ftruncate`, `xflock` of an fd that is not open, or negative | -9 | -9 |
+| the same with `h + 1` .. `h + 3` beside an open `h` | -9 | -9: a handle is a multiple of 4 |
+| `file_open`, `sys_unlink`, `sys_rmdir`, `sys_truncate`, `file_rename` of a path that is missing | -2 | -2 |
+| `xsymlink(t, l)` in a missing directory; an empty path or link target | -2 (macOS makes a link with an empty target) | -2 |
+| a NULL path | -14 | -14 |
+| `sys_mkdir` of a name that exists; `xsymlink(t, l)` over one | -17 | -17 |
+| `xsymlink` where Windows' policy forbids it (no Developer Mode, not elevated) | — | -1 |
+| `sys_rmdir` of a directory that is not empty | -39 (-66 macOS) | -39 |
+| `sys_unlink` of a directory | -21 (-1 macOS) | -21 |
+| `sys_unlink` of a link to a directory, a junction too | 0, and the directory stays | 0, and the directory stays |
+| `sys_truncate` of a directory; an open of one for writing | -21 | -21 |
+| `file_rename` of a directory onto a file; of a file onto a directory | -20; -21 | -20; -21 |
+| `file_rename` to another volume | -18 | -18 |
+| `file_rename` of a directory onto a directory | 0 when it is empty, else -39 | -13 |
+| a path through a loop of links | -40 (-62 macOS) | -40 |
+| `xlseek(fd, -1, SEEK_SET)` | -22 | -22 |
+| `xlseek` of a pipe or a console | -29 | -29 |
+| `sys_ftruncate` of a pipe, `NUL` or a read-only fd | -22 (macOS: 0 for `/dev/null`) | -22, and of an `O_APPEND` fd too |
+| `xfsync` of an `O_RDONLY` fd | 0 | -13 |
+| `file_open(dir, O_RDONLY, 0)` | an fd | -13: add `O_DIRECTORY` |
+| `sys_access(path, mode)` | the permission | whether it exists, whatever the mode |
+
+**An open's flags** mean what they mean on Linux: `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`, `O_NOFOLLOW`, `O_DIRECTORY`.
+
+- `O_CREAT|O_EXCL` on a name that exists is -17, a link that leads nowhere included, and its target is never made.
+- `O_NOFOLLOW` on a link or a junction is -40 (macOS -62), and its target is neither opened nor cut. A raw `syscall(2, ..)`
+  gives the link's own handle instead.
+- `O_DIRECTORY` on a file is -20. A directory with write access, `O_CREAT` or `O_TRUNC` is -21.
+- Two small differences: a handle from `O_RDONLY|O_TRUNC` may also be written, and `O_TRUNC|O_APPEND` without `O_CREAT`
+  writes at the file's position and not at its end.
+
+**An open file may be renamed, replaced and unlinked**, by another process too, as on Linux: the descriptor keeps the bytes
+that it opened. A rename onto a file that is open needs Windows 10 1709 and NTFS; elsewhere, or when another program holds
+the file without sharing it, it is -13.
+
+**`xfsync(fd)`** flushes to the disk, and so does `file_write_atomic` before its rename. When the flush fails,
+`file_write_atomic` and `file_replace_atomic` keep the old file and return the error; a file system that has no flush does
+not stop them.
+
+**The standard streams.** `sys_close(2)` closes the stream, and a later write to fd 2 is -9. A seek on fd 0, 1 or 2 reaches a
+redirected file. `xlseek(0, 0, SEEK_CUR) < 0` tells a pipe from a file on every target.
+
+**Directories.** `dir_list(path)`, `is_dir(path)` and `dir_walk(path, results)` of `lib/fs.cyr` work as on Linux. A listing
+that fails in the middle is an error and not a short list: `dir_list_checked(path, entries)` returns it, and
+`dir_walk_checked` names a directory that it could not open.
 
 ```cyrius
 include "lib/string.cyr"
-include "lib/io.cyr"
-include "lib/vec.cyr"
 include "lib/str.cyr"
+include "lib/vec.cyr"
+include "lib/io.cyr"
+include "lib/fs.cyr"
 
 fn main() {
-    var entries = dir_list(str_from("tests/tcyr"));
-
-    var i = 0;
-    while (i < vec_len(entries)) {
+    var dir = str_from("tests");
+    var entries = dir_list(dir);
+    for (var i = 0; i < vec_len(entries); i += 1) {
         var name: Str = vec_get(entries, i);
-        var is_directory = is_dir(name);
-
-        if (is_directory == 1) {
-            print_str("DIR:  ");
-        } else {
-            print_str("FILE: ");
-        }
-        println(str_data(name));
-
-        i = i + 1;
+        var path: Str = path_join(dir, name);
+        if (is_dir(path) == 1) { print("DIR:  ", 6); } else { print("FILE: ", 6); }
+        println_str(name);
     }
-
     return 0;
 }
-
-fn print_str(s) {
-    syscall(1, 1, s, strlen(s));
-}
 ```
 
-On Windows PE, `dir_list("tests\\tcyr")` internally converts the path to
-UTF-16LE, calls `FindFirstFileW` and `FindNextFileW`, and returns UTF-8 Str
-entries. On Linux, it calls `getdents64`. The consumer code is identical.
+### Sockets
 
-On Linux and macOS the listers open the path with `O_DIRECTORY` (6.7.11), so a path that is not
-a directory fails at the open: `dir_list_checked` returns -20 (`-ENOTDIR`) for a regular file or a
-FIFO and -2 for a dangling link, `dir_list_into` returns -1, and `dir_list` an empty vec. Before
-6.7.11 they opened with `O_RDONLY` alone, and a FIFO at the path blocked the call in `open(2)`
-until a writer came — for good, in a server. A regular file read -20 on Linux and -22 on macOS.
+`lib/net.cyr` works as on Linux, over Winsock: `tcp_socket`, `udp_socket`, bind, connect, listen, accept, send, receive, the
+socket options and the non-blocking forms. A failure is `-WSAGetLastError`, and a call that would block is -11. The raw
+`sys_*` socket calls answer -38: use the verbs of `lib/net.cyr`.
 
-## Targeting AGNOS (ring-3 userspace) (v6.0.48)
+### Linux's system files
 
-AGNOS is a ring-3 operating system kernel designed for secure, minimal userspace
-execution. Cyrius cross-compiles to AGNOS from an x86_64 Linux host,
-producing x86_64 ELF64 binaries that run as agnos ring-3 processes. Unlike hosted targets
-(Linux, macOS, Windows), agnos uses a distinct syscall ABI, explicit-length path arguments
-(no NUL-termination), and agnos-native open flags; the `#ifdef CYRIUS_TARGET_AGNOS`
-preprocessor guard exposes port-specific code paths in `lib/`.
+Windows has no `/etc/passwd`, `/proc` or `/dev`, and a path that begins with `/` starts at the current drive, where any local
+user may make a `C:\etc`. So the library never opens such a path on Windows: `pwd_getpwnam`, `grp_getgrnam` and
+`shadow_getspnam` answer as for a missing file (`PwdLoadFailed`, ..), and so do the queries of the folded libraries. The
+CLI's verbs that need a POSIX shell, `cyrius audit --internal` and `cyrius repl`, say `error: tool not found: /bin/sh`. Keep
+to the same rule in your own code.
 
-### Building for AGNOS
+### Importing from a DLL: `#pe_import`
+
+`#pe_import("<dll>", "<name>")` puts a name into the program's import table. Windows loads the DLL before the first line
+runs:
+
+```cyrius
+#pe_import("user32.dll", "CharUpperA")
+#pe_import("ws2_32.dll", "htons")
+```
+
+- The DLL's name is read as Windows reads it: case does not matter, and one with no `.` gets `.dll`. A name imported twice
+  from one DLL is one import.
+- Refused by name: one name from two DLLs, one that the compiler itself imports from another DLL included; an empty name;
+  more than 59 DLLs; and any `#pe_import` in a UEFI image, which imports nothing.
+- On every other target the line does nothing. Its `;` is optional.
+
+An import gives the program nothing to call by name. Reach the function through its slot in the import table, or with
+`GetProcAddress` (`syscall(0xF014, hmod, name)`, after `syscall(0xF013, 0)` for the module), and call it with `callptr`.
+`tests/tcyr/crossos/pe_import_dll_honoured.tcyr` shows both.
+
+**COM.** `callptr(load64(load64(obj) + slot * 8), obj, ..)` calls a method through its table, with Windows' own calling
+convention. There is no more support for COM than that: no type libraries, no `IDispatch`.
+
+### System calls on Windows
+
+Windows has no system calls to write by number. The compiler turns a `syscall` with one of Linux's numbers that it knows into
+a call of a Windows function: 0 read, 1 write, 2 open, 3 close, 8 seek, 9 mmap, 11 munmap, 35 nanosleep, 60 exit, 74 and 75
+flush, 83 mkdir, 87 unlink, 228 the clock (it returns milliseconds). Numbers from 0xF000 are the library's own, for the other
+Windows functions that it uses. Every other number answers -38. A number in a variable is looked up at run time in the same
+way; the compiler warns where no call with that many arguments exists.
+
+Every `sys_*` wrapper that Linux and macOS have exists on Windows too, so a program that names one compiles. One that Windows
+has no call for answers -38 and writes nothing, never 0. `sys_umask` answers 0. `sys_readlink` alone is not defined: use
+`xreadlink`.
+
+⚠ When you set a compiler variable in `cmd.exe`, write `set CYRIUS_STATS=1&& cycc.exe ..` with **no space before the `&&`**.
+A space becomes part of the value, and the variable is not recognised.
+
+### The Windows ABI and UEFI
+
+A program follows the Microsoft x64 convention: arguments in RCX, RDX, R8, R9 and then on the stack, 32 bytes of shadow space
+above them, a result in RAX (two in RDX:RAX), RBX, RBP, RSI, RDI and R12 to R15 kept. RSP is a multiple of 16 **at the
+`call`**, so the callee starts with RSP + 8.
+
+**A UEFI image** (`CYRIUS_TARGET_EFI=1`) follows it too, with rules of its own:
+
+- `syscall(60, status)` returns to the firmware with that status, from any depth. The registers that the firmware keeps
+  values in are given back to it, also when an assembly block returns by itself.
+- **R13 belongs to the exit path**: assembly that changes it breaks the exit. A block that returns to the firmware with its
+  own `ret` undoes its own frame and the 8 bytes of the start-up code; `programs/efi_probe.cyr` shows it.
+- **It imports nothing**, so every call that Windows' DLLs would serve is refused at its place, the first one by name:
+
+```text
+error:<source>:2:9: ProcessPrng (bcryptprimitives.dll): UEFI resolves no DLL imports; this call has no EFI route (CYRIUS_TARGET_EFI=1)
+    var r = syscall(0xF01A, &b, 16);
+            ^
+  note: every syscall the PE backend reroutes to a DLL is refused in a UEFI image; this is the first this compile met
+```
+
+Use the firmware's own services instead, through the system table that `efi_main` gets.
+
+## Targeting AGNOS (ring-3 userspace)
+
+AGNOS is an operating system written in Cyrius. `--agnos` builds a program for it on x86_64 Linux:
 
 ```sh
-# Cross-compile to agnos (from an x86_64 Linux host)
 cyrius build --agnos src/main.cyr build/myapp
-
-# Equivalent: set the environment variable directly
-CYRIUS_TARGET_AGNOS=1 cycc < ...
+CYRIUS_TARGET_AGNOS=1 cycc < src/main.cyr > build/myapp     # the compiler alone
 ```
 
-The Windows and macOS CLIs **refuse** `--agnos` and every bare-metal target
-(`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's `-elf` and
-`-bin`) by name, rc 1, before anything compiles: their compilers emit PE or Mach-O only. The
-aarch64 Linux CLI refuses `--agnos`, `--target=x86_64-bare-metal-elf` (6.7.12) and the two
-riscv64 ones (6.8.4) the same way: its compiler emits aarch64 only (since 6.7.21's a43 it refuses `CYRIUS_TARGET_AGNOS=1` itself: *Cross-Building for Windows*)
-— through 6.7.11 it wrote a plain aarch64 binary (or an aarch64 image under an x86_64 kernel line)
-at rc 0 — while `--target=aarch64-bare-metal-elf` stays allowed
-there. Build agnos and x86_64 kernel images on an x86_64 Linux host. On the aarch64 Linux CLI
-`--target=aarch64-bare-metal-elf` and `--aarch64` run the host's own cycc, which emits aarch64 and
-honours `CYRIUS_KERNEL` (6.7.13): `--aarch64` is a no-op there, and the bare-metal target writes the
-aarch64 kernel image. Through 6.7.12 both looked for `cycc_aarch64` — the x86_64-hosted cross
-compiler, which no aarch64 host can run — and failed with `compiler not found`.
+The output is an x86_64 ELF. Its system calls are not Linux's: other numbers, and a length beside each path. The CLIs on
+Windows, macOS, aarch64 and riscv64 Linux refuse `--agnos` by name, because their compilers do not write it. They refuse the
+bare-metal targets in the same way, but for `--target=aarch64-bare-metal-elf` on aarch64 Linux and riscv64's two on riscv64
+Linux:
 
-The riscv64 Linux CLI refuses `--agnos`, `--win`, `--aarch64` and the x86_64 and aarch64 bare-metal targets the same
-way (6.8.2): its compiler emits riscv64 only, and `--riscv64` is a no-op there. It builds both riscv64 kernel images
-(6.8.4). `--riscv64` runs `cycc_riscv64`, a program for x86_64 Linux, so the Windows, macOS and aarch64 Linux CLIs
-refuse it, and those two images with it.
-
-```
+```text
 error: --agnos is not available from the Windows CLI: cycc.exe emits PE only (build agnos / bare-metal images on Linux)
-error: --agnos is not available from the macOS CLI: cycc emits Mach-O only (build agnos / bare-metal images on Linux)
 error: --agnos is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build agnos / x86_64 bare-metal images on x86_64 Linux)
-error: --target=riscv64-bare-metal-elf is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 bare-metal images on x86_64 or riscv64 Linux)
-error: --aarch64 is not available from the riscv64 Linux CLI: its cycc emits riscv64 only (build aarch64 programs on x86_64 or aarch64 Linux)
-error: --riscv64 is not available from the aarch64 Linux CLI: its cycc emits aarch64 only (build riscv64 programs on x86_64 or riscv64 Linux)
 ```
 
-⚠ Before 6.7.11 they accepted the flag, built the host format, printed `OK` and exited 0
-(a bare-metal build also printed a `kernel: entry …` line for an ELF that was never written).
+<a id="fae-agnoss-own-program-format-686"></a>
 
-The macOS compilers run directly read `CYRIUS_KERNEL` and `CYRIUS_KERNEL_BASE` (the x86_64 one
-`CYRIUS_ELF64_KERNEL` too) as their cross twins `CYRIUS_MACHO=1 cycc` and `CYRIUS_MACHO_ARM=1
-cycc_aarch64` read them (6.7.21, a40), so `CYRIUS_KERNEL=1` gets the answer a `kernel;` source gets:
-rc 1, no output, ``error: `kernel;` is not supported for x86_64 Mach-O output (no emitter for it on
-this target: …)`` (`arm64 Mach-O` on Apple Silicon) — or, first, the kernel-mode refusal of a
-`#host_only` include or of `CYRIUS_BOUNDS=1`, as on the twin. On an Intel Mac the line follows, as
-on the twin, the warning an x86 kernel build prints for each initializer it runs after the program
-(*Kernel builds*); a `kernel;` source's refusal there came without them through 6.7.20. Through
-6.7.20 both ignored `CYRIUS_KERNEL` and wrote the plain userland Mach-O, rc 0. `CYRIUS_KERNEL_BASE`
-and `CYRIUS_ELF64_KERNEL` act only in kernel mode: alone, they leave the Mach-O as it was.
+### FAE, AGNOS's own program format
 
-The `--agnos` flag sets the `CYRIUS_TARGET_AGNOS` predefine, which gates the
-compiler's emit codegen: the program-exit epilogue emits `syscall(0)` (agnos `exit`,
-code in `rdi`), not Linux `syscall(60)`. The binary is a valid x86_64 ELF64 at entry
-`≥ 0x200000` (agnos user-range floor).
-
-**The cx compiler on agnos.** `CYRIUS_TARGET_AGNOS=1 cycc < src/main_cx.cyr` builds `cycc_cx` as an
-agnos program — the knob is a prefix on that ONE command, for the host `cycc`; it is not an export.
-The built `cycc_cx` reads its own environment, and since 6.7.21 (a44) refuses `CYRIUS_TARGET_AGNOS=1`
-there as every cx build refuses a knob naming a format it cannot write (*Cross-Building for
-Windows*): a shell that exported the knob for the build and then runs the agnos `cycc_cx` gets the
-line, exit 1 — unset it. It reads `--version`, `--syntax-only`, `--strict` (6.7.19) and `--pie`
-(6.7.21), and its environment (every `CYRIUS_*` knob; the first 256 entries, as `getenv` there), off
-the init stack agnos builds at exec (agnos has no `/proc`); maps its 246 MiB arena and the
-preprocessor's 24 MiB source buffer with agnos `mmap` (#27) — a buffer that cannot be mapped is
-named (`error: cannot map the preprocessor's 24 MiB source buffer`, exit 1, on every target); opens
-each include with agnos `open` (#7: the name and its length); and checks the working directory's
-`cyrius.cyml` pin against its own version as every host's compiler does (6.7.12's D5: a warning, a
-failure under `CYRIUS_STRICT_PIN=1`, silent under `CYRIUS_NO_WARN_PIN_DRIFT=1`). Before 6.7.16 it
-opened `/proc/self/cmdline` with Linux `openat`'s argument shape, so `cycc_cx --version` compiled
-stdin and `--syntax-only` was ignored; it read no environment, so every knob was dead (and a refusal
-naming one — `async fn requires CYRIUS_ASYNC=1` — unactionable); it opened includes with the
-`openat` shape too, so none was found; it mapped the preprocessor's buffer with Linux `mmap` (#9 —
-agnos `mkdir`), so every compile died; and it had no pin-drift check, so a drifted pin built
-silently whatever the two pin knobs said. It runs whole under the fake kernel of
-`tests/gates/platform/agnos_peer_fake_kernel.sh` axis 14. See CHANGELOG [6.7.16].
-
-### FAE, AGNOS's own program format (6.8.6)
-
-`--fae` writes the program as **FAE** (Formatted AGNOS Executable) and not as an ELF: a one-page head with the
+`--fae` writes the program as **FAE** (Formatted AGNOS Executable, 6.8.6) and not as an ELF: a one-page head with the
 project's name, its version and a hash of each part, then the code, the data, and **DUST**, the debug information. The
 agnos kernel checks the hashes before it runs the program, and DUST names the functions that led to a crash.
 
@@ -12758,184 +11954,21 @@ DUST adds about 40 bytes for each function, its name included, and is never load
 The same source gives the same file on every machine: it holds no time, no host's name and no path of the machine. The
 format, and how to look up an address and walk a stack with DUST, is in [fae-format.md](../fae-format.md).
 
-### AGNOS Syscall ABI
+### Writing a portable program
 
-agnos defines an append-only syscall surface: **#0–#104 and #106–#116**
-(`lib/syscalls_x86_64_agnos.cyr`; #105 was withdrawn and is never re-added). Beyond the
-GPU-compute band #82–#91 it carries `gpu_shader_op` (#92), `gpu_modeset_op` (#93),
-`gpu_recover_op` (#94), `uptime_us` (#95), **`fork` (#96, minted at v6.5.37 / agnos 1.56.55 —
-its arm is in the ring-3 entry stub)**, the local-IPC **channel band** `chan_op` (#97, v6.5.8),
-and on up to `sched_yield_to` (#108, agnos 1.57.9), then `sock_send_dl` (#109), `console_mode` (#110) and
-`fd_kind` (#111) (agnos 1.57.13; peers since v6.7.11), `chdir` (#112), `getcwd` (#113),
-`power_source` (#114) and `fsync` (#115) (agnos 1.57.18; peers since v6.7.22), and `boot_kernel`
-(#116) (agnos 1.57.20; peer since v6.7.23). ⚠ A number
-is minted only once its kernel arm exists — on agnos an unknown number falls *through* the
-dispatch chain and the caller reads the fall-through value as data, so a
-minted-but-unimplemented constant is strictly worse than an absent one. The register
-convention is x86_64 SysV (rax=number, rdi/rsi/rdx/r10=args 1–4, rax returns
-result ≥0 on success, -1 on error). Key differences from Linux:
-
-```
-# agnos syscall numbers — append-only, #0–#104 + #106–#116 (lib/syscalls_x86_64_agnos.cyr)
-SYS_EXIT = 0       (not Linux 60)
-SYS_WRITE = 1
-SYS_READ = 5
-SYS_OPEN = 7
-SYS_SPAWN = 3      (legacy: spawn an in-memory ELF ≤ 16 KB; from disk use #43 spawn_path)
-SYS_WAITPID = 4    (NON-blocking poll: a WAIT STATUS, -2 while the child lives, -1 not ours;
-                    0x100|pid blocks (WAIT_BLOCK, 1.57.7) — decode with WIFEXITED/WEXITSTATUS/…)
-SYS_MMAP = 27      (anonymous, 2 MB-granular, no hint support)
-SYS_FORK = 96      (fork: the child's pid / 0 in the child / -1; NO execve — start a program with #43)
-```
-
-**Explicit lengths, no NUL assumption**: every path argument carries its length.
-`sys_open(name, namelen, flags)` — length is required, not derived from NUL.
-
-**The working directory** (agnos 1.57.18; peers since v6.7.22): `sys_chdir(path)` takes the
-NUL-terminated path every target's does (the wrapper counts its length), answering 0, the kernel's -1
-for a name that is no directory, or -14 for a NULL path. `sys_getcwd(buf, size)` answers the path's
-length **without** its NUL, where Linux's getcwd(2) counts it, or -1 when it does not fit. On a kernel
-before 1.57.18 both answer -38, as `sys_chdir` always did through 6.7.21; `sys_fchdir` still does.
-
-**Waiting for readiness** (agnos 1.57.17 / 1.57.18; peers since v6.7.22):
-`sys_epoll_wait(epfd, events, max, timeout)` takes Linux's four arguments and waits in the kernel
-(through 6.7.21 the agnos wrapper took three and only polled; a kernel before 1.57.18 is still polled,
-asleep in between). A watch is made with `sys_epoll_set(epfd, target, events)`: `target` is a signalfd,
-timerfd or channel fd, a pipe end (agnos 1.58.0), `EP_TCP | id` for a TCP conn or listener — a kernel id,
-not the tagged fd `tcp_socket` gives — or `EP_KEYS` for the keyboard (6.8.1; agnos 1.58.0); 0 events
-deletes it. Three things differ from Linux: a record's `data` is the target, not a value of the caller's;
-`sys_epoll_ctl`'s op 2 clears every watch; and a kernel before 1.57.20 never frees an instance's watch
-list, so keep one instance per process and make a new one after `sys_fork`.
-For one fd, `fd_wait_ready(fd, want_write, ms)` does all of that and takes the tagged fd: it works on
-agnos since v6.7.22 on sockets, channel ends, signalfds and timerfds, and from kernel 1.58.0 on pipe
-ends. It answers -9 for a file, the console and an older kernel's pipe (their reads block), and -38 on a
-kernel before 1.57.18. `net_connect_nb` and `ws_recv_frame_timeout` wait through the same call, so both
-keep their bound there.
-
-The console's fd cannot be watched, because its line is put together by the read that asks for it. Watch
-`EP_KEYS` instead: `EPOLLIN` says a scancode is waiting. A game then calls `sys_kbscan`; a program that
-wants whole lines beside its other events calls the non-blocking read and gets -2 or -3 until the line is
-complete:
-```
-sys_epoll_set(ep, EP_KEYS, EPOLLIN);            # -1 on a kernel before 1.58.0
-var n = sys_epoll_wait(ep, &recs, 8, 0 - 1);    # a record's target (load64 at +4) is EP_KEYS for a key
-var got = sys_read_nb(0, &line, 128);           # the line's length once Enter was pressed
-```
-
-**Installing a kernel** (agnos 1.57.20; peer since v6.7.23): `sys_boot_kernel(BKO_INSTALL, fd)` writes the
-kernel in the open regular file `fd` to the boot partition the running kernel was started from, reads it
-back, compares it, and answers 0 or the negative of a `BKE_*`. The next boot tries that kernel once, and it
-becomes the default only if it comes up; otherwise the boot after it is the previous kernel again.
-`sys_boot_kernel(BKO_STATE, 0)` answers a word of `BKS_*` bits: test a bit, never the whole word. It is
-negative only on a kernel before 1.57.20, and with `BKS_CAPABLE` clear the loader does no trials, so an
-install is `-BKE_LOADER`. The kernel confirms itself once the system has come up; there is no call for it.
-```
-var st = sys_boot_kernel(BKO_STATE, 0);
-if (st >= 0 && (st & BKS_CAPABLE) != 0) {
-    var r = sys_boot_kernel(BKO_INSTALL, fd);       # 0, or e.g. 0 - BKE_SPACE
-}
-```
-
-**agnos-native open flags** (`AO_*`, NOT Linux `O_*`):
-```
-AO_RDONLY = 0x0
-AO_WRONLY = 0x1
-AO_RDWR = 0x2
-AO_CREAT = 0x100
-AO_TRUNC = 0x200
-AO_APPEND = 0x400     (every write goes to the end of the file; agnos 1.58.0, ignored before it)
-AO_DIRECTORY = 0x800
-AO_NOFOLLOW = 0x1000  (refuse a final symlink)
-AO_EXCL = 0x2000      (with AO_CREAT: refuse a name that exists)
-AO_MODE = 0x4000      (bits 32..63 are a create's mode, 0..07777; agnos 1.57.18)
-```
-
-A create takes its mode through `sys_open_mode(name, namelen, flags, mode)` (6.7.22), or through
-`file_open(path, O_CREAT | …, mode)`, which dropped it on agnos through 6.7.21: a file created at 0600
-was 0644. agnos has no umask, so the mode is stored as given. ext2 and ZFS keep it; FAT and exFAT have
-none to keep, and a kernel before 1.57.18 ignores it (0644).
-
-An append takes `file_append_locked(path, buf, len)`, on every target: on agnos it opens `AO_APPEND` on a
-kernel that has it, so the threads of one program lose none of each other's records (6.8.1), and seeks to
-the end under the lock on an older one. A FAT or exFAT file does not seek on that older kernel and holds at
-most 4096 bytes from one open: an append there writes back what the file has first, and one that would pass
-the 4096 answers -27 and changes nothing. Such a file has no lock on that kernel either, so only one process
-may append to it at a time: the others' records are lost and no call says so. A raw `AO_APPEND` open on a
-kernel before 1.58.0 writes from the start of the file and answers the full count.
-
-**4-argument convention** (for `rename`, `link`): argument 4 rides in r10 (not on
-the stack), following the FASTCALL variant of the SysV ABI. The compiler handles
-this automatically for `syscall(SYS_RENAME, a1, a2, a3, a4)`.
-
-**Return values**: ≥ 0 = success, -1 = error. agnos does NOT return -errno; instead,
-syscalls either fail with -1 or succeed. The `is_err(ret)` function checks this:
-```
-fn is_err(ret) { return ret < 0; }
-```
-
-### Ported Libraries
-
-Cyrius provides agnos-specific peers for core libraries, selected via
-`#ifdef CYRIUS_TARGET_AGNOS` in the dispatch files:
-
-```
-lib/syscalls.cyr          → lib/syscalls_x86_64_agnos.cyr
-lib/alloc.cyr             → lib/alloc_agnos.cyr
-lib/args.cyr              → lib/args_agnos.cyr
-lib/process.cyr           → lib/process_agnos.cyr
-lib/io.cyr (getenv)       → delegates to lib/args_agnos.cyr::_agnos_getenv
-lib/io.cyr (env_block)    → copies the staged envp, through lib/args_agnos.cyr::_agnos_argv_base (6.8.7)
-```
-
-**`lib/syscalls_x86_64_agnos.cyr`**: the full agnos syscall surface (#0–#104 + #106–#116),
-with wrappers (`sys_write`, `sys_read`, `sys_open`, `sys_spawn`, `sys_waitpid`,
-`sys_mmap`, `sys_stat`, the socket/UDP/ICMP networking band, framebuffer/blit/keyboard,
-the GPU-compute band `sys_gpu_dispatch`..`sys_gpu_blit_bb` (#82–#91), the
-`sys_gpu_shader_op` / `sys_gpu_modeset_op` / `sys_gpu_recover_op` / `sys_uptime_us`
-tail (#92–#95), and the `sys_chan_*` channel band over #97) and the
-agnos `stat` / `getdents` record layouts. ⚠ The **agnos kernel dispatch**
-(`agnos/kernel/core/syscall.cyr`) is the single canonical source for every number and
-signature — `agnos-userland-abi.md` is a secondary reference, and where the two disagree
-the kernel wins.
-
-**`lib/alloc_agnos.cyr`**: bump allocator over agnos's `sys_mmap(27)` chunks
-(2 MB-granular, kernel-picked base, no hints). Successive mmaps are discontiguous;
-agnos reclaims all at process exit (no individual free). Mirrors the `alloc_*`
-API: `alloc_init`, `alloc(size)`, `alloc_reset`, `alloc_used`.
-
-**`lib/args_agnos.cyr`**: command-line argument + environment access via the
-agnos ring-3 init stack (ABI §4.6). The kernel stages `[rsp]=argc`, argv pointers,
-a NULL, envp, AT_NULL-only auxv. The cycc entry captures the init-rsp, so `argc()`,
-`argv(n)`, and `getenv(name)` read the cached rsp.
-
-**`lib/process_agnos.cyr`**: process spawn and wait (rewritten 6.6.8; agnos ≥ 1.57.6).
-agnos has fork (#96) but no execve, so a program is started from disk by the parent:
-`spawn_path` #43 with a real argv (`SPAWN_F_ARGV`, arguments may hold spaces) and a clean fd
-table (`SPAWN_F_CLEANFD`), waited for with WAIT_BLOCK (1.57.7), and captured through a pipe
-armed on the child's fd 1 by `exec_redirect` #62. The wrappers are `run`, `spawn`, `wait_pid`,
-`exec_vec`, `exec_capture` / `exec_capture_status`, `exec_env`, `exec_cmd` and `exec_feed` (6.7.22; agnos ≥ 1.57.9).
-argv[0] is an absolute path — there is no PATH search (but `exec_feed`'s) and no shell; `path_which(name)` (6.7.20) looks a bare name up on the
-staged `PATH`, a regular file being a hit (agnos has no `access(2)`). `lib/regression.cyr`'s spawn and capture
-verbs and `lib/async.cyr`'s `async_timeout` / `async_run_process` run real processes on agnos
-too (6.6.10).
-
-### Conditional Compilation Pattern
-
-Guard agnos-specific or agnos-incompatible code with the preprocessor:
+Use the modules that work everywhere, `lib/io.cyr`, `lib/alloc.cyr`, `lib/args.cyr`, `lib/process.cyr`, `lib/thread.cyr` and
+`lib/net.cyr`, and leave the rest to them. Where the difference shows, guard it:
 
 ```
 include "lib/syscalls.cyr"
-include "lib/args.cyr"
 
 fn main() {
     #ifdef CYRIUS_TARGET_AGNOS
-        # agnos: explicit-length paths, AO_* flags
-        var fd = sys_open("/tmp/file", 10, AO_CREAT | AO_WRONLY);
+        var fd = sys_open("/tmp/file", 9, AO_CREAT | AO_WRONLY);     # the path's length, and agnos's flags
     #else
-        # Linux/macOS: NUL-terminated, O_* flags
-        var fd = sys_open("/tmp/file", 0, O_CREAT | O_WRONLY);
+        var fd = sys_open("/tmp/file", O_CREAT | O_WRONLY, 420);     # the flags, and the mode (0644)
     #endif
-    
+
     if (is_err(fd)) { return 1; }
     sys_write(fd, "hello\n", 6);
     sys_close(fd);
@@ -12943,338 +11976,106 @@ fn main() {
 }
 ```
 
-Portable patterns to support all targets: use the dispatch files (`lib/syscalls.cyr`,
-`lib/alloc.cyr`, `lib/args.cyr`, `lib/process.cyr`), which handle the `#ifdef`
-branching internally. Avoid platform-specific syscall numbers, flags, or struct layouts.
+(`file_open` of `lib/io.cyr` is one line for both.)
 
-⛔ **A RAW SYSCALL NUMBER IS THE SINGLE MOST PORTABLE-LOOKING THING THAT IS NOT PORTABLE, and
-ELF-aarch64 will not tell you.** The aarch64 backend rewrites the x86_64 numbers it knows
-(`ESYSXLAT`; its rows are a table, `src/backend/common/syscall_rows.cyr`, in the order the chain
-runs them) and passes everything else through to the `svc` verbatim — by design,
-because a native aarch64 number must survive. So an unrecognised number is not an error, it is
-a *different, valid syscall*. Measured under `qemu-aarch64 -strace` before v6.6.5: raw 77
-(x86 `ftruncate`) ran **tee**, raw 46 (`sendmsg`) ran **ftruncate**, raw 44 (`sendto`) ran
-fstatfs, raw 35 (`nanosleep`) ran `unlinkat(0, NULL, 0)`, raw 87 (`unlink`) ran
-timerfd_gettime and raw 83 (`mkdir`) ran fdatasync. The build succeeded and printed nothing.
+### The system calls
 
-Since 6.6.18 a literal (compile-time-constant) syscall number is translated at compile time, by
-simulating the `ESYSXLAT` chain in its own order — so every ordering rule below still applies, and
-the site carries only the row bodies that would run; a number held in a variable calls one shared
-stub that runs the chain at run time. Neither changes WHICH syscall a number reaches.
-A generic `syscall()` with more than six arguments after the number is refused by name
-(PE's Winsock reroutes, which take more, are unaffected).
+agnos has the calls **#0 to #104 and #106 to #120**; #105 was withdrawn. `lib/syscalls_x86_64_agnos.cyr` has a name, a
+wrapper and a comment for each, with the kernel release that brought it. The kernel's own `kernel/core/syscall.cyr` decides
+where the two differ. Numbers are only added. An older kernel does not refuse a number that it does not know, so test for the
+kernel where the wrapper's comment names one.
 
-The rules, in order:
+```text
+SYS_EXIT = 0       (not Linux's 60)
+SYS_WRITE = 1
+SYS_SPAWN = 3      (an ELF in memory, at most 16 KB; from disk use #43, spawn_path)
+SYS_WAITPID = 4    (does not wait: a wait status, -2 while the child lives, -1 when it is not yours)
+SYS_READ = 5
+SYS_OPEN = 7
+SYS_MMAP = 27      (anonymous, in units of 2 MB)
+SYS_FORK = 96      (there is no execve: start a program with #43)
+```
 
-1. **Spell the `SYS_*` name from `lib/syscalls.cyr`.** Each peer defines it as the right
-   number for that target, and the wrapper (`sys_ftruncate`, `sys_sendmsg`, `sys_nanosleep`,
-   `sys_statfs`, …)
-   also carries the macOS/Windows/agnos arm where the call does not exist. This is the answer
-   for the six x86 numbers cyrius deliberately does NOT route, because aarch64's native
-   meaning for each is a call somebody uses: **24** (`sched_yield` on x86, **dup3** on
-   aarch64), **53** (`socketpair` / fchmodat), **52** (`getpeername` / fchmod), **21**
-   (`access` / epoll_ctl), **90** (`chmod` / capget) and **17** (`pread64` / getcwd).
-2. **If you must write a number, write the x86_64 one.** That is the supported convention —
-   cyrius's own `enum Sys` does it — and `ESYSXLAT` renumbers it. A number the chain routes is
-   silent; a number it does not is reported by name (`raw syscall 294 is x86_64
-   \`inotify_init1\`; on ELF-aarch64 that number is …`), *provided both Linux peers declare a
-   `SYS_*` for it*. An UNNAMED number gets no diagnostic at all — that is the gap v6.6.5
-   closed, and it is why rule 1 comes first.
-   Since v6.6.12 the report is **not** made for a call inside a region compiled only for
-   aarch64 — the taken side of `#ifdef CYRIUS_ARCH_AARCH64` / `#ifplat aarch64`, of
-   `#ifndef CYRIUS_ARCH_X86`, or the `#else` of their opposites — because a number there is
-   the native one by construction (`syscall(8, ..)` IS getxattr), whether spelled as a
-   literal or through an `enum` constant. That silences a wrong "use SYS_LSEEK"; it does not
-   make such a number safe — rule 3 still applies.
-3. **Never write the aarch64-native number under an `#ifdef CYRIUS_ARCH_AARCH64`.** It looks
-   like the careful thing to do and it is the fragile one: a compat row matches a NUMBER and
-   cannot tell your native number from the x86 number it is chasing, so a routing row added
-   later silently steals it. Since 6.7.12 a **raw literal** in such a region that a compat row
-   renumbers is warned at compile time — `raw syscall 9 inside a native-aarch64 region is
-   renumbered → 222 (mmap); write 1009 for native lgetxattr`, or `no 1000+N alias exists for
-   native …` when the private band (below) has no row for it. The number is still translated
-   (the user's decision, 2026-10-15: warn only — no program changes behaviour). The warning
-   judges a number spelled as one token:
-   - **an integer literal inside a region at the call — and the region carries through
-     `include`** (since 6.7.14, the user's decision, 2026-10-16). A per-arch file `include`d
-     from inside `#ifdef CYRIUS_ARCH_AARCH64` is under that guard, so its raw `syscall(9, …)`
-     is warned, naming the included file — the rule the 6.6.12 x86-name report above already
-     used. (Until 6.7.14 only a region opened in the call's own file counted, and such a file
-     ran mmap silently.) The stdlib's shared syscall files sit inside `lib/syscalls.cyr`'s
-     aarch64 region, so they spell their deliberate x86 numbers through `SYS_*` names (rule 2:
-     `SYS_POLL` 7, `SYS_EPOLL_WAIT` 232), never raw — a program that includes the stdlib
-     prints none of these warnings;
-   - **an `enum` constant or a top-level `const`** (bare, or `Enum.NAME`) **DECLARED inside a
-     region** (since 6.7.14): it is the author's native number, as much as a literal is —
-     `syscall constant NR_UMOUNT2 = 39, declared inside a native-aarch64 region, is renumbered
-     → 172 (getpid); write 1039 for native umount2`. A constant is judged where it is
-     DECLARED, not where it is used. **In a file outside `lib/` the region carries through
-     `include`** (since 6.7.15, the user's decision, 2026-10-18), as it does for a literal: an
-     `enum ArchNr { NR_UMOUNT2 = 39; }` at the top of your own `src/arch_aarch64.cyr`, included
-     from inside `#ifdef CYRIUS_ARCH_AARCH64`, is warned at each `syscall(NR_UMOUNT2, …)`. **In
-     a file under `lib/`** (an include name starting `lib/` or with a `/lib/` component — the
-     stdlib and a project's vendored deps) only a region opened in that file itself counts:
-     the stdlib peers' `SYS_*` sit at their file's top level, renumber by design (`SYS_FSYNC
-     = 74` → 82) and are included from inside `lib/syscalls.cyr`'s region, so a program that
-     includes the stdlib stays silent;
-   - **a fn-local `const` declared inside a region** (since 6.7.15), by the same rule —
-     `const NR_UMOUNT2 = 39;` under the guard in a fn body is warned at each
-     `syscall(NR_UMOUNT2, …)`, and one declared outside a region and used inside one is not. An
-     `#inline` fn's local const is judged by its declaration in the inline body, never by the
-     call site it is expanded at.
+Beside the kinds of call that Linux has there are some for the screen and the keyboard (#38 to #42), the GPU (#82 to #94),
+sound (#64 to #69), disks as blocks (#75 to #80), channels (#97) and the state of the machine (`sys_power_source`,
+`sys_console_mode`, `sys_fd_kind`).
 
-   ⚠ This applies to a **variable** syscall number too — the chain
-   runs on the value in `x8` at run time, so `var n = 83; syscall(n, fd);` is rewritten
-   exactly as a literal would be. ⚠ It also applies to a `SYS_*` you declare in your OWN
-   `enum` — measured at v6.6.5, `lib/yukti.cyr` declares `SYS_STATFS = 43` under exactly this
-   guard and the `43 → 202` socket row makes every call `accept()` (since 6.7.14 each
-   `syscall(SYS_STATFS, …)` against such a declaration is warned, by the declared-constant
-   rule above). ⭐ v6.6.6 gave that call
-   the name it was missing: both Linux peers now declare `SYS_STATFS = 137` / `SYS_FSTATFS =
-   138` (the x86 numbers, per rule 2) with `ESYSXLAT` rows `137→43` and `138→44`, plus
-   `sys_statfs` / `sys_fstatfs` wrappers and Darwin routes `137→345` / `138→346`. A consumer
-   that deletes its own declaration and calls the wrapper is correct on every target; one
-   that keeps `SYS_STATFS = 43` under the aarch64 guard still runs `accept()`, and now gets
-   a `duplicate symbol 'SYS_STATFS' redefined with conflicting value` warning saying so.
-   ⭐ v6.6.8 did the same for eight more: `SYS_UNSHARE` 272, `SYS_CHROOT` 161,
-   `SYS_PIVOT_ROOT` 155, `SYS_CAPGET` 125, `SYS_CAPSET` 126, `SYS_PROCESS_VM_READV` /
-   `_WRITEV` 310 / 311 and `SYS_MKNODAT` 259, each with a `sys_*` wrapper (Darwin -78, PE and
-   agnos -38) and a row to the aarch64 call. Before it, the native chroot (51) and pivot_root
-   (41) were unreachable behind the socket compat rows, and the x86 numbers ran sethostname,
-   getpgid, kcmp and the scheduler priority queries. The seccomp arch tag is
-   `AUDIT_ARCH_NATIVE` in the Linux (and x86-macOS) peers.
-   ⭐ 6.6.12 named the extended-attribute family, `fchown`, `statx` and `getrlimit`:
-   `sys_{,l,f}setxattr`, `sys_{,l,f}getxattr`, `sys_{,l,f}listxattr`, `sys_{,l,f}removexattr`,
-   `sys_fchown`, `sys_statx` and `sys_getrlimit`. Neither the native nor the x86 number was
-   usable for most of them — native 5/6/7/9/10/11/12/16 and 55 are compat-row SOURCES (raw
-   lgetxattr 9 ran mmap, fchown 55 getsockopt) and x86 198/199 are aarch64's own socket /
-   socketpair — so the aarch64 peer spells them through the **private alias band**: a source
-   number **≥ 1000** that no OS will ever mint, written `1000 + the native number`
-   (`SYS_SETXATTR` 1005 … `SYS_FREMOVEXATTR` 1016, `SYS_FCHOWN` 1055, `SYS_STATX` 1291) and
-   renumbered by rows at the very END of `ESYSXLAT`'s chain, below every compat row whose
-   source their product would match (`tests/gates/platform/esysxlat_row_order.sh` checks the
-   order, and that every alias the peer declares has its row). `getrlimit` needed no alias:
-   its native 163 is neither a row source nor a row product. On macOS `sys_fchown` and
-   `sys_getrlimit` are real (Darwin 123 / 194 — but `RLIMIT_NOFILE` is 8 there, not 7), and the
-   xattr calls and `sys_statx` return -78: Darwin's xattr calls take two extra arguments and
-   Darwin has no statx. PE and agnos decline all fifteen with -38.
-   ⭐ 6.7.20 added `sys_fchdir(fd)` — enter the directory an fd holds, never re-resolving a path
-   (`find -execdir`'s model) — through the same band: native fchdir 50 is the listen compat row's
-   source (raw 50 ran listen, -ENOTSOCK) and x86 81 is native sync, so the aarch64 peer spells
-   `SYS_FCHDIR` 1050 (row 1050 → 50, and → Darwin 13 on arm64-macOS); x86-Linux and x86-macOS
-   issue 81 (→ Darwin 13). A raw 50 in a native-aarch64 region is still listen, and its warning
-   now says `write 1050 for native fchdir`. `sys_dup(fd)` joined it in the shared Linux / macOS
-   peer (it was agnos-only). PE declines both with -38; agnos declines `sys_fchdir` with -38.
-   ⭐ 6.7.22 added `sys_symlinkat`, `sys_readlinkat`, `sys_getcwd` and `sys_fchmodat2` to the shared
-   Linux / macOS peer, with the names x86_64 lacked (`SYS_SYMLINKAT` 266, `SYS_READLINKAT` 267) and
-   `SYS_FCHMODAT2` (452 on every arch). Both Macs reach Darwin's symlinkat 474 / readlinkat 473;
-   Darwin has no getcwd syscall, so `sys_getcwd` there asks the `.` descriptor (`F_GETPATH`) and keeps
-   Linux's answer, the length with its NUL; `sys_fchmodat2` is -78. A raw 266 or 267 on
-   ELF-aarch64 (clock_adjtime, syncfs there) now warns with the name to spell.
-   ⭐ 6.8.6 added `sys_sigpending(set)` and `sys_sigtimedwait(set, info, timeout)`, with
-   `SYS_RT_SIGPENDING` and `SYS_RT_SIGTIMEDWAIT` in both Linux peers. The second takes a pending
-   signal that is blocked, so it is never delivered: the signal's number, or -11 when the time is
-   over (`timeout` 0 waits for ever). Until then no spelling reached it on aarch64: raw 128 ran
-   restart_syscall and the native 137 statfs. The aarch64 peer spells it 128 (row 128 → 137),
-   so a raw 128 is right there too; a raw 127 (sched_rr_get_interval) warns with the name to
-   spell. Both Macs answer -78, Windows, agnos and cx -38.
-   ⭐ 6.8.7 added `sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags)` with `RENAME_NOREPLACE`,
-   `RENAME_EXCHANGE` and `RENAME_WHITEOUT`: 316 on x86_64, the native 276 on aarch64 and riscv64, and
-   Darwin's renameatx_np (488) on both Macs, through the private alias 1488: its flags are other numbers
-   and the wrapper maps them. Linux's 316 and 276 are not routed there and warn, since Linux's 1 is a
-   flag of Darwin's that replaces. Windows, agnos and cx answer -38. A raw 316 on ELF-aarch64 warns with
-   the name to spell.
-   `sys_umask(mask)` came with it and answers the old mask: 95 on x86_64, 1166 on aarch64 and riscv64
-   (row 1166 → 166 on aarch64, where a raw 95 is waitid and a raw 166 is taken for x86_64's umount2),
-   Darwin's 60 on both Macs, 0 on Windows and agnos, which have no mask.
-   ⭐ A stdlib wrapper with no route declines in the HOST's numbering: -78 on both Macs
-   (Darwin's ENOSYS; Darwin's 38 is ENOTSOCK), -38 on Linux, Windows, agnos and cx. Until 6.7.16
-   `sys_prctl`, `sys_gettid` and `sys_sched_kicks` answered -38 on macOS (6.7.16's D76);
-   `tests/gates/platform/macos_declines_answer_darwin_enosys.sh` is the census of every decline a
-   macOS build reaches.
-   In-tree all three shapes — a `SYS_*` declaration, any identifier assigned a literal that is
-   then a syscall's first argument, and a bare `syscall(<literal>)` — are enforced by
-   `tests/gates/platform/aarch64_syscall_shadow.sh` (axes 2 and 3), across `src/`, `lib/`,
-   `cbt/`, `programs/`, `tests/`, `benches/` and `fuzz/`. cyrius's own compiler source was
-   breaking this rule when the rule was written: `src/backend/common/runtime.cyr` issued
-   `syscall(113, …)` for aarch64 `clock_gettime` until review round 2 of that same release.
-4. **One routed call is not an exact synonym: `dup2`.** Raw x86 `33` is renumbered to
-   aarch64 `dup3(oldfd, newfd, 0)` because aarch64-Linux dropped `dup2`. Every case agrees
-   except the self-dup idiom: `dup2(fd, fd)` returns `fd`, while `dup3(fd, fd, 0)` returns
-   `-EINVAL`. If your fd-shuffling loop leans on the self-dup, branch on `old == new` — or call
-   the wrapper `sys_dup2`, which does: since 6.7.15 the aarch64 peer answers `sys_dup2(fd, fd)`
-   as dup2 does, `fd` when it is open and -EBADF (-9) when it is not (it asks
-   `fcntl(F_GETFD)`), where through 6.7.14 it issued the same dup3 and answered -22. The raw
-   `33` still reaches dup3. It is still far better than the alternative — untranslated,
-   aarch64 33 is `mknodat`, which would read your fds as `(path, mode)`. On **Windows**
-   `sys_dup2` answers -ENOSYS (-38) for every call since 6.7.15: Win32 has no dup2 and the PE
-   backend no route for it, so it fails closed like `sys_fcntl`; through 6.7.14 it answered
-   `newfd` without redirecting anything, so a failed redirect read as a success.
-5. **Routing the number is only half of portability — the STRUCT the call fills is the other
-   half, and it differs in WIDTH as well as offset.** Read every field through the peer's own
-   offset enum (`STAT_*`, `STATFS_*`), never a number you counted on x86. Two live examples:
-   `st_mode` is at +24 on x86_64-Linux, +16 on aarch64-Linux and riscv64-Linux and +4 on Darwin arm64; and
-   Darwin's `struct statfs` starts with a **32-bit** `f_bsize` immediately followed by
-   `f_iosize`, where Linux's is a full 8 bytes — so `load64(&buf + STATFS_BSIZE)` on macOS
-   returns `f_bsize | (f_iosize << 32)`, i.e. 4503599627374592 for a 4096-byte block on a
-   1 MiB-iosize volume, which then multiplies straight into a capacity figure. That is why
-   `statfs_bsize(buf)` exists: an accessor, not a convenience. When a peer publishes one, use
-   it instead of a raw `load64`. The same holds for `statfs_frsize(buf)`, the fragment size `df`
-   counts blocks in (6.7.20): Darwin has no `f_frsize`, so there it is the 32-bit `f_bsize`, and
-   on Linux a 0 `f_frsize` falls back to `f_bsize`. The inode pair `df -i` prints is
-   `STATFS_FILES` / `STATFS_FFREE` (u64 on every peer; 0 on agnos, whose record keeps none).
-6. **On macOS an unrouted number FAILS — it never runs something else.** Both Mach-O backends
-   renumber Linux syscalls to Darwin's (`EMACHO_SYSXLAT` on x86_64, `ESYSXLAT`'s Mach-O arm on
-   arm64), and since 6.6.8 a number no row handles kills the process with **SIGSYS** on both
-   Macs, or returns **-ENOSYS (-78)** if SIGSYS is ignored. Before 6.6.8 arm64-macOS left
-   Darwin's syscall register holding its previous value, so an unrouted call silently re-ran
-   the PREVIOUS syscall with the new arguments and returned a plausible answer. cycc reports
-   every such number at compile time — `warning: syscall N not routed by the Mach-O …
-   translation` — and in this repo `tests/gates/platform/darwin_syscall_literals_routed.sh`
-   fails on one. Five numbers are rerouted at PARSE time rather than by a table row, and
-   only at one arity: **228** (the clock; ns in the return register, the buffer argument
-   unspecified — x86-macOS happens to fill a timeval, arm64-macOS never touches it; PE
-   returns ms) and **35** (nanosleep, x86-macOS) need the number plus exactly 2 arguments,
-   **1700** (pthread_create, arm64-macOS) the number plus 4, **1701** (libSystem
-   `fork()`, arm64-macOS, v6.6.13 — the child runs the atfork handlers, so it can create
-   threads) the number alone, and **1702** (pthread_detach, arm64-macOS, 6.7.22) the number
-   plus 1. Any other arity is reported by name (`syscall 228 not routed at this arity`).
-   Portable code calls `clock_now_ns()` / `sleep_ms()` / `thread_create()` / `sys_fork()`
-   instead — or, for the clock alone, `sys_clock_monotonic_ns()`,
-   which `lib/syscalls.cyr` has on every target since 6.7.22 and which `clock_now_ns` is.
-   `sys_clock_gettime(clk, ts)` (Linux, macOS, cx; Windows since 6.8.1) keeps Linux's contract on both Macs: Linux's
-   clock ids (Darwin's `CLOCK_MONOTONIC` is 6, and its 1 is no clock) and a filled timespec.
-   ⭐ 6.7.12: `sys_sigprocmask(how, set, oldset)` is real on both Macs (it returned -78, so code
-   that relied on that now gets 0). It changes the calling thread's mask, as on Linux: it is
-   Darwin's `__pthread_sigmask` (329) through the private alias 1329 — not Darwin's
-   sigprocmask (48), which is process-wide — a shim rather than a renumber: Darwin's set is 32
-   bits, so it reads the low half of the 8-byte set and the shim writes 0 over `oldset`'s upper
-   word. `how` is the peer's own `SIG_BLOCK` / `SIG_UNBLOCK` / `SIG_SETMASK` (1 / 2 / 3 on
-   Darwin). The exec family (`run`, `exec_vec`, …) now empties a mask inherited from a launcher
-   on macOS too.
-   ⭐ 6.7.16: `sys_mknodat(AT_FDCWD, path, S_IFIFO | mode, 0)` makes a FIFO on both Macs (it
-   returned -78), over Darwin's `mknod` (BSD 14, through the x86 number 133 both Mach-O backends
-   route; XNU makes a FIFO without privilege). `mknod` takes no dirfd, so a relative path under
-   another dirfd still declines with -78, as does any other node type (Linux makes a regular
-   file through mknodat; Darwin refuses one unprivileged).
-7. **Set O_NONBLOCK with `fd_set_nonblocking(fd)` / `fd_restore_flags(fd, saved)`, and every
-   other fcntl with `sys_fcntl(fd, cmd, arg)` (v6.6.8) — never a raw `syscall(SYS_FCNTL, …)`
-   and never `fl | 2048`.** 2048 is Linux's O_NONBLOCK and Darwin's O_EXCL, which F_SETFL
-   ignores, so the fd silently stays blocking on macOS. The wrapper's bit is PRIVATE and
-   per-target for a reason worth knowing: enum constants are global and the LAST definition
-   wins retroactively, program-wide, so one included module that declares its own
-   `O_NONBLOCK = 2048` (yukti <= 2.3.12 did) changes the public name for every user in a macOS
-   build. PE and agnos have no fcntl; the three decline with -38 there. `lib/net.cyr`'s
-   `sock_set_nonblocking` is the same call under a socket name. A socket that must deliver a
-   whole buffer uses `sock_send_all(fd, buf, len)`, which completes or reports a short write
-   (`len` or -errno) — a bare `sock_send` / `sys_write` can return fewer bytes under
-   SO_SNDTIMEO or a signal, past 1 GiB a call, and on Windows past 16 MiB a call (6.7.20:
-   Windows copies a send whole into kernel memory and refuses a large one `WSAENOBUFS`).
-8. **On riscv64 Linux a number says which table it is from (6.8.1).** Under 1000 it is x86_64's, and
-   the compiler translates it; `1000 + N` is riscv64's own N. No number means two things, so rule 3's
-   trap does not exist there. Every `SYS_*` of the riscv64 peer is `1000 + the kernel's`, except
-   three that keep x86_64's because the call was replaced by one with other arguments: `SYS_RENAMEAT`
-   (renameat2), `SYS_POLL` (ppoll) and `SYS_EPOLL_WAIT` (epoll_pwait). An x86_64 number riscv64 has no
-   row for (`syscall(13, ..)`, rt_sigaction) answers -38 and, written as a literal, is reported by
-   name: spell it `SYS_*`, or `1134`.
-   ⚠ **Where the KERNEL reads the number, take the 1000 off.** A seccomp filter compares
-   `seccomp_data.nr`, the kernel's own number, so a filter on `SYS_IOCTL` matches nothing there and
-   allows what it was to refuse:
+- **The registers** are x86_64 Linux's: the number in rax, arguments in rdi, rsi, rdx, r10. A result of 0 or more is success.
+  A failed call answers -1 and not an errno; a wrapper that has no call behind it answers -38. `is_err(ret)` tests for both.
+- **A path carries its length**: `sys_open(name, namelen, flags)`. `sys_chdir(path)` counts for you, and
+  `sys_getcwd(buf, size)` answers the length without the NUL, where Linux counts it.
+- **The flags are its own**:
 
-   ```
-   var nr = SYS_IOCTL;
-   #ifdef CYRIUS_ARCH_RISCV64
-   nr = SYS_IOCTL - 1000;
-   #endif
-   ```
+  ```text
+  AO_RDONLY = 0x0      AO_CREAT = 0x100      AO_DIRECTORY = 0x800
+  AO_WRONLY = 0x1      AO_TRUNC = 0x200      AO_NOFOLLOW = 0x1000   (refuse a final link)
+  AO_RDWR = 0x2        AO_APPEND = 0x400     AO_EXCL = 0x2000       (with AO_CREAT: refuse a name that exists)
+  AO_MODE = 0x4000     (bits 32 to 63 are the mode of a new file)
+  ```
 
-   The peer's structs are the generic kernel's: `STAT_*` and `epoll_event` as on aarch64, the `O_*`
-   flags as on x86_64 (aarch64's `O_DIRECTORY` is `O_DIRECT` here), and `struct sigaction` has no
-   restorer, so its mask is the third word, at +16.
+- **A new file's mode** goes through `sys_open_mode(name, namelen, flags, mode)` or `file_open(path, O_CREAT | .., mode)`.
+  There is no umask. ext2 and ZFS keep the mode; FAT and exFAT have none.
+- **To append**, use `file_append_locked(path, buf, len)`, as on every target. ⚠ `AO_APPEND` needs agnos 1.58.0: an older
+  kernel writes from the start of the file and answers the full count. On such a kernel only one process may append to a file
+  on FAT or exFAT, and at most up to 4096 bytes, then the call answers -27.
 
-Same trap on the other side: `var SYS_FOO = <x86 number>` in your own source SHADOWS the
-stdlib's arch-aware definition (last definition wins), so it is right on x86 and wrong
-everywhere else. cycc warns on a conflicting `SYS_*` redefinition.
+**Waiting.** `fd_wait_ready(fd, want_write, ms)` waits for one fd: a socket, a channel's end, a signalfd, a timerfd, and from
+agnos 1.58.0 a pipe's end. It answers -9 for a file and the console, whose reads block, and -38 on a kernel before 1.57.18.
+For several, make an epoll set: `sys_epoll_set(epfd, target, events)` adds a target and
+`sys_epoll_wait(epfd, events, max, timeout)` waits. A target is an fd of the kinds above, `EP_TCP | id` for a TCP connection
+(the kernel's id, not the fd that `tcp_socket` gives), or `EP_KEYS` for the keyboard (1.58.0). Three things differ from
+Linux: a record holds the target and not a value of yours, `sys_epoll_ctl`'s operation 2 clears every watch, and a program
+makes a new set after `sys_fork`. The console's fd cannot be watched, because its line is put together by the read that asks
+for it. Watch the keys, and ask for the line without waiting:
 
-### Capabilities and Limitations
+```
+sys_epoll_set(ep, EP_KEYS, EPOLLIN);            # -1 on a kernel before 1.58.0
+var n = sys_epoll_wait(ep, &recs, 8, 0 - 1);    # a record's target is EP_KEYS when a key was pressed
+var got = sys_read_nb(0, &line, 128);           # the line's length once Enter was pressed, -2 or -3 before
+```
 
-**Works on agnos**:
-- Syscall wrappers (all of #0–#104 and #106–#116; #105 was withdrawn)
-- Heap allocation (bump, 2 MB chunks)
-- File I/O (read, write, open, close, stat, getdents/readdir)
-- Process spawn, wait and capture from disk (`sys_spawn_argv` / #43, WAIT_BLOCK, #62 redirects),
-  and `fork` (#96) — but no execve
-- Arguments and environment variables
-- **Passing an environment to a spawned child** — `sys_spawn_path_env(path, len, env, envlen)`
-  (v6.5.9). The blob is packed `KEY=VALUE\0…`, ≤1024 B, ≤16 entries. ⛔ The kernel treats a
-  garbage `a3`/`a4` as *fallback to the default env*, **never an error**, so a mis-shaped call
-  degrades silently — which is why the named wrapper exists rather than a raw 4-arg `syscall()`.
-- **Local-IPC channels** — the `sys_chan_*` band over #97 (`caps` / `mint` / `send` / `recv` /
-  `close` / `endow`). A channel is minted as a **pair** and has no name, which deletes the
-  unlink-before-bind race class AF_UNIX carries. ⛔ Negotiate on the CAPS mask, do not assume:
-  one bit per *implemented* op, and a merely-reserved op reads 0. ⚠ `sys_chan_endow` returns an
-  **fd, not 0** — the one op in the band that does; the parent passes it to the child as
-  `AGNOS_CHAN=<fd>` in the `sys_spawn_path_env` blob. ⚠ The `sys_chan_` prefix is deliberate:
-  bare `chan_send`/`chan_recv`/`chan_close` are already the in-process MPMC thread channel, and
-  cyrius resolves duplicate fns last-definition-wins.
-- Pipes, epoll, signalfd, timerfd (the event loop primitives). ⭐ v6.6.7: `sys_read` / `sys_write`
-  (and every short raw `syscall`, which cycc now emits with a4 = 0) BLOCK on an empty / full pipe
-  or channel on agnos 1.57.8+ — the kernel reads a4 = r10 as O_NONBLOCK, and it used to be left
-  undefined; `sys_read_nb` / `sys_write_nb` are the non-blocking forms
-- Blocking waits and a real wait status (v6.6.7, agnos 1.57.7): `sys_waitpid_block`, W* per ABI §4.9
-- Threads (6.8.1, agnos 1.58.0): `lib/thread.cyr`, `lib/sync.cyr`, the blocking channel and
-  `lib/thread_local.cyr` as on Linux. The same binary runs on an older kernel, where a thread's body
-  runs inline and nothing blocks: ask `THREADS_CONCURRENT` / `CHAN_BLOCKING`, which hold the kernel's
-  answer. The machine has 48 slots for processes and threads together, a stack is 512 KB
-  (`THREAD_STACK_SIZE`), and `sys_exit` in any thread ends the process
-- Socket reads bounded by a real clock: a timeout is -11 (EAGAIN), per-socket via
-  `sock_set_recv_timeout`; a server bound to 127.0.0.1 listens on loopback only (CYRIUS-2026-0008 —
-  it refuses to start on agnos < 1.57.7 rather than listen on the network)
-- Signals (sigprocmask, kill, pause)
-- Filesystem (mkdir, rmdir, unlink, rename, link on ext2)
-- Networking (sockets, UDP, ICMP; #47–#61). Since 6.6.17 the BSD verbs link too: `sys_socket`
-  (AF_INET + SOCK_STREAM only), `sys_bind`, `sys_listen`, `sys_connect` and `sys_accept4` are built
-  on the same tagged-fd adapter as `lib/net.cyr` (#47 / #56 / #57); `sys_accept4` is
-  non-blocking (-11 when nothing is pending) and every other shape declines -38
-- Framebuffer, blit, keyboard (#38–#42), the GPU-compute band (`sys_gpu_dispatch`..`sys_gpu_blit_bb`, #82–#91) and the #92–#95 tail
-- SIMD, function pointers, inline asm (same as Linux/macOS)
+**Installing a kernel** (1.57.20): `sys_boot_kernel(BKO_INSTALL, fd)` writes the kernel in the open file `fd` to the boot
+partition, reads it back, and answers 0 or the negative of a `BKE_*`. The next boot tries it once, and it becomes the default
+only if it comes up. `sys_boot_kernel(BKO_STATE, 0)` answers `BKS_*` bits: test a bit and never the whole word. With
+`BKS_CAPABLE` clear an install is `-BKE_LOADER`.
 
-**Does NOT work on agnos** (either absent from the surface or stubbed):
-- Process **arguments** to an in-memory `sys_spawn` (elf_addr, elf_size only). From disk,
-  `sys_spawn_argv` (v6.6.7, agnos 1.57.6) passes a real argv — arguments may contain spaces —
-  where the line-form `sys_spawn_path` splits on spaces
-- `dup2`-style redirection in the CURRENT process (`sys_dup` is a stub returning `fd` unchanged).
-  A CHILD's fds are redirected at spawn time instead (`sys_exec_redirect`, #62), which is how
-  `run_capture` / `exec_capture` capture stdout since 6.6.8
-- `getppid` (no getppid in the surface; returns 0)
-- `getuid` (always 0 / root)
-- `chmod` (no permission model; `sys_chmod` is a no-op stub returning 0)
-- Dynamic linking (`dlopen`, auxv machinery), only static binaries
-- Socket options: `sys_setsockopt` is a -38 decline stub (6.6.16), and `sock_set_nodelay`
-  declines -38 (6.7.9: agnos has no TCP options); deadlines go through
-  `sock_set_recv_timeout` / `sock_set_send_timeout`
-- `sys_ppoll`, `sys_ioctl` and `sys_fstatat` link but decline -38 (6.7.9 — no agnos number is
-  minted for them), so portable source that names them compiles without an `#ifdef`
-- `fstat` by fd and `access(2)`: agnos has neither, so `sys_fstat` and `sys_access` link and
-  decline -38 for every fd, path and mode (they answered -1 — EPERM — through 6.7.19; 6.7.20's
-  a5). A caller testing `< 0` / `!= 0` reads "absent" either way; stat a PATH with `sys_stat` /
-  `sys_lstat` (`tests/tcyr/crossos/agnos_unrouted_stubs_answer_enosys.tcyr`)
-- The `cyrius` CLI: built for agnos (6.6.17) it answers `version` and `help` only — its verbs
-  run cycc as a child process through fork / execve / waitpid. Compile with `cycc` directly
+```
+var st = sys_boot_kernel(BKO_STATE, 0);
+if (st >= 0 && (st & BKS_CAPABLE) != 0) {
+    var r = sys_boot_kernel(BKO_INSTALL, fd);       # 0, or e.g. 0 - BKE_SPACE
+}
+```
 
-The agnos syscall surface is **append-only, currently #0–#104 + #106–#120 (#109–#111 since agnos 1.57.13, #112–#115 since 1.57.18, #116 since 1.57.20, #117–#120 since 1.58.0; #105 withdrawn)**. The
-re-freeze rule (§5) names the agnos **kernel dispatch** — `agnos/kernel/core/syscall.cyr` —
-as canonical: any number / signature / struct-layout change there must land in this guide and
-`lib/syscalls_x86_64_agnos.cyr` in the same change. `agnos/docs/development/agnos-userland-abi.md`
-is a *secondary* reference and where it disagrees with the kernel, the doc is the bug. Follow-up arcs are tracked in
-`docs/development/issues/`; the spawn-argv gap's original filing
-("2026-06-03-agnos-followup-after-boot.md") has since moved to `issues/archived/`.
+### What works, and what does not
+
+- **Processes** are started from disk: `run`, `spawn`, `wait_pid`, `exec_vec`, `exec_capture`, `exec_env`, `exec_cmd` and
+  `exec_feed` of `lib/process.cyr`. The program's name is an absolute path, for there is no search of `PATH` and no shell:
+  `path_which(name)` looks a bare name up. There is a `sys_fork` and no execve. `sys_dup` answers its fd unchanged, so a
+  program cannot redirect itself: a child is redirected when it is started (`sys_exec_redirect`).
+- **A child's environment** goes through `sys_spawn_path_env(path, len, env, envlen)`: `KEY=VALUE\0..`, at most 1024 bytes
+  and 16 entries. ⛔ The kernel takes one that is wrong for *use the default*, and says nothing.
+- **Channels** (#97): `sys_chan_mint` makes a pair of ends, `sys_chan_send`, `sys_chan_recv` and `sys_chan_close` use one,
+  and `sys_chan_endow(fd)` hands one to the next child; it answers the fd and not 0. Ask `sys_chan_caps` which operations the
+  kernel has. They are not the thread channels `chan_send` and `chan_recv`.
+- **Threads** (1.58.0) work as on Linux. On an older kernel a thread's body runs inside `thread_create`, and nothing blocks:
+  `THREADS_CONCURRENT` and `CHAN_BLOCKING` say which it is. The machine has 48 places for processes and threads together, a
+  stack is 512 KB (`THREAD_STACK_SIZE`), and `sys_exit` in any thread ends the process.
+- **Sockets**: use `lib/net.cyr`. A server on 127.0.0.1 is reachable from the machine alone, and does not start on a kernel
+  before 1.57.7. There are no TCP options: `sys_setsockopt` and `sock_set_nodelay` answer -38. The time limits work:
+  `sock_set_recv_timeout`, `sock_set_send_timeout`. `sys_socket` takes TCP over IPv4 alone, and `sys_accept4` does not wait:
+  -11 when nobody is there.
+- **Reads and writes** of an empty or a full pipe wait, as on Linux; `sys_read_nb` and `sys_write_nb` do not.
+- **What agnos has no call for** answers -38: `sys_fstat`, `sys_access`, `sys_fchdir`, `sys_ftruncate`, `sys_fcntl`,
+  `sys_ioctl`, `sys_ppoll`, the `*at` family. Ask a path with `sys_stat`. `sys_chmod` does nothing and answers 0,
+  `sys_getuid` is 0, and `getppid()` of `lib/process.cyr` is 0.
+- Programs are static: there is no `dlopen`.
+- **The `cyrius` CLI** answers `version` and `help` there, for its other verbs start the compiler with an execve. Use `cycc`
+  itself. It reads its options and its environment as everywhere.
 
 ## Targeting riscv64 Linux
 
-`cyrius build --riscv64` compiles a program for 64-bit RISC-V Linux on x86_64 Linux (6.8.2). The x86_64 Linux release has
-the compiler for it, `cycc_riscv64`. A riscv64 machine has a release of its own (6.8.4, below), and a program for a machine
-without Linux is [a riscv64 kernel image](#a-riscv64-kernel-image-684).
+`cyrius build --riscv64` compiles a program for 64-bit RISC-V Linux on x86_64 Linux. A riscv64 machine has a release of its
+own (below), and a program for a machine without Linux is [a riscv64 kernel image](#a-riscv64-kernel-image-684).
 
 ```sh
 cyrius build --riscv64 src/main.cyr build/myapp     # copy build/myapp to the riscv64 machine and run it there
@@ -13282,15 +12083,16 @@ cyrius run --riscv64 src/main.cyr one two           # build it and run it here, 
 cyrius test --riscv64                               # every test of the project, the same way
 ```
 
-`build` needs no emulator. The verbs that run a program (`run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`) start it
-with `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there, from the package `qemu-user`. Without one they fail and say so:
+`build` needs no emulator. The verbs that run a program (`run`, `test`, `bench`, `fuzz`, `smoke`, `doctest`, `audit`) start
+it with `/usr/bin/qemu-riscv64`, or `qemu-riscv64-static` there, from the package `qemu-user`. Without one they fail and say
+so:
 
 ```text
 error: --riscv64 runs the program under qemu-riscv64, and it is not installed (package qemu-user)
 ```
 
-What every other verb does with a target is the table in *Cross-Building for Windows*, above. The Windows, macOS and aarch64
-Linux CLIs have no compiler for riscv64 and refuse `--riscv64` by name.
+What every other verb does with a target is the table in [Choosing a Target](#choosing-a-target). The Windows, macOS and
+aarch64 Linux CLIs have no compiler for riscv64 and refuse `--riscv64` by name.
 
 This program prints `riscv64` and `1.750` under `cyrius run --riscv64`, and `another architecture` and `1.750` without the
 option:
@@ -13324,7 +12126,7 @@ x86_64.
 
 **What is different there.** The language and the standard library are the ones this guide describes, and float and vector
 arithmetic gives x86_64's bits, a NaN's too. Where the guide says "on every target", it means the targets a release ships,
-and riscv64 is one since 6.8.2. These are the exceptions:
+and riscv64 is one. These are the exceptions:
 
 | A program with | on riscv64 |
 |---|---|
@@ -13334,9 +12136,9 @@ and riscv64 is one since 6.8.2. These are the exceptions:
 | one of those five, with the include | the last bit can differ from x86_64's, which computes them on its x87 unit; riscv64 gives aarch64's bits. Both are within 1 ulp. `_f64_exp_polyfill` and its four kin give the same bits on every target ([Math Builtins](#math-builtins)) |
 | `lib/dynlib.cyr`, `lib/fdlopen.cyr`, the libssl backend of `lib/tls.cyr` | decline at run time, as on aarch64: they are for x86_64 Linux. The native TLS of `lib/tls.cyr` works |
 
-In code of your own, an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above). A raw system-call
-number is x86_64's, or 1000 more than riscv64's own (rule 8 of the rules above). And a division by zero does not stop the
-program: `a / 0` is 0, as on aarch64.
+In code of your own, an architecture ladder needs a riscv64 arm (*End an architecture ladder*, above). A raw system call
+number is x86_64's, or 1000 more than riscv64's own ([rule 8](#raw-system-call-numbers)). And a division by zero does not
+stop the program: `a / 0` is 0, as on aarch64.
 
 **On a riscv64 machine** (6.8.4) the release installs as on any other Linux, and `cyrius` works with no option:
 
@@ -13348,94 +12150,27 @@ cyrius build src/main.cyr build/hello      # a riscv64 program
 ./build/hello
 ```
 
-The archive, `cyrius-<version>-riscv64-linux.tar.gz`, has every program the aarch64 one has. The installer needs `curl` and one
-of `sha256sum`, `shasum` and `gsha256sum`; a git dependency of a project needs `git`. The first release for riscv64 is 6.8.4,
-and `install.sh` refuses an older one by name.
+The installer needs `curl` and one of `sha256sum`, `shasum` and `gsha256sum`; a git dependency of a project needs `git`. The
+first release for riscv64 is 6.8.4, and `install.sh` refuses an older one by name.
 
-`--riscv64` changes nothing there. `--target=cx` and riscv64's own two bare-metal targets build there too; `--aarch64`, `--win`,
-`--agnos` and the x86_64 and aarch64 bare-metal targets are refused by name, for the compiler writes riscv64 alone. In a
-cyrius checkout of its own version the installed compiler rebuilds itself byte for byte. The command, and what a checkout
-cannot do on that machine, are under [Building](#building).
+`--riscv64` changes nothing there. `--target=cx` and riscv64's own two bare-metal targets build there too; `--aarch64`,
+`--win`, `--agnos` and the x86_64 and aarch64 bare-metal targets are refused by name, for the compiler writes riscv64 alone.
+In a cyrius checkout of its own version the installed compiler rebuilds itself byte for byte. The command, and what a
+checkout cannot do on that machine, are under [Building](#building).
 
-In 6.8.1 the compiler was in no release, and it refused floats, vectors, `u128`, and a fn that returns a struct over 8 bytes
-or a `dyn`. Through 6.8.3 no release ran on a riscv64 machine, and the compiler refused `kernel;`.
+## Position-Independent Executables (PIE)
 
-## Position-Independent Executables (PIE) (v6.1.6)
-
-A position-independent executable (PIE) uses RIP-relative code and relocatable
-base addresses, allowing the kernel to load it at a random address under ASLR
-(Address Space Layout Randomization). Cyrius supports PIE on x86_64 (v6.1.6),
-aarch64 (v6.1.8) and riscv64 (6.8.1), producing ET_DYN binaries with `p_vaddr=0` and
-base-relative entry points. The full tcyr test corpus runs correctly as
-ASLR-loaded PIE binaries on x86_64 and aarch64.
-
-Enable PIE via the `--pie` flag or `CYRIUS_PIE=1` environment variable (`--pie` sets
-`CYRIUS_PIE=1` in the compiler's environment; ⚠ before v6.6.5 the CLI refused the flag as
-`unknown flag '--pie'` and only the environment variable worked):
+The kernel may load a position-independent executable at a random address (ASLR). `--pie` makes one on x86_64, aarch64 and
+riscv64 Linux:
 
 ```sh
-cyrius build --pie src/main.cyr build/myapp       # x86_64; with --aarch64 or --riscv64, that target
-# or
+cyrius build --pie src/main.cyr build/myapp       # with --aarch64 or --riscv64, that target
 CYRIUS_PIE=1 cyrius build src/main.cyr build/myapp
 ```
 
-PIE is a Linux ELF mode. The Windows CLI refuses `--pie` by name — `error: --pie is not available
-from the Windows CLI: cycc.exe emits PE only, which has no --pie mode …`, rc 1, nothing written —
-since 6.7.12; before, cycc.exe ignored it and wrote the same image as a plain build. (`cycc.exe`
-run directly reads `--pie` and `CYRIUS_PIE=1` as `cycc` does since 6.7.21: with
-`CYRIUS_TARGET_WIN=0` it writes `cycc`'s ET_DYN.) Beside a PE output — `CYRIUS_TARGET_WIN=1` or
-`CYRIUS_TARGET_EFI=1` on `cycc`, or `cycc.exe`'s default — both compilers refuse it before the
-compile since 6.7.21 (a39): rc 1, no output, `error: CYRIUS_TARGET_WIN=1 and CYRIUS_PIE=1 select two
-emit targets (PIE names an ELF output; a PE has no position-independent mode); set one` (the PE it
-wrote faulted at load; a PE is relocated through its `.reloc` section instead). On macOS
-(6.7.13, decision D43) the arm64 CLI accepts `--pie` as already met: every arm64 Mach-O cycc writes
-is position-independent (`MH_PIE` set, mach_header flags `0x00200084`), so the image is the plain
-build's. The x86_64 macOS CLI refuses it by name, rc 1, nothing written — `error: --pie is not
-available from the macOS x86_64 CLI: its cycc writes a fixed-address Mach-O (no MH_PIE mode)`.
-Through 6.7.12 both Macs passed `CYRIUS_PIE=1` to a compiler that reads none and said OK at rc 0.
-The x86_64 macOS compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO=1 cycc` does
-since 6.7.21 — rip-relative code in the same fixed-address image (no `MH_PIE`) — and so the other
-knobs that shape `cycc`'s code: `CYRIUS_FRAMETRIM`, `CYRIUS_RELOADELIM`, the `CYRIUS_REGALLOC_*`
-knobs and `CYRIUS_IR` with its passes (through 6.7.20 it read none of them). The arm64 macOS
-compiler run directly reads `CYRIUS_PIE=1` and `--pie` as `CYRIUS_MACHO_ARM=1 cycc_aarch64` does
-since 6.7.21 — the image is the plain build's, already position-independent.
-
-Non-PIE output is **byte-identical** across all corpus inputs — the feature
-is fully opt-in and inert when disabled (v6.1.5 vs v6.1.6 differential = zero
-drift across 338 corpus programs).
-
-### Architecture & Code Generation
-
-On **x86_64**, PIE uses `lea [rip+disp32]` for address calculations and rel32
-call-site fixups. The machinery reuses ~80% of the proven shared-object codegen
-path (`_IS_OBJ` in `src/backend/x86/emit.cyr`); only the ELF wrapper differs
-(ET_DYN + p_vaddr=0 instead of ET_EXEC). The resulting `.text` has **zero
-absolute `movabs`** instructions — all globals, strings, function pointers, and
-function calls resolve via RIP-relative offsets that adjust correctly at each ASLR load.
-
-On **aarch64** an address is an `adrp`+`add` pair, relative to the program counter.
-A program has it without `--pie` too since 6.8.7, so its code is the same either way;
-a `kernel;` image without `--pie` keeps the linked address, in three words
-(`movz`/`movk`/`movk`). The machinery is inherited from the
-byte-proven Mach-O PC-relative code (`FIXUP_ADRP_ADD` and `FIXUP_ADRP_LDR`),
-but the base computation is generalized: where Mach-O hardcoded `0x100004000`,
-ELF PIE uses `_entry_base(S)` (the load-bias-relative instruction VA), making
-the page-aligned base cancel in the adrp page-diff. The result is load-bias
-correct and ASLR-safe on every load.
-
-On **riscv64** the code is the same with and without `--pie`: every address is an `auipc` pair, relative
-to the program counter, so the two files differ in their headers alone.
-
-### Capabilities & Patterns
-
-PIE binaries safely handle:
-- Global variable access and address-taken globals (`&var`)
-- Function pointers, callbacks, and indirect dispatch (`fncallN`)
-- Interface/trait method dispatch via vtables stored in globals
-- Address-valued global initializers (`var gp = &foo;`)
-- Static string literals and global arrays
-
-Example:
+The file is an ET_DYN whose addresses begin at 0. No address in its code is absolute, so globals, strings, fn pointers and
+calls work wherever it is loaded: `lea [rip+disp32]` on x86_64, an `adrp` pair on aarch64, an `auipc` pair on riscv64. On
+aarch64 and riscv64 the code is the same without `--pie`, and the two files differ in their headers alone.
 
 ```cyrius
 var global_int = 42;
@@ -13445,50 +12180,24 @@ fn fn_target() { return 1; }
 
 fn main() {
     global_ptr = &fn_target;
-    var x = global_int;    # a global read: RIP-relative under an ASLR load
-    var r = callptr(global_ptr);   # an indirect call at the randomized base
-    return x + r - 1;      # 42 — correct under any ASLR offset
+    var x = global_int;
+    var r = callptr(global_ptr);
+    return x + r - 1;      # 42 at any address
 }
 syscall(60, main());
 ```
 
-### Relationship to `shared` & Object Mode
-
-PIE reuses the `_IS_OBJ` codegen gate, which gates both shared-object emission
-(`kmode==2`) and PIE (`_pie_mode`). The distinction is:
-- **Shared-object mode** (`shared;`): emits an ET_DYN `.so` whose exported fns are in `.dynsym`, loaded with
-  `dlopen` (an `object;` build is the one that emits a relocatable `.o` with external symbol refs, for `ld`,
-  `ld.lld` or, for several cyrius modules, `cyrld`). In the `.o` a fn the source names is a GLOBAL symbol, a `private`
-  one too unless another file of the unit has a fn of that name; what the compiler makes for the unit is LOCAL (6.8.5):
-  a closure's fn, the stop of a closure or a Future that gets no memory, the helpers a derive writes once per unit. So
-  modules that are linked together may each have closures, `async fn`s and derived codecs; a fn's name is defined in
-  one of them. A generic that has no i64 instance is the weak symbol `g<T>`, which no caller can name (*Generic
-  Functions*)
-- **PIE mode** (`--pie`): emits standalone ET_DYN executables that fix up all relocations internally
-
-For `.so` emission, v6.1.9 additionally migrates from SysV `.hash` to `.gnu.hash`
-(the loader's O(1) Bloom-filter path), improving symbol resolution speed in
-dlopen'd libraries.
-
-### Kernel PIE (v6.1.7)
-
-On x86_64 the `kernel; --pie` form produces an ET_DYN kernel with RIP-relative `.text`
-and base-relative `e_entry` (`0xA8`), allowing a KASLR boot loader (AGNOS
-gnoboot) to slide the kernel to a random address. The kernel-PIE ELF wrapper
-is structurally validated (ET_DYN header, zero absolute `movabs`, RIP-relative
-code); non-PIE kernels remain **byte-identical to v6.1.6**. Live boot at a slid
-base awaits an AGNOS `--pie` harness (AGNOS is not yet pulling on it).
-An aarch64 or riscv64 kernel image stays ET_EXEC under `--pie`. riscv64's is the
-same file with and without it, for no address in its code is absolute
-([A riscv64 kernel image](#a-riscv64-kernel-image-684)).
-
-### Limitations & Non-Support
-
-- PIE is userland-first (x86_64 v6.1.6, aarch64 v6.1.8, riscv64 6.8.1)
-- Kernel PIE (x86_64) is structurally complete but awaits AGNOS boot harness integration
-- Position-independent shared libraries (`.so` with `-fPIE`) are not a separate target: a
-  `shared;` object's code is already position-independent (the same RIP-relative codegen)
-- Non-PIE output is always available and carries no performance cost
+- **Without `--pie`** a program has a fixed address. That costs nothing and gains nothing in speed.
+- **On Windows** `--pie` is refused by name: a PE moves by its own table. **On macOS** every arm64 program is
+  position-independent already, so `--pie` changes nothing there; the x86_64 CLI refuses it.
+- **`shared;`** makes a library for `dlopen`, an ET_DYN too, whose fns are in its symbol table (found through `.gnu.hash`).
+  Its code is position-independent without an option.
+- **`object;`** makes a relocatable `.o` for `ld`, `ld.lld` or, for several cyrius modules, `cyrld`. A fn that the source
+  names is a global symbol in it, a `private` one too unless another file of the unit has a fn of that name. What the
+  compiler makes for the unit is local, so modules that are linked together may each have closures, `async fn`s and derived
+  codecs. A generic that has no i64 instance is the weak symbol `g<T>` ([Generic Functions](#generic-functions)).
+- **A kernel image**: on x86_64 `kernel;` with `--pie` gives an ET_DYN whose entry is 0xA8, for a boot loader that moves the
+  kernel. On aarch64 and riscv64 it stays an ET_EXEC with its address.
 
 ## TypeScript / TSX → JavaScript (`cycc --emit-js`)
 
