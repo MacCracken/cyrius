@@ -11036,257 +11036,95 @@ In a coroutine:
 
 ## Global Initializers
 
-**A compile's diagnostics print in source order (6.7.17).** The compiler reads a file in several walks — pass 1
-registers the declarations, pass 2 compiles the fn bodies, and a deferred initializer (below) is parsed only when the
-startup code is emitted, after both (in a `kernel;` build after the program) — but the errors and warnings of those
-walks print sorted by the place each one points at, once the last of them ends: `var p = g(1 2);` above `const X;`
-reports line 2, then line 3 (through 6.7.16 line 3 came first, pass 1's). A note or hint stays under the line it
-belongs to; a line naming no place stays after everything printed before it. A compile that stops early — a cap, an
-unmatched `}` — and, on Linux, a compiler fault print what was found first. `CYRIUS_DIAG_UNBUFFERED=1` prints each
-diagnostic as it is found instead, in the walks' order (what to set when chasing a compiler fault on macOS or Windows).
-
-Variables can be declared among function definitions:
+Globals may stand among the fns, and every fn sees every global of the leading part of the file:
 
 ```
 fn get_value() { return global_var; }
-var global_var = 42;             # Visible to functions above
-var r = get_value();             # r = 42
+var global_var = 42;             # visible to the fn above it
+var r = get_value();             # 42
 ```
 
-**Deferred initializers — no count cap (6.6.9).** A top-level `var` is baked into
-the image when its initializer folds to a **nonzero** integer constant (`var x = 42;`,
-`var m = 1 << 4;`, `var n = -1;`), and so is every array initializer
-`var b: T[N] = { … };` (6.6.16 — see *Array initializers* above; it was a run of byte
-stores at startup). Every other top-level `var` — a call
-(`var t = alloc(1024);`), an identifier or other non-constant expression, `= 0`, a
-string literal, a top-level destructure
-`var a, b = f();` — is a *deferred initializer*: its right-hand side runs once at
-startup, in declaration order. (`= 0` is deferred only
-because the static path reserves 0 for "no value"; since 6.7.14 it emits no startup code — see
-below.) An uninitialized top-level `var x;` is an error — write `var x = 0;`. So is `var c: S;` of a struct or vector
-type at top level (only a fn's frame holds one uninitialized): after the first top-level statement it is refused once,
-*uninitialized struct locals only allowed inside a function*, and its uses add nothing (6.7.16; through 6.7.15 the
-statement after it was skipped and each use of `c` added *undefined variable 'c'*). In the declaration zone it is
-*uninitialized variable not allowed*, and its uses are typed as the inline struct it declares (6.7.19; through 6.7.18
-each `&c` into a `*S` parameter, declaration or assignment added *a pointer of another depth*: `c` was typed a handle).
+A top-level `var` needs a value: write `var x = 0;`. So does one of a struct or vector type; only a fn's frame holds one that
+is not set.
 
-**An initializer that names an enum constant is a constant too (6.6.16).** `var x = A;`,
-`var x = E.A;`, `var x = A + 1;`, `var x: u8 = A;` — any initializer that folds once enum
-constants are known, the enum declared above or below — is baked into the image like
-`var x = 42;`. The name resolves exactly as a read of it does: if a later global hides the
-enum constant (`enum E { A = 3; } var x = A; var A = 9;`), `x` is 9. So is a struct literal
-whose every field is a constant (`var p = Pt { A, 0x66 };`, nested struct fields included, a
-float literal in a float field — in an `f32` field its binary32 bits since 6.7.10; through 6.7.9
-the image held its binary64 bits, which a `kernel;` build, whose replay runs after the program,
-read as 0.0); a field that is a call, a name, a string or a `Str` leaves
-the whole literal to the startup store. An initializer that runs earlier — `var y = g();` above
-`var x = A;`, `g` reading `x` — sees the value, as it already saw a literal.
+### A constant is there from the start; the rest runs in order
 
-**A constant initializer runs nothing at startup (6.7.14).** A scalar whose initializer folds to
-an integer — a const or enum name, an expression of them, `= 0` — is its value **from program
-start**, exactly as `var x = 42;` is: the startup code that stored it again is gone (on x86_64,
-`var X = C;` was `mov eax, 5; movabs rcx, X; mov [rcx], rax`), and the expression is never
-evaluated at run time, so `var R = INT_MIN % -1;` (folding to 0) and `var Q = (0 - E_MAX - 1) /
-(0 - 1);` (through an enum constant) start as 0 and INT_MIN on every target — through 6.7.13 they
-ran the division at startup and trapped on x86_64 and cx (SIGFPE, exit 136; on PE the divide
-exception) while aarch64 ran (the user's decision D11 (b), 2026-10-16). One consequence, what a
-literal already did: a call in an **earlier** initializer that writes the global (`var r = setg();`
-above `var G = C;` or `var G = 0;`, `setg` storing 9) keeps its write — `G` is 9, where the startup
-store reset it to `C` / 0. A *redeclared* name follows the same rule however its earlier
-declaration is spelled (6.7.15, the user's decision D2 (a), 2026-10-18): a constant redeclaration
-— a literal, `= 0`, a const or enum name — is the global's value from program start, and an
-earlier constant declaration of it leaves no startup store. So `var a = D; var b = a; var a = C;`
-gives `b == C`, `var G = 0; var b = G; var G = C;` gives `b == C`, `var a = E.A; var b = a;
-var a = E.B;` gives `b == E.B`, and `var G = D; var r = setg(); var G = C;` ends at 9; an earlier
-computed initializer still runs, its result discarded (`var a = f(); var b = a; var a = C;` gives
-`b == C`). Through 6.7.14 an earlier `= 0` or const- / enum-named declaration (or a computed one,
-before a named constant) kept its startup store, in order — `b` read `D`, 0, `E.A`, `f()`, and
-the `setg` rows ended at `C` — while an earlier nonzero literal did not. A `bool` global keeps its
-startup store (its value is judged there), and so does an initializer naming another file's
-`private` const (refused there).
+**A constant initializer is part of the program's image.** Nothing runs for it, and every read sees it, one in an earlier
+initializer too. Constant are:
 
-**So does a struct or tuple literal of constants (6.7.15).** `var p = P { 1, 2 };`, its named form
-`P { b: 2, a: 1 }` and a tuple literal `var t = (1, 2);` — every element a constant, as above — were
-baked into the image and stored again at startup, element by element (on x86_64 `mov eax, 1; push rax;
-movabs rcx, p; pop rax; mov [rcx], rax` per field). The stores are gone, by the same rule: the global
-holds the literal from program start, so a call in an earlier initializer that writes it keeps its
-write (`var r = setp(); var p = P { 1, 2 };`, `setp` storing 9 into `p.a`, ends with `p.a == 9`;
-through 6.7.14 the startup store reset it to 1). A *redeclared* literal of constants follows the
-constant redeclaration rule above (6.7.16, the user's decision D14 (a), 2026-10-19): it is the
-global's value from program start, and an earlier literal of the name leaves no startup store —
-`var p = P { 1, 2 }; var b = p.a; var p = P { 3, 4 };` gives `b == 3`, and a call between the two
-that writes `p.a = 9` keeps its write (`p` ends as `{ 9, 4 }`), in every spelling (a tuple, the named
-form, a generic struct's literal, a wrap). An earlier *computed* initializer of the name still runs,
-its result discarded (`var p = P { f(), 2 };` or `var q: Q = mk();` before the literal), and a later
-computed literal (`P { f(), 4 }`) runs in declaration order. Through 6.7.15 a redeclared literal kept
-its place: `b` read 1, and the call's write was overwritten by the later literal's stores. Every
-diagnostic the literal's elements get is still given (an integer into a float field, a `bool` field).
+- an integer, a const, an enum constant, and any expression of them: `42`, `1 << 4`, `-1`, `0`, `A`, `E.A + 1`;
+- a float literal, an f64 const and f64 arithmetic of them: `1.5`, `-CF`, `CF * 2.0` (an `f32` global gets it rounded);
+- a struct or tuple literal, and a list `{ .. }` of an array, whose every element is constant: `P { 1, 2 }`, `(1, 2)`.
 
-**So does a float literal (6.7.14).** A float scalar whose initializer is a float literal,
-optionally negated — `var G: f64 = 1.5;`, `var F: f32 = 2.5;`, an untyped `var K = -1.5;` — is
-baked the same way: the image holds the literal's binary64 bits (an `f32` global: its binary32
-bits, rounded to nearest, in the low 4 bytes — what the startup store wrote) and nothing runs at
-startup, so the global is its value from program start, as above. Through 6.7.13 it was a startup
-store: an x86 `kernel;` build's program read 0 and was warned, and an earlier initializer's read
-saw 0. So is a **constant f64 expression** (6.7.15): an f64 const, a parenthesized literal and
-f64 arithmetic of them — `var G: f64 = CF;` (`const CF = 1.5;`), `= (1.5)`, `= 1.5 + 1.0`,
-`= -CF`, `= CF * 2.0`, an `f32` global's `= CF` (its binary32 rounding) — computed by the const
-evaluator, IEEE 754 binary64 as the target computes it. Through 6.7.14 those stayed startup
-stores: an x86 `kernel;` build's program read 0 (warned "use a constant", which an f64 const did
-not satisfy), an earlier initializer's read saw 0, and a call in an earlier initializer that
-wrote the global was reset by the store (its write is now kept, as over a literal). Still a
-deferred initializer: a call, a result that is a NaN (its bits are the target's: `0.0 / 0.0`), and
-an integer **left** operand (`1 + 1.5` is integer arithmetic on the float's bits, warned). An integer
-or enum operand on the **right** of f64 arithmetic — `var M: f64 = 1.5 + 1;`, `= 1.5 * E.A`, `= 1.5 *
-A`, `= 1.5 + C` with `C` an integer const — is baked too (6.7.16, the user's decision D15 (a),
-2026-10-19), computed as the run-time arithmetic computes it: the integer is its raw bits (`1` is the
-least subnormal, so `1.5 + 1` is 1.5, and `1.5 * 3` is 4.5 x 2^-1074, which rounds to the bits 4), and
-"f64 arithmetic with a non-f64 right operand" is still warned, once. Through 6.7.15 it was a startup
-store: an x86 `kernel;` build's program read 0 (and the initializer was named late), an earlier
-initializer's read saw 0, and an earlier call's write was reset. A *redeclared* float global follows the
-constant redeclaration rule above (6.7.16, the user's decision D13 (a), 2026-10-19): a float
-constant redeclaration is the global's value from program start and an earlier float constant
-declaration of it leaves no startup store — `var G: f64 = 1.5; var b = load64(&G); var G: f64 =
-2.5;` gives `b` 2.5's bits, and `var G: f64 = 1.5;`, then `var r = setg();` (`setg` storing 0.5),
-then `var G: f64 = 2.5;` ends at 0.5. Through 6.7.15 a float redeclaration kept declaration
-order: `b` read 1.5, and the later literal's startup store reset `setg`'s write to 2.5. A computed
-float redeclaration (`var G: f64 = fx();`) still runs in order.
+**Everything else is a deferred initializer**: a call, another global, a string literal, a float result that is a NaN,
+`var a, b = f();`. It runs once when the program starts, in the order of the source, before the first statement. There is no
+limit on their number.
 
-**Kernel builds.** An x86 `kernel;` (or `CYRIUS_KERNEL=1`) build runs the deferred
-initializers **after** the top-level program — its top-level asm (the multiboot shim) must run
-first. A kernel whose program never returns never runs them, and the program reads what the
-image holds: the value, for everything baked above; 0 for the rest. The compiler names each
-declaration it leaves to that late replay, once:
+```
+const C = 5;
+fn setg() { G = 9; return 0; }
+var r = setg();        # runs at the start
+var G = C;             # 9: G was 5 before setg ran, and nothing stores the 5 again
+```
+
+An enum constant that a later global hides is the global: after `enum E { A = 3; } var x = A; var A = 9;`, `x` is 9.
+
+⚠ An integer beside a float is its bits. `var M: f64 = 1.5 + 1;` is 1.5, with the warning *f64 arithmetic with a non-f64
+right operand*.
+
+**In an x86 kernel** (`kernel;` or `CYRIUS_KERNEL=1`) the deferred initializers run **after** the top-level program, for its
+assembly has to run first. A kernel whose program never returns never runs them. The compiler names each one:
 
 ```
 # in a `kernel;` build:
 fn hostname() { return "agnos"; }
-var host = hostname();     # warning: in a kernel build the initializer of 'host' runs after
-                           # the top-level program: the program does not see its value, ...
+var host = hostname();     # warning: in a kernel build the initializer of 'host' runs after the top-level program: the
+                           # program does not see its value, and a kernel that never returns never runs it ...
 ```
 
-It is a warning, not an error, and it is only issued where it is true: not by a host build,
-not by an aarch64 or riscv64 kernel build (they run the initializers before the program), and not by an
-EFI application that defines `efi_main` (`CYRIUS_TARGET_EFI=1`: they run before `efi_main` is
-called). The fix is a constant, an assignment in the program, or a function that returns the
-value (a string literal inside a fn is an address baked into its code).
+Use a constant, assign it in the program, or write a fn that returns the value. An aarch64 or riscv64 kernel, and an EFI
+application with an `efi_main`, run them first and are not warned.
 
-Until 6.6.8 deferred initializers were capped at **4096 per compilation unit**
-(`too many initialized globals (max 4096)`). Since 6.6.9 there is no cap; the table grows. Enum members (`enum E { A = 0; B = 1; }`) are
-const-folded at parse time and never were deferred. The limit that remains is the var
-table itself — 1,048,576 globals, enum members and top-level arrays together.
+**How many.** A compile holds 262,144 different names (*identifier dedup table full*), and 1,048,576 globals, enum members
+and top-level arrays together.
 
-Compile time is linear in the number of globals (6.6.9): 20,000 globals compile in a
-fraction of a second, where they took about five seconds before.
+### Declaring a global twice
 
-**Declaring a global twice (6.6.6).** Before the first top-level statement — where
-modules declare their globals — a name declared twice is **one global, and the last
-definition wins**, exactly as a duplicate `fn` resolves:
+Before the first top-level statement, where modules declare their globals, a name declared twice is **one global, and the
+last definition wins**, as with a fn declared twice:
 
 ```
 var a = 5;
-var b = a;        # b == 7: every read sees the last definition, even one written earlier
+var b = a;        # b == 7: every read sees the last definition
 var a = 7;        # warning: duplicate symbol 'a' redefined with conflicting value (last definition wins)
 ```
 
-- A redeclaration whose initializer is a compile-time **constant** (an integer
-  literal or a foldable integer expression, zero included, or a const or enum name —
-  6.7.15, see *Global Initializers* — or a float constant: a float literal or a constant
-  f64 expression, 6.7.16 — or a struct or tuple literal of constants, 6.7.16) is the
-  global's value **from program start**,
-  and an earlier constant declaration of it leaves no startup store. An earlier
-  *computed* initializer of the same name (`var a = f();`) still runs — its side
-  effects happen — but its result is discarded.
-- A **computed** redeclaration runs in declaration order like any deferred
-  initializer: `var a = 5; var b = a; var a = f();` gives `b == 5` and `a == f()`.
-- Two `= { .. }` lists for one array both apply, in order: the later list's
-  elements overwrite the earlier one's, and the bytes it does not list keep the
-  earlier values. A constant **scalar** redeclaration after an array list wins
-  whole, as above.
-- A list is a constant initializer, so the first rule covers it too (6.6.16): over
-  an earlier `= 0` or computed initializer of the name it is the value from
-  program start — `var a = f(); var a[1] = {0, 4};` runs `f()` and reads `0x400`
-  — and over an earlier scalar **constant** it keeps the bytes it does not list
-  (`var a = 0x0506; var a[1] = {9};` reads `0x0509`). The constant may be named
-  (6.7.16): `const C = 0x0506; var a = C; var a[1] = {9};` reads `0x0509` too —
-  through 6.7.15 a const or enum name's bytes were dropped (`0x0009`). The bytes kept
-  are the slot's **last scalar** constant before the list, however each is spelled
-  (`var a = 0x0506; var a = D; var a[1] = {9};` with `D = 0x0708` reads `0x0709`;
-  through 6.7.15 the stale literal's `0x0509`); a computed initializer in between is no
-  constant and is passed over, and a constant between two lists reaches the earlier
-  one (`var a[1] = {7}; var a = C; var a[1] = {9};` reads `0x0509`, as with a literal).
-  A **float** constant (a float literal or a constant f64 expression of an untyped
-  global) is such a constant too (6.7.16, the user's decision D86 (a) of 2026-10-20):
-  `var K = 1.5; var K[1] = {9};` reads `0x3FF8000000000009` — 1.5's bytes under the
-  listed 9, as the integer spelling of those bits, `var K = 0x3FF8000000000000;`, does
-  — and the float supersedes a constant before it, so `var a = 0x0506; var a = 1.5;
-  var a[1] = {9};` and `var a = C; var a = 1.5; var a[1] = {9};` read 1.5's bytes
-  too. Through 6.7.15 the float's bytes were dropped (`0x0009`; over a literal before
-  the float, the literal's `0x0509` read through). A constant after the float is the
-  seed as ever (`var a = 1.5; var a = C; var a[1] = {9};` reads `0x0509`). An
-  annotated `var K: f64 = 1.5;` cannot be redeclared as a list (a type change, below).
-- A redeclaration that changes the **type or size** (`var a = 5;` then
-  `var a: i32 = 7;`, `var q[8];` then `var q[16];`) is an error naming the global —
-  one of the two would read the other's storage in the wrong shape. Same rule as a
-  duplicate `fn` that disagrees about arity. It is the one error: an initializer
-  between the two declarations reads the first (6.7.15 — it was refused again for
-  reading the refused one, `var X: bool = G;` "cannot initialize bool 'X'"), and the
-  code after the refused declaration reads it, as before. `bool` is part of the type (6.7.14, the
-  user's decision D9 (a) of 2026-10-16): `var g = 5;` then `var g: bool = true;` (or
-  `= g`), and `var g: bool = true;` then `var g = 1;`, are refused the same way —
-  through 6.7.13 the bool mark was the last declaration's, so `var g = 5; var g: bool
-  = g;` built a bool holding 5. Two `bool` declarations of one global are fine.
-- A global typed by its initialising call — an untyped `var g = mk1();` (a struct, 6.7.14), `= mkf(1.5);` (an
-  f64, 6.7.16), `= str_from("x");` (a `Str`, 6.7.17) — takes its LAST declaration's type, as after the first
-  statement: `var g = mk1(); var g = 5;` is an integer and `var g = 5; var g = mk1();` the struct (6.7.17; through
-  6.7.16 the declaration zone read the first initialiser — `g + 1` dispatched `P1_add`, *undefined function*, and
-  `var g = mkf(1.5); var g = 7;` made `g * 2` f64 arithmetic on 7).
-- A same-value redeclaration is silent; that is the usual way two files, or an
-  `#ifdef` arm, end up declaring one global. A later constant that **differs**
-  from the earlier constant warns, whatever that constant was — `var a = 0;` then
-  `var a = 5;` included (6.7.12, the user's decision of 2026-10-15: through 6.7.11 an
-  earlier constant zero read as "no value" and the pair compiled silently, so two
-  files' `var _shared = 0;` / `= 5;` became one cell unseen). The later constant is
-  any initializer that folds — `= -5`, `= 2 + 1`, `= (7)`, `true` / `false` (1 / 0) —
-  as the earlier one is (6.7.14: through 6.7.13 only an exact `= NUM ;` was compared,
-  so `var a = 5; var a = 2 + 1;` was silent), and a const or enum name, on either side
-  (6.7.15: `var a = 3; var a = C;`, `var a = C; var a = 3;`, `= E.B` and `var a = D;
-  var a = C;` were silent), and a float constant, bit for bit (6.7.16: `var G: f64 = 1.5;
-  var G: f64 = 2.5;` was silent; a same-bits pair is still silent). Each later constant is
-  compared with the last constant declared before it. An earlier *computed* initializer has no value to compare, and
-  stays silent.
-- A `var` over an **enum constant** of the same name (only an integer literal is
-  allowed there: a computed value, an array and a destructure's name are refused, *variable 'K' shadows an enum
-  constant* — the last two compiled through 6.8.1) is the last definition too: `enum E { K = 5; } var b = K; var K = 7;`
-  gives `b == 7`, and every later `K` is the var.
-- An **enum constant** and a top-level **`const`** of one name are the same (6.8.2, the user's decision of
-  2026-12-23): the last definition is the name's value for every read — an expression, a `case` label, an array
-  size, a parameter default, `#assert`, another const — above the definitions or below them (an enum value, a
-  top-level array size and the array size of a struct's or a union's field are the exception, § *Constants*). `enum E { ZQ = 3; } const ZQ = 7;` is 7, `const ZQ = 7; enum E { ZQ = 3; }` is 3, and `E.ZQ` is 3 in both. Another value warns once, at the later of
-  the two names, whatever the const holds (a string, a float); the same value is silent. In a `private` file the
-  later const is that file's own, so an earlier file's read of the bare name is refused (*'ZQ' is private to its
-  file*), as with a `var`: write `E.ZQ`. Through 6.8.1 one name had two values, in either order: an expression read
-  the enum constant and a const context the const.
-- In a `private` file, a `public var x` and a later private `var x` are two globals
-  (visibility is part of a global's identity), but a read between them still sees
-  the later, constant definition — never 0.
+- **A constant that comes last is the value from the start.** An earlier computed initializer still runs, and its result is
+  dropped: `var a = f(); var b = a; var a = C;` gives `b == C`.
+- **A computed one that comes last runs in its place**: `var a = 5; var b = a; var a = f();` gives `b == 5` and `a == f()`.
+- **Lists of one array apply in order**: the later list's elements go over the earlier one's, and the bytes that it does not
+  list keep what they had. A list over a scalar constant keeps that constant's other bytes: `var a = 0x0506; var a[1] = {9};`
+  is 0x0509.
+- **Another type or size is an error** that names the global: `var a = 5;` then `var a: i32 = 7;`, `var q[8];` then
+  `var q[16];`, a number then a `bool`.
+- **The same value again says nothing**, so two files may declare one global. A different constant warns, 0 and floats
+  included. A computed value has nothing to compare, and is silent.
+- **An untyped global with a call as its value** (`var g = mk1();`) has the type of its last declaration.
+- **A `var` over an enum constant** of its name takes an integer constant alone, and wins for every read: after
+  `enum E { K = 5; } var K = 7;` every `K` is 7, and `E.K` is 5.
+- **An enum constant and a top-level `const`** of one name: the last definition is the value for every read, above it or
+  below it. `E.ZQ` stays the enum's. Another value warns once. (An enum value, a top-level array size and a field's array
+  size are read in the order of the source: [Constants](#constants-and-const-fn).)
+- **In a `private` file** a `public var x` and a later `var x` are two globals, and the file itself reads the later one.
 
-After the first top-level statement a `var` is a statement, and redeclaring a name
-there, outside every block, starts a **new** variable for the code after it (a fresh
-buffer of the new size, for an array); code before it — including fns defined earlier —
-keeps the earlier one. A top-level const's name is not free for it (§ *Constants*). In a
-block the second declaration is refused (6.8.4, the section below).
+After the first top-level statement a `var` is a statement. A name declared again there, outside every block, starts a
+**new** variable for the code below it; the code above, fns included, keeps the earlier one. A top-level const's name is not
+free for it.
 
-⚠ Before 6.6.6 the redeclaration was given a second storage slot, and the first
-declaration's value landed in the slot nothing read: `var a = 5; var b = a; var a = 5;`
-set `b` to **0**, silently, and with `var a = 7` it was still 0 under the warning above.
+### A top-level block scopes its `var`s
 
-### A top-level block scopes its `var`s (6.6.6)
-
-A `var` declared inside a **top-level block** — the body of an `if` / `elif` / `else` /
-`while` / `loop` / `do` / `for`, a `match` arm, a braced `case` body or a plain `{ }` written
-outside every function — belongs to that block and is gone at its `}`, exactly like a `var` in
-a function body:
+A `var` inside a block at top level (the body of an `if`, a loop, a `match` arm, a braced `case` body, a plain `{ }`) belongs
+to that block, as in a fn, and ends at its `}`:
 
 ```
 var limit = 1;
@@ -11294,27 +11132,16 @@ var go = 0;
 go = 1;
 
 if (go == 1) {
-    var limit = 2;      # a NEW variable, scoped to this block
-    var t = 5;          # ...and so is this one
+    var limit = 2;      # another variable, of this block
+    var t = 5;
 }                       # both end here
 
-# syscall(60, t);       # error: undefined variable 't'
-syscall(60, limit);     # 1 — the outer global was never touched
+syscall(60, limit);     # 1
 ```
 
-Assigning to an **outer** global from inside a block is unchanged; only *declarations*
-are scoped. To use a value after the block, declare it above the block and assign inside:
+To use a value after the block, declare it before the block and assign it inside. A later use of `t` is an error with a note:
 
-```
-var t = 0;
-if (go == 1) { t = 5; }   # assignment, not a declaration
-syscall(60, t);           # 5
-```
-
-Reading, writing or taking the address of a block-scoped name after its block is a
-compile error that names the variable and says where to declare it instead:
-
-```
+```text
 error:<source>:5:13: undefined variable 't' (missing include or enum?)
     syscall(60, t);
                 ^
@@ -11323,69 +11150,41 @@ note: 't' was declared inside a top-level block and goes out of scope at its '}'
       declare it at top level, before the block, to use it after the block
 ```
 
-The line and column are the name's own, and the caret sits under it (6.7.17, the user's D34; through 6.7.16 an
-undefined name was reported at the token after it — here the `)` at 5:14, in `return zq + 1;` the `+`).
-
-The note accompanies **every** form of the reference — a plain read, an assignment,
-`&t`, an index `t[0]`, and a struct-field read or write (`t.a`, `t.a = 1`).
-
-**Such a block declares a name once** (6.8.4, the user's decision of 2026-12-25), as a function body does. A second `var` of a
-name the block has already is *duplicate variable*, reported at the name; so is a name of a destructure, and a `var` in a
-`for` body over its header's. Assign to the first one (`y = 3;`), or rename the second:
+**Such a block declares a name once**, as a fn's body does. A second `var` of the name is *duplicate variable*, and so are a
+name of a destructure and a `var` in a `for` body over its header's. A block inside may use the name again:
 
 ```
 var q = 1;
 q = 2;
 if (q == 2) {
     var y = 7;
-    # var y = 3;          # error: duplicate variable
-    { var y = 3; q = y; } # a block inside may use the name again
+    { var y = 3; q = y; }
     q = q + y;            # 10
 }
 ```
 
-A **`switch`** and an **`@unsafe { }`** open no scope, in a function or outside one: what an unbraced `case` or an `@unsafe`
-block declares belongs to the block around it. So two unbraced `case` bodies that declare one name, in a `switch` inside such
-a block, are refused; a `case` body in braces has its own scope. Outside every block nothing changed: there a second `var`
-starts a new variable, in a `switch` or an `@unsafe { }` too. Through 6.8.3 each of these compiled, and every later read was
-the second variable's.
+A `switch` and an `@unsafe { }` open no scope, in a fn or outside one: what a `case` without braces declares belongs to the
+block around it, so two of them cannot declare one name. A `case` body in braces has its own scope.
 
-⚠ **This is a deliberate language change, made by the maintainer on 2026-09-19.** Before
-6.6.6 a top-level block's `var` registered a *global*: the name stayed visible after the
-block, and an inner declaration of an outer name **overwrote the outer global** (measured
-2 where 1 is correct in the example above). One spelling had two scoping rules depending
-on whether it sat inside a `fn`. The compile error above is the intended, loud outcome for
-code that relied on the leak — a survey of ~12,600 `.cyr` sources across the ecosystem at
-the time of the change found no file that did. Pinned by
-`tests/tcyr/crossos/toplevel_block_var_scope.tcyr` and
-`tests/gates/frontend/toplevel_block_var_scope.sh`.
+### `for x in ..` at top level
 
-### A top-level `for x in …` (6.6.8)
+`for i in a..b { }` and `for x in v { }` work at top level. The loop variable ends with the loop; for a value after it,
+assign to a variable that you declared before.
 
-`for i in a..b { }` and `for x in v { }` work at top level. The loop variable is scoped to
-the loop, like a block `var`; using it after the loop is an error with its own note:
-
-```
-note: 'i' is a `for ... in` loop variable and goes out of scope at the end of its loop
-      to use a value after the loop, assign it to a variable declared before the loop
-```
-
-Before 6.6.8 every top-level for-in was broken — the loop variable was given a function
-frame slot, and top-level code has no frame: it segfaulted on Linux (x86_64 and aarch64),
-page-faulted on Windows, wrote into the loader's frame on arm64 macOS, and any read of the
-variable was `undefined variable`.
-
-⚠ **A closure made inside a top-level loop reads the loop variable's current value**, not
-the value when the closure was made — the same rule as a closure over a top-level block
-`var`. Inside a function the closure captures by value:
+⚠ **A closure made in a top-level loop reads the loop variable's current value**, for a closure at top level captures
+nothing. In a fn it keeps the value of its turn:
 
 ```
 var f0 = 0;
 for i in 0..3 { if (i == 0) { f0 = |x| x + i; } }
-fncall1(f0, 10);   # 13 at top level (i is 3 by now); 10 for the same code in a fn
+fncall1(f0, 10);   # 13 at top level: i is 3 by now. In a fn it is 10
 ```
 
-Pinned by `tests/tcyr/crossos/toplevel_for_in.tcyr` and `tests/gates/frontend/toplevel_for_in.sh`.
+### The order of diagnostics
+
+Errors and warnings are printed in the order of the source, a note under the line that it belongs to. The compiler reads a
+file several times, so it holds them back until the last time. `CYRIUS_DIAG_UNBUFFERED=1` prints each one when it is found:
+set it to see how far a compile came that crashes on macOS or Windows.
 
 ## String Standard Library
 
