@@ -223,8 +223,8 @@
 #       extend 1(b)"; issues/archived/2026-10-12-pointer-into-small-byvalue-param-untyped-edges.md): DXs1 `(1 + src)
 #       - q32` from each `*B1` source and `(m + pb) - q32` refused (each compiled, a byte difference);
 #       DXs2 the control; DXs3 the declaration / assignment / global store silent (they warned); DXs4 one
-#       element size an element count; DXs5 an if-expression of `py` and `&s` keeps no step (its warning,
-#       and `(if ..) - q32` a plain subtraction) — the argument side is small_struct_pointer_arg.tcyr.
+#       element size an element count; DXs5 an if-expression of `py` and `&s` keeps no step (`+ 1` adds one byte,
+#       and `(if ..) - q32` is a plain subtraction; into a `*B7` it warned through 6.8.6, typed_pointer_warn_sign.sh axis 20) — the argument side is small_struct_pointer_arg.tcyr.
 #   NS  A NARROW SCALAR LOCAL IS AN INTEGER, AND `n + &x` IS THE BYTE POINTER `&x + n` IS (6.7.11; the
 #       user's decision (a), 2026-10-13: "Yes, `+` commutes"; issues/2026-10-11-narrow-scalar-local-and-
 #       address-of-carry-byte-pointer-step.md). A `u8` .. `i32` local loaded with step 1 (v6.3.34): it
@@ -1075,7 +1075,7 @@ exits dxn 6 "DXn: (1 + w) - q32 with w: u8 (a narrow scalar, no *T) is still n -
 # `var r: *B1 = 1 + pb;` warned. DXs1 each `*B1` source (a local, a parameter, a global, a field, a call)
 # and an i64 local on the left refused as DXc1 is; DXs2 the control `(pb + 1) - q32`; DXs3 the
 # declaration and assignment silent; DXs4 one element size stays an element count; DXs5 an if-expression
-# of `py` / `&s` keeps its merged word (no step): the `*B7` declaration still warns and `(if ..) - q32`
+# of `py` / `&s` keeps its merged word (no step): `+ 1` adds one byte and `(if ..) - q32`
 # stays a plain subtraction (the argument side is small_struct_pointer_arg.tcyr's).
 DXS='var B: i64[2];\nstruct B1 { a: u8; }\nstruct B7 { a: u32; b: u16; c: u8; }\nvar GB: *B1 = 0;\nstruct HB { n; pb: *B1; }\nfn mkb(): *B1 { return &B; }\n'
 for src in pb ab GB h.pb 'mkb()'; do
@@ -1093,8 +1093,8 @@ if [ "$rc" -eq 0 ] && ! grep -q '^warning\|^error' "$T/dxs3.err"; then ok "DXs3:
 else bad "DXs3: rc $rc: $(grep '^warning\|^error' "$T/dxs3.err" | head -2 | tr '\n' '|')"; fi
 exits dxs4 1 "DXs4: (1 + pb) - pb stays legal (one element size): an element count" \
     "${DXS}fn f(): i64 { var pb: *B1 = &B; return (1 + pb) - pb; }\nsyscall(60, f());\n"
-warns dxs5 "assigning non-pointer to typed pointer" "DXs5: var r: *B7 = if (c == 1) { py } else { &s }; still warns (its merged word is no step)" \
-    "${DXS}fn f(c): i64 { var s: B7; var py: *B7 = &s; var r: *B7 = if (c == 1) { py } else { &s }; return 0; }\nsyscall(60, f(1));\n"
+exits dxs5 1 "DXs5: (if (c == 1) { py } else { &s }) + 1 adds one byte, not a B7 (its merged word is no step)" \
+    "${DXS}fn f(c): i64 { var s: B7; var py: *B7 = &s; var r: *B7 = if (c == 1) { py } else { &s }; var a = r; var b = (if (c == 1) { py } else { &s }) + 1; return b - a; }\nsyscall(60, f(1));\n"
 exits dxs5b 0 "DXs5b: (if (c == 1) { py } else { &s }) - q32 stays a plain subtraction" \
     "${DXS}fn f(c): i64 { var s: B7; var py: *B7 = &B; var q32: *u32 = &B; var d = (if (c == 1) { py } else { &s }) - q32; return d * 0; }\nsyscall(60, f(1));\n"
 # DXR: the issue's repro VERBATIM: exactly its three differences refused (lines 9, 10, 11 — d2 was

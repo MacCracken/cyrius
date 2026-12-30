@@ -1756,7 +1756,10 @@ decision D59, 2026-10-18 — `var s: *i64 = "abcdefgh";`, `*f64`, `*i32`, a one-
 6.7.14). So is the literal plus or minus one integer operand (an integer or char literal, or a single name), and the
 literal under parentheses that wrap it whole (6.7.15): `"abc" + 1`, `"abc" - n`, `("xyz")`, `(("x"))`, `("abc") + 1`
 — through 6.7.14 each warned. Any other expression with a string in it (`"abc" + x * 2`) is judged as any value
-is. A call declared `: Str` (a fn, or a method on a name) into a `*Str` is the header's address, the whole value
+is. An if-expression is a pointer when each of its branches is one of these or any other pointer, into a `*T` and into a
+handle (6.8.7): `q = if (c) { p } else { &l };` warned through 6.8.6, for `p` steps by its struct and `&l` by a byte. Into a
+struct that holds its bytes it keeps the warning, for the address is stored in the first field there. A call declared `: Str`
+(a fn, or a method on a name) into a `*Str` is the header's address, the whole value
 up to the `;`, and never warns (6.7.16): `var p: *Str = str_from("ab");`, `GP = h.clone();` into a `*Str` global, a
 zone `var G: *Str = str_from("x");` — through 6.7.15 each warned, where `q = str_from("ab");` into a `*Str` local did
 not. So is every other value whose declared type is `Str`: a `: Str` field (`h.name`, nested `w.h.name`), a `Str`-typed
