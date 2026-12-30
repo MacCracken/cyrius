@@ -1352,167 +1352,130 @@ An allocator that frees one block at a time. A request is rounded up to a class 
 
 ## Math & SIMD
 
-Scalar f64 math, SIMD vector types, matrices/linear algebra, and big numbers.
+Scalar f64 / f32 math, SIMD vector types, and the call targets of the checked operators.
 
 ### math.cyr
 
-Scalar f64 primitives that stayed in the stdlib after the v6.1.26 **ganita
-carve**: the `F64_*` bit-pattern constants, comparison / rounding / clamping
-ops, the exact floating-point remainder (`f64_fmod` / `f64_rem_euclid` and their
-binary32 forms, 6.7.21), the fused multiply-add (`f64_fma`, 6.7.23), Rust's f64 / f32 surface (the class tests, `copysign`,
-`sin_cos`, `total_cmp`, the trunc-based `fract`, round half away from zero,
-`u64 as f64`, the saturating `as` casts, the typed constants; 6.7.21), integer
-gcd+lcm, the `f64`-builtin polyfills, and f64 and f32 parsing. All values are f64 **bit
-patterns** carried in i64 (an `f32_*` fn's: binary32 bits in the low 32).
+Scalar f64 and f32 functions with Rust's and C's answers, integer gcd and lcm, constants, and the reading of a decimal number.
+Every value is the **bit pattern** of a float in an i64 (an `f32_*` function's: binary32 bits in the low 32). Includes: cpuid. The
+powers, the hyperbolic and the other trigonometric functions are in the ganita fold ([below](#ganita-linear-algebra)).
 
-The polyfills are what the `f64_exp` / `f64_ln` / `f64_log2` / `f64_exp2` /
-`f64_atan` builtins call on aarch64 and riscv64, and what `f64_sin` / `f64_cos` call on
-**every** target (6.6.9 — x86 no longer emits x87 `fsin`/`fcos`, so those two
-builtins need `include "lib/math.cyr"` everywhere). Five are fdlibm / msun ports
-and `exp` / `exp2` are Arm's table-driven design (optimized-routines, glibc's since
-2.28; 6.7.21), all with a ≤1-ulp bound and IEEE special values, and they are
-**supported public entry points** for one purpose: they use only f64
-add/sub/mul/div and integer bit operations, so they return the **same bits on
-every target**, where the exp/ln family and `f64_atan` builtins are only promised
-to be within 1 ulp (x86 and Windows run x87, aarch64 and riscv64 the polyfill). Call them
-directly when output must match across targets (a golden file, a seeded
-simulation) — the same bits on every target, not across cyrius versions (6.7.21
-changed the last bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2`
-results, all but ~0.15 % of those to the correctly rounded value). **Neither path is
-correctly rounded**: against MPFR, x87 misrounds about 5 % of normal `exp` results
-(0.03 % of `exp2`'s) and the exp / exp2 polyfills about 0.1 % of normal results
-and 0.002 % of subnormal ones; for the correctly rounded value call
-`lib/ganita.cyr`'s `_cr` tier (`ganita_f64_exp_cr`, `ganita_f64_ln_cr`,
-`ganita_f64_log2_cr`, …; it has no `exp2`). The `_` prefix is
-historical; the names are pinned by `tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`,
-`trig_polyfill.tcyr` and `exp2_atan_bigtrig.tcyr`, which call them and check their
-bits. (Their internal helpers — `_f64_rem_pio2`, `_f64_k_sin`, `_f64_k_cos` and
-the `_f64_trig_*` fns — remain private.)
+**The software versions of the float builtins.** `f64_sin` and `f64_cos` call `_f64_sin_polyfill` and `_f64_cos_polyfill` of this file
+on every target but cx, so a program that uses them includes it. `f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2` and `f64_atan` do so on aarch64
+and riscv64, and run x87 instructions on x86_64. The cx bytecode target has none of the seven builtins: call the `_f64_*_polyfill` functions there.
 
-> **`f64_le`, `f64_ge` and `f64_trunc` are compiler builtins since 6.6.13**, like
-> `f64_lt` / `f64_floor` — no include, and the names are reserved. `f64_le(a, b)` /
-> `f64_ge(a, b)` → i64 are the inclusive compares, 0 when either side is NaN;
-> `f64_trunc(x)` rounds toward zero (`trunc(-0.5)` is -0; ±inf and NaN pass through).
-> They were `lib/math.cyr` fns until 6.6.13, at 2-3× the cost of a builtin. A vendored
-> `lib/math.cyr` older than 6.6.13 no longer compiles under a 6.6.13 cycc
-> (`reserved keyword 'f64_le'`): re-vendor it with `cyrius deps`. Call sites are unchanged.
-> See `docs/development/ecosystem-migration.md` § 6.6.13.
+All of them, the builtins and the software versions, are within 1 ulp and take IEEE's special values. The software versions use only
+additions, multiplications, divisions and integer operations, so they give the **same bits on every target**; the five that run x87 do
+not. Call a software version directly when the output has to be the same everywhere (a golden file, a seeded simulation) — the
+same on every target, not from one cyrius release to the next. The leading `_` does not make them private: they are supported, and
+`tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`, `trig_polyfill.tcyr` and `exp2_atan_bigtrig.tcyr` hold their bits.
+
+**None of these is correctly rounded**: x87 misses the nearest double on about 5 % of normal `exp` results, the software `exp` / `exp2` on
+about 0.1 %. For the correctly rounded value call ganita's `ganita_f64_exp_cr`, `ganita_f64_ln_cr`, `ganita_f64_log2_cr`, … (there is no
+`exp2` one).
+
+`f64_le`, `f64_ge` and `f64_trunc` are compiler builtins (6.6.13), like `f64_lt` and `f64_floor`: no include, and the names are
+reserved. `f64_le(a, b)` and `f64_ge(a, b)` are 0 when either side is NaN; `f64_trunc(x)` rounds toward zero (`trunc(-0.5)` is -0; ±inf and
+NaN pass through).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `f64_clamp` | `f64_clamp(x, lo, hi) → i64` | Clamp x to [lo, hi]; a NaN x passes through (Rust's `clamp`) |
-| `f64_min` | `f64_min(a, b) → i64` | Minimum of two f64 values — Rust's `f64::min`: a NaN operand on either side is ignored, so `f64_min(1.0, NaN)` is 1.0 (6.7.21; it was NaN). For a quiet NaN that is IEEE 754-2008 minNum (C's `fmin`); a signalling NaN is ignored the same way, where minNum / glibc's `fmin` return a quiet NaN. Both NaN → b (Rust documents only "a NaN"; rustc returns a); equal operands (+0 / -0 too) → b |
-| `f64_max` | `f64_max(a, b) → i64` | Maximum of two f64 values — Rust's `f64::max`, the same NaN rule as `f64_min` (maxNum / C's `fmax` for a quiet NaN; a signalling NaN ignored too) (6.7.21) |
+| `f64_min` | `f64_min(a, b) → i64` | Minimum of two f64 values — Rust's `f64::min`: a NaN operand on either side is ignored, so `f64_min(1.0, NaN)` is 1.0 (6.7.21). Both NaN → b; equal operands (+0 / -0 too) → b |
+| `f64_max` | `f64_max(a, b) → i64` | Maximum of two f64 values — Rust's `f64::max`, the same rules as `f64_min` (6.7.21) |
 | `f64_lerp` | `f64_lerp(a, b, t) → i64` | Linear interpolation |
 | `f64_sign` | `f64_sign(x) → i64` | Sign: -1.0, 0.0, or 1.0 |
 | `f64_fract` | `f64_fract(x) → i64` | Fractional part, FLOOR-based: x − floor(x), in [0, 1]. The subtraction rounds, so a tiny negative x gives 1.0 (`f64_fract(-1e-20)` is 1.0) — `f64_fract(-2.75)` is 0.25. Rust's `fract` / C's `modf` are trunc-based: `f64_fract_trunc` |
-| `f64_fmod` | `f64_fmod(x, y) → i64` | 6.7.21 — C's `fmod`, Rust's f64 `%`: x − n·y with n = trunc(x / y) taken as an EXACT integer, so nothing rounds; x's sign, \|r\| < \|y\|. `f64_fmod(1.0, 0.1)` is 0.09999999999999995, where `1.0 - f64_trunc(1.0 / 0.1) * 0.1` is 0. C11 F.10.7.1's specials: x = ±inf or y = ±0 → `0xFFF8000000000000` (glibc x86-64's NaN, also `ganita_f64_fmod`'s); a NaN operand → x's if x is one, else y's, quiet bit set; y = ±inf → x; x = ±0 → x; an exact multiple → a zero with x's sign (`f64_fmod(-6.0, 3.0)` is -0). glibc's bits, the **same on every target** (integer operations, no hardware remainder). f64 `%` is still the integer remainder of the bits (6.7.13's D12) |
-| `f64_rem_euclid` | `f64_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f64::rem_euclid`: `f64_fmod`, plus \|y\| when that is negative. The add rounds, so a tiny negative x gives \|y\| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0, as Rust documents — compare with \|y\| for a strict [0, \|y\|)); -0 stays -0; `(-1.0, ±inf)` → +inf; NaN as `f64_fmod` |
-| `f32_fmod` | `f32_fmod(x, y) → i64` | 6.7.21 — binary32 (the bits in the low 32, as `f32_from` gives them; the high half is ignored): C's `fmodf`, the `f64_fmod` rules, the invalid NaN `0xFFC00000`, a NaN operand quieted (bit 22). Exact: both widen to f64, the f64 core runs, the result narrows without rounding |
-| `f32_rem_euclid` | `f32_rem_euclid(x, y) → i64` | 6.7.21 — Rust's `f32::rem_euclid`: `f32_fmod`, plus \|y\| rounded to binary32 when negative (`f32_rem_euclid(-2^-26, 1.0)` is 1.0) |
-| `f64_fma` | `f64_fma(a: f64, b: f64, c: f64) → f64` | 6.7.23 — C's `fma`, Rust's `mul_add`: a·b + c rounded ONCE, to nearest, ties to even, a subnormal result too (`a * b + c` rounds twice). The **same bits on every target**: FMA3's `vfmadd231sd` where the x86_64 CPU has it and the OS saves the AVX state, `fmadd` on aarch64, `fmadd.d` on riscv64 (6.8.2), integer code elsewhere. An exact cancellation is +0; a negative product too small for a double, plus +0, is -0; every NaN result (a NaN operand, inf · 0, inf − inf) is `0xFFF8000000000000` |
-| `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal` | `(x) → 0 / 1` | 6.7.21 — Rust's class tests, on the bits: a NaN (quiet or signalling, either sign); neither infinite nor NaN; ±inf; normal (not ±0, a subnormal, ±inf or a NaN) |
-| `f64_copysign` | `f64_copysign(x, y) → i64` | 6.7.21 — \|x\| with y's sign bit (a NaN's sign too) — Rust's `copysign` |
-| `f64_sin_cos` | `f64_sin_cos(x) → (f64, f64)` | 6.7.21 — Rust's `sin_cos`: `var s, c = f64_sin_cos(x);` binds two `f64`s, the bits `f64_sin` / `f64_cos` give (the same polyfills, on every target) |
-| `f64_total_cmp` | `f64_total_cmp(a, b) → -1 / 0 / 1` | 6.7.21 — Rust's `total_cmp`, IEEE 754 totalOrder on the bits: −NaN < −inf < … < −0 < +0 < … < +inf < +NaN — a deterministic sort key with NaN or signed zeros among the keys |
-| `f64_fract_trunc` | `f64_fract_trunc(x) → i64` | 6.7.21 — Rust's `fract` / C's `modf`: x − trunc(x), x's sign, exact — `f64_fract_trunc(-2.75)` is -0.75. An integer (±0 too) → +0; ±inf → `0xFFF8000000000000`; a NaN quieted |
-| `f64_round_ties_away` | `f64_round_ties_away(x) → i64` | 6.7.21 — Rust's `round`: the nearest integer, a half rounded AWAY from zero (0.5 → 1, -0.5 → -1, 2.5 → 3; 0.49999999999999994 → 0; -0.4 → -0). The builtin `f64_round` rounds a half to EVEN (0.5 → 0, 2.5 → 2) |
-| `f64_from_u64` | `f64_from_u64(u) → i64` | 6.7.21 — Rust's `u as f64` for a u64 / usize: the nearest double, ties to even. `f64_from` reads its word as a SIGNED i64 (`f64_from(2^63)` is −2^63); `f64_from_u64(2^63)` is 2^63, `f64_from_u64(u64::MAX)` is 2^64 |
-| `u64_add_sat` | `u64_add_sat(a, b) → i64` | 6.7.21 — a + b as u64s, u64::MAX on a carry out of bit 63 (Rust's `u64::saturating_add`; the `+\|` operator saturates SIGNED i64) |
-| `f64_to_i8_sat` … `f64_to_u64_sat` | `f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat(x) → i64` | 6.7.21 — Rust's saturating `x as T`: a NaN → 0; truncated toward zero; clamped to T's range, ±inf included (negatives → 0 for an unsigned T). `f64_to_i32_sat(1e10)` is 2147483647 and `f64_to_u16_sat(70000.0)` 65535, where `f64_to` gives 1e10 and 70000. `_i64_sat` is `f64_to`; `_u64_sat` returns the u64's bits (≥ 2^63 reads as a negative i64) |
-| `f32_min` / `f32_max` / `f32_clamp` | `(a, b)` / `(x, lo, hi) → i64` | 6.7.21 — the binary32 forms of `f64_min` / `f64_max` / `f64_clamp`, the same NaN rule (a NaN operand on either side ignored; both NaN → b; equal operands → b; a NaN x passes `clamp`); compared through the exact widening `f32_to`; 32 bits back |
-| `f32_is_nan` / `f32_is_finite` / `f32_is_infinite` / `f32_is_normal`, `f32_copysign`, `f32_total_cmp` | as the f64 forms | 6.7.21 — on the binary32 bits (the low 32; the high half is ignored) |
-| `f32_fract_trunc` / `f32_round_ties_away` | `(x) → i64` | 6.7.21 — Rust's `f32::fract` / `f32::round` (`f32_round_ties_away(2.5f)` is 3.0f, `0x40400000`); ±inf → `0xFFC00000` for fract; exact through the widening |
-| `f32_to_i8_sat` … `f32_to_u64_sat` | `(x) → i64` | 6.7.21 — Rust's saturating `x as T` from an f32 (the f64 rules on the exact widening) |
+| `f64_fmod` | `f64_fmod(x, y) → i64` | C's `fmod`, Rust's f64 `%`: x − n·y with n = trunc(x / y) taken as an EXACT integer, so nothing rounds; x's sign, \|r\| < \|y\|. `f64_fmod(1.0, 0.1)` is 0.09999999999999995, where `1.0 - f64_trunc(1.0 / 0.1) * 0.1` is 0. C11 F.10.7.1's specials: x = ±inf or y = ±0 → `0xFFF8000000000000` (glibc x86-64's NaN, also `ganita_f64_fmod`'s); a NaN operand → x's if x is one, else y's, quiet bit set; y = ±inf → x; x = ±0 → x; an exact multiple → a zero with x's sign (`f64_fmod(-6.0, 3.0)` is -0). glibc's bits, the **same on every target**. ⚠ The operator `%` on two f64 is the integer remainder of their bits, not this (6.7.21) |
+| `f64_rem_euclid` | `f64_rem_euclid(x, y) → i64` | Rust's `f64::rem_euclid`: `f64_fmod`, plus \|y\| when that is negative. The add rounds, so a tiny negative x gives \|y\| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0, as Rust documents — compare with \|y\| for a strict [0, \|y\|)); -0 stays -0; `(-1.0, ±inf)` → +inf; NaN as `f64_fmod` (6.7.21) |
+| `f32_fmod` | `f32_fmod(x, y) → i64` | C's `fmodf` on binary32 bits (the high half is ignored), the `f64_fmod` rules, the invalid NaN `0xFFC00000`, a NaN operand quieted (bit 22). Exact (6.7.21) |
+| `f32_rem_euclid` | `f32_rem_euclid(x, y) → i64` | Rust's `f32::rem_euclid`: `f32_fmod`, plus \|y\| rounded to binary32 when negative (`f32_rem_euclid(-2^-26, 1.0)` is 1.0) (6.7.21) |
+| `f64_fma` | `f64_fma(a: f64, b: f64, c: f64) → f64` | C's `fma`, Rust's `mul_add`: a·b + c rounded ONCE, to nearest, ties to even, a subnormal result too (`a * b + c` rounds twice). The **same bits on every target**: the CPU's own instruction where it has one, integer code elsewhere. An exact cancellation is +0; a negative product too small for a double, plus +0, is -0; every NaN result (a NaN operand, inf · 0, inf − inf) is `0xFFF8000000000000` (6.7.23) |
+| `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal` | `(x) → 0 / 1` | Rust's class tests, on the bits: a NaN (quiet or signalling, either sign); neither infinite nor NaN; ±inf; normal (not ±0, a subnormal, ±inf or a NaN) (6.7.21) |
+| `f64_copysign` | `f64_copysign(x, y) → i64` | \|x\| with y's sign bit (a NaN's sign too) — Rust's `copysign` (6.7.21) |
+| `f64_sin_cos` | `f64_sin_cos(x) → (f64, f64)` | Rust's `sin_cos`: `var s, c = f64_sin_cos(x);` binds two `f64`s, the bits `f64_sin` / `f64_cos` give (6.7.21) |
+| `f64_total_cmp` | `f64_total_cmp(a, b) → -1 / 0 / 1` | Rust's `total_cmp`, IEEE 754 totalOrder on the bits: −NaN < −inf < … < −0 < +0 < … < +inf < +NaN — a deterministic sort key with NaN or signed zeros among the keys (6.7.21) |
+| `f64_fract_trunc` | `f64_fract_trunc(x) → i64` | Rust's `fract` / C's `modf`: x − trunc(x), x's sign, exact — `f64_fract_trunc(-2.75)` is -0.75. An integer (±0 too) → +0; ±inf → `0xFFF8000000000000`; a NaN quieted (6.7.21) |
+| `f64_round_ties_away` | `f64_round_ties_away(x) → i64` | Rust's `round`: the nearest integer, a half rounded AWAY from zero (0.5 → 1, -0.5 → -1, 2.5 → 3; 0.49999999999999994 → 0; -0.4 → -0). The builtin `f64_round` rounds a half to EVEN (0.5 → 0, 2.5 → 2) (6.7.21) |
+| `f64_from_u64` | `f64_from_u64(u) → i64` | Rust's `u as f64` for a u64 / usize: the nearest double, ties to even. `f64_from` reads its word as a SIGNED i64 (`f64_from(2^63)` is −2^63); `f64_from_u64(2^63)` is 2^63, `f64_from_u64(u64::MAX)` is 2^64 (6.7.21) |
+| `u64_add_sat` | `u64_add_sat(a, b) → i64` | a + b as u64s, u64::MAX on a carry out of bit 63 (Rust's `u64::saturating_add`; the `+\|` operator saturates SIGNED i64) (6.7.21) |
+| `f64_to_i8_sat` … `f64_to_u64_sat` | `f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat(x) → i64` | Rust's saturating `x as T`: a NaN → 0; truncated toward zero; clamped to T's range, ±inf included (negatives → 0 for an unsigned T). `f64_to_i32_sat(1e10)` is 2147483647 and `f64_to_u16_sat(70000.0)` 65535, where `f64_to` gives 1e10 and 70000. `_i64_sat` is `f64_to`; `_u64_sat` returns the u64's bits (≥ 2^63 reads as a negative i64) (6.7.21) |
+| `f32_min` / `f32_max` / `f32_clamp` | `(a, b)` / `(x, lo, hi) → i64` | The binary32 forms of `f64_min` / `f64_max` / `f64_clamp`, with the same rules (6.7.21) |
+| `f32_is_nan` / `f32_is_finite` / `f32_is_infinite` / `f32_is_normal`, `f32_copysign`, `f32_total_cmp` | as the f64 forms | On the binary32 bits; the high half is ignored (6.7.21) |
+| `f32_fract_trunc` / `f32_round_ties_away` | `(x) → i64` | Rust's `f32::fract` / `f32::round` (`f32_round_ties_away(2.5f)` is 3.0f, `0x40400000`); ±inf → `0xFFC00000` for fract (6.7.21) |
+| `f32_to_i8_sat` … `f32_to_u64_sat` | `(x) → i64` | Rust's saturating `x as T` from an f32, with the f64 rules (6.7.21) |
 | `gcd` | `gcd(a, b) → i64` | Greatest common divisor |
 | `lcm` | `lcm(a, b) → i64` | Least common multiple |
-| `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included; 6.6.13). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20; it read 0) — and in O(n). Strict `nan` / `inf` front matter; no digits → 0 |
-| `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)`: no NUL is needed, all `n` bytes must be there (up to eight digits are loaded at a time since 6.8.5) and the bytes after them are never used; an `n` of 2147483647 says that a NUL ends the text — `f64_parse`'s grammar and correct rounding, its strict `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
-| `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag: 1 and `*out` (8 bytes) is exactly `f64_parse(s)`, or 0 with `*out` unchanged when `s` does not start with a number — a digit, a `.` with a digit after it, or the strict `nan` / `inf`, after spaces / tabs and one sign (6.7.23: `"null"`, `"north"` and `"."` answered 1 with 0.0) |
-| `f32_parse` / `f32_parse_n` / `f32_parse_ok` | `(s)` / `(s, n)` / `(s, out) → i64` | 6.7.23 — the decimal rounded ONCE to the nearest binary32 (ties to even), as its pattern in the low 32 bits: serde_json's `float_roundtrip`, C's `strtof`, Rust's `parse::<f32>`. The grammar, the bounds and the `_ok` flag are `f64_parse*`'s; `nan` → `0x7FC00000`, `inf` → `0x7F800000` / `0xFF800000`; `f32_parse_ok` stores 8 bytes. `f32_from(f64_parse_n(s, n))` rounds twice: it reads `1.0000000596046448` as 1.0 (`0x3F800001` is nearer), `3.4028235677973366e38` as +inf (f32::MAX) and `7.038531e-26` one ulp high |
-| `f32_from_i64` / `f32_from_u64` | `(n) → i64` | 6.7.23 — Rust's `n as f32` from an i64 / a u64: rounded once, ties to even, the pattern. `f32_from(f64_from(n))` rounds twice past 2^53: 1152921573326323713 is `0x5D800001`, not `0x5D800000` |
-| `f16_from` / `f16_to` | `(x: f32) → i64` / `(h) → f32` | 6.7.23 — binary16 (half precision), for GPU image and vertex formats: an f32 rounded to the nearest binary16, ties to even, as its pattern in the low 16 bits, and the pattern's f32, exact and typed. Subnormals, infinities and signed zeros included; a NaN stays one, quieted. The same bits on every target. |
-| `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — ≤1 ulp, IEEE specials (+inf→+inf, -inf→+0, overflow→+inf, gradual underflow, a subnormal result rounded once), **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.002 % of subnormal results (fdlibm's kernel: ~10 % and ~0.9 %) |
-| `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — ≤1 ulp, `exp2(k) == 2^k` exactly for integral k and `exp2(j/128)` correctly rounded, IEEE specials, a subnormal result rounded once, **same bits on every target** (6.6.8); Arm's table-driven design since 6.7.21: misrounds ~0.1 % of normal and ~0.001 % of subnormal results |
-| `_f64_ln_polyfill` | `_f64_ln_polyfill(x) → i64` | ln x — ≤1 ulp; ±0→-inf, any negative→NaN, +inf→+inf; **same bits on every target** (6.6.8) |
-| `_f64_log2_polyfill` | `_f64_log2_polyfill(x) → i64` | log2 x — ≤1 ulp, `log2(2^k) == k` exactly; specials as ln; **same bits on every target** (6.6.8) |
-| `_f64_sin_polyfill` | `_f64_sin_polyfill(x) → i64` | sin x — ≤1 ulp for every finite x (Payne-Hanek reduction up to DBL_MAX); ±0 kept, ±inf/NaN→NaN; the `f64_sin` builtin on every target; **same bits on every target** (a NaN's sign aside) (6.6.9) |
-| `_f64_cos_polyfill` | `_f64_cos_polyfill(x) → i64` | cos x — ≤1 ulp for every finite x; ±inf/NaN→NaN; the `f64_cos` builtin on every target; **same bits on every target** (a NaN's sign aside) (6.6.9) |
-| `_f64_atan_polyfill` | `_f64_atan_polyfill(x) → i64` | atan x — ≤1 ulp; `atan(±1)` exactly ±π/4, ±inf→±π/2, ±0 kept; **same bits on every target** (6.6.9) |
+| `f64_parse` | `f64_parse(s) → i64` | Parse null-terminated string to f64 — correctly rounded (the nearest double, ties to even, subnormals and both range ends included). An exponent of any length is read exactly when the value is finite and nonzero — a long mantissa can bring a 7-digit exponent into range: `"0." + 999,700 zeros + "1e1000000"` is 1e299 (6.7.20) — in time that grows with the length alone. Spaces, tabs and one sign may stand in front; `nan` and `inf` are read; no digits → 0 |
+| `f64_parse_n` | `f64_parse_n(s, n) → i64` | The span `s[0..n)`: no NUL is needed, all `n` bytes must be there and the bytes after them are never used; an `n` of 2147483647 says that a NUL ends the text — `f64_parse`'s grammar and correct rounding, a `nan` / `inf` whole inside the span; `n <= 0` → 0. `f64_parse_n("2.57,", 3)` is 2.5 (6.7.9) |
+| `f64_parse_ok` | `f64_parse_ok(s, out) → i64` | Parse with success flag: 1 and `*out` (8 bytes) is exactly `f64_parse(s)`, or 0 with `*out` unchanged when `s` does not start with a number — a digit, a `.` with a digit after it, or the strict `nan` / `inf`, after spaces / tabs and one sign (6.7.23) |
+| `f32_parse` / `f32_parse_n` / `f32_parse_ok` | `(s)` / `(s, n)` / `(s, out) → i64` | The decimal rounded ONCE to the nearest binary32 (ties to even), as its pattern in the low 32 bits: serde_json's `float_roundtrip`, C's `strtof`, Rust's `parse::<f32>`. The grammar, the bounds and the `_ok` flag are `f64_parse*`'s; `nan` → `0x7FC00000`, `inf` → `0x7F800000` / `0xFF800000`; `f32_parse_ok` stores 8 bytes. `f32_from(f64_parse_n(s, n))` rounds twice: it reads `1.0000000596046448` as 1.0 (`0x3F800001` is nearer), `3.4028235677973366e38` as +inf (f32::MAX) and `7.038531e-26` one ulp high (6.7.23) |
+| `f32_from_i64` / `f32_from_u64` | `(n) → i64` | Rust's `n as f32` from an i64 / a u64: rounded once, ties to even, the pattern. `f32_from(f64_from(n))` rounds twice past 2^53: 1152921573326323713 is `0x5D800001`, not `0x5D800000` (6.7.23) |
+| `f16_from` / `f16_to` | `(x: f32) → i64` / `(h) → f32` | Binary16 (half precision), for GPU image and vertex formats: an f32 rounded to the nearest binary16, ties to even, as its pattern in the low 16 bits, and the pattern's f32, exact and typed. Subnormals, infinities and signed zeros included; a NaN stays one, quieted. The same bits on every target (6.7.23) |
+| `_f64_exp_polyfill` | `_f64_exp_polyfill(x) → i64` | e^x — +inf→+inf, -inf→+0, overflow→+inf, gradual underflow, a subnormal result rounded once |
+| `_f64_exp2_polyfill` | `_f64_exp2_polyfill(x) → i64` | 2^x — `exp2(k) == 2^k` exactly for integral k and `exp2(j/128)` correctly rounded; the specials as `exp` |
+| `_f64_ln_polyfill` | `_f64_ln_polyfill(x) → i64` | ln x — ±0→-inf, any negative→NaN, +inf→+inf |
+| `_f64_log2_polyfill` | `_f64_log2_polyfill(x) → i64` | log2 x — `log2(2^k) == k` exactly; the specials as `ln` |
+| `_f64_sin_polyfill` | `_f64_sin_polyfill(x) → i64` | sin x — for every finite x up to DBL_MAX; ±0 kept, ±inf/NaN→NaN (whose sign may differ between targets) |
+| `_f64_cos_polyfill` | `_f64_cos_polyfill(x) → i64` | cos x — for every finite x; ±inf/NaN→NaN, as `sin` |
+| `_f64_atan_polyfill` | `_f64_atan_polyfill(x) → i64` | atan x — `atan(±1)` exactly ±π/4, ±inf→±π/2, ±0 kept |
 
-Constants include `F64_ONE` / `F64_TWO` / `F64_HALF` / `F64_PI` (+ `PI_2`,
-`PI_4`, `PI_6`, `2_PI`) / `F64_TAU` / `F64_E` / `F64_LN2` / `F64_LN10` /
-`F64_LOG2E` / `F64_SQRT2` / `F64_FRAC_1_SQRT2`, plus the Dekker
-double-double constants (`F64_DD_SPLIT`, `F64_2PI_*`, `F64_PI2_*`,
-`F64_TRIG_BIG`) of the pre-6.6.9 trig reduction, kept as public constants.
-These are UNTYPED words holding bits: `F64_PI * x` is integer arithmetic on the
-bits (write `f64_mul(F64_PI, x)`, or bind it to an `f64` first). **Rust's
-constants are TYPED (6.7.21)**, so `F64_EPSILON * 4.0` is float arithmetic:
-`F64_MAX`, `F64_MIN_POSITIVE` (2^-1022), `F64_EPSILON` (2^-52), `F64_INFINITY`,
-`F64_NEG_INFINITY`, `F64_NAN` (`0x7FF8000000000000`) — `var … : f64` — and their
-`f32` twins `F32_MAX`, `F32_MIN_POSITIVE` (2^-126), `F32_EPSILON` (2^-23),
-`F32_INFINITY`, `F32_NEG_INFINITY`, `F32_NAN` (`0x7FC00000`). There is no
-`F64_MIN` (Rust's `MIN` is −MAX, C's `DBL_MIN` is `MIN_POSITIVE`).
+**Constants.** `F64_ONE`, `F64_TWO`, `F64_HALF`, `F64_PI`, `F64_PI_2` (π/2), `F64_PI_4`, `F64_PI_6`, `F64_2_PI` (2/π), `F64_TAU`, `F64_E`, `F64_LN2`,
+`F64_LN10`, `F64_LOG2E`, `F64_SQRT2`, `F64_FRAC_1_SQRT2` and a few parts of π for double-double arithmetic are UNTYPED words holding
+bits: `F64_PI * x` is integer arithmetic on the bits (write `f64_mul(F64_PI, x)`, or bind it to an `f64` first).
 
-> ⛔ **Carved out — no longer in `lib/math.cyr`.** The transcendental,
-> hyperbolic, power and combinatorial fns moved into `lib/ganita.cyr` at
-> ganita 1.0.0 / **v6.1.26** and are reachable only via
-> `include "lib/ganita.cyr"` (canonical `ganita_*`, with the legacy names
-> below retained as aliases):
-> `f64_sinh`, `f64_cosh`, `f64_tanh`, `f64_asinh`, `f64_acosh`, `f64_atanh`,
-> `f64_asin`, `f64_acos`, `f64_atan2`, `f64_pow`, `f64_hypot`, `fibonacci`,
-> `binomial`.
+**Rust's constants are TYPED** (6.7.21), so `F64_EPSILON * 4.0` is float arithmetic: `F64_MAX`, `F64_MIN_POSITIVE` (2^-1022), `F64_EPSILON`
+(2^-52), `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_NAN` (`0x7FF8000000000000`), and their `f32` twins `F32_MAX`, `F32_MIN_POSITIVE` (2^-126),
+`F32_EPSILON` (2^-23), `F32_INFINITY`, `F32_NEG_INFINITY`, `F32_NAN` (`0x7FC00000`). There is no `F64_MIN` (Rust's `MIN` is −MAX, C's `DBL_MIN`
+is `MIN_POSITIVE`).
 
 ### overflow.cyr
 
 The call targets of the saturating and checked operators. `a +| b`, `a -| b` and `a *| b` clamp to
-`INT64_MAX` / `INT64_MIN` on signed overflow; `a +? b`, `a -? b` and `a *? b` exit the process
-with code **57** on overflow (agnos's exit included); the wrapping `+%` / `-%` / `*%` compile to
-plain arithmetic and need nothing. The compiler lowers the first six to calls into this file, so
-a program that uses one must `include "lib/overflow.cyr"` (or list `overflow` in `[deps] stdlib`) —
-without it the build fails naming the missing helper (`_sat_add_i64`, …) and the stdlib leaf
-that defines it. The operators are
-not compile-time: a `const` initialiser refuses them. The helpers (`_sat_*_i64`, `_chk_*_i64`) are
-private; there is no public fn. Includes: fatal (the exit, a leaf of one fn; 6.8.0).
+`INT64_MAX` / `INT64_MIN` on signed overflow; `a +? b`, `a -? b` and `a *? b` end the program
+with exit code **57** on overflow. The compiler makes calls of them, so
+a program that uses one includes `lib/overflow.cyr` (or lists `overflow` in `[deps] stdlib`);
+without it the build fails and names the file. The wrapping `+%` / `-%` / `*%` need nothing. A `const`'s
+value cannot use the six. There is no public function. Includes: fatal.
 
 ### simd.cyr
 
-Typed SIMD wrappers over the compiler's packed-vector builtins. **SIMD Phase 5 is complete (v6.4.32): every verb runs on all four backends** — x86 (SSE + AVX2), aarch64 NEON, Windows PE (value-form params + returns, v6.4.31), and cx bytecode (per-lane scalar loops, v6.4.32) — and on riscv64 since 6.8.2 (per-lane loops with x86_64's bits; its base has no vector instruction). Each operation has a value-form (non-PE targets, plus PE since v6.4.31) and a pointer-form (universal) variant; the parser auto-routes `&x` calls to the `_ptr` siblings.
+Typed SIMD wrappers over the compiler's packed-vector builtins, on every target: x86_64 uses SSE and AVX2, aarch64 NEON, and riscv64 and cx loops over the lanes with the same answers but for what is told below. Includes: cpuid.
 
-The surface spans four vector families plus flat-array packed verbs:
+Most operations have two forms: one that takes vectors, `f64v2_add(a, b)`, and one that takes their addresses, `f64v2_add_ptr(&a, &b)`; a call `f64v2_add(&a, &b)` goes to the second. The four vector families and the flat arrays:
 
-- **f64v2 (2-lane) / f64v4 (4-lane)** — the double-precision vectors detailed in the table below.
-- **f32v4 (4-lane) / f32v8 (8-lane, 256-bit AVX2 on x86)** — single-precision `make`/`splat`/`lane`/`add`/`sub`/`mul`/`fmadd`/`dot`. On aarch64, f32v8 routes through native f32v4 NEON (native 256-bit is x86-AVX2-only).
-- **integer vectors** — `i8v16`/`i16v8`/`i32v4`/`i64v2` (+ unsigned) with `iv_add`/`iv_sub`/`iv_mul` (mul is i16/i32/i64; there is no 8-bit vector multiply), the bitwise `iv_and`/`iv_or`/`iv_xor`, the logical shifts `iv_shr`/`iv_shl` by one count for every lane (1-byte lanes included; a count written as a number must be below the lane's bits, a computed one wraps at the lane width), the 16-entry byte lookup `iv_tbl8` (`dst[i] = table[idx[i] & 15]`; SSSE3 on x86, as `iv_dp8`) — these six since 6.7.22, with `_and`/`_or`/`_xor`/`_shr`/`_shl` wrappers on all eight signed and unsigned types and `i8v16_tbl`/`u8v16_tbl` — and `iv_dp8` (u8·i8→i32 widening int8 dot, the BitNet inner loop; exact on every target, the i32 sum wrapping past ±2^31; on x86 it needs SSE4.1 — `pmovzxbw` / `pmovsxbw` since 6.7.19, as `iv_mul` on 32-bit lanes needs `pmulld` — where it needed SSSE3).
-- **flat-array packed verbs** — `f32v_*`/`f64v_*`/`iv_*` (and the 256-bit `f32v8_*`/`f64v256_*`) over `(&dst, &a, &b, n)` pointer+count arguments: `add`/`sub`/`mul`/`div`/`sqrt`/`abs`/`fmadd`/`dot`/`scale`/`axpy`, and for `iv_*` `and`/`or`/`xor`/`shr`/`shl`/`tbl8`. Every verb runs on every backend (the cx bytecode oracle lowers them to per-lane scalar loops), and `n` is exact on every target — the packed loop covers the whole registers and a scalar tail the rest, so exactly `n` elements are read and written and a dot sums exactly `n` products. A literal `n` that is a multiple of the lanes emits no tail. Until 6.7.19 x86 and aarch64 rounded `n` up to the lane count, writing up to 3 (`f64v256_*`) or 15 (`iv_*` on bytes) elements past `dst`. `iv_dp8` is exact on every target: until 6.7.19 x86 summed each adjacent pair of u8 × i8 products in a saturating i16 (`pmaddubsw`), so a pair sum past ±32767 clamped (sixteen 255 × 127 pairs gave 262136 on x86, 518160 on aarch64 and cx); and cx returned the whole i64 sum where x86 and aarch64 wrap the i32 (70000 × 255 × -128: -2284800000 on cx, 2010167296 natively). The float VALUES are not identical on every target — two known divergences:
-  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy` are fused — one rounding, `fmla` — on aarch64 (where `f64v256_fmadd` / `f64v256_dot` delegate to them) and two roundings (`mulpd` + `addpd`, `vmulpd` + `vaddpd`) on x86, riscv64 and cx; `f32v8_fma` is the reverse, fused on x86 (`vfmadd231ps`) and riscv64 (`fmadd.s`) and `fmul` + `fadd` on aarch64 and cx. For one scalar, `f64_fma` ([math.cyr](#mathcyr), 6.7.23) rounds once on every target.
-  - **A float dot's summation order is the target's**: lane accumulators reduced at the end on x86, aarch64 and riscv64 (in x86_64's order there), one running sum on cx, so its last bits can differ.
+- **f64v2 (2-lane) / f64v4 (4-lane)** — double precision, in the table below.
+- **f32v4 (4-lane)** — single-precision `make`/`splat`/`lane`/`add`/`sub`/`mul`/`fmadd`/`dot`. **f32v8 (8-lane)** has `make`, `splat` and, in the address form alone, `f32v8_lane0_ptr` … `f32v8_lane7_ptr`, `f32v8_add_ptr`, `f32v8_sub_ptr`, `f32v8_mul_ptr`, `f32v8_fma_ptr` and `f32v8_dot_ptr`: without the `_ptr` those names are the flat-array builtins below. It runs on any CPU, and uses the 256-bit instructions where they are there.
+- **integer vectors** — `i8v16`/`i16v8`/`i32v4`/`i64v2` and the unsigned `u8v16`/`u16v8`/`u32v4`/`u64v2`: `add`, `sub`, `mul` (not on 8-bit lanes) on the signed ones, and on all eight `and`, `or`, `xor`, and the logical `shr` / `shl` by one count for every lane; `i8v16_tbl` / `u8v16_tbl` look 16 bytes up in a table of 16 (6.7.22). A shift count written as a number must be below the lane's bits; a computed one wraps at the lane's width.
+- **flat arrays** — the builtins `f32v_*`, `f64v_*` and `iv_*`, and the 256-bit `f32v8_*` and `f64v256_*`, over `(&dst, &a, &b, n)`, `iv_*` with the lane's width in bytes after `n`: `add`/`sub`/`mul`/`div`/`sqrt`/`abs`/`fmadd`/`dot`/`scale`/`axpy`, and for `iv_*` `and`/`or`/`xor`/`shr`/`shl`/`tbl8` and `iv_dp8`, the sum of u8 × i8 products as an i32 that wraps (the [guide](guides/cyrius-guide.md) has the whole list). `n` is exact on every target: exactly `n` elements are read and written, and a dot sums `n` products (6.7.19). On x86_64 `iv_tbl8` needs SSSE3, `iv_dp8` and `iv_mul` on 32-bit lanes SSE4.1, and the 256-bit ones AVX2 or, for `f32v8_fma`, FMA3: ask `simd_has_avx2()` / `simd_has_fma()`. The integer answers are the same on every target; the float ones may differ in two ways:
+  - **Fused on one target, two roundings on the others.** `f64v_fmadd` / `f64v_dot` / `f64v_axpy`, and with them `f64v2_fmadd` and `f64v4_fmadd`, round once on aarch64 and twice on x86_64, riscv64 and cx. `f32v8_fma` is the reverse: once on x86_64 and riscv64, twice on aarch64 and cx. `f32v8_fma_ptr` rounds once only where `simd_has_fma()` is 1, and `f32v_fmadd` nowhere. For one scalar, `f64_fma` ([math.cyr](#mathcyr)) rounds once on every target.
+  - **The order in which a float dot is summed**: lane by lane and then together on x86_64, aarch64 and riscv64, one running sum on cx, so its last bits can differ.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `f64v2_make` | `f64v2_make(lo, hi) → f64v2` | Create f64v2 from two i64 bit patterns |
+| `f64v2_make` | `f64v2_make(lo_bits, hi_bits) → f64v2` | Create f64v2 from two i64 bit patterns |
 | `f64v2_lo` | `f64v2_lo(v) → i64` | Extract low lane |
 | `f64v2_lo_ptr` | `f64v2_lo_ptr(p) → i64` | Extract low lane (pointer form) |
 | `f64v2_hi` | `f64v2_hi(v) → i64` | Extract high lane |
 | `f64v2_hi_ptr` | `f64v2_hi_ptr(p) → i64` | Extract high lane (pointer form) |
 | `f64v2_add` | `f64v2_add(a, b) → f64v2` | Packed-double addition |
-| `f64v2_add_ptr` | `f64v2_add_ptr(a, b) → f64v2` | Packed-double add (pointer form) |
+| `f64v2_add_ptr` | `f64v2_add_ptr(a_ptr, b_ptr) → f64v2` | Packed-double add (pointer form) |
 | `f64v2_sub` | `f64v2_sub(a, b) → f64v2` | Packed-double subtraction |
-| `f64v2_sub_ptr` | `f64v2_sub_ptr(a, b) → f64v2` | Packed-double subtract (pointer form) |
+| `f64v2_sub_ptr` | `f64v2_sub_ptr(a_ptr, b_ptr) → f64v2` | Packed-double subtract (pointer form) |
 | `f64v2_mul` | `f64v2_mul(a, b) → f64v2` | Packed-double multiply |
-| `f64v2_mul_ptr` | `f64v2_mul_ptr(a, b) → f64v2` | Packed-double multiply (pointer form) |
+| `f64v2_mul_ptr` | `f64v2_mul_ptr(a_ptr, b_ptr) → f64v2` | Packed-double multiply (pointer form) |
 | `f64v2_div` | `f64v2_div(a, b) → f64v2` | Packed-double divide |
-| `f64v2_div_ptr` | `f64v2_div_ptr(a, b) → f64v2` | Packed-double divide (pointer form) |
-| `f64v2_fmadd` | `f64v2_fmadd(a, b, c) → f64v2` | Fused multiply-add (a*b+c) |
-| `f64v2_fmadd_ptr` | `f64v2_fmadd_ptr(a, b, c) → f64v2` | Fused multiply-add (pointer form) |
+| `f64v2_div_ptr` | `f64v2_div_ptr(a_ptr, b_ptr) → f64v2` | Packed-double divide (pointer form) |
+| `f64v2_fmadd` | `f64v2_fmadd(a, b, c) → f64v2` | a*b+c per lane; how often it rounds is told above |
+| `f64v2_fmadd_ptr` | `f64v2_fmadd_ptr(a_ptr, b_ptr, c_ptr) → f64v2` | The same (pointer form) |
 | `f64v2_dot` | `f64v2_dot(a, b) → i64` | Dot product |
-| `f64v2_dot_ptr` | `f64v2_dot_ptr(a, b) → i64` | Dot product (pointer form) |
+| `f64v2_dot_ptr` | `f64v2_dot_ptr(a_ptr, b_ptr) → i64` | Dot product (pointer form) |
 | `f64v2_scale` | `f64v2_scale(a, s) → f64v2` | Scalar multiply |
-| `f64v2_scale_ptr` | `f64v2_scale_ptr(a, s) → f64v2` | Scalar multiply (pointer form) |
+| `f64v2_scale_ptr` | `f64v2_scale_ptr(a_ptr, s) → f64v2` | Scalar multiply (pointer form) |
 | `f64v2_abs` | `f64v2_abs(a) → f64v2` | Absolute value per lane |
-| `f64v2_abs_ptr` | `f64v2_abs_ptr(a) → f64v2` | Absolute value (pointer form) |
+| `f64v2_abs_ptr` | `f64v2_abs_ptr(a_ptr) → f64v2` | Absolute value (pointer form) |
 | `f64v2_sqrt` | `f64v2_sqrt(a) → f64v2` | Square root per lane |
-| `f64v2_sqrt_ptr` | `f64v2_sqrt_ptr(a) → f64v2` | Square root (pointer form) |
+| `f64v2_sqrt_ptr` | `f64v2_sqrt_ptr(a_ptr) → f64v2` | Square root (pointer form) |
 | `f64v4_make` | `f64v4_make(b0, b1, b2, b3) → f64v4` | Create f64v4 from four i64 bit patterns |
 | `f64v4_lane0` | `f64v4_lane0(v) → i64` | Extract lane 0 |
 | `f64v4_lane0_ptr` | `f64v4_lane0_ptr(p) → i64` | Extract lane 0 (pointer form) |
@@ -1523,161 +1486,194 @@ The surface spans four vector families plus flat-array packed verbs:
 | `f64v4_lane3` | `f64v4_lane3(v) → i64` | Extract lane 3 |
 | `f64v4_lane3_ptr` | `f64v4_lane3_ptr(p) → i64` | Extract lane 3 (pointer form) |
 | `f64v4_add` | `f64v4_add(a, b) → f64v4` | 4-lane packed-double add |
-| `f64v4_add_ptr` | `f64v4_add_ptr(a, b) → f64v4` | 4-lane add (pointer form) |
+| `f64v4_add_ptr` | `f64v4_add_ptr(a_ptr, b_ptr) → f64v4` | 4-lane add (pointer form) |
 | `f64v4_sub` | `f64v4_sub(a, b) → f64v4` | 4-lane packed-double subtract |
-| `f64v4_sub_ptr` | `f64v4_sub_ptr(a, b) → f64v4` | 4-lane subtract (pointer form) |
+| `f64v4_sub_ptr` | `f64v4_sub_ptr(a_ptr, b_ptr) → f64v4` | 4-lane subtract (pointer form) |
 | `f64v4_mul` | `f64v4_mul(a, b) → f64v4` | 4-lane packed-double multiply |
-| `f64v4_mul_ptr` | `f64v4_mul_ptr(a, b) → f64v4` | 4-lane multiply (pointer form) |
+| `f64v4_mul_ptr` | `f64v4_mul_ptr(a_ptr, b_ptr) → f64v4` | 4-lane multiply (pointer form) |
 | `f64v4_div` | `f64v4_div(a, b) → f64v4` | 4-lane packed-double divide |
-| `f64v4_div_ptr` | `f64v4_div_ptr(a, b) → f64v4` | 4-lane divide (pointer form) |
-| `f64v4_fmadd` | `f64v4_fmadd(a, b, c) → f64v4` | 4-lane fused multiply-add |
-| `f64v4_fmadd_ptr` | `f64v4_fmadd_ptr(a, b, c) → f64v4` | 4-lane FMA (pointer form) |
+| `f64v4_div_ptr` | `f64v4_div_ptr(a_ptr, b_ptr) → f64v4` | 4-lane divide (pointer form) |
+| `f64v4_fmadd` | `f64v4_fmadd(a, b, c) → f64v4` | a*b+c per lane, as `f64v2_fmadd` |
+| `f64v4_fmadd_ptr` | `f64v4_fmadd_ptr(a_ptr, b_ptr, c_ptr) → f64v4` | The same (pointer form) |
 | `f64v4_dot` | `f64v4_dot(a, b) → i64` | 4-lane dot product |
-| `f64v4_dot_ptr` | `f64v4_dot_ptr(a, b) → i64` | 4-lane dot product (pointer form) |
+| `f64v4_dot_ptr` | `f64v4_dot_ptr(a_ptr, b_ptr) → i64` | 4-lane dot product (pointer form) |
 | `f64v4_scale` | `f64v4_scale(a, s) → f64v4` | 4-lane scalar multiply |
-| `f64v4_scale_ptr` | `f64v4_scale_ptr(a, s) → f64v4` | 4-lane scalar multiply (pointer form) |
+| `f64v4_scale_ptr` | `f64v4_scale_ptr(a_ptr, s) → f64v4` | 4-lane scalar multiply (pointer form) |
 | `f64v4_abs` | `f64v4_abs(a) → f64v4` | 4-lane absolute value |
-| `f64v4_abs_ptr` | `f64v4_abs_ptr(a) → f64v4` | 4-lane absolute value (pointer form) |
+| `f64v4_abs_ptr` | `f64v4_abs_ptr(a_ptr) → f64v4` | 4-lane absolute value (pointer form) |
 | `f64v4_sqrt` | `f64v4_sqrt(a) → f64v4` | 4-lane square root |
-| `f64v4_sqrt_ptr` | `f64v4_sqrt_ptr(a) → f64v4` | 4-lane square root (pointer form) |
+| `f64v4_sqrt_ptr` | `f64v4_sqrt_ptr(a_ptr) → f64v4` | 4-lane square root (pointer form) |
+| `simd_has_avx2` / `simd_has_fma` | `() → 0/1` | Can AVX2 / FMA3 code run here: the CPU has it and the system saves its registers. 0 on every target but x86_64 |
 
-### matrix.cyr
+### ganita: linear algebra
 
-> **Carved into `lib/ganita.cyr` (ganita 1.0.0, v6.1.26).** Matrix +
-> linear-algebra now live in the `ganita` fold (canonical `ganita_*`
-> names; the `mat_*` names below are kept as legacy aliases). No longer
-> stdlib — `include "lib/ganita.cyr"`.
+Dense matrices of f64 values, stored row by row, and their decompositions. They are the ganita fold's:
+`include "lib/ganita.cyr"`. An answer named `f64` is its bits in an i64, and `m` is a pointer. The names without `ganita_` (`mat_mul`,
+`f64_pow`, …) are older aliases, kept for programs that have them and to be removed; write the names below.
 
-Row-major dense matrix operations on f64 values (stored as i64 bit patterns). Requires alloc.cyr, fmt.cyr, string.cyr.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `mat_new` | `mat_new(rows, cols) → i64` | Create zero-filled rows×cols matrix |
-| `mat_rows` | `mat_rows(m) → i64` | Get number of rows |
-| `mat_cols` | `mat_cols(m) → i64` | Get number of columns |
-| `mat_get` | `mat_get(m, r, c) → i64` | Get element at (row, col) |
-| `mat_set` | `mat_set(m, r, c, val)` | Set element at (row, col) |
-| `mat_identity` | `mat_identity(n) → i64` | Create n×n identity matrix |
-| `mat_from` | `mat_from(rows, cols, data) → i64` | Create matrix from flat array |
-| `mat_add` | `mat_add(a, b) → i64` | Matrix addition (returns new) |
-| `mat_sub` | `mat_sub(a, b) → i64` | Matrix subtraction (returns new) |
-| `mat_scale` | `mat_scale(a, scalar) → i64` | Scalar multiply (returns new) |
-| `mat_mul` | `mat_mul(a, b) → i64` | Matrix multiply (a is m×k, b is k×n) |
-| `mat_transpose` | `mat_transpose(a) → i64` | Transpose matrix |
-| `mat_dot` | `mat_dot(a, b, n) → i64` | Dot product of two n-element arrays |
-| `mat_print` | `mat_print(m)` | Print matrix to stdout. 0 when all of it went out, -2 for a null matrix, else the first failed write's negative errno, with nothing written after it (6.8.4; before, 0 whatever became of the text) |
-
-### linalg.cyr
-
-> **Carved into `lib/ganita.cyr` (ganita 1.0.0, v6.1.26)** alongside
-> `matrix.cyr`. No longer stdlib — `include "lib/ganita.cyr"` (legacy
-> `mat_*` aliases retained).
-
-Dense linear algebra on f64 matrices. Decompositions (LU, Cholesky, QR, SVD, eigendecomposition), solvers, and factorization utilities. Requires alloc.cyr, math.cyr, matrix.cyr.
+The fold also has the scalar functions `lib/math.cyr` does not: `ganita_f64_pow`, `_hypot`, `_cbrt`, `_tan`, `_asin`, `_acos`, `_atan2`,
+`_sinh`, `_cosh`, `_tanh`, `_asinh`, `_acosh`, `_atanh`, correctly rounded ones (`…_cr`), an f32 set, `ganita_fibonacci` and `ganita_binomial`.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `mat_copy` | `mat_copy(m) → i64` | Deep copy matrix |
-| `mat_neg` | `mat_neg(m) → i64` | Negate all elements |
-| `mat_row` | `mat_row(m, r) → i64` | Extract row as flat array |
-| `mat_col` | `mat_col(m, c) → i64` | Extract column as flat array |
-| `mat_set_row` | `mat_set_row(m, r, data)` | Overwrite row from array |
-| `mat_set_col` | `mat_set_col(m, c, data)` | Overwrite column from array |
-| `mat_submatrix` | `mat_submatrix(m, r0, c0, r1, c1) → i64` | Extract submatrix [r0..r1, c0..c1) |
-| `mat_frobenius` | `mat_frobenius(m) → i64` | Frobenius norm |
-| `mat_max_norm` | `mat_max_norm(m) → i64` | Infinity norm (max abs row sum) |
-| `mat_is_symmetric` | `mat_is_symmetric(m, tol) → 0/1` | Symmetry check within tolerance |
-| `mat_eq` | `mat_eq(a, b, tol) → 0/1` | Element-wise equality within tolerance |
-| `mat_trace` | `mat_trace(m) → i64` | Trace (sum of diagonal) |
-| `mat_lu` | `mat_lu(m, out_lu, out_piv) → i64` | LU decomposition with partial pivoting |
-| `mat_lu_solve` | `mat_lu_solve(lu, piv, b, out_x) → i64` | Solve Ax=b from LU factors (0, or -2 refused) |
-| `mat_det` | `mat_det(m) → i64` | Determinant via LU |
-| `mat_inv` | `mat_inv(m) → i64` | Matrix inverse via LU (0 if singular) |
-| `mat_cholesky` | `mat_cholesky(m, out_l) → 0/1` | Cholesky factorization (SPD matrices) |
-| `mat_cholesky_solve` | `mat_cholesky_solve(l, b, out_x) → i64` | Solve Ax=b from Cholesky factor (0, or -2 refused) |
-| `mat_qr` | `mat_qr(m, out_q, out_r) → i64` | QR decomposition via Householder (0, -1 out of memory, -2 refused) |
-| `mat_gaussian_elim` | `mat_gaussian_elim(aug) → 0/1` | Gaussian elimination on augmented matrix |
-| `mat_least_squares` | `mat_least_squares(a, b, out_x) → i64` | Least-squares solve via QR (0, -1 out of memory, -2 refused) |
-| `mat_eigen_sym` | `mat_eigen_sym(m, out_vals, out_vecs) → i64` | Eigendecomposition (symmetric) via Jacobi |
-| `mat_svd` | `mat_svd(m, out_u, out_sigma, out_vt) → i64` | SVD by one-sided Jacobi on a pivoted QR (0, -1 out of memory, -2 refused, -3 no convergence) |
-| `mat_pseudo_inv` | `mat_pseudo_inv(m) → i64` | Moore-Penrose pseudoinverse |
-| `mat_rank` | `mat_rank(m, tol) → i64` | Numerical rank (SVD-based) |
-| `mat_condition` | `mat_condition(m) → i64` | Condition number σ_max/σ_min (-1 if singular) |
+| `ganita_mat_new` | `ganita_mat_new(rows, cols) → m/0` | A zero-filled rows×cols matrix; 0 for a size that is not positive or cannot be had |
+| `ganita_mat_rows` | `ganita_mat_rows(m) → i64` | Get number of rows |
+| `ganita_mat_cols` | `ganita_mat_cols(m) → i64` | Get number of columns |
+| `ganita_mat_get` | `ganita_mat_get(m, r, c) → f64` | The element at (r, c), its bits. ⚠ Not checked: an index outside the matrix reads other memory |
+| `ganita_mat_set` | `ganita_mat_set(m, r, c, val)` | Set the element at (r, c). ⚠ Not checked, as `ganita_mat_get` |
+| `ganita_mat_identity` | `ganita_mat_identity(n) → m/0` | The n×n identity matrix |
+| `ganita_mat_from` | `ganita_mat_from(rows, cols, data) → m/0` | A matrix from an array, row by row |
+| `ganita_mat_add` | `ganita_mat_add(a, b) → m/0` | A + B, a new matrix; 0 when the shapes differ |
+| `ganita_mat_sub` | `ganita_mat_sub(a, b) → m/0` | A − B, a new matrix; 0 when the shapes differ |
+| `ganita_mat_scale` | `ganita_mat_scale(a, scalar) → m/0` | Every element times `scalar`, a new matrix |
+| `ganita_mat_mul` | `ganita_mat_mul(a, b) → m/0` | A · B (m×k by k×n), a new matrix; 0 when the shapes do not fit |
+| `ganita_mat_transpose` | `ganita_mat_transpose(a) → m/0` | The transpose, a new matrix |
+| `ganita_mat_dot` | `ganita_mat_dot(a, b, n) → f64` | The dot product of two arrays of n elements |
+| `ganita_mat_print` | `ganita_mat_print(m) → 0/-errno` | Print to stdout. -2 for a null matrix, else the errno of the first write that failed, with nothing written after it |
+| `ganita_mat_copy` | `ganita_mat_copy(m) → m/0` | A copy |
+| `ganita_mat_neg` | `ganita_mat_neg(m) → m/0` | Every element negated, a new matrix |
+| `ganita_mat_row` | `ganita_mat_row(m, r) → array/0` | A row as an array; 0 for no such row |
+| `ganita_mat_col` | `ganita_mat_col(m, c) → array/0` | A column as an array; 0 for no such column |
+| `ganita_mat_set_row` | `ganita_mat_set_row(m, r, data)` | Overwrite row from array |
+| `ganita_mat_set_col` | `ganita_mat_set_col(m, c, data)` | Overwrite column from array |
+| `ganita_mat_submatrix` | `ganita_mat_submatrix(m, r0, c0, r1, c1) → m/0` | The rows r0 .. r1 and the columns c0 .. c1, the ends left out |
+| `ganita_mat_frobenius` | `ganita_mat_frobenius(m) → f64` | Frobenius norm |
+| `ganita_mat_max_norm` | `ganita_mat_max_norm(m) → f64` | Infinity norm (the largest sum of absolute values in a row) |
+| `ganita_mat_is_symmetric` | `ganita_mat_is_symmetric(m, tol) → 0/1` | Symmetry check within tolerance |
+| `ganita_mat_eq` | `ganita_mat_eq(a, b, tol) → 0/1` | Element-wise equality within tolerance |
+| `ganita_mat_trace` | `ganita_mat_trace(m) → f64` | Trace (sum of the diagonal) |
+| `ganita_mat_lu` | `ganita_mat_lu(m, out_lu, out_piv) → 1/-1/0` | LU decomposition with partial pivoting: the sign of the permutation, or 0 for a singular matrix or one that is not square |
+| `ganita_mat_lu_solve` | `ganita_mat_lu_solve(lu, piv, b, out_x) → 0/-2` | Solve A·x = b from the LU factors; -2: refused, nothing written |
+| `ganita_mat_det` | `ganita_mat_det(m) → f64` | Determinant, by LU; 0.0 for a singular matrix |
+| `ganita_mat_inv` | `ganita_mat_inv(m) → m/0` | Inverse, by LU; 0 if singular |
+| `ganita_mat_cholesky` | `ganita_mat_cholesky(m, out_l) → 1/0` | Cholesky factorization; 0 when the matrix is not symmetric positive definite |
+| `ganita_mat_cholesky_solve` | `ganita_mat_cholesky_solve(l, b, out_x) → 0/-2` | Solve A·x = b from the Cholesky factor; -2: refused |
+| `ganita_mat_qr` | `ganita_mat_qr(m, out_q, out_r) → 0/-1/-2` | QR decomposition (Householder); -1: out of memory, -2: refused |
+| `ganita_mat_gaussian_elim` | `ganita_mat_gaussian_elim(aug) → 1/0` | Gaussian elimination on an n×(n+1) augmented matrix; 0 if singular |
+| `ganita_mat_least_squares` | `ganita_mat_least_squares(a, b, out_x) → 0/-1/-2` | Least-squares solution by QR; -1: out of memory, -2: refused, a column that depends on the others among it |
+| `ganita_mat_eigen_sym` | `ganita_mat_eigen_sym(m, out_vals, out_vecs) → n/-1/-2/-3` | Eigenvalues and eigenvectors of a symmetric matrix (Jacobi): the rotations made, or -1: out of memory, -2: refused, -3: no convergence |
+| `ganita_mat_svd` | `ganita_mat_svd(m, out_u, out_sigma, out_vt) → 0/-1/-2/-3` | Singular value decomposition; -1: out of memory, -2: refused (fewer rows than columns among it), -3: no convergence |
+| `ganita_mat_pseudo_inv` | `ganita_mat_pseudo_inv(m) → m/0` | Moore-Penrose pseudoinverse |
+| `ganita_mat_rank` | `ganita_mat_rank(m, tol) → n/-1/-2/-3` | Numerical rank, by SVD, with its codes |
+| `ganita_mat_condition` | `ganita_mat_condition(m) → f64` | Condition number σ_max/σ_min; -1.0 if singular, NaN when it cannot be computed |
 
-### bigint.cyr
+### bayan: data formats
 
-> **Carved into `lib/bayan.cyr` (bayan 1.0.0, v6.1.25).** No longer
-> stdlib — `include "lib/bayan.cyr"` (legacy aliases retained).
+JSON, TOML, CYML, base64 and CSV are the bayan fold's: `include "lib/bayan.cyr"`. This is the small part of it that programs use most;
+it also reads JSON into a tree and as a stream, YAML and Markdown. The names without `bayan_` (`json_parse`, `toml_parse`,
+`u256_add`, …) are older aliases, kept for programs that have them and to be removed; write the names below. `src` is a `Str`; a path, and
+the text that base64, CSV and the hex functions take, is a C string.
 
-256-bit unsigned integer arithmetic (4×64-bit limbs, little-endian). Core operations: add, subtract, multiply, modular reduction, shift, compare, and hex conversion. Designed for elliptic-curve arithmetic (Ed25519, secp256k1). Requires alloc.cyr, string.cyr.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `u256_zero` | `u256_zero() → i64` | Create zero u256 |
-| `u256_from` | `u256_from(val) → i64` | Create u256 from u64 |
-| `u256_copy` | `u256_copy(dst, src)` | Copy u256 |
-| `u256_clone` | `u256_clone(a) → i64` | Clone u256 (allocates new) |
-| `u256_limb` | `u256_limb(a, i) → i64` | Get limb i |
-| `u256_set_limb` | `u256_set_limb(a, i, v)` | Set limb i |
-| `u256_is_zero` | `u256_is_zero(a) → 0/1` | Check if zero |
-| `u256_cmp` | `u256_cmp(a, b) → 1/0/-1` | Compare (1 if a>b, -1 if a<b, 0 if equal) |
-| `u256_eq` | `u256_eq(a, b) → 0/1` | Equality check |
-| `u256_add` | `u256_add(r, a, b) → i64` | Add (returns carry) |
-| `u256_sub` | `u256_sub(r, a, b) → i64` | Subtract (returns borrow) |
-| `u256_mul` | `u256_mul(r, a, b)` | Multiply (truncates to 256 bits) |
-| `u256_shl1` | `u256_shl1(r, a) → i64` | Left shift by 1 bit |
-| `u256_shr1` | `u256_shr1(r, a)` | Right shift by 1 bit |
-| `u256_mod` | `u256_mod(r, a, p)` | Modular reduction r = a mod p |
-| `u256_addmod` | `u256_addmod(r, a, b, p)` | Modular add (a+b) mod p |
-| `u256_submod` | `u256_submod(r, a, b, p)` | Modular subtract (a-b) mod p |
-| `u256_mulmod` | `u256_mulmod(r, a, b, p)` | Modular multiply (a*b) mod p |
-| `u256_to_hex` | `u256_to_hex(a) → i64` | Format as 64-char hex string |
-| `u256_from_hex` | `u256_from_hex(s) → i64` | Parse hex string to u256 |
-
-### u128.cyr
-
-> **Carved into `lib/bayan.cyr` (bayan 1.0.0, v6.1.25).** No longer
-> stdlib — `include "lib/bayan.cyr"` (legacy aliases retained).
-
-128-bit unsigned integer helpers: construction, arithmetic (add, subtract, multiply), bitwise ops, shifts, comparisons, and division with modulo. Hardware fast-path for 64-bit divisors. Provides u64 modular arithmetic (mulmod, powmod) for cryptographic operations.
+**JSON**, one object's members as pairs:
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `u128_set` | `u128_set(dst, lo, hi)` | Set both limbs |
-| `u128_from_u64` | `u128_from_u64(dst, lo)` | Zero-extend u64 to u128 |
-| `u128_copy` | `u128_copy(dst, src)` | Copy 16 bytes |
-| `u128_lo` | `u128_lo(ptr) → i64` | Low 64-bit limb |
-| `u128_hi` | `u128_hi(ptr) → i64` | High 64-bit limb |
-| `u128_eq` | `u128_eq(a, b) → 0/1` | Byte-identical equality |
-| `u128_is_zero` | `u128_is_zero(ptr) → 0/1` | Zero test |
-| `u128_add` | `u128_add(dst, a, b)` | Addition (wraps at 2^128) |
-| `u128_sub` | `u128_sub(dst, a, b)` | Subtraction (wraps at 2^128) |
-| `u128_addeq` | `u128_addeq(dst, src)` | In-place add |
-| `u128_subeq` | `u128_subeq(dst, src)` | In-place subtract |
-| `u128_mul` | `u128_mul(dst, a, b)` | Multiply (wraps at 2^128) |
-| `u128_muleq` | `u128_muleq(dst, src)` | In-place multiply |
-| `u128_shl` | `u128_shl(dst, src, n)` | Left shift by n bits |
-| `u128_shr` | `u128_shr(dst, src, n)` | Logical right shift by n bits |
-| `u128_shleq` | `u128_shleq(dst, n)` | In-place left shift |
-| `u128_shreq` | `u128_shreq(dst, n)` | In-place right shift |
-| `u128_and` | `u128_and(dst, a, b)` | Bitwise AND |
-| `u128_or` | `u128_or(dst, a, b)` | Bitwise OR |
-| `u128_xor` | `u128_xor(dst, a, b)` | Bitwise XOR |
-| `u128_not` | `u128_not(dst, src)` | Bitwise NOT |
-| `u128_andeq` | `u128_andeq(dst, src)` | In-place AND |
-| `u128_oreq` | `u128_oreq(dst, src)` | In-place OR |
-| `u128_xoreq` | `u128_xoreq(dst, src)` | In-place XOR |
-| `u128_ugt` | `u128_ugt(a, b) → 0/1` | Unsigned greater-than |
-| `u128_uge` | `u128_uge(a, b) → 0/1` | Unsigned greater-or-equal |
-| `u128_ult` | `u128_ult(a, b) → 0/1` | Unsigned less-than |
-| `u128_ule` | `u128_ule(a, b) → 0/1` | Unsigned less-or-equal |
-| `u128_divmod` | `u128_divmod(qdst, rdst, a, b)` | Division with remainder (exits on division by zero) |
-| `u128_div` | `u128_div(dst, a, b)` | Quotient only |
-| `u128_mod` | `u128_mod(dst, a, b)` | Remainder only |
-| `u128_diveq` | `u128_diveq(dst, src)` | In-place divide |
-| `u128_modeq` | `u128_modeq(dst, src)` | In-place modulo |
-| `u64_mulmod` | `u64_mulmod(a, b, m) → i64` | (a*b) mod m (u64, hardware fast-path) |
-| `u64_powmod` | `u64_powmod(base, exp, m) → i64` | base^exp mod m (u64, square-and-multiply) |
+| `bayan_json_parse` | `bayan_json_parse(src) → vec/0` | The members of an object, in order, each value as its source text (escapes stay as written; a nested value is one value). 0 for a text that is not a whole object, or has a key twice; `bayan_json_last_error()` and `bayan_json_last_error_pos()` say why and where |
+| `bayan_json_get_by_cstr` / `_by_str` | `bayan_json_get_by_cstr(pairs, key) → Str/0` | The value of a key, given as a C string / as a `Str` |
+| `bayan_json_get_int_by_cstr` / `_by_str` | `bayan_json_get_int_by_cstr(pairs, key) → n` | The same as an integer: `str_to_int`'s answer, 0 when there is no such key |
+| `bayan_json_build` | `bayan_json_build(pairs) → Str/0` | The object's text |
+| `bayan_json_parse_file` | `bayan_json_parse_file(path) → vec/0` | Parse a file: an empty vec when it cannot be read, 0 when its text is refused |
+| `bayan_json_parse_file_r` | `bayan_json_parse_file_r(path) → Result<vec, JsonError>` | The same as a `Result`: `JsonIoErr` for a file that cannot be read (or no memory), `JsonParseErr` for a text that is refused |
+
+`enum JsonError { JsonIoErr; JsonParseErr; JsonOther; }`.
+
+**TOML**, a file as a vec of sections, the first of them the pairs above every `[table]`:
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `bayan_toml_parse` | `bayan_toml_parse(src) → vec/0` | The sections of a text |
+| `bayan_toml_parse_file` | `bayan_toml_parse_file(path) → vec/0` | The sections of a file; an empty vec when it cannot be read |
+| `bayan_toml_parse_file_r` | `bayan_toml_parse_file_r(path) → Result<vec, TomlError>` | The same as a `Result`: `TomlIoErr` when it cannot be read |
+| `bayan_toml_section_name` / `bayan_toml_section_pairs` | `(section) → value` | A section's name, and its pairs |
+| `bayan_toml_get_by_cstr` / `_by_str` | `bayan_toml_get_by_cstr(pairs, key) → Str/0` | The value of a key in a section's pairs |
+| `bayan_toml_get_sections_by_cstr` / `_by_str` | `bayan_toml_get_sections_by_cstr(sections, name) → vec/0` | Every section of that name (`[[name]]`) |
+
+`enum TomlError { TomlIoErr; TomlParseErr; TomlOther; }`.
+
+**CYML**, a TOML header and a Markdown body, as in vidya's files:
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `bayan_cyml_parse` | `bayan_cyml_parse(data, len) → doc/0` | Parse the `len` bytes at `data`; 0 for a negative `len` or no memory |
+| `bayan_cyml_parse_file_r` | `bayan_cyml_parse_file_r(path) → Result<doc, CymlError>` | Read and parse a file; `CymlIoErr` when it cannot be read |
+| `bayan_cyml_doc_entry_count` / `bayan_cyml_doc_entry` | `(doc) → n` · `(doc, i) → entry` | The entries; `bayan_cyml_entry_header` / `_body` and their `_len` read one |
+
+`enum CymlError { CymlIoErr; CymlOther; }`.
+
+**base64** (RFC 4648) **and CSV** (RFC 4180):
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `bayan_base64_encode` | `bayan_base64_encode(buf, len) → cstr/0` | Encode |
+| `bayan_base64_decode` | `bayan_base64_decode(encoded, enc_len) → pair/0` | Decode: a pointer to {data, length}, or 0 for a text that is not base64, with the reason in `bayan_base64_last_error()` |
+| `bayan_base64url_encode` | `bayan_base64url_encode(buf, len) → cstr/0` | Encode with the URL alphabet, no padding |
+| `bayan_base64url_decode` | `bayan_base64url_decode(encoded, enc_len) → pair/0` | Decode the URL alphabet, with or without padding |
+| `bayan_csv_parse_line` | `bayan_csv_parse_line(line) → vec` | A line (C string) as a vec of C strings, quoted fields and doubled quotes read |
+| `bayan_csv_escape` | `bayan_csv_escape(field) → cstr` | A field as it stands in a file, quoted when it has to be |
+| `bayan_csv_write_line` | `bayan_csv_write_line(fields) → cstr` | A vec of fields as one record, CR LF at its end |
+
+### bayan: big integers
+
+256-bit and 128-bit unsigned integers, of 64-bit limbs, the lowest first; also the bayan fold's. A `u` is a pointer to 32 bytes that
+`bayan_u256_from` and the like allocate; the 128-bit functions work in the caller's 16 bytes. Neither is constant time.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `bayan_u256_zero` | `bayan_u256_zero() → u/0` | A new number, 0 |
+| `bayan_u256_from` | `bayan_u256_from(val) → u/0` | A new number from a u64 |
+| `bayan_u256_copy` | `bayan_u256_copy(dst, src)` | Copy u256 |
+| `bayan_u256_clone` | `bayan_u256_clone(a) → u/0` | A new copy |
+| `bayan_u256_limb` | `bayan_u256_limb(a, i) → i64` | Get limb i |
+| `bayan_u256_set_limb` | `bayan_u256_set_limb(a, i, v)` | Set limb i |
+| `bayan_u256_is_zero` | `bayan_u256_is_zero(a) → 0/1` | Check if zero |
+| `bayan_u256_cmp` | `bayan_u256_cmp(a, b) → 1/0/-1` | Compare (1 if a>b, -1 if a<b, 0 if equal) |
+| `bayan_u256_eq` | `bayan_u256_eq(a, b) → 0/1` | Equality check |
+| `bayan_u256_add` | `bayan_u256_add(r, a, b) → carry` | r = a + b; the carry out of bit 255 |
+| `bayan_u256_sub` | `bayan_u256_sub(r, a, b) → borrow` | r = a − b; the borrow |
+| `bayan_u256_mul` | `bayan_u256_mul(r, a, b)` | Multiply (truncates to 256 bits) |
+| `bayan_u256_shl1` | `bayan_u256_shl1(r, a) → bit` | r = a << 1; the bit shifted out |
+| `bayan_u256_shr1` | `bayan_u256_shr1(r, a)` | Right shift by 1 bit |
+| `bayan_u256_mod` | `bayan_u256_mod(r, a, p) → 0/-1` | r = a mod p; -1 for p = 0. Not constant time |
+| `bayan_u256_addmod` | `bayan_u256_addmod(r, a, b, p)` | r = (a + b) mod p, for a and b below p |
+| `bayan_u256_submod` | `bayan_u256_submod(r, a, b, p)` | r = (a − b) mod p, for a and b below p |
+| `bayan_u256_mulmod` | `bayan_u256_mulmod(r, a, b, p) → 0/-1` | r = (a · b) mod p, for any a and b; -1 for p = 0 |
+| `bayan_u256_to_hex` | `bayan_u256_to_hex(a) → cstr/0` | 64 hex digits |
+| `bayan_u256_from_hex` | `bayan_u256_from_hex(s) → u/0` | A new number from at most 64 hex digits; 0 for any other text |
+| `bayan_u128_set` | `bayan_u128_set(dst, lo, hi)` | Set both limbs |
+| `bayan_u128_from_u64` | `bayan_u128_from_u64(dst, lo)` | Zero-extend u64 to u128 |
+| `bayan_u128_copy` | `bayan_u128_copy(dst, src)` | Copy 16 bytes |
+| `bayan_u128_lo` | `bayan_u128_lo(ptr) → i64` | Low 64-bit limb |
+| `bayan_u128_hi` | `bayan_u128_hi(ptr) → i64` | High 64-bit limb |
+| `bayan_u128_eq` | `bayan_u128_eq(a, b) → 0/1` | Byte-identical equality |
+| `bayan_u128_is_zero` | `bayan_u128_is_zero(ptr) → 0/1` | Zero test |
+| `bayan_u128_add` | `bayan_u128_add(dst, a, b)` | Addition (wraps at 2^128) |
+| `bayan_u128_sub` | `bayan_u128_sub(dst, a, b)` | Subtraction (wraps at 2^128) |
+| `bayan_u128_addeq` | `bayan_u128_addeq(dst, src)` | In-place add |
+| `bayan_u128_subeq` | `bayan_u128_subeq(dst, src)` | In-place subtract |
+| `bayan_u128_mul` | `bayan_u128_mul(dst, a, b)` | Multiply (wraps at 2^128) |
+| `bayan_u128_muleq` | `bayan_u128_muleq(dst, src)` | In-place multiply |
+| `bayan_u128_shl` | `bayan_u128_shl(dst, src, n)` | Left shift by n bits; 0 for an n outside 0..127 |
+| `bayan_u128_shr` | `bayan_u128_shr(dst, src, n)` | Logical right shift by n bits; 0 for an n outside 0..127 |
+| `bayan_u128_shleq` | `bayan_u128_shleq(dst, n)` | In-place left shift |
+| `bayan_u128_shreq` | `bayan_u128_shreq(dst, n)` | In-place right shift |
+| `bayan_u128_and` | `bayan_u128_and(dst, a, b)` | Bitwise AND |
+| `bayan_u128_or` | `bayan_u128_or(dst, a, b)` | Bitwise OR |
+| `bayan_u128_xor` | `bayan_u128_xor(dst, a, b)` | Bitwise XOR |
+| `bayan_u128_not` | `bayan_u128_not(dst, src)` | Bitwise NOT |
+| `bayan_u128_andeq` | `bayan_u128_andeq(dst, src)` | In-place AND |
+| `bayan_u128_oreq` | `bayan_u128_oreq(dst, src)` | In-place OR |
+| `bayan_u128_xoreq` | `bayan_u128_xoreq(dst, src)` | In-place XOR |
+| `bayan_u128_ugt` | `bayan_u128_ugt(a, b) → 0/1` | Unsigned greater-than |
+| `bayan_u128_uge` | `bayan_u128_uge(a, b) → 0/1` | Unsigned greater-or-equal |
+| `bayan_u128_ult` | `bayan_u128_ult(a, b) → 0/1` | Unsigned less-than |
+| `bayan_u128_ule` | `bayan_u128_ule(a, b) → 0/1` | Unsigned less-or-equal |
+| `bayan_u128_divmod` | `bayan_u128_divmod(qdst, rdst, a, b)` | Quotient and remainder. A division by zero ends the program with exit 1 |
+| `bayan_u128_div` | `bayan_u128_div(dst, a, b)` | Quotient only |
+| `bayan_u128_mod` | `bayan_u128_mod(dst, a, b)` | Remainder only |
+| `bayan_u128_diveq` | `bayan_u128_diveq(dst, src)` | In-place divide |
+| `bayan_u128_modeq` | `bayan_u128_modeq(dst, src)` | In-place modulo |
+| `bayan_u64_mulmod` | `bayan_u64_mulmod(a, b, m) → u64` | (a · b) mod m |
+| `bayan_u64_powmod` | `bayan_u64_powmod(base, exp, m) → u64` | base^exp mod m |
 
 
 ## Crypto
