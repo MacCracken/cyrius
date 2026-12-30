@@ -22,6 +22,8 @@
 #             (docs/development/issues/archived/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md)
 #   O         the address of another struct assigned to a struct (the user's D4: one of its own type is copied): the address went into
 #             the first field; `o = pz;` with `pz: *Z` is refused
+#   SP        a struct of 8 bytes from a call by its name, stored in a pointer to another struct: its word, an address of nothing.
+#             `w.p = w.mq();` and `p = mkq();` are refused
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
@@ -35,6 +37,7 @@
 # mutant: element_of_t_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "    var s = _tp_resolve(S, TOKVAL(S, i));" => "    var s = 0;" -> "AZT (x86"
 # mutant: element_with_a_list_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "if (TOKTYP(S, i + 1) != 19) { return 0; }" => "return 0;" -> "AZb (x86"
 # mutant: another_structs_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    _hl_psamp = 1;" => "    if (_glob_name_sid(S, TOKVAL(S, a + 1)) == 0) { return 0; }\n    _hl_psamp = 1;" -> "Oa (x86"
+# mutant: small_struct_is_a_pointer src/frontend/parse/deref_store.cyr _psv_other "    if (STRUCTSZ(S, rs - 1) <= 8) { return 0; }" => "" -> "SP (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
 set -u
@@ -438,8 +441,38 @@ with Og "in a generic" "$(OCP '&gz' g)" 'fn h<T>(t: T): i64 { g = @@&gz; return 
 fn m(): i64 { return h(1); }
 syscall(60, m());'
 
+# ── SP ── another struct of 8 bytes, from a call by name, in a pointer's place
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct P { a: i64; b: i64; }
+struct Q { a: i64; }
+struct W { q: Q; p: *P; pq: *Q; }
+fn mkq(): Q { var q = Q { 5 }; return q; }
+impl W { fn mq(self): Q { return self.q; } }
+var g: P = P { 1, 2 };
+var gq: Q = Q { 3 };
+var gp: *P = &g;
+var w: W = W { gq, &g, &gq };'
+QCP() { echo "cannot copy '$1' into a variable of a different struct/vector type: '$2'"; }
+with SP "a pointer field: w.p = mkq();" "$(QCP mkq p)" 'fn m(): i64 { w.p = @@mkq(); return 3; }
+syscall(60, m());'
+with SPn "w.p = w.mq();, its twin" "$(QCP W.mq p)" 'fn m(): i64 { w.p = w.mq()@@; return 3; }
+syscall(60, m());'
+with SPp "through a pointer to a pointer: *pp = (mkq());" "$(QCP mkq pp)" 'fn m(pp: **P): i64 { *pp = (@@mkq()); return 3; }
+syscall(60, m(&gp));'
+with SPt "at top level" "$(QCP mkq p)" 'w.p = @@mkq();
+syscall(60, 3);'
+with SPl "in a closure" "$(QCP mkq p)" 'fn m(): i64 { var f = |n| { w.p = @@mkq(); return n; }; return fncall1(f, 1); }
+syscall(60, m());'
+with SPg "in a generic" "$(QCP mkq p)" 'fn h<T>(t: T): i64 { w.p = @@mkq(); return 3; }
+fn m(): i64 { return h(1); }
+syscall(60, m());'
+with K8 "control: one of its own struct is copied through the pointer, and the word is stored by name" 58 'fn m(): i64 { w.pq = mkq(); w.p = mkq().a; return gq.a * 10 + (w.p == 5) + 7; }
+syscall(60, m());'
+
 echo
-floor=546   # 78 programs on 7 targets
+floor=595   # 85 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

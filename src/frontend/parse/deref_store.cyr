@@ -119,6 +119,7 @@ fn _psv_other(S, st, term, sid): i64 {
     if (rs <= 0) { return 0; }
     if (rs >= 2048) { return 0; }
     if (rs == sid) { return 0; }
+    if (STRUCTSZ(S, rs - 1) <= 8) { return 0; }   # 6.8.7: D99 lets its word pass: `o.p = mkq();` is the arms' to refuse, as `o.p = o.mq();`
     return 1;
 }
 # ⛔ 6.7.17 (D23 A, the user's decision, 2026-10-22: "The whole vector") — `*pv = v` THROUGH A `*V` COPIES THE VECTOR,
