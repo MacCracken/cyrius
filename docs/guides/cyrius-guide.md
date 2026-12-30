@@ -445,27 +445,17 @@ fn add(a, b) {
 var r = add(20, 22);   # r = 42
 ```
 
-- Up to 6 register params, 7+ passed on stack (4 / 5+ on Windows). A fn takes any number of
-  parameters on every target; on the cx bytecode target the first 232 integer arguments ride
-  registers and the rest the guest stack. ⚠ **Before 6.7.6 a cx call of more than 248 arguments
-  was wrong**: cx held every argument in a register, so from 249 arguments the callee read wrong
-  values and from 252 cxvm trapped "guest stack overflow" — and a value-form vector argument
-  (`f64v2`, `f64v4`, `f32v4`, `i32v4`) beside 14 or more integer arguments overwrote the 14th
-  one there, because cx's vector registers were integer argument registers from that point.
-- **A narrow parameter holds its type's value** (6.7.16, the user's decision D72, 2026-10-20): `y: u8` /
-  `i8` / `u16` / `i16` / `u32` / `i32` — and a generic's `x: T` at `T = i8` / `i16` / `i32` — is narrowed in
-  the fn, like a narrow local: its reads take its width, sign- or zero-extended, and its stores (`y = v`, `y
-  += 1`, `*(&y) = v`) write its width. With `fn wid(y: u8)`, `wid(0x1FF)` reads 255; `y: i32` given
-  `0x1FFFFFFFF` is -1; `y += 1` of an `i16` 32767 is -32768 — through a fn pointer (`fncall1(&wid, 0x1FF)` is
-  255), a stack-passed parameter, an `#inline` replay and a closure's capture alike. The argument passes whole
-  (the ABI is unchanged) and the callee narrows it. ⚠ Through 6.7.15 it held the caller's whole word (511 in a
-  `u8`) and did not wrap. A suspending `async fn`'s (a coroutine's) is narrowed too (6.7.17, the user's decision
-  D27, 2026-10-22): `async fn st1(y: u8)` given `0x1FF` reads 255 after its `await`, and an `i16` `y += 1` of
-  32767 is -32768. ⚠ Through 6.7.16 a coroutine's narrow parameter held the caller's whole word (511, 32768).
-- **A parameter list names each parameter once** (6.8.4, the user's decision D6, 2026-12-25): a fn's, a method's (`self`
-  counts), a closure's, a trait member's. The second one is an error at its name; `_` is a name like any other, so
-  `fn f(_, _)` is refused and `fn f(_a, _b)` is not. An inner list may use the name again: a closure's parameter hides
-  its fn's. Through 6.8.3 each compiled and the last one was read:
+- **Any number of parameters** on every target. The first 6 travel in registers (4 on Windows, 232 on cx) and the rest
+  on the stack.
+- **A call may stand above the function.** It reads the callee's whole signature: the count, the parameter types and the
+  return type, wherever the structs that they name are declared.
+- **A fn is defined at top level**, or inside a top-level block. A named `fn` inside a fn, a closure, a method or a
+  generic body is an error (`fn 'inner' is defined inside fn 'outer'`; in a closure, `.. inside a closure`). A local
+  function is a closure: `var sq = |x| x * x;`.
+- **A fn has a body.** A signature ended by `;` is *expected '{', got ';'*.
+- **A parameter list names each parameter once** (6.8.4): a fn's, a method's (`self` counts), a closure's, a trait
+  member's. `_` is a name like any other, so `fn f(_, _)` is refused and `fn f(_a, _b)` is not. A closure's parameter
+  may use a name of its fn's, and hides it.
 
   ```text
   error:<source>:1:9: parameter 'y' is declared twice in 'f'
@@ -473,210 +463,117 @@ var r = add(20, 22);   # r = 42
               ^
   ```
 
-  A closure's and a trait member's end at `is declared twice` (a default that an impl inherits is said as that impl's
-  method: `in 'S.m'`). Two type parameters of one name (`fn f<T, T>(y: T)`)
-  still compile.
-- Forward calls work (functions can call functions defined later). The call reads the callee's whole
-  signature wherever the structs it names are declared (6.7.15): a struct parameter (by value or `*S`)
-  or a struct return (`: S`, `: *S`, `: Box<S>`) whose struct is declared BELOW the fn — directly, or
-  through include order (a library whose fns name `Str` included before `lib/str.cyr`) — is the
-  struct a call written after the definition sees, and the argument is type-checked against it (a
-  struct of another type is refused by name, as with the struct declared above). ⚠ Through 6.7.14 a
-  call parsed above such a fn read a signature with no struct: a 16 / 24 B argument was pushed as its
-  first word (SIGSEGV), `h(t)` into `x: *S` was refused (`pass &t for its address`), a `: S` return
-  faulted (an untyped `var t = mk();` was `no struct type in scope`), and a struct named like a
-  vector was taken for the vector.
-- Relaxed ordering: functions can appear after top-level statements — a `fn` of any kind, `async fn`
-  included (6.7.14; it was `expected identifier, got reserved keyword 'fn'`) — and so can `const` and
-  `var`. A `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `use` or `pub` / `public` declaration
-  cannot: they belong to the declaration section, before the first top-level statement. One after it
-  is one error naming the rule and the statement's line (6.7.14, the user's decisions D13 (a) and D14
-  (a), 2026-10-16):
+- **A narrow parameter holds its type's value** (6.7.16). The argument passes whole and the callee narrows it: with
+  `fn wid(y: u8)`, `wid(0x1FF)` reads 255, `y: i32` given `0x1FFFFFFFF` is -1, and `y += 1` of an `i16` 32767 is -32768.
+  It is so through a fn pointer, in a generic's `x: T`, an `#inline` copy, an `async fn` and a closure's capture too.
+- **An unmatched `}` at module scope is refused**: `error: unmatched '}' at module scope`, with a hint that an extra `}`
+  inside a fn closes it early and leaves the fn's own over.
 
-  ```text
-  error:<source>:4:1: an `impl` declaration must come before the first top-level statement (line 3)
-  ```
+### Calls and their arguments
 
-  An `include` of a file that declares one is reported at the include's own line (`an include of a
-  file that declares a `struct` (lib/str.cyr:24) must come before ...`). Through 6.7.13 each was
-  `unexpected struct` (`union`: `expected ';', got union`) followed by up to three invented errors, and
-  the include's failed inside the included file. The same holds one level down: a `struct`, `enum`,
-  `union`, `trait` or `impl` inside a fn body or a block is one error at its keyword (6.7.15), and so
-  is a `mod`, `use` or `pub` / `public` (6.7.16; through 6.7.15 `unexpected mod` / `unexpected
-  pub'/'public`, and a `pub fn` a second error as a nested fn). The body parses on after it — a `pub
-  var x = 1;` / `pub const` there still declares its name, so a use of it adds nothing:
+- **The wrong number of arguments is an error.** There is no overloading by arity. A fn takes exactly its count, or,
+  when it declares [defaults](#default-and-named-arguments-677), a count between its required parameters and all of them
+  (`'f' expects 1 to 3 arguments, got 4`). It holds for a method, an operator and a call above the definition alike.
+- **`x.m()` passes `self` exactly as `T_m(x)` would.** An untyped `self` in an `impl` is a `*T`: `self.x` reads and
+  writes the receiver, and arithmetic on it (`self + 8`, `self[i]`, `self += n`) is refused. A typed `self: T` is a
+  **value**, a copy at every size, so writing `self.a` there does not change `x`. A method that changes its receiver
+  takes an untyped `self` or `self: *T`. See [Traits and impl blocks](#traits-and-impl-blocks-670).
+- An `impl` method with **no `self`** cannot be called through the dot, which passes a receiver. Call it by its full
+  name, `Type_method(args)`: that is how a constructor `fn new(a, b)` inside an `impl` is written.
 
-  ```text
-  error:<source>:1:15: a `struct` declaration belongs to the declaration section at top level, not inside a fn body
-  ```
+### What a function returns
 
-  (`... not inside a block` in a top-level block). Through 6.7.14 it was `unexpected struct` and up to
-  four invented errors — the last of them often "return outside a fn body", the fn's own `}` taken by the
-  recovery. It is refused wherever it sits, whether or not its body is ever compiled (6.7.17, the user's
-  decision D33): in a trait default no impl inherits (or every impl overrides), in a bounded generic fn
-  or method that is never instantiated (`fn gg<T: Show>(x: T): i64 { struct Q { y; } return 1; }`), in
-  the body of a refused nested fn, a refused `impl`'s method or a refused `trait`'s default. Through
-  6.7.16 a declaration in a never-compiled default or generic compiled, and one in a refused fn's, impl's
-  or trait's body went unsaid beside that refusal — each said only once a use of its name stood down.
-  Those bodies are not parsed, so their declarations are said at the end of the parse, after its other
-  errors. Either way, a use of what the refused declaration names adds no error of its own (6.7.15):
-  `Q { 5 }`, `E.B`, a member `B`, a `: Q` / `*Q` annotation and that variable's `.y` / `.m()`, a payload
-  member's constructor `Ok2(5)` — the declaration's one error stands for them (through
-  6.7.14 each was "undefined variable 'Q'", "unknown type 'Q' for parameter 'q'", "no struct type in
-  scope for 'q'", ...). So do (6.7.16) `E.B` / `B` in a const context (a `case` label, a const, an array
-  size), a refused trait as a bound (`fn g<T: Tr>`), `var q: Q;` with no initializer (any refused
-  annotation with no initializer: the no-initializer rule is not said after it), a by-name `s: *Str`
-  parameter of a refused `include "lib/str.cyr"`, and a use parsed BEFORE the late declaration (an
-  earlier fn's `q: *Q`, a top-level const swept at the end of pass 1) — the names are known from pass 1.
-  The same for a use parsed before a declaration refused in a fn body or a block (6.7.16): an earlier
-  fn's `q: *Q` or `E.B`, a bound `T: Tr`, `dyn Tr`, `impl Tr for P` — their names are known before any
-  use is read.
-  A name declared nowhere is still reported. A use inside the declaration zone itself (a zone global's
-  array size or enum value naming a late enum) is evaluated before the first statement is known; its
-  report is held until the late declarations are (6.7.16) and dropped for one of them. ⚠ So a zone array
-  size naming an enum declared LATER IN THE ZONE (valid, but declared after its use) still says "unknown
-  name 'E' in a const context", now after the other pass-1 reports above the first statement.
-- **`mod NAME;` prefixes what its own file declares** (functions since 6.7.22, the user's D3, 2026-12-18; global
-  variables and constants since 6.7.23, the user's D10 and D11, 2026-12-19). Below the line `fn f`, `var v` and `const K`
-  are `NAME_f`, `NAME_v` and `NAME_K` to every other file, up to the file's next `mod`. No other file is touched: not the
-  one that includes it, not the ones it includes (the rule `private` follows). So a library can namespace what it defines:
-
-  ```
-  # us.cyr
-  mod us;
-  const STEP = 2;                                        # us_STEP
-  var cnt = 1;                                           # us_cnt
-  fn helper(): i64 { return 7; }                         # us_helper
-  fn bump(): i64 { cnt = cnt + STEP; return helper(); }  # its own cnt, STEP and helper
-
-  # main.cyr
-  include "us.cyr"
-  var cnt = 9;                                           # this program's, not the library's
-  use us.helper;                                         # or call us_helper()
-  fn main(): i64 { us_bump(); return helper() + us_cnt + cnt; }   # main, not us_main
-  ```
-
-  **Inside its file a name is written short** (6.7.23, the user's D9, 2026-12-19), and it means, in this order: the one
-  the module declares; a plain one, of any file; what a `use` binds; one that another `mod` of the same file declares (so
-  code above the `mod` line reads the names below it). A parameter or a local hides any of them, as it hides a plain
-  global. `&helper`, a recursive call, a closure and an `impl` method follow the same order. Through 6.7.22 a short call
-  was an undefined function, or ran another file's plain `helper` with no message, and a global or a constant took no
-  prefix: two libraries that each said `var cnt = 1;` shared one variable.
-
-  A type and an enum member keep the name they are written with (`E.A` is the exact spelling of a member), and an `impl`
-  method goes by its type. A declaration below the first top-level statement is not prefixed, but for a `var` of a global
-  the module declares above it: that is `us_cnt` again, a redeclaration, as it is one with no `mod`. A `cyrius distlib`
-  bundle is one file: a `mod` in one of its modules holds for the modules bundled after it, so give each module its own
-  line.
-
-  **A `mod` with no name is refused** (6.7.22, the user's decision f3, 2026-12-18): `mod;` does not end a module. Nothing
-  does but the file's next `mod NAME;` or its end, so put the names that take no prefix above the line, or in another
-  file. Through 6.7.21 it compiled and did nothing, and the functions below it were still `us_..`:
-
-  ```text
-  error:<source>:3:1: `mod` needs a name: `mod NAME;` prefixes the functions, globals and constants of its file, to the file's end or to its next `mod NAME;`
-  ```
-- **`use mod.NAME;` is one line** (6.7.17, the user's D30, 2026-10-22). It binds the bare `NAME` to the
-  function, global or constant `mod_NAME` (`use m.f;`: `f()` calls `m_f`; a global and a constant since
-  6.7.23). A plain `NAME` of the program comes first. The `;` is optional:
-  without it the `use` ends at its line, as an `#assert` does. Any other shape of the line is one error,
-  at its first wrong token (at the `use` when its line ends before the name):
-
-  ```text
-  error:<source>:1:5: expected `use module.name;`
-      use 5;
-          ^
-  ```
-
-  When the name is whole and only what follows it is wrong (`use m.f g;`), the name is still bound, so
-  its calls add nothing to that one error. Through 6.7.16 `use 5;`, `use m.;` and `use m;` compiled and
-  bound nothing, `use m.f g;` bound `f` and dropped the `g`, and `use m.f` with no `;` silently dropped
-  the line after it — that line was never compiled.
-- **A fn is defined at top level** (or inside a top-level block). A named `fn` / `async fn` inside
-  a fn body, a closure, an `impl` method or a generic body is a compile error naming both
-  (`fn 'inner' is defined inside fn 'outer'`) — before 6.6.16 it compiled and crashed (SIGILL /
-  SIGSEGV). A local function is a closure: `var sq = |x| x * x;`.
-- **A fn has a body.** A signature ended by `;` (`fn h(): i64;`, a trait member's shape — at the top level or in an
-  `impl`) is one error, *expected '{', got ';'*, and what follows is read as the next declaration (6.7.16; through
-  6.7.15 the `;` was taken for the `{` and everything after it was read as the body: *fn 'main' is defined inside fn
-  'h'*, *expected '}', got end of file*, and a forward call to a fn after it lost that fn's signature).
-- **An unmatched `}` at module scope is refused** (6.7.9): `error: unmatched '}' at module scope`,
-  with a hint that an extra `}` inside a fn closes it early and leaves the fn's own closing brace
-  over. Before 6.7.9 the brace silently ended the unit: everything after it was dropped, the build
-  said OK, and in a multi-file build the lost definitions surfaced as "undefined" errors in other
-  files.
-- All functions return a value — one value, or two or three from a fn declared `: (T1, T2)` / `: (T1, T2, T3)`
-  (see [Multi-Return](#multi-return) and [Tuples](#tuples)).
-- **A fn that reaches its closing `}` without a `return` hands back 0** (6.8.7, the user's decision of 2026-12-29),
-  on every target and in the form its result has: 0 or 0.0, `false`, a struct or a vector with every byte 0, every
-  value of a multi-value return, both words of a `Result` / `Option` or a `dyn`. It holds for a method, a closure with
-  a `{ .. }` body, a generic's instances and an `#inline` copy, and at compile time for a `const fn`. The value of the
-  last statement is not the result:
+- **Every fn returns a value**: one, or two or three from a fn declared `: (T1, T2)` / `: (T1, T2, T3)`
+  ([Multi-Return](#multi-return), [Tuples](#tuples)).
+- **A fn that reaches its closing `}` without a `return` hands back 0** (6.8.7), on every target and in the form that
+  its result has: 0 or 0.0, `false`, a struct or a vector with every byte 0, each value of a multi-value return. The
+  value of the last statement is not the result:
 
   ```cyrius
   fn wrap(x) { inner(x); }                     # 0, whatever inner returns: write `return inner(x);`
   fn f(a): i64 { if (a > 2) { return 7; } }    # f(5) is 7, f(1) is 0
   ```
 
-  Through 6.8.6 it handed back whatever the result register held, so `f(1)` was 1 on x86_64 and riscv64 and 0 on
-  aarch64. ⚠ A test's `main` that ends in `var r = assert_summary(); }` therefore exits 0 whatever fails (`cyrius test`
-  still fails it, by the summary it prints): end it in `return r;`. `cyrlint` names one that does not
-  ([Linter](#linter)).
-  **The exception is `asm`:** a fn that holds an `asm` block and reaches its `}` keeps what the block leaves in the
+  ⚠ A test's `main` that ends in `var r = assert_summary(); }` exits 0 whatever fails: end it in `return r;`.
+  (`cyrius test` fails it all the same, by the summary that it prints, and `cyrlint` names it: [Linter](#linter).)
+- **The exception is `asm`:** a fn that holds an `asm` block and reaches its `}` keeps what the block leaves in the
   result register, which is how such a fn returns its value (`fn rd(): i64 { asm { .. } }`). A `bool` fn and one
   declared `: (T1, T2)` hand back `false` and zeroes all the same. A `#naked` fn has no end of its own: its `asm`
   returns.
-- **`return` belongs to a fn body** (6.7.11). A `return` at top level, or in a top-level block (an
-  `if`, a loop, a `switch` case), is refused: `return outside a fn body`, reported once, and the
-  compile goes on to the next statement. A top-level `break`, `continue`, `defer` and `?` are
-  refused the same way: the top level has no frame and no epilogue to return to. A program exits
-  with `syscall(60, v);`, by running off the end of its top level, or by returning from a `fn
-  main` (the auto-call). A closure body and an `#inline` fn are fn bodies, so a `return` in one
-  is fine anywhere. ⚠ Before 6.7.11 a top-level `return` compiled with no diagnostic and did not
-  return: x86_64 and PE ran on past it (`return 6; syscall(60, 9);` exited 9), and aarch64 and cx
-  hung at it. `ret2(a, b)` returns as `return (a, b);` does, so it is refused the same way outside a
-  fn body: `ret2 outside a fn body` (6.7.13, the user's decision of 2026-10-15; it compiled and did not
-  return on any target).
-- **Calling with the wrong number of arguments is a hard error** (v6.5.1; there is no
-  overloading by arity, so a count mismatch is never intentional). The count must lie between
-  the fn's required parameters and all of them: a fn that declares parameter defaults
-  (`fn f(a, b = 2, c = 3)`, **6.7.7**) takes 1 to 3 arguments and a direct call fills the rest
-  from the defaults (`'f' expects 1 to 3 arguments, got 4`; see *Default and named arguments*
-  below); any other fn takes exactly its count.
-  Since **6.6.5** that applies to the `obj.m(...)` method form as well — it used to build and bind
-  the surplus parameter to whatever was in the register. ⚠ One consequence: an `impl` method
-  written with **no `self` parameter** can no longer be called through the dot form, because
-  the dot form supplies a receiver the method never declared. Call it by its mangled name
-  (`Type_method(args)`), which is how the constructor idiom `fn new(a, b)` inside an `impl` is
-  written anyway. Since **6.7.7** a **forward call is checked too** — a call to a fn defined
-  further down, in a later include or inside a later top-level block, on every call path (a
-  plain call, a method, `return f(..)`, an operator): pass 1 records every definition's
-  parameter count before any call is compiled. Before 6.7.7 such a call built with a surplus
-  argument dropped or a missing one unbound.
-- **`x.m()` passes `self` exactly as `T_m(x)` would.** An untyped `self` in an `impl` is a `*T`
-  (since **6.7.0**): `self.x` reads and writes the receiver's fields, `T_m(x)` / `T_m(&x)` / `x.m()`
-  agree, and arithmetic on it (`self + 8`, `self[i]`, `self += n`) is refused — read fields with
-  `self.field`, or declare `self: *T` to step whole elements (see *Traits and impl blocks*). That holds
-  whichever comes first, the `impl` or its `struct` (6.7.16; with the impl written above the struct,
-  `self.x` was *no struct type in scope for 'self'*, `T_m(x)` passed x's value and faulted, and
-  `self + 8` compiled — the user's D6). A typed `self: T` follows the parameter rule: a struct is a **value**
-  at every width — one of 8 bytes or less arrives in a register, a wider one by address and is
-  copied on entry (v6.6.16) — so `fn Odd_sum(self: Odd)` and `fn P3_bump(self: P3)` see a copy,
-  and writing `self.a` inside them does not change `x`. Before v6.6.11 the dot form pushed `&x`
-  for a small typed `self` too and the method read its fields out of the address; before v6.6.16
-  a typed `self` over 8 bytes was the receiver itself, so `x.bump()` changed `x`. A method that
-  must change its receiver takes an untyped `self` or `self: *T`.
+- **`return` belongs to a fn body**; a closure's and an `#inline` fn's are fn bodies. At top level, in a top-level block
+  too, `return`, `ret2`, `defer` and `?` are errors (`return outside a fn body`). A program ends with `syscall(60, v);`,
+  by returning from `fn main`, which is called by itself, or by running off the end of its top level. Where the exit
+  status matters, end it one of the first two ways.
 
-**Reserved words are a CLASS, not a short list.** `TOKNAME_BUILTIN` in
-`src/common/util.cyr` is the single source of truth for the builtin/intrinsic names — count them
-from the table (`sed -n '/fn TOKNAME_BUILTIN/,/^}/p' src/common/util.cyr | grep -c 'return "'`)
-rather than from any doc, since the table grows — plus the statement keywords. `IS_KEYWORD_TOK`
-*derives* from that table for the BUILTIN half — ⚠ but it enumerates the statement keywords
-SEPARATELY, so those two CAN drift; the table, not this paragraph, is the authority. It covers `syscall`, the `load8/16/32/64` + `store8/16/32/64` family, every
-`f64_*` / `f64v_*` / `f32_*` / `f32v_*` / `f32v8_*` / `iv_*` intrinsic, and `union`,
-`defer`, `secret`, `async`, `await`, `u128`, `bitget`/`bitset`/`bitclr`, `ret2`/`rethi`,
-`pub`, `public`, `private`, `shared`, `match`, `in`, `default`, `stack`. Using any of them
-as an identifier is an error, and since v6.4.77 the message **names** the one you hit:
+### The declaration section
+
+A `fn` (an `async fn` too), a `const` and a `var` may stand anywhere at top level. A `struct`, `enum`, `union`, `trait`,
+`impl`, `mod`, `use` and a `pub` / `public` declaration belong to the **declaration section**, before the first
+top-level statement. One after it is one error, which names the statement's line:
+
+```text
+error:<source>:4:1: an `impl` declaration must come before the first top-level statement (line 3)
+```
+
+An `include` of a file that declares one is reported at the include's own line. Inside a fn body or a block such a
+declaration is refused too, whether or not that body is ever compiled:
+
+```text
+error:<source>:1:15: a `struct` declaration belongs to the declaration section at top level, not inside a fn body
+```
+
+What a refused declaration names is known, so a use of the name adds no error of its own. ⚠ Inside the declaration
+section an array size reads only enums declared ABOVE it: `var a: i64[E.B];` above `enum E` is *unknown name 'E' in a
+const context*.
+
+### Modules: `mod` and `use`
+
+**`mod NAME;` prefixes what its own file declares** (6.7.22; globals and constants 6.7.23). Below the line `fn f`,
+`var v` and `const K` are `NAME_f`, `NAME_v` and `NAME_K` to every other file, up to the file's next `mod`. No other
+file is touched: not the one that includes it, not the ones that it includes. So a library can namespace what it
+defines:
+
+```
+# us.cyr
+mod us;
+const STEP = 2;                                        # us_STEP
+var cnt = 1;                                           # us_cnt
+fn helper(): i64 { return 7; }                         # us_helper
+fn bump(): i64 { cnt = cnt + STEP; return helper(); }  # its own cnt, STEP and helper
+
+# main.cyr
+include "us.cyr"
+var cnt = 9;                                           # this program's, not the library's
+use us.helper;                                         # or call us_helper()
+fn main(): i64 { us_bump(); return helper() + us_cnt + cnt; }   # main, not us_main
+```
+
+**Inside its file a name is written short**, and it means, in this order: the one that the module declares; a plain one,
+of any file; what a `use` binds; one that another `mod` of the same file declares, so code above the `mod` line reads
+the names below it. A parameter or a local hides any of them. `&helper`, a recursive call, a closure and an `impl`
+method follow the same order.
+
+A type and an enum member keep the name that they are written with, and an `impl` method goes by its type. A declaration
+below the first top-level statement is not prefixed, but for a `var` that redeclares a global of the module. A
+`cyrius distlib` bundle is one file: a `mod` in one of its modules holds for the modules bundled after it, so give each
+module its own line.
+
+**A `mod` with no name is refused**, for nothing ends a module but the file's next `mod NAME;` or its end. Put the names
+that take no prefix above the line, or in another file.
+
+**`use mod.NAME;` is one line.** It binds the bare `NAME` to the function, global or constant `mod_NAME`. A plain `NAME`
+of the program comes first. The `;` is optional: without it the `use` ends at its line. Any other shape is one error, at
+its first wrong token:
+
+```text
+error:<source>:1:5: expected `use module.name;`
+    use 5;
+        ^
+```
+
+### Reserved words
+
+**Reserved words are a CLASS, not a short list.** Using one as an identifier is an error that names it:
 
 ```
 var f64_add = 1;
@@ -684,27 +581,22 @@ var f64_add = 1;
 #   (cannot be used as an identifier; rename the variable/field/fn)
 ```
 
-Read the table rather than memorising a subset: the names above are examples, not the list.
+They are, and the tables in the source are the authority:
 
-**`do` is reserved; `loop` is not (6.7.5).** `do` (the `do … while` statement) is a full
-statement keyword: `fn do()`, `var do` and a field named `do` are refused by name. `loop` is
-**contextual**, the way `kernel` is (a keyword only as the top-level `kernel;`): it is the
-loop statement only when `loop {` starts a statement, and an ordinary identifier everywhere
-else, so the `var loop` flags that existing code is full of keep compiling. It is in neither
-table, and `cyrius.cyml`'s `[embed]` accepts it as a NAME.
+- the **statement keywords** (`IS_KEYWORD_TOK` in `src/common/util.cyr`): `var`, `fn`, `struct`, `match`, `in`,
+  `default`, `stack`, `shared`, `private`, `pub` / `public`, `const`, `trait`, `do`, `dyn`, `callptr` and the rest;
+- the **builtins** (`TOKNAME_BUILTIN` in the same file, which prints with `sed -n '/fn TOKNAME_BUILTIN/,/^}/p'`):
+  `syscall`, the `load*` / `store*` family, every `f64_*`, `f64v_*`, `f32_*`, `f32v_*`, `f32v8_*` and `iv_*` intrinsic,
+  and `union`, `defer`, `secret`, `async`, `await`, `u128`, `bitget` / `bitset` / `bitclr`, `ret2` and `rethi`;
+- eleven **intrinsics spelled as identifiers**, which the compiler lowers by name: `sizeof`, `mulh64` and `fncall0` …
+  `fncall8`.
 
-**`dyn` is reserved (6.7.8).** It spells the checked trait-object type (`o: dyn Show`), so
-`fn dyn`, `var dyn`, a field or a method named `dyn` are refused by name, and `[embed]` refuses it
-as a NAME. ⚠ It was an ordinary identifier before 6.7.8: rename one.
+`loop`, `kernel` and `offsetof` are **contextual**. `loop` is the statement only as `loop {` at the start of a
+statement, `kernel` only as the top-level `kernel;`, and `offsetof` is the [builtin](#field-offsets-offsetoft-f-6721)
+only where its first argument is the name of a type and of no value in scope. Elsewhere each is an ordinary identifier.
 
-Eleven more names are reserved although that table does not hold them: the
-**identifier-spelled intrinsics** `sizeof`, `mulh64` and `fncall0` … `fncall8`. They lex as
-ordinary identifiers and the compiler lowers every call to them BY NAME (`_is_ident_intrinsic`
-in `src/frontend/parse/builtin.cyr`, `_IS_FNCALL_NAME` in `src/frontend/parse/expr/callee.cyr`), so since
-6.6.20 declaring one — a fn, a parameter, a closure parameter, a `var` of any kind (local,
-global, destructured, `stack`, `secret`), a `for` binding, a `use mod.NAME;` alias (which binds
-the bare name), or a payload enum variant (whose constructor is a bare fn) — is refused at the
-name:
+Declaring one of the eleven intrinsics is refused at the name — a fn, a parameter, a `var` of any kind, a `for` binding,
+a `use mod.NAME;`, a payload enum variant:
 
 ```
 fn mulh64(a, b): i64 { return a + b; }
@@ -712,67 +604,27 @@ fn mulh64(a, b): i64 { return a + b; }
 #   (cannot be used as an identifier: the compiler lowers every call to it; rename the fn/variable/param)
 ```
 
-Before 6.6.20 such a declaration was accepted and never honoured: a user `fn mulh64` compiled
-but every `mulh64(..)` was still the intrinsic, a user `fn fncall1(a, b)` compiled and
-`fncall1(5, 6)` called THROUGH `5`, and a `var sizeof` made every later read a parse error.
-The one legitimate declarer is `lib/fnptr.cyr`, whose `fncall0`..`fncall8` definitions are what
-make the indirect-call lowering available — an INCLUDED file named `fnptr.cyr` may declare
-those. The main source has no file name, so `lib/fnptr.cyr` itself cannot be compiled as the
-entry (`cat lib/fnptr.cyr | cycc`, `cyrius build lib/fnptr.cyr`, or the LSP's `cyrius check` on
-that open file report its nine definitions); it is a library — include it. A mangled definition
-is accepted, so an impl method `x.sizeof()` or a `mod` fn of that name compiles (call it
-`m_sizeof()`); re-exposing it under the bare name with `use m.sizeof;` is the refused alias.
-A PAYLOAD enum variant spelled with one of the eleven (`mulh64(a, b);`, `fncall1(a);`,
-`sizeof();`, heap or `: stack`) is refused: its constructor is registered as a fn under the BARE
-variant name and there is no qualified constructor (`E.mulh64(4, 8)` does not parse), so it
-declared the intrinsic's name — before 6.6.20 `mulh64(..)` ran the intrinsic instead of
-constructing, and `fncall1(5, 6)` faulted. A UNIT variant (`mulh64 = 77;`) declares no fn and
-is accepted, but must be read qualified (`E.mulh64`): the bare name parses as the intrinsic, so
-`#derive(Serialize)` on that enum fails too.
+- A longer name that holds one is fine: a method `x.sizeof()`, a `mod m;` fn called as `m_sizeof()`.
+- A UNIT enum variant of the name (`mulh64 = 77;`) is accepted, but must be read qualified, `E.mulh64`, and
+  `#derive(Serialize)` on that enum fails.
+- `lib/fnptr.cyr` declares `fncall0`..`fncall8`: an INCLUDED file of that name may. It is a library, so compiling it by
+  itself reports its nine definitions.
 
-**`offsetof` is contextual, not reserved (6.7.21, the user's D7).** It is the builtin
-[`offsetof(T, f)`](#field-offsets-offsetoft-f-6721) only where its first argument is a type name followed by `,`
-(or by a `<..>` list) and that name is no value in scope — no local, capture, const, global or fn of that name — so
-a program's own `fn offsetof(a, b)`, a `var offsetof`, a field or a method of that name keep compiling, and
-`offsetof(x, 4)` with `x` a variable calls the program's fn.
+### A value is not a statement
 
-`sizeof(..)` and `mulh64(..)` are VALUES, not calls: a statement made of one (`mulh64(a, b);`,
-`sizeof(T);`, `sizeof(T) + 1;`; since 6.7.21 `offsetof(T, f);`) is refused once, at the name — *the value of 'mulh64(..)' is
-discarded - a statement is an assignment or a call* — with or without `--allow-undef`, as `x + 1;`
-and `(s).a;` are (6.7.16, the user's D11, 2026-10-19). Before 6.7.16 such a statement compiled as
-a call to an undefined fn of that name: refused for *undefined function 'mulh64'*, and
-`--allow-undef` wrote a binary that died with SIGILL at the line. `fncall0`..`fncall8(..);` call a
-fn, so each stays a statement. Neither result has fields: `mulh64(a, b).n = 5;` and `sizeof(T).n;`
-are one error at the `.`, *expected ';', got '.'*, as `var x = mulh64(a, b).n;` is. Before 6.7.16
-the statement also printed *undefined function 'mulh64'* twice and *refusing to emit binary*
-(`sizeof(T).n` first *undefined variable 'T'*), and under `--syntax-only` only those.
-Neither takes a type-argument list, nor does a builtin (`load64`, `store64`, `syscall`, `callptr`,
-`f64_sqrt`, ...): `mulh64<i64>(2, 3)`, `sizeof<i64>(H)`, `load64<i64>(p)` are refused once, at the
-name, with a fn's words — *'mulh64' is not a generic fn: it takes no type arguments* — and the
-call parses on, so its arguments' errors and the next statement's are reported; the statement
-`mulh64<i64>(2, 3);` is that one error. Before 6.7.16 each was *expected '(', got '<'* with the
-list read as comparisons (*undefined variable 'i64'*), the statement *undefined function 'mulh64'*.
+A statement is an assignment or a call. A builtin that only gives a value is refused as a statement, once, at its name —
+*the value of 'load8(..)' is discarded - a statement is an assignment or a call*. Use the value: `var v = load8(p);`.
+The value builtins are `sizeof`, `offsetof`, `mulh64`, the loads, the scalar float operations and conversions, `bitget`
+/ `bitset` / `bitclr` (each RETURNS the changed word; nothing is stored), `rethi` and the dot products
+(`IS_VALUE_BUILTIN` in `src/common/util.cyr`). A builtin with an effect stays a statement: the stores, every vector
+operation that writes its `dst`, `syscall(..)`, `callptr(..)`, `fncallN(..)` and `ret2(a, b);`.
 
-A **value builtin** is a value too, and a statement made of one is refused the same way (6.7.17, the user's D32,
-2026-10-22): `load8(p);` is *the value of 'load8(..)' is discarded - a statement is an assignment or a call*, once at
-the name, no binary — use the value (`var v = load8(p);`). The value builtins are the loads (`load8` .. `load64`), the
-scalar float ops (`f64_add` .. `f64_div`, `f64_from`, `f64_to`, `f64_eq` / `f64_lt` / `f64_gt` / `f64_le` / `f64_ge`,
-`f64_neg`, `f64_abs`, `f64_sqrt`, `f64_floor` / `f64_ceil` / `f64_round` / `f64_trunc`, `f64_sin` .. `f64_exp2`,
-`f64_atan`), `f32_from` / `f32_to`, `bitget` / `bitset` / `bitclr` (each RETURNS the changed word; nothing is stored),
-`rethi`, and the dot products `f64v_dot`, `f32v_dot`, `f32v8_dot`, `f64v256_dot`, `iv_dp8` (`IS_VALUE_BUILTIN` in
-`src/common/util.cyr`). A builtin with an effect stays a statement: the stores (`store8(p, v);` ..), every vector op
-that writes its `dst` (`f64v_add(dst, a, b, n);`, `f32v8_fma(..)`, `iv_add(..)`, `iv_shr(..)`, `f64v256_scale(..)`, ..),
-`syscall(..)`, `callptr(..)` and `ret2(a, b);`. As for `mulh64`, a `.` after the call (`load16(p).n = 5;`) is
-*expected ';', got '.'* and a type-argument list is the one error at the name. A value builtin or an intrinsic named
-with no `(` (`load16;`, `mulh64;`, `sizeof = 1;`, `load16.x = 1;`) is *expected '(', got ..* alone, the statement
-skipped to its `;` and the next one parsed. Before 6.7.17 `load8(p);` and the f64,
-bit and dot builtins compiled with the value dropped, while `load16(p);`, `load32(p);`, `load64(p);`, `f32_from(x);`
-and `f32_to(x);` were *unexpected load16*.
+No builtin and no intrinsic takes a type-argument list: `load64<i64>(p)` is *'load64' is not a generic fn: it takes no
+type arguments*.
 
 ### Default and named arguments (6.7.7)
 
-A trailing parameter may declare a **default**, and a direct call may **name** its arguments
-(user decision, 2026-10-08):
+A trailing parameter may declare a **default**, and a direct call may **name** its arguments:
 
 ```
 const LEVEL = 3;
@@ -789,16 +641,12 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
 
 **Defaults**
 
-- **A default is a compile-time constant**: whatever a top-level `const X = …;` takes — a
-  literal, a `const`, an enum constant, `sizeof(T)`, `offsetof(T, f)`, a `const fn` call, arithmetic on them
-  (see *Constants and `const fn`*) — except a block or an if-expression (declare a const and
-  name it). Defaults are **trailing**: every parameter after the first default has one.
-- **It is evaluated once, at its definition**: at the end of pass 1, in the top-level scope of
-  the file that defines the fn, whether or not anything calls it. A caller's locals never reach
-  it (a local `const K` in the caller does not change `b = K`); a const or an enum declared
-  further down is fine; a `private` const or `const fn` of the defining file resolves even when
-  the call is in another file. A default that names a parameter or type parameter of its own fn
-  (`fn g(a, b = a * 2)`) is refused, even when a global of that name exists.
+- **A default is a compile-time constant**: whatever a top-level `const X = …;` takes, except a block or an
+  if-expression (declare a const and name it). Defaults are **trailing**: every parameter after the first default has
+  one.
+- **It is evaluated once, at its definition**, in the top-level scope of the file that defines the fn. A caller's locals
+  never reach it; a const or an enum declared further down is fine, and so is a `private` one of the defining file. A
+  default that names a parameter or a type parameter of its own fn (`fn g(a, b = a * 2)`) is refused.
 - **The parameter's type decides what its default may be:**
 
   | Parameter | Its default may be |
@@ -806,97 +654,56 @@ var t5 = tag(c: 9, a: 4, b: 5);   # 459 — any order: placed as tag(4, 5, 9)
   | untyped | an integer, a bool, or a string (its literal's address, as a positional `"…"` passes) |
   | `i8` … `i64`, `u8` … `u64`, an enum type | an integer in the type's range, or a bool |
   | `bool` | a bool |
-  | `f64`, `f32` | a float; an integer only as `0` or an IEEE bit pattern (write `1.0`, not `1`) — for an `f64` one at or above 2^52, for an `f32` a binary32 infinity or NaN pattern (`0x7FC00000`, `0xFF800000`; 6.7.21), each slot's own rule (§ *Number Literals*). A float rounds into an `f32`, as every f32 write does |
+  | `f64`, `f32` | a float; an integer only as `0` or as a bit pattern that the slot takes without a warning ([An integer in a float slot](#an-integer-in-a-float-slot)) |
   | `cstring` | a string, or `0` |
   | `*T` | an integer (`p: *u8 = 0`) |
-  | `Str`, a struct, a vector, `u128`, `Result` / `Option` / a tagged enum, a tuple, a type parameter, `self` | nothing: these take no default |
+  | `Str`, a struct, a vector, `Result` / `Option` / a tagged enum, a tuple, a type parameter, `self` | nothing: these take no default |
 
-  A float default on an untyped parameter is refused: untyped, a float is only its bits
-  (ADR-002), so declare the parameter `: f64` or `: f32`. A `Str` takes none because its
-  literal is wrapped (a heap allocation) at every call, which is not a constant. A bare `u128`
-  is not a parameter type yet (6.7.14): `fn f(b: u128 = 3)` reports that one refusal, at the
-  `u128` token, and nothing about its default (6.7.15).
-- **A short call fills from the right.** A direct call passes anywhere from the required
-  parameters to all of them (`'tag' expects 1 to 3 arguments, got 4`). The missing trailing ones
-  are pushed after the written arguments, in parameter order, each exactly as its literal would
-  be, so the callee cannot tell a filled argument from a written one. Pass 1 records every
-  definition's defaults before any call is compiled, so a call to a fn defined further down, in
-  a later include or inside a later top-level block fills like any other. A generic fn's
-  instances fill from their base's defaults; an `async fn` fills at its constructor.
+  A float default on an untyped parameter is refused, because untyped it is only its bits: declare the parameter `: f64`
+  or `: f32`. A `Str` takes none because its literal is wrapped, a heap allocation, at every call.
+- **A short call fills from the right.** The missing trailing arguments are passed after the written ones, each exactly
+  as its literal would be. A generic fn's instances fill from their base's defaults, and an `async fn` fills at its
+  constructor.
 
 **Named arguments**
 
-- **`f(1, c: 3)`**: after the positional arguments, `name: value` pairs in any order, each
-  parameter at most once. A parameter given neither way takes its default; a required one left
-  out is refused (`missing argument for parameter 'b' of 'g' (it has no default)`), and so is a
-  positional argument after a named one.
-- **Evaluated as written, placed in parameter order.** In `w(c: h(), a: k())`, `h()` runs before
-  `k()`, and `w` still receives `a` first. A call whose names follow parameter order costs
-  nothing extra; an out-of-order call evaluates each argument into a hidden temporary (a frame
-  slot in a fn, a hidden global at top level) and then passes them in parameter order.
-- **A named argument meets its parameter's rules** exactly as a positional one does: the
-  `: cstring` literal check, the bool check, a `: Str` literal's wrap, a struct passed by value,
-  an `f32`'s rounding, a vector in its parameter's register. A generic infers `T` through a
-  name: `gid(n: 2, x: p)` instantiates the same `gid` as `gid(p, 2)`.
-- **Names go to a direct call of a declared fn**: `f(..)`, `o.m(..)` and `T_m(..)`, a
-  struct-returning call, a generic, a fn defined later, an `async fn`, and the `const fn` calls
-  of a const context. In the dot form `self` is the receiver and cannot be named; in
+- **`f(1, c: 3)`**: after the positional arguments, `name: value` pairs in any order, each parameter at most once. A
+  parameter given neither way takes its default; a required one left out is refused
+  (`missing argument for parameter 'b' of 'g' (it has no default)`).
+- **Evaluated as written, placed in parameter order.** In `w(c: h(), a: k())`, `h()` runs before `k()`, and `w` still
+  receives `a` first. A call whose names follow the parameter order costs nothing extra; an out-of-order call evaluates
+  each argument into a hidden temporary first.
+- **A named argument meets its parameter's rules** exactly as a positional one does, and a generic infers `T` through a
+  name.
+- **Names go to a direct call of a declared fn**: `f(..)`, `o.m(..)` and `T_m(..)`, a generic, a fn defined later, an
+  `async fn`, a `const fn` in a const context. In the dot form `self` is the receiver and cannot be named; in
   `T_m(self: &p, k: 1)` it is an ordinary parameter.
-- **Refused, by name:** a name through `fncallN` / `callptr` (they pass by position); a name to
-  a builtin (`syscall(n: 60, 3)` keeps its two errors and adds a note saying so); to a variadic
-  fn; to a fn defined twice; to a variant constructor (`Ok(v: 1)`: no declared parameter list);
-  to a fn with a `_str` / `_int` / `_ptr` overload sibling (a named call is never routed: call the
-  one you mean); and a reordered call inside a `#naked` fn, which has no frame for the
-  temporaries.
+- **Refused, by name:** a name through `fncallN` / `callptr`; a name to a builtin, a variadic fn, a fn defined twice, a
+  variant constructor (`Ok(v: 1)`) and a fn with a `_str` / `_int` / `_ptr` overload sibling (call the one you mean);
+  and a reordered call inside a `#naked` fn, which has no frame for the temporaries.
 
 **With the rest of the language**
 
-- **Arity** is checked as min..max (the bullet above). Overloading by arity stays out: a count
-  mismatch is never intentional.
-- **A call through a fn pointer passes every argument.** `fncallN` and `callptr` pass exactly
-  what they are given, so `fncall1(&f, 1)` or `callptr(&f, 1)` to `fn f(a, b = 1, c = 2)` is
-  refused ("a call through a fn pointer passes every argument: 'f' takes 3 (defaults fill only
-  direct calls)"). Through a pointer held in a variable the compiler cannot see the callee,
-  as for any fn: pass all of its parameters.
-- **Tail calls.** A `return f(..)` that fills a default or names an argument is an ordinary call,
-  not a `jmp` (as in a fn with a `defer`). A `return f(..)` that passes every argument by
-  position keeps its `jmp`, so write deep recursion that way — unless a by-value struct argument
-  is copied because a later argument may write memory (*A by-value argument is its value where it
-  is written*, below; since 6.7.17 a call to a fn the compiler reads as writing nothing does not
-  count).
-- **`#inline`.** A fn with defaults is never inlined: `#inline` on one warns `#inline ignored:
-  fn has parameter defaults`. A named call to an inlinable fn is an ordinary call, because the
-  inlined body binds by position.
-- **Const contexts** call a `const fn` with fills and names as run time does: `const N =
-  cf(1);`, `const M = cf(1, c: 9);`, `#assert`, an array size, an enum value, a `case` label, a
-  local const. A default defined in terms of itself (`const fn cf(a, b = cf(1))`) is refused.
-  The arity is the run time's too (6.7.11): a parameter typed `p: Pair<i64, i64>` is ONE
-  parameter, so `pick(0, 7)` calls `const fn pick(p: Pair<i64, i64>, b)` and `pick(0, 1, 7)` is
-  refused (`a const fn called with the wrong number of arguments`). Before 6.7.11 a const
-  context split the type at its comma: the two-argument call was refused and the three-argument
-  one bound a phantom parameter named `i64` (user decision (a), 2026-10-13).
-- **Methods and traits.** An inherent `impl T` method may declare defaults (`p.m()`,
-  `p.m(k: 5)`, `T_m(&p)`). A trait's methods may not, in a required signature or a default
-  body, and neither may a method of `impl Trait for T`: the trait's signature is the contract.
-  ⚠ **Before 6.7.7 a default in a trait's required signature** (`fn sh(self, n = 1): i64;`)
-  **compiled and was ignored**; it is now refused (user decision, 2026-10-09). An operator fn
-  (`V2_add`) declares no default: an operator passes exactly its two operands — reported once, at
-  the default, when an operator reaches the fn (6.7.11: it was once per use, at the use, and again
-  after an `impl Trait for T` method's own refusal). A direct call `V2_add(a, b)` fills it as usual.
-- **`cyrius lint`** (`--syntax-only`) accepts a file that calls a sibling module's fn by name, or
-  whose default names a sibling's const. The grammar refusals (a positional argument after a
-  named one, a name through `fncallN`) still fire there. A call in the chain of a receiver whose
-  struct a sibling declares — `a.h.k(1)`, `a.m<i64>(1)`, `a.h.m<i64>(1)` — parses there too, its
-  arguments checked (6.7.16; it was *expected ';', got '('* / *got '>'*), and so does a local of a sibling's struct
-  type, `var a: Foo;` / `var b: Box<i64>;` (6.7.16; it was *uninitialized variable not allowed*, which lint does not
-  count as context — `var p: *Foo;` still owes its value).
-- **For stdlib authors:** the compiler itself calls some library fns with a FIXED argument
-  count: `alloc`, `vec_len`, `vec_get`, `str_from`, `future_force`, `future_pending`,
-  `_slice_bounds_trap` (what an index out of a slice's range calls, 6.8.5), the `_chk_*` /
-  `_sat_*` overflow helpers, the `_f64_*_polyfill`
-  family and `f64v2_make` / `f64v4_make`. None of them may take a default, because such a
-  call would never fill it. Row S-R5 of `tests/gates/frontend/default_named_args_checked.sh`
-  derives that list from `src/` and fails on a definition that declares one.
+- **A call through a fn pointer passes every argument.** `fncall1(&f, 1)` to `fn f(a, b = 1, c = 2)` is refused ("a call
+  through a fn pointer passes every argument: 'f' takes 3 (defaults fill only direct calls)"). Through a pointer held in
+  a variable the compiler cannot see the callee: pass all of its parameters.
+- **Tail calls.** A `return f(..)` that fills a default or names an argument is an ordinary call, not a `jmp` (as in a
+  fn with a `defer`). Write deep recursion with every argument by position. (One more case is an ordinary call: *A
+  by-value argument is its value where it is written*, [below](#a-by-value-struct-parameter-is-a-copy).)
+- **`#inline`.** A fn with defaults is never inlined and warns `#inline ignored: fn has parameter defaults`. A named
+  call of an inlinable fn is an ordinary call.
+- **Const contexts** call a `const fn` with fills and names as run time does: `const M = cf(1, c: 9);`, `#assert`, an
+  array size, an enum value, a `case` label. A default defined in terms of itself is refused.
+- **Methods and traits.** An inherent `impl T` method may declare defaults. A trait's methods may not, in a required
+  signature or in a default body, and neither may a method of `impl Trait for T`: the trait's signature is the contract.
+  An operator passes exactly its two operands, so an operator fn (`V2_add`) with a default is refused where an operator
+  reaches it.
+- **`cyrius lint`** accepts a file that calls a sibling module's fn by name, or whose default names a sibling's const.
+  The grammar refusals still fire there.
+- **For stdlib authors:** the compiler itself calls some library fns with a FIXED argument count (`alloc`, `vec_len`,
+  `vec_get`, `str_from`, `future_force`, `future_pending`, `_slice_bounds_trap`, the `_chk_*` / `_sat_*` helpers, the
+  `_f64_*_polyfill` family, `f64v2_make` / `f64v4_make`). None of them may take a default. Row S-R5 of
+  `tests/gates/frontend/default_named_args_checked.sh` derives the list from `src/`.
 
 Each of these is refused once, at the token it names:
 
@@ -927,8 +734,8 @@ tag(1, c: 3, 4);
 # error: a positional argument cannot follow a named one (in a call to 'tag')
 ```
 
-The same holds for a default on `self`, defaults in a variadic fn, defaults on a fn defined
-twice, and a default that is not one expression (`b = 1 2`).
+The same holds for a default on `self`, defaults in a variadic fn, defaults on a fn defined twice, and a default that is
+not one expression (`b = 1 2`).
 
 ## Control Flow
 
