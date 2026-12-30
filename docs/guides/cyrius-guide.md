@@ -2,6 +2,114 @@
 
 > The complete reference for writing Cyrius programs and kernels.
 
+## Contents
+
+**The basics**
+
+- [Quick Start](#quick-start)
+- [Types](#types)
+- [Number Literals](#number-literals)
+- [Booleans](#booleans)
+- [Variables](#variables)
+- [Constants and `const fn`](#constants-and-const-fn)
+- [Global Initializers](#global-initializers): what runs at the start, a name declared twice, top-level blocks
+- [Known Limitations](#known-limitations)
+- [Gotchas](#gotchas)
+
+**Expressions and control flow**
+
+- [Operators](#operators)
+- [Math Builtins](#math-builtins)
+- [SIMD Vectors](#simd-vectors)
+- [Control Flow](#control-flow)
+- [The if-expression](#the-if-expression)
+- [Switch](#switch)
+- [Switch Case Blocks](#switch-case-blocks)
+- [Match](#match)
+- [Defer](#defer)
+
+**Functions**
+
+- [Functions](#functions)
+- [Multi-Return](#multi-return)
+- [Tuples](#tuples)
+- [Function Pointers](#function-pointers)
+- [Closures](#closures)
+- [Generic Functions](#generic-functions): generic structs and trait bounds too
+- [Async / Await](#async--await)
+
+**Data**
+
+- [Memory](#memory)
+- [Pointers](#pointers)
+- [Structs](#structs)
+- [Pointer-to-struct dot syntax](#pointer-to-struct-dot-syntax-v5817)
+- [Strings](#strings)
+- [Slices](#slices)
+- [Enums](#enums)
+- [Sum Types & Tagged Unions](#sum-types--tagged-unions): `Result`, `Option`, boxes, inline enums
+
+**Errors**
+
+- [`?` Propagation Operator](#-propagation-operator)
+- [No try / catch: a design decision](#no-try--catch-a-design-decision)
+- [Typed errors in the stdlib](#typed-errors-in-the-stdlib)
+
+**Traits and derived code**
+
+- [Traits and impl blocks](#traits-and-impl-blocks-670)
+- [Trait objects: `dyn`](#trait-objects-dyn-678)
+- [Derive Accessors](#derive-accessors)
+- [Derive Debug](#derive-debug-6723)
+- [Derive Serialize on a struct](#derive-serialize-on-a-struct)
+- [Derive Serialize on an enum](#derive-serialize-on-an-enum-v6531)
+
+**Files, projects and tools**
+
+- [Includes](#includes)
+- [Visibility: `private` / `public`](#visibility--private--public-v650-scoped-at-insertion-since-v6538)
+- [Preprocessor](#preprocessor)
+- [Attributes](#attributes)
+- [Ref Directive](#ref-directive)
+- [Project Structure](#project-structure)
+- [Manifest keys](#manifest-keys-cyriuscyml)
+- [Embedding data files](#embedding-data-files-embed)
+- [Build Tool & Dependencies](#build-tool--dependencies)
+- [Building](#building): a checkout, the size of an executable
+- [Tests](#tests-test-scope--test-testcyml-676)
+- [The bounds-checked mode](#the-bounds-checked-mode-678)
+- [The execution-coverage mode](#the-execution-coverage-mode-6710)
+- [Fuzzing with `--poison`](#fuzzing-with---poison)
+- [Linter](#linter)
+
+**The library**
+
+- [String Standard Library](#string-standard-library)
+- [Standard Libraries](#standard-libraries)
+- [Allocators & Arenas](#allocators--arenas)
+- [Protobuf](#protobuf-proto3-wire-codec)
+- [AGNOS System Libraries](#agnos-system-libraries)
+
+**The machine**
+
+- [Syscalls](#syscalls)
+- [Raw System Call Numbers](#raw-system-call-numbers)
+- [How a Program Starts](#how-a-program-starts-arguments-environment-stack): arguments, environment, stack
+- [Inline Assembly](#inline-assembly)
+- [Where an `asm` Block Finds the Variables](#where-an-asm-block-finds-the-variables)
+- [Kernel Mode](#kernel-mode)
+
+**Targets**
+
+- [Choosing a Target](#choosing-a-target)
+- [Targeting Windows (PE)](#targeting-windows-pe): UEFI too
+- [Targeting AGNOS](#targeting-agnos-ring-3-userspace)
+- [Targeting riscv64 Linux](#targeting-riscv64-linux)
+- [Position-Independent Executables (PIE)](#position-independent-executables-pie)
+- [TypeScript / TSX → JavaScript](#typescript--tsx--javascript-cycc---emit-js)
+- [Example Programs](#example-programs)
+- [Architecture](#architecture)
+
 ## Quick Start
 
 ```sh
