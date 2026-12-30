@@ -1,16 +1,15 @@
 # The seed (`bootstrap/asm`) truncates input at 131,072 B, overruns its 512-label table and its 65,536 B CODE buffer — all unchecked — OPEN
 
-**Status:** 🟡 **OPEN** — 6.7.11: the interim shipped — gate row S of `cybs_call_arity_named.sh` guards all three caps for `bootstrap/cybs.cyr` (the CODE row added, a57d2397: 22,200 / 65,536 B at 6.7.11); the seed's own checks stay with the seed rotation (the user, 2026-10-09), part of v7.0.0 if one is needed (the user, 2026-12-27). Was: reproduced 2026-10-08 against 6.7.6 @ 2fb6ad8b (seed sha256 `8e096b4a…fbd20a2`, ==
-`bootstrap/SHA256SUMS`) with `repros/2026-10-08-seed-asm-silent-caps-input-labels-code.sh`: a 144,052 B input
-assembles with exit 0 to a 130 B program that segfaults (its tail was dropped); 522 labels fail with `label not found:
-lbl5` for a label that is defined; 80,000 B of code assembles with exit 0 to a program whose tail is replaced
-(SIGSEGV). Latent today: `bootstrap/cybs.cyr` is inside all three (112,175 / 131,072 B, 501 / 512 labels, cybs's code
-21,660 / 65,536 B).
+**Status:** 🟡 **OPEN** — run with 6.8.7's seed, 2026-12-30 (`repros/2026-10-08-seed-asm-silent-caps-input-labels-code.sh`; sha256
+`8e096b4a…`): a 144,052 B input assembles with exit 0 to a 130 B program that segfaults (its tail was dropped); 522 labels fail
+with `label not found: lbl5` for a label that is defined; 80,000 B of code assembles with exit 0 to a program whose tail is
+replaced (SIGSEGV). It hits nothing that ships: `bootstrap/cybs.cyr` is inside all three (121,408 / 131,072 B, 508 / 512 labels,
+23,431 / 65,536 B of code), and gate row S of `cybs_call_arity_named.sh` holds it there since 6.7.11. The seed's own checks come
+with a seed rotation (the user, 2026-10-09).
 **Placement:** 7.0.0 — only if a new seed is needed at all (the user, 2026-12-27): roadmap_6.md § *A seed rotation*, the seed's own refusals (the 6.7.11 slice, the gate's CODE row, shipped).
 **Discovered:** 6.7.6 Break 1 (roadmap commit a29d1492, 2026-10-08; the input cap was probed then — "3 bytes over
 assembled a cybs 1 byte short, silently"); filed 2026-10-08 from roadmap.md.
-**Severity:** Medium — silent miscompilation by the trust root, latent (no shipped input is over a cap; two of the
-three are guarded by a gate, the CODE cap is not).
+**Severity:** Medium — silent miscompilation by the trust root, latent (no shipped input is over a cap, and a gate holds it).
 **Affects:** `bootstrap/asm` as committed (built from `bootstrap/asm.cyr`; cybs reproduces it byte-identically).
 
 ## Summary
@@ -27,8 +26,6 @@ The seed assembles `bootstrap/cybs.cyr`, which compiles `src/` → gen1 → gen2
    (0x33000), and `EELF`'s copy reads back bytes it has already overwritten — the emitted tail is a copy of earlier
    output, silently (observed: the final `mov`/`syscall` came out as `A` bytes).
 
-Gate row S of `tests/gates/toolchain/cybs_call_arity_named.sh` guards (1) and (2) for `cybs.cyr` (size < 131,072,
-labels ≤ 512). Nothing guards (3) — cybs's assembled code size against 65,536.
 
 ## Reproduction
 
@@ -56,6 +53,4 @@ Bounds checks in `asm.cyr` (refuse: read one more byte after the cap and fail if
 `cp >= 65536` in `EB`), and possibly larger regions. **Any of it is a new `bootstrap/asm` — a new trusted root, never a patch, and part of v7.0.0
 (the user, 2026-12-27; before that a 6.x minor of its own, 2026-10-09): roadmap_6.md § *A seed rotation* — bounds checks, headroom for future expansion,
 and a full review of the seed while it is open**: the closure step (`cybs(bootstrap/asm.cyr) == bootstrap/asm`, seed-derive step 2) means asm.cyr and the
-committed binary change together, with `bootstrap/SHA256SUMS`. Until then, the cheap interim that needs no new seed:
-add a CODE row to gate row S (cybs's assembled size − 120 B ELF header < 65,536 — today 21,660), so all three caps are
-guarded for the one input that matters.
+committed binary change together, with `bootstrap/SHA256SUMS`.

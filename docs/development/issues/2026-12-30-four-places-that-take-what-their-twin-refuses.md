@@ -4,7 +4,7 @@
 **Placement:** 6.8.8 (the user, 2026-12-30: "Next release picksup the issues"). The rule is decided (the user, 2026-12-29: "Refuse every spelling"), what is left is the work.
 **Discovered:** 2026-12-29 and 2026-12-30, by the reviews of 6.8.7's lanes U and V
 **Severity:** Medium: a crash (D) or a wrong value (A, B) with no message, or with a warning only (C)
-**Affects:** cycc 6.8.6 and 6.8.7 on x86_64; B and D were run on aarch64 and riscv64 too, under qemu. The causes are in the front end
+**Affects:** cycc 6.8.6 and 6.8.7 on x86_64; 6.8.7 gives all four on aarch64 and riscv64 too, under qemu. The causes are in the front end
 
 6.8.7 refuses a wrong value in every spelling that its table names (CHANGELOG [6.8.7], *Is refused now*). These four are the same class, older, and were
 met too late for it.

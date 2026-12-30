@@ -83,8 +83,8 @@ shape is decided at the arc's open.
 
 ### The native-TLS capability arc (placed 2026-10-09; v6.9.x, 2026-12-27)
 
-1–2 releases: RSA client and server keys, the full certificate chain, `certificate_authorities`, a client's second flight in TLS
-1.3 that is longer than one record, a libssl `tls_set_groups` ([issue](issues/2026-10-08-native-tls-capability-limits.md), items
+1–2 releases: RSA client and server keys, the full certificate chain, `certificate_authorities`, a client's certificate chain
+over 8 KiB in TLS 1.3, a libssl `tls_set_groups` ([issue](issues/2026-10-08-native-tls-capability-limits.md), items
 1–5, open by design). They are capabilities, not defects. Item 2 changes what an existing PEM file with several blocks sends, so
 it is decided at the arc's open. Item 6 (X448 / secp521r1) waits for constant-time implementations in sigil's source
 ([roadmap-future.md](roadmap-future.md)).

@@ -1,15 +1,15 @@
 # `cyrius fuzz --poison` has no guard pages: a read that jumps a whole redzone is invisible — OPEN
 
-**Status:** 🟡 **OPEN** — re-verified 2026-10-08 against 6.7.6 @ 2fb6ad8b: under `#define CYRIUS_POISON` two
-`alloc(16)` blocks sit 104 B apart and `load8(a + 104)` returns the neighbour's live byte with no trap and exit 0
-(`repros/2026-10-08-poison-redzone-jumping-read.cyr`); `grep -n mprotect lib/poison.cyr lib/alloc.cyr
-lib/freelist.cyr` finds nothing, and the `--poison` banner (`cbt/cyrius.cyr:1188`) still says "no guard pages".
-**Placement:** open by design — a feature / arc, not a bug: roadmap-future.md § *DX / fuzz tooling* (placed 2026-10-09) — never 7.x.
+**Status:** 🟡 **OPEN** — run with 6.8.7, 2026-12-30: under `#define CYRIUS_POISON` two `alloc(16)` blocks sit 104 B apart and
+`load8(a + 104)` returns the neighbour's live byte with no trap and exit 0
+(`repros/2026-10-08-poison-redzone-jumping-read.cyr`); the `--poison` banner (`cbt/cyrius.cyr`) says "no guard pages". Since 6.8.5
+memory that is given back is closed (*Design notes*), so what is left is a read or write between two LIVE blocks.
+**Placement:** open by design — a feature / arc, not a bug: roadmap-future.md § *Unpinned language and platform refinements* (placed 2026-10-09) — never 7.x.
 **Discovered:** 6.6.18 (the P6 poison arc; CHANGELOG [6.6.18] *Known / not fixed*, and the archived
 `proposals/archived/2026-09-20-fuzz-poison-should-follow-a-custom-allocator-seam.md` "Backlog: guard pages");
 filed 2026-10-08 from roadmap.md.
 **Severity:** Low — a coverage gap in fuzz tooling, stated in the tool's own banner; no wrong answer is reported.
-**Affects:** cycc 6.6.18 – 6.7.6 (guard pages were never built).
+**Affects:** cycc 6.6.18 – 6.8.7 (guard pages were never built).
 
 ## Summary
 
@@ -28,13 +28,14 @@ cat docs/development/issues/repros/2026-10-08-poison-redzone-jumping-read.cyr | 
 ```
 
 Expected (with guard pages, in some opt-in mode): a SIGSEGV / poison report on the overread.
-Actual (6.7.6): `a->b distance: 104  byte read through a: 66`, exit 0. 104 = 16 user bytes + 32 trailing redzone
+Actual (6.8.7): `a->b distance: 104  byte read through a: 66`, exit 0. 104 = 16 user bytes + 32 trailing redzone
 + 24-byte header + 32 leading redzone (`lib/poison.cyr:31` `_POISON_RZ = 32`, `:51` `_POISON_HDR = 24`).
 
 ## Root cause
 
-Not a defect in what exists — the mechanism is absent. `lib/poison.cyr`'s block layout (comment at `:40-49`) is
-header + redzones packed back to back in the bump heap; nothing maps a `PROT_NONE` page anywhere.
+Not a defect in what exists — the mechanism is absent. `lib/poison.cyr`'s block layout is
+header + redzones packed back to back in the bump heap; no live block ends at a closed page. (`_poison_close` closes the pages of
+memory that was given back, by a no-access mapping over them, on Linux and macOS: 6.8.5.)
 
 ## Proposed fix
 
@@ -48,14 +49,13 @@ its trailing (or leading) edge abuts a `PROT_NONE` page. Per-target constraints 
 4. agnos: `cyr_mprotect` answers -38 since 6.8.3 (it was 0 and protected nothing), so an agnos run sees the
    refusal and must REPORT "unguarded" rather than claim coverage it does not have.
 
-Then update the `--poison` banner (`cbt/cyrius.cyr:1188`) to name the guard mode and its per-target coverage.
+Then update the `--poison` banner (`cbt/cyrius.cyr`) to name the guard mode and its per-target coverage.
 
 ## Design notes (2026-12-25, from the review that led to the second-owner issue)
 
-The placement stays as it is. Build nothing of this until
-[the second-owner issue](archived/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md) has shipped and something still
-escapes: that one takes the stale pointers, which are the larger part. What is left for guard pages is a read or a write
-that jumps a whole redzone into a live neighbour.
+The placement stays as it is. [The second-owner issue](archived/2026-12-25-poison-mode-hands-an-address-to-a-second-owner.md)
+shipped in 6.8.5 and takes the stale pointers, which were the larger part. Build this only when something still escapes. What is
+left for guard pages is a read or a write that jumps a whole redzone into a live neighbour.
 
 ### A design
 
@@ -78,8 +78,8 @@ that jumps a whole redzone into a live neighbour.
 
 - **Windows may need no `VirtualProtect`**, which the issue asks for. `VirtualAlloc` can reserve without access and commit
   later, and `VirtualFree` can take a commit back; both are imported already. Their routes are in the way:
-  `EMMAP_PE` (`src/backend/x86/emit.cyr:3735`) drops the protection and the flags and always reserves and commits with
-  read and write, and `EMUNMAP_PE` (`:3781`) always releases the whole reservation. Both would have to pass them on.
+  `EMMAP_PE` (`src/backend/x86/emit.cyr`) drops the protection and the flags and always reserves and commits with
+  read and write, and `EMUNMAP_PE` always releases the whole reservation. Both would have to pass them on.
   Read in the code, not tried.
 - **agnos**: `cyr_mprotect` answers -38, so every block is unguarded and the run says so.
 - **cx**: no mapping at all. `cyrius fuzz --poison --target=cx` is refused by name today, and stays so.

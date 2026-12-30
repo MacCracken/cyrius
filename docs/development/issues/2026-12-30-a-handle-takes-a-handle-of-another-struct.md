@@ -24,7 +24,7 @@ syscall(60, m());
 | `h = hz;` in a function | takes it |
 | `var h: S = hz;`, hz a global, or at top level | takes it |
 | `var h: S = hz;`, hz a local of the same function | refused: *cannot copy 'hz' into a variable of a different struct/vector type: 'h'* |
-| `h = hz;` in a closure that captured hz | refused, the same |
+| `h = hz;` in a closure that captured hz, with an `h` of its own | refused, the same |
 | `h = pz;` with `pz: *Z`, `h = &z;` | refused since 6.8.7 |
 
 ## Acceptance
