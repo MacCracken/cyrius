@@ -3819,7 +3819,7 @@ fn _hl_name_pw(S, noff): i64 {
 # is (6.7.10 decision 6, with decision 7's reading of `&c` as a pointer to c). `_hl_psid` answers 0 for `&x`,
 # so `take(*(&p))` into a by-value P3 and `var q: P3 = *(&p);` used p's first word as its address (SIGSEGV).
 # The struct the OPERAND [a, e) of a dereference points at: exactly `& IDENT`, inside any balanced
-# parentheses, naming a struct `&` takes the address of (`_hl_amp_sid`) — `_hl_damp` 1: its step word is 1,
+# parentheses, naming a struct `&` takes the address of, or an array of them (`_hl_amp_es`) — `_hl_damp` 1: its step word is 1,
 # not the struct's size (`_hl_dstep`) — else `_hl_psid`'s typing. Asked by the dereference consumers only:
 # `&x + n` stays the byte pointer (6.7.11 D15). CHANGELOG [6.7.13]
 # 6.8.0 (AGENT DEFAULTS a13, a20, a21): and a struct HANDLE's name, field or call (`_hl_hdl`), read as the `*S` its word
@@ -3832,8 +3832,9 @@ fn _hl_dpsid(S, a, e): i64 {
     _hl_damp = 0;
     var b = _ie_unparen(S, a, e);
     if (TOKTYP(S, b) == 27) { if (_ie_pe == b + 2) { if (TOKTYP(S, b + 1) == 2) {
-                var t = _hl_amp_sid(S, TOKVAL(S, b + 1));
-                if (t > 0) { _hl_damp = 1; }
+                var t = _hl_amp_es(S, b + 1);
+                if (t <= 0 || _dx_plain(S, t) == 0) { return 0; }   # an array of `Str`: its element is the header or a handle, a word here
+                _hl_damp = 1;
                 return t;
             } } }
     var t2 = _hl_psid(S, a, e);
@@ -4062,6 +4063,16 @@ fn _hl_amp_sid(S, noff): i64 {
     if (_hl_cp != 0) { return 0; }
     if (_dx_plain(S, t) == 0) { return 0; }
     return _hl_amp_in(S, noff, t);
+}
+# ⛔ 6.8.7 (the user's D3) — ... AND `&az` OF AN ARRAY OF INLINE STRUCTS IS ITS FIRST ELEMENT'S ADDRESS (`_pa_aamp`, one star), as it is for a
+# pointer that takes it: the struct that `&NAME`, NAME the token n, points at. `*(&az) = o;` stored one word and `var x: P = *(&az);` read
+# the element's first word as an address (SIGSEGV), where `*(&l)`, and `*p` of `var p: *P = &az;`, are the struct. CHANGELOG [6.8.7]
+fn _hl_amp_es(S, n): i64 {
+    var s = _hl_amp_sid(S, TOKVAL(S, n));
+    if (s > 0) { return s; }
+    s = _pa_aamp(S, n);
+    if (_pa_d != 1) { return 0; }
+    return s;
 }
 # t (the struct `_hl_name_ty` answered for `noff`, no `*T`) when `&noff` is the address of that struct itself —
 # inline (a local, an address-passed by-value parameter, a captured copy, a global) — else 0: a handle, whose `&`
@@ -4499,11 +4510,7 @@ fn _hl_psrc_asg(S, a, e): i64 {
     _hl_psamp = 0;
     if (e != a + 2) { return _hl_psrc(S, a, e); }
     if (TOKTYP(S, a) != 27 || TOKTYP(S, a + 1) != 2) { return _hl_psrc(S, a, e); }
-    var s = _hl_amp_sid(S, TOKVAL(S, a + 1));
-    if (s <= 0) {
-        s = _pa_aamp(S, a + 1);
-        if (s > 0) { if (_pa_d != 1) { return 0; } }
-    }
+    var s = _hl_amp_es(S, a + 1);
     if (s <= 0) { return 0; }
     _hl_psamp = 1;
     _hl_dnm = TOKVAL(S, a + 1);

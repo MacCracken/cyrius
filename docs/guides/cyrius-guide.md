@@ -3874,7 +3874,9 @@ value global, a closure's captured copy of one — is the struct value `x` is, w
 *(&x)`, `*(&x) + a` (dispatched) and `a - *(&x)`, in a fn and at top level; another struct's is refused by
 name, as `x` itself is. Through 6.7.12 it was an untyped word load: over 8 bytes `take(*(&x))` passed x's
 first field as the struct's address and `var d: S = *(&x);` was a handle holding it (a crash on every
-target), the assignments stored one word, `return *(&x)` was refused, and another struct's compiled. A
+target), the assignments stored one word, `return *(&x)` was refused, and another struct's compiled. **`*(&a)` of an
+array of structs is its first element** (6.8.7), as `*p` of `var p: *S = &a;` is, in each of these places, wherever the array
+is declared; through 6.8.6 it was the element's first word, so `var d: S = *(&a);` crashed and `*(&a) = v;` stored 8 bytes. A
 handle's or a `*T`'s `&h` is its slot (the handle line), so `*(&h)` of a handle is still the untyped word the
 slot holds. **`*(&p)` of a typed pointer is `p`, its type kept** (6.7.15, the user's decision D21, 2026-10-18:
 A): with `p: *f64v2`, `**(&p)` is the vector `*p` is (`lanes(**(&p))`, `return **(&p);`, `var v = **(&p);`);

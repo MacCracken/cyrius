@@ -4,7 +4,7 @@
 # `o = &o2;` of two structs of one type copies o2, as `o = o2;` and `o = p;` with `p: *T` do. It stored o2's address in
 # o's first field, left the others alone and said nothing. The same for a global, a by-value parameter, `*p`, a field that is a
 # struct and a for step. A handle and a pointer field are rebound, as before. The address of another struct is refused:
-# tests/gates/frontend/refused_in_every_spelling.sh, group O.
+# tests/gates/frontend/refused_in_every_spelling.sh, group O. And `*(&a)` of an array of structs is its first element, whole.
 #
 # CROSS-HOST: the copy is made of loads and stores of 1, 2, 4 and 8 bytes, each backend's, and what lies behind the destination
 # is read as well. Run on ecb / ach (Mach-O), cass (PE), pi (aarch64) and rv (riscv64) by the release gate. CHANGELOG [6.8.7]
@@ -142,6 +142,42 @@ fn others(): i64 {
     assert_eq(o.a * 10 + o.b, 56, "... at T = A16");
     return 0;
 }
+fn el3(x: A3): i64 { return x.a * 100 + x.b * 10 + x.c; }
+fn el40(): A40 { return *(&far40); }   # an array declared below
+var far40: A40[2];
+fn gel<T>(p: *T, x: T): i64 { var a: T[2]; *(&a) = x; *p = *(&a); return sizeof(T); }
+fn element(): i64 {
+    test_group("`*(&a)` of an array of structs is its first element");
+    var a16: A16[2];
+    store64(&a16 + 16, 7);
+    var s16 = A16 { 5, 6 };
+    *(&a16) = s16;
+    assert_eq(load64(&a16) * 100 + load64(&a16 + 8) * 10 + load64(&a16 + 16), 567, "stored whole, and the second element stays");
+    var x16: A16 = *(&a16);
+    store64(&a16, 1);
+    assert_eq(x16.a * 10 + x16.b, 56, "declared from it: a copy");
+    var a3: A3[2];
+    store8(&a3 + 3, 9);
+    var s3 = A3 { 5, 6, 7 };
+    *(&a3) = s3;
+    assert_eq(load8(&a3) * 1000 + load8(&a3 + 1) * 100 + load8(&a3 + 2) * 10 + load8(&a3 + 3), 5679, "3 bytes, and no byte of the second");
+    assert_eq(el3(*(&a3)), 567, "... as an argument");
+    var w3: W3;
+    w3.k = 4;
+    w3.z = 9;
+    w3.s = *(&a3);
+    assert_eq(w3.k * 10000 + w3.s.a * 1000 + w3.s.b * 100 + w3.s.c * 10 + w3.z, 45679, "... into a field, and both neighbours stay");
+    *(&far40) = g40;
+    var x40: A40 = el40();
+    assert_eq(x40.a * 10000 + x40.b * 1000 + x40.c * 100 + x40.d * 10 + x40.e, 12345, "40 bytes, returned");
+    var o = A16 { 1, 2 };
+    assert_eq(gel(&o, s16), 16, "in a generic");
+    assert_eq(o.a * 10 + o.b, 56, "... at T = A16");
+    var n: i32 = 1;
+    assert_eq(gel<i32>(&n, 70000), 4, "... and at an i32, an integer");
+    assert_eq(n, 70000, "... of its width");
+    return 0;
+}
 fn rebound(): i64 {
     test_group("what is rebound, as before");
     var o2 = A16 { 5, 6 };
@@ -166,6 +202,7 @@ alloc_init();
 small();
 big();
 others();
+element();
 rebound();
 test_group("at top level");
 var t16 = A16 { 1, 2 };

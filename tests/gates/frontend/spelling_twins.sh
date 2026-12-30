@@ -20,6 +20,9 @@
 #   AD  `o = &o2;` of two structs of one type copies o2, as `o = o2;` and `o = p;` do (the user's D4): it stored the address in
 #       o's first field. The filed program asks for that address, 1 before
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
+#   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
+#       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
+#   EL+ ... in the declaration zone, an array declared below its use, a method on it, a forwarder of a pair below its caller
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
 #   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
@@ -47,7 +50,10 @@
 # mutant: address_is_no_source src/frontend/parse/assign.cyr _hl_psrc_copy "_hl_psrc_asg(S, a, _ie_pe)" => "_hl_psrc(S, a, _ie_pe)" -> "AD+a (x86"
 # mutant: address_steps_a_byte src/frontend/parse/assign.cyr _hl_psrc_copy "    if (_hl_psamp == 0) { if" => "    if (0 == 0) { if" -> "AD+a (x86"
 # mutant: address_is_no_fields_source src/frontend/parse/decl/field.cyr _fsc_psrc "_hl_psrc_asg(S, a, _ie_pe)" => "_hl_psrc(S, a, _ie_pe)" -> "AD+b (x86"
-# mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "        s = _pa_aamp(S, a + 1);\n" => "" -> "AD+c (x86"
+# mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_hl_amp_es(S, a + 1)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
+# mutant: arrays_element_is_a_word src/frontend/parse/decl/handle.cyr _hl_dpsid "_hl_amp_es(S, b + 1)" => "_hl_amp_sid(S, TOKVAL(S, b + 1))" -> "EL (x86"
+# mutant: array_declared_below_has_no_type src/frontend/parse/decl/vector.cyr _arr_elem_toks "    if (i < 0) { return _arr_gelem_toks(S, noff); }" => "    if (i < 0) { return 0; }" -> "EL+b (x86"
+# mutant: arrays_element_is_no_receiver src/frontend/parse/pair_scan.cyr _tok_ta_addr "    if (r <= 0) { return _tok_ta_garr(S, a, i, at); }" => "    if (r <= 0) { return 0; }" -> "EL+d (x86"
 # mutant: binding_read_again src/frontend/parse/fn/generic.cyr _ibm_ask "    if (load64(r) == k && " => "    if (0 == 1 && load64(r) == k && " -> "N1"
 # mutant: every_ask_is_the_outermost src/frontend/parse/fn/generic.cyr _ibm_ask "    if (_ibm_dp == 0) { _ibm_ep = _ibm_ep + 1; }" => "    _ibm_ep = _ibm_ep + 1;" -> "N2"
 # mutant: token_pass_reads_again src/frontend/parse/pair_scan.cyr _tok_gen_tp_sid "    return _ibm_ask(S, fi, j + 1, w + 4, a, i);" => "    return _tok_gen_tp_rd(S, a, i, j, fi, w);" -> "N1"
@@ -301,6 +307,37 @@ adr AD+b "var w: W; w.s = &o2; return w.s.a * 10 + w.s.b;"
 adr AD+c "var az: TT[2]; store64(&az, 5); store64(&az + 8, 6); o = &az; return o.a * 10 + o.b;"
 adr AD+d "var h: TT = &o; h = &o2; o2.a = 5; return h.a * 10 + h.b + (o.a - 1);"
 
+# ── EL ── the first element of an array of structs, `*(&az)`
+el() {   # <id> <what> <the program below the structs>: 56
+    { cat <<'P'; printf '%s\n' "$3"; } > "$T/el"
+include "lib/syscalls.cyr"
+enum R: stack { OK(v); ER(e); }
+struct TT { a: i64; b: i64; }
+struct W { n: i64; s: TT; }
+impl TT { fn sum(self, k: i64): i64 { return self.a * 10 + self.b + k; } fn rg(self, k: i64): i64 { if (k == 0) { return ER(9); } return OK(self.sum(k)); } }
+fn of(t: TT): i64 { return t.a * 10 + t.b; }
+var g: TT = TT { 5, 6 };
+P
+    row "$1" 56 "$2" < "$T/el"
+}
+el EL "var x: TT = *(&az);" 'fn m(): i64 { var az: TT[2]; store64(&az, 5); store64(&az + 8, 6); var x: TT = *(&az); return x.a * 10 + x.b; }
+syscall(60, m());'
+el EL+a "*(&az) = o; and as an argument, a field, an assignment" 'fn m(): i64 { var az: TT[2]; *(&az) = g; var w: W; w.s = *(&az); var o = TT { 1, 2 }; o = *&az; return (of(*(&az)) + of(w.s) + of(o)) / 3; }
+syscall(60, m());'
+el EL+b "a global array declared below the function" 'fn m(): i64 { *(&gz) = g; var x: TT = (*(&gz)); return of(x); }
+var gz: TT[2];
+syscall(60, m());'
+el EL+c "in the declaration zone, a method on it, a generic of its own T" 'var ga: TT[2];
+var x: TT = *(&ga);
+fn h<T>(p: *T, q: *T): i64 { var a: T[2]; *(&a) = *p; *q = *(&a); return sizeof(T); }
+fn m(): i64 { *(&ga) = g; h(&g, &x); return (*(&ga)).sum(of(x)) - of(x) + (*(&x)).a - 5; }
+syscall(60, m());'
+el EL+d "a forwarder of a pair below its caller" 'var ga: TT[2];
+fn q() { var v = f()?; return OK(v); }
+fn f() { return (*(&ga)).rg(3); }
+fn m(): i64 { *(&ga) = g; var t, v = q(); return t * 100 + v - 3; }
+syscall(60, m());'
+
 # ── N ── the compiler's own work: $CC alone, for the readers are the front end's
 NMAX=300000000
 nest() {   # <file> <how many> <one call, @ its argument> <the innermost argument> <the line, @ the calls>
@@ -345,7 +382,7 @@ work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
 echo
-floor=221   # 31 programs on 7 targets, 4 compiles in seconds
+floor=256   # 36 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

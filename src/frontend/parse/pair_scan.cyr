@@ -1027,10 +1027,21 @@ fn _tok_ta_name(S, a, i, at, ptr): i64 {
 fn _tok_ta_addr(S, a, i, at): i64 {
     if (_gsc_name_end(S, at) == 0) { return 0; }
     var r = _tok_ta_decl(S, a, i, TOKVAL(S, at));
-    if (r <= 0) { return 0; }
+    if (r <= 0) { return _tok_ta_garr(S, a, i, at); }
     if (_ttd_ptr == 1) { return 0; }
     if (_dx_plain(S, r) == 0) { return 0; }
     if (_tok_name_decl(S, a, i, TOKVAL(S, at)) < 0) { if (GVPM(S, _findvar_at(S, TOKVAL(S, at), at)) != 2) { return 0; } }
+    return r;
+}
+# 6.8.7 — ... of a global array of structs: its first element's struct, as `_pa_aamp` reads it (a local one's is `_tok_ta_decl`'s).
+# `return (*(&ga)).pair(3);` in a function below its caller is a pair. A generic struct's base is no answer: 0.
+fn _tok_ta_garr(S, a, i, at): i64 {
+    var noff = TOKVAL(S, at);
+    if (_tok_name_decl(S, a, i, noff) >= 0) { return 0; }
+    if (_arr_gelem_toks(S, noff) == 0) { return 0; }
+    var r = _pa_ael(S);
+    if (r <= 0 || _pa_d != 1) { return 0; }
+    if (_dx_plain(S, r) == 0 || GSTP(S, r - 1) != 0) { return 0; }
     return r;
 }
 # 6.8.0 (AGENT DEFAULT a23) — through `p: *T` a whole dereference (its first `*` at token at, `*` k times through any
