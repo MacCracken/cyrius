@@ -5885,7 +5885,7 @@ is followed by anything but a blank (`#derive(Serialize)x note`).
 
 ```
 # Defer runs at function exit, LIFO order
-# Only runs if the defer statement was reached (v3.8.0)
+# Only runs if the defer statement was reached
 fn example() {
     var fd = open("file");
     defer { close(fd); }
@@ -5895,37 +5895,30 @@ fn example() {
 }
 ```
 
-Where a `defer` may appear, and what its body may do (v6.6.7 — each rule below used to
-compile clean and do something silent instead):
+Where a `defer` may appear, and what its body may do:
 
 - **Only inside a function** — including a closure body or an `async fn`. At top level it is
   refused (`defer only allowed inside a function`), like `secret var` and `stack var`: there
-  is no frame for its reached-flag and no epilogue to run the block. (It used to compile and
-  SIGSEGV on x86/aarch64, or never run on cx.)
+  is no frame for its reached-flag and no epilogue to run the block.
 - **A defer body cannot leave its function.** It runs FROM the function's return path, so
   `return` (any form, a tail call `return g(x);` included), `?` and `ret2` inside it are
   refused (`return inside a defer body …`), and so is a
   `break`/`continue` that would jump out of it into the loop the `defer` sits in (`break
   cannot leave a defer body`). A loop or switch OPENED inside the defer body is fine.
 - **What a defer body declares ends at its `}`**, as in any other block, so two bodies may use one name, and a name of the
-  function is itself again after the block. (Through 6.8.0 it stayed: the second declaration was *duplicate variable*, and
-  `defer { var p = 7; } return p;` returned the body's variable, which nothing had written yet.)
+  function is itself again after the block.
 - **A defer inside a closure belongs to the closure** — it runs when the closure returns, not
   when the enclosing function does (the same for `secret var`, whose zeroise is a defer).
-  (v6.6.7; before, a closure's defer was registered on the ENCLOSING function.)
-- **A body that falls off its end** (no `return`) runs its defers too (v6.6.7; before, it looped).
-  That includes a coroutine `async fn`, which falls off to completion with the value 0
-  (6.6.10; before, it looped on its own resume dispatch and the completing force never returned).
+- **A body that falls off its end** (no `return`) runs its defers too. That includes a coroutine
+  `async fn`, which falls off to completion with the value 0.
 - **In a coroutine `async fn`** (one that `await`s mid-body) a defer runs exactly once, when
   the body completes — not at each suspend. An `await` inside a defer body is refused there,
   because the suspend would abandon the walker mid-run.
 
-What a defer guarantees on the way out (v6.6.7):
+What a defer guarantees on the way out:
 
 - **It runs on EVERY return path**, a tail-shaped `return f(x);` included — `return Ok(fd);`
-  and `return Err(e);` are exactly that shape. Before 6.6.7 such a return was compiled to a
-  jump straight into `f` and skipped every defer, and every `secret var` zeroise, in the
-  function.
+  and `return Err(e);` are exactly that shape.
 - **So a function with a `defer` or a `secret var` anywhere in its body never tail-calls.**
   `return f(x);` is an ordinary call there. For a deep SELF-recursion that matters: each level
   keeps its frame, so write the recursion as a loop, or move the `defer` into a small wrapper
@@ -5933,18 +5926,12 @@ What a defer guarantees on the way out (v6.6.7):
   for the enclosing function too — the scan is lexical.)
 - **The return value survives the defer body, whatever its shape**: an `Ok`/`Err` payload, a
   `(a, b)` / `(a, b, c)` tuple, `ret2`, a two-word struct, an `f64`, an `f64v2`/`f64v4`. A
-  defer body is ordinary code and may call anything (a `sys_write`, a 6-argument helper, float
-  or vector math); before 6.6.7 only the first return register was kept, so such a call
-  zeroed an `Ok` payload.
+  defer body is ordinary code and may call anything.
 - **A function with a `defer`/`secret var` is never inlined** — not by `#inline` (which warns
   `#inline ignored: body has a defer/secret block`) and not by the implicit inlining of small
-  generic and SIMD-parameter functions. Its defer runs at ITS return, once per call; before
-  6.6.7 an inlined body's defer ran at the CALLER's return.
+  generic and SIMD-parameter functions. Its defer runs at ITS return, once per call.
 - **Nor is a function whose body holds a `?`** — `#inline` on one warns ``#inline ignored: body
-  has a postfix `?` ``, and a small generic function stays a call. A `?` is an
-  early return, and an inlined body's return lands at the end of the copy, where no frame drops
-  what the expression had pushed: through 6.7.19 `return Ok(3 + f(x)?);` in a small generic
-  function left the 3 behind on `f`'s `Err`, and the caller's next operand read it (6.7.20).
+  has a postfix `?` ``, and a small generic function stays a call.
 
 ## Math Builtins
 
@@ -5955,61 +5942,45 @@ var m = f64_neg(x);              # sign-bit flip: f64_neg(+0) is -0, NaN keeps i
 # See lib/math.cyr for additional math functions
 ```
 
-`f64_to` gives the same integer on every target (6.6.8): a NaN converts to 0, a value at
+`f64_to` gives the same integer on every target: a NaN converts to 0, a value at
 or above 2^63 (including +inf) to `0x7FFFFFFFFFFFFFFF`, and one below -2^63 (including
--inf) to `0x8000000000000000` — aarch64 FCVTZS's rule. x86 used to return
-`0x8000000000000000` for all three.
+-inf) to `0x8000000000000000`.
 
-The bits of a NaN are the target's. riscv64's are x86_64's (6.8.2): the left operand, quieted, when it is a
+**The bits of a NaN are the target's.** x86_64, riscv64 and cx give the left operand, quieted, when it is a
 NaN, else the right one, quieted, and `0xFFF8000000000000` (an f32's `0xFFC00000`) for a NaN made from
 numbers, as `0.0 / 0.0` is; aarch64 makes `0x7FF8000000000000` of that.
 
-`f64_exp`, `f64_ln`, `f64_log2` and `f64_exp2` (6.6.8) promise the same things on every
-target: a finite result within **1 ulp** of the correctly rounded value, and the IEEE-754 /
-C special values — `ln`/`log2` of ±0 is -inf, of **any** negative number is NaN, of +inf is
-+inf; `exp`/`exp2` overflow to +inf and underflow through the subnormals to +0; NaN in gives
-NaN out (its sign and payload are not promised). `log2(2^k)` is exactly `k`. On aarch64 and riscv64 they
-call `lib/math.cyr`'s `_f64_*_polyfill` fns (ln / log2 fdlibm and msun ports; exp / exp2 Arm's
-table-driven design, glibc's since 2.28 — 6.7.21), so include `lib/math.cyr` there.
+### `exp`, `ln`, `log2`, `exp2`, `sin`, `cos`, `atan`
 
-Neither path is **correctly rounded**. Measured against MPFR, x87 misrounds about 5 % of normal
-`exp` results (0.03 % of `exp2`'s), and the exp / exp2 polyfills about 0.1 % of normal results
-and 0.002 % of subnormal ones. A program that needs the correctly rounded value calls
-`lib/ganita.cyr`'s `_cr` tier (`ganita_f64_exp_cr`, `ganita_f64_ln_cr`, `ganita_f64_log2_cr`, …;
-there is no `exp2` one). (Before 6.7.21 the exp / exp2 polyfills were fdlibm's `e_exp.c`, which
-rounded a subnormal result twice — `exp(-708.625718966676)` one subnormal ulp low — and
-misrounded about 10 % of normal results, `exp(1.0)` included.)
+`f64_exp`, `f64_ln`, `f64_log2`, `f64_exp2`, `f64_sin`, `f64_cos` and `f64_atan` promise the same on x86_64,
+aarch64 and riscv64: a finite result within **1 ulp** of the correctly rounded value, for **every** finite
+argument, and the IEEE-754 / C special values:
 
-What is NOT promised is the same **bits** on every target. x86 runs x87 instructions,
-aarch64 and riscv64 run the polyfill; both are within 1 ulp, but they can land on different sides of a
-rounding boundary. When a program needs identical output everywhere (a golden file, a seeded
-simulation), call `_f64_exp_polyfill` / `_f64_ln_polyfill` / `_f64_log2_polyfill` /
-`_f64_exp2_polyfill` directly: they use only f64 add/sub/mul/div and integer bit operations,
-so they give the same bits on every target, and `tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`
-pins them — the same bits on every target, not across cyrius versions (6.7.21 changed the last
-bit of about 10 % of normal and 0.9 % of subnormal `exp` / `exp2` results, all but ~0.15 % of
-those to the correctly rounded value). Despite the `_` prefix these four are supported
-entry points (listed in `docs/stdlib-reference.md`, *math.cyr*), as are the sin / cos / atan
-ones since 6.6.9.
-(Before 6.6.8 the aarch64 polyfills returned finite values for ln of 0, of +inf and of most
-negatives — `ln(-1.5)` was +4.27e9 — wrapped `exp(1000)` to a negative number,
-and were up to 2,300 ulp off; and on Windows the x87 `f64_exp` ran at 53-bit precision and
-was up to 350 ulp off.)
+- `ln` / `log2` of ±0 is -inf, of **any** negative number NaN, of +inf +inf; `log2(2^k)` is exactly `k`;
+- `exp` / `exp2` overflow to +inf and underflow through the subnormals to +0;
+- `sin(±0)` is ±0 and a tiny `x` comes back unchanged; `sin` / `cos` of ±inf or NaN is NaN;
+- `atan(±inf)` is ±π/2 and `atan(±1)` is exactly the double nearest ±π/4;
+- NaN in gives NaN out (its sign and payload are not promised).
 
-`f64_sin`, `f64_cos` and `f64_atan` (6.6.9) make the same promise: within **1 ulp** of the
-correctly rounded value for **every** finite argument, `DBL_MAX` included — not just small
-ones. `sin(±0)` is ±0 and a tiny `x` comes back unchanged, `sin`/`cos` of ±inf or NaN is NaN,
-`atan(±inf)` is ±π/2 and `atan(±1)` is exactly the double nearest ±π/4. On **every** target
-`f64_sin` / `f64_cos` call `lib/math.cyr`'s `_f64_sin_polyfill` / `_f64_cos_polyfill` (fdlibm
-ports), so **include `lib/math.cyr` wherever you use them, x86 included** — without it the
-compile fails with a message naming the include. Because the builtin is the same code
-everywhere, sin and cos give the same **bits** on every target (except a NaN's sign). `f64_atan`
-is x87 `fpatan` on x86 and `_f64_atan_polyfill` on aarch64 and riscv64: both within 1 ulp, not always the
-same bits; call `_f64_atan_polyfill` directly for identical output. (Before 6.6.9 x86 ran the
-x87 `fsin`/`fcos`, which reduce with a 66-bit π — `sin(π)` was 1.6e11 ulp off and `sin(1e19)`
-returned 1e19 — and the aarch64 polyfills were up to millions of ulp off near multiples of π/2,
-returned `sin(π) = -0`, and gave +inf or NaN for huge arguments.) Huge arguments cost more:
-above 2^20·π/2 the reduction multiplies by as many bits of 2/π as it needs, about 0.5 µs a call.
+**Where the code is.** `f64_sin` and `f64_cos` call `lib/math.cyr`'s `_f64_sin_polyfill` / `_f64_cos_polyfill`
+on every target, so they need `include "lib/math.cyr"` everywhere; without it the compile fails with a message
+naming the include. The other five are x87 instructions on x86_64, and the `_f64_*_polyfill` fns on aarch64 and
+riscv64, which need the include there. ⚠ cx has none of the seven builtins (`this float op is not yet
+supported on the cx bytecode target`): call the polyfills there.
+
+**What is NOT promised is the same bits on every target** for those five: x87 and the polyfill are both within 1 ulp,
+but can land on different sides of a rounding boundary. When a program needs identical output everywhere (a
+golden file, a seeded simulation), call `_f64_exp_polyfill` / `_f64_ln_polyfill` / `_f64_log2_polyfill` /
+`_f64_exp2_polyfill` / `_f64_atan_polyfill` directly: they use only f64 add/sub/mul/div and integer bit
+operations, so they give the same bits on every target (`tests/tcyr/crossos/f64_log_exp_polyfill.tcyr`
+pins them) — but not across cyrius versions. Despite the `_` prefix the polyfills are supported
+entry points (`docs/stdlib-reference.md`, *math.cyr*). `sin` and `cos` already give the same bits everywhere.
+
+**None is correctly rounded.** x87 misrounds about 5 % of normal `exp` results, the exp / exp2 polyfills about
+0.1 %. A program that needs the correctly rounded value calls `lib/ganita.cyr`'s `_cr` tier
+(`ganita_f64_exp_cr`, `ganita_f64_ln_cr`, `ganita_f64_log2_cr`, `ganita_f64_sin_cr`, …; there is no `exp2` one).
+
+### Remainder, fused multiply-add, rounding
 
 **The floating-point remainder is a `lib/math.cyr` fn, not `%` (6.7.21).** `f64_fmod(x, y)` is C's
 `fmod` and Rust's f64 `%`: x − n·y with n = trunc(x / y) taken as an exact integer, so nothing rounds
@@ -6020,42 +5991,42 @@ x, and an exact multiple gives a zero with x's sign (`f64_fmod(-6.0, 3.0)` is -0
 y)` is Rust's `rem_euclid`: `f64_fmod`, plus |y| when that is negative. That add rounds, so a tiny
 negative x gives |y| itself (`f64_rem_euclid(-1e-20, 24.0)` is 24.0); compare with |y| when you need a
 strict [0, |y|). `f32_fmod` / `f32_rem_euclid` are the binary32 forms (the invalid NaN is
-`0xFFC00000`). All four give glibc's bits on every target: they use integer operations, one exact
-`f64_from` and, for rem_euclid, one `f64_add`. **`%` on two f64 operands is still the integer
-remainder of their bit patterns** (6.7.13's D12): with `a`, `b` f64 7.5 and 2.0, `a % b` is
+`0xFFC00000`). All four give glibc's bits on every target. **`%` on two f64 operands is the integer
+remainder of their bit patterns**, and is warned: with `a`, `b` f64 7.5 and 2.0, `a % b` is
 `0x001E000000000000`, not 1.5.
 
 **`f64_fma(a, b, c)` is a·b + c rounded once (6.7.23)** — C's `fma`, Rust's `mul_add`, in `lib/math.cyr`.
 `a * b + c` rounds twice: with a = 1 + 2^-30, b = 1 − 2^-30 and c = −1 it is 0, where `f64_fma(a, b, c)` is −2^-60.
 It takes and returns `f64`, is exact up to its one rounding for every input (a subnormal result, or a product past
 `DBL_MAX` that c brings back, included), and gives the same bits on every target: `vfmadd231sd` on an x86_64 whose CPU
-has FMA3 and whose OS saves the AVX state, `fmadd` on aarch64, `fmadd.d` on riscv64 (6.8.2), integer code on any other
+has FMA3 and whose OS saves the AVX state, `fmadd` on aarch64, `fmadd.d` on riscv64, integer code on any other
 x86_64 and on cx. A NaN result is always `0xFFF8000000000000`, whatever NaN went in. It is an ordinary library fn: the
 name is not reserved, and each call costs a fn call. There is no f32 form.
 
-**`f64_round` rounds a half to EVEN** — the IEEE default, what x86's `roundsd` (immediate 0) and
-aarch64's `frintn` do, on every target (cx runs the host's): `f64_round(0.5)` is +0, `f64_round(2.5)` is
+**`f64_round` rounds a half to EVEN**, the IEEE default, on every target: `f64_round(0.5)` is +0, `f64_round(2.5)` is
 2.0, `f64_round(-2.5)` is -2.0. Rust's `round` and C's `round` round a half AWAY from zero: that is
 `lib/math.cyr`'s `f64_round_ties_away` (0.5 → 1, -0.5 → -1, 2.5 → 3; 0.49999999999999994 → 0, where
 `f64_floor(x + 0.5)` gives 1), and `f32_round_ties_away` at binary32 (6.7.21).
 
-**Rust's f64 / f32 surface (6.7.21).** `lib/math.cyr` carries what a Rust port needs, so a port no longer
-keeps a private copy: `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal`, `f64_copysign`,
-`f64_sin_cos` (`var s, c = f64_sin_cos(x);` binds two `f64`s), `f64_total_cmp` (IEEE totalOrder, -1 / 0 / 1:
--NaN < -inf < -0 < +0 < +inf < +NaN — a deterministic sort key), `f64_fract_trunc` (Rust's `fract`, x −
-trunc(x): `f64_fract_trunc(-2.75)` is -0.75, where `f64_fract` stays floor-based, 0.25), `f64_round_ties_away`,
-`f64_from_u64` (`u as f64` — `f64_from` reads its word as a SIGNED i64, so `f64_from(2^63)` is -2^63),
-`u64_add_sat` (the `+|` operator saturates SIGNED i64), and Rust's saturating `as` from a float,
-`f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat`: a NaN → 0, truncated, clamped to the type's range (`f64_to` is
-the i64 one; `f64_to_i32_sat(1e10)` is 2147483647, `f64_to_u16_sat(-3.5)` is 0). Each except `f64_sin_cos`,
-`f64_from_u64` and `u64_add_sat` has an `f32_` form on binary32 bits (`f32_min`, `f32_max` and `f32_clamp`
-too), and Rust's constants are typed globals, so they are float operands: `F64_MAX`, `F64_MIN_POSITIVE`,
+### Rust's f64 / f32 surface (6.7.21)
+
+`lib/math.cyr` carries what a Rust port needs:
+
+- `f64_is_nan` / `f64_is_finite` / `f64_is_infinite` / `f64_is_normal`, `f64_copysign`, `f64_round_ties_away`;
+- `f64_total_cmp` (IEEE totalOrder, -1 / 0 / 1: -NaN < -inf < -0 < +0 < +inf < +NaN — a deterministic sort key);
+- `f64_fract_trunc`, Rust's `fract`, x − trunc(x): `f64_fract_trunc(-2.75)` is -0.75, where `f64_fract` is
+  floor-based, 0.25;
+- Rust's saturating `as` from a float, `f64_to_{i8,i16,i32,i64,u8,u16,u32,u64}_sat`: a NaN → 0, truncated, clamped to
+  the type's range (`f64_to_i32_sat(1e10)` is 2147483647, `f64_to_u16_sat(-3.5)` is 0). `f64_to` is the i64 one;
+- `f64_sin_cos` (`var s, c = f64_sin_cos(x);` binds two `f64`s), `f64_from_u64` (`u as f64` — `f64_from` reads its
+  word as a SIGNED i64, so `f64_from(2^63)` is -2^63) and `u64_add_sat` (the `+|` operator saturates SIGNED i64).
+
+Each but the three of the last line has an `f32_` form on binary32 bits (`f32_min`, `f32_max` and `f32_clamp`
+too). Rust's constants are typed globals, so they are float operands: `F64_MAX`, `F64_MIN_POSITIVE`,
 `F64_EPSILON`, `F64_INFINITY`, `F64_NEG_INFINITY`, `F64_NAN` and the `F32_*` twins (`F64_EPSILON * 4.0` is
-2^-50; the older `F64_PI`, `F64_E`, … are untyped bit words, as before). Every one except `f64_sin_cos` answers
-what x86_64 rustc answers, bit for bit, on every target — `tests/gates/stdlib/f64_rust_surface_oracle.sh`
-re-derives the crossos row's table from rustc and checks 10^6 random rows against it. `f64_sin_cos` gives
-`f64_sin` / `f64_cos`'s polyfill bits, within 1 ulp of a libm's sin / cos (rustc's `sin_cos` calls the platform
-libm). The one place Rust leaves the bits open, `min` / `max` of two NaNs, returns the second operand.
+2^-50; the older `F64_PI`, `F64_E`, … are untyped bit words). Every one except `f64_sin_cos` answers
+what x86_64 rustc answers, bit for bit, on every target (`tests/gates/stdlib/f64_rust_surface_oracle.sh` checks it
+against rustc). The one place Rust leaves the bits open, `min` / `max` of two NaNs, returns the second operand.
 
 **A decimal or an integer becomes an f32 in ONE rounding (6.7.23).** `lib/math.cyr`'s `f32_parse(s)` /
 `f32_parse_n(s, n)` / `f32_parse_ok(s, out)` read a decimal to the nearest binary32 (its pattern, as `f32_from`
@@ -6069,21 +6040,25 @@ image and vertex formats. `f16_from(1.5)` is the 16-bit pattern `0x3E00`: rounde
 included, an infinity from 65520 up, a NaN kept one. `f16_to(0x3E00)` is the f32 1.5, exactly, typed, so `f16_to(h) * 2.0`
 is f32 arithmetic. Every target gives the same bits. Store a pattern with `store16`.
 
-**A float's exact text is `lib/float_text.cyr` (6.7.23).** `fmt_float_fixed(sb, x, n)` appends Rust's `{:.N}` and
+### A float's text: `lib/float_text.cyr` (6.7.23)
+
+**The exact text.** `fmt_float_fixed(sb, x, n)` appends Rust's `{:.N}` and
 `fmt_float_exp(sb, x, n)` its `{:.Ne}` to a string builder: the float's exact value rounded once, half to even, at any
 precision (`0.1` at 20 decimals is `0.10000000000000000555`, `2.5` at 0 is `2`). `fmt_f32_fixed` / `fmt_f32_exp` take a
 binary32 pattern; each has an `_a` form that answers -1 when the builder cannot grow and a `_buf` form with a stated
-bound. `lib/fmt.cyr`'s `fmt_float` / `fmt_float_buf` are the short printer, with a layout of their own: at most 18
-decimals are computed and zeros written past them, 0 decimals print `2.0`, a NaN keeps its sign (`-nan`), and from 1e20
-the text is an exponent form (`1.0e+20`).
+bound.
 
-The same file has the SHORTEST text, the fewest digits that read back to the same float (the closest to its value among
+**The SHORTEST text**, the fewest digits that read back to the same float (the closest to its value among
 them): `fmt_float_debug(sb, x)` is Rust's `{:?}` (`1.0`, `0.0001`, `1e16`, `5e-324`), `fmt_float_display(sb, x)` its
 `{}` (`1`, never an exponent), and `fmt_float_serde(sb, x)` what serde_json writes (`1.0`, `1e+16`, `null` for a NaN or
 an infinity). `fmt_f32_debug` / `_display` / `_serde` print a binary32 with its own digits: 0.1f32 is `0.1`, not
 `0.10000000149011612`. Where two shortest candidates are exactly as close, Rust takes the upper digit and serde_json the
 even one, so `{:?}` of 2^-25 ends `...313e-8` and its JSON `...312e-8`. `fmt_float_digits_buf(x, buf, tie_even, &exp)`
 gives the digits and their exponent for a layout of your own. The `_a` and `_buf` forms are as above.
+
+**`lib/fmt.cyr`'s `fmt_float` / `fmt_float_buf`** are the short printer, with a layout of their own: at most 18
+decimals are computed and zeros written past them, 0 decimals print `2.0`, a NaN keeps its sign (`-nan`), and from 1e20
+the text is an exponent form (`1.0e+20`).
 
 ## SIMD Vectors
 
