@@ -583,10 +583,11 @@ fn _pa_aamp(S, n): i64 {
         k = k + 1;
         i = i + 1;
     }
-    if (i + 1 != _aet_e) { return 0; }
     if (TOKTYP(S, i) != 2) { return 0; }
-    var s = FINDSTRUCT(S, TOKVAL(S, i));
-    if (s <= 0) { return 0; }
+    if (i + 1 != _aet_e) { if (TOKTYP(S, i + 1) != 19) { return 0; } }
+    var s = _tp_resolve(S, TOKVAL(S, i));   # a generic's T at a struct, and `Bx<i64>`: refused as the plain name is
+    if (s == 0) { s = _ptr_tok_sid(S, i); }
+    if (s <= 0 || s >= 2048) { return 0; }
     _pa_d = k + 1;
     return s;
 }

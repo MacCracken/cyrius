@@ -109,6 +109,7 @@ fn big(): i64 {
 }
 fn A16_mk(a: i64, b: i64): A16 { var r = A16 { a, b }; return r; }
 fn gen<T>(p: *T, x: T): i64 { *p = &x; var y: T = x; y = &x; return sizeof(T); }
+fn gar<T>(p: *T, x: T): i64 { var a: T[2]; var pa: *T = &a; *pa = x; *p = &a; return sizeof(T); }
 fn others(): i64 {
     test_group("a closure, a generic, an array and a generic struct");
     var o2 = A16 { 5, 6 };
@@ -130,6 +131,15 @@ fn others(): i64 {
     b2.n = 60;
     b = &b2;
     assert_eq(b.v + b.n, 55, "an instance of a generic struct");
+    var br: Bx<i32>[2];
+    var pb: *Bx<i32> = &br;
+    *pb = b2;
+    b.n = 0;
+    b = &br;
+    assert_eq(b.v + b.n, 55, "an array of instances");
+    o.b = 0;
+    assert_eq(gar(&o, o2), 16, "an array of a generic's T");
+    assert_eq(o.a * 10 + o.b, 56, "... at T = A16");
     return 0;
 }
 fn rebound(): i64 {

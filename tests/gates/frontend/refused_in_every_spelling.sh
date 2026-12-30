@@ -17,7 +17,8 @@
 #   E2        a struct as an operand in the body of an expression closure: its first word, 5 for the filed program
 #   ID        a struct over 8 bytes for a parameter `: U` where the call makes U an integer: its first word, 7 for the filed program
 #             (docs/development/issues/archived/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md)
-#   AZ        the address of an array of structs where a pointer to another struct is wanted: Z's fields read as P's
+#   AZ        the address of an array of structs where a pointer to another struct is wanted: Z's fields read as P's; the element
+#             written as a generic's T or as `Bx<i64>` too
 #             (docs/development/issues/archived/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md)
 #   O         the address of another struct assigned to a struct (the user's D4: one of its own type is copied): the address went into
 #             the first field; `o = pz;` with `pz: *Z` is refused
@@ -30,7 +31,9 @@
 # mutant: closing_bar_is_an_operator src/frontend/parse/deref_store.cyr _sop_prec "    if (ti0 == _vop_clb) { return 0; }" => "" -> "E2 (x86"
 # mutant: type_parameter_takes_the_word src/frontend/parse/deref_store.cyr _ssc_arg "        pk = u * 2;\n" => "" -> "ID (x86"
 # mutant: wrong_at_an_i64_is_wrong_everywhere src/frontend/parse/deref_store.cyr _ssc_arg "    if (u == 1) { w = _gth_open(S); }\n" => "" -> "K6 (x86"
-# mutant: array_of_structs_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "    if (i + 1 != _aet_e) { return 0; }" => "    if (k == 0 || i + 1 != _aet_e) { return 0; }" -> "AZ (x86"
+# mutant: array_of_structs_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "    _pa_d = k + 1;" => "    if (k == 0) { return 0; }\n    _pa_d = k + 1;" -> "AZ (x86"
+# mutant: element_of_t_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "    var s = _tp_resolve(S, TOKVAL(S, i));" => "    var s = 0;" -> "AZT (x86"
+# mutant: element_with_a_list_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_aamp "if (TOKTYP(S, i + 1) != 19) { return 0; }" => "return 0;" -> "AZb (x86"
 # mutant: another_structs_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    _hl_psamp = 1;" => "    if (_glob_name_sid(S, TOKVAL(S, a + 1)) == 0) { return 0; }\n    _hl_psamp = 1;" -> "Oa (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
@@ -370,6 +373,7 @@ include "lib/alloc.cyr"
 struct P { a: i64; b: i64; }
 struct Z { y: i32; x: i32; z: i64; }
 struct H { p: *P; z: *Z; }
+struct Bx<T> { v: T; k: i64; }
 fn take(p: *P): i64 { return p.a; }
 fn takez(p: *Z): i64 { p.z = 7; return p.z; }
 var gaz: Z[2];
@@ -389,6 +393,19 @@ alloc_init();
 syscall(60, m());'
 with AZg "in a generic" "$(APASS az)" 'fn g<T>(t: T): i64 { var az: Z[2]; return take(@@&az); }
 fn m(): i64 { return g(1); }
+syscall(60, m());'
+# ... an array whose element is no plain name: a generic's T at a struct, an instance of a generic struct
+with AZT "an array of T at a Z, in a generic" "cannot initialise 'p: *P' from '&a', a '*Z' $DT" 'fn g<T>(t: T): i64 { var a: T[2]; var p: *P = @@&a; return p.a; }
+fn m(): i64 { var z = Z { 1, 2, 7 }; return g(z); }
+syscall(60, m());'
+with AZb "an array of Bx<i64>, taken by a *P" "$(APASS a)" 'fn m(): i64 { var a: Bx<i64>[2]; return take(@@&a); }
+syscall(60, m());'
+with AZB "an array of Bx<T>, in a generic: gp = &a;" "cannot assign 'gp: *P' from '&a', a '*Bx<i64>' $DT" 'fn g<T>(t: T): i64 { var a: Bx<T>[2]; gp = @@&a; return 1; }
+fn m(): i64 { return g(1); }
+syscall(60, m());'
+with K7T "control: ... at a P, at an i64, and an instance where its own pointer is wanted" 54 'fn g<T>(t: T): i64 { var a: T[2]; store64(&a, 4); var p: *P = &a; return p.a; }
+fn h<T>(t: T): i64 { var a: Bx<T>[2]; var p: *Bx<T> = &a; p.k = 5; return p.k; }
+fn m(): i64 { var q = P { 1, 2 }; return (g(q) + g(1)) / 2 + h(1) * 10; }
 syscall(60, m());'
 with K7 "control: a *Z, an untyped name and a byte array given to a *P" 63 'fn m(): i64 { var az: Z[2]; var z: *Z = &az; var h: H; h.z = &az; var w = &az; var by[16]; store64(&by, 1); z.y = 1; z.x = 0; return takez(&az) * 8 + (z == h.z) + take(&by) * 2 + take(w) * 4; }
 syscall(60, m());'
@@ -422,7 +439,7 @@ fn m(): i64 { return h(1); }
 syscall(60, m());'
 
 echo
-floor=518   # 74 programs on 7 targets
+floor=546   # 78 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
