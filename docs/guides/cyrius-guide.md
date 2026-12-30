@@ -10918,10 +10918,8 @@ reaches it, used over 6 MB of the compiler's stack)*.
 
 ## Async / Await
 
-`async fn` and `await` are sugar over the cooperative epoll runtime
-(`lib/async.cyr`). Calling an `async fn` builds a **Future** — a deferred
-computation — rather than running the body immediately; `await` forces the
-Future to its value.
+A call of an `async fn` does not run its body. It gives a **Future**, and `await` runs the Future and gives its value. The
+runtime is `lib/async.cyr`: cooperative, on one thread, waiting on file descriptors and timers.
 
 ```
 include "lib/alloc.cyr"
@@ -10931,223 +10929,85 @@ include "lib/async.cyr"
 async fn add(a, b): i64 { return a + b; }
 
 fn main(): i64 {
-    alloc_init();
-    var f = add(40, 2);        # builds a Future — the body has NOT run yet
-    return await f;            # forces it → 40 + 2 = 42
+    var f = add(40, 2);        # a Future: the body has not run yet
+    return await f;            # 42
 }
 ```
 
-`await` can also be applied directly to a call (`await add(40, 2)`), and Futures
-can be scheduled on a runtime and forced cooperatively:
+**Turn it on**: the compiler takes `async` and `await` only with `CYRIUS_ASYNC=1` in its environment
+(`CYRIUS_ASYNC=1 cyrius build ..`). There is no option for it. Without it they are refused by name.
+
+`await` stands in an expression: `await add(40, 2)`, `total = total + await f`. It is no statement of its own: write
+`var r = await f;`.
+
+- **A Future runs once.** The first `await` runs the body and keeps the value; a later one gives the value again and runs
+  nothing.
+- **A Future is a heap object** `[ &f$impl, argc|256, args.., done, value ]`, so the program includes `lib/alloc.cyr`,
+  `lib/fnptr.cyr` and `lib/async.cyr`. Where there is no memory for it the program stops, exit code 70
+  ([Closures](#closures)). Compiler and `lib/async.cyr` belong together: use the ones of one release. One that you build by
+  hand, `[ fp, argc, args.. ]`, runs at each `await`.
+- **`: f64` and `: f32`**: `await half(9)` is a float, and so is the `await` of an untyped `var fu = half(9);`. Kept in an
+  `i64`, a field or a `Vec`, its `await` is an untyped word: `var d: f64 = await fu;`. ⚠ Do not keep the Future of an `f32`
+  in a variable declared `: f64`, nor the reverse: the store converts the pointer as if it were the float, and it is lost.
+- **An `async fn` that awaits nothing** takes up to 8 parameters. A coroutine (below) takes any number.
+- `#inline` on an `async fn` has no effect, and warns.
+
+### Coroutines
+
+An `async fn` that has an `await` in its own body is a coroutine: it stops at the `await`, and goes on there the next time it
+is forced. It works on x86_64, aarch64 and riscv64, on every system. cx refuses it by name.
+
+- Each force runs it to its next `await`, and answers 0, or to its end, and answers its value. After its end a force gives
+  the value again and runs nothing, no `defer` either. A body that runs off its end gives 0.
+- Its locals live in a heap object, so they keep their value across an `await`, and so does what an expression had already
+  worked out: `b + await f`, `add(1000, await g())`, `store64(p + 8, await g())`.
+- **What `await e` gives in a coroutine depends on how `e` is written.** A call of an `async fn` and a bare variable are a
+  Future: it is forced until it is done, and `await` gives its value. Anything else, a call of an ordinary fn, a field,
+  `vec_get(..)`, is worked out, the coroutine stops once, and `await` gives that value. So bind a Future that you keep
+  elsewhere first: `var F = vec_get(futs, i); var v = await F;`. Parentheses change nothing.
+
+### The runtime
 
 ```
-var rt = async_new();
-async_spawn_future(rt, fetch(url));   # schedule a Future as a task
-async_run(rt);                        # drives spawned Futures to completion
+var rt = async_new();                 # 0 when there is no memory, or no fd left for its epoll set
+async_spawn_future(rt, fetch(url));   # a Future as a task
+async_run(rt);                        # runs all tasks to their end
 ```
 
-`async_new()` is 0 when no runtime can be made: no memory, or no fd left for its
-epoll set (6.8.3). Test it before you schedule anything on it.
+`task_join(rt, h)` runs until the task `h` is done, and gives its value.
 
-**Lowering.** An `async fn f(args)` compiles to a constructor that allocates a
-heap Future and returns its pointer; the body is emitted as a hidden `f$impl`.
-The Future reuses the same heap construction as a closure env. Requires
-`include "lib/alloc.cyr"` (the Future is heap-allocated), `lib/fnptr.cyr` and
-`lib/async.cyr` (for `future_force`); `alloc_init()` must run before the first
-`async`-fn call. Where there is no memory for the Future the program stops with a
-message and exit code 70 (6.8.5, as for a closure's environment, see *Closures*). The constructor and `lib/async.cyr` ship in lockstep: a program
-built by one release needs that release's `lib/async.cyr`. No call names `f$impl`,
-so `#inline` on an `async fn` cannot take effect: it is warned
-`#inline ignored: async fn 'f' runs through its Future` (6.7.14; it was silent). A diagnostic about
-the definition names it `f` as written — a duplicate's warning and errors (`duplicate fn 'f'`),
-`#regalloc`'s skip (6.7.19; each said `'f$impl'`).
+A coroutine that waits for an fd, `await async_wait_fd(rt, fd)` or `async_wait_writable`, sleeps until the fd is ready, while
+the others run. One whose `await` waits for no fd stays ready, and goes on at the next step. The forms with a deadline,
+`async_wait_fd_ms(rt, fd, ms)`, `async_wait_writable_ms` and `async_wait_rw_ms`, wake when the fd is ready or `ms`
+milliseconds have passed, and `async_timed_out(rt)` is 1 when it was the time (6.7.21). They cost no task and no memory, so
+an idle timer is the same wait made again with the time that is left.
 
-**Force-once.** An `async fn` whose body has no `await` builds a plain Future
-`[ &f$impl, argc|256, args…, done, value ]`. `await fut` lowers to
-`future_force(fut)`: the first force calls the impl with the bundled args (via
-`fncallN`) and keeps the value; every later force returns that value and runs
-nothing (6.6.10 — before, every `await` of the same Future re-ran the body). A
-Future you build by hand, `[ fp, argc, args… ]` with no marker, is re-run on each
-force.
+**`async_relay_once(rt, rfd, wfd, buf, len)`** is one direction of a relay: it reads once from `rfd`, at most `len`, and
+writes what it read to `wfd`.
 
-**A float.** An `async fn` declared `: f64` or `: f32` gives a Future too, and `await` of it is a float:
-`var d: f64 = await half(9);`, `1.0 + await half(9)`. A Future that is kept in an untyped `var` keeps that
-type for its `await` (`var fu = half(9);` then `await fu + 1.0` adds floats); kept in an `i64`, a field or
-a `vec`, its `await` is an untyped word, so bind it: `var d: f64 = await fu;`. Do not keep the Future of an
-`f32` in a variable declared `: f64`, nor the reverse: the store converts it as it would the float, the address
-is lost, and `await` crashes or gives 0.0; an untyped `var` or an `i64` keeps it. ⚠ Through 6.8.6 the call
-itself was wrong on x86_64 (Linux, Windows and Intel macOS): `await` gave 0.0, and a kept Future crashed.
+- It answers the count relayed, 0 at the end of the input, or a negative errno: that of the read (`-EAGAIN` when a
+  non-blocking `rfd` has nothing) or of the write. Every count is exactly what the source gave up: nothing that was read is
+  dropped.
+- A non-blocking `wfd` that is full stops it when the source is a file. The file is moved back, and the answer is what `wfd`
+  took, or `-EAGAIN` (Windows `-WSAEWOULDBLOCK`, -10035) when it took nothing. Wait for `wfd` with
+  `fd_wait_ready(wfd, 1, ms)`, and relay again.
+- A pipe, a socket or a terminal cannot be moved back. There it waits until `wfd` takes everything, and the whole thread
+  waits with it: bound that with a blocking socket and a send timeout (`sock_set_send_timeout`), whose end is the answer
+  (`-EAGAIN`, on Windows `-WSAETIMEDOUT`).
+- After a partial write an error is the errno alone: an unknown part of what was read has reached `wfd`.
+- One request reads at most 1 GiB, on Windows 16 MiB.
 
-**Enabling it.** `async`/`await` are opt-in: set `CYRIUS_ASYNC=1` in the
-compiler's environment (`CYRIUS_ASYNC=1 cyrius build …` passes it on). There is
-no command-line flag. A default build rejects them with a clear error, so
-default codegen, which has no async, stays byte-identical.
+### Other limits
 
-**Arity.** A plain `async fn` takes 0–8 parameters. One with 9 or more is refused
-at its declaration, naming the fn (6.6.10; it used to compile and exit 70 at its
-first force). A coroutine (below) takes any number.
+A Future carries one word, and takes each argument as one word. These are refused by name, with what to write instead:
 
-**Coroutines.** An `async fn` that `await`s in its own body is a **coroutine**
-(v6.5.69) — on x86_64 (Linux, macOS, Windows and agnos), and since 6.8.4 on aarch64
-(Linux and macOS) and riscv64 with the same answers. The cx backend refuses it at
-compile time by name ("`async fn` mid-body suspend is not supported here"), as aarch64
-and riscv64 did through 6.8.3. It is a stackless
-state machine: its locals live in a heap frame, each force resumes it at the
-`await` where it last stopped and runs to the next `await` (answering 0) or to
-its end. Once its body has returned — by `return`, or by falling off its end,
-which completes it with 0 and runs its defers (6.6.10; it used to hang) —
-forcing it again returns the same value and runs nothing, neither body nor
-`defer` (v6.6.8). A `return f(x);` in its body is an ordinary call, never a tail
-call.
-
-**What `await e` yields inside a coroutine** (6.6.10; it used to be the suspend
-index — `var s = await five();` three times returned 123 for 555). `e` is
-evaluated, the coroutine suspends, and at the next force:
-
-- if `e` is a call to an `async fn`, or a bare variable (a Future, as `await`'s
-  operand is everywhere else), it is forced and `await` yields its value. While
-  it is a coroutine Future that has not finished, the outer coroutine suspends
-  again at the same point, so each force of the outer one drives the inner one a
-  step until it completes;
-- anything else — a call to an ordinary fn, such as the park idiom
-  `await async_wait_fd(rt, fd)` — yields that value.
-
-The test is on the operand's **shape**, and parentheses do not change it:
-`await (inner(a))` forces like `await inner(a)`. A Future reached any other way
-— a field (`await s.fut`), `vec_get` (`await vec_get(futs, i)`), an index — is
-"anything else" and yields the Future's pointer; bind it to a variable first
-(`var F = vec_get(futs, i); var v = await F;`).
-
-`await` may sit anywhere in an expression: `total = total + await f`,
-`add(1000, await g())`, `s += await g()`, `store64(p + 8, await g())`. Whatever
-the expression had already evaluated before the `await` — a left operand,
-earlier call arguments, an address — is kept in the coroutine frame across the
-suspend (6.6.10; it used to be lost, so `b + await five()` gave 5 and the
-`store64` form crashed).
-
-**Under the reactor.** `async_spawn_future(rt, co(..))` + `async_run(rt)` (or
-`task_join(rt, h)`) drives a coroutine to its value. A coroutine that PARKS
-before it suspends (`await async_wait_fd(rt, fd)` / `async_wait_writable`)
-sleeps until its fd is ready and resumes where it stopped, interleaved with the
-others. `async_wait_fd_ms(rt, fd, ms)` / `async_wait_writable_ms` /
-`async_wait_rw_ms` park with a deadline: the task is woken when the fd is ready
-or `ms` milliseconds pass, and `async_timed_out(rt)` (1 at the deadline, else 0)
-tells it which (6.7.21). The deadline costs no task and no allocation, so an idle
-timer is the same park made again with the time left. Every socket park parks on
-Windows too (6.7.21; until then the Windows `async_wait_*` returned 0 without
-parking). A coroutine whose `await` did not park — an `await` of a Future, or of a
-call that does not park — stays runnable and is resumed on the reactor's next
-step; while one does, the reactor still polls (without blocking) for the fds,
-timers and deadline sentinels other tasks are parked on, so neither side starves.
-(Until 6.6.11 every backend finished such a coroutine with the 0 its suspend
-returned, and this guide told you to force it yourself with `future_force`.)
-
-**Relaying bytes: `async_relay_once(rt, rfd, wfd, buf, len)`.** One direction of a
-relay: it reads ONCE from `rfd` (at most `len`; at most 1 GiB a request, and on
-Windows at most 16 MiB — one send) and writes what it read to `wfd`. Every count it
-answers is exactly what the source gave up — nothing read is dropped. A short write
-resumes at the remainder. A would-block write (`-EAGAIN` on a non-blocking `wfd`,
-Windows' `WSAEWOULDBLOCK`) stops the relay as `sendfile(2)` does when the source can be
-moved back — a regular file (or a block device), whose position is put back by what was
-read and not written: the answer is the bytes `wfd` took, or `-EAGAIN` (Windows
-`-WSAEWOULDBLOCK`, -10035) when it took none, the file then where it was. Wait for `wfd`
-(`fd_wait_ready(wfd, 1, ms)`, POLLOUT) and relay again. A source that cannot be moved back
-— a pipe, a socket, a terminal, a character device — waits instead until `wfd` is
-writable (`fd_wait_ready`: poll, or WSAPoll; a cx guest, whose cxvm has no poll on an fd,
-sleeps 1 ms between tries) and writes everything it read; on agnos no write would-block —
-the blocking write is the wait. It answers the count relayed, 0 at a clean EOF, or a
-negative errno: the read's (a non-blocking `rfd` with nothing waiting answers `-EAGAIN`
-at once, nothing consumed) or the write side's. After a partial write an error is the
-errno ONLY: the bytes read were consumed and an unknown prefix of them reached `wfd`
-(`sock_send_all`'s contract). A send timeout ends the relay with its errno on every
-target: on a blocking `wfd` the expiry of `SO_SNDTIMEO` (`sock_set_send_timeout`) is
-the answer — `-EAGAIN` on Linux and macOS (a blocking fd never would-block, so its
-`-EAGAIN` is the timeout's), `-WSAETIMEDOUT` (-10060) on Windows, `-EAGAIN` (-11) on agnos
-(6.7.21's a23: agnos's `sys_write` answered -1 there, a dead connection's answer). It is
-not cooperative: a source that cannot be moved back, into a full non-blocking `wfd`,
-blocks the thread and the runtime with it until the peer reads — bound it with a
-blocking socket and a send timeout. (6.7.21's D3 — 6.7.20 waited at every would-block,
-so a file relayed into a non-blocking socket whose peer never reads never returned;
-through 6.7.19 it wrote once and answered the bytes WRITTEN, so whatever a short or
-would-block write left was lost: a 32 MiB file relayed into a full non-blocking socket
-answered 2,633,835 with the file read to its end.)
-
-**Narrow locals and parameters.** A coroutine's `i8` .. `i32` / `u8` .. `u32` local or parameter lives
-in its heap frame at its width, as it does on the stack (6.7.17, D27): `var y: i16 = 5;` before an `await`
-reads 5 after it, a store wraps (`y += 1` of an `i16` 32767 is -32768), and `*(&y)` and a closure's capture
-read its value. ⚠ Through 6.7.16 a narrow local in a coroutine was refused ("a sub-word local in an `async fn`
-is not supported yet") and a narrow parameter held the caller's whole word. The same message also refused every
-read or assignment of a typed-pointer local whose pointee is a word — `*i64` / `*u64` / `*f64` / `*bool` / an
-enum's `*E`, and every pointer to a pointer (`**T`, `***T`) — in a coroutine (a `*i8` .. `*u32`, `*f32`, `*u128`
-or struct pointer never took that path); since 6.7.17 (D27: the refusal goes) those compile too, and `p += 1` /
-`q = q + 2` step by the pointee as they do in any fn.
-
-**A struct, an array, a `u128` or a slice by its bare name.** Where a word is wanted (`100 - s`, `word(a)`, `var n: i64 = w;`)
-the name is its first word, as in any fn: the first field, the first element, the low half, the pointer. (In a closure that
-captured it the bare name of a struct over 8 bytes, an inline `Str` or a slice is refused there: [Closures](#closures).) A
-word assigned by the name (a `*i64` to a struct) goes into that word too, and into that word alone. What a slice takes
-writes both words of it (6.8.5), as in any fn: [Slices](#slices).
-⚠ Through 6.8.3 a coroutine read and wrote the LAST word there, with no message: `100 - s` with
-`var s = K3 { 5, 6, 7 };` gave 93, a slice declared with a pointer kept its pointer word unset, and `s = 0;` cleared the
-length alone. A field, an element and `&s` were right.
-
-**Vectors.** A vector verb in a coroutine works on pointers (`f64v_add(d, a, b, n)`, and every other
-`f64v_*` / `f32v_*` / `iv_*` / `f64v256_*` / `f32v8_*`) and on the coroutine's own vector locals
-(`f64v_add(&r, &a, &b, 2)`), before an `await` and after it, and a vector local can be passed to a fn. ⚠ Through
-6.8.3, on x86_64, the pointer form crashed, `r` kept its old value, and everywhere but on Windows the callee was passed
-whatever the stack held. Everywhere but on Windows a call's vector result (`var v: f64v2 = f64v2_make(..)`), and a vector
-passed to a fn short enough to be compiled in place of its call, are still refused by name: "a vector from a call, or
-one passed to a fn compiled in place, in an `async fn` is not supported yet" (through 6.8.3 it read "a SIMD local in an
-`async fn`"). Fill the local lane by lane (`store64(&v + 8, x)`), or keep the vector in an
-array and pass pointers.
-
-**Other limits.** `async` generic fns are not yet supported, nor is a value-form vector
-PARAMETER (`async fn f(v: f64v2)`) — an `async fn` captures each argument as one
-8-byte value, so since v6.6.6 that is a compile error naming the parameter; pass
-a pointer to the vector instead (before v6.6.6 it compiled and computed with the
-wrong vector). Nor is a **struct over 8 bytes passed by value**
-(`async fn f(p: P3)`): its body runs when the Future is forced, so the copy a
-by-value parameter makes on entry would read the caller's struct LATE. Before
-v6.6.16 the body read and wrote the caller's struct itself at force time —
-`f(p)` with `p.x == 3`, then `p.x = 10`, then `await` gave 11 and left `p.x` 11.
-Since v6.6.16 it is a compile error naming the parameter and the spelling to
-use, `p: *P3`; a struct of 8 bytes or less and a `p: *P3` parameter still work.
-A **by-value struct RETURN** over 8 bytes is likewise unsupported and, since
-v6.6.6, a compile error naming the fn: a Future carries one i64, so a
->16 B return (hidden retptr) came back as garbage and a 9–16 B one (rax:rdx) lost
-its high half — both silently, exit 0, before v6.6.6. A struct of 8 bytes or less
-IS one i64 and works, as does `Str` (a heap handle); for anything wider, return a
-pointer. A **struct of 9 to 16 bytes that a call gives back** (a fn's, a method's or an
-operator's result, a `: union` enum's constructor) cannot be kept in a coroutine:
-`var p: P2 = mk(k);`, `mk(k).y` and `take(mk(k))` are refused by name on every target that has
-coroutines ("a 9 to 16 byte struct from a call in an `async fn` is not supported yet"); have the
-fn return a pointer, or fill the struct field by field. One of 8 bytes or less or of more than 16
-can be kept. A fn that takes such a struct in its own body and returns something else is called there
-as anywhere, with `#inline` too (6.8.7; through 6.8.6 its `#inline` made the call an error). A
-**value-form vector RETURN** (`async fn f(): f64v2`) is refused for the same reason and in the same
-words — a vector travels in XMM/V, or by pointer on Win64, never in rax — so it too yielded 0 with no diagnostic before v6.6.6. Every
-16-byte and 32-byte class is covered, `f64v2`/`f32v4`/`f64v4`/`i32v4` alike;
-return a pointer to the vector. A **tuple** parameter (6.7.7: pass its elements as separate
-parameters) and a tuple return (`return t;` from an `async fn`) are refused by name, and so is
-any `dyn` type in an `async fn` (6.7.8). A **multi-value return** is refused for the same
-reason (6.7.11): `async fn g(): (i64, i64)` at its declaration, and `return (a, b);`,
-`return (a, b, c);` or `ret2(a, b)` in an `async fn` declared with no return type —
-"`` `async fn g` returns 2 values, and a Future carries one i64 - return a pointer to a struct
-holding them ``". Before 6.7.11 it compiled, `await g()` gave the first value, and the second
-was gone: `rethi()` after the `await` read it only on the force that ran the body, and a
-memoised (`await f` again) or reactor-driven force read whatever the last call left there.
-`return h(..);` that forwards a multi-value call — `h` declared `: (T1, T2[, T3])`, an
-undeclared fn whose every `return` is `(a, b)`, a method or a generic instance, parentheses
-around the call transparent — is the same loss and is refused the same way, at the call (6.7.13,
-the user's decision of 2026-10-15); `return callptr(fp, ..);` (its callee unknown) is not judged.
-A callee written `&f` is known, so `return callptr(&f, ..);` and `return fncallN(&f, ..);` are f's own
-call and are refused as it is (6.8.4; through 6.8.3 the Future kept the first value in silence).
-A **`: stack` enum's value** is two words as well, its tag and its payload, and is refused in the
-same words (6.8.4): `return Ok(x);`, `Err(x)`, `Some(x)` or a program's own variant with a payload,
-and `return h(..);` of a fn, a method or a generic instance that returns one, declared `: Result` or
-not. Through 6.8.3 the Future kept the tag, so `await` of a `return Err(7);` gave 1 and the 7 was gone
-with no message. A variant without a payload (`return None();`) is one word and is returned as before.
-Bind both halves and return what the caller needs, through a pointer when that is both:
+- a generic `async fn`;
+- a parameter that is a vector, a tuple, or a struct over 8 bytes by value: take a pointer, `p: *P3`; and a `dyn` anywhere in
+  it;
+- a return of a struct over 8 bytes, a vector, a tuple or several values, `return h(..);` of a fn that returns
+  several included: return a pointer to a struct;
+- a `: stack` value: `return Ok(x);`, `return h(..);` of a fn that returns one, and a `?` on one, whose error path would
+  return it. (`return None();` is one word and works.) Bind both halves, and return a pointer when the caller needs both:
 
 ```
 struct Res { tag; val; }
@@ -11160,11 +11020,19 @@ async fn fetch(a, b) {
 }
 ```
 
-`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`. A `?` on such a call is refused too, because its
-error path returns the call's two values: "`` `?` returns 2 values from `async fn g`, and a Future carries
-one i64 - bind both: `var tag, val = f();` ``". Through 6.8.3 `var v = safe_div(10, 0)?;` left the
-`async fn` with the tag, 1, which the caller took for the value. A `?` on a boxed value, whose error path
-returns the box's address, works there, and so does one in a closure, which is a fn of its own.
+`var r: Res = await fetch(10, 0);` then reads `r.tag` and `r.val`. A callee held in a variable (`return callptr(fp, ..);`) is
+not judged.
+
+In a coroutine:
+
+- **A struct of 9 to 16 bytes that a call gives back** cannot be kept: `var p: P2 = mk(k);`, `mk(k).y` and `take(mk(k))` are
+  refused. Let the fn return a pointer, or fill the struct field by field. One of 8 bytes or less, or of more than 16, works,
+  and so does a call of an ordinary fn that uses such a struct inside.
+- **A vector that a call gives back**, and one passed to a fn short enough to be compiled in place, are refused, except on
+  Windows. The vector verbs work: `f64v_add(&r, &a, &b, 2)` on the coroutine's own vectors, and with pointers. Fill a vector
+  lane by lane (`store64(&v + 8, x)`), or keep it in an array and pass pointers.
+- **The bare name of a struct, an array, a `u128` or a slice** where a word is wanted is its first word, as in any fn. (In a
+  closure that captured it, it is refused: [Closures](#closures).)
 
 ## Global Initializers
 
