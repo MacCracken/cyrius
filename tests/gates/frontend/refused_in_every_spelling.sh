@@ -34,6 +34,8 @@
 #   DC        the count and the types of `var a, b, c = callptr(&f);`: three names over two values, two over one or over a struct of more
 #             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
 #             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
+#   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
+#             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
@@ -55,6 +57,14 @@
 # mutant: deeper_pointer_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "return _hl_psrc_bad(S, noff, a, e);" => "return 0;" -> "OD (x86"
 # mutant: deeper_pointer_is_a_fields_word src/frontend/parse/decl/field.cyr _fsc_psrc "return _fsc_pbad(S, ft, fnoff, a, pe);" => "return 0;" -> "ODf (x86"
 # mutant: forwarded_known_callee_is_unknown src/frontend/parse/fn/ret.cyr _ret_whole_call "    if (o >= 0) { fi = _dt_call_fn(S); }" => "    if (o >= 0) { if (PEEKT(S) != 137) { fi = _dt_call_fn(S); } }" -> "DCr (x86"
+# mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
+# mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
+# mutant: known_callee_has_no_name src/frontend/parse/fn/call_args.cyr _mv_nm "    return TOKVAL(S, f);" => "    return noff;" -> "MVr (x86"
+# mutant: argument_through_f_is_a_word src/frontend/parse/fn/call_args.cyr _try_push_struct_addr_arg "    if (PEEKT(S) == 137) { if (_tup_arg_call(S, fi, argc) == 0) { _mv_arg_call(S, fi, argc); } }" => "" -> "MVp (x86"
+# mutant: field_through_f_is_a_word src/frontend/parse/decl/field.cyr _fsc_src "PEEKT(S) == 137 || " => "" -> "MVf (x86"
+# mutant: tuple_field_through_f src/frontend/parse/decl/field.cyr _tup_fsc_call "_dt_call_open_cp(S)" => "_dt_call_open(S)" -> "MVk (x86"
+# mutant: literal_str_through_f src/frontend/parse/decl/struct_lit.cyr _spi_mvc "_dt_call_open_cp(S)" => "_dt_call_open(S)" -> "MVu (x86"
+# mutant: counted_callee_in_a_pointer_is_refused src/frontend/parse/deref_store.cyr _psv_not "    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }" => "    if (_icall_open_at(S, a) >= 0) { return 0; }" -> "K13 (x86"
 set -u
 G=refused_in_every_spelling
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -624,8 +634,97 @@ with K12 "control: the right count, a struct of two words, the right tuple, and 
 }
 syscall(60, m());'
 
+# ── MV ── a call of several values through `&f` where one struct or one tuple is wanted. Each program holds the twin by name too
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
+struct P { a: i64; b: i64; }
+struct Q { a: i64; }
+struct W { n: i64; s: P; t: (i64, i64); p: *P; }
+struct U { u: Str; n: i64; }
+struct O { k: i64; i: U; }
+fn two(): (i64, i64) { return (3, 4); }
+fn und(k) { return (k, k + 1); }
+fn thr(): (i64, i64, i64) { return (3, 4, 5); }
+fn usep(x: P): i64 { return x.a * 10 + x.b; }
+fn useq(x: Q): i64 { return x.a; }
+fn uset(x: (i64, i64)): i64 { return x.0 * 10 + x.1; }
+fn usen(n: i64): i64 { return n; }
+fn genp<T>(n: T, x: P): i64 { return x.b; }
+impl P { fn mp(self, x: P): i64 { return x.a; } fn mt(self, x: (i64, i64)): i64 { return x.0; } }
+var g: P = P { 1, 2 };
+var wm[64];
+var w: W = &wm;'
+MV() { echo "a multi-value call '$1' $2 - bind it first: \`var a, b = $1(..);\`"; }
+MVT() { echo "a multi-value call 'two' is not $1 - bind it first: \`var t: (i64, i64) = two(..);\`, then $2 \`t\`"; }
+with MVd "declared" "$(MV two "does not initialize struct 'P'")" 'fn m(): i64 { var x: P = @@two(); var y: P = @@callptr(&two); var z: P = (@@fncall0(&two)); return x.b + y.b + z.b; }
+syscall(60, m());'
+with MVda "declared: a struct of 8 bytes, a counted return, arguments" "$(MV und "does not initialize struct 'Q'")" 'fn m(): i64 { var x: Q = @@und(3); var y: Q = @@callptr(&und, 3); var z: Q = @@fncall1((&und), 3); return x.a + y.a + z.a; }
+syscall(60, m());'
+with MVdz "in the declaration zone, three values" "a multi-value call 'thr' does not initialize struct 'P' - bind it first: \`var a, b, c = thr(..);\`" 'var x: P = @@thr();
+var y: P = @@callptr(&thr);
+syscall(60, x.b + y.b);'
+with MVa "assigned: a local, a global, through a pointer, in a for step" "$(MV two "is not assigned to struct 'P'")" 'fn m(): i64 {
+    var o = P { 1, 2 }; var q: *P = &o; var pq: **P = &q;
+    o = @@two(); o = @@callptr(&two); o = @@fncall0(&two); g = @@callptr(&two); *q = @@callptr(&two); *q = (@@fncall0(&two)); *(&o) = @@callptr(&two);
+    w.p = @@two(); w.p = @@callptr(&two); *pq = @@fncall0(&two);
+    for (var i = 0; i < 1; o = @@callptr(&two)) { i += 1; }
+    return o.b;
+}
+syscall(60, m());'
+with MVs "a Str" "$(MV two "is not assigned to struct 'Str'")" 'fn m(): i64 { var s = str_from("a"); s = @@two(); s = @@callptr(&two); s = (@@fncall0(&two)); return 7; }
+syscall(60, m());'
+with MVf "a field" "$(MV two "is not stored into a struct 'P' field")" 'fn m(h: *W): i64 { h.s = @@two(); h.s = @@callptr(&two); h.s = (@@fncall0(&two)); w.s = @@callptr(&two); return h.s.b; }
+syscall(60, m(w));'
+with MVu "the Str of a literal, and of a literal in a literal" "$(MV two "is not stored into a struct 'Str' field")" 'fn m(): i64 { var x = U { @@two(), 1 }; var y = U { @@callptr(&two), 1 }; var z = U { (@@fncall0(&two)), 1 }; var o = O { 1, @@two(), 2 }; var q = O { 1, @@callptr(&two), 2 };
+    return x.n + y.n + z.n + o.k + q.k; }
+syscall(60, m());'
+with MVk "a tuple field" "$(MVT "stored into a tuple field" store)" 'fn m(h: *W): i64 { h.t = @@two(); h.t = @@callptr(&two); h.t = (@@fncall0(&two)); return h.t.1; }
+syscall(60, m(w));'
+with MVp "an argument" "$(MV two "is not a struct 'P' argument")" 'fn m(): i64 {
+    var o = P { 1, 2 };
+    return usep(@@two()) + usep(@@callptr(&two)) + usep((@@callptr(&two))) + usep(@@fncall0(&two)) + usep(x: @@callptr(&two)) + o.mp(@@callptr(&two))
+        + genp(1, @@callptr(&two)) + genp<i64>(1, @@fncall0(&two)) + callptr(&usep, @@callptr(&two)) + fncall1(&usep, @@fncall0(&two));
+}
+syscall(60, m());'
+with MVq "an argument of 8 bytes" "$(MV und "is not a struct 'Q' argument")" 'fn m(): i64 { return useq(@@und(3)) + useq(@@callptr(&und, 3)) + useq((@@fncall1(&und, 3))); }
+syscall(60, m());'
+with MVt "a tuple argument" "$(MVT "a tuple argument" pass)" 'fn m(): i64 {
+    var o = P { 1, 2 };
+    return uset(@@two()) + uset(@@callptr(&two)) + uset((@@callptr(&two))) + uset(@@fncall0(&two)) + uset(x: @@callptr(&two)) + o.mt(@@callptr(&two))
+        + callptr(&uset, @@callptr(&two));
+}
+syscall(60, m());'
+with MVr "returned" "$(MV two "is not returned as struct 'Q'")" 'fn a(): Q { return @@two(); }
+fn b(): Q { return @@callptr(&two); }
+fn c(): Q { return (@@fncall0(&two)); }
+fn m(): i64 { return a().a + b().a + c().a; }
+syscall(60, m());'
+with MVx "at top level" "$(MV two "is not a struct 'P' argument")" 'var n = usep(@@two()) + usep(@@callptr(&two)) + usep(@@fncall0(&two));
+syscall(60, n);'
+with MVl "in a closure" "$(MV two "does not initialize struct 'P'")" 'fn m(): i64 { var f = |k| { var x: P = @@two(); var y: P = @@callptr(&two); return x.b + y.b + k; }; return fncall1(f, 1); }
+syscall(60, m());'
+with MVg "in a generic" "$(MV two "is not a struct 'P' argument")" 'fn h<T>(k: T): i64 { return usep(@@two()) + usep(@@callptr(&two)) + usep(@@fncall0(&two)); }
+fn m(): i64 { return h(1); }
+syscall(60, m());'
+with MVm "in a method" "$(MV two "is not assigned to struct 'P'")" 'impl Q { fn mm(self): i64 { var o = P { 1, 2 }; o = @@two(); o = @@callptr(&two); return o.b; } }
+fn m(): i64 { var q = Q { 1 }; return q.mm(); }
+syscall(60, m());'
+with K13 "control: two names, a tuple, a number, a pointer whose word is the first value, and a callee in a variable" 36 'fn fw(): (i64, i64) { return callptr(&two); }
+fn m(): i64 {
+    var a, b = callptr(&two);
+    var t: (i64, i64) = fncall0(&two); t = callptr(&two);
+    var c, d = fw();
+    var x: *P = &g; w.p = callptr(&und, &g); w.p.b = 5; *(&x) = callptr(&und, &g);
+    var p = &und; var h: P = callptr(p, &g);
+    return a + b + t.0 + t.1 + c + d + usen(callptr(&two)) + uset(t) - 27 + h.b * (w.p == x);
+}
+syscall(60, m());'
+
 echo
-floor=875   # 125 programs on 7 targets
+floor=994   # 142 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

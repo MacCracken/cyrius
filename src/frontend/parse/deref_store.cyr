@@ -73,7 +73,7 @@ fn _psl_store(S, term, sid, nm): i64 {
 }
 # 1 = the value [st, its `term`) is provably no struct value, by its tokens: empty, an address `&x`, a literal, a name
 # that is no inline struct (a handle, a `*T`, an untyped or scalar name), a typed pointer (`_hl_pw`: a `*T` field,
-# call, `p + n`), or a whole call of a fn that returns no struct (not a known `&f` through fncallN / callptr).
+# call, `p + n`), or a whole call of a fn that returns no struct (6.8.7: a known `&f` through fncallN / callptr too).
 # CHANGELOG [6.7.17]
 fn _psv_not(S, st, term): i64 {
     var e = _hl_dx_end(S, st, term);
@@ -89,13 +89,14 @@ fn _psv_not(S, st, term): i64 {
         return 1;
     }
     if (_hl_pw(S, a, pe) > 0) { return 1; }
-    if (t != 2) { return 0; }
+    if (t != 2) { if (t != 137) { return 0; } }
     if (_icall_sid_at(S, a) > 0) { return 0; }
-    var o = _gcall_open(S, a);
+    var o = _mv_open(S, a);
     if (o < 0) { return 0; }
     if (_call_close(S, o) + 1 != pe) { return 0; }
-    if (_icall_open_at(S, a) >= 0) { return 0; }
-    var fi = FINDFN(S, TOKVAL(S, a));
+    var fi = 0 - 1;
+    if (_icall_open_at(S, a) >= 0) { fi = _hl_ic_fi(S, a); }
+    else { fi = FINDFN(S, TOKVAL(S, a)); }
     if (fi < 0) { return 0; }
     if (GFTP(S, fi) != 0) { return 0; }
     if (GFRS(S, fi) != 0) { return 0; }

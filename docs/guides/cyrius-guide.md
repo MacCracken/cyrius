@@ -3694,6 +3694,7 @@ once at each wrong value, in the same words:
 | `var a, b, c = callptr(&two);`, `two` returns two values; `var a, b = callptr(&one);`; `var t: (i64, i64) = callptr(&tf);`, `tf` returns `(i64, f64)` | `= two()`, `= one()`, `= tf()` | what a register held |
 | `return callptr(&one);` in a fn declared `: (i64, i64)`, `one` returns one value (`fncall0(&one)` too) | `return one();` | what a register held |
 | `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
+| `var x: P = callptr(&two);`, `take(fncall0(&two))`, `o = ..`, `w.s = ..`, `return ..`, `two` returns two values and one struct (or, in an argument or a field, one tuple) is wanted | `= two()`, `take(two())` | a crash, or the first value in the struct |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
 takes the first word, a struct behind an integer or under a unary operator is its first word (*An integer operator's result is
@@ -5300,9 +5301,10 @@ variable (`p = mk(3);`, a classic-`for` step too) — a call returning several v
 every struct size, parentheses around it transparent: ``a multi-value call 'mk' is not a struct 'P'
 argument - bind it first: `var a, b = mk(..);` `` (and `does not initialize struct 'P'`, `is not stored
 into a struct 'P' field`, `is not assigned to struct 'P'`). It used to hand over its FIRST value as the
-struct's address (a crash) or as one field. Bind the values and build the struct: `var a, b = mk(3);
-var p = P { a, b }; take(p);`. A callee declared `: P` returns a `P` and is accepted everywhere a `P` is (its
-`return (x, y);` is refused since 6.7.11: a tuple is not the struct). A `*P` (a `*Str` too) takes a word — the call's
+struct's address (a crash) or as one field. The call through `&mk` is refused alike, `callptr(&mk, 3)` and
+`fncall1(&mk, 3)`, into a tuple's argument or field too (6.8.7; a callee held in a variable is a word). Bind the
+values and build the struct: `var a, b = mk(3); var p = P { a, b }; take(p);`. A callee declared `: P` returns a
+`P` and is accepted everywhere a `P` is (its `return (x, y);` is refused since 6.7.11: a tuple is not the struct). A `*P` (a `*Str` too) takes a word — the call's
 first value, as `var x = mk(3);` does — and is not refused. A `Str` slot is a struct slot here (6.7.17, the user's
 decision D99, 2026-10-22; through 6.7.16 it took the first value as the header's address): `var h: Str = mk(3);`, `h =
 mk(3);`, `w.s = mk(3);`, `W { mk(3), 1 }` (a nested literal's `Str` leaf too), `*ps = mk(3);` through a `*Str`, a `Str`
