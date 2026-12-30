@@ -25,6 +25,10 @@
 #   EL+ ... in the declaration zone, an array declared below its use, a method on it, a forwarder of a pair below its caller
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
+#   GA  ... by the address of an array of structs, `width(&az)`: an i64 before (`sizeof(T)` 8), and refused through a `p: *Bx<T>`
+#   GP  ... by `callptr(&f)` through a `**T`, an i64 before, and through a `Bx<T>`, refused before
+#   GF  ... and the forwarders of a pair below their callers on such calls: SIGSEGV for `gq(mk()).rg(3)`, mk declared `: *Bq<S>`; the
+#       others were refused
 #   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
 #       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
 #       readers, and an argument that is such a call asks again: 3.9 G instructions for sixteen `o.q(o.q(..))` of a method with
@@ -42,6 +46,13 @@
 # mutant: zone_callptr_unnoted src/frontend/parse/decl/handle.cyr _gzf_reg " && _tok_callee(S, ti) == 0" => " && t != 2" -> "C1+f (x86"
 # mutant: field_behind_parentheses_unread src/frontend/parse/decl/gvar.cyr _flt_chain "    if (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 137) {" => "    if (0 == 1) {" -> "C1+g (x86"
 # mutant: known_callee_binds_an_i64 src/frontend/parse/fn/generic.cyr _ic_arg "    if (_icall_open_at(S, a) >= 0) { return _ic_known(S, a, ptr); }\n" => "" -> "G (x86"
+# mutant: arrays_address_binds_an_i64 src/frontend/parse/fn/generic.cyr _ic_arg "_ic_ael(S, a + 1)" => "0" -> "GA (x86"
+# mutant: arrays_address_is_no_carrier src/frontend/parse/fn/generic.cyr _gsc_arg "_ic_ael(S, a + 1)" => "0" -> "GA (x86"
+# mutant: known_callee_of_two_stars_binds_an_i64 src/frontend/parse/types/ptr_ann.cyr _ic_pp_arg " || _icall_open_at(S, a) >= 0" => "" -> "GP (x86"
+# mutant: known_callee_is_no_carrier src/frontend/parse/fn/generic.cyr _gsc_arg "    if (_icall_open_at(S, a) >= 0) {" => "    if (0 == 1) {" -> "GP (x86"
+# mutant: carrier_from_a_known_callee_unread src/frontend/parse/pair_scan.cyr _tok_sc_arg "    elif (_icall_open_at(S, at) >= 0) {" => "    elif (0 == 1) {" -> "GF (x86"
+# mutant: carrier_from_a_pointer_call_unread src/frontend/parse/pair_scan.cyr _tok_sc_call "_tsp_conc(S, _hl_fn_psid(fi), g, f)" => "0" -> "GF (x86"
+# mutant: carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, TOKVAL(S, at)); }" => "" -> "GF (x86"
 # mutant: type_list_hides_the_method src/frontend/parse/decl/receive.cyr _dt_chain_m "    var m = _tcb_group(S, i - 1);" => "    var m = _tok_open_back(S, i - 1) - 1;" -> "C2 (x86"
 # mutant: closure_ends_the_operand src/frontend/parse/decl/handle.cyr _hl_dx_end "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4 (x86"
 # mutant: closure_ends_the_element src/frontend/parse/decl/struct_lit.cyr _slit_eend "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4+b (x86"
@@ -254,6 +265,74 @@ fn width<T>(p: *T): i64 { return sizeof(T); }
 fn m(): i64 { return sz(callptr(&mk)) + width(fncall0(&gp)) + f64_to(dbl(callptr(&mf))) + sz(callptr(&mi)) * 2 + width(callptr(&gi)) * 2; }
 syscall(60, m());
 P
+row GA 76 "width(&ga), g.m(&az), in a closure, wbx(&ab), and an array of a generic's own T" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+include "lib/alloc.cyr"
+struct S { a: i64; b: i64; }
+struct Bx<T> { v: T; k: i64; }
+var g: S = S { 1, 2 };
+fn width<T>(p: *T): i64 { return sizeof(T); }
+fn wbx<T>(p: *Bx<T>): i64 { return sizeof(T); }
+impl S { fn m<T>(self, p: *T): i64 { return sizeof(T); } }
+fn h<T>(t: T): i64 { var a: T[2]; return width(&a); }
+fn m(): i64 {
+    var az: S[2];
+    var ab: Bx<i32>[2];
+    var f = |n| width(&az) + n;
+    return width((&ga)) + g.m(&az) + fncall1(f, 0) + wbx(&ab) + h(g) + h(1);
+}
+var ga: S[2];
+alloc_init();
+syscall(60, m());
+P
+row GP 104 "wpp(callptr(&pp)), wbx((fncall0(&pb))), wbv(callptr(&bv)), a *(..), a **i32, a named argument, a method's" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+struct S { a: i64; b: i64; }
+struct Bx<T> { v: T; k: i64; }
+var g: S = S { 1, 2 };
+var gp: *S = &g;
+var gb: Bx<S> = Bx<S> { 1, 2, 3 };
+fn pp(): **S { return &gp; }
+fn pn(): **i32 { return 0; }
+fn pb(): *Bx<S> { return &gb; }
+fn bv(): Bx<S> { return gb; }
+fn wpp<T>(p: **T): i64 { return sizeof(T); }
+fn wbx<T>(p: *Bx<T>): i64 { return sizeof(T); }
+fn wbv<T>(b: Bx<T>): i64 { return sizeof(T); }
+impl S { fn m<T>(self, p: **T): i64 { return sizeof(T); } }
+fn m(): i64 {
+    var v = &pp;   # a callee in a variable: an i64
+    return wpp(callptr(&pp)) + wbx((fncall0(&pb))) + wbv(callptr(&bv)) + wpp(callptr(&pn)) + wpp(p: callptr(&pp)) + g.m(callptr(&pp)) + wpp(callptr(v)) + wbx(callptr(&pb)) - 4;
+}
+syscall(60, m());
+P
+for x in 'GF|gq(callptr(&mk))' 'GF|gq(mk())' 'GF|gq(&gbs)' 'GF|gqq((fncall0(&mpp)))' 'GF|id(&gas)'; do
+    cat > "$T/gf" <<P
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+enum R: stack { OK(v); ER(e); }
+struct S { a: i64; b: i64; }
+struct Bq<T> { p: *T; k: i64; }
+impl S { fn rg<V>(self, x: V): i64 { if (x == 0) { return ER(9); } return OK(x + self.a); } }
+fn gq<T>(b: *Bq<T>): *T { return b.p; }
+fn gqq<T>(p: **T): *T { return *p; }
+fn id<T>(p: *T): *T { return p; }
+var g: S = S { 1, 2 };
+var gp: *S = &g;
+var gb: Bq<S> = Bq<S> { &g, 1 };
+fn mk(): *Bq<S> { return &gb; }
+fn mpp(): **S { return &gp; }
+fn q() { var v = f()?; return OK(v); }
+fn f() { return ${x#*|}.rg(3); }
+fn m(): i64 { *(&gbs) = gb; *(&gas) = g; var t, v = q(); return t * 100 + v; }
+var gbs: Bq<S>[2];
+var gas: S[2];
+syscall(60, m());
+P
+    row "${x%%|*}" 4 "return ${x#*|}.rg(3); below its caller" < "$T/gf"
+done
 row D4 6 "(*mkpq(ap(|d| { gn = 2; return 4; }, 1))).b" <<'P'
 include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -382,7 +461,7 @@ work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
 echo
-floor=256   # 36 programs on 7 targets, 4 compiles in seconds
+floor=305   # 43 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

@@ -831,7 +831,7 @@ fn _ic_pp_arg(S, a, d): i64 {
     if (a < 0) { return 0 - 8; }
     var t = TOKTYP(S, a);
     if (t == 27) { return _ic_pp_addr(S, a + 1, d); }
-    if (t == 8) { return _ic_pp_deep(S, _hl_pw(S, a, _arg_next(S, a)), d); }   # 6.8.0 (a23)
+    if (t == 8 || _icall_open_at(S, a) >= 0) { return _ic_pp_deep(S, _hl_pw(S, a, _arg_next(S, a)), d); }   # 6.8.0 (a23); 6.8.7: `callptr(&f)`
     if (t != 2) { return 0 - 8; }
     if (TOKTYP(S, a + 1) == 41) { return _ic_pp_deep(S, _ic_pp_chain(S, a), d); }
     if (_gen_arg_whole(S, a) == 0) { return 0 - 8; }

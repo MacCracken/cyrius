@@ -2443,8 +2443,9 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   the others stayed, and nothing was said. Another struct's address is refused (*cannot copy '&z' into a variable of a
   different struct/vector type: 'q'*), and so is a pointer of another depth: `&p` of a pointer or of a handle, and a `**P3`.
   The address of a scalar, a tuple, a vector or an array of numbers, a `*i64` and an untyped word point at no struct: they are
-  one word, stored in the first field. A handle is rebound (`a = &l`), and `var q: P3 = &l;` declares one: a second name of
-  `l`, not a copy.
+  one word, stored in the first field. An if-expression keeps one word too, though each branch points at a `P3` (at another
+  struct, it is refused): bind the pointer first, `var p: *P3 = if (c) { &l } else { &m }; q = p;`. A handle is rebound
+  (`a = &l`), and `var q: P3 = &l;` declares one: a second name of `l`, not a copy.
 * `a = q` — a handle assigned a struct value (a variable, a by-value parameter, a field `b.v`, a
   call `mk(..)`, a method `q.dbl()`, an operator `l + r`) — copies INTO the struct `a` points at,
   as `*a = q` does in C. `a` still points where it did.
@@ -11116,9 +11117,10 @@ no generic, `o.m(&b)` is judged as `&b` is: with a `b: Box<P2>` it is refused fo
 was taken through 6.8.5). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
 `T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
 it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
-or not). A call through `&f` binds what the call by name does, through an `x: T` and a `p: *T`: `g(callptr(&mk))` and
-`g(fncall1(&mk2, 5))` are `g(mk())` and `g(mk2(5))` (6.8.7; through 6.8.6 each ran the i64 base). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no type, `i64`, an unsigned type or
-`bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
+or not). A call through `&f` binds what the call by name does, through an `x: T`, a `p: *T`, a `pp: **T` and a struct that
+carries `T`: `g(callptr(&mk))` and `g(fncall1(&mk2, 5))` are `g(mk())` and `g(mk2(5))` (6.8.7; through 6.8.6 each ran the
+i64 base, or was refused where a struct carries `T`). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no
+type, `i64`, an unsigned type or `bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
 `g(p.x + p.y)` and `g(p + 1)` infer `i64` (through a `p: *T`, a typed pointer plus or
 minus `n` is still that pointer — below; and where the operator gives a struct over 8 bytes, `g(p + q)` is refused since
 6.8.7, for its parameter is an integer: write `g<Pt>(p + q)`), and through an `x: T` parameter so does
@@ -11232,7 +11234,8 @@ narrow type still binds `i64` (6.3.9): `gb(t)` with `var t: i32` meets the bound
 argument POINTS AT: a `*S` local, parameter (an untyped impl `self` included), closure
 capture or global, a field declared `*S` reached through a chain (`w.p`, `wp.p`,
 `G.p`, and since 6.7.17 through a method or a call head: `o.gw().p`), a call returning `*S` (a generic one at the instance it reaches: `gsz(gpi(gp))`
-with `fn gpi<T>(x: *T): *T`; since 6.7.17 a method `b.mpp()` too), and `&G` / `&l` of a struct — as a struct value already
+with `fn gpi<T>(x: *T): *T`; since 6.7.17 a method `b.mpp()` too), and `&G` / `&l` of a struct, or of an array of structs,
+whose first element it points at (6.8.7; an `i64` before) — as a struct value already
 does (its address is passed, 6.6.20; since 6.7.17, D2, a struct field `gsz(w.s)` or method result `gsz(b.ms())` as well,
 which were refused "a struct value is no address") and as a `*Box<T>` carrier does. With
 `fn gsz<T>(x: *T): i64 { return sizeof(T); }`, `gsz(&gs)`, `gsz(gp)`, `gsz(w.p)` and

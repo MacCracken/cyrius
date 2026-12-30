@@ -10,6 +10,7 @@
 #       pointer: `var x = (l).f(5);` was an integer (a wrong value with a warning), `(l).q(5)`'s `x.v` refused
 #   V*  ... of an f64 / f32 field or element of such a receiver, `var x = (l).d;`: an integer too
 #   K*  a generic's T by an argument that is a call through `&f`, `tw_sz(callptr(&tw_mks))`: T was an i64, whatever f returns
+#   A*  ... and by the address of an array of structs, `tw_w(&a)`, an i64 too; by `callptr(&f)` through a `**T`, or a struct that carries T
 #   M*  C2: a multi-value method with its type list in a generic, on a receiver the generic's read of its own text gives no type:
 #       `var a, b = (*pp).m<i64>(5);` was refused where the generic is written, called or not
 #   D*  D4: a call whose argument is a closure with a block for its body: the reading of what the call gives ended at the first
@@ -67,7 +68,7 @@ fn tw_id<T>(p: *T): *T { return p; }
 var tw_n1: TwN = TwN { 1, 1.5, 0 };
 var tw_np: *TwN = &tw_n1;
 fn tw_npf(): *TwN { return &tw_n1; }
-fn tw_init(): i64 { tw_go.p = &tw_g; tw_go.q = &tw_go; tw_go.pp = &tw_gp; return 0; }
+fn tw_init(): i64 { tw_go.p = &tw_g; tw_go.q = &tw_go; tw_go.pp = &tw_gp; *(&tw_ga) = tw_g; return 0; }
 
 # ── U ── at top level first: the zone before the first statement types its globals from their tokens
 fn tw_mf(): f64 { return 1.5; }
@@ -143,6 +144,44 @@ fn k7() { var c = |n| tw_sz(callptr(&tw_mks)) + n; return fncall1(c, 1); }
 fn k8<T>(x: T) { return tw_sz(callptr(&tw_mks)) * 10 + sizeof(T); }
 fn k9q() { var v = k9()?; return TwOk(v); }
 fn k9() { return tw_id(callptr(&tw_gpf)).rg(3); }
+
+# ── A ── the address of an array
+struct TwT { a: i32; b: i32; c: i32; }
+fn tw_nxt<T>(p: *T): *T { return p + 1; }
+fn tw_fst<T>(p: *T): T { return *p; }
+fn tw_wp<T>(p: **T): i64 { return sizeof(T); }
+fn tw_wb<T>(p: *TwB<T>): i64 { return sizeof(T); }
+fn tw_bp<T>(b: *TwC<T>): *T { return b.p; }
+struct TwC<T> { p: *T; n: i64; }
+var tw_gb: TwB<TwS> = TwB<TwS> { 1, 2, 3 };
+var tw_gc: TwC<TwS> = TwC<TwS> { &tw_g, 1 };
+fn tw_mpb(): *TwB<TwS> { return &tw_gb; }
+fn tw_mpc(): *TwC<TwS> { return &tw_gc; }
+fn a1() { var a: TwS[2]; return tw_w(&tw_g) * 100 + tw_w(&a); }
+fn a2() {
+    var a: TwT[2];
+    var x: TwT = TwT { 1, 2, 3 };
+    var pa: *TwT = &a;
+    *pa = x;
+    x.c = 4;
+    *(pa + 1) = x;
+    return pa.c * 10 + tw_nxt(&a).c;
+}
+fn a3() {
+    var a: TwT[2];
+    var x: TwT = TwT { 1, 2, 3 };
+    *(&a) = x;
+    var y: TwT = tw_fst(&a);
+    var c = || { var z: TwT = tw_fst(&a); return z.a; };
+    return y.c * 100 + (y.b + 2) * 10 + fncall0(c);
+}
+fn a4<T>(t: T): i64 { var a: T[2]; return tw_w(&a); }
+fn a5() { var a: TwB<TwS>[2]; return tw_wp(callptr(&tw_gppf)) * 10000 + tw_wb((fncall0(&tw_mpb))) * 100 + tw_wb(&a); }
+fn a6q() { var v = a6()?; return TwOk(v); }
+fn a6() { return tw_id(&tw_ga).rg(3); }
+fn a7q() { var v = a7()?; return TwOk(v); }
+fn a7() { return tw_bp(callptr(&tw_mpc)).rg(3); }
+var tw_ga: TwS[2];
 
 # ── M ── each generic is called; tw_mun is not, and compiles
 fn m1<T>(pp: **T) { var a, b = (*pp).mm(5); return a * 10 + b; }
@@ -317,6 +356,15 @@ assert_eq(k6(), 888, "K6 several values, a callee in a variable and an operator'
 assert_eq(k7(), 17, "K7 in a closure");
 assert_eq(k8(1) * 1000 + k8(tw_g), 168176, "K8 in a generic, at an i64 and at a struct");
 { var t, v = k9q(); assert_eq(t * 100 + v, 4, "K9 a forwarder below its caller, tw_id(callptr(&tw_gpf)).rg(3)"); }
+
+test_group("A a generic's T by the address of an array of structs, and by a call through &f of another shape");
+assert_eq(a1(), 1616, "A1 the plain one: tw_w(&tw_g), and tw_w(&a)");
+assert_eq(a2(), 34, "A2 the second element of an array of 12-byte structs, through p + 1");
+assert_eq(a3(), 341, "A3 the first element returned as a T, and a captured array's");
+assert_eq(a4(tw_g) * 100 + a4(1), 1608, "A4 an array of a generic's own T");
+assert_eq(a5(), 161616, "A5 through a **T and a *TwB<T>: callptr(&f), and an array of instances");
+{ var t, v = a6q(); assert_eq(t * 100 + v, 4, "A6 a forwarder below its caller, on a global array"); }
+{ var t, v = a7q(); assert_eq(t * 100 + v, 4, "A7 ... on a carrier that a call through &f gives"); }
 
 test_group("M a multi-value method with its type list, in a generic");
 assert_eq(m1(&tw_gp), 15, "M1 the plain one: (*pp).mm(5)");

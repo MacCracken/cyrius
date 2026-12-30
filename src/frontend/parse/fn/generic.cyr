@@ -2122,6 +2122,7 @@ fn _ic_arg(S, fi, a, k): i64 {
     if (ptr == 1) {
         if (TOKTYP(S, a) == 2) { if (TOKTYP(S, a + 1) == 41) { return _ic_chain(S, a); } }
         if (TOKTYP(S, a) == 8) { return _ic_parith(S, a, _arg_next(S, a)); }   # 6.8.0 (a23): `sz(*pp)`, `pp: **S`
+        if (TOKTYP(S, a) == 27) { var es = _ic_ael(S, a + 1); if (es > 0) { return _ic_pp_ok(S, es); } }   # 6.8.7: `width(&az)`
     }
     if (ptr == 0) { if (TOKTYP(S, a) == 8) { return _ic_deref(S, a); } }
     if (_icall_open_at(S, a) >= 0) { return _ic_known(S, a, ptr); }
@@ -2131,6 +2132,14 @@ fn _ic_arg(S, fi, a, k): i64 {
     var c = _infer_conc_at(S, ptr);
     STI(S, sv);
     return c;
+}
+# 6.8.7 — `&NAME` of an array of structs (NAME the token n, the argument's last) is a pointer to its first element, through a `p: *T` and a
+# struct carrier as in every other place (`_pa_aamp`): `width(&az)` ran at an i64 (`sizeof(T)` 8, `*p` a word). Its struct, else 0.
+fn _ic_ael(S, n): i64 {
+    if (_gsc_name_end(S, n) == 0) { return 0; }
+    var s = _pa_aamp(S, n);
+    if (_pa_d != 1) { return 0; }
+    return s;
 }
 # 6.8.7 — `fncallN(&f, ..)` / `callptr(&f, ..)`, the whole argument at token a, binds what `f(..)` binds (`_infer_conc_at`). It bound
 # an i64: `sz(callptr(&mk))` read a struct's address as a number, `width(callptr(&gp))` stepped 8 bytes, `dbl(fncall0(&mf))`
@@ -2321,8 +2330,11 @@ fn _gsc_arg(S, a): i64 {
     if (t == 8) { return _gsc_pderef(S, a); }    # 6.7.11: `gw(*wp)`; 6.8.0 (a23): `gx(*ppb)`
     if (t == 27) {
         if (_gsc_name_end(S, a + 1) == 0) { return 0; }
+        var es = _ic_ael(S, a + 1);
+        if (es > 0) { return es; }
         return _gsc_addr_of(S, TOKVAL(S, a + 1));
     }
+    if (_icall_open_at(S, a) >= 0) { if (_call_is_whole_arg(S, a) == 0) { return 0; } return _gu_okc(_hl_ic_psid(S, a)); }   # 6.8.7: `gx(callptr(&f))`
     if (t != 2) { return 0; }
     var nt = TOKTYP(S, a + 1);
     if (nt == 10 || nt == 19) { return _gsc_call(S, a); }   # 6.7.11: + `gx(mk1<Pt>(p))`
