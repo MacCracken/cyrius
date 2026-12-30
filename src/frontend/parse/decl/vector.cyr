@@ -1399,6 +1399,7 @@ fn _vsl_slot(S, ti0, e): i64 {
     var n = TOKTYP(S, e);
     var b = ti0;
     while (TOKTYP(S, b - 1) == 10 && TOKTYP(S, e + ti0 - b) == 11) { b = b - 1; }   # 6.8.7: `o.s = (mkv());`, whose `(` is read apart
+    if (b < ti0 && b == _cop_rti) { return 0; }   # `w -= (mkv());`: refused at its `op =`
     if (TOKTYP(S, b - 1) == 4) { return _vsl_store(S, b - 1); }
     if (p == 28) {
         if (n == 29) { return 2; }
