@@ -11191,382 +11191,181 @@ set it to see how far a compile came that crashes on macOS or Windows.
 ```
 include "lib/string.cyr"
 
-strlen(s)              # Length of null-terminated string
-streq(a, b)            # Compare strings (1=equal, 0=not)
-memeq(a, b, n)         # Compare n bytes
-memcpy(dst, src, n)    # Copy n bytes (the ranges must not overlap)
-memmove(dst, src, n)   # Copy n bytes, any overlap (6.7.19)
-memset(dst, val, n)    # Fill n bytes
-memchr(s, c, n)        # Find byte in buffer (-1 if not found)
-strchr(s, c)           # Find byte in string (-1 if not found)
-print_num(n)           # Print decimal to stdout
-println(s)             # Print string + newline
+strlen(s)              # the length of a NUL-terminated string
+streq(a, b)            # 1 when equal, else 0
+memeq(a, b, n)         # the same for n bytes
+memcpy(dst, src, n)    # copy n bytes (the ranges must not overlap)
+memmove(dst, src, n)   # copy n bytes, any overlap (6.7.19)
+memset(dst, val, n)    # fill n bytes
+memchr(s, c, n)        # where the byte stands in a buffer, -1 when it does not
+strchr(s, c)           # where the byte stands in a string, -1 when it does not
+print_num(n)           # a decimal on stdout
+println(s)             # a string and a newline
 ```
 
-`memcpy`, `memmove` and `memset` move 8-byte chunks (6.7.19), every chunk store 8-aligned, and run
-anywhere — incl. an aarch64 image with the MMU off (a bare-metal image before it enables it) or a
-Device mapping, where an unaligned access takes an alignment fault. On aarch64 no access is wider
-than its own alignment: a copy whose src and dst differ mod 8 loads aligned words and merges each
-chunk from two of them by shifts. x86 and cx, which never fault on alignment, load such a copy's
-chunks unaligned (faster there).
+`memcpy`, `memmove` and `memset` run anywhere, in an aarch64 image with the MMU off or on Device memory too: on aarch64 no
+access is wider than its own alignment.
 
-`println(x)` routes by its argument: a `Str` to `println_str`, a NUMBER to `println_int`. A number
-is a call declared to return `: i64`, or (6.7.6) a NAME declared an integer — a local, parameter,
-closure capture or global annotated `i8`..`i64` / `u8`..`u64` — as the whole argument
-(`var n: i64 = 42; println(n);` prints 42; until 6.7.6 it ran the cstring body over 42 and crashed).
-An untyped name is passed as a cstring (it may hold one); write `println_int(x)` or annotate it.
-Any base with a `: cstring` parameter 0, an `: i64` return and a `<base>_int` sibling routes the same way.
-A sibling takes the call only when it is DEFINED: one that is merely named somewhere — undefined under
-`--allow-undef`, or defined in another object of an `object;` build — never does, and the call reaches
-the base it names (6.7.11; it reached the undefined sibling, which trapped under `--allow-undef`).
+**`println(x)` goes by its argument**: a `Str` to `println_str`, a number to `println_int`. A number is a call declared
+`: i64`, or a name declared `i8` .. `u64`, as the whole argument (`var n: i64 = 42; println(n);`). ⚠ An untyped name is taken
+for a string, for it may hold one: write `println_int(x)`, or give it a type. A fn of your own gets the same treatment when
+its first parameter is a `cstring`, it returns `: i64`, and a fn of its name with `_int` behind it is defined.
 
 ## Standard Libraries
 
-```
-include "lib/string.cyr"  # strlen, streq, memcpy, memmove, memset, memchr, strchr, print_num, println
-include "lib/alloc.cyr"   # alloc_init, alloc, alloc_reset, alloc_used (bump allocator)
-                          # + arenas (arena_new/_growable, arena_alloc, arena_reset, arena_free)
-                          # + the allocator vtable (allocator_new, alloc_via/realloc_via/free_via/reset_via)
-                          # + allocation scopes (alloc_push / alloc_pop: route alloc() to an Allocator, 6.7.19)
-include "lib/str.cyr"     # Str type: str_from, str_len, str_eq, str_cat, str_sub, str_print
-include "lib/vec.cyr"     # Dynamic array: vec_new, vec_push, vec_pop, vec_get, vec_set, vec_len
-                          # + presizing: vec_with_capacity(_a), vec_reserve_a, vec_from_buf(_a) (6.7.21)
-                          # + checked access: vec_try_get / vec_try_set / vec_try_select_nth; vec_free_a (6.7.21)
-include "lib/heap.cyr"    # Binary heap / priority queue, min-first, Rust BinaryHeap's sift order
-                          # (6.7.21): heap_new(cmp, ctx), heap_push / heap_pop / heap_peek /
-                          # heap_replace_top; struct elements: heap_new_sized, heap_push_at, heap_pop_into
-include "lib/sort.cyr"    # Stable sorts, one fixed bottom-up merge order (6.7.21): vec_sort_stable_by(v, cmp),
-                          # sort_stable_words(ptr, n, tmp, cmp, ctx), sort_stable_sized (records), f64_sort_stable
-include "lib/chrono_tz.cyr" # Local time (6.7.23; lib/chrono.cyr is UTC): tz_load() reads TZ or /etc/localtime (0 = UTC),
-                          # tz_offset_at (offset, isdst, abbreviation), tz_date_at, tz_epoch_from_local
-include "lib/io.cyr"      # File I/O: file_open, file_read, file_write, file_close, file_read_all
-                          # + the portable x* wrapper set (see below)
-include "lib/fmt.cyr"     # Formatting: fmt_int, fmt_hex, fmt_hex0x, fmt_bool, fmt_byte
-include "lib/float_text.cyr" # A float's exact text, Rust's `{:.N}` and `{:.Ne}` (6.7.23): fmt_float_fixed(sb, x, 2),
-                          # fmt_float_exp(sb, x, 3), and its shortest, `{:?}`, `{}` and serde_json's: fmt_float_debug(sb, x),
-                          # _display, _serde; fmt_f32_* for a binary32; each with an _a and a _buf form
-include "lib/args.cyr"    # CLI args: args_init, argc, argv
-include "lib/fnptr.cyr"   # Function pointers: fncall0 .. fncall8
-include "lib/thread.cyr"  # Threads (clone+mmap) incl. thread_create_detached / thread_is_done,
-                          # mutex (three-state futex), MPMC channels (chan_send/recv + try_ variants; blocking where `CHAN_BLOCKING == 1`)
-include "lib/async.cyr"   # Async primitives
-include "lib/freelist.cyr"# Freelist allocator (free + reuse, O(1) alloc/free)
-                          # + fl_allocator(): the freeing Allocator for any `_a` API (6.7.21)
-                          # + fl_fail_after(n): refuse fl_alloc after n calls, for tests (6.7.21)
-                          # + fork_safe(): sys_fork with every allocator lock held across it, so the
-                          #   child of a threaded program can allocate (6.7.19; a bare sys_fork can
-                          #   hand it a lock another thread held, and its first alloc spins for ever)
-include "lib/math.cyr"    # Math functions: f64_atan and extended math ops
-include "lib/protobuf.cyr"# proto3 wire codec: pb_write_*/pb_read_* (needs string.cyr + str.cyr)
-include "lib/bayan.cyr"   # Data formats + big-int (bayan_*): json, toml, cyml, csv, base64, yaml, markdown, u128, u256
-include "lib/bayan-pdf.cyr" # PDF (bayan_pdf_*), and only here since 6.7.22: lib/bayan.cyr no longer carries it. The
-                          # two share no name: include either alone, or both in either order
-```
+The modules that most programs meet. [stdlib-modules.md](../stdlib-modules.md) lists them all, and
+[stdlib-reference.md](../stdlib-reference.md) describes their fns.
 
-### The portable `x*` wrapper set — never hand-roll `sys_*`
+| Module | What it has |
+|---|---|
+| `lib/string.cyr` | NUL-terminated strings and memory, above |
+| `lib/alloc.cyr` | the bump heap (`alloc`, `alloc_reset`, `alloc_used`), arenas, the allocator vtable, allocation scopes |
+| `lib/str.cyr` | the type `Str`: `str_from`, `str_len`, `str_eq`, `str_cat`, `str_sub`, `str_print`, and `str_builder` |
+| `lib/vec.cyr` | a growing array: `vec_new`, `vec_push`, `vec_pop`, `vec_get`, `vec_set`, `vec_len`; `vec_with_capacity`, `vec_from_buf`; `vec_try_get` and `vec_try_set` check the index |
+| `lib/heap.cyr` | a priority queue, smallest first: `heap_new(cmp, ctx)`, `heap_push`, `heap_pop`, `heap_peek`, `heap_replace_top`; `heap_new_sized` for structs |
+| `lib/sort.cyr` | stable sorts: `vec_sort_stable_by(v, cmp)`, `sort_stable_words`, `sort_stable_sized`, `f64_sort_stable` |
+| `lib/io.cyr` | files: `file_open`, `file_read`, `file_write`, `file_close`, `file_read_all`, and the portable `x*` set (below) |
+| `lib/fmt.cyr` | numbers as text: `fmt_int`, `fmt_hex`, `fmt_hex0x`, `fmt_bool`, `fmt_byte` |
+| `lib/float_text.cyr` | the exact text of a float: `fmt_float_fixed(sb, x, 2)`, `fmt_float_exp(sb, x, 3)`; the shortest: `fmt_float_debug`, `fmt_float_display`, `fmt_float_serde`; `fmt_f32_*` |
+| `lib/args.cyr` | the command line: `args_init`, `argc`, `argv` |
+| `lib/chrono.cyr`, `lib/chrono_tz.cyr` | time in UTC; local time: `tz_load`, `tz_offset_at`, `tz_date_at`, `tz_epoch_from_local` |
+| `lib/fnptr.cyr` | `fncall0` .. `fncall8` ([Function Pointers](#function-pointers)) |
+| `lib/thread.cyr` | threads, mutexes, channels (they block where `CHAN_BLOCKING == 1`) |
+| `lib/async.cyr` | the runtime of [Async / Await](#async--await) |
+| `lib/freelist.cyr` | an allocator that frees: `fl_alloc`, `fl_free`, `fl_allocator()`. `fork_safe()` is a `sys_fork` after which the child of a program with threads may allocate |
+| `lib/math.cyr` | what the float builtins need on some targets ([Math Builtins](#math-builtins)) |
+| `lib/protobuf.cyr` | the proto3 wire format, below |
+| `lib/bayan.cyr` | data formats and large integers: json, toml, cyml, csv, base64, yaml, markdown, u128, u256 |
+| `lib/bayan-pdf.cyr` | PDF, `bayan_pdf_*` |
 
-`lib/io.cyr` exports a length-carrying, per-target-bridged wrapper for each filesystem
-primitive: `xopen`, `xunlink`, `xrmdir`, `xmkdir`, `xmkdir_p`, `xsymlink`, `xreadlink`,
-`xlink`, `xfsync`, `xstat`, `xgetdents`, `xlseek`, `xflock`. Call these instead of the raw
-`sys_*` — agnos's syscalls carry an **explicit byte length** and reorder flags, so a
-Linux-shaped `sys_open(path, O_RDONLY, 0)` lands `O_RDONLY` in `namelen`: a silent ABI
-miscompile, no trap, that breaks every file op off Linux. Windows reroutes through kernel32
-(`DeleteFileW`, `MoveFileExW`, `RemoveDirectoryW` since v6.6.6, `FlushFileBuffers` for `xfsync`
-since v6.6.7, `LockFileEx` / `UnlockFileEx` for `xflock` since 6.7.12, …) behind the same names.
-`xreadlink` reads a symlink or a junction there since 6.8.7, as UTF-8 with `/` for `\`: until then it
-was -1 for every path, so a program that took `xreadlink(p, b, n) > 0` for "p is a link" saw no link on
-Windows, and removed what the links in a tree name. `lib/fs.cyr`'s `is_symlink` is the test for a link:
-one whose text cannot be read is negative from `xreadlink` too.
-`xflock` on Windows locks ONE sentinel byte at offset 2^63 − 1, never the file's data: Windows
-byte locks are mandatory, so it excludes other lockers and leaves every handle's reads and writes
-alone, as flock does; a refused `LOCK_NB` is -11 (-EAGAIN on PE; Darwin's is -35), where it used
-to answer -1 for every lock. Every other failure answers its errno through the Win32 table the fd
-reroutes use — a closed fd -9 (`ERROR_INVALID_HANDLE`), a code with no row -1 — and a negative fd
-is -9 before any Win32 call, as on Linux (6.7.17's D37; each answered -1). A bad op — one that is
-not `LOCK_SH`, `LOCK_EX` or `LOCK_UN`, with or without `LOCK_NB`, the op read whole — is -22 whatever
-the fd and takes, drops or changes no lock, on Linux, macOS and Windows (6.7.17's D37 / D97 / D104): each
-arm checks the op before the fd, and cxvm does for a cx guest on a Linux or a Darwin host (a Windows
-host's cxvm routes no flock: -38 for every op; agnos's arm hands the op to its kernel). Through
-6.7.16 Linux and macOS passed the op to the kernel. Linux's flock(2) answers an op carrying
-`LOCK_MAND` (32) 0 with nothing locked, whatever the fd, and reads only the op's low 32 bits —
-0x100000002 took the exclusive lock and 0x100000008 let it go, each answering 0 (D104). Darwin's
-flock answers an fd that is no descriptor -9 whatever the op, and on an open fd reads an op naming
-`LOCK_UN` as an unlock, else one naming `LOCK_EX` as the exclusive lock, else one naming `LOCK_SH`
-as the shared one, whatever other bits it carries — 3 (`LOCK_SH | LOCK_EX`) took the exclusive lock
-and answered 0, 9 (`LOCK_UN | LOCK_SH`) let the lock go — and an op naming none of the three -9
-(D97). The Windows arm reads the code with `syscall(0xF04F)`, the last error as -errno through that
-table. As under flock,
-re-taking the mode a handle already holds is a no-op that never lets go of the lock (6.7.13 —
-6.7.12 dropped and re-took it, and a handle waiting for the lock got in between); the held mode
-is recorded as a lock on one more byte beside the sentinel (2^63 − 2 for `LOCK_EX`, 2^63 − 3 for
-`LOCK_SH`), so it dies with the handle. Changing the mode (SH ↔ EX) drops the old lock first, as
-flock's conversion does.
-`cyrlint` flags a raw `sys_open` with literal flags for exactly this reason and points at the
-wrappers.
-`xgetdents(fd, buf, n)` answers as Linux's getdents64 does on every target that has one: the whole
-records that fit in `n`, then -22 (-EINVAL) when the next does not — on macOS too since 6.7.16
-(6.7.16's D77), where `n` under 64 is -22 and Darwin's `getdirentries64` is never handed a buffer
-under 1048 bytes (macOS 13 spun forever in the kernel on one no record fits; macOS 27 answered 0, a
-false end). A `/dev` (devfs) listing under 1048 bytes may end early with -22 there, never with an
-entry repeated; list with 1048 bytes or more to be sure of every entry.
+### The portable `x*` set: use it instead of `sys_*`
 
-The set was **completed at v6.5.7** (`xmkdir`, `xmkdir_p`, `xsymlink`, `xreadlink`, `xlink`,
-plus `sys_chdir` and `signal_default`, which had no counterpart to `signal_ignore` even
-though `SIG_IGN` is inherited across `execve`). ⚠ That release is also the cautionary tale
-for this whole family: `xrmdir` had been **broken on macOS-arm64 since the day it shipped**,
-because the Mach-O branch mapped `unlinkat` to Darwin's `unlink` with an arg-shift that
-dropped the dirfd and the flag — right for `unlink`, fatal for `rmdir`, which is the same
-syscall distinguished only by `AT_REMOVEDIR`. Five of the seven defects found there were
-half-fixes that stopped at the first symptom. If you add a wrapper, add a test for it under
-`tests/tcyr/crossos/`, the directory that every cross-OS run covers. The release gate runs the
-whole corpus on all five hosts (four of them since 6.7.14, riscv64 since 6.8.2), but
-`CYRIUS_CROSS_OS_FULL=0` runs that directory alone. (The old `vr01_` filename prefix, retired at
-v6.5.11, selects nothing.)
+`lib/io.cyr` has a wrapper for each file system call that means the same on every target: `xopen`, `xunlink`, `xrmdir`,
+`xmkdir`, `xmkdir_p`, `xsymlink`, `xreadlink`, `xlink`, `xfsync`, `xstat`, `xgetdents`, `xlseek`, `xflock`.
 
-**The recorded exception — the agnos-only wrappers** (6.7.12; the user's decision, 2026-10-15). These
-wrappers exist only in the agnos peer (`lib/syscalls_x86_64_agnos.cyr`): `sys_console_mode` (#110),
-`sys_fd_kind` (#111) and `sys_sock_send_dl` (#109) (6.7.11), `sys_power_source` (#114) and
-`sys_chan_winsz_set` / `sys_chan_winsz` / `sys_chan_winsz_px` (#97), `sys_open_mode` (#7),
-`sys_epoll_set` (#20; its `EP_KEYS` target 6.8.1) and `sys_sock_connect_dl` (#47) (6.7.22), and
-`sys_boot_kernel` (#116) (6.7.23).
-No cross-OS host runs agnos, so a `tests/tcyr/crossos/` file could only compile them under
-`CYRIUS_TARGET_AGNOS` and skip on all five hosts, a pass that covers nothing. They have no crossos file.
-Their companion is `tests/gates/platform/agnos_peer_fake_kernel.sh` axes 10–12, 17, 18, 21–23, 25 and 26, which run
-each wrapper against the fake kernel (`tests/fixtures/agnos_sctrace.cyr`) and check the syscall it hands the kernel and the
-answer it returns. Their real-kernel legs **cannot run: no agnos host** — `sys_sock_send_dl`'s deadline,
-a real machine's power word, a terminal's stored size and its SIGWINCH, a created file's mode, a byte off
-the wire ending an epoll wait, a real connect's deadline, a kernel installed and tried at the next boot.
-Those legs are named as not run; they are not counted as coverage.
+⚠ A raw `sys_*` call is not portable. agnos takes the length of each path and has other flags, so a call written for Linux,
+`sys_open(path, O_RDONLY, 0)`, puts `O_RDONLY` where the length belongs: nothing stops it, and no file opens. `cyrlint` flags
+a raw `sys_open` with literal flags.
+
+- **`xreadlink` answers a negative number for what is no link and for a link that it cannot read.** To ask whether a path is
+  a link, use `is_symlink` of `lib/fs.cyr`.
+- **`xflock(fd, op)`** locks a whole file, as flock does: `LOCK_SH`, `LOCK_EX` or `LOCK_UN`, with or without `LOCK_NB`. Any
+  other `op` is -22, whatever the fd, and changes no lock. Taking the mode that you hold again changes nothing and lets
+  nobody in between; changing it lets the old lock go first. On Windows the lock is on one byte far behind the data, so other
+  handles still read and write the file, and a lock that is held answers -11 to `LOCK_NB` (Linux -11, macOS -35).
+- **`xgetdents(fd, buf, n)`** gives whole records, then -22 when the next one does not fit. On macOS an `n` under 64 is -22,
+  and a `/dev` listing with less than 1048 bytes may end early with -22. Windows has no such call and answers -1: use
+  `dir_list`.
 
 ## Allocators & Arenas
 
-`lib/alloc.cyr` ships four layers: the process-wide bump allocator (`alloc`), independent
-**arenas**, an **allocator vtable** so a library can take its memory source as a parameter, and
-**allocation scopes** that route `alloc()` itself to an Allocator for a library that takes none.
+`lib/alloc.cyr` has four layers: the bump heap of the process (`alloc`), **arenas** of your own, an **allocator vtable** for
+a library that takes its memory from its caller, and **allocation scopes**, which give a library's `alloc()` another source.
 
-**How the bump heap grows.** Every target bumps a first region, then chunks past it, and
-`alloc_used()` counts every block wherever it lands. Linux maps 256 MB chunks (16 MB on a board
-that refuses one) and agnos 2 MB ones, the bump pointer moving into each new chunk (a request larger
-than the grain gets a chunk rounded up to it). macOS and Windows bump a fixed reserve first (256 MB /
-16 MB) and, past it, spill chunks of a grain (256 MB / 16 MB): a request goes to the reserve while it
-fits, else to the current spill chunk, else to a fresh one; a request larger than a grain gets a
-mapping of its own and the current chunk stays (6.7.21 — until then every request past the reserve
-took its own VirtualAlloc / mmap, 24 bytes too, and `alloc_used()` stopped at the reserve's size).
-cx grows its one region, the guest break. `alloc_reset()` rewinds the first region and forgets the
-chunks past it — never unmapped, never re-issued — and a later spill maps a fresh, zeroed one.
+The bump heap starts with the first `alloc`; `alloc_init()` starts it earlier. It grows by chunks of the system's memory, and
+`alloc_used()` counts every block. It cannot free one block: only `alloc_reset()` gives everything back.
 
 ### `alloc_reset()` invalidates everything
 
-```
-alloc_reset();     # rewinds the global bump arena to its first chunk
-```
+⚠ `alloc_reset()` rewinds the heap, and **every pointer that `alloc` ever gave out is dead**, those that the standard library
+gave you included: a `Str`, a `Vec`, a map, an arena, a compiled regular expression, a value that `getenv` returned. The
+memory is zeroed and given out again, so an old pointer reads zeros first and another owner's data later. Reset only when
+nothing from before it will be read.
 
-⚠ **This invalidates every pointer the allocator has ever handed out**, including ones the
-stdlib itself is holding. Any `Str`, `Vec`, `HashMap`, arena or struct built before the reset
-is dangling afterwards — the span is zeroed *and re-issuable*, so a stale pointer reads zeros
-until something else is allocated over it, then reads that. Reset only when nothing from the
-previous epoch will be read again. (v6.5.7 fixed one instance of this biting the stdlib: the
-memoized default allocator cached its vtable *inside the arena it describes*, so `alloc_reset`
-invalidated the allocator itself. The vtable now lives in static storage — but consumer-held
-pointers are still the caller's problem.) The environment block `getenv` and `env_block` read
-survives a reset too (6.7.19): it is a private mapping, not heap — it was heap, so after a reset
-every variable read as unset and, once the program had allocated again, as whatever `NAME=value`
-the new owner wrote there. On cx and agnos, which have no mapping, it stays heap and is read again
-after a reset. The values `getenv` returned before the reset are heap copies, and the reset's like the rest.
-So does the argument blob `argc()` / `argv(n)` read (6.7.19). So do thread-local slots
-(`lib/thread_local.cyr`, 6.7.19): the slot block `thread_local_init` installs on Linux and each
-thread's Windows block are private mappings. They were heap, so after a reset a slot read whatever
-the program allocated over it, and a store to the slot wrote into the program's memory. So does
-each live thread's own memory (6.7.19): a `thread_create` worker's slot block, its handle on
-Linux, its control block on macOS and the arm64-macOS thread registry. On the heap, a reset with
-workers running handed them to the program: a worker's slots read the program's bytes, its exit
-wrote into the program's memory, and a join after the reset could unmap a range the program's
-bytes named. A handle taken before a reset can be joined after it. A program `regex_compile`
-returned is the caller's heap and dies with the reset like any other allocation, with the
-buffers its matches work in: `lib/regex.cyr` keeps nothing for the process (6.7.22). A library
-`dynlib_open` loaded stays loaded, and its handle good (6.8.1): what `lib/dynlib.cyr` keeps is in
-mappings of its own. So does the text of `/etc/passwd`, `/etc/group` and `/etc/shadow` that
-`lib/pwd.cyr`, `lib/grp.cyr` and `lib/shadow.cyr` read once and keep (6.8.1; cx and agnos read the
-file again after a reset): it was heap, so a lookup parsed whatever the program had stored there.
+What the library keeps for itself lives elsewhere and survives: the environment, the command line, thread-local slots and the
+memory of running threads, a library that `dynlib_open` loaded, the text of `/etc/passwd`. (cx and agnos read the environment
+and `/etc/passwd` again.)
 
-### Arenas and the exhaustion policy (v6.5.9)
+### Arenas
 
 ```
-var a = arena_new(65536);              # fixed-size
-var b = arena_new_growable(65536);     # chains another chunk instead of failing
+var a = arena_new(65536);              # a fixed size
+var b = arena_new_growable(65536);     # takes another chunk when it is full
 arena_set_on_full(a, ARENA_FULL_ABORT);
 
 var p = arena_alloc(a, 128);
-arena_reset(a);                        # rewind; the chunk chain is RETAINED
+arena_reset(a);                        # empty again; it keeps its chunks
 arena_free(a);
 ```
 
-`arena_free` ends the arena: the handle refuses every later `arena_alloc`, and its chunks go to the
-next arenas that need one of the same capacity, zeroed (6.7.22). So an arena per request, made and
-freed, holds one chunk rather than one a request; only the 56-byte handle (96 bytes with an
-`arena_allocator`) stays until `alloc_reset()`. Never keep a pointer into a freed arena: another
-arena may own those bytes.
+`arena_free` ends the arena. Its chunks go, zeroed, to the next arenas of the same capacity, so an arena for each request
+costs one chunk in all, and 56 bytes for each handle (96 with an `arena_allocator`). Do not use a pointer into a freed arena.
+A negative capacity gives 0, no arena; 0 is a valid one.
 
-A negative capacity is refused: `arena_new` / `arena_new_growable` / `arena_allocator` return 0
-(before 6.7.19 the chunk was shorter than its own header, and the arena's end was read from
-the next block on the heap). `0` is a valid capacity.
-
-| policy | behaviour |
+| When it is full | |
 |---|---|
-| `ARENA_FULL_NULL` (0) | return 0 — **the default**, unchanged from every prior release |
-| `ARENA_FULL_GROW` (1) | chain another chunk (`arena_new_growable` / `arena_allocator_growable`) |
-| `ARENA_FULL_SPILL` (2) | serve overflow from the global allocator — spilled bytes are never reclaimed by reset |
-| `ARENA_FULL_ABORT` (3) | die loudly at the allocation (its line on stderr, exit 70, on every target — until 6.8.0 agnos printed and returned 0) instead of faulting three layers away |
+| `ARENA_FULL_NULL` (0) | `arena_alloc` returns 0. The default |
+| `ARENA_FULL_GROW` (1) | another chunk (`arena_new_growable`, `arena_allocator_growable`) |
+| `ARENA_FULL_SPILL` (2) | the bump heap serves the request, and a reset does not give it back |
+| `ARENA_FULL_ABORT` (3) | the program stops at the allocation, with a line on stderr and exit code 70 |
 
-Why the policy matters: a returned 0 is **indistinguishable from a valid `Str`** — there is
-no option type and no error channel through the `_a` families — so it flows on and the first
-thing that touches it dereferences it. "Arena too small" was observable as a SIGSEGV several
-layers away, with no indication which allocator ran out.
+⚠ A returned 0 looks like a valid `Str`: it goes on until something reads it, and the crash is far from the cause. Test for
+it, or use another policy.
 
-⚠ **GROW retains its chunks across `arena_reset`.** The bump allocator underneath has no
-`free()`, so releasing them is not expressible — and it is not what an arena wants: reset
-rewinds to the first chunk and re-uses the chain, so a request loop converges on its
-high-water mark and then allocates nothing. Use `arena_capacity_total(a)` for the whole
-chain (`arena_used` cannot show it once the arena has grown).
-
-When the current chunk is full, a GROW arena moves to the **first chunk ahead with room** for
-the request (a smaller one is skipped for this cycle only). Only when none has room does it
-**append** a chunk at the end of the chain, sized the arena's chunk size (`initial`) doubled
-until the request fits. So a request a little larger than the last re-uses the chunk the
-last one made, and a rising need adds one chunk per power of two: what the chain keeps is
-bounded by the largest request, never by how many requests ran. (Before 6.7.19 a new chunk
-was sized to exactly its request and linked after the full one, so a client sending each
-message slightly larger than the last added a chunk per message, for the life of the
-process.) The cost is accounting only: an oversized request's chunk is rounded up to
-`initial × 2^k`, so `arena_capacity_total` / `arena_remaining` can read up to about twice
-the request.
+**A growing arena keeps its chunks across `arena_reset`**, so a loop comes to rest at the most it ever needed, and then takes
+nothing. `arena_capacity_total(a)` is all of them together. A new chunk is the arena's first size, doubled until the request
+fits, so the total can be up to about twice what the largest request asks for.
 
 ### The allocator vtable
 
 ```
-var al = arena_allocator(65536);       # or bump_allocator() / arena_allocator_growable(n)
+var al = arena_allocator(65536);       # or bump_allocator(), arena_allocator_growable(n), fl_allocator()
 var p = alloc_via(al, 128);
 reset_via(al);
 ```
 
-`alloc_via` / `realloc_via` / `free_via` / `reset_via` read the vtable inline (v6.5.10 — the
-dispatch was previously five call frames deep, ~15 ns, and cyrius does not inline, so each was
-real; it is now ~11 ns). `allocator_alloc_fn` / `allocator_state` and friends remain as public
-accessors — the hot path simply stopped calling them.
+`alloc_via`, `realloc_via`, `free_via` and `reset_via` call whatever allocator they are given. The library's fns whose names
+end in `_a` take one.
 
-`realloc_via` on the bump heap (`default_alloc()`, `bump_allocator()`) **grows the top block in
-place** (6.7.19): when the block is the newest allocation (its end is the bump pointer) and the
-current chunk has room (macOS / Windows: the reserve, or the spill chunk past it; cx: the guest
-break, which moves), the same pointer comes back with its bytes kept, and every byte past
-`old_size` reads 0, as a fresh block's would. Anything else still allocates a new block and copies
-`min(old_size, new_size)` bytes, and the old block stays until `alloc_reset()` (the bump heap
-cannot free): a block that is not the top, a shrink or same-size call, a growth past the chunk's
-end, and any call inside an `alloc_push` scope (the block moves into the scope, as before). So a
-buffer that doubles with nothing allocated in between costs its final size, not every size it
-passed through — `file_read_whole*` grows a pipe's buffer this way on the bump heap (through any
-other Allocator, `file_read_whole_a` allocates the larger buffer, copies, and hands the old one to
-`free_via`, so a stub realloc is never called and a poison allocator quarantines what it outgrew).
-`alloc_used()` counts only the growth. Under `CYRIUS_POISON` the grown block's trailing redzone
-moves to its new end; a block whose redzone was already written is copied instead, so the report
-keeps its evidence. No built-in `realloc_via` but `fl_allocator()`'s releases the block it moved
-away from — the bump heap's stays until `alloc_reset()`, an arena's until its reset, a test
-allocator's until its own — and `poison_allocator()` follows the same contract: the outgrown block
-stays listed live, so a write through the old pointer is not a poison report. `fl_allocator()`
-(`lib/freelist.cyr`, 6.7.21) is the freeing one: its `realloc_via` is `fl_alloc` + copy +
-`fl_free` of the old block, so — as over any freeing Allocator of your own — never use the old
-pointer after a moving realloc.
+- **`realloc_via` on the bump heap** lets the newest block grow where it stands. Any other block is copied, and the old one
+  stays until `alloc_reset()`. So a buffer that doubles with nothing allocated in between costs its last size alone.
+- **After a `realloc_via` never use the old pointer.** Of the built-in allocators only `fl_allocator()` frees the block that
+  it moved away from; one of your own may too.
+- **A `Vec`, a map and a `str_builder` grow by the same rule** and hand the old buffer to `free_via`. So let one container
+  take all its memory from one allocator: build it with `vec_new_a(a)` / `map_new_a(a)`, and grow it with the same `a`. A
+  pointer to its data dies when it grows. A `str_builder` remembers its allocator.
+- **A constructor that is refused memory** (`vec_new_a`, `map_new_a`, `str_cat_a`, `str_builder_build_a`, ..) returns 0 and
+  gives back what it had. An appender with `_a` (`str_builder_add_a`, `vec_push_a`, ..) returns -1 and changes nothing, where
+  the plain one ends the program.
 
-A `Vec` grows by the same rule (6.7.21): on the bump heap through `realloc_via` (a vec pushed
-with nothing allocated in between keeps its final buffer only — it kept twice that), through any
-other Allocator by `alloc_via` + copy + `free_via` of the outgrown buffer (skipped when
-`alloc_via` hands back the buffer the vec already holds). So every buffer of a vec grown through a
-freeing Allocator (`fl_allocator()`, `poison_allocator()`, your own) must come from that
-Allocator, and a pointer to its old data (`vec_as_slice`'s snapshot included) dies at the growth.
-A map's rehash does the same with the table it outgrows (6.7.21): once every live entry is in the
-new table, `map_set_a` / `map_u64_set_a` hand the old one to `free_via` (a map grown to 5,000
-entries through a freeing Allocator kept its 9 outgrown tables). So a map grown through a freeing
-Allocator takes every table from it — build it with `map_new_a(a)` and grow it with the same `a` —
-and a pointer into `map_entries` dies at a new-key insert.
+### Allocation scopes: `alloc_push` / `alloc_pop`
 
-A `str_builder` grows by the same rule, and records the Allocator it was made with (6.7.21): the
-builder is one 96-byte block (the `{ buf, len, cap }` header, the 64-byte inline buffer at
-`sb + 24`, the owner at `sb + 88`), and every grow — the plain appenders' included, which grew
-through `default_alloc()` whatever made the builder — draws from the recorded Allocator, or from
-the `a` an `_a` appender passes, which then becomes the owner. The buffer it outgrows goes back to
-its owner (the inline buffer never), so 1 MB of `str_builder_putc` + build keeps about 2x its
-result on the bump heap (it kept 3.1x). A builder made in a full fixed arena now ends with
-`str_builder: alloc failed` at the grow its plain appender cannot get, where it spilled to the
-global heap. Never free a builder's old buffer yourself after a grow (a double free through a
-freeing Allocator), and never keep a pointer into it across one. Every appender has a form that
-returns -1 with the builder unchanged where the plain one ends the process with that message:
-`str_builder_add_a`, `_add_cstr_a`, `_add_int_a`, and since 6.7.21 `str_builder_putc_a`,
-`_add_byte_a`, `_add_json_str_a` and `_add_json_cstr_a` (a JSON string's escaped length is counted
-first and taken in one grow, so a refusal leaves no half-written string).
-
-A constructor that takes two or more blocks through its Allocator — `vec_new_a`, `map_new_a` and
-its Str / u64 forms, `str_cat_a`, `str_clone_a`, `str_from_int_a`, `str_builder_build_a`,
-`str_split_a`, `tls_native_transcript_init_in`, `tls_native_keysched_new_in` — answers 0 when any
-request is refused, and first gives back through `free_via` every block it was granted (6.7.21: it
-kept them, and the caller, holding 0, had no pointer to free them by). On the bump heap and an
-arena that free is a no-op.
-
-### Allocation scopes: `alloc_push` / `alloc_pop` (6.7.19)
-
-A library that returns a fresh block per call allocates with `alloc()`, not `alloc_via`. A scope
-routes those calls to an Allocator of yours, so the library needs no allocator parameter:
+A library that calls `alloc()` takes no allocator. A scope gives those calls one (6.7.19):
 
 ```
 var step = arena_allocator_growable(65536);
 while (running) {
-    reset_via(step);              # reclaims exactly what the last step's calls allocated
+    reset_via(step);              # takes back exactly what the last step allocated
     alloc_push(step);             # every alloc() below is served by `step`
-    simulate(world);              # unchanged library code, containers, str_* ...
-    alloc_pop();                  # back to the scope underneath (the global heap at the bottom)
+    simulate(world);              # library code, containers, str_* ...
+    alloc_pop();                  # back to the scope below, at last the bump heap
 }
 ```
 
-- `alloc_push(al)` returns 0, or -1 (nothing redirected) when `al` is 0, 16 scopes are already
-  open, or **a thread has started**. The scope is one process-wide word, so once threads exist
-  nothing routes: a scope open when the first thread starts stops routing, and every thread,
-  main included, gets the global heap again (the user's decision, 6.7.19's D7). Single-threaded
-  step loops are fully contained.
-- `alloc_pop()` returns to the scope it covered; -1 when none is open. Pop only a push that
-  returned 0.
-- `alloc_scope_used()` is the bytes the innermost scope served through `alloc()` since its push
-  (rounded up to 8, as `alloc_used()` counts); a nested scope's bytes are that scope's.
-- The scope's own allocator reaches the global heap: an arena's next chunk, `bump_allocator()`,
-  `test_allocator()` never recurse into the scope. A request the scope's allocator refuses is
-  `alloc()`'s 0. `alloc_reset()` still means the global heap.
-- A scope is also the failure injection for code that allocates through `alloc()` or grows a
-  container on the default allocator (6.7.21): push a `test_allocator()` set with
-  `test_allocator_fail_after(t, n)` and every request after the n-th is refused — a full `Vec`'s
-  `vec_push_a(default_alloc(), v, x)` then returns -1 with the `Vec` unchanged. `fl_alloc` has its
-  own hook, `fl_fail_after(n)`.
+- `alloc_push(al)` returns 0. It returns -1 and changes nothing when `al` is 0, when 16 scopes are open, or when **a thread
+  has started**: the scope is one word of the process, so with threads nothing is redirected, and an open scope stops
+  redirecting.
+- `alloc_pop()` returns -1 when none is open. Pop only a push that returned 0.
+- `alloc_scope_used()` is what the innermost scope has served. `alloc_used()` does not count it.
+- A request that the scope's allocator refuses is `alloc()`'s 0. So a scope also tests how code takes a refusal: push a
+  `test_allocator()` after `test_allocator_fail_after(t, n)`, and every request after the n-th is refused. `fl_fail_after(n)`
+  does it for `fl_alloc`.
 
-⚠ **Everything `alloc()` returns inside the scope belongs to the scope's allocator** and dies at
-its reset:
-- a `Vec`, `HashMap` or `str_builder` on the default allocator, made **before** the push and
-  **grown inside** it, moves its buffer into the scope and dangles after the reset — grow
-  long-lived containers outside the scope (growth through an explicit allocator,
-  `vec_push_a(a, ..)`, draws from `a`);
-- an arena made before the push that grows a chunk inside it keeps that chunk in the scope;
-- library state created lazily on its first call (a table, a cache) is the scope's if that first
-  call happens inside one. The folded sankoch, sandhi, niyama and yantra keep their own such state
-  outside your scope (sankoch, sandhi and yantra since 6.8.1), so `crc32()` or an `https://` request
-  through sandhi may first run inside a step. To allocate something that must outlive the scope from
-  inside it, push `default_alloc()` (the global heap) around that allocation.
+⚠ **What `alloc()` returns inside the scope belongs to the scope's allocator**, and dies at its reset:
 
-`alloc_used()` does not count what a scope served (`alloc_scope_used()` does); it counts the
-scope allocator's own chunks. `poison_alloc`'s blocks always come from the global heap (they stay
-on the poison live list); to fuzz a scope, push `poison_allocator_over(<your allocator>)`. An arena
-made in a scope has its redzones without that (*Fuzzing with `--poison`*, 6.8.5).
+- A `Vec`, a map or a `str_builder` made **before** the push that **grows inside** it moves its buffer into the scope. Grow
+  what lives long outside, or through an allocator of its own (`vec_push_a(a, ..)`).
+- An arena made before the push takes a new chunk from the scope.
+- A table that a library builds at its first call is the scope's if that call is inside one. The folded sankoch, sandhi,
+  niyama and yantra keep theirs outside. To keep something else, push `default_alloc()`, the bump heap, around that
+  allocation.
+
+To look for overruns in a scope, push `poison_allocator_over(<your allocator>)` (*Fuzzing with `--poison`*).
 
 ## Protobuf (proto3 wire codec)
 
-`lib/protobuf.cyr` is a minimal, hand-driven **proto3 wire-format** encoder/decoder
-— no `.proto` compiler, no codegen. You build and parse messages field-by-field.
-Pure Cyrius, no syscalls; encode appends to a `str_builder`, decode is `load8` +
-pointer math over a raw buffer. It covers the wire subset OTLP / gRPC / proto3 use:
+`lib/protobuf.cyr` writes and reads the wire format of proto3, field by field. There is no `.proto` compiler. Writing appends
+to a `str_builder`; reading walks over a buffer. It has what OTLP, gRPC and proto3 use:
 
 | Wire | Types | Write | Read |
 |---|---|---|---|
@@ -11575,68 +11374,43 @@ pointer math over a raw buffer. It covers the wire subset OTLP / gRPC / proto3 u
 | 2 LEN | string, bytes, embedded message, packed | `pb_write_string` / `pb_write_bytes` / `pb_write_message` | `pb_read_bytes` |
 | 5 I32 | fixed32, sfixed32, **float** | `pb_write_fixed32` / `pb_write_float` | `pb_read_fixed` / `pb_read_float` |
 
-`pb_read_tag` splits a tag into (field number, wire type); `pb_skip` advances past
-an unknown field for forward-compatible parsing. Nested messages are just a
-length-delimited field whose bytes are another encoded message (`pb_write_message`).
-
-**double / float** take and return a Cyrius `f64` directly — an f64 value *is* its
-8-byte IEEE-754 bit pattern, so `pb_write_double` is fixed64 of those bits;
-`pb_write_float` narrows to 32-bit via the `f32_from` builtin, and `pb_read_float`
-widens back via `f32_to` (both native since 6.2.18 — no `math.cyr` include needed).
+`pb_read_tag` splits a tag into the field's number and its wire type, and `pb_skip` steps over a field that you do not know.
+A message inside a message is a field whose bytes are another message (`pb_write_message`). A double and a float are an `f64`
+in the program; `pb_write_float` rounds it to 32 bits.
 
 ```
 include "lib/string.cyr"
 include "lib/str.cyr"
 include "lib/protobuf.cyr"
 
-# Encode a message: field 1 = int 150, field 2 = "hi", field 3 = double 3.5
+# A message: field 1 = 150, field 2 = "hi", field 3 = 3.5
 var sb = str_builder_new();
 pb_write_int(sb, 1, 150);
 pb_write_string(sb, 2, "hi");
-pb_write_double(sb, 3, f64_div(f64_from(7), f64_from(2)));
-var msg = str_builder_build(sb);          # str_data(msg), str_len(msg) = the wire bytes
+pb_write_double(sb, 3, 3.5);
+var msg = str_builder_build(sb);          # str_data(msg), str_len(msg): the bytes
 
-# Decode: read field 1
+# Read field 1
 var buf = str_data(msg); var len = str_len(msg);
 var field = 0; var wire = 0;
-var pos = pb_read_tag(buf, 0, len, &field, &wire);   # field=1, wire=0
-var v = 0; pos = pb_read_varint(buf, pos, len, &v);  # v = 150
+var pos = pb_read_tag(buf, 0, len, &field, &wire);   # field 1, wire 0
+var v = 0; pos = pb_read_varint(buf, pos, len, &v);  # v is 150
 ```
 
 ## AGNOS System Libraries
 
-The AGNOS components (agnostik, agnosys, …) are **downstream sibling
-repos**, not bundled in cyrius's `lib/`. Consume them as named deps in
-`cyrius.cyml` — the build tool resolves each picked module to a flat,
-namespaced file `lib/{depname}_{basename}.cyr` (a file whose name already starts with the
-dependency's name keeps it; see *Build Tool & Dependencies* above;
-there is no `lib/{depname}/` subdirectory form):
+The libraries of AGNOS (agnostik, agnosys, ..) are repositories of their own and not part of `lib/`. A project takes one as a
+named dependency ([Build Tool & Dependencies](#build-tool--dependencies)):
 
-```
+```toml
 # cyrius.cyml
-[deps.agnostik]
-path = "../agnostik"
-modules = ["src/error.cyr", "src/types.cyr", "src/security.cyr",
-           "src/agent.cyr", "src/audit.cyr", "src/config.cyr"]
-
 [deps.agnosys]
 path = "../agnosys"
 modules = ["src/syscall.cyr"]
 ```
 
-Resolution produces, e.g., `lib/agnostik_error.cyr` (error codes,
-`err_is_retriable`, `err_print`), `lib/agnostik_types.cyr` (agent/status
-enums), `lib/agnostik_security.cyr` (Permission bitmask, Role,
-SecurityContext), plus the agent/audit/config structs, and
-`lib/agnosys_syscall.cyr` (syscall numbers + wrappers). The build tool
-auto-prepends the resolved includes; source files only reference their own
-project includes.
-
-<!-- STALE: the former kybernet init-system block here (console / signals /
-     reaper / privdrop / mount / cgroup / eventloop) referenced modules that
-     no longer exist in ../kybernet/src (now only bench/main/test.cyr).
-     Removed pending a human decision on whether kybernet still exposes an
-     includable init-system surface to re-document. -->
+Each module becomes one file, `lib/agnosys_syscall.cyr`, and the build tool adds its include. A file whose name already
+begins with the dependency's name keeps it.
 
 ## Inline Assembly
 
