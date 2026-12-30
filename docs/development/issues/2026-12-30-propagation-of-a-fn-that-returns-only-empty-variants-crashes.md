@@ -1,4 +1,4 @@
-# `none()?` crashes when every `return` of the fn is a variant without a field
+# `none()?` crashes when every `return` of the fn is a variant without a field, and `?` on an `Option` is the wrong way round
 
 **Status:** 🟡 **OPEN** — run with 6.8.7, 2026-12-30.
 **Placement:** 6.8.8 (the user, 2026-12-30: "caught for repair in 6.8.8")
@@ -28,11 +28,27 @@ It is the same with `: Option`, and with an enum of the program's own whose fn r
 The result of such a fn is one word, the tag. `?` takes it for the address of a box and reads through it. What makes a fn's result a pair is asked of its `return`s, and
 none of them has a payload.
 
-## A question beside it, the user's
+## Decided beside it: `?` on an `Option` returns the `None`
 
-`?` on an `Option` returns the `Some` to the caller and goes on with the `None`: tag 0 is the good case for `?`, as in `Result`, and in `Option` tag 0 is `None`. The guide
-warns of it (*`?` Propagation Operator*). Refuse `?` on an `Option`, or let it return the `None`, as people expect who know it from other languages?
+**Decision (user, 2026-12-30: "Return the None"):** `?` on an `Option` goes on with the value of a `Some` and returns early on a `None`. Today it is the other way round: tag 0 is
+the good case for `?`, as in `Result`, and in `Option` tag 0 is `None`. This exits **105**, the `Some(5)` handed back; want 205:
+
+```cyrius
+include "lib/syscalls.cyr"
+include "lib/alloc.cyr"
+include "lib/tagged.cyr"
+fn half(n): i64 { if (n % 2 == 0) { return Some(n / 2); } return None(); }
+fn t(n): i64 { var v = half(n)?; return Some(v + 100); }
+alloc_init();
+var tag, val = t(10);
+syscall(60, tag * 100 + val);
+```
+
+What to find out first: how `?` knows that a result is an `Option` where the fn is declared `: i64` or not at all (its `return`s name the constructors), behind a call through
+a pointer, and in a fn of another file. Where it cannot know, it is refused by name; it is never taken for a `Result` in silence. An `Either` has no good case: it is
+refused (agent default). A program's own enum keeps tag 0 as the good case, as the guide has it.
 
 ## Acceptance
 
-The program exits 5 on every target, or is refused at the `?` by name. A fn that returns both kinds, a `Result` and a program's own enum keep their bytes.
+The first program exits 5, for a `None` ends `t` at the `?`; the second 205, and with `t(7)` it is a `None`. On every target, at top level, in a method, a closure and a generic. A
+`Result` and a program's own enum keep their bytes. The guide's two warnings go, and ecosystem-migration.md names the change.
