@@ -7811,7 +7811,7 @@ which has no POSIX signals, nothing is.
 ## Fuzzing with `--poison`
 
 `cyrius fuzz --poison` builds every harness with `#define CYRIUS_POISON`, which turns the stdlib
-allocators into poisoning ones (6.6.18, P6):
+allocators into poisoning ones:
 
 - **What is covered.** `alloc()` (the bump heap, its chunks and the `big` own-mapping path, on
   Linux, macOS and Windows), arenas, `fl_alloc`, and any `_a` API you hand `poison_allocator()` or
@@ -7834,20 +7834,19 @@ allocators into poisoning ones (6.6.18, P6):
 
   So a harness may not rest on an address coming back, or read old memory after `alloc_reset()`. For
   a row about `fl_free` that must, `poison_queue_set(0)` (under `#ifdef CYRIUS_POISON`; it exists only
-  there) lets a freed block be the next one at once and unmaps a large one, as before 6.8.5. If the
+  there) lets a freed block be the next one at once and unmaps a large one. If the
   address space is used up (a long run on riscv64, or a limit on it), closed addresses are given back,
   and one line on stderr says it, so no `alloc()` or `fl_alloc` that a plain build is given is refused
-  for want of them. (Known for this are the last 64 mappings of the heap, the 4,096 blocks that wait,
-  and the 64 largest ranges of older ones.) A mapping that another module makes itself, a thread's
+  for want of them. A mapping that another module makes itself, a thread's
   stack or one of `lib/mmap.cyr`, can be refused. Where no arena is left for a small `fl_alloc`, the
   blocks that wait may be issued again, and a line says that.
 - **When a write is seen.** Every poisoned allocation checks the previous block's redzones; a full
   `poison_sweep()` runs each time the poisoned-allocation count reaches a power of two (from
-  1,024 on); `assert_summary()` sweeps before it reports. You can call `poison_sweep()` yourself —
+  1,024 on); `assert_summary()` sweeps before it reports, and `alloc_reset()` looks at every block made
+  since the last one. You can call `poison_sweep()` yourself —
   it returns how many blocks are bad, plus one for each list that does not end (below).
-  `alloc_reset()` looks at every block made since the last one, for nothing can later (6.8.5; it
-  dropped them unread). A write to a freed `fl_alloc` block is reported, `[after-free]`, by a sweep
-  while the block waits (6.8.5), and after that when it is handed out again (6.7.22) — `[header]`
+  A write to a freed `fl_alloc` block is reported, `[after-free]`, by a sweep
+  while the block waits, and after that when it is handed out again — `[header]`
   when it changed the word the free left its record in, the eight bytes below a plain block's
   pointer. No sweep visits a class list, so a write to a block that has waited and is never handed
   out again is not seen.
@@ -7857,24 +7856,20 @@ allocators into poisoning ones (6.6.18, P6):
   poison. A harness that wants to keep going (to assert on `poison_violations()`, say) calls
   `poison_trap_set(0)`; one may also assert on the stderr line. Without the compile flag,
   `fl_poison_enable()` at run time poisons `fl_alloc` blocks and only counts.
-- **A block linked twice.** A plain `fl_alloc` block freed twice (before poison mode was on) sits
-  on its class list twice; `fl_alloc` refuses it the second time, while it is still live, with
-  `poison: double free — fl block <addr> (<req> bytes)`, and takes the next block. A poisoned block
-  freed twice is refused at the second `fl_free` with the same line (`(0 bytes)`: the first free
-  filled its record of the request) and is never on its class list twice (6.7.19); so is a plain
-  block freed twice once poison mode is on (6.7.22). A walk of a
-  live list stops at the list's count, so a list that does not end — without the compile flag a
-  poisoned block `alloc_reset()` re-issued with no `poison_forget_all()`, or an `inner` allocator reset directly
-  under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):
-  the <bump|fl|wrapper> list does not end`, counted and trapped like an overwrite (6.7.19; until
-  then the sweep never returned, the automatic one included).
+- **A block freed twice** is refused at the second `fl_free` with
+  `poison: double free — fl block <addr> (0 bytes)` (the first free filled its record of the request). One freed twice
+  before `fl_poison_enable()` sits on its class list twice: `fl_alloc` refuses it the second time, while it is still live,
+  with the same line, and takes the next block.
+- **A list that does not end.** A walk of a live list stops at the list's count. A list that does not end — without the
+  compile flag a poisoned block that `alloc_reset()` re-issued with no `poison_forget_all()`, or an `inner` allocator reset
+  directly under `poison_allocator_over` — is one line, `poison: <sweep|reset> stopped after N block(s):
+  the <bump|fl|wrapper> list does not end`, counted and trapped like an overwrite.
 - **Reads.** An overread does not trap: the harness reads the fill and carries on.
   `--poison=ab` catches it by compiling and running every harness twice — fill 0xA5, then 0x5A
   (`#define CYRIUS_POISON_B`) — and passing only when both legs exit 0 with byte-identical stdout
   (`FAIL (A/B diverged at byte N)` otherwise). The A leg's output is echoed after the verdict, and
   a harness whose echo fails (a write to stdout that fails: a full disk, a closed pipe) FAILS by
-  name, `FAIL: h.fcyr (its output could not be echoed whole: …)`, as a test does (6.7.21; until
-  then it was counted a pass). It doubles the time, and a harness that prints
+  name. It doubles the time, and a harness that prints
   timings or seeds from the clock diverges by itself. A harness may also compare a read against
   `poison_fill()`.
 - **Arenas under poison** run their bookkeeping on the request, so `arena_used` /
@@ -7882,7 +7877,7 @@ allocators into poisoning ones (6.6.18, P6):
   does not re-issue an address after `arena_reset` (one of an `alloc_push` scope: not before 4,096
   more frees, below) — do not assert pointer identity across a reset in a fuzz harness. Its header
   is 72 bytes, not 56: `alloc_used()` and, inside an `alloc_push` scope, `alloc_scope_used()` give
-  the 16 back (6.7.19), but a scope's own allocator sees the 72-byte request — an arena scope's
+  the 16 back, but a scope's own allocator sees the 72-byte request — an arena scope's
   `arena_used` reads 16 more per `arena_new` made inside it.
 - **An arena made or grown in an `alloc_push` scope** lives as long as in a plain build (6.8.5). The
   chunk that serves the request decides:
@@ -7891,8 +7886,7 @@ allocators into poisoning ones (6.6.18, P6):
   - Any other, from `fl_allocator()` or a buffer or mapping of your own: each block is an `fl_alloc`
     block that the mode takes for itself, with both redzones. It outlives `alloc_reset()`, as the chunk
     does. The scope's allocator is asked for nothing more, so an arena fits a buffer as it does without
-    the flag (but for the 16 bytes of its header). Until then these blocks were the global heap's too,
-    and a program that was right in a plain build read another owner's memory after an `alloc_reset()`.
+    the flag (but for the 16 bytes of its header).
 
   An overwrite past such a block is reported by the next request, by a sweep, and by the arena's
   `arena_reset` and `arena_free`; `alloc_reset()` does not look at it, for it lives on. After its end
@@ -7923,7 +7917,6 @@ included, on every target) the way `CYRIUS_BOUNDS` and `CYRIUS_COVERAGE` are: `1
 unset off; any other value refused by name (`CYRIUS_POISON must be 0 or 1 (or unset): <v>`), rc 1,
 nothing written. On, the compiler predefines `CYRIUS_POISON` for `#ifdef`. `--poison` hands the
 compiler `CYRIUS_POISON=1` ahead of whatever the shell exported, so it wins over an inherited `0`.
-(Before 6.7.11 any set value — `0` and an empty one included — turned the mode on.)
 
 **Routing your own allocator through it.** A hook-style seam points at `poison_alloc` (the
 `fn(n): ptr` shape — `sd_alloc_set(&poison_alloc)` for sadish's); an `_a` API takes
@@ -7932,12 +7925,11 @@ compiler `CYRIUS_POISON=1` ahead of whatever the shell exported, so it wins over
 reset. The seam needs no compile flag; after `alloc_reset()` such code calls `poison_forget_all()` to
 drop the live list. Inside an `alloc_push` scope, `poison_alloc` still draws from the global heap (its
 blocks stay listed, and a scope's reset would re-issue them); to poison what a scope serves, push
-`poison_allocator_over(<the scope's allocator>)` and reset through the wrapper (6.7.19). A wrapper
+`poison_allocator_over(<the scope's allocator>)` and reset through the wrapper. A wrapper
 (or, under the flag, an arena) made inside a scope whose memory outlives `alloc_reset()` — a static
 buffer — keeps working after it: `poison_forget_all()` also drops every wrapper's and arena's list
-of the blocks it handed out from the global heap, which died there, so its next reset
-leaves the bytes `alloc()` has since put there alone (6.7.19). `alloc_reset()` never fills a wrapper's
-blocks: their memory is `inner`'s, and what a program keeps in it outlives the reset (6.8.5).
+of the blocks it handed out from the global heap, which died there. `alloc_reset()` never fills a wrapper's
+blocks: their memory is `inner`'s, and what a program keeps in it outlives the reset.
 `poison_reset()` resets the violation counter only.
 
 ## Linter
