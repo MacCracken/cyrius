@@ -8,9 +8,10 @@
 # linked and means the linked address (platform/aarch64_kernel_fn_address.sh, row `copied`, runs that).
 #
 # ROWS (without qemu-aarch64 the rows that run a program are not run, and the gate ends in SKIP, exit 77)
-#   form <mode>     each of the seven ways to an address, read in the image: in a program all pairs and no three words, in a
-#                   kernel (`kernel;` on the first line, behind every fn, CYRIUS_KERNEL=1) as many threes and no pair, in
-#                   a --pie kernel pairs
+#   form <mode>     each of the seven ways to an address, and one that is an operand (`x - &g`), read in the image: in a
+#                   program all pairs and no three words, in a kernel (`kernel;` on the first line, behind every fn,
+#                   CYRIUS_KERNEL=1) as many threes and no pair, in a --pie kernel pairs. The three words hold 0 until
+#                   FIXUP writes them, and as an operand they were once read as that constant
 #   same            the code of a program is the same with --pie and without
 #   edges <mode>    a program with 700 globals, 1,500 strings of three bytes, 300 fns and 1,100 reads in a row reads each
 #                   of them right. In the image: an adrp on the last and on the last but one word of a page and on the
@@ -31,6 +32,7 @@
 # mutant: pages_cut src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var immhi = (page_diff >> 2) & 0x7FFFF;" => "var immhi = (page_diff >> 2) & 0xFFFF;" -> "far CYRIUS_DCE=0"
 # mutant: moved_addresses_left src/backend/aarch64/fixup.cyr _a64_data "        sc = 1;\n" => "" -> "edges CYRIUS_DCE=1"
 # mutant: moved_fns_left src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_addrs(S);\n" => "" -> "edges CYRIUS_DCE=1"
+# mutant: address_is_0 src/backend/common/operand_words.cyr _ow_k "    if (f >= 0) { if (L64(_fixup_base + f * 16) >= _ow_ks) { return 0; } }\n" => "" -> "form kernel first"
 # mutant: adrp_unread src/backend/aarch64/emit.cyr _a64fr_xuse " || (w & 0x9F000000) == 0x90000000" => "" -> "float CYRIUS_DCE=0"
 # CHANGELOG [6.8.7]
 set -u
@@ -103,7 +105,8 @@ struct P { x: i64; y: i64; }
 var g = 5; var gs: P = P { 1, 2 }; var e: i64[4]; var h = 0;
 fn f(x): i64 { return x; }
 fn all(v): i64 { h = v + g; gs.y = v; e[2] = v; var p = &f; var q = &g; var s = "ab"; return p + q + s + gs.y; }
-all(3);
+fn from(x): i64 { return x - &g; }
+all(3); from(&h);
 EOT
 { echo 'kernel;'; cat "$T/body"; } > "$T/first.cyr"
 { sed '$d' "$T/body"; echo 'kernel;'; tail -1 "$T/body"; } > "$T/last.cyr"
@@ -115,8 +118,8 @@ for m in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_WX=0 CYRIUS_PIE=1; do
 $(addrs "$T/p")
 EOR
     [ "$m" = CYRIUS_DCE=0 ] && NP=$n
-    if [ "$n" -ge 8 ] && [ "$k" = 0 ] && [ "$n" = "$NP" ]; then ok "form $m: $n addresses, each adrp; add"
-    else bad "form $m: $n addresses of two words (want $NP, 8 or more) and $k of three (want 0)"; fi
+    if [ "$n" -ge 10 ] && [ "$k" = 0 ] && [ "$n" = "$NP" ]; then ok "form $m: $n addresses, each adrp; add"
+    else bad "form $m: $n addresses of two words (want $NP, 10 or more) and $k of three (want 0)"; fi
 done
 for m in "first X_=1 first" "last X_=1 last" "env CYRIUS_KERNEL=1 body" "dce CYRIUS_DCE=1 first" "pie CYRIUS_PIE=1 first"; do
     # shellcheck disable=SC2086 # three words

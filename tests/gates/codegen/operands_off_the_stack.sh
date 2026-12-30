@@ -49,7 +49,6 @@
 # mutant: a64_below_0_the_same src/backend/aarch64/emit.cyr _a64_kimm "w = w ^ 0x40000000; " => "" -> "R aarch64 DCE=0"
 # mutant: a64_all_ones src/backend/aarch64/emit.cyr _a64_klog " || _kfold_v == 0 - 1" => "" -> "R aarch64 DCE=0"
 # mutant: a64_movk_ignored src/backend/aarch64/emit.cyr _bow_keval "        _kfold_v = (_kfold_v & (0 - 1 - (0xFFFF << (((w >> 21) & 3) * 16)))) | v;\n" => "" -> "R aarch64 DCE=0"
-# mutant: address_is_0 src/backend/common/operand_words.cyr _ow_k "    if (f >= 0) { if (L64(_fixup_base + f * 16) >= _ow_ks) { return 0; } }\n" => "" -> "R aarch64 DCE=0"
 # mutant: a64_gap_in_the_ones src/backend/aarch64/emit.cyr _a64_klog "    if ((m & (m + 1)) != 0) { return 0; }\n" => "" -> "R aarch64 DCE=0"
 # mutant: a64_ones_not_moved src/backend/aarch64/emit.cyr _a64_klog "(((64 - n) & 63) << 16)" => "((n & 63) << 16)" -> "R aarch64 DCE=0"
 # mutant: a64_count_past_63 src/backend/aarch64/emit.cyr _a64_shr "((_kfold_v & 63) << 16)" => "(_kfold_v << 16)" -> "R aarch64 DCE=0"
