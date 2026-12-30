@@ -1,8 +1,9 @@
 # ADR-008: The riscv64 Target — RV64GC, One Driver, and a Number Rule Without Clashes
 
-**Status**: Accepted — self-hosting since 6.8.1; the x86_64 Linux release has the cross compiler since 6.8.2; a release
+**Status**: Accepted. Self-hosting since 6.8.1. The x86_64 Linux release has the cross compiler since 6.8.2. A release
 runs on a riscv64 machine, and the compiler writes a bare-metal image, since 6.8.4
-**Date**: 2026-12-23 (cyrius 6.8.1); brought up to 6.8.2 on 2026-12-24 and to 6.8.4 on 2026-12-25
+**Date**: 2026-12-23 (cyrius 6.8.1). Decisions added on 2026-12-24 (6.8.2) and 2026-12-25 (6.8.4); read against the tree
+on 2026-12-30 (6.8.7)
 **Related**: [ADR-003](003-fixed-heap-layout.md) (the heap map, shared by every driver),
 [ADR-005](005-two-step-bootstrap.md) (the fixpoint this target is held to as well)
 
@@ -51,11 +52,10 @@ without asking, which the user can turn.
    compile, exit 1, no image: the table below has the list. Another output format is refused before the compile. Every
    emitter shared code can call is written since 6.8.2, so one that is missing is an undefined fn of the compiler, and the
    compiler does not build, as with every other backend. The few that riscv64 does not have because shared code asks first
-   (jump tables, the register allocator) end the compile by name if they are ever called.
+   (jump tables, parts of the register allocator) end the compile by name if they are ever called.
 8. **A division by zero answers as on aarch64** (agent default). `a / 0` is 0 and `a % 0` is `a`; the least i64 divided
-   by -1 is itself, with remainder 0. RISC-V's own `div` answers -1 for `a / 0`, so each division carries two more
-   instructions. x86_64, Windows and cx stop the program instead. The guide said nothing of it before 6.8.1 and now
-   states both.
+   by -1 is itself, with remainder 0. RISC-V's own `div` answers -1 for `a / 0`, so a division carries two more
+   instructions, but for one by a constant. x86_64, Windows and cx stop the program instead. The guide states both.
 9. **The Orange Pi RV2 (`ssh rv`) is the fifth verification host** (user, 2026-12-22), from 6.8.1. `cycc_riscv64` must
    rebuild itself byte for byte on the board, not only under qemu, and the release gate asks for it. Since 6.8.2 the whole
    `tests/tcyr` corpus runs there too, as on the other four, and since 6.8.4 the release archive is installed there.
@@ -80,23 +80,23 @@ without asking, which the user can turn.
 
 ### What riscv64 does not have
 
-| Missing | What happens | Until |
+| Missing | What happens | Placed |
 |---|---|---|
-| An `async fn` that awaits in its own body | refused by name through 6.8.3 | shipped in 6.8.4, with aarch64's: its locals live in a heap frame, as on x86_64 ([guide](../guides/cyrius-guide.md#async--await)) |
-| `shared;` and `object;` | refused | no release named |
-| Removing dead code under `CYRIUS_DCE=1` | filled with `nop`s through 6.8.3 | shipped in 6.8.4, with aarch64's ([guide](../guides/cyrius-guide.md#dead-code)) |
-| Jump tables, the register allocator, compressed instructions | not used; programs run without | no release named |
+| `shared;` and `object;` | refused | nowhere |
+| Jump tables, integer locals in registers | not used; programs run without | v6.9.x ([roadmap_6.md](../development/roadmap_6.md)) |
+| Compressed instructions | not used (decision 2) | nowhere |
 
-The placements are [roadmap.md](../development/roadmap.md)'s. 6.8.1 had the integer half alone: it refused floats, vectors,
-`u128` and a struct over 8 bytes as a fn's result by name, no release had the compiler, and the CLI had no option for it.
-Through 6.8.3 no release ran on a riscv64 machine, and `kernel;` was refused by name.
+It came in steps. 6.8.1 had the integer half alone and was in no release. 6.8.2 brought floats, vectors, `u128`, struct
+results of every size and the CLI's options, and 6.8.4 the release for a riscv64 machine, `kernel;`, the removal of dead
+code and an `async fn` that awaits in its own body. Until then each was refused by name, but for the dead code, which
+was filled with `nop`s.
 
 ## Implementation notes
 
 - `src/backend/riscv64/` has six files: `emit`, `jump`, `fixup`, `syscalls`, `float` (the scalar floats) and `vector`
-  (lane by lane: the base has no vector instruction). The dead-code pass is aarch64's own,
-  moved to `src/backend/common/dce_words.cyr` for any backend whose instructions are all 4 bytes, and the rows of the
-  system-call translation are the ones aarch64 reads, `src/backend/common/syscall_rows.cyr`.
+  (lane by lane: the base has no vector instruction). It shares three with aarch64 in `src/backend/common/`:
+  `dce_words.cyr`, the dead-code pass for a backend whose instructions are all 4 bytes, `syscall_rows.cyr`, the rows of
+  the system-call translation, and since 6.8.7 `operand_words.cyr`, which keeps an operator's operands off the stack.
 - What shared code needs to know about a backend it asks by name (`src/backend/common/target.cyr`), and a backend that
   leaves an answer out does not build. "Not x86" and "aarch64" had been one flag until 6.8.1.
 - `a0` is the accumulator and `a1` the second operand; `a0` to `a5` carry a call's first six arguments and `a7` a system
@@ -106,26 +106,25 @@ Through 6.8.3 no release ran on a riscv64 machine, and `kernel;` was refused by 
   the image as it is.
 - A branch reaches 4 KiB, a `jal` 1 MiB and an `auipc` pair 2 GiB. A distance is checked against its field and never cut
   to it. A condition over more than 1 MiB of code branches to a copy of itself at the far end.
-- Two rules are easy to break. A comparison is only remembered, and the branch right after it writes the instruction, so
-  nothing may be emitted between the two. And a `lui` of `0x80000` is a negative number on rv64.
+- Two rules are easy to break. A comparison is only remembered, and the branch right after it writes the instruction,
+  so nothing may be emitted between the two. And a `lui` of `0x80000` is a negative number on rv64.
 - A kernel image (`EKERNEL_START` in `emit`, `EMITELF_KERNEL` in `fixup`) cannot have aarch64's layout. QEMU starts an ELF at
   its lowest loaded address and does not read `e_entry`, so the ELF headers lie outside the one segment, which is the flat
   file. The firmware picks the core that starts, and under QEMU it differs from run to run.
 
 ## Consequences
 
-- The compiler's own source uses no float and no vector, so the self-host came a release before them. Compiled for riscv64
-  the compiler is 3,611,880 bytes in 6.8.7 (5,901,408 in 6.8.6, 5,827,424 in 6.8.5, 5,695,184 in 6.8.4, 5,522,552 in 6.8.2, 4,957,728 in 6.8.1), the same under qemu-riscv64 and on the board.
-- Every `.tcyr` file compiles for riscv64 since 6.8.2. On the board 1,046 of 1,053 pass (6.8.7, 2026-12-30; 1,029 of
-  1,036 in 6.8.6), none fails, and 7 skip themselves by name: they test macOS or Windows, or need libssl. In 6.8.1 538 of
-  966 compiled.
+- The compiler's own source uses no float and no vector, so the self-host came a release before them. Compiled for
+  riscv64 the compiler is 3,611,880 bytes in 6.8.7, the same under qemu-riscv64 and on the board.
+- Every `.tcyr` file compiles for riscv64 since 6.8.2. On the board 1,046 of 1,053 pass (6.8.7, 2026-12-30), none
+  fails, and 7 skip themselves by name: they test macOS or Windows, or need libssl.
 - A number the kernel itself reads, as a seccomp filter's is, must be written without the 1000: `SYS_IOCTL - 1000`.
 - A float is its bits in `a0` between operations and as a fn's result (`_BACKEND_F64_IN_FP` is 0), as an integer is. Between
   fns the float registers carry vectors alone.
 - A program for riscv64 that calls `f64_exp`, `f64_exp2`, `f64_ln`, `f64_log2` or `f64_atan` includes `lib/math.cyr`, as for
   aarch64: the float unit has no instruction for them. The result has aarch64's bits, within 1 ulp. Decision 10 does not
   cover them: x86_64 computes them on its x87 unit, and the last bit can differ.
-- Nobody has run a kernel image on a board (6.8.4): the gates boot it under QEMU. `programs/boot_sbi.cyr` is the program to
+- Nobody has run a kernel image on a board yet (6.8.7): the gates boot it under QEMU. `programs/boot_sbi.cyr` is the program to
   begin with on one.
 
 ## Tests
