@@ -1876,32 +1876,19 @@ syscall(1, 1, "hello\n", 6);   # Write to stdout
 | `\\`           | `0x5C`         | literal backslash                    |
 | `\"`           | `0x22`         | literal double-quote                 |
 | `\'`           | `0x27`         | literal single-quote                 |
-| `\a`           | `0x07`         | alert (BEL)         (v5.7.13)        |
-| `\b`           | `0x08`         | backspace           (v5.7.13)        |
-| `\f`           | `0x0C`         | form feed           (v5.7.13)        |
-| `\v`           | `0x0B`         | vertical tab        (v5.7.13)        |
+| `\a`           | `0x07`         | alert (BEL)                          |
+| `\b`           | `0x08`         | backspace                            |
+| `\f`           | `0x0C`         | form feed                            |
+| `\v`           | `0x0B`         | vertical tab                         |
 | `\x##`         | one byte       | exactly 2 hex digits, e.g. `\x1b`    |
 | `\u####`       | 1-3 UTF-8 b    | exactly 4 hex digits (BMP)           |
 | `\u{...}`      | 1-4 UTF-8 b    | 1..6 hex digits, up to `\u{10FFFF}`  |
 | `\` + newline  | `0x0A`         | KEEPS the newline (not a C splice)   |
 
-That is the whole list. **Any other byte after a `\` is a lex error**
-(`unknown string escape`, pointing at the backslash) since v6.6.11;
-before that it was stored with the backslash dropped, so `"ab\q"`
-compiled to `abq`. A `\` at the end of a line inside a string is an
-escape that keeps its line feed (`\` + CR LF keeps both bytes): the
-string still contains the newline, it is not joined to the next line.
-A newline inside a string, raw or escaped, is counted as a source
-line, so diagnostics after a multi-line string name the right line
-(and the right file) — before v6.6.11 every later token was reported
-one line high per newline.
-
-`\u` codepoints in the surrogate range `D800..DFFF` and any
-`\u{...}` codepoint > `U+10FFFF` are lex errors. Malformed
-hex digits, missing closing `}`, empty `\u{}`, and 7+ digit
-`\u{...}` are lex errors. UTF-8 bytes in source are passed
-through verbatim inside string literals — escapes are
-optional, not required.
+That is the whole list. **Any other byte after a `\` is an error** (`unknown string escape`, pointing at the backslash),
+and so are bad or missing hex digits, an unclosed `\u{`, a surrogate (`D800..DFFF`) and a codepoint over `U+10FFFF`. A
+`\` at the end of a line keeps its line feed (`\` + CR LF keeps both bytes): the string is not joined to the next line.
+UTF-8 bytes in the source are passed through: an escape is optional, not required.
 
 ```
 # ANSI alt-screen-enter — the canonical example.
@@ -1918,61 +1905,39 @@ var c = "\u{e9}";     # braced form:              C3 A9
 
 ### String literals joined by `+` (6.7.19)
 
-Two or more string literals joined by `+` are **one** literal: the bytes of each piece in order,
-one NUL after the last, interned once — `"ab" + "c"` is byte-identical to `"abc"` and the same
-pointer. This is how a long message fits the 120-column line without `#skip-lint` (which mutes
-every lint rule on its line) or text assembled at run time:
+Two or more string literals joined by `+` are **one** literal: the bytes of each piece in order, one NUL after the last,
+interned once. `"ab" + "c"` is `"abc"`, the same pointer. This is how a long message fits the line:
 
 ```
 var usage = "usage: klug [-w|--warn] [-e|--err] [-h|--help]\n" +
     "  (no flags)   dump the whole kernel log\n";
-help_operands("With no operand, reads stdin. With several, a total line is printed. " +
+println("With no operand, reads stdin. With several, a total line is printed. " +
   "With no count option, lines, words and bytes are shown.");
 var t = "a"
     + "b" + "c";      # the `+` may end a line or begin the next
 ```
 
-- **Between the pieces** only spaces, tabs, CR, LF and `#` comments may sit, around one plain
-  `+` (`+%`, `+|`, `+?`, `+=` and `++` are not joins). Any number of pieces; empty ones are fine.
-- **Each piece is complete before it joins.** Its escapes resolve inside it, so an escape never
-  crosses a boundary (`"\x4" + "1"` is still `\x escape: bad hex digit`), and `\` + newline keeps
-  its newline inside its piece, as above.
-- **What stops a join**: an include boundary (an included file's last `"a" +` never takes the
-  includer's `"b"`), an attribute word (`#assert`, `#inline`, …) between the pieces, and — for a
-  literal opened on a line that carries an attribute — that line's end: `#assert 1 == 1, "a" +
-  "b"` joins, but a piece on the next line does not (nor after a piece that itself spans a line
-  break: the literal opened on the attribute's line). Any attribute counts: `#assert`,
-  `#deprecated`, `#pe_import`, and code after `#inline` / `#must_use` / … on that line. A resolved
-  `#ifdef` arm between pieces joins with the arm the preprocessor kept, the same way on every
-  target.
-- **A pair split by an include boundary or by an attribute line's end is refused** at its `+`,
-  never compiled: `string literals joined by '+' must be separated only by spaces, line breaks
-  and comments (an include boundary, an attribute, or the end of an attribute line ends the
-  join)`. An attribute word between the pieces is itself the error, at the attribute
-  (`unexpected #inline`). Before 6.7.19, `"ab" + "c"` compiled as the sum of the two addresses.
-- **Not joins**: `"abc" + 1` is still a pointer offset (`load8("abc" + 1)` is `b`), a char
-  literal never joins (`"a" + 'b'` is the pointer plus 98), and bare juxtaposition `"a" "b"`
-  stays a parse error (`expected ';', got string`).
-- **Diagnostics** place the literal at its first piece; an unterminated later piece is named at
-  its own opening quote and line, and line numbers after a join are the source's.
-- **Formatting**: at paren depth 0 a line continuing a join is canonical one step (+4) past its
-  statement (a comment line between pieces too; an `#ifdef` arm's directive lines stay put);
-  inside parens the usual continuation rule applies (2 per open paren, 4 accepted). `cyrius fmt`
-  never joins or splits pieces.
-- ⚠ **Compiler source cannot use it yet**: `src/` and the `lib/` files the compiler includes are
-  also compiled by cybs (the seed's bootstrap compiler), whose lexer has no join, and seed → cybs →
-  cycc must stay byte-identical. Everything else can, from 6.7.19.
-
-Pinned by `tests/tcyr/crossos/string_literal_plus_join.tcyr` (every host) and
-`tests/gates/frontend/string_literal_plus_join.sh` (the stops and the refusal on x86_64, aarch64,
-cx and PE).
+- **Between the pieces** only spaces, tabs, line breaks and `#` comments may stand, around one plain `+`. Any number of
+  pieces; empty ones are fine.
+- **Each piece is complete before it joins**: an escape never crosses a boundary (`"\x4" + "1"` is an error).
+- **What stops a join** is an include boundary, an attribute word (`#assert`, `#inline`, …) between the pieces and, for
+  a literal opened on a line that carries an attribute, that line's end: `#assert 1 == 1, "a" + "b"` joins, but a piece
+  on the next line does not. An `#ifdef` between pieces joins with the arm that the preprocessor kept.
+- **A pair split so is refused** at its `+`:
+  `string literals joined by '+' must be separated only by spaces, line breaks and comments (an include boundary, an attribute, or the end of an attribute line ends the join)`.
+- **Not joins**: `"abc" + 1` is a pointer offset (`load8("abc" + 1)` is `b`), a char literal never joins (`"a" + 'b'` is
+  the pointer plus 98), and `"a" "b"` is a parse error.
+- **Formatting**: at paren depth 0 a line continuing a join is canonical one step (+4) past its statement; inside parens
+  the usual continuation rule applies (2 per open paren, 4 accepted). `cyrius fmt` never joins or splits pieces.
+- ⚠ **Compiler source cannot use it**: `src/` and the `lib/` files that the compiler includes are also compiled by cybs,
+  the seed's bootstrap compiler, whose lexer has no join.
 
 ## Slices
 
 ```
 include "lib/slice.cyr"
 
-fn slices_demo(fd): i64 {     # a slice is a fn-local (6.7.8)
+fn slices_demo(fd): i64 {     # a slice is a fn-local
     # Two equivalent type forms:
     var s: [u8] = 0;          # bracket form
     var t: slice<i64> = 0;    # ident form
@@ -1982,17 +1947,17 @@ fn slices_demo(fd): i64 {     # a slice is a fn-local (6.7.8)
     store8(&data, 65); store8(&data + 1, 66);  # ...
     slice_set(&s, &data, 5);
 
-    # Bounds-aware indexing — element-width-correct load (v5.8.15).
+    # Bounds-checked indexing, at the element's width.
     # Out-of-range / negative idx → exit 134 + "slice bounds violation\n" to stderr.
     var b = s[0];           # = 65
-    var c = s[2];           # = 67
+    var c = s[1];           # = 66
 
-    # Element stores (6.7.8) — checked the same way, in every mode.
+    # Element stores (6.7.8) — checked the same way, in every build.
     s[1] = 90;              # one byte: data[1]
     s[1] += 2;              # every compound operator: 92
     for (var i = 0; i < 4; s[i] = 0) { i = i + 1; }   # the for step too
 
-    # Dot-syntax field access (v5.8.16). .ptr / .len only — other names error.
+    # Dot-syntax field access. .ptr / .len only — other names error.
     var p = s.ptr;          # = &data
     var n = s.len;          # = 5
     s.len = 3;              # truncate the view
@@ -2008,138 +1973,71 @@ fn slices_demo(fd): i64 {     # a slice is a fn-local (6.7.8)
     var q: [u8] = &tab;     # q.len is 4
     r = &tab;
 
-    # Slice-typed wrapper helpers (v5.8.18) — additive, take slice POINTERS.
+    # Slice-typed wrapper helpers — they take slice POINTERS.
     sys_read_slice(fd, &s);                 # read up to s.len bytes into s.ptr
-    slice_copy_bytes(&dst, &src);           # memcpy with min-length cap
-    slice_eq_bytes(&a, &b);                 # content equality
+    slice_copy_bytes(&q, &s);               # copies min(q.len, s.len) bytes into q
+    var same = slice_eq_bytes(&q, &r);      # content equality: 1
     return 0;
 }
 ```
 
-**A slice from a slice (6.8.5, the user's decision of 2026-12-25).** `var r: [T] = s;`, `u = s;` and a `for` step `u = s`
-copy both words, so `r.len` is `s.len` and an index past it stops. `s` is a slice's name, in parentheses or not: a local, a
-top-level slice, or in a closure the slice it captured (the copy has the length it was captured with). The copy is a second
-view of the same elements, and setting a field of one leaves the other. The elements have to have one width, since a length
-counts them: an `[i64]` into a `[u8]` is *slice 's' has 8-byte elements and goes into a slice of 1-byte ones*; write
-`slice_set(&u, slice_ptr(&s), slice_len(&s) * 8)`. `[i8]` and `[u8]` take each other, and each reads as it is declared. In a
-generic, a width that comes from `T` is judged in each instance: `var r: [i8] = s;` with `s: [T]` is right where `T` is `i8`.
+**What a slice takes (6.8.5).** A slice is a view: two words, a pointer and a length, over elements that someone else
+owns. It is good as long as they are.
 
-**A slice from an array (6.8.5, the user's decision of 2026-12-25).** `var g: [T] = &b;`, `g = &b;` and a `for` step
-`g = &b`, with `b` a fixed array `var b: U[N]`, give the slice `b`'s address and its length: `g.len` is N. `&b` is the whole
-value, in parentheses or not; `b` is a local, a global, an array in static storage, or in a closure the array it captured
-(the slice is then of the closure's copy). The slice is a view, so it is good as long as `b` is. The widths have to agree
-here too: *array 'b' has 8-byte elements and goes into a slice of 1-byte ones*.
+| Source | Gives |
+|---|---|
+| a slice's name, `var r: [T] = s;`, `r = s` | both words: a second view of the same elements |
+| the address of an array with an element type, `= &b` with `var b: U[N]` | `b`'s address, and N as the length |
+| the constant `0` | an empty slice |
+| anything else | refused: *'p' has no length - write slice_set(&u, p, n)* |
 
-**`s = 0` empties a slice**: both words. The 0 is a literal, a const or an enum's constant, in parentheses or not. An
-expression that comes to 0 (`1 - 1`) or a variable that holds it is another value.
+- The elements have to have one width, since a length counts them: an `[i64]` into a `[u8]` is *slice 's' has 8-byte
+  elements and goes into a slice of 1-byte ones*. `[i8]` and `[u8]` take each other, and each reads as it is declared.
+- A `Str` is the address of its header, not of its bytes, so it is refused with its own advice: *'st' is a Str, not a
+  slice - write slice_set(&u, str_data(st), str_len(st))*. For a `Vec` use `vec_as_slice(&u, v)`.
+- In a closure `s` is the slice that it captured, with the length it had then, and `&b` the closure's copy of the array.
+- Where a word is wanted a slice's name is its pointer: `var q = s;`, `f(s)`, `s + 8`. In a closure that captured `s`,
+  write `s.ptr`.
 
-**Any other value has no length and is refused (6.8.5):** *'p' has no length - write slice_set(&u, p, n)*. So is a variable
-that holds an address, a `*T`, a call's result, `&b + 8`, a string literal, an array by its name (its first
-element), and `&b` of a bare `var b[N]`, which states no element type. The value of an `if` is one of them, whatever its
-branches are. A `Str` is no slice either: it is the address of its header, not of the bytes, so the advice is another:
-*'st' is a Str, not a slice - write slice_set(&u, str_data(st), str_len(st))*. (`str_len` counts bytes: into a slice of
-wider elements it says `n`.) A `Vec` is a word like any other to the compiler: `vec_as_slice(&u, v)` makes the slice of
-its elements.
+**Reads.** `s[i]` loads the element at `s.ptr + i * sizeof(T)` at T's width, after checking `i` against `s.len`. An
+`[i8]` / `[i16]` / `[i32]` element is **sign-extended**, a `u8` / `u16` / `u32` one zero-extended; an `f64` / `f32` /
+`bool` element is read as an untyped word, its bits. An index out of range prints `slice bounds violation` and exits
+134, in every build (the [bounds-checked mode](#the-bounds-checked-mode-678) prints its own line, with the same exit).
 
-Where a word is wanted a slice's name is still its pointer: `var q = s;`, `f(s)`, `s + 8`. (In a closure that captured `s`
-the name is refused there: write `s.ptr`, or `&s` for the address of the closure's copy. See [Closures](#closures).)
-⚠ Through 6.8.4 a fn's `var r: [T] = s;` or `= &b;` or `= p;` put the
-pointer in the length too, so `r[9000]` read past the elements, and a top-level one had the length 0; `u = s;` and `u = p;`
-left `u.len` as it was; and `s = 0;` left `s.len`, so `s[0]` read address 0. A `u128` `x` was taken
-too: a declaration put its low half in both words, `s = x;` put it in the pointer alone.
+**Stores.** `s[i] = v`, `s[i] OP= v` and a `for` step store at T's width, checked in the same way, and the value is
+judged as a store into an element of `T` is: an f64 into an `f32` rounds, a `bool` takes only a boolean, a wider integer
+warns. `OP=` on an `f64` / `f32` / `bool` element is refused, for the read gives an untyped word: write `s[i] = v`.
 
-**Reads.** `s[i]` loads the element at `s.ptr + i * sizeof(T)` at T's width, after checking `i`
-against `s.len` (out of range or negative: `slice bounds violation`, exit 134 — under the
-[bounds-checked mode](#the-bounds-checked-mode-678) the mode's own `bounds: index …` line, same
-exit). An `[i8]` / `[i16]` /
-`[i32]` (or `slice<i8>` ..) element is **sign-extended** (6.7.8): a stored `-3` reads `-3` and
-`s[0] < 0` holds, as for the same bytes in an `i8[N]` array, through a `*i8` or in an `i8` field. A
-`u8` / `u16` / `u32` element zero-extends; an `f64` / `f32` / `bool` element is read as an untyped
-word (its bits). ⚠ Before 6.7.8 a signed element was zero-extended — `-3` in an `[i8]` read `253` and
-`s[0] < 0` was false; code that wants the unsigned value writes `s[i] & 0xFF` (`& 0xFFFF`,
-`& 0xFFFFFFFF`) or declares the slice `[u8]`.
+The index is evaluated first, then `s.ptr` and `s.len`, so an index that changes the slice is checked against what it
+left; and a store's check comes before its value: `s[9] = f()` on a shorter slice stops, and `f` does not run.
 
-**A struct element.** `[Pt]` declares, and so does a generic struct instance — `[Box<i64>]`, `slice<Box<Pt>>`,
-`[*Box<i64>]` (6.7.16, the user's D89; they were a parse error, *expected ']', got '<'*): the element is the instance,
-its width the instance's size (a pointer element 8 bytes), its `<..>` read as any annotation's (`[Box<Nope>]` is
-*unknown type 'Nope' as a type argument*). `s[i]` on an 8-byte struct element reads its word, on a 16-byte one its
-address; an element of any other width (`[Box<Pt>]` and `[P3]` are 24 bytes, `[Box<i32>]` 12) is refused by name — *a
-slice subscript reads a 1-, 2-, 4-, 8- or 16-byte element - this one is 24 bytes* — so read it at `slice_ptr(&s) + i *
-sizeof(T)` (6.7.16); a store into a struct element is refused (below).
+**The element** is any type that a local takes: a scalar, a pointer (`[*T]`, `[**i64]`, `[*fn(i64): i64]`), `Vec<T>`, a
+struct, a generic instance (`[Box<i64>]`), a generic's `T`. A tuple, a `dyn` and a slice are refused. `s[i]` on an
+8-byte struct element reads its word, on a 16-byte one its address; an element of any other width is refused, and so is
+a store into a struct or `u128` element: work at `slice_ptr(&s) + i * sizeof(T)`.
 
-**A pointer element.** `[*T]` / `slice<*T>` is an 8-byte element whose `T` is read by name (an unknown one is *unknown
-type 'Nope' as the target of pointer 's'*), and so is one behind any number of `*` (6.7.17, the user's D93,
-2026-10-22): `[**i64]`, `[***i64]`, `slice<**i64>`, `[**fn(i64): i64]`, `[**Box<i64>]` each declare the same 8-byte
-element, refused as the one-star element is. Through 6.7.16 the second `*` was read as `T` — *expected ']', got '*'*
-(`slice<**T>`: *expected '=', got '*'*). A pointer to a tuple, `[*(i64, i64)]`, is *a tuple type cannot be a pointer
-target `*( .. )`*, as `var p: *(i64, i64)` is (6.7.17; it was *expected ']', got '('*).
+**Slices are fn-locals.** `[T]` / `slice<T>` declares a `var` in a function, a closure or a generic instance. Every
+other position is refused by name: a parameter (pass `&s` and read `slice_ptr` / `slice_len`, or the pointer and the
+length), a return type, a struct or union field, a pointer to a slice, a global in the declaration section, a type
+argument, a tuple element.
 
-**Any type valid elsewhere (6.7.17, the user's D105, 2026-10-22).** An element is any type a local takes: `[Vec<i64>]`
-/ `slice<Vec<T>>` hold the 8-byte `vec_new()` handle `var v: Vec<i64>` declares, its `T` read as that annotation
-reads it (`[Vec<Nope>]` is *unknown type 'Nope' as the Vec element of 's'*, `[Vec<*i64>]` *expected a Vec element type
-for 's', got '*'*); `[*Vec<T>]`, `[**Vec<T>]`, `[*u128]` and `slice<*u128>` are 8-byte pointer elements. Through 6.7.16
-each was *expected ']', got '<'* / *expected ']', got u128* (the word form *expected '=', got ..*). A `>>` / `>>>` that
-closes more than the element and the slice is the slice's own error at it: `[Vec<i64>>]` is *expected ']', got '>>'*,
-`slice<Vec<i64>>>` *expected '=', got '>>>'* — a generic struct's and a `Result<..>`'s list too, behind `*`s or not
-(through 6.7.16 `var s: [Box<i64>>] = 0;` compiled, the extra level dropped). The positions a decision refuses stay
-refused by name: a tuple element
-(6.7.7), `dyn Tr` (6.7.8), a slice of slices (6.7.8).
+- A top-level `var s: [T]` AFTER the first top-level statement is a 16-byte global, used through the helpers:
+  `slice_set(&s, ..)`, `slice_ptr(&s)`, `slice_len(&s)`. It takes no subscript.
+- A closure reads `s.len` and `s.ptr` of a slice that it captured, from its copy. A subscript and a store into a field
+  are refused there: pass `slice_ptr(&s)` / `slice_len(&s)`, or declare the slice in the closure.
 
-**Stores (6.7.8).** `s[i] = v` stores the element at `s.ptr + i * sizeof(T)` at T's width, after
-checking `i` against `s.len` exactly as a read does — out of range (or negative) prints `slice bounds
-violation` and exits 134, in every build. The value is checked as a store into an element of `T`:
-an `f64` into an `f32` element rounds, a `bool` element takes only a boolean, an integer constant
-into a float element warns, a wider integer into a narrow element warns "narrowing". `s[i] OP= v`
-(all eleven operators) and a `for` step store the same way; `OP=` combines with the element as
-`s[i]` reads it (an `[i8]` `-7 /= 2` is `-3`). Refused by name: a store into a struct or `u128`
-element (`store*` at `slice_ptr(&s) + i * sizeof(T)`), `OP=` on an `f64` / `f32` / `bool` element
-(the read `s[i]` is an untyped word, so write `s[i] = v`), and a slice subscripted inside a closure
-that captured it (pass `slice_ptr(&s)` / `slice_len(&s)`, or declare the slice in the closure).
-⚠ Before 6.7.8 a store was "cannot subscript 's'"; the spelling was `store8(slice_ptr(&s) + i, v)`,
-which stays valid.
+**`slice` is not reserved.** A program may declare its own `struct slice`; the name is then that struct everywhere, and
+the built-in slice is `[T]`.
 
-**In what order, and at what cost.** The index first, then `s.ptr` and `s.len`, so an index that changes the slice is
-checked against what it left there; and a store's check comes before its value: `s[9] = f()` on a shorter slice stops and
-`f` does not run. Since 6.8.5 the two compares and the load or store are compiled where the access stands (only the way out
-is a call, so `lib/slice.cyr` is still included); each access was a call through 6.8.4, about twice the time.
-
-**Slices are fn-locals (6.7.8).** `[T]` / `slice<T>` declares a `var` in a function (or a closure, or
-a generic instance at its `T`). Every other position is refused by name, once, the whole type
-consumed: a **parameter** (`fn f(s: [u8])` — pass `&s` and read `slice_ptr` / `slice_len`, or the
-pointer and the length), a **return type** (also as a multi-value element), a **struct or union
-field**, a **pointer to a slice** `*[T]` / `*slice<T>` (anywhere: pass `&s` as a plain pointer), a
-**global in the declaration zone** (before the first top-level statement), a **slice of slices**,
-a **type argument** (`g<[u8]>`, and `g<slice<u8>>` since 6.7.14 — it ran the i64 base; a program's own
-`struct slice<T>` stays a type argument) and a **tuple element**. Before 6.7.8 each was a generic parse error
-(`expected ')', got identifier 'u8'`, `expected identifier, got '['`, `unknown type 'slice'`, ...).
-A top-level `var s: [T]` AFTER the first top-level statement is still a 16-byte global, used through
-the helper API — `slice_set(&s, ..)`, `slice_ptr(&s)` / `slice_len(&s)`, `slice_unchecked_get_W` —
-as before: subscript and dot syntax fire on **fn-local** slices only — and the dot syntax's reads
-on a closure's captured copy (6.7.11, the user's decision of 2026-10-13): inside a closure that
-captured `s`, `s.len` / `s.ptr` read the copy the closure was built with (a later `slice_set` on
-the enclosing `s` is not seen, as for any capture). A store into the copy (`s.len = n`,
-`s.ptr = p`, `s.len += 1`) is refused by name ("a closure cannot assign a field of the captured
-slice 's'"), as `s[i]` is. ⚠ Before 6.7.11 the read was "undefined variable 's'". See
-`lib/slice.cyr` for the full helper list.
-
-**`slice` is not reserved.** A program may declare its own `struct slice` (or `struct slice<T>`), and
-then the name is that struct everywhere — a parameter, a pointer target, a field, a global, a type
-argument and (6.7.11) a fn-local `var x: slice;` / `var y: slice<Pt>;`; the built-in slice stays
-reachable as `[T]`. Through 6.7.10 the fn-local annotation alone still meant the built-in 16-byte slot
-(`x.a`: "no struct type in scope for 'x'"; the user's decision (b), 2026-10-13) — so a program that
-declares `struct slice` and used a fn-local `slice<u8>` as the built-in now meets its own struct there
-(`s.len`: "unknown field 'len' on struct 'slice'"): spell the built-in `[u8]`.
-
-A `Str` (heap, `lib/str.cyr`) and a `vec`'s first 16 bytes
-(`lib/vec.cyr`) are byte-identical to a slice — they pass directly to
-`slice_ptr` / `slice_len` / `slice_eq` etc. without conversion.
+A `Str` and the first 16 bytes of a `vec` have a slice's layout, so they pass to `slice_ptr` / `slice_len` / `slice_eq`
+as they are. See `lib/slice.cyr` for the full helper list.
 
 ## The bounds-checked mode (6.7.8)
 
-Off by default, the **bounds-checked mode** checks every subscript at run time — `a[i]` on a typed
-array, `s[i]` on a slice, `p[i]` on a typed pointer — and stops the program at the first index out
-of range, naming the file and the line the subscript is written on. It is switched on for a whole
-program; a program built without it carries not a byte of it.
+Off by default, the **bounds-checked mode** checks every subscript at run time — `a[i]` on a typed array, `s[i]` on a
+slice, `p[i]` on a typed pointer — and stops the program at the first index out of range, naming the file and the line
+that the subscript is written on. It is switched on for a whole program; a program built without it carries not a byte
+of it.
 
 ```
 #bounds
@@ -2160,8 +2058,8 @@ fn main(): i64 {
 bounds: index 5 out of [0, 5) at <source>:5        <- stderr; the exit status is 134
 ```
 
-Without the mode the sixth store lands in the spare bytes of the array's 8-byte slot, nothing is
-reported, and the program exits 0.
+Without the mode the sixth store lands in the spare bytes of the array's 8-byte slot, nothing is reported, and the
+program exits 0.
 
 **Switching it on.** Four spellings, one precedence — highest first:
 
@@ -2172,16 +2070,13 @@ reported, and the program exits 0.
 | manifest | `bounds = true` under `[build]` (build / run / test / fuzz) | `bounds = false` |
 | source | a `#bounds` line in the entry file's leading block | — |
 
-So `CYRIUS_BOUNDS=0` or `[build] bounds = false` turns a `#bounds` program's mode off.
-`CYRIUS_BOUNDS` unset or empty is no rung; any value but `0` / `1` is refused by name
-(`CYRIUS_BOUNDS must be 0 or 1 (or unset): <v>`). `cyrius build --print-config` shows the resolved
-`build.bounds` and the rung it came from. With the mode on the compiler predefines `CYRIUS_BOUNDS`
-for `#ifdef` — in every file, one included above the `#bounds` line too; a plain `#define
-CYRIUS_BOUNDS` is an ordinary define and switches nothing.
+So `CYRIUS_BOUNDS=0` or `[build] bounds = false` turns a `#bounds` program's mode off. `CYRIUS_BOUNDS` unset or empty is
+no rung; any value but `0` / `1` is refused by name (`CYRIUS_BOUNDS must be 0 or 1 (or unset): <v>`).
+`cyrius build --print-config` shows the resolved `build.bounds` and the rung it came from. With the mode on, the
+compiler predefines `CYRIUS_BOUNDS` for `#ifdef`, in every file; a plain `#define CYRIUS_BOUNDS` switches nothing.
 
-`#bounds` is honoured only in the entry file's **leading block**: before it may stand blank lines,
-`#` comment lines and `include "…"` lines; a declaration, a statement, a `#define`, an `#if*` or an
-attribute ends the block.
+`#bounds` is honoured only in the entry file's **leading block**: before it may stand blank lines, `#` comment lines and
+`include "…"` lines.
 
 ```
 # tool.cyr — checked in every build
@@ -2191,29 +2086,25 @@ include "lib/io.cyr"
 fn main(): i64 { ... }
 ```
 
-Anywhere else — after code, inside an `#ifdef` (taken or not), in an included file, in a `[build]
-modules` file — the line is refused by name: it switches the whole program, so a library must not
-be able to. `#bounds <anything>` is refused too; a `#bounds` inside a string is data. The mode is
-refused for a kernel or EFI image (`kernel;`, a bare-metal `--target`, `CYRIUS_TARGET_EFI=1`: a
-violation would have no stderr and no exit) and for a `shared;` / `object;` build (the checker would
-be defined in every object). Every hosted target carries it: x86-64, aarch64 and (6.8.1) riscv64
-Linux, macOS (arm64, x86-64), Windows, agnos and cx.
+Anywhere else — after code, inside an `#ifdef`, in an included file, in a `[build] modules` file — the line is refused
+by name: it switches the whole program, so a library must not be able to. The mode is refused for a kernel or EFI image
+(`kernel;`, a bare-metal `--target`, `CYRIUS_TARGET_EFI=1`: a violation would have no stderr and no exit) and for a
+`shared;` / `object;` build (the checker would be defined in every object). Every hosted target carries it: Linux on
+x86-64, aarch64 and riscv64, macOS (arm64, x86-64), Windows, agnos and cx.
 
 **What is checked.**
 
 | Subscript | Checked against |
 |---|---|
 | `a[i]` on `var a: T[N]` — local, global, static-storage local, capture, a generic `T[N]` instance | the declared `N`: `0 <= i < N` (a `u8[5]` is 5 elements, not its 8-byte slot) |
-| `s.w[i]` on a field `w: T[N]` (6.7.22) — of a struct value, through a `*S`, a chain, a capture | the declared `N`, as above |
+| `s.w[i]` on a field `w: T[N]` — of a struct value, through a `*S`, a chain, a capture | the declared `N`, as above |
 | `s[i]` on a slice — read, `=`, `OP=`, the `for` step | its length: `0 <= i < s.len` |
 | `p[i]` on a `*T` — a name, `h.p[i]`, `f()[i]`, `o.m()[i]` | a NEGATIVE index only — a pointer has no extent; `slice<T>` is the checked spelling |
 
-A subscript is checked wherever it is written — a fn, top level, a closure, a `defer` body, a `for`
-step, an `#inline` fn's body, an `async fn` — once its index is evaluated and before it is used.
-**Not checked:** `load*` / `store*` at an explicit address, `*p`, and `*(p - 1)` — the spelling for
-a deliberate step before a pointer. `vec` and `lib/bounds.cyr` keep their own checks (exit 1). A
-redeclared global array (`var A: u8[5]; var A: u8[6];`, one storage) is the FIRST declaration's
-array: its `N` and its element type.
+A subscript is checked wherever it is written, once its index is evaluated and before it is used. **Not checked:**
+`load*` / `store*` at an explicit address, `*p`, and `*(p - 1)`, the spelling for a deliberate step before a pointer.
+`vec` and `lib/bounds.cyr` keep their own checks (exit 1). A redeclared global array (`var A: u8[5]; var A: u8[6];`, one
+storage) is the FIRST declaration's array: its `N` and its element type.
 
 **A violation** prints one line on stderr and exits **134**:
 
@@ -2222,34 +2113,30 @@ bounds: index 5 out of [0, 5) at <source>:12
 bounds: index -1 out of [0, ...) at src/ring.cyr:40      <- a *T: no length to print
 ```
 
-The file is named as every compiler diagnostic names it — `<source>` for the entry file (through
-`cyrius build` / `run` too), an included file by its include path — and the line is the one the
-subscript is WRITTEN on: an `#inline` fn's body, a generic instance and a `for` step name their own
-line, not their caller's. 134 is the code a slice's own check has always used: outside the mode a
-slice is still checked, every read and store, with its `slice bounds violation` line.
+The file is named as every compiler diagnostic names it: `<source>` for the entry file, an included file by its include
+path. The line is the one that the subscript is WRITTEN on: an `#inline` fn's body, a generic instance and a `for` step
+name their own line, not their caller's.
 
-**Constant indexes — in every build.** An index made only of integer literals, `+ - *`, parentheses
-and names that resolve to an integer `const` or an enum constant (a local of the same name wins, as
-anywhere) is judged at compile time, mode or not. In range, no run-time check is emitted: it costs
-nothing. Out of range, it is a warning in every build and an **error** under the mode:
+**Constant indexes — in every build.** An index made only of integer literals, `+ - *`, parentheses and names that
+resolve to an integer `const` or an enum constant is judged at compile time, mode or not. In range, no run-time check is
+emitted. Out of range, it is a warning in every build and an **error** under the mode:
 
 ```text
 warning:<source>:4:6: index 5 is out of range [0, 5) for 'a' (an error under the bounds-checked mode)
 ```
 
-(a `*T` or a slice: `index -1 is negative for 'p'`). `/`, `%`, shifts, calls and variables make the
-index a run-time one. A generic fn's instances report a constant once.
+(a `*T` or a slice: `index -1 is negative for 'p'`). `/`, `%`, shifts, calls and variables make the index a run-time
+one.
 
-**`@unsafe { }` turns the check off** for a subscript whose `[` lies inside the block (a constant out
-of range there is a warning, not an error). The block is LEXICAL: an `#inline` fn that subscripts
-keeps its check when it is called inside `@unsafe` — its body is not written there. A `#naked` fn
-cannot make the checker's call, so a checked subscript in one is refused by name under the mode
+**`@unsafe { }` turns the check off** for a subscript whose `[` lies inside the block (a constant out of range there is
+a warning, not an error). The block is LEXICAL: an `#inline` fn that subscripts keeps its check when it is called inside
+`@unsafe`. A `#naked` fn cannot make the checker's call, so a checked subscript in one is refused by name under the mode
 (`the bounds check is a call, which a #naked fn cannot make - wrap the access in @unsafe { }`).
 
-**Cost.** Each checked access is a call into the checker — six small fns the compiler appends to the
-program when the mode is on (the `__cyrius_bounds_*` names are the compiler's); an in-range constant
-index costs nothing. Those that the program never reaches are taken out with its other dead code.
-Measure a hot loop under the mode before shipping it on.
+**Cost.** Each checked access is a call into the checker, six small fns that the compiler appends to the program when
+the mode is on (the `__cyrius_bounds_*` names are the compiler's); an in-range constant index costs nothing. Those that
+the program never reaches are taken out with its other dead code. Measure a hot loop under the mode before shipping it
+on.
 
 ## The execution-coverage mode (6.7.10)
 
