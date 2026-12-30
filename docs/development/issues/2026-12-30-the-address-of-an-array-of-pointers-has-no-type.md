@@ -4,7 +4,7 @@
 **Placement:** 6.8.8 (the user, 2026-12-30: "Next release picksup the issues").
 **Discovered:** 2026-12-29, by the reviews of 6.8.7's lanes U and V
 **Severity:** Medium: a crash with no message and compile rc 0 (A), a generic that runs at the wrong type (B); C and D refuse or warn at a right program
-**Affects:** cycc 6.8.6 and 6.8.7 on x86_64; A and B were run on aarch64 and riscv64 too, under qemu. The cause is in the front end
+**Affects:** cycc 6.8.6 and 6.8.7 on x86_64; 6.8.7 gives A, B and C on aarch64 and riscv64 too, under qemu. The cause is in the front end
 
 6.8.7 gives the address of an array of STRUCTS its type: `*(&az)` is the first element, a generic's `T` is bound by it, and a pointer to another struct
 refuses it. An array of POINTERS was left as it was. `&pa` is an untyped word where `&p`, with `p: *S`, is a `**S`.

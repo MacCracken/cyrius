@@ -1,20 +1,13 @@
 # Cyrius Threat Model
 
-> **Scope**: Cyrius is a systems language compiler and toolchain.
-> It generates native binaries (ELF / Mach-O / PE, plus cx bytecode) from source code.
-> Zero external **language** dependencies. Zero unsafe code in
-> compiler/stdlib by construction (assembly up). Stdlib **may**
-> bridge to system libraries (libssl, libc) via the v5.6.37
-> fdlopen-bootstrapped helper — see Trust Boundaries below.
+> **Scope**: the cyrius compiler, its toolchain and its standard library, and the programs that they
+> build (ELF, Mach-O, PE, cx bytecode). The language depends on nothing external; the library can use
+> the system's libssl and libc (*Trust Boundaries*).
 >
-> **Last reviewed**: 2026-12-27, against CLAUDE.md's rule for what a vulnerability is. The attack
-> surface was not audited again: the last full security audit is named in the Security ledger row
-> of `docs/development/state.md`.
-> Seed boundary: `seed → cybs → cycc` is byte-identical-derivable, enforced every release by
-> `scripts/release-gate.sh` (step 2). Native TLS is the *default* backend (since v6.1.21), PIE/ASLR
-> is opt-in (`--pie`, since v6.1.6), stack canaries are accepted-with-rationale (see Known
-> Limitations), and the binary-release trust root is the committed `build/cycc`. Vulnerabilities
-> carry project ids `CYRIUS-YYYY-NNNN`, recorded in `docs/audit/2026-10-08-security-ledger.md`.
+> **Last reviewed**: 2026-12-30, sentence by sentence against 6.8.7. The attack surface was not
+> audited again: the last full audit is named in the Security ledger row of
+> [state.md](state.md). A vulnerability has an id of the project, `CYRIUS-YYYY-NNNN`, in
+> [the ledger](../audit/2026-10-08-security-ledger.md).
 
 ## What this model covers
 
@@ -29,13 +22,13 @@ line. Everything else is a **bug**, however severe, and is filed in `docs/develo
 
 | Boundary | Trust Level |
 |----------|-------------|
-| 29KB seed binary (bootstrap/asm) | **Source-level** root of trust — auditable, committed, byte-exact. The seed assembles `cybs`, which compiles `src/main.cyr` to a `cycc` that self-hosts byte-identical to the committed `build/cycc` — so `build/cycc` is **machine-derivable from the 29 KB seed** (no bridge). Enforced every release by `scripts/seed-derive-cycc.sh` (= `release-gate.sh` step 2). NOTE: the cycc self-host fixpoint does NOT cover this chain — cybs is far more limited (v6.3.0 seed break). The seed itself is re-derived out of band from the archived Rust seed by `bootstrap/verify.sh` (needs rustc / cargo; see SECURITY.md). |
+| 29KB seed binary (bootstrap/asm) | **Source-level** root of trust — auditable, committed, byte-exact. The seed assembles `cybs`, which compiles `src/main.cyr` to a compiler whose output is the committed `build/cycc`, byte for byte: `build/cycc` is **derived from the 29 KB seed** by a machine. `scripts/seed-derive-cycc.sh` does it before every release (`release-gate.sh` step 2). That the compiler reproduces itself does NOT show this: cybs is far more limited than cycc. The seed itself is made again from the archived Rust seed by `bootstrap/verify.sh`, by hand (needs rustc and cargo; see [SECURITY.md](../../SECURITY.md)). |
 | Source code (src/, lib/, programs/) | Trusted — developer-controlled |
 | Source being compiled (the developer's own program and the dependencies they chose) | Not a boundary — the compiler is not a sandbox for untrusted source: compiling a program trusts it as much as running it does (a miscompile or a crash on it is a bug, never a vulnerability — CLAUDE.md § *Security Audit Process*, the user's 2026-10-08 rule) |
 | Syscall interface (Linux kernel) | Trusted — OS provides memory isolation |
-| Generated binaries | Untrusted until verified — self-hosting proves compiler correctness |
-| `~/.cyrius/dlopen-helper` (v5.6.37+) | Trusted **for non-setuid callers only** — built by `install.sh` from `programs/dlopen-helper.c` with the host C compiler (`cc` / `gcc`); used by `fdlopen.cyr` to bootstrap real glibc for libssl bridge. Missing helper = TLS / libssl features disabled at runtime, not a security risk. **⚠ NOT trusted for setuid-root callers:** the path resolves inside the *invoking user's* `$HOME`, which a non-root caller of a setuid binary owns and can replace — `fdlopen` would then `execve` it **as root** (arbitrary root code execution). Setuid consumers (e.g. shakti) get the trusted path: `fdlopen_init_trusted()` (v6.1.29) resolves the root-owned `/usr/lib/cyrius/dlopen-helper`, `lstat`-verifies it (regular file, uid 0, not symlink, not group/other-writable), never consults `$HOME`, and fails closed (`FDL_ERR_UNTRUSTED` = -9) — and since 6.7.18 (CYRIUS-2026-0041) every fdlopen entry (`fdlopen_init_full`, `fdlopen_helper_available`, so `lib/tls.cyr`'s libssl backend too) takes that path by itself in a secure exec: the kernel's `AT_SECURE`, a real/effective uid or gid mismatch, or an auxv the process may not read. `fdlopen_trusted_only(1)` asks for it in any process. |
-| fds 0, 1 and 2 of a set-id Linux program | Untrusted — the unprivileged caller chooses them, and can start the program with one closed (`2>&-`), so that its first open takes the number and its diagnostics are written into that file with its privileges. Since 6.7.22 the start-up code of every Linux executable (x86_64, aarch64 and, from 6.8.1, riscv64; x86_64's cyrld-linked ones too) opens `/dev/null` on a closed one when the kernel sets `AT_SECURE`, before any program code, and exits 127 when it cannot. What an OPEN std fd points at stays the caller's choice, as under libc. The Mach-O start-up has no such check, and macOS was not verified with a real set-id exec. |
+| Generated binaries | As trusted as their source and the compiler. That the compiler reproduces itself on every platform tests the code generation it uses; it proves no program right |
+| `~/.cyrius/dlopen-helper` | Trusted **for non-setuid callers only** — built by `install.sh` from `programs/dlopen-helper.c` with the host C compiler; `lib/fdlopen.cyr` starts the system's glibc with it, for the libssl backend. Without it that backend is off, which is no security risk. **⚠ NOT trusted for set-id callers:** the path is inside the *invoking user's* `$HOME`, and whoever starts a setuid program owns that and can replace the file, which would then run **as root**. So `fdlopen_init_trusted()` takes the root-owned `/usr/lib/cyrius/dlopen-helper` alone, checks it (a regular file of uid 0, no symlink, not writable by group or others), never reads `$HOME`, and fails closed (`FDL_ERR_UNTRUSTED`, -9). In a secure exec (the kernel's `AT_SECURE`, a real and effective uid or gid that differ, or an auxv the process may not read) every fdlopen entry takes that path by itself since 6.7.18 (CYRIUS-2026-0041), `lib/tls.cyr`'s libssl backend too. `fdlopen_trusted_only(1)` asks for it in any process. |
+| fds 0, 1 and 2 of a set-id Linux program | Untrusted — the unprivileged caller chooses them, and can start the program with one closed (`2>&-`), so that its first open takes the number and its diagnostics are written into that file with its privileges. The start-up code of every Linux executable (since 6.7.22; cyrld-linked ones too) opens `/dev/null` on a closed one when the kernel sets `AT_SECURE`, before any program code, and exits 127 when it cannot. What an OPEN std fd points at stays the caller's choice, as under libc. The Mach-O start-up has no such check, and macOS was not verified with a real set-id exec. |
 | Linked `libssl.so.3` / `libcrypto.so.3` (**opt-in** legacy backend) | System-trusted — the host's OpenSSL. **Default builds use the in-tree native stack** (`lib/tls_native.cyr` + sigil crypto/x509) and load no libssl, so OpenSSL CVEs do not apply. They apply transitively only to a program that loads it: one built with `-D CYRIUS_TLS_LIBSSL` (a libssl-only build), a default build that selects it at run time with `tls_set_backend(TLS_BACKEND_LIBSSL)`, or one that calls `tls_dlsym` (which loads libssl whatever the backend). |
 
 ## Attack Surface
@@ -75,9 +68,9 @@ passing in silence; they are not a sandbox.
 
 | Limitation | Impact | Planned Fix |
 |-----------|--------|-------------|
-| No memory safety | Buffer overflows in user programs possible | Partial, opt-in: the **bounds-checked mode** (6.7.8 — `--bounds`, `CYRIUS_BOUNDS=1`, `[build] bounds = true` or a `#bounds` line) checks typed-array subscripts against their N, slice reads and writes, and a negative `*T` subscript, exiting 134 on a violation; raw `load*` / `store*` and `*p` stay unchecked, and `@unsafe { }` turns the checks off. A slice index is checked in every build (`slice bounds violation`, exit 134). No ownership / borrow checker is on the roadmap. |
-| No stack canaries (**accepted — the no-stack-canary hardening item, v6.3.21**) | Stack smashing on a thread stack is caught, not silent | **Accept-with-rationale:** canaries are not emitted. A `PROT_NONE` guard page below every thread stack (**the thread guard-page hardening item, v6.2.44**) turns a stack overflow into a loud SIGSEGV — the same detect-and-crash outcome a canary gives. **W^X** code/data separation (v6.3.12) makes injected stack data non-executable (blocks ROP/JOP payloads), and opt-in **PIE/ASLR** (v6.1.6) removes address predictability. For a bare-metal-first sovereign systems language, this multi-layer defense is preferred to per-call canary overhead. Revisit if a consumer profiles a real canary-shaped gap (e.g. a non-thread stack without a guard page). |
-| PIE/ASLR is opt-in | Non-PIE binaries have a predictable layout | **PIE codegen shipped v6.1.6** — `--pie` / `CYRIUS_PIE=1` emits `ET_DYN` so the loader applies ASLR (x86_64, aarch64 and, from 6.8.1, riscv64 userland). Default output is still non-PIE `ET_EXEC`; pass `--pie` for ASLR. |
+| No memory safety | Buffer overflows in user programs possible | Partial, opt-in: the **bounds-checked mode** (`--bounds`, `CYRIUS_BOUNDS=1`, `[build] bounds = true` or a `#bounds` line) checks typed-array subscripts against their N, slice reads and writes, and a negative `*T` subscript, exiting 134 on a violation; raw `load*` / `store*` and `*p` stay unchecked, and `@unsafe { }` turns the checks off. A slice index is checked in every build (`slice bounds violation`, exit 134). No ownership / borrow checker is on the roadmap. |
+| No stack canaries (accepted, v6.3.21) | A write past the end of a local buffer can change the return address, and nothing notices when the function returns | None. Three other things stand in its place, and none of them is the same: a closed page below every thread stack turns a stack that is **used up** into a SIGSEGV; code and data are in **separate segments**, so bytes written to the stack or the heap cannot be run, though code that is already in the program can be returned into; and **`--pie`** makes addresses hard to guess. They are preferred to the cost of a canary in every call. Look again when a consumer shows a real case |
+| PIE/ASLR is opt-in | A program has a predictable layout | `--pie` / `CYRIUS_PIE=1` emits `ET_DYN`, so that a Linux loader places it at random (x86_64, aarch64 and riscv64). The default is `ET_EXEC`. An arm64 Mach-O is always position-independent; an x86_64 Mach-O and a Windows program have a fixed base |
 | No sandboxing | Generated binaries have full syscall access | None scheduled (not on the roadmap) |
 | Compiler table caps | A program past a table's cap does not compile | Each cap exits with a named error; the fn / var / fixup tables and the code buffer grow on demand up to a hard ceiling; `cyrius capacity` reports usage and `--check` gates it in CI |
 
@@ -106,17 +99,16 @@ file it cannot read is an error (exit 1).
 
 `lib/tls.cyr` has two backends behind one verb contract —
 [`lib-tls-contract.md`](lib-tls-contract.md) is the full surface and its invariants.
-**Default (since v6.1.21, no flag):** the sovereign native stack `lib/tls_native.cyr` — TLS 1.2 +
-1.3, client and server, auth via ECDSA P-256/P-384 + RSA (PSS / PKCS#1 v1.5) + Ed25519,
-AES-128/256-GCM + ChaCha20-Poly1305, EMS, ALPN, client certificates, OS trust-store +
-intermediate-chain verification and the leaf bound to the host name — no OpenSSL, crypto/x509
-in-tree (sigil). Live-Cloudflare- + OpenSSL-interop-proven. **Opt-in:** the legacy libssl
-bridge (`-D CYRIUS_TLS_LIBSSL`, or `tls_set_backend(TLS_BACKEND_LIBSSL)` at run time) brokers
-TLS 1.2/1.3 through OpenSSL's `libssl.so.3`, bootstrapped through fdlopen for a correct pthread
-TCB layout (an in-tree `dynlib_open` deadlocked `SSL_CTX_new` on its first futex); it runs on
-the main thread only and refuses a call from any other. Capabilities are surfaced through
-`tls_available()` and the `tls_supports_*()` probes: sandhi (`lib/sandhi.cyr`) fails a TLS open
-when `tls_available()` is 0 and sends no early data when `tls_supports_early_data()` is 0.
+**The default, with no flag:** the native stack `lib/tls_native.cyr`: TLS 1.2 and 1.3, client and
+server, peers authenticated by ECDSA P-256 / P-384, RSA (PSS, PKCS#1 v1.5) and Ed25519, AES-128/256-GCM
+and ChaCha20-Poly1305, EMS, ALPN, client certificates, the OS trust store with intermediate
+certificates, and the leaf bound to the host name. No OpenSSL: the cryptography is sigil's, in the
+tree. It is tested against OpenSSL and against a public server. **Opt-in:** the libssl backend
+(`-D CYRIUS_TLS_LIBSSL`, or `tls_set_backend(TLS_BACKEND_LIBSSL)` at run time) uses OpenSSL's
+`libssl.so.3` through fdlopen, on x86_64 Linux; it runs on the main thread only and refuses a call from
+any other. A program asks `tls_available()` and the `tls_supports_*()` probes what it has: sandhi
+fails a TLS open when `tls_available()` is 0 and sends no early data when
+`tls_supports_early_data()` is 0.
 
 **Security caveats for TLS users**:
 - 0-RTT exists on the libssl backend only, and replay-attack mitigation for it is the
@@ -131,9 +123,8 @@ when `tls_available()` is 0 and sends no early data when `tls_supports_early_dat
 
 ## Design Principles
 
-- Zero external language dependencies — no crates.io supply chain
-- Self-hosting verification after every compiler change
-- Byte-exact reproducibility — same source always produces same binary
-- Fixed heap layout is documented and auditable
-- A hardening pass, P(-1), before new work on a release
-- Every change is tested when it is made, and `scripts/release-gate.sh` is green before every tag
+- No external language dependencies, so no registry's supply chain
+- The same source always gives the same bytes
+- The compiler reproduces itself after every change of it
+- The fixed heap layout is documented and checked
+- `scripts/release-gate.sh` is green before every tag

@@ -1,27 +1,22 @@
 # A constant `if` condition is tested at run time and its dead arm is emitted (DEAD-10) — OPEN
 
-**Status:** 🟡 **OPEN** — re-verified 2026-10-08 against 6.7.6 @ 2fb6ad8b with
-`repros/2026-10-08-constant-if-arms-not-folded.cyr`: `if (SYS_OPEN == 2)` on an enum constant compiles to
-`mov eax,2; push; mov eax,2; cmp; sete; test; je` plus the whole dead 5-argument `openat` arm, and the dead arm's
-string is in the image. `const C = 2; if (C == 2)` and a bare `const C = 0; if (C)` are not folded either.
+**Status:** 🟡 **OPEN** — run with 6.8.7, 2026-12-30: `repros/2026-10-08-constant-if-arms-not-folded.cyr` compares at run time and has both
+arms and the dead arm's string in the image, with `CYRIUS_DCE=1` too. `const A = 0; if (A == 1)` is a load, a `cmp` and a `jne`.
 **Placement:** open by design — a feature / arc, not a bug: roadmap_6.md § *The DCE compaction arc* (beside it, the size track) (placed 2026-10-09) — never 7.x.
 **Discovered:** the 6.6.20 closeout planning (2026-10-07), deferred at planning as DEAD-10 (CHANGELOG [6.6.20]
 *Known / not fixed*; REVBE-06's `#ifndef CYRIUS_TARGET_WIN` replaced the PE-warning symptom only); filed 2026-10-08
 from roadmap.md.
 **Severity:** Low — dead bytes and a compare per site; nothing wrong runs.
-**Affects:** cycc ≤ 6.7.6, every backend.
+**Affects:** cycc ≤ 6.8.7, every backend.
 
 ## Summary
 
 The compiler's own portability idiom `if (SYS_OPEN == 2) { open(path, …) } else { openat(-100, path, …) }` picks the
 arm from an **enum constant** (`enum Sys { … SYS_OPEN = 2; … }` in each driver), so one arm is dead in every fork —
-yet both arms and the compare are emitted. Live sites: **13** in `src/` (`grep -rn "if (SYS_OPEN == 2)" src/ | grep
--v ':\s*#'` — `src/main.cyr:777, 945`, `src/frontend/lex/lex.cyr:470, 578, 775, 844, 874, 906`,
-`src/backend/common/env.cyr:56`, `src/backend/common/runtime.cyr:217`, and one in each of `main_win.cyr:83`,
-`main_aarch64.cyr:69`, `main_aarch64_native.cyr:75`); 10 of them are in `build/cycc`. The dead arm also reaches the
-backend's diagnostics: the PE compiler's own build warned "syscall 2 with 4 argument(s) is not routed" four times
-until 6.6.20 wrapped those arms in `#ifndef CYRIUS_TARGET_WIN`. 6.7.2's const evaluator (`_ce_*`) now gives the
-parser the value of any constant expression, which makes the fold cheap.
+yet both arms and the compare are emitted. Live sites: **7** in `src/` (`grep -rn "if (SYS_OPEN == 2)" src/ | grep
+-v ':\s*#'`; 13 at 6.7.6). The dead arm also reaches the backend's diagnostics: the PE compiler's own build warned
+"syscall 2 with 4 argument(s) is not routed" four times until 6.6.20 wrapped those arms in `#ifndef CYRIUS_TARGET_WIN`. 6.7.2's
+const evaluator (`_ce_*`) gives the parser the value of any constant expression, which makes the fold cheap.
 
 ## Reproduction
 
@@ -37,9 +32,9 @@ Expected: no compare, no else arm, no marker string. Actual: all present.
 
 ## Root cause
 
-`PARSE_IF` (`src/frontend/parse/ctrl.cyr:168`) always calls `ECOND(S)` and parses + emits both arms; nothing asks
+`PARSE_IF` (`src/frontend/parse/ctrl.cyr`) always parses and emits both arms; nothing asks
 whether the condition is a compile-time constant. The evaluator entry `_ce_eval_here`
-(`src/frontend/parse/fn/const_eval.cyr:1764`) reports a refusal on a non-constant expression, so it needs a non-reporting
+(`src/frontend/parse/fn/const_eval.cyr`) reports a refusal on a non-constant expression, so it needs a non-reporting
 "is this constant?" pre-check before `PARSE_IF` can use it.
 
 ## Proposed fix

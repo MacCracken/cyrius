@@ -9,16 +9,11 @@ named in `cyrius.cyml`'s `[release] scripts`).
 - The `.js` files are scripts for Claude Code's **Workflow tool**. Each one starts with a pure-literal
   `export const meta` and takes its inputs as the global `args`. They have no filesystem or
   environment access, so every path and release fact is an `args` field.
-- The steps that edit the checkout are cyrius programs in [`programs/release/`](../../programs/release/)
-  (6.7.17: they replaced this folder's Python, each with the same output on the same input —
-  [`tests/gates/toolchain/dev_helpers_match_golden.sh`](../../tests/gates/toolchain/dev_helpers_match_golden.sh)).
+- The steps that edit the checkout are cyrius programs in [`programs/release/`](../../programs/release/README.md).
   Run each from the checkout's root with `cyrius run programs/release/<step>.cyr` (their includes
-  resolve from there). `common.cyr` holds the
-  options they share; `pyre.cyr` (Python's `re`), `pyfmt.cyr` (Python's `str.format`) and
-  `pydiff.cyr` (`difflib`'s unified diff) are what roadmap_state's template reads and prints with.
-  None of them is a program of its own.
+  resolve from there).
 - The Workflow scripts have no cyrius form; they stay here, beside the steps' docs (the user,
-  2026-10-22, 6.7.17's D38).
+  2026-10-22).
 
 ## Conventions
 
@@ -26,7 +21,7 @@ named in `cyrius.cyml`'s `[release] scripts`).
 |---|---|
 | `<c6>` | the release scratch directory. The steps take it as `--c6`, default `$CYRIUS_SCRATCH`, else `${XDG_CACHE_HOME:-$HOME/.cache}/c6`. The Workflow scripts take it as `args.c6`. |
 | `<tag>` | the version without dots (`X.Y.Z` → `XYZ`). Every per-release file is `<c6>/<tag>_<name>`. |
-| `--repo` | the checkout a step reads and edits. Default `$CYRIUS_REPO`, else the cyrius checkout the current directory is in (the nearest directory up holding `src/main.cyr` whose `cyrius.cyml` has `[package] name = "cyrius"`; the Python steps used the checkout they lived in). |
+| `--repo` | the checkout a step reads and edits. Default `$CYRIUS_REPO`, else the cyrius checkout the current directory is in (the nearest directory up holding `src/main.cyr` whose `cyrius.cyml` has `[package] name = "cyrius"`). |
 | `--ver` | the release, `X.Y.Z`. Required by every step. |
 | `--date` | `YYYY-MM-DD` for the step's dated lines. Required where the step writes dated text. |
 | `--dry` | report what would change and write nothing. Offered by every step that writes. |
@@ -75,8 +70,7 @@ cyrius run programs/release/briefs.cyr --ver X.Y.Z --date YYYY-MM-DD [--dry] [--
   The new line keeps `<label>` and the parenthetical's text, and appends to the parenthetical every lane,
   wave and unit the issue is placed in (`<lane> lane, wave N, units U1, U2`, `; `-joined across lanes) and
   `placed at the X.Y.Z open, <--date>`. A parenthetical that already names this release's open is a
-  re-run, and is replaced. (6.8.0: until then the parenthetical was replaced, which dropped what it
-  carried, and an issue in several units was named for the last.) Under it,
+  re-run, and is replaced. Under it,
   place adds one `**Decision (user, <date>, at the X.Y.Z open):** D<n> — <answer>.` line per
   decision on that issue. Then it applies the plan's special items.
   - **The line's shape:** `<label>` sits on the `**Placement:**` line itself. The parenthetical may
@@ -150,9 +144,10 @@ The script runs once per wave. For each lane, in parallel:
   decisions: { count: N, date: 'YYYY-MM-DD', file: '<abs path of <tag>_decisions.md>' },
   known_skips: ['<gate>', ...],          // the check.sh SKIPs this release expects; [] when none
   coauthor: 'Co-Authored-By: <name> <email>',
-  hosts: ['ecb macOS arm64', 'ach Intel macOS', 'cass Windows', 'pi aarch64 Linux'],   // ~/.ssh/config aliases
+  hosts: ['ecb macOS arm64', 'ach Intel macOS', 'cass Windows', 'pi aarch64 Linux', 'rv riscv64 Linux'],   // ~/.ssh/config aliases
+  max_parallel: N,                       // optional: at most this many lanes at once (default: all of them)
   lanes: [{ name, wt: '<abs worktree>', base: '<sha the lane was cut from>', units: ['G1', ...], heap: true?,
-            notes: { '<unit>': '<text>' }?,     // a resumed run: what each listed unit already did
+            notes: { '<unit>': '<text>' }?,     // a resumed run: what each listed unit already did; the keys `review` and `fix` go to those steps
             prior_review: {...}? }]             // a resumed run: start at the fix step with this review
 }
 ```
@@ -211,10 +206,12 @@ The session writes the rest of the docs dir by hand:
 ```sh
 cyrius run programs/release/assemble.cyr --ver X.Y.Z --prev X.Y.W --date YYYY-MM-DD \
     --lanes <lane>,<lane>,... [--extra integration,filed] [--mig-extra <part>,...] \
-    --gatehead <sha> --driver '<n / n>' --shell '<n / n>' --bench '<ms>' [--dry]
-cyrius run programs/release/archive.cyr --ver X.Y.Z [--dry]
-cyrius run programs/release/roadmap_state.cyr --ver X.Y.Z --set gatehead=<sha> --set archived=<N> ... [--dry]
+    --gatehead <sha> --driver '<n / n>' --shell '<n / n>' --bench '<ms>' [--docs DIR] [--intro FILE] [--dry]
+cyrius run programs/release/archive.cyr --ver X.Y.Z [--docs DIR] [--dry]
+cyrius run programs/release/roadmap_state.cyr --ver X.Y.Z [--template F] --set gatehead=<sha> --set archived=<N> ... [--dry]
 ```
+
+`--docs` (default `<c6>/<tag>_docs`), `--intro` and `--template` name another place for the input.
 
 **assemble** writes the CHANGELOG entry and the migration section.
 

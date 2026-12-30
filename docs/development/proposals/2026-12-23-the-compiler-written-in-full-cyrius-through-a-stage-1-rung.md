@@ -1,22 +1,21 @@
 # The compiler written in full cyrius: a stage-1 rung between cybs and `src/`
 
 **Filed:** 2026-12-23, from the review of the language the user asked for while 6.8.1 closed.
-**Status:** 🟡 **PROPOSED — scoped, not started.** B0 and the rung were each tried on a scratch copy.
-**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*: B0 at item 1 (6.8.2, the user, 2026-12-23; it needs no rung), B1 at
-item 7 (v6.9.x, the user, 2026-12-27), ahead of [the value-record arc](2026-12-23-one-value-record-and-one-type-reader-for-expressions.md), which is
-its first user. Never 7.x.
+**Status:** 🟡 **PROPOSED — scoped, not started**, but for B0, which needs no rung and shipped in 6.8.2. The rung was tried on a scratch copy.
+At 6.8.7 (2026-12-30) `src/` still has no `struct`, `union`, `impl`, `trait` or `const`, and `cybs.cyr` is as below.
+**Placement:** [roadmap.md](../roadmap.md) § *The line after 6.8.1*, item 7 (v6.9.x, the user, 2026-12-27), ahead of
+[the value-record arc](2026-12-23-one-value-record-and-one-type-reader-for-expressions.md), which is its first user. Never 7.x.
 **Decision (the user, 2026-12-23):** "yes - full cyrius - second rung if benifetial".
 **Affects:** `bootstrap/` (a new `stage1/`, `SHA256SUMS`, `bootstrap.sh`), `scripts/seed-derive-cycc.sh`,
 `scripts/release-gate.sh` step 2, `scripts/install.sh`'s from-source path, the trust-root CI job, the trust story in
 `docs/architecture/cyrius.md` and an ADR. The seed (`bootstrap/asm`) and `bootstrap/cybs.cyr` do not change. The chain
 line in `CLAUDE.md` is the user's to change.
-**Measured on:** a read-only export of `l681-int` at `7fed2e305` (6.8.1 before its tag), on anshan, 2026-12-23, in
-scratch copies that were not kept; `~/.cache/c6/plan_6x/probes/README.md` says how each was made.
+**Measured on:** 6.8.1 before its tag (`7fed2e305`), on anshan, 2026-12-23, in scratch copies that were not kept.
 
 ## Summary
 
 `src/` is written in what cybs compiles, because cybs compiles it: no field access (so no struct), no `const`, no
-unary minus, no `x[i]`, no `loop`, no if-expression. The compiler's 151,853 lines declare no `struct`, `union`,
+unary minus, no `x[i]`, no `loop`, no if-expression. The compiler's 165,606 lines declare no `struct`, `union`,
 `impl`, `trait`, `const` or generic fn. Two routes lead out. A larger cybs cannot reach the whole language. A frozen
 copy of today's compiler, compiled by cybs and used once to compile `src/`, can, with the seed and cybs untouched. It
 was tried on a scratch copy and holds.
@@ -37,12 +36,11 @@ The whole derivation is about 1.6 seconds. `bootstrap/cybs.cyr` is 121,408 of th
 ## What the subset costs (measured)
 
 - **Self-host proves a subset.** The rv64 plan counted the emitters the compiler's own source reaches: 70 of the 173
-  real ones (`~/.cache/c6/680_rv64_partial.json`). The other 103 (floats, SIMD, struct pairs, u128 and others) rest on
+  real ones. The other 103 (floats, SIMD, struct pairs, u128 and others) rest on
   the corpus; the fixpoint on each host says nothing about them.
 - **The compiler's state is untyped words.** 1,038 module-level variables in `parse/`, and state at `S + 0x…`
   offsets behind accessor fns.
-- **One-line accessor fns hold 20 % of the cycles** of a self-compile (`TOKTYP` 8.8, `PEEKT` 4.8, `GTI` 2.1,
-  `L64` 1.8, `GCP` 0.9 and others). This one needs no rung, see B0.
+- **One-line accessor fns held 20 % of the cycles** of a self-compile. This one needed no rung: B0.
 
 ## The two routes
 
@@ -91,32 +89,14 @@ caps stop bearing on the compiler at all, so the seed rotation keeps the one tri
 | the trusted base gains a source that is audited once | "equals tag X" is the whole audit when the copy is untrimmed |
 | `src/` is held to the frozen release's language | the rung itself is the gate: stage 1 must compile `src/` |
 
-Speed is not its argument: the 13.8 % below needs no rung. The argument is what self-host proves and what the
+Speed is not its argument: B0 needed no rung. The argument is what self-host proves and what the
 compiler's source can say. Recommended: land the rung when its first user is ready (the value record as a
 struct), not ahead of it.
 
 ## Phases
 
-**B0 — `#inline` on the hot accessors (no rung; any v6.8.x release).** ✅ Done in 6.8.2 with 47 fns: 6,088 M → 5,200 M
-instructions for one source (−14.6 %; a self-compile, whose source has the marks, 5,675 M), the compiler +6.0 %, every host
-self-hosting (CHANGELOG [6.8.2]). What follows is the
-trial it came from. cybs reads `#inline` as a comment, so the chain
-is unchanged. Tried on a scratch copy (`inl/`) with eleven fns marked (`TOKTYP`, `TOKVAL`, `PEEKT`, `PEEKV`, `S64`,
-`L64`, `GCP`, `SCP`, `GTCNT`, `GTI`, `STI`):
-
-| | Before | After |
-|---|--:|--:|
-| self-compile, min of 9, interleaved, pinned to the fast cores | 349.4 ms | 301.2 ms (−13.8 %) |
-| instructions | 6,028 M | 5,289 M (−12.3 %) |
-| cycles | 1,760 M | 1,523 M (−13.5 %) |
-| the compiler | 2,715,280 B | 2,854,544 B (+5.1 %) |
-
-The seed derives it, the fixpoint holds, gen1 and gen2 print the same diagnostics, and the marked compiler compiles
-the original source byte-identical to `build/cycc`. Left for the real bite: the self-host on pi, ecb, ach, cass and
-rv, `build/cycc-native-aarch64` in lockstep, the size ceilings in `tests/gates/codegen/`, and the next tier of
-accessors from the profile. Beside it: `CYRIUS_PROF`'s buckets are stale (`parse`, `emit` and `write` read 0; the parse
-is counted under `gvar`). Repaired in 6.8.2: `scan=` (new) is the declaration scan, `parse=` holds the fn bodies, and
-every number has three decimals. `emit` and `write` were under 1 ms, not stale.
+**B0 — `#inline` on the hot accessors.** ✅ 6.8.2: 47 one-line fns, 14.6 % fewer instructions for one source (CHANGELOG [6.8.2]). cybs
+reads `#inline` as a comment, so the chain did not change.
 
 **B1 — the rung, with `src/` unchanged.** `bootstrap/stage1/` is written by a script from the freeze tag (the x86
 driver's include closure, paths kept) and its tree hash joins `bootstrap/SHA256SUMS`. `seed-derive-cycc.sh` and
