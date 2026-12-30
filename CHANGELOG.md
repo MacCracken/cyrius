@@ -247,7 +247,7 @@ Closed: kriya's three library asks of 2026-12-24, and the four files of 2026-12-
 - **`release-gate.sh` is GREEN on `6011eb557`**: the fixpoint, the seed derivation, check.sh's 814 of 814 shell gates and the driver's 128
   rows with 0 SKIPs, the stub sweep, and all 4,846 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
   the compiler to the same bytes on real hardware and pass the 1,053 files of the corpus, compiled without their dead code; what a machine cannot run
-  it skips by name. The commits after it change documents and the version only.
+  it skips by name. The commits after it change documents, the version and one step of ci.yml, which asked for a `pop` in front of a Windows call.
 - **Not run:** a kernel image on a board, for any target.
 
 ## [6.8.6] — 2026-12-29
