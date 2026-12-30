@@ -242,8 +242,9 @@ fn _rx_from(st): i64 {
     _rx_st = st;
     _rx_sh = 0;
     _rx_kv = 0 - 1;
-    if (_sh_end == st) { _rx_sh = _sh_n; }
-    elif (_kmv_at(st) == 1) { _rx_kv = _kmv_v; }
+    if (_sh_end == st) {
+        if (load32(_codebuf_base + st - 4) == (0xE0C148 | (_sh_n << 24))) { _rx_sh = _sh_n; }   # 48 C1 E0 ib
+    } elif (_kmv_at(st) == 1) { _rx_kv = _kmv_v; }
     return 0;
 }
 fn _rx_pop(S, p): i64 {
@@ -278,20 +279,27 @@ fn _rx_popc(S, p): i64 {
 # Form B is the last emit and a commutative operator follows: make form A of it.
 fn _rx_b2a(S): i64 {
     var cp = GCP(S);
-    if (cp != _rb_end) { return 0; }
-    if (_rx_chain(S, _rx_st + 3, cp) == 0) { return 0; }
+    if (_rx_is_b(S, cp) == 0) { return 0; }
     _fx_shift(S, _rx_st + 3, 0 - 3);
     _rx_void(S, _rx_st, cp);
     _rx_to_rcx(S, _rx_st);
     _rx_end = GCP(S);
     return 0;
 }
+# 1 when form B ends at `cp`, by the record and by its bytes.
+fn _rx_is_b(S, cp): i64 {
+    if (cp != _rb_end) { return 0; }
+    if ((load32(_codebuf_base + _rx_st) & 0xFFFFFF) != 0xC18948) { return 0; }   # mov rcx, rax
+    return _rx_chain(S, _rx_st + 3, cp);
+}
 # K + a chain, form B the last emit (`a[3]`: the index, then the base): the chain in rax, then `add rax, K`, which a
 # load takes for its address; nothing is added for 0. 1 = done.
 fn _rx_kadd(S): i64 {
-    if (GCP(S) != _rb_end || _rx_kv < 0) { return 0; }
+    if (_rx_kv < 0) { return 0; }
+    if (_rx_is_b(S, GCP(S)) == 0) { return 0; }
     var n = _kimm_len(_rx_kv);
     var st = _rx_st - n;
+    if (_kmv_is(st, _rx_kv) == 0) { return 0; }
     if (_ir_enabled != 0) { _ea_rec(S, st); }
     _fx_shift(S, _rx_st + 3, 0 - 3 - n);
     _rx_void(S, st, GCP(S) + 3 + n);

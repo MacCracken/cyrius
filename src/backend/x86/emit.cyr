@@ -962,12 +962,16 @@ fn ESHLIMM(S, n): i64 {
 # 1 when EMOVI's `mov eax, imm32` / `xor eax, eax` (`_kmv_v`, at `_kmv_st`) is the last emit before `c`.
 fn _kmv_at(c): i64 {
     if (_kmv_st < 1 || _kmv_st + _kimm_len(_kmv_v) != c) { return 0; }
-    var p = _codebuf_base + _kmv_st;
-    if (_kmv_v == 0) {
+    return _kmv_is(_kmv_st, _kmv_v);
+}
+# 1 when EMOVI's form of `v` stands at `st`.
+fn _kmv_is(st, v): i64 {
+    var p = _codebuf_base + st;
+    if (v == 0) {
         if (load8(p) != 0x31 || load8(p + 1) != 0xC0) { return 0; }
         return 1;
     }
-    if (load8(p) != 0xB8 || load32(p + 1) != _kmv_v) { return 0; }
+    if (load8(p) != 0xB8 || load32(p + 1) != v) { return 0; }
     return 1;
 }
 # v5.8.56: ESHRIMM removed — sibling of ESHLIMM (heavily used at

@@ -231,6 +231,7 @@ fn _fx_opnds(S, tk, k): i64 {
     _last_movca_popr_cp = 0 - 1;
     _efl_store_cp = 0 - 1;
     _setcc_end = 0 - 1;
+    _opnd_reset();
     _cg_stamps_void((tk >> 6) - 9, GCP(S));
     var r = _fx_at(S, k);
     if (r != 0) {
