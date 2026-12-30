@@ -2407,6 +2407,7 @@ fn _gzf_res(S, b, e): i64 {
         var w = _gzf_wrap(S, b, e);
         if (w != 0) { return w; }
         b = _ie_unparen(S, b, e);   # 6.8.7: `(g.f(5))`, `(g).f(5)`, as `_var_rhs_mchain` reads them
+        if (TOKTYP(S, b) != 10 && _tok_callee(S, b) == 0) { return 0; }   # `(4294967296 + 5)`: a number is no name
         return _gzf_chain(S, b, _ie_pe);
     }
     if (_tok_callee(S, b) == 0) { return 0; }

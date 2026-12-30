@@ -83,6 +83,8 @@ var zf7 = tw_id<TwS>(&tw_g).f(2);
 var zf8 = callptr(&tw_gpf).f(2);
 var zf9 = fncall0(&tw_gpf).me().f(2);
 var zf10 = callptr(&tw_mf);
+var zn1 = (4294967296 + 5);   # a number that begins a value in parentheses is no name: the compiler crashed on it
+var zn2 = ((1099511627776 | 3) - 1);
 var zg1 = tw_g.f3();
 var zg2 = (*tw_gp).f3();
 var zg3 = callptr(&tw_gpf).f3();
@@ -348,6 +350,7 @@ assert_eq(u7() * 100 + u8() * 10 + u9(), 333, "U12 an f32, a struct of 8 bytes, 
 assert_eq(u10(), 3, "U13 (l).f(2) < 9.0 is an integer");
 assert_eq(u11() * 10 + u12(), 33, "U14 in a closure, a capture and a parameter");
 assert_eq(u13(1) * 100 + u14(&tw_g) * 10 + tw_go.u15(), 333, "U15 in a generic, on its *T, and in a method");
+assert_eq(zn1 - 4294967296 + zn2 - 1099511627776, 7, "U16 a number of more than 32 bits at the head of a global's value in parentheses");
 
 test_group("V an untyped var of a float field, its receiver in parentheses");
 assert_eq(f64_to(zv1 * 2.0) * 1000 + f64_to(zv2 * 2.0) * 100 + f64_to(zv3 * 2.0) * 10 + f64_to(zv4 * 2.0), 3333, "V1 top level: tw_n1.d, (tw_n1).d, (*tw_np).d, callptr(&tw_npf).d");
