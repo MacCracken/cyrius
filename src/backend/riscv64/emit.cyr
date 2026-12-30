@@ -360,6 +360,10 @@ fn EMOVRA_R3(S): i64 { return _rv_mv(S, 10, 13); }
 # ================================================================
 fn EADDR(S): i64 {
     if (_rv_kop(S, 0, 0) == 1) { return 0; }
+    var w = _ow_w(S);
+    if ((w & 0xFFFFF) == 0x00593) {      # a1 is a constant, li a1, k: `a[3]`
+        if (_ow_drop(S) == 1) { return _rv_addi(S, 10, 10, _rv_sext(w >> 20, 12)); }
+    }
     _rv_swap(S);
     EW(S, 0x00B50533);   # add a0, a0, a1
     return 0;
@@ -464,7 +468,21 @@ fn EASHRCL(S): i64 {     # `>>>`
     EW(S, 0x40B55533);   # sra a0, a0, a1
     return 0;
 }
-fn ESHLIMM(S, n): i64 { return EW(S, _rv_i(0x13, 1, 10, 10, n & 63)); }   # slli a0, a0, n
+# slli a0, a0, n; a constant that the last word put in a0 is made shifted: `a[3]` is an index of 3 times the size.
+fn ESHLIMM(S, n): i64 {
+    n = n & 63;
+    var c = GCP(S);
+    if (c >= 4 && c != _fx_lbl && n < 48) {
+        var w = load32(_codebuf_base + c - 4);
+        var v = _rv_sext(w >> 20, 12) << n;
+        if ((w & 0xFFFFF) == 0x00513 && _rv_imm12(v) == 1) {               # li a0, k
+            store32(_codebuf_base + c - 4, _rv_i(0x13, 0, 10, 0, v));
+            _cg_stamps_void(c - 4, c);
+            return 0;
+        }
+    }
+    return EW(S, _rv_i(0x13, 1, 10, 10, n));
+}
 
 # ================================================================
 # u128: two words, the low one first, through their address

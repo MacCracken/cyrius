@@ -344,6 +344,8 @@ fn EADDR(S): i64 {
         if (k >= 1 && k <= 4 && ((w >> 16) & 63) == 64 - k) {
             if (_ow_lift(S) == 1) { EW(S, 0x8B010000 | (k << 10)); return 0; }   # add x0, x0, x1, lsl #k
         }
+    } elif ((w & 0xFFE0001F) == 0xD2800001 && ((w >> 5) & 0xFFFF) <= 4095) {   # x1 is a constant: `a[3]`
+        if (_ow_drop(S) == 1) { EW(S, 0x91000000 | (((w >> 5) & 4095) << 10)); return 0; }     # add x0, x0, #k
     } elif (GCP(S) == _kfold_st) {                     # the right operand, made in x1, ends in a shift: lsl x1, x1, #k
         w = load32(_codebuf_base + GCP(S) - 4);
         var n = 63 - ((w >> 10) & 63);
@@ -645,7 +647,18 @@ fn _a64_shr(S, kw, rw): i64 {
 # LSL Xd, Xn, #n → UBFM Xd, Xn, #((-n) mod 64), #(63-n)
 # LSR Xd, Xn, #n → UBFM Xd, Xn, #n, #63
 # Base UBFM imm sf=1: 0xD3400000 | (immr << 16) | (imms << 10)
+# A constant that the last word put in x0 is made shifted: `a[3]` is an index of 3 times the size.
 fn ESHLIMM(S, n): i64 {
+    var c = GCP(S);
+    if (c >= 4 && c != _fx_lbl) {
+        var w = load32(_codebuf_base + c - 4);
+        var v = ((w >> 5) & 0xFFFF) << n;
+        if ((w & 0xFFE0001F) == 0xD2800000 && n < 48 && v <= 0xFFFF) {     # movz x0, #imm16
+            store32(_codebuf_base + c - 4, 0xD2800000 | (v << 5));
+            _cg_stamps_void(c - 4, c);
+            return 0;
+        }
+    }
     var immr = (64 - n) & 0x3F;
     var imms = (63 - n) & 0x3F;
     EW(S, 0xD3400000 | (immr << 16) | (imms << 10));

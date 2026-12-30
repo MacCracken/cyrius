@@ -7,10 +7,10 @@
 # the push away where the other side is a leaf, and makes one of the two values in the second register. The load of a
 # local that the last instruction stored is left out. A constant on the right is the operator's own immediate, and a
 # condition branches on its comparison without a 0 or 1 made of it. The last step of an address, a constant or an
-# index, is the load's or the store's own. By a constant power of two nothing is divided. The first form of it wrote
-# wrong code: the word before the push may be one that a branch of the emitter's own skips (riscv64's quotient ends in
-# `bnez a1, 8; li a0, 0`), and then the way past it left the other register as it was. No file of the corpus and no
-# generated program had the shape.
+# index, is the load's or the store's own. By a constant power of two nothing is divided. An index that is a constant
+# is a part of the offset. The first form of it wrote wrong code: the word before the push may be one that a branch of
+# the emitter's own skips (riscv64's quotient ends in `bnez a1, 8; li a0, 0`), and then the way past it left the other
+# register as it was. No file of the corpus and no generated program had the shape.
 #
 # ROWS (a target that cannot run here is named, and the gate then ends in SKIP, exit 77)
 #   W <target> <shape>   the instructions of one expression or statement, without the fn's frame: no more than the
@@ -78,6 +78,10 @@
 # mutant: rv_offset_too_far src/backend/riscv64/emit.cyr _rv_from "_rv_imm12(off + k) == 0 || " => "" -> "R riscv64 DCE=0"
 # mutant: rv_label_before_load src/backend/riscv64/emit.cyr _rv_from "if (c < 8 || c == _fx_lbl) { break; }" => "if (c < 8) { break; }" -> "R riscv64 DCE=0"
 # mutant: rv_half_of_a_fn src/backend/riscv64/emit.cyr _rv_from " || h == 3) { break; }" => ") { break; }" -> "U riscv64 read through"
+# mutant: a64_constant_index_wraps src/backend/aarch64/emit.cyr ESHLIMM " && v <= 0xFFFF" => "" -> "R aarch64 DCE=0"
+# mutant: a64_shifted_over_a_branch src/backend/aarch64/emit.cyr ESHLIMM "c >= 4 && c != _fx_lbl" => "c >= 4" -> "R aarch64 DCE=0"
+# mutant: rv_constant_index_wraps src/backend/riscv64/emit.cyr ESHLIMM " && _rv_imm12(v) == 1" => " && _rv_imm12(v) * 0 == 0" -> "R riscv64 DCE=0"
+# mutant: constant_step_kept src/backend/common/operand_words.cyr _ow_drop "    if (_fx_lbl > _ow_ixw || _ow_w_only(_ow_ixw, GCP(S)) == 0) { return 0; }\n" => "    return 0;\n" -> "W riscv64 q[3]"
 # mutant: rounds_down src/backend/aarch64/emit.cyr EDIVPOW2 "((64 - k) << 10)" => "((63 - k) << 10)" -> "D aarch64"
 # mutant: remainder_of_the_other_sign src/backend/aarch64/emit.cyr - "var _BOW_MODEND = 0xDA814400;" => "var _BOW_MODEND = 0xDA815400;" -> "D aarch64"
 # mutant: rv_rounds_down src/backend/riscv64/emit.cyr _rv_pow2_bias "5, 11, 11, 64 - k)" => "5, 11, 11, 63 - k)" -> "D riscv64"
@@ -126,9 +130,9 @@ return a - (b - i);|8|10
 return a - (b * 8 + 1);|5|5
 return a < b;|4|3
 return q[i];|3|5
-return q[3];|3|5
-return e[2];|5|6
-e[5] = v;|7|7
+return q[3];|2|2
+return e[2];|4|3
+e[5] = v;|6|4
 return e[i] - a;|7|8
 return s.y;|2|2
 return b - s.y;|4|4
@@ -138,7 +142,7 @@ return load16(a + b * 2);|3|5
 return load64(a + b * 8 + 16);|4|5
 return f(a, b);|7|11
 b8[i] = v;|7|6
-b8[3] = v;|7|6
+b8[3] = v;|6|4
 q[i] = v;|5|6
 store64(a + 8, v);|4|4
 s.y = v;|3|3
