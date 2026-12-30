@@ -17,6 +17,8 @@
 #                   first one, a global at the last 8 bytes of a page and at the first, a string around that edge, and
 #                   an address in front of the adrp and one behind it. CYRIUS_DCE=1 takes dead fns out between them.
 #   far <mode>      a global behind 1.9 GB of zero ones, and one in the middle: read, stored and by its address
+#   float <mode>    a float that is loaded goes straight into its register when an address comes next: the reader of what a
+#                   word does with x0 (`_a64fr_xuse`) knows the adrp, as it knew the movz. The load went through x0
 #   base            CYRIUS_KERNEL_BASE is a kernel's: a program is the same bytes with it
 #   refused         `object;` and `shared;` have no aarch64 image: no output, exit 1
 #
@@ -29,6 +31,7 @@
 # mutant: pages_cut src/backend/aarch64/fixup.cyr FIXUP_ADRP_ADD "var immhi = (page_diff >> 2) & 0x7FFFF;" => "var immhi = (page_diff >> 2) & 0xFFFF;" -> "far CYRIUS_DCE=0"
 # mutant: moved_addresses_left src/backend/aarch64/fixup.cyr _a64_data "        sc = 1;\n" => "" -> "edges CYRIUS_DCE=1"
 # mutant: moved_fns_left src/backend/common/dce_words.cyr _dce_word_compact "    _dcw_addrs(S);\n" => "" -> "edges CYRIUS_DCE=1"
+# mutant: adrp_unread src/backend/aarch64/emit.cyr _a64fr_xuse " || (w & 0x9F000000) == 0x90000000" => "" -> "float CYRIUS_DCE=0"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0
@@ -181,6 +184,20 @@ $(addrs "$T/p")
 EOR
     case " $facts " in *" far "*) ;; *) bad "far $m: no address is more than 1.7 GB from its adrp ($n addresses)"; continue ;; esac
     runs "far $m" "$T/p" "$n addresses"
+done
+
+# ── float ──
+cat > "$T/float.cyr" <<'EOT'
+var F: f64[4]; var P: f64[4] = {1.0, 2.0, 3.0, 4.0};
+fn k(p: *f64, n): i64 { var s: f64 = 0.0; var i = 0; while (i < n) { var x: f64 = p[i]; F[i] = x; s = s + x; i = i + 1; } return f64_to(s); }
+var r = k(&P, 4); if (r == 10 && load64(&F + 24) == load64(&P + 24)) { r = 0; } else { r = 1; } syscall(60, r);
+EOT
+for m in CYRIUS_DCE=0 CYRIUS_PIE=1; do
+    build "float $m" "$T/float.cyr" "$T/p" "$m" || continue
+    # ldr d16 to d31, [x0, x1, lsl #3], and the same load into x0
+    w=$(od -An -v -tx4 -w4 "$T/p" | awk '/^ fc6178[1-3][0-9a-f]$/ { d++ } /^ f86178[01][0-9a-f]$/ { x++ } END { print d + 0, x + 0 }')
+    [ "$w" = "1 0" ] || { bad "float $m: '$w' loads into the float register and through x0, want '1 0'"; continue; }
+    runs "float $m" "$T/p" "the element goes straight into its register"
 done
 
 # ── base, refused ──
