@@ -11909,7 +11909,9 @@ force.
 **A float.** An `async fn` declared `: f64` or `: f32` gives a Future too, and `await` of it is a float:
 `var d: f64 = await half(9);`, `1.0 + await half(9)`. A Future that is kept in an untyped `var` keeps that
 type for its `await` (`var fu = half(9);` then `await fu + 1.0` adds floats); kept in an `i64`, a field or
-a `vec`, its `await` is an untyped word, so bind it: `var d: f64 = await fu;`. ⚠ Through 6.8.6 the call
+a `vec`, its `await` is an untyped word, so bind it: `var d: f64 = await fu;`. Do not keep the Future of an
+`f32` in a variable declared `: f64`, nor the reverse: the store converts it as it would the float, the address
+is lost, and `await` crashes or gives 0.0; an untyped `var` or an `i64` keeps it. ⚠ Through 6.8.6 the call
 itself was wrong on x86_64 (Linux, Windows and Intel macOS): `await` gave 0.0, and a kept Future crashed.
 
 **Enabling it.** `async`/`await` are opt-in: set `CYRIUS_ASYNC=1` in the
