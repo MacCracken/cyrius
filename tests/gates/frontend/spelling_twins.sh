@@ -49,7 +49,7 @@
 # mutant: dereferenced_receiver_unread src/frontend/parse/decl/vector.cyr _tok_mch_whead "            if (t <= 0) { t = _gu_okc(_tok_ta_arg(S, a, ti, b + 1, 1)); }   # `(*gpf()).m(..)`, `(*o.p)`, `(*(&g))`\n" => "" -> "C3 (x86"
 # mutant: operand_is_a_name src/frontend/parse/pair_scan.cyr _tok_ta_arith "    return _tok_ta_opnd(S, a, i, b, e);" => "    return 0;" -> "C3+a (x86"
 # mutant: operand_chain_unread src/frontend/parse/pair_scan.cyr _tok_ta_opnd "        if (_acv_is == 1) { return _gu_okc(r); }\n" => "" -> "C3+a (x86"
-# mutant: operand_ends_at_a_parenthesis src/frontend/parse/decl/vector.cyr _acv_walk "    if (ptr >= 3) { return t == 6 || t == 7 || t == 113 || t == 116; }\n" => "" -> "C3+a2 (x86"
+# mutant: operand_ends_at_a_parenthesis src/frontend/parse/decl/vector.cyr _acv_walk "    if (ptr >= 3) { if (t == 6 || t == 7 || t == 113 || t == 116) { return 1; } }\n" => "" -> "C3+a2 (x86"
 # mutant: value_leaf_is_a_pointer src/frontend/parse/decl/vector.cyr _acv_bind "if (ptr == 3) { r = _acv_pleaf(S); }" => "if (ptr == 3) { r = 0; }" -> "C3+a (x86"
 # mutant: known_callee_unread src/frontend/parse/pair_scan.cyr _tok_ta_pcall "        if (_hl_icp == 1) { return t; }\n" => "" -> "C3+b (x86"
 # mutant: known_callee_of_two_stars_unread src/frontend/parse/pair_scan.cyr _tpl_call "        return _gu_okc(_ic_pp_deep(S, _fn_ret_ps(kf), d));\n" => "        return 0;\n" -> "C3+c2 (x86"
