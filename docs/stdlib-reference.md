@@ -1008,59 +1008,60 @@ The agnos `utsname` and `sysinfo` structs have layouts of their own: use the `UT
 
 ## Identity & Authentication
 
-Pure-cyrius parsers for `/etc/passwd`, `/etc/group`, `/etc/shadow` that bypass glibc NSS entirely — same architectural stance musl libc takes. Added in v5.5.26 (pwd/grp) and v5.5.27 (shadow/pam) as the landing for the NSS-dispatch work that the v5.5.23-25 arc proved was not tractable through glibc's dlopen surface. See `docs/development/issues/archived/dynlib-nss-bootstrap.md` for the full why.
+Readers of `/etc/passwd`, `/etc/group` and `/etc/shadow`, and a password check. They read the files themselves and never ask
+glibc's NSS, so they see local accounts only; `pam.cyr` checks a password against whatever the system is configured for.
+Each lookup has a form with `_r` that answers a `Result`.
 
-### pwd.cyr (v5.5.26)
+### pwd.cyr
 
-`/etc/passwd` reader. Caller protocol: 56 B `pwrec` (uid, gid, name ptr, passwd ptr, gecos ptr, dir ptr, shell ptr) + a `strbuf` scratch for the string fields.
+`/etc/passwd`. The caller passes a 56-byte `pwrec` for the record and a `strbuf` for its strings. Includes: alloc, string, syscalls,
+io, result.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `pwd_getpwuid` | `(uid, pwrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by uid (legacy int-return) |
-| `pwd_getpwnam` | `(name, pwrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by name (legacy) |
-| `pwd_getpwuid_r` | `(uid, pwrec, strbuf, strbufsz) → Result<0, PwdError>` | Result variant (v5.8.31) |
-| `pwd_getpwnam_r` | `(name, pwrec, strbuf, strbufsz) → Result<0, PwdError>` | Result variant (v5.8.31) |
+| `pwd_getpwuid` | `(uid, pwrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by uid |
+| `pwd_getpwnam` | `(name, pwrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by name |
+| `pwd_getpwuid_r` | `(uid, pwrec, strbuf, strbufsz) → Result<0, PwdError>` | The same as a `Result` |
+| `pwd_getpwnam_r` | `(name, pwrec, strbuf, strbufsz) → Result<0, PwdError>` | The same as a `Result` |
 | `pwd_invalidate_cache` | `() → 0` | Force re-read on next call |
 | `pwd_uid` / `pwd_gid` / `pwd_name` / `pwd_passwd` / `pwd_gecos` / `pwd_dir` / `pwd_shell` | `(pwrec) → value` | Accessors |
 
-Legacy returns: `1` = found, `0` = not found, `-1` = `/etc/passwd`
-unreadable, `-2` = strbuf too small.
+The answers: `1` = found, `0` = not found, `-1` = `/etc/passwd` unreadable, `-2` = strbuf too small.
 
 `/etc/passwd`, `/etc/group` and `/etc/shadow` are read whole on a module's first lookup and kept until its
 `*_invalidate_cache`. A file over 16 MiB is "unreadable" (`-1` from every lookup), never the first part of it
-(6.8.3: only the first 128 KiB was read, and an account or a membership past them did not exist).
+(6.8.3).
 
 Any number of threads may look something up at the same time, the program's first lookups included: one thread reads the
-file and the others wait for it (6.8.3: a first lookup made by two threads at once could answer wrongly). Do not call a
+file and the others wait for it (6.8.3). Do not call a
 module's `*_invalidate_cache` while another thread looks something up in it: the text that thread is reading becomes 0.
 
 A lookup copies the record it found into the caller's buffers and no other: on `0` and `-1` they are as they were, and
-`-2` is about the record asked for (6.8.3: `shadow_getspnam` for an unknown user left the last user's hash in `strbuf`,
-and a longer record before the one asked for was `-2`).
+`-2` is about the record asked for (6.8.3).
 
 A uid or gid is 0 .. 4294967295, or down to -2147483648 in the signed form (macOS's `nobody` is -2). A line with any
-other id is malformed and skipped (6.8.3: 18446744073709551616 was uid 0).
+other id is malformed and skipped (6.8.3).
 
 `enum PwdError { PwdNotFound; PwdLoadFailed; PwdBufTooSmall; PwdOther; }`.
 `_r` variants map `1`→`Ok(0)`, `0`→`Err(PwdNotFound)`,
 `-1`→`Err(PwdLoadFailed)`, `-2`→`Err(PwdBufTooSmall)`.
 
-### grp.cyr (v5.5.26)
+### grp.cyr
 
-`/etc/group` reader with `getgrouplist` semantics matching glibc (primary gid prepended, supplementary gids appended for every group that lists `user` as a member).
+`/etc/group`, with a 24-byte `grrec`. `grp_getgrouplist` answers as glibc's: the primary gid first, then the gid of every group
+that lists `user` as a member. Includes: alloc, string, syscalls, fnptr, io, mmap, result.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `grp_getgrgid` | `(gid, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by gid (legacy) |
-| `grp_getgrnam` | `(name, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by name (legacy) |
-| `grp_getgrouplist` | `(user, primary_gid, gid_buf, max) → count / -1 / -2` | All gids for user, in i64 slots (legacy) |
+| `grp_getgrgid` | `(gid, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by gid |
+| `grp_getgrnam` | `(name, grrec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by name |
+| `grp_getgrouplist` | `(user, primary_gid, gid_buf, max) → count / -1 / -2` | All gids for user, in i64 slots |
 | `grp_setgroups` | `(gids, n) → 0 / -1 / -12 / -22 / -38` | Set the calling thread's groups (macOS: the process's) to an i64 list, `grp_getgrouplist`'s (6.8.2). On Linux call it before the first thread starts |
-| `grp_getgrgid_r` / `grp_getgrnam_r` | `(...) → Result<0, GrpError>` | Result variants (v5.8.31) |
-| `grp_getgrouplist_r` | `(user, primary_gid, gid_buf, max) → Result<count, GrpError>` | Result variant (v5.8.31) |
+| `grp_getgrgid_r` / `grp_getgrnam_r` | as above `→ Result<0, GrpError>` | The same as a `Result` |
+| `grp_getgrouplist_r` | `(user, primary_gid, gid_buf, max) → Result<count, GrpError>` | The same as a `Result` |
 | `grp_invalidate_cache` | `() → 0` | Force re-read on next call |
 | `grp_gid` / `grp_name` / `grp_passwd` | `(grrec) → value` | Accessors |
 
-24 B `grrec`.
 `enum GrpError { GrpNotFound; GrpLoadFailed; GrpBufTooSmall; GrpOther; }`.
 A `gid_buf` too small is -2 from `grp_getgrouplist` and `Err(GrpBufTooSmall)` from
 `grp_getgrouplist_r`. Neither says how many slots the list takes: retry with a larger buffer.
@@ -1072,36 +1073,36 @@ negative count, a count over 65536, an id outside 0 .. 4294967295 or one the ker
 its user namespace does not map, and 4294967295 on Linux), and -38 where the target has no such call (Windows,
 agnos, cx).
 
-### shadow.cyr (v5.5.27)
+### shadow.cyr
 
-`/etc/shadow` reader. On a normal Linux system the file is mode `0600 root:root`; non-root callers get `rc=-1` (EACCES). For non-root authentication, use `lib/pam.cyr` below — same path `pam_unix.so` itself takes from unprivileged processes.
+`/etc/shadow`, which only root can read: any other program gets `-1`, and checks a password with [pam.cyr](#pamcyr) below. A 24-byte
+`sprec` holds name, hash and last change. Includes: alloc, string, syscalls, fnptr, io, result.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `shadow_getspnam` | `(name, sprec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by username (legacy) |
-| `shadow_getspnam_r` | `(name, sprec, strbuf, strbufsz) → Result<0, ShadowError>` | Result variant (v5.8.31) |
-| `shadow_invalidate_cache` | `() → 0` | Set every hash the module holds to 0 and read the file again on the next call. Call it once no more hashes are needed (6.8.3: the hashes stayed in memory) |
+| `shadow_getspnam` | `(name, sprec, strbuf, strbufsz) → 1/0/-1/-2` | Look up by username |
+| `shadow_getspnam_r` | `(name, sprec, strbuf, strbufsz) → Result<0, ShadowError>` | The same as a `Result` |
+| `shadow_invalidate_cache` | `() → 0` | Set every hash the module holds to 0 and read the file again on the next call. Call it once no more hashes are needed (6.8.3) |
 | `shadow_name` / `shadow_hash` / `shadow_last_change` | `(sprec) → value` | Accessors |
 
-24 B `sprec` (name, hash, last_change). `last_change` is a day from 0 to 2147483647, or -1 for an empty field and for
-one that is no such number (6.8.3: `-1` was day 0, which means "must change the password"). The hash is the full crypt(3)
+`last_change` is a day from 0 to 2147483647, or -1 for an empty field and for
+one that is no such number (6.8.3). The hash is the full crypt(3)
 encoding (`$6$salt$hash` / `$5$salt$hash` / `*` / `!`).
 `enum ShadowError { ShadowNotFound; ShadowLoadFailed; ShadowBufTooSmall; ShadowOther; }`.
-`ShadowLoadFailed` typically signals "no read access to /etc/shadow"
-(caller is non-root); use `pam_unix_authenticate` (below) for the
-non-root authentication path.
 
-### pam.cyr (v5.5.27)
+### pam.cyr
 
-Non-root password verification via the setuid-root `unix_chkpwd` helper that Linux-PAM ships for exactly this purpose. Forks the helper, pipes the password to its stdin, returns based on its exit code. Works against any NSS backend the system is configured for (`files`, LDAP, SSSD, …) — `unix_chkpwd` does a normal glibc lookup inside its setuid environment.
+A password check for a program that is not root, through `unix_chkpwd`, the setuid helper Linux-PAM ships for it: the password goes
+to its stdin, and its exit code is the answer. The helper asks the system's own lookup, so it works for every source the system is
+configured for (files, LDAP, SSSD, …) and every kind of hash. Linux only: elsewhere `pam_unix_available` is 0. Includes: syscalls, string, result.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `pam_unix_available` | `() → 0/1` | `1` if `/usr/sbin/unix_chkpwd` or `/usr/bin/unix_chkpwd` is present |
-| `pam_unix_authenticate` | `(user, password) → PAM_AUTH_*` | Verify `password` for `user` (legacy int-return) |
-| `pam_unix_authenticate_r` | `(user, password) → Result<0, PamError>` | Result variant (v5.8.31) |
+| `pam_unix_authenticate` | `(user, password) → PAM_AUTH_*` | Verify `password` for `user` |
+| `pam_unix_authenticate_r` | `(user, password) → Result<0, PamError>` | The same as a `Result` |
 
-Legacy return constants:
+The answers:
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
@@ -1112,34 +1113,24 @@ Legacy return constants:
 | `PAM_AUTH_FORK_FAILED` | `-4` | `sys_fork` errored |
 | `PAM_AUTH_EXEC_FAILED` | `-5` | Helper present but couldn't run |
 
-The helper runs as `unix_chkpwd <user> nonull` (6.8.0): an account with no password never authenticates —
-an empty field in `/etc/shadow` or `/etc/passwd`, or a stored hash of the empty string, is `PAM_AUTH_FAIL`
-for the empty password as for any other. There is no opt-in for passwordless accounts. Through 6.7.24 the
-mode was `nullok`, and all three took the empty password.
+An account with no password never authenticates — an empty field in `/etc/shadow` or `/etc/passwd`, or a stored hash of the
+empty string, is `PAM_AUTH_FAIL` for the empty password as for any other (6.8.0). There is no way to allow one.
 
-`PAM_MAX_PASSWORD` (`512`, 6.7.18): the longest password `pam_unix_authenticate` passes on —
-`unix_chkpwd` reads at most `PAM_MAX_RESP_SIZE` (512) bytes, so a longer one is `PAM_AUTH_FAIL`
-before anything runs. It tells the value only: the bound is the private const `_PAM_MAX_PASSWORD`,
-which also sizes the stack copy the password is written from, so writing the var changes nothing.
+`PAM_MAX_PASSWORD` (512) tells the longest password `pam_unix_authenticate` passes on, since `unix_chkpwd` reads no more; a
+longer one is `PAM_AUTH_FAIL` before anything runs (6.7.18). To write the variable changes nothing.
 
 `enum PamError { PamAuthFail; PamHelperMissing; PamPipeFailed; PamForkFailed; PamExecFailed; PamOther; }`.
-`pam_unix_authenticate_r` maps `PAM_AUTH_OK`→`Ok(0)` and every
-non-zero code to its corresponding variant. `pam_unix_available`
-stays bool-returning — no Err semantics needed.
+`pam_unix_authenticate_r` maps `PAM_AUTH_OK`→`Ok(0)` and every other code to its variant.
 
-An inline cyrius SHA-512-crypt implementation (for root consumers that want to skip the subprocess fork) was considered for v5.5.27 but deferred — Drepper's algorithm is ~120 LoC of error-prone interleaved hashing, and `unix_chkpwd` is ~1 ms and covers every crypt type the system supports automatically. Can land as a future patch if a zero-fork consumer needs it.
+### random.cyr
 
-### random.cyr (v5.7.35)
-
-Kernel-entropy source via `getrandom(2)`. Linux 3.17+, available on
-x86_64 (syscall 318), aarch64 and riscv64 (syscall 278 on both). agnosys-surfaced
-when its drm/luks/security work needed a libc-free entropy path.
+Random bytes from the kernel (`getrandom(2)`). Includes: syscalls.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `random_bytes` | `random_bytes(buf, len) → bytes_written` | Fill `buf` with `len` bytes; loops on short reads (getrandom returns short for >256-byte requests) |
+| `random_bytes` | `random_bytes(buf, len) → n/-errno` | Fill `buf` with `len` bytes, in as many reads as it takes |
 
-Plus the `GrndFlag` enum:
+The flags of a raw `sys_getrandom`:
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
@@ -1147,16 +1138,16 @@ Plus the `GrndFlag` enum:
 | `GRND_RANDOM` | `0x0002` | Use `/dev/random` pool (vs the default `/dev/urandom` semantics) |
 | `GRND_INSECURE` | `0x0004` | Allow uninitialized pool — only for non-cryptographic uses (Linux 5.6+) |
 
-### security.cyr (v5.7.35; whole since 6.8.3)
+### security.cyr (6.8.3)
 
 Landlock, Linux's sandbox a process puts itself in (5.13 and later, no root needed). The module holds the constants of
 `linux/landlock.h` as of Linux 7.4 and two fns; the three calls are `lib/syscalls.cyr`'s. The structs' layouts are in the
-module's header.
+module's header. Includes: syscalls.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `landlock_abi` | `landlock_abi() → i64` | 6.8.3 — the running kernel's Landlock ABI, 1 and up; 0 when it has none (an older Linux, one built or started without it, every other system) |
-| `landlock_fs_rights` | `landlock_fs_rights(abi) → mask` | 6.8.3 — every file right a kernel of that ABI knows: what a program that wants no file but those its rules allow puts in `handled_access_fs`. A kernel refuses a right it does not know (-22). 0 for an `abi` under 1 |
+| `landlock_abi` | `landlock_abi() → i64` | The running kernel's Landlock ABI, 1 and up; 0 when it has none (an older Linux, one built or started without it, every other system) |
+| `landlock_fs_rights` | `landlock_fs_rights(abi) → mask` | Every file right a kernel of that ABI knows: what a program that wants no file but those its rules allow puts in `handled_access_fs`. A kernel refuses a right it does not know (-22). 0 for an `abi` under 1 |
 
 The steps, in this order (each answers 0, or a negative errno, and each answer is worth reading):
 
@@ -1191,7 +1182,7 @@ ABI 8, covers those too).
 | `LANDLOCK_ACCESS_FS_IOCTL_DEV` | `1<<15` | ioctl on a device (ABI 5) |
 | `LANDLOCK_ACCESS_FS_RESOLVE_UNIX` | `1<<16` | Connect to a UNIX socket by its path (ABI 9) |
 
-| Other constants (6.8.3) | Values | Use |
+| Other constants | Values | Use |
 |------|-----|-----|
 | `LANDLOCK_ACCESS_NET_BIND_TCP`, `_CONNECT_TCP`, `_BIND_UDP`, `_CONNECT_SEND_UDP` | 1, 2, 4, 8 | `handled_access_net`, and a port rule's rights (TCP ABI 4, UDP ABI 10) |
 | `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET`, `LANDLOCK_SCOPE_SIGNAL` | 1, 2 | `scoped`: no such socket, no signal, outside the sandbox (ABI 6) |
@@ -1203,41 +1194,37 @@ ABI 8, covers those too).
 
 ## Concurrency
 
-OS threads, atomics, async runtime, and portable locks.
+OS threads, atomics, locks, a task runtime, and an allocator that frees.
 
 ### thread.cyr
 
-OS thread creation and synchronization: clone + futex on Linux, where each thread gets its own mmap'd stack and a TLS block installed at clone time. The other targets route to a peer with the same public surface — `thread_win` (Win32 threads), `thread_macos` (libSystem `pthread_create` on arm64 since v6.5.44, raw `bsdthread_*` on x86 since 6.6.19, joins and channels parked on `__ulock`) and `thread_agnos` (6.8.1: `thread_create`#117 and `futex`#119 on an agnos kernel that has them, 1.58.0 or later; on an older one bodies run inline. See the capabilities and the agnos note below).
+OS threads, a mutex (from [sync.cyr](#synccyr)) and a channel between threads. On Linux each thread has a stack and a thread-local block mapped for it; macOS uses its own thread library and Windows its own threads. agnos has threads from kernel 1.58.0 (6.8.1); on an older one, and on cx, there are none, as the two capabilities below say. Includes: syscalls, alloc, mmap, sync, freelist, atomic.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `thread_create` | `thread_create(fp, arg) → ptr` | Create and spawn a thread running `fn(arg)`; returns thread struct pointer or 0 on failure. A thread whose stack cannot get its guard page is refused too (6.8.3, Linux and x86 macOS; it ran without one, and an overrun wrote into whatever is mapped below): at `vm.max_map_count` the guard needs one mapping more than the stack |
-| `thread_create_detached` | `thread_create_detached(fp, arg) → 1/0` | v6.5.8 — spawn a thread nobody joins; the child releases its own stack + TLS on exit. **Returns a boolean, not a handle, deliberately** — a handle would invite `thread_join`, whose `munmap_stack` would double-unmap a range the child already released. Fixes the leak that degraded a thread-per-request server to `thread_create` returning 0 after ~65 K spawns (`vm.max_map_count`) |
-| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack. -1 for a null handle, and on Windows for one that cannot be waited on (closed already, or without the right): the thread may still run then, so free nothing it uses, and the handle is left open (6.8.3; it was closed and the answer was 0). On Linux the handle and the thread's TLS block live in that mapping too (6.7.19), so join frees them; on macOS the next `thread_create` uses them again (6.7.22). The handle is gone after it on every target |
-| `thread_is_done` | `thread_is_done(t) → 1/0/-1` | v6.5.8 — non-blocking "has it finished?" on a `thread_create` handle (-1 if null). Enables the reaper shape — poll while running, join once it returns 1. ⛔ **Valid only BEFORE `thread_join`**: join consumes the handle (on Windows it `CloseHandle`s it), so a post-join query inspects a closed handle and reports "not done". A detached thread has no handle by design |
+| `thread_create` | `thread_create(fp, arg) → ptr` | Create and spawn a thread running `fn(arg)`; returns thread struct pointer or 0 on failure. A thread whose stack cannot get its guard page is refused too (6.8.3, Linux and x86 macOS): the guard needs one mapping more than the stack, so at `vm.max_map_count` this comes first |
+| `thread_create_detached` | `thread_create_detached(fp, arg) → 1/0` | Spawn a thread nobody joins; it gives its own stack back when it ends. **It answers a boolean, not a handle**: there is nothing to join. For a server that starts a thread a request: a thread that is neither joined nor detached keeps its stack, and `thread_create` answers 0 once the process has no mappings left |
+| `thread_join` | `thread_join(t) → 0/-1` | Block until thread completes; frees its stack. -1 for a null handle, and on Windows for one that cannot be waited on (closed already, or without the right): the thread may still run then, so free nothing it uses (6.8.3). The handle is gone after a join that answered 0 |
+| `thread_is_done` | `thread_is_done(t) → 1/0/-1` | Non-blocking "has it finished?" on a `thread_create` handle (-1 if null): poll while it runs, join once this is 1. ⛔ **Valid only BEFORE `thread_join`**: the handle is gone after it. A detached thread has no handle |
 | `gettid` | `gettid() → i64` | Get current thread ID |
-| `mmap_stack` | `mmap_stack(size) → ptr/-errno` | Map a thread stack of `size` bytes with a guard page below it; the lowest usable address, or -errno with nothing left mapped. A guard page that cannot be set is such a failure (6.8.3) |
-| `munmap_stack` | `munmap_stack(addr, size) → 0/-errno` | Free thread stack via munmap |
-| `mutex_new` | `mutex_new() → ptr` | Create a mutex (lib/sync.cyr's 8-byte cell, 0 = unlocked) |
-| `mutex_lock` | `mutex_lock(m) → 0` | Acquire mutex; parks when contended (futex / `__ulock` / WaitOnAddress; acquire barrier) |
-| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 taken, 0 held (see sync.cyr below) |
-| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by an absolute `clock_now_ns` deadline: 1 taken, 0 the deadline passed first (see sync.cyr below) |
-| `mutex_unlock` | `mutex_unlock(m) → 0` | Release mutex; wakes one waiter (release barrier) |
-| `chan_new` | `chan_new(cap) → ptr` | Create a bounded MPMC channel with capacity cap; 0 when refused or `cap` is negative. One `freelist.cyr` block since 6.7.22 (the heap on cx): release it with `chan_free`; `alloc_reset()` and `alloc_pop()` do not |
-| `chan_send` | `chan_send(ch, val) → 0/-1` | Send value to channel (blocks if full where `CHAN_BLOCKING == 1`; on a serial peer it answers at once; returns -1 if closed) |
-| `chan_recv` | `chan_recv(ch) → val` | Receive from channel (blocks if empty where `CHAN_BLOCKING == 1`; on a serial peer it answers at once; returns 0 once closed and empty) |
+| `mmap_stack` | `mmap_stack(size) → ptr/-errno` | Map a thread stack of `size` bytes with a guard page below it; the lowest usable address, or -errno with nothing left mapped. Linux only |
+| `munmap_stack` | `munmap_stack(addr, size) → 0/-errno` | Give such a stack back. Linux only |
+| `mutex_new`, `mutex_lock`, `mutex_trylock`, `mutex_timedlock`, `mutex_unlock` | | See [sync.cyr](#synccyr) |
+| `chan_new` | `chan_new(cap) → ptr` | Create a bounded MPMC channel with capacity cap; 0 when refused or `cap` is negative. One `freelist.cyr` block (6.7.22; the heap on cx): release it with `chan_free`; `alloc_reset()` and `alloc_pop()` do not |
+| `chan_send` | `chan_send(ch, val) → 0/-1` | Send value to channel (waits while it is full where `CHAN_BLOCKING == 1`; elsewhere it answers at once); -1 if closed |
+| `chan_recv` | `chan_recv(ch) → val` | Receive from channel (waits while it is empty where `CHAN_BLOCKING == 1`; elsewhere it answers at once); 0 once closed and empty |
 | `chan_try_send` | `chan_try_send(ch, val) → 0/-1/-2` | Non-blocking send: 0 enqueued, -1 closed, -2 full (nothing enqueued — the caller drops, retries or sheds). Same contract on every target |
 | `chan_try_recv` | `chan_try_recv(ch) → val/0` | Non-blocking receive (returns 0 if empty or closed) |
 | `chan_close` | `chan_close(ch) → 0` | Close channel; wakes every blocked receiver (0) and sender (-1) |
-| `chan_free` | `chan_free(ch) → 0` | 6.7.22 — release a channel **no thread is using** (join its threads first); 0 for a null channel. Queued values are dropped, not freed. On cx it keeps the memory |
+| `chan_free` | `chan_free(ch) → 0` | Release a channel **no thread is using** (join its threads first); 0 for a null channel. Queued values are dropped, not freed. On cx it keeps the memory (6.7.22) |
 
-Two capabilities, exported by every thread peer, say what a target can do — ask them, never
-test a target name: `THREADS_CONCURRENT` (1 = `thread_create` starts a second thread; 0 = the
-body runs inline at create) and `CHAN_BLOCKING` (1 = `chan_recv` / `chan_send` block and any
-number of producer and consumer threads may share the ring; 0 = no second thread exists to end
-a wait). Both capabilities: Linux 1 · macOS 1 (arm64 and x86) · Windows 1 · cx 0 · agnos the
-kernel's own answer, read when the program starts: 1 from agnos 1.58.0, 0 before (6.8.1; 0 on every
-kernel until then). A pool of workers that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
+Two capabilities say what a target can do — ask them, never
+test a target name: `THREADS_CONCURRENT` (1 = `thread_create` starts a second thread; 0 = there are no threads: on an
+older agnos the body runs at once, inside `thread_create`, and on cx `thread_create` answers 0) and `CHAN_BLOCKING` (1 = `chan_recv` / `chan_send` wait and any
+number of producer and consumer threads may share the channel; 0 = no second thread exists to end
+a wait). Both are 1 on Linux, macOS and Windows and 0 on cx; on agnos they are the
+kernel's own answer, read when the program starts: 1 from agnos 1.58.0, 0 before (6.8.1).
+A pool of workers that loops on `chan_recv` needs `CHAN_BLOCKING == 1`.
 
 **agnos (6.8.1).** Processes and threads share 48 slots, the whole machine's, so `thread_create` answers
 0 far sooner than on Linux: a pool must run with the threads it got. A stack is `THREAD_STACK_SIZE` =
@@ -1245,52 +1232,36 @@ kernel until then). A pool of workers that loops on `chan_recv` needs `CHAN_BLOC
 has no guard page: an overrun is found when the thread's body returns, and ends the program with
 status 70. `sys_exit` ends the process from any thread; to end one thread, return from its body.
 
-⚠ **Fork from a threaded program with `fork_safe()`** (`freelist.cyr`, 6.7.19), not a bare
+⚠ **Fork from a threaded program with `fork_safe()`** ([freelist.cyr](#freelistcyr), 6.7.19), not a bare
 `sys_fork()`. fork copies only the calling thread: an allocator lock another thread holds at
 that moment stays held in the child, and the child's first allocation spins for ever. A child
-that only `execve`s without allocating is unaffected (`process.cyr`'s `run` / `spawn` build
-their argv on the stack). `async_timeout` and `fork_with_pre_exec`, whose child runs your code, fork with it since
-6.8.1.
+that only `execve`s without allocating is unaffected (`run` and `spawn` of [process.cyr](#processcyr) do that).
+`async_timeout` and `fork_with_pre_exec`, whose child runs your code, fork with it (6.8.1).
 
-⚠ `chan_*` here is the **in-process MPMC thread channel**. agnos's kernel
-channel syscalls (`#97 chan_op`, minted v6.5.8) are deliberately named
-`sys_chan_*` — reusing `chan_send`/`chan_recv`/`chan_close` would have let
-last-definition-wins silently replace the MPMC channel on agnos only.
+⚠ `chan_*` is the channel between the **threads of one process**. agnos's kernel channels between processes are `sys_chan_*`.
 
-### thread_local.cyr (v6.0.61)
+### thread_local.cyr
 
-Per-thread slot storage (TLS): **128 slots × 8 bytes** per thread. The public `TLOCAL_MAX_SLOTS` reports
-the count; the storage is sized by a `const`, so writing the var changes nothing (6.7.9). On Linux the
-block hangs off the CPU thread-pointer register (`%fs` on x86_64, `TPIDR_EL0` on aarch64, `tp` on
-riscv64) and each worker gets a fresh one at clone time; Windows uses the Win32 TLS API (one TlsAlloc index, a block
-per thread); macOS owns its thread-pointer register, so each real thread's block is found through
-a `TPIDRRO_EL0`-keyed registry on arm64 (v6.5.44) and the gs base on x86 (6.6.19); agnos keeps
-the first thread's slots in one array and gives every later thread a block through `%fs` (6.8.1; before agnos
-1.58.0 threads run one after another and all use the array); cx, single-threaded, keeps one array.
-Includes: syscalls, alloc, atomic, mmap.
-The Linux block `thread_local_init` installs and the Windows blocks are private mappings, never the
-bump heap, so a slot keeps its value across `alloc_reset()` (6.7.19; until then a reset handed the
-block to the program's next allocation).
-No thread is ever handed another thread's slots (6.7.18). On arm64 macOS the registry grows by
-64-entry chunks, so any number of threads may be live: `thread_create` returns 0 when a chunk, the
-thread's control block or its slot block cannot be allocated, or `pthread_create` fails. A slot access from a thread no `thread_create` started is refused with a
-named line and exit 70. Until 6.7.18, a thread past the 64th live one used the main thread's
-slots.
+Per-thread slots: **128 slots × 8 bytes** per thread. `TLOCAL_MAX_SLOTS` tells the count; to write it changes nothing. No thread
+ever sees another thread's slots, any number of threads may be live, and a slot keeps its value across `alloc_reset()` (6.7.19).
+`thread_create` answers 0 when a thread's slots cannot be had. A slot access from a thread that no `thread_create` started is
+refused on arm64 macOS with a named line and exit 70. Before agnos 1.58.0 all threads, which run one after another there, share
+the first thread's slots. Includes: syscalls, alloc, atomic, mmap, freelist.
 
 Slots 0–15 are reserved for applications that pick a fixed slot; a library takes its slot from
 `thread_local_alloc()` (16 and up) so two libraries never write the same one.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `thread_local_init` | `thread_local_init() → 1/0` | Install the main thread's block (workers get theirs at creation); call on the main thread before spawning; returns 1 on success, 0 when the block cannot be had (on Windows too since 6.7.19; it answered 1 there) |
-| `thread_local_alloc` | `thread_local_alloc() → slot/-1` | Hand out the next free library slot (monotonic, ≥ 16), or -1 once the 128 are used: test for it, -1 is no slot (6.8.3). Call once, from any thread, and keep the index in your own global (v6.4.65). A claim is a CAS, so claims made at once on several threads get distinct slots (6.7.19; until then two could be handed the same slot) |
-| `thread_local_get` | `thread_local_get(slot) → i64` | Read value from slot (0 on fresh slots). A slot outside 0–127, the -1 of an exhausted `thread_local_alloc` among them, ends the program with a named line and exit 70, on every target (6.8.3; it was read, or written, wherever it landed) |
+| `thread_local_init` | `thread_local_init() → 1/0` | Install the main thread's block (workers get theirs at creation); call on the main thread before spawning; returns 1 on success, 0 when the block cannot be had |
+| `thread_local_alloc` | `thread_local_alloc() → slot/-1` | Hand out the next free library slot (monotonic, ≥ 16), or -1 once the 128 are used: test for it, -1 is no slot (6.8.3). Call once, from any thread, and keep the index in your own global. Claims made at once on several threads get distinct slots (6.7.19) |
+| `thread_local_get` | `thread_local_get(slot) → i64` | Read value from slot (0 on fresh slots). A slot outside 0–127, the -1 of an exhausted `thread_local_alloc` among them, ends the program with a named line and exit 70, on every target (6.8.3) |
 | `thread_local_set` | `thread_local_set(slot, val) → 0` | Write value to slot; a slot outside 0–127 as for `thread_local_get` |
 | `thread_local_use_foreign_tls` | `thread_local_use_foreign_tls() → 0` | For cyrius code hosted inside a glibc process (a C launcher): leave the thread-pointer register to glibc and keep the slots in one array, owned by the thread that calls this first. Call it on that thread, before any other `thread_local_*`. Any other thread's slot access is refused with a named line and exit 70; a fork child's first thread takes the array over (6.7.18). Each access costs one `gettid` in this mode |
 
 ### atomic.cyr
 
-Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-modify-write and memory-ordering operations. Uses `lock cmpxchg`/`lock xadd`/`mfence` on x86_64; LL-SC loops, `ldar` / `stlr` and `dmb ish` on aarch64; an `lr.d` / `sc.d` loop, `amoadd.d` and fences on riscv64 (6.8.1); plain load/compare/store on cx, whose VM is single-threaded (v6.6.8 — before that `atomic_cas` / `atomic_fetch_add` had empty bodies on cx and every CAS reported failure).
+Atomic operations on an 8-byte word, and memory order. x86_64 uses `lock cmpxchg` / `lock xadd` / `mfence`; aarch64 load-exclusive / store-exclusive loops, `ldar` / `stlr` and `dmb ish`; riscv64 `lr.d` / `sc.d`, `amoadd.d` and fences (6.8.1); cx, which has one thread, plain loads and stores. Includes nothing.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1302,90 +1273,81 @@ Atomic memory primitives for concurrent code. Provides race-safe 8-byte load-mod
 | `atomic_fetch_add` | `atomic_fetch_add(ptr, delta) → old` | Atomic increment; returns old value (pre-add). Acquire-release on aarch64 and riscv64 (`amoadd.d.aqrl`), a full barrier on x86 (`lock xadd`) |
 | `atomic_fence` | `atomic_fence() → 0` | Full memory barrier (`mfence` on x86; `dmb ish` on aarch64; `fence rw, rw` on riscv64) |
 
-### sync.cyr (v6.1.16)
+### sync.cyr
 
-Portable process-internal mutex with acquire/release memory ordering. Linux
-x86_64, aarch64 and riscv64 use a **three-state** futex lock (v6.5.9 — Drepper "Futexes Are
-Tricky", Mutex Take 3: `0` free / `1` held-no-waiters / `2` held-waiters-may-be-parked);
-macOS runs the same three-state lock parked on Darwin's `__ulock` (`lib/sync_macos.cyr`, v6.5.44 —
-a busy-wait spinlock before that); Windows runs it parked on kernelbase's `WaitOnAddress`
-(`lib/sync_windows.cyr`, 6.7.21 — an SRWLOCK before, which could not wait with a deadline); agnos
-runs it on `futex#119` from agnos 1.58.0 (6.8.1). An older agnos, whose threads run one after another, and cx,
-single-threaded, never wait: the cell records the hold. Includes: atomic, alloc, syscalls,
-chrono (`mutex_timedlock`'s clock) and the per-OS `sync_*` peer.
+A mutex between the threads of one process, with acquire / release memory order. It is an 8-byte cell: `0` free, `1` held, `2` held
+and a thread may be waiting. A thread that has to wait sleeps in the kernel: a futex on Linux and on agnos from 1.58.0 (6.8.1),
+`__ulock` on macOS, `WaitOnAddress` on Windows. An older agnos, whose threads run one after another, and cx, which has one, never wait:
+the cell records the hold. Not recursive: a thread that locks a mutex it holds waits for ever. Includes: atomic, alloc, syscalls, chrono.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `mutex_new` | `mutex_new() → ptr` | Create mutex (8-byte cell = `MUTEX_SIZE`, 0=unlocked) |
 | `mutex_lock` | `mutex_lock(m) → 0` | Acquire (blocking; acquire barrier). Uncontended = one CAS, no syscall |
-| `mutex_trylock` | `mutex_trylock(m) → 1/0` | 6.7.21 — acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held. One CAS, never a syscall. cx, and an agnos kernel before 1.58.0: 0 for a held cell — held by the caller's own thread, or on agnos by the thread whose inline `thread_create` is running the caller |
-| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | 6.7.21 — acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first. A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. A waiter that gives up may leave the cell at 2, costing the next unlock one spurious wake. cx, and an agnos kernel before 1.58.0: trylock's answer at once — the holder (the caller's own thread, or on agnos the thread whose inline `thread_create` is running the caller) cannot release before the caller returns |
+| `mutex_trylock` | `mutex_trylock(m) → 1/0` | Acquire without waiting: 1 when it took the lock (acquire barrier), 0 when the lock is held (6.7.21). One CAS, never a syscall.  |
+| `mutex_timedlock` | `mutex_timedlock(m, deadline_ns) → 1/0` | Acquire by `deadline_ns`, an ABSOLUTE time on `clock_now_ns` (`clock_now_ns() + 50000000` = 50 ms): 1 when taken, 0 when the deadline passed first (6.7.21). A deadline already past is a trylock (INT64_MIN included); a free lock is taken whatever the deadline. On cx and an agnos kernel before 1.58.0 the answer is `mutex_trylock`'s, at once: no other thread could release it meanwhile |
 | `mutex_unlock` | `mutex_unlock(m) → 0` | Release (release barrier). Syscalls **only** when the cell says a waiter may be parked |
 
-The third state is what removes the syscall from the uncontended release path:
-an uncontended lock/unlock pair went **392 ns → 48 ns** (against ~7 ns for a bare
-`atomic_cas`), and that tax compounded through every lock-guarded structure in
-the stdlib. On x86_64 the `lock cmpxchg` is the barrier and no `mfence` stands beside
-it (Windows since 6.7.21, Linux and macOS since 6.8.0): **44 ns → 8 ns** on a Ryzen 7
-5800H. Every other architecture (aarch64, riscv64) keeps its explicit fences.
+A lock that is free is taken and given back without a system call: about 10 ns for the pair on a current x86_64 CPU.
 
 ### async.cyr
 
-Cooperative async runtime with epoll event loop. Tasks are function pointers scheduled to run to completion or yield; supports timers (via timerfd) and I/O readiness (via epoll). Includes cancellation tokens (v5.11.15) for cooperative cancellation via atomic load/store.
+Many waits on one thread: a runtime runs *tasks*, function pointers that run until they return or park, and wakes them when their fd is ready or their time has come. It waits with epoll on Linux, kqueue on macOS and a completion port on Windows; on agnos tasks run one after another and a read waits. Includes: syscalls, alloc, string, fnptr, slice, process, freelist, chrono, atomic.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `async_new` / `async_new_in` | `() → rt/0` / `(a) → rt/0` | Create a runtime: its epoll set (macOS a kqueue, Windows a completion port), with its memory and its tasks' from the bump allocator, or from the Allocator `a`. 0 when the memory is refused, or since 6.8.3 when the process has no fd left for the set (it answered a runtime that could not wait: a failed program read as exit 0 on it). Test it before `async_spawn` |
+| `async_new` / `async_new_in` | `() → rt/0` / `(a) → rt/0` | Create a runtime, its memory and its tasks' from the bump allocator, or from the Allocator `a`. 0 when the memory is refused, or the process has no fd left (6.8.3): test it before `async_spawn` |
 | `async_spawn` | `async_spawn(rt, fp, arg) → task` | Schedule task on runtime (function pointer + argument) |
-| `async_run` | `async_run(rt) → 0` | Run all spawned tasks to completion; blocks until done |
-| `async_wait_fd` / `async_wait_writable` / `async_wait_rw` | `(rt, fd) → 0/-1` | From inside a running task: park it until `fd` is readable / writable / either (epoll on Linux, kqueue on macOS, AFD poll on Windows — sockets only there; agnos: a no-op park, its reads block). The task must be poll-structured: it returns after the call and is re-run from the top when woken. 0 when parked; -1 outside a task, or for an fd the reactor refuses (nothing parked: use blocking I/O). On Windows these answered 0 WITHOUT parking until 6.7.21 (6.7.21's a9: the task finished at its first return) |
-| `async_wait_fd_ms` / `async_wait_writable_ms` / `async_wait_rw_ms` | `(rt, fd, ms) → 0/-1` | 6.7.21 — the same park with a deadline: woken when `fd` is ready or `ms` milliseconds pass (relative, on the monotonic clock), whichever is first; `ms` < 0 is no deadline. At the deadline the fd is taken out of the reactor's set (Windows: its poll cancelled) unless another task still waits on it. No task is spawned and nothing is allocated per park (Windows: one poll record per socket parked on at once, from the runtime's allocator, reused), so a connection's idle timer is the park made again with the time left. Linux, where the clock cannot be read (`clock_now_ns()` is 0): the reactor's own waits are the time, so a park also ends beside a shorter one that is made again and again (6.8.4; it never did), but a wait that some fd ended counts for nothing: on a busy runtime the park lasts longer, and beside an fd or an `async_interval` that wakes the runtime more often than the park is long it does not end. agnos: the no-op park |
-| `async_timed_out` | `async_timed_out(rt) → 1/0` | 6.7.21 — 1 when the current task's last park ended at its deadline, 0 when its fd was ready (or it parked with none); 0 outside a task and on agnos |
-| `async_connect` | `async_connect(rt, addr, port) → task` | A TCP connect that lets the other tasks run: `addr` the 4 IPv4 bytes in network order as an int, `port` in host order. `task_join` gives the connected socket (Linux: non-blocking), or -1 with the socket closed: a peer that refuses, and since 6.8.3 also an address the kernel refuses at once (255.255.255.255 answered a socket, as if connected) and a socket the reactor cannot watch. 0 when no task could be allocated; macOS and agnos answer 0, no task |
-| `async_accept` | `async_accept(rt, listen_fd) → task` | Accept one connection on the listening `listen_fd`. `task_join` gives its fd, or a negative error; since 6.8.3 -1 for an fd the reactor cannot watch (a closed one answered 0, which is an fd). Several tasks may wait on one listener: a connection is one task's, and the others wait on (until 6.8.3 the second one's accept held every task until the next client came). When several processes share the listener, set it non-blocking. macOS and agnos answer 0, no task; Windows: a listener associated with the runtime's port |
-| `async_recv` / `async_send` | `(rt, fd, buf, len) → task` | One read into `buf` / one write from it, of at most `len` bytes, when `fd` is ready. `task_join` gives the count (`async_recv`: 0 at the end), or a negative error. Linux: an fd epoll cannot watch is read or written at once since 6.8.3, so a regular file gives its bytes and a closed fd -EBADF (both answered 0, "end of file"); and of several `async_recv` on one fd each waits until there is something for it to read, as of several `async_send` until there is room. ⚠ Set the socket non-blocking before `async_send`: on a blocking one the write returns only when the socket has taken all of it, so a peer that does not read holds every task and `async_with_timeout`'s deadline; a non-blocking one answers the bytes it took. macOS and agnos: a plain read or write when the task runs |
-| `async_resolve` | `async_resolve(rt, ns_addr, ns_port, host) → task` | Resolve `host` by one DNS A query to the nameserver `ns_addr`:`ns_port` (the 4 IPv4 bytes in network order as an int, as `async_connect` takes; the port in host order). `task_join` gives the address in the same form, or -1: a name DNS cannot carry, no random id to be had, no A record in the reply, a closed port, no reply. Since 6.8.2 the query's id is random, only the reply to this query is taken (its id and its question; seven other datagrams a send are passed over, the eighth ends that send), and a lookup ends by itself: two sends, each waited on for 2 s. `async_with_timeout` bounds it more tightly. 0 when no task could be allocated. Windows asks the system's resolver and ignores the nameserver; macOS and agnos answer 0, no task |
-| `async_with_timeout` | `async_with_timeout(rt, task, ms) → 1/0/-1` | Run the loop until `task` is done or `ms` milliseconds have passed. 1: it is done, `task_join` has its result. 0: the time passed first; the task is ended, and a program it waited for is killed and reaped. -1: the deadline could not be armed (no memory, no fd left, a reactor that cannot watch the timer): nothing was run, and `task` is as it was, to be joined or tried again. Linux: until 6.8.3 a timer the reactor refused read as the time having passed. `ms <= 0` is a time that has passed. agnos: no deadline at all, it waits for the task and answers 1 |
+| `async_run` | `async_run(rt) → 0` | Run all spawned tasks to completion, then close the runtime: it cannot be used again. A runtime driven by `task_join` alone stays open |
+| `async_wait_fd` / `async_wait_writable` / `async_wait_rw` | `(rt, fd) → 0/-1` | From inside a running task: park it until `fd` is readable / writable / either (sockets only on Windows; on agnos it does not park, and the read waits). The task must be poll-structured: it returns after the call and is re-run from the top when woken. 0 when parked; -1 outside a task, or for an fd the reactor refuses (nothing parked: use blocking I/O) |
+| `async_wait_fd_ms` / `async_wait_writable_ms` / `async_wait_rw_ms` | `(rt, fd, ms) → 0/-1` | The same park with a deadline: woken when `fd` is ready or `ms` milliseconds pass, whichever is first; `ms` < 0 is no deadline (6.7.21). It starts no task and allocates nothing, so a connection's idle timer is the park made again with the time left. On agnos it does not park. Where Linux's clock cannot be read (`clock_now_ns()` is 0) a park on a busy runtime lasts longer, or does not end (6.8.4) |
+| `async_timed_out` | `async_timed_out(rt) → 1/0` | 1 when the current task's last park ended at its deadline, 0 when its fd was ready (or it parked with none); 0 outside a task and on agnos (6.7.21) |
+| `async_connect` | `async_connect(rt, addr, port) → task` | A TCP connect that lets the other tasks run: `addr` the 4 IPv4 bytes in network order as an int, `port` in host order. `task_join` gives the connected socket (Linux: non-blocking), or -1 with the socket closed: a peer that refuses, an address the kernel refuses at once, a socket that cannot be watched (6.8.3). 0 when no task could be allocated; macOS and agnos answer 0, no task |
+| `async_accept` | `async_accept(rt, listen_fd) → task` | Accept one connection on the listening `listen_fd`. `task_join` gives its fd, or a negative error, -1 for an fd that cannot be watched (6.8.3). Several tasks may wait on one listener: a connection is one task's, and the others wait on (6.8.3). When several processes share the listener, set it non-blocking. macOS and agnos answer 0, no task; Windows: a listener associated with the runtime's port |
+| `async_recv` / `async_send` | `(rt, fd, buf, len) → task` | One read into `buf` / one write from it, of at most `len` bytes, when `fd` is ready. `task_join` gives the count (`async_recv`: 0 at the end), or a negative error. On Linux an fd that epoll cannot watch is read or written at once, so a regular file gives its bytes and a closed fd -EBADF, and several `async_recv` on one fd each wait until there is something for them (6.8.3). ⚠ Set the socket non-blocking before `async_send`: on a blocking one the write returns only when the socket has taken all of it, so a peer that does not read holds every task, and `async_with_timeout`'s deadline too; a non-blocking one answers the bytes it took. macOS and agnos: a plain read or write when the task runs |
+| `async_resolve` | `async_resolve(rt, ns_addr, ns_port, host) → task` | Resolve `host` by one DNS A query to the nameserver `ns_addr`:`ns_port` (the 4 IPv4 bytes in network order as an int, as `async_connect` takes; the port in host order). `task_join` gives the address in the same form, or -1: a name DNS cannot carry, no random id to be had, no A record in the reply, a closed port, no reply. The query's id is random, only the reply to this query is taken, and a lookup ends by itself: two sends, each waited on for 2 s (6.8.2). `async_with_timeout` bounds it more tightly. 0 when no task could be allocated. Windows asks the system's resolver and ignores the nameserver; macOS and agnos answer 0, no task |
+| `async_with_timeout` | `async_with_timeout(rt, handle, ms) → 1/0/-1` | Run the loop until the task `handle` is done or `ms` milliseconds have passed. 1: it is done, `task_join` has its result. 0: the time passed first; the task is ended, and a program it waited for is killed and reaped. -1: the deadline could not be armed (no memory, no fd left, a timer that cannot be watched): nothing was run, and the task is as it was, to be joined or tried again. `ms <= 0` is a time that has passed: what can run at once still runs, nothing is waited for. agnos: no deadline at all, it waits for the task and answers 1 |
 | `async_interval` | `async_interval(rt, fp, arg, ms, tok) → task/0` | Call `fp(arg)` every `ms` milliseconds until the cell `tok` is not 0 (`cancel_token_signal`; `tok` 0: for ever). The task's result is 0 when it was cancelled, -1 when its timer could not be watched. 0, no task, for `ms <= 0` or a timer that cannot be made, and always on agnos |
-| `async_spawn_process` | `async_spawn_process(rt, path, argv, envp) → task` | Start `path` (both arrays end with a 0) and let the other tasks run until it ends. `task_join` gives its exit code (127: the exec failed), or -1: it could not be started, or a signal ended it. Linux: when no pidfd can be made or watched, the program's end is looked for every 10 ms and the answer is still its exit code (6.8.3; it was -1 or 0). agnos: the other tasks wait until it has ended |
+| `async_spawn_process` | `async_spawn_process(rt, path, argv, envp) → task` | Start `path` (both arrays end with a 0) and let the other tasks run until it ends. `task_join` gives its exit code (127: the exec failed), or -1: it could not be started, or a signal ended it. Linux: when no pidfd can be made or watched, the program's end is looked for every 10 ms (6.8.3). agnos: the other tasks wait until it has ended |
 | `async_run_process` | `async_run_process(rt, path, argv, envp, ms) → code/-1/-2` | `async_spawn_process` and its join, for at most `ms` milliseconds (`<= 0`: no limit). -2: the time passed, and the program and what it started are ended. -1: not started, or no deadline could be armed |
-| `async_sleep_ms` | `async_sleep_ms(ms) → 0/-1` | Sleep for ms milliseconds (Linux: a timerfd; elsewhere the platform sleep). `ms <= 0` returns at once; above INT_MAX it is clamped on Windows / agnos, never truncated (6.6.20) |
-| `task_join` | `task_join(rt, task) → result` | Run the loop until `task` is done and answer what its function returned; at once when it is done already. 0 for a 0 handle |
-| `async_join_all` | `async_join_all(rt, tasks, n, results) → n` | `task_join` for each of `tasks[0..n)` (i64s), the results in their places in `results`; a 0 handle's is 0 |
-| `async_select` | `async_select(rt, tasks, n) → index/-1` | Run the loop until one of `tasks[0..n)` is done, and answer the index of the first that is. The loop runs every task that is ready, so others may have run, or be done, too; none is cancelled. A task that is done already answers at once. -1 when nothing is left to run and none is done; a 0 handle is passed over |
-| `async_spawn_future` | `async_spawn_future(rt, fut) → task` | Schedule a Future (what calling an `async fn` answers): its value is the task's result |
+| `async_sleep_ms` | `async_sleep_ms(ms) → 0/-1` | Sleep for ms milliseconds. It holds the whole thread: a task that is to let others run parks with `async_wait_fd_ms`. `ms <= 0` returns at once |
+| `task_join` | `task_join(rt, handle) → result` | Run the loop until the task is done and answer what its function returned; at once when it is done already. 0 for a 0 handle |
+| `async_join_all` | `async_join_all(rt, handles, n, results) → n` | `task_join` for each of `handles[0..n)` (i64s), the results in their places in `results`; a 0 handle's is 0 |
+| `async_select` | `async_select(rt, handles, n) → index/-1` | Run the loop until one of `handles[0..n)` is done, and answer the index of the first that is. The loop runs every task that is ready, so others may have run, or be done, too; none is cancelled. A task that is done already answers at once. -1 when nothing is left to run and none is done; a 0 handle is passed over |
+| `async_spawn_future` | `async_spawn_future(rt, fut) → task` | Schedule a Future (what calling an `async fn` answers; an `async fn` needs `CYRIUS_ASYNC=1`, as the guide tells): its value is the task's result |
 | `future_force` | `future_force(fut) → value` | Run a Future's body and answer its value; what `await` does. An `async fn`'s body runs once, and a later force answers the value it kept; a coroutine goes one step a force (`future_pending`). 0 for a 0 Future |
-| `future_pending` | `future_pending(fut) → 1/0` | 1 for a coroutine (an `async fn` that awaits in its body) that has not finished |
+| `future_pending` | `future_pending(fut) → 1/0` | 1 for a coroutine (an `async fn` that awaits in its body) that has not finished (6.6.10) |
 | `async_rwlock_new` | `async_rwlock_new() → lk/0` | A reader / writer lock for the tasks of one runtime (not for threads: `sync.cyr`) |
 | `async_try_read_lock` / `async_try_write_lock` | `(lk) → 1/0` | Take it shared (refused while a writer holds it) / alone (refused while anyone does); 0 when refused, never a wait |
 | `async_read_unlock` / `async_write_unlock` | `(lk) → 0` | Give it back; on a free lock it does nothing |
 | `async_read` | `async_read(fd, buf, len) → n/-errno` | One read that does not wait: `-EAGAIN` when nothing is there (Linux: O_NONBLOCK for this read, the fd's flags put back). macOS, Windows and agnos: a plain read, which waits on a blocking fd |
-| `async_await_readable_ms` | `async_await_readable_ms(fd, ms) → 1/0` | v6.5.6 — wait at most `ms` (< 0: no limit) for fd to be readable (data, a hang-up, or a pending connection on a listener); 1 = readable (a regular file is always readable), 0 = timeout / EINTR / not open (at once, never a hang); an `ms` above INT_MAX is clamped to it. One `fd_wait_ready` on every host target: poll(2) on Linux (since 6.6.20 — the epoll body it replaced read a regular file as a timeout and hung for ever on a closed fd), BSD poll on macOS and WSAPoll on Windows (sockets only; another HANDLE answers 0 at once) since 6.6.19; on agnos one `epoll_wait`#21 that takes nothing, for a socket, a channel end, a signalfd, a timerfd or (agnos 1.58.0) a pipe end (6.7.22, agnos 1.57.18 — an older kernel has the socket adapter's readiness probe, which pre-accepts / peeks one byte into a stash the next accept / read delivers first), and an fd it cannot watch (a file, an older kernel's pipe) answers 1 at once (its read blocks) |
-| `async_await_readable` | `async_await_readable(fd) → 0` | Block without limit until fd is readable: `async_await_readable_ms(fd, -1)`. On macOS, Windows and agnos a no-op that returned at once until 6.6.19 |
-| `async_timeout` | `async_timeout(fp, arg, ms) → result/-1` | Run `fp(arg)` in a forked child and answer its result; -1 when `ms` milliseconds passed first or it gave none. At the limit the body and all it started are ended: a TERM, and a KILL for what is left up to 5 s later, so the -1 can come that long after the limit (agnos: a KILL at once). macOS does so since 6.8.5; the body's process alone was ended there. ⚠ On macOS the body runs in a session of its own: it has no controlling terminal, so a Ctrl-C does not reach it and it cannot open `/dev/tty`, and what starts a session itself (a nested `async_timeout`, a command under a time limit) is not reached. A body that has ended may leave a child that still holds its descriptors: -1 comes at the limit, and the child is ended then on macOS; on Linux it runs on. A body that closes its descriptors and runs on is held to the limit on macOS; Linux ends it at once. `ms` < 0: no limit; 0: one look. A signal, or a stop and continue of the process, does not end the wait, and a limit past 32 bits is kept whole (6.8.3: the first read as the time having passed, 2^32 + 5 as 5). The child may allocate with other threads running (6.8.1). Windows has no fork: -1, `fp` is not run |
+| `async_relay_once` | `async_relay_once(rt, rfd, wfd, buf, len) → n/0/-errno` | One read from `rfd` and its write to `wfd`: the count relayed, 0 at the end, or a negative errno. Every byte the count tells was taken from the source, and none that was read is lost. Into a full non-blocking `wfd` a regular file is moved back by what was not written, and the answer is what `wfd` took, or `-EAGAIN` when that is nothing: wait with `fd_wait_ready` and relay again; from a pipe or a socket it waits for `wfd` and writes all it read (6.7.21). It holds the whole thread meanwhile. After an error in the middle of a write only the errno is known. At most 1 GiB a call, on Windows 16 MiB |
+| `async_await_readable_ms` | `async_await_readable_ms(fd, ms) → 1/0` | Wait at most `ms` milliseconds (< 0: no limit) for fd to be readable, which data, a hang-up, a pending connection on a listener and any regular file make it; 1 = readable, 0 = the time passed, a signal came, or the fd is not open. It is `fd_wait_ready` ([syscalls.cyr](#syscallscyr)) with those two answers. On agnos an fd that cannot be watched is 1 at once, and its read waits |
+| `async_await_readable` | `async_await_readable(fd) → 0` | The same without a limit |
+| `async_timeout` | `async_timeout(fp, arg, ms) → result/-1` | Run `fp(arg)` in a forked child and answer its result; -1 when `ms` milliseconds passed first or it gave none. At the limit the body and all it started are ended: a TERM, and a KILL for what is left up to 5 s later, so the -1 can come that long after the limit (agnos: a KILL at once). (6.8.5 on macOS.) ⚠ On macOS the body runs in a session of its own: it has no controlling terminal, so a Ctrl-C does not reach it and it cannot open `/dev/tty`, and what starts a session itself (a nested `async_timeout`, a command under a time limit) is not reached. A body that has ended may leave a child that still holds its descriptors: -1 comes at the limit, and the child is ended then on macOS; on Linux it runs on. A body that closes its descriptors and runs on is held to the limit on macOS; Linux ends it at once. `ms` < 0: no limit; 0: one look. A signal, or a stop and continue of the process, does not end the wait, and a limit past 32 bits is kept whole (6.8.3). The child may allocate with other threads running (6.8.1). Windows has no fork: -1, `fp` is not run |
 | `cancel_token_new` | `cancel_token_new() → tok` | Create cancellation token (0 = live) |
-| `cancel_token_signal` | `cancel_token_signal(tok) → 0/-1` | Signal cancellation (atomic_store) |
-| `cancel_token_check` | `cancel_token_check(tok) → 1/0` | Check if cancelled (atomic_load; 1 = cancelled) |
+| `cancel_token_signal` | `cancel_token_signal(tok) → 0/-1` | Signal cancellation; -1 for a 0 token |
+| `cancel_token_check` | `cancel_token_check(tok) → 1/0` | Check if cancelled (1 = cancelled) |
 
-### freelist.cyr (v6.0.75)
+### freelist.cyr
 
-Segregated free-list allocator with individual free (v6.0.52: explicit mmap.cyr include). Allocations rounded to size classes (16, 32, 64, 128, 256, 512, 1024, 2048, 4096 bytes); each class has a singly-linked free list. A large allocation (>4096) is a mapping of its own; since 6.7.22 a freed one of up to 256 KB is kept, at most 2 MB of mappings in all, and the next allocation of its size takes it instead of mapping (kept blocks of other sizes are unmapped to make room, the longest first). 16-byte header per block (next_free, size_class); returned pointer skips header.
+An allocator that frees one block at a time. A request is rounded up to a class (16, 32, 64, 128, 256, 512, 1024, 2048, 4096 bytes), and a freed block goes to its class's list. A larger one is a mapping of its own; a freed one of up to 256 KB is kept for the next request of its size, at most 2 MB of them in all (6.7.22). Each block has 16 bytes before it. Any number of threads may use it. Includes: syscalls, mmap, atomic, poison.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `fl_init` | `fl_init() → 0` | Initialize freelist allocator (idempotent) |
-| `fl_alloc` | `fl_alloc(size) → ptr` | Allocate size bytes (rounded to its class, or a mapping if >4096). 0 when size <= 0 or the mapping is refused. The bytes are whatever the block's last owner left — since 6.7.22 past 4096 too, where a block was always a fresh, zeroed mapping; use `fl_calloc` for zeroes |
-| `fl_free` | `fl_free(ptr) → 0/-errno` | Free pointer returned by fl_alloc (chains onto class free list). A large (>4096) block of up to 256 KB is kept for a later `fl_alloc` (6.7.22, above); a larger one, any one in the run-time poison mode, and one a full cache drops are munmap'd, and a refused munmap is returned as its -errno — the mapping is still there — never a silent 0 (6.6.20). A second `fl_free` of a large block still kept is refused and reported, `poison: double free — fl block <addr> (<size> bytes)`, in either mode (6.7.22). With `CYRIUS_POISON` the block's address is not issued again (6.8.5): a small one waits until 4,096 more were freed, a large one is closed, so a stale access faults (Windows, agnos: filled, and kept up to a limit); `poison_queue_set` below |
-| `fl_calloc` | `fl_calloc(size) → ptr` | Allocate size bytes that read zero (a fresh mapping already does, and is not written again) |
-| `fl_poison_enable` / `fl_poison_disable` / `fl_poison_active` | `() → 0` · `() → 0/1` | Run-time poison mode for this allocator (on from startup under `CYRIUS_POISON`): new blocks are filled and redzoned on both sides, and a freed block is checked and quarantined as fill (the poison core, `poison.cyr`, below). A write to a freed block is reported when `fl_alloc` hands it out again, `[after-free]` (6.7.22; until then it was refilled unchecked), so one in a block never handed out again is not seen (with `CYRIUS_POISON` a sweep sees it too while the block waits, 6.8.5). A block the class list hands back while it is still live (a plain block freed twice) is reported as a double free and skipped — `fl_alloc` takes the next block — and a second `fl_free` of a poisoned block is refused as `poison: double free — fl block <addr> (0 bytes)` (it read as a smashed `[header]`; 6.7.19). With only the run-time switch a detection is counted, not fatal |
+| `fl_init` | `fl_init() → 0` | Initialize the allocator. Not needed: the first `fl_alloc` does it |
+| `fl_alloc` | `fl_alloc(size) → ptr/0` | Allocate size bytes (rounded to its class, or a mapping if >4096). 0 when size <= 0 or the mapping is refused. The bytes are whatever the block's last owner left — past 4096 too (6.7.22); use `fl_calloc` for zeroes |
+| `fl_free` | `fl_free(ptr) → 0/-errno` | Free a pointer that `fl_alloc` returned. A large block is kept, as told above, or unmapped; a refused unmapping is its -errno, and the mapping is still there. A second `fl_free` of a large block still kept is refused and reported: `poison: double free — fl block <addr> (<size> bytes)` (6.7.22). With `CYRIUS_POISON` the block's address is not handed out again for a while (6.8.5): a small one waits until 4,096 more were freed, a large one is closed, so a stale access faults (Windows, agnos: filled, and kept up to a limit); `poison_queue_set` below |
+| `fl_calloc` | `fl_calloc(size) → ptr` | Allocate size bytes that read zero |
+| `fl_poison_enable` / `fl_poison_disable` / `fl_poison_active` | `() → 0` · `() → 0/1` | The run-time poison mode of this allocator, on from the start under `CYRIUS_POISON`: new blocks are filled and have a redzone on both sides, and a freed one is checked and filled ([poison.cyr](#poisoncyr-6618)). A write to a freed block is reported when `fl_alloc` hands the block out again, `[after-free]` (6.7.22), or, with `CYRIUS_POISON`, by a sweep while it waits (6.8.5). A block that comes back while it is still live (a plain one freed twice) is reported and passed over, and so is a second `fl_free` of a poisoned one. With only the run-time mode a detection is counted, not fatal |
 | `fl_poison_byte` / `fl_poison_violations` / `fl_poison_reset` | `() → byte` · `() → n` · `() → 0` | The current fill byte, the redzone violations seen, and the counter reset |
-| `fork_safe` | `fork_safe() → pid/0/-errno` | 6.7.19 — `sys_fork()` with every allocator lock held across it (freelist's, the poison core's, `alloc()`'s), released on both sides. fork copies only the calling thread, so a lock another thread held at that moment stayed held in the child for good and the child's first `alloc` / `fl_alloc` spun for ever. The child of a threaded program may allocate at once. Returns what `sys_fork` returns (-38 on Windows since 6.7.20, -1 before; the locks released). Without threads it is a plain `sys_fork` |
-| `fl_fork_prepare` / `fl_fork_release` | `() → 0` | 6.7.19 — the same locks around a fork made by hand: `fl_fork_prepare()` before, `fl_fork_release()` after it in the parent AND in the child. A superset of `alloc_fork_prepare` / `alloc_fork_release`: call one pair, never both (the spinlocks are not recursive) |
-| `fl_fail_after` | `fl_fail_after(n) → 0` | 6.7.21 — failure injection for tests, with `test_allocator_fail_after`'s semantics: the next `n` `fl_alloc` calls are served, every call after them returns 0 (the class path, the large path and `fl_calloc` alike, a free block waiting on its list included) until `fl_fail_after(-1)`. Each call restarts the count; a size <= 0 is refused before it and is not counted. ⚠ A plain global counter: single-threaded tests only. Off, it costs `fl_alloc` one load and a branch |
-| `fl_allocator` | `fl_allocator() → Allocator` | 6.7.21 — this allocator behind the `Allocator` vtable (`alloc.cyr`), for any `_a` API or `alloc_push` scope: `alloc_via` is `fl_alloc`, `free_via` is `fl_free`, `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block (0, with the old block kept and untouched, when the new one is refused), `reset_via` is a no-op. The one built-in Allocator that frees. Static storage (every call returns the same one; `alloc_reset()` cannot scrub it); never 0 |
-| `fl_capacity` | `fl_capacity(ptr) → bytes` | 6.7.21 — the bytes usable at `ptr` (a live `fl_alloc` block): its class's capacity (16 … 4096, at least the request), the request on the large path, and the request for a block allocated in poison mode (the rest is redzone). 0 for `ptr` 0 |
-| `fl_class_free_count` | `fl_class_free_count(size) → n/-1/-2` | 6.7.21 — the free blocks waiting on the class list `fl_alloc(size)` would pop from now (in poison mode, the class of `size` plus its overhead). -1 for a size with no list (<= 0, or > 4096: a large block has no class; the large-block cache is not counted); -2 for a list that loops (a plain block freed twice). Walks under the freelist lock |
-| `fl_live_count` | `fl_live_count() → n` | 6.7.21 — the blocks allocated in poison mode and not yet freed (the live list `poison_sweep()` walks). A plain block is never tracked: 0 without poison mode. What the mode takes for itself, for the arenas of an `alloc_push` scope, is not counted (6.8.5) |
+| `fork_safe` | `fork_safe() → pid/0/-errno` | `sys_fork()` with every allocator lock held across it (freelist's, the poison core's, `alloc()`'s) and released on both sides, so the child of a threaded program may allocate at once (6.7.19). Returns what `sys_fork` returns, -38 on Windows. Without threads it is a plain `sys_fork` |
+| `fl_fork_prepare` / `fl_fork_release` | `() → 0` | The same locks around a fork made by hand: `fl_fork_prepare()` before, `fl_fork_release()` after it in the parent AND in the child. A superset of `alloc_fork_prepare` / `alloc_fork_release`: call one pair, never both (6.7.19) |
+| `fl_fail_after` | `fl_fail_after(n) → 0` | For tests: the next `n` `fl_alloc` calls are served, every call after them returns 0 (the class path, the large path and `fl_calloc` alike, a free block waiting on its list included) until `fl_fail_after(-1)` (6.7.21). Each call restarts the count; a size <= 0 is refused before it and is not counted. ⚠ One counter for the whole program: single-threaded tests only |
+| `fl_allocator` | `fl_allocator() → Allocator` | This allocator behind the `Allocator` vtable (`alloc.cyr`), for any `_a` function or `alloc_push` scope (6.7.21): `alloc_via` is `fl_alloc`, `free_via` is `fl_free`, `realloc_via` is `fl_alloc` + copy + `fl_free` of the old block (0, with the old block kept and untouched, when the new one is refused), `reset_via` is a no-op. The one built-in Allocator that frees. Every call returns the same one, in static storage; never 0 |
+| `fl_capacity` | `fl_capacity(ptr) → bytes` | The bytes usable at `ptr` (a live `fl_alloc` block): its class's capacity (16 … 4096, at least the request), the request on the large path, and the request for a block allocated in poison mode (the rest is redzone). 0 for `ptr` 0 (6.7.21) |
+| `fl_class_free_count` | `fl_class_free_count(size) → n/-1/-2` | The free blocks waiting on the class list `fl_alloc(size)` would pop from now (in poison mode, the class of `size` plus its overhead). -1 for a size with no list (<= 0, or > 4096: a large block has no class; the large-block cache is not counted); -2 for a list that loops (a plain block freed twice). (6.7.21) |
+| `fl_live_count` | `fl_live_count() → n` | The blocks allocated in poison mode and not yet freed (the live list `poison_sweep()` walks). A plain block is never tracked: 0 without poison mode. What the mode takes for itself, for the arenas of an `alloc_push` scope, is not counted (6.7.21) |
 
 
 ## Math & SIMD
