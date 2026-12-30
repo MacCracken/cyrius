@@ -2300,40 +2300,44 @@ WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects 
 
 ## Systems & FFI (additional)
 
-Memory mapping, dynamic loading, C FFI, and Windows GPU enumeration. (`dynlib.cyr` is documented above.)
+Memory maps, glibc's functions, C structs, Windows' GPUs, and the firmware of a riscv64 kernel. [`dynlib.cyr`](#dynlibcyr) is above.
 
 ### mmap.cyr
 
-Memory-mapped I/O via direct syscalls. Includes nothing (raw `syscall()` numbers); its `PROT_*` / `MAP_*` values agree with the syscall peers' in either include order.
+Memory maps. Includes nothing.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `cyr_mmap` | `cyr_mmap(addr, length, prot, flags, fd, offset) → addr/-errno` | Map region; prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4; flags: MAP_PRIVATE=2, MAP_SHARED=1, MAP_ANONYMOUS=32, MAP_FIXED=16. Windows maps memory alone: without MAP_ANONYMOUS it is -38 (6.8.3; a mapping of zeros before). cx and agnos: -1 |
-| `cyr_munmap` | `cyr_munmap(addr, length) → 0` | Unmap region |
-| `cyr_mprotect` | `cyr_mprotect(addr, length, prot) → 0/-errno` | Change page protection. Windows declines with -38 (6.7.9 — it no longer draws an "unrouted syscall" warning in every PE build); agnos too (6.8.3; it answered 0 and changed nothing) |
-| `mmap_file_ro` | `mmap_file_ro(fd, length) → addr/0` | Map a file from its start for reading (MAP_PRIVATE); 0 for a bad fd, a pipe, a length of 0 or less. On Windows the file is read whole into memory at the call, the fd's position is put back, and what is past the file's end is zeros (6.8.3; every byte was 0 before). cx and agnos: 0 |
+| `cyr_mmap` | `cyr_mmap(addr, length, prot, flags, fd, offset) → addr/-errno` | Map region; prot: PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4; flags: MAP_PRIVATE=2, MAP_SHARED=1, MAP_ANONYMOUS=32, MAP_FIXED=16. Windows maps memory alone: without MAP_ANONYMOUS it is -38 (6.8.3). cx and agnos: -1 |
+| `cyr_munmap` | `cyr_munmap(addr, length) → 0/-errno` | Unmap region |
+| `cyr_mprotect` | `cyr_mprotect(addr, length, prot) → 0/-errno` | Change page protection. Windows and agnos decline with -38 (6.8.3 on agnos) |
+| `mmap_file_ro` | `mmap_file_ro(fd, length) → addr/0` | Map a file from its start for reading (MAP_PRIVATE); 0 for a bad fd, a pipe, a length of 0 or less. On Windows the file is read whole into memory at the call, the fd's position is put back, and what is past the file's end is zeros (6.8.3). cx and agnos: 0 |
 | `mmap_file_rw` | `mmap_file_rw(fd, length) → addr/0` | The same for reading and writing: a write stays in the mapping, never in the file |
 | `mmap_anon` | `mmap_anon(length) → addr/0` | Anonymous mapping (page-aligned malloc) |
 
 ### fdlopen.cyr
 
-Foreign-dlopen: glibc function access from static cyrius binaries via ld.so bootstrap (x86_64 Linux only — elsewhere `fdlopen_helper_available` answers 0, and on Windows the file's raw syscalls are compiled out, so a PE build warns at nothing, 6.7.20). Includes: syscalls, alloc, string, mmap, dynlib, fnptr, io.
+glibc's own functions for a program that is not linked with it: `dlopen`, `dlsym`, `getaddrinfo` and a few more, and through `dlsym` any
+other. x86_64 Linux only: elsewhere `fdlopen_helper_available` answers 0. Includes: syscalls, alloc, string, mmap, dynlib, fnptr, io.
 
-The helper and `ld-linux-x86-64.so.2` are checked before they run (6.8.3): `fdlopen_init_full` answers -4 (`FDL_ERR_ELF_PARSE`) for a helper that is damaged, cut short or another machine's, -3 (`FDL_ERR_MMAP_FAILED`) when the kernel refuses a map or a protection, and gives back what it had mapped.
+It runs a small C program, `~/.cyrius/dlopen-helper`, and so does the libssl backend of `tls.cyr`. A release archive does not hold it.
+Build it in a cyrius checkout: `cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl` (`install.sh --refresh-only` there
+builds it too). Without it `fdlopen_helper_available` answers 0 and the inits -1.
 
-It needs a small C program, `~/.cyrius/dlopen-helper`, and so does the libssl backend of `tls.cyr`. No release archive has it or its source: `install.sh` says so (6.8.2), and the helper is built in a cyrius checkout with `cc -O2 -fPIE -pie -o ~/.cyrius/dlopen-helper programs/dlopen-helper.c -ldl` (`install.sh --refresh-only` there builds it too). Without it `fdlopen_helper_available` answers 0 and the inits -1 (`FDL_ERR_HELPER_MISSING`).
-
-A secure exec (the kernel's AT_SECURE, or a real / effective uid or gid that differ) takes only the root-owned system helper (CYRIUS-2026-0041). Since 6.7.21 AT_SECURE is read from the initial stack's auxv, so a non-dumpable process that is no secure exec, and a process in a chroot without `/proc`, load through the `$HOME` helper (each was refused -9: its `/proc/self/auxv` read failed, which read as a secure exec). A process with no free descriptor is no longer taken for a secure exec either, but the loader cannot open its helper there: it answers -1 (`FDL_ERR_HELPER_MISSING`; it was -9). A process with no readable auxv at all (no landing, `/proc` unreadable) still fails closed.
+`fdlopen_init_full` answers a number below 0 when it fails: -1 no helper, -2 no `ld-linux-x86-64.so.2`, -3 the kernel refused a map or a
+protection, -4 the helper or the loader is damaged, cut short or another machine's (6.8.3), -5 the auxiliary vector cannot be read, -6 not x86_64
+Linux, -7 the helper never answered, -9 no helper that can be trusted. A program that runs with more rights than its user (a
+setuid one; the kernel's AT_SECURE) takes only `/usr/lib/cyrius/dlopen-helper`, which root must own, and never the one in `$HOME` (6.7.18).
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `fdlopen_state_size` | `fdlopen_state_size() → 256` | Bytes to allocate for state buffer |
-| `fdlopen_init` | `fdlopen_init(state) → -1/-6/-8` | Probe helper; use fdlopen_init_full for full orchestration |
-| `fdlopen_init_full` | `fdlopen_init_full(state) → 0 or negative` | Complete ld.so-entry dance; populates fn pointers on success |
-| `fdlopen_helper_available` | `fdlopen_helper_available() → 0/1` | Check if ~/.cyrius/dlopen-helper exists |
+| `fdlopen_init` | `fdlopen_init(state) → -1/-3/-6/-8` | Only a look for the helper: -8 when it is there. Use `fdlopen_init_full` |
+| `fdlopen_init_full` | `fdlopen_init_full(state) → 0/negative` | Start glibc in this process and fill `state` with its functions |
+| `fdlopen_helper_available` | `fdlopen_helper_available() → 0/1` | Is there a helper to use? |
 | `dl_setjmp` | `dl_setjmp(buf) → 0/nonzero` | Capture the callee-saved registers, sp and the return address into a 128-byte jmp_buf (x86_64, aarch64 and riscv64; not the float registers). Windows and cx: a stub that answers 0 |
 | `dl_longjmp` | `dl_longjmp(buf, val)` | Restore state and jump (does not return) |
-| `fdlopen_slot` | `fdlopen_slot(state, offset) → fn*` | Get fn pointer at offset in state (0 if uninit) |
+| `fdlopen_slot` | `fdlopen_slot(state, off) → fn*/0` | Get fn pointer at offset in state (0 if uninit) |
 | `fdlopen_dlopen` | `fdlopen_dlopen(state) → fn*` | Get real glibc dlopen |
 | `fdlopen_dlsym` | `fdlopen_dlsym(state) → fn*` | Get real glibc dlsym |
 | `fdlopen_dlclose` | `fdlopen_dlclose(state) → fn*` | Get real glibc dlclose |
@@ -2349,20 +2353,20 @@ A secure exec (the kernel's AT_SECURE, or a real / effective uid or gid that dif
 
 ### cffi.cyr
 
-C struct layout helpers for foreign struct interop (field offsets with C alignment/padding rules). Includes: alloc.
+The layout of a C struct: where each field stands, with C's alignment and padding. Includes: alloc.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `cffi_struct_new` | `cffi_struct_new() → layout` | Create new struct layout (supports ≤32 fields) |
-| `cffi_field` | `cffi_field(layout, typ) → offset` | Add field, return byte offset |
-| `cffi_field_struct` | `cffi_field_struct(layout, size, align) → offset` | Add nested struct field |
-| `cffi_field_array` | `cffi_field_array(layout, elem_type, count) → offset` | Add array field (count × elem_type) |
+| `cffi_struct_new` | `cffi_struct_new() → layout` | Create new struct layout (at most 32 fields) |
+| `cffi_field` | `cffi_field(layout, typ) → offset/-1` | Add a field of type `CFFI_U8`, `CFFI_I32`, `CFFI_PTR`, … and answer its offset; -1 for a 33rd |
+| `cffi_field_struct` | `cffi_field_struct(layout, inner_size, inner_align) → offset/-1` | Add nested struct field |
+| `cffi_field_array` | `cffi_field_array(layout, elem_type, count) → offset/-1` | Add array field (count × elem_type) |
 | `cffi_field_count` | `cffi_field_count(layout) → n` | Get number of fields |
 | `cffi_offset` | `cffi_offset(layout, n) → offset/-1` | Get byte offset of field N |
 | `cffi_sizeof` | `cffi_sizeof(layout) → bytes` | Get total struct size (with tail padding) |
 | `cffi_max_align` | `cffi_max_align(layout) → bytes` | Get maximum field alignment |
-| `cffi_type_size` | `cffi_type_size(typ) → bytes` | Extract size from CFFI type constant |
-| `cffi_type_align` | `cffi_type_align(typ) → bytes` | Extract alignment from CFFI type constant |
+| `cffi_type_size` | `cffi_type_size(t) → bytes` | Extract size from CFFI type constant |
+| `cffi_type_align` | `cffi_type_align(t) → bytes` | Extract alignment from CFFI type constant |
 | `cffi_get8` | `cffi_get8(buf, layout, field) → u8` | Read u8 at field's offset |
 | `cffi_get16` | `cffi_get16(buf, layout, field) → u16` | Read u16 at field's offset |
 | `cffi_get32` | `cffi_get32(buf, layout, field) → u32` | Read u32 at field's offset |
@@ -2374,12 +2378,12 @@ C struct layout helpers for foreign struct interop (field offsets with C alignme
 
 ### dxgi.cyr
 
-DXGI GPU enumeration on Windows (PE/x86_64); dispatches COM vtable methods via callptr. Windows-only (CYRIUS_TARGET_WIN).
+The memory of the GPUs, from Windows' DXGI. The two functions are defined on Windows only.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `dxgi_vram_bytes` | `dxgi_vram_bytes() → bytes` | Dedicated VRAM of primary GPU (index 0) via CreateDXGIFactory1 → EnumAdapters1 → GetDesc1 |
-| `dxgi_adapter_vram_bytes` | `dxgi_adapter_vram_bytes(index) → bytes` | Dedicated VRAM of adapter at index via DXGI COM dispatch |
+| `dxgi_vram_bytes` | `dxgi_vram_bytes() → bytes` | Dedicated memory of the first GPU; 0 when there is none |
+| `dxgi_adapter_vram_bytes` | `dxgi_adapter_vram_bytes(index) → bytes` | Dedicated memory of the GPU at `index` |
 
 ### sbi.cyr (6.8.4)
 
@@ -2403,58 +2407,53 @@ every other fn is -2, on riscv64 Linux as on every other target (`sbi_write` and
 
 ## Testing & Internal Tooling
 
-Test-framework helpers and internal audit/regression scaffolding.
+Helpers for tests, and for the programs that check cyrius itself.
 
 ### test.cyr
 
-Table-driven test framework helpers. Include once to pull in lib/assert.cyr + lib/fnptr.cyr (the full unit-test stack).
+Includes: assert, fnptr — all that a test needs.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `test_each` | `test_each(cases_vec, fp)` | Iterate through test cases (vec of pointers); call fp(case) for each |
+| `test_each` | `test_each(cases_vec, fp)` | Call fp(case) for each case in a vec |
 
 ### poison.cyr (6.6.18)
 
-The shared poison core behind `cyrius fuzz --poison` (which compiles with `CYRIUS_POISON`) and
-the freelist's `fl_poison_*`: a settable nonzero fill byte (default `0xA5`), a redzone on both
-sides of every poisoned block, freed blocks quarantined as fill (a bump or arena block is never
-reused, with the flag across `alloc_reset()` too: its pages are closed, or filled and kept; an `fl_alloc`
-block waits first, 6.8.5, and is checked against that fill when it is handed out again), and one report
-line per detection — fatal (exit **86**, reserved for poison) under the compile flag, counted
-otherwise. Under `CYRIUS_POISON`, `alloc()` and arenas are poisoned too; without the flag the
-explicit `poison_*` entry points still work. An arena made or grown in an `alloc_push` scope lives as
-long as in a plain build: where its chunk is not the global heap's, its blocks are `fl_alloc` blocks
-that the mode takes (in a program that includes freelist.cyr), and an `alloc_reset()` leaves them
-(6.8.5; the guide's *Fuzzing with `--poison`* says what differs). Includes: atomic, syscalls, alloc.
+Finds writes outside a block, writes to a freed one and double frees. `cyrius fuzz --poison` turns it on for a whole program (it
+compiles with `CYRIUS_POISON`), and `fl_poison_*` for the freelist. New blocks are filled with a byte that is not 0 (default `0xA5`) and
+have a redzone on both sides; a freed block is filled again and its address is not handed out: a block of the bump heap or an arena never, a
+`fl_alloc` block after a while (6.8.5). Each find is one line on stderr. Under `CYRIUS_POISON` it ends the program with exit **86**; otherwise it
+is counted, and the functions below work on their own blocks. The guide's *Fuzzing with `--poison`* has the rest. Includes: atomic,
+syscalls, alloc.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `poison_alloc` | `poison_alloc(n) → ptr/0` | `n` zeroed bytes with both redzones armed and the block listed, whatever the flag |
-| `poison_free` | `poison_free(p) → 0` | Check, then quarantine: the bytes become fill and the block stays listed, so a later write is found; a second free is reported as a double free |
-| `poison_allocator` | `poison_allocator() → Allocator` | An `Allocator` over `poison_alloc` for any `_a` API |
-| `poison_allocator_over` | `poison_allocator_over(inner) → Allocator/0` | Wrap any Allocator with redzones; `reset_via` on it checks and forgets its blocks, then resets `inner`. Reset `inner` only through the wrapper: a direct reset re-issues listed blocks, and the wrapper's next reset reports the lists that then do not end (`poison: reset stopped after …`, 6.7.19). Its state is 32 B (`inner`, its list's head, count and generation); after `poison_forget_all()` a wrapper that outlived `alloc_reset()` (made in a static-buffer `alloc_push` scope) drops its list instead of walking blocks `alloc()` has re-issued (6.7.19) |
-| `poison_sweep` | `poison_sweep() → bad` | Check every listed block now; each bad one is reported and counted once. A list that does not end (a block linked twice) stops its walk at the list's count with one line — `poison: sweep stopped after N block(s): the <bump\|fl> list does not end` — counted, and adds 1 to `bad` (6.7.19; it hung). With `CYRIUS_POISON` the freed `fl_alloc` blocks that wait are checked too (6.8.5) |
+| `poison_free` | `poison_free(p) → 0` | Check the block and fill it; it stays listed, so a later write is found, and a second free is reported |
+| `poison_allocator` | `poison_allocator() → Allocator` | An `Allocator` over `poison_alloc` for any `_a` function |
+| `poison_allocator_over` | `poison_allocator_over(inner) → Allocator/0` | Any Allocator with redzones. `reset_via` on it checks its blocks, then resets `inner`. ⚠ Reset `inner` through it alone: a direct reset hands listed blocks out again |
+| `poison_sweep` | `poison_sweep() → bad` | Check every listed block now, and with `CYRIUS_POISON` the freed `fl_alloc` blocks that wait (6.8.5): how many are bad. Each is reported and counted once. A list that does not end (a block linked twice) stops the walk with a line of its own (6.7.19) |
 | `poison_violations` / `poison_reset` | `() → n` · `() → 0` | Detections since the last reset / reset the counter (the lists are kept) |
-| `poison_forget_all` | `poison_forget_all() → 0` | Drop every listed bump block — call it after `alloc_reset()` when poisoning without the flag. With it there is no need: `alloc_reset` checks every block itself and issues none of their addresses again (6.8.5; cx alone rewinds its heap, and drops the list). Every `poison_allocator_over` wrapper's and poisoned arena's own list of blocks from the global heap is dropped with it, at its next use (6.7.19) |
-| `poison_fill` / `poison_fill_set` | `() → byte` · `(b) → previous/-1` | Read / set the fill (1..255; 0 is refused) for blocks armed from now on |
-| `poison_trap_set` | `poison_trap_set(on) → previous` | 1: a detection reports and exits 86; 0: reports and counts |
-| `poison_queue_set` | `poison_queue_set(n) → previous/-1` | 6.8.5, with `CYRIUS_POISON` only (call it under `#ifdef CYRIUS_POISON`). How many freed `fl_alloc` blocks wait before their addresses may be issued again: 4,096, or 0 to 4,096. With 0 a freed block is the next one at once and a large one is unmapped, for a test that rests on an address coming back; the blocks past a shorter length leave at the next `fl_free`. -1 for any other `n` |
+| `poison_forget_all` | `poison_forget_all() → 0` | Drop every listed block of the bump heap: call it after `alloc_reset()` when poisoning without `CYRIUS_POISON`. With it there is no need |
+| `poison_fill` / `poison_fill_set` | `() → byte` · `(b) → previous/-1` | Read / set the fill (1..255; 0 is refused) for the blocks made from now on |
+| `poison_trap_set` | `poison_trap_set(on) → previous` | 1: a find ends the program with exit 86; 0: it is reported and counted |
+| `poison_queue_set` | `poison_queue_set(n) → previous/-1` | Defined with `CYRIUS_POISON` only (call it under `#ifdef CYRIUS_POISON`) (6.8.5). How many freed `fl_alloc` blocks wait before their addresses may be issued again: 4,096, or 0 to 4,096. With 0 a freed block is the next one at once and a large one is unmapped, for a test that rests on an address coming back; the blocks past a shorter length leave at the next `fl_free`. -1 for any other `n` |
 
 ### audit_walk.cyr
 
-Internal tooling: shared format/lint/doc walkers for cyrius audit + check. Skips symlinks, distlib bundles and AUTO-GENERATED files when traversing .cyr files. The lint and doc walkers FAIL CLOSED (6.6.7): a file the tool did not finish on — crash, deadline kill, refusal, missing tool, no summary line — is counted in AW_LINT_ERRORS / AW_DOC_ERRORS with a `path: reason` note, never as zero findings.
+The walks of `cyrius audit` and of cyrius's own checks: a tool run on every `.cyr` file below some directories. It skips symlinks, bundles made by `cyrius distlib` and generated files. A file on which a tool did not finish is counted in `AW_LINT_ERRORS` / `AW_DOC_ERRORS`, with its reason, never as a file with no findings (6.6.7). Includes: syscalls, alloc, string, vec, str, io, fs, process.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `audit_fmt_walk` | `audit_fmt_walk(cyrfmt_path, dirs_vec)` | Run cyrfmt on every .cyr file; sets AW_FMT_FAIL, AW_FMT_SKIPPED, AW_FMT_FAIL_FILES |
 | `audit_lint_walk` | `audit_lint_walk(cyrlint_path, dirs_vec)` | Run cyrlint on every .cyr file; sums warnings into AW_LINT_TOTAL, AW_LINT_SKIPPED; unfinished runs into AW_LINT_ERRORS / AW_LINT_ERROR_FILES |
 | `audit_doc_walk` | `audit_doc_walk(cyrdoc_path, dirs_vec)` | Run `cyrdoc --check` on every .cyr file; AW_DOC_TOTAL, AW_DOC_SKIPPED, AW_DOC_ERRORS / AW_DOC_ERROR_FILES |
-| `audit_print_errors` | `audit_print_errors(notes_vec)` | Print an AW_*_ERROR_FILES list, one `path: reason` per line, capped at 20 |
+| `audit_print_errors` | `audit_print_errors(notes)` | Print an AW_*_ERROR_FILES list, one `path: reason` per line, 20 at most (6.6.7) |
 | `str_starts_with_buf` | `str_starts_with_buf(buf, n, prefix) → 0/1` | Check if first n bytes of buf start with cstring prefix |
 
 ### regression.cyr
 
-Testing-stdlib primitives: display formatting, buffer scanning, process execution, network probing, SSH cluster helpers — the reusable verbs carved from `programs/checks/`. The table is curated; `lib/regression.cyr` (and its agnos peer) is the full list.
+What the programs that check cyrius use: run a program with a time limit, compare what it writes, and do both on another machine over ssh. A time limit here is the `CYRIUS_CHECK_TIMEOUT` variable's unless a parameter gives it. Includes: syscalls, alloc, string, io, vec, str, result, chrono, net, mmap, atomic.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -2464,44 +2463,37 @@ Testing-stdlib primitives: display formatting, buffer scanning, process executio
 | `regression_buf_eq` | `regression_buf_eq(p, s, n) → 0/1` | Byte-level prefix compare |
 | `regression_count_substr` | `regression_count_substr(buf, n, needle) → count` | Count non-overlapping occurrences of cstring in buffer |
 | `regression_file_contains_substr` | `regression_file_contains_substr(path, substr) → 0/1` | Read file and check for substring |
-| `regression_pipe_to_bin_capture` | `regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp) → exit` | Pipe src, whole and of any size, to binary stdin; capture stdout to file; return exit code. -1, with nothing run and no output file made, when the source cannot be read (6.8.3: it was an empty stdin and the binary's own exit code, and a source was cut at 1 MiB); an empty file is an empty stdin. -2 when `CYRIUS_CHECK_TIMEOUT` ended the binary, also one that took no input for that long: it is ended before its stdin is closed (6.8.3: it was closed on a part of the source, and the binary's 0 was the answer). A caught signal cuts nothing. On agnos the source is streamed, so a read that fails partway answers -1 after the child has run |
-| `regression_pipe_to_bin` | `regression_pipe_to_bin(bin_path, src_path, envp) → exit` | Thin wrapper: pipe to binary with /dev/null output; same returns |
-| `regression_pipe_read_all` | `regression_pipe_read_all(fd, buf, cap, timeout_ms) → bytes` | Drain `fd` into `buf` (at most `cap`); `timeout_ms > 0` gives up after that long with no new bytes, `<= 0` reads to the end; a caught signal ends neither (6.8.3). Windows waits by peeking the pipe (PeekNamedPipe + Sleep) — fd 0 / 1 / 2 peek their std handle; a console or a socket is no pipe and reads as with no timeout. Until 6.7.20 a Windows read with a timeout returned 0 at once, bytes waiting or not |
-| `regression_pipe_write_all` | `regression_pipe_write_all(fd, buf, n, timeout_ms) → bytes` | Write all `n` bytes; `timeout_ms > 0` gives up after that long with no room (writing PIPE_BUF chunks), `<= 0` writes everything; a caught signal ends neither (6.8.3). ⚠ Windows has no wait for room in a pipe: there a `timeout_ms > 0` write is REFUSED — nothing written, 0 returned, one stderr line — and `timeout_ms = 0` writes everything (the user's D8, 6.7.20; it returned 0 unwritten, silently) |
-| `regression_run_with_timeout` | `regression_run_with_timeout(bin_path, timeout_ms, envp) → exit` | Fork+exec with a wall-clock timeout (waited in 1 / 10 / 50 ms slices; the child's tree is ended at the deadline). Returns the exit code, 128+sig on a signal, -2 on timeout, -1 on a fork failure or a child that was never observed (waitpid failed — e.g. an inherited SIGCHLD = SIG_IGN). `timeout_ms <= 0` is an immediate kill (-2) (6.6.20) |
-| `regression_exec_capture` | `regression_exec_capture(bin_path, buf, buflen, envp) → bytes` | Run binary, capture stdout; returns bytes read. This verb and every `regression_exec_*_capture*` form (`_status`, `_with_arg_`, `_both`) capture through a file they create EXCLUSIVELY — `O_EXCL\|O_NOFOLLOW`, mode 0600, under `$TMPDIR` when it is absolute, else `/tmp`; a name that already exists (a planted link or file) is skipped, up to 64. With every name taken or the directory unusable, one stderr line names the refusal and the verb returns 0 (status -1), nothing run. The name is unlinked as soon as it is created and the capture is read back from the verb's own fd, so a process killed mid-capture leaves no file behind (6.7.16). POSIX; on Windows (no fork) nothing is created (6.7.15, CYRIUS-2026-0036) |
+| `regression_pipe_to_bin_capture` | `regression_pipe_to_bin_capture(bin_path, src_path, out_path, envp) → exit` | Run a program with the file `src_path` on its stdin and its stdout in the file `out_path`; answers its exit code, 128+sig on a signal. -1, with nothing run and no output file made, when the source cannot be read; -2 when the time limit ended the program (6.8.3). On agnos the source is read as it goes, so a read that fails partway answers -1 after the program has run |
+| `regression_pipe_to_bin` | `regression_pipe_to_bin(bin_path, src_path, envp) → exit` | The same with the output thrown away |
+| `regression_pipe_read_all` | `regression_pipe_read_all(fd, buf, cap, timeout_ms) → bytes` | Drain `fd` into `buf` (at most `cap`); `timeout_ms > 0` gives up after that long with no new bytes, `<= 0` reads to the end; a signal ends neither. On Windows a console or a socket reads as with no timeout (6.6.6) |
+| `regression_pipe_write_all` | `regression_pipe_write_all(fd, buf, n, timeout_ms) → bytes` | Write all `n` bytes; `timeout_ms > 0` gives up after that long with no room (writing PIPE_BUF chunks), `<= 0` writes everything; a signal ends neither. ⚠ Windows has no wait for room in a pipe: there a `timeout_ms > 0` write is REFUSED, nothing written, 0 returned and one line on stderr (6.6.6) |
+| `regression_run_with_timeout` | `regression_run_with_timeout(bin_path, timeout_ms, envp) → exit` | Run a program for at most `timeout_ms`; what it started is ended with it. Returns the exit code, 128+sig on a signal, -2 on timeout, -1 on a fork failure or a child that was never observed (waitpid failed — e.g. an inherited SIGCHLD = SIG_IGN). `timeout_ms <= 0` is an immediate kill (-2) |
+| `regression_exec_capture` | `regression_exec_capture(bin_path, buf, buflen, envp) → bytes` | Run a program and capture its stdout; returns the bytes read. This and every other `regression_exec_*_capture*` go through a file in `$TMPDIR` (when it is an absolute path, else `/tmp`) that they create for themselves and unlink at once, so nobody can plant one and none is left behind. When none can be made, one line on stderr says so, nothing is run and the answer is 0 (status -1) |
 | `regression_exec_run` | `regression_exec_run(bin_path, envp) → exit` | Run binary (no args), discard I/O; return exit code |
 | `regression_exec_with_arg_capture` | `regression_exec_with_arg_capture(bin_path, arg, buf, buflen, envp) → bytes` | Run binary with one arg, capture stdout |
 | `regression_exec_with_arg_capture_both` | `regression_exec_with_arg_capture_both(bin_path, arg, buf, buflen, envp) → bytes` | Run binary with arg, capture stdout+stderr |
-| `regression_exec_with_arg_capture_both_status` | `regression_exec_with_arg_capture_both_status(bin_path, arg, buf, buflen, envp, st) → bytes` | The same, and report how that ONE run ended: `st[0]` = exit / 128+sig / -2 deadline / -1 not observed, `st[1]` = 1 on a signal death (6.6.7). Count markers and judge the run from the same capture |
-| `regression_network_probe` | `regression_network_probe(addr_ipv4, port, timeout_ms) → 0/1` | TCP reachability probe (non-blocking connect + poll), on every target: its socket is `tcp_socket()` / `sock_close()` — on Windows it was a raw socket() that answered -38, so the probe said 0 for every port until 6.7.20 |
+| `regression_exec_with_arg_capture_both_status` | `regression_exec_with_arg_capture_both_status(bin_path, arg, buf, buflen, envp, status_out) → bytes` | The same, and report how that ONE run ended: `status_out[0]` = exit / 128+sig / -2 deadline / -1 not observed, `status_out[1]` = 1 on a signal death (6.6.7). Count markers and judge the run from the same capture |
+| `regression_network_probe` | `regression_network_probe(addr_ipv4, port, timeout_ms) → 0/1` | TCP reachability probe (non-blocking connect + poll) |
 | `regression_ssh_target` | `regression_ssh_target(env_name, default_name) → name` | Resolve SSH target (env override or default) |
-| `regression_ssh_skip_check` | `regression_ssh_skip_check(target) → 0/1` | Test SSH reachability via ssh -o BatchMode; 0 also when the probe hit the deadline or was never observed (6.6.20) |
-| `regression_scp_to` | `regression_scp_to(target, local_path, remote_path, envp) → exit` | SCP local file to remote host. Returns scp's exit status, -2 on the deadline, -1 on a fork failure, a signal, or a child that was never observed (6.6.20) |
-| `regression_ssh_remote_exit` | `regression_ssh_remote_exit(target, command, envp) → exit` | SSH remote command, discard I/O. Returns the exit code, 128+sig on a signal, -2 on the deadline, -1 on any other failure, including a child that was never observed (6.6.20) |
-| `regression_ssh_remote_exec_capture` | `regression_ssh_remote_exec_capture(target, command, out_path, envp) → exit` | SSH remote command, capture stdout to file. Returns the exit status, -2 on the deadline, -1 on any other failure, including a child that was never observed (6.6.20) |
+| `regression_ssh_skip_check` | `regression_ssh_skip_check(target) → 0/1` | Test SSH reachability via ssh -o BatchMode; 0 also when the probe hit the deadline or was never observed |
+| `regression_scp_to` | `regression_scp_to(target, local_path, remote_path, envp) → exit` | SCP local file to remote host. Returns scp's exit status, -2 on the deadline, -1 on a fork failure, a signal, or a child that was never observed |
+| `regression_ssh_remote_exit` | `regression_ssh_remote_exit(target, command, envp) → exit` | SSH remote command, discard I/O. Returns the exit code, 128+sig on a signal, -2 on the deadline, -1 on any other failure, including a child that was never observed |
+| `regression_ssh_remote_exec_capture` | `regression_ssh_remote_exec_capture(target, command, out_path, envp) → exit` | SSH remote command, capture stdout to file. Returns the exit status, -2 on the deadline, -1 on any other failure, including a child that was never observed |
 | `regression_codesign_remote` | `regression_codesign_remote(target, remote_path, envp) → exit` | SSH remote: chmod +x && codesign -s - (macOS adhoc signing); returns as `regression_ssh_remote_exit` |
-| `regression_exec_in_dir3` | `regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp) → exit` | Run binary with up to 3 args in cwd; capture stdout; trailing 0 args skipped. Returns the exit status, -2 on the deadline, -1 on any other failure, including a child that was never observed (6.6.20) and a `work_dir` that cannot be entered (6.8.3: the binary ran in the caller's directory and its exit code came back). `"."` is the caller's own directory; 0 is none. A binary's own 126 stays 126 |
+| `regression_exec_in_dir3` | `regression_exec_in_dir3(work_dir, bin_path, arg1, arg2, arg3, out_path, envp) → exit` | Run binary with up to 3 args in cwd; capture stdout; trailing 0 args skipped. Returns the exit status, -2 on the deadline, -1 on any other failure, including a child that was never observed and a `work_dir` that cannot be entered, where nothing runs (6.8.3). `"."` is the caller's own directory; 0 is none. A binary's own 126 stays 126 |
 | `regression_exec_in_dir3_env` | `regression_exec_in_dir3_env(work_dir, bin_path, arg1, arg2, arg3, env_extras_vec, out_path, envp) → exit` | Variant of regression_exec_in_dir3 with extra environment variables; same returns |
 
 
 ## Folded sibling distfiles
 
-These modules are byte-identical folds of sibling-repo distfiles (the
-sandhi pattern), vendored into `lib/<name>.cyr`. They are **opt-in** —
-`include "lib/<name>.cyr"` explicitly (not auto-prepended). Each has its
-own canonical API reference in its own repo; this table is a pointer.
-
-⚠ **Versions deliberately do not appear here.** They live in
-[ecosystem.md](ecosystem.md)'s fold table, the single source of truth, which is
-GATED — `tests/gates/toolchain/fold_table_matches_vendored.sh` parses the
-version out of each vendored bundle header and fails if a row disagrees. (An
-ungated copy of that column here went stale row by row; it is not kept.)
+These modules are other repositories' libraries, copied into `lib/<name>.cyr` byte for byte and released with cyrius. They are **opt-in**:
+`include "lib/<name>.cyr"`. Each has its reference in its own repository, but for the parts of [ganita](#ganita-linear-algebra) and
+[bayan](#bayan-data-formats) above; this table is a pointer. Which version is in `lib/` is in [ecosystem.md](ecosystem.md)'s table, which a gate holds to the files.
 
 | Module | Folded dep | Domain |
 |--------|-----------|--------|
-| `lib/sandhi.cyr` | sandhi | HTTP/2 + JSON-RPC + service discovery + TLS policy |
-| `lib/sigil.cyr` | sigil | Security / x509 / Ed25519 — powers native TLS + release/UEFI signing |
+| `lib/sandhi.cyr` | sandhi | HTTP/1.1 and HTTP/2, JSON-RPC, service discovery, TLS policy |
+| `lib/sigil.cyr` | sigil | Cryptography: hashes, AEAD, signatures, X.509. Native TLS and the signing of releases use it |
 | `lib/sakshi.cyr` | sakshi | Tracing / structured logging |
 | `lib/patra.cyr` | patra | Storage |
 | `lib/sankoch.cyr` | sankoch | Compression |
@@ -2509,54 +2501,26 @@ ungated copy of that column here went stale row by row; it is not kept.)
 | `lib/vani.cyr` | vani | Audio (ALSA PCM + ring buffer + mixer) |
 | `lib/niyama.cyr` | niyama | Regex (5 engines: bre / re2 / pcre / fuzzy / vim) |
 | `lib/mabda.cyr` | mabda | GPU / compute (AMD-native) |
-| `lib/bayan.cyr` | bayan | Data formats + big-int (json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint `u256` / u128) — carved v6.1.25, `bayan_*` + legacy aliases |
-| `lib/bayan-pdf.cyr` | bayan (its second file, 6.7.22) | PDF writer, reader and text extraction, page layout and tables, TrueType embedding — `bayan_pdf_*`; not in `lib/bayan.cyr`, with which it shares no name (alone, or both in either order) |
-| `lib/ganita.cyr` | ganita | Linear algebra + advanced math (matrix / linalg / transcendental + fibonacci/binomial / an f32 scalar tier) — carved v6.1.26, `ganita_*` + legacy aliases |
+| `lib/bayan.cyr` | bayan | Data formats + big-int (json / toml / cyml / csv / base64 / yaml / markdown / time zones / round-trip f64 ↔ decimal / bigint `u256` / u128); `bayan_*` |
+| `lib/bayan-pdf.cyr` | bayan (its second file) (6.7.22) | PDF writer, reader and text extraction, page layout and tables, TrueType embedding — `bayan_pdf_*`; not in `lib/bayan.cyr`, with which it shares no name (alone, or both in either order) |
+| `lib/ganita.cyr` | ganita | Linear algebra + advanced math (matrix / linalg / transcendental + fibonacci/binomial / an f32 scalar tier); `ganita_*` |
 | `lib/yantra.cyr` | yantra | UI / end-to-end testing (WebDriver + Appium + Chromium-CDP RPC) |
 
 ## Platform sub-modules
 
-Several modules dispatch to per-OS / per-arch sub-includes that are **not
-documented separately** — their public surface is the parent module's (above):
+Some modules are in several files, one for each system or for each part. Include the module itself, never one of these; what they define is in the
+module's section above:
 
-- `args.cyr` → `args_win` / `args_macos` / `args_agnos`
-- `process.cyr` → `process_win` / `process_agnos`
-- `fs.cyr` → `fs_win` (Windows `dir_list`/`is_dir`/`dir_walk`, v6.1.18; `win_handle_under`, 6.7.12 — the one Windows-only name, in the fs.cyr table)
-- `sync.cyr` → `sync_windows` / `sync_macos`
-- `thread.cyr` → `thread_win` / `thread_macos` / `thread_agnos`; `thread_chan` (6.8.4: the channel's block, ring and blocking calls, which every target shares)
-- `async.cyr` → `async_win` / `async_macos` / `async_agnos`
-- `regression.cyr` → `regression_agnos`
-- `alloc.cyr` → `alloc_windows` / `alloc_macos` / `alloc_agnos` / `alloc_cx` (the cx bytecode target, v6.6.6); `alloc_scope` (6.7.19: the allocation-scope state every backend's `alloc()` reads)
-- `syscalls.cyr` → `syscalls_{x86_64,aarch64,riscv64}_linux` / `syscalls_windows` / `syscalls_macos` / `syscalls_x86_64_agnos` / `syscalls_linux_common`
-- `tls_native.cyr` → `tls_native_{lowlevel,keysched,ctx,hs13,hs12,conn}` (the v6.2.5 split; their public surface is documented under `tls_native.cyr` above)
+- `alloc.cyr`: `alloc_windows`, `alloc_macos`, `alloc_agnos`, `alloc_cx`, `alloc_scope`
+- `args.cyr`: `args_win`, `args_macos`, `args_agnos`
+- `async.cyr`: `async_win`, `async_macos`, `async_agnos`
+- `fs.cyr`: `fs_win`
+- `process.cyr`: `process_win`, `process_agnos`
+- `regression.cyr`: `regression_agnos`
+- `sync.cyr`: `sync_windows`, `sync_macos`
+- `syscalls.cyr`: `syscalls_x86_64_linux`, `syscalls_aarch64_linux`, `syscalls_riscv64_linux`, `syscalls_linux_common`, `syscalls_macos`, `syscalls_windows`, `syscalls_x86_64_agnos`
+- `thread.cyr`: `thread_win`, `thread_macos`, `thread_agnos`, `thread_chan`
+- `tls_native.cyr`: `tls_native_lowlevel`, `tls_native_keysched`, `tls_native_ctx`, `tls_native_hs13`, `tls_native_hs12`, `tls_native_conn`
 
----
-
-> **Coverage note** (re-derived at 6.8.4): **68 of the 118 `lib/*.cyr` modules** have their
-> own section here, plus the five public `lib/unicode/` modules (whose six data / decoder
-> sidecars are not API). Nine further `### <name>.cyr` headings — `json` / `toml` / `cyml` /
-> `base64` / `csv` / `bigint` / `u128` / `matrix` / `linalg` — describe modules **carved out**
-> into the `bayan` and `ganita` folds; they document the legacy aliases those folds still define,
-> not `lib/*.cyr` files. The 50 modules without a section are so by design:
-> - **Folded sibling distfiles** — all **12** folds, in 13 files (listed above; bayan has two); the
->   canonical API for each lives in its own repo.
-> - **Platform sub-modules** — 28 per-OS / per-target peers plus the six `tls_native_*` splits
->   (listed above); their public surface is the parent module's.
-> - **Three internal leaves**, no public fn of their own — `cpuid` (6.7.23), the CPUID probes `simd` and `math` share;
->   `fatal` (6.8.0), the one fatal exit (`_fatal_exit(code)`: agnos's exit 0, every other target's 60) that the
->   aborts of `vec`, `hashmap`, `str`, `tagged`, `result`, `overflow`, `bounds` and `alloc`'s `ARENA_FULL_ABORT` call;
->   `utf16` (6.8.4), a Windows string as UTF-8 (`_utf16_to_utf8`), for `args` and `fs_win`.
->
-> Re-derive with `ls lib/*.cyr | wc -l` and `grep -c '^### ' docs/stdlib-reference.md`.
->
-> **The per-module tables are curated, not exhaustive** — do not read a table as a module's
-> full public surface. Measured at 6.7.9 against `docs/api-surface.snapshot`, the largest
-> first-party gaps are `simd` (75 public fns not tabulated — the f32v4 / f32v8 / integer-vector
-> families and the flat-array packed verbs are described in prose above but not row by row),
-> `str` (44, mostly the `_a` allocator-threaded variants), `chrono` (31, the `dt_*` / `dur_*`
-> datetime surface), `async` (25), `hashmap` (17) and `net` (13), and the syscall peers'
-> long tail of raw `sys_*` wrappers.
->
-> For any fn not listed, the source files are the canonical signature reference
-> — `cyrdoc <file.cyr>` emits markdown from the doc-comment header on every
-> public fn.
+Three more have no public function and are included by those that need them: `cpuid` (what the x86_64 CPU can do, for `simd` and `math`),
+`fatal` (the exit of a library that must stop the program) and `utf16` (Windows' strings as UTF-8, for `args` and `fs`).
