@@ -1,6 +1,8 @@
-# `idv<i64>(t)` with a struct of 16 bytes passes its first word, with no message
+# `idv<i64>(t)` with a struct of 16 bytes passes its first word, with no message — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28: a wrong value with no diagnostic; what to do needs the user's decision (below).
+> ✅ **RESOLVED in v6.8.7** (the user's D3, 2026-12-29: what one spelling refuses, every spelling refuses). The filed program stops at 3:52, *a struct value cannot be passed to an integer parameter - 't' is the struct 'TT', passed to parameter 'x' of 'idv'*; so do `two<i64, i64>(1, t)` and a parameter that an argument before it makes an integer, `pick(1, t)`. Held by `tests/gates/frontend/refused_in_every_spelling.sh`.
+
+**Status:** ✅ **RESOLVED in v6.8.7** (see the banner). Was: 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28: a wrong value with no diagnostic; what to do needs the user's decision (below).
 **Placement:** 6.8.7 (the user, 2026-12-29: refused, as every other spelling is)
 **Discovered:** 2026-12-28, by the check of 6.8.6's plan for the two generic calls (D3); not one of them, and not their cause
 **Severity:** Medium: a silent wrong value, compile rc 0, also under `--strict`

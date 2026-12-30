@@ -284,13 +284,8 @@ order of the releases is roadmap.md § *The line after 6.8.1* (the user, 2026-12
 **6.8.0 — the first release after v6.7.x (roadmap_6.md)** (0)
 
 
-**6.8.7** (5)
+**6.8.7** (0)
 
-- [`env_block` answers 0 on agnos, and Linux has no `renameat2` wrapper](2026-12-24-kriya-env-block-is-empty-on-agnos-and-linux-has-no-renameat2.md)
-- [`o = &o2;` stores the address of `o2` in the first word of the struct `o`, with no message](2026-12-28-an-address-assigned-to-an-inline-struct-is-its-first-word.md)
-- [`idv<i64>(t)` with a struct of 16 bytes passes its first word, with no message](2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md)
-- [`var p: *P = &az;` with `az: Z[2]` compiles: the address of an array of structs has no struct type](2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md)
-- [A receiver, a branch or a type list that one reader does not know: fourteen older defects that 6.8.6 left](2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md)
 
 **7.0.0** (2)
 

@@ -1,6 +1,8 @@
-# `var p: *P = &az;` with `az: Z[2]` compiles: the address of an array of structs has no struct type
+# `var p: *P = &az;` with `az: Z[2]` compiles: the address of an array of structs has no struct type — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced on 6.8.5 and on the tree of 6.8.6, 2026-12-28. Refusing it changes what compiles, so it needs the
+> ✅ **RESOLVED in v6.8.7** (the user's D3, 2026-12-29). The filed program stops at 7:17, *cannot initialise 'p: \*P' from '&az', a '\*Z' - a pointer to a different struct type*, and `take(&az)` the same way; `var z: *Z = &az;` and `var w = &az;` are as they were. The address of an array has the type everywhere now: `*(&az)` is its first element and a generic's `T` is bound by it. A tuple's address stays without a type. Held by `refused_in_every_spelling.sh` and `spelling_twins.sh`.
+
+**Status:** ✅ **RESOLVED in v6.8.7** (see the banner). Was: 🟡 **OPEN** — reproduced on 6.8.5 and on the tree of 6.8.6, 2026-12-28. Refusing it changes what compiles, so it needs the
 user's decision (below).
 **Placement:** 6.8.7 (the user, 2026-12-29: refused, as every other spelling is)
 **Discovered:** 2026-12-28, by the lane of 6.8.6 that refuses a pointer to one struct where a pointer to another is stored (its D1)

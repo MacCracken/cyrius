@@ -1,6 +1,8 @@
-# A receiver, a branch or a type list that one reader does not know: fourteen older defects that 6.8.6 left
+# A receiver, a branch or a type list that one reader does not know: fourteen older defects that 6.8.6 left — RESOLVED
 
-**Status:** 🟡 **OPEN** — each program below was run with 6.8.5 and with the tree of 6.8.6, 2026-12-29: both have each defect. Six can be
+> ✅ **RESOLVED in v6.8.7** (the user's D3, 2026-12-29: what one spelling refuses, every spelling refuses). Run again on 6.8.7: C1 exits 3, C2 15, C3 4, D1 44, D3 19, D4 6; A1, A2, A3, B, C4, D2 and E2 are refused once, at the value, with a message. **E1 is no defect** and is unchanged: the guide gives `1 + t` and the unary operators the first word (agent default a10). F: sixteen nested calls take 25 M instructions. Held by `tests/gates/frontend/spelling_twins.sh`, `refused_in_every_spelling.sh` and `crossos/spelling_twins.tcyr`.
+
+**Status:** ✅ **RESOLVED in v6.8.7** (see the banner). Was: 🟡 **OPEN** — each program below was run with 6.8.5 and with the tree of 6.8.6, 2026-12-29: both have each defect. Six can be
 repaired as they are (C1, C2, C3, D1, D3, D4). The other eight refuse, or may refuse, what compiles today and need the user's word (*The
 questions*).
 **Placement:** 6.8.7 (the user, 2026-12-29: what one spelling refuses, every spelling refuses)

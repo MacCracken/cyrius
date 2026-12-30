@@ -1,6 +1,8 @@
-# `env_block` answers 0 on agnos, and Linux has no `renameat2` wrapper
+# `env_block` answers 0 on agnos, and Linux has no `renameat2` wrapper — RESOLVED
 
-**Status:** 🟡 **OPEN** — filed by kriya 1.9.5 from its hardening pass; both read and measured on 6.7.24. Read again 2026-12-29 on 6.8.6: all three asks stand.
+> ✅ **RESOLVED in v6.8.7**, all three asks. `env_block` answers the environment on agnos, built once from the staged `envp` (`tests/gates/platform/agnos_peer_fake_kernel.sh`). `sys_renameat2` with `RENAME_NOREPLACE`, `RENAME_EXCHANGE` and `RENAME_WHITEOUT` is there on every target: Linux and macOS have the call, Windows, agnos and cx answer -38, a file system without the flag -22 (Linux) or -45 (macOS). `sys_umask` answers the old mask; on Windows and agnos it is 0. Companions: `crossos/syscalls_renameat2.tcyr`, `crossos/syscalls_umask.tcyr`.
+
+**Status:** ✅ **RESOLVED in v6.8.7** (see the banner). Was: 🟡 **OPEN** — filed by kriya 1.9.5 from its hardening pass; both read and measured on 6.7.24. Read again 2026-12-29 on 6.8.6: all three asks stand.
 **Placement:** 6.8.7 (the user, 2026-12-29)
 **Severity:** Low. Each has a workaround in kriya; both are per-target code a program should not carry.
 

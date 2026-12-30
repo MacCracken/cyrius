@@ -322,7 +322,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
     up, as before. Two ways say nothing: `fn as_size(p): *Size { return p; }`, and for a field of a struct or a union `&x + offsetof(S, f)`.
   - Taken as before: an untyped name, `&z + n`, `alloc(..)`, 0, a `*i64`, a pointer to the same struct, and a `match` payload bound to its own struct.
     So is the address of an array of structs or of a tuple, which has no struct type
-    ([issue](docs/development/issues/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md)).
+    ([issue](docs/development/issues/archived/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md)).
 - **A handle of another struct is refused there too, a `Str` among them** (a6). `var p: *P = hz;` with `var hz: Z = alloc(16);` compiled with no
   message; `var p: *P = str_from("ab");` had a warning, and in a field none. The words are *cannot initialise 'p: \*P' from 'hz', a handle of 'Z' - a
   pointer to a different struct type*. A handle as the destination, `hp = q;`, is rebound at any type, as before (a8), and a `**P` takes any handle,
@@ -346,7 +346,7 @@ Agent defaults, NOT the user's decisions, each a fork that can still be turned (
   i64 - 'idv' returns the struct 'TT'*. In a plain function `idv<Bx<TT>>(b)` is refused as a return, and its field `.v` wherever a number is wanted:
   returned, passed, stored, compared, as an index or a range's end. An integer, a float, a struct of 8 bytes or less and a `Str` keep their value.
   - Not covered: `idv<i64>(t)`, whose list itself says i64
-    ([issue](docs/development/issues/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md)), and what is still the first word of any
+    ([issue](docs/development/issues/archived/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md)), and what is still the first word of any
     struct in any function: `1 + t`, `-t`, and an untyped parameter or return.
 - **Nor is it where the destination of a store calls a generic function** (D3, the same issue). `idp(&u).a = t;` put the 7 into `u.a`. It is *cannot
   assign 'idp(&u).a: i64' from 't', which is the struct 'TT' - store it through a '\*TT' or bind a field*, and the same for `ga(&u)[0] = t;`,
@@ -671,13 +671,13 @@ had both. Random programs found them.
 - Three neighbours of D1 and D3 that compile with a wrong value and no message. Refusing them changes what compiles, so they wait for the user's
   answer, and have no place yet:
   - [An address assigned to an inline struct is its first
-    word](docs/development/issues/2026-12-28-an-address-assigned-to-an-inline-struct-is-its-first-word.md), `o = &o2;`.
+    word](docs/development/issues/archived/2026-12-28-an-address-assigned-to-an-inline-struct-is-its-first-word.md), `o = &o2;`.
   - [A type argument written as i64 takes a struct's first
-    word](docs/development/issues/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md), `idv<i64>(t)`.
+    word](docs/development/issues/archived/2026-12-28-an-explicit-i64-type-argument-takes-a-structs-first-word.md), `idv<i64>(t)`.
   - [The address of an array of structs has no struct
-    type](docs/development/issues/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md), so a `*P` takes it.
+    type](docs/development/issues/archived/2026-12-28-the-address-of-an-array-of-structs-has-no-struct-type.md), so a `*P` takes it.
 - [Fourteen older defects that the checks of this release
-  met](docs/development/issues/2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md) and did not repair: a receiver, a branch
+  met](docs/development/issues/archived/2026-12-29-a-receiver-a-branch-or-a-type-list-that-one-reader-does-not-know.md) and did not repair: a receiver, a branch
   or a list of type arguments that one of the compiler's readers does not know. Each is in 6.8.5 too, with a program that shows it. Three crash and six
   give a wrong value with no message. Eight wait for the user's answer, and it has no place yet.
 - [`CYRIUS_IR=3` saves under 1 % of the

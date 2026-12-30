@@ -1,6 +1,8 @@
-# `o = &o2;` stores the address of `o2` in the first word of the struct `o`, with no message
+# `o = &o2;` stores the address of `o2` in the first word of the struct `o`, with no message — RESOLVED
 
-**Status:** 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28: a wrong value with no diagnostic; what to do needs the user's decision (below).
+> ✅ **RESOLVED in v6.8.7** (the user's D4, 2026-12-29: `o = &o2;` with two structs of one type copies o2, and the address of another struct is refused). The filed program exits 0 (`o.a` is no address any more) and `o.a * 10 + o.b` is 56; a local, a global, a captured name and a field agree. Held by `crossos/struct_address_assign_copies.tcyr`. ⚠ One row of the table below was wrong: `var o: TT = &o2;` does not copy, it declares a handle, a second name for o2, before and after. `o = if (c) { &o2 } else { &o3 };` still stores an address (6.7.15's D15).
+
+**Status:** ✅ **RESOLVED in v6.8.7** (see the banner). Was: 🟡 **OPEN** — reproduced on 6.8.5, 2026-12-28: a wrong value with no diagnostic; what to do needs the user's decision (below).
 **Placement:** 6.8.7 (the user, 2026-12-29: it copies)
 **Discovered:** 2026-12-28, by the scoping of 6.8.6's D1 (a pointer stored in a pointer to another struct); beside it, not part of it
 **Severity:** Medium: a silent wrong value, compile rc 0, also under `--strict`
