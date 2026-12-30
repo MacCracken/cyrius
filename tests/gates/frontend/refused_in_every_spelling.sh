@@ -35,7 +35,8 @@
 #             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused. And the count of
 #             `return callptr(&f);`, as of `return f();` and `return fncall0(&f);`
 #   HR        a handle bound to a pointer to another struct, or of another depth: `h = pz;`, `h = &z;`, `h = pp;`, whose fields it then read as
-#             its own. `var h: P = pz;` and `h = z;` are refused. (A handle of another struct is a rebind by the guide: K14)
+#             its own. `var h: P = pz;` and `h = z;` are refused. A `Str` handle too: `s = p;`. (A handle of another struct is a rebind by the
+#             guide: K14, K15)
 #   MV        a call of several values through `&f` where one struct or one tuple is wanted: declared, assigned, a field, an argument,
 #             returned. The first value was taken for the struct's address (a crash), or stored in it. `= f()` is refused in each
 #   K         what is taken as before, and what it gives
@@ -63,6 +64,7 @@
 # mutant: handle_takes_any_address src/frontend/parse/assign.cyr _hl_psrc_copy "        return _hl_psrc_bad(S, noff, a, e);" => "        return 0;" -> "HRa (x86"
 # mutant: pointer_is_judged_twice src/frontend/parse/assign.cyr _hl_psrc_bad " || _mv_dst_sid(S, noff) == 0" => "" -> "HRq (x86"
 # mutant: pointer_field_is_judged_twice src/frontend/parse/assign.cyr _hl_psrc_bad "_agc_ovr_is(noff) == 1 || " => "" -> "HRw (x86"
+# mutant: str_handle_takes_any_pointer src/frontend/parse/assign_copy.cyr _pcmpe_struct_assign "        elif (hd < 0) { _istr_pbad(S, noff, st, 0 - hd); }" => "" -> "HRs (x86"
 # mutant: known_callee_is_no_call src/frontend/parse/fn/call_args.cyr _mv_open "    if (TOKTYP(S, ti) == 137) { return _icall_open_at(S, ti); }" => "" -> "MVd (x86"
 # mutant: known_callee_is_the_wrapper src/frontend/parse/fn/call_args.cyr _mv_open_fi "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "MVq (x86"
 # mutant: known_callee_has_no_name src/frontend/parse/fn/call_args.cyr _mv_nm "    return TOKVAL(S, f);" => "    return noff;" -> "MVr (x86"
@@ -733,6 +735,8 @@ syscall(60, m());'
 PRE='include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
 include "lib/alloc.cyr"
+include "lib/string.cyr"
+include "lib/str.cyr"
 struct P { a: i64; b: i64; }
 struct Z { y: i32; x: i32; z: i64; }
 struct Q { a: i64; }
@@ -773,6 +777,21 @@ with HRq "a *P has its own words, once" "cannot assign 'p: *P' from '&gz', a '*Z
 syscall(60, m());'
 with HRw "and so has a pointer field" "cannot assign 'w.p: *P' from '&gz', a '*Z' - a pointer to a different struct type" 'fn m(): i64 { var w = W { 0, &g }; w.p = @@&gz; w.p = (@@&gz); w.p = if (w.n) { &g } else { @@&gz }; return w.p.b; }
 syscall(60, m());'
+with HRs "a Str handle: s = &g;" "$(QHR '&g' s)" 'fn m(): i64 {
+    var s: Str @@= &g; s = @@&g; s = (@@&g); s = if (g.b) { @@&g } else { s };
+    for (var i = 0; i < 1; s = @@&g) { i += 1; }
+    return s == &g;
+}
+syscall(60, m());'
+with HRsp "s = p;, a parameter and a closure; and of a *P that is captured, which was refused before" "$(QHR p s)" 'fn k(s: Str, p: *P): i64 { s = @@p; s = @@p + 0; return s == p; }
+fn m(p: *P): i64 { var s: Str @@= p; s = @@p; var f = |n| { var s: Str = 0; s = @@p; return n; }; return fncall1(f, 1) + k(s, p); }
+syscall(60, m(&g));'
+with HRsg "a global Str, in a fn and at top level: a call" "$(QHR 'mkp()' gs)" 'var gs: Str = 0;
+fn m(): i64 { gs = @@mkp(); return gs == &g; }
+gs = @@mkp();
+syscall(60, m());'
+with HRsd "of another depth: s = &t; of a handle t" "$(QHR '&t' s)" 'fn m(t: Str): i64 { var s: Str @@= &t; s = @@&t; return s == t; }
+syscall(60, m(0));'
 with K14 "control: what a handle is bound to: its own struct, memory of no struct, a handle of another struct" 78 'fn m(): i64 {
     var o = P { 3, 5 }; var p: *P = &o; var pp: **P = &p; var buf[16]; store64(&buf + 8, 7); var by: *i64 = &buf; var hz: Z = &gz;
     var h: P = &g; var r = h.b;
@@ -782,9 +801,18 @@ with K14 "control: what a handle is bound to: its own struct, memory of no struc
     return r;
 }
 syscall(60, m());'
+with K15 "control: what a Str handle is bound to: a Str, by its handle, its address or a *Str; memory of no struct; a handle of another struct" 71 'fn m(): i64 {
+    alloc_init();
+    var t: Str = Str { "abcdefg", 7 }; var q: *Str = str_from("ab"); var qq: **Str = &q; var buf[16]; store64(&buf + 8, 4);
+    var s = str_from("abc"); var r = str_len(s); var names: Str[2]; store64(&names + 8, 2);
+    s = &t; r += str_len(s); s = t; r += str_len(s); s = q; r += str_len(s); s = *qq; r += str_len(s); s = &names; r += str_len(s);
+    s = &buf; r += str_len(s); var by: *i64 = &buf; s = by; r += str_len(s); var h: P = &g; s = h; r += str_len(s) * 20; s = 0;
+    return r;
+}
+syscall(60, m());'
 
 echo
-floor=1078   # 154 programs on 7 targets
+floor=1113   # 159 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

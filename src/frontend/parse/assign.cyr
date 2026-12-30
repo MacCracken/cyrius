@@ -339,6 +339,18 @@ fn _hl_psrc_bad(S, noff, a, e): i64 {
     STI(S, sv);
     return 0;
 }
+# ... into a `Str` HANDLE alike (D3): `s = p;` with `p: *P`, `s = &o;`, `s = &s2;` made s read the other struct as its
+# header, where `var s: Str = p;` is refused. A `Str` handle is no operand of `_agc_operand`, so it is asked here (`ss`
+# the Str, the value at `st`, the cursor past it). A `*Str`, an untyped address and a handle rebind it. 0. CHANGELOG [6.8.7]
+fn _istr_pbad(S, noff, st, ss): i64 {
+    var sv = GTI(S);
+    var a = _ie_unparen(S, st, sv);
+    var e = _ie_pe;
+    STI(S, a);
+    if (_sdp_err(S, a, e, noff, ss) == 1) { _asg_tup_refd = 1; }
+    STI(S, sv);
+    return 0;
+}
 # ⛔ 6.7.11 — AN ASSIGNMENT FROM A STRUCT DEREFERENCE COPIES THE STRUCT (6.7.10 decision 6: `*p` is a struct
 # value, and the declaration `var d: S = *p;` copies it). `l = *p`, `G = *p` and `q = *p` (q a `*S` or a
 # handle) parsed `*p` as an expression and stored its first word — `l.b` / `G.b` stale, q REBOUND to that word

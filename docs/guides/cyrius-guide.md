@@ -2451,7 +2451,8 @@ For a struct of any size (6.7.10; through 6.7.9 only over 8 bytes):
   (`a = &l`), and `var q: P3 = &l;` declares one: a second name of `l`, not a copy.
 * `a = &z`, `a = pz` — a handle assigned the address of another struct, or a pointer to one — is refused, as `var a: P3 = &z;`
   is (6.8.7, D3), and so is a pointer of another depth (`a = pp` with `pp: **P3`). Through 6.8.6 `a` was bound to it, and read
-  its fields as a P3's. To lay a P3 over that memory, go through an untyped name: `var w = &z; a = w;`.
+  its fields as a P3's. A `Str` handle takes neither (`s = &z`, `s = pz`), as `var s: Str = &z;` does not. To lay a P3 over that
+  memory, go through an untyped name: `var w = &z; a = w;`.
 * `a = q` — a handle assigned a struct value (a variable, a by-value parameter, a field `b.v`, a
   call `mk(..)`, a method `q.dbl()`, an operator `l + r`) — copies INTO the struct `a` points at,
   as `*a = q` does in C. `a` still points where it did.
@@ -3464,7 +3465,7 @@ What is taken is as before: a pointer to the slot's own struct, a handle of it, 
 address moved (`&z + n` is a plain address, 6.7.11), a word's `&i`, a `*i64`. The payload `x` of a `match` arm `V(x)`
 is V's own struct. **To read one struct's memory as another on purpose, go through an untyped name:** `var a = &at; var
 s: *Size = a;`. The second line warns *assigning non-pointer to typed pointer*: it says that a type is given up. A
-handle as the DESTINATION (`var hp: P = ..; hp = q;`) takes no pointer to another struct either (6.8.7); a HANDLE of another
+handle as the DESTINATION (`var hp: P = ..; hp = q;`, a `Str` handle too) takes no pointer to another struct either (6.8.7); a HANDLE of another
 struct still rebinds it (`hp = hz;`, 6.6.16). In a generic, what
 is wrong at one type is said when the generic is used at that type: `fn f<T>(x: *T, b: *Bx<P>): i64 { var r: *Bx<T> = b;
 .. }` is right for `f<P>(..)` and refused for `f<Z>(..)`; so is an argument `tk<T>(b)`, which through 6.8.5 was refused
@@ -3701,7 +3702,7 @@ once at each wrong value, in the same words:
 | `var a, b, c = callptr(&two);`, `two` returns two values; `var a, b = callptr(&one);`; `var t: (i64, i64) = callptr(&tf);`, `tf` returns `(i64, f64)` | `= two()`, `= one()`, `= tf()` | what a register held |
 | `return callptr(&one);` in a fn declared `: (i64, i64)`, `one` returns one value (`fncall0(&one)` too) | `return one();` | what a register held |
 | `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
-| `h = pz;`, `h = &z;`, `h = pp;` into a handle `var h: P = ..`, z another struct and pp a `**P` | `var h: P = pz;`, `h = z;` | the other struct's fields |
+| `h = pz;`, `h = &z;`, `h = pp;` into a handle `var h: P = ..`, z another struct and pp a `**P`; `s = pz;` into a `Str` handle | `var h: P = pz;`, `h = z;`, `var s: Str = pz;` | the other struct's fields |
 | `var x: P = callptr(&two);`, `take(fncall0(&two))`, `o = ..`, `w.s = ..`, `return ..`, `two` returns two values and one struct (or, in an argument or a field, one tuple) is wanted | `= two()`, `take(two())` | a crash, or the first value in the struct |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
@@ -5040,7 +5041,8 @@ Str = *pp;` (`(*pp)`, a `pp: **Str` parameter's, `*GPPS`, `*gpps()`, `*w.pp`, `*
 p;` is (the user's D74, 2026-10-20; through 6.7.15 u was a handle on the header, so a later `a.len = 1` was seen
 through u), and at top level — in the declaration zone and after the first statement — `var U: Str = *GPP;` and `var
 V: Str = GP;` (GP a `*Str` global) copy, as `var W: Str = *GP;` does (D74, D18 (a); through 6.7.15 both bound a
-handle). Into a `*Str` or a handle, `q = *pp` (and `var q: *Str = *pp;`) stays the rebind `q = p` is. A `Str` HANDLE is rebound by every assignment, so `h = *p` with `p: *Str` (h a
+handle). Into a `*Str` or a handle, `q = *pp` (and `var q: *Str = *pp;`) stays the rebind `q = p` is. A `Str` HANDLE is rebound by every assignment that is not refused (a struct value of another type
+is, and since 6.8.7 a pointer to one: `h = pq;` with `pq: *Q`, as `var h: Str = pq;`), so `h = *p` with `p: *Str` (h a
 handle local, parameter or global; `*p` of any `*Str`-typed expression, wrapped, a for step, at top level) rebinds h
 to the header p points at — `h == p` afterwards, as after `h = p`, and a later `h.len = 2` is seen through p (the
 user's decision D20, 2026-10-19; through 6.7.15 h took the header's data word, with the warning *assigning
