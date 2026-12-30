@@ -5,11 +5,11 @@
 x86_64 sieve 174974
 x86_64 collatz 231739
 x86_64 fib 80083
-x86_64 matmul 62569
+x86_64 matmul 60553
 x86_64 lexid 157255
 x86_64 hash 87902
 x86_64 fields 78452
-x86_64 switch 122768
+x86_64 switch 122256
 aarch64 sieve 276747
 aarch64 collatz 360723
 aarch64 fib 103329

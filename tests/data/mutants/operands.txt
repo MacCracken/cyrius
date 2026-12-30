@@ -20,6 +20,9 @@ remainder_kept_across_a_landing src/common/util.cyr _opnd_reset " _dm_end = 0 - 
 negative_rounds_down src/backend/x86/opnd.cyr _dv_bias "    E3(S, 0xD00148);" => "" -> crossos/divide_by_constant.tcyr "by 8"
 remainder_keeps_the_bias src/backend/x86/opnd.cyr EMODR "    E3(S, 0xD02948);" => "" -> crossos/divide_by_constant.tcyr "by 8"
 sign_test_of_a_remainder src/backend/x86/opnd.cyr _dm_cmp0 "    if (op != 17 && op != 18) { return 0; }\n" => "" -> crossos/divide_by_constant.tcyr "by 8"
+# ... and the address of `a[i] OP= v` waits in a register
+address_in_a_used_register src/backend/x86/opnd.cyr _rx_park " || _fx_ex == 1" => "" -> crossos/memory_operand_shapes.tcyr "a[i] OP= v"
+address_unseen_by_the_ir src/backend/x86/opnd.cyr _rx_park "    if (_ir_enabled != 0) { _fx_ir_left(S, p, p - 1, 3); }\n" => "" -> tests/gates/codegen/operands_without_the_stack.sh "V CYRIUS_IR=3"
 # ... and a division by another constant is a product
 wide_factor_too_small src/backend/x86/opnd.cyr _dv_magic "    _dv_m = q * 2 + 1;" => "    _dv_m = q * 2;" -> crossos/divide_by_constant.tcyr "by 60"
 one_factor_for_all src/backend/x86/opnd.cyr _dv_magic "if (d - r <= (1 << L)) { return 1; }" => "if (d - r <= (2 << L)) { return 1; }" -> crossos/divide_by_constant.tcyr "by 60"

@@ -173,7 +173,9 @@ fn EPUSHR(S): i64 {
 }
 fn EPOPC(S): i64 {
     _xdepth = _xdepth - 1;
-    if (_rx_popc(S, _rx_take(S)) == 1) { return 0; }
+    var p = _rx_take(S);
+    if (_rx_popc(S, p) == 1) { return 0; }
+    if (_rx_park(S, p) == 1) { return 0; }
     if (_IR_REC0(S, IR_POP_RCX) == 1) { return 0; }
     EB(S, 0x59);
     return 0;
@@ -712,7 +714,7 @@ fn ELODC(S): i64 { _IR_REC0(S, IR_RAX_CLOBBER); if (_ir_enabled == 2) { return 0
 # through whatever rcx happened to hold — SIGSEGV on any struct with two or more field
 # stores. Its sibling ELODC (`mov rax, [rcx]`) already recorded IR_RAX_CLOBBER; this was the
 # store half of that pair, never brought along.
-fn ESTOC(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
+fn ESTOC(S): i64 { return ESTORE64(S); }
 fn ECMPR(S): i64 {
     if (_kfold_op(S, IR_CMP, 7) == 1) { _flags_reflect_rax = 0; return 0; }
     if (_rx_op(S, 0x3B) == 1) { return 0; }
@@ -920,10 +922,10 @@ fn ELOAD8(S): i64 { if (_ea_eload(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_L
 fn ELOAD16(S): i64 { if (_ea_eload(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD16) == 1) { return 0; } EB(S, 0x0F); EB(S, 0xB7); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
 fn ELOAD32(S): i64 { if (_ea_eload(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD32) == 1) { return 0; } EB(S, 0x8B); EB(S, 0x00); _flags_reflect_rax = 0; return 0; }
 fn ELOAD64(S): i64 { if (_ea_eload(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_LOAD64) == 1) { return 0; } E3(S, 0x008B48); _flags_reflect_rax = 0; return 0; }
-fn ESTORE8(S): i64 { if (_IR_REC0(S, IR_STORE8) == 1) { return 0; } E2(S, 0x0188); return 0; }
-fn ESTORE16(S): i64 { if (_IR_REC0(S, IR_STORE16) == 1) { return 0; } EB(S, 0x66); E2(S, 0x0189); return 0; }
-fn ESTORE32(S): i64 { if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x0189); return 0; }
-fn ESTORE64(S): i64 { if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
+fn ESTORE8(S): i64 { if (_rx_store(S, 1) == 1) { return 0; } if (_IR_REC0(S, IR_STORE8) == 1) { return 0; } E2(S, 0x0188); return 0; }
+fn ESTORE16(S): i64 { if (_rx_store(S, 2) == 1) { return 0; } if (_IR_REC0(S, IR_STORE16) == 1) { return 0; } EB(S, 0x66); E2(S, 0x0189); return 0; }
+fn ESTORE32(S): i64 { if (_rx_store(S, 4) == 1) { return 0; } if (_IR_REC0(S, IR_STORE32) == 1) { return 0; } E2(S, 0x0189); return 0; }
+fn ESTORE64(S): i64 { if (_rx_store(S, 8) == 1) { return 0; } if (_IR_REC0(S, IR_STORE64) == 1) { return 0; } E3(S, 0x018948); return 0; }
 fn EXORAA(S): i64 { if (_IR_REC0(S, IR_XOR_AA) == 1) { return 0; } E3(S, 0xC03148); _flags_set(S); return 0; }
 # Bitwise
 fn EANDR(S): i64 { _alu_rr(S, IR_AND, 4); return 0; }

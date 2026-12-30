@@ -26,10 +26,13 @@
 #   N <fn>       a call: no push and no pop, and no more copies of rax than named: arguments that are slots, sums, loads and
 #                constants, one that is a call and stands first, six of them (the last two are made in rax), a tail call. One
 #                that is a call and stands second leaves the first on the stack, and the pad for it: they are seen.
+#   S <fn>       `p[i] OP= v` leaves the stack alone: v a slot, a sum of products, a quotient; one with a call in v leaves the
+#                address there: it is seen.
 #   R <fn>       in a loop over locals every one of them is in a register, the operators' operands and the arguments too: no
 #                operator, load or store names the frame but the one that brings the parameter there.
 #   C            the compiler's own code: no push round one load, and at most 1 push in 40 instructions.
-#   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr and argument_shapes.tcyr: default, CYRIUS_DCE=1, CYRIUS_IR=3, both.
+#   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr, argument_shapes.tcyr and memory_operand_shapes.tcyr: default,
+#                CYRIUS_DCE=1, CYRIUS_IR=3, both.
 #   E            CYRIUS_IR=3 keeps the landing in front of code that is taken back: a program that reads `a[3]` right behind
 #                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
 #                twenty times slower, with every value right.)
@@ -53,6 +56,8 @@
 # mutant: arguments_on_the_stack src/backend/x86/opnd.cyr _ag_fold "    if (p != c) { return n; }" => "    return n;" -> "N slots"
 # mutant: first_argument_copied src/backend/x86/opnd.cyr _ag_fold "if (j == 0 && lo > 0) {" => "if (j == 9 && lo > 0) {" -> "N slots"
 # mutant: picker_knows_two_registers src/backend/x86/decode.cyr _ra_ref "    if ((m & 0xC7) != 0x85) { return 0; }" => "    if ((m & 0xF7) != 0x85) { return 0; }" -> "R calls"
+# mutant: address_on_the_stack src/backend/x86/opnd.cyr _rx_park "    if (p < 0 || p == c) { return 0; }" => "    return 0;" -> "S isum"
+# mutant: address_copied_back src/backend/x86/opnd.cyr _rx_store "c != _pk_end" => "c != 0 - 1" -> "S isum"
 # mutant: global_address_first src/backend/x86/emit.cyr _ev_rip "    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }\n" => "" -> "G gread"
 # mutant: far_global_cut src/backend/x86/fixup.cyr _fx_rel32 "{ _fx_too_far(); }" => "{ }" -> "F "
 # mutant: draft_judged src/backend/x86/fixup.cyr FIXUP "    _fx_draft = dce;\n" => "" -> "F "
@@ -141,6 +146,10 @@ var gb: i8 = 3;
 fn gread(a, b): i64 { return g; }
 fn gread4(a, b): i64 { return gi + gb; }
 fn gwrite(a, b): i64 { g = a; gi = b; gb = b; return 0; }
+fn iadd(p: *i64, i, v): i64 { p[i] += v; return 0; }
+fn isum(p: *i64, i, v): i64 { p[i] -= v * (p[i] - v); return 0; }
+fn iquo(p: *i32, i, v): i64 { p[i] /= 10; return 0; }
+fn icall(p: *i64, i, v): i64 { p[i] += id1(v); return 0; }
 fn id1(a): i64 { return a; }
 fn id2(a, b): i64 { return a ^ b; }
 fn id3(a, b, c): i64 { return a ^ b ^ c; }
@@ -224,6 +233,13 @@ for f in slots:0:0 sums:0:0 six:0:2 first:0:1 tail:0:0 second:4:1; do
     if [ "$n" -gt 7 ] && [ "$s" = "$w" ] && [ "$m" -le "$c" ]; then ok "N $f"
     else bad "N $f: $s pushes and pops in $n instructions (want $w), $m copies of rax (want at most $c)"; fi
 done
+for f in iadd:0:0 isum:2:0 iquo:0:0 icall:4:2; do
+    w=${f#*:}; f=${f%%:*}; c=${w#*:}; w=${w%:*}
+    body "$f" > "$T/b"
+    n=$(wc -l < "$T/b"); s=$(grep -cE '^(41 )?5[0189abef] ' "$T/b" || :); m=$(grep -cE '^(59|4c 89 d9) ' "$T/b" || :)
+    if [ "$n" -gt 7 ] && [ "$s" = "$w" ] && [ "$m" = "$c" ]; then ok "S $f"
+    else bad "S $f: $s pushes and pops in $n instructions (want $w), the address brought back to rcx $m times (want $c)"; fi
+done
 for f in loop calls; do
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^48 ((0f af|[0-9a-f][3b]) (85|8d|95|b5|bd)|[0-9a-f][19] (85|8d)) ' "$T/b" || :)
@@ -250,7 +266,7 @@ else bad "C the compiler: $2 pushes in $1 instructions (want under a fortieth of
 
 run() {   # <row> [VAR=value]...
     row=$1; shift
-    for p in operand argument; do
+    for p in operand argument memory_operand; do
         rc=0; env "$@" "$CC" < tests/tcyr/crossos/${p}_shapes.tcyr > "$T/p" 2> "$T/p.err" || rc=$?
         if [ $rc -ne 0 ] || [ ! -s "$T/p" ]; then bad "V $row: ${p}_shapes does not compile"; continue; fi
         chmod +x "$T/p"; "$T/p" > "$T/p.out" 2>&1 || rc=$?
