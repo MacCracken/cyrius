@@ -173,7 +173,7 @@ This means "building Rust from source" actually means "downloading a binary comp
 
 ## Reference Library: Vidya
 
-[vidya](../../../vidya) (`../vidya`) is the multi-language programming reference library. It contains tested implementations across Rust, C, Python, Go, TypeScript, and Shell — including `compiler_bootstrapping`, `instruction_encoding`, `kernel_topics`, `memory_management`, `concurrency`, and `type_systems`.
+[vidya](https://github.com/MacCracken/vidya) (`../vidya` beside this checkout) is the multi-language programming reference library. It contains tested implementations across Rust, C, Python, Go, TypeScript, and Shell — including `compiler_bootstrapping`, `instruction_encoding`, `kernel_topics`, `memory_management`, `concurrency`, and `type_systems`.
 
 Cyrius learns from all of them. Every mistake documented in vidya's gotchas, every cross-language comparison, every performance note — these inform the language design. Vidya is the corpus of what existing languages got right and wrong. Cyrius is the response.
 
