@@ -8,7 +8,7 @@
 # wrote the same address. x86_64 and riscv64 count what stands in front.
 #
 # Rows, the image as it is and with CYRIUS_PIE=1, each with CYRIUS_DCE=1 too, where dead fns in front of the entry and
-# of f have gone (the code is shorter by the bytes the note names):
+# of f have gone (the code is shorter by the bytes the note names, and by the nops of the fns that stay: 6.8.7):
 #   map    CYRIUS_SYMS names f at an address where the image has a fn's first instruction (stp x29, x30, [sp, #-16]!)
 #   boots  the image reads that word through `&f`, calls f through the pointer and a closure through its own, and
 #          powers the machine off
@@ -73,15 +73,16 @@ putc(load8(s + 1));
 power_off();
 EOK
 u() { od -An -v -tu8 -j"$2" -N8 "$1" | tr -d ' '; }
+nn() { od -An -v -tx4 -w4 "$1" | grep -c '^ d503201f$' || true; }   # the nops of an image
 for m in "CYRIUS_PIE=0 CYRIUS_DCE=0" "CYRIUS_PIE=0 CYRIUS_DCE=1" "CYRIUS_PIE=1 CYRIUS_DCE=0" "CYRIUS_PIE=1 CYRIUS_DCE=1"; do
     # shellcheck disable=SC2086 # $m is two assignments
     rc=0; env $m CYRIUS_SYMS="$T/syms" "$T/main_aarch64" < "$T/k.cyr" > "$T/k" 2> "$T/e" || rc=$?
     if [ "$rc" != 0 ] || [ ! -s "$T/k" ]; then bad "map: ($m) the image does not build, rc $rc: $(grep -m1 '^error' "$T/e" || true)"; continue; fi
     z=$(u "$T/k" $(($(u "$T/k" 40) + 96)))   # the size of .text, the first section
     case $m in
-        *DCE=0) z0=$z ;;
+        *DCE=0) z0=$z; n0=$(nn "$T/k") ;;
         *) b=$(sed -n 's/^note: \([0-9]*\) bytes of dead code eliminated (.*$/\1/p' "$T/e"); d=$((z0 - z - ${b:-0}))
-           [ "${b:-0}" -gt 0 ] && [ "$d" -ge -4 ] && [ "$d" -le 4 ] || bad "boots: ($m) the code is $z0 bytes without the flag and $z with it, and the note says that ${b:-none} went" ;;
+           [ "${b:-0}" -gt 0 ] && [ "$d" -ge -4 ] && [ "$d" -le $(((n0 - $(nn "$T/k")) * 4 + 4)) ] || bad "boots: ($m) the code is $z0 bytes without the flag and $z with it, and the note says that ${b:-none} went" ;;
     esac
     va=$(sed -n 's/ f$//p' "$T/syms")
     # The one segment's address in memory; it is loaded from the file's first byte.

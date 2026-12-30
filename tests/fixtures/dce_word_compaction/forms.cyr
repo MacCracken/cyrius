@@ -57,7 +57,7 @@ var live[8];
 var swept[8];
 fn pass(name, site, tgt, want): i64 {
     var k = 0;
-    while (k < 48) { store32(_codebuf_base + k, NOP); k = k + 4; }
+    while (k < 48) { store32(_codebuf_base + k, 0); k = k + 4; }
     SCP(S, site);
     EJMP(S, tgt);
     SCP(S, 48);
@@ -81,6 +81,80 @@ fn pass(name, site, tgt, want): i64 {
     _had_error = 0;
     return row(got == want, name);
 }
+# The nops of two live fns, [0, 36) and [36, 44), and of 12 bytes behind them. Those that stay: a fn's first word; one
+# that a jump lands on; the two words of an address (riscv64's 0 for a fn that nothing defines begins with one,
+# aarch64's ends with one); and the ones outside. Those that go: 8, 16, 40, and 28, the one in front of a near call,
+# which the fixup names.
+#   0 first   4 j 12   8 nop  12 landing  16 nop  20 24 an address  28 nop  32 j 0, called | 36 first  40 nop | 44 48 52
+# `raw` 1: a byte of an `asm` block stands in each fn. Then none goes.
+fn nops(name, raw): i64 {
+    var k = 0;
+    while (k < 56) { store32(_codebuf_base + k, NOP); k = k + 4; }
+    _dcw_raw_n = 0;
+    if (raw == 1) { bytes(16, 1); bytes(40, 1); store32(_codebuf_base + 16, NOP); store32(_codebuf_base + 40, NOP); }
+    SCP(S, 4); EJMP(S, 12);
+    SCP(S, 32); EJMP(S, 0);
+    SCP(S, 56);
+    SFCNT(S, 2);
+    S64(_fixup_base, 20);
+    S64(_fixup_base + 8, 0);
+    S64(_fixup_base + 16, 28);
+    S64(_fixup_base + 24, 2 << 56);
+    S64(_fnt_offsets, 0);
+    SFNE(S, 0, 36);
+    S64(_fnt_offsets + 8, 36);
+    SFNE(S, 1, 44);
+    store8(&live, 3);
+    store8(&swept, 0);
+    _dcw_end = 56;
+    _dce_gone = 0;
+    _dce_host_build(S, 2);
+    var n = _dce_word_compact(S, &live, &swept, 2, NOP);
+    var g = 1;
+    if (_had_error != 0) { g = 0; }
+    _had_error = 0;
+    _dcw_raw_n = 0;
+    SFCNT(S, 0);
+    if (raw == 1) {
+        if (n != 0 || GCP(S) != 56 || L64(_fixup_base + 16) != 28) { g = 0; }
+        return row(g, name);
+    }
+    #   0 first   4 j 8   8 landing  12 16 an address  20 j 0, called | 24 first | 28 32 36
+    if (n != 16 || GCP(S) != 40 || GFNE(S, 0) != 24) { g = 0; }
+    if (L64(_fnt_offsets + 8) != 24 || GFNE(S, 1) != 28) { g = 0; }
+    if (_backend_rel_at(4, 40) != 8 || _backend_rel_at(20, 40) != 0) { g = 0; }
+    if (L64(_fixup_base) != 12 || L64(_fixup_base + 16) != 20) { g = 0; }
+    k = 0;
+    while (k < 40) {
+        if (k != 4 && k != 20) { if (load32(_codebuf_base + k) != NOP) { g = 0; } }
+        k = k + 4;
+    }
+    return row(g, name);
+}
+# A dead body inside a live fn, nops by now as the sweep leaves it: it goes as a body, and so does the fixup in it.
+fn inside(name): i64 {
+    var k = 0;
+    while (k < 48) { store32(_codebuf_base + k, 0); k = k + 4; }
+    while (k > 32) { k = k - 4; store32(_codebuf_base + k - 16, NOP); }
+    SCP(S, 48);
+    SFCNT(S, 1);
+    S64(_fixup_base, 20);
+    S64(_fixup_base + 8, 2 << 56);
+    S64(_fnt_offsets, 0);
+    SFNE(S, 0, 48);
+    S64(_fnt_offsets + 8, 16);
+    SFNE(S, 1, 32);
+    store8(&live, 1);
+    store8(&swept, 2);
+    _dcw_end = 48;
+    _dce_host_build(S, 2);
+    var n = _dce_word_compact(S, &live, &swept, 2, NOP);
+    var g = 0;
+    if (n == 16 && GCP(S) == 32 && _had_error == 0 && L64(_fixup_base) == 0 - 1) { g = 1; }
+    _had_error = 0;
+    SFCNT(S, 0);
+    return row(g, name);
+}
 # The raw bytes of an `asm` block: [lo, hi) is what the list holds last, `n` how many entries it has.
 fn raw(name, n, lo, hi): i64 {
     if (_dcw_raw_n != n) { return row(0, name); }
@@ -98,6 +172,9 @@ fn shared_rows(): i64 {
     pass("a live fn's jump into the dead one", 0, 20, 0 - 9);
     pass("a jump into the dead one from outside every fn", 40, 24, 0 - 9);
     pass("a jump past the end of the code", 0, 64, 0 - 9);
+    nops("the nops of a live fn, but its first word, a landing and an address", 0);
+    nops("all of them stay beside an asm block", 1);
+    inside("a dead body inside a live fn goes with its fixups");
     bytes(100, 3);
     raw("three raw bytes are one entry", 1, 100, 103);
     row(_dcw_raw_at(96) == 0 && _dcw_raw_at(100) == 1 && _dcw_raw_at(104) == 0, "the word that holds them, and no other");

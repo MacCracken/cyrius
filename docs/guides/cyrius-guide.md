@@ -9710,6 +9710,9 @@ code kept its size. The data moves up behind the code that stays. A dead fn that
 has a word of zeros where it called a fn that went, which no core executes. An aarch64 executable's data begins
 on a multiple of 64 KiB in the file, so that file gets smaller in steps of 64 KiB, or not at all: read the change from
 `.text`. So no image keeps `nop`s for its dead code any more; `object;` and cx have no dead-code pass.
+The `nop`s of the functions that stay go too on these two (6.8.7): a branch's spare word, the word in front of a near call,
+a frame's second instruction. The note does not count them. A function with an `asm` block keeps every word, its own
+`nop`s among them, and so does top-level code.
 
 ⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
 so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` can take out.

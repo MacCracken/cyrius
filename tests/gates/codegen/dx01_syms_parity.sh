@@ -136,11 +136,14 @@ done
 
 # ── 6.8.4: so does aarch64's and riscv64's, whose dead bodies go too ──
 # The same program: dead_a is not listed, and each fn that is listed is lower than in the plain map by the bytes that
-# went and has the words there that it has in the plain image, but for its calls (one, main's of live_fn).
+# went and has the words there that it has in the plain image, but for its nops (6.8.7: they went too, and the note does
+# not name them) and how far its jumps and its call go (main's of live_fn).
 u8at() { od -An -v -tu8 -j"$2" -N8 "$1" | tr -d ' '; }
 body() {   # body <image> <address> <words>: the words, from the segment the code is in
     od -An -v -tx4 -w4 -j$((0x$2 - $(u8at "$1" 80) + $(u8at "$1" 72))) -N$(($3 * 4)) "$1" | tr -d ' '
 }
+NOPS='^ *\(d503201f\|00000013\)$'
+jumps() { if [ "$A" = a64 ]; then sed 's/^[19][4-7]......$/jump/'; else sed 's/^......[6e]f$/jump/'; fi; }   # without their distance
 for A in a64 rv64; do
     for M in CYRIUS_WX=1 CYRIUS_WX=0 CYRIUS_PIE=1; do
         env $M CYRIUS_SYMS="$TMP/wp.syms" "$TMP/cc_$A" < "$TMP/sy.cyr" > "$TMP/wp.bin" 2> /dev/null
@@ -151,11 +154,12 @@ for A in a64 rv64; do
         [ "$(wc -l < "$TMP/wd.syms")" -eq 2 ] || { echo "FAIL: $A ($M): the map of the compacted image is not live_fn and main: $(tr '\n' ' ' < "$TMP/wd.syms")"; exit 1; }
         for fnn in live_fn main; do
             p=$(va_of "$TMP/wp.syms" $fnn); d=$(va_of "$TMP/wd.syms" $fnn)
-            [ -n "$p" ] && [ -n "$d" ] && [ $((0x$p - 0x$d)) = "$ELIM" ] \
-                || { echo "FAIL: $A ($M): CYRIUS_DCE=1 puts $fnn at ${d:-nothing}, want the plain ${p:-?} - $ELIM"; exit 1; }
-            body "$TMP/wp.bin" "$p" 12 > "$TMP/wp.w"; body "$TMP/wd.bin" "$d" 12 > "$TMP/wd.w"
+            x=$((($(od -An -v -tx4 -w4 "$TMP/wp.bin" | grep -c "$NOPS" || true) - $(od -An -v -tx4 -w4 "$TMP/wd.bin" | grep -c "$NOPS" || true)) * 4))
+            [ -n "$p" ] && [ -n "$d" ] && [ $((0x$p - 0x$d)) -ge "$ELIM" ] && [ $((0x$p - 0x$d)) -le $((ELIM + x)) ] \
+                || { echo "FAIL: $A ($M): CYRIUS_DCE=1 puts $fnn at ${d:-nothing}, want the plain ${p:-?} - $ELIM, and $x less at most"; exit 1; }
+            body "$TMP/wp.bin" "$p" 12 | grep -v "$NOPS" | jumps > "$TMP/wp.w"; k=$(wc -l < "$TMP/wp.w"); body "$TMP/wd.bin" "$d" "$k" | jumps > "$TMP/wd.w"
             n=$(paste "$TMP/wp.w" "$TMP/wd.w" | awk '$1 != $2' | wc -l)
-            [ "$(wc -l < "$TMP/wp.w")" -eq 12 ] && [ "$n" -le 1 ] || { echo "FAIL: $A ($M): $fnn is not at $d in the compacted image: $n of its first 12 words differ"; exit 1; }
+            [ "$k" -ge 9 ] && [ "$n" -eq 0 ] || { echo "FAIL: $A ($M): $fnn is not at $d in the compacted image: $n of its first 12 words differ"; exit 1; }
         done
     done
 done

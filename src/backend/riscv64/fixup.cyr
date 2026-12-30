@@ -173,7 +173,7 @@ fn _backend_rel_trap(at): i64 {
 fn _backend_fn_addr(S, coff, idx, entry): i64 { return _rv_patch_fn(coff, 3, idx); }
 # A kernel image's entry has three addresses that are no fixup's (`_rv_k_patch`).
 fn _backend_code_moved(S): i64 {
-    if (L64(S + 0x18FCA0) == 1) { _rv_k_la = _rv_k_la - _wp_shift(S, _rv_k_la); }
+    if (L64(S + 0x18FCA0) == 1) { _rv_k_la = _rv_k_la - _dcw_shift(_rv_k_la); }
     return 0;
 }
 # The low `n` bits of v as a signed number, and the distance a jal's word holds (`_rv_j` writes it).
