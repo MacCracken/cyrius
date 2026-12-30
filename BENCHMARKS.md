@@ -12,264 +12,317 @@
 > compiler's `CYRIUS_PROF`) and `size/*` rows are byte counts: neither touches
 > `lib/bench.cyr`, so both are unaffected in every regime. `phase_gvar` and `phase_parse` name other
 > work since 6.8.2. See `docs/development/benchmark-regimes.md`.
+>
+> `instructions/<loop>_<target>` rows (6.8.7) are instructions run, exact and the same on every box:
+> `benches/loop_instructions.sh`. The `loop/*` rows are the same loops in time, and move with their placement.
 
 ## Run History
 
 | | Run 1 | Run 2 | Run 3 |
 |---|---|---|---|
-| **Date** | `2026-12-25T21:18:05Z` | `2026-12-27T19:37:47Z` | `2026-12-29T12:01:46Z` |
-| **Commit** | `bde9ecff6` | `935b296a6` | `81fccd1c0` |
+| **Date** | `2026-12-27T19:37:47Z` | `2026-12-29T12:01:46Z` | `2026-12-30T09:13:33Z` |
+| **Commit** | `935b296a6` | `81fccd1c0` | `4a340f38e` |
 
 ## alloc
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| 1KB | 7ns | 7ns | 7ns | - |
-| 64B | 7ns | 7ns | 7ns | - |
-| 8B | 7ns | 7ns | 7ns | - |
-| burst_100x64 | 498ns | 505ns | 504ns | +1.2% |
+| 1KB | 7ns | 7ns | 6ns | -14.3% |
+| 64B | 7ns | 7ns | 6ns | -14.3% |
+| 8B | 7ns | 7ns | 6ns | -14.3% |
+| burst_100x64 | 505ns | 504ns | 491ns | -2.8% |
 
 ## array_field
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| if_chain | 919ns | 945ns | 936ns | +1.8% |
-| inline_array | 316ns | 315ns | 314ns | -0.6% |
-| load64 | 349ns | 350ns | 346ns | -0.9% |
-| local_array | 296ns | 296ns | 295ns | -0.3% |
-| named_unrolled | 198ns | 198ns | 197ns | -0.5% |
-| ptr_helper | 313ns | 315ns | 312ns | -0.3% |
-| side_buffer | 334ns | 333ns | 379ns | +13.5% |
+| if_chain | 945ns | 936ns | 979ns | +3.6% |
+| inline_array | 315ns | 314ns | 188ns | -40.3% |
+| load64 | 350ns | 346ns | 230ns | -34.3% |
+| local_array | 296ns | 295ns | 169ns | -42.9% |
+| named_unrolled | 198ns | 197ns | 158ns | -20.2% |
+| ptr_helper | 315ns | 312ns | 197ns | -37.5% |
+| side_buffer | 333ns | 379ns | 189ns | -43.2% |
 
 ## compiler
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| ark | 16ms | 16ms | 16ms | -1.7% |
-| cyrdoc | 23ms | 23ms | 23ms | +0.5% |
-| cyrfmt | 17ms | 16ms | 17ms | -1.4% |
-| cyrlint | 33ms | 33ms | 34ms | +2.1% |
-| phase_emit | 355us | 358us | 361us | +1.7% |
-| phase_fixup | 9ms | 10ms | 10ms | +8.4% |
-| phase_gvar | 5ms | 5ms | 5ms | +18.4% |
-| phase_lex | 30ms | 30ms | 31ms | +5.3% |
-| phase_parse | 223ms | 227ms | 234ms | +4.8% |
-| phase_pp | 41ms | 40ms | 43ms | +4.5% |
-| phase_scan | 20ms | 21ms | 22ms | +6.1% |
-| phase_write | 0ns | 1us | 41us | - |
-| scale_20k_const_globals | 18ms | 18ms | 19ms | +5.4% |
-| scale_20k_deferred_globals | 62ms | 61ms | 62ms | -0.3% |
-| scale_20k_enum_members | 14ms | 13ms | 14ms | +1.4% |
-| self_compile | 332ms | 335ms | 349ms | +5.0% |
-| trivial | 1ms | 1ms | 1ms | -1.4% |
+| ark | 16ms | 16ms | 14ms | -11.4% |
+| cyrdoc | 23ms | 23ms | 20ms | -12.9% |
+| cyrfmt | 16ms | 17ms | 14ms | -13.2% |
+| cyrlint | 33ms | 34ms | 28ms | -14.3% |
+| phase_emit | 358us | 361us | 330us | -7.8% |
+| phase_fixup | 10ms | 10ms | 7ms | -29.9% |
+| phase_gvar | 5ms | 5ms | 4ms | -9.9% |
+| phase_lex | 30ms | 31ms | 24ms | -19.1% |
+| phase_parse | 227ms | 234ms | 205ms | -9.8% |
+| phase_pp | 40ms | 43ms | 30ms | -24.8% |
+| phase_scan | 21ms | 22ms | 17ms | -15.5% |
+| phase_write | 1us | 41us | 32us | +3100.0% |
+| scale_20k_const_globals | 18ms | 19ms | 15ms | -16.8% |
+| scale_20k_deferred_globals | 61ms | 62ms | 51ms | -15.0% |
+| scale_20k_enum_members | 13ms | 14ms | 11ms | -11.1% |
+| self_compile | 335ms | 349ms | 293ms | -12.4% |
+| trivial | 1ms | 1ms | 1ms | -2.8% |
 
 ## dispatch
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| chain_16 | 44ns | 44ns | 44ns | - |
-| chain_8 | 14ns | 14ns | 15ns | +7.1% |
-| switch_16 | 29ns | 30ns | 29ns | - |
-| switch_8 | 15ns | 16ns | 16ns | +6.7% |
+| chain_16 | 44ns | 44ns | 33ns | -25.0% |
+| chain_8 | 14ns | 15ns | 14ns | - |
+| switch_16 | 30ns | 29ns | 26ns | -13.3% |
+| switch_8 | 16ns | 16ns | 14ns | -12.5% |
 
 ## float
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
 | f64_add | 2ns | 2ns | 2ns | - |
 | f64_div | 2ns | 2ns | 2ns | - |
 | f64_eq | 2ns | 2ns | 2ns | - |
-| f64_fmod_gap0 | 7ns | 7ns | 7ns | - |
-| f64_fmod_gap15 | 8ns | 7ns | 8ns | - |
-| f64_fmod_gap2097 | 469ns | 466ns | 461ns | -1.7% |
-| f64_fmod_mixed | 8ns | 9ns | 9ns | +12.5% |
+| f64_fmod_gap0 | 7ns | 7ns | 6ns | -14.3% |
+| f64_fmod_gap15 | 7ns | 8ns | 7ns | - |
+| f64_fmod_gap2097 | 466ns | 461ns | 523ns | +12.2% |
+| f64_fmod_mixed | 9ns | 9ns | 10ns | +11.1% |
 | f64_from | 2ns | 2ns | 2ns | - |
 | f64_lt | 2ns | 2ns | 2ns | - |
-| f64_mul | 2ns | 3ns | 2ns | - |
-| f64_parse_18 | - | 91ns | 90ns | -1.1% |
-| f64_parse_2 | - | 18ns | 18ns | - |
-| f64_parse_5 | - | 23ns | 23ns | - |
-| f64_parse_8 | - | 28ns | 28ns | - |
-| f64_parse_n_18 | - | 84ns | 86ns | +2.4% |
-| f64_parse_n_2 | - | 18ns | 18ns | - |
-| f64_parse_n_5 | - | 23ns | 23ns | - |
-| f64_parse_n_8 | - | 29ns | 28ns | -3.4% |
-| f64_rem_euclid_mixed | 13ns | 13ns | 10ns | -23.1% |
+| f64_mul | 3ns | 2ns | 2ns | -33.3% |
+| f64_parse_18 | 91ns | 90ns | 83ns | -8.8% |
+| f64_parse_2 | 18ns | 18ns | 16ns | -11.1% |
+| f64_parse_5 | 23ns | 23ns | 22ns | -4.3% |
+| f64_parse_8 | 28ns | 28ns | 27ns | -3.6% |
+| f64_parse_n_18 | 84ns | 86ns | 78ns | -7.1% |
+| f64_parse_n_2 | 18ns | 18ns | 16ns | -11.1% |
+| f64_parse_n_5 | 23ns | 23ns | 22ns | -4.3% |
+| f64_parse_n_8 | 29ns | 28ns | 27ns | -6.9% |
+| f64_rem_euclid_mixed | 13ns | 10ns | 9ns | -30.8% |
 | f64_to | 2ns | 2ns | 2ns | - |
 
 ## fmt
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| hex | 16ns | 15ns | 15ns | -6.2% |
-| int_large | 14ns | 14ns | 14ns | - |
-| int_small | 7ns | 7ns | 7ns | - |
-| sprintf | 73ns | 73ns | 73ns | - |
-| str_cat | 62ns | 61ns | 61ns | -1.6% |
-| str_from_int | 24ns | 24ns | 26ns | +8.3% |
+| hex | 15ns | 15ns | 15ns | - |
+| int_large | 14ns | 14ns | 15ns | +7.1% |
+| int_small | 7ns | 7ns | 9ns | +28.6% |
+| sprintf | 73ns | 73ns | 76ns | +4.1% |
+| str_cat | 61ns | 61ns | 64ns | +4.9% |
+| str_from_int | 24ns | 26ns | 26ns | +8.3% |
 
 ## freelist
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| alloc_free_1KB | 12ns | 11ns | 13ns | +8.3% |
-| alloc_free_64 | 11ns | 12ns | 12ns | +9.1% |
-| alloc_free_64KB | 24ns | 24ns | 23ns | -4.2% |
-| alloc_touch_free_64KB | 47ns | 46ns | 48ns | +2.1% |
-| calloc_64 | 19ns | 20ns | 19ns | - |
-| calloc_64KB | 4us | 4us | 6us | +41.6% |
+| alloc_free_1KB | 11ns | 13ns | 11ns | - |
+| alloc_free_64 | 12ns | 12ns | 10ns | -16.7% |
+| alloc_free_64KB | 24ns | 23ns | 20ns | -16.7% |
+| alloc_touch_free_64KB | 46ns | 48ns | 43ns | -6.5% |
+| calloc_64 | 20ns | 19ns | 17ns | -15.0% |
+| calloc_64KB | 4us | 6us | 4us | -3.5% |
 
 ## hashmap
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| delete | 128ns | 127ns | 124ns | -3.1% |
-| has | 28ns | 28ns | 28ns | - |
-| insert_10 | 266ns | 267ns | 267ns | +0.4% |
-| lookup_hit | 28ns | 29ns | 28ns | - |
-| lookup_miss | 36ns | 36ns | 36ns | - |
+| delete | 127ns | 124ns | 144ns | +13.4% |
+| has | 28ns | 28ns | 31ns | +10.7% |
+| insert_10 | 267ns | 267ns | 305ns | +14.2% |
+| lookup_hit | 29ns | 28ns | 31ns | +6.9% |
+| lookup_miss | 36ns | 36ns | 40ns | +11.1% |
+
+## instructions
+
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
+|---|---|---|---|---|
+| collatz_aarch64 | - | - | 218,018 | - |
+| collatz_cx | - | - | 850,821 | - |
+| collatz_riscv64 | - | - | 226,907 | - |
+| collatz_x86_64 | - | - | 231,737 | - |
+| fib_aarch64 | - | - | 82,663 | - |
+| fib_cx | - | - | 214,407 | - |
+| fib_riscv64 | - | - | 108,498 | - |
+| fib_x86_64 | - | - | 80,083 | - |
+| fields_aarch64 | - | - | 100,462 | - |
+| fields_cx | - | - | 332,556 | - |
+| fields_riscv64 | - | - | 104,909 | - |
+| fields_x86_64 | - | - | 78,446 | - |
+| hash_aarch64 | - | - | 109,655 | - |
+| hash_cx | - | - | 361,210 | - |
+| hash_riscv64 | - | - | 126,289 | - |
+| hash_x86_64 | - | - | 87,896 | - |
+| lexid_aarch64 | - | - | 147,134 | - |
+| lexid_cx | - | - | 465,939 | - |
+| lexid_riscv64 | - | - | 154,951 | - |
+| lexid_x86_64 | - | - | 157,251 | - |
+| matmul_aarch64 | - | - | 60,852 | - |
+| matmul_cx | - | - | 200,005 | - |
+| matmul_riscv64 | - | - | 97,550 | - |
+| matmul_x86_64 | - | - | 50,879 | - |
+| sieve_aarch64 | - | - | 189,413 | - |
+| sieve_cx | - | - | 667,597 | - |
+| sieve_riscv64 | - | - | 187,860 | - |
+| sieve_x86_64 | - | - | 174,968 | - |
+| switch_aarch64 | - | - | 165,180 | - |
+| switch_cx | - | - | 638,910 | - |
+| switch_riscv64 | - | - | 163,201 | - |
+| switch_x86_64 | - | - | 122,250 | - |
 
 ## intern
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| classify | 2ns | 2ns | 2ns | - |
+| classify | 2ns | 2ns | 3ns | +50.0% |
 | ptr_eq | 2ns | 2ns | 2ns | - |
-| str_eq | 35ns | 34ns | 34ns | -2.9% |
-| streq | 9ns | 9ns | 9ns | - |
+| str_eq | 34ns | 34ns | 33ns | -2.9% |
+| streq | 9ns | 9ns | 8ns | -11.1% |
 
 ## keccak
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| shake128/4KB | 50us | 50us | 50us | -1.3% |
-| shake256/4KB | 61us | 61us | 61us | -1.0% |
-| shake256/empty | 1us | 1us | 1us | -0.1% |
-| shake256/extend_1KB | 15us | 15us | 15us | +0.0% |
+| shake128/4KB | 50us | 50us | 29us | -41.6% |
+| shake256/4KB | 61us | 61us | 36us | -41.1% |
+| shake256/empty | 1us | 1us | 1us | -36.6% |
+| shake256/extend_1KB | 15us | 15us | 9us | -38.1% |
+
+## loop
+
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
+|---|---|---|---|---|
+| collatz | - | - | 8us | - |
+| fib | - | - | 4us | - |
+| fields | - | - | 1us | - |
+| hash | - | - | 2us | - |
+| lexid | - | - | 4us | - |
+| matmul | - | - | 1us | - |
+| sieve | - | - | 4us | - |
+| switch | - | - | 4us | - |
 
 ## miller_rabin
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| fast | 247ns | 248ns | 251ns | +1.6% |
-| slow | 11us | 10us | 10us | -2.3% |
+| fast | 248ns | 251ns | 221ns | -10.9% |
+| slow | 10us | 10us | 10us | +0.0% |
 
 ## mulmod
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| binary_slow | 166ns | 167ns | 166ns | - |
-| u64_fast | 4ns | 4ns | 4ns | - |
+| binary_slow | 167ns | 166ns | 152ns | -9.0% |
+| u64_fast | 4ns | 4ns | 3ns | -25.0% |
 
 ## regalloc
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| fnv_plain | 799ns | 798ns | 805ns | +0.8% |
-| fnv_regalloc | 800ns | 798ns | 800ns | - |
-| nested_plain | 1us | 1us | 1us | +0.1% |
-| nested_regalloc | 2us | 2us | 1us | -7.8% |
-| sum_plain | 402ns | 402ns | 787ns | +95.8% |
-| sum_regalloc | 520ns | 484ns | 401ns | -22.9% |
+| fnv_plain | 798ns | 805ns | 809ns | +1.4% |
+| fnv_regalloc | 798ns | 800ns | 809ns | +1.4% |
+| nested_plain | 1us | 1us | 1us | +1.1% |
+| nested_regalloc | 2us | 1us | 1us | -26.2% |
+| sum_plain | 402ns | 787ns | 220ns | -45.3% |
+| sum_regalloc | 484ns | 401ns | 220ns | -54.5% |
 
 ## shortcircuit
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| and_both | 28ns | 28ns | 28ns | - |
+| and_both | 28ns | 28ns | 19ns | -32.1% |
 | and_chain_all | 2ns | 2ns | 2ns | - |
 | and_chain_skip | 2ns | 2ns | 2ns | - |
 | and_skip | 2ns | 2ns | 2ns | - |
-| or_both | 36ns | 28ns | 28ns | -22.2% |
+| or_both | 28ns | 28ns | 19ns | -32.1% |
 | or_skip | 2ns | 2ns | 2ns | - |
 
 ## size
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| cycc_bytes | 2,981,520 B | 3,044,160 B | 3,102,672 B | +4.1% |
-| cycc_text_bytes | 2,843,744 B | 2,907,536 B | 2,963,392 B | +4.2% |
+| cycc_bytes | 3,044,160 B | 3,102,672 B | 2,705,496 B | -11.1% |
+| cycc_text_bytes | 2,907,536 B | 2,963,392 B | 2,565,952 B | -11.7% |
 
 ## slice
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| by_hand | - | 4us | 3us | -12.2% |
-| json_parse | - | 66us | 68us | +1.8% |
-| read_i32 | - | 3us | 2us | -9.4% |
-| read_u8 | - | 2us | 2us | -0.5% |
-| store_u8 | - | 2us | 2us | -0.6% |
+| by_hand | 4us | 3us | 2us | -41.3% |
+| json_parse | 66us | 68us | 57us | -13.8% |
+| read_i32 | 3us | 2us | 2us | -9.4% |
+| read_u8 | 2us | 2us | 3us | +41.9% |
+| store_u8 | 2us | 2us | 2us | +8.0% |
 
 ## str
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| builder | 111ns | 112ns | 111ns | - |
-| builder_putc_1m | 5ms | 5ms | 5ms | +2.3% |
-| cat | 41ns | 42ns | 42ns | +2.4% |
-| contains | 25ns | 25ns | 25ns | - |
-| contains_4k | 775ns | 765ns | 780ns | +0.6% |
-| eq | 12ns | 12ns | 12ns | - |
-| eq_4k | 602ns | 605ns | 605ns | +0.5% |
-| from+len | 21ns | 21ns | 23ns | +9.5% |
-| index_of_cstr_4k | 765ns | 764ns | 761ns | -0.5% |
-| join_10k | 214us | 216us | 213us | -0.3% |
-| last_index_of_4k | 5us | 5us | 5us | -1.1% |
-| replace_all_8k | 170us | 169us | 169us | -0.5% |
-| replace_all_grow_8k | 181us | 180us | 181us | -0.3% |
-| split | 122ns | 123ns | 128ns | +4.9% |
-| split_str_4k | 18us | 19us | 18us | -2.8% |
+| builder | 112ns | 111ns | 84ns | -25.0% |
+| builder_putc_1m | 5ms | 5ms | 4ms | -21.7% |
+| cat | 42ns | 42ns | 27ns | -35.7% |
+| contains | 25ns | 25ns | 17ns | -32.0% |
+| contains_4k | 765ns | 780ns | 344ns | -55.0% |
+| eq | 12ns | 12ns | 8ns | -33.3% |
+| eq_4k | 605ns | 605ns | 347ns | -42.6% |
+| from+len | 21ns | 23ns | 15ns | -28.6% |
+| index_of_cstr_4k | 764ns | 761ns | 341ns | -55.4% |
+| join_10k | 216us | 213us | 152us | -29.4% |
+| last_index_of_4k | 5us | 5us | 1us | -78.6% |
+| replace_all_8k | 169us | 169us | 108us | -36.0% |
+| replace_all_grow_8k | 180us | 181us | 114us | -37.0% |
+| split | 123ns | 128ns | 90ns | -26.8% |
+| split_str_4k | 19us | 18us | 12us | -34.4% |
 
 ## string
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| memchr_4k | 740ns | 734ns | 734ns | -0.8% |
-| memchr_64 | 18ns | 18ns | 18ns | - |
-| memcpy_64 | 18ns | 14ns | 13ns | -27.8% |
-| memeq_4k | 596ns | 599ns | 596ns | - |
-| memeq_64 | 16ns | 16ns | 16ns | - |
-| memset_64 | 12ns | 12ns | 12ns | - |
-| strchr | 21ns | 21ns | 22ns | +4.8% |
-| streq_13B_equal | 11ns | 11ns | 11ns | - |
-| streq_13B_first_differs | 9ns | 8ns | 8ns | -11.1% |
-| streq_13B_misaligned | 11ns | 11ns | 11ns | - |
-| streq_256B_equal | 86ns | 86ns | 87ns | +1.2% |
-| streq_small | 9ns | 9ns | 9ns | - |
-| strlen_13B_off0 | 8ns | 8ns | 8ns | - |
-| strlen_13B_off1 | 8ns | 8ns | 8ns | - |
-| strlen_13B_off2 | 8ns | 8ns | 8ns | - |
-| strlen_13B_off3 | 8ns | 8ns | 8ns | - |
-| strlen_13B_off4 | 9ns | 8ns | 8ns | -11.1% |
-| strlen_13B_off5 | 8ns | 8ns | 8ns | - |
-| strlen_13B_off6 | 8ns | 8ns | 8ns | - |
-| strlen_13B_off7 | 8ns | 8ns | 8ns | - |
-| strlen_large | 13ns | 13ns | 13ns | - |
-| strlen_small | 7ns | 7ns | 7ns | - |
-| strstr_4k | 1us | 1us | 1us | -1.4% |
-| strstr_64 | 45ns | 44ns | 44ns | -2.2% |
+| memchr_4k | 734ns | 734ns | 321ns | -56.3% |
+| memchr_64 | 18ns | 18ns | 10ns | -44.4% |
+| memcpy_64 | 14ns | 13ns | 10ns | -28.6% |
+| memeq_4k | 599ns | 596ns | 341ns | -43.1% |
+| memeq_64 | 16ns | 16ns | 19ns | +18.8% |
+| memset_64 | 12ns | 12ns | 8ns | -33.3% |
+| strchr | 21ns | 22ns | 13ns | -38.1% |
+| streq_13B_equal | 11ns | 11ns | 7ns | -36.4% |
+| streq_13B_first_differs | 8ns | 8ns | 5ns | -37.5% |
+| streq_13B_misaligned | 11ns | 11ns | 7ns | -36.4% |
+| streq_256B_equal | 86ns | 87ns | 43ns | -50.0% |
+| streq_small | 9ns | 9ns | 5ns | -44.4% |
+| strlen_13B_off0 | 8ns | 8ns | 5ns | -37.5% |
+| strlen_13B_off1 | 8ns | 8ns | 6ns | -25.0% |
+| strlen_13B_off2 | 8ns | 8ns | 5ns | -37.5% |
+| strlen_13B_off3 | 8ns | 8ns | 6ns | -25.0% |
+| strlen_13B_off4 | 8ns | 8ns | 6ns | -25.0% |
+| strlen_13B_off5 | 8ns | 8ns | 6ns | -25.0% |
+| strlen_13B_off6 | 8ns | 8ns | 6ns | -25.0% |
+| strlen_13B_off7 | 8ns | 8ns | 6ns | -25.0% |
+| strlen_large | 13ns | 13ns | 8ns | -38.5% |
+| strlen_small | 7ns | 7ns | 5ns | -28.6% |
+| strstr_4k | 1us | 1us | 559ns | -50.2% |
+| strstr_64 | 44ns | 44ns | 25ns | -43.2% |
 
 ## tagged
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| Err | 3ns | 3ns | 3ns | - |
+| Err | 3ns | 3ns | 4ns | +33.3% |
 | Ok | 3ns | 3ns | 3ns | - |
-| Some | 4ns | 4ns | 5ns | +25.0% |
-| chain | 5ns | 5ns | 4ns | -20.0% |
-| is_ok | 3ns | 3ns | 2ns | -33.3% |
+| Some | 4ns | 5ns | 5ns | +25.0% |
+| chain | 5ns | 4ns | 6ns | +20.0% |
+| is_ok | 3ns | 2ns | 3ns | - |
 | unwrap | 3ns | 3ns | 3ns | - |
-| unwrap_or | 5ns | 5ns | 5ns | - |
+| unwrap_or | 5ns | 5ns | 6ns | +20.0% |
 
 ## vec
 
-| Benchmark | `bde9ecff6` | `935b296a6` | `81fccd1c0` | Delta |
+| Benchmark | `935b296a6` | `81fccd1c0` | `4a340f38e` | Delta |
 |---|---|---|---|---|
-| find_100 | 99ns | 98ns | 100ns | +1.0% |
+| find_100 | 98ns | 100ns | 104ns | +6.1% |
 | get | 3ns | 3ns | 3ns | - |
-| push_10 | 51ns | 49ns | 54ns | +5.9% |
-| push_100 | 506ns | 499ns | 522ns | +3.2% |
-| push_1000 | 3us | 3us | 3us | -1.3% |
+| push_10 | 49ns | 54ns | 57ns | +16.3% |
+| push_100 | 499ns | 522ns | 608ns | +21.8% |
+| push_1000 | 3us | 3us | 4us | +30.7% |
 
 ---
 
