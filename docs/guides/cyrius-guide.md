@@ -3691,6 +3691,7 @@ once at each wrong value, in the same words:
 | `o = &z;`, `z` another struct | `o = pz;` with `pz: *Z` | the address, in the first field |
 | `o = &p;` with `p: *P`, or `p` a handle; `o = pp;` with `pp: **P` | `var o: P = pp;` | the word, in the first field |
 | `var x: P = &z;`, `z` another struct (or an array of one, or `if (c) { &z } else { .. }`) | `var x: P = pz;` | the other struct's fields |
+| `var a, b, c = callptr(&two);`, `two` returns two values; `var a, b = callptr(&one);`; `var t: (i64, i64) = callptr(&tf);`, `tf` returns `(i64, f64)` | `= two()`, `= one()`, `= tf()` | what a register held |
 | `var x: P = &p;` with `p: *P`, or `p` a handle | `var x: P = pp;` with `pp: **P` | the pointer's own bytes |
 
 What the language gives a meaning keeps it: a struct of 8 bytes or less is its word in an argument, an untyped parameter
@@ -5169,6 +5170,10 @@ var hi, lo, bexp = dd_pow10(k);
 # Declaring the return type is what lets the compiler check a FORWARD call's
 # arity and type the bindings. An undeclared `return (a, b);` still works and
 # leaves the bindings untyped.
+# A call through `&f` is f's call here too (6.8.7): `var a, b = callptr(&two);` and `fncallN(&two, ..)` take two's types,
+# and a wrong count, a callee of one value and a struct over 16 bytes are refused as for `two()`. Through 6.8.6 an f64
+# element was an integer and the others read registers that nothing had set. Of a callee held in a variable,
+# `callptr(fp, ..)`, nobody knows either: its bindings are untyped, their count is yours to get right.
 
 # A fn declared `: (T1, T2[, T3])` returns its values (6.7.11). Every `return` is one of:
 #   return (a, b);                    # a literal of the declared arity

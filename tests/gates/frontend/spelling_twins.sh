@@ -29,6 +29,7 @@
 #   GP  ... by `callptr(&f)` through a `**T`, an i64 before, and through a `Bx<T>`, refused before
 #   GF  ... and the forwarders of a pair below their callers on such calls: SIGSEGV for `gq(mk()).rg(3)`, mk declared `: *Bq<S>`; the
 #       others were refused
+#   DT  the element types of `var a, b = callptr(&two);`, two declared `: (i64, f64)`: b was an integer, with a warning
 #   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
 #       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
 #       readers, and an argument that is such a call asks again: 3.9 G instructions for sixteen `o.q(o.q(..))` of a method with
@@ -53,6 +54,8 @@
 # mutant: carrier_from_a_known_callee_unread src/frontend/parse/pair_scan.cyr _tok_sc_arg "    elif (_icall_open_at(S, at) >= 0) {" => "    elif (0 == 1) {" -> "GF (x86"
 # mutant: carrier_from_a_pointer_call_unread src/frontend/parse/pair_scan.cyr _tok_sc_call "_tsp_conc(S, _hl_fn_psid(fi), g, f)" => "0" -> "GF (x86"
 # mutant: carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, TOKVAL(S, at)); }" => "" -> "GF (x86"
+# mutant: known_callee_is_unknown src/frontend/parse/decl/receive.cyr _dt_call_fn "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "DT (x86"
+# mutant: known_callee_is_unknown_in_the_zone src/frontend/parse/decl/handle.cyr _gzf_elem "    } elif (_icall_open_at(S, a) >= 0) {" => "    } elif (0 == 1) {" -> "DT+z (x86"
 # mutant: type_list_hides_the_method src/frontend/parse/decl/receive.cyr _dt_chain_m "    var m = _tcb_group(S, i - 1);" => "    var m = _tok_open_back(S, i - 1) - 1;" -> "C2 (x86"
 # mutant: closure_ends_the_operand src/frontend/parse/decl/handle.cyr _hl_dx_end "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4 (x86"
 # mutant: closure_ends_the_element src/frontend/parse/decl/struct_lit.cyr _slit_eend "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4+b (x86"
@@ -333,6 +336,18 @@ syscall(60, m());
 P
     row "${x%%|*}" 4 "return ${x#*|}.rg(3); below its caller" < "$T/gf"
 done
+for x in 'DT|fn m(): i64 { var a, b = callptr(&two); var c, d = (fncall0(&two)); return (a + c) * 10 + f64_to(b * 2.0) + f64_to(d * 2.0) - 33; }' \
+         'DT+z|fn m(): i64 { return a * 10 + f64_to(b * 2.0); }'; do
+    cat > "$T/dt" <<P
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+$(case $x in DT+z*) echo 'var a, b = callptr(&two);' ;; esac)
+fn two(): (i64, f64) { return (3, 1.5); }
+${x#*|}
+syscall(60, m());
+P
+    row "${x%%|*}" 33 "the element types of a destructured callptr(&two)$(case $x in DT+z*) echo ', in the declaration zone' ;; esac)" < "$T/dt"
+done
 row D4 6 "(*mkpq(ap(|d| { gn = 2; return 4; }, 1))).b" <<'P'
 include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -461,7 +476,7 @@ work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
 echo
-floor=305   # 43 programs on 7 targets, 4 compiles in seconds
+floor=319   # 45 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi

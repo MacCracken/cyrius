@@ -11,6 +11,7 @@
 #   V*  ... of an f64 / f32 field or element of such a receiver, `var x = (l).d;`: an integer too
 #   K*  a generic's T by an argument that is a call through `&f`, `tw_sz(callptr(&tw_mks))`: T was an i64, whatever f returns
 #   A*  ... and by the address of an array of structs, `tw_w(&a)`, an i64 too; by `callptr(&f)` through a `**T`, or a struct that carries T
+#   G*  the types of `var a, b = callptr(&f);`: an f64 element was an integer
 #   M*  C2: a multi-value method with its type list in a generic, on a receiver the generic's read of its own text gives no type:
 #       `var a, b = (*pp).m<i64>(5);` was refused where the generic is written, called or not
 #   D*  D4: a call whose argument is a closure with a block for its body: the reading of what the call gives ended at the first
@@ -182,6 +183,13 @@ fn a6() { return tw_id(&tw_ga).rg(3); }
 fn a7q() { var v = a7()?; return TwOk(v); }
 fn a7() { return tw_bp(callptr(&tw_mpc)).rg(3); }
 var tw_ga: TwS[2];
+
+# ── G ── a destructure
+fn tw_if(): (i64, f64) { return (3, 1.5); }
+fn tw_if3(k: i64): (i8, f64, f32) { return (k, 1.5, 2.5); }
+var zga, zgb = callptr(&tw_if);
+fn g1() { var a, b = callptr(&tw_if); return a * 10 + tw_h(b); }
+fn g2() { var a, b, c = (fncall1(&tw_if3, 3)); return a * 100 + tw_h(b) + tw_h3(c) * 5; }
 
 # ── M ── each generic is called; tw_mun is not, and compiles
 fn m1<T>(pp: **T) { var a, b = (*pp).mm(5); return a * 10 + b; }
@@ -365,6 +373,11 @@ assert_eq(a4(tw_g) * 100 + a4(1), 1608, "A4 an array of a generic's own T");
 assert_eq(a5(), 161616, "A5 through a **T and a *TwB<T>: callptr(&f), and an array of instances");
 { var t, v = a6q(); assert_eq(t * 100 + v, 4, "A6 a forwarder below its caller, on a global array"); }
 { var t, v = a7q(); assert_eq(t * 100 + v, 4, "A7 ... on a carrier that a call through &f gives"); }
+
+test_group("G a destructure of a call through &f takes the types of f's values");
+assert_eq(g1(), 33, "G1 var a, b = callptr(&tw_if), b an f64");
+assert_eq(g2(), 328, "G2 three values, an f32 among them");
+assert_eq(zga * 10 + tw_h(zgb), 33, "G3 at top level");
 
 test_group("M a multi-value method with its type list, in a generic");
 assert_eq(m1(&tw_gp), 15, "M1 the plain one: (*pp).mm(5)");

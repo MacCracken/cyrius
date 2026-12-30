@@ -2538,6 +2538,9 @@ fn _gzf_elem(S, ti, k): i64 {
     if (o >= 0) {
         fi = _gzf_mfn(S, a, o);
         mth = 1;
+    } elif (_icall_open_at(S, a) >= 0) {   # 6.8.7: `callptr(&f, ..)` is f's call
+        fi = _hl_ic_fi(S, a);
+        mth = 2;
     } else {
         if (_gcall_open(S, a) < 0) { return 0; }
         fi = FINDFN(S, TOKVAL(S, a));
@@ -2547,7 +2550,7 @@ fn _gzf_elem(S, ti, k): i64 {
     if (_gzf_rk(r) != 0) { return _gzf_rk(r); }
     if (r != MULTIRET_SID) { return 0; }
     if (_gzf_rk(GFRT(S, fi, k)) != 0) { return _gzf_rk(GFRT(S, fi, k)); }
-    if (GFTP(S, fi) == 0) { return 0; }
+    if (GFTP(S, fi) == 0 || mth == 2) { return 0; }
     var w = _gzf_rtp(S, fi, k);
     if (w < 0) { return 0; }
     if (mth == 1) { return _gzf_mret(S, fi, w); }

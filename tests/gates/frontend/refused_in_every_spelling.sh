@@ -31,6 +31,8 @@
 #             from an if-expression with such a branch: a handle that read Z's fields as P's. `= pz` and `= pp` are refused
 #   EL        `*(&az)`, the first element of an array of structs, where a number or another struct is wanted: its first word, and one word
 #             of the other struct stored. `*(&l)` is refused
+#   DC        the count and the types of `var a, b, c = callptr(&f);`: three names over two values, two over one or over a struct of more
+#             than 16 bytes, and a tuple of other types, read registers that nothing had set. `= f()` is refused
 #   K         what is taken as before, and what it gives
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
@@ -574,8 +576,48 @@ syscall(60, m());'
 with K8 "control: one of its own struct is copied through the pointer, and the word is stored by name" 58 'fn m(): i64 { w.pq = mkq(); w.p = mkq().a; return gq.a * 10 + (w.p == 5) + 7; }
 syscall(60, m());'
 
+# ── DC ── a destructure and a tuple of what a call through `&f` returns
+PRE='include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+struct P { a: i64; b: i64; }
+struct P3 { a: i64; b: i64; c: i64; }
+fn two(): (i64, f64) { return (3, 1.5); }
+fn und() { return (3, 4); }
+fn one(): i64 { return 7; }
+fn mk(): P { var p = P { 3, 4 }; return p; }
+fn mk3(): P3 { var p = P3 { 3, 4, 5 }; return p; }'
+DCN="multi-value destructure count does not match the fn's declared return arity"
+DC1="multi-value destructure binds 2 names, but 'one' returns 1 value - bind it to one name: \`var x = f(..);\`"
+DC2="multi-value destructure binds 3 names, but 'und' returns 2 values - bind 2 names: \`var a, b = f(..);\`"
+DC3="cannot destructure 'mk3' - it returns struct 'P3', which is not in registers - bind it to one name: \`var x = mk3(..);\`"
+with DC "var a, b, c = callptr(&two);" "$DCN" 'fn m(): i64 { var a, b, c = @@callptr(&two); return a; }
+syscall(60, m());'
+with DCn "var a, b, c = two();, its twin" "$DCN" 'fn m(): i64 { var a, b, c = @@two(); return a; }
+syscall(60, m());'
+with DCo "one value, in parentheses" "$DC1" 'fn m(): i64 { var a, b = (@@fncall0(&one)); return a; }
+syscall(60, m());'
+with DCu "an undeclared return" "$DC2" 'fn m(): i64 { var a, b, c = @@callptr(&und); return a; }
+syscall(60, m());'
+with DCs "a struct over 16 bytes" "$DC3" 'fn m(): i64 { var a, b = @@callptr(&mk3); return a; }
+syscall(60, m());'
+with DCa "assigned: a, b = callptr(&mk);" "cannot re-assign from 'mk' - it returns struct 'P', not multiple values" 'fn m(): i64 { var a = 0; var b = 0; a, b = @@callptr(&mk); return a; }
+syscall(60, m());'
+with DCz "in the declaration zone" "$DC1" 'var a, b = @@callptr(&one);
+syscall(60, a);'
+with DCt "a tuple of other types" "cannot capture 'two' into tuple (i64, i64) - it returns 2 values, (i64, f64)" 'fn m(): i64 { var t: (i64, i64) = @@callptr(&two); return t.0; }
+syscall(60, m());'
+with K12 "control: the right count, a struct of two words, the right tuple, and a callee in a variable" 48 'fn m(): i64 {
+    var a, b = callptr(&und);
+    var c, d = callptr(&mk);
+    var t: (i64, f64) = callptr(&two);
+    var p = &one;
+    var e, f = callptr(p);
+    return a * b + c * d + t.0 * 5 + f64_to(t.1 * 2.0) - 1 + e;
+}
+syscall(60, m());'
+
 echo
-floor=798   # 114 programs on 7 targets
+floor=861   # 123 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
