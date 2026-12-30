@@ -38,8 +38,9 @@
 #       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
 #       readers, and an argument that is such a call asks again: 3.9 G instructions for sixteen `o.q(o.q(..))` of a method with
 #       two type parameters, and sixteen `q(q(..))` of such a fn were refused, *identifier buffer full*. 30 M now. N3 and N4: nor does the
-#       compile of 500 functions, and of 2,000, that take the address of a global byte array. The declaration was looked for through the
-#       whole program at each: 2,085 M instructions for the 500, and 561 M in 6.8.6, which looked for it in a pointer's place alone
+#       compile of 500 functions, and of 2,000, that take the address of a global byte array, a handle's assignment among the uses. The
+#       declaration was looked for through the whole program at each: 2,085 M instructions for the 500, and 561 M in 6.8.6, which looked
+#       for it in a pointer's place alone
 #
 # Each spelling beside its plain one, at top level, in a fn, in a closure and in a generic, on real machines too:
 # tests/tcyr/crossos/spelling_twins.tcyr. D3, two files: row T of struct_named_cstring.sh.
@@ -541,7 +542,7 @@ var gi: i32[4];
 P
     i=0
     while [ "$i" -lt "$1" ]; do
-        echo "fn f$i(): i64 { var h: S = &gb; return *(&gb) + *(&gi) + width(&gb) + tk(&gb) + h.a; }"
+        echo "fn f$i(): i64 { var h: S = &gb; h = &gb; return *(&gb) + *(&gi) + width(&gb) + tk(&gb) + h.a; }"
         i=$((i + 1))
     done
     echo 'syscall(60, f1());'
