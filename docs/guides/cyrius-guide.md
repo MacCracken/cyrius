@@ -2319,8 +2319,8 @@ on x86-64, aarch64 and riscv64, macOS (arm64, x86-64), Windows, agnos and cx.
 - A fn never entered has no line.
 - `<file>` is named as every compiler diagnostic names it: `<source>` for the entry file, an included file by its
   include path.
-- `<line>` is the line of the `fn` keyword. A closure's is its closing `|` (or its `||`), and that of a fn that a `#derive`
-  writes is its struct's closing `}`.
+- `<line>` is the line of the `fn` keyword. A closure's is its closing `|` (or its `||`);
+  a fn a `#derive` writes has no `fn` of its own and is named at its struct's closing `}`.
 - `<name>` is the name the compiler registers: `P_sum` for a method, `gen$i32` for `gen<i32>` (an `i64` instance is
   `gen` itself; a struct type argument is its name, `gen$Pt`, and one named exactly like a scalar is marked, `gen$.f64`
   for a `struct f64`), `f$impl` for an `async fn f`'s body, `__clNNNNN` for a closure (the number is an index, so it
