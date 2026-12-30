@@ -8111,57 +8111,35 @@ asm { out dx, al; }             # Port output
 asm { wrmsr; rdmsr; cpuid; }    # System instructions
 ```
 
-`in` and `out` take the accumulator (`al`, `ax` or `eax`) and `dx`, and the accumulator's width is
-the encoding: `in al, dx` EC, `in ax, dx` 66 ED, `in eax, dx` ED; `out dx, al` EE, `out dx, ax`
-66 EF, `out dx, eax` EF. Any other operand (`in bl, dx`, an immediate port `in al, 0x60`) is
-refused, naming it. aarch64 and riscv64 have no `in` / `out`, and cx no inline asm; each refuses `in` by name.
-(6.7.14: `in` was `unexpected in`, because it lexes as the for-in keyword, and both instructions
-ignored their operands, so `out dx, eax` assembled as `out dx, al`.)
+A mnemonic is matched by its whole name, and one the assembler does not have is refused, naming
+it: `asm { clix; }` is `unknown x86 asm mnemonic 'clix'`. So is an operand an instruction does not take.
+cx has no inline asm.
 
-`lgdt`, `lidt` and `invlpg` take one 64-bit register in brackets (`[rax]` to `[r15]`); `mov` moves
-between a control register (`cr0`, `cr2`, `cr3`, `cr4`, `cr8`) and a 64-bit register, either way
-round; `ltr` takes a 16-bit register (`ax` to `di`, `r8w` to `r15w`); `int` takes a vector from 0 to
-255. Each encodes the operand it names: `lgdt [rbx]` is 0F 01 13, `lgdt [r12]` 41 0F 01 14 24,
-`mov cr8, rax` 44 0F 22 C0, `mov rbx, cr3` 0F 20 DB, `ltr bx` 0F 00 DB. Any other operand is
-refused, naming it: `mov cr9, rax` names `cr9`, `int 256` names `256`, `ltr eax` names `eax`.
-(6.7.15: each encoded `rax` or `ax` whatever the source named, so `lgdt [rbx]` loaded the GDT from
-`[rax]` and `mov cr8, rax` wrote CR0, and `int` kept the vector's low 8 bits, so `int 256` was
-`int 0`.)
+**On x86_64:**
 
-`param_load(reg, idx)` loads parameter `idx` (the first is 0) from its prologue slot into a 64-bit register named
-whole, `rax` to `r15`: `param_load(rax, 0)` is 48 8B 45 F8. Any other operand is refused, naming it:
-`param_load(raxx, 0)` names `raxx`, `param_load(r8d, 0)` names `r8d`. (6.7.16: the first letters
-decided, so those loaded `rax` and a 64-bit `r8`.)
-Whatever else has a slot does not count: the hidden pointer of a struct result, a vector parameter's other slots, a closure's
-environment (6.8.1; the index was the slot's through 6.8.0). ⚠ Two uses are not refused and do not load a parameter: in a
-`#naked` fn, which has no frame, read the argument where the call put it (the table under `#naked`, a body with no
-frame); an index past the last parameter reads a local.
+- `in` and `out` take the accumulator (`al`, `ax` or `eax`) and `dx`, and the accumulator's width is
+  the encoding: `in al, dx` EC, `in ax, dx` 66 ED, `in eax, dx` ED; `out dx, al` EE, `out dx, ax`
+  66 EF, `out dx, eax` EF. An immediate port is refused.
+- `lgdt`, `lidt` and `invlpg` take one 64-bit register in brackets (`[rax]` to `[r15]`); `mov` moves
+  between a control register (`cr0`, `cr2`, `cr3`, `cr4`, `cr8`) and a 64-bit register, either way
+  round; `ltr` takes a 16-bit register (`ax` to `di`, `r8w` to `r15w`); `int` takes a vector from 0 to
+  255. Each encodes the operand it names: `lgdt [rbx]` is 0F 01 13, `lgdt [r12]` 41 0F 01 14 24,
+  `mov cr8, rax` 44 0F 22 C0, `mov rbx, cr3` 0F 20 DB, `ltr bx` 0F 00 DB.
 
+**`param_load(reg, idx)`** loads parameter `idx` (the first is 0) from its prologue slot into a 64-bit register named
+whole: `rax` to `r15` on x86_64 (`param_load(rax, 0)` is 48 8B 45 F8), `x0` to `x30` on aarch64, an ABI name on riscv64.
 `idx` counts parameters, not frame slots: a struct over 8 bytes passed by value
 is one (its address is loaded), and so is a vector (its first 8 bytes are). In a closure it counts the closure's
-own. (Before 6.8.1 it counted slots, so the parameters of a function that returns a large struct or an
-`f64v4`, those behind a vector parameter, and those of a closure that captures loaded a neighbour; a
-coroutine's loaded whatever the stack held.)
+own. ⚠ Two uses are not refused and do not load a parameter: in a
+`#naked` fn, which has no frame, read the argument where the call put it (the table under
+[`#naked`](#naked--a-body-with-no-frame)); an index past the last parameter reads a local.
 
-A mnemonic is matched by its whole name, and one the assembler does not have is refused, naming
-it: `asm { clix; }` is `unknown x86 asm mnemonic 'clix'`, and on aarch64 `asm { nopx; }` is
-`unknown aarch64 asm mnemonic 'nopx'`. (Before 6.7.14 the first letters decided, so `clix`
-assembled as `cli`, `inb al, dx` as `in al, dx` and `nopx` as `nop`.)
-
-On aarch64 the mnemonics are `svc` (`svc #0`: a `#` starts a comment, so the immediate cannot be
+**On aarch64** the mnemonics are `svc` (`svc #0`: a `#` starts a comment, so the immediate cannot be
 written), `wfi`, `wfe`, `nop`, `ret`, `eret`, `param_load(reg, idx)` and the barriers `dmb`, `dsb`
 and `isb`. A barrier takes its option after it: `dmb` and `dsb` take `sy`, `st`, `ld`, `ish`,
 `ishst`, `ishld`, `nsh`, `nshst`, `nshld`, `osh`, `oshst` and `oshld`, and `isb` takes `sy`. A bare
-barrier is the full-system one, `sy`. `param_load` takes `x0` to `x30` by its whole name, and any
-other operand is refused, naming it (6.7.16: `param_load(x31, 0)` loaded `x3`, and
-`param_load(x0abc, 0)` loaded `x0`).
-
-On riscv64 (6.8.1) they are `nop`, `ret`, `ecall`, `ebreak`, `wfi`, `sret` (6.8.4: back from a trap, as aarch64's
-`eret`), `fence.i`, `fence.tso`, `fence` and `param_load(reg, idx)`. `fence` takes what has to be done before it and
-what may only be done after it, each some of the letters `iorw` in that order: `fence rw, w`. Alone it is the full one,
-`fence iorw, iorw`. `param_load` takes an integer register by its ABI name (`a0` to `a7`, `t0` to
-`t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register. A block's raw bytes may be a
-compressed instruction's two, and may end on one: the program runs on past it.
+barrier is the full-system one, `sy`. The next instruction is never read as an option, so `dmb`, `dsb` and `isb` on three
+lines are three barriers.
 
 ```
 #ifplat aarch64
@@ -8172,13 +8150,15 @@ asm { dmb; }                     # D5033FBF  the same as dmb sy
 #endif
 ```
 
-The next instruction is never read as an option, so `dmb`, `dsb` and `isb` on three lines are three
-barriers. A word the barrier has no option for is refused, naming it: `dmb foo` names `foo`, and
-`isb ish` names `ish`. `wfe` is D503205F. (6.7.15: a barrier took no option, so the `#ifplat` example's
-`dmb ish` was `unknown aarch64 asm mnemonic 'ish'`; and the bare words were wrong: `dmb` and `isb`
-encoded the reserved option `#0`, which runs as `sy`, `dsb` was SSBB, a speculative-store-bypass
-barrier rather than a data synchronization barrier, and `wfe` was an MSR to a system register,
-UNDEFINED at EL0.)
+**On riscv64** they are `nop`, `ret`, `ecall`, `ebreak`, `wfi`, `sret` (back from a trap, as aarch64's
+`eret`), `fence.i`, `fence.tso`, `fence` and `param_load(reg, idx)`. `fence` takes what has to be done before it and
+what may only be done after it, each some of the letters `iorw` in that order: `fence rw, w`. Alone it is the full one,
+`fence iorw, iorw`. `param_load` takes an integer register by its ABI name (`a0` to `a7`, `t0` to
+`t6`, `s0` to `s11`, `ra`, `sp`, `gp`, `tp`, `fp`), and writes no other register. A block's raw bytes may be a
+compressed instruction's two, and may end on one: the program runs on past it.
+
+⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
+so it may go to a place in its own block, and not over code that [dead-code elimination](#dead-code) can take out.
 
 ## Kernel Mode
 
@@ -8190,9 +8170,8 @@ kernel;                          # Emit a bare-metal ELF (multiboot1 on x86_64)
 ```
 
 `kernel;`, `shared;` and `object;` belong to the build's **entry file**, above its first statement. In a file it
-includes, or a `[build] modules` file, the line is refused by name, as a `#bounds` there is: it switches the whole
-program's output, so a library must not be able to (6.7.22; until then a dependency holding one turned the program into
-a kernel image, a shared object or a relocatable, and the build said `OK`):
+includes, or a `[build] modules` file, the line is refused by name: it switches the whole
+program's output, so a library must not be able to:
 
 ```text
 error:lib/dd.cyr:1:1: `shared;` must sit in the build's entry file - it switches the whole program's output
@@ -8201,53 +8180,44 @@ error:lib/dd.cyr:1:1: `shared;` must sit in the build's entry file - it switches
 ```
 
 A bare-metal `--target` makes a kernel image of any source, with a `kernel;` line or without one:
-`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's two below. `[sections] base` in
-cyrius.cyml is where the image is loaded. The build says where it is entered, as the file it wrote says it:
+`--target=x86_64-bare-metal-elf`, `--target=aarch64-bare-metal-elf`, and riscv64's two below. The build says where the
+image is entered, as the file it wrote says it:
 
 ```text
 compile src/kernel.cyr -> build/kernel [x86_64] OK (664 bytes)
   kernel: entry 0x1000a8, load base 0x100000 (x86_64 ELF64 multiboot2)
 ```
 
-Through 6.8.3 that line was worked out from cyrius.cyml alone, so it was wrong when the base came from the shell's
-`CYRIUS_KERNEL_BASE`, when the compiler did not take the base (`"0X200000"`), and with `--pie`.
+### The load base
 
-The base is a string, `0x` and hex digits: `base = "0x200000"`. The compiler itself reads it in `CYRIUS_KERNEL_BASE`. One it
-cannot read is refused on x86_64, aarch64 and riscv64 alike, and no image is written (6.8.5): a decimal number, `0X`, any other
-text, 0, a number of more than 64 bits. Through 6.8.4 x86_64 and aarch64 linked such a kernel at the default, and all three took
-the low 64 bits of a longer number, without a word:
+`[sections] base` in cyrius.cyml is where the image is loaded, for a build with a bare-metal `--target`: a string of `0x`
+and hex digits, `base = "0x200000"`. A build without one takes its base from `CYRIUS_KERNEL_BASE` alone, which is how the
+compiler itself reads it. With no base, or an empty one, the default holds: `0x100000` on x86_64, `0x40000000` on aarch64,
+`0x80200000` on riscv64. One that cannot be read — a decimal number, `0X`, any other
+text, 0, a number of more than 64 bits — is refused, and no image is written:
 
 ```text
 error: CYRIUS_KERNEL_BASE=40300000 (`[sections] base`) is no load address for a kernel image: write a 64-bit hex number above 0, as 0x80200000
 ```
 
-An x86_64 `kernel;` source built without a `--target` or `--pie` is an ELF32, whose addresses are 32 bits wide. An image
-that does not end by 4 GiB is refused, and nothing is written (6.8.6). The end counts the zero globals and the 64 KB after
-them. Through 6.8.5 such an image was loaded at the low 32 bits of the base, while its code read the globals at the whole
-address:
+**An x86_64 `kernel;` source built without a `--target` or `--pie` is an ELF32**, whose addresses are 32 bits wide. An image
+that does not end by 4 GiB is refused (the end counts the zero globals and the 64 KB after them):
 
 ```text
 error: CYRIUS_KERNEL_BASE=0x140300000 is no load address for this ELF32 kernel image, which must end by 4 GiB: write a lower one, or set CYRIUS_ELF64_KERNEL=1 for an ELF64
 ```
 
-`--target=x86_64-bare-metal-elf` writes an ELF64, which takes such a base. That build reads `[sections] base`; one without
-a `--target` takes its base from `CYRIUS_KERNEL_BASE` alone.
+`--target=x86_64-bare-metal-elf` writes an ELF64, which takes such a base.
 
-With no base, or an empty one, the default holds: `0x100000` on x86_64, `0x40000000` on aarch64, `0x80200000` on riscv64.
-
-An aarch64 kernel can be linked in the upper half: `base = "0xFFFF000043000000"`. The stack and each address its code holds,
-of a global, a string or a fn, are there too (6.8.6). Through 6.8.5 their top 16 bits were 0, so with no lower half mapped
-the kernel faulted at its first push. The loader maps the memory and turns the MMU on before it enters the image.
+**An aarch64 kernel can be linked in the upper half**: `base = "0xFFFF000043000000"`. The stack and each address its code
+holds, of a global, a string or a fn, are there too (6.8.6). The loader maps the memory and turns the MMU on before it
+enters the image.
 
 A call through a value (`fncall1`, `callptr`) works in a kernel in either half, with its heap in either half, on x86_64,
-aarch64 and riscv64 (6.8.6). A capturing closure is told from a fn's address by its top bit, and in a kernel's ELF or flat
-image that bit is flipped, not set: a value is a closure when its two top bits differ, as those of no address do. Through
-6.8.5 an x86_64 or riscv64 kernel in the upper half faulted at a call through `&f`, and all three at a closure whose
-environment was there.
-
-An `object;` or `shared;` file keeps the set bit, and so does a PE with a `kernel;` line (a UEFI application). With code and
-heap in the lower half the two marks are the same value; in the upper half neither its closures nor its calls through a
-value work. An aarch64 address that is signed or has a tag in its top byte is not for a call through a value.
+aarch64 and riscv64 (6.8.6). It is told from a capturing closure by the value's top bit, which is why an `object;` or
+`shared;` file, and a PE with a `kernel;` line (a UEFI application), must have code and heap in the lower half: in the upper
+half neither their closures nor their calls through a value work. An aarch64 address that is signed or has a tag in its top
+byte is not for a call through a value.
 
 ### A riscv64 kernel image (6.8.4)
 
@@ -8265,13 +8235,9 @@ boards).
 the header's first word jumps over the rest. The ELF has that image as its one segment; `riscv64-bare-metal-bin`
 (`CYRIUS_KERNEL_FLAT=1` for the compiler itself) writes the image alone, for a loader that reads no ELF. An x86_64 or
 aarch64 kernel image has no such form: that knob leaves it the ELF it is. No address in the riscv64 image's code is
-absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base
-(`[sections] base`, `CYRIUS_KERNEL_BASE=0x..`) is only what the ELF tells its loader. It is `0x80200000` when nothing sets
-it: there QEMU's firmware starts a program. Here the base starts a page too; one that is no multiple of 4096 is refused:
-
-```text
-error: CYRIUS_KERNEL_BASE=0x80200100 (`[sections] base`) is no load address for a riscv64 kernel image: write a multiple of 4096 above 0, as 0x80200000
-```
+absolute, so the flat image runs wherever it is loaded, and `--pie` changes nothing. The load base is only what the ELF
+tells its loader; at the default, `0x80200000`, QEMU's firmware starts a program. Here the base starts a page too: one that
+is no multiple of 4096 is refused.
 
 **What the program finds.** Paging and interrupts are off (`satp`, `sstatus.SIE` and `sie` are 0). `sp` is the top of a
 64 KiB stack behind the globals, with nothing that catches an overflow. Every zero global is 0, the float registers work,
@@ -8319,7 +8285,7 @@ stays on.
 `programs/boot_sbi.cyr` is a whole program for QEMU and for a board. It takes a trap in a handler of its own and returns
 from it with `sret`, says which core it runs on and which of the two calls carries its text, and powers the machine off.
 
-⚠ **Nobody has run such an image on a board (6.8.4).** The gates boot that program on QEMU, the ELF and the flat file both.
+⚠ **Nobody has run such an image on a board.** The gates boot that program on QEMU, the ELF and the flat file both.
 U-Boot itself, in QEMU too, started the flat file with `booti <its address> - <the device tree's address>`; without the tree
 it refuses. To try a board, begin with that program: it prints each line when that step is done, so the last line says how
 far it came.
@@ -8327,8 +8293,8 @@ far it came.
 ### Dead code
 
 **The CLI takes dead code out by default (6.8.6).** A program that `cyrius build`, `run`, `test`, `bench`, `fuzz`
-or `check` compiles carries only the functions, the globals and the literals that it uses (the row of `[build] dce` names
-the verbs that keep the rest). One note says what went:
+or `check` compiles carries only the functions, the globals and the literals that it uses (the row of
+[`[build] dce`](#manifest-keys-cyriuscyml) names the verbs that keep the rest). One note says what went:
 
 ```text
 note: 70533 bytes of dead code eliminated (444 unreachable fns; CYRIUS_DCE_VERBOSE=1 to list)
@@ -8336,13 +8302,12 @@ note: 70533 bytes of dead code eliminated (444 unreachable fns; CYRIUS_DCE_VERBO
 
 A program with no dead function gets no note. `dce = false` in `[build]`, `CYRIUS_DCE=0` or `cyrius build --no-dce` keeps
 the dead code, and the note then counts it (`N unreachable fns (B bytes — set CYRIUS_DCE=1 to eliminate, ..)`). The
-compiler itself, `cycc`, takes it out only with `CYRIUS_DCE=1`, which is what the CLI hands it. Through 6.8.5 the CLI did not,
-unless it was asked to.
+compiler itself, `cycc`, takes it out only with `CYRIUS_DCE=1`, which is what the CLI hands it.
 
 What a program computes is the same both ways, but for five kinds of program, and none of them gets a message:
 
 - one that reads or writes memory it did not name: a walk from one global into the next (*Where globals land*);
-- one with a jump written as raw bytes over a function (below);
+- one with a jump written as raw bytes over a function;
 - one with a `#naked` body that does not end. It runs on into the function written after it, and when nothing calls that
   one it is gone, so control lands in the next. End the body in its own `ret`, `iretq`, `eret` or `sret`, or with a jump
   inside its `asm` block;
@@ -8351,102 +8316,43 @@ What a program computes is the same both ways, but for five kinds of program, an
 - one that shows an address. An address shows in an exit code too: a top level that ends with no exit call exits with the
   value it stored last, and after `var s = "text";` that is the low byte of the string's address.
 
-`CYRIUS_DCE=1` removes the unreachable fns from an x86 kernel image (ELF32 multiboot1 and
-`CYRIUS_ELF64_KERNEL=1`) as it does from a host executable (6.7.11; 6.6.20 through 6.7.10 only
-NOP-filled them), and since 6.8.6 from an x86 `--pie` kernel. The image's `.data`, `.rodata` and `.bss`
-follow the code, so they are laid out again behind the shorter code and every address in it is written
-again; an array starts on a multiple of 16 there too. A dead fn the compiler keeps because it cannot size one of its
-instructions (an AVX instruction or a data byte in an `asm` block; through 6.8.5 `cli`, `hlt`, `iretq` or `out dx, al`
-too) keeps its body, and its calls into removed fns become `ud2`. So does a dead fn whose range holds a live one: a generic instance is emitted inline,
-inside the fn that first needs it, and an inline replay can leave the outer instance dead while the
-inner one is called (6.7.14; until then it was removed with the outer one, on every target).
-`CYRIUS_WX=0` executables, whose data also follows the code, compact the same way, and so does an x86_64
-Mach-O (Intel macOS), a Windows PE (a UEFI application too), a `shared;` object and x86_64 `--pie` output of
-every kind since 6.8.6: until then `CYRIUS_DCE=1` filled their dead bodies with `nop`s, and the note said why. A Mach-O
-ends on a page of 4,096 bytes and each section of a PE on 512, so their sizes change in those steps. There is no
-dead-fn count past which compaction gives up (6.7.14; until then more than 4,096 dead-code runs
-declined it, and the dead bytes stayed NOP-filled).
+**On which targets.** x86_64, aarch64 and riscv64, for every output: an executable, `--pie`, `CYRIUS_WX=0`, a `kernel;`
+image, a `shared;` object, a Windows PE and a Mach-O. `object;` and cx have no dead-code pass. A file that is laid out in
+pages gets smaller in steps: a Mach-O of 4,096 bytes, each section of a PE of 512, an aarch64 executable's data of 64 KiB,
+so read the change from `.text`.
 
-What reaches a fn, on x86, is a `call` / `jmp rel32` that starts an instruction (6.7.14). Until then
-any `E8` / `E9` byte whose next four bytes pointed at a fn's start counted — an immediate or a
-displacement that happened to hold one kept a dead fn alive, in the `N unreachable fns` note and
-under `CYRIUS_DCE=1`, and adding an unrelated global could change which. Code the length decoder
-cannot walk exactly keeps the old byte scan, so nothing called is ever counted dead: a fn holding a
-raw `asm { 0x.. }` byte (and all top-level code once the top level has one), a fn holding a
-switch's jump table, and code holding an instruction the decoder does not know (VEX, EVEX; through
-6.8.5 `in`, `out`, `hlt`, `iretq` and x87 too).
-The note and the elimination belong to a build that succeeds: a compile that reported an error writes
-no image and prints neither (6.7.20; until then the note followed the error, and counted the fns whose
-only caller the error had cut, as in `fn m( { return d(); }`). The refusal of a reachable call to an
-undefined fn is such an error (6.7.21; the note printed above it). The note is said last, once the image
-is written (6.8.6), so a build that is refused after its layout has none either: a kernel past its
-address limit, a file that is too large, a write that failed, a syntax error in a body that nothing
-compiles. The bytes the note counts are the ones `CYRIUS_DCE=1` takes, each counted once (6.8.1; until
-then a dead `#naked` fn behind another dead fn was counted and then kept, and a dead generic instance was
-counted again in the dead fn it was emitted in).
+**What reaches a function:** a call from a live one, and an `&f` in a live one — a closure literal, a dyn's
+vtable and an `async fn`'s Future (its `f$impl`) the same, so a closure formed only in a dead fn is dead too (its
+`__clNNNNN` name is in the `CYRIUS_DCE_VERBOSE=1` list). Top-level code is always live. A `shared;` object's exports —
+every fn with a body whose name does not start with `_` and that is not private — are roots: a host reaches them by name. A
+call to a fn nothing defines is refused only from a live one.
 
-An `&f` reaches `f` from the fn whose body holds it, as a call does — a closure literal, a dyn's
-vtable fill and an `async fn`'s Future (its `f$impl`) the same — and one outside every fn (top-level
-code) is a root. The fn is the innermost one: a generic instance emitted inside a dead fn can still be
-live. So a closure formed only in a dead fn is counted unreachable too (its `__clNNNNN` name in the
-`CYRIUS_DCE_VERBOSE=1` list). This holds on x86, aarch64 and riscv64 (6.8.1), ELF, PE and Mach-O
-(6.7.21; until then every `&f` was a root wherever it sat, so an `&f` in a fn nothing calls kept `f` and
-everything `f` calls). A call to a fn nothing defines is judged by the same innermost fn: one in a live instance
-nested in a dead fn is refused as reachable (6.7.21; the dead outer fn judged it, and the build
-succeeded with the call left as a `ud2`).
+**What is kept although nothing calls it:** a dead fn the compiler cannot size an instruction of (an AVX instruction or a
+data byte in an `asm` block), and one whose range holds a live generic instance. Its calls into removed fns become a trap
+(x86) or a word no core executes. On x86, code the length decoder cannot walk exactly — a fn holding a raw
+`asm { 0x.. }` byte, all top-level code once the top level has one, a fn holding a switch's jump table, VEX and EVEX code —
+is scanned byte by byte for what looks like a call, so nothing called is ever counted dead, and a dead fn may be kept.
 
-A `shared;` object's exports — every fn with a body whose name does not start with `_` and that is
-not private, the fns its `.dynsym` lists — are roots: a host reaches them by name, not through the
-object's calls (6.7.21; until then the note counted every export unreachable, and `CYRIUS_DCE=1`
-NOP-filled them: a host's call into one returned garbage).
+**The note** counts the bytes that `CYRIUS_DCE=1` takes, each once, and is said last, once the image is written: a compile
+that reported an error, or was refused after its layout, prints none.
 
-On aarch64 and riscv64 `CYRIUS_DCE=1` removes the dead bodies too, since 6.8.4: from an executable, with `--pie` and
-`CYRIUS_WX=0` as well, from a `kernel;` image, and from an arm64 Mach-O. Until then it filled them with `nop`s and the
-code kept its size. The data moves up behind the code that stays. A dead fn that is kept, for a live one lies inside it,
-has a word of zeros where it called a fn that went, which no core executes. An aarch64 executable's data begins
-on a multiple of 64 KiB in the file, so that file gets smaller in steps of 64 KiB, or not at all: read the change from
-`.text`. So no image keeps `nop`s for its dead code any more; `object;` and cx have no dead-code pass.
-The `nop`s of the functions that stay go too on these two (6.8.7): a branch's spare word, the word in front of a near call,
-a frame's second instruction. The note does not count them. A function with an `asm` block keeps every word, its own
-`nop`s among them, and so does top-level code.
-
-⚠ **The raw bytes of an `asm` block are never changed**, on any target. A jump written as raw bytes keeps its distance,
-so it may go to a place in its own block, and not over code that `CYRIUS_DCE=1` can take out.
-
-**A global goes with the last code that names it** (6.7.21). Under `CYRIUS_DCE=1` a global no
-surviving code names — every read, write and `&` of it sits in a fn the pass removes, or there is none —
-takes no place in the image: no memory, and no file bytes for one with a value (`var t: i64[512] =
-{..}`), so `var ring: u8[4096];` written only by a dead fn costs nothing. ⚠ That includes a global which only something
+**A global goes with the last code that names it.** Every read, write and `&` of it sits in a fn that goes, or there is
+none: then it takes no memory and no file bytes, so `var ring: u8[4096];` written only by a dead fn costs nothing. ⚠ That
+includes a global which only something
 outside the program reads: the request that a boot loader finds by its magic words, a version stamp for `strings`. A
-default build leaves it out without a message (6.8.6). To keep it, name it once in top-level code
-(`seen = load64(&req);`, with a `var seen = 0;`), or build with `dce = false`. A dead fn the pass keeps (one
-it cannot size, or one holding a live generic instance) keeps the globals it names. Top-level code is
-always live, and so is the global the exit-value load every program ends with names: the one the top
-level's code stores into last — a declaration whose initializer runs as code, or a top-level assignment
-— or, when nothing stores, the last global declared above the program's first top-level statement. A
-global whose value the image holds (`var t: i64[2] = {1, 2};`, a zeroed `var z: i64[64];`, and
-`var b = 3;` above that statement) stores nothing at run time, so the load names any global that is
-stored into instead. The code does not move for it: the other globals and the strings move down, and
-every address of them is patched again. With the flag unset nothing is dropped, and the
-`large static data` advisory names what the flag would drop
-(`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`); with it set the
-advisory counts only the globals the image keeps, and the image's caps (2 GiB of memory, a PE's
-`SizeOfImage`) only those. This holds on x86 and aarch64, ELF (`--pie`, `kernel;`, `shared;`,
-`CYRIUS_WX=0` too), PE and Mach-O, and on riscv64 ELF (6.8.1: `--pie`, `CYRIUS_WX=0` and, since 6.8.4, `kernel;` too); `object;` and
-cx have no dead-code pass. Until 6.7.21 every global
-was laid out and written whatever used it, and the hint said "DCE NOPs code but keeps .bss".
+default build leaves it out without a message. To keep it, name it once in top-level code
+(`seen = load64(&req);`, with a `var seen = 0;`), or build with `dce = false`. One global stays that nothing names: the one
+the exit-value load of every program ends with, the last one the top level stores into, or, when nothing stores, the last
+one declared above the first top-level statement.
+With the flag unset the `large static data` advisory names what it would drop
+(`hint: N bytes in M global(s) no reachable code uses — CYRIUS_DCE=1 drops them`), and with it set the
+advisory and the image's caps (2 GiB of memory, a PE's `SizeOfImage`) count only the globals the image keeps.
 
-**A literal goes with the last code that reads it** (6.7.21). Under `CYRIUS_DCE=1` the image keeps only
-the string bytes some surviving code reads: a literal in a fn the pass removes, a `const` string only
-removed fns read, and a global's string initializer — `var t = "…";`, its right-hand side one literal (a
-`"a" + "b"` join is one) — whose global no surviving code names but that initializer are not in the
-image; the global keeps its 8-byte slot. Equal literals are one copy in the image and stay one, and
-pointer-equal: their bytes stay while any reader of any of them survives, under whatever name. A literal
-holding a `\0` keeps all its bytes. Any other initializer (`var t = f("…");`) is code that runs, so its
-literal stays, as does the literal of the global the exit-value load names (above). With the flag unset
-nothing is dropped. The same targets as the globals above. Until 6.7.21 every literal was written
-whatever read it: a 100,000-byte literal only a dead fn read stayed in the binary, and a program
-including `lib/unicode/` carried its 300 KB of tables though it called none of it.
+**A literal goes with the last code that reads it**: a literal in a fn that goes, a `const` string only
+such fns read, and a global's string initializer (`var t = "…";`, its right-hand side one literal) whose global no
+surviving code names. The global keeps its 8-byte slot. Equal literals are one copy and stay pointer-equal: their bytes stay
+while any reader of any of them survives. Any other initializer (`var t = f("…");`) is code that runs, so its
+literal stays.
 
 ## Enums
 
@@ -8455,24 +8361,19 @@ enum Color { RED; GREEN; BLUE; }     # RED=0, GREEN=1, BLUE=2
 enum Error { OK = 0; NOT_FOUND = 44; PERM = 13; }  # Explicit values
 
 var c = BLUE;                        # c = 2
-var c2 = Color.BLUE;                 # Namespaced access (v1.11.0+)
+var c2 = Color.BLUE;                 # Namespaced access
 
 ```
 
 Members are separated by `;` or `,` (mixed in one declaration too), and a trailing one is allowed
 (`enum E { A, B, }`). A missing separator is one error at the next member, a line break being no
-separator (6.7.16, the user's decision D12, 2026-10-19): `enum E { A B }` and `enum E { A = 1 B = 5 }`
-are `expected ';' or ',' between enum members`. ⚠ Through 6.7.15 both compiled, with the values the
-separated form gives.
+separator: `enum E { A B }` is `expected ';' or ',' between enum members`.
 
-**An enum constant is a value, not a variable** (6.7.3). `RED = 4;`, `RED += 1;`, `&RED`,
-`Color.RED = 4;` and `&Color.RED` are refused by name, as on a `const` — and so is a `for` step
-that writes one. Every read of `RED` is its declared value, so before 6.7.3 such a write changed
-nothing a read could see, and `&RED` handed out a dead copy. `&Ctor` of a payload variant is
-refused the same way (it was never the constructor's address). A local `var RED`, a closure's
+**An enum constant is a value, not a variable.** `RED = 4;`, `RED += 1;`, `&RED`,
+`Color.RED = 4;` and `&Color.RED` are refused by name, as on a `const`, and so are a `for` step
+that writes one and `&Ctor` of a payload variant. A local `var RED`, a closure's
 capture of one, or a later top-level `var RED` is its own variable and stays assignable. A
-statement that only names one (`RED;`, `Color.RED + 1;`, a `for` step `RED`) assigns nothing: it is
-the syntax error any name gets there, `expected '='` (6.7.14; it said "cannot assign to enum constant").
+statement that only names one (`RED;`, `Color.RED + 1;`) is the syntax error any name gets there, `expected '='`.
 
 ## Sum Types & Tagged Unions (v5.8.21+)
 
