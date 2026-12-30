@@ -5,9 +5,11 @@
 # WHY. Both backends pushed the left side of every operator and every address, evaluated the other side and popped:
 # `a - g` was nine instructions on riscv64, three of them the subtraction's. src/backend/common/operand_words.cyr takes
 # the push away where the other side is a leaf, and makes one of the two values in the second register. The load of a
-# local that the last instruction stored is left out. The first form of it wrote wrong code: the word before the push
-# may be one that a branch of the emitter's own skips (riscv64's quotient ends in `bnez a1, 8; li a0, 0`), and then the
-# way past it left the other register as it was. No file of the corpus and no generated program had the shape.
+# local that the last instruction stored is left out. A constant on the right is the operator's own immediate, and a
+# condition branches on its comparison without a 0 or 1 made of it. The first form of it wrote wrong code: the word
+# before the push may be one that a branch of the emitter's own skips (riscv64's quotient ends in
+# `bnez a1, 8; li a0, 0`), and then the way past it left the other register as it was. No file of the corpus and no
+# generated program had the shape.
 #
 # ROWS (a target that cannot run here is named, and the gate then ends in SKIP, exit 77)
 #   W <target> <shape>   the instructions of one expression or statement, without the fn's frame: no more than the
@@ -40,7 +42,23 @@
 # mutant: rv_landing_forgets_no_store src/backend/riscv64/jump.cyr EPATCH "    _efl_store_cp = 0 - 1;\n" => "" -> "R riscv64 DCE=0"
 # mutant: a64_slot_loaded src/backend/aarch64/emit.cyr EFLSTORE "        _efl_store_cp = GCP(S);\n" => "" -> "W aarch64 var x = a + b; return x - i"
 # mutant: rv_slot_loaded src/backend/riscv64/emit.cyr EFLSTORE "{ _efl_store_cp = GCP(S); }" => "{ }" -> "W riscv64 var x = a + b; return x - i"
+# mutant: a64_twelve_bits src/backend/aarch64/emit.cyr _a64_kimm " || (v > 4095 && (v & 4095) != 0)" => "" -> "R aarch64 DCE=0"
+# mutant: a64_below_0_the_same src/backend/aarch64/emit.cyr _a64_kimm "w = w ^ 0x40000000; " => "" -> "R aarch64 DCE=0"
+# mutant: a64_all_ones src/backend/aarch64/emit.cyr _a64_klog " || _kfold_v == 0 - 1" => "" -> "R aarch64 DCE=0"
+# mutant: a64_movk_ignored src/backend/aarch64/emit.cyr _bow_keval "        _kfold_v = (_kfold_v & (0 - 1 - (0xFFFF << (((w >> 21) & 3) * 16)))) | v;\n" => "" -> "R aarch64 DCE=0"
+# mutant: address_is_0 src/backend/common/operand_words.cyr _ow_k "    if (f >= 0) { if (L64(_fixup_base + f * 16) >= _ow_ks) { return 0; } }\n" => "" -> "R aarch64 DCE=0"
+# mutant: a64_gap_in_the_ones src/backend/aarch64/emit.cyr _a64_klog "    if ((m & (m + 1)) != 0) { return 0; }\n" => "" -> "R aarch64 DCE=0"
+# mutant: a64_ones_not_moved src/backend/aarch64/emit.cyr _a64_klog "(((64 - n) & 63) << 16)" => "((n & 63) << 16)" -> "R aarch64 DCE=0"
+# mutant: a64_count_past_63 src/backend/aarch64/emit.cyr _a64_shr "((_kfold_v & 63) << 16)" => "(_kfold_v << 16)" -> "R aarch64 DCE=0"
+# mutant: a64_cset_stays src/backend/aarch64/emit.cyr ESETCC_FUSE "if (_setcc_end < 8 || GCP(S) != _setcc_end) { return 0; }" => "return 0;" -> "W aarch64 if (a < 100) { return 1; }"
+# mutant: a64_constant_loaded src/backend/common/operand_words.cyr _ow_pop "    _kfold_st = GCP(S);\n" => "" -> "W aarch64 a & 255"
+# mutant: rv_twelve_bits src/backend/riscv64/emit.cyr _rv_kop "    if (_rv_imm12(v) == 0) { return 0; }\n" => "    if (v > 4095) { return 0; }\n    if (v > 2047) { v = v - 4096; }\n" -> "R riscv64 DCE=0"
+# mutant: rv_subtracts_wrong src/backend/riscv64/emit.cyr _rv_kop "    if (neg == 1) { v = 0 - v; }\n" => "" -> "R riscv64 DCE=0"
+# mutant: rv_any_constant_is_0 src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (_kfold_v < 2) {" -> "R riscv64 DCE=0"
+# mutant: rv_zero_loaded src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (_kfold_v < 0 - 9) {" -> "W riscv64 if (a == 0) { return 1; }"
 # mutant: outer_push_not_found src/backend/common/operand_words.cyr _ow_open "    p = c;\n" => "    return 0 - 1;\n" -> "W riscv64 load16(a + b * 2)"
+# mutant: leaf_reads_a0 src/backend/riscv64/emit.cyr _bow_leaf "        if (((have >> rs) & 1) == 0) { return 0; }\n" => "" -> "R riscv64 DCE=0"
+# mutant: flags_of_another_word src/backend/aarch64/emit.cyr ETESTAZ "c >= 4 && c != _fx_lbl" => "c >= 4" -> "R aarch64 DCE=0"
 # CHANGELOG [6.8.7]
 set -u
 ulimit -c 0
@@ -68,16 +86,16 @@ cat > "$T/table" <<'EOT'
 return a + b;|3|3
 return a - g;|6|4
 return g - a;|6|4
-return a - 7;|3|3
-return a + 4000;|3|4
-return a & 255;|3|3
-return a ^ 6;|3|3
-return a & 0xFFFFFFFF;|4|5
-return a - 65536;|4|3
-return a << 3;|3|3
-return a >>> 63;|3|3
+return a - 7;|2|2
+return a + 4000;|2|4
+return a & 255;|2|2
+return a ^ 6;|2|2
+return a & 0xFFFFFFFF;|2|5
+return a - 65536;|2|3
+return a << 3;|2|2
+return a >>> 63;|2|2
 return a - (b - i);|8|10
-return a - (b * 8 + 1);|9|11
+return a - (b * 8 + 1);|5|5
 return a < b;|4|3
 return q[i];|6|6
 return q[3];|6|6
@@ -87,23 +105,23 @@ return e[i] - a;|10|9
 return s.y;|4|4
 return b - s.y;|9|11
 return load64(a + b);|4|4
-return load64(a + 8);|4|4
+return load64(a + 8);|3|3
 return load16(a + b * 2);|5|5
-return load64(a + b * 8 + 16);|7|7
+return load64(a + b * 8 + 16);|6|6
 return f(a, b);|7|11
 b8[i] = v;|7|6
 b8[3] = v;|7|6
 q[i] = v;|6|6
-store64(a + 8, v);|6|6
+store64(a + 8, v);|5|5
 s.y = v;|7|9
 gs.y = v;|8|9
-store8(a + 4095, v);|6|7
+store8(a + 4095, v);|5|7
 store64(a + b * 8, v);|7|7
-if (a == b) { return 1; }|7|7
-if (a < 100) { return 1; }|7|7
-if (a == 0) { return 1; }|7|7
-if (a == 0 - 1) { return 1; }|12|14
-if (a < 8192) { return 1; }|7|7
+if (a == b) { return 1; }|6|7
+if (a < 100) { return 1; }|5|7
+if (a == 0) { return 1; }|5|6
+if (a == 0 - 1) { return 1; }|5|7
+if (a < 8192) { return 1; }|5|7
 return a / b;|4|6
 return a % b;|5|8
 return a / 8;|4|6
@@ -111,7 +129,7 @@ return a % 8;|5|8
 return a / 0x100000;|5|6
 return a % 7;|5|8
 return a / 7;|4|6
-if (a % 8 == 0) { return 1; }|11|14
+if (a % 8 == 0) { return 1; }|9|13
 var x = a + b; return x - i;|6|6
 EOT
 {

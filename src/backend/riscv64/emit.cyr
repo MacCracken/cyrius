@@ -322,6 +322,26 @@ fn _bow_ret(at): i64 {
     store32(_codebuf_base + at, w + 128);
     return 1;
 }
+fn _bow_keval(w): i64 {
+    var v = _rv_sext(w >> 20, 12);
+    if ((w & 0xFFFFF) == 0x00593) { _kfold_v = v; return 1; }                                # li a1, K
+    if ((w & 0xFFF) == 0x5B7) { _kfold_v = _rv_sext(w & 0xFFFFF000, 32); return 1; }         # lui a1, K >> 12
+    if ((w & 0xFFFFF) == 0x58593) { _kfold_v = _kfold_v + v; return 1; }                     # addi a1, a1, k
+    if ((w & 0xFFFFF) == 0x5859B) { _kfold_v = _rv_sext(_kfold_v + v, 32); return 1; }       # addiw
+    if ((w & 0xFC0FFFFF) == 0x59593) { _kfold_v = _kfold_v << ((w >> 20) & 63); return 1; }  # slli
+    return 0;
+}
+# `op a0, a0, K` where the right operand is such a constant and an instruction holds it; `f3` is the operation. 1 =
+# emitted. `neg` 1: K's negative, for there is no subtraction of a constant.
+fn _rv_kop(S, f3, neg): i64 {
+    if (_ow_k(S) == 0) { return 0; }
+    var v = _kfold_v;
+    if (neg == 1) { v = 0 - v; }
+    if (_rv_imm12(v) == 0) { return 0; }
+    _ow_ktake(S);
+    EW(S, _rv_i(0x13, f3, 10, 10, v));
+    return 1;
+}
 fn ESPILL(S): i64 { return EPUSHR(S); }
 fn EUNSPILL(S): i64 { return EPOPR(S); }
 fn EMOVCA(S): i64 { _rv_mv(S, 11, 10); _last_emovca_cp = GCP(S); return 0; }       # a1 = a0
@@ -335,11 +355,13 @@ fn EMOVRA_R3(S): i64 { return _rv_mv(S, 10, 13); }
 # Integer arithmetic: a0 = a0 <op> a1
 # ================================================================
 fn EADDR(S): i64 {
+    if (_rv_kop(S, 0, 0) == 1) { return 0; }
     _rv_swap(S);
     EW(S, 0x00B50533);   # add a0, a0, a1
     return 0;
 }
 fn ESUBR(S): i64 {
+    if (_rv_kop(S, 0, 1) == 1) { return 0; }
     EW(S, 0x40B50533);   # sub a0, a0, a1
     return 0;
 }
@@ -376,16 +398,19 @@ fn EMOVDR(S): i64 {
 fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # a0 / a1 into a0
 fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # a0 % a1 into a0
 fn EANDR(S): i64 {
+    if (_rv_kop(S, 7, 0) == 1) { return 0; }
     _rv_swap(S);
     EW(S, 0x00B57533);   # and a0, a0, a1
     return 0;
 }
 fn EORR(S): i64 {
+    if (_rv_kop(S, 6, 0) == 1) { return 0; }
     _rv_swap(S);
     EW(S, 0x00B56533);   # or a0, a0, a1
     return 0;
 }
 fn EXORR(S): i64 {
+    if (_rv_kop(S, 4, 0) == 1) { return 0; }
     _rv_swap(S);
     EW(S, 0x00B54533);   # xor a0, a0, a1
     return 0;
@@ -394,16 +419,19 @@ fn ENOTR(S): i64 {
     EW(S, 0xFFF54513);   # not a0, a0
     return 0;
 }
-# The count is a1's low six bits, so it wraps at 64 as the language says it does.
+# The count is a1's low six bits, or the constant's, so it wraps at 64 as the language says it does.
 fn ESHLCL(S): i64 {
+    if (_ow_k(S) == 1) { _ow_ktake(S); return ESHLIMM(S, _kfold_v); }
     EW(S, 0x00B51533);   # sll a0, a0, a1
     return 0;
 }
 fn ESHRCL(S): i64 {
+    if (_ow_k(S) == 1) { _ow_ktake(S); return EW(S, _rv_i(0x13, 5, 10, 10, _kfold_v & 63)); }   # srli
     EW(S, 0x00B55533);   # srl a0, a0, a1
     return 0;
 }
 fn EASHRCL(S): i64 {     # `>>>`
+    if (_ow_k(S) == 1) { _ow_ktake(S); return EW(S, _rv_i(0x13, 5, 10, 10, 0x400 | (_kfold_v & 63))); }   # srai
     EW(S, 0x40B55533);   # sra a0, a0, a1
     return 0;
 }

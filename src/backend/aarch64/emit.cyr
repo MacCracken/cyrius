@@ -7,9 +7,8 @@
 # aarch64 work that switches to `adds`/`subs` (e.g. checked overflow
 # from v5.6.2) can start setting this flag and the peephole fires.
 var _flags_reflect_rax = 0;
-# 6.7.6: the setter's CP. Here ESETCC sets it after its cset (the `cmp x0, x1` flags outlive the cset) and
-# only EJCC reads it (`_a64_cset_branch`, jump.cyr); `_flags_reflect_rax` stays 0, so `_cond_op`
-# (parse/ctrl.cyr) still emits its test. CHANGELOG [6.7.20]
+# 6.7.6: the setter's CP. Never set here: `_flags_reflect_rax` stays 0, so `_cond_op` (parse/ctrl.cyr) emits its test of
+# any value but a comparison, whose own flags it branches on (ESETCC_FUSE). CHANGELOG [6.7.20] [6.8.7]
 var _flags_cp = 0 - 1;
 
 # v5.6.9 O2 category 3: redundant push/pop elimination. Tracks CP
@@ -271,6 +270,49 @@ fn _bow_ret(at): i64 {
     if (ok == 1) { store32(_codebuf_base + at, w | 1); }
     return ok;
 }
+fn _bow_keval(w): i64 {
+    var v = ((w >> 5) & 0xFFFF) << (((w >> 21) & 3) * 16);
+    if ((w & 0xFF80001F) == 0xD2800001) { _kfold_v = v; return 1; }                    # movz x1, #imm16{, lsl #16 * n}
+    if ((w & 0xFF80001F) == 0xF2800001) {                                              # movk
+        _kfold_v = (_kfold_v & (0 - 1 - (0xFFFF << (((w >> 21) & 3) * 16)))) | v;
+        return 1;
+    }
+    v = (w >> 10) & 4095;
+    if ((w & 0xFFC003FF) == 0x91000021) { _kfold_v = _kfold_v + v; return 1; }         # add x1, x1, #imm12
+    if ((w & 0xFFC003FF) == 0xD1000021) { _kfold_v = _kfold_v - v; return 1; }         # sub
+    v = 63 - ((w >> 10) & 63);
+    if ((w & 0xFFC003FF) != 0xD3400021 || v == 0 || ((w >> 16) & 63) != 64 - v) { return 0; }
+    _kfold_v = _kfold_v << v;                                                          # lsl x1, x1, #v
+    return 1;
+}
+# `op x0, x0, #K` for add, sub and cmp (`w` their immediate form, with an imm12 of 0) when the right operand is a
+# constant of 12 bits, or of 12 bits and twelve zeros. One below 0 is the other operator's: add is sub's, and cmp's is
+# cmn, whose flags are the same but for the carry, which no condition here reads. 1 = emitted.
+fn _a64_kimm(S, w): i64 {
+    if (_ow_k(S) == 0) { return 0; }
+    var v = _kfold_v;
+    if (v < 0) { v = 0 - v; w = w ^ 0x40000000; }
+    if (v < 0 || v > 0xFFF000 || (v > 4095 && (v & 4095) != 0)) { return 0; }
+    _ow_ktake(S);
+    if (v == 0 && w == 0xF100001F) { ETESTAZ(S); return 1; }
+    if (v > 4095) { v = v >> 12; w = w | 0x400000; }
+    EW(S, w | (v << 10));
+    return 1;
+}
+# and / orr / eor with K = 2^n - 1, or that shifted up: of the logical immediates, the ones a program writes most. There
+# is none for 0 and none for 64 ones.
+fn _a64_klog(S, w): i64 {
+    if (_ow_k(S) == 0 || _kfold_v == 0 || _kfold_v == 0 - 1) { return 0; }
+    var n = 0;
+    while (((_kfold_v >> n) & 1) == 0) { n = n + 1; }
+    var m = _kfold_v >> n;
+    if ((m & (m + 1)) != 0) { return 0; }
+    var ones = 0;
+    while (m != 0) { m = m >> 1; ones = ones + 1; }
+    _ow_ktake(S);
+    EW(S, w | (((64 - n) & 63) << 16) | ((ones - 1) << 10));
+    return 1;
+}
 # v5.6.11: commutative-combine peephole. If current CP matches the
 # GCP recorded when EPOPR/EUNSPILL finished *immediately after*
 # EMOVCA, rewind 8 bytes (past `mov x1,x0; ldr x0,[sp],#16`) and
@@ -290,7 +332,12 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
 
 # === Arithmetic ===
 # add x0, x0, x1
-fn EADDR(S): i64 { _TRY_COMBINE_SHUTTLE(S); EW(S, 0x8B010000); return 0; }
+fn EADDR(S): i64 {
+    if (_a64_kimm(S, 0x91000000) == 1) { return 0; }   # add x0, x0, #K
+    _TRY_COMBINE_SHUTTLE(S);
+    EW(S, 0x8B010000);
+    return 0;
+}
 # v5.11.51: x0 += imm12 (zero-extended). Used by byte-array literal
 # `var foo[N] = { 0x.., ... };` to compute &var + i. Encoding:
 # `ADD x0, x0, #imm`: 0x91000000 base | (imm << 10). imm fits 0..4095;
@@ -321,7 +368,11 @@ fn EADDRA_IMM(S, n): i64 {
     return 0;
 }
 # sub x0, x0, x1 — non-commutative, NOT fused (swap inverts subtract).
-fn ESUBR(S): i64 { EW(S, 0xCB010000); return 0; }
+fn ESUBR(S): i64 {
+    if (_a64_kimm(S, 0xD1000000) == 1) { return 0; }   # sub x0, x0, #K
+    EW(S, 0xCB010000);
+    return 0;
+}
 # mul x0, x0, x1 — commutative.
 fn EIMUL(S): i64 { _TRY_COMBINE_SHUTTLE(S); EW(S, 0x9B017C00); return 0; }
 # EMULH: high 64 bits of unsigned x1 * x0 into x0. Used by mulh64(a, b).
@@ -338,8 +389,24 @@ fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # x0 % x1 into 
 
 # === Compare ===
 # cmp x0, x1 (subs xzr, x0, x1)
-fn ECMPR(S): i64 { EW(S, 0xEB01001F); return 0; }     # cmp x0, x1
-fn ETESTAZ(S): i64 { EW(S, 0xF100001F); return 0; }  # cmp x0, #0 (sets ZF)
+fn ECMPR(S): i64 {
+    if (_a64_kimm(S, 0xF100001F) == 1) { return 0; }   # cmp x0, #K
+    EW(S, 0xEB01001F);
+    return 0;
+}
+# The flags of x0 against 0: an `and` that has just made x0 sets them itself, while nothing landed behind it. (It
+# leaves C clear, where a cmp with 0 sets it: no condition here reads C.)
+fn ETESTAZ(S): i64 {
+    var c = GCP(S);
+    var w = 0;
+    if (c >= 4 && c != _fx_lbl) { w = load32(_codebuf_base + c - 4); }
+    if ((w & 0xFF80001F) == 0x92000000 || (w & 0xFF20001F) == 0x8A000000) {      # and x0, xn, #imm | xm
+        store32(_codebuf_base + c - 4, w | 0x60000000);                          # ands
+        return 0;
+    }
+    EW(S, 0xF100001F);   # cmp x0, #0
+    return 0;
+}
 fn EMOVRDXRAX(S): i64 { EW(S, 0xAA0003E2); return 0; }  # mov x2, x0
 fn EMOVRA_RDX(S): i64 { EW(S, 0xAA0203E0); return 0; }  # mov x0, x2 (read second return value — aarch64 multi-return uses x0, x2)
 # v6.5.21 — THIRD multi-value return slot = x3. `mov xd, xn` is ORR xd, xzr, xn:
@@ -428,13 +495,29 @@ fn ESTORE64(S): i64 { EW(S, 0xF9000020); return 0; }  # str x0, [x1]
 
 # === Bitwise ===
 # v5.6.11: commutative bitwise ops wired to combine-shuttle peephole.
-fn EANDR(S): i64 { _TRY_COMBINE_SHUTTLE(S); EW(S, 0x8A010000); return 0; }
-fn EORR(S): i64 { _TRY_COMBINE_SHUTTLE(S); EW(S, 0xAA010000); return 0; }
-fn EXORR(S): i64 { _TRY_COMBINE_SHUTTLE(S); EW(S, 0xCA010000); return 0; }
+fn EANDR(S): i64 { return _a64_logic(S, 0x92400000, 0x8A010000); }    # and x0, x0, #K | x1
+fn EORR(S): i64 { return _a64_logic(S, 0xB2400000, 0xAA010000); }     # orr
+fn EXORR(S): i64 { return _a64_logic(S, 0xD2400000, 0xCA010000); }    # eor
+fn _a64_logic(S, kw, rw): i64 {
+    if (_a64_klog(S, kw) == 1) { return 0; }
+    _TRY_COMBINE_SHUTTLE(S);
+    EW(S, rw);
+    return 0;
+}
 fn ENOTR(S): i64 { EW(S, 0xAA2003E0); return 0; }     # mvn x0, x0
-fn ESHLCL(S): i64 { EW(S, 0x9AC12000); return 0; }    # lslv x0, x0, x1
-fn ESHRCL(S): i64 { EW(S, 0x9AC12400); return 0; }    # lsrv x0, x0, x1
-fn EASHRCL(S): i64 { EW(S, 0x9AC12800); return 0; }   # asrv x0, x0, x1 (`>>>` arithmetic)
+# A count is x1's low six bits, or the constant's.
+fn ESHLCL(S): i64 {
+    if (_ow_k(S) == 1) { _ow_ktake(S); return ESHLIMM(S, _kfold_v & 63); }
+    EW(S, 0x9AC12000);   # lslv x0, x0, x1
+    return 0;
+}
+fn ESHRCL(S): i64 { return _a64_shr(S, 0xD340FC00, 0x9AC12400); }     # lsr x0, x0, #K; lsrv x0, x0, x1
+fn EASHRCL(S): i64 { return _a64_shr(S, 0x9340FC00, 0x9AC12800); }    # asr; asrv (`>>>` arithmetic)
+fn _a64_shr(S, kw, rw): i64 {
+    if (_ow_k(S) == 1) { _ow_ktake(S); rw = kw | ((_kfold_v & 63) << 16); }
+    EW(S, rw);
+    return 0;
+}
 # v5.6.7 O2: shift x0 by immediate (1..63) using UBFM aliases.
 # LSL Xd, Xn, #n → UBFM Xd, Xn, #((-n) mod 64), #(63-n)
 # LSR Xd, Xn, #n → UBFM Xd, Xn, #n, #63
@@ -3806,11 +3889,10 @@ fn ETAILJMP(S, fnidx): i64 {
 # ================================================================
 # COMPARISON EXPRESSION (ESETCC equivalent for aarch64)
 # ================================================================
-# cmp x0, x1; cset x0, <cond>
+# cmp x0, x1 (or a constant); cset x0, <cond>
 # op: 17=EQ, 18=NE, 19=LT, 20=GT, 21=LE, 22=GE
 fn ESETCC(S, op): i64 {
-    # cmp x0, x1 (EB 00 01 6B = subs xzr, x0, x1... actually CMP is alias)
-    EW(S, 0xEB01001F);
+    ECMPR(S);
     # cset x0, <cond>
     if (op == 17) { EW(S, 0x9A9F17E0); }
     if (op == 18) { EW(S, 0x9A9F07E0); }
@@ -3818,13 +3900,26 @@ fn ESETCC(S, op): i64 {
     if (op == 20) { EW(S, 0x9A9FD7E0); }   # gt → csinc x0, xzr, xzr, le  (cond=1101)
     if (op == 21) { EW(S, 0x9A9FC7E0); }   # le → csinc x0, xzr, xzr, gt  (cond=1100)
     if (op == 22) { EW(S, 0x9A9FB7E0); }   # ge → csinc x0, xzr, xzr, lt  (cond=1011)
-    if (op >= 17 && op <= 22) { _flags_cp = GCP(S); }   # EJCC's fused branch (jump.cyr)
+    if (op >= 17 && op <= 22) { _setcc_end = GCP(S); _setcc_op = op; }
     return 0;
 }
-# 6.7.20: x86 takes a comparison's setCC / movzx back for the branch that follows (x86/emit.cyr); the
-# aarch64 condition keeps its cset, and EJCC branches on the comparison's own flags (`_a64_cset_branch`,
-# jump.cyr). CHANGELOG [6.7.20]
-fn ESETCC_FUSE(S): i64 { return 0; }
+# A condition that ends in a comparison branches on it: the cset is taken back while it is the last word and nothing
+# landed behind it (EPATCH and a loop's top forget `_setcc_end`), and the flags are its cmp's. Its operator, or 0: the
+# condition's value is to be tested. No caller reads x0 after the branch (x86/emit.cyr's has the why). From 6.7.20 on
+# the cset stayed and EJCC looked for it. CHANGELOG [6.7.20] [6.8.7]
+fn ESETCC_FUSE(S): i64 {
+    if (_setcc_end < 8 || GCP(S) != _setcc_end) { return 0; }
+    var at = _setcc_end - 4;
+    if ((load32(_codebuf_base + at) & 0xFFFF0FFF) != 0x9A9F07E0) { return 0; }   # cset x0, c
+    var w = load32(_codebuf_base + at - 4);
+    if (w != 0xEB01001F && (w & 0xBF8003FF) != 0xB100001F) {                     # cmp x0, x1; cmp / cmn x0, #K
+        if ((w & 0xFF80001F) != 0xF2000000 && (w & 0xFF20001F) != 0xEA000000) { return 0; }   # ands (ETESTAZ)
+    }
+    SCP(S, at);
+    _cg_stamps_void(at, _setcc_end);
+    _setcc_end = 0 - 1;
+    return _setcc_op;
+}
 
 # ================================================================
 # F64 — scalar double emitters (real since v5.7.30)
@@ -3935,7 +4030,6 @@ fn _fx_opnds(S, tk, k): i64 {
     _last_push_cp = 0 - 1;
     _last_emovca_cp = 0 - 1;
     _last_movca_popr_cp = 0 - 1;
-    _flags_cp = 0 - 1;
     _cg_stamps_void((tk >> 4) - 12, c);
     return 0;
 }
@@ -5732,7 +5826,7 @@ fn _a64_take_out(S, cs, ce): i64 {
     _last_push_cp = _a64_down(_last_push_cp, cs, ce);
     _last_emovca_cp = _a64_down(_last_emovca_cp, cs, ce);
     _last_movca_popr_cp = _a64_down(_last_movca_popr_cp, cs, ce);
-    _flags_cp = _a64_down(_flags_cp, cs, ce);
+    _setcc_end = _a64_down(_setcc_end, cs, ce);
     _fx_cp = _a64_down(_fx_cp, cs, ce);
     _vr_cp = _a64_down(_vr_cp, cs, ce);
     _fx_shift(S, ce, cs - ce);

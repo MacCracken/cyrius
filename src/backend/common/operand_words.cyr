@@ -17,6 +17,8 @@
 #   _bow_scr(p, c)       a kind-2 leaf rewritten to make its address in a scratch register instead
 #   _bow_ret(at)         the word at `at` writes the accumulator, from anything, and nothing else: it is made to write
 #                        the second register; 0 when it is not such a word
+#   _bow_keval(w)        1 when the word `w` leaves a constant in the second register, made of nothing or of the one
+#                        that `_kfold_v` says is there; that is the new one then
 #
 # ⛔ A WORD THAT A BRANCH OF THE EMITTER'S OWN SKIPS MAY NOT BE CHANGED ALONE. riscv64's quotient ends in `bnez a1, 8;
 # li a0, 0`: with the li made to write a1, the way past it kept the old a1, and `bytes[a / b] = v` stored at a wrong
@@ -61,7 +63,32 @@ fn _ow_pop(S): i64 {
     _bow_to1(p, c - 4);
     SCP(S, c - 4);
     _fx_shift(S, p, 0 - _BOW_PUSH);
-    return _ow_done(p - _BOW_PUSH, c);
+    _ow_ks = p - _BOW_PUSH;
+    _kfold_st = GCP(S);
+    return _ow_done(_ow_ks, c);
+}
+# A CONSTANT RIGHT OPERAND IS THE OPERATOR'S OWN. 1 while the last words, from `_ow_ks` to `_kfold_st`, are the ones
+# with which `_ow_pop` made the second register a constant, and nothing landed since (common/util.cyr: x86's
+# `_kfold_pop` has `_kfold_st` too); `_kfold_v` is its value, read from the words: `65536`, `0 - 1` and `1 << 20` take
+# two of them. An operator that has a form for it takes them back (`_ow_ktake`). ⛔ An address that FIXUP has yet to
+# write reads as 0.
+var _ow_ks = 0;
+fn _ow_k(S): i64 {
+    if (_kfold_st < 0 || GCP(S) != _kfold_st || _ow_ks >= _kfold_st) { return 0; }
+    var f = GFCNT(S) - 1;
+    if (f >= 0) { if (L64(_fixup_base + f * 16) >= _ow_ks) { return 0; } }
+    var q = _ow_ks;
+    while (q < _kfold_st) {   # the first word of a leaf reads nothing
+        if (_bow_keval(load32(_codebuf_base + q)) == 0) { return 0; }
+        q = q + 4;
+    }
+    return 1;
+}
+fn _ow_ktake(S): i64 {
+    SCP(S, _ow_ks);
+    _cg_stamps_void(_ow_ks, _kfold_st);
+    _kfold_st = 0 - 1;
+    return 0;
 }
 # EPOPC's: `W; push; leaf; pop second` is `W into second; leaf`, or `W; mov second, acc; leaf` where W has no such form,
 # more than one word (a constant's movk) or a branch behind it.
@@ -93,7 +120,6 @@ fn _ow_done(lo, hi): i64 {
     _last_push_cp = 0 - 1;
     _last_emovca_cp = 0 - 1;
     _last_movca_popr_cp = 0 - 1;
-    _flags_cp = 0 - 1;
     _cg_stamps_void(lo, hi);
     return 1;
 }

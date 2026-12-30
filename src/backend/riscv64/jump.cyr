@@ -64,7 +64,18 @@ fn EJMP0(S): i64 {
 # (EPATCH) is another way to the branch, one that did not compare. CHANGELOG [6.8.1]
 var _rv_cmp_cp = 0 - 1;   # the code position of the compare
 var _rv_cmp_rs2 = 0;      # what a0 is compared with: a1, or x0
-fn ECMPR(S): i64 { _rv_cmp_cp = GCP(S); _rv_cmp_rs2 = 11; return 0; }
+fn ECMPR(S): i64 {
+    _rv_cmp_rs2 = 11;
+    if (_ow_k(S) == 1) {
+        if (_kfold_v == 0) { _ow_ktake(S); _rv_cmp_rs2 = 0; }                          # x0 is the 0
+        elif (_kfold_st - _ow_ks > 4 && _rv_imm12(_kfold_v) == 1) {                    # `0 - 1` in one instruction
+            _ow_ktake(S);
+            _rv_addi(S, 11, 0, _kfold_v);
+        }
+    }
+    _rv_cmp_cp = GCP(S);
+    return 0;
+}
 fn ETESTAZ(S): i64 { _rv_cmp_cp = GCP(S); _rv_cmp_rs2 = 0; return 0; }
 
 # A comparison as a value: a0 = 1 or 0 for a0 <op> a1, signed. op: 17 ==, 18 !=, 19 <, 20 >, 21 <=, 22 >=. One
