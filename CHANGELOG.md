@@ -244,8 +244,8 @@ Closed: kriya's three library asks of 2026-12-24, and the four files of 2026-12-
   (28), a matrix product 90 → 36 (9).
 - **Generated programs before the tag:** 40,000 of the first four kinds and 16,250 of the three newer ones on x86_64, in two to four builds each, and
   500 to 2,500 of each kind on aarch64, riscv64, cx, x86_64 Mach-O and PE: none wrong.
-- **`release-gate.sh` is GREEN on `@GATE@`**: the fixpoint, the seed derivation, check.sh's @CHK@ shell gates and the driver's @DRV@
-  rows with 0 SKIPs, the stub sweep, and all @MUT@ declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
+- **`release-gate.sh` is GREEN on `6011eb557`**: the fixpoint, the seed derivation, check.sh's 814 of 814 shell gates and the driver's 128
+  rows with 0 SKIPs, the stub sweep, and all 4,846 declared gate mutants killed, each by its named row. ecb, ach, cass, pi and rv compile
   the compiler to the same bytes on real hardware and pass the 1,053 files of the corpus, compiled without their dead code; what a machine cannot run
   it skips by name. The commits after it change documents and the version only.
 - **Not run:** a kernel image on a board, for any target.
