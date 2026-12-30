@@ -9,6 +9,7 @@
 #   U*  C1: an untyped `var` of a method's f64, f32, `Str` or 8-byte struct, its receiver in parentheses or a call that gives a
 #       pointer: `var x = (l).f(5);` was an integer (a wrong value with a warning), `(l).q(5)`'s `x.v` refused
 #   V*  ... of an f64 / f32 field or element of such a receiver, `var x = (l).d;`: an integer too
+#   K*  a generic's T by an argument that is a call through `&f`, `tw_sz(callptr(&tw_mks))`: T was an i64, whatever f returns
 #   M*  C2: a multi-value method with its type list in a generic, on a receiver the generic's read of its own text gives no type:
 #       `var a, b = (*pp).m<i64>(5);` was refused where the generic is written, called or not
 #   D*  D4: a call whose argument is a closure with a block for its body: the reading of what the call gives ended at the first
@@ -120,6 +121,28 @@ fn v5() { tw_n1.e = 1.5; var x = (*tw_npf()).e; return f64_to(f32_to(x) * 2.0); 
 fn v6() { var l: TwN = tw_n1; var c = |n| { var x = (l).d; var y = (*tw_np).n; return f64_to(x * 2.0) + y - n; }; return fncall1(c, 1); }
 fn v7<T>(p: *T) { var x = (*p).d; return f64_to(x * 2.0); }
 fn v8() { var x = (tw_n1).d + 1.0; var y = (tw_n1).n; return y + 2; }   # an operator's result and an i64 field stay what they were
+
+# ── K ──
+fn tw_mks(): TwS { return tw_g; }
+fn tw_mkq(): TwQ { var q = TwQ { 3 }; return q; }
+fn tw_mi(): i32 { return -7; }
+fn tw_mpi(): *i32 { return &tw_i; }
+fn tw_mf3(): f32 { return 1.5; }
+fn tw_two(): (i64, i64) { return (3, 4); }
+fn tw_sz<T>(x: T): i64 { return sizeof(T); }
+fn tw_sec<T>(x: T): i64 { return x.b; }
+fn tw_dbl<T>(x: T): T { return x + x; }
+impl TwS { fn sz<T>(self, x: T): i64 { return sizeof(T); } }
+fn k1() { return tw_sz(tw_mks()) * 100 + tw_sz(callptr(&tw_mks)); }
+fn k2() { return tw_sz((fncall0(&tw_mks))) * 100 + tw_g.sz(callptr(&tw_mks)); }
+fn k3() { return tw_sec(callptr(&tw_mks)) * 10 + tw_sz(callptr(&tw_mkq)); }
+fn k4() { return f64_to(tw_dbl(callptr(&tw_mf))) * 10 + f64_to(f32_to(tw_dbl(fncall0(&tw_mf3)))); }
+fn k5() { return tw_w(callptr(&tw_gpf)) * 100 + tw_w(callptr(&tw_mpi)) * 10 + tw_sz(callptr(&tw_mi)); }
+fn k6() { var h = &tw_mks; return tw_sz(callptr(&tw_two)) * 100 + tw_sz(callptr(h)) * 10 + tw_sz(callptr(&tw_mi) + 1); }
+fn k7() { var c = |n| tw_sz(callptr(&tw_mks)) + n; return fncall1(c, 1); }
+fn k8<T>(x: T) { return tw_sz(callptr(&tw_mks)) * 10 + sizeof(T); }
+fn k9q() { var v = k9()?; return TwOk(v); }
+fn k9() { return tw_id(callptr(&tw_gpf)).rg(3); }
 
 # ── M ── each generic is called; tw_mun is not, and compiles
 fn m1<T>(pp: **T) { var a, b = (*pp).mm(5); return a * 10 + b; }
@@ -283,6 +306,17 @@ assert_eq(f64_to(zv6 * 2.0), 3, "V3 top level, after the first statement");
 assert_eq(v1() * 1000 + v2() * 100 + v3() * 10 + v4(), 3333, "V4 in a fn: tw_n1.d, (l).d, (*tw_np).d, (callptr(&tw_npf).d)");
 assert_eq(v5() * 100 + v6() * 10 + v7(&tw_n1), 333, "V5 an f32, in a closure, on a generic's *T");
 assert_eq(v8(), 3, "V6 an i64 field");
+
+test_group("K a generic's T by a call through &f");
+assert_eq(k1(), 1616, "K1 the plain one: tw_sz(tw_mks()), and tw_sz(callptr(&tw_mks))");
+assert_eq(k2(), 1616, "K2 tw_sz((fncall0(&tw_mks))), and a method's");
+assert_eq(k3(), 28, "K3 a field of it, and a struct of 8 bytes");
+assert_eq(k4(), 33, "K4 an f64 and an f32 are added as floats");
+assert_eq(k5(), 1644, "K5 through a *T: a struct and an i32, and an i32 value");
+assert_eq(k6(), 888, "K6 several values, a callee in a variable and an operator's result bind an i64");
+assert_eq(k7(), 17, "K7 in a closure");
+assert_eq(k8(1) * 1000 + k8(tw_g), 168176, "K8 in a generic, at an i64 and at a struct");
+{ var t, v = k9q(); assert_eq(t * 100 + v, 4, "K9 a forwarder below its caller, tw_id(callptr(&tw_gpf)).rg(3)"); }
 
 test_group("M a multi-value method with its type list, in a generic");
 assert_eq(m1(&tw_gp), 15, "M1 the plain one: (*pp).mm(5)");

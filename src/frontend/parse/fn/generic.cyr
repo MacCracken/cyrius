@@ -2124,12 +2124,25 @@ fn _ic_arg(S, fi, a, k): i64 {
         if (TOKTYP(S, a) == 8) { return _ic_parith(S, a, _arg_next(S, a)); }   # 6.8.0 (a23): `sz(*pp)`, `pp: **S`
     }
     if (ptr == 0) { if (TOKTYP(S, a) == 8) { return _ic_deref(S, a); } }
+    if (_icall_open_at(S, a) >= 0) { return _ic_known(S, a, ptr); }
     if (_gen_arg_whole(S, a) == 0) { return 0 - 8; }
     var sv = GTI(S);
     STI(S, a);
     var c = _infer_conc_at(S, ptr);
     STI(S, sv);
     return c;
+}
+# 6.8.7 — `fncallN(&f, ..)` / `callptr(&f, ..)`, the whole argument at token a, binds what `f(..)` binds (`_infer_conc_at`). It bound
+# an i64: `sz(callptr(&mk))` read a struct's address as a number, `width(callptr(&gp))` stepped 8 bytes, `dbl(fncall0(&mf))`
+# added the f64's bits. A callee held in a variable, a generic one and one of several values: an i64, as before.
+fn _ic_known(S, a, ptr): i64 {
+    var fi = _hl_ic_fi(S, a);
+    if (fi < 0) { return 0 - 8; }
+    if (_call_is_whole_arg(S, a) == 0 || GFTP(S, fi) != 0) { return 0 - 8; }
+    var r = _ic_rps(S, fi, GFRS(S, fi), ptr);
+    if (r == MULTIRET_SID || r == 0 || r <= 0 - 16) { return 0 - 8; }
+    if (ptr == 0) { if (r == 0 - 1 || r == 0 - 2 || r == 0 - 4) { return _ic_sc_mark(r); } }
+    return r;
 }
 # A whole dereference `*E` (its `*` at token a, the whole argument) through `x: T`: the struct E points at, as a
 # struct carrier reads it (`_gsc_deref`: a `*S` name, field, call, `p + n`, `*&l`); i64 otherwise. CHANGELOG [6.7.15]

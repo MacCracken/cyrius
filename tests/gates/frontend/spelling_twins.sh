@@ -20,6 +20,8 @@
 #   AD  `o = &o2;` of two structs of one type copies o2, as `o = o2;` and `o = p;` do (the user's D4): it stored the address in
 #       o's first field. The filed program asks for that address, 1 before
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
+#   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
+#       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
 #   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
 #       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
 #       readers, and an argument that is such a call asks again: 3.9 G instructions for sixteen `o.q(o.q(..))` of a method with
@@ -36,6 +38,7 @@
 # mutant: zone_callee_chain_unread src/frontend/parse/decl/handle.cyr _gzf_res "        if (_mchain_at(S, _call_close(S, ko) + 1) == 1) { return _gzf_chain(S, b, e); }" => "" -> "C1+e (x86"
 # mutant: zone_callptr_unnoted src/frontend/parse/decl/handle.cyr _gzf_reg " && _tok_callee(S, ti) == 0" => " && t != 2" -> "C1+f (x86"
 # mutant: field_behind_parentheses_unread src/frontend/parse/decl/gvar.cyr _flt_chain "    if (TOKTYP(S, a) == 10 || TOKTYP(S, a) == 137) {" => "    if (0 == 1) {" -> "C1+g (x86"
+# mutant: known_callee_binds_an_i64 src/frontend/parse/fn/generic.cyr _ic_arg "    if (_icall_open_at(S, a) >= 0) { return _ic_known(S, a, ptr); }\n" => "" -> "G (x86"
 # mutant: type_list_hides_the_method src/frontend/parse/decl/receive.cyr _dt_chain_m "    var m = _tcb_group(S, i - 1);" => "    var m = _tok_open_back(S, i - 1) - 1;" -> "C2 (x86"
 # mutant: closure_ends_the_operand src/frontend/parse/decl/handle.cyr _hl_dx_end "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4 (x86"
 # mutant: closure_ends_the_element src/frontend/parse/decl/struct_lit.cyr _slit_eend "        elif (t == 5) { if (b <= 0) { return 0 - 1; } }" => "        elif (t == 5) { return 0 - 1; }" -> "D4+b (x86"
@@ -229,6 +232,22 @@ fn width<T>(p: *T): i64 { return sizeof(T); }
 fn m(): i64 { var o = S { 1, 2 }; var n: i32 = 7; var pn: *i32 = &n; return width(o.m<i32>(pn) + 1) * 10 + width(o.m<i32>(pn)); }
 syscall(60, m());
 P
+row G 53 "sz(callptr(&mk)), width(fncall0(&gp)), dbl(callptr(&mf)), sz(callptr(&mi)) and width(callptr(&gi))" <<'P'
+include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
+struct S { a: i64; b: i64; }
+var g: S = S { 1, 2 };
+fn mk(): S { return g; }
+fn gp(): *S { return &g; }
+fn mf(): f64 { return 2.5; }
+fn mi(): i32 { return -7; }
+fn gi(): *i32 { return 0; }
+fn sz<T>(x: T): i64 { return sizeof(T); }
+fn dbl<T>(x: T): T { return x + x; }
+fn width<T>(p: *T): i64 { return sizeof(T); }
+fn m(): i64 { return sz(callptr(&mk)) + width(fncall0(&gp)) + f64_to(dbl(callptr(&mf))) + sz(callptr(&mi)) * 2 + width(callptr(&gi)) * 2; }
+syscall(60, m());
+P
 row D4 6 "(*mkpq(ap(|d| { gn = 2; return 4; }, 1))).b" <<'P'
 include "lib/syscalls.cyr"
 include "lib/fnptr.cyr"
@@ -326,7 +345,7 @@ work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
 echo
-floor=214   # 30 programs on 7 targets, 4 compiles in seconds
+floor=221   # 31 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
