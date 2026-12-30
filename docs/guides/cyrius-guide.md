@@ -2319,8 +2319,8 @@ on x86-64, aarch64 and riscv64, macOS (arm64, x86-64), Windows, agnos and cx.
 - A fn never entered has no line.
 - `<file>` is named as every compiler diagnostic names it: `<source>` for the entry file, an included file by its
   include path.
-- `<line>` is the line of the `fn` keyword; a closure's is its closing `|` (or its `||`).
-- For `<line>`, a fn a `#derive` writes has no `fn` of its own and is named at its struct's closing `}`.
+- `<line>` is the line of the `fn` keyword. A closure's is its closing `|` (or its `||`), and that of a fn that a `#derive`
+  writes is its struct's closing `}`.
 - `<name>` is the name the compiler registers: `P_sum` for a method, `gen$i32` for `gen<i32>` (an `i64` instance is
   `gen` itself; a struct type argument is its name, `gen$Pt`, and one named exactly like a scalar is marked, `gen$.f64`
   for a `struct f64`), `f$impl` for an `async fn f`'s body, `__clNNNNN` for a closure (the number is an index, so it
@@ -5431,7 +5431,7 @@ error: cyrius.lock not re-locked: [package].cyrius moved from 6.6.6 to 6.6.7, an
 
 So after a pin bump a full-vendored project runs `cyrius lib sync --full` first. `cyrius deps
 --locked` names the same files and ways, and the bare `cyrius deps --lock` and a scoped `cyrius lib sync` (the declared
-`[deps] stdlib` subset) refuse at such a bump too, each with its own.
+`[deps] stdlib` subset) refuse at such a bump too, each with a message of its own.
 
 ### `--locked`: the CI check (6.7.6)
 
@@ -6367,6 +6367,9 @@ t, v = chain(100, 0, 5);         # Err(1), from the first ?
 - **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
 - ⚠ **Not on an `Option` or an `Either`.** Tag 0 is `None` there, so `?` goes on with a `None`, whose payload nobody set, and
   returns a `Some`. Test it: `if (is_none(t)) { return None(); }`.
+- ⚠ **Not on a fn that returns nothing but variants without a field**, as `fn none() { return None(); }` does. Its result is one
+  word, the tag, which `?` takes for the address of a box: the program crashes. With one `return Some(v);` in the fn it is a
+  pair, and `?` reads it as one.
 - **`expr?;` is a statement**, and drops the payload. Its operand ends in a call: `f(x)?;`, `s.m(x)?;`, `mk().chk(x)?;`. One
   that ends in a field is refused, as a field read is no statement: `s.a?;` (*expected '=', got '?'*), `mk().a?;` (*expected
   ';', got '?'*). As a value it may be a field: `var y = s.a?;`.
