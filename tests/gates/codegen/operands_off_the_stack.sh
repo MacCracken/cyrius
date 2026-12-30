@@ -4,10 +4,10 @@
 #
 # WHY. Both backends pushed the left side of every operator and every address, evaluated the other side and popped:
 # `a - g` was nine instructions on riscv64, three of them the subtraction's. src/backend/common/operand_words.cyr takes
-# the push away where the other side is a leaf, and makes one of the two values in the second register. The first form
-# of it wrote wrong code: the word before the push may be one that a branch of the emitter's own skips (riscv64's
-# quotient ends in `bnez a1, 8; li a0, 0`), and then the way past it left the other register as it was. No file of the
-# corpus and no generated program had the shape.
+# the push away where the other side is a leaf, and makes one of the two values in the second register. The load of a
+# local that the last instruction stored is left out. The first form of it wrote wrong code: the word before the push
+# may be one that a branch of the emitter's own skips (riscv64's quotient ends in `bnez a1, 8; li a0, 0`), and then the
+# way past it left the other register as it was. No file of the corpus and no generated program had the shape.
 #
 # ROWS (a target that cannot run here is named, and the gate then ends in SKIP, exit 77)
 #   W <target> <shape>   the instructions of one expression or statement, without the fn's frame: no more than the
@@ -35,6 +35,11 @@
 # mutant: popc_never_folds src/backend/common/operand_words.cyr _ow_popc "    if (p < 0) { return 0; }\n" => "    if (p < c) { return 0; }\n" -> "W aarch64 b8[i] = v"
 # mutant: last_argument_pushed src/backend/riscv64/emit.cyr ECALLPOPS "if (n <= 6 && _ow_pushed(S) == 1) {" => "if (n < 0) {" -> "W riscv64 f(a, b)"
 # mutant: arguments_shifted src/backend/riscv64/emit.cyr ECALLPOPS "_rv_ld(S, 10 + j, 2, (n - 2 - j) * 16); j = j - 1; }\n        return" => "_rv_ld(S, 10 + j, 2, (n - 1 - j) * 16); j = j - 1; }\n        return" -> "R riscv64 DCE=0"
+# mutant: any_store_is_its src/backend/common/operand_words.cyr _ow_stored "    if (load32(_codebuf_base + _efl_store_cp - 4) == w) { return 1; }\n    return 0;" => "    return 1;" -> "R aarch64 DCE=0"
+# mutant: a64_landing_forgets_no_store src/backend/aarch64/jump.cyr EPATCH "    _efl_store_cp = 0 - 1;\n" => "" -> "R aarch64 DCE=0"
+# mutant: rv_landing_forgets_no_store src/backend/riscv64/jump.cyr EPATCH "    _efl_store_cp = 0 - 1;\n" => "" -> "R riscv64 DCE=0"
+# mutant: a64_slot_loaded src/backend/aarch64/emit.cyr EFLSTORE "        _efl_store_cp = GCP(S);\n" => "" -> "W aarch64 var x = a + b; return x - i"
+# mutant: rv_slot_loaded src/backend/riscv64/emit.cyr EFLSTORE "{ _efl_store_cp = GCP(S); }" => "{ }" -> "W riscv64 var x = a + b; return x - i"
 # mutant: outer_push_not_found src/backend/common/operand_words.cyr _ow_open "    p = c;\n" => "    return 0 - 1;\n" -> "W riscv64 load16(a + b * 2)"
 # CHANGELOG [6.8.7]
 set -u
@@ -107,7 +112,7 @@ return a / 0x100000;|5|6
 return a % 7;|5|8
 return a / 7;|4|6
 if (a % 8 == 0) { return 1; }|11|14
-var x = a + b; return x - i;|7|7
+var x = a + b; return x - i;|6|6
 EOT
 {
     echo 'struct S2 { x: i64; y: i64; }'

@@ -73,7 +73,7 @@
 # mutant: byte_dot_unsigned src/backend/riscv64/vector.cyr EMIT_IVEC_DP8 "EW(S, 0x0005051B);" => "EW(S, 0x00000013);" -> "run: lanes"
 # mutant: shift_count_unwrapped src/backend/riscv64/vector.cyr EMIT_IVEC_SHIFT "EW(S, _rv_i(0x13, 7, 13, 13, 8 * w - 1));" => "" -> "run: lanes"
 # mutant: a_vector_instruction src/backend/riscv64/vector.cyr EMIT_IVEC_TBL8 "    _rv_mv(S, 12, 13);\n" => "    _rv_mv(S, 12, 13);\n    EW(S, 0x02A00057);   # vadd.vv v0, v10, v0\n" -> "base:"
-# mutant: written_parameter_read_stale src/backend/riscv64/emit.cyr EFLSTORE "_prov_kill(idx); " => "" -> "run: forms"
+# mutant: written_parameter_read_stale src/backend/riscv64/emit.cyr EFLSTORE "    _prov_kill(idx);\n" => "" -> "run: forms"
 # mutant: second_half_from_the_first src/backend/riscv64/vector.cyr _rv_vdirect "_rv_vfld(S, k, i, ra, da + o + i * w);" => "_rv_vfld(S, k, i, ra, da + i * w);" -> "run: forms"
 # mutant: one_lane_asked_for_a_nan src/backend/riscv64/vector.cyr _rv_vside "EW(S, (l << 20) | (_rv_vtest(i) << 15)" => "EW(S, (l << 20) | (_rv_vtest(0) << 15)" -> "run: forms"
 # mutant: right_nan_of_a_lane_first src/backend/riscv64/vector.cyr _rv_vside "_rv_vanew(S, k, k, 13 + i, i, b + i);" => "_rv_vanew(S, k, k, 13 + i, b + i, i);" -> "run: forms"

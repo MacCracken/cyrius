@@ -3319,6 +3319,11 @@ fn EFLLOAD(S, idx): i64 {
     if (_cur_fn_ret_stash > 0) { disp = disp - _cur_fn_ret_stash; }
     if (disp >= 0 - 256) {
         var off9 = disp & 0x1FF;
+        if (_ow_stored(S, 0xF80003A0 | (off9 << 12)) == 1) {
+            # but not a float that came through x0: with its load the float class leaves out both moves (EFREG_PATCH)
+            var q = load32(_codebuf_base + GCP(S) - 8) & 0xFFFFFC1F;
+            if (q != 0x9E660000 && q != 0x1E260000) { return 0; }   # fmov x0, dN; fmov w0, sN
+        }
         EW(S, 0xF84003A0 | (off9 << 12));  # ldur x0, [x29, #disp]
         return 0;
     }
@@ -3337,6 +3342,7 @@ fn EFLSTORE(S, idx): i64 {
     if (disp >= 0 - 256) {
         var off9 = disp & 0x1FF;
         EW(S, 0xF80003A0 | (off9 << 12));  # stur x0, [x29, #disp]
+        _efl_store_cp = GCP(S);
         return 0;
     }
     _EFP_ADDR_X9(S, disp);
