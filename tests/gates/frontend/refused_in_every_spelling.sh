@@ -45,7 +45,7 @@
 # mutant: array_of_structs_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_ael "    _pa_d = k + 1;" => "    if (k == 0) { return 0; }\n    _pa_d = k + 1;" -> "AZ (x86"
 # mutant: element_of_t_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_ael "    var s = _tp_resolve(S, TOKVAL(S, i));" => "    var s = 0;" -> "AZT (x86"
 # mutant: element_with_a_list_has_no_type src/frontend/parse/types/ptr_ann.cyr _pa_ael "if (TOKTYP(S, i + 1) != 19) { return 0; }" => "return 0;" -> "AZb (x86"
-# mutant: another_structs_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "    _hl_psamp = 1;" => "    if (_glob_name_sid(S, TOKVAL(S, a + 1)) == 0) { return 0; }\n    _hl_psamp = 1;" -> "Oa (x86"
+# mutant: another_structs_address_is_a_word src/frontend/parse/assign.cyr _hl_psrc_copy "    var bad = _hl_psrc_err(S, dt, 0 - ps, noff);" => "    var bad = 0;" -> "Oa (x86"
 # mutant: small_struct_is_a_pointer src/frontend/parse/deref_store.cyr _psv_other "    if (STRUCTSZ(S, rs - 1) <= 8) { return 0; }" => "" -> "SP (x86"
 # mutant: struct_through_a_pointer_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "if (_dx_plain(S, rs) == 1) { return rs; }" => "if (STRUCTSZ(S, rs - 1) <= 8) { return rs; }" -> "A1 (x86"
 # mutant: vector_of_a_call_is_a_word src/frontend/parse/ctrl.cyr _ie_struct_sid "    if (_vop_call(S, bti, GTI(S)) >= 0) { return 0 - 1; }" => "" -> "C4b (x86"
