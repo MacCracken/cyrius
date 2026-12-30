@@ -17,6 +17,8 @@
 9. `p - q` with an untyped first parameter in the operator's fn passes the struct's address, and `P3_sub(p, q)` its first word. 6.8.7's rule is that one spelling is judged as
    the other: **the user's**, for either answer changes a program.
 10. ganita does not compile for cx.
+11. x86_64: `x / 1` and `x % 1` still run an `idiv`, `x * 1` and `x * 0` an `imul`, where a move or a zero would do. `-10 / 3` is worked out by the program, `10 / 3` by the
+    compiler. Each answer is right (found while vidya's examples were read, 2026-12-30). It fits lane E's E-3 in the plan of 6.8.8.
 
 ## Comments that say something else than the code
 
@@ -28,4 +30,4 @@ larger global stands at 8; at 16 on x86) · `parse/deref_store.cyr:763` and `:10
 
 ## Acceptance
 
-Each of 1 to 8 is right or refused, with a row in the gate that its file has. The comments say what the code does.
+Each of 1 to 8 is right or refused, with a row in the gate that its file has. 11 has a row in the gate that counts instructions. The comments say what the code does.
