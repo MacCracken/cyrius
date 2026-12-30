@@ -213,157 +213,86 @@ carry a value from pass to pass, declare it before the loop and assign it (`l = 
 
 ### Type names (6.6.16)
 
-Every place that names a type — a `var` annotation (local or global), `*T`, `[T]` /
-`slice<T>`, a parameter, a return type, a multi-value return element, a struct field, an
-array element, `sizeof(T)` and `#assert sizeof(T)` — reads it from one vocabulary, and
-matches the **whole** name:
+Every place that names a type reads it from one vocabulary and matches the **whole** name: a `var` annotation, `*T`,
+`[T]` / `slice<T>`, a parameter, a return type, an element of a multi-value return, a struct field, an array element,
+`sizeof(T)` and `#assert sizeof(T)`.
 
 | Name | `sizeof` | Notes |
 |------|----------|-------|
 | `i8` `i16` `i32` `i64` | 1 / 2 / 4 / 8 | |
 | `u8` `u16` `u32` `u64` | 1 / 2 / 4 / 8 | |
-| `u128` | 16 | |
+| `u128` | 16 | not a parameter, return or field type yet: see [`u128` arithmetic](#u128-arithmetic) |
 | `f32` / `f64` | 4 / 8 | |
 | `bool`, `cstring`, `Result`, `Option`, `Tagged`, an enum | 8 | an enum may be declared on either side |
-| `Vec` / `Vec<T>` | 8 | a `vec_new()` handle, as a struct field has always taken it; `T` is read (6.7.11, below) |
+| `Vec` / `Vec<T>` | 8 | a `vec_new()` handle; `T` is checked (below) |
 | a vector type (`f64v2` … `u64v2`, `f64v4`, `f32v8`) | 16 / 32 | |
 | a struct or union (`Pt`) | its size | a struct **named** like a scalar (`u8pair`) is the struct |
-| a type parameter in scope (`T`) | its argument's size | the `i64` base: 8 |
-| a tuple `(i64, f64)` (6.7.7) | — | 8 bytes per element; only a `var`, a parameter, a struct field and a multi-value return take it (`sizeof((..))` is refused) — see [Tuples](#tuples) |
-| `dyn Tr` (6.7.8) | — | two opaque words (16 bytes), wherever a struct type goes after a `:`; `sizeof(dyn Tr)` is refused — see [Trait objects](#trait-objects-dyn-678) |
-| a pointer `*T`, `**T`, `*fn( .. )`, a bare `*fn` | 8 | `sizeof(*i64)`, `sizeof(**Pt)`, `sizeof(*Box<i64>)`, `sizeof(*fn(i64): i64)` — in an expression, a const context and `#assert` — whatever T is; T is read as its position reads it (`sizeof(*Nope)` is *unknown type 'Nope' in sizeof*). 6.7.17, the user's D94; through 6.7.16 *expected identifier, got '*'* |
+| a type parameter in scope (`T`) | its argument's size | |
+| a tuple `(i64, f64)` (6.7.7) | — | 8 bytes per element; a `var`, a parameter, a struct field and a multi-value return take it, `sizeof((..))` is refused. See [Tuples](#tuples) |
+| `dyn Tr` (6.7.8) | — | two opaque words, wherever a struct type goes after a `:`; `sizeof(dyn Tr)` is refused. See [Trait objects](#trait-objects-dyn-678) |
+| a pointer `*T`, `**T`, `*fn( .. )`, a bare `*fn` | 8 | whatever `T` is, and `T` is still checked: `sizeof(*Nope)` is *unknown type 'Nope' in sizeof* |
 
-`var a: T[N]` reserves exactly `N * sizeof(T)`. Inside a generic fn's instance a type
-parameter IS its argument: in `g<f64>`, `var y: T` and a parameter `x: T` are `f64`s (their `+`
-is a float add; the parameter still arrives in an integer register, as a non-generic `x: f64`
-does), a `: T` return is an `f64` return, typed `f64` at every call (6.7.9), and `var a: T[N]`
-holds `f64`s; in `g<f32>` (6.7.21) they are `f32`s — single-precision arithmetic, `var a: T[N]` holds
-4-byte `f32`s, and a `: T` return carries binary32 typed `f32` at every call, as a fn declared
-`: f32` returns (6.7.23); in `g<i8>`, `var y: T` sign-extends like any `i8`. (Before
-6.6.16 `T = f64` made a 9-byte untyped word and `T = i8` / `i16` / `i32` loaded
-zero-extended; before 6.6.17 an instance INLINED at a call inside a fn — a one-statement
-body such as `return sizeof(T);` or a generic forwarding its `T` — still ran as the `i64` base,
-and a parameter `x: T` at `f64` was an untyped word, as was any inlined `x: f64`.)
+`var a: T[N]` reserves exactly `N * sizeof(T)`. Inside a generic fn's instance a type parameter IS its argument: in
+`g<f64>`, `var y: T` and a parameter `x: T` are `f64`s, a `: T` return is an `f64` at every call and `var a: T[N]` holds
+`f64`s; in `g<i8>`, `var y: T` sign-extends like any `i8`.
 
-A name that is not a type is a compile error that names it — `unknown type 'Nope' for
-variable 'a'`, `... for parameter 'x'`, `... as a fn return type`, `... in sizeof` — and a
-name that only *starts* like one gets a hint (`'i8x' is not 'i8' - a type name must match
-whole`). A type with no place at a site is refused once, its `<..>` with it
-(`fn f(): Vec<i64>` is one error). The variable or parameter whose annotation was refused adds no error of its own (6.7.15): its
-`.field` reads, field stores and `.m()` calls are the annotation's one error (`var x: Foo = 5; return x.a;`, `fn f(q:
-*Foo) { return q.a; }` — through 6.7.14 each use was also *no struct type in scope for 'x'*). Only that variable: a
-same-named one declared in a nested or a sibling block is another variable, and its own errors are reported (6.7.16;
-through 6.7.15 the inner `x` of `var x: Foo = 5; if (1) { var x = 7; return x.a; }` said nothing). The same for an
-untyped variable whose initializer was refused when that initializer is what would type it (6.7.17) — a name, a call,
-a field, a method call or a subscript, inside any parentheses, and a copy of such a variable: `var y = QQ; return
-y.a;` is QQ's one error, as is the declaration zone's `var y = mkw().p;` ("needs storage in a fn's frame") at `y.a`,
-in a fn body compiled before the zone's initializers too (through 6.7.16 each use added *no struct type in scope for
-'y'*). An operator's value is an integer — `var y = QQ + 1; return y.a;` reports `y.a` too — and so is one whole call
-of a non-generic fn whose declared return types the variable, whatever its arguments (`var y = foo(QQ);`). A top-level `var P:
-*Foo` global's uses too (6.7.16; through 6.7.15 they added an error naming a struct it never had, or read the program's
-first struct), and a `*T` global whose `T` is no struct — `var x: *i64 = &g;` — takes no `.field`, as a local does: *no
-struct type in scope for 'x'* (it compiled and read through the first struct). Nor does a scalar global (6.7.16, the
-user's D68, 2026-10-20): `var g: i32 = 5;` then `g.d`, `g.d = 9;` or `g.m()` — any `i8`..`u64`, `f64` or `f32` global —
-is the local's one error, *no struct type in scope for 'g'; a '.field' access needs its struct declaration*. Through
-6.7.15 an `i8`..`u32` global's `.field` compiled and went through whichever struct was declared at the number of its
-byte width (`g.d` on an `i32` read the 4th struct's `d`), and an `f64` / `f32` global's crashed the compiler. Before 6.6.16 most sites matched a prefix
-(`var a: i8x = 300` was an `i8` and read 44, `var p: u8pair;` was a `u8`)
-and read any other name as a silent `i64`; `sizeof(f64)`, `sizeof(u8)` and `sizeof(bool)`
-did not compile. A parameter still takes `Str`, `cstring`, `Result`, `Option` and `Tagged`
-by name, without their `include`. A program's own `struct Result` / `Option` / `Tagged` is a plain
-struct, passed by value as any other (6.7.14: as a parameter it was read as the stdlib's one-word
-handle, so the caller pushed its first field and the callee faulted), and so is a struct named like a vector
-type (6.7.14, D41 — see [SIMD Vectors](#simd-vectors)); `Str` stays a handle by name. A program's own `struct cstring`
-(or union, or enum) is its type in a parameter too (6.8.5; through 6.8.4 `s: cstring` was the string there, and a struct
-over 8 bytes crashed). What the name is in a file of `lib/`, the stdlib's or a dependency's, that file shows. It is the
-program's struct where the file declares it, writes a literal of it or an `impl` for it, names a field of it in `offsetof`,
-or reads a field or calls a method on a value of it: a variable, a parameter, a field (`w.q.b`), a call's result (`mk().b`,
-`r.b` with `var r = mk();`, `f<cstring>(x).b`), an enum's payload. Else it is the built-in string, in the whole file, where
-the file takes one by value (`strlen(s: cstring)`, a payload `V(cstring)` that something makes or matches), stores a string
-literal in one (`var s: cstring = "..";`, `r.s = "..";`, `R { ".." }`), or returns a literal, a load or an untyped name as
-one; so the library is what it was beside such a program. A file that derives `Serialize` or `Debug` with such a field means
-the string too, unless it declares the type, whatever else it shows. A file that shows neither,
-one that only says `sizeof(cstring)` or `fn mk(): cstring { return other(); }`, reads the struct. A variable, field, parameter
-or fn *named* `cstring` shows nothing. A return type is a struct, `i8`..`i64`, `f64`, `f32` (6.7.23), `bool`
-(6.7.3), a vector type, `Result`, `Option`, `Tagged`, `cstring`, a pointer `*T` (6.6.17), a
-multi-value `(T1, T2)` / `(T1, T2, T3)` (see [Multi-Return](#multi-return)), `dyn Tr` (6.7.8) or
-a generic fn's first or second type parameter — `fn f(): u8`, `: u64` and an enum are
-refused by name (`type 'u8' cannot be a fn return type`; return an `i64`), with a note that lists
-this whole set (6.7.11; it used to leave out `bool`, the multi-value form, `dyn` and `T`).
-`cyrius lint` (`--syntax-only`) resolves no type names, so it never reports these. A fn-pointer type is a
-parameter type, not a return type: `fn h(): *fn(i64): i64`, `: **fn( .. )`, a bare `: *fn` and a multi-value
-element `(*fn(i64): i64, i64)` — a trait member's too, since 6.7.17 (the user's D9, 2026-10-22; through 6.7.16 the
-member compiled) — are *a fn-pointer type `*fn( .. )` cannot be a fn return type*, once, at the
-type's first `*`, with the note — under `cyrius lint` too — and the body is read on (6.7.16; through 6.7.15 it was
-*expected identifier, got reserved keyword 'fn' (.. rename the variable/field/fn)*, and a bare `*fn` read the
-body as more of the type: *fn 'main' is defined inside fn 'h'*, *expected '}'*).
-It is also the type of a local, a global (either zone), a struct or union field and a slice element (6.7.17, the
-user's D8, 2026-10-22): `var c: *fn(i64): i64 = &f;`, `var G: *fn = 0;`, `struct H { cb: *fn(i64): i64; k; }`
-(16 bytes) and `var s: [*fn(i64): i64]` each declare the one 8-byte word a parameter's does — a bare `*fn` and
-`**fn( .. )` too — and its names are read as a parameter's are, each refusal once with the declaration's words
-(*unknown type 'Nope' for variable 'c'*, *... for struct field 'cb'*, *expected ')', got identifier 'i64'*).
-Through 6.7.16 each was *expected identifier, got reserved keyword 'fn'* followed by *undefined variable 'i64'* and
-*assigning non-pointer to typed pointer* (a global's also *expected '=', got '('*).
+**A name that is not a type is an error that names it** — `unknown type 'Nope' for variable 'a'`,
+`... for parameter 'x'`, `... as a fn return type`, `... in sizeof` — and a name that only starts like one gets a hint
+(`'i8x' is not 'i8' - a type name must match whole`). It is reported once: later uses of that variable (`x.a`, `x.m()`)
+add nothing. `.field` on a value that is no struct, a scalar or a `*i64`, is *no struct type in scope for 'g'*.
+`cyrius lint` (`--syntax-only`) resolves no type names, so it does not report these.
 
-**A `Vec<T>` annotation reads its `T` (6.7.11)** as a struct field `items: Vec<T>` always has — a
-local, a global (either zone), a parameter, `*Vec<T>` (a variable, a parameter, a field, a return),
-`**Vec<T>`, a `*fn(Vec<T>)` parameter and `sizeof(Vec<T>)` — and, since 6.7.14, every other position: a
-field's nested `items: Vec<Vec<T>>`, a trait member's signature, a multi-value element `(Vec<T>, i64)`, a
-generic struct's or an explicit call's type argument (`Box<Vec<T>>`, `idv<Vec<T>>(c)`). `T` is a struct or
-union, an integer or float, `bool`, `cstring`, `Result` / `Option` / `Tagged`, an enum, `Vec` (a nested
-`Vec<..>` is read the same way) or a type parameter in scope; a generic struct element's own `<..>` is read as
-that struct's annotation reads it, minting nothing (`Vec<Box<nosuch>>` is *unknown type 'nosuch' as a type
-argument*, `Vec<Box<(i64, i64)>>` *a tuple type cannot be a type argument*; 6.7.14), and held to the struct's bounds
-(6.7.15; see *Trait bounds*), any other element's is
-not read. Everything else is refused by name, once: a tuple (`a tuple type cannot be a Vec
-element`), an unknown name (`unknown type 'Nope' as the Vec element of 'v'`), a vector type, a slice,
-`u128`, a token that is no type (`expected a Vec element type for 'v', got number 1`; a pointer element
-`Vec<*Pt>` too, as the field form refuses it) or a second argument (`Vec<i64, i64>`). The handle is unchanged: `Vec<T>` declares the 8-byte word it always did.
-As a type argument it is the word that `i64` is, whatever stands beside it and wherever the list is written (6.8.6: through
-6.8.5 `Two<Vec<i64>, i32>` and `two<Vec<i64>, i32>(v, n)` read the `i32` as an `i64`, a parameter or a return of such a
-type was the plain `Two`, and `var r = snd<Vec<i64>, f64>(v, x)` read the double as an `i64`).
-Through 6.7.10 these positions skipped the `<..>` unread, so `var v: Vec<(i64, i64)>`,
-`Vec<nosuchtype>` and `Vec<1 + 2>` compiled (the user's decision (a), 2026-10-13); through 6.7.13 the
-other positions and an element's own `<..>` did (the user's D4 (a) and D5 (a), 2026-10-16).
+**A type that is no type** — a number, an operator, a string, nothing — is an error at that token, for a parameter and a
+variable alike, and `cyrius lint` reports it: `fn f(a: 5)` is `expected a type for parameter 'a', got number 5`,
+`var b: 1 = 0;` is `expected a type for variable 'b', got number 1`, and `var b: = 0;` is `... got '='`.
 
-**A parameter's type is read whole (6.7.11)**, by the grammar a trait member's signature uses (6.7.8):
-any number of `*`, then `u128`, a tuple, `*fn( .. )` with an optional `: T`, a bare
-`*fn`, or a name with its `<..>` — `fn f(p: **i64)`, `fn g(p: ***Pt)`, `fn ap(cb: *fn(i64): i64, x)`. A trait
-member takes the bare `*fn` / `**fn` too since 6.7.16 (the user's D91; through 6.7.15 `trait T { fn e(self, cb:
-*fn): i64; }` was *expected '(', got ')'*, though the impl's own method compiled).
-A bare `u128` (no `*`) is refused by name as a parameter since 6.7.14 (see [`u128`
-arithmetic](#operators)); `*u128` and a `*fn( .. )`'s own `u128` are read as before.
-`**T` is a pointer whose step is a pointer's 8, as a `**T` local's is, and `*p` of it is a `*T` (6.7.13, see
-[Pointers](#pointers)); `*fn( .. )` is one word, its
-names are checked, and a call does not check the fn it is given against them. Anything else is refused
-by name, once, with no cascade — `fn f(a: 5)` is `expected a type for parameter 'a', got number 5`,
-and so are an operator, `;`, a string, a keyword, a missing type (`a:`), a lone `*` and `fn( .. )`
-with no `*` (a grammar refusal: `cyrius lint` reports it). ⚠ Before 6.7.11 both of the compiler's
-passes read ONE token after at most one `*`: `fn f(p: **i64)` was `expected ')', got identifier
-'i64'`, `cb: *fn(i64): i64` was `expected ')', got '('`, and `fn f(a: 5)` / `(a: +)` / `(a: "s")`
-compiled with the token skipped.
+**The names of the library's types need no `include` in a parameter**: `Str`, `cstring`, `Result`, `Option` and
+`Tagged`. A program may declare a struct of its own under one of the last four names, or under a vector type's; the name
+is then that struct, passed by value as any other. `Str` stays the library's handle by name.
 
-**A `var`'s annotation is a type too (6.7.14).** A local, a declaration-zone global or a global after
-the first statement whose annotation is no type at all — a number, an operator, a string, a `,` — is
-refused by name at that token, once, as a parameter's is: `var b: 1 = 0;` is `expected a type for
-variable 'b', got number 1`, `var c: + = 2;` `... got '+'`, `var G: "s" = 4;` `... got string` (the
-user's decision D15 (a), 2026-10-16). The declaration reads on, so nothing cascades, and `cyrius lint`
-reports it. ⚠ Through 6.7.13 the token was dropped and the variable compiled as a plain `i64`. A `:`
-with no type at all — the `=` or `;` right after it — is the same error at that token (6.7.15):
-`var b: = 0;` is `expected a type for variable 'b', got '='` and reads `= 0` as its initializer;
-`var G: ;` is `... got ';'`, and only that. ⚠ Through 6.7.14 the `=` was read as the type, so the
-error was `expected '=', got number 0` at the initializer, and in the declaration zone `var c: ;
-var d = 2;` compiled with `c` = 2. A `*` with no type after it is the same error (6.7.17): `var p: *+ = x;` is
-`expected a type for variable 'p', got '+'`, as a parameter's `p: *+` is (it was *expected identifier, got '+'*; a
-field's `k: *+` keeps that, as `k: +` does). And a declaration whose `*T` annotation is refused — `var p: *Nope = x;`,
-`*fn(Nope)`, `*+` — reports that one error, not also *assigning non-pointer to typed pointer* about its value (6.7.17;
-6.7.11 did so for `*( .. )` only).
+A file of `lib/`, the stdlib's or a dependency's, that uses the name `cstring` beside a program with its own
+`struct cstring` (or union, or enum) is read by what the file shows (6.8.5):
+
+- It means the program's struct where the file declares it, writes a literal of it or an `impl` for it, names one of its
+  fields in `offsetof`, or reads a field or calls a method on a value of it.
+- Else it means the built-in string, in the whole file, where the file takes one by value (`strlen(s: cstring)`), stores
+  a string literal in one, or returns a literal, a load or an untyped name as one. A file that derives `Serialize` or
+  `Debug` with such a field means the string too.
+- A file that shows neither (it only says `sizeof(cstring)`) reads the struct.
+
+**A return type** is a struct, `i8`..`i64`, `f64`, `f32`, `bool`, a vector type, `Result`, `Option`, `Tagged`,
+`cstring`, a pointer `*T`, a multi-value `(T1, T2)` / `(T1, T2, T3)` ([Multi-Return](#multi-return)), `dyn Tr`, or a
+generic fn's first or second type parameter. Any other is refused by name: `fn f(): u8`, `: u64` and an enum are
+`type 'u8' cannot be a fn return type`, with a note that lists the whole set. Return an `i64`.
+
+**A fn-pointer type** `*fn(i64): i64`, a bare `*fn` or a `**fn( .. )`, is one 8-byte word (6.7.17). It is the type of a
+parameter, a local, a global, a struct or union field and a slice element, and not of a return: that is *a fn-pointer
+type `*fn( .. )` cannot be a fn return type*. The names inside it are checked; a call does not check the fn that it is
+given against them.
+
+```
+struct H { cb: *fn(i64): i64; k; }     # 16 bytes
+fn f(x): i64 { return x; }
+var c: *fn(i64): i64 = &f;
+var G: *fn = 0;
+```
+
+**`Vec<T>` declares the 8-byte word that `Vec` does, and its `T` is checked** in every position that takes a type
+(6.7.11). `T` is a struct or union, an integer or float, `bool`, `cstring`, `Result` / `Option` / `Tagged`, an enum,
+`Vec` (a nested `Vec<..>` is read the same way) or a type parameter in scope. Everything else is refused by name: an
+unknown name (`unknown type 'Nope' as the Vec element of 'v'`), a tuple, a vector type, a slice, `u128`, a pointer
+(`Vec<*Pt>`), a token that is no type (`expected a Vec element type for 'v', got number 1`) and a second argument. An
+element's own `<..>` is read as that type's annotation reads it: `Vec<Box<nosuch>>` is *unknown type 'nosuch' as a type
+argument*, and `Vec<bool<i64>>` is *'bool' takes no type arguments*.
+
+**A parameter's type is read whole**: any number of `*`, then a tuple, `*fn( .. )` with an optional `: T`, or a name
+with its `<..>` — `fn f(p: **i64)`, `fn g(p: ***Pt)`, `fn ap(cb: *fn(i64): i64, x)`. A trait member's signature has the
+same grammar.
 
 ### Arrays: byte vs slot sizing (v6.2.1)
 
-`var a: T[N]` declares a fixed array of **N elements of type T** — the
-unambiguous, recommended form. The reserved size is `N * sizeof(T)`
-(rounded up to 8), identical in function scope and at top level:
+`var a: T[N]` declares a fixed array of **N elements of type T**. It is the recommended form: its size is
+`N * sizeof(T)` rounded up to 8, in a function and at top level alike.
 
 | Spelling          | Reserved bytes      | Use for                       |
 |-------------------|---------------------|-------------------------------|
@@ -371,72 +300,41 @@ unambiguous, recommended form. The reserved size is `N * sizeof(T)`
 | `var a: i32[N]`   | `N * 4`             | packed 32-bit data            |
 | `var a: u8[N]`    | `N`                 | byte buffers (explicit)       |
 | `var a: u128[N]`  | `N * 16`            | 128-bit lanes                 |
-| `var a: f64[N]`   | `N * 8`             | doubles (`f64_*` bit patterns) |
-| `var a: f32[N]`   | `N * 4`             | **packed** singles — stride 4 (`store32(&a + i*4, …)`), the layout `f32v4` lanes and interop buffers use |
+| `var a: f64[N]`   | `N * 8`             | doubles                       |
+| `var a: f32[N]`   | `N * 4`             | **packed** singles, the layout `f32v4` lanes and interop buffers use |
 | `var a: Pt[N]`    | `N * sizeof(Pt)`    | a struct, union or generic instance (`Box<Pt>[N]`) |
 | `var a: *T[N]`    | `N * 8`             | pointers (whatever `T` is)    |
 | `var a: f64v2[N]` | `N * 16` / `N * 32` | any vector type: 16 for the 128-bit ones (`i8v16` … `u64v2`, `f64v2`, `f32v4`), 32 for `f64v4` / `f32v8` |
 | `var a: bool[N]`  | `N * 8`             | `bool`, `cstring` and an enum name are 8 bytes each |
 
-Every element type sizes `N * sizeof(T)` in a function, in the leading
-declaration block and after the first top-level statement alike (since
-6.6.13 — before it, every element that is not an integer was sized like a
-bare `var a[N]`: a local `var a: f64[4]` or `var a: Pt[2]` held **8 bytes**,
-a top-level `Pt[2]` 16 of its 32, and a write inside the declared bounds ran
-over the next variable, silently). A struct element's stride is
-`sizeof(T)`, which is **unpadded**: `struct G { d: f64; c: i8; }` is 9 bytes,
-so `G[3]` is 27 (rounded up to 32) and its elements are not 8-aligned. An
-`f32` array element is 4 bytes, and so is an `f32` struct FIELD since 6.7.10
-(it took 8 before — see [Field types](#field-types-v6610)); an `f32` scalar
-variable still occupies an 8-byte slot.
+- A struct element's stride is `sizeof(T)`, which is **unpadded**: `struct G { d: f64; c: i8; }` is 9 bytes, so `G[3]`
+  is 27 (rounded up to 32) and its elements are not 8-aligned.
+- An `f32` array element is 4 bytes, and so is an `f32` struct field; an `f32` scalar variable occupies an 8-byte slot.
+- An element type that names nothing is refused (`unknown array element type 'Nope'`). A struct or an enum may be
+  declared below the array.
+- Inside a generic fn, `var a: T[N]` is sized by the type argument.
+- `N * sizeof(T)` over 2 GiB is refused (`array too large`).
 
-An element type that names nothing is refused by name — `unknown array
-element type 'Nope'` — and so is a struct or union used as the element of a
-top-level array declared **above** it (`array element type 'P3' is declared
-after the array`; it was silently 8 bytes per element). An enum may be
-declared on either side (its values are i64). The element is the type
-the WHOLE name spells: `struct u8pair { a; b; }` is a 16-byte struct, so
-`u8pair[2]` is 32 bytes and refuses `a[i]` (before 6.6.13 its name's `u8`
-prefix made it a 1-byte element), and `i8x`, which names nothing, is
-refused rather than read as an `i8`. Inside a generic fn,
-`var a: T[N]` is sized by the type argument (`T = P3` gives `N * 24`; the
-`i64` base gives `N * 8`). `N * sizeof(T)` over 2 GiB is refused
-(`array too large`) rather than wrapped to a small size.
+The **bare** `var a[N]` means two things, by where it stands. Keep it for byte buffers:
 
-The **bare** `var a[N]` keeps its historical, scope-dependent meaning and
-is best reserved for byte buffers:
+- **in a function:** `N` **bytes** (rounded up to 8) — `var iv[12]` is a 12-byte buffer.
+- **at top level:** `N` **i64 slots** (`N * 8` bytes) — `var table[16]` is 128 bytes.
 
-- **in a function:** `N` **bytes** (rounded up to 8) — `var iv[12]` is a
-  12-byte buffer.
-- **at top level:** `N` **i64 slots** (`N * 8` bytes) — `var table[16]` is
-  128 bytes.
+> **Footgun:** a *function-local* `var a[4]` used as slots, `store64(&a + i*8, …)`, runs off its 8 bytes: the array
+> holds 1 slot, not 4. Declare slot arrays as `var a: i64[4]` (32 bytes). `cyrius lint` warns about the form with a
+> constant offset, `store64(&a + 8, …)` on a local `var a[4]` (see [Linter](#linter)).
 
-> **Footgun (fixed by the explicit form):** writing a *function-local*
-> `var a[4]` with the slot idiom `store64(&a + i*8, …)` runs off its 8-byte
-> backing — the array only holds 1 slot, not 4. Declare slot arrays as
-> `var a: i64[4]` (32 bytes) instead. See CHANGELOG [6.2.1]. Since 6.7.11 `cyrius lint` warns
-> on the constant-offset form — `store64(&a + 8, …)` on a local `var a[4]` — see
-> [Linter](#linter).
+`N` is any integer **const expression** ([Constants and `const fn`](#constants-and-const-fn-672)): a literal, a `const`,
+an enum constant, bare or qualified, `sizeof(T)`, `offsetof(T, f)`, a `const fn` call, arithmetic on them —
+`var b[Sz.BUF * 2]`, `var a: i64[f(4)]`. A plain `var` and a negative value are refused.
 
-`N` is any integer **const expression** (6.7.2 — [Constants and `const fn`](#constants-and-const-fn-672)):
-a literal, a `const`, an enum constant bare or qualified, `sizeof(T)`, `offsetof(T, f)` (6.7.21), a `const fn` call,
-arithmetic — `const BUF = 16;` or `enum Sz { BUF = 16; }` then `var b[BUF]`, `var b[Sz.BUF * 2]`
-or `var a: i64[f(4)]`, in a function or at top level. (Until 6.7.2: a literal or an enum
-constant only, the qualified form since 6.6.10.) A plain `var` is not a constant and is
-refused as a size, as is a negative value. The qualifier must be the constant's OWN enum (since
-6.6.11, here and in every expression): `Foo.BUF` with no enum `Foo` is refused
-with `'Foo' is not an enum`, and `Other.BUF` with `'BUF' is not a variant of
-'Other'` — before 6.6.11 the qualifier was ignored. A name declared nowhere after an
-enum is the same `'NOPE' is not a variant of 'Color'`, in an expression, a const
-context, a case label, an assignment, `&` and a statement alike (6.7.16; it blamed
-the enum: "undefined variable 'Color'", "unknown name 'Color' in a const context"). When two enums share a
-variant name, `A.X` and `B.X` each read their own enum's value (the bare `X`
-keeps "last definition wins", with its warning).
+**A qualified constant names its own enum**, here and in every expression: `Foo.BUF` with no enum `Foo` is
+`'Foo' is not an enum`, and a member that the enum does not have is `'BUF' is not a variant of 'Other'`. When two enums
+share a variant name, `A.X` and `B.X` each read their own value; the bare `X` is the last definition's, with a warning.
 
 ### Array initializers: `var a: T[N] = { .. }` (6.6.16)
 
-At module scope an array takes a list of constants — **N elements of T**,
-written into the program image:
+At module scope an array takes a list of constants — **N elements of T**, written into the program image:
 
 ```
 enum Op { ADD = 1; SUB = 2; }
@@ -446,60 +344,39 @@ var wide: u128[1] = {0xFF};                        # the low 8 bytes; the high 8
 var utf16[1] = {0x67, 0x00, 0x6E, 0x00};           # the bare form: a BYTE list
 ```
 
-- An element is any **constant expression** — since 6.7.4 each one is a const context
-  run by the compile-time evaluator, as an array size or a `const` is: literals, enum
-  constants (`A` or `E.A`, the enum declared on either side), consts, `sizeof`, `offsetof`, const
-  fn calls, arithmetic, comparisons, `&&` / `||`, `!` and the if-expression (`1 << 4`,
-  `E.A * 2`, `-5`, `if (K == 2) { 5 } else { 7 }`). An `f64` / `f32` element takes an
-  f64 value (a literal or f64 const arithmetic); an `f32` element is the value rounded
-  to the nearest `f32`, ties to even, a literal from its digits (6.7.23). An integer in a float
-  element keeps its bits, with the warning `var g: f64 = 2;` gives; an f64 value in an
-  integer element is refused. A `bool[N]` element must be a bool (`true`, a comparison,
-  `!x`, a bool const).
-- A value must fit its element: an `N`-byte integer element takes
-  `-2^(8N-1) .. 2^(8N)-1`, so `0xFF` in an `i8` and `-1` in a `u8` are the same
-  bits, while `256` in an `i8` is refused (`array initializer value 256 does not
-  fit a 1-byte element (-128 .. 255)`). `i64`, `u64`, `bool`, an enum and `*T`
-  take any 64-bit value. The bare `var b[N] = { .. }` stays a list of **bytes**
-  in `[0, 255]`, at most `N * 8` of them, and now takes enum constants and
-  constant expressions too.
+- An element is any **constant expression**, as an array size or a `const` is: literals, enum constants (declared on
+  either side), consts, `sizeof`, `offsetof`, const fn calls, arithmetic, comparisons, `&&` / `||`, `!` and the
+  if-expression. An `f64` / `f32` element takes a float value; an integer there keeps its bits, with the warning
+  `var g: f64 = 2;` gives. A float in an integer element is refused. A `bool[N]` element must be a bool.
+- A value must fit its element: an `N`-byte integer element takes `-2^(8N-1) .. 2^(8N)-1`, so `0xFF` in an `i8` and `-1`
+  in a `u8` are the same bits, while `256` in an `i8` is refused
+  (`array initializer value 256 does not fit a 1-byte element (-128 .. 255)`). `i64`, `u64`, `bool`, an enum and `*T`
+  take any 64-bit value. The bare `var b[N] = { .. }` is a list of **bytes** in `[0, 255]`, at most `N * 8` of them.
 - Elements past the list are 0. More elements than `N` is refused, naming `N`.
-- A struct, union, vector, slice, `cstring`, `Str` (a struct), `Result`,
-  `Option`, `Tagged` or `Vec` element type is refused by name — store the
-  elements explicitly. A call to an ordinary fn, a variable or a string is not a
-  constant and is refused, in the const context's words.
-- The values are **in the image**: no code stores them at startup, so they hold
-  from the first instruction — in a `kernel;` build too, and on cx (in the
-  `.cyx`'s var data). An initializer that runs earlier, even one that reads the
-  array before its declaration, sees the list.
-- The same declaration after the first top-level statement means the same
-  thing. Inside a top-level block (`while`, `if` / `elif` / `else`, `for` and
-  its init clause, a `switch` case or `default` arm, `match`, `@unsafe`, a bare
-  `{ }`) a list is refused: it would hold its values once, where a scalar's
-  initializer runs each time the block does — assign the elements in the block.
-  A function-local array takes no list.
-
-⚠ Before 6.6.16 the list was a byte list whatever `T` was:
-`var t: i64[3] = {1, 2, 42};` read `t[0] == 0x2A0201` and `t[1] == t[2] == 0`, on
-every target. A value over 255, `-3`, `1.5` and an enum constant were refused,
-`Pt[2]` / `bool[2]` / `i8v16[2]` lists compiled silently into bytes, and the
-bytes were stored at startup — after the program, in a `kernel;` build, so a
-kernel that never returns read 0.
+- A struct, union, vector, slice, `cstring`, `Str`, `Result`, `Option`, `Tagged` or `Vec` element type is refused by
+  name: store the elements explicitly. A call of an ordinary fn, a variable and a string are no constants and are
+  refused.
+- The values are **in the image**: no code stores them at startup, so they hold from the first instruction, in a
+  `kernel;` build and on cx too. An initializer that runs earlier, even one that reads the array before its declaration,
+  sees the list.
+- The same declaration after the first top-level statement means the same thing. Inside a top-level block, and in a
+  function, a list is refused: assign the elements there.
 
 ### Subscripts: `a[i]` (6.6.12), `p[i]` (6.7.8)
 
-An element-typed array `var a: T[N]` and a typed pointer `*T` take a subscript — read,
-assignment and every compound operator — in a function, at top level, in a `for` step and
-inside a closure, for `T` an integer (`i8`..`i64`, `u8`..`u64`), `f64`, `f32` or `bool`:
+An element-typed array `var a: T[N]` and a typed pointer `*T` take a subscript — read, assignment and every compound
+operator — in a function, at top level, in a `for` step and inside a closure, for `T` an integer (`i8`..`i64`,
+`u8`..`u64`), `f64`, `f32` or `bool`:
 
 ```
 var t: i16[8];
+var i = 3;
 t[i] = 0 - 5;          # stores 2 bytes
 t[i] += 1;             # all eleven compound operators (+= -= *= /= %= &= |= ^= <<= >>= >>>=)
 var v = t[i];          # -4: an i8/i16/i32 element is sign-extended, u8/u16/u32 zero-extended
 if (t[0]) { ... }      # tests the element
 
-fn sum(p: *u8, n): i64 {           # a pointer subscripts too (6.7.8)
+fn sum(p: *u8, n): i64 {           # a pointer subscripts too
     var s = 0;
     for (var i = 0; i < n; i += 1) { s = s + p[i]; }
     return s;
@@ -509,68 +386,44 @@ d[1] = 2.5;
 var r: f64 = d[1] * 2.0;           # an f64 element is an f64 value: a float multiply
 ```
 
-`a[i]` is exactly the element at `&a + i * sizeof(T)`, and `p[i]` the one at
-`p + i * sizeof(T)` — the pointer's VALUE is the base — loaded and stored at T's width: the
-same bytes as `load16(&t + i * 2)` / `store16(p + i * 2, v)`, which stay valid (and are what
-`var a: i64[N]` code wrote before 6.6.12: `store64(&a + i * 8, v)`). A store truncates to the
-element as `store8/16/32` do. There is **no bounds check** — unless the program is built in the
-[**bounds-checked mode**](#the-bounds-checked-mode-678) (6.7.8: `#bounds`, `--bounds`), where `a[i]`
-is checked against the array's N and `p[i]` for a negative index only (`slice<T>` is the checked
-spelling of a pointer with a length). Inside a capturing closure an
-array's subscript reads and writes the closure's captured COPY, as `&a` there does, and its
-name read as a word is the copy's first word — a typed array's element 0, as in its frame
-(6.7.17; through 6.7.16 it was the copy's ADDRESS: `take(a)` 8 on x86_64, 248 on cx, where 4
-was right); a captured pointer's subscript reaches the memory it points at.
+`a[i]` is exactly the element at `&a + i * sizeof(T)`, and `p[i]` the one at `p + i * sizeof(T)`, loaded and stored at
+T's width: the same bytes as `load16(&t + i * 2)` / `store16(p + i * 2, v)`. A store truncates to the element. There is
+**no bounds check**, unless the program is built in the [bounds-checked mode](#the-bounds-checked-mode-678), where
+`a[i]` is checked against the array's N and `p[i]` for a negative index only. `slice<T>` is the checked spelling of a
+pointer with a length.
 
-The element is a value of its declared type, as a variable of `T` would be (6.7.8): an `f64`
-is an f64 (`p[1] * 2.0`, `p[1] < 3.0` are float operations); an `f32` is its 4 bytes, in
-single precision (`p[0] += q` with `q: f32` stays an f32); a `bool` is a boolean value
-(`if (p[i])`, `var b: bool = p[i]`). A store is checked as a store into a field of `T` is: an
-`f64` value into an `f32` element rounds to f32, a value that is not a boolean into a `bool`
-element is refused (and `OP=` on one, as `b += 1` is), an integer constant into a float
-element warns (its integer bits are kept), and a narrow integer element warns when the value
-is wider.
+The element is a value of its declared type, as a variable of `T` would be: `p[1] * 2.0` on an `f64` is a float
+multiply, an `f32` stays an `f32`, a `bool` is a boolean value. A store is checked as a store into a field of `T` is: an
+f64 into an `f32` element rounds, a value that is not a boolean into a `bool` element is refused (and so is `OP=` on
+one), an integer constant into a float element warns, and a wider value into a narrow integer element warns.
 
-The pointer is a name declared `*T`: a `var p: *T` local, a `p: *T` parameter, a `*T` global,
-a closure's capture of one, or a generic instance's `p: *T` at its `T` — or a field or a call
-DECLARED one (6.7.8): `h.p[i]` for a field `p: *T` (of a local, a global, a `*H`, `a.b.p[i]`,
-`self.p[i]`, a call's struct result `mk(4).p[i]`), and `f()[i]`, `g<i32>()[i]`, `o.m()[i]` for a
-callee declared `: *T` — through a fn pointer too when the callee is written `&f` (6.7.15, the user's
-decision D31, 2026-10-18: `fncall0(&bp)[1]`, `callptr(&bp)[1]`). The base is evaluated first — the field read, the call made once — and
-then the index; `f()[i] = v`, `h.p[i] += 1` and both in a `for` step store through the pointer.
-A field declared as an array takes one as well, `s.w[i]` (6.7.22, [Array fields](#array-fields-name-tn-6722)).
-A pointer laundered through an untyped name (`var q = p;`) is a plain word and takes no
-subscript. Through a narrow `*T` (`*u8`..`*u32`, `*i8`..`*i32`, `*f32`) `*p` is `p[0]` (6.7.8,
-[Pointers](#pointers)).
+**The pointer** is a name declared `*T` — a local, a parameter, a global, a closure's capture, a generic instance's at
+its `T` — or a field or a call DECLARED one: `h.p[i]`, `a.b.p[i]`, `self.p[i]`, `mk(4).p[i]`, `f()[i]`, `g<i32>()[i]`,
+`o.m()[i]`, and `fncall0(&f)[i]` / `callptr(&f)[i]` with the callee written `&f`. The base is evaluated once and first,
+then the index. `f()[i] = v` and `h.p[i] += 1` store through the pointer. A field declared as an array takes a subscript
+as well, `s.w[i]` ([Array fields](#array-fields-name-tn-6722)). A pointer copied into an untyped name (`var q = p;`) is
+a plain word and takes none.
+
+**An array's name read as a word** is its first 8 bytes: element 0 when the elements are 8 bytes wide, the first
+elements packed together when they are narrower. Inside a capturing closure an array is the closure's captured COPY: its
+subscript, its name and `&a` all reach the copy, while a captured pointer's subscript reaches the memory that it points
+at.
 
 Refused, by name (`cannot subscript 'a': ...`):
 
-- a **bare** `var a[N]` (and `stack var a[N]`) — it states no element width
-  (bytes in a function, slots at top level), so a subscript would be a guess;
-  declare `var a: u8[N]` or `var a: i64[N]`, or keep `load*`/`store*` at an
-  explicit byte offset;
-- an array or pointer whose element is a **struct, pointer, enum, string or vector**
-  (`Pt[N]`, `*Pt`, `*T[N]`, `**T`, `Color[N]`, `cstring[N]`, `*Str`, `i8v16[N]`) — keep
-  `load*`/`store*` at `&a + i * sizeof(T)`, or step the pointer (`p + i`), whose step is
-  `sizeof(T)`. Before 6.6.13 a vector-element array in the leading declaration block was read
-  as the scalar its name starts with (`i8v16` as `i8`), so `g[i]` compiled there;
-- an **untyped name or a scalar** — it is not a typed array, a `*T` or a slice local;
-- a `u128` element, which does not fit one register (use `load64`/`store64`
-  on its two halves) — and `*pu` through a `*u128` is refused alike (6.7.15, *Pointers*);
-- a **field that is no `*T` and no array** (`cannot subscript field 'n': it is not a *T field or a T[N] field`)
-  and a **call
-  whose callee is not declared `: *T`** (`cannot subscript the result of 'f': ...`) — a builtin
-  (`load64(..)`), and `callptr` / `fncallN` whose callee is not written `&f` (`fncall0(fp)[1]`)
-  included; a parenthesised expression or a literal
-  (`(p + 1)[i]`): name the pointer first, `var q: *T = p + 1; q[i]`;
-- `a[i][j]` and `a[i].x` — a subscript's result is an element, not an array or a struct — and `&a[i]`:
-  write `&a + i * sizeof(T)` (or `p + i`).
+- a **bare** `var a[N]` (and `stack var a[N]`): it states no element width. Declare `var a: u8[N]` or `var a: i64[N]`,
+  or keep `load*` / `store*` at an explicit byte offset;
+- an array or pointer whose element is a **struct, pointer, enum, string or vector** (`Pt[N]`, `*Pt`, `**T`,
+  `cstring[N]`, `*Str`, `i8v16[N]`): use `load*` / `store*` at `&a + i * sizeof(T)`, or step the pointer, `p + i`;
+- a `u128` element, which does not fit one register: use `load64` / `store64` on its two halves;
+- an **untyped name or a scalar**;
+- a **field that is no `*T` and no array**, and a **call whose callee is not declared `: *T`**: a builtin
+  (`load64(..)`), a callee held in a variable (`fncall0(fp)[1]`);
+- a parenthesised expression, `(p + 1)[i]`: name the pointer first, `var q: *T = p + 1; q[i]`;
+- `a[i][j]` and `a[i].x`, for the result is an element, and `&a[i]`: write `&a + i * sizeof(T)` (or `p + i`).
 
-**The index is an integer** (6.7.22, the user's decision f2, 2026-12-18). One the compiler knows to be an `f64` or an
-`f32` — a float literal, a name, field or element declared one, a call that returns one, arithmetic on them — is one
-error at the index, on every base (an array, a `*T`, a slice, a `*T` or array field, a call's result) and in every
-position (a read, a store, `OP=`, a `for` step, inside another subscript). Through 6.7.21 the float's bits were the
-index, so `a[1.5]` read or wrote far outside the array, with no message:
+**The index is an integer** (6.7.22). One that the compiler knows to be a float is an error at the index, on every base
+and in every position:
 
 ```text
 error:<source>:1:52: a subscript's index is an integer, and this one is an f64 - convert it, `f64_to(x)`
@@ -578,17 +431,10 @@ error:<source>:1:52: a subscript's index is an integer, and this one is an f64 -
                                                        ^
 ```
 
-A comparison, `&`, `%` or a shift of floats gives an integer and is an index like any other. An untyped variable that
-holds a float (`var x = 1.5; a[x]`) has no type to judge: its bits are the index, as before.
+A comparison, `&`, `%` or a shift of floats gives an integer and is an index like any other. ⚠ An untyped variable that
+holds a float (`var x = 1.5; a[x]`) has no type to judge: its bits are the index.
 
-⚠ Before 6.7.8 a pointer (`var p: *i64`) and an `f64` / `f32` / `bool` element array were
-refused here; `p[i]` was spelled `load16(p + i * 2)` and an `f32[N]` element
-`load32(&a + i * 4)`. `h.p[i]` and `f()[i]` were syntax errors (`expected ';', got '['`):
-`load32(h.p + i * 4)`.
-
-A `slice<T>` local keeps its own bounds-checked `s[i]` — a signed element sign-extended, as here
-(6.7.8) — and since 6.7.8 stores into one too — `s[i] = v`, `s[i] OP= v`, the `for` step
-([Slices](#slices)).
+A `slice<T>` local has its own `s[i]`, checked in every build ([Slices](#slices)).
 
 ## Functions
 
