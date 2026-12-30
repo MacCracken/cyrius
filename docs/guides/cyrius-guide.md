@@ -6063,207 +6063,115 @@ the text is an exponent form (`1.0e+20`).
 ## SIMD Vectors
 
 Cyrius exposes fixed-width SIMD vectors as first-class types for math /
-tensor hot paths. Lanes are stored as **reinterpreted bit patterns**: pass
-each lane as its integer bit pattern (`f64_from` for `f64` lanes,
-`f32_from` for `f32` lanes, plain integers for the integer vectors) and
+tensor hot paths. Lanes are stored as **bit patterns**: pass
+each lane as its pattern (a float literal or `f64_from(n)` for `f64` lanes,
+`f32_from(1.0)` for `f32` lanes, plain integers for the integer vectors) and
 read results back with `f64_to` / `f32_to`. The compiler emits packed
 machine instructions directly; `lib/simd.cyr` provides typed wrappers over
 the raw builtins.
 
 ### Vector types
 
-| Type     | Width   | Lanes        | Register | Since   |
-|----------|---------|--------------|----------|---------|
-| `f64v2`  | 128-bit | 2 × `f64`    | XMM      | v5.10.x |
-| `f64v4`  | 256-bit | 4 × `f64`    | XMM pair | v5.10.x |
-| `f32v4`  | 128-bit | 4 × `f32`    | XMM      | v6.4.4  |
-| `f32v8`  | 256-bit | 8 × `f32`    | YMM      | v6.4.8  |
-| `i8v16`  | 128-bit | 16 × `i8`    | XMM      | v6.4.6  |
-| `i16v8`  | 128-bit | 8 × `i16`    | XMM      | v6.4.6  |
-| `i32v4`  | 128-bit | 4 × `i32`    | XMM      | v6.4.6  |
-| `i64v2`  | 128-bit | 2 × `i64`    | XMM      | v6.4.6  |
+| Type     | Width   | Lanes        | On x86_64 |
+|----------|---------|--------------|-----------|
+| `f64v2`  | 128-bit | 2 × `f64`    | XMM       |
+| `f64v4`  | 256-bit | 4 × `f64`    | XMM pair  |
+| `f32v4`  | 128-bit | 4 × `f32`    | XMM       |
+| `f32v8`  | 256-bit | 8 × `f32`    | XMM pair; YMM in the `f32v8_*` builtins |
+| `i8v16`  | 128-bit | 16 × `i8`    | XMM       |
+| `i16v8`  | 128-bit | 8 × `i16`    | XMM       |
+| `i32v4`  | 128-bit | 4 × `i32`    | XMM       |
+| `i64v2`  | 128-bit | 2 × `i64`    | XMM       |
 
-The integer vectors are signed by default; the unsigned variants
-(`u8v16`, `u16v8`, `u32v4`, `u64v2`) share the same lane layout and select
-unsigned packed ops where the width distinguishes them.
+The unsigned types (`u8v16`, `u16v8`, `u32v4`, `u64v2`) have the same lanes; no vector
+operation tells signed lanes from unsigned ones.
 
-**A vector type's name is not reserved (6.7.14).** A program may declare its own struct or union named
+**A vector type's name is not reserved.** A program may declare its own struct or union named
 like any vector type above — `struct f32v4 { a; b; c; }` — and then that name is the program's struct
-everywhere: a local, a by-value parameter (`fn g(v: f32v4)` takes the struct, passed as any struct of its
-size), a return type, a field, a pointer target, `sizeof`, as a program's own `struct slice` is; the
+everywhere: a local, a by-value parameter, a return type, a field, a pointer target, `sizeof`; the
 `lib/simd.cyr` functions of that name see the struct too. Each name is decided alone: the vector names no
-struct takes stay vectors. The user's decision D41 (A), 2026-10-16: through 6.7.13 the parameter alone
-still took the vector (`v.a` was refused "SIMD vector has no named fields"), and `struct f32v8` as a
-parameter, which compiled through 6.7.12, was refused in 6.7.13.
+struct takes stay vectors.
+
+### Vector globals
 
 A vector-typed **global** (`var g: f64v2 = 0;`) owns its 16 / 32 bytes and is used
 through its address — `&g` with the pointer forms (`f64v2_add(&g, &h)` routes to
 `f64v2_add_ptr`). A value-form read or write of it (`g = f(..)`, `var v: f64v2 = g;`,
-`g = v;`) or an initializer other than `0` is refused by name: a value-form vector is a
-local. (Before 6.6.17 it was one 8-byte slot, and each of those moved one word of it.)
-A call declared to return a vector — by name, `g<T>(..)`, a method, `callptr(&f, ..)` / `fncallN(&f, ..)`, inside
-parentheses too — into any other top-level declaration is refused (6.7.15, the user's decisions D26 and D27,
-2026-10-18: A): an untyped `var w = mkv(41, 7);` / `var v = s.mv();` by name, *'mkv' returns a vector by value, and a
-vector result needs storage in a fn's frame - call it inside a fn* (as such a call into a `*V` parameter is there), and
-`var x: i64 = mkv(41, 7);` (any annotation that is not the vector, a call or method starting the initialiser too) with
-*vector return type does not match the declared type*, as the line is in a fn. Through 6.7.14 each held one word, in
-the declaration zone and after the first statement: 0 on x86_64 / aarch64, 154 on cx, 195 on Windows, and the result's
-word under `: i64`. And (6.7.16) an ASSIGNMENT at top level of any such call to a global that is no vector — `G =
-mkv(41, 7);`, `G = s.mv();`, wrapped, `fncall2(&mkv, ..)`, as the program's first statement or in a top-level for step —
-is refused *vector return type does not match the assigned variable*, as it is in a fn (through 6.7.15 it compiled with
-no diagnostic and stored one word: 0 on x86_64 / aarch64, 41 on cx / Windows). Make the call in a fn: store its lanes
-through `&g`, or read them into a scalar there.
+`g = v;`) or an initializer other than `0` is refused by name: a value-form vector is a local.
 
-**A `*V` parameter is a pointer (6.7.11).** `fn rd(p: *f64v2)` takes one integer word, as
-`p: *Pt` does — `p + 1` steps one whole vector (16 / 32 bytes), as a `*f64v2` local's does — and
-is passed `&b`, a `*f64v2`, or a vector **local** `b` itself, whose address is passed, as a struct
-passed to a `*T` parameter is (6.6.20; the user's decision, 2026-10-13). A vector local of another
-type is refused by name — `cannot pass 'f' to a parameter of a different vector type in a call to
-'rd'` — as a struct of another type is (6.7.3), the same-size ones too (`i64v2` into `*i32v4`). ⚠
-Before 6.7.11 the `*` was dropped and the parameter was a value-form vector: `rd(&b)` was refused
-(`value-form SIMD arg must be a local IDENT`), and `rd(b)` compiled and faulted (the body
-dereferenced lane 0's bits). A fn with a `*V` parameter that C calls, or that is called through
-`fncallN`, now takes it in an integer register (the C ABI's pointer), where it took vector
-registers (SysV / aarch64 / cx) or a by-pointer copy (Win64). **A struct value passed to a `*V` parameter is refused by
-name (6.7.13; the user's decision D33, 2026-10-15: A)** — a local, a call or method result, `*ps`, a global, a
-closure's captured copy, and (6.7.14, D34 A) a struct-typed field `rd(w.s)` — of a local, a `*W`, a global or a
-capture, in a method's or a generic's or an operator fn's `*V` parameter, at top level — parenthesised or not: `cannot
-pass 's' to a parameter that is a pointer to a vector type in a call to 'rd'`, the mirror of a struct of another type
-into `*S` and a vector of another type into `*V`. `rd(&s)`, `rd(&w)` and a typed `*Pt` pointer still convert freely.
-⚠ Through 6.7.12 the struct's address was passed and its bytes read as the vector, silently (a field's through
-6.7.13).
+At top level there is no frame for a vector result, so a call that returns a vector is refused there, in a
+declaration, an assignment or an argument (*'mkv' returns a vector by value, and a vector result needs storage
+in a fn's frame - call it inside a fn*). Make the call in a fn: store its lanes through `&g`, or read them into
+a scalar there.
 
-**A vector value that is not a named local passes an address too (6.7.12; the user's decision
-D27, 2026-10-15: B).** A call declared to return the vector — `rd(mkv(42, 7))`, `rd((mkv(..)))`,
-`rd(fncall2(&mkv, ..))`, `rd(callptr(&mkv, ..))`, and (6.7.13) an explicit instance
-`rd(mkg<i64>(42, 7))` and a method `rd(s.mv(42, 7))` — is received into a frame temporary whose
-address is passed (on Win64 the temporary is the call's hidden result pointer, a method's before
-`self`), as a struct call result into `*T` is (6.6.20; through 6.7.12 the method and the explicit
-instance passed lane 0 as the address); a dereference `rd(*pv)` of a `*V` — a local, a parameter, a capture,
-a field, a global, a `: *V` call, `pv + n`, and (6.7.13) `*ppv` of a `**V` — passes `pv` itself, as `take(*p)`
-passes a struct's pointer (6.7.10). **A dereference of an address-of a vector is that vector (6.7.13):**
-`rd(*&b)` and `rd(*(&b))` — `b` a vector local, a parameter, a closure's capture or a vector global — pass `&b`, as
-`rd(b)` does, and `var v: f64v2 = *&w;` copies `w` (*A dereference of a `*V` is the vector*); `&b` itself is still the byte pointer (`&b + 8` is lane
-1). ⚠ Through 6.7.12 `rd(*&b)` and `rd(**ppb)` passed lane 0 as the address (139 on x86_64 and aarch64, a cx guest
-fault, exit 5 on Windows). A call result or a `*` of another vector type is refused with the words above. At
-top level there is no frame: `'mkv' returns a vector by value, and a vector result needs storage in
-a fn's frame - call it inside a fn`. `*f32v8` is a `*V` like the others (`r8(e)` passes `&e`; a
-value-form `v: f32v8` parameter: below). A vector **local** passed to a pointer of
-another kind — `p: *Pt`, `p: *i64`, `p: *u8`, `p: **T` — is refused by name: `cannot pass 'b' to a
-parameter that is not a pointer to its vector type in a call to 'rp' - pass &b for its address`
-(as a struct of another type is; a `**T` or a `*fn(..)` without the address, 6.7.23). ⚠ Through 6.7.11 each of these passed lane 0's bits as the
-address (139 on x86_64 and aarch64, a cx guest fault, an access violation on Win64; x86_64 refused
-the `*V` call result and dereference through 6.7.10 by the value-form path's text) — except on
-Win64, where `rp(b)` into `p: *Pt` happened to pass `&b` and ran; it now stops compiling there too
-(pass `&b`). **Every vector value follows the local (6.7.13; the user's decision D31, 2026-10-15:
-A):** a call result (`rp(mkv(42, 7))`, `ri(s.mv(..))`, `ri(callptr(&mkv, ..))`) and a `*V`
-dereference (`rp(*pb)`, `ri(*pb)`) into a pointer of another kind are refused with the same words,
-naming the callee or `*pb` (`cannot pass '*pb' to a parameter that is not a pointer to its vector
-type in a call to 'ri'`) — every dereference whose operand is a `*V`, however written: `**ppb`,
-`*gp(pb)`, `*h.pv`, `*GPV`, `*(pb + 0)`, `*&b`, wrapped, in a closure, at top level (each named as the source
-spells it, `'**ppb'`, `'*gp(pb)'` — 6.7.15; through 6.7.14 by its operand's last name, `'*ppb'`, `'*pb'`, as a
-`*S` dereference of another struct into `*T` was, `'pq'` for `rp(*gq(pq))` (6.7.16: every struct one too); ⚠ through 6.7.13 every spelling but
-`* NAME` of a local into `*i64`, `*u8`,
-`**T` or a by-value struct of 8 B or less compiled and passed lane 0 as the address — 139 on x86_64 and
-aarch64, a cx guest fault, exit 5 on Windows); and a vector local, call result or `*pb` passed to a **by-value struct**
-parameter (`fn bv(p: Pt)`, at any size) is refused as `cannot pass 'b' to a by-value
-struct parameter in a call to 'bv' - a vector is not a struct`. ⚠ Through 6.7.12 each of these
-compiled and passed lane 0's bits as the address or the struct (139 on x86_64 and aarch64, a cx
-guest fault, exit 5 on Win64) — and on Win64 `bv(b)` passed `&b` by accident and ran (42); it now
-stops compiling there too. **A closure's captured vector follows the local too (6.7.13; the user's decision D32,
-2026-10-15: A):** inside `|k| ..` a captured `b` passed to `p: *f64v2` passes the address of the closure's captured
-copy (a write through `p` reaches that copy, not the enclosing local), a captured vector of another type is refused
-with A2's words, and `|k| ri(b)` / `|k| rp(b)` / a by-value struct are refused with the words above. ⚠ Through 6.7.12
-every captured vector argument passed the capture's address unchecked: `|k| ri(b)` and `|k| rp(b)` ran (42) where the
-same calls on the local were refused.
+### What a vector parameter takes
 
-**A value-form `v: f32v8` parameter is its 32 bytes (6.7.13), as `v: f64v4` is:** two XMM registers
-(SysV), two V registers (aarch64), four f registers (riscv64), four cx slots, a
-32-byte copy-in through a pointer on Win64. It takes an f32v8 local; any other vector — an f64v4 too, the same size — is refused by name,
-`value-form SIMD arg type mismatch (callee expects f32v8)`, and an f32v8 local into `v: f64v4`
-likewise (`.. expects f64v4`), on Win64 as well, which checked no value-form vector argument before
-(an f64v2 local into `v: f64v4` compiled there and read past it). ⚠ Through 6.7.12 `v: f32v8` was one
-integer word and the caller passed lane 0's bits — `load32(&v + 8)` read 0 on every target. A fn
-with a `v: f32v8` parameter that C calls, or that is called through `fncallN`, now takes it as an
-f64v4 parameter is taken, and an `async fn` refuses it, as it refuses every value-form vector
-parameter.
+There are two kinds. A **`p: *f64v2`** parameter is a pointer, one integer word as `p: *Pt` is (a C caller, or one
+through `fncallN`, passes an address), and `p + 1` steps one whole vector. A **value-form `x: f64v2`** parameter is
+the vector itself: XMM registers on x86_64, V registers on aarch64, one float register for each 8 bytes on riscv64,
+a copy-in through a pointer on Windows; `lib/simd.cyr`'s `f64v2_add(a, b)` has two.
 
-**A vector call result into a value-form parameter is passed (6.7.13; the user's decision D30,
-2026-10-15: A).** A value-form parameter (`x: f64v2`, `lib/simd.cyr`'s `f64v2_add(a, b)`) takes a
-vector local of its type, or a call declared to return such a vector — by name, an explicit
-instance, `fncallN(&f, ..)` / `callptr(&f, ..)`, a method: `lanes(mkv(4, 2))`, `f64v2_add(a, mkv(3,
-4))`, `lanes(s.mv())`, in a method's parameter and through an `#inline` fn too, and inside
-parentheses wrapping the whole argument (6.7.14: `lanes((w))`, `lanes((mkv(4, 2)))` were refused
-on x86_64 / aarch64 / cx, `got `(...)``, and passed on Win64). A closure's captured vector is
-passed as the local is (6.7.14; the user's decision D31, 2026-10-16: A): `|k| lanes(b)` copies the
-capture (Win64: its address, which the callee copies in) — through 6.7.13 it was refused on every
-target (`got `b``); a capture of another class is refused with the local's words. A dereference of
-a pointer to a vector copies that vector through the pointer (6.7.14; D32, 2026-10-16: A), as
-`var v: f64v2 = *p;` does: `lanes(*pb)`, `lanes((*pb))`, `lanes(**ppb)`, `lanes(*gp(pb))`,
-`lanes(*&b)` (Win64 passes the pointer itself, the address its callee copies from) — through 6.7.13
-refused on x86_64 / aarch64 / cx and a page fault on Win64 (lane 0 taken as the address); a `*q` of
-another class is refused with the local's words, of no vector (`*pi`, an untyped `*p`) by name. SysV / AAPCS64 /
-cx receive the call into a frame temporary the vector registers are loaded from after the integer
-arguments; Win64 passes the temporary's address (the call's hidden result pointer). A call of a
-vector the local rule refuses (an f64v4 into `x: f64v2`) is refused with the words above (`cannot
-pass 'mk4' to a parameter of a different vector type ..`); at top level there is no frame (`'mkv'
-returns a vector by value ..`). Any other source that is no local — `lanes(5)`, `lanes(load64(p))`,
-a global — is refused once, by name: `a value-form vector argument to 'lanes' is a local of its type,
-a call declared to return it (..) or a dereference of a pointer to its type (`*p`) - got `5``; and on Win64 a word local (`var x = 5; lanes(x)`) is
-refused as on the other targets (`value-form SIMD arg must be a 16-byte vector`), a pointer word
-holding a vector's address too (`var pv: *f64v2 = &w; lanes(pv)`, `var p = &w; lanes(p)`) — pass
-the vector local, `lanes(w)`. `lanes(&w)` is refused on every target (6.7.14; D33, 2026-10-16: A —
-through 6.7.13 Win64 compiled it, the by-address ABI copying the vector `&w` named): `&` converts
-into a pointer parameter, not into a value. `f64v2_add(&a, &b)` still goes to the pointer form
-`f64v2_add_ptr` on every target, a declaration's initialiser, an assignment and a `return` too. Win64 takes exactly these sources (6.7.14): a vector local of another
-type into a 16-byte parameter (an f64v4 or an f32v8 into `x: f64v2`, an f64v2 into `x: f32v4`) and a
-struct local are refused with the class words above (`.. must be a 16-byte vector`, `.. type mismatch
-(callee expects f32v4)`), a struct call result, `*ps` and an expression led by a name (`lanes(q +
-1)`) with the `got ..` words — through 6.7.13 they compiled there and the callee read whatever bytes
-the address held (or the expression's value as the address). ⚠ Through 6.7.12 a call result was refused on x86_64 / aarch64 / cx
-with `value-form SIMD arg: IDENT not found as a local` and a cascaded second error (`expected ';',
-got number 4`), and on Win64 it compiled to a page fault (lane 0 taken as the vector's address) — as
-did the word local there; the pointer word ran there (Win64 passes the parameter by address, so the
-callee copied the vector it pointed at).
+| Argument | `p: *f64v2` | `x: f64v2` |
+|---|---|---|
+| a vector local or parameter `b`, a closure's captured one | its address (the captured copy's) | the vector |
+| `&b`, a `*f64v2` pointer | the pointer | refused — but see below |
+| a call declared `: f64v2`, however called (`mkv(..)`, `mkg<i64>(..)`, a method, `callptr(&mkv, ..)`) | the address of a temporary | the vector |
+| `*pb` of a `*f64v2`, `**ppb`, `*&b` | `pb`, `&b` | the vector behind it |
+| a vector global `g` | its address | refused: pass its address to a pointer form |
+| a vector of another type, the same size too | refused | refused |
+| a struct value, anything else | refused | refused |
+
+Parentheses around the whole argument change nothing. `lib/simd.cyr`'s names take both kinds: `f64v2_add(&a, &b)`
+goes to the pointer form `f64v2_add_ptr`.
+
+The refusals name the argument: `cannot pass 'f' to a parameter of a different vector type in a call to 'rd'`;
+`cannot pass 's' to a parameter that is a pointer to a vector type in a call to 'rd'` (a struct value; `&s` and a typed
+`*Pt` pointer convert freely); `value-form SIMD arg type mismatch (callee expects f32v8)` and `value-form SIMD arg must be
+a 16-byte vector`; ``a value-form vector argument to 'lanes' is a local of its type, a call declared to return it (..) or
+a dereference of a pointer to its type (`*p`) - got `5` ``.
+
+**A vector passed where no vector is wanted** is refused as well: into a pointer of another kind — `p: *Pt`, `p: *i64`,
+`p: **T` — with `cannot pass 'b' to a parameter that is not a pointer to its vector type in a call to 'rp' - pass &b for
+its address`, and into a by-value struct with `cannot pass 'b' to a by-value struct parameter in a call to 'bv' - a vector
+is not a struct`. That holds for a call's result and for `*pb` too.
+
+An `async fn` takes no value-form vector parameter: pass a pointer.
 
 ### Packed-op builtins
 
 The raw builtins take **pointer arguments** (a destination and the operand
 addresses) plus a lane count `n`; the integer ops also take a compile-time
-lane byte-width literal `w` (1/2/4/8):
+lane byte-width literal `w` (1/2/4/8). They are called inside a fn:
 
 ```
-# 128-bit f32 (x86 SSE) — v6.4.4/v6.4.5
-f32v_add(&dst, &a, &b, n);        # packed addps  (also f32v_sub / f32v_mul)
-f32v_fmadd(&dst, &a, &b, &c, n);  # a*b + c, two roundings (mulps + addps)
+# 128-bit f32
+f32v_add(&dst, &a, &b, n);        # packed add       (also f32v_sub / f32v_mul)
+f32v_fmadd(&dst, &a, &b, &c, n);  # a*b + c, two roundings
 var s = f32v_dot(&a, &b, n);      # horizontal dot → f32 bit pattern
 
-# Integer 128-bit — v6.4.6/v6.4.7
+# Integer 128-bit
 iv_add(&dst, &a, &b, n, w);       # packed add   (also iv_sub / iv_mul)
 iv_and(&dst, &a, &b, n, w);       # bitwise and  (also iv_or / iv_xor) — 6.7.22
 iv_shr(&dst, &a, k, n, w);        # each lane >> k, logical (also iv_shl, << k) — 6.7.22
 iv_tbl8(&dst, &table, &idx, n);   # dst[i] = table[idx[i] & 15], a 16-byte table — 6.7.22
 var acc = iv_dp8(&a, &b, n);      # u8·i8 → i32 widening dot (exact on every target)
 
-# 256-bit f32 (x86 AVX2) — v6.4.8/v6.4.9
-f32v8_add(&dst, &a, &b, n);       # packed vaddps ymm (also f32v8_sub / f32v8_mul)
-f32v8_fma(&dst, &a, &b, &c, n);   # vfmadd231ps ymm (single-rounding FMA)
-var s8 = f32v8_dot(&a, &b, n);    # 8-lane vextractf128 reduce → f32 bit pattern
+# 256-bit f32 (AVX2 on x86)
+f32v8_add(&dst, &a, &b, n);       # packed add (also f32v8_sub / f32v8_mul)
+f32v8_fma(&dst, &a, &b, &c, n);   # a*b + c, rounded once on x86 and riscv64
+var s8 = f32v8_dot(&a, &b, n);    # 8-lane dot → f32 bit pattern
 ```
 
-`iv_mul` supports the `i16` / `i32` / `i64` widths (`w` 2 / 4 / 8; there is no
-8-bit vector multiply, so `w = 1` is refused). `n` is **exact** on every target
-(6.7.19): the packed loop runs over the whole registers and a scalar tail over
+`f64v_*` are the `f64` ones, with `f64v_div`, `f64v_scale`, `f64v_abs`, `f64v_sqrt` and `f64v_axpy(&y, &x, alpha, n)`
+(y += alpha·x) besides; `f64v256_*` are the same on 256 bits, but for `axpy`.
+
+`n` is **exact** on every target: the packed loop runs over the whole registers and a scalar tail over
 the rest, so exactly `n` elements are read and written and a dot sums exactly
 `n` products — `dst` needs room for `n` elements, no more. A literal `n` that
-is a multiple of the lanes (`f32v_add(.., 8)`) emits no tail. Until 6.7.19 x86
-and aarch64 rounded `n` up to the lane count: `f64v_add(dst, a, b, 1)` wrote two
-elements, `f64v256_add(.., 5)` eight, and `f64v_dot(a, b, 3)` summed a fourth
-product (cx was always exact).
+is a multiple of the lanes (`f32v_add(.., 8)`) emits no tail. `iv_mul` supports the `i16` / `i32` / `i64`
+widths (`w` 2 / 4 / 8; there is no 8-bit vector multiply, so `w = 1` is refused).
 
-**Bitwise ops, shifts and the byte lookup (6.7.22).** Six names, reserved as
-every `iv_*` name is: `iv_and`, `iv_or`, `iv_xor`, `iv_shr`, `iv_shl`,
-`iv_tbl8`. Each is a statement that writes exactly `n` elements, on every
+**Bitwise ops, shifts and the byte lookup (6.7.22).** Each is a statement that writes exactly `n` elements, on every
 target, and `dst` may be one of its sources.
 
 - `iv_and` / `iv_or` / `iv_xor` take all four widths. The width changes no bit
@@ -6290,32 +6198,25 @@ iv_shr(&p, &B, 2 * j, 16, 1);       # field j down to bit 0 of its byte
 iv_and(&p, &p, &three, 16, 1);      # three: sixteen 0x03 bytes
 ```
 
-`iv_tbl8` needs SSSE3 on x86 (`pshufb`), as `iv_dp8` does; the others are SSE2.
+**`iv_dp8`** widens each u8 × i8 product before it is summed; the sum is an i32 on every target, wrapping past ±2^31.
 
-`iv_dp8` is exact on every target: each u8 × i8 product is widened before it
-is summed. Until 6.7.19 x86 added each adjacent pair of products in a
-SATURATING i16 (`pmaddubsw`), so a pair sum past ±32767 clamped: sixteen
-255 × 127 pairs gave 262136 on x86 and 518160 on aarch64 and cx. The sum is an
-i32 on every target, wrapping past ±2^31 (until 6.7.19 cx returned the whole i64
-sum). On x86 the widening needs SSE4.1 (`pmovzxbw` / `pmovsxbw`, as `iv_mul`'s
-32-bit lanes need `pmulld`); the saturating kernel needed only SSSE3. `n` is exact everywhere, but the float values are not identical on every
-target.
-`f64v_fmadd` / `f64v_dot` / `f64v_axpy` round once (`fmla`) on aarch64
+**What an x86 CPU must have.** Most are SSE2. `iv_tbl8` needs SSSE3 (`pshufb`); `iv_dp8`, and `iv_mul` at 32-bit lanes,
+SSE4.1.
+
+**The float values are not identical on every target.**
+`f64v_fmadd` / `f64v_dot` / `f64v_axpy` round once on aarch64
 and twice on x86, riscv64 and cx, while `f32v8_fma` rounds once on x86 and riscv64 and twice on
 aarch64 and cx (for one scalar, `lib/math.cyr`'s `f64_fma` rounds once on every target); and a
 float dot sums in its target's order (lane accumulators on x86, aarch64 and riscv64, one
-running sum on cx), so its last bits can differ. riscv64 goes lane by lane and does what x86_64
-does (6.8.2): every builtin leaves the same bits on the two, a NaN's included, where `dst` is one
+running sum on cx), so its last bits can differ. riscv64 goes lane by lane and leaves x86_64's
+bits, a NaN's included, where `dst` is one
 of the sources or lies clear of them. (A `dst` that overlaps a source by part has no promised
 answer on any target: how many lanes are read before the first store is the target's. The
-`lib/simd.cyr` wrappers that ask for AVX2 or FMA take their other path there, as on an x86 without them.)
+`lib/simd.cyr` wrappers that ask for AVX2 or FMA take their other path on riscv64, as on an x86 without them.)
 
-> The bare `f32v8_*` builtins emit **unconditional AVX2** (they `#UD` on a
+> The bare `f32v8_*` and `f64v256_*` builtins emit **unconditional AVX2** on x86 (they `#UD` on a
 > pre-AVX2 CPU). Call them only when `simd_has_avx2()` is true, or use the
-> `lib/simd.cyr` wrappers below, which run on any x86: their add / sub / mul
-> take the 2×SSE path with no per-call dispatch (since v6.5.62 — at a fixed
-> lane count the dispatch call cost more than the ymm kernel saved), and
-> their fma / dot pick the AVX2 path when the CPU has it.
+> `lib/simd.cyr` wrappers below, which run on any x86.
 
 ### `lib/simd.cyr` typed wrappers
 
@@ -6326,6 +6227,7 @@ name; the parser's overload dispatch routes `&IDENT` call sites to the
 ```
 include "lib/simd.cyr"
 
+# In a fn's body: a value-form vector is a local.
 # Value form — pass the vectors themselves (all targets)
 # ⚠ `f32_from` takes an f64 BIT PATTERN, not an integer — `f32_from(1)` reads integer 1 as f64
 # bits, a denormal ~5e-324, and narrows to f32 ZERO. Use real float literals.
@@ -6351,23 +6253,28 @@ var t: i32v4 = i32v4_shl(p, 4);          # {16, 32, 48, 64}
 var u: i32v4 = i32v4_and(&p, &q);        # {0, 2, 2, 0} — the pointer form, i32v4_and_ptr
 ```
 
-The bitwise and shift wrappers (6.7.22) are `_and`, `_or`, `_xor`, `_shr` and `_shl`
-on all eight 128-bit integer types, the unsigned ones included (`u8v16_shr(v, k)`,
-`u64v2_xor(a, b)`), and `i8v16_tbl(table, idx)` / `u8v16_tbl(table, idx)` are the byte
+| Type | Build | Read a lane | Operations |
+|---|---|---|---|
+| `f64v2` | `_make`, `_splat` | `_lo`, `_hi` | `_add` `_sub` `_mul` `_div` `_fmadd` `_dot` `_scale` `_abs` `_sqrt` |
+| `f64v4` | `_make`, `_splat` | `_lane0` .. `_lane3` | the same |
+| `f32v4` | `_make`, `_splat` | `_lane0` .. `_lane3` | `_add` `_sub` `_mul` `_fmadd` `_dot` |
+| `f32v8` | `_make`, `_splat` | `_lane0_ptr` .. `_lane7_ptr` | the pointer forms alone: `_add_ptr` `_sub_ptr` `_mul_ptr` `_fma_ptr` `_dot_ptr` |
+| `i32v4` | `_make`, `_splat` | `_lane0` .. `_lane3` | `_add` `_sub` `_mul`, and the bitwise and shift ones |
+| `i64v2` | `_make`, `_splat` | `load64(&v + 8 * i)` | as `i32v4` |
+| `i16v8` | `_splat` | `load16(&v + 2 * i)` | as `i32v4` |
+| `i8v16` | `_splat` | `load8(&v + i)` | `_add` `_sub`, the bitwise and shift ones, `_tbl` |
+| `u8v16` `u16v8` `u32v4` `u64v2` | — | a `load` | the bitwise and shift ones; `u8v16_tbl` |
+
+The bitwise and shift ones (6.7.22) are `_and`, `_or`, `_xor`, `_shr` and `_shl`; `_tbl(table, idx)` is the byte
 lookup. A wrapper's shift count is a parameter, so it is a computed count: it wraps at
-the lane width, and `i8v16_shr(v, 9)` shifts by 1. `_shr` is logical on the signed
-types too.
+the lane width, and `i8v16_shr(v, 9)` shifts by 1. `_shr` is logical on the signed types too. ⚠ `f32v8_add`, `f32v8_fma`
+and the other `f32v8` names without `_ptr` are the bare builtins above, with a destination and a lane count: the
+`&IDENT` routing does not reach the wrapper from them.
 
-Constructors (`*_make`, `*_splat`), lane extractors (`*_lane0` … per lane),
-and the arithmetic wrappers exist for every signed and float vector type; the
-unsigned types have the bitwise, shift and lookup ones. Value-form
-wrappers are gated on `CYRIUS_HAS_VAL_SIMD_PARAMS`, which every compiler
-fork predefines — the Win64 PE one included (value-form SIMD parameters
-and returns since v6.4.31) — and the overload dispatch routes
-`f32v4_add(&a, &b)` to the pointer form on every target.
+### What a vector costs (6.7.23)
 
-**What a value-form vector costs on x86 (6.7.23), aarch64 and riscv64 (6.8.2).** Three things compile to the
-instructions they name, inside a fn, whoever wrote the code: the compiler looks at its shape, not at a library name.
+Three things compile to the instructions they name on x86, aarch64 and riscv64, inside a fn, whoever wrote the code: the
+compiler looks at its shape, not at a library name.
 
 - *An operation on locals.* `f64v_add(&r, &a, &b, 4)`, with `r`, `a` and `b` vector locals of exactly the lanes written
   (2 or 4 for `f64v_*`, 4 or 8 for `f32v_*`; add, sub, mul, and div for `f64v_*`), is one packed operation for each 16
@@ -6398,15 +6305,10 @@ fn point(x, y, z): f64v4 {
   Win64, where a call that returns a vector is never inlined, and not `f32v8_make` / `f32v8_splat`). `i16v8_splat` and
   `i8v16_splat` are not: each is a loop over its lanes, and a call.
 
-Every other target computes the same values by the ordinary loads, stores and loops. Through 6.7.22 x86 did too, for
-four `f64` lanes and for every constructor: a loop over particle pairs on `f64v4` ran 292 instructions a pair, and 159 now.
-aarch64 did through 6.8.1 for every operation and lane read: `f32v4_mul` in a fn of its own was 43 instructions with a
-loop in it, and is 14 now, one `fmul v0.4s` among them. There a statement also finds in its register what the one before
-it made: `a = f64v2_mul(a, h);` twice loads `a` once, and the 4 x 4 `f32v4` column product runs 2.5 times fewer
-instructions than the scalar one, where it ran more.
+cx computes the same values by ordinary loads, stores and loops.
 
 A 16-byte vector local or parameter, or each half of a 32-byte one, is held in a register from its first write to its
-last read (xmm6-xmm15 on x86, v16-v31 on aarch64 since 6.8.2) when every use of it is an operation, a copy into a
+last read (xmm6-xmm15 on x86, v16-v31 on aarch64) when every use of it is an operation, a copy into a
 parameter or a return. It stays in the frame when its address is taken, a lane of it is read, it is copied word by word
 (`var b: f32v4 = a;`), or a call comes between the two; on aarch64 also when it lies more than 256 bytes into the frame.
 
@@ -6420,70 +6322,28 @@ if (simd_has_avx2() == 1) { /* YMM path available */ }
 if (simd_has_fma()  == 1) { /* vfmadd231ps available */ }
 ```
 
-`simd_has_avx2()` is 1 when the CPU implements AVX2 — `CPUID.7.0:EBX` bit 5,
-trusted only when leaf 7 exists (`CPUID.0:EAX >= 7`) — **and** the OS saves
-the ymm state: `CPUID.1:ECX` OSXSAVE (bit 27) and AVX (bit 28), and `XCR0`
-bits 2:1 both set (`xgetbv`, run only once OSXSAVE reads 1). `simd_has_fma()`
-is 1 on the same OS check and `CPUID.1:ECX` bit 12 (FMA3, a *different* bit).
-Without the OS state every VEX instruction faults. So `simd_has_avx2()` answers
-0 when the maximum basic leaf (`CPUID.0:EAX`) is below 7 or the OS has not
-enabled the ymm state (`noxsave`, a hypervisor that masks XSAVE), and
-`simd_has_fma()` answers 0 when the maximum basic leaf is 0 or the OS ymm state
-is off: FMA3 is a leaf-1 bit, so a leaf capped at 1-6 leaves it standing
-(`qemu-x86_64 -cpu Haswell,level=4` gives `simd_has_avx2()` 0 and
-`simd_has_fma()` 1). Each is also 0 where the CPU lacks its bit, and both are 0
-off x86. Until 6.7.19 they read the CPU bit alone: under `noxsave` or a masked
-XSAVE both said 1, and under a leaf capped below 7 `simd_has_avx2()` read a bit
-of the highest basic leaf instead, so the ymm kernel died with SIGILL there.
-The fma / dot wrappers read these, cached, and fall back to the 128-bit SSE
-ops (2 × 128-bit iterations) when a feature is absent, so consumer code stays
-correct on any x86 CPU:
-`f32v8_fma_ptr` (the FMA bit) and `f32v8_dot_ptr` (the AVX2 bit), and
-`f64v4_fmadd` / `f64v4_fmadd_ptr` and `f64v4_dot` / `f64v4_dot_ptr` (the AVX2
-bit). The f32v8 pair dispatches only under its `_ptr` name: `f32v8_fma` and
-`f32v8_dot` are the bare builtins above — unconditional AVX2, with the lane
-count as an argument — and the `&IDENT` routing does not reach the wrapper
-from them. The add / sub / mul / div wrappers take the 128-bit path
-unconditionally (v6.5.60 / v6.5.62). Where
-ymm genuinely pays — a batch loop over many lanes — call the `f64v256_*` /
+`simd_has_avx2()` is 1 when the CPU implements AVX2 **and** the OS saves the ymm state (without it every VEX
+instruction faults); `simd_has_fma()` is 1 on the same OS check and the CPU's FMA3 bit, a *different* one. Both are 0
+off x86, and under a kernel or a hypervisor that has not enabled the ymm state (`noxsave`, a masked XSAVE). FMA3 is an
+older CPUID leaf's bit than AVX2: a machine that hides leaf 7 answers 0 and 1.
+
+The fma / dot wrappers read these and fall back to 128-bit ops when a feature is absent, so consumer code stays
+correct on any x86 CPU: `f32v8_fma_ptr` (the FMA bit), `f32v8_dot_ptr` (the AVX2 bit), and
+`f64v4_fmadd` / `f64v4_dot` and their `_ptr` forms (the AVX2 bit). The add / sub / mul / div wrappers take the 128-bit
+path always: at a fixed lane count a dispatch would cost more than the ymm kernel saves. Where
+ymm pays — a batch loop over many lanes — call the `f64v256_*` /
 `f32v8_*` builtins directly behind `simd_has_avx2()`.
-`cycc` itself never calls the AVX2 ops, so the compiler stays pure SSE2 and
-self-hosts everywhere.
 
 ### Portability
 
-Packed SIMD is **Phase 5 complete on all four backends** as of v6.4.32. The
-`f32v4` / `f32v8` / `f64v2` / `f64v4` and integer-vector packed ops (plus
-`iv_dp8`) run natively on every target:
+Every vector type, builtin and wrapper is available on every target, value-form parameters and results included:
 
-- **x86** — SSE + AVX2, CPUID runtime dispatch (v6.4.4–.9).
-- **aarch64 NEON** — the `EMIT_F32V_LOOP` / `EMIT_F32V_FMADD` / `EMIT_F32V_DOT`
-  and `EMIT_IVEC_BINOP` / `EMIT_IVEC_DP8` / `EMIT_IVEC_SHIFT` / `EMIT_IVEC_TBL8` emitters in
-  `src/backend/aarch64/emit.cyr` (v6.4.28–.30). The f32 kernels use `fmul`+`fadd`
-  (not `fmla`), rounding as the x86 SSE path does; the f64v fmadd / dot / axpy
-  kernels use `fmla` (one rounding, x86 rounds twice) — see *Packed-op
-  builtins*.
-- **Windows PE** — value-form SIMD params *and* returns (by-pointer copy-in +
-  retptr) (v6.4.31).
-- **cx bytecode** — every flat-array verb lowers to a per-lane scalar loop
-  (`_CX_VLOOP_BIN`, cxvm opcodes through `0x68`) (v6.4.32).
-- **riscv64** — a loop over single lanes too (an operation on vector locals runs
-  no loop, see above), with x86_64's bits (`src/backend/riscv64/vector.cyr`): the
-  RV64GC base has no vector instruction, and none is used where a processor has
-  them (6.8.2).
-
-The former `simd_f32v4` / `simd_ints` / `simd_f32v8` ARM `XFAIL`s were all
-removed at v6.4.30; the `tests/tcyr/crossos/simd_f32v4_neon.tcyr` /
-`simd_ints_neon.tcyr` / `simd_cx.tcyr` cross-OS fixtures run the real emitters on
-pi (aarch64) and are verified on real hardware. Every vector type is available on every backend
-(on riscv64 since 6.8.2; 6.8.1 refused one by name).
-The one caveat: aarch64 has no *native 256-bit* path — its `f32v8` emitters
-delegate to the 4-lane NEON emitters (since 6.5.49; they were return-0 stubs
-before), and `lib/simd.cyr` routes `f32v8` through native `f32v4` NEON, so the
-verb works on aarch64; only a native 256-bit path (as opposed to 2×128-bit)
-stays x86-AVX2-only. The scalar `f64` /
-`f64v2` / `f64v4` ops (backed by SSE2, NEON, or scalar code on riscv64 and cx) are likewise
-available on every target.
+- **x86_64** (Linux, macOS, Windows) — SSE and AVX2.
+- **aarch64** — NEON. The 256-bit types are two 128-bit halves: there is no native 256-bit path. Rounding is in
+  *Packed-op builtins*.
+- **riscv64** — single lanes, with x86_64's bits: the RV64GC base has no vector instruction, and none is used where a
+  processor has them.
+- **cx** — a scalar loop over the lanes.
 
 ## Includes
 
