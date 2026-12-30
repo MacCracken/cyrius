@@ -708,55 +708,54 @@ Paths, directories, tree walks. Paths and names are `Str`. Includes: syscalls, a
 
 ### net.cyr
 
-TCP/UDP sockets. The socket verbs are **Result-returning**; the Err
-payload is the negated kernel errno (a positive int), not a
-module-prefixed error enum — payload-comparing callers (lib/ws_server.cyr,
-the sandhi fold) depend on that.
+TCP and UDP sockets. The socket functions answer a `Result`; the payload of an `Err` is the errno as a positive number, not a
+value of an enum. An IPv4 address is the packed network-byte-order form that `net_parse_ipv4` gives; ports are host-order.
+Includes: syscalls, alloc, string, result, io, slice, chrono, tls_hostid.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `tcp_socket` / `udp_socket` | `→ Result<fd, errno>` | Create socket |
-| `sock_bind` | `sock_bind(fd, addr, port) → Result<0, errno>` | Bind. The address is built on the stack, so a bind allocates nothing, failed or not (6.7.21: it kept a 16-byte `sockaddr_in()` of the no-free heap per call) |
+| `sock_bind` | `sock_bind(fd, addr, port) → Result<0, errno>` | Bind. Allocates nothing |
 | `sock_listen` | `sock_listen(fd, backlog) → Result<0, errno>` | Listen |
-| `sock_accept` | `sock_accept(fd) → Result<client_fd, errno>` | Accept. The accepted socket is BLOCKING on every target, whatever the listener's mode (6.6.16: Windows and macOS used to inherit a non-blocking listener's mode; Linux never did) — call `sock_set_nonblocking` on it if you want it non-blocking |
-| `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect (blocking). The address is built on the stack, so a connect allocates nothing (6.7.21, as `sock_bind`) |
-| `net_connect_nb` / `net_connect_nb6` / `net_connect_nb6_scoped` / `net_connect_sa_nb` | `(fd, addr, port, timeout_ms)` · `(fd, addr16, port, timeout_ms)` · `(fd, addr16, port, scope, timeout_ms)` · `(fd, sa, salen, timeout_ms) → 0/-1/-2` | Connect, waiting at most `timeout_ms` (0: one look; < 0 or above 10^12: no limit): `_NET_CONN_NB_OK` 0, `_NET_CONN_NB_ERR` -1 (refused, unreachable, a failed fcntl / getsockopt), `_NET_CONN_NB_TIMEOUT` -2; the socket is left blocking. A signal handler that interrupts the wait (-EINTR) does not end it: it waits again for what is left, and a `timeout_ms` above INT_MAX is no longer cut to its low 32 bits (6.7.19). `_scoped` (6.7.22) takes the index of the interface a link-local address (`fe80::/10`) is on, which Linux requires (see `sockaddr_in6_scoped`). agnos: v4 only; `timeout_ms` is honoured on a 1.57.18 kernel (6.7.22), where a failed connect leaves the fd unconnected, its kernel conn closed; an older one blocks ~8 s whatever it says |
-| `sock_send` / `sock_recv` | `(fd, buf, len) → Result<n, errno>` | Send/receive. A peer that reset the connection is `Err(EPIPE)` / `Err(ECONNRESET)`, never SIGPIPE — the same for `sock_send_all` (`-EPIPE` / `-ECONNRESET`) and `sock_send_a` (6.6.16: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS; `write(2)` for an fd that is not a socket). A send whose SO_SNDTIMEO (`sock_set_send_timeout`) expired with nothing sent is `Err(EAGAIN)` / `-EAGAIN` from `sock_send_all` — on agnos too since 6.7.21 (a23: the syscall peer answered -1 there, a dead connection's answer, which stays -1 / `Err(1)`). One call asks the kernel for at most 1 GiB, so a `len` over that is a short count on every target (6.7.19: macOS refused one over INT_MAX with `EINVAL`); on Windows a SEND asks for at most 16 MiB (6.7.20: Windows copies a send whole into kernel memory charged to the commit, and refused 1 GiB with `WSAENOBUFS` on a busy box — a non-blocking send to a slow peer now ends in `EAGAIN`, not `WSAENOBUFS`); `sock_send_all` loops. `async_send` / `async_recv` / `async_relay_once` take the same caps — on Windows `async_relay_once` also READS at most 16 MiB a call (6.7.20; 1 GiB through 6.7.19), so one relay is one send on a socket with room. `async_relay_once` loses no byte it read: every count it answers is the source's advance. A short write resumes; a would-block write on a non-blocking `wfd` stops it as `sendfile(2)` does when the source is a regular file (or a block device) — the file is moved back by what was read and not written, and the answer is the bytes `wfd` took, or `-EAGAIN` (Windows `-WSAEWOULDBLOCK`) when none: wait for `wfd` (`fd_wait_ready`) and relay again (6.7.21's D3) — while a pipe or socket source waits for the write side with `fd_wait_ready` and writes all it read (6.7.20's a16); a send timeout on a blocking socket ends it with its errno — `-EAGAIN` on Linux / macOS and agnos (6.7.21's a23: agnos answered -1), `-WSAETIMEDOUT` on Windows. It answers the count relayed, 0 at EOF, or a negative errno — after a partial write the errno only. 6.7.20 waited at every would-block (a file relayed into a socket whose peer never reads never returned); through 6.7.19 it answered the bytes written and lost the rest of its read |
-| `sock_sendto` / `sock_sendto6` / `sock_sendto6_scoped` | `(fd, buf, len, addr, port)` · `(fd, buf, len, addr16, port)` · `(fd, buf, len, addr16, port, scope) → n/-errno` | Send ONE datagram to an address, on a socket that need not be connected (a `udp_socket` never bound gets an ephemeral port at its first send) — an mDNS one-shot query sends this way. `addr` is the packed network-byte-order form (`sock_connect`'s), `addr16` points to the 16-byte IPv6 address (an AF_INET6 socket), `port` is host-order. Answers all of `len` — a datagram is never split — or a negative errno: `-EMSGSIZE` (Linux 90, Darwin 40, Windows 10040, `_NET_EMSGSIZE`) for a datagram the socket cannot carry, a `len` over INT_MAX (or negative) refused so before any send on every target; `-EAGAIN` for a full non-blocking socket or an expired SO_SNDTIMEO. On a stream socket the OS ignores the address and it never raises SIGPIPE (`MSG_NOSIGNAL` / `SO_NOSIGPIPE`, as `sock_send`). Every host target, Windows through ws2_32's `sendto` (the raw `sys_sendto` declines there with -38); -38 on agnos (no BSD datagram socket) and cx. No Result box, no allocation (6.7.21). `_scoped` (6.7.22) adds the interface index of a link-local peer or multicast group |
-| `sock_close` / `sock_shutdown` | `(fd, [how]) → int` | Bare int — no Err variant since failure on a valid fd is essentially impossible |
-| `net_parse_ipv4` | `net_parse_ipv4(s) → addr \| -1` | Strict dotted-quad literal → packed network-byte-order address (the `sock_connect` form). Leading zeros refused (v6.6.9) |
+| `sock_accept` | `sock_accept(fd) → Result<client_fd, errno>` | Accept. The accepted socket is BLOCKING on every target, whatever the listener's mode (6.6.16) — call `sock_set_nonblocking` on it if you want it non-blocking |
+| `sock_connect` | `sock_connect(fd, addr, port) → Result<0, errno>` | Connect (blocking). Allocates nothing |
+| `net_connect_nb` / `net_connect_nb6` / `net_connect_nb6_scoped` / `net_connect_sa_nb` | `(fd, addr, port, timeout_ms)` · `(fd, addr16, port, timeout_ms)` · `(fd, addr16, port, scope, timeout_ms)` · `(fd, sa, salen, timeout_ms) → 0/-1/-2` | Connect, waiting at most `timeout_ms` (0: one look; < 0 or above 10^12: no limit): `_NET_CONN_NB_OK` 0, `_NET_CONN_NB_ERR` -1 (refused, unreachable, a failed fcntl / getsockopt), `_NET_CONN_NB_TIMEOUT` -2; the socket is left blocking. A signal does not end the wait (6.7.19). `_scoped` (6.7.22) takes the index of the interface a link-local address (`fe80::/10`) is on, which Linux requires (see `sockaddr_in6_scoped`). agnos: v4 only; a kernel before 1.57.18 blocks for about 8 s whatever `timeout_ms` says |
+| `sock_send` / `sock_recv` | `(fd, buf, len) → Result<n, errno>` | Send / receive, at most 1 GiB a call (a Windows send: 16 MiB), so a longer `len` is a short count. A peer that reset the connection is `Err(EPIPE)` / `Err(ECONNRESET)`, never SIGPIPE (6.6.16; an fd that is no socket is written with `write(2)`, which raises it). A send that a timeout set with `sock_set_send_timeout` ended with nothing sent is `Err(EAGAIN)`, and so is one a full non-blocking socket refuses |
+| `sock_send_all` | `sock_send_all(fd, buf, len) → len/-errno` | Send all of `len`, in as many calls as it takes. After a failure an unknown part of it is out, so the connection cannot carry frames any more |
+| `sock_sendto` / `sock_sendto6` / `sock_sendto6_scoped` | `(fd, buf, len, addr, port)` · `(fd, buf, len, addr16, port)` · `(fd, buf, len, addr16, port, scope) → n/-errno` | Send ONE datagram to an address, on a socket that need not be connected; a `udp_socket` that was never bound gets a port at its first send (6.7.21). `addr16` points to the 16-byte IPv6 address (an AF_INET6 socket); `_scoped` adds the index of the interface a link-local peer or multicast group is on (6.7.22). Answers all of `len` — a datagram is never split — or a negative errno: `-EMSGSIZE` (Linux 90, Darwin 40, Windows 10040, `_NET_EMSGSIZE`) for one the socket cannot carry; `-EAGAIN` for a full non-blocking socket or an expired send timeout. It never raises SIGPIPE and allocates nothing. -38 on agnos (no datagram socket) and cx; on Windows call this and not the raw `sys_sendto`, which is -38 there |
+| `sock_close` / `sock_shutdown` | `(fd, [how]) → 0/-errno` | Close / shut down one or both directions; a plain number, not a `Result` |
+| `net_parse_ipv4` | `net_parse_ipv4(s) → addr \| -1` | Strict dotted-quad literal → packed network-byte-order address . Leading zeros are refused (6.6.9) |
 | `net_parse_ipv6` | `net_parse_ipv6(text, out16) → 0 \| -1` | Strict RFC 4291 §2.2 literal (`2001:db8::1`, `::ffff:1.2.3.4`) → the 16 network-order bytes at `out16`, written only on success. Brackets and a zone (`%eth0`) are refused. The parser the TLS host check uses (6.7.22) |
 | `sockaddr_in6` / `sockaddr_in6_scoped` | `(addr16, port)` · `(addr16, port, scope) → ptr \| 0` | A 28-byte `sockaddr_in6` in the target's layout, from the heap; 0 when the allocation is refused. `scope` (6.7.22) is the index of the interface a link-local address is on (0: none); one that is not a 32-bit unsigned value, `net_if_index`'s -1 included, gives 0 |
 | `net_if_index` | `net_if_index(name) → 1..4294967295 \| -1` | The index of the interface a zone names: by name on Linux and macOS, else a decimal index (not looked up) on every target. Windows and agnos: a name is -1 (6.7.22) |
 | `net_is_localhost` | `net_is_localhost(host) → bool` | `localhost` or `*.localhost`, any case, one trailing dot allowed: always the loopback address, never asked of a DNS server (RFC 6761 §6.3) (6.7.22) |
 | `net_hosts_ipv4` / `net_hosts_ipv6` | `(path, host) → addr \| -1` · `(path, host, out16, out_scope) → 0 \| -1` | The address of the first line of that family in the hosts(5) file at `path` that lists `host`. IPv6: the 16 bytes at `out16` and, in the 8-byte slot `out_scope`, the index its zone names (0: no zone); both are written only on success, and with `out_scope` 0 a line with a zone is passed over. ⛔ On Windows never pass `/etc/...`: a rooted path there is drive-relative and any local user can plant it (6.7.22) |
 | `net_nameserver_ipv4` / `net_nameserver_ipv6` | `(path) → addr \| -1` · `(path, out16, out_scope) → 0 \| -1` | The first `nameserver` of that family in the resolv.conf(5) file at `path`, answered as `net_hosts_ipv4` / `net_hosts_ipv6` answer (`fe80::1%eth0` gives the scope of `eth0`; a zone that names no interface of this machine is passed over). The same ⛔ on Windows (6.7.22) |
-| `net_resolve_ipv4` | `net_resolve_ipv4(host) → addr \| -1` | Literal, then `localhost` / `*.localhost` (always 127.0.0.1), then `/etc/hosts`, then one DNS A query to the first IPv4 `nameserver` in `/etc/resolv.conf`, else its first IPv6 one, zone included (6.7.22; 127.0.0.1 if it lists none). IPv4 addresses only, no `search` domains (v6.6.9). On Windows the last two steps are the system resolver |
+| `net_resolve_ipv4` | `net_resolve_ipv4(host) → addr \| -1` | Literal, then `localhost` / `*.localhost` (always 127.0.0.1), then `/etc/hosts`, then one DNS A query to the first IPv4 `nameserver` in `/etc/resolv.conf`, else its first IPv6 one, zone included (6.7.22), else 127.0.0.1. IPv4 addresses only, no `search` domains (6.6.9). On Windows the last two steps are the system resolver |
 | `net_resolve_ipv4_ms` | `net_resolve_ipv4_ms(host, ms) → addr \| -1` | `net_resolve_ipv4`, over within `ms` milliseconds: -1 when the time passes first. A literal, `localhost` and a hosts-file name (Linux, macOS) answer even at 0 ms; `ms` < 0: no bound of its own. Windows: the system resolver through `GetAddrInfoExW`, cancelled when the time passes; before Windows 8, which cannot cancel one, -1 (6.7.22) |
-| `net_dns_query_ipv4` | `net_dns_query_ipv4(host, ns, port) → addr \| -1` | One A query over UDP to an explicit nameserver; random id, replies that are not for this query are ignored, 2 × 2 s (v6.6.9) — however many such datagrams or signals arrive meanwhile (6.7.22: each read waited its own 2 s, and an empty datagram ended a try) |
+| `net_dns_query_ipv4` | `net_dns_query_ipv4(host, ns, port) → addr \| -1` | One A query over UDP to an explicit nameserver; random id, replies that are not for this query are ignored, two tries of 2 s each however many of those arrive (6.6.9) |
 | `net_dns_query_ipv4_ms` | `net_dns_query_ipv4_ms(host, ns, port, ms) → addr \| -1` | `net_dns_query_ipv4`, over within `ms` milliseconds, the repeat sent at half of it when that is under 2 s. 0: -1 with nothing sent; < 0: no bound of its own (6.7.22) |
 
-**Socket options** — each takes net.cyr's own per-target route (ws2_32 `setsockopt` on Windows),
-so prefer them to a raw `sys_setsockopt`, whose Windows wrapper declines with -38:
+**Socket options** — prefer them to a raw `sys_setsockopt`, which is -38 on Windows:
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `sock_set_nodelay` | `sock_set_nodelay(fd, on) → 0/-errno` | Set (`on` != 0) or clear TCP_NODELAY — no Nagle / delayed-ACK stall per request-response round trip. Every target, Windows included; agnos (no TCP options) declines with -38 (6.7.9) |
-| `sock_set_recv_timeout` / `sock_set_send_timeout` | `(fd, secs, usecs) → 0/-errno` | SO_RCVTIMEO / SO_SNDTIMEO: a blocking read / write gives up after `secs.usecs`. On agnos the syscall peer enforces the deadline, and 0 / 0 restores its 30 s default rather than meaning "never". On Windows and agnos a negative `secs` or `usecs` — either one — is -EINVAL; on agnos a non-socket fd is -EBADF (negative) / -ENOTSOCK, and a `secs.usecs` past an i64 of microseconds -EINVAL (6.7.21: each was the peer's -1) |
-| `sock_get_recv_timeout` / `sock_get_send_timeout` | `(fd) → ms/-errno` | Read SO_RCVTIMEO / SO_SNDTIMEO back in milliseconds: 0 when none is set, or a negative errno (an fd that is no socket: -ENOTSOCK — Linux 88, Darwin 38, Windows 10038; -1 or a closed fd: -EBADF on POSIX). A set timeout reads rounded UP to a whole millisecond — 500 us reads 1, never 0 — and on Linux up to the kernel tick (up to 10 ms at HZ 100). On agnos: the deadline the syscall peer enforces, so 30,000 (its default) when none was set, never 0. A host whose getsockopt stores no value (qemu-user 11.1) answers -EINVAL (22), never a false 0. -38 on cx. Every host target, Windows through ws2_32 `getsockopt` (6.7.21) |
+| `sock_set_recv_timeout` / `sock_set_send_timeout` | `(fd, secs, usecs) → 0/-errno` | SO_RCVTIMEO / SO_SNDTIMEO: a blocking read / write gives up after `secs.usecs`. On agnos the syscall peer enforces the deadline, and 0 / 0 restores its 30 s default rather than meaning "never". On Windows and agnos a negative `secs` or `usecs` — either one — is -EINVAL; on agnos a negative fd is -EBADF and one that is no socket -ENOTSOCK |
+| `sock_get_recv_timeout` / `sock_get_send_timeout` | `(fd) → ms/-errno` | Read SO_RCVTIMEO / SO_SNDTIMEO back in milliseconds: 0 when none is set, or a negative errno (an fd that is no socket: -ENOTSOCK — Linux 88, Darwin 38, Windows 10038; -1 or a closed fd: -EBADF on POSIX). A set timeout reads rounded UP to a whole millisecond — 500 us reads 1, never 0 — and on Linux up to the kernel tick (up to 10 ms at HZ 100). On agnos: the deadline the syscall peer enforces, so 30,000 (its default) when none was set, never 0. A host whose getsockopt stores no value (qemu-user) answers -EINVAL (22), never a false 0. -38 on cx (6.7.21) |
 | `sock_reuse` | `sock_reuse(fd) → 0/-errno` | SO_REUSEADDR (SO_EXCLUSIVEADDRUSE on Windows); a no-op success on agnos |
 | `sock_reuseport` | `sock_reuseport(fd) → 0/-errno` | SO_REUSEPORT — several sockets on one port (mDNS); -1 on agnos |
 | `sock_set_nonblocking` / `sock_clear_nonblocking` | `(fd) → saved/-errno` · `(fd, saved) → 0/-errno` | Set O_NONBLOCK, returning the flags to restore; a no-op on agnos |
 
 ### http.cyr
 
-Minimal HTTP/1.0 client.
+A minimal HTTP/1.0 client over plain TCP. Includes: result, net, chrono, slice. For anything more use the sandhi fold.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `http_get` | `http_get(url) → resp_ptr` | GET request — back-compat shape; failure → resp with `status == HTTP_ERROR` (-1), a response cut short or over 64 KiB included (6.8.3) |
-| `http_get_r` | `http_get_r(url) → Result<resp_ptr, HttpError>` | Result variant (v5.8.31). Bad URL or a request over 2048 bytes → `Err(HttpBadUrl)`; unresolvable host, net failure, a deadline that passed or a response cut short (6.8.3) → `Err(HttpNetErr)`; a response over 64 KiB, or memory refused → `Err(HttpOther)`; 200-299 → `Ok(resp)`; non-2xx → `Err(HttpNon2xx)` |
-| `http_get_a` | `http_get_a(a, url) → resp_ptr` | Allocator variant (v5.8.36): the receive buffer and response come from `a` |
+| `http_get` | `http_get(url) → resp` | GET. A failure is a response whose status is `HTTP_ERROR` (-1), one cut short or over 64 KiB among them (6.8.3) |
+| `http_get_r` | `http_get_r(url) → Result<resp, HttpError>` | GET. A bad URL or a request over 2048 bytes → `Err(HttpBadUrl)`; a host that does not resolve, a network failure, a deadline that passed or a response cut short → `Err(HttpNetErr)`; a response over 64 KiB, or memory refused → `Err(HttpOther)`; 200-299 → `Ok(resp)`; any other status → `Err(HttpNon2xx)` |
+| `http_get_a` | `http_get_a(a, url) → resp/0` | `http_get` with the receive buffer and the response from `a`; 0 when `a` refuses the buffer |
 | `http_status` / `http_body` / `http_body_len` | `(resp) → field` | Response accessors |
 
 `enum HttpError { HttpBadUrl; HttpNetErr; HttpNon2xx; HttpOther; }`.
@@ -769,46 +768,36 @@ no decimal number, or two that differ. The status line, headers and body togethe
 longer response is `HTTP_ERROR` / `Err(HttpOther)`; fetch those with sandhi. A response with no `Content-Length` says
 nothing of its size: a server that dies in the middle of one and closes cleanly cannot be told from one that is done.
 
-Deadlines (6.7.18, CYRIUS-2026-0049): `HTTP_IDLE_TIMEOUT_MS` (default 5000) bounds every wait — the
+Deadlines (6.7.18): `HTTP_IDLE_TIMEOUT_MS` (default 5000) bounds every wait — the
 connect, the request's send, each read for the next bytes — and `HTTP_TIMEOUT_MS` (default 30000)
-the whole call, the host's name lookup included (6.7.22; it started after the lookup). Running out of
+the whole call, the host's name lookup included (6.7.22). Running out of
 either is a failure (`HTTP_ERROR` / `Err(HttpNetErr)`), never a
 truncated response returned as complete; 0 turns that bound off. A signal the program catches
 extends neither (6.8.3). Both are module vars, read once per call: lower them before fetching
 untrusted URLs. A status line whose code is not three digits reads as status 0 (6.7.18).
 
-Note: `http_get` shipped with a long-standing latent bug
-(treated net.cyr Result heap pointers as raw int fds) that was
-fixed alongside the `http_get_r` addition at v5.8.31.
-
-v6.6.9: the URL's host is resolved with `net_resolve_ipv4` (before it, the host
-string's pointer was passed to `sock_connect` as the address, so no call reached
-any host), and the request is capped at 2048 bytes — a longer URL is refused
-instead of overflowing the request buffer (CYRIUS-2026-0010).
-
 ### dynlib.cyr
 
-Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 Linux only: on aarch64, riscv64, macOS, agnos and Windows
-`dynlib_open` answers 0 and `dynlib_bootstrap_tls` 0 without a syscall (Intel macOS since 6.8.3: `dynlib_open` loaded an ELF
-file there) — on Windows the loader's body is compiled out, so a PE build that links the file warns at nothing (6.7.20).
+Pure-cyrius ELF shared-object loader (no libc, no dlopen). x86_64 Linux only: on every other target `dynlib_open` and
+`dynlib_bootstrap_tls` answer 0 without a system call. Includes: syscalls, alloc, atomic, string, mmap, fnptr, result.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open. A damaged or cut file is 0 (6.8.3: it ended the program) |
-| `dynlib_open_r` | `dynlib_open_r(path) → Result<handle, DynlibError>` | Result variant (v5.8.31) — distinguishes `DynlibNotFound` (open failed) from `DynlibBadElf` (open ok, parse failed) |
-| `dynlib_sym` | `dynlib_sym(handle, name) → addr/0` | Symbol lookup (GNU hash if available, else linear scan) |
-| `dynlib_sym_r` | `dynlib_sym_r(handle, name) → Result<addr, DynlibError>` | Result variant; null handle → `Err(DynlibNotFound)`, missing symbol → `Err(DynlibSymMissing)` |
+| `dynlib_open` | `dynlib_open(path) → handle/0` | Open + parse + relocate. A library that is already loaded gives the same handle and counts one more open. A damaged or cut file is 0 (6.8.3) |
+| `dynlib_open_r` | `dynlib_open_r(path) → Result<handle, DynlibError>` | The same as a `Result`: `DynlibNotFound` when the file cannot be opened, `DynlibBadElf` when it is no library that can be loaded |
+| `dynlib_sym` | `dynlib_sym(handle, name) → addr/0` | Symbol lookup |
+| `dynlib_sym_r` | `dynlib_sym_r(handle, name) → Result<addr, DynlibError>` | The same as a `Result`: null handle → `Err(DynlibNotFound)`, missing symbol → `Err(DynlibSymMissing)` |
 | `dynlib_unresolved` | `dynlib_unresolved(handle) → count/-1` | How many symbols the library imports that no loaded library defined when it was opened, weak ones left out; -1: no loaded library's handle (6.8.3) |
 | `dynlib_unresolved_name` | `dynlib_unresolved_name(handle) → cstr/0` | The first of them, in the library's own memory; 0: none (6.8.3) |
-| `dynlib_close` | `dynlib_close(handle) → 0` | Undo one open; the last one unmaps the library, unless another loaded library uses it (6.8.1: the first close unmapped it, and opening it again gave the dead handle) |
+| `dynlib_close` | `dynlib_close(handle) → 0` | Undo one open; the last one unmaps the library, unless another loaded library uses it (6.8.1) |
 
 Nothing the loader keeps is in `alloc()` memory: a handle, the block `dynlib_bootstrap_tls` puts behind `%fs` (one a call) and
 the empty environment `dynlib_bootstrap_environ` gives libc outlive `alloc_reset()` and an `alloc_push` scope (6.8.1). A
-library's thread-local variables (libc's `errno` among them) live in that block, whichever came first, and `dynlib_sym` answers
-the calling thread's copy of one, or 0 in a thread without a block (6.8.1: they were all one word, the block's own address).
+library's thread-local variables (libc's `errno` among them) live in that block, and `dynlib_sym` answers
+the calling thread's copy of one, or 0 in a thread without a block (6.8.1).
 The list of loaded libraries has no lock: open and close from one thread at a time.
 
-Since 6.8.3 the file is checked before it is used. `dynlib_open` answers 0, and leaves nothing mapped, when a program header
+The file is checked before it is used (6.8.3). `dynlib_open` answers 0, and leaves nothing mapped, when a program header
 names more than the file or the segment has, when a table of the dynamic section is not all inside the library, or when the
 kernel refuses a map or a protection. (The libraries it needs are loaded by the time a protection is refused, and stay. So do
 the bytes of the refused one when one of those was bound to it.) A single bad symbol, hash link or relocation is skipped, and
@@ -832,19 +821,14 @@ if (h != 0 && dynlib_unresolved(h) > 0) {
 
 `dynlib_read_auxv(buf, maxbytes) → bytes/-1/-2/-3` copies this process's auxv — whole (tag, value) pairs up to and including
 AT_NULL, within `maxbytes` rounded down to 16 — and `dynlib_auxv_get(buf, bytes, tag) → value/0` reads one entry of the copy.
-Since 6.7.21 a Linux executable's copy comes from its initial stack (lib/syscalls.cyr's reader, which `auxv_get` shares), so a
-chroot without `/proc`, a process with no free fd and a non-dumpable process read it (each answered -1 from
-`/proc/self/auxv`); -1 on macOS and Windows, 0 bytes on agnos.
+On Linux the copy comes from the process's initial stack (6.7.21), so no `/proc` and no free fd is needed; -1 on macOS and
+Windows, 0 bytes on agnos. `auxv_get` ([syscalls.cyr](#syscallscyr)) reads one entry without a copy.
 
 ### regex.cyr
 
-Glob matching, string search/replace, **and** a Thompson-NFA / Pike regex
-engine (v5.7.18). `private`-by-default since v6.5.0: its `_re_*` fns are
-implementation detail and calling one from outside the file is a diagnostic.
-The `public` fns below are the whole API surface.
-(`lib/niyama.cyr` is the separate 5-engine regex fold — see
-[ecosystem.md](ecosystem.md); this module is the stdlib primitive.)
-Includes: alloc, string, str, vec, mmap (6.7.19) and unicode/_decode (6.7.22).
+Glob matching, string search and replace, **and** a regex engine whose time grows with the text and never runs away
+(Thompson's method). Includes: alloc, string, str, vec, mmap, unicode/_decode. Its `_re_*` functions are private: a call of
+one from another file is an error. The niyama fold ([below](#folded-sibling-distfiles)) is the larger regex library.
 
 **Glob + search/replace:**
 
@@ -852,9 +836,9 @@ Includes: alloc, string, str, vec, mmap (6.7.19) and unicode/_decode (6.7.22).
 |----------|-----------|-------------|
 | `glob_match` | `glob_match(pattern, text) → 0/1` | Glob (`*` and `?`) against a C string |
 | `str_glob` | `str_glob(s, pattern) → 0/1` | Same, taking a `Str` |
-| `find_all` | `find_all(haystack, needle) → vec` | All occurrences, overlapping (`"aa"` in `"aaa"`: 0 and 1; an empty needle: every index 0..len) |
-| `str_replace` | `str_replace(s, old, new) → Str` | Replace first (an empty `old`: `new` inserted at 0; none: `s` itself) |
-| `str_replace_all` | `str_replace_all(s, old, new) → Str/0` | Replace all, in ONE pass, left to right: the matches never overlap and replaced text is never searched again (`("aab", "ab", "b")` → `"ab"`); the result is allocated once, NUL-terminated (0 when it cannot be). An empty `old`, no match, or `old` equal to `new`: `s` itself. Through 6.7.20 it re-scanned until nothing changed (`"b"` there), and a `new` containing `old` or an empty `old` never ended |
+| `find_all` | `find_all(haystack, needle) → vec` | The offset of every occurrence of one C string in another, overlapping (`"aa"` in `"aaa"`: 0 and 1; an empty needle: every index 0..len) |
+| `str_replace` | `str_replace(s, old, new_str) → Str` | Replace first (an empty `old`: `new_str` inserted at 0; none: `s` itself) |
+| `str_replace_all` | `str_replace_all(s, old, new_str) → Str/0` | Replace all, in ONE pass, left to right: the matches never overlap and replaced text is never searched again (`("aab", "ab", "b")` → `"ab"`) (6.7.21). The result is NUL-terminated; 0 when it cannot be allocated. An empty `old`, no match, or `old` equal to `new_str`: `s` itself |
 
 **Regex engine:**
 
@@ -870,10 +854,8 @@ Includes: alloc, string, str, vec, mmap (6.7.19) and unicode/_decode (6.7.22).
 | `regex_search_a` | `regex_search_a(a, prog, s, len, from, caps) → start/-1/-2` | First match in `s[0 .. len)` at or after `from`; `caps` is 0 or the caller's `i64[20]` (group `n` starts at `caps + n * 16` and ends at `+ 8`), written on a match. -2: `a` refused the scratch memory, which is one block and given back (6.7.22) |
 | `regex_match_a` | `regex_match_a(a, prog, s, len, caps) → 1/0/-2` | The same, anchored at offset 0 (6.7.22) |
 
-A search is one pass over the text, so its time is the text's length times the pattern's size, and
-a match takes no memory (6.7.22; through 6.7.21 a search restarted at every offset, 4 KB of `a`
-searched for `a*b` took 3 s, and each start kept 320 bytes of heap). The program
-`regex_compile` returns is one heap block sized by the pattern, with the buffers its matches work
+A search is one pass over the text (6.7.22): its time is the text's length times the pattern's size, and
+a match takes no memory. The program that `regex_compile` returns is one heap block sized by the pattern, with the buffers its matches work
 in: `regex_match` and `regex_search` write in it, and `alloc_reset()` ends it like any other
 allocation. Two threads may compile at once, and match at once with a program each. To share one
 program between threads, search it with `regex_search_a` / `regex_match_a`, which only read it and
@@ -881,31 +863,29 @@ answer the groups in the caller's `caps`; every call takes a program of either c
 whose program needs more than 4,096 instructions is refused (4,093 literal bytes fit; the two marks of a
 repeat whose body can match empty are not counted).
 
-Inside `[...]`, `\b` is the backspace character, U+0008 (6.8.3: it was the letter `b`); outside, a word boundary.
+Inside `[...]`, `\b` is the backspace character, U+0008 (6.8.3); outside, a word boundary.
 
 A capture group's number is the position of its `(` in the pattern, 1 to 9, however often the group
-is repeated (6.7.22, the user's decision f6, 2026-12-18). In `(a){2}(b)` the `b` is group 2, and the
+is repeated (6.7.22). In `(a){2}(b)` the `b` is group 2, and the
 copies `{n}`, `{n,}` and `{n,m}` make of a group are one group, which holds the last copy that matched,
 as under `*` and `+`. A group keeps the last value it was given: `(a|(b)){2}` over `"ba"` leaves group
 2 at the `b`, though the second copy took the `a` (PCRE's and Python's rule). A group that took no part
 answers -1 (`(a){0,2}(b)` over `"b"`, and any group under `{0}`), and the groups after it keep their
-numbers. A tenth `(` is refused. Through 6.7.21 each copy was a group of its own, so `b` was group 3
-there and `(a){10}` was refused.
+numbers. A tenth `(` is refused.
 
-An iteration of `*`, `+` or `{n,}` that matches nothing ends the repeat there and keeps its groups (6.7.23, the
-user's decision D8, 2026-12-19; PCRE2's rule). `(a??)*` over `"a"` matches 0-0, as its first iteration takes
-nothing, and `(a*)*` over `""` has group 1 at 0-0; they were 0-1 and unset. `(a*)*b` over `"aab"` leaves group 1 at
+An iteration of `*`, `+` or `{n,}` that matches nothing ends the repeat there and keeps its groups (6.7.23; PCRE2's rule).
+`(a??)*` over `"a"` matches 0-0, as its first iteration takes nothing, and `(a*)*` over `""` has group 1 at 0-0.
+`(a*)*b` over `"aab"` leaves group 1 at
 2-2, the last iteration, which took nothing. Only a repeat with no upper bound over something that can match empty
 is concerned. Such repeats may stand inside each other 250 deep, as deep as PCRE2 nests groups; a deeper pattern
 is refused. The matcher's buffers and its time for a byte grow with that depth. A repeat of nothing at all is
-nothing: `(?:)*`, and since 6.8.3 `(?:)?`, `(?:){2}` and `(?:){0,3}`, which were refused as syntax errors.
+nothing: `(?:)*`, `(?:)?`, `(?:){2}`, `(?:){0,3}` (6.8.3).
 
 A pattern matches bytes: `^.{3}$` refuses `"été"`, which is five, and `[é-ü]` is a class of bytes.
 Compiled with `REGEX_UNICODE` (6.7.22) it matches code points: a literal, a range, `.` and a negated
 class each take one whole character. Offsets stay byte offsets, and `\w` `\d` `\s` `\b` stay ASCII.
 The pattern must be valid UTF-8, or the compile answers 0; the text is read as `lib/unicode` reads
-it, strictly: a bad sequence is one U+FFFD and one step (6.7.23; a character cut short was one step a
-byte).
+it, strictly: a bad sequence is one U+FFFD and one step (6.7.23).
 
 ---
 
@@ -913,64 +893,55 @@ byte).
 
 ### syscalls.cyr
 
-The single public include point for syscalls; it delegates to a per-target peer
-(`syscalls_x86_64_linux` / `syscalls_aarch64_linux` / `syscalls_riscv64_linux` (6.8.1) / `syscalls_macos` /
-`syscalls_windows` / `syscalls_x86_64_agnos`, the last two **standalone**) plus
-the shared `syscalls_linux_common` (which the macOS peer also includes). Never include a peer
-directly. On x86_64 Linux at 6.7.22 that resolves to **146 `SYS_*` number constants + 132 `sys_*`
-wrappers** (23 wrappers in the x86_64 peer, 109 in linux_common) — re-derive with
-`grep -cE '^fn sys_' lib/syscalls_x86_64_linux.cyr lib/syscalls_linux_common.cyr` and
-`grep -cE '^\s*SYS_[A-Z0-9_]+\s*=' lib/syscalls_x86_64_linux.cyr`. The peer files
-are the signature reference for the wrappers not listed here (`cyrdoc <peer>` renders them).
-On riscv64 Linux every wrapper and constant name is x86_64's, and a `SYS_*` is 1000 + the kernel's own
+The one file to include for system calls. It brings in the target's own part (`syscalls_x86_64_linux`,
+`syscalls_aarch64_linux`, `syscalls_riscv64_linux` (6.8.1), `syscalls_macos`, `syscalls_windows` or `syscalls_x86_64_agnos`) and,
+on Linux and macOS, what they share (`syscalls_linux_common`). Never include one of those directly. They declare the `SYS_*` numbers
+and the `sys_*` wrappers; `cyrdoc lib/<file>.cyr` prints the wrappers of one, the many that are not listed here among them.
+On riscv64 Linux every wrapper and constant has x86_64's name, and a `SYS_*` is 1000 + the kernel's own
 number (three excepted): [the guide's syscall rules](guides/cyrius-guide.md), rule 8.
 
-Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir` (v6.5.7), `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_sigpending` / `sys_sigtimedwait` (6.8.6), `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`, `sys_clock_gettime` (6.7.22), `sys_symlinkat` / `sys_readlinkat` / `sys_getcwd` / `sys_fchmodat2` (6.7.22), `sys_renameat2` / `sys_umask` (6.8.7).
+Key functions: `sys_open`, `sys_close`, `sys_read`, `sys_write`, `sys_fork`, `sys_execve`, `sys_pipe`, `sys_waitpid`, `sys_kill`, `sys_mount`, `sys_mkdir`, `sys_rmdir`, `sys_chdir`, `sys_fchdir` / `sys_dup` (6.7.20), `sys_sigprocmask`, `sys_sigpending` / `sys_sigtimedwait` (6.8.6), `sys_signalfd`, `sys_epoll_create`, `sys_epoll_ctl`, `sys_epoll_wait`, `sys_timerfd_create`, `sys_fchownat`, `sys_clock_gettime` (6.7.22), `sys_symlinkat` / `sys_readlinkat` / `sys_getcwd` / `sys_fchmodat2` (6.7.22), `sys_renameat2` / `sys_umask` (6.8.7).
 
-Links by directory fd, the working directory, and chmod with flags (6.7.22): `sys_symlinkat(target, dirfd, linkpath) → 0/-errno` and `sys_readlinkat(dirfd, path, buf, bufsize) → bytes/-errno` (no NUL; a longer text is cut at `bufsize`) resolve their name under `dirfd`, which `sys_symlink` / `sys_readlink` cannot. `sys_getcwd(buf, size) → length with the NUL/-errno` answers -34 (ERANGE) when the path does not fit. `sys_fchmodat2(dirfd, path, mode, flags) → 0/-errno` is Linux 6.6's chmod that reads `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`; an older kernel answers -38. macOS has all but `sys_fchmodat2` (-78); Windows and cx decline the four with -38, as agnos does the three by-fd ones.
+**Links by directory fd, the working directory, and chmod with flags** (6.7.22): `sys_symlinkat(target, dirfd, linkpath) → 0/-errno` and `sys_readlinkat(dirfd, path, buf, bufsize) → bytes/-errno` (no NUL; a longer text is cut at `bufsize`) resolve their name under `dirfd`, which `sys_symlink` / `sys_readlink` cannot. `sys_getcwd(buf, size) → length with the NUL/-errno` answers -34 (ERANGE) when the path does not fit. `sys_fchmodat2(dirfd, path, mode, flags) → 0/-errno` is Linux 6.6's chmod that reads `AT_SYMLINK_NOFOLLOW` and `AT_EMPTY_PATH`; an older kernel answers -38. macOS has all but `sys_fchmodat2` (-78); Windows and cx decline the four with -38, as agnos does the three by-fd ones.
 
-A rename that replaces nothing (6.8.7): `sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags) → 0/-errno` is `sys_renameat` with one flag: `RENAME_NOREPLACE` (a taken name answers -17 and nothing moves), `RENAME_EXCHANGE` (the two names swap) or `RENAME_WHITEOUT` (Linux's overlay file systems). A file system that does not know the flag answers -22 on Linux and -45 on macOS: fall back to a check and a plain rename, which can race. The names have Linux's values on every target; macOS's own are other numbers, and the wrapper maps them. Windows, cx and agnos decline with -38.
+**A rename that replaces nothing** (6.8.7): `sys_renameat2(olddirfd, oldpath, newdirfd, newpath, flags) → 0/-errno` is `sys_renameat` with one flag: `RENAME_NOREPLACE` (a taken name answers -17 and nothing moves), `RENAME_EXCHANGE` (the two names swap) or `RENAME_WHITEOUT` (Linux's overlay file systems). A file system that does not know the flag answers -22 on Linux and -45 on macOS: fall back to a check and a plain rename, which can race. The names have Linux's values on every target; macOS's own are other numbers, and the wrapper maps them. Windows, cx and agnos decline with -38.
 
-The mode mask (6.8.7): `sys_umask(mask) → the old mask` sets the process's file mode creation mask, every thread's. No call reads the mask alone: set one, and set the old one back. A cx guest's is its runner's. Windows and agnos take nothing from a mode and answer 0.
+**The mode mask** (6.8.7): `sys_umask(mask) → the old mask` sets the process's file mode creation mask, every thread's. No call reads the mask alone: set one, and set the old one back. A cx guest's is its runner's. Windows and agnos take nothing from a mode and answer 0.
 
-Monotonic clock (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target — `CLOCK_MONOTONIC` on Linux and cx, Darwin's `CLOCK_MONOTONIC_RAW` (arm64) or mach time (x86) on macOS, `QueryPerformanceCounter` on Windows, `uptime_us` (#95) with `uptime_ms` (#40) behind it on agnos. Only a difference of two reads means anything. **0 means this host's clock cannot be read** (6.8.3): on Linux a seccomp filter that refuses `clock_gettime`; until then the answer was whatever the stack held. No deadline passes on a clock that stands still, so a loop of your own that waits for one ends on 0 too. It is `chrono`'s `clock_now_ns`, in the leaf every program already includes: a library that needs one deadline need not carry `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx; Windows since 6.8.1) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS and Windows ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22). On cx the CPU-time clocks (2, 3) are cxvm's own CPU time, the interpreter's included, where its host has one (Linux, arm64 macOS) and -22 elsewhere.
+**A monotonic clock** (6.7.22): `sys_clock_monotonic_ns() → i64` is nanoseconds on a monotonic clock, on every target. Only a difference of two reads means anything. **0 means this host's clock cannot be read** (6.8.3; on Linux a seccomp filter that refuses `clock_gettime`). No deadline passes on a clock that stands still, so a loop of your own that waits for one ends on 0 too. `chrono`'s `clock_now_ns` is this function: a library that needs one deadline need not include `chrono`. `sys_clock_gettime(clk, ts) → 0/-errno` (Linux, macOS, cx; Windows (6.8.1)) fills a 16-byte timespec and takes LINUX's clock ids on every one of them; on macOS and Windows ids 0 and 5 read the wall clock, 1 / 4 / 6 / 7 the monotonic one, and any other is -EINVAL (-22). On cx the CPU-time clocks (2, 3) are cxvm's own CPU time, the interpreter's included, where its host has one (Linux, arm64 macOS) and -22 elsewhere.
 
-Dropping privilege (Linux; the setres pair dates from 5.11, the other three from 0.9; their contract is held since 6.8.3): `sys_setgroups(size, list)` (32-bit ids; an i64 list goes through `grp.cyr`'s `grp_setgroups`), then `sys_setresgid(rgid, egid, sgid)`, then `sys_setresuid(ruid, euid, suid)`, in that order, each 0 or -errno. ⚠ On Linux each changes the calling **thread** alone, where libc's functions change every thread: drop before the first thread starts. `sys_setuid(uid)` and `sys_setgid(gid)` set all three ids from root, and one's own effective id otherwise. macOS has these two and `sys_setgroups`, for the whole process, and declines the other two with -78; Windows declines all five with -38.
+**Dropping privilege** (Linux): `sys_setgroups(size, list)` (32-bit ids; an i64 list goes through `grp.cyr`'s `grp_setgroups`), then `sys_setresgid(rgid, egid, sgid)`, then `sys_setresuid(ruid, euid, suid)`, in that order, each 0 or -errno. ⚠ On Linux each changes the calling **thread** alone, where libc's functions change every thread: drop before the first thread starts. `sys_setuid(uid)` and `sys_setgid(gid)` set all three ids from root, and one's own effective id otherwise. macOS has these two and `sys_setgroups`, for the whole process, and declines the other two with -78; Windows declines all five with -38.
 
 Helper functions: `sigset_new`, `sigset_add`, `sigset_has`, `epoll_event_new`, `epoll_event_set` (6.7.14), `timerspec_new`, `WIFEXITED`, `WEXITSTATUS`, `WIFSIGNALED`, `WTERMSIG`, `is_err`, `err_code`.
 
-On Windows (6.8.1): every `sys_*` wrapper Linux and macOS have is defined there, except `sys_readlink`. One Windows has no call for answers -38 (`-ENOSYS`) and writes nothing: the credentials, `sys_stat` / `sys_fstat` / `sys_lstat`, `sys_recvmsg`, `sys_accept4`, the `*at` family with `AT_FDCWD` too, epoll, inotify, timerfd, signalfd, `sys_sigprocmask`, `sys_sigpending`, `sys_sigtimedwait`, `sys_pause` (at once, so test it in a loop), prctl, seccomp and landlock. `sys_umask` answers 0: there is no mask (6.8.7). Of the helper functions above only the `W*` ones are defined there.
+**On Windows** (6.8.1) every `sys_*` wrapper Linux and macOS have is defined there, except `sys_readlink`. One Windows has no call for answers -38 (`-ENOSYS`) and writes nothing: the credentials, `sys_stat` / `sys_fstat` / `sys_lstat`, `sys_recvmsg`, `sys_accept4`, the `*at` family with `AT_FDCWD` too, epoll, inotify, timerfd, signalfd, `sys_sigprocmask`, `sys_sigpending`, `sys_sigtimedwait`, `sys_pause` (at once, so test it in a loop), prctl, seccomp and landlock. `sys_umask` answers 0: there is no mask (6.8.7). Of the helper functions above only the `W*` ones are defined there.
 
-epoll_event readers (6.7.12): `epoll_event_events(ev)` and `epoll_event_data(ev)` read one element of a `sys_epoll_wait` array (or an `epoll_event_new` result) in the peer's layout, and `const EPOLL_EVENT_SIZE` is the array stride — 12 on x86_64 Linux and x86-macOS (packed, data @4), 16 on aarch64 and riscv64 (unpacked, data @8). Step through the array by `EPOLL_EVENT_SIZE` instead of hand-gating `+4` / `+8` per arch.
+**epoll events.** `epoll_event_set(ev, events, data) → ev` (6.7.14) fills an event the caller owns, a stack `var ev[16]`, for `sys_epoll_ctl`; `epoll_event_new` allocates one. `epoll_event_events(ev)` and `epoll_event_data(ev)` read one element of a `sys_epoll_wait` array, and `EPOLL_EVENT_SIZE` is the step from one to the next (6.7.12): 12 bytes on x86_64 Linux and x86 macOS, with `data` at 4, and 16 on aarch64 and riscv64, with `data` at 8. Use these instead of offsets of your own.
 
-epoll_event writer (6.7.14): `epoll_event_set(ev, events, data) → ev` fills an epoll_event the caller owns — a stack `var ev[16]` (at least `EPOLL_EVENT_SIZE` bytes) — in the same layout: `events` at 0, `data` at 4 on x86_64 Linux and x86-macOS, at 8 on aarch64 and riscv64. It returns `ev` for `sys_epoll_ctl`. `epoll_event_new` is `alloc(16)` plus `epoll_event_set`; take the writer to register from a stack buffer instead of allocating one per call (lib/async.cyr's registrations do).
-
-Signal disposition (defined in `syscalls.cyr` itself, per-target routed inside
-one fn so the `#ifdef`-blind static checker sees a single definition):
+**What a signal does:**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `signal_ignore` | `signal_ignore(signum) → 0/-errno` | Set the disposition to `SIG_IGN`. For SIGPIPE it is needed for pipes and raw `write(2)`s only — `lib/net.cyr`'s socket writers never raise SIGPIPE since 6.6.16 |
-| `signal_default` | `signal_default(signum) → 0/-errno` | v6.5.7 — set it back to `SIG_DFL`. **Not optional alongside `signal_ignore`**: `SIG_IGN` is *inherited across `execve`* (a handler is reset, an ignore is not), so a process that ignores a signal then fork+execve's a child hands that child a disposition its own code never chose. Call it in the child between fork and execve |
+| `signal_ignore` | `signal_ignore(signum) → 0/-errno` | Set the disposition to `SIG_IGN`. For SIGPIPE it is needed for pipes and raw `write(2)`s only — `lib/net.cyr`'s socket writers never raise SIGPIPE (6.6.16) |
+| `signal_default` | `signal_default(signum) → 0/-errno` | Set it back to `SIG_DFL`. **It belongs to `signal_ignore`**: `SIG_IGN` is *inherited across `execve`* (a handler is reset, an ignore is not), so a program that ignores a signal and starts another one without this makes that one ignore it too. Call it in the child between fork and execve |
 
-The auxiliary vector (defined in `syscalls.cyr` itself, every target, 6.7.21):
+**The auxiliary vector** (6.7.21):
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `auxv_get` | `auxv_get(tag) → value/0` | The value the kernel passed this process for auxv entry `tag` (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE 23, AT_RANDOM 25, AT_HWCAP2 26, AT_SYSINFO_EHDR 33, …), or 0 when the vector has no such entry or none can be read. On Linux from the initial stack, through the `_args_sp0` anchor the landing stores (no `/proc`, no fd), else `/proc/self/auxv` (a `shared;` / `object;` image loaded by a foreign host, or a `kernel;` image; a cyrld-linked executable reads the stack, 6.7.21's a27); 0 on macOS, Windows and agnos. `dynlib_read_auxv` (dynlib.cyr) copies the whole vector the same way |
+| `auxv_get` | `auxv_get(tag) → value/0` | The value the kernel passed this process for auxv entry `tag` (AT_PAGESZ 6, AT_HWCAP 16, AT_SECURE 23, AT_RANDOM 25, AT_HWCAP2 26, AT_SYSINFO_EHDR 33, …), or 0 when the vector has no such entry or none can be read. On Linux from the process's initial stack, so no `/proc` and no fd is needed; where cyrius did not start the process, from `/proc/self/auxv`. 0 on macOS, Windows and agnos. `dynlib_read_auxv` ([dynlib.cyr](#dynlibcyr)) copies the whole vector |
 
-Readiness wait (every peer, v6.6.13; `sys_ppoll` 6.7.9):
+**To wait until an fd is ready:**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `sys_ppoll` | `sys_ppoll(fds, nfds, tsp, sigmask, sigsetsize) → n/0/-errno` | The kernel's ppoll over a caller-owned array of `nfds` 8-byte `struct pollfd` entries: the count with a nonzero `revents`, 0 when the `struct timespec *tsp` passes (0 = no timeout), or -errno; `sigmask` 0 leaves the mask alone, else `sigsetsize` must be 8. x86_64, aarch64 and riscv64 Linux issue it; macOS declines with -78 and Windows, agnos and cx with -38 (6.7.9) |
-| `fd_wait_ready` | `fd_wait_ready(fd, want_write, timeout_ms) → 1/0/-errno` | Wait until `fd` is readable (`want_write` = 0) or writable (≠ 0) for at most `timeout_ms` (< 0 = indefinitely). 1 = ready, **including an error or hang-up** (the next read/write reports it); 0 = timed out; -errno (-4 EINTR — re-check your clock and wait again; -9 EBADF / Windows -10038 WSAENOTSOCK for an fd that is not open or is negative — never a silent timeout). poll(2) on Linux and macOS (any fd); WSAPoll on Windows (**sockets only**); on agnos (6.7.22, kernel 1.57.18) `epoll_wait`#21 on a socket, a channel end, a signalfd, a timerfd or (kernel 1.58.0) a pipe end, -9 for an fd it cannot watch (a file, the console, an older kernel's pipe) and -12 when no epoll instance can be had; an older agnos kernel and cx decline with -38 |
+| `fd_wait_ready` | `fd_wait_ready(fd, want_write, timeout_ms) → 1/0/-errno` | Wait until `fd` is readable (`want_write` = 0) or writable (≠ 0) for at most `timeout_ms` (< 0 = indefinitely). 1 = ready, **including an error or hang-up** (the next read/write reports it); 0 = timed out; -errno (-4 EINTR — re-check your clock and wait again; -9 EBADF / Windows -10038 WSAENOTSOCK for an fd that is not open or is negative — never a silent timeout). Any fd on Linux and macOS; **sockets only** on Windows; on agnos (kernel 1.57.18) a socket, a channel end, a signalfd, a timerfd or (kernel 1.58.0) a pipe end, -9 for any other and -12 when the kernel has no epoll instance left; an older agnos kernel and cx decline with -38 (6.6.13) |
 
-The fd-based mount API (every peer, 6.7.20) — Linux 5.2's calls, which build a mount on file
+**Mounts by file descriptor** (6.7.20) — Linux 5.2's calls, which build a mount on file
 descriptors and attach it to a directory fd the caller opened and checked, where `sys_mount`
-resolves its target path again at call time. x86_64, aarch64 and riscv64 Linux issue them (428-432,
-one number on every arch); macOS declines with -78, Windows and agnos with -38, cx with -38. The flag
-and command words are the `MountApi` enum on every peer: `FSOPEN_CLOEXEC`, `FSMOUNT_CLOEXEC`,
+resolves its target path again at call time. Linux only: macOS declines with -78, the others with -38. The flag
+and command words are defined on every target: `FSOPEN_CLOEXEC`, `FSMOUNT_CLOEXEC`,
 `FSCONFIG_SET_FLAG` / `_SET_STRING` / `_CMD_CREATE`, `MOUNT_ATTR_RDONLY` / `_NOSUID` / `_NODEV` /
 `_NOEXEC`, `MOVE_MOUNT_F_EMPTY_PATH`, `OPEN_TREE_CLONE`, `OPEN_TREE_CLOEXEC`:
 
@@ -982,47 +953,44 @@ and command words are the `MountApi` enum on every peer: `FSOPEN_CLOEXEC`, `FSMO
 | `sys_fsconfig` | `sys_fsconfig(fd, cmd, key, value, aux) → 0/-errno` | Set a flag or string option on the context, or `FSCONFIG_CMD_CREATE` its superblock |
 | `sys_fsmount` | `sys_fsmount(fd, flags, attr_flags) → fd/-errno` | A detached mount of the created context, with `MOUNT_ATTR_*` |
 
-**agnos-only additions (`lib/syscalls_x86_64_agnos.cyr`, v6.5.9 / v6.6.7)** — the agnos
-peer is standalone, so these exist on no other target:
+**agnos only.** These exist on no other target. A call that an older agnos kernel lacks answers a negative number there:
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `sys_chan_endow` | `sys_chan_endow(fd) → child_fd / -CH_E_*` | Arm a channel endpoint for placement into the next `sys_spawn_path*` child. ⚠ The return is an **fd**, not a status — the parent must announce it to the child itself (canonically `AGNOS_CHAN=<fd>` in the env blob) |
-| `sys_spawn_path_env` | `sys_spawn_path_env(path, len, env, envlen) → pid` | `sys_spawn_path` (non-blocking from-disk spawn, returns the pid immediately) with a per-process env blob (packed `KEY=VALUE\0…`, ≤1024 B, ≤16 entries). ⛔ The kernel treats a mis-shaped `env`/`envlen` as *fall back to the default environment*, **never** as an error — a bad call degrades silently, which is why this is a named wrapper rather than a raw 4-arg `syscall()` |
-| `sys_spawn_argv` | `sys_spawn_argv(blob, len, env, envlen, flags) → pid / -SPAWN_E_*` | v6.6.7 (agnos 1.57.6) — spawn with a REAL argv: `blob` is `argv0\0argv1\0…` (argv[0] is the path; arguments may contain spaces), `flags` 0 or `SPAWN_F_CLEANFD` (the child gets only 0/1/2 + redirects + the endowment). ⛔ len/flags are range-checked here: #43 packs them into one register, so an oversized len would silently set flag bits |
-| `sys_exec_redirect_add` / `_clear` | `(src, dst) → 0/-1` · `() → 0` | v6.6.7 — add a pair to (or empty) the caller's one-shot redirect set; `sys_exec_redirect(1, w)` + `sys_exec_redirect_add(2, 1)` is `2>&1`. src/dst are refused outside [0, 32) (a src of 0x100+ would become an op) |
-| `sys_chan_endow_stdio` / `sys_chan_endow_disarm` | `(fd) → child_fd` · `() → 0` | v6.6.7 — PTY-mode endowment (the channel becomes the child's 0/1/2) and the explicit disarm. `sys_chan_endow(-1)` is now REFUSED (-5) instead of silently disarming |
-| `sys_chan_winsz_set` | `sys_chan_winsz_set(fd, cols, rows, xpix, ypix) → 0/-CH_E_*` | 6.7.22 (agnos 1.57.17) — the emulator's end sizes the terminal it endowed, or is about to; pixels 0 = unknown. A field outside 0..65535 is -6 before the kernel call (the four share one word), cols or rows 0 the kernel's -6. A changed size raises SIGWINCH in the terminal's watchers |
-| `sys_chan_winsz` / `sys_chan_winsz_px` | `(fd) → word/-1` | 6.7.22 (agnos 1.57.17) — the size of the terminal channel `fd`: `(cols << 16) \| rows`, or `(xpix << 16) \| ypix`. -1 is "not a terminal, or never sized", so it also tells a terminal channel from a display channel. Probe: `sys_chan_caps` bits 6 and 7 |
-| `sys_waitpid_block` / `sys_waitpid_any_block` | `(pid) → status` · `() → status` | v6.6.7 (1.57.7 `WAIT_BLOCK`) — block in the kernel until the child exits. pid < 0 and > 254 are refused: `0x100 \| -1` is the NON-blocking wait-any poll, which reaps whichever child exited. Decode with `WIFEXITED`/`WEXITSTATUS`/`WIFSIGNALED`/`WTERMSIG` (ABI §4.9; SIGKILL = 265) |
-| `sys_thread_create` · `sys_thread_exit` | `(desc) → tid/-1/-11` · no return | 6.8.1 (agnos 1.58.0, #117 / #118) — start a thread from a 40-byte descriptor `{ entry, stack top, argument, FS base, address of a u32 tid word }` / end the calling one. The entry must not return, and the stack top is 8 past a multiple of 16. -11: none of the machine's 48 slots is free. The kernel stores 0 in the tid word and wakes it once the thread's stack may be freed. `thread_create` (thread.cyr) does all of it |
-| `sys_futex` | `sys_futex(uaddr, op, val, timeout_ms) → 0/-11/-110/-1 · count` | 6.8.1 (agnos 1.58.0, #119) — `FUTEX_WAIT` (0) sleeps while the u32 at `uaddr` is `val`, at most `timeout_ms` (< 0: no limit): 0 woken, -11 it was not `val`, -110 the time ran out. `FUTEX_WAKE` (1) wakes at most `val` waiters and answers how many |
-| `sys_thread_self` | `sys_thread_self(op, val) → tid / 0 / value / -1` | 6.8.1 (agnos 1.58.0, #120) — `THS_TID` (0) the caller's thread id (the first thread's is the pid), `THS_SET_FS` (1) / `THS_GET_FS` (2) its FS base, which `thread_local.cyr` owns. -1 on an older kernel |
-| `sys_kill_tree` · `sys_spawn_limits` · `sys_sock_peer` · `sys_sched_yield_to` | | v6.6.7 — `kill`#16 with `KILL_TREE`; #107 one-shot caps for the next child (`(0, 0)` probes AND disarms); #106 the packed remote address of a conn; #108 the directed yield |
-| `sys_read_nb` / `sys_write_nb` | `(fd, buf, n)` | v6.6.7 — the O_NONBLOCK forms (a4 = 1): read → -2 "nothing yet", write → 0 when a full pipe takes nothing. `sys_read` / `sys_write` pass a4 = 0 and BLOCK on pipes and channels (agnos 1.57.8 / 1.57.9) |
-| `sys_getcwd` | `sys_getcwd(buf, size) → n/-1/-38` | 6.7.22 (agnos 1.57.18, #113) — the working directory and its NUL into `buf`; the length does NOT count the NUL (Linux's getcwd(2) counts it). -1 when it does not fit, with nothing written; -38 on an older kernel. `sys_chdir` (#112) answers 0 / -1 there since the same release, where it was -38 |
-| `sys_open_mode` | `sys_open_mode(name, namelen, flags, mode) → fd/-1` | 6.7.22 (agnos 1.57.18) — `sys_open` whose create stores `mode` (0..07777) as given; agnos has no umask. A mode outside that range is -1 with nothing created. FAT / exFAT and an older kernel ignore the mode. `file_open` takes it on every target |
-| `sys_epoll_set` | `sys_epoll_set(epfd, target, events) → 0/-1` | 6.7.22 (agnos 1.57.17, #20 op 3) — watch `target` for `events` (`EPOLLIN`, `EPOLLOUT`, `EPOLLRDHUP`; `EPOLLERR` / `EPOLLHUP` always come), replacing its watch; 0 events deletes it. `target` is a signalfd, timerfd, kernel-socket, (1.57.18) channel or (1.58.0) pipe fd, `EP_TCP \| id` for a TCP conn or listener the caller owns, or `EP_KEYS` (6.8.1, agnos 1.58.0) for the keys: `EPOLLIN` when `sys_kbscan` would return a scancode. -1: not watchable. `sys_epoll_ctl(epfd, op, fd)` keeps agnos's own ops, 1 (watch for input) and 2 (clear ALL, not Linux's DEL) |
-| `sys_epoll_wait` | `sys_epoll_wait(epfd, events, max, timeout) → n/0/-4/-1` | 6.7.22 — Linux's four arguments (it took three and only polled): at most `timeout` ms, 0 polls, < 0 no limit; -4 a signal came first. A record is 12 bytes, `{u32 mask; u64 target}`. A kernel before agnos 1.57.18 is polled, asleep in between. ⚠ A kernel before agnos 1.57.20 never frees an instance's watch list: keep one per process |
-| `sys_sock_connect_dl` | `sys_sock_connect_dl(dst_ip, dst_port, src_port, ms) → conn_id/-1` | 6.7.22 (agnos 1.57.18, #47 with `SC_TIMED`) — `sys_sock_connect` bounded by `ms`: > 0 at most that long (and ~8 s), < 0 the ~8 s alone, 0 no wait at all — the id at once, then `EPOLLOUT` on `EP_TCP \| id` is connected and `EPOLLERR` / `EPOLLHUP` refused. -1 is a refusal and a deadline alike; `net_connect_nb` tells them apart. An older kernel ignores `ms` |
-| `sys_power_source` | `sys_power_source() → word/-1` | 6.7.22 (agnos 1.57.18, #114) — what the machine runs on, one cached word: the state is `w & 0xFF` (`PSRC_UNKNOWN` 0, `PSRC_MAINS` 1, `PSRC_BATTERY` 2), the `PSRC_F_*` bits above it say why, so never compare the whole word. Negative on a kernel before 1.57.18 |
-| `sys_boot_kernel` | `sys_boot_kernel(op, fd) → word / 0 / -1..-8` | 6.7.23 (agnos 1.57.20, #116) — the boot partition's kernel. `BKO_STATE`: a word of `BKS_*` bits (test a bit, never the whole word), negative only on a kernel before 1.57.20; `fd` is ignored. `BKO_INSTALL`: the kernel in the open regular file `fd` is written, read back and compared, and tried once at the next boot → 0, or the negative of a `BKE_*` (`BKE_ARG` 1, `BKE_IMAGE` 2, `BKE_ESP` 3, `BKE_TRIAL` 4, `BKE_SPACE` 5, `BKE_IO` 6, `BKE_BUSY` 7, `BKE_LOADER` 8). It becomes the default only if it comes up; nothing confirms it from user space |
-| `sys_getpeername` / `sys_getsockname` | `(fd, addr, addrlen) → 0/-1/-38` | v6.6.7 — the portable pair on agnos, via #106 (peer) and the bind stash (local; a client conn has no local port on agnos → -38) |
+| `sys_spawn_path_env` | `sys_spawn_path_env(path, len, env, envlen) → pid` | `sys_spawn_path` (non-blocking from-disk spawn, returns the pid immediately) with a per-process env blob (packed `KEY=VALUE\0…`, ≤1024 B, ≤16 entries). ⛔ The kernel treats a mis-shaped `env`/`envlen` as *fall back to the default environment*, **never** as an error — a bad call degrades silently, so check what you pass |
+| `sys_spawn_argv` | `sys_spawn_argv(blob, len, env, envlen, flags) → pid / -SPAWN_E_*` | (6.6.7, agnos 1.57.6) Spawn with a REAL argv: `blob` is `argv0\0argv1\0…` (argv[0] is the path; arguments may contain spaces), `flags` 0 or `SPAWN_F_CLEANFD` (the child gets only 0/1/2 + redirects + the endowment). ⛔ len/flags are range-checked here: #43 packs them into one register, so an oversized len would silently set flag bits |
+| `sys_exec_redirect_add` / `sys_exec_redirect_clear` | `(src_fd, dst_fd) → 0/-1` · `() → 0` | (6.6.7) Add a pair to (or empty) the caller's one-shot redirect set; `sys_exec_redirect(1, w)` + `sys_exec_redirect_add(2, 1)` is `2>&1`. An fd outside [0, 32) is refused |
+| `sys_chan_endow_stdio` / `sys_chan_endow_disarm` | `(fd) → child_fd` · `() → 0` | (6.6.7) Arm the channel to become the child's fds 0, 1 and 2 / take an armed one back. `sys_chan_endow(-1)` is refused (-5) |
+| `sys_chan_winsz_set` | `sys_chan_winsz_set(fd, cols, rows, xpix, ypix) → 0/-CH_E_*` | (6.7.22, agnos 1.57.17) The emulator's end sizes the terminal it endowed, or is about to; pixels 0 = unknown. A field outside 0..65535 is -6 before the kernel call (the four share one word), cols or rows 0 the kernel's -6. A changed size raises SIGWINCH in the terminal's watchers |
+| `sys_chan_winsz` / `sys_chan_winsz_px` | `(fd) → word/-1` | (6.7.22, agnos 1.57.17) The size of the terminal channel `fd`: `(cols << 16) \| rows`, or `(xpix << 16) \| ypix`. -1 is "not a terminal, or never sized", so it also tells a terminal channel from a display channel. Probe: `sys_chan_caps` bits 6 and 7 |
+| `sys_waitpid_block` / `sys_waitpid_any_block` | `(pid) → status` · `() → status` | (6.6.7, agnos 1.57.7) Block in the kernel until the child exits. pid < 0 and > 254 are refused: `0x100 \| -1` is the NON-blocking wait-any poll, which reaps whichever child exited. Decode with `WIFEXITED`/`WEXITSTATUS`/`WIFSIGNALED`/`WTERMSIG` (a SIGKILL is 265) |
+| `sys_thread_create` · `sys_thread_exit` | `(desc) → tid/-1/-11` · no return | (6.8.1, agnos 1.58.0) Start a thread from a 40-byte descriptor `{ entry, stack top, argument, FS base, address of a u32 tid word }` / end the calling one. The entry must not return, and the stack top is 8 past a multiple of 16. -11: none of the machine's 48 slots is free. The kernel stores 0 in the tid word and wakes it once the thread's stack may be freed. `thread_create` (thread.cyr) does all of it |
+| `sys_futex` | `sys_futex(uaddr, op, val, timeout_ms) → 0/-11/-110/-1 · count` | (6.8.1, agnos 1.58.0) `FUTEX_WAIT` (0) sleeps while the u32 at `uaddr` is `val`, at most `timeout_ms` (< 0: no limit): 0 woken, -11 it was not `val`, -110 the time ran out. `FUTEX_WAKE` (1) wakes at most `val` waiters and answers how many |
+| `sys_thread_self` | `sys_thread_self(op, val) → tid / 0 / value / -1` | (6.8.1, agnos 1.58.0) `THS_TID` (0) the caller's thread id (the first thread's is the pid), `THS_SET_FS` (1) / `THS_GET_FS` (2) its FS base, which `thread_local.cyr` owns. -1 on an older kernel |
+| `sys_kill_tree` | `sys_kill_tree(pid, sig) → 0/-1` | (6.6.7) Signal `pid` and every process below it |
+| `sys_spawn_limits` | `sys_spawn_limits(mem_pages, cpu_ms) → 0/-1` | (6.6.7) Limits for the next child, in 4 KiB pages and milliseconds of CPU time; 0: none. `(0, 0)` takes an earlier call back |
+| `sys_sock_peer` | `sys_sock_peer(conn_id) → word/-1` | (6.6.7) The far address of a connection: `(ip << 16) \| port` |
+| `sys_sched_yield_to` | `sys_sched_yield_to(pid) → 0/-1` | (6.6.7) Give the CPU to a child or the parent, by its pid |
+| `sys_read_nb` / `sys_write_nb` | `(fd, buf, n)` | (6.6.7) A read / write that does not wait: read → -2 "nothing yet", write → 0 when a full pipe takes nothing. `sys_read` / `sys_write` BLOCK on pipes and channels (agnos 1.57.8 / 1.57.9). A socket is -1: receive with `sys_sock_recv` |
+| `sys_getcwd` | `sys_getcwd(buf, size) → n/-1/-38` | (6.7.22, agnos 1.57.18) The working directory and its NUL into `buf`; the length does NOT count the NUL (Linux's getcwd(2) counts it). -1 when it does not fit, with nothing written; -38 on an older kernel. `sys_chdir` answers 0 / -1 there, and -38 on an older kernel |
+| `sys_open_mode` | `sys_open_mode(name, namelen, flags, mode) → fd/-1` | (6.7.22, agnos 1.57.18) `sys_open` whose create stores `mode` (0..07777) as given; agnos has no umask. A mode outside that range is -1 with nothing created. FAT / exFAT and an older kernel ignore the mode. `file_open` takes it on every target |
+| `sys_epoll_set` | `sys_epoll_set(epfd, target, events) → 0/-1` | (6.7.22, agnos 1.57.17) Watch `target` for `events` (`EPOLLIN`, `EPOLLOUT`, `EPOLLRDHUP`; `EPOLLERR` / `EPOLLHUP` always come), replacing its watch; 0 events deletes it. `target` is a signalfd, timerfd, kernel-socket, (1.57.18) channel or (1.58.0) pipe fd, `EP_TCP \| id` for a TCP conn or listener the caller owns, or `EP_KEYS` (agnos 1.58.0) for the keys: `EPOLLIN` when `sys_kbscan` would return a scancode. -1: not watchable. `sys_epoll_ctl(epfd, op, fd)` keeps agnos's own ops, 1 (watch for input) and 2 (clear ALL, not Linux's DEL) |
+| `sys_epoll_wait` | `sys_epoll_wait(epfd, events, max, timeout) → n/0/-4/-1` | (6.7.22) Linux's four arguments: at most `timeout` ms, 0 polls, < 0 no limit; -4 a signal came first. A record is 12 bytes, `{u32 mask; u64 target}`. A kernel before agnos 1.57.18 is polled, asleep in between. ⚠ A kernel before agnos 1.57.20 never frees an instance's watch list: keep one per process |
+| `sys_sock_connect_dl` | `sys_sock_connect_dl(dst_ip, dst_port, src_port, ms) → conn_id/-1` | (6.7.22, agnos 1.57.18) `sys_sock_connect` bounded by `ms`: > 0 at most that long (and ~8 s), < 0 the ~8 s alone, 0 no wait at all — the id at once, then `EPOLLOUT` on `EP_TCP \| id` is connected and `EPOLLERR` / `EPOLLHUP` refused. -1 is a refusal and a deadline alike; `net_connect_nb` tells them apart. An older kernel ignores `ms` |
+| `sys_power_source` | `sys_power_source() → word/-1` | (6.7.22, agnos 1.57.18) What the machine runs on, one cached word: the state is `w & 0xFF` (`PSRC_UNKNOWN` 0, `PSRC_MAINS` 1, `PSRC_BATTERY` 2), the `PSRC_F_*` bits above it say why, so never compare the whole word. Negative on a kernel before 1.57.18 |
+| `sys_boot_kernel` | `sys_boot_kernel(op, fd) → word / 0 / -1..-8` | (6.7.23, agnos 1.57.20) The boot partition's kernel. `BKO_STATE`: a word of `BKS_*` bits (test a bit, never the whole word), negative only on a kernel before 1.57.20; `fd` is ignored. `BKO_INSTALL`: the kernel in the open regular file `fd` is written, read back and compared, and tried once at the next boot → 0, or the negative of a `BKE_*` (`BKE_ARG` 1, `BKE_IMAGE` 2, `BKE_ESP` 3, `BKE_TRIAL` 4, `BKE_SPACE` 5, `BKE_IO` 6, `BKE_BUSY` 7, `BKE_LOADER` 8). It becomes the default only if it comes up; nothing confirms it from user space |
+| `sys_getpeername` / `sys_getsockname` | `(fd, addr, addrlen) → 0/-1/-38` | (6.6.7) The far address, and the local one of a socket that was bound; a client's local port is -38, since agnos does not tell it |
 
-The reverse direction (6.7.9): the agnos peer declares `sys_ioctl(fd, request, argp)` and
-`sys_fstatat(dirfd, path, buf, flags)` so portable source naming them compiles for agnos without
-an `#ifdef`; agnos has neither call, so both return -38, as its `sys_ppoll` does — and its
-`sys_fstat` (no fstat by fd) and `sys_access` (no access(2)), which answered -1 through 6.7.19
-(6.7.20's a5).
+agnos declines with -38 what it has no call for, so that a program written for Linux compiles without an `#ifdef`: `sys_ioctl`,
+`sys_fstatat`, `sys_ppoll`, `sys_fstat` (its stat is by path) and `sys_access`.
 
-### sys.cyr (v6.1.28)
+### sys.cyr
 
-System introspection: uname, sysinfo, the calling thread's id and a root check. Raw return
-convention — the queries return 0 / -errno and the accessors plain values. Linux and agnos issue
-the real `uname` / `sysinfo` calls; macOS synthesises both from `sysctl(2)` into the same
-Linux-shaped buffers (v6.5.16), so every accessor works unchanged there; Windows returns -38
-(not wired). The agnos `utsname` and `sysinfo` structs have their own layouts — use the `UTS_*` /
-`SI_*` offsets and `UTS_SIZE` / `SYSINFO_SIZE` rather than literals. Includes: syscalls.
+What the machine is: uname, sysinfo, the calling thread's id and a root check. The queries answer 0 or a negative errno, the
+accessors plain values. Includes: syscalls. macOS fills the same Linux-shaped buffers from `sysctl(2)`; Windows and cx answer -38.
+The agnos `utsname` and `sysinfo` structs have layouts of their own: use the `UTS_*` / `SI_*` offsets and `UTS_SIZE` /
+`SYSINFO_SIZE` rather than numbers.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1031,11 +999,11 @@ Linux-shaped buffers (v6.5.16), so every accessor works unchanged there; Windows
 | `sys_sysinfo` | `sys_sysinfo(out) → 0/-errno` | Fill a caller buffer of at least `SYSINFO_SIZE` bytes |
 | `sys_sysinfo_n` | `sys_sysinfo_n(out, len) → 0/-errno` | agnos: ask for the tail bands too (`SYSINFO_SIZE_CPU` / `_BLK` / `_FULL`); a short `len` leaves a band unwritten, it does not fail. Elsewhere `len` is ignored |
 | `sysinfo_uptime` / `sysinfo_total_memory` / `sysinfo_free_memory` / `sysinfo_procs` | `(info) → n` | Seconds, bytes (Linux's `mem_unit` applied, saturating) and the process count from a filled buffer |
-| `sysinfo_cpu_user` / `sysinfo_cpu_kern` | `(buf, cpu) → ticks/-1` | agnos only: per-core 100 Hz ticks in ring 3 / ring 0 (`cpu` 0..3) |
-| `sysinfo_blk_read` / `sysinfo_blk_write` | `(buf, tag) → sectors/-1` | agnos only: cumulative sectors per block-device tag |
-| `sys_sched_kicks` | `sys_sched_kicks() → n/-1/-errno` | agnos: reschedule IPIs sent since boot (-1 from a kernel older than 1.57.9); -ENOSYS elsewhere: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Linux, Windows and cx |
+| `sysinfo_cpu_user` / `sysinfo_cpu_kern` | `(buf, cpu) → ticks/-1` | Defined on agnos only: per-core 100 Hz ticks in ring 3 / ring 0 (`cpu` 0..3) |
+| `sysinfo_blk_read` / `sysinfo_blk_write` | `(buf, tag) → sectors/-1` | Defined on agnos only: cumulative sectors per block-device tag |
+| `sys_sched_kicks` | `sys_sched_kicks() → n/-1/-errno` | agnos: reschedule IPIs sent since boot (-1 from a kernel older than 1.57.9); elsewhere -ENOSYS: -78 on macOS, -38 on Linux, Windows and cx (6.6.7) |
 | `system_uptime` / `system_total_memory` / `system_free_memory` | `() → n/-errno` | One-call forms of the accessors |
-| `sys_gettid` | `sys_gettid() → tid/-errno` | Thread id: Linux `gettid`, agnos `thread_self`#120 (its pid on a kernel before 1.58.0); -ENOSYS where it is not wired: -78 on macOS (Darwin's ENOSYS, since 6.7.16), -38 on Windows and cx |
+| `sys_gettid` | `sys_gettid() → tid/-errno` | Thread id: Linux `gettid`, agnos its own (the pid on a kernel before 1.58.0); -78 on macOS, -38 on Windows and cx |
 | `is_root` | `is_root() → 0/1` | Effective uid 0 (Linux, macOS), uid 0 (agnos); always 0 on Windows |
 
 ## Identity & Authentication
