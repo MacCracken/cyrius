@@ -332,6 +332,16 @@ fn _rx_kmul(S): i64 {
     _rx_void(S, st, c);
     return _imul_k(S, v);
 }
+# The code from `st` on is one constant below 2^31, just written (EMOVI): it is taken back, and this is its value;
+# else -1. A range `for` asks it of its end: a constant one is written into the compare on each pass and takes no
+# slot, which would take a register from a local of the loop.
+fn EKONST_BACK(S, st): i64 {
+    if (_kmv_st != st || _kmv_at(GCP(S)) == 0) { return 0 - 1; }
+    if (_ir_enabled != 0) { _ir_back(S, st); }
+    SCP(S, st);
+    _kmv_st = 0 - 1;
+    return _kmv_v;
+}
 # The operator with opcode `op` (its `OP r64, r/m64`; 0xAF is imul's, after 0F), form A the last emit: when the chain
 # ends in a 64-bit load, that load becomes the operator's operand. 1 = the operation is emitted. The load has to end
 # at the cursor by its own bytes too.

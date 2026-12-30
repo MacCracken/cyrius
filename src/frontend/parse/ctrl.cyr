@@ -2114,10 +2114,15 @@ fn PARSE_FOR(S): i64 {
             # rax has start value from PEXPR above
             var fili = _HTNAMED(S, finoff);   # 6.6.8: a global at top level — see there
             _HTSTORE(S, fili);
-            # End value into hidden global
+            # End value into hidden global; 6.8.7: a constant one takes none (x86_64), it is the compare's own operand
+            var fiecp = GCP(S);
             PCMPE(S);
-            var fiend = _HTEMP(S);
-            _HTSTORE(S, fiend);
+            var fik = EKONST_BACK(S, fiecp);
+            var fiend = 0;
+            if (fik < 0) {
+                fiend = _HTEMP(S);
+                _HTSTORE(S, fiend);
+            }
             # Loop setup
             var fislt = L64(S + 0x18F838);
             var fisbk = L64(S + 0x18F840);
@@ -2133,7 +2138,7 @@ fn PARSE_FOR(S): i64 {
             # Condition: var < end
             _HTLOAD(S, fili);
             EPUSHR(S);
-            _HTLOAD(S, fiend);
+            if (fik < 0) { _HTLOAD(S, fiend); } else { EMOVI(S, fik); }
             EMOVCA(S);
             EPOPR(S);
             ECMPR(S);

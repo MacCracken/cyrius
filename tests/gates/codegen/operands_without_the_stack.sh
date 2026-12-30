@@ -33,6 +33,8 @@
 #                registers. One that is handed back goes to rax: it is seen.
 #   R <fn>       in a loop over locals every one of them is in a register, the operators' operands and the arguments too: no
 #                operator, load or store names the frame but the one that brings the parameter there.
+#   B <fn>       `for i in 0..50`: 50 is the compare's own operand on each pass, and is stored nowhere; an end that is a slot is
+#                kept (it is read once): it is seen.
 #   C            the compiler's own code: no push round one load, and at most 1 push in 40 instructions.
 #   V <mode>     tests/tcyr/crossos/operand_shapes.tcyr, argument_shapes.tcyr and memory_operand_shapes.tcyr: default,
 #                CYRIUS_DCE=1, CYRIUS_IR=3, both.
@@ -67,6 +69,7 @@
 # mutant: result_forgotten_when_parked src/backend/x86/opnd.cyr _rx_park "    if (x == c) { _fx_cp = c + 2; }\n" => "" -> "L fadd"
 # mutant: local_stored_through_rax src/backend/x86/float.cyr _fr_rw_load "if (sl > 0) {" => "if (sl > 9) {" -> "L floop"
 # mutant: local_loaded_through_rax src/backend/x86/float.cyr _fr_s2 "    if (load8(b) == 0x48) { o = 1; }\n" => "    return 0;\n" -> "L floop"
+# mutant: constant_end_in_a_slot src/backend/x86/opnd.cyr EKONST_BACK "    if (_kmv_st != st || _kmv_at(GCP(S)) == 0) { return 0 - 1; }" => "    return 0 - 1;" -> "B range"
 # mutant: global_address_first src/backend/x86/emit.cyr _ev_rip "    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }\n" => "" -> "G gread"
 # mutant: far_global_cut src/backend/x86/fixup.cyr _fx_rel32 "{ _fx_too_far(); }" => "{ }" -> "F "
 # mutant: draft_judged src/backend/x86/fixup.cyr FIXUP "    _fx_draft = dce;\n" => "" -> "F "
@@ -170,6 +173,8 @@ fn floop(p: *f64, n, q: *f64): i64 {
     return 0;
 }
 fn fback(p: *f64, i, q: *f64): f64 { return p[i] * q[i]; }
+fn range(p: *i64, b): i64 { for i in 0..50 { p[i] = b; } return 0; }
+fn range_b(p: *i64, b): i64 { for i in 0..b { p[i] = b; } return 0; }
 fn id1(a): i64 { return a; }
 fn id2(a, b): i64 { return a ^ b; }
 fn id3(a, b, c): i64 { return a ^ b ^ c; }
@@ -273,6 +278,12 @@ for f in loop calls; do
     if [ "$n" -gt 20 ] && [ "$s" = 0 ]; then ok "R $f: $n instructions, its locals in registers"
     else bad "R $f: $s references to the frame in $n instructions (want 0)"; fi
 done
+body range > "$T/b"
+s=$(grep -cE '^b8 32 00 00 00 ' "$T/b" || :); m=$(grep -cE '^4[89] 83 f[8-f] 32 ' "$T/b" || :)
+if [ "$s" = 0 ] && [ "$m" = 1 ]; then ok "B range"; else bad "B range: 50 is loaded $s times (want 0) and compared with $m times (want 1)"; fi
+body range_b > "$T/b"
+m=$(grep -cE '^4[89c] (89|8b) ' "$T/b" || :); body range > "$T/b"; n=$(grep -cE '^4[89c] (89|8b) ' "$T/b" || :)
+if [ "$m" -gt "$n" ]; then ok "B range_b keeps its end"; else bad "B range_b: $m moves, range has $n: its end is not kept"; fi
 
 # C: the compiler, by itself
 "$CC" < src/main.cyr > "$T/cc" 2> "$T/err" && [ -s "$T/cc" ] || { echo "FAIL: operands_without_the_stack: the compiler does not build: $(grep -m1 '^error' "$T/err")"; exit 1; }
