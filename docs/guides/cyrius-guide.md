@@ -6539,7 +6539,7 @@ nothing alive: a fn only a losing body calls is dead code.
 ## Preprocessor
 
 ```
-# Conditional compilation (v5.6.1)
+# Conditional compilation
 #ifdef CYRIUS_TARGET_LINUX
     var fd = file_open("/proc/self/exe", 0, 0);
 #else
@@ -6564,9 +6564,8 @@ nothing alive: a fn only a losing body calls is dead code.
 #endif
 ```
 
-The full set: `#ifdef`, `#ifndef`, `#if`, `#else`, `#elif`, `#endif`. State is
-tracked per nesting level — `#elif` after a taken `#ifdef` is correctly
-suppressed, and nested blocks skip cleanly inside a parent's skip path.
+The full set: `#ifdef`, `#ifndef`, `#if`, `#else`, `#elif`, `#endif`, and `#ifplat` / `#endplat` below. State is
+tracked per nesting level, and nested blocks skip cleanly inside a parent's skipped arm.
 
 `#if` and `#elif` take a CONDITION, `NAME OP NUMBER` (`==`, `!=`, `<`, `>`, `<=`,
 `>=`), or a bare `NAME`, which reads the name's VALUE (0 when it is undefined). Neither
@@ -6580,67 +6579,44 @@ the digits a value begins with, and 0 when there are none (`0x10` is 0).
 
 **An operand that is not what the directive reads is a warning (6.7.22).** A name runs to the
 next blank or the end of the line, so `#ifdef AA;` looks for a name spelled `AA;`, `#if LEVEL==2`
-for one spelled `LEVEL==2`, and `#define AA=3` defines one spelled `AA=3`. Each compiled the wrong
-arm silently. They still compile as before, and the compiler now says what it read:
+for one spelled `LEVEL==2`, and `#define AA=3` defines one spelled `AA=3`. The compiler says what it read:
 ``warning:<source>:3:8: #ifdef reads the name 'AA;': a name runs to the next blank, and this is no
 identifier``. The same holds for a number `#if` does not read (`== 0x10`, `== OTHER`), for a second
 test on the line (`&& B == 2`) and for arithmetic (`#if LEVEL % 2 == 1`, `+`, `-`, `*`, `/`, `^`), which
 no directive reads: ``#if reads one test, and not this: '% 2 == 1'``. A note after the operand stays
 silent (`# why`, `// why`, `- why`), and so does `#if 0`: it skips its block, as it looks.
 
-A directive's keyword, name and value are separated by any run of spaces and TABS
-(v6.6.20). Before that only a single space separated them, silently: `#ifdef X<TAB>`
-looked up a name ending in a tab and took the other arm, `#ifdef<TAB>X` was a comment
-(so its body compiled unconditionally), and `#define FOO  1` with two spaces defined
-FOO as 0. An `#else` / `#elif` / `#endif` / `#endplat` with no open block, and a block
-still open at the end of the input, are ERRORS naming the directive's file and line
-(v6.6.20) — they used to be ignored, which is how the malformed openers above went
-unnoticed. A block takes ONE `#else`, and it is the block's last arm: a second `#else`,
-or an `#elif` below the `#else`, is an error at that directive — `#else after #else` /
-`#elif after #else`, with its file, line and column (6.7.20). Through 6.7.19 both were
-accepted silently and the arm after them never compiled.
+A directive's keyword, name and value are separated by any run of spaces and TABS. An `#else` / `#elif` / `#endif` /
+`#endplat` with no open block, and a block still open at the end of the input, are errors naming the directive's file and
+line. A block takes ONE `#else`, and it is the block's last arm: `#else after #else` and `#elif after #else` are errors.
 
 **Preprocessor limits.** Each table below is fixed-size, and past its limit the
 compile is refused with an error that names the limit (and the entry, where there
-is one). Until 6.6.20 several of these were silent.
+is one).
+
 - **Nesting: 64 levels** of `#if` / `#ifdef` / `#ifndef` / `#ifplat` in the main
-  source and within each included file (an included file starts its own count;
-  `#ifplat` is evaluated there too since 6.6.20). The 65th is refused at its line.
-  (Before 6.6.20 deeper nesting wrote through compiler state and could silently
-  change the binary.)
+  source and within each included file (an included file starts its own count).
 - **Function-like macros (`#define NAME(a, b) …`): 16, in the main source only.**
-  The 17th is refused by name, a second `#define` of the same function-like name
-  is refused (expansion runs after every definition is read, so only one
-  definition could ever apply), and a function-like `#define` in an included file
-  is refused by name — it was never a macro there. (Before 6.6.20 all three were
-  silently ignored.) An invocation must pass exactly as many arguments as the
-  macro has parameters — `Z()` or `Z( )` for none — and a mismatch is refused,
-  naming the macro. (Before 6.6.20 an extra argument was dropped and a missing one
-  read a previous invocation's argument.) Arguments are split at every comma
+  The 17th, a second `#define` of the same function-like name, and a function-like `#define` in an included file
+  are refused by name (expansion runs after every definition is read, so only one
+  definition could ever apply). An invocation must pass exactly as many arguments as the
+  macro has parameters — `Z()` or `Z( )` for none. Arguments are split at every comma
   outside parentheses, one in `{ }`, `[ ]` or a closure's `|x, y|` included. A
-  string or char literal is one piece (6.8.2): `M("a, b")`, `M(')')` and
-  `M("(")` each pass one argument. Through 6.8.1 a `,`, `)` or `(` in a literal
-  was the call's own, and each of the three was refused. An `include` line
-  between a call's parentheses is refused, naming the macro (6.8.2): the
-  file's text was lost, silently where the rest still parsed.
+  string or char literal is one piece: `M("a, b")`, `M(')')` and
+  `M("(")` each pass one argument. An `include` line between a call's parentheses is refused, naming the macro.
 - **`#define` names: 16, including the target's builtins** (`CYRIUS_ARCH_*`,
   `CYRIUS_TARGET_*`, … — three on x86_64 Linux). A name counts once however often it
   is defined, and a redefinition's value applies to the `#if`s that follow it in
-  the same file — there the latest definition wins. (Before 6.6.20 every repeat
-  took a slot of its own — `include "lib/sandhi.cyr"` used 12 of the 16 — and the
-  FIRST value was read forever.) Known gap: a file's `#if` / `#ifdef` is evaluated
-  before the `#define`s of a file it includes are registered, so a conditional
-  after an `include` sees neither a name nor a new value that the included file
-  defines. The other direction holds too: every `#define` of a file is in force inside the files
-  it includes, one written BELOW the `include` line included, because a file's own directives are
-  all read before the files it includes are. With `#ifdef X` inside `inc.cyr`, `include "inc.cyr"`
-  followed by `#define X` takes the X arm; the same lines in one single file take the `#else` arm.
+  the same file.
 - **A function-like macro's parameter list, and one invocation's arguments: 511
-  bytes each**, counting the separators. Past either the compile is refused,
-  naming the macro. (Before 6.6.20 a 516-byte argument silently expanded to
-  nothing, and longer ones crashed the compiler.)
+  bytes each**, counting the separators.
 
-`#ifplat <plat>` (v5.4.19) is a tighter spelling for architecture dispatch,
+⚠ **A file's own directives are all read before the files it includes are.** So a conditional after an `include` sees
+neither a name nor a new value that the included file defines, and every `#define` of a file is in force inside the
+files it includes, one written BELOW the `include` line included: with `#ifdef X` inside `inc.cyr`, `include "inc.cyr"`
+followed by `#define X` takes the X arm, where the same lines in one single file take the `#else` arm.
+
+`#ifplat <plat>` is a tighter spelling for architecture dispatch,
 the same as `#ifdef CYRIUS_ARCH_<PLAT>`. It closes with `#endplat` or `#endif`:
 
 ```
@@ -6654,8 +6630,7 @@ Recognized plat tokens: `x86`, `aarch64` and, since 6.8.1, `riscv64`
 [Targeting riscv64 Linux](#targeting-riscv64-linux)).
 Any other token (`x86_64`, `linux`, `macos`, `windows`, ...) is not an error: it never
 matches, so the block is skipped and an `#else` arm is taken. For an OS, use `#ifdef CYRIUS_TARGET_*`.
-`#ifplat` works in the main source and in included files. (Before v6.6.20 it was not
-evaluated in an included file, where both arms compiled.)
+`#ifplat` works in the main source and in included files.
 
 **End an architecture ladder.** An arm for `CYRIUS_ARCH_X86` beside one for
 `CYRIUS_ARCH_AARCH64` gives every other architecture nothing, and the build succeeds: a lock
@@ -6680,7 +6655,7 @@ fn cpu_relax(): i64 {
 }
 ```
 
-The standard library does so (6.8.1): `atomic_*`, the thread starts, `thread_local_get` / `_set`
+The standard library does so: `atomic_*`, the thread starts, `thread_local_get` / `_set`
 and `dl_setjmp` / `dl_longjmp` stop the build of a target they have no arm for.
 
 `#bounds` (6.7.8) — a line of its own in the entry file's leading block (blank lines, `#` comments
@@ -6688,53 +6663,101 @@ and `include "…"` lines may precede it) — switches the
 [bounds-checked mode](#the-bounds-checked-mode-678) on for the whole program, and the compiler then
 predefines `CYRIUS_BOUNDS` for `#ifdef`. Anywhere else, and with an argument, it is refused by name.
 
+### Macros: what is expanded
+
+A `#define NAME(a) …` macro is expanded where an identifier starts, outside a string literal and outside a comment: a name
+that merely ends an identifier (`myID(5)` with a macro `ID`) and a name inside a string are left alone.
+
+- **In the body** a parameter's name is replaced where it is a whole word: with
+  `#define M(a) (xa + a + 0xa)` only the middle one is. A string or char literal in the body stays as it is written: with
+  `#define M(a) (a + 'a')`, `M(1)` is 98. One in an argument keeps its bytes, a newline in it included.
+- **The result is not read for macros again**: a macro named in an argument or in another macro's body is an
+  `undefined function`.
+- **A comment is a comment**, inside a call's arguments and at the end of a body too:
+
+  ```
+  #define SET2(a, b) a; b   # two statements
+  var x = 0;
+  var y = 7;
+  SET2(x = 1   # first, x
+  , y = 2);
+  syscall(60, y);           # exits with 2
+  ```
+
+  An ATTRIBUTE line (`#inline fn f(): i64 { return N(5); }`) is not a comment, so a macro call there expands.
+- **A diagnostic past an expansion points into the source.** A macro call and a `#derive`'s generated fns are expanded
+  in-line, and an error later on that line reports the column as the source has it, with the source line as its excerpt. A
+  token the expansion itself produced is reported at the call, or just past the declaration's `}`.
+
+### Where a directive's name ends
+
+**A directive's and an attribute's name ends at a word boundary**: the next byte must be whitespace or the end of the
+input. Anything else and the `#` opens an ordinary comment, so `#endifoo note`, `#ioctl numbers`, `#allocator notes` and
+`#io(fd) reads a byte` are comments. Three attribute names also end at `(`: `#deprecated("…")`,
+`#pe_import(…)` and `#assert(…)`, whose expression may stand in parentheses.
+
+⚠ **A `#` is not always a comment.** `#naked`, `#inline`, `#pure`, `#io`, `#alloc`,
+`#must_use`, `#regalloc`, `#deprecated`, `#assert` and `#pe_import` are attribute TOKENS, and
+the lexer keeps reading the line after them — so `#naked fn isr() {` opens a real brace.
+
+**A directive inside a string literal is data.** A line of a multi-line string that begins with `#ifdef`, `#define`,
+`#ref`, `#host_only` or another directive is part of the string.
+
 ## Attributes
 
 Function-level attributes flag intent at declaration; the compiler
 warns at call sites or compile time.
 
 ```
-# v5.6.3 — discarding the return value at statement level is a bug
+# discarding the return value at statement level is a bug
 #must_use
 fn checked_op(x): i64 { return x * 2; }
 
 fn main() {
-    checked_op(21);     # warning: result of #must_use fn discarded
+    checked_op(21);     # warning: #must_use result of 'checked_op' is discarded
     var r = checked_op(21);   # OK
 }
 
-# v5.6.3 — block marker for ABI-crossing / unchecked memory ops
+# block marker for ABI-crossing / unchecked memory ops
 @unsafe {
     store64(some_raw_ptr, 0);
     var x = load64(some_other_raw_ptr);
 }
 # Nested @unsafe blocks emit a stylistic warning but compile.
-# 6.7.8 — under the bounds-checked mode a subscript inside @unsafe is not checked.
+# Under the bounds-checked mode a subscript inside @unsafe is not checked.
 
-# v5.6.4 — fn-level deprecation; warns at every call site
+# fn-level deprecation; warns at every call site
 #deprecated("use sha256_init() — sha1 is collision-broken")
 fn sha1_init() { ... }
 ```
 
-`#must_use` warns only when the result is dropped at expression-statement
-level (`fn();`); assignment, `return fn();`, and arg-passing use sites are
-unaffected. `#deprecated("reason")` requires a string argument and warns at
-every call site (unlike `#must_use`'s discard-only); a bare `#deprecated` is
-refused by name, and so is one inside an expression, at its own token:
-`var s = g(n) #deprecated + 3;` is `expected ';', got #deprecated` even
-where `g` returns a `: stack` pair, and so is one after a destructure's or a
-tuple capture's call (`var a, b = g(n) #deprecated + 3;`, `a, b = ..`,
-`var t: (i64, i64) = two(n) #deprecated + 3;`, and `expected ')'` inside a
-wrap); an error the call earns on its own, such as a destructure naming more
-values than its callee returns, is still reported first (6.7.19). ⚠ Through
-6.7.18 `#deprecated` shared `?`'s token, so that line built as `g(n)? + 3`.
-These attributes (and `#pure`/`#io`/`#alloc`) warn the same way on every
-target and whether they sit before or after the first top-level statement —
-before 6.6.9 only x86_64 honoured them ahead of it. A top-level `#assert` is
-a declaration-phase directive, on one line or wrapped: structs, enums and
-fns may follow it.
+- **`#must_use`** warns only when the result is dropped at expression-statement
+  level (`fn();`, or the last method of a chain, `p.bump().m();`); an assignment, `return fn();` and an argument are
+  unaffected.
+- **`#deprecated("reason")`** requires a string argument and warns at every call. A bare `#deprecated`, and one inside an
+  expression, is refused at its own token.
+- **`#pure`** warns when its fn calls an `#io` or an `#alloc` one, wherever the callee is defined: a plain call,
+  `return wr();`, a method, a generic instance (`#pure fn calls #io fn 'h<i32>'`).
 
-`#deprecated("…")` also marks a **top-level `var` or `const`** (6.7.20):
+They work the same on every target, before and after the first top-level statement.
+
+**An attribute belongs to the fn definition it precedes**, with any statements in between: `#must_use` / `x = 1;` /
+`fn f` marks `f`. In an `impl` body it belongs to the method it precedes, and the dot call `p.m(..)` gets the checks
+a plain call gets:
+
+```
+struct Acct { bal; }
+impl Acct {
+    #must_use
+    fn take(self, n): i64 { self.bal = self.bal - n; return self.bal; }
+    #deprecated("use take")
+    fn withdraw(self, n): i64 { return Acct_take(self, n); }
+}
+```
+
+### `#deprecated` on a variable or a constant (6.7.20)
+
+`#deprecated("…")` also marks a **top-level `var` or `const`**:
 
 ```
 #deprecated("use TAAR_ERR_TIMEOUT; removed at taar 1.0.0")
@@ -6747,47 +6770,17 @@ Every use of the name warns `'OLD_LIMIT' is deprecated: use NEW_LIMIT` once, at 
 every target: a read, a write (`OLD = 3`, `OLD += 1`; `OLD = OLD + 1` warns twice, the target and
 the read), `&OLD`, and a const context (an array size, an enum value, another const, `#assert`, a
 parameter default), above the declaration as well as below it. The code is unchanged, and
-`--strict` does not make the warning an error: a deprecated var, const or fn stays usable under
-every flag. `pub` may stand before or after the attribute, one attribute before `var a, b = f();`
-covers both names, and a declaration after the first top-level statement takes it as one before
-it does. A statement, an `#assert`, a `mod` or a top-level block between the attribute and the
-declaration passes, for a `const` as for a `var` (`#deprecated("…")` / `#assert …;` / `const K`
-marks K). A parameter, local, field, method or struct literal label of the same name is not the
-global and does not warn. Through 6.7.19 the attribute skipped the declaration and marked the next fn: the global's
-readers heard nothing, and every call of that unrelated fn warned with the global's message.
+`--strict` does not make the warning an error. `pub` may stand before or after the attribute, one attribute before
+`var a, b = f();` covers both names, and statements and `#assert`s may stand between it and the declaration.
+A parameter, local, field, method or struct literal label of the same name is not the
+global and does not warn.
 
-An attribute belongs to the **fn definition it precedes**, with any statements in between:
-`#must_use` / `y = g<i32>(1);` / `fn b()` marks `b`, not the `g$i32` instance the statement
-mints (before 6.6.17 the instance took it — `b();` was silent and every `g<i32>` call warned
-`#deprecated`). Every directive also works **inside an `impl` body**, on the method it precedes
-(6.6.17; it was `expected '}', got unknown`), and the dot call `p.m(..)` gets the checks a
-plain call gets — `#deprecated` at every call (a call parsed before the `impl` included),
-`#must_use` when `p.m(..);` discards the result (the last method of a chain, `p.bump().m();`;
-on a call's result too, `mk().m();`, `gp().me().m();` — silent through 6.7.19, 6.7.20),
-`#pure`'s `#io` / `#alloc` check:
+### An attribute no fn takes is dropped, with a warning (6.7.20)
 
-```
-struct Acct { bal; }
-impl Acct {
-    #must_use
-    fn take(self, n): i64 { self.bal = self.bal - n; return self.bal; }
-    #deprecated("use take")
-    fn withdraw(self, n): i64 { return Acct_take(self, n); }
-}
-```
-
-`#pure`'s check holds wherever the callee is defined: an `#io` / `#alloc` fn BELOW its `#pure`
-caller — a plain call, `return wr();`, a method of an `impl` further down — warns as one above
-it does (6.7.14; through 6.7.13 only `#deprecated` was recorded ahead of its definition, so a
-later callee was silent) — and through a generic instance: `h<i32>(1)` on an `#io fn h<T>` warns
-`#pure fn calls #io fn 'h<i32>'`, as `h(1)` warns for `h` (6.7.15; the instance was silent).
-
-**An attribute no fn takes is reported at its own token and dropped** (6.7.20, the user's D9). A fn
-attribute — `#must_use`, `#pure`, `#io`, `#alloc`, `#naked`, `#inline`, `#regalloc`, and `#deprecated`
-everywhere but before a top-level `var` / `const` (above) — that meets a declaration of another kind
+A fn attribute that meets a declaration of another kind
 first (a `var`, `const`, `struct`, `enum`, `union`, `trait`, `impl` or `use`), or the end of its
-block, of an `impl` body or of the file, and ANY attribute written inside a fn body (a closure's, a
-generic's, an `#inline` fn's), is a warning, and no fn takes it:
+block, of an `impl` body or of the file, and ANY attribute written inside a fn body, is reported at its own token, and no
+fn takes it. (`#deprecated` before a top-level `var` / `const` is taken, as above.)
 
 ```
 #must_use
@@ -6796,16 +6789,8 @@ fn f(): i64 { return 1; }   # f is not #must_use
 ```
 
 Under `--strict` the same report is an error (`…, and --strict refuses an attribute no fn takes`) and
-no binary is written. Statements still pass: `#must_use` / `x = 1;` / `fn f` marks `f`, and one
-before a top-level `if` / `while` passes over its block (a `var` inside it included) to the fn after
-it; one INSIDE a top-level block belongs to a fn that block defines, or is reported at the block's own
-`var`, `const` (or another declaration, refused there) or `}`. One written before an `impl` marks no
-method (6.7.20, the user's D11): `#naked` / `impl P { .. }` is `#naked applies to a fn; it is followed by
-impl 'P' (line N), so it is dropped` (`impl 'Tr for P'` for a trait's impl) — write the attribute on the
-method, inside the body, where it is that method's. Through 6.7.19 the attribute marked the next fn
-defined anywhere below — an unrelated fn warned `#must_use result of 'f' is discarded` or `'f' is
-deprecated: <the var's message>`, took `#inline` silently, or failed the build as `#naked` — and one
-before an `impl` marked the impl's FIRST method alone.
+no binary is written. An attribute before a top-level `if` / `while` passes over its block to the fn after
+it. One written before an `impl` marks no method: write it on the method, inside the body.
 
 ### `#naked` — a body with no frame
 
@@ -6860,14 +6845,8 @@ fn nk(x): i64 {
 ⚠ A call in the body overwrites the return address on aarch64 and riscv64 (`x30`, `ra`), and the `ret` of the `asm` then
 never leaves the fn: save it in an `asm` block before the first call, and load it back before the `ret`.
 
-Each is said once for a generic, at the template's line. Through 6.8.4 the first three compiled without a word, and the
-caller computed a wrong value: 72 for 42 (aarch64, riscv64; on x86_64 only where the caller's value was not in a
-register). cx takes no `#naked`: the fn is an ordinary one there, and may hold all of these.
-
-On a generic it holds for every instance, whether the call is above the fn or below it (6.8.4). Through 6.8.3 only the
-template's own body was `#naked`: an instance had a frame, and the `ret` in its `asm` left with it open (SIGSEGV on
-x86_64, a wrong value on aarch64 and riscv64). A `#naked` fn that returned a struct through the hidden pointer, or took
-a vector parameter, also stored it in a slot of its caller before the body ran.
+On a generic, `#naked` holds for every instance, and each refusal is said once, at the template's line.
+cx takes no `#naked`: the fn is an ordinary one there, and may hold all of these.
 
 ### `#inline` — a call replaced by the fn's body
 
@@ -6886,41 +6865,16 @@ fn hmax(x: f64, y: f64): f64 {       # NaN-ignoring, as Rust's f64::max
 fn v3_add(out: *V3, a: *V3, b: *V3) { out.x = a.x + b.x; out.y = a.y + b.y; out.z = a.z + b.z; }
 ```
 
-**What it takes (6.7.23; through 6.7.22 two parameters, no `*T`, and one straight line of 32 tokens):** up to 6 parameters,
-`*T` ones included, and a body of up to 64 tokens with `if` / `elif` / `else`, `switch`, early `return`s and locals. A
-method takes it too (`c.at(i)`), and a generic passes it to its instances. The copy means what the call means: the
+**What it takes (6.7.23; structs, operators and struct-returning methods 6.8.0):** up to 6 parameters
+(scalars, pointers, structs, tuples, vectors), a struct result of any size, and a body of up to 64 tokens with `if` / `elif` / `else`,
+`switch`, early `return`s and locals. A method takes it too (`c.at(i)`), an operator's fn (`a - b` with
+`#inline fn V3_sub(a: V3, b: V3): V3`), and a generic passes it to its instances.
+
+**The copy means what the call means.** The
 arguments run once each, in order, before the body's work; a `return` leaves the body, not the caller; a local starts
-afresh each time; and the body's names are its own, not the caller's.
-
-**Struct parameters and struct results (6.8.0; they were refused, `struct/aggregate parameter` and `fn returns a struct
-over 8 bytes`):** a struct, `Str` or tuple parameter is taken, and so is a struct result of any size. The copy copies
-what the call copies: a struct parameter over 8 bytes is the body's own copy, made when its argument is reached (a later
-argument that writes the struct is not seen, and the body's writes never reach the caller's), and a result is copied
-into what receives the call — `var d: V3 = sub(a, b);`, `d = sub(a, b);`, an argument, a field `sub(a, b).x`, an
-operator's operand, `return sub(a, b);` — from any `return` the fn may write (a local, a parameter, a `*S` and its
-dereference, `&s`, a call or an operator giving the struct). On every target, PE included. In an `async fn` that
-awaits (a coroutine body), a fn returning 9 to 16 bytes stays a call, and since 6.8.7 so does one whose own body takes
-such a struct from a call (it was refused there, below *Async / Await*).
-
-**Operators and methods (6.8.0; both were calls):** an operator whose fn asked is copied where the operator is written,
-as its fn's call is — `var d: V3 = a - b;` with `#inline fn V3_sub(a: V3, b: V3): V3` replays V3_sub, its result left
-where the call leaves it (any size, a word or a struct), the left operand evaluated before the right one, as the call
-evaluates them. A generic operator fn's base and instance alike. A method returning a struct of any size is copied too
-(`var n: V3 = a.neg();`, `a.neg().neg()`, `a.neg().x`). An operator fn, or a method returning a struct over 8
-bytes, that did not ask stays a call.
-
-No one can tell the copy of a struct parameter from its argument when the body only reads it (6.8.0), so then none is
-made: each `a.x` reads the argument's field where it lives. That holds when the argument names a local, a global or a
-field of either (`d`, `h.v`, `p.v` through a `*H`), no later argument can change it, and the body reads the parameter
-only as `a.f` (or `a.f.g`, through struct, `*T` and `Str` fields), makes no call (a struct operator in it is its fn's
-call: `var s = w + w;` with `w` a struct keeps the copy), and writes only its own locals and parameters (no store
-builtin, no `*p = e`, no field of a pointer, a handle or a global). An argument that is not a
-local struct of the frame is read in place only when the body reads it at most once a word, and one reached through
-a pointer only when the body reads it first on every path, so a null pointer still faults where the copy read it.
-A later argument holding a struct operator counts as one that may change it (the operator is its fn's call). The same
-holds for an operator's operands — the right one when it is a name or a field chain, the left one when the right one
-cannot change it — and for a method's by-value `self` when no argument can change the receiver. Values never change:
-this only drops the copy.
+afresh each time; the body's names are its own; and a struct parameter is the body's own copy, made when its argument is
+reached, so the body's writes never reach the caller's. When the body only reads such a parameter, and nothing can change
+the argument meanwhile, the compiler reads the argument where it lives and makes no copy: no value changes by it.
 
 **What it refuses is still called, and warned** with `#inline ignored: ` and the reason: `fn takes more than 6
 parameters`, `body exceeds 64 tokens`, `body has a loop`, ``body has a postfix `?` ``, `body has a defer/secret block`,
@@ -6928,83 +6882,37 @@ parameters`, `body exceeds 64 tokens`, `body has a loop`, ``body has a postfix `
 bytes`, `an array of the body has static storage`, and an `async fn`'s own.
 
 A few calls of a fn it takes stay calls, with no warning: one at top level, one of a fn inside its own body, one
-written deeper than three copies inside each other, and, in a very large fn, those past 256 KB of copies. The address
+written deeper than three copies inside each other, in a very large fn those past 256 KB of copies, and, in the body of
+an `async fn` that awaits, one of a fn that returns a struct of 9 to 16 bytes or takes one from a call. The address
 of an `#inline` fn (`&hmax`) is an ordinary fn's. Small generic fns and fns with a vector parameter are copied without
-being asked, within the limits of 6.7.22 (a struct parameter keeps a small generic a call); one whose array has static
-storage is called since 6.7.23, for each copy had a buffer of its own.
+being asked, within tighter limits.
+
+### `#assert` — a check at compile time
 
 `#assert EXPR, "message";` checks a compile-time fact and stops the build
-with `#assert failed: message` when it does not hold. EXPR is any const expression
-(6.7.2 — [Constants and `const fn`](#constants-and-const-fn-672)): literals, consts, enum
-constants (`EB` / `E.EB`), `sizeof(T)`, `const fn` calls, arithmetic, one comparison,
-`&&` / `||` — `#assert sizeof(Hdr) == E.N * 8;`. (From 6.6.10 to 6.7.1 an operand was ONE
-atom and arithmetic was refused.) Only `,`, the message string, `;` or the end of the line
-may follow the expression; anything else (a stray word) is refused with ``expected `,` or
-`;` after the expression`` — before 6.6.10 it was skipped unchecked, so a false
-`#assert E.EB * 2 == 9;` compiled clean. A name that is not a constant is reported once,
-by name (`unknown name 'foo'`, `'p' is a variable`), and `sizeof` must be the whole word —
-`sizeofzz(P)` is refused (`unknown fn 'sizeofzz'`), not read as `sizeof`. So must its TYPE (since 6.6.11, in `#assert` and in
-expressions alike): `sizeof(i8zz)` is refused, not 1. Since 6.6.16 both read
-the one type-name vocabulary ([Type names](#type-names-6616)): `sizeof(u8)`,
-`sizeof(f64)`, `sizeof(bool)`, `sizeof(u128)` (in `#assert` too), an enum and a
-vector type (`sizeof(i16v8)` is 16) all size, and a miss names the type —
-`unknown type 'i8zz' in #assert sizeof` — with no second `#assert failed`. An
-`#assert` with no message and no `;` ends at the end of its line —
-before 6.6.11 it swallowed the whole NEXT line (`#assert 1 == 1` then
-`return 42;` dropped the return). A refused `#assert` ends there too: the
-statement on the next line is parsed and its own error reported (6.7.16;
-through 6.7.15, with no `;`, that statement was skipped, its error unreported).
-A `;`-less `#assert` after the first top-level statement is the same as one with
-its `;` (6.8.0, the user's D4; so is a `;`-less `#pe_import(..)`): through 6.7.24 the
-compiler's first pass ran it on into the fn below and never registered that fn, so a
-call written above the fn passed a struct over 8 bytes by value into a callee reading a
-pointer (SIGSEGV, rc 139, on Linux and macOS; an access violation, 0xC0000005, on
-Windows; sometimes with nothing on stderr), read an `: f64` result as an integer,
-missed a `_str` overload and built a call with too few arguments, and a call filling a
-parameter default or naming an explicit generic instance did not build.
-In a block, a `}` on the assert's line closes the block: `{ #assert 1 == 1, "m" }`
-is refused once, *#assert: expected `;` or a line break before `}`* (through
-6.7.15 the assert ate the `}` and the error was an invented *expected '}', got
-end of file*); write `{ #assert 1 == 1, "m"; }`. A failing `#assert` no longer stops the
-compile on the spot: every failing assert and any other error in the file is
-reported, and no binary is written.
-
-A `#deprecated` or `#assert` message prints on its diagnostic's own line, whatever it
-holds: a byte below 0x20, 0x7F and `\` print escaped — `\n`, `\r`, `\t`, `\\`, `\xNN` —
-and every other byte as it is, so UTF-8 text is unchanged. `#assert 1 == 2, "a\nb";`
-prints `#assert failed: a\nb` on one line (6.7.20; through 6.7.19 the bytes were written
-raw, so a line break in a message — `\n`, `\x0a`, `\u000a` or a raw one — began a line of
-its own that read as a `warning:` or `error:` of the compiler, and a `\r` printed the
-message over the real warning).
-
-After the message the same rule holds as after the expression: only `;` or the end of
-the line (6.7.17, the user's D28, 2026-10-22). Anything else on the line is one error at
-its first token, and the rest of the line is skipped whole (a `{` through its `}`), so the
-next line reports its own errors:
-
-```text
-error:<source>:2:30: #assert: expected `;` or the end of the line after the message
-    impl S { #assert 1 == 1, "m" fn m(self): i64 { return 5; } }
-                                 ^
-```
-
-After a `,` with no message it is *#assert: expected the message string, `;` or the end
-of the line after `,`* (`#assert 1 == 1, junk`). A message that spans lines ends on its
-last line. Through 6.7.16 the rest of the line was skipped unread up to its next `;`:
-`#assert 1 == 1, "m" junk` compiled, a `}` after the message at module scope was taken,
-and in an impl body the example above ate the method — the impl then ended at the
-method's `}`, and every statement after it was silently never compiled. What the skipped
-rest declares adds no error of its own (the refused-declaration rule): after
-`#assert 1 == 1, "m" var z = 5;` a use of `z` — or of a `fn`, `struct` or enum member
-declared there — stands down, the one error standing for it (6.7.17; it was *undefined
-variable 'z'* at each use). A name the tail declares inside a fn body stands down in that
-fn only.
+with `#assert failed: message` when it does not hold. The message is optional.
 
 ```
 enum Wire { HDR = 16; }
 struct Hdr { magic; len; }
 #assert sizeof(Hdr) == Wire.HDR, "Hdr must match the wire header";
 ```
+
+EXPR is any const expression ([Constants and `const fn`](#constants-and-const-fn-672)): literals, consts, enum
+constants (`EB` / `E.EB`), `sizeof(T)` of any [type name](#type-names-6616), `const fn` calls, arithmetic, a comparison,
+`&&` / `||`. A name that is not a constant is reported once, by name (`unknown name 'foo'`, `'p' is a variable`), and so is
+an unknown type (`unknown type 'i8zz' in #assert sizeof`).
+
+- **It ends at its `;`, or at the end of its line.** After the expression only `,` and the message, `;` or the line's end
+  may follow, and after the message only `;` or the line's end. Anything else is one error at its first token, and the
+  rest of that line is skipped, so the next line reports its own errors. In a one-line block write the `;`:
+  `{ #assert 1 == 1, "m"; }`.
+- **Every failing assert and any other error in the file is reported**, and no binary is written.
+- A top-level `#assert` is a declaration: structs, enums and fns may follow it.
+
+A `#deprecated` or `#assert` message prints on its diagnostic's own line, whatever it
+holds: a byte below 0x20, 0x7F and `\` print escaped — `\n`, `\r`, `\t`, `\\`, `\xNN` —
+and every other byte as it is, so UTF-8 text is unchanged.
 
 ## Project Structure
 
