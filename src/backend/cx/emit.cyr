@@ -211,16 +211,11 @@ fn EADDRA_IMM(S, n): i64 {
 }
 fn ESUBR(S): i64 { CX_EMIT(S, 17, 0, 0, 1); return 0; }    # sub r0, r0, r1
 fn EIMUL(S): i64 { CX_EMIT(S, 18, 0, 0, 1); return 0; }    # mul r0, r0, r1
-fn ECQO(S): i64 { return 0; }                                 # no-op (sign extend for div)
-# v6.4.58: cx has no dual-output divide (x86 IDIV yields quotient in rax AND remainder
-# in rdx from ONE instruction; the shared frontend emits `ECQO; EIDIV; EMOVDR` and
-# EMOVDR just reads rdx). cx `div` OVERWRITES the dividend (r0) with the quotient, so
-# the old EMOVDR `mod r0, r0, r1` computed (n/d) % d, not n % d — every cx `%` was
-# wrong (fmt_int printed "01234" for 12345). Fix: EIDIV stashes the dividend to r13
-# first; EMOVDR takes the remainder of that stashed dividend. EIDIV/EMOVDR are always
-# emitted adjacently (ir.cyr IR_MOD) and r13 is otherwise unused across the pair.
-fn EIDIV(S): i64 { CX_EMIT(S, 2, 13, 0, 0); CX_EMIT(S, 19, 0, 0, 1); return 0; }  # r13 = r0 (dividend); r0 = r0 / r1
-fn EMOVDR(S): i64 { CX_EMIT(S, 20, 0, 13, 1); return 0; }                          # r0 = r13 % r1 (true remainder)
+# r0 / r1 and r0 % r1 into r0, one bytecode each: cxvm reads both operands before it writes. 6.8.7: through 6.8.6 each
+# was the three steps of a machine whose division leaves two results: the dividend copied to r13, `div`, and for `%` a
+# `mod` of the copy. By zero both stop the program, as x86_64's do. CHANGELOG [6.4.58], [6.8.7]
+fn EDIVR(S): i64 { CX_EMIT(S, 19, 0, 0, 1); return 0; }    # div r0, r0, r1
+fn EMODR(S): i64 { CX_EMIT(S, 20, 0, 0, 1); return 0; }    # mod r0, r0, r1
 
 # Bitwise
 fn EANDR(S): i64 { CX_EMIT(S, 32, 0, 0, 1); return 0; }
@@ -1359,10 +1354,13 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     var off_lo = off & 0xFF;
     var off_hi = (off >> 8) & 0xFF;
     CX_EMIT(S, 82, 11, off_lo, off_hi);
-    # Reload retptr to r0 (loop incremented r10 past dest):
-    #   r14 = fp - |stash_disp|; r0 = load64 [r14]
+    return ERETPTR(S, stash_disp);        # the loop took r10 past the destination
+}
+# r0 = the caller's result pointer, kept at `stash_disp`: r14 = fp - |stash_disp|; r0 = load64 [r14]. 6.8.7: for a fn
+# that runs off its end too (`_fo_zero`, parse/fn/ret.cyr).
+fn ERETPTR(S, stash_disp): i64 {
     CX_EMIT(S, 2, 14, 253, 0);            # mov r14, fp
-    CX_MOVI(S, 15, stash_abs);            # r15 = |stash_disp|
+    CX_MOVI(S, 15, 0 - stash_disp);       # r15 = |stash_disp|
     CX_EMIT(S, 17, 14, 14, 15);           # sub r14, r14, r15
     CX_EMIT(S, 65, 0, 14, 0);             # load64 r0, [r14]
     return 0;

@@ -80,12 +80,14 @@ timestamp,commit,branch,benchmark,estimate_ns
 2026-01-01T00:00:00Z,aaaa1111,main,size/cycc_text_bytes,1840016
 2026-01-01T00:00:00Z,aaaa1111,main,size/tiny_bytes,999
 2026-01-01T00:00:00Z,aaaa1111,main,vec/push_100,3566
+2026-01-01T00:00:00Z,aaaa1111,main,instructions/sieve_x86_64,284025
 2026-01-02T00:00:00Z,bbbb2222,main,alloc/8B,43
 2026-01-02T00:00:00Z,bbbb2222,main,compiler/self_compile,1504000000
 2026-01-02T00:00:00Z,bbbb2222,main,size/cycc_bytes,2057736
 2026-01-02T00:00:00Z,bbbb2222,main,size/cycc_text_bytes,1845440
 2026-01-02T00:00:00Z,bbbb2222,main,size/tiny_bytes,1000
 2026-01-02T00:00:00Z,bbbb2222,main,vec/push_100,3600
+2026-01-02T00:00:00Z,bbbb2222,main,instructions/sieve_x86_64,1000000
 2026-01-03T00:00:00Z,cccc3333,main,alloc/8B,41
 2026-01-03T00:00:00Z,cccc3333,main,compiler/self_compile,1529000000
 2026-01-03T00:00:00Z,cccc3333,main,compiler/trivial,999
@@ -93,6 +95,7 @@ timestamp,commit,branch,benchmark,estimate_ns
 2026-01-03T00:00:00Z,cccc3333,main,size/cycc_text_bytes,1900296
 2026-01-03T00:00:00Z,cccc3333,main,size/tiny_bytes,1000000
 2026-01-03T00:00:00Z,cccc3333,main,vec/push_100,2146
+2026-01-03T00:00:00Z,cccc3333,main,instructions/sieve_x86_64,142013
 EOF
 
 echo "== R: --report on a fixture CSV =="
@@ -107,6 +110,7 @@ M="$R/BENCHMARKS.md"
 check "R1 a size row is bytes" "| cycc_bytes | 2,053,536 B | 2,057,736 B | 2,114,376 B | +3.0% |" "$(md_row "$M" cycc_bytes)"
 check "R1 the .text size row is bytes" "| cycc_text_bytes | 1,840,016 B | 1,845,440 B | 1,900,296 B | +3.3% |" "$(md_row "$M" cycc_text_bytes)"
 check "R1 grouping at 999 / 1,000 / 1,000,000" "| tiny_bytes | 999 B | 1,000 B | 1,000,000 B | +100000.1% |" "$(md_row "$M" tiny_bytes)"
+check "R1 an instructions row is a count (6.8.7)" "| sieve_x86_64 | 284,025 | 1,000,000 | 142,013 | -50.0% |" "$(md_row "$M" sieve_x86_64)"
 check "R2 a timed row is ms" "| self_compile | 1499ms | 1504ms | 1529ms | +2.0% |" "$(md_row "$M" self_compile)"
 check "R2 a timed row is us" "| push_100 | 3us | 3us | 2us | -39.8% |" "$(md_row "$M" push_100)"
 check "R2 a timed row is ns" "| 8B | 42ns | 43ns | 41ns | -2.4% |" "$(md_row "$M" 8B)"
@@ -153,6 +157,8 @@ EB=$(grep -oE '^run_bench "\$REPO_ROOT/benches/[a-z_0-9]+\.bcyr"' "$ROOT/scripts
     | sed 's|.*benches/||; s|\.bcyr"$||')
 for b in $EB; do echo "stub" > "$E/benches/$b.bcyr"; done
 neb=$(printf '%s\n' "$EB" | grep -c . || :)
+# 6.8.7: and the counter of the loops' instructions, which answers for one target and cannot run another.
+printf 'echo "x86_64 sieve 1234"\necho "x86_64 fib 5678"\necho "loop_instructions: cx not counted: a stub" >&2\nexit 77\n' > "$E/benches/loop_instructions.sh"
 {
     printf '#!/bin/sh\ncat > /dev/null\necho "#!/bin/sh"\n'
     printf 'echo "echo \\"  stub/row: 1ns avg (min=1ns max=1ns) [1 iters]\\""\nexit 0\n#'
@@ -165,6 +171,8 @@ rc=0
 (cd "$T" && GIT_DIR="$T/no-git" timeout 120 sh "$E/scripts/bench-history.sh") > "$E.out" 2> "$E.err" || rc=$?
 check "E1 the full run exits 0" 0 "$rc"
 check "E1 every bench's row recorded (the script names $neb)" "$neb" "$(awk -F, '$4 == "stub/row"' "$E/bench-history.csv" | wc -l | tr -d ' ')"
+check "E1 an instructions row for each line of the counter (6.8.7)" "sieve_x86_64,1234 fib_x86_64,5678" "$(awk -F, '$1 !~ /^2026-01-0/ && $4 ~ /^instructions\// { print substr($4, 14) "," $5 }' "$E/bench-history.csv" | paste -sd' ' -)"
+check "E1 the target it could not count is named" 1 "$(grep -c 'cx not counted: a stub' "$E.out" || :)"
 check "E2 the console line release-gate step 5 greps" 1 "$(grep -cE '^  size/cycc +4096 bytes$' "$E.out" || :)"
 check "E3 one size/cycc_bytes row of 4096 appended" 1 "$(awk -F, 'NR > 1 && $1 !~ /^2026-01-0/ && $4 == "size/cycc_bytes" && $5 == 4096' "$E/bench-history.csv" | wc -l | tr -d ' ')"
 check "E3 no size/cc5_bytes row" 0 "$(awk -F, '$4 == "size/cc5_bytes"' "$E/bench-history.csv" | wc -l | tr -d ' ')"

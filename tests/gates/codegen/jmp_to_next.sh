@@ -14,7 +14,8 @@
 #       in a `return`: exit 0 and no `jmp +0`.
 #   (2) returns: fns ending in a `return` — after an `if`, nested, after a loop, a guard then the last, two in a row,
 #       in a block closure and a generic instance: exit 0 and no `jmp +0`. Then the kept shape: a branch already
-#       landing past the final return keeps its jmp — exactly one `jmp +0`, and the program exits 15.
+#       landing past the final return keeps its jmp — exactly one `jmp +0`, and the program exits 15. (6.8.7: in a fn that
+#       holds `asm`. Off its end any other hands back 0, so code stands between the final return and the landing.)
 #   (3) the crossos rows (defer_init_jmp_shapes, return_jmp_to_next_shapes), default, CYRIUS_DCE=1 and CYRIUS_IR=3:
 #       every assertion passes. An f64 row there dies if a retracted jmp's jump-source entry is left for the
 #       frame-trim's compactor; CYRIUS_DCE=1 compacts with the whole-program registry; under CYRIUS_IR=3 the jmp's
@@ -118,7 +119,7 @@ if build ret "$T/ret.cyr"; then
     else bad "(2) fns ending in a return: exit $rc (want 0), $n jmp +0 (want 0)"; fi
 fi
 cat > "$T/kept.cyr" <<'EOF'
-fn f(c): i64 { var r = c * 0; if (c == 1) { return 7; } if (c == 2) { return 8; } }
+fn f(c): i64 { asm { 0x90; } if (c == 1) { return 7; } if (c == 2) { return 8; } }
 fn main(): i64 { var a = f(1); var b = f(2); f(0); return a + b; }
 var x = main();
 syscall(60, x);

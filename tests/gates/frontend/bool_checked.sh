@@ -19,7 +19,7 @@
 # BUILD; the comparison's mark (_PLOGIC_ATOM) dropped -> A1 A4-A8 A10 A11 A15 refused (and W52's
 # message changes); `_bx_asg` a no-op -> W15 W16 W17 W27 BUILD; `_bx_pcmpe_arg`'s check removed ->
 # W37-W43 W52 BUILD; `_bx_live` ignoring --syntax-only -> X1; the lexer dropping `!` again -> A1 A4
-# A6 A7 A10; `_bx_falloff_fi` a no-op -> A13 A14 (exit 77 / 66); the undefined-name guard in
+# A6 A7 A10; `_fo_inl` a no-op -> A13 A14 (exit 77 / 66); the undefined-name guard in
 # `_bx_refuse` removed -> W58 two errors. 6.7.13 (D13): the tree before `_scv_rec_ann` (7c29f2e1) -> W13m W13o refused
 # as "not a bool".
 # W60-W65, 6.8.1: a refused `return` names its fn as the source spells it (`P.g`, `g<P>`); it printed the table's names

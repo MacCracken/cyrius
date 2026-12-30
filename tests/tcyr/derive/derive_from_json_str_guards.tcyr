@@ -80,5 +80,5 @@ fn main() {
     assert_eq(load64(wrongkeys), 0, "unmatched fields stay zero");
 
     var r = assert_summary();
-    return 0;
+    return r;
 }

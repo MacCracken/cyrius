@@ -216,12 +216,12 @@ fn _PARSE_TERM_IMPL(S): i64 {
                                     var cfr = _cfv / crv;
                                     if (cfr > 0) { if (cfr < 0x10000) {
                                             STI(S, _cf_e); SCP(S, _cfp); EMOVI(S, cfr); _cfv = cfr;
-                                        } else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; } }
-                                    else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; }
-                                } else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; } }
-                            else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; }
-                        } else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; } }
-                    else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; }
+                                        } else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); EDIVR(S); _cfo = 0; } }
+                                    else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); EDIVR(S); _cfo = 0; }
+                                } else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); EDIVR(S); _cfo = 0; } }
+                            else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); EDIVR(S); _cfo = 0; }
+                        } else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); EDIVR(S); _cfo = 0; } }
+                    else { ESPILL(S); _RHS_F(S); EMOVCA(S); EUNSPILL(S); EDIVR(S); _cfo = 0; }
                 }
                 if (divst <= 0) { _INT_F64_MIX(S, _tbeg, _rhf_b - 1); }
             }
@@ -229,7 +229,7 @@ fn _PARSE_TERM_IMPL(S): i64 {
                     var mlt = _FBR_ST(S);
                     STI(S, GTI(S) + 1); ESPILL(S); _fac_q(S);
                     _flt_mod_warn(S, mlt, _FBR_ST(S));
-                    EMOVCA(S); EUNSPILL(S); ECQO(S); EIDIV(S); _cfo = 0; EMOVDR(S); _cfo = 0;
+                    EMOVCA(S); EUNSPILL(S); EMODR(S); _cfo = 0;
                 }
                 else { if (typ == 38) {
                         STI(S, GTI(S) + 1);
@@ -401,18 +401,27 @@ fn _ptr_diff(S, ps, rs): i64 {
         EMOVI(S, st);
         EMOVCA(S);
         EPOPR(S);
-        ECQO(S);
-        EIDIV(S);        # / sizeof(T)
+        EDIVR(S);        # / sizeof(T)
     }
     SPSC(S, 0);
     return 0;
 }
 
+# The offset in the accumulator times the pointer's step. 6.8.7: a step that is a power of two, every scalar's, is one
+# shift, in every backend; through 6.8.6 `p[i]` copied i away, loaded the step and multiplied. The other steps multiply.
+# CHANGELOG [6.8.7]
 fn EPTR_SCALE(S, ps): i64 {
-    # rax has the offset value; multiply by pointer scale
-    # mov rcx, rax; mov rax, ps; imul rcx → rax = offset * scale
     var st = _ps_step(ps);   # 6.7.8 (C2-3a): `ps` may be a step word (`_ps_word`, parse/types/ptr.cyr)
-    if (st > 1) { EMOVCA(S); EMOVI(S, st); EIMUL(S); }
+    if (st < 2) { return 0; }
+    if ((st & (st - 1)) == 0) {
+        var n = 0;
+        while (st > 1) { st = st >> 1; n = n + 1; }
+        ESHLIMM(S, n);
+        return 0;
+    }
+    EMOVCA(S);
+    EMOVI(S, st);
+    EIMUL(S);
     return 0;
 }
 

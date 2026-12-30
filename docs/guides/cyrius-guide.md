@@ -833,9 +833,27 @@ var r = add(20, 22);   # r = 42
   over. Before 6.7.9 the brace silently ended the unit: everything after it was dropped, the build
   said OK, and in a multi-file build the lost definitions surfaced as "undefined" errors in other
   files.
-- All functions return a value (`return 0;` if nothing to return) — one value, or two or three
-  from a fn declared `: (T1, T2)` / `: (T1, T2, T3)` (see [Multi-Return](#multi-return) and
-  [Tuples](#tuples))
+- All functions return a value — one value, or two or three from a fn declared `: (T1, T2)` / `: (T1, T2, T3)`
+  (see [Multi-Return](#multi-return) and [Tuples](#tuples)).
+- **A fn that reaches its closing `}` without a `return` hands back 0** (6.8.7, the user's decision of 2026-12-29),
+  on every target and in the form its result has: 0 or 0.0, `false`, a struct or a vector with every byte 0, every
+  value of a multi-value return, both words of a `Result` / `Option` or a `dyn`. It holds for a method, a closure with
+  a `{ .. }` body, a generic's instances and an `#inline` copy, and at compile time for a `const fn`. The value of the
+  last statement is not the result:
+
+  ```cyrius
+  fn wrap(x) { inner(x); }                     # 0, whatever inner returns: write `return inner(x);`
+  fn f(a): i64 { if (a > 2) { return 7; } }    # f(5) is 7, f(1) is 0
+  ```
+
+  Through 6.8.6 it handed back whatever the result register held, so `f(1)` was 1 on x86_64 and riscv64 and 0 on
+  aarch64. ⚠ A test's `main` that ends in `var r = assert_summary(); }` therefore exits 0 whatever fails (`cyrius test`
+  still fails it, by the summary it prints): end it in `return r;`. `cyrlint` names one that does not
+  ([Linter](#linter)).
+  **The exception is `asm`:** a fn that holds an `asm` block and reaches its `}` keeps what the block leaves in the
+  result register, which is how such a fn returns its value (`fn rd(): i64 { asm { .. } }`). A `bool` fn and one
+  declared `: (T1, T2)` hand back `false` and zeroes all the same. A `#naked` fn has no end of its own: its `asm`
+  returns.
 - **`return` belongs to a fn body** (6.7.11). A `return` at top level, or in a top-level block (an
   `if`, a loop, a `switch` case), is refused: `return outside a fn body`, reported once, and the
   compile goes on to the next statement. A top-level `break`, `continue`, `defer` and `?` are
@@ -9112,6 +9130,13 @@ var R = g();
 "Emitted as data" is the compiler's own judgement: cyrlint is built from the files the compiler folds a global's
 initializer with. It reads the constants, enums and structs of the files the linted one includes, found from the current
 directory and then beside the file; an initializer that names something it finds in neither is taken to run at startup.
+
+**A test's lost summary (6.8.7).** `assert_summary()` returns the number of failures. `cyrlint` names a call of it in a
+fn whose result reaches no `return`, no exit (`syscall(60, ..)`, `sys_exit(..)`, any name with `exit` in it), no
+condition, no other call and no place that outlives the fn (a global, a field, an element), there or through the name
+it is bound to: that test exits 0 whatever fails. `cyrius test` reads the summary's line as well and fails it; `cyrius
+fuzz`, a script or a CI step that reads the exit code takes it for green. A print of the result does not count;
+`assert_summary();` followed by an exit that is not given 0 does.
 
 **Bare-array overruns and write lengths (6.7.11).** A bare `var a[N]` in a function is N
 **bytes**, rounded up to 8 ([Arrays: byte vs slot sizing](#arrays-byte-vs-slot-sizing-v621)),

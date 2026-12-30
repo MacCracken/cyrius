@@ -1302,8 +1302,8 @@ fn _tok_brace_back(S, c): i64 {
 }
 # 1 = the body `{` at `o` .. `}` at `e` can be left only through a `return`: its LAST statement is a
 # `return`, or (6.7.11) an infinite loop no `break` leaves (`_body_ends_in_loop`). A body that can
-# fall off its end returns whatever rax:rdx its last statement left (a call's pair, say), so it is
-# not provably one value.
+# fall off its end hands back two or three zeroes there (`_fo_zero`, 6.8.7; its `asm` block's registers when it holds
+# one), so it is not provably one value.
 fn _body_ends_in_return(S, o, e): i64 {
     var bd = 0;
     var pd = 0;

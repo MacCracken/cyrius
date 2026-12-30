@@ -815,8 +815,8 @@ fn _asg_compound_op(S, cop, lt): i64 {
     if (cop == 6) { EADDR(S); }
     elif (cop == 7) { ESUBR(S); }
     elif (cop == 8) { EIMUL(S); }
-    elif (cop == 9) { ECQO(S); EIDIV(S); }
-    elif (cop == 34) { ECQO(S); EIDIV(S); EMOVDR(S); }
+    elif (cop == 9) { EDIVR(S); }
+    elif (cop == 34) { EMODR(S); }
     elif (cop == 27) { EANDR(S); }
     elif (cop == 35) { EORR(S); }
     elif (cop == 36) { EXORR(S); }

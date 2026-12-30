@@ -728,10 +728,13 @@ fn _pf_closure(S, typ): i64 {
     var cl_bcp = GCP(S);
     # Parse body: { stmts } or single expression
     if (PEEKT(S) == 13) {
+        var cl_bo = GTI(S);
         STI(S, GTI(S) + 1);
         PARSE_PROG(S);
         if (PEEKT(S) != 14) { ERR_EXPECT(S, 14); }
+        _fo_end(S, cl_bo);   # 6.8.7: off its end it hands back 0, as a fn does; an expression body is its value
         STI(S, GTI(S) + 1);
+        _fo_def(S);
     } else {
         var cl_vb = _vop_clb;
         _vop_clb = GTI(S);   # 6.7.16 (D101): the expression body is the closure's return value

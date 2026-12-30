@@ -32,6 +32,8 @@
 #       failing self-compiles
 #   C7  (the whole-script run) each phase of the stub's CYRIUS_PROF line is a compiler/phase_<name> row
 #       in ns with its decimals kept, whole numbers too: `emit=0.377` is 377000, not 0
+#   C8  (the whole script) benches/loop_instructions.sh ends with 1 -> exit 1, `FAIL: loop_instructions exited 1` and its
+#       reason; with 77 (a target this box cannot run) the reason and no FAIL. CHANGELOG [6.8.7]
 # C0 - C6 (but the whole-script run) under sh, and again under `bash -eo pipefail` when bash is
 # installed: the script runs under sh, but a `var=$(failing_cmd)` that trips set -e must not hide here.
 #
@@ -42,6 +44,7 @@
 #   m3  6.7.20's script (dfa5614ea: no bench's status read at all)                       29 (C1-C5)
 #   m4  the missing-file test dropped (the redirect fails: "does not compile", not named) 2 (C3)
 #   m5  the script's `cd "$REPO_ROOT"` dropped                                            4 (C6)
+# mutant: counter_unjudged scripts/bench-history.sh - "        echo \"  FAIL: loop_instructions exited $li_rc\"\n" => "" -> "C8 sh: a loop that is wrong is named"
 # mutant: phase_decimals_cut scripts/bench-history.sh - "'[a-z]+=[0-9.]+'" => "'[a-z]+=[0-9]+'" -> "C7 sh: every phase"
 set -u
 G=bench_history_fails_named
@@ -101,6 +104,8 @@ exit 0
 STUB
     chmod +x "$1/build/cycc" || return 1
     for b in $ALL; do echo "ROW $b" > "$1/benches/$b.bcyr" || return 1; done
+    # The counter of the loops' instructions (6.8.7): one line, then what STUB_COUNT says it ends with.
+    printf 'echo "x86_64 sieve 5"\necho "stub: why" >&2\nexit "${STUB_COUNT:-0}"\n' > "$1/benches/loop_instructions.sh"
 }
 
 # run TAG ROOT SHELL [ARGS] — the copy run from its own root; TAG.out / TAG.err / rc in $rc.
@@ -151,6 +156,15 @@ for s in $SHELLS; do
         check "C7 $s: every phase of the CYRIUS_PROF line is a row, in ns" \
             "pp=41448000 lex=33000000 scan=25912000 parse=200050000 gvar=8598000 fixup=70000 emit=377000 write=129000" \
             "$(awk -F, '$4 ~ /^compiler\/phase_/ {sub(/^compiler\/phase_/, "", $4); printf "%s%s=%s", s, $4, $5; s = " "}' "$R/bench-history.csv")"
+        R="$T/$s-c8"; mkroot "$R" || { echo "FAIL: $G — could not stage $R"; exit 1; }
+        STUB_COUNT=1 run "$s-c8" "$R" "$shl"
+        check "C8 $s: a loop whose count failed ends the run 1" 1 "$rc"
+        check "C8 $s: a loop that is wrong is named" 1 "$(fl "$s-c8" '^  FAIL: loop_instructions exited 1')"
+        check "C8 $s: ... with its reason" 1 "$(fl "$s-c8" '^      stub: why')"
+        R="$T/$s-c8b"; mkroot "$R" || { echo "FAIL: $G — could not stage $R"; exit 1; }
+        STUB_COUNT=77 run "$s-c8b" "$R" "$shl"
+        check "C8 $s: a target that cannot run here is no failure" 0 "$rc"
+        check "C8 $s: ... and is named" 1 "$(fl "$s-c8b" '^  stub: why')"
     fi
 
     R="$T/$s-c3"; mkroot "$R" || { echo "FAIL: $G — could not stage $R"; exit 1; }

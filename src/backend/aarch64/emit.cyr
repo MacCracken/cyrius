@@ -283,6 +283,8 @@ fn EIDIV(S): i64 { EW(S, 0x9AC10C40); return 0; }     # sdiv x0, x2, x1
 fn ECQO(S): i64 { EW(S, 0xAA0003E2); return 0; }      # mov x2, x0
 # Modulo: msub x0, x0, x1, x2 (x0 = x2 - x0*x1 = remainder)
 fn EMOVDR(S): i64 { EW(S, 0x9B018800); return 0; }    # msub x0, x0, x1, x2
+fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # x0 / x1 into x0
+fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # x0 % x1 into x0
 
 # === Compare ===
 # cmp x0, x1 (subs xzr, x0, x1)
@@ -3513,7 +3515,12 @@ fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
     EW(S, 0x3800154C);                              # strb w12, [x10], #1
     EW(S, 0xF100056B);                              # subs x11, x11, #1
     EW(S, 0x54FFFFA1);                              # b.ne -3
-    EW(S, 0xF84003A0 | (off9 << 12));               # ldur x0,  [x29, #stash_disp]
+    return ERETPTR(S, stash_disp);
+}
+# x0 = the caller's result pointer, kept at `stash_disp` (the fn's first slot, so LDUR reaches it: checked above).
+# 6.8.7: for a fn that runs off its end too (`_fo_zero`, parse/fn/ret.cyr).
+fn ERETPTR(S, stash_disp): i64 {
+    EW(S, 0xF84003A0 | ((stash_disp & 0x1FF) << 12));   # ldur x0, [x29, #stash_disp]
     return 0;
 }
 

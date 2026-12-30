@@ -1,0 +1,195 @@
+# pointer_step_scaled.tcyr — cross-host: `p + i`, `i + p`, `p - i`, `p += i`, `p -= i` and a subscript step by the size
+# of what p points at, for every size a type has. 6.8.7: a size that is a power of two is one shift, in every backend,
+# where it was a multiply (`EPTR_SCALE`, src/frontend/parse/expr/term.cyr); the other sizes still multiply.
+#
+# How: each pointer is asked for the address it gives, as a plain word, and that is compared with the byte count worked
+# out by `* size`, which goes another way. The index is a variable, a negative one, a constant and a constant
+# expression. The last group writes and reads through the subscript, so a wrong address is a wrong value too.
+#
+# ⚠ The rows with a constant index hold the shift's IR node on x86_64: without it the default build is right and
+# CYRIUS_IR=3 is not, for the fold of `2147483647 & 1` takes the shift's bytes and the index steps 1 byte. The corpus
+# runs so in tests/gates/ir-opt/ir3_dce_corpus.sh, this file in tests/gates/codegen/pointer_step_is_a_shift.sh too.
+include "lib/string.cyr"
+include "lib/assert.cyr"
+
+struct S2 { a: i16; }
+struct S8 { a: i64; }
+struct S16 { a: i64; b: i64; }
+struct S24 { a: i64; b: i64; c: i64; }
+struct S32 { a: i64; b: i64; c: i64; d: i64; }
+struct S40 { a: i64[5]; }
+struct S64 { a: i64[8]; }
+struct S12 { a: i32; b: i32; c: i32; }
+
+var BASE = 0x100000;
+# One pointer type's addresses, `n` its size: p + i, i + p, p - i, p += i, p -= i, two steps in one.
+fn eq5(a, b, c, d, e, i, n, what: cstring): i64 {
+    var w = BASE + i * n;
+    var ok = 0;
+    if (a == w && b == w && d == w) { ok = 1; }
+    if (c != BASE - i * n || e != BASE - i * n) { ok = 0; }
+    return assert_eq(ok, 1, what);
+}
+fn at_i8(p: *i8, i, what: cstring): i64 {
+    var q: *i8 = p;
+    q += i;
+    var r: *i8 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 1, what);
+}
+fn at_u16(p: *u16, i, what: cstring): i64 {
+    var q: *u16 = p;
+    q += i;
+    var r: *u16 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 2, what);
+}
+fn at_i32(p: *i32, i, what: cstring): i64 {
+    var q: *i32 = p;
+    q += i;
+    var r: *i32 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 4, what);
+}
+fn at_f32(p: *f32, i, what: cstring): i64 {
+    var q: *f32 = p;
+    q += i;
+    var r: *f32 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 4, what);
+}
+fn at_i64(p: *i64, i, what: cstring): i64 {
+    var q: *i64 = p;
+    q += i;
+    var r: *i64 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 8, what);
+}
+fn at_f64(p: *f64, i, what: cstring): i64 {
+    var q: *f64 = p;
+    q += i;
+    var r: *f64 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 8, what);
+}
+fn at_s2(p: *S2, i, what: cstring): i64 {
+    var q: *S2 = p;
+    q += i;
+    var r: *S2 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, sizeof(S2), what);
+}
+fn at_s8(p: *S8, i, what: cstring): i64 {
+    var q: *S8 = p;
+    q += i;
+    var r: *S8 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 8, what);
+}
+fn at_s12(p: *S12, i, what: cstring): i64 {
+    var q: *S12 = p;
+    q += i;
+    var r: *S12 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, sizeof(S12), what);
+}
+fn at_s16(p: *S16, i, what: cstring): i64 {
+    var q: *S16 = p;
+    q += i;
+    var r: *S16 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 16, what);
+}
+fn at_s24(p: *S24, i, what: cstring): i64 {
+    var q: *S24 = p;
+    q += i;
+    var r: *S24 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 24, what);
+}
+fn at_s32(p: *S32, i, what: cstring): i64 {
+    var q: *S32 = p;
+    q += i;
+    var r: *S32 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 32, what);
+}
+fn at_s40(p: *S40, i, what: cstring): i64 {
+    var q: *S40 = p;
+    q += i;
+    var r: *S40 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 40, what);
+}
+fn at_s64(p: *S64, i, what: cstring): i64 {
+    var q: *S64 = p;
+    q += i;
+    var r: *S64 = p;
+    r -= i;
+    return eq5(p + i, i + p, p - i, q, r, i, 64, what);
+}
+fn addresses(i, a: cstring): i64 {
+    test_group(a);
+    at_i8(BASE, i, "*i8");
+    at_u16(BASE, i, "*u16");
+    at_i32(BASE, i, "*i32");
+    at_f32(BASE, i, "*f32");
+    at_i64(BASE, i, "*i64");
+    at_f64(BASE, i, "*f64");
+    at_s2(BASE, i, "a struct of one i16");
+    at_s8(BASE, i, "a struct of 8 bytes");
+    at_s12(BASE, i, "a struct of three i32");
+    at_s16(BASE, i, "a struct of 16 bytes");
+    at_s24(BASE, i, "a struct of 24 bytes");
+    at_s32(BASE, i, "a struct of 32 bytes");
+    at_s40(BASE, i, "a struct of 40 bytes");
+    at_s64(BASE, i, "a struct of 64 bytes");
+    return 0;
+}
+
+var gi: i64[8] = { 10, 11, 12, 13, 14, 15, 16, 17 };
+var gh: i16[8] = { 20, 21, 22, 23, 24, 25, 26, 27 };
+var gf: f64[8] = { 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5 };
+fn first(p: *i64, i): i64 { return *(p + i); }
+fn const_i64(): i64 { return gi[(2147483647 & 1)]; }
+fn const_f64(): f64 { return gf[(2147483647 & 1)]; }
+fn const_ptr(p: *i64): i64 { return *(p + (2147483647 & 3)); }
+fn const_sum(p: *i64): i64 { return *(p + (2 + 3)); }
+fn const_i16(): i64 { return gh[(12 >> 1)]; }
+fn write_read(i): i64 {
+    var a: i32[8];
+    var b: S16[8];
+    var p: *S16 = &b;
+    var k = 0;
+    while (k < 8) {
+        a[k] = 100 + k;
+        var e: *S16 = p + k;
+        e.a = 200 + k;
+        e.b = 300 + k;
+        k = k + 1;
+    }
+    var q: *S16 = p + i;
+    q.b = 7;
+    var w: *i64 = &b;
+    return a[i] * 1000000 + w[2 * i] * 1000 + w[2 * i + 1];
+}
+
+fn main(): i64 {
+    addresses(0, "index 0");
+    addresses(1, "index 1");
+    addresses(5, "index 5");
+    addresses(0 - 3, "index -3");
+    addresses(1000003, "a large index");
+    test_group("through the subscript");
+    assert_eq(first(&gi, 6), 16, "*(p + i)");
+    assert_eq(const_i64(), 11, "a constant index into i64");
+    assert_eq(const_f64(), 1.5, "a constant index into f64");
+    assert_eq(const_ptr(&gi), 13, "a constant step of a pointer");
+    assert_eq(const_sum(&gi), 15, "a constant sum as the step");
+    assert_eq(const_i16(), 26, "a constant index into i16");
+    assert_eq(write_read(5), 105205007, "written and read at one index");
+    var r = assert_summary();
+    return r;
+}
+var r = main();
+syscall(60, r);

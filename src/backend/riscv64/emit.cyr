@@ -252,7 +252,7 @@ fn EMULH(S): i64 {
     EW(S, 0x02A5B533);   # mulhu a0, a1, a0
     return 0;
 }
-# A division is ECQO, EIDIV and, for `%`, EMOVDR: the dividend is kept in a2, and the remainder is what the quotient
+# A division (EDIVR, EMODR) is ECQO, EIDIV and, for `%`, EMOVDR: the dividend is kept in a2, and the remainder is what the quotient
 # leaves of it. RISC-V's `div` never traps. By zero it answers -1, which no other target does: the quotient is made
 # aarch64's 0 here, so the remainder is the dividend on both. (x86_64 and cx trap.) The least i64 by -1 is itself, with
 # remainder 0, as on aarch64. CHANGELOG [6.8.1]
@@ -271,6 +271,8 @@ fn EMOVDR(S): i64 {
     EW(S, 0x40A60533);   # sub a0, a2, a0
     return 0;
 }
+fn EDIVR(S): i64 { ECQO(S); EIDIV(S); return 0; }                # a0 / a1 into a0
+fn EMODR(S): i64 { ECQO(S); EIDIV(S); EMOVDR(S); return 0; }     # a0 % a1 into a0
 fn EANDR(S): i64 {
     EW(S, 0x00B57533);   # and a0, a0, a1
     return 0;
@@ -583,8 +585,9 @@ fn ETLFRAME_CLOSE(S, patch, nslots): i64 {
 # A larger struct is returned through the caller's pointer, kept at `stash_disp` from s0: `aligned` bytes, a multiple of
 # 8, copied from `src_disp` to where it points. The pointer is the call's value, so it stays in a0. Up to eight words go
 # one after the other, more in a loop: a1 and a2 the two places, a3 the source's end. CHANGELOG [6.8.2]
+fn ERETPTR(S, stash_disp): i64 { return _rv_ld(S, 10, 8, stash_disp); }
 fn ESTRUCT_BYVAL_COPY(S, src_disp, stash_disp, aligned): i64 {
-    _rv_ld(S, 10, 8, stash_disp);
+    ERETPTR(S, stash_disp);
     if (aligned <= 64) {
         var i = 0;
         while (i < aligned) {

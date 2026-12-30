@@ -1,0 +1,15 @@
+# fn_end.txt - 6.8.7: a fn that reaches its closing `}` hands back 0 in every form a result has (`_fo_def`, `_fo_inl`,
+# src/frontend/parse/fn/ret.cyr). Where it is written at all is the gate's: tests/gates/codegen/fn_end_hands_back_zero.sh.
+# Format and runner: lib_sample.txt, programs/dev/mutate.cyr.
+second_register src/frontend/parse/fn/ret.cyr _fo_zero "{ EMOVCA(S); }\n        EMOVRDXRAX(S);" => "{ EMOVCA(S); }" -> crossos/fn_end_hands_back_zero.tcyr "a struct in two registers"
+behind_the_pointer src/frontend/parse/fn/ret.cyr _fo_zero "        _sl_zero_words(S, vn);\n" => "" -> crossos/fn_end_hands_back_zero.tcyr "a struct through the hidden pointer"
+the_pointer_itself src/frontend/parse/fn/ret.cyr _fo_zero "        ERETPTR(S, p);\n        return 0;" => "        return 0;" -> crossos/fn_end_hands_back_zero.tcyr "the hidden pointer comes back"
+vector_registers src/frontend/parse/fn/ret.cyr _fo_zero "        _sl_zero_slots(S, t, vn);\n" => "" -> crossos/fn_end_hands_back_zero.tcyr "f64v2"
+third_value src/frontend/parse/fn/ret.cyr _fo_zero "        EMOVR3RAX(S);\n" => "" -> crossos/fn_end_hands_back_zero.tcyr "three values, the others"
+second_value src/frontend/parse/fn/ret.cyr _fo_zero "        EMOVR3RAX(S);\n        EMOVRDXRAX(S);" => "        EMOVR3RAX(S);" -> crossos/fn_end_hands_back_zero.tcyr "a call as the last statement, the second"
+pair_as_a_word src/frontend/parse/fn/ret.cyr _fo_zero "if (_cur_fn_ret_pair == 1) {" => "if (0 == 1) {" -> crossos/fn_end_hands_back_zero.tcyr "a struct in two registers"
+asm_cleared src/frontend/parse/fn/ret.cyr _fo_def "    if (_fo_asm == 1) { if (_cur_fn_ret_scalar != MULTIRET_SID) { if (_bx_cur_is_bool(S) == 0) { return 0; } } }\n" => "" -> crossos/fn_end_hands_back_zero.tcyr "an asm block leaves the result"
+closure_asm_is_the_fns src/frontend/parse/state.cyr _fnst_restore "    _fo_asm = load64(b + 440);\n" => "" -> crossos/fn_end_hands_back_zero.tcyr "an asm block in a closure is not the fn's"
+closure_not_written src/frontend/parse/expr/factor.cyr _pf_closure "        _fo_def(S);\n" => "" -> crossos/fn_end_hands_back_zero.tcyr "a closure"
+copy_not_written src/frontend/parse/fn/inline.cyr _inl_replay_body "    if (_inl_tail == 0) { _fo_inl(S, fi); }" => "" -> crossos/fn_end_hands_back_zero.tcyr "#inline"
+copy_into_its_receive src/frontend/parse/fn/ret.cyr _fo_zero "    if (d >= 0) { return _sl_zero_slots(S, d, _fo_words(S)); }\n" => "" -> crossos/fn_end_hands_back_zero.tcyr "#inline, a larger struct"
