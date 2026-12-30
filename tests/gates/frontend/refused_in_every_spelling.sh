@@ -11,7 +11,8 @@
 #   A1 A2 A3  a branch `fncallN(&f, ..)` is what f returns: over 8 bytes (SIGSEGV), a vector, beside another kind (SIGSEGV), beside
 #             an integer (the struct's word, 6)
 #   B         a captured vector as such a branch: x was the address of the closure's copy
-#   C4        a method's vector on a receiver in parentheses, where a number is wanted: a lane, 9 for the filed program
+#   C4        a method's vector on a receiver in parentheses, where a number is wanted: a lane, 9 for the filed program. And a vector
+#             in parentheses stored where a struct or a pointer is, `h.s = (g.vv(5));`: a lane
 #   D2        a vector stored through a destination that is a call with two type arguments: a lane, 9 for the filed program
 #   E2        a struct as an operand in the body of an expression closure: its first word, 5 for the filed program
 #   ID        a struct over 8 bytes for a parameter `: U` where the call makes U an integer: its first word, 7 for the filed program
@@ -24,6 +25,7 @@
 #
 # mutant: captured_vector_is_a_word src/frontend/parse/ctrl.cyr _ie_wide_name "        if (_cl_cap_vec(S, noff) != 0) { return 1; }" => "" -> "B (x86"
 # mutant: receiver_moves_the_end src/frontend/parse/decl/vector.cyr _vop_call "+ 1 == pe) { r = a; }" => "+ 1 == _ie_pe) { r = a; }" -> "C4 (x86"
+# mutant: parentheses_end_the_store src/frontend/parse/decl/vector.cyr _vsl_slot "    while (TOKTYP(S, b - 1) == 10 && TOKTYP(S, e + ti0 - b) == 11) { b = b - 1; }" => "" -> "C4s (x86"
 # mutant: type_list_is_a_list_of_names src/frontend/parse/decl/vector.cyr _vsl_comma "        if (t == 2) { var o = _targs_copen(S, i); if (o > 0) { i = o - 1; } }" => "" -> "D2 (x86"
 # mutant: closing_bar_is_an_operator src/frontend/parse/deref_store.cyr _sop_prec "    if (ti0 == _vop_clb) { return 0; }" => "" -> "E2 (x86"
 # mutant: type_parameter_takes_the_word src/frontend/parse/deref_store.cyr _ssc_arg "        pk = u * 2;\n" => "" -> "ID (x86"
@@ -200,7 +202,9 @@ var g: S = S { 1, 2 };
 var gp: *S = &g;
 fn tk(n: i64): i64 { return n; }
 fn lane(v: i64v2): i64 { return load64(&v); }
-var gn = 0;'
+var gn = 0;
+struct H { n: i64; s: S; p: *S; }
+var gh: H = H { 0, g, 0 };'
 VARG="a vector value cannot be passed to an integer parameter - 'vv' returns a vector, passed to parameter 'n' of 'tk'"
 VASG='vector return type does not match the assigned variable'
 with C4n "tk(g.vv(5)), the plain spelling" "$VARG" 'fn m(): i64 { return tk(@@g.vv(5)); }
@@ -220,6 +224,21 @@ with C4b "a branch: { g.vv(5) } else { (*gp).vv(5) }, which gave a lane by eithe
 syscall(60, m());'
 with C4bt "... at top level, beside an integer" "$WIDE" 'var x = if (g.a) { @@(g).vv(5) } else { 5 };
 syscall(60, x);'
+# ... stored in a struct, its value in parentheses: `h.s = g.vv(5);` was refused, `h.s = (g.vv(5));` put a lane into the first field
+with C4s "a field that is a struct: h.s = (g.vv(5));" "$VASG" 'fn m(): i64 { var h = gh; h.s = (@@g.vv(5)); return h.s.a; }
+syscall(60, m());'
+with C4d "through a pointer: *p = (((g).vv(5)));" "$VASG" 'fn m(p: *S): i64 { *p = ((@@(g).vv(5))); return p.a; }
+syscall(60, m(&g));'
+with C4o "a pointer field, h.p = (g.vv(5));, and a for step" "$VASG" 'fn m(): i64 { var h = gh; for (var i = 0; i < 1; h.s = (@@g.vv(6))) { i += 1; h.p = (@@g.vv(5)); } return h.n; }
+syscall(60, m());'
+with C4u "at top level: gh.s = (g.vv(5));" "$VASG" 'gh.s = (@@g.vv(5));
+syscall(60, gh.s.a);'
+with C4m "in a closure and in a generic" "$VASG" 'fn k<T>(t: T): i64 { gh.s = (@@g.vv(5)); return gh.s.a; }
+fn m(): i64 { var f = |z| { gh.s = (@@(gp + 0).vv(z)); return 1; }; return fncall1(f, 5) + k(1); }
+syscall(60, m());'
+with K3p "control: ... in parentheses, into a vector and through a pointer to one" 77 'fn m(): i64 { var v: i64v2 = (g.vv(5)); var pv: *i64v2 = &v; *pv = ((g.vv(7))); var u: i64v2; u = (mk3()); return lane(v) * 10 + lane(u); }
+fn mk3(): i64v2 { return g.vv(7); }
+syscall(60, m());'
 with K3 "control: where a vector is wanted it goes, whatever the receiver" 55 'fn m(): i64 { var v: i64v2 = (g).vv(5); return lane((*gp).vv(5)) * 10 + lane(v); }
 syscall(60, m());'
 
@@ -403,7 +422,7 @@ fn m(): i64 { return h(1); }
 syscall(60, m());'
 
 echo
-floor=476   # 68 programs on 7 targets
+floor=518   # 74 programs on 7 targets
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
