@@ -11,7 +11,7 @@
 #
 # ROWS
 #   T <label>   tests/fixtures/async/async_float_values.cyr by every compiler this box can run the output of (a missing
-#               emulator is named): 93 rows, 61 on cx, which has no coroutine frame.
+#               emulator is named): 96 rows, 64 on cx, which has no coroutine frame.
 #   M <mode>    the same on x86_64 with dead code out, CYRIUS_IR=3, bounds, poison and PIE.
 # The two Macs, the Windows box and the two boards ran it by hand (2026-12-29). In the corpus, which does not set
 # CYRIUS_ASYNC, crossos/async_shared_verbs.tcyr takes a float out of a Future that is built by hand.
@@ -42,8 +42,8 @@ table() {
     rm -f "$T/t" "$T/t.exe"
     p="$T/t"
     if [ "$(drv "$2" runs)" = wine ]; then p="$T/t.exe"; fi
-    want=93
-    if [ "$(drv "$2" backend)" = cx ]; then want=61; fi
+    want=96
+    if [ "$(drv "$2" backend)" = cx ]; then want=64; fi
     rc=0
     if [ "$3" = - ]; then "$T/$2" < "$TAB" > "$p" 2> "$T/t.err" || rc=$?
     else env "$3" "$T/$2" < "$TAB" > "$p" 2> "$T/t.err" || rc=$?; fi
