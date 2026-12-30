@@ -1973,28 +1973,38 @@ fn _arr_parg_err(S, a, pn, fnoff, ord): i64 {
 var _aet_s = 0;
 var _aet_e = 0;
 fn _arr_elem_toks(S, n): i64 {
-    var noff = TOKVAL(S, n);
-    var a0 = 0;
-    if (GINFN(S) == 1) { if (_cur_fn_ix >= 0) { a0 = GFDS(S, _cur_fn_ix) - 1; } }
-    if (a0 < 0) { a0 = 0; }
-    var i = 0 - 1;
-    if (a0 > 0) { i = _tok_name_decl(S, a0, n, noff); }
-    if (i < 0) { i = _arr_gdecl(S, n, noff); }
-    if (i < 0) { return _arr_gelem_toks(S, noff); }
-    return _arr_elem_decl(S, i);
+    if (GINFN(S) == 1) {
+        var noff = TOKVAL(S, n);
+        var a0 = 0;
+        if (_cur_fn_ix >= 0) { a0 = GFDS(S, _cur_fn_ix) - 1; }
+        if (a0 < 0 || a0 > n) { a0 = 0; }   # an `#inline` body is read again in its caller, and stands above it
+        if (a0 > 0 || FINDLOCAL(S, noff) >= 0 || _hl_capn(S, noff) == 1) {
+            var d = _tok_name_decl(S, a0, n, noff);
+            if (d >= 0) { return _arr_elem_decl(S, d); }
+        }
+    }
+    return _arr_gelem_toks(S, n);
 }
-# 6.8.7 — ... of the global array `noff`, wherever in the program it is declared: a function may stand above it.
-fn _arr_gelem_toks(S, noff): i64 {
-    if (_arr_gdesc(S, _findvar_core(S, noff)) == 0) { return 0; }
-    return _arr_elem_decl(S, _arr_gdecl(S, GTCNT(S) - 1, noff));
+# 6.8.7 — ... of the global array named at token n, wherever in the program it is declared: a function may stand above it. Its descriptor
+# says 0x80 alone for an element that is no number (`_arr_desc_t`): the declaration of any other is not looked for, since that is a walk
+# over the program's tokens.
+fn _arr_gelem_toks(S, n): i64 {
+    var vi = _findvar_at(S, TOKVAL(S, n), n);
+    if (vi < 0) { return 0; }
+    if (_arr_gdesc(S, vi) != 0x80) { return 0; }
+    var d = _arr_gdecl(S, n, vi);
+    if (d < 0) { d = _arr_gdecl(S, GTCNT(S) - 1, vi); }
+    return _arr_elem_decl(S, d);
 }
-# ... the last declaration before token k of the global that the name noff is here: two modules may each have one of the name. -1: none.
-fn _arr_gdecl(S, k, noff): i64 {
-    var vi = _findvar_core(S, noff);
-    var d = _tok_name_decl(S, 0, k, noff);
-    while (d >= 0 && vi >= 0) {
-        if (STREQ(S, _mod_dname_at(S, noff, d), L64(_varn_base + vi * 8)) == 1) { return d; }
-        d = _tok_name_decl(S, 0, d, noff);
+# ... the last declaration of the global vi before token k, by the name it has THERE: of a module's `tab` that is `tab`, whatever another
+# file writes (`us_tab`, a `use`'s name), and two modules may each have a `tab`. -1: none.
+fn _arr_gdecl(S, k, vi): i64 {
+    var nm = L64(_varn_base + vi * 8);
+    var wn = _mod_wname(S, nm);
+    var d = _tok_name_decl(S, 0, k, wn);
+    while (d >= 0) {
+        if (STREQ(S, _mod_dname_at(S, wn, d), nm) == 1) { return d; }
+        d = _tok_name_decl(S, 0, d, wn);
     }
     return d;
 }

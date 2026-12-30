@@ -1036,17 +1036,17 @@ fn _tok_ta_addr(S, a, i, at): i64 {
 # 6.8.7 — ... of a global array of structs: its first element's struct, by its declaration (a local one's is `_tok_ta_decl`'s).
 # `return (*(&ga)).pair(3);` in a function below its caller is a pair. A generic struct's base is no answer: 0.
 fn _tok_ta_garr(S, a, i, at): i64 {
-    var d = _tok_garr(S, a, i, TOKVAL(S, at));
+    var d = _tok_garr(S, a, i, at);
     if (d < 0) { return 0; }
     var r = _tok_type_sid(S, d + 2);
     if (r <= 0 || r >= 2048) { return 0; }
     if (_dx_plain(S, r) == 0 || GSTP(S, r - 1) != 0) { return 0; }
     return r;
 }
-# ... the token of the name `noff` in the declaration of the global array it is at token i, whose element is written `: NAME..`; else -1.
-fn _tok_garr(S, a, i, noff): i64 {
-    if (_tok_name_decl(S, a, i, noff) >= 0) { return 0 - 1; }
-    if (_arr_gelem_toks(S, noff) == 0) { return 0 - 1; }
+# ... the token of its name in the declaration of the global array named at token at, whose element is written `: NAME..`; else -1.
+fn _tok_garr(S, a, i, at): i64 {
+    if (_tok_name_decl(S, a, i, TOKVAL(S, at)) >= 0) { return 0 - 1; }
+    if (_arr_gelem_toks(S, at) == 0) { return 0 - 1; }
     return _aet_s - 2;
 }
 # 6.8.0 (AGENT DEFAULT a23) — through `p: *T` a whole dereference (its first `*` at token at, `*` k times through any
@@ -1484,7 +1484,7 @@ fn _tok_sc_pderef(S, a, i, at, g, f): i64 {
 fn _tok_sc_name(S, a, i, at, g, f): i64 {
     var d = _tok_name_decl(S, a, i, TOKVAL(S, at));
     if (d < 0) {
-        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, TOKVAL(S, at)); }   # 6.8.7: `&ga`, a global array of them
+        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, at); }   # 6.8.7: `&ga`, a global array of them
         if (d >= 0) { return _tok_sc_ann(S, d, g, f); }
         return _tsp_conc(S, _glob_name_sid(S, TOKVAL(S, at)), g, f);
     }

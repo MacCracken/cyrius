@@ -22,8 +22,9 @@
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
 #   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
 #       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
-#   EL+ ... in the declaration zone, an array declared below its use or in another module by the same name, a method on it, a forwarder of
-#       a pair below its caller
+#   EL+ ... in the declaration zone, an array declared below its use or in another module by the same name, a module's by the name that
+#       other files write, a method on it, a forwarder of a pair below its caller, a captured one in a method (the compiler crashed), in an
+#       `#inline` body
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
 #   GA  ... by the address of an array of structs, `width(&az)`: an i64 before (`sizeof(T)` 8), and refused through a `p: *Bx<T>`
@@ -36,7 +37,9 @@
 #   N   the compile of sixteen generic calls inside each other takes no more than NMAX instructions, where `perf` counts them
 #       here, and of twenty no more than five seconds of processor time, everywhere. Each type parameter is asked for by several
 #       readers, and an argument that is such a call asks again: 3.9 G instructions for sixteen `o.q(o.q(..))` of a method with
-#       two type parameters, and sixteen `q(q(..))` of such a fn were refused, *identifier buffer full*. 30 M now
+#       two type parameters, and sixteen `q(q(..))` of such a fn were refused, *identifier buffer full*. 30 M now. N3 and N4: nor does the
+#       compile of 500 functions, and of 2,000, that take the address of a global byte array. The declaration was looked for through the
+#       whole program at each: 2,085 M instructions for the 500, and 561 M in 6.8.6, which looked for it in a pointer's place alone
 #
 # Each spelling beside its plain one, at top level, in a fn, in a closure and in a generic, on real machines too:
 # tests/tcyr/crossos/spelling_twins.tcyr. D3, two files: row T of struct_named_cstring.sh.
@@ -56,7 +59,7 @@
 # mutant: known_callee_is_no_carrier src/frontend/parse/fn/generic.cyr _gsc_arg "    if (_icall_open_at(S, a) >= 0) {" => "    if (0 == 1) {" -> "GP (x86"
 # mutant: carrier_from_a_known_callee_unread src/frontend/parse/pair_scan.cyr _tok_sc_arg "    elif (_icall_open_at(S, at) >= 0) {" => "    elif (0 == 1) {" -> "GF (x86"
 # mutant: carrier_from_a_pointer_call_unread src/frontend/parse/pair_scan.cyr _tok_sc_call "_tsp_conc(S, _hl_fn_psid(fi), g, f)" => "0" -> "GF (x86"
-# mutant: carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, TOKVAL(S, at)); }" => "" -> "GF (x86"
+# mutant: carrier_array_unread src/frontend/parse/pair_scan.cyr _tok_sc_name "        if ((f & (1 << 20)) != 0) { d = _tok_garr(S, a, i, at); }" => "" -> "GF (x86"
 # mutant: known_callee_is_unknown src/frontend/parse/decl/receive.cyr _dt_call_fn "    if (_icall_open_at(S, ti) >= 0) { return _hl_ic_fi(S, ti); }" => "" -> "DT (x86"
 # mutant: known_callee_is_unknown_in_the_zone src/frontend/parse/decl/handle.cyr _gzf_elem "    } elif (_icall_open_at(S, a) >= 0) {" => "    } elif (0 == 1) {" -> "DT+z (x86"
 # mutant: star_on_a_field_unread src/frontend/parse/fn/generic.cyr _gs_cfield "        if (TOKTYP(S, j) == 8) { k = k + 1; }\n" => "" -> "FS (x86"
@@ -71,8 +74,12 @@
 # mutant: address_is_no_fields_source src/frontend/parse/decl/field.cyr _fsc_psrc "_hl_psrc_asg(S, a, pe)" => "_hl_psrc(S, a, pe)" -> "AD+b (x86"
 # mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_hl_amp_es(S, a + 1)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
 # mutant: arrays_element_is_a_word src/frontend/parse/decl/handle.cyr _hl_dpsid "_hl_amp_es(S, b + 1)" => "_hl_amp_sid(S, TOKVAL(S, b + 1))" -> "EL (x86"
-# mutant: array_declared_below_has_no_type src/frontend/parse/decl/vector.cyr _arr_elem_toks "    if (i < 0) { return _arr_gelem_toks(S, noff); }" => "    if (i < 0) { return 0; }" -> "EL+b (x86"
-# mutant: arrays_of_two_modules_are_one src/frontend/parse/decl/vector.cyr _arr_gdecl "    while (d >= 0 && vi >= 0) {" => "    while (0 == 1) {" -> "EL+m (x86"
+# mutant: array_declared_below_has_no_type src/frontend/parse/decl/vector.cyr _arr_elem_toks "    return _arr_gelem_toks(S, n);" => "    return 0;" -> "EL+b (x86"
+# mutant: arrays_of_two_modules_are_one src/frontend/parse/decl/vector.cyr _arr_gdecl "    while (d >= 0) {" => "    while (0 == 1) {" -> "EL+m (x86"
+# mutant: array_goes_by_the_name_here src/frontend/parse/decl/vector.cyr _arr_gdecl "    var wn = _mod_wname(S, nm);" => "    var wn = nm;" -> "EL+n (x86"
+# mutant: inline_body_is_the_callers src/frontend/parse/decl/vector.cyr _arr_elem_toks "        if (a0 < 0 || a0 > n) { a0 = 0; }" => "        if (a0 < 0) { a0 = 0; }" -> "EL+f (x86"
+# mutant: no_global_is_one_before_the_first src/frontend/parse/decl/vector.cyr _arr_gelem_toks "    if (vi < 0) { return 0; }\n" => "" -> "EL+e (x86"
+# mutant: every_array_is_looked_for src/frontend/parse/decl/vector.cyr _arr_gelem_toks "    if (_arr_gdesc(S, vi) != 0x80) { return 0; }\n" => "" -> "N3"
 # mutant: arrays_element_is_no_receiver src/frontend/parse/pair_scan.cyr _tok_ta_addr "    if (r <= 0) { return _tok_ta_garr(S, a, i, at); }" => "    if (r <= 0) { return 0; }" -> "EL+d (x86"
 # mutant: binding_read_again src/frontend/parse/fn/generic.cyr _ibm_ask "    if (load64(r) == k && " => "    if (0 == 1 && load64(r) == k && " -> "N1"
 # mutant: every_ask_is_the_outermost src/frontend/parse/fn/generic.cyr _ibm_ask "    if (_ibm_dp == 0) { _ibm_ep = _ibm_ep + 1; }" => "    _ibm_ep = _ibm_ep + 1;" -> "N2"
@@ -426,6 +433,7 @@ adr AD+d "var h: TT = &o; h = &o2; o2.a = 5; return h.a * 10 + h.b + (o.a - 1);"
 el() {   # <id> <what> <the program below the structs>: 56
     { cat <<'P'; printf '%s\n' "$3"; } > "$T/el"
 include "lib/syscalls.cyr"
+include "lib/fnptr.cyr"
 enum R: stack { OK(v); ER(e); }
 struct TT { a: i64; b: i64; }
 struct W { n: i64; s: TT; }
@@ -459,11 +467,25 @@ for o in "ma mb" "mb ma"; do
       printf 'use ma.f16;\nuse mb.f24;\nsyscall(60, f16() + f24());\n'; } > "$T/mods"
     row EL+m 56 "an array of the same name in two modules, $o" < "$T/mods"
 done
+{ sed '$d' "$T/mods"; cat <<'P'; } > "$T/mods2"
+fn wd<T>(p: *T): i64 { return sizeof(T); }
+fn m(): i64 { f16(); f24(); var x: S16 = *(&ma_tab); var p: *S24 = &mb_tab; return x.a + x.b + p.b + wd(&ma_tab) + wd(&mb_tab) + 9; }
+syscall(60, m());
+P
+row EL+n 56 "each of them by the name another file writes, &ma_tab" < "$T/mods2"
 unset CYRIUS_ALLOW_ABSOLUTE_INCLUDES
 el EL+d "a forwarder of a pair below its caller" 'var ga: TT[2];
 fn q() { var v = f()?; return OK(v); }
 fn f() { return (*(&ga)).rg(3); }
 fn m(): i64 { *(&ga) = g; var t, v = q(); return t * 100 + v - 3; }
+syscall(60, m());'
+el EL+e "captured by a closure in a method, whose result is a pair" 'impl W { fn t(self: *W): i64 { var az: TT[2]; *(&az) = self.s; var f = |k| { return (*(&az)).rg(k); }; var t, v = fncall1(f, 1); return t * 100 + v - 1; } }
+fn m(): i64 { var w: W; w.s = g; return w.t(); }
+syscall(60, m());'
+el EL+f "in an #inline body, read again in its caller, beside a global of the name" 'var az: i64[4];
+#inline
+fn il(p: *TT): i64 { var az: TT[2]; *(&az) = *p; var x: TT = *(&az); var o = TT { 1, 2 }; o = &az; return of(x) + o.b - 6; }
+fn m(): i64 { return il(&g); }
 syscall(60, m());'
 
 # ── N ── the compiler's own work: $CC alone, for the readers are the front end's
@@ -509,8 +531,39 @@ work "q(q(..)), a fn with two" 7 "q(@)" "pg" "return q(@).b;"
 work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);"
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
+uses() {   # <how many functions>
+    cat <<'P'
+struct S { a: i64; b: i64; }
+fn width<T>(p: *T): i64 { return sizeof(T); }
+fn tk(p: *S): i64 { return 1; }
+var gb[4];
+var gi: i32[4];
+P
+    i=0
+    while [ "$i" -lt "$1" ]; do
+        echo "fn f$i(): i64 { var h: S = &gb; return *(&gb) + *(&gi) + width(&gb) + tk(&gb) + h.a; }"
+        i=$((i + 1))
+    done
+    echo 'syscall(60, f1());'
+}
+if [ "$counts" = 1 ]; then
+    uses 500 > "$T/n.cyr"
+    rc=0
+    perf stat -x, -e instructions:u -o "$T/perf" timeout 120 "$CC" < "$T/n.cyr" > "$T/n" 2> "$T/err" || rc=$?
+    n=$(sed -n 's/^\([0-9][0-9]*\),.*instructions.*/\1/p' "$T/perf" | head -1)
+    x=0
+    if [ "$rc" = 0 ]; then chmod +x "$T/n"; timeout 60 "$T/n" || x=$?; fi
+    if [ "$rc" = 0 ] && [ "$x" = 9 ] && [ "${n:-$NMAX}" -lt "$NMAX" ]; then ok "N3: 500 functions that take a byte array's address: ${n} instructions"
+    else bad "N3: 500 functions that take a byte array's address: rc $rc, exit $x (want 9), ${n:-no count of} instructions (at most $NMAX)"; fi
+fi
+uses 2000 > "$T/n.cyr"
+rc=0
+(ulimit -t 5; timeout 300 "$CC" < "$T/n.cyr" > "$T/n" 2> "$T/err") || rc=$?
+if [ "$rc" = 0 ]; then ok "N4: 2,000 of them: inside five seconds of processor time"
+else bad "N4: 2,000 of them: rc $rc, not compiled in five seconds of processor time"; fi
+
 echo
-floor=354   # 50 programs on 7 targets, 4 compiles in seconds
+floor=376   # 53 programs on 7 targets, 5 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
