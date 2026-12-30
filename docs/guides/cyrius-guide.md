@@ -10684,7 +10684,7 @@ literal is a pointer, so the same line compiles.
 
 ## Generic Functions
 
-A function may be parameterized over a type with `<T>`:
+A fn may take a type as a parameter, `<T>`:
 
 ```
 fn id<T>(x: T): T { return x; }
@@ -10694,95 +10694,11 @@ fn run(): i64 {
 }
 ```
 
-The type parameter `T` may appear in parameter types (`x: T`), the return type
-(`: T`), and inside the body (`var y: T`, `sizeof(T)`, `slice<T>`). In the whole declaration it hides a
-struct, union or enum of its name, so a program's own `struct T` changes no library's `fn id<T>` (6.7.23;
-through 6.7.22 the signature read the struct, and a call crashed or was refused). A type parameter may shadow a builtin
-type's name too (`fn g<i32>(x: i32)`, `<u8>`, `<f64>`, `<cstring>`, `<Result>`, a vector): inside the generic the name
-means the parameter, signature included, and an `#inline` body replayed there keeps the builtin (6.8.0; through 6.7.24
-the signature read the builtin: a struct bound to it crashed or was refused, and a wider scalar bound was cut to the
-builtin's width — `fn g<u8>(x: u8)` at `g<i64>(300)` read 44, a `*u8` parameter stepped bytes). At a call,
-the concrete type is **inferred** from the argument in the parameter `T` types —
-the first such parameter, wherever it sits (`fn g<T>(n, p: T)` infers `T` from
-`g(2, p)`'s `p`). A struct argument — a struct local or by-value struct
-parameter, a struct global, a call returning a struct (a generic call at the instance
-it reaches, 6.7.11: `g(id(p))`, `g(mk1(p))` bind `Pt` and `Box<Pt>`) — binds `T` to that struct
-on every call path (an expression, `var r = g(p)`, `r = g(p);`, `b.v = g(p);`,
-`return g(p);`, an argument, a struct receive), exactly as the explicit
-`g<Pt>(p)` does (6.6.10; before that only an inlined body inferred a struct, and
-every other path ran the i64 base). A struct-typed **field** and a **method** declared to return
-a struct are whole struct values too, and bind `T` as a struct local or a free call does — on every
-receiver head the method arm takes and every call path: `g(w.p)` (`p: P2`), a nested `g(w.v.p)`, one
-through a pointer `g(pw.p)`, `g(mk().p)`, `g((*pw).p)`, `g(b.mp2())`, a chain's method `g(w.gp().m())`,
-a generic method's `: U` at what its argument binds (`g(b.idv(q))`), a `Str` field (6.7.17, the user's
-D2, 2026-10-22: through 6.7.16 each ran the i64 base — `sizeof(T)` 8 for a 16-byte `P2` — and a body
-reading `v.b` was refused as having no i64 instance; a program passing such a value now calls the
-struct's instance, and a 9+ byte one at the top level is refused "call it inside a fn" as `g(q)` of a
-struct global is). A generic method's `: *Box<T>`, its `: *T` at a scalar and its `: Box<T>` at a float or a narrow
-integer bind what they are at the call (6.8.6): with `fn m<T>(self, b: *Box<T>): *Box<T>`, `gx(o.m(&b))` binds what `gx(&b)`
-does, and `rd(o.mp(&n))` with `n: i32` and `fn mp<T>(self, p: *T): *T` reads 4 bytes; through 6.8.5 the first ran the i64
-base, the second read 8, and `gx(o.mk(1.5))` was refused. Given to a function that is
-no generic, `o.m(&b)` is judged as `&b` is: with a `b: Box<P2>` it is refused for a `*Box<i64>` or a plain `*Box` (6.8.6; it
-was taken through 6.8.5). Inside a generic, a struct carrier's `T` field (`b.v` with `b: Box<T>`, `v: T`) is a value of
-`T` as a `T`-typed name is: `rdb(b.v)` forwards `T` (the generic is a stub, as `rdb(y)` with `var y: T = b.v;` makes
-it) and `var r = idt(b.v);` types `r` by `T` (6.7.17, beside D2; until then each was refused at the definition, called
-or not). A call through `&f` binds what the call by name does, through an `x: T`, a `p: *T`, a `pp: **T` and a struct that
-carries `T`: `g(callptr(&mk))` and `g(fncall1(&mk2, 5))` are `g(mk())` and `g(mk2(5))` (6.8.7; through 6.8.6 each ran the
-i64 base, or was refused where a struct carries `T`). Only a WHOLE argument binds `T`: `g(p.y)` of a field declared with no
-type, `i64`, an unsigned type or `bool` (a scalar field declared `f64`, `f32`, `i8`, `i16` or `i32` binds that type — below),
-`g(p.x + p.y)` and `g(p + 1)` infer `i64` (through a `p: *T`, a typed pointer plus or
-minus `n` is still that pointer — below; and where the operator gives a struct over 8 bytes, `g(p + q)` is refused since
-6.8.7, for its parameter is an integer: write `g<Pt>(p + q)`), and through an `x: T` parameter so does
-every POINTER — a `pp: *Pt` parameter, a `var q: *Pt` local, `&p`, a `*Pt` global,
-field, call or method (6.7.14; through 6.7.13 a `var q: *Pt` local bound `Pt` here, against
-this rule). Parentheses around the WHOLE argument carry what they wrap — a scalar's type too:
-`g((h))` with `h: f64` is the `f64` instance, as `g(h)` is — and through an
-`x: T` a whole dereference of a `*Pt` is the struct value `Pt` — `g((p))`, `g(*q)`,
-`g((*q))` and, through a `p: *T`, `gsz((q))` / `gsz((&G))` call the `Pt` instance as the
-plain spelling does — and a closure's captured struct binds as the struct local it
-captures: `|| g(p)`, and `|| gsz(p)` through a `p: *T` (which passes the address of the
-capture's copy). The user's decision D12 (a), 2026-10-18: through 6.7.14 each ran the i64
-base (`sizeof(T)` 8; `g((h))` on the double's bits) and the captured `gsz(p)` was refused as not a pointer. A wrap
-carries what it wraps in a generic's own body too: `vb((x))` and `gx((b))` forward `T` as `vb(x)` / `gx(b)` do, and
-`var r = idp((&x));` types `r` as `idp(&x)` does (6.7.17; until then each was refused at the definition). A tuple literal
-(`g((p, 3))`) binds nothing. An **f64** argument — an `f64`
-local or parameter, an `f64` global, a float literal, a call returning `f64` (a
-generic one at its `f64` instance), and (6.7.16) a closure's captured `f64`, as the local it
-captures: `|| gid(h) * 2.0` (the user's D3, 2026-10-19; through 6.7.15 the capture ran the i64
-base on the double's bits), and (6.8.0, an agent default (a31)) a **field** declared `f64` — `g(v.x)` with
-`struct V { x: f64; }`, on every chain spelling: `p.x` through a `*V`, `G.x` of a global, `w.v.x` nested, `(v.x)`,
-`mk().x`, a carrier's `b.v` of a `Box<f64>`, a union's or tuple's `f64` — as `var t: f64 = v.x; g(t)` does, and a
-**method** declared `: f64` (or a generic method's `: T` at its `f64` instance) as its free call `P_m(&o)` does
-(through 6.7.24 each ran the i64 base: `ad(v.x, v.x)` with `x + x` added the doubles' bits, and a bound met
-`impl .. for i64`) — binds `T = f64` and calls the `f64` instance,
-exactly as `g<f64>(h)` does, and a `: T` return there is an `f64`: `gid(h) * 2.0`
-is a float multiply and `var v = gid(h);` declares an `f64` (6.7.9; before it the
-call ran the i64 base — `dbl(h)` with `x + x` added the double's bits — and its
-result was an untyped word, so `gid(h) * 2.0` multiplied the bits as integers with
-a warning; so did `gg<f64>(&q) * 2.0`, a `T` named only in the return). The same
-WHOLE-argument rule holds — `g(h * 2.0)` infers `i64`. An **f32** argument binds `T = f32`
-the same way (6.7.21, the user's decision D8, 2026-12-14) — an `f32` local, parameter or
-global, a closure's captured `f32`, a call at an `f32` instance (`g(g(f))`), and through a
-`p: *T` a `*f32` / `&f` — and calls the `f32` instance, exactly as `g<f32>(f)` does: its
-`x: T` / `var r: T` are `f32` slots (an `f64` value written into one rounds once, as into
-any `f32`; an integer constant warns), `x + x` is a single-precision add, `sizeof(T)` is 4,
-`Box<f32>`'s `T` field is 4 packed bytes, and a `: T` return carries binary32 in the
-register an `f64` return uses, typed `f32` at every call spelling — `var v = g(f);`, a
-destructure's `(T, i64)` element, an untyped global, and an if-expression branch's kind (an
-untyped `var` that receives the whole if-expression stays an integer, as with f64 branches).
-An `f64` value the instance returns as its `T` rounds once too, in every spelling:
-`return h;`, a tail-shaped `return fd(..);` into a `: f64` fn (never a tail call there), and a
-`(.., T, ..)` element of `return (a, b);`, of `ret2(a, b)` or of a forwarded multi-value call
-`return pairf(..);` whose callee returns an `f64` in that place. A float
-literal stays `f64`; a field declared `f32` (and a `: f32` method) binds `f32` as an `f64` one binds `f64` (6.8.0,
-a31; through 6.7.24 it inferred `i64`: `sizeof(T)` 8). Through
-6.7.20 `g<f32>(f)` was refused (*unknown type 'f32' as a type argument*) and `g(f)` ran
-the `i64` instance on the bits: **an existing `g(f)` with `f: f32` now runs the `f32`
-instance** — float math where it was integer math on the bit pattern. Since 6.7.23 a fn
-may be declared `: f32` itself (the user's D20), and returns it the same way.
-There is no per-type specialization syntax (the agent default a7, 6.7.21): a body that
-needs a different formula at each precision branches on `sizeof(T)`, which is a constant
-in each instance, each arm typed by `T` —
+`T` may stand in the parameters (`x: T`, `p: *T`, `b: Box<T>`), in the return type and in the body (`var y: T`, `sizeof(T)`,
+`slice<T>`). In the whole declaration it hides a struct, an enum or a builtin type of its name. A generic takes at most two
+type parameters. A method may be generic too, and is called as a method: `p.pick(q)`, `p.id<f64>(h)`.
+
+A body that needs another formula for another type asks for its size, which is a constant in each instance:
 
 ```
 fn scale<T>(x: T): T {
@@ -10793,489 +10709,119 @@ fn scale<T>(x: T): T {
 }
 ```
 
-A **generic method** binds its
-type parameters from its arguments exactly as its free spelling does: a struct
-argument (`p.pick(q)` calls `P_pick$Q`, as `P_pick(p, q)` does), an `f64` one
-(`p.id(h)` calls the `f64` instance, 6.7.9), a struct carrier (`p.cm(b)` with
-`b: Box<Pt>`), and a type parameter on `self` binds the receiver's struct
-(`fn me<V>(self: V)`: `p.me()` calls `P_me$P`) — on every call path, a chain
-`mk().pick(q)` and `var w = p.pick(q);` included (6.7.11; before it every binding
-but `f64` called the i64 base — the dead stub when the body uses the parameter as a
-struct, so `p.pick(q)` returned 0, and a carrier was refused as a different struct
-type). It takes explicit type arguments as its free spelling does: `p.id<f64>(h)`
-calls the `f64` instance, as `P_id<f64>(&p, h)` does, and `var a = p.id<f64>(h);`
-declares an `f64` — on a chain (`w.v.id<f64>(h)`), a `*P` receiver, as a statement, a
-struct receive or a struct `return`, and `p.pick<T>(t)` forwards `T` inside a generic
-(6.7.14, the user's decision D7 (a), 2026-10-16; before it the `<` was read as
-less-than: "unknown field 'id'" and "undefined variable 'f64'"). Wherever `x.m(..)` is
-a call, so is `x.m<..>(..)` (6.7.15): a multi-value destructure or re-assignment
-(`var a, b = p.mm<i64>(3);`), a tuple capture, a `: stack` pair's `?`, destructure and
-forward, the refusals of a pair bound to one name and of a multi-value call stored as a
-struct, a method declared to return a vector, a `*T` result forming a `dyn`, a top-level
-zone — through 6.7.14 those read the explicit spelling as no call ("multi-value
-destructure needs a call on the right-hand side"; `var v = p.rs<i64>(3)?;` crashed) — and through
-6.7.15 a fn whose only pair route was `p.rg<i64>(5)?` was one value to a caller above it (its `?` was read
-as a free call `rg<i64>(`), so `var v = fwd(w);` there kept the tag in silence; since 6.7.16 it is refused
-"bind both". And (6.7.16) wherever `x.m(..)` is a call, so is a method ending a chain on any receiver the method
-arm takes — `w.p.m(..)`, `w.p.m<..>(..)`, `w.gp().m(..)`, `mk().p.m(..)`, `(*pw).m(..)` — at
-every one of those lookaheads, each refusal worded as the single name's with the receiver as
-written (``bind it first: `var a, b = w.p.m2(..);` ``; it named `P_m2` with no hint). A method of an
-operator's result is one too (6.7.23): `(a + b).m(d)?` propagates a pair, `var t, v = (a + b).m(d);` binds both and
-one name is refused. And the order of the definitions decides none of it: a fn that forwards a pair through a generic
-(`return gen<Q>(q, d);`), a copied name or a generic struct's field is a pair to the callers above it as to those
-below, where through 6.7.22 their `?` crashed when another struct's method of the name returns one value. The
-explicit spelling's shape is `.m<..>(` where `m` is a generic method of the receiver's struct and **no field** of
-it: a field of that name still wins, so `p.n < k` (and `p.n < k >> (j)`) is a comparison. A bound is then met at `f64`: `gb(h)` with
-`fn gb<T: Show>` calls `impl Show for f64`'s method, and is refused without one, as
-`gb<f64>(h)` is — and it needs no `impl Show for i64` (6.7.11: without one, `gb(h)`,
-`gb<f64>(h)` and `p.bm(h)` were refused naming `i64`, or ran the dead stub). Any other
-argument infers `i64`, or the width a scalar-returning call declares (on every call path since 6.8.0, a31: through
-6.7.24 a generic whose body was not inlined ran the i64 base for it — `sz2(fi())` with `fn fi(): i32` 8 where the
-one-statement `szt(fi())` was 4 — and through a `p: *T` such a call binds `i64`) — and (6.8.0, a31) the width a
-field declares `i8` / `i16` / `i32` (or a method declared with one) binds: `sizeof(T)` of `g(v.y)` with `y: i32` is 4
-(8 through 6.7.24), and a `var r: T` there narrows as in `g<i32>(..)`. A bound is met at that width too: `gb(v.y)`
-(or `gb(o.mi())`, `gb(fi())` with `: i32`) needs `impl Show for i32` and calls it — through 6.7.24 `gb(v.y)`,
-`gb(o.mi())` and a `gb(fi())` whose body was not inlined ran `impl Show for i64` (which `gb<i64>(v.y)` keeps), while an
-inlined `gb(fi())` already called i32's impl, or was refused without one ("no struct type in scope"). A local of a
-narrow type still binds `i64` (6.3.9): `gb(t)` with `var t: i32` meets the bound at `i64`.
+### How a call finds `T`
 
-**Through a pointer parameter** (6.7.14). A `p: *T` parameter binds `T` to what its
-argument POINTS AT: a `*S` local, parameter (an untyped impl `self` included), closure
-capture or global, a field declared `*S` reached through a chain (`w.p`, `wp.p`,
-`G.p`, and since 6.7.17 through a method or a call head: `o.gw().p`), a call returning `*S` (a generic one at the instance it reaches: `gsz(gpi(gp))`
-with `fn gpi<T>(x: *T): *T`; since 6.7.17 a method `b.mpp()` too), and `&G` / `&l` of a struct, or of an array of structs,
-whose first element it points at (6.8.7; an `i64` before) — as a struct value already
-does (its address is passed, 6.6.20; since 6.7.17, D2, a struct field `gsz(w.s)` or method result `gsz(b.ms())` as well,
-which were refused "a struct value is no address") and as a `*Box<T>` carrier does. With
-`fn gsz<T>(x: *T): i64 { return sizeof(T); }`, `gsz(&gs)`, `gsz(gp)`, `gsz(w.p)` and
-`gsz(mkp())` call `gsz$S` (24 for a 24-byte `S`), exactly as `gsz<S>(&gs)` does, and a
-generic that uses `T` as a struct through the pointer (`return x.a;`) is called at the
-struct instead of being refused as its stub — inferred or forwarded (`fn fw<T>(x: *T) {
-return gsz(x); }`), and on a generic method (`o.pk(gp)`). The user's decision D8 (a),
-2026-10-16: through 6.7.13 only a `*S` LOCAL bound `S` — through `x: *T` and `x: T`
-alike — and every other spelling ran the i64 base (`sizeof(T)` 8, a `var y: T` one
-word, a `: *T` result an untyped pointer). `&p` of a pointer is a `**` and binds
-nothing here; any other argument infers as above. A pointer to a **scalar** binds that
-scalar the same way (6.7.15, the user's decision D11 (a), 2026-10-18): a `*i32` — a local,
-parameter, capture or global, a `: *i32` call, a field declared `*i32` — binds `i32`, a
-`*i8` / `*i16` theirs, a `*f64` `f64`, and `&x` of a signed narrow or `f64` local or global
-its own type, so `second(pa)` with `fn second<T>(p: *T): i64 { return *(p + 1); }` and
-`pa: *i32` calls `second$i32` and reads `pa[1]`, and `gd(&h)` with `h: f64` calls the `f64`
-instance (an `f64` result), exactly as `second<i32>(pa)` / `gd<f64>(&h)` do. Through 6.7.14
-they ran the i64 base: `sizeof(T)` 8, `p + 1` stepping 8 bytes and `*p` reading 8. A `*f32`
-binds `f32` (6.7.21, with D8 above). A pointee that is no type argument — `*u8` .. `*u64`,
-`*bool` — and `*i64` bind `i64`; through `x: T` no pointer binds. A typed pointer plus or minus `n` is still
-that pointer (6.7.15, the user's decision D23 A, 2026-10-18): through `p: *T`, `g(ps + 1)`,
-`g(1 + ps)`, `g((ps) - 1)`, `g(w.p + 1)` bind what `ps` / `w.p` point at, and a `*i32`'s
-`pa + 1` binds `i32` — through 6.7.14 each ran the i64 base (`p + 1` stepping 8 for a 24-byte
-`S`). `&s + n` is a byte pointer (6.7.11's D15) and binds nothing, nor does a distance
-`ps - qs` or a bitwise result (`ps + 1 & 3`). A whole dereference binds as the pointer it reads
-(6.8.0, an agent default (a23)): with `pp: **S`, `g(*pp)` binds what `var q: *S = *pp; g(q)`
-binds — `gsz(*pp)` is 24 for a 24-byte `S` (through 6.7.24 the i64 instance, 8), `*pp` of a
-`**i32` binds `i32` — wrapped (`g((*pp))`, `g(*(pp))`), `g(**ppp)` of a `***S`, a `**S` field
-(`g(*b.v)`), a `: **S` call, `*&p` and `*(pp + 1)`, on a free call, a method and a named
-argument; and the same through `pp: **T` (`s2(*ppp)`) and into a `*Box<T>` / `Box<T>` carrier
-(`gx(*ppb)` with `ppb: **Box<Pt>`, refused *a different struct type* through 6.7.24). In a
-generic, `*pp` of its own `pp: **T` (or `*b.v` of a carrier's `v: **T` field) passed to a
-`p: *U` or a carrier forwards `T`: a forwarder into a stub is a stub (refused at its
-definition through 6.7.24), and `var r = gd(*pp);` types `r`. A VALUE is still no pointer here:
-`g(*p)` with `p: *S` is refused *a struct value is no address*, `*ppp` of a `***S` (a `**S`)
-binds nothing, and through `x: T` `*pp` binds nothing (`**pp` binds `S`).
+A call may write the type, `add<i32>(3, 4)`, or leave it to the compiler, which reads it from an argument. Which one:
 
-**Through a pointer-to-pointer parameter** (6.7.14). A `T` that no `x: T` / `p: *T`
-parameter and no generic struct carries is carried by the first parameter declared
-`pp: **T` (or deeper, below): a `**S` argument binds `T` to `S`, the struct it points through to — a `**S`
-local, parameter, closure capture or global, a field declared `**S` reached through a chain
-(`w.pp`, `pw.pp`, `h.w.pp`, and since 6.7.17 through a method or a call head: `o.mw().pp`), a call
-returning `**S` (a generic one at the instance it reaches; since 6.7.17 a method `o.mpp()` too, and
-a generic method's `: **U` — through 6.7.16 a method result ran the i64 base, `sizeof(T)` 8, beside the
-user's D2 of 2026-10-22), and `&p` / `&G` of a `*S` local, parameter or global. With
-`fn st<T>(pp: **T): i64 { var a = *pp + 1; var b = *pp; return a - b; }` and a 24-byte
-`P3`, `st(pps)` calls `st$P3` and steps 24, exactly as `st<P3>(pps)` does, and
-`fn tg<T>(pp: **T): i64 { return take(**pp); }` hands `take(p: *P3)` the struct — on a free
-call and a generic method alike, so a `: T` result is the struct (`var v = gd(pps);`). The
-user's decision D40 (A), 2026-10-16: through 6.7.13 every such call ran the i64 base —
-`*pp + 1` stepped 8 and `take(**pp)` passed the first field as the address (a fault). A
-scalar pointee binds as through `p: *T` (6.7.15, D11 (a)): a `**i32` — the same sources, and
-`&p` of a `*i32` — binds `i32` (`*pp + 1` steps 4), a `**f64` `f64`. Parentheses around the
-whole argument are transparent and a `**S` plus or minus `n` is still that `**S` (6.7.15, the
-user's decisions D22 A / D23 A, 2026-10-18): `tg((pps))`, `tg((&ps))`, `tg(pps + 0)`,
-`tg(0 + pps)` hand `take` the struct, as `tg(pps)` does — through 6.7.14 they ran the i64 base
-and faulted; `&ps + n` is a byte pointer and binds nothing. A `ppp: ***T` — and any deeper
-`*..*T` — binds `T` the same way, one pointee down per star (6.7.15, the user's decision D24 A,
-2026-10-18): `fn s3<T>(ppp: ***T)` called `s3(ppps)` with `ppps: ***P3` steps `**ppp + 1` 24
-and `t3(ppps)` hands `take(***ppp)` the struct, exactly as `s3<P3>(ppps)` / `t3<P3>(ppps)` do,
-from every source above and from `&pps` of a `**P3` (through 6.7.14 the i64 base: 8, and a
-fault). A `*S` (one star) into `**T`, a `**S` into `***T`, a `**u8` bind nothing (`i64`), and a
-direct or struct carrier wins over `**T`: `fn mix<T>(pp: **T, x: T)` binds from `x` (and since 6.7.16, the
-user's D97, a `**P3` where a `*Bx<Q2>` carrier made the parameter `**Q2` is a pointer to another struct, refused).
-A `pp: **Box<T>` parameter (T the generic's own) compiles since 6.7.15, its pointee read
-as the body reads `Box<T>` — at the base `Box<i64>`, in an instance its own `Box<..>`, so `**pp`
-is that struct: `nb<i64>(&p)` / `nb(&p)` with `p: *Box<i64>`, `nb<Pt>(&q)` with `q: *Box<Pt>`
-(through 6.7.14 the definition was refused *unknown type 'T' as a type argument*). It
-carries `T` as `p: *Box<T>` does (6.7.16): a call reads its whole argument through its pointers,
-as a `pp: **T` reads its own — `&q` of a `*Box<Pt>`, a `**Box<Pt>` local, parameter, global,
-field or `: **Box<Pt>` call, wrapped, and since 6.7.17 a `: **Box<Pt>` method or a field after one
-(`nb(o.mbb())`, `nb(o.mw().bb)`, refused "a different struct type" before) — and the `Box<Pt>` there binds `Pt`, so `nb(&q)` calls
-`nb$Pt` as `nb<Pt>(&q)` does; a `ppp: ***Box<T>` reads one pointee down per extra star, a
-`Pair<i64, T>` its slot, a `Box<i32>` its scalar, on a free call and a generic method alike.
-Through 6.7.15 `nb(&q)` ran the `i64` base and read `Box<Pt>.n` at `Box<i64>`'s offset. Anything
-else (`&ps` of a `*Pt`, a `*Box<Pt>` into `**Box<T>`) binds nothing.
-A generic passing its own `T` into a stub's `pp: **U` (`s2(pp)` with `pp: **T`, `s2(&p)` with `p: *T`, `s2(*ppp)`
-with `ppp: ***T`, a `***U` from a `***T`, a method's) is a stub, as a forward into an `x: T` / `p: *T` makes it (6.8.0):
-its scalar calls are refused naming it, its struct calls run — through 6.7.24 it was refused at its definition, called
-or not (*generic 's2' has no i64 (or other scalar) instance*).
+1. the first parameter declared `x: T` or `p: *T`, wherever it stands;
+2. else a parameter whose struct names `T`: `b: Box<T>`, `b: *Box<T>`, `pp: **Box<T>`, `p: Pair<i64, T>`;
+3. else the first one declared `pp: **T`, or with more stars.
 
-**Through a generic struct parameter** (6.7.8). A `T` that no `x: T` parameter
-carries is inferred through a parameter whose generic struct names it as a whole
-type argument — `fn gx<T>(b: Box<T>)`, `fn g2<T>(p: Pair<i64, T>)`: the argument's
-instance binds `T` to its type argument in `T`'s slot, so `gx(b)` with
-`b: Box<Pt>` calls `gx$Pt` and `b: Box<i32>` calls `gx$i32`, as `gx<Pt>(b)` /
-`gx<i32>(b)` do (before 6.7.8 the call reached the `Box` base and was refused). The
-WHOLE argument must be the instance: a local or by-value parameter, a struct
-global, or a call returning it — or a pointer to one, which binds what it POINTS AT:
-`&b`, a `bp: *Box<Pt>` name or a call returning one, a field declared
-`bp: *Box<Pt>` reached through a chain (`h.bp`, `hp.bp`, `self.bp`, `G.h.bp`). An
-inline `b: Box<Pt>` field and a method returning `Box<Pt>` or `*Box<Pt>` bind it too, on
-every receiver head and call path a struct-typed field binds `x: T` (6.7.17, the user's D2,
-2026-10-22): `gx(h.b)`, `gx(hw.h.b)`, `gx(pw.b)`, `gx(mkh().b)`, `gx(o.mh().b)`, `gx(o.mkb())`,
-`gpx(o.mpb())` call `gx$Pt` / `gpx$Pt` — through 6.7.16 they reached the base, refused as a
-different struct type. That
-holds through a `*Box<T>` parameter, which also takes a `Box<Pt>` value (the call
-passes its address), and through a by-value `b: Box<T>` — address-passed when the
-instance is over 8 B, so `gx(&b)` / `gx(bp)` hand `gx$Pt` the same address, as
-`gx<Pt>(&b)` does. Before
-6.7.8 (6.7.9 for the by-value parameter) these pointer calls compiled, ran the `i64`
-base and read `b.n` at `Box<i64>`'s offset — `b.v.y`, silently. Parentheses around the
-WHOLE argument and a whole dereference of such a pointer bind `T` as the plain spelling
-does (6.7.11): `gx((b))`, a wrapped call returning the instance, `gx(*bp)` and `gx((*bp))` call `gx$Pt`, and
-`gw((w))` / `gw(*wp)` with `w: W1<i32>` call `gw$i32` — they reached the base, refused
-as a different struct type (through 6.7.10 a carrier of 8 bytes or less compiled there and
-read `W1<i32>` with `W1<i64>`'s layout). A tuple literal (`gx((b, 3))`) binds nothing. A plain `p: *T` binds by
-the pointer rule above. A **generic** call's own result binds `T` as the instance that call
-reaches (6.7.11): `gx(mk1(p))` with `fn mk1<T>(x: T): Box<T>` calls `gx$Pt`, as
-`gx<Pt>(mk1(p))` does — inferred or explicit (`gx(mk1<Pt>(p))`), nested
-(`gx(mk1(mk1(p)))`), and through a `: T` generic (`gx(id(b))`); before 6.7.11 the call
-was typed by `mk1`'s base return, the generic `Box`, and refused as a different struct
-type. An `x: T` parameter wins over a struct one; `T` nested deeper (`Box<Pair<T>>`)
-is not inferred — write `gx<Pt>(..)`.
+A `T` nested deeper than that, `Box<Pair<i64, T>>`, is not read: write `gx<Pt>(..)`.
 
-Type arguments may be **inferred** from the call (`add(1, 2)`) or written
-**explicitly** (`add<i64>(x)`, `add<i32>(x)`). A nested argument's closes may run
-together: in `g2<P<P<R>>, i16>` the `>>` closes both `P` lists, and `, i16` is `g2`'s
-second argument (6.7.15; through 6.7.14 it was read as `P`'s, binding `B` to i64 with no
-diagnostic, and `fn f(a: Box<Box<Pt>>, b: i64)` was refused naming `b`). Inside a generic body a type
-parameter may be **forwarded** — `fn outer<T>(p: T) { return inner<T>(p); }` calls
-`inner`'s instance for whatever `T` is bound to (v6.6.8; before that `T` read as
-"no type" and the call silently hit the i64 base, returning 0 for a struct `T`). A
-type argument is a struct, `i8`/`i16`/`i32`/`i64`, `f32`/`f64`, or a type parameter in
-scope (`f32` since 6.7.21, D8); anything else (an
-undeclared name, a variable, `u8`..`u64`, `bool`, `ptr`, an enum name) is a compile error naming it (v6.6.8; an enum's values are i64, so write `i64`) — with type arguments of its own too:
-`g<Nonexist<u8>>(0)` is *unknown type 'Nonexist' as a type argument*, and a type parameter
-written with arguments (`h<T<u8>>`) is *a type parameter takes no type arguments* (6.7.14;
-both ran the i64 base). So is one written with arguments in any annotation — `fn g<U>(u: U<Nope>)`, `var l: U<i8>`,
-`*U<i8>`, `[U<i8>]`, `sizeof(U<i8>)`, a `: U<i64>` or `: *U<i64>` return, a field `a: T<i64>`, a trait member's
-signature — refused once at the name, *a type parameter takes no type arguments: 'U'*, with the list stepped, under
-`CYRIUS_MONOMORPH=0` too (6.7.17, the user's D6; the list was ignored, and a return or a field was a parse error with
-a cascade). Only a generic struct takes type arguments (and, by declaration, `Result` or an enum
-that declares its own `<..>` — below): a non-generic struct or
-a scalar written with them — `var c: Pt<i64>;`, `g<Pt<i32>>(0)`, `g<i64<u8>>(0)`,
-`Box<Pt<nosuch>>`, `fn f(p: Pt<i64>)`, a `: Pt<i64>` return, `Vec<Pt<i64>>` — is refused
-once, at the name: *'Pt' is not a generic struct: it takes no type arguments* (*'i64' takes
-no type arguments*) (6.7.15, the user's D6; through 6.7.14 the list was skipped unread, so a
-name inside it was never checked). Since 6.7.16 (the user's D7) these positions say so too: a
-pointer field `p: *Pt<i64>`, a by-value field `f: Pt<i64>` / `g: i64<u8>` (a struct's or a
-union's), a trait member's type, a multi-value element `(Pt<i64>, i64)`, a `*fn(Pt<i64>): i64`
-type, a `**Pt<i64>` parameter, a slice element `[Pt<i64>]` / `[*Pt<i64>]` (a generic struct's own list is read there:
-`[Box<i64>]` declares, 6.7.16's D89), a scalar return
-`: i64<u8>`, and `*i32<u8>` as a local, a global, a return or a field — once, at the name, with
-the list stepped (a scalar return, a by-value field and a slice element were parse errors; the
-rest compiled with the list ignored). A tuple element is too — `(i64<u8>, i64)`, `(f64<i32>, ..)`, `(bool<u8>, ..)` in a
-local, a global, a parameter or a field is *'i64' takes no type arguments* at the element's name (6.7.16, the user's
-D93; it compiled with the list ignored). Each of these refusals holds under `CYRIUS_MONOMORPH=0` as well — every
-position, a name inside a generic's own list (`Box<Pt<i64>>`) included, the same line at the same name (6.7.17, the
-user's D102; the flag stepped every list unread, so they compiled there). An enum, `Result`, `Option`, `Tagged` and `cstring` take a list by what they
-declare (6.7.16, the user's D88): one that declares no type parameters — an enum written without `<..>` (declared above
-or below the use), `Option` and `Tagged` (lib/tagged.cyr declares `enum Option: stack`), `cstring`, a program's own
-`enum Result` written without one — given a list (`var e: Color<i64>`, `fn f(p: Option<i64>)`, `s: cstring<i64>`) is
-*'Color' takes no type arguments*, once, at the name, in every position above (where the bare name is refused already —
-an enum return, a type argument — that one line stands alone); `Result` (lib/result.cyr's `enum Result<T, E>`, two
-when no enum declares it) and an enum declaring its own `<..>` have the list READ as a type-argument list — `Result<Nope>`
-is *unknown type 'Nope' as a type argument*, `Result<i64, Pt, Pt>` D5's *'Result' takes 2 type arguments, 3 given*, a
-struct declared further down a name — and name the 8-byte handle whatever the list holds: `fn g(): Result<i64, Pt>`
-compiles. Through 6.7.15 every such list was stepped unread (a name in it was never checked; a trait member's
-`: Result<Nope>` against an impl's `: i64` compiled), and a fn's own `: Option<i64>` / `: Result<..>` return was *expected
-'{', got '<'* with a cascade. Under `--syntax-only` each is silent, as D6's are. A list longer than its generic declares — `var b: Box<i64,
-i64>;` with `struct Box<T>`, `g<i32, Pt>(5)` on `fn g<T>`, in any position — is refused once, at
-the first extra argument: *'Box' takes 1 type argument, 2 given* (6.7.16, the user's D5; through
-6.7.15 the extra argument was read and dropped). A fn or method that is not generic takes none: `nf<i64>(6)`,
-`p.m<i64>(1)` (on any receiver or chain, a bounded `T`'s member that is not generic included) is refused once, at the
-name — *'nf' is not a generic fn: it takes no type arguments*, *'Pt.m' is not a generic method: it takes no type
-arguments* — and the call parses as `nf(6)` / `p.m(1)` (6.7.16; the `<` was read as less-than: *undefined variable
-'nf'* or *unknown field 'm'*, then *undefined variable 'i64'*); an intrinsic or a builtin the same (`mulh64<i64>(2, 3)`,
-`load64<i64>(p)`: *'mulh64' is not a generic fn: ...*). Only a list of type names is read so: `p.n < a, b >
-(c)` stays two comparisons. An address takes no list either: `&nf<i64>` is that line, the address `&nf`'s; a generic
-fn's instance has none to take — `&g<i32>` (a local's or a global's initializer, a `callptr` argument) is refused once
-at the name, *cannot take the address of a generic instance: 'g' - wrap the call in a fn that is not generic and take its
-address* (6.7.17; both were *undefined variable 'i32'* + *expected ';', got '>'*); `&g` is the base's address. On a receiver with no struct — an untyped variable or parameter, a const, a variable whose
-annotation was refused, an undefined name, an enum's name — `x.m<i64>(1)` is refused as `x.m(1)` is, the list stepped
-(6.7.16; a const said *has no fields*, and each went on to *undefined variable 'i64'*). A token that is no name at all
-(`Box<1 + 2>`, `id<"s">(3)`, `id<*Pt>(p)`, `Box<>`) is refused once, at the token, by what
-it is — *a type argument is a type name, got number 1* — and `u128` by its text (*u128
-cannot be a type argument*); the rest of that argument is skipped, so the statement parses
-on (6.7.14; before, the token's value was read as a name — *unknown type 'truct'* — and a
-call's `+ 2>(3)` cascaded). An explicit call whose type argument is refused — any of the
-above, a vector or `Option` (*generic type-args must be a scalar … or a struct*), a tuple, a
-slice — reports that one error: no instance is minted and its arguments are not judged
-(6.7.14; `g<f64v2>(b)` with `fn g<T>(p: *T)` also refused `b` against a minted `g$i`'s
-`p: *i64`).
+**Through `x: T`** the argument's own type is bound:
 
-**Monomorphization.** Cyrius is i64-everywhere (ADR-002), so a generic
-definition's base *is* its i64 instantiation: the body is emitted once with
-`T → i64`, and i64-typed calls are ordinary direct calls to it. A non-i64 type
-argument (`add<i32>`, `Box<Point>`) is **monomorphized on demand**: the
-specialized instance `add$i32` / `Box$Point` is emitted **once** (deduped — a
-second `add<i32>` call reuses it) and called normally. There is no runtime type
-dispatch — `T` is resolved entirely at compile time. With monomorphization turned off
-(`CYRIUS_MONOMORPH=0`) an explicit call — `g<i32>(3)`, `p.m<i32>(1)`, in any position — is refused by name at its
-`<`: *explicit type arguments need monomorphization (CYRIUS_MONOMORPH=0 turns it off)*, once, and read as the base
-call, so nothing cascades (6.7.17, the user's D7; it was *undefined function 'g'*, or *'Pt.m' is not a generic
-method*). An instance is named by its
-type argument — `i8` / `i16` / `i32` / `f32` / `f64` for a scalar (`f32` is `g$f32`, never the
-`i32` instance), the struct's own name
-for a struct — and a struct named exactly like a scalar (`struct f64`, which
-`add<f64>` then binds) is marked `.f64`, so a scalar type argument never shares an
-instance with a struct one (6.7.11: `add<f64>` was `add$i`, the instance of a `struct i`
-too, and the second call ran the first's body). A two-parameter instance is
-`g2$i32$P`, and a type argument that is itself a generic struct's instance is
-bracketed: `g2<P<R>, i32>` is `g2$<P$R>$i32` and `g2<P, R<i32>>` is `g2$P$<R$i32>`
-(6.7.14: both were `g2$P$R$i32`, so the second call ran the first's body and
-`Two<P, R<i32>>` took `Two<P<R>, i32>`'s layout). A one-parameter name needs no
-bracket (`Box$P$R`). These names are what a diagnostic and a coverage dump show. The base
-and every instance parse the same body, but an error in it is reported once, at its token,
-with its notes once (6.7.14; through 6.7.13 it was printed once per instance — `i += 1 2;` in a
-generic called at three types printed its *expected ';'* three times — and a note after it with
-each). A generic struct's fields are parsed again per instance the same way: `b: nosuch` in
-`struct W<T>` used at three types is one error and one note. A warning is printed once per token
-and message too (6.7.15; through 6.7.14 `var p: *i64 = q;` in a generic called at three types
-printed *assigning non-pointer to typed pointer* three times, and a warning in an `#inline` fn's
-body once more per call); a different warning at the same token — `x.m()` discarding `P.m`'s
-`#must_use` result in one instance and `Q.m`'s in another — still prints each. So are the errors
-the parser's own checks print beside the emitters (6.7.15): `h(1, 2)` to a one-parameter `h` in a
-generic called at two types printed *'h' expects 1 argument, got 2* three times, a second
-subscript `a[0][1]` twice, and an argument or a return of the wrong shape once per instance.
+| Argument | `T` |
+|---|---|
+| a struct value: a variable, a field, `*q` of a `*Pt`, what a call or a method returns, a closure's copy | that struct |
+| an `f64` or an `f32`: a variable, a field, what a call or a method returns; a float literal | `f64` or `f32` (a literal: `f64`) |
+| a field declared `i8`, `i16` or `i32`, a call or a method that returns one | that type |
+| a local, a parameter or a global declared `i8` .. `i32` | `i64` |
+| a pointer of any kind: `&p`, a `*Pt`, a fn's address | `i64` |
+| anything else: an unsigned type, `bool`, an enum, an untyped value, an expression (`p.x + p.y`, `h * 2.0`) | `i64` |
 
-**A float mix on a value of `T` warns where the base is bound** (6.8.0, an agent default (a30)). The base — the `T` =
-i64 instance — is parsed at the definition whether or not a call binds it, every `T`-typed value an i64 there. A mix
-whose integer operand is typed by `T` — `return a + half(d) * 2.0;` in `fn blend<T>(a: T, b: T): T` with `fn half(x:
-f64): f64`, `a * half(d)`, `half(d) - a`, `if (a < half(d))`, `s += half(d)` on a `var s: T`, `h += a` on an `f64` `h`,
-and their f32 forms — warns (*integer arithmetic with an f64 right operand* and its kin) only where the base is bound:
-`blend(3, 5)`, `blend<i64>(..)`, `&blend`, a method or an operator at i64, a global's initializer, or a generic whose
-own base is bound so (`ou(3, 5)` with `ou<T>` calling `blend(x, y)`). A closure literal in the body is the base's too:
-`|x| { var s: f64 = a + half(1.0); .. }` with a captured `a: T` warns only where the generic's base is bound, and a base
-bound inside one is held on the generic. Called only at `f64`, or never, `blend` warns nothing, and each instance judges
-its own operands as any fn does (at `f32`, `a + half(d)` warns *f32 arithmetic with a non-f32 right operand*: `half(d)`
-is an f64 there). An operand typed without `T` warns at the definition, called or not, though its tokens name a
-`T`-typed value: `k + half(d)` with `var k = 5`, `sizeof(T) * half(4.0)`, a field (`s.a + half(1.0)`, `s.a +=
-half(1.0)`, `half(1.0) < s.a` — even beside a parameter `a: T`; from 6.8.5 the `n: i64` of a `b: Box<T>` too), a call
-whose callee declares its return without `T` (`isf(a)` with `fn isf(x: f64): i64`, a method of one, `szt(a)` with
-`fn szt<U>(x: U): i64`, an untyped return, `mkp(p)` with a `: *U` return, read as the pointer), a builtin's call
-(`f64_to(a)`), a subscript's index (`arr[a] += half(1.0)`),
-a `*T` (or `T[4]`) read as the pointer (`p + half(4.0)`), and an operator whose result is an integer at every `T` (`(a <
-2)`, `a % 2`, `a << 1`, `(a & 1)`, `&a`, `!a`). Only an operand whose value is typed by `T` is held — `id(a)`, `gen2(p,
-0)` with `fn gen2<U>(x: *U, k: i64): U`, `mkp(p)[0]`, `p[i]`, a generic method's `s.gm(a)`, and a dereference (`*p`,
-`*mkp(p)`, `**pp` of a `pp: **T`: the element through a narrow pointer, an `f32` at `T` = `f32`, by the dereference rule
-of [Pointers](#pointers)). Through 6.7.24 each such mix warned at the definition, called at f64 or never (the values
-were right). An untyped name bound to one value of `T` is one too, whatever gives it: a method's result, a carrier's
-field declared with `T`, a dereference, an `if` value, an operator whose first operand is one (`var e = o.mv(x);`
-`var e = idv(x) + x;`, then `e + 1.5`; 6.8.5, it warned at the definition). Pinned by
-`tests/gates/frontend/generic_base_float_mix_warn.sh`.
+**Only a whole argument binds.** `g(h * 2.0)` with an f64 `h` binds `i64`, and `g(p + q)` whose operator gives a struct over
+8 bytes is refused for it: write `g<Pt>(p + q)`. Parentheses around the whole argument change nothing, and `callptr(&f, ..)`
+binds what `f(..)` does.
 
-**A generic is not refused for an i64 that nothing calls it at** (6.8.5, the user's D1 of 2026-12-25). What a body means at
-some other type alone is no error of the generic. It waits on the base, and is printed, once and at its place in the body,
-when something uses the generic at an i64: the uses are those of the float mix above, a call from a fn nothing calls too.
+**Through `p: *T`** it is what the argument points at:
+
+- a `*S`, whatever gives it, `&s` of a struct or of an array of structs, and a struct value itself, whose address is passed:
+  `S`. A struct value written `*p` is no address and is refused;
+- a `*i8` .. `*i32`, `*f64` or `*f32`, and `&x` of a variable of such a type: that type, so `p + 1` steps by it. A pointer to
+  an unsigned type or a `bool` binds `i64`;
+- a pointer plus or minus `n` is still that pointer. `&s + n` is a byte pointer and binds `i64`;
+- `*pp` of a `**S`: `S`.
+
+**Through `pp: **T`** a `**S` or `&p` of a `*S` binds `S`, and `***T` reads one star more. A pointer with fewer stars than
+the parameter binds `i64`.
+
+**Through a generic struct** the argument's instance binds: a `Box<Pt>`, or a pointer to one, binds `Pt` through `b: Box<T>`
+and through `b: *Box<T>`.
+
+### Type arguments
+
+A type argument is a struct, `i8` / `i16` / `i32` / `i64`, `f32` / `f64`, a `Vec<..>`, or a type parameter in scope. Anything
+else is an error that names it: *unknown type 'Nope' as a type argument (a type argument is a struct, i8/i16/i32/i64,
+f32/f64, or a type parameter in scope)*. For an enum write `i64`.
+
+- **They nest**: `Vec<Box<i64>>`, `g2<P<P<R>>, i16>`, in every place where a type is written. `sizeof(Box<i32>)` is the size
+  of that instance, and `sizeof(Vec<i64>)` is 8, a handle.
+- **What takes a list takes the right one.** Too many is *'Box' takes 1 type argument, 2 given*. What is no generic takes
+  none: *'Pt' is not a generic struct: it takes no type arguments*, *'nf' is not a generic fn: it takes no type arguments*.
+  `Result` and an enum that declares type parameters read their list and stay the word that they are; `Option`, `cstring` and
+  an enum without them take none.
+- **A generic hands its `T` on**: `fn outer<T>(p: T) { return inner<T>(p); }` calls the instance of `inner` for each `T`.
+- **An address has no list**: `&g<i32>` is refused, and `&g` is the i64 instance. Wrap the call in a fn that is not generic
+  and take that one's address.
+- `a.n < k` and `p.n < k >> (j)` stay comparisons where the struct has a field `n`.
+
+Names in a signature are looked up at the definition, called or not: `fn gm(m: Mp<K, V>)` with `K` no type and no parameter
+of `gm` is *unknown type 'K' as a type argument*.
+
+### How a generic is compiled
+
+The body is compiled once with `T` = i64, and that is the instance every i64 call uses. Another type gets its own instance
+the first time it is needed, and every later call with that type uses it. `T` is resolved at compile time; nothing is
+dispatched when the program runs. A diagnostic, a coverage dump and an object's symbol table show an instance as `add$i32`,
+`Box$Pt`, `g2$i32$P`. An error or a warning in the body is printed once, however many instances there are.
+
+A small body with no branch is compiled in place of its call.
+
+`CYRIUS_MONOMORPH=0` turns the instances off, and then a call with written type arguments is refused by name.
+
+**An `object;` and a `shared;` build** export a generic by its plain name, and that is its i64 instance: C calls `idv(7)`.
+One that has none is not exported (next section). The object's symbol table lists it as the weak symbol `g<T>`.
+
+### A generic without an i64 instance
+
+A generic that uses `T` as a struct has no i64 instance:
 
 ```
-fn g<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }   # an f64's
+struct Pt { x; y; }
+fn sum<T>(p: T): i64 { return p.x + p.y; }
+fn run(): i64 {
+    var p: Pt; p.x = 40; p.y = 2;
+    return sum(p);               # 42: T is Pt
+    # sum(5), sum<i64>(5) and &sum are refused
+}
+```
+
+Every use that would need one is an error that names the generic, *generic 'sum' has no i64 (or other scalar) instance*, with
+a note at the line that needs a struct. That holds for a field, for `offsetof(T, f)`, for `return &n;` from a fn that returns
+a struct, for a struct over 8 bytes stored in a `T`, and for a generic that hands its `T` on to such a one:
+`fn outer<T>(p: T) { return sum(p); }` refuses `outer(5)` too. A `T` that lies two fields deep (`o.inner.v` with `o: Out<T>`)
+is not handed on: bind it first, `var t: T = o.inner.v;`.
+
+**An error that depends on `T` waits for a use.** What is wrong at an i64 alone is no error of the generic. It is printed,
+once and at its place in the body, when something uses the generic at an i64:
+
+```
+fn g<T>(x: T, n: i64): T { return if (n) { x } else { 1.5 }; }   # right for an f64
 fn idv<U>(x: U): U { return x; }
-fn a<T>(r: *T): i64 { return idv(*r).a; }                         # a struct's with a field `a`
+fn a<T>(r: *T): i64 { return idv(*r).a; }                        # right for a struct with a field `a`
 
 g(2.5, 1);    # 2.5
-g(2, 1);      # error, at the 1.5 above: if expression branches differ in type: an f64 here, an integer before it
+g(2, 1);      # an error, at the 1.5 above: if expression branches differ in type: an f64 here, an integer before it
 ```
 
-What waits is a refusal of a value that comes from `T`:
+That goes for the kinds of an if-expression's branches, a field or a method of a value whose type comes from `T`, a `match`
+arm `V(n) =>` over a value of `T`, a `dyn` made from one, a struct of `T` that is passed, copied, stored or returned as
+another one, and a slice of `T`. The warning for a mix of an f64 and an integer waits in the same way:
+`return a + half(d) * 2.0;` with `a: T` warns where `blend(3, 5)` is called, and says nothing where every call is at f64.
 
-- an `if` value with a branch of `T` beside an f64, an f32 or a small struct, and one whose struct is over 8 bytes at an
-  i64 alone (`Two<T>` with two `T` fields is 8 at an i32);
-- a field, a method or a store on the result of a generic call or method (`idv(*r).a`, `idp(r).a = 5;`, `o.mv(x).m()`),
-  on a value in parentheses (`(*(h + 1)).a` with `h: *T`, `(**p).a` with `p: **T`), and on a `T` field of such a result
-  (`idv(t).u.a` with `t: Two<T>`); and on an untyped name bound to such a value (`var v = o.mv(x); v.a`), or to an
-  operator's result whose first operand is one, where some struct has that operator (`var v = x + y; v.a`);
-- a `dyn` formed from a `*T` or a value of `T` (`show(h)`), and an operator's result passed to a struct parameter
-  (`take(x * 2.0)`);
-- the bare name of a struct of `T` that a closure captured (`|n| n + s` with `var s = Two<T> { x, x };`): a word at an i32,
-  the closure's copy at an i64. A struct with more than 8 bytes at every `T` is refused where it is written (*Closures*);
-- the width of a slice's elements, where one side's is that of `T` (`var u: [i32] = s;` with `s: [T]`; *Slices*);
-- a struct that is the right one at some `T` alone (6.8.6; each was refused, also at that `T`). With `mk(): Box<P>`: passed by value
-  (`take(b)` with `b: Box<T>` and `fn take(b: Box<P>)`), copied (`var c: Box<P> = b;`, `c = b;`), declared from a call
-  (`var c: Box<T> = mk();`), stored in a field, an element of a literal, returned (`return b;` from a `: Box<P>`, `return x;` with
-  `x: T` from a `: P`), `P2 { x, 1 }`, which is short of a field while `x` is one word, and `Box<T> { 7, 8, 5 }`, which has
-  an element too many while a `T` is one;
-- a `match` arm `V(n) =>` or `W() =>` of an [inline enum](#over-an-inline-enum--vx--binds-the-payload-6723) over a value of `T`
-  (6.8.6): `match x { V(n) => { .. } _ => { } }` with `x: T`, over an untyped name bound to one (`var y = x; match y`), and over
-  a `T` that a closure captured. Used at the enum it binds the payload; `g(5)` is *a match arm names a variant, and `V(n)`
-  calls its constructor ..*. Through 6.8.5 the first ran no such arm at an i64, with no message, and the other two were
-  refused where they are written, for the enum too.
-
-What is wrong at every `T` is still refused where the generic is written, called or not: `if (n == 1) { x } elif (n == 2)
-{ 1 } else { 1.5 }` (no `T` makes one kind of the last two), `plain(n).a` with `fn plain(n: i64): i64`, an undefined name
-beside any of these. (An `if` value inside an operator or a call in another one's branch, `2.0 * (if ..)`, is said only when
-something uses the generic.) Through 6.8.4 each of them was refused there, though every call was at the type that takes it. Pinned
-by `tests/gates/frontend/generic_judged_where_used.sh`.
-
-**An object gives away a generic only where it has an i64 instance** (6.8.5). An `object;` and a `shared;` build export a
-generic by its plain name, and that is its i64 instance: C calls `idv(7)`. A generic that has none is not exported: one an
-error waits on, as above, one that uses `T` as a struct, one whose bound i64 misses, and one that calls such a generic with
-its `T`. A caller in another object gets the linker's *undefined reference*, and `dlsym` finds nothing. The object's symbol
-table lists it as `g<T>`. Through 6.8.4 the last three were exported, and answered 0 or a value computed with it.
-
-**A generic that uses `T` as a struct has no i64 instance.** When a `T`-typed
-value — a parameter or a `var q: T` local, or a struct carrier's `T` field (`b.v.y`
-with `b: Box<T>` / `b: *Box<T>` or a `var x: Box<T>` local, where `Box` declares
-`v: T`; 6.7.11, before it such a definition failed to parse, called or not) — is
-used as a struct (`p.y`), there is
-no valid i64 form, so the base is a dead stub, and any use that would reach it is
-a compile error naming the fn: a scalar call (`g(5)`, `g<i64>(5)`, `g<i32>(5)`,
-in any position, tail included), `&g`, and a generic that FORWARDS its own `T` to
-such a generic (`fn outer<T>(p: T) { return g(p); }` makes `outer(5)` an error
-too, whichever order the two are defined in). Call it with a struct argument or a
-struct type argument (6.6.10; before that each of these compiled and returned 0).
-A use written after parentheses is the same use, the wrap transparent as everywhere (6.7.14's D24 (a); 6.8.0, an agent
-default (a12)): `(h).z`, `((h)).z`, `(x).z` for a `var x: T`, `(*p).z` and `(p).z` for `p: *T`, `(b).v.z`, `(b.v).z`
-and `((b).v).z` for `b: Box<T>` make the base the stub as `h.z` does, and run at a struct `T`; `(h).show()` and
-`(b.v).show()` under `T: Show` are bounded calls, a scalar `T`'s too, and `(h).other()` is refused by the bound as
-`h.other()` is; `rdb((b).v)` forwards `T` as `rdb(b.v)` does. Through 6.7.24 each was refused at the definition,
-called or not (*no struct type in scope for 'h'*), and `gg(5)` met that error instead of the stub's refusal.
-A dereference of a pointer to `T` is a value of `T` there too (6.8.0, an agent default (a19)): `rdb(*p)` with `p: *T`
-forwards `T` as `rdb(y)` with `var y: T = *p;` does — so do `rdb((*p))`, `rdb(*(p))`, `rdb(**pp)` with `pp: **T`,
-`rdb(*b.v)`, `rdb(*(b.v))` and `rdb(*pb.v)` for a carrier's `v: *T` field, `k.pick(*p)`, `gx(*p)` and `gx(mk1(*p))`
-into a stub carrier, and `gx(*pb)` with `pb: *Box<T>` (the carrier's value) — and `var r = idt(*p);` types `r` by
-`T`: such a forwarder is a stub, so `gg(&h)` with an `H` runs and `gg(&v)` with an `i64` is refused naming `gg`, its
-note at the forward. Through 6.7.24 each was refused at the definition, called or not (*generic 'rdb' has no i64 (or
-other scalar) instance*). `*h` of an `h: T`, `*pp` of a `pp: **T` (a `*T`: it forwards `T` into a pointer parameter
-only, *Through a pointer parameter*), `*b.v` of a `v: T` field and `*h + 0` are no value of `T` and keep that refusal.
-`offsetof(T, f)` with `T` the generic's type parameter names a field of T, so it makes the base a stub too
-(6.7.21): `g<i64>()` is refused, its note *'g' takes `offsetof` of its type parameter 'T', which names a field of
-it*, and `g<Bone>()` reads Bone's offset. So does a path that steps through a field typed by `T` inside a generic
-struct's arguments — `offsetof(Box<T>, v.z)` with `Box` declaring `v: T`, `offsetof(Pair<i64, T>, b.z)`, and through
-nested generics at any depth (`offsetof(Box<Box<T>>, v.v.z)`, `offsetof(Out<T>, w.v.z)` with `w: In<T>`): the note
-is *'g' takes `offsetof` through a field typed by its type parameter 'T', which names a field of it*, pointing at
-the `T` in the list. A path that never steps past such a field keeps its i64 instance — `offsetof(Box<T>, n)` is 8
-there, and `offsetof(Pair<T, Q4>, b.z)`, which steps through Q4, is 16.
-The carrier rule looks one field deep: a field typed `Box<T>` inside another carrier
-(`o.inner.v.y` with `o: Out<T>`) is not followed — bind the value to a `T`-typed
-local first (`var t: T = o.inner.v; return t.y;`), which makes the base the stub.
-Only the name a chain starts with is read: a field of a field — `g.v.v = v` with `g: G1<Box<T>>`,
-`q.a.k` beside a parameter `a: T` — is no use of the parameter its field shares a spelling with
-(6.7.16; through 6.7.15 it was, so `mkn<i32>(33)` was refused *generic 'mkn' has no i64 (or other
-scalar) instance*).
-A generic method's scalar call is refused the same way, naming the method as the call
-spells it: `p.pick(9)` and `p.pick(h)` (an `f64`) are refused *generic 'P.pick' has no
-i64 ... instance*, as `P_pick(p, 9)` is naming `P_pick` (6.7.11; before it they compiled
-and returned 0; through 6.7.14 the method spelling was named `P_pick` too, and so was a
-bound's refusal of `p.bm(3)`, now *generic 'P.bm'*), and a generic that forwards a `T`-typed
-name into such a method — `fn o<T>(p: P, t: T) { return p.pick(t); }`, or a
-generic method's `self.pick(w)` — is a stub too: `o(p, 5)` is refused, `o(p, q)`
-calls `o$Q`. The receiver may be a name, a field chain (`h.p.pick(t)`, `x.hp.p.pick(t)`
-through a `*H` field) or a call's result (`mk().pick(t)`, `mkh().p.pick(t)`, a method
-call's `h.gp().pick(t)`, a generic's plain `: P` return). A local typed by a generic call is
-typed as the parser binds the call: `var r = gd2(&GPP); return r.pick(t);` with
-`fn gd2<T>(pp: **T): T` and `GPP: *P`, and `var r = gd(gpi(&GP0));` with `fn gpi<T>(x: *T): *T`,
-forward `t` into `P.pick` as `gd2<P>(&GPP)` does — every `**T` source (a `**P` local,
-parameter, global or field, `&pl`, a `: **P` call, a generic `: **U` one, wrapped, `+ 0`, a
-`***T`), a generic `: *U` call at any depth, and a `pp: **Box<T>` carrier (6.7.16; through
-6.7.15 such a forwarder was refused naming `P.pick`, its i64 base reaching the stub method).
-A `T` forwarded inside a struct carrier counts the same: a struct carrier's name (`gx(b)`
-with `b: Box<T>`; 6.7.16: a `pp: **Box<T>` parameter or local into a stub's `**Box<U>`) or a generic call carrying `T` (`gx(mk1(x))`, `gx(mk1<T>(x))`, nested
-`gx(wrap(b))`) passed to a stub `fn gx<T>(b: Box<T>)` — or to a stub generic method — makes the
-forwarder a stub: `outer(p)` and `outer<Pt>(p)` call `outer$Pt`, `outer(5)` is refused naming
-`outer` (6.7.14; through 6.7.13 the forwarder's definition was refused, called or not,
-naming `gx`). So does the forwarder's `T`-typed value itself, whole in the carrier position
-(`fn outer<T>(x: T) { return gx(x); }`, or a `p: *T` / `var y: T` name): `outer(b)` with
-`b: Box<Pt>` calls outer's `Box<Pt>` instance, whose `gx(x)` binds gx's `T` to `Pt`, and `outer(5)` is refused
-naming `outer` (6.7.15; through 6.7.14 the definition was refused naming `gx`).
-Two more lines need `T` to be a struct (6.7.16, the user's D1 of 2026-10-19): `return &n;` with `n` typed by `T` in a fn
-returning a struct (`&n` is that struct only when `T` is it), and a struct result over 8 bytes stored in a name typed
-by `T` (`var y: T = mk();`, `y = mk();`, `p = mk();` into a `*T`, and — 6.7.16, D99 — `*p = mk();` through one) — at `T = i64` they returned a dead slot's address and
-kept the struct's first word. A generic callee's result is the one its call makes at its binding (6.7.16): `var y: T =
-mkg1(q);` with `q` a 16-byte `Q` stores a `G1<Q>`, as do `b.mkg(q)` and `b + q` (a generic operator fn binds as its
-call does, D85 (a)), and a `: U` method or operator fn returning `q` stores the `Q` — each needs a struct, where they
-were read as the base's `G1` (8 bytes) or as no struct. The refusal's note names the line that needs a struct (for a forwarder, the forward and
-then that line): *note: <source>:4:42: 'h' returns \`&n\` as a struct, and n is typed by its type parameter*.
-An untyped local holding a value of `T` takes `T`'s type in each instance (6.7.16, the user's D102 of 2026-10-20):
-`fn g<T>(x: T): i64 { var y = x; return y.b; }` returns `q.b` from `g(q)`, as `var y: T = x;` does, and at a scalar `T`
-its `y.b` makes the generic a stub as `x.b` does — so do `y.m()`, a field store, `y = mk();` (a struct result over 8
-bytes stored in it), a forward of `y` into a stub and a closure reading `y.b` — while a bounded `T`'s `y.show()` calls
-the bound's impl, a scalar's included. The value is the whole initializer: `x` itself, wrapped (`(x)`), another such
-untyped local, a struct carrier `b: Box<T>` by value (the local is then a carrier, as `var c: Box<T>` is), or a generic
-call whose `: U` / `: G<..U..>` return binds `U` to such a value (`id(x)`, `id<T>(x)`, `idp(&x)`, `mkbox(x)`) — through
-a chain of such locals of any length and calls nested to any depth, as the instance types them. A `*T`
-value (`var y = p;`), `*p`, `x.f` and `x + 1` leave the local untyped, as the instance does, and so does a name a
-closure's own parameter (`|x| { var y = x; .. }`), a `for x in` loop or a destructure's name in an inner block (`{ var q, x = f(); .. }`)
-rebinds, where it rebinds it: there `y.b` is refused at the definition. Through 6.7.15 each such
-use was refused at the definition, called or not: *no struct type in scope for 'y'* (`y = mk();` with 6.7.15's D33
-words).
-The rebound name itself is the rebinding's own untyped word too (6.7.17, the user's D1 of 2026-10-22): in
-`fn g<T: Show>(x: T)`, the `x` of a closure's `|x| { return x.show(); }`, of `for x in 0..2 { .. x.show() .. }` and of
-`{ var q, x = two(); x.show(); }` is no `T` value, so each `x.show()` / `x.b` there — a field store, `x = mk();`,
-`return &x;`, `x[0] = mk();`, a forward of `x` into a stub, a carrier's `|b| b.v.b` and `b.v.show()` alike — is what
-a plain fn makes of it, at the definition (*no struct type in scope for 'x'; a method call needs its struct
-declaration* for `x.show()`, *a '.field' access* for `x.b`), as `fn h(x: Pt)` refuses the same body. Through 6.7.16 they were read as `g`'s own `x: T`: a bounded `x.show()` called
-the bound's impl on the closure's word (SIGSEGV at `T = Pt`; `g(7)` ran it through `impl Show for i64`), and `x.b` made
-the generic a stub, compiled when never called. The rebinding reaches where the parser binds it: a range's end bound
-reads the loop variable (`for x in 0..x.b`), its start bound and a collection the enclosing `x` (`for x in x.a..5`), and
-a destructure's right-hand side the enclosing `x` (`{ var q, x = pr(x.b); .. }`; in `g`'s own scope the second `x` is a
-*duplicate variable*, 6.8.2). `g`'s own `x` read after the closure, the
-loop or the destructure's block closes — or captured by a closure that does not rebind it — is unchanged. A generic
-whose `i64` base is not parsed — a bounded one with no `impl` of its bound for `i64`, or a stub — refuses its first
-such use at the definition all the same, never called included, with the same words at the same place (its other
-lines are judged in each instance), once for its statement. Written after parentheses it is the same use — `|x| (x).b`,
-`((x)).b`, `(x).show()`, `(x).b;` — and `(*x).b` is refused in the parenthesised value's words, as an instance refuses
-it (6.8.0; through 6.7.24 a never-called stub compiled them, and `|x| { x.b; .. }` there said a second *expected '='*
-beside the refusal). A base no call ever instantiates — like a trait default no impl inherits, or every
-impl overrides — is still read once for its syntax (6.7.17; every fn body is parsed, called or not): a syntax error in
-it is refused at its token in a plain fn's words (`return 1 +;` is *unexpected ';'*), so is a statement its shape
-alone refuses — `(s).a = 1;`, `(n) = 7;`, `(pn)[0] = 1;`, `(s).a;`, `break;` / `continue;` outside a loop or out of a
-defer body, a destructure with no call (`var a, b = 5;`), a typed or defaulted closure parameter (`|a: i64|`,
-`|a = 1|`), an if expression with no else or with a branch that is not one expression (6.8.4), `a[i][j]`, `a[i].x`,
-`&a[i]`, `(e)[i]`, a float index (`a[1.5]`), `&s.f`,
-and a subscript of a local the body declares (or a closure's parameter) that is no typed array, `*T` or slice — each
-refused under `--syntax-only` too (6.8.0; through 6.7.24 they compiled there; a parameter's subscript is judged in each
-instance, its type being `T`'s) — and so is a name undefined in
-every instance, one that does not depend on `T` (`return zz;` is *undefined variable 'zz'*, as in a plain fn nothing
-calls; not under `--syntax-only`, where a name is a sibling file's — the agent default D110, 2026-10-22). A global
-declared after the first top-level statement, below the generic, is in scope there, as it is in an instance a call
-below that declaration mints (a plain fn above it refuses the name). Through 6.7.16 such a body compiled unread, and through 6.8.0 nothing else in it
-was judged.
-
-**A body no call instantiates is judged as a plain fn's is, for what is wrong whatever `T` is** (6.8.1, the user's D4,
-2026-12-22): a type error (`var l: P3 = GL; l += GL;` is *compound assignment to struct 'l' is refused*), a call's argument
-count, an unknown field of a struct the body names, a `bool` given a number, a mismatched `return` — in a plain fn's words,
-at a plain fn's place, once. Beside a value of `T` the rest of the statement is still judged: `x.show(two(1))`, `if (x.a >
-two(1))`, `var y: T = two(1);`, `P3 { x.a, 1 }`, `n = if (n) { x.a } else { GL };`, `x.o[GL]` and `x.a = [1, 2];` each
-report. A struct that carries `T` is judged as a struct: with `b: Box<T>`, `b.nope`, a wrong value for a field declared
-without `T`, `if (b)`, `b = GL;` and `var i: i64 = b;` are refused, `b.v` is `T`'s. What an instance could satisfy is not
-refused — any use of a `T` value itself (`x.a`, `x.m(..)`, `x + 1`, `*p` of a `p: *T`), passing one anywhere, a bound on
-it: each instance judges those.
-
-Four things of such a body wait for an instance though they may be wrong at every `T`. The value of a generic's call whose
-type argument is read from a `T` value that is no plain name (`var c: P2 = mkb(x.a, 1);`: which `Box` it is, is not known;
-its arguments are counted). An `if` value both of whose branches follow `T`. A rule about the value of a `const` that
-follows `T` (`const Q = "a" + sizeof(T);`; the names in it are judged). And after a token the parse cannot take, the rest
-of that statement: one of the errors a plain fn's would add may be missing.
-The same goes for a generic method, and for a trait default no impl inherits (there `self` is what is not known). Such a
-body needs its includes like any other: a closure with captures in it wants `lib/alloc.cyr`.
+**What is wrong at every `T` is refused where the generic is written**, called or not: a syntax error, an undefined name, a
+wrong number of arguments, an unknown field of a struct that the body names, a `break` outside a loop, a mismatched `return`.
 
 ```
 struct P3 { x; y; z; }
@@ -11291,235 +10837,84 @@ fn g<T>(x: T): i64 {
 # error: unknown field 'nope' on struct 'P3'
 ```
 
-```
-struct Pt { x; y; }
-fn sum<T>(p: T): i64 { return p.x + p.y; }
-fn run(): i64 {
-    var p: Pt; p.x = 40; p.y = 2;
-    return sum(p);               # 42 — T inferred as Pt
-    # sum(5) / sum<i64>(5) / &sum — error: 'sum' has no i64 (or other scalar) instance
-}
-```
+The same holds for a generic method, and for a trait's default body that no impl inherits.
 
-A signature may name a generic struct instance: `fn mk<T>(x: T): Box<T>` returns
-`Box<Pt>` from its `Pt` instance, and a plain `fn f(r: Box<Pt>): Box<Pt>` takes and
-returns the instance — `return mk(p);` and `return mk<Pt>(p);` included, in the
-register-pair (9-16 byte) and retptr classes alike (6.6.10; before that such a
-type was sized as the base `Box`, where `v: T` is an i64 — `r.v.x` failed to
-parse). As for a `var`, an all-`i64` argument list names the base struct itself.
-A generic's base — its i64 instance — reads its signature's list with `T` bound to i64, as its
-body reads the same annotation: `fn mkn<T>(v: T): G1<Box<T>>` returns a `G1<Box<i64>>` from its base
-(`mkn(33).v.v`) and a `G1<Box<Pt>>` from its `Pt` instance, a bare `: G1<T>` is still the base `G1`,
-and a generic's `b: Box<Pt>`, `b: *Box<Pt>`, `g: G1<Box<T>>` or `: Box<i32>` names the instance in every
-instance, its base included (6.7.16; through 6.7.15 the base read every such list as the base struct,
-so `var g: G1<Box<T>>; .. return g;` was refused at the definition, *a fn returning the struct `G1`
-takes a value of that struct .. got `g` (a `G1$Box`)*, and `b.v.y` did not parse).
-A pointer to one is a return type too: `fn mkp<T>(x: T): *Box<T>` returns a `*Box<Pt>` from
-its `Pt` instance (`mkp<Pt>(p).n`, `var q: *Box<Pt> = mkp(p);`, and a `*Box<T>` carrier
-infers from the call: `gp(mkp(p))`) and a `*Box` from its base (6.7.14; through 6.7.13
-the definition was refused, *unknown type 'T' as a type argument*, twice).
-A signature's type arguments are read at the definition as a `var`'s are, whether or not the fn is
-called: `fn gm(m: Mp<K, V>, b)` with `K` / `V` neither types nor the fn's own type parameters is
-*unknown type 'K' as a type argument*, and so are `m: *Mp<K, V>`, `: Mp<K, V>` and `m: Box<Zork>`
-(6.7.14; each compiled as the base struct, and `m: Box<Zork>` took a `Box<i64>`). So, since 6.7.15, are a
-multi-value return element `fn mv(): (Box<Zork>, i64)`, a trait member's `fn a(self, b: Box<nosuch>): i64;` and a
-fn-pointer parameter's `cb: *fn(Box<Zork>): i64` — each refused once, used or not (the user's D7 (a), 2026-10-18;
-through 6.7.14 they compiled as the base `Box`). A generic's own `fn gm<K, V>(m: Mp<K, V>)`, a trait member's own
-`fn g<U>(self, b: Box<U>): U;` and a struct declared below the fn are type arguments as before.
-A `: T` return in an instance whose `T` is a struct returns that struct by value,
-as a `: Pt` fn does (`fn id<T>(x: T): T` — `var q: Pt = id(p)`; 6.6.10, it used to
-return the struct's address); `Str` keeps its heap-handle return.
-A multi-value return's element typed by a type parameter is the instance's binding the same way:
-`fn mm2<V>(x: V): (V, i64)` returns `(f64, i64)` at `V = f64`, so `var a, b = mm2<f64>(h);` binds `a` as an
-`f64` — in every spelling: the inferred `mm2(h)`, a method's `p.mm<f64>(h)` / inferred `p.mm(h)`, a tuple capture
-`var t: (f64, i64) = mm2<f64>(h);`, a multi-value assignment (6.7.16; through 6.7.15 every instance's `V` element
-was an `i64` word: `a * 2.0` was integer arithmetic on the double's bits, and the `(f64, i64)` capture was refused).
-The checks read the instance's values too: `var t: (i64, i64) = mm2<f64>(h);` is refused (it returns `(f64, i64)`),
-as for a fn written `(f64, i64)`. A narrower integer (`V = i32`) stays an `i64` slot, as `(i32, i64)` does. An element
-may be a pointer to a struct of `V`'s, `fn at<V>(p: *Box<V>): (*Box<V>, i64)`, an `i64` slot as every pointer element is
-(6.8.1; it was refused *unknown type 'V' as a type argument*, where `: *Box<V>` alone compiled).
+### Values of type `T` in the body
+
+- Parentheses and a dereference keep the type: `(h).z`, `(*p).z`, `rd(*p)` with `p: *T`.
+- **An untyped local that is given a value of `T` has `T`'s type in each instance**:
+  `fn g<T>(x: T): i64 { var y = x; return y.b; }` works for a struct. The value is `x`, another such local, a `Box<T>`, or a
+  generic's call that returns the `T`. `var y = p;` of a `*T`, `x.f` and `x + 1` leave it untyped.
+- **A name that hides the parameter is a word**: the `x` of `|x| x.b`, or of `for x in 0..2 { x.b }`, is not the generic's
+  `x`, and its field is refused at the definition.
+
+### Generic types in a signature
+
+`fn mk<T>(x: T): Box<T>` returns a `Box<Pt>` from its `Pt` instance, and a `: T` return gives a struct by value where `T` is
+one. A plain fn may name an instance, `fn f(r: Box<Pt>): Box<Pt>`. A pointer to one (`: *Box<T>`) and an element of a
+multi-value return (`: (T, i64)`) work the same way: `var a, b = mm2<f64>(h);` gives `a` as an f64. As in a `var`, a list of
+nothing but `i64` names the base struct.
 
 ### Generic structs
-
-A struct may be parameterized too:
 
 ```
 struct Pair<T> { a: T; b: T; }
 struct Box<T>  { value: T; }
 fn run(): i64 {
-    var p: Pair<i32>;            # instance with i32 fields
+    var p: Pair<i32>;            # its fields are i32
     p.a = 40; p.b = 2;
     return p.a + p.b;            # 42
 }
 ```
 
-A union takes no type parameters: `union U<T> { a; }` is refused at its `<` — *a union takes no type parameters* —
-once, and a use's list (`var u: U<i64>`) says nothing more (6.7.17, the user's D5; it was pass 2's parse error *expected
-'{', got '<'*).
+- **The instance has the layout of its types**, packed: `Pair<i32>` is 8 bytes, and in a `Box<Point>` the next field stands
+  behind the whole `Point`. `Box` alone, and `Box<i64>`, are the struct with every `T` an i64.
+- **A literal names its type arguments**: `Box<Point> { p, 5 }`, `Pair<i32> { 40, 2 }`. So does a global:
+  `var G: Box<Point> = alloc(16);`.
+- **A field may be an instance**: `struct H { a: i64; b: Box<i32>; }`, and `w: Box<T>` inside a generic struct follows its
+  `T`. A struct cannot hold itself this way either: hold a pointer, `b: *A`.
+- A union takes no type parameters.
+- ⚠ A struct with a `#derive(Serialize)` cannot hold an instance inline: no instance has a codec.
 
-The type argument may itself be a struct (`Box<Point>`) — the instance's field
-is laid out at the concrete type's size, so a following field lands at the right
-offset. Each distinct `Struct<type-args>` mints one deduped instance.
+### Trait bounds
 
-A **literal** of a generic struct names its type arguments the same way — `Box<Point> { p, 5 }`,
-`Box<Point> { 1, 2, 5 }`, `Pair<i32> { 40, 2 }` — in a fn, in the leading declaration block and
-after the first top-level statement (6.6.12; before it every one was
-`undefined variable 'Box'`). It is the same instance an annotation names, so
-`var b: Box<Point> = Box<i64> { 1, 2 };` is a compile error, and `Box { .. }` with no
-arguments is the base (all-i64) struct. So is `Box<i64>` written out, as an annotation and as a
-type argument alike: `gx<Box<i64>>(bx)` with `bx: Box<i64>` calls the instance `gx(bx)` calls
-(6.7.15; the type argument minted a second `Box$i64`, and the call was refused as a different
-struct type).
-
-A **global** takes the instance too, wherever it is declared: `var G: W1<Pt> =
-alloc(16);` ahead of the first top-level statement reads and writes `G.v.x` and passes
-`G` where a `W1<Pt>` is expected (6.6.11; before it a global declared in that leading
-block was typed as the base `W1`, where `v: T` is an i64 — `G.v.x` failed to parse and
-`w1s(G)` read the wrong storage). A global declared after a statement already did.
-
-**A field may name a generic struct instance (6.7.1)** — `struct H { a: i64; b: Box<i32>; c: i64; }`,
-`p: Box<Pt>`, `q: Pair<i32, Pt>`, `nb: Box<Box<i32>>`, in a struct or a union — laid out at the
-instance's size (packed: `Box<i32>` is 4 + 8 = 12 B, so `H` is 28). Inside a generic struct, `w: Box<T>`
-follows the instance (`W<Pt>`'s field is a `Box<Pt>`) and is the base `Box` in the base `W`. A field
-naming the struct being defined — `b: W<i32>` in `W<T>`, or `b: Box<A>` in `A` — is refused: the struct
-would contain itself (hold it by pointer, `b: *A`). Before 6.7.1 such a field was `expected identifier,
-got '<'`. `#derive` reads nested type arguments too (`xs: Vec<Box<i64>>`, `ps: Vec<Pair<i64, i64>>`;
-before 6.7.1 they stopped its field walk, and every field after one had no derived code). ⚠ A
-`#derive`d struct cannot hold a generic instance INLINE: the derive computes its layout before
-types exist and refuses it at its layout check, as it refuses any inline struct that is not itself
-derived.
-
-**Type arguments nest (6.6.17)** wherever a type is written — `var x: Vec<Box<i64>>`,
-`var b: Box<Vec<i64>>`, `var z: Box<Box<i32>>`, a parameter, a global, a `Vec<Box<i64>>`
-field, `idv<Vec<i64>>(x)`, and a multi-value return element `(Box<i64>, i64)` — with the
-lexer's `>>` closing two lists. `sizeof(T<..>)` is the size of the instance the same
-annotation declares — what `var b: Box<i32>` occupies (4 for the `Box` above, 16 for
-`Pair<i64>`); `sizeof(Vec<i64>)` is a handle's 8. Before 6.6.17 `Vec<Box<i64>>` ran to the end of the file
-(`expected '=', got end of file`), `Box<Vec<i64>>` and a `Vec<Box<..>>` field were refused,
-and `sizeof(Box<i64>)` and `(Box<i64>, i64)` were `expected ')', got '<'`.
-
-**Status & limits.** Generic functions and structs are supported over
-i64, `f64` (inferred from a whole f64 argument since 6.7.9), narrow scalars
-(`i32`/`i16`/`i8`), and struct type arguments, inferred or explicit, with any body (a small straight-line body is inlined at its call sites;
-anything else is an ordinary call). An inlined body's `return` is its own: inside a fn that returns a
-struct by value it is never judged by that fn's struct (6.7.14; through 6.7.13 `fn gpg<T>(): *T { return
-GPA; }` called in a fn returning a 9-16 or 24 byte struct was refused, naming the enclosing fn's struct;
-an `#inline` fn the same). A generic takes at most two type parameters: a third (`fn g3<A, B, C>`,
-`struct Three<A, B, C>`, bounded or not) is refused at the declaration, once, by name — *a third
-type parameter 'C': a generic takes at most two type parameters* — and its uses say nothing more
-(6.7.16, the user's D8; through 6.7.15 it was accepted and bound nothing: `g3(1, 2, s)` read
-`sizeof(C)` as 8 for a 24-byte struct). So is a trait member's own third, `trait T { fn g<A, B, C>(self, c: C):
-i64; }`, at the member — with or without a default body, whatever its impls declare (6.7.16, the user's D92; a
-bodiless member's compiled, and so did an impl declaring `<A, B>` for it). Each entry of a
-type-parameter list is a name (with its bound): one that is not — `struct P<5>`, `struct R<T, 5>`, `enum E<5>`,
-`fn f<5>()`, a trait member's `fn g<5>(self)`, `<T<i64>>`, an empty entry `<,T>` / `<T,,U>` / `<T,>` — is refused at
-that token, once per list, under `--syntax-only` too: *a type parameter is a name, got number 5* (6.7.17, the user's
-D3; through 6.7.16 the token was stepped unread). A list closed by a `>>` that closes more than it is the header's
-error at that closer — `fn f<T>>(x)` *expected '(', got '>>'*, `struct B<T>> {` / `enum E<T>> {` *expected '{', got
-'>>'* (6.7.17; the extra level was dropped). A
-struct type argument works in either slot of a two-parameter generic — explicit
-(`g<Pt, i64>`, `g<i64, Pt>`) or inferred (`g(p, 2)`, `g(5, p)`, `g(p, q)` with two
-structs) — on every call path, struct receives and assignments included (6.7.1;
-from 6.6.10 to 6.7.0 it was a compile error, and before 6.6.10 the inferred form
-ran the i64 base). Enum generic params (`<T, E>`) remain syntactically accepted
-but type-erased.
-
-### Trait bounds (6.7.1)
-
-A type parameter may be **bounded** by one or more traits ([Traits and impl blocks](#traits-and-impl-blocks-670)):
+A type parameter may be bound to one or more traits ([Traits and impl blocks](#traits-and-impl-blocks-670)):
 
 ```
 trait Show { fn show(self): i64; fn twice(self): i64 { return self.show() * 2; } }
 trait Eq   { fn eq(self, o: Pt): i64; }
+struct Pt { x; y; }
 impl Show for Pt  { fn show(self): i64 { return self.x * 10 + self.y; } }
+impl Eq   for Pt  { fn eq(self, o: Pt): i64 { return self.x == o.x; } }
 impl Show for i64 { fn show(self): i64 { return self + 1000; } }
 
 fn describe<T: Show>(v: T): i64 { return v.show(); }
 fn same<T: Show + Eq>(a: T, b: T): i64 { if (a.eq(b) == 1) { return a.show(); } return 0; }
 struct Shown<T: Show> { v: T; n; }
 
-describe(p);        # Pt's show
-describe(5);        # the i64 base: impl Show for i64
-describe<i32>(7);   # needs impl Show for i32
+# describe(p) with p: Pt    Pt's show
+# describe(5)               needs `impl Show for i64`: 1005
+# describe<i32>(7)          is refused: there is no `impl Show for i32`
 ```
 
-- **A bound is a contract.** On a bounded `T`-typed parameter or local (`v: T`, `p: *T`,
-  `var q: T`), `v.m()` must be a method of one of the bound's traits — a method no bound declares,
-  or one two bounds both declare, is a compile error at the generic's **definition**, whether or not
-  it is ever called — each one reported, every generic's and every call's of a body (6.7.16; through 6.7.15 the
-  first of a compile hid the rest) — and that is its one error: on a by-value receiver the refused call is no struct
-  use, so a scalar call (`g(5)`) adds no *generic 'g' has no i64 (or other scalar) instance* (6.7.20; through 6.7.19
-  it did, its note calling the method "a field"; a `*T` receiver's call is a struct use under any bound and keeps
-  it). The call is that trait's method for `T`'s impl: when `T` has two traits giving it
-  an `m` (`Pt_Size_size`, `Pt_Other_size`), `<T: Size>` calls `Size`'s. The explicit spelling (6.7.14) is the same
-  call: `v.other<i64>(1)` is refused as `v.other(1)` is, and a bound's own generic member called with its list —
-  `v.show<i32>(1)` with `trait Show { fn show<V>(self, k: V): i64; }` — calls `T`'s impl's `show` at `V = i32`, a
-  scalar `T` too (6.7.16, the user's D4; through 6.7.15 the explicit spelling escaped the contract and called the
-  instance's own method, and a scalar `T` refused it). A list is read so when every name in it is a type; `v.y < a,
-  b > (c)` stays two comparisons. Fields are not part of a
-  trait — `v.x` on a bounded `T` resolves per instance, as on an unbounded one. An **unbounded** `T`
-  keeps per-instance resolution: `fn f<T>(v: T) { return v.show(); }` compiles and works for any `T`
-  that has a `show`.
-- **A struct carrier's `T` field calls the bound too**: with `b: Box<T>` (or `*Box<T>`, or a
-  `var c: Box<T>`) whose `Box` declares `v: T`, `b.v.show()` under `T: Show` is the bound's call — not
-  a struct use of `T` — so `gs(bi)` with `bi: Box<i64>` calls `impl Show for i64`'s method with the
-  field's value, as `t.show()` on a `t: T` does, and `gs(b)` with a `Box<Pt>` calls Pt's (6.7.14;
-  before it the base was the struct stub, and `gs(bi)` was refused "uses its type parameter as a
-  struct"). The contract holds there as on a `T`-typed name: `b.v.other()` (or `b.v.other<i64>(1)`, 6.7.16) with a
-  method no trait of the bound declares, or one two bounds both declare, is a compile error at the generic's definition,
-  called or not (6.7.15, the user's D5; through 6.7.14 it compiled and called the instance's own
-  method). A `*T` field (`p: *T`), and a field whose type parameter has no bound, keep resolving per
-  instance.
-- **`T: A + B`** requires every impl. A bound names a declared trait (an undeclared one is refused,
-  *unknown trait 'Shw' in the bound on type parameter 'T'*, and that is its one error: a method call on that
-  parameter no resolved trait of its bound declares is read as the unknown trait's, so it is neither *method 'show'
-  is not in the bound* nor a struct use that makes the generic's scalar call, `&g` and `g<i64>(..)` *generic 'g' has
-  no i64 (or other scalar) instance* — 6.7.20; through 6.7.19 both were added. An error of its own still prints: a
-  `.field` of that parameter beside it is the stub's, a `*T` receiver's call is a struct use under any bound, and a
-  grammar error in the calling statement is reported), takes no type arguments, and goes on a generic's one or two
-  type parameters (a third is refused itself, 6.7.16); up to 8 per parameter.
-- **Every instantiation is checked**, and is refused when its type has no impl — naming the trait
-  and the `impl` it needs: an inferred or explicit type argument, the **i64 base** an i64 call
-  reaches (`describe(5)` needs `impl Show for i64`; without one, `describe`'s base is not emitted and
-  every path to it — a call, a tail call, `&describe`, a generic method's `p.bm(7)` (6.7.11: it
-  returned 0) — is refused), and a generic struct's instance,
-  its i64 base included (a bare `Shown`, a written `Shown<i64>`) — a `Vec<..>` element too, though no instance is
-  minted for it: `var w: Vec<Box<Pt>> = 0;` (a local, a field, a parameter, a global, nested) is refused as `var b:
-  Box<Pt>;` is when `Pt` has no impl (6.7.15, the user's D10; through 6.7.14 only the element's names were checked),
-  and an element whose argument is itself an instance — `Vec<Box<Box<R>>>`, `Vec<SB<UB<R>>>` — as `var b: Box<Box<R>>;`
-  is, its note naming `impl Show for Box<R>` (the instance as written, 6.7.17): no impl can name an instance, so a bound on one never holds (6.7.16, the
-  user's D10; through 6.7.15 that element compiled).
-  An instance is judged at its own type
-  alone: `describe(h)` with `h: f64` needs `impl Show for f64` and nothing for `i64`, and a refused
-  instance's one note names the type the call binds (6.7.11).
-- **Any type satisfies a bound through its impl**, a scalar too: `impl Show for i64` defines
-  `i64_show`, a bounded call on an i64 `T` calls it with the value, and a trait default instantiated
-  for a scalar calls `self.show()` (6.7.1; before it, `self.m()` in a scalar impl was "no struct type
-  in scope for 'self'").
-- **A generic that instantiates a bounded struct with its own `T`** (`fn mk<T>(x: T): Shown<T>`, or
-  `struct W<T> { s: Shown<T>; }`) is fine for every `T` that satisfies the struct's bound; its i64
-  base is refused where it is used (`mk(5)`, a bare `W`) when i64 does not — not at its definition.
-- **A generic that forwards its `T` to one whose i64 base is refused** — `fn o<T>(x: T) { return
-  describe(x); }` with no `impl Show for i64`, through any number of forwards (`describe<T>(x)`, a
-  generic method, a struct carrier) — has no i64 instance either, and only that: `o(h)` with
-  `h: f64` calls `o`'s f64 instance, and `o(5)` / `&o` are refused *generic 'o' has no i64 instance:
-  it forwards its type parameter to 'describe'* with a note naming the impl the chain's end needs
-  (6.7.14; through 6.7.13 such a forwarder was a struct stub, refused at every scalar call, `f64`
-  included, "uses its type parameter as a struct"; 6.7.14 judged a chain only 64 forwards deep, so a
-  65th forwarder's base was refused at its definition — 6.7.15 judges each generic once, at any depth). A
-  generic method, as the forward target or in the note, is named as the source spells it, `P.bk` (6.7.16; it
-  printed the fn table's `P_bk`). The call that instantiates such a chain at another type parses each link's instance
-  inside the call that reaches it, so the chain is bounded by the compiler's stack, not by the parser's 256 nesting
-  levels (an instance's body counts its own): about 2,300 links compile with the x86_64 compiler (1,900 with the
-  Windows one, 2,900 with the aarch64 and riscv64 ones; about 300 at 6.7.16), and a longer chain is refused
-  *nesting too deep (N generic instances, each parsed inside the call that reaches it, used over 6 MB of the
-  compiler's stack)*, a chain without a bound alike. Until 6.7.16 it was about 120 links (*over 256 levels*), and on
-  x86 about 190 (*function exceeds 1023 jump targets*, which also refused one fn calling ~210 distinct generics: an
-  instance's jump targets now stay its own).
+- **A bound is a contract.** On a `v: T`, a `p: *T`, a `var q: T` and the `T` field of a `Box<T>`, `v.m()` must be a method
+  of one of the bound's traits. A method that none of them declares, or that two of them declare, is an error at the
+  generic's definition, called or not. Where `T` has the method from two traits, the bound's is called. Fields are no part of
+  a trait: `v.x` is looked up in each instance. A type parameter with no bound looks a method up in each instance too.
+- **`T: A + B`** needs every impl, up to 8 traits for each parameter. A bound names a declared trait and takes no type
+  arguments.
+- **Every use is checked** at its own type, and refused where the impl is missing, with the `impl` to write: a call,
+  `&describe`, a generic struct's instance (`var s: Shown<Pt>;`), an element of a `Vec`. `describe(h)` with an f64 `h` needs
+  `impl Show for f64`, and nothing for i64. A local declared `i32` binds `i64`, so `describe(i)` calls i64's.
+- **A scalar has impls too**: `impl Show for i64` gives an i64 its `show`.
+- **A generic that hands its `T` to a bounded one** has the instances that the other one has.
+  `fn o<T>(x: T) { return describe(x); }` without an `impl Show for i64` refuses `o(5)`, and its note names the impl at the
+  end of the chain.
+- A bounded call is a direct call, as `p.show()` is.
 
-Before 6.7.1 `<T: Show>` minted a SECOND type parameter named `Show`, so `describe(p)` with a struct
-was refused as "a struct beside a second type argument", and no bound was checked. Dispatch is
-static throughout: a bounded call is a direct call to the impl's method, as `p.show()` is.
+**The length of a chain.** A call that goes through generics, each of which calls the next with its `T`, compiles for about
+1,900 of them or more. A longer chain is refused: *nesting too deep (N generic instances, each parsed inside the call that
+reaches it, used over 6 MB of the compiler's stack)*.
 
 ## Async / Await
 
