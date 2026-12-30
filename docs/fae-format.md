@@ -1,15 +1,17 @@
 # FAE and DUST, version 1
 
 **FAE** (Formatted AGNOS Executable) is the program format of AGNOS. **DUST** (Debug and Unwind Symbol Table) is its
-debug information. cyrius writes both, the agnos kernel loads a FAE file, sigil signs it. agnos owns the format: a
-change to it starts there ([the proposal](development/proposals/2026-12-28-agnos-fae-executable-format-and-dust.md)).
+debug information. cyrius writes both, and the agnos kernel loads a FAE file from 1.59.0 on. The head has room for
+signatures, but no tool writes one yet. agnos owns the format: a change to it starts there
+([the proposal](development/proposals/2026-12-28-agnos-fae-executable-format-and-dust.md)).
 
 ```sh
 cyrius build --agnos --fae src/main.cyr build/app      # or `[build] fae = true` in cyrius.cyml, or CYRIUS_FAE=1
 CYRIUS_TARGET_AGNOS=1 CYRIUS_FAE=1 cycc < app.cyr > app   # without the CLI: no name, no version
 ```
 
-An agnos program is an ELF unless you ask for FAE. gdb and `readelf` read only the ELF.
+An agnos program is an ELF unless you ask for FAE (`--no-fae` asks for the ELF over the key and the variable). gdb and
+`readelf` read only the ELF.
 
 All numbers are little-endian and unsigned. "Page" is 4,096 bytes.
 
@@ -40,7 +42,7 @@ is.
 | 28 | 4 | `code_size` | the end of the data in the file is at most 16 MB | a multiple of 8 |
 | 32 | 4 | `data_size` | bytes in the file | the globals with a value and the strings, a multiple of 8 |
 | 36 | 4 | `zero_size` | `data_size + zero_size` is at most 32 MB | the zero globals and 4 KB more, as in an ELF |
-| 40 | 4 | `data_addr` | a multiple of 2 MB, at or after the end of the code; data and zeros end by `0x10000000` | the address in the code. With `CYRIUS_DCE=1` it need not be the first free one |
+| 40 | 4 | `data_addr` | a multiple of 2 MB, at or after the end of the code; data and zeros end by `0x10000000` | the address in the code. It need not be the first free one: code that nothing uses is taken out after it is chosen |
 | 44 | 4 | `dust_size` | 0 for none | |
 | 48 | 16 | | 0 | |
 | 64 | 32 | `code_hash` | SHA-256 of the code | |
