@@ -9855,45 +9855,52 @@ capture of one, or a later top-level `var RED` is its own variable and stays ass
 statement that only names one (`RED;`, `Color.RED + 1;`, a `for` step `RED`) assigns nothing: it is
 the syntax error any name gets there, `expected '='` (6.7.14; it said "cannot assign to enum constant").
 
-## Sum Types & Tagged Unions (v5.8.21+)
+## Sum Types & Tagged Unions
 
-Variants with payload data — first-class sum types built on the existing enum infrastructure.
+A variant of an enum may carry data. Such an enum is a sum type, and it has three forms:
 
-⭐ **As of v6.6.0 the stdlib types `Result`, `Option` and `Either` are the VALUE FORM** (`: stack`,
-below) — they return a `(tag, payload)` register pair and **allocate nothing**. A plain `enum`
-you declare yourself still boxes; the value form is opt-in per declaration.
+| Declared as | A value is | Allocates | Use it for |
+|---|---|---|---|
+| `enum E { .. }` | a box: a pointer to a record with the tag at +0 and the fields from +8 | yes | a recursive type, a variant with several fields |
+| `enum E: stack { .. }` | two registers: the tag and the payload | no | a result that is returned and taken apart at once |
+| `enum E: union { .. }` | the tag and the payload side by side, as a struct | no | a value that is stored, copied or laid out for other code |
+
+`Result`, `Option` and `Either` of the standard library are `: stack` enums:
 
 ```
-# The stdlib shape (lib/result.cyr) — this is what Result IS now:
+# lib/result.cyr declares this one:
 enum Result<T, E>: stack {
     Ok(v);
     Err(e);
 }
 
-var tag, val = Ok(42);   # ZERO allocation — tag in the first register, payload in the second
+var tag, val = Ok(42);   # tag == 0, val == 42; nothing is allocated
 var et, ev  = Err(7);    # et == 1, ev == 7
 
-# A plain `enum` (no `: stack`) still boxes:
+# A plain `enum` boxes:
 enum Tri<T, U, V> {
     Triple(a, b, c),
     Pair(x, y),
     Single(s),
-    Bare                # no parens → auto-incremented int (3 here)
+    Bare                # no parentheses: a plain integer, 3 here
 }
 
-var t = Triple(11, 22, 33);   # 32-byte alloc; tag at +0, [11, 22, 33] at +8/+16/+24
+var t = Triple(11, 22, 33);   # 32 bytes from alloc: the tag at +0, then 11, 22, 33 at +8, +16, +24
 ```
 
-Boxing is still the right (and only) representation for a variant carrying **two or more**
-fields: a register pair holds one tag and one value, so `Pair(a, b)` cannot be a value-form
-variant and the compiler says so rather than dropping a field.
+- A variant's name without parentheses is its tag, an integer. A variant declared without parentheses (`Bare`) is that
+  integer and nothing else. In an enum that you match against, give every variant parentheses:
+  `enum Opt { None(); Some(v); }`.
+- Variants are separated by `;` or `,`, also mixed, and one of the two is required ([Enums](#enums)).
+- Type parameters (`<T, E>`) are read and checked, and have no effect: a payload is a word. A use takes as many type
+  arguments as the enum declares: `Tri<..>` with four is *'Tri' takes 3 type arguments, 4 given*
+  ([Generic Functions](#generic-functions)). A bound names a declared trait: `enum E<T: Nope> { A }` is *unknown trait
+  'Nope' in the bound on type parameter 'T'*.
 
-### The value form — `enum Name: stack` (v6.5.55, the stdlib default since v6.6.0)
+### The value form: `enum Name: stack`
 
-A boxed payload variant **allocates**, from the global bump allocator, whose only reclaim is
-`alloc_reset()` — and that invalidates every pointer the allocator has ever handed out, so a
-long-running server cannot call it. Through v6.5.x a hundred `sock_send` calls grew the heap by
-exactly 1600 bytes and never gave them back. **That is 0 bytes as of v6.6.0.**
+A boxed value comes from the bump heap, whose memory comes back only with `alloc_reset()`, and that takes every other
+pointer with it. A program that runs for long cannot return a box for each call. The value form allocates nothing:
 
 ```
 enum Res: stack { Ok(v); Err(e); }
@@ -9904,241 +9911,127 @@ fn parse(x): i64 {
 }
 
 fn use_res(): i64 {
-    var tag, val = parse(21);   # ZERO allocation
+    var tag, val = parse(21);   # nothing is allocated
     if (tag == 0) { return val; }
     return 0 - val;
 }
 ```
 
-- **Zero allocation.** Constructing in a loop grows the allocator by nothing.
-- **Zero or one field per payload variant.** The pair carries a tag and one value; `Pair(a, b)`
-  in a `: stack` enum is a compile error rather than a silently dropped field. A **nullary**
-  variant — `None()` — has no payload to carry, so it returns its tag alone and binds to a
-  single variable. (v6.5.67; the rule read "exactly 1" before that, which refused
-  `enum Option: stack { None(); Some(v); }` — the shape sum types are actually written in.)
-- **Bare (payload-less) variants are unchanged** — still plain integer constants, still sharing
-  the same discriminant numbering.
-- **The destructuring bind works anywhere**, including at top level (v6.6.0). It was refused
-  outside a function before that, which left a top-level Result bind with no legal spelling.
-- **A single argument receives the TAG.** `is_ok(t)`, `is_err_result(t)`, `is_none(t)`,
-  `is_tag(t, x)` keep their one-argument shape and can even take the call directly —
-  `is_ok(f())` reads the tag straight out of the first return register.
-- **`?` propagates the pair, with the payload intact** (v6.6.0). It works in expression position
-  (`var v = f()?;`) and as a bare statement (`f()?;`). Propagating out of the enclosing function
-  means *returning* a pair, so the Err path re-emits **both** halves — a version that restored
-  only the tag would hand the caller a stale payload.
-- **The payload is one word, so a struct VALUE is no payload — at every size** (6.7.21; the user's
-  decision D6, 2026-12-14). `Ok(n)`, `Err(n)`, `Some(n)` or a program's own variant `V(n)` with `n`
-  a struct value — a local, a by-value parameter, a captured copy, a global, a struct-typed field,
-  `*p` of a `*T`, a struct-returning call, method or operator result, wrapped or not, in a fn, a
-  generic's instance or at top level — is refused at the argument: *a struct value cannot be a
-  variant's payload - 'n' is the struct 'Nuc', passed to 'Ok' - carry a pointer to a record that
-  outlives the call, or pack its bytes into an integer*. Through 6.7.20 it compiled and carried
-  one word — an 8-byte record's bytes (`Nuc { z: u32; a: u32 }` as `0x380000001a`), a 16 or 24-byte
-  record's FIRST FIELD alone — and binding the payload back to a struct (`var n: Nuc = v;`,
-  `var n: Nuc = f()?;`) declares a handle, which read that word as the record's address (a
-  SIGSEGV, or another record's fields). Carry the record as a pointer to storage that outlives
-  the call — a handle (`var h: Nuc = alloc(8); .. return Ok(h);`, read back with `var n: Nuc =
-  v;` or `f()?`), a `*T`, a `Str` — or as its bytes in an integer (`Ok(load64(&n))` for 8 bytes,
-  `Ok(z | (a << 32))`), or carry a field (`Ok(n.a)`). A BOXED variant's constructor (`enum B {
-  V(x); }`, no `: stack`; each argument of `V2(x, y)`) is refused a struct value the same way, in
-  the same words (6.7.21, a19, the agent default the user can turn): its heap record stored the same
-  one word, and `var p: S16 = load64(b + 8);` read it as the address. The same carriers fill its
-  slots (`V(h)`, `V2(load64(&n), &rec)`, `V(n.a)`). An ordinary fn's untyped parameter still takes
-  the word (6.7.13's D5 (a)): `ok_via(0, n)` compiles as before.
+- **A variant has one field or none.** `Pair(a, b)` in a `: stack` enum is an error. A variant with no field, `None()`,
+  returns its tag alone and goes into one variable.
+- **`var tag, val = f();` works everywhere**, at top level too.
+- **An argument receives the tag.** So the helpers of one argument take the tag or the call itself: `is_ok(t)`,
+  `is_ok(f())`, `is_none(f())`.
+- **[`?`](#-propagation-operator) hands on both halves**, the payload included.
+- **A struct value is no payload, of any size**, for a payload is one word. `Ok(n)` with `n` a struct value, whatever
+  gives it (a variable, a field, `*p`, a call), is refused, and so is a boxed variant's argument. Pass a pointer to a
+  record that lives longer than the call, the struct's bytes in an integer (`Ok(load64(&n))` for 8 bytes), or a field
+  (`Ok(n.a)`):
 
 ```
 struct S16 { a; b; }
 enum B { V(x); }
 fn mk(): i64 { var n: S16; n.a = 26; n.b = 56; return V(n); }
 # error: a struct value cannot be a variant's payload - 'n' is the struct 'S16', passed to 'V' - carry a pointer to a record that outlives the call, or pack its bytes into an integer
-fn mk2(): i64 { var h: S16 = alloc(16); h.a = 26; h.b = 56; return V(h); }   # a handle: the record outlives the call
+fn mk2(): i64 { var h: S16 = alloc(16); h.a = 26; h.b = 56; return V(h); }   # h is a pointer to the record
 ```
 
-#### Bind the pair as a pair — the refusals
+⚠ An ordinary fn's parameter without a type takes a struct's first word, so `ok_via(0, n)` compiles.
 
-A value-form Result is two values. Any context that keeps only one would silently discard the
-payload, which for an `Err` is the error code, so each is a compile error naming the fix:
-*"a `: stack` enum returns two values — bind both: `var tag, val = f();`"*.
+#### Bind the pair as a pair
 
-```
-var r = f();             # ✗ single-variable bind      (v6.5.67)
-r = f();                 # ✗ assignment                (v6.6.0)
-store64(&slot, f());     # ✗ storing into a slot       (v6.6.0)
-h.n = f();               # ✗ a field, any field type   (6.7.7)
-a[i] = f();              # ✗ an element                (6.7.7)
-*p = f();                # ✗ through a pointer         (6.7.7)
-x += f();                # ✗ any compound `OP=`        (6.7.7)
-var p = P { f(), 3 };    # ✗ a struct-literal element  (6.7.11) — named, a global's, a nested leaf too
-var t, v, w = f();       # ✗ three names (6.7.17): "binds 3 names, but 'f' returns 2 values" — a
-                         #   variant holds one payload; `callptr(&f, ..)` / `fncallN(&f, ..)` too
-
-var t, v = f();          # ✓ bind both halves
-t, v = f();              # ✓ re-assign both halves     (6.7.7)
-var v = f()?;            # ✓ `?` consumes the pair and yields one value
-h.n = f()?;              # ✓ ... at any store: a field, an element, `*p`, `x += f()?`, `P { f()?, 3 }`
-return f();              # ✓ forwarding the pair onward
-is_ok(f());              # ✓ a single ARGUMENT receives the tag (above) — and so does an operand
-```
-
-A store is judged by the call it starts with, so `h.n = f() + 1;` and `P { f() + 1, 3 }` are refused
-too; an argument (`g(f())`) and an operand anywhere else (`f() == 0`, `return f() + 1;`) read the tag,
-by the single-argument rule above (the user's decision, 2026-10-13). Parentheses around the whole value
-change nothing (6.7.14, the user's decision of 2026-10-16): `var v = (f() + 1);`, `h.n = ((f() * 2));`
-and `P { (f() + 1), 3 }` are refused as their unwrapped spelling is — through 6.7.13 they kept the tag in
-silence — while `x = (3 + f());` keeps the tag as `x = 3 + f();` does, `x = (f()? + 1);` propagates, and
-`(f() + 1) * 2` is not a wrap around the whole value.
-
-The requirement follows the value through `return`, so forwarding it out of a wrapper and
-binding it one-wide there is caught too — and through `?`: a fn whose body propagates a pair with
-`f(..)?` returns one, wherever it is defined (a closure's `?` in it, `|a| parse(a)?`, is the closure's
-own) (6.7.14 — a fn whose ONLY pair route was a `?`, defined
-below its caller, was read there as one value: `qb(x)?` crashed and `var v = qb(x);` kept the tag).
-
-`f` is any call spelling: an explicit generic `g<T>(..)` and a method `p.m(..)` are refused,
-destructured and propagated with `?` exactly like `f(..)` (v6.6.16 — before that, `?` on them
-crashed and a single bind dropped the payload silently). The method's `impl` may sit above or below
-the call (6.7.11 — with the `impl` below its caller, `p.m(..)?` crashed and `var v = p.m(..);`
-kept the tag in silence), and so may the `trait` whose DEFAULT body the impl inherits (6.7.13 — an
-inherited default below its caller crashed the same way). So is a method ending a chain on any receiver
-the method arm takes (6.7.16): a field chain `w.p.m(..)` — through a `*P` field, at any depth, from a `*W`
-parameter, `self`, a global or a closure's capture — a method's result `w.gp().m(..)`, a call's `mk().p.m(..)` /
-`callptr(&gw, &w).p.m(..)`, a parenthesised head `(*pw).m(..)`, wrapped or not. Through 6.7.15 every check read a
-single-name receiver only: `w.p.rs(3)?` crashed (the boxed `?`), `var v = w.p.rs(3);` kept the tag in silence, a
-forwarder `return w.p.rs(3);` defined below its caller was one value there, and `return w.p.rs(3);` beside
-`return Ok(..);` drew the dropped-tag warning below. So is a call through a fn pointer whose callee is written `&f`
-— `callptr(&f, ..)`, `fncallN(&f, ..)`, `callptr((&f), ..)` (6.7.17, the user's decision D26 of 2026-10-22): through
-6.7.16 `callptr(&f, 4)?` crashed, `var v = callptr(&f, 4);` kept the tag in silence, and a forwarder `return
-callptr(&f, x);` was one value above its definition and drew the dropped-tag warning beside `return Ok(..);`. A
-callee held in a variable (`callptr(fp, 4)`) is unknown: its result is one word.
-
-**Parentheses around a whole pair call are transparent** (6.7.13, the user's decision of 2026-10-15),
-as around a whole struct source: `var v = (f());`, `x = ((f()));`, `h.n = (f());`, `P { (f()), 3 }`
-and every other store above are refused as their unwrapped spelling is, `(f())?` propagates like
-`f()?`, `return (f());` forwards the pair as `return f();` does, and `g((f()))` receives the tag as
-`g(f())` does. Before, the wrap hid the call from every check: `(f())?` crashed (it took the boxed
-`?` lowering) and each wrapped store kept the tag in silence. `x = (3) + (f());` is an operand, as
-`x = 3 + f();` is.
-
-The single-variable bind is refused for a **global** too (6.7.6): `var r = f();` at top level —
-before the first top-level statement or after it — kept the tag and dropped the payload, silently
-(`Ok(42)` read as 0). Bind both with `var t, v = f();`, which works at top level.
-
-**Every path of a pair-returning fn returns a variant.** In a fn that returns `Ok(x)` /
-`Some(v)` on one path, a `return rv;`, `return 0;` or `return wrapper();` on another hands the
-caller that value AS ITS TAG and a stale payload, so it is warned (*"returns a `: stack` pair on
-another path but a SINGLE value here"*, v6.6.0). Any constructor of the enum is a whole value,
-including a **nullary** one: `return None();` (or `return None;`) beside `return Some(v);` is
-correct and silent (v6.6.9; it used to warn and suggest `Err`). An `impl` method and a trait default it inherits are
-judged as a fn is (6.7.15), named as written (*"`Pt.qm` returns ..."*; a default inherited by several impls warns
-once, named as its trait's member, *"`Dv.qd` returns ..."* — 6.7.16; it named the first impl that inherits it, `Pt.qd`;
-an override keeps its impl's name): through 6.7.14 only a top-level fn or a closure was, so `impl Pt { fn qm(self) { if (..) { return Ok(self.x); }
-return 5; } }` built silent and `var t, v = p.qm();` read 5 as the tag. A fn that returns a raw status on
-one path still sees the warning even when its callers only sign-test that path, and it is still a
-defect: vani's `vani_drain` / `vani_state` were kept that way through vani 1.2.7, and a two-value
-bind read a device in state SETUP as `Err` (fixed in vani 1.2.8). Read the callers before acting
-on it: they change with the return.
-
-⚠ **A COLLECTION of Results is two parallel slots, not one.** `store64(&arr + i * 8, f())` was
-the shape that silently half-stored, and it is how every array of Results was written. Store the
-tag and the payload separately (or use a struct).
-
-📎 `stack` is reused rather than a new keyword: it has meant "lives on the stack instead of
-being hoisted" since v5.5.36's `stack var buf[N]`, which is the same idea one level up.
-
-Generic params (`<T, E>`) are syntactically accepted but not yet semantically bound (mono-only erasure today); a use's list is held to them (6.7.16, the user's D88): `Result<i64, Pt>` reads its two, `Tri<..>` with four is *'Tri' takes 3 type arguments, 4 given*, and an enum declared without `<..>` given one is *'Color' takes no type arguments* ([Generic Functions](#generic-functions)). A bound on one of its parameters is looked up as a fn's or a struct's is: `enum E<T: Nope> { A }` is *unknown trait 'Nope' in the bound on type parameter 'T'* at `Nope`, a malformed bound (`T: 5`, `T: Show<i64>`) the fn's line — once, in source order; `CYRIUS_MONOMORPH=0` reads no bound, an enum's as a fn's (6.7.17, the user's D101; it compiled). Variant separators are `;` or `,` — mixed in same decl works — and one is required between variants ([Enums](#enums)). In mixed enums, bare names stay as int constants and paren'd names heap-allocate; convention is paren-consistent (`enum Option { None(); Some(v); }`) for sum types you'll match against.
-
-Helper API:
-
-- `lib/tagged.cyr` — `Option` / `Either` + the shared `tag(t)` /
-  `is_tag(t, expected)` primitives.
-- `lib/result.cyr` — `Result<T, E>` + Result-specific helpers. Carved
-  out of `lib/tagged.cyr` at v5.8.28 so consumers that only want
-  `Result` can include just the dedicated module; `lib/tagged.cyr`
-  transitively includes it.
-
-⛔ **v6.6.0 changed the ARITY of these helpers**, because rdx does not reach a parameter — no
-function can receive a Result in one argument and read its payload:
-
-| helper | v6.6.x | note |
-|---|---|---|
-| `is_ok` / `is_err_result` / `is_none` / `is_some` / `is_left` / `is_right` | `(t)` | arity unchanged — argument 1 receives the tag. ⚠ **NOT "unchanged"** — see the warning below |
-| `is_tag` | `(t, expected)` | arity unchanged; body rewritten. Same warning |
-| `tag` | **DELETED (v6.6.2)** | v6.6.0 kept the name and made it the identity; on a BOX that silently returned the pointer. Retired rather than redefined — boxed reads use `boxed_tag` |
-| `result_unwrap` / `err_code_of` / `result_print` / `unwrap` | `(t, v)` | **was 1 argument** |
-| `result_unwrap_or` / `unwrap_or` | `(t, v, fallback)` | **was 2 arguments** |
-| `ok_via` / `err_via` | `(a, v)` | unchanged signature; allocates nothing now, and the allocator argument is ignored |
-| `payload` | **DELETED** | stays deleted deliberately — see below |
-| `tagged_new` | **RESTORED (v6.6.2)** | in `lib/boxed.cyr`; it builds the same 16-byte box it always did, so every call site is correct as written |
-
-⛔ **THE `is_*` ROW SAYS "ARITY UNCHANGED", NOT "SAFE", AND THE DIFFERENCE COSTS REAL BUGS.**
-Their bodies were rewritten from `load64(box)` to a direct register compare. On a value-form tag that is correct; on
-a **raw box** every one of them answers wrongly, compiling clean and exiting 0:
-
-```text
-tag(box)           = 140399372926976   # the POINTER, not the tag (fn now deleted)
-is_tag(box, MSome) = 0                 # the value IS MSome
-is_some(box) = 0   is_none(box) = 0    # simultaneously not-Some and not-None
-is_ok(box)   = 0                       # `if (is_ok(r))` takes the error branch, always
-```
-
-**An arity change is loud** — `'f' expects 2 arguments, got 1` is a hard error. A same-arity
-redefinition is **silent**, and it is the one class no consumer build can catch. If you hold a box
-built by `tagged_new`, read it with `boxed_tag` / `boxed_payload` / `boxed_is` and nothing else.
-
-⛔ **`payload()` is not coming back, and that is a choice rather than an impossibility.** For the
-value form it is forced: rdx never reaches a parameter. The v6.6.0 note generalised that to "no
-1-argument replacement", which is **false for a box** — `load64(p + 8)` works and is exactly what
-`boxed_payload` is. It stays deleted because consumers use that one spelling on *both* classes, so
-restoring it would make stale `Result` reads compile and dereference a tag (0 or 1) as a pointer:
-a named compile error traded for a SIGSEGV.
-
-The example below is the value-form spelling; `tests/gates/toolchain/guide_examples_compile.sh`
-compiles the fenced blocks in this file and fails on a stale-API error, so it cannot rot back.
+A value of a `: stack` enum is two values. Where only one would be kept, the payload would be lost, and for an `Err` that is
+the error code. So each of these is an error: *a `: stack` enum returns two values — bind both: `var tag, val = f();`*.
 
 ```
-include "lib/tagged.cyr"          # Option / Either (+ lib/boxed.cyr transitively)
-# or:
-include "lib/result.cyr"          # Result alone
+var r = f();             # refused: one name, in a fn or at top level
+r = f();                 # refused: an assignment
+store64(&slot, f());     # refused: a store
+h.n = f();               # refused: a field, an element `a[i]`, `*p`
+x += f();                # refused: any compound assignment
+var p = P { f(), 3 };    # refused: an element of a struct literal
+var t, v, w = f();       # refused: three names
 
-# ⭐ BIND BOTH HALVES. A single-var bind of a pair is a hard error naming the fix.
+var t, v = f();          # both halves
+t, v = f();              # both halves, assigned again
+var v = f()?;            # `?` takes the pair apart and gives one value
+h.n = f()?;              # ... at any store
+return f();              # the pair is handed on
+is_ok(f());              # an argument receives the tag
+```
+
+- A store is judged by the call that its value begins with: `h.n = f() + 1;` and `P { f() + 1, 3 }` are refused. A call
+  that stands later is an operand and gives its tag, as an argument does: `x = 3 + f();`, `return f() + 1;`, `f() == 0`.
+- Parentheses around the whole value change nothing: `var v = (f() + 1);` is refused, and `(f())?` propagates.
+  `(f() + 1) * 2` has no parentheses around the whole of it, and gives the tag.
+- A fn that returns such a call returns the pair, and so does one with a `?` on it. Where the fn stands in the file does not
+  matter.
+- `f` is any call whose callee the compiler knows: `g<T>(..)`, a method `p.m(..)` on any receiver (`w.p.m(..)`,
+  `mk().p.m(..)`, `(*pw).m(..)`), a method that a trait's default gives, and `callptr(&f, ..)` / `fncallN(&f, ..)`. A
+  callee held in a variable (`callptr(fp, 4)`) is unknown, and its result is one word: the tag.
+
+**Return a variant on every path.** In a fn that returns `Ok(x)` or `Some(v)` on one path, `return 0;`, `return rv;` or
+`return wrapper();` on another gives the caller that value as its tag, with a payload that nobody set. The compiler warns:
+*`f` returns a `: stack` pair on another path but a SINGLE value here*. `return None();` beside `return Some(v);` is right.
+When you repair one, read its callers too: they may test the old value.
+
+⚠ An array of Results needs two words for each: store the tag and the payload separately, or use a struct.
+
+#### The helpers
+
+`lib/result.cyr` has `Result` and its helpers. `lib/tagged.cyr` has `Option` and `Either`, and includes `lib/result.cyr` and
+`lib/boxed.cyr`.
+
+| Helper | Arguments |
+|---|---|
+| `is_ok`, `is_err_result`, `is_none`, `is_some`, `is_left`, `is_right` | the tag (or the call) |
+| `is_tag` | the tag, the expected tag |
+| `result_unwrap`, `err_code_of`, `result_print`, `unwrap`, `option_print` | the tag, the payload |
+| `result_unwrap_or`, `unwrap_or` | the tag, the payload, the value to use instead |
+| `ok_via`, `err_via` | an allocator, which is not used, and the payload |
+
+```
+include "lib/tagged.cyr"          # or include "lib/result.cyr" for Result alone
+
 var opt_t, opt_v = Some(42);
 if (is_some(opt_t) == 1) {
-    var v = unwrap(opt_t, opt_v);            # = 42
+    var v = unwrap(opt_t, opt_v);            # 42
 }
-var v2 = unwrap_or(opt_t, opt_v, 0);         # 42 if Some, the fallback if None
+var v2 = unwrap_or(opt_t, opt_v, 0);         # 42; the fallback when it is None
 
 var r_t, r_v = Ok(99);
 if (is_ok(r_t) == 1) {
-    var got = result_unwrap(r_t, r_v);       # = 99
+    var got = result_unwrap(r_t, r_v);       # 99
 }
 ```
 
-For a hand-rolled tagged union with more than two variants — the shape `Result` cannot model, and
-what `tagged_new` is actually for — use the boxed primitives, which survive a struct field, a vec
-element and a one-argument boundary:
+⛔ **These helpers do not read a box.** A box is a pointer, so for one that holds `MSome` they all answer 0, and nothing
+warns: `is_tag(box, MSome)`, `is_some(box)`, `is_none(box)` and `is_ok(box)`. Read a box with the helpers below.
+
+### Boxes with a tag you choose: `lib/boxed.cyr`
+
+A box fits where a pair does not: in one argument, a field, an element of a `Vec`.
 
 ```
 include "lib/boxed.cyr"
 
 enum Kind { KText(); KBin(); KImage(); }
 
-fn block_kind(b) { return boxed_tag(b); }    # a box fits in ONE argument; a pair does not
+fn block_kind(b) { return boxed_tag(b); }
 
-var b = tagged_new(KImage, 4242);            # or boxed_new — same constructor
+var b = tagged_new(KImage, 4242);            # 16 bytes: the tag and one word. boxed_new is the same
 var k = block_kind(b);                       # KImage
 var p = boxed_payload(b);                    # 4242
 ```
 
-`Option`, `Result`, `Either` are compiler-generated since v5.8.23;
-helpers (`is_none` / `is_some` / `unwrap` / `unwrap_or` / `is_ok` /
-`is_err_result` / `result_unwrap` / `err_code_of` / `is_left` /
-`is_right`) wrap them.
+`boxed_is(b, KImage)` is 1 when the tag is that one.
 
-### The inline form — `enum Name: union` (6.7.23)
+<a id="the-inline-form--enum-name-union-6723"></a>
 
-A variant whose payload is a struct, or a value that must live in a field, an array or a file, has neither form above: a box
-allocates and holds untyped words, and a pair is two registers. `: union` stores the tag and the payload side by side:
+### The inline form: `enum Name: union`
+
+A variant whose payload is a struct, or a value that has to stand in a field, an array or a file, fits neither form above.
+`: union` (6.7.23) keeps the tag and the payload side by side:
 
 ```
 struct Lif { v: f64; tau: f64; }
@@ -10150,57 +10043,35 @@ enum Neuron: union {
     Silent();
 }
 
-var n: Neuron = LeakyFire(lif);      # no allocation: the tag 1 at +0, lif's 16 bytes at +8, 8 bytes of 0
+var n: Neuron = LeakyFire(lif);      # in a fn, with a `lif: Lif`: the tag 1 at +0, lif's 16 bytes at +8, 8 bytes of 0
 n.tag;                               # 1
 n = Silent();                        # the whole value again: tag 2, 24 bytes of 0
 ```
 
-- **The layout is a contract**, C's `struct { int64_t tag; union { .. } u; }`: the tag is an i64 at +0, the payload is at +8,
-  `sizeof(E)` is 8 + the largest payload, packed as a struct is. Every byte of a constructed value is defined: what the
+- **The layout is a contract**, that of C's `struct { int64_t tag; union { .. } u; }`: the tag is an i64 at +0, the payload
+  is at +8, and `sizeof(E)` is 8 + the largest payload, packed as a struct is. Every byte of a value is defined: what the
   payload does not fill is 0.
 - **A value of E is a struct value.** A local, a parameter, a return, a field (`e: E`), an array (`E[4]`, reached through a
   `*E`), a copy, `alloc(sizeof(E))` and methods (`impl E { .. }`) all work as a struct's do. A copy copies every byte; a
   `Str`, a `Vec` or a `*T` inside is a shared handle.
-- **One payload type per variant** (the user's decision D19, 2026-12-19): any type a union's field takes - an integer, `f64`,
-  `f32`, `bool`, `cstring`, `Str`, `Vec<T>`, an enum, `*T`, a struct or union declared above, a generic's instance, another
-  inline enum. [`#derive(Serialize)`](#derive-serialize-on-an-inline-enum-6723) writes and reads it as JSON. A variant with
-  several fields names a struct that holds them, and so does one that carries an array
-  (`struct Key { b: u8[16]; }`). A variant that carries nothing is written `W()`.
-- **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer: `e.tag == V` compares, and
-  wherever a value of E belongs it is refused, with the call to write - `var e: E = W;`, `g = W;`, `f(W)`, `return W;`,
-  `h.e = W;`, `e + W`, in a fn and at top level, and as a branch of an if-expression there.
+- **A variant has one payload type**: an integer, `f64`, `f32`, `bool`, `cstring`, `Str`, `Vec<T>`, an enum, `*T`, a struct
+  or union declared above, a generic's instance, or another inline enum. A variant with several fields names a struct that
+  holds them, and so does one that carries an array (`struct Key { b: u8[16]; }`). A variant that carries nothing is written
+  `W()`. [`#derive(Serialize)`](#derive-serialize-on-an-inline-enum-6723) writes and reads it as JSON.
+- **`V(x)` and `W()` build a value**; they are ordinary fns. `V` alone is the tag, an integer: `e.tag == V` compares. Where a
+  value of E belongs, `W` alone is refused, with the call to write: *'W' alone is a tag, not a value of 'E' - write
+  `W()`*.
 - **`tag` is the one field, and it is read only.** Assign a whole value. A literal `E { .. }` and `?` on a value are refused.
-- **At top level** a constructor initialises a global, `var g: E = V(5);` or `var g = V(5);`, and `g = V(6);` assigns one.
-  Any other call that returns a struct is refused there, as ever, and so is a constructor's call as an argument or a field's
-  value: such a result needs a fn's frame.
+- **At top level** a constructor initialises a global, `var g: E = V(5);` or `var g = V(5);`, and `g = V(6);` assigns one. As
+  an argument or a field's value it is refused there, as every call that returns a struct is: such a result needs a fn's
+  frame.
 - **Refused in the declaration, each by name:** no variant with a payload (it is a plain enum), type parameters, E inside
   itself by value (carry a `*E`), two variants with one tag, and a tuple, slice, u128, dyn, vector or inline array payload.
 
-Which form: `: stack` for a result that is returned and taken apart at once; a plain boxed `enum` for a recursive type;
-`: union` for a value that is stored, copied or laid out for other code.
+## `?` Propagation Operator
 
-## `?` Propagation Operator (v5.8.29+)
-
-Postfix `?` on a `Result`-shaped expression desugars at the call
-site to: check the tag → if `Err`, return that same Result from the
-enclosing fn → if `Ok`, yield the payload in rax. Highest precedence
-(binds tighter than `*` / `/`), so `foo()? * bar` parses as
-`(foo()?) * bar`, `3 * foo()?` as `3 * (foo()?)` (the right operand
-of `* / % << >> >>> *| *?` too) and `-foo()?` as `-(foo()?)` (`~`
-and `!` alike). Through 6.7.19 only a term's first factor took it:
-`3 * foo()?` was *expected ';', got '?'* and `-foo()?` compiled as
-`(-foo())?`, which crashed (6.7.20). `*p?` and `&x?` still read
-`(*p)?` / `(&x)?` — the dereference / address-of takes its operand
-first (pending the user's decision): `var v = *rp?;` loads the Result
-pointer `rp` points at, then propagates it. It works in expression
-position (`var v = f()?;`) and as a bare statement (`f()?;`).
-
-⭐ **On the value form (v6.6.0) the Err path re-emits BOTH halves.**
-Propagating a Result *out of* the enclosing function means returning
-a pair, so the payload register is restored alongside the tag —
-restoring only the tag would hand the caller a correct verdict with a
-stale error code. On a boxed enum the Err path returns the pointer,
-as it always did.
+`expr?` takes a `Result` apart. If it is `Ok`, the expression is the payload. If it is `Err`, the enclosing fn returns that
+same `Err`, its payload included. An enum of your own works the same way: the variant with tag 0 goes on, any other returns.
 
 ```
 include "lib/alloc.cyr"
@@ -10212,92 +10083,56 @@ fn safe_div(a, b) {
 }
 
 fn chain(a, b, c) {
-    var x = safe_div(a, b)?;     # Err short-circuits the chain
+    var x = safe_div(a, b)?;     # an Err ends chain here
     var y = safe_div(x, c)?;
     return Ok(y);
 }
 
 alloc_init();
-chain(100, 4, 5);                # Ok(5)
-chain(100, 0, 5);                # Err(1) from first ?
+var t, v = chain(100, 4, 5);     # Ok(5)
+t, v = chain(100, 0, 5);         # Err(1), from the first ?
 ```
 
-`?` is also valid as a bare statement (`expr?;`) — the unwrapped
-`Ok` value is dropped, but the `Err` early-return still fires
-(v5.8.31 closed the parse-statement gap; v5.8.29 only handled the
-`var x = expr?;` form).
+- **It binds tighter than any other operator**: `foo()? * bar` is `(foo()?) * bar`, `3 * foo()?` is `3 * (foo()?)` and
+  `-foo()?` is `-(foo()?)`. One exception: `*p?` is `(*p)?` and `&x?` is `(&x)?`.
+- **On a boxed enum** the `Err` path returns the box. `*rp?` loads the box that `rp` points at.
+- ⚠ **Not on an `Option` or an `Either`.** Tag 0 is `None` there, so `?` goes on with a `None`, whose payload nobody set, and
+  returns a `Some`. Test it: `if (is_none(t)) { return None(); }`.
+- **`expr?;` is a statement**, and drops the payload. Its operand ends in a call: `f(x)?;`, `s.m(x)?;`, `mk().chk(x)?;`. One
+  that ends in a field is refused, as a field read is no statement: `s.a?;` (*expected '=', got '?'*), `mk().a?;` (*expected
+  ';', got '?'*). As a value it may be a field: `var y = s.a?;`.
+- **Outside a fn it is an error**: `?: '?' propagation operator only valid inside a fn body`.
+- **The enclosing fn returns the pair.** One that otherwise returns one value draws the warning of
+  [Bind the pair as a pair](#bind-the-pair-as-a-pair), `return g(x)?;` included. Declare it `: Result` and return a variant
+  on every path.
+- **In an `async fn`** a `?` on a `: stack` value is an error: a Future carries one word
+  ([Async / Await](#async--await), *Other limits*).
 
-The statement's operand is a CALL — the chain ENDS at it: `f(x)?;`,
-`g<i64>(x)?;`, `s.m(x)?;`, `s.me().m(x)?;`, `(s).m(x)?;`. A chain
-that ends at a field read is a field read, and a field read alone is
-no statement (6.7.15, the user's D60): `s.me().a?;`, `p.me().t.b?;`,
-`s.cp().a?;`, `mk().a?;`, `(s).a?;`, `(*p).a?;`, `(s).me().a?;` are
-refused *expected ';', got '?'* at the `?`, and the call-free
-`s.a?;` / `s.t.b?;` *expected '=', got '?'* (a statement beginning
-`name.field` is a store). Through 6.7.19 `s.me().a?;` compiled, read
-the field's word as a Result pointer and crashed (6.7.20, the user's
-D12, 2026-12-13); `cyrius lint` (`--syntax-only`)
-judges the shape the same way, a sibling file's struct included. The
-EXPRESSION is unchanged: `var y = s.a?;` and `var y = s.me().a?;`
-propagate the Result the field holds. A method ending a free call's
-result chain is such a call too: `mk().chk(x)?;`, `mk().me().chk(x)?;`,
-`gp().chk(x)?;`, `g<i64>(1).chk(x)?;`, `callptr(&gp).chk(x)?;`
-propagate (6.7.20; through 6.7.19 *expected ';', got '?'*, while the
-expression `var y = mk().chk(x)?;` propagated).
+## No try / catch: a design decision
 
-`?` outside any fn body is a parse-time error
-(`?: '?' propagation operator only valid inside a fn body`). Inside a
-fn that otherwise returns one value (`fn f(x): i64 { var v = g(x)?; … }`),
-`?` makes its `Err` path return a `: stack` pair, so the compiler WARNS
-with the every-path rule (*"returns a `: stack` pair on another path but
-a SINGLE value here"*, see *Bind the pair as a pair*) — a warning, not an
-error: declare the fn `: Result` and return a variant on every path.
-`return g(x)?;` is such a single value too (6.7.17; through 6.7.16 it
-was read as forwarding g's pair and said nothing, in a fn, an impl
-method and a closure, for `(g(x))?` and `callptr(&g, x)?` alike).
-In an `async fn` such a `?` is an error (6.8.4): a Future carries one
-value (*Async / Await*, *Other limits*).
+Cyrius has no exceptions that unwind, and will have none: no `try`, `catch`, `throw` or `finally`. `Result<T, E>` with `?` is
+the way to hand an error on or to handle it. A path that cannot go on ends the process at once, with no handler and no walk
+of the stack: a checked operator that overflows (`+?`, `-?`, `*?`, exit code 57), `result_unwrap` of an `Err` (exit code 1).
 
-## No try / catch — design decision
+The reasons:
 
-Cyrius **does not and will not** have unwinding exceptions. There
-is no `try` / `catch` / `throw` / `finally`, and none is planned.
-`Result<T, E>` + postfix `?` is the only sanctioned propagate-or-
-handle mechanism. A "panic"-shaped path — a checked-arithmetic overflow
-(`+?` / `-?` / `*?`, exit code 57), `result_unwrap` of an `Err` (exit
-code 1) — ends the process unconditionally: no unwinder, no handlers,
-no stack walk.
+- **Kernels.** Cyrius compiles the AGNOS kernel. An interrupt's frame cannot be unwound, so kernel code would have to forbid
+  `catch`, and the language would have a feature that its main user cannot use.
+- **A clean ABI.** Every call would become a place to unwind from. That needs `.eh_frame`, `.gcc_except_table` or SEH tables,
+  landing pads and a protocol for exception objects. It breaks the rule that every value is an i64
+  ([ADR-002](../adr/002-everything-is-i64.md)) and makes the compiler larger.
+- **What is there works.** A `Result` travels in registers, `?` hands it on with one character, and each module has an enum
+  of its errors (next section).
+- **More context comes from richer errors**, not from unwinding: `Result<T, ErrorChain>`, or a helper that adds context,
+  stays in the model.
 
-The reasoning, so this question doesn't recur:
+So where you want `try` / `catch`: return a richer `Result`, hand it on with `?`, and handle the `Err` where you would have
+written `catch`.
 
-- **Bare-metal target hostility** — Cyrius compiles the AGNOS
-  kernel (v6.2.x bare-metal target, gnoboot, kernel proper). You
-  cannot unwind through an ISR frame; kernel code would have to
-  ban `catch` anyway, leaving the language with a userland-only
-  feature that can't be used where Cyrius's primary consumer lives.
-- **ABI cleanliness** — every call site would become a potential
-  unwind point, requiring `.eh_frame` / `.gcc_except_table` /
-  SEH tables, landing pads, and a polymorphic exception-object
-  protocol. That breaks the i64-everywhere tenet (ADR-002) and
-  bloats the self-hosting compiler's emit surface.
-- **The pattern already works** — `Result<T, E>` returns in
-  registers, propagates via `?` in a single byte of source per
-  call site, and pairs with per-module typed error enums (next
-  section). Rust + Go-with-errors both converged here for systems
-  work; the costs of unwinding don't pay back.
-- **Cross-frame context, if pressure surfaces, is solved with
-  richer error types**, not with unwinding — `Result<T, ErrorChain>`
-  or `result_with_context()` helpers stay in the existing model.
+## Typed errors in the stdlib
 
-If you find yourself wanting `try` / `catch`, the Cyrius answer
-is: return a richer `Result`, propagate with `?`, and match the
-`Err` variant where you'd have written `catch`.
-
-## Typed errors in the stdlib (v5.8.30+)
-
-Every Result-returning stdlib fn pairs with a per-module error
-enum. Variant names are module-prefixed to coexist in the global
-enum-variant namespace.
+The fns of these modules that return a `Result` give a named error, a variant of the module's enum. Each name begins with the
+module's, because all variants share one namespace.
 
 | Module | Enum | Variants |
 |--------|------|----------|
@@ -10305,6 +10140,7 @@ enum-variant namespace.
 | `lib/bayan.cyr` (json) | `JsonError` | `JsonIoErr` `JsonParseErr` `JsonOther` |
 | `lib/bayan.cyr` (toml) | `TomlError` | `TomlIoErr` `TomlParseErr` `TomlOther` |
 | `lib/bayan.cyr` (cyml) | `CymlError` | `CymlIoErr` `CymlOther` |
+| `lib/bayan-pdf.cyr` | `PdfError` | `PdfIoErr` `PdfParseErr` `PdfFlateErr` `PdfXrefErr` `PdfEncryptErr` `PdfOther` |
 | `lib/http.cyr` | `HttpError` | `HttpBadUrl` `HttpNetErr` `HttpNon2xx` `HttpOther` |
 | `lib/dynlib.cyr` | `DynlibError` | `DynlibNotFound` `DynlibBadElf` `DynlibSymMissing` `DynlibOther` |
 | `lib/pwd.cyr` | `PwdError` | `PwdNotFound` `PwdLoadFailed` `PwdBufTooSmall` `PwdOther` |
@@ -10312,15 +10148,17 @@ enum-variant namespace.
 | `lib/shadow.cyr` | `ShadowError` | `ShadowNotFound` `ShadowLoadFailed` `ShadowBufTooSmall` `ShadowOther` |
 | `lib/pam.cyr` | `PamError` | `PamAuthFail` `PamHelperMissing` `PamPipeFailed` `PamForkFailed` `PamExecFailed` `PamOther` |
 
-Result-returning fns use the `_r` suffix:
+`lib/net.cyr` and `lib/process.cyr` give the system's error number in `Err` instead, as a positive number.
+
+The fns end in `_r`:
 
 ```
-var t, fd = file_open_r("/etc/hostname", 0, 0);   # bind both: the tag, then the fd or the error
+var t, fd = file_open_r("/etc/hostname", 0, 0);   # the tag, then the fd or the error
 if (is_err_result(t) == 1) {
-    if (fd == IoNotFound) { ... }
+    if (fd == IoNotFound) { println("no such file"); }
 }
 
-# With ? propagation:
+# With ?:
 fn read_line(path) {
     var fd  = file_open_r(path, 0, 0)?;
     var buf[256];
@@ -10330,10 +10168,7 @@ fn read_line(path) {
 }
 ```
 
-The legacy int-returning fns (`file_open` / `json_parse_file` /
-etc.) remain callable for back-compat alongside the `_r` Result-returning
-variants — they were not removed at the v6.0.0 closeout and have no current
-removal date. Prefer the `_r` shape in new code.
+The fns without the `_r` (`file_open`, `json_parse_file`, ..) return an integer and stay. Prefer the `_r` form in new code.
 
 ## Switch
 
