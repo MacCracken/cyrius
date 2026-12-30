@@ -11412,115 +11412,92 @@ modules = ["src/syscall.cyr"]
 Each module becomes one file, `lib/agnosys_syscall.cyr`, and the build tool adds its include. A file whose name already
 begins with the dependency's name keeps it.
 
-## Inline Assembly
+## Where an `asm` Block Finds the Variables
 
-```cyrius
-fn io_outb(port, val) {
-    var p = port;
-    var v = val;
-    asm { 0xBA; 0xF8; 0x03; }    # raw bytes: mov dx, 0x3F8
-    asm { out dx, al; }            # mnemonic
-}
-```
+The mnemonics are under [Inline Assembly](#inline-assembly). On x86_64 a fn's parameters and locals stand below `rbp`, eight
+bytes each, in the order of their declaration:
 
-**Stack layout** (critical for inline asm):
 ```
 fn foo(a, b) {         # a at [rbp-0x08], b at [rbp-0x10]
     var x = 1;         # x at [rbp-0x18]
     var y = 2;         # y at [rbp-0x20]
-    asm { ... }        # rax/rcx may hold temp values
+    asm { nop; }       # rax, rcx and the other scratch registers hold whatever the code before left there
 }
 ```
 
-**Warning**: `asm` writing to `[rbp-0x08]` clobbers param `a`. If you need
-asm access to specific memory, use globals or declare dummy locals to push
-offsets past the params.
+`param_load(rax, 1)` loads a parameter without counting bytes, here `b`. A write to `[rbp-0x08]` changes the parameter `a`.
+For memory of its own a block uses a global, or a local that is declared for it.
 
 ## Known Limitations
 
-- A classic `for` step is ONE assignment — any assignment a statement takes, `=` or a compound
-  operator (6.7.5) — ending at its `)` (6.7.8): not a call, not `i++`, not a comma list. Its
-  destination resolves as the statement's does: `for (i = 0; i < 5; j = i + 1)` with `j` declared
-  nowhere (or a fn's name) is `undefined variable 'j'`, and a closure's captured name is the
-  capture refusal (`'j' is captured by value; ...`, 6.7.11) — before 6.7.9 it compiled and stored
-  nothing, so the loop never advanced
-- Exit codes truncated to 0-255 (Linux limitation)
-- At most 1,048,576 globals, enum members and top-level arrays per compilation unit
-  (the var table). The separate 4096 cap on deferred initializers is gone since 6.6.9
-  — see **Global Initializers**
-- Every builtin/intrinsic name plus the statement keywords is reserved and cannot be used
-  as an identifier — `TOKNAME_BUILTIN` in `src/common/util.cyr` is the list (count it from
-  there); see the reserved-word note under **Functions**. So, since 6.6.20, are the 11
-  identifier-spelled intrinsics `sizeof`, `mulh64` and `fncall0`..`fncall8`, which that table
-  does not hold.
-- Closures (`|x| body`) support lexical capture by value (v6.3.8) — a body may
-  reference enclosing locals, captured by value at construction, on every target (Windows PE
-  since v6.4.26). A capturing closure is capped at five parameters (three on Windows) and its
-  value is an opaque handle rather than an address. Capture by value is of an enclosing fn's
-  locals: a closure written at top level captures nothing and reads top-level variables live
-  (it sees a later assignment). See the **Closures** section.
+- **The step of a classic `for` is one assignment**, `=` or a compound operator: no call, no `i++`, no list with commas.
+- **An exit code is 0 to 255** on Linux and macOS: `syscall(60, 300)` ends with 44.
+- **A compile holds 262,144 different names**, and 1,048,576 globals, enum members and top-level arrays together.
+- **The names of the builtins and of the statement keywords are reserved**, and so are `sizeof`, `mulh64` and `fncall0` ..
+  `fncall8`: see the note on reserved words under *Functions*.
+- **A closure takes copies** of the enclosing fn's variables, and one that captures has at most five parameters, three on
+  Windows ([Closures](#closures)).
 
 ## Gotchas
 
-- **Dynamic loop bounds**: `for (i = 0; i < GLOBAL; ...)` re-evaluates each iteration
-- **Operator overloading**: a struct operand over 8 bytes is passed by address (and copied on
-  entry when the parameter is by value); one of 8 bytes or less is passed by value. An operand that is more than
-  the struct's name is its own value: `q - rd(q)` passes what `rd` returns. ⚠ Through 6.8.4 it passed the address of
-  `q`, the last name the operand reads, where the operator fn's second parameter is no struct, with no message
-  (`tests/tcyr/crossos/struct_operator_operand_inner_name.tcyr`)
-- **Enum constructors**: a BOXED payload variant (an `enum` without `: stack`) calls `alloc()` —
-  init the heap first. The stdlib's `Ok` / `Err` / `Some` / `None` are `: stack` since v6.6.0 and
-  allocate nothing
+- **A loop's bound is read again at each turn**: `for (i = 0; i < GLOBAL; ..)` sees a change of `GLOBAL`.
+- **An operator on structs passes a struct over 8 bytes by address**, copied on entry when the parameter is by value, and one
+  of 8 bytes or less by value.
+- **A constructor of a plain `enum` allocates**, one of a `: stack` or a `: union` enum does not
+  ([Sum Types & Tagged Unions](#sum-types--tagged-unions)).
 
 ## Building
 
 ```sh
-# Bootstrap from seed
-sh bootstrap/bootstrap.sh
-
-# Build a program
+# A program
 cyrius build src/main.cyr build/myapp
 
-# Cross-compile for aarch64 or riscv64 Linux
+# For aarch64 or riscv64 Linux
 cyrius build --aarch64 src/main.cyr build/myapp_arm
 cyrius build --riscv64 src/main.cyr build/myapp_riscv
 
-# Run tests
-sh scripts/check.sh              # Full audit: self-host + heap + tests + lint
-sh tests/gates/memory/heapmap.sh              # Heap map overlap detection
-
-# Boot kernel
-qemu-system-x86_64 -kernel build/kernel -serial stdio -display none
+# In a checkout of cyrius: the toolchain from the seed, and all its tests
+sh bootstrap/bootstrap.sh
+sh scripts/check.sh
 ```
 
-The seed, and everything that is built from it, is an x86_64 Linux program. On a machine that cannot start one,
-`bootstrap/bootstrap.sh`, `cyriusly setup` and `scripts/install.sh --refresh-only` refuse in one line, build nothing and
-name what works there: install a release (6.8.4; they ended in `Exec format error`, bootstrap.sh with an empty
-`build/cybs` left). They start the seed to find out, so a machine with an x86_64 emulator builds as an x86_64 one does. The
-installed compiler builds the checkout's own compiler for that machine:
+Windows, AGNOS and riscv64 have sections of their own below. A kernel image is under [Kernel Mode](#kernel-mode).
+
+**A checkout on another machine.** The seed, and everything that is built from it, is an x86_64 Linux program. On a machine
+that cannot start one, `bootstrap/bootstrap.sh`, `cyriusly setup` and `scripts/install.sh --refresh-only` say so in one line,
+build nothing, and name what works: install a release. They start the seed to find out, so a machine with an x86_64 emulator
+is fine. The installed compiler builds the checkout's own compiler for that machine:
 
 ```sh
-~/.cyrius/bin/cycc < src/main_riscv64.cyr > cycc.new      # riscv64 Linux; which source is whose: see `self` and `soak` above
+~/.cyrius/bin/cycc < src/main_riscv64.cyr > cycc.new      # on riscv64 Linux; which source is whose: see `self` and `soak` above
 ```
+
+### Switches for finding a compiler bug
+
+A program that behaves in another way than its source says may be the compiler's fault. These variables of its environment
+turn a part of it off. If one of them repairs the program, name it in the bug report:
+
+| Variable | What it does |
+|---|---|
+| `CYRIUS_REGALLOC_PICKER_CAP=0` | every local stays in memory. A number N lets the first N fns have registers: halve it to find the fn. x86_64, and floats on aarch64 |
+| `CYRIUS_REGALLOC_AUTO_CAP=0` | registers only in a fn with `#regalloc`; N as above. x86_64 |
+| `CYRIUS_FRAMETRIM=0`, `CYRIUS_RELOADELIM=0` | one small optimisation each. x86_64 |
+| `CYRIUS_REGALLOC_DUMP=1` | prints which local got a register |
+| `CYRIUS_SYMS=<file>` | writes the address of each fn: [Crash localization](../development/crash-localization.md) |
 
 ### Executable size and W^X
 
-A Linux executable is W^X by default (v6.3.12): the code is one `R E` `PT_LOAD` and the data
-another, `RW `, at a fresh 2 MB-aligned address; `CYRIUS_WX=0` opts out (one `RWE` segment). The
-data segment's file offset is aligned to the target's `p_align`, and the bytes between the end of
-the code and it are zeros outside both segments' file sizes. On x86_64 and riscv64 (`p_align` 4 KB)
-that is under 4 KB: `syscall(60, 7);` builds to 4,520 B. On aarch64 `p_align` is 64 KB, so an aarch64 W^X
-executable is at least ~64 KB (`syscall(60, 7);`: 65,960 B; 752 B with `CYRIUS_WX=0`) and its size
-moves in 64 KB steps — a small code change that crosses a 64 KB boundary adds 64 KB to the file.
-That is the price of exact W^X on 4, 16 and 64 KB-page arm64 kernels: the loader maps whole pages,
-and only a 64 KB-aligned data offset keeps the code's last page and the data's first apart on all
-three. It is kept (6.7.13's D45). To read how much code an aarch64 build gained, read the code
-`LOAD`'s `FileSiz` (`readelf -l -W <bin> | grep LOAD`), not the file size.
+A Linux executable has two segments: the code, which can be read and run, and the data, which can be read and written, at the
+next address that is a multiple of 2 MB. `CYRIUS_WX=0` makes it one segment with all three rights.
 
-The data segment's file part is the globals with a value and the strings; its `MemSiz` adds the
-zero globals and a 4 KB tail (6.7.20: through 6.7.19 every global was in the file, so a
-`var buf: u8[65536];` added 64 KiB to it — see *Where globals land* above). The section table names the three:
-`.data`, `.rodata`, and `.bss` (NOBITS, past the file).
+The data starts in the file at a page of the target, and the bytes in front of it are zeros. On x86_64 and riscv64 a page is
+4 KB: `syscall(60, 7);` builds to 4,520 bytes. **On aarch64 it is 64 KB**, so an executable has at least about 64 KB (65,960
+for that program; 752 with `CYRIUS_WX=0`), and grows in steps of 64 KB. That keeps code and data apart on kernels with pages
+of 4, 16 and 64 KB. To see how much code an aarch64 build gained, read the `FileSiz` of the first `LOAD`
+(`readelf -l -W <bin> | grep LOAD`), not the size of the file.
+
+The file holds the globals that have a value, and the strings. Globals that are zero take no room in it: they are in `.bss`,
+beside `.data` and `.rodata` in the section table (*Where globals land*, above).
 
 ## Targeting Windows (PE) (v6.1.16+)
 
