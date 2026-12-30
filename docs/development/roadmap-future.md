@@ -51,6 +51,9 @@ new parts.
   ([CHANGELOG-v1-5.md](archive/CHANGELOG-v1-5.md)), and its *Earlier releases* section names both files.
 - **A seed rotation, if one is needed, is part of v7.0.0** (the user, 2026-12-27): [roadmap_6.md](roadmap_6.md) § *A seed
   rotation*.
+- **What may still change after v7.0.0** (the user's leaning, 2026-12-30; the exact rule is written with the book). By v7.0.0 it is clear what the
+  language is and where it goes, "sans bug repairs which is baked in". A repair that stops a program which only worked by luck is a
+  repair, and may come in a minor: "working by luck is not working correctly IMO; so we may be more liberal with minors in that case".
 
 ## How items move from here into a cycle
 
