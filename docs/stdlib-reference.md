@@ -1678,118 +1678,87 @@ the text that base64, CSV and the hex functions take, is a C string.
 
 ## Crypto
 
-Hashes and constant-time primitives. (x509/RSA/ECDSA live in the folded `sigil` dep; AEAD/key-schedule in `tls_native`.)
+Hashes and constant-time primitives. Everything else is in the [sigil fold](#folded-sibling-distfiles): SHA-2, HMAC, AEAD, signatures, X.509.
 
-### sha1.cyr (v5.6.13)
+### sha1.cyr
 
-SHA-1 message digest (FIPS 180-4). WARNING: SHA-1 is NOT collision-resistant (practical attacks since 2017). Use only for legacy interop (git object IDs, WebSocket handshake per RFC 6455, TLS 1.2 cipher names). For new code, prefer `lib/sigil.cyr` (SHA-256 / SHA-512) or `lib/keccak.cyr` (SHAKE-128 / SHAKE-256).
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) with FIPS 180-4 SHA-1, write 20-byte big-endian digest to digest_out (caller-allocated); -1 for a negative len (digest untouched); allocates nothing (6.7.19) and leaves nothing of the message on the stack (6.8.3) |
-
-### keccak.cyr (v5.4.15)
-
-Keccak-f[1600] permutation and SHAKE-128 / SHAKE-256 extendable-output functions (FIPS 202). Pure reference implementation (64-bit lanes, no platform variants). Includes: string.
+SHA-1 (FIPS 180-4). ⚠ SHA-1 is NOT collision-resistant. Use it only where a format asks for it (git object ids, the WebSocket handshake);
+otherwise use sigil's SHA-256 / SHA-512 or `keccak.cyr`. Includes: alloc, string.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `shake128` | `shake128(msg, msglen, out, outlen) → 0/-1` | XOF with rate 168 bytes; writes outlen bytes to out; -1, and nothing written, for a negative length (6.8.3) |
-| `shake256` | `shake256(msg, msglen, out, outlen) → 0/-1` | The same with rate 136 bytes |
+| `sha1` | `sha1(data, len, digest_out) → 0/-1` | Hash data[0..len) and write the 20-byte digest to the caller's `digest_out`; -1 for a negative len (digest untouched). Allocates nothing (6.7.19) and leaves nothing of the message on the stack (6.8.3) |
+
+### keccak.cyr
+
+SHAKE-128 and SHAKE-256, hash functions with an output of any length (FIPS 202). Includes: string.
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `shake128` | `shake128(msg, msglen, out, outlen) → 0/-1` | Writes outlen bytes to out; -1, and nothing written, for a negative length (6.8.3) |
+| `shake256` | `shake256(msg, msglen, out, outlen) → 0/-1` | The same with 256-bit strength |
 
 Neither leaves anything of the message on the stack (6.8.3); a caller that hashes a secret clears its own copy and the output.
 
-### ct.cyr (v5.9.18)
+### ct.cyr
 
-Constant-time primitives for cryptographic code. All comparisons and selections use mask-xor arithmetic with no data-dependent branches. Includes nothing — it calls no other module.
+Comparison and selection in constant time, for cryptographic code: no branch depends on the data. Includes nothing.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `ct_select` | `ct_select(cond, a, b) → i64` | Branchless select: return a if cond==0, b if cond==1 |
-| `ct_eq_bytes` | `ct_eq_bytes(a, b, n) → 0/1` | Branchless equality of a[0..n) and b[0..n); both buffers must be exactly n bytes |
-| `ct_eq_bytes_lens` | `ct_eq_bytes_lens(a, a_len, b, b_len) → 0/1` | Branchless equality with length checks; returns 0 immediately on length mismatch (length is NOT secret) |
+| `ct_select` | `ct_select(cond, a, b) → i64` | a if cond==0, b if cond==1 |
+| `ct_eq_bytes` | `ct_eq_bytes(a, b, n) → 0/1` | Are a[0..n) and b[0..n) equal? Both must have n bytes |
+| `ct_eq_bytes_lens` | `ct_eq_bytes_lens(a, a_len, b, b_len) → 0/1` | The same with the lengths compared first: two that differ are 0 at once, so a length is no secret |
 
 
 ## Data & Encoding
 
-Encoding, parsing, time, flags, and logging.
-
-### base64.cyr
-
-> **Carved into `lib/bayan.cyr` (bayan 1.0.0, v6.1.25).** No longer
-> stdlib — `include "lib/bayan.cyr"` (legacy aliases retained).
-
-RFC 4648 Base64 encoding/decoding (standard + URL-safe). Requires alloc.cyr, string.cyr.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `base64_encode` | `base64_encode(buf, len) → ptr` | Encode buffer to base64 string (null-terminated) |
-| `base64_decode` | `base64_decode(encoded, enc_len) → ptr` | Decode base64 to {data_ptr, length} pair |
-| `base64url_encode` | `base64url_encode(buf, len) → ptr` | Encode buffer to base64url (no padding, null-terminated) |
-| `base64url_decode` | `base64url_decode(encoded, enc_len) → ptr` | Decode base64url with optional padding, returns {data_ptr, length} pair |
-
-### csv.cyr
-
-> **Carved into `lib/bayan.cyr` (bayan 1.0.0, v6.1.25).** No longer
-> stdlib — `include "lib/bayan.cyr"` (legacy aliases retained).
-
-RFC 4180 CSV parser and writer. Requires alloc.cyr, string.cyr, vec.cyr, str.cyr.
-
-| Function | Signature | Description |
-|----------|-----------|-------------|
-| `csv_parse_line` | `csv_parse_line(line) → vec` | Parse CSV line into vec of field strings (handles quoted fields and escapes) |
-| `csv_escape` | `csv_escape(field) → ptr` | Escape field for CSV output (quotes if needed) |
-| `csv_write_line` | `csv_write_line(fields) → ptr` | Write vec of fields as CSV line (null-terminated string with trailing newline) |
+Time, command-line flags, logging and protobuf. JSON, TOML, CSV and base64 are [bayan's](#bayan-data-formats).
 
 ### chrono.cyr
 
-Time and duration utilities for wall-clock and monotonic clocks. Includes: syscalls, alloc, string, atomic, str (6.7.22, for `rfc3339_fmt`), overflow (6.8.3).
+Clocks, durations, and the UTC calendar. Local time is [chrono_tz.cyr](#chrono_tzcyr-6723). Includes: syscalls, alloc, string, atomic, str, overflow.
 
 The calendar is the **proleptic Gregorian** one, for every year an i64 epoch reaches (6.7.21): a negative epoch is a
-date before 1970 (−1 is 1969-12-31T23:59:59Z), year 0 is 1 BC and a leap year, and every conversion is O(1) in the
-year. Until 6.7.21 the calendar counted forward from 1970 only: a date before 1970 parsed as a 1970 date and a
-negative epoch decoded and printed as garbage, with no error. A `dt_*` DateTime (epoch nanoseconds) holds
+date before 1970 (−1 is 1969-12-31T23:59:59Z), and year 0 is 1 BC and a leap year. A `dt_*` DateTime (epoch nanoseconds) holds
 1677-09-21T00:12:44Z – 2262-04-11T23:47:16Z; `dt_strptime` answers −1 outside it. Its calendar fields and
 `dt_format` take floor(dt / 1e9) (a DateTime of −1 ns is 1969-12-31T23:59:59), while `dt_epoch_secs` truncates
 toward zero (−1 ns gives 0). `iso8601_parse` / `iso8601_parse_ok` and `dt_strptime` refuse a day the month does not
-have — 2023-02-29 (and 1900-02-29), 2023-04-31; a day 00 as before — and `dt_strptime` a `%j` of 000 or past the
-year's last day; until 6.7.21 the day rolled into the next month (2023-02-30 read as 2023-03-02) and `%j` 000 read as
-January 1. `dt_strptime` judges the day against the year the input names wherever `%Y` sits, 1970 when it names none.
+have (2023-02-29, 2023-04-31, a day 00), and `dt_strptime` a `%j` of 000 or past the year's last day; it judges the day
+against the year the input names wherever `%Y` sits, 1970 when it names none (6.7.21).
 
 Time arithmetic that does not fit an i64 **stops at its end** and what fits is exact (6.8.3): `dur_minutes` … `dur_weeks`,
-`dur_to_ms`, `dur_to_ns`, `dt_from_epoch_secs`, `dt_add` and `dt_sub` saturate as `+|` and `*|` do. `dur_add` and `dur_sub`
-add the seconds and the nanoseconds apart, so a sum is exact while its seconds fit an i64 (150,000 + 150,000 days is
-300,000 days) and is the longest Duration past that; `dt_diff` and `dur_between` are exact for any two instants. A time
-that did not fit reads `INT64_MAX` or `INT64_MIN` (a Duration from `dur_add` or `dur_sub`: that many seconds and
-999,999,999 ns of the same sign). The last value that fits reads the same, so take it as "at or past the end". Until
-6.8.3 they all wrapped, to a date or a length of the wrong sign.
+`dur_to_ms`, `dur_to_ns`, `dt_from_epoch_secs`, `dt_add` and `dt_sub` stop where `+|` and `*|` do, and `dur_add` and `dur_sub`
+at the longest Duration; `dt_diff` and `dur_between` are exact for any two instants. A time that did not fit reads
+`INT64_MAX` or `INT64_MIN` (a Duration from `dur_add` or `dur_sub`: that many seconds and 999,999,999 ns of the same sign). The
+last value that fits reads the same, so take it as "at or past the end".
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds (`syscalls.cyr`'s `sys_clock_monotonic_ns` since 6.7.22: include that leaf alone if this is all you need) |
+| `clock_now_ns` | `clock_now_ns() → i64` | Current monotonic time in nanoseconds (it is `syscalls.cyr`'s `sys_clock_monotonic_ns`); 0: the clock cannot be read (6.8.3) |
 | `clock_now_ms` | `clock_now_ms() → i64` | Current monotonic time in milliseconds |
-| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds. On Linux it reads `CLOCK_REALTIME_COARSE` (6.7.22), the time as of the last tick: just after a second begins it can be one second below `clock_epoch_ns() / 1000000000`. 0 means this host's clock cannot be read (6.8.3; a refused read answered whatever the stack held, and on agnos 0 is an RTC that cannot be read) |
+| `clock_epoch_secs` | `clock_epoch_secs() → i64` | Current wall-clock epoch seconds. On Linux it is the time as of the last tick (6.7.22): just after a second begins it can be one second below `clock_epoch_ns() / 1000000000`. 0 means this host's clock cannot be read (6.8.3) |
 | `clock_epoch_ns` | `clock_epoch_ns() → i64` | Current wall-clock epoch nanoseconds, or 0: this host's clock cannot be read (6.8.3) |
-| `sleep_ms` | `sleep_ms(ms)` | Sleep for ms milliseconds (portable across Linux/macOS/Windows/agnos). `ms < 0` sleeps 0; above INT_MAX it sleeps INT_MAX (~24.8 days), never its low 32 bits (6.6.20) |
+| `sleep_ms` | `sleep_ms(ms)` | Sleep for ms milliseconds. `ms < 0` sleeps 0; above INT_MAX it sleeps INT_MAX (~24.8 days) |
 | `dur_new` | `dur_new(secs, nsecs) → ptr` | Create duration struct {secs, nsecs} |
 | `dur_secs` | `dur_secs(d) → i64` | Get seconds component |
 | `dur_nsecs` | `dur_nsecs(d) → i64` | Get nanoseconds component |
-| `dur_to_ms` | `dur_to_ms(d) → i64` | Convert duration to total milliseconds; the i64 end where it does not fit (6.8.3) |
-| `dur_to_ns` | `dur_to_ns(d) → i64` | Convert duration to total nanoseconds; the i64 end where it does not fit, past 106,751 days (6.8.3) |
+| `dur_to_ms` | `dur_to_ms(d) → i64` | Convert duration to total milliseconds; the i64 end where it does not fit |
+| `dur_to_ns` | `dur_to_ns(d) → i64` | Convert duration to total nanoseconds; the i64 end where it does not fit, past 106,751 days |
 | `dur_between` | `dur_between(start_ns, end_ns) → ptr` | Measure elapsed time as duration struct |
 | `is_leap_year` | `is_leap_year(y) → 0/1` | Check if year is leap (any year, 0 and negative ones included) |
 | `epoch_to_date` | `epoch_to_date(epoch) → ptr` | Convert epoch seconds (any, before 1970 too) to date struct {year, month, day, hour, min, sec} |
 | `iso8601` | `iso8601(epoch) → ptr` | Format epoch seconds as ISO-8601 string (null-terminated; 0 on a refused alloc). A year outside 0000–9999 is ISO 8601's expanded form, a sign and at least four digits: `+10000-01-01T00:00:00Z`, `-0001-12-31T23:59:59Z` (6.7.21) |
 | `iso8601_now` | `iso8601_now() → ptr` | Format current time as ISO-8601 string; `1970-01-01T00:00:00Z` where the clock cannot be read (`clock_epoch_secs` answers 0) |
-| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse an RFC 3339 date-time (`YYYY-MM-DDTHH:MM:SS`, then `Z` or `±HH:MM`; `rfc3339_parse`'s strict reading) to epoch seconds, or -1 when it does not parse. An offset is applied and a fraction dropped. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. Until 6.7.22 an offset was read as `Z`, and a wrong separator, a missing `Z` and trailing text were accepted. A leap second (`:60`), the expanded year form and a day the month does not have (6.7.21) are errors |
+| `iso8601_parse` | `iso8601_parse(s) → i64` | Parse an RFC 3339 date-time (`YYYY-MM-DDTHH:MM:SS`, then `Z` or `±HH:MM`; `rfc3339_parse`'s strict reading) to epoch seconds, or -1 when it does not parse. An offset is applied and a fraction dropped. ⚠ −1 is also 1969-12-31T23:59:59Z: use `iso8601_parse_ok` where that date can occur. A leap second (`:60`), the expanded year form and a day the month does not have are errors (6.7.22) |
 | `iso8601_parse_ok` | `iso8601_parse_ok(s, out) → 1/0` | `iso8601_parse` with a success flag: stores the epoch at `out` and returns 1, or returns 0 with `out` unchanged (6.7.21) |
-| `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, as Rust's chrono serializes, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
-| `rfc3339_parse` | `rfc3339_parse(p, n, secs_out, nanos_out, relaxed = 0) → 1/0` | Parse the `n` bytes at `p` (no NUL needed) as an RFC 3339 date-time (6.7.22): stores epoch seconds and nanoseconds and returns 1, or returns 0 with both unchanged. Strict: `T`/`t`, a fraction of any length (nine digits kept), `Z`/`z` or `±HH:MM`. `relaxed` also reads a space for the `T`, blanks round the fields, `±HHMM`, `UTC`, and the expanded year. A leap second (`:60`) is second 59 with 1000000000 added to the nanoseconds, chrono's form |
+| `rfc3339_fmt` | `rfc3339_fmt(sb, secs, nanos, digits = -1) → 0/-1` | Append an instant to a string builder as RFC 3339 in UTC, `2026-11-14T10:00:00.123Z` (6.7.22). The fraction is the shortest of 0, 3, 6 or 9 digits that loses nothing, or exactly `digits` (0–9, cut, not rounded). `nanos` counts forward from `secs`, before 1970 too; 1000000000–1999999999 on a second 59 is written `:60`. -1 with nothing appended for a `nanos` or `digits` out of range. A year outside 0000–9999 is written in `iso8601`'s expanded form |
+| `rfc3339_parse` | `rfc3339_parse(p, n, secs_out, nanos_out, relaxed = 0) → 1/0` | Parse the `n` bytes at `p` (no NUL needed) as an RFC 3339 date-time (6.7.22): stores epoch seconds and nanoseconds and returns 1, or returns 0 with both unchanged. Strict: `T`/`t`, a fraction of any length (nine digits kept), `Z`/`z` or `±HH:MM`. `relaxed` also reads a space for the `T`, blanks round the fields, `±HHMM`, `UTC`, and the expanded year. A leap second (`:60`) is second 59 with 1000000000 added to the nanoseconds |
 
 ### chrono_tz.cyr (6.7.23)
 
 Local time: the zone `TZ` or `/etc/localtime` names, an instant's offset / daylight flag / abbreviation, and the
-conversion both ways. Opt-in (`include "lib/chrono_tz.cyr"`; not in the `[deps].stdlib` auto-prepend): `chrono.cyr`
+conversion both ways. Opt-in (`include "lib/chrono_tz.cyr"`): `chrono.cyr`
 stays UTC. Includes: syscalls, alloc, string, io, chrono.
 
 A zone is a handle, and **0 is UTC**, which every call takes: a host with no zone data needs no `#ifdef`. `TZ` is read
@@ -1824,28 +1793,20 @@ regular one of 1 to 65,536 bytes and is opened non-blocking, so a FIFO, a device
 Differences from glibc: text after a complete TZ string, or a rule with no end date, is refused (UTC) where glibc keeps
 the part before it; the leap seconds of a `right/` file are skipped; a string naming daylight time with no dates
 (`XST8XDT`) keeps its own offsets and names past the last transition of `posixrules`, where glibc answers that file's
-zone (`EDT`). The bayan fold's `bayan_tz_*` is an older reader of the same formats without the abbreviation, the
+zone (`EDT`). The bayan fold's `bayan_tz_*` reads the same formats without the abbreviation, the
 local-to-epoch direction or a Windows zone; the two share no name.
 
 ### flags.cyr
 
-getopt-long-shaped CLI flag parser with bool/int/string/list flag types. Includes: alloc, string, syscalls.
-
-⚠ **v6.6.5 fixed three silent drops here.** Positionals used to stop at 128 and `flags_parse`
-still returned success, so a driver handed 200 paths processed 128 and was told nothing was
-wrong (kriya re-implemented operand counting by hand rather than being told); the array now
-DOUBLES. `--bool=value` used to SET the flag — the attached value was ignored — and is now
-`FLAG_ERR_UNEXPECTED_VALUE`. A repeated string flag kept only the last value; use the new
-`FLAG_LIST` type when every occurrence matters. `flags_print_help` also moved off a raw
-`syscall(1, 2, …)` onto `sys_write(STDERR_FD, …)` — for consistency with the rest of the stdlib,
-not for portability: the compiler rewrites the source syscall number per target (`1 → 64` on
-aarch64 and riscv64, `1 → 4` / `0x2000004` on Darwin, and PE routes it).
+Command-line flags, as getopt's long form: bool, int, string and list flags, short names (one at a time: `-x -y`, not `-xy`) and long ones, `--name=value`, `--` for the end. Any
+number of positional arguments. A `--bool=value` is an error (`FLAG_ERR_UNEXPECTED_VALUE`), and a string flag given twice keeps the last
+value: register a list when every one matters. Includes: alloc, string, syscalls.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `flags_new` | `flags_new() → handle` | Allocate fresh flags context |
 | `flags_add_bool` | `flags_add_bool(h, short_ch, long_name, default_val, help) → idx` | Register bool flag, returns index |
-| `flags_add_int` | `flags_add_int(h, short_ch, long_name, default_val, help) → idx` | Register int flag, returns index. It takes a decimal number from -9223372036854775808 to 9223372036854775807; anything else is `FLAG_ERR_BAD_INT` (6.8.3: a longer number wrapped, and 18446744073709551617 was 1) |
+| `flags_add_int` | `flags_add_int(h, short_ch, long_name, default_val, help) → idx` | Register int flag, returns index. It takes a decimal number from -9223372036854775808 to 9223372036854775807; anything else is `FLAG_ERR_BAD_INT` (6.8.3) |
 | `flags_add_str` | `flags_add_str(h, short_ch, long_name, default_val, help) → idx` | Register string flag, returns index |
 | `flags_parse` | `flags_parse(h, argc, argv) → 0/-1` | Parse argv[1..], returns 0 on success or -1 on error |
 | `flags_get_bool` | `flags_get_bool(h, idx) → 0/1` | Read bool flag value |
@@ -1853,18 +1814,18 @@ aarch64 and riscv64, `1 → 4` / `0x2000004` on Darwin, and PE routes it).
 | `flags_get_str` | `flags_get_str(h, idx) → ptr` | Read string flag value (cstr) |
 | `flags_positional_count` | `flags_positional_count(h) → count` | Number of positional arguments captured |
 | `flags_positional` | `flags_positional(h, idx) → ptr` | Get positional arg at index (cstr), returns 0 if out of range |
-| `flags_add_list` | `flags_add_list(h, short_ch, long_name, help) → idx` | Register a REPEATABLE string flag; every occurrence appends (v6.6.5) |
-| `flags_list_count` | `flags_list_count(h, idx) → count` | Number of values collected for a FLAG_LIST flag (v6.6.5) |
-| `flags_list_at` | `flags_list_at(h, idx, k) → ptr` | Value `k` of a FLAG_LIST flag in argv order, 0 if out of range (v6.6.5) |
-| `flags_set_stop_at_positional` | `flags_set_stop_at_positional(h, on)` | POSIX mode: everything after the first positional is a positional (v6.6.5) |
+| `flags_add_list` | `flags_add_list(h, short_ch, long_name, help) → idx` | Register a REPEATABLE string flag; every occurrence appends (6.6.5) |
+| `flags_list_count` | `flags_list_count(h, idx) → count` | Number of values collected for a FLAG_LIST flag (6.6.5) |
+| `flags_list_at` | `flags_list_at(h, idx, k) → ptr` | Value `k` of a FLAG_LIST flag in argv order, 0 if out of range (6.6.5) |
+| `flags_set_stop_at_positional` | `flags_set_stop_at_positional(h, on)` | POSIX mode: everything after the first positional is a positional (6.6.5) |
 | `flags_error` | `flags_error(h) → code` | Last parse error code (FlagErr enum) |
-| `flags_error_arg` | `flags_error_arg(h) → ptr` | The argv token that caused the last error, or 0 (v6.6.5) |
-| `flags_error_str` | `flags_error_str(code) → ptr` | Human-readable name for a FlagErr code (v6.6.5) |
+| `flags_error_arg` | `flags_error_arg(h) → ptr` | The argv token that caused the last error, or 0 (6.6.5) |
+| `flags_error_str` | `flags_error_str(code) → ptr` | Human-readable name for a FlagErr code (6.6.5) |
 | `flags_print_help` | `flags_print_help(h)` | Print usage to stderr. 0, or a negative errno when it did not go out (6.8.3) |
 
 ### log.cyr
 
-Structured logging wrapper with level filtering (TRACE/DEBUG/INFO/WARN/ERROR/FATAL), delegating output to the sakshi fold. Includes: string, sakshi.
+Log lines with a level (TRACE, DEBUG, INFO, WARN, ERROR, FATAL), written by the sakshi fold. A line of the `_kv` and `_int` forms longer than 511 bytes is cut and ends `...`. Includes: string, sakshi.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -1884,9 +1845,8 @@ Structured logging wrapper with level filtering (TRACE/DEBUG/INFO/WARN/ERROR/FAT
 
 ### protobuf.cyr
 
-Minimal proto3 wire-format encode / decode — the subset OTLP, gRPC and plain proto3 messages use;
-no `.proto` codegen, messages are built and walked by hand. Encoding appends to a `str_builder`;
-decoding is pointer math over a caller's buffer, copying nothing (`pb_read_bytes` hands back a
+The wire format of proto3, written and read by hand: no `.proto` files, no generated code. Encoding appends to a `str_builder`;
+decoding walks a caller's buffer and copies nothing (`pb_read_bytes` answers a
 pointer into it). Every reader takes `(buf, pos, end, …)` and returns the position after the
 field, or -1 on truncation or a malformed varint, and a reader handed that -1 as its `pos` answers -1
 again (6.8.3), so the reads of one field can be chained and checked once. An f64 travels as its bit
@@ -1904,7 +1864,7 @@ pattern (`double`); `float` narrows and widens internally. Includes: string, str
 | `pb_write_message` | `pb_write_message(sb, field_no, msg_sb) → 0` | Embed another builder's encoded message |
 | `pb_zigzag` / `pb_unzigzag` | `(n) → z` · `(z) → n` | The sint mapping |
 | `pb_read_tag` | `pb_read_tag(buf, pos, end, fld_out, wt_out) → pos/-1` | Field number and wire type |
-| `pb_read_varint` | `pb_read_varint(buf, pos, end, out) → pos/-1` | -1 on truncation or a value over 64 bits (a tenth byte over 1; until 6.8.3 only an eleventh byte), `out` left alone |
+| `pb_read_varint` | `pb_read_varint(buf, pos, end, out) → pos/-1` | -1 on truncation or a value over 64 bits (6.8.3), `out` left alone |
 | `pb_read_fixed` | `pb_read_fixed(buf, pos, end, nbytes, out) → pos/-1` | 4- or 8-byte little-endian value |
 | `pb_read_double` / `pb_read_float` | `(buf, pos, end, out) → pos/-1` | Into an f64 bit pattern (`float` widened) |
 | `pb_read_bytes` | `pb_read_bytes(buf, pos, end, ptr_out, len_out) → pos/-1` | Length-delimited field: a pointer INTO `buf` and its length |
@@ -1914,16 +1874,14 @@ pattern (`double`); `float` narrows and widens internally. Includes: string, str
 
 ### unicode/categories.cyr · unicode/casefold.cyr · unicode/normalize.cyr · unicode/properties.cyr · unicode/utf8.cyr
 
-Unicode 18.0.0 data (17.0.0 before 6.7.23), from the UCD, as four modules over generated tables
-(`unicode/_categories_data.cyr`, `_casefold_data.cyr`, `_cased_data.cyr`, `_normalize_data.cyr`,
-`_properties_data.cyr`, decoded by `unicode/_decode.cyr` — data sidecars, not API). Code points are plain integers; the `str_*`
-forms take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str` themselves.
+Unicode 18.0.0 (6.7.23), in five modules, each to be included by itself. Code points are plain integers; the `str_*`
+functions take and return `Str` (UTF-8). `casefold` and `normalize` include `alloc` and `str`. The files with a leading `_` hold their
+tables and the decoder, and are no API.
 
 UTF-8 is read strictly (6.7.23), as the Unicode Standard's table 3-7 has it and Rust's
 `String::from_utf8_lossy` does: an overlong form, a surrogate, a value past U+10FFFF and a character
 cut short are not UTF-8, and each **bad sequence** — the bytes that could still have begun a character,
-1 to 3 of them, or one byte that could not — is one U+FFFD. Through 6.7.22 overlong forms, surrogates and
-leads up to F7 were decoded, and a character cut short gave one U+FFFD a byte. `utf8.cyr` has the decoder
+1 to 3 of them, or one byte that could not — is one U+FFFD. `utf8.cyr` has the decoder
 itself, with no tables and no allocation.
 
 | Function | Signature | Description |
@@ -1939,22 +1897,20 @@ itself, with no tables and no allocation.
 | `unicode_canonical_combining_class` | `(cp) → 0..255` | CCC; 0 for a starter |
 | `unicode_canonical_decomp` / `unicode_compat_decomp` | `(cp, out_buf, cap) → n` | One-step canonical (1–3 cps, Hangul algorithmic) / compatibility (1–18 cps) decomposition |
 | `unicode_compose` | `unicode_compose(cp1, cp2) → cp/0` | Canonical composition of a pair, Hangul included; 0 when none |
-| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Text already in the form is copied; the rest is normalized a segment at a time (a starter and the marks after it). Allocates the text (its length and a NUL) and its `Str` header, and for a segment past 32 code points one block of 8 bytes each (6.7.22; a buffer of 24 bytes an input byte before, 144 for a K-form); 0 when one is refused. A bad sequence becomes one U+FFFD |
+| `str_normalize` | `str_normalize(s, form) → Str` | NFC / NFD / NFKC / NFKD per UAX #15 (`NormalForm`: `NFC` 0, `NFD` 1, `NFKC` 2, `NFKD` 3). Text already in the form is copied; the rest is normalized a segment at a time (a starter and the marks after it). Allocates the text (its length and a NUL) and its `Str` header, and for a segment past 32 code points one block of 8 bytes each (6.7.22); 0 when one is refused. A bad sequence becomes one U+FFFD |
 | `str_eq_normalized` | `str_eq_normalized(a, b, form) → 0/1` | Equality after normalizing both; 0 too when an allocation is refused |
 
 ## Collections (additional)
 
 ### heap.cyr (6.7.21)
 
-Binary heap / priority queue. Includes: alloc, fnptr. Opt-in (`include "lib/heap.cyr"`; not in
-the `[deps].stdlib` auto-prepend). Two element kinds share one header: a **word heap** holds
+Binary heap / priority queue. Includes: alloc, fnptr. Opt-in: `include "lib/heap.cyr"`. Two element kinds: a **word heap** holds
 8-byte elements and `cmp(ctx, x, y)` gets the words; a **sized heap** holds `esize`-byte elements
 (any `esize >= 1`, structs), copied in and out, and `cmp(ctx, pa, pb)` gets pointers to them.
 `cmp` is `vec_sort_by`'s contract with a context first: negative when `a` orders first, 0 on a
 tie, positive after; only the sign is read, and it must be a total preorder. **Min-first**: the
 element that orders first is at the root and pops first, so a drain is ascending. A word heap
-made with `cmp == 0` orders its words as signed i64 with the compare inline (no call; the same
-layout as a comparator answering that order).
+made with `cmp == 0` orders its words as signed i64, without a call.
 
 **The algorithm is the contract: Rust std's `BinaryHeap`.** After the same calls the backing
 array (`heap_data`) is Rust's, element for element — a port passes `cmp(ctx, a, b) =
@@ -1964,7 +1920,7 @@ Ord::cmp(b, a)` (Rust's heap is a max-heap). push is `sift_up`; pop is `sift_dow
 another (`cmp(p, q) < 0`): a pushed element stays below an equal parent, the right child wins a
 tie between children, and a sinking element stays above an equal child. Pushing a heap's array
 in index order into an empty heap rebuilds that array (serde's `BinaryHeap` reader does that).
-Pinned against Rust 1.100.1's `BinaryHeap` by `tests/tcyr/stdlib/heap.tcyr` (38 traces).
+`tests/tcyr/stdlib/heap.tcyr` holds it to the arrays Rust 1.100.1 makes.
 
 **Allocation.** The Allocator given at creation serves every block. A refusal is a return value,
 never an abort: constructors return 0, `heap_push` / `heap_push_at` / `heap_reserve` return -1
@@ -1997,8 +1953,7 @@ mismatch is not checked.
 
 ### sort.cyr (6.7.21)
 
-Stable sorts with a fixed comparison order. Includes: alloc, fnptr, vec. Opt-in (`include
-"lib/sort.cyr"`; not in the `[deps].stdlib` auto-prepend). Equal keys keep their **input order**
+Stable sorts with a fixed comparison order. Includes: alloc, fnptr, vec. Opt-in: `include "lib/sort.cyr"`. Equal keys keep their **input order**
 (`vec_sort_by` is introsort and does not), on a vec, a raw word array, an array of `esize`-byte
 records, or a raw f64 array. `cmp` is `vec_sort_by`'s contract — negative when its first element
 orders first, 0 on a tie, positive after; only the sign is read — with a context first on the slice
@@ -2016,8 +1971,7 @@ pre-scan, no insertion-sort cutoff, no galloping. So `[1.0, NaN, 2.0]` sorted de
 `partial_cmp` gives `[2.0, 1.0, NaN]`, and `[0.5, NaN, 0.25, 0.75]` gives `[0.75, 0.5, NaN, 0.25]`
 (a top-down merge or an insertion sort gives other answers). Whatever the comparator answers, the
 result is a permutation of the input: no fault, no endless loop; at most `n·⌈log2 n⌉` comparisons.
-Pinned by `tests/tcyr/stdlib/sort_stable.tcyr` (800 arrays sorted through the words, vec and sized
-forms, hashed against a model of this rule; `f64_sort_stable` by its totalOrder rows).
+`tests/tcyr/stdlib/sort_stable.tcyr` holds it to a model of this rule.
 
 **Allocation.** The slice forms take the caller's scratch — `n` words (`n·esize` bytes for records),
 not overlapping the array — and allocate nothing. The vec forms take `n` words from an Allocator and
@@ -2038,18 +1992,18 @@ is 0). Fewer than 2 elements need no scratch. Nothing global is written.
 
 ### hashmap_fast.cyr
 
-SIMD-accelerated hash table with Swiss-table-inspired design (metadata + separate key/value arrays). Includes: alloc, string, vec, fnptr, hashseed. **Status: experimental, no production consumers — not in the `[deps].stdlib` auto-prepend list, and no program calls it (kavach, agnosai and agnostic list it in their stdlib but call no `fhm_*` fn; surveyed at 6.7.3). Its in-repo callers are the tests `tests/tcyr/stdlib/hashmap_fast_*.tcyr` and `hashmap_ext.tcyr`. Use hashmap.cyr for production.**
+A hash table with C-string keys that tests 16 slots at a time (SSE2 on x86_64). Includes: alloc, string, vec, fnptr, hashseed. **Experimental: use hashmap.cyr.**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `fhm_new` | `fhm_new() → handle` | Create new fast hashmap (initial capacity 16) |
 | `fhm_cap` | `fhm_cap(m) → i64` | Current capacity |
 | `fhm_count` | `fhm_count(m) → i64` | Number of occupied entries |
-| `fhm_size` | `fhm_size(m) → i64` | Alias for fhm_count |
+| `fhm_size` | `fhm_size(m) → i64` | The same as `fhm_count` |
 | `fhm_get` | `fhm_get(m, key) → i64` | Get value by key, returns 0 if not found |
 | `fhm_get_or` | `fhm_get_or(m, key, default_val) → i64` | Get value with default fallback |
 | `fhm_has` | `fhm_has(m, key) → 0/1` | Check if key exists |
-| `fhm_set` | `fhm_set(m, key, val) → 0/-1` | Set key-value pair. Rebuilds when live entries + tombstones reach 87.5% (doubling only when the live load is past 43.75%); a new key reuses the first tombstone on its path. -1 only when a doubling's allocation is refused (map unchanged). The same-capacity rebuild is in place: it allocates nothing and cannot fail, and it may move entries inside the same arrays (6.7.3). An overwrite of a PRESENT key never rebuilds: it stores the value in its slot, allocates nothing and cannot fail, so a walk that overwrites as it goes stays valid (6.7.9, as hashmap.cyr) |
+| `fhm_set` | `fhm_set(m, key, val) → 0/-1` | Set key-value pair. Rebuilds when live entries + tombstones reach 87.5% (doubling only when the live load is past 43.75%); a new key reuses the first tombstone on its path. -1 only when a doubling's allocation is refused (map unchanged). A rebuild at the same size is in place: it allocates nothing, and it may move entries (6.7.3). An overwrite of a key that is there never rebuilds, so a walk that overwrites as it goes stays valid (6.7.9) |
 | `fhm_delete` | `fhm_delete(m, key) → 0/1` | Delete key, returns 1 if found (leaves a tombstone only in a full group) |
 | `fhm_keys` | `fhm_keys(m) → vec` | Get all keys as vec |
 | `fhm_values` | `fhm_values(m) → vec` | Get all values as vec |
@@ -2058,78 +2012,77 @@ SIMD-accelerated hash table with Swiss-table-inspired design (metadata + separat
 
 ### hashseed.cyr
 
-The per-process hash seed and finalizer behind `hashmap.cyr` and `hashmap_fast.cyr`, so a key set
-that collides in one process does not collide in the next (a precomputed colliding set used to
-degrade inserts to O(n²) — 934× measured on 8192 keys). The seed is drawn once, on first use,
-from the OS RNG (`sys_getrandom`), with a clock-and-address mix as the fallback when the RNG is
-refused. The string hashes are a seeded FNV-1a passed through a 64-bit avalanche finalizer (MurmurHash3's `fmix64`), and `hash_u64`
-is a seeded splitmix64, so the low bits a bucket index uses depend on the whole key and the seed. Consequence for callers: hash values and iteration order
-differ between runs — never persist a `hash_str` / `hash_u64` value or rely on key order. No
-public fn (`_hm_*` are private). Includes: syscalls, atomic, chrono.
+The seed and the hash behind `hashmap.cyr` and `hashmap_fast.cyr`. The seed is drawn once in each process, on first use, from the system's
+random numbers (or, where they are refused, from the clock and addresses), so that nobody can make a set of keys that collides in
+every process and slows the table down. So a hash value and the order of a map's entries
+differ between runs — never store a `hash_str` / `hash_u64` value or rely on key order. No
+public function. Includes: syscalls, atomic, chrono.
 
 ## Networking — TLS & WebSockets
 
-Layered on `net.cyr`/`http.cyr` (above). TLS has a libssl façade + a sovereign native stack.
+On top of [net.cyr](#netcyr).
 
 ### tls.cyr
 
-TLS client + server façade over two backends: the sovereign stack in `tls_native.cyr` (no OpenSSL) is the default since v6.1.21; `libssl.so.3` (loaded via `fdlopen`-bootstrapped glibc `dlopen`) is the opt-out — `-D CYRIUS_TLS_LIBSSL` at build time or `tls_set_backend(TLS_BACKEND_LIBSSL)` at runtime. The full surface, its return codes and lifecycle are the contract in [`docs/development/lib-tls-contract.md`](development/lib-tls-contract.md). Includes: tls_native, tls_hostid, fdlopen (which brings dynlib + mmap), atomic, chrono.
+TLS for a client and a server, over one of two backends: cyrius's own stack in `tls_native.cyr`, the default, and OpenSSL's `libssl.so.3`, with `-D CYRIUS_TLS_LIBSSL` at build time or `tls_set_backend(TLS_BACKEND_LIBSSL)` at run time (x86_64 Linux, through [fdlopen.cyr](#fdlopencyr)). [`lib-tls-contract.md`](development/lib-tls-contract.md) is its contract: every function, every return code, the life of a connection, threads. Includes: tls_native, tls_hostid, fdlopen, atomic, chrono.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `tls_available` | `tls_available() → 1/0` | Is the active backend usable (native always; libssl checks dlopen) |
-| `tls_init_main` | `tls_init_main() → 1/0` | Warm the stack once on the main thread before spawning TLS workers (6.6.13): crypto block + every lazy table + the CA cache. Recommended, not required; idempotent; libssl is main-thread only and refuses every call from another thread (6.6.14: `TLS_ERR_WRONG_THREAD` from `tls_read` / `tls_write`) — see `docs/development/lib-tls-contract.md` "Thread safety" |
-| `tls_set_backend` | `tls_set_backend(backend) → 0/-1` | Select `TLS_BACKEND_LIBSSL` or `TLS_BACKEND_NATIVE` |
+| `tls_init_main` | `tls_init_main() → 1/0` | Do the first use's work (tables, the system's roots) once, on the main thread, before starting TLS threads (6.6.13). Recommended, not required. libssl works on the main thread only and refuses a call from any other |
+| `tls_set_backend` | `tls_set_backend(b) → 0/-1` | Select `TLS_BACKEND_LIBSSL` or `TLS_BACKEND_NATIVE` |
 | `tls_get_backend` | `tls_get_backend() → backend` | Active backend |
-| `tls_connect` | `tls_connect(sock, host) → ctx/0` | Wrap a connected socket in a TLS session (SNI = host when it is a DNS name; never an IP literal) |
-| `tls_connect_with_ctx_hook` | `tls_connect_with_ctx_hook(sock, host, hook_fp, hook_ctx) → ctx/0` | Connect with a pre-handshake hook (ALPN / verify customization) |
-| `tls_connect_alloc_in` | `tls_connect_alloc_in(a, sock, host, hook_fp, hook_ctx) → ctx/0` | Staged connect drawing the native ctx, shim, handshake and record buffers from Allocator `a` (an `arena_allocator`), so `tls_close` + `reset_via(a)` reclaims a connection (6.6.13); `a == 0` is `tls_connect_alloc`; libssl ignores `a` |
-| `tls_set_deadline` | `tls_set_deadline(ctx, abs_ns) → 0/err` | Bound the handshake and every later `tls_read`/`tls_write` by an absolute `clock_now_ns()` deadline (0 clears): set it between `tls_connect_alloc` and `tls_connect_complete`; past it, reads/writes return `TLS_ERR_TIMEOUT` (-22) and `*_complete` 0 (6.6.13). Both backends (libssl: non-blocking + `fd_wait_ready`, flags restored); `TLS_ERR_NOT_IMPLEMENTED` on a libssl without `SSL_get_error` |
-| `tls_set_idle_timeout` | `tls_set_idle_timeout(ctx, ms) → 0/err` | An inactivity timeout beside the deadline, or alone: the handshake or a `tls_read` / `tls_write` that waits `ms` milliseconds with no byte moving ends `TLS_ERR_TIMEOUT` (-22; `*_complete` 0). It starts again whenever bytes move, so a slow live transfer goes on; 0 clears it. A write counts the bytes that leave the send queue, so a peer that keeps reading is never cut for a full buffer, and a silent one ends it within two timeouts (6.8.1). Both backends; `TLS_ERR_NOT_IMPLEMENTED` on a libssl without `SSL_get_error` (6.7.22) |
-| `tls_pending` | `tls_pending(ctx) → bytes/err` | Plaintext already held, which the next `tls_read` returns without touching the socket; 0 when none is (wait for the socket first, or return the connection to a pool) and on a failed connection. Bytes still in the socket's queue are not counted. libssl: `SSL_pending`, `TLS_ERR_NOT_IMPLEMENTED` without it (6.7.22) |
-| `tls_write` | `tls_write(ctx, buf, len) → n/TLS_ERR_*` | Write plaintext through TLS: `len` on success (fewer only on libssl, past 1 GiB), 0 only for `len == 0`, else a negative `TLS_ERR_*` (-1 for ctx 0; a negative `len` is `TLS_ERR_INVALID_PARAM` and leaves the connection as it was, 6.8.3) — the contract's I/O table. The socket's own send timeout expiring (SO_SNDTIMEO, `sock_set_send_timeout`) is `TLS_ERR_TIMEOUT` on both backends — on libssl since 6.7.21 (a22; it was `TLS_ERR_WOULD_BLOCK` on a blocking socket) |
-| `tls_read` | `tls_read(ctx, buf, maxlen) → n/0/TLS_ERR_*` | Read plaintext from TLS: bytes, 0 at the peer's close_notify (sticky), or a negative `TLS_ERR_*` (-1 for ctx 0; `maxlen <= 0` is `TLS_ERR_INVALID_PARAM` and leaves the connection as it was, on libssl since 6.8.3) — the contract's I/O table. The socket's own receive timeout expiring (SO_RCVTIMEO, `sock_set_recv_timeout`) is `TLS_ERR_TIMEOUT` on both backends, in a handshake too (`*_complete` 0, the code recorded) — on libssl since 6.7.21 (a22; it was `TLS_ERR_WOULD_BLOCK`, and a handshake recorded `TLS_ERR_HANDSHAKE_FAILED`) |
-| `tls_close` | `tls_close(ctx) → 0` | Shut down the session (libssl frees it; native frees nothing — its ctx lives in the allocator it came from, see `tls_connect_alloc_in`) |
-| `tls_set_alpn` | `tls_set_alpn(handle, protos, len) → 0/-1` | Set ALPN advertise list (OpenSSL wire format; call in the hook) |
-| `tls_set_verify` | `tls_set_verify(handle, mode, cb) → 0/-1` | Override peer-verification mode |
-| `tls_get_alpn_selected` | `tls_get_alpn_selected(ctx, buf, max) → len` | Negotiated ALPN protocol |
-| `tls_get_peer_spki_der` | `tls_get_peer_spki_der(ctx, buf, max) → len` | Peer SubjectPublicKeyInfo DER (HPKP pin target) |
+| `tls_connect` | `tls_connect(sock, host) → ctx/0` | Make a TLS connection over a connected socket. The certificate must belong to `host`, a DNS name or an IP address |
+| `tls_connect_with_ctx_hook` | `tls_connect_with_ctx_hook(sock, host, hook_fp, hook_ctx) → ctx/0` | The same with a function `hook_fp(hook_ctx, handle)` that sets ALPN, verification or roots before the handshake |
+| `tls_connect_alloc_in` | `tls_connect_alloc_in(a, sock, host, hook_fp, hook_ctx) → ctx/0` | The first half of a connect, the handshake left for `tls_connect_complete(ctx)`, with all its memory from Allocator `a` (an `arena_allocator`), so that `tls_close` and `reset_via(a)` give a connection back (6.6.13). `a` = 0 is `tls_connect_alloc`; libssl ignores `a` |
+| `tls_set_deadline` | `tls_set_deadline(ctx, abs_ns) → 0/err` | Bound the handshake and every later `tls_read`/`tls_write` by an absolute `clock_now_ns()` deadline (0 clears): set it between `tls_connect_alloc` and `tls_connect_complete`; past it, reads/writes return `TLS_ERR_TIMEOUT` (-22) and `*_complete` 0 (6.6.13) |
+| `tls_set_idle_timeout` | `tls_set_idle_timeout(ctx, ms) → 0/err` | An inactivity timeout beside the deadline, or alone: the handshake or a `tls_read` / `tls_write` that waits `ms` milliseconds with no byte moving ends `TLS_ERR_TIMEOUT` (-22; `*_complete` 0). It starts again whenever bytes move, so a slow live transfer goes on; 0 clears it. A write counts the bytes that leave the send queue, so a peer that keeps reading is never cut for a full buffer, and a silent one ends it within two timeouts (6.7.22; 6.8.1) |
+| `tls_pending` | `tls_pending(ctx) → bytes/err` | Plaintext already held, which the next `tls_read` returns without touching the socket; 0 when none is (wait for the socket first, or return the connection to a pool) and on a failed connection. Bytes still in the socket's queue are not counted. (6.7.22) |
+| `tls_write` | `tls_write(ctx, buf, len) → n/TLS_ERR_*` | Write plaintext through TLS: `len` on success (on libssl past 1 GiB it may be fewer), 0 only for `len == 0`, else a negative `TLS_ERR_*` (-1 for ctx 0; a negative `len` is `TLS_ERR_INVALID_PARAM` and leaves the connection as it was). The socket's own send timeout (`sock_set_send_timeout`) is `TLS_ERR_TIMEOUT` too (6.7.21) |
+| `tls_read` | `tls_read(ctx, buf, maxlen) → n/0/TLS_ERR_*` | Read plaintext from TLS: bytes, 0 at the peer's close_notify (sticky), or a negative `TLS_ERR_*` (-1 for ctx 0; `maxlen <= 0` is `TLS_ERR_INVALID_PARAM` and leaves the connection as it was). The socket's own receive timeout (`sock_set_recv_timeout`) is `TLS_ERR_TIMEOUT` too (6.7.21) |
+| `tls_close` | `tls_close(ctx) → 0` | End the connection. It does not close the socket. The native backend frees nothing: the memory goes back with the allocator it came from |
+| `tls_set_alpn` | `tls_set_alpn(handle, protos, protos_len) → 0/non-0` | The ALPN list to offer, each name with its length in front (`\x02h2`); call it in the hook. ⚠ 0 is success |
+| `tls_set_verify` | `tls_set_verify(handle, mode, callback) → 0/-1` | Change how the peer is verified; call it in the hook |
+| `tls_get_alpn_selected` | `tls_get_alpn_selected(ctx, buf, bufmax) → len` | Negotiated ALPN protocol |
+| `tls_get_peer_spki_der` | `tls_get_peer_spki_der(ctx, buf, bufmax) → len/err` | Peer SubjectPublicKeyInfo DER (what a pin hashes) |
 
-The façade also exposes **session resumption** (`tls_connect_alloc`/`tls_connect_complete`, `tls_get_session`/`tls_set_session`/`tls_session_free`, `tls_ctx_set_session_*_cb`, `tls_ctx_set_session_cache_mode`) and **TLS 1.3 0-RTT** (`tls_write_early_data`/`tls_read_early_data`/`tls_get_early_data_status`/`tls_ctx_set_max_early_data`, gated by `tls_supports_early_data`) — the session and 0-RTT verbs are libssl-only; the staged connect serves both backends. The trust-store / mTLS verbs (`tls_ctx_load_verify_locations`, `tls_ctx_set_verify_paths`, `tls_ctx_use_certificate_file`, `tls_ctx_use_private_key_file`) and the server verbs (`tls_accept_alloc`, `tls_accept_alloc_in`, `tls_accept_complete`, `tls_accept`) are in `docs/development/lib-tls-contract.md`.
+The contract has the rest: the first and second half of a connect and of an accept (`tls_connect_alloc` / `tls_connect_complete`, `tls_accept_alloc(_in)` / `tls_accept_complete`, `tls_accept`), the trust store and client certificates (`tls_ctx_load_verify_locations`, `tls_ctx_set_verify_paths`, `tls_ctx_use_certificate_file`, `tls_ctx_use_private_key_file`), and, on libssl only, session resumption (`tls_get_session`, …) and TLS 1.3 early data (`tls_write_early_data`, …).
 
 ### tls_native.cyr
 
-Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PKCS#1) / Ed25519 signatures; AES-128/256-GCM + ChaCha20-Poly1305; ALPN, SNI, Extended Master Secret, OS trust-store verification; server-flight reassembly; client + server. Live-interop-proven against Cloudflare + OpenSSL. Includes its whole closure itself, the sigil and bayan folds among them (with sigil's `sys`, `chrono` and `random` sidecar).
+Cyrius's own TLS 1.2 and 1.3, client and server, without OpenSSL: ECDSA (P-256, P-384), RSA (PSS, PKCS#1) and Ed25519 signatures; AES-128/256-GCM and ChaCha20-Poly1305; x25519, P-256 and P-384 key exchange; ALPN, SNI, Extended Master Secret; the system's roots. Most programs use it through [tls.cyr](#tlscyr); the functions below are for one that needs more. It includes all it calls, the sigil and bayan folds among it.
+
+An alert that a peer sent before it reset the connection is the answer of a write that the reset refuses: `TLS_ERR_ALERT`, else `TLS_ERR_IO`, in a handshake as after it (6.7.22; on Windows the reset takes the alert with it). A read or a write that a signal interrupts is made again (6.7.19).
 
 **Connection lifecycle:**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_available` | `tls_native_available() → 1` | Capability check (compile-time available) |
-| `tls_native_new_client` | `tls_native_new_client(host, host_len) → ctx` | Client context (SNI + hostname verification) |
-| `tls_native_new_client_in` | `tls_native_new_client_in(a, host, host_len) → ctx` | Client context whose ctx and every connection allocation come from Allocator `a` (an `arena_allocator`; 0 = global heap) — reclaim with `reset_via(a)` (6.6.13) |
-| `tls_native_new_server` | `tls_native_new_server(cert_chain, cert_len, key, key_len) → ctx` | Server context (cert chain + private key) |
-| `tls_native_connect` | `tls_native_connect(ctx, fd) → TLS_OK/err` | TLS 1.3 client handshake. A ServerHello or HelloRetryRequest cut into several records is read whole (6.8.3; it was `TLS_ERR_BAD_HANDSHAKE`). A write the peer's reset refuses is `TLS_ERR_ALERT` when the alert it had sent is already queued, else `TLS_ERR_IO` (6.7.22; until then always `TLS_ERR_IO`; Windows drops the alert with the reset) |
-| `tls_native_connect_12` | `tls_native_connect_12(ctx, fd) → TLS_OK/err` | TLS 1.2 client handshake. A write the peer's reset refuses is `TLS_ERR_ALERT` when the alert it had sent is already queued, else `TLS_ERR_IO` (6.7.22; until then always `TLS_ERR_IO`; Windows drops the alert with the reset) |
-| `tls_native_accept` | `tls_native_accept(ctx, fd) → TLS_OK/err` | TLS 1.3 server handshake. A ClientHello cut into several records is read whole, up to the 131,396 bytes one can have (6.8.3; it was `TLS_ERR_BAD_HANDSHAKE`), so set a deadline for a peer that stops inside it. A write the peer's reset refuses is `TLS_ERR_ALERT` when the alert it had sent is already queued, else `TLS_ERR_IO` (6.7.22; until then always `TLS_ERR_IO`; Windows drops the alert with the reset) |
-| `tls_native_accept_12` | `tls_native_accept_12(ctx, fd) → TLS_OK/err` | TLS 1.2 server handshake; a ClientHello cut into several records is read whole, as `tls_native_accept` does (6.8.3); a ClientHello extension block, when present, fills the rest of the message — bytes after it or a block that overruns it are refused with decode_error (`TLS_ERR_BAD_HANDSHAKE`, 6.7.15; until then ignored); so is a ClientHello with no, an empty or an overrunning compression_methods, an extension overrunning its block, or a message too short for its random / session id / cipher_suites — the alert is sent (6.7.16; until then the first four negotiated and the short ones failed with no alert); a compression_methods list without the null method or an extension type named twice is illegal_parameter (6.7.16; until then both negotiated). A write the peer's reset refuses is `TLS_ERR_ALERT` when the alert it had sent is already queued, else `TLS_ERR_IO` (6.7.22; until then always `TLS_ERR_IO`; Windows drops the alert with the reset) |
-| `tls_native_write` | `tls_native_write(ctx, buf, len) → n/err` | Send application data (plaintext → AEAD record). A peer that reset the connection is `TLS_ERR_IO` — `TLS_ERR_ALERT` when its alert had already arrived, and every later read too (6.7.22) — never SIGPIPE (6.6.14: `MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` on macOS). A write a signal interrupted (-EINTR: a stop / continue under SO_SNDTIMEO, a handler without SA_RESTART) is made again, deadline or not (6.7.19). The socket's own send timeout expiring (SO_SNDTIMEO, `sock_set_send_timeout`) is `TLS_ERR_TIMEOUT`, a dead socket `TLS_ERR_IO` (6.7.21; Windows' `WSAETIMEDOUT` counts as the timeout only with SO_SNDTIMEO armed — Winsock also gives it a dropped connection) |
-| `tls_native_read` | `tls_native_read(ctx, buf, max) → n/err` | Receive application data (AEAD record → plaintext). A read a signal interrupted (-EINTR) is made again, deadline or not (6.7.19); the handshake's reads and writes too. The socket's own receive timeout expiring (SO_RCVTIMEO, `sock_set_recv_timeout`; agnos: the peer's per-socket deadline) is `TLS_ERR_TIMEOUT` — in a handshake too — and a dead or reset socket `TLS_ERR_IO`; a non-blocking socket's would-block stays `TLS_ERR_IO` (6.7.21; Windows' `WSAETIMEDOUT` counts as the timeout only with SO_RCVTIMEO armed — Winsock also gives it a dropped connection). A session ticket or KeyUpdate split over records is read as one message (6.8.3) |
+| `tls_native_available` | `tls_native_available() → 1` | Always 1 |
+| `tls_native_new_client` | `tls_native_new_client(host, host_len) → ctx/0` | Client context (SNI + hostname verification) |
+| `tls_native_new_client_in` | `tls_native_new_client_in(a, host, host_len) → ctx/0` | Client context with all its memory from Allocator `a` (an `arena_allocator`; 0 = the global heap), given back with `reset_via(a)` (6.6.13) |
+| `tls_native_new_server` | `tls_native_new_server(cert_chain, cert_len, key, key_len) → ctx/0` | Server context (cert chain + private key) |
+| `tls_native_connect` | `tls_native_connect(ctx, sock_fd) → TLS_OK/err` | The client's handshake, TLS 1.3 unless `tls_native_set_version_range` says 1.2 |
+| `tls_native_connect_12` | `tls_native_connect_12(ctx, sock_fd) → TLS_OK/err` | The client's TLS 1.2 handshake |
+| `tls_native_accept` | `tls_native_accept(ctx, sock_fd) → TLS_OK/err` | The server's handshake, TLS 1.3 or 1.2 as the client asks. A ClientHello may come in several records (6.8.3), so set a deadline for a peer that stops inside one |
+| `tls_native_accept_12` | `tls_native_accept_12(ctx, sock_fd) → TLS_OK/err` | The server's TLS 1.2 handshake |
+| `tls_native_write` | `tls_native_write(ctx, buf, len) → n/err` | Send application data. A peer that reset the connection never raises SIGPIPE (6.6.14). The socket's own send timeout is `TLS_ERR_TIMEOUT` (6.7.21) |
+| `tls_native_read` | `tls_native_read(ctx, buf, maxlen) → n/0/err` | Receive application data; 0 at the peer's close. The socket's own receive timeout is `TLS_ERR_TIMEOUT` (6.7.21). A non-blocking socket with nothing there is `TLS_ERR_IO` and ends the connection: bound a read with a deadline |
 | `tls_native_close` | `tls_native_close(ctx) → TLS_OK/err` | Clean close handshake (sends close_notify alert) |
 
 **Configuration (pre-handshake):**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_set_alpn` | `tls_native_set_alpn(ctx, protos, len) → TLS_OK/err` | ALPN advertise list (OpenSSL wire format); a server selecting a protocol not on it is refused, illegal_parameter (1.3 since 6.7.12, 1.2 since 6.7.14); an answer that is not exactly one non-empty name filling the extension is decode_error, nothing selected (6.7.14) |
+| `tls_native_set_alpn` | `tls_native_set_alpn(ctx, protos, protos_len) → TLS_OK/err` | The ALPN list to offer, each name with its length in front. A server that answers with a name not on it is refused |
 | `tls_native_set_verify` | `tls_native_set_verify(ctx, mode) → TLS_OK/err` | Peer-verification mode (`TLS_VERIFY_NONE`/`PEER`) |
-| `tls_native_set_ca_bundle` | `tls_native_set_ca_bundle(ctx, pem, len, is_der) → TLS_OK/err` | Install a custom CA bundle (PEM or DER) |
-| `tls_native_set_ca_system` | `tls_native_set_ca_system(ctx) → TLS_OK/err` | Install the system CA trust store — one immutable root set per process, parsed once and shared (6.6.13: 0 B per further ctx) |
-| `tls_native_ca_skipped` | `tls_native_ca_skipped(ctx) → count/err` | Certificate blocks the last trust-root install could not use (6.6.13; since 6.6.14 a malformed block is counted and the rest install): installed + skipped == the bundle's PEM block count; 0 before any install |
-| `tls_native_set_version_range` | `tls_native_set_version_range(ctx, min, max) → TLS_OK/err` | Constrain the version, before the handshake. A client offers `max` alone: left at its default it offers TLS 1.3 only and fails against a 1.2-only server (`TLS_ERR_ALERT`) — pin it with (`TLS_VERSION_1_2`, `TLS_VERSION_1_2`) in the pre-handshake hook to reach one (6.7.22's D6: the default stays, and the docs say it). A server at its default accepts 1.2 and 1.3 clients; [min, max] narrows that |
+| `tls_native_set_ca_bundle` | `tls_native_set_ca_bundle(ctx, pem_bundle, bundle_len, is_der) → TLS_OK/err` | Install a custom CA bundle (PEM or DER) |
+| `tls_native_set_ca_system` | `tls_native_set_ca_system(ctx) → TLS_OK/err` | Trust the system's roots, read once per process and shared |
+| `tls_native_ca_skipped` | `tls_native_ca_skipped(ctx) → count/err` | Certificate blocks the last trust-root install could not use (6.6.13); 0 before any install |
+| `tls_native_set_version_range` | `tls_native_set_version_range(ctx, min_ver, max_ver) → TLS_OK/err` | Constrain the version, before the handshake. A client offers `max_ver` alone: left at its default it offers TLS 1.3 only and fails against a 1.2-only server (`TLS_ERR_ALERT`) — pin it with (`TLS_VERSION_1_2`, `TLS_VERSION_1_2`) in the pre-handshake hook to reach one. A server at its default accepts 1.2 and 1.3 clients; the range narrows that |
 | `tls_native_set_groups` | `tls_native_set_groups(ctx, groups, n) → TLS_OK/err` | The ECDHE groups the ctx offers (client) or accepts (server), preference order: `groups` points at 1-3 i64 `TLS_GROUP_X25519` / `_SECP256R1` / `_SECP384R1`, none twice (default: all three, x25519 first). A 1.3 client shares the first (6.6.15); a 1.2 client refuses an ECDSA server certificate on a curve not listed (6.7.12) |
-| `tls_native_set_deadline` | `tls_native_set_deadline(ctx, abs_ns) → TLS_OK/err` | Absolute `clock_now_ns()` deadline for the handshake and every later read/write (0 clears; may change between reads); past it they fail `TLS_ERR_TIMEOUT` (-22) and the ctx fails (6.6.13). Linux/macOS/Windows wait for readiness (poll / WSAPoll) before each read and write non-blocking (flags restored; a Windows socket is left blocking, 6.6.14); agnos sockets take the time left; a custom transport and a Windows HANDLE that is not a socket are checked between calls |
-| `tls_native_set_idle_timeout` | `tls_native_set_idle_timeout(ctx, ms) → TLS_OK/err` | Inactivity timeout in milliseconds for the handshake and every later read/write, beside the deadline or alone (0 clears): no byte moving for `ms` fails them `TLS_ERR_TIMEOUT` and the ctx fails; bytes moving start it again (a write: bytes leaving the send queue, judged each `ms`, 6.8.1). Bounds by transport as the deadline does — a custom transport between its calls only (6.7.22) |
+| `tls_native_set_deadline` | `tls_native_set_deadline(ctx, abs_ns) → TLS_OK/err` | Absolute `clock_now_ns()` deadline for the handshake and every later read/write (0 clears; may change between reads); past it they fail `TLS_ERR_TIMEOUT` (-22) and the ctx fails (6.6.13). With a transport of your own it is looked at between the transport's calls only |
+| `tls_native_set_idle_timeout` | `tls_native_set_idle_timeout(ctx, ms) → TLS_OK/err` | Inactivity timeout in milliseconds for the handshake and every later read/write, beside the deadline or alone (0 clears): no byte moving for `ms` fails them `TLS_ERR_TIMEOUT` and the ctx fails; bytes moving start it again (a write: bytes leaving the send queue, judged each `ms`). A transport of your own: as the deadline (6.7.22) |
 | `tls_native_set_time_unchecked` | `tls_native_set_time_unchecked(ctx, on) → TLS_OK/err` | Accept the peer's certificates with their dates unchecked (`on` != 0; 0, the default, checks them): for a host with no readable clock, where a verifying handshake otherwise fails `TLS_ERR_CLOCK` (-24), client and server. An expired certificate is then accepted, on a host whose clock reads too; the chain and the hostname are checked as always. Set it before connect / accept (6.7.22) |
 
 **Introspection (post-handshake):**
@@ -2140,21 +2093,20 @@ Sovereign TLS 1.2 + 1.3 stack — no OpenSSL. ECDSA (P-256/P-384) / RSA (PSS, PK
 | `tls_native_pending` | `tls_native_pending(ctx) → bytes/err` | Plaintext held for the next `tls_native_read` (the rest of a record longer than the last read asked for); 0 on a ctx that is not connected (6.7.22) |
 | `tls_native_get_cipher` | `tls_native_get_cipher(ctx) → suite` | Negotiated ciphersuite |
 | `tls_native_get_version` | `tls_native_get_version(ctx) → ver` | Negotiated version (`TLS_VERSION_1_2`/`1_3`) |
-| `tls_native_get_alpn_selected` | `tls_native_get_alpn_selected(ctx, buf, max) → len` | Negotiated ALPN |
-| `tls_native_get_peer_cert_der` | `tls_native_get_peer_cert_der(ctx, buf, max) → len` | Peer leaf certificate DER |
-| `tls_native_get_peer_spki_der` | `tls_native_get_peer_spki_der(ctx, buf, max) → len` | Peer SubjectPublicKeyInfo DER |
+| `tls_native_get_alpn_selected` | `tls_native_get_alpn_selected(ctx, buf, bufmax) → len` | Negotiated ALPN |
+| `tls_native_get_peer_cert_der` | `tls_native_get_peer_cert_der(ctx, buf, bufmax) → len/err` | Peer leaf certificate DER |
+| `tls_native_get_peer_spki_der` | `tls_native_get_peer_spki_der(ctx, buf, bufmax) → len/err` | Peer SubjectPublicKeyInfo DER |
 | `tls_native_get_last_error` | `tls_native_get_last_error(ctx) → code` | Last error (`TLS_ERR_*`) |
-| `tls_native_get_key_algo` | `tls_native_get_key_algo(ctx) → algo` | Peer's signature algorithm (ECDSA/RSA/Ed25519) |
-| `tls_native_get_group` | `tls_native_get_group(ctx) → group` | Selected ECDH group — x25519, secp256r1 or secp384r1, both versions and roles (6.6.15; a TLS 1.2 client: the ServerKeyExchange's) |
+| `tls_native_get_key_algo` | `tls_native_get_key_algo(ctx) → algo` | The kind of a server's own private key, `SIG_PRIVKEY_*`: 1 Ed25519, 2 P-256, 3 P-384; 0 before it is loaded |
+| `tls_native_get_group` | `tls_native_get_group(ctx) → group` | Selected ECDH group (`TLS_GROUP_*`) |
 
-**Why a peer was refused (6.7.23).** After `sigil_observability_enable()` (off until then) each refused certificate, host
-name or handshake signature is one WARN event in sakshi's log with its reason, a client's naming the host it was given:
+**Why a peer was refused** (6.7.23). After `sigil_observability_enable()` each refused certificate, host
+name or handshake signature is one WARN line in sakshi's log with its reason, a client's naming the host it was given:
 `tls_native server certificate: a CA of its chain has expired or is not valid yet: example.com`. A failure of the machine (the
-clock, memory) is an ERROR. One's own private key and certificate that do not belong together are a WARN too (6.8.1):
-`tls_native server credentials: the private key is not the certificate's`. The `TLS_ERR_*` codes are the same either way; the
-libssl backend logs nothing.
+clock, memory) is an ERROR. A private key that does not belong to the certificate beside it is a WARN too. The libssl backend logs
+nothing.
 
-**Record layer:**
+**Record layer.** These and the tables after them are the parts the handshake is made of, for a program that drives one itself.**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -2164,7 +2116,7 @@ libssl backend logs nothing.
 | `tls_native_record_aad` | `tls_native_record_aad(ct, version, length, aad_out5) → 5` | Generate 5-byte TLS 1.3 AAD from header fields |
 | `tls_native_record_aad_12` | `tls_native_record_aad_12(seq8, ct, version, length, aad_out13) → 13` | Generate 13-byte TLS 1.2 AAD (sequence ‖ type ‖ version ‖ length) |
 | `tls_native_record_seal` | `tls_native_record_seal(cipher, key, static_iv, seq8, inner_ct, inner, inner_len, out, out_max) → n/err` | Encrypt + authenticate plaintext into record (TLS 1.3). Over 2^14 plaintext bytes is `TLS_ERR_RECORD_OVERFLOW`, a negative length `TLS_ERR_INVALID_PARAM` (6.7.6) |
-| `tls_native_record_seal_12` | `tls_native_record_seal_12(cipher, key, iv, seq8, ct, plain, plain_len, out, out_max) → n/err` | Encrypt + authenticate plaintext into record (TLS 1.2 AEAD); length refusals as above (the 2^14 cap since v6.0.72, the negative-length refusal 6.7.6) |
+| `tls_native_record_seal_12` | `tls_native_record_seal_12(cipher, key, iv, seq8, ct, plain, plain_len, out, out_max) → n/err` | Encrypt + authenticate plaintext into record (TLS 1.2 AEAD); the same limits |
 | `tls_native_record_open` | `tls_native_record_open(cipher, key, static_iv, seq8, record, record_len, out, out_max, out_ct) → n/err` | Decrypt + verify ciphertext record, extract content type (TLS 1.3) |
 | `tls_native_record_open_12` | `tls_native_record_open_12(cipher, key, iv, seq8, record, record_len, out, out_max, out_ct) → n/err` | Decrypt + verify ciphertext record, extract content type (TLS 1.2) |
 
@@ -2172,28 +2124,28 @@ libssl backend logs nothing.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_aead_nonce` | `tls_native_aead_nonce(static_iv12, seq8, nonce_out12) → 12` | Compute 12-byte TLS 1.3 nonce: XOR(seq ‖ 0x00, static_iv) |
-| `tls_native_aead_nonce_12_gcm` | `tls_native_aead_nonce_12_gcm(salt4, explicit8, nonce_out12) → 12` | Compute 12-byte TLS 1.2 GCM nonce: salt ‖ explicit |
-| `tls_native_cipher_hash_algo` | `tls_native_cipher_hash_algo(cipher) → algo` | Hash algo for ciphersuite (TLS_HASH_SHA256/384) |
+| `tls_native_aead_nonce` | `tls_native_aead_nonce(static_iv12, seq8, nonce_out12) → TLS_OK` | Compute 12-byte TLS 1.3 nonce: XOR(seq ‖ 0x00, static_iv) |
+| `tls_native_aead_nonce_12_gcm` | `tls_native_aead_nonce_12_gcm(salt4, explicit8, nonce_out12) → TLS_OK` | Compute 12-byte TLS 1.2 GCM nonce: salt ‖ explicit |
+| `tls_native_cipher_hash_algo` | `tls_native_cipher_hash_algo(cipher) → algo/-1` | Hash algo for ciphersuite (TLS_HASH_SHA256/384) |
 | `tls_native_cipher_key_len` | `tls_native_cipher_key_len(cipher) → bytes` | AEAD key length (16 for AES-128, 32 for AES-256 or ChaCha20) |
 | `tls_native_cipher_iv_len` | `tls_native_cipher_iv_len(cipher) → 12` | Static IV length for TLS 1.3 AEAD (always 12) |
 | `tls_native_cipher_iv_len_12` | `tls_native_cipher_iv_len_12(cipher) → bytes` | IV/salt length for TLS 1.2 (4 for AES-GCM, 12 for ChaCha20) |
 | `tls_native_cipher_tag_len` | `tls_native_cipher_tag_len(cipher) → 16` | AEAD authentication tag length (always 16) |
 | `tls_native_cipher_supported` | `tls_native_cipher_supported(cipher) → 0/1` | Capability check (1 = supported by this build) |
-| `tls_native_cipher_select` | `tls_native_cipher_select(client_offers, n_offers, server_prefs, n_prefs) → cipher` | Select ciphersuite from client list using server preference order |
-| `tls_native_aead_to_wire_12` | `tls_native_aead_to_wire_12(aead_id, auth) → wire_id` | Map internal AEAD identity + auth algo to TLS 1.2 wire ciphersuite ID |
+| `tls_native_cipher_select` | `tls_native_cipher_select(client_offers, n_offers, server_prefs, n_prefs) → cipher/0` | Select ciphersuite from client list using server preference order |
+| `tls_native_aead_to_wire_12` | `tls_native_aead_to_wire_12(aead_id, auth) → wire_id/-1` | Map internal AEAD identity + auth algo to TLS 1.2 wire ciphersuite ID |
 
 **Key schedule (TLS 1.3):**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_keysched_new` | `tls_native_keysched_new(hash_algo) → handle` | Create key schedule for hash algo (TLS_HASH_SHA256/384) |
-| `tls_native_keysched_set_psk` | `tls_native_keysched_set_psk(ks, psk, psk_len) → TLS_OK/err` | Override PSK and recompute early secret (hash_len bytes). A negative `psk_len` is `TLS_ERR_INVALID_PARAM`, the secret unchanged (6.8.3: it was `TLS_OK`) |
+| `tls_native_keysched_new` | `tls_native_keysched_new(hash_algo) → handle/0` | Create key schedule for hash algo (TLS_HASH_SHA256/384) |
+| `tls_native_keysched_set_psk` | `tls_native_keysched_set_psk(ks, psk, psk_len) → TLS_OK/err` | Override PSK and recompute early secret (hash_len bytes). A negative `psk_len` is `TLS_ERR_INVALID_PARAM`, the secret unchanged (6.8.3) |
 | `tls_native_keysched_derive_handshake` | `tls_native_keysched_derive_handshake(ks, dhe, dhe_len, transcript) → TLS_OK/err` | Derive handshake + c/s hs-traffic secrets from DHE + transcript: all or none, and after an error the call may be made again. A negative `dhe_len`, or a transcript on another hash than the schedule's, is `TLS_ERR_INVALID_PARAM` (6.8.3) |
 | `tls_native_keysched_derive_master` | `tls_native_keysched_derive_master(ks, transcript) → TLS_OK/err` | Derive app-traffic + exporter + resumption secrets from transcript: all or none. A transcript on another hash than the schedule's is `TLS_ERR_INVALID_PARAM` (6.8.3) |
 | `tls_native_keysched_get_secret` | `tls_native_keysched_get_secret(ks, which, out) → len/err` | Read derived secret (early/hs/c-hs/s-hs/app/exporter/resumption) |
 | `tls_native_keysched_phase` | `tls_native_keysched_phase(ks) → phase` | Current phase (TLS_KSP_NONE/EARLY/HANDSHAKE/MASTER) |
-| `tls_native_key_update_secret` | `tls_native_key_update_secret(secret, secret_len, hash_algo, out) → len/err` | Derive next-gen secret for KeyUpdate post-handshake (HKDF-Expand-Label "traffic upd") |
+| `tls_native_key_update_secret` | `tls_native_key_update_secret(sec, sec_len, hash_algo, out) → TLS_OK/err` | Derive next-gen secret for KeyUpdate post-handshake (HKDF-Expand-Label "traffic upd") |
 
 **Transcript hashing:**
 
@@ -2201,25 +2153,25 @@ libssl backend logs nothing.
 |----------|-----------|-------------|
 | `tls_native_transcript_init` | `tls_native_transcript_init(hash_algo) → handle/0` | Create transcript state (SHA-256 or SHA-384) |
 | `tls_native_transcript_update` | `tls_native_transcript_update(state, data, len) → TLS_OK/err` | Hash serialized handshake message into transcript |
-| `tls_native_transcript_digest` | `tls_native_transcript_digest(state, digest_out) → len/err` | Finalize and return digest (32 for SHA-256, 48 for SHA-384) |
+| `tls_native_transcript_digest` | `tls_native_transcript_digest(state, digest_out) → len/err` | The digest up to now, 32 or 48 bytes; the transcript goes on |
 | `tls_native_transcript_digest_len` | `tls_native_transcript_digest_len(state) → len/-1` | Get digest length without computing (32 or 48) |
 
 **Derive labels (HKDF-Expand-Label):**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_derive_key` | `tls_native_derive_key(sec, secret_len, hash_algo, key_out, key_len) → len/err` | Derive per-direction write key from secret |
-| `tls_native_derive_iv` | `tls_native_derive_iv(sec, secret_len, hash_algo, iv_out, iv_len) → len/err` | Derive per-direction write IV from secret (12 bytes for AEADs) |
+| `tls_native_derive_key` | `tls_native_derive_key(sec, secret_len, hash_algo, key_out, key_len) → TLS_OK/err` | Derive per-direction write key from secret |
+| `tls_native_derive_iv` | `tls_native_derive_iv(sec, secret_len, hash_algo, iv_out, iv_len) → TLS_OK/err` | Derive per-direction write IV from secret (12 bytes for AEADs) |
 
 **TLS 1.2 PRF & key derivation:**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_12_prf` | `tls_native_12_prf(cipher, sec, secret_len, label, label_len, seed, seed_len, out, out_len) → len/err` | PRF-SHA256/384 for key expansion, master secret, verify data |
-| `tls_native_12_master_secret` | `tls_native_12_master_secret(cipher, pre_master, pm_len, client_random, server_random, out48) → 48/err` | Derive master secret from pre-master + randoms |
-| `tls_native_12_master_secret_ems` | `tls_native_12_master_secret_ems(cipher, pre_master, pm_len, session_hash, sh_len, out48) → 48/err` | Derive master secret using Extended Master Secret (transcript hash) |
+| `tls_native_12_prf` | `tls_native_12_prf(cipher, sec, secret_len, label, label_len, seed, seed_len, out, out_len) → TLS_OK/err` | PRF-SHA256/384 for key expansion, master secret, verify data |
+| `tls_native_12_master_secret` | `tls_native_12_master_secret(cipher, pre_master, pm_len, client_random, server_random, out48) → TLS_OK/err` | Derive master secret from pre-master + randoms |
+| `tls_native_12_master_secret_ems` | `tls_native_12_master_secret_ems(cipher, pre_master, pm_len, session_hash, sh_len, out48) → TLS_OK/err` | Derive master secret using Extended Master Secret (transcript hash) |
 | `tls_native_12_key_block_len` | `tls_native_12_key_block_len(cipher) → bytes/-1` | Bytes of key block needed (2*key_len + 2*iv_len for AEAD) |
-| `tls_native_12_key_block` | `tls_native_12_key_block(cipher, master48, client_random, server_random, out, out_len) → len/err` | Generate key block for record encryption keys + IVs |
+| `tls_native_12_key_block` | `tls_native_12_key_block(cipher, master48, client_random, server_random, out, out_len) → TLS_OK/err` | Generate key block for record encryption keys + IVs |
 | `tls_native_12_partition_keys` | `tls_native_12_partition_keys(cipher, key_block, cw_key, sw_key, cw_iv, sw_iv) → TLS_OK/err` | Split key block into client/server write keys + IVs |
 | `tls_native_12_cipher_aead_identity` | `tls_native_12_cipher_aead_identity(wire_id) → aead` | Map TLS 1.2 wire ciphersuite ID to internal AEAD identity |
 | `tls_native_12_cipher_hash` | `tls_native_12_cipher_hash(wire_id) → algo` | Hash algo for TLS 1.2 ciphersuite (TLS_HASH_SHA256/384) |
@@ -2230,49 +2182,49 @@ libssl backend logs nothing.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_12_build_client_hello` | `tls_native_12_build_client_hello(ctx, out, out_max) → len/err` | Build ClientHello with extensions + ciphersuites; supported_groups the ctx's groups (default x25519, secp256r1, secp384r1 — 6.6.15). `TLS_ERR_BUFFER_FULL` when `out` is too small, or a host name makes the extensions longer than 65,535 bytes (6.8.3) |
-| `tls_native_12_verify_data` | `tls_native_12_verify_data(cipher, master48, label, label_len, handshake_hash, hh_len, out12) → 12/err` | Compute 12-byte verify_data for Finished message |
-| `tls_native_12_build_finished` | `tls_native_12_build_finished(ctx, label, out, out_max) → len/err` | Build Finished message with master secret + transcript hash |
+| `tls_native_12_build_client_hello` | `tls_native_12_build_client_hello(ctx, out, out_max) → len/err` | Build ClientHello with extensions + ciphersuites; `TLS_ERR_BUFFER_FULL` when `out` is too small, or a host name makes the extensions longer than 65,535 bytes (6.8.3) |
+| `tls_native_12_verify_data` | `tls_native_12_verify_data(cipher, master48, label, label_len, handshake_hash, hh_len, out12) → TLS_OK/err` | Compute 12-byte verify_data for Finished message |
+| `tls_native_12_build_finished` | `tls_native_12_build_finished(ctx, label, out, out_max) → 16/err` | Build Finished message with master secret + transcript hash |
 | `tls_native_12_verify_finished` | `tls_native_12_verify_finished(ctx, msg, msg_len, label) → TLS_OK/err` | Verify peer Finished message constant-time |
 | `tls_native_12_build_server_hello_done` | `tls_native_12_build_server_hello_done(out, out_max) → len/err` | Build ServerHelloDone (0-byte body handshake message) |
 | `tls_native_12_parse_server_hello_done` | `tls_native_12_parse_server_hello_done(msg, msg_len) → TLS_OK/err` | Parse ServerHelloDone (validates empty body) |
 | `tls_native_12_build_client_key_exchange` | `tls_native_12_build_client_key_exchange(client_eph_pub, out, out_max) → 37/err` | Build an x25519 ClientKeyExchange (32-byte public key; the 1.2 client builds a secp256r1 / secp384r1 one itself) |
-| `tls_native_12_parse_client_key_exchange` | `tls_native_12_parse_client_key_exchange(msg, msg_len, peer_pub_out32) → TLS_OK/err` | Parse an x25519 ClientKeyExchange, extract the peer's 32-byte key (the 1.2 server parses a secp256r1 / secp384r1 one itself, 6.6.15) |
-| `tls_native_12_compute_premaster` | `tls_native_12_compute_premaster(ctx, peer_pub, out) → TLS_OK/err` | Derive the pre-master secret on the ctx's group: x25519 (32 B; group 0 too), or sigil's constant-time ECDH on secp256r1 / secp384r1 (the x-coordinate, 32 / 48 B — `out` holds 48; the peer's uncompressed point is validated, TLS_ERR_HANDSHAKE_FAILED if refused) |
+| `tls_native_12_parse_client_key_exchange` | `tls_native_12_parse_client_key_exchange(msg, msg_len, peer_pub_out32) → TLS_OK/err` | Parse an x25519 ClientKeyExchange, extract the peer's 32-byte key (the 1.2 server parses a secp256r1 / secp384r1 one itself) |
+| `tls_native_12_compute_premaster` | `tls_native_12_compute_premaster(ctx, peer_pub, out) → TLS_OK/err` | Derive the pre-master secret on the ctx's group: x25519 (32 bytes), secp256r1 (32) or secp384r1 (48; `out` holds 48). A peer's point that is not on the curve is `TLS_ERR_HANDSHAKE_FAILED` |
 | `tls_native_12_derive_keys` | `tls_native_12_derive_keys(ctx, premaster, pm_len) → TLS_OK/err` | Derive master secret, key block, and install keys |
 | `tls_native_12_seal` | `tls_native_12_seal(ctx, ct, plain, plain_len, out, out_max) → len/err` | Encrypt + MAC plaintext into TLS 1.2 record |
 | `tls_native_12_open` | `tls_native_12_open(ctx, record, record_len, out, out_max, out_ct) → len/err` | Decrypt + verify TLS 1.2 record, extract plaintext + type |
-| `tls_native_12_build_server_flight` | `tls_native_12_build_server_flight(ctx, out, out_max) → len/err` | Build server flight (ServerHello + Certificate + done) |
+| `tls_native_12_build_server_flight` | `tls_native_12_build_server_flight(ctx, out, out_max) → len/err` | Build server flight (ServerHello, Certificate, ServerKeyExchange, a CertificateRequest where one is asked for, ServerHelloDone) |
 
 **Handshake (client side — TLS 1.3):**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `tls_native_client_build_hello` | `tls_native_client_build_hello(ctx, out, out_max) → len/err` | Build the 1.3 ClientHello: supported_groups the ctx's groups, ONE key_share on the first (x25519 by default), ECDSA / RSA-PSS / Ed25519 sig algs (6.6.15). `TLS_ERR_BUFFER_FULL` as `tls_native_12_build_client_hello` (6.8.3) |
+| `tls_native_client_build_hello` | `tls_native_client_build_hello(ctx, out, out_max) → len/err` | Build the 1.3 ClientHello: all the ctx's groups, a key for the first of them. `TLS_ERR_BUFFER_FULL` as `tls_native_12_build_client_hello` |
 | `tls_native_client_process_hrr` | `tls_native_client_process_hrr(ctx, hrr, hrr_len, out, out_max) → len/err` | Take a HelloRetryRequest (once; RFC 8446 §4.1.4 checks, alert recorded on refusal) and build the second ClientHello — new share, cookie echoed, message_hash transcript (6.6.15) |
-| `tls_native_client_parse_server_hello` | `tls_native_client_parse_server_hello(ctx, sh, sh_len) → TLS_OK/err` | Parse the ServerHello (on our share's group; after a HelloRetryRequest its cipher), ECDHE, derive handshake secrets; zeroises the ephemeral key and shared secret (6.6.15); the extension block fills the message and carries each type once (decode_error / illegal_parameter, 6.7.14; EncryptedExtensions the same) |
+| `tls_native_client_parse_server_hello` | `tls_native_client_parse_server_hello(ctx, sh, sh_len) → TLS_OK/err` | Parse the ServerHello (on our share's group; after a HelloRetryRequest its cipher), ECDHE, derive handshake secrets; and wipe the ephemeral key and the shared secret |
 | `tls_native_client_open_handshake` | `tls_native_client_open_handshake(ctx, record, record_len, out, out_max, out_ct) → len/err` | Decrypt server handshake flight with handshake key |
 | `tls_native_client_recv_flight` | `tls_native_client_recv_flight(ctx, record, record_len) → TLS_OK/err` | Process server flight record (accumulate for reassembly) |
 | `tls_native_client_seal_handshake` | `tls_native_client_seal_handshake(ctx, inner, inner_len, out, out_max) → len/err` | Encrypt client handshake message with handshake key |
-| `tls_native_client_finish` | `tls_native_client_finish(ctx, out, out_max) → len/err` | Build + encrypt Finished message, transition to CONNECTED |
-| `tls_native_client_verify_chain` | `tls_native_client_verify_chain(ctx, now_unix) → TLS_OK/err` | Verify peer certificate chain against trust store (RFC 5280 path building; every CA's nameConstraints bind the path below it). `now_unix` is the time the dates are checked at; 0 checks no dates (as sigil's `X509_TIME_UNCHECKED` does), and any other time below 1 refuses the chain. The search the peer's certificates drive is bounded (6.7.19): 64 P-256 verifies of signature work — a P-384 check counts 3, an RSA one by modulus and exponent length, up to 8 — and 2^20 units of nameConstraints work; a chain that needs more is TLS_ERR_CERT_INVALID. One check of a CA's constraints may take 2^19 units (sigil's `X509_NC_CHECK_MAX`; 2^16 until 6.8.1): past that the CA is skipped without a name being compared, and the search is charged nothing for it (6.8.1) |
-| `tls_native_client_verify_hostname` | `tls_native_client_verify_hostname(ctx) → TLS_OK/err` | Verify SNI host against server cert SubjectAltName; one that is malformed anywhere names no host (6.8.1) |
-| `tls_native_client_parse_server_hello_12` | `tls_native_client_parse_server_hello_12(ctx, sh, sh_len) → TLS_OK/err` | Parse the TLS 1.2 ServerHello answering the ctx's own 1.2 ClientHello (`tls_native_12_build_client_hello` first): every extension walked against it (one not offered: unsupported_extension; a type twice: illegal_parameter), the ALPN answer exactly one offered name, a session id of at most 32 bytes; every refusal records its alert, which `tls_native_connect_12` sends (6.7.14); the extension block, when present, fills the rest of the message — a byte after it is decode_error (6.7.15) |
+| `tls_native_client_finish` | `tls_native_client_finish(ctx, out, out_max) → len/err` | Verify the server's Finished, build and encrypt the client's, and be connected |
+| `tls_native_client_verify_chain` | `tls_native_client_verify_chain(ctx, now_unix) → TLS_OK/err` | Verify the peer's certificate chain against the ctx's roots. `now_unix` is the time the dates are checked at; 0 checks no dates, and any other time below 1 refuses the chain. What the search may cost is bounded, so a chain made to be expensive is `TLS_ERR_CERT_INVALID` (6.7.19) |
+| `tls_native_client_verify_hostname` | `tls_native_client_verify_hostname(ctx) → TLS_OK/err` | Verify the host against the server certificate's subjectAltName; one that is malformed anywhere names no host (6.8.1) |
+| `tls_native_client_parse_server_hello_12` | `tls_native_client_parse_server_hello_12(ctx, sh, sh_len) → TLS_OK/err` | Parse the TLS 1.2 ServerHello that answers the ctx's own 1.2 ClientHello (`tls_native_12_build_client_hello` first) |
 
 **Handshake (server side — TLS 1.3):**
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `tls_native_server_load_creds` | `tls_native_server_load_creds(ctx) → TLS_OK/err` | Load the certificate and the private key before accepting, and check that they belong together: `TLS_ERR_KEY_MISMATCH` when the key is not the certificate's (6.8.1). Call it once before listening to learn that at start |
-| `tls_native_server_respond_hello` | `tls_native_server_respond_hello(ctx, ch_msg, ch_len, out, out_max) → len/err` | Build ServerHello (or ONE HelloRetryRequest; call again with the second ClientHello) in response to ClientHello — x25519 / secp256r1 / secp384r1 (6.6.15); the ClientHello's extension block fills the rest of the message, a byte after it is decode_error (6.7.15); so is a 1-3 byte tail after the block's last whole extension or an empty legacy_compression_methods, and an extension type named twice or a legacy_compression_methods other than the single null method is illegal_parameter (6.7.16; until then all four were answered) |
+| `tls_native_server_respond_hello` | `tls_native_server_respond_hello(ctx, ch_msg, ch_len, out, out_max) → len/err` | Build ServerHello (or ONE HelloRetryRequest; call again with the second ClientHello) in response to ClientHello (6.6.15). What it refuses in a ClientHello, and with which alert, is in the [contract](development/lib-tls-contract.md) |
 | `tls_native_server_sent_hrr` | `tls_native_server_sent_hrr(ctx) → 0/1` | Check if last respond_hello was HelloRetryRequest (vs ServerHello) |
 | `tls_native_server_derive_handshake` | `tls_native_server_derive_handshake(ctx) → TLS_OK/err` | Derive handshake secrets from ECDHE + CH..SH transcript |
-| `tls_native_server_build_flight` | `tls_native_server_build_flight(ctx, out, out_max) → len/err` | Build server flight (EncryptedExtensions + Certificate + Finished) |
+| `tls_native_server_build_flight` | `tls_native_server_build_flight(ctx, out, out_max) → len/err` | Build server flight (EncryptedExtensions, a CertificateRequest where one is asked for, Certificate, CertificateVerify, Finished) |
 | `tls_native_server_recv_client_certificate` | `tls_native_server_recv_client_certificate(ctx, msg, msg_len) → TLS_OK/err` | Process Certificate message, advance transcript + state. `msg` is that one message: a byte behind it is `TLS_ERR_BAD_HANDSHAKE` (6.8.3; the next two as well) |
-| `tls_native_server_recv_client_certverify` | `tls_native_server_recv_client_certverify(ctx, msg, msg_len) → TLS_OK/err` | Verify CertificateVerify signature (ECDSA-P256/Ed25519) |
+| `tls_native_server_recv_client_certverify` | `tls_native_server_recv_client_certverify(ctx, msg, msg_len) → TLS_OK/err` | Verify CertificateVerify signature (P-256, P-384, Ed25519) |
 | `tls_native_server_recv_client_finished` | `tls_native_server_recv_client_finished(ctx, msg, msg_len) → TLS_OK/err` | Verify client Finished constant-time, transition to CONNECTED |
-| `tls_native_server_derive_master` | `tls_native_server_derive_master(ctx) → TLS_OK/err` | Derive application-traffic + exporter secrets post-Finished |
-| `tls_native_server_install_handshake_keys` | `tls_native_server_install_handshake_keys(ctx) → TLS_OK/err` | Install derived server/client hs-traffic keys (TLS 1.2) |
+| `tls_native_server_derive_master` | `tls_native_server_derive_master(ctx) → TLS_OK/err` | Derive the application-traffic, exporter and resumption secrets, after the client's Finished |
+| `tls_native_server_install_handshake_keys` | `tls_native_server_install_handshake_keys(ctx) → TLS_OK/err` | Install derived server/client hs-traffic keys  |
 | `tls_native_server_seal_handshake` | `tls_native_server_seal_handshake(ctx, inner, inner_len, out, out_max) → len/err` | Encrypt server handshake message with handshake key |
 | `tls_native_server_open_handshake` | `tls_native_server_open_handshake(ctx, record, record_len, out, out_max, out_ct) → len/err` | Decrypt client handshake flight with handshake key |
 | `tls_native_server_open_ticket` | `tls_native_server_open_ticket(ctx, blob, blob_len, out) → len/-1` | Decrypt session ticket, recover resumption secret |
@@ -2292,62 +2244,58 @@ libssl backend logs nothing.
 |----------|-----------|-------------|
 | `tls_native_seq_init` | `tls_native_seq_init(seq8) → 0` | Initialize sequence number to 0 |
 | `tls_native_seq_increment` | `tls_native_seq_increment(seq8) → 0` | Post-increment 8-byte sequence number (big-endian) |
-| `tls_native_handshake_write_header` | `tls_native_handshake_write_header(buf, type, length) → 4` | Write 4-byte handshake message header |
-| `tls_native_handshake_read_header` | `tls_native_handshake_read_header(buf, buflen, type_out, length_out) → 4/err` | Parse handshake header, extract type + body length |
-| `tls_native_ccs_record_write` | `tls_native_ccs_record_write(buf) → len` | Write ChangeCipherSpec record (legacy 1.2, middlebox compat in 1.3) |
-| `tls_native_psk_binder` | `tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out) → TLS_OK/err` | Compute the PSK binder (RFC 8446 §4.2.11.2) over `transcript_hash` into `out` (Hash.length bytes). A negative `psk_len` is `TLS_ERR_INVALID_PARAM`, nothing written (6.8.3: it was `TLS_OK`) |
+| `tls_native_handshake_write_header` | `tls_native_handshake_write_header(buf, hs_type, body_len) → 4` | Write 4-byte handshake message header |
+| `tls_native_handshake_read_header` | `tls_native_handshake_read_header(buf, buflen, hs_type_out, body_len_out) → 4/err` | Parse handshake header, extract type + body length |
+| `tls_native_ccs_record_write` | `tls_native_ccs_record_write(out) → 6` | Write ChangeCipherSpec record (legacy 1.2, middlebox compat in 1.3) |
+| `tls_native_psk_binder` | `tls_native_psk_binder(psk, psk_len, hash_algo, transcript_hash, th_len, out) → TLS_OK/err` | Compute the PSK binder (RFC 8446 §4.2.11.2) over `transcript_hash` into `out` (Hash.length bytes). A negative `psk_len` is `TLS_ERR_INVALID_PARAM`, nothing written (6.8.3) |
 
 ### tls_hostid.cyr (6.6.13)
 
-Shared by the TLS stack and `net.cyr`, with no public fn of its own: the one classifier of a client's
-`host` as a reference identity (RFC 9525 §6.3), included by both `tls.cyr` and `tls_native.cyr` so the
-native SAN walk and the libssl binder agree — an IPv4 / IPv6 literal is matched against iPAddress SANs
-only and never sent as SNI, a DNS name against dNSName SANs only; leading-zero IPv4 is refused, as
-`net_parse_ipv4` refuses it. It has no includes; callers use `tls_connect`'s `host`.
-`net.cyr` includes it since 6.7.22: the public `net_parse_ipv6` is its IPv6 parser, so a change to that
-parser changes a public verb.
+What kind of name a client's `host` is, asked in one place by both TLS backends: an IPv4 or IPv6 address is looked for among a
+certificate's addresses only and never sent as SNI, a DNS name among its DNS names only (RFC 9525 §6.3). `net_parse_ipv6` of
+[net.cyr](#netcyr) is its IPv6 parser. No public function. Includes nothing.
 
 ### ws.cyr
 
-WebSocket client (RFC 6455): handshake upgrade, frame masking, automatic ping→pong, and the close handshake. Includes: syscalls, alloc, string, net (whose `_net_wait_ms` `ws_recv_frame_timeout` waits through, on chrono's monotonic clock, 6.7.19), slice, sha1, freelist (the parts of a message), and the bayan fold (`bayan_base64_encode_into`).
+WebSocket client (RFC 6455): handshake upgrade, frame masking, automatic answers to a ping, and the close handshake. Includes: syscalls, alloc, string, net, slice, sha1, freelist, bayan.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
 | `ws_new` | `ws_new(fd) → ws` | WebSocket handle from a connected socket |
-| `ws_connect` | `ws_connect(sock, path, host) → ws` | Perform the upgrade handshake: reads the 101's whole header block (up to 8 KiB; longer is CLOSED) and keeps any bytes after it for the frame reader (6.7.18). OPEN only when the answer proves the handshake (RFC 6455 §4.1, 6.8.3): status line `HTTP/1.1 101`, `Upgrade: websocket`, a `Connection` with the token `upgrade`, the one `Sec-WebSocket-Accept` made from our key, no extension and no subprotocol (none is offered); anything else is CLOSED ("101" at bytes 9 to 11 was the whole check). A `path` or `host` with a control byte, a blank or DEL is CLOSED with nothing sent |
+| `ws_connect` | `ws_connect(sock, path, host) → ws` | Perform the upgrade handshake: OPEN only when the server's answer proves it (RFC 6455 §4.1) (6.8.3): status line `HTTP/1.1 101`, `Upgrade: websocket`, a `Connection` with the token `upgrade`, the one `Sec-WebSocket-Accept` made from our key, no extension and no subprotocol (none is offered); anything else is CLOSED, a header block over 8 KiB too. A `path` or `host` with a control byte, a blank or DEL is CLOSED with nothing sent |
 | `ws_fd` | `ws_fd(ws) → fd` | Underlying socket fd |
 | `ws_state` | `ws_state(ws) → state` | `WS_CONNECTING`/`OPEN`/`CLOSING`/`CLOSED` |
 | `ws_send_text` | `ws_send_text(ws, msg) → n` | Send a masked text message |
 | `ws_send_binary` | `ws_send_binary(ws, data, len) → n` | Send a masked binary message |
 | `ws_ping` | `ws_ping(ws) → 0/-1` | Send an empty ping frame |
-| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). A frame RFC 6455 forbids fails the connection: 0, CLOSED, its payload unread, `opcode_out` left as it was (6.8.3; read it only when a payload came back) and nothing answered — a control frame over 125 bytes or fragmented (6.7.19), and since 6.8.3 a reserved bit (no extension is ever agreed), a masked frame, an opcode 3-7 or 0xB-0xF. One frame is not always one message: `ws_frame_fin` says. Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
-| `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, it ended mid-read, or `ws_recv_frame` refused the frame), `WS_RECV_ERROR` (the wait failed — an agnos kernel before 1.57.18 has none; state unchanged). Bytes kept past the 101 need no wait (6.7.19) |
+| `ws_recv_frame` | `ws_recv_frame(ws, opcode_out, len_out) → payload` | Receive a frame (auto-responds to ping). A frame RFC 6455 forbids fails the connection: 0, CLOSED, its payload unread, `opcode_out` left as it was (read it only when a payload came back) and nothing answered — a control frame over 125 bytes or fragmented, a reserved bit, a masked frame, an opcode 3-7 or 0xB-0xF (6.8.3). One frame is not always one message: `ws_frame_fin` says. Blocks; an `SO_RCVTIMEO` expiry is a read error that marks the connection CLOSED — bound a wait with `ws_recv_frame_timeout` |
+| `ws_recv_frame_timeout` | `ws_recv_frame_timeout(ws, ms, opcode_out, len_out, status_out) → payload/0` | Receive a frame, waiting at most `ms` (0: only what is there; < 0 or above 10^12: no limit) for it to begin. `status_out`: `WS_RECV_OK` (the payload), `WS_RECV_TIMEOUT` (nothing read, still OPEN), `WS_RECV_CLOSED` (not OPEN, it ended mid-read, or `ws_recv_frame` refused the frame), `WS_RECV_ERROR` (the wait failed — an agnos kernel before 1.57.18 cannot wait; state unchanged) (6.7.19) |
 | `ws_frame_fin` | `ws_frame_fin(ws) → 1/0` | After a TEXT, BINARY or CONTINUATION frame: 1 when it was its message's last, 0 when CONTINUATION frames follow (6.8.3). A control frame always answers 1 and may stand between the parts |
-| `ws_recv` | `ws_recv(ws) → payload/0` | Receive a text or binary message, whole however many frames it came in (6.8.3: each frame was returned as a message), up to `WS_RECV_MAX_PAYLOAD` bytes in all. A PING between the parts is answered. 0 with the connection still OPEN: a PING or PONG came between two messages, call again. 0 with it CLOSED: a CLOSE, the end of the stream, a read error, the size limit, or a peer that broke RFC 6455 — a CONTINUATION with no message begun or a new message inside one among it. The parts are gathered in a freelist block, so the heap keeps only the message. On cx, whose freelist has no memory, a message in parts ends the connection |
+| `ws_recv` | `ws_recv(ws) → payload/0` | Receive a text or binary message, whole however many frames it came in (6.8.3), up to `WS_RECV_MAX_PAYLOAD` bytes in all. A PING between the parts is answered. 0 with the connection still OPEN: a PING or PONG came between two messages, call again. 0 with it CLOSED: a CLOSE, the end of the stream, a read error, the size limit, or a peer that broke RFC 6455 — a CONTINUATION with no message begun or a new message inside one among it. The parts are gathered in a freelist block, so the heap keeps only the message. On cx, whose freelist has no memory, a message in parts ends the connection |
 | `ws_close` | `ws_close(ws) → 0` | Send close frame + shut down |
 
 ### ws_server.cyr
 
-WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (the `WS_OP_*` opcodes and the `WS_OPEN` / `WS_CLOSING` / `WS_CLOSED` states are ws.cyr's enum constants since 6.7.12 — one home per name; since 6.8.3 the accept value and the header lines are read there for both sides), slice, and the sandhi fold (`_hsv_header_span`, the in-place header reader under `sandhi_server_find_header`).
+WebSocket server (RFC 6455). An HTTP handler (the sandhi fold's server) detects an upgrade request and calls `ws_server_handshake` on the connection; after the upgrade this module handles frame I/O, masking and control frames. Includes: syscalls, alloc, string, str, net, ws (whose `WS_OP_*` opcodes and `WS_*` states it uses), slice, sandhi. It does not build for cx, which refuses what sandhi includes.
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
-| `ws_server_new` | `ws_server_new(fd) → ws` | Create handle for upgraded socket (24 bytes of the global heap) |
+| `ws_server_new` | `ws_server_new(fd) → ws` | Create handle for upgraded socket (24 bytes of the heap) |
 | `ws_server_new_a` | `ws_server_new_a(a, fd) → ws/0` | The same, the handle taken from the Allocator `a` (6.7.19) |
 | `ws_server_fd` | `ws_server_fd(ws) → fd` | Extract socket file descriptor |
 | `ws_server_state` | `ws_server_state(ws) → state` | Get connection state |
-| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==` (6.7.18), `Upgrade` must be `websocket` and a `Connection` must hold the token `upgrade`, both in any case (6.8.3: `Connection`'s value was not read, so `Connection: close` was upgraded). The headers are judged in place: a refused upgrade keeps nothing on the heap, a completed one only its 24-byte handle (6.7.19; they were heap copies, a refused 60 KB header kept 60 KB) |
+| `ws_server_handshake` | `ws_server_handshake(cfd, req_buf, req_len) → ws/0` | Perform upgrade; reply 101 or 0 on failure — a `Sec-WebSocket-Key` must be 22 base64 characters and `==`, `Upgrade` must be `websocket` and a `Connection` must hold the token `upgrade`, both in any case (6.8.3). A refused upgrade keeps nothing on the heap, a completed one only its handle |
 | `ws_server_handshake_a` | `ws_server_handshake_a(a, cfd, req_buf, req_len) → ws/0` | The same, the handle taken from the Allocator `a` before the 101 is sent (a refused handle sends nothing) — nothing of the global heap (6.7.19) |
-| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask. -1 on a socket error / close, a frame over `max` or `WS_MAX_PAYLOAD`, or one RFC 6455 forbids — a control frame over 125 bytes or fragmented (6.7.19), and since 6.8.3 a reserved bit, a frame with no mask, an opcode 3-7 or 0xB-0xF — refused before its payload is read; the caller then closes the connection. `ws_server_frame_fin` says whether the frame ends its message |
+| `ws_server_recv_frame` | `ws_server_recv_frame(ws, payload_buf, max, opcode_out) → len/-1` | Receive frame and unmask. -1 on a socket error / close, a frame over `max` or `WS_MAX_PAYLOAD`, or one RFC 6455 forbids — a control frame over 125 bytes or fragmented, a reserved bit, a frame with no mask, an opcode 3-7 or 0xB-0xF (6.8.3) — refused before its payload is read; the caller then closes the connection. `ws_server_frame_fin` says whether the frame ends its message |
 | `ws_server_frame_fin` | `ws_server_frame_fin(ws) → 1/0` | `ws_frame_fin` for the server's handle: 1 when the frame `ws_server_recv_frame` returned was its message's last (6.8.3) |
-| `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive a text or binary message, whole however many frames it came in (6.8.3: each frame was returned as a message), up to `WS_MAX_PAYLOAD` bytes in all; handles ping and close, between the parts too. 0 ends the connection: a CLOSE, the end of the stream, a read error or a receive timeout (inside a message its parts are lost), the size limit, or a frame `ws_server_recv_frame` refuses, a CONTINUATION with no message begun, a new message inside one — none of them answered (6.7.19, 6.8.3). Each call has its own buffers — a message in one frame the allocation returned, a control frame the call's stack, parts a freelist block that is given back — so connections on different threads never share one (6.7.18, CYRIUS-2026-0043) |
-| `ws_server_send_text` | `ws_server_send_text(ws, msg)` | Send text message |
-| `ws_server_send_binary` | `ws_server_send_binary(ws, data, len) → 0/-errno` | Send binary message; a negative `len` is -EINVAL (-22), nothing sent (6.7.19) |
+| `ws_server_recv` | `ws_server_recv(ws) → data/0` | Receive a text or binary message, whole however many frames it came in (6.8.3), up to `WS_MAX_PAYLOAD` bytes in all; handles ping and close, between the parts too. 0 ends the connection: a CLOSE, the end of the stream, a read error or a receive timeout (inside a message its parts are lost), the size limit, or a frame `ws_server_recv_frame` refuses, a CONTINUATION with no message begun, a new message inside one — none of them answered. Each call has its own buffers, so connections may live on different threads (6.7.18) |
+| `ws_server_send_text` | `ws_server_send_text(ws, msg) → 0/-errno` | Send text message |
+| `ws_server_send_binary` | `ws_server_send_binary(ws, data, len) → 0/-errno` | Send binary message; a negative `len` is -EINVAL (-22), nothing sent |
 | `ws_server_send_ping` | `ws_server_send_ping(ws) → 0/-errno` | Send an empty ping frame (one with a payload: `ws_server_send_frame(ws, WS_OP_PING, data, len)`, 125 bytes at most) |
-| `ws_server_send_pong` | `ws_server_send_pong(ws, data, len) → 0/-errno` | Send pong (echo client ping payload). Over 125 bytes is -EINVAL (-22) and nothing is sent — RFC 6455 §5.5's control-frame limit (6.7.19) |
-| `ws_server_send_close` | `ws_server_send_close(ws, code, reason) → 0/-errno` | Send close frame with code + reason (allocates nothing since 6.7.19: the code and reason were a heap copy every close kept). A reason over 123 bytes is -EINVAL (-22) and nothing is sent: the 2-byte code and the reason are one control payload, 125 bytes at most (RFC 6455 §5.5, 6.7.19) |
-| `ws_server_send_frame` | `ws_server_send_frame(ws, opcode, data, len) → 0/-errno` | Send raw frame. A negative `len`, or a control opcode (8-15 as `opcode & 0x0F` goes on the wire: CLOSE, PING, PONG, the reserved ones) over 125 bytes, is -EINVAL (-22) and nothing is sent (RFC 6455 §5.5, 6.7.19) |
-| `ws_server_close` | `ws_server_close(ws)` | Close handshake and free handle |
+| `ws_server_send_pong` | `ws_server_send_pong(ws, data, len) → 0/-errno` | Send pong (echo client ping payload). Over 125 bytes is -EINVAL (-22) and nothing is sent, as for every control frame (RFC 6455 §5.5) |
+| `ws_server_send_close` | `ws_server_send_close(ws, code, reason) → 0/-errno` | Send close frame with code + reason; allocates nothing. A reason over 123 bytes is -EINVAL (-22) and nothing is sent: the 2-byte code and the reason are one control payload, 125 bytes at most |
+| `ws_server_send_frame` | `ws_server_send_frame(ws, opcode, data, len) → 0/-errno` | Send raw frame. A negative `len`, or a control opcode (8-15 as `opcode & 0x0F` goes on the wire: CLOSE, PING, PONG, the reserved ones) over 125 bytes, is -EINVAL (-22) and nothing is sent |
+| `ws_server_close` | `ws_server_close(ws)` | Send a close frame, unless the connection is closed already, and close the socket |
 
 
 ## Systems & FFI (additional)
