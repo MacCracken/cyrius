@@ -1,7 +1,7 @@
 # programs/dev/stdlib_inventory.cyr — the inventory of the non-folded standard library: one row per module of
 # lib/ and lib/unicode/, grouped into the families docs/development/stdlib-review.md names.
 #
-# WHY. The stdlib review (docs/development/roadmap_6.md, "the stdlib review arc") hardens, refactors and
+# WHY. The stdlib review (docs/development/roadmap.md, "the stdlib review arc") hardens, refactors and
 # speeds up the library family by family over several releases. Each phase opens on the same figures and
 # closes on them again, so they come from the tree, never from the last phase's table.
 #
