@@ -1977,15 +1977,26 @@ fn _arr_elem_toks(S, n): i64 {
     var a0 = 0;
     if (GINFN(S) == 1) { if (_cur_fn_ix >= 0) { a0 = GFDS(S, _cur_fn_ix) - 1; } }
     if (a0 < 0) { a0 = 0; }
-    var i = _tok_name_decl(S, a0, n, noff);
-    if (i < 0) { if (a0 > 0) { i = _tok_name_decl(S, 0, n, noff); } }
+    var i = 0 - 1;
+    if (a0 > 0) { i = _tok_name_decl(S, a0, n, noff); }
+    if (i < 0) { i = _arr_gdecl(S, n, noff); }
     if (i < 0) { return _arr_gelem_toks(S, noff); }
     return _arr_elem_decl(S, i);
 }
 # 6.8.7 — ... of the global array `noff`, wherever in the program it is declared: a function may stand above it.
 fn _arr_gelem_toks(S, noff): i64 {
     if (_arr_gdesc(S, _findvar_core(S, noff)) == 0) { return 0; }
-    return _arr_elem_decl(S, _tok_name_decl(S, 0, GTCNT(S) - 1, noff));
+    return _arr_elem_decl(S, _arr_gdecl(S, GTCNT(S) - 1, noff));
+}
+# ... the last declaration before token k of the global that the name noff is here: two modules may each have one of the name. -1: none.
+fn _arr_gdecl(S, k, noff): i64 {
+    var vi = _findvar_core(S, noff);
+    var d = _tok_name_decl(S, 0, k, noff);
+    while (d >= 0 && vi >= 0) {
+        if (STREQ(S, _mod_dname_at(S, noff, d), L64(_varn_base + vi * 8)) == 1) { return d; }
+        d = _tok_name_decl(S, 0, d, noff);
+    }
+    return d;
 }
 # ... of the array declared at the name token i.
 fn _arr_elem_decl(S, i): i64 {

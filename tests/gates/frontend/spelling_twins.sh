@@ -22,7 +22,8 @@
 #   AD+ ... what its acceptance asks for; a field; an array's address. Every size: crossos/struct_address_assign_copies.tcyr
 #   EL  `*(&az)` of an array of structs is its first element, as `*p` of `var p: *P = &az;` is: the declaration read the element's
 #       first word as an address (SIGSEGV), `*(&az) = o;` stored one word
-#   EL+ ... in the declaration zone, an array declared below its use, a method on it, a forwarder of a pair below its caller
+#   EL+ ... in the declaration zone, an array declared below its use or in another module by the same name, a method on it, a forwarder of
+#       a pair below its caller
 #   G   a generic's T by an argument that is a call through `&f`, `sz(callptr(&mk))`: an i64 before, whatever f returns, so the f64's
 #       bits were added and a struct of 16 bytes was read as a number (and refused by D3's rule for `sz<i64>(t)`)
 #   GA  ... by the address of an array of structs, `width(&az)`: an i64 before (`sizeof(T)` 8), and refused through a `p: *Bx<T>`
@@ -71,6 +72,7 @@
 # mutant: arrays_address_is_a_word src/frontend/parse/decl/handle.cyr _hl_psrc_asg "_hl_amp_es(S, a + 1)" => "_hl_amp_sid(S, TOKVAL(S, a + 1))" -> "AD+c (x86"
 # mutant: arrays_element_is_a_word src/frontend/parse/decl/handle.cyr _hl_dpsid "_hl_amp_es(S, b + 1)" => "_hl_amp_sid(S, TOKVAL(S, b + 1))" -> "EL (x86"
 # mutant: array_declared_below_has_no_type src/frontend/parse/decl/vector.cyr _arr_elem_toks "    if (i < 0) { return _arr_gelem_toks(S, noff); }" => "    if (i < 0) { return 0; }" -> "EL+b (x86"
+# mutant: arrays_of_two_modules_are_one src/frontend/parse/decl/vector.cyr _arr_gdecl "    while (d >= 0 && vi >= 0) {" => "    while (0 == 1) {" -> "EL+m (x86"
 # mutant: arrays_element_is_no_receiver src/frontend/parse/pair_scan.cyr _tok_ta_addr "    if (r <= 0) { return _tok_ta_garr(S, a, i, at); }" => "    if (r <= 0) { return 0; }" -> "EL+d (x86"
 # mutant: binding_read_again src/frontend/parse/fn/generic.cyr _ibm_ask "    if (load64(r) == k && " => "    if (0 == 1 && load64(r) == k && " -> "N1"
 # mutant: every_ask_is_the_outermost src/frontend/parse/fn/generic.cyr _ibm_ask "    if (_ibm_dp == 0) { _ibm_ep = _ibm_ep + 1; }" => "    _ibm_ep = _ibm_ep + 1;" -> "N2"
@@ -445,6 +447,19 @@ var x: TT = *(&ga);
 fn h<T>(p: *T, q: *T): i64 { var a: T[2]; *(&a) = *p; *q = *(&a); return sizeof(T); }
 fn m(): i64 { *(&ga) = g; h(&g, &x); return (*(&ga)).sum(of(x)) - of(x) + (*(&x)).a - 5; }
 syscall(60, m());'
+for m in ma mb; do   # two modules with an array of one name, each used above its declaration
+    n=16; [ $m = ma ] || n=24
+    { printf 'mod %s;\nstruct S%s { a: i64; b: i64;%s }\n' $m $n "$([ $n = 16 ] || echo ' c: i64;')"
+      printf 'pub fn f%s(): i64 { *(&tab) = g%s; var x: S%s = *(&tab); var p: *S%s = &tab; return x.a * 10 + p.b; }\n' $n $n $n $n
+      printf 'var g%s: S%s = S%s { %s };\nvar tab: S%s[2];\n' $n $n $n "$([ $n = 16 ] && echo '1, 2' || echo '4, 4, 9')" $n; } > "$T/$m.cyr"
+done
+export CYRIUS_ALLOW_ABSOLUTE_INCLUDES=1
+for o in "ma mb" "mb ma"; do
+    { for m in $o; do printf 'include "%s/%s.cyr"\n' "$T" $m; done
+      printf 'use ma.f16;\nuse mb.f24;\nsyscall(60, f16() + f24());\n'; } > "$T/mods"
+    row EL+m 56 "an array of the same name in two modules, $o" < "$T/mods"
+done
+unset CYRIUS_ALLOW_ABSOLUTE_INCLUDES
 el EL+d "a forwarder of a pair below its caller" 'var ga: TT[2];
 fn q() { var v = f()?; return OK(v); }
 fn f() { return (*(&ga)).rg(3); }
@@ -495,7 +510,7 @@ work "o.q(o.q(..)), the argument of a generic" 48 "o.q(@)" "pg" "return both(@);
 work "o.h(o.h(p + 1) + 1), a step on each" 16 "o.h(@ + 1)" "p" "return width(@);"
 
 echo
-floor=340   # 48 programs on 7 targets, 4 compiles in seconds
+floor=354   # 50 programs on 7 targets, 4 compiles in seconds
 if [ "$GATE_FAILS" != 0 ]; then echo "FAIL: $G — $GATE_FAILS of $((GATE_ROWS + GATE_FAILS)) rows"; exit 1; fi
 if [ "$GATE_ROWS" -lt "$floor" ]; then echo "FAIL: $G — $GATE_ROWS rows, fewer than $floor"; exit 1; fi
 if [ "$skips" -gt 0 ]; then echo "SKIP: $G — $skips leg(s) above could not run; every row that ran passed (exit 77: a SKIP, not a PASS)"; exit 77; fi
