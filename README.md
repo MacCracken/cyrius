@@ -21,7 +21,8 @@ Linux (x86_64, aarch64, riscv64) and macOS (Apple silicon, Intel):
 curl -sSf https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh | sh
 ```
 
-It installs into `~/.cyrius` and adds that to your PATH. Open a new terminal afterwards.
+It installs into `~/.cyrius` and adds `~/.cyrius/bin` to the PATH in your `.zshrc`, `.bashrc` and `.profile`, those that
+are there. If you have none of them, add the line that it prints. Open a new terminal afterwards.
 
 On Windows, unpack the archive from the [releases](https://github.com/MacCracken/cyrius/releases) and, in the folder it
 makes, run:
@@ -45,7 +46,8 @@ fn main() {
 cyrius run hello.cyr
 ```
 
-The compiler also notes how many library functions the program did not use. That is not an error.
+The compiler also prints a `note:` that says how much library code the program did not need. It is left out of the
+program, and that is not an error.
 
 To start a project with a manifest, a test and a benchmark:
 
@@ -59,9 +61,10 @@ cyrius build
 The [tutorial](docs/guides/tutorial.md) goes on from there.
 
 Releases come often, and one can ask for changes in your code. So a project names the version it is built with, in
-`cyrius.cyml`, and the `cyrius` command uses that one. On Linux and macOS `cyriusly install <version>` adds a version;
-on Windows, run `install.ps1` from that release's archive. In a project, `cyriusly use <version>` changes the version
-its `cyrius.cyml` names. What each release changes is in the [migration notes](docs/development/ecosystem-migration.md).
+`cyrius.cyml`, and the `cyrius` command uses that one. On Linux and macOS `cyriusly install <version>` adds a version, and
+makes it the one that is used outside projects; on Windows, run `install.ps1` from that release's archive. In a project,
+`cyriusly use <version>` changes the version that its `cyrius.cyml` names. What each release changes, and how to move a
+project to it, is in the [migration notes](docs/development/ecosystem-migration.md).
 
 ## A look at the language
 
@@ -146,7 +149,7 @@ One command, `cyrius`, drives everything. `cyrius --help` lists every verb, and 
 | To | Use |
 |---|---|
 | Build and run | `build`, `run`, `check`, `clean` |
-| Test | `test`, `bench`, `fuzz`, `coverage`, `doctest`, `soak` |
+| Test | `test`, `bench`, `fuzz`, `coverage`, `doctest`, `smoke`, `soak` |
 | Check quality | `fmt`, `lint`, `doc`, `vet`; `audit` goes over a whole project: format, lint, doc comments, tests and benchmarks |
 | Manage a project | `init`, `port` (from a Rust or Python project), `deps`, `update`, `distlib`, `publish` |
 | Edit | the language server, `cyrius-lsp`, comes with the Linux and macOS installs; the [editor guide](docs/guides/editor-integration.md) covers VS Code, Neovim, Claude Code and any other editor that speaks LSP |
@@ -174,13 +177,13 @@ Twelve larger libraries are part of it. Bring one in with `include "lib/<name>.c
 | Library | For | Library | For |
 |---|---|---|---|
 | `sakshi` | tracing and logs | `sankoch` | gzip, zstd, LZ4, Brotli, bzip2, xz |
-| `patra` | a SQL database in one file | `sandhi` | HTTP/2 and JSON-RPC, client and server |
+| `patra` | a SQL database in one file | `sandhi` | HTTP/1.1 and HTTP/2 clients, an HTTP server, JSON-RPC |
 | `sigil` | signatures, X.509, encryption | `niyama` | regular expressions, five engines |
-| `bayan` | JSON, TOML, YAML, CSV, big integers, PDF | `mabda` | GPU |
+| `bayan` | JSON, TOML, YAML, CSV, big integers; PDF in `bayan-pdf` | `mabda` | GPU |
 | `ganita` | linear algebra | `vani` | audio |
 | `yukti` | finding the hardware in a machine | `yantra` | UI testing |
 
-Each has a repository of its own; [this table](docs/ecosystem.md#folded-in-distlibs-sandhi-pattern) has their versions.
+Each has a repository of its own. [This table](docs/ecosystem.md#the-twelve-libraries) has their versions.
 
 ## Platforms
 
@@ -215,8 +218,8 @@ repository. It runs in CI and before every release. The seed was first written i
 from that source and compares. That needs a Rust toolchain, so it is run by hand. [SECURITY.md](SECURITY.md) says why
 both checks matter.
 
-[Sizes](docs/size-comparisons.md) against C, Rust, Go, Zig and Blood, and [speed](docs/benchmarks.md), are measured, with the
-commands to repeat them.
+[Sizes](docs/size-comparisons.md) against C, Rust, Go, Zig and Blood, and [speed](docs/benchmarks.md), are measured, with
+the commands to repeat them.
 
 ## Working on Cyrius
 
@@ -239,7 +242,7 @@ checked.
 | To | Read |
 |---|---|
 | learn the language | [tutorial](docs/guides/tutorial.md), [language guide](docs/guides/cyrius-guide.md), [questions and answers](docs/guides/faq.md) |
-| find something in the library | [module index](docs/stdlib-modules.md), [function reference](docs/stdlib-reference.md), [the twelve larger libraries](docs/ecosystem.md#folded-in-distlibs-sandhi-pattern) |
+| find something in the library | [module index](docs/stdlib-modules.md), [function reference](docs/stdlib-reference.md), [the twelve larger libraries](docs/ecosystem.md#the-twelve-libraries) |
 | move a project to a newer version | [migration, release by release](docs/development/ecosystem-migration.md) |
 | see what changed, and what comes next | [changelog](CHANGELOG.md), [roadmap](docs/development/roadmap.md), [current state](docs/development/state.md) |
 | understand the design | [architecture](docs/architecture/cyrius.md), [decisions](docs/adr/), [threat model](docs/development/threat-model.md) |
