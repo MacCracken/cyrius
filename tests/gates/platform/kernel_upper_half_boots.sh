@@ -19,6 +19,9 @@
 #            global, a struct's field and memory, and one inside another
 #   lower    NOPQRS  the same with the environment in the lower half
 #   top      TU      a closure called at top level, and a method through a `dyn`
+#   copied   VW      6.8.7, x86_64 without --pie: a fn's code, copied to another page and called there, reads and writes the
+#            kernel's globals. A kernel starts its second core so; a program's code names a global by its distance
+#            ([rip+disp32]), a kernel's by its address (x86/emit.cyr `_ev_rip`)
 #   program  what is no kernel keeps the set bit: an ELF, --pie, `object;`, `shared;`, a PE (a Windows program or a UEFI
 #            application with a `kernel;` line too: both are loaded in the lower half), an aarch64 and a riscv64 program
 # Exit 77 when one of the three emulators is missing, by name; a FAIL under CYRIUS_REQUIRE_BOOT=1.
@@ -28,6 +31,7 @@
 # mutant: x86_bit_cleared src/backend/x86/emit.cyr ECLENV "E3(S, 0xF8D148);" => "E3(S, 0xE8D148);" -> "upper: x86_64"
 # mutant: x86_bit_63_alone src/backend/x86/emit.cyr ECLNORM "if (_cl_flip(S) == 1) { return _ecl_norm_flip(S); }" => "" -> "fns: x86_64"
 # mutant: x86_environment_cut src/backend/x86/emit.cyr _ecl_norm_flip "E3(S, 0xF9D148);" => "E3(S, 0xE9D148);" -> "fns: x86_64"
+# mutant: x86_kernel_global_by_distance src/backend/x86/emit.cyr _ev_rip "    return 0;\n" => "    return 1;\n" -> "copied: x86_64"
 # mutant: a64_old_mark src/backend/aarch64/emit.cyr ECLTAG "EW(S, 0xD2410000);" => "EW(S, 0xB2410000);" -> "upper: aarch64"
 # mutant: a64_bit_cleared src/backend/aarch64/emit.cyr ECLENV "EW(S, 0x9340F800);" => "EW(S, 0x9240F800);" -> "upper: aarch64"
 # mutant: a64_bit_63_alone src/backend/aarch64/emit.cyr ECLNORM "EW(S, 0x54000040);" => "EW(S, 0xB6F80040);" -> "fns: aarch64"
@@ -124,7 +128,17 @@ putc(fncall1(adder(80), 4));
 var dog = Dog { 84 };
 var sp: dyn Speak = &dog;
 putc(sp.say());
-power_off();
+EOK
+# The copy: nothing of it is called where it was compiled.
+cat > "$T/apart" <<'EOK'
+fn apart(x): i64 { word = g1 + x; return word + 1; }
+var there = HIGH_HEAP + 0x10000;
+var j = 0;
+while (j < 32) { store64(there + j * 8, load64(&apart + j * 8)); j = j + 1; }
+var w = callptr(there, 37);
+putc(32);
+putc(word);
+putc(w);
 EOK
 
 # ---- x86_64: physical 0 - 64 MiB at 0xFFFFFFFF80000000 and at 64 GiB, the image at 16 MiB, its heap at 32 MiB ----
@@ -311,15 +325,19 @@ arch() {
     n=$1; q=$2; c=$3; at=$4; up=$5; low=$6; uh=$7; lh=$8; want=$9
     for h in up low; do
         eval "b=\$$h"
-        { cat "$T/$n.head"; sed "s/HIGH_HEAP/$uh/; s/LOW_HEAP/$lh/" "$T/body"; } > "$T/$n.cyr"
+        for w in plain apart; do
+            { cat "$T/$n.head" "$T/body"; [ $w = plain ] || cat "$T/apart"; echo 'power_off();'; } \
+                | sed "s/HIGH_HEAP/$uh/; s/LOW_HEAP/$lh/" > "$T/$n.$w.cyr"
+        done
         sed "s/^\(enter(.*\)BASE/\1$b/" "$T/$n.load" > "$T/$n.$h.cyr"
         built "loader: $n $h:" "$T/$n.$h" "$c" "$T/$n.$h.cyr" || return 0
         for m in "CYRIUS_PIE=0 CYRIUS_DCE=0" "CYRIUS_PIE=0 CYRIUS_DCE=1" "CYRIUS_PIE=1 CYRIUS_DCE=0" "CYRIUS_PIE=1 CYRIUS_DCE=1" $MORE; do
-            r="$n $h ($m):"
+            r="$n $h ($m):"; w=plain
+            case $n:$m in x86_64:*PIE=1*) ;; x86_64:*) w=apart ;; esac
             # riscv64 alone has a flat image (CYRIUS_KERNEL_FLAT). The other two are ELF files loaded raw, whose section
             # names lie over the first zero globals: the program writes each zero global before it reads it.
             # shellcheck disable=SC2086 # $m is two assignments
-            built "image: $r" "$T/k" "$c" "$T/$n.cyr" $m CYRIUS_KERNEL_BASE="$b" CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_FLAT=1 || continue
+            built "image: $r" "$T/k" "$c" "$T/$n.$w.cyr" $m CYRIUS_KERNEL_BASE="$b" CYRIUS_ELF64_KERNEL=1 CYRIUS_KERNEL_FLAT=1 || continue
             case $m in *DCE=1) grep 'bytes of dead code eliminated' "$T/e" > /dev/null || bad "image: $r no dead code went" ;; esac
             command -v "$q" > /dev/null 2>&1 || continue
             : > "$T/serial"; rc=0
@@ -335,6 +353,7 @@ arch() {
             judge "upper: $r" HIJKLM "${3:-}" "$out"
             judge "lower: $r" NOPQRS "${4:-}" "$out"
             judge "top: $r" "TU, exit $want" "${5:-}, exit $rc" "$out"
+            [ $w = plain ] || judge "copied: $r" VW "${6:-}" "$out"
         done
     done
     command -v "$q" > /dev/null 2>&1 || MISSING="$MISSING${MISSING:+, }$q"

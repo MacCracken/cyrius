@@ -15,6 +15,10 @@
 #   A <fn>       a load through a sum does not make the sum: `p + 16`, `p + i * 8`, both, an element of an array of each
 #                size, a constant element, a field through a pointer, a field of a global, a field of that field. And
 #                `p + i` by a struct of 24 bytes is one multiply on the right of a sum.
+#   G <fn>       a global read or written, of each size, is one instruction: no address of it in a register. In a `kernel;` image
+#                it is one (platform/kernel_upper_half_boots.sh runs what is copied elsewhere there): it is seen.
+#   F            a global further than 2 GiB from the code that reads it is refused, by a compiler built here without the cap on
+#                all globals that comes before (`_check_mem_cap`).
 #   D <fn>       a division or a remainder by a power of two is no division: a literal, a `const`, `/=`, `%=`, the difference
 #                of two pointers. Halving takes the sign from a copy, not from the 128-bit dividend.
 #   T <fn>       `x % 8 == 0`, `if (x % 1024)` and an `&&` of the two are tests of bits: no sum, no copy.
@@ -28,6 +32,8 @@
 #   E            CYRIUS_IR=3 keeps the landing in front of code that is taken back: a program that reads `a[3]` right behind
 #                an `if` has the blocks and the edges of the one that reads `a[i]`. (12,500 lost edges once made CYRIUS_IR=3
 #                twenty times slower, with every value right.)
+#   X            a program that ends without an exit of its own ends with its last value, under CYRIUS_IR=3 too: the exit's move of
+#                it is no part of the global's load before it.
 #   I            CYRIUS_IR=1 records and changes nothing: the default build's bytes, for the shapes test and the compiler.
 #
 # Mutants: tests/data/mutants/operands.txt and here:
@@ -45,6 +51,10 @@
 # mutant: arguments_on_the_stack src/backend/x86/opnd.cyr _ag_fold "    if (p != c) { return n; }" => "    return n;" -> "N slots"
 # mutant: first_argument_copied src/backend/x86/opnd.cyr _ag_fold "if (j == 0 && lo > 0) {" => "if (j == 9 && lo > 0) {" -> "N slots"
 # mutant: picker_knows_two_registers src/backend/x86/decode.cyr _ra_ref "    if ((m & 0xC7) != 0x85) { return 0; }" => "    if ((m & 0xF7) != 0x85) { return 0; }" -> "R calls"
+# mutant: global_address_first src/backend/x86/emit.cyr _ev_rip "    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }\n" => "" -> "G gread"
+# mutant: far_global_cut src/backend/x86/fixup.cyr _fx_rel32 "{ _fx_too_far(); }" => "{ }" -> "F "
+# mutant: draft_judged src/backend/x86/fixup.cyr FIXUP "    _fx_draft = dce;\n" => "" -> "F "
+# mutant: exit_goes_with_the_load src/backend/x86/emit.cyr _EVRIP "    _IR_REC0(S, IR_RAW_EMIT);\n" => "" -> "X "
 # mutant: remainder_made_first src/backend/x86/opnd.cyr _dm_test "if (e < 1 || e != _dm_end) { return 0; }" => "return 0;" -> "T is0"
 # CHANGELOG [6.8.7]
 set -u
@@ -122,6 +132,11 @@ fn loop(n): i64 {
     while (i != 50) { s = s + k; s = s ^ i; s = s * k; k = k - i; if (s < k) { s = s | i; } i = i + 1; }
     return s;
 }
+var gi: i32 = 3;
+var gb: i8 = 3;
+fn gread(a, b): i64 { return g; }
+fn gread4(a, b): i64 { return gi + gb; }
+fn gwrite(a, b): i64 { g = a; gi = b; gb = b; return 0; }
 fn id1(a): i64 { return a; }
 fn id2(a, b): i64 { return a ^ b; }
 fn id3(a, b, c): i64 { return a ^ b ^ c; }
@@ -176,6 +191,15 @@ for f in at16:1 at_i:2 at_i4:2 elem8:1 elem2:1 elem1:1 elem_k:1 elem_0:1 field:1
 done
 body step24 > "$T/b"; n=$(grep -cE '^48 (6b|69) c[09] ' "$T/b" || :); s=$(grep -cE '^(48 (89 c1|f7 e9)|50|b8) ?' "$T/b" || :)
 if [ "$n" = 1 ] && [ "$s" = 0 ]; then ok "A step24"; else bad "A step24: $n multiplies by a constant (want 1), $s copies, loads of it and pushes (want 0)"; fi
+for f in gread gread4 gwrite; do
+    body "$f" > "$T/b"
+    n=$(wc -l < "$T/b"); s=$(grep -cE '^48 (b[89]|c7 c[01]|8b (01|00)|89 01)' "$T/b" || :)
+    if [ "$n" -gt 5 ] && [ "$s" = 0 ]; then ok "G $f"; else bad "G $f: $s addresses made and used in $n instructions (want 0)"; fi
+done
+{ echo 'kernel;'; echo 'var g = 5;'; echo 'fn f(): i64 { return g; }'; echo 'g = f();'; } > "$T/k.cyr"
+"$CC" < "$T/k.cyr" > "$T/k" 2> "$T/err"
+s=$(od -An -v -tx1 "$T/k" | tr -d ' \n' | grep -o '48b9[0-9a-f]\{16\}488b01' | wc -l)
+if [ "$s" -ge 1 ]; then ok "G kernel: by its address"; else bad "G kernel: no global is read by its address: $(grep -m1 '^error' "$T/err")"; fi
 for f in div8 div2 rem8 divc divin is0 isnt0 both0; do
     body "$f" > "$T/b"
     n=$(wc -l < "$T/b"); s=$(grep -cE '^48 f7 f[9ef]' "$T/b" || :)
@@ -242,6 +266,26 @@ edges() {   # <index>: the blocks and edges of 20 fns that read an element right
 }
 a=$(edges i); b=$(edges 3)
 if [ -n "$a" ] && [ "$a" = "$b" ]; then ok "E the landings stay: $a"; else bad "E a constant index leaves '$b', a variable one '$a'"; fi
+printf 'fn f(): i64 { return 7; }\nvar x = 5;\nx = f();\n' > "$T/x.cyr"
+for m in 0 3; do
+    CYRIUS_IR=$m "$CC" < "$T/x.cyr" > "$T/x" 2> /dev/null && chmod +x "$T/x"; rc=0; "$T/x" || rc=$?
+    if [ "$rc" = 7 ]; then ok "X CYRIUS_IR=$m"; else bad "X CYRIUS_IR=$m: exit $rc, the last value is 7"; fi
+done
+# F: the compiler with `_check_mem_cap` open; two arrays of 1.5 GB and a global behind them, in live code and in dead code
+mkdir "$T/cap" && cp -R src lib "$T/cap/" && awk '/^    if \(extent <= lim\) \{ return 0; \}$/ { print "    if (extent > 0) { return 0; }"; n++; next } { print } END { exit n != 1 }' \
+    src/common/util.cyr > "$T/cap/src/common/util.cyr" && (cd "$T/cap" && "$CC" < src/main.cyr > "$T/capless" 2> "$T/err") && chmod +x "$T/capless"
+{ echo 'var a: u8[1500000000];'; echo 'var b: u8[1500000000];'; echo 'var z = 0;'; echo 'z = 6;'; echo 'store8(&a, 1);'; echo 'store8(&b, 1);'
+  echo 'syscall(60, z);'; } > "$T/far.cyr"
+{ echo 'var a: u8[1500000000];'; echo 'var b: u8[1500000000];'; echo 'var z = 0;'; echo 'fn gone(): i64 { store8(&a, 1); store8(&b, 1); return 0; }'
+  echo 'z = 6;'; echo 'syscall(60, z);'; } > "$T/near.cyr"
+for m in CYRIUS_DCE=0 CYRIUS_DCE=1 CYRIUS_TARGET_WIN=1; do
+    rc=0; env "$m" "$T/capless" < "$T/far.cyr" > "$T/far" 2> "$T/err" || rc=$?
+    if [ "$rc" = 1 ] && [ ! -s "$T/far" ] && grep '^error: internal: code and what it names are more than 2 GiB apart$' "$T/err" > /dev/null; then ok "F $m refused"
+    else bad "F $m: rc $rc, $(wc -c < "$T/far") bytes: $(grep -m1 '^error' "$T/err")"; fi
+done
+rc=0; CYRIUS_DCE=1 "$CC" < "$T/near.cyr" > "$T/near" 2> "$T/err" && chmod +x "$T/near" && "$T/near" || rc=$?
+if [ "$rc" = 6 ]; then ok "F the arrays of dead code go, and the layout before that is not judged"
+else bad "F arrays that only dead code names, CYRIUS_DCE=1: rc $rc, want 6: $(grep -m1 '^error' "$T/err")"; fi
 "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/p" 2> /dev/null
 CYRIUS_IR=1 "$CC" < tests/tcyr/crossos/operand_shapes.tcyr > "$T/q" 2> /dev/null
 CYRIUS_IR=1 "$T/cc" < src/main.cyr > "$T/cci" 2> /dev/null

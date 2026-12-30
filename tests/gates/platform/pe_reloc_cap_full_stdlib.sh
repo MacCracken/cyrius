@@ -37,6 +37,7 @@
 # mutant: window_back src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 0x1DC000;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
 # mutant: window_decimal src/backend/pe/emit.cyr - "_pe_reloc_base = alloc(_PE_RELOC_CAP * 8);" => "_pe_reloc_base = S + 1949696;" -> "axis 3: the PE backend uses the fixed 0x1DC000 window again"
 # mutant: map_live src/main.cyr - "#   0x1DC000  (FREED v6.5.26" => "#   0x1DC000  (v6.5.26" -> "axis 4: heap map still describes 0x1DC000"
+# mutant: global_load_relocated src/backend/pe/emit.cyr _pe_reloc_layout "        if (rl_ft == 0) { if (_fx_rip(L64(_fixup_base + rl_fi * 16)) == 1) { rl_ft = 2; } }\n" => "" -> "axis 5: 66,000 loads and stores"
 # mutant: relocs_before_dce src/backend/x86/fixup.cyr FIXUP "        if (dce == 0) { _pe_reloc_layout(S); _pe_layout_caps(S); }" => "        _pe_reloc_layout(S);\n        if (dce == 0) { _pe_layout_caps(S); }" -> "axis 5"
 # mutant: linux_table_small src/frontend/parse/fn/table.cyr _fnt_grow "    if (nc > 131072) {" => "    if (nc > 2048) {" -> "axis 2: the Linux build of the same full-stdlib source regressed"
 set -eu
@@ -149,11 +150,15 @@ fi
 # --- axis 5: CYRIUS_DCE=1 — the table holds the relocations of the code that stays (6.8.6) ---
 # It was filled from the longer code first and once more behind it: 66,000 relocations in a dead fn refused an image that
 # keeps two, and a table over 75 % full said so twice.
-stores() {   # stores <n> <fn>: a program whose fn <fn> stores a global n times, two relocations each
-    awk -v n="$1" -v f="$2" 'BEGIN { print "var G = 0;"; print "fn " f "(): i64 {"; for (i = 0; i < n; i++) print "    G = G + 1;"; print "    return 7;"; print "}"
+# 6.8.7: a global's address takes one, its load and its store none (x86/emit.cyr `_ev_rip`).
+stores() {   # stores <n> <fn> <value>: a program whose fn <fn> stores <value> in a global n times
+    awk -v n="$1" -v f="$2" -v v="$3" 'BEGIN { print "var G = 0;"; print "fn " f "(): i64 {"; for (i = 0; i < n; i++) print "    G = " v ";"; print "    return 7;"; print "}"
         if (f != "main") print "fn main(): i64 { return 7; }"; print "var e = main();"; print "syscall(60, e);" }'
 }
-stores 33000 dead > "$D/dead.cyr"; stores 25000 main > "$D/live.cyr"
+stores 66000 dead '&G' > "$D/dead.cyr"; stores 50000 main '&G' > "$D/live.cyr"; stores 66000 main 'G + 1' > "$D/none.cyr"
+rc=0; CYRIUS_TARGET_WIN=1 "$CC" < "$D/none.cyr" > "$D/o.bin" 2> "$D/e.err" || rc=$?
+if [ "$rc" = 0 ] && [ -s "$D/o.bin" ] && ! grep -q 'relocation' "$D/e.err"; then echo "  ok axis 5: 66,000 loads and stores of a global take no relocation"
+else echo "  FAIL axis 5: 66,000 loads and stores of a global: rc $rc: $(grep -m1 relocation "$D/e.err")"; fail=1; fi
 rc=0; CYRIUS_TARGET_WIN=1 CYRIUS_DCE=1 "$CC" < "$D/dead.cyr" > "$D/o.bin" 2> "$D/e.err" || rc=$?
 rc0=0; CYRIUS_TARGET_WIN=1 CYRIUS_DCE=0 "$CC" < "$D/dead.cyr" > "$D/o0.bin" 2> "$D/e0.err" || rc0=$?
 if [ "$rc" = 0 ] && [ -s "$D/o.bin" ] && [ "$(wc -c < "$D/o.bin")" -lt 8192 ] && [ "$rc0" = 1 ] && grep -q 'base-relocation table full' "$D/e0.err"; then

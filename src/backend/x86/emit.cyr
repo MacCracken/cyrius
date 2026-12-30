@@ -1020,17 +1020,50 @@ fn _EVRCX(S, idx): i64 {
     return 0;
 }
 
-# emit var_store: rcx = &var; mov [rcx], rax + record fixup
+# ⭐ 6.8.7 — A GLOBAL IS THE LOAD'S OR THE STORE'S OWN OPERAND, [rip+disp32]: `movabs rcx, &g; mov rax, [rcx]` (13 bytes)
+# is `mov rax, [rip+d]` (7). Its address is worked out from where the code RUNS, so:
+# ⛔ NOT IN A `kernel;` IMAGE that is not position-independent. A kernel copies the start code of a second core to a page
+# of its own, and what runs there has to find the kernel's globals: it does through the absolute address
+# (platform/kernel_upper_half_boots.sh, row `copied`). CHANGELOG [6.8.7]
+fn _ev_rip(S): i64 {
+    if (_pie_mode == 1 || L64(S + 0x18FCA0) != 1) { return 1; }
+    return 0;
+}
+# ... the operand's ModR/M byte (register 0) and its displacement, which FIXUP writes: it tells the two forms by that byte
+# (x86/fixup.cyr `_fx_patch_addr`). The instruction ends there. The bytes after it are another node's: what follows a
+# global's load without a record of its own (the program's exit, `mov rdi, rax`) went with it when CYRIUS_IR=3 found
+# the load dead.
+fn _EVRIP(S, idx): i64 {
+    EB(S, 0x05);
+    RECFIX(S, idx);
+    EDISP32(S, 0);
+    _IR_REC0(S, IR_RAW_EMIT);
+    _flags_reflect_rax = 0;
+    return 0;
+}
+# The store of `w` bytes that way; 0 = not written: 3, 5, 6 and 7 bytes are several stores (`_ESTORE_ODD_RCX`).
+fn _ev_rip_st(S, idx, w): i64 {
+    if (w == 1) { EB(S, 0x88); }                                      # mov [g], al
+    elif (w == 2) { E2(S, 0x8966); }                                  # mov [g], ax
+    elif (w == 4) { EB(S, 0x89); }                                    # mov [g], eax
+    elif (w < 1 || w > 7) { E2(S, 0x8948); }                          # mov [g], rax
+    else { return 0; }
+    _EVRIP(S, idx);
+    return 1;
+}
+# emit var_store: mov [g], rax + record fixup (a kernel: rcx = &var first)
 fn EVSTORE(S, idx): i64 {
     if (_IR_REC1(S, IR_STORE_GLOBAL, idx) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { E2(S, 0x8948); return _EVRIP(S, idx); }
     _EVRCX(S, idx);
     ESTOC(S);
     return 0;
 }
 
-# emit var_load: rcx = &var; mov rax, [rcx] + record fixup
+# emit var_load: mov rax, [g] + record fixup (a kernel: rcx = &var first)
 fn EVLOAD(S, idx): i64 {
     if (_IR_REC1(S, IR_LOAD_GLOBAL, idx) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { E2(S, 0x8B48); return _EVRIP(S, idx); }
     _EVRCX(S, idx);
     ELODC(S);
     return 0;
@@ -1055,6 +1088,7 @@ fn _EMIT_NLOAD_RCX(S, width): i64 {
 # Width-aware var load: rcx = &var; load_width [rcx] → rax
 fn EVLOAD_W(S, idx, width): i64 {
     if (_IR_REC(S, IR_LOAD_GLOBAL, width, idx, 0) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { _ld_op(S, width); return _EVRIP(S, idx); }   # 6.8.7: the global is the operand
     _EVRCX(S, idx);   # global address → RCX
     # v6.3.35: RCX-based narrow loads (ModRM rm=001) — the old ELOAD8/16/32 read
     # from [RAX] (garbage here → SIGSEGV on a typed sub-i64 global). Signed widths
@@ -1066,6 +1100,7 @@ fn EVLOAD_W(S, idx, width): i64 {
 # Width-aware var store: rcx = &var; store_width [rcx] ← rax
 fn EVSTORE_W(S, idx, width): i64 {
     if (_IR_REC(S, IR_STORE_GLOBAL, width, idx, 0) == 1) { return 0; }
+    if (_ev_rip(S) == 1) { if (_ev_rip_st(S, idx, width) == 1) { return 0; } }   # 6.8.7: the global is the operand
     _EVRCX(S, idx);
     if (width == 1) { ESTORE8(S); return 0; }
     if (width == 2) { ESTORE16(S); return 0; }

@@ -2,14 +2,14 @@
 # tests/gates/codegen/loop_instruction_counts.sh. `<target> <loop> <count>`, as `sh benches/loop_instructions.sh` writes
 # them. A count above its line is red; so is one more than 2 % under it, so that a gain is written down here by the
 # change that made it. Taken on 2026-12-29, before 6.8.7's speed work, and written down again by each part of it.
-x86_64 sieve 174973
-x86_64 collatz 231738
-x86_64 fib 80082
-x86_64 matmul 61128
-x86_64 lexid 138364
-x86_64 hash 87901
-x86_64 fields 78451
-x86_64 switch 122767
+x86_64 sieve 174974
+x86_64 collatz 231739
+x86_64 fib 80083
+x86_64 matmul 61129
+x86_64 lexid 138365
+x86_64 hash 87902
+x86_64 fields 78452
+x86_64 switch 122768
 aarch64 sieve 276747
 aarch64 collatz 360723
 aarch64 fib 103329

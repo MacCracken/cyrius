@@ -42,8 +42,8 @@
 # mutant: reads_mem_ignored src/common/ir.cyr _ir_reads_mem "    if (op == IR_LOAD64) { return 1; }" => "    if (op == IR_LOAD64) { return 0; }" -> "dsep CYRIUS_IR=3"
 # mutant: seam_whole_run src/common/ir.cyr _wp_shift "if (o < l) { l = o; }" => "" -> "seam CYRIUS_IR=3"
 # mutant: indirect_call_reads_nothing src/common/ir.cyr ir_dead_store_capped "elif (oj == IR_CALL_INDIRECT) { j = count; }" => "" -> "cind CYRIUS_IR=3"
-# mutant: voided_fixup_patched src/backend/x86/fixup.cyr _fx_patch "        if (coff >= 0) {\n            if (ftype == 2) {" => "        if (coff >= 0 - 1) {\n            if (ftype == 2) {" -> "vfx CYRIUS_IR=3"
-# mutant: voided_fixup_relocated src/backend/pe/emit.cyr _pe_reloc_layout "        if (L64(_fixup_base + rl_fi * 16) < 0) { rl_ft = 2; }" => "        if (L64(_fixup_base + rl_fi * 16) < 0 - 1) { rl_ft = 2; }" -> "vfx PE CYRIUS_IR=3: relocations below .text"
+# mutant: voided_fixup_patched src/backend/x86/fixup.cyr _fx_patch "        if (coff >= 0) {\n            if (ftype == 2) {" => "        if (coff >= 0 - 1) {\n            if (ftype == 2) {" -> "vfx CYRIUS_DCE=1"
+# mutant: voided_fixup_relocated src/backend/pe/emit.cyr _pe_reloc_layout "        if (L64(_fixup_base + rl_fi * 16) < 0) { rl_ft = 2; }" => "        if (L64(_fixup_base + rl_fi * 16) < 0 - 1) { rl_ft = 2; }" -> "vfx PE CYRIUS_DCE=1: relocations below .text"
 set -u
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 cd "$ROOT" || exit 2
@@ -240,11 +240,14 @@ check "dsep CYRIUS_IR=3" 0 "$(run "$D/dsep.cyr" CYRIUS_IR=3)"
 # be called; `CYRIUS_DCE=1` refused the image, "the rel32 at code offset 1 ... aims into removed code"; on PE the
 # value 5 for 6), and PE's relocation walk listed the void as a base relocation at .text's RVA - 1. Mutations:
 # `_fx_patch` without its guard -> "vfx CYRIUS_IR=3" RED; the relocation walk without its -> the PE row RED.
+# 6.8.7: a global is the load's own operand, and CYRIUS_IR=3 keeps that load (x86/emit.cyr `_EVRIP`). What the same stage
+# 0 voids now are the fixups of a dead fn under CYRIUS_DCE=1; the first two rows hold as they were.
 cat > "$D/vfx.cyr" <<'EOF'
 struct S4 { a: i32; }
 struct W4 { p: *S4; n: i64; }
 var G4V: S4 = S4 { 6 };
 fn f(): i64 { var w4: W4 = W4 { G4V, 1 }; return w4.p.a; }
+fn gone(s, x): i64 { var w4: W4 = W4 { G4V, 1 }; return w4.p.a + G4V.a + load8("abc") + gone(&f, &G4V); }
 syscall(60, f());
 EOF
 # A PE32+ image's base relocations: PE_TOTAL of them, PE_BELOW below its .text section's RVA (od reads the headers).
@@ -281,17 +284,17 @@ pe_relocs() {
 echo "axis 8 — a fixup voided inside a removed run is neither patched nor relocated (6 = correct):"
 check "vfx default"     6 "$(run "$D/vfx.cyr" CYRIUS_X=0)"
 check "vfx CYRIUS_IR=3" 6 "$(run "$D/vfx.cyr" CYRIUS_IR=3)"
-env CYRIUS_IR=3 "$CC" < "$D/vfx.cyr" > "$D/vfx.bin" 2> "$D/vfx.err"
-if grep -q 'B applied' "$D/vfx.err" && grep -q '^wp-compact: ' "$D/vfx.err"; then vfxr=yes
-else vfxr="no: $(grep '^ir:\|^wp' "$D/vfx.err" | tr '\n' ' ')"; fi
-check "vfx: IR=3 removes and compacts the dead load (the shape is not vacuous)" yes "$vfxr"
-if env CYRIUS_TARGET_WIN=1 CYRIUS_IR=3 "$CC" < "$D/vfx.cyr" > "$D/vfx.exe" 2> /dev/null; then
+check "vfx CYRIUS_DCE=1" 6 "$(run "$D/vfx.cyr" CYRIUS_DCE=1)"
+env CYRIUS_DCE=1 "$CC" < "$D/vfx.cyr" > "$D/vfx.bin" 2> "$D/vfx.err"
+if grep -q 'bytes of dead code eliminated (1 unreachable fns' "$D/vfx.err"; then vfxr=yes; else vfxr="no: $(tr '\n' ' ' < "$D/vfx.err")"; fi
+check "vfx: CYRIUS_DCE=1 takes the dead fn and its fixups out (the shape is not vacuous)" yes "$vfxr"
+if env CYRIUS_TARGET_WIN=1 CYRIUS_DCE=1 "$CC" < "$D/vfx.cyr" > "$D/vfx.exe" 2> /dev/null; then
     pe_relocs "$D/vfx.exe"
-    check "vfx PE CYRIUS_IR=3: relocations below .text" 0 "$PE_BELOW"
+    check "vfx PE CYRIUS_DCE=1: relocations below .text" 0 "$PE_BELOW"
     if [ "$PE_TOTAL" -gt 0 ]; then vfxt=yes; else vfxt=none; fi
     check "vfx PE: the image has base relocations (the row reads a real table)" yes "$vfxt"
 else
-    check "vfx PE CYRIUS_IR=3 compiles" 0 "CERR"
+    check "vfx PE CYRIUS_DCE=1 compiles" 0 "CERR"
 fi
 
 # ── AXIS 9 (6.8.6): a jump that lands between two removed runs which became one.

@@ -41,9 +41,14 @@ fn _rx_set(k, m, a, b, n): i64 {
     _rx_b = b;
     return n;
 }
-# A load whose ModR/M `m` is at byte `o`, `n` bytes long with it: [rbp+d32], [rax], [rax+d8], [rax+d32], [rcx].
-fn _rx_mem(m, o, n): i64 {
+# A load at `q` whose ModR/M `m` is at byte `o`, `n` bytes long with it: [rbp+d32], [rip+d32] (a global: the displacement
+# is written last, for a fixup is at it, so it may move), [rax], [rax+d8], [rax+d32], [rcx].
+fn _rx_mem(S, q, m, o, n): i64 {
     if (m == 0x85) { return _rx_set(1, o, 8, 0, n + 4); }
+    if (m == 0x05) {
+        if (_fx_fixed(S, q + n) == 0) { return 0; }
+        return _rx_set(1, o, 8, 0, n + 4);
+    }
     if (m == 0x00) { return _rx_set(2, o, 9, 0, n); }
     if (m == 0x40) { return _rx_set(2, o, 9, 0, n + 1); }
     if (m == 0x80) { return _rx_set(2, o, 9, 0, n + 4); }
@@ -59,19 +64,19 @@ fn _rx_ins(S, q): i64 {
     var m = load8(b + 2);
     _rx_g = 0;
     if (o == 0x48) { return _rx_ins_w(S, q, p, m); }
-    if (o == 0x8B) { return _rx_mem(p, 1, 2); }                       # mov eax, [m]
+    if (o == 0x8B) { return _rx_mem(S, q, p, 1, 2); }                       # mov eax, [m]
     if (o == 0xB8) { return _rx_set(1, 0, 1, 0, 5); }                 # mov eax, imm32
     if (o == 0x31) {
         if (p == 0xC0) { return _rx_set(1, 1, 9, 0, 2); }             # xor eax, eax
         return 0;
     }
-    if (o == 0x0F) { if ((p & 0xFE) == 0xB6) { return _rx_mem(m, 2, 3); } }   # movzx eax, byte / word [m]
+    if (o == 0x0F) { if ((p & 0xFE) == 0xB6) { return _rx_mem(S, q, m, 2, 3); } }   # movzx eax, byte / word [m]
     return 0;
 }
 # ... one that starts with REX.W: opcode `p`, then `m`.
 fn _rx_ins_w(S, q, p, m): i64 {
     var b = _codebuf_base + q;
-    if (p == 0x8B || p == 0x63) { return _rx_mem(m, 2, 3); }          # mov rax, [m]; movsxd rax, dword [m]
+    if (p == 0x8B || p == 0x63) { return _rx_mem(S, q, m, 2, 3); }          # mov rax, [m]; movsxd rax, dword [m]
     if (p == 0x83 || p == 0x81) {
         var n = 4;                                                    # with an imm8
         if (p == 0x81) { n = 7; }                                     # with an imm32
@@ -101,7 +106,7 @@ fn _rx_ins_w(S, q, p, m): i64 {
         return 0;
     }
     if (p == 0x0F) {
-        if ((m & 0xF6) == 0xB6) { return _rx_mem(load8(b + 3), 3, 4); }              # movzx / movsx rax, [m]
+        if ((m & 0xF6) == 0xB6) { return _rx_mem(S, q, load8(b + 3), 3, 4); }              # movzx / movsx rax, [m]
         if (m == 0xAF) { if (load8(b + 3) == 0x85) { return _rx_set(2, 3, 8, 0, 8); } }   # imul rax, [rbp+d32]
     }
     return 0;
@@ -430,13 +435,7 @@ fn _ir_back(S, st): i64 {
 }
 # The load of `w` bytes (negative: signed) into rax, from register `r` (0 rax, 1 rcx) + the sum `_ea_take` took.
 fn _ea_load(S, w, r): i64 {
-    if (w < 0 - 2) { E2(S, 0x6348); }                                 # movsxd rax, dword [m]
-    elif (w == 0 - 2) { E3(S, 0xBF0F48); }                            # movsx rax, word [m]
-    elif (w == 0 - 1) { E3(S, 0xBE0F48); }                            # movsx rax, byte [m]
-    elif (w == 1) { E3(S, 0xB60F48); }                                # movzx rax, byte [m]
-    elif (w == 2) { E2(S, 0xB70F); }                                  # movzx eax, word [m]
-    elif (w == 4) { EB(S, 0x8B); }                                    # mov eax, [m]
-    else { E2(S, 0x8B48); }                                           # mov rax, [m]
+    _ld_op(S, w);
     var m = 0;
     if (_ea_d >= 128) { m = 0x80; } elif (_ea_d > 0) { m = 0x40; }
     if (_ea_ix == 0) { EB(S, m | r); }
@@ -449,6 +448,16 @@ fn _ea_load(S, w, r): i64 {
     if (m == 0x80) { _kimm32(S, _ea_d); }
     _flags_reflect_rax = 0;
     return 0;
+}
+# The opcode of a load of `w` bytes (negative: signed) into rax; its ModR/M byte comes next.
+fn _ld_op(S, w): i64 {
+    if (w < 0 - 2) { return E2(S, 0x6348); }                          # movsxd rax, dword [m]
+    if (w == 0 - 2) { return E3(S, 0xBF0F48); }                       # movsx rax, word [m]
+    if (w == 0 - 1) { return E3(S, 0xBE0F48); }                       # movsx rax, byte [m]
+    if (w == 1) { return E3(S, 0xB60F48); }                           # movzx rax, byte [m]
+    if (w == 2) { return E2(S, 0xB70F); }                             # movzx eax, word [m]
+    if (w == 4) { return EB(S, 0x8B); }                               # mov eax, [m]
+    return E2(S, 0x8B48);                                             # mov rax, [m]
 }
 # ELOAD8 to ELOAD64: 1 = the load is written, through the sum before it.
 fn _ea_eload(S, w): i64 {

@@ -2092,8 +2092,8 @@ fn _gv_lay_zero(S, fend, gap, va0, m128, pfx): i64 {
 # global in the file, code and globals over 2 GiB were a file over 1 GiB and refused there. `extent` is the bytes
 # from the code's start to the data area's memory end (the last zero global's end); with `kind` 1 it is the PE
 # image's SizeOfImage. Refused over
-# 2 GiB - 1: x86 --pie and `shared;` code reaches its data through a rip-relative disp32 (+-2 GiB; _fx_rel32 keeps
-# the low 32 bits without a word), aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), the multiboot1 kernel's
+# 2 GiB - 1: x86 code reaches its data through a rip-relative disp32 (+-2 GiB; --pie and `shared;` code all of it, any
+# other its globals since 6.8.7; _fx_rel32 refuses more), aarch64 --pie and arm64 Mach-O through ADRP (+-4 GiB), the multiboot1 kernel's
 # p_memsz is u32 — two 1.5 GB zero arrays built a --pie image that crashed. The same bound as one array's (`must
 # stay under 2 GiB`, _arr_size_ok). A PE image (and EFI, the same container) is refused over 0x77000000 bytes of
 # SizeOfImage: Windows 11 starts one of 0x77000000 and refuses one of 0x77001000 ("Access is denied"; measured on
