@@ -6916,7 +6916,7 @@ and every other byte as it is, so UTF-8 text is unchanged.
 
 ## Project Structure
 
-```
+```text
 myproject/
   cyrius.cyml          manifest (package, build, deps)
   VERSION              version source of truth
@@ -6928,10 +6928,10 @@ myproject/
     tcyr/              unit test suites — cyrius test scans here
       core.tcyr
       parse.tcyr
-    scyr/              soak harnesses (v5.7.38) — cyrius soak runs after the built-in self-host loop
-      alloc_pressure.scyr
-    smcyr/             smoke harnesses (v5.7.38) — cyrius smoke (fail-fast quick-validation)
+    smcyr/             smoke harnesses — cyrius smoke (fail-fast quick-validation)
       compile_minimal.smcyr
+    scyr/              soak harnesses — cyrius soak
+      alloc_pressure.scyr
   benches/             benchmarks — cyrius bench scans here
     bench_alloc.bcyr
   fuzz/                fuzz harnesses — cyrius fuzz scans here
@@ -6942,207 +6942,45 @@ myproject/
   build/               compiled binaries (gitignored)
 ```
 
-**Discovery roots** — a harness outside every root for its extension is silently ignored:
+**Discovery roots** — a harness outside every root for its extension is silently ignored; each root is walked
+**recursively**:
 - `.tcyr` → `tests/` (`tests/tcyr/` is the convention)
 - `.bcyr` → `benches/` or `tests/`
 - `.fcyr` → `fuzz/` or `tests/`
 - `.scyr` → `tests/scyr/` or `soak/`
 - `.smcyr` → `tests/smcyr/` or `smoke/`
 
-**Subfolders work (v6.5.7).** `cyrius test` / `bench` / `fuzz` walk their roots
-**recursively**, and each also honours an explicit directory argument
-(`cyrius bench benches/perf`). Before v6.5.7 the bench and fuzz walkers were flat, so
-`benches/perf/core.bcyr` simply never ran *and the command reported success over it*; a
-directory argument ran nothing, printed nothing and exited 0. A path that does not exist is
-now refused rather than silently building a do-nothing program, and every `bench` / `fuzz` form
-prints the `=== N passed, M failed ===` summary — their single-file form used not to, which made
-it unscriptable. A bare `cyrius bench`, `cyrius fuzz` or `cyrius smoke` that finds nothing to run
-exits 1 with `error: no benchmarks found (looked in benches/ and tests/, recursively)` (and the
-fuzz / smoke equivalents), as a bare `cyrius test` does — ⚠ before 6.7.9 they printed "No … found"
-and exited 0. `cyrius test <file>` prints the test's own output (its `N passed, M failed (T
-total)` assert summary, not a `===` line) and its exit status is the test's: non-zero, with a
+`cyrius test` / `bench` / `fuzz` also take files and directories (`cyrius bench benches/perf`): `cyrius test <file>` runs
+that file, `cyrius test <dir>` every `.tcyr` under the directory, and with several operands each file runs once. A path
+that does not exist is refused, and a run that finds nothing exits 1. The suite forms, and every `bench` / `fuzz` / `smoke`
+form, end with an `N passed, M failed` tally of the files they ran.
+
+⚠ `cyrius soak` builds `src/main.cyr` as a compiler that must reproduce itself before it runs the `.scyr` harnesses. In
+any project but a compiler's that step fails, and so does the verb.
+
+**What `cyrius test <file>` says.** It prints the test's own output (its `N passed, M failed (T
+total)` assert summary), and its exit status is the test's: non-zero, with a
 `FAIL:` line naming the file, when the test exits non-zero, dies of a signal, times out, or exits
 0 with an assert summary that reports failures (or, when its source calls `assert_summary()`, with
 none or one of 0 assertions). The `FAIL:` line says which: `(exit 3)`, `(killed by signal 11
-SIGSEGV — …)`, `(timed out after …)`. The signal is read from the wait status, so a test that
-EXITS with 232 or 139 says `(exit 232)` / `(exit 139)` (6.7.6 — any status over 128 used to be
-called a signal: exit 232 was "killed by signal 104"); `cyrius test <file>`'s own exit status stays
-the shell's `128 + signal` for a signal. The suite forms (bare, a directory, several operands) end
-with an `N passed, M failed` tally of the files they ran.
-
-**One test verb (6.7.6).** `cyrius test <file>` runs that file, `cyrius test <dir>` runs every
-`.tcyr` under the directory (recursive — `cyrius test tests/tcyr/crossos`), several operands
-may mix files and directories and each file runs once, and a bare `cyrius test` is unchanged.
-A directory holding no `.tcyr` is a failure, by name. Until 6.7.6 `cyrius test <dir>` was
-`error: not a file` and the directory walk was a second verb, `cyrius tests [dir]`; that
-spelling was a deprecated alias from 6.7.6 and was removed at 6.7.12: `cyrius tests` is an
-unknown command (rc 1) whose refusal names the replacement (`cyrius test <dir>`; a bare
-`cyrius tests` was `cyrius test tests`).
+SIGSEGV — …)`, `(timed out after …)`. The exit status is the shell's `128 + signal` for a signal; a test that
+EXITS with 232 or 139 says `(exit 232)` / `(exit 139)`.
 
 ## Manifest keys (`cyrius.cyml`)
 
-Every key the docs, the `cyrius init` templates or the ecosystem use is declared once in the
+Every key is declared once in the
 CLI (`cbt/manifest.cyr`) with what reads it; `cyrius help manifest` prints that table and this
 one mirrors it (`tests/gates/toolchain/manifest_key_inventory.sh` checks both against each
 other and against what the ecosystem's manifests actually write). Status: **read** — something
 reads it; **held** — recognised, deliberately not read yet, warned by name when present;
 **dropped** — never read, warned by name when present; **info** — metadata for people and
-package recipes, never changes a build. Synonyms are resolved in that one place: `[build] src`
-is read only when `entry` is absent. (Before 6.6.17 `[build] test` and `[build] defines` were
-declared by 41 and 3 manifests and read by nothing.)
+package recipes, never changes a build. A key nothing knows — a typo — and a table nothing reads
+(`[dev-dependencies]`) are warned by name.
 
-**One precedence for every key: argument > environment > manifest > default.** An operand or
-flag beats an environment variable, which beats the manifest, which beats the built-in default;
-a key with no argument or environment channel (a `—` above) simply has no such rung. The whole
-manifest is read (a manifest past 16 MiB is refused by name) and values are TOML: `"…"` with
+**One precedence for every key: argument > environment > manifest > default.** A key with no argument or environment
+channel (a `—` in the table) has no such rung. Values are TOML: `"…"` with
 escapes, `'…'` verbatim, `true`/`false`, arrays (multi-line, with comments); a CYML body after
-a `---` line is prose, never configuration. Keys compare whole — `dev-stdlib` is not `stdlib`,
-`test-only` is not `test` — and that holds in `[deps.NAME]` too, where `path` / `git` / `tag` /
-`target` must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is refused by name).
-`target` is an architecture — `x86_64` (or `x86`), `aarch64` (or `arm64`), `riscv64` (6.8.2) — or a system —
-`linux`, `windows`, `agnos`, `bare-metal` — or `cx` (6.8.2), and the dep resolves only for a build of it: the
-selector's (`--riscv64`), else the host's own. A `--target=cx` build is for no architecture and no system, so it takes the
-`cx` deps alone. Through 6.8.1 a riscv64 build took the `x86_64` deps, and a cx build those of its host.
-`[deps] stdlib` is a leaf name or an array of leaf names; any other value (`5`, `[5]`, `true`, an
-inline table) is refused by name by `cyrius deps`, its dry run, the auto resolve of `build` / `test`
-and `cyrius lib sync`, before anything is written — no named dependency is vendored (6.7.20;
-through 6.7.19 it read as no declaration — `lib sync` then synced the whole snapshot).
-
-**A manifest that exists and cannot be read is refused by name, never read as "no manifest"
-(6.7.20).** `cyrius.cyml` — or, when nothing stands at that name, the legacy `cyrius.toml` — that
-the CLI cannot open or read stops every verb that reads a manifest with `error: cannot read
-cyrius.cyml: <why>` and exit 1: permission denied (on the file, or on the project directory), a
-directory by that name, a symlink to nothing or a symlink loop (`a symlink loop (errno 40)`, on
-Windows too — Darwin's errno is 62), or a file past 16 MiB. The pin
-redirect reads the manifest before any verb (it is how `[package] cyrius` picks the toolchain), so
-in such a project every verb refuses — `--version` and `help` too — rather than run this CLI's own
-toolchain. Only a name that does not exist at all (ENOENT, no symlink there) is "no manifest". A
-dependency's manifest follows the same rule (named, and the resolve fails with no `cyrius.lock`
-written; `deps --dry-run` and local mode too), and so does a `test.cyml` (below); `cyriusly use`
-names it in the same words. Through 6.7.19
-`chmod 000 cyrius.cyml` read as no manifest: `cyrius deps` said "no cyrius.cyml or cyrius.toml
-found", `cyrius build` printed its usage, `cyrius test` compiled without the `[deps]` prepend,
-`cyrius update` synced the whole snapshot (and, beside a `cyrius.toml`, replaced the unreadable
-`cyrius.cyml` with it), and a dependency's own `[deps.X]` went unresolved in silence.
-
-**A manifest that reads and cannot be parsed is refused by the pin redirect too (6.7.21).** A
-value that never closes — an array, an inline table or a `"""` / `'''` string with no end, or a
-quoted key that opens one — is named once (`error: cyrius.cyml:7: [x] k opens a value that never
-closes (...)`) and every verb exits 1 before it runs, `--version`, `help` and a bare `cyrius`
-included: the pin cannot be read, so no toolchain is chosen for it. The one exception is the text
-coverage run, `cyrius coverage --programs <glob>` (or `--programs=<glob>`) with no `--exec`, which
-still runs on such a manifest (6.7.10's decision: `[coverage] programs` keeps meaning text
-coverage) and prints the line once beside its report. Through 6.7.20 `--version` / `version`,
-`help` / `--help` / `-h`, `which`, `repl`, `clean` (it emptied `build/`), `install`, `fmt` /
-`lint` / `vet` / `doc` / `deny` / `header` given a file, `init <name>` and a bare `cyrius` printed
-the error and then ran with this CLI's own toolchain, exit 0 — the pin silently dropped
-(`--version` printed its own version); the verbs that read the manifest themselves (`build`,
-`test`, `deps`, …) already exited 1 at their own read, and now stop one step earlier, with the
-same line once. `cyriusly use` and `cyriusly use <version>` refuse such a manifest the same way —
-the CLI's line once, exit 1, nothing written — and so read the legacy `cyrius.toml` when nothing
-stands at `cyrius.cyml`, as the CLI does (6.7.21's a24); through 6.7.20 `use` reported the pin
-and `use <version>` rewrote it ("Pinned", exit 0) in a manifest that stayed unparsable. The
-table and key that line names come from the manifest, so the CLI and cyriusly show any
-non-printing byte in them as `\xNN` (6.7.21; printed raw, a `[x<ESC>[2J]` header cleared the
-screen). Both cyriusly verbs also find `[package] cyrius` by the CLI's own rule (6.7.21): `use`
-names the pin `cyrius` runs — a quoted `"cyrius"` key, an escaped pin, the legacy `cyrius.toml`'s
-pin (`(pinned in cyrius.toml)`) — and never a `cyrius =` line inside a string, the CYML body or
-another table, and `use <version>` rewrites exactly that key (a pin spread over several lines is
-replaced whole). A project whose manifest is the legacy `cyrius.toml` is not rewritten: `cyrius
-update` migrates it first.
-
-**The environment is read whole, once (6.7.20).** Every variable the CLI honours is found wherever
-it sits in the environment — through 6.7.19 a `CYRIUS_TEST_TIMEOUT`, `TMPDIR` or
-`CYRIUS_NO_WARN_SHADOW_LIB` behind 32–64 KiB of other variables was silently ignored. Of
-duplicate entries of a name the FIRST wins (as `cycc` and `getenv` read them), an empty value is
-unset, and the on/off switches `CYRIUS_RESOLVED`, `CYRIUS_NO_WARN_SHADOW_LIB` and
-`CYRIUS_REFRESH_RELEASED` are on only at exactly `1`.
-
-`[build]` carries what used to be retyped on every CI line (6.6.17):
-
-```toml
-[build]
-entry = "programs/smoke.cyr"
-output = "build/sakshi-smoke"
-defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
-                             # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
-dce = false                  # keep what nothing uses, as --no-dce and CYRIUS_DCE=0 do. True by default (6.8.6), for
-                             # run / test / check and the others below too; --dce / CYRIUS_DCE=1 beat a false here
-bounds = true                # the bounds-checked mode (6.7.8); --bounds / CYRIUS_BOUNDS=1, also for
-                             # run / test / fuzz (CYRIUS_BOUNDS=0 turns it off); see The bounds-checked mode
-fae = true                   # `cyrius build --agnos` writes a FAE file, agnos's own format, and not an ELF (6.8.6);
-                             # nothing for another target; --fae / CYRIUS_FAE=1, --no-fae / CYRIUS_FAE=0
-```
-
-They configure every `cyrius build` in the project — a bare one AND `cyrius build <other source>
-<out>` (sigil's fuzz loop builds each harness with `-D SIGIL_SMOKE` from its manifest); `-D` on
-`run` stays a command-line choice, and the test scope has its own `[test] defines` (6.7.6, *Tests*
-below). `CYRIUS_DCE` takes `1` or `0`; unset or
-empty is no rung at all, and any other value (`CYRIUS_DCE=true`) is refused by name — cycc
-itself reads every value but `1` as off, so it used to be a silent no.
-`dce` is on unless something turns it off (6.8.6; until then it was off): a program carries only the functions, the
-globals and the literals that it uses, and one note says what went (*Kernel Mode*'s *Dead code* has the details).
-It is one key for every verb that compiles a program (6.8.6; through 6.8.5 `cyrius build` alone read it):
-`run`, `test`, `bench`, `fuzz`, `check`, `smoke`, `soak`, `doctest`, `audit` and `coverage --exec` take the same value, so
-the program that is tested is the one that is built. The compiler always gets it, as `CYRIUS_DCE=1` or `CYRIUS_DCE=0`.
-`cyrius build --no-dce` turns it off over the variable and the key, as `--dce` turns it on; both together are refused.
-`distlib`, `publish`, `package`, `lint` and `lsp` do not read the key: their compiler sees what the shell has. `self` and
-`pulsar` build the toolchain itself, and take neither the key nor the variable.
-`capacity` always compiles with it off: it measures the whole program, and keeps no image. Its note on dead code says how
-many bytes of the meter are dead (`N unreachable fns (B bytes, counted above; ..)`).
-`[build] test` (a file, a directory, or a list of either; since 6.7.6 the older spelling of
-`[test] files`, which is what `cyrius init` writes) is what a bare `cyrius test` runs FIRST,
-before every `.tcyr` under `tests/`; a file both
-name runs once, and a declared path that does not exist is a named failure. Before 6.6.17
-nothing read the key, so a declared `src/test.cyr` never ran — 41 manifests declared one.
-`[build] test_standalone = true` (6.7.6) makes `cyrius test` — every form, and `cyrius audit`'s
-test sweep — compile each test with only the includes the file itself writes: no `[deps] stdlib`
-prepend. It is for a project whose tests are self-contained, the way cycc compiles a file fed to
-it directly: there, a test that defines a fn some prepended stdlib module also defines (this
-repo's tests that define `fn run()`, against `lib/process.cyr`'s `fn run(cmd, arg1, arg2)`) is a
-duplicate-fn error under the prepend and compiles fine without it. Absent or `false` changes
-nothing; `[embed]`, `[build] modules` and defines still apply. A
-mistyped value (`dce = "yes"`) is refused by name. Every define, from `-D`, `CYRIUS_DEFINES`,
-`[build] defines` and `[test] defines` alike, is one `#define` line, so it must be a name
-(`[A-Za-z_][A-Za-z0-9_]*`), alone or followed by a space and a value, or a macro
-(`-D 'SQ(x) ((x)*(x))'`): an empty one, one holding a control character (a newline would start a new
-source line in the compiled unit) and one that is no name (`AA;`, `9X`, `-D AA,BB`) are refused by
-name. Through 6.7.21 `-D` checked nothing and no source checked the name. `-D NAME=VALUE` (and
-`-DNAME=VALUE`) is a **warning**: it defines a name spelled `NAME=VALUE`, not `NAME`, as it always
-has, and the warning gives the spelling that sets a value. `[build] target` is **held**
-(pass `--target` / `--aarch64` / `--riscv64` / `--win` / `--agnos`), `[build] features` is **dropped** (features
-are `[features]` + `--features`), and a key the vocabulary does not know — a typo — is warned
-by name instead of being silently inert; a declared synonym (`src`) is not unknown.
-`[build] strict = true` (a bool), like `cyrius build --strict`, hands cycc `--strict`: one public
-fn defined in **two files** is then an error naming both (*Visibility* below has the rule; by
-default it is a warning and the last definition wins). It makes some other warnings errors too, each
-named where the guide has it (a `case` with no body in front of another: *Switch*). The argument
-beats the manifest (`strict = false` with `--strict` is strict); there is no environment channel.
-(6.7.19, the user's D6. From 6.6.17 through 6.7.18 the key was **held** and warned when present: cycc's
-`--strict` had done nothing since 6.3.2.)
-
-**The toolchain pin.** cycc compares `[package] cyrius = "X.Y.Z"` in the working directory's
-`cyrius.cyml` with its own version on every compile: a drifted pin warns (`warning: cyrius.cyml
-pins 0.0.1 but cycc is 6.7.12 — toolchain drift …`; `CYRIUS_NO_WARN_PIN_DRIFT=1` silences it), and
-`cyrius build --strict-pin` (`CYRIUS_STRICT_PIN=1`) makes it an error — rc 1, nothing written — so
-a CI build fails on drift. Since 6.7.12 that holds for every host's compiler: through 6.7.11 the
-check was Linux-only, so cycc.exe and both macOS compilers built a drifted pin with no message and
-`--strict-pin` passed there.
-
-`cyrius build --print-config [<source> [<output>]]` resolves the configuration and prints each
-value with the rung it came from, then exits 0 — it builds nothing and resolves no deps:
-
-```
-$ cyrius build --print-config
-cyrius build configuration (argument > environment > manifest > default)
-  manifest: cyrius.cyml
-  build.entry = "src/main.cyr"  (manifest: [build] src)
-  build.output = "build/hisab"  (manifest: [build] output)
-  build.dce = false  (environment: CYRIUS_DCE)
-  build.strict = false  (default)
-  build.defines = []  (default)
-  ...
-```
+a `---` line is prose, never configuration. A mistyped value (`dce = "yes"`) is refused by name.
 
 | Section | Key | Status | Synonyms | Environment | Argument | Read by |
 |---|---|---|---|---|---|---|
@@ -7161,7 +6999,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[build]` | `dce` | read | — | `CYRIUS_DCE` | `--dce/--no-dce` | every compile but those of capacity, distlib, lint, lsp, package, publish, pulsar and self: the functions, globals and literals nothing uses are left out (bool, true by default) |
 | `[build]` | `bounds` | read | — | `CYRIUS_BOUNDS` | `--bounds` | build / run / test / fuzz: the bounds-checked mode (bool); an entry file's #bounds line is the lowest rung |
 | `[build]` | `strict` | read | — | — | `--strict` | cyrius build: cycc --strict, one public fn defined in two files is an error, and some warnings are errors, such as a case with no body or a field declared twice (bool) |
-| `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define per name |
+| `[build]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | cyrius build: one #define each (NAME, or NAME, a space and a number) |
 | `[build]` | `fae` | read | — | `CYRIUS_FAE` | `--fae/--no-fae` | cyrius build --agnos: the program is a FAE file, agnos's own format, and not an ELF (bool) |
 | `[build]` | `target` | held | — | — | — | pass --target / --aarch64 / --riscv64 / --win / --agnos on the command line |
 | `[build]` | `features` | dropped | — | — | — | features are [features] + --features |
@@ -7171,7 +7009,7 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[embed]` | `*` | read | — | — | — | every compile: the file's bytes as NAME() / NAME_len(), prepended before the entry |
 | `[test]` | `files` | read | — | — | `<path>...` | bare cyrius test: these (file / dir / list) first, then tests/ ([build] test is the older spelling) |
 | `[test]` | `modules` | read | — | — | — | test / bench / fuzz compiles only: these files prepended before the entry |
-| `[test]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | test / bench / fuzz compiles only: one #define per name |
+| `[test]` | `defines` | read | — | `CYRIUS_DEFINES` | `-D` | test / bench / fuzz compiles only: one #define each, as [build] defines |
 | `[test]` | `timeout` | read | — | `CYRIUS_TEST_TIMEOUT` | `--timeout` | test / bench / fuzz: seconds each may run (0 = no deadline; default 300) |
 | `[test]` | `stdlib` | read | — | — | — | cyrius deps vendors them into lib/; prepended to test / bench / fuzz compiles only (never a build, never a dist sidecar) |
 | `[test.embed]` | `*` | read | — | — | — | test / bench / fuzz compiles only: as [embed] (NAME() / NAME_len()) |
@@ -7197,31 +7035,119 @@ cyrius build configuration (argument > environment > manifest > default)
 | `[release]` | `scripts` | read | — | — | — | release.yml, install.sh, scripts/release-scripts.sh |
 | `[lsp]` | `skip` | read | — | — | — | cyrius-lsp: files it never compiles (paths from the project root) |
 
-A `[features]` entry's members are optional-dep names and other features, expanded to the end; a
-member that names its OWN feature is the dependency of that name, so `ranga = ["ranga", "mabda"]`
-beside an optional `[deps.ranga]` turns on ranga and mabda (6.7.20 — through 6.7.19 the
-self-member was read as a cycle and dropped, with no message). Any other cycle (`a = ["b"]`,
-`b = ["a"]`) ends without adding anything. `--features ranga` naming an optional dep that has no
-`[features]` entry turns it on (the implicit feature).
+### Notes on single keys
 
-A `[groups]` entry's members are stdlib leaves and other groups, expanded to the end wherever a
-group is named (`[deps] stdlib`, read alike by `cyrius deps`, `cyrius lib sync` and `cyrius
-update`; a `[deps.NAME] requires`). A member that names its OWN group is
-the stdlib leaf of that name when the stdlib holds one — a `<name>.cyr`, or a directory family
-such as `unicode` — so `fmt = ["fmt", "string"]` with `stdlib = ["fmt"]` vendors fmt and string
-(6.7.20 — through 6.7.19 the self-member was skipped as a cycle and fmt was never vendored). With
-no leaf of that name (`std = ["std", "fmt"]`) it is a cycle and adds nothing (that group is fmt),
-as does any other group cycle (`g1 = ["g2"]`, `g2 = ["g1"]`).
+- **`[build]`** configures every `cyrius build` in the project — a bare one AND `cyrius build <other source> <out>`:
 
-`[lsp] skip` (6.7.16) lists files `cyrius-lsp` never compiles for diagnostics, as paths from the
-project root — a `.cyr` that is not cycc input, such as this repo's `bootstrap/cybs.cyr` (assembly
-for the seed's `bootstrap/asm`), which the server otherwise checked and covered in false errors, or
-one only another compiler builds, such as this repo's `src/main_aarch64_native.cyr` (built by the
-aarch64 compiler, raw: an x86_64 check with the `[deps]` prepend reads its `SYS_*` numbers as
-conflicts and publishes false warnings on the shared files it includes). The
-server reads it as `cyrius build --print-config` prints it (`lsp.skip = [...]`), so the CLI's own
-manifest reader is the only parser; see `docs/guides/editor-integration.md` for how the server picks
-the unit each other file is checked through.
+  ```toml
+  [build]
+  entry = "programs/smoke.cyr"
+  output = "build/sakshi-smoke"
+  defines = ["SAKSHI_SMOKE"]   # one `#define NAME` each; -D NAME / CYRIUS_DEFINES=A,B replace the list
+                               # a value follows a space: "LEVEL 3", -D 'LEVEL 3'; a bare NAME is 0 in `#if`
+  dce = false                  # keep what nothing uses, as --no-dce and CYRIUS_DCE=0 do. True by default
+  bounds = true                # the bounds-checked mode; --bounds / CYRIUS_BOUNDS=1; see The bounds-checked mode
+  fae = true                   # `cyrius build --agnos` writes a FAE file, agnos's own format, and not an ELF (6.8.6)
+  ```
+
+- **`dce`** is one key for every verb that compiles a program (6.8.6): `build`, `run`, `test`, `bench`, `fuzz`, `check`,
+  `smoke`, `soak`, `doctest`, `audit` and `coverage --exec`, so the program that is tested is the one that is built. It
+  is on unless something turns it off: a program carries only the functions, the
+  globals and the literals that it uses, and one note says what went ([Dead code](#dead-code)). `--dce` / `--no-dce` beat
+  `CYRIUS_DCE` (`1` or `0`; any other value is refused), which beats the key. `distlib`, `publish`, `package`, `lint` and
+  `lsp` do not read the key: their compiler sees what the shell has. `self` and `pulsar` build the toolchain itself, and
+  take neither. `capacity` always compiles with it off: it measures the whole program.
+- **`defines`** — from `-D`, `CYRIUS_DEFINES` and `[test] defines` alike — are one `#define` line each, so each must be a
+  name (`[A-Za-z_][A-Za-z0-9_]*`), alone or followed by a space and a value, or a macro (`-D 'SQ(x) ((x)*(x))'`). An empty
+  one, one holding a control character and one that is no name (`AA;`, `9X`, `-D AA,BB`) are refused by name. ⚠ `-D
+  NAME=VALUE` defines a name spelled `NAME=VALUE`, not `NAME`, and is warned with the spelling that sets a value. On `run`,
+  `-D` is a command-line choice alone.
+- **`strict = true`**, like `cyrius build --strict`, hands cycc `--strict`: one public
+  fn defined in **two files** is then an error naming both ([One fn name in two files](#one-fn-name-in-two-files)), and
+  some other warnings are errors, each named where the guide has it. The argument beats the manifest; there is no
+  environment channel.
+- **`test`** is the older spelling of `[test] files`: what a bare `cyrius test` runs FIRST,
+  before every `.tcyr` under `tests/`. A file both name runs once, and a declared path that does not exist is a named
+  failure.
+- **`test_standalone = true`** makes `cyrius test` (every form, and `cyrius audit`'s
+  test sweep) compile each test with only the includes the file itself writes: no `[deps] stdlib`
+  prepend. It is for a project whose tests are self-contained: a test may then define a fn that some prepended module
+  also defines. `[embed]`, `[build] modules` and defines still apply.
+- **`src`** is read only when `entry` is absent.
+- **`[deps] stdlib`** is a leaf name or an array of leaf names; any other value (`5`, `[5]`, `true`, an
+  inline table) is refused by name before anything is written.
+- **`[deps.NAME]`'s `path` / `git` / `tag` / `target`** must be TOML strings (`tag = 'v1'` reads `v1`; a bare `tag = v1` is
+  refused by name).
+- **`target`** is an architecture — `x86_64` (or `x86`), `aarch64` (or `arm64`), `riscv64` — or a system —
+  `linux`, `windows`, `agnos`, `bare-metal` — or `cx`, and the dep resolves only for a build of it: the
+  selector's (`--riscv64`), else the host's own. A `--target=cx` build is for no architecture and no system, so it takes
+  the `cx` deps alone.
+- **A `[features]` entry's members** are optional-dep names and other features, expanded to the end. A
+  member that names its OWN feature is the dependency of that name, so `ranga = ["ranga", "mabda"]`
+  beside an optional `[deps.ranga]` turns on ranga and mabda. Any other cycle ends without adding anything. `--features
+  ranga` naming an optional dep that has no `[features]` entry turns it on (the implicit feature).
+- **A `[groups]` entry's members** are stdlib leaves and other groups, expanded to the end wherever a
+  group is named (`[deps] stdlib`, a `[deps.NAME] requires`). A member that names its OWN group is
+  the stdlib leaf of that name when the stdlib holds one — a `<name>.cyr`, or a directory family
+  such as `unicode` — so `fmt = ["fmt", "string"]` with `stdlib = ["fmt"]` vendors fmt and string. With
+  no leaf of that name (`std = ["std", "fmt"]`) it adds nothing, as any other group cycle does.
+- **`[lsp] skip`** lists files `cyrius-lsp` never compiles for diagnostics, as paths from the
+  project root: a `.cyr` that is not cycc input, such as this repo's `bootstrap/cybs.cyr`, or
+  one only another compiler builds, such as this repo's `src/main_aarch64_native.cyr`. `docs/guides/editor-integration.md`
+  says how the server picks the unit each other file is checked through.
+
+### The toolchain pin
+
+`[package] cyrius = "X.Y.Z"` picks the toolchain: the CLI re-runs itself from `versions/<v>` before any verb. cycc
+also compares the pin in the working directory's
+`cyrius.cyml` with its own version on every compile: a drifted pin warns (`warning: cyrius.cyml
+pins 0.0.1 but cycc is 6.8.7 — toolchain drift …`; `CYRIUS_NO_WARN_PIN_DRIFT=1` silences it), and
+`cyrius build --strict-pin` (`CYRIUS_STRICT_PIN=1`) makes it an error — rc 1, nothing written — so
+a CI build fails on drift.
+
+### A manifest that cannot be read
+
+A manifest that exists and cannot be read is refused by name, never read as "no manifest". `cyrius.cyml` — or, when
+nothing stands at that name, the legacy `cyrius.toml` — stops every verb with one line and exit 1, `--version`, `help` and
+a bare `cyrius` included: the pin cannot be read, so no toolchain is chosen for it.
+
+- **It cannot be opened or read**: `error: cannot read cyrius.cyml: <why>` — permission denied (on the file, or on the
+  project directory), a directory by that name, a symlink to nothing or a symlink loop, or a file past 16 MiB. Only a name
+  that does not exist at all is "no manifest".
+- **It cannot be parsed**: a value that never closes — an array, an inline table or a `"""` / `'''` string with no end — is
+  named (`error: cyrius.cyml:7: [x] k opens a value that never closes (...)`). The one exception is the text
+  coverage run, `cyrius coverage --programs <glob>` with no `--exec`, which runs on such a manifest and prints the line
+  beside its report. Any non-printing byte in the table and key it names is shown as `\xNN`.
+
+A dependency's manifest follows the same rule (the resolve fails with no `cyrius.lock`
+written), and so do a `test.cyml` (below) and `cyriusly use`.
+
+`cyriusly use` names the pin that `cyrius` runs, and `cyriusly use <version>` rewrites exactly that key. A project whose
+manifest is the legacy `cyrius.toml` is not rewritten: `cyrius update` migrates it first.
+
+### The environment
+
+Every variable the CLI honours is found wherever it sits in the environment. Of
+duplicate entries of a name the FIRST wins (as `cycc` and `getenv` read them), an empty value is
+unset, and the on/off switches `CYRIUS_RESOLVED`, `CYRIUS_NO_WARN_SHADOW_LIB` and
+`CYRIUS_REFRESH_RELEASED` are on only at exactly `1`.
+
+### `--print-config`
+
+`cyrius build --print-config [<source> [<output>]]` resolves the configuration and prints each
+value with the rung it came from, then exits 0 — it builds nothing and resolves no deps:
+
+```text
+$ cyrius build --print-config
+cyrius build configuration (argument > environment > manifest > default)
+  manifest: cyrius.cyml
+  build.entry = "src/main.cyr"  (manifest: [build] src)
+  build.output = "build/hisab"  (manifest: [build] output)
+  build.dce = false  (environment: CYRIUS_DCE)
+  build.strict = false  (default)
+  build.defines = []  (default)
+  ...
+```
 
 ## Embedding data files: `[embed]`
 
