@@ -12,13 +12,17 @@
 #   _BOW_PUSH            the bytes of its push
 #   _bow_push_at(at)     1 when a push is at code offset `at`
 #   _BOW_MOV1            the word `mov second, acc`
-#   _bow_leaf(p, c)      [p, c) is a leaf: 1, or 2 when it makes an address in the second register on the way; else 0
+#   _bow_leaf(p, c)      [p, c) is a leaf: 1, or 2 when it makes an address in the second register on the way; 3 when an
+#                        address in the second register is all it makes; else 0
 #   _bow_to1(p, c)       that leaf rewritten to leave its value in the second register
 #   _bow_scr(p, c)       a kind-2 leaf rewritten to make its address in a scratch register instead
 #   _bow_ret(at)         the word at `at` writes the accumulator, from anything, and nothing else: it is made to write
 #                        the second register; 0 when it is not such a word
 #   _bow_keval(w)        1 when the word `w` leaves a constant in the second register, made of nothing or of the one
 #                        that `_kfold_v` says is there; that is the new one then
+#   _bow_rd(w)           the register that the word `w` writes, if it writes one
+#   _bow_step(w)         1 when the word `w` adds a constant to the second register
+#   _BOW_R1              the number of the second register
 #
 # ⛔ A WORD THAT A BRANCH OF THE EMITTER'S OWN SKIPS MAY NOT BE CHANGED ALONE. riscv64's quotient ends in `bnez a1, 8;
 # li a0, 0`: with the li made to write a1, the way past it kept the old a1, and `bytes[a / b] = v` stored at a wrong
@@ -59,7 +63,7 @@ fn _ow_pop(S): i64 {
     var p = _ow_open(S, c);
     if (p < 0 || p >= c - 4) { return 0; }
     var k = _bow_leaf(p, c - 4);
-    if (k == 0) { return 0; }
+    if (k != 1 && k != 2) { return 0; }
     _bow_to1(p, c - 4);
     SCP(S, c - 4);
     _fx_shift(S, p, 0 - _BOW_PUSH);
@@ -103,17 +107,65 @@ fn _ow_popc(S): i64 {
         return _ow_done(h, c);
     }
     var k = _bow_leaf(p, c);
-    if (k == 0) { return 0; }
+    if (k != 1 && k != 2) { return 0; }
     if (k == 2) { _bow_scr(p, c); }
     if (h >= 4 && _fx_lbl < h) {
         if (_bow_ret(h - 4) == 1) {
             _fx_shift(S, p, 0 - _BOW_PUSH);
+            _ow_ix = GCP(S);
+            _ow_ixw = h - 4;
             return _ow_done(h - 4, c);
         }
     }
     store32(_codebuf_base + h, _BOW_MOV1);
     if (_BOW_PUSH > 4) { _fx_shift(S, p, 4 - _BOW_PUSH); }
     return _ow_done(h, c);
+}
+# EPOPR's, behind anything else: `push; an address into second; pop acc`, a value and where it is stored (`p.f = v`).
+# What makes the address leaves the accumulator alone, or is a leaf and `mov second, acc`, which is the leaf into the
+# second register; a constant may be added behind the mov.
+fn _ow_pop_at(S): i64 {
+    var c = GCP(S);
+    var p = _ow_open(S, c);
+    if (p < 0 || p >= c) { return 0; }
+    var m = p;
+    while (m < c && load32(_codebuf_base + m) != _BOW_MOV1) { m = m + 4; }
+    if (m == c) { if (_bow_leaf(p, c) != 3) { return 0; } }
+    else {
+        var q = m + 4;
+        while (q < c) { if (_bow_step(load32(_codebuf_base + q)) == 0) { return 0; } q = q + 4; }
+        var k = _bow_leaf(p, m);
+        if (k != 1 && k != 2) { return 0; }
+        _bow_to1(p, m);
+        _fx_shift(S, m + 4, 0 - 4);
+    }
+    _fx_shift(S, p, 0 - _BOW_PUSH);
+    return _ow_done(p - _BOW_PUSH, c);
+}
+# AN ADDRESS'S LAST STEP IS THE NEXT INSTRUCTION'S OWN. `_ow_popc` left `X into acc; W into second; leaf` (`_ow_ix` the
+# code position behind it, `_ow_ixw` where W is), and W adds a constant to X or shifts it. An instruction that can do so
+# itself (a store at an offset, an add of a shifted register) takes W's step over: X makes the second register then, and
+# W goes. The caller has read W. 1 = done; 0: X is more than one word, or a branch lands between, or X has another form.
+var _ow_ix = 0 - 1;
+var _ow_ixw = 0;
+fn _ow_w(S): i64 {   # W, or 0
+    if (_ow_ix < 8 || GCP(S) != _ow_ix) { return 0; }
+    return load32(_codebuf_base + _ow_ixw);
+}
+fn _ow_lift(S): i64 {
+    var at = _ow_ixw;
+    var c = GCP(S);
+    if (at < 4 || _fx_lbl >= at) { return 0; }
+    var q = at + 4;
+    while (q < c) {
+        if (_bow_rd(load32(_codebuf_base + q)) == _BOW_R1) { return 0; }
+        q = q + 4;
+    }
+    if (_bow_ret(at - 4) == 0) { return 0; }
+    _fx_shift(S, at + 4, 0 - 4);
+    _ow_ix = 0 - 1;
+    _cg_stamps_void(at - 4, c);
+    return 1;
 }
 # The trackers and the frontend's stamps inside what was rewritten. 1, the answer of the two above.
 fn _ow_done(lo, hi): i64 {

@@ -189,14 +189,14 @@ set_call|Rec_set_b(r, hh(i));|store64(r + 8, hh(i));
 set_global|Rec_set_b(gp, gv);|store64(gp + 8, gv);
 set_value|s = s + Rec_set_b(r, i);|s = s + store64(r + 8, i);
 set_i16|Rec_set_n(r, i);|store16(r + 24, i);
-set_f32|Rec_set_h(r, i);|store32(r + 28, i);
+set_f32|Rec_set_h(r, i);|store32(r + 26, i);
 get_local|s = s + Rec_b(r);|s = s + load64(r + 8);
 get_address|s = s + Rec_b(&rec);|s = s + load64(&rec + 8);
 get_global|s = s + Rec_b(gp);|s = s + load64(gp + 8);
 get_expr|s = s + Rec_b(r + i * 8);|s = s + load64(r + i * 8 + 8);
 get_nested|s = s + Rec_b(Rec_c(r));|s = s + load64(load64(r + 16) + 8);
 get_i16|s = s + Rec_n(r);|s = s + ((load16(r + 24) << 48) >>> 48);
-get_bool|if (Rec_ok(r)) { s = s + 1; }|if (load64(r + 32) != 0) { s = s + 1; }
+get_bool|if (Rec_ok(r)) { s = s + 1; }|if (load64(r + 30) != 0) { s = s + 1; }
 get_element|s = s + Rec_w(r, i);|s = s + ((load16(r + i * 2 + 40) << 48) >>> 48);
 set_element|Rec_set_w(r, i, s);|store16(r + i * 2 + 40, s);
 set_element_expr|Rec_set_w(r, i + 1, hh(s));|store16(r + (i + 1) * 2 + 40, hh(s));

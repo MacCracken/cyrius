@@ -236,7 +236,7 @@ fn EPOPR(S): i64 {
     if (GCP(S) == _last_emovca_cp) {
         if (_ow_pop(S) == 1) { return 0; }
         after_movca = 1;
-    }
+    } elif (_ow_pop_at(S) == 1) { return 0; }
     _rv_pop(S, 10);
     if (after_movca == 1) { _last_movca_popr_cp = GCP(S); }
     return 0;
@@ -261,6 +261,9 @@ fn _rv_swap(S): i64 {
 # What common/operand_words.cyr asks. CHANGELOG [6.8.7]
 var _BOW_PUSH = 8;
 var _BOW_MOV1 = 0x00050593;      # mv a1, a0
+var _BOW_R1 = 11;
+fn _bow_rd(w): i64 { return (w >> 7) & 31; }
+fn _bow_step(w): i64 { if ((w & 0xFFFFF) == 0x58593) { return 1; } return 0; }        # addi a1, a1, k
 fn _bow_push_at(at): i64 {
     if (at < 0) { return 0; }
     if (load32(_codebuf_base + at) != 0xFF010113) { return 0; }       # addi sp, sp, -16
@@ -297,8 +300,9 @@ fn _bow_leaf(p, c): i64 {
         if (rd == 10) { have = have & 0xFFFFF7FF; }
         p = p + 4;
     }
-    if (rd != 10) { return 0; }
-    return k;
+    if (rd == 10) { return k; }
+    if (rd == 11) { return 3; }      # a0 is not written: rd 11 above
+    return 0;
 }
 # Those words with register b in place of a.
 fn _bow_ren(p, c, a, b): i64 {
@@ -536,20 +540,83 @@ fn _rv_w128_zero(S, op): i64 {
 # Through an address in a register
 # ================================================================
 # Loaded from [a0].
-fn ELOAD8(S): i64 { return _rv_load(S, 4, 10, 10, 0); }
-fn ELOAD16(S): i64 { return _rv_load(S, 5, 10, 10, 0); }
-fn ELOAD32(S): i64 { return _rv_load(S, 6, 10, 10, 0); }
-fn ELOAD64(S): i64 { return _rv_load(S, 3, 10, 10, 0); }
+fn ELOAD8(S): i64 { return _rv_from(S, 4, 10); }
+fn ELOAD16(S): i64 { return _rv_from(S, 5, 10); }
+fn ELOAD32(S): i64 { return _rv_from(S, 6, 10); }
+fn ELOAD64(S): i64 { return _rv_from(S, 3, 10); }
 # Stored at [a1], or loaded from it.
-fn ESTORE8(S): i64 { return _rv_store(S, 0, 10, 11, 0); }
-fn ESTORE16(S): i64 { return _rv_store(S, 1, 10, 11, 0); }
-fn ESTORE32(S): i64 { return _rv_store(S, 2, 10, 11, 0); }
-fn ESTORE64(S): i64 { return _rv_store(S, 3, 10, 11, 0); }
-fn ELODC(S): i64 { return _rv_load(S, 3, 10, 11, 0); }
-fn ESTOC(S): i64 { return _rv_store(S, 3, 10, 11, 0); }
-fn EFIELD_LOAD_W(S, width): i64 { return _rv_load(S, _rv_width(width), 10, 11, 0); }
+fn ESTORE8(S): i64 { return _rv_to(S, 0); }
+fn ESTORE16(S): i64 { return _rv_to(S, 1); }
+fn ESTORE32(S): i64 { return _rv_to(S, 2); }
+fn ESTORE64(S): i64 { return _rv_to(S, 3); }
+fn ELODC(S): i64 { return _rv_from(S, 3, 11); }
+fn ESTOC(S): i64 { return _rv_to(S, 3); }
+fn EFIELD_LOAD_W(S, width): i64 { return _rv_from(S, _rv_width(width), 11); }
+# a0 = what register `r` points at. The words that made r by adding a constant to a register (`mv` adds 0), or that are
+# the low half of a global's address, are taken back while they are the last ones and nothing landed behind them: the
+# load adds it itself. No caller reads a1 after a load. CHANGELOG [6.8.7]
+fn _rv_from(S, f3, r): i64 {
+    var off = 0;
+    var go = 1;
+    while (go == 1) {
+        go = 0;
+        var c = GCP(S);
+        if (c < 8 || c == _fx_lbl) { break; }
+        var w = load32(_codebuf_base + c - 4);
+        if ((w & 0x707F) != 0x13 || _bow_rd(w) != r) { break; }            # addi r, rs, k
+        var k = _rv_sext(w >> 20, 12);
+        var h = _rv_half(S, c - 4);
+        if (_rv_imm12(off + k) == 0 || (h != 0 && off != 0) || h == 3) { break; }
+        SCP(S, c - 4);
+        _cg_stamps_void(c - 4, c);
+        off = off + k;
+        r = (w >> 15) & 31;
+        if (h == 0 && (r == 10 || r == 11)) { go = 1; }                    # no word that makes another register goes
+    }
+    return EW(S, _rv_i(0x03, f3, 10, r, off));
+}
+# What the `addi` at `at` is: 0 a step of its own, 1 the low half of an address FIXUP fills in, a global's or a string's
+# (a load or a store may stand there, `_rv_patch_la`), 3 that of a fn's (it is made 0 where no fn defines it).
+fn _rv_half(S, at): i64 {
+    if (at < 4) { return 0; }
+    if ((load32(_codebuf_base + at - 4) & 0x7F) != 0x17) { return 0; }     # auipc
+    var f = GFCNT(S) - 1;
+    if (f < 0) { return 3; }
+    if (L64(_fixup_base + f * 16) != at - 4 || (L64(_fixup_base + f * 16 + 8) >> 56) > 1) { return 3; }
+    return 1;
+}
+# a0, or its low bytes, to where a1 points; a constant that a1 was made by adding, by the last word or before the value
+# (`_ow_lift`, common/operand_words.cyr), is the store's own.
+fn _rv_to(S, f3): i64 {
+    var off = 0;
+    var c = GCP(S);
+    var w = 0;
+    if (c >= 8 && c != _fx_lbl) { w = load32(_codebuf_base + c - 4); }
+    if ((w & 0xFFFFF) == 0x58593) {                                        # addi a1, a1, k
+        if (_rv_half(S, c - 4) == 0) {
+            SCP(S, c - 4);
+            _cg_stamps_void(c - 4, c);
+            return EW(S, _rv_s(f3, 10, 11, _rv_sext(w >> 20, 12)));
+        }
+    }
+    w = _ow_w(S);
+    if ((w & 0xFFFFF) == 0x50593) {      # addi a1, a0, k (behind an auipc nothing is lifted: `_bow_ret`)
+        if (_ow_lift(S) == 1) { off = _rv_sext(w >> 20, 12); }
+    }
+    return EW(S, _rv_s(f3, 10, 11, off));
+}
 fn EADDRA_IMM(S, n): i64 { return _rv_add(S, 10, 10, n); }
-fn EADDIMM_X1(S, val): i64 { return _rv_add(S, 11, 11, val); }
+fn EADDIMM_X1(S, val): i64 { return _rv_add(S, 11, 11, val + _rv_behind(S)); }
+# ⛔ A store that took a1's step over (`_rv_to`) left a1 behind by that much, and `secret var`'s wipe, among others,
+# stores a word, adds 8 to a1 and stores the next one (aarch64/emit.cyr's `_a64_behind` has the why): what is to be
+# added.
+fn _rv_behind(S): i64 {
+    var c = GCP(S);
+    if (c < 4) { return 0; }
+    var w = load32(_codebuf_base + c - 4);
+    if ((w & 0x1FF807F) != 0xA58023) { return 0; }                         # sb, sh, sw, sd a0, k(a1)
+    return _rv_sext(((w >> 25) << 5) | ((w >> 7) & 31), 12);
+}
 
 # ================================================================
 # Addresses, and the globals

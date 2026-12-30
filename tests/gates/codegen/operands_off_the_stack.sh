@@ -6,10 +6,10 @@
 # `a - g` was nine instructions on riscv64, three of them the subtraction's. src/backend/common/operand_words.cyr takes
 # the push away where the other side is a leaf, and makes one of the two values in the second register. The load of a
 # local that the last instruction stored is left out. A constant on the right is the operator's own immediate, and a
-# condition branches on its comparison without a 0 or 1 made of it. The first form of it wrote wrong code: the word
-# before the push may be one that a branch of the emitter's own skips (riscv64's quotient ends in
-# `bnez a1, 8; li a0, 0`), and then the way past it left the other register as it was. No file of the corpus and no
-# generated program had the shape.
+# condition branches on its comparison without a 0 or 1 made of it. The last step of an address, a constant or an
+# index, is the load's or the store's own. The first form of it wrote wrong code: the word before the push may be one
+# that a branch of the emitter's own skips (riscv64's quotient ends in `bnez a1, 8; li a0, 0`), and then the way past
+# it left the other register as it was. No file of the corpus and no generated program had the shape.
 #
 # ROWS (a target that cannot run here is named, and the gate then ends in SKIP, exit 77)
 #   W <target> <shape>   the instructions of one expression or statement, without the fn's frame: no more than the
@@ -58,6 +58,24 @@
 # mutant: rv_zero_loaded src/backend/riscv64/jump.cyr ECMPR "if (_kfold_v == 0) {" => "if (_kfold_v < 0 - 9) {" -> "W riscv64 if (a == 0) { return 1; }"
 # mutant: outer_push_not_found src/backend/common/operand_words.cyr _ow_open "    p = c;\n" => "    return 0 - 1;\n" -> "W riscv64 load16(a + b * 2)"
 # mutant: leaf_reads_a0 src/backend/riscv64/emit.cyr _bow_leaf "        if (((have >> rs) & 1) == 0) { return 0; }\n" => "" -> "R riscv64 DCE=0"
+# mutant: leaf_reads_x0 src/backend/aarch64/emit.cyr _bow_leaf "        if (((have >> rn) & 1) == 0) { return 0; }\n" => "" -> "R aarch64 DCE=0"
+# mutant: a64_odd_offset src/backend/aarch64/emit.cyr _a64_mem "(k & ((1 << sz) - 1)) == 0 && " => "" -> "R aarch64 DCE=0"
+# mutant: a64_unscaled_too_far src/backend/aarch64/emit.cyr _a64_mem "k <= 255" => "k <= 511" -> "R aarch64 DCE=0"
+# mutant: address_waits_for_the_stack src/backend/common/operand_words.cyr _ow_pop_at "    if (p < 0 || p >= c) { return 0; }\n" => "    return 0;\n" -> "W riscv64 s.y = v"
+# mutant: a64_wipe_stands_still src/backend/aarch64/emit.cyr EADDIMM_X1 "    val = val + _a64_behind(S);\n" => "" -> "R aarch64 DCE=0"
+# mutant: rv_wipe_stands_still src/backend/riscv64/emit.cyr EADDIMM_X1 "val + _rv_behind(S)" => "val" -> "R riscv64 DCE=0"
+# mutant: a64_low_half_taken src/backend/aarch64/emit.cyr _a64_lo12 "    return 1;\n" => "    return 0;\n" -> "R aarch64 PIE=1"
+# mutant: a64_index_not_scaled src/backend/aarch64/emit.cyr _a64_load "else { w = 0x38217800; }" => "else { w = 0x38216800; }" -> "R aarch64 DCE=0"
+# mutant: a64_other_scale src/backend/aarch64/emit.cyr _a64_load "w == (0x8B010000 | (sz << 10))" => "(w & 0xFFFFE3FF) == 0x8B010000" -> "R aarch64 DCE=0"
+# mutant: a64_address_kept src/backend/aarch64/emit.cyr _a64_load "if (c >= 8 && c != _fx_lbl) {" => "if (c < 0) {" -> "W aarch64 load64(a + 8)"
+# mutant: a64_label_before_load src/backend/aarch64/emit.cyr _a64_load "c >= 8 && c != _fx_lbl" => "c >= 8" -> "R aarch64 DCE=0"
+# mutant: lift_over_a_branch src/backend/common/operand_words.cyr _ow_lift "if (at < 4 || _fx_lbl >= at" => "if (at < 4" -> "R riscv64 DCE=0"
+# mutant: lift_loses_the_step src/backend/aarch64/emit.cyr _a64_store "{ k = 0; }\n    EW(S, _a64_mem(sz, 0, 1, k));" => "{ k = 0; }\n    EW(S, _a64_mem(sz, 0, 1, 0));" -> "R aarch64 DCE=0"
+# mutant: a64_subtracts_wrong src/backend/aarch64/emit.cyr _a64_stepk "return 0 - ((w >> 10) & 4095);" => "return (w >> 10) & 4095;" -> "R aarch64 DCE=0"
+# mutant: rv_offset_lost src/backend/riscv64/emit.cyr _rv_from "        off = off + k;\n" => "        off = k;\n" -> "R riscv64 DCE=0"
+# mutant: rv_offset_too_far src/backend/riscv64/emit.cyr _rv_from "_rv_imm12(off + k) == 0 || " => "" -> "R riscv64 DCE=0"
+# mutant: rv_label_before_load src/backend/riscv64/emit.cyr _rv_from "if (c < 8 || c == _fx_lbl) { break; }" => "if (c < 8) { break; }" -> "R riscv64 DCE=0"
+# mutant: rv_half_of_a_fn src/backend/riscv64/emit.cyr _rv_from " || h == 3) { break; }" => ") { break; }" -> "U riscv64 read through"
 # mutant: flags_of_another_word src/backend/aarch64/emit.cyr ETESTAZ "c >= 4 && c != _fx_lbl" => "c >= 4" -> "R aarch64 DCE=0"
 # CHANGELOG [6.8.7]
 set -u
@@ -97,26 +115,26 @@ return a >>> 63;|2|2
 return a - (b - i);|8|10
 return a - (b * 8 + 1);|5|5
 return a < b;|4|3
-return q[i];|6|6
-return q[3];|6|6
-return e[2];|8|7
-e[5] = v;|8|7
-return e[i] - a;|10|9
-return s.y;|4|4
-return b - s.y;|9|11
-return load64(a + b);|4|4
-return load64(a + 8);|3|3
-return load16(a + b * 2);|5|5
-return load64(a + b * 8 + 16);|6|6
+return q[i];|3|5
+return q[3];|3|5
+return e[2];|5|6
+e[5] = v;|7|7
+return e[i] - a;|7|8
+return s.y;|2|2
+return b - s.y;|4|4
+return load64(a + b);|3|4
+return load64(a + 8);|2|2
+return load16(a + b * 2);|3|5
+return load64(a + b * 8 + 16);|4|5
 return f(a, b);|7|11
 b8[i] = v;|7|6
 b8[3] = v;|7|6
-q[i] = v;|6|6
-store64(a + 8, v);|5|5
-s.y = v;|7|9
-gs.y = v;|8|9
-store8(a + 4095, v);|5|7
-store64(a + b * 8, v);|7|7
+q[i] = v;|5|6
+store64(a + 8, v);|4|4
+s.y = v;|3|3
+gs.y = v;|5|4
+store8(a + 4095, v);|4|7
+store64(a + b * 8, v);|6|7
 if (a == b) { return 1; }|6|7
 if (a < 100) { return 1; }|5|7
 if (a == 0) { return 1; }|5|6
@@ -179,7 +197,7 @@ EOT
 audited() {
     rm -rf "$T/au"; mkdir "$T/au" && cp -r src lib "$T/au/" || return 1
     o="$T/au/src/backend/common/operand_words.cyr"
-    [ "$(grep -c '^ *if (_bow_ret([a-z]* - 4) == [01]) {' "$o")" = 1 ] && [ "$(grep -c '_bow_ret([a-z]* -' "$o")" = 1 ] || return 1
+    [ "$(grep -c '^ *if (_bow_ret([a-z]* - 4) == [01]) {' "$o")" = 2 ] && [ "$(grep -c '_bow_ret([a-z]* -' "$o")" = 2 ] || return 1
     sed 's/^\( *\)if (_bow_ret(\([a-z]*\) - 4) == [01]) {/\1_ow_audit(S, \2, c);\n&/' "$o" > "$T/o" && cat "$T/o" "$T/audit.cyr" > "$o"
     if [ "${3:-}" = blind ]; then
         for f in "$T"/au/src/backend/aarch64/emit.cyr "$T"/au/src/backend/riscv64/emit.cyr; do

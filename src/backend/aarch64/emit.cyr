@@ -183,7 +183,7 @@ fn EPOPR(S): i64 {
     if (GCP(S) == _last_emovca_cp) {
         if (_ow_pop(S) == 1) { return 0; }
         after_movca = 1;
-    }
+    } elif (_ow_pop_at(S) == 1) { return 0; }
     EW(S, 0xF84107E0);     # ldr x0, [sp], #16
     if (after_movca == 1) { _last_movca_popr_cp = GCP(S); }
     return 0;
@@ -198,6 +198,9 @@ fn EMOVCA(S): i64 { EW(S, 0xAA0003E1); _last_emovca_cp = GCP(S); return 0; }
 # native compiler). CHANGELOG [6.7.20] [6.8.7]
 var _BOW_PUSH = 4;
 var _BOW_MOV1 = 0xAA0003E1;      # mov x1, x0
+var _BOW_R1 = 1;
+fn _bow_rd(w): i64 { return w & 31; }
+fn _bow_step(w): i64 { if ((w & 0xFF8003FF) == 0x91000021) { return 1; } return 0; }   # add x1, x1, #k{, lsl #12}
 fn _bow_push_at(at): i64 {
     if (at < 0) { return 0; }
     if (load32(_codebuf_base + at) == 0xF81F0FE0) { return 1; }   # str x0, [sp, #-16]!
@@ -236,8 +239,9 @@ fn _bow_leaf(p, c): i64 {
         if (rd == 0) { have = have & 0xFFFFFFFD; }
         p = p + 4;
     }
-    if ((w & 31) != 0) { return 0; }
-    return k;
+    if ((w & 31) == 0) { return k; }
+    if ((w & 31) == 1) { return 3; }                                                   # x0 is not written: rd 1 above
+    return 0;
 }
 # Those words with register b in place of a.
 fn _bow_ren(p, c, a, b): i64 {
@@ -334,6 +338,21 @@ fn _TRY_COMBINE_SHUTTLE(S): i64 {
 # add x0, x0, x1
 fn EADDR(S): i64 {
     if (_a64_kimm(S, 0x91000000) == 1) { return 0; }   # add x0, x0, #K
+    var w = _ow_w(S);
+    if ((w & 0xFFC003FF) == 0xD3400001) {              # x1 is x0 shifted left by k, 1 to 4: lsl x1, x0, #k
+        var k = 63 - ((w >> 10) & 63);
+        if (k >= 1 && k <= 4 && ((w >> 16) & 63) == 64 - k) {
+            if (_ow_lift(S) == 1) { EW(S, 0x8B010000 | (k << 10)); return 0; }   # add x0, x0, x1, lsl #k
+        }
+    } elif (GCP(S) == _kfold_st) {                     # the right operand, made in x1, ends in a shift: lsl x1, x1, #k
+        w = load32(_codebuf_base + GCP(S) - 4);
+        var n = 63 - ((w >> 10) & 63);
+        if ((w & 0xFFC003FF) == 0xD3400021 && n >= 1 && n <= 4 && ((w >> 16) & 63) == 64 - n) {
+            _a64_unstep(S, GCP(S));
+            EW(S, 0x8B010000 | (n << 10));             # add x0, x0, x1, lsl #n
+            return 0;
+        }
+    }
     _TRY_COMBINE_SHUTTLE(S);
     EW(S, 0x8B010000);
     return 0;
@@ -416,9 +435,9 @@ fn EMOVRA_R3(S): i64 { EW(S, 0xAA0303E0); return 0; }  # mov x0, x3
 
 # === Load/Store through x1 (pointer register) ===
 # ldr x0, [x1]
-fn ELODC(S): i64 { EW(S, 0xF9400020); return 0; }     # ldr x0, [x1]
+fn ELODC(S): i64 { return _a64_load(S, 3, 1, 1); }    # ldr x0, [x1]
 # str x0, [x1]
-fn ESTOC(S): i64 { EW(S, 0xF9000020); return 0; }     # str x0, [x1]
+fn ESTOC(S): i64 { return _a64_store(S, 3); }         # str x0, [x1]
 
 # ⛔ 6.7.6 (Break 1, D2) — u128 `+` / `-` (parse/expr/wide.cyr _w128_*): x1 = a 16-byte accumulator;
 # EW128_ACCM takes x0 = the ADDRESS of a u128, EW128_ACCI x0 = an integer, zero-extended. op 0 adds
@@ -482,16 +501,106 @@ fn EW128_TST(S, op): i64 {
 }
 
 # === Load through x0 (dereference) ===
-fn ELOAD8(S): i64 { EW(S, 0x39400000); return 0; }    # ldrb w0, [x0]
-fn ELOAD16(S): i64 { EW(S, 0x79400000); return 0; }   # ldrh w0, [x0]
-fn ELOAD32(S): i64 { EW(S, 0xB9400000); return 0; }   # ldr w0, [x0]
-fn ELOAD64(S): i64 { EW(S, 0xF9400000); return 0; }   # ldr x0, [x0]
+fn ELOAD8(S): i64 { return _a64_load(S, 0, 1, 0); }    # ldrb w0, [x0]
+fn ELOAD16(S): i64 { return _a64_load(S, 1, 1, 0); }   # ldrh w0, [x0]
+fn ELOAD32(S): i64 { return _a64_load(S, 2, 1, 0); }   # ldr w0, [x0]
+fn ELOAD64(S): i64 { return _a64_load(S, 3, 1, 0); }   # ldr x0, [x0]
+# x0 = the 1 << `sz` bytes at [x<rn>], rn 0 or 1, zero-extended (`op` 1) or sign-extended (2). The address's last step,
+# when it is the last word and nothing landed behind it, is the load's own: a constant added or taken off (not the low
+# half of an adrp's address, which FIXUP writes), or x1 added as it is or shifted by the size. CHANGELOG [6.8.7]
+fn _a64_load(S, sz, op, rn): i64 {
+    var c = GCP(S);
+    var w = 0;
+    if (c >= 8 && c != _fx_lbl) { w = load32(_codebuf_base + c - 4); }
+    var k = _a64_stepk(w, rn, rn);
+    if (_a64_mem(sz, op, rn, k) != 0 && _a64_lo12(c - 4) == 0) {
+        _a64_unstep(S, c);
+        if (rn == 1) { rn = 1 - _a64_acc(S); }
+        EW(S, _a64_mem(sz, op, rn, k));
+        return 0;
+    }
+    if (rn == 0 && (w == 0x8B010000 || w == (0x8B010000 | (sz << 10)))) {  # add x0, x0, x1{, lsl #sz}
+        _a64_unstep(S, c);
+        if (w == 0x8B010000) { w = 0x38216800; } else { w = 0x38217800; }  # ldr x0, [x0, x1{, lsl #sz}]
+        EW(S, w | (sz << 30) | (op << 22));
+        return 0;
+    }
+    EW(S, _a64_mem(sz, op, rn, 0));
+    return 0;
+}
+# The load (`op` 1, 2) or store (0) of x0's 1 << `sz` bytes at x<rn> + k, or 0 when no immediate holds k: a multiple of
+# the size up to 4095 of them (ldr, str), or -256 to 255 (ldur, stur).
+fn _a64_mem(sz, op, rn, k): i64 {
+    var o = (sz << 30) | (op << 22) | (rn << 5);
+    if (k >= 0 && (k & ((1 << sz) - 1)) == 0 && k >> sz <= 4095) { return 0x39000000 | o | ((k >> sz) << 10); }
+    if (k >= 0 - 256 && k <= 255) { return 0x38000000 | o | ((k & 0x1FF) << 12); }
+    return 0;
+}
+# What the word `w` adds to x<rn> for x<rd>, a constant of 12 bits, below 0 for a sub; 1 << 20 for any other word.
+fn _a64_stepk(w, rd, rn): i64 {
+    if ((w & 0xFFC003FF) == (0x91000000 | (rn << 5) | rd)) { return (w >> 10) & 4095; }
+    if ((w & 0xFFC003FF) == (0xD1000000 | (rn << 5) | rd)) { return 0 - ((w >> 10) & 4095); }
+    return 1 << 20;
+}
+# A load through x1 right after `mov x1, x0` (EFIELD_LOAD_W's): the address is in x0 already, so the mov goes. 1 = it
+# did. No caller reads x1 after a load.
+fn _a64_acc(S): i64 {
+    var c = GCP(S);
+    if (c != _last_emovca_cp) { return 0; }
+    if (load32(_codebuf_base + c - 4) != _BOW_MOV1) { return 0; }
+    _last_emovca_cp = 0 - 1;
+    _a64_unstep(S, c);
+    return 1;
+}
+# The last word, an address's step, goes: `c` is the code position behind it.
+fn _a64_unstep(S, c): i64 {
+    SCP(S, c - 4);
+    _cg_stamps_void(c - 4, c);
+    return 0;
+}
+# 1 = the add at `at` is the low half of an address: an adrp of the register it reads stands before it.
+fn _a64_lo12(at): i64 {
+    if (at < 4) { return 0; }
+    var w = load32(_codebuf_base + at - 4);
+    if ((w & 0x9F000000) != 0x90000000) { return 0; }
+    if ((w & 31) != ((load32(_codebuf_base + at) >> 5) & 31)) { return 0; }
+    return 1;
+}
 
 # === Store: [x1] = x0 (various widths) ===
-fn ESTORE8(S): i64 { EW(S, 0x39000020); return 0; }   # strb w0, [x1]
-fn ESTORE16(S): i64 { EW(S, 0x79000020); return 0; }  # strh w0, [x1]
-fn ESTORE32(S): i64 { EW(S, 0xB9000020); return 0; }  # str w0, [x1]
-fn ESTORE64(S): i64 { EW(S, 0xF9000020); return 0; }  # str x0, [x1]
+fn ESTORE8(S): i64 { return _a64_store(S, 0); }    # strb w0, [x1]
+fn ESTORE16(S): i64 { return _a64_store(S, 1); }   # strh w0, [x1]
+fn ESTORE32(S): i64 { return _a64_store(S, 2); }   # str w0, [x1]
+fn ESTORE64(S): i64 { return _a64_store(S, 3); }   # str x0, [x1]
+# ⛔ A STORE THAT TOOK x1's STEP OVER LEFT x1 BEHIND BY THAT MUCH, and three places go on from there: `secret var`'s
+# wipe, a struct's zeroes and an enum value's store a word, add 8 to x1 and store the next one. A store of x0 at
+# [x1, #k] comes from _a64_store alone, so EADDIMM_X1, right behind one, adds that k too: the k, or 0.
+fn _a64_behind(S): i64 {
+    var c = GCP(S);
+    if (c < 4) { return 0; }
+    var w = load32(_codebuf_base + c - 4);
+    if ((w & 0x3FC003FF) == 0x39000020) { return ((w >> 10) & 4095) << (w >> 30); }       # str{b,h,} x0, [x1, #k]
+    if ((w & 0x3FE00FFF) == 0x38000020) { return _a64fr_imm9(w); }                         # stur
+    return 0;
+}
+# The low 1 << `sz` bytes of x0 to [x1]. Where x1 was made by adding a constant (not the low half of an address), by the
+# last word or before the value (`_ow_lift`, common/operand_words.cyr), the store adds it. CHANGELOG [6.8.7]
+fn _a64_store(S, sz): i64 {
+    var c = GCP(S);
+    var w = 0;
+    if (c >= 8 && c != _fx_lbl) { w = load32(_codebuf_base + c - 4); }
+    var k = _a64_stepk(w, 1, 1);                                           # add x1, x1, #k
+    if (_a64_mem(sz, 0, 1, k) != 0 && _a64_lo12(c - 4) == 0) {
+        _a64_unstep(S, c);
+        EW(S, _a64_mem(sz, 0, 1, k));
+        return 0;
+    }
+    k = _a64_stepk(_ow_w(S), 1, 0);      # add x1, x0, #k (behind an adrp nothing is lifted: `_bow_ret`)
+    if (_a64_mem(sz, 0, 1, k) == 0) { k = 0; }
+    elif (_ow_lift(S) == 0) { k = 0; }
+    EW(S, _a64_mem(sz, 0, 1, k));
+    return 0;
+}
 
 # === Bitwise ===
 # v5.6.11: commutative bitwise ops wired to combine-shuttle peephole.
@@ -668,6 +777,7 @@ fn EVADDR_X1(S, idx): i64 {
 # past 4095 — self-host-invisible since cycc's own offsets are small). Mirror
 # EADDRA_IMM's three-way split. See CHANGELOG [6.2.21].
 fn EADDIMM_X1(S, val): i64 {
+    val = val + _a64_behind(S);
     if (val < 4096) {
         EW(S, 0x91000021 | (val << 10));                       # add x1, x1, #val
     } elif (val <= 0xFFFFFF) {
@@ -3556,10 +3666,8 @@ fn EFLSTORE_W(S, idx, width): i64 {
     return 0;
 }
 
-# Width-aware positive-width load from [x1] → w0/x0 (R4, v6.4.15): the 4 positive
-# arms shared by EVLOAD_W and EFIELD_LOAD_W (ldrb/ldrh/ldr w0 for 1/2/4, ldr x0
-# for 8). Signed arms stay inline in EFIELD_LOAD_W (EVLOAD_W has none — its only
-# caller passes a positive var_size).
+# Width-aware positive-width load from [x1] → w0/x0 (R4, v6.4.15): ldrb/ldrh/ldr w0 for 1/2/4, ldr x0 for 8. The
+# signed arms are EVLOAD_W's own.
 fn _EMIT_NLOAD_X1_POS(S, width): i64 {
     if (width == 1) { EW(S, 0x39400020); return 0; }   # ldrb w0, [x1]
     if (width == 2) { EW(S, 0x79400020); return 0; }   # ldrh w0, [x1]
@@ -3617,12 +3725,13 @@ fn _ESTORE_ODD_X1(S, w): i64 {
 # without parse/decl/field.cyr having to grow another arch arm.
 fn EFIELD_LOAD_W(S, width): i64 {
     _IR_REC0(S, IR_RAW_EMIT);
-    # v6.3.35: negative width = SIGNED field → sign-extending load from [x1].
-    if (width < 0 - 2) { EW(S, 0xB9800020); return 0; }  # -4: ldrsw x0, [x1]
-    if (width == 0 - 2) { EW(S, 0x79800020); return 0; } # ldrsh x0, [x1]
-    if (width == 0 - 1) { EW(S, 0x39800020); return 0; } # ldrsb x0, [x1]
-    _EMIT_NLOAD_X1_POS(S, width);                        # shared positive arms (R4, v6.4.15)
-    return 0;
+    var sz = 3;
+    var op = 1;                                # ldr x0
+    if (width == 1 || width == 0 - 1) { sz = 0; }
+    if (width == 2 || width == 0 - 2) { sz = 1; }
+    if (width == 4 || width < 0 - 2) { sz = 2; }
+    if (width < 0) { op = 2; }                 # v6.3.35: a negative width is a signed field: ldrsb / ldrsh / ldrsw x0
+    return _a64_load(S, sz, op, 1 - _a64_acc(S));   # from [x1], or [x0] where the address was only just moved there
 }
 
 # v5.9.40 — struct-by-value return aarch64 byte-copy loop
@@ -3964,7 +4073,7 @@ fn _fx_out(S, k): i64 {
     _fx_cp = GCP(S);
     return 0;
 }
-# The last word when it is a plain load into x0 / w0 (`ldr [xn, #imm]`, `ldur`) and no branch lands after it
+# The last word when it is a load into x0 / w0 (`ldr [xn, #imm]` or `[xn, xm]`, `ldur`) and no branch lands after it
 # (`_fx_lbl`, common/util.cyr), else 0. The same load into d<n> / s<n> is that word with bit 26 set and n in its low
 # bits; both zero what they do not load.
 fn _fx_ld(S): i64 {
@@ -3973,6 +4082,7 @@ fn _fx_ld(S): i64 {
     var w = load32(_codebuf_base + c - 4);
     if ((w & 0xBFC0001F) == 0xB9400000) { return w; }
     if ((w & 0xBFE00C1F) == 0xB8400000) { return w; }
+    if ((w & 0xBFE0EC1F) == 0xB8606800) { return w; }      # ldr x0, [xn, xm{, lsl #size}]
     return 0;
 }
 # The value just computed into x0, to d<x> / s<x>. Nothing reads x0 after it.
@@ -4091,6 +4201,7 @@ fn _fx_word(S, i): i64 {
     }
     if ((w & 0x3E000000) == 0x28000000) { return 1; }                              # ldp / stp
     if ((w & 0xBFC00000) == 0xBD400000 || (w & 0xBFE00C00) == 0xBC400000) { return _fx_use(rd); }   # ldr / ldur d, s
+    if ((w & 0xBFE0EC00) == 0xBC606800) { return _fx_use(rd); }                    # ldr d, s, [xn, xm]
     return 0;
 }
 # The immediate group: add / sub, logical, movz / movn / movk, bitfields, extr; an adrp only with its fixup.
@@ -5253,7 +5364,8 @@ fn _a64fr_st(q, w, hi): i64 {
         if (_a64fr_xdead(q + 4, t, hi) == 1) { _a64fr_nop(q - 4); }
         return 0;
     }
-    if ((pw & 0xBFC00000) == 0xB9400000 || (pw & 0xBFE00C00) == 0xB8400000) {   # L: ldr / ldur xT | wT
+    if ((pw & 0xBFC00000) == 0xB9400000 || (pw & 0xBFE00C00) == 0xB8400000 || (pw & 0xBFE0EC00) == 0xB8606800) {
+        # L: ldr / ldur xT | wT
         if (_a64fr_xdead(q + 4, t, hi) == 0) { return 0; }
         store32(_codebuf_base + q - 4, (pw & 0xFFFFFFE0) | 0x4000000 | r);
         return _a64fr_nop(q);
